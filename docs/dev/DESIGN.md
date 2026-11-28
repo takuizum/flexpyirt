@@ -1592,6 +1592,16 @@ data-independent shapes (§15.21).
     than the new SQUAREM on $G=200$ and 2.8× on $G=50$, and its cold time is the lowest
     because the loop body traces one E-step and one M-step (SQUAREM traces several).
 
+    After merging with #154's phased SQUAREM loop (§28.1): `run_flexpyirt.py --quick`, base =
+    develop after #154 (`ea1c46b`), back to back on an 8-core Apple laptop, `se=None`, warm = one
+    repeat. SQUAREM takes the same iterations and EM evaluations as the base on every case, and
+    the log-likelihoods differ by at most $2.5\times10^{-10}$ (rounding); warm time drops 10–40%
+    on the larger cases ($G=50$ 0.894 → 0.519 s, two groups 0.106 → 0.074 s, 3PL 0.103 →
+    0.083 s). Cold times are within noise of the base (both loops trace one M-step).
+    Anderson (new only): warm 0.043 / 0.058 / 0.040 / 0.048 / 0.066 / 0.183 s on 2PL 5000×40,
+    3PL, GRM, two groups, $G=10$, $G=50$ against SQUAREM's 0.060 / 0.083 / 0.055 / 0.074 / 0.102
+    / 0.519 s.
+
 ## 16. Implementation decisions (M5)
 1. **Equality constraints across items (`Model.equal_across_items`, shared `free_id`s)**:
    `Model.equal_across_items(*, items, params)` makes each parameter in `params` of the selected
