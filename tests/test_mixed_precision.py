@@ -179,6 +179,27 @@ def test_warmup_matches_float64(case: str, squarem: bool) -> None:
     )
 
 
+@pytest.mark.parametrize("case", ["2pl", "two_group", "map"])
+def test_warmup_with_anderson_matches_float64(case: str) -> None:
+    """The warmup also runs Anderson EM (DESIGN.md §15.50); the float64 stage reaches ``tol``."""
+    spec, data, group = _specs()[case]
+    runs = {}
+    for warmup in (None, "float32"):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", FlexpyirtWarning)
+            runs[warmup] = fit(
+                spec,
+                data,
+                group=group,
+                method=BAEM(tol=_tol(case), anderson=True, warmup_dtype=warmup),  # type: ignore[arg-type]
+                se=None,
+            )
+    ref, res = runs[None], runs["float32"]
+    assert ref.converged and res.converged and res.n_warmup_iter > 0
+    np.testing.assert_allclose(res._eta, ref._eta, rtol=0, atol=TOL_ETA)
+    assert res.loglik == pytest.approx(ref.loglik, rel=TOL_LOGLIK)
+
+
 @pytest.mark.parametrize("case", CASES)
 def test_float64_stage_meets_tol(case: str) -> None:
     """The reported iterations are the float64 ones, which stop at the user's ``tol``."""
