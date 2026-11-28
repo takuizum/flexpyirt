@@ -206,9 +206,9 @@ $$Q_j(\xi_j)=\sum_g\sum_q\sum_k \bar r_{gjkq}\log P_{jk}(\theta_q;\xi_j^{(g)})\;
   wall-time ベンチマーク前のため既定 `False`、§15.13）。外挿候補が境界（事前分布の台との積集合）を出るか対数事後が
   非有限・$\theta_1$ 未満なら $\alpha$ を $-1$ 方向へ固定回数まで半減し、なお不適なら $\theta_2$ をそのまま採って
   対数事後の単調性を保つ（§15.11–§15.12, §15.17）。候補の対数事後はその候補での E-step から得て、安定化 EM ステップが
-  その E-step を使い回す（#155、§15.49）。
+  その E-step を使い回す（#155、§15.50）。
   SQUAREM は `m_step_scale` によらず常に自然尺度で動く（§15.47）。
-- **Anderson 加速**を `BAEM(anderson=True)` で選択可能（#155、§15.49。既定 `False`、`squarem` と排他）:
+- **Anderson 加速**を `BAEM(anderson=True)` で選択可能（#155、§15.50。既定 `False`、`squarem` と排他）:
   §15.47 の非拘束尺度で履歴 5、1 反復あたり EM 写像評価 1 回。候補が境界を出るか対数事後を下げたら通常の EM ステップから
   やり直す。停止には `tol` 未満の加速反復が 2 回要る。
 - 通常の EM・SQUAREM・Anderson 加速とも全体がデバイス上の `lax.while_loop` で走る（Python の反復ループやホストコールバックなし）。
@@ -370,7 +370,8 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
   - **SQUAREM のトレードオフ**: `BAEM(squarem=True)` は EM 評価回数を 33–69% 削減し、warm の EM 時間を
     全ケースで通常 EM 比 `0.38×–0.90×` に短縮する（2 群 2PL と 3PL で効果が大きい）一方、cold のコンパイル
     時間が約 0.05–0.4 秒（`20000 × 40` の Oakes SE ではさらに）増える。既定値（`squarem=False`）は据え置きとし、cold 遅延と warm／収束の遅いモデルの
-    どちらを優先するかはメンテナーの判断に委ねる。
+    どちらを優先するかはメンテナーの判断に委ねる。#154 で SQUAREM のループの EM 写像を 1 つにし、この追加のコンパイル
+    時間の大部分をなくした（§28.1）。
 
 ## 10. エラーと警告
 - `SpecificationError`: 仕様の矛盾（存在しない項目名を固定、カテゴリ数不一致など）
@@ -657,7 +658,7 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
     評価し、そのあと安定化ステップのために $\theta'$ で別に E-step を行っていた。1 反復あたり周辺対数尤度の評価が 2 回
     余分にかかっていた。新しい基準 $\ell(\theta_1)$ は $\theta_1$ での E-step で手に入り、なお $\ell(\theta_0)$ 以上なので、
     単調性は変わらない。単群のベンチマークケースと $G=10$ では採択されたステップが
-    以前と同じ（`3pl_n5000_j30` は安全装置が 1 回減った）。$G=50$ と $G=200$ では経路が変わる（§15.49）。
+    以前と同じ（`3pl_n5000_j30` は安全装置が 1 回減った）。$G=50$ と $G=200$ では経路が変わる（§15.50）。
 13. **SQUAREM の API 既定値・履歴・警告**: `BAEM(squarem: bool = False)` は、mirt との wall-time ベンチマーク
     （JIT コンパイル時間や問題規模ごとの得失を含む）を M3 後半で行うまで通常の EM を既定に保つ。停止条件は
     $\max_i|\eta^{(t+1)}_i-\eta^{(t)}_i|<\text{tol}$ のまま。`FitResult` に `n_em_evaluations`（$F$ の総評価回数、
@@ -1025,7 +1026,43 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
     - 超パラメタは `LogNormalPrior` と同じく検証する（`mean_logit` は有限、`sd_logit` は正で有限）。JSON では
       キー `mean_logit`・`sd_logit` を持つ `"LogitNormalPrior"` として登録する（スキーマ版 8）。
 
-49. **EM 加速の検討と Anderson 加速 EM（`BAEM(anderson=True)`、#155）**: #155 は収束の遅いモデルで EM 写像の
+49. **3PL / 4PL 項目の混合（EMM）M-step（任意、`BAEM(asymptote_m_step="mixture")`、#165、V58）**:
+    Zheng, Meng, Guo & Liu (2018) は 3PL を混合モデルとして書き直した。回答は、推測（確率 1 で正答）か、
+    能力による回答（$P^*=\sigma(z)$、$z=\mathbf a^\top\boldsymbol\theta+d$）のどちらかである。3 つ目の状態として
+    うっかりミス（確率 1 で誤答）を加えると 4PL にも使える。状態は $\boldsymbol\theta$ と独立に
+    確率 $g$、$1-u$、$u-g$ で選ばれるので、§15.1 と同じ $P(y=1\mid\boldsymbol\theta)=g+(u-g)P^*$ になる。
+    - **E-step。** 状態を 2 つ目の欠測変数とする。回答と前の反復 $\xi'$ を与えたときの、求積点 $q$ での状態の
+      事後確率は、正答では $\omega^G_q=g'/P'_{1q}$、誤答では $\omega^S_q=(1-u')/P'_{0q}$ である。通常の期待度数
+      $\bar r_{kq}$（§4.3）から、状態の期待度数 $n_G=\sum_q\bar r_{1q}\omega^G_q$、
+      $n_S=\sum_q\bar r_{0q}\omega^S_q$、$s_{1q}=\bar r_{1q}(1-\omega^G_q)$、$s_{0q}=\bar r_{0q}(1-\omega^S_q)$、
+      $n_A=\sum_q(s_{1q}+s_{0q})$ を作る。どれも今の期待度数と $\xi'$ から計算できるので、E-step は変えず、
+      項目の M-step の目的関数だけを替える。
+    - **M-step の目的関数。**
+      $$Q^{\mathrm{mix}}(\xi\mid\xi')=n_G\log g+n_S\log(1-u)+n_A\log(u-g)+\sum_q\big[s_{1q}\log\sigma(z_q)+s_{0q}\log\sigma(-z_q)\big].$$
+      漸近線の部分と重み付き 2PL の部分は分かれていて、どちらも凹である。$\xi=\xi'$ での勾配は通常の $Q$ と
+      同じなので（Fisher の恒等式）、不動点・最大値・事前分布・標準誤差（常に観測データの尤度から計算する。
+      §4.8）は変わらない。
+    - **漸近線の閉形式のあとに Newton。** 群の間で共有されるスロットでは、状態の度数をそれらの群について合計
+      する。両方の漸近線が自由なら $\hat g=n_G/N$、$\hat u=1-n_S/N$（$N=n_G+n_S+n_A$）。$u$ が固定なら
+      $\hat g=u\,n_G/(n_G+n_A)$、$g$ が固定なら $\hat u=(n_A+g\,n_S)/(n_A+n_S)$。スロットを共有する群で、もう一方の
+      漸近線の固定値が違うときは平均を使う。閉形式は範囲の内側にクリップし、$Q^{\mathrm{mix}}$ と項目の事前分布の
+      和に対する今のマスク付き Newton（§15.2）の開始点にする。ただし、その目的関数を下げない場合に限る。
+      事前分布がなければ、Newton は漸近線を動かさずに（ヘッセ行列はブロック対角で、漸近線の勾配は 0）
+      $(\mathbf a,d)$ を推定する。$g$ や $u$ に事前分布があれば、Newton が更新を仕上げる。したがってどの M-step も
+      $Q^{\mathrm{mix}}$ を下げず、EM は単調のまま（一般化 EM）。
+    - **適用範囲。** `FourPLKernel` の項目の、項目ごとの M-step だけ。項目間で結ばれた項目（§16.1）とほかの
+      項目モデルは通常の目的関数のまま。2 つの補完は 1 つの完全データモデルにまとまるので、混在しても EM は
+      単調。`m_step_scale` と `squarem` はこれまでどおり使える。
+    - **速さ（benchmarks/results/2026-11-28-emm-3pl.md）。** 欠測変数が増えるので、EM の収束率が 1 に近づく。
+      `"joint"` と比べて、SQUAREM の有無にかかわらず反復回数は 4〜60 倍、実行時間は 3〜40 倍になった。同じ `tol`
+      では最大値から遠い点で止まる。小標本の 3PL の複製シミュレーション（$N\in\{500,1000\}$、$J\in\{10,20\}$）でも、
+      `"joint"` より多く収束することはなかった。Zheng et al. (2018) が報告する安定性は MMLE/EM のソフトウェアと
+      比べたもので、§15.2 のアクティブセット Newton がすでにそれを満たしている。そのため既定は `"joint"` のまま
+      とし、`"mixture"` は比較・研究用の選択肢として残す。
+    - **JSON。** スキーマ版 10 でメソッドのキー `asymptote_m_step` を加える。`"mixture"` のときだけ書き、
+      ないときは `"joint"` として読む。
+
+50. **EM 加速の検討と Anderson 加速 EM（`BAEM(anderson=True)`、#155）**: #155 は収束の遅いモデルで EM 写像の
     評価回数を減らす 3 つの方法を提案した。それぞれを試作し、ベンチマークのケース（$[-6,6]$ 上の 61 点、
     `tol = 1e-4`、§26 の多母集団ケース）で評価回数を数えた。精度は `tol = 1e-8` の SQUAREM の推定（以下「ref」）との
     差で測る。「E 換算」は E-step と周辺対数尤度の評価の合計（どちらもほぼ同じ計算量）。
@@ -1035,7 +1072,9 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
       2PL 5000×40 30 → 18、3PL 41 → 24、2 群 56 → 34、$G=10$ 98 → 62、$G=50$ 284 → 180。反復回数と安全装置の発動回数は
       同じだった（試作）。jit した推定では、単群のケースと $G=10$ で採択されたステップは旧規則と同じ（3PL は発動が
       1 回減った）。$G=50$ と $G=200$ では弱い基準がいくつか別の候補を採り、経路が分かれる（反復 50 → 54、137 → 126。
-      下の表）。どちらも同じ `tol` で止まる。
+      下の表）。どちらも同じ `tol` で止まる。§28.1 の段階分けしたループ（1 回の通過で M-step 1 回）では、採択した
+      E-step の期待度数をループの状態に持ち、安定化の通過（段階 2）は M-step だけを行う。ループ本体が追跡するのは、
+      バックトラックの中の候補の E-step のほかは E-step と M-step が 1 つずつのまま。
     - **採用（任意）: Anderson 加速。** EM 写像に対する Anderson（1965）の混合（Fang & Saad, 2009 の type II）を
       履歴 $m=5$ で行う。EM への適用は Henderson & Varadhan（2019）と同じ。`_core.anderson` が 1 つの
       `lax.while_loop` の中で行い、式は docstring にある。
@@ -1057,7 +1096,7 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
       - *履歴の長さ.* $m=3$ は $G=50$ で評価回数が少なかったが ref から遠かった（推定値で $9\times10^{-4}$ と
         $1.2\times10^{-4}$）。ほかのケースでは $m=5$ が同等以上。$m$ は定数（`ANDERSON_MEMORY`）で、オプションにしない。
       - *API.* `BAEM.anderson: bool = False`。`squarem=True` と同時に指定すると `SpecificationError`。JSON の
-        schema version 10 で method に `anderson` キーを足す（古いファイルは `false` として読む）。テストは
+        schema version 11 で method に `anderson` キーを足す（古いファイルは `false` として読む）。テストは
         `tests/test_anderson.py`（ランダムな 2PL / Rasch / GRM / 3PL / GPCM で単調、遅い V ケース 4 つで `tol = 1e-9`
         の通常の EM と同じ不動点に半分未満の評価回数で到達、V11 の 3PL/4PL と V6 の EH が各モジュールの許容誤差で
         mirt と一致）。
@@ -3086,6 +3125,62 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
    上の Newton ステップで磨き、R の Richardson Hessian による SE、mirt の Oakes SE、`probtrace()` から R で計算した EAP、
    群の推定値で固定した同じ `customGroup` の 1 群 mirt オブジェクトでの `itemfit()` による群ごとの S-X2 を記録する。
 
+## 28. 初回実行: コンパイルと前処理（#154）
+
+16 コアの共有 x86 Linux マシンで 2 コアに固定（`taskset -c 8,9`）、求積点 61、`TOL = 1e-4`。数値はすべて新しい
+プロセスでの測定。ここでの初回の推定は 4〜17 秒かかり、そのほとんどが JAX のトレースと XLA のコンパイルである。
+Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
+
+1. **SQUAREM: ループの 1 回で EM 写像を 1 回（採用）。** #154 より前の SQUAREM の `while_loop` 本体には EM 写像
+   $F$（E-step と M-step）が 3 つあった: $\theta_1=F(\theta_0)$、$\theta_2=F(\theta_1)$、安定化の $F(\theta')$。
+   それに安全策の対数事後密度も加わる。XLA はそれぞれを別々にコンパイルするので、SQUAREM のコンパイルは通常の EM より
+   2.9〜4.5 秒長かった。ループは 1 回の繰り返しで EM 写像を 1 回だけ評価し、状態（`_SquaremState`）に `phase`
+   （0, 1, 2 = 3 つの評価のどれが次か）を持つ。phase 0 は $\theta_1$ と $\theta_0$ での対数尤度・対数事後密度を記録する。
+   phase 1 は $r,s,v$、ステップ長、バックトラックした候補を以前とまったく同じに作り（§4.6）、$\theta'$ を phase 2 に
+   渡すか $\theta_2$ を採る（フォールバック、評価 2 回）。phase 2 は $F(\theta')$ を採る（評価 3 回）。SQUAREM の 1 反復は
+   phase 1（フォールバック）か 2 でだけ終わり、そのときだけ反復数・変化量・履歴を更新して（ほかの回は `mode="drop"` で
+   書かない）停止規則を調べる。計算とその順序は 3 つのコピーを持つ本体と同じなので、推定値・履歴・反復数・評価回数は
+   変わらない（テストの SQUAREM のテストと mirt との照合はそのまま通る）。EH 版（`_squarem_eh`、§15.36）も
+   $(\eta,\sqrt w)$ で同じことをする。コンパイル時間（トレース + lower + XLA、2 回の測定）:
+
+   | ケース | 通常の EM | 変更前の SQUAREM | 変更後の SQUAREM |
+   |---|---|---|---|
+   | 2PL 1000 × 20 | 3.7〜3.8 秒 | 6.6〜7.0 秒 | 4.3〜4.9 秒 |
+   | GRM(4) 2000 × 20 | 4.9〜5.7 秒 | 8.4〜10.0 秒 | 4.3〜4.6 秒 |
+   | 2 群 2PL 6000 × 30 | 5.0〜6.2 秒 | 8.6〜10.7 秒 | 6.6〜8.3 秒 |
+
+   HLO のテキストの大きさは通常の EM の 2.4 倍から 1.2〜1.3 倍になる。ウォームの時間はノイズの範囲で変わらない
+   （ループの回数は最大 3 倍になり、各回に `lax.switch` がある）。
+   - **不採用: EM 写像を入れ子の `jax.jit` のサブルーチンにする**（#154 の提案）。JAX はサブルーチンを 1 回だけ
+     トレース・lower する（トレース + lower が0.9〜1.4 秒短くなる）が、XLA の CPU のパイプラインは最適化の前に
+     呼び出しをすべてインライン展開するので、XLA の時間は変わらなかった（2PL 4.8〜5.2 秒 対 4.9〜5.2 秒、
+     2 群 8.0〜10.6 秒 対 6.2〜7.8 秒）。サブルーチンの要らない phase 付きのループで置き換えた。
+2. **`enable_compilation_cache(path=None, *, min_compile_time=0.0)`（採用、明示的に呼んだときだけ）。** flexpyirt の
+   import は JAX の設定に触れない（CLAUDE.md 原則 4）。この公開関数が、`jax_compilation_cache_dir`（既定は OS の
+   ユーザーキャッシュのディレクトリの下の `flexpyirt/jax`）と `jax_persistent_cache_min_compile_time_secs`（既定 0。
+   JAX の 1 秒のしきい値では flexpyirt のプログラムの多くが書かれない）を設定する明示的な呼び出しである。同じ形の
+   あとのプロセスはコンパイル済みの実行ファイルを読み込み、結果はビット単位で同じ（2 つのプロセスを走らせて比べる
+   テストがある）。キャッシュのキーには形が入るので、パディング後のパターン数（§4.1）や群の数が違えばコンパイルし直す。
+   JAX はディレクトリを最初にキャッシュを読み書きするときに読むので、ほかの JAX のコードがコンパイルしたあとでも
+   効く（テストで確認）。呼ぶ前にコンパイルしたプログラムは書かれない。CI は自分の `JAX_COMPILATION_CACHE_DIR` を使い続ける（CONTRIBUTING.md）。
+3. **パックした行でのパターン圧縮（採用）。** `compress_patterns` は `np.unique(np.column_stack([group, y]), axis=0)` で
+   $(N, J+1)$ の行を構造化レコードとして並べ替えていた。各列を最小値だけずらし、
+   $b_c=\lceil\log_2(\max_c-\min_c+1)\rceil$ ビット（最低 1）のビットフィールドとして上位から `uint64` の語に詰める
+   （`_pack_rows`）。欠測のある 2 値項目は 2 ビットで、1 語に 32 項目入る。詰め方は単射で順序を保つので、1 語なら
+   `np.unique`、複数語なら `lexsort` で、以前とまったく同じ一意な行・順序・度数・逆引きが得られる（ハッシュではないので
+   衝突の確認は要らない）。Hypothesis のテストで以前の実装と比べる。ベンチマークのデータ（N ≤ 40 000、J ≤ 40）での
+   短縮は 10〜40 ms で、$N$ と $J$ とともに大きくなる。
+4. **多数の群での前処理（採用）。** $G=200$（`manygroups_2pl_g200`、40 000 行）で `prepare` + `compile_problem` は
+   1.2 秒かかっていた。重い箇所は #154 が挙げたところではなかった。`coerce_groups` は $N$ 個のラベルの集合を群ごとに
+   作り直していた（0.69 秒。ラベルを 1 回 `np.unique` して異なるものだけを引くようにした）。`_check_identification` は
+   群ごとに表を絞り込み、自由パラメータの id について pandas の `groupby` を回していた（0.59 秒。群の番号の NumPy 配列、
+   union-find のための（free id, 群）の組の `np.unique` 1 回、アンカー 1 つの警告のための `bincount` にした）。
+   `build_table` は項目の行を 1 回だけ作って群ごとに繰り返し（固定値・事前分布・初期値は項目とパラメータで決まり、
+   群によらない）、行ごとの `dict` ではなく列で組み立てる（0.16 秒 → 0.12 秒）。合計 1.2 秒 → 0.52 秒。パラメータ表、
+   コンパイルしたすべての配列、識別のエラーと警告は 16 のモデル（1 群と多群、EH、Davidian、事前分布、項目間の等値、
+   2 因子）で以前と同一。`compile_problem` の（群, 項目, パラメータ）ごとのループ（$G=200$ で 0.1 秒）はそのままにした。
+   残りのコストは多くの小さな検査に散らばり、どれも 0.16 秒以下で、数秒のコンパイルに比べて小さい。
+
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
@@ -3248,6 +3343,7 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
 - Zhang, D., & Davidian, M. (2001). Linear mixed models with flexible distributions of random effects for longitudinal data. *Biometrics*, 57, 795–802.
 - Zhang, J. (2007). Conditional covariance theory and DETECT for polytomous items. *Psychometrika*, 72(1), 69–91.
 - Zhang, J., & Stout, W. (1999). The theoretical DETECT index of dimensionality and its application to approximate simple structure. *Psychometrika*, 64(2), 213–249.
+- Zheng, C., Meng, X., Guo, S., & Liu, Z. (2018). Expectation-maximization-maximization: A feasible MLE algorithm for the three-parameter logistic model based on a mixture modeling reformulation. *Frontiers in Psychology*, 8, 2302. https://doi.org/10.3389/fpsyg.2017.02302
 - Zieky, M. (1993). Practical questions in the use of DIF statistics in test development. In P. W. Holland & H. Wainer (Eds.), *Differential Item Functioning* (pp. 337–347). Erlbaum.
 - Zumbo, B. D. (1999). *A Handbook on the Theory and Methods of Differential Item Functioning (DIF): Logistic Regression Modeling as a Unitary Framework for Binary and Likert-Type (Ordinal) Item Scores*. Directorate of Human Resources Research and Evaluation, Department of National Defense (Canada).
 - Zumbo, B. D., & Thomas, D. R. (1997). *A Measure of Effect Size for a Model-Based Approach for Studying DIF*. Edgeworth Laboratory for Quantitative Behavioral Science, University of Northern British Columbia.

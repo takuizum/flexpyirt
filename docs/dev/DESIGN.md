@@ -266,9 +266,9 @@ $$Q_j(\xi_j)=\sum_g\sum_q\sum_k \bar r_{gjkq}\log P_{jk}(\theta_q;\xi_j^{(g)})\;
   posterior than $\theta_1$, $\alpha$ is stepped back towards $-1$ up to a fixed number of halvings;
   if still unacceptable, $\theta_2$ is used directly, guaranteeing monotone log posterior
   (§15.11–§15.12, §15.17). The candidate's log posterior comes from its own E-step, which the
-  stabilizing EM step reuses (#155, §15.49).
+  stabilizing EM step reuses (#155, §15.50).
   SQUAREM always works on the natural scale, whatever `m_step_scale` is (§15.47).
-- **Anderson acceleration** via `BAEM(anderson=True)` (#155, §15.49; default `False`, exclusive
+- **Anderson acceleration** via `BAEM(anderson=True)` (#155, §15.50; default `False`, exclusive
   with `squarem`): memory 5 on the unconstrained scale of §15.47, one EM map evaluation per
   iteration, a restart from the plain EM step when a candidate leaves the bounds or lowers the log
   posterior, and a stopping rule that needs two accelerated iterates below `tol`.
@@ -471,7 +471,8 @@ data-independent shapes (§15.21).
   - **SQUAREM trade-off**: `BAEM(squarem=True)` reduces EM evaluations by 33–69% and warm EM time
     (`0.38×–0.90×` of plain EM on every case, biggest gains on 2-group 2PL and 3PL), but adds
     ~0.05–0.4 s of cold compilation overhead (more with Oakes SE on `20000 × 40`). The default (`squarem=False`) is kept unchanged pending a maintainer
-    decision on cold vs. warm/slow-model priority.
+    decision on cold vs. warm/slow-model priority. #154 made the SQUAREM loop hold one EM map and removed most of this
+    extra compile time (§28.1).
 
 ## 10. Errors and warnings
 - `SpecificationError`: inconsistent specification (fixing an unknown item, wrong number of
@@ -829,7 +830,7 @@ data-independent shapes (§15.21).
     the new rule does not need. The reference $\ell(\theta_1)$ is free (the E-step at
     $\theta_1$ computes it) and still at least $\ell(\theta_0)$, so monotonicity is unchanged. On
     the single-group benchmark cases and $G=10$ the accepted steps were the same as before (one
-    fewer safeguard on `3pl_n5000_j30`); on $G=50$ and $G=200$ the paths differ (§15.49).
+    fewer safeguard on `3pl_n5000_j30`); on $G=50$ and $G=200$ the paths differ (§15.50).
 13. **SQUAREM API default, history, and warnings**: `BAEM(squarem: bool = False)` keeps plain EM
     as the default in M3 because wall-time benchmarks against mirt (including JIT overhead and
     small- vs. large-problem trade-offs) are scheduled later in M3. The stopping rule stays
@@ -1443,7 +1444,50 @@ data-independent shapes (§15.21).
       positive and finite). JSON registers it as `"LogitNormalPrior"` with keys `mean_logit` and
       `sd_logit` (schema version 8).
 
-49. **EM acceleration study and Anderson-accelerated EM (`BAEM(anderson=True)`, #155)**:
+49. **Optional mixture (EMM) M-step for 3PL / 4PL items (`BAEM(asymptote_m_step="mixture")`, #165, V58)**:
+    Zheng, Meng, Guo & Liu (2018) write the 3PL as a mixture: a response is a guess (correct with
+    probability 1) or an ability-based response ($P^*=\sigma(z)$, $z=\mathbf a^\top\boldsymbol\theta+d$).
+    A third state, a slip (incorrect with probability 1), extends this to the 4PL. The
+    states are chosen independently of $\boldsymbol\theta$ with probabilities $g$, $1-u$ and $u-g$, so
+    $P(y=1\mid\boldsymbol\theta)=g+(u-g)P^*$ as in §15.1.
+    - **E-step.** The state is a second missing variable. Its posterior at node $q$, given the response
+      and the previous iterate $\xi'$, is $\omega^G_q=g'/P'_{1q}$ (correct responses) and
+      $\omega^S_q=(1-u')/P'_{0q}$ (incorrect responses). With the usual expected counts
+      $\bar r_{kq}$ (§4.3), the expected state counts are $n_G=\sum_q\bar r_{1q}\omega^G_q$,
+      $n_S=\sum_q\bar r_{0q}\omega^S_q$, $s_{1q}=\bar r_{1q}(1-\omega^G_q)$,
+      $s_{0q}=\bar r_{0q}(1-\omega^S_q)$ and $n_A=\sum_q(s_{1q}+s_{0q})$. They come from the existing
+      counts and $\xi'$, so the E-step does not change; only the item's M-step objective does.
+    - **M-step objective.**
+      $$Q^{\mathrm{mix}}(\xi\mid\xi')=n_G\log g+n_S\log(1-u)+n_A\log(u-g)+\sum_q\big[s_{1q}\log\sigma(z_q)+s_{0q}\log\sigma(-z_q)\big].$$
+      The asymptote part and the weighted 2PL part are separate, and both are concave. Its gradient
+      at $\xi=\xi'$ equals that of the usual $Q$ (Fisher's identity), so the fixed points, the
+      maximum, the priors and the standard errors (always from the observed-data likelihood, §4.8)
+      are unchanged.
+    - **Closed-form asymptotes, then Newton.** For slots shared across groups, the state counts are
+      summed over those groups. With both asymptotes free, $\hat g=n_G/N$ and $\hat u=1-n_S/N$
+      ($N=n_G+n_S+n_A$). With $u$ fixed, $\hat g=u\,n_G/(n_G+n_A)$; with $g$ fixed,
+      $\hat u=(n_A+g\,n_S)/(n_A+n_S)$. If the groups sharing a slot have different fixed values of the
+      other asymptote, their mean is used. The closed form, clipped strictly inside the bounds, is
+      the start of the existing masked Newton (§15.2) on $Q^{\mathrm{mix}}$ plus the item's priors,
+      and is kept only if it does not lower that objective. Without priors the Newton steps then
+      leave the asymptotes in place (the Hessian is block diagonal and their gradient is zero) and
+      fit $(\mathbf a,d)$. A prior on $g$ or $u$ makes the Newton steps finish the update. Each
+      M-step therefore never lowers $Q^{\mathrm{mix}}$, which keeps EM monotone (generalized EM).
+    - **Scope.** Only the item-wise M-step of `FourPLKernel` items. Items linked across items
+      (§16.1) keep the usual objective, and so do other item models. The two augmentations combine
+      into one complete-data model, so mixing them keeps EM monotone. `m_step_scale` and
+      `squarem` work as before.
+    - **Speed (benchmarks/results/2026-11-28-emm-3pl.md).** The extra missing variable makes the EM
+      rate closer to 1: 4–60× more iterations and 3–40× the wall time of `"joint"`, with or without
+      SQUAREM. At the same `tol` the fit stops farther from the maximum. In replicated small-sample
+      3PL simulations ($N\in\{500,1000\}$, $J\in\{10,20\}$) it did not converge more often than
+      `"joint"`. The stability reported by Zheng et al. (2018) is relative to MMLE/EM software, and
+      the active-set Newton of §15.2 already provides it. Hence `"joint"` stays the default, and
+      `"mixture"` is kept as an option for comparison and research.
+    - **JSON.** Schema version 10 adds the method key `asymptote_m_step`. It is written only when it
+      is `"mixture"`; when absent it reads as `"joint"`.
+
+50. **EM acceleration study and Anderson-accelerated EM (`BAEM(anderson=True)`, #155)**:
     #155 proposed three ways to cut EM map evaluations on slowly converging models. Each was
     prototyped and counted on the benchmark cases (61 points on $[-6,6]$, `tol = 1e-4`; the
     many-group cases of §26). Accuracy is measured against a SQUAREM fit at `tol = 1e-8`
@@ -1457,7 +1501,10 @@ data-independent shapes (§15.21).
       in the prototype. In the jitted fits the accepted steps are those of the old rule on the
       single-group cases and $G=10$ (one fewer safeguard on 3PL); on $G=50$ and $G=200$ the
       weaker reference accepts a few different candidates and the paths diverge (50 → 54 and
-      137 → 126 iterations, table below), ending at the same `tol`.
+      137 → 126 iterations, table below), ending at the same `tol`. In the phased loop of §28.1
+      (one M-step per pass), the counts of the accepting E-step are carried in the loop state and
+      the stabilizing pass (phase 2) runs only the M-step, so the loop body still traces one
+      E-step and one M-step besides the candidate's E-step in the backtracking loop.
     - **Adopted (opt-in): Anderson acceleration.** Anderson (1965) mixing, type II (Fang & Saad,
       2009), of the EM map with memory $m=5$, as used for EM by Henderson & Varadhan (2019).
       `_core.anderson`, inside one `lax.while_loop`; the formula is in its docstring.
@@ -1487,7 +1534,7 @@ data-independent shapes (§15.21).
         ($9\times10^{-4}$ vs $1.2\times10^{-4}$ in the estimates); $m=5$ was better or equal on
         the other cases. $m$ is a constant (`ANDERSON_MEMORY`), not an option.
       - *API.* `BAEM.anderson: bool = False`; `squarem=True` together with it is a
-        `SpecificationError`. JSON schema version 10 adds the method key `anderson` (older files
+        `SpecificationError`. JSON schema version 11 adds the method key `anderson` (older files
         read as `false`). Tests: `tests/test_anderson.py` (monotone on random 2PL / Rasch / GRM /
         3PL / GPCM problems, the plain-EM fixed point at `tol = 1e-9` with less than half the
         evaluations on four slow V cases, and V11 3PL/4PL and V6 EH against mirt at those
@@ -4039,6 +4086,76 @@ data-independent shapes (§15.21).
    SEs, EAPs computed in R from `probtrace()`, and S-X2 per group from `itemfit()` on single-group
    mirt objects with the same `customGroup` fixed at the group's estimates.
 
+## 28. Cold start: compilation and preprocessing (#154)
+
+Measured on a shared 16-core x86 Linux machine pinned to two cores (`taskset -c 8,9`), 61
+quadrature points, `TOL = 1e-4`; each number is a fresh process. Cold fits there take 4–17 s,
+almost all of it JAX tracing and XLA compilation; Python preprocessing is 0.05–0.1 s for one or
+two groups.
+
+1. **SQUAREM: one EM map per loop pass (adopted).** Before #154 the SQUAREM `while_loop` body
+   contained three copies of the EM map $F$ (E-step and M-step): $\theta_1=F(\theta_0)$,
+   $\theta_2=F(\theta_1)$ and the stabilizing $F(\theta')$, plus the log posterior of the
+   safeguard. XLA compiles each copy separately, so SQUAREM compiled 2.9–4.5 s longer than plain
+   EM. The loop now runs one EM map evaluation per pass and keeps a `phase`
+   (0, 1, 2 = which of the three evaluations is next) in its state (`_SquaremState`):
+   phase 0 stores $\theta_1$ and the log-likelihood and log posterior at $\theta_0$; phase 1 forms
+   $r,s,v$, the step length and the backtracked candidate exactly as before (§4.6) and either
+   sends $\theta'$ to phase 2 or accepts $\theta_2$ (fallback, 2 evaluations); phase 2 accepts
+   $F(\theta')$ (3 evaluations). An iteration ends only in phase 1 (fallback) or 2, and only then
+   are the iteration counter, the change and the histories updated (`mode="drop"` writes for the
+   other passes) and the stopping rule checked. The arithmetic and its order are those of the
+   three-copy body, so estimates, histories, iteration and evaluation counts are unchanged (the
+   test suite's SQUAREM tests and mirt comparisons pass unchanged). The EH variant
+   (`_squarem_eh`, §15.36) does the same on $(\eta,\sqrt w)$. Compile time (trace + lower + XLA,
+   two repetitions):
+
+   | case | plain EM | SQUAREM before | SQUAREM after |
+   |---|---|---|---|
+   | 2PL 1000 × 20 | 3.7–3.8 s | 6.6–7.0 s | 4.3–4.9 s |
+   | GRM(4) 2000 × 20 | 4.9–5.7 s | 8.4–10.0 s | 4.3–4.6 s |
+   | 2-group 2PL 6000 × 30 | 5.0–6.2 s | 8.6–10.7 s | 6.6–8.3 s |
+
+   HLO text size drops from 2.4× to 1.2–1.3× that of plain EM. Warm time is unchanged within
+   noise (the loop runs up to three times as many passes, each with a `lax.switch`).
+   - **Rejected: the EM map as a nested `jax.jit` subroutine** (the proposal in #154). JAX traces
+     and lowers the subroutine once (trace + lower 0.9–1.4 s shorter), but XLA's CPU pipeline
+     inlines every call before optimizing, so XLA time did not change (2PL 4.8–5.2 s vs 4.9–5.2 s,
+     2-group 8.0–10.6 s vs 6.2–7.8 s). Superseded by the phased loop, which needs no subroutine.
+2. **`enable_compilation_cache(path=None, *, min_compile_time=0.0)` (adopted, opt-in).** Importing
+   flexpyirt never touches the JAX configuration (CLAUDE.md principle 4); this public function is
+   the explicit call that sets `jax_compilation_cache_dir` (default: the OS user cache directory
+   plus `flexpyirt/jax`) and `jax_persistent_cache_min_compile_time_secs` (default 0, because
+   JAX's 1 s threshold skips most of flexpyirt's programs). A later process with the same shapes
+   loads the compiled executables; results are bit-identical (a test runs two processes and
+   compares). The cache key includes the shapes, so a different padded pattern count (§4.1) or
+   group count compiles again. JAX reads the directory when it first writes or reads an entry, so the
+   call also works after other JAX code has compiled (tested); programs compiled before the call
+   are not written. CI keeps its own `JAX_COMPILATION_CACHE_DIR` (CONTRIBUTING.md).
+3. **Pattern compression on packed rows (adopted).** `compress_patterns` used
+   `np.unique(np.column_stack([group, y]), axis=0)`, which sorts the $(N, J+1)$ rows as
+   structured records. Each column is now shifted by its minimum and packed as a bit field of
+   $b_c=\lceil\log_2(\max_c-\min_c+1)\rceil$ bits (at least 1) into `uint64` words, most
+   significant first (`_pack_rows`): binary items with missing values take 2 bits, 32 items per
+   word. The packing is injective and order preserving, so `np.unique` on one word (or `lexsort`
+   on several) gives exactly the old unique rows, order, counts and inverse (no hashing, so no
+   collisions to check). Hypothesis tests compare with the old implementation. The gain is
+   10–40 ms on the benchmark data (N ≤ 40 000, J ≤ 40); it grows with $N$ and $J$.
+4. **Preprocessing at many groups (adopted).** At $G=200$ (`manygroups_2pl_g200`, 40 000 rows)
+   `prepare` + `compile_problem` took 1.2 s. The two hot spots were not the ones #154 named:
+   `coerce_groups` rebuilt a set of all $N$ labels once per group (0.69 s; now one `np.unique`
+   of the labels and a lookup of the distinct ones), and `_check_identification` filtered the
+   table once per group and iterated a pandas `groupby` over the free ids (0.59 s; now NumPy
+   arrays of group codes, one `np.unique` of the (free id, group) pairs for the union-find, and a
+   `bincount` for the single-anchor warning). `build_table` now builds the item rows once and
+   repeats them per group (they depend only on the item: fixed values, priors and starting values
+   are keyed by item and parameter) as columns instead of one `dict` per row (0.16 s → 0.12 s).
+   Total 1.2 s → 0.52 s; the parameter table, every compiled array, the identification errors and
+   warnings are identical to before on 16 models (one and several groups, EH, Davidian, priors,
+   equal-across-items, two factors). `compile_problem`'s per-(group, item, parameter) loop
+   (0.1 s at $G=200$) was left as it is: the remaining costs are spread over many small checks,
+   each at most 0.16 s, next to several seconds of compilation.
+
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
@@ -4201,6 +4318,7 @@ data-independent shapes (§15.21).
 - Zhang, D., & Davidian, M. (2001). Linear mixed models with flexible distributions of random effects for longitudinal data. *Biometrics*, 57, 795–802.
 - Zhang, J. (2007). Conditional covariance theory and DETECT for polytomous items. *Psychometrika*, 72(1), 69–91.
 - Zhang, J., & Stout, W. (1999). The theoretical DETECT index of dimensionality and its application to approximate simple structure. *Psychometrika*, 64(2), 213–249.
+- Zheng, C., Meng, X., Guo, S., & Liu, Z. (2018). Expectation-maximization-maximization: A feasible MLE algorithm for the three-parameter logistic model based on a mixture modeling reformulation. *Frontiers in Psychology*, 8, 2302. https://doi.org/10.3389/fpsyg.2017.02302
 - Zieky, M. (1993). Practical questions in the use of DIF statistics in test development. In P. W. Holland & H. Wainer (Eds.), *Differential Item Functioning* (pp. 337–347). Erlbaum.
 - Zumbo, B. D. (1999). *A Handbook on the Theory and Methods of Differential Item Functioning (DIF): Logistic Regression Modeling as a Unitary Framework for Binary and Likert-Type (Ordinal) Item Scores*. Directorate of Human Resources Research and Evaluation, Department of National Defense (Canada).
 - Zumbo, B. D., & Thomas, D. R. (1997). *A Measure of Effect Size for a Model-Based Approach for Studying DIF*. Edgeworth Laboratory for Quantitative Behavioral Science, University of Northern British Columbia.

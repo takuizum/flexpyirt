@@ -1,4 +1,4 @@
-"""Anderson-accelerated EM, ``BAEM(anderson=True)`` (DESIGN.md §15.49, #155).
+"""Anderson-accelerated EM, ``BAEM(anderson=True)`` (DESIGN.md §15.50, #155).
 
 Checks: settings and JSON, monotone log posterior on random problems, the same fixed point as
 plain EM with far fewer EM map evaluations, and agreement with the R mirt references of the 3PL /
@@ -62,11 +62,11 @@ def test_json_round_trip_and_old_schema(tmp_path: Path) -> None:
     path = tmp_path / "fit.json"
     res.to_json(path)
     payload = json.loads(path.read_text())
-    assert payload["schema_version"] == SCHEMA_VERSION == 10
+    assert payload["schema_version"] == SCHEMA_VERSION == 11
     assert payload["method"]["anderson"] is True
     assert FitResult.from_json(path)._method == res._method
 
-    old = dict(payload, schema_version=9)
+    old = dict(payload, schema_version=10)
     old["method"] = {k: v for k, v in payload["method"].items() if k != "anderson"}
     old_path = tmp_path / "old.json"
     old_path.write_text(json.dumps(old))
