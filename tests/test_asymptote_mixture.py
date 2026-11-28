@@ -209,12 +209,28 @@ def test_json_round_trip_and_default_key_absent() -> None:
         mix = fit(spec, df, method=BAEM(tol=1e-3, asymptote_m_step="mixture"), se=None)
         joint = fit(spec, df, method=BAEM(tol=1e-3), se=None)
     raw = json.loads(mix.to_json())
-    assert raw["schema_version"] == SCHEMA_VERSION == 10
+    assert raw["schema_version"] == SCHEMA_VERSION == 11
     assert raw["method"]["asymptote_m_step"] == "mixture"
     assert FitResult.from_json(mix.to_json())._method.asymptote_m_step == "mixture"
     assert "asymptote_m_step" not in json.loads(joint.to_json())["method"]
     assert FitResult.from_json(joint.to_json())._method.asymptote_m_step == "joint"
-    # A version-9 file cannot carry the key.
+    # A version-10 file (before ``anderson``) carries the key; a version-9 file cannot.
+    del raw["method"]["anderson"]
+    raw["schema_version"] = 10
+    assert FitResult.from_json(json.dumps(raw))._method.asymptote_m_step == "mixture"
     raw["schema_version"] = 9
     with pytest.raises(SpecificationError, match="asymptote_m_step"):
         FitResult.from_json(json.dumps(raw))
+
+
+@pytest.mark.slow
+def test_mixture_under_anderson_same_maximum() -> None:
+    """The mixture M-step inside Anderson-accelerated EM (DESIGN.md §15.50) keeps the maximum."""
+    df = _data_3pl()
+    spec = Model.uniform(ThreePL(), items=df.columns)
+    joint, _ = _both(spec, df)
+    method = BAEM(tol=1e-8, max_iter=20000, anderson=True, asymptote_m_step="mixture")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", FlexpyirtWarning)
+        mix = fit(spec, df, method=method, se=None)
+    _assert_same(joint, mix)

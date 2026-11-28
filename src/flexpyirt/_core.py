@@ -18,7 +18,7 @@ import jax.numpy as jnp
 import numpy as np
 from jax import Array
 
-from flexpyirt._newton import newton_ascent
+from flexpyirt._newton import _to_natural, _to_unconstrained, _transform_kind, newton_ascent
 from flexpyirt.items import (
     DichotomousKernel,
     FourPLKernel,
@@ -45,6 +45,7 @@ __all__ = [
     "GroupBlocks",
     "LatentBlock",
     "PriorBlock",
+    "anderson",
     "eap",
     "em",
     "information_hessian",
@@ -1452,6 +1453,7 @@ class _SquaremEHState(NamedTuple):
     phase: Array
     theta1: Array
     w1: Array
+    counts: ExpectedCounts
     ll0: Array
     lp0: Array
     fired: Array
@@ -1466,22 +1468,29 @@ class _SquaremEHState(NamedTuple):
     sf_hist: Array
 
 
-_PhaseOut = tuple[Array, Array, Array, Array, Array, Array, Array]
-"""EH phase outputs: next ``(x, x_w, phase)``, ``fired``, accepted ``(eta, w)``, evaluations."""
+_PhaseOut = tuple[Array, Array, Array, Array, Array, Array, Array, ExpectedCounts]
+"""EH phase outputs: next ``(x, x_w, phase)``, ``fired``, accepted ``(eta, w)``, evaluations and
+the expected counts for phase 2."""
+
+
+_SquaremPhaseOut = tuple[Array, Array, Array, Array, Array, ExpectedCounts]
+"""Phase outputs: next ``(x, phase)``, ``fired``, accepted ``eta``, evaluations, phase-2 counts."""
 
 
 class _SquaremState(NamedTuple):
-    r"""Loop state of :func:`squarem`: one EM map evaluation per pass (DESIGN.md §28.1).
+    r"""Loop state of :func:`squarem`: one M-step per pass (DESIGN.md §28.1, §15.12).
 
     ``phase`` 0, 1, 2 is the EM map evaluation about to run: :math:`F(\theta_0)`,
     :math:`F(\theta_1)` or the stabilizing :math:`F(\theta')`; ``x`` is its input and ``eta``
-    the iterate :math:`\theta_0` of the current SQUAREM iteration.
+    the iterate :math:`\theta_0` of the current SQUAREM iteration. ``counts`` holds the expected
+    counts of the E-step at an accepted :math:`\theta'`, so that phase 2 runs only the M-step.
     """
 
     eta: Array
     x: Array
     phase: Array
     theta1: Array
+    counts: ExpectedCounts
     ll0: Array
     lp0: Array
     fired: Array
@@ -1494,6 +1503,13 @@ class _SquaremState(NamedTuple):
     ch_hist: Array
     ev_hist: Array
     sf_hist: Array
+
+
+def _zero_counts(prob: CompiledProblem, eta: Array) -> ExpectedCounts:
+    """Zero :class:`ExpectedCounts` of the shape ``e_step(prob, eta)`` returns (not evaluated)."""
+    shapes = jax.eval_shape(lambda e: e_step(prob, e)[0], eta)
+    zeros: ExpectedCounts = jax.tree.map(lambda sd: jnp.zeros(sd.shape, sd.dtype), shapes)
+    return zeros
 
 
 def _eta_bounds(prob: CompiledProblem, eta: Array) -> tuple[Array, Array]:
@@ -1631,22 +1647,6 @@ def _eh_unpack(
     return eta, w
 
 
-def _em_map_eh(
-    prob: CompiledProblem,
-    eta: Array,
-    eh_w: Array,
-    n_newton: int,
-    unconstrained: bool,
-    mixture: bool = False,
-) -> tuple[Array, Array, Array, Array]:
-    """One EH EM map evaluation ``F(eta, w)`` plus the log-likelihood and log posterior there."""
-    prob_t = _with_eh_weights(prob, eh_w)
-    counts, ll = e_step(prob_t, eta)
-    lp = ll + log_prior(prob_t, eta)
-    new_eta, new_w = _m_step_eh(prob_t, eta, counts, n_newton, unconstrained, mixture)
-    return new_eta, new_w, ll, lp
-
-
 def _squarem_eh(
     prob: CompiledProblem,
     eta0: Array,
@@ -1670,37 +1670,31 @@ def _squarem_eh(
     one = jnp.asarray(1, dtype=jnp.int32)
     two = jnp.asarray(2, dtype=jnp.int32)
     three = jnp.asarray(3, dtype=jnp.int32)
+    nan_scalar = jnp.asarray(jnp.nan, eta0.dtype)
 
-    def _eval_lp_pair(eta: Array, eh_w: Array) -> Array:
-        return log_posterior(_with_eh_weights(prob, eh_w), eta)
-
-    def _em_once(eta: Array, eh_w: Array) -> tuple[Array, Array, Array, Array]:
-        mapped: tuple[Array, Array, Array, Array] = _em_map_eh(
-            prob, eta, eh_w, n_newton, unconstrained, mixture
-        )
-        return mapped
-
-    def _is_acceptable(cand: Array, lp_ref: Array) -> Array:
+    def _in_bounds(cand: Array) -> Array:
         eta_c = cand[:n_free]
         z_c = cand[n_free:]
         items_ok = jnp.all(jnp.isfinite(eta_c) & (eta_c > lower) & (eta_c < upper))
-        z_ok = jnp.all(jnp.isfinite(z_c)) & jnp.any(z_c != 0.0)
-        in_bounds = items_ok & z_ok
-
-        def _eval_lp(c: Array) -> Array:
-            e_c, w_c = _eh_unpack(prob, c, n_free, n_groups, n_nodes)
-            lp_c = _eval_lp_pair(e_c, w_c)
-            return jnp.isfinite(lp_c) & (lp_c >= lp_ref)
-
-        accepted: Array = jax.lax.cond(in_bounds, _eval_lp, lambda _: jnp.asarray(False), cand)
-        return accepted
+        return items_ok & jnp.all(jnp.isfinite(z_c)) & jnp.any(z_c != 0.0)
 
     def cond(state: _SquaremEHState) -> Array:
         return (state.phase != 0) | ((state.it < max_iter) & (state.change >= tol))
 
     def body(state: _SquaremEHState) -> _SquaremEHState:
-        # One EM map evaluation per pass, as in :func:`squarem` (DESIGN.md §28.1).
-        y_eta, y_w, ll, lp = _em_once(state.x, state.x_w)
+        # One M-step per pass, as in :func:`squarem` (DESIGN.md §28.1); phase 2 reuses the
+        # E-step of the accepted candidate (§15.12).
+        prob_x = _with_eh_weights(prob, state.x_w)
+
+        def _fresh(x: Array) -> tuple[ExpectedCounts, Array, Array]:
+            counts_x, ll_x = e_step(prob_x, x)
+            return counts_x, ll_x, ll_x + log_prior(prob_x, x)
+
+        def _stored(_x: Array) -> tuple[ExpectedCounts, Array, Array]:
+            return state.counts, nan_scalar, nan_scalar
+
+        counts, ll, lp = jax.lax.cond(state.phase == 2, _stored, _fresh, state.x)
+        y_eta, y_w = _m_step_eh(prob_x, state.x, counts, n_newton, unconstrained, mixture)
         is_first = state.phase == 0
         eta1 = jnp.where(is_first, y_eta, state.theta1)
         w1 = jnp.where(is_first, y_w, state.w1)
@@ -1709,10 +1703,11 @@ def _squarem_eh(
         no = jnp.asarray(False)
 
         def _after_first(_unused: None) -> _PhaseOut:
-            return y_eta, y_w, one, no, state.eta, state.eh_w, zero
+            return y_eta, y_w, one, no, state.eta, state.eh_w, zero, state.counts
 
         def _after_second(_unused: None) -> _PhaseOut:
             eta2, w2 = y_eta, y_w
+            lp1, counts1 = lp, counts
             v0 = _eh_pack(state.eta, state.eh_w)
             v1 = _eh_pack(eta1, w1)
             v2 = _eh_pack(eta2, w2)
@@ -1725,54 +1720,70 @@ def _squarem_eh(
             raw_alpha = jnp.where(has_v, -r_norm / jnp.where(has_v, v_norm, 1.0), -1.0)
             alpha = jnp.where(jnp.isfinite(raw_alpha), jnp.minimum(raw_alpha, -1.0), -1.0)
 
-            def _extrapolate(_unused: None) -> tuple[Array, Array, Array]:
-                lp2 = _eval_lp_pair(eta2, w2)
-                lp_ref = jnp.maximum(lp2, lp0)
+            def _trial(cand: Array, delta: Array) -> tuple[Array, Array, Array, ExpectedCounts]:
+                """E-step at a candidate (``delta == 0`` is the EM image ``v2``, accepted)."""
+                e_c, w_c = _eh_unpack(prob, cand, n_free, n_groups, n_nodes)
+                ok_bounds = _in_bounds(cand) & jnp.all(jnp.isfinite(w_c))
 
-                def backtrack_cond(bt: tuple[Array, Array, Array, Array]) -> Array:
-                    k, _, ok, _ = bt
-                    return (~ok) & (k <= _SQUAREM_MAX_BACKTRACK)
+                def _evaluate(ew: tuple[Array, Array]) -> tuple[Array, ExpectedCounts]:
+                    prob_c = _with_eh_weights(prob, ew[1])
+                    counts_c, ll_c = e_step(prob_c, ew[0])
+                    lp_c = ll_c + log_prior(prob_c, ew[0])
+                    return jnp.isfinite(lp_c) & (lp_c >= lp1), counts_c
 
-                def backtrack_body(
-                    bt: tuple[Array, Array, Array, Array],
-                ) -> tuple[Array, Array, Array, Array]:
-                    k, delta, _, _ = bt
-                    cand = v2 - 2.0 * delta * s + (delta * delta) * v
-                    ok = _is_acceptable(cand, lp_ref)
-                    next_delta = jnp.where(ok, delta, 0.5 * delta)
-                    next_k = jnp.where(ok, k, k + one)
-                    return next_k, next_delta, ok, cand
+                def _out_of_bounds(_ew: tuple[Array, Array]) -> tuple[Array, ExpectedCounts]:
+                    return jnp.asarray(False), counts1
 
-                init_bt = (zero, alpha + 1.0, jnp.asarray(False), v2)
-                k_out, _, ok, cand = jax.lax.while_loop(backtrack_cond, backtrack_body, init_bt)
-                fired = k_out > zero
-                v_p = jnp.where(ok, cand, v2)
-                return v_p, ok, fired
+                ok, counts_c = jax.lax.cond(ok_bounds, _evaluate, _out_of_bounds, (e_c, w_c))
+                return (delta == 0.0) | ok, e_c, w_c, counts_c
 
-            def _no_extrapolate(_unused: None) -> tuple[Array, Array, Array]:
-                return v2, jnp.asarray(True), jnp.asarray(False)
+            def backtrack_cond(
+                bt: tuple[Array, Array, Array, Array, Array, ExpectedCounts],
+            ) -> Array:
+                k, _, ok, _, _, _ = bt
+                return (~ok) & (k <= _SQUAREM_MAX_BACKTRACK)
 
-            v_prime, do_stabilize, fired = jax.lax.cond(
-                alpha < -1.0, _extrapolate, _no_extrapolate, None
+            def backtrack_body(
+                bt: tuple[Array, Array, Array, Array, Array, ExpectedCounts],
+            ) -> tuple[Array, Array, Array, Array, Array, ExpectedCounts]:
+                k, delta, _, _, _, _ = bt
+                cand = v2 - 2.0 * delta * s + (delta * delta) * v
+                ok, e_c, w_c, counts_c = _trial(cand, delta)
+                next_delta = jnp.where(ok, delta, 0.5 * delta)
+                next_k = jnp.where(ok, k, k + one)
+                return next_k, next_delta, ok, e_c, w_c, counts_c
+
+            init_bt = (zero, alpha + 1.0, no, eta2, w2, counts1)
+            k_out, _, accepted, e_p, w_p, counts_p = jax.lax.while_loop(
+                backtrack_cond, backtrack_body, init_bt
             )
-            e_p, w_p = _eh_unpack(prob, v_prime, n_free, n_groups, n_nodes)
-            # Stabilize: evaluate F(theta') in the next pass (phase 2). Fallback: accept theta_2.
+            fired = k_out > zero
+            # Accepted: the stabilizing M-step F(theta') runs in the next pass (phase 2) from the
+            # counts of the accepting E-step. Otherwise theta_2 is accepted directly.
             return (
-                jnp.where(do_stabilize, e_p, eta2),
-                jnp.where(do_stabilize, w_p, w2),
-                jnp.where(do_stabilize, two, zero),
+                jnp.where(accepted, e_p, eta2),
+                jnp.where(accepted, w_p, w2),
+                jnp.where(accepted, two, zero),
                 fired,
-                jnp.where(do_stabilize, state.eta, eta2),
-                jnp.where(do_stabilize, state.eh_w, w2),
-                jnp.where(do_stabilize, zero, two),
+                jnp.where(accepted, state.eta, eta2),
+                jnp.where(accepted, state.eh_w, w2),
+                jnp.where(accepted, zero, two),
+                counts_p,
             )
 
         def _after_third(_unused: None) -> _PhaseOut:
-            return y_eta, y_w, zero, no, y_eta, y_w, three
+            return y_eta, y_w, zero, no, y_eta, y_w, three, state.counts
 
-        next_x, next_x_w, next_phase, fired_now, new_eta, new_w, evals_added = jax.lax.switch(
-            state.phase, (_after_first, _after_second, _after_third), None
-        )
+        (
+            next_x,
+            next_x_w,
+            next_phase,
+            fired_now,
+            new_eta,
+            new_w,
+            evals_added,
+            next_counts,
+        ) = jax.lax.switch(state.phase, (_after_first, _after_second, _after_third), None)
         fired = state.fired | fired_now
         done = evals_added > zero  # this pass ends the SQUAREM iteration
         it = state.it
@@ -1794,6 +1805,7 @@ def _squarem_eh(
             phase=next_phase,
             theta1=eta1,
             w1=w1,
+            counts=next_counts,
             ll0=ll0,
             lp0=lp0,
             fired=jnp.where(done, jnp.asarray(False), fired),
@@ -1808,7 +1820,6 @@ def _squarem_eh(
             sf_hist=state.sf_hist.at[record].set(fired, mode="drop"),
         )
 
-    nan_scalar = jnp.asarray(jnp.nan, eta0.dtype)
     w0 = prob.latent.eh_weights
     init = _SquaremEHState(
         eta=eta0,
@@ -1818,6 +1829,7 @@ def _squarem_eh(
         phase=zero,
         theta1=eta0,
         w1=w0,
+        counts=_zero_counts(prob, eta0),
         ll0=nan_scalar,
         lp0=nan_scalar,
         fired=jnp.asarray(False),
@@ -1852,15 +1864,6 @@ def _squarem_eh(
     )
 
 
-def _em_map(
-    prob: CompiledProblem, eta: Array, n_newton: int, unconstrained: bool, mixture: bool = False
-) -> tuple[Array, Array, Array]:
-    """One EM map evaluation ``F(eta)`` with the log-likelihood and log posterior at ``eta``."""
-    counts, ll = e_step(prob, eta)
-    lp = ll + log_prior(prob, eta)
-    return m_step(prob, eta, counts, n_newton, unconstrained, mixture), ll, lp
-
-
 def squarem(
     prob: CompiledProblem,
     eta0: Array,
@@ -1888,13 +1891,15 @@ def squarem(
     (DESIGN.md §15.36).
     Monotonicity and feasibility safeguard: if :math:`\theta'(\alpha)` leaves the strict parameter
     bounds ``(lower, upper)`` or gives a non-finite or lower log posterior than
-    :math:`\max(\ell_{\mathrm{post}}(\theta_2),\ell_{\mathrm{post}}(\theta_0))`, :math:`\alpha` is
+    :math:`\ell_{\mathrm{post}}(\theta_1)` (known from the E-step at :math:`\theta_1`; it is
+    :math:`\ge\ell_{\mathrm{post}}(\theta_0)` because EM is monotone), :math:`\alpha` is
     stepped back towards :math:`-1` via :math:`\alpha\leftarrow(\alpha-1)/2` (i.e.
-    :math:`\delta\leftarrow\delta/2`) up to ``_SQUAREM_MAX_BACKTRACK`` times. An accepted
-    :math:`\theta'` is followed by one stabilizing EM step :math:`\theta_{\text{new}}=F(\theta')`
-    (3 EM map evaluations); if no backtracked candidate is acceptable,
+    :math:`\delta\leftarrow\delta/2`) up to ``_SQUAREM_MAX_BACKTRACK`` times. The log posterior of
+    a candidate comes from a full E-step, whose expected counts are reused by the stabilizing EM
+    step :math:`\theta_{\text{new}}=F(\theta')` of an accepted candidate (3 EM map evaluations;
+    DESIGN.md §15.12); if no backtracked candidate is acceptable,
     :math:`\theta_{\text{new}}=\theta_2` is used directly (2 EM map evaluations). Runs entirely
-    inside ``lax.while_loop``.
+    inside ``lax.while_loop``, one M-step per pass (DESIGN.md §28.1).
     """
     if prob.latent.is_eh:
         return _squarem_eh(
@@ -1914,35 +1919,37 @@ def squarem(
     one = jnp.asarray(1, dtype=jnp.int32)
     two = jnp.asarray(2, dtype=jnp.int32)
     three = jnp.asarray(3, dtype=jnp.int32)
-
-    def _is_acceptable(cand: Array, lp_ref: Array) -> Array:
-        in_bounds = jnp.all(jnp.isfinite(cand) & (cand > lower) & (cand < upper))
-
-        def _eval_lp(c: Array) -> Array:
-            lp_c = log_posterior(prob, c)
-            return jnp.isfinite(lp_c) & (lp_c >= lp_ref)
-
-        accepted: Array = jax.lax.cond(in_bounds, _eval_lp, lambda _: jnp.asarray(False), cand)
-        return accepted
+    nan_scalar = jnp.asarray(jnp.nan, eta0.dtype)
 
     def cond(state: _SquaremState) -> Array:
         # Mid-iteration phases always continue; a new iteration starts only if not converged.
         return (state.phase != 0) | ((state.it < max_iter) & (state.change >= tol))
 
     def body(state: _SquaremState) -> _SquaremState:
-        # One EM map evaluation per pass; the phase says which one (DESIGN.md §28.1).
-        y, ll, lp = _em_map(prob, state.x, n_newton, unconstrained, mixture)
+        # One M-step per pass; the phase says which EM map evaluation (DESIGN.md §28.1). Phase 2
+        # reuses the E-step of the accepted candidate (§15.12).
+        def _fresh(x: Array) -> tuple[ExpectedCounts, Array, Array]:
+            counts_x, ll_x = e_step(prob, x)
+            return counts_x, ll_x, ll_x + log_prior(prob, x)
+
+        def _stored(_x: Array) -> tuple[ExpectedCounts, Array, Array]:
+            return state.counts, nan_scalar, nan_scalar
+
+        counts, ll, lp = jax.lax.cond(state.phase == 2, _stored, _fresh, state.x)
+        y = m_step(prob, state.x, counts, n_newton, unconstrained, mixture)
         is_first = state.phase == 0
         theta1 = jnp.where(is_first, y, state.theta1)
         ll0 = jnp.where(is_first, ll, state.ll0)
         lp0 = jnp.where(is_first, lp, state.lp0)
+        no = jnp.asarray(False)
 
-        def _after_first(_unused: None) -> tuple[Array, Array, Array, Array, Array]:
-            return y, one, jnp.asarray(False), state.eta, zero
+        def _after_first(_unused: None) -> _SquaremPhaseOut:
+            return y, one, no, state.eta, zero, state.counts
 
-        def _after_second(_unused: None) -> tuple[Array, Array, Array, Array, Array]:
+        def _after_second(_unused: None) -> _SquaremPhaseOut:
             eta = state.eta
             theta2 = y
+            lp1, counts1 = lp, counts
             r = theta1 - eta
             s = theta2 - theta1
             v = s - r
@@ -1952,49 +1959,59 @@ def squarem(
             raw_alpha = jnp.where(has_v, -r_norm / jnp.where(has_v, v_norm, 1.0), -1.0)
             alpha = jnp.where(jnp.isfinite(raw_alpha), jnp.minimum(raw_alpha, -1.0), -1.0)
 
-            def _extrapolate(_unused: None) -> tuple[Array, Array, Array]:
-                lp2 = log_posterior(prob, theta2)
-                lp_ref = jnp.maximum(lp2, lp0)
+            def _trial(cand: Array, delta: Array) -> tuple[Array, ExpectedCounts]:
+                r"""E-step at a candidate; its log posterior decides acceptance (§15.12).
 
-                def backtrack_cond(bt: tuple[Array, Array, Array, Array]) -> Array:
-                    k, _, ok, _ = bt
-                    return (~ok) & (k <= _SQUAREM_MAX_BACKTRACK)
+                ``delta == 0`` is :math:`\theta_2` itself, an EM image of :math:`\theta_1`, which
+                is accepted without the comparison (so rounding cannot reject it).
+                """
+                in_bounds = jnp.all(jnp.isfinite(cand) & (cand > lower) & (cand < upper))
 
-                def backtrack_body(
-                    bt: tuple[Array, Array, Array, Array],
-                ) -> tuple[Array, Array, Array, Array]:
-                    k, delta, _, _ = bt
-                    cand = theta2 - 2.0 * delta * s + (delta * delta) * v
-                    ok = _is_acceptable(cand, lp_ref)
-                    next_delta = jnp.where(ok, delta, 0.5 * delta)
-                    next_k = jnp.where(ok, k, k + one)
-                    return next_k, next_delta, ok, cand
+                def _evaluate(c: Array) -> tuple[Array, ExpectedCounts]:
+                    counts_c, ll_c = e_step(prob, c)
+                    lp_c = ll_c + log_prior(prob, c)
+                    return jnp.isfinite(lp_c) & (lp_c >= lp1), counts_c
 
-                init_bt = (zero, alpha + 1.0, jnp.asarray(False), theta2)
-                k_out, _, ok, cand = jax.lax.while_loop(backtrack_cond, backtrack_body, init_bt)
-                fired = k_out > zero
-                theta_p = jnp.where(ok, cand, theta2)
-                return theta_p, ok, fired
+                def _out_of_bounds(_c: Array) -> tuple[Array, ExpectedCounts]:
+                    return jnp.asarray(False), counts1
 
-            def _no_extrapolate(_unused: None) -> tuple[Array, Array, Array]:
-                return theta2, jnp.asarray(True), jnp.asarray(False)
+                ok, counts_c = jax.lax.cond(in_bounds, _evaluate, _out_of_bounds, cand)
+                return (delta == 0.0) | ok, counts_c
 
-            theta_prime, do_stabilize, fired = jax.lax.cond(
-                alpha < -1.0, _extrapolate, _no_extrapolate, None
+            def backtrack_cond(bt: tuple[Array, Array, Array, Array, ExpectedCounts]) -> Array:
+                k, _, ok, _, _ = bt
+                return (~ok) & (k <= _SQUAREM_MAX_BACKTRACK)
+
+            def backtrack_body(
+                bt: tuple[Array, Array, Array, Array, ExpectedCounts],
+            ) -> tuple[Array, Array, Array, Array, ExpectedCounts]:
+                k, delta, _, _, _ = bt
+                cand = theta2 - 2.0 * delta * s + (delta * delta) * v
+                ok, counts_c = _trial(cand, delta)
+                next_delta = jnp.where(ok, delta, 0.5 * delta)
+                next_k = jnp.where(ok, k, k + one)
+                return next_k, next_delta, ok, cand, counts_c
+
+            init_bt = (zero, alpha + 1.0, no, theta2, counts1)
+            k_out, _, accepted, theta_p, counts_p = jax.lax.while_loop(
+                backtrack_cond, backtrack_body, init_bt
             )
-            # Stabilize: evaluate F(theta') in the next pass (phase 2). Fallback: accept theta_2.
+            fired = k_out > zero
+            # Accepted: the stabilizing M-step F(theta') runs in the next pass (phase 2) from the
+            # counts of the accepting E-step. Otherwise theta_2 is accepted directly.
             return (
-                jnp.where(do_stabilize, theta_prime, theta2),
-                jnp.where(do_stabilize, two, zero),
+                jnp.where(accepted, theta_p, theta2),
+                jnp.where(accepted, two, zero),
                 fired,
-                jnp.where(do_stabilize, eta, theta2),
-                jnp.where(do_stabilize, zero, two),
+                jnp.where(accepted, eta, theta2),
+                jnp.where(accepted, zero, two),
+                counts_p,
             )
 
-        def _after_third(_unused: None) -> tuple[Array, Array, Array, Array, Array]:
-            return y, zero, jnp.asarray(False), y, three
+        def _after_third(_unused: None) -> _SquaremPhaseOut:
+            return y, zero, no, y, three, state.counts
 
-        next_x, next_phase, fired_now, new, evals_added = jax.lax.switch(
+        next_x, next_phase, fired_now, new, evals_added, next_counts = jax.lax.switch(
             state.phase, (_after_first, _after_second, _after_third), None
         )
         fired = state.fired | fired_now
@@ -2008,6 +2025,7 @@ def squarem(
             x=next_x,
             phase=next_phase,
             theta1=theta1,
+            counts=next_counts,
             ll0=ll0,
             lp0=lp0,
             fired=jnp.where(done, jnp.asarray(False), fired),
@@ -2022,12 +2040,12 @@ def squarem(
             sf_hist=state.sf_hist.at[record].set(fired, mode="drop"),
         )
 
-    nan_scalar = jnp.asarray(jnp.nan, eta0.dtype)
     init = _SquaremState(
         eta=eta0,
         x=eta0,
         phase=zero,
         theta1=eta0,
+        counts=_zero_counts(prob, eta0),
         ll0=nan_scalar,
         lp0=nan_scalar,
         fired=jnp.asarray(False),
@@ -2058,6 +2076,264 @@ def squarem(
         em_eval_history=out.ev_hist,
         safeguard_history=out.sf_hist,
         n_safeguards=out.n_safe,
+    )
+
+
+ANDERSON_MEMORY = 5
+"""Number of secant pairs :math:`m` kept by :func:`anderson` (DESIGN.md §15.50)."""
+_ANDERSON_STOP_RUN = 2
+"""Anderson iterates below ``tol``, with no larger change in between, needed to stop (§15.50)."""
+_ANDERSON_LP_SLACK = 1e-13
+"""Relative rounding slack of the log-posterior comparison in :func:`anderson` (§15.50)."""
+
+
+def anderson(
+    prob: CompiledProblem,
+    eta0: Array,
+    *,
+    tol: float,
+    max_iter: int,
+    n_newton: int,
+    unconstrained: bool = False,
+    mixture: bool = False,
+) -> EMResult:
+    r"""Anderson-accelerated Bock–Aitkin EM with a monotone restart safeguard (DESIGN.md §15.50).
+
+    Anderson acceleration (Anderson, 1965; type II in the notation of Fang & Saad, 2009; for EM,
+    Henderson & Varadhan, 2019) of the EM map :math:`F`, on the unconstrained coordinates
+    :math:`z=T(\eta)` of DESIGN.md §15.47 (logit/log for bounded parameters, identity
+    otherwise; for ``EmpiricalHistogram`` the weights enter as :math:`\sqrt w`, §15.36). With
+    residual :math:`g_k=T(F(\eta_k))-z_k` and the last :math:`m_k\le m` differences
+    :math:`\Delta Z=[z_{i+1}-z_i]`, :math:`\Delta G=[g_{i+1}-g_i]`,
+
+    .. math::
+        \gamma_k=\arg\min_\gamma\lVert g_k-\Delta G\,\gamma\rVert_2,\qquad
+        z_{k+1}=z_k+g_k-(\Delta Z+\Delta G)\,\gamma_k,\qquad \eta_{k+1}=T^{-1}(z_{k+1}).
+
+    Each iteration costs one EM map evaluation (one E-step and one M-step). Safeguards: a
+    candidate that is not finite or not strictly inside ``(lower, upper)`` is replaced by
+    :math:`F(\eta_k)` and the history is cleared; a candidate whose log posterior (from the
+    E-step of the next iteration) is below that of the last accepted iterate (less a relative
+    rounding slack ``_ANDERSON_LP_SLACK``) is rejected, the history is cleared, and the iteration
+    restarts from :math:`F(\eta_k)`, which is accepted without a check because EM is monotone.
+    Hence the log posterior of the accepted iterates never decreases beyond rounding.
+    Convergence: the largest absolute change of the accepted iterate and of the EM step from it,
+    :math:`\max(\lVert\eta_k-\eta_{k-1}\rVert_\infty,\lVert F(\eta_k)-\eta_k\rVert_\infty)<`
+    ``tol``, on ``_ANDERSON_STOP_RUN`` accepted Anderson iterates with no accepted iterate
+    above ``tol`` in between (plain EM steps after a restart neither count nor reset); the
+    estimate returned is :math:`F(\eta_k)`.
+    ``n_em_evaluations`` counts every E-step, rejected candidates included; ``n_safeguards``
+    counts accepted iterations preceded by a rejection or an infeasible candidate.
+    """
+    is_eh = prob.latent.is_eh
+    n_free = eta0.shape[0]
+    if n_free == 0 and not is_eh:
+        return em(
+            prob,
+            eta0,
+            tol=tol,
+            max_iter=max_iter,
+            n_newton=n_newton,
+            unconstrained=unconstrained,
+            mixture=mixture,
+        )
+    lower, upper = _eta_bounds(prob, eta0)
+    kind = _transform_kind(jnp.ones_like(eta0, dtype=jnp.bool_), lower, upper)
+    n_groups = prob.n_groups
+    n_nodes = prob.nodes.shape[0]
+    w0 = prob.latent.eh_weights
+    n_z = n_free + (n_groups * n_nodes if is_eh else 0)
+    memory = ANDERSON_MEMORY
+    dtype = eta0.dtype
+
+    def pack(eta: Array, eh_w: Array) -> Array:
+        z = _to_unconstrained(eta, kind, lower, upper)
+        return jnp.concatenate([z, jnp.sqrt(eh_w).ravel()]) if is_eh else z
+
+    def unpack(z: Array) -> tuple[Array, Array]:
+        eta = _to_natural(z[:n_free], kind, lower, upper)
+        if not is_eh:
+            return eta, w0
+        return _eh_unpack(prob, jnp.concatenate([eta, z[n_free:]]), n_free, n_groups, n_nodes)
+
+    def feasible(eta: Array, eh_w: Array, z: Array) -> Array:
+        ok = jnp.all(jnp.isfinite(eta) & (eta > lower) & (eta < upper))
+        if is_eh:
+            z_w = z[n_free:]
+            ok = ok & jnp.all(jnp.isfinite(eh_w)) & jnp.any(z_w != 0.0)
+        return ok
+
+    def max_abs(a: Array, b: Array) -> Array:
+        return jnp.max(jnp.abs(a - b), initial=0.0)
+
+    nan_hist = jnp.full((max_iter,), jnp.nan, dtype=dtype)
+    zero = jnp.asarray(0, dtype=jnp.int32)
+    one = jnp.asarray(1, dtype=jnp.int32)
+    false = jnp.asarray(False)
+    inf = jnp.asarray(jnp.inf, dtype=dtype)
+
+    class _State(NamedTuple):
+        eta: Array
+        w: Array
+        is_aa: Array
+        eta_acc: Array
+        w_acc: Array
+        f_eta_acc: Array
+        f_w_acc: Array
+        lp_acc: Array
+        d_z: Array
+        d_g: Array
+        n_hist: Array
+        head: Array
+        prev_z: Array
+        prev_g: Array
+        has_prev: Array
+        n_ok: Array
+        pending: Array
+        it: Array
+        n_evals: Array
+        n_safe: Array
+        converged: Array
+        ll_hist: Array
+        lp_hist: Array
+        ch_hist: Array
+        ev_hist: Array
+        sf_hist: Array
+
+    def cond(st: _State) -> Array:
+        return (~st.converged) & (st.it < max_iter) & (st.n_evals < 2 * max_iter)
+
+    def body(st: _State) -> _State:
+        prob_t = _with_eh_weights(prob, st.w) if is_eh else prob
+        counts, ll = e_step(prob_t, st.eta)
+        lp = ll + log_prior(prob_t, st.eta)
+        if is_eh:
+            f_eta, f_w = _m_step_eh(prob_t, st.eta, counts, n_newton, unconstrained, mixture)
+        else:
+            f_eta, f_w = m_step(prob, st.eta, counts, n_newton, unconstrained, mixture), st.w
+        n_evals = st.n_evals + one
+        slack = _ANDERSON_LP_SLACK * jnp.abs(st.lp_acc)
+        accept = (~st.is_aa) | (jnp.isfinite(lp) & (lp >= st.lp_acc - slack))
+
+        def rejected(_unused: None) -> _State:
+            # Restart from F(eta_acc), already computed; it is an EM image, accepted unchecked.
+            return st._replace(
+                eta=st.f_eta_acc,
+                w=st.f_w_acc,
+                is_aa=false,
+                n_hist=zero,
+                head=zero,
+                has_prev=false,
+                pending=jnp.asarray(True),
+                n_evals=n_evals,
+            )
+
+        def accepted(_unused: None) -> _State:
+            step = jnp.where(
+                st.it > 0,
+                jnp.maximum(max_abs(st.eta, st.eta_acc), max_abs(st.w, st.w_acc)),
+                inf,
+            )
+            stat = jnp.maximum(jnp.maximum(max_abs(f_eta, st.eta), max_abs(f_w, st.w)), step)
+            # Only Anderson iterates count towards the stopping run, and only a large change resets
+            # it: plain EM steps right after a restart are often tiny far from the optimum.
+            n_ok = jnp.where(stat < tol, st.n_ok + st.is_aa.astype(jnp.int32), zero)
+            z = pack(st.eta, st.w)
+            g = pack(f_eta, f_w) - z
+            push = st.has_prev
+            d_z = jnp.where(push, st.d_z.at[st.head].set(z - st.prev_z), st.d_z)
+            d_g = jnp.where(push, st.d_g.at[st.head].set(g - st.prev_g), st.d_g)
+            head = jnp.where(push, (st.head + one) % memory, st.head)
+            n_hist = jnp.where(push, jnp.minimum(st.n_hist + one, memory), st.n_hist)
+            valid = (jnp.arange(memory) < n_hist).astype(dtype)[:, None]
+            mat_g = (d_g * valid).T
+            mat_z = (d_z * valid).T
+            gamma = jnp.linalg.lstsq(mat_g, g)[0]
+            z_new = z + g - (mat_z + mat_g) @ gamma
+            cand_eta, cand_w = unpack(z_new)
+            use_aa = n_hist > 0
+            ok = feasible(cand_eta, cand_w, z_new)
+            next_aa = use_aa & ok
+            reset = use_aa & ~ok
+            it = st.it
+            return _State(
+                eta=jnp.where(next_aa, cand_eta, f_eta),
+                w=jnp.where(next_aa, cand_w, f_w),
+                is_aa=next_aa,
+                eta_acc=st.eta,
+                w_acc=st.w,
+                f_eta_acc=f_eta,
+                f_w_acc=f_w,
+                lp_acc=lp,
+                d_z=d_z,
+                d_g=d_g,
+                n_hist=jnp.where(reset, zero, n_hist),
+                head=jnp.where(reset, zero, head),
+                prev_z=z,
+                prev_g=g,
+                has_prev=~reset,
+                n_ok=n_ok,
+                pending=reset,
+                it=it + one,
+                n_evals=n_evals,
+                n_safe=st.n_safe + st.pending.astype(jnp.int32),
+                converged=n_ok >= _ANDERSON_STOP_RUN,
+                ll_hist=st.ll_hist.at[it].set(ll),
+                lp_hist=st.lp_hist.at[it].set(lp),
+                ch_hist=st.ch_hist.at[it].set(stat),
+                ev_hist=st.ev_hist.at[it].set(n_evals),
+                sf_hist=st.sf_hist.at[it].set(st.pending),
+            )
+
+        out: _State = jax.lax.cond(accept, accepted, rejected, None)
+        return out
+
+    init = _State(
+        eta=eta0,
+        w=w0,
+        is_aa=false,
+        eta_acc=eta0,
+        w_acc=w0,
+        f_eta_acc=eta0,
+        f_w_acc=w0,
+        lp_acc=-inf,
+        d_z=jnp.zeros((memory, n_z), dtype=dtype),
+        d_g=jnp.zeros((memory, n_z), dtype=dtype),
+        n_hist=zero,
+        head=zero,
+        prev_z=jnp.zeros((n_z,), dtype=dtype),
+        prev_g=jnp.zeros((n_z,), dtype=dtype),
+        has_prev=false,
+        n_ok=zero,
+        pending=false,
+        it=zero,
+        n_evals=zero,
+        n_safe=zero,
+        converged=false,
+        ll_hist=nan_hist,
+        lp_hist=nan_hist,
+        ch_hist=nan_hist,
+        ev_hist=jnp.zeros((max_iter,), dtype=jnp.int32),
+        sf_hist=jnp.zeros((max_iter,), dtype=jnp.bool_),
+    )
+    fin = jax.lax.while_loop(cond, body, init)
+    eta, eh_w = fin.f_eta_acc, fin.f_w_acc
+    prob_fin = _with_eh_weights(prob, eh_w) if is_eh else prob
+    final_ll = marginal_loglik(prob_fin, eta)
+    return EMResult(
+        eta=eta,
+        eh_weights=eh_w,
+        n_iter=fin.it,
+        converged=fin.converged,
+        loglik=final_ll,
+        log_posterior=final_ll + log_prior(prob_fin, eta),
+        loglik_history=fin.ll_hist,
+        log_posterior_history=fin.lp_hist,
+        change_history=fin.ch_hist,
+        n_em_evaluations=fin.n_evals,
+        em_eval_history=fin.ev_hist,
+        safeguard_history=fin.sf_hist,
+        n_safeguards=fin.n_safe,
     )
 
 
