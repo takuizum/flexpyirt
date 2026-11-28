@@ -53,8 +53,10 @@ START_TIE_TOL = 1e-6
 START_TIE_RTOL = 1e-10
 """Relative log-posterior difference below which two multi-start solutions are ties."""
 
-_em = jax.jit(_core.em, static_argnames=("max_iter", "n_newton", "unconstrained"))
-_squarem = jax.jit(_core.squarem, static_argnames=("max_iter", "n_newton", "unconstrained"))
+_STATIC_EM_ARGS = ("max_iter", "n_newton", "unconstrained", "mixture")
+_em = jax.jit(_core.em, static_argnames=_STATIC_EM_ARGS)
+_squarem = jax.jit(_core.squarem, static_argnames=_STATIC_EM_ARGS)
+_anderson = jax.jit(_core.anderson, static_argnames=_STATIC_EM_ARGS)
 _information = {
     "oakes": jax.jit(_core.information_oakes),
     "hessian": jax.jit(_core.information_hessian),
@@ -189,6 +191,11 @@ def fit(
         )
     _check_starts(n_starts, start_scale, key)
     method = BAEM() if method is None else method
+    if n_starts > 1 and method.warmup_dtype is not None:
+        raise SpecificationError(
+            "fit(n_starts > 1) does not support BAEM(warmup_dtype=...); the starts are estimated "
+            "together in float64. Use warmup_dtype=None or n_starts=1."
+        )
     if quadrature is None:
         quadrature = Quadrature.default(spec.quadrature_dimension)
 
@@ -221,16 +228,9 @@ def fit(
     problem = compiled.problem
 
     starts = None
+    n_warmup_iter = 0
     if n_starts == 1:
-        runner = _squarem if method.squarem else _em
-        out: _core.EMResult = runner(
-            problem,
-            jnp.asarray(compiled.eta0),
-            tol=method.tol,
-            max_iter=method.max_iter,
-            n_newton=method.m_step_newton_steps,
-            unconstrained=method.m_step_scale == "unconstrained",
-        )
+        out, n_warmup_iter = _run_em(problem, compiled.eta0, method)
     else:
         assert key is not None
         out, starts = _multi_start(problem, compiled.eta0, method, n_starts, start_scale, key)
@@ -244,6 +244,7 @@ def fit(
         se=se,
         stacklevel=3,
         starts=starts,
+        n_warmup_iter=n_warmup_iter,
     )
 
 
@@ -272,7 +273,9 @@ def _run_options(method: BAEM) -> dict[str, Any]:
         "max_iter": method.max_iter,
         "n_newton": method.m_step_newton_steps,
         "accelerate": method.squarem,
+        "anderson": method.anderson,
         "unconstrained": method.m_step_scale == "unconstrained",
+        "mixture": method.asymptote_m_step == "mixture",
     }
 
 
@@ -330,13 +333,13 @@ def _fit_tables(
     batch_size: int | None = None,
     parallel: bool | None = None,
 ) -> list[FitResult]:
-    """Fit ``spec`` to ``data`` once per parameter table, all estimated in one batch (§28).
+    """Fit ``spec`` to ``data`` once per parameter table, all estimated in one batch (§30).
 
     Equivalent to ``[fit(spec, data, table=t, ...) for t in tables]`` up to rounding and the
     convergence tolerance: each table is prepared and compiled as by :func:`fit`, the problems
     are stacked (:func:`_batch.stack_problems`) and run together, and each run is turned into a
     :class:`FitResult` (standard errors per model) by the same code as :func:`fit`. Problems
-    that cannot be stacked are fitted one by one.
+    that cannot be stacked, and fits with a ``float32`` warmup, are fitted one by one.
     """
     check_x64()
     if not tables:
@@ -349,7 +352,9 @@ def _fit_tables(
     preps = [prepare(spec, data, group=group, item_names=item_names, table=t) for t in tables]
     compiled = [compile_problem(spec, p.y, p.group, p.table, quadrature) for p in preps]
     problems = [c.problem for c in compiled]
-    stack = _batch.stack_problems(problems, [c.eta0 for c in compiled]) if len(tables) > 1 else None
+    # The float32 warmup (DESIGN.md §29) is a per-model two-stage run: fit those one by one.
+    batchable = len(tables) > 1 and method.warmup_dtype is None
+    stack = _batch.stack_problems(problems, [c.eta0 for c in compiled]) if batchable else None
     if stack is None:
         return [
             fit(
@@ -388,6 +393,7 @@ def _finish(
     se: SEMethod | None,
     stacklevel: int,
     starts: pd.DataFrame | None = None,
+    n_warmup_iter: int = 0,
 ) -> FitResult:
     """Turn one EM run into a :class:`FitResult`: warnings, standard errors and the tables."""
     final_table = prep.table
@@ -402,7 +408,11 @@ def _finish(
             f"; SQUAREM safeguard fired {n_safeguards}/{n_iter} times "
             f"({n_fallbacks} fallbacks to EM)"
             if method.squarem and n_safeguards > 0
-            else ""
+            else (
+                f"; Anderson safeguard restarted {n_safeguards}/{n_iter} times"
+                if method.anderson and n_safeguards > 0
+                else ""
+            )
         )
         warnings.warn(
             f"EM did not converge in {method.max_iter} iterations (tol={method.tol}{extra}).",
@@ -496,7 +506,60 @@ def _finish(
         _sum_weights=None if prep.weights is None else float(prep.weights.sum()),
         _n_clusters=prep.n_clusters if se == "sandwich" else None,
         _starts=starts,
+        _n_warmup_iter=n_warmup_iter,
     )
+
+
+def _run_em(
+    problem: _core.CompiledProblem, eta0: np.ndarray, method: BAEM
+) -> tuple[_core.EMResult, int]:
+    """Run EM, SQUAREM or Anderson EM after an optional reduced-precision warmup (DESIGN.md §29).
+
+    With ``method.warmup_dtype`` set, EM first runs on a copy of ``problem`` cast to that dtype
+    until the largest change is below ``method.warmup_tol``. Its estimates (and EH weights) are
+    cast back to ``float64``, clipped to the ``float64`` bounds, and start the ``float64`` run on
+    the original problem, which stops at ``method.tol`` as usual. A warmup with a non-finite
+    log-likelihood or estimates is discarded with a warning. Returns the ``float64`` run and the
+    number of warmup iterations (0 without warmup).
+    """
+    runner = _squarem if method.squarem else (_anderson if method.anderson else _em)
+    options: dict[str, Any] = {
+        "max_iter": method.max_iter,
+        "n_newton": method.m_step_newton_steps,
+        "unconstrained": method.m_step_scale == "unconstrained",
+        "mixture": method.asymptote_m_step == "mixture",
+    }
+    start = jnp.asarray(eta0)
+    start_problem = problem
+    n_warmup_iter = 0
+    if method.warmup_dtype is not None:
+        dtype = jnp.dtype(method.warmup_dtype)
+        warm = runner(
+            _core.cast_floats(problem, dtype),
+            start.astype(dtype),
+            tol=method.warmup_tol,
+            **options,
+        )
+        n_warmup_iter = int(warm.n_iter)
+        eta_w = np.asarray(warm.eta, dtype=np.float64)
+        eh_w = np.asarray(warm.eh_weights, dtype=np.float64)
+        finite = np.isfinite(float(warm.loglik)) and np.isfinite(float(warm.log_posterior))
+        if finite and np.all(np.isfinite(eta_w)) and np.all(np.isfinite(eh_w)):
+            lower, upper = (np.asarray(b) for b in _core._eta_bounds(problem, start))
+            start = jnp.asarray(np.clip(eta_w, lower, upper))
+            if problem.latent.is_eh:
+                eh_w = eh_w / eh_w.sum(axis=1, keepdims=True)
+                start_problem = _core._with_eh_weights(problem, jnp.asarray(eh_w))
+        else:
+            warnings.warn(
+                f"The {method.warmup_dtype} warmup returned non-finite values after "
+                f"{n_warmup_iter} iterations; it was discarded and EM restarted from the "
+                "starting values in float64.",
+                FlexpyirtWarning,
+                stacklevel=3,
+            )
+    out = runner(start_problem, start, tol=method.tol, **options)
+    return out, n_warmup_iter
 
 
 def _sandwich_meat(problem: _core.CompiledProblem, eta: jax.Array, prep: Prepared) -> np.ndarray:

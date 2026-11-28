@@ -195,6 +195,14 @@ res = fit(
   単調性・実行可能性の安全装置が $\theta_2$ に戻した場合は 2 回）。収束の遅いモデル（分散を推定する Rasch / PCM、
   多母集団、3PL / 4PL、厳しい `tol`）で有効にする。同じ不動点に収束し、`history["loglik"]` は単調で、
   EM の評価回数が大きく減る。既定は通常の EM（`squarem=False`）。
+- **`anderson=True`**: EM の Anderson 加速（Anderson, 1965; Henderson & Varadhan, 2019）を有効にする。
+  `squarem=True` の代わりに使う（同時には指定できない）。直近 5 回の EM ステップを組み合わせて次の反復点を作り
+  （範囲のあるパラメタは $\operatorname{logit}$ / $\log$ 尺度で）、1 反復あたり EM 評価は 1 回。範囲を出るか
+  対数尤度（事前分布があれば対数事後確率）を下げる提案は捨て、直前の通常の EM ステップからやり直すので、
+  `history["loglik"]` は減らない（やり直しの回数は `n_safeguards`）。加速した反復 2 回で、反復点の変化と
+  そこからの EM ステップの両方が `tol` 未満になったら止まる。収束の遅いモデル（多母集団、3PL、厳しい `tol`）では
+  SQUAREM より EM の評価回数が少ない。`tol` による停止規則はどれもそうだが、抑えるのは 1 反復の変化量で、
+  最大値までの距離ではない。推定値をより近づけたいときは `tol` を小さくする。
 - **`m_step_scale="unconstrained"`**（既定は `"natural"`）: 範囲のあるパラメタについて、M-step の Newton 法を
   $\operatorname{logit}$ / $\log$ 尺度で進める。$g$・$u$ は $\operatorname{logit}$、潜在分散は $\log$、因子間相関は
   $2\operatorname{atanh}\rho$ で、傾きは `LogNormalPrior` や編集した範囲で $(0, \infty)$ に制限されているときだけ
@@ -202,6 +210,22 @@ res = fit(
   内点解は既定と同じで、推定値・パラメタ表・事前分布・標準誤差は自然尺度のまま。違いは境界にある: 既定は境界上
   （例: $g=0$）でちょうど止まるが、非拘束尺度は境界に近づくだけで、かなり多くの反復を要することがある。どちらも
   パラメタが境界から `1e-4` 以内になると `HeywoodWarning` を出す。
+- **`asymptote_m_step="mixture"`**（既定は `"joint"`）: 3PL・4PL 項目の M-step を、Zheng, Meng, Guo & Liu (2018)
+  の混合モデルによる書き直し（EMM と呼ばれる）に替える。各回答を、推測・うっかりミス・能力による回答の
+  どれかとみなす。すると漸近線は閉形式で更新でき、傾きと切片は重み付き 2PL として推定できる。最大値・事前分布・
+  標準誤差は既定と同じ。ただし反復回数がずっと多く（ベンチマークで 4〜60 倍程度）、同じ `tol` では最大値から
+  遠い点で止まる。小標本で収束しやすくなるわけでもない。2 つのアルゴリズムを比べたいとき以外は既定のままに
+  する。使うときは `squarem=True` にし、`tol` を小さくする。
+
+- **`warmup_dtype="float32"`**（既定は `None`）: まず単精度で、最大変化が
+  $\max(10\,\mathtt{tol}, 10^{-3})$ 未満になるまで EM を回し、そこから倍精度で `tol` 未満になるまで続ける。
+  `float32` の段階が決めるのは初期値だけで、推定値・対数尤度・標準誤差は `float64` の段階から得られ、同じ停止
+  規則を満たす。そのためウォームアップなしの推定と `tol` 程度で一致する（ビット単位では一致しない。2 つの実行は
+  同じ EM の道筋の別の点で止まる）。`res.n_warmup_iter` は `float32` の反復回数で、`n_iter` と `history` は
+  `float64` の段階を表す。倍精度が遅いハードウェア（多くの GPU）で効果がある。CPU ではほとんど速くならず、
+  プログラムをもう 1 つコンパイルするので、CPU では使わない方がよい。`float32` の段階が有限でない値を
+  返したときは、それを捨てて `FlexpyirtWarning` を出す。極大が複数ある尤度（`NormalMixture`、3PL）では、
+  初期値が変わるので別の極大に着くことがある。
 - **`quadrature`**: 潜在変数の求積格子。既定は等間隔 61 点・$[-6, 6]$（mirt の既定と同じ）。
   広げるべき場合は [13 節](#13-求積格子の選び方)。
 - **`se`**: `"oakes"`（既定）、`"hessian"`、`"sandwich"`、`"crossprod"`、`None`（計算しない）。
@@ -216,6 +240,17 @@ print(res_sq.history.tail(3))  # iter, loglik, max_change, em_evaluations, safeg
 ```
 
 初回の推定には JAX のコンパイル時間がかかる。同じ形のデータを続けて推定すると 2 回目以降は速い。
+ただし速くなるのは同じ Python プロセスの中だけである。プロセスごとに 1 回だけ推定するスクリプト（コマンドラインの
+道具やバッチ処理）では、最初の推定の前に 1 行呼んで、コンパイルしたプログラムをディスクに残す。
+
+```python
+import flexpyirt as fp
+
+fp.enable_compilation_cache()  # or fp.enable_compilation_cache("path/to/cache")
+```
+
+あとのプロセスが同じ形のモデルを推定すると、コンパイルせずにプログラムを読み込む。結果は同じである。
+プロセス全体の JAX の設定を変えるので、flexpyirt が import 時にこれを行うことはない。
 
 ### 標本ウェイト
 
@@ -1896,3 +1931,4 @@ except SpecificationError as e:
 - Woods, C. M. (2007). Empirical histograms in item response theory with ordinal data. *Educational and Psychological Measurement*, 67, 73–87.
 - Woods, C. M., & Lin, N. (2009). Item response theory with estimation of the latent density using Davidian curves. *Applied Psychological Measurement*, 33, 102–117.
 - Zhang, D., & Davidian, M. (2001). Linear mixed models with flexible distributions of random effects for longitudinal data. *Biometrics*, 57, 795–802.
+- Zheng, C., Meng, X., Guo, S., & Liu, Z. (2018). Expectation-maximization-maximization: A feasible MLE algorithm for the three-parameter logistic model based on a mixture modeling reformulation. *Frontiers in Psychology*, 8, 2302. https://doi.org/10.3389/fpsyg.2017.02302

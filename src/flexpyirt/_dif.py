@@ -263,7 +263,7 @@ def dif_tests(
         mask = ((base["item"] == item) & base["param"].isin(list(chosen)) & base["free"]).to_numpy()
         rows = np.flatnonzero(mask)
         tables.append(set_shared(base, rows, shared=(scheme == "add")))
-    # Every refit in one batched estimation (DESIGN.md §28): one compiled kernel for all items.
+    # Every refit in one batched estimation (DESIGN.md §30): one compiled kernel for all items.
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always", ConvergenceWarning)
         refits = _fit_tables(

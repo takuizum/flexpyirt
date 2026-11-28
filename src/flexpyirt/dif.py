@@ -160,7 +160,7 @@ class _Screen:
         return self.cache[key]
 
     def prefetch(self, items: Iterable[str], free: frozenset[str]) -> None:
-        """Fit every model that :meth:`run` needs for ``items`` in one batch (DESIGN.md §28).
+        """Fit every model that :meth:`run` needs for ``items`` in one batch (DESIGN.md §30).
 
         The fits are those :meth:`fit_for` would make one by one (same tables and starting
         values); they are estimated together and cached.

@@ -1,4 +1,4 @@
-"""Batched estimation of many models in one kernel (DESIGN.md §28)."""
+"""Batched estimation of many models in one kernel (DESIGN.md §30)."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from flexpyirt._compile import TABLE_COLUMNS, compile_problem, prepare
 from flexpyirt._core import CompiledProblem, _eta_bounds
 from flexpyirt._dif import set_shared
 from flexpyirt.errors import SpecificationError
-from flexpyirt.fit import _em, _fit_tables, _squarem
+from flexpyirt.fit import _anderson, _em, _fit_tables, _squarem
 from flexpyirt.quadrature import Quadrature
 
 QUAD = Quadrature.equispaced(41, bounds=(-6, 6))
@@ -65,7 +65,7 @@ def _compiled(
 
 
 def _single(prob: CompiledProblem, eta0: np.ndarray, method: BAEM = METHOD) -> object:
-    runner = _squarem if method.squarem else _em
+    runner = _squarem if method.squarem else (_anderson if method.anderson else _em)
     return runner(prob, jnp.asarray(eta0), tol=method.tol, max_iter=method.max_iter, n_newton=3)
 
 
@@ -250,6 +250,52 @@ def test_resampled_counts_batch() -> None:
 # --------------------------------------------------------------------------------------------
 # Shell: _fit_tables and FitResult.dif()
 # --------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("parallel", [True, False])
+def test_batched_anderson_equals_single_runs(parallel: bool) -> None:
+    """Anderson EM (DESIGN.md §15.50) runs in the batch like EM and SQUAREM."""
+    spec, df, grp, tables = _design()
+    method = BAEM(tol=1e-7, max_iter=3000, anderson=True)
+    comps = [_compiled(spec, df, grp, t) for t in tables[:3]]
+    stack = stack_problems([p for p, _ in comps], [e for _, e in comps])
+    assert stack is not None
+    runs = run_batch(
+        stack,
+        tol=method.tol,
+        max_iter=method.max_iter,
+        n_newton=3,
+        accelerate=False,
+        anderson=True,
+        parallel=parallel,
+    )
+    for (prob, eta0), got in zip(comps, runs, strict=True):
+        ref = _single(prob, eta0, method)
+        assert bool(got.converged) and bool(ref.converged)  # type: ignore[attr-defined]
+        np.testing.assert_allclose(got.eta, ref.eta, atol=_ETA_ATOL)  # type: ignore[attr-defined]
+        assert float(got.loglik) == pytest.approx(float(ref.loglik), abs=1e-7)  # type: ignore[attr-defined]
+
+
+def test_warmup_is_not_batched() -> None:
+    """The float32 warmup (DESIGN.md §29): multi-start rejects it, batched tables fit one by one."""
+    spec, df, grp, tables = _design()
+    warm = BAEM(tol=1e-6, warmup_dtype="float32")
+    with pytest.raises(SpecificationError, match="warmup_dtype"):
+        fit(spec, df, group=grp, method=warm, n_starts=2, key=jax.random.key(0))
+    got = _fit_tables(
+        spec,
+        df,
+        tables=tables[:2],
+        group=grp,
+        item_names=None,
+        method=warm,
+        quadrature=QUAD,
+        se=None,
+    )
+    for table, res in zip(tables[:2], got, strict=True):
+        ref = fit(spec, df, group=grp, table=table, method=warm, quadrature=QUAD, se=None)
+        assert res.n_warmup_iter == ref.n_warmup_iter > 0
+        np.testing.assert_array_equal(res._eta, ref._eta)
 
 
 @pytest.mark.slow

@@ -1,4 +1,4 @@
-"""Batched estimation of many models of one design in one compiled kernel (DESIGN.md §28).
+"""Batched estimation of many models of one design in one compiled kernel (DESIGN.md §30).
 
 Functional core for the workflows that fit many models on the same data structure: the
 likelihood-ratio refits of DIF tests, multi-start estimation and (internally) resampled pattern
@@ -8,7 +8,7 @@ vector ``eta`` and the local slots of each family) and keeps every leaf that is 
 the models (responses, nodes, ...) shared, unstacked. :func:`run_batch` then runs
 :func:`~flexpyirt._core.em` or :func:`~flexpyirt._core.squarem` over the stacked leaves and
 the starting values in one compiled kernel: ``vmap``-ed on GPU / TPU, a sequential ``lax.map``
-on CPU (DESIGN.md §28.4).
+on CPU (DESIGN.md §30.4).
 
 Per-model convergence freeze: ``jax.vmap`` of a ``lax.while_loop`` whose predicate depends on
 the batched state runs the body while *any* model is unconverged and keeps every finished
@@ -234,18 +234,20 @@ def _batched_runner(
     treedef: Any,
     batched: tuple[bool, ...],
     accelerate: bool,
+    anderson: bool,
     max_iter: int,
     n_newton: int,
     unconstrained: bool,
+    mixture: bool,
     parallel: bool,
 ) -> EMResult:
-    """:func:`_core.em` / :func:`_core.squarem` over the stacked leaves and starts.
+    """:func:`_core.em` / :func:`_core.squarem` / :func:`_core.anderson` over the stacked models.
 
     ``parallel=True``: ``vmap`` (all models step together; finished ones are frozen).
     ``parallel=False``: ``lax.map`` (one model after another, each to its own convergence,
     all in the same compiled kernel).
     """
-    runner = _core.squarem if accelerate else _core.em
+    runner = _core.squarem if accelerate else (_core.anderson if anderson else _core.em)
 
     def one(stacked_leaves: tuple[Array, ...], start: Array) -> EMResult:
         it_shared = iter(shared)
@@ -253,7 +255,13 @@ def _batched_runner(
         leaves = [next(it_stacked) if b else next(it_shared) for b in batched]
         prob = jax.tree_util.tree_unflatten(treedef, leaves)
         return runner(
-            prob, start, tol=tol, max_iter=max_iter, n_newton=n_newton, unconstrained=unconstrained
+            prob,
+            start,
+            tol=tol,
+            max_iter=max_iter,
+            n_newton=n_newton,
+            unconstrained=unconstrained,
+            mixture=mixture,
         )
 
     out: EMResult
@@ -270,9 +278,11 @@ _run_chunk = jax.jit(
         "treedef",
         "batched",
         "accelerate",
+        "anderson",
         "max_iter",
         "n_newton",
         "unconstrained",
+        "mixture",
         "parallel",
     ),
 )
@@ -291,15 +301,17 @@ def run_batch(
     max_iter: int,
     n_newton: int,
     accelerate: bool,
+    anderson: bool = False,
     unconstrained: bool = False,
+    mixture: bool = False,
     batch_size: int | None = None,
     problem: CompiledProblem | None = None,
     parallel: bool | None = None,
 ) -> list[EMResult]:
-    """Run EM (or SQUAREM) for every stacked model; returns one NumPy :class:`EMResult` each.
+    """Run EM, SQUAREM or Anderson EM for every stacked model; one NumPy :class:`EMResult` each.
 
     ``parallel`` (default: ``True`` on GPU / TPU, ``False`` on CPU) chooses between ``vmap``
-    over the models of a chunk (they step together; DESIGN.md §28.4) and a sequential
+    over the models of a chunk (they step together; DESIGN.md §30.4) and a sequential
     ``lax.map`` inside the same compiled kernel (each model stops at its own convergence, so no
     work is spent on frozen models; the whole set is one chunk). Parallel chunks have a common
     size (``batch_size``, or :func:`chunk_size` of ``problem``); the last chunk is padded by
@@ -330,9 +342,11 @@ def run_batch(
             treedef=stack.treedef,
             batched=stack.batched,
             accelerate=accelerate,
+            anderson=anderson,
             max_iter=max_iter,
             n_newton=n_newton,
             unconstrained=unconstrained,
+            mixture=mixture,
             parallel=parallel,
         )
         host = jax.tree_util.tree_map(np.asarray, out)
