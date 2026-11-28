@@ -209,13 +209,14 @@ def test_json_round_trip_and_default_key_absent() -> None:
         mix = fit(spec, df, method=BAEM(tol=1e-3, asymptote_m_step="mixture"), se=None)
         joint = fit(spec, df, method=BAEM(tol=1e-3), se=None)
     raw = json.loads(mix.to_json())
-    assert raw["schema_version"] == SCHEMA_VERSION == 11
+    assert raw["schema_version"] == SCHEMA_VERSION == 12
     assert raw["method"]["asymptote_m_step"] == "mixture"
     assert FitResult.from_json(mix.to_json())._method.asymptote_m_step == "mixture"
     assert "asymptote_m_step" not in json.loads(joint.to_json())["method"]
     assert FitResult.from_json(joint.to_json())._method.asymptote_m_step == "joint"
     # A version-10 file (before ``anderson``) carries the key; a version-9 file cannot.
     del raw["method"]["anderson"]
+    del raw["method"]["warmup_dtype"]  # added in version 12
     raw["schema_version"] = 10
     assert FitResult.from_json(json.dumps(raw))._method.asymptote_m_step == "mixture"
     raw["schema_version"] = 9
