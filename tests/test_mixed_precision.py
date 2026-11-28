@@ -1,10 +1,10 @@
-"""The optional ``float32`` warmup, ``BAEM(warmup_dtype="float32")`` (DESIGN.md §28).
+"""The optional ``float32`` warmup, ``BAEM(warmup_dtype="float32")`` (DESIGN.md §29).
 
 The warmup only moves the starting values: the estimates, log-likelihood and standard errors
 come from a ``float64`` run on the original problem that stops at the user's ``tol``. So a fit
 with the warmup must agree with a pure ``float64`` fit to about ``tol``, and the default must not
 run any ``float32`` code. The mirt comparisons with the warmup on are in ``test_mirt_m3.py`` and
-``test_mirt_m4_mirt.py`` (V58).
+``test_mirt_m4_mirt.py`` (V59).
 """
 
 from __future__ import annotations
@@ -239,10 +239,10 @@ def test_json_round_trip() -> None:
     bad = {**raw, "method": {**raw["method"], "warmup_dtype": None}}
     with pytest.raises(SpecificationError, match="n_warmup_iter"):
         FitResult.from_json(json.dumps(bad))
-    # Version 9 has neither key.
+    # Version 11 has neither key.
     with pytest.raises(SpecificationError, match="warmup_dtype"):
-        FitResult.from_json(json.dumps({**plain, "schema_version": 9}))
-    old = {**plain, "schema_version": 9}
+        FitResult.from_json(json.dumps({**plain, "schema_version": 11}))
+    old = {**plain, "schema_version": 11}
     old["method"] = {k: v for k, v in plain["method"].items() if k != "warmup_dtype"}
     assert FitResult.from_json(json.dumps(old))._method.warmup_dtype is None
     with pytest.raises(SpecificationError, match="n_warmup_iter"):

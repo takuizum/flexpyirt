@@ -378,7 +378,7 @@ class FitResult:
 
     @property
     def n_warmup_iter(self) -> int:
-        """Number of ``float32`` warmup iterations (0 without warmup; DESIGN.md §28)."""
+        """Number of ``float32`` warmup iterations (0 without warmup; DESIGN.md §29)."""
         return self._n_warmup_iter
 
     @property

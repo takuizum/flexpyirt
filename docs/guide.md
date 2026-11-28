@@ -203,6 +203,16 @@ res = fit(
   variance, multiple groups, 3PL/4PL, or tight `tol`). It converges to the same fixed point with
   monotone `history["loglik"]` and far fewer EM evaluations. Plain EM (`squarem=False`) is the
   default.
+- **`anderson=True`**: enables Anderson acceleration of EM (Anderson, 1965; Henderson & Varadhan,
+  2019), an alternative to `squarem=True` (set at most one). It combines the last five EM steps
+  into the next iterate, on the $\operatorname{logit}$ / $\log$ scales of the bounded parameters,
+  and costs one EM evaluation per iteration. A proposed iterate that leaves the bounds or lowers
+  the log-likelihood (log posterior with priors) is discarded and EM restarts from the last plain
+  EM step, so `history["loglik"]` never decreases (`n_safeguards` counts the restarts). It stops
+  when the change of the iterate and of the EM step from it are both below `tol` on two
+  accelerated iterations. On slowly converging models (many groups, 3PL, tight `tol`) it needs
+  fewer EM evaluations than SQUAREM. Like every `tol`-based rule, it bounds the change per
+  iteration, not the distance to the maximum; lower `tol` if you need the estimates closer.
 - **`m_step_scale="unconstrained"`** (default `"natural"`): runs the M-step's Newton steps on
   $\operatorname{logit}$ / $\log$ scales of the parameters that have a bound — $g$ and $u$ on
   $\operatorname{logit}$, latent variances on $\log$, factor correlations on
@@ -213,6 +223,15 @@ res = fit(
   scale. The difference is at a bound: the default stops exactly on it (e.g. $g=0$), while the
   unconstrained scale only approaches it, sometimes after many more iterations. Both raise
   `HeywoodWarning` once a parameter is within `1e-4` of its bound.
+- **`asymptote_m_step="mixture"`** (default `"joint"`): changes the M-step of 3PL and 4PL items to
+  the mixture reformulation of Zheng, Meng, Guo & Liu (2018), often called EMM. Each response is
+  treated as a guess, a slip or an ability-based response. The asymptotes then have a
+  closed-form update, and the slope and intercept are fitted as a weighted 2PL. The maximum,
+  priors and standard errors are the same as with the default. It needs many more iterations
+  (about 4–60× in our benchmarks), so with the same `tol` it stops farther from the maximum. It
+  does not make small-sample fits converge more often. Keep the default unless you want to
+  compare the two algorithms; if you use it, turn on `squarem=True` and tighten `tol`.
+
 - **`warmup_dtype="float32"`** (default `None`): first runs EM in single precision until the
   largest change is below $\max(10\,\mathtt{tol}, 10^{-3})$, then continues in double precision
   from there until it is below `tol`. Only the starting values come from the `float32` stage: the
@@ -237,6 +256,18 @@ print(res_sq.history.tail(3))  # iter, loglik, max_change, em_evaluations, safeg
 ```
 
 The first fit includes JAX compilation time. Later fits of data with the same shape are faster.
+That speed-up ends with the Python process. For scripts that run once per process (command-line
+tools, batch jobs), keep the compiled programs on disk with one call before the first fit:
+
+```python
+import flexpyirt as fp
+
+fp.enable_compilation_cache()  # or fp.enable_compilation_cache("path/to/cache")
+```
+
+A later process that fits a model of the same shapes then loads the programs instead of compiling
+them, with identical results. This changes JAX's global configuration for the process, so
+flexpyirt never does it on import.
 
 ### Sampling weights
 
@@ -2081,3 +2112,4 @@ except SpecificationError as e:
 - Woods, C. M. (2007). Empirical histograms in item response theory with ordinal data. *Educational and Psychological Measurement*, 67, 73–87.
 - Woods, C. M., & Lin, N. (2009). Item response theory with estimation of the latent density using Davidian curves. *Applied Psychological Measurement*, 33, 102–117.
 - Zhang, D., & Davidian, M. (2001). Linear mixed models with flexible distributions of random effects for longitudinal data. *Biometrics*, 57, 795–802.
+- Zheng, C., Meng, X., Guo, S., & Liu, Z. (2018). Expectation-maximization-maximization: A feasible MLE algorithm for the three-parameter logistic model based on a mixture modeling reformulation. *Frontiers in Psychology*, 8, 2302. https://doi.org/10.3389/fpsyg.2017.02302

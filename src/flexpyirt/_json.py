@@ -8,8 +8,9 @@ Implements the versioned plain-JSON format specified in DESIGN.md §15.26–§15
   models (§17.1), version 5, written before two-tier models (§17.2), and version 6, written
   before sampling weights (§17.4), and version 7, written before ``BAEM.m_step_scale`` and
   ``LogitNormalPrior`` (§15.47–§15.48), and version 8, written before the cluster-robust
-  sandwich (§17.6), and version 9, written before the ``float32`` warmup (§28), are still read),
-  and
+  sandwich (§17.6), and version 9, written before ``BAEM.asymptote_m_step`` (§15.49), and
+  version 10, written before ``BAEM.anderson`` (§15.50), and version 11, written before the
+  ``float32`` warmup (§29), are still read), and
   ``"flexpyirt_version"``.
 - Strict RFC 8259 JSON (``allow_nan=False`` on write; rejecting ``parse_constant`` on read).
   Finite IEEE-754 float64 values use standard ``repr``-exact JSON numbers; non-finite values in
@@ -78,7 +79,7 @@ __all__ = [
 ]
 
 FORMAT_TAG = "flexpyirt.FitResult"
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 12
 """Schema version written by :func:`dump_fit_result`.
 
 2 adds the confirmatory factor structure, 3 across-item equalities, 4 renames the item-model
@@ -91,11 +92,13 @@ older files read as ``"natural"``) and the prior ``LogitNormalPrior`` with keys 
 ``sd_logit`` and ``mode_scale`` (DESIGN.md §15.48; ``mode_scale`` is optional on read, absent
 meaning ``"natural"``), and 9 the optional top-level key ``n_clusters`` (the number of clusters of
 a cluster-robust sandwich; present only for ``fit(..., cluster=..., se="sandwich")``, DESIGN.md
-§17.6), and 10 the method key ``warmup_dtype`` (``null`` or ``"float32"``; older files read as
-``null``) and the optional top-level key ``n_warmup_iter`` (present only for a fit with a
-warmup, DESIGN.md §28).
+§17.6), and 10 the optional method key ``asymptote_m_step`` (written only when it is
+``"mixture"``; absent meaning ``"joint"``, DESIGN.md §15.49), and 11 the method key ``anderson``
+(DESIGN.md §15.50; older files read as ``false``), and 12 the method key ``warmup_dtype``
+(``null`` or ``"float32"``; older files read as ``null``) and the optional top-level key
+``n_warmup_iter`` (present only for a fit with a warmup, DESIGN.md §29).
 """
-SUPPORTED_SCHEMA_VERSIONS: frozenset[int] = frozenset({1, 2, 3, 4, 5, 6, 7, 8, 9, 10})
+SUPPORTED_SCHEMA_VERSIONS: frozenset[int] = frozenset({1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12})
 """Schema versions accepted by :func:`load_fit_result`; version 1 has no factor keys."""
 
 _LEGACY_PRIOR_TYPES = {"LogNormal": "LogNormalPrior", "Beta": "BetaPrior"}
@@ -781,15 +784,19 @@ def _deserialize_quadrature(raw: Any, *, field_name: str) -> Quadrature:
 
 
 def _serialize_baem(method: BAEM) -> dict[str, Any]:
-    return {
+    out: dict[str, Any] = {
         "type": "BAEM",
         "tol": _encode_float(method.tol),
         "max_iter": int(method.max_iter),
         "m_step_newton_steps": int(method.m_step_newton_steps),
         "squarem": bool(method.squarem),
         "m_step_scale": method.m_step_scale,
+        "anderson": bool(method.anderson),
         "warmup_dtype": method.warmup_dtype,
     }
+    if method.asymptote_m_step != "joint":
+        out["asymptote_m_step"] = method.asymptote_m_step
+    return out
 
 
 def _deserialize_baem(
@@ -798,14 +805,22 @@ def _deserialize_baem(
     required = {"type", "tol", "max_iter", "m_step_newton_steps", "squarem"}
     if schema_version >= 8:
         required = required | {"m_step_scale"}
-    if schema_version >= 10:
+    asymptote = "joint"
+    if schema_version >= 10 and "asymptote_m_step" in obj:
+        required = required | {"asymptote_m_step"}
+        asymptote = _require_str(
+            obj["asymptote_m_step"], field_name=f"{field_name}.asymptote_m_step"
+        )
+    if schema_version >= 11:
+        required = required | {"anderson"}
+    if schema_version >= 12:
         required = required | {"warmup_dtype"}
     _check_keys(obj, required=required, field_name=field_name)
     scale = "natural"
     if schema_version >= 8:
         scale = _require_str(obj["m_step_scale"], field_name=f"{field_name}.m_step_scale")
     warmup_dtype = None
-    if schema_version >= 10 and obj["warmup_dtype"] is not None:
+    if schema_version >= 12 and obj["warmup_dtype"] is not None:
         warmup_dtype = _require_str(obj["warmup_dtype"], field_name=f"{field_name}.warmup_dtype")
     return BAEM(
         tol=_decode_float(obj["tol"], field_name=f"{field_name}.tol", finite=True),
@@ -819,6 +834,12 @@ def _deserialize_baem(
         ),
         squarem=_require_bool(obj["squarem"], field_name=f"{field_name}.squarem"),
         m_step_scale=scale,  # type: ignore[arg-type]  # validated by BAEM
+        asymptote_m_step=asymptote,  # type: ignore[arg-type]  # validated by BAEM
+        anderson=(
+            _require_bool(obj["anderson"], field_name=f"{field_name}.anderson")
+            if schema_version >= 11
+            else False
+        ),
         warmup_dtype=warmup_dtype,  # type: ignore[arg-type]  # validated by BAEM
     )
 
@@ -1616,7 +1637,7 @@ def load_fit_result(source: str | os.PathLike[str]) -> FitResult:
         allowed_keys = allowed_keys | {"sum_weights"}
     if schema_version >= 9:
         allowed_keys = allowed_keys | {"n_clusters"}
-    if schema_version >= 10:
+    if schema_version >= 12:
         allowed_keys = allowed_keys | {"n_warmup_iter"}
     keys = set(obj.keys())
     missing_top = sorted(_TOP_LEVEL_KEYS - keys)

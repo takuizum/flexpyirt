@@ -110,7 +110,7 @@ res = fit(
 )
 # Sampling weights and clustered samples (students within schools): design-based sandwich SEs.
 res_cl = fit(spec, df, weights=w, cluster=school, se="sandwich")
-# float32 warmup, then float64 to tol (GPUs; DESIGN §28). res_w.n_warmup_iter counts the warmup.
+# float32 warmup, then float64 to tol (GPUs; DESIGN §29). res_w.n_warmup_iter counts the warmup.
 res_w = fit(spec, df, method=BAEM(warmup_dtype="float32"))
 (
     res.converged,
@@ -151,6 +151,8 @@ res_w = fit(spec, df, method=BAEM(warmup_dtype="float32"))
   solutions).
 - SQUAREM acceleration: `BAEM(squarem=True)` (scheme S3 with monotonicity/feasibility safeguard;
   `FitResult.n_em_evaluations`, `FitResult.n_safeguards`).
+- Anderson acceleration: `BAEM(anderson=True)` (#155; memory 5 on the unconstrained scale, one EM
+  evaluation per iteration, restart safeguard; exclusive with `squarem`; DESIGN.md §15.50).
 - Priors and MAP estimation: `NormalPrior(mean, sd)`, `LogNormalPrior(mean_log, sd_log)`, `BetaPrior(a, b)`
   with `log_pdf`, attached via `Model.prior(*, param, dist, items=None)` or the `prior` column of
   `ParameterTable`. `FitResult.log_posterior` (equal to `loglik` without priors),

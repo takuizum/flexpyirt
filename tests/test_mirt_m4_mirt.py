@@ -104,7 +104,7 @@ def load(name: str) -> Case:
 
 
 # (squarem, m_step_scale, warmup_dtype): the unconstrained M-step scale (V45) and the float32
-# warmup (V58) must reach the same solution.
+# warmup (V59) must reach the same solution.
 RUNS = [
     (False, "natural", None),
     (True, "natural", None),

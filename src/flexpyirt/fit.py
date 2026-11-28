@@ -48,8 +48,10 @@ SQUAREM_FALLBACK_WARN_MIN = 5
 SQUAREM_FALLBACK_WARN_RATE = 0.5
 """Fallback fraction above which a ``ConvergenceWarning`` is emitted on a converged fit."""
 
-_em = jax.jit(_core.em, static_argnames=("max_iter", "n_newton", "unconstrained"))
-_squarem = jax.jit(_core.squarem, static_argnames=("max_iter", "n_newton", "unconstrained"))
+_STATIC_EM_ARGS = ("max_iter", "n_newton", "unconstrained", "mixture")
+_em = jax.jit(_core.em, static_argnames=_STATIC_EM_ARGS)
+_squarem = jax.jit(_core.squarem, static_argnames=_STATIC_EM_ARGS)
+_anderson = jax.jit(_core.anderson, static_argnames=_STATIC_EM_ARGS)
 _information = {
     "oakes": jax.jit(_core.information_oakes),
     "hessian": jax.jit(_core.information_hessian),
@@ -208,7 +210,11 @@ def fit(
             f"; SQUAREM safeguard fired {n_safeguards}/{n_iter} times "
             f"({n_fallbacks} fallbacks to EM)"
             if method.squarem and n_safeguards > 0
-            else ""
+            else (
+                f"; Anderson safeguard restarted {n_safeguards}/{n_iter} times"
+                if method.anderson and n_safeguards > 0
+                else ""
+            )
         )
         warnings.warn(
             f"EM did not converge in {method.max_iter} iterations (tol={method.tol}{extra}).",
@@ -305,7 +311,7 @@ def fit(
 def _run_em(
     problem: _core.CompiledProblem, eta0: np.ndarray, method: BAEM
 ) -> tuple[_core.EMResult, int]:
-    """Run EM or SQUAREM, after an optional reduced-precision warmup (DESIGN.md §4.6, §28).
+    """Run EM, SQUAREM or Anderson EM after an optional reduced-precision warmup (DESIGN.md §29).
 
     With ``method.warmup_dtype`` set, EM first runs on a copy of ``problem`` cast to that dtype
     until the largest change is below ``method.warmup_tol``. Its estimates (and EH weights) are
@@ -314,11 +320,12 @@ def _run_em(
     log-likelihood or estimates is discarded with a warning. Returns the ``float64`` run and the
     number of warmup iterations (0 without warmup).
     """
-    runner = _squarem if method.squarem else _em
+    runner = _squarem if method.squarem else (_anderson if method.anderson else _em)
     options: dict[str, Any] = {
         "max_iter": method.max_iter,
         "n_newton": method.m_step_newton_steps,
         "unconstrained": method.m_step_scale == "unconstrained",
+        "mixture": method.asymptote_m_step == "mixture",
     }
     start = jnp.asarray(eta0)
     start_problem = problem

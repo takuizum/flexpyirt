@@ -420,7 +420,7 @@ to_json(path=None, *, indent=2) -> str
 
 Serialize the fitted result to a strict RFC 8259 JSON string, and also write it (UTF-8) to `path`
 (`str` or `os.PathLike`) when `path` is given. Uses plain, versioned JSON (no `pickle`) with
-top-level `"format": "flexpyirt.FitResult"`, `"schema_version": 9` (files with versions 1–8 are
+top-level `"format": "flexpyirt.FitResult"`, `"schema_version": 10` (files with versions 1–9 are
 still read), and `"flexpyirt_version"`. Multidimensional results store their factor structure.
 Finite float64 values are written as `repr`-exact JSON numbers and non-finite values (`NaN`,
 `+inf`, `-inf`) are encoded explicitly as `"NaN"`, `"Infinity"`, and `"-Infinity"` in float-typed
@@ -460,6 +460,32 @@ JSON is malformed or non-strict (e.g. bare `NaN`/`Infinity` literals), the forma
 version, or a registered type name is unknown (including a user-defined item model that has not
 been registered in this session), or internal consistency checks fail;
 `FileNotFoundError` if `source` points to a nonexistent file.
+
+---
+
+### `enable_compilation_cache`
+
+```text
+enable_compilation_cache(path=None, *, min_compile_time=0.0) -> pathlib.Path
+```
+
+Turn on JAX's persistent compilation cache for this process (opt-in; importing flexpyirt never
+changes the JAX configuration). Compiled fitting programs are written to `path`, and a later
+process that calls this function with the same `path` and fits a model of the same shapes (item
+types, numbers of items, groups and quadrature points, padded number of response patterns) loads
+them instead of compiling again. Results are identical. Sets JAX's `jax_compilation_cache_dir`
+and `jax_persistent_cache_min_compile_time_secs` for the whole process; call it once before the
+first fit. Anyone who can write to the cache directory can make the process run arbitrary code,
+so do not share it with untrusted users.
+
+| Argument | Type | Description |
+|---|---|---|
+| `path` | `str` / `os.PathLike` / `None` | Cache directory, created if needed. Default: the OS user cache directory plus `flexpyirt/jax` (`$XDG_CACHE_HOME` or `~/.cache` on Linux, `~/Library/Caches` on macOS, `%LOCALAPPDATA%` on Windows) |
+| `min_compile_time` | `float` | Only programs that took at least this many seconds to compile are written (default `0.0`; JAX's own default of 1 s would skip most of flexpyirt's programs) |
+
+**Returns**: `pathlib.Path`, the cache directory in use.
+
+**Raises**: `SpecificationError` if `min_compile_time` is negative.
 
 ---
 
@@ -2393,6 +2419,7 @@ multiple-group result every DataFrame has a leading `group` column (the two tabl
 
 ```text
 BAEM(tol=1e-4, max_iter=2000, m_step_newton_steps=3, squarem=False, m_step_scale="natural",
+     asymptote_m_step="joint", anderson=False,
      warmup_dtype=None)
 ```
 
@@ -2403,6 +2430,8 @@ BAEM(tol=1e-4, max_iter=2000, m_step_newton_steps=3, squarem=False, m_step_scale
 | `m_step_newton_steps` | Newton steps per M-step; no step decreases the expected log-likelihood |
 | `squarem` | Enable SQUAREM scheme S3 acceleration (Varadhan & Roland, 2008) with a monotonicity/feasibility safeguard (default `False`) |
 | `m_step_scale` | `"natural"` (default): M-step Newton on the natural scale with bounds, reaching boundary solutions exactly. `"unconstrained"`: Newton on $\operatorname{logit}$ / $\log$ scales of the parameters with a bound ($g$, $u$, latent variances, factor correlations, slopes bounded by a prior or an edited bound); unbounded parameters are not transformed. Same objective and interior solution; estimates, table, priors and SEs stay on the natural scale; a boundary solution is only approached ([guide section 4](guide.md#4-fitting)) |
+| `asymptote_m_step` | M-step of 3PL / 4PL items. `"joint"` (default): Newton on $(a, d, g, u)$ jointly. `"mixture"`: the mixture reformulation (EMM; Zheng, Meng, Guo & Liu, 2018), with closed-form asymptotes and a weighted 2PL fit of $(a, d)$. Same maximum, priors and SEs, but many more iterations ([guide section 4](guide.md#4-fitting)) |
+| `anderson` | Enable Anderson acceleration of EM (Anderson, 1965; Henderson & Varadhan, 2019): the last five EM steps on the $\operatorname{logit}$ / $\log$ scales of the bounded parameters, one EM evaluation per iteration, restarting from the EM step whenever a proposal leaves the bounds or lowers the log posterior. Cannot be combined with `squarem` (default `False`; [guide section 4](guide.md#4-fitting)) |
 | `warmup_dtype` | `None` (default) or `"float32"`: run EM in `float32` until the largest change is below `warmup_tol` $=\max(10\,\mathtt{tol},10^{-3})$, then in `float64` on the original problem until it is below `tol`. Estimates, log-likelihood and SEs come from the `float64` stage and agree with a fit without warmup to about `tol`; `FitResult.n_warmup_iter` counts the `float32` iterations. Pays off on hardware with slow `float64` (GPUs), not on a CPU ([guide section 4](guide.md#4-fitting)) |
 
 ### `Quadrature`
