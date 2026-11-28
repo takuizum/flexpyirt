@@ -191,7 +191,7 @@ def test_warmup_with_anderson_matches_float64(case: str) -> None:
                 spec,
                 data,
                 group=group,
-                method=BAEM(tol=_tol(case), anderson=True, warmup_dtype=warmup),  # type: ignore[arg-type]
+                method=BAEM(tol=_tol(case), anderson=True, warmup_dtype=warmup),
                 se=None,
             )
     ref, res = runs[None], runs["float32"]
