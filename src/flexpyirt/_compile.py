@@ -280,12 +280,25 @@ def compress_patterns(
     return uniq[:, 1:], uniq[:, 0], counts, inverse
 
 
+def pattern_bucket(n: int) -> int:
+    """Smallest bucket ``{1, 1.5} * 2**k`` (at least 8) holding ``n`` rows (DESIGN.md §4.1).
+
+    The buckets are 8, 12, 16, 24, 32, 48, ...: a padded size is at most 1.5 times (and on
+    average about 1.2 times) the number of rows, against 2 (about 1.4) with powers of two.
+    """
+    if n <= 8:
+        return 8
+    power = 1 << (n - 1).bit_length()
+    three_quarters = 3 * power // 4
+    return three_quarters if n <= three_quarters else power
+
+
 def pad_patterns(
     patterns: np.ndarray, groups: np.ndarray, counts: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Pad to the next power-of-two bucket (at least 8) with zero-count rows (DESIGN.md §4.1)."""
+    """Pad to the next bucket of :func:`pattern_bucket` with zero-count rows (DESIGN.md §4.1)."""
     n = patterns.shape[0]
-    bucket = max(8, 1 << (n - 1).bit_length())
+    bucket = pattern_bucket(n)
     pad = bucket - n
     return (
         np.vstack([patterns, np.zeros((pad, patterns.shape[1]), dtype=patterns.dtype)]),
@@ -335,6 +348,21 @@ def meat_patterns(
     return MeatPatterns(
         y=patterns, group=pat_groups, counts=counts, cluster=codes, n_clusters=n_clusters
     )
+
+
+def invariant_items(local_index: np.ndarray, fixed_values: np.ndarray) -> tuple[bool, ...]:
+    """Flag the items whose parameters are the same in every group (DESIGN.md §26.9).
+
+    ``local_index`` and ``fixed_values`` are ``(G, J_f, P_f)``. An item is invariant when every
+    group maps each parameter to the same local slot and, where the parameter is fixed, to the
+    same value. With one group nothing is flagged (pooling would change nothing).
+    """
+    if local_index.shape[0] < 2:
+        return ()
+    same_slot = np.all(local_index == local_index[:1], axis=(0, 2))
+    fixed = local_index < 0
+    same_fixed = np.all(~fixed | (fixed_values == fixed_values[:1]), axis=(0, 2))
+    return tuple(bool(v) for v in same_slot & same_fixed)
 
 
 GROUP_BLOCK_MIN_GROUPS = 2
@@ -1651,6 +1679,11 @@ def _bifactor_block(
     )
 
 
+def _family_complete(real_patterns: np.ndarray, columns: Sequence[int]) -> bool:
+    """Whether no real pattern row has a missing response to ``columns`` (DESIGN.md §4.2)."""
+    return bool(np.all(real_patterns[:, list(columns)] >= 0))
+
+
 def compile_problem(
     model: Model,
     y: np.ndarray,
@@ -1757,6 +1790,9 @@ def compile_problem(
                 slot_lower=jnp.asarray(slot_lo, dtype=jnp.float64),
                 slot_upper=jnp.asarray(slot_hi, dtype=jnp.float64),
                 kernel=k,
+                invariant=invariant_items(local_index, fixed),
+                # Real pattern rows only: padding rows are category 0 with count 0.
+                complete=_family_complete(patterns[:n_patterns], cols),
             )
         )
 
