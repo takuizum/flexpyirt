@@ -221,3 +221,16 @@ def test_json_round_trip_and_default_key_absent() -> None:
     raw["schema_version"] = 9
     with pytest.raises(SpecificationError, match="asymptote_m_step"):
         FitResult.from_json(json.dumps(raw))
+
+
+@pytest.mark.slow
+def test_mixture_under_anderson_same_maximum() -> None:
+    """The mixture M-step inside Anderson-accelerated EM (DESIGN.md §15.50) keeps the maximum."""
+    df = _data_3pl()
+    spec = Model.uniform(ThreePL(), items=df.columns)
+    joint, _ = _both(spec, df)
+    method = BAEM(tol=1e-8, max_iter=20000, anderson=True, asymptote_m_step="mixture")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", FlexpyirtWarning)
+        mix = fit(spec, df, method=method, se=None)
+    _assert_same(joint, mix)
