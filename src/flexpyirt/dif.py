@@ -22,6 +22,7 @@ from flexpyirt import _core
 from flexpyirt._compile import TABLE_COLUMNS, coerce_groups, coerce_responses, compile_problem
 from flexpyirt._dif import DIFTest, PAdjust, adjust_p, item_rows, set_shared, wald_statistic
 from flexpyirt._precision import check_x64
+from flexpyirt._progress import ProgressLine, check_progress, progress_line
 from flexpyirt.errors import ConvergenceWarning, SpecificationError
 from flexpyirt.fit import SEMethod, fit
 from flexpyirt.method import BAEM
@@ -128,6 +129,9 @@ class _Screen:
         self.method, self.quadrature, self.se_test = method, quadrature, se_test
         self.cache: dict[tuple[frozenset[str], str | None], FitResult] = {}
         self.start: FitResult | None = None
+        self.line = ProgressLine("DIF screen", enabled=False)
+        self.round_no = 0
+        self.item: str | None = None
 
     def table_for(self, free: frozenset[str]) -> pd.DataFrame:
         table = self.base
@@ -141,6 +145,8 @@ class _Screen:
     def fit_for(self, free: frozenset[str], se: SEMethod | None) -> FitResult:
         key = (free, se)
         if key not in self.cache:
+            where = f", testing item {self.item!r}" if self.item is not None else ""
+            self.line.update(f"round {self.round_no}, fit {len(self.cache) + 1}{where}", force=True)
             with warnings.catch_warnings(record=True) as caught:
                 warnings.simplefilter("always", ConvergenceWarning)
                 res = fit(
@@ -161,6 +167,7 @@ class _Screen:
 
     def run(self, item: str, free: frozenset[str]) -> dict[str, Any]:
         """Test ``item`` with every other tested item free or constrained as in ``free``."""
+        self.item = item
         if self.test == "wald":
             big = self.fit_for(free | {item}, self.se_test)
             assert big.vcov is not None
@@ -200,6 +207,7 @@ def dif_screen(
     quadrature: Quadrature | None = None,
     se: SEMethod | None = None,
     item_names: list[str] | None = None,
+    progress: bool = False,
 ) -> DIFScreenResult:
     r"""Screen every item of a multiple-group model for DIF, with anchor purification.
 
@@ -265,6 +273,9 @@ def dif_screen(
         Standard errors of the final fit (and of the Wald fits; ``"oakes"`` when ``None``).
     item_names : list of str, optional
         Column names when ``data`` is an array.
+    progress : bool, default False
+        If ``True``, show the round, the number of fits so far and the item being tested on
+        ``sys.stderr``.
 
     Returns
     -------
@@ -292,6 +303,7 @@ def dif_screen(
     dif_effect_sizes : effect sizes of the final fit (``DIFScreenResult.fit``).
     """
     check_x64()
+    check_progress(progress)
     if not isinstance(spec, Model):
         raise SpecificationError(f"dif_screen() needs a Model, got {type(spec).__name__}.")
     if not spec.is_multigroup:
@@ -351,7 +363,26 @@ def dif_screen(
         invariant, data, group, item_names, base, rows, test, method, quadrature, se_test
     )
     screen.base_params = chosen
+    with progress_line("DIF screen", enabled=progress) as line:
+        screen.line = line
+        return _run_screen(
+            screen, spec, tested, strategy, test, p_adjust, alpha, max_iter, se, se_test
+        )
 
+
+def _run_screen(
+    screen: _Screen,
+    spec: Model,
+    tested: list[str],
+    strategy: DIFStrategy,
+    test: DIFTest,
+    p_adjust: PAdjust,
+    alpha: float,
+    max_iter: int,
+    se: SEMethod | None,
+    se_test: SEMethod | None,
+) -> DIFScreenResult:
+    """Run the rounds of :func:`dif_screen` after its options are checked."""
     free = frozenset(tested) if strategy == "sequential_constrain" else frozenset()
     flags = free
     latest: dict[str, dict[str, Any]] = {}
@@ -360,6 +391,8 @@ def dif_screen(
     n_rounds = 0
     for round_no in range(1, max_iter + 1):
         n_rounds = round_no
+        screen.round_no = round_no
+        screen.item = None
         screen.start = screen.fit_for(free, se_test if test == "wald" else None)
         if round_no == 1:
             candidates = tested
@@ -395,18 +428,23 @@ def dif_screen(
                 f"dif_screen(strategy={strategy!r}) did not repeat its flags within "
                 f"max_iter={max_iter} rounds; the result uses the flags of the last round.",
                 ConvergenceWarning,
-                stacklevel=2,
+                stacklevel=3,
             )
 
     if strategy == "all_others":
         rows_out = [{"item": i, **latest[i]} for i in tested]
     else:
+        screen.round_no, screen.item = n_rounds + 1, None
         screen.start = screen.fit_for(flags, se_test if test == "wald" else None)
         rows_out = [{"item": i, **screen.run(i, flags)} for i in tested]
     table = pd.DataFrame(rows_out)
     table["adj_p"] = adjust_p(table["p"].to_numpy(), p_adjust)
     table["flagged"] = table["item"].isin(flags)
+    screen.item = None
     final = screen.fit_for(flags, se if se is not None else se_test)
+    screen.line.close(
+        f"{n_rounds} round(s), {len(screen.cache)} fits, {len(flags)} item(s) flagged"
+    )
     return DIFScreenResult(
         table=table[list(TABLE_OUT)],
         flagged_items=[i for i in spec.item_names if i in flags],

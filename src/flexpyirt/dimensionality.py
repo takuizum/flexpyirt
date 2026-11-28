@@ -46,6 +46,7 @@ from flexpyctt.dimensionality import (
 
 from flexpyirt._compile import coerce_responses
 from flexpyirt._precision import check_x64
+from flexpyirt._progress import ProgressLine, check_progress, progress_line
 from flexpyirt.errors import FlexpyirtWarning, SpecificationError
 
 if TYPE_CHECKING:
@@ -202,6 +203,7 @@ def model_parallel_analysis(
     eigen_type: ModelEigenType = "max",
     zero_cell_correction: float = 0.5,
     item_names: list[str] | None = None,
+    progress: bool = False,
 ) -> ModelParallelAnalysisResult:
     r"""Model-based (modified) parallel analysis of a fitted unidimensional model.
 
@@ -239,6 +241,8 @@ def model_parallel_analysis(
         Passed to :func:`flexpyctt.polychoric`.
     item_names : list of str, optional
         Column names when ``data`` is an array.
+    progress : bool, default False
+        If ``True``, show the number of simulated data sets done on ``sys.stderr``.
 
     Returns
     -------
@@ -257,6 +261,7 @@ def model_parallel_analysis(
         If some simulated data sets had to be skipped.
     """
     check_x64()
+    check_progress(progress)
     fit._require_unweighted("model_parallel_analysis()")
     fit._require_unidimensional_normal("model_parallel_analysis()")
     if eigen_type not in _MODEL_EIGEN_TYPES:
@@ -277,14 +282,19 @@ def model_parallel_analysis(
     missing = y < 0
     rows: list[np.ndarray] = []
     n_skipped = 0
-    for k in jax.random.split(key, int(n_replications)):
-        sim = fit._simulate_responses(k, missing)
-        try:
-            corr = _observed_correlation(sim, names, "polychoric", zero_cell_correction, quiet=True)
-        except SpecificationError:
-            n_skipped += 1
-            continue
-        rows.append(_model_eigenvalues(corr, eigen_type))
+    with progress_line("Model-based parallel analysis", enabled=progress) as line:
+        for number, k in enumerate(jax.random.split(key, int(n_replications)), start=1):
+            line.update(f"replication {number}/{n_replications}", force=number == 1)
+            sim = fit._simulate_responses(k, missing)
+            try:
+                corr = _observed_correlation(
+                    sim, names, "polychoric", zero_cell_correction, quiet=True
+                )
+            except SpecificationError:
+                n_skipped += 1
+                continue
+            rows.append(_model_eigenvalues(corr, eigen_type))
+        line.close(f"{n_replications} replications done ({n_skipped} skipped)")
     if len(rows) < 2:
         raise SpecificationError("Fewer than two simulated data sets could be estimated.")
     if n_skipped:
@@ -386,6 +396,7 @@ def dimensionality(
     detect_threshold: float = 0.2,
     max_clusters: int = 4,
     item_names: list[str] | None = None,
+    progress: bool = False,
 ) -> DimensionalityResult:
     r"""Run several dimensionality diagnostics and report them side by side.
 
@@ -448,6 +459,9 @@ def dimensionality(
         Largest number of clusters searched by :func:`exploratory_detect`.
     item_names : list of str, optional
         Column names when ``data`` is an array and ``fit`` is given.
+    progress : bool, default False
+        If ``True``, show which diagnostic is running on ``sys.stderr`` (and the replications of
+        :func:`model_parallel_analysis`).
 
     Returns
     -------
@@ -461,6 +475,7 @@ def dimensionality(
         If JAX is not running in 64-bit mode.
     """
     check_x64()
+    check_progress(progress)
     for name, value, lo, hi in (
         ("alpha", alpha, 0.0, 1.0),
         ("q3_star_threshold", q3_star_threshold, 0.0, 1.0),
@@ -469,6 +484,41 @@ def dimensionality(
     ):
         if not (lo < float(value) < hi):
             raise SpecificationError(f"{name} must be in ({lo:g}, {hi:g}), got {value!r}.")
+    with progress_line("Dimensionality", enabled=progress) as line:
+        out = _diagnose(
+            data,
+            key=key,
+            fit=fit,
+            n_replications=n_replications,
+            zero_cell_correction=zero_cell_correction,
+            alpha=alpha,
+            q3_star_threshold=q3_star_threshold,
+            rmsea_threshold=rmsea_threshold,
+            detect_threshold=detect_threshold,
+            max_clusters=max_clusters,
+            item_names=item_names,
+            line=line,
+        )
+        line.close("done")
+    return out
+
+
+def _diagnose(
+    data: pd.DataFrame | np.ndarray,
+    *,
+    key: jax.Array,
+    fit: FitResult | None,
+    n_replications: int,
+    zero_cell_correction: float,
+    alpha: float,
+    q3_star_threshold: float,
+    rmsea_threshold: float,
+    detect_threshold: float,
+    max_clusters: int,
+    item_names: list[str] | None,
+    line: ProgressLine,
+) -> DimensionalityResult:
+    """Run the diagnostics of :func:`dimensionality` after its options are checked."""
     key_a, key_b, key_c, key_d, key_e, key_f = jax.random.split(key, 6)
     results: dict[str, object] = {}
 
@@ -482,13 +532,16 @@ def dimensionality(
         names, values = _coerce_ordinal(data)
         frame = pd.DataFrame(values, columns=names)
 
+    line.update("polychoric correlations", force=True)
     pc = polychoric(frame, zero_cell_correction=zero_cell_correction)
+    line.update("parallel analysis", force=True)
     pa = parallel_analysis(
         frame,
         rng=_rng_from_key(key_a),
         n_replications=n_replications,
         zero_cell_correction=zero_cell_correction,
     )
+    line.update("MAP and empirical Kaiser criterion", force=True)
     vm = velicer_map(pc)
     ekc = empirical_kaiser(pc)
     results.update(polychoric=pc, parallel_analysis=pa, velicer_map=vm, empirical_kaiser=ekc)
@@ -518,6 +571,7 @@ def dimensionality(
         ]
     )
     if len(names) >= 6:
+        line.update("Hull", force=True)
         hl = hull(pc, rng=_rng_from_key(key_d))
         results["hull"] = hl
         on = hl.table[hl.table["on_hull"]]
@@ -542,6 +596,7 @@ def dimensionality(
     else:
         results["hull"] = None
     if not frame.isna().to_numpy().any():
+        line.update("comparison data", force=True)
         cd = comparison_data(frame, rng=_rng_from_key(key_e))
         results["comparison_data"] = cd
         number = pd.concat(
@@ -584,6 +639,7 @@ def dimensionality(
             }
         )
     else:
+        line.update("DETECT", force=True)
         xd = exploratory_detect(
             frame, max_clusters=min(max_clusters, n_items), rng=_rng_from_key(key_c)
         )
@@ -608,6 +664,7 @@ def dimensionality(
         np.isin(frame.to_numpy(), (0.0, 1.0)).all()
     )
     if binary and n_items >= 4:
+        line.update("DIMTEST", force=True)
         dt = dimtest(frame, rng=_rng_from_key(key_f))
         results["dimtest"] = dt
         rows.append(
@@ -633,13 +690,16 @@ def dimensionality(
             }
         )
     if fit is not None:
+        line.update("model-based parallel analysis", force=True)
         mpa = model_parallel_analysis(
             fit,
             frame,
             key=key_b,
             n_replications=n_replications,
             zero_cell_correction=zero_cell_correction,
+            progress=line.enabled,
         )
+        line.update("local dependence", force=True)
         ld = fit.local_dependence(frame)
         results.update(model_parallel_analysis=mpa, local_dependence=ld)
         rows.append(
@@ -664,6 +724,7 @@ def dimensionality(
             }
         )
         try:
+            line.update("M2", force=True)
             m2 = fit.m2(frame)
         except SpecificationError as exc:
             results["m2"] = None

@@ -48,7 +48,7 @@ Apart from the first one or two, arguments of public functions are keyword-only 
 
 ```text
 fit(spec, data, *, group=None, table=None, item_names=None, method=None,
-    quadrature=None, se="oakes", weights=None, cluster=None) -> FitResult
+    quadrature=None, se="oakes", weights=None, cluster=None, progress=False) -> FitResult
 ```
 
 Marginal maximum likelihood (or Bayes modal / MAP when priors are attached) estimation with the
@@ -66,6 +66,7 @@ Bock–Aitkin EM algorithm (Bock & Aitkin, 1981).
 | `se` | `"oakes"` / `"hessian"` / `"sandwich"` / `"crossprod"` / `None` | Standard-error method: the inverse observed information (`"oakes"`, `"hessian"`), the inverse cross-product of the per-pattern scores (`"crossprod"`, mirt `SE.type = "crossprod"`) or the robust sandwich covariance (`"sandwich"`, mirt `SE.type = "sandwich"`). All include the prior Hessian under MAP. With `weights`, `"sandwich"` is the design-based covariance $H^{-1}(\sum_i w_i^2 s_i s_i^\top)H^{-1}$ and `"crossprod"` uses $\sum_i w_i s_i s_i^\top$ (as mirt). `"sandwich"` and `"crossprod"` raise `SpecificationError` with `DavidianCurve` or `NormalMixture` and for bifactor and two-tier models. `None` skips it |
 | `weights` | array (one number per row), optional | Sampling (survey) weights, finite and non-negative (mirt's `survey.weights`). The estimates maximize $\sum_i w_i\log L_i$. Weights are used as given (not rescaled); rows with weight 0 are ignored; integer weights are the same as repeating rows. `se="oakes"` / `"hessian"` / `"crossprod"` then estimate the inverse weighted information, which is valid for frequency weights only, not for sampling weights (a `FlexpyirtWarning` says so); use `se="sandwich"` |
 | `cluster` | array (one label per row), optional | Cluster label of each row (for example the school), any hashable values, for the cluster-robust sandwich (`se="sandwich"` only, else `SpecificationError`). The weighted scores are summed within clusters and the middle matrix is $\frac{G}{G-1}\sum_c u_c u_c^\top$; at least two clusters are required |
+| `progress` | bool, default `False` | Show the EM iteration, log-likelihood and largest parameter change on standard error while fitting (one line rewritten in place), then a summary line and a line while the standard errors are computed. The estimates are unchanged. `FitResult.dif()`, `dif_screen()`, `model_parallel_analysis()` and `dimensionality()` take the same argument and show the refit, round or replication |
 
 **Returns**: [`FitResult`](#fitresult)
 
@@ -375,7 +376,7 @@ not available for other models.
 
 ```text
 dif(data=None, *, group=None, items, params=None, scheme="add", test="likelihood_ratio",
-    p_adjust="holm", item_names=None) -> DataFrame
+    p_adjust="holm", item_names=None, progress=False) -> DataFrame
 ```
 
 Likelihood-ratio or Wald DIF tests across the groups of a multiple-group model
@@ -1013,7 +1014,8 @@ DESIGN.md §16.22). Signs are focal minus reference; every test is an omnibus te
 ```text
 dif_screen(spec, data, *, group, items=None, anchor_items=None, strategy="all_others",
            test="likelihood_ratio", params=None, p_adjust="BH", alpha=0.05, max_iter=10,
-           method=None, quadrature=None, se=None, item_names=None) -> DIFScreenResult
+           method=None, quadrature=None, se=None, item_names=None,
+           progress=False) -> DIFScreenResult
 ```
 
 Screens every item for DIF and purifies the anchor set. The models are built from `spec` (its
@@ -1462,7 +1464,8 @@ while a one-sided Mann–Whitney test at `alpha` says it lowers the RMSE. Comple
 
 ```text
 model_parallel_analysis(fit, data, *, key, n_replications=100, eigen_type="max",
-                        zero_cell_correction=0.5, item_names=None) -> ModelParallelAnalysisResult
+                        zero_cell_correction=0.5, item_names=None,
+                        progress=False) -> ModelParallelAnalysisResult
 ```
 
 Drasgow & Lissak's (1983) modified parallel analysis: the second eigenvalue of the observed
@@ -1582,7 +1585,8 @@ evidence of a second dimension, a large $p$ only weak evidence for unidimensiona
 ```text
 dimensionality(data, *, key, fit=None, n_replications=100, zero_cell_correction=0.5,
                alpha=0.05, q3_star_threshold=0.2, rmsea_threshold=0.05,
-               detect_threshold=0.2, max_clusters=4, item_names=None) -> DimensionalityResult
+               detect_threshold=0.2, max_clusters=4, item_names=None,
+               progress=False) -> DimensionalityResult
 ```
 
 Runs several diagnostics and reports them side by side, with two separate consensus lines

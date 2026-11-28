@@ -170,7 +170,7 @@ $$Q_j(\xi_j)=\sum_g\sum_q\sum_k \bar r_{gjkq}\log P_{jk}(\theta_q;\xi_j^{(g)})\;
   対数事後の単調性を保つ（§15.11–§15.12, §15.17）。
   SQUAREM は `m_step_scale` によらず常に自然尺度で動く（§15.47）。
 - 通常の EM・SQUAREM とも全体がデバイス上の `lax.while_loop` で走る（Python の反復ループやホストコールバックなし）。
-  `jax.debug.callback` による進捗表示は後回し。
+  `fit(..., progress=True)` のときだけ反復ごとに `jax.debug.callback` を 1 回呼ぶ（§28）。
 
 ### 4.7 MAP（Bayes modal）
 - **決定（M3, §15.14–§15.17）**: 公開の不変事前分布 `NormalPrior(mean, sd)`, `LogNormalPrior(mean_log, sd_log)`,
@@ -2983,6 +2983,28 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
    `multipleGroup(customGroup = createGroup(...))` に与えて厳密な離散化モデルを mirt で推定し、mirt の解を独立な R の周辺対数尤度
    上の Newton ステップで磨き、R の Richardson Hessian による SE、mirt の Oakes SE、`probtrace()` から R で計算した EAP、
    群の推定値で固定した同じ `customGroup` の 1 群 mirt オブジェクトでの `itemfit()` による群ごとの S-X2 を記録する。
+
+## 28. 進捗表示（`progress=True`）
+
+1. **問題。** EM、DIF の再推定、モデルに基づく平行分析の反復は数分かかることがあり、終わるまで何も表示されなかった。
+   EM は全体が `lax.while_loop` の中で走る（§4.6）ので、Python のループから反復を報告できない。
+2. **決定: キーワード引数 `progress: bool = False`** を `fit()`、`dif()`、`dif_screen()`、
+   `model_parallel_analysis()`、`dimensionality()` に足す。`BAEM` のフィールドにはしない。表示だけを変えて推定値は変えず、
+   `BAEM` は結果と JSON に保存されるため。出力先は `sys.stderr`（書き込むたびに参照するので、pytest の `capsys` や
+   Jupyter のストリーム捕捉でも見える）。処理ごとに 1 行の状態表示を `\r` で上書きし、最後に要約行で終える。
+   更新は 0.1 秒に 1 回に間引き、最後の状態は必ず書く。依存は増やさない（tqdm は使わない）。
+3. **EM。** `em()` と `squarem()` は静的引数 `on_iteration`（既定 `None`）を取る。`None` ならトレースされるプログラムは
+   従来と同じで、`progress=False` の負担はない。関数を渡すと、各反復の後に
+   `jax.debug.callback(on_iteration, it, loglik, log_posterior, change, n_em_evaluations, ordered=True)`
+   を呼ぶ（値は履歴に入れるものと同じ）。渡す関数はモジュール直下の関数（`_progress.em_iteration`）にする。`jax.jit` は
+   静的引数でコンパイル結果をキャッシュするので、呼び出しごとのクロージャだと最初の呼び出しのものがキャッシュに残る。この関数は
+   `fit()` が呼び出しの間だけ登録した表示器に転送する（XLA はホストコールバックを別スレッドで実行するので、`ContextVar`
+   ではなくモジュール直下のスタック）。表示器が登録されていなければ何もしない。
+4. **再推定する関数。** `dif()` / `dif_screen()` は再推定の回数（と項目）、`model_parallel_analysis()` は反復の回数、
+   `dimensionality()` は実行中の診断名を表示し、`progress` を `model_parallel_analysis()` に渡す。
+   内側の `fit()` は `progress=False` で呼ぶので、同時に 1 つの処理だけが行を使う。
+5. **テスト。** `tests/test_progress.py`: 進捗の有無で推定値が同じこと、状態行と要約行が出ること（通常の EM、SQUAREM、
+   EH の SQUAREM、DIF、平行分析）、表示器なしのコールバックが何もしないこと。
 
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.

@@ -11,7 +11,7 @@ import jax.numpy as jnp
 import numpy as np
 import pandas as pd
 
-from flexpyirt import _core, _robust_se
+from flexpyirt import _core, _progress, _robust_se
 from flexpyirt._compile import LATENT_ITEM, Prepared, compile_problem, meat_patterns, prepare
 from flexpyirt._precision import check_x64
 from flexpyirt.errors import (
@@ -49,8 +49,9 @@ SQUAREM_FALLBACK_WARN_MIN = 5
 SQUAREM_FALLBACK_WARN_RATE = 0.5
 """Fallback fraction above which a ``ConvergenceWarning`` is emitted on a converged fit."""
 
-_em = jax.jit(_core.em, static_argnames=("max_iter", "n_newton", "unconstrained"))
-_squarem = jax.jit(_core.squarem, static_argnames=("max_iter", "n_newton", "unconstrained"))
+_EM_STATIC = ("max_iter", "n_newton", "unconstrained", "on_iteration")
+_em = jax.jit(_core.em, static_argnames=_EM_STATIC)
+_squarem = jax.jit(_core.squarem, static_argnames=_EM_STATIC)
 _information = {
     "oakes": jax.jit(_core.information_oakes),
     "hessian": jax.jit(_core.information_hessian),
@@ -75,6 +76,7 @@ def fit(
     se: SEMethod | None = "oakes",
     weights: Any = None,
     cluster: Any = None,
+    progress: bool = False,
 ) -> FitResult:
     r"""Estimate an IRT model by MMLE or MAP with Bock–Aitkin EM.
 
@@ -136,6 +138,10 @@ def fit(
         the middle matrix is :math:`\frac{G}{G-1}\sum_c u_c u_c^\top` over the :math:`G`
         clusters (Binder, 1983; Williams, 2000). At least two clusters are required. Clusters
         may span the groups of a multiple-group model.
+    progress : bool, default False
+        If ``True``, show the EM iteration, log-likelihood and largest parameter change on
+        ``sys.stderr`` while fitting (one line, rewritten in place), then a summary line, and a
+        line while the standard errors are computed. The estimates are the same either way.
 
     Returns
     -------
@@ -149,6 +155,7 @@ def fit(
         If the specification is invalid, before estimation starts.
     """
     check_x64()
+    _progress.check_progress(progress)
     if se is not None and se not in _SE_METHODS:
         raise SpecificationError(
             f"Unknown se={se!r}; use 'oakes', 'hessian', 'sandwich', 'crossprod' or None."
@@ -197,17 +204,31 @@ def fit(
     problem = compiled.problem
 
     runner = _squarem if method.squarem else _em
-    out = runner(
-        problem,
-        jnp.asarray(compiled.eta0),
-        tol=method.tol,
-        max_iter=method.max_iter,
-        n_newton=method.m_step_newton_steps,
-        unconstrained=method.m_step_scale == "unconstrained",
-    )
+    label = "SQUAREM" if method.squarem else "EM"
+    with (
+        _progress.progress_line(label, enabled=progress) as line,
+        _progress.em_reporter(
+            line, max_iter=method.max_iter, tol=method.tol, squarem=method.squarem
+        ),
+    ):
+        line.update("starting (the first call with a new shape compiles)", force=True)
+        out = runner(
+            problem,
+            jnp.asarray(compiled.eta0),
+            tol=method.tol,
+            max_iter=method.max_iter,
+            n_newton=method.m_step_newton_steps,
+            unconstrained=method.m_step_scale == "unconstrained",
+            on_iteration=_progress.em_iteration if progress else None,
+        )
+        out.eta.block_until_ready()  # host callbacks run before the reporter is removed
     eta = np.asarray(out.eta)
     converged = bool(out.converged)
     n_iter = int(out.n_iter)
+    line.close(
+        f"{'converged' if converged else 'did not converge'} after {n_iter} iterations, "
+        f"log-lik {float(out.loglik):.4f}"
+    )
     n_em_evaluations = int(out.n_em_evaluations)
     n_safeguards = int(out.n_safeguards)
     n_fallbacks = 3 * n_iter - n_em_evaluations if method.squarem else 0
@@ -248,14 +269,17 @@ def fit(
     if eh_weights is not None:
         _check_eh_reference_moments(problem, eh_weights[0])
     if se is not None and eta.shape[0] > 0:
-        if se == "sandwich":
-            bread = _invert_information(np.asarray(_information["oakes"](problem_fin, out.eta)))
-            meat = _sandwich_meat(problem_fin, out.eta, prep)
-            vcov = bread @ (0.5 * (meat + meat.T)) @ bread
-            vcov = 0.5 * (vcov + vcov.T)
-        else:
-            vcov = _invert_information(np.asarray(_information[se](problem_fin, out.eta)))
-        se_values = np.sqrt(np.clip(np.diag(vcov), 0.0, None))
+        with _progress.progress_line(f"Standard errors ({se})", enabled=progress) as se_line:
+            se_line.update("computing", force=True)
+            if se == "sandwich":
+                bread = _invert_information(np.asarray(_information["oakes"](problem_fin, out.eta)))
+                meat = _sandwich_meat(problem_fin, out.eta, prep)
+                vcov = bread @ (0.5 * (meat + meat.T)) @ bread
+                vcov = 0.5 * (vcov + vcov.T)
+            else:
+                vcov = _invert_information(np.asarray(_information[se](problem_fin, out.eta)))
+            se_values = np.sqrt(np.clip(np.diag(vcov), 0.0, None))
+            se_line.close("done")
 
     params = final_table.copy()
     free = params["free"].to_numpy()

@@ -227,6 +227,25 @@ print(res_sq.history.tail(3))  # iter, loglik, max_change, em_evaluations, safeg
 
 The first fit includes JAX compilation time. Later fits of data with the same shape are faster.
 
+### Progress output
+
+Pass `progress=True` to see what a long fit is doing. The current EM iteration, log-likelihood
+(and log posterior with priors) and largest parameter change are written to standard error on one
+line that is rewritten in place (at most ten times a second), followed by a summary line and a
+line while the standard errors are computed. The estimates are the same as without it.
+
+```python
+res_progress = fit(spec, df, se=None, progress=True)
+```
+
+```text
+EM: converged after 21 iterations, log-lik -5321.0412 (2.4 s)
+```
+
+`FitResult.dif()`, `dif_screen()`, `model_parallel_analysis()` and `dimensionality()` take
+`progress=True` too; they show which refit, round or replication is running (their inner fits
+stay silent).
+
 ### Sampling weights
 
 For data from a complex sample (a survey with unequal selection probabilities, large-scale

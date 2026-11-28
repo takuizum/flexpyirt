@@ -43,7 +43,7 @@ JAX なしでインストールでき（`pip install flexpyctt`）、64 ビッ�
 
 ```text
 fit(spec, data, *, group=None, table=None, item_names=None, method=None,
-    quadrature=None, se="oakes", weights=None, cluster=None) -> FitResult
+    quadrature=None, se="oakes", weights=None, cluster=None, progress=False) -> FitResult
 ```
 
 Bock–Aitkin EM による周辺最尤推定（事前分布を付けた場合は Bayes modal / MAP 推定。Bock & Aitkin, 1981）。
@@ -60,6 +60,7 @@ Bock–Aitkin EM による周辺最尤推定（事前分布を付けた場合は
 | `se` | `"oakes"` / `"hessian"` / `"sandwich"` / `"crossprod"` / `None` | 標準誤差の計算方法: 観測情報行列の逆行列（`"oakes"`・`"hessian"`）、パターンごとのスコアのクロス積の逆行列（`"crossprod"`。mirt の `SE.type = "crossprod"`）、ロバストなサンドイッチ共分散（`"sandwich"`。mirt の `SE.type = "sandwich"`）。どれも MAP 時は事前分布の Hessian を含む。`weights` があるとき、`"sandwich"` は標本設計に基づく共分散 $H^{-1}(\sum_i w_i^2 s_i s_i^\top)H^{-1}$、`"crossprod"` は（mirt と同じく）$\sum_i w_i s_i s_i^\top$ を使う。`"sandwich"`・`"crossprod"` は `DavidianCurve`・`NormalMixture`、双因子・two-tier モデルでは `SpecificationError`。`None` なら計算しない |
 | `weights` | 配列（長さ = 行数）, 任意 | 標本ウェイト。有限で非負の数（mirt の `survey.weights`）。推定値は $\sum_i w_i\log L_i$ を最大化する。ウェイトは与えられたまま使う（再スケールしない）。ウェイト 0 の行は無視する。整数ウェイトは行の繰り返しと同じ。このとき `se="oakes"` / `"hessian"` / `"crossprod"` は重み付き情報行列の逆行列を推定し、度数ウェイトでのみ正しく、標本ウェイトでは正しくない（`FlexpyirtWarning` で知らせる）。`se="sandwich"` を使う |
 | `cluster` | 配列（長さ = 行数）, 任意 | 各行のクラスタのラベル（学校など）。ハッシュ可能な値なら何でもよい。クラスタロバストなサンドイッチに使う（`se="sandwich"` のときだけ。それ以外は `SpecificationError`）。重み付きスコアをクラスタ内で合計し、中央の行列を $\frac{G}{G-1}\sum_c u_c u_c^\top$ とする。クラスタは 2 つ以上必要 |
+| `progress` | bool, 既定 `False` | 推定中に EM の反復回数、対数尤度、パラメータの最大変化量を標準エラー出力の 1 行に上書きしながら表示し、終わると要約行を、標準誤差の計算中はその旨を表示する。推定値は変わらない。`FitResult.dif()`、`dif_screen()`、`model_parallel_analysis()`、`dimensionality()` も同じ引数を取り、実行中の再推定・ラウンド・反復を表示する |
 
 **戻り値**: [`FitResult`](#fitresult)
 
@@ -332,7 +333,7 @@ JSI は単一群・1 次元のモデルについてのみ定義されている�
 
 ```text
 dif(data=None, *, group=None, items, params=None, scheme="add", test="likelihood_ratio",
-    p_adjust="holm", item_names=None) -> DataFrame
+    p_adjust="holm", item_names=None, progress=False) -> DataFrame
 ```
 
 多母集団モデルの群間の尤度比検定または Wald 検定による DIF（[ガイド 9 節](guide.ja.md#特異項目機能dif)）。mirt の
@@ -908,7 +909,8 @@ Oakes / Hessian 標準誤差は項目パラメタと潜在分布パラメタの�
 ```text
 dif_screen(spec, data, *, group, items=None, anchor_items=None, strategy="all_others",
            test="likelihood_ratio", params=None, p_adjust="BH", alpha=0.05, max_iter=10,
-           method=None, quadrature=None, se=None, item_names=None) -> DIFScreenResult
+           method=None, quadrature=None, se=None, item_names=None,
+           progress=False) -> DIFScreenResult
 ```
 
 全項目の DIF をスクリーニングし、アンカーを純化する。モデルは `spec` から作る（`spec` の `equal_across_groups()` は
@@ -1322,7 +1324,8 @@ comparison_data(data, *, rng, max_factors=None, n_population=10000, n_samples=50
 
 ```text
 model_parallel_analysis(fit, data, *, key, n_replications=100, eigen_type="max",
-                        zero_cell_correction=0.5, item_names=None) -> ModelParallelAnalysisResult
+                        zero_cell_correction=0.5, item_names=None,
+                        progress=False) -> ModelParallelAnalysisResult
 ```
 
 Drasgow & Lissak (1983) の修正平行分析。観測されたポリコリック（テトラコリック）相関行列の第 2 固有値を、`fit` から
@@ -1435,7 +1438,8 @@ dimtest(data, *, rng, assessment_items=None, training_fraction=1/3, n_bootstrap=
 ```text
 dimensionality(data, *, key, fit=None, n_replications=100, zero_cell_correction=0.5,
                alpha=0.05, q3_star_threshold=0.2, rmsea_threshold=0.05,
-               detect_threshold=0.2, max_clusters=4, item_names=None) -> DimensionalityResult
+               detect_threshold=0.2, max_clusters=4, item_names=None,
+               progress=False) -> DimensionalityResult
 ```
 
 いくつかの診断を実行して並べ、2 つの合意を別々に示す（単独で信頼できる手法はない。Auerswald & Moshagen, 2019）。
