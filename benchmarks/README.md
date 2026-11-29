@@ -113,6 +113,19 @@ Results: [results/2026-11-28-emm-3pl.md](results/2026-11-28-emm-3pl.md). The mix
 reaches the same maximum but needs 4–60× the iterations and 3–40× the wall time, and it does not
 converge more often in small samples (DESIGN §15.49).
 
+### Batched fits (DIF refits, multi-start)
+
+`run_batched.py` compares fitting many models of one design one by one with fitting them in one
+batch (DESIGN §30): the 30 likelihood-ratio refits of `FitResult.dif(scheme="drop")` on a
+two-group 2PL, and 16 starts of a `NormalMixture(2)` 2PL. Each workload runs in a fresh process
+(cold includes compilation; warm is the median of `--repeats` further calls). On a revision
+without the batch code only the one-by-one variants run, so the same script measures a base
+checkout:
+
+```bash
+uv run python benchmarks/run_batched.py --out batched.json
+```
+
 ## Caveats
 
 - **Compile time vs. warm time**: JAX compiles each `(model family, padded pattern bucket, se)`

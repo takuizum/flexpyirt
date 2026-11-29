@@ -108,6 +108,17 @@ uv run python benchmarks/emm_3pl.py report
 結果: [results/2026-11-28-emm-3pl.md](results/2026-11-28-emm-3pl.md)。混合 M-step は同じ最大値に着くが、反復回数は
 4〜60 倍、実行時間は 3〜40 倍かかり、小標本でも収束しやすくはならない（DESIGN §15.49）。
 
+### バッチ推定（DIF の再推定、多初期値）
+
+`run_batched.py` は、1 つの設計の多数のモデルを 1 つずつ推定する場合と 1 つのバッチで推定する場合（DESIGN §30）を比べる:
+2 群 2PL での `FitResult.dif(scheme="drop")` の 30 回の尤度比検定の再推定と、`NormalMixture(2)` 2PL の 16 個の初期値。各作業は
+新しいプロセスで実行する（cold はコンパイルを含み、warm は続く `--repeats` 回の中央値）。バッチのコードがないリビジョンでは
+1 つずつの方だけを実行するので、同じスクリプトで基準のチェックアウトも測れる:
+
+```bash
+uv run python benchmarks/run_batched.py --out batched.json
+```
+
 ## 注意点
 
 - **コンパイル時間と warm 時間の差**: JAX は `(項目 family, パディング後のパターンバケット, se)` ごとに
