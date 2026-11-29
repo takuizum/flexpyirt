@@ -62,12 +62,14 @@ def test_json_round_trip_and_old_schema(tmp_path: Path) -> None:
     path = tmp_path / "fit.json"
     res.to_json(path)
     payload = json.loads(path.read_text())
-    assert payload["schema_version"] == SCHEMA_VERSION == 11
+    assert payload["schema_version"] == SCHEMA_VERSION == 12
     assert payload["method"]["anderson"] is True
     assert FitResult.from_json(path)._method == res._method
 
     old = dict(payload, schema_version=10)
-    old["method"] = {k: v for k, v in payload["method"].items() if k != "anderson"}
+    old["method"] = {
+        k: v for k, v in payload["method"].items() if k not in ("anderson", "warmup_dtype")
+    }
     old_path = tmp_path / "old.json"
     old_path.write_text(json.dumps(old))
     assert FitResult.from_json(old_path)._method.anderson is False
