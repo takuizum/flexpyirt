@@ -120,6 +120,22 @@ the generic path to $10^{-12}$ at fixed parameters), and none changes the `ItemK
   log joint (the expected counts still need the full $O(PJ_fK_fQ)$ product). The dispatch is
   internal (`_core._is_rank_d`, an exact `type` check), so subclasses and user kernels keep the
   generic path. The offset still comes from the kernel's own $\log P_{j0}$.
+- *Extreme parameters (#193).* The split adds the offset and the contrasts, which at an extreme
+  slope ($a\approx10^{25}$, reached when EM is pushed far out, e.g. by a profile likelihood) are
+  both about $\pm10^{26}$ and cancel catastrophically in float64: the marginal log-likelihood came
+  out above the saturated one. Two guards keep the split exact enough everywhere:
+  (1) the E-step's item tables use $\log P$ floored at `LOG_PROB_FLOOR` $=-10^4$ (in every path, so
+  there is one definition of the likelihood; a probability below $e^{-10^4}$ is 0 in float64
+  anyway), which bounds the cancelling terms and the rounding error by about $J\cdot10^4\varepsilon$;
+  (2) a rank-$D$ family whose linear predictors exceed `RANK_D_MAX_LOGIT` $=10^3$ anywhere on the grid
+  takes the generic split with the floored tables instead (`lax.cond` on a scalar flag computed from
+  the item parameters; the predicate does not depend on the patterns, so it stays a branch under the
+  blocked E-step's `vmap`). Within $10^3$, $\log P\ge-10^3-\log K$, so the floor is inactive and the
+  two splits are the same function. Callers that use the probabilities themselves
+  (`_item_log_probs`: information, M2, simulation, the M-step and Oakes tables) are unchanged.
+  `tests/test_extreme_parameters.py` compares the marginal log-likelihood with a direct sum over
+  patterns and nodes at slopes of $10^{18}$–$10^{25}$ (3PL, 2PL, GPCM, with and without missing
+  responses, $10^{-9}$ relative). Speed is unchanged (2PL 20000×40 E-step 9.89 ms before and after).
 - *One group.* Without groups the expected counts are a plain `(J_f K_f, P) × (P, Q)` product,
   without the `(P, G)` group one-hot of the multi-group einsum (which XLA did not reduce to a
   matrix product: about 2.7× slower at `P = 24576`, `J = 40`, `Q = 61`).
