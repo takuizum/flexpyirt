@@ -3504,6 +3504,44 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 5. **テスト。** `tests/test_progress.py`: 進捗の有無で推定値が同じこと、状態行と要約行が出ること（通常の EM、SQUAREM、
    EH の SQUAREM、DIF、平行分析）、表示器なしのコールバックが何もしないこと。
 
+## 36. パラメトリック・ノンパラメトリックなブートストラップ（#181）
+
+1. **目的。** 漸近共分散に頼らない標準誤差と区間、派生量（効果量、分類の指標）のブートストラップ分布、参照分布が
+   分からないか実装していない適合度統計量（双因子・Davidian・混合モデルの M2、Q3 など）の $p$ 値。
+2. **API。** `FitResult.bootstrap(data, *, n_replicates=200, key, kind="parametric", group=None,
+   item_names=None, statistic=None, level=0.95, batch_size=None)` → `BootstrapResult`（`flexpyirt.bootstrap`）。
+   `data` は推定に使ったデータ（同じ行数）で、群の大きさ、欠測、ノンパラメトリックでは再抽出する行を決める。
+   `key` は必須（推算値と同じく、大域的な乱数状態を使わない）。
+3. **反復データ。**
+   - `"parametric"`: `simulate_responses(res, n_obs=<群の大きさ>, key=k_b)`。各群の生成値をその群の行に元の順で
+     入れ、元の欠測のセルを NaN にする。したがって潜在分布の族や多次元モデルは `simulate_responses` と同じく扱える。
+   - `"nonparametric"`: 各群の中で行を復元抽出する（群の大きさは固定。`boot.mirt()` がすべての群があることを確かめる
+     のと同じ趣旨）。元のデータを一度だけコンパイルし、反復はパターンの度数だけを変える
+     （`counts[p] = 再抽出した行のうちパターン p のものの数`）。反復は `CompiledProblem` のほかの葉をすべて共有する。
+4. **推定。** 推定結果のパラメタ表を `value = estimate` にして使い（固定値・等値・事前分布・範囲はそのまま、初期値は
+   推定値）、`BAEM` も推定結果のもの。パラメトリックの反復は別々にコンパイルし、度数 0 の行で共通の行数まで埋める
+   （`_pad_problem`。`pad_patterns` と同じ、§4.1）。そのうえで `_batch.stack_problems` と `run_batch` でまとめて推定する
+   （§30）。積み重ねられない場合（群ブロック化した問題、§26、または `float32` のウォームアップ）は 1 つずつ `_run_em`
+   で推定する。あるカテゴリがまったく出ない（または全員欠測の項目がある）パラメトリックの反復は `prepare()` で
+   `SpecificationError` になり、収束しなかった反復と同じく未収束として記録する。その数は `FlexpyirtWarning` で知らせ、
+   すべての要約から除く。
+5. **統計量。** `statistic(fit, data)`。反復を標準誤差なしの `FitResult`（`fit._finish(..., se=None)`、警告は抑える）
+   と、反復の反応（欠測は NaN の DataFrame）で呼ぶ。データの引数があるので、データに基づく統計量（M2、Q3、S-X2、
+   受験者適合度）が使える。`FitResult` はデータを持たない。
+6. **要約。** `replicates`（B × 自由パラメタ。ラベルは `item.param`、`latent.param`、多母集団では群が先頭）、
+   `parameters`（推定結果の `estimate` と `se`、`boot_mean`、収束した反復の標準偏差（ddof 1）の `boot_se`、`bias`、
+   パーセンタイル区間の `lower` / `upper`）、`interval(level)`、`p_value(alternative)`:
+   $p=(1+\#\{T^*_b\ge T\})/(1+B)$（Davison & Hinkley, 1997, 式 4.11）、`"less"`、`"two_sided"` は
+   $\min(1,2\min(p_\ge,p_\le))$。
+7. **未対応。** 標本ウェイトのある推定結果（反復には標本設計が要る。`SpecificationError`）、双因子・two-tier
+   モデル（まだ）。偏り補正（BCa）区間とジャックナイフは追加の候補。
+8. **照合（V64）。** (a) mirt の `boot.mirt()`（2000 反復）と flexpyirt のノンパラメトリック・ブートストラップ
+   （2000 反復）（欠測のある 2PL、GRM）。どちらも乱数によるので、許容誤差はモンテカルロ誤差から決める。
+   (b) パラメトリック・ブートストラップによる M2 検定の第 1 種の誤りのシミュレーション研究
+   （`validation/simulation/bootstrap_type1.py`）。(c) 単体テスト: 同じキーで同じ反復、ノンパラメトリックの反復が
+   再抽出したデータへの `fit()` と一致、パラメトリックの反復が欠測のセルを保つ、反復の頑健なばらつきが Oakes SE と
+   一致。
+
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
@@ -3534,6 +3572,9 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 - Chen, W.-H., & Thissen, D. (1997). Local dependence indexes for item pairs using item response theory. *Journal of Educational and Behavioral Statistics*, 22(3), 265–289.
 - Christensen, K. B., Makransky, G., & Horton, M. (2017). Critical values for Yen's Q3: Identification of local dependence in the Rasch model using residual correlations. *Applied Psychological Measurement*, 41(3), 178–194.
 - Cohen, J. (1960). A coefficient of agreement for nominal scales. *Educational and Psychological Measurement*, 20(1), 37–46.
+- Davison, A. C., & Hinkley, D. V. (1997). *Bootstrap Methods and Their Application*. Cambridge University Press.
+- Efron, B., & Tibshirani, R. J. (1993). *An Introduction to the Bootstrap*. Chapman & Hall.
+- Tollenaar, N., & Mooijaart, A. (2003). Type I errors and power of the parametric bootstrap goodness-of-fit test: Full and limited information. *British Journal of Mathematical and Statistical Psychology*, 56(2), 271–288.
 - von Davier, M. (2005). *A general diagnostic model applied to language testing data* (ETS Research Report RR-05-16). Educational Testing Service.
 - Devroye, L. (1986). *Non-Uniform Random Variate Generation*. Springer.
 - Drasgow, F., & Lissak, R. I. (1983). Modified parallel analysis: A procedure for examining the latent dimensionality of dichotomously scored item responses. *Journal of Applied Psychology*, 68(3), 363–373.
