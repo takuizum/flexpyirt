@@ -206,6 +206,11 @@ flexpyirt の未対応の項目は[ロードマップ](https://github.com/takuiz
 
 すべての文書に英語版（`*.md`）がある。
 
+## 引用
+
+研究で flexpyirt を使ったときは、使った版とともに引用してほしい。APA 形式と BibTeX は
+[flexpyirt の引用](https://takuizum.github.io/flexpyirt/ja/citation/)にある。
+
 ## フィードバック
 
 不具合の報告や質問は [GitHub Issues](https://github.com/takuizum/flexpyirt/issues) へ。
