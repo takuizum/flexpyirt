@@ -28,6 +28,7 @@ from flexpyctt.item_analysis import (
 )
 
 from flexpyirt import errors
+from flexpyirt.bootstrap import BootstrapResult
 from flexpyirt.cache import enable_compilation_cache
 from flexpyirt.classification import ClassificationResult, classification_accuracy
 from flexpyirt.comparison import compare_fits
@@ -104,6 +105,7 @@ __all__ = [
     "PCM",
     "AlphaResult",
     "BetaPrior",
+    "BootstrapResult",
     "ClassificationResult",
     "CommonItemScreeningResult",
     "ComparisonDataResult",
