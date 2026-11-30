@@ -89,6 +89,18 @@ def test_summary_names_anderson_restarts() -> None:
     assert "Anderson restarts" in aa._repr_html_()
 
 
+def test_summary_names_the_accelerator_that_ran() -> None:
+    """``n_safeguards`` counts Anderson restarts under ``anderson=True`` (issue #187)."""
+    aa = dataclasses.replace(_small_fit(True), n_safeguards=3)
+    squarem = dataclasses.replace(aa, _method=BAEM(tol=1e-6, squarem=True))
+    for out in (aa.summary(), aa._repr_html_()):
+        assert "3 Anderson restarts" in out
+        assert "SQUAREM" not in out
+    for out in (squarem.summary(), squarem._repr_html_()):
+        assert "3 SQUAREM safeguards" in out
+        assert "Anderson" not in out
+
+
 def test_history_counters_and_converged_estimate() -> None:
     plain, aa = _small_fit(False), _small_fit(True)
     assert aa.converged
