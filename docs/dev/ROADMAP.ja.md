@@ -153,7 +153,6 @@
   `FitResult.score(..., covariates=)` による条件付きの EAP / MAP / PV。単一群・1 因子・`Normal` の潜在分布、Oakes /
   Hessian の SE。V62 で mirt の `covdata =` / `formula =` と照合（推定値・対数尤度・EAP / MAP。SE は対数尤度を通じて）。
   夜間の CI で V62 が通ったらチェックを付ける。次の段階: 多母集団、多次元、ウェイトつきのサンドイッチ SE、Rubin の統合。
-
 - [ ] バッチ推定によるパラメトリック・ノンパラメトリックなブートストラップ（#181、DESIGN §36）: `FitResult.bootstrap()`、
   `BootstrapResult`（反復ごとの推定値、ブートストラップ SE、パーセンタイル区間、`statistic(fit, data)` とそのブートストラップ
   p 値）。V64: mirt の `boot.mirt()` とモンテカルロ誤差の範囲で一致、ブートストラップ M2 検定の第 1 種の誤りの研究。
