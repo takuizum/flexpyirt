@@ -60,7 +60,9 @@ A milestone is complete when all of its acceptance criteria are met. Milestones 
 - [x] IRT true-score and observed-score equating and raw-to-scale tables (#106; `irt_equate()`,
   `score_distribution()`, `scale_table()`; unidimensional, every item model, single and multiple
   groups; validated in V51 against equateIRT, SNSequate and references built from mirt and the
-  equate package). Standard errors of equated scores are a follow-up.
+  equate package). Standard errors of equated scores (`irt_equate(..., se=True)`), chain links
+  (`link_chain()`) and exact inverse links (`LinkResult.inverse()`) in #180 (DESIGN §35; V63
+  against equateIRT). Simultaneous linking of several forms is a follow-up (#180).
 - [x] Item fit: S-X2 (`FitResult.item_fit()`, unidimensional, per group for multiple groups; validated in V15).
 - [x] DIF: multiple-group likelihood-ratio tests (`FitResult.dif()`, schemes `add` / `drop`,
   Holm / BH adjustment; validated in V17).
@@ -210,6 +212,22 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
   `ClassificationResult`: Lee, 2010, on summed-score cuts and Rudner, 2001, 2005, on $\theta$
   cuts, D and P approaches, kappa, per-cut false positive / negative rates, unidimensional models,
   single and multiple groups; validated in V52 against cacIRT and a recomputation from mirt).
+- [ ] Latent regression (#179, DESIGN §34): `Model.with_latent_regression()`, `fit(..., covariates=)`,
+  conditional EAP / MAP / PV with `FitResult.score(..., covariates=)`. Single group, one factor,
+  `Normal` latent distribution, Oakes / Hessian SEs. V62 against mirt `covdata =` / `formula =`
+  (estimates, log-likelihood, EAP / MAP; SEs through the log-likelihood). Check when V62 passes
+  in the nightly CI. Next: multiple groups, factors, sandwich SEs with weights, Rubin pooling.
+- [ ] Parametric and nonparametric bootstrap on the batched estimator (#181, DESIGN §36):
+  `FitResult.bootstrap()`, `BootstrapResult` (replicate estimates, bootstrap SEs, percentile
+  intervals, `statistic(fit, data)` and its bootstrap p-value). V64: mirt `boot.mirt()` within
+  Monte Carlo error and a type I error study of the bootstrap M2 test. Check when V64 passes in
+  the nightly CI.
+- [ ] General Wald tests and profile-likelihood intervals (#182, DESIGN §37): `FitResult.wald()`
+  (linear and nonlinear), `FitResult.profile_ci()`, `FitResult.free_parameter_names`. V65 against
+  mirt `wald()` and `PLCI.mirt()`. Check when V65 passes in the nightly CI.
+- [ ] Lagrange multiplier (score) tests (#183, DESIGN §38): `FitResult.lagrange()` for releasing
+  fixed parameters and equalities (full score; Holm / BH). V66 against a recomputation from mirt's
+  pieces (mirt's `lagrange()` is wrong). Check when V66 passes in the nightly CI.
 - [ ] Item designs (#184, DESIGN §39): `Model.with_item_design()` (LLTM for Rasch intercepts, 2PL
   intercepts or slopes), `FitResult.item_design`. Single group, one factor; JSON later. V67 against
   TAM (SEs through a numerical Hessian; TAM's differ). Check when V67 passes in the nightly CI.

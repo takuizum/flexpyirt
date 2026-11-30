@@ -79,6 +79,9 @@ class Model:
     n_primary_factors : int
         Number of leading primary factors of a two-tier structure from :meth:`with_two_tier`
         (DESIGN.md §17.2); 0 for every other model.
+    latent_regression : tuple of str
+        Covariate names of a latent regression from :meth:`with_latent_regression`
+        (DESIGN.md §34); empty without one.
     item_design : tuple of (item, tuple of float)
         Rows of the item design matrix :math:`\mathbf Q` from :meth:`with_item_design`
         (DESIGN.md §39); empty without one.
@@ -99,6 +102,7 @@ class Model:
     correlated_factors: bool = True
     bifactor: bool = False
     n_primary_factors: int = 0
+    latent_regression: tuple[str, ...] = ()
     item_design: tuple[tuple[str, tuple[float, ...]], ...] = ()
     design_features: tuple[str, ...] = ()
     design_param: str = "d"
@@ -134,6 +138,8 @@ class Model:
             check_item_model(name, item_model)
         if self.groups is not None:
             _check_group_latent_family(self.groups)
+        if self.latent_regression:
+            self._check_latent_regression()
         if self.item_design:
             self._check_item_design()
 
@@ -204,6 +210,11 @@ class Model:
         return () if self.factors is None else tuple(name for name, _ in self.factors)
 
     @property
+    def has_latent_regression(self) -> bool:
+        """Whether covariates were declared with :meth:`with_latent_regression`."""
+        return bool(self.latent_regression)
+
+    @property
     def is_reduced(self) -> bool:
         """Whether the E-step uses dimension reduction (bifactor or two-tier; DESIGN.md §17)."""
         return self.bifactor or self.n_primary_factors > 0
@@ -247,7 +258,11 @@ class Model:
                     for j in range(i + 1, n_primary + 1)
                 ),
             )
-        return latent_param_names(self.n_factors)
+        return (*latent_param_names(self.n_factors), *self.regression_parameter_names())
+
+    def regression_parameter_names(self) -> tuple[str, ...]:
+        """Return the latent-regression coefficient names ``beta_<covariate>`` (DESIGN.md §34)."""
+        return tuple(f"beta_{name}" for name in self.latent_regression)
 
     def item_kernel(self, item_model: ItemModel) -> ItemKernel:
         """Return ``item_model``'s kernel adapted to this model's dimensionality."""
@@ -797,6 +812,52 @@ class Model:
             )
         return replace(self, latent=dist)
 
+    def with_latent_regression(self, covariates: Iterable[str]) -> Model:
+        r"""Return a model whose latent trait is regressed on person covariates (DESIGN.md §34).
+
+        .. math::
+            \theta_i\sim N\big(\mu+\mathbf x_i^\top\boldsymbol\beta,\ \sigma^2\big)
+
+        (Mislevy, 1985). The latent ``mean`` row becomes the intercept :math:`\mu` and ``var`` the
+        residual variance :math:`\sigma^2`; both keep their defaults (fixed at 0 and 1 unless every
+        item is Rasch or PCM), which identifies the scale as in mirt
+        (``mirt(..., covdata =, formula =)`` with the intercept fixed at 0 and ``COV_11`` at 1).
+        Each covariate adds a free row ``beta_<name>`` to the parameter table. Pass the covariate
+        values with ``fit(..., covariates=)``; they are used as given (not centered). Factors and
+        interactions are not expanded: give dummy and product columns explicitly.
+
+        Supported for single-group unidimensional models with a ``Normal`` latent distribution.
+
+        Parameters
+        ----------
+        covariates : iterable of str
+            Names of the covariate columns, in order.
+        """
+        names = tuple(str(c) for c in covariates)
+        if not names:
+            raise SpecificationError("with_latent_regression() needs at least one covariate.")
+        return replace(self, latent_regression=names)
+
+    def _check_latent_regression(self) -> None:
+        """Raise unless the latent regression is supported for this model (DESIGN.md §34)."""
+        names = self.latent_regression
+        dup = sorted({n for n in names if names.count(n) > 1})
+        if dup:
+            raise SpecificationError(f"Duplicated latent-regression covariates: {dup}.")
+        if self.groups is not None:
+            raise SpecificationError(
+                "Latent regression is not supported for multiple-group models yet (DESIGN.md §34)."
+            )
+        if self.factors is not None:
+            raise SpecificationError(
+                "Latent regression is only supported for unidimensional models (DESIGN.md §34)."
+            )
+        if self.latent is not None and not isinstance(self.latent, Normal):
+            raise SpecificationError(
+                "Latent regression needs a Normal latent distribution, not "
+                f"{type(self.latent).__name__} (DESIGN.md §34)."
+            )
+
     @property
     def has_item_design(self) -> bool:
         """Whether an item design was declared with :meth:`with_item_design`."""
@@ -867,6 +928,10 @@ class Model:
             raise SpecificationError(
                 "An item design is supported for single-group unidimensional models only "
                 "(DESIGN.md §39)."
+            )
+        if self.latent_regression:
+            raise SpecificationError(
+                "An item design cannot be combined with a latent regression yet (DESIGN.md §39)."
             )
 
     def with_groups(
@@ -1039,6 +1104,7 @@ class Model:
             group=group,
             item_names=None if item_names is None else list(item_names),
             table=None,
+            require_covariates=False,
         ).table
 
 

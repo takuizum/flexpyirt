@@ -177,6 +177,15 @@ $\alpha=-\lVert\mathbf r\rVert/\lVert\mathbf v\rVert$, then applies one stabiliz
 extrapolated point is infeasible or lowers the log-likelihood, flexpyirt falls back to the plain
 EM point, so monotonicity is kept and the fixed point is the same.
 
+**Anderson acceleration.** An alternative to SQUAREM (`BAEM(anderson=True)`; Anderson, 1965;
+Henderson & Varadhan, 2019). It keeps the last five EM steps with their residuals
+$\mathbf f_k=F(\eta_k)-\eta_k$ and takes as the next iterate the combination of the stored EM steps
+whose combined residual is smallest in the least-squares sense. The combination is formed on the
+$\operatorname{logit}$ / $\log$ scales of the bounded parameters and costs one EM evaluation per
+iteration. A candidate that leaves the bounds or lowers the log-likelihood is rejected and the
+stored steps are discarded, so the next iterate is a plain EM step: monotonicity is kept and the
+fixed point is the same.
+
 Guide: [section 4](guide.md#4-fitting).
 
 ## 5. Latent distributions
@@ -208,6 +217,14 @@ parameters (Woods, 2007). flexpyirt offers four forms.
 Near the normal distribution the shape parameters of Davidian curves and mixtures are poorly
 determined, and likelihood-ratio tests against the normal model do not follow their usual
 $\chi^2$ distribution; compare models by AIC / BIC instead.
+
+**Latent regression** (Mislevy, 1985) replaces the single population distribution by one per
+respondent, $\theta_i\sim N(\mu+\mathbf x_i^\top\boldsymbol\beta,\sigma^2)$, with person
+covariates $\mathbf x_i$. The E-step uses each respondent's own prior weights on the grid, and
+the M-step maximizes $\sum_i\sum_q h_{iq}\log w_{iq}(\mu,\sigma^2,\boldsymbol\beta)$, a weighted
+regression of the posterior on the covariates. Posterior draws from this model (plausible values)
+are conditioned on the covariates, which keeps secondary analyses of them unbiased (Mislevy,
+1991).
 
 Guide: [section 8](guide.md#8-latent-distributions-and-identification).
 
@@ -294,6 +311,22 @@ sampling weights see [section 14](#14-sampling-weights).
 $\operatorname{Var}(\hat b)\approx\nabla h^\top\,\operatorname{Var}(\hat\eta)\,\nabla h$. flexpyirt uses
 this for the displayed IRT thresholds and for the standardized mixture components.
 
+**Bootstrap.** Resampling replaces the asymptotic covariance by the spread of re-estimates on
+data sets drawn like the original: from the fitted model (parametric) or from the respondents
+(nonparametric; Efron & Tibshirani, 1993). It also gives the distribution of any statistic of a
+fit and its data under the fitted model, so $p$-values of fit statistics without a known
+reference distribution (Tollenaar & Mooijaart, 2003). The percentile interval is
+$[\hat\vartheta^*_{(\alpha/2)},\hat\vartheta^*_{(1-\alpha/2)}]$, and the $p$-value
+$(1+\#\{T^*_b\ge T\})/(1+B)$ (Davison & Hinkley, 1997).
+
+**Wald tests and profile likelihood.** With the asymptotic covariance $\mathbf V$, a hypothesis
+$g(\boldsymbol\eta)=\mathbf c$ is tested by $W=(g-\mathbf c)^\top(\mathbf G\mathbf V\mathbf G^\top)^{-1}
+(g-\mathbf c)\sim\chi^2_r$ with $\mathbf G=\partial g/\partial\boldsymbol\eta^\top$ (Wald, 1943). A
+profile-likelihood interval inverts the likelihood-ratio test instead:
+$\{v:2[\ell(\hat{\boldsymbol\eta})-\max_{\eta_{-k}}\ell(\eta_k=v,\eta_{-k})]\le\chi^2_{1}\}$. It is
+invariant to reparameterization and follows the shape of the likelihood, which matters for
+skewed or bounded parameters (Venzon & Moolgavkar, 1988; Chalmers, Pek & Liu, 2017).
+
 Guide: [section 6](guide.md#6-standard-errors).
 
 ## 10. Scoring respondents
@@ -370,6 +403,12 @@ when responses are missing completely at random.
 
 Guide: [section 5](guide.md#5-reading-the-results), [section 9](guide.md#9-multiple-groups).
 
+**Score tests.** The Lagrange multiplier (score) test of releasing constraints uses only the
+restricted estimates $\tilde{\boldsymbol\eta}$: with the score $\mathbf s$ and the observed
+information $\mathbf I$ of the released model there, $LM=\mathbf s^\top\mathbf I^{-1}\mathbf s\sim\chi^2_{df}$
+(Rao, 1948; Glas, 1998, 1999). When an equality across groups is split, the parameter that stays
+shared has a nonzero score too, so the whole score vector enters, not only the released part.
+
 ## 12. Scale linking
 
 When two test forms are calibrated separately, each on its own $N(0,1)$ scale, their parameters
@@ -407,6 +446,14 @@ structure of zero slopes and unit factor variances differ only by a unit and an 
 factor, so $\mathbf A$ is diagonal. If the factor axes themselves may differ, $\mathbf A$ is a
 rotation times a dilation (Li & Lissitz, 2000) or a general nonsingular matrix (Oshima, Davey &
 Lee, 2000), and the transformed items no longer have zero slopes where the source items did.
+
+**Standard errors of equated scores and chains.** An equated score is a function of the item
+parameters of both forms and of $(A,B)$, which in turn depend on the common-item estimates through
+the stationarity condition of the criterion. The delta method with the implicit-function
+derivatives gives its standard error (Lord, 1982; Ogasawara, 2001, 2003). When forms are linked
+through intermediate forms, the composed constants $A=\prod_kA_k$ and
+$B=A_K(\cdots(A_2B_1+B_2)\cdots)+B_K$ depend on the middle forms through two links each, so their
+standard errors must use each form's covariance matrix once (Battauz, 2013).
 
 Guide: [section 15](guide.md#15-scale-linking).
 
@@ -617,9 +664,11 @@ Guide: [section 16](guide.md#16-polychoric-correlations), [section 17](guide.md#
 
 ## References
 
+- Anderson, D. G. (1965). Iterative procedures for nonlinear integral equations. *Journal of the ACM*, 12(4), 547–560.
 - Asparouhov, T. (2005). Sampling weights in latent variable modeling. *Structural Equation Modeling*, 12(3), 411–434.
 - Auerswald, M., & Moshagen, M. (2019). How to determine the number of factors to retain in exploratory factor analysis: A comparison of extraction methods under realistic conditions. *Psychological Methods*, 24(4), 468–491.
 - Baker, F. B., & Kim, S.-H. (2004). *Item Response Theory: Parameter Estimation Techniques* (2nd ed.). Marcel Dekker.
+- Battauz, M. (2013). IRT test equating in complex linkage plans. *Psychometrika*, 78(3), 464–480.
 - Binder, D. A. (1983). On the variances of asymptotically normal estimators from complex surveys. *International Statistical Review*, 51(3), 279–292.
 - Birnbaum, A. (1968). Some latent trait models and their use in inferring an examinee's ability. In F. M. Lord & M. R. Novick, *Statistical Theories of Mental Test Scores*. Addison-Wesley.
 - Bock, R. D. (1972). Estimating item parameters and latent ability when responses are scored in two or more nominal categories. *Psychometrika*, 37, 29–51.
@@ -632,21 +681,27 @@ Guide: [section 16](guide.md#16-polychoric-correlations), [section 17](guide.md#
 - Candell, G. L., & Drasgow, F. (1988). An iterative procedure for linking metrics and assessing item bias in item response theory. *Applied Psychological Measurement*, 12(3), 253–260.
 - Chalmers, R. P. (2012). mirt: A multidimensional item response theory package for the R environment. *Journal of Statistical Software*, 48(6).
 - Chalmers, R. P. (2018). Model-based measures for detecting and quantifying response bias. *Psychometrika*, 83(3), 696–732.
+- Chalmers, R. P., Pek, J., & Liu, Y. (2017). Profile-likelihood confidence intervals in item response theory models. *Multivariate Behavioral Research*, 52(5), 533–550.
 - Chen, W.-H., & Thissen, D. (1997). Local dependence indexes for item pairs using item response theory. *Journal of Educational and Behavioral Statistics*, 22(3), 265–289.
 - Christensen, K. B., Makransky, G., & Horton, M. (2017). Critical values for Yen's Q3: Identification of local dependence in the Rasch model using residual correlations. *Applied Psychological Measurement*, 41(3), 178–194.
+- Davison, A. C., & Hinkley, D. V. (1997). *Bootstrap Methods and Their Application*. Cambridge University Press.
 - De Boeck, P., & Wilson, M. (Eds.). (2004). *Explanatory Item Response Models: A Generalized Linear and Nonlinear Approach*. Springer.
 - Dempster, A. P., Laird, N. M., & Rubin, D. B. (1977). Maximum likelihood from incomplete data via the EM algorithm. *JRSS B*, 39, 1–38.
 - Drasgow, F., & Lissak, R. I. (1983). Modified parallel analysis: A procedure for examining the latent dimensionality of dichotomously scored item responses. *Journal of Applied Psychology*, 68(3), 363–373.
 - Edwards, M. C., Houts, C. R., & Cai, L. (2018). A diagnostic procedure to detect departures from local independence in item response theory models. *Psychological Methods*, 23(1), 138–149.
+- Efron, B., & Tibshirani, R. J. (1993). *An Introduction to the Bootstrap*. Chapman & Hall.
 - Embretson, S. E. (1999). Generating items during testing: Psychometric issues and models. *Psychometrika*, 64(4), 407–433.
 - Firth, D. (1993). Bias reduction of maximum likelihood estimates. *Biometrika*, 80, 27–38.
 - Fischer, G. H. (1973). The linear logistic test model as an instrument in educational research. *Acta Psychologica*, 37(6), 359–374.
 - Garrido, L. E., Abad, F. J., & Ponsoda, V. (2013). A new look at Horn's parallel analysis with ordinal variables. *Psychological Methods*, 18(4), 454–474.
 - Gibbons, R. D., & Hedeker, D. R. (1992). Full-information item bi-factor analysis. *Psychometrika*, 57(3), 423–436.
+- Glas, C. A. W. (1998). Detection of differential item functioning using Lagrange multiplier tests. *Statistica Sinica*, 8(3), 647–667.
+- Glas, C. A. W. (1999). Modification indices for the 2-PL and the nominal response model. *Psychometrika*, 64(3), 273–294.
 - Glorfeld, L. W. (1995). An improvement on Horn's parallel analysis methodology for selecting the correct number of factors to retain. *Educational and Psychological Measurement*, 55(3), 377–393.
 - González, J., Wiberg, M., & von Davier, A. A. (2016). A note on the Poisson's binomial distribution in item response theory. *Applied Psychological Measurement*, 40(4), 302–310.
 - Green, B. F., Bock, R. D., Humphreys, L. G., Linn, R. L., & Reckase, M. D. (1984). Technical guidelines for assessing computerized adaptive tests. *Journal of Educational Measurement*, 21(4), 347–360.
 - Haebara, T. (1980). Equating logistic ability scales by a weighted least squares method. *Japanese Psychological Research*, 22, 144–149.
+- Henderson, N. C., & Varadhan, R. (2019). Damped Anderson acceleration with restarts and monotonicity control for accelerating EM and EM-like algorithms. *Journal of Computational and Graphical Statistics*, 28(4), 834–846.
 - Hong, Y. (2013). On computing the distribution function for the Poisson binomial distribution. *Computational Statistics & Data Analysis*, 59, 41–51.
 - Horn, J. L. (1965). A rationale and test for the number of factors in factor analysis. *Psychometrika*, 30(2), 179–185.
 - Huber, P. J. (1967). The behavior of maximum likelihood estimates under nonstandard conditions. In *Proceedings of the Fifth Berkeley Symposium on Mathematical Statistics and Probability* (Vol. 1, pp. 221–233). University of California Press.
@@ -658,6 +713,7 @@ Guide: [section 16](guide.md#16-polychoric-correlations), [section 17](guide.md#
 - Le Cam, L. (1960). An approximation theorem for the Poisson binomial distribution. *Pacific Journal of Mathematics*, 10(4), 1181–1197.
 - Li, Y. H., & Lissitz, R. W. (2000). An evaluation of the accuracy of multidimensional IRT linking. *Applied Psychological Measurement*, 24, 115–138.
 - Lord, F. M. (1980). *Applications of Item Response Theory to Practical Testing Problems*. Erlbaum.
+- Lord, F. M. (1982). Standard error of an equating by item response theory. *Applied Psychological Measurement*, 6(4), 463–472.
 - Lord, F. M., & Wingersky, M. S. (1984). Comparison of IRT true-score and equipercentile observed-score "equatings". *Applied Psychological Measurement*, 8, 453–461.
 - Lorenzo-Seva, U., Timmerman, M. E., & Kiers, H. A. L. (2011). The Hull method for selecting the number of common factors. *Multivariate Behavioral Research*, 46(2), 340–364.
 - Louis, T. A. (1982). Finding the observed information matrix when using the EM algorithm. *JRSS B*, 44, 226–233.
@@ -666,15 +722,18 @@ Guide: [section 16](guide.md#16-polychoric-correlations), [section 17](guide.md#
 - Maydeu-Olivares, A., & Joe, H. (2006). Limited information goodness-of-fit testing in multidimensional contingency tables. *Psychometrika*, 71, 713–732.
 - Meade, A. W. (2010). A taxonomy of effect size measures for the differential functioning of items and scales. *Journal of Applied Psychology*, 95(4), 728–743.
 - Mislevy, R. J. (1984). Estimating latent distributions. *Psychometrika*, 49, 359–381.
+- Mislevy, R. J. (1985). Estimation of latent group effects. *Journal of the American Statistical Association*, 80(392), 993–997.
 - Mislevy, R. J. (1986). Bayes modal estimation in item response models. *Psychometrika*, 51, 177–195.
 - Mislevy, R. J. (1991). Randomization-based inference about latent variables from complex samples. *Psychometrika*, 56, 177–196.
 - Muraki, E. (1992). A generalized partial credit model: Application of an EM algorithm. *Applied Psychological Measurement*, 16, 159–176.
 - Nandakumar, R., & Stout, W. (1993). Refinements of Stout's procedure for assessing latent trait unidimensionality. *Journal of Educational Statistics*, 18(1), 41–68.
 - Oakes, D. (1999). Direct calculation of the information matrix via the EM algorithm. *JRSS B*, 61, 479–482.
 - Ogasawara, H. (2001). Standard errors of item response theory equating/linking by response function methods. *Applied Psychological Measurement*, 25, 53–67.
+- Ogasawara, H. (2003). Asymptotic standard errors of IRT observed-score equating methods. *Psychometrika*, 68(2), 193–211.
 - Olsson, U. (1979). Maximum likelihood estimation of the polychoric correlation coefficient. *Psychometrika*, 44(4), 443–460.
 - Orlando, M., & Thissen, D. (2000). Likelihood-based item-fit indices for dichotomous item response theory models. *Applied Psychological Measurement*, 24, 50–64.
 - Oshima, T. C., Davey, T. C., & Lee, K. (2000). Multidimensional linking: Four practical approaches. *Journal of Educational Measurement*, 37, 357–373.
+- Rao, C. R. (1948). Large sample tests of statistical hypotheses concerning several parameters with applications to problems of estimation. *Mathematical Proceedings of the Cambridge Philosophical Society*, 44(1), 50–57.
 - Rasch, G. (1960). *Probabilistic Models for Some Intelligence and Attainment Tests*. Danish Institute for Educational Research.
 - Reckase, M. D. (2009). *Multidimensional Item Response Theory*. Springer.
 - Reckase, M. D., & McKinley, R. L. (1991). The discriminating power of items that measure more than one dimension. *Applied Psychological Measurement*, 15(4), 361–373.
@@ -689,10 +748,13 @@ Guide: [section 16](guide.md#16-polychoric-correlations), [section 17](guide.md#
 - Thissen, D., & Wainer, H. (Eds.). (2001). *Test Scoring*. Lawrence Erlbaum Associates.
 - Thissen, D., Cai, L., & Bock, R. D. (2010). The nominal categories item response model. In M. L. Nering & R. Ostini (Eds.), *Handbook of Polytomous Item Response Theory Models* (pp. 43–75). Routledge.
 - Thissen, D., Pommerich, M., Billeaud, K., & Williams, V. S. L. (1995). Item response theory for scores on tests including polytomous items with ordered responses. *Applied Psychological Measurement*, 19(1), 39–49.
+- Tollenaar, N., & Mooijaart, A. (2003). Type I errors and power of the parametric bootstrap goodness-of-fit test: Full and limited information. *British Journal of Mathematical and Statistical Psychology*, 56(2), 271–288.
 - Varadhan, R., & Roland, C. (2008). Simple and globally convergent methods for accelerating the convergence of any EM algorithm. *Scandinavian Journal of Statistics*, 35, 335–353.
 - Velicer, W. F. (1976). Determining the number of components from the matrix of partial correlations. *Psychometrika*, 41(3), 321–327.
 - Velicer, W. F., Eaton, C. A., & Fava, J. L. (2000). Construct explication through factor or component analysis: A review and evaluation of alternative procedures for determining the number of factors or components. In R. D. Goffin & E. Helmes (Eds.), *Problems and Solutions in Human Assessment* (pp. 41–71). Kluwer.
+- Venzon, D. J., & Moolgavkar, S. H. (1988). A method for computing profile-likelihood-based confidence intervals. *Applied Statistics*, 37(1), 87–94.
 - Volkova, A. Y. (1996). A refinement of the central limit theorem for sums of independent random indicators. *Theory of Probability and Its Applications*, 40(4), 791–794.
+- Wald, A. (1943). Tests of statistical hypotheses concerning several parameters when the number of observations is large. *Transactions of the American Mathematical Society*, 54(3), 426–482.
 - Warm, T. A. (1989). Weighted likelihood estimation of ability in item response theory. *Psychometrika*, 54, 427–450.
 - White, H. (1982). Maximum likelihood estimation of misspecified models. *Econometrica*, 50(1), 1–25.
 - Williams, R. L. (2000). A note on robust variance estimation for cluster-correlated data. *Biometrics*, 56(2), 645–646.

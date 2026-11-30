@@ -83,6 +83,7 @@ def fit(
     se: SEMethod | None = "oakes",
     weights: Any = None,
     cluster: Any = None,
+    covariates: Any = None,
     n_starts: int = 1,
     start_scale: float = 0.5,
     key: jax.Array | None = None,
@@ -148,6 +149,16 @@ def fit(
         the middle matrix is :math:`\frac{G}{G-1}\sum_c u_c u_c^\top` over the :math:`G`
         clusters (Binder, 1983; Williams, 2000). At least two clusters are required. Clusters
         may span the groups of a multiple-group model.
+    covariates : DataFrame or array-like, optional
+        Person covariates of a latent regression declared with
+        :meth:`Model.with_latent_regression` (required then, and an error otherwise): a
+        DataFrame holding the declared columns, or an ``(N, C)`` array in their order, numeric
+        and finite (DESIGN.md §34). Each respondent's latent trait has the prior
+        :math:`N(\mu+\mathbf x_i^\top\boldsymbol\beta,\sigma^2)` (Mislevy, 1985); the
+        coefficients are the ``beta_<covariate>`` columns of :attr:`FitResult.latent`. Rows are
+        compressed only when both the responses and the covariates are equal, so with
+        continuous covariates the cost grows with the number of respondents. Only
+        ``se="oakes"``, ``se="hessian"`` or ``None``.
     n_starts : int, default 1
         Number of starting values for multi-start estimation. With ``n_starts > 1``, start 1 is
         the usual starting value and starts :math:`2,\dots,M` perturb every free parameter by
@@ -196,6 +207,11 @@ def fit(
             f"se={se!r} is not available for bifactor and two-tier models; "
             "use se='oakes' or se='hessian'."
         )
+    if spec.has_latent_regression and se in ("sandwich", "crossprod"):
+        raise SpecificationError(
+            f"se={se!r} is not available for latent-regression models yet; use se='oakes' or "
+            "se='hessian' (DESIGN.md §34)."
+        )
     _check_starts(n_starts, start_scale, key)
     if spec.has_item_design and (
         se in ("sandwich", "crossprod")
@@ -230,6 +246,7 @@ def fit(
         table=table,
         weights=weights,
         cluster=cluster,
+        covariates=covariates,
     )
     final_table = prep.table
     if prep.weights is not None and se in ("oakes", "hessian", "crossprod"):
@@ -242,7 +259,13 @@ def fit(
             stacklevel=2,
         )
     compiled = compile_problem(
-        spec, prep.y, prep.group, final_table, quadrature, weights=prep.weights
+        spec,
+        prep.y,
+        prep.group,
+        final_table,
+        quadrature,
+        weights=prep.weights,
+        covariates=prep.covariates,
     )
     problem = compiled.problem
     if spec.has_item_design:
@@ -273,7 +296,13 @@ def fit(
         mean, cov = _qmc_proposal(problem, out.eta)
         quadrature = quadrature.with_proposal(mean, cov)
         compiled = compile_problem(
-            spec, prep.y, prep.group, final_table, quadrature, weights=prep.weights
+            spec,
+            prep.y,
+            prep.group,
+            final_table,
+            quadrature,
+            weights=prep.weights,
+            covariates=prep.covariates,
         )
         problem = compiled.problem
         out, n_warmup_iter = _run_em(problem, np.asarray(out.eta), method, progress=progress)

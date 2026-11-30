@@ -94,3 +94,10 @@ def test_errors() -> None:
         fit(base.with_item_design(_design()), _data(), se="sandwich")
     with pytest.raises(SpecificationError, match="item design"):
         _fit().to_json()
+
+
+def test_not_combined_with_latent_regression() -> None:
+    with pytest.raises(SpecificationError, match="latent regression"):
+        Model.uniform(Rasch(), items=ITEMS).with_latent_regression(["x"]).with_item_design(
+            _design()
+        )
