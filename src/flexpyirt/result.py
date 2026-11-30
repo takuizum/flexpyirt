@@ -1378,6 +1378,109 @@ class FitResult:
             q3_mean=pd.Series(q3_means, name="q3_mean").rename_axis("group"),
         )
 
+    @property
+    def free_parameter_names(self) -> list[str]:
+        """Labels of the free parameters in estimation order (``vcov`` rows; DESIGN.md §37).
+
+        ``item.param`` (``latent.param`` for the latent distribution), with the group first
+        (``group.item.param``) in a multiple-group model; a parameter shared by several rows is
+        named by its first row. These are the names :meth:`wald` and :meth:`profile_ci` accept.
+        """
+        from flexpyirt.inference import free_parameter_labels
+
+        return free_parameter_labels(self)[0]
+
+    def wald(self, hypothesis: Any, *, rhs: Any = None) -> pd.DataFrame:
+        r"""Wald test of a linear or nonlinear hypothesis about the parameters (DESIGN.md §37).
+
+        .. math::
+            H_0:\ g(\boldsymbol\eta)=\mathbf c,\qquad
+            W=(g(\hat{\boldsymbol\eta})-\mathbf c)^\top
+              (\mathbf G\mathbf V\mathbf G^\top)^{-1}(g(\hat{\boldsymbol\eta})-\mathbf c)
+              \sim\chi^2_r
+
+        with :math:`\mathbf V` = ``vcov`` and :math:`\mathbf G=\partial g/\partial
+        \boldsymbol\eta^\top` (:math:`\mathbf G=\mathbf L` for a linear hypothesis; by automatic
+        differentiation otherwise: the delta method). Wald (1943); mirt ``wald(object, L, C)``.
+
+        Parameters
+        ----------
+        hypothesis : mapping, list of mappings, array or callable
+            - ``{"i1.a": 1, "i2.a": -1}``: one linear combination of the free parameters
+              (names from :attr:`free_parameter_names`);
+            - a list of such mappings: several rows of :math:`\mathbf L` tested jointly;
+            - an ``(r, n_free)`` array :math:`\mathbf L` in :attr:`free_parameter_names` order;
+            - a callable ``g(params) -> value or 1-D array`` of a mapping from parameter name to
+              JAX scalar, for a nonlinear hypothesis (for example a ratio of slopes).
+        rhs : float or array-like, optional
+            :math:`\mathbf c` (default 0).
+
+        Returns
+        -------
+        DataFrame
+            One row: ``W``, ``df`` (:math:`r`), ``p``.
+
+        Raises
+        ------
+        SpecificationError
+            Without ``vcov``, for unknown parameter names, a malformed hypothesis, linearly
+            dependent rows, or a non-finite hypothesis.
+        """
+        from flexpyirt.inference import wald
+
+        return wald(self, hypothesis, rhs=rhs)
+
+    def profile_ci(
+        self,
+        data: Any,
+        *,
+        params: Iterable[str] | None = None,
+        level: float = 0.95,
+        group: Any = None,
+        item_names: list[str] | None = None,
+    ) -> pd.DataFrame:
+        r"""Profile-likelihood confidence intervals of free parameters (DESIGN.md §37).
+
+        For a parameter :math:`\eta_k` the interval is
+        :math:`\{v:\ 2[\ell(\hat{\boldsymbol\eta})-\ell_p(v)]\le\chi^2_{1,\text{level}}\}`
+        with the profile log-likelihood :math:`\ell_p(v)=\max_{\eta_{-k}}\ell(\eta_k=v,
+        \eta_{-k})` (Venzon & Moolgavkar, 1988; Chalmers, Pek & Liu, 2017; mirt ``PLCI.mirt``).
+        With priors the log posterior is profiled. Each end point is found by Brent's method on
+        refits with :math:`\eta_k` fixed, starting from the estimates, with EM tolerance
+        ``1e-9``; the maximum itself is refitted to that tolerance first. Unlike the Wald
+        interval :math:`\hat\eta_k\pm z\,\mathrm{SE}`, it need not be symmetric and respects
+        the parameter's bounds: an end point that reaches a bound (a variance at 0, a guessing
+        parameter at 0) is reported as the bound with ``lower_at_bound`` / ``upper_at_bound``.
+
+        Parameters
+        ----------
+        data : DataFrame or array-like
+            The data the model was fitted to.
+        params : iterable of str, optional
+            Free parameters (:attr:`free_parameter_names`); default all.
+        level : float, default 0.95
+            Confidence level.
+        group, item_names
+            As in :func:`fit`.
+
+        Returns
+        -------
+        DataFrame
+            ``parameter``, ``estimate``, ``lower``, ``upper``, ``lower_at_bound``,
+            ``upper_at_bound``.
+
+        Raises
+        ------
+        SpecificationError
+            For unknown parameters, an invalid ``level``, data that are not the fitting data, an
+            ``EmpiricalHistogram`` latent distribution or sampling weights.
+        """
+        from flexpyirt.inference import profile_ci
+
+        return profile_ci(
+            self, data, params=params, level=level, group=group, item_names=item_names
+        )
+
     def jsi(
         self,
         data: Any,
