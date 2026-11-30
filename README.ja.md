@@ -203,6 +203,7 @@ flexpyirt の未対応の項目は[ロードマップ](https://github.com/takuiz
 - [理論](https://takuizum.github.io/flexpyirt/ja/theory/) — モデル、推定アルゴリズム、標準誤差、スコアリング、適合度、リンキングの要点
 - [API リファレンス](https://takuizum.github.io/flexpyirt/ja/reference/) — 公開クラス・関数の一覧と引数
 - [精度と検証](https://takuizum.github.io/flexpyirt/ja/accuracy/) — R mirt との照合方法、許容誤差、mirt との既知の違い
+- [mirt ユーザーのために](https://takuizum.github.io/flexpyirt/ja/mirt-users/) — mirt の関数・引数と、flexpyirt で対応するもの
 
 すべての文書に英語版（`*.md`）がある。
 

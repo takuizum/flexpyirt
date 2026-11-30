@@ -217,6 +217,8 @@ now.
 - [API reference](https://takuizum.github.io/flexpyirt/reference/) — public classes and functions and their arguments
 - [Accuracy and validation](https://takuizum.github.io/flexpyirt/accuracy/) — how results are checked against R mirt, tolerances,
   known differences from mirt
+- [For mirt users](https://takuizum.github.io/flexpyirt/mirt-users/) — mirt functions and arguments
+  and their flexpyirt counterparts
 
 Every document is also available in Japanese ([日本語サイト](https://takuizum.github.io/flexpyirt/ja/)).
 
