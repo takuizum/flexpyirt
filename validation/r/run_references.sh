@@ -20,6 +20,7 @@ STAGE1=(
   m6_m2_groups_missing_map classification v48_plots v50_screening v51_irt_equating
   v55_many_groups v56_multigroup_shapes v57_weighted_cluster_se v60_qmc v61_projection
   v62_latent_regression
+  v64_bootstrap
 )
 # Inputs: m4_scoring (v4, v9, v11), m4_mirt_map / m4_mirt_mlwle / m6_fit_multidim (v14_mirt2d),
 # m5_dif / m5_itemfit_multigroup (v4), m5_itemfit (v3, v5, v8, v11), m5_m2 (v1, v2, v11),

@@ -304,6 +304,50 @@ mirt の既定との違いが 2 つある。`dentype = "EH"` / `"Davidian-k"` �
 
 **例外**: `PrecisionError`。不正なデータや群のラベルは `SpecificationError`。
 
+#### `FitResult.bootstrap`
+
+```text
+bootstrap(data, *, n_replicates=200, key, kind="parametric", group=None, item_names=None,
+          statistic=None, level=0.95, batch_size=None) -> BootstrapResult
+```
+
+推定に使ったデータと同じようにして作った `n_replicates` 組のデータで、バッチ推定によりまとめてモデルを推定し直す
+（[ガイド 6 節](guide.ja.md#ブートストラップ)）。`"parametric"` は推定したモデルから `data` の群の大きさと欠測で反応を
+生成し、`"nonparametric"` は各群の中で受験者を復元抽出する（Efron & Tibshirani, 1993）。各反復は推定結果のパラメタ表と
+EM の設定を使い、推定値から始める。
+
+| 引数 | 型 | 説明 |
+|---|---|---|
+| `data` | DataFrame / 配列 | 推定に使ったデータ（同じ行） |
+| `n_replicates` | int | 反復の数 $B\ge2$（既定 200） |
+| `key` | JAX の PRNG キー | 必須。同じキーなら同じ反復 |
+| `kind` | `"parametric"` / `"nonparametric"` | 反復の作り方（既定 `"parametric"`） |
+| `group`, `item_names` | | `fit()` と同じ |
+| `statistic` | 呼び出し可能, 任意 | `statistic(fit, data) -> float または配列`。元の推定結果とデータ、各反復（標準誤差なしの `FitResult` と反復の反応の DataFrame）で評価する |
+| `level` | float | `BootstrapResult.parameters` のパーセンタイル区間の水準（既定 0.95） |
+| `batch_size` | int, 任意 | GPU / TPU で 1 チャンクにまとめて推定するモデルの数 |
+
+**戻り値**: [`BootstrapResult`](#bootstrapresult)
+
+**例外**: `SpecificationError`（不正な引数、行数の違うデータ、標本ウェイトのある推定結果、双因子 / two-tier モデル）。
+**警告**: 収束しなかった、または推定できなかった（あるカテゴリがまったく出ない）反復があるとき `FlexpyirtWarning`。
+それらは除く。
+
+#### `BootstrapResult`
+
+| 属性・メソッド | 説明 |
+|---|---|
+| `kind` | `"parametric"` / `"nonparametric"` |
+| `replicates` | 反復ごとに 1 行、自由パラメタごとに 1 列の DataFrame（`item.param`、`latent.param`。多母集団では群が先頭）。除いた反復は NaN の行 |
+| `converged` | 反復ごとの bool の配列 |
+| `parameters` | DataFrame: `parameter`、`estimate`、`se`（推定結果のもの）、`boot_mean`、`boot_se`（収束した反復の標準偏差）、`bias`、`lower`、`upper`（`level` のパーセンタイル区間） |
+| `level` | `parameters` の区間の水準 |
+| `statistics`, `observed` | 各反復（形 `(B, ...)`）と推定結果の統計量。`statistic` がなければ `None` |
+| `n_replicates`, `n_converged` | 作った反復と使った反復の数 |
+| `interval(level=0.95)` | DataFrame `parameter`、`lower`、`upper`: パーセンタイル区間 |
+| `p_value(alternative="greater")` | 統計量が有限の反復についての $(1+\#\{T^*_b\ge T\})/(1+B)$（Davison & Hinkley, 1997）。`"less"` は $T^*_b\le T$ を数え、`"two_sided"` は小さい方の 2 倍（1 が上限） |
+| `summary(*, digits=4)` | テキストの要約（Jupyter では HTML） |
+
 #### `FitResult.jsi`
 
 ```text

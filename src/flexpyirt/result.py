@@ -48,6 +48,7 @@ from flexpyirt.quadrature import MAX_FACTORS, Quadrature
 
 if TYPE_CHECKING:
     from flexpyirt._dif import DIFScheme, DIFTest, PAdjust
+    from flexpyirt.bootstrap import BootstrapResult
     from flexpyirt.dimensionality import JSIMethod, JSIResult, LocalDependenceResult
     from flexpyirt.model import Model
 
@@ -1407,6 +1408,43 @@ class FitResult:
             pairs=pd.concat(pair_frames, ignore_index=True),
             q3=pd.concat(q3_frames),
             q3_mean=pd.Series(q3_means, name="q3_mean").rename_axis("group"),
+        )
+
+    def bootstrap(
+        self,
+        data: Any,
+        *,
+        n_replicates: int = 200,
+        key: Array,
+        kind: Literal["parametric", "nonparametric"] = "parametric",
+        group: Any = None,
+        item_names: list[str] | None = None,
+        statistic: Callable[[FitResult, pd.DataFrame], Any] | None = None,
+        level: float = 0.95,
+        batch_size: int | None = None,
+    ) -> BootstrapResult:
+        r"""Bootstrap the fit; see :func:`flexpyirt.bootstrap.bootstrap` (DESIGN.md §36).
+
+        Parametric (responses simulated from the fitted model, with the data's group sizes and
+        missing responses) or nonparametric (respondents resampled within groups) replicates,
+        re-estimated together by the batched estimator. Returns replicate estimates, bootstrap
+        standard errors, percentile intervals and, with ``statistic(fit)``, its bootstrap
+        distribution and :math:`p`-value (Efron & Tibshirani, 1993; Tollenaar & Mooijaart,
+        2003). ``statistic(fit, data)`` gets each replicate's fit and responses.
+        """
+        from flexpyirt.bootstrap import bootstrap
+
+        return bootstrap(
+            self,
+            data,
+            n_replicates=n_replicates,
+            key=key,
+            kind=kind,
+            group=group,
+            item_names=item_names,
+            statistic=statistic,
+            level=level,
+            batch_size=batch_size,
         )
 
     def jsi(

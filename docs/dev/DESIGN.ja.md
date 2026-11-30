@@ -3602,6 +3602,45 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
     $4\times10^{-15}$）。内部では、SE が全体（推定結果 → リンク → 等化）の中心差分と $10^{-4}$ で一致する
     （`tests/test_equating_se.py`）。
 
+## 36. パラメトリック・ノンパラメトリックなブートストラップ（#181）
+
+1. **目的。** 漸近共分散に頼らない標準誤差と区間、派生量（効果量、分類の指標）のブートストラップ分布、参照分布が
+   分からないか実装していない適合度統計量（双因子・Davidian・混合モデルの M2、Q3 など）の $p$ 値。
+2. **API。** `FitResult.bootstrap(data, *, n_replicates=200, key, kind="parametric", group=None,
+   item_names=None, statistic=None, level=0.95, batch_size=None)` → `BootstrapResult`（`flexpyirt.bootstrap`）。
+   `data` は推定に使ったデータ（同じ行数）で、群の大きさ、欠測、ノンパラメトリックでは再抽出する行を決める。
+   `key` は必須（推算値と同じく、大域的な乱数状態を使わない）。
+3. **反復データ。**
+   - `"parametric"`: `simulate_responses(res, n_obs=<群の大きさ>, key=k_b)`。各群の生成値をその群の行に元の順で
+     入れ、元の欠測のセルを NaN にする。したがって潜在分布の族や多次元モデルは `simulate_responses` と同じく扱える。
+   - `"nonparametric"`: 各群の中で行を復元抽出する（群の大きさは固定。`boot.mirt()` がすべての群があることを確かめる
+     のと同じ趣旨）。元のデータを一度だけコンパイルし、反復はパターンの度数だけを変える
+     （`counts[p] = 再抽出した行のうちパターン p のものの数`）。反復は `CompiledProblem` のほかの葉をすべて共有する。
+4. **推定。** 推定結果のパラメタ表を `value = estimate` にして使い（固定値・等値・事前分布・範囲はそのまま、初期値は
+   推定値）、`BAEM` も推定結果のもの。パラメトリックの反復は別々にコンパイルし、度数 0 の行で共通の行数まで埋める
+   （`_pad_problem`。`pad_patterns` と同じ、§4.1）。そのうえで `_batch.stack_problems` と `run_batch` でまとめて推定する
+   （§30）。積み重ねられない場合（群ブロック化した問題、§26、または `float32` のウォームアップ）は 1 つずつ `_run_em`
+   で推定する。あるカテゴリがまったく出ない（または全員欠測の項目がある）パラメトリックの反復は `prepare()` で
+   `SpecificationError` になり、収束しなかった反復と同じく未収束として記録する。その数は `FlexpyirtWarning` で知らせ、
+   すべての要約から除く。
+5. **統計量。** `statistic(fit, data)`。反復を標準誤差なしの `FitResult`（`fit._finish(..., se=None)`、警告は抑える）
+   と、反復の反応（欠測は NaN の DataFrame）で呼ぶ。データの引数があるので、データに基づく統計量（M2、Q3、S-X2、
+   受験者適合度）が使える。`FitResult` はデータを持たない。
+6. **要約。** `replicates`（B × 自由パラメタ。ラベルは `item.param`、`latent.param`、多母集団では群が先頭）、
+   `parameters`（推定結果の `estimate` と `se`、`boot_mean`、収束した反復の標準偏差（ddof 1）の `boot_se`、`bias`、
+   パーセンタイル区間の `lower` / `upper`）、`interval(level)`、`p_value(alternative)`:
+   $p=(1+\#\{T^*_b\ge T\})/(1+B)$（Davison & Hinkley, 1997, 式 4.11）、`"less"`、`"two_sided"` は
+   $\min(1,2\min(p_\ge,p_\le))$。
+7. **未対応。** 標本ウェイトのある推定結果（反復には標本設計が要る。`SpecificationError`）、双因子・two-tier
+   モデル（まだ）。偏り補正（BCa）区間とジャックナイフは追加の候補。
+8. **照合（V64）。** (a) mirt の `boot.mirt()`（2000 反復）と flexpyirt のノンパラメトリック・ブートストラップ
+   （2000 反復）（欠測のある 2PL、GRM）。どちらも乱数によるので、許容誤差はモンテカルロ誤差から決める。
+   (b) パラメトリック・ブートストラップによる M2 検定の第 1 種の誤りのシミュレーション研究
+   （`validation/simulation/bootstrap_type1.py`）。(c) 単体テスト: 同じキーで同じ反復、ノンパラメトリックの反復が
+   再抽出したデータへの `fit()` と一致、パラメトリックの反復が欠測のセルを保つ、反復の頑健なばらつきが Oakes SE と
+   一致。結果: (a) SE の最大差は 6.3% と 4.7%、比の平均は 1.005 と 0.991。(b) 棄却率は 0.05 で 0.050、0.10 で 0.065
+   （200 データ）。0.05 より上ではやや保守的（VALIDATION.md V64）。
+
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
@@ -3635,11 +3674,13 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 - Cohen, J. (1960). A coefficient of agreement for nominal scales. *Educational and Psychological Measurement*, 20(1), 37–46.
 - von Davier, M. (2005). *A general diagnostic model applied to language testing data* (ETS Research Report RR-05-16). Educational Testing Service.
 - von Davier, M., Gonzalez, E., & Mislevy, R. J. (2009). What are plausible values and why are they useful? *IERI Monograph Series*, 2, 9–36.
+- Davison, A. C., & Hinkley, D. V. (1997). *Bootstrap Methods and Their Application*. Cambridge University Press.
 - Devroye, L. (1986). *Non-Uniform Random Variate Generation*. Springer.
 - Drasgow, F., & Lissak, R. I. (1983). Modified parallel analysis: A procedure for examining the latent dimensionality of dichotomously scored item responses. *Journal of Applied Psychology*, 68(3), 363–373.
 - Drasgow, F., Levine, M. V., & Williams, E. A. (1985). Appropriateness measurement with polychotomous item response models and standardized indices. *British Journal of Mathematical and Statistical Psychology*, 38(1), 67–86.
 - Drezner, Z., & Wesolowsky, G. O. (1990). On the computation of the bivariate normal integral. *Journal of Statistical Computation and Simulation*, 35(1–2), 101–107.
 - Edwards, M. C., Houts, C. R., & Cai, L. (2018). A diagnostic procedure to detect departures from local independence in item response theory models. *Psychological Methods*, 23(1), 138–149.
+- Efron, B., & Tibshirani, R. J. (1993). *An Introduction to the Bootstrap*. Chapman & Hall.
 - Firth, D. (1993). Bias reduction of maximum likelihood estimates. *Biometrika*, 80(1), 27–38.
 - Froelich, A. G., & Habing, B. (2008). Conditional covariance-based subtest selection for DIMTEST. *Applied Psychological Measurement*, 32(2), 138–155.
 - Garrido, L. E., Abad, F. J., & Ponsoda, V. (2013). A new look at Horn's parallel analysis with ordinal variables. *Psychological Methods*, 18(4), 454–474.
@@ -3752,6 +3793,7 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 - Thissen, D., Cai, L., & Bock, R. D. (2010). The nominal categories item response model. In M. L. Nering & R. Ostini (Eds.), *Handbook of Polytomous Item Response Theory Models* (pp. 43–75). Routledge.
 - Thissen, D., Pommerich, M., Billeaud, K., & Williams, V. S. L. (1995). Item response theory for scores on tests including polytomous items with ordered responses. *Applied Psychological Measurement*, 19(1), 39–49.
 - Thissen, D., Steinberg, L., & Wainer, H. (1993). Detection of differential item functioning using the parameters of item response models. In P. W. Holland & H. Wainer (Eds.), *Differential Item Functioning* (pp. 67–113). Erlbaum.
+- Tollenaar, N., & Mooijaart, A. (2003). Type I errors and power of the parametric bootstrap goodness-of-fit test: Full and limited information. *British Journal of Mathematical and Statistical Psychology*, 56(2), 271–288.
 - Varadhan, R., & Roland, C. (2008). Simple and globally convergent methods for accelerating the convergence of any EM algorithm. *Scand. J. Statist.*, 35, 335–353.
 - Velicer, W. F. (1976). Determining the number of components from the matrix of partial correlations. *Psychometrika*, 41(3), 321–327.
 - Velicer, W. F., Eaton, C. A., & Fava, J. L. (2000). Construct explication through factor or component analysis: A review and evaluation of alternative procedures for determining the number of factors or components. In R. D. Goffin & E. Helmes (Eds.), *Problems and Solutions in Human Assessment* (pp. 41–71). Kluwer.

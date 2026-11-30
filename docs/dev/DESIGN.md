@@ -4736,6 +4736,59 @@ two groups.
     central differences of the whole pipeline (fits → link → equating) to $10^{-4}$
     (`tests/test_equating_se.py`).
 
+## 36. Parametric and nonparametric bootstrap (#181)
+
+1. **Purpose.** Standard errors and intervals that do not rest on the asymptotic covariance,
+   bootstrap distributions of derived quantities (effect sizes, classification indices), and
+   $p$-values of fit statistics whose reference distribution is unknown or not implemented
+   (M2 for bifactor, Davidian or mixture models, Q3, …).
+2. **API.** `FitResult.bootstrap(data, *, n_replicates=200, key, kind="parametric", group=None,
+   item_names=None, statistic=None, level=0.95, batch_size=None)` → `BootstrapResult`
+   (`flexpyirt.bootstrap`). `data` must be the fitting data (same number of rows): it fixes
+   the group sizes, the missing responses and, for the nonparametric kind, the rows to resample.
+   `key` is required (no global random state, as for plausible values).
+3. **Replicates.**
+   - `"parametric"`: `simulate_responses(res, n_obs=<group sizes>, key=k_b)`; each group's draws
+     fill that group's rows in their original order, and the original missing cells are set
+     to NaN. So every latent family and multidimensional models work as they do in
+     `simulate_responses`.
+   - `"nonparametric"`: rows resampled with replacement within each group (the group sizes
+     stay fixed, as in `boot.mirt()`'s stratified check that every group is present).
+     The original data are compiled once; a replicate only changes the pattern counts
+     (`counts[p] = #{resampled rows with pattern p}`), so all replicates share every other
+     leaf of the `CompiledProblem`.
+4. **Estimation.** The fit's parameter table with `value = estimate` (fixed values,
+   equalities, priors and bounds kept; starting at the estimates) and its `BAEM`. The parametric
+   replicates are compiled separately and padded to a common number of pattern rows with
+   zero-count rows (`_pad_problem`, as `pad_patterns`, §4.1); then `_batch.stack_problems` and
+   `run_batch` estimate them together (§30). If they cannot be stacked (group-blocked problems,
+   §26, or a `float32` warmup) each is run by `_run_em`. A parametric replicate in which a
+   category is never observed (or an item is all missing) raises `SpecificationError` in
+   `prepare()`; it is recorded as not converged, as are runs that do not converge. A
+   `FlexpyirtWarning` reports their number; they are left out of every summary.
+5. **Statistic.** `statistic(fit, data)` with the replicate as a `FitResult` without standard
+   errors (`fit._finish(..., se=None)`, its warnings suppressed) and the replicate's responses as
+   a DataFrame (NaN for missing). The data argument is what makes data-based statistics (M2, Q3,
+   S-X2, person fit) possible; `FitResult` does not keep the data.
+6. **Summaries.** `replicates` (B × free parameters, labelled `item.param`, `latent.param`, with
+   the group first for multiple groups), `parameters` (`estimate`, `se` of the fit, `boot_mean`,
+   `boot_se` = SD with ddof 1 of the converged replicates, `bias`, percentile `lower` / `upper`),
+   `interval(level)` and `p_value(alternative)`:
+   $p=(1+\#\{T^*_b\ge T\})/(1+B)$ (Davison & Hinkley, 1997, eq. 4.11), `"less"`, and
+   `"two_sided"` = $\min(1,2\min(p_\ge,p_\le))$.
+7. **Not supported.** Fits with sampling weights (replicates would need the sampling design;
+   `SpecificationError`), bifactor and two-tier models (not yet). Bias-corrected (BCa) intervals
+   and a jackknife are possible additions.
+8. **Validation (V64).** (a) mirt's `boot.mirt()` with 2000 replicates against flexpyirt's
+   nonparametric bootstrap with 2000 (2PL with missing responses, GRM): random on both sides,
+   so the tolerance comes from the Monte Carlo error. (b) A simulation study of the type I
+   error of the parametric bootstrap M2 test (`validation/simulation/bootstrap_type1.py`).
+   (c) Unit tests: the same key gives the same replicates, a nonparametric replicate equals
+   `fit()` on its resampled data, the parametric replicates keep the missing cells, and the
+   robust spread of the replicates matches the Oakes SEs. Results: (a) largest SE difference 6.3%
+   and 4.7%, mean ratios 1.005 and 0.991; (b) rejection 0.050 at 0.05 and 0.065 at 0.10 (200 data
+   sets), slightly conservative above 0.05 (VALIDATION.md V64).
+
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
@@ -4769,11 +4822,13 @@ two groups.
 - Cohen, J. (1960). A coefficient of agreement for nominal scales. *Educational and Psychological Measurement*, 20(1), 37–46.
 - von Davier, M. (2005). *A general diagnostic model applied to language testing data* (ETS Research Report RR-05-16). Educational Testing Service.
 - von Davier, M., Gonzalez, E., & Mislevy, R. J. (2009). What are plausible values and why are they useful? *IERI Monograph Series*, 2, 9–36.
+- Davison, A. C., & Hinkley, D. V. (1997). *Bootstrap Methods and Their Application*. Cambridge University Press.
 - Devroye, L. (1986). *Non-Uniform Random Variate Generation*. Springer.
 - Drasgow, F., & Lissak, R. I. (1983). Modified parallel analysis: A procedure for examining the latent dimensionality of dichotomously scored item responses. *Journal of Applied Psychology*, 68(3), 363–373.
 - Drasgow, F., Levine, M. V., & Williams, E. A. (1985). Appropriateness measurement with polychotomous item response models and standardized indices. *British Journal of Mathematical and Statistical Psychology*, 38(1), 67–86.
 - Drezner, Z., & Wesolowsky, G. O. (1990). On the computation of the bivariate normal integral. *Journal of Statistical Computation and Simulation*, 35(1–2), 101–107.
 - Edwards, M. C., Houts, C. R., & Cai, L. (2018). A diagnostic procedure to detect departures from local independence in item response theory models. *Psychological Methods*, 23(1), 138–149.
+- Efron, B., & Tibshirani, R. J. (1993). *An Introduction to the Bootstrap*. Chapman & Hall.
 - Firth, D. (1993). Bias reduction of maximum likelihood estimates. *Biometrika*, 80(1), 27–38.
 - Froelich, A. G., & Habing, B. (2008). Conditional covariance-based subtest selection for DIMTEST. *Applied Psychological Measurement*, 32(2), 138–155.
 - Garrido, L. E., Abad, F. J., & Ponsoda, V. (2013). A new look at Horn's parallel analysis with ordinal variables. *Psychological Methods*, 18(4), 454–474.
@@ -4886,6 +4941,7 @@ two groups.
 - Thissen, D., Cai, L., & Bock, R. D. (2010). The nominal categories item response model. In M. L. Nering & R. Ostini (Eds.), *Handbook of Polytomous Item Response Theory Models* (pp. 43–75). Routledge.
 - Thissen, D., Pommerich, M., Billeaud, K., & Williams, V. S. L. (1995). Item response theory for scores on tests including polytomous items with ordered responses. *Applied Psychological Measurement*, 19(1), 39–49.
 - Thissen, D., Steinberg, L., & Wainer, H. (1993). Detection of differential item functioning using the parameters of item response models. In P. W. Holland & H. Wainer (Eds.), *Differential Item Functioning* (pp. 67–113). Erlbaum.
+- Tollenaar, N., & Mooijaart, A. (2003). Type I errors and power of the parametric bootstrap goodness-of-fit test: Full and limited information. *British Journal of Mathematical and Statistical Psychology*, 56(2), 271–288.
 - Varadhan, R., & Roland, C. (2008). Simple and globally convergent methods for accelerating the convergence of any EM algorithm. *Scand. J. Statist.*, 35, 335–353.
 - Velicer, W. F. (1976). Determining the number of components from the matrix of partial correlations. *Psychometrika*, 41(3), 321–327.
 - Velicer, W. F., Eaton, C. A., & Fava, J. L. (2000). Construct explication through factor or component analysis: A review and evaluation of alternative procedures for determining the number of factors or components. In R. D. Goffin & E. Helmes (Eds.), *Problems and Solutions in Human Assessment* (pp. 41–71). Kluwer.
