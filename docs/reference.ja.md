@@ -1103,7 +1103,7 @@ $\boldsymbol\theta^* = \mathbf A\boldsymbol\theta + \boldsymbol\beta$ で結び�
 
 ### `LinkResult`
 
-`link()` の戻り値。変更不可。
+`link()`、`link_chain()`、`LinkResult.inverse()` の戻り値。変更不可。
 
 | 属性・メソッド | 型 | 説明 |
 |---|---|---|
@@ -1120,7 +1120,24 @@ $\boldsymbol\theta^* = \mathbf A\boldsymbol\theta + \boldsymbol\beta$ で結び�
 | `common_items` | tuple[str, ...] | 共通項目として使用した `source` 側の項目名 |
 | `items` | DataFrame | `source` の全項目を基準尺度へ変換した表（`item`, `model`, `common`、内部の傾き–切片パラメタと表示用 IRT 閾値 `b` / `bk`）。そのまま `Model.fix_from()` に渡せる |
 | `transform_theta(theta)` | scalar / ndarray / Series / DataFrame | 能力値を $\theta^* = A\theta + B$ で変換（採点 DataFrame の `theta` と全 `pv1..` 列。`se` は $A\,\mathrm{se}$ でリンキング誤差を含まない）。因子数 $D > 1$ では `theta_<因子>`・`pv<m>_<因子>` 列、または最後の軸の長さが $D$ の配列。`se_<因子>` は対角の $\mathbf A$ では定数倍、それ以外では NaN |
+| `inverse()` | `LinkResult` | ちょうど逆のリンク（目標の尺度から元の尺度へ）: $(1/A,\,-B/A)$。標準誤差は同じ微分からデルタ法で求める。`items` は目標の項目を元の尺度に変換したもの。1 次元のみ。`link(target, source)` と違い、目的関数を最小化し直さない |
 | `summary(*, digits=4)` | str | 読みやすいテキスト要約（Jupyter では `_repr_html_()` で HTML 表示） |
+
+### `link_chain`
+
+```text
+link_chain(links) -> LinkResult
+```
+
+連続する 1 次元のリンク $\theta_{k+1}=A_k\theta_k+B_k$（それぞれ `link(fit_k, fit_{k+1})` の結果で、あるリンクの目標の
+推定結果と群が次のリンクの元になる）を、最初のフォームから最後のフォームへの 1 つのリンクにまとめる:
+$A=\prod_kA_k$、$B=A_K(\cdots(A_2B_1+B_2)\cdots)+B_K$（Kolen & Brennan, 2014, §6.4）。標準誤差はすべてのフォームの
+項目パラメタについてのデルタ法による。途中のフォームは 2 つのリンクに入り、その共分散行列がリンク間の相関を生む
+（Battauz, 2013。`equateIRT::chainec()` と同じ）。結果は `irt_equate()` や `transform_theta()` に使える
+`LinkResult` で、`criterion` は NaN、`converged` はすべてのリンクが収束したときだけ真、`items` は最初のフォームの
+項目を最後のフォームの尺度に変換したもの。equateIRT の `chainec()` と照合済み。
+
+**例外**: `SpecificationError`（リンクが 2 つ未満、`link()` の 1 次元の結果でないリンク、つながらないリンク）。
 
 ### `screen_common_items`
 
@@ -1903,8 +1920,8 @@ IRT モデルのカテゴリ確率。先頭の軸はバッチ軸。結果の形�
 
 ```text
 irt_equate(new, old, *, method="true_score", new_items=None, old_items=None, link=None,
-           new_group=None, old_group=None, population="new", synthetic_weight=None)
-           -> IRTEquatingResult
+           new_group=None, old_group=None, population="new", synthetic_weight=None,
+           se=False) -> IRTEquatingResult
 ```
 
 2 つのフォームが同じ $\theta$ 尺度に乗ったあと、新フォームのすべての合計得点 $x=0,\dots,X$ を旧フォームの合計得点の
@@ -1921,7 +1938,12 @@ irt_equate(new, old, *, method="true_score", new_items=None, old_items=None, lin
   Lord–Wingersky 再帰）を、Kolen & Brennan（2014, 2 章）の等パーセンタイル法で等化する。
 
 equateIRT・SNSequate（2 値の 3PL / 2PL）と、mirt と equate パッケージから組み立てた参照（GRM・GPCM・3PL・2PL）で
-照合済み。等化得点の標準誤差はない。
+照合済み。
+
+`se=True` で表に `equated_se` が加わる。両フォームの項目パラメタと、`link=` があればリンク係数とそれが依存する共通項目の
+パラメタ（`link()` / `link_chain()` から）についての、デルタ法による標準誤差（Ogasawara, 2001, 2003）。各推定結果の
+`vcov` を使う。両側（またはリンク）に同じ `FitResult` があればその相関を保ち、異なる推定結果は独立な推定として扱い、
+母集団の求積の重みは固定する。equateIRT の `score(se = TRUE)`（真値・観測得点、直接リンクと連鎖リンク）と照合済み。
 
 | 引数 | 型 | 説明 |
 |---|---|---|
@@ -1933,6 +1955,7 @@ equateIRT・SNSequate（2 値の 3PL / 2PL）と、mirt と equate パッケー�
 | `new_group`, `old_group` | str（任意） | 各フォームのパラメタと母集団の群。多母集団では必須 |
 | `population` | `"new"` / `"old"` / `"synthetic"` | 観測得点等化の母集団: $w_1=1$、$w_1=0$、$w_1=$ `synthetic_weight`（既定 `"new"`。観測得点等化のみ） |
 | `synthetic_weight` | float（任意） | 新フォームの母集団の重み $w_1\in[0,1]$。`population="synthetic"` では必須、それ以外では指定不可 |
+| `se` | bool | 列 `equated_se` を加える（既定 `False`）。推定結果の `vcov` と、`link=` があれば標準誤差のある推定結果から `link()` / `link_chain()` で求めたリンクが要る。なければ `SpecificationError` |
 
 **戻り値**: [`IRTEquatingResult`](#irtequatingresult)
 
@@ -1944,7 +1967,7 @@ equateIRT・SNSequate（2 値の 3PL / 2PL）と、mirt と equate パッケー�
 
 | 属性 | 説明 |
 |---|---|
-| `table` | `DataFrame`: `score`（新フォーム、$0..X$）、`equated`（旧フォームの合計得点の尺度）、真値の方法では `theta`（旧フォームの尺度。漸近線の外では $\pm\infty$） |
+| `table` | `DataFrame`: `score`（新フォーム、$0..X$）、`equated`（旧フォームの合計得点の尺度）、真値の方法では `theta`（旧フォームの尺度。漸近線の外では $\pm\infty$）、`se=True` なら `equated_se` |
 | `method` | `"true_score"` / `"observed_score"` |
 | `new_items`, `old_items` | 2 つのフォームの項目 |
 | `new_range`, `old_range` | 2 つのテスト特性曲線の下側・上側漸近値 $(\tau^{\mathrm{lo}},\tau^{\mathrm{hi}})$ |

@@ -1227,7 +1227,7 @@ mismatched item kernels/categories on common items, invalid options/nodes/weight
 
 ### `LinkResult`
 
-Returned by `link()`. Immutable.
+Returned by `link()`, `link_chain()` and `LinkResult.inverse()`. Immutable.
 
 | Attribute / method | Type | Description |
 |---|---|---|
@@ -1244,7 +1244,27 @@ Returned by `link()`. Immutable.
 | `common_items` | tuple[str, ...] | Source item names used as common items |
 | `items` | DataFrame | All source items transformed onto the target scale (`item`, `model`, `common`, internal slope–intercept parameters and display IRT thresholds `b` / `bk`); directly usable with `Model.fix_from()` |
 | `transform_theta(theta)` | scalar / ndarray / Series / DataFrame | Transform source-scale ability scores via $\theta^* = A\theta + B$ (`theta` and all `pv1..` columns of a scoring DataFrame; `se` $\mapsto A\,\mathrm{se}$, excluding linking error). For $D > 1$ factors: the `theta_<factor>` / `pv<m>_<factor>` columns or an array whose last axis has length $D$; `se_<factor>` is rescaled under a diagonal $\mathbf A$ and NaN otherwise |
+| `inverse()` | `LinkResult` | The exact inverse link, target scale to source scale: $(1/A,\,-B/A)$ with delta-method SEs from the same derivatives; `items` are the target's items on the source scale. Unidimensional only. Unlike `link(target, source)`, no new criterion is minimized |
 | `summary(*, digits=4)` | str | Readable plain-text summary (Jupyter displays HTML via `_repr_html_()`) |
+
+### `link_chain`
+
+```text
+link_chain(links) -> LinkResult
+```
+
+Compose consecutive unidimensional links $\theta_{k+1}=A_k\theta_k+B_k$ (each from `link(fit_k,
+fit_{k+1})`, the target fit and group of one being the source of the next) into one link from
+the first form to the last: $A=\prod_kA_k$, $B=A_K(\cdots(A_2B_1+B_2)\cdots)+B_K$ (Kolen &
+Brennan, 2014, §6.4). Standard errors are by the delta method over every form's item parameters:
+a middle form enters two links, and its covariance matrix makes the links correlated (Battauz,
+2013; as `equateIRT::chainec()`). The result is a `LinkResult` usable with `irt_equate()` and
+`transform_theta()`; its `criterion` is NaN, `converged` is true only if every link converged
+and `items` are the first form's items on the last form's scale. Validated against equateIRT
+`chainec()`.
+
+**Raises**: `SpecificationError` (fewer than two links, a link that is not a unidimensional
+result of `link()`, or links that do not connect).
 
 ### `screen_common_items`
 
@@ -2104,8 +2124,8 @@ approximation with `K != 2`.
 
 ```text
 irt_equate(new, old, *, method="true_score", new_items=None, old_items=None, link=None,
-           new_group=None, old_group=None, population="new", synthetic_weight=None)
-           -> IRTEquatingResult
+           new_group=None, old_group=None, population="new", synthetic_weight=None,
+           se=False) -> IRTEquatingResult
 ```
 
 Equate every summed score $x=0,\dots,X$ of a new form to the summed-score scale of an old form
@@ -2125,8 +2145,14 @@ $(\theta-B)/A$. Unidimensional models, every item model, single and multiple gro
   distribution), equated by the equipercentile method of Kolen & Brennan (2014, ch. 2).
 
 Validated against equateIRT and SNSequate (dichotomous 3PL / 2PL) and against references built
-from mirt and the equate package (GRM, GPCM, 3PL, 2PL). Standard errors of equated scores are
-not available.
+from mirt and the equate package (GRM, GPCM, 3PL, 2PL).
+
+With `se=True` the table gains `equated_se`, the delta-method standard error (Ogasawara, 2001,
+2003) over the item parameters of both forms and, with `link=`, the linking constants and the
+common-item parameters they depend on (from `link()` / `link_chain()`). Each fit's `vcov` is
+used; the same `FitResult` on both sides (or in the link) keeps its correlations, distinct fits
+are independent calibrations, and the populations' quadrature weights are held fixed. Validated
+against equateIRT `score(se = TRUE)` (true-score and observed-score, direct and chain links).
 
 | Argument | Type | Description |
 |---|---|---|
@@ -2138,6 +2164,7 @@ not available.
 | `new_group`, `old_group` | str, optional | Group of each form's parameters and population; required for a multiple-group fit |
 | `population` | `"new"` / `"old"` / `"synthetic"` | Population of observed-score equating: $w_1=1$, $w_1=0$ or $w_1=$ `synthetic_weight` (default `"new"`; observed-score method only) |
 | `synthetic_weight` | float, optional | Weight $w_1\in[0,1]$ of the new form's population; required with `population="synthetic"` and not allowed otherwise |
+| `se` | bool | Add the column `equated_se` (default `False`). Needs the fits' `vcov` and, with `link=`, a link from `link()` / `link_chain()` computed from fits with standard errors; otherwise `SpecificationError` |
 
 **Returns**: [`IRTEquatingResult`](#irtequatingresult)
 
@@ -2151,7 +2178,7 @@ unknown or duplicated items, missing or unknown group, a `link` that is not a un
 
 | Attribute | Description |
 |---|---|
-| `table` | `DataFrame`: `score` (new form, $0..X$), `equated` (on the old form's summed-score scale) and, for the true-score method, `theta` (on the old form's scale; $\pm\infty$ beyond the asymptotes) |
+| `table` | `DataFrame`: `score` (new form, $0..X$), `equated` (on the old form's summed-score scale), for the true-score method `theta` (on the old form's scale; $\pm\infty$ beyond the asymptotes), and with `se=True` `equated_se` |
 | `method` | `"true_score"` / `"observed_score"` |
 | `new_items`, `old_items` | Items of the two forms |
 | `new_range`, `old_range` | Lower and upper asymptotes $(\tau^{\mathrm{lo}},\tau^{\mathrm{hi}})$ of the two test characteristic curves |

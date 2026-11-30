@@ -1780,9 +1780,33 @@ print(raw_to_scale.round(2).head())
   `new_group=` / `old_group=` for a multiple-group fit).
 - True-score methods need test characteristic curves that do not decrease (no negative slopes,
   no nominal items whose expected score falls); observed-score equating has no such condition.
-- Standard errors of equated scores are not available yet. Validated against equateIRT and
-  SNSequate (dichotomous items) and against references built from mirt and the equate package
-  (polytomous and mixed formats).
+- Validated against equateIRT and SNSequate (dichotomous items) and against references built
+  from mirt and the equate package (polytomous and mixed formats).
+
+**Standard errors and chains of links.** `se=True` adds the delta-method standard error of every
+equated score (Ogasawara, 2001, 2003). It accounts for the item parameters of both forms and, with
+a link, for the linking constants, which depend on the common items of the two fits. The fits
+need standard errors (`se="oakes"` or another method, not `None`). Fits are treated as
+independent calibrations unless they are the same `FitResult` (a concurrent calibration), whose
+covariance matrix then carries the correlations. When forms are linked through intermediate forms,
+`link_chain()` composes the links $\theta_{k+1}=A_k\theta_k+B_k$ into one, with standard errors
+that count the shared middle forms once. `LinkResult.inverse()` returns the exact inverse of a link
+(to equate in the other direction without relinking).
+
+```python
+true_eq_se = irt_equate(src_res, res, link=linked_sl, se=True)
+print(true_eq_se.table.head().round(3))  # score, theta, equated, equated_se
+back = irt_equate(res, src_res, link=linked_sl.inverse(), se=True)
+```
+
+```text
+chain = link_chain([link(form1, form2), link(form2, form3)])  # form1 -> form3
+irt_equate(form1, form3, link=chain, se=True)
+```
+
+The populations' quadrature weights are held fixed in the standard errors, as in equateIRT and in
+the standard errors of `link()`. Validated against equateIRT (`direc()`, `chainec()`,
+`score(se = TRUE)`).
 
 ### Multidimensional models
 
@@ -2197,6 +2221,7 @@ except SpecificationError as e:
 - Muraki, E. (1992). A generalized partial credit model: Application of an EM algorithm. *Applied Psychological Measurement*, 16, 159–176.
 - Oakes, D. (1999). Direct calculation of the information matrix via the EM algorithm. *JRSS B*, 61, 479–482.
 - Ogasawara, H. (2001). Standard errors of item response theory equating/linking by response function methods. *Applied Psychological Measurement*, 25(1), 53–67.
+- Ogasawara, H. (2003). Asymptotic standard errors of IRT observed-score equating methods. *Psychometrika*, 68(2), 193–211.
 - Reckase, M. D. (2009). *Multidimensional Item Response Theory*. Springer.
 - Reckase, M. D., & McKinley, R. L. (1991). The discriminating power of items that measure more than one dimension. *Applied Psychological Measurement*, 15(4), 361–373.
 - Samejima, F. (1969). Estimation of latent ability using a response pattern of graded scores. *Psychometrika Monograph*, 17.
