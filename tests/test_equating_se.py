@@ -10,6 +10,7 @@ from __future__ import annotations
 import dataclasses
 import warnings
 from functools import cache
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -95,7 +96,7 @@ def _link(src: FitResult, tgt: FitResult) -> LinkResult:
 @pytest.mark.parametrize("method", ["true_score", "observed_score"])
 def test_equated_se_equals_central_differences_through_the_link(method: str) -> None:
     f1, f2, _ = _fits()
-    kwargs = {"method": method}
+    kwargs: dict[str, Any] = {"method": method}
     if method == "observed_score":
         kwargs |= {"population": "synthetic", "synthetic_weight": 0.5}
 
@@ -103,10 +104,10 @@ def test_equated_se_equals_central_differences_through_the_link(method: str) -> 
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             lk = _link(new, old)
-        table = irt_equate(new, old, link=lk, **kwargs).table  # type: ignore[arg-type]
+        table = irt_equate(new, old, link=lk, **kwargs).table
         return table["equated"].to_numpy()
 
-    got = irt_equate(f1, f2, link=_link(f1, f2), se=True, **kwargs).table  # type: ignore[arg-type]
+    got = irt_equate(f1, f2, link=_link(f1, f2), se=True, **kwargs).table
     want = _numeric_se(equated, [f1, f2])
     inner = slice(1, -1)  # the end points are fixed by the boundary rules
     np.testing.assert_allclose(got["equated_se"].to_numpy()[inner], want[inner], rtol=1e-4)

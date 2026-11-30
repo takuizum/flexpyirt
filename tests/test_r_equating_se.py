@@ -36,11 +36,12 @@ from flexpyirt import (
     link,
     link_chain,
 )
+from flexpyirt.linking import LinkMethod
 from tests._reference import check_reference_meta
 
 REFERENCE = Path(__file__).parent / "reference" / "v63_equating_se.json"
 FORMS = ("test1", "test2", "test3")
-METHODS = {"haebara": "haebara", "stocking_lord": "stocking_lord"}
+METHODS: dict[str, LinkMethod] = {"haebara": "haebara", "stocking_lord": "stocking_lord"}
 # nlminb (equateIRT) against Newton to 1e-12 (flexpyirt): constants and their covariance.
 TOL_CONSTANT = 1e-7
 TOL_VCOV_REL = 1e-6
