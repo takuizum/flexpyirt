@@ -25,7 +25,9 @@ English | [日本語](VALIDATION.ja.md)
   without a commit SHA, a script that does not load mirt through `validation/r/setup.R`, and a
   script missing from `validation/r/run_references.sh`.
 - **Regenerating**: `Rscript validation/r/install_mirt.R [ref]` installs mirt from GitHub into the
-  user library (or `FLEXPYIRT_R_LIB`); `validation/r/run_references.sh` reruns every script that
+  user library (or `FLEXPYIRT_R_LIB`; to keep it inside the checkout, use
+  `FLEXPYIRT_R_LIB=validation/r/lib`, which is git-ignored, so the installed library is never
+  committed); `validation/r/run_references.sh` reruns every script that
   uses mirt, in two stages (the second reads JSON written by the first; `JOBS` sets the
   parallelism). `validation/r/setup.R` stops if the mirt it would load has no `RemoteSha`.
 - **Scheduled check**: `.github/workflows/mirt-head.yml` (weekly and on demand, separate from the
@@ -97,7 +99,7 @@ English | [日本語](VALIDATION.ja.md)
 | Polychoric correlation vs lavaan / psych; thresholds; smoothing vs `cor.smooth` (both implementations) | 1e-6 / 1e-3; 1e-12; 1e-12 |
 | flexpyctt (NumPy) vs flexpyirt (JAX) polychoric correlation on the V24 cases; $\Phi_2$ by Owen's $T$ vs Plackett's integral | 1e-9, equal flags; 1e-14 |
 | EKC, MAP, observed eigenvalues on the same matrix; normal reference mean / 95th percentile | 1e-11; $\lvert z\rvert\le4.5$ / 6e-3 |
-| LD $X^2$ / $G^2$; signed $V$, Q3 (refitted models); model-based PA observed / simulated mean / 95th percentile | 1e-5 (relative); 1e-6; 2e-4 / $\lvert z\rvert\le4.5$ / 0.02 |
+| LD $X^2$ / $G^2$; signed $V$, Q3 (refitted models); model-based PA observed / simulated mean / 95th percentile | 1e-5 (relative) and 1e-8 absolute (#152: an LSAT7 pair with $X^2\approx10^{-5}$ moves by 2e-10 with the EM stopping point); 1e-6; 2e-4 / $\lvert z\rvert\le4.5$ / 0.02 |
 | DETECT conditional covariances, indices (both halves), Ward heights | 1e-12 |
 | EFA implied $\Lambda\Lambda^\top$ / communalities; CAF, CFI, RMSEA; $\chi^2$; Hull fit / $st$ | 1e-4; 2e-4; 1e-4 (relative); 1e-5 / 1e-2 (relative) |
 | CD: PAF $\Lambda\Lambda^\top$; one-factor population from the same draws; rank-sum $p$; mean RMSE (retained $k$ / the rejected extra $k$) | 1e-12; exact; 1e-10 (relative); 15% / 60% (relative) |
@@ -166,8 +168,21 @@ English | [日本語](VALIDATION.ja.md)
 | V55 | Many groups with the group-blocked E-step: 2PL, 10 groups of unequal size (200–470), 15 items, anchors q01–q06 invariant, q07–q15 free per group, focal means and variances free, 5% MCAR missing; regression of the blocked against the flat E-step | `multipleGroup(invariance = c(<anchors>, "free_means", "free_var"), SE.type = "Oakes")`, `fscores(extract.group(m, g), method = "EAP")`; the flat path for the regression | #79 |
 | V56 | `DavidianCurve` and `NormalMixture` per group: (a) 2PL, three groups (bimodal, right-, left-skewed), `DavidianCurve(2)`, anchors q01–q06, 3% missing; (b) 2PL $J=15$, two groups, `NormalMixture(2)`, every item invariant; (c) FIPC, two groups, `DavidianCurve(2)`, every latent free. Estimates, R Hessian SEs, EAP, S-X2 per group | `multipleGroup(customGroup = createGroup(...))` with the standardized densities normalized on the grid (`dcurver::ddc`), Newton-polished on an independent R marginal log-likelihood; R Richardson-Hessian SEs; EAP in R; `itemfit(use_dentype_estimate = TRUE)` on single-group objects fixed at each group's estimates | #75 |
 | V57 | Weighted and cluster-robust sandwich SEs: (a) 2PL $J=10$, 40 schools of 25 with a school effect in $\theta$, unequal weights, 3% missing; (b) 2PL $J=8$, ref/focal with anchors q01–q05, focal mean and variance free, 30 schools spanning the groups. Middle matrices (weighted, cluster, unweighted cluster, singleton clusters) at mirt's estimates, `se="crossprod"` with weights, mirt's weighted sandwich reproduced, SEs end to end | `mirt()` / `multipleGroup()` with `survey.weights`, `SE.type = "Oakes"` (bread), `"crossprod"`, `"sandwich"`; per-person scores by `numDeriv::jacobian` on mirt's grid (checked against `estfun.AllModelClass`); $H^{-1}BH^{-1}$ computed in R | #84, #85 |
+| V58 | Optional mixture (EMM) M-step for 3PL / 4PL items (`BAEM(asymptote_m_step="mixture")`) on the V11 3PL and 4PL cases, with SQUAREM | the existing V11 references (`v11_3pl.json`, `v11_4pl.json`) | #165 |
+| V59 | Optional `float32` warmup (`BAEM(warmup_dtype="float32")`) on the V11 (3PL/4PL) and V14 (2–3 factors) cases; 2PL, GRM $K=4$, two groups with anchors, empirical histogram and MAP (simulated) against fits without warmup | the existing references of those cases; flexpyirt's own pure `float64` fits | #156 |
+| V60 | Fixed-node QMC quadrature (DESIGN §31): 4-factor confirmatory 2PL, 5 items per factor, $N=2{,}000$, correlations 0.3–0.5; flexpyirt `Quadrature.qmc(10_000)` (two stages) against a fine product grid. Estimates within 1.5e-2 (measured 5.3e-3), correlations 5e-3 (2.0e-3), log-likelihood 1.0 (0.48), Oakes SEs 2% relative (0.55%) | `mirt()` EM, `quadpts = 13`, `theta_lim = c(-4.8, 4.8)` (13^4 = 28,561 nodes, `MAXQUAD` raised), `TOL = 1e-6`, `SE.type = "Oakes"`; `method = "QMCEM"` recorded but not used (it fails on this case, below) | #164 |
+| V61 | Projective IRT: (a) the bifactor 2PL of Ip (2010, Table 3; three specific factors of five items, $N=2000$, 3% MCAR); (b) a bifactor GRM $K=4$, $J=10$, two testlets and two general-only items. MML-PIRT estimates and SEs (`"oakes"`, `"complete"`, `"hessian"`), logistic-kernel and normal-ogive closed forms with the delta-method SEs, at mirt's parent estimates and end to end. Estimates within 2e-5 at mirt's parent estimates (closed forms agree to about 1e-8; MML differs by up to about 5e-6 because mirt keeps the E-table of its last E-step, one iteration before convergence, DESIGN §32.3) and 1e-4 end to end; SEs 2e-3 relative | `bfactor(..., SE = TRUE, SE.type = "Oakes", TOL = 1e-10)`; `pirt(m, TOL = 1e-10, SE.type = "Oakes" / "complete" / "Richardson")`, `pirt(m, estimator = "LKA")`, `pirt(m, estimator = "FA")` | field |
+| V62 | Latent regression (DESIGN §34, #179): (a) 2PL, 12 items, $N=1500$, $x_1\sim N(0,1)$, $x_2\sim$ Bernoulli(0.5), 5% MCAR; (b) GRM $K=4$, 8 items, $N=1000$, $x_1$ normal, $x_2\sim U(-1,1)$; (c) Rasch, 10 items, $N=1000$, one covariate, residual variance free. 81 points on $[-8,8]$. Log-likelihood 1e-8 relative (observed $\le2\times10^{-12}$ absolute), all estimates 1e-4 (observed $\le7\times10^{-8}$), EAP 1e-5 (observed $\le3\times10^{-7}$), MAP 1e-4 (observed $\le3\times10^{-5}$ in the SE). **SEs are not compared with mirt**: mirt's latent-regression SEs differ from the inverse Hessian of its own log-likelihood (2PL $\beta$: Oakes 0.0262 / 0.0378, Richardson 0.0357 / 0.0677, Hessian 0.0371 / 0.0681). Instead flexpyirt's log-likelihood must equal mirt's at 6 parameter vectors around the estimates (1e-6; observed $\le4\times10^{-12}$), and its Oakes SEs must equal those from a central-difference Hessian of that function (1e-4 relative) | `mirt(dat, 1, itemtype, covdata = cov, formula = ~ x1 + x2, SE = TRUE, SE.type = "Oakes" / "Richardson", TOL = 1e-10)`; `mirt(..., pars = <values with est = FALSE>)` for the log-likelihood at given parameters; `fscores(method = "EAP" / "MAP")` | field |
+| V63 | Equated-score standard errors and chain links (DESIGN §35, #180): equateIRT's `est2pl` forms test1–test3 (2PL, 20 items each, estimates and covariance matrices); Haebara and Stocking–Lord links test1 → test2, test2 → test3 on `gauss.quad.prob(30, "normal")`; chain test1 → test3; TSE and OSE (synthetic weight 0.5, 61 equispaced nodes on $[-6,6]$) for test2 → test1 (inverse of the direct link) and test3 → test1 (inverse of the chain). Constants $10^{-7}$ (observed $\le1.1\times10^{-9}$), their covariance $10^{-6}$ relative (observed $\le2\times10^{-9}$), equated scores $10^{-6}$ (observed $\le6\times10^{-9}$), SEs $10^{-6}$ relative or $10^{-12}$ absolute (observed $\le4\times10^{-9}$; the maximum TSE score is 0 against $4\times10^{-15}$), $\theta$ on the new form's scale $10^{-6}$ | `modIRT()`, `alldirec(method = "Haebara" / "Stocking-Lord")`, `chainec()`, `score(method = "TSE" / "OSE", se = TRUE, w = 0.5, theta =, weights =)` (equateIRT 2.5.2, no mirt) | #180 |
+| V64 | Bootstrap (DESIGN §36, #181): (a) nonparametric bootstrap SEs against `boot.mirt()` (2000 replicates on each side, other random draws): 2PL, 10 items, $N=1500$, 5% MCAR, and GRM $K=4$, 6 items, $N=1000$; 81 points on $[-8,8]$. Tolerance from the Monte Carlo error (about 1.6% per side): every SE within 12% and the mean ratio within 4%; observed largest difference 6.3% (2PL) and 4.7% (GRM), mean ratios 1.005 and 0.991 (flexpyirt 102 s and 203 s for 2000 replicates on CPU, mirt 833 s and 544 s). (b) Type I error of the parametric bootstrap M2 test (`validation/simulation/bootstrap_type1.py`: 200 data sets from a 2PL, 8 items, $N=500$, $B=99$): rejection 0.050 at 0.05 and 0.065 at 0.10 (binomial SEs 0.015 and 0.021; the test allows 3 SEs); the p-values lie on the grid $k/100$ and their upper tail is somewhat thin (Kolmogorov–Smirnov distance 0.11, $p=0.015$), so the test is slightly conservative above 0.05. A small rerun (10 data sets) runs with the tests | `boot.mirt(m, R = 2000)` on `mirt(..., SE.type = "Oakes", TOL = 1e-6)`; simulation study (no reference implementation of the bootstrap M2 test) | #181 |
+| V65 | General Wald tests and profile-likelihood intervals (DESIGN §37, #182): LSAT7 2PL (Wald: $a_1=a_3$; $a_1=a_2=a_3$, two rows; $d_1+d_2=0.5$), LSAT7 Rasch with the latent variance free, and a 3PL (8 items, $N=2000$); 81 points on $[-8,8]$. Wald $W$ within $10^{-6}$ relative (observed $\le3\times10^{-8}$). PLCI end points within $10^{-4}$ for 2PL and Rasch (observed $\le2.2\times10^{-5}$) and $10^{-2}$ for the 3PL where mirt converged, t04.a excluded (observed: t07.d upper 5.6e-3). mirt's `PLCI.mirt()` cannot profile the 3PL guessing parameter, does not converge on t07.a (upper; it returns 30) and stops early on t04.a (guessing at its bound; deviance 0.59 at mirt's end), so every flexpyirt 3PL end point is also checked to give the cut-off on a refit with the parameter fixed there ($2\times10^{-3}$) | `wald(m, L, C)`; `PLCI.mirt(m, parnum = <estimated, not g>)` on `mirt(..., optimizer = "NR", TOL = 1e-10)` | #182 |
+| V66 | Lagrange multiplier (score) tests (DESIGN §38, #183): LSAT7 Rasch with a free variance (release each fixed slope; slopes 2 and 3 jointly) and a two-group 2PL, 8 items, $N=2\times1000$, intercept DIF in item 3 (release group B's $d$, $a$ and both, every item); 81 points on $[-8,8]$. mirt's `lagrange()` is wrong (information for another model; released-only score), so the reference is the score statistic built from mirt's pieces: the Richardson gradient of mirt's log-likelihood over every free parameter of the released model and mirt's Oakes information of that model. $X^2$ within $10^{-5}$ relative (observed $\le9.2\times10^{-8}$); log-likelihoods $10^{-6}$ (observed $2\times10^{-12}$). mirt's own values stored for the record (for example 0.365 against 0.478, 0.976 against 2.203) | `mirt(..., "Rasch")`, `multipleGroup(..., invariance = c(<items>, "free_means", "free_var"))`; `lagrange(m, parnum)`; `mirt:::numerical_deriv(type = "Richardson")` on `mirt(..., pars = <released>, TOL = NaN)` and its `vcov()` with `infoAsVcov = TRUE` | #183 |
+| V67 | Item designs (DESIGN §39, #184): Rasch LLTM (12 items, $N=1500$, $\mathbf Q=(1,f_1,f_2)$, latent variance free) and a 2PL with designed intercepts (10 items, $N=2000$, $\mathbf Q=(1,f_1)$, free slopes, $N(0,1)$); 81 nodes on $[-8,8]$. Coefficients, slopes and variance within $10^{-6}$ (observed $\le4\times10^{-8}$), log-likelihood $10^{-6}$ (observed $10^{-9}$). TAM's `se.xsi` are not the inverse observed information (0.017 against 0.040; smaller than $1/\sqrt{I_{kk}}$), so the SEs are checked against a central-difference Hessian of the marginal log-likelihood in the design parameterization ($10^{-4}$ relative). The identity design reproduces the unstructured Rasch fit (unit test) | TAM 4.3.25 `tam.mml(A = )`, `tam.mml.2pl(A = , irtmodel = "2PL")` with `control = list(nodes = <81 on [-8, 8]>, conv = 1e-10, convD = 1e-10)` | #184 |
 
 ## mirt settings and known differences (found in M1)
+- **`lagrange()` (V66, found 2026-11-30)**: (1) the information matrix is computed by `mirt(dat, model, sv = sv2, ...)` without the item type or the constraints, so for a Rasch fit it is the information of a 2PL with a fixed latent variance ($[\mathbf I^{-1}]_{11}$ 0.0289 instead of 0.0366 on LSAT7); (2) only the released parameters' gradient enters, $g_r^\top[\mathbf I^{-1}]_{rr}g_r$, which misses the nonzero score of the parameter that stays shared when an equality across groups is split; (3) `const` is set to `"none"` on `sv`, a copy that is not used. V66 compares with the statistic rebuilt from mirt's pieces (DESIGN §38.7). To report upstream (issue #20).
+- **Latent-regression standard errors (V62, found 2026-11-30)**: for `mirt(..., covdata =, formula =)`, mirt's `SE.type = "Oakes"` and `"complete"` understate the SEs of the coefficients and the items (2PL case: $\beta$ SEs 0.0262 / 0.0378 against 0.0371 / 0.0681 from the inverse Hessian of mirt's own log-likelihood), and `"Richardson"` / `"forward"` differ by up to 4% (0.0357 / 0.0677). The log-likelihood itself agrees with flexpyirt to $4\times10^{-12}$ at perturbed parameters, so the difference is in mirt's SE computation. V62 checks the SEs through the log-likelihood instead (DESIGN §34.9). To report upstream (issue #20).
+- **`PLCI.mirt()` on 3PL items (V65, found 2026-11-30)**: with `search_bound = TRUE` it stops with "got.LL$vals: $ operator is invalid for atomic vectors" on the guessing parameter, and with `FALSE` it returns [0, 1], not converged. On the slope of an item whose guessing parameter is at its bound it stops early (deviance 0.59 instead of 3.84 at its end point), and it can fail to converge on a flat profile (returns `inf2val = 30`). flexpyirt checks its 3PL end points through the likelihood instead (DESIGN §37.7). To report upstream (issue #20).
 - **M-step optimizer**: references are generated with `optimizer = "NR"`. mirt's default M-step
   optimizers (`nlminb` for Rasch, BFGS for 2PL) shrink their iteration cap as the log-likelihood
   change gets small; the M-step then barely moves and the `TOL` test passes before EM has converged
@@ -1435,7 +1450,42 @@ English | [日本語](VALIDATION.ja.md)
   meat; `crossprod` with weights $=(\sum_iw_is_is_i^\top)^{-1}$; warnings, errors, summary and JSON
   (schema 9, `n_clusters`).
 
+- **`float32` warmup (V59, #156; DESIGN §29)**: the warmup only changes the starting values of the
+  `float64` EM, which stops at the same `tol`, so the checks are that (1) the mirt comparisons
+  still pass and (2) the fit agrees with a pure `float64` fit to about `tol`.
+  1. *mirt.* `tests/test_mirt_m3.py` (V11: 3PL/4PL log-likelihood, $a,d,g,u$, Oakes and Hessian
+     SEs) and `tests/test_mirt_m4_mirt.py` (V14: 2–3 factor log-likelihood, item parameters,
+     latent correlations) repeat their comparisons with the warmup at `tol=1e-9` and the same
+     tolerances as without it; all 20 pass.
+  2. *Against pure `float64`* (`tests/test_mixed_precision.py`, plain EM and SQUAREM, Oakes SEs):
+     2PL $J=12$, GRM $K=4$ $J=8$, two groups with six anchors and a free focal mean and variance
+     (the group-blocked E-step), and a 2PL with `LogNormalPrior` slopes (MAP), at `tol=1e-7`:
+     estimates within $10^{-5}$, log-likelihood and log posterior within $10^{-8}$ relative, Oakes
+     SEs within $10^{-4}$ relative. `EmpiricalHistogram` at `tol=1e-4` (its plain EM does not
+     reach $10^{-5}$ in 2000 iterations, with or without warmup): estimates within $10^{-3}$ with
+     plain EM. With SQUAREM the EH optimum is so flat that pure EM and pure SQUAREM stop 0.19
+     apart at the same `tol`; the warmup moves SQUAREM's stopping point by 0.018, and the test
+     requires no more than the EM-vs-SQUAREM gap. Further unit tests: the `float64` stage stops
+     below `tol` with a monotone log posterior and fewer `float64` iterations than without
+     warmup; a warmup with a non-finite log-likelihood is discarded with a warning and the fit
+     then equals the pure `float64` fit bit for bit; `cast_floats` keeps integer leaves and the
+     pytree structure; JSON (schema 10, `warmup_dtype`, `n_warmup_iter`). The default
+     (`warmup_dtype=None`) runs no `float32` code, so every other test checks it unchanged.
+
 ## Validation beyond agreement
+- **Quasi-Monte Carlo quadrature (V60, #164, DESIGN §31)**: the reference is mirt's ordinary EM
+  on a 13^4 product grid, not mirt's `QMCEM`. On the V60 data, `QMCEM` (mirt 1.48.5 `2b342bb`, at
+  its default 10,000 points and at 20,000) drifts to slopes about 1.6 times too large and factor
+  correlations of 0.91–0.97 (simulated 0.3–0.5), and its own log-likelihood decreases over the
+  last cycles (mirt warns "Log-likelihood was decreasing near the ML solution"), ending at
+  −24571.6 against −24319.8 for EM. mirt's EM on 9^4 and 13^4 grids and flexpyirt agree with each
+  other and with the truth. With `SE = TRUE`, `QMCEM`'s Oakes information matrix could not be
+  inverted. The tolerances cover the quadrature error of both fits (flexpyirt QMC and mirt's
+  grid), not the 1e-4 of product-grid cases. `tests/test_quadrature_qmc.py` also checks exact
+  identities (Halton radical inverses; equal weights when the proposal equals the latent normal;
+  general-$D$ MVN log weights against `scipy.stats.multivariate_normal`), a 3-factor 2PL against
+  Gauss–Hermite $21^3$ and a 4-factor 2PL with independent factors against separate
+  unidimensional fits.
 - **Normal-mixture latent distributions (V22, M5)**: flexpyirt's `NormalMixture` (DESIGN §16.7)
   uses mirt's class parameterization for the shape and standardizes the mixture analytically, so
   on the grid $\theta_q$ it is exactly mirt's `multipleGroup(dat, 1, itemtype = ..., dentype =
@@ -1556,14 +1606,9 @@ English | [日本語](VALIDATION.ja.md)
   per-pair thresholds, which differs under missing data (6e-3 on the MCAR case), so that case is
   lavaan-only. A further self-check confirms that each pair's two-step gradient vanishes at the
   estimate. The bivariate normal CDF is unit-tested against Plackett's integral.
-- **Number of dimensions (V25, M5)**: deterministic quantities are computed in R from the V24
-  lavaan matrices, so both sides see the same input. EFA.dimensions' `PARALLEL()` masks
-  EFAtools' when both are attached; the script calls `EFAtools::` explicitly. EFA.dimensions'
-  fourth-power MAP is $(\operatorname{tr}(R^{*4})-p)/(p(p-1))$ (a matrix power; it exceeds 1 on
-  these data), so the fourth power is compared with an independent elementwise implementation
-  and EFA.dimensions' values are only recorded. Normal-data references are stochastic on both
-  sides; the test uses a fixed key and compares the means by $z$ (standard error from the
-  replications, $\sqrt2$ for two independent means) and the 95th percentiles in absolute value.
+- **Cases of flexpyctt (V25, V27–V30, V46, V47)**: the notes on these cases moved to flexpyctt's
+  design document ([DESIGN.md §10](https://github.com/takuizum/flexpyctt/blob/develop/docs/DESIGN.md)) on 2026-11-27. V24 is described in both
+  places, because flexpyirt's JAX `polychoric()` is checked on a copy of its reference file.
 - **Local dependence and model-based PA (V26, M5)**: mirt fits use `quadpts = 61`, `TOL = 1e-10`,
   `optimizer = "NR"`; flexpyirt refits with `BAEM(tol=1e-9)`, so the comparison includes the
   estimation agreement (log-likelihoods to $10^{-9}$ relative). ltm ships its own `Science` and
@@ -1647,95 +1692,6 @@ English | [日本語](VALIDATION.ja.md)
   **Not implemented**: `jsi()` for these models (an item has a primary and a specific slope,
   and mirt's `type = "JSI"` requires one factor); multiple groups (bifactor and two-tier models
   are single-group).
-- **DETECT (V27, M5)**: sirt's `conf.detect()` is called with `smooth = FALSE`; with the
-  default `smooth = TRUE` and `use_sum_score = TRUE` it subtracts raw item scores from the
-  standardized total score, which mis-forms the rest-score groups (DESIGN §16.13). `expl.detect()`
-  forces `smooth = FALSE` itself. Its returned `detect.unweighted` holds only the validation-half
-  indices, so the script recomputes the estimation-half indices with `conf.detect()` on the
-  estimation rows.
-- **EFA and Hull (V28, M5)**: unrotated loadings are compared through the implied
-  $\Lambda\Lambda^\top$ (invariant to column signs and to the order of equal eigenvalues).
-  `HULL()`'s bound $J$ comes from a random parallel analysis, so the script records
-  `settings$n_fac_max` and the test passes it as `max_factors`. EFAtools' `optim()`-based solutions
-  are less tightly converged than flexpyirt's, so the test also checks that flexpyirt's objective is
-  not above EFAtools' at EFAtools' $\psi=1-h^2$; the remaining differences are largest at Heywood
-  solutions (bounded uniquenesses), which Hull includes for $k$ beyond the true number of factors.
-- **Comparison data (V29, M5)**: CD is random on both sides. The generator is checked
-  exactly by reproducing EFAtools' random draws in R (`set.seed`, then the same `sample()` /
-  `rnorm()` calls in the generator's order), exporting them and feeding them to flexpyirt; this is
-  exact for one factor, where the loadings' sign is fixed by the generator. The selection is
-  checked on data sets where the answer is clear; the mean RMSEs are compared loosely because
-  each side draws its own populations: 15% for the retained numbers of factors, and 60% for the
-  rejected extra factor, whose single population varies much more (0.044 to 0.072 over six seeds
-  where EFAtools' draw gave 0.048). JSON `auto_unbox` would turn a one-element $p$-value vector
-  into a scalar, so the script writes `as.list()`.
-- **DIMTEST (V30, M5)**: accepted on a simulation study instead of a reference
-  comparison (DESIGN §16.16 has the table): with 200 replications the type I error at .05 is
-  0.5–1.0% (conservative; the bootstrap removes the bias but $T$'s SD under the null is about 0.72)
-  and the power 0.99–1.00. Rerun with `uv run python flexpyctt/validation/simulation/dimtest_study.py`
-  (about 4 minutes); the tests run 20 null and 10 alternative replications.
-- **Classical item analysis (V46, flexpyctt, #101)**:
-  `flexpyctt/validation/r/ctt_item_analysis_reference.R` (R 4.6.2, psych 2.6.9, ltm
-  1.2.0, polycor 0.8.2, lavaan 0.7.3) writes `flexpyctt/tests/reference/v46_item_analysis.json`;
-  `flexpyctt/tests/test_item_analysis.py` compares. Four simulated cases: 10
-  multiple-choice items ($N=500$, keys and distractors of varying pull, one item with five
-  options) complete and with 5% MCAR, and 6 items scored 0–4 ($N=300$, graded model) complete and
-  with 6% MCAR; plus three items for a just-identified omega and the complete 0–4 data with one
-  item reverse-scored, where psych's default `flip = TRUE` reverses it (its `flip = FALSE` value
-  is also recorded, 0.18 lower, and equals the unreversed formula). Observed differences: closed forms
-  (alpha, standardized alpha, if-deleted values, Feldt bounds, means, SDs, item–total and
-  item–rest correlations, point-biserial, polyserial and biserial, option proportions,
-  point-biserials, mean scores and group proportions) $\le6\times10^{-15}$; keyed scores
-  identical; omega total $\le7\times10^{-8}$ and loadings $\le1.4\times10^{-6}$ (psych's `fa()`
-  stops its minres optimization earlier); polychoric matrices against lavaan $\le2\times10^{-8}$; the reversed item is the one psych
-  reverses, and omega with it reversed equals omega of the data reverse-scored by hand.
-  Known differences, each asserted in the tests: (1) psych's `raw.r` correlates with
-  `rowSums(na.rm = TRUE)`, so with missing data it is compared with the $C$-based
-  `colSums(C)/sqrt(diag(C) * sum(C))` computed in R, and `raw.r` itself only on complete or
-  listwise data (DESIGN §16.21); `r.drop` is $C$-based in psych too and is compared in every
-  case. (2) ltm's raw `cronbach.alpha(na.rm = TRUE)` takes the total variance from complete rows
-  and the item variances from all observed scores, which is neither rule; it is compared on
-  complete data only (its standardized alpha uses complete rows and matches `"listwise"`).
-  (3) psych's `biserial()` equals the two-step biserial times $\sqrt{(n-1)/n}$. (4) psych's
-  `polyserial()` counts missing rows in its $n$, so it is compared on complete data; with missing
-  data the two-step factor $\sigma_j/\sum_k\phi(\tau_{jk})$ is recomputed in R. (5) Option
-  statistics have no installed R implementation (TAM's `tam.ctt3` is not installed); the script
-  computes them in base R from their definitions, and option proportions also match psych's
-  `responseFrequency()`. lavaan's one-factor CFA, listed in the issue, was not used (ML on the
-  covariance matrix is another estimator and scale).
-- **Observed-score DIF (V47, flexpyctt, #102)**: references from difR 6.1.0 and base R,
-  committed in `flexpyctt/tests/reference/v47_dif.json`. Measured agreement: MH
-  $\chi^2$, $\hat\alpha_{MH}$ and Phillips–Holland variance, GMH statistics (difGMH and
-  `mantelhaen.test()` on groups x categories x strata tables), Mantel statistics and odds ratios
-  to $10^{-10}$ relative (the computations are closed form); purification paths (`difPur`),
-  iteration counts, convergence flags and final flags equal. Logistic regression: `difLogistic()`
-  calls `glm()` with its default `epsilon = 1e-8`, which leaves the coefficients and statistics
-  up to $2\times10^{-4}$ (relative) from the MLE on these data, so the script replaces
-  `stats::glm.control` by one with `epsilon = 1e-14`; then LRT statistics, $\Delta R^2$ and
-  coefficients agree to $10^{-8}$ and SEs and Wald statistics to $10^{-6}$ (`glm()`'s `vcov()`
-  uses the IRLS weights of the previous iterate; the deviance criterion stops at a step of about
-  $\sqrt{\epsilon}$). Known differences, checked in the tests: (1) `mantelhaen.test()` drops the
-  continuity correction when $\lvert\sum A-\sum E(A)\rvert<1/2$ (difR and flexpyctt do not; three
-  items of the simulated set); (2) `difMantel.poly()` rounds its output (statistic to 3, odds
-  ratio to 4 decimals) and its purification removes a flagged item from its own matching
-  score, so Mantel's statistic and its purification path are recomputed in R with difR's rule
-  for the other methods, and `difMantel.poly()` is a rounded cross-check; (3)
-  `liu_agresti_ccor(se = "liu_agresti")` differentiates $T=\sum ad/N-\hat\psi\sum bc/N$ with
-  respect to the focal cumulative count as $a/N-\hat\psi b/N$ (the sign of $a/N$ is wrong) and
-  divides by $\sum bc/N$ instead of $\sum ad/N$, so its `SE_log_Psi` is neither
-  $SE(\ln\hat\psi)$ nor $SE(\hat\psi)$ (0.031 against a Monte Carlo SD of 0.0296 for $\psi=1.48$,
-  300 replications of $N=20000$ in three strata; 0.14 against the Phillips–Holland 0.36 on a
-  `verbal` item). flexpyctt and the R script's `la_eq3()` use instead Liu & Agresti's (1996)
-  eq. 3, which stays valid with many small strata (DESIGN §16.20). Its R implementation, written
-  in the paper's notation and independently of the Python one, reproduces the paper's worked
-  example (Table 1, 28 centres: $\ln\hat\theta=-1.153$, SE .571), and the Python tests check
-  the same published values, Mantel's 4.84 included. A plug-in delta method (used before
-  review; 0.0291 against the Monte Carlo 0.0296 with large strata) gives 0.375 there and is about
-  40% too small with four respondents per stratum. A Python Monte Carlo test (150 strata of 4
-  and of 10 respondents, a four-category proportional-odds item, 400 replications) checks that
-  the mean eq. 3 SE is within 10% of the Monte Carlo SD of $\ln\hat\psi$, and another checks
-  that for 0 / 1 items with large strata it is within 1% of the Phillips–Holland SE. (4) `liu_agresti_ccor()` reports $1/\hat\psi$ of
-  flexpyctt (difR's orientation: above 1 favours the focal group).
 - **Parameter-recovery simulations**: bias / RMSE over conditions (N, J, number of groups, number
   of anchors) × 100 replications, with results and figures in `validation/recovery/`.
 - **Unconstrained M-step scale and `LogitNormalPrior` (V45, #15)**: DESIGN §15.47–§15.48.
@@ -1793,6 +1749,17 @@ English | [日本語](VALIDATION.ja.md)
      0.037 in $g$. Unit tests check `log_pdf` against `scipy.stats.norm.logpdf` of
      $\operatorname{logit}x$ (1e-13), the Core code `PRIOR_LOGITNORMAL_LOGIT = 5` and its
      gradient, validation of `mode_scale`, and the JSON key (round trip; absent → `"natural"`).
+- **Mixture (EMM) M-step for 3PL / 4PL (V58, #165)**: DESIGN §15.49. `tests/test_mirt_m3.py`
+  fits V11 3PL and 4PL with `BAEM(asymptote_m_step="mixture", squarem=True, tol=1e-9)` and checks
+  the log-likelihood (1e-6 relative), $a$, $d$, $g$, $u$ (1e-4) and Oakes SEs (1e-3 relative)
+  against mirt, plus a monotone history; both pass. `tests/test_asymptote_mixture.py` checks
+  that the mixture objective has the gradient of the usual $Q$ at the previous iterate (3PL, 4PL,
+  $g=0$, $u=1$; 1e-10), that $Q^{\mathrm{mix}}-Q$ is maximal there, and that the closed-form
+  asymptotes zero their gradient. It also checks that simulated 3PL, mixed 2PL/3PL/4PL (with a
+  fixed $g$) and two-group 3PL fits with a `BetaPrior` on $g$ reach the maximum of `"joint"`
+  (log posterior 5e-5, parameters 2e-3: the mixture M-step converges slowly, so at `tol=1e-8`
+  it stops farther from the maximum), and the JSON round trip.
+  `benchmarks/results/2026-11-28-emm-3pl.md` has the speed and small-sample comparison.
 - **EM monotonicity**: in every validation case, the log-likelihood (posterior with MAP) is
   non-decreasing across iterations.
 - **Internal SE consistency**: Oakes SEs agree with SEs from the direct `jax.hessian` of the

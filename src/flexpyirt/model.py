@@ -29,7 +29,7 @@ from flexpyirt.latent import (
     latent_param_names,
 )
 from flexpyirt.priors import PRIOR_TYPES, Prior
-from flexpyirt.quadrature import MAX_FACTORS, MAX_KERNEL_FACTORS
+from flexpyirt.quadrature import MAX_FACTORS, MAX_KERNEL_FACTORS, MAX_QMC_FACTORS
 
 __all__ = ["LATENT_ITEM", "SINGLE_GROUP", "Model"]
 
@@ -79,6 +79,16 @@ class Model:
     n_primary_factors : int
         Number of leading primary factors of a two-tier structure from :meth:`with_two_tier`
         (DESIGN.md §17.2); 0 for every other model.
+    latent_regression : tuple of str
+        Covariate names of a latent regression from :meth:`with_latent_regression`
+        (DESIGN.md §34); empty without one.
+    item_design : tuple of (item, tuple of float)
+        Rows of the item design matrix :math:`\mathbf Q` from :meth:`with_item_design`
+        (DESIGN.md §39); empty without one.
+    design_features : tuple of str
+        Column names of :math:`\mathbf Q`.
+    design_param : str
+        The item parameter given by the design (``"d"`` by default).
     """
 
     items: tuple[tuple[str, ItemModel], ...]
@@ -92,6 +102,10 @@ class Model:
     correlated_factors: bool = True
     bifactor: bool = False
     n_primary_factors: int = 0
+    latent_regression: tuple[str, ...] = ()
+    item_design: tuple[tuple[str, tuple[float, ...]], ...] = ()
+    design_features: tuple[str, ...] = ()
+    design_param: str = "d"
 
     def __post_init__(self) -> None:
         """Validate item names and group latent-distribution consistency."""
@@ -124,6 +138,10 @@ class Model:
             check_item_model(name, item_model)
         if self.groups is not None:
             _check_group_latent_family(self.groups)
+        if self.latent_regression:
+            self._check_latent_regression()
+        if self.item_design:
+            self._check_item_design()
 
     # ---- constructors ------------------------------------------------------------------------
 
@@ -192,6 +210,11 @@ class Model:
         return () if self.factors is None else tuple(name for name, _ in self.factors)
 
     @property
+    def has_latent_regression(self) -> bool:
+        """Whether covariates were declared with :meth:`with_latent_regression`."""
+        return bool(self.latent_regression)
+
+    @property
     def is_reduced(self) -> bool:
         """Whether the E-step uses dimension reduction (bifactor or two-tier; DESIGN.md §17)."""
         return self.bifactor or self.n_primary_factors > 0
@@ -235,7 +258,11 @@ class Model:
                     for j in range(i + 1, n_primary + 1)
                 ),
             )
-        return latent_param_names(self.n_factors)
+        return (*latent_param_names(self.n_factors), *self.regression_parameter_names())
+
+    def regression_parameter_names(self) -> tuple[str, ...]:
+        """Return the latent-regression coefficient names ``beta_<covariate>`` (DESIGN.md §34)."""
+        return tuple(f"beta_{name}" for name in self.latent_regression)
 
     def item_kernel(self, item_model: ItemModel) -> ItemKernel:
         """Return ``item_model``'s kernel adapted to this model's dimensionality."""
@@ -479,9 +506,10 @@ class Model:
         if not isinstance(factors, Mapping):
             raise SpecificationError("with_factors() requires a mapping of factor name -> items.")
         n_factors = len(factors)
-        if not (2 <= n_factors <= MAX_FACTORS):
+        if not (2 <= n_factors <= MAX_QMC_FACTORS):
             raise SpecificationError(
-                f"with_factors() supports 2 to {MAX_FACTORS} factors, got {n_factors}."
+                f"with_factors() supports 2 to {MAX_QMC_FACTORS} factors, got {n_factors} "
+                f"(product grids up to {MAX_FACTORS}; more need Quadrature.qmc())."
             )
         resolved: list[tuple[str, tuple[str, ...]]] = []
         seen_factors: set[str] = set()
@@ -784,6 +812,128 @@ class Model:
             )
         return replace(self, latent=dist)
 
+    def with_latent_regression(self, covariates: Iterable[str]) -> Model:
+        r"""Return a model whose latent trait is regressed on person covariates (DESIGN.md §34).
+
+        .. math::
+            \theta_i\sim N\big(\mu+\mathbf x_i^\top\boldsymbol\beta,\ \sigma^2\big)
+
+        (Mislevy, 1985). The latent ``mean`` row becomes the intercept :math:`\mu` and ``var`` the
+        residual variance :math:`\sigma^2`; both keep their defaults (fixed at 0 and 1 unless every
+        item is Rasch or PCM), which identifies the scale as in mirt
+        (``mirt(..., covdata =, formula =)`` with the intercept fixed at 0 and ``COV_11`` at 1).
+        Each covariate adds a free row ``beta_<name>`` to the parameter table. Pass the covariate
+        values with ``fit(..., covariates=)``; they are used as given (not centered). Factors and
+        interactions are not expanded: give dummy and product columns explicitly.
+
+        Supported for single-group unidimensional models with a ``Normal`` latent distribution.
+
+        Parameters
+        ----------
+        covariates : iterable of str
+            Names of the covariate columns, in order.
+        """
+        names = tuple(str(c) for c in covariates)
+        if not names:
+            raise SpecificationError("with_latent_regression() needs at least one covariate.")
+        return replace(self, latent_regression=names)
+
+    def _check_latent_regression(self) -> None:
+        """Raise unless the latent regression is supported for this model (DESIGN.md §34)."""
+        names = self.latent_regression
+        dup = sorted({n for n in names if names.count(n) > 1})
+        if dup:
+            raise SpecificationError(f"Duplicated latent-regression covariates: {dup}.")
+        if self.groups is not None:
+            raise SpecificationError(
+                "Latent regression is not supported for multiple-group models yet (DESIGN.md §34)."
+            )
+        if self.factors is not None:
+            raise SpecificationError(
+                "Latent regression is only supported for unidimensional models (DESIGN.md §34)."
+            )
+        if self.latent is not None and not isinstance(self.latent, Normal):
+            raise SpecificationError(
+                "Latent regression needs a Normal latent distribution, not "
+                f"{type(self.latent).__name__} (DESIGN.md §34)."
+            )
+
+    @property
+    def has_item_design(self) -> bool:
+        """Whether an item design was declared with :meth:`with_item_design`."""
+        return bool(self.item_design)
+
+    def with_item_design(self, design: pd.DataFrame, *, param: str = "d") -> Model:
+        r"""Return a model whose item parameter ``param`` is a linear function of item features.
+
+        .. math:: \xi_{j,\text{param}}=\sum_k q_{jk}\beta_k
+
+        for every item :math:`j` in ``design`` (the linear logistic test model for Rasch
+        intercepts; Fischer, 1973; and its 2PL form, Embretson, 1999). The coefficients
+        :math:`\boldsymbol\beta` are estimated; items not in ``design`` keep their own
+        ``param``. Add a column of ones for an intercept. With the default latent distribution
+        (mean 0; variance free for Rasch / PCM items, else 1) the coefficients are identified when
+        :math:`\mathbf Q` has full column rank. DESIGN.md §39.
+
+        Supported for single-group unidimensional models; ``param`` is a single parameter of the
+        listed items (``"d"`` of Rasch / 2PL / 3PL / 4PL items, or ``"a"`` of 2PL items).
+
+        Parameters
+        ----------
+        design : DataFrame
+            One row per structured item (index: item names) and one column per feature
+            (:math:`\mathbf Q`), finite numbers.
+        param : str, default "d"
+            The item parameter given by the design.
+        """
+        if not isinstance(design, pd.DataFrame):
+            raise SpecificationError(
+                "design must be a DataFrame (index: items; columns: features)."
+            )
+        if design.empty:
+            raise SpecificationError("design needs at least one item and one feature.")
+        rows = tuple(
+            (str(item), tuple(float(v) for v in values))
+            for item, values in zip(design.index, design.to_numpy(dtype=float), strict=True)
+        )
+        return replace(
+            self,
+            item_design=rows,
+            design_features=tuple(str(c) for c in design.columns),
+            design_param=str(param),
+        )
+
+    def _check_item_design(self) -> None:
+        """Raise unless the item design is valid for this model (DESIGN.md §39)."""
+        items = [item for item, _ in self.item_design]
+        dup = sorted({i for i in items if items.count(i) > 1})
+        if dup:
+            raise SpecificationError(f"Items listed twice in the item design: {dup}.")
+        lookup = dict(self.items)
+        unknown = [i for i in items if i not in lookup]
+        if unknown:
+            raise SpecificationError(f"The item design lists unknown items {unknown}.")
+        width = len(self.design_features)
+        if width == 0 or any(len(v) != width for _, v in self.item_design):
+            raise SpecificationError("Every row of the item design needs one value per feature.")
+        if any(not math.isfinite(x) for _, v in self.item_design for x in v):
+            raise SpecificationError("The item design must be finite.")
+        for item in items:
+            names = self.item_kernel(lookup[item]).param_names
+            if self.design_param not in names:
+                raise SpecificationError(
+                    f"Item {item!r} has no parameter {self.design_param!r} (it has {list(names)})."
+                )
+        if self.groups is not None or self.factors is not None:
+            raise SpecificationError(
+                "An item design is supported for single-group unidimensional models only "
+                "(DESIGN.md §39)."
+            )
+        if self.latent_regression:
+            raise SpecificationError(
+                "An item design cannot be combined with a latent regression yet (DESIGN.md §39)."
+            )
+
     def with_groups(
         self, groups: Mapping[str, LatentSpec] | None = None, /, **latents: LatentSpec
     ) -> Model:
@@ -954,6 +1104,7 @@ class Model:
             group=group,
             item_names=None if item_names is None else list(item_names),
             table=None,
+            require_covariates=False,
         ).table
 
 

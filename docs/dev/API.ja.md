@@ -104,9 +104,15 @@ res = fit(
     method=BAEM(tol=1e-4, max_iter=2000, squarem=True, m_step_newton_steps=5),
     quadrature=Quadrature.equispaced(61, bounds=(-6, 6)),  # または Quadrature.gauss_hermite(41)
     se="oakes",  # "oakes" | "hessian" | "crossprod" | "sandwich" | None
+    progress=False,  # EM の反復を stderr に表示
 )
 # 標本ウェイトとクラスタ抽出（学校の中の生徒）: 標本設計に基づくサンドイッチ SE。
 res_cl = fit(spec, df, weights=w, cluster=school, se="sandwich")
+# float32 でウォームアップしてから float64 で tol まで（GPU 向け。DESIGN §29）。res_w.n_warmup_iter が反復回数。
+res_w = fit(spec, df, method=BAEM(warmup_dtype="float32"))
+
+# 複数の初期値をまとめて推定し（1 つのバッチ計算）、最もよい解を採る。
+res_ms = fit(spec, df, n_starts=8, key=jax.random.key(0))  # res_ms.starts に一覧
 (
     res.converged,
     res.n_iter,
@@ -120,7 +126,7 @@ res_cl = fit(spec, df, weights=w, cluster=school, se="sandwich")
 - `fit(spec, data, *, group=None, table=None, item_names=None, method=None, quadrature=None, se="oakes")`。
   `se` は `"oakes" | "hessian" | None`。`group=` は M2 まで `NotImplementedError`。
 - `BAEM(tol=1e-4, max_iter=2000, m_step_newton_steps=3)`（`squarem` は M3）。
-  `Quadrature.equispaced(n_points=61, bounds=(-6, 6))`。Gauss–Hermite は `Quadrature.gauss_hermite(n)`（DESIGN §15.44）。
+  `Quadrature.equispaced(n_points=61, bounds=(-6, 6))`。Gauss–Hermite は `Quadrature.gauss_hermite(n)`（DESIGN §15.44）。準モンテカルロは 2〜5 因子用の `Quadrature.qmc(n_points=5000)`（DESIGN §31。4〜5 因子では必須。VALIDATION V60 で mirt の細かい直積格子の EM と照合）。
 - `Model.uniform`, `Model.from_items`, `.fix(item=..., a=..., d=...)`, `.with_latent(...)`, `.parameter_table(data)`。
 - `FitResult`: `items`, `latent`, `parameters`（表 + `estimate`, `se`）, `vcov`, `loglik`, `aic`, `bic`,
   `converged`, `n_iter`, `history`, `score(data, method="EAP")`。
@@ -140,6 +146,8 @@ res_cl = fit(spec, df, weights=w, cluster=school, se="sandwich")
 - 項目モデル: `ThreePL`, `FourPL`, `GPCM(n_categories=K)`, `PCM(n_categories=K)`（境界解で `HeywoodWarning`）。
 - SQUAREM 加速: `BAEM(squarem=True)`（スキーム S3 と単調性・実行可能性の安全装置。
   `FitResult.n_em_evaluations`, `FitResult.n_safeguards`）。
+- Anderson 加速: `BAEM(anderson=True)`（#155。非拘束尺度で履歴 5、1 反復あたり EM 評価 1 回、やり直しの安全装置。
+  `squarem` とは排他。DESIGN.md §15.50）。
 - 事前分布と MAP 推定: `log_pdf` を持つ `NormalPrior(mean, sd)`, `LogNormalPrior(mean_log, sd_log)`,
   `BetaPrior(a, b)` を `Model.prior(*, param, dist, items=None)` または ParameterTable の `prior` 列で指定。
   `FitResult.log_posterior`（事前分布なしでは `loglik` と同値）、`history["log_posterior"]`、
@@ -161,9 +169,11 @@ NumPy / SciPy 版（DESIGN.md §16.18）。
 | `Normal`, `EmpiricalHistogram`, `DavidianCurve`, `NormalMixture` | frozen dataclass（`LatentDist` を満たす） | 潜在分布。`Normal.standard()`, `Normal.free()`, `DavidianCurve(degree)`, `NormalMixture(n_components)` |
 | `LogNormalPrior`, `NormalPrior`, `BetaPrior`, `LogitNormalPrior`, `TruncNormal`（未実装） | frozen dataclass | 事前分布（`log_pdf` を持つ）。潜在分布の `Normal` と名前がぶつからないよう事前分布側は `NormalPrior` |
 | `BAEM`, `Quadrature` | frozen dataclass | 推定設定 |
-| `fit` | 関数 | 推定。`FitResult` を返す |
+| `fit` | 関数 | 推定。`FitResult` を返す。`n_starts` / `start_scale` / `key` で複数の初期値を 1 つのバッチで推定し、最もよい解を採る（DESIGN §30） |
+| `enable_compilation_cache` | 関数 | JAX のコンパイル結果をディスクに残す設定（`jax_compilation_cache_dir`）を有効にする。後のプロセスはコンパイルせずに読み込む。キャッシュのディレクトリを返す。import 時には呼ばない（DESIGN §28） |
 | `FitResult` | クラス | 結果（`items`, `latent`, `parameters`, `vcov`, `loglik`, `score`, `summary`, `item_fit`, `person_fit`, `local_dependence`, `jsi`, `dif`, `m2`, `to_json` / `from_json`） |
 | `dif_screen`, `dif_effect_sizes` | 関数 | 1 次元の多母集団モデルの DIF の分析手順: アンカーの純化つきの全項目のスクリーニング（`strategy="all_others"` / `"sequential_free"` / `"sequential_constrain"`、尤度比検定または Wald 検定。`table`・`history`・`flagged_items`・`anchor_items`・最終モデル `fit` を持つ `DIFScreenResult` を返す）と効果量（期待得点の符号つき・符号なしの差、ESSD、RMSD、テストの行）。`FitResult.dif(..., test="wald")` で Wald 検定（DESIGN §16.22） |
+| `project` | 関数 | 射影 IRT: 双因子・2 層・確認的モデルの 1 つの因子への 1 次元 `FitResult`（`method="MML"`、`"logistic_kernel"`、`"normal_ogive"`。DESIGN.md §32） |
 | `link` | 関数 | 微分可能な IRT 尺度リンキング（Haebara・Stocking–Lord の非対称・対称版。多次元モデルでは `transformation=` で対角・直交・斜交の $\mathbf A$ を選ぶ）。`LinkResult` を返す |
 | `LinkResult` | クラス | 尺度リンキング結果（`A`, `B`, `A_se`, `B_se`, `vcov`, `criterion`, `transformation`, `items`, `transform_theta`, `summary`） |
 | `screen_common_items` | 関数 | リンキングの共通項目の点検と項目パラメータドリフト（頑健 z・変位・期待得点の RMSD。`link()` による反復的な純化）。`CommonItemScreeningResult` を返す |
@@ -178,6 +188,7 @@ NumPy / SciPy 版（DESIGN.md §16.18）。
 | `efa`, `hull` | 関数 | 相関行列の回転なしの ULS / ML 因子分析（EFAtools と同じ適合度指標）と Hull 法。`EFAResult`, `HullResult` を返す |
 | `dimtest` | 関数 | ブートストラップでバイアス補正する DIMTEST。`DimtestResult` を返す |
 | `mantel_haenszel`, `mantel`, `generalized_mantel_haenszel`, `logistic_dif` | 関数 | 観測得点による DIF（flexpyctt）: ETS 分類つきの Mantel–Haenszel、Mantel 検定、一般化 MH、ロジスティック回帰。マッチング得点の純化つき。`DIFResult`（`table`, `anchor_items`, `n_iter`, `converged`, `flag_history`）を返す |
+| `score_responses`, `item_analysis`, `coefficient_alpha`, `coefficient_omega`, `distractor_analysis` | 関数 | 古典的項目分析（flexpyctt）: キーによる採点、項目統計量、α と Feldt の区間（`AlphaResult`）、ω total（`OmegaResult`）、選択肢の統計量 |
 | `detect`, `exploratory_detect` | 関数 | 確認的・探索的 DETECT。`DetectResult`, `ExploratoryDetectResult` を返す |
 | `model_parallel_analysis`, `dimensionality` | 関数 | `FitResult` のモデルに基づく平行分析と、まとめのレポート。`ModelParallelAnalysisResult`, `DimensionalityResult` を返す |
 | `item_information`, `test_information`, `expected_score` | 関数 | `FitResult` の、与えた `theta` での項目・テスト情報量（条件付き SE つき）と期待得点。`theta` をインデックスにした DataFrame を返す（DESIGN §18.2） |

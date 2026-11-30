@@ -26,7 +26,7 @@ from flexpyirt._equating import Form, FormFamily
 from flexpyirt._precision import check_x64
 from flexpyirt.errors import ConvergenceWarning, SpecificationError
 from flexpyirt.items import ItemKernel
-from flexpyirt.linking import LinkResult, _extract_item_table, _fitted_grid
+from flexpyirt.linking import LinkResult, Sensitivity, _extract_item_table, _fitted_grid, delta_vcov
 from flexpyirt.result import _HTML_STYLE, FitResult, _frame_to_html_table
 
 __all__ = [
@@ -87,6 +87,11 @@ def _require_fit(res: Any, role: str) -> FitResult:
         raise SpecificationError(
             f"{role} has {res._model.n_factors} factors; IRT equating supports unidimensional "
             "models only."
+        )
+    if res._model.has_latent_regression:
+        raise SpecificationError(
+            f"{role} is a latent-regression model; IRT equating needs one population latent "
+            "distribution, which a latent regression does not have (DESIGN.md §34)."
         )
     return res
 
@@ -168,6 +173,104 @@ def _build_form(
         nodes=slope * np.asarray(nodes, dtype=np.float64) + intercept,
         weights=np.asarray(weights, dtype=np.float64),
     )
+
+
+def _form_maker(res: FitResult, items: tuple[str, ...], group: str) -> Any:
+    r"""Return ``make(eta, slope, intercept) -> Form``: the form as a function of ``res._eta``.
+
+    Free item parameters are read from ``eta`` (by their ``free_id``), fixed ones keep their
+    values, so derivatives of the equated scores with respect to the fit's free parameters can be
+    taken by autodiff (DESIGN.md §35).
+    """
+    estimates, free_ids = _extract_item_table(res, group)
+    lookup = dict(res._model.items)
+    by_kernel: dict[ItemKernel, list[int]] = {}
+    for position, name in enumerate(items):
+        by_kernel.setdefault(res._model.item_kernel(lookup[name]), []).append(position)
+    parts = [
+        (
+            kernel,
+            tuple(cols),
+            np.stack([estimates[items[c]] for c in cols]),
+            np.stack([free_ids[items[c]] for c in cols]),
+        )
+        for kernel, cols in by_kernel.items()
+    ]
+    max_categories = max(kernel.n_categories for kernel, *_ in parts)
+
+    def make(eta: jax.Array, slope: jax.Array, intercept: jax.Array) -> Form:
+        families = tuple(
+            FormFamily(
+                kernel=kernel,
+                params=jnp.where(fids >= 0, eta[np.maximum(fids, 0)], fixed),
+                columns=cols,
+            )
+            for kernel, cols, fixed, fids in parts
+        )
+        return Form(
+            families=families,
+            n_items=len(items),
+            max_categories=max_categories,
+            slope=slope,
+            intercept=intercept,
+        )
+
+    return make
+
+
+def _equated_se(
+    new: FitResult,
+    old: FitResult,
+    new_spec: _FormSpec,
+    old_spec: _FormSpec,
+    groups: tuple[str, str],
+    link: LinkResult | None,
+    equated_fn: Any,
+) -> np.ndarray:
+    r"""Delta-method standard errors of equated scores (Ogasawara, 2001, 2003; DESIGN.md §35).
+
+    ``equated_fn(make_new, make_old, eta_new, eta_old, ab)`` returns the equated scores as a JAX
+    function of the two fits' free parameters and the link constants. Its derivatives are
+    combined with the link's derivatives :math:`\partial(A,B)/\partial\eta` and each fit's
+    covariance matrix by :func:`~flexpyirt.linking.delta_vcov` (one gradient per fit, so a
+    concurrent calibration or a fit that also enters the link keeps its correlations). The
+    quadrature weights of the populations are held fixed, as in the link's standard errors.
+    """
+    make_new = _form_maker(new, new_spec.items, groups[0])
+    make_old = _form_maker(old, old_spec.items, groups[1])
+    eta_new = jnp.asarray(new._eta, dtype=jnp.float64)
+    eta_old = jnp.asarray(old._eta, dtype=jnp.float64)
+    ab = jnp.asarray(
+        [float(new_spec.form.slope), float(new_spec.form.intercept)], dtype=jnp.float64
+    )
+
+    def fn(e_new: jax.Array, e_old: jax.Array, c: jax.Array) -> jax.Array:
+        out: jax.Array = equated_fn(make_new, make_old, e_new, e_old, c)
+        return out
+
+    jac_new, jac_old, jac_ab = (
+        np.asarray(j, dtype=np.float64)
+        for j in jax.jacrev(fn, argnums=(0, 1, 2))(eta_new, eta_old, ab)
+    )
+    n_rows = jac_new.shape[0]
+    contributions: list[Sensitivity] = [
+        (new, np.arange(eta_new.shape[0]), jac_new),
+        (old, np.arange(eta_old.shape[0]), jac_old),
+    ]
+    if link is not None:
+        if not link._sensitivity:
+            raise SpecificationError(
+                "se=True with a link needs the link's derivatives: pass the result of "
+                "link(new, old) (or link_chain()) computed from fits with standard errors."
+            )
+        contributions += [(f, fids, jac_ab @ jac) for f, fids, jac in link._sensitivity]
+    vcov = delta_vcov(contributions, n_rows)
+    if vcov is None:
+        raise SpecificationError(
+            "se=True needs the covariance matrices of the fits (fit with se='oakes', "
+            "'hessian', 'sandwich' or 'crossprod', not se=None)."
+        )
+    return np.sqrt(np.clip(np.diag(vcov), 0.0, None))
 
 
 def _bucket(n: int) -> int:
@@ -388,6 +491,89 @@ def _true_score_equate(new: _FormSpec, old: _FormSpec) -> tuple[pd.DataFrame, tu
     return table, (new_lo, new_hi, old_lo, old_hi)
 
 
+def _true_score_function(new: _FormSpec, old: _FormSpec, table: pd.DataFrame) -> Any:
+    r"""Return the true-score conversion of ``table`` as a JAX function (:func:`_equated_se`).
+
+    With :math:`\hat\theta_x` held at its solution, one Newton correction
+    :math:`\theta_x=\hat\theta_x-(\tau_X(\hat\theta_x)-x)/\tau_X'(\hat\theta_x)` has the
+    derivative of the implicit solution of :math:`\tau_X(\theta_x)=x`, so
+    :math:`e_Y(x)=\tau_Y(\theta_x)` differentiates as in Ogasawara (2001). The boundary scores
+    use the Kolen–Brennan interpolation between the asymptotes, whose derivatives (with respect
+    to the guessing and upper asymptotes) are kept.
+    """
+    scores = table["score"].to_numpy(dtype=np.float64)
+    theta_hat = table["theta"].to_numpy(dtype=np.float64)
+    inside = np.isfinite(theta_hat)
+    theta0 = jnp.asarray(np.where(inside, theta_hat, 0.0))
+    new_lo, new_hi = _asymptotes(new)
+    below = scores <= new_lo
+    above = scores >= new_hi
+    x = jnp.asarray(scores)
+    far = jnp.asarray([-_ASYMPTOTE_THETA, _ASYMPTOTE_THETA])
+
+    def equated(make_new: Any, make_old: Any, e_new: Any, e_old: Any, ab: Any) -> Any:
+        one, zero = jnp.ones((), dtype=ab.dtype), jnp.zeros((), dtype=ab.dtype)
+        form_x = make_new(e_new, ab[0], ab[1])
+        form_y = make_old(e_old, one, zero)
+
+        def tau_x(t: Any) -> Any:
+            return _equating.test_characteristic(form_x, t)
+
+        value, slope = jax.jvp(tau_x, (theta0,), (jnp.ones_like(theta0),))
+        slope = jnp.where(slope > 0.0, slope, 1.0)
+        theta = theta0 - (value - x) / slope
+        e_inside = _equating.test_characteristic(form_y, theta)
+        lo_x, hi_x = _equating.test_characteristic(form_x, ab[0] * far + ab[1])
+        lo_y, hi_y = _equating.test_characteristic(form_y, far)
+        e_below = x * lo_y / lo_x if new_lo > 0.0 else jnp.zeros_like(x)
+        if new.max_score - new_hi > 0.0:
+            e_above = hi_y + (x - hi_x) * (old.max_score - hi_y) / (new.max_score - hi_x)
+        else:
+            e_above = jnp.full_like(x, float(old.max_score))
+        return jnp.where(below, e_below, jnp.where(above, e_above, e_inside))
+
+    return equated
+
+
+def _observed_score_function(
+    new: _FormSpec, old: _FormSpec, weight: float, f_new: np.ndarray, g_old: np.ndarray
+) -> Any:
+    r"""Return the observed-score conversion as a JAX function (:func:`_equated_se`).
+
+    The synthetic distributions are differentiated through the Lord–Wingersky recursion; the new
+    population's nodes move with the link (:math:`A\theta+B`), and its weights and the old
+    population's nodes and weights are held fixed. The equipercentile step keeps the intervals
+    found at the estimates (:func:`~flexpyirt._equating.equipercentile_at`; Ogasawara, 2003).
+    """
+    a0, b0 = float(new.form.slope), float(new.form.intercept)
+    new_own = (new.nodes - b0) / a0  # the new population's nodes on its own scale
+    indices = _equating.equipercentile_indices(f_new, g_old)
+
+    def equated(make_new: Any, make_old: Any, e_new: Any, e_old: Any, ab: Any) -> Any:
+        one, zero = jnp.ones((), dtype=ab.dtype), jnp.zeros((), dtype=ab.dtype)
+        form_x = make_new(e_new, ab[0], ab[1])
+        form_y = make_old(e_old, one, zero)
+        populations = (
+            (weight, ab[0] * jnp.asarray(new_own) + ab[1], jnp.asarray(new.weights)),
+            (1.0 - weight, jnp.asarray(old.nodes), jnp.asarray(old.weights)),
+        )
+
+        def synthetic(form: Form, max_score: int) -> Any:
+            total: Any = 0.0
+            for w_pop, nodes, wts in populations:
+                if w_pop == 0.0:
+                    continue
+                dist = _equating.score_distribution(form, nodes, wts)[: max_score + 1]
+                total = total + w_pop * dist
+            return total
+
+        return _equating.equipercentile_at(
+            synthetic(form_x, new.max_score), synthetic(form_y, old.max_score), *indices
+        )
+
+    return equated
+
+
 def _observed_score_equate(
     new: _FormSpec, old: _FormSpec, weight: float
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -419,6 +605,7 @@ def irt_equate(
     old_group: str | None = None,
     population: EquatingPopulation = "new",
     synthetic_weight: float | None = None,
+    se: bool = False,
 ) -> IRTEquatingResult:
     r"""Equate the summed scores of a new form to an old form by IRT true or observed scores.
 
@@ -450,7 +637,17 @@ def irt_equate(
     functions of Kolen & Brennan (2014, ch. 2).
 
     Validated against equateIRT, SNSequate, mirt and the equate package (VALIDATION.md V51).
-    Standard errors of equated scores are not available.
+
+    **Standard errors** (``se=True``; Ogasawara, 2001, 2003). The equated scores are functions of
+    the item parameters of both forms and, with a ``link``, of :math:`(A,B)`, which in turn
+    depend on the common-item parameters of the fits they were computed from. The delta method
+    combines these derivatives (by automatic differentiation) with each fit's ``vcov``: one
+    gradient per :class:`FitResult`, so a concurrent calibration (``new`` is ``old``) or a fit
+    that also enters the link keeps its correlations, and distinct fits are independent
+    calibrations (DESIGN.md §35). The populations' quadrature weights are held fixed, as in
+    equateIRT. Scores on the boundary rules get the derivatives of the interpolation (0 for a
+    form without guessing below its lowest true score). Validated against
+    ``equateIRT::score(se = TRUE)`` (VALIDATION.md V63).
 
     Parameters
     ----------
@@ -473,6 +670,10 @@ def irt_equate(
     synthetic_weight : float, optional
         Weight :math:`w_1\in[0,1]` of the new form's population; required with
         ``population="synthetic"`` and not allowed otherwise.
+    se : bool, default False
+        Add the delta-method standard error of each equated score (column ``equated_se``). Needs
+        the fits' ``vcov`` and, with a ``link``, a link computed by :func:`link` or
+        :func:`link_chain` from fits with standard errors.
 
     Returns
     -------
@@ -492,6 +693,8 @@ def irt_equate(
     check_x64()
     new = _require_fit(new, "new")
     old = _require_fit(old, "old")
+    if not isinstance(se, bool):
+        raise SpecificationError(f"se must be a bool, got {se!r}.")
     if method not in get_args(EquatingMethod):
         raise SpecificationError(
             f"Unknown method={method!r}; use one of {list(get_args(EquatingMethod))}."
@@ -554,6 +757,16 @@ def irt_equate(
         _check_monotone(new_spec, "the new form")
         _check_monotone(old_spec, "the old form")
         table, (new_lo, new_hi, old_lo, old_hi) = _true_score_equate(new_spec, old_spec)
+        if se:
+            table["equated_se"] = _equated_se(
+                new,
+                old,
+                new_spec,
+                old_spec,
+                (new_group_name, old_group_name),
+                link,
+                _true_score_function(new_spec, old_spec, table),
+            )
         return IRTEquatingResult(
             table=table,
             method=method,
@@ -566,8 +779,19 @@ def irt_equate(
     equated, f_new, g_old = _observed_score_equate(new_spec, old_spec, weight)
     new_lo, new_hi = _asymptotes(new_spec)
     old_lo, old_hi = _asymptotes(old_spec)
+    ose_table = pd.DataFrame({"score": np.arange(new_spec.max_score + 1), "equated": equated})
+    if se:
+        ose_table["equated_se"] = _equated_se(
+            new,
+            old,
+            new_spec,
+            old_spec,
+            (new_group_name, old_group_name),
+            link,
+            _observed_score_function(new_spec, old_spec, weight, f_new, g_old),
+        )
     return IRTEquatingResult(
-        table=pd.DataFrame({"score": np.arange(new_spec.max_score + 1), "equated": equated}),
+        table=ose_table,
         method=method,
         new_items=new_spec.items,
         old_items=old_spec.items,

@@ -1,0 +1,29 @@
+# How to cite flexpyirt. GitHub shows this as "Cite this repository", and Zenodo reads it when it
+# archives a release. The version is not written here: it comes from the git tag (hatch-vcs), and
+# Zenodo records it with each release's DOI.
+cff-version: 1.2.0
+message: >-
+  If you use flexpyirt in your research, please cite it as below, together with the version you
+  used (flexpyirt.__version__).
+type: software
+title: "flexpyirt: Item response theory estimation in Python, built on JAX"
+abstract: >-
+  flexpyirt estimates item response theory (IRT) models by marginal maximum likelihood with the
+  Bock–Aitkin EM algorithm, built on JAX. It supports dichotomous and polytomous item models,
+  multiple-group calibration, fixed item parameter calibration, multidimensional models, flexible
+  latent densities, item and model fit, DIF, scale linking and IRT equating. Every supported
+  feature is checked numerically against the R package mirt.
+authors:
+  - given-names: Takumi
+    family-names: Itamiya
+    alias: takuizum
+repository-code: "https://github.com/takuizum/flexpyirt"
+url: "https://takuizum.github.io/flexpyirt/"
+license: MIT
+keywords:
+  - item response theory
+  - IRT
+  - psychometrics
+  - EM algorithm
+  - marginal maximum likelihood
+  - JAX

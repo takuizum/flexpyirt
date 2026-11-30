@@ -27,6 +27,7 @@ from flexpyirt import (
 )
 from flexpyirt._compile import (
     LATENT_ITEM,
+    coerce_covariates,
     coerce_groups,
     coerce_responses,
     compile_problem,
@@ -43,10 +44,11 @@ from flexpyirt.latent import (
     mixture_param_names,
 )
 from flexpyirt.method import BAEM
-from flexpyirt.quadrature import Quadrature
+from flexpyirt.quadrature import MAX_FACTORS, Quadrature
 
 if TYPE_CHECKING:
     from flexpyirt._dif import DIFScheme, DIFTest, PAdjust
+    from flexpyirt.bootstrap import BootstrapResult
     from flexpyirt.dimensionality import JSIMethod, JSIResult, LocalDependenceResult
     from flexpyirt.model import Model
 
@@ -312,25 +314,29 @@ class FitResult:
     converged : bool
         Whether the EM convergence criterion was met.
     n_iter : int
-        Number of accepted EM (or SQUAREM) iterations.
+        Number of accepted EM (or SQUAREM / Anderson) iterations.
     n_em_evaluations : int
         Total number of EM map evaluations (E-step + M-step). Equal to ``n_iter`` for plain EM,
-        and 2 or 3 per accepted iterate for SQUAREM.
+        2 or 3 per accepted iterate for SQUAREM, and one per iteration for Anderson acceleration.
     n_safeguards : int
-        Number of SQUAREM iterations on which the monotonicity/feasibility safeguard fired (0 for
-        plain EM).
+        Number of SQUAREM iterations on which the monotonicity/feasibility safeguard fired, or of
+        restarts of Anderson acceleration (0 for plain EM).
     history : DataFrame
         Columns ``iter``, ``loglik`` (at the parameters entering the iteration),
         ``log_posterior`` (at the parameters entering the iteration; equals ``loglik`` without
         priors and is non-decreasing across iterations), ``max_change``, ``em_evaluations``
         (cumulative EM map evaluations through the iteration), and ``safeguard`` (whether the
-        SQUAREM safeguard fired on that iteration).
+        SQUAREM safeguard fired, or Anderson acceleration restarted, on that iteration).
     vcov : ndarray or None
         Covariance matrix of the free parameters in ``free_id`` order (``None`` if ``se=None``).
     se_method : str or None
         How ``vcov`` was computed.
     n_obs : int
         Number of respondents (with ``weights=``, the rows with a positive weight).
+    n_warmup_iter : int
+        Number of iterations of the ``float32`` warmup of ``BAEM(warmup_dtype="float32")``
+        (0 without warmup). They are not counted in ``n_iter``, ``n_em_evaluations`` or
+        ``history``, which describe the ``float64`` stage that produced the estimates.
 
     Notes
     -----
@@ -360,6 +366,20 @@ class FitResult:
     _eh_weights: np.ndarray | None = field(default=None, repr=False)
     _sum_weights: float | None = field(default=None, repr=False)
     _n_clusters: int | None = field(default=None, repr=False)
+    _starts: pd.DataFrame | None = field(default=None, repr=False)
+    _n_warmup_iter: int = field(default=0, repr=False)
+    _item_design: pd.DataFrame | None = field(default=None, repr=False)
+    _design_vcov: np.ndarray | None = field(default=None, repr=False)
+
+    @property
+    def starts(self) -> pd.DataFrame | None:
+        """Every start of a multi-start fit (``fit(n_starts=...)``), or ``None`` for one start.
+
+        Columns ``start`` (1 is the usual starting value), ``loglik``, ``log_posterior``,
+        ``converged``, ``n_iter`` and ``best`` (the start this result reports). Not saved by
+        :meth:`to_json`.
+        """
+        return None if self._starts is None else self._starts.copy()
 
     # ---- summaries ---------------------------------------------------------------------------
 
@@ -372,6 +392,11 @@ class FitResult:
         return self.se_method
 
     @property
+    def n_warmup_iter(self) -> int:
+        """Number of ``float32`` warmup iterations (0 without warmup; DESIGN.md §29)."""
+        return self._n_warmup_iter
+
+    @property
     def _has_priors(self) -> bool:
         """Whether at least one free parameter has an active prior."""
         free = self.parameters[self.parameters["free"]]
@@ -379,10 +404,28 @@ class FitResult:
 
     @property
     def n_params(self) -> int:
-        """Number of free parameters (including EH latent-weight parameters; DESIGN §4.8)."""
-        return int(self._eta.shape[0]) + eh_param_count(
-            self.parameters, self._model, self._quadrature
+        """Number of free parameters (including EH latent-weight parameters; DESIGN §4.8).
+
+        With an item design (DESIGN.md §39) the design coefficients count; the item parameters
+        they determine do not.
+        """
+        n_design = 0 if self._item_design is None else len(self._item_design)
+        return (
+            int(self._eta.shape[0])
+            + n_design
+            + eh_param_count(self.parameters, self._model, self._quadrature)
         )
+
+    @property
+    def item_design(self) -> pd.DataFrame | None:
+        r"""Item design coefficients :math:`\boldsymbol\beta` (DESIGN.md §39), or ``None``.
+
+        One row per feature of :meth:`Model.with_item_design`: ``feature``, ``estimate``, ``se``.
+        The item parameters they determine are rows of :attr:`parameters` with ``free`` false,
+        their estimates :math:`\mathbf q_j^\top\hat{\boldsymbol\beta}` and delta-method SEs.
+        :attr:`vcov` and the other methods treat those rows as fixed.
+        """
+        return None if self._item_design is None else self._item_design.copy()
 
     def _aic_value(self) -> float:
         return -2.0 * self.loglik + 2.0 * self.n_params
@@ -402,6 +445,13 @@ class FitResult:
             raise SpecificationError(
                 f"{what} is not available for a model fitted with sampling weights (weights=): "
                 "the statistic and its reference distribution are defined for unweighted data."
+            )
+
+    def _require_no_latent_regression(self, what: str) -> None:
+        """Raise for a latent-regression fit (statistics not yet defined for it; DESIGN.md §34)."""
+        if self._model.has_latent_regression:
+            raise SpecificationError(
+                f"{what} is not available for latent-regression models yet (DESIGN.md §34)."
             )
 
     def _data_label(self) -> str:
@@ -582,6 +632,7 @@ class FitResult:
         item_names: list[str] | None = None,
         key: Array | None = None,
         n_draws: int = 5,
+        covariates: Any = None,
     ) -> pd.DataFrame:
         r"""Score respondents on the fitted model.
 
@@ -636,6 +687,13 @@ class FitResult:
             ``None`` for deterministic methods.
         n_draws : int, default 5
             Number of plausible values per respondent when ``method="PV"`` (must be ``>= 1``).
+        covariates : DataFrame or array-like, optional
+            Latent-regression covariates of each respondent (required for a model from
+            :meth:`Model.with_latent_regression`, as in :func:`fit`). ``"EAP"``, ``"MAP"`` and
+            ``"PV"`` then use each respondent's own prior
+            :math:`N(\mu+\mathbf x_i^\top\boldsymbol\beta,\sigma^2)`, so the plausible values
+            are conditioned on the covariates (Mislevy, 1991; DESIGN.md §34). ``"EAPsum"`` is not
+            available for these models.
 
         Returns
         -------
@@ -678,6 +736,11 @@ class FitResult:
                 "multimodal, so the posterior mode need not be unique); use method='EAP', 'ML', "
                 "'WLE', or 'PV'."
             )
+        if method == "EAPsum" and self._model.has_latent_regression:
+            raise SpecificationError(
+                "method='EAPsum' is not available for latent-regression models: the summed-score "
+                "table needs one population latent distribution (DESIGN.md §34)."
+            )
         if method == "EAPsum" and (
             self._model.is_multidimensional
             or self._model.is_empirical_histogram
@@ -689,6 +752,12 @@ class FitResult:
                 "distributions only."
             )
         if method == "PV":
+            if self._model.n_factors > MAX_FACTORS and not self._model.is_reduced:
+                raise SpecificationError(
+                    f"method='PV' supports up to {MAX_FACTORS} factors, got "
+                    f"{self._model.n_factors} (its per-pattern lattice grows as n**D; "
+                    "DESIGN.md §31)."
+                )
             if key is None:
                 raise SpecificationError(
                     "method='PV' requires an explicit JAX PRNG key (e.g. key=jax.random.key(0))."
@@ -709,8 +778,15 @@ class FitResult:
             )
         y = coerce_responses(data, self._model, item_names=item_names)
         codes, _ = coerce_groups(group, self._model, y.shape[0], require_all=False)
+        x = coerce_covariates(covariates, self._model, y.shape[0])
         compiled = compile_problem(
-            self._model, y, codes, self.parameters, self._quadrature, eh_weights=self._eh_weights
+            self._model,
+            y,
+            codes,
+            self.parameters,
+            self._quadrature,
+            eh_weights=self._eh_weights,
+            covariates=x,
         )
         eta = jnp.asarray(self._eta)
         n = compiled.n_patterns
@@ -861,6 +937,7 @@ class FitResult:
             multidimensional models or a ``method`` other than EAP, MAP, ML or WLE.
         """
         check_x64()
+        self._require_no_latent_regression("item_fit()")
         self._require_unweighted("item_fit()")
         stats = _check_statistics(statistics, _ITEM_FIT_STATISTICS, "item_fit()")
         table = None
@@ -1026,6 +1103,7 @@ class FitResult:
             ``"lz_star"`` with ``method="EAP"``.
         """
         check_x64()
+        self._require_no_latent_regression("person_fit()")
         stats = _check_statistics(statistics, _PERSON_FIT_STATISTICS, "person_fit()")
         if "lz_star" in stats and method not in _LZ_STAR_CORRECTION:
             raise SpecificationError(
@@ -1264,6 +1342,7 @@ class FitResult:
         from flexpyirt.dimensionality import LocalDependenceResult
 
         check_x64()
+        self._require_no_latent_regression("local_dependence()")
         self._require_unweighted("local_dependence()")
         model = self._model
         y = coerce_responses(data, model, item_names=item_names)
@@ -1351,6 +1430,198 @@ class FitResult:
             q3_mean=pd.Series(q3_means, name="q3_mean").rename_axis("group"),
         )
 
+    def bootstrap(
+        self,
+        data: Any,
+        *,
+        n_replicates: int = 200,
+        key: Array,
+        kind: Literal["parametric", "nonparametric"] = "parametric",
+        group: Any = None,
+        item_names: list[str] | None = None,
+        statistic: Callable[[FitResult, pd.DataFrame], Any] | None = None,
+        level: float = 0.95,
+        batch_size: int | None = None,
+    ) -> BootstrapResult:
+        r"""Bootstrap the fit; see :func:`flexpyirt.bootstrap.bootstrap` (DESIGN.md §36).
+
+        Parametric (responses simulated from the fitted model, with the data's group sizes and
+        missing responses) or nonparametric (respondents resampled within groups) replicates,
+        re-estimated together by the batched estimator. Returns replicate estimates, bootstrap
+        standard errors, percentile intervals and, with ``statistic(fit)``, its bootstrap
+        distribution and :math:`p`-value (Efron & Tibshirani, 1993; Tollenaar & Mooijaart,
+        2003). ``statistic(fit, data)`` gets each replicate's fit and responses.
+        """
+        from flexpyirt.bootstrap import bootstrap
+
+        return bootstrap(
+            self,
+            data,
+            n_replicates=n_replicates,
+            key=key,
+            kind=kind,
+            group=group,
+            item_names=item_names,
+            statistic=statistic,
+            level=level,
+            batch_size=batch_size,
+        )
+
+    @property
+    def free_parameter_names(self) -> list[str]:
+        """Labels of the free parameters in estimation order (``vcov`` rows; DESIGN.md §37).
+
+        ``item.param`` (``latent.param`` for the latent distribution), with the group first
+        (``group.item.param``) in a multiple-group model; a parameter shared by several rows is
+        named by its first row. These are the names :meth:`wald` and :meth:`profile_ci` accept.
+        """
+        from flexpyirt.inference import free_parameter_labels
+
+        return free_parameter_labels(self)[0]
+
+    def wald(self, hypothesis: Any, *, rhs: Any = None) -> pd.DataFrame:
+        r"""Wald test of a linear or nonlinear hypothesis about the parameters (DESIGN.md §37).
+
+        .. math::
+            H_0:\ g(\boldsymbol\eta)=\mathbf c,\qquad
+            W=(g(\hat{\boldsymbol\eta})-\mathbf c)^\top
+              (\mathbf G\mathbf V\mathbf G^\top)^{-1}(g(\hat{\boldsymbol\eta})-\mathbf c)
+              \sim\chi^2_r
+
+        with :math:`\mathbf V` = ``vcov`` and :math:`\mathbf G=\partial g/\partial
+        \boldsymbol\eta^\top` (:math:`\mathbf G=\mathbf L` for a linear hypothesis; by automatic
+        differentiation otherwise: the delta method). Wald (1943); mirt ``wald(object, L, C)``.
+
+        Parameters
+        ----------
+        hypothesis : mapping, list of mappings, array or callable
+            - ``{"i1.a": 1, "i2.a": -1}``: one linear combination of the free parameters
+              (names from :attr:`free_parameter_names`);
+            - a list of such mappings: several rows of :math:`\mathbf L` tested jointly;
+            - an ``(r, n_free)`` array :math:`\mathbf L` in :attr:`free_parameter_names` order;
+            - a callable ``g(params) -> value or 1-D array`` of a mapping from parameter name to
+              JAX scalar, for a nonlinear hypothesis (for example a ratio of slopes).
+        rhs : float or array-like, optional
+            :math:`\mathbf c` (default 0).
+
+        Returns
+        -------
+        DataFrame
+            One row: ``W``, ``df`` (:math:`r`), ``p``.
+
+        Raises
+        ------
+        SpecificationError
+            Without ``vcov``, for unknown parameter names, a malformed hypothesis, linearly
+            dependent rows, or a non-finite hypothesis.
+        """
+        from flexpyirt.inference import wald
+
+        return wald(self, hypothesis, rhs=rhs)
+
+    def profile_ci(
+        self,
+        data: Any,
+        *,
+        params: Iterable[str] | None = None,
+        level: float = 0.95,
+        group: Any = None,
+        item_names: list[str] | None = None,
+    ) -> pd.DataFrame:
+        r"""Profile-likelihood confidence intervals of free parameters (DESIGN.md §37).
+
+        For a parameter :math:`\eta_k` the interval is
+        :math:`\{v:\ 2[\ell(\hat{\boldsymbol\eta})-\ell_p(v)]\le\chi^2_{1,\text{level}}\}`
+        with the profile log-likelihood :math:`\ell_p(v)=\max_{\eta_{-k}}\ell(\eta_k=v,
+        \eta_{-k})` (Venzon & Moolgavkar, 1988; Chalmers, Pek & Liu, 2017; mirt ``PLCI.mirt``).
+        With priors the log posterior is profiled. Each end point is found by Brent's method on
+        refits with :math:`\eta_k` fixed, starting from the estimates, with EM tolerance
+        ``1e-9``; the maximum itself is refitted to that tolerance first. Unlike the Wald
+        interval :math:`\hat\eta_k\pm z\,\mathrm{SE}`, it need not be symmetric and respects
+        the parameter's bounds: an end point that reaches a bound (a variance at 0, a guessing
+        parameter at 0) is reported as the bound with ``lower_at_bound`` / ``upper_at_bound``.
+
+        Parameters
+        ----------
+        data : DataFrame or array-like
+            The data the model was fitted to.
+        params : iterable of str, optional
+            Free parameters (:attr:`free_parameter_names`); default all.
+        level : float, default 0.95
+            Confidence level.
+        group, item_names
+            As in :func:`fit`.
+
+        Returns
+        -------
+        DataFrame
+            ``parameter``, ``estimate``, ``lower``, ``upper``, ``lower_at_bound``,
+            ``upper_at_bound``.
+
+        Raises
+        ------
+        SpecificationError
+            For unknown parameters, an invalid ``level``, data that are not the fitting data, an
+            ``EmpiricalHistogram`` latent distribution or sampling weights.
+        """
+        from flexpyirt.inference import profile_ci
+
+        return profile_ci(
+            self, data, params=params, level=level, group=group, item_names=item_names
+        )
+
+    def lagrange(
+        self,
+        data: Any,
+        free: Iterable[str | Sequence[str]],
+        *,
+        group: Any = None,
+        item_names: list[str] | None = None,
+        p_adjust: PAdjust = "none",
+    ) -> pd.DataFrame:
+        r"""Lagrange multiplier (score) tests of releasing constraints (DESIGN.md §38).
+
+        For each test, the listed parameters are released: a fixed parameter becomes free, and a
+        parameter that shares its value with others (an equality across groups or items) gets
+        a free value of its own. At the restricted estimates :math:`\tilde{\boldsymbol\eta}`,
+        with the score :math:`\mathbf s` and the observed information :math:`\mathbf I`
+        (Oakes) of the released model,
+
+        .. math:: LM=\mathbf s^\top\mathbf I^{-1}\mathbf s\ \sim\ \chi^2_{df}
+
+        with :math:`df` the number of released parameters (Rao, 1948; Glas, 1998, 1999). It needs
+        no refit, so many candidates (DIF in every item, a free slope for every Rasch item) are
+        screened from one fit; it is asymptotically equivalent to the likelihood-ratio and Wald
+        tests. With priors the log posterior is used. mirt ``lagrange()``.
+
+        Parameters
+        ----------
+        data : DataFrame or array-like
+            The data the model was fitted to.
+        free : iterable of str or of sequences of str
+            The tests: a parameter name (``item.param``, ``latent.param``, with the group first,
+            ``group.item.param``, in a multiple-group model) or a list of names released
+            together (one joint test).
+        group, item_names
+            As in :func:`fit`.
+        p_adjust : {"none", "holm", "BH"}, default "none"
+            Multiple-testing adjustment over the tests (Holm, 1979; Benjamini & Hochberg, 1995).
+
+        Returns
+        -------
+        DataFrame
+            One row per test: ``parameters``, ``X2``, ``df``, ``p``, ``p_adjusted``.
+
+        Raises
+        ------
+        SpecificationError
+            Unknown names, a parameter that is already free on its own, data that are not the
+            fitting data, an ``EmpiricalHistogram`` latent distribution or sampling weights.
+        """
+        from flexpyirt.lagrange import lagrange
+
+        return lagrange(self, data, free, group=group, item_names=item_names, p_adjust=p_adjust)
+
     def jsi(
         self,
         data: Any,
@@ -1435,6 +1706,7 @@ class FitResult:
         from flexpyirt.errors import ConvergenceWarning
 
         check_x64()
+        self._require_no_latent_regression("jsi()")
         self._require_unweighted("jsi()")
         model = self._model
         if (
@@ -1647,6 +1919,7 @@ class FitResult:
             that nobody answered (in some group).
         """
         check_x64()
+        self._require_no_latent_regression("m2()")
         self._require_unweighted("m2()")
         model = self._model
         if model.is_reduced:
@@ -1721,6 +1994,7 @@ class FitResult:
         test: DIFTest = "likelihood_ratio",
         p_adjust: PAdjust = "holm",
         item_names: list[str] | None = None,
+        progress: bool = False,
     ) -> pd.DataFrame:
         r"""Likelihood-ratio or Wald DIF tests across the groups of a multiple-group model.
 
@@ -1765,6 +2039,8 @@ class FitResult:
             Benjamini & Hochberg, 1995); ``"holm"`` is mirt's default.
         item_names : list of str, optional
             Column names when ``data`` is an array.
+        progress : bool, default False
+            If ``True``, show which refit is running on ``sys.stderr`` (likelihood-ratio test).
 
         Returns
         -------
@@ -1801,6 +2077,7 @@ class FitResult:
             test=test,
             p_adjust=p_adjust,
             item_names=item_names,
+            progress=progress,
         )
 
     def _model_label(self) -> str:
@@ -1829,7 +2106,11 @@ class FitResult:
         status = "Converged" if self.converged else "NOT converged"
         evals = f"{self.n_em_evaluations} EM evaluations"
         if self.n_safeguards > 0:
-            evals += f", {self.n_safeguards} SQUAREM safeguards"
+            # n_safeguards counts restarts under Anderson acceleration (DESIGN.md §15.50).
+            what = "Anderson restarts" if self._method.anderson else "SQUAREM safeguards"
+            evals += f", {self.n_safeguards} {what}"
+        if self._n_warmup_iter > 0:
+            evals += f", after {self._n_warmup_iter} float32 warmup iterations"
         return f"{status} ({self.n_iter} iterations, {evals})"
 
     def _quadrature_label(self) -> str:
@@ -1844,6 +2125,8 @@ class FitResult:
                 f"{quad.n_points}^{dim} = {quad.n_points**dim} {kind} nodes per specific factor "
                 f"on [{quad.lower:g}, {quad.upper:g}]^{dim} ({label} dimension reduction)"
             )
+        if quad.kind == "qmc":
+            return f"{quad.n_points} quasi-Monte Carlo (Halton) nodes in {d} dimensions"
         if d == 1:
             return f"{quad.n_points} equispaced nodes on [{quad.lower:g}, {quad.upper:g}]"
         total = quad.n_points**d
@@ -2069,6 +2352,10 @@ class FitResult:
         SpecificationError
             If ``indent`` is invalid or the result contains an unregistered model/prior type.
         """
+        if self._item_design is not None:
+            raise SpecificationError(
+                "to_json() does not support fits with an item design yet (DESIGN.md §39)."
+            )
         return dump_fit_result(self, path=path, indent=indent)
 
     @classmethod

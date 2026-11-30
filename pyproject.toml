@@ -57,6 +57,8 @@ dev = [
     "pandas-stubs>=2.1",
     "pytest-xdist>=3.8.0",
     "matplotlib>=3.8",
+    # JAX needs it to honour JAX_COMPILATION_CACHE_MAX_SIZE, which CI sets (.github/workflows/ci.yml).
+    "filelock>=3.12",
     # For development only: tests/test_equating.py checks the equipercentile kernel against it.
     # flexpyirt itself does not depend on it.
     "flexpyequate>=0.1,<0.2",
@@ -87,6 +89,7 @@ exclude = [
     "/.github",
     "/.python-version",
     "/CLAUDE.md",
+    "/examples",
     "/uv.lock",
     "/site",
 ]

@@ -13,6 +13,8 @@ mirt (Chalmers, 2012) serves as an independent reference:
 - Reference values are computed with R `mirt` and stored with the source code; the test suite
   compares against them on every change, so a feature is listed as supported only after it agrees
   with mirt (or, where mirt has no equivalent, with an independent R implementation).
+- The reference is the development version of mirt on GitHub, not the CRAN release. The stored
+  values currently come from R 4.6.2 and mirt 1.48.5.
 - Both programs are run under **the same conditions**: the same quadrature grid, a much stricter
   convergence criterion on the mirt side, no acceleration, and the same priors.
 - Data are public data sets bundled with mirt (`LSAT7`, `Science`) and simulated data with fixed
@@ -64,12 +66,24 @@ The largest differences allowed by the tests. In practice most cases agree far m
 | Summed-score EAP | `fscores(m, method = "EAPsum")`, the table and the scores of each respondent, including `NA` for incomplete response patterns: to $10^{-9}$ |
 | $M_2$ / $M_2^*$ | `M2(m)`, plus an exact R computation where mirt differs (see below) |
 | DIF tests | `DIF(mg, scheme = "add" / "drop")` |
+| Bifactor and two-tier models | `bfactor()` (with `model2 =` for two-tier models) and `fscores()` |
+| Many groups | `multipleGroup()` with 10 groups of unequal size, anchors, free focal means and variances and missing responses: estimates, Oakes SEs and the EAP scores of each group |
+| `DavidianCurve` and `NormalMixture` in several groups | mirt with the same group densities (`createGroup()`), refined by Newton steps on an independent R marginal log-likelihood; SEs from a Richardson Hessian in R, EAP scores, and S-X2 per group |
+| Person fit, infit and outfit | `personfit()` and `itemfit(fit_stats = "infit")` at the EAP, MAP, ML and WLE estimates, and sirt's `personfit.stat()`; $l_z^*$ is compared with an R computation of its formulas |
+| DIF screening, Wald tests and effect sizes | `DIF()` with `scheme = "drop"`, `"drop_sequential"` and `"add_sequential"`, `DIF(Wald = TRUE)`, the computation behind `DRF()`, `empirical_ES()` and `RMSD_DIF()` |
+| Common-item screening | separate `mirt()` calibrations with a base-R recomputation of the robust z, displacement and RMSD, of the removal order and of the linking constants at every step; equateIRT's `dif.test` as a cross-check of the drifted items |
+| IRT equating and raw-to-scale tables | equateIRT's true-score and observed-score equating, SNSequate's `irt.eq()`, and a recomputation from mirt's `expected.test()`, `probtrace()`, `testinfo()` and `fscores(method = "EAPsum")` with equate's equipercentile equating |
+| Classification accuracy and consistency | cacIRT's `class.Lee()`, `Lee.poly.D()` / `Lee.poly.P()` and `Rud.D()` / `Rud.P()`, and a recomputation from mirt's `probtrace()`, `expected.test()` and `testinfo()` |
+| The numbers behind the plots | `itemfit(..., return.tables = TRUE)` for the empirical item curves, `probtrace()` for the trace lines, and `uniroot()` on `probtrace()` and TAM's `tam.threshold()` for the Thurstonian thresholds |
+| Projective IRT | mirt's `pirt()` on `bfactor()` fits: the MML estimates with Oakes, complete-data and Hessian SEs, and the logistic-kernel and normal-ogive closed forms with delta-method SEs |
 | Model comparison (`compare_fits`) | `anova(mod1, mod2, ...)` for Rasch / 2PL / 3PL, PCM / GPCM and nested two-group models: the whole table to $10^{-10}$ |
 | Simulation (`simulate_responses`) | Random numbers cannot match R's, so: the same parameters, $\theta$ and uniform numbers give `probtrace()`'s probabilities and the same responses as in R; simulated category and summed-score distributions agree with the model within Monte Carlo error, and refitting recovers the parameters |
 | Robust standard errors | `mirt(..., SE.type = "crossprod")` and `SE.type = "sandwich"`: whole covariance matrices at mirt's estimates, and standard errors from a full fit |
 | Robust standard errors with sampling weights and clusters | mirt has neither the design-based weighted sandwich nor a cluster-robust one, so the reference is computed in R from mirt's weighted Oakes covariance and per-person scores obtained by numerical differentiation (`numDeriv`, checked against mirt's `estfun()`), summed by school for the cluster version (single-group 2PL with 40 schools, two groups with anchors and schools spanning the groups); `se="crossprod"` with weights against `mirt(..., survey.weights = w, SE.type = "crossprod")` |
 | SQUAREM | every comparison above is repeated with `BAEM(squarem=True)` |
 | Unconstrained M-step scale | the comparisons of 3PL, 4PL, priors and MAP, missing responses, multiple groups, fixed item parameter calibration and confirmatory 2–3 factor models are repeated with `BAEM(m_step_scale="unconstrained")` at the same tolerances |
+| Mixture M-step for 3PL / 4PL | the 3PL and 4PL comparisons are repeated with `BAEM(asymptote_m_step="mixture")` (with SQUAREM): log-likelihood, estimates and Oakes SEs at the same tolerances |
+| `float32` warmup | the comparisons of 3PL, 4PL and confirmatory 2–3 factor models are repeated with `BAEM(warmup_dtype="float32")` at the same tolerances; 2PL, GRM, two groups, empirical histogram and MAP fits agree with fits without warmup (estimates to $10^{-5}$ at `tol=1e-7`, log-likelihood to $10^{-8}$ relative, Oakes SEs to $10^{-4}$ relative) |
 | `LogitNormalPrior` | the default `mode_scale="natural"` has no mirt equivalent, so it is checked independently: the density against SciPy (it integrates to 1, and logit $X$ has the stated mean and variance), and the MAP estimate as a stationary point of the log posterior written from the formula, to $10^{-6}$. `mode_scale="logit"` matches mirt's `norm` prior on `g` (log-likelihood and log posterior to $10^{-9}$ relative, $a$, $d$, $g$ to $10^{-6}$, Oakes SEs to $10^{-5}$ relative) and flexMIRT's logit-metric mode computed independently |
 | Polychoric correlations | lavaan's `lavCor()` on ordered variables to $10^{-6}$, psych's `polychoric()` to $10^{-3}$ (its optimizer's tolerance) and psych's `cor.smooth()` for smoothing |
 | Parallel analysis, MAP, empirical Kaiser criterion | EFAtools' `EKC()` and `PARALLEL()`, psych's `vss()`, EFA.dimensions' `MAP()` and an independent R implementation of the fourth-power MAP, on the same correlation matrices to $10^{-11}$; reference eigenvalues of normal data within Monte Carlo error |
@@ -96,8 +110,8 @@ simulation study) and stored with the source, and the test suite compares agains
 models are compared with mirt within the tolerances above; quantities with tolerances of their own
 are listed in the table after this one. The
 [validation plan](https://github.com/takuizum/flexpyirt/blob/main/docs/dev/VALIDATION.md) has the
-exact R calls, settings and the largest differences measured in each case. V26 has a second part
-added in M7.
+exact R calls, settings and the largest differences measured in each case. V26 has two
+parts.
 
 | ID | Feature | Models and data | Compared with |
 |---|---|---|---|
@@ -127,7 +141,7 @@ added in M7.
 | V24 | Polychoric correlations | tetrachoric, 2–5 categories, 10% MCAR, empty cells, `LSAT7`, `Science`; smoothing | lavaan `lavCor()`, psych `polychoric()`, `cor.smooth()` |
 | V25 | Number of dimensions | EKC, MAP, eigenvalues on the V24 matrices; parallel-analysis references | EFAtools `EKC()`, `PARALLEL()`; psych `vss()`; EFA.dimensions `MAP()` |
 | V26 | Local dependence, model-based parallel analysis | `LSAT7` 2PL, `Science` GRM, simulated 2PL with a dependent pair and MCAR | `residuals(m, type = "LD" / "LDG2" / "Q3")`; ltm `unidimTest()` |
-| V26 (M7) | Local dependence beyond one group | two groups; EH, Davidian and mixture latent distributions; two and three factors | `residuals()` on the corresponding mirt fits |
+| V26 (part 2) | Local dependence beyond one group | two groups; EH, Davidian and mixture latent distributions; two and three factors | `residuals()` on the corresponding mirt fits |
 | V27 | DETECT | confirmatory (two and one dimensions, `Science`) and exploratory | sirt `conf.detect()`, `expl.detect()` |
 | V28 | EFA, Hull method | ULS and ML, every number of factors; CAF, CFI, RMSEA | EFAtools `EFA()`, `HULL()`; psych `fa()` |
 | V29 | Comparison data | population generator, rank-sum tests, three data sets | EFAtools `CD()` and its internal steps |
@@ -142,6 +156,24 @@ added in M7.
 | V38 | Local dependence for bifactor and two-tier models | bifactor 2PL with MCAR, bifactor GRM, two-tier 2PL | `residuals()` on `bfactor()` fits |
 | V39 | $M_2$ and S-X2 for confirmatory models | the four V14 models | `M2()`, `itemfit()`, plus an exact R $M_2^*$ |
 | V40 | Linking: 4PL, nominal, multidimensional | 4PL, nominal, mixed 2PL + nominal; two- and three-factor models with diagonal, orthogonal or oblique $\mathbf A$ | separate `mirt()` calibrations + independent R criteria |
+| V42 | $M_2^*$ for multiple groups, missing data and MAP fits | two-group 2PL (complete and 15% MCAR), two-group GRM, two-group two-factor 2PL, 2PL with 20% MCAR, 2PL MAP | `M2()` at mirt's estimates, plus an independent R computation |
+| V43 | Multidimensional information and expected scores | two and three correlated factors with every item model and cross-loadings; bifactor and two-tier 2PL + GRM | `iteminfo()`, `testinfo()`, `expected.item()`, `expected.test()` |
+| V45 | Unconstrained M-step scale; `LogitNormalPrior` | the V3, V4, V5, V7, V9, V11 and V14 cases; 3PL with a prior on $g$ | the references of those cases; SciPy and a stationarity condition; mirt's `norm` prior on `g` |
+| V46 | Classical item analysis | 10 multiple-choice items and six 0–4 items, complete and with MCAR | psych, ltm, polycor, lavaan, base R |
+| V47 | Observed-score DIF | `difR::verbal`; simulated 2PL with uniform and non-uniform DIF; graded responses; three groups | difR `difMH()`, `difGMH()`, `difLogistic()`, `difMantel.poly()`; `mantelhaen.test()` |
+| V48 | The numbers behind the plots | 2PL (also with missing), GRM, mixed formats, two groups, GPCM | `itemfit(..., return.tables = TRUE)`, `probtrace()`, `uniroot()`; TAM `tam.threshold()` |
+| V49 | DIF screening, Wald tests, effect sizes | two groups with 2PL + GRM; three groups, 2PL | `DIF()` (sequential schemes, `Wald = TRUE`), `empirical_ES()`, `RMSD_DIF()` |
+| V50 | Common-item screening | 2PL; mixed 2PL + GRM + GPCM | separate `mirt()` calibrations + base R; equateIRT `dif.test` |
+| V51 | IRT equating, raw-to-scale tables | 3PL + 2PL forms; mixed-format polytomous forms; new, old and synthetic populations | equateIRT, SNSequate `irt.eq()`, equate `equate()`, mirt |
+| V52 | Classification accuracy and consistency | 3PL, GRM, two-group 2PL; one to three cuts | cacIRT; a recomputation from mirt |
+| V53 | Person fit, infit / outfit | 2PL (also with missing), 3PL, GRM, GPCM, nominal, mixed formats, two groups, Rasch | `personfit()`, `itemfit(fit_stats = "infit")`; sirt `personfit.stat()` |
+| V54 | Model comparison, simulation | Rasch / 2PL / 3PL, PCM / GPCM, nested two-group models; every item model | `anova()`; `probtrace()` with the same $\theta$ and uniform numbers |
+| V55 | Many groups | 2PL, 10 groups of unequal size, anchors, 5% MCAR | `multipleGroup(...)`, `fscores()` per group |
+| V56 | Davidian curves and normal mixtures per group | 2PL with three groups; two groups with mixtures; FIPC | `multipleGroup(customGroup = createGroup(...))` + an independent R likelihood |
+| V57 | Weighted and cluster-robust sandwich SEs | 2PL with 40 schools and unequal weights; two groups with 30 schools | mirt's weighted Oakes covariance + per-person scores by `numDeriv` |
+| V58 | Mixture M-step for 3PL / 4PL | the V11 cases, with SQUAREM | the V11 references |
+| V59 | `float32` warmup | the V11 and V14 cases; 2PL, GRM, two groups, EH, MAP | the references of those cases; fits without warmup |
+| V61 | Projective IRT | bifactor 2PL (Ip, 2010, Table 3) and bifactor GRM | `pirt()` on `bfactor()` fits |
 
 Tolerances of the cases that are not plain comparisons of fitted models with mirt:
 
@@ -207,8 +239,10 @@ small or absent in typical use, but you may see them when comparing the two prog
 - **$M_2$.** flexpyirt includes free latent parameters in the derivative matrix $\Delta_2$ (mirt
   leaves them out, for example the Rasch variance or the factor correlations of a confirmatory
   multidimensional model, where flexpyirt's $M_2$ is smaller by up to 0.07% in the tested cases) and uses exact derivatives for 3PL/4PL and GPCM
-  items, where mirt 1.46's are inaccurate. For these models flexpyirt is compared with an exact R
-  computation, and its $M_2$ differs from mirt's (by 5–11% in the tested 3PL and GPCM cases). TLI and
+  items. The CRAN release mirt 1.46.1 had inaccurate derivatives for these items, so its `M2()`
+  differed from flexpyirt's by 5–11% in the tested 3PL and GPCM cases; they are corrected in the
+  mirt version the tests now use (1.48.5 from GitHub), which agrees with flexpyirt and with an exact
+  R computation. TLI and
   CFI are reported for dichotomous models only, because the independence null model is
   rank-deficient for polytomous items. For multiple groups, flexpyirt weights each group's rows
   of the derivative matrix by $\sqrt{N_g/N}$ (mirt does not; 0.4–2.6% in the tested cases, which
@@ -218,6 +252,19 @@ small or absent in typical use, but you may see them when comparing the two prog
   flexpyirt is compared with an independent R computation of its formulas, and R code with mirt's
   conventions reproduces mirt's `M2()`; a simulation confirms that flexpyirt's statistic follows
   its reference $\chi^2$ distribution with MCAR missing responses.
+- **Latent-regression standard errors.** For a latent regression (`covdata =`, `formula =`),
+  the estimates, log-likelihood and EAP / MAP scores agree with mirt, but the standard errors do
+  not. mirt's `SE.type = "Oakes"` understates them (in a tested 2PL, the coefficient SEs were
+  about 30–45% smaller than the inverse Hessian of mirt's own log-likelihood), and its numerical
+  SEs differ by up to 4%. flexpyirt's log-likelihood equals mirt's at parameter values around
+  the estimates, and its SEs equal those from a finite-difference Hessian of that function, so
+  flexpyirt is checked through the log-likelihood instead of mirt's SEs.
+- **Score (Lagrange multiplier) tests.** mirt's `lagrange()` computes its information matrix for
+  a different model (without the item type and the constraints of the fit) and uses only the
+  released parameters' part of the score, which is incomplete when an equality across groups is
+  split. Its statistics differ from flexpyirt's (for example 0.36 against 0.48 for a Rasch slope,
+  1.0 against 2.2 for an intercept DIF test). flexpyirt is compared with the same statistic built
+  correctly from mirt's own log-likelihood and information.
 - **Multidimensional ML scoring.** When one dimension of an ML estimate diverges, flexpyirt reports
   $\pm\infty$ with SE NaN, whereas mirt can stop near its bound ($|\theta|\approx20$) with SE 0.
 
@@ -225,6 +272,10 @@ The complete validation plan, with every case, mirt call and measured difference
 [validation plan](https://github.com/takuizum/flexpyirt/blob/main/docs/dev/VALIDATION.md) on GitHub.
 ## Known differences from other packages
 
+- **Standard errors of design coefficients in TAM.** For a design matrix (`tam.mml(A = )`), TAM's
+  `se.xsi` are smaller than the inverse observed information (0.017 against 0.040 in a tested
+  LLTM), so flexpyirt's standard errors of item design coefficients differ from TAM's while the
+  estimates agree; flexpyirt's equal those from a numerical Hessian of the log-likelihood.
 - **Fourth-power MAP in EFA.dimensions.** EFA.dimensions (0.1.9.3) computes its "4th power" MAP statistic with a matrix power, $(\operatorname{tr}(R^{*4})-p)/(p(p-1))$, not by raising each partial correlation to the fourth power as Velicer, Eaton & Fava (2000) do (its values can exceed 1). flexpyirt uses the elementwise power; the squared version agrees with EFA.dimensions and psych.
 - **Sum-score DETECT in sirt's `conf.detect()`.** With `use_sum_score = TRUE` and the default
   `smooth = TRUE`, sirt 4.2 standardizes the total score before subtracting the two item scores,
@@ -259,7 +310,10 @@ The complete validation plan, with every case, mirt call and measured difference
 
 ## References
 
+- Binder, D. A. (1983). On the variances of asymptotically normal estimators from complex surveys. *International Statistical Review*, 51(3), 279–292.
 - Chalmers, R. P. (2012). mirt: A multidimensional item response theory package for the R environment. *Journal of Statistical Software*, 48(6).
 - Holland, P. W., & Thayer, D. T. (1988). Differential item performance and the Mantel–Haenszel procedure. In H. Wainer & H. I. Braun (Eds.), *Test Validity* (pp. 129–145). Erlbaum.
+- Ip, E. H. (2010). Empirically indistinguishable multidimensional IRT and locally dependent unidimensional item response models. *British Journal of Mathematical and Statistical Psychology*, 63(2), 395–416.
 - Liu, I.-M., & Agresti, A. (1996). Mantel–Haenszel-type inference for cumulative odds ratios with a stratified ordinal response. *Biometrics*, 52(4), 1223–1234.
 - Phillips, A., & Holland, P. W. (1987). Estimators of the variance of the Mantel–Haenszel log-odds-ratio estimate. *Biometrics*, 43(2), 425–431.
+- Velicer, W. F., Eaton, C. A., & Fava, J. L. (2000). Construct explication through factor or component analysis: A review and evaluation of alternative procedures for determining the number of factors or components. In R. D. Goffin & E. Helmes (Eds.), *Problems and Solutions in Human Assessment* (pp. 41–71). Kluwer.

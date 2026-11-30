@@ -38,6 +38,42 @@ class BAEM:
         not transformed. The objective, the estimates at an interior solution, the parameter
         table, the priors, the standard errors and SQUAREM are unchanged; a boundary solution is
         only approached and may need many more iterations.
+    asymptote_m_step : {"joint", "mixture"}
+        M-step of 3PL / 4PL items (DESIGN.md §15.49). ``"joint"`` (default) maximizes the usual
+        expected complete-data log-likelihood over :math:`(a, d, g, u)` jointly by Newton.
+        ``"mixture"`` (EMM; Zheng, Meng, Guo & Liu, 2018) treats each response as a guess, a slip
+        or an ability-based response, which makes the asymptote update closed form and the
+        slope–intercept update a weighted 2PL fit; both parts are concave. The marginal
+        likelihood, its maximum, the priors and the standard errors are unchanged; the number of
+        iterations differs. Other item models, and items linked across items, are unaffected.
+    anderson : bool
+        If ``True``, accelerate the EM map :math:`F` with Anderson acceleration (Anderson, 1965;
+        Henderson & Varadhan, 2019) on the unconstrained coordinates :math:`z=T(\eta)` of
+        ``m_step_scale="unconstrained"`` (logit/log of the bounded parameters). With residual
+        :math:`g_k=T(F(\eta_k))-z_k` and the last :math:`m=5` differences
+        :math:`\Delta Z, \Delta G` of :math:`z` and :math:`g`,
+        :math:`z_{k+1}=z_k+g_k-(\Delta Z+\Delta G)\gamma_k` with
+        :math:`\gamma_k=\arg\min_\gamma\lVert g_k-\Delta G\gamma\rVert_2`. Each iteration
+        costs one EM map evaluation (SQUAREM costs three plus the candidate checks). A candidate
+        that leaves the bounds or lowers the log posterior is discarded and EM restarts from the
+        last EM step, so the log posterior never decreases. Convergence needs the change of the
+        accepted iterate and of the EM step from it below ``tol`` on two consecutive iterations
+        (DESIGN.md §15.50). Cannot be combined with ``squarem``. Defaults to ``False``.
+    warmup_dtype : {"float32"} or None
+        If ``"float32"``, first run EM (or SQUAREM or Anderson EM) on a ``float32`` copy of the
+        problem until the largest change is below :attr:`warmup_tol`, then continue in ``float64``
+        on the original problem from there until the largest change is below ``tol`` (DESIGN.md
+        §29). The estimates, log-likelihood and standard errors all come from the ``float64``
+        stage, so they meet the same stopping rule as a pure ``float64`` fit; they agree with it to
+        about ``tol`` (the two runs stop at different points of the same EM path, not bit for bit).
+        If the ``float32`` stage returns non-finite values, it is discarded and the ``float64``
+        stage starts from the usual starting values. ``None`` (default) runs in ``float64``
+        only. The ``float32`` stage pays off on hardware with slow ``float64`` arithmetic (most
+        GPUs); on a CPU it saves at most about 15–20% of warm plain-EM time on the largest
+        problems, nothing with ``squarem=True``, costs time on small problems, and adds a
+        second compilation. With a likelihood that has
+        several maxima (``NormalMixture``, 3PL) the warm start may lead to a different maximum
+        than the classical starting values would.
     """
 
     tol: float = 1e-4
@@ -45,6 +81,9 @@ class BAEM:
     m_step_newton_steps: int = 3
     squarem: bool = False
     m_step_scale: Literal["natural", "unconstrained"] = "natural"
+    asymptote_m_step: Literal["joint", "mixture"] = "joint"
+    anderson: bool = False
+    warmup_dtype: Literal["float32"] | None = None
 
     def __post_init__(self) -> None:
         """Validate settings."""
@@ -58,7 +97,32 @@ class BAEM:
             )
         if not isinstance(self.squarem, bool):
             raise SpecificationError(f"squarem must be a bool, got {type(self.squarem).__name__}.")
+        if not isinstance(self.anderson, bool):
+            raise SpecificationError(
+                f"anderson must be a bool, got {type(self.anderson).__name__}."
+            )
+        if self.anderson and self.squarem:
+            raise SpecificationError(
+                "squarem and anderson are alternative accelerations; set at most one to True."
+            )
         if self.m_step_scale not in ("natural", "unconstrained"):
             raise SpecificationError(
                 f"m_step_scale must be 'natural' or 'unconstrained', got {self.m_step_scale!r}."
             )
+        if self.asymptote_m_step not in ("joint", "mixture"):
+            raise SpecificationError(
+                f"asymptote_m_step must be 'joint' or 'mixture', got {self.asymptote_m_step!r}."
+            )
+        if self.warmup_dtype not in (None, "float32"):
+            raise SpecificationError(
+                f"warmup_dtype must be 'float32' or None, got {self.warmup_dtype!r}."
+            )
+
+    @property
+    def warmup_tol(self) -> float:
+        r"""Stopping tolerance of the ``float32`` warmup, :math:`\max(10\,\mathrm{tol},10^{-3})`.
+
+        ``float32`` resolves about :math:`10^{-7}` relative, so the warmup stops well above that
+        and leaves the last digits to the ``float64`` stage (DESIGN.md §29).
+        """
+        return max(10.0 * self.tol, 1e-3)

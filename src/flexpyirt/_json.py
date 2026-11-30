@@ -2,13 +2,16 @@
 
 Implements the versioned plain-JSON format specified in DESIGN.md §15.26–§15.28:
 
-- Top-level metadata: ``"format": "flexpyirt.FitResult"``, ``"schema_version": 9`` (versions 1
+- Top-level metadata: ``"format": "flexpyirt.FitResult"``, ``"schema_version": 13`` (versions 1
   and 2, written before multidimensional models and across-item equalities were stored,
   version 3, written before the naming refactor of §15.46, version 4, written before bifactor
   models (§17.1), version 5, written before two-tier models (§17.2), and version 6, written
   before sampling weights (§17.4), and version 7, written before ``BAEM.m_step_scale`` and
   ``LogitNormalPrior`` (§15.47–§15.48), and version 8, written before the cluster-robust
-  sandwich (§17.6), are still read), and
+  sandwich (§17.6), and version 9, written before ``BAEM.asymptote_m_step`` (§15.49), and
+  version 10, written before ``BAEM.anderson`` (§15.50), and version 11, written before the
+  ``float32`` warmup (§29), and version 12, written before latent regression (§34), are still
+  read), and
   ``"flexpyirt_version"``.
 - Strict RFC 8259 JSON (``allow_nan=False`` on write; rejecting ``parse_constant`` on read).
   Finite IEEE-754 float64 values use standard ``repr``-exact JSON numbers; non-finite values in
@@ -77,7 +80,7 @@ __all__ = [
 ]
 
 FORMAT_TAG = "flexpyirt.FitResult"
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 13
 """Schema version written by :func:`dump_fit_result`.
 
 2 adds the confirmatory factor structure, 3 across-item equalities, 4 renames the item-model
@@ -90,9 +93,15 @@ older files read as ``"natural"``) and the prior ``LogitNormalPrior`` with keys 
 ``sd_logit`` and ``mode_scale`` (DESIGN.md §15.48; ``mode_scale`` is optional on read, absent
 meaning ``"natural"``), and 9 the optional top-level key ``n_clusters`` (the number of clusters of
 a cluster-robust sandwich; present only for ``fit(..., cluster=..., se="sandwich")``, DESIGN.md
-§17.6).
+§17.6), and 10 the optional method key ``asymptote_m_step`` (written only when it is
+``"mixture"``; absent meaning ``"joint"``, DESIGN.md §15.49), and 11 the method key ``anderson``
+(DESIGN.md §15.50; older files read as ``false``), and 12 the method key ``warmup_dtype``
+(``null`` or ``"float32"``; older files read as ``null``) and the optional top-level key
+``n_warmup_iter`` (present only for a fit with a warmup, DESIGN.md §29), and 13 the model key
+``latent_regression`` (the covariate names of a latent regression, an empty list without one;
+older files read as empty, DESIGN.md §34).
 """
-SUPPORTED_SCHEMA_VERSIONS: frozenset[int] = frozenset({1, 2, 3, 4, 5, 6, 7, 8, 9})
+SUPPORTED_SCHEMA_VERSIONS: frozenset[int] = frozenset({1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13})
 """Schema versions accepted by :func:`load_fit_result`; version 1 has no factor keys."""
 
 _LEGACY_PRIOR_TYPES = {"LogNormal": "LogNormalPrior", "Beta": "BetaPrior"}
@@ -110,7 +119,17 @@ _SPECIAL_FLOATS: dict[str, float] = {
     "Infinity": math.inf,
     "-Infinity": -math.inf,
 }
-_VALID_SE_METHODS: tuple[str | None, ...] = (None, "oakes", "hessian", "sandwich", "crossprod")
+_VALID_SE_METHODS: tuple[str | None, ...] = (
+    None,
+    "oakes",
+    "hessian",
+    "sandwich",
+    "crossprod",
+    "projection_oakes",
+    "projection_complete",
+    "projection_hessian",
+    "projection_delta",
+)
 _PARAM_COLUMNS: tuple[str, ...] = (*TABLE_COLUMNS, "estimate", "se")
 _HISTORY_COLUMNS: tuple[str, ...] = (
     "iter",
@@ -742,13 +761,45 @@ def _deserialize_gauss_hermite_quadrature(obj: dict[str, Any], field_name: str) 
     )
 
 
+def _serialize_qmc_quadrature(quad: Quadrature) -> dict[str, Any]:
+    out: dict[str, Any] = {"type": "qmc", "sequence": "halton", "n_points": int(quad.n_points)}
+    if quad.proposal_mean is not None and quad.proposal_cov is not None:
+        out["mean"] = [_encode_float(m) for m in quad.proposal_mean]
+        out["cov"] = [[_encode_float(c) for c in row] for row in quad.proposal_cov]
+    return out
+
+
+def _deserialize_qmc_quadrature(obj: dict[str, Any], field_name: str) -> Quadrature:
+    has_proposal = "mean" in obj or "cov" in obj
+    required = {"type", "sequence", "n_points"} | ({"mean", "cov"} if has_proposal else set())
+    _check_keys(obj, required=required, field_name=field_name)
+    if obj["sequence"] != "halton":
+        raise SpecificationError(
+            f"{field_name}.sequence must be 'halton', got {obj['sequence']!r}."
+        )
+    n_points = _require_int(obj["n_points"], field_name=f"{field_name}.n_points", max_value=200_000)
+    if not has_proposal:
+        return Quadrature.qmc(n_points)
+    if not isinstance(obj["mean"], list) or not isinstance(obj["cov"], list):
+        raise SpecificationError(f"{field_name}.mean and .cov must be lists.")
+    mean = [_decode_float(m, field_name=f"{field_name}.mean", finite=True) for m in obj["mean"]]
+    cov = []
+    for row in obj["cov"]:
+        if not isinstance(row, list):
+            raise SpecificationError(f"{field_name}.cov must be a list of lists.")
+        cov.append([_decode_float(c, field_name=f"{field_name}.cov", finite=True) for c in row])
+    return Quadrature.qmc(n_points, mean=mean, cov=cov)
+
+
 _QUADRATURE_SERIALIZERS: dict[str, Callable[[Any], dict[str, Any]]] = {
     "equispaced": _serialize_equispaced_quadrature,
     "gauss_hermite": _serialize_gauss_hermite_quadrature,
+    "qmc": _serialize_qmc_quadrature,
 }
 _QUADRATURE_DESERIALIZERS: dict[str, Callable[[dict[str, Any], str], Quadrature]] = {
     "equispaced": _deserialize_equispaced_quadrature,
     "gauss_hermite": _deserialize_gauss_hermite_quadrature,
+    "qmc": _deserialize_qmc_quadrature,
 }
 
 
@@ -778,14 +829,19 @@ def _deserialize_quadrature(raw: Any, *, field_name: str) -> Quadrature:
 
 
 def _serialize_baem(method: BAEM) -> dict[str, Any]:
-    return {
+    out: dict[str, Any] = {
         "type": "BAEM",
         "tol": _encode_float(method.tol),
         "max_iter": int(method.max_iter),
         "m_step_newton_steps": int(method.m_step_newton_steps),
         "squarem": bool(method.squarem),
         "m_step_scale": method.m_step_scale,
+        "anderson": bool(method.anderson),
+        "warmup_dtype": method.warmup_dtype,
     }
+    if method.asymptote_m_step != "joint":
+        out["asymptote_m_step"] = method.asymptote_m_step
+    return out
 
 
 def _deserialize_baem(
@@ -794,10 +850,23 @@ def _deserialize_baem(
     required = {"type", "tol", "max_iter", "m_step_newton_steps", "squarem"}
     if schema_version >= 8:
         required = required | {"m_step_scale"}
+    asymptote = "joint"
+    if schema_version >= 10 and "asymptote_m_step" in obj:
+        required = required | {"asymptote_m_step"}
+        asymptote = _require_str(
+            obj["asymptote_m_step"], field_name=f"{field_name}.asymptote_m_step"
+        )
+    if schema_version >= 11:
+        required = required | {"anderson"}
+    if schema_version >= 12:
+        required = required | {"warmup_dtype"}
     _check_keys(obj, required=required, field_name=field_name)
     scale = "natural"
     if schema_version >= 8:
         scale = _require_str(obj["m_step_scale"], field_name=f"{field_name}.m_step_scale")
+    warmup_dtype = None
+    if schema_version >= 12 and obj["warmup_dtype"] is not None:
+        warmup_dtype = _require_str(obj["warmup_dtype"], field_name=f"{field_name}.warmup_dtype")
     return BAEM(
         tol=_decode_float(obj["tol"], field_name=f"{field_name}.tol", finite=True),
         max_iter=_require_int(
@@ -810,6 +879,13 @@ def _deserialize_baem(
         ),
         squarem=_require_bool(obj["squarem"], field_name=f"{field_name}.squarem"),
         m_step_scale=scale,  # type: ignore[arg-type]  # validated by BAEM
+        asymptote_m_step=asymptote,  # type: ignore[arg-type]  # validated by BAEM
+        anderson=(
+            _require_bool(obj["anderson"], field_name=f"{field_name}.anderson")
+            if schema_version >= 11
+            else False
+        ),
+        warmup_dtype=warmup_dtype,  # type: ignore[arg-type]  # validated by BAEM
     )
 
 
@@ -894,6 +970,7 @@ def _serialize_model(model: Model) -> dict[str, Any]:
             {"items": list(eq_items), "params": list(eq_params)}
             for eq_items, eq_params in model.equal_items
         ],
+        "latent_regression": list(model.latent_regression),
     }
 
 
@@ -909,7 +986,8 @@ def _deserialize_model(raw: Any, *, schema_version: int = SCHEMA_VERSION) -> Mod
     factor loading on every item, or :meth:`Model.with_two_tier`, whose first
     ``n_primary_factors`` factors are primary), so the same validation applies as when it was
     first declared, and the fixed values, equalities and priors are checked against the
-    multidimensional parameter names (``a1``..``aD``).
+    multidimensional parameter names (``a1``..``aD``). Schema version 13 adds
+    ``latent_regression`` (DESIGN.md §34); older versions load without one.
     """
     obj = _require_dict(raw, field_name="model")
     required = {"items", "fixed", "latent", "groups", "equal", "priors"}
@@ -921,6 +999,8 @@ def _deserialize_model(raw: Any, *, schema_version: int = SCHEMA_VERSION) -> Mod
         required |= {"bifactor"}
     if schema_version >= 6:
         required |= {"n_primary_factors"}
+    if schema_version >= 13:
+        required |= {"latent_regression"}
     _check_keys(obj, required=required, field_name="model")
     n_primary = 0
     if schema_version >= 6:
@@ -1128,6 +1208,15 @@ def _deserialize_model(raw: Any, *, schema_version: int = SCHEMA_VERSION) -> Mod
                 raise SpecificationError(f"{loc}.items references unknown items {unknown_ei}.")
             with_items = with_items.equal_across_items(items=ei_items, params=ei_params)
 
+    regression: tuple[str, ...] = ()
+    if schema_version >= 13:
+        regression = tuple(
+            _require_str(v, field_name=f"model.latent_regression[{k}]")
+            for k, v in enumerate(
+                _require_list(obj["latent_regression"], field_name="model.latent_regression")
+            )
+        )
+    # Model.__post_init__ validates the latent regression (DESIGN.md §34).
     return replace(
         base,
         fixed=tuple(fixed_list),
@@ -1136,6 +1225,7 @@ def _deserialize_model(raw: Any, *, schema_version: int = SCHEMA_VERSION) -> Mod
         equal=tuple(equal_list),
         equal_items=with_items.equal_items,
         priors=tuple(priors_list),
+        latent_regression=regression,
     )
 
 
@@ -1528,6 +1618,8 @@ def dump_fit_result(
         payload["sum_weights"] = float(result._sum_weights)
     if result._n_clusters is not None:
         payload["n_clusters"] = int(result._n_clusters)
+    if result._n_warmup_iter > 0:
+        payload["n_warmup_iter"] = int(result._n_warmup_iter)
     text = json.dumps(payload, indent=indent, allow_nan=False)
     if path is not None:
         Path(path).write_text(text, encoding="utf-8")
@@ -1604,6 +1696,8 @@ def load_fit_result(source: str | os.PathLike[str]) -> FitResult:
         allowed_keys = allowed_keys | {"sum_weights"}
     if schema_version >= 9:
         allowed_keys = allowed_keys | {"n_clusters"}
+    if schema_version >= 12:
+        allowed_keys = allowed_keys | {"n_warmup_iter"}
     keys = set(obj.keys())
     missing_top = sorted(_TOP_LEVEL_KEYS - keys)
     if missing_top:
@@ -1655,6 +1749,13 @@ def load_fit_result(source: str | os.PathLike[str]) -> FitResult:
             raise SpecificationError(
                 f"n_clusters is only valid with se_method 'sandwich', not {se_method!r}."
             )
+    n_warmup_iter = 0
+    if "n_warmup_iter" in obj:
+        n_warmup_iter = _require_int(
+            obj["n_warmup_iter"], field_name="n_warmup_iter", min_value=1, max_value=_INT32_MAX
+        )
+        if method.warmup_dtype is None:
+            raise SpecificationError("n_warmup_iter is only valid with a method warmup_dtype.")
     loglik = _decode_float(obj["loglik"], field_name="loglik")
     log_posterior = _decode_float(obj["log_posterior"], field_name="log_posterior")
     converged = _require_bool(obj["converged"], field_name="converged")
@@ -1711,4 +1812,5 @@ def load_fit_result(source: str | os.PathLike[str]) -> FitResult:
         _eh_weights=eh_weights,
         _sum_weights=sum_weights,
         _n_clusters=n_clusters,
+        _n_warmup_iter=n_warmup_iter,
     )

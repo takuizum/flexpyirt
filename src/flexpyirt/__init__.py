@@ -28,6 +28,8 @@ from flexpyctt.item_analysis import (
 )
 
 from flexpyirt import errors
+from flexpyirt.bootstrap import BootstrapResult
+from flexpyirt.cache import enable_compilation_cache
 from flexpyirt.classification import ClassificationResult, classification_accuracy
 from flexpyirt.comparison import compare_fits
 from flexpyirt.correlation import PolychoricResult, polychoric
@@ -76,10 +78,11 @@ from flexpyirt.information import (
 )
 from flexpyirt.items import GPCM, GRM, PCM, FourPL, Nominal, Rasch, ThreePL, TwoPL
 from flexpyirt.latent import DavidianCurve, EmpiricalHistogram, Normal, NormalMixture
-from flexpyirt.linking import LinkResult, link
+from flexpyirt.linking import LinkResult, link, link_chain
 from flexpyirt.method import BAEM
 from flexpyirt.model import Model
 from flexpyirt.priors import BetaPrior, LogitNormalPrior, LogNormalPrior, NormalPrior
+from flexpyirt.projection import project
 from flexpyirt.quadrature import Quadrature
 from flexpyirt.result import FitResult
 from flexpyirt.screening import (
@@ -102,6 +105,7 @@ __all__ = [
     "PCM",
     "AlphaResult",
     "BetaPrior",
+    "BootstrapResult",
     "ClassificationResult",
     "CommonItemScreeningResult",
     "ComparisonDataResult",
@@ -155,6 +159,7 @@ __all__ = [
     "efa",
     "empirical_item_curve",
     "empirical_kaiser",
+    "enable_compilation_cache",
     "errors",
     "expected_score",
     "exploratory_detect",
@@ -167,12 +172,14 @@ __all__ = [
     "item_information",
     "item_probabilities",
     "link",
+    "link_chain",
     "logistic_dif",
     "mantel",
     "mantel_haenszel",
     "model_parallel_analysis",
     "parallel_analysis",
     "polychoric",
+    "project",
     "reliability",
     "scale_table",
     "score_distribution",

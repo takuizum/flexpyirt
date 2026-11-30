@@ -11,7 +11,7 @@
 
 ## R と mirt の版
 - **方針（#74）**: 参照値は CRAN の固定版ではなく、GitHub 上の最新の R mirt（`philchalmers/mirt` の既定ブランチ）で作る。mirt の修正や退行が CRAN に出る前にここで分かる。参照値の JSON は `meta` に `mirt_version` と `mirt_sha`（コミット、`packageDescription("mirt")$RemoteSha`）を必ず記録する。`tests/test_reference_meta.py` と `tests/test_reference_provenance.py` が、コミット SHA のない参照値、`validation/r/setup.R` を通さずに mirt を読むスクリプト、`validation/r/run_references.sh` に載っていないスクリプトを検出する。
-- **作り直し方**: `Rscript validation/r/install_mirt.R [ref]` で GitHub の mirt をユーザーライブラリ（または `FLEXPYIRT_R_LIB`）に入れ、`validation/r/run_references.sh` で mirt を使う全スクリプトを 2 段に分けて実行する（2 段目は 1 段目が書いた JSON を読む。並列度は `JOBS`）。読み込む mirt に `RemoteSha` がなければ `validation/r/setup.R` が止める。
+- **作り直し方**: `Rscript validation/r/install_mirt.R [ref]` で GitHub の mirt をユーザーライブラリ（または `FLEXPYIRT_R_LIB`。チェックアウトの中に置くなら `FLEXPYIRT_R_LIB=validation/r/lib`。このフォルダは git に無視されるので、入れたライブラリはコミットされない）に入れ、`validation/r/run_references.sh` で mirt を使う全スクリプトを 2 段に分けて実行する（2 段目は 1 段目が書いた JSON を読む。並列度は `JOBS`）。読み込む mirt に `RemoteSha` がなければ `validation/r/setup.R` が止める。
 - **定期チェック**: `.github/workflows/mirt-head.yml`（週 1 回と手動。R を走らせないテスト CI とは別）が R と mirt HEAD を入れてスクリプトを再実行し、新しい JSON をコミット済みの JSON と比べ（`scripts/compare_references.py`: SE は相対 1e-3、対数尤度と適合度統計量は相対 1e-6、その他は絶対 1e-5 + 相対 1e-6。許容誤差表の種類ごとに最も厳しい値）、作り直した参照値でテスト全体を走らせる。ずれや失敗があれば issue を立てる（開いているものがあればコメント）。参照値は自動では更新しない。ずれが mirt の退行か、既知の mirt の問題（#20）の修正か、取り込むべき変更かを人が判断し、手元で作り直して PR にする。取り込んだずれは下に記録し、テストの許容誤差は理由を書いたときだけ変える。
 - **現在の参照値**: R 4.6.2、mirt 1.48.5（`2b342bb`、philchalmers/mirt、2026-11-23）。#74 以前は CRAN の mirt 1.46.1（V1–V13、`v14_mirt2d`、V16–V20、V22、V23、`v26_local_dependence`、V31、V32、V43）と 1.48（それ以外）で作っていた。flexpyctt の参照値 V24（`v24_polychoric`）と V27（`v27_detect`）は mirt を同梱データ（LSAT7・Science）のためだけに読み込み、値は lavaan・psych・sirt から作るので、mirt HEAD では作り直さず `mirt_sha` も記録しない。
 - **mirt 1.48.5（`2b342bb`）で作り直したときのずれ（#74）**: 全参照値を作り直し、コミット済みのものと比べた（`scripts/compare_references.py`）。全ケースの項目パラメタ・潜在分布パラメタ・SE・対数尤度・EAP・適合度統計量のずれは上の閾値未満。例外は次のとおり。
@@ -41,7 +41,7 @@
 | ポリコリック相関（lavaan / psych と）、閾値、平滑化（`cor.smooth` と）。2 つの実装とも | 1e-6 / 1e-3、1e-12、1e-12 |
 | V24 のケースでの flexpyctt（NumPy）と flexpyirt（JAX）のポリコリック相関、Owen の $T$ による $\Phi_2$ と Plackett の積分 | 1e-9（フラグは一致）、1e-14 |
 | 同じ行列での EKC・MAP・観測固有値、正規の参照の平均 / 95 パーセンタイル | 1e-11、$\lvert z\rvert\le4.5$ / 6e-3 |
-| LD $X^2$ / $G^2$、符号付き $V$・Q3（推定し直したモデル）、モデルに基づく平行分析の観測値 / シミュレーションの平均 / 95 パーセンタイル | 1e-5（相対）、1e-6、2e-4 / $\lvert z\rvert\le4.5$ / 0.02 |
+| LD $X^2$ / $G^2$、符号付き $V$・Q3（推定し直したモデル）、モデルに基づく平行分析の観測値 / シミュレーションの平均 / 95 パーセンタイル | 1e-5（相対）と絶対 1e-8（#152: LSAT7 の $X^2\approx10^{-5}$ のペアが EM の停止点で 2e-10 動く）、1e-6、2e-4 / $\lvert z\rvert\le4.5$ / 0.02 |
 | DETECT の条件付き共分散、指標（両方の半分）、Ward の併合の高さ | 1e-12 |
 | EFA の含意する $\Lambda\Lambda^\top$ / 共通性、CAF・CFI・RMSEA、$\chi^2$、Hull の適合度 / $st$ | 1e-4、2e-4、1e-4（相対）、1e-5 / 1e-2（相対） |
 | CD: 主因子法の $\Lambda\Lambda^\top$、同じ乱数による 1 因子の母集団、順位和の $p$、平均 RMSE（採用された $k$ / 棄却された追加の $k$） | 1e-12、厳密、1e-10（相対）、15% / 60%（相対） |
@@ -110,8 +110,21 @@
 | V55 | 群ブロック化した E-step での多数の群: 2PL、大きさの異なる 10 群（200–470）、15 項目、q01–q06 を不変なアンカー、q07–q15 は群ごとに自由、焦点群の平均・分散は自由、5% MCAR 欠測。ブロック化した E-step と平坦な E-step の回帰 | `multipleGroup(invariance = c(<anchors>, "free_means", "free_var"), SE.type = "Oakes")`、`fscores(extract.group(m, g), method = "EAP")`。回帰は平坦な経路 | #79 |
 | V56 | 群ごとの `DavidianCurve` と `NormalMixture`: (a) 2PL、3 群（二峰・右に歪む・左に歪む）、`DavidianCurve(2)`、q01–q06 がアンカー、3% 欠測。(b) 2PL $J=15$、2 群、`NormalMixture(2)`、全項目不変。(c) FIPC、2 群、`DavidianCurve(2)`、全潜在パラメタ自由。推定値、R の Hessian による SE、EAP、群ごとの S-X2 | 格子上で正規化した標準化密度（`dcurver::ddc`）による `multipleGroup(customGroup = createGroup(...))` を独立な R の周辺対数尤度上の Newton で磨く。R の Richardson Hessian による SE、R で計算した EAP、各群の推定値で固定した 1 群オブジェクトでの `itemfit(use_dentype_estimate = TRUE)` | #75 |
 | V57 | 重み付き・クラスタロバストなサンドイッチ SE: (a) 2PL $J=10$、25 人 × 40 校で $\theta$ に学校効果、不均等なウェイト、3% 欠測、(b) 2PL $J=8$、アンカー q01–q05 の参照群 / 焦点群で焦点群の平均・分散は自由、群をまたぐ 30 校。mirt の推定値での中央の行列（重み付き、クラスタ、ウェイトなしのクラスタ、1 人 1 クラスタ）、ウェイトつきの `se="crossprod"`、mirt の重み付きサンドイッチの再現、通しの SE | `survey.weights` つきの `mirt()` / `multipleGroup()`、`SE.type = "Oakes"`（ブレッド）・`"crossprod"`・`"sandwich"`。mirt のグリッド上で `numDeriv::jacobian` による個人ごとのスコア（`estfun.AllModelClass` と照合）。$H^{-1}BH^{-1}$ は R で計算 | #84, #85 |
+| V58 | 3PL / 4PL 項目の混合（EMM）M-step（任意、`BAEM(asymptote_m_step="mixture")`）を V11 の 3PL・4PL で SQUAREM ありで照合 | V11 の既存の参照値（`v11_3pl.json`、`v11_4pl.json`） | #165 |
+| V59 | 任意の `float32` ウォームアップ（`BAEM(warmup_dtype="float32")`）。V11（3PL/4PL）と V14（2–3 因子）のケース。2PL、GRM $K=4$、アンカーつき 2 母集団、経験ヒストグラム、MAP（シミュレーション）はウォームアップなしの推定と比べる | それらのケースの既存の参照値。flexpyirt 自身の純粋な `float64` の推定 | #156 |
+| V60 | 固定節点の QMC 求積（DESIGN §31）: 4 因子の確認的 2PL（因子あたり 5 項目、$N=2{,}000$、相関 0.3〜0.5）。flexpyirt の `Quadrature.qmc(10_000)`（2 段階）を細かい直積格子と比べる。推定値 1.5e-2（実測 5.3e-3）、相関 5e-3（2.0e-3）、対数尤度 1.0（0.48）、Oakes の SE 相対 2%（0.55%） | `mirt()` の EM、`quadpts = 13`、`theta_lim = c(-4.8, 4.8)`（13^4 = 28,561 節点、`MAXQUAD` を上げる）、`TOL = 1e-6`、`SE.type = "Oakes"`。`method = "QMCEM"` は記録するが使わない（このケースで失敗する。下記） | #164 |
+| V61 | 射影 IRT: (a) Ip (2010, 表 3) の双因子 2PL（5 項目の特殊因子 3 つ、$N=2000$、3% MCAR）、(b) 双因子 GRM $K=4$、$J=10$、テストレット 2 つと一般因子だけの項目 2 つ。MML-PIRT の推定値と SE（`"oakes"`、`"complete"`、`"hessian"`）、ロジスティック核と正規オージャイブの閉じた式とデルタ法の SE。mirt の親モデル推定値での比較と、推定から通しの比較。推定値は親モデル推定値で 2e-5（閉じた式は約 1e-8 で一致。MML は mirt が収束の 1 反復前の E-step の E 表を使うため最大約 5e-6 ずれる。DESIGN §32.3）、通しで 1e-4。SE は相対 2e-3 | `bfactor(..., SE = TRUE, SE.type = "Oakes", TOL = 1e-10)`; `pirt(m, TOL = 1e-10, SE.type = "Oakes" / "complete" / "Richardson")`、`pirt(m, estimator = "LKA")`、`pirt(m, estimator = "FA")` | field |
+| V62 | 潜在回帰（DESIGN §34、#179）: (a) 2PL、12 項目、$N=1500$、$x_1\sim N(0,1)$、$x_2\sim$ Bernoulli(0.5)、5% MCAR。(b) GRM $K=4$、8 項目、$N=1000$、$x_1$ は正規、$x_2\sim U(-1,1)$。(c) Rasch、10 項目、$N=1000$、共変量 1 つ、残差分散は自由。81 点・$[-8,8]$。対数尤度は相対 1e-8（実測は絶対値で $2\times10^{-12}$ 以下）、推定値すべて 1e-4（実測 $7\times10^{-8}$ 以下）、EAP 1e-5（実測 $3\times10^{-7}$ 以下）、MAP 1e-4（実測は SE で $3\times10^{-5}$ 以下）。**SE は mirt と比べない**: mirt の潜在回帰の SE は mirt 自身の対数尤度の Hessian の逆行列と一致しない（2PL の $\beta$: Oakes 0.0262 / 0.0378、Richardson 0.0357 / 0.0677、Hessian 0.0371 / 0.0681）。代わりに、推定値のまわりの 6 点で flexpyirt の対数尤度が mirt と一致すること（1e-6。実測 $4\times10^{-12}$ 以下）、Oakes SE がその関数の中心差分 Hessian による SE と一致すること（相対 1e-4）を確かめる | `mirt(dat, 1, itemtype, covdata = cov, formula = ~ x1 + x2, SE = TRUE, SE.type = "Oakes" / "Richardson", TOL = 1e-10)`。与えたパラメタでの対数尤度は `mirt(..., pars = <est = FALSE にした値>)`。`fscores(method = "EAP" / "MAP")` | field |
+| V63 | 等化得点の標準誤差とリンクの連鎖（DESIGN §35、#180）: equateIRT の `est2pl` のフォーム test1〜test3（2PL、各 20 項目、推定値と共分散行列）。`gauss.quad.prob(30, "normal")` 上の Haebara と Stocking–Lord のリンク test1 → test2、test2 → test3。連鎖 test1 → test3。test2 → test1（直接リンクの逆）と test3 → test1（連鎖の逆）の TSE と OSE（合成の重み 0.5、$[-6,6]$ の等間隔 61 点）。係数 $10^{-7}$（実測 $1.1\times10^{-9}$ 以下）、その共分散は相対 $10^{-6}$（実測 $2\times10^{-9}$ 以下）、等化得点 $10^{-6}$（実測 $6\times10^{-9}$ 以下）、SE は相対 $10^{-6}$ または絶対 $10^{-12}$（実測 $4\times10^{-9}$ 以下。TSE の最高点は 0 に対し $4\times10^{-15}$）、新フォームの尺度の $\theta$ は $10^{-6}$ | `modIRT()`、`alldirec(method = "Haebara" / "Stocking-Lord")`、`chainec()`、`score(method = "TSE" / "OSE", se = TRUE, w = 0.5, theta =, weights =)`（equateIRT 2.5.2。mirt は使わない） | #180 |
+| V64 | ブートストラップ（DESIGN §36、#181）: (a) ノンパラメトリック・ブートストラップの SE を `boot.mirt()` と比べる（両側とも 2000 反復、乱数は別）: 2PL、10 項目、$N=1500$、5% MCAR と、GRM $K=4$、6 項目、$N=1000$。81 点・$[-8,8]$。許容誤差はモンテカルロ誤差（片側約 1.6%）から: 各 SE が 12% 以内、比の平均が 4% 以内。実測の最大差は 6.3%（2PL）と 4.7%（GRM）、比の平均は 1.005 と 0.991（2000 反復の時間は CPU で flexpyirt 102 秒と 203 秒、mirt 833 秒と 544 秒）。(b) パラメトリック・ブートストラップによる M2 検定の第 1 種の誤り（`validation/simulation/bootstrap_type1.py`: 2PL、8 項目、$N=500$ から 200 データ、$B=99$）: 棄却率は 0.05 で 0.050、0.10 で 0.065（二項 SE は 0.015 と 0.021。テストは 3 SE まで許す）。p 値は格子 $k/100$ 上にあり、上側の裾がやや薄い（Kolmogorov–Smirnov 距離 0.11、$p=0.015$）ので、0.05 より上ではやや保守的。小さな再実行（10 データ）をテストで流す | `mirt(..., SE.type = "Oakes", TOL = 1e-6)` に対する `boot.mirt(m, R = 2000)`。シミュレーション研究（ブートストラップ M2 検定の参照実装はない） | #181 |
+| V65 | 一般の Wald 検定とプロファイル尤度区間（DESIGN §37、#182）: LSAT7 の 2PL（Wald: $a_1=a_3$、2 行の $a_1=a_2=a_3$、$d_1+d_2=0.5$）、潜在分布の分散を自由にした LSAT7 の Rasch、3PL（8 項目、$N=2000$）。81 点・$[-8,8]$。Wald の $W$ は相対 $10^{-6}$ 以内（実測 $3\times10^{-8}$ 以下）。PLCI の端点は 2PL と Rasch で $10^{-4}$ 以内（実測 $2.2\times10^{-5}$ 以下）、3PL は mirt が収束したところで $10^{-2}$ 以内（t04.a を除く。実測: t07.d の上端 5.6e-3）。mirt の `PLCI.mirt()` は 3PL の当て推量パラメタをプロファイルできず、t07.a（上端。30 を返す）は収束せず、t04.a（当て推量が境界）では早く止まる（mirt の端点での逸脱度 0.59）。そこで flexpyirt の 3PL の各端点は、パラメタをそこに固定して推定し直すと切断点になることも確かめる（$2\times10^{-3}$） | `wald(m, L, C)`。`mirt(..., optimizer = "NR", TOL = 1e-10)` に対する `PLCI.mirt(m, parnum = <推定した g 以外>)` | #182 |
+| V66 | Lagrange 乗数（スコア）検定（DESIGN §38、#183）: 分散自由の LSAT7 Rasch（固定の傾きを 1 つずつ解放。傾き 2 と 3 をまとめて）と、2 群の 2PL（8 項目、$N=2\times1000$、項目 3 に切片の DIF。全項目について群 B の $d$、$a$、両方を解放）。81 点・$[-8,8]$。mirt の `lagrange()` は誤り（別のモデルの情報量、解放分だけのスコア）なので、参照値は mirt の部品から組み立てたスコア統計量: 解放したモデルのすべての自由パラメタについての mirt の対数尤度の Richardson 勾配と、そのモデルの mirt の Oakes 情報量。$X^2$ は相対 $10^{-5}$ 以内（実測 $9.2\times10^{-8}$ 以下）、対数尤度は $10^{-6}$（実測 $2\times10^{-12}$）。mirt 自身の値も記録用に保存（たとえば 0.478 に対し 0.365、2.203 に対し 0.976） | `mirt(..., "Rasch")`、`multipleGroup(..., invariance = c(<項目>, "free_means", "free_var"))`。`lagrange(m, parnum)`。`mirt(..., pars = <解放>, TOL = NaN)` に対する `mirt:::numerical_deriv(type = "Richardson")` と `infoAsVcov = TRUE` での `vcov()` | #183 |
+| V67 | 項目デザイン（DESIGN §39、#184）: Rasch の LLTM（12 項目、$N=1500$、$\mathbf Q=(1,f_1,f_2)$、潜在分散は自由）と、切片をデザインで与えた 2PL（10 項目、$N=2000$、$\mathbf Q=(1,f_1)$、傾きは自由、$N(0,1)$）。$[-8,8]$ の 81 節点。係数・傾き・分散は $10^{-6}$ 以内（実測 $4\times10^{-8}$ 以下）、対数尤度は $10^{-6}$（実測 $10^{-9}$）。TAM の `se.xsi` は観測情報量の逆行列ではない（0.040 に対し 0.017。$1/\sqrt{I_{kk}}$ より小さい）ので、SE はデザインのパラメタ表示での周辺対数尤度の中心差分 Hessian と比べる（相対 $10^{-4}$）。単位デザインは構造化しない Rasch の推定を再現する（単体テスト） | TAM 4.3.25 の `tam.mml(A = )`、`tam.mml.2pl(A = , irtmodel = "2PL")`（`control = list(nodes = <[-8, 8] の 81 点>, conv = 1e-10, convD = 1e-10)`） | #184 |
 
 ## mirt 側の設定と既知の差（M1 で判明）
+- **`lagrange()`（V66、2026-11-30 に判明）**: (1) 情報量行列を項目の型も制約も渡さない `mirt(dat, model, sv = sv2, ...)` で求めるので、Rasch の推定結果では潜在分散を固定した 2PL の情報量になる（LSAT7 で $[\mathbf I^{-1}]_{11}$ が 0.0366 でなく 0.0289）。(2) 解放したパラメタの勾配だけを使う（$g_r^\top[\mathbf I^{-1}]_{rr}g_r$）ので、群間の等値を分けたときに共有したままのパラメタの 0 でないスコアが抜ける。(3) `const` を使わない写し `sv` に `"none"` と設定する。V66 は mirt の部品から組み立て直した統計量と比べる（DESIGN §38.7）。上流への報告候補（issue #20）。
+- **潜在回帰の標準誤差（V62、2026-11-30 に判明）**: `mirt(..., covdata =, formula =)` で、mirt の `SE.type = "Oakes"` と `"complete"` は係数と項目の SE を過小に出す（2PL の例: $\beta$ の SE が 0.0262 / 0.0378。mirt 自身の対数尤度の Hessian の逆行列では 0.0371 / 0.0681）。`"Richardson"` / `"forward"` も最大 4% ずれる（0.0357 / 0.0677）。ずらしたパラメタでの対数尤度そのものは flexpyirt と $4\times10^{-12}$ で一致するので、差は mirt の SE の計算にある。V62 は SE を対数尤度を通じて確かめる（DESIGN §34.9）。上流への報告候補（issue #20）。
+- **3PL での `PLCI.mirt()`（V65、2026-11-30 に判明）**: 当て推量パラメタでは `search_bound = TRUE` で「got.LL$vals: $ operator is invalid for atomic vectors」で止まり、`FALSE` では [0, 1] を未収束で返す。当て推量パラメタが境界にある項目の傾きでは早く止まり（端点での逸脱度が 3.84 でなく 0.59）、平らなプロファイルでは収束しないことがある（`inf2val = 30` を返す）。flexpyirt の 3PL の端点は代わりに尤度を通じて確かめる（DESIGN §37.7）。上流への報告候補（issue #20）。
 - **M-step 最適化**: 参照値は `optimizer = "NR"` で生成する。mirt 既定の M-step 最適化（Rasch は `nlminb`、
   2PL は BFGS）は対数尤度の変化が小さくなると反復上限が縮み、M-step がほぼ動かなくなって `TOL` 判定が
   EM の収束前に通る（LSAT7 の Rasch で分散が約 2e-5 ずれ、`TOL` を変えても結果が変わらない）。
@@ -790,12 +803,9 @@
   （`global = TRUE` の psych は補正しない）。カテゴリ数が異なると psych はペアごとの閾値を使い、欠測があると結果が
   ずれる（MCAR のケースで 6e-3）ため、そのケースは lavaan とだけ比べる。さらに各ペアの two-step の勾配が推定値で
   0 になることも確かめる。2 変量正規分布の分布関数は Plackett の積分と単体テストで比べる。
-- **次元数（V25、M5）**: 決定的な量は V24 の lavaan の行列から R で計算するので、両側が同じ入力を見る。
-  EFA.dimensions と EFAtools を両方読み込むと EFA.dimensions の `PARALLEL()` が EFAtools のものを隠すため、
-  スクリプトでは `EFAtools::` を明示する。EFA.dimensions の 4 乗版 MAP は $(\operatorname{tr}(R^{*4})-p)/(p(p-1))$
-  （行列のべき乗。このデータで 1 を超える）なので、4 乗版は要素ごとの独立な実装と比べ、EFA.dimensions の値は記録
-  するだけにする。正規データの参照は両側とも確率的なので、テストは固定のキーを使い、平均は $z$（反復から求めた標準
-  誤差、独立な 2 つの平均なので $\sqrt2$ 倍）で、95 パーセンタイルは絶対誤差で比べる。
+- **flexpyctt のケース（V25、V27〜V30、V46、V47）**: これらのケースについての記述は、2026-11-27 に flexpyctt の
+  設計文書（[DESIGN.ja.md §10](https://github.com/takuizum/flexpyctt/blob/develop/docs/DESIGN.ja.md)）に移した。V24 は両方に書いてある。flexpyirt の JAX 版
+  `polychoric()` を、その参照値のコピーで照合しているためである。
 - **局所依存とモデルに基づく平行分析（V26、M5）**: mirt の推定は `quadpts = 61`、`TOL = 1e-10`、
   `optimizer = "NR"`。flexpyirt は `BAEM(tol=1e-9)` で推定し直すので、比較には推定の一致（対数尤度は相対 $10^{-9}$）
   も含まれる。ltm は独自の `Science` と `LSAT` のデータ（因子型）を持つので、スクリプトでは mirt のデータを
@@ -868,25 +878,6 @@
   Gauss–Hermite 格子（mirt の `residuals()` は等間隔）。**実装していないもの**: これらのモデルの `jsi()`
   （1 項目が主因子と特殊因子の傾きを持ち、mirt の `type = "JSI"` は 1 因子を要求する）。多母集団（双因子・two-tier
   モデルは単一群のみ）。
-- **DETECT（V27、M5）**: sirt の `conf.detect()` は `smooth = FALSE` で呼ぶ。既定の `smooth = TRUE` で
-  `use_sum_score = TRUE` だと、標準化した総得点から生の項目得点を引くので、残りの得点の群が誤る（DESIGN §16.13）。
-  `expl.detect()` は自分で `smooth = FALSE` にする。その戻り値の `detect.unweighted` は検証用の半分の指標だけを
-  持つので、推定用の半分の指標はスクリプトで推定用の行に `conf.detect()` を当てて計算し直す。
-- **EFA と Hull（V28、M5）**: 回転しない負荷量は、含意する $\Lambda\Lambda^\top$（列の符号と等しい固有値の順に
-  よらない）で比べる。`HULL()` の上限 $J$ は乱数を使う平行分析から決まるので、スクリプトは `settings$n_fac_max` を
-  記録し、テストはそれを `max_factors` として渡す。EFAtools の `optim()` による解は flexpyirt より収束が粗いので、
-  テストでは EFAtools の $\psi=1-h^2$ での目的関数値を flexpyirt の値が上回らないことも確かめる。残る差は Heywood の解
-  （独自性が境界にある）で最も大きく、Hull は真の因子数を超える $k$ でそれを含む。
-- **比較データ法（V29、M5）**: CD は両側とも乱数を使う。生成器は、EFAtools の乱数を R で再現し（`set.seed` の
-  あと、生成器と同じ順に `sample()` / `rnorm()` を呼ぶ）、書き出して flexpyirt に与えることで厳密に確かめる。負荷量の
-  符号が生成器で決まる 1 因子では厳密に一致する。選択は答えがはっきりしたデータで確かめ、平均 RMSE は各側が別の
-  母集団を引くので緩く比べる（採用された因子数では 15%。棄却された追加の因子では 60%。こちらは 1 つの母集団による
-  ばらつきがずっと大きく、EFAtools の値 0.048 に対して 6 つのシードで 0.044〜0.072 になる）。JSON の `auto_unbox` は要素が 1 つの $p$ 値のベクトルをスカラーにするので、スクリプトは
-  `as.list()` で書く。
-- **DIMTEST（V30、M5）**: 参照値との照合ではなくシミュレーション研究で受け入れる（表は DESIGN §16.16）。200 反復で
-  .05 での第 1 種の誤りは 0.5〜1.0%（保守的。ブートストラップは偏りを除くが、帰無仮説の下での $T$ の SD は 0.72 程度）、
-  検出力は 0.99〜1.00。`uv run python flexpyctt/validation/simulation/dimtest_study.py`（約 4 分）で再実行できる。テストは帰無
-  20 反復と対立 10 反復を実行する。
 - **双因子モデル（V32、M7）**: シミュレーション 2 例を `tests/test_mirt_m7_bifactor.py` で照合する（通常の EM と
   SQUAREM。生成スクリプト `validation/r/m7_bifactor_reference.R` → `tests/reference/v32_bifactor.json`、mirt 1.46.1 の
   `bfactor()`、`optimizer = "NR"`、`accelerate = "none"`、`TOL = 1e-10`、`SE.type = "Oakes"`、$[-6, 6]$ 上で次元あたり
@@ -1294,54 +1285,34 @@
   クラスタの中央の行列への事前分布の曲率の加算、ウェイトつき `crossprod` $=(\sum_iw_is_is_i^\top)^{-1}$、警告、
   エラー、summary、JSON（スキーマ 9、`n_clusters`）。
 
+- **`float32` ウォームアップ（V59、#156。DESIGN §29）**: ウォームアップが変えるのは `float64` の EM の初期値だけで、
+  その EM は同じ `tol` で止まる。そこで (1) mirt との照合がそのまま通ること、(2) 純粋な `float64` の推定と `tol` 程度で
+  一致することを確かめる。
+  1. *mirt。* `tests/test_mirt_m3.py`（V11: 3PL/4PL の対数尤度、$a,d,g,u$、Oakes と Hessian の SE）と
+     `tests/test_mirt_m4_mirt.py`（V14: 2–3 因子の対数尤度、項目パラメタ、潜在相関）の照合を、ウォームアップありで
+     `tol=1e-9`、ウォームアップなしと同じ許容誤差で繰り返す。20 件すべて通る。
+  2. *純粋な `float64` との比較*（`tests/test_mixed_precision.py`。通常の EM と SQUAREM、Oakes SE）: 2PL $J=12$、
+     GRM $K=4$ $J=8$、アンカー 6 項目で焦点群の平均・分散が自由な 2 母集団（群ブロックの E-step）、傾きに
+     `LogNormalPrior` をつけた 2PL（MAP）を `tol=1e-7` で: 推定値 $10^{-5}$ 以内、対数尤度と対数事後密度 相対
+     $10^{-8}$ 以内、Oakes SE 相対 $10^{-4}$ 以内。`EmpiricalHistogram` は `tol=1e-4`（通常の EM はウォームアップの
+     有無によらず 2000 回で $10^{-5}$ に届かない）で、通常の EM では推定値 $10^{-3}$ 以内。SQUAREM では EH の最適点の
+     まわりが非常に平らで、純粋な EM と純粋な SQUAREM が同じ `tol` で 0.19 離れて止まる。ウォームアップで SQUAREM の
+     停止点は 0.018 動き、テストはそれが EM と SQUAREM の差以下であることを求める。そのほかの単体テスト:
+     `float64` の段階は `tol` 未満で止まり、対数事後密度は単調で、`float64` の反復はウォームアップなしより少ない。
+     対数尤度が有限でないウォームアップは警告つきで捨てられ、その推定は純粋な `float64` の推定とビット単位で一致する。
+     `cast_floats` は整数の葉と pytree の構造を変えない。JSON（スキーマ 10、`warmup_dtype`、`n_warmup_iter`）。
+     既定（`warmup_dtype=None`）は `float32` のコードを通らないので、ほかのすべてのテストが既定の不変を確かめる。
+
 ## 照合以外の検証
-- **古典的項目分析（V46、flexpyctt、#101）**:
-  `flexpyctt/validation/r/ctt_item_analysis_reference.R`（R 4.6.2、psych 2.6.9、ltm 1.2.0、
-  polycor 0.8.2、lavaan 0.7.3）が `flexpyctt/tests/reference/v46_item_analysis.json` を書き、
-  `flexpyctt/tests/test_item_analysis.py` で照合する。シミュレーションの 4 例: 多肢選択 10 項目（$N=500$、
-  正答と誤答の引きつけ方を変え、1 項目は 5 選択肢）の欠測なしと 5% MCAR、0〜4 で採点する 6 項目（$N=300$、
-  段階反応モデル）の欠測なしと 6% MCAR。ほかに丁度識別の ω を見る 3 項目と、0〜4 の欠測なしデータの 1 項目を逆転採点したもの（psych の既定の
-  `flip = TRUE` がその項目を反転する。`flip = FALSE` の値も記録し、0.18 低く、反転しない式と一致する）。観測された差: 閉じた式（α、標準化 α、
-  項目を除いたときの値、Feldt の上下限、平均、SD、項目–合計・項目–残りの相関、点双列・多分系列・双列相関、
-  選択肢の割合・点双列相関・平均得点・群ごとの割合）は $6\times10^{-15}$ 以下、キーによる得点は完全一致、
-  ω total は $7\times10^{-8}$ 以下、負荷量は $1.4\times10^{-6}$ 以下（psych の `fa()` が minres の最適化を早く
-  止めるため）、lavaan とのポリコリック行列は $2\times10^{-8}$ 以下。反転する項目は psych が反転するものと一致し、反転したときの ω は
-  手で逆転採点したデータの ω と一致する。既知の違い（それぞれテストで確かめる）:
-  (1) psych の `raw.r` は `rowSums(na.rm = TRUE)` との相関なので、欠測があるときは R で求めた $C$ に基づく
-  `colSums(C)/sqrt(diag(C) * sum(C))` と比べ、`raw.r` そのものとは欠測なし・リストワイズのときだけ比べる
-  （DESIGN §16.21）。`r.drop` は psych でも $C$ に基づくので全例で比べる。(2) ltm の素の
-  `cronbach.alpha(na.rm = TRUE)` は合計の分散を欠測のない行から、項目の分散をすべての観測された得点から求め、
-  どちらの規則でもない。欠測のないデータでだけ比べる（標準化 α は欠測のない行を使い、`"listwise"` と一致する）。
-  (3) psych の `biserial()` は 2 段階の双列相関の $\sqrt{(n-1)/n}$ 倍になる。(4) psych の `polyserial()` は欠測の
-  ある行も $n$ に数えるので、欠測のないデータで比べる。欠測があるときは 2 段階の係数 $\sigma_j/\sum_k\phi(\tau_{jk})$
-  を R で計算し直して比べる。(5) 選択肢の統計量にはインストール済みの R 実装がない（TAM の `tam.ctt3` は未導入）。
-  スクリプトが定義どおり素の R で計算し、選択肢の割合は psych の `responseFrequency()` とも一致する。issue に挙げた
-  lavaan の 1 因子 CFA は使わなかった（共分散行列への ML は推定量も尺度も違う）。
-- **観測得点による DIF（V47、flexpyctt、#102）**: 参照値は difR 6.1.0 と base R によるもので、
-  `flexpyctt/tests/reference/v47_dif.json` にコミットする。一致の程度: MH の $\chi^2$、$\hat\alpha_{MH}$ と
-  Phillips–Holland の分散、一般化 MH の統計量（difGMH と、群 x カテゴリ x 層の表への `mantelhaen.test()`）、Mantel の
-  統計量とオッズ比は相対 $10^{-10}$ まで（どれも閉じた式）。純化の経過（`difPur`）、反復回数、収束の判定、最終的な
-  検出結果は一致。ロジスティック回帰: `difLogistic()` は既定の `epsilon = 1e-8` で `glm()` を呼ぶので、このデータでは
-  係数と統計量が最尤推定値から相対 $2\times10^{-4}$ までずれる。そこでスクリプトは `stats::glm.control` を
-  `epsilon = 1e-14` のものに置き換える。すると尤度比統計量、$\Delta R^2$、係数は $10^{-8}$ まで、標準誤差と Wald
-  統計量は $10^{-6}$ まで一致する（`glm()` の `vcov()` は 1 つ前の反復の IRLS の重みを使い、逸脱度の基準は
-  $\sqrt{\epsilon}$ 程度のステップで止まる）。テストで確認している既知の差: (1) `mantelhaen.test()` は
-  $\lvert\sum A-\sum E(A)\rvert<1/2$ のとき連続修正を省く（difR と flexpyctt は省かない。シミュレーションのデータで
-  3 項目）。(2) `difMantel.poly()` は出力を丸め（統計量は小数 3 桁、オッズ比は 4 桁）、純化では検出された項目を
-  その項目自身のマッチング得点からも外す。そこで Mantel の統計量と純化の経過は、difR のほかの方法と同じ規則で R で
-  計算し直し、`difMantel.poly()` は丸めた値での照合にとどめる。(3) `liu_agresti_ccor(se = "liu_agresti")` は
-  $T=\sum ad/N-\hat\psi\sum bc/N$ の焦点群の累積度数による微分を $a/N-\hat\psi b/N$ としており（$a/N$ の符号が誤り）、
-  $\sum ad/N$ ではなく $\sum bc/N$ で割るので、その `SE_log_Psi` は $SE(\ln\hat\psi)$ でも $SE(\hat\psi)$ でもない
-  （$\psi=1.48$、3 層、$N=20000$ を 300 反復したモンテカルロの SD 0.0296 に対して 0.031。`verbal` のある項目で
-  Phillips–Holland の 0.36 に対して 0.14）。flexpyctt と R スクリプトの `la_eq3()` は代わりに Liu & Agresti（1996）の
-  式 (3) を使う。小さな層が多数ある場合にも妥当な推定量である（DESIGN §16.20）。R の実装は論文の記法で Python とは
-  独立に書いたもので、論文の計算例（表 1、28 施設: $\ln\hat\theta=-1.153$、SE .571）を再現する。Python のテストも
-  Mantel の 4.84 を含めて同じ公表値を確認する。推定値を代入するデルタ法（レビュー前の実装。層が大きい確認では
-  モンテカルロの 0.0296 に対して 0.0291）はこの例で 0.375 になり、1 層 4 人では約 40% 過小になる。Python の
-  モンテカルロのテスト（4 人と 10 人の層が 150 個、4 カテゴリの比例オッズの項目、400 反復）で式 (3) の SE の平均が
-  $\ln\hat\psi$ のモンテカルロ SD と 10% 以内で一致すること、別のテストで層が大きい 0 / 1 項目では
-  Phillips–Holland の標準誤差と 1% 以内で一致することを確認する。
-  (4) `liu_agresti_ccor()` は flexpyctt の $1/\hat\psi$ を返す（difR の向き: 1 より大きいと焦点群に有利）。
+- **準モンテカルロ求積（V60、#164、DESIGN §31）**: 参照値は mirt の `QMCEM` ではなく、13^4 の直積格子での mirt の通常の
+  EM。V60 のデータでは、`QMCEM`（mirt 1.48.5 `2b342bb`、既定の 10,000 点でも 20,000 点でも）は傾きが約 1.6 倍、因子間相関が
+  0.91〜0.97（シミュレーションは 0.3〜0.5）の解へずれていき、最後の数サイクルで自身の対数尤度が下がる（mirt は
+  「Log-likelihood was decreasing near the ML solution」と警告する）。最終値は −24571.6 で、EM の −24319.8 より低い。9^4 と
+  13^4 の格子での mirt の EM と flexpyirt は互いに、また真値と一致する。`SE = TRUE` では `QMCEM` の Oakes の情報行列が
+  逆行列にならなかった。許容誤差は両方の当てはめ（flexpyirt の QMC と mirt の格子）の求積誤差を見込んだもので、直積格子の
+  ケースの 1e-4 ではない。`tests/test_quadrature_qmc.py` は、厳密な恒等式（Halton の基数逆数、提案分布が潜在正規分布に等しい
+  ときの等しい重み、一般の $D$ の MVN 対数重みと `scipy.stats.multivariate_normal` の一致）、3 因子 2PL と Gauss–Hermite
+  $21^3$ の一致、独立な因子の 4 因子 2PL と 1 次元の個別の当てはめとの一致も検査する。
 - **パラメタ回復シミュレーション**: 条件（N, J, 群数, アンカー数）× 反復 100 で bias / RMSE を出し、`validation/recovery/` に結果と図を置く。
 - **M-step の非拘束尺度と `LogitNormalPrior`（V45、#15）**: DESIGN §15.47–§15.48。
   1. *両方の M-step 尺度での内点解*: V3・V4・V5・V9（`tests/test_mirt_m2.py`: 対数尤度、項目と潜在分布のパラメタ。
@@ -1385,6 +1356,19 @@
      違うことを確かめる。単体テストでは、`log_pdf` を $\operatorname{logit}x$ の `scipy.stats.norm.logpdf` と照合し
      （1e-13）、Core のコード `PRIOR_LOGITNORMAL_LOGIT = 5` とその勾配、`mode_scale` の検証、JSON のキー（往復と、
      ないときは `"natural"`）を確かめる。
+- **3PL / 4PL の混合（EMM）M-step（V58、#165）**: DESIGN §15.49。`tests/test_mirt_m3.py` で V11 の 3PL・4PL を
+  `BAEM(asymptote_m_step="mixture", squarem=True, tol=1e-9)` で推定し、mirt と比べる。比べるのは対数尤度
+  （相対 1e-6）、$a$・$d$・$g$・$u$（1e-4）、Oakes SE（相対 1e-3）と、対数尤度の履歴が単調であること。どちらのケースも
+  通る。`tests/test_asymptote_mixture.py` では次を確かめる。
+  - 前の反復の点で、混合の目的関数の勾配が通常の $Q$ と一致する（3PL、4PL、$g=0$、$u=1$。1e-10）。
+  - $Q^{\mathrm{mix}}-Q$ がその点で最大になる。
+  - 閉形式の漸近線で、漸近線の勾配が 0 になる。
+  - シミュレーションの 3PL、混在モデル（2PL/3PL/4PL、$g$ を 1 つ固定）、$g$ に `BetaPrior` を置いた 2 群の 3PL が、
+    `"joint"` と同じ最大値に着く。許容誤差は対数事後確率 5e-5、パラメタ 2e-3。混合 M-step は収束が遅く、
+    `tol=1e-8` では最大値から遠い点で止まるため。
+  - JSON の読み書き。
+
+  速さと小標本での比較は `benchmarks/results/2026-11-28-emm-3pl.md` にある。
 - **EM の単調性**: すべての照合ケースで、反復ごとの（MAP 時は事後）対数尤度が非減少であることをテストで確認。
 - **SE の内部整合**: Oakes の SE と、収束点での周辺対数尤度の直接 `jax.hessian` による SE が一致すること（小規模ケース）。
 - **不変性**: 項目の並べ替え、群ラベルの付け替え、パターン圧縮の有無で結果が変わらないこと。
