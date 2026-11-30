@@ -87,6 +87,7 @@ exclude = [
     "/.github",
     "/.python-version",
     "/CLAUDE.md",
+    "/examples",
     "/uv.lock",
     "/site",
 ]

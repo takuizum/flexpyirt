@@ -2,7 +2,7 @@
 
 Implements the versioned plain-JSON format specified in DESIGN.md §15.26–§15.28:
 
-- Top-level metadata: ``"format": "flexpyirt.FitResult"``, ``"schema_version": 10`` (versions 1
+- Top-level metadata: ``"format": "flexpyirt.FitResult"``, ``"schema_version": 13`` (versions 1
   and 2, written before multidimensional models and across-item equalities were stored,
   version 3, written before the naming refactor of §15.46, version 4, written before bifactor
   models (§17.1), version 5, written before two-tier models (§17.2), and version 6, written
@@ -10,7 +10,8 @@ Implements the versioned plain-JSON format specified in DESIGN.md §15.26–§15
   ``LogitNormalPrior`` (§15.47–§15.48), and version 8, written before the cluster-robust
   sandwich (§17.6), and version 9, written before ``BAEM.asymptote_m_step`` (§15.49), and
   version 10, written before ``BAEM.anderson`` (§15.50), and version 11, written before the
-  ``float32`` warmup (§29), are still read), and
+  ``float32`` warmup (§29), and version 12, written before latent regression (§34), are still
+  read), and
   ``"flexpyirt_version"``.
 - Strict RFC 8259 JSON (``allow_nan=False`` on write; rejecting ``parse_constant`` on read).
   Finite IEEE-754 float64 values use standard ``repr``-exact JSON numbers; non-finite values in
@@ -79,7 +80,7 @@ __all__ = [
 ]
 
 FORMAT_TAG = "flexpyirt.FitResult"
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 """Schema version written by :func:`dump_fit_result`.
 
 2 adds the confirmatory factor structure, 3 across-item equalities, 4 renames the item-model
@@ -96,9 +97,11 @@ a cluster-robust sandwich; present only for ``fit(..., cluster=..., se="sandwich
 ``"mixture"``; absent meaning ``"joint"``, DESIGN.md §15.49), and 11 the method key ``anderson``
 (DESIGN.md §15.50; older files read as ``false``), and 12 the method key ``warmup_dtype``
 (``null`` or ``"float32"``; older files read as ``null``) and the optional top-level key
-``n_warmup_iter`` (present only for a fit with a warmup, DESIGN.md §29).
+``n_warmup_iter`` (present only for a fit with a warmup, DESIGN.md §29), and 13 the model key
+``latent_regression`` (the covariate names of a latent regression, an empty list without one;
+older files read as empty, DESIGN.md §34).
 """
-SUPPORTED_SCHEMA_VERSIONS: frozenset[int] = frozenset({1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12})
+SUPPORTED_SCHEMA_VERSIONS: frozenset[int] = frozenset({1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13})
 """Schema versions accepted by :func:`load_fit_result`; version 1 has no factor keys."""
 
 _LEGACY_PRIOR_TYPES = {"LogNormal": "LogNormalPrior", "Beta": "BetaPrior"}
@@ -967,6 +970,7 @@ def _serialize_model(model: Model) -> dict[str, Any]:
             {"items": list(eq_items), "params": list(eq_params)}
             for eq_items, eq_params in model.equal_items
         ],
+        "latent_regression": list(model.latent_regression),
     }
 
 
@@ -982,7 +986,8 @@ def _deserialize_model(raw: Any, *, schema_version: int = SCHEMA_VERSION) -> Mod
     factor loading on every item, or :meth:`Model.with_two_tier`, whose first
     ``n_primary_factors`` factors are primary), so the same validation applies as when it was
     first declared, and the fixed values, equalities and priors are checked against the
-    multidimensional parameter names (``a1``..``aD``).
+    multidimensional parameter names (``a1``..``aD``). Schema version 13 adds
+    ``latent_regression`` (DESIGN.md §34); older versions load without one.
     """
     obj = _require_dict(raw, field_name="model")
     required = {"items", "fixed", "latent", "groups", "equal", "priors"}
@@ -994,6 +999,8 @@ def _deserialize_model(raw: Any, *, schema_version: int = SCHEMA_VERSION) -> Mod
         required |= {"bifactor"}
     if schema_version >= 6:
         required |= {"n_primary_factors"}
+    if schema_version >= 13:
+        required |= {"latent_regression"}
     _check_keys(obj, required=required, field_name="model")
     n_primary = 0
     if schema_version >= 6:
@@ -1201,6 +1208,15 @@ def _deserialize_model(raw: Any, *, schema_version: int = SCHEMA_VERSION) -> Mod
                 raise SpecificationError(f"{loc}.items references unknown items {unknown_ei}.")
             with_items = with_items.equal_across_items(items=ei_items, params=ei_params)
 
+    regression: tuple[str, ...] = ()
+    if schema_version >= 13:
+        regression = tuple(
+            _require_str(v, field_name=f"model.latent_regression[{k}]")
+            for k, v in enumerate(
+                _require_list(obj["latent_regression"], field_name="model.latent_regression")
+            )
+        )
+    # Model.__post_init__ validates the latent regression (DESIGN.md §34).
     return replace(
         base,
         fixed=tuple(fixed_list),
@@ -1209,6 +1225,7 @@ def _deserialize_model(raw: Any, *, schema_version: int = SCHEMA_VERSION) -> Mod
         equal=tuple(equal_list),
         equal_items=with_items.equal_items,
         priors=tuple(priors_list),
+        latent_regression=regression,
     )
 
 
