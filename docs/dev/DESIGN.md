@@ -4604,6 +4604,68 @@ two groups.
    status and summary lines are printed (plain EM, SQUAREM, EH SQUAREM, DIF, parallel analysis),
    and a callback without a reporter is a no-op.
 
+## 37. General Wald tests and profile-likelihood intervals (#182)
+
+1. **Names.** `FitResult.free_parameter_names` labels the free parameters in `free_id` order
+   (`vcov` rows): `item.param`, `latent.param`, with the group first in a multiple-group model.
+   A parameter shared by several rows is named by its first row, and every row's label is
+   accepted (`inference.free_parameter_labels`).
+2. **Wald** (`FitResult.wald(hypothesis, *, rhs=None)`; Wald, 1943; mirt `wald(object, L, C)`).
+   $H_0:g(\boldsymbol\eta)=\mathbf c$, $W=(g-\mathbf c)^\top(\mathbf G\mathbf V\mathbf
+   G^\top)^{-1}(g-\mathbf c)\sim\chi^2_r$.
+   - A hypothesis is a mapping `{name: coefficient}` (one row), a list of mappings, an
+     `(r, n_free)` matrix in `free_parameter_names` order, or a callable `g(params)` of a mapping
+     from name to JAX scalar.
+   - For a callable, $\mathbf G$ = `jax.jacobian` (the delta method); for the others
+     $\mathbf G=\mathbf L$.
+   - It returns a one-row DataFrame `W`, `df`, `p`.
+   - It refuses a fit without `vcov`, unknown names, rows that are linearly dependent (rank of
+     $\mathbf G\mathbf V\mathbf G^\top$ below $r$, rather than a pseudo-inverse) and non-finite
+     values.
+3. **Profile intervals** (`FitResult.profile_ci(data, *, params=None, level=0.95)`; Venzon &
+   Moolgavkar, 1988; Chalmers, Pek & Liu, 2017; mirt `PLCI.mirt`).
+   - **Profile.** $\{v:2[\ell(\hat\eta)-\ell_p(v)]\le\chi^2_{1,\text{level}}\}$, the log posterior
+     with priors. $\ell_p(v)$ refits with the parameter fixed at $v$: its `free_id` rows
+     become fixed and the later ids are renumbered (`_fixed_table`, so equality constraints
+     fix every shared row).
+   - **Refits.** Each refit starts from the estimates with the fit's `BAEM` at `tol = 1e-9` (no
+     `float32` warmup). The maximum is first refitted to that tolerance from the estimates.
+   - **Search** (`_end_point`). Walk away from the estimate in steps of half the Wald half-width
+     $\tfrac12\sqrt{\chi^2}\,\mathrm{SE}$, doubling after 8 steps, to the first point whose
+     deviance reaches the cut-off. Then solve within that last step by Brent's method
+     (`xtol = 1e-7`).
+   - **First crossing.** The interval is the connected region around the estimate, so the
+     first crossing is the end point. A profile can be non-monotone: V65's 3PL item t07 has a
+     slope that grows without bound as its intercept moves away, and the deviance falls again
+     (96 at $d=3$, 42 at $d=5$). A first step of the whole Wald half-width jumped past the
+     crossing at 1.79 into that region.
+4. **Bounds.** If the deviance stays below the cut-off up to a parameter bound (variance 0,
+   asymptotes 0 / 1), the end is the bound and `lower_at_bound` / `upper_at_bound` are true. The
+   search stops $10^{-8}(1+|b|)$ inside the bound.
+5. **Refits above the maximum.**
+   - **Small excess.** A restricted refit can beat the maximum when EM stopped short of a
+     maximum on a bound. EM creeps there: a Rasch variance whose maximum is at 0 stops at 0.028
+     with the default tolerance, and at 0.0009 with 1e-10. If the excess is at most 0.01 deviance
+     units, the maximum moves to the refit and the search restarts (at most 5 times; later
+     parameters use the new maximum).
+   - **Larger excess.** This means another local maximum or numerical trouble at extreme values
+     (#193: cancellation in the complete-family E-step at slopes around $10^{25}$). That end is
+     NaN with a `ConvergenceWarning`.
+6. **Not supported.** `EmpiricalHistogram` (no parametric latent to fix) and sampling weights.
+   There is no batching across refits yet: one parameter costs about 20–40 refits.
+7. **Validation (V65)** against mirt on LSAT7 2PL, LSAT7 Rasch with a free variance, and a
+   simulated 3PL.
+   - **Wald.** Three tests, including a two-row test and one with a nonzero C: within $10^{-7}$
+     relative.
+   - **2PL and Rasch PLCI.** Within $2\times10^{-5}$ (mirt's search tolerance).
+   - **3PL PLCI.** mirt's `PLCI.mirt` fails on the guessing parameter: `search_bound = TRUE`
+     stops with an error, and `FALSE` returns [0, 1], not converged. It does not converge on one
+     upper end (t07.a: 30). It stops early on t04.a, whose guessing parameter is at its bound:
+     the deviance at mirt's end is 0.59.
+   - **3PL comparison.** flexpyirt's ends are compared within $10^{-2}$ where mirt converged
+     (t04.a excluded). Each flexpyirt end point is checked directly: a refit with the parameter
+     fixed there gives the cut-off within $2\times10^{-3}$.
+
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
@@ -4631,9 +4693,11 @@ two groups.
 - Chalmers, R. P. (2012). mirt: A multidimensional item response theory package for the R environment. *Journal of Statistical Software*, 48(6).
 - Chalmers, R. P. (2018). Model-based measures for detecting and quantifying response bias. *Psychometrika*, 83(3), 696–732.
 - Chalmers, R. P., Falk, C. F., & Reise, S. P. (2026). A general approach for estimating projective IRT models. *Applied Psychological Measurement*. https://doi.org/10.1177/01466216261474955
+- Chalmers, R. P., Pek, J., & Liu, Y. (2017). Profile-likelihood confidence intervals in item response theory models. *Multivariate Behavioral Research*, 52(5), 533–550.
 - Chen, W.-H., & Thissen, D. (1997). Local dependence indexes for item pairs using item response theory. *Journal of Educational and Behavioral Statistics*, 22(3), 265–289.
 - Christensen, K. B., Makransky, G., & Horton, M. (2017). Critical values for Yen's Q3: Identification of local dependence in the Rasch model using residual correlations. *Applied Psychological Measurement*, 41(3), 178–194.
 - Cohen, J. (1960). A coefficient of agreement for nominal scales. *Educational and Psychological Measurement*, 20(1), 37–46.
+- Venzon, D. J., & Moolgavkar, S. H. (1988). A method for computing profile-likelihood-based confidence intervals. *Applied Statistics*, 37(1), 87–94.
 - von Davier, M. (2005). *A general diagnostic model applied to language testing data* (ETS Research Report RR-05-16). Educational Testing Service.
 - Devroye, L. (1986). *Non-Uniform Random Variate Generation*. Springer.
 - Drasgow, F., & Lissak, R. I. (1983). Modified parallel analysis: A procedure for examining the latent dimensionality of dichotomously scored item responses. *Journal of Applied Psychology*, 68(3), 363–373.
