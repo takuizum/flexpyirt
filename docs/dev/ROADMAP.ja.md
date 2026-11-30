@@ -149,6 +149,10 @@
 - [x] カット得点による分類の正確さと一貫性（#107。`classification_accuracy()`、`ClassificationResult`: 合計得点上の
   カットの Lee, 2010 と $\theta$ 上のカットの Rudner, 2001, 2005、D 法と P 法、κ、カットごとの偽陽性・偽陰性率。
   1 次元モデル、単一群と多母集団。V52 で cacIRT と mirt からの再計算と照合）。
+- [ ] バッチ推定によるパラメトリック・ノンパラメトリックなブートストラップ（#181、DESIGN §36）: `FitResult.bootstrap()`、
+  `BootstrapResult`（反復ごとの推定値、ブートストラップ SE、パーセンタイル区間、`statistic(fit, data)` とそのブートストラップ
+  p 値）。V64: mirt の `boot.mirt()` とモンテカルロ誤差の範囲で一致、ブートストラップ M2 検定の第 1 種の誤りの研究。
+  夜間の CI で V64 が通ったらチェックを付ける。
 - [ ] 射影 IRT（`project()`）: 双因子・2 層・確認的モデルの 1 つの因子への 1 次元モデル。MML-PIRT（Chalmers, Falk &
   Reise, 2026。2PL と GRM の項目。Oakes・complete・Hessian の SE）または Ip (2010) と Stucky et al. (2013) の閉じた式
   （デルタ法の SE）。V61 で mirt `pirt()` と照合。照合が夜間 CI で通ったらチェックを付ける。

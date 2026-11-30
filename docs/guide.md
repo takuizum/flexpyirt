@@ -733,6 +733,37 @@ Jacobians; fixed parameters contribute no variance (so Rasch/PCM with `a = 1` fi
 `b_se = d_se` / `b1_se = d1_se`), and the columns are NaN when `se=None` or every parameter
 entering a threshold is fixed.
 
+### Bootstrap
+
+`FitResult.bootstrap(data, key=...)` draws `n_replicates` data sets like the fitting data and
+re-estimates the model on all of them together (Efron & Tibshirani, 1993):
+
+- `kind="parametric"` (default): responses simulated from the fitted model, with the same group
+  sizes and the same missing responses as `data`;
+- `kind="nonparametric"`: respondents resampled with replacement within each group.
+
+The result holds the replicate estimates, bootstrap standard errors and percentile intervals.
+With `statistic(fit, data)` it also holds the bootstrap distribution of any quantity of a fit
+and its data, and `p_value()` turns it into a parametric bootstrap test, useful for fit
+statistics without a known reference distribution (Tollenaar & Mooijaart, 2003):
+
+```python
+boot = res.bootstrap(df, n_replicates=50, key=jax.random.key(1))
+print(boot.parameters[["parameter", "estimate", "se", "boot_se", "lower", "upper"]].head())
+
+m2_boot = res.bootstrap(
+    df, n_replicates=50, key=jax.random.key(2), statistic=lambda fit, x: fit.m2(x)["m2"].iloc[0]
+)
+print(m2_boot.p_value())  # (1 + #{M2* >= M2}) / (1 + B)
+```
+
+Use a few hundred replicates for standard errors and more (999 or so) for $p$-values and
+intervals. Each replicate starts from the estimates with the fit's parameter table and EM
+settings; replicates that do not converge (or, in the parametric bootstrap, in which a category
+is never observed) are left out with a warning. Not available for fits with sampling weights and
+for bifactor and two-tier models. Validated against mirt's `boot.mirt()` and by a simulation of
+the type I error of the bootstrap M2 test.
+
 ## 7. Scoring
 
 `FitResult.score()` estimates each respondent's latent ability $\theta$ with six methods:
@@ -2182,6 +2213,8 @@ except SpecificationError as e:
 - Chalmers, R. P. (2012). mirt: A multidimensional item response theory package for the R environment. *Journal of Statistical Software*, 48(6).
 - Chalmers, R. P. (2018). Model-based measures for detecting and quantifying response bias. *Psychometrika*, 83(3), 696–732.
 - Chalmers, R. P., Falk, C. F., & Reise, S. P. (2026). A general approach for estimating projective IRT models. *Applied Psychological Measurement*. https://doi.org/10.1177/01466216261474955
+- Davison, A. C., & Hinkley, D. V. (1997). *Bootstrap Methods and Their Application*. Cambridge University Press.
+- Efron, B., & Tibshirani, R. J. (1993). *An Introduction to the Bootstrap*. Chapman & Hall.
 - Firth, D. (1993). Bias reduction of maximum likelihood estimates. *Biometrika*, 80(1), 27–38.
 - Haebara, T. (1980). Equating logistic ability scales by a weighted least squares method. *Japanese Psychological Research*, 22(3), 144–149.
 - Huber, P. J. (1967). The behavior of maximum likelihood estimates under nonstandard conditions. In *Proceedings of the Fifth Berkeley Symposium on Mathematical Statistics and Probability* (Vol. 1, pp. 221–233). University of California Press.
@@ -2204,6 +2237,7 @@ except SpecificationError as e:
 - Stucky, B. D., Thissen, D., & Edelen, M. O. (2013). Using logistic approximations of marginal trace lines to develop short assessments. *Applied Psychological Measurement*, 37(1), 41–57.
 - Swaminathan, H., & Gifford, J. A. (1986). Bayesian estimation in the three-parameter logistic model. *Psychometrika*, 51, 589–601.
 - Thissen, D., Cai, L., & Bock, R. D. (2010). The nominal categories item response model. In M. L. Nering & R. Ostini (Eds.), *Handbook of Polytomous Item Response Theory Models* (pp. 43–75). Routledge.
+- Tollenaar, N., & Mooijaart, A. (2003). Type I errors and power of the parametric bootstrap goodness-of-fit test: Full and limited information. *British Journal of Mathematical and Statistical Psychology*, 56(2), 271–288.
 - Varadhan, R., & Roland, C. (2008). Simple and globally convergent methods for accelerating the convergence of any EM algorithm. *Scand. J. Statist.*, 35, 335–353.
 - Warm, T. A. (1989). Weighted likelihood estimation of ability in item response theory. *Psychometrika*, 54(3), 427–450.
 - White, H. (1982). Maximum likelihood estimation of misspecified models. *Econometrica*, 50(1), 1–25.

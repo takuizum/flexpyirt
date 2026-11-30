@@ -656,6 +656,33 @@ print((res_sw.parameters["se"] / res.parameters["se"]).describe())  # モデル�
 `vcov` から計算し、固定パラメタは分散に寄与しない（`a = 1` 固定の Rasch / PCM では `b_se = d_se` /
 `b1_se = d1_se`）。`se=None` のとき、または閾値に入るパラメタがすべて固定のときは NaN になる。
 
+### ブートストラップ
+
+`FitResult.bootstrap(data, key=...)` は推定に使ったデータと同じ形のデータを `n_replicates` 組作り、それらすべてで
+モデルをまとめて推定し直す（Efron & Tibshirani, 1993）:
+
+- `kind="parametric"`（既定）: 推定したモデルから反応を生成する。群の大きさと欠測は `data` と同じ。
+- `kind="nonparametric"`: 各群の中で受験者を復元抽出する。
+
+結果は反復ごとの推定値、ブートストラップ標準誤差、パーセンタイル区間を持つ。`statistic(fit, data)` を渡すと、推定結果と
+データから計算する任意の量のブートストラップ分布も持ち、`p_value()` でパラメトリック・ブートストラップ検定になる。
+参照分布が分からない適合度統計量に役立つ（Tollenaar & Mooijaart, 2003）:
+
+```python
+boot = res.bootstrap(df, n_replicates=50, key=jax.random.key(1))
+print(boot.parameters[["parameter", "estimate", "se", "boot_se", "lower", "upper"]].head())
+
+m2_boot = res.bootstrap(
+    df, n_replicates=50, key=jax.random.key(2), statistic=lambda fit, x: fit.m2(x)["m2"].iloc[0]
+)
+print(m2_boot.p_value())  # (1 + #{M2* >= M2}) / (1 + B)
+```
+
+標準誤差には数百、$p$ 値や区間にはもっと多く（999 程度）の反復を使う。各反復は推定結果のパラメタ表と EM の設定で、
+推定値から始める。収束しなかった反復（パラメトリックでは、あるカテゴリがまったく出なかった反復も）は警告を出して除く。
+標本ウェイトのある推定結果と、双因子・two-tier モデルでは使えない。mirt の `boot.mirt()` と、ブートストラップによる
+M2 検定の第 1 種の誤りのシミュレーションで照合済み。
+
 ## 7. スコアリング
 
 `FitResult.score()` は 6 つの手法で回答者ごとの潜在能力 $\theta$ を推定する。
@@ -1955,6 +1982,8 @@ except SpecificationError as e:
 - Chalmers, R. P. (2012). mirt: A multidimensional item response theory package for the R environment. *Journal of Statistical Software*, 48(6).
 - Chalmers, R. P. (2018). Model-based measures for detecting and quantifying response bias. *Psychometrika*, 83(3), 696–732.
 - Chalmers, R. P., Falk, C. F., & Reise, S. P. (2026). A general approach for estimating projective IRT models. *Applied Psychological Measurement*. https://doi.org/10.1177/01466216261474955
+- Davison, A. C., & Hinkley, D. V. (1997). *Bootstrap Methods and Their Application*. Cambridge University Press.
+- Efron, B., & Tibshirani, R. J. (1993). *An Introduction to the Bootstrap*. Chapman & Hall.
 - Firth, D. (1993). Bias reduction of maximum likelihood estimates. *Biometrika*, 80(1), 27–38.
 - Haebara, T. (1980). Equating logistic ability scales by a weighted least squares method. *Japanese Psychological Research*, 22(3), 144–149.
 - Huber, P. J. (1967). The behavior of maximum likelihood estimates under nonstandard conditions. In *Proceedings of the Fifth Berkeley Symposium on Mathematical Statistics and Probability* (Vol. 1, pp. 221–233). University of California Press.
@@ -1977,6 +2006,7 @@ except SpecificationError as e:
 - Stucky, B. D., Thissen, D., & Edelen, M. O. (2013). Using logistic approximations of marginal trace lines to develop short assessments. *Applied Psychological Measurement*, 37(1), 41–57.
 - Swaminathan, H., & Gifford, J. A. (1986). Bayesian estimation in the three-parameter logistic model. *Psychometrika*, 51, 589–601.
 - Thissen, D., Cai, L., & Bock, R. D. (2010). The nominal categories item response model. In M. L. Nering & R. Ostini (Eds.), *Handbook of Polytomous Item Response Theory Models* (pp. 43–75). Routledge.
+- Tollenaar, N., & Mooijaart, A. (2003). Type I errors and power of the parametric bootstrap goodness-of-fit test: Full and limited information. *British Journal of Mathematical and Statistical Psychology*, 56(2), 271–288.
 - Varadhan, R., & Roland, C. (2008). Simple and globally convergent methods for accelerating the convergence of any EM algorithm. *Scand. J. Statist.*, 35, 335–353.
 - Warm, T. A. (1989). Weighted likelihood estimation of ability in item response theory. *Psychometrika*, 54(3), 427–450.
 - White, H. (1982). Maximum likelihood estimation of misspecified models. *Econometrica*, 50(1), 1–25.

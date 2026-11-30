@@ -210,6 +210,11 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
   `ClassificationResult`: Lee, 2010, on summed-score cuts and Rudner, 2001, 2005, on $\theta$
   cuts, D and P approaches, kappa, per-cut false positive / negative rates, unidimensional models,
   single and multiple groups; validated in V52 against cacIRT and a recomputation from mirt).
+- [ ] Parametric and nonparametric bootstrap on the batched estimator (#181, DESIGN §36):
+  `FitResult.bootstrap()`, `BootstrapResult` (replicate estimates, bootstrap SEs, percentile
+  intervals, `statistic(fit, data)` and its bootstrap p-value). V64: mirt `boot.mirt()` within
+  Monte Carlo error and a type I error study of the bootstrap M2 test. Check when V64 passes in
+  the nightly CI.
 - [ ] Projective IRT (`project()`): a unidimensional model on one factor of a bifactor, two-tier or
   confirmatory fit by MML-PIRT (Chalmers, Falk & Reise, 2026; 2PL and GRM items; Oakes, complete and
   Hessian SEs) or the closed forms of Ip (2010) and Stucky et al. (2013) with delta-method SEs.

@@ -341,6 +341,52 @@ flexpyirt on the fitted grid.
 
 **Raises**: `PrecisionError`; `SpecificationError` for invalid data or group labels.
 
+#### `FitResult.bootstrap`
+
+```text
+bootstrap(data, *, n_replicates=200, key, kind="parametric", group=None, item_names=None,
+          statistic=None, level=0.95, batch_size=None) -> BootstrapResult
+```
+
+Re-estimate the model on `n_replicates` data sets drawn like the fitting data, all together with
+the batched estimator ([guide section 6](guide.md#bootstrap)). `"parametric"` simulates responses
+from the fitted model with `data`'s group sizes and missing responses; `"nonparametric"`
+resamples respondents with replacement within each group (Efron & Tibshirani, 1993). Each
+replicate uses the fit's parameter table and EM settings and starts from the estimates.
+
+| Argument | Type | Description |
+|---|---|---|
+| `data` | DataFrame / array | The fitting data (same rows) |
+| `n_replicates` | int | Number of replicates $B\ge2$ (default 200) |
+| `key` | JAX PRNG key | Required; the same key gives the same replicates |
+| `kind` | `"parametric"` / `"nonparametric"` | How replicates are drawn (default `"parametric"`) |
+| `group`, `item_names` | | As in `fit()` |
+| `statistic` | callable, optional | `statistic(fit, data) -> float or array`, evaluated on the original fit and data and on every replicate (a `FitResult` without standard errors and the replicate's responses as a DataFrame) |
+| `level` | float | Level of the percentile intervals in `BootstrapResult.parameters` (default 0.95) |
+| `batch_size` | int, optional | Models estimated together per chunk on GPU / TPU |
+
+**Returns**: [`BootstrapResult`](#bootstrapresult)
+
+**Raises**: `SpecificationError` (invalid arguments, data with a different number of rows, a fit
+with sampling weights, or a bifactor / two-tier model). **Warns**: `FlexpyirtWarning` when
+replicates did not converge or could not be fitted (a category never observed); they are left
+out.
+
+#### `BootstrapResult`
+
+| Attribute / method | Description |
+|---|---|
+| `kind` | `"parametric"` / `"nonparametric"` |
+| `replicates` | DataFrame, one row per replicate and one column per free parameter (`item.param`, `latent.param`; group first for multiple groups); NaN rows for left-out replicates |
+| `converged` | bool array, one per replicate |
+| `parameters` | DataFrame: `parameter`, `estimate`, `se` (of the fit), `boot_mean`, `boot_se` (SD of the converged replicates), `bias`, `lower`, `upper` (percentile interval at `level`) |
+| `level` | Level of the intervals in `parameters` |
+| `statistics`, `observed` | The statistic of every replicate (shape `(B, ...)`) and of the fit; `None` without `statistic` |
+| `n_replicates`, `n_converged` | Numbers of replicates drawn and used |
+| `interval(level=0.95)` | DataFrame `parameter`, `lower`, `upper`: percentile intervals |
+| `p_value(alternative="greater")` | $(1+\#\{T^*_b\ge T\})/(1+B)$ over the replicates with a finite statistic (Davison & Hinkley, 1997); `"less"` counts $T^*_b\le T$, `"two_sided"` is twice the smaller, at most 1 |
+| `summary(*, digits=4)` | Plain-text summary (HTML in Jupyter) |
+
 #### `FitResult.jsi`
 
 ```text
