@@ -112,6 +112,7 @@
 | V57 | 重み付き・クラスタロバストなサンドイッチ SE: (a) 2PL $J=10$、25 人 × 40 校で $\theta$ に学校効果、不均等なウェイト、3% 欠測、(b) 2PL $J=8$、アンカー q01–q05 の参照群 / 焦点群で焦点群の平均・分散は自由、群をまたぐ 30 校。mirt の推定値での中央の行列（重み付き、クラスタ、ウェイトなしのクラスタ、1 人 1 クラスタ）、ウェイトつきの `se="crossprod"`、mirt の重み付きサンドイッチの再現、通しの SE | `survey.weights` つきの `mirt()` / `multipleGroup()`、`SE.type = "Oakes"`（ブレッド）・`"crossprod"`・`"sandwich"`。mirt のグリッド上で `numDeriv::jacobian` による個人ごとのスコア（`estfun.AllModelClass` と照合）。$H^{-1}BH^{-1}$ は R で計算 | #84, #85 |
 | V58 | 3PL / 4PL 項目の混合（EMM）M-step（任意、`BAEM(asymptote_m_step="mixture")`）を V11 の 3PL・4PL で SQUAREM ありで照合 | V11 の既存の参照値（`v11_3pl.json`、`v11_4pl.json`） | #165 |
 | V59 | 任意の `float32` ウォームアップ（`BAEM(warmup_dtype="float32")`）。V11（3PL/4PL）と V14（2–3 因子）のケース。2PL、GRM $K=4$、アンカーつき 2 母集団、経験ヒストグラム、MAP（シミュレーション）はウォームアップなしの推定と比べる | それらのケースの既存の参照値。flexpyirt 自身の純粋な `float64` の推定 | #156 |
+| V61 | 射影 IRT: (a) Ip (2010, 表 3) の双因子 2PL（5 項目の特殊因子 3 つ、$N=2000$、3% MCAR）、(b) 双因子 GRM $K=4$、$J=10$、テストレット 2 つと一般因子だけの項目 2 つ。MML-PIRT の推定値と SE（`"oakes"`、`"complete"`、`"hessian"`）、ロジスティック核と正規オージャイブの閉じた式とデルタ法の SE。mirt の親モデル推定値での比較と、推定から通しの比較 | `bfactor(..., SE = TRUE, SE.type = "Oakes", TOL = 1e-10)`; `pirt(m, TOL = 1e-10, SE.type = "Oakes" / "complete" / "Richardson")`、`pirt(m, estimator = "LKA")`、`pirt(m, estimator = "FA")` | field |
 
 ## mirt 側の設定と既知の差（M1 で判明）
 - **M-step 最適化**: 参照値は `optimizer = "NR"` で生成する。mirt 既定の M-step 最適化（Rasch は `nlminb`、
