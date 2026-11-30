@@ -1,4 +1,4 @@
-"""Progress lines on ``sys.stderr`` for long-running loops (DESIGN.md §28).
+"""Progress lines on ``sys.stderr`` for long-running loops (DESIGN.md §33).
 
 Pure host-side Python: nothing here is traced. EM reports from inside ``jax.jit`` through
 :func:`em_iteration`, a module-level function passed to ``jax.debug.callback``; it forwards to the

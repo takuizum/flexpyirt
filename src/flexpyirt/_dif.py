@@ -211,7 +211,7 @@ def dif_tests(
     progress: bool = False,
 ) -> pd.DataFrame:
     """Run the likelihood-ratio or Wald DIF tests of :meth:`FitResult.dif` (see there)."""
-    from flexpyirt.fit import fit
+    from flexpyirt.fit import _fit_tables
 
     check_progress(progress)
     result._require_unweighted("dif()")
@@ -254,74 +254,70 @@ def dif_tests(
     base_crit = information_criteria(result.loglik, k_base, n)
     lookup = dict(model.items)
 
-    rows_out = []
-    with progress_line("DIF", enabled=progress) as line:
-        for number, item in enumerate(tested, start=1):
-            names = model.item_kernel(lookup[item]).param_names
-            chosen = names if params is None else tuple(params)
-            bad = [p for p in chosen if p not in names]
-            if bad:
-                raise SpecificationError(f"Item {item!r} has no parameters {bad}.")
-            line.update(f"refit {number}/{len(tested)} (item {item!r})", force=True)
-            mask = (
-                (base["item"] == item) & base["param"].isin(list(chosen)) & base["free"]
-            ).to_numpy()
-            rows = np.flatnonzero(mask)
-            table = set_shared(base, rows, shared=(scheme == "add"))
-            with warnings.catch_warnings(record=True) as caught:
-                warnings.simplefilter("always", ConvergenceWarning)
-                new = fit(
-                    model,
-                    data,
-                    group=group,
-                    table=table,
-                    item_names=item_names,
-                    method=result._method,
-                    quadrature=result._quadrature,
-                    se=None,
-                )
-            for w in caught:
-                if not issubclass(w.category, ConvergenceWarning):
-                    warnings.warn_explicit(w.message, w.category, w.filename, w.lineno)
-            k_new = new.n_params
-            df = abs(k_base - k_new)
-            if df == 0:
-                raise SpecificationError(
-                    f"Item {item!r}: parameters {list(chosen)} are already "
-                    f"{'equal across groups' if scheme == 'add' else 'free in every group'}; "
-                    f"nothing to test with scheme={scheme!r}."
-                )
-            new_crit = information_criteria(new.loglik, k_new, n)
-            # mirt's sign: criteria of the model with the item free minus the constrained one, so a
-            # negative difference favours DIF in both schemes.
-            if scheme == "add":
-                ll_free, ll_con, crit_free, crit_con = (
-                    result.loglik,
-                    new.loglik,
-                    base_crit,
-                    new_crit,
-                )
-            else:
-                ll_free, ll_con, crit_free, crit_con = (
-                    new.loglik,
-                    result.loglik,
-                    new_crit,
-                    base_crit,
-                )
-            x2 = max(0.0, 2.0 * (ll_free - ll_con))
-            rows_out.append(
-                {
-                    "item": item,
-                    "converged": bool(new.converged),
-                    **{
-                        key: crit_free[key] - crit_con[key] for key in ("aic", "sabic", "hq", "bic")
-                    },
-                    "x2": x2,
-                    "df": int(df),
-                    "p": float(stats.chi2.sf(x2, df)),
-                }
-            )
+    tables = []
+    chosen_of: dict[str, tuple[str, ...]] = {}
+    for item in tested:
+        names = model.item_kernel(lookup[item]).param_names
+        chosen = names if params is None else tuple(params)
+        bad = [p for p in chosen if p not in names]
+        if bad:
+            raise SpecificationError(f"Item {item!r} has no parameters {bad}.")
+        chosen_of[item] = chosen
+        mask = ((base["item"] == item) & base["param"].isin(list(chosen)) & base["free"]).to_numpy()
+        rows = np.flatnonzero(mask)
+        tables.append(set_shared(base, rows, shared=(scheme == "add")))
+    # Every refit in one batched estimation (DESIGN.md §30): one compiled kernel for all items.
+    # The batch has no per-refit progress; the line shows it running and how long it took.
+    with (
+        progress_line("DIF", enabled=progress) as line,
+        warnings.catch_warnings(record=True) as caught,
+    ):
+        line.update(f"{len(tested)} refits (estimated together)", force=True)
+        warnings.simplefilter("always", ConvergenceWarning)
+        refits = _fit_tables(
+            model,
+            data,
+            tables=tables,
+            group=group,
+            item_names=item_names,
+            method=result._method,
+            quadrature=result._quadrature,
+            se=None,
+        )
         line.close(f"{len(tested)} refits done")
+    for w in caught:
+        if not issubclass(w.category, ConvergenceWarning):
+            warnings.warn_explicit(w.message, w.category, w.filename, w.lineno)
+
+    rows_out = []
+    for item, new in zip(tested, refits, strict=True):
+        chosen = chosen_of[item]
+        k_new = new.n_params
+        df = abs(k_base - k_new)
+        if df == 0:
+            raise SpecificationError(
+                f"Item {item!r}: parameters {list(chosen)} are already "
+                f"{'equal across groups' if scheme == 'add' else 'free in every group'}; "
+                f"nothing to test with scheme={scheme!r}."
+            )
+        new_crit = information_criteria(new.loglik, k_new, n)
+        # mirt's sign: criteria of the model with the item free minus the constrained one, so a
+        # negative difference favours DIF in both schemes.
+        if scheme == "add":
+            ll_free, ll_con, crit_free, crit_con = result.loglik, new.loglik, base_crit, new_crit
+        else:
+            ll_free, ll_con, crit_free, crit_con = new.loglik, result.loglik, new_crit, base_crit
+        x2 = max(0.0, 2.0 * (ll_free - ll_con))
+        rows_out.append(
+            {
+                "item": item,
+                "converged": bool(new.converged),
+                **{key: crit_free[key] - crit_con[key] for key in ("aic", "sabic", "hq", "bic")},
+                "x2": x2,
+                "df": int(df),
+                "p": float(stats.chi2.sf(x2, df)),
+            }
+        )
     out = pd.DataFrame(rows_out)
     out["adj_p"] = adjust_p(out["p"].to_numpy(), p_adjust)
     return out[list(DIF_COLUMNS)]

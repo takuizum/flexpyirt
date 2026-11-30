@@ -1,4 +1,4 @@
-"""Progress output with ``progress=True`` (DESIGN.md §28)."""
+"""Progress output with ``progress=True`` (DESIGN.md §33)."""
 
 from __future__ import annotations
 
@@ -46,7 +46,7 @@ def _lines(err: str) -> list[str]:
 @pytest.mark.slow
 @pytest.mark.parametrize(
     ("method", "label"),
-    [(BAEM(), "EM"), (BAEM(squarem=True), "SQUAREM")],
+    [(BAEM(), "EM"), (BAEM(squarem=True), "SQUAREM"), (BAEM(anderson=True), "Anderson EM")],
 )
 def test_fit_progress_same_estimates(
     method: BAEM, label: str, capsys: pytest.CaptureFixture[str]
@@ -66,8 +66,28 @@ def test_fit_progress_same_estimates(
     assert lines[0].startswith(f"{label}: converged after {quiet.n_iter} iterations, log-lik ")
     assert f"{quiet.loglik:.4f}" in lines[0]
     assert lines[1].startswith("Standard errors (oakes): done")
-    if method.squarem:
+    if method.squarem or method.anderson:
         assert "EM maps " in err
+
+
+@pytest.mark.slow
+def test_fit_progress_warmup_and_starts(capsys: pytest.CaptureFixture[str]) -> None:
+    df, _ = _data()
+    spec = Model.uniform(TwoPL(), items=ITEMS)
+    res = fit(spec, df, method=BAEM(warmup_dtype="float32"), se=None, progress=True)
+    lines = _lines(capsys.readouterr().err)
+    assert lines[0].startswith(
+        f"EM (float32 warmup): converged after {res.n_warmup_iter} iterations"
+    )
+    assert lines[1].startswith(f"EM: converged after {res.n_iter} iterations")
+
+    quiet = fit(spec, df, se=None, n_starts=3, key=jax.random.key(0))
+    capsys.readouterr()
+    loud = fit(spec, df, se=None, n_starts=3, key=jax.random.key(0), progress=True)
+    err = capsys.readouterr().err
+    np.testing.assert_array_equal(loud._eta, quiet._eta)
+    assert "3 starts: estimating all starts together" in err
+    assert _lines(err)[-1].startswith("3 starts: 3/3 converged, best start ")
 
 
 @pytest.mark.slow
@@ -132,15 +152,14 @@ def test_dif_progress(capsys: pytest.CaptureFixture[str]) -> None:
     loud = res.dif(df, group=grp, items=["i4", "i5"], progress=True)
     err = capsys.readouterr().err
     pd.testing.assert_frame_equal(loud, quiet)
-    assert "DIF: refit 1/2 (item 'i4')" in err
-    assert "DIF: refit 2/2 (item 'i5')" in err
+    assert "DIF: 2 refits (estimated together)" in err
     assert _lines(err)[-1].startswith("DIF: 2 refits done")
     assert "EM: iter" not in err  # the inner fits are silent
 
     screen = dif_screen(spec, df, group=grp, items=["i4", "i5"], se=None, progress=True)
     err = capsys.readouterr().err
     assert "DIF screen: round 1, fit 1" in err
-    assert "testing item 'i4'" in err
+    assert "(estimated together)" in err
     assert _lines(err)[-1].startswith(f"DIF screen: {screen.n_rounds} round(s), ")
 
 
