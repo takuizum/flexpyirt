@@ -3540,7 +3540,8 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
    (b) パラメトリック・ブートストラップによる M2 検定の第 1 種の誤りのシミュレーション研究
    （`validation/simulation/bootstrap_type1.py`）。(c) 単体テスト: 同じキーで同じ反復、ノンパラメトリックの反復が
    再抽出したデータへの `fit()` と一致、パラメトリックの反復が欠測のセルを保つ、反復の頑健なばらつきが Oakes SE と
-   一致。
+   一致。結果: (a) SE の最大差は 6.3% と 4.7%、比の平均は 1.005 と 0.991。(b) 棄却率は 0.05 で 0.050、0.10 で 0.065
+   （200 データ）。0.05 より上ではやや保守的（VALIDATION.md V64）。
 
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.

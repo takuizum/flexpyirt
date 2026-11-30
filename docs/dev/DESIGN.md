@@ -4653,7 +4653,9 @@ two groups.
    error of the parametric bootstrap M2 test (`validation/simulation/bootstrap_type1.py`).
    (c) Unit tests: the same key gives the same replicates, a nonparametric replicate equals
    `fit()` on its resampled data, the parametric replicates keep the missing cells, and the
-   robust spread of the replicates matches the Oakes SEs.
+   robust spread of the replicates matches the Oakes SEs. Results: (a) largest SE difference 6.3%
+   and 4.7%, mean ratios 1.005 and 0.991; (b) rejection 0.050 at 0.05 and 0.065 at 0.10 (200 data
+   sets), slightly conservative above 0.05 (VALIDATION.md V64).
 
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
