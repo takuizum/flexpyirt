@@ -359,8 +359,8 @@ print(res.history.tail(3))  # iter, loglik, max_change, em_evaluations, safeguar
 | `parameters` | The ParameterTable ([section 12](#12-editing-the-parametertable)) plus `estimate` and `se` |
 | `loglik`, `log_posterior`, `aic`, `bic` | Marginal log-likelihood, log posterior (equals `loglik` without priors), and information criteria ($-2\ell+2k$, $-2\ell+k\log N$; warn with `FlexpyirtWarning` under MAP) |
 | `n_params`, `n_obs` | Number of free parameters and respondents |
-| `converged`, `n_iter`, `n_em_evaluations`, `n_safeguards` | Whether EM converged, accepted iterations, total EM map evaluations (equal to `n_iter` for plain EM), and SQUAREM safeguard interventions |
-| `history` | Per accepted iterate: `iter`, `loglik`, `log_posterior`, `max_change`, `em_evaluations` (cumulative), and `safeguard` (whether the SQUAREM safeguard fired) |
+| `converged`, `n_iter`, `n_em_evaluations`, `n_safeguards` | Whether EM converged, accepted iterations, total EM map evaluations (equal to `n_iter` for plain EM), and SQUAREM safeguard interventions or Anderson restarts |
+| `history` | Per accepted iterate: `iter`, `loglik`, `log_posterior`, `max_change`, `em_evaluations` (cumulative), and `safeguard` (whether the SQUAREM safeguard fired or Anderson acceleration restarted) |
 | `vcov`, `se_method` | Covariance matrix of the free parameters (in `free_id` order) and how it was computed |
 | `to_json(path=None, *, indent=2)` / `FitResult.from_json(source)` | Save a fitted result to plain, strict JSON (optionally writing `path`) and reload it without refitting |
 
@@ -934,7 +934,7 @@ print(dc.score(skew_df.iloc[:3], method="EAP").round(3))  # uses the fitted Davi
   or several: in `with_groups()` every group uses `DavidianCurve` with the same `degree`, each with
   its own shape, and focal groups free their mean and variance as for `Normal`
   (`with_groups(ref=DavidianCurve(2), focal=DavidianCurve(2, free_mean=True, free_var=True))`
-  with anchors, or every group free under FIPC; DESIGN §27). To keep a group normal, fix its
+  with anchors, or every group free under FIPC). To keep a group normal, fix its
   `phi_*` rows at 0 in the parameter table (a Davidian curve with all angles 0 is the normal
   density); mixing `Normal` and `DavidianCurve` groups raises `SpecificationError`.
 - **Scoring**: `"EAP"` and `"PV"` use the fitted Davidian density; `"ML"` and `"WLE"` are
@@ -981,8 +981,8 @@ print(mix.score(bi_df.iloc[:3], method="EAP").round(3))  # uses the fitted mixtu
 
 - **Identification and scope**: as for `DavidianCurve` (`free_var=True` for Rasch/PCM,
   `NormalMixture.free(k)` under FIPC; unidimensional models). Several groups work as for
-  `DavidianCurve`: every group uses `NormalMixture` with the same `n_components` and its own shape
-  (DESIGN §27). Equispaced and Gauss–Hermite grids are supported.
+  `DavidianCurve`: every group uses `NormalMixture` with the same `n_components` and its own shape.
+  Equispaced and Gauss–Hermite grids are supported.
 - **Scoring and fit**: `"EAP"` and `"PV"` use the fitted mixture, `"ML"` and `"WLE"` are
   likelihood-only, and `"MAP"` raises `SpecificationError` (a mixture prior can be multimodal).
   `item_fit()` (S-X2) integrates over each group's fitted mixture, as it does for `DavidianCurve`;
@@ -1099,7 +1099,7 @@ print(len(many_spec.resolved_groups()))
 
 With two or more groups the E-step runs over blocks of each group's response patterns, so its cost
 grows with the number of respondents rather than with respondents × groups, and the compile time
-does not grow with the number of groups (DESIGN §26; benchmarks for 10, 50 and 200 groups in
+does not grow with the number of groups (benchmarks for 10, 50 and 200 groups in
 `benchmarks/`). `mg.latent` has one row per group. Items whose parameters differ across many
 groups (no `equal_across_groups()`) and `se="crossprod"` / `"sandwich"` still scale with the number
 of groups.
@@ -1516,7 +1516,8 @@ Because each item depends only on the general factor and its own specific factor
 is integrated by Gibbons and Hedeker's (1992) dimension reduction: one two-dimensional grid per
 specific factor instead of a $(1+S)$-dimensional product grid, so any number of specific factors
 stays cheap. One `Quadrature` gives the grid of every factor; the default is 31 points on
-$[-6, 6]$ (mirt's `bfactor()` default). Validated against mirt's `bfactor()` in V32.
+$[-6, 6]$ (mirt's `bfactor()` default). Validated against mirt's `bfactor()`
+([Accuracy and validation](accuracy.md)).
 
 ```python
 a_bif = np.zeros((9, 4))
@@ -2176,6 +2177,7 @@ except SpecificationError as e:
 ## References
 
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
+- Anderson, D. G. (1965). Iterative procedures for nonlinear integral equations. *Journal of the ACM*, 12(4), 547–560.
 - Bock, R. D. (1972). Estimating item parameters and latent ability when responses are scored in two or more nominal categories. *Psychometrika*, 37(1), 29–51.
 - Bock, R. D., & Aitkin, M. (1981). Marginal maximum likelihood estimation of item parameters: Application of an EM algorithm. *Psychometrika*, 46, 443–459.
 - Bock, R. D., & Mislevy, R. J. (1982). Adaptive EAP estimation of ability in a microcomputer environment. *Applied Psychological Measurement*, 6(4), 431–444.
@@ -2184,6 +2186,7 @@ except SpecificationError as e:
 - Chalmers, R. P., Falk, C. F., & Reise, S. P. (2026). A general approach for estimating projective IRT models. *Applied Psychological Measurement*. https://doi.org/10.1177/01466216261474955
 - Firth, D. (1993). Bias reduction of maximum likelihood estimates. *Biometrika*, 80(1), 27–38.
 - Haebara, T. (1980). Equating logistic ability scales by a weighted least squares method. *Japanese Psychological Research*, 22(3), 144–149.
+- Henderson, N. C., & Varadhan, R. (2019). Damped Anderson acceleration with restarts and monotonicity control for accelerating EM and EM-like algorithms. *Journal of Computational and Graphical Statistics*, 28(4), 834–846.
 - Huber, P. J. (1967). The behavior of maximum likelihood estimates under nonstandard conditions. In *Proceedings of the Fifth Berkeley Symposium on Mathematical Statistics and Probability* (Vol. 1, pp. 221–233). University of California Press.
 - Ip, E. H. (2010). Empirically indistinguishable multidimensional IRT and locally dependent unidimensional item response models. *British Journal of Mathematical and Statistical Psychology*, 63(2), 395–416.
 - Kim, S. (2006). A comparative study of IRT fixed parameter calibration methods. *Journal of Educational Measurement*, 43, 355–381.

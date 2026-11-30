@@ -331,8 +331,8 @@ print(res.history.tail(3))  # iter, loglik, max_change, em_evaluations, safeguar
 | `parameters` | ParameterTable（[12 節](#12-parametertable-を編集する)）に `estimate` と `se` を足したもの |
 | `loglik`, `log_posterior`, `aic`, `bic` | 周辺対数尤度、対数事後確率（事前分布なしでは `loglik` と同値）、情報量規準（$-2\ell+2k$, $-2\ell+k\log N$。MAP 時は `FlexpyirtWarning`） |
 | `n_params`, `n_obs` | 自由パラメタ数、回答者数 |
-| `converged`, `n_iter`, `n_em_evaluations`, `n_safeguards` | 収束したか、採択された反復回数、EM 写像の評価回数の合計（通常の EM では `n_iter` と同じ）、SQUAREM の安全装置が働いた回数 |
-| `history` | 採択された反復ごとの `iter`, `loglik`, `log_posterior`, `max_change`, `em_evaluations`（累計）, `safeguard`（SQUAREM の安全装置が働いたか） |
+| `converged`, `n_iter`, `n_em_evaluations`, `n_safeguards` | 収束したか、採択された反復回数、EM 写像の評価回数の合計（通常の EM では `n_iter` と同じ）、SQUAREM の安全装置が働いた回数または Anderson 加速がやり直した回数 |
+| `history` | 採択された反復ごとの `iter`, `loglik`, `log_posterior`, `max_change`, `em_evaluations`（累計）, `safeguard`（SQUAREM の安全装置が働いたか、Anderson 加速がやり直したか） |
 | `vcov`, `se_method` | 自由パラメタの共分散行列（`free_id` 順）と計算方法 |
 | `to_json(path=None, *, indent=2)` / `FitResult.from_json(source)` | 推定結果を厳格な JSON として保存（`path` 指定時はファイル書き出し）し、再推定なしで復元する |
 
@@ -840,7 +840,7 @@ print(dc.score(skew_df.iloc[:3], method="EAP").round(3))  # 推定した Davidia
 - **対象範囲**: 1 次元モデル（`with_factors()` は `SpecificationError`）で、1 群でも多群でもよい。`with_groups()` では
   全群が同じ `degree` の `DavidianCurve` を使い、群ごとに形を持ち、焦点群は `Normal` と同じく平均と分散を自由にする
   （アンカーつきの `with_groups(ref=DavidianCurve(2), focal=DavidianCurve(2, free_mean=True, free_var=True))`、
-  FIPC では全群を自由に。DESIGN §27）。ある群を正規のままにするには、パラメタ表でその群の `phi_*` 行を 0 に固定する
+  FIPC では全群を自由に）。ある群を正規のままにするには、パラメタ表でその群の `phi_*` 行を 0 に固定する
   （角度がすべて 0 の Davidian 曲線は正規密度）。`Normal` と `DavidianCurve` の群を混ぜると `SpecificationError`。
 - **採点**: `"EAP"` と `"PV"` は推定した Davidian 密度を使い、`"ML"` と `"WLE"` は尤度のみ。Davidian 密度は多峰に
   なったり $P_k$ の実根で 0 になったりするため、`"MAP"` は `SpecificationError`。
@@ -877,8 +877,8 @@ print(mix.score(bi_df.iloc[:3], method="EAP").round(3))  # 推定した混合事
 ```
 
 - **識別性と対象範囲**: `DavidianCurve` と同じ（Rasch / PCM では `free_var=True`、FIPC では `NormalMixture.free(k)`。
-  1 次元モデル）。多群も `DavidianCurve` と同じく使え、全群が同じ `n_components` の `NormalMixture` で群ごとに形を持つ
-  （DESIGN §27）。等間隔格子と Gauss–Hermite 格子に対応する。
+  1 次元モデル）。多群も `DavidianCurve` と同じく使え、全群が同じ `n_components` の `NormalMixture` で群ごとに形を持つ。
+  等間隔格子と Gauss–Hermite 格子に対応する。
 - **採点と適合度**: `"EAP"` と `"PV"` は推定した混合を使い、`"ML"` と `"WLE"` は尤度のみ。混合の事前分布は多峰になりうるため
   `"MAP"` は `SpecificationError`。`item_fit()`（S-X2）は `DavidianCurve` と同じく各群の推定した混合で積分する。
   `m2()` はまだ使えない。
@@ -981,7 +981,7 @@ print(len(many_spec.resolved_groups()))
 ```
 
 群が 2 つ以上のとき E-step は各群の反応パターンのブロック上で回るので、計算量は受験者数 × 群数ではなく
-受験者数に比例し、コンパイル時間は群の数によらない（DESIGN §26。10・50・200 群のベンチマークは
+受験者数に比例し、コンパイル時間は群の数によらない（10・50・200 群のベンチマークは
 `benchmarks/`）。`mg.latent` は群ごとに 1 行。多数の群で群ごとに異なる項目パラメタ（`equal_across_groups()`
 なし）と `se="crossprod"` / `"sandwich"` は、今も群の数に応じて重くなる。
 
@@ -1362,7 +1362,7 @@ print(expected_score(res_mirt, grid)["total"].round(2))
 各項目は一般因子と自分の特殊因子にしか依存しないので、尤度は Gibbons and Hedeker (1992) の次元縮約で積分する。
 $(1+S)$ 次元の直積格子ではなく特殊因子ごとに 2 次元格子 1 つで済むため、特殊因子がいくつあっても計算は軽い。
 1 つの `Quadrature` が全因子の格子を与え、既定は $[-6, 6]$ 上の 31 点（mirt の `bfactor()` の既定）。
-mirt の `bfactor()` との照合は V32。
+mirt の `bfactor()` と照合済み（[精度と検証](accuracy.ja.md)）。
 
 ```python
 a_bif = np.zeros((9, 4))
@@ -1496,7 +1496,7 @@ print(linked_sl.transform_theta(src_res.score(src_df.iloc[:3])).round(3))
 ```
 
 - 共通項目は両側で同じ項目カーネル・カテゴリ数でなければならない。リンキングは 2PL・3PL・4PL・GRM・GPCM・名義反応モデルと
-  2PL + GPCM 混在・2PL + 名義混在の共通項目について R の独立な実装（V20、V40）と照合済みで、Rasch・PCM は同じカーネルを使い
+  2PL + GPCM 混在・2PL + 名義混在の共通項目について R の独立な実装と照合済みで、Rasch・PCM は同じカーネルを使い
   単体テストでのみ確認している。Haebara 法は全カテゴリで和をとる（Kim & Lee, 2006）ため、2 値項目は Haebara の原式の
   2 倍に数えられる。
 - この変換で 4PL 項目の 2 つの漸近線と名義項目のスコアリング係数 `ak` は変わらない。変わるのは傾きと切片だけである。
@@ -1949,6 +1949,7 @@ except SpecificationError as e:
 ## 参考文献
 
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
+- Anderson, D. G. (1965). Iterative procedures for nonlinear integral equations. *Journal of the ACM*, 12(4), 547–560.
 - Bock, R. D. (1972). Estimating item parameters and latent ability when responses are scored in two or more nominal categories. *Psychometrika*, 37(1), 29–51.
 - Bock, R. D., & Aitkin, M. (1981). Marginal maximum likelihood estimation of item parameters: Application of an EM algorithm. *Psychometrika*, 46, 443–459.
 - Bock, R. D., & Mislevy, R. J. (1982). Adaptive EAP estimation of ability in a microcomputer environment. *Applied Psychological Measurement*, 6(4), 431–444.
@@ -1957,6 +1958,7 @@ except SpecificationError as e:
 - Chalmers, R. P., Falk, C. F., & Reise, S. P. (2026). A general approach for estimating projective IRT models. *Applied Psychological Measurement*. https://doi.org/10.1177/01466216261474955
 - Firth, D. (1993). Bias reduction of maximum likelihood estimates. *Biometrika*, 80(1), 27–38.
 - Haebara, T. (1980). Equating logistic ability scales by a weighted least squares method. *Japanese Psychological Research*, 22(3), 144–149.
+- Henderson, N. C., & Varadhan, R. (2019). Damped Anderson acceleration with restarts and monotonicity control for accelerating EM and EM-like algorithms. *Journal of Computational and Graphical Statistics*, 28(4), 834–846.
 - Huber, P. J. (1967). The behavior of maximum likelihood estimates under nonstandard conditions. In *Proceedings of the Fifth Berkeley Symposium on Mathematical Statistics and Probability* (Vol. 1, pp. 221–233). University of California Press.
 - Ip, E. H. (2010). Empirically indistinguishable multidimensional IRT and locally dependent unidimensional item response models. *British Journal of Mathematical and Statistical Psychology*, 63(2), 395–416.
 - Kim, S. (2006). A comparative study of IRT fixed parameter calibration methods. *Journal of Educational Measurement*, 43, 355–381.
