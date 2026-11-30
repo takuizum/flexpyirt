@@ -107,7 +107,7 @@ class FamilyBlock:
 @jax.tree_util.register_dataclass
 @dataclass(frozen=True)
 class LatentBlock:
-    """Latent distribution of each group: multivariate normal or ``EmpiricalHistogram``.
+    r"""Latent distribution of each group: multivariate normal or ``EmpiricalHistogram``.
 
     ``Normal`` parameter order matches :func:`~flexpyirt.latent.latent_param_names`:
     ``(mean, var)`` for ``D = 1`` (length 2) and ``(mean_1..D, var_1..D, cor_ij...)`` for
@@ -130,6 +130,11 @@ class LatentBlock:
     mixture_components : int
         Static number of components for :class:`~flexpyirt.NormalMixture` (``0`` otherwise);
         the parameters then follow :func:`~flexpyirt.latent.mixture_param_names`.
+    n_covariates : int
+        Static number of latent-regression coefficients :math:`C` (``0`` without a latent
+        regression). With :math:`C>0` the ``Normal`` parameters of a group are
+        ``(mean, var, beta_1..C)``: the intercept, the residual variance and the coefficients of
+        :math:`\theta_i\sim N(\mu+\mathbf x_i^\top\boldsymbol\beta,\sigma^2)` (DESIGN.md §34).
     """
 
     fixed_values: Array
@@ -143,6 +148,7 @@ class LatentBlock:
     standardize_var: bool = field(default=False, metadata={"static": True})
     davidian_degree: int = field(default=0, metadata={"static": True})
     mixture_components: int = field(default=0, metadata={"static": True})
+    n_covariates: int = field(default=0, metadata={"static": True})
 
 
 @jax.tree_util.register_dataclass
@@ -307,6 +313,11 @@ class CompiledProblem:
     blocks : GroupBlocks or None
         Group-blocked pattern index (DESIGN.md §26); set for non-reduced models with two or
         more groups, ``None`` otherwise (the flat path).
+    covariates : (P, C) float or None
+        Latent-regression covariates of each pattern (DESIGN.md §34); ``None`` without a latent
+        regression. Patterns are then unique (group, response pattern, covariate row)
+        combinations, every pattern has its own normal prior, and ``ExpectedCounts.n`` has shape
+        ``(P, Q)`` (the weighted posterior :math:`c_ph_{pq}` of each pattern).
     """
 
     y: Array
@@ -321,6 +332,7 @@ class CompiledProblem:
     coupled: tuple[CoupledBlock, ...] = ()
     reduction: BifactorBlock | None = None
     blocks: GroupBlocks | None = None
+    covariates: Array | None = None
 
 
 def cast_floats(prob: CompiledProblem, dtype: Any) -> CompiledProblem:
@@ -578,6 +590,37 @@ def _latent_log_weights(prob: CompiledProblem, eta: Array) -> Array:
     )
 
 
+def latent_means(prob: CompiledProblem, eta: Array) -> Array:
+    r"""``(P,)`` prior mean of each pattern's latent trait (one factor).
+
+    :math:`\mu_{g(p)}+\mathbf x_p^\top\boldsymbol\beta_{g(p)}` with a latent regression
+    (DESIGN.md §34), else the group mean :math:`\mu_{g(p)}`.
+    """
+    lat = _expand(eta, prob.latent.fixed_values, prob.latent.free_index)[prob.group]
+    if prob.covariates is None:
+        out: Array = lat[:, 0]
+        return out
+    return lat[:, 0] + jnp.sum(prob.covariates * lat[:, 2:], axis=1)
+
+
+def _regression_log_weights(prob: CompiledProblem, eta: Array) -> Array:
+    r"""``(P, Q)`` normalized log prior weights of each pattern under a latent regression (§34).
+
+    .. math::
+        \log w_{pq}=\log\mathrm{softmax}_q\big(b_q+\log\phi(\theta_q;\,
+        \mu+\mathbf x_p^\top\boldsymbol\beta,\ \sigma^2)\big)
+
+    the per-pattern analogue of :func:`_normal_logw` (Mislevy, 1985). Each pattern's prior is
+    normalized on the grid, as each group's is without covariates.
+    """
+    lat = _expand(eta, prob.latent.fixed_values, prob.latent.free_index)[prob.group]
+    means = latent_means(prob, eta)
+    out: Array = jax.vmap(
+        lambda m, v: _normal_logw(prob.nodes, prob.node_log_base, jnp.stack([m, v]))
+    )(means, lat[:, 1])
+    return out
+
+
 def _reduced_log_weights_group(red: BifactorBlock, params: Array) -> tuple[Array, Array]:
     r"""Primary ``(Q_p,)`` and block ``(B, n)`` log weights of one group (§17.1, §17.2).
 
@@ -670,6 +713,9 @@ def _log_joint(prob: CompiledProblem, eta: Array) -> Array:
     if prob.blocks is not None:
         return _blocked_log_joint(prob, eta)
     ell, _ = _item_part(prob, _item_tables(prob, eta), prob.y, None)
+    if prob.covariates is not None:
+        own_reg = jnp.take_along_axis(ell, prob.group[:, None, None], axis=1)[:, 0, :]
+        return own_reg + _regression_log_weights(prob, eta)
     if prob.n_groups == 1:
         return ell[:, 0, :] + _latent_log_weights(prob, eta)[0]
     own = jnp.take_along_axis(ell, prob.group[:, None, None], axis=1)[:, 0, :]
@@ -846,6 +892,9 @@ def _e_step_details(prob: CompiledProblem, eta: Array) -> tuple[ExpectedCounts, 
         _with_reference(fam, r, n_bar) for fam, r in zip(prob.families, r_enc, strict=True)
     )
     loglik = jnp.sum(prob.counts * lse)
+    if prob.covariates is not None:
+        # Every pattern has its own prior: keep the per-pattern posterior counts (§34).
+        return ExpectedCounts(r_bar, weighted), loglik, h
     return ExpectedCounts(r_bar, n_bar), loglik, h
 
 
@@ -999,6 +1048,8 @@ def expected_complete_loglik(prob: CompiledProblem, eta: Array, counts: Expected
         return total + jnp.sum(counts.n * log_w)
     if prob.latent.is_eh:
         return total + jnp.sum(counts.n * jnp.log(prob.latent.eh_weights))
+    if prob.covariates is not None:
+        return total + jnp.sum(counts.n * _regression_log_weights(prob, eta))
     lat = _expand(eta, prob.latent.fixed_values, prob.latent.free_index)
     deg = _latent_kind(prob.latent)
     q_lat = jax.vmap(lambda n, p: _latent_q(prob.nodes, prob.node_log_base, n, p, deg))(
@@ -1396,6 +1447,9 @@ def m_step(
 
     lat_block = prob.latent
     lat = _expand(eta, lat_block.fixed_values, lat_block.free_index)
+    if prob.covariates is not None:
+        lat_new = _m_step_regression(prob, lat, counts, n_steps, unconstrained)
+        return _scatter(new_eta, lat_new, lat_block.free_index)
     if red is not None:
         # Two-tier: only the correlations among primary factors can be free (§17.2).
         def solve_reduced(n: Array, x: Array, free: Array, lo: Array, hi: Array) -> Array:
@@ -1430,6 +1484,47 @@ def m_step(
         counts.n, lat, lat_block.free_index >= 0, lat_block.lower, lat_block.upper
     )
     return _scatter(new_eta, lat_new, lat_block.free_index)
+
+
+def _m_step_regression(
+    prob: CompiledProblem, lat: Array, counts: ExpectedCounts, n_steps: int, unconstrained: bool
+) -> Array:
+    r"""Latent-regression M-step: masked Newton on ``(mean, var, beta)`` of each group (§34).
+
+    Maximizes :math:`\sum_{p\in g}\sum_q c_ph_{pq}\log w_{pq}(\mu_g,\sigma^2_g,
+    \boldsymbol\beta_g)` with :math:`w_{pq}` of :func:`_regression_log_weights`. Without the
+    grid normalization this is the weighted least-squares update of Mislevy (1985); with it, the
+    objective is the exact latent part of :math:`Q`, so EM stays monotone.
+    """
+    lat_block = prob.latent
+    covariates = prob.covariates
+    assert covariates is not None
+
+    def objective_group(g: int) -> Callable[[Array], Array]:
+        def objective(params: Array) -> Array:
+            means = params[0] + covariates @ params[2:]
+            logw = jax.vmap(
+                lambda m: _normal_logw(prob.nodes, prob.node_log_base, jnp.stack([m, params[1]]))
+            )(means)
+            in_group = (prob.group == g).astype(logw.dtype)
+            return jnp.sum(in_group[:, None] * counts.n * logw)
+
+        return objective
+
+    rows = []
+    for g in range(prob.n_groups):
+        rows.append(
+            newton_ascent(
+                objective_group(g),
+                lat[g],
+                lat_block.free_index[g] >= 0,
+                lat_block.lower[g],
+                lat_block.upper[g],
+                n_steps,
+                unconstrained=unconstrained,
+            )
+        )
+    return jnp.stack(rows)
 
 
 class EMResult(NamedTuple):
@@ -2913,7 +3008,7 @@ def information_oakes(prob: CompiledProblem, eta: Array) -> Array:
     """
     if eta.shape[0] == 0:
         return jnp.zeros((0, 0), dtype=eta.dtype)
-    if prob.reduction is not None:
+    if prob.reduction is not None or prob.covariates is not None:
         return _information_oakes_total(prob, eta)
     counts, _, h = _e_step_details(prob, eta)
     h_own = _oakes_own_hessian(prob, eta, counts)
@@ -2963,7 +3058,8 @@ def _information_oakes_total(prob: CompiledProblem, eta: Array) -> Array:
 
     (Oakes, 1999), evaluated by chunked forward-mode autodiff. Used for bifactor models, whose
     posterior is factorized over block grids rather than one joint grid, so the structured
-    cross term of :func:`_oakes_cross_hessian` does not apply.
+    cross term of :func:`_oakes_cross_hessian` does not apply, and for latent regressions,
+    whose patterns each have their own prior (DESIGN.md §34).
     """
 
     def complete_grad(e: Array) -> Array:

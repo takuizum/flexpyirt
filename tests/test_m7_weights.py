@@ -385,6 +385,7 @@ def test_json_round_trip_keeps_sum_of_weights(
         for k, v in old["method"].items()
         if k not in ("m_step_scale", "anderson", "warmup_dtype")
     }
+    old["model"] = {k: v for k, v in old["model"].items() if k != "latent_regression"}  # 13
     assert FitResult.from_json(json.dumps(old))._sum_weights is None
 
     unweighted = json.loads(fit(res._model, data, method=BAEM(tol=1e-4), se=None).to_json())

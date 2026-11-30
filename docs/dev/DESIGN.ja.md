@@ -715,7 +715,7 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
     （FIPC の固定項目や `a, d` 固定で `g` 自由の 3PL など）のとき、`b_se` / `bk_se` は NaN とする。
 19. **結果の要約表示（`FitResult.summary()` と `FitResult._repr_html_()`）（M4, §2 ④）**:
     `FitResult.summary(*, digits=4)` はモデルと推定種別（`MMLE` / `MAP`）、データ規模とパラメタ数、群情報、
-    収束状況・反復回数・EM 評価回数（0 でなければ SQUAREM 安全装置回数も）、SE 手法、求積格子、対数尤度・対数事後確率・
+    収束状況・反復回数・EM 評価回数（0 でなければ SQUAREM の安全装置回数か Anderson のやり直し回数も）、SE 手法、求積格子、対数尤度・対数事後確率・
     AIC・BIC、潜在分布表、および項目パラメタ表（`b_se` / `bk_se` を含む）を読みやすいプレーンテキストで返す。事前分布が
     有効なときは、AIC / BIC が MLE ではなく MAP 推定値での周辺対数尤度を使う旨を本文に注意文として記載し、描画時に重複した
     `FlexpyirtWarning` を出さない。`FitResult._repr_html_()` は同じ内容を外部リソースなし・ライト／ダーク両対応の素の
@@ -3504,6 +3504,143 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 5. **テスト。** `tests/test_progress.py`: 進捗の有無で推定値が同じこと、状態行と要約行が出ること（通常の EM、SQUAREM、
    EH の SQUAREM、DIF、平行分析）、表示器なしのコールバックが何もしないこと。
 
+## 34. 潜在回帰（#179）
+
+1. **モデル。** 受験者の共変量 $\mathbf x_i\in\mathbb R^C$ について
+   $\theta_i\sim N(\mu+\mathbf x_i^\top\boldsymbol\beta,\ \sigma^2)$（Mislevy, 1985。mirt の
+   `mirt(..., covdata =, formula =)`）。潜在分布の `mean` 行を切片 $\mu$、`var` 行を残差分散 $\sigma^2$ とし、
+   どちらも既定のまま（0 と 1 に固定。全項目が Rasch / PCM なら分散は自由）。mirt も切片を 0、`COV_11` を 1 に
+   固定するので同じ。共変量ごとにパラメタ表に `beta_<名前>` の行（項目 `__latent__`、モデル `Normal`、自由、
+   初期値 0）を足す。共変量は与えられたまま使う。中心化はせず、式の展開もしない（ダミー変数や積の列は利用者が作る）。
+2. **最初の版の範囲。** 単一群・1 次元・`Normal` の潜在分布（`Model._check_latent_regression`）。まだ扱わないのは、
+   多母集団（群ブロック化した E-step、§26 は群ごとに 1 つの事前分布を前提にしている）、多次元、EH・Davidian・混合、
+   `se="sandwich"` / `"crossprod"`、そして母集団の分布を 1 つ必要とする統計量や、共変量なしでデータをコンパイルし直す
+   統計量すべて（項目適合度・受験者適合度、M2、局所依存、JSI、DIF、情報量・信頼性、合計得点の表と `EAPsum`、
+   IRT 等化、シミュレーション、射影）。これらは `SpecificationError` を出す。`FitResult` のメソッドは
+   `_require_no_latent_regression()`、`irt_equate()` / `score_distribution()` / `scale_table()` は各自の
+   `_require_fit()`、残りは `compile_problem()` が止める（共変量のない潜在回帰モデルを拒否する）。`link()` は項目
+   パラメタしか使わないので使える。
+3. **コンパイル。** `fit(..., covariates=)` と `FitResult.score(..., covariates=)` は、宣言した列を持つ
+   DataFrame（またはマッピング）か、その順の `(N, C)` 配列を受け取る（`coerce_covariates`。数値・有限・反応データと
+   同じ行数。ウェイト 0 の行は反応と一緒に除く）。定数の共変量は `IdentificationError`（係数が切片と重なる）。
+   パターン圧縮（§4.1）は (群, 共変量の行のコード, 反応) をキーにするので、共変量も等しい行だけがまとまる。
+   `CompiledProblem` に `covariates (P, C)`（パディング行は 0）、`LatentBlock` に静的な `n_covariates` を足し、
+   群の潜在ベクトルは `(mean, var, beta_1..C)` になる。共変量があるときは群ブロック化した経路を使わない。
+4. **E-step。** 各パターンが自分の事前分布を持ち、群の場合と同じく格子上で正規化する（§15.44）:
+   $\log w_{pq}=\log\operatorname{softmax}_q(b_q+\log\phi(\theta_q;\mu+\mathbf x_p^\top
+   \boldsymbol\beta,\sigma^2))$（`_regression_log_weights`）。これを `_log_joint` で項目の部分に足すので、
+   `marginal_loglik`、`eap`、推算値（細かい格子上）、Hessian による SE はほかに変更が要らない。
+   `ExpectedCounts.n` は群ごとの和 `(G, Q)` ではなく `(P, Q)` の $c_ph_{pq}$ になる。項目の $\bar r$ は変わらない。
+5. **M-step。** 項目はこれまでどおり。潜在の部分
+   $\sum_p\sum_qc_ph_{pq}\log w_{pq}(\mu,\sigma^2,\boldsymbol\beta)$ は `(mean, var, beta)` について §13.1 の
+   マスク付き Newton で最大化する（`_m_step_regression`）。格子上の正規化がなければ Mislevy (1985) の重み付き最小二乗の
+   更新そのもの。正規化を含めると $Q$ の潜在の部分そのものなので EM は単調で、不動点は報告する対数尤度（離散化した
+   周辺尤度）の最大点になる。
+6. **標準誤差。** `information_hessian` は `marginal_loglik` を直接微分する。`information_oakes` は Oakes の恒等式を
+   全微分の形（`_information_oakes_total`、§17.1）で使う。構造化した交差項（`_oakes_cross_hessian`）は群ごとに
+   事前分布が 1 つであることを前提にしているため。両者は丸め誤差の範囲で一致する（テスト済み）。
+7. **スコアリング。** EAP と PV は `_log_joint` を通じて各受験者の事前分布を使う。MAP は
+   $N(\mu+\mathbf x_i^\top\boldsymbol\beta,\sigma^2)$ を連続の事前分布にする（`latent_means`）。ML と WLE は事前分布を
+   使わない。したがって推算値は共変量で条件付けられ、これから計算した群平均や回帰係数が偏らない（Mislevy, 1991;
+   von Davier, Gonzalez & Mislevy, 2009）。`EAPsum` はエラー。
+8. **JSON。** スキーマ版 13 でモデルのキー `latent_regression`（共変量名のリスト）を足した。古いファイルは潜在回帰
+   なしとして読む。共変量の値は保存しない。スコアリングのときに改めて渡す。
+9. **mirt の標準誤差（V62）。** 推定値・対数尤度・EAP / MAP は mirt と一致するが、潜在回帰の SE は一致しない。
+   V62 の 2PL では、$\beta_1,\beta_2$ の SE が mirt の `SE.type = "Oakes"` で 0.0262 と 0.0378（"complete" も同程度）、
+   `"Richardson"` と `"forward"` で 0.0357 と 0.0677、対数尤度の Hessian の逆行列で 0.0371 と 0.0681。
+   推定値のまわりのパラメタで flexpyirt の対数尤度は mirt と $4\times10^{-12}$ 以内で一致するので同じ関数であり、
+   flexpyirt の SE はその有限差分 Hessian による SE と一致する。そこで V62 は SE を mirt の SE とではなく、関数を通じて
+   （mirt でずらした点の対数尤度、有限差分 Hessian）確かめる。
+10. **次の段階。** 多母集団（群ごとの $\boldsymbol\beta$、または共有）、多次元
+    （$\boldsymbol\theta_i\sim N(B^\top\mathbf x_i,\Sigma)$）、調査データ向けの標本ウェイトとクラスタつきのサンドイッチ SE、
+    Rubin の規則で推算値の分析を統合する `pool_plausible_values()`。
+
+## 35. 等化得点の標準誤差、リンクの連鎖と逆リンク（#180）
+
+1. **問題。** `irt_equate()`（§23）は標準誤差を出さず、途中のフォームを介したリンクは手で合成するしかなく、標準誤差も
+   なかった。
+2. **パラメタの関数としての等化得点。** 推定結果の自由パラメタ $\eta_X$（新フォーム）、$\eta_Y$（旧フォーム）とリンク係数
+   $c=(A,B)$ について、等化得点は $e(x)=e(x;\eta_X,\eta_Y,c)$ で、$c=c(\eta_s,\eta_t)$ は $\nabla_cF=0$ を通じてリンクの
+   2 つの推定結果の共通項目パラメタに依存する（§16.5; Ogasawara, 2001）: $\partial c/\partial\eta=-H_{cc}^{-1}H_{c\eta}$
+   （`_linking.linking_jacobians`。`linking_vcov` から切り出した）。`LinkResult._sensitivity` はこの微分を
+   `(fit, free_ids, J)` の組で持ち（標準誤差のある 1 次元のリンク）、`LinkResult._fits` は 2 つの推定結果を持つ。
+3. **推定結果ごとのデルタ法。** `linking.delta_vcov(contributions, n)` は、同じ `FitResult` オブジェクト（等価ではなく
+   同一性）への微分をすべてその推定結果の $\eta$ 全体の勾配 $G_f$ に足し合わせ、$\sum_fG_fV_fG_f^\top$（$V_f$ は
+   `fit.vcov`）を返す。したがって同時推定（`new is old`）、1 つの推定結果の 2 群の間のリンク、連鎖の 2 つのリンクに
+   入るフォームは相関を保ち、異なる推定結果は独立な推定として扱う（`link()` と同じ、§16.5）。微分が 0 でない推定結果に
+   `vcov` がなければ `None`。
+4. **真値等化**（Lord, 1982; Ogasawara, 2001）。フォームを $\eta$ の JAX 関数として組み直す（`equating._form_maker`:
+   自由パラメタは `free_id` で $\eta$ から読む）。解 $\hat\theta_x$ を固定した 1 回の Newton の補正
+   $\theta_x=\hat\theta_x-(\tau_X(\hat\theta_x)-x)/\tau_X'(\hat\theta_x)$ は陰関数の解と同じ微分を持ち、
+   $e(x)=\tau_Y(\theta_x)$。境界の得点（漸近線の間の Kolen–Brennan の補間）は漸近線（$|\theta|=10^8$ で評価）を通じて
+   微分するので、当て推量のないフォームでは最低点の SE は 0、最高点の SE も 0。
+5. **観測得点等化**（Ogasawara, 2003）。合成分布は Lord–Wingersky 再帰を通じて微分する。新しい母集団の節点はリンクと
+   ともに動き（自分の尺度の節点の $A\theta+B$）、その重みと古い母集団の格子は固定する。等パーセンタイルの段階は
+   `_equating.equipercentile_at` で、推定値で見つけた区間（`equipercentile_indices`）を固定した同じ式なので、その中では
+   等化得点は分布の有理関数になる。
+6. **組み合わせ。** `irt_equate(..., se=True)` は等化得点の $(\eta_X,\eta_Y,c)$ についての `jax.jacrev` をとり、$c$ の
+   部分をリンクの $J$ で写して `delta_vcov` を呼ぶ。表に `equated_se` が加わる。リンクに微分がない（手で作った
+   `LinkResult`、標準誤差のないリンク）か、推定結果に `vcov` がなければ `SpecificationError`。
+7. **求積の重みは固定。** `link()` の標準誤差や equateIRT と同じく、母集団の潜在分布の重みは既知として扱う。推定した
+   潜在分布の平均・分散があるとき、そのばらつきを含めない（正しいモデルのもとでリンク係数には 1 次まで厳密、§16.5。
+   観測得点等化では一般にはそうでない）。後の版で重みを潜在パラメタを通じて微分するかもしれない。
+8. **連鎖**（`link_chain(links)`; Kolen & Brennan, 2014, §6.4; Battauz, 2013）。リンクはつながっていなければならない
+   （あるリンクの目標の推定結果オブジェクトと群が次のリンクの元）。まとめた $(A,B)$ は `_compose`
+   （$(A,B)\leftarrow(A_kA,\,A_kB+B_k)$ の `lax.scan`）、各リンクの係数についてのその微分は `jax.jacobian` から求め、
+   連鎖の `_sensitivity` は各リンクの $J$ にそれを左から掛けたもの。`delta_vcov` で `vcov` を得る。結果は
+   `criterion` が NaN、`converged` が論理積、`n_iter` が和、`grad_norm` が最大、`items` が最初のフォームの項目を最後の
+   尺度に変換したもの、要約用に `_n_links` を持つ `LinkResult`。
+9. **逆リンク**（`LinkResult.inverse()`）: $(1/A,-B/A)$。その微分
+   $\begin{pmatrix}-1/A^2&0\\B/A^2&-1/A\end{pmatrix}$ を `vcov` と各 $J$ に掛ける。目的関数を逆向きに最小化する
+   `link(target, source)` と違い、ちょうど逆になる。equateIRT との比較に要る（リンク `test1.test2` についての
+   `score()` は test2 の得点を test1 の得点に変換する。V63）。
+10. **ここではしないこと。** 複数フォームの同時リンキング（Haberman, 2009; Battauz, 2017。参照実装は equateMultiple
+    パッケージ）、`scale_table()` の標準誤差、多次元のリンク。#180 は 1 つ目のために開いたままにする。
+11. **照合（V63）。** equateIRT の `est2pl` のフォーム test1〜test3 と共分散行列: 30 点 Gauss–Hermite 格子上の直接の
+    Haebara と Stocking–Lord のリンク、連鎖 test1 → test3、TSE と OSE の `score(se = TRUE)`。係数と共分散は
+    $\sim10^{-9}$、等化得点は $\sim10^{-9}$、SE は相対 $\sim4\times10^{-9}$ で一致（TSE の最高点は 0 に対し equateIRT は
+    $4\times10^{-15}$）。内部では、SE が全体（推定結果 → リンク → 等化）の中心差分と $10^{-4}$ で一致する
+    （`tests/test_equating_se.py`）。
+
+## 36. パラメトリック・ノンパラメトリックなブートストラップ（#181）
+
+1. **目的。** 漸近共分散に頼らない標準誤差と区間、派生量（効果量、分類の指標）のブートストラップ分布、参照分布が
+   分からないか実装していない適合度統計量（双因子・Davidian・混合モデルの M2、Q3 など）の $p$ 値。
+2. **API。** `FitResult.bootstrap(data, *, n_replicates=200, key, kind="parametric", group=None,
+   item_names=None, statistic=None, level=0.95, batch_size=None)` → `BootstrapResult`（`flexpyirt.bootstrap`）。
+   `data` は推定に使ったデータ（同じ行数）で、群の大きさ、欠測、ノンパラメトリックでは再抽出する行を決める。
+   `key` は必須（推算値と同じく、大域的な乱数状態を使わない）。
+3. **反復データ。**
+   - `"parametric"`: `simulate_responses(res, n_obs=<群の大きさ>, key=k_b)`。各群の生成値をその群の行に元の順で
+     入れ、元の欠測のセルを NaN にする。したがって潜在分布の族や多次元モデルは `simulate_responses` と同じく扱える。
+   - `"nonparametric"`: 各群の中で行を復元抽出する（群の大きさは固定。`boot.mirt()` がすべての群があることを確かめる
+     のと同じ趣旨）。元のデータを一度だけコンパイルし、反復はパターンの度数だけを変える
+     （`counts[p] = 再抽出した行のうちパターン p のものの数`）。反復は `CompiledProblem` のほかの葉をすべて共有する。
+4. **推定。** 推定結果のパラメタ表を `value = estimate` にして使い（固定値・等値・事前分布・範囲はそのまま、初期値は
+   推定値）、`BAEM` も推定結果のもの。パラメトリックの反復は別々にコンパイルし、度数 0 の行で共通の行数まで埋める
+   （`_pad_problem`。`pad_patterns` と同じ、§4.1）。そのうえで `_batch.stack_problems` と `run_batch` でまとめて推定する
+   （§30）。積み重ねられない場合（群ブロック化した問題、§26、または `float32` のウォームアップ）は 1 つずつ `_run_em`
+   で推定する。あるカテゴリがまったく出ない（または全員欠測の項目がある）パラメトリックの反復は `prepare()` で
+   `SpecificationError` になり、収束しなかった反復と同じく未収束として記録する。その数は `FlexpyirtWarning` で知らせ、
+   すべての要約から除く。
+5. **統計量。** `statistic(fit, data)`。反復を標準誤差なしの `FitResult`（`fit._finish(..., se=None)`、警告は抑える）
+   と、反復の反応（欠測は NaN の DataFrame）で呼ぶ。データの引数があるので、データに基づく統計量（M2、Q3、S-X2、
+   受験者適合度）が使える。`FitResult` はデータを持たない。
+6. **要約。** `replicates`（B × 自由パラメタ。ラベルは `item.param`、`latent.param`、多母集団では群が先頭）、
+   `parameters`（推定結果の `estimate` と `se`、`boot_mean`、収束した反復の標準偏差（ddof 1）の `boot_se`、`bias`、
+   パーセンタイル区間の `lower` / `upper`）、`interval(level)`、`p_value(alternative)`:
+   $p=(1+\#\{T^*_b\ge T\})/(1+B)$（Davison & Hinkley, 1997, 式 4.11）、`"less"`、`"two_sided"` は
+   $\min(1,2\min(p_\ge,p_\le))$。
+7. **未対応。** 標本ウェイトのある推定結果（反復には標本設計が要る。`SpecificationError`）、双因子・two-tier
+   モデル（まだ）。偏り補正（BCa）区間とジャックナイフは追加の候補。
+8. **照合（V64）。** (a) mirt の `boot.mirt()`（2000 反復）と flexpyirt のノンパラメトリック・ブートストラップ
+   （2000 反復）（欠測のある 2PL、GRM）。どちらも乱数によるので、許容誤差はモンテカルロ誤差から決める。
+   (b) パラメトリック・ブートストラップによる M2 検定の第 1 種の誤りのシミュレーション研究
+   （`validation/simulation/bootstrap_type1.py`）。(c) 単体テスト: 同じキーで同じ反復、ノンパラメトリックの反復が
+   再抽出したデータへの `fit()` と一致、パラメトリックの反復が欠測のセルを保つ、反復の頑健なばらつきが Oakes SE と
+   一致。結果: (a) SE の最大差は 6.3% と 4.7%、比の平均は 1.005 と 0.991。(b) 棄却率は 0.05 で 0.050、0.10 で 0.065
+   （200 データ）。0.05 より上ではやや保守的（VALIDATION.md V64）。
+
 ## 37. 一般の Wald 検定とプロファイル尤度区間（#182）
 
 1. **名前。** `FitResult.free_parameter_names` は自由パラメタを `free_id` の順（`vcov` の行）に名付ける: `item.param`、
@@ -3557,6 +3694,7 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 - Asparouhov, T. (2005). Sampling weights in latent variable modeling. *Structural Equation Modeling*, 12(3), 411–434.
 - Auerswald, M., & Moshagen, M. (2019). How to determine the number of factors to retain in exploratory factor analysis: A comparison of extraction methods under realistic conditions. *Psychological Methods*, 24(4), 468–491.
 - Barton, M. A., & Lord, F. M. (1981). An upper asymptote for the three-parameter logistic item-response model. *ETS Research Report Series*, RR-81-20.
+- Battauz, M. (2013). IRT test equating in complex linkage plans. *Psychometrika*, 78(3), 464–480.
 - Benjamini, Y., & Hochberg, Y. (1995). Controlling the false discovery rate: A practical and powerful approach to multiple testing. *JRSS B*, 57(1), 289–300.
 - Berndt, E. R., Hall, B. H., Hall, R. E., & Hausman, J. A. (1974). Estimation and inference in nonlinear structural models. *Annals of Economic and Social Measurement*, 3(4), 653–665.
 - Bertsekas, D. P. (1982). Projected Newton methods for optimization problems with simple constraints. *SIAM Journal on Control and Optimization*, 20(2), 221–246.
@@ -3581,13 +3719,15 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 - Chen, W.-H., & Thissen, D. (1997). Local dependence indexes for item pairs using item response theory. *Journal of Educational and Behavioral Statistics*, 22(3), 265–289.
 - Christensen, K. B., Makransky, G., & Horton, M. (2017). Critical values for Yen's Q3: Identification of local dependence in the Rasch model using residual correlations. *Applied Psychological Measurement*, 41(3), 178–194.
 - Cohen, J. (1960). A coefficient of agreement for nominal scales. *Educational and Psychological Measurement*, 20(1), 37–46.
-- Venzon, D. J., & Moolgavkar, S. H. (1988). A method for computing profile-likelihood-based confidence intervals. *Applied Statistics*, 37(1), 87–94.
 - von Davier, M. (2005). *A general diagnostic model applied to language testing data* (ETS Research Report RR-05-16). Educational Testing Service.
+- von Davier, M., Gonzalez, E., & Mislevy, R. J. (2009). What are plausible values and why are they useful? *IERI Monograph Series*, 2, 9–36.
+- Davison, A. C., & Hinkley, D. V. (1997). *Bootstrap Methods and Their Application*. Cambridge University Press.
 - Devroye, L. (1986). *Non-Uniform Random Variate Generation*. Springer.
 - Drasgow, F., & Lissak, R. I. (1983). Modified parallel analysis: A procedure for examining the latent dimensionality of dichotomously scored item responses. *Journal of Applied Psychology*, 68(3), 363–373.
 - Drasgow, F., Levine, M. V., & Williams, E. A. (1985). Appropriateness measurement with polychotomous item response models and standardized indices. *British Journal of Mathematical and Statistical Psychology*, 38(1), 67–86.
 - Drezner, Z., & Wesolowsky, G. O. (1990). On the computation of the bivariate normal integral. *Journal of Statistical Computation and Simulation*, 35(1–2), 101–107.
 - Edwards, M. C., Houts, C. R., & Cai, L. (2018). A diagnostic procedure to detect departures from local independence in item response theory models. *Psychological Methods*, 23(1), 138–149.
+- Efron, B., & Tibshirani, R. J. (1993). *An Introduction to the Bootstrap*. Chapman & Hall.
 - Firth, D. (1993). Bias reduction of maximum likelihood estimates. *Biometrika*, 80(1), 27–38.
 - Froelich, A. G., & Habing, B. (2008). Conditional covariance-based subtest selection for DIMTEST. *Applied Psychological Measurement*, 32(2), 138–155.
 - Garrido, L. E., Abad, F. J., & Ponsoda, V. (2013). A new look at Horn's parallel analysis with ordinal variables. *Psychological Methods*, 18(4), 454–474.
@@ -3633,6 +3773,7 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 - Livingston, S. A., & Lewis, C. (1995). Estimating the consistency and accuracy of classifications based on test scores. *Journal of Educational Measurement*, 32(2), 179–197.
 - Lord, F. M. (1980). *Applications of Item Response Theory to Practical Testing Problems*. Erlbaum.
 - Lord, F. M. (1980). *Applications of Item Response Theory to Practical Testing Problems*. Lawrence Erlbaum.
+- Lord, F. M. (1982). Standard error of an equating by item response theory. *Applied Psychological Measurement*, 6(4), 463–472.
 - Lord, F. M., & Wingersky, M. S. (1984). Comparison of IRT true-score and equipercentile observed-score "equatings." *Applied Psychological Measurement*, 8(4), 453–461.
 - Lorenzo-Seva, U., Timmerman, M. E., & Kiers, H. A. L. (2011). The Hull method for selecting the number of common factors. *Multivariate Behavioral Research*, 46(2), 340–364.
 - Louis, T. A. (1982). Finding the observed information matrix when using the EM algorithm. *JRSS B*, 44, 226–233.
@@ -3646,6 +3787,7 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 - McLachlan, G. J., & Peel, D. (2000). *Finite Mixture Models*. Wiley.
 - Meade, A. W. (2010). A taxonomy of effect size measures for the differential functioning of items and scales. *Journal of Applied Psychology*, 95(4), 728–743.
 - Mislevy, R. J. (1984). Estimating latent distributions. *Psychometrika*, 49(3), 359–381.
+- Mislevy, R. J. (1985). Estimation of latent group effects. *Journal of the American Statistical Association*, 80(392), 993–997.
 - Mislevy, R. J. (1986). Bayes modal estimation in item response models. *Psychometrika*, 51, 177–195.
 - Mislevy, R. J. (1991). Randomization-based inference about latent variables from complex samples. *Psychometrika*, 56(2), 177–196.
 - Muraki, E. (1992). A generalized partial credit model: Application of an EM algorithm. *Applied Psychological Measurement*, 16, 159–176.
@@ -3654,6 +3796,7 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 - Oakes, D. (1999). Direct calculation of the information matrix via the EM algorithm. *JRSS B*, 61, 479–482.
 - Oehlert, G. W. (1992). A note on the delta method. *The American Statistician*, 46(1), 27–29.
 - Ogasawara, H. (2001). Standard errors of item response theory equating/linking by response function methods. *Applied Psychological Measurement*, 25(1), 53–67.
+- Ogasawara, H. (2003). Asymptotic standard errors of IRT observed-score equating methods. *Psychometrika*, 68(2), 193–211.
 - Olsson, U. (1979). Maximum likelihood estimation of the polychoric correlation coefficient. *Psychometrika*, 44(4), 443–460.
 - Orlando, M., & Thissen, D. (2000). Likelihood-based item-fit indices for dichotomous item response theory models. *Applied Psychological Measurement*, 24(1), 50–64.
 - Orlando, M., & Thissen, D. (2003). Further investigation of the performance of S-X2: An item fit index for use with dichotomous item response theory models. *Applied Psychological Measurement*, 27(4), 289–298.
@@ -3697,9 +3840,11 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 - Thissen, D., Cai, L., & Bock, R. D. (2010). The nominal categories item response model. In M. L. Nering & R. Ostini (Eds.), *Handbook of Polytomous Item Response Theory Models* (pp. 43–75). Routledge.
 - Thissen, D., Pommerich, M., Billeaud, K., & Williams, V. S. L. (1995). Item response theory for scores on tests including polytomous items with ordered responses. *Applied Psychological Measurement*, 19(1), 39–49.
 - Thissen, D., Steinberg, L., & Wainer, H. (1993). Detection of differential item functioning using the parameters of item response models. In P. W. Holland & H. Wainer (Eds.), *Differential Item Functioning* (pp. 67–113). Erlbaum.
+- Tollenaar, N., & Mooijaart, A. (2003). Type I errors and power of the parametric bootstrap goodness-of-fit test: Full and limited information. *British Journal of Mathematical and Statistical Psychology*, 56(2), 271–288.
 - Varadhan, R., & Roland, C. (2008). Simple and globally convergent methods for accelerating the convergence of any EM algorithm. *Scand. J. Statist.*, 35, 335–353.
 - Velicer, W. F. (1976). Determining the number of components from the matrix of partial correlations. *Psychometrika*, 41(3), 321–327.
 - Velicer, W. F., Eaton, C. A., & Fava, J. L. (2000). Construct explication through factor or component analysis: A review and evaluation of alternative procedures for determining the number of factors or components. In R. D. Goffin & E. Helmes (Eds.), *Problems and Solutions in Human Assessment* (pp. 41–71). Kluwer.
+- Venzon, D. J., & Moolgavkar, S. H. (1988). A method for computing profile-likelihood-based confidence intervals. *Applied Statistics*, 37(1), 87–94.
 - Volkova, A. Y. (1996). A refinement of the central limit theorem for sums of independent random indicators. *Theory of Probability and Its Applications*, 40(4), 791–794.
 - Wald, A. (1943). Tests of statistical hypotheses concerning several parameters when the number of observations is large. *Transactions of the American Mathematical Society*, 54(3), 426–482.
 - Wang, C. (2015). On latent trait estimation in multidimensional compensatory item response models. *Psychometrika*, 80(2), 428–449.

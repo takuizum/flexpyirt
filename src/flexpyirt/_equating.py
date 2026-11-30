@@ -23,6 +23,7 @@ __all__ = [
     "Form",
     "FormFamily",
     "equipercentile",
+    "equipercentile_at",
     "form_information",
     "form_probs",
     "percentile_rank",
@@ -297,3 +298,56 @@ def equipercentile(new_probabilities: np.ndarray, old_probabilities: np.ndarray)
         lower = (p - extended[i_lower + 1]) / (extended[i_lower + 2] - extended[i_lower + 1])
     lower = np.where(at_bottom, -0.5, lower + i_lower + 0.5)
     return np.asarray(0.5 * (upper + lower), dtype=np.float64)
+
+
+def equipercentile_indices(
+    new_probabilities: np.ndarray, old_probabilities: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Return the intervals of :func:`equipercentile` for :func:`equipercentile_at` (§35).
+
+    The result is ``(i_upper, at_top, i_lower, at_bottom)``.
+    """
+    f = np.asarray(new_probabilities, dtype=np.float64)
+    g = np.asarray(old_probabilities, dtype=np.float64)
+    p = percentile_rank(f / f.sum())
+    cumulative = np.cumsum(g / g.sum())
+    cumulative[-1] = 1.0
+    n_old = g.size
+    first_above = np.searchsorted(cumulative, p, side="right")
+    at_top = first_above >= n_old
+    i_upper = np.minimum(first_above, n_old - 1)
+    last_below = np.searchsorted(cumulative, p, side="left") - 1
+    at_bottom = p <= 0.0
+    i_lower = np.clip(last_below, -1, n_old - 2)
+    return i_upper, at_top, i_lower, at_bottom
+
+
+def equipercentile_at(
+    new_probabilities: Array,
+    old_probabilities: Array,
+    i_upper: np.ndarray,
+    at_top: np.ndarray,
+    i_lower: np.ndarray,
+    at_bottom: np.ndarray,
+) -> Array:
+    r""":func:`equipercentile` in JAX with its intervals held fixed (DESIGN.md §35).
+
+    Within the intervals found at the estimates (:func:`equipercentile_indices`) the equated
+    scores are rational functions of the two distributions, so this gives their derivatives for
+    the delta method (Ogasawara, 2003); its values equal :func:`equipercentile`'s.
+    """
+    f = new_probabilities / jnp.sum(new_probabilities)
+    g = old_probabilities / jnp.sum(old_probabilities)
+    cumulative_f = jnp.cumsum(f)
+    p = jnp.concatenate([jnp.zeros(1, dtype=f.dtype), cumulative_f[:-1]]) + 0.5 * f
+    cumulative = jnp.cumsum(g).at[-1].set(1.0)
+    extended = jnp.concatenate([jnp.zeros(1, dtype=g.dtype), cumulative])
+    n_old = g.shape[0]
+    # Guard the denominators of the masked branches so their derivatives stay finite.
+    den_u = extended[i_upper + 1] - extended[i_upper]
+    upper = (p - extended[i_upper]) / jnp.where(at_top | (den_u <= 0.0), 1.0, den_u)
+    upper = jnp.where(at_top, n_old - 0.5, upper + i_upper - 0.5)
+    den_l = extended[i_lower + 2] - extended[i_lower + 1]
+    lower = (p - extended[i_lower + 1]) / jnp.where(at_bottom | (den_l <= 0.0), 1.0, den_l)
+    lower = jnp.where(at_bottom, -0.5, lower + i_lower + 0.5)
+    return 0.5 * (upper + lower)
