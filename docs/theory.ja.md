@@ -173,6 +173,12 @@ $\operatorname{logit}$ / $\log$ 尺度で作り、1 反復あたりの EM の評
 正規分布の近くでは Davidian 曲線や混合正規の形のパラメタはほとんど決まらず、正規モデルに対する尤度比検定は
 通常の $\chi^2$ 分布に従わない。モデルの比較には AIC / BIC を使う。
 
+**潜在回帰**（Mislevy, 1985）は、母集団の分布 1 つの代わりに、受験者ごとの分布
+$\theta_i\sim N(\mu+\mathbf x_i^\top\boldsymbol\beta,\sigma^2)$ を使う（$\mathbf x_i$ は受験者の共変量）。E-step は
+各受験者の事前分布の格子上の重みを使い、M-step は $\sum_i\sum_q h_{iq}\log w_{iq}(\mu,\sigma^2,\boldsymbol\beta)$、
+つまり事後分布の共変量への重み付き回帰を最大化する。このモデルの事後分布から引いた推算値は共変量で条件付けられて
+いるので、それを使った二次分析が偏らない（Mislevy, 1991）。
+
 ガイド: [8 節](guide.ja.md#8-潜在分布と識別性)。
 
 ## 6. 多母集団と FIPC
@@ -554,6 +560,7 @@ $\sum_{ab}n_{ab}\log\pi_{ab}(\rho)$ を最大化する。$\pi_{ab}$ はセル $(
 - Maydeu-Olivares, A., & Joe, H. (2006). Limited information goodness-of-fit testing in multidimensional contingency tables. *Psychometrika*, 71, 713–732.
 - Meade, A. W. (2010). A taxonomy of effect size measures for the differential functioning of items and scales. *Journal of Applied Psychology*, 95(4), 728–743.
 - Mislevy, R. J. (1984). Estimating latent distributions. *Psychometrika*, 49, 359–381.
+- Mislevy, R. J. (1985). Estimation of latent group effects. *Journal of the American Statistical Association*, 80(392), 993–997.
 - Mislevy, R. J. (1986). Bayes modal estimation in item response models. *Psychometrika*, 51, 177–195.
 - Mislevy, R. J. (1991). Randomization-based inference about latent variables from complex samples. *Psychometrika*, 56, 177–196.
 - Muraki, E. (1992). A generalized partial credit model: Application of an EM algorithm. *Applied Psychological Measurement*, 16, 159–176.

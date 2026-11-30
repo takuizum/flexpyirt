@@ -252,6 +252,13 @@ small or absent in typical use, but you may see them when comparing the two prog
   flexpyirt is compared with an independent R computation of its formulas, and R code with mirt's
   conventions reproduces mirt's `M2()`; a simulation confirms that flexpyirt's statistic follows
   its reference $\chi^2$ distribution with MCAR missing responses.
+- **Latent-regression standard errors.** For a latent regression (`covdata =`, `formula =`),
+  the estimates, log-likelihood and EAP / MAP scores agree with mirt, but the standard errors do
+  not. mirt's `SE.type = "Oakes"` understates them (in a tested 2PL, the coefficient SEs were
+  about 30–45% smaller than the inverse Hessian of mirt's own log-likelihood), and its numerical
+  SEs differ by up to 4%. flexpyirt's log-likelihood equals mirt's at parameter values around
+  the estimates, and its SEs equal those from a finite-difference Hessian of that function, so
+  flexpyirt is checked through the log-likelihood instead of mirt's SEs.
 - **Multidimensional ML scoring.** When one dimension of an ML estimate diverges, flexpyirt reports
   $\pm\infty$ with SE NaN, whereas mirt can stop near its bound ($|\theta|\approx20$) with SE 0.
 

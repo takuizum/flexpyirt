@@ -43,8 +43,8 @@ JAX なしでインストールでき（`pip install flexpyctt`）、64 ビッ�
 
 ```text
 fit(spec, data, *, group=None, table=None, item_names=None, method=None,
-    quadrature=None, se="oakes", weights=None, cluster=None, n_starts=1,
-    start_scale=0.5, key=None, progress=False) -> FitResult
+    quadrature=None, se="oakes", weights=None, cluster=None, covariates=None,
+    n_starts=1, start_scale=0.5, key=None, progress=False) -> FitResult
 ```
 
 Bock–Aitkin EM による周辺最尤推定（事前分布を付けた場合は Bayes modal / MAP 推定。Bock & Aitkin, 1981）。
@@ -61,6 +61,7 @@ Bock–Aitkin EM による周辺最尤推定（事前分布を付けた場合は
 | `se` | `"oakes"` / `"hessian"` / `"sandwich"` / `"crossprod"` / `None` | 標準誤差の計算方法: 観測情報行列の逆行列（`"oakes"`・`"hessian"`）、パターンごとのスコアのクロス積の逆行列（`"crossprod"`。mirt の `SE.type = "crossprod"`）、ロバストなサンドイッチ共分散（`"sandwich"`。mirt の `SE.type = "sandwich"`）。どれも MAP 時は事前分布の Hessian を含む。`weights` があるとき、`"sandwich"` は標本設計に基づく共分散 $H^{-1}(\sum_i w_i^2 s_i s_i^\top)H^{-1}$、`"crossprod"` は（mirt と同じく）$\sum_i w_i s_i s_i^\top$ を使う。`"sandwich"`・`"crossprod"` は `DavidianCurve`・`NormalMixture`、双因子・two-tier モデルでは `SpecificationError`。`None` なら計算しない |
 | `weights` | 配列（長さ = 行数）, 任意 | 標本ウェイト。有限で非負の数（mirt の `survey.weights`）。推定値は $\sum_i w_i\log L_i$ を最大化する。ウェイトは与えられたまま使う（再スケールしない）。ウェイト 0 の行は無視する。整数ウェイトは行の繰り返しと同じ。このとき `se="oakes"` / `"hessian"` / `"crossprod"` は重み付き情報行列の逆行列を推定し、度数ウェイトでのみ正しく、標本ウェイトでは正しくない（`FlexpyirtWarning` で知らせる）。`se="sandwich"` を使う |
 | `cluster` | 配列（長さ = 行数）, 任意 | 各行のクラスタのラベル（学校など）。ハッシュ可能な値なら何でもよい。クラスタロバストなサンドイッチに使う（`se="sandwich"` のときだけ。それ以外は `SpecificationError`）。重み付きスコアをクラスタ内で合計し、中央の行列を $\frac{G}{G-1}\sum_c u_c u_c^\top$ とする。クラスタは 2 つ以上必要 |
+| `covariates` | DataFrame / 2 次元配列, 任意 | [`Model.with_latent_regression`](#modelwith_latent_regression) で宣言した潜在回帰の、受験者の共変量。宣言した列を持つ DataFrame か、その順に列を並べた `(N, C)` 配列。数値で有限。潜在回帰のモデルでは必須で、それ以外ではエラー。`se` は `"oakes"`、`"hessian"`、`None` のみ |
 | `n_starts` | int, 既定 1 | 初期値の数。初期値 1 は通常の初期値で、初期値 $2..M$ は各自由パラメタに制約のない尺度（境界がなければそのまま、境界が 1 つならその距離の $\log$、2 つの境界の間なら $\operatorname{logit}$）で $N(0, s^2)$ のノイズを加える。すべての初期値をまとめて推定し、収束した初期値のうち対数事後が最も高いものを結果とする（丸め誤差の範囲の同点は番号の小さい初期値）。`FitResult.starts` に一覧がある |
 | `start_scale` | float, 既定 0.5 | 初期値の摂動の標準偏差 $s$ |
 | `key` | JAX の PRNG キー, 任意 | 初期値の摂動のキー（例: `jax.random.key(0)`）。`n_starts > 1` のとき必須 |
@@ -131,7 +132,8 @@ Jupyter ノートブックでは `FitResult._repr_html_()` が同じ内容を外
 #### `FitResult.score`
 
 ```text
-score(data, *, method="EAP", group=None, item_names=None, key=None, n_draws=5) -> DataFrame
+score(data, *, method="EAP", group=None, item_names=None, key=None, n_draws=5,
+      covariates=None) -> DataFrame
 ```
 
 推定済みモデルで回答者を採点する（[ユーザーガイド 7 節](guide.ja.md#7-スコアリング)）。`"EAPsum"` 以外の手法では
@@ -145,6 +147,7 @@ score(data, *, method="EAP", group=None, item_names=None, key=None, n_draws=5) -
 | `item_names` | list[str]（任意） | `data` が配列のときの列名 |
 | `key` | `jax.Array`（任意） | 明示的な JAX PRNG キー（`jax.random.key()` または `jax.random.PRNGKey()`）。`method="PV"` では必須、他の手法では `None` |
 | `n_draws` | int | `method="PV"` で回答者ごとに抽出する plausible values の個数（既定 `5`、1 以上の整数） |
+| `covariates` | DataFrame / 2 次元配列, 任意 | 潜在回帰のモデルでの各回答者の共変量（そのモデルでは必須）。`"EAP"`、`"MAP"`、`"PV"` は各回答者の事前分布 $N(\mu+\mathbf x_i^\top\boldsymbol\beta,\sigma^2)$ を使うので、推算値は共変量で条件付けられる。`"EAPsum"` は使えない |
 
 **戻り値**: 回答者 1 行ずつの `DataFrame`（`data` が DataFrame ならその index を引き継ぐ）。1 次元モデルでは
 `"EAP"`, `"MAP"`, `"ML"`, `"WLE"`, `"EAPsum"` が `theta`, `se` 列、`"PV"` が `pv1`…`pv{n_draws}` 列。多次元モデルでは
@@ -540,6 +543,21 @@ model.with_latent(dist) -> Model
 ```
 
 単一群モデルの潜在分布を `Normal`・`EmpiricalHistogram`・`DavidianCurve`・`NormalMixture`（1 次元モデルのみ）で指定する。多母集団モデルでは使えない（`with_groups()` で指定する）。
+
+#### `Model.with_latent_regression`
+
+```text
+model.with_latent_regression(covariates) -> Model
+```
+
+潜在特性を受験者の共変量に回帰させる: $\theta_i\sim N(\mu+\mathbf x_i^\top\boldsymbol\beta,\sigma^2)$
+（Mislevy, 1985。mirt の `covdata =` / `formula =`）。`covariates` は共変量名を順に並べたもの。共変量ごとに
+パラメタ表に自由な行 `beta_<名前>` が、`FitResult.latent` に列が加わる。潜在分布の `mean`（切片）と `var`
+（残差分散）は既定のまま。値は `fit(..., covariates=)` と `FitResult.score(..., covariates=)` に渡す。与えたまま
+使う（中心化も式の展開もしない）。単一群・1 次元・`Normal` の潜在分布のモデルのみ（[ガイド 8 節](guide.ja.md#潜在回帰背景変数)）。
+
+**例外**: `SpecificationError`（共変量がない・重複している、多母集団、多次元、`Normal` 以外の潜在分布）。定数の
+共変量では `fit()` が `IdentificationError` を出す。
 
 #### `Model.with_groups`
 

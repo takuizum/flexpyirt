@@ -27,6 +27,7 @@ from flexpyirt import (
 )
 from flexpyirt._compile import (
     LATENT_ITEM,
+    coerce_covariates,
     coerce_groups,
     coerce_responses,
     compile_problem,
@@ -425,6 +426,13 @@ class FitResult:
                 "the statistic and its reference distribution are defined for unweighted data."
             )
 
+    def _require_no_latent_regression(self, what: str) -> None:
+        """Raise for a latent-regression fit (statistics not yet defined for it; DESIGN.md §34)."""
+        if self._model.has_latent_regression:
+            raise SpecificationError(
+                f"{what} is not available for latent-regression models yet (DESIGN.md §34)."
+            )
+
     def _data_label(self) -> str:
         n_items = len(self._model.item_names)
         weighted = ""
@@ -603,6 +611,7 @@ class FitResult:
         item_names: list[str] | None = None,
         key: Array | None = None,
         n_draws: int = 5,
+        covariates: Any = None,
     ) -> pd.DataFrame:
         r"""Score respondents on the fitted model.
 
@@ -657,6 +666,13 @@ class FitResult:
             ``None`` for deterministic methods.
         n_draws : int, default 5
             Number of plausible values per respondent when ``method="PV"`` (must be ``>= 1``).
+        covariates : DataFrame or array-like, optional
+            Latent-regression covariates of each respondent (required for a model from
+            :meth:`Model.with_latent_regression`, as in :func:`fit`). ``"EAP"``, ``"MAP"`` and
+            ``"PV"`` then use each respondent's own prior
+            :math:`N(\mu+\mathbf x_i^\top\boldsymbol\beta,\sigma^2)`, so the plausible values
+            are conditioned on the covariates (Mislevy, 1991; DESIGN.md §34). ``"EAPsum"`` is not
+            available for these models.
 
         Returns
         -------
@@ -699,6 +715,11 @@ class FitResult:
                 "multimodal, so the posterior mode need not be unique); use method='EAP', 'ML', "
                 "'WLE', or 'PV'."
             )
+        if method == "EAPsum" and self._model.has_latent_regression:
+            raise SpecificationError(
+                "method='EAPsum' is not available for latent-regression models: the summed-score "
+                "table needs one population latent distribution (DESIGN.md §34)."
+            )
         if method == "EAPsum" and (
             self._model.is_multidimensional
             or self._model.is_empirical_histogram
@@ -736,8 +757,15 @@ class FitResult:
             )
         y = coerce_responses(data, self._model, item_names=item_names)
         codes, _ = coerce_groups(group, self._model, y.shape[0], require_all=False)
+        x = coerce_covariates(covariates, self._model, y.shape[0])
         compiled = compile_problem(
-            self._model, y, codes, self.parameters, self._quadrature, eh_weights=self._eh_weights
+            self._model,
+            y,
+            codes,
+            self.parameters,
+            self._quadrature,
+            eh_weights=self._eh_weights,
+            covariates=x,
         )
         eta = jnp.asarray(self._eta)
         n = compiled.n_patterns
@@ -888,6 +916,7 @@ class FitResult:
             multidimensional models or a ``method`` other than EAP, MAP, ML or WLE.
         """
         check_x64()
+        self._require_no_latent_regression("item_fit()")
         self._require_unweighted("item_fit()")
         stats = _check_statistics(statistics, _ITEM_FIT_STATISTICS, "item_fit()")
         table = None
@@ -1053,6 +1082,7 @@ class FitResult:
             ``"lz_star"`` with ``method="EAP"``.
         """
         check_x64()
+        self._require_no_latent_regression("person_fit()")
         stats = _check_statistics(statistics, _PERSON_FIT_STATISTICS, "person_fit()")
         if "lz_star" in stats and method not in _LZ_STAR_CORRECTION:
             raise SpecificationError(
@@ -1291,6 +1321,7 @@ class FitResult:
         from flexpyirt.dimensionality import LocalDependenceResult
 
         check_x64()
+        self._require_no_latent_regression("local_dependence()")
         self._require_unweighted("local_dependence()")
         model = self._model
         y = coerce_responses(data, model, item_names=item_names)
@@ -1462,6 +1493,7 @@ class FitResult:
         from flexpyirt.errors import ConvergenceWarning
 
         check_x64()
+        self._require_no_latent_regression("jsi()")
         self._require_unweighted("jsi()")
         model = self._model
         if (
@@ -1674,6 +1706,7 @@ class FitResult:
             that nobody answered (in some group).
         """
         check_x64()
+        self._require_no_latent_regression("m2()")
         self._require_unweighted("m2()")
         model = self._model
         if model.is_reduced:
