@@ -15,7 +15,7 @@ import jax
 import jax.numpy as jnp
 from jax import Array
 
-from flexpyirt._core import CompiledProblem, FamilyBlock, _expand, _log_joint, eap
+from flexpyirt._core import CompiledProblem, FamilyBlock, _expand, _log_joint, eap, latent_means
 from flexpyirt.items import ItemKernel, NominalKernel
 
 __all__ = [
@@ -381,11 +381,12 @@ def map_scores(prob: CompiledProblem, eta: Array) -> tuple[Array, Array]:
     theta0, _ = eap(prob, eta)
     xi_list = _expand_items(prob, eta)
     lat = _expand_latent(prob, eta)
+    # Each pattern's prior mean: its group's, plus x_p'beta under a latent regression (§34).
+    means = latent_means(prob, eta)
     neg_inf = jnp.asarray(-jnp.inf, dtype=theta0.dtype)
     pos_inf = jnp.asarray(jnp.inf, dtype=theta0.dtype)
 
-    def solve_one(y_p: Array, g_p: Array, t0: Array) -> tuple[Array, Array]:
-        mu = lat[g_p, 0]
+    def solve_one(y_p: Array, g_p: Array, t0: Array, mu: Array) -> tuple[Array, Array]:
         var = lat[g_p, 1]
 
         def objective(t: Array) -> Array:
@@ -397,7 +398,7 @@ def map_scores(prob: CompiledProblem, eta: Array) -> tuple[Array, Array]:
         se = jnp.where(ok_h, 1.0 / jnp.sqrt(jnp.where(ok_h, -h, 1.0)), jnp.nan)
         return theta_hat, se
 
-    return jax.vmap(solve_one)(prob.y, prob.group, theta0)
+    return jax.vmap(solve_one)(prob.y, prob.group, theta0, means)
 
 
 def _pattern_info_matrix(

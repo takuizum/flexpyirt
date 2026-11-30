@@ -34,6 +34,7 @@ __all__ = [
     "LinkingProblem",
     "linking_constants",
     "linking_criterion",
+    "linking_jacobians",
     "linking_vcov",
     "multidim_linking_criterion",
     "multidim_linking_vcov",
@@ -476,6 +477,56 @@ def solve_linking(
     return x_fin, v_fin, grad_norm, it_fin, converged
 
 
+def linking_jacobians(
+    ab_hat: Array,
+    eta_s: Array,
+    eta_t: Array,
+    prob: LinkingProblem,
+    *,
+    method: LinkMethod,
+    symmetric: bool,
+) -> tuple[Array, Array, Array]:
+    r"""Jacobians of :math:`(\hat A,\hat B)` with respect to the common-item parameters.
+
+    By the implicit function theorem at :math:`\nabla_cF(\hat c,\hat\eta_s,\hat\eta_t)=0`
+    (Ogasawara, 2001),
+
+    .. math::
+        J_s=\frac{\partial\hat c}{\partial\eta_s^\top}=-H_{cc}^{-1}H_{c,\eta_s},\qquad
+        J_t=\frac{\partial\hat c}{\partial\eta_t^\top}=-H_{cc}^{-1}H_{c,\eta_t},
+
+    with :math:`H_{cc}` from ``jax.jacfwd`` and :math:`H_{c,\eta}` from ``jax.jacrev``.
+
+    Returns
+    -------
+    j_s, j_t : Array, shapes (2, m_s), (2, m_t)
+    is_pd : Array, scalar bool
+        ``True`` iff :math:`H_{cc}` is finite and positive definite (otherwise the Jacobians use
+        the identity in its place and are meaningless).
+    """
+    dtype = ab_hat.dtype
+    eye2 = jnp.eye(2, dtype=dtype)
+
+    def grad_c(ab: Array, es: Array, et: Array) -> Array:
+        g: Array = jax.grad(
+            lambda x: linking_criterion(x, es, et, prob, method=method, symmetric=symmetric)
+        )(ab)
+        return g
+
+    h_cc = jax.jacfwd(grad_c, argnums=0)(ab_hat, eta_s, eta_t)
+    h_cc = 0.5 * (h_cc + h_cc.T)
+    h_finite = jnp.all(jnp.isfinite(h_cc))
+    eigs = jnp.linalg.eigvalsh(jnp.where(h_finite, h_cc, eye2))
+    is_pd = h_finite & (eigs[0] > 1e-14)
+    safe_h = jnp.where(is_pd, h_cc, eye2)
+
+    h_cs = jax.jacrev(grad_c, argnums=1)(ab_hat, eta_s, eta_t)
+    h_ct = jax.jacrev(grad_c, argnums=2)(ab_hat, eta_s, eta_t)
+    j_s = -jnp.linalg.solve(safe_h, h_cs)
+    j_t = -jnp.linalg.solve(safe_h, h_ct)
+    return j_s, j_t, is_pd
+
+
 def linking_vcov(
     ab_hat: Array,
     eta_s: Array,
@@ -547,27 +598,9 @@ def linking_vcov(
     valid : Array, scalar bool
         ``True`` iff :math:`H_{cc}` is finite and positive definite and ``vcov`` is finite.
     """
-    dtype = ab_hat.dtype
-    eye2 = jnp.eye(2, dtype=dtype)
-
-    def grad_c(ab: Array, es: Array, et: Array) -> Array:
-        g: Array = jax.grad(
-            lambda x: linking_criterion(x, es, et, prob, method=method, symmetric=symmetric)
-        )(ab)
-        return g
-
-    h_cc = jax.jacfwd(grad_c, argnums=0)(ab_hat, eta_s, eta_t)
-    h_cc = 0.5 * (h_cc + h_cc.T)
-    h_finite = jnp.all(jnp.isfinite(h_cc))
-    eigs = jnp.linalg.eigvalsh(jnp.where(h_finite, h_cc, eye2))
-    is_pd = h_finite & (eigs[0] > 1e-14)
-    safe_h = jnp.where(is_pd, h_cc, eye2)
-
-    h_cs = jax.jacrev(grad_c, argnums=1)(ab_hat, eta_s, eta_t)
-    h_ct = jax.jacrev(grad_c, argnums=2)(ab_hat, eta_s, eta_t)
-    j_s = -jnp.linalg.solve(safe_h, h_cs)
-    j_t = -jnp.linalg.solve(safe_h, h_ct)
-
+    j_s, j_t, is_pd = linking_jacobians(
+        ab_hat, eta_s, eta_t, prob, method=method, symmetric=symmetric
+    )
     cov = j_s @ vcov_s @ j_s.T + j_t @ vcov_t @ j_t.T
     if vcov_st is not None:
         cross = j_s @ vcov_st @ j_t.T
