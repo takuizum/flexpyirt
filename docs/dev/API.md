@@ -110,6 +110,11 @@ res = fit(
 )
 # Sampling weights and clustered samples (students within schools): design-based sandwich SEs.
 res_cl = fit(spec, df, weights=w, cluster=school, se="sandwich")
+# float32 warmup, then float64 to tol (GPUs; DESIGN §29). res_w.n_warmup_iter counts the warmup.
+res_w = fit(spec, df, method=BAEM(warmup_dtype="float32"))
+
+# Several starting values estimated together (one batched computation); the best is kept.
+res_ms = fit(spec, df, n_starts=8, key=jax.random.key(0))  # res_ms.starts lists them
 (
     res.converged,
     res.n_iter,
@@ -149,6 +154,8 @@ res_cl = fit(spec, df, weights=w, cluster=school, se="sandwich")
   solutions).
 - SQUAREM acceleration: `BAEM(squarem=True)` (scheme S3 with monotonicity/feasibility safeguard;
   `FitResult.n_em_evaluations`, `FitResult.n_safeguards`).
+- Anderson acceleration: `BAEM(anderson=True)` (#155; memory 5 on the unconstrained scale, one EM
+  evaluation per iteration, restart safeguard; exclusive with `squarem`; DESIGN.md §15.50).
 - Priors and MAP estimation: `NormalPrior(mean, sd)`, `LogNormalPrior(mean_log, sd_log)`, `BetaPrior(a, b)`
   with `log_pdf`, attached via `Model.prior(*, param, dist, items=None)` or the `prior` column of
   `ParameterTable`. `FitResult.log_posterior` (equal to `loglik` without priors),
@@ -172,7 +179,7 @@ one (DESIGN.md §16.18).
 | `Normal`, `EmpiricalHistogram`, `DavidianCurve`, `NormalMixture` | frozen dataclass (satisfies `LatentDist`) | Latent distributions. `Normal.standard()`, `Normal.free()`, `DavidianCurve(degree)`, `NormalMixture(n_components)` |
 | `LogNormalPrior`, `NormalPrior`, `BetaPrior`, `LogitNormalPrior`, `TruncNormal` (not implemented) | frozen dataclass | Priors (with `log_pdf`). The prior is called `NormalPrior` to avoid clashing with the latent `Normal` |
 | `BAEM`, `Quadrature` | frozen dataclass | Estimation settings |
-| `fit` | function | Estimation; returns a `FitResult` |
+| `fit` | function | Estimation; returns a `FitResult`. `n_starts` / `start_scale` / `key` estimate several starting values in one batch and keep the best (DESIGN §30) |
 | `FitResult` | class | Result (`items`, `latent`, `parameters`, `vcov`, `loglik`, `score`, `summary`, `item_fit`, `person_fit`, `local_dependence`, `jsi`, `dif`, `m2`, `to_json` / `from_json`) |
 | `dif_screen`, `dif_effect_sizes` | function | DIF workflow for unidimensional multiple-group models: screening every item with anchor purification (`strategy="all_others"` / `"sequential_free"` / `"sequential_constrain"`, likelihood-ratio or Wald tests; returns a `DIFScreenResult` with `table`, `history`, `flagged_items`, `anchor_items` and the final `fit`) and effect sizes (signed / unsigned expected-score differences, ESSD, RMSD, a test row). `FitResult.dif(..., test="wald")` adds Wald tests (DESIGN §16.22) |
 | `project` | function | Projective IRT: a unidimensional `FitResult` on one factor of a bifactor, two-tier or confirmatory fit (`method="MML"`, `"logistic_kernel"`, `"normal_ogive"`; DESIGN.md §32) |

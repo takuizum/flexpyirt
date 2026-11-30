@@ -71,8 +71,13 @@ pytrees only (nested `jax.Array`s and our own frozen dataclasses registered with
 ### 4.1 Preprocessing: response-pattern compression
 - Make each group's response matrix (missing as `-1`) unique to get frequencies $c_p$. With
   sampling weights, $c_p$ is the sum of the weights of the rows with pattern $p$ (§17.4).
-- To limit jit recompilation, **pad the number of patterns to a power-of-two bucket** (rows with
-  frequency 0).
+- To limit jit recompilation, **pad the number of patterns to a bucket** (rows with frequency 0).
+  The buckets are $\{1, 1.5\}\times 2^k$ with at least 8 rows (8, 12, 16, 24, 32, 48, ...;
+  `pattern_bucket`, #152): the padded size is at most 1.5 (on average about 1.2) times the number
+  of patterns, against 2 (about 1.4) with powers of two, at the cost of twice as many possible
+  compiled shapes. Padding rows have count 0 and add exactly nothing to the likelihood, the
+  expected counts or their derivatives. Chunked consumers (Oakes cross term, scores of the
+  sandwich) pad to their own chunk sizes and do not assume a power of two.
 - Groups have different numbers of patterns, so all groups are concatenated into one array plus
   a `group_index` (no per-group Python loop inside jit).
 
@@ -87,6 +92,48 @@ Marginal log-likelihood: $\ell(\eta)=\sum_p c_p\operatorname{logsumexp}_q(\ell_{
 Implementation note: $\bar r$ is an einsum of `one_hot(y)` and $c_p h_{pq}$. To avoid
 $P\times J\times K\times Q$ memory, contract the `(P,Q)` weights with the `(P,J,K)` one-hot to get
 `(G,J,K,Q)` directly.
+
+**Fast paths (#152).** None changes the result beyond summation order (the tests compare each with
+the generic path to $10^{-12}$ at fixed parameters), and none changes the `ItemKernel` protocol.
+
+- *Complete families.* `compile_problem` marks a family `complete` (a static flag of
+  `FamilyBlock`) when no real pattern row has a missing response to its items. Every item is then
+  observed, so with category 0 as the reference
+  $$\ell_{pq}=\sum_j\log P_{j0}(\theta_q)+\sum_j\sum_{k\ge1}\mathbf 1[y_{pj}=k]\,\Delta_{jkq},\qquad
+  \Delta_{jkq}=\log P_{jk}(\theta_q)-\log P_{j0}(\theta_q),$$
+  $$\bar r_{gj0q}=\bar n_{gq}-\sum_{k\ge1}\bar r_{gjkq}.$$
+  The first sum is one `(G,Q)` offset; the contractions with the patterns run over $K_f-1$
+  categories instead of $K_f$, which halves them for dichotomous items. The flag is computed
+  from the compiled responses; code that replaces `y` afterwards (`_jsi.without_item`, the
+  sandwich's middle matrix) goes through `_core.with_responses`, which resets every flag to
+  `False`, the always-correct generic path. With missing responses the same split needs an
+  observed-mask product as wide as the one-hot it replaces, so it is not used.
+  $\bar r_{gj0q}$ is a difference, so a cell whose true value is far below
+  $\bar n_{gq}$ carries an absolute error of order $\epsilon\,\bar n_{gq}$ (and may be
+  $-10^{-12}$ instead of 0); the M-step objective weights it by $\log P_{j0}$ and is unaffected
+  at that level.
+- *Rank-$D$ contrasts.* For the exact built-in `DichotomousKernel` (2PL, Rasch) and `GPCMKernel`
+  (GPCM, PCM) types, $\Delta_{jkq}=k\,\mathbf a_j^\top\boldsymbol\theta_q+d_{jk}$
+  ($\log\sigma(z)-\log\sigma(-z)=z$ for the 2PL). A complete family then contracts the patterns
+  with the `(J_f, K_f-1, D+1)` coefficients $(k\mathbf a_j, d_{jk})$ and multiplies the `(P, D+1)`
+  result once by $(\boldsymbol\theta_q, 1)$: $O(PJ_fK_fD+PDQ)$ instead of $O(PJ_fK_fQ)$ for the
+  log joint (the expected counts still need the full $O(PJ_fK_fQ)$ product). The dispatch is
+  internal (`_core._is_rank_d`, an exact `type` check), so subclasses and user kernels keep the
+  generic path. The offset still comes from the kernel's own $\log P_{j0}$.
+- *One group.* Without groups the expected counts are a plain `(J_f K_f, P) × (P, Q)` product,
+  without the `(P, G)` group one-hot of the multi-group einsum (which XLA did not reduce to a
+  matrix product: about 2.7× slower at `P = 24576`, `J = 40`, `Q = 61`).
+- *One exponential.* $h_{pq}$ and $\log\sum_q e^{\lambda_{pq}}$ share
+  $e_{pq}=\exp(\lambda_{pq}-\max_q\lambda_{pq})$ instead of a `logsumexp` followed by a second
+  `exp`.
+
+The bifactor / two-tier E-step (§17.1) keeps the generic one-hot path.
+
+*Measured (#152).* Warm `fit()` time, plain EM, `se=None`, minimum of two back-to-back runs on 8
+pinned CPU cores, against the code just before #152 (s): 2PL 20000×40 0.922 → 0.612; 2PL 5000×40
+0.298 → 0.235; 3PL 5000×30 0.504 → 0.337; GRM(4) 0.178 → 0.187; GPCM(4) 0.335 → 0.303; 2D MIRT
+5000×20 0.850 → 0.649; two groups 1.028 → 0.629. GRM has no rank-$D$ path and is about 5% slower
+from the offset bookkeeping; every other case is 10–40% faster. The converged log-likelihoods agree to $2\times10^{-14}$ relative.
 
 ### 4.3 M-step (items)
 The expected complete-data log-likelihood of item $j$ over groups, plus the log prior:
@@ -216,12 +263,19 @@ $$Q_j(\xi_j)=\sum_g\sum_q\sum_k \bar r_{gjkq}\log P_{jk}(\theta_q;\xi_j^{(g)})\;
 - **SQUAREM** (Varadhan & Roland, 2008, scheme S3) via `BAEM(squarem=True)` (default `False` in M3
   until wall-time benchmarks against mirt are run; §15.13). If an extrapolated candidate leaves the
   parameter bounds (intersected with any active prior support) or yields a non-finite or lower log
-  posterior than $\theta_2$, $\alpha$ is stepped back towards $-1$ up to a fixed number of halvings;
+  posterior than $\theta_1$, $\alpha$ is stepped back towards $-1$ up to a fixed number of halvings;
   if still unacceptable, $\theta_2$ is used directly, guaranteeing monotone log posterior
-  (§15.11–§15.12, §15.17).
+  (§15.11–§15.12, §15.17). The candidate's log posterior comes from its own E-step, which the
+  stabilizing EM step reuses (#155, §15.50).
   SQUAREM always works on the natural scale, whatever `m_step_scale` is (§15.47).
-- Both plain EM and SQUAREM run entirely on device in `lax.while_loop` (no Python iteration loop or
+- **Anderson acceleration** via `BAEM(anderson=True)` (#155, §15.50; default `False`, exclusive
+  with `squarem`): memory 5 on the unconstrained scale of §15.47, one EM map evaluation per
+  iteration, a restart from the plain EM step when a candidate leaves the bounds or lowers the log
+  posterior, and a stopping rule that needs two accelerated iterates below `tol`.
+- Plain EM, SQUAREM and Anderson acceleration run entirely on device in `lax.while_loop` (no Python iteration loop or
   host callbacks). Optional progress output with `jax.debug.callback` is left for later.
+- `BAEM(warmup_dtype="float32")` (#156) runs EM first on a `float32` copy of the problem to
+  $\max(10\,\mathtt{tol},10^{-3})$, then in `float64` to `tol` as above (§29).
 
 ### 4.7 MAP (Bayes modal)
 - **Decision (M3, §15.14–§15.17)**: public frozen prior distributions `NormalPrior(mean, sd)`,
@@ -395,12 +449,14 @@ the Jacobian (§15.18).
   respondent with any missing response; unidimensional `Normal` models only (§18.2).
 
 Missing responses are dropped from the likelihood (and from $I(\theta)$ in WLE) for every method
-except EAPsum. All other methods compress unique patterns with power-of-two bucket padding and run inside `jit` with
+except EAPsum. All other methods compress unique patterns with bucket padding (§4.1) and run inside `jit` with
 data-independent shapes (§15.21).
 
 ## 9. Performance
 - Pattern compression and bucket padding limit recompilation.
 - `vmap` per item family. Mixed item types loop only over the (static) families.
+- Opt-in `float32` warmup for hardware with slow `float64`; pattern-axis sharding was
+  prototyped and rejected (§29).
 - The default target is "fast enough on CPU". GPU should help for large problems
   (N ≥ 10^5, J ≥ 100).
 - Benchmarks: wall time against R mirt (`TOL=1e-4`, default settings and validation settings) in
@@ -419,7 +475,8 @@ data-independent shapes (§15.21).
   - **SQUAREM trade-off**: `BAEM(squarem=True)` reduces EM evaluations by 33–69% and warm EM time
     (`0.38×–0.90×` of plain EM on every case, biggest gains on 2-group 2PL and 3PL), but adds
     ~0.05–0.4 s of cold compilation overhead (more with Oakes SE on `20000 × 40`). The default (`squarem=False`) is kept unchanged pending a maintainer
-    decision on cold vs. warm/slow-model priority.
+    decision on cold vs. warm/slow-model priority. #154 made the SQUAREM loop hold one EM map and removed most of this
+    extra compile time (§28.1).
 
 ## 10. Errors and warnings
 - `SpecificationError`: inconsistent specification (fixing an unknown item, wrong number of
@@ -760,14 +817,24 @@ data-independent shapes (§15.21).
     checked against strict per-coordinate bounds `(lower, upper)` extracted once before the loop
     from `FamilyBlock.slot_lower/upper` and `LatentBlock.lower/upper` (`_core._eta_bounds`), so
     feasibility uses the exact same bounds as the M-step (including latent variance $>0$,
-    $0<g,u<1$, and any user-edited table bounds). If strictly inside bounds, `marginal_loglik` is
-    evaluated via `lax.cond` (skipped when out of bounds) and accepted iff finite and
-    $\ge\max(\ell(\theta_2),\ell(\theta_0))$ — this also rejects GRM disordered thresholds and
-    4PL $g\ge u$ because their kernels return NaN. On rejection, an inner `lax.while_loop` halves
-    $\delta$ up to 10 times. An accepted $\theta'$ takes one stabilizing EM step
-    $\theta_{\text{new}}=F(\theta')$ (3 EM map evaluations for the iteration); if all halvings
-    fail, $\theta_{\text{new}}=\theta_2$ is used directly (2 EM map evaluations). Because $F$ is
-    monotone, every accepted iterate satisfies $\ell(\theta_{\text{new}})\ge\ell(\theta_0)$.
+    $0<g,u<1$, and any user-edited table bounds). If strictly inside bounds, a full E-step at
+    $\theta'$ is run via `lax.cond` (skipped when out of bounds) and the candidate is accepted iff
+    its log posterior is finite and $\ge\ell(\theta_1)$ — this also rejects GRM disordered
+    thresholds and 4PL $g\ge u$ because their kernels return NaN. On rejection, an inner
+    `lax.while_loop` halves $\delta$ up to 10 times. An accepted $\theta'$ takes one stabilizing
+    EM step $\theta_{\text{new}}=F(\theta')$ whose M-step uses the expected counts of that
+    accepting E-step (3 EM map evaluations for the iteration); $\delta=0$ (i.e. $\alpha=-1$, the
+    EM image $\theta_2$) is accepted without the comparison. If all halvings fail,
+    $\theta_{\text{new}}=\theta_2$ is used directly (2 EM map evaluations). Because $F$ is
+    monotone, $\ell(\theta_1)\ge\ell(\theta_0)$ and every accepted iterate satisfies
+    $\ell(\theta_{\text{new}})\ge\ell(\theta_0)$.
+    **Change (#155)**: the reference was $\max(\ell(\theta_2),\ell(\theta_0))$, evaluated with
+    `marginal_loglik` at $\theta_2$ and again at the candidate, before a separate E-step at
+    $\theta'$ for the stabilizing step: two marginal log-likelihood evaluations per iteration that
+    the new rule does not need. The reference $\ell(\theta_1)$ is free (the E-step at
+    $\theta_1$ computes it) and still at least $\ell(\theta_0)$, so monotonicity is unchanged. On
+    the single-group benchmark cases and $G=10$ the accepted steps were the same as before (one
+    fewer safeguard on `3pl_n5000_j30`); on $G=50$ and $G=200$ the paths differ (§15.50).
 13. **SQUAREM API default, history, and warnings**: `BAEM(squarem: bool = False)` keeps plain EM
     as the default in M3 because wall-time benchmarks against mirt (including JIT overhead and
     small- vs. large-problem trade-offs) are scheduled later in M3. The stopping rule stays
@@ -932,7 +999,7 @@ data-independent shapes (§15.21).
       reset, and the fused form against the separate calls.
 21. **Scoring API and shared Core structure (M4, §8)**: `FitResult.score(data, *, method="EAP", group=None, item_names=None, key=None, n_draws=5)` supports `Literal["EAP", "MAP", "ML", "WLE", "PV"]`.
     EAP (`_core.eap`) is unchanged. The new scoring kernels live in `_scoring.py` (pure JAX Core
-    layer), compress unique `(group, pattern)` pairs and pad to power-of-two buckets as for EAP,
+    layer), compress unique `(group, pattern)` pairs and pad to buckets (§4.1) as for EAP,
     drop missing responses (`y == -1`) via masking, and run inside `jit` with shapes independent of
     the data values. Passing `key` to a non-PV method, omitting or passing a non-PRNG `key` for PV,
     or passing an invalid `method` or `n_draws` raises `SpecificationError`.
@@ -989,7 +1056,7 @@ data-independent shapes (§15.21).
     per respondent from the posterior $p(\theta\mid y_i;\mu_{g(i)},\sigma_{g(i)}^2)$, returned as a
     DataFrame with columns `pv1..pvM`. To produce continuous draws without quadrature quantization
     while keeping shapes static and fast inside `jit`, the posterior density is evaluated per unique
-    (compressed, power-of-two-padded) pattern on a fine equispaced grid of `501` nodes spanning the
+    (compressed, bucket-padded) pattern on a fine equispaced grid of `501` nodes spanning the
     fitted model's quadrature interval `[quad.lower, quad.upper]`, integrated via the trapezoidal
     rule to a piecewise-linear CDF on $[0, 1]$, and inverted via branch-free `searchsorted(..., side="right")`
     linear interpolation against `jax.random.uniform(key, (N_pad, n_draws))` (padded to a
@@ -1380,6 +1447,164 @@ data-independent shapes (§15.21).
     - The hyperparameters are validated like `LogNormalPrior` (`mean_logit` finite, `sd_logit`
       positive and finite). JSON registers it as `"LogitNormalPrior"` with keys `mean_logit` and
       `sd_logit` (schema version 8).
+
+49. **Optional mixture (EMM) M-step for 3PL / 4PL items (`BAEM(asymptote_m_step="mixture")`, #165, V58)**:
+    Zheng, Meng, Guo & Liu (2018) write the 3PL as a mixture: a response is a guess (correct with
+    probability 1) or an ability-based response ($P^*=\sigma(z)$, $z=\mathbf a^\top\boldsymbol\theta+d$).
+    A third state, a slip (incorrect with probability 1), extends this to the 4PL. The
+    states are chosen independently of $\boldsymbol\theta$ with probabilities $g$, $1-u$ and $u-g$, so
+    $P(y=1\mid\boldsymbol\theta)=g+(u-g)P^*$ as in §15.1.
+    - **E-step.** The state is a second missing variable. Its posterior at node $q$, given the response
+      and the previous iterate $\xi'$, is $\omega^G_q=g'/P'_{1q}$ (correct responses) and
+      $\omega^S_q=(1-u')/P'_{0q}$ (incorrect responses). With the usual expected counts
+      $\bar r_{kq}$ (§4.3), the expected state counts are $n_G=\sum_q\bar r_{1q}\omega^G_q$,
+      $n_S=\sum_q\bar r_{0q}\omega^S_q$, $s_{1q}=\bar r_{1q}(1-\omega^G_q)$,
+      $s_{0q}=\bar r_{0q}(1-\omega^S_q)$ and $n_A=\sum_q(s_{1q}+s_{0q})$. They come from the existing
+      counts and $\xi'$, so the E-step does not change; only the item's M-step objective does.
+    - **M-step objective.**
+      $$Q^{\mathrm{mix}}(\xi\mid\xi')=n_G\log g+n_S\log(1-u)+n_A\log(u-g)+\sum_q\big[s_{1q}\log\sigma(z_q)+s_{0q}\log\sigma(-z_q)\big].$$
+      The asymptote part and the weighted 2PL part are separate, and both are concave. Its gradient
+      at $\xi=\xi'$ equals that of the usual $Q$ (Fisher's identity), so the fixed points, the
+      maximum, the priors and the standard errors (always from the observed-data likelihood, §4.8)
+      are unchanged.
+    - **Closed-form asymptotes, then Newton.** For slots shared across groups, the state counts are
+      summed over those groups. With both asymptotes free, $\hat g=n_G/N$ and $\hat u=1-n_S/N$
+      ($N=n_G+n_S+n_A$). With $u$ fixed, $\hat g=u\,n_G/(n_G+n_A)$; with $g$ fixed,
+      $\hat u=(n_A+g\,n_S)/(n_A+n_S)$. If the groups sharing a slot have different fixed values of the
+      other asymptote, their mean is used. The closed form, clipped strictly inside the bounds, is
+      the start of the existing masked Newton (§15.2) on $Q^{\mathrm{mix}}$ plus the item's priors,
+      and is kept only if it does not lower that objective. Without priors the Newton steps then
+      leave the asymptotes in place (the Hessian is block diagonal and their gradient is zero) and
+      fit $(\mathbf a,d)$. A prior on $g$ or $u$ makes the Newton steps finish the update. Each
+      M-step therefore never lowers $Q^{\mathrm{mix}}$, which keeps EM monotone (generalized EM).
+    - **Scope.** Only the item-wise M-step of `FourPLKernel` items. Items linked across items
+      (§16.1) keep the usual objective, and so do other item models. The two augmentations combine
+      into one complete-data model, so mixing them keeps EM monotone. `m_step_scale` and
+      `squarem` work as before.
+    - **Speed (benchmarks/results/2026-11-28-emm-3pl.md).** The extra missing variable makes the EM
+      rate closer to 1: 4–60× more iterations and 3–40× the wall time of `"joint"`, with or without
+      SQUAREM. At the same `tol` the fit stops farther from the maximum. In replicated small-sample
+      3PL simulations ($N\in\{500,1000\}$, $J\in\{10,20\}$) it did not converge more often than
+      `"joint"`. The stability reported by Zheng et al. (2018) is relative to MMLE/EM software, and
+      the active-set Newton of §15.2 already provides it. Hence `"joint"` stays the default, and
+      `"mixture"` is kept as an option for comparison and research.
+    - **JSON.** Schema version 10 adds the method key `asymptote_m_step`. It is written only when it
+      is `"mixture"`; when absent it reads as `"joint"`.
+
+50. **EM acceleration study and Anderson-accelerated EM (`BAEM(anderson=True)`, #155)**:
+    #155 proposed three ways to cut EM map evaluations on slowly converging models. Each was
+    prototyped and counted on the benchmark cases (61 points on $[-6,6]$, `tol = 1e-4`; the
+    many-group cases of §26). Accuracy is measured against a SQUAREM fit at `tol = 1e-8`
+    ("ref"); "E-equivalents" counts E-steps plus marginal log-likelihood evaluations, which cost
+    about the same.
+    - **Adopted: SQUAREM reuses the candidate's E-step (§15.12).** The old safeguard spent two
+      marginal log-likelihood evaluations per iteration (at $\theta_2$ and at the candidate) and
+      then an E-step at the accepted candidate. Checking the candidate against $\ell(\theta_1)$
+      with a full E-step whose counts feed the stabilizing M-step removes both. E-equivalents per
+      fit: 2PL 5000×40 30 → 18, 3PL 41 → 24, 2-group 56 → 34, $G=10$ 98 → 62, $G=50$ 284 → 180,
+      in the prototype. In the jitted fits the accepted steps are those of the old rule on the
+      single-group cases and $G=10$ (one fewer safeguard on 3PL); on $G=50$ and $G=200$ the
+      weaker reference accepts a few different candidates and the paths diverge (50 → 54 and
+      137 → 126 iterations, table below), ending at the same `tol`. In the phased loop of §28.1
+      (one M-step per pass), the counts of the accepting E-step are carried in the loop state and
+      the stabilizing pass (phase 2) runs only the M-step, so the loop body still traces one
+      E-step and one M-step besides the candidate's E-step in the backtracking loop.
+    - **Adopted (opt-in): Anderson acceleration.** Anderson (1965) mixing, type II (Fang & Saad,
+      2009), of the EM map with memory $m=5$, as used for EM by Henderson & Varadhan (2019).
+      `_core.anderson`, inside one `lax.while_loop`; the formula is in its docstring.
+      - *Scale.* Residuals and differences are taken on $z=T(\eta)$ of §15.47 (logit/log for
+        bounded coordinates), so a candidate is inside the box unless $T^{-1}$ saturates; EH
+        weights enter as $\sqrt w$ and go back through the EH projection (§15.36). On the natural
+        scale the prototype (memory 3) needed 97 instead of 39 evaluations on $G=50$, where the
+        latent variances move multiplicatively.
+      - *Safeguards.* One E-step per iteration evaluates the candidate's log posterior. A
+        candidate below the last accepted log posterior (less a $10^{-13}$ relative rounding
+        slack, without which rounding-level rejections near convergence prevented stopping) is
+        rejected: the history is cleared and the next iterate is $F(\eta_{\text{acc}})$, already
+        computed and accepted without a check because EM is monotone. A non-finite or
+        out-of-box candidate is replaced by $F(\eta_k)$ before any E-step. `n_iter` counts
+        accepted iterates, `n_em_evaluations` every E-step, and `n_safeguards` the accepted
+        iterates that follow a rejection or an infeasible candidate. `history["loglik"]` is
+        monotone.
+      - *Stopping.* The plain-EM rule $\lVert F(\eta)-\eta\rVert_\infty<$ `tol` applied after a
+        restart stopped $G=50$ at $|\Delta\ell|=1.1\times10^{-2}$ from ref (as plain EM does, at
+        a point where EM moves slowly). The rule kept is: the larger of the accepted change
+        $\lVert\eta_k-\eta_{k-1}\rVert_\infty$ and the EM step $\lVert F(\eta_k)-\eta_k\rVert_\infty$
+        is below `tol` on two Anderson iterates with no accepted iterate above `tol` in between
+        (plain steps after a restart neither count nor reset); the estimate returned is
+        $F(\eta_k)$. With one Anderson iterate instead of two (prototype, memory 3), $G=10$ stopped at
+        $|\Delta\ell|=2.4\times10^{-4}$.
+      - *Memory.* $m=3$ needed fewer evaluations on $G=50$ but ended further from ref
+        ($9\times10^{-4}$ vs $1.2\times10^{-4}$ in the estimates); $m=5$ was better or equal on
+        the other cases. $m$ is a constant (`ANDERSON_MEMORY`), not an option.
+      - *API.* `BAEM.anderson: bool = False`; `squarem=True` together with it is a
+        `SpecificationError`. JSON schema version 11 adds the method key `anderson` (older files
+        read as `false`). Tests: `tests/test_anderson.py` (monotone on random 2PL / Rasch / GRM /
+        3PL / GPCM problems, the plain-EM fixed point at `tol = 1e-9` with less than half the
+        evaluations on four slow V cases, and V11 3PL/4PL and V6 EH against mirt at those
+        modules' tolerances).
+      - *Default.* Plain EM stays the default (§15.13). Anderson changes every default fit at the
+        `tol` level and only the V cases above are run with it against mirt. Against ref (SQUAREM
+        at `tol = 1e-8`) its estimates were closer than SQUAREM's on six of seven cases
+        ($G=50$: $6\times10^{-5}$ vs $7\times10^{-3}$; $G=10$: $6\times10^{-6}$ vs
+        $5\times10^{-4}$), but on 2PL 20000×40 it stopped $4\times10^{-4}$ away
+        ($|\Delta\ell|=5.6\times10^{-4}$), as far as plain EM ($2.9\times10^{-4}$), while SQUAREM
+        was at $9\times10^{-6}$: the stopping rule bounds the change, not the distance to the
+        maximum. Switching the default is left to a later decision with the full V suite
+        run under `anderson=True`.
+    - **Rejected: SQUAREM extrapolated on the unconstrained scale (#155 (a)).** The premise was
+      that the safeguard fires because candidates leave the box (e.g. $\sigma_g^2\le0$). Counting
+      the rejected trials showed none out of the box: all rejections ($G=10$: 8, $G=50$: 24,
+      $G=200$: 46) were lower log posteriors, which the scale of the extrapolation does not
+      remove. Extrapolating $T(\eta)$ instead of $\eta$ gave
+      iterations 6/8/5/14/18/64/153 against 6/8/5/11/18/52/107 (2PL, 3PL, GRM, 2-group,
+      $G=10,50,200$): no gain, and worse on many groups, where the latent variances move on a
+      log scale whose curvature the scalar step length does not fit.
+    - **Rejected: adaptive M-step Newton schedule (#155 (c)).** One Newton step per M-step instead
+      of three gave the same EM iteration counts (GRM 24/24, 3PL 47/51, 2PL 20000×40 28/28), so a
+      schedule that uses one step early and three late cannot do better than
+      `m_step_newton_steps=1`, which users can already set. The M-step is 7–15% of an EM
+      iteration on these cases (about 45% on GRM) since #150, which bounds the gain; the default
+      stays 3 (the mirt agreement tests use it).
+    - **Rejected: coarse-to-fine quadrature warm start (#155 (c)).** A 2-D (31², 30 items,
+      $N=4000$) and a 3-D (15³) 2PL were first fitted on 15² / 9³ points to `tol = 1e-2` and the
+      estimates used as the start on the full grid. 2-D: plain EM 1.28 s → 1.03 s, SQUAREM
+      1.36 s → 1.21 s; 3-D: plain 5.13 s → 5.75 s, SQUAREM 5.52 s → 6.43 s. The fine fit still
+      needs most of its iterations (the coarse start only removes the first few, which are the
+      fast ones), so it is not implemented.
+    - **Measurements** (`benchmarks/run_flexpyirt.py`, base = the #153 tip, back to back on two
+      cores of a shared 16-core Xeon at load average about 30, warm median of 3 (many groups:
+      1), `se=None`; the Oakes runs show the same pattern). EM evaluations are deterministic.
+      Wall times are noisy on this machine: plain EM, whose code did not change, ran up to 2×
+      faster in the later "new" run of the single-group suite (2-group 1.06 → 0.56 s), so the
+      SQUAREM base → new ratio there mixes load and code; the many-group runs were steadier
+      (plain EM $G=50$ 6.44 / 6.35 s).
+
+    | Case | plain EM evals | SQUAREM base evals (iter, sg) | SQUAREM new | Anderson evals (iter, sg) | warm s: SQUAREM base / new / Anderson | cold s: SQUAREM base / new / Anderson |
+    |---|---:|---|---|---|---|---|
+    | 2PL 1000×20 | 18 | 12 (4, 0) | 12 (4, 0) | 9 (9, 0) | 0.105 / 0.113 / 0.119 | 8.9 / 11.2 / 7.0 |
+    | 2PL 5000×40 | 32 | 18 (6, 0) | 18 (6, 0) | 11 (11, 0) | 0.403 / 0.348 / 0.250 | 8.9 / 8.0 / 5.5 |
+    | 2PL 20000×40 | 28 | 15 (5, 0) | 15 (5, 0) | 8 (8, 0) | 1.177 / 0.979 / 0.678 | 9.1 / 8.0 / 5.1 |
+    | GRM 2000×20 | 24 | 15 (5, 0) | 15 (5, 0) | 11 (11, 0) | 0.252 / 0.120 / 0.108 | 9.9 / 5.7 / 4.2 |
+    | 3PL 5000×30 | 51 | 24 (8, 1) | 24 (8, 0) | 16 (16, 0) | 0.470 / 0.286 / 0.219 | 12.8 / 7.7 / 4.9 |
+    | 2-group 2PL | 105 | 33 (11, 1) | 33 (11, 1) | 18 (18, 0) | 0.573 / 0.257 / 0.180 | 14.2 / 7.7 / 5.8 |
+    | $G=10$ | 200 | 54 (18, 8) | 54 (18, 8) | 22 (22, 0) | 0.240 / 0.221 / 0.212 | 5.4 / 6.8 / 5.1 |
+    | $G=50$ | 777 | 150 (50, 18) | 162 (54, 21) | 53 (45, 8) | 2.323 / 1.744 / 0.632 | 7.8 / 7.0 / 4.7 |
+    | $G=200$ | — | 411 (137, 46) | 378 (126, 43) | 94 (75, 19) | 26.703 / 20.525 / 5.542 | 31.8 / 25.5 / 9.3 |
+
+    Anderson is the fastest warm on every case except 2PL 1000×20 (all ≈ 0.1 s), 3.7× faster
+    than the new SQUAREM on $G=200$ and 2.8× on $G=50$, and its cold time is the lowest
+    because the loop body traces one E-step and one M-step (SQUAREM traces several).
+
+    After merging with #154's phased SQUAREM loop (§28.1): `run_flexpyirt.py --quick`, base =
+    develop after #154 (`ea1c46b`), back to back on an 8-core Apple laptop, `se=None`, warm = one
+    repeat. SQUAREM takes the same iterations and EM evaluations as the base on every case, and
+    the log-likelihoods differ by at most $2.5\times10^{-10}$ (rounding); warm time drops 10–40%
+    on the larger cases ($G=50$ 0.894 → 0.519 s, two groups 0.106 → 0.074 s, 3PL 0.103 →
+    0.083 s). Cold times are within noise of the base (both loops trace one M-step).
+    Anderson (new only): warm 0.043 / 0.058 / 0.040 / 0.048 / 0.066 / 0.183 s on 2PL 5000×40,
+    3PL, GRM, two groups, $G=10$, $G=50$ against SQUAREM's 0.060 / 0.083 / 0.055 / 0.074 / 0.102
+    / 0.519 s.
 
 ## 16. Implementation decisions (M5)
 1. **Equality constraints across items (`Model.equal_across_items`, shared `free_id`s)**:
@@ -3746,9 +3971,10 @@ data-independent shapes (§15.21).
    \bar r_{gjkq}=\sum_{b:g(b)=g}\sum_{p\in b}c_p h_{pq}\mathbf 1[y_{pj}=k].$$
    The item tables $\log P^{(g)}_{jkq}$ `(G, J_f, Q, K_f)` and latent log weights `(G, Q)` are
    computed once per E-step (unchanged); each block gathers its own group's slice and does one
-   `(B, J_f K_f) x (J_f K_f, Q)` product per family. The blocks are folded with `lax.scan`,
-   accumulating $\bar n$ and $\bar r$ in place at the block's group (`.at[g].add`), so peak
-   memory is $O(G J K Q + B J K Q)$ independent of $N_B$; the per-block posteriors
+   `(B, J_f K_f) x (J_f K_f, Q)` product per family. The blocks are folded with `lax.scan`
+   ($M$ blocks per step under `vmap`, §26.10), accumulating $\bar n$ and $\bar r$ in place at
+   the block's group (`.at[g].add`), so peak memory is $O(G J K Q + M B J K Q)$ independent of
+   $N_B$; the per-block posteriors
    $h$ `(N_B, B, Q)` are scattered back to the flat `(P, Q)` rows (padding rows of the flat
    layout, which are in no block, get $\lambda_{pq}=0$ and count 0). The marginal
    log-likelihood, EAP, plausible values, the Hessian SE (autodiff through the scan) and the
@@ -3777,11 +4003,50 @@ data-independent shapes (§15.21).
    (§14.2), so fully non-invariant items scale as $O(G^2)$ per item; anchored designs with
    invariant items are unaffected. (b) `se="crossprod"` / `"sandwich"` differentiate each
    pattern with respect to every group's tables (§17.5), so their chunk size shrinks as $1/G$.
-   (c) Bifactor / two-tier multiple-group models keep the $G$-fold flat E-step.
+   (c) Bifactor / two-tier multiple-group models keep the $G$-fold flat E-step. #153 left this
+   out: both the factorized log joint (`_bifactor_parts`) and the count accumulation
+   (`_bifactor_e_step`, an `einsum` over the group one-hot) are $G$-fold, so blocking them means
+   a blocked rewrite of both plus the EAP and Oakes paths of reduced models, for designs that
+   rarely have more than a few groups.
 8. **Validation.** Regression: the blocked and flat paths agree on small $G$ (estimates,
    log-likelihood, Oakes and Hessian SEs, EAP) to $10^{-10}$. V55: a 2PL with $G=10$ groups and
    anchored invariant items against mirt `multipleGroup` (VALIDATION.md). Benchmarks for
    $G=10,50,200$ in `benchmarks/` (compile time, warm time, peak memory) against mirt.
+9. **Invariant items are evaluated once (#153).** An item whose parameters are the same in every
+   group (every group maps each parameter to the same local slot, and fixed parameters have the
+   same value; anchors and fully invariant items) is flagged in `FamilyBlock.invariant` (a
+   static tuple built by `compile_problem` for $G\ge2$; empty for one group). By the
+   distributive law
+   $$\sum_g\sum_{q,k}\bar r_{gjkq}\log P_{jk}(\theta_q;\xi_j)
+   =\sum_{q,k}\Big(\sum_g\bar r_{gjkq}\Big)\log P_{jk}(\theta_q;\xi_j),$$
+   the item M-step (§4.3, §14.2) and Oakes' own Hessian (§15.20) of such an item sum its expected
+   counts over groups first and evaluate the item once, as one group (group axis of length 1),
+   instead of $G$ times. A family with both kinds is split into two static subsets (invariant
+   pooled, the rest per group), each `vmap`ped over its items. The E-step item tables, the
+   Oakes score tables (which are centered per group) and $Q(\eta\mid\eta')$ are unchanged; they
+   cost $O(GJKQ)$, small next to the Newton solves. Only the summation order changes: one Newton
+   step agrees to rounding, and converged M-steps agree to about $\sqrt{\varepsilon}$, the
+   resolution of the non-decreasing line search on a flat optimum (regression tests in
+   `tests/test_many_groups.py`). At $G=200$ (`manygroups_2pl_g200`) one M-step drops from about
+   340 ms to 30 ms.
+10. **Super-batched blocked E-step (#153).** A sequential `lax.scan` over $N_B$ small blocks
+    leaves each step a small matmul. The blocked E-step now takes $M$ blocks per scan step and
+    evaluates them together with `vmap`; each block returns its $\bar n$ `(Q,)` and $\bar r$
+    `(J_f, K_f, Q)` contributions, added at the blocks' groups with one scatter-add per step
+    (repeated groups add). $M$ is the largest number of blocks whose working set (one-hots
+    $B\sum_fJ_fK_f$, log joint and posterior $2BQ$, gathered tables and count contributions
+    $2Q\sum_fJ_fK_f$, in floats) fits in `_E_STEP_BATCH_BYTES` (32 MiB), at most $N_B$; the
+    block list is padded to a multiple of $M$ with blocks of sentinel rows (count 0). Peak memory
+    stays bounded independent of $N_B$. Results again differ from the sequential fold only in
+    summation order. The blocked log joint (`lax.map` with a batch size) already worked this way.
+11. **Measured (#153).** Warm `fit()` time (s), `benchmarks/run_flexpyirt.py --quick`, against
+    develop with #151/#152, back to back on 8 pinned cores of a shared machine (load 4–50, so
+    indicative), plain EM / SQUAREM with `se=None`: `manygroups_2pl_g10` 1.78 → 0.83 / 0.40 → 0.26;
+    `manygroups_2pl_g50` 15.0 → 4.96 / 4.01 → 1.92; `manygroups_2pl_g200` 142 → 35.8 / 42.4 → 14.6.
+    With `se="oakes"` the G = 200 plain fit goes from 136 to 38.1 s. Single-group 2PL (5000×40) is
+    unchanged (0.29 → 0.33 s plain, within the noise; no item is pooled and one block per step).
+    Iteration counts are the same for plain EM; SQUAREM stops one to eight iterations apart on the
+    flat G = 50 / 200 optima (log-likelihood within 1e-3).
 
 ## 27. Davidian curves and normal mixtures per group (#75)
 
@@ -3834,6 +4099,266 @@ data-independent shapes (§15.21).
    independent R marginal log-likelihood, and records the R Richardson-Hessian SEs, mirt's Oakes
    SEs, EAPs computed in R from `probtrace()`, and S-X2 per group from `itemfit()` on single-group
    mirt objects with the same `customGroup` fixed at the group's estimates.
+
+## 28. Cold start: compilation and preprocessing (#154)
+
+Measured on a shared 16-core x86 Linux machine pinned to two cores (`taskset -c 8,9`), 61
+quadrature points, `TOL = 1e-4`; each number is a fresh process. Cold fits there take 4–17 s,
+almost all of it JAX tracing and XLA compilation; Python preprocessing is 0.05–0.1 s for one or
+two groups.
+
+1. **SQUAREM: one EM map per loop pass (adopted).** Before #154 the SQUAREM `while_loop` body
+   contained three copies of the EM map $F$ (E-step and M-step): $\theta_1=F(\theta_0)$,
+   $\theta_2=F(\theta_1)$ and the stabilizing $F(\theta')$, plus the log posterior of the
+   safeguard. XLA compiles each copy separately, so SQUAREM compiled 2.9–4.5 s longer than plain
+   EM. The loop now runs one EM map evaluation per pass and keeps a `phase`
+   (0, 1, 2 = which of the three evaluations is next) in its state (`_SquaremState`):
+   phase 0 stores $\theta_1$ and the log-likelihood and log posterior at $\theta_0$; phase 1 forms
+   $r,s,v$, the step length and the backtracked candidate exactly as before (§4.6) and either
+   sends $\theta'$ to phase 2 or accepts $\theta_2$ (fallback, 2 evaluations); phase 2 accepts
+   $F(\theta')$ (3 evaluations). An iteration ends only in phase 1 (fallback) or 2, and only then
+   are the iteration counter, the change and the histories updated (`mode="drop"` writes for the
+   other passes) and the stopping rule checked. The arithmetic and its order are those of the
+   three-copy body, so estimates, histories, iteration and evaluation counts are unchanged (the
+   test suite's SQUAREM tests and mirt comparisons pass unchanged). The EH variant
+   (`_squarem_eh`, §15.36) does the same on $(\eta,\sqrt w)$. Compile time (trace + lower + XLA,
+   two repetitions):
+
+   | case | plain EM | SQUAREM before | SQUAREM after |
+   |---|---|---|---|
+   | 2PL 1000 × 20 | 3.7–3.8 s | 6.6–7.0 s | 4.3–4.9 s |
+   | GRM(4) 2000 × 20 | 4.9–5.7 s | 8.4–10.0 s | 4.3–4.6 s |
+   | 2-group 2PL 6000 × 30 | 5.0–6.2 s | 8.6–10.7 s | 6.6–8.3 s |
+
+   HLO text size drops from 2.4× to 1.2–1.3× that of plain EM. Warm time is unchanged within
+   noise (the loop runs up to three times as many passes, each with a `lax.switch`).
+   - **Rejected: the EM map as a nested `jax.jit` subroutine** (the proposal in #154). JAX traces
+     and lowers the subroutine once (trace + lower 0.9–1.4 s shorter), but XLA's CPU pipeline
+     inlines every call before optimizing, so XLA time did not change (2PL 4.8–5.2 s vs 4.9–5.2 s,
+     2-group 8.0–10.6 s vs 6.2–7.8 s). Superseded by the phased loop, which needs no subroutine.
+2. **`enable_compilation_cache(path=None, *, min_compile_time=0.0)` (adopted, opt-in).** Importing
+   flexpyirt never touches the JAX configuration (CLAUDE.md principle 4); this public function is
+   the explicit call that sets `jax_compilation_cache_dir` (default: the OS user cache directory
+   plus `flexpyirt/jax`) and `jax_persistent_cache_min_compile_time_secs` (default 0, because
+   JAX's 1 s threshold skips most of flexpyirt's programs). A later process with the same shapes
+   loads the compiled executables; results are bit-identical (a test runs two processes and
+   compares). The cache key includes the shapes, so a different padded pattern count (§4.1) or
+   group count compiles again. JAX reads the directory when it first writes or reads an entry, so the
+   call also works after other JAX code has compiled (tested); programs compiled before the call
+   are not written. CI keeps its own `JAX_COMPILATION_CACHE_DIR` (CONTRIBUTING.md).
+3. **Pattern compression on packed rows (adopted).** `compress_patterns` used
+   `np.unique(np.column_stack([group, y]), axis=0)`, which sorts the $(N, J+1)$ rows as
+   structured records. Each column is now shifted by its minimum and packed as a bit field of
+   $b_c=\lceil\log_2(\max_c-\min_c+1)\rceil$ bits (at least 1) into `uint64` words, most
+   significant first (`_pack_rows`): binary items with missing values take 2 bits, 32 items per
+   word. The packing is injective and order preserving, so `np.unique` on one word (or `lexsort`
+   on several) gives exactly the old unique rows, order, counts and inverse (no hashing, so no
+   collisions to check). Hypothesis tests compare with the old implementation. The gain is
+   10–40 ms on the benchmark data (N ≤ 40 000, J ≤ 40); it grows with $N$ and $J$.
+4. **Preprocessing at many groups (adopted).** At $G=200$ (`manygroups_2pl_g200`, 40 000 rows)
+   `prepare` + `compile_problem` took 1.2 s. The two hot spots were not the ones #154 named:
+   `coerce_groups` rebuilt a set of all $N$ labels once per group (0.69 s; now one `np.unique`
+   of the labels and a lookup of the distinct ones), and `_check_identification` filtered the
+   table once per group and iterated a pandas `groupby` over the free ids (0.59 s; now NumPy
+   arrays of group codes, one `np.unique` of the (free id, group) pairs for the union-find, and a
+   `bincount` for the single-anchor warning). `build_table` now builds the item rows once and
+   repeats them per group (they depend only on the item: fixed values, priors and starting values
+   are keyed by item and parameter) as columns instead of one `dict` per row (0.16 s → 0.12 s).
+   Total 1.2 s → 0.52 s; the parameter table, every compiled array, the identification errors and
+   warnings are identical to before on 16 models (one and several groups, EH, Davidian, priors,
+   equal-across-items, two factors). `compile_problem`'s per-(group, item, parameter) loop
+   (0.1 s at $G=200$) was left as it is: the remaining costs are spread over many small checks,
+   each at most 0.16 s, next to several seconds of compilation.
+
+## 29. Optional float32 warmup and pattern-axis sharding (#156)
+
+1. **Problem.** Consumer GPUs run `float64` at 1/32–1/64 of their `float32` rate, and `float32`
+   halves memory traffic everywhere. The estimates and the information matrix need `float64`
+   (principle 4 of CLAUDE.md): `float32` resolves about $10^{-7}$ relative, so a log-likelihood
+   of $-4.5\times10^{5}$ is known only to about 0.03 and the Newton/SQUAREM safeguards compare
+   values at that resolution.
+2. **Decision: `BAEM(warmup_dtype="float32")`, off by default.** With the option,
+   `fit()` (`_run_em`) first runs the same jitted `em` / `squarem` on
+   `_core.cast_floats(problem, float32)` (every floating leaf of `CompiledProblem` cast; integer
+   leaves, static fields and the pytree structure unchanged) from `eta0` cast to `float32`, until
+   the largest change is below `warmup_tol` $=\max(10\,\mathtt{tol},10^{-3})$. The result is cast
+   back to `float64`, clipped to the `float64` bounds (a bound rounded to `float32` may lie
+   slightly outside), and EH weights are renormalized. Then the usual `float64` run on the
+   **original** problem starts there and stops at `tol`; `loglik`, `log_posterior`, `history`,
+   `n_iter`, the convergence warning and the SEs all come from it. If the warmup's
+   log-likelihood, log posterior, estimates or EH weights are not finite, it is discarded with a
+   `FlexpyirtWarning` and the `float64` run starts from `eta0` (then bit for bit the default).
+   `FitResult.n_warmup_iter` counts the `float32` iterations; JSON schema 10 stores
+   `method.warmup_dtype` and, when positive, `n_warmup_iter`. The `fit()` x64 check is unchanged
+   and no global config is touched; with `warmup_dtype=None` no `float32` code runs, so the
+   default is bit for bit unchanged.
+3. **Why the core needed no change.** The Core creates its arrays with the dtypes of its inputs
+   (`dtype=prob.nodes.dtype`, `eta0.dtype`, Python scalars are weakly typed), so the whole EM
+   traces in `float32` from a cast problem. One constant does not scale: the EH moment check of
+   SQUAREM (`< 1e-10`, §15.34) always fails in `float32`, so the safeguard falls back to the EM
+   step there; this only slows the warmup.
+4. **Agreement.** Both runs follow one EM path but stop at different points, so they agree to
+   about `tol` (to the distance between two stopping points of the same linear convergence), not
+   bit for bit. V59: the V11 and V14 mirt comparisons pass with the warmup at their usual
+   tolerances; against pure `float64` at `tol=1e-7` estimates agree within $10^{-5}$,
+   log-likelihood $10^{-8}$ relative, Oakes SEs $10^{-4}$ relative. Caveats (docstring): with
+   several maxima (`NormalMixture`, 3PL) a different start can reach a different maximum, and on
+   a flat ridge (EH with SQUAREM) the stopping point moves by more than `tol` (0.018 against a
+   0.19 gap between pure EM and pure SQUAREM).
+5. **Warmup tolerance.** Measured on `2pl_n20000_j40` / `3pl_n5000_j30` (prototype, warm,
+   plain EM): `warmup_tol` 1e-3 → 19+9 / 32+19 iterations, 3e-4 → 25+3 / 45+8, 1e-4 → 28+2 /
+   54+2 (warmup + `float64`). Tighter warmups did not save more time (a `float32` iteration
+   costs about 70% of a `float64` one on CPU) and stop on the `float32` noise floor; the issue's
+   $\max(10\,\mathtt{tol},10^{-3})$ is kept and not exposed as an option.
+6. **Benchmark (CPU, 2 cores of a shared 16-core Linux machine, `taskset -c 12,13`, 61 points,
+   `tol=1e-4`, warm = median of 3).** Base = #153 WIP tip `738120b`; new = this branch with the
+   default; warmup = this branch with `--warmup-dtype float32`.
+
+   | case | SQUAREM | SE | base | new | warmup | iterations new → warmup + f64 |
+   |---|---|---|---|---|---|---|
+   | 2PL 1000×20 | no | none | 0.106 | 0.096 | 0.125 | 18 → 13+5 |
+   | 2PL 5000×40 | no | none | 0.489 | 0.464 | 0.580 | 32 → 21+11 |
+   | 2PL 20000×40 | no | none | 1.468 | 1.440 | 1.227 | 28 → 19+9 |
+   | 2PL 20000×40 | yes | none | 1.219 | 1.109 | 1.101 | 5 → 4+2 |
+   | 2PL 20000×40 | no | oakes | 1.972 | 2.034 | 1.810 | 28 → 19+9 |
+   | GRM 2000×20 | no | oakes | 0.334 | 0.383 | 0.294 | 24 → 16+8 |
+   | 3PL 5000×30 | no | none | 0.693 | 0.698 | 0.661 | 51 → 32+19 |
+   | 3PL 5000×30 | yes | none | 0.533 | 0.474 | 0.513 | 8 → 7+3 |
+   | 2-group 6000×30 | no | none | 0.889 | 0.955 | 0.777 | 105 → 61+44 |
+   | 2-group 6000×30 | yes | none | 0.527 | 0.560 | 0.623 | 11 → 12+5 |
+
+   Seconds. Base and new differ only by noise (the default path is unchanged; the machine was
+   shared, run-to-run spread about ±10%). The warmup saves 15–19% warm on the largest plain-EM
+   cases, nothing with SQUAREM (it already needs few iterations, and the `float64` stage restarts
+   its acceleration), loses on small problems, and compiles a second program: cold time rose by
+   5–15 s on every case. $|\Delta\log L|\le4.5\times10^{-5}$ at `tol=1e-4`. So on CPU the default
+   stays `None`; the option is for GPUs, where it was not measured (no GPU here).
+7. **Rejected: pattern-axis SPMD sharding.** Prototype: pad $P$ to a multiple of the devices
+   (count 0, all missing) and `device_put` `y`, `counts`, `group` with
+   `NamedSharding(Mesh(devices, ("p",)), PartitionSpec("p"))`; GSPMD partitions the flat E-step's
+   einsums over $P$ and inserts the all-reduce. Correct: on 2 forced host devices
+   (`--xla_force_host_platform_device_count=2`) the EM result equals the single-device one to
+   $1.6\times10^{-15}$ relative in the log-likelihood and the Oakes information to
+   $7\times10^{-10}$ relative. But on the same 2 cores, warm EM went 1.146 → 0.969 s on
+   `2pl_n20000_j40` (−15%, near the noise) and 0.333 → 0.316 s on `2pl_n5000_j40`, while
+   `information_oakes` went 0.52 → 0.99 s: its pattern chunks (`lax.map` over a reshaped $P$)
+   force resharding. The group-blocked E-step (§26) gathers `y_pad[rows]` with arbitrary rows,
+   which would all-gather `y`, and bifactor / two-tier paths were not checked. Adopting it would
+   mean a sharding-aware chunk layout for Oakes, blocks laid out per device for many groups, and
+   multi-device tests, with no CPU benefit to justify it. Left for a follow-up on multi-GPU
+   hardware; the flat E-step needs only the padding and `device_put` above.
+
+## 30. Batched estimation of many models (#157)
+
+1. **Scope.** Workflows that fit many models of one design (same data, items, kernels and grid;
+   different constraints, starting values or pattern counts) run them in one compiled kernel:
+   the likelihood-ratio refits of `FitResult.dif()` and of each `dif_screen()` round, and
+   multi-start estimation (`fit(n_starts=...)`). Resampled pattern counts (parametric or
+   nonparametric bootstrap) are supported by the kernel (stacked `counts`, tested) but have no
+   public API yet: a bootstrap SE would need its own validation (item 10).
+2. **Core (`_batch.py`).** `stack_problems` takes the `CompiledProblem`s and starting values of
+   $M$ models and makes their shapes common without changing any model's objective:
+   (a) $\eta$ is zero-padded to the longest $n_{\max}$; no `free_index` reads the padding, so no
+   M-step writes it, it adds 0 to the parameter change and to SQUAREM's norms, and the prior
+   block is padded with "no prior"; (b) each family's local slots are padded to the largest slot
+   count with unused slots (`slot_free_index = -1`, bounds $\pm\infty$), which the masked Newton
+   step keeps fixed (§14.2); (c) an item is pooled over groups (§26.9, a static flag) only if it
+   is invariant in every model, which changes the M-step only in summation order. Leaves equal in
+   every model (responses, nodes, groups, blocks; all but the indices for DIF, all for
+   multi-start) stay shared, unstacked (memory $1\times$); the others get a leading model axis.
+   Models whose tree structures still differ (e.g. different components of equality constraints
+   across items, §16.1) return `None` and the shell fits them one by one. `run_batch` runs
+   `em` / `squarem` over the models inside one `jit`, keyed by the tree structure and the
+   static settings, so a whole DIF analysis compiles once instead of once per item (each item
+   has its own static `invariant` tuple, so the per-item `fit()` loop recompiled for every item).
+3. **Per-model freeze (vmap).** `jax.vmap` of a `lax.while_loop` whose predicate depends on the
+   batched carry runs the body while *any* model is unconverged and keeps each finished model's
+   carry by a `select` on its own predicate. A finished model therefore keeps its parameters,
+   iteration count and histories exactly as its own loop left them (test: a model started at
+   its fixed point stops after its own 1–2 iterations while the other runs >10). Two costs come
+   with it: every model is stepped until the slowest converges ($M\max_m T_m$ model-iterations
+   instead of $\sum_m T_m$), and every `lax.cond` inside the body (SQUAREM's safeguard branches)
+   becomes a `select` that evaluates both branches.
+4. **CPU vs accelerators (decision).** `run_batch(parallel=None)` uses `vmap` on GPU / TPU,
+   in chunks whose E-step working set stays near `BATCH_BYTES` (256 MiB; per model the flat
+   $2PQ$ log joint and posterior plus $G\sum_fJ_fK_fQ$ counts, or the blocked E-step's own
+   32 MiB, §26.10), balanced and with the last chunk padded by repeating a model so every chunk
+   reuses the kernel. On CPU it uses `lax.map` over all models in the same kernel: one compile,
+   and each model runs its own `while_loop` to its own convergence (no frozen work, no
+   both-branch conds). The CPU has no idle lanes for `vmap` to fill (the cores already serve one
+   model's matrix products), so lockstep stepping only adds work: measured below, `vmap` took
+   0.94–1.28× the warm time of the per-model loop on CPU (1.28× for DIF), while `lax.map` keeps the loop's warm
+   time (1.00–1.02×) and the single compile.
+5. **Agreement with single fits.** Each model of a batch reaches the fixed point of its own
+   `fit()` within the convergence tolerance, not bitwise: batched (or scanned) kernels round
+   differently, and an item unpooled in the batch (2c) takes the per-group M-step path, whose
+   converged Newton steps agree only to about $\sqrt\varepsilon$ (§26.9). EM amplifies these
+   differences (by roughly $10^{10}$ over 25 iterations), so the stopping change can cross
+   `tol` one iteration earlier or later (plain EM: $|\Delta T|\le1$ in the tests), and
+   SQUAREM's safeguard, which compares log posteriors that differ by $\sim10^{-12}$ near
+   convergence, can fire on different iterations (21 vs 17 iterations seen, $\eta$ equal to
+   $10^{-8}$). Measured on six DIF refits (two-group 2PL, `tol=1e-6`): identical iteration counts,
+   $\max|\Delta\eta|\le3\times10^{-10}$ and $|\Delta\ell|\le2\times10^{-12}$ for EM, and
+   $\max|\Delta\eta|\le3\times10^{-7}$ for SQUAREM; Oakes SEs of a batched fit agree to
+   $10^{-10}$ (EM). The issue's "$10^{-14}$ in every slice" is therefore not a property of the
+   implementation; the tests check convergence-tolerance agreement (`tests/test_batched_fits.py`)
+   and the existing mirt agreement tests of `dif()` / `dif_screen()` / mixtures still pass.
+6. **Shell.** `fit._fit_tables(spec, data, tables=..., se=...)` is `[fit(..., table=t) ...]`
+   with the estimation batched: each table is prepared and compiled as by `fit()`, and each run
+   goes through the same `_finish` (warnings, SEs per model, tables) as `fit()`. Only
+   `se in {"oakes", "hessian", None}` (the batch callers' needs). `dif_tests` (LRT) builds all
+   tables first, then fits them in one batch; `dif_screen` prefetches every fit a round needs
+   (`_Screen.prefetch`: $F\cup\{i\}$ and $F\setminus\{i\}$ for the LRT, $F\cup\{i\}$ with
+   SEs for Wald) into its cache before the per-item tests, with the same tables and starting
+   values as before.
+7. **Multi-start API (decision).** `fit(..., n_starts=1, start_scale=0.5, key=None)`.
+   Start 1 is the usual starting value; starts $m\ge2$ perturb every free parameter on the scale
+   on which its bounds vanish (the transforms of §15.47: identity, $\log(x-l)$, $\log(u-x)$,
+   $\operatorname{logit}((x-l)/(u-l))$), $z^{(m)}=z(\eta^{(0)})+s\,\varepsilon^{(m)}$ with
+   $\varepsilon\sim N(0,I)$, so every start is strictly inside the bounds (EH weights are not
+   perturbed). `key` (a JAX PRNG key) is required for $n_{\text{starts}}>1$, as for plausible
+   values (§8), so results are reproducible by construction. The reported solution is the
+   converged start with the largest log posterior (all starts if none converged); starts within
+   $\max(10^{-6}, 10^{-10}|\ell|)$ of the best are ties and the earliest wins, so start 1 is kept
+   unless another start is really better. SEs are computed for that start only.
+   `FitResult.starts` (start, loglik, log_posterior, converged, n_iter, best) is not saved in
+   JSON, so the format is unchanged (`schema_version` stays). Rejected: options in `BAEM` (it is
+   serialized; starting values are not EM settings) and a separate function (`fit()` already
+   owns validation, compilation and the result).
+8. **Accelerations and the warmup.** The batch runs the runner of `BAEM`: `_core.em`,
+   `_core.squarem` or `_core.anderson` (§15.50), with the `mixture` M-step of §15.49 passed
+   through; each model keeps its own safeguards and stopping rule (tested for Anderson with
+   `vmap` and `lax.map`). The `float32` warmup of §29 is a two-stage run per model and is not
+   batched: `fit(n_starts > 1)` with `warmup_dtype` set is a `SpecificationError`, and
+   `_fit_tables` (DIF refits) fits one by one when it is set.
+9. **Measurements** (16-core Linux, `taskset -c 14,15`, CPU, `benchmarks/run_batched.py`; cold =
+   fresh process including compilation, warm = median of 2 further calls; the machine was shared,
+   so warm differences under ~10 % are noise):
+
+   | workload | base (one by one) cold / warm | `vmap` batch cold / warm | `lax.map` batch (adopted on CPU) cold / warm |
+   |---|---|---|---|
+   | `dif30`: `dif(scheme="drop")`, 30 items, 2×2000, 2PL | 199.1 / 7.63 s | 16.7 / 9.74 s | 13.3 / 7.63 s |
+   | `mix16`: 16 starts, `NormalMixture(2)` 2PL, 2000×20 | 12.9 / 4.53 s | 15.1 / 5.41 s | 13.2 / 4.59 s |
+
+   A second run of `vmap` on `mix16` took 4.23 s warm: its warm time depends on the spread of the
+   iteration counts and on the load, while `lax.map` always matches the loop. Single fits
+   (`benchmarks/run_flexpyirt.py`, base vs this branch) are unchanged within noise:
+   `twogroup_2pl_n6000_j30` warm 0.98 / 0.91 s (base, two runs) vs 0.91 / 0.90 s (new) for plain EM
+   without SEs, `grm4_n2000_j20` 0.34 / 0.23 s vs 0.24 / 0.26 s; the other cases of the full suite
+   differ by -29 % to +31 % in both directions with identical iteration counts and log-likelihoods,
+   on a machine with load average 30–45 (the single-fit path itself is unchanged: `fit()` calls the
+   same jitted `em` / `squarem`, then the result code moved into `_finish`).
+10. **Rejected or deferred.** (a) `vmap` on CPU (item 4). (b) Compacting the batch (dropping
+   converged models and re-batching the rest): it changes shapes during the run, so it needs a
+   host round trip and a recompile per size, against the one-compile goal; `lax.map` already
+   avoids the frozen work on CPU. (c) A dynamic pooling mask instead of the static `invariant`
+   tuple: pooling is a static split of the items (§26.9); a dynamic mask would evaluate both
+   paths. With two groups the unpooled M-step costs about twice the pooled one for the items
+   freed in some model only. (d) A public bootstrap (resampled `counts`): the kernel supports it
+   (test), but the SE estimator, the number of replications and the treatment of
+   non-converged replications need a design and a validation target first. (e) Batching
+   `se="sandwich"` / `"crossprod"`: the per-pattern score paths are not part of the batch; the
+   callers that batch never use them.
 
 ## 32. Projective IRT (`project()`)
 
@@ -4118,6 +4643,7 @@ data-independent shapes (§15.21).
 - Zhang, D., & Davidian, M. (2001). Linear mixed models with flexible distributions of random effects for longitudinal data. *Biometrics*, 57, 795–802.
 - Zhang, J. (2007). Conditional covariance theory and DETECT for polytomous items. *Psychometrika*, 72(1), 69–91.
 - Zhang, J., & Stout, W. (1999). The theoretical DETECT index of dimensionality and its application to approximate simple structure. *Psychometrika*, 64(2), 213–249.
+- Zheng, C., Meng, X., Guo, S., & Liu, Z. (2018). Expectation-maximization-maximization: A feasible MLE algorithm for the three-parameter logistic model based on a mixture modeling reformulation. *Frontiers in Psychology*, 8, 2302. https://doi.org/10.3389/fpsyg.2017.02302
 - Zieky, M. (1993). Practical questions in the use of DIF statistics in test development. In P. W. Holland & H. Wainer (Eds.), *Differential Item Functioning* (pp. 337–347). Erlbaum.
 - Zumbo, B. D. (1999). *A Handbook on the Theory and Methods of Differential Item Functioning (DIF): Logistic Regression Modeling as a Unitary Framework for Binary and Likert-Type (Ordinal) Item Scores*. Directorate of Human Resources Research and Evaluation, Department of National Defense (Canada).
 - Zumbo, B. D., & Thomas, D. R. (1997). *A Measure of Effect Size for a Model-Based Approach for Studying DIF*. Edgeworth Laboratory for Quantitative Behavioral Science, University of Northern British Columbia.

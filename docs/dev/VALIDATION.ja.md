@@ -41,7 +41,7 @@
 | ポリコリック相関（lavaan / psych と）、閾値、平滑化（`cor.smooth` と）。2 つの実装とも | 1e-6 / 1e-3、1e-12、1e-12 |
 | V24 のケースでの flexpyctt（NumPy）と flexpyirt（JAX）のポリコリック相関、Owen の $T$ による $\Phi_2$ と Plackett の積分 | 1e-9（フラグは一致）、1e-14 |
 | 同じ行列での EKC・MAP・観測固有値、正規の参照の平均 / 95 パーセンタイル | 1e-11、$\lvert z\rvert\le4.5$ / 6e-3 |
-| LD $X^2$ / $G^2$、符号付き $V$・Q3（推定し直したモデル）、モデルに基づく平行分析の観測値 / シミュレーションの平均 / 95 パーセンタイル | 1e-5（相対）、1e-6、2e-4 / $\lvert z\rvert\le4.5$ / 0.02 |
+| LD $X^2$ / $G^2$、符号付き $V$・Q3（推定し直したモデル）、モデルに基づく平行分析の観測値 / シミュレーションの平均 / 95 パーセンタイル | 1e-5（相対）と絶対 1e-8（#152: LSAT7 の $X^2\approx10^{-5}$ のペアが EM の停止点で 2e-10 動く）、1e-6、2e-4 / $\lvert z\rvert\le4.5$ / 0.02 |
 | DETECT の条件付き共分散、指標（両方の半分）、Ward の併合の高さ | 1e-12 |
 | EFA の含意する $\Lambda\Lambda^\top$ / 共通性、CAF・CFI・RMSEA、$\chi^2$、Hull の適合度 / $st$ | 1e-4、2e-4、1e-4（相対）、1e-5 / 1e-2（相対） |
 | CD: 主因子法の $\Lambda\Lambda^\top$、同じ乱数による 1 因子の母集団、順位和の $p$、平均 RMSE（採用された $k$ / 棄却された追加の $k$） | 1e-12、厳密、1e-10（相対）、15% / 60%（相対） |
@@ -110,6 +110,8 @@
 | V55 | 群ブロック化した E-step での多数の群: 2PL、大きさの異なる 10 群（200–470）、15 項目、q01–q06 を不変なアンカー、q07–q15 は群ごとに自由、焦点群の平均・分散は自由、5% MCAR 欠測。ブロック化した E-step と平坦な E-step の回帰 | `multipleGroup(invariance = c(<anchors>, "free_means", "free_var"), SE.type = "Oakes")`、`fscores(extract.group(m, g), method = "EAP")`。回帰は平坦な経路 | #79 |
 | V56 | 群ごとの `DavidianCurve` と `NormalMixture`: (a) 2PL、3 群（二峰・右に歪む・左に歪む）、`DavidianCurve(2)`、q01–q06 がアンカー、3% 欠測。(b) 2PL $J=15$、2 群、`NormalMixture(2)`、全項目不変。(c) FIPC、2 群、`DavidianCurve(2)`、全潜在パラメタ自由。推定値、R の Hessian による SE、EAP、群ごとの S-X2 | 格子上で正規化した標準化密度（`dcurver::ddc`）による `multipleGroup(customGroup = createGroup(...))` を独立な R の周辺対数尤度上の Newton で磨く。R の Richardson Hessian による SE、R で計算した EAP、各群の推定値で固定した 1 群オブジェクトでの `itemfit(use_dentype_estimate = TRUE)` | #75 |
 | V57 | 重み付き・クラスタロバストなサンドイッチ SE: (a) 2PL $J=10$、25 人 × 40 校で $\theta$ に学校効果、不均等なウェイト、3% 欠測、(b) 2PL $J=8$、アンカー q01–q05 の参照群 / 焦点群で焦点群の平均・分散は自由、群をまたぐ 30 校。mirt の推定値での中央の行列（重み付き、クラスタ、ウェイトなしのクラスタ、1 人 1 クラスタ）、ウェイトつきの `se="crossprod"`、mirt の重み付きサンドイッチの再現、通しの SE | `survey.weights` つきの `mirt()` / `multipleGroup()`、`SE.type = "Oakes"`（ブレッド）・`"crossprod"`・`"sandwich"`。mirt のグリッド上で `numDeriv::jacobian` による個人ごとのスコア（`estfun.AllModelClass` と照合）。$H^{-1}BH^{-1}$ は R で計算 | #84, #85 |
+| V58 | 3PL / 4PL 項目の混合（EMM）M-step（任意、`BAEM(asymptote_m_step="mixture")`）を V11 の 3PL・4PL で SQUAREM ありで照合 | V11 の既存の参照値（`v11_3pl.json`、`v11_4pl.json`） | #165 |
+| V59 | 任意の `float32` ウォームアップ（`BAEM(warmup_dtype="float32")`）。V11（3PL/4PL）と V14（2–3 因子）のケース。2PL、GRM $K=4$、アンカーつき 2 母集団、経験ヒストグラム、MAP（シミュレーション）はウォームアップなしの推定と比べる | それらのケースの既存の参照値。flexpyirt 自身の純粋な `float64` の推定 | #156 |
 | V61 | 射影 IRT: (a) Ip (2010, 表 3) の双因子 2PL（5 項目の特殊因子 3 つ、$N=2000$、3% MCAR）、(b) 双因子 GRM $K=4$、$J=10$、テストレット 2 つと一般因子だけの項目 2 つ。MML-PIRT の推定値と SE（`"oakes"`、`"complete"`、`"hessian"`）、ロジスティック核と正規オージャイブの閉じた式とデルタ法の SE。mirt の親モデル推定値での比較と、推定から通しの比較 | `bfactor(..., SE = TRUE, SE.type = "Oakes", TOL = 1e-10)`; `pirt(m, TOL = 1e-10, SE.type = "Oakes" / "complete" / "Richardson")`、`pirt(m, estimator = "LKA")`、`pirt(m, estimator = "FA")` | field |
 
 ## mirt 側の設定と既知の差（M1 で判明）
@@ -1273,6 +1275,24 @@
   クラスタの中央の行列への事前分布の曲率の加算、ウェイトつき `crossprod` $=(\sum_iw_is_is_i^\top)^{-1}$、警告、
   エラー、summary、JSON（スキーマ 9、`n_clusters`）。
 
+- **`float32` ウォームアップ（V59、#156。DESIGN §29）**: ウォームアップが変えるのは `float64` の EM の初期値だけで、
+  その EM は同じ `tol` で止まる。そこで (1) mirt との照合がそのまま通ること、(2) 純粋な `float64` の推定と `tol` 程度で
+  一致することを確かめる。
+  1. *mirt。* `tests/test_mirt_m3.py`（V11: 3PL/4PL の対数尤度、$a,d,g,u$、Oakes と Hessian の SE）と
+     `tests/test_mirt_m4_mirt.py`（V14: 2–3 因子の対数尤度、項目パラメタ、潜在相関）の照合を、ウォームアップありで
+     `tol=1e-9`、ウォームアップなしと同じ許容誤差で繰り返す。20 件すべて通る。
+  2. *純粋な `float64` との比較*（`tests/test_mixed_precision.py`。通常の EM と SQUAREM、Oakes SE）: 2PL $J=12$、
+     GRM $K=4$ $J=8$、アンカー 6 項目で焦点群の平均・分散が自由な 2 母集団（群ブロックの E-step）、傾きに
+     `LogNormalPrior` をつけた 2PL（MAP）を `tol=1e-7` で: 推定値 $10^{-5}$ 以内、対数尤度と対数事後密度 相対
+     $10^{-8}$ 以内、Oakes SE 相対 $10^{-4}$ 以内。`EmpiricalHistogram` は `tol=1e-4`（通常の EM はウォームアップの
+     有無によらず 2000 回で $10^{-5}$ に届かない）で、通常の EM では推定値 $10^{-3}$ 以内。SQUAREM では EH の最適点の
+     まわりが非常に平らで、純粋な EM と純粋な SQUAREM が同じ `tol` で 0.19 離れて止まる。ウォームアップで SQUAREM の
+     停止点は 0.018 動き、テストはそれが EM と SQUAREM の差以下であることを求める。そのほかの単体テスト:
+     `float64` の段階は `tol` 未満で止まり、対数事後密度は単調で、`float64` の反復はウォームアップなしより少ない。
+     対数尤度が有限でないウォームアップは警告つきで捨てられ、その推定は純粋な `float64` の推定とビット単位で一致する。
+     `cast_floats` は整数の葉と pytree の構造を変えない。JSON（スキーマ 10、`warmup_dtype`、`n_warmup_iter`）。
+     既定（`warmup_dtype=None`）は `float32` のコードを通らないので、ほかのすべてのテストが既定の不変を確かめる。
+
 ## 照合以外の検証
 - **パラメタ回復シミュレーション**: 条件（N, J, 群数, アンカー数）× 反復 100 で bias / RMSE を出し、`validation/recovery/` に結果と図を置く。
 - **M-step の非拘束尺度と `LogitNormalPrior`（V45、#15）**: DESIGN §15.47–§15.48。
@@ -1317,6 +1337,19 @@
      違うことを確かめる。単体テストでは、`log_pdf` を $\operatorname{logit}x$ の `scipy.stats.norm.logpdf` と照合し
      （1e-13）、Core のコード `PRIOR_LOGITNORMAL_LOGIT = 5` とその勾配、`mode_scale` の検証、JSON のキー（往復と、
      ないときは `"natural"`）を確かめる。
+- **3PL / 4PL の混合（EMM）M-step（V58、#165）**: DESIGN §15.49。`tests/test_mirt_m3.py` で V11 の 3PL・4PL を
+  `BAEM(asymptote_m_step="mixture", squarem=True, tol=1e-9)` で推定し、mirt と比べる。比べるのは対数尤度
+  （相対 1e-6）、$a$・$d$・$g$・$u$（1e-4）、Oakes SE（相対 1e-3）と、対数尤度の履歴が単調であること。どちらのケースも
+  通る。`tests/test_asymptote_mixture.py` では次を確かめる。
+  - 前の反復の点で、混合の目的関数の勾配が通常の $Q$ と一致する（3PL、4PL、$g=0$、$u=1$。1e-10）。
+  - $Q^{\mathrm{mix}}-Q$ がその点で最大になる。
+  - 閉形式の漸近線で、漸近線の勾配が 0 になる。
+  - シミュレーションの 3PL、混在モデル（2PL/3PL/4PL、$g$ を 1 つ固定）、$g$ に `BetaPrior` を置いた 2 群の 3PL が、
+    `"joint"` と同じ最大値に着く。許容誤差は対数事後確率 5e-5、パラメタ 2e-3。混合 M-step は収束が遅く、
+    `tol=1e-8` では最大値から遠い点で止まるため。
+  - JSON の読み書き。
+
+  速さと小標本での比較は `benchmarks/results/2026-11-28-emm-3pl.md` にある。
 - **EM の単調性**: すべての照合ケースで、反復ごとの（MAP 時は事後）対数尤度が非減少であることをテストで確認。
 - **SE の内部整合**: Oakes の SE と、収束点での周辺対数尤度の直接 `jax.hessian` による SE が一致すること（小規模ケース）。
 - **不変性**: 項目の並べ替え、群ラベルの付け替え、パターン圧縮の有無で結果が変わらないこと。

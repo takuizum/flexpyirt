@@ -203,6 +203,16 @@ res = fit(
   variance, multiple groups, 3PL/4PL, or tight `tol`). It converges to the same fixed point with
   monotone `history["loglik"]` and far fewer EM evaluations. Plain EM (`squarem=False`) is the
   default.
+- **`anderson=True`**: enables Anderson acceleration of EM (Anderson, 1965; Henderson & Varadhan,
+  2019), an alternative to `squarem=True` (set at most one). It combines the last five EM steps
+  into the next iterate, on the $\operatorname{logit}$ / $\log$ scales of the bounded parameters,
+  and costs one EM evaluation per iteration. A proposed iterate that leaves the bounds or lowers
+  the log-likelihood (log posterior with priors) is discarded and EM restarts from the last plain
+  EM step, so `history["loglik"]` never decreases (`n_safeguards` counts the restarts). It stops
+  when the change of the iterate and of the EM step from it are both below `tol` on two
+  accelerated iterations. On slowly converging models (many groups, 3PL, tight `tol`) it needs
+  fewer EM evaluations than SQUAREM. Like every `tol`-based rule, it bounds the change per
+  iteration, not the distance to the maximum; lower `tol` if you need the estimates closer.
 - **`m_step_scale="unconstrained"`** (default `"natural"`): runs the M-step's Newton steps on
   $\operatorname{logit}$ / $\log$ scales of the parameters that have a bound — $g$ and $u$ on
   $\operatorname{logit}$, latent variances on $\log$, factor correlations on
@@ -213,11 +223,33 @@ res = fit(
   scale. The difference is at a bound: the default stops exactly on it (e.g. $g=0$), while the
   unconstrained scale only approaches it, sometimes after many more iterations. Both raise
   `HeywoodWarning` once a parameter is within `1e-4` of its bound.
+- **`asymptote_m_step="mixture"`** (default `"joint"`): changes the M-step of 3PL and 4PL items to
+  the mixture reformulation of Zheng, Meng, Guo & Liu (2018), often called EMM. Each response is
+  treated as a guess, a slip or an ability-based response. The asymptotes then have a
+  closed-form update, and the slope and intercept are fitted as a weighted 2PL. The maximum,
+  priors and standard errors are the same as with the default. It needs many more iterations
+  (about 4–60× in our benchmarks), so with the same `tol` it stops farther from the maximum. It
+  does not make small-sample fits converge more often. Keep the default unless you want to
+  compare the two algorithms; if you use it, turn on `squarem=True` and tighten `tol`.
+
+- **`warmup_dtype="float32"`** (default `None`): first runs EM in single precision until the
+  largest change is below $\max(10\,\mathtt{tol}, 10^{-3})$, then continues in double precision
+  from there until it is below `tol`. Only the starting values come from the `float32` stage: the
+  estimates, log-likelihood and standard errors come from the `float64` stage and meet the same
+  stopping rule, so they agree with a fit without warmup to about `tol` (not bit for bit: the two
+  runs stop at different points of the same EM path). `res.n_warmup_iter` counts the `float32`
+  iterations; `n_iter` and `history` describe the `float64` stage. It pays off on hardware with
+  slow double precision (most GPUs). On a CPU it saves little and compiles a
+  second program, so leave it off there. If the `float32` stage returns non-finite values, it is
+  discarded with a `FlexpyirtWarning`. With a likelihood that has several maxima (`NormalMixture`,
+  3PL) the warm start may end at a different maximum.
 - **`quadrature`**: the latent-variable grid. The default is 61 equally spaced points on
   $[-6, 6]$ (mirt's default). See [section 13](#13-choosing-the-quadrature-grid) for when to
   widen it.
 - **`se`**: `"oakes"` (default), `"hessian"`, `"sandwich"`, `"crossprod"`, or `None` (skip); see
   [section 6](#6-standard-errors).
+- **`n_starts`**, **`start_scale`**, **`key`**: estimate from several starting values at once and
+  keep the best solution; see [Several starting values](#several-starting-values).
 
 ```python
 res_sq = fit(spec, df, method=BAEM(tol=1e-6, squarem=True), se=None)
@@ -226,6 +258,18 @@ print(res_sq.history.tail(3))  # iter, loglik, max_change, em_evaluations, safeg
 ```
 
 The first fit includes JAX compilation time. Later fits of data with the same shape are faster.
+That speed-up ends with the Python process. For scripts that run once per process (command-line
+tools, batch jobs), keep the compiled programs on disk with one call before the first fit:
+
+```python
+import flexpyirt as fp
+
+fp.enable_compilation_cache()  # or fp.enable_compilation_cache("path/to/cache")
+```
+
+A later process that fits a model of the same shapes then loads the programs instead of compiling
+them, with identical results. This changes JAX's global configuration for the process, so
+flexpyirt never does it on import.
 
 ### Sampling weights
 
@@ -927,9 +971,10 @@ print(mix.score(bi_df.iloc[:3], method="EAP").round(3))  # uses the fitted mixtu
 - **Starting values, label switching, degenerate fits**: the components are exchangeable, so their
   numbering is arbitrary, and the likelihood can have several local maxima. Refit from a few
   starting shapes (`NormalMixture(2, means=[0, 2], variances=[1, 0.3], weights=[0.7, 0.3])`) and
-  keep the highest `loglik`. A `HeywoodWarning` flags a component with almost no weight, one
-  narrower than the grid, one centred outside the grid, or two coinciding components: the data
-  then support fewer components.
+  keep the highest `loglik`, or let `fit(..., n_starts=8, key=jax.random.key(0))` do this for you
+  (see [Several starting values](#several-starting-values)). A `HeywoodWarning` flags a component
+  with almost no weight, one narrower than the grid, one centred outside the grid, or two
+  coinciding components: the data then support fewer components.
 - **Grid resolution**: narrow components with many informative items make the posteriors about as
   narrow as the grid spacing; then refine the grid (e.g. `Quadrature.equispaced(121)`, spacing
   0.1) and check that `loglik` no longer changes.
@@ -937,6 +982,37 @@ print(mix.score(bi_df.iloc[:3], method="EAP").round(3))  # uses the fitted mixtu
   mixture IRT model). The flexpyirt model equals mirt's with every item constrained equal across
   classes (`invariance = c(<items>, "free_means", "free_var")`), up to the scale of $\theta$
   (see [Accuracy and validation](accuracy.md)).
+
+### Several starting values
+
+Models whose likelihood can have several local maxima (normal-mixture latent densities, 3PL and
+4PL guessing parameters, nominal items) can be fitted from several starting values at once:
+
+```python
+import jax
+
+mix8 = fit(
+    Model.uniform(TwoPL(), items=items).with_latent(NormalMixture(2)),
+    bi_df,
+    n_starts=8,
+    key=jax.random.key(0),
+)
+print(mix8.starts)  # start, loglik, log_posterior, converged, n_iter, best
+```
+
+Start 1 is the usual starting value. Starts 2 to `n_starts` add normal noise with standard
+deviation `start_scale` (default 0.5) to every free parameter on a scale where its bounds
+disappear (unchanged for unbounded parameters such as slopes and intercepts, $\log$ of the
+distance to the bound for variances, $\operatorname{logit}$ for parameters between two bounds
+such as $g$), so every start is inside the bounds. The result is the start with the highest log
+posterior among the converged starts; when several starts reach the same maximum (up to
+rounding), the earliest one is kept, so start 1 is reported unless another start is really better.
+Standard errors are computed for that solution only. `key` (a JAX PRNG key) is required and makes
+the starts reproducible. `starts` is `None` for a single start and is not saved by `to_json`.
+
+All starts are estimated in one compiled computation, so the model is compiled once. On a GPU the
+starts run in parallel (a start that has converged stops changing while the others continue); on
+a CPU they run one after another, so the time is that of fitting them one by one.
 
 ## 9. Multiple groups
 
@@ -1018,6 +1094,8 @@ equal across groups; with `scheme="drop"` (start from a model with the items equ
 number of parameters the constraint removes, and `aic`, `sabic`, `hq`, `bic` are the model with
 the item free minus the constrained one (negative values favour DIF), as in mirt's `DIF()`.
 `adj_p` is Holm-adjusted over the tested items by default (`p_adjust="BH"` or `"none"`).
+The refits of all tested items are estimated together in one compiled computation, so testing many
+items does not compile the model once per item.
 
 ```python
 # Likelihood-ratio DIF tests: constrain each non-anchor item's parameters to be equal across
@@ -2113,3 +2191,4 @@ except SpecificationError as e:
 - Woods, C. M. (2007). Empirical histograms in item response theory with ordinal data. *Educational and Psychological Measurement*, 67, 73–87.
 - Woods, C. M., & Lin, N. (2009). Item response theory with estimation of the latent density using Davidian curves. *Applied Psychological Measurement*, 33, 102–117.
 - Zhang, D., & Davidian, M. (2001). Linear mixed models with flexible distributions of random effects for longitudinal data. *Biometrics*, 57, 795–802.
+- Zheng, C., Meng, X., Guo, S., & Liu, Z. (2018). Expectation-maximization-maximization: A feasible MLE algorithm for the three-parameter logistic model based on a mixture modeling reformulation. *Frontiers in Psychology*, 8, 2302. https://doi.org/10.3389/fpsyg.2017.02302
