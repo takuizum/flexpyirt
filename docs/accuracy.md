@@ -13,6 +13,8 @@ mirt (Chalmers, 2012) serves as an independent reference:
 - Reference values are computed with R `mirt` and stored with the source code; the test suite
   compares against them on every change, so a feature is listed as supported only after it agrees
   with mirt (or, where mirt has no equivalent, with an independent R implementation).
+- The reference is the development version of mirt on GitHub, not the CRAN release. The stored
+  values currently come from R 4.6.2 and mirt 1.48.5.
 - Both programs are run under **the same conditions**: the same quadrature grid, a much stricter
   convergence criterion on the mirt side, no acceleration, and the same priors.
 - Data are public data sets bundled with mirt (`LSAT7`, `Science`) and simulated data with fixed
@@ -237,8 +239,10 @@ small or absent in typical use, but you may see them when comparing the two prog
 - **$M_2$.** flexpyirt includes free latent parameters in the derivative matrix $\Delta_2$ (mirt
   leaves them out, for example the Rasch variance or the factor correlations of a confirmatory
   multidimensional model, where flexpyirt's $M_2$ is smaller by up to 0.07% in the tested cases) and uses exact derivatives for 3PL/4PL and GPCM
-  items, where mirt 1.46's are inaccurate. For these models flexpyirt is compared with an exact R
-  computation, and its $M_2$ differs from mirt's (by 5–11% in the tested 3PL and GPCM cases). TLI and
+  items. The CRAN release mirt 1.46.1 had inaccurate derivatives for these items, so its `M2()`
+  differed from flexpyirt's by 5–11% in the tested 3PL and GPCM cases; they are corrected in the
+  mirt version the tests now use (1.48.5 from GitHub), which agrees with flexpyirt and with an exact
+  R computation. TLI and
   CFI are reported for dichotomous models only, because the independence null model is
   rank-deficient for polytomous items. For multiple groups, flexpyirt weights each group's rows
   of the derivative matrix by $\sqrt{N_g/N}$ (mirt does not; 0.4–2.6% in the tested cases, which
