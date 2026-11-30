@@ -366,6 +366,8 @@ class FitResult:
     _n_clusters: int | None = field(default=None, repr=False)
     _starts: pd.DataFrame | None = field(default=None, repr=False)
     _n_warmup_iter: int = field(default=0, repr=False)
+    _item_design: pd.DataFrame | None = field(default=None, repr=False)
+    _design_vcov: np.ndarray | None = field(default=None, repr=False)
 
     @property
     def starts(self) -> pd.DataFrame | None:
@@ -400,10 +402,28 @@ class FitResult:
 
     @property
     def n_params(self) -> int:
-        """Number of free parameters (including EH latent-weight parameters; DESIGN §4.8)."""
-        return int(self._eta.shape[0]) + eh_param_count(
-            self.parameters, self._model, self._quadrature
+        """Number of free parameters (including EH latent-weight parameters; DESIGN §4.8).
+
+        With an item design (DESIGN.md §39) the design coefficients count; the item parameters
+        they determine do not.
+        """
+        n_design = 0 if self._item_design is None else len(self._item_design)
+        return (
+            int(self._eta.shape[0])
+            + n_design
+            + eh_param_count(self.parameters, self._model, self._quadrature)
         )
+
+    @property
+    def item_design(self) -> pd.DataFrame | None:
+        r"""Item design coefficients :math:`\boldsymbol\beta` (DESIGN.md §39), or ``None``.
+
+        One row per feature of :meth:`Model.with_item_design`: ``feature``, ``estimate``, ``se``.
+        The item parameters they determine are rows of :attr:`parameters` with ``free`` false,
+        their estimates :math:`\mathbf q_j^\top\hat{\boldsymbol\beta}` and delta-method SEs.
+        :attr:`vcov` and the other methods treat those rows as fixed.
+        """
+        return None if self._item_design is None else self._item_design.copy()
 
     def _aic_value(self) -> float:
         return -2.0 * self.loglik + 2.0 * self.n_params
@@ -2104,6 +2124,10 @@ class FitResult:
         SpecificationError
             If ``indent`` is invalid or the result contains an unregistered model/prior type.
         """
+        if self._item_design is not None:
+            raise SpecificationError(
+                "to_json() does not support fits with an item design yet (DESIGN.md §39)."
+            )
         return dump_fit_result(self, path=path, indent=indent)
 
     @classmethod
