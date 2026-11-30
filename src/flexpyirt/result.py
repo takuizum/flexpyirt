@@ -1378,6 +1378,58 @@ class FitResult:
             q3_mean=pd.Series(q3_means, name="q3_mean").rename_axis("group"),
         )
 
+    def lagrange(
+        self,
+        data: Any,
+        free: Iterable[str | Sequence[str]],
+        *,
+        group: Any = None,
+        item_names: list[str] | None = None,
+        p_adjust: PAdjust = "none",
+    ) -> pd.DataFrame:
+        r"""Lagrange multiplier (score) tests of releasing constraints (DESIGN.md §38).
+
+        For each test, the listed parameters are released: a fixed parameter becomes free, and a
+        parameter that shares its value with others (an equality across groups or items) gets
+        a free value of its own. At the restricted estimates :math:`\tilde{\boldsymbol\eta}`,
+        with the score :math:`\mathbf s` and the observed information :math:`\mathbf I`
+        (Oakes) of the released model,
+
+        .. math:: LM=\mathbf s^\top\mathbf I^{-1}\mathbf s\ \sim\ \chi^2_{df}
+
+        with :math:`df` the number of released parameters (Rao, 1948; Glas, 1998, 1999). It needs
+        no refit, so many candidates (DIF in every item, a free slope for every Rasch item) are
+        screened from one fit; it is asymptotically equivalent to the likelihood-ratio and Wald
+        tests. With priors the log posterior is used. mirt ``lagrange()``.
+
+        Parameters
+        ----------
+        data : DataFrame or array-like
+            The data the model was fitted to.
+        free : iterable of str or of sequences of str
+            The tests: a parameter name (``item.param``, ``latent.param``, with the group first,
+            ``group.item.param``, in a multiple-group model) or a list of names released
+            together (one joint test).
+        group, item_names
+            As in :func:`fit`.
+        p_adjust : {"none", "holm", "BH"}, default "none"
+            Multiple-testing adjustment over the tests (Holm, 1979; Benjamini & Hochberg, 1995).
+
+        Returns
+        -------
+        DataFrame
+            One row per test: ``parameters``, ``X2``, ``df``, ``p``, ``p_adjusted``.
+
+        Raises
+        ------
+        SpecificationError
+            Unknown names, a parameter that is already free on its own, data that are not the
+            fitting data, an ``EmpiricalHistogram`` latent distribution or sampling weights.
+        """
+        from flexpyirt.lagrange import lagrange
+
+        return lagrange(self, data, free, group=group, item_names=item_names, p_adjust=p_adjust)
+
     def jsi(
         self,
         data: Any,
