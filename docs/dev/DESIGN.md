@@ -4604,6 +4604,56 @@ two groups.
    status and summary lines are printed (plain EM, SQUAREM, EH SQUAREM, DIF, parallel analysis),
    and a callback without a reporter is a no-op.
 
+## 39. Item designs: LLTM and structured item parameters (#184)
+
+1. **Model.** $\xi_{j,p}=\mathbf q_j^\top\boldsymbol\beta$ for the items $j$ in a design matrix
+   $\mathbf Q$ and one item parameter $p$ (`design_param`: `"d"` by default, or `"a"`). This is
+   the linear logistic test model for Rasch intercepts (Fischer, 1973), its 2PL form (Embretson,
+   1999) and explanatory item models with item covariates (De Boeck & Wilson, 2004). Items
+   outside $\mathbf Q$ keep their own $p$. There is no residual item effect (that random item
+   model needs MHRM or a random-effects estimator).
+2. **API.** `Model.with_item_design(design, *, param="d")`, with `design` a DataFrame indexed by
+   item and one column per feature (stored as `item_design`, `design_features`, `design_param`;
+   checks in `_check_item_design`: known items, the parameter exists, finite, single group, one
+   factor). `FitResult.item_design` holds `feature`, `estimate`, `se`.
+3. **Estimation without changing the core** (`flexpyirt.item_design`).
+   - **Reparameterization.** The usual parameter vector $\boldsymbol\psi$ (one entry per
+     `free_id`) is $\mathbf D\boldsymbol\eta$. Each structured row of $\mathbf D$ is
+     $\mathbf q_j$ on the $\boldsymbol\beta$ columns, every other row is one unit column, and
+     $\boldsymbol\eta=(\boldsymbol\psi_{\text{plain}},\boldsymbol\beta)$ (`_design_matrix`).
+   - **EM** (`design_em`, jitted `lax.while_loop`). The E-step is `e_step(prob, Dη)`. The M-step
+     is `n_newton` masked Newton steps on $Q(\mathbf D\boldsymbol\eta)+\log\pi(\mathbf
+     D\boldsymbol\eta)$ over all of $\boldsymbol\eta$ jointly; the objective never decreases, so
+     EM is monotone.
+   - **Start and bounds.** $\boldsymbol\beta$ starts at the least-squares fit of the default
+     starting values. Bounds are those of the plain coordinates, and $\boldsymbol\beta$ is
+     unbounded.
+   - **Identification.** $\mathbf Q$ must have full column rank (`IdentificationError`). Each
+     structured parameter must be free on its own and without a prior in the table.
+4. **Standard errors.** $\mathbf I_\eta=\mathbf D^\top\mathbf I_\psi\mathbf D$ with
+   $\mathbf I_\psi$ the Oakes or Hessian information of the usual problem at
+   $\mathbf D\hat{\boldsymbol\eta}$ (exact, since $\mathbf D$ is linear).
+5. **Results.**
+   - The structured rows of `parameters` are derived values: `free` false, `estimate`
+     $\mathbf q_j^\top\hat{\boldsymbol\beta}$, `se` from $\mathbf D\mathbf V_\eta\mathbf D^\top$.
+   - The other free rows are renumbered in $\boldsymbol\eta$ order. `_eta` and `vcov` cover them
+     only, and the full covariance is in `_design_vcov`. Downstream methods (scoring, fit,
+     information, linking) therefore treat the derived parameters as fixed.
+   - `n_params` counts $\boldsymbol\beta$.
+   - `to_json()` raises for now: storing the design needs a schema change.
+6. **Not supported yet.** Multiple groups, factors, the empirical histogram, SQUAREM / Anderson /
+   the `float32` warmup, weights, sandwich SEs, several starts, and designs on more than one
+   parameter or on GRM / PCM thresholds (the LPCM).
+7. **Validation (V67)** against TAM (`tam.mml(A = )` for a Rasch LLTM with a free variance;
+   `tam.mml.2pl(A = , irtmodel = "2PL")` for designed 2PL intercepts).
+   - **Agreement.** Estimates, slopes, variance and log-likelihood agree to about $10^{-8}$.
+   - **TAM's SEs.** TAM's `se.xsi` are not the inverse observed information: 0.017 against
+     0.040, smaller than even $1/\sqrt{I_{kk}}$ = 0.034.
+   - **flexpyirt's SEs** are checked against a central-difference Hessian of the marginal
+     log-likelihood in $\boldsymbol\eta$ ($10^{-4}$).
+   - **Identity design.** $\mathbf Q=\mathbf I$ reproduces the unstructured Rasch fit (log-likelihood
+     $5\times10^{-12}$, estimates $4\times10^{-9}$, SEs $3\times10^{-11}$).
+
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
@@ -4634,6 +4684,9 @@ two groups.
 - Chen, W.-H., & Thissen, D. (1997). Local dependence indexes for item pairs using item response theory. *Journal of Educational and Behavioral Statistics*, 22(3), 265–289.
 - Christensen, K. B., Makransky, G., & Horton, M. (2017). Critical values for Yen's Q3: Identification of local dependence in the Rasch model using residual correlations. *Applied Psychological Measurement*, 41(3), 178–194.
 - Cohen, J. (1960). A coefficient of agreement for nominal scales. *Educational and Psychological Measurement*, 20(1), 37–46.
+- De Boeck, P., & Wilson, M. (Eds.). (2004). *Explanatory Item Response Models: A Generalized Linear and Nonlinear Approach*. Springer.
+- Embretson, S. E. (1999). Generating items during testing: Psychometric issues and models. *Psychometrika*, 64(4), 407–433.
+- Fischer, G. H. (1973). The linear logistic test model as an instrument in educational research. *Acta Psychologica*, 37(6), 359–374.
 - von Davier, M. (2005). *A general diagnostic model applied to language testing data* (ETS Research Report RR-05-16). Educational Testing Service.
 - Devroye, L. (1986). *Non-Uniform Random Variate Generation*. Springer.
 - Drasgow, F., & Lissak, R. I. (1983). Modified parallel analysis: A procedure for examining the latent dimensionality of dichotomously scored item responses. *Journal of Applied Psychology*, 68(3), 363–373.
