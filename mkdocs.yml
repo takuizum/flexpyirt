@@ -43,6 +43,7 @@ nav:
   - Theory: theory.md
   - API reference: reference.md
   - Accuracy and validation: accuracy.md
+  - Citing flexpyirt: citation.md
 
 plugins:
   - search
@@ -68,6 +69,7 @@ plugins:
             Theory: 理論
             API reference: API リファレンス
             Accuracy and validation: 精度と検証
+            Citing flexpyirt: 引用
 
 markdown_extensions:
   - admonition
