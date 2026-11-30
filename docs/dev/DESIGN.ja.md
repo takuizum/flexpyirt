@@ -3717,6 +3717,48 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
      mirt の対数尤度の Richardson 勾配（制約した組はまとめて動かす）と、そのモデルの mirt の Oakes 情報量（項目の型を
      保ち、解放した行を `const = "none"` で推定し、1 つだけ残った組は外す）。
 
+## 39. 項目デザイン: LLTM と構造化した項目パラメタ（#184）
+
+1. **モデル。** デザイン行列 $\mathbf Q$ にある項目 $j$ と 1 つの項目パラメタ $p$（`design_param`: 既定は `"d"`、または
+   `"a"`）について $\xi_{j,p}=\mathbf q_j^\top\boldsymbol\beta$。Rasch の切片なら線形ロジスティックテストモデル（Fischer,
+   1973）、2PL ならその形（Embretson, 1999）、項目の共変量を使う説明的項目モデル（De Boeck & Wilson, 2004）。
+   $\mathbf Q$ にない項目は自分の $p$ を持つ。項目の残差効果はない（そのランダム項目モデルには MHRM か変量効果の
+   推定法が要る）。
+2. **API。** `Model.with_item_design(design, *, param="d")`。`design` は項目を索引、特徴を列とする DataFrame
+   （`item_design`、`design_features`、`design_param` として持つ。`_check_item_design` が確かめる: 既知の項目、
+   パラメタがあること、有限、単一群、1 因子）。`FitResult.item_design` は `feature`、`estimate`、`se`。
+3. **コアを変えない推定**（`flexpyirt.item_design`）。
+   - **付け替え。** いつものパラメタベクトル $\boldsymbol\psi$（`free_id` ごとに 1 つ）を $\mathbf D\boldsymbol\eta$ と
+     書く。$\mathbf D$ の構造化した行は $\boldsymbol\beta$ の列の上の $\mathbf q_j$、ほかの行は単位列 1 つ、
+     $\boldsymbol\eta=(\boldsymbol\psi_{\text{plain}},\boldsymbol\beta)$（`_design_matrix`）。
+   - **EM**（`design_em`。jit した `lax.while_loop`）。E-step は `e_step(prob, Dη)`。M-step は
+     $Q(\mathbf D\boldsymbol\eta)+\log\pi(\mathbf D\boldsymbol\eta)$ について $\boldsymbol\eta$ 全体のマスク付き
+     Newton を `n_newton` 歩。目的関数は減らないので EM は単調。
+   - **初期値と範囲。** $\boldsymbol\beta$ の初期値は既定の初期値への最小二乗。範囲はそのままの座標のもので、
+     $\boldsymbol\beta$ には範囲がない。
+   - **識別性。** $\mathbf Q$ は列について最大階数でなければならない（`IdentificationError`）。構造化したパラメタは
+     パラメタ表で単独で自由、かつ事前分布なしであること。
+4. **標準誤差。** $\mathbf I_\eta=\mathbf D^\top\mathbf I_\psi\mathbf D$。$\mathbf I_\psi$ は
+   $\mathbf D\hat{\boldsymbol\eta}$ でのいつもの問題の Oakes または Hessian の情報量（$\mathbf D$ が線形なので厳密）。
+5. **結果。**
+   - `parameters` の構造化した行は派生値: `free` は偽、`estimate` は $\mathbf q_j^\top\hat{\boldsymbol\beta}$、`se` は
+     $\mathbf D\mathbf V_\eta\mathbf D^\top$ から。
+   - ほかの自由な行は $\boldsymbol\eta$ の順に番号を付け直す。`_eta` と `vcov` はそれらだけで、共分散全体は
+     `_design_vcov`。したがって後段のメソッド（スコアリング、適合度、情報量、リンキング）は派生したパラメタを
+     固定として扱う。
+   - `n_params` は $\boldsymbol\beta$ を数える。
+   - `to_json()` は今はエラー（デザインを保存するにはスキーマの変更が要る）。
+6. **未対応。** 多母集団、多次元、同じモデルでの潜在回帰（§34）、経験ヒストグラム、SQUAREM / Anderson / `float32` のウォームアップ、ウェイト、
+   サンドイッチ SE、複数の初期値、2 つ以上のパラメタや GRM / PCM の閾値へのデザイン（LPCM）。
+7. **照合（V67）。** TAM と比べる（分散自由の Rasch LLTM は `tam.mml(A = )`、2PL の切片のデザインは
+   `tam.mml.2pl(A = , irtmodel = "2PL")`）。
+   - **一致。** 推定値・傾き・分散・対数尤度は $10^{-8}$ 程度で一致する。
+   - **TAM の SE。** TAM の `se.xsi` は観測情報量の逆行列ではない（0.040 に対し 0.017 で、$1/\sqrt{I_{kk}}$ = 0.034
+     よりも小さい）。
+   - **flexpyirt の SE** は $\boldsymbol\eta$ での周辺対数尤度の中心差分 Hessian と比べる（$10^{-4}$）。
+   - **単位デザイン。** $\mathbf Q=\mathbf I$ は構造化しない Rasch の推定と一致する（対数尤度 $5\times10^{-12}$、
+     推定値 $4\times10^{-9}$、SE $3\times10^{-11}$）。
+
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
@@ -3752,13 +3794,16 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 - von Davier, M. (2005). *A general diagnostic model applied to language testing data* (ETS Research Report RR-05-16). Educational Testing Service.
 - von Davier, M., Gonzalez, E., & Mislevy, R. J. (2009). What are plausible values and why are they useful? *IERI Monograph Series*, 2, 9–36.
 - Davison, A. C., & Hinkley, D. V. (1997). *Bootstrap Methods and Their Application*. Cambridge University Press.
+- De Boeck, P., & Wilson, M. (Eds.). (2004). *Explanatory Item Response Models: A Generalized Linear and Nonlinear Approach*. Springer.
 - Devroye, L. (1986). *Non-Uniform Random Variate Generation*. Springer.
 - Drasgow, F., & Lissak, R. I. (1983). Modified parallel analysis: A procedure for examining the latent dimensionality of dichotomously scored item responses. *Journal of Applied Psychology*, 68(3), 363–373.
 - Drasgow, F., Levine, M. V., & Williams, E. A. (1985). Appropriateness measurement with polychotomous item response models and standardized indices. *British Journal of Mathematical and Statistical Psychology*, 38(1), 67–86.
 - Drezner, Z., & Wesolowsky, G. O. (1990). On the computation of the bivariate normal integral. *Journal of Statistical Computation and Simulation*, 35(1–2), 101–107.
 - Edwards, M. C., Houts, C. R., & Cai, L. (2018). A diagnostic procedure to detect departures from local independence in item response theory models. *Psychological Methods*, 23(1), 138–149.
 - Efron, B., & Tibshirani, R. J. (1993). *An Introduction to the Bootstrap*. Chapman & Hall.
+- Embretson, S. E. (1999). Generating items during testing: Psychometric issues and models. *Psychometrika*, 64(4), 407–433.
 - Firth, D. (1993). Bias reduction of maximum likelihood estimates. *Biometrika*, 80(1), 27–38.
+- Fischer, G. H. (1973). The linear logistic test model as an instrument in educational research. *Acta Psychologica*, 37(6), 359–374.
 - Froelich, A. G., & Habing, B. (2008). Conditional covariance-based subtest selection for DIMTEST. *Applied Psychological Measurement*, 32(2), 138–155.
 - Garrido, L. E., Abad, F. J., & Ponsoda, V. (2013). A new look at Horn's parallel analysis with ordinal variables. *Psychological Methods*, 18(4), 454–474.
 - Genz, A. (2004). Numerical computation of rectangular bivariate and trivariate normal and t probabilities. *Statistics and Computing*, 14(3), 251–260.

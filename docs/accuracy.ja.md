@@ -245,6 +245,9 @@ mirt で推定したモデルとの単純な比較ではないケースの許容
 [検証計画](https://github.com/takuizum/flexpyirt/blob/main/docs/dev/VALIDATION.ja.md) にある。
 ## 他のパッケージとの既知の違い
 
+- **TAM のデザイン係数の標準誤差。** デザイン行列（`tam.mml(A = )`）では TAM の `se.xsi` は観測情報量の逆行列より
+  小さい（テストした LLTM で 0.040 に対し 0.017）。そのため項目デザインの係数の標準誤差は、推定値は一致しても TAM と
+  違う。flexpyirt の値は対数尤度の数値 Hessian によるものと一致する。
 - **EFA.dimensions の 4 乗版 MAP。** EFA.dimensions (0.1.9.3) は「4 乗」の MAP 統計量を行列のべき乗 $(\operatorname{tr}(R^{*4})-p)/(p(p-1))$ で計算しており、Velicer, Eaton & Fava (2000) のように各偏相関を 4 乗していない（値が 1 を超えることがある）。flexpyirt は要素ごとの 4 乗を使う。2 乗版は EFA.dimensions・psych と一致する。
 - **sirt の `conf.detect()` の総得点による DETECT。** `use_sum_score = TRUE` で既定の `smooth = TRUE` のまま
   だと、sirt 4.2 は総得点を標準化してから 2 項目の得点を引くため、「残りの得点」の群が残りの得点の群にならず、

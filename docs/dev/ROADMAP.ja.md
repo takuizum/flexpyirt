@@ -163,6 +163,9 @@
 - [ ] Lagrange 乗数（スコア）検定（#183、DESIGN §38）: 固定パラメタと等値の解放についての `FitResult.lagrange()`
   （スコア全体。Holm / BH）。V66 で mirt の部品から組み立て直した値と照合（mirt の `lagrange()` は誤り）。夜間の CI で
   V66 が通ったらチェックを付ける。
+- [ ] 項目デザイン（#184、DESIGN §39）: `Model.with_item_design()`（Rasch の切片の LLTM、2PL の切片または傾き）、
+  `FitResult.item_design`。単一群・1 因子。JSON は後で。V67 で TAM と照合（SE は数値 Hessian で。TAM の値は違う）。
+  夜間の CI で V67 が通ったらチェックを付ける。
 - [ ] 射影 IRT（`project()`）: 双因子・2 層・確認的モデルの 1 つの因子への 1 次元モデル。MML-PIRT（Chalmers, Falk &
   Reise, 2026。2PL と GRM の項目。Oakes・complete・Hessian の SE）または Ip (2010) と Stucky et al. (2013) の閉じた式
   （デルタ法の SE）。V61 で mirt `pirt()` と照合。照合が夜間 CI で通ったらチェックを付ける。

@@ -228,6 +228,9 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
 - [ ] Lagrange multiplier (score) tests (#183, DESIGN §38): `FitResult.lagrange()` for releasing
   fixed parameters and equalities (full score; Holm / BH). V66 against a recomputation from mirt's
   pieces (mirt's `lagrange()` is wrong). Check when V66 passes in the nightly CI.
+- [ ] Item designs (#184, DESIGN §39): `Model.with_item_design()` (LLTM for Rasch intercepts, 2PL
+  intercepts or slopes), `FitResult.item_design`. Single group, one factor; JSON later. V67 against
+  TAM (SEs through a numerical Hessian; TAM's differ). Check when V67 passes in the nightly CI.
 - [ ] Projective IRT (`project()`): a unidimensional model on one factor of a bifactor, two-tier or
   confirmatory fit by MML-PIRT (Chalmers, Falk & Reise, 2026; 2PL and GRM items; Oakes, complete and
   Hessian SEs) or the closed forms of Ip (2010) and Stucky et al. (2013) with delta-method SEs.

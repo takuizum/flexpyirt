@@ -126,6 +126,11 @@ The log posterior $\ell(\hat\eta) + \sum_i \log\pi_i(\hat\eta_i)$ evaluated on t
 over all free parameters (counted once per `free_id`; fixed parameters ignore their prior). Equal
 to `res.loglik` when no priors are active.
 
+#### `FitResult.item_design`
+
+Coefficients of an item design (`Model.with_item_design`): a DataFrame `feature`, `estimate`,
+`se`; `None` for other models.
+
 #### `FitResult.summary`
 
 ```text
@@ -738,6 +743,24 @@ distribution only ([guide section 8](guide.md#latent-regression-background-covar
 **Raises**: `SpecificationError` (no or duplicated covariates, groups, factors, or a latent
 distribution other than `Normal`); `fit()` raises `IdentificationError` for a constant
 covariate.
+
+#### `Model.with_item_design`
+
+```text
+model.with_item_design(design, *, param="d") -> Model
+```
+
+Write the item parameter `param` of the items in `design` as $\mathbf q_j^\top\boldsymbol\beta$
+(LLTM, Fischer, 1973; 2PL form, Embretson, 1999). `design` is a DataFrame indexed by item with one
+column per feature (finite; add a column of ones for an intercept); `param` is `"d"` (Rasch /
+2PL / 3PL / 4PL intercepts) or `"a"` (2PL slopes). Items not in `design` keep their own
+parameter. The coefficients are reported in `FitResult.item_design` (`feature`, `estimate`,
+`se`); the structured parameters appear in `parameters` as derived values (`free` false) with
+delta-method SEs, and `vcov` covers the other free parameters. Single-group unidimensional
+models; `fit()` then supports plain EM, `se="oakes"` / `"hessian"` / `None`, no weights and one
+start, and `to_json()` is not available. **Raises**: `SpecificationError` (unknown items, a
+missing parameter, groups, factors or a latent regression), `IdentificationError` in `fit()` (a design without full
+column rank, or a structured parameter that is fixed, shared or has a prior).
 
 #### `Model.with_groups`
 

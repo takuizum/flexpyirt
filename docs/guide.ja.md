@@ -1331,6 +1331,26 @@ print(res_common.n_params)  # 傾き 1 つ + 項目ごとの切片
   ほかの機能はそのまま使える。
 - 共通の自由な傾きは、項目ごとの自由な傾きと同様に、自由な潜在分散を識別しない（`IdentificationError`）。
 
+### 項目デザイン（LLTM）
+
+`Model.with_item_design(design)` は項目パラメタを項目の特徴の線形関数 $d_j=\mathbf q_j^\top\boldsymbol\beta$ で表す。
+Rasch 項目では線形ロジスティックテストモデル（Fischer, 1973）、2PL ではその形（Embretson, 1999）。`design` は項目ごとに
+1 行、特徴ごとに 1 列の DataFrame（切片には 1 の列を加える）。係数 $\boldsymbol\beta$ を標準誤差つきで推定し、
+`FitResult.item_design` に返す:
+
+```python
+features = pd.DataFrame({"intercept": 1.0, "second_half": [0.0] * 6 + [1.0] * 6}, index=items)
+lltm = fit(Model.uniform(Rasch(), items=items).with_item_design(features), df)
+print(lltm.item_design)  # feature, estimate, se
+print(lltm.parameters.query("param == 'd'")[["item", "estimate", "se"]].head(3))
+```
+
+- `param="a"` なら切片の代わりに 2PL 項目の傾きを構造化する。`design` にない項目は自分のパラメタを持つ。
+- デザインは列について最大階数であること。構造化した項目パラメタは `parameters` に派生値（`free` は偽）として、デルタ法の
+  標準誤差つきで現れる。スコアリング、適合度、その他のメソッドはそれを与えられた値として使う。
+- 単一群・1 次元のモデル。EM はそのままの形。`se="oakes"`、`"hessian"`、`None`。結果の JSON 保存はまだできない。
+- TAM（`tam.mml(A = )`、`tam.mml.2pl(A = )`）と照合済み。係数の標準誤差は TAM と違う（[精度と検証](accuracy.ja.md)）。
+
 ## 13. 求積格子の選び方
 
 潜在分布の重みは格子 $[\text{lower}, \text{upper}]$ の上で正規化するので、格子の端で分布が切れるとその分だけ
@@ -2090,11 +2110,14 @@ except SpecificationError as e:
 - Chalmers, R. P., Falk, C. F., & Reise, S. P. (2026). A general approach for estimating projective IRT models. *Applied Psychological Measurement*. https://doi.org/10.1177/01466216261474955
 - Chalmers, R. P., Pek, J., & Liu, Y. (2017). Profile-likelihood confidence intervals in item response theory models. *Multivariate Behavioral Research*, 52(5), 533–550.
 - Davison, A. C., & Hinkley, D. V. (1997). *Bootstrap Methods and Their Application*. Cambridge University Press.
+- De Boeck, P., & Wilson, M. (Eds.). (2004). *Explanatory Item Response Models: A Generalized Linear and Nonlinear Approach*. Springer.
 - Drasgow, F., & Lissak, R. I. (1983). Modified parallel analysis: A procedure for examining the latent dimensionality of dichotomously scored item responses. *Journal of Applied Psychology*, 68(3), 363–373.
 - Drasgow, F., Levine, M. V., & Williams, E. A. (1985). Appropriateness measurement with polychotomous item response models and standardized indices. *British Journal of Mathematical and Statistical Psychology*, 38(1), 67–86.
 - Edwards, M. C., Houts, C. R., & Cai, L. (2018). A diagnostic procedure to detect departures from local independence in item response theory models. *Psychological Methods*, 23(1), 138–149.
 - Efron, B., & Tibshirani, R. J. (1993). *An Introduction to the Bootstrap*. Chapman & Hall.
+- Embretson, S. E. (1999). Generating items during testing: Psychometric issues and models. *Psychometrika*, 64(4), 407–433.
 - Firth, D. (1993). Bias reduction of maximum likelihood estimates. *Biometrika*, 80(1), 27–38.
+- Fischer, G. H. (1973). The linear logistic test model as an instrument in educational research. *Acta Psychologica*, 37(6), 359–374.
 - Gibbons, R. D., & Hedeker, D. R. (1992). Full-information item bi-factor analysis. *Psychometrika*, 57(3), 423–436.
 - Glas, C. A. W. (1998). Detection of differential item functioning using Lagrange multiplier tests. *Statistica Sinica*, 8(3), 647–667.
 - Glas, C. A. W. (1999). Modification indices for the 2-PL and the nominal response model. *Psychometrika*, 64(3), 273–294.

@@ -1488,6 +1488,31 @@ print(res_common.n_params)  # 1 slope + one intercept per item
 - A common free slope does not identify a free latent variance (`IdentificationError`), just as
   separate free slopes do not.
 
+### Item designs (LLTM)
+
+`Model.with_item_design(design)` writes an item parameter as a linear function of item features,
+$d_j=\mathbf q_j^\top\boldsymbol\beta$: the linear logistic test model (Fischer, 1973) for Rasch
+items, and its 2PL form (Embretson, 1999). `design` is a DataFrame with one row per item and one
+column per feature (add a column of ones for an intercept). The coefficients
+$\boldsymbol\beta$ are estimated, with standard errors, and reported in `FitResult.item_design`:
+
+```python
+features = pd.DataFrame({"intercept": 1.0, "second_half": [0.0] * 6 + [1.0] * 6}, index=items)
+lltm = fit(Model.uniform(Rasch(), items=items).with_item_design(features), df)
+print(lltm.item_design)  # feature, estimate, se
+print(lltm.parameters.query("param == 'd'")[["item", "estimate", "se"]].head(3))
+```
+
+- `param="a"` structures the slopes of 2PL items instead of the intercepts. Items not in
+  `design` keep their own parameter.
+- The design must have full column rank. The structured item parameters appear in `parameters` as
+  derived values (`free` false) with delta-method standard errors; scoring, fit statistics and
+  the other methods use them as given.
+- Single-group unidimensional models; plain EM; `se="oakes"`, `"hessian"` or `None`. Saving the
+  result as JSON is not available yet.
+- Validated against TAM (`tam.mml(A = )`, `tam.mml.2pl(A = )`). TAM's standard errors of the
+  coefficients differ ([Accuracy and validation](accuracy.md)).
+
 ## 13. Choosing the quadrature grid
 
 The latent weights are normalized on the grid $[\text{lower}, \text{upper}]$, so a distribution cut
@@ -2339,11 +2364,14 @@ except SpecificationError as e:
 - Chalmers, R. P., Falk, C. F., & Reise, S. P. (2026). A general approach for estimating projective IRT models. *Applied Psychological Measurement*. https://doi.org/10.1177/01466216261474955
 - Chalmers, R. P., Pek, J., & Liu, Y. (2017). Profile-likelihood confidence intervals in item response theory models. *Multivariate Behavioral Research*, 52(5), 533–550.
 - Davison, A. C., & Hinkley, D. V. (1997). *Bootstrap Methods and Their Application*. Cambridge University Press.
+- De Boeck, P., & Wilson, M. (Eds.). (2004). *Explanatory Item Response Models: A Generalized Linear and Nonlinear Approach*. Springer.
 - Drasgow, F., & Lissak, R. I. (1983). Modified parallel analysis: A procedure for examining the latent dimensionality of dichotomously scored item responses. *Journal of Applied Psychology*, 68(3), 363–373.
 - Drasgow, F., Levine, M. V., & Williams, E. A. (1985). Appropriateness measurement with polychotomous item response models and standardized indices. *British Journal of Mathematical and Statistical Psychology*, 38(1), 67–86.
 - Edwards, M. C., Houts, C. R., & Cai, L. (2018). A diagnostic procedure to detect departures from local independence in item response theory models. *Psychological Methods*, 23(1), 138–149.
 - Efron, B., & Tibshirani, R. J. (1993). *An Introduction to the Bootstrap*. Chapman & Hall.
+- Embretson, S. E. (1999). Generating items during testing: Psychometric issues and models. *Psychometrika*, 64(4), 407–433.
 - Firth, D. (1993). Bias reduction of maximum likelihood estimates. *Biometrika*, 80(1), 27–38.
+- Fischer, G. H. (1973). The linear logistic test model as an instrument in educational research. *Acta Psychologica*, 37(6), 359–374.
 - Gibbons, R. D., & Hedeker, D. R. (1992). Full-information item bi-factor analysis. *Psychometrika*, 57(3), 423–436.
 - Glas, C. A. W. (1998). Detection of differential item functioning using Lagrange multiplier tests. *Statistica Sinica*, 8(3), 647–667.
 - Glas, C. A. W. (1999). Modification indices for the 2-PL and the nominal response model. *Psychometrika*, 64(3), 273–294.
