@@ -341,6 +341,25 @@ flexpyirt on the fitted grid.
 
 **Raises**: `PrecisionError`; `SpecificationError` for invalid data or group labels.
 
+#### `FitResult.lagrange`
+
+```text
+lagrange(data, free, *, group=None, item_names=None, p_adjust="none") -> DataFrame
+```
+
+Lagrange multiplier (score) tests of releasing constraints (Rao, 1948; Glas, 1998; mirt
+`lagrange()`). `free` lists the tests: a parameter label (`item.param`, `latent.param`; the group
+first, `group.item.param`, in a multiple-group model) or a list of labels released together. A
+fixed parameter becomes free; a parameter that shares its value with others (an equality across
+groups or items) gets a value of its own. At the restricted estimates, with the score
+$\mathbf s$ and the observed (Oakes) information $\mathbf I$ of the released model,
+$LM=\mathbf s^\top\mathbf I^{-1}\mathbf s\sim\chi^2_{df}$, $df$ the number released (log posterior
+with priors). `data` must be the fitting data. `p_adjust` is `"none"`, `"holm"` or `"BH"` over the
+tests. Returns one row per test: `parameters`, `X2`, `df`, `p`, `p_adjusted` (`X2` NaN when the
+released model is not identified). Raises `SpecificationError` for unknown labels, a parameter
+that is already free on its own, a test listing a parameter twice, data that are not the fitting
+data, an `EmpiricalHistogram` latent distribution or sampling weights.
+
 #### `FitResult.jsi`
 
 ```text

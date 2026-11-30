@@ -220,6 +220,12 @@ small or absent in typical use, but you may see them when comparing the two prog
   flexpyirt is compared with an independent R computation of its formulas, and R code with mirt's
   conventions reproduces mirt's `M2()`; a simulation confirms that flexpyirt's statistic follows
   its reference $\chi^2$ distribution with MCAR missing responses.
+- **Score (Lagrange multiplier) tests.** mirt's `lagrange()` computes its information matrix for
+  a different model (without the item type and the constraints of the fit) and uses only the
+  released parameters' part of the score, which is incomplete when an equality across groups is
+  split. Its statistics differ from flexpyirt's (for example 0.36 against 0.48 for a Rasch slope,
+  1.0 against 2.2 for an intercept DIF test). flexpyirt is compared with the same statistic built
+  correctly from mirt's own log-likelihood and information.
 - **Multidimensional ML scoring.** When one dimension of an ML estimate diverges, flexpyirt reports
   $\pm\infty$ with SE NaN, whereas mirt can stop near its bound ($|\theta|\approx20$) with SE 0.
 

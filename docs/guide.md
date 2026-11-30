@@ -1179,6 +1179,27 @@ effects = dif_effect_sizes(screen, data=mg_df, group=group)
 print(effects.round(3))
 ```
 
+### Score tests of constraints (Lagrange multiplier)
+
+`FitResult.lagrange()` asks whether releasing constraints would improve the fit, using the
+restricted fit only (Rao, 1948; Glas, 1998). Each test names parameters as `item.param` (the group
+first for multiple groups): a fixed parameter is freed, and a parameter that shares its value with
+others (an equality across groups or items) gets a value of its own. It needs no refit, so it is
+a quick way to check every anchor of a multiple-group fit for DIF:
+
+```python
+anchor_check = mg.lagrange(
+    mg_df, [f"focal.{item}.d" for item in anchors], group=group, p_adjust="holm"
+)
+print(anchor_check)  # parameters, X2, df, p, p_adjusted
+joint = mg.lagrange(mg_df, [["focal.q01.a", "focal.q01.d"]], group=group)  # df = 2
+```
+
+The statistic is $\mathbf s^\top\mathbf I^{-1}\mathbf s$ with the score and the observed
+information of the released model at the restricted estimates; it is asymptotically equivalent
+to the likelihood-ratio test. Validated against a recomputation from mirt (mirt's own
+`lagrange()` gives different, incorrect values; see [Accuracy and validation](accuracy.md)).
+
 ### Observed-score DIF (Mantel–Haenszel, logistic regression)
 
 flexpyctt screens items for DIF without fitting an IRT model: respondents are matched on their
@@ -2183,6 +2204,8 @@ except SpecificationError as e:
 - Chalmers, R. P. (2018). Model-based measures for detecting and quantifying response bias. *Psychometrika*, 83(3), 696–732.
 - Chalmers, R. P., Falk, C. F., & Reise, S. P. (2026). A general approach for estimating projective IRT models. *Applied Psychological Measurement*. https://doi.org/10.1177/01466216261474955
 - Firth, D. (1993). Bias reduction of maximum likelihood estimates. *Biometrika*, 80(1), 27–38.
+- Glas, C. A. W. (1998). Detection of differential item functioning using Lagrange multiplier tests. *Statistica Sinica*, 8(3), 647–667.
+- Glas, C. A. W. (1999). Modification indices for the 2-PL and the nominal response model. *Psychometrika*, 64(3), 273–294.
 - Haebara, T. (1980). Equating logistic ability scales by a weighted least squares method. *Japanese Psychological Research*, 22(3), 144–149.
 - Huber, P. J. (1967). The behavior of maximum likelihood estimates under nonstandard conditions. In *Proceedings of the Fifth Berkeley Symposium on Mathematical Statistics and Probability* (Vol. 1, pp. 221–233). University of California Press.
 - Ip, E. H. (2010). Empirically indistinguishable multidimensional IRT and locally dependent unidimensional item response models. *British Journal of Mathematical and Statistical Psychology*, 63(2), 395–416.
@@ -2197,6 +2220,7 @@ except SpecificationError as e:
 - Muraki, E. (1992). A generalized partial credit model: Application of an EM algorithm. *Applied Psychological Measurement*, 16, 159–176.
 - Oakes, D. (1999). Direct calculation of the information matrix via the EM algorithm. *JRSS B*, 61, 479–482.
 - Ogasawara, H. (2001). Standard errors of item response theory equating/linking by response function methods. *Applied Psychological Measurement*, 25(1), 53–67.
+- Rao, C. R. (1948). Large sample tests of statistical hypotheses concerning several parameters with applications to problems of estimation. *Mathematical Proceedings of the Cambridge Philosophical Society*, 44(1), 50–57.
 - Reckase, M. D. (2009). *Multidimensional Item Response Theory*. Springer.
 - Reckase, M. D., & McKinley, R. L. (1991). The discriminating power of items that measure more than one dimension. *Applied Psychological Measurement*, 15(4), 361–373.
 - Samejima, F. (1969). Estimation of latent ability using a response pattern of graded scores. *Psychometrika Monograph*, 17.

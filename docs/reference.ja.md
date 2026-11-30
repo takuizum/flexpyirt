@@ -300,6 +300,21 @@ mirt の既定との違いが 2 つある。`dentype = "EH"` / `"Davidian-k"` �
 
 **例外**: `PrecisionError`。不正なデータや群のラベルは `SpecificationError`。
 
+#### `FitResult.lagrange`
+
+```text
+lagrange(data, free, *, group=None, item_names=None, p_adjust="none") -> DataFrame
+```
+
+制約を外すことの Lagrange 乗数（スコア）検定（Rao, 1948; Glas, 1998。mirt の `lagrange()`）。`free` は検定の並び:
+パラメタの名前（`item.param`、`latent.param`。多母集団では群が先頭の `group.item.param`）か、まとめて解放する名前の
+リスト。固定のパラメタは自由にし、ほかと値を共有するパラメタ（群間や項目間の等値）には自分だけの値を与える。制約した
+モデルの推定値で、解放したモデルのスコア $\mathbf s$ と観測（Oakes）情報量 $\mathbf I$ により
+$LM=\mathbf s^\top\mathbf I^{-1}\mathbf s\sim\chi^2_{df}$（$df$ は解放した数。事前分布があれば対数事後）。`data` は推定に使った
+データ。`p_adjust` は検定についての `"none"`、`"holm"`、`"BH"`。戻り値は検定ごとに 1 行: `parameters`、`X2`、`df`、`p`、
+`p_adjusted`（解放したモデルが識別できなければ `X2` は NaN）。未知の名前、すでに単独で自由なパラメタ、同じパラメタを
+2 回挙げた検定、推定に使ったものでないデータ、`EmpiricalHistogram` の潜在分布、標本ウェイトでは `SpecificationError`。
+
 #### `FitResult.jsi`
 
 ```text
