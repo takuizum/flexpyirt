@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, assume, example, given, settings
 from hypothesis import strategies as st
 
 from flexpyirt import (
@@ -32,6 +32,7 @@ from flexpyirt import (
 )
 from flexpyirt._json import SCHEMA_VERSION
 from flexpyirt.errors import ConvergenceWarning, HeywoodWarning, SpecificationError
+from flexpyirt.fit import HEYWOOD_MAX_SLOPE
 from flexpyirt.items import ItemModel
 from tests import test_mirt_m1, test_mirt_m2, test_mirt_m3, test_mirt_m3_gpcm, test_mirt_v6_eh
 from tests._reference import load as load_m1
@@ -108,12 +109,19 @@ def test_zero_free_parameters_falls_back_to_plain_em() -> None:
     assert aa.loglik == pytest.approx(plain.loglik, rel=1e-15)
 
 
+def _has_steep_slope(res: FitResult) -> bool:
+    """Whether a free slope estimate passed the Heywood bound (the MLE does not exist)."""
+    free = res.parameters[res.parameters["free"] & (res.parameters["param"] == "a")]
+    return bool((free["estimate"].abs() > HEYWOOD_MAX_SLOPE).any())
+
+
 @pytest.mark.slow
 @settings(max_examples=10, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 @given(
     seed=st.integers(0, 2**31 - 1),
     kind=st.sampled_from(["2pl", "rasch", "grm", "3pl", "gpcm"]),
 )
+@example(seed=867, kind="3pl")  # a 3PL slope that diverges in plain EM too
 def test_anderson_is_monotone(seed: int, kind: str) -> None:
     rng = np.random.default_rng(seed)
     if kind in ("2pl", "rasch", "3pl"):
@@ -145,6 +153,12 @@ def test_anderson_is_monotone(seed: int, kind: str) -> None:
         warnings.simplefilter("ignore", HeywoodWarning)
         warnings.simplefilter("ignore", ConvergenceWarning)
         res = fit(spec, df, method=BAEM(tol=1e-7, max_iter=200, anderson=True), se=None)
+        if _has_steep_slope(res):
+            # No finite maximum: a slope runs off to infinity, and the log-likelihood of a
+            # near-step item is not monotone in floating point even under plain EM. Such data
+            # say nothing about Anderson; reject the example only if plain EM diverges too.
+            plain = fit(spec, df, method=BAEM(tol=1e-7, max_iter=200), se=None)
+            assume(not _has_steep_slope(plain))
 
     ll = res.history["loglik"].to_numpy()
     assert np.all(np.diff(ll) >= -1e-9 * np.abs(ll[1:]))
