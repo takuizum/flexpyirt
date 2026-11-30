@@ -161,13 +161,20 @@ R mirt やほかの Python ライブラリとの機能の比較表と、mirt と
 
 - [ユーザーガイド](https://takuizum.github.io/flexpyirt/ja/guide/) — モデルの指定、多母集団、FIPC、スコアリング、適合度、DIF、リンキング、
   推定オプション
+- [ケーススタディ](https://takuizum.github.io/flexpyirt/ja/case-studies/) — 公開データを最初から最後まで分析したノートブック。Google Colab ですぐに動かせる
 - [機能一覧](https://takuizum.github.io/flexpyirt/ja/features/) — flexpyirt でできることを分野ごとに
 - [ほかのライブラリとの比較](https://takuizum.github.io/flexpyirt/ja/comparison/) — 機能と速度
 - [理論](https://takuizum.github.io/flexpyirt/ja/theory/) — モデル、推定アルゴリズム、標準誤差、スコアリング、適合度、リンキングの要点
 - [API リファレンス](https://takuizum.github.io/flexpyirt/ja/reference/) — 公開クラス・関数の一覧と引数
 - [精度と検証](https://takuizum.github.io/flexpyirt/ja/accuracy/) — R mirt との照合方法、許容誤差、mirt との既知の違い
+- [mirt ユーザーのために](https://takuizum.github.io/flexpyirt/ja/mirt-users/) — mirt の関数・引数と、flexpyirt で対応するもの
 
 すべての文書に英語版がある（サイトの言語切り替えから開ける）。
+
+## 引用
+
+研究で flexpyirt を使ったときは、使った版とともに引用してほしい。APA 形式と BibTeX は
+[flexpyirt の引用](https://takuizum.github.io/flexpyirt/ja/citation/)にある。
 
 ## フィードバック
 

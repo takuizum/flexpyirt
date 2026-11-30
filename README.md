@@ -165,6 +165,8 @@ distributions (linear, equipercentile and kernel equating); it is not installed 
 
 - [User guide](https://takuizum.github.io/flexpyirt/guide/) — specifying models, multiple groups, FIPC, scoring, fit, DIF,
   linking and estimation options
+- [Case studies](https://takuizum.github.io/flexpyirt/case-studies/) — notebooks that analyse public
+  data sets from start to finish, ready to run on Google Colab
 - [Features](https://takuizum.github.io/flexpyirt/features/) — everything flexpyirt can do, by topic
 - [Comparison with other libraries](https://takuizum.github.io/flexpyirt/comparison/) — features and speed
 - [Theory](https://takuizum.github.io/flexpyirt/theory/) — the models, the estimation algorithm, standard errors, scoring, fit
@@ -172,8 +174,15 @@ distributions (linear, equipercentile and kernel equating); it is not installed 
 - [API reference](https://takuizum.github.io/flexpyirt/reference/) — public classes and functions and their arguments
 - [Accuracy and validation](https://takuizum.github.io/flexpyirt/accuracy/) — how results are checked against R mirt, tolerances,
   known differences from mirt
+- [For mirt users](https://takuizum.github.io/flexpyirt/mirt-users/) — mirt functions and arguments
+  and their flexpyirt counterparts
 
 Every document is also available in Japanese ([日本語サイト](https://takuizum.github.io/flexpyirt/ja/)).
+
+## Citation
+
+If you use flexpyirt in research, please cite it with the version you used; see
+[citing flexpyirt](https://takuizum.github.io/flexpyirt/citation/) for APA and BibTeX entries.
 
 ## Feedback
 

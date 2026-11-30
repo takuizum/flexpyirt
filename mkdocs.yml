@@ -40,11 +40,14 @@ exclude_docs: |
 nav:
   - Home: index.md
   - User guide: guide.md
+  - Case studies: case-studies.md
   - Features: features.md
   - Comparison with other libraries: comparison.md
   - Theory: theory.md
   - API reference: reference.md
   - Accuracy and validation: accuracy.md
+  - For mirt users: mirt-users.md
+  - Citing flexpyirt: citation.md
 
 plugins:
   - search
@@ -67,11 +70,14 @@ plugins:
           nav_translations:
             Home: ホーム
             User guide: ユーザーガイド
+            Case studies: ケーススタディ
             Features: 機能一覧
             Comparison with other libraries: ほかのライブラリとの比較
             Theory: 理論
             API reference: API リファレンス
             Accuracy and validation: 精度と検証
+            For mirt users: mirt ユーザーのために
+            Citing flexpyirt: 引用
 
 markdown_extensions:
   - admonition
