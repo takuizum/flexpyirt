@@ -12,6 +12,7 @@ import pandas as pd
 
 from flexpyirt import _batch, _core, _progress, _robust_se
 from flexpyirt._compile import LATENT_ITEM, Prepared, compile_problem, meat_patterns, prepare
+from flexpyirt._core import _expand
 from flexpyirt._precision import check_x64
 from flexpyirt.errors import (
     ConvergenceWarning,
@@ -249,6 +250,17 @@ def fit(
                 f"{int(starts.loc[starts['best'], 'start'].iloc[0])}, "
                 f"log-lik {float(out.loglik):.4f}"
             )
+    if quadrature.kind == "qmc" and quadrature.proposal_mean is None:
+        # Second stage (DESIGN.md §31): move the fixed nodes to the first stage's latent
+        # distribution so the reweighting stays close to 1, and refit from its estimates (the
+        # best start's, with n_starts > 1). The reported fit is the second stage.
+        mean, cov = _qmc_proposal(problem, out.eta)
+        quadrature = quadrature.with_proposal(mean, cov)
+        compiled = compile_problem(
+            spec, prep.y, prep.group, final_table, quadrature, weights=prep.weights
+        )
+        problem = compiled.problem
+        out, n_warmup_iter = _run_em(problem, np.asarray(out.eta), method, progress=progress)
     return _finish(
         spec,
         prep,
@@ -369,7 +381,9 @@ def _fit_tables(
     compiled = [compile_problem(spec, p.y, p.group, p.table, quadrature) for p in preps]
     problems = [c.problem for c in compiled]
     # The float32 warmup (DESIGN.md §29) is a per-model two-stage run: fit those one by one.
-    batchable = len(tables) > 1 and method.warmup_dtype is None
+    # So is QMC without a fixed proposal, whose second stage moves the nodes per model (§31).
+    two_stage_qmc = quadrature.kind == "qmc" and quadrature.proposal_mean is None
+    batchable = len(tables) > 1 and method.warmup_dtype is None and not two_stage_qmc
     stack = _batch.stack_problems(problems, [c.eta0 for c in compiled]) if batchable else None
     if stack is None:
         return [
@@ -744,6 +758,27 @@ def _warn_nominal_degenerate(
             HeywoodWarning,
             stacklevel=4,
         )
+
+
+def _qmc_proposal(prob: _core.CompiledProblem, eta: Any) -> tuple[np.ndarray, np.ndarray]:
+    r"""Return the mean and covariance of the fitted MVN latent, averaged over groups (§31).
+
+    From the natural-scale ``(mean_1..D, var_1..D, cor_ij)`` of each group,
+    :math:`\Sigma_{ii}=v_i` and :math:`\Sigma_{ij}=\rho_{ij}\sqrt{v_iv_j}`; with several groups the
+    proposal is the average of the group means and covariances, which is positive definite.
+    """
+    n_factors = int(prob.nodes.shape[1])
+    lat = np.asarray(_expand(eta, prob.latent.fixed_values, prob.latent.free_index))  # (G, L)
+    means = lat[:, :n_factors]
+    sds = np.sqrt(lat[:, n_factors : 2 * n_factors])
+    covs = np.empty((lat.shape[0], n_factors, n_factors))
+    pairs = [(i, j) for i in range(n_factors) for j in range(i + 1, n_factors)]
+    for g in range(lat.shape[0]):
+        corr = np.eye(n_factors)
+        for k, (i, j) in enumerate(pairs):
+            corr[i, j] = corr[j, i] = lat[g, 2 * n_factors + k]
+        covs[g] = corr * np.outer(sds[g], sds[g])
+    return means.mean(axis=0), covs.mean(axis=0)
 
 
 def _warn_mixture_degenerate(params: pd.DataFrame, spec: Model, quadrature: Quadrature) -> None:

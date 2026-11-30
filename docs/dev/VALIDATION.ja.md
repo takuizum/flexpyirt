@@ -11,7 +11,7 @@
 
 ## R と mirt の版
 - **方針（#74）**: 参照値は CRAN の固定版ではなく、GitHub 上の最新の R mirt（`philchalmers/mirt` の既定ブランチ）で作る。mirt の修正や退行が CRAN に出る前にここで分かる。参照値の JSON は `meta` に `mirt_version` と `mirt_sha`（コミット、`packageDescription("mirt")$RemoteSha`）を必ず記録する。`tests/test_reference_meta.py` と `tests/test_reference_provenance.py` が、コミット SHA のない参照値、`validation/r/setup.R` を通さずに mirt を読むスクリプト、`validation/r/run_references.sh` に載っていないスクリプトを検出する。
-- **作り直し方**: `Rscript validation/r/install_mirt.R [ref]` で GitHub の mirt をユーザーライブラリ（または `FLEXPYIRT_R_LIB`）に入れ、`validation/r/run_references.sh` で mirt を使う全スクリプトを 2 段に分けて実行する（2 段目は 1 段目が書いた JSON を読む。並列度は `JOBS`）。読み込む mirt に `RemoteSha` がなければ `validation/r/setup.R` が止める。
+- **作り直し方**: `Rscript validation/r/install_mirt.R [ref]` で GitHub の mirt をユーザーライブラリ（または `FLEXPYIRT_R_LIB`。チェックアウトの中に置くなら `FLEXPYIRT_R_LIB=validation/r/lib`。このフォルダは git に無視されるので、入れたライブラリはコミットされない）に入れ、`validation/r/run_references.sh` で mirt を使う全スクリプトを 2 段に分けて実行する（2 段目は 1 段目が書いた JSON を読む。並列度は `JOBS`）。読み込む mirt に `RemoteSha` がなければ `validation/r/setup.R` が止める。
 - **定期チェック**: `.github/workflows/mirt-head.yml`（週 1 回と手動。R を走らせないテスト CI とは別）が R と mirt HEAD を入れてスクリプトを再実行し、新しい JSON をコミット済みの JSON と比べ（`scripts/compare_references.py`: SE は相対 1e-3、対数尤度と適合度統計量は相対 1e-6、その他は絶対 1e-5 + 相対 1e-6。許容誤差表の種類ごとに最も厳しい値）、作り直した参照値でテスト全体を走らせる。ずれや失敗があれば issue を立てる（開いているものがあればコメント）。参照値は自動では更新しない。ずれが mirt の退行か、既知の mirt の問題（#20）の修正か、取り込むべき変更かを人が判断し、手元で作り直して PR にする。取り込んだずれは下に記録し、テストの許容誤差は理由を書いたときだけ変える。
 - **現在の参照値**: R 4.6.2、mirt 1.48.5（`2b342bb`、philchalmers/mirt、2026-11-23）。#74 以前は CRAN の mirt 1.46.1（V1–V13、`v14_mirt2d`、V16–V20、V22、V23、`v26_local_dependence`、V31、V32、V43）と 1.48（それ以外）で作っていた。flexpyctt の参照値 V24（`v24_polychoric`）と V27（`v27_detect`）は mirt を同梱データ（LSAT7・Science）のためだけに読み込み、値は lavaan・psych・sirt から作るので、mirt HEAD では作り直さず `mirt_sha` も記録しない。
 - **mirt 1.48.5（`2b342bb`）で作り直したときのずれ（#74）**: 全参照値を作り直し、コミット済みのものと比べた（`scripts/compare_references.py`）。全ケースの項目パラメタ・潜在分布パラメタ・SE・対数尤度・EAP・適合度統計量のずれは上の閾値未満。例外は次のとおり。
@@ -112,6 +112,7 @@
 | V57 | 重み付き・クラスタロバストなサンドイッチ SE: (a) 2PL $J=10$、25 人 × 40 校で $\theta$ に学校効果、不均等なウェイト、3% 欠測、(b) 2PL $J=8$、アンカー q01–q05 の参照群 / 焦点群で焦点群の平均・分散は自由、群をまたぐ 30 校。mirt の推定値での中央の行列（重み付き、クラスタ、ウェイトなしのクラスタ、1 人 1 クラスタ）、ウェイトつきの `se="crossprod"`、mirt の重み付きサンドイッチの再現、通しの SE | `survey.weights` つきの `mirt()` / `multipleGroup()`、`SE.type = "Oakes"`（ブレッド）・`"crossprod"`・`"sandwich"`。mirt のグリッド上で `numDeriv::jacobian` による個人ごとのスコア（`estfun.AllModelClass` と照合）。$H^{-1}BH^{-1}$ は R で計算 | #84, #85 |
 | V58 | 3PL / 4PL 項目の混合（EMM）M-step（任意、`BAEM(asymptote_m_step="mixture")`）を V11 の 3PL・4PL で SQUAREM ありで照合 | V11 の既存の参照値（`v11_3pl.json`、`v11_4pl.json`） | #165 |
 | V59 | 任意の `float32` ウォームアップ（`BAEM(warmup_dtype="float32")`）。V11（3PL/4PL）と V14（2–3 因子）のケース。2PL、GRM $K=4$、アンカーつき 2 母集団、経験ヒストグラム、MAP（シミュレーション）はウォームアップなしの推定と比べる | それらのケースの既存の参照値。flexpyirt 自身の純粋な `float64` の推定 | #156 |
+| V60 | 固定節点の QMC 求積（DESIGN §31）: 4 因子の確認的 2PL（因子あたり 5 項目、$N=2{,}000$、相関 0.3〜0.5）。flexpyirt の `Quadrature.qmc(10_000)`（2 段階）を細かい直積格子と比べる。推定値 1.5e-2（実測 5.3e-3）、相関 5e-3（2.0e-3）、対数尤度 1.0（0.48）、Oakes の SE 相対 2%（0.55%） | `mirt()` の EM、`quadpts = 13`、`theta_lim = c(-4.8, 4.8)`（13^4 = 28,561 節点、`MAXQUAD` を上げる）、`TOL = 1e-6`、`SE.type = "Oakes"`。`method = "QMCEM"` は記録するが使わない（このケースで失敗する。下記） | #164 |
 | V61 | 射影 IRT: (a) Ip (2010, 表 3) の双因子 2PL（5 項目の特殊因子 3 つ、$N=2000$、3% MCAR）、(b) 双因子 GRM $K=4$、$J=10$、テストレット 2 つと一般因子だけの項目 2 つ。MML-PIRT の推定値と SE（`"oakes"`、`"complete"`、`"hessian"`）、ロジスティック核と正規オージャイブの閉じた式とデルタ法の SE。mirt の親モデル推定値での比較と、推定から通しの比較 | `bfactor(..., SE = TRUE, SE.type = "Oakes", TOL = 1e-10)`; `pirt(m, TOL = 1e-10, SE.type = "Oakes" / "complete" / "Richardson")`、`pirt(m, estimator = "LKA")`、`pirt(m, estimator = "FA")` | field |
 
 ## mirt 側の設定と既知の差（M1 で判明）
@@ -1294,6 +1295,15 @@
      既定（`warmup_dtype=None`）は `float32` のコードを通らないので、ほかのすべてのテストが既定の不変を確かめる。
 
 ## 照合以外の検証
+- **準モンテカルロ求積（V60、#164、DESIGN §31）**: 参照値は mirt の `QMCEM` ではなく、13^4 の直積格子での mirt の通常の
+  EM。V60 のデータでは、`QMCEM`（mirt 1.48.5 `2b342bb`、既定の 10,000 点でも 20,000 点でも）は傾きが約 1.6 倍、因子間相関が
+  0.91〜0.97（シミュレーションは 0.3〜0.5）の解へずれていき、最後の数サイクルで自身の対数尤度が下がる（mirt は
+  「Log-likelihood was decreasing near the ML solution」と警告する）。最終値は −24571.6 で、EM の −24319.8 より低い。9^4 と
+  13^4 の格子での mirt の EM と flexpyirt は互いに、また真値と一致する。`SE = TRUE` では `QMCEM` の Oakes の情報行列が
+  逆行列にならなかった。許容誤差は両方の当てはめ（flexpyirt の QMC と mirt の格子）の求積誤差を見込んだもので、直積格子の
+  ケースの 1e-4 ではない。`tests/test_quadrature_qmc.py` は、厳密な恒等式（Halton の基数逆数、提案分布が潜在正規分布に等しい
+  ときの等しい重み、一般の $D$ の MVN 対数重みと `scipy.stats.multivariate_normal` の一致）、3 因子 2PL と Gauss–Hermite
+  $21^3$ の一致、独立な因子の 4 因子 2PL と 1 次元の個別の当てはめとの一致も検査する。
 - **パラメタ回復シミュレーション**: 条件（N, J, 群数, アンカー数）× 反復 100 で bias / RMSE を出し、`validation/recovery/` に結果と図を置く。
 - **M-step の非拘束尺度と `LogitNormalPrior`（V45、#15）**: DESIGN §15.47–§15.48。
   1. *両方の M-step 尺度での内点解*: V3・V4・V5・V9（`tests/test_mirt_m2.py`: 対数尤度、項目と潜在分布のパラメタ。
