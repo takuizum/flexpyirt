@@ -11,6 +11,8 @@ flexpyirt は mirt を移植したものではなく、数式から実装して�
 
 - 参照値は R `mirt` で計算してソースコードと一緒に保存し、変更のたびにテストで照合する。機能は mirt と一致して
   はじめて（mirt に相当する機能がない場合は R の独立な実装と一致してはじめて）対応済みとする。
+- 参照に使うのは CRAN 版ではなく GitHub 上の開発版の mirt である。現在保存してある参照値は R 4.6.2 と
+  mirt 1.48.5 で計算した。
 - 両者を**同じ条件**で動かす: 同じ求積格子、mirt 側はずっと厳しい収束判定、加速なし、同じ事前分布。
 - データは mirt に同梱の公開データ（`LSAT7`、`Science`）と、固定シードのシミュレーションデータ（多母集団、欠測、
   固定項目、境界解になりやすいモデルを含む）。
@@ -59,6 +61,16 @@ $10^{-8}$ 程度）。
 | 合計得点による EAP | `fscores(m, method = "EAPsum")` の表と受検者ごとの得点（欠測のある反応パターンが `NA` になる点も含む）。$10^{-9}$ まで |
 | $M_2$ / $M_2^*$ | `M2(m)`。mirt と異なる場合は R による厳密な計算（下記参照） |
 | DIF 検定 | `DIF(mg, scheme = "add" / "drop")` |
+| 双因子モデルと two-tier モデル | `bfactor()`（two-tier は `model2 =`）と `fscores()` |
+| 多数の群 | 大きさの異なる 10 群、アンカー項目、焦点群の平均・分散を推定、欠測ありの `multipleGroup()`: 推定値、Oakes の SE、群ごとの EAP スコア |
+| 複数の群での `DavidianCurve` と `NormalMixture` | 同じ群の密度を与えた mirt（`createGroup()`）を、R の独立な周辺対数尤度の上で Newton 法で磨いたもの。SE は R の Richardson Hessian、EAP スコア、群ごとの S-X2 |
+| 受験者適合度、infit・outfit | EAP・MAP・ML・WLE の推定値での `personfit()` と `itemfit(fit_stats = "infit")`、sirt の `personfit.stat()`。$l_z^*$ は式を R で計算した値と照合 |
+| DIF のスクリーニング、Wald 検定、効果量 | `scheme = "drop"`・`"drop_sequential"`・`"add_sequential"` の `DIF()`、`DIF(Wald = TRUE)`、`DRF()` の内部の計算、`empirical_ES()`、`RMSD_DIF()` |
+| 共通項目の点検 | 個別の `mirt()` 推定と、頑健 z・変位・RMSD、除外の順序、各段階のリンキング係数の素の R による再計算。ドリフトした項目の確認に equateIRT の `dif.test` |
+| IRT 等化と素点–尺度得点の変換表 | equateIRT の真値等化・観測得点等化、SNSequate の `irt.eq()`、および mirt の `expected.test()`・`probtrace()`・`testinfo()`・`fscores(method = "EAPsum")` と equate の等パーセンタイル等化による再計算 |
+| 分類の正確さと一貫性 | cacIRT の `class.Lee()`、`Lee.poly.D()` / `Lee.poly.P()`、`Rud.D()` / `Rud.P()` と、mirt の `probtrace()`・`expected.test()`・`testinfo()` からの再計算 |
+| 図のもとになる数値 | 経験的項目曲線は `itemfit(..., return.tables = TRUE)`、トレースラインは `probtrace()`、サーストン閾値は `probtrace()` に対する `uniroot()` と TAM の `tam.threshold()` |
+| 射影 IRT | `bfactor()` の推定結果に対する mirt の `pirt()`: MML の推定値と Oakes・完全データ・Hessian の SE、ロジスティック核と正規オージャイブの閉じた式とデルタ法の SE |
 | モデル比較（`compare_fits`） | Rasch / 2PL / 3PL、PCM / GPCM、入れ子の 2 群モデルでの `anova(mod1, mod2, ...)`: 表全体が $10^{-10}$ で一致 |
 | シミュレーション（`simulate_responses`） | 乱数は R と一致させられないため、同じパラメタ・$\theta$・一様乱数で `probtrace()` の確率と R と同じ回答になること、生成したデータのカテゴリと合計得点の分布がモンテカルロ誤差の範囲でモデルと一致すること、再推定でパラメタが戻ることを確かめる |
 | ロバスト標準誤差 | `mirt(..., SE.type = "crossprod")`・`SE.type = "sandwich"`: mirt の推定値での共分散行列全体と、通しで当てはめたときの標準誤差 |
@@ -90,8 +102,7 @@ JAX による実装で、同じ照合を通り、すべての照合ケースで 
 以下の各ケースはリポジトリのテストである。参照値は R で生成し（V30 はシミュレーション研究による）ソースと一緒に
 保存してあり、テストがそれと照合する。推定したモデルは上の許容誤差で mirt と照合する。独自の許容誤差を持つ量は
 ケース一覧の後の表に示す。ケースごとの R の呼び出し、設定、測った最大の差は
-[検証計画](https://github.com/takuizum/flexpyirt/blob/main/docs/dev/VALIDATION.ja.md)にある。V26 には M7 で
-追加した第 2 部がある。
+[検証計画](https://github.com/takuizum/flexpyirt/blob/main/docs/dev/VALIDATION.ja.md)にある。V26 は 2 部からなる。
 
 | ID | 機能 | モデルとデータ | 照合先 |
 |---|---|---|---|
@@ -121,7 +132,7 @@ JAX による実装で、同じ照合を通り、すべての照合ケースで 
 | V24 | ポリコリック相関 | テトラコリック、2〜5 カテゴリ、10% の MCAR、空セル、`LSAT7`、`Science`。平滑化 | lavaan `lavCor()`、psych `polychoric()`、`cor.smooth()` |
 | V25 | 次元数 | V24 の行列での EKC・MAP・固有値。平行分析の参照値 | EFAtools `EKC()`・`PARALLEL()`、psych `vss()`、EFA.dimensions `MAP()` |
 | V26 | 局所依存、モデルに基づく平行分析 | `LSAT7` の 2PL、`Science` の GRM、依存するペアと MCAR を含むシミュレーションの 2PL | `residuals(m, type = "LD" / "LDG2" / "Q3")`、ltm `unidimTest()` |
-| V26 (M7) | 1 群を超える局所依存 | 2 群。EH・Davidian・混合の潜在分布。2 因子・3 因子 | 対応する mirt の推定結果での `residuals()` |
+| V26（第 2 部） | 1 群を超える局所依存 | 2 群。EH・Davidian・混合の潜在分布。2 因子・3 因子 | 対応する mirt の推定結果での `residuals()` |
 | V27 | DETECT | 確認的（2 次元・1 次元・`Science`）と探索的 | sirt `conf.detect()`、`expl.detect()` |
 | V28 | EFA、Hull 法 | ULS と ML、すべての因子数。CAF、CFI、RMSEA | EFAtools `EFA()`・`HULL()`、psych `fa()` |
 | V29 | 比較データ法 | 母集団の生成、順位和検定、3 つのデータ | EFAtools `CD()` とその内部の各段階 |
@@ -136,6 +147,24 @@ JAX による実装で、同じ照合を通り、すべての照合ケースで 
 | V38 | 双因子・two-tier モデルの局所依存 | MCAR を含む双因子の 2PL、双因子の GRM、two-tier の 2PL | `bfactor()` の推定結果での `residuals()` |
 | V39 | 確認的モデルの $M_2$ と S-X2 | V14 の 4 つのモデル | `M2()`、`itemfit()` と R による厳密な $M_2^*$ |
 | V40 | リンキング: 4PL・名義・多次元 | 4PL、名義、2PL + 名義の混在。対角・直交・斜交の $\mathbf A$ による 2 因子・3 因子モデル | 別々の `mirt()` 推定 + R による独立な基準関数 |
+| V42 | 多母集団・欠測データ・MAP 推定の $M_2^*$ | 2 群の 2PL（欠測なしと 15% MCAR）、2 群の GRM、2 群の 2 因子 2PL、20% MCAR の 2PL、2PL の MAP | mirt の推定値での `M2()` と、R による独立な計算 |
+| V43 | 多次元の情報量と期待得点 | すべての項目モデルと交差負荷を含む相関する 2 因子・3 因子。双因子と two-tier の 2PL + GRM | `iteminfo()`、`testinfo()`、`expected.item()`、`expected.test()` |
+| V45 | M-step の非拘束尺度、`LogitNormalPrior` | V3・V4・V5・V7・V9・V11・V14 のケース。$g$ に事前分布を置いた 3PL | 各ケースの参照値。SciPy と停留条件。mirt の `g` への `norm` 事前分布 |
+| V46 | 古典的項目分析 | 多肢選択 10 項目と 0〜4 の 6 項目。欠測なしと MCAR | psych、ltm、polycor、lavaan、素の R |
+| V47 | 観測得点による DIF | `difR::verbal`。均一・不均一 DIF を入れたシミュレーションの 2PL。段階反応。3 群 | difR `difMH()`、`difGMH()`、`difLogistic()`、`difMantel.poly()`。`mantelhaen.test()` |
+| V48 | 図のもとになる数値 | 2PL（欠測ありも）、GRM、混合形式、2 群、GPCM | `itemfit(..., return.tables = TRUE)`、`probtrace()`、`uniroot()`。TAM `tam.threshold()` |
+| V49 | DIF のスクリーニング、Wald 検定、効果量 | 2PL + GRM の 2 群。2PL の 3 群 | `DIF()`（逐次の scheme、`Wald = TRUE`）、`empirical_ES()`、`RMSD_DIF()` |
+| V50 | 共通項目の点検 | 2PL。2PL + GRM + GPCM の混在 | 個別の `mirt()` 推定 + 素の R。equateIRT `dif.test` |
+| V51 | IRT 等化、素点–尺度得点の変換表 | 3PL + 2PL のフォーム。多値を含む混合形式のフォーム。新・旧・合成の母集団 | equateIRT、SNSequate `irt.eq()`、equate `equate()`、mirt |
+| V52 | 分類の正確さと一貫性 | 3PL、GRM、2 群の 2PL。カット 1〜3 個 | cacIRT。mirt からの再計算 |
+| V53 | 受験者適合度、infit / outfit | 2PL（欠測ありも）、3PL、GRM、GPCM、名義、混合形式、2 群、Rasch | `personfit()`、`itemfit(fit_stats = "infit")`。sirt `personfit.stat()` |
+| V54 | モデル比較、シミュレーション | Rasch / 2PL / 3PL、PCM / GPCM、入れ子の 2 群モデル。すべての項目モデル | `anova()`。同じ $\theta$ と一様乱数での `probtrace()` |
+| V55 | 多数の群 | 2PL、大きさの異なる 10 群、アンカー項目、5% MCAR | `multipleGroup(...)`、群ごとの `fscores()` |
+| V56 | 群ごとの Davidian 曲線と混合正規 | 3 群の 2PL。混合正規の 2 群。FIPC | `multipleGroup(customGroup = createGroup(...))` + R の独立な尤度 |
+| V57 | 重み付き・クラスタロバストなサンドイッチ SE | 40 校・不均等なウェイトの 2PL。30 校の 2 群 | mirt の重み付き Oakes 共分散 + `numDeriv` による個人ごとのスコア |
+| V58 | 3PL / 4PL の混合 M-step | V11 のケース（SQUAREM あり） | V11 の参照値 |
+| V59 | `float32` ウォームアップ | V11・V14 のケース。2PL、GRM、2 群、EH、MAP | 各ケースの参照値。ウォームアップなしの推定 |
+| V61 | 射影 IRT | 双因子 2PL（Ip, 2010, 表 3）と双因子 GRM | `bfactor()` の推定結果に対する `pirt()` |
 
 mirt で推定したモデルとの単純な比較ではないケースの許容誤差:
 
@@ -191,8 +220,9 @@ mirt で推定したモデルとの単純な比較ではないケースの許容
   ようなパターンは有限の推定値になる。
 - **$M_2$.** flexpyirt は自由な潜在パラメタを微分行列 $\Delta_2$ に含め（mirt は含めない。たとえば Rasch の分散や、確認的多次元モデルの因子間相関。
   後者ではテストしたケースで flexpyirt の $M_2$ が最大 0.07% 小さい）、
-  3PL / 4PL と GPCM の項目では厳密な微分を使う（mirt 1.46 の微分はここで不正確）。これらのモデルでは R による
-  厳密な計算と照合しており、$M_2$ は mirt の値と異なる（テストした 3PL・GPCM のケースで 5–11%）。TLI と CFI は
+  3PL / 4PL と GPCM の項目では厳密な微分を使う。CRAN 版の mirt 1.46.1 はこれらの項目の微分が不正確で、テストした
+  3PL・GPCM のケースでは `M2()` が flexpyirt と 5–11% 異なっていた。現在テストで使っている mirt（GitHub 版の 1.48.5）では
+  修正されており、flexpyirt とも R による厳密な計算とも一致する。TLI と CFI は
   2 値モデルでのみ報告する。多値項目では独立帰無モデルがランク落ちするためである。多母集団では、flexpyirt は微分行列の
   各群の行を $\sqrt{N_g/N}$ 倍する（mirt はしない。テストしたケースは潜在分布の自由パラメタも持ち、差は 0.4–2.6%）。
   欠測のある反応では、flexpyirt は MCAR のもとでのペアごとに利用可能な周辺の厳密な共分散を使い、mirt は周辺ごとの回答者数で
@@ -238,7 +268,10 @@ mirt で推定したモデルとの単純な比較ではないケースの許容
 
 ## 参考文献
 
+- Binder, D. A. (1983). On the variances of asymptotically normal estimators from complex surveys. *International Statistical Review*, 51(3), 279–292.
 - Chalmers, R. P. (2012). mirt: A multidimensional item response theory package for the R environment. *Journal of Statistical Software*, 48(6).
 - Holland, P. W., & Thayer, D. T. (1988). Differential item performance and the Mantel–Haenszel procedure. In H. Wainer & H. I. Braun (Eds.), *Test Validity* (pp. 129–145). Erlbaum.
+- Ip, E. H. (2010). Empirically indistinguishable multidimensional IRT and locally dependent unidimensional item response models. *British Journal of Mathematical and Statistical Psychology*, 63(2), 395–416.
 - Liu, I.-M., & Agresti, A. (1996). Mantel–Haenszel-type inference for cumulative odds ratios with a stratified ordinal response. *Biometrics*, 52(4), 1223–1234.
 - Phillips, A., & Holland, P. W. (1987). Estimators of the variance of the Mantel–Haenszel log-odds-ratio estimate. *Biometrics*, 43(2), 425–431.
+- Velicer, W. F., Eaton, C. A., & Fava, J. L. (2000). Construct explication through factor or component analysis: A review and evaluation of alternative procedures for determining the number of factors or components. In R. D. Goffin & E. Helmes (Eds.), *Problems and Solutions in Human Assessment* (pp. 41–71). Kluwer.

@@ -313,19 +313,19 @@ class FitResult:
     converged : bool
         Whether the EM convergence criterion was met.
     n_iter : int
-        Number of accepted EM (or SQUAREM) iterations.
+        Number of accepted EM (or SQUAREM / Anderson) iterations.
     n_em_evaluations : int
         Total number of EM map evaluations (E-step + M-step). Equal to ``n_iter`` for plain EM,
-        and 2 or 3 per accepted iterate for SQUAREM.
+        2 or 3 per accepted iterate for SQUAREM, and one per iteration for Anderson acceleration.
     n_safeguards : int
-        Number of SQUAREM iterations on which the monotonicity/feasibility safeguard fired (0 for
-        plain EM).
+        Number of SQUAREM iterations on which the monotonicity/feasibility safeguard fired, or of
+        restarts of Anderson acceleration (0 for plain EM).
     history : DataFrame
         Columns ``iter``, ``loglik`` (at the parameters entering the iteration),
         ``log_posterior`` (at the parameters entering the iteration; equals ``loglik`` without
         priors and is non-decreasing across iterations), ``max_change``, ``em_evaluations``
         (cumulative EM map evaluations through the iteration), and ``safeguard`` (whether the
-        SQUAREM safeguard fired on that iteration).
+        SQUAREM safeguard fired, or Anderson acceleration restarted, on that iteration).
     vcov : ndarray or None
         Covariance matrix of the free parameters in ``free_id`` order (``None`` if ``se=None``).
     se_method : str or None
@@ -1893,7 +1893,9 @@ class FitResult:
         status = "Converged" if self.converged else "NOT converged"
         evals = f"{self.n_em_evaluations} EM evaluations"
         if self.n_safeguards > 0:
-            evals += f", {self.n_safeguards} SQUAREM safeguards"
+            # n_safeguards counts restarts under Anderson acceleration (DESIGN.md §15.50).
+            what = "Anderson restarts" if self._method.anderson else "SQUAREM safeguards"
+            evals += f", {self.n_safeguards} {what}"
         if self._n_warmup_iter > 0:
             evals += f", after {self._n_warmup_iter} float32 warmup iterations"
         return f"{status} ({self.n_iter} iterations, {evals})"

@@ -7,6 +7,7 @@ plain EM with far fewer EM map evaluations, and agreement with the R mirt refere
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import warnings
 from functools import cache
@@ -74,6 +75,17 @@ def test_json_round_trip_and_old_schema(tmp_path: Path) -> None:
     old_path = tmp_path / "old.json"
     old_path.write_text(json.dumps(old))
     assert FitResult.from_json(old_path)._method.anderson is False
+
+
+def test_summary_names_anderson_restarts() -> None:
+    """``n_safeguards`` is shown as Anderson restarts, not as SQUAREM safeguards."""
+    aa = dataclasses.replace(_small_fit(True), n_safeguards=2)
+    assert "2 Anderson restarts" in aa.summary()
+    assert "SQUAREM" not in aa._convergence_label()
+    sq = dataclasses.replace(_small_fit(False), n_safeguards=2, _method=BAEM(squarem=True))
+    assert "2 SQUAREM safeguards" in sq.summary()
+    assert "safeguards" not in _small_fit(False)._convergence_label()
+    assert "Anderson restarts" in aa._repr_html_()
 
 
 def test_history_counters_and_converged_estimate() -> None:
