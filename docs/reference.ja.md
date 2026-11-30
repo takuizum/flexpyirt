@@ -112,6 +112,10 @@ res.log_posterior -> float
 自然尺度で評価した自由パラメタ全体の対数事後確率 $\ell(\hat\eta) + \sum_i \log\pi_i(\hat\eta_i)$
 （`free_id` ごとに 1 回計上、固定パラメタの事前分布は無視）。事前分布がないときは `res.loglik` と同値。
 
+#### `FitResult.item_design`
+
+項目デザイン（`Model.with_item_design`）の係数: DataFrame `feature`、`estimate`、`se`。ほかのモデルでは `None`。
+
 #### `FitResult.summary`
 
 ```text
@@ -538,6 +542,21 @@ model.with_latent(dist) -> Model
 ```
 
 単一群モデルの潜在分布を `Normal`・`EmpiricalHistogram`・`DavidianCurve`・`NormalMixture`（1 次元モデルのみ）で指定する。多母集団モデルでは使えない（`with_groups()` で指定する）。
+
+#### `Model.with_item_design`
+
+```text
+model.with_item_design(design, *, param="d") -> Model
+```
+
+`design` にある項目の項目パラメタ `param` を $\mathbf q_j^\top\boldsymbol\beta$ で表す（LLTM: Fischer, 1973。2PL の形:
+Embretson, 1999）。`design` は項目を索引、特徴を列とする DataFrame（有限。切片には 1 の列を加える）。`param` は `"d"`
+（Rasch / 2PL / 3PL / 4PL の切片）か `"a"`（2PL の傾き）。`design` にない項目は自分のパラメタを持つ。係数は
+`FitResult.item_design`（`feature`、`estimate`、`se`）に返り、構造化したパラメタは `parameters` に派生値（`free` は偽）として
+デルタ法の SE つきで現れ、`vcov` はほかの自由パラメタだけを含む。単一群・1 次元のモデル。`fit()` はそのままの EM、
+`se="oakes"` / `"hessian"` / `None`、ウェイトなし、初期値 1 つに対応し、`to_json()` は使えない。**例外**:
+`SpecificationError`（未知の項目、パラメタがない、多母集団、多次元）。`fit()` では `IdentificationError`（列について最大階数で
+ないデザイン、固定・共有・事前分布つきの構造化パラメタ）。
 
 #### `Model.with_groups`
 

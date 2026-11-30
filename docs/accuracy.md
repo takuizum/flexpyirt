@@ -227,6 +227,10 @@ The complete validation plan, with every case, mirt call and measured difference
 [validation plan](https://github.com/takuizum/flexpyirt/blob/main/docs/dev/VALIDATION.md) on GitHub.
 ## Known differences from other packages
 
+- **Standard errors of design coefficients in TAM.** For a design matrix (`tam.mml(A = )`), TAM's
+  `se.xsi` are smaller than the inverse observed information (0.017 against 0.040 in a tested
+  LLTM), so flexpyirt's standard errors of item design coefficients differ from TAM's while the
+  estimates agree; flexpyirt's equal those from a numerical Hessian of the log-likelihood.
 - **Fourth-power MAP in EFA.dimensions.** EFA.dimensions (0.1.9.3) computes its "4th power" MAP statistic with a matrix power, $(\operatorname{tr}(R^{*4})-p)/(p(p-1))$, not by raising each partial correlation to the fourth power as Velicer, Eaton & Fava (2000) do (its values can exceed 1). flexpyirt uses the elementwise power; the squared version agrees with EFA.dimensions and psych.
 - **Sum-score DETECT in sirt's `conf.detect()`.** With `use_sum_score = TRUE` and the default
   `smooth = TRUE`, sirt 4.2 standardizes the total score before subtracting the two item scores,
