@@ -142,6 +142,12 @@ $\mathbf v=F(F(\eta))-2F(\eta)+\eta$ として $\eta-2\alpha\mathbf r+\alpha^2\m
 （$\alpha=-\lVert\mathbf r\rVert/\lVert\mathbf v\rVert$）へ進み、安定化のために EM を 1 回適用する。外挿点が実行不可能か
 対数尤度を下げる場合、flexpyirt は通常の EM の点に戻るので、単調性が保たれ、不動点も同じになる。
 
+**Anderson 加速.** SQUAREM の代わりに使える加速法（`BAEM(anderson=True)`。Anderson, 1965; Henderson & Varadhan, 2019）。
+直近 5 回の EM ステップとその残差 $\mathbf f_k=F(\eta_k)-\eta_k$ を覚えておき、残差の組み合わせが最小二乗の意味で
+最も小さくなるように EM ステップを組み合わせたものを次の反復点にする。組み合わせは、範囲のあるパラメタの
+$\operatorname{logit}$ / $\log$ 尺度で作り、1 反復あたりの EM の評価は 1 回で済む。候補が範囲を出るか対数尤度を下げる
+場合は候補を捨てて覚えたステップも消し、次は通常の EM ステップになる。そのため単調性が保たれ、不動点も同じになる。
+
 ガイド: [4 節](guide.ja.md#4-推定する)。
 
 ## 5. 潜在分布
@@ -166,6 +172,12 @@ $\mathbf v=F(F(\eta))-2F(\eta)+\eta$ として $\eta-2\alpha\mathbf r+\alpha^2\m
 
 正規分布の近くでは Davidian 曲線や混合正規の形のパラメタはほとんど決まらず、正規モデルに対する尤度比検定は
 通常の $\chi^2$ 分布に従わない。モデルの比較には AIC / BIC を使う。
+
+**潜在回帰**（Mislevy, 1985）は、母集団の分布 1 つの代わりに、受験者ごとの分布
+$\theta_i\sim N(\mu+\mathbf x_i^\top\boldsymbol\beta,\sigma^2)$ を使う（$\mathbf x_i$ は受験者の共変量）。E-step は
+各受験者の事前分布の格子上の重みを使い、M-step は $\sum_i\sum_q h_{iq}\log w_{iq}(\mu,\sigma^2,\boldsymbol\beta)$、
+つまり事後分布の共変量への重み付き回帰を最大化する。このモデルの事後分布から引いた推算値は共変量で条件付けられて
+いるので、それを使った二次分析が偏らない（Mislevy, 1991）。
 
 ガイド: [8 節](guide.ja.md#8-潜在分布と識別性)。
 
@@ -506,6 +518,7 @@ $\sum_{ab}n_{ab}\log\pi_{ab}(\rho)$ を最大化する。$\pi_{ab}$ はセル $(
 
 ## 参考文献
 
+- Anderson, D. G. (1965). Iterative procedures for nonlinear integral equations. *Journal of the ACM*, 12(4), 547–560.
 - Asparouhov, T. (2005). Sampling weights in latent variable modeling. *Structural Equation Modeling*, 12(3), 411–434.
 - Auerswald, M., & Moshagen, M. (2019). How to determine the number of factors to retain in exploratory factor analysis: A comparison of extraction methods under realistic conditions. *Psychological Methods*, 24(4), 468–491.
 - Baker, F. B., & Kim, S.-H. (2004). *Item Response Theory: Parameter Estimation Techniques* (2nd ed.). Marcel Dekker.
@@ -534,6 +547,7 @@ $\sum_{ab}n_{ab}\log\pi_{ab}(\rho)$ を最大化する。$\pi_{ab}$ はセル $(
 - González, J., Wiberg, M., & von Davier, A. A. (2016). A note on the Poisson's binomial distribution in item response theory. *Applied Psychological Measurement*, 40(4), 302–310.
 - Green, B. F., Bock, R. D., Humphreys, L. G., Linn, R. L., & Reckase, M. D. (1984). Technical guidelines for assessing computerized adaptive tests. *Journal of Educational Measurement*, 21(4), 347–360.
 - Haebara, T. (1980). Equating logistic ability scales by a weighted least squares method. *Japanese Psychological Research*, 22, 144–149.
+- Henderson, N. C., & Varadhan, R. (2019). Damped Anderson acceleration with restarts and monotonicity control for accelerating EM and EM-like algorithms. *Journal of Computational and Graphical Statistics*, 28(4), 834–846.
 - Hong, Y. (2013). On computing the distribution function for the Poisson binomial distribution. *Computational Statistics & Data Analysis*, 59, 41–51.
 - Horn, J. L. (1965). A rationale and test for the number of factors in factor analysis. *Psychometrika*, 30(2), 179–185.
 - Huber, P. J. (1967). The behavior of maximum likelihood estimates under nonstandard conditions. In *Proceedings of the Fifth Berkeley Symposium on Mathematical Statistics and Probability* (Vol. 1, pp. 221–233). University of California Press.
@@ -554,6 +568,7 @@ $\sum_{ab}n_{ab}\log\pi_{ab}(\rho)$ を最大化する。$\pi_{ab}$ はセル $(
 - Maydeu-Olivares, A., & Joe, H. (2006). Limited information goodness-of-fit testing in multidimensional contingency tables. *Psychometrika*, 71, 713–732.
 - Meade, A. W. (2010). A taxonomy of effect size measures for the differential functioning of items and scales. *Journal of Applied Psychology*, 95(4), 728–743.
 - Mislevy, R. J. (1984). Estimating latent distributions. *Psychometrika*, 49, 359–381.
+- Mislevy, R. J. (1985). Estimation of latent group effects. *Journal of the American Statistical Association*, 80(392), 993–997.
 - Mislevy, R. J. (1986). Bayes modal estimation in item response models. *Psychometrika*, 51, 177–195.
 - Mislevy, R. J. (1991). Randomization-based inference about latent variables from complex samples. *Psychometrika*, 56, 177–196.
 - Muraki, E. (1992). A generalized partial credit model: Application of an EM algorithm. *Applied Psychological Measurement*, 16, 159–176.

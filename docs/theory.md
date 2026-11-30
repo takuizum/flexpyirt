@@ -170,6 +170,15 @@ $\alpha=-\lVert\mathbf r\rVert/\lVert\mathbf v\rVert$, then applies one stabiliz
 extrapolated point is infeasible or lowers the log-likelihood, flexpyirt falls back to the plain
 EM point, so monotonicity is kept and the fixed point is the same.
 
+**Anderson acceleration.** An alternative to SQUAREM (`BAEM(anderson=True)`; Anderson, 1965;
+Henderson & Varadhan, 2019). It keeps the last five EM steps with their residuals
+$\mathbf f_k=F(\eta_k)-\eta_k$ and takes as the next iterate the combination of the stored EM steps
+whose combined residual is smallest in the least-squares sense. The combination is formed on the
+$\operatorname{logit}$ / $\log$ scales of the bounded parameters and costs one EM evaluation per
+iteration. A candidate that leaves the bounds or lowers the log-likelihood is rejected and the
+stored steps are discarded, so the next iterate is a plain EM step: monotonicity is kept and the
+fixed point is the same.
+
 Guide: [section 4](guide.md#4-fitting).
 
 ## 5. Latent distributions
@@ -201,6 +210,14 @@ parameters (Woods, 2007). flexpyirt offers four forms.
 Near the normal distribution the shape parameters of Davidian curves and mixtures are poorly
 determined, and likelihood-ratio tests against the normal model do not follow their usual
 $\chi^2$ distribution; compare models by AIC / BIC instead.
+
+**Latent regression** (Mislevy, 1985) replaces the single population distribution by one per
+respondent, $\theta_i\sim N(\mu+\mathbf x_i^\top\boldsymbol\beta,\sigma^2)$, with person
+covariates $\mathbf x_i$. The E-step uses each respondent's own prior weights on the grid, and
+the M-step maximizes $\sum_i\sum_q h_{iq}\log w_{iq}(\mu,\sigma^2,\boldsymbol\beta)$, a weighted
+regression of the posterior on the covariates. Posterior draws from this model (plausible values)
+are conditioned on the covariates, which keeps secondary analyses of them unbiased (Mislevy,
+1991).
 
 Guide: [section 8](guide.md#8-latent-distributions-and-identification).
 
@@ -618,6 +635,7 @@ Guide: [section 16](guide.md#16-polychoric-correlations), [section 17](guide.md#
 
 ## References
 
+- Anderson, D. G. (1965). Iterative procedures for nonlinear integral equations. *Journal of the ACM*, 12(4), 547–560.
 - Asparouhov, T. (2005). Sampling weights in latent variable modeling. *Structural Equation Modeling*, 12(3), 411–434.
 - Auerswald, M., & Moshagen, M. (2019). How to determine the number of factors to retain in exploratory factor analysis: A comparison of extraction methods under realistic conditions. *Psychological Methods*, 24(4), 468–491.
 - Baker, F. B., & Kim, S.-H. (2004). *Item Response Theory: Parameter Estimation Techniques* (2nd ed.). Marcel Dekker.
@@ -646,6 +664,7 @@ Guide: [section 16](guide.md#16-polychoric-correlations), [section 17](guide.md#
 - González, J., Wiberg, M., & von Davier, A. A. (2016). A note on the Poisson's binomial distribution in item response theory. *Applied Psychological Measurement*, 40(4), 302–310.
 - Green, B. F., Bock, R. D., Humphreys, L. G., Linn, R. L., & Reckase, M. D. (1984). Technical guidelines for assessing computerized adaptive tests. *Journal of Educational Measurement*, 21(4), 347–360.
 - Haebara, T. (1980). Equating logistic ability scales by a weighted least squares method. *Japanese Psychological Research*, 22, 144–149.
+- Henderson, N. C., & Varadhan, R. (2019). Damped Anderson acceleration with restarts and monotonicity control for accelerating EM and EM-like algorithms. *Journal of Computational and Graphical Statistics*, 28(4), 834–846.
 - Hong, Y. (2013). On computing the distribution function for the Poisson binomial distribution. *Computational Statistics & Data Analysis*, 59, 41–51.
 - Horn, J. L. (1965). A rationale and test for the number of factors in factor analysis. *Psychometrika*, 30(2), 179–185.
 - Huber, P. J. (1967). The behavior of maximum likelihood estimates under nonstandard conditions. In *Proceedings of the Fifth Berkeley Symposium on Mathematical Statistics and Probability* (Vol. 1, pp. 221–233). University of California Press.
@@ -666,6 +685,7 @@ Guide: [section 16](guide.md#16-polychoric-correlations), [section 17](guide.md#
 - Maydeu-Olivares, A., & Joe, H. (2006). Limited information goodness-of-fit testing in multidimensional contingency tables. *Psychometrika*, 71, 713–732.
 - Meade, A. W. (2010). A taxonomy of effect size measures for the differential functioning of items and scales. *Journal of Applied Psychology*, 95(4), 728–743.
 - Mislevy, R. J. (1984). Estimating latent distributions. *Psychometrika*, 49, 359–381.
+- Mislevy, R. J. (1985). Estimation of latent group effects. *Journal of the American Statistical Association*, 80(392), 993–997.
 - Mislevy, R. J. (1986). Bayes modal estimation in item response models. *Psychometrika*, 51, 177–195.
 - Mislevy, R. J. (1991). Randomization-based inference about latent variables from complex samples. *Psychometrika*, 56, 177–196.
 - Muraki, E. (1992). A generalized partial credit model: Application of an EM algorithm. *Applied Psychological Measurement*, 16, 159–176.

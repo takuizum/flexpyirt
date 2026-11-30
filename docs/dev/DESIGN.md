@@ -903,7 +903,7 @@ data-independent shapes (§15.21).
 19. **Result summaries (`FitResult.summary()` and `FitResult._repr_html_()`) (M4, §2 ④)**:
     `FitResult.summary(*, digits=4)` returns a plain-text report with model/estimation type
     (`MMLE` or `MAP`), data/parameter counts, groups, convergence/iterations/EM evaluations (and
-    SQUAREM safeguards when nonzero), SE method, quadrature, log-likelihood, log-posterior, AIC/BIC,
+    SQUAREM safeguards or Anderson restarts when nonzero), SE method, quadrature, log-likelihood, log-posterior, AIC/BIC,
     latent distribution table, and item parameter table (including `b_se` / `bk_se`). When priors
     are active, an inline note warns that AIC/BIC use the marginal log-likelihood at the MAP
     estimate rather than the MLE, without emitting duplicate runtime `FlexpyirtWarning`s.
@@ -4604,6 +4604,72 @@ two groups.
    status and summary lines are printed (plain EM, SQUAREM, EH SQUAREM, DIF, parallel analysis),
    and a callback without a reporter is a no-op.
 
+## 34. Latent regression (#179)
+
+1. **Model.** $\theta_i\sim N(\mu+\mathbf x_i^\top\boldsymbol\beta,\ \sigma^2)$ with person
+   covariates $\mathbf x_i\in\mathbb R^C$ (Mislevy, 1985; mirt `mirt(..., covdata =, formula =)`).
+   The latent `mean` row is the intercept $\mu$ and `var` the residual variance $\sigma^2$; both
+   keep their defaults (fixed at 0 and 1, or a free variance when every item is Rasch / PCM), as
+   in mirt, whose intercept is fixed at 0 and `COV_11` at 1. Each covariate adds a parameter-table
+   row `beta_<name>` (item `__latent__`, model `Normal`, free, start 0). Covariates are used as
+   given: no centering, and no formula expansion (dummy and product columns are given
+   explicitly).
+2. **Scope of the first version.** Single-group, unidimensional, `Normal` latent distribution
+   (`Model._check_latent_regression`). Not yet: multiple groups (the group-blocked E-step, §26,
+   assumes one prior per group), factors, EH / Davidian / mixtures, `se="sandwich"` /
+   `"crossprod"`, and every statistic that needs one population distribution or recompiles the
+   data without covariates (item and person fit, M2, local dependence, JSI, DIF, information and
+   reliability, summed-score tables and `EAPsum`, IRT equating, simulation, projection). Those
+   raise `SpecificationError`: the `FitResult` methods through
+   `_require_no_latent_regression()`, `irt_equate()` / `score_distribution()` /
+   `scale_table()` through their `_require_fit()`, and the rest through `compile_problem()`,
+   which refuses a latent-regression model without covariates. `link()` works: it uses the item
+   parameters only.
+3. **Compile.** `fit(..., covariates=)` and `FitResult.score(..., covariates=)` take a DataFrame
+   (or mapping) with the declared columns, or an `(N, C)` array in their order
+   (`coerce_covariates`: numeric, finite, one row per response row; rows with weight 0 are
+   dropped with the responses). A constant covariate raises `IdentificationError` (its
+   coefficient duplicates the intercept). Pattern compression (§4.1) keys on (group, covariate
+   row code, responses), so rows merge only when their covariates are equal too; the
+   `CompiledProblem` gains `covariates (P, C)` (padding rows 0) and `LatentBlock` the static
+   `n_covariates`, the group's latent vector being `(mean, var, beta_1..C)`. The group-blocked
+   path is never used with covariates.
+4. **E-step.** Each pattern has its own prior, normalized on the grid like a group's (§15.44):
+   $\log w_{pq}=\log\operatorname{softmax}_q(b_q+\log\phi(\theta_q;\mu+\mathbf x_p^\top
+   \boldsymbol\beta,\sigma^2))$ (`_regression_log_weights`), added to the item part in
+   `_log_joint`. So `marginal_loglik`, `eap`, the plausible values (on their fine grid) and the
+   Hessian SEs need no other change. `ExpectedCounts.n` is then the `(P, Q)` matrix
+   $c_ph_{pq}$ instead of the `(G, Q)` group sums; the item counts $\bar r$ are unchanged.
+5. **M-step.** The items as before. The latent part
+   $\sum_p\sum_qc_ph_{pq}\log w_{pq}(\mu,\sigma^2,\boldsymbol\beta)$ is maximized by the masked
+   Newton of §13.1 over `(mean, var, beta)` (`_m_step_regression`). Without the grid
+   normalization it is the weighted least-squares update of Mislevy (1985); with it, the
+   objective is the exact latent part of $Q$, so EM stays monotone, and the fixed point is the
+   maximizer of the discretized marginal likelihood that the log-likelihood reports.
+6. **Standard errors.** `information_hessian` differentiates `marginal_loglik` directly.
+   `information_oakes` takes the total-derivative form of Oakes' identity
+   (`_information_oakes_total`, §17.1), because the structured cross term
+   (`_oakes_cross_hessian`) assumes one prior per group. The two agree to rounding (tested).
+7. **Scoring.** EAP and PV use each respondent's prior through `_log_joint`; MAP uses
+   $N(\mu+\mathbf x_i^\top\boldsymbol\beta,\sigma^2)$ as its continuous prior
+   (`latent_means`); ML and WLE ignore the prior. So the plausible values are conditioned on
+   the covariates, which is what keeps group means and regression coefficients computed from
+   them unbiased (Mislevy, 1991; von Davier, Gonzalez & Mislevy, 2009). `EAPsum` raises.
+8. **JSON.** Schema version 13 adds the model key `latent_regression` (list of covariate names;
+   older files load without one). The covariate values are not stored: scoring takes them again.
+9. **mirt's standard errors (V62).** The estimates, the log-likelihood and the EAP / MAP scores
+   agree with mirt; mirt's latent-regression SEs do not. On the V62 2PL case mirt's
+   `SE.type = "Oakes"` gives 0.0262 and 0.0378 for $\beta_1,\beta_2$ ("complete" similar),
+   `"Richardson"` and `"forward"` give 0.0357 and 0.0677, and the inverse Hessian of the
+   log-likelihood gives 0.0371 and 0.0681. flexpyirt's log-likelihood equals mirt's (within
+   $4\times10^{-12}$) at parameter vectors around the estimates, so it is the same function, and
+   flexpyirt's SEs equal those from its finite-difference Hessian. V62 therefore checks the SEs
+   through the function (log-likelihood at perturbed points from mirt, finite-difference
+   Hessian) rather than against mirt's SEs.
+10. **Next.** Multiple groups (each group with its own $\boldsymbol\beta$ or shared), factors
+    ($\boldsymbol\theta_i\sim N(B^\top\mathbf x_i,\Sigma)$), the sandwich SE with sampling weights
+    and clusters for survey data, and a `pool_plausible_values()` helper for Rubin's rules.
+
 ## 35. Standard errors of equated scores, chain links and inverse links (#180)
 
 1. **Problem.** `irt_equate()` (§23) gave no standard errors, and forms linked through
@@ -4701,9 +4767,8 @@ two groups.
 - Chen, W.-H., & Thissen, D. (1997). Local dependence indexes for item pairs using item response theory. *Journal of Educational and Behavioral Statistics*, 22(3), 265–289.
 - Christensen, K. B., Makransky, G., & Horton, M. (2017). Critical values for Yen's Q3: Identification of local dependence in the Rasch model using residual correlations. *Applied Psychological Measurement*, 41(3), 178–194.
 - Cohen, J. (1960). A coefficient of agreement for nominal scales. *Educational and Psychological Measurement*, 20(1), 37–46.
-- Lord, F. M. (1982). Standard error of an equating by item response theory. *Applied Psychological Measurement*, 6(4), 463–472.
-- Ogasawara, H. (2003). Asymptotic standard errors of IRT observed-score equating methods. *Psychometrika*, 68(2), 193–211.
 - von Davier, M. (2005). *A general diagnostic model applied to language testing data* (ETS Research Report RR-05-16). Educational Testing Service.
+- von Davier, M., Gonzalez, E., & Mislevy, R. J. (2009). What are plausible values and why are they useful? *IERI Monograph Series*, 2, 9–36.
 - Devroye, L. (1986). *Non-Uniform Random Variate Generation*. Springer.
 - Drasgow, F., & Lissak, R. I. (1983). Modified parallel analysis: A procedure for examining the latent dimensionality of dichotomously scored item responses. *Journal of Applied Psychology*, 68(3), 363–373.
 - Drasgow, F., Levine, M. V., & Williams, E. A. (1985). Appropriateness measurement with polychotomous item response models and standardized indices. *British Journal of Mathematical and Statistical Psychology*, 38(1), 67–86.
@@ -4754,6 +4819,7 @@ two groups.
 - Livingston, S. A., & Lewis, C. (1995). Estimating the consistency and accuracy of classifications based on test scores. *Journal of Educational Measurement*, 32(2), 179–197.
 - Lord, F. M. (1980). *Applications of Item Response Theory to Practical Testing Problems*. Erlbaum.
 - Lord, F. M. (1980). *Applications of Item Response Theory to Practical Testing Problems*. Lawrence Erlbaum.
+- Lord, F. M. (1982). Standard error of an equating by item response theory. *Applied Psychological Measurement*, 6(4), 463–472.
 - Lord, F. M., & Wingersky, M. S. (1984). Comparison of IRT true-score and equipercentile observed-score "equatings." *Applied Psychological Measurement*, 8(4), 453–461.
 - Lorenzo-Seva, U., Timmerman, M. E., & Kiers, H. A. L. (2011). The Hull method for selecting the number of common factors. *Multivariate Behavioral Research*, 46(2), 340–364.
 - Louis, T. A. (1982). Finding the observed information matrix when using the EM algorithm. *JRSS B*, 44, 226–233.
@@ -4767,6 +4833,7 @@ two groups.
 - McLachlan, G. J., & Peel, D. (2000). *Finite Mixture Models*. Wiley.
 - Meade, A. W. (2010). A taxonomy of effect size measures for the differential functioning of items and scales. *Journal of Applied Psychology*, 95(4), 728–743.
 - Mislevy, R. J. (1984). Estimating latent distributions. *Psychometrika*, 49(3), 359–381.
+- Mislevy, R. J. (1985). Estimation of latent group effects. *Journal of the American Statistical Association*, 80(392), 993–997.
 - Mislevy, R. J. (1986). Bayes modal estimation in item response models. *Psychometrika*, 51, 177–195.
 - Mislevy, R. J. (1991). Randomization-based inference about latent variables from complex samples. *Psychometrika*, 56(2), 177–196.
 - Muraki, E. (1992). A generalized partial credit model: Application of an EM algorithm. *Applied Psychological Measurement*, 16, 159–176.
@@ -4775,6 +4842,7 @@ two groups.
 - Oakes, D. (1999). Direct calculation of the information matrix via the EM algorithm. *JRSS B*, 61, 479–482.
 - Oehlert, G. W. (1992). A note on the delta method. *The American Statistician*, 46(1), 27–29.
 - Ogasawara, H. (2001). Standard errors of item response theory equating/linking by response function methods. *Applied Psychological Measurement*, 25(1), 53–67.
+- Ogasawara, H. (2003). Asymptotic standard errors of IRT observed-score equating methods. *Psychometrika*, 68(2), 193–211.
 - Olsson, U. (1979). Maximum likelihood estimation of the polychoric correlation coefficient. *Psychometrika*, 44(4), 443–460.
 - Orlando, M., & Thissen, D. (2000). Likelihood-based item-fit indices for dichotomous item response theory models. *Applied Psychological Measurement*, 24(1), 50–64.
 - Orlando, M., & Thissen, D. (2003). Further investigation of the performance of S-X2: An item fit index for use with dichotomous item response theory models. *Applied Psychological Measurement*, 27(4), 289–298.

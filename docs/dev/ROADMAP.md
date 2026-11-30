@@ -212,6 +212,11 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
   `ClassificationResult`: Lee, 2010, on summed-score cuts and Rudner, 2001, 2005, on $\theta$
   cuts, D and P approaches, kappa, per-cut false positive / negative rates, unidimensional models,
   single and multiple groups; validated in V52 against cacIRT and a recomputation from mirt).
+- [ ] Latent regression (#179, DESIGN §34): `Model.with_latent_regression()`, `fit(..., covariates=)`,
+  conditional EAP / MAP / PV with `FitResult.score(..., covariates=)`. Single group, one factor,
+  `Normal` latent distribution, Oakes / Hessian SEs. V62 against mirt `covdata =` / `formula =`
+  (estimates, log-likelihood, EAP / MAP; SEs through the log-likelihood). Check when V62 passes
+  in the nightly CI. Next: multiple groups, factors, sandwich SEs with weights, Rubin pooling.
 - [ ] Projective IRT (`project()`): a unidimensional model on one factor of a bifactor, two-tier or
   confirmatory fit by MML-PIRT (Chalmers, Falk & Reise, 2026; 2PL and GRM items; Oakes, complete and
   Hessian SEs) or the closed forms of Ip (2010) and Stucky et al. (2013) with delta-method SEs.
