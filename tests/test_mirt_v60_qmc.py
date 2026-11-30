@@ -1,9 +1,9 @@
-"""Agreement with R mirt for a 4-factor confirmatory 2PL fitted with QMC (VALIDATION.md V58, #164).
+"""Agreement with R mirt for a 4-factor confirmatory 2PL fitted with QMC (VALIDATION.md V60, #164).
 
-Reference ``tests/reference/v58_qmc.json`` comes from ``validation/r/v58_qmc_reference.R``:
+Reference ``tests/reference/v60_qmc.json`` comes from ``validation/r/v60_qmc_reference.R``:
 mirt's ordinary EM on a 13^4 = 28,561-node product grid on [-4.8, 4.8], ``TOL = 1e-6``,
 ``SE.type = "Oakes"``. flexpyirt fits the same data with ``Quadrature.qmc(10_000)`` (DESIGN.md
-§28), so both sides carry quadrature error; the tolerances come from that, not from the 1e-4 of
+§31), so both sides carry quadrature error; the tolerances come from that, not from the 1e-4 of
 the product-grid cases. mirt's own ``method = "QMCEM"`` is not the reference: on this case it
 drifts to near-1 correlations (stored under ``mirt_qmcem`` and checked below as a record).
 """
@@ -25,7 +25,7 @@ from tests._reference import check_reference_meta
 # mirt reference comparison: nightly and release-PR CI only (CONTRIBUTING.md, "Tests").
 pytestmark = pytest.mark.slow
 
-REFERENCE_FILE = Path(__file__).parent / "reference" / "v58_qmc.json"
+REFERENCE_FILE = Path(__file__).parent / "reference" / "v60_qmc.json"
 N_POINTS = 10_000
 TOL_PARAM = 1.5e-2  # measured 5.3e-3 (quadrature error of both fits)
 TOL_COR = 5e-3  # measured 2.0e-3
@@ -93,6 +93,6 @@ def test_oakes_standard_errors_match_mirt_em() -> None:
 
 def test_mirt_qmcem_record_is_the_documented_failure() -> None:
     # A record, not a requirement on flexpyirt: mirt's QMCEM drifted on this case
-    # (VALIDATION.md V58). If a new mirt fixes it, regenerate and revisit V58.
+    # (VALIDATION.md V60). If a new mirt fixes it, regenerate and revisit V60.
     qmcem = _reference()["mirt_qmcem"]
     assert min(qmcem["latent"].values()) > 0.85

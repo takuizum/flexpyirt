@@ -1,7 +1,7 @@
 {
   "meta": {
-    "case": "v58_qmc",
-    "description": "V58: QMC quadrature, 4-factor confirmatory 2PL against mirt EM on a 13^4 grid",
+    "case": "v60_qmc",
+    "description": "V60: QMC quadrature, 4-factor confirmatory 2PL against mirt EM on a 13^4 grid",
     "r_version": "R version 4.6.2 (2026-10-29)",
     "mirt_version": "1.48.5",
     "mirt_sha": "2b342bb17e773d8d97f1ffd0a8144244901dfbff",
@@ -15,7 +15,7 @@
     "qmc4d_2pl": {
       "meta": {
         "case": "qmc4d_2pl",
-        "description": "V58a: 4-factor confirmatory 2PL (5 items per factor, correlations 0.3-0.5)",
+        "description": "V60a: 4-factor confirmatory 2PL (5 items per factor, correlations 0.3-0.5)",
         "itemtype": "2PL",
         "n_factors": 4,
         "quadpts": 13,

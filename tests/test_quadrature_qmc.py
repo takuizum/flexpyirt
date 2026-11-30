@@ -1,4 +1,4 @@
-"""Fixed-node quasi-Monte Carlo quadrature (DESIGN.md §28, #164).
+"""Fixed-node quasi-Monte Carlo quadrature (DESIGN.md §31, #164).
 
 mirt's ``QMCEM`` moves its nodes every cycle, so it agrees with these fits only up to QMC error
 and is not used as a tight reference here. The checks are exact identities of the node

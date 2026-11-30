@@ -195,6 +195,14 @@ res = fit(
   単調性・実行可能性の安全装置が $\theta_2$ に戻した場合は 2 回）。収束の遅いモデル（分散を推定する Rasch / PCM、
   多母集団、3PL / 4PL、厳しい `tol`）で有効にする。同じ不動点に収束し、`history["loglik"]` は単調で、
   EM の評価回数が大きく減る。既定は通常の EM（`squarem=False`）。
+- **`anderson=True`**: EM の Anderson 加速（Anderson, 1965; Henderson & Varadhan, 2019）を有効にする。
+  `squarem=True` の代わりに使う（同時には指定できない）。直近 5 回の EM ステップを組み合わせて次の反復点を作り
+  （範囲のあるパラメタは $\operatorname{logit}$ / $\log$ 尺度で）、1 反復あたり EM 評価は 1 回。範囲を出るか
+  対数尤度（事前分布があれば対数事後確率）を下げる提案は捨て、直前の通常の EM ステップからやり直すので、
+  `history["loglik"]` は減らない（やり直しの回数は `n_safeguards`）。加速した反復 2 回で、反復点の変化と
+  そこからの EM ステップの両方が `tol` 未満になったら止まる。収束の遅いモデル（多母集団、3PL、厳しい `tol`）では
+  SQUAREM より EM の評価回数が少ない。`tol` による停止規則はどれもそうだが、抑えるのは 1 反復の変化量で、
+  最大値までの距離ではない。推定値をより近づけたいときは `tol` を小さくする。
 - **`m_step_scale="unconstrained"`**（既定は `"natural"`）: 範囲のあるパラメタについて、M-step の Newton 法を
   $\operatorname{logit}$ / $\log$ 尺度で進める。$g$・$u$ は $\operatorname{logit}$、潜在分散は $\log$、因子間相関は
   $2\operatorname{atanh}\rho$ で、傾きは `LogNormalPrior` や編集した範囲で $(0, \infty)$ に制限されているときだけ
@@ -202,10 +210,28 @@ res = fit(
   内点解は既定と同じで、推定値・パラメタ表・事前分布・標準誤差は自然尺度のまま。違いは境界にある: 既定は境界上
   （例: $g=0$）でちょうど止まるが、非拘束尺度は境界に近づくだけで、かなり多くの反復を要することがある。どちらも
   パラメタが境界から `1e-4` 以内になると `HeywoodWarning` を出す。
+- **`asymptote_m_step="mixture"`**（既定は `"joint"`）: 3PL・4PL 項目の M-step を、Zheng, Meng, Guo & Liu (2018)
+  の混合モデルによる書き直し（EMM と呼ばれる）に替える。各回答を、推測・うっかりミス・能力による回答の
+  どれかとみなす。すると漸近線は閉形式で更新でき、傾きと切片は重み付き 2PL として推定できる。最大値・事前分布・
+  標準誤差は既定と同じ。ただし反復回数がずっと多く（ベンチマークで 4〜60 倍程度）、同じ `tol` では最大値から
+  遠い点で止まる。小標本で収束しやすくなるわけでもない。2 つのアルゴリズムを比べたいとき以外は既定のままに
+  する。使うときは `squarem=True` にし、`tol` を小さくする。
+
+- **`warmup_dtype="float32"`**（既定は `None`）: まず単精度で、最大変化が
+  $\max(10\,\mathtt{tol}, 10^{-3})$ 未満になるまで EM を回し、そこから倍精度で `tol` 未満になるまで続ける。
+  `float32` の段階が決めるのは初期値だけで、推定値・対数尤度・標準誤差は `float64` の段階から得られ、同じ停止
+  規則を満たす。そのためウォームアップなしの推定と `tol` 程度で一致する（ビット単位では一致しない。2 つの実行は
+  同じ EM の道筋の別の点で止まる）。`res.n_warmup_iter` は `float32` の反復回数で、`n_iter` と `history` は
+  `float64` の段階を表す。倍精度が遅いハードウェア（多くの GPU）で効果がある。CPU ではほとんど速くならず、
+  プログラムをもう 1 つコンパイルするので、CPU では使わない方がよい。`float32` の段階が有限でない値を
+  返したときは、それを捨てて `FlexpyirtWarning` を出す。極大が複数ある尤度（`NormalMixture`、3PL）では、
+  初期値が変わるので別の極大に着くことがある。
 - **`quadrature`**: 潜在変数の求積格子。既定は等間隔 61 点・$[-6, 6]$（mirt の既定と同じ）。
   広げるべき場合は [13 節](#13-求積格子の選び方)。
 - **`se`**: `"oakes"`（既定）、`"hessian"`、`"sandwich"`、`"crossprod"`、`None`（計算しない）。
   [6 節](#6-標準誤差)を参照。
+- **`n_starts`**、**`start_scale`**、**`key`**: 複数の初期値から一度に推定し、最もよい解を採る。
+  [複数の初期値](#複数の初期値)を参照。
 
 ```python
 res_sq = fit(spec, df, method=BAEM(tol=1e-6, squarem=True), se=None)
@@ -214,6 +240,17 @@ print(res_sq.history.tail(3))  # iter, loglik, max_change, em_evaluations, safeg
 ```
 
 初回の推定には JAX のコンパイル時間がかかる。同じ形のデータを続けて推定すると 2 回目以降は速い。
+ただし速くなるのは同じ Python プロセスの中だけである。プロセスごとに 1 回だけ推定するスクリプト（コマンドラインの
+道具やバッチ処理）では、最初の推定の前に 1 行呼んで、コンパイルしたプログラムをディスクに残す。
+
+```python
+import flexpyirt as fp
+
+fp.enable_compilation_cache()  # or fp.enable_compilation_cache("path/to/cache")
+```
+
+あとのプロセスが同じ形のモデルを推定すると、コンパイルせずにプログラムを読み込む。結果は同じである。
+プロセス全体の JAX の設定を変えるので、flexpyirt が import 時にこれを行うことはない。
 
 ### 標本ウェイト
 
@@ -830,13 +867,42 @@ print(mix.score(bi_df.iloc[:3], method="EAP").round(3))  # 推定した混合事
   `m2()` はまだ使えない。
 - **初期値・ラベルスイッチング・退化した推定**: 成分は交換可能なので番号に意味はなく、尤度に局所最大が複数ありうる。
   いくつかの初期形状（`NormalMixture(2, means=[0, 2], variances=[1, 0.3], weights=[0.7, 0.3])`）から推定し直し、
-  `loglik` が最も高いものを採る。重みがほぼ 0、格子より細い、格子の外に中心がある成分や、一致する 2 つの成分は
-  `HeywoodWarning` で知らせる。データが支持する成分数はそれより少ない。
+  `loglik` が最も高いものを採る。`fit(..., n_starts=8, key=jax.random.key(0))` でこれを自動で行うこともできる
+  （[複数の初期値](#複数の初期値)を参照）。重みがほぼ 0、格子より細い、格子の外に中心がある成分や、一致する
+  2 つの成分は `HeywoodWarning` で知らせる。データが支持する成分数はそれより少ない。
 - **格子の解像度**: 細い成分と情報量の多い項目が多いと、事後分布の幅が格子の間隔と同程度になる。その場合は格子を
   細かくし（例: `Quadrature.equispaced(121)`、間隔 0.1）、`loglik` がもう変わらないことを確かめる。
 - **mirt**: mirt の `dentype = "mixture-k"` は既定でクラスごとの項目パラメタを推定する（混合 IRT モデル）。flexpyirt の
   モデルは、全項目をクラス間で等値にした mirt のモデル（`invariance = c(<項目>, "free_means", "free_var")`）に
   $\theta$ の尺度を除いて一致する（[精度と検証](accuracy.ja.md) を参照）。
+
+### 複数の初期値
+
+尤度に局所最大が複数ありうるモデル（正規混合の潜在密度、3PL・4PL の当て推量パラメタ、名義反応項目）は、
+複数の初期値から一度に推定できる。
+
+```python
+import jax
+
+mix8 = fit(
+    Model.uniform(TwoPL(), items=items).with_latent(NormalMixture(2)),
+    bi_df,
+    n_starts=8,
+    key=jax.random.key(0),
+)
+print(mix8.starts)  # start, loglik, log_posterior, converged, n_iter, best
+```
+
+初期値 1 は通常の初期値。初期値 2 から `n_starts` までは、各自由パラメタに標準偏差 `start_scale`（既定 0.5）の
+正規ノイズを、その範囲の制約が消える尺度で加える（傾きや切片のような制約のないパラメタはそのまま、分散は境界からの
+距離の $\log$、$g$ のように 2 つの境界の間にあるパラメタは $\operatorname{logit}$）。どの初期値も範囲の内側にある。
+結果は、収束した初期値のうち対数事後が最も高いもの。複数の初期値が（丸め誤差の範囲で）同じ最大に達したときは
+番号の小さいものを採るので、ほかの初期値が本当によいときだけ初期値 1 以外が選ばれる。標準誤差はその解だけで
+計算する。`key`（JAX の PRNG キー）は必須で、初期値を再現できる。`starts` は初期値が 1 つのときは `None` で、
+`to_json` には保存されない。
+
+すべての初期値を 1 つのコンパイル済みの計算で推定するので、モデルのコンパイルは 1 回で済む。GPU では初期値を並列に
+計算し（収束した初期値はそこで止まり、残りは推定を続ける）、CPU では 1 つずつ順に計算するので、時間は 1 つずつ推定するのと同じ。
 
 ## 9. 多母集団
 
@@ -909,7 +975,8 @@ print(len(many_spec.resolved_groups()))
 モデルから始める）では自由にする。`params=["d"]` で一部のパラメタだけを検定できる。
 `x2 = 2(loglik_free - loglik_constrained)`、`df` は制約で減るパラメタ数、`aic`・`sabic`・`hq`・`bic` は項目を自由に
 したモデルから制約したモデルを引いた差（負なら DIF を支持）で、mirt の `DIF()` と同じ。`adj_p` は既定で検定した
-項目にわたる Holm の補正（`p_adjust="BH"` または `"none"` も可）。
+項目にわたる Holm の補正（`p_adjust="BH"` または `"none"` も可）。検定するすべての項目の再推定は 1 つの
+コンパイル済みの計算でまとめて行うので、多くの項目を検定しても項目ごとにモデルをコンパイルし直すことはない。
 
 ```python
 # 尤度比検定による DIF: アンカーでない各項目のパラメタを群間で等値にして推定し直す
@@ -1864,3 +1931,4 @@ except SpecificationError as e:
 - Woods, C. M. (2007). Empirical histograms in item response theory with ordinal data. *Educational and Psychological Measurement*, 67, 73–87.
 - Woods, C. M., & Lin, N. (2009). Item response theory with estimation of the latent density using Davidian curves. *Applied Psychological Measurement*, 33, 102–117.
 - Zhang, D., & Davidian, M. (2001). Linear mixed models with flexible distributions of random effects for longitudinal data. *Biometrics*, 57, 795–802.
+- Zheng, C., Meng, X., Guo, S., & Liu, Z. (2018). Expectation-maximization-maximization: A feasible MLE algorithm for the three-parameter logistic model based on a mixture modeling reformulation. *Frontiers in Psychology*, 8, 2302. https://doi.org/10.3389/fpsyg.2017.02302

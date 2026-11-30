@@ -1,18 +1,18 @@
-# V58 reference values (VALIDATION.md V58: quasi-Monte Carlo quadrature for a 4-factor
-# confirmatory model, DESIGN.md §28, #164) from R mirt.
-# Run from the repository root:  Rscript validation/r/v58_qmc_reference.R
-# Writes tests/reference/v58_qmc.json. CI does not run R; the JSON is committed.
+# V60 reference values (VALIDATION.md V60: quasi-Monte Carlo quadrature for a 4-factor
+# confirmatory model, DESIGN.md §31, #164) from R mirt.
+# Run from the repository root:  Rscript validation/r/v60_qmc_reference.R
+# Writes tests/reference/v60_qmc.json. CI does not run R; the JSON is committed.
 #
 # The reference is mirt's ordinary EM on a fine product grid: 13 points per dimension on
 # [-4.8, 4.8] (13^4 = 28,561 nodes, spacing 0.8; technical MAXQUAD raised from mirt's 20,000),
 # accelerate = "none", TOL = 1e-6, SE.type = "Oakes". flexpyirt's fixed-node QMC is compared with
-# it within the QMC error of tests/test_mirt_v58_qmc.py.
+# it within the QMC error of tests/test_mirt_v60_qmc.py.
 #
 # mirt's method = "QMCEM" is NOT the reference: on this case it drifts to slopes about 1.6 times
 # too large and factor correlations of 0.91-0.97 (the data were simulated with 0.3-0.5), with its
 # own log-likelihood decreasing over the last cycles, at both its default 5,000 points and at
 # 20,000, while mirt's EM on product grids (9^4 and 13^4) and flexpyirt agree with the truth. Its
-# default-point result is stored under `mirt_qmcem` to document the finding (VALIDATION.md V58).
+# default-point result is stored under `mirt_qmcem` to document the finding (VALIDATION.md V60).
 #
 # Parameter mapping as in m4_mirt_reference.R: a1..aD, d; MEAN_i fixed 0, COV_ii fixed 1,
 # COV_ji (i < j) -> cor_ij (free; equals the correlation since the variances are 1).
@@ -60,7 +60,7 @@ extract <- function(m, items, n_factors, se) {
   list(params = params, latent = latent)
 }
 
-# ---- V58a: 4-factor confirmatory 2PL, simple structure, correlated factors ----------------------
+# ---- V60a: 4-factor confirmatory 2PL, simple structure, correlated factors ----------------------
 set.seed(20261128)
 J <- 20L; N <- 2000L; D <- 4L
 a4 <- matrix(0, nrow = J, ncol = D)
@@ -115,7 +115,7 @@ cat(sprintf("EM %d nodes: loglik=%.6f iter=%d time=%.0fs; QMCEM %d points: logli
 case <- list(
   meta = list(
     case = "qmc4d_2pl",
-    description = "V58a: 4-factor confirmatory 2PL (5 items per factor, correlations 0.3-0.5)",
+    description = "V60a: 4-factor confirmatory 2PL (5 items per factor, correlations 0.3-0.5)",
     itemtype = "2PL",
     n_factors = D,
     quadpts = quadpts,
@@ -148,8 +148,8 @@ case <- list(
 
 bundle <- list(
   meta = list(
-    case = "v58_qmc",
-    description = "V58: QMC quadrature, 4-factor confirmatory 2PL against mirt EM on a 13^4 grid",
+    case = "v60_qmc",
+    description = "V60: QMC quadrature, 4-factor confirmatory 2PL against mirt EM on a 13^4 grid",
     r_version = R.version.string,
     mirt_version = mirt_version_string(), mirt_sha = mirt_commit_sha(),
     TOL = 1e-6,
@@ -161,6 +161,6 @@ bundle <- list(
   cases = list(qmc4d_2pl = case)
 )
 
-path <- file.path(out_dir, "v58_qmc.json")
+path <- file.path(out_dir, "v60_qmc.json")
 write_json(bundle, path, auto_unbox = TRUE, digits = NA, pretty = TRUE, na = "null")
 cat("wrote", path, "\n")

@@ -17,7 +17,7 @@ MAX_FACTORS = 3
 """Maximum number of latent dimensions supported with product quadrature (DESIGN.md §4.9)."""
 
 MAX_QMC_FACTORS = 5
-"""Maximum number of latent dimensions supported with quasi-Monte Carlo quadrature (§28)."""
+"""Maximum number of latent dimensions supported with quasi-Monte Carlo quadrature (§31)."""
 
 _QMC_MIN_POINTS = 64
 _QMC_MAX_POINTS = 200_000
@@ -38,7 +38,7 @@ class Quadrature:
     Use :meth:`equispaced`, :meth:`default`, :meth:`gauss_hermite` or :meth:`qmc` to construct.
     The weights are not stored here: they come from the latent distribution evaluated on the nodes,
     times a fixed per-node base weight that is 1 for equispaced grids (DESIGN.md §4.9, §15.44,
-    §28). For product grids ``n_points`` counts the points per dimension; for ``"qmc"`` it is the
+    §31). For product grids ``n_points`` counts the points per dimension; for ``"qmc"`` it is the
     total number of points.
     """
 
@@ -128,7 +128,7 @@ class Quadrature:
         :math:`(\log Q)^D/Q` for smooth :math:`f`. A multivariate ``Normal`` latent reweights
         the fixed nodes by the ratio of its density to the proposal's (normalized), as for
         :meth:`gauss_hermite`, so the weights are positive and the EM structure (exact latent
-        M-step, monotonicity, Oakes SEs) is unchanged (DESIGN.md §28). mirt's
+        M-step, monotonicity, Oakes SEs) is unchanged (DESIGN.md §31). mirt's
         ``method = "QMCEM"`` instead moves its nodes every cycle, so the two agree up to QMC
         error. Multidimensional ``Normal`` models only (not unidimensional, bifactor or two-tier
         models).
@@ -139,7 +139,7 @@ class Quadrature:
         (:math:`\mathbf C=\mathbf L\mathbf L^\top`) with base weights
         :math:`-\log Q-\log\phi(\boldsymbol\theta_q;\mathbf m,\mathbf C)`. Without them,
         :func:`~flexpyirt.fit` fits once on :math:`N(\mathbf 0,\mathbf I)` nodes and refits on
-        nodes moved to that fit's latent mean and covariance (DESIGN.md §28).
+        nodes moved to that fit's latent mean and covariance (DESIGN.md §31).
         """
         if (mean is None) != (cov is None):
             raise SpecificationError("Give both mean and cov, or neither.")

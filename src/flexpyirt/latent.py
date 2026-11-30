@@ -937,7 +937,7 @@ def mvn_log_weights(nodes: Array, params: Array) -> Array:
     with double-``where`` guards so derivatives at valid interior points never see NaN, while
     non-positive-definite candidates return NaN and are rejected by the Newton line search and
     SQUAREM safeguard (DESIGN.md §4.4, §15.30). For :math:`D \ge 4` (quasi-Monte Carlo nodes only,
-    §28) the check is a Cholesky factorization of the correlation matrix (finite factor with a
+    §31) the check is a Cholesky factorization of the correlation matrix (finite factor with a
     positive diagonal), with the same double-``where`` guard.
 
     Parameters
