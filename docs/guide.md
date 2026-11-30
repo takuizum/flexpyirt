@@ -359,8 +359,8 @@ print(res.history.tail(3))  # iter, loglik, max_change, em_evaluations, safeguar
 | `parameters` | The ParameterTable ([section 12](#12-editing-the-parametertable)) plus `estimate` and `se` |
 | `loglik`, `log_posterior`, `aic`, `bic` | Marginal log-likelihood, log posterior (equals `loglik` without priors), and information criteria ($-2\ell+2k$, $-2\ell+k\log N$; warn with `FlexpyirtWarning` under MAP) |
 | `n_params`, `n_obs` | Number of free parameters and respondents |
-| `converged`, `n_iter`, `n_em_evaluations`, `n_safeguards` | Whether EM converged, accepted iterations, total EM map evaluations (equal to `n_iter` for plain EM), and SQUAREM safeguard interventions |
-| `history` | Per accepted iterate: `iter`, `loglik`, `log_posterior`, `max_change`, `em_evaluations` (cumulative), and `safeguard` (whether the SQUAREM safeguard fired) |
+| `converged`, `n_iter`, `n_em_evaluations`, `n_safeguards` | Whether EM converged, accepted iterations, total EM map evaluations (equal to `n_iter` for plain EM), and SQUAREM safeguard interventions or Anderson restarts |
+| `history` | Per accepted iterate: `iter`, `loglik`, `log_posterior`, `max_change`, `em_evaluations` (cumulative), and `safeguard` (whether the SQUAREM safeguard fired or Anderson acceleration restarted) |
 | `vcov`, `se_method` | Covariance matrix of the free parameters (in `free_id` order) and how it was computed |
 | `to_json(path=None, *, indent=2)` / `FitResult.from_json(source)` | Save a fitted result to plain, strict JSON (optionally writing `path`) and reload it without refitting |
 
@@ -934,7 +934,7 @@ print(dc.score(skew_df.iloc[:3], method="EAP").round(3))  # uses the fitted Davi
   or several: in `with_groups()` every group uses `DavidianCurve` with the same `degree`, each with
   its own shape, and focal groups free their mean and variance as for `Normal`
   (`with_groups(ref=DavidianCurve(2), focal=DavidianCurve(2, free_mean=True, free_var=True))`
-  with anchors, or every group free under FIPC; DESIGN §27). To keep a group normal, fix its
+  with anchors, or every group free under FIPC). To keep a group normal, fix its
   `phi_*` rows at 0 in the parameter table (a Davidian curve with all angles 0 is the normal
   density); mixing `Normal` and `DavidianCurve` groups raises `SpecificationError`.
 - **Scoring**: `"EAP"` and `"PV"` use the fitted Davidian density; `"ML"` and `"WLE"` are
@@ -981,8 +981,8 @@ print(mix.score(bi_df.iloc[:3], method="EAP").round(3))  # uses the fitted mixtu
 
 - **Identification and scope**: as for `DavidianCurve` (`free_var=True` for Rasch/PCM,
   `NormalMixture.free(k)` under FIPC; unidimensional models). Several groups work as for
-  `DavidianCurve`: every group uses `NormalMixture` with the same `n_components` and its own shape
-  (DESIGN §27). Equispaced and Gauss–Hermite grids are supported.
+  `DavidianCurve`: every group uses `NormalMixture` with the same `n_components` and its own shape.
+  Equispaced and Gauss–Hermite grids are supported.
 - **Scoring and fit**: `"EAP"` and `"PV"` use the fitted mixture, `"ML"` and `"WLE"` are
   likelihood-only, and `"MAP"` raises `SpecificationError` (a mixture prior can be multimodal).
   `item_fit()` (S-X2) integrates over each group's fitted mixture, as it does for `DavidianCurve`;
@@ -1001,6 +1001,51 @@ print(mix.score(bi_df.iloc[:3], method="EAP").round(3))  # uses the fitted mixtu
   mixture IRT model). The flexpyirt model equals mirt's with every item constrained equal across
   classes (`invariance = c(<items>, "free_means", "free_var")`), up to the scale of $\theta$
   (see [Accuracy and validation](accuracy.md)).
+
+### Latent regression (background covariates)
+
+In large-scale assessments the latent trait is often regressed on person covariates (gender,
+grade, home background):
+$\theta_i\sim N(\mu+\mathbf x_i^\top\boldsymbol\beta,\ \sigma^2)$ (Mislevy, 1985). Declare the
+covariates with `with_latent_regression()` and pass their values with `covariates=`, a
+DataFrame holding those columns (or an array with the columns in the declared order):
+
+```python
+rng = np.random.default_rng(3)
+n = 1000
+background = pd.DataFrame({"ses": rng.normal(size=n), "girl": rng.binomial(1, 0.5, n)})
+theta = 0.5 * background["ses"] - 0.3 * background["girl"] + rng.normal(size=n)
+a, d = rng.lognormal(0, 0.3, 10), rng.normal(size=10)
+p = 1 / (1 + np.exp(-(np.outer(theta, a) + d)))
+lr_items = [f"q{j}" for j in range(1, 11)]
+responses = pd.DataFrame((rng.random(p.shape) < p).astype(float), columns=lr_items)
+
+lr_spec = Model.uniform(TwoPL(), items=lr_items).with_latent_regression(["ses", "girl"])
+lr = fit(lr_spec, responses, covariates=background)
+print(lr.latent[["beta_ses", "beta_ses_se", "beta_girl", "beta_girl_se"]])
+```
+
+The latent `mean` is the intercept $\mu$ and `var` the residual variance $\sigma^2$; they keep
+their usual defaults (fixed at 0 and 1, or a free variance for Rasch / PCM), as in mirt.
+Covariates are used as given (not centered). Code a categorical covariate as dummy columns
+yourself. Every respondent then has their own prior, and scoring uses it: pass the covariates
+again.
+
+```python
+pv = lr.score(responses, covariates=background, method="PV", key=jax.random.key(0), n_draws=5)
+```
+
+These plausible values are conditioned on the covariates. That matters for secondary analyses:
+group means and regression coefficients computed from them are not attenuated, as they are
+with plausible values drawn without the covariates (Mislevy, 1991). Analyze each plausible
+value separately and combine the results with Rubin's rules.
+
+Latent regression is available for single-group unidimensional models with a `Normal` latent
+distribution, with `se="oakes"` or `"hessian"`, and with EAP, MAP, ML, WLE and PV scoring.
+Fit statistics, information and reliability, summed-score tables and equating raise
+`SpecificationError` for these models, because they need one population distribution. A row
+of covariates per respondent also means that rows are only merged when the covariates are
+equal too, so with continuous covariates estimation takes longer than without them.
 
 ### Several starting values
 
@@ -1099,7 +1144,7 @@ print(len(many_spec.resolved_groups()))
 
 With two or more groups the E-step runs over blocks of each group's response patterns, so its cost
 grows with the number of respondents rather than with respondents × groups, and the compile time
-does not grow with the number of groups (DESIGN §26; benchmarks for 10, 50 and 200 groups in
+does not grow with the number of groups (benchmarks for 10, 50 and 200 groups in
 `benchmarks/`). `mg.latent` has one row per group. Items whose parameters differ across many
 groups (no `equal_across_groups()`) and `se="crossprod"` / `"sandwich"` still scale with the number
 of groups.
@@ -1516,7 +1561,8 @@ Because each item depends only on the general factor and its own specific factor
 is integrated by Gibbons and Hedeker's (1992) dimension reduction: one two-dimensional grid per
 specific factor instead of a $(1+S)$-dimensional product grid, so any number of specific factors
 stays cheap. One `Quadrature` gives the grid of every factor; the default is 31 points on
-$[-6, 6]$ (mirt's `bfactor()` default). Validated against mirt's `bfactor()` in V32.
+$[-6, 6]$ (mirt's `bfactor()` default). Validated against mirt's `bfactor()`
+([Accuracy and validation](accuracy.md)).
 
 ```python
 a_bif = np.zeros((9, 4))
@@ -2176,38 +2222,67 @@ except SpecificationError as e:
 ## References
 
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
+- Anderson, D. G. (1965). Iterative procedures for nonlinear integral equations. *Journal of the ACM*, 12(4), 547–560.
+- Binder, D. A. (1983). On the variances of asymptotically normal estimators from complex surveys. *International Statistical Review*, 51(3), 279–292.
 - Bock, R. D. (1972). Estimating item parameters and latent ability when responses are scored in two or more nominal categories. *Psychometrika*, 37(1), 29–51.
 - Bock, R. D., & Aitkin, M. (1981). Marginal maximum likelihood estimation of item parameters: Application of an EM algorithm. *Psychometrika*, 46, 443–459.
 - Bock, R. D., & Mislevy, R. J. (1982). Adaptive EAP estimation of ability in a microcomputer environment. *Applied Psychological Measurement*, 6(4), 431–444.
+- Braeken, J., & van Assen, M. A. L. M. (2017). An empirical Kaiser criterion. *Psychological Methods*, 22(3), 450–466.
+- Cai, L. (2010). A two-tier full-information item factor analysis model with applications. *Psychometrika*, 75(4), 581–612.
 - Chalmers, R. P. (2012). mirt: A multidimensional item response theory package for the R environment. *Journal of Statistical Software*, 48(6).
 - Chalmers, R. P. (2018). Model-based measures for detecting and quantifying response bias. *Psychometrika*, 83(3), 696–732.
 - Chalmers, R. P., Falk, C. F., & Reise, S. P. (2026). A general approach for estimating projective IRT models. *Applied Psychological Measurement*. https://doi.org/10.1177/01466216261474955
+- Drasgow, F., & Lissak, R. I. (1983). Modified parallel analysis: A procedure for examining the latent dimensionality of dichotomously scored item responses. *Journal of Applied Psychology*, 68(3), 363–373.
+- Drasgow, F., Levine, M. V., & Williams, E. A. (1985). Appropriateness measurement with polychotomous item response models and standardized indices. *British Journal of Mathematical and Statistical Psychology*, 38(1), 67–86.
+- Edwards, M. C., Houts, C. R., & Cai, L. (2018). A diagnostic procedure to detect departures from local independence in item response theory models. *Psychological Methods*, 23(1), 138–149.
 - Firth, D. (1993). Bias reduction of maximum likelihood estimates. *Biometrika*, 80(1), 27–38.
+- Gibbons, R. D., & Hedeker, D. R. (1992). Full-information item bi-factor analysis. *Psychometrika*, 57(3), 423–436.
 - Haebara, T. (1980). Equating logistic ability scales by a weighted least squares method. *Japanese Psychological Research*, 22(3), 144–149.
+- Henderson, N. C., & Varadhan, R. (2019). Damped Anderson acceleration with restarts and monotonicity control for accelerating EM and EM-like algorithms. *Journal of Computational and Graphical Statistics*, 28(4), 834–846.
+- Horn, J. L. (1965). A rationale and test for the number of factors in factor analysis. *Psychometrika*, 30(2), 179–185.
 - Huber, P. J. (1967). The behavior of maximum likelihood estimates under nonstandard conditions. In *Proceedings of the Fifth Berkeley Symposium on Mathematical Statistics and Probability* (Vol. 1, pp. 221–233). University of California Press.
+- Huynh, H., & Meyer, P. (2010). Use of robust z in detecting unstable items in item response theory models. *Practical Assessment, Research & Evaluation*, 15(2).
 - Ip, E. H. (2010). Empirically indistinguishable multidimensional IRT and locally dependent unidimensional item response models. *British Journal of Mathematical and Statistical Psychology*, 63(2), 395–416.
 - Kim, S. (2006). A comparative study of IRT fixed parameter calibration methods. *Journal of Educational Measurement*, 43, 355–381.
 - Kim, S., & Lee, W.-C. (2006). An extension of four IRT linking methods for mixed-format tests. *Journal of Educational Measurement*, 43(3), 193–213.
 - Kolen, M. J., & Brennan, R. L. (2014). *Test Equating, Scaling, and Linking: Methods and Practices* (3rd ed.). Springer.
+- Lee, W.-C. (2010). Classification consistency and accuracy for complex assessments using item response theory. *Journal of Educational Measurement*, 47(1), 1–17.
+- Li, Y. H., & Lissitz, R. W. (2000). An evaluation of the accuracy of multidimensional IRT linking. *Applied Psychological Measurement*, 24, 115–138.
+- Lorenzo-Seva, U., Timmerman, M. E., & Kiers, H. A. L. (2011). The Hull method for selecting the number of common factors. *Multivariate Behavioral Research*, 46(2), 340–364.
 - Masters, G. N. (1982). A Rasch model for partial credit scoring. *Psychometrika*, 47, 149–174.
+- Maydeu-Olivares, A., & Joe, H. (2005). Limited- and full-information estimation and goodness-of-fit testing in $2^n$ contingency tables. *Journal of the American Statistical Association*, 100, 1009–1020.
+- Maydeu-Olivares, A., & Joe, H. (2006). Limited information goodness-of-fit testing in multidimensional contingency tables. *Psychometrika*, 71, 713–732.
 - Meade, A. W. (2010). A taxonomy of effect size measures for the differential functioning of items and scales. *Journal of Applied Psychology*, 95(4), 728–743.
 - Mislevy, R. J. (1984). Estimating latent distributions. *Psychometrika*, 49(3), 359–381.
+- Mislevy, R. J. (1985). Estimation of latent group effects. *Journal of the American Statistical Association*, 80(392), 993–997.
 - Mislevy, R. J. (1986). Bayes modal estimation in item response models. *Psychometrika*, 51, 177–195.
 - Mislevy, R. J. (1991). Randomization-based inference about latent variables from complex samples. *Psychometrika*, 56(2), 177–196.
 - Muraki, E. (1992). A generalized partial credit model: Application of an EM algorithm. *Applied Psychological Measurement*, 16, 159–176.
 - Oakes, D. (1999). Direct calculation of the information matrix via the EM algorithm. *JRSS B*, 61, 479–482.
 - Ogasawara, H. (2001). Standard errors of item response theory equating/linking by response function methods. *Applied Psychological Measurement*, 25(1), 53–67.
+- Olsson, U. (1979). Maximum likelihood estimation of the polychoric correlation coefficient. *Psychometrika*, 44(4), 443–460.
+- Oshima, T. C., Davey, T. C., & Lee, K. (2000). Multidimensional linking: Four practical approaches. *Journal of Educational Measurement*, 37, 357–373.
 - Reckase, M. D. (2009). *Multidimensional Item Response Theory*. Springer.
 - Reckase, M. D., & McKinley, R. L. (1991). The discriminating power of items that measure more than one dimension. *Applied Psychological Measurement*, 15(4), 361–373.
+- Rudner, L. M. (2001). Computing the expected proportions of misclassified examinees. *Practical Assessment, Research, and Evaluation*, 7, Article 14.
+- Rudner, L. M. (2005). Expected classification accuracy. *Practical Assessment, Research, and Evaluation*, 10, Article 13.
+- Ruscio, J., & Roche, B. (2012). Determining the number of factors to retain in an exploratory factor analysis using comparison data of known factorial structure. *Psychological Assessment*, 24(2), 282–292.
 - Samejima, F. (1969). Estimation of latent ability using a response pattern of graded scores. *Psychometrika Monograph*, 17.
+- Sinharay, S. (2016). Asymptotically correct standardization of person-fit statistics beyond dichotomous items. *Psychometrika*, 81(4), 992–1013.
+- Snijders, T. A. B. (2001). Asymptotic null distribution of person fit statistics with estimated person parameter. *Psychometrika*, 66(3), 331–342.
 - Stocking, M. L., & Lord, F. M. (1983). Developing a common metric in item response theory. *Applied Psychological Measurement*, 7(2), 201–210.
+- Stout, W. (1987). A nonparametric approach for assessing latent trait unidimensionality. *Psychometrika*, 52(4), 589–617.
+- Stout, W., Froelich, A. G., & Gao, F. (2001). Using resampling methods to produce an improved DIMTEST procedure. In A. Boomsma, M. A. J. van Duijn, & T. A. B. Snijders (Eds.), *Essays on Item Response Theory* (pp. 357–375). Springer.
 - Stucky, B. D., Thissen, D., & Edelen, M. O. (2013). Using logistic approximations of marginal trace lines to develop short assessments. *Applied Psychological Measurement*, 37(1), 41–57.
 - Swaminathan, H., & Gifford, J. A. (1986). Bayesian estimation in the three-parameter logistic model. *Psychometrika*, 51, 589–601.
 - Thissen, D., Cai, L., & Bock, R. D. (2010). The nominal categories item response model. In M. L. Nering & R. Ostini (Eds.), *Handbook of Polytomous Item Response Theory Models* (pp. 43–75). Routledge.
+- Thissen, D., Pommerich, M., Billeaud, K., & Williams, V. S. L. (1995). Item response theory for scores on tests including polytomous items with ordered responses. *Applied Psychological Measurement*, 19(1), 39–49.
 - Varadhan, R., & Roland, C. (2008). Simple and globally convergent methods for accelerating the convergence of any EM algorithm. *Scand. J. Statist.*, 35, 335–353.
 - Warm, T. A. (1989). Weighted likelihood estimation of ability in item response theory. *Psychometrika*, 54(3), 427–450.
 - White, H. (1982). Maximum likelihood estimation of misspecified models. *Econometrica*, 50(1), 1–25.
 - Woods, C. M. (2007). Empirical histograms in item response theory with ordinal data. *Educational and Psychological Measurement*, 67, 73–87.
 - Woods, C. M., & Lin, N. (2009). Item response theory with estimation of the latent density using Davidian curves. *Applied Psychological Measurement*, 33, 102–117.
+- Wright, B. D., & Masters, G. N. (1982). *Rating Scale Analysis*. MESA Press.
 - Zhang, D., & Davidian, M. (2001). Linear mixed models with flexible distributions of random effects for longitudinal data. *Biometrics*, 57, 795–802.
+- Zhang, J., & Stout, W. (1999). The theoretical DETECT index of dimensionality and its application to approximate simple structure. *Psychometrika*, 64(2), 213–249.
 - Zheng, C., Meng, X., Guo, S., & Liu, Z. (2018). Expectation-maximization-maximization: A feasible MLE algorithm for the three-parameter logistic model based on a mixture modeling reformulation. *Frontiers in Psychology*, 8, 2302. https://doi.org/10.3389/fpsyg.2017.02302

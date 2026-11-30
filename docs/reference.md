@@ -48,8 +48,8 @@ Apart from the first one or two, arguments of public functions are keyword-only 
 
 ```text
 fit(spec, data, *, group=None, table=None, item_names=None, method=None,
-    quadrature=None, se="oakes", weights=None, cluster=None, n_starts=1,
-    start_scale=0.5, key=None, progress=False) -> FitResult
+    quadrature=None, se="oakes", weights=None, cluster=None, covariates=None,
+    n_starts=1, start_scale=0.5, key=None, progress=False) -> FitResult
 ```
 
 Marginal maximum likelihood (or Bayes modal / MAP when priors are attached) estimation with the
@@ -67,6 +67,7 @@ Bock–Aitkin EM algorithm (Bock & Aitkin, 1981).
 | `se` | `"oakes"` / `"hessian"` / `"sandwich"` / `"crossprod"` / `None` | Standard-error method: the inverse observed information (`"oakes"`, `"hessian"`), the inverse cross-product of the per-pattern scores (`"crossprod"`, mirt `SE.type = "crossprod"`) or the robust sandwich covariance (`"sandwich"`, mirt `SE.type = "sandwich"`). All include the prior Hessian under MAP. With `weights`, `"sandwich"` is the design-based covariance $H^{-1}(\sum_i w_i^2 s_i s_i^\top)H^{-1}$ and `"crossprod"` uses $\sum_i w_i s_i s_i^\top$ (as mirt). `"sandwich"` and `"crossprod"` raise `SpecificationError` with `DavidianCurve` or `NormalMixture` and for bifactor and two-tier models. `None` skips it |
 | `weights` | array (one number per row), optional | Sampling (survey) weights, finite and non-negative (mirt's `survey.weights`). The estimates maximize $\sum_i w_i\log L_i$. Weights are used as given (not rescaled); rows with weight 0 are ignored; integer weights are the same as repeating rows. `se="oakes"` / `"hessian"` / `"crossprod"` then estimate the inverse weighted information, which is valid for frequency weights only, not for sampling weights (a `FlexpyirtWarning` says so); use `se="sandwich"` |
 | `cluster` | array (one label per row), optional | Cluster label of each row (for example the school), any hashable values, for the cluster-robust sandwich (`se="sandwich"` only, else `SpecificationError`). The weighted scores are summed within clusters and the middle matrix is $\frac{G}{G-1}\sum_c u_c u_c^\top$; at least two clusters are required |
+| `covariates` | DataFrame / 2-D array, optional | Person covariates of a latent regression declared with [`Model.with_latent_regression`](#modelwith_latent_regression): a DataFrame holding the declared columns, or an `(N, C)` array in their order; numeric and finite. Required for such a model and an error otherwise. Only `se="oakes"`, `"hessian"` or `None` |
 | `n_starts` | int, default 1 | Number of starting values. Start 1 is the usual one; starts $2..M$ add $N(0, s^2)$ noise to every free parameter on its unconstrained scale (identity if unbounded, $\log$ of the distance to a single bound, $\operatorname{logit}$ between two bounds). All starts are estimated together; the result is the converged start with the highest log posterior (ties within rounding go to the earliest start), and `FitResult.starts` lists them |
 | `start_scale` | float, default 0.5 | Standard deviation $s$ of the start perturbations |
 | `key` | JAX PRNG key, optional | Key of the start perturbations (e.g. `jax.random.key(0)`); required when `n_starts > 1` |
@@ -99,10 +100,11 @@ Returned by `fit()`. Immutable.
 | `n_params` | int | Number of free parameters (an equality constraint counts once) |
 | `n_obs` | int | Number of respondents (rows with a positive weight for a fit with `weights`) |
 | `converged` | bool | Whether the convergence criterion was met |
-| `n_iter` | int | Number of accepted EM (or SQUAREM) iterations |
-| `n_em_evaluations` | int | Total number of EM map evaluations (E-step + M-step); equals `n_iter` for plain EM, and 2 or 3 per accepted iterate for SQUAREM |
-| `n_safeguards` | int | Number of SQUAREM iterations on which the monotonicity/feasibility safeguard intervened (0 for plain EM) |
-| `history` | DataFrame | `iter`, `loglik`, `log_posterior` (at the parameters entering the iteration; non-decreasing across iterations), `max_change`, `em_evaluations` (cumulative EM map evaluations), `safeguard` (whether the SQUAREM safeguard fired) |
+| `n_iter` | int | Number of accepted EM (or SQUAREM / Anderson) iterations |
+| `n_em_evaluations` | int | Total number of EM map evaluations (E-step + M-step); equals `n_iter` for plain EM, 2 or 3 per accepted iterate for SQUAREM, and one per iteration for Anderson acceleration |
+| `n_safeguards` | int | Number of SQUAREM iterations on which the monotonicity/feasibility safeguard intervened, or of restarts of Anderson acceleration (0 for plain EM) |
+| `n_warmup_iter` | int | Iterations of the `float32` warmup of `BAEM(warmup_dtype="float32")` (0 without warmup); not counted in `n_iter`, `n_em_evaluations` or `history` |
+| `history` | DataFrame | `iter`, `loglik`, `log_posterior` (at the parameters entering the iteration; non-decreasing across iterations), `max_change`, `em_evaluations` (cumulative EM map evaluations), `safeguard` (whether the SQUAREM safeguard fired or Anderson acceleration restarted) |
 | `starts` | DataFrame / None | Multi-start fits (`fit(n_starts > 1)`): `start`, `loglik`, `log_posterior`, `converged`, `n_iter`, `best` (the start reported); `None` for one start. Not saved by `to_json` |
 | `vcov` | ndarray / None | Covariance matrix of the free parameters (in `free_id` order); None if `se=None` |
 | `se_method` | str / None | `"oakes"` / `"hessian"` / `"sandwich"` / `"crossprod"` / None |
@@ -145,7 +147,8 @@ concise one-line summary.
 #### `FitResult.score`
 
 ```text
-score(data, *, method="EAP", group=None, item_names=None, key=None, n_draws=5) -> DataFrame
+score(data, *, method="EAP", group=None, item_names=None, key=None, n_draws=5,
+      covariates=None) -> DataFrame
 ```
 
 Score respondents on the fitted model ([guide section 7](guide.md#7-scoring)). Missing responses
@@ -159,6 +162,7 @@ are dropped from the likelihood (and from $I(\theta)$ in WLE) for every method e
 | `item_names` | list[str], optional | Column names when `data` is an array |
 | `key` | `jax.Array`, optional | Explicit JAX PRNG key (from `jax.random.key()` or `jax.random.PRNGKey()`). Required for `method="PV"`; must be `None` for other methods |
 | `n_draws` | int | Number of plausible values per respondent when `method="PV"` (default `5`, must be `>= 1`) |
+| `covariates` | DataFrame / 2-D array, optional | Covariates of each respondent for a latent-regression model (required then): `"EAP"`, `"MAP"` and `"PV"` use each respondent's prior $N(\mu+\mathbf x_i^\top\boldsymbol\beta,\sigma^2)$, so the plausible values are conditioned on the covariates. `"EAPsum"` is not available |
 
 **Returns**: `DataFrame` with one row per respondent (index follows `data` when it is a
 DataFrame): for unidimensional models, columns `theta`, `se` for `"EAP"`, `"MAP"`, `"ML"`, `"WLE"`, `"EAPsum"`
@@ -189,15 +193,15 @@ free latent parameters (mirt's convention). For a confirmatory multidimensional 
 (`with_factors()`, single group) the recursion runs at every node of the fitted product grid with
 the multivariate-normal weights, and the free factor correlations count as latent parameters.
 With `DavidianCurve` and `NormalMixture` latent distributions the weights are each group's fitted
-density and its free shape parameters count as latent parameters (DESIGN §27);
+density and its free shape parameters count as latent parameters;
 `EmpiricalHistogram` raises `SpecificationError`.
 
 **Infit / outfit** (`"infit"`, `"outfit"`): each respondent is scored by `method`, and over the
 $N_j$ respondents who answered item $j$, $\mathrm{outfit}_j=\frac1{N_j}\sum_i r_{ij}^2/W_{ij}$ and
 $\mathrm{infit}_j=\sum_i r_{ij}^2/\sum_i W_{ij}$, with $r_{ij}$ the residual of the item score
 $0,\dots,K_j-1$ at $\hat\theta_i$ and $W_{ij}$ its conditional variance, plus the Wilson–Hilferty
-$z$ values of Wright & Masters (1982) (see [`FitResult.person_fit`](#fitresultperson_fit) and
-DESIGN §25). Unidimensional models; missing responses are skipped; computed for every item model
+$z$ values of Wright & Masters (1982) (see [`FitResult.person_fit`](#fitresultperson_fit)).
+Unidimensional models; missing responses are skipped; computed for every item model
 as in mirt (descriptive outside the Rasch family).
 
 | Argument | Description |
@@ -225,8 +229,8 @@ person_fit(data, *, method="EAP", group=None, item_names=None,
            statistics=("lz", "infit", "outfit")) -> DataFrame
 ```
 
-Person fit at each respondent's ability estimate ([guide section 5](guide.md#person-fit-and-infit--outfit),
-DESIGN §25). With $A$ the answered items and $P_{jk}=P_{jk}(\hat\theta)$:
+Person fit at each respondent's ability estimate ([guide section 5](guide.md#person-fit-and-infit--outfit)).
+With $A$ the answered items and $P_{jk}=P_{jk}(\hat\theta)$:
 
 - `"lz"`: $l_z=(l_0-\mathrm E\,l_0)/\sqrt{\mathrm{Var}\,l_0}$ with $l_0=\sum_{j\in A}\log P_{jy_j}$,
   $\mathrm E\,l_0=\sum_j\sum_kP_{jk}\log P_{jk}$ (Drasgow, Levine & Williams, 1985; mirt's `Zh`).
@@ -404,6 +408,7 @@ are tested with this fit's `vcov`, $W=(\mathbf L\boldsymbol\eta)^\top(\mathbf L\
 | `test` | `"likelihood_ratio"` (default) or `"wald"` (needs `fit(..., se=...)`; on flexpyirt's natural parameters, so 3PL/4PL `g` / `u` differ from mirt's logit-scale test) |
 | `p_adjust` | `"holm"` (default, mirt's), `"BH"` (Benjamini–Hochberg) or `"none"` for `adj_p` |
 | `item_names` | Column names when `data` is an array |
+| `progress` | Show which refit is running on standard error (likelihood-ratio test; default `False`) |
 
 **Returns**: `DataFrame`. Likelihood ratio: `item`, `converged`, `aic`, `sabic`, `hq`, `bic` (the
 model with the item free minus the constrained one; negative values favour DIF), `x2`, `df`, `p`
@@ -426,7 +431,7 @@ to_json(path=None, *, indent=2) -> str
 
 Serialize the fitted result to a strict RFC 8259 JSON string, and also write it (UTF-8) to `path`
 (`str` or `os.PathLike`) when `path` is given. Uses plain, versioned JSON (no `pickle`) with
-top-level `"format": "flexpyirt.FitResult"`, `"schema_version": 10` (files with versions 1–9 are
+top-level `"format": "flexpyirt.FitResult"`, `"schema_version": 12` (files with versions 1–11 are
 still read), and `"flexpyirt_version"`. Multidimensional results store their factor structure.
 Finite float64 values are written as `repr`-exact JSON numbers and non-finite values (`NaN`,
 `+inf`, `-inf`) are encoded explicitly as `"NaN"`, `"Infinity"`, and `"-Infinity"` in float-typed
@@ -611,6 +616,25 @@ Set the latent distribution of a single-group model to a `Normal`, `EmpiricalHis
 `DavidianCurve`, or `NormalMixture` (unidimensional models only). Not available with groups
 (set them with `with_groups()`).
 
+#### `Model.with_latent_regression`
+
+```text
+model.with_latent_regression(covariates) -> Model
+```
+
+Regress the latent trait on person covariates:
+$\theta_i\sim N(\mu+\mathbf x_i^\top\boldsymbol\beta,\sigma^2)$ (Mislevy, 1985; mirt
+`covdata =` / `formula =`). `covariates` lists the covariate names in order; each adds a free
+row `beta_<name>` to the parameter table and a column to `FitResult.latent`. The latent `mean`
+(intercept) and `var` (residual variance) keep their defaults. Pass the values with
+`fit(..., covariates=)` and `FitResult.score(..., covariates=)`; they are used as given (not
+centered, no formula expansion). Single-group unidimensional models with a `Normal` latent
+distribution only ([guide section 8](guide.md#latent-regression-background-covariates)).
+
+**Raises**: `SpecificationError` (no or duplicated covariates, groups, factors, or a latent
+distribution other than `Normal`); `fit()` raises `IdentificationError` for a constant
+covariate.
+
 #### `Model.with_groups`
 
 ```text
@@ -624,8 +648,9 @@ positional mapping (insertion order; keys are converted to `str`), for many grou
 are not identifiers: `model.with_groups({"ref": Normal.standard()} | {s: Normal.free() for s in
 schools})`. Passing both a mapping and keywords raises `SpecificationError`. Every group uses the
 same latent family: `Normal`, `EmpiricalHistogram`, `DavidianCurve` (same `degree`) or
-`NormalMixture` (same `n_components`) (DESIGN §27). With two or more groups the E-step runs over
-blocks of each group's patterns (DESIGN §26).
+`NormalMixture` (same `n_components`). With two or more groups the E-step runs over
+blocks of each group's patterns, so its cost grows with the number of respondents, not with
+respondents × groups.
 
 #### `Model.equal_across_groups`
 
@@ -983,7 +1008,7 @@ analytically standardized by the exact continuous moments of $h_k$ so the contin
 variance equal `mean` and `var` for every $\boldsymbol\phi$. Quadrature weights are normalized on
 the grid, keeping EM monotone (non-decreasing) and Oakes / Hessian standard errors exact for all
 free item and latent parameters. Unidimensional models, with one group or several (every group
-`DavidianCurve` of the same `degree`, each with its own shape; DESIGN §27). The Fisher information
+`DavidianCurve` of the same `degree`, each with its own shape). The Fisher information
 is singular at $\boldsymbol\phi = \mathbf 0$ in `phi_1`, `phi_2` (in `phi_1` for `degree=1`), so
 near-normal traits give unreliable angle standard errors, a non-standard likelihood-ratio test
 against `Normal` (use AIC / BIC), and possibly several local maxima
@@ -1016,7 +1041,7 @@ its continuous mean and variance equal `mean` and `var` for every shape; each co
 normalized on the grid and then mixed. `FitResult.latent` reports the standardized components
 `pi_c`, `mean_c`, `var_c` with delta-method SEs. Oakes / Hessian standard errors cover item and
 latent parameters. Unidimensional models, with one group or several (every group `NormalMixture`
-with the same `n_components`, each with its own shape; DESIGN §27); equispaced or Gauss–Hermite
+with the same `n_components`, each with its own shape); equispaced or Gauss–Hermite
 grids. Components are exchangeable (label switching) and the likelihood can have several local
 maxima: refit from a few starting shapes and keep the highest `loglik`. `score(method="MAP")` and
 `m2()` raise `SpecificationError`; `item_fit()` integrates over each group's fitted mixture.
@@ -1037,8 +1062,8 @@ intercepts or slopes.
 
 ## Differential item functioning (DIF)
 
-Unidimensional multiple-group models ([guide section 9](guide.md#differential-item-functioning-dif);
-DESIGN.md §16.22). Signs are focal minus reference; every test is an omnibus test across all groups.
+Unidimensional multiple-group models ([guide section 9](guide.md#differential-item-functioning-dif)).
+Signs are focal minus reference; every test is an omnibus test across all groups.
 
 ### `dif_screen`
 
@@ -1077,6 +1102,7 @@ round adjusts the latest $p$ of every tested item and flags adjusted $p<$ `alpha
 | `method`, `quadrature` | Settings of every fit |
 | `se` | Standard errors of the final fit (and of the Wald fits; `"oakes"` when `None`) |
 | `item_names` | Column names when `data` is an array |
+| `progress` | Show the round and the fit that is running on standard error (default `False`) |
 
 **Returns**: [`DIFScreenResult`](#difscreenresult).
 
@@ -2405,7 +2431,7 @@ classification_accuracy(res, *, cut_scores, method="lee", scale=None, data=None,
 ```
 
 Classification accuracy and consistency of cut scores
-([guide section 7](guide.md#classification-accuracy-and-consistency); DESIGN.md §18.4). The cuts
+([guide section 7](guide.md#classification-accuracy-and-consistency)). The cuts
 $c_1<\dots<c_C$ define the categories $h(v)=\#\{k: v\ge c_k\}=0,\dots,C$. At a true value
 $\theta$ each method gives the probabilities $P_h(\theta)$ of the observed categories and a true
 category $t(\theta)$:

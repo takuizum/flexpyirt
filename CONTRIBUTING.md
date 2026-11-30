@@ -227,3 +227,14 @@ uv run --group docs mkdocs build --strict  # the CI check (fails on broken links
   [validation plan](docs/dev/VALIDATION.md), [roadmap](docs/dev/ROADMAP.md)); they are excluded from
   the site, so site pages must not link to them with relative links (use a GitHub URL if needed).
   Keep milestones, design-section numbers and validation case IDs out of user pages.
+- The case-study notebooks in `examples/` (linked from `docs/case-studies.md`) come in pairs,
+  `X.ipynb` and `X.ja.ipynb`, with the same code. Their first cell links to Colab on `main` and the
+  install cell installs flexpyirt from PyPI, so they may use only released features. They are
+  committed with their outputs; after changing one, run both languages again:
+
+  ```bash
+  uv run --with nbconvert --with ipykernel jupyter nbconvert --to notebook --execute --inplace examples/*.ipynb
+  ```
+
+  `tests/test_examples.py` checks the pairs and the stored outputs (fast tier) and runs the code
+  (slow tier; the `bfi` notebook downloads its data).

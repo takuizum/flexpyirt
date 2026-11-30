@@ -88,6 +88,11 @@ def _require_fit(res: Any, role: str) -> FitResult:
             f"{role} has {res._model.n_factors} factors; IRT equating supports unidimensional "
             "models only."
         )
+    if res._model.has_latent_regression:
+        raise SpecificationError(
+            f"{role} is a latent-regression model; IRT equating needs one population latent "
+            "distribution, which a latent regression does not have (DESIGN.md §34)."
+        )
     return res
 
 

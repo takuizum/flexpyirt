@@ -63,7 +63,7 @@ def test_json_round_trip_and_old_schema(tmp_path: Path) -> None:
     path = tmp_path / "fit.json"
     res.to_json(path)
     payload = json.loads(path.read_text())
-    assert payload["schema_version"] == SCHEMA_VERSION == 12
+    assert payload["schema_version"] == SCHEMA_VERSION == 13
     assert payload["method"]["anderson"] is True
     assert FitResult.from_json(path)._method == res._method
 
@@ -71,9 +71,21 @@ def test_json_round_trip_and_old_schema(tmp_path: Path) -> None:
     old["method"] = {
         k: v for k, v in payload["method"].items() if k not in ("anderson", "warmup_dtype")
     }
+    old["model"] = {k: v for k, v in payload["model"].items() if k != "latent_regression"}
     old_path = tmp_path / "old.json"
     old_path.write_text(json.dumps(old))
     assert FitResult.from_json(old_path)._method.anderson is False
+
+
+def test_summary_names_anderson_restarts() -> None:
+    """``n_safeguards`` is shown as Anderson restarts, not as SQUAREM safeguards."""
+    aa = dataclasses.replace(_small_fit(True), n_safeguards=2)
+    assert "2 Anderson restarts" in aa.summary()
+    assert "SQUAREM" not in aa._convergence_label()
+    sq = dataclasses.replace(_small_fit(False), n_safeguards=2, _method=BAEM(squarem=True))
+    assert "2 SQUAREM safeguards" in sq.summary()
+    assert "safeguards" not in _small_fit(False)._convergence_label()
+    assert "Anderson restarts" in aa._repr_html_()
 
 
 def test_summary_names_the_accelerator_that_ran() -> None:

@@ -254,6 +254,11 @@ def test_json_round_trip() -> None:
 
     plain = json.loads(_fit("2pl", None, False).to_json())
     assert plain["method"]["warmup_dtype"] is None and "n_warmup_iter" not in plain
+    # Below version 13 the model has no latent_regression key (DESIGN.md §34).
+    plain_v11 = {
+        **plain,
+        "model": {k: v for k, v in plain["model"].items() if k != "latent_regression"},
+    }
     assert FitResult.from_json(json.dumps(plain)).n_warmup_iter == 0
 
     # n_warmup_iter needs a method with a warmup.
@@ -262,8 +267,8 @@ def test_json_round_trip() -> None:
         FitResult.from_json(json.dumps(bad))
     # Version 11 has neither key.
     with pytest.raises(SpecificationError, match="warmup_dtype"):
-        FitResult.from_json(json.dumps({**plain, "schema_version": 11}))
-    old = {**plain, "schema_version": 11}
+        FitResult.from_json(json.dumps({**plain_v11, "schema_version": 11}))
+    old = {**plain_v11, "schema_version": 11}
     old["method"] = {k: v for k, v in plain["method"].items() if k != "warmup_dtype"}
     assert FitResult.from_json(json.dumps(old))._method.warmup_dtype is None
     with pytest.raises(SpecificationError, match="n_warmup_iter"):

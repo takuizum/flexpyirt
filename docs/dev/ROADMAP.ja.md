@@ -149,6 +149,10 @@
 - [x] カット得点による分類の正確さと一貫性（#107。`classification_accuracy()`、`ClassificationResult`: 合計得点上の
   カットの Lee, 2010 と $\theta$ 上のカットの Rudner, 2001, 2005、D 法と P 法、κ、カットごとの偽陽性・偽陰性率。
   1 次元モデル、単一群と多母集団。V52 で cacIRT と mirt からの再計算と照合）。
+- [ ] 潜在回帰（#179、DESIGN §34）: `Model.with_latent_regression()`、`fit(..., covariates=)`、
+  `FitResult.score(..., covariates=)` による条件付きの EAP / MAP / PV。単一群・1 因子・`Normal` の潜在分布、Oakes /
+  Hessian の SE。V62 で mirt の `covdata =` / `formula =` と照合（推定値・対数尤度・EAP / MAP。SE は対数尤度を通じて）。
+  夜間の CI で V62 が通ったらチェックを付ける。次の段階: 多母集団、多次元、ウェイトつきのサンドイッチ SE、Rubin の統合。
 - [ ] 射影 IRT（`project()`）: 双因子・2 層・確認的モデルの 1 つの因子への 1 次元モデル。MML-PIRT（Chalmers, Falk &
   Reise, 2026。2PL と GRM の項目。Oakes・complete・Hessian の SE）または Ip (2010) と Stucky et al. (2013) の閉じた式
   （デルタ法の SE）。V61 で mirt `pirt()` と照合。照合が夜間 CI で通ったらチェックを付ける。
