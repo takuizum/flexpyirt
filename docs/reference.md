@@ -1170,7 +1170,8 @@ mirt's `pirt()` for bifactor 2PL and GRM models (every method, estimates and sta
 one-dimensional grid, usable for scoring, information, plots and JSON. Every parameter is free or
 fixed as in a default unidimensional model, also when the parent fixed it. `loglik` is the projected model's marginal
 log-likelihood of `data` (not maximized). `se_method` is `"projection_oakes"`,
-`"projection_complete"`, `"projection_hessian"` or `"projection_delta"`; `n_iter` is 0.
+`"projection_complete"`, `"projection_hessian"` or `"projection_delta"`, or `None` when no standard errors
+are computed (`se=None`, or a closed form whose parent has no covariance matrix); `n_iter` is 0.
 
 **Raises**: `PrecisionError` (JAX 64-bit disabled), `SpecificationError` (unidimensional,
 multiple-group, weighted or non-`Normal` parent; a specific factor or unknown factor; a target

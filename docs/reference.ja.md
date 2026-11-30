@@ -1052,7 +1052,8 @@ $\bar P_j(y\mid\theta_f)=\int P_j(y\mid\theta_f,\boldsymbol\theta_{-f})\,g(\bold
 **戻り値**: 親モデルの 1 次元グリッド上で $N(0,1)$ の 1 次元 [`FitResult`](#fitresult)。得点推定、情報量、図、JSON に使える。
 すべてのパラメタは（親で固定されていても）既定の 1 次元モデルと同じ自由・固定になる。
 `loglik` は射影モデルでの `data` の周辺対数尤度（最大化した値ではない）。`se_method` は `"projection_oakes"`、
-`"projection_complete"`、`"projection_hessian"`、`"projection_delta"` のいずれか。`n_iter` は 0。
+`"projection_complete"`、`"projection_hessian"`、`"projection_delta"` のいずれかで、標準誤差を計算しないとき
+（`se=None`、または親モデルに共分散行列がない閉じた式）は `None`。`n_iter` は 0。
 
 **例外**: `PrecisionError`（JAX の 64 ビットが無効）、`SpecificationError`（1 次元、多群、ウェイト付き、`Normal` 以外の親モデル。
 特殊因子や存在しない因子。平均 0・分散 1 でない射影先。2PL と GRM 以外の項目モデル。不明な `method` や `se`）。
