@@ -222,6 +222,11 @@ now.
 
 Every document is also available in Japanese ([日本語サイト](https://takuizum.github.io/flexpyirt/ja/)).
 
+## Citation
+
+If you use flexpyirt in research, please cite it with the version you used; see
+[citing flexpyirt](https://takuizum.github.io/flexpyirt/citation/) for APA and BibTeX entries.
+
 ## Feedback
 
 Bug reports and questions are welcome on [GitHub Issues](https://github.com/takuizum/flexpyirt/issues).
