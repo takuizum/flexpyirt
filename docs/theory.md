@@ -202,6 +202,14 @@ Near the normal distribution the shape parameters of Davidian curves and mixture
 determined, and likelihood-ratio tests against the normal model do not follow their usual
 $\chi^2$ distribution; compare models by AIC / BIC instead.
 
+**Latent regression** (Mislevy, 1985) replaces the single population distribution by one per
+respondent, $\theta_i\sim N(\mu+\mathbf x_i^\top\boldsymbol\beta,\sigma^2)$, with person
+covariates $\mathbf x_i$. The E-step uses each respondent's own prior weights on the grid, and
+the M-step maximizes $\sum_i\sum_q h_{iq}\log w_{iq}(\mu,\sigma^2,\boldsymbol\beta)$, a weighted
+regression of the posterior on the covariates. Posterior draws from this model (plausible values)
+are conditioned on the covariates, which keeps secondary analyses of them unbiased (Mislevy,
+1991).
+
 Guide: [section 8](guide.md#8-latent-distributions-and-identification).
 
 ## 6. Multiple groups and FIPC
@@ -656,6 +664,7 @@ Guide: [section 16](guide.md#16-polychoric-correlations), [section 17](guide.md#
 - Maydeu-Olivares, A., & Joe, H. (2006). Limited information goodness-of-fit testing in multidimensional contingency tables. *Psychometrika*, 71, 713–732.
 - Meade, A. W. (2010). A taxonomy of effect size measures for the differential functioning of items and scales. *Journal of Applied Psychology*, 95(4), 728–743.
 - Mislevy, R. J. (1984). Estimating latent distributions. *Psychometrika*, 49, 359–381.
+- Mislevy, R. J. (1985). Estimation of latent group effects. *Journal of the American Statistical Association*, 80(392), 993–997.
 - Mislevy, R. J. (1986). Bayes modal estimation in item response models. *Psychometrika*, 51, 177–195.
 - Mislevy, R. J. (1991). Randomization-based inference about latent variables from complex samples. *Psychometrika*, 56, 177–196.
 - Muraki, E. (1992). A generalized partial credit model: Application of an EM algorithm. *Applied Psychological Measurement*, 16, 159–176.

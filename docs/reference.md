@@ -48,8 +48,8 @@ Apart from the first one or two, arguments of public functions are keyword-only 
 
 ```text
 fit(spec, data, *, group=None, table=None, item_names=None, method=None,
-    quadrature=None, se="oakes", weights=None, cluster=None, n_starts=1,
-    start_scale=0.5, key=None, progress=False) -> FitResult
+    quadrature=None, se="oakes", weights=None, cluster=None, covariates=None,
+    n_starts=1, start_scale=0.5, key=None, progress=False) -> FitResult
 ```
 
 Marginal maximum likelihood (or Bayes modal / MAP when priors are attached) estimation with the
@@ -67,6 +67,7 @@ Bock–Aitkin EM algorithm (Bock & Aitkin, 1981).
 | `se` | `"oakes"` / `"hessian"` / `"sandwich"` / `"crossprod"` / `None` | Standard-error method: the inverse observed information (`"oakes"`, `"hessian"`), the inverse cross-product of the per-pattern scores (`"crossprod"`, mirt `SE.type = "crossprod"`) or the robust sandwich covariance (`"sandwich"`, mirt `SE.type = "sandwich"`). All include the prior Hessian under MAP. With `weights`, `"sandwich"` is the design-based covariance $H^{-1}(\sum_i w_i^2 s_i s_i^\top)H^{-1}$ and `"crossprod"` uses $\sum_i w_i s_i s_i^\top$ (as mirt). `"sandwich"` and `"crossprod"` raise `SpecificationError` with `DavidianCurve` or `NormalMixture` and for bifactor and two-tier models. `None` skips it |
 | `weights` | array (one number per row), optional | Sampling (survey) weights, finite and non-negative (mirt's `survey.weights`). The estimates maximize $\sum_i w_i\log L_i$. Weights are used as given (not rescaled); rows with weight 0 are ignored; integer weights are the same as repeating rows. `se="oakes"` / `"hessian"` / `"crossprod"` then estimate the inverse weighted information, which is valid for frequency weights only, not for sampling weights (a `FlexpyirtWarning` says so); use `se="sandwich"` |
 | `cluster` | array (one label per row), optional | Cluster label of each row (for example the school), any hashable values, for the cluster-robust sandwich (`se="sandwich"` only, else `SpecificationError`). The weighted scores are summed within clusters and the middle matrix is $\frac{G}{G-1}\sum_c u_c u_c^\top$; at least two clusters are required |
+| `covariates` | DataFrame / 2-D array, optional | Person covariates of a latent regression declared with [`Model.with_latent_regression`](#modelwith_latent_regression): a DataFrame holding the declared columns, or an `(N, C)` array in their order; numeric and finite. Required for such a model and an error otherwise. Only `se="oakes"`, `"hessian"` or `None` |
 | `n_starts` | int, default 1 | Number of starting values. Start 1 is the usual one; starts $2..M$ add $N(0, s^2)$ noise to every free parameter on its unconstrained scale (identity if unbounded, $\log$ of the distance to a single bound, $\operatorname{logit}$ between two bounds). All starts are estimated together; the result is the converged start with the highest log posterior (ties within rounding go to the earliest start), and `FitResult.starts` lists them |
 | `start_scale` | float, default 0.5 | Standard deviation $s$ of the start perturbations |
 | `key` | JAX PRNG key, optional | Key of the start perturbations (e.g. `jax.random.key(0)`); required when `n_starts > 1` |
@@ -145,7 +146,8 @@ concise one-line summary.
 #### `FitResult.score`
 
 ```text
-score(data, *, method="EAP", group=None, item_names=None, key=None, n_draws=5) -> DataFrame
+score(data, *, method="EAP", group=None, item_names=None, key=None, n_draws=5,
+      covariates=None) -> DataFrame
 ```
 
 Score respondents on the fitted model ([guide section 7](guide.md#7-scoring)). Missing responses
@@ -159,6 +161,7 @@ are dropped from the likelihood (and from $I(\theta)$ in WLE) for every method e
 | `item_names` | list[str], optional | Column names when `data` is an array |
 | `key` | `jax.Array`, optional | Explicit JAX PRNG key (from `jax.random.key()` or `jax.random.PRNGKey()`). Required for `method="PV"`; must be `None` for other methods |
 | `n_draws` | int | Number of plausible values per respondent when `method="PV"` (default `5`, must be `>= 1`) |
+| `covariates` | DataFrame / 2-D array, optional | Covariates of each respondent for a latent-regression model (required then): `"EAP"`, `"MAP"` and `"PV"` use each respondent's prior $N(\mu+\mathbf x_i^\top\boldsymbol\beta,\sigma^2)$, so the plausible values are conditioned on the covariates. `"EAPsum"` is not available |
 
 **Returns**: `DataFrame` with one row per respondent (index follows `data` when it is a
 DataFrame): for unidimensional models, columns `theta`, `se` for `"EAP"`, `"MAP"`, `"ML"`, `"WLE"`, `"EAPsum"`
@@ -610,6 +613,25 @@ model.with_latent(dist) -> Model
 Set the latent distribution of a single-group model to a `Normal`, `EmpiricalHistogram`,
 `DavidianCurve`, or `NormalMixture` (unidimensional models only). Not available with groups
 (set them with `with_groups()`).
+
+#### `Model.with_latent_regression`
+
+```text
+model.with_latent_regression(covariates) -> Model
+```
+
+Regress the latent trait on person covariates:
+$\theta_i\sim N(\mu+\mathbf x_i^\top\boldsymbol\beta,\sigma^2)$ (Mislevy, 1985; mirt
+`covdata =` / `formula =`). `covariates` lists the covariate names in order; each adds a free
+row `beta_<name>` to the parameter table and a column to `FitResult.latent`. The latent `mean`
+(intercept) and `var` (residual variance) keep their defaults. Pass the values with
+`fit(..., covariates=)` and `FitResult.score(..., covariates=)`; they are used as given (not
+centered, no formula expansion). Single-group unidimensional models with a `Normal` latent
+distribution only ([guide section 8](guide.md#latent-regression-background-covariates)).
+
+**Raises**: `SpecificationError` (no or duplicated covariates, groups, factors, or a latent
+distribution other than `Normal`); `fit()` raises `IdentificationError` for a constant
+covariate.
 
 #### `Model.with_groups`
 

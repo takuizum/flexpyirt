@@ -893,6 +893,44 @@ print(mix.score(bi_df.iloc[:3], method="EAP").round(3))  # 推定した混合事
   モデルは、全項目をクラス間で等値にした mirt のモデル（`invariance = c(<項目>, "free_means", "free_var")`）に
   $\theta$ の尺度を除いて一致する（[精度と検証](accuracy.ja.md) を参照）。
 
+### 潜在回帰（背景変数）
+
+大規模調査では、潜在特性を受験者の背景変数（性別、学年、家庭環境など）に回帰させることが多い:
+$\theta_i\sim N(\mu+\mathbf x_i^\top\boldsymbol\beta,\ \sigma^2)$（Mislevy, 1985）。共変量を
+`with_latent_regression()` で宣言し、その値を `covariates=` に渡す。その列を持つ DataFrame（または宣言した順に
+列を並べた配列）を渡す:
+
+```python
+rng = np.random.default_rng(3)
+n = 1000
+background = pd.DataFrame({"ses": rng.normal(size=n), "girl": rng.binomial(1, 0.5, n)})
+theta = 0.5 * background["ses"] - 0.3 * background["girl"] + rng.normal(size=n)
+a, d = rng.lognormal(0, 0.3, 10), rng.normal(size=10)
+p = 1 / (1 + np.exp(-(np.outer(theta, a) + d)))
+lr_items = [f"q{j}" for j in range(1, 11)]
+responses = pd.DataFrame((rng.random(p.shape) < p).astype(float), columns=lr_items)
+
+lr_spec = Model.uniform(TwoPL(), items=lr_items).with_latent_regression(["ses", "girl"])
+lr = fit(lr_spec, responses, covariates=background)
+print(lr.latent[["beta_ses", "beta_ses_se", "beta_girl", "beta_girl_se"]])
+```
+
+潜在分布の `mean` が切片 $\mu$、`var` が残差分散 $\sigma^2$ になる。どちらもいつもの既定のまま（0 と 1 に固定。
+Rasch / PCM なら分散は自由）で、mirt と同じ。共変量は与えたまま使う（中心化しない）。カテゴリの共変量は自分で
+ダミー変数にする。各受験者が自分の事前分布を持つので、スコアリングでも共変量をもう一度渡す。
+
+```python
+pv = lr.score(responses, covariates=background, method="PV", key=jax.random.key(0), n_draws=5)
+```
+
+この推算値は共変量で条件付けられている。これは二次分析で効く。推算値から計算した群平均や回帰係数は、共変量なしで
+引いた推算値のように 0 の方向へ縮まない（Mislevy, 1991）。推算値ごとに分析し、Rubin の規則で結果をまとめる。
+
+潜在回帰は、単一群・1 次元・`Normal` の潜在分布のモデルで、`se="oakes"` か `"hessian"`、スコアリングは EAP・MAP・
+ML・WLE・PV で使える。適合度、情報量と信頼性、合計得点の表、等化は母集団の分布を 1 つ必要とするので、これらの
+モデルでは `SpecificationError` を出す。受験者ごとに共変量があるため、行がまとまるのは共変量も等しいときだけで、
+連続の共変量があると推定に時間がかかる。
+
 ### 複数の初期値
 
 尤度に局所最大が複数ありうるモデル（正規混合の潜在密度、3PL・4PL の当て推量パラメタ、名義反応項目）は、
@@ -1965,6 +2003,7 @@ except SpecificationError as e:
 - Masters, G. N. (1982). A Rasch model for partial credit scoring. *Psychometrika*, 47, 149–174.
 - Meade, A. W. (2010). A taxonomy of effect size measures for the differential functioning of items and scales. *Journal of Applied Psychology*, 95(4), 728–743.
 - Mislevy, R. J. (1984). Estimating latent distributions. *Psychometrika*, 49(3), 359–381.
+- Mislevy, R. J. (1985). Estimation of latent group effects. *Journal of the American Statistical Association*, 80(392), 993–997.
 - Mislevy, R. J. (1986). Bayes modal estimation in item response models. *Psychometrika*, 51, 177–195.
 - Mislevy, R. J. (1991). Randomization-based inference about latent variables from complex samples. *Psychometrika*, 56(2), 177–196.
 - Muraki, E. (1992). A generalized partial credit model: Application of an EM algorithm. *Applied Psychological Measurement*, 16, 159–176.

@@ -1002,6 +1002,51 @@ print(mix.score(bi_df.iloc[:3], method="EAP").round(3))  # uses the fitted mixtu
   classes (`invariance = c(<items>, "free_means", "free_var")`), up to the scale of $\theta$
   (see [Accuracy and validation](accuracy.md)).
 
+### Latent regression (background covariates)
+
+In large-scale assessments the latent trait is often regressed on person covariates (gender,
+grade, home background):
+$\theta_i\sim N(\mu+\mathbf x_i^\top\boldsymbol\beta,\ \sigma^2)$ (Mislevy, 1985). Declare the
+covariates with `with_latent_regression()` and pass their values with `covariates=`, a
+DataFrame holding those columns (or an array with the columns in the declared order):
+
+```python
+rng = np.random.default_rng(3)
+n = 1000
+background = pd.DataFrame({"ses": rng.normal(size=n), "girl": rng.binomial(1, 0.5, n)})
+theta = 0.5 * background["ses"] - 0.3 * background["girl"] + rng.normal(size=n)
+a, d = rng.lognormal(0, 0.3, 10), rng.normal(size=10)
+p = 1 / (1 + np.exp(-(np.outer(theta, a) + d)))
+lr_items = [f"q{j}" for j in range(1, 11)]
+responses = pd.DataFrame((rng.random(p.shape) < p).astype(float), columns=lr_items)
+
+lr_spec = Model.uniform(TwoPL(), items=lr_items).with_latent_regression(["ses", "girl"])
+lr = fit(lr_spec, responses, covariates=background)
+print(lr.latent[["beta_ses", "beta_ses_se", "beta_girl", "beta_girl_se"]])
+```
+
+The latent `mean` is the intercept $\mu$ and `var` the residual variance $\sigma^2$; they keep
+their usual defaults (fixed at 0 and 1, or a free variance for Rasch / PCM), as in mirt.
+Covariates are used as given (not centered). Code a categorical covariate as dummy columns
+yourself. Every respondent then has their own prior, and scoring uses it: pass the covariates
+again.
+
+```python
+pv = lr.score(responses, covariates=background, method="PV", key=jax.random.key(0), n_draws=5)
+```
+
+These plausible values are conditioned on the covariates. That matters for secondary analyses:
+group means and regression coefficients computed from them are not attenuated, as they are
+with plausible values drawn without the covariates (Mislevy, 1991). Analyze each plausible
+value separately and combine the results with Rubin's rules.
+
+Latent regression is available for single-group unidimensional models with a `Normal` latent
+distribution, with `se="oakes"` or `"hessian"`, and with EAP, MAP, ML, WLE and PV scoring.
+Fit statistics, information and reliability, summed-score tables and equating raise
+`SpecificationError` for these models, because they need one population distribution. A row
+of covariates per respondent also means that rows are only merged when the covariates are
+equal too, so with continuous covariates estimation takes longer than without them.
+
 ### Several starting values
 
 Models whose likelihood can have several local maxima (normal-mixture latent densities, 3PL and
@@ -2192,6 +2237,7 @@ except SpecificationError as e:
 - Masters, G. N. (1982). A Rasch model for partial credit scoring. *Psychometrika*, 47, 149–174.
 - Meade, A. W. (2010). A taxonomy of effect size measures for the differential functioning of items and scales. *Journal of Applied Psychology*, 95(4), 728–743.
 - Mislevy, R. J. (1984). Estimating latent distributions. *Psychometrika*, 49(3), 359–381.
+- Mislevy, R. J. (1985). Estimation of latent group effects. *Journal of the American Statistical Association*, 80(392), 993–997.
 - Mislevy, R. J. (1986). Bayes modal estimation in item response models. *Psychometrika*, 51, 177–195.
 - Mislevy, R. J. (1991). Randomization-based inference about latent variables from complex samples. *Psychometrika*, 56(2), 177–196.
 - Muraki, E. (1992). A generalized partial credit model: Application of an EM algorithm. *Applied Psychological Measurement*, 16, 159–176.
