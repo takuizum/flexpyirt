@@ -200,6 +200,7 @@ flexpyirt の未対応の項目は[ロードマップ](https://github.com/takuiz
 ## ドキュメント
 
 - [ユーザーガイド](https://takuizum.github.io/flexpyirt/ja/guide/) — モデルの指定、多母集団、FIPC、ParameterTable の編集、推定オプション
+- [ケーススタディ](https://takuizum.github.io/flexpyirt/ja/case-studies/) — 公開データを最初から最後まで分析したノートブック。Google Colab ですぐに動かせる
 - [理論](https://takuizum.github.io/flexpyirt/ja/theory/) — モデル、推定アルゴリズム、標準誤差、スコアリング、適合度、リンキングの要点
 - [API リファレンス](https://takuizum.github.io/flexpyirt/ja/reference/) — 公開クラス・関数の一覧と引数
 - [精度と検証](https://takuizum.github.io/flexpyirt/ja/accuracy/) — R mirt との照合方法、許容誤差、mirt との既知の違い
