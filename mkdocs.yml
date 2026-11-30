@@ -40,6 +40,7 @@ exclude_docs: |
 nav:
   - Home: index.md
   - User guide: guide.md
+  - Case studies: case-studies.md
   - Theory: theory.md
   - API reference: reference.md
   - Accuracy and validation: accuracy.md
@@ -65,6 +66,7 @@ plugins:
           nav_translations:
             Home: ホーム
             User guide: ユーザーガイド
+            Case studies: ケーススタディ
             Theory: 理論
             API reference: API リファレンス
             Accuracy and validation: 精度と検証

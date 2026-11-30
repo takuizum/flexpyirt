@@ -212,6 +212,8 @@ now.
 
 - [User guide](https://takuizum.github.io/flexpyirt/guide/) — specifying models, multiple groups, FIPC, editing the
   ParameterTable, estimation options
+- [Case studies](https://takuizum.github.io/flexpyirt/case-studies/) — notebooks that analyse public
+  data sets from start to finish, ready to run on Google Colab
 - [Theory](https://takuizum.github.io/flexpyirt/theory/) — the models, the estimation algorithm, standard errors, scoring, fit
   statistics and linking, in brief
 - [API reference](https://takuizum.github.io/flexpyirt/reference/) — public classes and functions and their arguments
