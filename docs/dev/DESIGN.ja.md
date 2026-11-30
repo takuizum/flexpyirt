@@ -401,7 +401,8 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
 6. ~~4 次元以上のモデルのための Smolyak 疎格子（#152「将来の拡張」）~~ →
    **決定（2026-11-28）: BA-EM では採用しない。$D\ge4$ の直積格子は非目的のまま（§4.9）。この問題を再開するときの
    候補は、重要度の再重み付けをする固定節点の準モンテカルロ（mirt の `QMCEM` と照合）で、次が適応的求積。**その後（#164）、
-   この QMC を 2〜5 因子向けに実装した（§31）。直積格子は $D\le3$ のまま。
+   この QMC を 2〜5 因子向けに実装した（§31）。照合の参照は、検証ケースで `QMCEM` が失敗するため、mirt の細かい
+   直積格子の EM に変えた（§31.8、V60）。直積格子は $D\le3$ のまま。
    検討用のコードはパッケージに入れない。生成器は `benchmarks/sparse_grid.py`（R `SparseGrid` との照合は
    `tests/test_sparse_grid.py`）、以下の表は `benchmarks/sparse_grid_study.py`、KPN 則は
    `validation/r/sparse_grid_reference.R` から作る。

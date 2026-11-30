@@ -510,7 +510,8 @@ data-independent shapes (§15.21).
 6. ~~Smolyak sparse grids for models with 4 or more dimensions (#152, "future extensions")~~ →
    **Decision (2026-11-28): rejected for BA-EM. $D\ge4$ product grids stay a non-goal (§4.9). If
    the question is reopened, the candidate is fixed-node quasi-Monte Carlo with importance
-   reweighting, validated against mirt's `QMCEM`, with adaptive quadrature second.** Follow-up (#164): that QMC route is implemented for 2–5 factors (§31); product
+   reweighting, validated against mirt's `QMCEM`, with adaptive quadrature second.** Follow-up (#164): that QMC route is implemented for 2–5 factors (§31) and validated against mirt's
+   EM on a fine product grid instead, because `QMCEM` fails on the validation case (§31.8, V60); product
    grids stay at $D\le3$. The study
    code is not part of the package: the generator is `benchmarks/sparse_grid.py` (tested against
    R `SparseGrid` in `tests/test_sparse_grid.py`), the tables below come from
