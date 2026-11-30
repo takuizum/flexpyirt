@@ -107,6 +107,7 @@ res = fit(
     method=BAEM(tol=1e-4, max_iter=2000, squarem=True, m_step_newton_steps=5),
     quadrature=Quadrature.equispaced(61, bounds=(-6, 6)),  # or Quadrature.gauss_hermite(41)
     se="oakes",  # "oakes" | "hessian" | "crossprod" | "sandwich" | None
+    progress=False,  # show EM iterations on stderr
 )
 # Sampling weights and clustered samples (students within schools): design-based sandwich SEs.
 res_cl = fit(spec, df, weights=w, cluster=school, se="sandwich")

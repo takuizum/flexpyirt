@@ -273,7 +273,7 @@ $$Q_j(\xi_j)=\sum_g\sum_q\sum_k \bar r_{gjkq}\log P_{jk}(\theta_q;\xi_j^{(g)})\;
   iteration, a restart from the plain EM step when a candidate leaves the bounds or lowers the log
   posterior, and a stopping rule that needs two accelerated iterates below `tol`.
 - Plain EM, SQUAREM and Anderson acceleration run entirely on device in `lax.while_loop` (no Python iteration loop or
-  host callbacks). Optional progress output with `jax.debug.callback` is left for later.
+  host callbacks). `fit(..., progress=True)` adds one `jax.debug.callback` per loop pass (§33).
 - `BAEM(warmup_dtype="float32")` (#156) runs EM first on a `float32` copy of the problem to
   $\max(10\,\mathtt{tol},10^{-3})$, then in `float64` to `tol` as above (§29).
 
@@ -4567,6 +4567,41 @@ two groups.
    Ip's worked example ($a=2.63$, $a_s=3.07$, $d=-1.49$ gives $a^*=1.274$, $d^*=-0.721$), the
    two-tier path onto each primary factor, and the errors (3PL and GPCM items are rejected by
    every method).
+
+## 33. Progress output (`progress=True`)
+
+1. **Problem.** EM, the DIF refits and the replications of model-based parallel analysis can run
+   for minutes, and nothing was printed until they returned. EM runs entirely inside
+   `lax.while_loop` (§4.6), so a Python loop cannot report its iterations.
+2. **Decision: a keyword `progress: bool = False`** on `fit()`, `dif()`, `dif_screen()`,
+   `model_parallel_analysis()` and `dimensionality()`. It is not a `BAEM` field: it changes
+   only what is printed, not the estimate, and `BAEM` is stored in the result and its JSON.
+   Output goes to `sys.stderr` (looked up at write time, so pytest's `capsys` and Jupyter's
+   stream capture see it), one status line per task rewritten in place with `\r`, and ended by
+   a summary line. Updates are throttled to one per 0.1 s; the last state is always written.
+   No dependency (no tqdm).
+3. **EM.** `em()`, `squarem()` and `anderson()` take a static `on_iteration` callable (default `None`). With
+   `None` the traced program is the same as before, so `progress=False` costs nothing. With a
+   callable, the body calls `jax.debug.callback(on_iteration, it, loglik, log_posterior,
+   change, n_em_evaluations, ordered=True)` after each iteration; the values are those stored in
+   the histories. The phased SQUAREM loop (§28.1) and Anderson's rejected candidates (§15.50)
+   do not end an iteration on every pass; those passes repeat the last iteration number and the
+   host reporter drops repeats. With a `float32` warmup (§29) each of the two runs gets its own
+   status line. The callable must be a module-level function (`_progress.em_iteration`):
+   `jax.jit` caches the compiled program by the static argument, so a per-call closure would
+   be baked into the cache by the first call. The function forwards to the reporter that `fit()`
+   registers for the duration of the call (a module-level stack, not a `ContextVar`: XLA runs
+   host callbacks on its own thread). Without a registered reporter it does nothing.
+4. **Callers that refit, and batched runs.** Batched estimation (§30) vmaps the EM loop and
+   passes no callback, so `fit(n_starts > 1)` shows one line for all starts and its summary,
+   `dif()` one line while its refits run together, and `dif_screen()` the round and the fits
+   estimated together or one by one (and the item);
+   `model_parallel_analysis()` reports the replication count; `dimensionality()` reports
+   which diagnostic is running and passes `progress` on to `model_parallel_analysis()`.
+   Inner `fit()` calls run with `progress=False`, so one task owns the line at a time.
+5. **Tests.** `tests/test_progress.py`: estimates are identical with and without progress, the
+   status and summary lines are printed (plain EM, SQUAREM, EH SQUAREM, DIF, parallel analysis),
+   and a callback without a reporter is a no-op.
 
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.

@@ -212,7 +212,7 @@ $$Q_j(\xi_j)=\sum_g\sum_q\sum_k \bar r_{gjkq}\log P_{jk}(\theta_q;\xi_j^{(g)})\;
   §15.47 の非拘束尺度で履歴 5、1 反復あたり EM 写像評価 1 回。候補が境界を出るか対数事後を下げたら通常の EM ステップから
   やり直す。停止には `tol` 未満の加速反復が 2 回要る。
 - 通常の EM・SQUAREM・Anderson 加速とも全体がデバイス上の `lax.while_loop` で走る（Python の反復ループやホストコールバックなし）。
-  `jax.debug.callback` による進捗表示は後回し。
+  `fit(..., progress=True)` のときだけループの 1 回ごとに `jax.debug.callback` を 1 回呼ぶ（§33）。
 - `BAEM(warmup_dtype="float32")`（#156）は、まず問題の `float32` の複製で $\max(10\,\mathtt{tol},10^{-3})$ まで EM を
   回し、そこから上のとおり `float64` で `tol` まで回す（§29）。
 
@@ -3476,6 +3476,32 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
    確認的モデルとして推定したものが同じ射影を与える（ブロックグリッドと積グリッド）、周辺表の合計が観測したカテゴリ度数に
    一致する、相関のある因子で閉じた式が正規オージャイブ核に対して厳密（数値積分）、Ip の数値例（$a=2.63$、$a_s=3.07$、
    $d=-1.49$ から $a^*=1.274$、$d^*=-0.721$）、2 層モデルの各主因子への射影、エラー（3PL と GPCM の項目はどの方法でも拒否）。
+
+## 33. 進捗表示（`progress=True`）
+
+1. **問題。** EM、DIF の再推定、モデルに基づく平行分析の反復は数分かかることがあり、終わるまで何も表示されなかった。
+   EM は全体が `lax.while_loop` の中で走る（§4.6）ので、Python のループから反復を報告できない。
+2. **決定: キーワード引数 `progress: bool = False`** を `fit()`、`dif()`、`dif_screen()`、
+   `model_parallel_analysis()`、`dimensionality()` に足す。`BAEM` のフィールドにはしない。表示だけを変えて推定値は変えず、
+   `BAEM` は結果と JSON に保存されるため。出力先は `sys.stderr`（書き込むたびに参照するので、pytest の `capsys` や
+   Jupyter のストリーム捕捉でも見える）。処理ごとに 1 行の状態表示を `\r` で上書きし、最後に要約行で終える。
+   更新は 0.1 秒に 1 回に間引き、最後の状態は必ず書く。依存は増やさない（tqdm は使わない）。
+3. **EM。** `em()`、`squarem()`、`anderson()` は静的引数 `on_iteration`（既定 `None`）を取る。`None` ならトレースされるプログラムは
+   従来と同じで、`progress=False` の負担はない。関数を渡すと、各反復の後に
+   `jax.debug.callback(on_iteration, it, loglik, log_posterior, change, n_em_evaluations, ordered=True)`
+   を呼ぶ（値は履歴に入れるものと同じ）。段階に分けた SQUAREM のループ（§28.1）と Anderson の棄却された候補（§15.50）では
+   ループの 1 回が反復を終えるとは限らない。そのときは直前の反復番号を繰り返し、ホスト側の表示器が重複を捨てる。
+   `float32` のウォームアップ（§29）があると、2 回の実行がそれぞれ 1 行を使う。渡す関数はモジュール直下の関数（`_progress.em_iteration`）にする。`jax.jit` は
+   静的引数でコンパイル結果をキャッシュするので、呼び出しごとのクロージャだと最初の呼び出しのものがキャッシュに残る。この関数は
+   `fit()` が呼び出しの間だけ登録した表示器に転送する（XLA はホストコールバックを別スレッドで実行するので、`ContextVar`
+   ではなくモジュール直下のスタック）。表示器が登録されていなければ何もしない。
+4. **再推定する関数とバッチ推定。** バッチ推定（§30）は EM のループを vmap し、コールバックを渡さない。そのため
+   `fit(n_starts > 1)` はすべての初期値で 1 行とその要約、`dif()` はまとめて走る再推定の間 1 行、`dif_screen()` は
+   ラウンドと、まとめてまたは 1 つずつ推定する推定の番号（と項目）を表示する。`model_parallel_analysis()` は反復の回数、
+   `dimensionality()` は実行中の診断名を表示し、`progress` を `model_parallel_analysis()` に渡す。
+   内側の `fit()` は `progress=False` で呼ぶので、同時に 1 つの処理だけが行を使う。
+5. **テスト。** `tests/test_progress.py`: 進捗の有無で推定値が同じこと、状態行と要約行が出ること（通常の EM、SQUAREM、
+   EH の SQUAREM、DIF、平行分析）、表示器なしのコールバックが何もしないこと。
 
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.

@@ -252,6 +252,23 @@ fp.enable_compilation_cache()  # or fp.enable_compilation_cache("path/to/cache")
 あとのプロセスが同じ形のモデルを推定すると、コンパイルせずにプログラムを読み込む。結果は同じである。
 プロセス全体の JAX の設定を変えるので、flexpyirt が import 時にこれを行うことはない。
 
+### 進捗表示
+
+時間のかかる推定の進み具合を見るには `progress=True` を渡す。EM の現在の反復回数、対数尤度（事前分布があれば対数事後密度も）、
+パラメータの最大変化量を標準エラー出力の 1 行に上書きしながら表示し（1 秒に最大 10 回）、終わると要約行を出す。
+標準誤差の計算中もその旨を 1 行表示する。推定値は `progress=False` のときと同じ。
+
+```python
+res_progress = fit(spec, df, se=None, progress=True)
+```
+
+```text
+EM: converged after 21 iterations, log-lik -5321.0412 (2.4 s)
+```
+
+`FitResult.dif()`、`dif_screen()`、`model_parallel_analysis()`、`dimensionality()` も `progress=True` を受け付け、
+実行中の再推定・ラウンド・反復を表示する（内側の推定は何も表示しない）。
+
 ### 標本ウェイト
 
 複雑な標本設計のデータ（抽出確率が等しくない調査、大規模学力調査）では、`weights=` に行ごとのウェイトを渡す。

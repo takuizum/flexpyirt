@@ -1544,6 +1544,19 @@ def _with_eh_weights(prob: CompiledProblem, eh_weights: Array) -> CompiledProble
     return replace(prob, latent=replace(prob.latent, eh_weights=eh_weights))
 
 
+def _report(
+    on_iteration: Callable[..., None] | None,
+    it: Array,
+    loglik: Array,
+    log_posterior: Array,
+    change: Array,
+    n_evals: Array,
+) -> None:
+    """Send one EM iteration to the host (DESIGN.md §33); traces to nothing without a callback."""
+    if on_iteration is not None:
+        jax.debug.callback(on_iteration, it, loglik, log_posterior, change, n_evals, ordered=True)
+
+
 def em(
     prob: CompiledProblem,
     eta0: Array,
@@ -1553,13 +1566,16 @@ def em(
     n_newton: int,
     unconstrained: bool = False,
     mixture: bool = False,
+    on_iteration: Callable[..., None] | None = None,
 ) -> EMResult:
     """Bock–Aitkin EM in a ``lax.while_loop`` (DESIGN.md §4.6, §4.7).
 
     ``loglik_history[t]`` and ``log_posterior_history[t]`` are evaluated at the parameters entering
     iteration ``t``; ``change_history[t]`` is the maximum absolute parameter change made by
     iteration ``t``. EM is monotone in the log posterior (which equals the log-likelihood without
-    priors).
+    priors). ``on_iteration`` (static; a module-level function) receives
+    ``(iteration, loglik, log_posterior, change, n_em_evaluations)`` after each iteration through
+    ``jax.debug.callback`` (DESIGN.md §33).
     """
     nan_hist = jnp.full((max_iter,), jnp.nan, dtype=eta0.dtype)
     eval_hist = jnp.zeros((max_iter,), dtype=jnp.int32)
@@ -1589,6 +1605,7 @@ def em(
             new_w = eh_w
             change = jnp.max(jnp.abs(new_eta - eta), initial=0.0)
         next_it = it + one
+        _report(on_iteration, next_it, ll, lp, change, next_it)
         return (
             new_eta,
             new_w,
@@ -1671,6 +1688,7 @@ def _squarem_eh(
     n_newton: int,
     unconstrained: bool = False,
     mixture: bool = False,
+    on_iteration: Callable[..., None] | None = None,
 ) -> EMResult:
     """SQUAREM scheme S3 on ``(eta, sqrt(w))`` for EH models (DESIGN.md §15.36)."""
     lower, upper = _eta_bounds(prob, eta0)
@@ -1812,6 +1830,9 @@ def _squarem_eh(
         )
         next_evals = state.n_evals + evals_added
         record = jnp.where(done, it, max_iter)  # out-of-range index: dropped
+        # Passes that do not end an iteration repeat the last iteration number; the host
+        # reporter drops repeats (DESIGN.md §33).
+        _report(on_iteration, jnp.where(done, it + one, it), ll0, lp0, change, next_evals)
         return _SquaremEHState(
             eta=new_eta,
             eh_w=new_w,
@@ -1888,6 +1909,7 @@ def squarem(
     n_newton: int,
     unconstrained: bool = False,
     mixture: bool = False,
+    on_iteration: Callable[..., None] | None = None,
 ) -> EMResult:
     r"""SQUAREM-accelerated Bock–Aitkin EM (Varadhan & Roland, 2008, scheme S3; DESIGN §4.6, §4.7).
 
@@ -1925,6 +1947,7 @@ def squarem(
             n_newton=n_newton,
             unconstrained=unconstrained,
             mixture=mixture,
+            on_iteration=on_iteration,
         )
     lower, upper = _eta_bounds(prob, eta0)
     nan_hist = jnp.full((max_iter,), jnp.nan, dtype=eta0.dtype)
@@ -2035,6 +2058,9 @@ def squarem(
         change = jnp.where(done, jnp.max(jnp.abs(new - state.eta), initial=0.0), state.change)
         next_evals = state.n_evals + evals_added
         record = jnp.where(done, it, max_iter)  # out-of-range index: dropped
+        # Passes that do not end an iteration repeat the last iteration number; the host
+        # reporter drops repeats (DESIGN.md §33).
+        _report(on_iteration, jnp.where(done, it + one, it), ll0, lp0, change, next_evals)
         return _SquaremState(
             eta=new,
             x=next_x,
@@ -2111,6 +2137,7 @@ def anderson(
     n_newton: int,
     unconstrained: bool = False,
     mixture: bool = False,
+    on_iteration: Callable[..., None] | None = None,
 ) -> EMResult:
     r"""Anderson-accelerated Bock–Aitkin EM with a monotone restart safeguard (DESIGN.md §15.50).
 
@@ -2139,6 +2166,7 @@ def anderson(
     estimate returned is :math:`F(\eta_k)`.
     ``n_em_evaluations`` counts every E-step, rejected candidates included; ``n_safeguards``
     counts accepted iterations preceded by a rejection or an infeasible candidate.
+    ``on_iteration`` is as in :func:`em`.
     """
     is_eh = prob.latent.is_eh
     n_free = eta0.shape[0]
@@ -2151,6 +2179,7 @@ def anderson(
             n_newton=n_newton,
             unconstrained=unconstrained,
             mixture=mixture,
+            on_iteration=on_iteration,
         )
     lower, upper = _eta_bounds(prob, eta0)
     kind = _transform_kind(jnp.ones_like(eta0, dtype=jnp.bool_), lower, upper)
@@ -2301,6 +2330,16 @@ def anderson(
             )
 
         out: _State = jax.lax.cond(accept, accepted, rejected, None)
+        # A rejected candidate does not advance ``it``; the host reporter drops the repeat (§33).
+        last = jnp.maximum(out.it - one, zero)
+        _report(
+            on_iteration,
+            out.it,
+            out.ll_hist[last],
+            out.lp_hist[last],
+            out.ch_hist[last],
+            out.n_evals,
+        )
         return out
 
     init = _State(

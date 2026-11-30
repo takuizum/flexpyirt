@@ -10,7 +10,7 @@ import jax.numpy as jnp
 import numpy as np
 import pandas as pd
 
-from flexpyirt import _batch, _core, _robust_se
+from flexpyirt import _batch, _core, _progress, _robust_se
 from flexpyirt._compile import LATENT_ITEM, Prepared, compile_problem, meat_patterns, prepare
 from flexpyirt._core import _expand
 from flexpyirt._precision import check_x64
@@ -54,7 +54,7 @@ START_TIE_TOL = 1e-6
 START_TIE_RTOL = 1e-10
 """Relative log-posterior difference below which two multi-start solutions are ties."""
 
-_STATIC_EM_ARGS = ("max_iter", "n_newton", "unconstrained", "mixture")
+_STATIC_EM_ARGS = ("max_iter", "n_newton", "unconstrained", "mixture", "on_iteration")
 _em = jax.jit(_core.em, static_argnames=_STATIC_EM_ARGS)
 _squarem = jax.jit(_core.squarem, static_argnames=_STATIC_EM_ARGS)
 _anderson = jax.jit(_core.anderson, static_argnames=_STATIC_EM_ARGS)
@@ -86,6 +86,7 @@ def fit(
     n_starts: int = 1,
     start_scale: float = 0.5,
     key: jax.Array | None = None,
+    progress: bool = False,
 ) -> FitResult:
     r"""Estimate an IRT model by MMLE or MAP with Bock–Aitkin EM.
 
@@ -162,6 +163,10 @@ def fit(
     key : jax.Array, optional
         JAX PRNG key (e.g. ``jax.random.key(0)``) for the start perturbations; required when
         ``n_starts > 1``. The perturbations are deterministic given ``key``.
+    progress : bool, default False
+        If ``True``, show the EM iteration, log-likelihood and largest parameter change on
+        ``sys.stderr`` while fitting (one line, rewritten in place), then a summary line, and a
+        line while the standard errors are computed. The estimates are the same either way.
 
     Returns
     -------
@@ -175,6 +180,7 @@ def fit(
         If the specification is invalid, before estimation starts.
     """
     check_x64()
+    _progress.check_progress(progress)
     if se is not None and se not in _SE_METHODS:
         raise SpecificationError(
             f"Unknown se={se!r}; use 'oakes', 'hessian', 'sandwich', 'crossprod' or None."
@@ -231,10 +237,19 @@ def fit(
     starts = None
     n_warmup_iter = 0
     if n_starts == 1:
-        out, n_warmup_iter = _run_em(problem, compiled.eta0, method)
+        out, n_warmup_iter = _run_em(problem, compiled.eta0, method, progress=progress)
     else:
         assert key is not None
-        out, starts = _multi_start(problem, compiled.eta0, method, n_starts, start_scale, key)
+        with _progress.progress_line(f"{n_starts} starts", enabled=progress) as line:
+            # The starts run batched (vmap): no per-iteration callback, one line per stage.
+            line.update("estimating all starts together", force=True)
+            out, starts = _multi_start(problem, compiled.eta0, method, n_starts, start_scale, key)
+            assert starts is not None
+            line.close(
+                f"{int(starts['converged'].sum())}/{n_starts} converged, best start "
+                f"{int(starts.loc[starts['best'], 'start'].iloc[0])}, "
+                f"log-lik {float(out.loglik):.4f}"
+            )
     if quadrature.kind == "qmc" and quadrature.proposal_mean is None:
         # Second stage (DESIGN.md §31): move the fixed nodes to the first stage's latent
         # distribution so the reweighting stays close to 1, and refit from its estimates (the
@@ -245,7 +260,7 @@ def fit(
             spec, prep.y, prep.group, final_table, quadrature, weights=prep.weights
         )
         problem = compiled.problem
-        out, n_warmup_iter = _run_em(problem, np.asarray(out.eta), method)
+        out, n_warmup_iter = _run_em(problem, np.asarray(out.eta), method, progress=progress)
     return _finish(
         spec,
         prep,
@@ -257,6 +272,7 @@ def fit(
         stacklevel=3,
         starts=starts,
         n_warmup_iter=n_warmup_iter,
+        progress=progress,
     )
 
 
@@ -408,6 +424,7 @@ def _finish(
     stacklevel: int,
     starts: pd.DataFrame | None = None,
     n_warmup_iter: int = 0,
+    progress: bool = False,
 ) -> FitResult:
     """Turn one EM run into a :class:`FitResult`: warnings, standard errors and the tables."""
     final_table = prep.table
@@ -461,21 +478,24 @@ def _finish(
     if eh_weights is not None:
         _check_eh_reference_moments(problem, eh_weights[0])
     if se is not None and eta.shape[0] > 0:
-        if se == "sandwich" and prep.weights is None and prep.cluster is None:
-            # One pattern pass gives the Oakes bread and the cross-product meat (§15.20, §17.5).
-            info, cross = _oakes_and_cross_product(problem_fin, eta_j)
-            bread = _invert_information(np.asarray(info))
-            meat = np.asarray(cross)
-            vcov = bread @ (0.5 * (meat + meat.T)) @ bread
-            vcov = 0.5 * (vcov + vcov.T)
-        elif se == "sandwich":
-            bread = _invert_information(np.asarray(_information["oakes"](problem_fin, eta_j)))
-            meat = _sandwich_meat(problem_fin, eta_j, prep)
-            vcov = bread @ (0.5 * (meat + meat.T)) @ bread
-            vcov = 0.5 * (vcov + vcov.T)
-        else:
-            vcov = _invert_information(np.asarray(_information[se](problem_fin, eta_j)))
-        se_values = np.sqrt(np.clip(np.diag(vcov), 0.0, None))
+        with _progress.progress_line(f"Standard errors ({se})", enabled=progress) as se_line:
+            se_line.update("computing", force=True)
+            if se == "sandwich" and prep.weights is None and prep.cluster is None:
+                # One pattern pass gives the Oakes bread and the cross-product meat (§15.20, §17.5).
+                info, cross = _oakes_and_cross_product(problem_fin, eta_j)
+                bread = _invert_information(np.asarray(info))
+                meat = np.asarray(cross)
+                vcov = bread @ (0.5 * (meat + meat.T)) @ bread
+                vcov = 0.5 * (vcov + vcov.T)
+            elif se == "sandwich":
+                bread = _invert_information(np.asarray(_information["oakes"](problem_fin, eta_j)))
+                meat = _sandwich_meat(problem_fin, eta_j, prep)
+                vcov = bread @ (0.5 * (meat + meat.T)) @ bread
+                vcov = 0.5 * (vcov + vcov.T)
+            else:
+                vcov = _invert_information(np.asarray(_information[se](problem_fin, eta_j)))
+            se_values = np.sqrt(np.clip(np.diag(vcov), 0.0, None))
+            se_line.close("done")
 
     params = final_table.copy()
     free = params["free"].to_numpy()
@@ -525,7 +545,7 @@ def _finish(
 
 
 def _run_em(
-    problem: _core.CompiledProblem, eta0: np.ndarray, method: BAEM
+    problem: _core.CompiledProblem, eta0: np.ndarray, method: BAEM, *, progress: bool = False
 ) -> tuple[_core.EMResult, int]:
     """Run EM, SQUAREM or Anderson EM after an optional reduced-precision warmup (DESIGN.md §29).
 
@@ -534,9 +554,11 @@ def _run_em(
     cast back to ``float64``, clipped to the ``float64`` bounds, and start the ``float64`` run on
     the original problem, which stops at ``method.tol`` as usual. A warmup with a non-finite
     log-likelihood or estimates is discarded with a warning. Returns the ``float64`` run and the
-    number of warmup iterations (0 without warmup).
+    number of warmup iterations (0 without warmup). With ``progress``, each run shows its
+    iterations on one status line (DESIGN.md §33).
     """
     runner = _squarem if method.squarem else (_anderson if method.anderson else _em)
+    label = "SQUAREM" if method.squarem else ("Anderson EM" if method.anderson else "EM")
     options: dict[str, Any] = {
         "max_iter": method.max_iter,
         "n_newton": method.m_step_newton_steps,
@@ -548,11 +570,15 @@ def _run_em(
     n_warmup_iter = 0
     if method.warmup_dtype is not None:
         dtype = jnp.dtype(method.warmup_dtype)
-        warm = runner(
+        warm = _run_reported(
+            runner,
             _core.cast_floats(problem, dtype),
             start.astype(dtype),
+            label=f"{label} ({method.warmup_dtype} warmup)",
+            method=method,
             tol=method.warmup_tol,
-            **options,
+            progress=progress,
+            options=options,
         )
         n_warmup_iter = int(warm.n_iter)
         eta_w = np.asarray(warm.eta, dtype=np.float64)
@@ -572,8 +598,50 @@ def _run_em(
                 FlexpyirtWarning,
                 stacklevel=3,
             )
-    out = runner(start_problem, start, tol=method.tol, **options)
+    out = _run_reported(
+        runner,
+        start_problem,
+        start,
+        label=label,
+        method=method,
+        tol=method.tol,
+        progress=progress,
+        options=options,
+    )
     return out, n_warmup_iter
+
+
+def _run_reported(
+    runner: Any,
+    problem: _core.CompiledProblem,
+    start: jax.Array,
+    *,
+    label: str,
+    method: BAEM,
+    tol: float,
+    progress: bool,
+    options: dict[str, Any],
+) -> _core.EMResult:
+    """Call a jitted EM ``runner``; with ``progress``, show its iterations (DESIGN.md §33)."""
+    if not progress:
+        plain: _core.EMResult = runner(problem, start, tol=tol, **options)
+        return plain
+    with (
+        _progress.progress_line(label, enabled=True) as line,
+        _progress.em_reporter(
+            line, max_iter=method.max_iter, tol=tol, squarem=method.squarem or method.anderson
+        ),
+    ):
+        line.update("starting (the first call with a new shape compiles)", force=True)
+        out: _core.EMResult = runner(
+            problem, start, tol=tol, on_iteration=_progress.em_iteration, **options
+        )
+        out.eta.block_until_ready()  # host callbacks run before the reporter is removed
+    line.close(
+        f"{'converged' if bool(out.converged) else 'did not converge'} after "
+        f"{int(out.n_iter)} iterations, log-lik {float(out.loglik):.4f}"
+    )
+    return out
 
 
 def _sandwich_meat(problem: _core.CompiledProblem, eta: jax.Array, prep: Prepared) -> np.ndarray:

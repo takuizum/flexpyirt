@@ -49,7 +49,7 @@ Apart from the first one or two, arguments of public functions are keyword-only 
 ```text
 fit(spec, data, *, group=None, table=None, item_names=None, method=None,
     quadrature=None, se="oakes", weights=None, cluster=None, n_starts=1,
-    start_scale=0.5, key=None) -> FitResult
+    start_scale=0.5, key=None, progress=False) -> FitResult
 ```
 
 Marginal maximum likelihood (or Bayes modal / MAP when priors are attached) estimation with the
@@ -70,6 +70,7 @@ Bock–Aitkin EM algorithm (Bock & Aitkin, 1981).
 | `n_starts` | int, default 1 | Number of starting values. Start 1 is the usual one; starts $2..M$ add $N(0, s^2)$ noise to every free parameter on its unconstrained scale (identity if unbounded, $\log$ of the distance to a single bound, $\operatorname{logit}$ between two bounds). All starts are estimated together; the result is the converged start with the highest log posterior (ties within rounding go to the earliest start), and `FitResult.starts` lists them |
 | `start_scale` | float, default 0.5 | Standard deviation $s$ of the start perturbations |
 | `key` | JAX PRNG key, optional | Key of the start perturbations (e.g. `jax.random.key(0)`); required when `n_starts > 1` |
+| `progress` | bool, default `False` | Show the EM iteration, log-likelihood and largest parameter change on standard error while fitting (one line rewritten in place), then a summary line and a line while the standard errors are computed (with `n_starts > 1`, one line for all starts). The estimates are unchanged. `FitResult.dif()`, `dif_screen()`, `model_parallel_analysis()` and `dimensionality()` take the same argument and show the refit, round or replication |
 
 **Returns**: [`FitResult`](#fitresult)
 
@@ -380,7 +381,7 @@ not available for other models.
 
 ```text
 dif(data=None, *, group=None, items, params=None, scheme="add", test="likelihood_ratio",
-    p_adjust="holm", item_names=None) -> DataFrame
+    p_adjust="holm", item_names=None, progress=False) -> DataFrame
 ```
 
 Likelihood-ratio or Wald DIF tests across the groups of a multiple-group model
@@ -1044,7 +1045,8 @@ DESIGN.md §16.22). Signs are focal minus reference; every test is an omnibus te
 ```text
 dif_screen(spec, data, *, group, items=None, anchor_items=None, strategy="all_others",
            test="likelihood_ratio", params=None, p_adjust="BH", alpha=0.05, max_iter=10,
-           method=None, quadrature=None, se=None, item_names=None) -> DIFScreenResult
+           method=None, quadrature=None, se=None, item_names=None,
+           progress=False) -> DIFScreenResult
 ```
 
 Screens every item for DIF and purifies the anchor set. The models are built from `spec` (its
@@ -1529,7 +1531,8 @@ while a one-sided Mann–Whitney test at `alpha` says it lowers the RMSE. Comple
 
 ```text
 model_parallel_analysis(fit, data, *, key, n_replications=100, eigen_type="max",
-                        zero_cell_correction=0.5, item_names=None) -> ModelParallelAnalysisResult
+                        zero_cell_correction=0.5, item_names=None,
+                        progress=False) -> ModelParallelAnalysisResult
 ```
 
 Drasgow & Lissak's (1983) modified parallel analysis: the second eigenvalue of the observed
@@ -1649,7 +1652,8 @@ evidence of a second dimension, a large $p$ only weak evidence for unidimensiona
 ```text
 dimensionality(data, *, key, fit=None, n_replications=100, zero_cell_correction=0.5,
                alpha=0.05, q3_star_threshold=0.2, rmsea_threshold=0.05,
-               detect_threshold=0.2, max_clusters=4, item_names=None) -> DimensionalityResult
+               detect_threshold=0.2, max_clusters=4, item_names=None,
+               progress=False) -> DimensionalityResult
 ```
 
 Runs several diagnostics and reports them side by side, with two separate consensus lines

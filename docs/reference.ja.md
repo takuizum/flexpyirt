@@ -44,7 +44,7 @@ JAX なしでインストールでき（`pip install flexpyctt`）、64 ビッ�
 ```text
 fit(spec, data, *, group=None, table=None, item_names=None, method=None,
     quadrature=None, se="oakes", weights=None, cluster=None, n_starts=1,
-    start_scale=0.5, key=None) -> FitResult
+    start_scale=0.5, key=None, progress=False) -> FitResult
 ```
 
 Bock–Aitkin EM による周辺最尤推定（事前分布を付けた場合は Bayes modal / MAP 推定。Bock & Aitkin, 1981）。
@@ -64,6 +64,7 @@ Bock–Aitkin EM による周辺最尤推定（事前分布を付けた場合は
 | `n_starts` | int, 既定 1 | 初期値の数。初期値 1 は通常の初期値で、初期値 $2..M$ は各自由パラメタに制約のない尺度（境界がなければそのまま、境界が 1 つならその距離の $\log$、2 つの境界の間なら $\operatorname{logit}$）で $N(0, s^2)$ のノイズを加える。すべての初期値をまとめて推定し、収束した初期値のうち対数事後が最も高いものを結果とする（丸め誤差の範囲の同点は番号の小さい初期値）。`FitResult.starts` に一覧がある |
 | `start_scale` | float, 既定 0.5 | 初期値の摂動の標準偏差 $s$ |
 | `key` | JAX の PRNG キー, 任意 | 初期値の摂動のキー（例: `jax.random.key(0)`）。`n_starts > 1` のとき必須 |
+| `progress` | bool, 既定 `False` | 推定中に EM の反復回数、対数尤度、パラメータの最大変化量を標準エラー出力の 1 行に上書きしながら表示し、終わると要約行を、標準誤差の計算中はその旨を表示する（`n_starts > 1` のときはすべての初期値をまとめて 1 行）。推定値は変わらない。`FitResult.dif()`、`dif_screen()`、`model_parallel_analysis()`、`dimensionality()` も同じ引数を取り、実行中の再推定・ラウンド・反復を表示する |
 
 **戻り値**: [`FitResult`](#fitresult)
 
@@ -337,7 +338,7 @@ JSI は単一群・1 次元のモデルについてのみ定義されている�
 
 ```text
 dif(data=None, *, group=None, items, params=None, scheme="add", test="likelihood_ratio",
-    p_adjust="holm", item_names=None) -> DataFrame
+    p_adjust="holm", item_names=None, progress=False) -> DataFrame
 ```
 
 多母集団モデルの群間の尤度比検定または Wald 検定による DIF（[ガイド 9 節](guide.ja.md#特異項目機能dif)）。mirt の
@@ -937,7 +938,8 @@ Oakes / Hessian 標準誤差は項目パラメタと潜在分布パラメタの�
 ```text
 dif_screen(spec, data, *, group, items=None, anchor_items=None, strategy="all_others",
            test="likelihood_ratio", params=None, p_adjust="BH", alpha=0.05, max_iter=10,
-           method=None, quadrature=None, se=None, item_names=None) -> DIFScreenResult
+           method=None, quadrature=None, se=None, item_names=None,
+           progress=False) -> DIFScreenResult
 ```
 
 全項目の DIF をスクリーニングし、アンカーを純化する。モデルは `spec` から作る（`spec` の `equal_across_groups()` は
@@ -1382,7 +1384,8 @@ comparison_data(data, *, rng, max_factors=None, n_population=10000, n_samples=50
 
 ```text
 model_parallel_analysis(fit, data, *, key, n_replications=100, eigen_type="max",
-                        zero_cell_correction=0.5, item_names=None) -> ModelParallelAnalysisResult
+                        zero_cell_correction=0.5, item_names=None,
+                        progress=False) -> ModelParallelAnalysisResult
 ```
 
 Drasgow & Lissak (1983) の修正平行分析。観測されたポリコリック（テトラコリック）相関行列の第 2 固有値を、`fit` から
@@ -1495,7 +1498,8 @@ dimtest(data, *, rng, assessment_items=None, training_fraction=1/3, n_bootstrap=
 ```text
 dimensionality(data, *, key, fit=None, n_replications=100, zero_cell_correction=0.5,
                alpha=0.05, q3_star_threshold=0.2, rmsea_threshold=0.05,
-               detect_threshold=0.2, max_clusters=4, item_names=None) -> DimensionalityResult
+               detect_threshold=0.2, max_clusters=4, item_names=None,
+               progress=False) -> DimensionalityResult
 ```
 
 いくつかの診断を実行して並べ、2 つの合意を別々に示す（単独で信頼できる手法はない。Auerswald & Moshagen, 2019）。

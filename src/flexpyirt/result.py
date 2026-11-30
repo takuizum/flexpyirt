@@ -1748,6 +1748,7 @@ class FitResult:
         test: DIFTest = "likelihood_ratio",
         p_adjust: PAdjust = "holm",
         item_names: list[str] | None = None,
+        progress: bool = False,
     ) -> pd.DataFrame:
         r"""Likelihood-ratio or Wald DIF tests across the groups of a multiple-group model.
 
@@ -1792,6 +1793,8 @@ class FitResult:
             Benjamini & Hochberg, 1995); ``"holm"`` is mirt's default.
         item_names : list of str, optional
             Column names when ``data`` is an array.
+        progress : bool, default False
+            If ``True``, show which refit is running on ``sys.stderr`` (likelihood-ratio test).
 
         Returns
         -------
@@ -1828,6 +1831,7 @@ class FitResult:
             test=test,
             p_adjust=p_adjust,
             item_names=item_names,
+            progress=progress,
         )
 
     def _model_label(self) -> str:

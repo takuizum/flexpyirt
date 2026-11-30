@@ -17,6 +17,7 @@ import pandas as pd
 from scipy import stats
 
 from flexpyirt._compile import TABLE_COLUMNS
+from flexpyirt._progress import check_progress, progress_line
 from flexpyirt.errors import ConvergenceWarning, SpecificationError
 
 if TYPE_CHECKING:
@@ -207,10 +208,12 @@ def dif_tests(
     test: DIFTest = "likelihood_ratio",
     p_adjust: PAdjust,
     item_names: list[str] | None,
+    progress: bool = False,
 ) -> pd.DataFrame:
     """Run the likelihood-ratio or Wald DIF tests of :meth:`FitResult.dif` (see there)."""
     from flexpyirt.fit import _fit_tables
 
+    check_progress(progress)
     result._require_unweighted("dif()")
     model = result._model
     if not model.is_multigroup:
@@ -264,7 +267,12 @@ def dif_tests(
         rows = np.flatnonzero(mask)
         tables.append(set_shared(base, rows, shared=(scheme == "add")))
     # Every refit in one batched estimation (DESIGN.md §30): one compiled kernel for all items.
-    with warnings.catch_warnings(record=True) as caught:
+    # The batch has no per-refit progress; the line shows it running and how long it took.
+    with (
+        progress_line("DIF", enabled=progress) as line,
+        warnings.catch_warnings(record=True) as caught,
+    ):
+        line.update(f"{len(tested)} refits (estimated together)", force=True)
         warnings.simplefilter("always", ConvergenceWarning)
         refits = _fit_tables(
             model,
@@ -276,6 +284,7 @@ def dif_tests(
             quadrature=result._quadrature,
             se=None,
         )
+        line.close(f"{len(tested)} refits done")
     for w in caught:
         if not issubclass(w.category, ConvergenceWarning):
             warnings.warn_explicit(w.message, w.category, w.filename, w.lineno)
