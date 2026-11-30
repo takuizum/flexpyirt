@@ -3555,6 +3555,53 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
     （$\boldsymbol\theta_i\sim N(B^\top\mathbf x_i,\Sigma)$）、調査データ向けの標本ウェイトとクラスタつきのサンドイッチ SE、
     Rubin の規則で推算値の分析を統合する `pool_plausible_values()`。
 
+## 35. 等化得点の標準誤差、リンクの連鎖と逆リンク（#180）
+
+1. **問題。** `irt_equate()`（§23）は標準誤差を出さず、途中のフォームを介したリンクは手で合成するしかなく、標準誤差も
+   なかった。
+2. **パラメタの関数としての等化得点。** 推定結果の自由パラメタ $\eta_X$（新フォーム）、$\eta_Y$（旧フォーム）とリンク係数
+   $c=(A,B)$ について、等化得点は $e(x)=e(x;\eta_X,\eta_Y,c)$ で、$c=c(\eta_s,\eta_t)$ は $\nabla_cF=0$ を通じてリンクの
+   2 つの推定結果の共通項目パラメタに依存する（§16.5; Ogasawara, 2001）: $\partial c/\partial\eta=-H_{cc}^{-1}H_{c\eta}$
+   （`_linking.linking_jacobians`。`linking_vcov` から切り出した）。`LinkResult._sensitivity` はこの微分を
+   `(fit, free_ids, J)` の組で持ち（標準誤差のある 1 次元のリンク）、`LinkResult._fits` は 2 つの推定結果を持つ。
+3. **推定結果ごとのデルタ法。** `linking.delta_vcov(contributions, n)` は、同じ `FitResult` オブジェクト（等価ではなく
+   同一性）への微分をすべてその推定結果の $\eta$ 全体の勾配 $G_f$ に足し合わせ、$\sum_fG_fV_fG_f^\top$（$V_f$ は
+   `fit.vcov`）を返す。したがって同時推定（`new is old`）、1 つの推定結果の 2 群の間のリンク、連鎖の 2 つのリンクに
+   入るフォームは相関を保ち、異なる推定結果は独立な推定として扱う（`link()` と同じ、§16.5）。微分が 0 でない推定結果に
+   `vcov` がなければ `None`。
+4. **真値等化**（Lord, 1982; Ogasawara, 2001）。フォームを $\eta$ の JAX 関数として組み直す（`equating._form_maker`:
+   自由パラメタは `free_id` で $\eta$ から読む）。解 $\hat\theta_x$ を固定した 1 回の Newton の補正
+   $\theta_x=\hat\theta_x-(\tau_X(\hat\theta_x)-x)/\tau_X'(\hat\theta_x)$ は陰関数の解と同じ微分を持ち、
+   $e(x)=\tau_Y(\theta_x)$。境界の得点（漸近線の間の Kolen–Brennan の補間）は漸近線（$|\theta|=10^8$ で評価）を通じて
+   微分するので、当て推量のないフォームでは最低点の SE は 0、最高点の SE も 0。
+5. **観測得点等化**（Ogasawara, 2003）。合成分布は Lord–Wingersky 再帰を通じて微分する。新しい母集団の節点はリンクと
+   ともに動き（自分の尺度の節点の $A\theta+B$）、その重みと古い母集団の格子は固定する。等パーセンタイルの段階は
+   `_equating.equipercentile_at` で、推定値で見つけた区間（`equipercentile_indices`）を固定した同じ式なので、その中では
+   等化得点は分布の有理関数になる。
+6. **組み合わせ。** `irt_equate(..., se=True)` は等化得点の $(\eta_X,\eta_Y,c)$ についての `jax.jacrev` をとり、$c$ の
+   部分をリンクの $J$ で写して `delta_vcov` を呼ぶ。表に `equated_se` が加わる。リンクに微分がない（手で作った
+   `LinkResult`、標準誤差のないリンク）か、推定結果に `vcov` がなければ `SpecificationError`。
+7. **求積の重みは固定。** `link()` の標準誤差や equateIRT と同じく、母集団の潜在分布の重みは既知として扱う。推定した
+   潜在分布の平均・分散があるとき、そのばらつきを含めない（正しいモデルのもとでリンク係数には 1 次まで厳密、§16.5。
+   観測得点等化では一般にはそうでない）。後の版で重みを潜在パラメタを通じて微分するかもしれない。
+8. **連鎖**（`link_chain(links)`; Kolen & Brennan, 2014, §6.4; Battauz, 2013）。リンクはつながっていなければならない
+   （あるリンクの目標の推定結果オブジェクトと群が次のリンクの元）。まとめた $(A,B)$ は `_compose`
+   （$(A,B)\leftarrow(A_kA,\,A_kB+B_k)$ の `lax.scan`）、各リンクの係数についてのその微分は `jax.jacobian` から求め、
+   連鎖の `_sensitivity` は各リンクの $J$ にそれを左から掛けたもの。`delta_vcov` で `vcov` を得る。結果は
+   `criterion` が NaN、`converged` が論理積、`n_iter` が和、`grad_norm` が最大、`items` が最初のフォームの項目を最後の
+   尺度に変換したもの、要約用に `_n_links` を持つ `LinkResult`。
+9. **逆リンク**（`LinkResult.inverse()`）: $(1/A,-B/A)$。その微分
+   $\begin{pmatrix}-1/A^2&0\\B/A^2&-1/A\end{pmatrix}$ を `vcov` と各 $J$ に掛ける。目的関数を逆向きに最小化する
+   `link(target, source)` と違い、ちょうど逆になる。equateIRT との比較に要る（リンク `test1.test2` についての
+   `score()` は test2 の得点を test1 の得点に変換する。V63）。
+10. **ここではしないこと。** 複数フォームの同時リンキング（Haberman, 2009; Battauz, 2017。参照実装は equateMultiple
+    パッケージ）、`scale_table()` の標準誤差、多次元のリンク。#180 は 1 つ目のために開いたままにする。
+11. **照合（V63）。** equateIRT の `est2pl` のフォーム test1〜test3 と共分散行列: 30 点 Gauss–Hermite 格子上の直接の
+    Haebara と Stocking–Lord のリンク、連鎖 test1 → test3、TSE と OSE の `score(se = TRUE)`。係数と共分散は
+    $\sim10^{-9}$、等化得点は $\sim10^{-9}$、SE は相対 $\sim4\times10^{-9}$ で一致（TSE の最高点は 0 に対し equateIRT は
+    $4\times10^{-15}$）。内部では、SE が全体（推定結果 → リンク → 等化）の中心差分と $10^{-4}$ で一致する
+    （`tests/test_equating_se.py`）。
+
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
@@ -3562,6 +3609,7 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 - Asparouhov, T. (2005). Sampling weights in latent variable modeling. *Structural Equation Modeling*, 12(3), 411–434.
 - Auerswald, M., & Moshagen, M. (2019). How to determine the number of factors to retain in exploratory factor analysis: A comparison of extraction methods under realistic conditions. *Psychological Methods*, 24(4), 468–491.
 - Barton, M. A., & Lord, F. M. (1981). An upper asymptote for the three-parameter logistic item-response model. *ETS Research Report Series*, RR-81-20.
+- Battauz, M. (2013). IRT test equating in complex linkage plans. *Psychometrika*, 78(3), 464–480.
 - Benjamini, Y., & Hochberg, Y. (1995). Controlling the false discovery rate: A practical and powerful approach to multiple testing. *JRSS B*, 57(1), 289–300.
 - Berndt, E. R., Hall, B. H., Hall, R. E., & Hausman, J. A. (1974). Estimation and inference in nonlinear structural models. *Annals of Economic and Social Measurement*, 3(4), 653–665.
 - Bertsekas, D. P. (1982). Projected Newton methods for optimization problems with simple constraints. *SIAM Journal on Control and Optimization*, 20(2), 221–246.
@@ -3585,8 +3633,8 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 - Chen, W.-H., & Thissen, D. (1997). Local dependence indexes for item pairs using item response theory. *Journal of Educational and Behavioral Statistics*, 22(3), 265–289.
 - Christensen, K. B., Makransky, G., & Horton, M. (2017). Critical values for Yen's Q3: Identification of local dependence in the Rasch model using residual correlations. *Applied Psychological Measurement*, 41(3), 178–194.
 - Cohen, J. (1960). A coefficient of agreement for nominal scales. *Educational and Psychological Measurement*, 20(1), 37–46.
-- von Davier, M., Gonzalez, E., & Mislevy, R. J. (2009). What are plausible values and why are they useful? *IERI Monograph Series*, 2, 9–36.
 - von Davier, M. (2005). *A general diagnostic model applied to language testing data* (ETS Research Report RR-05-16). Educational Testing Service.
+- von Davier, M., Gonzalez, E., & Mislevy, R. J. (2009). What are plausible values and why are they useful? *IERI Monograph Series*, 2, 9–36.
 - Devroye, L. (1986). *Non-Uniform Random Variate Generation*. Springer.
 - Drasgow, F., & Lissak, R. I. (1983). Modified parallel analysis: A procedure for examining the latent dimensionality of dichotomously scored item responses. *Journal of Applied Psychology*, 68(3), 363–373.
 - Drasgow, F., Levine, M. V., & Williams, E. A. (1985). Appropriateness measurement with polychotomous item response models and standardized indices. *British Journal of Mathematical and Statistical Psychology*, 38(1), 67–86.
@@ -3637,6 +3685,7 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 - Livingston, S. A., & Lewis, C. (1995). Estimating the consistency and accuracy of classifications based on test scores. *Journal of Educational Measurement*, 32(2), 179–197.
 - Lord, F. M. (1980). *Applications of Item Response Theory to Practical Testing Problems*. Erlbaum.
 - Lord, F. M. (1980). *Applications of Item Response Theory to Practical Testing Problems*. Lawrence Erlbaum.
+- Lord, F. M. (1982). Standard error of an equating by item response theory. *Applied Psychological Measurement*, 6(4), 463–472.
 - Lord, F. M., & Wingersky, M. S. (1984). Comparison of IRT true-score and equipercentile observed-score "equatings." *Applied Psychological Measurement*, 8(4), 453–461.
 - Lorenzo-Seva, U., Timmerman, M. E., & Kiers, H. A. L. (2011). The Hull method for selecting the number of common factors. *Multivariate Behavioral Research*, 46(2), 340–364.
 - Louis, T. A. (1982). Finding the observed information matrix when using the EM algorithm. *JRSS B*, 44, 226–233.
@@ -3659,6 +3708,7 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 - Oakes, D. (1999). Direct calculation of the information matrix via the EM algorithm. *JRSS B*, 61, 479–482.
 - Oehlert, G. W. (1992). A note on the delta method. *The American Statistician*, 46(1), 27–29.
 - Ogasawara, H. (2001). Standard errors of item response theory equating/linking by response function methods. *Applied Psychological Measurement*, 25(1), 53–67.
+- Ogasawara, H. (2003). Asymptotic standard errors of IRT observed-score equating methods. *Psychometrika*, 68(2), 193–211.
 - Olsson, U. (1979). Maximum likelihood estimation of the polychoric correlation coefficient. *Psychometrika*, 44(4), 443–460.
 - Orlando, M., & Thissen, D. (2000). Likelihood-based item-fit indices for dichotomous item response theory models. *Applied Psychological Measurement*, 24(1), 50–64.
 - Orlando, M., & Thissen, D. (2003). Further investigation of the performance of S-X2: An item fit index for use with dichotomous item response theory models. *Applied Psychological Measurement*, 27(4), 289–298.

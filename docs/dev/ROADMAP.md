@@ -60,7 +60,9 @@ A milestone is complete when all of its acceptance criteria are met. Milestones 
 - [x] IRT true-score and observed-score equating and raw-to-scale tables (#106; `irt_equate()`,
   `score_distribution()`, `scale_table()`; unidimensional, every item model, single and multiple
   groups; validated in V51 against equateIRT, SNSequate and references built from mirt and the
-  equate package). Standard errors of equated scores are a follow-up.
+  equate package). Standard errors of equated scores (`irt_equate(..., se=True)`), chain links
+  (`link_chain()`) and exact inverse links (`LinkResult.inverse()`) in #180 (DESIGN §35; V63
+  against equateIRT). Simultaneous linking of several forms is a follow-up (#180).
 - [x] Item fit: S-X2 (`FitResult.item_fit()`, unidimensional, per group for multiple groups; validated in V15).
 - [x] DIF: multiple-group likelihood-ratio tests (`FitResult.dif()`, schemes `add` / `drop`,
   Holm / BH adjustment; validated in V17).

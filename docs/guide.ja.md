@@ -1633,8 +1633,28 @@ print(raw_to_scale.round(2).head())
   （多母集団なら `new_group=` / `old_group=` も）。
 - 真値の方法はテスト特性曲線が減少しないことを要する（負の傾きや、期待得点が下がる名義項目は不可）。
   観測得点等化にはこの条件はない。
-- 等化得点の標準誤差はまだない。equateIRT・SNSequate（2 値項目）と、mirt と equate パッケージから
-  組み立てた参照（多値・混合形式）で照合済み。
+- equateIRT・SNSequate（2 値項目）と、mirt と equate パッケージから組み立てた参照（多値・混合形式）で照合済み。
+
+**標準誤差とリンクの連鎖.** `se=True` で各等化得点のデルタ法による標準誤差を加える（Ogasawara, 2001, 2003）。
+両フォームの項目パラメタと、リンクがあればリンク係数（2 つの推定結果の共通項目に依存する）を考慮する。推定結果には
+標準誤差が要る（`se="oakes"` など。`None` は不可）。推定結果は独立な推定として扱う。ただし同じ `FitResult`
+（同時推定）なら、その共分散行列が相関を担う。途中のフォームを介してリンクするときは、`link_chain()` がリンク
+$\theta_{k+1}=A_k\theta_k+B_k$ を 1 つにまとめ、共有する途中のフォームを一度だけ数えた標準誤差を付ける。
+`LinkResult.inverse()` はリンクのちょうど逆を返す（リンクし直さずに逆向きに等化できる）。
+
+```python
+true_eq_se = irt_equate(src_res, res, link=linked_sl, se=True)
+print(true_eq_se.table.head().round(3))  # score, theta, equated, equated_se
+back = irt_equate(res, src_res, link=linked_sl.inverse(), se=True)
+```
+
+```text
+chain = link_chain([link(form1, form2), link(form2, form3)])  # form1 -> form3
+irt_equate(form1, form3, link=chain, se=True)
+```
+
+標準誤差では母集団の求積の重みを固定する（equateIRT や `link()` の標準誤差と同じ）。equateIRT（`direc()`、
+`chainec()`、`score(se = TRUE)`）と照合済み。
 
 ### 多次元モデル
 
@@ -2025,6 +2045,7 @@ except SpecificationError as e:
 - Muraki, E. (1992). A generalized partial credit model: Application of an EM algorithm. *Applied Psychological Measurement*, 16, 159–176.
 - Oakes, D. (1999). Direct calculation of the information matrix via the EM algorithm. *JRSS B*, 61, 479–482.
 - Ogasawara, H. (2001). Standard errors of item response theory equating/linking by response function methods. *Applied Psychological Measurement*, 25(1), 53–67.
+- Ogasawara, H. (2003). Asymptotic standard errors of IRT observed-score equating methods. *Psychometrika*, 68(2), 193–211.
 - Olsson, U. (1979). Maximum likelihood estimation of the polychoric correlation coefficient. *Psychometrika*, 44(4), 443–460.
 - Oshima, T. C., Davey, T. C., & Lee, K. (2000). Multidimensional linking: Four practical approaches. *Journal of Educational Measurement*, 37, 357–373.
 - Reckase, M. D. (2009). *Multidimensional Item Response Theory*. Springer.

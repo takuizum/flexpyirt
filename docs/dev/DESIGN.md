@@ -4670,6 +4670,72 @@ two groups.
     ($\boldsymbol\theta_i\sim N(B^\top\mathbf x_i,\Sigma)$), the sandwich SE with sampling weights
     and clusters for survey data, and a `pool_plausible_values()` helper for Rubin's rules.
 
+## 35. Standard errors of equated scores, chain links and inverse links (#180)
+
+1. **Problem.** `irt_equate()` (§23) gave no standard errors, and forms linked through
+   intermediate forms had to be composed by hand without standard errors.
+2. **Equated scores as functions of the parameters.** With the fits' free-parameter vectors
+   $\eta_X$ (new form) and $\eta_Y$ (old form) and the link constants $c=(A,B)$, an equated
+   score is $e(x)=e(x;\eta_X,\eta_Y,c)$, and $c=c(\eta_s,\eta_t)$ depends on the common-item
+   parameters of the link's two fits through $\nabla_cF=0$ (§16.5; Ogasawara, 2001):
+   $\partial c/\partial\eta=-H_{cc}^{-1}H_{c\eta}$ (`_linking.linking_jacobians`, split out of
+   `linking_vcov`). `LinkResult._sensitivity` stores these derivatives as
+   `(fit, free_ids, J)` triples (unidimensional links with standard errors), and
+   `LinkResult._fits` the two fits.
+3. **Delta method over fits.** `linking.delta_vcov(contributions, n)` adds every derivative on
+   the same `FitResult` object (identity, not equality) into one gradient $G_f$ over that fit's
+   whole $\eta$ and returns $\sum_fG_fV_fG_f^\top$ with $V_f$ = `fit.vcov`. So a concurrent
+   calibration (`new is old`), a link between two groups of one fit, and a form that enters two
+   links of a chain keep their correlations, and distinct fits are independent calibrations
+   (as in `link()`, §16.5). It returns `None` when a fit with nonzero derivatives has no `vcov`.
+4. **True-score equating** (Lord, 1982; Ogasawara, 2001). The forms are rebuilt as JAX functions
+   of $\eta$ (`equating._form_maker`: free parameters read from $\eta$ by `free_id`). With the
+   solution $\hat\theta_x$ held fixed, one Newton correction
+   $\theta_x=\hat\theta_x-(\tau_X(\hat\theta_x)-x)/\tau_X'(\hat\theta_x)$ has the derivative of
+   the implicit solution, and $e(x)=\tau_Y(\theta_x)$. The boundary scores (Kolen–Brennan
+   interpolation between the asymptotes) are differentiated through the asymptotes (evaluated
+   at $|\theta|=10^8$), so for forms without guessing the lowest score has SE 0, and the
+   maximum score has SE 0.
+5. **Observed-score equating** (Ogasawara, 2003). The synthetic distributions are
+   differentiated through the Lord–Wingersky recursion. The new population's nodes move with
+   the link ($A\theta+B$ of its own-scale nodes); its weights and the old population's grid are
+   held fixed. The equipercentile step is `_equating.equipercentile_at`, the same formula with
+   the intervals found at the estimates held fixed (`equipercentile_indices`), so within them
+   the equated scores are rational functions of the distributions.
+6. **Combination.** `irt_equate(..., se=True)` takes `jax.jacrev` of the equated scores with
+   respect to $(\eta_X,\eta_Y,c)$, maps the $c$ part through the link's $J$'s, and calls
+   `delta_vcov`; the table gains `equated_se`. With a link but no derivatives (a hand-made
+   `LinkResult`, or a link without standard errors), or a fit without `vcov`,
+   `SpecificationError`.
+7. **Quadrature weights held fixed.** As in `link()`'s standard errors and in equateIRT, the
+   populations' latent weights are treated as known. For a fitted latent mean or variance this
+   leaves out their sampling variability (first-order exact for the link constants under a
+   correct model, §16.5, but not for observed-score equating in general). A later version may
+   differentiate the weights through the latent parameters.
+8. **Chains** (`link_chain(links)`; Kolen & Brennan, 2014, §6.4; Battauz, 2013). The links must
+   connect (the target fit object and group of one are the source of the next). The composed
+   $(A,B)$ is `_compose` (a `lax.scan` of $(A,B)\leftarrow(A_kA,\,A_kB+B_k)$), its derivative
+   with respect to each link's constants comes from `jax.jacobian`, and the chain's
+   `_sensitivity` is each link's $J$ premultiplied by it; `delta_vcov` gives `vcov`. The
+   result is a `LinkResult` with `criterion` NaN, `converged` the conjunction, `n_iter` the sum,
+   `grad_norm` the maximum, `items` the first form's items on the last scale and `_n_links` for
+   the summaries.
+9. **Inverse** (`LinkResult.inverse()`): $(1/A,-B/A)$ with the derivative
+   $\begin{pmatrix}-1/A^2&0\\B/A^2&-1/A\end{pmatrix}$ applied to `vcov` and to every $J$. This is
+   the exact inverse, unlike `link(target, source)`, which minimizes the criterion in the other
+   direction. Needed to compare with equateIRT, whose `score()` for the link `test1.test2`
+   converts the scores of test2 into test1's (V63).
+10. **Not done here.** Simultaneous linking of several forms (Haberman, 2009; Battauz, 2017;
+    reference implementation in the equateMultiple package), standard errors in
+    `scale_table()`, and multidimensional links. #180 stays open for the first.
+11. **Validation (V63).** equateIRT's `est2pl` forms test1–test3 with their covariance matrices:
+    direct Haebara and Stocking–Lord links on the 30-point Gauss–Hermite grid, the chain
+    test1 → test3, and `score(se = TRUE)` for TSE and OSE. Constants and covariances agree to
+    $\sim10^{-9}$, equated scores to $\sim10^{-9}$, SEs to $\sim4\times10^{-9}$ relative (the
+    maximum TSE score: 0 against equateIRT's $4\times10^{-15}$). Internally, the SEs equal
+    central differences of the whole pipeline (fits → link → equating) to $10^{-4}$
+    (`tests/test_equating_se.py`).
+
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
@@ -4677,6 +4743,7 @@ two groups.
 - Asparouhov, T. (2005). Sampling weights in latent variable modeling. *Structural Equation Modeling*, 12(3), 411–434.
 - Auerswald, M., & Moshagen, M. (2019). How to determine the number of factors to retain in exploratory factor analysis: A comparison of extraction methods under realistic conditions. *Psychological Methods*, 24(4), 468–491.
 - Barton, M. A., & Lord, F. M. (1981). An upper asymptote for the three-parameter logistic item-response model. *ETS Research Report Series*, RR-81-20.
+- Battauz, M. (2013). IRT test equating in complex linkage plans. *Psychometrika*, 78(3), 464–480.
 - Benjamini, Y., & Hochberg, Y. (1995). Controlling the false discovery rate: A practical and powerful approach to multiple testing. *JRSS B*, 57(1), 289–300.
 - Berndt, E. R., Hall, B. H., Hall, R. E., & Hausman, J. A. (1974). Estimation and inference in nonlinear structural models. *Annals of Economic and Social Measurement*, 3(4), 653–665.
 - Bertsekas, D. P. (1982). Projected Newton methods for optimization problems with simple constraints. *SIAM Journal on Control and Optimization*, 20(2), 221–246.
@@ -4700,8 +4767,8 @@ two groups.
 - Chen, W.-H., & Thissen, D. (1997). Local dependence indexes for item pairs using item response theory. *Journal of Educational and Behavioral Statistics*, 22(3), 265–289.
 - Christensen, K. B., Makransky, G., & Horton, M. (2017). Critical values for Yen's Q3: Identification of local dependence in the Rasch model using residual correlations. *Applied Psychological Measurement*, 41(3), 178–194.
 - Cohen, J. (1960). A coefficient of agreement for nominal scales. *Educational and Psychological Measurement*, 20(1), 37–46.
-- von Davier, M., Gonzalez, E., & Mislevy, R. J. (2009). What are plausible values and why are they useful? *IERI Monograph Series*, 2, 9–36.
 - von Davier, M. (2005). *A general diagnostic model applied to language testing data* (ETS Research Report RR-05-16). Educational Testing Service.
+- von Davier, M., Gonzalez, E., & Mislevy, R. J. (2009). What are plausible values and why are they useful? *IERI Monograph Series*, 2, 9–36.
 - Devroye, L. (1986). *Non-Uniform Random Variate Generation*. Springer.
 - Drasgow, F., & Lissak, R. I. (1983). Modified parallel analysis: A procedure for examining the latent dimensionality of dichotomously scored item responses. *Journal of Applied Psychology*, 68(3), 363–373.
 - Drasgow, F., Levine, M. V., & Williams, E. A. (1985). Appropriateness measurement with polychotomous item response models and standardized indices. *British Journal of Mathematical and Statistical Psychology*, 38(1), 67–86.
@@ -4752,6 +4819,7 @@ two groups.
 - Livingston, S. A., & Lewis, C. (1995). Estimating the consistency and accuracy of classifications based on test scores. *Journal of Educational Measurement*, 32(2), 179–197.
 - Lord, F. M. (1980). *Applications of Item Response Theory to Practical Testing Problems*. Erlbaum.
 - Lord, F. M. (1980). *Applications of Item Response Theory to Practical Testing Problems*. Lawrence Erlbaum.
+- Lord, F. M. (1982). Standard error of an equating by item response theory. *Applied Psychological Measurement*, 6(4), 463–472.
 - Lord, F. M., & Wingersky, M. S. (1984). Comparison of IRT true-score and equipercentile observed-score "equatings." *Applied Psychological Measurement*, 8(4), 453–461.
 - Lorenzo-Seva, U., Timmerman, M. E., & Kiers, H. A. L. (2011). The Hull method for selecting the number of common factors. *Multivariate Behavioral Research*, 46(2), 340–364.
 - Louis, T. A. (1982). Finding the observed information matrix when using the EM algorithm. *JRSS B*, 44, 226–233.
@@ -4774,6 +4842,7 @@ two groups.
 - Oakes, D. (1999). Direct calculation of the information matrix via the EM algorithm. *JRSS B*, 61, 479–482.
 - Oehlert, G. W. (1992). A note on the delta method. *The American Statistician*, 46(1), 27–29.
 - Ogasawara, H. (2001). Standard errors of item response theory equating/linking by response function methods. *Applied Psychological Measurement*, 25(1), 53–67.
+- Ogasawara, H. (2003). Asymptotic standard errors of IRT observed-score equating methods. *Psychometrika*, 68(2), 193–211.
 - Olsson, U. (1979). Maximum likelihood estimation of the polychoric correlation coefficient. *Psychometrika*, 44(4), 443–460.
 - Orlando, M., & Thissen, D. (2000). Likelihood-based item-fit indices for dichotomous item response theory models. *Applied Psychological Measurement*, 24(1), 50–64.
 - Orlando, M., & Thissen, D. (2003). Further investigation of the performance of S-X2: An item fit index for use with dichotomous item response theory models. *Applied Psychological Measurement*, 27(4), 289–298.
