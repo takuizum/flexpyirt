@@ -1860,7 +1860,9 @@ class FitResult:
         status = "Converged" if self.converged else "NOT converged"
         evals = f"{self.n_em_evaluations} EM evaluations"
         if self.n_safeguards > 0:
-            evals += f", {self.n_safeguards} SQUAREM safeguards"
+            # ``n_safeguards`` counts restarts under Anderson acceleration (BAEM(anderson=True)).
+            unit = "Anderson restarts" if self._method.anderson else "SQUAREM safeguards"
+            evals += f", {self.n_safeguards} {unit}"
         if self._n_warmup_iter > 0:
             evals += f", after {self._n_warmup_iter} float32 warmup iterations"
         return f"{status} ({self.n_iter} iterations, {evals})"

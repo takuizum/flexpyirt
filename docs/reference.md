@@ -132,7 +132,7 @@ summary(*, digits=4) -> str
 
 Return a readable plain-text summary containing the item model(s) and estimation mode (`MMLE` or
 `MAP`), sample/item/free-parameter counts, group summary, convergence status with iteration and
-EM-evaluation counts (plus SQUAREM safeguards when nonzero), SE method, quadrature grid,
+EM-evaluation counts (plus SQUAREM safeguards or Anderson restarts when nonzero), SE method, quadrature grid,
 log-likelihood, log-posterior, AIC and BIC (with an inline note when priors are active, without
 emitting runtime warnings), the latent distribution table, and the item parameter table with
 standard errors (including delta-method `b_se` / `bk_se`). Raises `SpecificationError` if `digits`

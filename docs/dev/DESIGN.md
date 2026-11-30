@@ -903,7 +903,7 @@ data-independent shapes (§15.21).
 19. **Result summaries (`FitResult.summary()` and `FitResult._repr_html_()`) (M4, §2 ④)**:
     `FitResult.summary(*, digits=4)` returns a plain-text report with model/estimation type
     (`MMLE` or `MAP`), data/parameter counts, groups, convergence/iterations/EM evaluations (and
-    SQUAREM safeguards when nonzero), SE method, quadrature, log-likelihood, log-posterior, AIC/BIC,
+    SQUAREM safeguards or Anderson restarts when nonzero), SE method, quadrature, log-likelihood, log-posterior, AIC/BIC,
     latent distribution table, and item parameter table (including `b_se` / `bk_se`). When priors
     are active, an inline note warns that AIC/BIC use the marginal log-likelihood at the MAP
     estimate rather than the MLE, without emitting duplicate runtime `FlexpyirtWarning`s.
