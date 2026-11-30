@@ -210,6 +210,9 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
   `ClassificationResult`: Lee, 2010, on summed-score cuts and Rudner, 2001, 2005, on $\theta$
   cuts, D and P approaches, kappa, per-cut false positive / negative rates, unidimensional models,
   single and multiple groups; validated in V52 against cacIRT and a recomputation from mirt).
+- [ ] General Wald tests and profile-likelihood intervals (#182, DESIGN §37): `FitResult.wald()`
+  (linear and nonlinear), `FitResult.profile_ci()`, `FitResult.free_parameter_names`. V65 against
+  mirt `wald()` and `PLCI.mirt()`. Check when V65 passes in the nightly CI.
 - [ ] Projective IRT (`project()`): a unidimensional model on one factor of a bifactor, two-tier or
   confirmatory fit by MML-PIRT (Chalmers, Falk & Reise, 2026; 2PL and GRM items; Oakes, complete and
   Hessian SEs) or the closed forms of Ip (2010) and Stucky et al. (2013) with delta-method SEs.

@@ -656,6 +656,31 @@ print((res_sw.parameters["se"] / res.parameters["se"]).describe())  # モデル�
 `vcov` から計算し、固定パラメタは分散に寄与しない（`a = 1` 固定の Rasch / PCM では `b_se = d_se` /
 `b1_se = d1_se`）。`se=None` のとき、または閾値に入るパラメタがすべて固定のときは NaN になる。
 
+### Wald 検定とプロファイル尤度区間
+
+`FitResult.wald()` は推定結果の共分散行列を使って、パラメタについての線形・非線形の仮説を検定する（Wald, 1943）:
+$W=(g-\mathbf c)^\top(\mathbf G\mathbf V\mathbf G^\top)^{-1}(g-\mathbf c)$。パラメタは `free_parameter_names` と同じ名前
+（`item.param`、`latent.param`。多母集団では群が先頭）で指定する:
+
+```python
+print(res.free_parameter_names[:4])
+print(res.wald({"q01.a": 1, "q02.a": -1}))  # a1 = a2
+print(res.wald([{"q01.a": 1, "q02.a": -1}, {"q01.a": 1, "q03.a": -1}]))  # a1 = a2 = a3, df = 2
+print(res.wald(lambda p: p["q01.a"] / p["q02.a"], rhs=1.0))  # nonlinear: the delta method
+```
+
+`FitResult.profile_ci(data)` はプロファイル尤度区間を返す。推定結果に対する尤度比統計量が $\chi^2_1$ の切断点に達する
+パラメタの値で、それぞれパラメタを固定して推定し直して求める（Venzon & Moolgavkar, 1988; Chalmers, Pek & Liu,
+2017）。Wald 区間 $\hat\eta\pm1.96\,\mathrm{SE}$ と違って対称とは限らず、境界を守る: 分散 0 や当て推量 0 に達する区間は
+そこで終わる（`lower_at_bound`）。
+
+```python
+print(res.profile_ci(df, params=["q01.a", "q01.d"]))
+```
+
+1 パラメタに数十回の推定し直しがかかるので、大きなモデルでは `params` を選ぶ。パラメタを固定した推定し直しが推定結果より
+はっきり高い尤度に達したら（ほかの局所最大）、その端点は警告とともに NaN になる。mirt の `wald()` と `PLCI.mirt()` と照合済み。
+
 ## 7. スコアリング
 
 `FitResult.score()` は 6 つの手法で回答者ごとの潜在能力 $\theta$ を推定する。
@@ -1955,6 +1980,7 @@ except SpecificationError as e:
 - Chalmers, R. P. (2012). mirt: A multidimensional item response theory package for the R environment. *Journal of Statistical Software*, 48(6).
 - Chalmers, R. P. (2018). Model-based measures for detecting and quantifying response bias. *Psychometrika*, 83(3), 696–732.
 - Chalmers, R. P., Falk, C. F., & Reise, S. P. (2026). A general approach for estimating projective IRT models. *Applied Psychological Measurement*. https://doi.org/10.1177/01466216261474955
+- Chalmers, R. P., Pek, J., & Liu, Y. (2017). Profile-likelihood confidence intervals in item response theory models. *Multivariate Behavioral Research*, 52(5), 533–550.
 - Firth, D. (1993). Bias reduction of maximum likelihood estimates. *Biometrika*, 80(1), 27–38.
 - Haebara, T. (1980). Equating logistic ability scales by a weighted least squares method. *Japanese Psychological Research*, 22(3), 144–149.
 - Huber, P. J. (1967). The behavior of maximum likelihood estimates under nonstandard conditions. In *Proceedings of the Fifth Berkeley Symposium on Mathematical Statistics and Probability* (Vol. 1, pp. 221–233). University of California Press.
@@ -1978,6 +2004,8 @@ except SpecificationError as e:
 - Swaminathan, H., & Gifford, J. A. (1986). Bayesian estimation in the three-parameter logistic model. *Psychometrika*, 51, 589–601.
 - Thissen, D., Cai, L., & Bock, R. D. (2010). The nominal categories item response model. In M. L. Nering & R. Ostini (Eds.), *Handbook of Polytomous Item Response Theory Models* (pp. 43–75). Routledge.
 - Varadhan, R., & Roland, C. (2008). Simple and globally convergent methods for accelerating the convergence of any EM algorithm. *Scand. J. Statist.*, 35, 335–353.
+- Venzon, D. J., & Moolgavkar, S. H. (1988). A method for computing profile-likelihood-based confidence intervals. *Applied Statistics*, 37(1), 87–94.
+- Wald, A. (1943). Tests of statistical hypotheses concerning several parameters when the number of observations is large. *Transactions of the American Mathematical Society*, 54(3), 426–482.
 - Warm, T. A. (1989). Weighted likelihood estimation of ability in item response theory. *Psychometrika*, 54(3), 427–450.
 - White, H. (1982). Maximum likelihood estimation of misspecified models. *Econometrica*, 50(1), 1–25.
 - Woods, C. M. (2007). Empirical histograms in item response theory with ordinal data. *Educational and Psychological Measurement*, 67, 73–87.

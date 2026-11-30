@@ -149,6 +149,9 @@
 - [x] カット得点による分類の正確さと一貫性（#107。`classification_accuracy()`、`ClassificationResult`: 合計得点上の
   カットの Lee, 2010 と $\theta$ 上のカットの Rudner, 2001, 2005、D 法と P 法、κ、カットごとの偽陽性・偽陰性率。
   1 次元モデル、単一群と多母集団。V52 で cacIRT と mirt からの再計算と照合）。
+- [ ] 一般の Wald 検定とプロファイル尤度区間（#182、DESIGN §37）: `FitResult.wald()`（線形・非線形）、
+  `FitResult.profile_ci()`、`FitResult.free_parameter_names`。V65 で mirt の `wald()` と `PLCI.mirt()` と照合。
+  夜間の CI で V65 が通ったらチェックを付ける。
 - [ ] 射影 IRT（`project()`）: 双因子・2 層・確認的モデルの 1 つの因子への 1 次元モデル。MML-PIRT（Chalmers, Falk &
   Reise, 2026。2PL と GRM の項目。Oakes・complete・Hessian の SE）または Ip (2010) と Stucky et al. (2013) の閉じた式
   （デルタ法の SE）。V61 で mirt `pirt()` と照合。照合が夜間 CI で通ったらチェックを付ける。
