@@ -1284,6 +1284,27 @@ effects = dif_effect_sizes(screen, data=mg_df, group=group)
 print(effects.round(3))
 ```
 
+### Score tests of constraints (Lagrange multiplier)
+
+`FitResult.lagrange()` asks whether releasing constraints would improve the fit, using the
+restricted fit only (Rao, 1948; Glas, 1998). Each test names parameters as `item.param` (the group
+first for multiple groups): a fixed parameter is freed, and a parameter that shares its value with
+others (an equality across groups or items) gets a value of its own. It needs no refit, so it is
+a quick way to check every anchor of a multiple-group fit for DIF:
+
+```python
+anchor_check = mg.lagrange(
+    mg_df, [f"focal.{item}.d" for item in anchors], group=group, p_adjust="holm"
+)
+print(anchor_check)  # parameters, X2, df, p, p_adjusted
+joint = mg.lagrange(mg_df, [["focal.q01.a", "focal.q01.d"]], group=group)  # df = 2
+```
+
+The statistic is $\mathbf s^\top\mathbf I^{-1}\mathbf s$ with the score and the observed
+information of the released model at the restricted estimates; it is asymptotically equivalent
+to the likelihood-ratio test. Validated against a recomputation from mirt (mirt's own
+`lagrange()` gives different, incorrect values; see [Accuracy and validation](accuracy.md)).
+
 ### Observed-score DIF (Mantel–Haenszel, logistic regression)
 
 flexpyctt screens items for DIF without fitting an IRT model: respondents are matched on their
@@ -2324,6 +2345,8 @@ except SpecificationError as e:
 - Efron, B., & Tibshirani, R. J. (1993). *An Introduction to the Bootstrap*. Chapman & Hall.
 - Firth, D. (1993). Bias reduction of maximum likelihood estimates. *Biometrika*, 80(1), 27–38.
 - Gibbons, R. D., & Hedeker, D. R. (1992). Full-information item bi-factor analysis. *Psychometrika*, 57(3), 423–436.
+- Glas, C. A. W. (1998). Detection of differential item functioning using Lagrange multiplier tests. *Statistica Sinica*, 8(3), 647–667.
+- Glas, C. A. W. (1999). Modification indices for the 2-PL and the nominal response model. *Psychometrika*, 64(3), 273–294.
 - Haebara, T. (1980). Equating logistic ability scales by a weighted least squares method. *Japanese Psychological Research*, 22(3), 144–149.
 - Henderson, N. C., & Varadhan, R. (2019). Damped Anderson acceleration with restarts and monotonicity control for accelerating EM and EM-like algorithms. *Journal of Computational and Graphical Statistics*, 28(4), 834–846.
 - Horn, J. L. (1965). A rationale and test for the number of factors in factor analysis. *Psychometrika*, 30(2), 179–185.
@@ -2350,6 +2373,7 @@ except SpecificationError as e:
 - Ogasawara, H. (2003). Asymptotic standard errors of IRT observed-score equating methods. *Psychometrika*, 68(2), 193–211.
 - Olsson, U. (1979). Maximum likelihood estimation of the polychoric correlation coefficient. *Psychometrika*, 44(4), 443–460.
 - Oshima, T. C., Davey, T. C., & Lee, K. (2000). Multidimensional linking: Four practical approaches. *Journal of Educational Measurement*, 37, 357–373.
+- Rao, C. R. (1948). Large sample tests of statistical hypotheses concerning several parameters with applications to problems of estimation. *Mathematical Proceedings of the Cambridge Philosophical Society*, 44(1), 50–57.
 - Reckase, M. D. (2009). *Multidimensional Item Response Theory*. Springer.
 - Reckase, M. D., & McKinley, R. L. (1991). The discriminating power of items that measure more than one dimension. *Applied Psychological Measurement*, 15(4), 361–373.
 - Rudner, L. M. (2001). Computing the expected proportions of misclassified examinees. *Practical Assessment, Research, and Evaluation*, 7, Article 14.

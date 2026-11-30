@@ -396,6 +396,12 @@ when responses are missing completely at random.
 
 Guide: [section 5](guide.md#5-reading-the-results), [section 9](guide.md#9-multiple-groups).
 
+**Score tests.** The Lagrange multiplier (score) test of releasing constraints uses only the
+restricted estimates $\tilde{\boldsymbol\eta}$: with the score $\mathbf s$ and the observed
+information $\mathbf I$ of the released model there, $LM=\mathbf s^\top\mathbf I^{-1}\mathbf s\sim\chi^2_{df}$
+(Rao, 1948; Glas, 1998, 1999). When an equality across groups is split, the parameter that stays
+shared has a nonzero score too, so the whole score vector enters, not only the released part.
+
 ## 12. Scale linking
 
 When two test forms are calibrated separately, each on its own $N(0,1)$ scale, their parameters
@@ -679,6 +685,8 @@ Guide: [section 16](guide.md#16-polychoric-correlations), [section 17](guide.md#
 - Firth, D. (1993). Bias reduction of maximum likelihood estimates. *Biometrika*, 80, 27–38.
 - Garrido, L. E., Abad, F. J., & Ponsoda, V. (2013). A new look at Horn's parallel analysis with ordinal variables. *Psychological Methods*, 18(4), 454–474.
 - Gibbons, R. D., & Hedeker, D. R. (1992). Full-information item bi-factor analysis. *Psychometrika*, 57(3), 423–436.
+- Glas, C. A. W. (1998). Detection of differential item functioning using Lagrange multiplier tests. *Statistica Sinica*, 8(3), 647–667.
+- Glas, C. A. W. (1999). Modification indices for the 2-PL and the nominal response model. *Psychometrika*, 64(3), 273–294.
 - Glorfeld, L. W. (1995). An improvement on Horn's parallel analysis methodology for selecting the correct number of factors to retain. *Educational and Psychological Measurement*, 55(3), 377–393.
 - González, J., Wiberg, M., & von Davier, A. A. (2016). A note on the Poisson's binomial distribution in item response theory. *Applied Psychological Measurement*, 40(4), 302–310.
 - Green, B. F., Bock, R. D., Humphreys, L. G., Linn, R. L., & Reckase, M. D. (1984). Technical guidelines for assessing computerized adaptive tests. *Journal of Educational Measurement*, 21(4), 347–360.
@@ -715,6 +723,7 @@ Guide: [section 16](guide.md#16-polychoric-correlations), [section 17](guide.md#
 - Olsson, U. (1979). Maximum likelihood estimation of the polychoric correlation coefficient. *Psychometrika*, 44(4), 443–460.
 - Orlando, M., & Thissen, D. (2000). Likelihood-based item-fit indices for dichotomous item response theory models. *Applied Psychological Measurement*, 24, 50–64.
 - Oshima, T. C., Davey, T. C., & Lee, K. (2000). Multidimensional linking: Four practical approaches. *Journal of Educational Measurement*, 37, 357–373.
+- Rao, C. R. (1948). Large sample tests of statistical hypotheses concerning several parameters with applications to problems of estimation. *Mathematical Proceedings of the Cambridge Philosophical Society*, 44(1), 50–57.
 - Rasch, G. (1960). *Probabilistic Models for Some Intelligence and Attainment Tests*. Danish Institute for Educational Research.
 - Reckase, M. D. (2009). *Multidimensional Item Response Theory*. Springer.
 - Reckase, M. D., & McKinley, R. L. (1991). The discriminating power of items that measure more than one dimension. *Applied Psychological Measurement*, 15(4), 361–373.

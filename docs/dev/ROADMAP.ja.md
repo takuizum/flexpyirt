@@ -160,6 +160,9 @@
 - [ ] 一般の Wald 検定とプロファイル尤度区間（#182、DESIGN §37）: `FitResult.wald()`（線形・非線形）、
   `FitResult.profile_ci()`、`FitResult.free_parameter_names`。V65 で mirt の `wald()` と `PLCI.mirt()` と照合。
   夜間の CI で V65 が通ったらチェックを付ける。
+- [ ] Lagrange 乗数（スコア）検定（#183、DESIGN §38）: 固定パラメタと等値の解放についての `FitResult.lagrange()`
+  （スコア全体。Holm / BH）。V66 で mirt の部品から組み立て直した値と照合（mirt の `lagrange()` は誤り）。夜間の CI で
+  V66 が通ったらチェックを付ける。
 - [ ] 射影 IRT（`project()`）: 双因子・2 層・確認的モデルの 1 つの因子への 1 次元モデル。MML-PIRT（Chalmers, Falk &
   Reise, 2026。2PL と GRM の項目。Oakes・complete・Hessian の SE）または Ip (2010) と Stucky et al. (2013) の閉じた式
   （デルタ法の SE）。V61 で mirt `pirt()` と照合。照合が夜間 CI で通ったらチェックを付ける。

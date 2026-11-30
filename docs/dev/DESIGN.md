@@ -4851,6 +4851,51 @@ two groups.
      (t04.a excluded). Each flexpyirt end point is checked directly: a refit with the parameter
      fixed there gives the cut-off within $2\times10^{-3}$.
 
+## 38. Lagrange multiplier (score) tests (#183)
+
+1. **Purpose.** Test whether releasing constraints would improve the fit, using only the
+   restricted fit: DIF candidates in every item (equalities across groups), a free slope for
+   Rasch items, a free guessing parameter. Asymptotically equivalent to the likelihood-ratio and
+   Wald tests, but with no refit per candidate (Rao, 1948; Glas, 1998, 1999).
+2. **API.** `FitResult.lagrange(data, free, *, group=None, item_names=None, p_adjust="none")`
+   (`flexpyirt.lagrange`). `free` lists the tests; each is a row label or a list of labels
+   tested jointly. Labels cover every parameter-table row, fixed or free: `item.param`,
+   `latent.param`, with the group first in a multiple-group model (`parameter_row_labels`). It
+   returns one row per test: `parameters`, `X2`, `df`, `p`, `p_adjusted` (Holm / BH, as for
+   DIF). `data` must be the fitting data.
+3. **Releasing** (`_release`). A fixed row becomes free with a new `free_id`. A free row whose
+   `free_id` is shared with other rows (an equality across groups or items) gets a new
+   `free_id` of its own. A row that is already free on its own is an error. The released
+   parameters start at their current values, so the released model's parameter vector
+   $\tilde{\boldsymbol\eta}$ equals the restricted estimates.
+4. **Statistic.** With the score $\mathbf s=\nabla_\eta\log p(\mathbf y\mid\tilde\eta)$ (log
+   posterior with priors; `jax.grad`) and the Oakes information $\mathbf I$ of the released
+   model at $\tilde\eta$ (Oakes' identity holds at any point, so this is the observed
+   information there),
+   $$LM=\mathbf s^\top\mathbf I^{-1}\mathbf s\sim\chi^2_{df},\qquad df=\text{number released}.$$
+   **The whole score is used.** Releasing a fixed parameter leaves the other scores at 0 (the
+   restricted estimates maximize them), so then $LM=s_r^2[\mathbf I^{-1}]_{rr}$. Splitting an
+   equality does not: the parameter that is still shared now carries only the other groups'
+   contributions, and its score is minus the released one's (V66 DIF case: −13.77 and +13.77).
+   The full form is invariant to reparameterization: it equals the released-only form in the
+   parameterization $(d_A,\ \delta=d_B-d_A)$, where the score of $d_A$ is 0.
+5. **Singular information.** If $\mathbf I$ is singular (a release that is not identified, such
+   as a free latent mean without an anchor), `X2` is NaN.
+6. **Not supported.** `EmpiricalHistogram` and sampling weights (`SpecificationError`).
+7. **mirt's `lagrange()` (V66).** It is wrong in two ways.
+   - **Information for the wrong model.** It refits `mirt(dat, model, sv = ...)` without the
+     item type or the constraints, so for the LSAT7 Rasch case the matrix is that of a 2PL with
+     a fixed latent variance: $[\mathbf I^{-1}]_{11}$ 0.0289 instead of 0.0366.
+   - **Released-only score.** It uses only the released parameters' gradient,
+     $g_r^\top[\mathbf I^{-1}]_{rr}g_r$.
+   - **A copy it does not use.** It also sets `const = "none"` on a copy of the parameter
+     values that it does not use for the refit.
+   - **The reference used instead.** The statistic built correctly from mirt's own pieces: the
+     Richardson gradient of mirt's log-likelihood over every free parameter of the released
+     model (each constrained set moved together) and mirt's Oakes information of that model
+     (item type kept, released rows estimated with `const = "none"`, single-member groups
+     cleared).
+
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
@@ -4899,6 +4944,8 @@ two groups.
 - Genz, A., & Keister, B. D. (1996). Fully symmetric interpolatory rules for multiple integrals over infinite regions with Gaussian weight. *Journal of Computational and Applied Mathematics*, 71(2), 299–309.
 - Gerstner, T., & Griebel, M. (1998). Numerical integration using sparse grids. *Numerical Algorithms*, 18(3–4), 209–232.
 - Gibbons, R. D., & Hedeker, D. R. (1992). Full-information item bi-factor analysis. *Psychometrika*, 57(3), 423–436.
+- Glas, C. A. W. (1998). Detection of differential item functioning using Lagrange multiplier tests. *Statistica Sinica*, 8(3), 647–667.
+- Glas, C. A. W. (1999). Modification indices for the 2-PL and the nominal response model. *Psychometrika*, 64(3), 273–294.
 - Glorfeld, L. W. (1995). An improvement on Horn's parallel analysis methodology for selecting the correct number of factors to retain. *Educational and Psychological Measurement*, 55(3), 377–393.
 - Golino, H. F., & Epskamp, S. (2017). Exploratory graph analysis: A new approach for estimating the number of dimensions in psychological research. *PLoS ONE*, 12(6), e0174035.
 - Golub, G. H., & Welsch, J. H. (1969). Calculation of Gauss quadrature rules. *Mathematics of Computation*, 23(106), 221–230.
@@ -4972,6 +5019,7 @@ two groups.
 - Plackett, R. L. (1954). A reduction formula for normal multivariate integrals. *Biometrika*, 41(3–4), 351–360.
 - Press, W. H., Teukolsky, S. A., Vetterling, W. T., & Flannery, B. P. (2007). *Numerical Recipes: The Art of Scientific Computing* (3rd ed.). Cambridge University Press.
 - Ramsay, J. O. (1991). Kernel smoothing approaches to nonparametric item characteristic curve estimation. *Psychometrika*, 56(4), 611–630.
+- Rao, C. R. (1948). Large sample tests of statistical hypotheses concerning several parameters with applications to problems of estimation. *Mathematical Proceedings of the Cambridge Philosophical Society*, 44(1), 50–57.
 - Reckase, M. D. (2009). *Multidimensional Item Response Theory*. Springer.
 - Reckase, M. D., & McKinley, R. L. (1991). The discriminating power of items that measure more than one dimension. *Applied Psychological Measurement*, 15(4), 361–373.
 - Revelle, W. (2024). *psych: Procedures for psychological, psychometric, and personality research* (R package). Northwestern University.
