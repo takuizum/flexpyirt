@@ -312,6 +312,14 @@ reference distribution (Tollenaar & Mooijaart, 2003). The percentile interval is
 $[\hat\vartheta^*_{(\alpha/2)},\hat\vartheta^*_{(1-\alpha/2)}]$, and the $p$-value
 $(1+\#\{T^*_b\ge T\})/(1+B)$ (Davison & Hinkley, 1997).
 
+**Wald tests and profile likelihood.** With the asymptotic covariance $\mathbf V$, a hypothesis
+$g(\boldsymbol\eta)=\mathbf c$ is tested by $W=(g-\mathbf c)^\top(\mathbf G\mathbf V\mathbf G^\top)^{-1}
+(g-\mathbf c)\sim\chi^2_r$ with $\mathbf G=\partial g/\partial\boldsymbol\eta^\top$ (Wald, 1943). A
+profile-likelihood interval inverts the likelihood-ratio test instead:
+$\{v:2[\ell(\hat{\boldsymbol\eta})-\max_{\eta_{-k}}\ell(\eta_k=v,\eta_{-k})]\le\chi^2_{1}\}$. It is
+invariant to reparameterization and follows the shape of the likelihood, which matters for
+skewed or bounded parameters (Venzon & Moolgavkar, 1988; Chalmers, Pek & Liu, 2017).
+
 Guide: [section 6](guide.md#6-standard-errors).
 
 ## 10. Scoring respondents
@@ -660,6 +668,7 @@ Guide: [section 16](guide.md#16-polychoric-correlations), [section 17](guide.md#
 - Candell, G. L., & Drasgow, F. (1988). An iterative procedure for linking metrics and assessing item bias in item response theory. *Applied Psychological Measurement*, 12(3), 253–260.
 - Chalmers, R. P. (2012). mirt: A multidimensional item response theory package for the R environment. *Journal of Statistical Software*, 48(6).
 - Chalmers, R. P. (2018). Model-based measures for detecting and quantifying response bias. *Psychometrika*, 83(3), 696–732.
+- Chalmers, R. P., Pek, J., & Liu, Y. (2017). Profile-likelihood confidence intervals in item response theory models. *Multivariate Behavioral Research*, 52(5), 533–550.
 - Chen, W.-H., & Thissen, D. (1997). Local dependence indexes for item pairs using item response theory. *Journal of Educational and Behavioral Statistics*, 22(3), 265–289.
 - Christensen, K. B., Makransky, G., & Horton, M. (2017). Critical values for Yen's Q3: Identification of local dependence in the Rasch model using residual correlations. *Applied Psychological Measurement*, 41(3), 178–194.
 - Davison, A. C., & Hinkley, D. V. (1997). *Bootstrap Methods and Their Application*. Cambridge University Press.
@@ -724,7 +733,9 @@ Guide: [section 16](guide.md#16-polychoric-correlations), [section 17](guide.md#
 - Varadhan, R., & Roland, C. (2008). Simple and globally convergent methods for accelerating the convergence of any EM algorithm. *Scandinavian Journal of Statistics*, 35, 335–353.
 - Velicer, W. F. (1976). Determining the number of components from the matrix of partial correlations. *Psychometrika*, 41(3), 321–327.
 - Velicer, W. F., Eaton, C. A., & Fava, J. L. (2000). Construct explication through factor or component analysis: A review and evaluation of alternative procedures for determining the number of factors or components. In R. D. Goffin & E. Helmes (Eds.), *Problems and Solutions in Human Assessment* (pp. 41–71). Kluwer.
+- Venzon, D. J., & Moolgavkar, S. H. (1988). A method for computing profile-likelihood-based confidence intervals. *Applied Statistics*, 37(1), 87–94.
 - Volkova, A. Y. (1996). A refinement of the central limit theorem for sums of independent random indicators. *Theory of Probability and Its Applications*, 40(4), 791–794.
+- Wald, A. (1943). Tests of statistical hypotheses concerning several parameters when the number of observations is large. *Transactions of the American Mathematical Society*, 54(3), 426–482.
 - Warm, T. A. (1989). Weighted likelihood estimation of ability in item response theory. *Psychometrika*, 54, 427–450.
 - White, H. (1982). Maximum likelihood estimation of misspecified models. *Econometrica*, 50(1), 1–25.
 - Williams, R. L. (2000). A note on robust variance estimation for cluster-correlated data. *Biometrics*, 56(2), 645–646.

@@ -3641,6 +3641,52 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
    一致。結果: (a) SE の最大差は 6.3% と 4.7%、比の平均は 1.005 と 0.991。(b) 棄却率は 0.05 で 0.050、0.10 で 0.065
    （200 データ）。0.05 より上ではやや保守的（VALIDATION.md V64）。
 
+## 37. 一般の Wald 検定とプロファイル尤度区間（#182）
+
+1. **名前。** `FitResult.free_parameter_names` は自由パラメタを `free_id` の順（`vcov` の行）に名付ける: `item.param`、
+   `latent.param`。多母集団では群を先頭に付ける。複数の行が共有するパラメタは最初の行の名前で呼び、どの行の名前も
+   受け付ける（`inference.free_parameter_labels`）。
+2. **Wald**（`FitResult.wald(hypothesis, *, rhs=None)`。Wald, 1943。mirt の `wald(object, L, C)`）。
+   $H_0:g(\boldsymbol\eta)=\mathbf c$、$W=(g-\mathbf c)^\top(\mathbf G\mathbf V\mathbf G^\top)^{-1}(g-\mathbf c)\sim\chi^2_r$。
+   - 仮説は、マッピング `{名前: 係数}`（1 行）、そのリスト、`free_parameter_names` の順の `(r, n_free)` 行列、または名前から
+     JAX のスカラーへのマッピングを受け取る呼び出し可能 `g(params)`。
+   - 呼び出し可能なら $\mathbf G$ は `jax.jacobian`（デルタ法）、それ以外は $\mathbf G=\mathbf L$。
+   - 戻り値は 1 行の DataFrame `W`、`df`、`p`。
+   - 次の場合は受け付けない: `vcov` がない推定結果、未知の名前、一次従属な行（一般化逆行列は使わず、
+     $\mathbf G\mathbf V\mathbf G^\top$ の階数が $r$ 未満ならエラー）、有限でない値。
+3. **プロファイル区間**（`FitResult.profile_ci(data, *, params=None, level=0.95)`。Venzon & Moolgavkar, 1988;
+   Chalmers, Pek & Liu, 2017。mirt の `PLCI.mirt`）。
+   - **プロファイル。** $\{v:2[\ell(\hat\eta)-\ell_p(v)]\le\chi^2_{1,\text{level}}\}$。事前分布があれば対数事後。
+     $\ell_p(v)$ はパラメタを $v$ に固定して推定し直す。その `free_id` の行を固定にし、後の id を詰め直すので
+     （`_fixed_table`）、等値制約では共有するすべての行が固定される。
+   - **推定し直し。** 推定値から、推定結果の `BAEM` を `tol = 1e-9` にして（`float32` のウォームアップなし）始める。
+     最大値もまず推定値からこの許容誤差で推定し直す。
+   - **探索**（`_end_point`）。推定値から Wald の半幅の半分 $\tfrac12\sqrt{\chi^2}\,\mathrm{SE}$ の歩幅で離れていき
+     （8 歩のあとは倍々）、逸脱度がはじめて切断点に達した点まで進む。そのうえで最後の 1 歩の中を Brent 法
+     （`xtol = 1e-7`）で解く。
+   - **最初の交点。** 区間は推定値を含む連結な領域なので、端点は最初の交点。プロファイルは単調とは限らない。
+     V65 の 3PL の項目 t07 では、切片を推定値から遠ざけると傾きが限りなく大きくなり、逸脱度がまた下がる
+     （$d=3$ で 96、$d=5$ で 42）。最初の 1 歩を Wald の半幅全体にすると、1.79 の交点を飛び越えてこの領域に入った。
+4. **境界。** パラメタの境界（分散 0、漸近線 0 / 1）まで逸脱度が切断点を下回るなら、端点は境界で、
+   `lower_at_bound` / `upper_at_bound` が真になる。探索は境界の $10^{-8}(1+|b|)$ 内側で止める。
+5. **最大値を上回る推定し直し。**
+   - **小さな超過。** 制約した推定し直しが最大値を上回ることがある。境界上の最大値の手前で EM が止まった場合で、
+     EM はそこへゆっくり進む（最大値が 0 にある Rasch の分散は、既定の許容誤差では 0.028、1e-10 でも 0.0009 で
+     止まる）。超過が逸脱度で 0.01 以下なら、最大値をその推定し直しに移して探索をやり直す（5 回まで。以降の
+     パラメタも新しい最大値を使う）。
+   - **大きな超過。** ほかの局所最大か、極端な値での数値の問題（#193: 傾き $10^{25}$ 程度での完全ファミリーの
+     E-step の桁落ち）を意味する。その端点は NaN にし、`ConvergenceWarning` を出す。
+6. **未対応。** `EmpiricalHistogram`（固定できるパラメトリックな潜在分布がない）と標本ウェイト。推定し直しのバッチ化は
+   まだで、1 パラメタに 20〜40 回の推定し直しがかかる。
+7. **照合（V65）。** LSAT7 の 2PL、分散自由の LSAT7 Rasch、シミュレーションの 3PL で mirt と比べる。
+   - **Wald。** 3 つの検定（2 行の検定と C が 0 でない検定を含む）が相対 $10^{-7}$ 以内。
+   - **2PL と Rasch の PLCI。** $2\times10^{-5}$ 以内（mirt の探索の許容誤差）。
+   - **3PL の PLCI。** mirt の `PLCI.mirt` は当て推量パラメタで失敗する（`search_bound = TRUE` はエラーで止まり、
+     `FALSE` は [0, 1] を未収束で返す）。上端 1 つ（t07.a: 30）は収束しない。当て推量パラメタが境界にある t04.a では
+     早く止まる（mirt の端点での逸脱度は 0.59）。
+   - **3PL の比較。** mirt が収束したところでは flexpyirt の端点を $10^{-2}$ 以内で比べる（t04.a は除く）。flexpyirt の
+     各端点は直接も確かめる: そこにパラメタを固定して推定し直すと、逸脱度が切断点に $2\times10^{-3}$ 以内で一致する。
+
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
@@ -3669,6 +3715,7 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 - Chalmers, R. P. (2012). mirt: A multidimensional item response theory package for the R environment. *Journal of Statistical Software*, 48(6).
 - Chalmers, R. P. (2018). Model-based measures for detecting and quantifying response bias. *Psychometrika*, 83(3), 696–732.
 - Chalmers, R. P., Falk, C. F., & Reise, S. P. (2026). A general approach for estimating projective IRT models. *Applied Psychological Measurement*. https://doi.org/10.1177/01466216261474955
+- Chalmers, R. P., Pek, J., & Liu, Y. (2017). Profile-likelihood confidence intervals in item response theory models. *Multivariate Behavioral Research*, 52(5), 533–550.
 - Chen, W.-H., & Thissen, D. (1997). Local dependence indexes for item pairs using item response theory. *Journal of Educational and Behavioral Statistics*, 22(3), 265–289.
 - Christensen, K. B., Makransky, G., & Horton, M. (2017). Critical values for Yen's Q3: Identification of local dependence in the Rasch model using residual correlations. *Applied Psychological Measurement*, 41(3), 178–194.
 - Cohen, J. (1960). A coefficient of agreement for nominal scales. *Educational and Psychological Measurement*, 20(1), 37–46.
@@ -3797,6 +3844,7 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 - Varadhan, R., & Roland, C. (2008). Simple and globally convergent methods for accelerating the convergence of any EM algorithm. *Scand. J. Statist.*, 35, 335–353.
 - Velicer, W. F. (1976). Determining the number of components from the matrix of partial correlations. *Psychometrika*, 41(3), 321–327.
 - Velicer, W. F., Eaton, C. A., & Fava, J. L. (2000). Construct explication through factor or component analysis: A review and evaluation of alternative procedures for determining the number of factors or components. In R. D. Goffin & E. Helmes (Eds.), *Problems and Solutions in Human Assessment* (pp. 41–71). Kluwer.
+- Venzon, D. J., & Moolgavkar, S. H. (1988). A method for computing profile-likelihood-based confidence intervals. *Applied Statistics*, 37(1), 87–94.
 - Volkova, A. Y. (1996). A refinement of the central limit theorem for sums of independent random indicators. *Theory of Probability and Its Applications*, 40(4), 791–794.
 - Wald, A. (1943). Tests of statistical hypotheses concerning several parameters when the number of observations is large. *Transactions of the American Mathematical Society*, 54(3), 426–482.
 - Wang, C. (2015). On latent trait estimation in multidimensional compensatory item response models. *Psychometrika*, 80(2), 428–449.

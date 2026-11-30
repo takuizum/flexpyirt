@@ -391,6 +391,45 @@ out.
 | `p_value(alternative="greater")` | $(1+\#\{T^*_b\ge T\})/(1+B)$ over the replicates with a finite statistic (Davison & Hinkley, 1997); `"less"` counts $T^*_b\le T$, `"two_sided"` is twice the smaller, at most 1 |
 | `summary(*, digits=4)` | Plain-text summary (HTML in Jupyter) |
 
+#### `FitResult.free_parameter_names`
+
+Labels of the free parameters in estimation order (the rows of `vcov`): `item.param`
+(`latent.param` for the latent distribution), with the group first (`group.item.param`) in a
+multiple-group model. A parameter shared by several rows is named by its first row; every row's
+label is accepted by `wald()` and `profile_ci()`.
+
+#### `FitResult.wald`
+
+```text
+wald(hypothesis, *, rhs=None) -> DataFrame
+```
+
+Wald test of $H_0: g(\boldsymbol\eta)=\mathbf c$:
+$W=(g(\hat{\boldsymbol\eta})-\mathbf c)^\top(\mathbf G\mathbf V\mathbf G^\top)^{-1}(g(\hat{\boldsymbol\eta})-\mathbf c)\sim\chi^2_r$
+(Wald, 1943; mirt `wald()`). `hypothesis` is a mapping `{name: coefficient}` (one linear
+combination), a list of them (rows tested jointly), an `(r, n_free)` matrix $\mathbf L$ in
+`free_parameter_names` order, or a callable `g(params)` of a mapping from name to JAX scalar
+(nonlinear; $\mathbf G$ by automatic differentiation, the delta method). `rhs` is $\mathbf c$
+(default 0). Returns one row: `W`, `df`, `p`. Raises `SpecificationError` without `vcov`, for
+unknown names, a malformed hypothesis, linearly dependent rows or non-finite values.
+
+#### `FitResult.profile_ci`
+
+```text
+profile_ci(data, *, params=None, level=0.95, group=None, item_names=None) -> DataFrame
+```
+
+Profile-likelihood confidence intervals $\{v: 2[\ell(\hat{\boldsymbol\eta})-\ell_p(v)]\le\chi^2_{1,\text{level}}\}$
+(log posterior with priors; Venzon & Moolgavkar, 1988; mirt `PLCI.mirt`). Each end point is the
+first crossing of the cut-off away from the estimate, found by refitting with the parameter
+fixed (EM tolerance 1e-9) and Brent's method. An end that reaches a parameter bound is the bound
+(`lower_at_bound` / `upper_at_bound`). If a refit with the parameter fixed is clearly above the
+maximum (another local maximum, or numerical trouble at extreme values), that end is NaN with a
+`ConvergenceWarning`; a small excess (EM stopped short of a maximum on a bound) moves the
+maximum and restarts the search. `data` must be the fitting data; `params` defaults to all free
+parameters. Returns `parameter`, `estimate`, `lower`, `upper`, `lower_at_bound`,
+`upper_at_bound`. Not available with `EmpiricalHistogram` or sampling weights.
+
 #### `FitResult.jsi`
 
 ```text

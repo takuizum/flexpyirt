@@ -764,6 +764,35 @@ is never observed) are left out with a warning. Not available for fits with samp
 for bifactor and two-tier models. Validated against mirt's `boot.mirt()` and by a simulation of
 the type I error of the bootstrap M2 test.
 
+### Wald tests and profile-likelihood intervals
+
+`FitResult.wald()` tests linear or nonlinear hypotheses about the parameters with the covariance
+matrix of the fit (Wald, 1943): $W=(g-\mathbf c)^\top(\mathbf G\mathbf V\mathbf G^\top)^{-1}(g-\mathbf c)$.
+Parameters are named as in `free_parameter_names` (`item.param`, `latent.param`; the group first
+for multiple groups):
+
+```python
+print(res.free_parameter_names[:4])
+print(res.wald({"q01.a": 1, "q02.a": -1}))  # a1 = a2
+print(res.wald([{"q01.a": 1, "q02.a": -1}, {"q01.a": 1, "q03.a": -1}]))  # a1 = a2 = a3, df = 2
+print(res.wald(lambda p: p["q01.a"] / p["q02.a"], rhs=1.0))  # nonlinear: the delta method
+```
+
+`FitResult.profile_ci(data)` gives profile-likelihood intervals: the parameter values at which
+the likelihood-ratio statistic against the fit reaches the $\chi^2_1$ cut-off, each found by
+refitting with the parameter fixed (Venzon & Moolgavkar, 1988; Chalmers, Pek & Liu, 2017).
+Unlike the Wald interval $\hat\eta\pm1.96\,\mathrm{SE}$ they need not be symmetric and they
+respect bounds: an interval that reaches a variance of 0 or a guessing parameter of 0 ends there
+(`lower_at_bound`).
+
+```python
+print(res.profile_ci(df, params=["q01.a", "q01.d"]))
+```
+
+Each parameter costs a few dozen refits, so choose `params` for large models. If a refit with
+the parameter fixed reaches a clearly higher likelihood than the fit (another local maximum),
+that end is NaN with a warning. Validated against mirt's `wald()` and `PLCI.mirt()`.
+
 ## 7. Scoring
 
 `FitResult.score()` estimates each respondent's latent ability $\theta$ with six methods:
@@ -2287,6 +2316,7 @@ except SpecificationError as e:
 - Chalmers, R. P. (2012). mirt: A multidimensional item response theory package for the R environment. *Journal of Statistical Software*, 48(6).
 - Chalmers, R. P. (2018). Model-based measures for detecting and quantifying response bias. *Psychometrika*, 83(3), 696–732.
 - Chalmers, R. P., Falk, C. F., & Reise, S. P. (2026). A general approach for estimating projective IRT models. *Applied Psychological Measurement*. https://doi.org/10.1177/01466216261474955
+- Chalmers, R. P., Pek, J., & Liu, Y. (2017). Profile-likelihood confidence intervals in item response theory models. *Multivariate Behavioral Research*, 52(5), 533–550.
 - Davison, A. C., & Hinkley, D. V. (1997). *Bootstrap Methods and Their Application*. Cambridge University Press.
 - Drasgow, F., & Lissak, R. I. (1983). Modified parallel analysis: A procedure for examining the latent dimensionality of dichotomously scored item responses. *Journal of Applied Psychology*, 68(3), 363–373.
 - Drasgow, F., Levine, M. V., & Williams, E. A. (1985). Appropriateness measurement with polychotomous item response models and standardized indices. *British Journal of Mathematical and Statistical Psychology*, 38(1), 67–86.
@@ -2337,6 +2367,8 @@ except SpecificationError as e:
 - Thissen, D., Pommerich, M., Billeaud, K., & Williams, V. S. L. (1995). Item response theory for scores on tests including polytomous items with ordered responses. *Applied Psychological Measurement*, 19(1), 39–49.
 - Tollenaar, N., & Mooijaart, A. (2003). Type I errors and power of the parametric bootstrap goodness-of-fit test: Full and limited information. *British Journal of Mathematical and Statistical Psychology*, 56(2), 271–288.
 - Varadhan, R., & Roland, C. (2008). Simple and globally convergent methods for accelerating the convergence of any EM algorithm. *Scand. J. Statist.*, 35, 335–353.
+- Venzon, D. J., & Moolgavkar, S. H. (1988). A method for computing profile-likelihood-based confidence intervals. *Applied Statistics*, 37(1), 87–94.
+- Wald, A. (1943). Tests of statistical hypotheses concerning several parameters when the number of observations is large. *Transactions of the American Mathematical Society*, 54(3), 426–482.
 - Warm, T. A. (1989). Weighted likelihood estimation of ability in item response theory. *Psychometrika*, 54(3), 427–450.
 - White, H. (1982). Maximum likelihood estimation of misspecified models. *Econometrica*, 50(1), 1–25.
 - Woods, C. M. (2007). Empirical histograms in item response theory with ordinal data. *Educational and Psychological Measurement*, 67, 73–87.

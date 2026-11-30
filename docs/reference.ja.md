@@ -348,6 +348,40 @@ EM の設定を使い、推定値から始める。
 | `p_value(alternative="greater")` | 統計量が有限の反復についての $(1+\#\{T^*_b\ge T\})/(1+B)$（Davison & Hinkley, 1997）。`"less"` は $T^*_b\le T$ を数え、`"two_sided"` は小さい方の 2 倍（1 が上限） |
 | `summary(*, digits=4)` | テキストの要約（Jupyter では HTML） |
 
+#### `FitResult.free_parameter_names`
+
+推定の順（`vcov` の行）の自由パラメタの名前: `item.param`（潜在分布は `latent.param`）。多母集団では群が先頭
+（`group.item.param`）。複数の行が共有するパラメタは最初の行の名前で呼び、`wald()` と `profile_ci()` はどの行の名前も
+受け付ける。
+
+#### `FitResult.wald`
+
+```text
+wald(hypothesis, *, rhs=None) -> DataFrame
+```
+
+$H_0: g(\boldsymbol\eta)=\mathbf c$ の Wald 検定:
+$W=(g(\hat{\boldsymbol\eta})-\mathbf c)^\top(\mathbf G\mathbf V\mathbf G^\top)^{-1}(g(\hat{\boldsymbol\eta})-\mathbf c)\sim\chi^2_r$
+（Wald, 1943。mirt の `wald()`）。`hypothesis` はマッピング `{名前: 係数}`（1 つの線形結合）、そのリスト（行をまとめて検定）、
+`free_parameter_names` の順の `(r, n_free)` 行列 $\mathbf L$、または名前から JAX のスカラーへのマッピングを受け取る
+呼び出し可能 `g(params)`（非線形。$\mathbf G$ は自動微分、デルタ法）。`rhs` は $\mathbf c$（既定 0）。戻り値は 1 行の
+`W`、`df`、`p`。`vcov` がない、未知の名前、形の正しくない仮説、一次従属な行、有限でない値では `SpecificationError`。
+
+#### `FitResult.profile_ci`
+
+```text
+profile_ci(data, *, params=None, level=0.95, group=None, item_names=None) -> DataFrame
+```
+
+プロファイル尤度による信頼区間 $\{v: 2[\ell(\hat{\boldsymbol\eta})-\ell_p(v)]\le\chi^2_{1,\text{level}}\}$（事前分布があれば
+対数事後。Venzon & Moolgavkar, 1988。mirt の `PLCI.mirt`）。各端点は推定値から離れて最初に切断点を越える点で、パラメタを
+固定した推定し直し（EM の許容誤差 1e-9）と Brent 法で求める。パラメタの境界に達する端点は境界
+（`lower_at_bound` / `upper_at_bound`）。パラメタを固定した推定し直しが最大値をはっきり上回るとき（ほかの局所最大か、
+極端な値での数値の問題）、その端点は `ConvergenceWarning` とともに NaN。わずかな超過（境界上の最大値の手前で EM が
+止まった）なら最大値を移して探索し直す。`data` は推定に使ったデータ。`params` の既定はすべての自由パラメタ。戻り値は
+`parameter`、`estimate`、`lower`、`upper`、`lower_at_bound`、`upper_at_bound`。`EmpiricalHistogram` と標本ウェイトでは
+使えない。
+
 #### `FitResult.jsi`
 
 ```text

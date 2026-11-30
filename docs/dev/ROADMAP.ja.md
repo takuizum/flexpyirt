@@ -157,6 +157,9 @@
   `BootstrapResult`（反復ごとの推定値、ブートストラップ SE、パーセンタイル区間、`statistic(fit, data)` とそのブートストラップ
   p 値）。V64: mirt の `boot.mirt()` とモンテカルロ誤差の範囲で一致、ブートストラップ M2 検定の第 1 種の誤りの研究。
   夜間の CI で V64 が通ったらチェックを付ける。
+- [ ] 一般の Wald 検定とプロファイル尤度区間（#182、DESIGN §37）: `FitResult.wald()`（線形・非線形）、
+  `FitResult.profile_ci()`、`FitResult.free_parameter_names`。V65 で mirt の `wald()` と `PLCI.mirt()` と照合。
+  夜間の CI で V65 が通ったらチェックを付ける。
 - [ ] 射影 IRT（`project()`）: 双因子・2 層・確認的モデルの 1 つの因子への 1 次元モデル。MML-PIRT（Chalmers, Falk &
   Reise, 2026。2PL と GRM の項目。Oakes・complete・Hessian の SE）または Ip (2010) と Stucky et al. (2013) の閉じた式
   （デルタ法の SE）。V61 で mirt `pirt()` と照合。照合が夜間 CI で通ったらチェックを付ける。

@@ -222,6 +222,9 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
   intervals, `statistic(fit, data)` and its bootstrap p-value). V64: mirt `boot.mirt()` within
   Monte Carlo error and a type I error study of the bootstrap M2 test. Check when V64 passes in
   the nightly CI.
+- [ ] General Wald tests and profile-likelihood intervals (#182, DESIGN §37): `FitResult.wald()`
+  (linear and nonlinear), `FitResult.profile_ci()`, `FitResult.free_parameter_names`. V65 against
+  mirt `wald()` and `PLCI.mirt()`. Check when V65 passes in the nightly CI.
 - [ ] Projective IRT (`project()`): a unidimensional model on one factor of a bifactor, two-tier or
   confirmatory fit by MML-PIRT (Chalmers, Falk & Reise, 2026; 2PL and GRM items; Oakes, complete and
   Hessian SEs) or the closed forms of Ip (2010) and Stucky et al. (2013) with delta-method SEs.
