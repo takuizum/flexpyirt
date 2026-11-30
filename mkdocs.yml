@@ -43,6 +43,7 @@ nav:
   - Theory: theory.md
   - API reference: reference.md
   - Accuracy and validation: accuracy.md
+  - For mirt users: mirt-users.md
 
 plugins:
   - search
@@ -68,6 +69,7 @@ plugins:
             Theory: 理論
             API reference: API リファレンス
             Accuracy and validation: 精度と検証
+            For mirt users: mirt ユーザーのために
 
 markdown_extensions:
   - admonition
