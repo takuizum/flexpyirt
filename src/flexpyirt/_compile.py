@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 import warnings
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -240,6 +240,76 @@ def coerce_weights(weights: Any, n: int) -> np.ndarray | None:
     return w
 
 
+def coerce_covariates(covariates: Any, model: Model, n: int) -> np.ndarray | None:
+    """Return latent-regression covariates as an ``(N, C)`` float array (DESIGN.md §34).
+
+    ``covariates`` is a DataFrame (or mapping of columns) holding at least the model's covariate
+    columns, which are taken in the model's order, or an ``(N, C)`` array in that order.
+
+    Raises
+    ------
+    SpecificationError
+        Covariates given without a latent regression (or missing for one), missing columns,
+        wrong shape, non-numeric or non-finite values, or a constant covariate.
+    """
+    names = model.latent_regression
+    if not names:
+        if covariates is not None:
+            raise SpecificationError(
+                "covariates= was given but the model has no latent regression; declare it with "
+                "with_latent_regression()."
+            )
+        return None
+    if covariates is None:
+        raise SpecificationError(
+            f"The model regresses the latent trait on {list(names)}; pass covariates=."
+        )
+    if isinstance(covariates, (pd.DataFrame, Mapping)):
+        missing = [c for c in names if c not in covariates]
+        if missing:
+            raise SpecificationError(f"covariates= is missing the columns {missing}.")
+        columns = [
+            np.asarray(
+                covariates[c].to_numpy() if hasattr(covariates[c], "to_numpy") else covariates[c]
+            )
+            for c in names
+        ]
+        try:
+            x = np.column_stack([np.asarray(col, dtype=float) for col in columns])
+        except (TypeError, ValueError) as exc:
+            raise SpecificationError(
+                "covariates= must be numeric; code categorical covariates as dummy columns."
+            ) from exc
+    else:
+        try:
+            x = np.asarray(covariates, dtype=float)
+        except (TypeError, ValueError) as exc:
+            raise SpecificationError("covariates= must be numeric.") from exc
+        if x.ndim == 1 and len(names) == 1:
+            x = x[:, None]
+    if x.shape != (n, len(names)):
+        raise SpecificationError(
+            f"covariates= must have one row per response row and the columns {list(names)} "
+            f"(shape ({n}, {len(names)})), got {x.shape}."
+        )
+    if not np.isfinite(x).all():
+        raise SpecificationError(
+            "covariates= must be finite (no NaN or infinite values); persons with missing "
+            "covariates must be removed or imputed first."
+        )
+    return x
+
+
+def check_covariates_vary(x: np.ndarray, names: Sequence[str]) -> None:
+    """Raise when a covariate is constant: its coefficient would duplicate the intercept."""
+    constant = [name for name, col in zip(names, x.T, strict=True) if np.ptp(col) == 0.0]
+    if constant:
+        raise IdentificationError(
+            f"Latent-regression covariates {constant} are constant over the persons; their "
+            "coefficients are not identified next to the intercept (the latent mean)."
+        )
+
+
 def coerce_clusters(cluster: Any, n: int) -> tuple[np.ndarray, int] | None:
     """Return integer cluster codes (``(N,)``, ``0..G-1``) and ``G``, or ``None`` (§17.6).
 
@@ -318,20 +388,37 @@ def _unique_rows(keyed: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]
 
 
 def compress_patterns(
-    y: np.ndarray, group: np.ndarray, weights: np.ndarray | None = None
+    y: np.ndarray,
+    group: np.ndarray,
+    weights: np.ndarray | None = None,
+    covariates: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Return unique (group, pattern) rows, their groups, counts and each row's index (§4.1).
 
-    With ``weights``, a pattern's count is the sum of its rows' weights (§17.4).
+    With ``weights``, a pattern's count is the sum of its rows' weights (§17.4). With
+    ``covariates``, rows are merged only when their covariate rows are equal too (§34); the
+    covariates of each unique row are ``covariates[first]`` for any row of it (see
+    :func:`pattern_covariates`).
     """
-    keyed = np.column_stack([group, y])
+    columns = [group]
+    if covariates is not None:
+        _, cov_codes = np.unique(covariates, axis=0, return_inverse=True)
+        columns.append(cov_codes.reshape(-1))
+    keyed = np.column_stack([*columns, y])
     uniq, inverse, n_rows = _unique_rows(keyed)
     counts: np.ndarray = (
         n_rows.astype(float)
         if weights is None
         else np.bincount(inverse, weights=weights, minlength=uniq.shape[0]).astype(float)
     )
-    return uniq[:, 1:], uniq[:, 0], counts, inverse
+    return uniq[:, len(columns) :], uniq[:, 0], counts, inverse
+
+
+def pattern_covariates(covariates: np.ndarray, inverse: np.ndarray, n_rows: int) -> np.ndarray:
+    """``(n_rows, C)`` covariates of each unique pattern (padding rows 0; DESIGN.md §34)."""
+    out = np.zeros((n_rows, covariates.shape[1]))
+    out[inverse] = covariates
+    return out
 
 
 def pattern_bucket(n: int) -> int:
@@ -790,6 +877,11 @@ def build_table(model: Model, y: np.ndarray) -> pd.DataFrame:
             latent_rows = [
                 ("mean", latent.mean, latent.free_mean, -np.inf, np.inf),
                 ("var", latent.var, latent.free_var, 0.0, np.inf),
+                # Latent-regression coefficients start at 0 (DESIGN.md §34).
+                *(
+                    (beta, 0.0, True, -np.inf, np.inf)
+                    for beta in model.regression_parameter_names()
+                ),
             ]
             lat_model = "Normal"
         else:
@@ -913,6 +1005,8 @@ def model_parameter_schema(model: Model) -> pd.DataFrame:
         if not model.is_multidimensional:
             rows.append((group_name, LATENT_ITEM, "mean", "Normal", -np.inf, np.inf))
             rows.append((group_name, LATENT_ITEM, "var", "Normal", 0.0, np.inf))
+            for beta in model.regression_parameter_names():
+                rows.append((group_name, LATENT_ITEM, beta, "Normal", -np.inf, np.inf))
             continue
         for lat_param in model.latent_parameter_names():
             if lat_param.startswith("var_"):
@@ -1612,6 +1706,7 @@ class Prepared:
     weights: np.ndarray | None = None
     cluster: np.ndarray | None = None
     n_clusters: int | None = None
+    covariates: np.ndarray | None = None
 
 
 def prepare(
@@ -1623,23 +1718,33 @@ def prepare(
     table: pd.DataFrame | None,
     weights: Any = None,
     cluster: Any = None,
+    covariates: Any = None,
+    require_covariates: bool = True,
 ) -> Prepared:
     """Coerce data and build/validate the parameter table.
 
     With ``weights``, rows of weight 0 are dropped first, so they affect nothing (starting values,
     estimability checks, ``y``); the returned ``y``, ``group``, ``weights`` and ``cluster`` hold
     the remaining rows (DESIGN.md §17.4). ``cluster`` labels are coded ``0..G-1`` over the
-    remaining rows, and at least two clusters are required (§17.6).
+    remaining rows, and at least two clusters are required (§17.6). ``require_covariates=False``
+    lets a latent-regression model be prepared without covariates, for its parameter table only
+    (§34).
     """
     y = coerce_responses(data, model, item_names=item_names)
     codes, names = coerce_groups(group, model, y.shape[0])
     w = coerce_weights(weights, y.shape[0])
     clusters = coerce_clusters(cluster, y.shape[0])
+    x = (
+        coerce_covariates(covariates, model, y.shape[0])
+        if require_covariates or covariates is not None
+        else None
+    )
     cl = None if clusters is None else clusters[0]
     if w is not None:
         keep = w > 0
         y, codes, w = y[keep], codes[keep], w[keep]
         cl = None if cl is None else cl[keep]
+        x = None if x is None else x[keep]
         empty = [g for k, g in enumerate(names) if not np.any(codes == k)]
         if empty:
             raise SpecificationError(f"Groups whose weights are all zero: {empty}.")
@@ -1652,6 +1757,8 @@ def prepare(
             raise SpecificationError(
                 "cluster= needs at least two clusters (among the rows with a positive weight)."
             )
+    if x is not None:
+        check_covariates_vary(x, model.latent_regression)
     default = build_table(model, y)
     final = validate_table(default if table is None else table, default, model, y, codes)
     return Prepared(
@@ -1662,6 +1769,7 @@ def prepare(
         weights=w,
         cluster=cl,
         n_clusters=n_clusters,
+        covariates=x,
     )
 
 
@@ -1747,14 +1855,28 @@ def compile_problem(
     *,
     eh_weights: np.ndarray | None = None,
     weights: np.ndarray | None = None,
+    covariates: np.ndarray | None = None,
 ) -> Compiled:
     """Turn a validated table and responses into a :class:`CompiledProblem` (§5.2, §14.1–14.2).
 
-    ``weights`` are the rows' sampling weights (already validated; §17.4).
+    ``weights`` are the rows' sampling weights (already validated; §17.4); ``covariates`` the
+    rows' latent-regression covariates (already validated; §34).
     """
-    patterns, pat_groups, counts, inverse = compress_patterns(y, group, weights)
+    if model.has_latent_regression and covariates is None:
+        raise SpecificationError(
+            "Latent-regression models are supported by fit() and FitResult.score() only; this "
+            "function does not support them yet (DESIGN.md §34)."
+        )
+    patterns, pat_groups, counts, inverse = compress_patterns(y, group, weights, covariates)
     n_patterns = patterns.shape[0]
     patterns, pat_groups, counts = pad_patterns(patterns, pat_groups, counts)
+    pat_covariates = (
+        None
+        if covariates is None
+        else jnp.asarray(
+            pattern_covariates(covariates, inverse, patterns.shape[0]), dtype=jnp.float64
+        )
+    )
     n_free = int(table["free_id"].max()) + 1 if table["free"].any() else 0
     eta0 = np.zeros(n_free)
     prior_kind = np.zeros(n_free, dtype=np.int32)
@@ -1979,6 +2101,7 @@ def compile_problem(
             standardize_mean=False,
             standardize_var=False,
             davidian_degree=0,
+            n_covariates=len(model.latent_regression),
         )
     priors_block = PriorBlock(
         kind=jnp.asarray(prior_kind, dtype=jnp.int32),
@@ -1987,7 +2110,7 @@ def compile_problem(
     )
     blocks = (
         build_group_blocks(pat_groups[:n_patterns], n_groups, patterns.shape[0])
-        if n_groups >= GROUP_BLOCK_MIN_GROUPS and reduction is None
+        if n_groups >= GROUP_BLOCK_MIN_GROUPS and reduction is None and pat_covariates is None
         else None
     )
     problem = CompiledProblem(
@@ -2003,6 +2126,7 @@ def compile_problem(
         coupled=_coupled_blocks(family_free_index, slot_bounds),
         reduction=reduction,
         blocks=blocks,
+        covariates=pat_covariates,
     )
     if model.is_reduced and bool(
         np.any(np.asarray(latent.free_index)[:, : 2 * model.n_factors] >= 0)
