@@ -3504,6 +3504,36 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 5. **テスト。** `tests/test_progress.py`: 進捗の有無で推定値が同じこと、状態行と要約行が出ること（通常の EM、SQUAREM、
    EH の SQUAREM、DIF、平行分析）、表示器なしのコールバックが何もしないこと。
 
+## 38. Lagrange 乗数（スコア）検定（#183）
+
+1. **目的。** 制約を外すと適合がよくなるかを、制約したままの推定結果だけで検定する: 全項目の DIF の候補（群間の等値）、
+   Rasch 項目の自由な傾き、自由な当て推量。尤度比検定や Wald 検定と漸近的に同等だが、候補ごとに推定し直さない
+   （Rao, 1948; Glas, 1998, 1999）。
+2. **API。** `FitResult.lagrange(data, free, *, group=None, item_names=None, p_adjust="none")`（`flexpyirt.lagrange`）。
+   `free` は検定の並びで、各検定は行の名前か、まとめて検定する名前のリスト。名前はパラメタ表のすべての行（固定でも
+   自由でも）に付く: `item.param`、`latent.param`。多母集団では群が先頭（`parameter_row_labels`）。戻り値は検定ごとに
+   1 行: `parameters`、`X2`、`df`、`p`、`p_adjusted`（Holm / BH。DIF と同じ）。`data` は推定に使ったデータ。
+3. **解放**（`_release`）。固定の行は新しい `free_id` で自由にする。`free_id` を他の行と共有する自由な行（群間や項目間の
+   等値）には自分だけの新しい `free_id` を与える。すでに単独で自由な行はエラー。解放したパラメタは今の値から始まるので、
+   解放したモデルのパラメタ $\tilde{\boldsymbol\eta}$ は制約したモデルの推定値と同じ。
+4. **統計量。** スコア $\mathbf s=\nabla_\eta\log p(\mathbf y\mid\tilde\eta)$（事前分布があれば対数事後。`jax.grad`）と、
+   $\tilde\eta$ での解放したモデルの Oakes 情報量 $\mathbf I$（Oakes の恒等式はどの点でも成り立つので、そこでの観測情報量）で
+   $$LM=\mathbf s^\top\mathbf I^{-1}\mathbf s\sim\chi^2_{df},\qquad df=\text{解放した数}.$$
+   **スコア全体を使う。** 固定のパラメタを解放したときは、ほかのスコアは 0（制約したモデルの推定値がそれらを最大化する）
+   なので $LM=s_r^2[\mathbf I^{-1}]_{rr}$ になる。等値を分けたときはそうならない: まだ共有しているパラメタはほかの群の寄与
+   だけを持ち、そのスコアは解放したものの符号反転になる（V66 の DIF のケースで −13.77 と +13.77）。全体を使う形は
+   パラメタの付け替えに対して不変で、$d_A$ のスコアが 0 になる付け方 $(d_A,\ \delta=d_B-d_A)$ での解放分だけの形と一致する。
+5. **特異な情報量。** $\mathbf I$ が特異なら（識別できない解放。アンカーのない自由な潜在平均など）`X2` は NaN。
+6. **未対応。** `EmpiricalHistogram` と標本ウェイト（`SpecificationError`）。
+7. **mirt の `lagrange()`（V66）。** 2 つの点で誤っている。
+   - **違うモデルの情報量。** 情報量を `mirt(dat, model, sv = ...)` で、項目の型も制約も渡さずに求めるので、LSAT7 の
+     Rasch では、潜在分散を固定した 2PL の行列になる（$[\mathbf I^{-1}]_{11}$ が 0.0366 でなく 0.0289）。
+   - **解放分だけのスコア。** 解放したパラメタの勾配だけを使う（$g_r^\top[\mathbf I^{-1}]_{rr}g_r$）。
+   - **使わない写し。** `const = "none"` を、推定し直しに使わないパラメタ値の写しに設定する。
+   - **代わりの参照値。** mirt 自身の部品から正しく組み立てた統計量: 解放したモデルのすべての自由パラメタについての
+     mirt の対数尤度の Richardson 勾配（制約した組はまとめて動かす）と、そのモデルの mirt の Oakes 情報量（項目の型を
+     保ち、解放した行を `const = "none"` で推定し、1 つだけ残った組は外す）。
+
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
@@ -3534,6 +3564,9 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 - Chen, W.-H., & Thissen, D. (1997). Local dependence indexes for item pairs using item response theory. *Journal of Educational and Behavioral Statistics*, 22(3), 265–289.
 - Christensen, K. B., Makransky, G., & Horton, M. (2017). Critical values for Yen's Q3: Identification of local dependence in the Rasch model using residual correlations. *Applied Psychological Measurement*, 41(3), 178–194.
 - Cohen, J. (1960). A coefficient of agreement for nominal scales. *Educational and Psychological Measurement*, 20(1), 37–46.
+- Glas, C. A. W. (1998). Detection of differential item functioning using Lagrange multiplier tests. *Statistica Sinica*, 8(3), 647–667.
+- Glas, C. A. W. (1999). Modification indices for the 2-PL and the nominal response model. *Psychometrika*, 64(3), 273–294.
+- Rao, C. R. (1948). Large sample tests of statistical hypotheses concerning several parameters with applications to problems of estimation. *Mathematical Proceedings of the Cambridge Philosophical Society*, 44(1), 50–57.
 - von Davier, M. (2005). *A general diagnostic model applied to language testing data* (ETS Research Report RR-05-16). Educational Testing Service.
 - Devroye, L. (1986). *Non-Uniform Random Variate Generation*. Springer.
 - Drasgow, F., & Lissak, R. I. (1983). Modified parallel analysis: A procedure for examining the latent dimensionality of dichotomously scored item responses. *Journal of Applied Psychology*, 68(3), 363–373.
