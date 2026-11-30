@@ -17,14 +17,14 @@ The citation metadata is kept in [`CITATION.cff`](../CITATION.cff) in the reposi
 
 APA style, with the version you used in place of `X.Y.Z`:
 
-> takuizum. (2026). *flexpyirt: Item response theory estimation in Python, built on JAX*
+> Itamiya, T. (2026). *flexpyirt: Item response theory estimation in Python, built on JAX*
 > (Version X.Y.Z) [Computer software]. https://github.com/takuizum/flexpyirt
 
 BibTeX:
 
 ```bibtex
 @software{flexpyirt,
-  author  = {takuizum},
+  author  = {Itamiya, Takumi},
   title   = {{flexpyirt}: Item response theory estimation in {Python}, built on {JAX}},
   year    = {2026},
   version = {X.Y.Z},

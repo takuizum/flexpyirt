@@ -14,7 +14,9 @@ abstract: >-
   latent densities, item and model fit, DIF, scale linking and IRT equating. Every supported
   feature is checked numerically against the R package mirt.
 authors:
-  - alias: takuizum
+  - given-names: Takumi
+    family-names: Itamiya
+    alias: takuizum
 repository-code: "https://github.com/takuizum/flexpyirt"
 url: "https://takuizum.github.io/flexpyirt/"
 license: MIT

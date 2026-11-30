@@ -16,14 +16,14 @@ python -c "import flexpyirt; print(flexpyirt.__version__)"
 
 APA 形式（`X.Y.Z` は使った版に置き換える）:
 
-> takuizum. (2026). *flexpyirt: Item response theory estimation in Python, built on JAX*
+> Itamiya, T. (2026). *flexpyirt: Item response theory estimation in Python, built on JAX*
 > (Version X.Y.Z) [Computer software]. https://github.com/takuizum/flexpyirt
 
 BibTeX:
 
 ```bibtex
 @software{flexpyirt,
-  author  = {takuizum},
+  author  = {Itamiya, Takumi},
   title   = {{flexpyirt}: Item response theory estimation in {Python}, built on {JAX}},
   year    = {2026},
   version = {X.Y.Z},
