@@ -80,8 +80,8 @@ def test_polytomous_items_accepted(item_model: object) -> None:
 @pytest.mark.parametrize(
     ("build", "match"),
     [
-        (lambda: _model(1), "2 to 5 factors"),
-        (lambda: _model(6), "2 to 5 factors"),
+        (lambda: _model(1), "2 to 9 factors"),
+        (lambda: _model(10), "2 to 9 factors"),
         (lambda: _model(True), "integer"),  # type: ignore[arg-type]
         (lambda: Model.uniform(TwoPL(), items=ITEMS[:3]).with_exploratory_factors(3), "at least 4"),
         (lambda: _model(3, anchors=["i1"]), "2 distinct items"),
@@ -213,3 +213,146 @@ def test_json_round_trip() -> None:
     payload["model"]["factors"][1]["items"] = ITEMS
     with pytest.raises(SpecificationError, match="echelon"):
         FitResult.from_json(json.dumps(payload))
+
+
+# ---- reflection, loadings and rotated results (DESIGN.md §41.2, §41.6, §41.7) ---------------
+
+
+def test_reflection_makes_column_sums_positive() -> None:
+    from flexpyirt.fit import _reflect_exploratory, _slope_matrix
+
+    data, _ = _two_factor_data()
+    model = _model(2)
+    table = build_table(model, data.to_numpy())
+    table["free_id"] = -1
+    free = table["free"].to_numpy(dtype=bool)
+    table.loc[free, "free_id"] = np.arange(int(free.sum()))
+    eta = table.loc[free, "value"].to_numpy(dtype=float)
+    slopes = table.loc[free, "param"].to_numpy() == "a2"
+    flipped = np.where(slopes, -eta, eta)
+    assert _slope_matrix(flipped, table, model)[:, 1].sum() < 0
+    out = _reflect_exploratory(flipped, table, model)
+    np.testing.assert_array_equal(out, eta)
+
+
+@pytest.mark.slow
+def test_loadings_identities() -> None:
+    res = _fit()
+    none = res.loadings(rotation="none")
+    a = res.items[["a1", "a2"]].to_numpy(dtype=float) / 1.702
+    expected = a / np.sqrt(1.0 + (a**2).sum(axis=1, keepdims=True))
+    np.testing.assert_allclose(none.pattern.to_numpy(), expected, atol=1e-12)
+    assert none.rotation is None
+    for rotation in ("oblimin", "varimax", "geomin", "promax"):
+        lo = res.loadings(rotation=rotation)
+        np.testing.assert_allclose(lo.communality.to_numpy(), none.communality.to_numpy())
+        np.testing.assert_allclose(
+            lo.structure.to_numpy(), lo.pattern.to_numpy() @ lo.phi.to_numpy(), atol=1e-12
+        )
+        # Communality from the rotated pattern and Phi: h2 = diag(L Phi L^T).
+        h2 = np.einsum("jm,mk,jk->j", lo.pattern, lo.phi, lo.pattern)
+        np.testing.assert_allclose(h2, none.communality.to_numpy(), atol=1e-10)
+    summary = res.summary(rotation="varimax")
+    assert "Standardized loadings (rotation: varimax)" in summary
+    assert "Anchor items:   i7 (exploratory)" in summary
+
+
+@pytest.mark.slow
+def test_rotated_result_is_the_same_model() -> None:
+    res = _fit()
+    data, _ = _two_factor_data()
+    rotated = res.rotate("oblimin")
+    assert rotated.loglik == res.loglik
+    assert rotated.n_params == res.n_params
+    assert rotated.aic == res.aic
+    lo = res.loadings(rotation="oblimin")
+    # Same likelihood at the rotated parameters (recomputed on the data).
+    eap = res.score(data.iloc[:20], method="EAP")[["theta_F1", "theta_F2"]].to_numpy()
+    eap_rot = rotated.score(data.iloc[:20], method="EAP")[["theta_F1", "theta_F2"]].to_numpy()
+    np.testing.assert_allclose(eap_rot, eap @ lo.rotation.rotation_matrix, atol=1e-8)  # type: ignore[union-attr]
+    assert rotated.latent["cor_12"].iloc[0] == pytest.approx(lo.phi.iloc[0, 1])
+    assert "Rotation:       oblimin (oblique)" in rotated.summary()
+    for call in (
+        lambda: rotated.to_json(),
+        lambda: rotated.lagrange(data, free=["i0.a1"]),
+        lambda: rotated.rotate("varimax"),
+        lambda: rotated.loadings(),
+    ):
+        with pytest.raises(SpecificationError, match="rotated"):
+            call()
+
+
+def test_rotation_needs_an_exploratory_fit() -> None:
+    data, _ = _two_factor_data()
+    conf = fit(
+        Model.uniform(TwoPL(), items=ITEMS).with_factors({"x": ITEMS[:4], "y": ITEMS[4:]}),
+        data,
+        method=BAEM(tol=1e-3),
+        se=None,
+    )
+    with pytest.raises(SpecificationError, match="exploratory"):
+        conf.loadings()
+    with pytest.raises(SpecificationError, match="exploratory"):
+        conf.rotate()
+    with pytest.raises(SpecificationError, match="exploratory"):
+        conf.summary(rotation="oblimin")
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("rotation", ["oblimin", "varimax", "geomin", "promax"])
+def test_rotated_standard_errors_match_finite_differences(rotation: str) -> None:
+    """Implicit differentiation against central differences of the whole rotation."""
+    from flexpyirt import rotate
+    from flexpyirt._exploratory import standardized_loadings
+
+    res = _fit()
+    lo = res.loadings(rotation=rotation, se=True)
+    assert lo.pattern_se is not None
+    params = res.parameters
+    slope_rows = params[params["param"].isin(["a1", "a2"]) & params["free"]]
+    ids = slope_rows["free_id"].to_numpy(dtype=int)
+    eta = np.asarray(res._eta, dtype=float)
+    cols = {name: j for j, name in enumerate(ITEMS)}
+    pos = [
+        (cols[i], int(p[1:]) - 1)
+        for i, p in zip(slope_rows["item"], slope_rows["param"], strict=True)
+    ]
+    t_hat = lo.rotation.rotation_matrix  # type: ignore[union-attr]
+
+    def rotated(e: np.ndarray) -> np.ndarray:
+        slopes = np.zeros((len(ITEMS), 2))
+        for (j, m), k in zip(pos, ids, strict=True):
+            slopes[j, m] = e[k]
+        out = rotate(standardized_loadings(slopes), method=rotation, tol=1e-12)  # type: ignore[arg-type]
+        # Follow the same solution: align each column with the estimate's.
+        lam = out.loadings.to_numpy()
+        sign = np.sign((lam * lo.pattern.to_numpy()).sum(axis=0))
+        phi = out.phi.to_numpy() * np.outer(sign, sign)
+        return np.concatenate([(lam * sign).ravel(), phi[np.triu_indices(2, 1)]])
+
+    h = 1e-5
+    jac = np.zeros((rotated(eta).shape[0], eta.shape[0]))
+    for k in ids:
+        step = np.zeros_like(eta)
+        step[k] = h
+        jac[:, k] = (rotated(eta + step) - rotated(eta - step)) / (2 * h)
+    assert res.vcov is not None
+    se = np.sqrt(np.diag(jac @ res.vcov @ jac.T))
+    np.testing.assert_allclose(lo.pattern_se.to_numpy().ravel(), se[:16], rtol=1e-4, atol=1e-7)
+    if lo.phi_se is not None:
+        assert lo.phi_se.iloc[0, 1] == pytest.approx(se[16], rel=1e-4)
+    del t_hat
+
+
+@pytest.mark.slow
+def test_rotated_standard_errors_do_not_depend_on_the_anchors() -> None:
+    a = _fit().loadings(rotation="oblimin", se=True)
+    b = _fit(("i2",)).loadings(rotation="oblimin", se=True)
+    assert a.pattern_se is not None and b.pattern_se is not None
+    # The rotated factors may come out in another order (rotation does not fix the order).
+    order = np.argmax(np.abs(a.pattern.to_numpy().T @ b.pattern.to_numpy()), axis=1)
+    assert sorted(order) == [0, 1]
+    np.testing.assert_allclose(a.pattern.to_numpy(), b.pattern.to_numpy()[:, order], atol=2e-4)
+    np.testing.assert_allclose(
+        a.pattern_se.to_numpy(), b.pattern_se.to_numpy()[:, order], rtol=2e-2
+    )

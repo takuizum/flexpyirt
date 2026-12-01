@@ -28,6 +28,7 @@ from flexpyctt.item_analysis import (
 )
 
 from flexpyirt import errors
+from flexpyirt._exploratory import Loadings
 from flexpyirt.bootstrap import BootstrapResult
 from flexpyirt.cache import enable_compilation_cache
 from flexpyirt.classification import ClassificationResult, classification_accuracy
@@ -85,6 +86,7 @@ from flexpyirt.priors import BetaPrior, LogitNormalPrior, LogNormalPrior, Normal
 from flexpyirt.projection import project
 from flexpyirt.quadrature import Quadrature
 from flexpyirt.result import FitResult
+from flexpyirt.rotation import Rotation, rotate
 from flexpyirt.screening import (
     CommonItemScreeningResult,
     screen_common_items,
@@ -125,6 +127,7 @@ __all__ = [
     "IRTEquatingResult",
     "JSIResult",
     "LinkResult",
+    "Loadings",
     "LocalDependenceResult",
     "LogNormalPrior",
     "LogitNormalPrior",
@@ -140,6 +143,7 @@ __all__ = [
     "PolychoricResult",
     "Quadrature",
     "Rasch",
+    "Rotation",
     "SimulatedData",
     "ThreePL",
     "TwoPL",
@@ -181,6 +185,7 @@ __all__ = [
     "polychoric",
     "project",
     "reliability",
+    "rotate",
     "scale_table",
     "score_distribution",
     "score_responses",

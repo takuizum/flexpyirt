@@ -48,6 +48,7 @@ from flexpyirt.quadrature import MAX_FACTORS, Quadrature
 
 if TYPE_CHECKING:
     from flexpyirt._dif import DIFScheme, DIFTest, PAdjust
+    from flexpyirt._exploratory import Loadings
     from flexpyirt.bootstrap import BootstrapResult
     from flexpyirt.dimensionality import JSIMethod, JSIResult, LocalDependenceResult
     from flexpyirt.model import Model
@@ -370,6 +371,7 @@ class FitResult:
     _n_warmup_iter: int = field(default=0, repr=False)
     _item_design: pd.DataFrame | None = field(default=None, repr=False)
     _design_vcov: np.ndarray | None = field(default=None, repr=False)
+    _rotation: Any = field(default=None, repr=False)
 
     @property
     def starts(self) -> pd.DataFrame | None:
@@ -409,6 +411,10 @@ class FitResult:
         With an item design (DESIGN.md §39) the design coefficients count; the item parameters
         they determine do not.
         """
+        if self._rotation is not None:
+            # A rotated result fixes the slopes in its table; it has the parameters of the fit
+            # it was rotated from (DESIGN.md §41.7).
+            return int(self._rotation.n_params)
         n_design = 0 if self._item_design is None else len(self._item_design)
         return (
             int(self._eta.shape[0])
@@ -438,6 +444,86 @@ class FitResult:
     def _is_weighted(self) -> bool:
         """Whether the model was fitted with sampling weights (DESIGN.md §17.4)."""
         return self._sum_weights is not None
+
+    def _require_unrotated(self, what: str) -> None:
+        """Raise for methods that refit or need an identified parameterization (§41.7)."""
+        if self._rotation is not None:
+            raise SpecificationError(
+                f"{what} is not available for a rotated result (FitResult.rotate()); call it "
+                "on the unrotated exploratory fit."
+            )
+
+    # ---- exploratory models (DESIGN.md §41) -------------------------------------------------
+
+    def loadings(
+        self,
+        *,
+        rotation: str = "oblimin",
+        se: bool = False,
+        **options: Any,
+    ) -> Loadings:
+        r"""Return the standardized loadings of an exploratory fit, rotated (DESIGN.md §41.6).
+
+        The unrotated standardized loadings are
+        :math:`\boldsymbol\lambda_j=(\mathbf a_j/1.702)/\sqrt{1+\lVert\mathbf a_j/1.702
+        \rVert^2}` (as mirt's ``summary()``); they are rotated by :func:`flexpyirt.rotate`.
+
+        Parameters
+        ----------
+        rotation : str, default "oblimin"
+            A method of :func:`flexpyirt.rotate`, or ``"none"`` for the unrotated loadings.
+            mirt: ``summary(fit, rotate = )``.
+        se : bool, default False
+            Add delta-method standard errors of the pattern loadings and factor correlations
+            (implicit differentiation of the rotation; needs a fit with a covariance matrix).
+        **options
+            Passed to :func:`flexpyirt.rotate` (``oblique``, ``gamma``, ``delta``, ``kappa``,
+            ``target``, ``normalize``, ``n_starts``, ``key``, ``tol``, ``max_iter``).
+
+        Returns
+        -------
+        Loadings
+
+        Raises
+        ------
+        SpecificationError
+            For a confirmatory or an already rotated fit, or invalid rotation options.
+        """
+        from flexpyirt._exploratory import loadings_of
+
+        return loadings_of(self, rotation, se=se, options=options)
+
+    def rotate(self, rotation: str = "oblimin", *, se: bool = True, **options: Any) -> FitResult:
+        r"""Return the equivalent rotated model of an exploratory fit (DESIGN.md §41.7).
+
+        With the rotation :math:`\mathbf T` of :meth:`loadings` and
+        :math:`\boldsymbol\theta^*=\mathbf T^\top\boldsymbol\theta`, the rotated model has
+        slopes :math:`\mathbf A^*=\mathbf A\mathbf T^{-\top}` (oblique) or
+        :math:`\mathbf A\mathbf T` (orthogonal), the same intercepts and the latent
+        distribution :math:`N(\mathbf 0,\boldsymbol\Phi)`; its likelihood is the same.
+        Scores, information, item fit, plots and simulation then refer to the rotated factors
+        (mirt: ``coef(fit, rotate = )``, ``fscores(fit, rotate = )``). The slopes and
+        :math:`\boldsymbol\Phi` are fixed in the parameter table; with ``se=True`` their
+        ``se`` column holds delta-method standard errors. ``bootstrap()``, ``profile_ci()``,
+        ``lagrange()`` and ``to_json()`` raise on the rotated result: use the unrotated fit.
+
+        Parameters
+        ----------
+        rotation : str, default "oblimin"
+            A method of :func:`flexpyirt.rotate`.
+        se : bool, default True
+            Compute delta-method standard errors of the rotated slopes and correlations (when
+            the fit has a covariance matrix).
+        **options
+            Passed to :func:`flexpyirt.rotate`.
+
+        Returns
+        -------
+        FitResult
+        """
+        from flexpyirt._exploratory import rotated_fit
+
+        return rotated_fit(self, rotation, se=se, options=options)
 
     def _require_unweighted(self, what: str) -> None:
         """Raise for a fit with sampling weights (statistics not validated under weights)."""
@@ -776,6 +862,23 @@ class FitResult:
                 f"method={method!r} is not supported for bifactor and two-tier models yet; use "
                 "method='EAP' (DESIGN.md §17.1, §17.2)."
             )
+        if self._quadrature.kind == "adaptive_qmc":
+            if method != "EAP":
+                raise SpecificationError(
+                    f"method={method!r} is not available for a fit with adaptive QMC quadrature; "
+                    "use method='EAP' (per-pattern adaptive nodes; DESIGN.md §41.11)."
+                )
+            from flexpyirt._adaptive import adaptive_eap
+
+            y_ad = coerce_responses(data, self._model, item_names=item_names)
+            mean_ad, sd_ad = adaptive_eap(self, y_ad)
+            index_ad = data.index if isinstance(data, pd.DataFrame) else None
+            cols_ad: dict[str, np.ndarray] = {}
+            for i, f in enumerate(self._model.factor_names):
+                cols_ad[f"theta_{f}"] = mean_ad[:, i]
+            for i, f in enumerate(self._model.factor_names):
+                cols_ad[f"se_{f}"] = sd_ad[:, i]
+            return pd.DataFrame(cols_ad, index=index_ad)
         y = coerce_responses(data, self._model, item_names=item_names)
         codes, _ = coerce_groups(group, self._model, y.shape[0], require_all=False)
         x = coerce_covariates(covariates, self._model, y.shape[0])
@@ -1452,6 +1555,7 @@ class FitResult:
         distribution and :math:`p`-value (Efron & Tibshirani, 1993; Tollenaar & Mooijaart,
         2003). ``statistic(fit, data)`` gets each replicate's fit and responses.
         """
+        self._require_unrotated("bootstrap()")
         from flexpyirt.bootstrap import bootstrap
 
         return bootstrap(
@@ -1564,6 +1668,7 @@ class FitResult:
             For unknown parameters, an invalid ``level``, data that are not the fitting data, an
             ``EmpiricalHistogram`` latent distribution or sampling weights.
         """
+        self._require_unrotated("profile_ci()")
         from flexpyirt.inference import profile_ci
 
         return profile_ci(
@@ -1618,6 +1723,7 @@ class FitResult:
             Unknown names, a parameter that is already free on its own, data that are not the
             fitting data, an ``EmpiricalHistogram`` latent distribution or sampling weights.
         """
+        self._require_unrotated("lagrange()")
         from flexpyirt.lagrange import lagrange
 
         return lagrange(self, data, free, group=group, item_names=item_names, p_adjust=p_adjust)
@@ -2148,18 +2254,23 @@ class FitResult:
             )
         return f"{len(fnames)} ({', '.join(fnames)})"
 
-    def summary(self, *, digits: int = 4) -> str:
+    def summary(self, *, digits: int = 4, rotation: str | None = None) -> str:
         """Return a readable plain-text summary of the fitted model.
 
         Includes the model specification, sample/item/parameter counts, groups, convergence and
         EM evaluation counts, log-likelihood, log-posterior, AIC and BIC (with a note when priors
         are active), the latent distribution table, and the item parameter table with standard
-        errors (including delta-method ``b_se`` / ``bk_se`` for unidimensional models).
+        errors (including delta-method ``b_se`` / ``bk_se`` for unidimensional models). For an
+        exploratory fit it ends with the rotated standardized loadings, communalities and factor
+        correlations (DESIGN.md §41.7).
 
         Parameters
         ----------
         digits : int, default 4
             Number of decimal places for floating-point values.
+        rotation : str, optional
+            Rotation of the loadings of an exploratory fit (default ``"oblimin"``, as mirt's
+            ``summary()``; ``"none"`` for the unrotated loadings). Only for exploratory fits.
 
         Returns
         -------
@@ -2167,6 +2278,9 @@ class FitResult:
         """
         if isinstance(digits, bool) or not isinstance(digits, int) or digits < 0:
             raise SpecificationError(f"digits must be a non-negative integer, got {digits!r}.")
+        exploratory = self._model.exploratory and self._rotation is None
+        if rotation is not None and not exploratory:
+            raise SpecificationError("summary(rotation=) is only for unrotated exploratory fits.")
         est_kind = "MAP, priors active" if self._has_priors else "MMLE"
         se_label = self._se_label()
         quad_label = self._quadrature_label()
@@ -2193,6 +2307,19 @@ class FitResult:
             f"Convergence:    {self._convergence_label()}",
             f"SE method:      {se_label}",
             f"Quadrature:     {quad_label}",
+            *(
+                [
+                    f"Rotation:       {self._rotation.rotation.method} "
+                    f"({'oblique' if self._rotation.rotation.oblique else 'orthogonal'})"
+                ]
+                if self._rotation is not None
+                else []
+            ),
+            *(
+                [f"Anchor items:   {', '.join(self._model.anchor_items)} (exploratory)"]
+                if exploratory
+                else []
+            ),
             "",
             "Fit statistics",
             "--------------",
@@ -2244,6 +2371,24 @@ class FitResult:
                 items_str,
             ]
         )
+        if exploratory:
+            rot = "oblimin" if rotation is None else rotation
+            lo = self.loadings(rotation=rot)
+            table = lo.pattern.copy()
+            table["h2"] = lo.communality
+            title = f"Standardized loadings (rotation: {rot})"
+            lines.extend(
+                [
+                    "",
+                    title,
+                    "-" * len(title),
+                    table.to_string(float_format=_fmt),
+                    "",
+                    "Factor correlations",
+                    "-------------------",
+                    lo.phi.to_string(float_format=_fmt),
+                ]
+            )
         return "\n".join(lines)
 
     def _repr_html_(self) -> str:
@@ -2352,6 +2497,7 @@ class FitResult:
         SpecificationError
             If ``indent`` is invalid or the result contains an unregistered model/prior type.
         """
+        self._require_unrotated("to_json()")
         return dump_fit_result(self, path=path, indent=indent)
 
     @classmethod
