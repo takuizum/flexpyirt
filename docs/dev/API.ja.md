@@ -203,13 +203,15 @@ NumPy / SciPy 版（DESIGN.md §16.18）。
 | `dif_screen`, `dif_effect_sizes` | 関数 | 1 次元の多母集団モデルの DIF の分析手順: アンカーの純化つきの全項目のスクリーニング（`strategy="all_others"` / `"sequential_free"` / `"sequential_constrain"`、尤度比検定または Wald 検定。`table`・`history`・`flagged_items`・`anchor_items`・最終モデル `fit` を持つ `DIFScreenResult` を返す）と効果量（期待得点の符号つき・符号なしの差、ESSD、RMSD、テストの行）。`FitResult.dif(..., test="wald")` で Wald 検定（DESIGN §16.22） |
 | `project` | 関数 | 射影 IRT: 双因子・2 層・確認的モデルの 1 つの因子への 1 次元 `FitResult`（`method="MML"`、`"logistic_kernel"`、`"normal_ogive"`。DESIGN.md §32） |
 | `link` | 関数 | 微分可能な IRT 尺度リンキング（Haebara・Stocking–Lord の非対称・対称版。多次元モデルでは `transformation=` で対角・直交・斜交の $\mathbf A$ を選ぶ）。`LinkResult` を返す |
-| `LinkResult` | クラス | 尺度リンキング結果（`A`, `B`, `A_se`, `B_se`, `vcov`, `criterion`, `transformation`, `items`, `transform_theta`, `summary`） |
+| `LinkResult` | クラス | 尺度リンキング結果（`A`, `B`, `A_se`, `B_se`, `vcov`, `criterion`, `transformation`, `items`, `transform_theta`, `inverse`, `summary`） |
+| `link_chain` | 関数 | 連続するリンクを 1 つにまとめる。標準誤差は全フォームについて |
+| `link_multiple` | 関数 | 複数フォームの同時リンキング（多重等化係数: Haebara、Stocking–Lord、平均-平均、平均-幾何平均）。`MultipleLinkResult`（`links`, `constants`, `vcov`, `between`, `summary`）を返す |
 | `screen_common_items` | 関数 | リンキングの共通項目の点検と項目パラメータドリフト（頑健 z・変位・期待得点の RMSD。`link()` による反復的な純化）。`CommonItemScreeningResult` を返す |
 | `CommonItemScreeningResult` | クラス | 点検の結果（`table`, `link`, `initial_link`, `kept_items`, `removed_items`, `history`, `flagged_items`, `summary`） |
 | `stack_screening_tables` | 関数 | 複数の実施回の点検の表を `administration` 列を付けて積む |
 | `irt_equate` | 関数 | 同じ尺度上の（または `LinkResult` を介した）新フォームの合計得点を旧フォームへ IRT 真値等化・観測得点等化する。`IRTEquatingResult`（`table`, `new_distribution`, `old_distribution`, `summary`）を返す |
 | `score_distribution` | 関数 | フォーム（項目・群）の推定母集団におけるモデル上の合計得点分布 |
-| `scale_table` | 関数 | 素点-尺度得点変換表: 合計得点ごとの $\theta$（真値または EAPsum）、その SE、切って丸めた線形の尺度得点 |
+| `scale_table` | 関数 | 素点-尺度得点変換表: 合計得点ごとの $\theta$（真値または EAPsum）、その SE、切って丸めた線形の尺度得点。`link=` でリンクの目標の尺度上に、`se=True` で変換そのものの SE を加える |
 | `polychoric` | 関数 | ポリコリック・テトラコリック相関行列（2 段階の最尤法、平滑化）。`PolychoricResult` を返す |
 | `parallel_analysis`, `velicer_map`, `empirical_kaiser` | 関数 | 次元数の診断。`ParallelAnalysisResult`, `MAPResult`, `EmpiricalKaiserResult`（`n_factors` を持つ frozen dataclass）を返す |
 | `comparison_data` | 関数 | 比較データ法（Ruscio & Roche, 2012）。`ComparisonDataResult` を返す |

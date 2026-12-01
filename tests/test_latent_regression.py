@@ -194,10 +194,10 @@ def test_json_round_trip(tmp_path: Path) -> None:
     ("builder", "message"),
     [
         (
-            lambda m: m.with_groups(a=Normal.standard(), b=Normal.free()).with_latent_regression(
-                ["x1"]
-            ),
-            "multiple-group",
+            lambda m: m.with_groups(
+                a=EmpiricalHistogram(), b=EmpiricalHistogram()
+            ).with_latent_regression(["x1"]),
+            "every group",
         ),
         (lambda m: m.with_latent(EmpiricalHistogram()).with_latent_regression(["x1"]), "Normal"),
         (
@@ -248,3 +248,114 @@ def test_functions_without_support_raise() -> None:
         res.item_fit(y)
     with pytest.raises(SpecificationError, match="latent-regression"):
         irt_equate(res, res)
+
+
+# --- Multiple groups (DESIGN.md §34.11) ------------------------------------------------------
+
+
+@cache
+def _group_data() -> tuple[pd.DataFrame, np.ndarray, pd.DataFrame]:
+    y, cov = _data()
+    group = np.where(np.arange(len(y)) % 2 == 0, "A", "B")
+    return y, group, cov
+
+
+def _group_spec(focal: Normal) -> Model:
+    return (
+        Model.uniform(TwoPL(), items=ITEMS)
+        .with_groups(A=Normal.standard(), B=focal)
+        .equal_across_groups(items=None)
+        .with_latent_regression(["x1", "x2"])
+    )
+
+
+def test_groups_share_the_coefficients_by_default() -> None:
+    y, group, _ = _group_data()
+    table = _group_spec(Normal.free()).parameter_table(y, group=group)
+    lat = table[table["item"] == "__latent__"]
+    beta = lat[lat["param"].str.startswith("beta_")]
+    assert beta.groupby("param")["free_id"].nunique().eq(1).all()
+    assert len(beta) == 4
+    means = lat[lat["param"] == "mean"].set_index("group")["free_id"]
+    assert means["A"] == -1 and means["B"] >= 0
+
+
+def test_two_groups_equal_one_group_with_a_dummy() -> None:
+    # With B's variance fixed at 1, the two-group model with shared coefficients is the
+    # single-group model with the dummy of B as a covariate (its coefficient is B's mean).
+    y, group, cov = _group_data()
+    method = BAEM(tol=1e-10, max_iter=5000)
+    res = fit(
+        _group_spec(Normal(free_mean=True)),
+        y,
+        group=group,
+        covariates=cov,
+        quadrature=QUAD,
+        method=method,
+        se=None,
+    )
+    dummy = cov.assign(gB=(group == "B").astype(float))
+    single = fit(
+        Model.uniform(TwoPL(), items=ITEMS).with_latent_regression(["gB", "x1", "x2"]),
+        y,
+        covariates=dummy,
+        quadrature=QUAD,
+        method=method,
+        se=None,
+    )
+    assert res.loglik == pytest.approx(single.loglik, rel=1e-10)
+    lat = res.latent.set_index("group")
+    one = single.latent.iloc[0]
+    assert lat.loc["B", "mean"] == pytest.approx(one["beta_gB"], abs=1e-6)
+    for cov_name in ("x1", "x2"):
+        assert lat.loc["A", f"beta_{cov_name}"] == pytest.approx(one[f"beta_{cov_name}"], abs=1e-6)
+    np.testing.assert_allclose(
+        res.items.loc[res.items["group"] == "A", ["a", "d"]].to_numpy(),
+        single.items[["a", "d"]].to_numpy(),
+        atol=1e-6,
+    )
+    eap = res.score(y, group=group, covariates=cov)
+    np.testing.assert_allclose(eap, single.score(y, covariates=dummy), atol=1e-7)
+
+
+@pytest.mark.slow
+def test_groups_oakes_equals_hessian() -> None:
+    y, group, cov = _group_data()
+    spec = _group_spec(Normal.free())
+    prep = prepare(spec, y, group=group, item_names=None, table=None, covariates=cov)
+    comp = compile_problem(spec, prep.y, prep.group, prep.table, QUAD, covariates=prep.covariates)
+    res = fit(spec, y, group=group, covariates=cov, quadrature=QUAD, method=BAEM(tol=1e-8))
+    eta = jnp.asarray(res._eta)
+    oakes = np.asarray(information_oakes(comp.problem, eta))
+    hess = np.asarray(information_hessian(comp.problem, eta))
+    np.testing.assert_allclose(oakes, hess, rtol=1e-6, atol=1e-6)
+    assert np.all(np.diff(res.history["loglik"].to_numpy()) >= -1e-8)
+
+
+def test_group_specific_coefficients_from_the_table() -> None:
+    y, group, cov = _group_data()
+    spec = _group_spec(Normal(free_mean=True))
+    table = spec.parameter_table(y, group=group)
+    b_beta = (table["group"] == "B") & table["param"].str.startswith("beta_")
+    table.loc[b_beta, "free_id"] = -1
+    res = fit(spec, y, group=group, covariates=cov, table=table, quadrature=QUAD, se=None)
+    lat = res.latent.set_index("group")
+    assert lat.loc["A", "beta_x1"] != pytest.approx(lat.loc["B", "beta_x1"], abs=1e-6)
+
+
+def test_groups_identification_and_family_errors() -> None:
+    y, group, cov = _group_data()
+    # A covariate that is constant within each group duplicates B's free mean.
+    within = cov.assign(x2=(group == "B").astype(float))
+    with pytest.raises(IdentificationError, match="not identified"):
+        fit(_group_spec(Normal.free()), y, group=group, covariates=within)
+    # With B's mean fixed, the same covariate is identified.
+    prep = prepare(
+        _group_spec(Normal(free_var=True)),
+        y,
+        group=group,
+        item_names=None,
+        table=None,
+        covariates=within,
+    )
+    assert prep.covariates is not None

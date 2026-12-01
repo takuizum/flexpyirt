@@ -137,6 +137,12 @@ class LatentBlock:
         regression). With :math:`C>0` the ``Normal`` parameters of a group are
         ``(mean, var, beta_1..C)``: the intercept, the residual variance and the coefficients of
         :math:`\theta_i\sim N(\mu+\mathbf x_i^\top\boldsymbol\beta,\sigma^2)` (DESIGN.md §34).
+    regression_slots : (S,) int32 or None
+        Distinct positions in ``eta`` of the free latent parameters of a latent regression (every
+        group's ``mean``, ``var`` and ``beta_*``, shared slots once), which the latent M-step
+        solves jointly (§34.11); ``None`` without a latent regression.
+    regression_lower, regression_upper : (S,) float or None
+        Bounds of those slots.
     """
 
     fixed_values: Array
@@ -151,6 +157,9 @@ class LatentBlock:
     davidian_degree: int = field(default=0, metadata={"static": True})
     mixture_components: int = field(default=0, metadata={"static": True})
     n_covariates: int = field(default=0, metadata={"static": True})
+    regression_slots: Array | None = None
+    regression_lower: Array | None = None
+    regression_upper: Array | None = None
 
 
 @jax.tree_util.register_dataclass
@@ -507,17 +516,36 @@ def _encode(fam: FamilyBlock, y_f: Array, dtype: Any) -> Array:
     return oh[..., 1:] if fam.complete else oh
 
 
+LOG_PROB_FLOOR = -1e4
+r"""Floor of the E-step's item log-probabilities (issue #193, DESIGN.md §4.2).
+
+The complete-family split adds :math:`\sum_j\log P_{j0}` and :math:`\log P_{jk}-\log P_{j0}`;
+at extreme parameters both reach :math:`\pm10^{26}` and cancel catastrophically in float64. With
+:math:`\log P` clamped at :math:`-10^4` the terms stay below :math:`10^4` in magnitude (rounding
+error about :math:`J\cdot10^4\varepsilon`). A probability below :math:`e^{-10^4}` is 0 in float64
+anyway, so ordinary models are unchanged."""
+
+RANK_D_MAX_LOGIT = 1e3
+r"""Largest :math:`|\mathbf a_j^\top\boldsymbol\theta_q+d_{jk}|` on the grid for the rank-``D``
+split (issue #193). Beyond it the family takes the general split with the floored
+log-probabilities; within it :math:`\log P\ge-10^3-\log K>` :data:`LOG_PROB_FLOOR`, so the
+floor is inactive and both splits are the same function."""
+
+
 class _ItemTables(NamedTuple):
     r"""Item tables of the pattern contraction at one ``eta`` (DESIGN.md §4.2).
 
-    ``log_probs``: per family, ``(G, J_f, Q, K_f)`` :math:`\log P_{gjqk}`; ``offset``: ``(G, Q)``
-    :math:`\sum_j\log P_{gj0q}` over the items of complete families; ``coefficients``: per
-    family, ``(G, J_f, K_f - 1, D + 1)`` coefficients of the rank-``D`` split, or ``None``.
+    ``log_probs``: per family, ``(G, J_f, Q, K_f)`` :math:`\log P_{gjqk}` floored at
+    :data:`LOG_PROB_FLOOR`; ``offset``: ``(G, Q)`` :math:`\sum_j\log P_{gj0q}` over the items of
+    complete families; ``coefficients``: per family, ``(G, J_f, K_f - 1, D + 1)`` coefficients of
+    the rank-``D`` split, or ``None``; ``rank_d_ok``: per rank-``D`` family, whether every
+    linear predictor on the grid is within :data:`RANK_D_MAX_LOGIT` (a scalar bool), else ``None``.
     """
 
     log_probs: list[Array]
     offset: Array
     coefficients: list[Array | None]
+    rank_d_ok: list[Array | None]
 
 
 _RANK_D_KERNELS: tuple[type, ...] = (DichotomousKernel, GPCMKernel)
@@ -554,18 +582,24 @@ def _rank_d_coefficients(fam: FamilyBlock, xi: Array) -> Array:
 
 def _item_tables(prob: CompiledProblem, eta: Array) -> _ItemTables:
     """Evaluate the :class:`_ItemTables` of every family at ``eta``."""
-    log_probs = _item_log_probs(prob, eta)
+    log_probs = [jnp.maximum(lp, LOG_PROB_FLOOR) for lp in _item_log_probs(prob, eta)]
     offset = jnp.zeros((prob.n_groups, prob.nodes.shape[0]), dtype=prob.nodes.dtype)
     coefficients: list[Array | None] = []
+    rank_d_ok: list[Array | None] = []
     for fam, logp in zip(prob.families, log_probs, strict=True):
         if fam.complete:
             offset = offset + jnp.sum(logp[..., 0], axis=1)
         if _is_rank_d(prob, fam):
             xi = _expand(eta, fam.fixed_values, fam.free_index)
-            coefficients.append(_rank_d_coefficients(fam, xi))
+            coef = _rank_d_coefficients(fam, xi)
+            n_factors = fam.kernel.n_factors
+            logits = coef[..., :n_factors] @ prob.nodes.T + coef[..., n_factors:]
+            coefficients.append(coef)
+            rank_d_ok.append(jnp.all(jnp.abs(logits) <= RANK_D_MAX_LOGIT))
         else:
             coefficients.append(None)
-    return _ItemTables(log_probs, offset, coefficients)
+            rank_d_ok.append(None)
+    return _ItemTables(log_probs, offset, coefficients, rank_d_ok)
 
 
 def _item_part(
@@ -584,7 +618,9 @@ def _item_part(
     complete one, which every item observes (DESIGN.md §4.2). For a rank-``D`` family
     (:func:`_rank_d_coefficients` :math:`B`),
     :math:`\sum_{jk}e_{pjk}C_{jkq}=\sum_{jk}e_{pjk}B_{jk}(\boldsymbol\theta_q,1)^\top`
-    costs :math:`O(J_fK_fD)` per pattern plus one :math:`O(DQ)` product for all of them.
+    costs :math:`O(J_fK_fD)` per pattern plus an :math:`O(DQ)` product. A rank-``D`` family whose
+    linear predictors exceed :data:`RANK_D_MAX_LOGIT` on the grid takes the general split with the
+    floored log-probabilities instead (``lax.cond``; issue #193).
     """
     dtype = tables.offset.dtype
     grp = "g" if g is None else ""
@@ -593,22 +629,31 @@ def _item_part(
         return a if g is None else a[g]
 
     out = at_group(tables.offset)
-    linear: Array | None = None
+    nodes = prob.nodes
+    design = jnp.concatenate([nodes, jnp.ones((nodes.shape[0], 1), dtype=dtype)], axis=1)
     encodings = []
-    for fam, logp, coef in zip(prob.families, tables.log_probs, tables.coefficients, strict=True):
+    for fam, logp, coef, ok in zip(
+        prob.families, tables.log_probs, tables.coefficients, tables.rank_d_ok, strict=True
+    ):
         enc = _encode(fam, y[:, fam.columns], dtype)
         encodings.append(enc)
+        lp = at_group(logp)
+
+        def general(enc: Array = enc, lp: Array = lp, complete: bool = fam.complete) -> Array:
+            table = lp[..., 1:] - lp[..., :1] if complete else lp
+            return jnp.einsum(f"pjk,{grp}jqk->p{grp}q", enc, table)
+
         if coef is not None:
-            term = jnp.einsum(f"pjk,{grp}jkd->p{grp}d", enc, at_group(coef))
-            linear = term if linear is None else linear + term
+            assert ok is not None
+            coef_g = at_group(coef)
+
+            def rank_d(enc: Array = enc, coef: Array = coef_g) -> Array:
+                linear = jnp.einsum(f"pjk,{grp}jkd->p{grp}d", enc, coef)
+                return jnp.einsum(f"p{grp}d,qd->p{grp}q", linear, design)
+
+            out = out + jax.lax.cond(ok, rank_d, general)
         else:
-            lp = at_group(logp)
-            table = lp[..., 1:] - lp[..., :1] if fam.complete else lp
-            out = out + jnp.einsum(f"pjk,{grp}jqk->p{grp}q", enc, table)
-    if linear is not None:
-        nodes = prob.nodes
-        design = jnp.concatenate([nodes, jnp.ones((nodes.shape[0], 1), dtype=dtype)], axis=1)
-        out = out + jnp.einsum(f"p{grp}d,qd->p{grp}q", linear, design)
+            out = out + general()
     return out, encodings
 
 
@@ -1808,10 +1853,9 @@ def m_step(
         return new_eta
 
     lat_block = prob.latent
-    lat = _expand(eta, lat_block.fixed_values, lat_block.free_index)
     if prob.covariates is not None:
-        lat_new = _m_step_regression(prob, lat, counts, n_steps, unconstrained)
-        return _scatter(new_eta, lat_new, lat_block.free_index)
+        return _m_step_regression(prob, new_eta, counts, n_steps, unconstrained)
+    lat = _expand(eta, lat_block.fixed_values, lat_block.free_index)
     if red is not None:
         # Two-tier: only the correlations among primary factors can be free (§17.2).
         def solve_reduced(n: Array, x: Array, free: Array, lo: Array, hi: Array) -> Array:
@@ -1849,44 +1893,37 @@ def m_step(
 
 
 def _m_step_regression(
-    prob: CompiledProblem, lat: Array, counts: ExpectedCounts, n_steps: int, unconstrained: bool
+    prob: CompiledProblem, eta: Array, counts: ExpectedCounts, n_steps: int, unconstrained: bool
 ) -> Array:
-    r"""Latent-regression M-step: masked Newton on ``(mean, var, beta)`` of each group (§34).
+    r"""Latent-regression M-step: masked Newton on all free ``(mean, var, beta)`` jointly (§34).
 
-    Maximizes :math:`\sum_{p\in g}\sum_q c_ph_{pq}\log w_{pq}(\mu_g,\sigma^2_g,
-    \boldsymbol\beta_g)` with :math:`w_{pq}` of :func:`_regression_log_weights`. Without the
-    grid normalization this is the weighted least-squares update of Mislevy (1985); with it, the
-    objective is the exact latent part of :math:`Q`, so EM stays monotone.
+    Maximizes :math:`\sum_p\sum_q c_ph_{pq}\log w_{pq}(\mu_{g(p)},\sigma^2_{g(p)},
+    \boldsymbol\beta_{g(p)})` with :math:`w_{pq}` of :func:`_regression_log_weights` over the
+    distinct free latent slots of every group, so coefficients shared across groups
+    (§34.11) are one coordinate. Without the grid normalization this is the weighted
+    least-squares update of Mislevy (1985); with it, the objective is the exact latent part of
+    :math:`Q`, so EM stays monotone. ``eta`` holds the updated item parameters.
     """
     lat_block = prob.latent
-    covariates = prob.covariates
-    assert covariates is not None
+    slots = lat_block.regression_slots
+    assert slots is not None
+    assert lat_block.regression_lower is not None and lat_block.regression_upper is not None
+    if slots.shape[0] == 0:
+        return eta
 
-    def objective_group(g: int) -> Callable[[Array], Array]:
-        def objective(params: Array) -> Array:
-            means = params[0] + covariates @ params[2:]
-            logw = jax.vmap(
-                lambda m: _normal_logw(prob.nodes, prob.node_log_base, jnp.stack([m, params[1]]))
-            )(means)
-            in_group = (prob.group == g).astype(logw.dtype)
-            return jnp.sum(in_group[:, None] * counts.n * logw)
+    def objective(values: Array) -> Array:
+        return jnp.sum(counts.n * _regression_log_weights(prob, eta.at[slots].set(values)))
 
-        return objective
-
-    rows = []
-    for g in range(prob.n_groups):
-        rows.append(
-            newton_ascent(
-                objective_group(g),
-                lat[g],
-                lat_block.free_index[g] >= 0,
-                lat_block.lower[g],
-                lat_block.upper[g],
-                n_steps,
-                unconstrained=unconstrained,
-            )
-        )
-    return jnp.stack(rows)
+    new_values = newton_ascent(
+        objective,
+        eta[slots],
+        jnp.ones(slots.shape, dtype=bool),
+        lat_block.regression_lower,
+        lat_block.regression_upper,
+        n_steps,
+        unconstrained=unconstrained,
+    )
+    return eta.at[slots].set(new_values)
 
 
 class EMResult(NamedTuple):

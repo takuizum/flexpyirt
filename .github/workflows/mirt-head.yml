@@ -74,7 +74,7 @@ jobs:
         id: run
         env:
           JOBS: "4"
-          LOG_DIR: ${{ runner.temp }}/logs
+          LOG_DIR: ${{ github.workspace }}/mirt-head-logs
           OMP_NUM_THREADS: "1"
           OPENBLAS_NUM_THREADS: "1"
         run: |
@@ -93,6 +93,9 @@ jobs:
             echo "drift=true" >> "$GITHUB_OUTPUT"
           fi
           cat drift.md >> "$GITHUB_STEP_SUMMARY"
+      # Every path is inside the workspace so the artifact root is the workspace root
+      # (tests/reference/, drift.md, mirt-head-logs/); upload-artifact@v4 stores files relative to the
+      # common ancestor of all paths, and the test and report jobs read that layout.
       - name: Upload the regenerated references, logs and report
         if: always()
         uses: actions/upload-artifact@v4
@@ -101,7 +104,7 @@ jobs:
           path: |
             tests/reference/
             drift.md
-            ${{ runner.temp }}/logs/
+            mirt-head-logs/
           if-no-files-found: warn
 
   test:

@@ -1,6 +1,6 @@
 """Estimation with testlet copulas (``Model.with_copula``; DESIGN.md §40.3–40.6).
 
-The copula values and cell tables are checked in ``tests/test_copulas.py`` (sirt: V68). Here the
+The copula values and cell tables are checked in ``tests/test_copulas.py`` (sirt: V71). Here the
 compiled likelihood, E-step and M-step are checked against a direct computation and against
 identities of the EM algorithm.
 """
@@ -380,8 +380,8 @@ SIRT_TYPES: dict[str, Copula] = {
 @pytest.mark.parametrize("variant", ["rasch", "slopes"])
 @pytest.mark.parametrize("copula_type", sorted(SIRT_TYPES))
 def test_fit_matches_sirt(copula_type: str, variant: str) -> None:
-    """V68 (c): ``rasch.copula2()`` end to end, ``P = plogis(a (theta - b))`` so ``d = -a b``."""
-    ref = json.loads((REFERENCE_DIR / "v68_copula.json").read_text())
+    """V71 (c): ``rasch.copula2()`` end to end, ``P = plogis(a (theta - b))`` so ``d = -a b``."""
+    ref = json.loads((REFERENCE_DIR / "v71_copula.json").read_text())
     check_reference_meta(ref["meta"])
     setup = ref["fit"]
     case = setup["cases"][f"{copula_type}_{variant}"]
@@ -521,11 +521,11 @@ def test_polytomous_and_mixed_family_testlets() -> None:
 
 @pytest.mark.slow
 def test_json_round_trip() -> None:
-    """Schema version 14 stores the testlets and their copula families (DESIGN.md §40)."""
+    """Schema version 15 stores the testlets and their copula families (DESIGN.md §40)."""
     res, data = _fit("gumbel_hougaard", True), _data("gumbel_hougaard", True)
     text = res.to_json()
     stored = json.loads(text)
-    assert stored["schema_version"] == 14
+    assert stored["schema_version"] == 15
     assert stored["model"]["copulas"] == [
         {"name": "t1", "items": ["q0", "q1", "q2"], "family": "gumbel_hougaard"},
         {"name": "t2", "items": ["q4", "q5"], "family": "gumbel_hougaard"},
@@ -538,7 +538,7 @@ def test_json_round_trip() -> None:
     stored["model"]["copulas"][0]["family"] = "clayton"
     with pytest.raises(SpecificationError, match="not a known copula"):
         FitResult.from_json(json.dumps(stored))
-    stored["schema_version"] = 13
+    stored["schema_version"] = 14
     with pytest.raises(SpecificationError):
         FitResult.from_json(json.dumps(stored))
 

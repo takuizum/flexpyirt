@@ -209,7 +209,7 @@ def test_json_round_trip_and_default_key_absent() -> None:
         mix = fit(spec, df, method=BAEM(tol=1e-3, asymptote_m_step="mixture"), se=None)
         joint = fit(spec, df, method=BAEM(tol=1e-3), se=None)
     raw = json.loads(mix.to_json())
-    assert raw["schema_version"] == SCHEMA_VERSION == 14
+    assert raw["schema_version"] == SCHEMA_VERSION == 15
     assert raw["method"]["asymptote_m_step"] == "mixture"
     assert FitResult.from_json(mix.to_json())._method.asymptote_m_step == "mixture"
     assert "asymptote_m_step" not in json.loads(joint.to_json())["method"]
@@ -218,7 +218,9 @@ def test_json_round_trip_and_default_key_absent() -> None:
     del raw["method"]["anderson"]
     del raw["method"]["warmup_dtype"]  # added in version 12
     del raw["model"]["latent_regression"]  # added in version 13
-    del raw["model"]["copulas"]  # added in version 14
+    del raw["model"]["item_design"]  # added in version 14
+    del raw["model"]["design_features"]  # added in version 14
+    del raw["model"]["copulas"]  # added in version 15
     raw["schema_version"] = 10
     assert FitResult.from_json(json.dumps(raw))._method.asymptote_m_step == "mixture"
     raw["schema_version"] = 9

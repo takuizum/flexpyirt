@@ -312,6 +312,48 @@ def check_covariates_vary(x: np.ndarray, names: Sequence[str]) -> None:
         )
 
 
+def check_regression_identified(
+    table: pd.DataFrame, x: np.ndarray, group: np.ndarray, group_names: Sequence[str]
+) -> None:
+    r"""Raise when the free intercepts and coefficients of a latent regression are collinear.
+
+    Each free ``mean`` or ``beta_<name>`` row (merged by ``free_id``) contributes the column
+    :math:`\partial(\mu_{g(i)}+\mathbf x_i^\top\boldsymbol\beta_{g(i)})/\partial\eta_s` of the
+    persons' prior means: the indicator of its groups, or the covariate within its groups. The
+    parameters are identified only if these columns have full rank (DESIGN.md §34.11); for
+    example a covariate that is constant within every group duplicates the free group means.
+    """
+    lat = table[(table["item"] == LATENT_ITEM) & table["free"]]
+    is_beta = lat["param"].astype(str).str.startswith("beta_").to_numpy()
+    lat = lat[(lat["param"] == "mean").to_numpy() | is_beta]
+    if lat.empty:
+        return
+    fids = sorted(set(lat["free_id"].astype(int).tolist()))
+    col_of = {fid: k for k, fid in enumerate(fids)}
+    names = [str(g) for g in group_names]
+    beta_cols = {f"beta_{c}": k for k, c in enumerate(_regression_names(table))}
+    design = np.zeros((x.shape[0], len(fids)))
+    for g_name, param, fid in zip(lat["group"], lat["param"], lat["free_id"], strict=True):
+        in_group = group == names.index(str(g_name))
+        values = 1.0 if param == "mean" else x[:, beta_cols[str(param)]]
+        design[:, col_of[int(fid)]] += np.where(in_group, values, 0.0)
+    rank = int(np.linalg.matrix_rank(design))
+    if rank < len(fids):
+        labels = sorted({f"{g}.{p}" for g, p in zip(lat["group"], lat["param"], strict=True)})
+        raise IdentificationError(
+            f"The free latent-regression intercepts and coefficients {labels} are not identified: "
+            f"their design has rank {rank} < {len(fids)} (for example a covariate that is "
+            "constant within every group duplicates free group means; DESIGN.md §34.11)."
+        )
+
+
+def _regression_names(table: pd.DataFrame) -> list[str]:
+    """Covariate names in the order of the first group's ``beta_<name>`` rows."""
+    lat = table[table["item"] == LATENT_ITEM]
+    first = lat[lat["group"] == lat["group"].iloc[0]]
+    return [str(p)[5:] for p in first["param"] if str(p).startswith("beta_")]
+
+
 def coerce_clusters(cluster: Any, n: int) -> tuple[np.ndarray, int] | None:
     """Return integer cluster codes (``(N,)``, ``0..G-1``) and ``G``, or ``None`` (§17.6).
 
@@ -966,6 +1008,9 @@ def build_table(model: Model, y: np.ndarray) -> pd.DataFrame:
                 mask &= np.isin(param_col, list(params))
             for param in set(param_col[mask].tolist()):
                 union(np.flatnonzero(mask & (param_col == param)))
+    # Latent-regression coefficients are shared across groups by default (DESIGN.md §34.11).
+    for beta in model.regression_parameter_names():
+        union(np.flatnonzero((item_col == LATENT_ITEM) & (param_col == beta) & free_mask))
     for items, params in model.equal_items:
         in_items = np.isin(item_col, list(items)) & free_mask
         for group_name in dict.fromkeys(group_col.tolist()):
@@ -1782,6 +1827,8 @@ def prepare(
         check_covariates_vary(x, model.latent_regression)
     default = build_table(model, y)
     final = validate_table(default if table is None else table, default, model, y, codes)
+    if x is not None:
+        check_regression_identified(final, x, codes, names)
     return Prepared(
         y=y,
         group=codes,
@@ -2244,6 +2291,23 @@ def compile_problem(
         lat_vals = np.array(
             [[lookup[(g, LATENT_ITEM, p)][:4] for p in lat_params] for g in groups], dtype=float
         )
+        regression: dict[str, Any] = {}
+        if model.has_latent_regression:
+            # Distinct free latent slots, solved jointly by the M-step (DESIGN.md §34.11).
+            flat = lat_vals.reshape(-1, 4)
+            first_row: dict[int, int] = {}
+            for row, slot in enumerate(flat[:, 1].astype(int).tolist()):
+                if slot >= 0:
+                    first_row.setdefault(slot, row)
+            reg_slots = sorted(first_row)
+            reg_rows = [first_row[slot] for slot in reg_slots]
+            lat_lower = flat[reg_rows, 2]
+            lat_upper = flat[reg_rows, 3]
+            regression = {
+                "regression_slots": jnp.asarray(reg_slots, dtype=jnp.int32),
+                "regression_lower": jnp.asarray(lat_lower, dtype=jnp.float64),
+                "regression_upper": jnp.asarray(lat_upper, dtype=jnp.float64),
+            }
         latent = LatentBlock(
             fixed_values=jnp.asarray(lat_vals[:, :, 0], dtype=jnp.float64),
             free_index=jnp.asarray(lat_vals[:, :, 1].astype(np.int32)),
@@ -2256,6 +2320,7 @@ def compile_problem(
             standardize_var=False,
             davidian_degree=0,
             n_covariates=len(model.latent_regression),
+            **regression,
         )
     priors_block = PriorBlock(
         kind=jnp.asarray(prior_kind, dtype=jnp.int32),

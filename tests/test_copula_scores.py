@@ -1,7 +1,7 @@
 """Scores, sum-score tables and information with testlet copulas (DESIGN.md §40.6).
 
 Everything is compared with an enumeration of all response patterns or with an independent
-one-dimensional optimization, using the cell tables checked against sirt (V68).
+one-dimensional optimization, using the cell tables checked against sirt (V71).
 """
 
 from __future__ import annotations

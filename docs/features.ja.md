@@ -63,7 +63,7 @@ flexpyirt でできることを、分野ごとにまとめる。最後の列の�
 
 | 機能 | 内容 | 照合 |
 |---|---|---|
-| 尺度リンキング | 微分可能な特性曲線法リンキング（`link()`, `LinkResult`: Haebara・Stocking–Lord の非対称・対称版、Ogasawara デルタ法 SE、項目・$\theta$ の変換。2PL・3PL・4PL・GRM・GPCM・名義反応モデルと混在形式の共通項目、および確認的 2・3 因子モデルの対角・直交・斜交変換 $\boldsymbol\theta^* = \mathbf A\boldsymbol\theta + \boldsymbol\beta$ について R の独立な実装と照合済み） | ✓ |
+| 尺度リンキング | 微分可能な特性曲線法リンキング（`link()`, `LinkResult`: Haebara・Stocking–Lord の非対称・対称版、Ogasawara デルタ法 SE、項目・$\theta$ の変換。2PL・3PL・4PL・GRM・GPCM・名義反応モデルと混在形式の共通項目、および確認的 2・3 因子モデルの対角・直交・斜交変換 $\boldsymbol\theta^* = \mathbf A\boldsymbol\theta + \boldsymbol\beta$ について R の独立な実装と照合済み）。リンクの連鎖（`link_chain()`、equateIRT と照合済み）。複数フォームの同時リンキング（`link_multiple()`: 2 値の共通項目についての Haebara・Stocking–Lord・平均-平均・平均-幾何平均の多重等化係数と SE。equateMultiple と照合済み） | ✓ |
 | 共通項目のスクリーニング | 1 次元のリンキングの共通項目について、項目パラメタのドリフトを調べる（`screen_common_items()`: ロバスト z、ずれの大きさ、項目の期待得点の RMSD。フラグのついた項目を除いてリンキングし直す）。`stack_screening_tables()` は複数の実施回をまとめる。mirt の推定結果に対する R での再計算と照合済み | ✓ |
 | IRT 等化 | 同じ尺度上のフォーム間の合計得点の真値等化・観測得点等化（`irt_equate()`。テスト特性曲線の値域外の得点に Kolen & Brennan の規則、合成母集団）、モデル上の合計得点分布（`score_distribution()`）、素点-尺度得点変換表（`scale_table()`: 真値または EAPsum、切り捨て・丸めつき）。2 値項目は equateIRT・SNSequate、多値・混合形式は mirt と equate パッケージから組み立てた参照と照合済み | ✓ |
 

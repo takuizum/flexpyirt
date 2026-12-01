@@ -27,7 +27,9 @@ from flexpyirt import (
     irt_equate,
     link,
     link_chain,
+    scale_table,
 )
+from flexpyirt.equating import ScaleMethod
 from flexpyirt.errors import SpecificationError
 from flexpyirt.linking import delta_vcov
 
@@ -203,3 +205,65 @@ def test_errors() -> None:
         irt_equate(f2, no_se, new_items=None, se=True)
     with pytest.raises(SpecificationError, match="se must be a bool"):
         irt_equate(f1, f2, link=l12, se="yes")  # type: ignore[arg-type]
+
+
+# ---- scale_table(..., link=, se=True) ------------------------------------------------------
+
+
+@pytest.mark.slow
+@pytest.mark.filterwarnings("ignore:invalid value encountered:RuntimeWarning")
+@pytest.mark.parametrize("method", ["true_score", "EAPsum"])
+def test_scale_table_conversion_se_equals_central_differences(method: ScaleMethod) -> None:
+    f1, f2, _ = _fits()
+
+    def theta(new: FitResult, old: FitResult) -> np.ndarray:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            lk = _link(new, old)
+        table = scale_table(new, slope=10.0, intercept=50.0, method=method, link=lk)
+        return table["theta"].to_numpy()
+
+    got = scale_table(
+        f1,
+        slope=10.0,
+        intercept=50.0,
+        method=method,
+        link=_link(f1, f2),
+        se=True,
+    )
+    want = _numeric_se(theta, [f1, f2])
+    inner = slice(1, -1) if method == "true_score" else slice(None)
+    np.testing.assert_allclose(got["theta_conversion_se"].to_numpy()[inner], want[inner], rtol=1e-4)
+    np.testing.assert_allclose(
+        got["scale_score_conversion_se"], 10.0 * got["theta_conversion_se"], rtol=1e-14
+    )
+
+
+def test_scale_table_with_a_link() -> None:
+    f1, f2, _ = _fits()
+    lk = _link(f1, f2)
+    table = scale_table(f1, slope=1.0, intercept=0.0, link=lk, se=True)
+    # True-score theta on the old scale is the one irt_equate solves for.
+    eq = irt_equate(f1, f2, link=lk).table
+    inner = np.isfinite(table["theta"])
+    np.testing.assert_allclose(table["theta"][inner], eq["theta"][inner], rtol=1e-12)
+    assert np.all(np.isnan(table["theta_conversion_se"][~inner]))
+    assert np.all(table["theta_conversion_se"][inner] > 0)
+    # Without a link, theta is on the fit's own scale and only its parameters enter.
+    own = scale_table(f1, slope=1.0, intercept=0.0, se=True)
+    np.testing.assert_allclose(table["theta"][inner], lk.A * own["theta"][inner] + lk.B, rtol=1e-10)
+    assert "theta_conversion_se" not in scale_table(f1, slope=1.0, intercept=0.0).columns
+
+
+def test_scale_table_errors() -> None:
+    f1, f2, _ = _fits()
+    lk = _link(f1, f2)
+    with pytest.raises(SpecificationError, match="does not contain"):
+        scale_table(f2, slope=1.0, intercept=0.0, link=lk)
+    with pytest.raises(SpecificationError, match="se must be a bool"):
+        scale_table(f1, slope=1.0, intercept=0.0, se=1)  # type: ignore[arg-type]
+    hand_made = dataclasses.replace(lk, _sensitivity=(), _fits=None)
+    with pytest.raises(SpecificationError, match="link's derivatives"):
+        scale_table(f1, slope=1.0, intercept=0.0, link=hand_made, se=True)
+    with pytest.raises(SpecificationError, match="covariance matrices"):
+        scale_table(dataclasses.replace(f1, vcov=None), slope=1.0, intercept=0.0, se=True)

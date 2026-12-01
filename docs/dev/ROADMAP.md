@@ -62,7 +62,10 @@ A milestone is complete when all of its acceptance criteria are met. Milestones 
   groups; validated in V51 against equateIRT, SNSequate and references built from mirt and the
   equate package). Standard errors of equated scores (`irt_equate(..., se=True)`), chain links
   (`link_chain()`) and exact inverse links (`LinkResult.inverse()`) in #180 (DESIGN §35; V63
-  against equateIRT). Simultaneous linking of several forms is a follow-up (#180).
+  against equateIRT). Simultaneous linking of several forms (`link_multiple()`: Haebara,
+  Stocking–Lord, mean–mean and mean–geometric-mean multiple equating coefficients) and
+  conversion SEs in `scale_table(..., link=, se=True)` in #180 (DESIGN §35; V70 against
+  equateMultiple). Multidimensional links through these tools are a follow-up.
 - [x] Item fit: S-X2 (`FitResult.item_fit()`, unidimensional, per group for multiple groups; validated in V15).
 - [x] DIF: multiple-group likelihood-ratio tests (`FitResult.dif()`, schemes `add` / `drop`,
   Holm / BH adjustment; validated in V17).
@@ -216,7 +219,13 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
   conditional EAP / MAP / PV with `FitResult.score(..., covariates=)`. Single group, one factor,
   `Normal` latent distribution, Oakes / Hessian SEs. V62 against mirt `covdata =` / `formula =`
   (estimates, log-likelihood, EAP / MAP; SEs through the log-likelihood). Check when V62 passes
-  in the nightly CI. Next: multiple groups, factors, sandwich SEs with weights, Rubin pooling.
+  in the nightly CI. Stage 2: multiple groups (per-group intercept and residual variance,
+  coefficients shared by default or per group through the table; identification rank check) and
+  `pool_plausible_values()` / `PooledEstimate` (Rubin's rules, Barnard–Rubin df). V69: mitools /
+  mice for the pooling, and for the groups mirt single-group fits with a group dummy plus an R
+  marginal likelihood for a free focal variance (mirt's `multipleGroup()` has no latent
+  regression). Check when V69 passes in the nightly CI. Next: factors, sandwich SEs with weights,
+  the downstream statistics that still raise.
 - [ ] Parametric and nonparametric bootstrap on the batched estimator (#181, DESIGN §36):
   `FitResult.bootstrap()`, `BootstrapResult` (replicate estimates, bootstrap SEs, percentile
   intervals, `statistic(fit, data)` and its bootstrap p-value). V64: mirt `boot.mirt()` within
@@ -231,12 +240,17 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
 - [ ] Item designs (#184, DESIGN §39): `Model.with_item_design()` (LLTM for Rasch intercepts, 2PL
   intercepts or slopes), `FitResult.item_design`. Single group, one factor; JSON later. V67 against
   TAM (SEs through a numerical Hessian; TAM's differ). Check when V67 passes in the nightly CI.
+- [ ] Item designs, stage 2 (#184, DESIGN §39): designs indexed by `(item, param)`, so the category
+  intercepts of PCM / GPCM / GRM items (the LPCM) and several parameters at once can be structured;
+  JSON save / load (schema 14). V68 against TAM (PCM, GPCM, slopes and intercepts together; GRM
+  through equalities). Check when V68 passes in the nightly CI. Still open: multiple groups and
+  factors, weights, several starts, accelerated EM.
 - [ ] Residual-dependence copulas (DESIGN §40.1–40.7): `Model.with_copula()`, `flexpyirt.copulas`
   (`Frank`, `CookJohnson`, `BoundaryMixture`), `FitResult.copulas`. Starts with a single group, one
   factor, a `Normal` latent distribution and binary items. Hessian / Oakes SEs, EAP / MAP. Downstream
-  features that assume local independence raise. V68 against sirt's `rasch.copula2()` (the
+  features that assume local independence raise. V71 against sirt's `rasch.copula2()` (the
   comparison with the R `copula` package is not done; DESIGN §40.9). Polytomous items, `GumbelHougaard`, multiple groups, JSON and simulation from a
-  fit are covered as well (R references exist for binary items in one group only). Check when V68
+  fit are covered as well (R references exist for binary items in one group only). Check when V71
   passes in the nightly CI. Scores (MAP / ML / WLE / PV / EAPsum), the summed-score table, test
   information and reliability and the bootstrap are covered too (checked against an enumeration of
   all patterns), and so are fit statistics (S-X2, person fit, M2, local dependence), equating and
@@ -246,8 +260,8 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
 - [ ] Factor-copula item model (DESIGN §40.8): `flexpyirt.factor_copula.FactorCopula(n_categories,
   link=)`, linked to the latent variable by a bivariate normal, Frank, Gumbel or survival Gumbel
   copula. One factor. Implemented with the public extension contract only (no change to the core).
-  The top-level re-export and user documentation are the owner's decision. V69 against
-  FactorCopula's `mle1factor()`. Check when V69 passes in the nightly CI. Next stages: two factors,
+  The top-level re-export and user documentation are the owner's decision. V72 against
+  FactorCopula's `mle1factor()`. Check when V72 passes in the nightly CI. Next stages: two factors,
   $t_\nu$.
 - [ ] Projective IRT (`project()`): a unidimensional model on one factor of a bifactor, two-tier or
   confirmatory fit by MML-PIRT (Chalmers, Falk & Reise, 2026; 2PL and GRM items; Oakes, complete and
