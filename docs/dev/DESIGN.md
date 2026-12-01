@@ -4614,9 +4614,9 @@ two groups.
    row `beta_<name>` (item `__latent__`, model `Normal`, free, start 0). Covariates are used as
    given: no centering, and no formula expansion (dummy and product columns are given
    explicitly).
-2. **Scope of the first version.** Single-group, unidimensional, `Normal` latent distribution
-   (`Model._check_latent_regression`). Not yet: multiple groups (the group-blocked E-step, §26,
-   assumes one prior per group), factors, EH / Davidian / mixtures, `se="sandwich"` /
+2. **Scope.** Unidimensional, `Normal` latent distribution, one or more groups (multiple groups
+   since stage 2, item 11; `Model._check_latent_regression`). Not yet: factors, EH / Davidian /
+   mixtures, `se="sandwich"` /
    `"crossprod"`, and every statistic that needs one population distribution or recompiles the
    data without covariates (item and person fit, M2, local dependence, JSI, DIF, information and
    reliability, summed-score tables and `EAPsum`, IRT equating, simulation, projection). Those
@@ -4633,7 +4633,7 @@ two groups.
    row code, responses), so rows merge only when their covariates are equal too; the
    `CompiledProblem` gains `covariates (P, C)` (padding rows 0) and `LatentBlock` the static
    `n_covariates`, the group's latent vector being `(mean, var, beta_1..C)`. The group-blocked
-   path is never used with covariates.
+   path (§26, which assumes one prior per group) is never used with covariates.
 4. **E-step.** Each pattern has its own prior, normalized on the grid like a group's (§15.44):
    $\log w_{pq}=\log\operatorname{softmax}_q(b_q+\log\phi(\theta_q;\mu+\mathbf x_p^\top
    \boldsymbol\beta,\sigma^2))$ (`_regression_log_weights`), added to the item part in
@@ -4642,7 +4642,9 @@ two groups.
    $c_ph_{pq}$ instead of the `(G, Q)` group sums; the item counts $\bar r$ are unchanged.
 5. **M-step.** The items as before. The latent part
    $\sum_p\sum_qc_ph_{pq}\log w_{pq}(\mu,\sigma^2,\boldsymbol\beta)$ is maximized by the masked
-   Newton of §13.1 over `(mean, var, beta)` (`_m_step_regression`). Without the grid
+   Newton of §13.1 over the distinct free latent slots of all groups jointly
+   (`_m_step_regression`; `LatentBlock.regression_slots` with their bounds, built by
+   `compile_problem`), so a coefficient shared by the groups is one coordinate (item 11). Without the grid
    normalization it is the weighted least-squares update of Mislevy (1985); with it, the
    objective is the exact latent part of $Q$, so EM stays monotone, and the fixed point is the
    maximizer of the discretized marginal likelihood that the log-likelihood reports.
@@ -4666,9 +4668,59 @@ two groups.
    flexpyirt's SEs equal those from its finite-difference Hessian. V62 therefore checks the SEs
    through the function (log-likelihood at perturbed points from mirt, finite-difference
    Hessian) rather than against mirt's SEs.
-10. **Next.** Multiple groups (each group with its own $\boldsymbol\beta$ or shared), factors
-    ($\boldsymbol\theta_i\sim N(B^\top\mathbf x_i,\Sigma)$), the sandwich SE with sampling weights
-    and clusters for survey data, and a `pool_plausible_values()` helper for Rubin's rules.
+10. **Rubin's rules (`pool_plausible_values()`, stage 2).** An analysis repeated on $M$ sets of
+    plausible values gives estimates $\hat Q_m$ and sampling covariances $U_m$;
+    `flexpyirt.plausible.pool_plausible_values(estimates, variances, *, df_complete=None)` returns a
+    `PooledEstimate` with $\bar Q$, $\bar U$, $B$ (covariance of the $\hat Q_m$, divisor $M-1$),
+    $T=\bar U+(1+1/M)B$, the relative increase in variance $r=(1+1/M)B_{kk}/\bar U_{kk}$ and the
+    fraction of missing information $\gamma=(r+2/(\nu+3))/(r+1)$ (Rubin, 1987, §3.1).
+    `variances` are squared SEs (`(M,)`, `(M, K)`) or full covariance matrices (`(M, K, K)`).
+    **Degrees of freedom (decision):** Rubin's $\nu_{\mathrm{old}}=(M-1)/\lambda^2$,
+    $\lambda=(1+1/M)B_{kk}/T_{kk}$, by default; with `df_complete` $=\nu_{\mathrm{com}}$, the
+    Barnard–Rubin (1999) $\nu=(1/\nu_{\mathrm{old}}+1/\nu_{\mathrm{obs}})^{-1}$,
+    $\nu_{\mathrm{obs}}=\frac{\nu_{\mathrm{com}}+1}{\nu_{\mathrm{com}}+3}\nu_{\mathrm{com}}(1-\lambda)$.
+    The default stays the large-sample rule because the usual PV analyses (group means,
+    percentages, regressions on thousands of persons) have $\nu_{\mathrm{com}}$ in the hundreds or
+    more, where the two agree, and $\nu_{\mathrm{com}}$ depends on the analysis (and, for survey
+    designs, on the replication scheme), which the helper cannot know; with few persons the user
+    passes it. $B_{kk}=0$ gives $\nu=\infty$ ($\nu_{\mathrm{obs}}$ with `df_complete`) and
+    $\gamma=0$. `PooledEstimate.summary(level=)` adds $t$ tests and intervals on $t_\nu$. The
+    module is NumPy / SciPy only (no `FitResult`), but stays in flexpyirt next to the PVs it pools.
+    mitools' `MIcombine(df.complete =)` uses $\bar U/(\bar U+B)$ where Barnard and Rubin have
+    $1-\lambda=\bar U/(\bar U+(1+1/M)B)$, so only mice's `pool.scalar(dfcom =)` is the reference
+    for the small-sample df (V69a). The multivariate $D_1$ / $D_2$ tests are not provided.
+11. **Multiple groups (stage 2).** With `with_groups()`, each group $g$ has
+    $\theta_i\sim N(\mu_g+\mathbf x_i^\top\boldsymbol\beta_g,\sigma^2_g)$; the intercept and
+    residual variance are the group's `mean` and `var`, set by its `Normal` exactly as without
+    covariates (reference group fixed at 0 and 1, `Normal.free()` frees them), so the
+    identification rules of the multiple-group model (§14) carry over. Every group must be
+    `Normal` (EH / Davidian / mixtures raise). **Sharing.** `build_table` merges each
+    `beta_<name>` row across groups into one `free_id` (the same union-find as
+    `equal_across_groups`), so $\boldsymbol\beta_g=\boldsymbol\beta$ by default: the usual
+    conditioning model of large-scale assessments has common coefficients and group-specific
+    means. Group-specific coefficients come from the parameter table (a distinct `free_id`, or
+    `-1`, on a group's `beta_<name>` rows, passed with `fit(..., table=)`); no model flag is added,
+    so the JSON schema is unchanged (the table, with its `free_id`, is what a saved fit stores).
+    **Identification check.** `check_regression_identified` (in `prepare`, after the table is
+    validated) builds the $N\times S$ matrix of $\partial m_i/\partial\eta_s$ for the free
+    `mean` and `beta_*` slots ($m_i=\mu_{g(i)}+\mathbf x_i^\top\boldsymbol\beta_{g(i)}$: the
+    group indicator, or the covariate within the slot's groups) and raises `IdentificationError`
+    when its rank is below $S$, e.g. a covariate constant within every group next to free group
+    means. **Core.** Nothing in the E-step changes (each pattern already takes its own group's
+    `(mean, var, beta)`); the M-step solves the free latent slots jointly (item 5). Oakes SEs use
+    the total-derivative form (item 6) and equal the Hessian (tested). **Validation (V69b).**
+    mirt's `multipleGroup()` stops on `formula =` ("latent regression models not supported for
+    multiple group yet"). With the focal variance fixed at 1, the two-group model with shared
+    coefficients is the single-group model with the group dummy $g_B$ as a covariate (its
+    coefficient is $\mu_B$), and group-specific coefficients add the interactions
+    $g_B x_c$; both are compared with mirt. A free focal variance has no single-group form, so
+    its reference is the maximizer of an R implementation of the marginal log-likelihood (with its
+    analytic gradient, nlminb, then Newton steps), which itself equals mirt's log-likelihood
+    within $2\times10^{-12}$ at mirt's estimates and at perturbed values of the dummy model. SEs
+    are checked against a central-difference Hessian as in V62 (item 9).
+12. **Next.** Factors ($\boldsymbol\theta_i\sim N(\boldsymbol\mu_g+B^\top\mathbf x_i,\Sigma_g)$),
+    the sandwich SE with sampling weights and clusters for survey data, and the downstream
+    statistics that still raise (item 2).
 
 ## 35. Standard errors of equated scores, chain links and inverse links (#180)
 
@@ -4953,6 +5005,7 @@ two groups.
 - Akaike, H. (1974). A new look at the statistical model identification. *IEEE Transactions on Automatic Control*, 19(6), 716–723.
 - Asparouhov, T. (2005). Sampling weights in latent variable modeling. *Structural Equation Modeling*, 12(3), 411–434.
 - Auerswald, M., & Moshagen, M. (2019). How to determine the number of factors to retain in exploratory factor analysis: A comparison of extraction methods under realistic conditions. *Psychological Methods*, 24(4), 468–491.
+- Barnard, J., & Rubin, D. B. (1999). Small-sample degrees of freedom with multiple imputation. *Biometrika*, 86(4), 948–955.
 - Barton, M. A., & Lord, F. M. (1981). An upper asymptote for the three-parameter logistic item-response model. *ETS Research Report Series*, RR-81-20.
 - Battauz, M. (2013). IRT test equating in complex linkage plans. *Psychometrika*, 78(3), 464–480.
 - Benjamini, Y., & Hochberg, Y. (1995). Controlling the false discovery rate: A practical and powerful approach to multiple testing. *JRSS B*, 57(1), 289–300.
@@ -4979,6 +5032,7 @@ two groups.
 - Chen, W.-H., & Thissen, D. (1997). Local dependence indexes for item pairs using item response theory. *Journal of Educational and Behavioral Statistics*, 22(3), 265–289.
 - Christensen, K. B., Makransky, G., & Horton, M. (2017). Critical values for Yen's Q3: Identification of local dependence in the Rasch model using residual correlations. *Applied Psychological Measurement*, 41(3), 178–194.
 - Cohen, J. (1960). A coefficient of agreement for nominal scales. *Educational and Psychological Measurement*, 20(1), 37–46.
+- Rubin, D. B. (1987). *Multiple imputation for nonresponse in surveys*. Wiley.
 - von Davier, M. (2005). *A general diagnostic model applied to language testing data* (ETS Research Report RR-05-16). Educational Testing Service.
 - von Davier, M., Gonzalez, E., & Mislevy, R. J. (2009). What are plausible values and why are they useful? *IERI Monograph Series*, 2, 9–36.
 - Davison, A. C., & Hinkley, D. V. (1997). *Bootstrap Methods and Their Application*. Cambridge University Press.

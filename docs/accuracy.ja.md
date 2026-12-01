@@ -71,6 +71,8 @@ $10^{-8}$ 程度）。
 | 分類の正確さと一貫性 | cacIRT の `class.Lee()`、`Lee.poly.D()` / `Lee.poly.P()`、`Rud.D()` / `Rud.P()` と、mirt の `probtrace()`・`expected.test()`・`testinfo()` からの再計算 |
 | 図のもとになる数値 | 経験的項目曲線は `itemfit(..., return.tables = TRUE)`、トレースラインは `probtrace()`、サーストン閾値は `probtrace()` に対する `uniroot()` と TAM の `tam.threshold()` |
 | 射影 IRT | `bfactor()` の推定結果に対する mirt の `pirt()`: MML の推定値と Oakes・完全データ・Hessian の SE、ロジスティック核と正規オージャイブの閉じた式とデルタ法の SE |
+| 潜在回帰 | 2PL・GRM・Rasch の `mirt(..., covdata =, formula =)`: 推定値、対数尤度、EAP と MAP の得点。標準誤差は対数尤度を通じて（下記）。群が複数のときは mirt の `multipleGroup()` が潜在回帰を扱わないので、群の指示変数（とその共変量との積）を加えた同等の単一群モデルで mirt と比べ、焦点群の分散が自由な場合は mirt と一致することを確かめた R の周辺尤度の実装と比べる |
+| 推算値の統合（`pool_plausible_values`） | mitools の `MIcombine()`（統合した推定値、全共分散、自由度、欠測情報の割合）と mice の `pool.scalar()`（小標本の自由度も）。約 $10^{-14}$ まで一致 |
 | モデル比較（`compare_fits`） | Rasch / 2PL / 3PL、PCM / GPCM、入れ子の 2 群モデルでの `anova(mod1, mod2, ...)`: 表全体が $10^{-10}$ で一致 |
 | シミュレーション（`simulate_responses`） | 乱数は R と一致させられないため、同じパラメタ・$\theta$・一様乱数で `probtrace()` の確率と R と同じ回答になること、生成したデータのカテゴリと合計得点の分布がモンテカルロ誤差の範囲でモデルと一致すること、再推定でパラメタが戻ることを確かめる |
 | ロバスト標準誤差 | `mirt(..., SE.type = "crossprod")`・`SE.type = "sandwich"`: mirt の推定値での共分散行列全体と、通しで当てはめたときの標準誤差 |

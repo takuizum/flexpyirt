@@ -182,7 +182,10 @@ $\operatorname{logit}$ / $\log$ 尺度で作り、1 反復あたりの EM の評
 $\theta_i\sim N(\mu+\mathbf x_i^\top\boldsymbol\beta,\sigma^2)$ を使う（$\mathbf x_i$ は受験者の共変量）。E-step は
 各受験者の事前分布の格子上の重みを使い、M-step は $\sum_i\sum_q h_{iq}\log w_{iq}(\mu,\sigma^2,\boldsymbol\beta)$、
 つまり事後分布の共変量への重み付き回帰を最大化する。このモデルの事後分布から引いた推算値は共変量で条件付けられて
-いるので、それを使った二次分析が偏らない（Mislevy, 1991）。
+いるので、それを使った二次分析が偏らない（Mislevy, 1991）。群が複数のときは群ごとに切片と残差分散を持ち、係数は群ごとに
+自由にしない限り共有する。推算値の組ごとに分析を行い、結果を Rubin (1987) の規則でまとめる。統合した推定値は推定値の
+平均で、その分散は標本分散の平均に、$M$ 組の間での推定値の分散の $(1+1/M)$ 倍を足したもの。後者が $\theta$ の測定誤差を
+運ぶ。
 
 ガイド: [8 節](guide.ja.md#8-潜在分布と識別性)。
 
@@ -616,6 +619,7 @@ $\sum_{ab}n_{ab}\log\pi_{ab}(\rho)$ を最大化する。$\pi_{ab}$ はセル $(
 - Reckase, M. D. (2009). *Multidimensional Item Response Theory*. Springer.
 - Reckase, M. D., & McKinley, R. L. (1991). The discriminating power of items that measure more than one dimension. *Applied Psychological Measurement*, 15(4), 361–373.
 - Rubin, D. B. (1976). Inference and missing data. *Biometrika*, 63, 581–592.
+- Rubin, D. B. (1987). *Multiple imputation for nonresponse in surveys*. Wiley.
 - Ruscio, J., & Roche, B. (2012). Determining the number of factors to retain in an exploratory factor analysis using comparison data of known factorial structure. *Psychological Assessment*, 24(2), 282–292.
 - Samejima, F. (1969). Estimation of latent ability using a response pattern of graded scores. *Psychometrika Monograph*, 17.
 - Skinner, C. J. (1989). Domain means, regression and multivariate analysis. In C. J. Skinner, D. Holt & T. M. F. Smith (Eds.), *Analysis of Complex Surveys* (pp. 59–87). Wiley.

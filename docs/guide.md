@@ -1098,10 +1098,66 @@ pv = lr.score(responses, covariates=background, method="PV", key=jax.random.key(
 These plausible values are conditioned on the covariates. That matters for secondary analyses:
 group means and regression coefficients computed from them are not attenuated, as they are
 with plausible values drawn without the covariates (Mislevy, 1991). Analyze each plausible
-value separately and combine the results with Rubin's rules.
+value separately and combine the results with Rubin's rules (Rubin, 1987):
+`pool_plausible_values()` takes each analysis's estimates and their sampling variances (or
+covariance matrices) and returns the pooled estimates, their total variance (within plus
+between plausible values) and $t$-based intervals. For example, a regression of the plausible
+values on the covariates:
 
-Latent regression is available for single-group unidimensional models with a `Normal` latent
-distribution, with `se="oakes"` or `"hessian"`, and with EAP, MAP, ML, WLE and PV scoring.
+```python
+from flexpyirt import pool_plausible_values
+
+X = np.column_stack([np.ones(n), background[["ses", "girl"]].to_numpy()])
+estimates, covariances = [], []
+for m in range(pv.shape[1]):
+    y_m = np.asarray(pv)[:, m]
+    coef, *_ = np.linalg.lstsq(X, y_m, rcond=None)
+    resid = y_m - X @ coef
+    estimates.append(coef)
+    covariances.append(resid @ resid / (n - 3) * np.linalg.inv(X.T @ X))
+pooled = pool_plausible_values(
+    np.array(estimates), np.array(covariances), names=["intercept", "ses", "girl"], df_complete=n - 3
+)
+print(pooled.summary().round(3))
+```
+
+`df_complete` is the degrees of freedom of the analysis on complete data (here $n-3$); with it the
+intervals use the small-sample degrees of freedom of Barnard and Rubin (1999). Leave it out for
+the large-sample rule, which is accurate when the analysis has hundreds of degrees of freedom or
+more. `pooled.fraction_missing` is the fraction of information lost to the measurement error of
+the latent trait.
+
+With several groups (`with_groups()`), each group has its own intercept and residual variance,
+set by the group's `Normal` as without covariates (the reference group's are fixed at 0 and 1),
+and the coefficients are shared by the groups:
+
+```python
+track = np.where(rng.random(n) < 0.5, "general", "vocational")
+lr_groups = (
+    Model.uniform(TwoPL(), items=lr_items)
+    .with_groups(general=Normal.standard(), vocational=Normal.free())
+    .equal_across_groups(items=None)
+    .with_latent_regression(["ses", "girl"])
+)
+lr_mg = fit(lr_groups, responses, group=track, covariates=background)
+print(lr_mg.latent[["group", "mean", "var", "beta_ses", "beta_girl"]])
+```
+
+To give a group its own coefficients, give its `beta_*` rows their own `free_id` in the parameter
+table (`-1` asks for a fresh one) and pass the table:
+
+```python
+table = lr_groups.parameter_table(responses, group=track)
+own = (table["group"] == "vocational") & table["param"].str.startswith("beta_")
+table.loc[own, "free_id"] = -1
+lr_own = fit(lr_groups, responses, group=track, covariates=background, table=table)
+```
+
+A covariate that is constant within every group (a group indicator, say) duplicates the free
+group means and raises `IdentificationError`.
+
+Latent regression is available for unidimensional models with a `Normal` latent distribution in
+every group, with `se="oakes"` or `"hessian"`, and with EAP, MAP, ML, WLE and PV scoring.
 Fit statistics, information and reliability, summed-score tables and equating raise
 `SpecificationError` for these models, because they need one population distribution. A row
 of covariates per respondent also means that rows are only merged when the covariates are
@@ -2353,6 +2409,7 @@ except SpecificationError as e:
 
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
 - Anderson, D. G. (1965). Iterative procedures for nonlinear integral equations. *Journal of the ACM*, 12(4), 547–560.
+- Barnard, J., & Rubin, D. B. (1999). Small-sample degrees of freedom with multiple imputation. *Biometrika*, 86(4), 948–955.
 - Binder, D. A. (1983). On the variances of asymptotically normal estimators from complex surveys. *International Statistical Review*, 51(3), 279–292.
 - Bock, R. D. (1972). Estimating item parameters and latent ability when responses are scored in two or more nominal categories. *Psychometrika*, 37(1), 29–51.
 - Bock, R. D., & Aitkin, M. (1981). Marginal maximum likelihood estimation of item parameters: Application of an EM algorithm. *Psychometrika*, 46, 443–459.
@@ -2404,6 +2461,7 @@ except SpecificationError as e:
 - Rao, C. R. (1948). Large sample tests of statistical hypotheses concerning several parameters with applications to problems of estimation. *Mathematical Proceedings of the Cambridge Philosophical Society*, 44(1), 50–57.
 - Reckase, M. D. (2009). *Multidimensional Item Response Theory*. Springer.
 - Reckase, M. D., & McKinley, R. L. (1991). The discriminating power of items that measure more than one dimension. *Applied Psychological Measurement*, 15(4), 361–373.
+- Rubin, D. B. (1987). *Multiple imputation for nonresponse in surveys*. Wiley.
 - Rudner, L. M. (2001). Computing the expected proportions of misclassified examinees. *Practical Assessment, Research, and Evaluation*, 7, Article 14.
 - Rudner, L. M. (2005). Expected classification accuracy. *Practical Assessment, Research, and Evaluation*, 10, Article 13.
 - Ruscio, J., & Roche, B. (2012). Determining the number of factors to retain in an exploratory factor analysis using comparison data of known factorial structure. *Psychological Assessment*, 24(2), 282–292.

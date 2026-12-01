@@ -3512,8 +3512,8 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
    どちらも既定のまま（0 と 1 に固定。全項目が Rasch / PCM なら分散は自由）。mirt も切片を 0、`COV_11` を 1 に
    固定するので同じ。共変量ごとにパラメタ表に `beta_<名前>` の行（項目 `__latent__`、モデル `Normal`、自由、
    初期値 0）を足す。共変量は与えられたまま使う。中心化はせず、式の展開もしない（ダミー変数や積の列は利用者が作る）。
-2. **最初の版の範囲。** 単一群・1 次元・`Normal` の潜在分布（`Model._check_latent_regression`）。まだ扱わないのは、
-   多母集団（群ブロック化した E-step、§26 は群ごとに 1 つの事前分布を前提にしている）、多次元、EH・Davidian・混合、
+2. **範囲。** 1 次元・`Normal` の潜在分布で、群は 1 つでも複数でもよい（多母集団は第 2 段階から。項目 11。
+   `Model._check_latent_regression`）。まだ扱わないのは、多次元、EH・Davidian・混合、
    `se="sandwich"` / `"crossprod"`、そして母集団の分布を 1 つ必要とする統計量や、共変量なしでデータをコンパイルし直す
    統計量すべて（項目適合度・受験者適合度、M2、局所依存、JSI、DIF、情報量・信頼性、合計得点の表と `EAPsum`、
    IRT 等化、シミュレーション、射影）。これらは `SpecificationError` を出す。`FitResult` のメソッドは
@@ -3525,15 +3525,17 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
    同じ行数。ウェイト 0 の行は反応と一緒に除く）。定数の共変量は `IdentificationError`（係数が切片と重なる）。
    パターン圧縮（§4.1）は (群, 共変量の行のコード, 反応) をキーにするので、共変量も等しい行だけがまとまる。
    `CompiledProblem` に `covariates (P, C)`（パディング行は 0）、`LatentBlock` に静的な `n_covariates` を足し、
-   群の潜在ベクトルは `(mean, var, beta_1..C)` になる。共変量があるときは群ブロック化した経路を使わない。
+   群の潜在ベクトルは `(mean, var, beta_1..C)` になる。共変量があるときは群ブロック化した経路（§26。群ごとに
+   事前分布が 1 つであることを前提にしている）を使わない。
 4. **E-step。** 各パターンが自分の事前分布を持ち、群の場合と同じく格子上で正規化する（§15.44）:
    $\log w_{pq}=\log\operatorname{softmax}_q(b_q+\log\phi(\theta_q;\mu+\mathbf x_p^\top
    \boldsymbol\beta,\sigma^2))$（`_regression_log_weights`）。これを `_log_joint` で項目の部分に足すので、
    `marginal_loglik`、`eap`、推算値（細かい格子上）、Hessian による SE はほかに変更が要らない。
    `ExpectedCounts.n` は群ごとの和 `(G, Q)` ではなく `(P, Q)` の $c_ph_{pq}$ になる。項目の $\bar r$ は変わらない。
 5. **M-step。** 項目はこれまでどおり。潜在の部分
-   $\sum_p\sum_qc_ph_{pq}\log w_{pq}(\mu,\sigma^2,\boldsymbol\beta)$ は `(mean, var, beta)` について §13.1 の
-   マスク付き Newton で最大化する（`_m_step_regression`）。格子上の正規化がなければ Mislevy (1985) の重み付き最小二乗の
+   $\sum_p\sum_qc_ph_{pq}\log w_{pq}(\mu,\sigma^2,\boldsymbol\beta)$ は、すべての群の自由な潜在パラメタ
+   （重複しないスロット）について §13.1 のマスク付き Newton でまとめて最大化する（`_m_step_regression`。スロットと
+   その範囲は `compile_problem` が作る `LatentBlock.regression_slots`）。群で共有する係数は 1 つの座標になる（項目 11）。格子上の正規化がなければ Mislevy (1985) の重み付き最小二乗の
    更新そのもの。正規化を含めると $Q$ の潜在の部分そのものなので EM は単調で、不動点は報告する対数尤度（離散化した
    周辺尤度）の最大点になる。
 6. **標準誤差。** `information_hessian` は `marginal_loglik` を直接微分する。`information_oakes` は Oakes の恒等式を
@@ -3551,9 +3553,44 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
    推定値のまわりのパラメタで flexpyirt の対数尤度は mirt と $4\times10^{-12}$ 以内で一致するので同じ関数であり、
    flexpyirt の SE はその有限差分 Hessian による SE と一致する。そこで V62 は SE を mirt の SE とではなく、関数を通じて
    （mirt でずらした点の対数尤度、有限差分 Hessian）確かめる。
-10. **次の段階。** 多母集団（群ごとの $\boldsymbol\beta$、または共有）、多次元
-    （$\boldsymbol\theta_i\sim N(B^\top\mathbf x_i,\Sigma)$）、調査データ向けの標本ウェイトとクラスタつきのサンドイッチ SE、
-    Rubin の規則で推算値の分析を統合する `pool_plausible_values()`。
+10. **Rubin の規則（`pool_plausible_values()`、第 2 段階）。** $M$ 組の推算値で同じ分析を繰り返すと、推定値
+    $\hat Q_m$ と標本共分散 $U_m$ が得られる。`flexpyirt.plausible.pool_plausible_values(estimates, variances, *,
+    df_complete=None)` は `PooledEstimate` を返す: $\bar Q$、$\bar U$、$B$（$\hat Q_m$ の共分散、除数 $M-1$）、
+    $T=\bar U+(1+1/M)B$、分散の相対増加 $r=(1+1/M)B_{kk}/\bar U_{kk}$、欠測情報の割合
+    $\gamma=(r+2/(\nu+3))/(r+1)$（Rubin, 1987, §3.1）。`variances` は SE の 2 乗（`(M,)`、`(M, K)`）か共分散行列
+    （`(M, K, K)`）。**自由度（決定）:** 既定は Rubin の $\nu_{\mathrm{old}}=(M-1)/\lambda^2$、
+    $\lambda=(1+1/M)B_{kk}/T_{kk}$。`df_complete` $=\nu_{\mathrm{com}}$ を渡すと Barnard–Rubin (1999) の
+    $\nu=(1/\nu_{\mathrm{old}}+1/\nu_{\mathrm{obs}})^{-1}$、
+    $\nu_{\mathrm{obs}}=\frac{\nu_{\mathrm{com}}+1}{\nu_{\mathrm{com}}+3}\nu_{\mathrm{com}}(1-\lambda)$。
+    既定を大標本の規則にしたのは、推算値でよく行う分析（群平均、割合、数千人の回帰）では $\nu_{\mathrm{com}}$ が数百以上で
+    両者がほぼ一致し、また $\nu_{\mathrm{com}}$ は分析（調査設計なら反復法）によって決まり、この関数には分からないため。
+    人数が少ないときは利用者が渡す。$B_{kk}=0$ なら $\nu=\infty$（`df_complete` があれば $\nu_{\mathrm{obs}}$）、
+    $\gamma=0$。`PooledEstimate.summary(level=)` は $t_\nu$ による検定と区間を付ける。モジュールは NumPy / SciPy だけで
+    （`FitResult` を使わない）、統合する推算値と同じ flexpyirt に置く。mitools の `MIcombine(df.complete =)` は
+    Barnard と Rubin の $1-\lambda=\bar U/(\bar U+(1+1/M)B)$ の代わりに $\bar U/(\bar U+B)$ を使うので、小標本の自由度の
+    参照は mice の `pool.scalar(dfcom =)` だけにした（V69a）。多変量の $D_1$ / $D_2$ 検定は作らない。
+11. **多母集団（第 2 段階）。** `with_groups()` と組み合わせると、群 $g$ では
+    $\theta_i\sim N(\mu_g+\mathbf x_i^\top\boldsymbol\beta_g,\sigma^2_g)$。切片と残差分散はその群の `mean` と `var`
+    で、共変量がないときと同じく群の `Normal` で決まる（参照群は 0 と 1 に固定、`Normal.free()` で自由）。したがって
+    多母集団モデルの識別の規則（§14）がそのまま使える。すべての群が `Normal` であること（EH・Davidian・混合はエラー）。
+    **共有。** `build_table` は各 `beta_<名前>` 行を群をまたいで 1 つの `free_id` にまとめる（`equal_across_groups` と
+    同じ union-find）。したがって既定では $\boldsymbol\beta_g=\boldsymbol\beta$。大規模調査の条件付けモデルは係数が共通で
+    平均が群ごとなのがふつうのため。群ごとの係数はパラメタ表で指定する（その群の `beta_<名前>` 行に別の `free_id`、
+    または `-1` を入れて `fit(..., table=)` に渡す）。モデルにフラグは足さないので JSON スキーマは変わらない（保存した
+    推定結果は `free_id` を含むパラメタ表を持つ）。**識別の検査。** `check_regression_identified`（`prepare` の中、表の
+    検証のあと）は、自由な `mean` と `beta_*` のスロットについて $\partial m_i/\partial\eta_s$ の $N\times S$ 行列
+    （$m_i=\mu_{g(i)}+\mathbf x_i^\top\boldsymbol\beta_{g(i)}$。群の指示変数か、スロットの群の中での共変量）を作り、
+    階数が $S$ より小さければ `IdentificationError` を出す。たとえば群の平均が自由なのに、どの群の中でも定数の共変量。
+    **コア。** E-step は変わらない（各パターンはもともと自分の群の `(mean, var, beta)` を使う）。M-step は自由な潜在
+    スロットをまとめて解く（項目 5）。Oakes の SE は全微分の形（項目 6）で、Hessian と一致する（テスト済み）。
+    **照合（V69b）。** mirt の `multipleGroup()` は `formula =` を渡すと止まる（"latent regression models not supported
+    for multiple group yet"）。焦点群の分散を 1 に固定すると、係数を共有する 2 群のモデルは、群のダミー $g_B$ を共変量に
+    加えた単一群のモデルと同じ（その係数が $\mu_B$）で、群ごとの係数は交互作用 $g_Bx_c$ を加えたモデルと同じ。この 2 つは
+    mirt と比べる。焦点群の分散が自由なモデルは単一群では表せないので、R で書いた周辺対数尤度（解析的な勾配、nlminb の
+    あと Newton 法）の最大点を参照にする。この R の関数は、ダミーのモデルについて mirt の推定値とずらした点で mirt の
+    対数尤度と $2\times10^{-12}$ 以内で一致する。SE は V62 と同じく中心差分の Hessian で確かめる（項目 9）。
+12. **次の段階。** 多次元（$\boldsymbol\theta_i\sim N(\boldsymbol\mu_g+B^\top\mathbf x_i,\Sigma_g)$）、調査データ向けの
+    標本ウェイトとクラスタつきのサンドイッチ SE、まだエラーになる下流の統計量（項目 2）。
 
 ## 35. 等化得点の標準誤差、リンクの連鎖と逆リンク（#180）
 
@@ -3765,6 +3802,7 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 - Akaike, H. (1974). A new look at the statistical model identification. *IEEE Transactions on Automatic Control*, 19(6), 716–723.
 - Asparouhov, T. (2005). Sampling weights in latent variable modeling. *Structural Equation Modeling*, 12(3), 411–434.
 - Auerswald, M., & Moshagen, M. (2019). How to determine the number of factors to retain in exploratory factor analysis: A comparison of extraction methods under realistic conditions. *Psychological Methods*, 24(4), 468–491.
+- Barnard, J., & Rubin, D. B. (1999). Small-sample degrees of freedom with multiple imputation. *Biometrika*, 86(4), 948–955.
 - Barton, M. A., & Lord, F. M. (1981). An upper asymptote for the three-parameter logistic item-response model. *ETS Research Report Series*, RR-81-20.
 - Battauz, M. (2013). IRT test equating in complex linkage plans. *Psychometrika*, 78(3), 464–480.
 - Benjamini, Y., & Hochberg, Y. (1995). Controlling the false discovery rate: A practical and powerful approach to multiple testing. *JRSS B*, 57(1), 289–300.
@@ -3791,6 +3829,7 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 - Chen, W.-H., & Thissen, D. (1997). Local dependence indexes for item pairs using item response theory. *Journal of Educational and Behavioral Statistics*, 22(3), 265–289.
 - Christensen, K. B., Makransky, G., & Horton, M. (2017). Critical values for Yen's Q3: Identification of local dependence in the Rasch model using residual correlations. *Applied Psychological Measurement*, 41(3), 178–194.
 - Cohen, J. (1960). A coefficient of agreement for nominal scales. *Educational and Psychological Measurement*, 20(1), 37–46.
+- Rubin, D. B. (1987). *Multiple imputation for nonresponse in surveys*. Wiley.
 - von Davier, M. (2005). *A general diagnostic model applied to language testing data* (ETS Research Report RR-05-16). Educational Testing Service.
 - von Davier, M., Gonzalez, E., & Mislevy, R. J. (2009). What are plausible values and why are they useful? *IERI Monograph Series*, 2, 9–36.
 - Davison, A. C., & Hinkley, D. V. (1997). *Bootstrap Methods and Their Application*. Cambridge University Press.
