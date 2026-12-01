@@ -22,11 +22,13 @@ from flexpyirt import (
     Model,
     Quadrature,
     TwoPL,
+    _core,
     fit,
     reliability,
     summed_score_table,
     test_information,
 )
+from flexpyirt._compile import compile_problem, prepare
 from flexpyirt._copula import cell_probabilities
 from flexpyirt.copulas import Frank
 from flexpyirt.errors import SpecificationError
@@ -202,3 +204,58 @@ def test_bootstrap_and_multiple_starts() -> None:
         spec, data, n_starts=3, key=jax.random.key(0), method=BAEM(tol=1e-9, max_iter=2000)
     )
     np.testing.assert_allclose(several.loglik, res.loglik, rtol=1e-9)
+
+
+def _fixed_delta_fit(value: float, param: str = "delta_t2") -> tuple[FitResult, pd.DataFrame]:
+    """The model with one dependence parameter fixed at ``value``."""
+    data = _data("frank", True)
+    spec = Model.uniform(TwoPL(), items=ITEMS).with_copula(testlets=TESTLETS, copula=Frank())
+    table = spec.parameter_table(data)
+    row = table["param"] == param
+    table.loc[row, ["value", "free", "free_id"]] = [value, False, -1]
+    free = table["free"].to_numpy()
+    table.loc[free, "free_id"] = np.arange(int(free.sum()))
+    return fit(spec, data, table=table, method=BAEM(tol=1e-10, max_iter=3000)), table
+
+
+def test_profile_interval_endpoints_drop_the_likelihood_by_the_chi_square_quantile() -> None:
+    res, data = _fit(), _data("frank", True)
+    interval = res.profile_ci(data, params=["latent.delta_t2"])
+    assert not bool(interval["lower_at_bound"].iloc[0])
+    for end in ("lower", "upper"):
+        restricted, _ = _fixed_delta_fit(float(interval[end].iloc[0]))
+        np.testing.assert_allclose(2 * (res.loglik - restricted.loglik), 3.841459, atol=5e-3)
+    wald = res.wald({"latent.delta_t1": 1.0, "latent.delta_t2": -1.0})
+    copulas = res.copulas
+    assert copulas is not None and res.vcov is not None
+    names = res.free_parameter_names
+    i, j = names.index("latent.delta_t1"), names.index("latent.delta_t2")
+    variance = res.vcov[i, i] + res.vcov[j, j] - 2 * res.vcov[i, j]
+    difference = float(copulas["delta"].iloc[0] - copulas["delta"].iloc[1])
+    np.testing.assert_allclose(wald["W"].iloc[0], difference**2 / variance, rtol=1e-8)
+
+
+def test_lagrange_test_of_releasing_a_dependence_parameter() -> None:
+    r"""Score statistic :math:`g^\top I^{-1}g` of the full model at the restricted estimate."""
+    restricted, _ = _fixed_delta_fit(1e-3)
+    data = _data("frank", True)
+    got = restricted.lagrange(data, ["latent.delta_t2"])
+    spec = Model.uniform(TwoPL(), items=ITEMS).with_copula(testlets=TESTLETS, copula=Frank())
+    prep = prepare(spec, data, group=None, item_names=None, table=None)
+    comp = compile_problem(spec, prep.y, prep.group, prep.table, Quadrature())
+    full_table = prep.table
+    estimates = restricted.parameters.set_index(["item", "param"])["estimate"]
+    eta = np.zeros(len(comp.eta0))
+    for (item, param), fid in zip(
+        zip(full_table["item"], full_table["param"], strict=True),
+        full_table["free_id"],
+        strict=True,
+    ):
+        if fid >= 0:
+            eta[fid] = float(estimates.loc[(item, param)])
+    point = jnp.asarray(eta)
+    gradient = np.asarray(jax.grad(lambda e: _core.marginal_loglik(comp.problem, e))(point))
+    information = -np.asarray(jax.hessian(lambda e: _core.marginal_loglik(comp.problem, e))(point))
+    want = float(gradient @ np.linalg.solve(information, gradient))
+    np.testing.assert_allclose(got["X2"].iloc[0], want, rtol=1e-4)
+    assert got["df"].iloc[0] == 1 and got["p"].iloc[0] < 0.01

@@ -1606,7 +1606,6 @@ class FitResult:
             For unknown parameters, an invalid ``level``, data that are not the fitting data, an
             ``EmpiricalHistogram`` latent distribution or sampling weights.
         """
-        self._model.require_no_copulas("profile_ci()")
         from flexpyirt.inference import profile_ci
 
         return profile_ci(
@@ -1661,7 +1660,6 @@ class FitResult:
             Unknown names, a parameter that is already free on its own, data that are not the
             fitting data, an ``EmpiricalHistogram`` latent distribution or sampling weights.
         """
-        self._model.require_no_copulas("lagrange()")
         from flexpyirt.lagrange import lagrange
 
         return lagrange(self, data, free, group=group, item_names=item_names, p_adjust=p_adjust)
