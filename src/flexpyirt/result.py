@@ -1328,8 +1328,16 @@ class FitResult:
         :math:`\theta_i\sim N(\hat\mu,\hat\sigma^2)` (the fitted latent distribution), then each
         response is drawn from :math:`P_{jk}(\theta_i)` by inversion of a uniform draw.
         """
-        latent = self.latent.iloc[0]
         n, n_items = missing.shape
+        if self._model.has_copulas:
+            # The testlets' joint responses come from their cell tables (DESIGN.md §40.6).
+            from flexpyirt.simulate import simulate_responses
+
+            sim = simulate_responses(self, n_obs=n, key=key)
+            drawn = np.array(sim.responses.to_numpy(dtype=np.float64))
+            drawn[missing] = np.nan
+            return drawn
+        latent = self.latent.iloc[0]
         k_theta, k_unif = jax.random.split(key)
         theta = float(latent["mean"]) + np.sqrt(float(latent["var"])) * np.asarray(
             jax.random.normal(k_theta, (n,), dtype=jnp.float64)

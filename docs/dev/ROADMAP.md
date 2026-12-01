@@ -239,8 +239,10 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
   fit are covered as well (R references exist for binary items in one group only). Check when V68
   passes in the nightly CI. Scores (MAP / ML / WLE / PV / EAPsum), the summed-score table, test
   information and reliability and the bootstrap are covered too (checked against an enumeration of
-  all patterns). Next stages: fit statistics (S-X2, M2, local dependence), equating and
-  classification from score distributions.
+  all patterns), and so are fit statistics (S-X2, person fit, M2, local dependence), equating and
+  classification from score distributions, profile-likelihood intervals, Lagrange multiplier tests
+  and robust SEs. Next stages: standard errors of equated scores, the sandwich SE with weights or
+  clusters.
 - [ ] Factor-copula item model (DESIGN §40.8): `flexpyirt.factor_copula.FactorCopula(n_categories,
   link=)`, linked to the latent variable by a bivariate normal, Frank, Gumbel or survival Gumbel
   copula. One factor. Implemented with the public extension contract only (no change to the core).

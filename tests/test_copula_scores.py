@@ -519,3 +519,37 @@ def test_pattern_scores_and_robust_standard_errors() -> None:
         ratio = robust.parameters["se"].to_numpy(dtype=float) / oakes
         free = res.parameters["free"].to_numpy(dtype=bool)
         assert np.all((ratio[free] > 0.7) & (ratio[free] < 1.4))
+
+
+def test_dif_parallel_analysis_and_empirical_curves() -> None:
+    """Features that refit or simulate the model go through the copula-aware paths."""
+    from flexpyirt import Normal, empirical_item_curve, model_parallel_analysis
+    from tests.test_copula_fit import _two_groups
+
+    data, group = _two_groups()
+    method = BAEM(tol=1e-8, max_iter=3000)
+    grouped = Model.uniform(TwoPL(), items=ITEMS).with_groups(a=Normal.standard(), b=Normal.free())
+    anchored = fit(
+        grouped.equal_across_groups(items=ITEMS).with_copula(testlets=TESTLETS),
+        data,
+        group=group,
+        method=method,
+    )
+    table = anchored.dif(data, group=group, items=["q0"], scheme="drop")
+    released = fit(
+        grouped.equal_across_groups(items=ITEMS[1:]).with_copula(testlets=TESTLETS),
+        data,
+        group=group,
+        method=method,
+    )
+    np.testing.assert_allclose(
+        table["x2"].to_numpy(dtype=float)[0], 2 * (released.loglik - anchored.loglik), rtol=1e-4
+    )
+
+    res, complete = _fit(), _data("frank")
+    analysis = model_parallel_analysis(res, complete, key=jax.random.key(5), n_replications=20)
+    assert 0.0 <= float(analysis.p_value) <= 1.0
+    curve = empirical_item_curve(res, complete, items=["q0"], n_bins=5)
+    endorsed = curve[curve["category"] == 1]
+    assert np.all(np.diff(endorsed["observed"].to_numpy(dtype=float)) > 0)
+    assert np.max(np.abs(endorsed["observed"] - endorsed["expected"])) < 0.12

@@ -5090,13 +5090,36 @@ $\theta$. Supported:
   testlet is one draw from its cell table (inversion of the uniform number of its first item).
   Simulation from a `Model` with an item bank raises (a bank has no dependence parameters). The
   bootstrap fits its replicates one by one (their sub-pattern tables differ, so they do not stack).
+- **Fit.** S-X2: for item $j$ of a testlet the expected proportions convolve the joint distribution
+  of the item response and the testlet's summed score $T_c$ with the recursion without the testlet,
+  $E_j[s,k]\propto\sum_qw_q\sum_tP(Y_j=k,T_c=t\mid\theta_q)L_{-c}(s-t\mid\theta_q)$. In the
+  degrees of freedom a dependence parameter counts for the items of its own testlet only. Item
+  infit / outfit use the item's margin and are unchanged. For person fit, $l_z$ and $l_z^*$ take a
+  testlet as one categorical observation (the joint response of the answered items) in the mean,
+  variance, covariance and information. The $z$ values of person infit / outfit are an
+  approximation that ignores the dependence inside testlets.
+- **M2.** The expected cross-product of two items of one testlet, and every entry of the covariance
+  matrix $\Xi_2$ of the margins whose product has two or more items of one testlet, are recomputed
+  from the moments $E[\prod_jY_j^{p_j}\mid\theta]$ of the cell table.
+- **Local dependence.** The expected tables of LD $X^2$ / $G^2$ are two-way margins of the cell
+  table for pairs inside a testlet, so the statistics show the dependence the copula leaves
+  unexplained. Q3 stays the correlation of EAP residuals.
+- **Equating and classification.** A form carries its testlets (item positions, copula, $\delta$)
+  and the score distributions use the recursion over the independent blocks
+  (`score_distribution()`, `scale_table()`, `irt_equate()`, `classification_accuracy()`). When a
+  form holds some items of a testlet only, they follow the marginal copula (the same family and
+  $\delta$). Rudner's method uses the testlet information. Standard errors of equated scores
+  (`se=True`) raise.
+- **Tests and SEs.** Profile-likelihood intervals, Lagrange multiplier tests and the likelihood-ratio
+  DIF tests work through the generic machinery. `se="sandwich"` / `"crossprod"` include the testlets'
+  sub-pattern terms in the per-pattern scores; the sandwich with weights or clusters raises.
 - **JSON.** The model key `copulas` (`name`, `items`, `family`) of schema version 14.
-- `link()` and the common-item screening use the marginal parameters only and work unchanged.
+- `link()` and the common-item screening use the marginal parameters only and work unchanged. The
+  simulation of the model-based parallel analysis draws from the cell tables.
 
-Still raising `SpecificationError`: S-X2 and infit / outfit, person fit, M2, local dependence / JSI,
-equating and classification from score distributions (`irt_equate()`, `score_distribution()`,
-`scale_table()`, `classification_accuracy()`), `empirical_item_curve()`, profile-likelihood
-intervals, Lagrange multiplier tests, `se="sandwich"` / `"crossprod"`.
+Still raising `SpecificationError`: `item_information()` and `information_matrix()` (not defined),
+`jsi()` (removing an item breaks its testlet), standard errors of equated scores, the sandwich SE
+with weights or clusters, simulation from a `Model` with an item bank.
 
 ### 40.7 Stages of model A
 
@@ -5110,9 +5133,11 @@ intervals, Lagrange multiplier tests, `se="sandwich"` / `"crossprod"`.
    (done; §40.9).
 7. Scores other than EAP, the summed-score table, test information and reliability, the bootstrap
    (done; §40.9).
-8. Left: fit statistics (S-X2, person fit, M2, local dependence), equating and classification from
-   score distributions, profile-likelihood intervals, Lagrange multiplier tests, large testlets
-   through the closed form of the boundary mixture.
+8. Fit statistics (S-X2, person fit, M2, local dependence), equating and classification from score
+   distributions, profile-likelihood intervals, Lagrange multiplier tests, robust SEs (done; §40.9).
+9. Left: standard errors of equated scores, the sandwich SE with weights or clusters, large testlets
+   through the closed form of the boundary mixture, priors on $\delta$, combination with factor
+   models (`with_factors`).
 
 ### 40.8 B. Factor copulas
 
@@ -5232,6 +5257,22 @@ existing quadrature grid.
   8%). With 40 replicates of either bootstrap every replicate converges and the bootstrap SE of
   $\delta$ is 0.6 to 1.6 times the Oakes SE. These too have no R reference: they are comparisons
   with our own enumeration.
+- **Result of stage 8 (2026-12-01).** All against the enumeration of all $2^8$ patterns or an
+  independent computation (`tests/test_copula_scores.py`). S-X2 agrees with the statistic built
+  from enumerated expected proportions to $10^{-8}$ relative. For M2 the mean and covariance matrix
+  of the margins agree with the enumeration to $10^{-12}$ and the statistic with one assembled from
+  the enumerated values to $10^{-8}$ relative (the $\Xi_2$ of local independence is off by more
+  than $10^{-3}$). LD $X^2$ agrees with enumerated expected tables to $10^{-8}$ relative. $l_z$
+  agrees with the enumeration of the answered items' patterns to $10^{-7}$ relative and $l_z^*$ to
+  $10^{-5}$. Score distributions (all items, and a sub-form with part of a testlet) agree with the
+  enumeration to $10^{-10}$ relative, equating a form to itself is the identity ($10^{-6}$), and
+  Lee's classification accuracy agrees with the enumeration to $10^{-9}$ relative. At the endpoints
+  of a profile-likelihood interval the refitted likelihood ratio equals $\chi^2_{1,0.95}$ within
+  $5\times10^{-3}$. The Lagrange multiplier statistic agrees with one computed directly from the
+  score and information at the restricted estimate to $10^{-4}$ relative. The per-pattern scores
+  sum to the gradient, and their cross-product equals the sum of outer products of the scores of
+  single-row problems to $10^{-8}$ relative. The likelihood ratio of a DIF test equals a manual
+  refit.
 - **Result for B (V69, 2026-12-01).** $N=1500$, 6 items, $K=4$ and $K=2$ data cut from a
   one-factor normal model. Eight cases with one of the four links for every item and one $K=4$
   case with mixed links. With the thresholds fixed, the log-likelihoods of flexpyirt

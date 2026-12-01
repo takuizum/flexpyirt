@@ -164,6 +164,35 @@ res_ms = fit(spec, df, n_starts=8, key=jax.random.key(0))  # res_ms.starts lists
   posterior information in both `se="oakes"` and `se="hessian"`. Priors on latent-distribution
   parameters raise `SpecificationError`.
 
+## 6.4 Copula IRT (DESIGN §40; not in the user documentation yet)
+
+```python
+from flexpyirt import Model, TwoPL, fit
+from flexpyirt.copulas import Frank, BoundaryMixture
+from flexpyirt.factor_copula import FactorCopula
+
+# A. Residual dependence inside testlets: the item response functions stay as they are.
+spec = Model.uniform(TwoPL(), items=df.columns).with_copula(
+    testlets={"passage1": ["q01", "q02", "q03"], "passage2": ["q07", "q08"]},
+    copula={"passage1": Frank(), "passage2": BoundaryMixture()},
+)
+res = fit(spec, df)
+res.copulas  # testlet, copula, items, delta, delta_se, kendall_tau, kendall_tau_se
+res.local_dependence(df).pairs  # what the copulas leave unexplained
+res.m2(df)
+
+# B. Items linked to the latent variable by a copula instead of a logistic curve.
+spec = Model.from_items({name: FactorCopula(4, link="gumbel") for name in df.columns})
+res = fit(spec, df)
+```
+
+- The copulas of A are `Frank`, `CookJohnson`, `BoundaryMixture` and `GumbelHougaard`
+  (`flexpyirt.copulas`). One or several groups, one factor, `Normal` latent distributions. With
+  several groups each group has its own `delta_<testlet>` row; the same `free_id` in the parameter
+  table makes them equal across groups.
+- DESIGN §40.6 lists what works with A and what still raises.
+- The links of B are `"normal"`, `"frank"`, `"gumbel"` and `"survival_gumbel"`. One factor only.
+
 ## 7. Main classes and functions
 
 The tools that need no fitted model (`polychoric` to `logistic_dif` in the table below, except
