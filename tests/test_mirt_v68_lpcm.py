@@ -61,11 +61,12 @@ def _spec(name: str) -> tuple[Model, pd.DataFrame]:
         index=pd.MultiIndex.from_tuples([(row["item"], row["param"]) for row in rows]),
         columns=case["features"],
     )
-    item_model: ItemModel = {
+    models: dict[str, ItemModel] = {
         "pcm": PCM(n_categories=case["n_categories"]),
         "gpcm": GPCM(n_categories=case["n_categories"]),
         "multi": TwoPL(),
-    }[name]
+    }
+    item_model = models[name]
     data = pd.DataFrame(np.asarray(case["responses"], dtype=float), columns=case["items"])
     return Model.uniform(item_model, items=case["items"]).with_item_design(design), data
 
