@@ -1,8 +1,8 @@
-# V68 reference values, part (b) (VALIDATION.md V68, DESIGN.md §40.9): likelihoods of response
+# V71 reference values, part (b) (VALIDATION.md V71, DESIGN.md §40.9): likelihoods of response
 # patterns under residual-dependence copulas, at given parameters, with sirt. Run from the
 # repository root:
-#   Rscript validation/r/v68_copula_reference.R
-# Writes tests/reference/v68_copula.json. CI does not run R; the JSON file is committed.
+#   Rscript validation/r/v71_copula_reference.R
+# Writes tests/reference/v71_copula.json. CI does not run R; the JSON file is committed.
 #
 # The data are all 2^9 response patterns of 9 binary items: testlets q1-q3, q5-q6 and q7-q9, and
 # q4 outside any testlet. rasch.copula2() is called with every parameter fixed (est.b = est.a =
@@ -95,8 +95,8 @@ for (type in names(deltas)) {
 }
 
 res <- list(
-  meta = list(case = "v68_copula",
-              description = "V68: pattern likelihoods under residual-dependence copulas, sirt",
+  meta = list(case = "v71_copula",
+              description = "V71: pattern likelihoods under residual-dependence copulas, sirt",
               r_version = R.version.string, mirt_version = mirt_version_string(),
               mirt_sha = mirt_commit_sha(), sirt_version = as.character(packageVersion("sirt")),
               converged = TRUE),
@@ -105,6 +105,6 @@ res <- list(
   fit = list(items = colnames(responses), itemcluster = fit_cluster, nodes = range(fit_nodes),
              quadpts = length(fit_nodes), responses = unname(responses), cases = fits)
 )
-path <- file.path(out_dir, "v68_copula.json")
+path <- file.path(out_dir, "v71_copula.json")
 write_json(res, path, auto_unbox = TRUE, digits = NA, pretty = TRUE, na = "null")
 cat("wrote", path, "\n")

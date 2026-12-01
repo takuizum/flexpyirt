@@ -1,4 +1,4 @@
-"""Copula families and testlet cell probabilities (DESIGN.md §40.1–40.4). sirt comparison: V68."""
+"""Copula families and testlet cell probabilities (DESIGN.md §40.1–40.4). sirt comparison: V71."""
 
 from __future__ import annotations
 
@@ -208,8 +208,8 @@ SIRT_TYPES: dict[str, Copula] = {
 
 @pytest.mark.parametrize("copula_type", sorted(SIRT_TYPES))
 def test_pattern_likelihoods_match_sirt(copula_type: str) -> None:
-    """V68 (b): ``IRT.likelihood(rasch.copula2(...))`` at fixed parameters, all 2^9 patterns."""
-    ref = json.loads((REFERENCE_DIR / "v68_copula.json").read_text())
+    """V71 (b): ``IRT.likelihood(rasch.copula2(...))`` at fixed parameters, all 2^9 patterns."""
+    ref = json.loads((REFERENCE_DIR / "v71_copula.json").read_text())
     check_reference_meta(ref["meta"])
     case = ref["cases"][copula_type]
     theta = np.asarray(ref["theta"])

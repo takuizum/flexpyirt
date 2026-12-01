@@ -78,9 +78,10 @@ from flexpyirt.information import (
 )
 from flexpyirt.items import GPCM, GRM, PCM, FourPL, Nominal, Rasch, ThreePL, TwoPL
 from flexpyirt.latent import DavidianCurve, EmpiricalHistogram, Normal, NormalMixture
-from flexpyirt.linking import LinkResult, link, link_chain
+from flexpyirt.linking import LinkResult, MultipleLinkResult, link, link_chain, link_multiple
 from flexpyirt.method import BAEM
 from flexpyirt.model import Model
+from flexpyirt.plausible import PooledEstimate, pool_plausible_values
 from flexpyirt.priors import BetaPrior, LogitNormalPrior, LogNormalPrior, NormalPrior
 from flexpyirt.projection import project
 from flexpyirt.quadrature import Quadrature
@@ -131,6 +132,7 @@ __all__ = [
     "MAPResult",
     "Model",
     "ModelParallelAnalysisResult",
+    "MultipleLinkResult",
     "Nominal",
     "Normal",
     "NormalMixture",
@@ -138,6 +140,7 @@ __all__ = [
     "OmegaResult",
     "ParallelAnalysisResult",
     "PolychoricResult",
+    "PooledEstimate",
     "Quadrature",
     "Rasch",
     "SimulatedData",
@@ -173,12 +176,14 @@ __all__ = [
     "item_probabilities",
     "link",
     "link_chain",
+    "link_multiple",
     "logistic_dif",
     "mantel",
     "mantel_haenszel",
     "model_parallel_analysis",
     "parallel_analysis",
     "polychoric",
+    "pool_plausible_values",
     "project",
     "reliability",
     "scale_table",

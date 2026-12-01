@@ -44,7 +44,7 @@
 - [x] Davidian 曲線の潜在分布（`DavidianCurve`、単一群 1 次元、解析的標準化、Oakes/Hessian SE。V19 で照合済み）。
 - [x] 混合正規の潜在分布（`NormalMixture`、単一群 1 次元、mirt の混合のパラメタ化を解析的に標準化、Oakes/Hessian SE。V22 で照合済み）。
 - [x] 微分可能なリンキング（`link()`, `LinkResult`: Haebara / Stocking–Lord の非対称・対称版、自動微分による Ogasawara デルタ法 SE。2PL・3PL・GRM・GPCM と 2PL + GPCM 混在の共通項目について V20 で照合済み）。
-- [x] IRT 真値等化・観測得点等化と素点-尺度得点変換表（#106。`irt_equate()`, `score_distribution()`, `scale_table()`。1 次元、全項目モデル、単一群・多母集団。V51 で equateIRT・SNSequate と、mirt と equate パッケージから組み立てた参照に照合済み）。等化得点の標準誤差（`irt_equate(..., se=True)`）、リンクの連鎖（`link_chain()`）、ちょうど逆のリンク（`LinkResult.inverse()`）は #180（DESIGN §35。V63 で equateIRT と照合）。複数フォームの同時リンキングは後続（#180）。
+- [x] IRT 真値等化・観測得点等化と素点-尺度得点変換表（#106。`irt_equate()`, `score_distribution()`, `scale_table()`。1 次元、全項目モデル、単一群・多母集団。V51 で equateIRT・SNSequate と、mirt と equate パッケージから組み立てた参照に照合済み）。等化得点の標準誤差（`irt_equate(..., se=True)`）、リンクの連鎖（`link_chain()`）、ちょうど逆のリンク（`LinkResult.inverse()`）は #180（DESIGN §35。V63 で equateIRT と照合）。複数フォームの同時リンキング（`link_multiple()`: Haebara・Stocking–Lord・平均-平均・平均-幾何平均の多重等化係数）と `scale_table(..., link=, se=True)` の変換の標準誤差も #180（DESIGN §35。V70 で equateMultiple と照合）。これらの道具を通じた多次元のリンクは後続。
 - [x] 項目適合度: S-X2（`FitResult.item_fit()`、1 次元、多母集団は群ごと。V15 で照合済み）。
 - [x] DIF: 多群の尤度比検定（`FitResult.dif()`、`add` / `drop` の 2 方式、Holm / BH 補正。V17 で照合済み）。
 - [x] M2 限定情報の適合度（`FitResult.m2()`、単一群 1 次元の $M_2$ / $M_2^*$、RMSEA と信頼区間、SRMSR、2 値の TLI / CFI。V18 で照合済み）。
@@ -152,7 +152,11 @@
 - [ ] 潜在回帰（#179、DESIGN §34）: `Model.with_latent_regression()`、`fit(..., covariates=)`、
   `FitResult.score(..., covariates=)` による条件付きの EAP / MAP / PV。単一群・1 因子・`Normal` の潜在分布、Oakes /
   Hessian の SE。V62 で mirt の `covdata =` / `formula =` と照合（推定値・対数尤度・EAP / MAP。SE は対数尤度を通じて）。
-  夜間の CI で V62 が通ったらチェックを付ける。次の段階: 多母集団、多次元、ウェイトつきのサンドイッチ SE、Rubin の統合。
+  夜間の CI で V62 が通ったらチェックを付ける。第 2 段階: 多母集団（群ごとの切片と残差分散。係数は既定で共有、
+  パラメタ表で群ごとにもできる。識別の階数検査）と `pool_plausible_values()` / `PooledEstimate`（Rubin の規則、
+  Barnard–Rubin の自由度）。V69: 統合は mitools / mice と、多母集団は群のダミーを使った mirt の単一群の推定と、
+  焦点群の分散が自由な場合は R で書いた周辺尤度と照合（mirt の `multipleGroup()` は潜在回帰を扱わない）。夜間の CI で
+  V69 が通ったらチェックを付ける。次の段階: 多次元、ウェイトつきのサンドイッチ SE、まだエラーになる下流の統計量。
 - [ ] バッチ推定によるパラメトリック・ノンパラメトリックなブートストラップ（#181、DESIGN §36）: `FitResult.bootstrap()`、
   `BootstrapResult`（反復ごとの推定値、ブートストラップ SE、パーセンタイル区間、`statistic(fit, data)` とそのブートストラップ
   p 値）。V64: mirt の `boot.mirt()` とモンテカルロ誤差の範囲で一致、ブートストラップ M2 検定の第 1 種の誤りの研究。
@@ -166,14 +170,18 @@
 - [ ] 項目デザイン（#184、DESIGN §39）: `Model.with_item_design()`（Rasch の切片の LLTM、2PL の切片または傾き）、
   `FitResult.item_design`。単一群・1 因子。JSON は後で。V67 で TAM と照合（SE は数値 Hessian で。TAM の値は違う）。
   夜間の CI で V67 が通ったらチェックを付ける。
+- [ ] 項目デザインの第 2 段階（#184、DESIGN §39）: `(item, param)` を索引とするデザインで、PCM / GPCM / GRM の
+  カテゴリ切片（LPCM）と複数のパラメタを同時に構造化できる。JSON の保存と読み込み（スキーマ 14）。V68 で TAM と照合
+  （PCM、GPCM、傾きと切片の同時。GRM は等値制約で）。夜間の CI で V68 が通ったらチェックを付ける。残り: 多母集団・
+  多因子、ウェイト、複数の初期値、加速 EM。
 - [ ] 残差依存コピュラ（DESIGN §40.1〜40.7）: `Model.with_copula()`、`flexpyirt.copulas`（`Frank`、`CookJohnson`、
   `BoundaryMixture`）、`FitResult.copulas`。単一群・1 因子・`Normal` の潜在分布・2 値項目から始める。Hessian / Oakes の SE、
-  EAP / MAP。局所独立を仮定する下流の機能はエラー。V68 で sirt の `rasch.copula2()` に照合（R の `copula` パッケージとの
+  EAP / MAP。局所独立を仮定する下流の機能はエラー。V71 で sirt の `rasch.copula2()` に照合（R の `copula` パッケージとの
   比較は未実施。DESIGN §40.9）。
-  夜間の CI で V68 が通ったらチェックを付ける。次の段階: 多値項目、`GumbelHougaard`、多母集団、JSON、下流の機能。
+  夜間の CI で V71 が通ったらチェックを付ける。次の段階: 多値項目、`GumbelHougaard`、多母集団、JSON、下流の機能。
 - [ ] 因子コピュラの項目モデル（DESIGN §40.8）: 2 変量正規・Frank・Gumbel・生存 Gumbel のコピュラで潜在変数と結ぶ
-  項目カーネル。1 因子。組み込みにするかはオーナーが決める。V69 で FactorCopula の `mle1factor()` と照合。夜間の CI で
-  V69 が通ったらチェックを付ける。次の段階: 2 因子、$t_\nu$。
+  項目カーネル。1 因子。組み込みにするかはオーナーが決める。V72 で FactorCopula の `mle1factor()` と照合。夜間の CI で
+  V72 が通ったらチェックを付ける。次の段階: 2 因子、$t_\nu$。
 - [ ] 射影 IRT（`project()`）: 双因子・2 層・確認的モデルの 1 つの因子への 1 次元モデル。MML-PIRT（Chalmers, Falk &
   Reise, 2026。2PL と GRM の項目。Oakes・complete・Hessian の SE）または Ip (2010) と Stucky et al. (2013) の閉じた式
   （デルタ法の SE）。V61 で mirt `pirt()` と照合。照合が夜間 CI で通ったらチェックを付ける。
