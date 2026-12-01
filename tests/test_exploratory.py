@@ -282,6 +282,13 @@ def test_rotated_result_is_the_same_model() -> None:
             call()
 
 
+@pytest.mark.slow
+def test_lagrange_refuses_the_echelon_zeros() -> None:
+    data, _ = _two_factor_data()
+    with pytest.raises(SpecificationError, match="echelon zeros"):
+        _fit().lagrange(data, free=["i7.a2"])
+
+
 def test_rotation_needs_an_exploratory_fit() -> None:
     data, _ = _two_factor_data()
     conf = fit(
@@ -356,3 +363,17 @@ def test_rotated_standard_errors_do_not_depend_on_the_anchors() -> None:
     np.testing.assert_allclose(
         a.pattern_se.to_numpy(), b.pattern_se.to_numpy()[:, order], rtol=2e-2
     )
+
+
+@pytest.mark.slow
+def test_compare_fits_warns_for_exploratory_factor_counts() -> None:
+    from flexpyirt import compare_fits
+
+    data, _ = _two_factor_data()
+    one = fit(Model.uniform(TwoPL(), items=ITEMS), data, method=BAEM(tol=1e-6))
+    two = _fit()
+    three = fit(_model(3), data, method=BAEM(tol=1e-4), se=None)
+    for pair in ((one, two), (two, three)):
+        with pytest.warns(FlexpyirtWarning, match="not chi-square"):
+            table = compare_fits(*pair)
+        assert table["df"].iloc[1] == pair[1].n_params - pair[0].n_params
