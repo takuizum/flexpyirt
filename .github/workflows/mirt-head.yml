@@ -41,7 +41,7 @@ jobs:
       scripts: ${{ steps.run.outputs.status }}
       mirt: ${{ steps.mirt.outputs.mirt }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.event_name == 'schedule' && 'develop' || '' }}
           fetch-depth: 0
@@ -80,7 +80,7 @@ jobs:
         run: |
           if validation/r/run_references.sh; then status=ok; else status=failed; fi
           echo "status=$status" >> "$GITHUB_OUTPUT"
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
       - name: Compare with the committed references
@@ -95,7 +95,7 @@ jobs:
           cat drift.md >> "$GITHUB_STEP_SUMMARY"
       - name: Upload the regenerated references, logs and report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: mirt-head-references
           path: |
@@ -113,18 +113,18 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.event_name == 'schedule' && 'develop' || '' }}
           fetch-depth: 0  # hatch-vcs derives the version from tags
       - name: Download the regenerated references
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: mirt-head-references
           path: ${{ runner.temp }}/regenerated
       - name: Use them in place of the committed ones
         run: cp "$RUNNER_TEMP"/regenerated/tests/reference/*.json tests/reference/
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
           enable-cache: true
@@ -144,7 +144,7 @@ jobs:
       issues: write
     steps:
       - name: Download the drift report
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         continue-on-error: true
         with:
           name: mirt-head-references
