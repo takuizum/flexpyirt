@@ -20,6 +20,7 @@ import pytest
 from flexpyirt import (
     BAEM,
     GRM,
+    EmpiricalHistogram,
     FitResult,
     Model,
     Normal,
@@ -156,7 +157,7 @@ def test_fisher_identity_of_the_e_step(name: str, missing: bool) -> None:
     n_obs = float(jnp.sum(prob.counts))
     for block, c in zip(prob.copulas, counts.c, strict=True):
         np.testing.assert_allclose(jnp.sum(c), n_obs, rtol=1e-12)
-        assert block.incidence.shape[0] == c.shape[0]
+        assert c.shape[:2] == (1, block.incidence.shape[0])
         assert bool(jnp.all(prob.y[:, jnp.asarray([0, 1, 2, 4, 5])] == -1))
 
 
@@ -296,8 +297,12 @@ def test_specification_errors() -> None:
         Model.uniform(TwoPL(), items=[f"i{j}" for j in range(14)]).with_copula(
             testlets={"big": [f"i{j}" for j in range(13)]}
         )
-    with pytest.raises(SpecificationError, match="multiple groups"):
-        base.with_copula(testlets=TESTLETS).with_groups({"a": Normal(), "b": Normal()})
+    with pytest.raises(SpecificationError, match="other than Normal"):
+        base.with_copula(testlets=TESTLETS).with_groups(
+            a=EmpiricalHistogram(), b=EmpiricalHistogram()
+        )
+    with pytest.raises(SpecificationError, match="other than Normal"):
+        base.with_copula(testlets=TESTLETS).with_latent(EmpiricalHistogram())
     with pytest.raises(SpecificationError, match="equal_across_items"):
         base.with_copula(testlets=TESTLETS).equal_across_items(items=["q0", "q3"], params=["a"])
 
@@ -515,3 +520,104 @@ def test_simulation_from_a_fit_reproduces_the_dependence() -> None:
         simulate_responses(
             _spec("frank"), n_obs=10, key=jax.random.PRNGKey(0), parameters=res.items
         )
+
+
+@cache
+def _two_groups() -> tuple[pd.DataFrame, np.ndarray]:
+    """Group ``a`` is ``_data("frank")``; group ``b`` has other dependence and latent moments."""
+    copula = Frank()
+    rng = np.random.default_rng(42)
+    item_rng = np.random.default_rng(40)  # the item parameters of _data()
+    a = item_rng.uniform(0.8, 1.6, len(ITEMS))
+    d = item_rng.normal(0.0, 0.8, len(ITEMS))
+    n = 1500
+    theta = rng.normal(0.5, 1.2, size=n)
+    p1 = 1 / (1 + np.exp(-(a * theta[:, None] + d)))
+    y = (rng.random(p1.shape) < p1).astype(float)
+    for c, delta in enumerate((1.0, 4.0), start=1):
+        members = np.flatnonzero(c == CLUSTER)
+        probs = [jnp.asarray(np.stack([1 - p1[:, j], p1[:, j]], axis=-1)) for j in members]
+        table = np.asarray(cell_probabilities(copula, probs, jnp.asarray(delta))).reshape(n, -1)
+        table = table / table.sum(axis=1, keepdims=True)
+        cell = (rng.random(n)[:, None] > np.cumsum(table, axis=1)).sum(axis=1)
+        cell = np.minimum(cell, table.shape[1] - 1)
+        y[:, members] = np.stack(np.unravel_index(cell, (2,) * len(members)), axis=-1)
+    both = pd.concat([_data("frank"), pd.DataFrame(y, columns=ITEMS)], ignore_index=True)
+    return both, np.array(["a"] * 1500 + ["b"] * n)
+
+
+@pytest.mark.slow
+def test_two_groups_without_shared_parameters_are_two_single_group_fits() -> None:
+    data, group = _two_groups()
+    method = BAEM(tol=1e-9, max_iter=3000)
+    base = Model.uniform(TwoPL(), items=ITEMS)
+    spec = base.with_groups(a=Normal.standard(), b=Normal.standard()).with_copula(testlets=TESTLETS)
+    res = fit(spec, data, group=group, method=method)
+    first = _fit("frank")
+    second = fit(base.with_copula(testlets=TESTLETS), data[group == "b"], method=method)
+    np.testing.assert_allclose(res.loglik, first.loglik + second.loglik, rtol=1e-11)
+    copulas = res.copulas
+    assert copulas is not None and first.copulas is not None and second.copulas is not None
+    assert list(copulas["group"]) == ["a", "a", "b", "b"]
+    separate = np.concatenate([first.copulas["delta"], second.copulas["delta"]])
+    np.testing.assert_allclose(copulas["delta"], separate, atol=1e-5)
+    separate_se = np.concatenate([first.copulas["delta_se"], second.copulas["delta_se"]])
+    np.testing.assert_allclose(copulas["delta_se"], separate_se, rtol=1e-4)
+
+
+@pytest.mark.slow
+def test_two_groups_with_anchored_items() -> None:
+    """Items equal across groups, free latent moments and dependence per group (§40.3)."""
+    data, group = _two_groups()
+    method = BAEM(tol=1e-9, max_iter=3000)
+    spec = (
+        Model.uniform(TwoPL(), items=ITEMS)
+        .with_groups(a=Normal.standard(), b=Normal.free())
+        .equal_across_groups(items=ITEMS)
+        .with_copula(testlets=TESTLETS)
+    )
+    res = fit(spec, data, group=group, method=method)
+    assert res.converged
+    copulas = res.copulas
+    assert copulas is not None
+    z = (copulas["delta"].to_numpy() - np.array([3.0, 1.5, 1.0, 4.0])) / copulas["delta_se"]
+    assert np.all(np.abs(z) < 3.5)
+    second = res.latent[res.latent["group"] == "b"]
+    mean, mean_se, var, var_se = (
+        float(second[column].iloc[0]) for column in ("mean", "mean_se", "var", "var_se")
+    )
+    assert abs(mean - 0.5) < 4 * mean_se
+    assert abs(var - 1.44) < 4 * var_se
+
+    prep = prepare(spec, data, group=group, item_names=None, table=None)
+    comp = compile_problem(spec, prep.y, prep.group, prep.table, Quadrature())
+    prob, eta = comp.problem, jnp.asarray(comp.eta0)
+    assert prob.blocks is None and prob.n_groups == 2
+    counts, loglik = _core.e_step(prob, eta)
+    assert counts.c[0].shape[0] == 2
+    np.testing.assert_allclose(loglik, _core.marginal_loglik(prob, eta), rtol=1e-13)
+    grad_q = jax.grad(lambda e: _core.expected_complete_loglik(prob, e, counts))(eta)
+    grad_l = jax.grad(lambda e: _core.marginal_loglik(prob, e))(eta)
+    np.testing.assert_allclose(grad_q, grad_l, rtol=1e-8, atol=1e-8)
+
+    # The dependence of one testlet set equal across groups: a shared free_id in the table.
+    table = spec.parameter_table(data, group=group)
+    rows = table.index[table["param"] == "delta_t1"]
+    table.loc[rows, "free_id"] = table.loc[rows[0], "free_id"]
+    free = table["free"].to_numpy()
+    table.loc[free, "free_id"] = pd.factorize(table.loc[free, "free_id"])[0]
+    shared = fit(spec, data, group=group, table=table, method=method)
+    assert shared.n_params == res.n_params - 1
+    assert shared.loglik < res.loglik
+    shared_copulas = shared.copulas
+    assert shared_copulas is not None
+    t1 = shared_copulas[shared_copulas["testlet"] == "t1"]
+    shared_delta = t1["delta"].to_numpy(dtype=float)
+    assert shared_delta[0] == shared_delta[1]
+    assert 1.0 < shared_delta[0] < 3.0
+
+    sim = simulate_responses(res, n_obs={"a": 300, "b": 200}, key=jax.random.PRNGKey(1))
+    assert sim.responses.shape == (500, 8) and sim.group is not None
+    loaded = FitResult.from_json(res.to_json())
+    assert loaded.copulas is not None
+    pd.testing.assert_frame_equal(loaded.copulas, copulas)

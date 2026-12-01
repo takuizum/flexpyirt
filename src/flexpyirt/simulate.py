@@ -186,33 +186,39 @@ def responses_from_uniforms(probs: np.ndarray, uniforms: np.ndarray) -> np.ndarr
 
 
 def _testlet_responses(
-    src: _Source, probs: Sequence[np.ndarray], uniforms: np.ndarray
+    src: _Source, probs: Sequence[np.ndarray], uniforms: np.ndarray, codes: np.ndarray
 ) -> dict[str, np.ndarray]:
     r"""Responses of the items in testlets with a copula (DESIGN.md §40.6).
 
     The joint response of a testlet is one draw from its cell table
     :math:`P(\mathbf Y_c=\mathbf y\mid\theta_i)` (Braeken, Tuerlinckx & De Boeck, 2007), by
     inversion of the uniform number of the testlet's first item; the cells are ordered with the
-    first item as the major axis. Copula models have one group.
+    first item as the major axis. ``codes`` is each respondent's group.
     """
     model = src.model
-    group = model.resolved_groups()[0][0]
-    values = _latent_values(src, group)
     out: dict[str, np.ndarray] = {}
     for (_, members, family), param in zip(
         model.copulas, model.copula_parameter_names(), strict=True
     ):
         columns = [model.item_names.index(name) for name in members]
-        table = np.asarray(
-            cell_probabilities(
-                family,
-                [jnp.asarray(probs[col][0]) for col in columns],
-                jnp.asarray(values[param], dtype=jnp.float64),
+        responses = np.zeros((len(codes), len(members)), dtype=np.int64)
+        for g, (group, _) in enumerate(model.resolved_groups()):
+            rows = np.flatnonzero(codes == g)
+            if rows.size == 0:
+                continue
+            table = np.asarray(
+                cell_probabilities(
+                    family,
+                    [jnp.asarray(probs[col][g][rows]) for col in columns],
+                    jnp.asarray(_latent_values(src, group)[param], dtype=jnp.float64),
+                )
             )
-        )
-        cells = responses_from_uniforms(table.reshape(table.shape[0], -1), uniforms[:, columns[0]])
-        for name, response in zip(members, np.unravel_index(cells, table.shape[1:]), strict=True):
-            out[name] = np.asarray(response, dtype=np.int64)
+            cells = responses_from_uniforms(
+                table.reshape(table.shape[0], -1), uniforms[rows, columns[0]]
+            )
+            responses[rows] = np.stack(np.unravel_index(cells, table.shape[1:]), axis=-1)
+        for k, name in enumerate(members):
+            out[name] = responses[:, k]
     return out
 
 
@@ -519,7 +525,7 @@ def simulate_responses(
         for j, ((name, _), p) in enumerate(zip(model.items, probs, strict=True))
     }
     if model.has_copulas:
-        columns.update(_testlet_responses(src, probs, uniforms))
+        columns.update(_testlet_responses(src, probs, uniforms, codes))
     return SimulatedData(
         responses=pd.DataFrame(columns),
         theta=theta_arr[:, 0].copy() if model.n_factors == 1 else theta_arr,

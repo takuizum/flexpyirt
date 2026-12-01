@@ -608,7 +608,8 @@ class FitResult:
     def copulas(self) -> pd.DataFrame | None:
         r"""Residual-dependence copulas of the testlets (DESIGN.md §40), or ``None`` without one.
 
-        One row per testlet: ``testlet``, ``copula``, ``items``, the dependence parameter
+        One row per testlet (and group, with a ``group`` column, for a multiple-group model):
+        ``testlet``, ``copula``, ``items``, the dependence parameter
         ``delta`` with ``delta_se``, and ``kendall_tau`` with ``kendall_tau_se`` (delta method).
         Kendall's :math:`\tau` is that of the bivariate copula with continuous margins (Nelsen,
         2006): a scale-free reading of ``delta``, not the :math:`\tau` of the discrete
@@ -617,28 +618,29 @@ class FitResult:
         if not self._model.has_copulas:
             return None
         latent = self.parameters[self.parameters["item"] == LATENT_ITEM]
-        estimates = dict(
-            zip(latent["param"], latent["estimate"].to_numpy(dtype=float), strict=True)
-        )
-        errors = dict(zip(latent["param"], latent["se"].to_numpy(dtype=float), strict=True))
+        keys = list(zip(latent["group"], latent["param"], strict=True))
+        estimates = dict(zip(keys, latent["estimate"].to_numpy(dtype=float), strict=True))
+        errors = dict(zip(keys, latent["se"].to_numpy(dtype=float), strict=True))
+        testlets = list(zip(self._model.copula_parameter_names(), self._model.copulas, strict=True))
         rows = []
-        for param, (name, items, family) in zip(
-            self._model.copula_parameter_names(), self._model.copulas, strict=True
-        ):
-            delta = float(estimates[param])
-            delta_se = float(errors[param])
-            tau, slope = jax.value_and_grad(family.kendall_tau)(jnp.asarray(delta))
-            rows.append(
-                {
-                    "testlet": name,
-                    "copula": family.name,
-                    "items": ", ".join(items),
-                    "delta": delta,
-                    "delta_se": delta_se,
-                    "kendall_tau": float(tau),
-                    "kendall_tau_se": abs(float(slope)) * delta_se,
-                }
-            )
+        for group, _ in self._model.resolved_groups():
+            for param, (name, items, family) in testlets:
+                delta = float(estimates[(group, param)])
+                delta_se = float(errors[(group, param)])
+                tau, slope = jax.value_and_grad(family.kendall_tau)(jnp.asarray(delta))
+                row: dict[str, object] = {"group": group} if self._model.is_multigroup else {}
+                row.update(
+                    {
+                        "testlet": name,
+                        "copula": family.name,
+                        "items": ", ".join(items),
+                        "delta": delta,
+                        "delta_se": delta_se,
+                        "kendall_tau": float(tau),
+                        "kendall_tau_se": abs(float(slope)) * delta_se,
+                    }
+                )
+                rows.append(row)
         return pd.DataFrame(rows)
 
     @property

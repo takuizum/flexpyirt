@@ -903,7 +903,9 @@ class Model:
         parameter table. sirt's ``rasch.copula2(itemcluster = , copula.type = )`` fits the same
         model for binary items.
 
-        Supported for single-group unidimensional models with a ``Normal`` latent distribution.
+        Supported for unidimensional models with ``Normal`` latent distributions, with one or
+        several groups. Each group has its own ``delta_<testlet>`` row; give the rows of two
+        groups the same ``free_id`` in the parameter table to make the dependence equal.
 
         Parameters
         ----------
@@ -996,10 +998,10 @@ class Model:
                     "trait cannot be separated (DESIGN.md §40.5)."
                 )
         unsupported = [
-            (self.groups is not None, "multiple groups"),
             (self.factors is not None, "with_factors(), with_bifactor() and with_two_tier()"),
             (
-                self.latent is not None and not isinstance(self.latent, Normal),
+                (self.latent is not None and not isinstance(self.latent, Normal))
+                or any(not isinstance(dist, Normal) for _, dist in self.groups or ()),
                 "latent distributions other than Normal",
             ),
             (self.has_latent_regression, "latent regression"),

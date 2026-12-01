@@ -4985,7 +4985,7 @@ C_c\big(F_1(y_1-s_1\mid\theta),\dots,F_m(y_m-s_m\mid\theta);\delta_c\big).$$
 | `Frank` | $-\frac1\delta\log\Big(1+\frac{\prod_i(e^{-\delta u_i}-1)}{(e^{-\delta}-1)^{m-1}}\Big)$ | $\delta>0$ | $\delta\to0$ |
 | `CookJohnson` | $\big(\sum_iu_i^{-\delta}-m+1\big)^{-1/\delta}$ | $\delta>0$ | $\delta\to0$ |
 | `BoundaryMixture` | $(1-\delta)\prod_iu_i+\delta\min_iu_i$ | $0\le\delta\le1$ | $\delta=0$ |
-| `GumbelHougaard` (later stage) | $\exp\{-(\sum_i(-\log u_i)^\delta)^{1/\delta}\}$ | $\delta\ge1$ | $\delta=1$ |
+| `GumbelHougaard` | $\exp\{-(\sum_i(-\log u_i)^\delta)^{1/\delta}\}$ | $\delta\ge1$ | $\delta=1$ |
 
 - For $m\ge3$ Frank is a copula only for $\delta>0$. Positive dependence only for $m=2$ as well
   (as in sirt).
@@ -5016,9 +5016,12 @@ res.copulas  # DataFrame: testlet, copula, delta, delta_se, kendall_tau, kendall
   copula (`"frank"`, ...). Existing code splits the table as "every row that is not `__latent__` is
   an item", so no new reserved name (`__copula__`) is introduced. Value, fixing and bounds are
   edited like any other row. Priors are not supported (as for the latent-distribution rows).
-- Not supported (`SpecificationError`; lifted stage by stage): multiple groups, `with_factors` /
-  `with_bifactor` / `with_two_tier`, latent distributions other than `Normal`, latent regression,
-  item designs, `equal_across_items` that includes a testlet item, JSON.
+- With multiple groups every group has its own `delta_<testlet>` row. To make them equal across
+  groups, give the rows the same `free_id` in the parameter table (`equal_across_groups()` handles
+  item rows only).
+- Not supported (`SpecificationError`; lifted stage by stage): `with_factors` / `with_bifactor` /
+  `with_two_tier`, latent distributions other than `Normal`, latent regression, item designs,
+  `equal_across_items` that includes a testlet item, a `free_id` shared between testlets.
 
 ### 40.4 E-step and expected counts of model A
 
@@ -5062,16 +5065,21 @@ bound is a later stage). A testlet without missing responses uses every cell as 
   latent variance cannot be separated).
 - **Tests.** For the likelihood-ratio test against independence (no `with_copula`), $\delta$ is on
   the boundary and the null distribution is not $\chi^2_1$ (for one testlet,
-  $\tfrac12\chi^2_0+\tfrac12\chi^2_1$). The warning in `compare_fits()` is not implemented yet.
+  $\tfrac12\chi^2_0+\tfrac12\chi^2_1$). `compare_fits()` warns when consecutive models differ in their number of testlets (Self & Liang,
+  1987).
 
 ### 40.6 Downstream features not available for model A
 
 Everything that assumes local independence raises `SpecificationError` until it is extended: S-X2,
-M2, local dependence / JSI, information and reliability, sum-score distributions and the equating
-and classification built on them, simulation and the parametric bootstrap, DIF, `project()`. The
-extension passes the cell table of a testlet as one polytomous item (Lord–Wingersky convolution,
-simulation). `link()` and the common-item screening use the marginal parameters only and work
-unchanged.
+person fit, M2, local dependence / JSI, information and reliability, sum-score distributions and the
+equating and classification built on them, the bootstrap, profile-likelihood intervals, Lagrange
+multiplier tests, scoring other than EAP, `project()`. The extension passes the cell table of a
+testlet as one polytomous item (Lord–Wingersky convolution). `simulate_responses()` works from a
+fit: the joint response of a testlet is one draw from its cell table (inversion of the uniform
+number of its first item). Simulation from a `Model` with an item bank raises (a bank has no
+dependence parameters). JSON stores the testlets in the model key `copulas` (`name`, `items`,
+`family`) of schema version 14. `link()` and the common-item screening use the marginal parameters
+only and work unchanged.
 
 ### 40.7 Stages of model A
 
@@ -5081,8 +5089,11 @@ unchanged.
    binary items).
 4. SEs, scoring, `FitResult.copulas`.
 5. Validation against sirt (V68).
-6. Polytomous items, `GumbelHougaard`, multiple groups, JSON (bump `schema_version`), downstream
-   features.
+6. Polytomous items, `GumbelHougaard`, multiple groups, JSON (bump `schema_version`), simulation
+   (done; §40.9).
+7. Left: fit statistics (S-X2, M2, local dependence), information functions, score distributions
+   and equating, scoring other than EAP, the bootstrap, large testlets through the closed form
+   of the boundary mixture.
 
 ### 40.8 B. Factor copulas
 
@@ -5175,6 +5186,21 @@ existing quadrature grid.
   $10^{-8}$ for the log-likelihood, $10^{-6}$ for the estimates). With tight convergence criteria
   sirt's numerical-derivative Newton reaches the same point, so the "loose agreement" expected at
   first was not needed.
+- **Result of stage 6 (2026-12-01).** (1) `GumbelHougaard`: values agree with the defining formula
+  in 60-digit `decimal` arithmetic to $10^{-11}$ relative and with independence at $\delta=1$.
+  sirt has no counterpart, so estimation is checked by a direct computation and parameter
+  recovery. (2) Polytomous items and testlets whose items belong to different families (GRM $K=3$
+  and $K=4$ with a 2PL item, 24 cells, 6% MCAR): the log-likelihood agrees with a row-by-row
+  direct computation to $10^{-11}$ relative, Fisher's identity holds to $10^{-8}$, and $\delta$ is
+  recovered within 3.5 SEs. (3) Multiple groups: a `CopulaBlock` holds each group's $\delta$ and
+  item parameters, and takes the flat multiple-group path rather than the group-blocked E-step
+  (§26). A two-group fit without shared parameters agrees with the two single-group fits
+  (log-likelihood to $10^{-11}$ relative, $\delta$ to $10^{-5}$). A model with items equal across
+  groups recovers the latent mean and variance and each group's $\delta$; sharing a $\delta$
+  through `free_id` removes one parameter. (4) JSON is schema version 14. (5) Refitting simulated
+  data recovers $\delta$ and the slopes within 3.5 to 4 SEs, and the marginal proportions agree
+  with the model's within 0.03. R references exist for binary items in one group only (V68);
+  (1)–(3) are comparisons with our own computations.
 - **Result for B (V69, 2026-12-01).** $N=1500$, 6 items, $K=4$ and $K=2$ data cut from a
   one-factor normal model. Eight cases with one of the four links for every item and one $K=4$
   case with mixed links. With the thresholds fixed, the log-likelihoods of flexpyirt
@@ -5334,6 +5360,7 @@ existing quadrature grid.
 - Schilling, S., & Bock, R. D. (2005). High-dimensional maximum marginal likelihood item factor analysis by adaptive quadrature. *Psychometrika*, 70(3), 533–555.
 - Schwarz, G. (1978). Estimating the dimension of a model. *The Annals of Statistics*, 6(2), 461–464.
 - Sclove, S. L. (1987). Application of model-selection criteria to some problems in multivariate analysis. *Psychometrika*, 52(3), 333–343.
+- Self, S. G., & Liang, K.-Y. (1987). Asymptotic properties of maximum likelihood estimators and likelihood ratio tests under nonstandard conditions. *Journal of the American Statistical Association*, 82(398), 605–610.
 - Sinharay, S. (2016). Asymptotically correct standardization of person-fit statistics beyond dichotomous items. *Psychometrika*, 81(4), 992–1013.
 - Skinner, C. J. (1989). Domain means, regression and multivariate analysis. In C. J. Skinner, D. Holt & T. M. F. Smith (Eds.), *Analysis of Complex Surveys* (pp. 59–87). Wiley.
 - Smolyak, S. A. (1963). Quadrature and interpolation formulas for tensor products of certain classes of functions. *Soviet Mathematics Doklady*, 4, 240–243.

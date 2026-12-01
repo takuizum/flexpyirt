@@ -270,21 +270,22 @@ class CopulaBlock:
         1 where a cell is compatible with a sub-pattern (every category of a missing item).
     pattern_index : (P,) int
         Sub-pattern of each response pattern.
-    fixed_delta : () float
-        Value of the dependence parameter if fixed (and its starting value otherwise).
-    delta_free_index : () int
-        Index into ``eta`` of the dependence parameter, or ``-1`` if fixed.
+    fixed_delta : (G,) float
+        Value of each group's dependence parameter if fixed (and its starting value otherwise).
+    delta_free_index : (G,) int
+        Index into ``eta`` of each group's dependence parameter, or ``-1`` if fixed.
     slot_free_index : (S,) int
         Index into ``eta`` of each slot of the testlet's vector ``u_c``: the free parameters of
-        its items, then the dependence parameter if free.
+        its items in every group, then the free dependence parameters. Parameters equal across
+        groups share a slot.
     slot_lower, slot_upper : (S,) float
         Bounds of each slot.
-    member_local_index : tuple of (P_f,) int
+    member_local_index : tuple of (G, P_f) int
         Per item, the slot of each of its parameters in ``u_c``, or ``-1`` if fixed.
+    delta_local_index : (G,) int
+        Slot of each group's dependence parameter in ``u_c``, or ``-1`` if fixed.
     member_family, member_position : tuple of int
         Static family of each item and its position within the family.
-    delta_local : int
-        Static slot of the dependence parameter in ``u_c``, or ``-1`` if fixed.
     copula : Copula
         Static copula family.
     """
@@ -297,9 +298,9 @@ class CopulaBlock:
     slot_lower: Array
     slot_upper: Array
     member_local_index: tuple[Array, ...]
+    delta_local_index: Array
     member_family: tuple[int, ...] = field(metadata={"static": True})
     member_position: tuple[int, ...] = field(metadata={"static": True})
-    delta_local: int = field(metadata={"static": True})
     copula: Copula = field(metadata={"static": True})
 
 
@@ -772,24 +773,27 @@ def _copula_log_probs(block: CopulaBlock, member_log_probs: list[Array], delta: 
 
 
 def _copula_parts(prob: CompiledProblem, eta: Array, log_probs: list[Array]) -> list[Array]:
-    """Per testlet, the ``(U, Q)`` sub-pattern log-probabilities at ``eta`` (one group)."""
+    """Per testlet, the ``(G, U, Q)`` sub-pattern log-probabilities of every group at ``eta``."""
     out = []
     for block in prob.copulas:
-        members = [
-            log_probs[f][0, pos]
-            for f, pos in zip(block.member_family, block.member_position, strict=True)
-        ]
-        delta = _expand(eta, block.fixed_delta, block.delta_free_index)
-        out.append(_copula_log_probs(block, members, delta))
+        delta = _expand(eta, block.fixed_delta, block.delta_free_index)  # (G,)
+        per_group = []
+        for g in range(prob.n_groups):
+            members = [
+                log_probs[f][g, pos]
+                for f, pos in zip(block.member_family, block.member_position, strict=True)
+            ]
+            per_group.append(_copula_log_probs(block, members, delta[g]))
+        out.append(jnp.stack(per_group))
     return out
 
 
 def _copula_pattern_part(prob: CompiledProblem, eta: Array, log_probs: list[Array]) -> Array:
     r"""``(P, Q)`` :math:`\sum_c\log P_c(u_c(p)\mid\theta_q)` over the testlets (§40.4)."""
     parts = _copula_parts(prob, eta, log_probs)
-    total = parts[0][prob.copulas[0].pattern_index]
+    total = parts[0][prob.group, prob.copulas[0].pattern_index]
     for block, part in zip(prob.copulas[1:], parts[1:], strict=True):
-        total = total + part[block.pattern_index]
+        total = total + part[prob.group, block.pattern_index]
     return total
 
 
@@ -910,8 +914,9 @@ class ExpectedCounts(NamedTuple):
     r"""E-step output.
 
     ``r``: :math:`\bar r_{gjkq}` per family, shape ``(G, J_f, K_f, Q)``; ``n``: :math:`\bar n_{gq}`;
-    ``c``: per testlet with a copula, :math:`\bar r_{cuq}=\sum_pc_ph_{pq}\mathbf 1[u_c(p)=u]`,
-    shape ``(U, Q)`` (DESIGN.md §40.4; empty without testlets).
+    ``c``: per testlet with a copula,
+    :math:`\bar r_{gcuq}=\sum_{p\in g}c_ph_{pq}\mathbf 1[u_c(p)=u]`, shape ``(G, U, Q)``
+    (DESIGN.md §40.4; empty without testlets).
     """
 
     r: tuple[Array, ...]
@@ -994,7 +999,11 @@ def _e_step_details(prob: CompiledProblem, eta: Array) -> tuple[ExpectedCounts, 
         # Every pattern has its own prior: keep the per-pattern posterior counts (§34).
         return ExpectedCounts(r_bar, weighted), loglik, h
     c_bar = tuple(
-        jax.ops.segment_sum(weighted, block.pattern_index, num_segments=block.incidence.shape[0])
+        jax.ops.segment_sum(
+            weighted,
+            prob.group * block.incidence.shape[0] + block.pattern_index,
+            num_segments=prob.n_groups * block.incidence.shape[0],
+        ).reshape(prob.n_groups, block.incidence.shape[0], -1)
         for block in prob.copulas
     )
     return ExpectedCounts(r_bar, n_bar, c_bar), loglik, h
@@ -1345,7 +1354,8 @@ def _m_step_copulas(
     dependence parameter), maximizes
 
     .. math::
-        Q_c(u_c)=\sum_q\sum_u\bar r_{cuq}\log P_c(u\mid\theta_q;u_c)+\sum_s\log\pi(u_{cs}),
+        Q_c(u_c)=\sum_g\sum_q\sum_u\bar r_{gcuq}\log P_c(u\mid\theta_q;u_c^{(g)})
+        +\sum_s\log\pi(u_{cs}),
 
     the part of :math:`Q(\eta\mid\eta')` that depends on :math:`u_c` (Braeken, Tuerlinckx & De
     Boeck, 2007, with the EM algorithm of Bock & Aitkin, 1981). Reads ``u_c`` from ``eta`` and
@@ -1367,15 +1377,17 @@ def _m_step_copulas(
             sp1: Array = p1,
             sp2: Array = p2,
         ) -> Array:
-            members = []
-            for f, pos, local in zip(
-                blk.member_family, blk.member_position, blk.member_local_index, strict=True
-            ):
-                fam = prob.families[f]
-                xi = _local_to_xi(v, local, fam.fixed_values[0, pos])
-                members.append(fam.kernel.log_prob(prob.nodes, xi))
-            delta = v[blk.delta_local] if blk.delta_local >= 0 else blk.fixed_delta
-            q_lik = jnp.sum(c_bar * _copula_log_probs(blk, members, delta))
+            deltas = _local_to_xi(v, blk.delta_local_index, blk.fixed_delta)  # (G,)
+            q_lik = jnp.zeros((), dtype=v.dtype)
+            for g in range(prob.n_groups):
+                members = []
+                for f, pos, local in zip(
+                    blk.member_family, blk.member_position, blk.member_local_index, strict=True
+                ):
+                    fam = prob.families[f]
+                    xi = _local_to_xi(v, local[g], fam.fixed_values[g, pos])
+                    members.append(fam.kernel.log_prob(prob.nodes, xi))
+                q_lik = q_lik + jnp.sum(c_bar[g] * _copula_log_probs(blk, members, deltas[g]))
             return q_lik + jnp.sum(eval_log_prior(v, sk, sp1, sp2))
 
         u_new = newton_ascent(
