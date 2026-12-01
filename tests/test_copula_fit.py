@@ -17,10 +17,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from flexpyirt import BAEM, FitResult, Model, Normal, Quadrature, Rasch, TwoPL, _core, fit
+from flexpyirt import BAEM, GRM, FitResult, Model, Normal, Quadrature, Rasch, TwoPL, _core, fit
 from flexpyirt._compile import compile_problem, prepare
 from flexpyirt._copula import cell_probabilities
-from flexpyirt.copulas import BoundaryMixture, CookJohnson, Copula, Frank
+from flexpyirt.copulas import BoundaryMixture, CookJohnson, Copula, Frank, GumbelHougaard
 from flexpyirt.errors import IdentificationError, SpecificationError
 from tests._reference import REFERENCE_DIR, check_reference_meta
 
@@ -31,6 +31,7 @@ FAMILIES: dict[str, tuple[Copula, tuple[float, float]]] = {
     "frank": (Frank(), (3.0, 1.5)),
     "cook_johnson": (CookJohnson(), (1.5, 0.8)),
     "boundary_mixture": (BoundaryMixture(), (0.4, 0.2)),
+    "gumbel_hougaard": (GumbelHougaard(), (2.0, 1.4)),
 }
 
 
@@ -329,3 +330,116 @@ def test_fit_matches_sirt(copula_type: str, variant: str) -> None:
     copulas = res.copulas
     assert copulas is not None
     np.testing.assert_allclose(copulas["delta"], case["delta"], atol=1e-6)
+
+
+POLYTOMOUS = {
+    "g0": GRM(3),
+    "g1": GRM(3),
+    "g2": GRM(4),
+    "b3": TwoPL(),
+    "b4": TwoPL(),
+    "g5": GRM(3),
+    "b6": TwoPL(),
+}
+# Testlets whose items belong to different item families (and have different category counts).
+POLYTOMOUS_TESTLETS = {"mixed": ["g0", "g2", "b3"], "pair": ["g1", "b4"]}
+POLYTOMOUS_DELTAS = {"mixed": 3.0, "pair": 2.0}
+
+
+def _polytomous_spec() -> Model:
+    return Model.from_items(POLYTOMOUS).with_copula(testlets=POLYTOMOUS_TESTLETS, copula=Frank())
+
+
+@cache
+def _polytomous_data() -> pd.DataFrame:
+    """Graded and binary items; the testlets are drawn from the Frank cell table; 6% MCAR."""
+    rng = np.random.default_rng(41)
+    n = 2000
+    theta = rng.normal(size=n)
+    probs = {}
+    for name, model in POLYTOMOUS.items():
+        n_categories = model.kernel.n_categories
+        slope = rng.uniform(0.9, 1.6)
+        intercepts = np.sort(rng.normal(0.0, 1.0, n_categories - 1))[::-1]
+        params = jnp.asarray([slope, *intercepts])
+        probs[name] = np.exp(np.asarray(model.kernel.log_prob(jnp.asarray(theta)[:, None], params)))
+    y = np.zeros((n, len(POLYTOMOUS)))
+    names = list(POLYTOMOUS)
+    for j, name in enumerate(names):
+        y[:, j] = (rng.random(n)[:, None] > np.cumsum(probs[name], axis=1)).sum(axis=1)
+    for testlet, members in POLYTOMOUS_TESTLETS.items():
+        table = np.asarray(
+            cell_probabilities(
+                Frank(),
+                [jnp.asarray(probs[m]) for m in members],
+                jnp.asarray(POLYTOMOUS_DELTAS[testlet]),
+            )
+        )
+        shape = table.shape[1:]
+        flat = table.reshape(n, -1)
+        flat = flat / flat.sum(axis=1, keepdims=True)
+        cell = (rng.random(n)[:, None] > np.cumsum(flat, axis=1)).sum(axis=1)
+        cell = np.minimum(cell, flat.shape[1] - 1)
+        y[:, [names.index(m) for m in members]] = np.stack(np.unravel_index(cell, shape), axis=-1)
+    y[rng.random(y.shape) < 0.06] = np.nan
+    return pd.DataFrame(y, columns=names)
+
+
+@pytest.mark.slow
+def test_polytomous_and_mixed_family_testlets() -> None:
+    """GRM and 2PL items in one testlet: likelihood, E-step identity, recovery (DESIGN.md §40.4)."""
+    spec, data = _polytomous_spec(), _polytomous_data()
+    res = fit(spec, data, method=BAEM(tol=1e-9, max_iter=2000))
+    assert res.converged
+    copulas = res.copulas
+    assert copulas is not None
+    truth = np.array([POLYTOMOUS_DELTAS[name] for name in copulas["testlet"]])
+    assert np.all(
+        np.abs(copulas["delta"].to_numpy() - truth) < 3.5 * copulas["delta_se"].to_numpy()
+    )
+
+    # Row by row: the items' category probabilities from their own kernels, the testlets'
+    # cell tables summed over missing items.
+    theta = np.asarray(Quadrature().grid(1))
+    weights = np.exp(-0.5 * theta[:, 0] ** 2)
+    weights /= weights.sum()
+    names = list(POLYTOMOUS)
+    estimates = res.parameters[res.parameters["item"].isin(names)]
+    probs = {}
+    for name, model in POLYTOMOUS.items():
+        rows = estimates[estimates["item"] == name].set_index("param")["estimate"]
+        params = jnp.asarray(rows.loc[list(model.kernel.param_names)].to_numpy(dtype=float))
+        probs[name] = np.exp(np.asarray(model.kernel.log_prob(jnp.asarray(theta), params)))
+    y = data.to_numpy()
+    like = np.ones((len(y), len(weights)))
+    in_testlet = {m for members in POLYTOMOUS_TESTLETS.values() for m in members}
+    for j, name in enumerate(names):
+        if name in in_testlet:
+            continue
+        observed = ~np.isnan(y[:, j])
+        like[observed] *= probs[name][:, y[observed, j].astype(int)].T
+    for testlet, members in POLYTOMOUS_TESTLETS.items():
+        delta = float(copulas.loc[copulas["testlet"] == testlet, "delta"].iloc[0])
+        table = np.asarray(
+            cell_probabilities(
+                Frank(), [jnp.asarray(probs[m]) for m in members], jnp.asarray(delta)
+            )
+        )
+        columns = [names.index(m) for m in members]
+        for i, row in enumerate(y[:, columns]):
+            index: tuple[slice | int, ...] = tuple(
+                slice(None) if np.isnan(v) else int(v) for v in row
+            )
+            like[i] *= table[(slice(None), *index)].reshape(len(weights), -1).sum(axis=1)
+    np.testing.assert_allclose(res.loglik, np.sum(np.log(like @ weights)), rtol=1e-11)
+
+    prep = prepare(spec, data, group=None, item_names=None, table=None)
+    comp = compile_problem(spec, prep.y, prep.group, prep.table, Quadrature())
+    prob, eta = comp.problem, jnp.asarray(comp.eta0)
+    assert prob.copulas[0].incidence.shape[1] == 3 * 4 * 2
+    counts, _ = _core.e_step(prob, eta)
+    grad_q = jax.grad(lambda e: _core.expected_complete_loglik(prob, e, counts))(eta)
+    grad_l = jax.grad(lambda e: _core.marginal_loglik(prob, e))(eta)
+    np.testing.assert_allclose(grad_q, grad_l, rtol=1e-8, atol=1e-8)
+    hessian = fit(spec, data, method=BAEM(tol=1e-9, max_iter=2000), se="hessian")
+    np.testing.assert_allclose(res.parameters["se"], hessian.parameters["se"], rtol=1e-6)
