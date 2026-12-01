@@ -5007,16 +5007,18 @@ two groups.
    predictor $\mathbf a_j^\top\boldsymbol\theta+d_{jk}$, $\boldsymbol\theta\sim N(\mathbf 0,\mathbf I_D)$
    with the latent means, variances and correlations fixed. The likelihood is invariant under
    $\mathbf A\mapsto\mathbf A\mathbf R$, $\mathbf R$ orthogonal, so $D(D-1)/2$ slopes are fixed at
-   0 in echelon form: anchor item $i=1,\dots,D-1$ has $a_{im}=0$ for $m>i$ (the identification
-   mirt uses for `mirt(data, D)`; to be confirmed against the mirt source when the V70 script is
-   written, since V70 compares the unrotated estimates directly). The echelon zeros are a
+   0 in echelon form: anchor item $i=1,\dots,D-1$ has $a_{im}=0$ for $m>i$. This is the
+   identification of mirt's `mirt(data, D)`, whose anchors are the last items: item $J$ has
+   $a_{Jm}=0$ for $m\ge2$, item $J-1$ has $a_{J-1,m}=0$ for $m\ge3$, and so on (checked with
+   `mod2values()` on mirt 1.48, 2026-12-01). The echelon zeros are a
    parameterization, not a restriction: the log-likelihood, the rotated solution and its SEs do
    not depend on which items are the anchors (a unit test refits with other anchors). Reflections
    are fixed after the fit by making the column sums of $\hat{\mathbf A}$ positive. A warning is
    raised when an anchor's own slope $|\hat a_{ii}|$ is near 0, because the orientation is then
    weakly identified and EM is slow.
 3. **API.** `Model.with_exploratory_factors(n_factors, *, anchors=None)`, with `anchors` the
-   $D-1$ anchor items in order (default: the first $D-1$ items, as mirt). It returns a
+   $D-1$ anchor items in order (default: the last item, then the one before it, …, as mirt). It
+   returns a
    `with_factors`-type model (factors `F1`, …, `FD`, every item loading on every factor,
    `correlated_factors=False`) with the echelon zeros fixed and a flag `exploratory=True`, so the
    Compile layer, the E-step, the M-step and Oakes SEs are unchanged; the §4.5 / §15.31 rotational
@@ -5025,7 +5027,9 @@ two groups.
    distributions, FIPC, item designs (§39) or latent regression (§34): each raises
    `SpecificationError`.
 4. **Starting values.** Local maxima are common, so starts come from the data: polychoric
-   correlations (`flexpyirt.polychoric`) → `flexpyctt.efa(n_factors=D, method="uls")` →
+   correlations (`flexpyctt.polychoric`: the NumPy version, since the JAX `flexpyirt.polychoric`
+   compiles for each data shape, about 10 s, measured 2026-12-01) →
+   `flexpyctt.efa(n_factors=D, method="uls")` →
    loadings $\mathbf L$ ($J\times D$). The full QR factorization
    $\mathbf L_{\text{anchors}}^\top=\mathbf Q\mathbf R$ of the $D-1$ anchor rows gives
    $\mathbf L_{\text{anchors}}\mathbf Q=\mathbf R^\top$, lower triangular, so $\mathbf L\mathbf Q$
@@ -5061,17 +5065,19 @@ two groups.
      and `"target"` (`oblique=True/False`) with a target matrix whose NaN entries are unspecified
      (partially specified target; Browne, 1972). $Q$ for each is written as in GPArotation's
      `vgQ.*` (Bernaards & Jennrich, 2005), which is what mirt calls. Kaiser row normalization
-     `normalize=None` means the convention of the reference implementation (on for varimax and
-     promax as in `stats::varimax` / `stats::promax`, off for the GPArotation criteria); the
-     V71 script records what mirt passes, and the default follows it. Bifactor rotation
-     (Jennrich & Bentler, 2011) comes later.
+     is off by default (`normalize=False`), as in mirt, which calls GPArotation with its
+     defaults (also `GPArotation::Varimax` for varimax, not `stats::varimax`). Promax follows
+     mirt's own `promax`: `stats::varimax` (Kaiser-normalized) and then the power-4 Procrustes
+     step, with $\boldsymbol\Phi=\mathbf U^{-1}\mathbf U^{-\top}$ for its rotation matrix
+     $\mathbf U$ (read from mirt's `Rotate()` on mirt 1.48). Bifactor rotation (Jennrich &
+     Bentler, 2011) comes later.
    - **Local minima.** `n_starts=1` (identity start, as GPArotation); with `n_starts>1` the other
      starts are Haar-random orthogonal matrices from `key`, the lowest criterion wins and the
      number of distinct minima is reported. Geomin is known to have several minima, which the
      docstring says.
    - **Order and sign.** Factors are not reordered (the columns stay tied to $\mathbf T$); each
-     rotated column is reflected to a positive sum (with $\boldsymbol\Phi$ and $\mathbf T$
-     adjusted).
+     rotated column is reflected so that its largest loading in absolute value is positive (with
+     $\boldsymbol\Phi$ and $\mathbf T$ adjusted), as mirt's `Rotate()` does.
 7. **Equivalent IRT model, scores and standard errors.** With $\boldsymbol\theta^*=\mathbf T^\top
    \boldsymbol\theta$ (orthogonal: $\mathbf T$ orthogonal, $\boldsymbol\Phi=\mathbf I$), the
    rotated model has slopes $\mathbf A^*=\mathbf A\mathbf T^{-\top}$, the same intercepts and

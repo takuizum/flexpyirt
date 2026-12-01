@@ -653,7 +653,85 @@ def _start_values(model: Model, y: np.ndarray) -> dict[str, np.ndarray]:
                 )
         a_eff = max(float(np.linalg.norm(slopes)), 0.25)
         out[name] = np.array([*slopes, *_non_slope_starts(item_model, item, rest, a_eff)])
+    if model.exploratory:
+        _apply_exploratory_starts(model, y, out)
     return out
+
+
+# Communalities of the EFA starting loadings are capped here so that the slopes
+# a = 1.702 lambda / sqrt(1 - h^2) stay finite (Heywood cases; DESIGN.md §41.4).
+_EXPLORATORY_MAX_COMMUNALITY = 0.95
+
+
+def exploratory_slope_starts(model: Model, y: np.ndarray) -> np.ndarray | None:
+    r"""Return echelon-form starting slopes ``(J, D)`` of an exploratory model, or ``None``.
+
+    Polychoric correlations (flexpyctt's NumPy :func:`flexpyctt.polychoric`, which needs no
+    compilation, unlike the JAX :func:`flexpyirt.polychoric`) are factored by unrotated ULS EFA
+    (:func:`flexpyctt.efa`), giving loadings :math:`\mathbf L`. The full QR factorization
+    :math:`\mathbf L_{\text{anchors}}^\top=\mathbf Q\mathbf R` of the :math:`D-1` anchor rows
+    makes :math:`\mathbf L_{\text{anchors}}\mathbf Q=\mathbf R^\top` lower triangular, so
+    :math:`\mathbf L\mathbf Q` is in echelon form; columns are reflected for a positive
+    diagonal (and, for the last column, a positive sum). The slopes are the normal-ogive to
+    logistic conversion
+
+    .. math::
+        a_{jm}=1.702\,\lambda_{jm}/\sqrt{1-h_j^2},\qquad h_j^2=\min\big(\textstyle\sum_m
+        \lambda_{jm}^2,\ 0.95\big)
+
+    (DESIGN.md §41.4; Bock, Gibbons & Muraki, 1988). ``None`` when the correlations or the EFA
+    fail (e.g. a matrix that is not positive definite, or too many factors for the items).
+    """
+    from flexpyctt import efa, polychoric
+
+    data = np.where(y >= 0, y, np.nan).astype(float)
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            loadings = efa(polychoric(data), n_factors=model.n_factors, method="uls").loadings
+    except (SpecificationError, np.linalg.LinAlgError, ValueError, FloatingPointError):
+        return None
+    lam = np.asarray(loadings, dtype=float)
+    if not np.all(np.isfinite(lam)):
+        return None
+    col_of = {name: j for j, name in enumerate(model.item_names)}
+    anchor_rows = [col_of[name] for name in model.anchor_items]
+    q, _ = np.linalg.qr(lam[anchor_rows].T, mode="complete")
+    lam = lam @ q
+    for m, row in enumerate(anchor_rows):
+        if lam[row, m] < 0.0:
+            lam[:, m] = -lam[:, m]
+    if lam[:, -1].sum() < 0.0:
+        lam[:, -1] = -lam[:, -1]
+    for m, row in enumerate(anchor_rows):
+        lam[row, m + 1 :] = 0.0
+    h2 = np.minimum((lam**2).sum(axis=1), _EXPLORATORY_MAX_COMMUNALITY)
+    slopes: np.ndarray = 1.702 * lam / np.sqrt(1.0 - h2)[:, None]
+    return slopes
+
+
+def _apply_exploratory_starts(model: Model, y: np.ndarray, out: dict[str, np.ndarray]) -> None:
+    """Replace the confirmatory starts in ``out`` by EFA-based starts (DESIGN.md §41.4)."""
+    slopes = exploratory_slope_starts(model, y)
+    if slopes is None:
+        warnings.warn(
+            "Starting values of the exploratory model could not be computed from polychoric "
+            "correlations and EFA; using the confirmatory default starts.",
+            FlexpyirtWarning,
+            stacklevel=4,
+        )
+        return
+    obs = y >= 0
+    scores = np.where(obs, y, 0)
+    total = scores.sum(axis=1)
+    for j, (name, item_model) in enumerate(model.items):
+        rows = obs[:, j]
+        if rows.sum() < 2:
+            continue
+        item = y[rows, j].astype(float)
+        rest = (total - scores[:, j])[rows].astype(float)
+        a_eff = max(float(np.linalg.norm(slopes[j])), 0.25)
+        out[name] = np.array([*slopes[j], *_non_slope_starts(item_model, item, rest, a_eff)])
 
 
 def _prior_center(pri: Prior) -> float | None:

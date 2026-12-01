@@ -80,7 +80,7 @@ __all__ = [
 ]
 
 FORMAT_TAG = "flexpyirt.FitResult"
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 """Schema version written by :func:`dump_fit_result`.
 
 2 adds the confirmatory factor structure, 3 across-item equalities, 4 renames the item-model
@@ -103,10 +103,12 @@ older files read as empty, DESIGN.md §34), and 14 the model keys ``item_design`
 ``{"item", "param", "values"}``, the rows of the design matrix) and ``design_features`` (both empty
 without a design; older files read as empty) and the optional top-level key ``item_design``
 (``{"estimate", "se", "vcov"}``: the design coefficients, their SEs and the covariance of all
-estimated coordinates; present only for a fit with an item design, DESIGN.md §39).
+estimated coordinates; present only for a fit with an item design, DESIGN.md §39), and 15 the
+model key ``exploratory`` (whether the factor pattern is the echelon pattern of an exploratory
+model; older files read as ``false``, DESIGN.md §41).
 """
 SUPPORTED_SCHEMA_VERSIONS: frozenset[int] = frozenset(
-    {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14}
+    {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}
 )
 """Schema versions accepted by :func:`load_fit_result`; version 1 has no factor keys."""
 
@@ -982,6 +984,7 @@ def _serialize_model(model: Model) -> dict[str, Any]:
             for item, param, values in model.item_design
         ],
         "design_features": list(model.design_features),
+        "exploratory": bool(model.exploratory),
     }
 
 
@@ -999,7 +1002,10 @@ def _deserialize_model(raw: Any, *, schema_version: int = SCHEMA_VERSION) -> Mod
     first declared, and the fixed values, equalities and priors are checked against the
     multidimensional parameter names (``a1``..``aD``). Schema version 13 adds
     ``latent_regression`` (DESIGN.md §34) and version 14 ``item_design`` / ``design_features``
-    (DESIGN.md §39); older versions load without them.
+    (DESIGN.md §39); older versions load without them. Version 15 adds ``exploratory``
+    (DESIGN.md §41): the factor pattern is rebuilt through :meth:`Model.with_factors` and then
+    marked exploratory, which checks that it is the echelon pattern of
+    :meth:`Model.with_exploratory_factors`.
     """
     obj = _require_dict(raw, field_name="model")
     required = {"items", "fixed", "latent", "groups", "equal", "priors"}
@@ -1015,6 +1021,8 @@ def _deserialize_model(raw: Any, *, schema_version: int = SCHEMA_VERSION) -> Mod
         required |= {"latent_regression"}
     if schema_version >= 14:
         required |= {"item_design", "design_features"}
+    if schema_version >= 15:
+        required |= {"exploratory"}
     _check_keys(obj, required=required, field_name="model")
     n_primary = 0
     if schema_version >= 6:
@@ -1025,6 +1033,11 @@ def _deserialize_model(raw: Any, *, schema_version: int = SCHEMA_VERSION) -> Mod
     bifactor = (
         _require_bool(obj["bifactor"], field_name="model.bifactor")
         if schema_version >= 5
+        else False
+    )
+    exploratory = (
+        _require_bool(obj["exploratory"], field_name="model.exploratory")
+        if schema_version >= 15
         else False
     )
 
@@ -1274,6 +1287,7 @@ def _deserialize_model(raw: Any, *, schema_version: int = SCHEMA_VERSION) -> Mod
         latent_regression=regression,
         item_design=tuple(design_rows),
         design_features=features,
+        exploratory=exploratory,
     )
 
 

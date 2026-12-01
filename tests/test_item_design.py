@@ -129,7 +129,7 @@ def _assert_same_fit(loaded: FitResult, res: FitResult) -> None:
 def test_json_round_trip() -> None:
     res = _fit()
     payload = json.loads(res.to_json())
-    assert payload["schema_version"] == 14
+    assert payload["schema_version"] >= 14
     assert payload["model"]["design_features"] == ["intercept", "hard"]
     assert payload["model"]["item_design"][1] == {"item": "i1", "param": "d", "values": [1.0, 1.0]}
     assert set(payload["item_design"]) == {"estimate", "se", "vcov"}

@@ -474,6 +474,9 @@ def _finish(
     """Turn one EM run into a :class:`FitResult`: warnings, standard errors and the tables."""
     final_table = prep.table
     eta = np.asarray(out.eta)
+    if spec.exploratory:
+        eta = _reflect_exploratory(eta, final_table, spec)
+        _warn_weak_anchors(eta, final_table, spec, stacklevel=stacklevel + 1)
     converged = bool(out.converged)
     n_iter = int(out.n_iter)
     n_em_evaluations = int(out.n_em_evaluations)
@@ -587,6 +590,63 @@ def _finish(
         _starts=starts,
         _n_warmup_iter=n_warmup_iter,
     )
+
+
+# An anchor whose own slope is below this (in absolute value) identifies the orientation of the
+# exploratory solution weakly (DESIGN.md §41.2).
+_WEAK_ANCHOR_SLOPE = 0.1
+
+
+def _slope_matrix(eta: np.ndarray, table: pd.DataFrame, spec: Model) -> np.ndarray:
+    """Return the ``(J, D)`` slope matrix of a single-group multidimensional fit at ``eta``."""
+    rows = table[table["item"] != LATENT_ITEM]
+    value = rows["value"].to_numpy(dtype=float).copy()
+    free = rows["free"].to_numpy(dtype=bool)
+    value[free] = eta[rows["free_id"].to_numpy()[free]]
+    col_of = {name: j for j, name in enumerate(spec.item_names)}
+    slopes = np.zeros((len(spec.item_names), spec.n_factors))
+    for item, param, val in zip(rows["item"], rows["param"], value, strict=True):
+        if param.startswith("a") and param[1:].isdigit():
+            slopes[col_of[item], int(param[1:]) - 1] = val
+    return slopes
+
+
+def _reflect_exploratory(eta: np.ndarray, table: pd.DataFrame, spec: Model) -> np.ndarray:
+    r"""Reflect the factors of an exploratory fit to positive slope column sums (DESIGN.md §41.2).
+
+    With :math:`\boldsymbol\theta\sim N(\mathbf 0,\mathbf I)` fixed, :math:`\theta_m\mapsto
+    -\theta_m` with :math:`a_{jm}\mapsto-a_{jm}` for every item leaves the likelihood unchanged,
+    so the reflected estimates are the same maximum.
+    """
+    slopes = _slope_matrix(eta, table, spec)
+    flip = [m for m in range(spec.n_factors) if slopes[:, m].sum() < 0.0]
+    if not flip:
+        return eta
+    out = eta.copy()
+    names = {f"a{m + 1}" for m in flip}
+    rows = table[table["param"].isin(names) & table["free"].astype(bool)]
+    ids = np.unique(rows["free_id"].to_numpy())
+    out[ids] = -out[ids]
+    return out
+
+
+def _warn_weak_anchors(eta: np.ndarray, table: pd.DataFrame, spec: Model, *, stacklevel: int) -> None:
+    """Warn when an anchor's own slope is near 0 (weak orientation; DESIGN.md §41.2)."""
+    slopes = _slope_matrix(eta, table, spec)
+    col_of = {name: j for j, name in enumerate(spec.item_names)}
+    weak = [
+        f"{item} (a{m + 1} = {slopes[col_of[item], m]:.3g})"
+        for m, item in enumerate(spec.anchor_items)
+        if abs(slopes[col_of[item], m]) < _WEAK_ANCHOR_SLOPE
+    ]
+    if weak:
+        warnings.warn(
+            "Anchor items with a slope near 0 on their own factor identify the orientation of "
+            f"the exploratory solution weakly: {', '.join(weak)}. Consider other anchors "
+            "(with_exploratory_factors(..., anchors=...)).",
+            FlexpyirtWarning,
+            stacklevel=stacklevel,
+        )
 
 
 def _run_em(

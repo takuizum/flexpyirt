@@ -3808,18 +3808,20 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 2. **モデルと識別。** $P_j(y\mid\boldsymbol\theta)$ は線形予測子 $\mathbf a_j^\top\boldsymbol\theta+d_{jk}$ を持つ任意の
    項目モデルで、$\boldsymbol\theta\sim N(\mathbf 0,\mathbf I_D)$（潜在の平均・分散・相関は固定）。尤度は直交行列
    $\mathbf R$ による $\mathbf A\mapsto\mathbf A\mathbf R$ で不変なので、$D(D-1)/2$ 個の傾きを階段形に 0 に固定する。
-   アンカー項目 $i=1,\dots,D-1$ で $m>i$ の $a_{im}=0$。これは mirt が `mirt(data, D)` で使う識別である（V70 は回転前の
-   推定値を直接比べるので、V70 のスクリプトを書くときに mirt のソースで確かめる）。階段形の 0 は制約ではなく
+   アンカー項目 $i=1,\dots,D-1$ で $m>i$ の $a_{im}=0$。これは mirt の `mirt(data, D)` の識別で、mirt のアンカーは
+   最後の項目である。項目 $J$ は $m\ge2$ で $a_{Jm}=0$、項目 $J-1$ は $m\ge3$ で $a_{J-1,m}=0$、以下同様（mirt 1.48 で
+   `mod2values()` により確認、2026-12-01）。階段形の 0 は制約ではなく
    パラメタ化にすぎない。対数尤度、回転後の解とその SE は、どの項目をアンカーにしても変わらない（別のアンカーで
    推定し直す単体テストを置く）。鏡映は推定後に $\hat{\mathbf A}$ の列和を正にして決める。アンカー自身の傾き
    $|\hat a_{ii}|$ が 0 に近いと向きの識別が弱く EM も遅くなるので、警告を出す。
 3. **API。** `Model.with_exploratory_factors(n_factors, *, anchors=None)`。`anchors` は順序付きの $D-1$ 個のアンカー
-   項目（既定は mirt と同じく先頭の $D-1$ 項目）。返すのは `with_factors` 型のモデル（因子 `F1`, …, `FD`、全項目が
+   項目（既定は mirt と同じく最後の項目、その 1 つ前の項目、…）。返すのは `with_factors` 型のモデル（因子 `F1`, …, `FD`、全項目が
    全因子に負荷し、`correlated_factors=False`）で、階段形の 0 を固定し、フラグ `exploratory=True` を持つ。したがって
    Compile 層、E ステップ、M ステップ、Oakes の SE は変えない。§4.5 / §15.31 の回転の識別検査は階段形のパターンで
    通る。第 1 段階の項目モデルは 2PL、GRM、GPCM（3PL / 4PL と名義反応は後）。多母集団、バイファクター / 2 層、
    正規でない潜在分布、FIPC、項目デザイン（§39）、潜在回帰（§34）とは組み合わせず、どれも `SpecificationError`。
-4. **初期値。** 局所解が多いので、初期値はデータから作る。ポリコリック相関（`flexpyirt.polychoric`）→
+4. **初期値。** 局所解が多いので、初期値はデータから作る。ポリコリック相関（`flexpyctt.polychoric`。JAX 版の `flexpyirt.polychoric` はデータの形ごとに
+   約 10 秒コンパイルする（2026-12-01 計測）ため NumPy 版を使う）→
    `flexpyctt.efa(n_factors=D, method="uls")` → 負荷量 $\mathbf L$（$J\times D$）。$D-1$ 行のアンカー行の完全な QR 分解
    $\mathbf L_{\text{anchors}}^\top=\mathbf Q\mathbf R$ から $\mathbf L_{\text{anchors}}\mathbf Q=\mathbf R^\top$ が下三角に
    なるので、$\mathbf L\mathbf Q$ は階段形になる（$\mathbf Q$ の列は対角が正、最後の列は和が正になるよう鏡映する）。
@@ -3844,15 +3846,16 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
      `"quartimin"` と同じ。Jennrich & Sampson, 1966）、`"geomin"`（`delta=0.01`。Yates, 1987。`oblique=False` も可）、
      `"promax"`（べき `kappa=4`。Hendrickson & White, 1964。varimax のあと `stats::promax` の閉形式の Procrustes）、
      `"target"`（`oblique=True/False`。目標行列の NaN は指定なし＝部分指定目標。Browne, 1972）。各 $Q$ は mirt が
-     呼んでいる GPArotation の `vgQ.*`（Bernaards & Jennrich, 2005）のとおりに書く。Kaiser の行の正規化
-     `normalize=None` は参照実装の慣例に従う（varimax と promax は `stats::varimax` / `stats::promax` と同じく有効、
-     GPArotation の基準は無効）。mirt が何を渡しているかは V71 のスクリプトで記録し、既定はそれに合わせる。
-     バイファクター回転（Jennrich & Bentler, 2011）は後。
+     呼んでいる GPArotation の `vgQ.*`（Bernaards & Jennrich, 2005）のとおりに書く。Kaiser の行の正規化は既定で
+     行わない（`normalize=False`）。mirt は GPArotation を既定のまま呼ぶため（varimax も `stats::varimax` ではなく
+     `GPArotation::Varimax`）。promax は mirt 自身の `promax` に従う。`stats::varimax`（Kaiser 正規化あり）のあと
+     べき 4 の Procrustes を行い、その回転行列 $\mathbf U$ から $\boldsymbol\Phi=\mathbf U^{-1}\mathbf U^{-\top}$（mirt 1.48 の
+     `Rotate()` を読んで確認）。バイファクター回転（Jennrich & Bentler, 2011）は後。
    - **局所解。** `n_starts=1`（GPArotation と同じく単位行列から始める）。`n_starts>1` では残りの始点を `key` から
      作る Haar 分布の直交行列とし、基準値が最小のものを採り、異なる極小の数を報告する。geomin は極小が複数あることが
      知られており、docstring にそう書く。
-   - **順序と符号。** 因子は並べ替えない（列は $\mathbf T$ に対応したまま）。回転後の各列は和が正になるよう鏡映する
-     （$\boldsymbol\Phi$ と $\mathbf T$ も合わせて直す）。
+   - **順序と符号。** 因子は並べ替えない（列は $\mathbf T$ に対応したまま）。回転後の各列は、絶対値が最大の負荷量が
+     正になるよう鏡映する（$\boldsymbol\Phi$ と $\mathbf T$ も合わせて直す）。mirt の `Rotate()` と同じ。
 7. **同値な IRT モデル、得点と標準誤差。** $\boldsymbol\theta^*=\mathbf T^\top\boldsymbol\theta$ とすると（直交では
    $\mathbf T$ が直交行列で $\boldsymbol\Phi=\mathbf I$）、回転後のモデルは傾き $\mathbf A^*=\mathbf A\mathbf T^{-\top}$、
    同じ切片と漸近線、潜在 $N(\mathbf 0,\boldsymbol\Phi)$ を持つ。尤度は同じで、標準化負荷量は $\boldsymbol\Lambda^*$
