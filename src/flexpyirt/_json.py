@@ -2,7 +2,7 @@
 
 Implements the versioned plain-JSON format specified in DESIGN.md §15.26–§15.28:
 
-- Top-level metadata: ``"format": "flexpyirt.FitResult"``, ``"schema_version": 13`` (versions 1
+- Top-level metadata: ``"format": "flexpyirt.FitResult"``, ``"schema_version": 14`` (versions 1
   and 2, written before multidimensional models and across-item equalities were stored,
   version 3, written before the naming refactor of §15.46, version 4, written before bifactor
   models (§17.1), version 5, written before two-tier models (§17.2), and version 6, written
@@ -10,8 +10,8 @@ Implements the versioned plain-JSON format specified in DESIGN.md §15.26–§15
   ``LogitNormalPrior`` (§15.47–§15.48), and version 8, written before the cluster-robust
   sandwich (§17.6), and version 9, written before ``BAEM.asymptote_m_step`` (§15.49), and
   version 10, written before ``BAEM.anderson`` (§15.50), and version 11, written before the
-  ``float32`` warmup (§29), and version 12, written before latent regression (§34), are still
-  read), and
+  ``float32`` warmup (§29), and version 12, written before latent regression (§34), and version
+  13, written before item designs (§39), are still read), and
   ``"flexpyirt_version"``.
 - Strict RFC 8259 JSON (``allow_nan=False`` on write; rejecting ``parse_constant`` on read).
   Finite IEEE-754 float64 values use standard ``repr``-exact JSON numbers; non-finite values in
@@ -80,7 +80,7 @@ __all__ = [
 ]
 
 FORMAT_TAG = "flexpyirt.FitResult"
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 """Schema version written by :func:`dump_fit_result`.
 
 2 adds the confirmatory factor structure, 3 across-item equalities, 4 renames the item-model
@@ -99,9 +99,15 @@ a cluster-robust sandwich; present only for ``fit(..., cluster=..., se="sandwich
 (``null`` or ``"float32"``; older files read as ``null``) and the optional top-level key
 ``n_warmup_iter`` (present only for a fit with a warmup, DESIGN.md §29), and 13 the model key
 ``latent_regression`` (the covariate names of a latent regression, an empty list without one;
-older files read as empty, DESIGN.md §34).
+older files read as empty, DESIGN.md §34), and 14 the model keys ``item_design`` (a list of
+``{"item", "param", "values"}``, the rows of the design matrix) and ``design_features`` (both empty
+without a design; older files read as empty) and the optional top-level key ``item_design``
+(``{"estimate", "se", "vcov"}``: the design coefficients, their SEs and the covariance of all
+estimated coordinates; present only for a fit with an item design, DESIGN.md §39).
 """
-SUPPORTED_SCHEMA_VERSIONS: frozenset[int] = frozenset({1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13})
+SUPPORTED_SCHEMA_VERSIONS: frozenset[int] = frozenset(
+    {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14}
+)
 """Schema versions accepted by :func:`load_fit_result`; version 1 has no factor keys."""
 
 _LEGACY_PRIOR_TYPES = {"LogNormal": "LogNormalPrior", "Beta": "BetaPrior"}
@@ -971,6 +977,11 @@ def _serialize_model(model: Model) -> dict[str, Any]:
             for eq_items, eq_params in model.equal_items
         ],
         "latent_regression": list(model.latent_regression),
+        "item_design": [
+            {"item": item, "param": param, "values": [_encode_float(v) for v in values]}
+            for item, param, values in model.item_design
+        ],
+        "design_features": list(model.design_features),
     }
 
 
@@ -987,7 +998,8 @@ def _deserialize_model(raw: Any, *, schema_version: int = SCHEMA_VERSION) -> Mod
     ``n_primary_factors`` factors are primary), so the same validation applies as when it was
     first declared, and the fixed values, equalities and priors are checked against the
     multidimensional parameter names (``a1``..``aD``). Schema version 13 adds
-    ``latent_regression`` (DESIGN.md §34); older versions load without one.
+    ``latent_regression`` (DESIGN.md §34) and version 14 ``item_design`` / ``design_features``
+    (DESIGN.md §39); older versions load without them.
     """
     obj = _require_dict(raw, field_name="model")
     required = {"items", "fixed", "latent", "groups", "equal", "priors"}
@@ -1001,6 +1013,8 @@ def _deserialize_model(raw: Any, *, schema_version: int = SCHEMA_VERSION) -> Mod
         required |= {"n_primary_factors"}
     if schema_version >= 13:
         required |= {"latent_regression"}
+    if schema_version >= 14:
+        required |= {"item_design", "design_features"}
     _check_keys(obj, required=required, field_name="model")
     n_primary = 0
     if schema_version >= 6:
@@ -1216,7 +1230,39 @@ def _deserialize_model(raw: Any, *, schema_version: int = SCHEMA_VERSION) -> Mod
                 _require_list(obj["latent_regression"], field_name="model.latent_regression")
             )
         )
-    # Model.__post_init__ validates the latent regression (DESIGN.md §34).
+    design_rows: list[tuple[str, str, tuple[float, ...]]] = []
+    features: tuple[str, ...] = ()
+    if schema_version >= 14:
+        features = tuple(
+            _require_str(v, field_name=f"model.design_features[{k}]")
+            for k, v in enumerate(
+                _require_list(obj["design_features"], field_name="model.design_features")
+            )
+        )
+        for idx, entry in enumerate(
+            _require_list(obj["item_design"], field_name="model.item_design")
+        ):
+            loc = f"model.item_design[{idx}]"
+            d_obj = _require_dict(entry, field_name=loc)
+            _check_keys(d_obj, required={"item", "param", "values"}, field_name=loc)
+            design_rows.append(
+                (
+                    _require_str(d_obj["item"], field_name=f"{loc}.item"),
+                    _require_str(d_obj["param"], field_name=f"{loc}.param"),
+                    tuple(
+                        _decode_float(v, field_name=f"{loc}.values[{k}]", finite=True)
+                        for k, v in enumerate(
+                            _require_list(d_obj["values"], field_name=f"{loc}.values")
+                        )
+                    ),
+                )
+            )
+        if bool(design_rows) != bool(features):
+            raise SpecificationError(
+                "model.item_design and model.design_features must both be empty or both be set."
+            )
+    # Model.__post_init__ validates the latent regression (DESIGN.md §34) and the item design
+    # (DESIGN.md §39).
     return replace(
         base,
         fixed=tuple(fixed_list),
@@ -1226,6 +1272,8 @@ def _deserialize_model(raw: Any, *, schema_version: int = SCHEMA_VERSION) -> Mod
         equal_items=with_items.equal_items,
         priors=tuple(priors_list),
         latent_regression=regression,
+        item_design=tuple(design_rows),
+        design_features=features,
     )
 
 
@@ -1254,7 +1302,12 @@ def _serialize_parameters(table: pd.DataFrame) -> list[dict[str, Any]]:
 
 
 def _deserialize_parameters(raw: Any, model: Model) -> tuple[pd.DataFrame, np.ndarray]:
-    """Deserialize ``parameters`` and reconstruct ``_eta`` with full consistency checks."""
+    """Deserialize ``parameters`` and reconstruct ``_eta`` with full consistency checks.
+
+    The rows given by an item design (DESIGN.md §39) are derived values: ``free`` is false, but
+    their ``se`` is the delta-method SE (finite non-negative or NaN).
+    """
+    derived = {(item, param) for item, param, _ in model.item_design}
     rows_raw = _require_list(raw, field_name="parameters")
     schema = model_parameter_schema(model)
     expected: dict[tuple[str, str, str], str] = {
@@ -1322,10 +1375,20 @@ def _deserialize_parameters(raw: Any, model: Model) -> tuple[pd.DataFrame, np.nd
                 raise SpecificationError(
                     f"Fixed parameter row {key} has estimate ({est!r}) != value ({val!r})."
                 )
-            if not math.isnan(se_val):
+            if (itm, prm) in derived:
+                if not (math.isnan(se_val) or (math.isfinite(se_val) and se_val >= 0.0)):
+                    raise SpecificationError(
+                        f"Design-derived parameter row {key} must have finite non-negative or "
+                        f"NaN se, got {se_val!r}."
+                    )
+            elif not math.isnan(se_val):
                 raise SpecificationError(
                     f"Fixed parameter row {key} must have se == NaN, got {se_val!r}."
                 )
+        elif (itm, prm) in derived:
+            raise SpecificationError(
+                f"Parameter row {key} is given by the item design and must have free == false."
+            )
         elif not (math.isnan(se_val) or (math.isfinite(se_val) and se_val >= 0.0)):
             raise SpecificationError(
                 f"Free parameter row {key} must have finite non-negative or NaN se, got {se_val!r}."
@@ -1580,6 +1643,71 @@ def _deserialize_eh_weights(raw: Any, *, model: Model, n_nodes: int) -> np.ndarr
 # --------------------------------------------------------------------------------------------
 
 
+def _deserialize_design_result(
+    obj: dict[str, Any],
+    model: Model,
+    parameters: pd.DataFrame,
+    eta: np.ndarray,
+    vcov: np.ndarray | None,
+) -> tuple[pd.DataFrame | None, np.ndarray | None]:
+    r"""Deserialize the top-level ``item_design`` (schema 14, DESIGN.md §39) and check it.
+
+    Checks that the derived parameter rows equal :math:`\mathbf Q\hat{\boldsymbol\beta}`, that
+    the SEs are NaN exactly when ``vcov`` is null, and that ``vcov`` is the leading block of the
+    covariance of all estimated coordinates.
+    """
+    if not model.has_item_design:
+        if "item_design" in obj:
+            raise SpecificationError("Unexpected key 'item_design' for a fit without a design.")
+        return None, None
+    if "item_design" not in obj:
+        raise SpecificationError("Missing required key 'item_design' for a fit with a design.")
+    d_obj = _require_dict(obj["item_design"], field_name="item_design")
+    _check_keys(d_obj, required={"estimate", "se", "vcov"}, field_name="item_design")
+    n_features = len(model.design_features)
+
+    def _floats(key: str, *, finite: bool) -> np.ndarray:
+        values = _require_list(d_obj[key], field_name=f"item_design.{key}")
+        if len(values) != n_features:
+            raise SpecificationError(
+                f"item_design.{key} must have {n_features} entries, got {len(values)}."
+            )
+        return np.array(
+            [
+                _decode_float(v, field_name=f"item_design.{key}[{k}]", finite=finite)
+                for k, v in enumerate(values)
+            ],
+            dtype=np.float64,
+        )
+
+    beta = _floats("estimate", finite=True)
+    se = _floats("se", finite=False)
+    if not np.all(np.isnan(se) | (np.isfinite(se) & (se >= 0.0))):
+        raise SpecificationError("item_design.se must be finite non-negative or NaN.")
+    n_eta = int(eta.shape[0]) + n_features
+    design_vcov = _deserialize_vcov(d_obj["vcov"], n_free=n_eta)
+    if (design_vcov is None) != (vcov is None):
+        raise SpecificationError("item_design.vcov must be null exactly when vcov is null.")
+    if design_vcov is None:
+        if not np.isnan(se).all():
+            raise SpecificationError("item_design.se must be NaN when vcov is null.")
+    elif vcov is not None and not np.array_equal(
+        design_vcov[: eta.shape[0], : eta.shape[0]], vcov, equal_nan=True
+    ):
+        raise SpecificationError("vcov must be the leading block of item_design.vcov.")
+    keyed = parameters.set_index(["item", "param"])["estimate"]
+    for item, param, values in model.item_design:
+        want = float(np.dot(values, beta))
+        got = float(keyed.loc[(item, param)])
+        if not math.isclose(got, want, rel_tol=1e-10, abs_tol=1e-10):
+            raise SpecificationError(
+                f"Parameter {item}.{param} ({got!r}) does not equal its item design value "
+                f"({want!r})."
+            )
+    frame = pd.DataFrame({"feature": list(model.design_features), "estimate": beta, "se": se})
+    return frame, design_vcov
+
+
 def dump_fit_result(
     result: FitResult,
     path: str | os.PathLike[str] | None = None,
@@ -1620,6 +1748,12 @@ def dump_fit_result(
         payload["n_clusters"] = int(result._n_clusters)
     if result._n_warmup_iter > 0:
         payload["n_warmup_iter"] = int(result._n_warmup_iter)
+    if result._item_design is not None:
+        payload["item_design"] = {
+            "estimate": [_encode_float(v) for v in result._item_design["estimate"]],
+            "se": [_encode_float(v) for v in result._item_design["se"]],
+            "vcov": _serialize_vcov(result._design_vcov),
+        }
     text = json.dumps(payload, indent=indent, allow_nan=False)
     if path is not None:
         Path(path).write_text(text, encoding="utf-8")
@@ -1698,6 +1832,8 @@ def load_fit_result(source: str | os.PathLike[str]) -> FitResult:
         allowed_keys = allowed_keys | {"n_clusters"}
     if schema_version >= 12:
         allowed_keys = allowed_keys | {"n_warmup_iter"}
+    if schema_version >= 14:
+        allowed_keys = allowed_keys | {"item_design"}
     keys = set(obj.keys())
     missing_top = sorted(_TOP_LEVEL_KEYS - keys)
     if missing_top:
@@ -1784,6 +1920,7 @@ def load_fit_result(source: str | os.PathLike[str]) -> FitResult:
         raise SpecificationError("vcov must be null when there are no free parameters.")
     if vcov is None and not np.isnan(parameters["se"].to_numpy(dtype=float)).all():
         raise SpecificationError("Parameter standard errors must be NaN when vcov is null.")
+    item_design, design_vcov = _deserialize_design_result(obj, model, parameters, eta, vcov)
     history = _deserialize_history(
         obj["history"],
         n_iter=n_iter,
@@ -1813,4 +1950,6 @@ def load_fit_result(source: str | os.PathLike[str]) -> FitResult:
         _sum_weights=sum_weights,
         _n_clusters=n_clusters,
         _n_warmup_iter=n_warmup_iter,
+        _item_design=item_design,
+        _design_vcov=design_vcov,
     )

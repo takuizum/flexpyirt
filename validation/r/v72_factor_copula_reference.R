@@ -1,7 +1,7 @@
-# V69 reference values (VALIDATION.md V69, DESIGN.md §40.8): one-factor copula models for ordinal
+# V72 reference values (VALIDATION.md V72, DESIGN.md §40.8): one-factor copula models for ordinal
 # items with the R package FactorCopula (Kadhem & Nikoloulopoulos). Run from the repository root:
-#   Rscript validation/r/v69_factor_copula_reference.R
-# Writes tests/reference/v69_factor_copula.json. CI does not run R; the JSON file is committed.
+#   Rscript validation/r/v72_factor_copula_reference.R
+# Writes tests/reference/v72_factor_copula.json. CI does not run R; the JSON file is committed.
 #
 # mle1factor() is a two-stage estimator: the cutpoints are the sample cumulative proportions
 # (cuts()) and stay fixed, and nlm() maximizes the likelihood over the copula parameters. The
@@ -61,14 +61,14 @@ for (data_name in names(datasets)) {
 }
 
 res <- list(
-  meta = list(case = "v69_factor_copula",
-              description = "V69: one-factor copula models for ordinal items, FactorCopula",
+  meta = list(case = "v72_factor_copula",
+              description = "V72: one-factor copula models for ordinal items, FactorCopula",
               r_version = R.version.string, mirt_version = mirt_version_string(),
               mirt_sha = mirt_commit_sha(),
               factorcopula_version = as.character(packageVersion("FactorCopula")),
               converged = TRUE, theta_lim = c(-6, 6), grid_check = range(theta), quadpts = 61),
   responses = list(k4 = k4, k2 = k2), cases = cases
 )
-path <- file.path(out_dir, "v69_factor_copula.json")
+path <- file.path(out_dir, "v72_factor_copula.json")
 write_json(res, path, auto_unbox = TRUE, digits = NA, pretty = TRUE, na = "null")
 cat("wrote", path, "\n")

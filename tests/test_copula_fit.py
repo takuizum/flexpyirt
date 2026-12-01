@@ -1,6 +1,6 @@
 """Estimation with testlet copulas (``Model.with_copula``; DESIGN.md §40.3–40.6).
 
-The copula values and cell tables are checked in ``tests/test_copulas.py`` (sirt: V68). Here the
+The copula values and cell tables are checked in ``tests/test_copulas.py`` (sirt: V71). Here the
 compiled likelihood, E-step and M-step are checked against a direct computation and against
 identities of the EM algorithm.
 """
@@ -404,8 +404,8 @@ SIRT_TYPES: dict[str, Copula] = {
 @pytest.mark.parametrize("variant", ["rasch", "slopes"])
 @pytest.mark.parametrize("copula_type", sorted(SIRT_TYPES))
 def test_fit_matches_sirt(copula_type: str, variant: str) -> None:
-    """V68 (c): ``rasch.copula2()`` end to end, ``P = plogis(a (theta - b))`` so ``d = -a b``."""
-    ref = json.loads((REFERENCE_DIR / "v68_copula.json").read_text())
+    """V71 (c): ``rasch.copula2()`` end to end, ``P = plogis(a (theta - b))`` so ``d = -a b``."""
+    ref = json.loads((REFERENCE_DIR / "v71_copula.json").read_text())
     check_reference_meta(ref["meta"])
     setup = ref["fit"]
     case = setup["cases"][f"{copula_type}_{variant}"]

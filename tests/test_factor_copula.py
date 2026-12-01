@@ -1,4 +1,4 @@
-"""Factor copula item model (DESIGN.md §40.8). FactorCopula comparison: V69."""
+"""Factor copula item model (DESIGN.md §40.8). FactorCopula comparison: V72."""
 
 from __future__ import annotations
 
@@ -187,7 +187,7 @@ def test_contract_and_specification_errors() -> None:
 
 @cache
 def _reference() -> dict[str, object]:
-    ref: dict[str, object] = json.loads((REFERENCE_DIR / "v69_factor_copula.json").read_text())
+    ref: dict[str, object] = json.loads((REFERENCE_DIR / "v72_factor_copula.json").read_text())
     return ref
 
 
@@ -229,7 +229,7 @@ def _joint_fit(name: str) -> FitResult:
     ["k4_bvn", "k4_frk", "k4_gum", "k4_rgum", "k4_mixed", "k2_bvn", "k2_frk", "k2_gum", "k2_rgum"],
 )
 def test_two_stage_fit_matches_factorcopula(name: str) -> None:
-    """V69: ``mle1factor()`` with the cutpoints fixed at the sample proportions, same grid."""
+    """V72: ``mle1factor()`` with the cutpoints fixed at the sample proportions, same grid."""
     meta = _reference()["meta"]
     assert isinstance(meta, dict)
     check_reference_meta(meta)

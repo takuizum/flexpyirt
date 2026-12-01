@@ -270,6 +270,8 @@ def test_json_round_trip_and_old_schema(tmp_path: pytest.TempPathFactory) -> Non
     del raw["method"]["anderson"]  # added in version 11
     del raw["method"]["warmup_dtype"]  # added in version 12
     del raw["model"]["latent_regression"]  # added in version 13
+    del raw["model"]["item_design"]  # added in version 14
+    del raw["model"]["design_features"]  # added in version 14
     old = tmp_path / "old.json"  # type: ignore[operator]
     old.write_text(json.dumps(raw))
     with warnings.catch_warnings():
