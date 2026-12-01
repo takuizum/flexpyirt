@@ -1823,6 +1823,24 @@ irt_equate(form1, form3, link=chain, se=True)
 標準誤差では母集団の求積の重みを固定する（equateIRT や `link()` の標準誤差と同じ）。equateIRT（`direc()`、
 `chainec()`、`score(se = TRUE)`）と照合済み。
 
+**複数フォームの同時リンキング.** `link_multiple()` は、2 つずつではなく、すべての共通項目から 1 回の推定で全フォームを
+基準フォームの尺度にリンクする（多重等化係数; Haberman, 2009; Battauz, 2017）。共通項目でつながっていればどんな計画でも
+よく、最後のフォームが最初のフォームと項目を共有する循環も扱える。方法は `"haebara"`（既定）、`"stocking_lord"`、
+`"mean_mean"`、`"mean_geometric_mean"` で、共通項目は 2 値に限る。各フォームから基準へのリンクは全フォームのパラメタに
+ついての標準誤差を持つ `LinkResult` で、`between()` は任意の 2 つのフォームを、リンク間の相関を保ってリンクする。
+`scale_table(..., link=, se=True)` はフォームの得点を基準の尺度で、変換そのものの標準誤差（`theta_conversion_se`、
+`scale_score_conversion_se`）つきで出す。測定誤差 `theta_se` / `scale_score_se` とは別に出す。
+
+```text
+multi = link_multiple({"y2024": f24, "y2025": f25, "y2026": f26}, base="y2024")
+print(multi.constants)                       # form, A, A_se, B, B_se
+irt_equate(f26, f24, link=multi.links["y2026"], se=True)
+lk = multi.between("y2025", "y2026")         # y2025 -> y2026
+scale_table(f26, slope=10.0, intercept=50.0, link=multi.links["y2026"], se=True)
+```
+
+equateMultiple（`multiec()`、`score(se = TRUE)`）と照合済み。
+
 ### 多次元モデル
 
 因子数が同じ確認的モデルの 2 つの推定結果は、$\boldsymbol\theta^* = \mathbf A\boldsymbol\theta + \boldsymbol\beta$ で

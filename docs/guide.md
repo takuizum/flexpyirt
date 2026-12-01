@@ -2044,6 +2044,27 @@ The populations' quadrature weights are held fixed in the standard errors, as in
 the standard errors of `link()`. Validated against equateIRT (`direc()`, `chainec()`,
 `score(se = TRUE)`).
 
+**Several forms at once.** `link_multiple()` links every form onto a base form's scale in one
+estimation from all common items (multiple equating coefficients; Haberman, 2009; Battauz, 2017),
+instead of one pair at a time. Any connected plan of common items works, including a cycle in which
+the last form shares items with the first. The methods are `"haebara"` (default),
+`"stocking_lord"`, `"mean_mean"` and `"mean_geometric_mean"`; common items must be dichotomous.
+Each form's link onto the base is a `LinkResult` with standard errors over every form's
+parameters, and `between()` links any two forms keeping the correlation between their links.
+`scale_table(..., link=, se=True)` reports a form's scores on the base scale with the standard
+errors of the conversion itself (`theta_conversion_se`, `scale_score_conversion_se`), separate from
+the measurement errors `theta_se` / `scale_score_se`.
+
+```text
+multi = link_multiple({"y2024": f24, "y2025": f25, "y2026": f26}, base="y2024")
+print(multi.constants)                       # form, A, A_se, B, B_se
+irt_equate(f26, f24, link=multi.links["y2026"], se=True)
+lk = multi.between("y2025", "y2026")         # y2025 -> y2026
+scale_table(f26, slope=10.0, intercept=50.0, link=multi.links["y2026"], se=True)
+```
+
+Validated against equateMultiple (`multiec()`, `score(se = TRUE)`).
+
 ### Multidimensional models
 
 Two fits of confirmatory models with the same number of factors are linked by

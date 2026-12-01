@@ -4738,7 +4738,7 @@ two groups.
     the sandwich SE with sampling weights and clusters for survey data, and the downstream
     statistics that still raise (item 2).
 
-## 35. Standard errors of equated scores, chain links and inverse links (#180)
+## 35. Standard errors of equated scores, chain, inverse and simultaneous links (#180)
 
 1. **Problem.** `irt_equate()` (§23) gave no standard errors, and forms linked through
    intermediate forms had to be composed by hand without standard errors.
@@ -4793,9 +4793,8 @@ two groups.
    the exact inverse, unlike `link(target, source)`, which minimizes the criterion in the other
    direction. Needed to compare with equateIRT, whose `score()` for the link `test1.test2`
    converts the scores of test2 into test1's (V63).
-10. **Not done here.** Simultaneous linking of several forms (Haberman, 2009; Battauz, 2017;
-    reference implementation in the equateMultiple package), standard errors in
-    `scale_table()`, and multidimensional links. #180 stays open for the first.
+10. **Not done here.** Multidimensional links (no standard errors through `irt_equate()` or
+    `link_chain()`, which are unidimensional); a separate issue.
 11. **Validation (V63).** equateIRT's `est2pl` forms test1–test3 with their covariance matrices:
     direct Haebara and Stocking–Lord links on the 30-point Gauss–Hermite grid, the chain
     test1 → test3, and `score(se = TRUE)` for TSE and OSE. Constants and covariances agree to
@@ -4803,6 +4802,70 @@ two groups.
     maximum TSE score: 0 against equateIRT's $4\times10^{-15}$). Internally, the SEs equal
     central differences of the whole pipeline (fits → link → equating) to $10^{-4}$
     (`tests/test_equating_se.py`).
+12. **Simultaneous linking** (`link_multiple(results, *, base=0, method="haebara", items=None,
+    groups=None, nodes=None, weights=None, tol=1e-10, max_iter=200)`; Haberman, 2009; Battauz,
+    2017). Constants $(A_t,B_t)$, $\theta_{\text{base}}=A_t\theta_t+B_t$, of every form are
+    estimated together from every item in at least two forms (matched by name; any connected
+    linkage plan, cycles included; a union–find check rejects disconnected forms). The methods
+    are the four of `equateMultiple::multiec()` that fit separate calibrations with covariance
+    matrices; its likelihood-based `lik` / `indlik` are left out.
+    - **Criterion methods** `"haebara"` / `"stocking_lord"` (equateMultiple `irf` / `trf`). The
+      common-item parameters of each form, in the IRT form $a_{jt}$, $b_{jt}=-d_{jt}/a_{jt}$, go to
+      the base scale and are averaged into synthetic parameters
+      $a_j^*=\operatorname{mean}_t(a_{jt}/A_t)$, $b_j^*=\operatorname{mean}_t(A_tb_{jt}+B_t)$ over
+      the forms that contain the item. Each form's curves are compared with the synthetic ones
+      taken back to its scale ($a_j^*A_t$, $(b_j^*-B_t)/A_t$, its own asymptotes $g,u$) at its
+      own nodes, and the sums over forms are minimized over $c=(A_{-\text{base}},B_{-\text{base}})$
+      by `_linking.newton_minimize` (the Newton loop of §19, factored out of
+      `solve_multidim_linking`) from the mean–geometric-mean solution. Haebara sums both
+      categories as `link()` does (4 times equateMultiple's value), Stocking–Lord omits its ½.
+      Default quadrature: each form's fitted latent distribution on its own scale; `nodes=` is used
+      for every form. Derivatives: $\partial c/\partial\eta=-H_{cc}^{-1}H_{c\eta}$ (Ogasawara,
+      2001) over the concatenated free common-item parameters of all forms.
+    - **Moment methods** (`_linking.moment_constants`). `"mean_geometric_mean"` (Haberman, 2009):
+      least squares of $\log|a_{jt}|=\log\alpha_j+\log A_t$; `"mean_mean"` (Battauz, 2017): the
+      proportional-fitting equations $\sum_t\delta_{jt}(|a_{jt}|-\alpha_jA_t)=0$ (each item),
+      $\sum_j\delta_{jt}(|a_{jt}|-\alpha_jA_t)=0$ (each form), solved to rounding by IPF
+      (`proportional_fit`), differentiated by one Newton step of the equations from the solution.
+      Then least squares of $A_tb_{jt}=b_j-B_t$ for both. Closed forms of `eta`, so `jax.jacrev`
+      gives the derivatives directly. `criterion` and `grad_norm` are NaN.
+    - **Common items** must be dichotomous (2PL, Rasch, 3PL, 4PL; one kernel per item). The
+      synthetic parameters average $a$ and $b$ as equateMultiple does; for polytomous items
+      several location parameterizations are possible and none is validated, so they are
+      refused. Other items of a form may be of any built-in model.
+    - **Result.** `MultipleLinkResult` (`forms`, `base`, `method`, `links`, `constants`, `vcov` of
+      $(A_{-\text{base}},B_{-\text{base}})$ in equateMultiple's order, `criterion`, `converged`,
+      `n_iter`, `grad_norm`, `common_items`, `between()`, summaries). `links[t]` is an ordinary
+      `LinkResult` from form $t$ onto the base whose `_sensitivity` holds the rows
+      $(A_t,B_t)$ of the derivatives over **every** form, so `irt_equate()`, `inverse()` and
+      `link_chain()` work unchanged and keep the correlations between links of one result:
+      `between(s, t)` is `link_chain([links[s], links[t].inverse()])`. `LinkResult.method` is
+      widened to `MultipleLinkMethod`, and `_n_forms` labels its summaries.
+13. **Standard errors of `scale_table()`** (`scale_table(..., link=None, se=False)`). With a link
+    (its source is `res`), $\theta(x)$ is on the link's target scale: the form at
+    $(\theta-B)/A$ and, for EAPsum, the population's nodes at $A\theta_q+B$ (weights fixed).
+    `se=True` adds `theta_conversion_se` and `scale_score_conversion_se`
+    ($\text{slope}\cdot$`theta_conversion_se`): the delta-method error of the conversion
+    $\theta(x)$ from the item parameters (and the link), through the same Newton-correction
+    device as item 4 for true scores and the EAP's dependence on the item parameters for
+    EAPsum; NaN where $\theta$ is infinite. The existing `theta_se` / `scale_score_se` (a
+    person's measurement error) keep their meaning: the two errors are of different kinds, so
+    they are reported separately rather than combined into `scale_score_se`. This is preferred to
+    passing `irt_equate()`'s `equated_se` through the old form's conversion: for true scores the
+    old form's conversion of $e(x)=\tau_Y(\theta_x)$ is $\theta_x$ itself, and treating that
+    conversion as fixed would drop its correlation with $e(x)$ (both depend on $\eta_Y$).
+    Checked by central differences of the whole pipeline (fits → link → `scale_table()`); there
+    is no R reference.
+14. **Validation (V70).** equateIRT's `est2pl` and `est3pl` (five forms of 20 items, a cycle of
+    common items), converted by `modIRT()`; `multiec()` (equateMultiple 1.2.0) with all four
+    methods on base form 1 and `irf` on base form 3, and `score(se = TRUE)` (TSE, OSE) of the
+    2PL `irf` result. Constants within $3\times10^{-10}$ and covariances within
+    $3\times10^{-10}$ of their largest entry for the criterion and mean–geometric-mean methods;
+    equated scores and SEs within $10^{-6}$. equateMultiple's mean–mean stops its proportional
+    fitting at a change of $10^{-7}$ (constants off by $2.3\times10^{-7}$) and differentiates it
+    numerically with a stopping rule of $10^{-5}$ (covariance off by $3.4\times10^{-4}$ of its
+    largest entry); flexpyirt's mean–mean SEs equal central differences to $10^{-4}$
+    (`tests/test_link_multiple.py`), as do those of every method.
 
 ## 36. Parametric and nonparametric bootstrap (#181)
 

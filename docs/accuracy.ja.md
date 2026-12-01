@@ -68,6 +68,7 @@ $10^{-8}$ 程度）。
 | DIF のスクリーニング、Wald 検定、効果量 | `scheme = "drop"`・`"drop_sequential"`・`"add_sequential"` の `DIF()`、`DIF(Wald = TRUE)`、`DRF()` の内部の計算、`empirical_ES()`、`RMSD_DIF()` |
 | 共通項目の点検 | 個別の `mirt()` 推定と、頑健 z・変位・RMSD、除外の順序、各段階のリンキング係数の素の R による再計算。ドリフトした項目の確認に equateIRT の `dif.test` |
 | IRT 等化と素点–尺度得点の変換表 | equateIRT の真値等化・観測得点等化、SNSequate の `irt.eq()`、および mirt の `expected.test()`・`probtrace()`・`testinfo()`・`fscores(method = "EAPsum")` と equate の等パーセンタイル等化による再計算 |
+| 等化得点の SE、リンクの連鎖、複数フォームの同時リンキング | equateIRT の `direc()`・`chainec()`・`score(se = TRUE)`。equateMultiple の `multiec()`（Haebara・Stocking–Lord・平均-平均・平均-幾何平均の多重等化係数とその SE）と `score(se = TRUE)`。`scale_table(se=True)` の SE は中心差分と比べる |
 | 分類の正確さと一貫性 | cacIRT の `class.Lee()`、`Lee.poly.D()` / `Lee.poly.P()`、`Rud.D()` / `Rud.P()` と、mirt の `probtrace()`・`expected.test()`・`testinfo()` からの再計算 |
 | 図のもとになる数値 | 経験的項目曲線は `itemfit(..., return.tables = TRUE)`、トレースラインは `probtrace()`、サーストン閾値は `probtrace()` に対する `uniroot()` と TAM の `tam.threshold()` |
 | 射影 IRT | `bfactor()` の推定結果に対する mirt の `pirt()`: MML の推定値と Oakes・完全データ・Hessian の SE、ロジスティック核と正規オージャイブの閉じた式とデルタ法の SE |
@@ -167,6 +168,7 @@ JAX による実装で、同じ照合を通り、すべての照合ケースで 
 | V58 | 3PL / 4PL の混合 M-step | V11 のケース（SQUAREM あり） | V11 の参照値 |
 | V59 | `float32` ウォームアップ | V11・V14 のケース。2PL、GRM、2 群、EH、MAP | 各ケースの参照値。ウォームアップなしの推定 |
 | V61 | 射影 IRT | 双因子 2PL（Ip, 2010, 表 3）と双因子 GRM | `bfactor()` の推定結果に対する `pirt()` |
+| V70 | 複数フォームの同時リンキング | 共通項目が循環する 2PL のフォーム 5 つと 3PL のフォーム 5 つ。4 つの方法、2 つの基準フォーム。SE つきの等化得点 | equateMultiple `multiec()`、`score()` |
 
 mirt で推定したモデルとの単純な比較ではないケースの許容誤差:
 

@@ -73,6 +73,7 @@ The largest differences allowed by the tests. In practice most cases agree far m
 | DIF screening, Wald tests and effect sizes | `DIF()` with `scheme = "drop"`, `"drop_sequential"` and `"add_sequential"`, `DIF(Wald = TRUE)`, the computation behind `DRF()`, `empirical_ES()` and `RMSD_DIF()` |
 | Common-item screening | separate `mirt()` calibrations with a base-R recomputation of the robust z, displacement and RMSD, of the removal order and of the linking constants at every step; equateIRT's `dif.test` as a cross-check of the drifted items |
 | IRT equating and raw-to-scale tables | equateIRT's true-score and observed-score equating, SNSequate's `irt.eq()`, and a recomputation from mirt's `expected.test()`, `probtrace()`, `testinfo()` and `fscores(method = "EAPsum")` with equate's equipercentile equating |
+| Equated-score SEs, chains and simultaneous linking of several forms | equateIRT's `direc()`, `chainec()` and `score(se = TRUE)`; equateMultiple's `multiec()` (Haebara, Stocking–Lord, mean–mean and mean–geometric-mean multiple equating coefficients and their SEs) and its `score(se = TRUE)`; the SEs of `scale_table(se=True)` against central differences |
 | Classification accuracy and consistency | cacIRT's `class.Lee()`, `Lee.poly.D()` / `Lee.poly.P()` and `Rud.D()` / `Rud.P()`, and a recomputation from mirt's `probtrace()`, `expected.test()` and `testinfo()` |
 | The numbers behind the plots | `itemfit(..., return.tables = TRUE)` for the empirical item curves, `probtrace()` for the trace lines, and `uniroot()` on `probtrace()` and TAM's `tam.threshold()` for the Thurstonian thresholds |
 | Projective IRT | mirt's `pirt()` on `bfactor()` fits: the MML estimates with Oakes, complete-data and Hessian SEs, and the logistic-kernel and normal-ogive closed forms with delta-method SEs |
@@ -176,6 +177,7 @@ parts.
 | V58 | Mixture M-step for 3PL / 4PL | the V11 cases, with SQUAREM | the V11 references |
 | V59 | `float32` warmup | the V11 and V14 cases; 2PL, GRM, two groups, EH, MAP | the references of those cases; fits without warmup |
 | V61 | Projective IRT | bifactor 2PL (Ip, 2010, Table 3) and bifactor GRM | `pirt()` on `bfactor()` fits |
+| V70 | Simultaneous linking of several forms | five 2PL forms and five 3PL forms with a cycle of common items; all four methods, two base forms; equated scores with SEs | equateMultiple `multiec()`, `score()` |
 
 Tolerances of the cases that are not plain comparisons of fitted models with mirt:
 

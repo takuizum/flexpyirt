@@ -3604,7 +3604,7 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 12. **次の段階。** 多次元（$\boldsymbol\theta_i\sim N(\boldsymbol\mu_g+B^\top\mathbf x_i,\Sigma_g)$）、調査データ向けの
     標本ウェイトとクラスタつきのサンドイッチ SE、まだエラーになる下流の統計量（項目 2）。
 
-## 35. 等化得点の標準誤差、リンクの連鎖と逆リンク（#180）
+## 35. 等化得点の標準誤差、リンクの連鎖・逆リンク・同時リンキング（#180）
 
 1. **問題。** `irt_equate()`（§23）は標準誤差を出さず、途中のフォームを介したリンクは手で合成するしかなく、標準誤差も
    なかった。
@@ -3643,13 +3643,59 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
    $\begin{pmatrix}-1/A^2&0\\B/A^2&-1/A\end{pmatrix}$ を `vcov` と各 $J$ に掛ける。目的関数を逆向きに最小化する
    `link(target, source)` と違い、ちょうど逆になる。equateIRT との比較に要る（リンク `test1.test2` についての
    `score()` は test2 の得点を test1 の得点に変換する。V63）。
-10. **ここではしないこと。** 複数フォームの同時リンキング（Haberman, 2009; Battauz, 2017。参照実装は equateMultiple
-    パッケージ）、`scale_table()` の標準誤差、多次元のリンク。#180 は 1 つ目のために開いたままにする。
+10. **ここではしないこと。** 多次元のリンク（`irt_equate()` と `link_chain()` は 1 次元なので、それらを通じた標準誤差も
+    ない）。別の issue にする。
 11. **照合（V63）。** equateIRT の `est2pl` のフォーム test1〜test3 と共分散行列: 30 点 Gauss–Hermite 格子上の直接の
     Haebara と Stocking–Lord のリンク、連鎖 test1 → test3、TSE と OSE の `score(se = TRUE)`。係数と共分散は
     $\sim10^{-9}$、等化得点は $\sim10^{-9}$、SE は相対 $\sim4\times10^{-9}$ で一致（TSE の最高点は 0 に対し equateIRT は
     $4\times10^{-15}$）。内部では、SE が全体（推定結果 → リンク → 等化）の中心差分と $10^{-4}$ で一致する
     （`tests/test_equating_se.py`）。
+12. **同時リンキング**（`link_multiple(results, *, base=0, method="haebara", items=None, groups=None, nodes=None,
+    weights=None, tol=1e-10, max_iter=200)`; Haberman, 2009; Battauz, 2017）。全フォームの係数 $(A_t,B_t)$
+    （$\theta_{\text{base}}=A_t\theta_t+B_t$）を、2 つ以上のフォームにある項目すべて（名前で対応づける）から同時に推定する。
+    つながっていればどんなリンク計画でもよく、循環も含む（union–find で、つながっていないフォームを拒む）。方法は
+    `equateMultiple::multiec()` のうち、共分散行列のある別々の推定に合う 4 つで、尤度に基づく `lik` / `indlik` は入れない。
+    - **目的関数の方法** `"haebara"` / `"stocking_lord"`（equateMultiple の `irf` / `trf`）。各フォームの共通項目パラメタを
+      IRT の形 $a_{jt}$、$b_{jt}=-d_{jt}/a_{jt}$ で基準尺度に移し、その項目を含むフォームについて平均した合成パラメタ
+      $a_j^*=\operatorname{mean}_t(a_{jt}/A_t)$、$b_j^*=\operatorname{mean}_t(A_tb_{jt}+B_t)$ を作る。各フォームの曲線を、
+      合成パラメタをそのフォームの尺度に戻したもの（$a_j^*A_t$、$(b_j^*-B_t)/A_t$、漸近線 $g,u$ はそのフォーム自身のもの）と
+      自分の節点で比べ、フォームについての和を $c=(A_{-\text{base}},B_{-\text{base}})$ について、平均-幾何平均の解から
+      `_linking.newton_minimize`（§19 の Newton 反復を `solve_multidim_linking` から切り出したもの）で最小化する。
+      Haebara は `link()` と同じく両カテゴリを足し（equateMultiple の値の 4 倍）、Stocking–Lord は ½ をつけない。既定の
+      求積は各フォームの自分の尺度上の推定した潜在分布で、`nodes=` はすべてのフォームに使う。微分は全フォームの共通項目の
+      自由パラメタをつないだものについての $\partial c/\partial\eta=-H_{cc}^{-1}H_{c\eta}$（Ogasawara, 2001）。
+    - **積率の方法**（`_linking.moment_constants`）。`"mean_geometric_mean"`（Haberman, 2009）: $\log|a_{jt}|=\log\alpha_j
+      +\log A_t$ の最小二乗。`"mean_mean"`（Battauz, 2017）: 比例当てはめの方程式 $\sum_t\delta_{jt}(|a_{jt}|-\alpha_jA_t)=0$
+      （各項目）、$\sum_j\delta_{jt}(|a_{jt}|-\alpha_jA_t)=0$（各フォーム）を IPF（`proportional_fit`）で丸め誤差まで解き、
+      解からの方程式の 1 回の Newton ステップで微分する。どちらも続けて $A_tb_{jt}=b_j-B_t$ の最小二乗。`eta` の閉じた
+      関数なので `jax.jacrev` で直接微分できる。`criterion` と `grad_norm` は NaN。
+    - **共通項目**は 2 値（2PL、Rasch、3PL、4PL。項目ごとに 1 つのカーネル）。合成パラメタは equateMultiple と同じく
+      $a$ と $b$ を平均する。多値項目では位置パラメタの取り方がいくつもあり、どれも照合していないので拒む。フォームの
+      ほかの項目はどの組み込みモデルでもよい。
+    - **結果。** `MultipleLinkResult`（`forms`、`base`、`method`、`links`、`constants`、equateMultiple と同じ順の
+      $(A_{-\text{base}},B_{-\text{base}})$ の `vcov`、`criterion`、`converged`、`n_iter`、`grad_norm`、`common_items`、
+      `between()`、要約）。`links[t]` はフォーム $t$ から基準へのふつうの `LinkResult` で、その `_sensitivity` は
+      **すべての**フォームについての微分の $(A_t,B_t)$ の行を持つ。したがって `irt_equate()`、`inverse()`、`link_chain()` は
+      そのまま動き、1 つの結果のリンクどうしの相関を保つ: `between(s, t)` は
+      `link_chain([links[s], links[t].inverse()])`。`LinkResult.method` は `MultipleLinkMethod` に広げ、`_n_forms` を要約の
+      表示に使う。
+13. **`scale_table()` の標準誤差**（`scale_table(..., link=None, se=False)`）。リンク（元が `res`）があると、$\theta(x)$ は
+    リンクの目標の尺度上になる: フォームは $(\theta-B)/A$ で評価し、EAPsum では母集団の節点を $A\theta_q+B$ に移す
+    （重みは固定）。`se=True` で `theta_conversion_se` と `scale_score_conversion_se`（$\text{slope}\cdot$
+    `theta_conversion_se`）が加わる。変換 $\theta(x)$ の、項目パラメタ（とリンク）の推定によるデルタ法の誤差で、真値では
+    項目 4 と同じ Newton の補正、EAPsum では EAP の項目パラメタへの依存を通じて微分する。$\theta$ が無限大の得点は NaN。
+    既存の `theta_se` / `scale_score_se`（受検者の測定誤差）の意味は変えない。2 つは種類の違う誤差なので、
+    `scale_score_se` にまとめず別に出す。`irt_equate()` の `equated_se` を旧フォームの変換に通すやり方はとらない: 真値では
+    $e(x)=\tau_Y(\theta_x)$ の旧フォームでの変換は $\theta_x$ そのものであり、その変換を固定とみなすと $e(x)$ との相関
+    （どちらも $\eta_Y$ に依存する）が落ちる。全体（推定結果 → リンク → `scale_table()`）の中心差分で確かめる。R の参照は
+    ない。
+14. **照合（V70）。** equateIRT の `est2pl` と `est3pl`（20 項目のフォームが 5 つ、共通項目は循環）を `modIRT()` で変換し、
+    `multiec()`（equateMultiple 1.2.0）の 4 つの方法を基準フォーム 1 で、`irf` を基準フォーム 3 でも求め、2PL の `irf` の
+    結果の `score(se = TRUE)`（TSE、OSE）を求める。目的関数の方法と平均-幾何平均では係数は $3\times10^{-10}$、共分散は
+    最大成分の $3\times10^{-10}$ 以内、等化得点と SE は $10^{-6}$ 以内。equateMultiple の平均-平均は比例当てはめを変化
+    $10^{-7}$ で止め（係数が $2.3\times10^{-7}$ ずれる）、それを止める規則 $10^{-5}$ で数値微分する（共分散が最大成分の
+    $3.4\times10^{-4}$ ずれる）。flexpyirt の平均-平均の SE は、ほかの方法と同じく中心差分と $10^{-4}$ で一致する
+    （`tests/test_link_multiple.py`）。
 
 ## 36. パラメトリック・ノンパラメトリックなブートストラップ（#181）
 
