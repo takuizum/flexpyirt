@@ -231,6 +231,11 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
 - [ ] Item designs (#184, DESIGN §39): `Model.with_item_design()` (LLTM for Rasch intercepts, 2PL
   intercepts or slopes), `FitResult.item_design`. Single group, one factor; JSON later. V67 against
   TAM (SEs through a numerical Hessian; TAM's differ). Check when V67 passes in the nightly CI.
+- [ ] Item designs, stage 2 (#184, DESIGN §39): designs indexed by `(item, param)`, so the category
+  intercepts of PCM / GPCM / GRM items (the LPCM) and several parameters at once can be structured;
+  JSON save / load (schema 14). V68 against TAM (PCM, GPCM, slopes and intercepts together; GRM
+  through equalities). Check when V68 passes in the nightly CI. Still open: multiple groups and
+  factors, weights, several starts, accelerated EM.
 - [ ] Projective IRT (`project()`): a unidimensional model on one factor of a bifactor, two-tier or
   confirmatory fit by MML-PIRT (Chalmers, Falk & Reise, 2026; 2PL and GRM items; Oakes, complete and
   Hessian SEs) or the closed forms of Ip (2010) and Stucky et al. (2013) with delta-method SEs.

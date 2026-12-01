@@ -1348,8 +1348,32 @@ print(lltm.parameters.query("param == 'd'")[["item", "estimate", "se"]].head(3))
 - `param="a"` なら切片の代わりに 2PL 項目の傾きを構造化する。`design` にない項目は自分のパラメタを持つ。
 - デザインは列について最大階数であること。構造化した項目パラメタは `parameters` に派生値（`free` は偽）として、デルタ法の
   標準誤差つきで現れる。スコアリング、適合度、その他のメソッドはそれを与えられた値として使う。
-- 単一群・1 次元のモデル。EM はそのままの形。`se="oakes"`、`"hessian"`、`None`。結果の JSON 保存はまだできない。
-- TAM（`tam.mml(A = )`、`tam.mml.2pl(A = )`）と照合済み。係数の標準誤差は TAM と違う（[精度と検証](accuracy.ja.md)）。
+- 単一群・1 次元のモデル。EM はそのままの形。`se="oakes"`、`"hessian"`、`None`。結果はほかと同じく JSON に保存して
+  読み戻せる。
+- TAM（`tam.mml(A = )`、`tam.mml.2pl(A = )`。PCM / GPCM のデザインと、傾きと切片を同時に構造化したデザインも）と照合済み。
+  係数の標準誤差は TAM と違う（[精度と検証](accuracy.ja.md)）。
+
+**多値項目（LPCM）。** `design` の索引を `(item, param)` にすると、PCM・GPCM・GRM 項目のカテゴリ切片
+$d_{jk}$ に 1 行ずつ与えられる。これが線形部分得点モデル（Fischer & Ponocny, 1994）。次の例では項目の位置が
+特徴で決まり、ステップは全項目に共通（$d_{jk}=k\,(\beta_0+\beta_1 f_j)+\sum_{h=2}^{k}\tau_h$）:
+
+```python
+rows = [(item, f"d{k}") for item in grm_df.columns for k in (1, 2, 3)]
+lpcm_design = pd.DataFrame(
+    {
+        "location": [float(k[1:]) for _, k in rows],  # k * location
+        "late_item": [float(k[1:]) * (item in ("s4", "s5")) for item, k in rows],
+        "step2": [float(k in ("d2", "d3")) for _, k in rows],
+        "step3": [float(k == "d3") for _, k in rows],
+    },
+    index=pd.MultiIndex.from_tuples(rows),
+)
+lpcm_spec = Model.uniform(PCM(n_categories=4), items=grm_df.columns)
+lpcm = fit(lpcm_spec.with_item_design(lpcm_design), grm_df)
+print(lpcm.item_design)
+```
+
+同じ索引で複数のパラメタも同時に構造化できる（2PL 項目の行 `("q01", "a")` と `("q01", "d")` など）。
 
 ## 13. 求積格子の選び方
 

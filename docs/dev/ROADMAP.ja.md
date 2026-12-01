@@ -166,6 +166,10 @@
 - [ ] 項目デザイン（#184、DESIGN §39）: `Model.with_item_design()`（Rasch の切片の LLTM、2PL の切片または傾き）、
   `FitResult.item_design`。単一群・1 因子。JSON は後で。V67 で TAM と照合（SE は数値 Hessian で。TAM の値は違う）。
   夜間の CI で V67 が通ったらチェックを付ける。
+- [ ] 項目デザインの第 2 段階（#184、DESIGN §39）: `(item, param)` を索引とするデザインで、PCM / GPCM / GRM の
+  カテゴリ切片（LPCM）と複数のパラメタを同時に構造化できる。JSON の保存と読み込み（スキーマ 14）。V68 で TAM と照合
+  （PCM、GPCM、傾きと切片の同時。GRM は等値制約で）。夜間の CI で V68 が通ったらチェックを付ける。残り: 多母集団・
+  多因子、ウェイト、複数の初期値、加速 EM。
 - [ ] 射影 IRT（`project()`）: 双因子・2 層・確認的モデルの 1 つの因子への 1 次元モデル。MML-PIRT（Chalmers, Falk &
   Reise, 2026。2PL と GRM の項目。Oakes・complete・Hessian の SE）または Ip (2010) と Stucky et al. (2013) の閉じた式
   （デルタ法の SE）。V61 で mirt `pirt()` と照合。照合が夜間 CI で通ったらチェックを付ける。

@@ -3731,14 +3731,20 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 
 ## 39. 項目デザイン: LLTM と構造化した項目パラメタ（#184）
 
-1. **モデル。** デザイン行列 $\mathbf Q$ にある項目 $j$ と 1 つの項目パラメタ $p$（`design_param`: 既定は `"d"`、または
-   `"a"`）について $\xi_{j,p}=\mathbf q_j^\top\boldsymbol\beta$。Rasch の切片なら線形ロジスティックテストモデル（Fischer,
-   1973）、2PL ならその形（Embretson, 1999）、項目の共変量を使う説明的項目モデル（De Boeck & Wilson, 2004）。
-   $\mathbf Q$ にない項目は自分の $p$ を持つ。項目の残差効果はない（そのランダム項目モデルには MHRM か変量効果の
+1. **モデル。** 構造化した項目パラメタ $(j,p)$ ごとに（それぞれデザイン行列 $\mathbf Q$ の 1 行）
+   $\xi_{j,p}=\mathbf q_{(j,p)}^\top\boldsymbol\beta$。Rasch の切片なら線形ロジスティックテストモデル（Fischer, 1973）、
+   2PL ならその形（Embretson, 1999）、PCM / GPCM のカテゴリ切片 $d_{jk}$ なら線形部分得点モデル（Fischer & Ponocny,
+   1994。GRM の閾値も同様）、項目の共変量を使う説明的項目モデル（De Boeck & Wilson, 2004）。1 つのデザインで項目の
+   複数のパラメタ（閾値、または傾きと切片）を構造化できる。$\mathbf Q$ にないパラメタは自分の値を持つ。項目の残差効果はない（そのランダム項目モデルには MHRM か変量効果の
    推定法が要る）。
-2. **API。** `Model.with_item_design(design, *, param="d")`。`design` は項目を索引、特徴を列とする DataFrame
-   （`item_design`、`design_features`、`design_param` として持つ。`_check_item_design` が確かめる: 既知の項目、
-   パラメタがあること、有限、単一群、1 因子）。`FitResult.item_design` は `feature`、`estimate`、`se`。
+2. **API。** `Model.with_item_design(design, *, param=None)`。`design` は特徴を列とする DataFrame で、索引は項目
+   （どの行もパラメタ `param`。省略時は `"d"`）か、2 段の `(item, param)`（行ごとにパラメタを名指す。このとき `param` は
+   省略する）。`item_design`（行 `(item, param, values)`）と `design_features` として持ち、`design_params` は構造化した
+   パラメタの一覧。`_check_item_design` が確かめる: 同じ行が 2 度ないこと、既知の項目、パラメタがあること、有限、
+   単一群、1 因子。`FitResult.item_design` は `feature`、`estimate`、`se`。
+   - *第 2 段階での変更。* 第 1 段階（v0.2.0）は行 `(item, values)` とフィールド `design_param` を持っていた。どちらも
+     行 `(item, param, values)` になった。`with_item_design(design)` と `with_item_design(design, param="a")` の
+     呼び方は変わらない。
 3. **コアを変えない推定**（`flexpyirt.item_design`）。
    - **付け替え。** いつものパラメタベクトル $\boldsymbol\psi$（`free_id` ごとに 1 つ）を $\mathbf D\boldsymbol\eta$ と
      書く。$\mathbf D$ の構造化した行は $\boldsymbol\beta$ の列の上の $\mathbf q_j$、ほかの行は単位列 1 つ、
@@ -3747,7 +3753,8 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
      $Q(\mathbf D\boldsymbol\eta)+\log\pi(\mathbf D\boldsymbol\eta)$ について $\boldsymbol\eta$ 全体のマスク付き
      Newton を `n_newton` 歩。目的関数は減らないので EM は単調。
    - **初期値と範囲。** $\boldsymbol\beta$ の初期値は既定の初期値への最小二乗。範囲はそのままの座標のもので、
-     $\boldsymbol\beta$ には範囲がない。
+     $\boldsymbol\beta$ には範囲がない。GRM の閾値は順序を保つ必要がある: 順序を崩す Newton の歩は目的関数が NaN に
+     なり、構造化しない M-step と同じく直線探索で縮める。
    - **識別性。** $\mathbf Q$ は列について最大階数でなければならない（`IdentificationError`）。構造化したパラメタは
      パラメタ表で単独で自由、かつ事前分布なしであること。
 4. **標準誤差。** $\mathbf I_\eta=\mathbf D^\top\mathbf I_\psi\mathbf D$。$\mathbf I_\psi$ は
@@ -3759,9 +3766,14 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
      `_design_vcov`。したがって後段のメソッド（スコアリング、適合度、情報量、リンキング）は派生したパラメタを
      固定として扱う。
    - `n_params` は $\boldsymbol\beta$ を数える。
-   - `to_json()` は今はエラー（デザインを保存するにはスキーマの変更が要る）。
+   - **JSON（スキーマ 14、§15.26）。** モデルのキー `item_design`（`{"item", "param", "values"}` のリスト）と
+     `design_features`（デザインがなければどちらも空）、トップレベルの `item_design`（`estimate`、`se`、`vcov`。
+     $\boldsymbol\eta$ 全体の共分散 `_design_vcov`）。トップレベルのキーはデザインのある推定でだけ書く。読み込みでは
+     派生した行は NaN でない `se` を持ってよく（ほかの固定した行はだめ）、その推定値は
+     $\mathbf q^\top\hat{\boldsymbol\beta}$ に等しく（$10^{-10}$）、`vcov` は `item_design.vcov` の左上のブロックで
+     なければならない。スキーマ 13 以前のファイルはデザインなしとして読む。
 6. **未対応。** 多母集団、多次元、同じモデルでの潜在回帰（§34）、経験ヒストグラム、SQUAREM / Anderson / `float32` のウォームアップ、ウェイト、
-   サンドイッチ SE、複数の初期値、2 つ以上のパラメタや GRM / PCM の閾値へのデザイン（LPCM）。
+   サンドイッチ SE、複数の初期値。
 7. **照合（V67）。** TAM と比べる（分散自由の Rasch LLTM は `tam.mml(A = )`、2PL の切片のデザインは
    `tam.mml.2pl(A = , irtmodel = "2PL")`）。
    - **一致。** 推定値・傾き・分散・対数尤度は $10^{-8}$ 程度で一致する。
@@ -3770,6 +3782,17 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
    - **flexpyirt の SE** は $\boldsymbol\eta$ での周辺対数尤度の中心差分 Hessian と比べる（$10^{-4}$）。
    - **単位デザイン。** $\mathbf Q=\mathbf I$ は構造化しない Rasch の推定と一致する（対数尤度 $5\times10^{-12}$、
      推定値 $4\times10^{-9}$、SE $3\times10^{-11}$）。
+8. **照合（V68）。** LPCM と 2 つのパラメタへのデザインを TAM と比べる。
+   - **ケース。** 分散自由の PCM の LPCM（`tam.mml(A = )`、4 カテゴリ。
+     $d_{jk}=k\,\mathbf q_j^\top\boldsymbol\beta_{\text{loc}}+\sum_{h=2}^k\tau_h$）。傾きが自由で切片をデザインで与えた
+     GPCM（`tam.mml.2pl(A = , irtmodel = "GPCM")`）。切片がデザインに従い、傾きを 2 つの群で共有する 2PL を、`a` と
+     `d` への 1 つのデザインとして書いたもの（`tam.mml.2pl(irtmodel = "2PL.groups", est.slopegroups = )`）。
+   - **対応。** TAM の $P(X=k)\propto\exp(b_{ik}\theta+\mathbf a_{ik}^\top\boldsymbol\xi)$ から
+     $d_{jk}=\mathbf a_{j,k+1}^\top\boldsymbol\xi$ なので、$(j, d_k)$ の行は `A[j, k + 1, ]`。
+   - **確認。** 推定値・傾き・分散・対数尤度は TAM と、SE は V67 と同じく中心差分 Hessian と比べる。
+   - **GRM**（TAM に対応するものがない）: `d1`、または `a` と `d1` への指示変数の列のデザインは
+     `equal_across_items()` を再現する（単体テスト）。PCM の全閾値への $\mathbf Q=\mathbf I$ は構造化しない PCM の
+     推定を再現する。
 
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
@@ -3816,6 +3839,7 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 - Embretson, S. E. (1999). Generating items during testing: Psychometric issues and models. *Psychometrika*, 64(4), 407–433.
 - Firth, D. (1993). Bias reduction of maximum likelihood estimates. *Biometrika*, 80(1), 27–38.
 - Fischer, G. H. (1973). The linear logistic test model as an instrument in educational research. *Acta Psychologica*, 37(6), 359–374.
+- Fischer, G. H., & Ponocny, I. (1994). An extension of the partial credit model with an application to the measurement of change. *Psychometrika*, 59(2), 177–192.
 - Froelich, A. G., & Habing, B. (2008). Conditional covariance-based subtest selection for DIMTEST. *Applied Psychological Measurement*, 32(2), 138–155.
 - Garrido, L. E., Abad, F. J., & Ponsoda, V. (2013). A new look at Horn's parallel analysis with ordinal variables. *Psychological Methods*, 18(4), 454–474.
 - Genz, A. (2004). Numerical computation of rectangular bivariate and trivariate normal and t probabilities. *Statistics and Computing*, 14(3), 251–260.
