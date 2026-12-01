@@ -8,6 +8,7 @@ identities of the EM algorithm.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from functools import cache
 
 import jax
@@ -236,7 +237,7 @@ def test_eap_scores_and_rasch_items() -> None:
 @pytest.mark.slow
 def test_downstream_features_that_assume_local_independence_raise() -> None:
     res, data = _fit("frank"), _data("frank")
-    calls = {
+    calls: dict[str, Callable[[], object]] = {
         "item_fit": lambda: res.item_fit(data),
         "person_fit": lambda: res.person_fit(data),
         "local_dependence": lambda: res.local_dependence(data),

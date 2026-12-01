@@ -150,7 +150,8 @@ def test_cell_table_matches_inclusion_exclusion(copula: Copula, delta: float) ->
             u = np.stack([cumulative[j][:, y[j] + 1 - s[j]] for j in range(3)], axis=1)
             value = np.where(u.min(axis=1) > 0, np.asarray(copula.cdf(jnp.asarray(u), d)), 0.0)
             want += (-1) ** sum(s) * value
-        np.testing.assert_allclose(table[(slice(None), *y)], np.maximum(want, 1e-15), atol=1e-13)
+        cell: tuple[slice | int, ...] = (slice(None), *y)
+        np.testing.assert_allclose(table[cell], np.maximum(want, 1e-15), atol=1e-13)
 
 
 @pytest.mark.parametrize("delta", [0.0, 0.35, 1.0])
@@ -165,11 +166,12 @@ def test_boundary_mixture_closed_form(delta: float) -> None:
     lower = [u - p for u, p in zip(upper, probs, strict=True)]
     for y in itertools.product(*(range(k) for k in n_categories)):
         independent = np.prod([probs[j][:, y[j]] for j in range(3)], axis=0)
-        comonotone = np.min([upper[j][:, y[j]] for j in range(3)], axis=0) - np.max(
-            [lower[j][:, y[j]] for j in range(3)], axis=0
-        )
+        highest = np.min(np.stack([upper[j][:, y[j]] for j in range(3)]), axis=0)
+        lowest = np.max(np.stack([lower[j][:, y[j]] for j in range(3)]), axis=0)
+        comonotone = highest - lowest
         want = (1 - delta) * independent + delta * np.maximum(comonotone, 0.0)
-        np.testing.assert_allclose(table[(slice(None), *y)], np.maximum(want, 1e-15), atol=1e-13)
+        cell: tuple[slice | int, ...] = (slice(None), *y)
+        np.testing.assert_allclose(table[cell], np.maximum(want, 1e-15), atol=1e-13)
 
 
 @pytest.mark.parametrize(("copula", "delta"), CASES, ids=IDS)
@@ -197,7 +199,7 @@ def test_cell_table_rejects_bad_testlets() -> None:
         cell_probabilities(Frank(), many, jnp.asarray(1.0))
 
 
-SIRT_TYPES = {
+SIRT_TYPES: dict[str, Copula] = {
     "frank": Frank(),
     "cook.johnson": CookJohnson(),
     "bound.mixt": BoundaryMixture(),
