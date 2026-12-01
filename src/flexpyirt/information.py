@@ -266,6 +266,7 @@ def item_information(
     """
     check_x64()
     _require_fit(res, "item_information()")
+    res._model.require_no_copulas("item_information()")
     group_index = _resolve_group(res, group, "item_information()")
     values, index = _coerce_theta_points(res, theta)
     direction_u = _coerce_direction(res, direction, "item_information()")
@@ -326,6 +327,7 @@ def test_information(
     """
     check_x64()
     _require_fit(res, "test_information()")
+    res._model.require_no_copulas("test_information()")
     group_index = _resolve_group(res, group, "test_information()")
     values, index = _coerce_theta_points(res, theta)
     direction_u = _coerce_direction(res, direction, "test_information()")
@@ -384,6 +386,7 @@ def information_matrix(
     """
     check_x64()
     _require_fit(res, "information_matrix()")
+    res._model.require_no_copulas("information_matrix()")
     group_index = _resolve_group(res, group, "information_matrix()")
     values, _ = _coerce_theta_points(res, theta)
     names = list(res._model.item_names)
@@ -522,6 +525,7 @@ def reliability(
     check_x64()
     _require_unidimensional(res, "reliability()")
     _require_normal(res, "reliability()")
+    res._model.require_no_copulas("reliability()")
     if data is None and (group is not None or item_names is not None):
         raise SpecificationError("group= and item_names= are only used together with data.")
     names = _group_names(res)
@@ -586,6 +590,7 @@ def summed_score_table(res: FitResult) -> pd.DataFrame:
     check_x64()
     _require_unidimensional(res, "summed_score_table()")
     _require_normal(res, "summed_score_table()")
+    res._model.require_no_copulas("summed_score_table()")
     prob, eta = _problem(res)
     max_score = sum(m.kernel.n_categories - 1 for _, m in res._model.items)
     p_score, theta, se = (np.asarray(a)[:, : max_score + 1] for a in _summed_score_eap(prob, eta))

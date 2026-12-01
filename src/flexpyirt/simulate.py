@@ -454,6 +454,7 @@ def simulate_responses(
             f"source must be a FitResult or a Model, got {type(source).__name__}."
         )
     model = src.model
+    model.require_no_copulas("simulate_responses()")
     groups = [g for g, _ in model.resolved_groups()]
     k_theta, k_unif = jax.random.split(key)
 

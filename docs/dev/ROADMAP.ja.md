@@ -174,6 +174,14 @@
   カテゴリ切片（LPCM）と複数のパラメタを同時に構造化できる。JSON の保存と読み込み（スキーマ 14）。V68 で TAM と照合
   （PCM、GPCM、傾きと切片の同時。GRM は等値制約で）。夜間の CI で V68 が通ったらチェックを付ける。残り: 多母集団・
   多因子、ウェイト、複数の初期値、加速 EM。
+- [ ] 残差依存コピュラ（DESIGN §40.1〜40.7）: `Model.with_copula()`、`flexpyirt.copulas`（`Frank`、`CookJohnson`、
+  `BoundaryMixture`）、`FitResult.copulas`。単一群・1 因子・`Normal` の潜在分布・2 値項目から始める。Hessian / Oakes の SE、
+  EAP / MAP。局所独立を仮定する下流の機能はエラー。V71 で sirt の `rasch.copula2()` に照合（R の `copula` パッケージとの
+  比較は未実施。DESIGN §40.9）。
+  夜間の CI で V71 が通ったらチェックを付ける。次の段階: 多値項目、`GumbelHougaard`、多母集団、JSON、下流の機能。
+- [ ] 因子コピュラの項目モデル（DESIGN §40.8）: 2 変量正規・Frank・Gumbel・生存 Gumbel のコピュラで潜在変数と結ぶ
+  項目カーネル。1 因子。組み込みにするかはオーナーが決める。V72 で FactorCopula の `mle1factor()` と照合。夜間の CI で
+  V72 が通ったらチェックを付ける。次の段階: 2 因子、$t_\nu$。
 - [ ] 射影 IRT（`project()`）: 双因子・2 層・確認的モデルの 1 つの因子への 1 次元モデル。MML-PIRT（Chalmers, Falk &
   Reise, 2026。2PL と GRM の項目。Oakes・complete・Hessian の SE）または Ip (2010) と Stucky et al. (2013) の閉じた式
   （デルタ法の SE）。V61 で mirt `pirt()` と照合。照合が夜間 CI で通ったらチェックを付ける。

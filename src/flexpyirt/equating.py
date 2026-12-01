@@ -88,6 +88,7 @@ def _require_fit(res: Any, role: str) -> FitResult:
             f"{role} has {res._model.n_factors} factors; IRT equating supports unidimensional "
             "models only."
         )
+    res._model.require_no_copulas("IRT equating and score distributions")
     if res._model.has_latent_regression:
         raise SpecificationError(
             f"{role} is a latent-regression model; IRT equating needs one population latent "
