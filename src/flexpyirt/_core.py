@@ -3364,10 +3364,10 @@ def information_oakes_and_cross_product(prob: CompiledProblem, eta: Array) -> tu
     same as :func:`flexpyirt._robust_se.information_cross_product`: the pattern scores
     :math:`s_p=\sum_q h_{pq}\nabla_\eta\psi_{pq}` are the uncentered :math:`\bar s_p` of
     Oakes' cross term (DESIGN.md §15.20, §17.5). This is the bread and meat of the unweighted,
-    unclustered ``se="sandwich"``. Models with a dimension reduction (bifactor, two-tier) take the
-    separate passes.
+    unclustered ``se="sandwich"``. Models with a dimension reduction (bifactor, two-tier) or with
+    testlet copulas (DESIGN.md §40.5) take the separate passes.
     """
-    if prob.reduction is not None or eta.shape[0] == 0:
+    if prob.reduction is not None or prob.copulas or eta.shape[0] == 0:
         from flexpyirt._robust_se import information_cross_product
 
         return information_oakes(prob, eta), information_cross_product(prob, eta)

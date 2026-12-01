@@ -212,10 +212,11 @@ def fit(
             f"se={se!r} is not available for latent-regression models yet; use se='oakes' or "
             "se='hessian' (DESIGN.md §34)."
         )
-    if spec.has_copulas and se in ("sandwich", "crossprod"):
+    if spec.has_copulas and se == "sandwich" and (weights is not None or cluster is not None):
         raise SpecificationError(
-            f"se={se!r} is not available for models with testlet copulas yet; use se='oakes' or "
-            "se='hessian' (DESIGN.md §40.5)."
+            "se='sandwich' with weights= or cluster= is not available for models with testlet "
+            "copulas yet (the middle matrix needs the testlets' sub-patterns of the weighted "
+            "rows); use se='oakes' or se='hessian' (DESIGN.md §40.5)."
         )
     _check_starts(n_starts, start_scale, key)
     if spec.has_item_design and (

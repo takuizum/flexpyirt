@@ -485,3 +485,37 @@ def test_score_distribution_equating_and_classification() -> None:
     rudner = classification_accuracy(res, cut_scores=[0.0], method="rudner", scale="theta")
     information = test_information(res, theta)["information"].to_numpy()
     np.testing.assert_allclose(rudner.conditional["se"], 1 / np.sqrt(information), rtol=1e-10)
+
+
+def test_pattern_scores_and_robust_standard_errors() -> None:
+    """The chunked per-pattern scores sum to the gradient; sandwich and cross-product SEs."""
+    from flexpyirt import _robust_se
+
+    res, data = _fit(), _data("frank", True)
+    spec = Model.uniform(TwoPL(), items=ITEMS).with_copula(testlets=TESTLETS, copula=Frank())
+    prep = prepare(spec, data, group=None, item_names=None, table=None)
+    comp = compile_problem(spec, prep.y, prep.group, prep.table, Quadrature())
+    eta = jnp.asarray(comp.eta0)
+    gradient = jax.grad(lambda e: _core.marginal_loglik(comp.problem, e))(eta)
+    np.testing.assert_allclose(_robust_se.score_sum(comp.problem, eta), gradient, rtol=1e-9)
+    # Row by row: the outer product of the scores of the single-row problems.
+    few = data.iloc[:40]
+    prep_few = prepare(spec, few, group=None, item_names=None, table=None)
+    small = compile_problem(spec, prep_few.y, prep_few.group, prep_few.table, Quadrature())
+    want = np.zeros((eta.shape[0], eta.shape[0]))
+    for i in range(len(few)):
+        single = compile_problem(
+            spec, prep_few.y[[i]], prep_few.group[[i]], prep_few.table, Quadrature()
+        ).problem
+        score = np.asarray(jax.grad(lambda e, p=single: _core.marginal_loglik(p, e))(eta))
+        want += np.outer(score, score)
+    np.testing.assert_allclose(
+        _robust_se.score_cross_product(small.problem, eta), want, rtol=1e-8, atol=1e-10
+    )
+    method = BAEM(tol=1e-9, max_iter=2000)
+    oakes = res.parameters["se"].to_numpy(dtype=float)
+    for kind in ("sandwich", "crossprod"):
+        robust = fit(spec, data, method=method, se=kind)
+        ratio = robust.parameters["se"].to_numpy(dtype=float) / oakes
+        free = res.parameters["free"].to_numpy(dtype=bool)
+        assert np.all((ratio[free] > 0.7) & (ratio[free] < 1.4))

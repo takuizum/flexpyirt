@@ -8,7 +8,6 @@ identities of the EM algorithm.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
 from functools import cache
 
 import jax
@@ -36,6 +35,7 @@ from flexpyirt._compile import compile_problem, prepare
 from flexpyirt._copula import cell_probabilities
 from flexpyirt.copulas import BoundaryMixture, CookJohnson, Copula, Frank, GumbelHougaard
 from flexpyirt.errors import FlexpyirtWarning, IdentificationError, SpecificationError
+from flexpyirt.information import item_information
 from flexpyirt.items import ItemModel
 from tests._reference import REFERENCE_DIR, check_reference_meta
 
@@ -254,20 +254,14 @@ def test_eap_scores_and_rasch_items() -> None:
 
 
 @pytest.mark.slow
-def test_downstream_features_that_assume_local_independence_raise() -> None:
+def test_features_that_are_not_defined_or_not_supported_raise() -> None:
     res, data = _fit("frank"), _data("frank")
-    calls: dict[str, Callable[[], object]] = {
-        "item_fit": lambda: res.item_fit(data),
-        "person_fit": lambda: res.person_fit(data),
-        "local_dependence": lambda: res.local_dependence(data),
-        "m2": lambda: res.m2(data),
-    }
-    for name, call in calls.items():
-        with pytest.raises(SpecificationError, match="testlet copulas"):
-            call()
-        assert name
     with pytest.raises(SpecificationError, match="testlet copulas"):
-        fit(_spec("frank"), data, se="sandwich")
+        res.jsi(data)
+    with pytest.raises(SpecificationError, match="testlet copulas"):
+        item_information(res, [0.0])
+    with pytest.raises(SpecificationError, match="testlet copulas"):
+        fit(_spec("frank"), data, se="sandwich", weights=np.ones(len(data)))
 
 
 def test_specification_errors() -> None:
