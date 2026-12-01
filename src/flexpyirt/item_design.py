@@ -42,6 +42,7 @@ class DesignEMResult(NamedTuple):
     n_iter: Array
     converged: Array
     loglik_history: Array
+    log_posterior_history: Array
     change_history: Array
 
 
@@ -76,15 +77,16 @@ def design_em(
         out: Array = _core.expected_complete_loglik(prob, psi, counts) + _core.log_prior(prob, psi)
         return out
 
-    def cond(state: tuple[Array, Array, Array, Array, Array]) -> Array:
-        _, it, change, _, _ = state
+    State = tuple[Array, Array, Array, Array, Array, Array]
+
+    def cond(state: State) -> Array:
+        _, it, change, _, _, _ = state
         return (it < max_iter) & (change > tol)
 
-    def body(
-        state: tuple[Array, Array, Array, Array, Array],
-    ) -> tuple[Array, Array, Array, Array, Array]:
-        eta, it, _, ll_hist, ch_hist = state
-        counts, loglik = _core.e_step(prob, design @ eta)
+    def body(state: State) -> State:
+        eta, it, _, ll_hist, lp_hist, ch_hist = state
+        psi = design @ eta
+        counts, loglik = _core.e_step(prob, psi)
         new = newton_ascent(lambda e: objective(e, counts), eta, mask, lower, upper, n_newton)
         change = jnp.max(jnp.abs(new - eta))
         return (
@@ -92,6 +94,7 @@ def design_em(
             it + 1,
             change,
             ll_hist.at[it].set(loglik),
+            lp_hist.at[it].set(loglik + _core.log_prior(prob, psi)),
             ch_hist.at[it].set(change),
         )
 
@@ -101,8 +104,9 @@ def design_em(
         jnp.asarray(jnp.inf, dtype=dtype),
         jnp.full((max_iter,), jnp.nan, dtype=dtype),
         jnp.full((max_iter,), jnp.nan, dtype=dtype),
+        jnp.full((max_iter,), jnp.nan, dtype=dtype),
     )
-    eta, n_iter, change, ll_hist, ch_hist = jax.lax.while_loop(cond, body, init)
+    eta, n_iter, change, ll_hist, lp_hist, ch_hist = jax.lax.while_loop(cond, body, init)
     psi = design @ eta
     return DesignEMResult(
         eta=eta,
@@ -111,6 +115,7 @@ def design_em(
         n_iter=n_iter,
         converged=change <= tol,
         loglik_history=ll_hist,
+        log_posterior_history=lp_hist,
         change_history=ch_hist,
     )
 
@@ -121,19 +126,19 @@ def _design_matrix(
     """Return ``D``, the structured ``free_id``s, their rows of ``Q`` and the plain ``free_id``s."""
     structured: list[int] = []
     q_matrix = []
-    for item, values in spec.item_design:
-        rows = table[(table["item"] == item) & (table["param"] == spec.design_param)]
+    for item, param, values in spec.item_design:
+        rows = table[(table["item"] == item) & (table["param"] == param)]
         fid = int(rows["free_id"].iloc[0])
         shared = int((table["free_id"] == fid).sum()) if fid >= 0 else 0
         if fid < 0 or shared != 1:
             raise IdentificationError(
-                f"{item}.{spec.design_param} must be a free parameter of its own to be given by "
-                "the item design (it is fixed or shared in the parameter table)."
+                f"{item}.{param} must be a free parameter of its own to be given by the item "
+                "design (it is fixed or shared in the parameter table)."
             )
         if rows["prior"].iloc[0] is not None:
             raise IdentificationError(
-                f"{item}.{spec.design_param} has a prior; priors on design-structured "
-                "parameters are not supported."
+                f"{item}.{param} has a prior; priors on design-structured parameters are not "
+                "supported."
             )
         structured.append(fid)
         q_matrix.append(values)
@@ -246,9 +251,12 @@ def fit_design(
     )
     history = pd.DataFrame(
         {
-            "iter": np.arange(1, n_iter + 1),
+            "iter": np.arange(1, n_iter + 1, dtype=np.int64),
             "loglik": np.asarray(out.loglik_history)[:n_iter],
+            "log_posterior": np.asarray(out.log_posterior_history)[:n_iter],
             "max_change": np.asarray(out.change_history)[:n_iter],
+            "em_evaluations": np.arange(1, n_iter + 1, dtype=np.int32),
+            "safeguard": np.zeros(n_iter, dtype=bool),
         }
     )
     return FitResult(
