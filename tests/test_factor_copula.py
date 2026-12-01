@@ -109,6 +109,49 @@ def test_tail_dependence_of_the_gumbel_links() -> None:
     np.testing.assert_allclose(upper[1, 2], lower[0, 0], rtol=1e-10)
 
 
+@pytest.mark.parametrize("delta", [1.0, 1.5, 4.0, 10.0, 50.0])
+def test_gumbel_conditional_keeps_small_probabilities(delta: float) -> None:
+    """Both tails on the log scale against 1000-digit arithmetic, far below 1e-10."""
+    from decimal import Decimal, getcontext
+
+    from flexpyirt.factor_copula import _gumbel_log_conditional
+    from flexpyirt.items import _log1mexp
+
+    getcontext().prec = 1000
+    pairs = [
+        ("0.5", "0.5"),
+        ("0.9999", "1e-3"),
+        ("0.84", "0.0228"),
+        ("1e-6", "0.999"),
+        ("0.9986", "3e-5"),
+        ("0.3", "0.999999"),
+    ]
+    d = Decimal(delta)
+    for u_text, v_text in pairs:
+        u, v = Decimal(u_text), Decimal(v_text)
+        x, y = -u.ln(), -v.ln()
+        total = (d * x.ln()).exp() + (d * y.ln()).exp()
+        log_lower = -(total.ln() / d).exp() + (1 / d - 1) * total.ln() + (d - 1) * y.ln() + y
+        log_upper = (1 - log_lower.exp()).ln()
+        got = _gumbel_log_conditional(
+            jnp.asarray(float(u.ln())), jnp.asarray(float(v.ln())), jnp.asarray(delta)
+        )
+        np.testing.assert_allclose(got, float(log_lower), rtol=1e-11, atol=1e-290)
+        if float(log_upper) > -600.0:  # below that the value is at the 1e-300 floor
+            np.testing.assert_allclose(_log1mexp(got), float(log_upper), rtol=1e-10)
+
+
+def test_small_category_probabilities_of_the_gumbel_links() -> None:
+    """Cells that the textbook formula floors (true log-probability -35.96, not -1381.55)."""
+    theta = jnp.asarray([[-2.0]])
+    got = FactorCopulaKernel(4, "gumbel").log_prob(theta, jnp.asarray([50.0, -1.0, 0.2, 1.5]))
+    np.testing.assert_allclose(got[0], [-2.4e-16, -35.96, -96.73, -200.05], rtol=2e-4, atol=1e-12)
+    mirrored = FactorCopulaKernel(4, "survival_gumbel").log_prob(
+        -theta, jnp.asarray([50.0, -1.5, -0.2, 1.0])
+    )
+    np.testing.assert_allclose(mirrored[0][::-1], got[0], rtol=1e-9, atol=1e-12)
+
+
 def test_disordered_thresholds_give_nan() -> None:
     kernel = FactorCopulaKernel(3, "frank")
     theta = jnp.linspace(-2.0, 2.0, 5)[:, None]
@@ -127,8 +170,13 @@ def test_contract_and_specification_errors() -> None:
         rng = np.random.default_rng(0)
         item = rng.integers(0, 4, 300).astype(float)
         start = model.start_values(item, item + rng.normal(size=300))
-        assert lower[0] <= start[0] <= upper[0]
+        assert lower[0] < start[0] < upper[0]
         assert np.all(np.diff(start[1:]) > 0)
+        # A reverse-keyed item, an uninformative one and a category nobody chose.
+        for other in (-item, np.zeros(300), np.where(item == 2, 3.0, item)):
+            again = model.start_values(other, item + rng.normal(size=300))
+            assert lower[0] < again[0] < upper[0]
+            assert np.all(np.diff(again[1:]) > 0)
     with pytest.raises(SpecificationError, match="at least 2 categories"):
         FactorCopula(1)
     with pytest.raises(SpecificationError, match="Unknown link"):

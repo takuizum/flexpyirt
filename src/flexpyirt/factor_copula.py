@@ -83,17 +83,23 @@ def _frank_conditional(tau: Array, theta: Array, delta: Array) -> tuple[Array, A
 def _gumbel_log_conditional(log_u: Array, log_v: Array, delta: Array) -> Array:
     r""":math:`\log C_{1|2}(u\mid v)` of the Gumbel copula (Joe, 2014, §4.8), :math:`\delta\ge1`.
 
-    With :math:`x=-\log u`, :math:`y=-\log v` and :math:`s=\log(x^\delta+y^\delta)`,
+    With :math:`x=-\log u`, :math:`y=-\log v` and :math:`t=\log\big(1+(x/y)^\delta\big)`,
 
     .. math::
-        \log C_{1|2}(u\mid v)=-e^{s/\delta}+\Big(\frac1\delta-1\Big)s+(\delta-1)\log y+y.
+        \log C_{1|2}(u\mid v)=-y\,\mathrm{expm1}(t/\delta)-\Big(1-\frac1\delta\Big)t.
+
+    Both terms are non-positive, so nothing cancels: the value keeps its relative accuracy when
+    the conditional probability is close to 1, and its complement (:func:`_log1mexp`) is then
+    accurate too. The textbook form
+    :math:`-(x^\delta+y^\delta)^{1/\delta}+(1/\delta-1)\log(x^\delta+y^\delta)
+    +(\delta-1)\log y+y` is the same number but loses every probability below about
+    :math:`10^{-10}` to rounding.
     """
     log_x = jnp.log(jnp.maximum(-log_u, _TINY))
     y = jnp.maximum(-log_v, _TINY)
-    log_y = jnp.log(y)
-    s = jnp.logaddexp(delta * log_x, delta * log_y)
-    out: Array = -jnp.exp(s / delta) + (1.0 / delta - 1.0) * s + (delta - 1.0) * log_y + y
-    # Rounding can leave a value a hair above 0 when the conditional probability is 1.
+    t = jnp.logaddexp(0.0, delta * (log_x - jnp.log(y)))
+    out: Array = -y * jnp.expm1(t / delta) - (1.0 - 1.0 / delta) * t
+    # The conditional probability rounds to 1 only when it is within about 1e-300 of it.
     return jnp.minimum(out, -_TINY)
 
 
@@ -202,7 +208,11 @@ class FactorCopula:
     - ``"gumbel"``: ``delta`` in [1, 50], 1 is independence; dependence in the upper tail.
     - ``"survival_gumbel"``: ``delta`` in [1, 50], 1 is independence; dependence in the lower tail.
 
-    All links but ``"normal"`` model positive dependence only: recode reverse-keyed items.
+    All links but ``"normal"`` model positive dependence only: recode reverse-keyed items
+    (an item that goes against the factor ends at the lower bound of ``delta``, which is
+    independence). ``delta`` takes the slope's place in the library, so the boundary warning of
+    ``fit()`` for slopes beyond 20 also fires for a Frank ``delta`` above 20 (Kendall's tau
+    about 0.82), which is a strong but valid dependence.
     The R package FactorCopula (``mle1factor``) fits the same model with the thresholds fixed at
     the sample proportions; fix the ``tau`` rows in the parameter table to reproduce it.
 

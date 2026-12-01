@@ -5111,7 +5111,9 @@ existing quadrature grid.
   returned, and a middle category is the difference of the smaller pair of tails. For Frank the
   denominator is rewritten as a sum of three terms of one sign, which avoids cancellation
   ($D=e_1e^{-\delta}+e_1g_v+g_ue_v$, $e_x=e^{-\delta x}-1$, $g_x=e^{-\delta x}-e^{-\delta}$).
-  Gumbel is computed in logs, its upper part as the complement. Even with ordered thresholds two
+  Gumbel is computed in logs as $-y\,\mathrm{expm1}(t/\delta)-(1-1/\delta)t$ with
+  $t=\log(1+(x/y)^\delta)$, $x=-\log u$, $y=-\log v$ (two non-positive terms; the textbook form
+  loses probabilities below about $10^{-10}$), its upper part as the complement. Even with ordered thresholds two
   neighbouring tails can round to the same value at an extreme node, so the difference has a
   floor. Disordered thresholds give NaN (rejected by the line search).
 - **Identification.** All links but `"normal"` are positive dependence only (Frank is restricted
@@ -5130,8 +5132,13 @@ existing quadrature grid.
   (`flexpyirt.`) and documented for users is the owner's decision once V69 passes in the nightly
   CI.
 - **Not supported.** Two factors ($C_{j|V_2;V_1}$ on top of the value of $C_{j|V_1}$), $t_\nu$,
-  validation with multiple groups, and validation of `link()`, information functions and other
-  downstream features (they run under the contract but are not checked for this model).
+  `link()` (it accepts built-in item models only, §20), validation with multiple groups, and
+  validation of information functions and other downstream features (they run under the contract
+  but are not checked for this model).
+- **Warnings.** `delta` is in the slope position, so the Heywood warning for slopes beyond 20 also
+  fires for a Frank `delta` above 20 (Kendall's $\tau\approx0.82$), and a reverse-keyed item under
+  Frank or Gumbel ends at the lower bound of `delta` with the generic boundary warning; the class
+  docstring says to recode such items.
 ### 40.9 Validation (V68, V69)
 
 - **V68 (A).** (a) Copula values: R `copula::pCopula` (Frank, Clayton, 2–4 dimensions). (b) Person
