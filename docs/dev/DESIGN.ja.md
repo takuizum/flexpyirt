@@ -3896,6 +3896,14 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - **V69（B）。** FactorCopula（CRAN 0.9.3）の `mle1factor()`: 2 変量正規・Frank・Gumbel、$K=2$ と $K=4$。閾値を
   標本比率に固定して $\delta_j$ と対数尤度を比べる。FactorCopula は $(0,1)$ 上の Gauss–Legendre 求積を使うので、
   同じ節点を渡せるなら渡し、渡せないなら両方の点数を増やして求積誤差を許容誤差に入れる。
+- **段階 1 の結果（2026-12-01）。** `flexpyirt.copulas`（`Frank`、`CookJohnson`、`BoundaryMixture`）と
+  `_copula.cell_probabilities`。(b) を固定パラメタで先に行った: 2 値 9 項目（テストレット 3・2・3 項目と単独の 1 項目）の
+  全 $2^9$ パターンの尤度を `rasch.copula2(mmliter = 1, est.b = est.a = est.delta = 0)` の `IRT.likelihood()` と比べ、
+  3 族とも絶対差 $5\times10^{-15}$ 以下（`tests/reference/v68_copula.json`、許容誤差は相対 $10^{-10}$ と絶対 $10^{-14}$）。
+  sirt は 1 反復の最後に困難度を定数だけずらすが、保存される尤度はずらす前（渡した `b.init`）のもの。返ってきた
+  `m$item$b` で計算すると 0.1 ずれる。(a) の `copula::pCopula` は未実施: R の `copula` は `gsl` パッケージ経由で
+  システムの GSL を要し、開発機にない。代わりに、Frank と Cook–Johnson の値を 60 桁の `decimal` で計算した定義式と
+  比べた（$\delta$ は下限から上限まで、相対 $10^{-11}$）。
 
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.

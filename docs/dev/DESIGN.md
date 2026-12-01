@@ -5125,6 +5125,18 @@ existing quadrature grid.
   compared. FactorCopula integrates with Gauss–Legendre nodes on $(0,1)$: the same nodes are passed
   if the function accepts them, otherwise both sides use more nodes and the quadrature error goes
   into the tolerance.
+- **Result of stage 1 (2026-12-01).** `flexpyirt.copulas` (`Frank`, `CookJohnson`,
+  `BoundaryMixture`) and `_copula.cell_probabilities`. Part (b) was done first, at fixed
+  parameters: the likelihoods of all $2^9$ patterns of 9 binary items (testlets of 3, 2 and 3
+  items and one item on its own) against `IRT.likelihood()` of `rasch.copula2(mmliter = 1, est.b =
+  est.a = est.delta = 0)`, at most $5\times10^{-15}$ absolute for the three families
+  (`tests/reference/v68_copula.json`; tolerance $10^{-10}$ relative and $10^{-14}$ absolute). sirt
+  shifts the difficulties by a constant at the end of its one iteration, but the stored likelihood
+  is from before the shift (the `b.init` passed in); computed at the returned `m$item$b` it is off
+  by 0.1. Part (a), `copula::pCopula`, is not done: the R `copula` package needs the system GSL
+  through the `gsl` package, which the development machine lacks. Instead the Frank and
+  Cook–Johnson values are compared with the defining formulas in 60-digit `decimal` arithmetic
+  ($\delta$ from the lower to the upper bound, $10^{-11}$ relative).
 
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
