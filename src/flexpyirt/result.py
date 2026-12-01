@@ -977,7 +977,6 @@ class FitResult:
         """
         check_x64()
         self._require_no_latent_regression("item_fit()")
-        self._model.require_no_copulas("item_fit()")
         self._require_unweighted("item_fit()")
         stats = _check_statistics(statistics, _ITEM_FIT_STATISTICS, "item_fit()")
         table = None
@@ -1023,7 +1022,11 @@ class FitResult:
         compiled = compile_problem(model, y, codes, self.parameters, self._quadrature)
         prob = compiled.problem
         eta = jnp.asarray(self._eta)
-        log_probs = [np.exp(np.asarray(lp)) for lp in _core._item_log_probs(prob, eta)]
+        item_log_probs = _core._item_log_probs(prob, eta)
+        log_probs = [np.exp(np.asarray(lp)) for lp in item_log_probs]
+        testlet_tables = (
+            _core._copula_cell_tables(prob, eta, item_log_probs) if model.has_copulas else []
+        )
         all_weights = np.exp(np.asarray(_core._latent_log_weights(prob, eta)))
         params = self.parameters
         rows = []
@@ -1043,14 +1046,36 @@ class FitResult:
                 for pos, col in enumerate(np.asarray(fam.columns)):
                     traces[int(col)] = lp_np[g, pos]  # (Q, K_j)
             observed = _itemfit.observed_tables(y_g, n_categories)
-            expected = _itemfit.s_x2_expected_tables(traces, all_weights[g])
+            if model.has_copulas:
+                expected = _itemfit.testlet_s_x2_expected_tables(
+                    traces,
+                    all_weights[g],
+                    [
+                        (np.asarray(block.member_columns), np.asarray(table[g]))
+                        for block, table in zip(prob.copulas, testlet_tables, strict=True)
+                    ],
+                )
+            else:
+                expected = _itemfit.s_x2_expected_tables(traces, all_weights[g])
             n_s = observed[0].sum(axis=1)
             in_group = params["group"] == g_name
             is_latent = params["item"] == LATENT_ITEM
-            n_free_latent = int(params.loc[in_group & is_latent, "free"].sum())
+            # A testlet's dependence parameter counts for the items of that testlet only.
+            is_delta = params["param"].isin(model.copula_parameter_names())
+            n_free_latent = int(params.loc[in_group & is_latent & ~is_delta, "free"].sum())
+            own_delta = {
+                item: int(
+                    params.loc[in_group & is_latent & (params["param"] == delta), "free"].sum()
+                )
+                for delta, (_, members, _) in zip(
+                    model.copula_parameter_names(), model.copulas, strict=True
+                )
+                for item in members
+            }
             for j, (name, _) in enumerate(model.items):
                 o, e = _itemfit.collapse_cells(observed[j], expected[j] * n_s[:, None], min_cell)
                 n_free_item = int(params.loc[in_group & (params["item"] == name), "free"].sum())
+                n_free_item += own_delta.get(name, 0)
                 stat, df, rmsea, pval = _itemfit.s_x2(
                     o, e, n_free_item, n_free_latent, y_g.shape[0]
                 )
@@ -1144,7 +1169,6 @@ class FitResult:
         """
         check_x64()
         self._require_no_latent_regression("person_fit()")
-        self._model.require_no_copulas("person_fit()")
         stats = _check_statistics(statistics, _PERSON_FIT_STATISTICS, "person_fit()")
         if "lz_star" in stats and method not in _LZ_STAR_CORRECTION:
             raise SpecificationError(

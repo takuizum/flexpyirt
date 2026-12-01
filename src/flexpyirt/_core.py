@@ -865,6 +865,45 @@ def testlet_information(
     return total
 
 
+def testlet_person_terms(
+    prob: CompiledProblem, eta: Array, theta: Array, p: Array, g: Array
+) -> tuple[Array, Array, Array, Array, Array]:
+    r"""Testlet terms of the person-fit statistics of pattern ``p`` at ``theta`` (§40.6).
+
+    A testlet is one categorical observation whose categories are the joint responses of its
+    answered items, with probabilities :math:`\pi_u(\theta)` (the cell table, summed over the
+    unanswered items). Its terms in :math:`l_z` and :math:`l_z^*` (Drasgow, Levine & Williams,
+    1985; Snijders, 2001) are those of a polytomous item:
+
+    .. math::
+        \log\pi_{u_p},\quad \sum_u\pi_u\log\pi_u,\quad
+        \sum_u\pi_u(\log\pi_u)^2-\Big(\sum_u\pi_u\log\pi_u\Big)^2,\quad
+        \sum_u\pi_u'\log\pi_u,\quad \sum_u\pi_u'^2/\pi_u.
+
+    Returns the sums over the testlets: ``(loglik, mean, variance, covariance, information)``.
+    """
+    zero = jnp.zeros((), dtype=prob.nodes.dtype)
+    loglik, mean, variance, covariance, information = zero, zero, zero, zero, zero
+    for block in prob.copulas:
+        observed = block.sub_patterns[block.pattern_index[p]] >= 0
+
+        def log_margin(t: Array, blk: CopulaBlock = block, obs: Array = observed) -> Array:
+            return jnp.log(_observed_margin(_testlet_table(prob, eta, blk, t, g), obs))
+
+        table = _testlet_table(prob, eta, block, theta, g)
+        table = table / jnp.sum(table)
+        log_class = log_margin(theta)
+        slope = jax.jacfwd(log_margin)(theta)
+        compatible = block.incidence[block.pattern_index[p]].reshape(table.shape)
+        loglik = loglik + jnp.log(jnp.sum(table * compatible))
+        mean_c = jnp.sum(table * log_class)
+        mean = mean + mean_c
+        variance = variance + jnp.sum(table * log_class**2) - mean_c**2
+        covariance = covariance + jnp.sum(table * slope * log_class)
+        information = information + jnp.sum(table * slope**2)
+    return loglik, mean, variance, covariance, information
+
+
 def testlet_observed(prob: CompiledProblem, p: Array) -> tuple[Array, ...]:
     """Per testlet, ``(m,)`` flags of the items pattern ``p`` responded to."""
     return tuple(block.sub_patterns[block.pattern_index[p]] >= 0 for block in prob.copulas)

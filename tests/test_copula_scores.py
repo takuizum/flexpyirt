@@ -296,3 +296,94 @@ def test_local_dependence_uses_the_testlet_tables() -> None:
     plain = _pair_x2(independent, data)
     inside = [("q0", "q1"), ("q0", "q2"), ("q1", "q2"), ("q4", "q5")]
     assert sum(got[pair] for pair in inside) < sum(plain[pair] for pair in inside)
+
+
+def test_s_x2_expected_proportions_match_the_enumeration() -> None:
+    """E[s, k] = P(Y_j = k | S = s) from all 2^8 patterns; then the statistic itself."""
+    from flexpyirt import _itemfit
+
+    res = _fit()
+    complete = _data("frank")  # S-X2 needs complete responses; parameters from the other fit
+    theta = np.asarray(Quadrature().grid(1))[:, 0]
+    weights = np.exp(-0.5 * theta**2)
+    weights /= weights.sum()
+    patterns = np.array(list(itertools.product((0.0, 1.0), repeat=8)))
+    mass = _likelihood(res, patterns, theta) @ weights
+    sums = patterns.sum(axis=1).astype(int)
+    table = res.item_fit(complete).set_index("item")
+    y = complete.to_numpy().astype(int)
+    observed = _itemfit.observed_tables(y, [2] * 8)
+    for j in range(8):
+        expected = np.full((7, 2), np.nan)
+        for s in range(1, 8):
+            total = mass[sums == s].sum()
+            for k in (0, 1):
+                cell = mass[(sums == s) & (patterns[:, j] == k)].sum()
+                expected[s - 1, k] = cell / total if cell > 0 else np.nan
+        n_s = observed[j].sum(axis=1)
+        o, e = _itemfit.collapse_cells(observed[j], expected * n_s[:, None], 1.0)
+        kept = ~np.isnan(e)
+        want = float(np.sum(((o - e) ** 2 / np.where(kept, e, 1.0))[kept]))
+        np.testing.assert_allclose(float(table["s_x2"].iloc[j]), want, rtol=1e-8)
+    assert np.all(table["df"].to_numpy() > 0)
+    # Items in a testlet lose one more degree of freedom (their dependence parameter).
+    assert int(table["df"].iloc[3]) == int(table["df"].iloc[0]) + 1
+
+
+def test_person_fit_and_residual_item_fit() -> None:
+    """l_z and l_z* from the enumeration of the answered items' patterns; item infit / outfit."""
+    res, rows = _fit(), _rows().iloc[:12]
+    values = rows.to_numpy()
+    step = 1e-5
+    for method in ("ML", "MAP"):
+        table = res.person_fit(rows, method=method, statistics=("lz", "lz_star"))
+        for i in range(len(rows)):
+            theta = float(table["theta"].iloc[i])
+            if not np.isfinite(theta):
+                assert np.isnan(table["lz"].iloc[i])
+                continue
+            answered = [j for j in range(8) if not np.isnan(values[i, j])]
+            patterns = np.full((2 ** len(answered), 8), np.nan)
+            patterns[:, answered] = np.array(
+                list(itertools.product((0.0, 1.0), repeat=len(answered)))
+            )
+            at = np.array([theta])
+            prob = _likelihood(res, patterns, at)[:, 0]
+            slope = (
+                _likelihood(res, patterns, at + step)[:, 0]
+                - _likelihood(res, patterns, at - step)[:, 0]
+            ) / (2 * step)
+            observed = float(np.log(_likelihood(res, values[i : i + 1], at)[0, 0]))
+            mean = float(np.sum(prob * np.log(prob)))
+            variance = float(np.sum(prob * np.log(prob) ** 2) - mean**2)
+            np.testing.assert_allclose(
+                table["lz"].iloc[i], (observed - mean) / np.sqrt(variance), rtol=1e-7
+            )
+            covariance = float(np.sum(slope * np.log(prob)))
+            information = float(np.sum(slope**2 / prob))
+            c = covariance / information
+            r0 = 0.0 if method == "ML" else -theta
+            tau2 = variance - 2 * c * covariance + c**2 * information
+            np.testing.assert_allclose(
+                table["lz_star"].iloc[i], (observed - mean + c * r0) / np.sqrt(tau2), rtol=1e-5
+            )
+    data = _data("frank", True)
+    item_table = res.item_fit(data, statistics=("infit", "outfit")).set_index("item")
+    theta_hat = res.score(data)["theta"].to_numpy()
+    items = res.items.set_index("item")
+    y = data.to_numpy()
+    for j, name in enumerate(ITEMS):
+        p = 1 / (1 + np.exp(-(float(items["a"].iloc[j]) * theta_hat + float(items["d"].iloc[j]))))
+        answered_j = ~np.isnan(y[:, j])
+        residual2 = (y[answered_j, j] - p[answered_j]) ** 2
+        spread = p[answered_j] * (1 - p[answered_j])
+        np.testing.assert_allclose(
+            float(item_table["outfit"].iloc[j]), np.mean(residual2 / spread), rtol=1e-8
+        )
+        np.testing.assert_allclose(
+            float(item_table["infit"].iloc[j]), residual2.sum() / spread.sum(), rtol=1e-8
+        )
+        assert name in item_table.index
+    persons = res.person_fit(data)
+    assert np.isfinite(persons["lz"]).mean() > 0.95
+    assert abs(float(persons["lz"].mean())) < 0.5
