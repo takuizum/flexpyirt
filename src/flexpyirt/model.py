@@ -82,13 +82,11 @@ class Model:
     latent_regression : tuple of str
         Covariate names of a latent regression from :meth:`with_latent_regression`
         (DESIGN.md §34); empty without one.
-    item_design : tuple of (item, tuple of float)
-        Rows of the item design matrix :math:`\mathbf Q` from :meth:`with_item_design`
-        (DESIGN.md §39); empty without one.
+    item_design : tuple of (item, param, tuple of float)
+        Rows of the item design matrix :math:`\mathbf Q` from :meth:`with_item_design`, one per
+        structured item parameter (DESIGN.md §39); empty without one.
     design_features : tuple of str
         Column names of :math:`\mathbf Q`.
-    design_param : str
-        The item parameter given by the design (``"d"`` by default).
     """
 
     items: tuple[tuple[str, ItemModel], ...]
@@ -103,9 +101,8 @@ class Model:
     bifactor: bool = False
     n_primary_factors: int = 0
     latent_regression: tuple[str, ...] = ()
-    item_design: tuple[tuple[str, tuple[float, ...]], ...] = ()
+    item_design: tuple[tuple[str, str, tuple[float, ...]], ...] = ()
     design_features: tuple[str, ...] = ()
-    design_param: str = "d"
 
     def __post_init__(self) -> None:
         """Validate item names and group latent-distribution consistency."""
@@ -826,7 +823,14 @@ class Model:
         values with ``fit(..., covariates=)``; they are used as given (not centered). Factors and
         interactions are not expanded: give dummy and product columns explicitly.
 
-        Supported for single-group unidimensional models with a ``Normal`` latent distribution.
+        With :meth:`with_groups`, each group has its own intercept (``mean``) and residual
+        variance (``var``), set by its ``Normal`` as without covariates, and the coefficients are
+        shared by the groups: each ``beta_<name>`` row has one ``free_id`` in every group. Give a
+        group its own coefficients by editing the parameter table (a distinct ``free_id``, or
+        ``-1`` for a fresh one, on that group's ``beta_<name>`` rows) and passing it as
+        ``fit(..., table=)``. DESIGN.md §34.11.
+
+        Supported for unidimensional models with a ``Normal`` latent distribution (in every group).
 
         Parameters
         ----------
@@ -845,9 +849,12 @@ class Model:
         if dup:
             raise SpecificationError(f"Duplicated latent-regression covariates: {dup}.")
         if self.groups is not None:
-            raise SpecificationError(
-                "Latent regression is not supported for multiple-group models yet (DESIGN.md §34)."
-            )
+            other = sorted({type(d).__name__ for _, d in self.groups if not isinstance(d, Normal)})
+            if other:
+                raise SpecificationError(
+                    f"Latent regression needs a Normal latent distribution in every group, not "
+                    f"{other} (DESIGN.md §34)."
+                )
         if self.factors is not None:
             raise SpecificationError(
                 "Latent regression is only supported for unidimensional models (DESIGN.md §34)."
@@ -863,66 +870,88 @@ class Model:
         """Whether an item design was declared with :meth:`with_item_design`."""
         return bool(self.item_design)
 
-    def with_item_design(self, design: pd.DataFrame, *, param: str = "d") -> Model:
-        r"""Return a model whose item parameter ``param`` is a linear function of item features.
+    @property
+    def design_params(self) -> tuple[str, ...]:
+        """The item parameters given by the item design, in order of first appearance."""
+        return tuple(dict.fromkeys(param for _, param, _ in self.item_design))
 
-        .. math:: \xi_{j,\text{param}}=\sum_k q_{jk}\beta_k
+    def with_item_design(self, design: pd.DataFrame, *, param: str | None = None) -> Model:
+        r"""Return a model whose item parameters are linear functions of item features.
 
-        for every item :math:`j` in ``design`` (the linear logistic test model for Rasch
-        intercepts; Fischer, 1973; and its 2PL form, Embretson, 1999). The coefficients
-        :math:`\boldsymbol\beta` are estimated; items not in ``design`` keep their own
-        ``param``. Add a column of ones for an intercept. With the default latent distribution
-        (mean 0; variance free for Rasch / PCM items, else 1) the coefficients are identified when
-        :math:`\mathbf Q` has full column rank. DESIGN.md §39.
+        .. math:: \xi_{j,p}=\sum_k q_{(j,p),k}\beta_k
 
-        Supported for single-group unidimensional models; ``param`` is a single parameter of the
-        listed items (``"d"`` of Rasch / 2PL / 3PL / 4PL items, or ``"a"`` of 2PL items).
+        for every structured item parameter :math:`(j, p)` in ``design``: the linear logistic
+        test model for Rasch intercepts (Fischer, 1973), its 2PL form (Embretson, 1999), and the
+        linear partial credit model for the category intercepts of PCM / GPCM / GRM items
+        (Fischer & Ponocny, 1994). The coefficients :math:`\boldsymbol\beta` are estimated;
+        parameters not in ``design`` keep their own value. Add a column of ones for an
+        intercept. With the default latent distribution (mean 0; variance free for Rasch / PCM
+        items, else 1) the coefficients are identified when :math:`\mathbf Q` has full column
+        rank. DESIGN.md §39.
+
+        Supported for single-group unidimensional models.
 
         Parameters
         ----------
         design : DataFrame
-            One row per structured item (index: item names) and one column per feature
-            (:math:`\mathbf Q`), finite numbers.
-        param : str, default "d"
-            The item parameter given by the design.
+            :math:`\mathbf Q`: one column per feature, finite numbers, and one row per structured
+            parameter. With a plain index (item names) every row gives the parameter ``param`` of
+            that item. With a two-level index ``(item, param)`` each row names its parameter, so
+            one design can structure several parameters of an item (the thresholds ``d1``,
+            ``d2``, ... of a polytomous item, or a slope and an intercept).
+        param : str, optional
+            The item parameter for a plain index (``"d"`` when omitted). Must be omitted for a
+            two-level index.
         """
         if not isinstance(design, pd.DataFrame):
             raise SpecificationError(
-                "design must be a DataFrame (index: items; columns: features)."
+                "design must be a DataFrame (index: items or (item, param); columns: features)."
             )
         if design.empty:
             raise SpecificationError("design needs at least one item and one feature.")
+        values = design.to_numpy(dtype=float)
+        if isinstance(design.index, pd.MultiIndex):
+            if design.index.nlevels != 2:
+                raise SpecificationError(
+                    "A design with a MultiIndex needs exactly two levels: (item, param)."
+                )
+            if param is not None:
+                raise SpecificationError(
+                    "param= is only for a design indexed by item; a (item, param) index names "
+                    "the parameter of each row."
+                )
+            keys = [(str(item), str(p)) for item, p in design.index]
+        else:
+            name = "d" if param is None else str(param)
+            keys = [(str(item), name) for item in design.index]
         rows = tuple(
-            (str(item), tuple(float(v) for v in values))
-            for item, values in zip(design.index, design.to_numpy(dtype=float), strict=True)
+            (item, p, tuple(float(v) for v in row))
+            for (item, p), row in zip(keys, values, strict=True)
         )
         return replace(
-            self,
-            item_design=rows,
-            design_features=tuple(str(c) for c in design.columns),
-            design_param=str(param),
+            self, item_design=rows, design_features=tuple(str(c) for c in design.columns)
         )
 
     def _check_item_design(self) -> None:
         """Raise unless the item design is valid for this model (DESIGN.md §39)."""
-        items = [item for item, _ in self.item_design]
-        dup = sorted({i for i in items if items.count(i) > 1})
+        keys = [(item, param) for item, param, _ in self.item_design]
+        dup = sorted({k for k in keys if keys.count(k) > 1})
         if dup:
-            raise SpecificationError(f"Items listed twice in the item design: {dup}.")
+            raise SpecificationError(f"Parameters listed twice in the item design: {dup}.")
         lookup = dict(self.items)
-        unknown = [i for i in items if i not in lookup]
+        unknown = sorted({item for item, _ in keys if item not in lookup})
         if unknown:
             raise SpecificationError(f"The item design lists unknown items {unknown}.")
         width = len(self.design_features)
-        if width == 0 or any(len(v) != width for _, v in self.item_design):
+        if width == 0 or any(len(v) != width for _, _, v in self.item_design):
             raise SpecificationError("Every row of the item design needs one value per feature.")
-        if any(not math.isfinite(x) for _, v in self.item_design for x in v):
+        if any(not math.isfinite(x) for _, _, v in self.item_design for x in v):
             raise SpecificationError("The item design must be finite.")
-        for item in items:
+        for item, param in keys:
             names = self.item_kernel(lookup[item]).param_names
-            if self.design_param not in names:
+            if param not in names:
                 raise SpecificationError(
-                    f"Item {item!r} has no parameter {self.design_param!r} (it has {list(names)})."
+                    f"Item {item!r} has no parameter {param!r} (it has {list(names)})."
                 )
         if self.groups is not None or self.factors is not None:
             raise SpecificationError(

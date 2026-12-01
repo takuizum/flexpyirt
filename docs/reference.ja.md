@@ -16,6 +16,7 @@ JAX なしでインストールでき（`pip install flexpyctt`）、64 ビッ�
 公開関数の引数は、最初の 1〜2 個を除いてキーワード専用（`*` の後ろ）。
 
 - 推定: [`fit`](#fit), [`FitResult`](#fitresult)
+- 推算値: [`pool_plausible_values`](#pool_plausible_values), [`PooledEstimate`](#pooledestimate)
 - DIF: [`dif_screen`](#dif_screen), [`DIFScreenResult`](#difscreenresult), [`dif_effect_sizes`](#dif_effect_sizes)（と [`FitResult.dif`](#fitresultdif)）
 - 尺度リンキング: [`link`](#link), [`LinkResult`](#linkresult), [`link_chain`](#link_chain), [`link_multiple`](#link_multiple), [`MultipleLinkResult`](#multiplelinkresult), [`screen_common_items`](#screen_common_items), [`CommonItemScreeningResult`](#commonitemscreeningresult), [`stack_screening_tables`](#stack_screening_tables)
 - 相関（flexpyctt）: [`polychoric`](#polychoric), [`PolychoricResult`](#polychoricresult)
@@ -480,7 +481,7 @@ to_json(path=None, *, indent=2) -> str
 
 推定結果を厳格な RFC 8259 JSON 文字列に直列化し、`path`（`str` または `os.PathLike`）が指定されたときは
 UTF-8 ファイルにも書き出す。`pickle` を使わないバージョン付き JSON 形式で、最上位に
-`"format": "flexpyirt.FitResult"`、`"schema_version": 12`（version 1–11 のファイルも読める）、`"flexpyirt_version"` を記録する。多次元の結果は因子構造も保存する。有限な
+`"format": "flexpyirt.FitResult"`、`"schema_version": 14`（version 1–13 のファイルも読める）、`"flexpyirt_version"` を記録する。多次元の結果は因子構造を、項目デザインのある結果はデザインも保存する。有限な
 float64 値は `repr` 厳密な JSON 数値として、非有限値（`NaN`, `+inf`, `-inf`）は浮動小数点型フィールドに
 `"NaN"`, `"Infinity"`, `"-Infinity"` として明示的に符号化するため、すべての属性がビット単位で正確に往復する。
 
@@ -651,24 +652,31 @@ model.with_latent_regression(covariates) -> Model
 （Mislevy, 1985。mirt の `covdata =` / `formula =`）。`covariates` は共変量名を順に並べたもの。共変量ごとに
 パラメタ表に自由な行 `beta_<名前>` が、`FitResult.latent` に列が加わる。潜在分布の `mean`（切片）と `var`
 （残差分散）は既定のまま。値は `fit(..., covariates=)` と `FitResult.score(..., covariates=)` に渡す。与えたまま
-使う（中心化も式の展開もしない）。単一群・1 次元・`Normal` の潜在分布のモデルのみ（[ガイド 8 節](guide.ja.md#潜在回帰背景変数)）。
+使う（中心化も式の展開もしない）。すべての群が `Normal` の潜在分布の 1 次元モデルのみ（[ガイド 8 節](guide.ja.md#潜在回帰背景変数)）。
+`with_groups()` と組み合わせると、各群の `mean` と `var` がその群の切片と残差分散（群の `Normal` で決まる）になり、
+`beta_<名前>` の行はどの群でも同じ `free_id` を持つので係数は共有される。群ごとの係数にするには、パラメタ表でその群の
+`beta_<名前>` 行に別の `free_id`（または `-1`）を入れる。推算値の分析の統合は
+[`pool_plausible_values`](#pool_plausible_values)。
 
-**例外**: `SpecificationError`（共変量がない・重複している、多母集団、多次元、`Normal` 以外の潜在分布）。定数の
-共変量では `fit()` が `IdentificationError` を出す。
+**例外**: `SpecificationError`（共変量がない・重複している、多次元、`Normal` 以外の潜在分布）。定数の共変量や、
+自由な切片と係数が共線のとき（たとえば群の平均が自由なのに、どの群の中でも定数の共変量）は `fit()` が
+`IdentificationError` を出す。
 
 #### `Model.with_item_design`
 
 ```text
-model.with_item_design(design, *, param="d") -> Model
+model.with_item_design(design, *, param=None) -> Model
 ```
 
-`design` にある項目の項目パラメタ `param` を $\mathbf q_j^\top\boldsymbol\beta$ で表す（LLTM: Fischer, 1973。2PL の形:
-Embretson, 1999）。`design` は項目を索引、特徴を列とする DataFrame（有限。切片には 1 の列を加える）。`param` は `"d"`
-（Rasch / 2PL / 3PL / 4PL の切片）か `"a"`（2PL の傾き）。`design` にない項目は自分のパラメタを持つ。係数は
+`design` にある項目パラメタを $\mathbf q^\top\boldsymbol\beta$ で表す（LLTM: Fischer, 1973。2PL の形: Embretson, 1999。
+LPCM: Fischer & Ponocny, 1994）。`design` は特徴を列とする DataFrame（有限。切片には 1 の列を加える）。索引が項目なら
+どの行もパラメタ `param`（既定は `"d"`: Rasch / 2PL / 3PL / 4PL の切片。`"a"` なら 2PL の傾き）。2 段の
+`(item, param)` の索引なら行ごとにパラメタを名指す（PCM / GPCM / GRM 項目の `d1`、`d2` や、`a` と `d` の両方など。
+このとき `param` は省略する）。`design` にないパラメタは自分の値を持つ。係数は
 `FitResult.item_design`（`feature`、`estimate`、`se`）に返り、構造化したパラメタは `parameters` に派生値（`free` は偽）として
 デルタ法の SE つきで現れ、`vcov` はほかの自由パラメタだけを含む。単一群・1 次元のモデル。`fit()` はそのままの EM、
-`se="oakes"` / `"hessian"` / `None`、ウェイトなし、初期値 1 つに対応し、`to_json()` は使えない。**例外**:
-`SpecificationError`（未知の項目、パラメタがない、多母集団、多次元、潜在回帰との併用）。`fit()` では `IdentificationError`（列について最大階数で
+`se="oakes"` / `"hessian"` / `None`、ウェイトなし、初期値 1 つに対応し、`to_json()` はデザインとその係数を保存する。
+**例外**: `SpecificationError`（未知の項目、パラメタがない、同じ行が 2 度、多母集団、多次元、潜在回帰との併用）。`fit()` では `IdentificationError`（列について最大階数で
 ないデザイン、固定・共有・事前分布つきの構造化パラメタ）。
 
 #### `Model.with_groups`
@@ -1059,6 +1067,48 @@ Oakes / Hessian 標準誤差は項目パラメタと潜在分布パラメタの�
 `IdentificationError`。
 
 ---
+
+## 推算値（plausible values）
+
+### `pool_plausible_values`
+
+```text
+pool_plausible_values(estimates, variances, *, df_complete=None, names=None) -> PooledEstimate
+```
+
+$M$ 組の推算値（または多重代入）で繰り返した分析を Rubin の規則で統合する（Rubin, 1987）:
+$\bar Q=\frac1M\sum_m\hat Q_m$、$\bar U=\frac1M\sum_mU_m$、
+$B=\frac1{M-1}\sum_m(\hat Q_m-\bar Q)(\hat Q_m-\bar Q)^\top$、全分散 $T=\bar U+(1+1/M)B$。参照分布は $t_\nu$ で、
+$\nu=(M-1)/\lambda^2$、$\lambda=(1+1/M)B_{kk}/T_{kk}$。`df_complete` を渡すと Barnard と Rubin (1999) の小標本の
+自由度。R の `mitools::MIcombine()` と `mice::pool.scalar()` と同じ結果。
+
+| 引数 | 型 | 説明 |
+|---|---|---|
+| `estimates` | 配列 `(M,)` / `(M, K)`、DataFrame、Series のリスト | データセットごとに 1 行、量ごとに 1 列（DataFrame の列名や Series のラベルが名前になる） |
+| `variances` | 配列 `(M,)` / `(M, K)` / `(M, K, K)` | 推定値の標本分散（SE の 2 乗）、または共分散行列 |
+| `df_complete` | float、省略可 | 完全なデータでの分析の自由度（回帰なら $n-k$ など）。`None` は無限大（Rubin の大標本の規則） |
+| `names` | str の列、省略可 | 量の名前（既定: DataFrame の列名、なければ `q1`…`qK`） |
+
+**戻り値**: [`PooledEstimate`](#pooledestimate)
+
+**例外**: `SpecificationError`（データセットが 2 つ未満、形が合わない、有限でない値、負の分散、対称でない共分散行列、
+`df_complete <= 0`）。
+
+### `PooledEstimate`
+
+| 属性 | 型 | 説明 |
+|---|---|---|
+| `names` | str のタプル | $K$ 個の量の名前 |
+| `n_imputations` | int | $M$ |
+| `estimate` | ndarray `(K,)` | $\bar Q$ |
+| `within`, `between`, `total` | ndarray `(K, K)` | $\bar U$、$B$、$T$ |
+| `se` | ndarray `(K,)` | $\sqrt{T_{kk}}$ |
+| `df` | ndarray `(K,)` | 自由度 $\nu$（`df_complete` なしで $B_{kk}=0$ なら `inf`） |
+| `relative_increase` | ndarray `(K,)` | 分散の相対増加 $r=(1+1/M)B_{kk}/\bar U_{kk}$ |
+| `fraction_missing` | ndarray `(K,)` | 欠測情報の割合 $(r+2/(\nu+3))/(r+1)$ |
+
+`summary(*, level=0.95)` は量を行にした DataFrame を返す。列は `estimate`、`se`、`df`、`t`、`p_value`（両側）、
+`ci_lower`、`ci_upper`、`within`、`between`、`relative_increase`、`fraction_missing`。
 
 ## 特異項目機能（DIF）
 

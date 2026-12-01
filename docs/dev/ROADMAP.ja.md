@@ -152,7 +152,11 @@
 - [ ] 潜在回帰（#179、DESIGN §34）: `Model.with_latent_regression()`、`fit(..., covariates=)`、
   `FitResult.score(..., covariates=)` による条件付きの EAP / MAP / PV。単一群・1 因子・`Normal` の潜在分布、Oakes /
   Hessian の SE。V62 で mirt の `covdata =` / `formula =` と照合（推定値・対数尤度・EAP / MAP。SE は対数尤度を通じて）。
-  夜間の CI で V62 が通ったらチェックを付ける。次の段階: 多母集団、多次元、ウェイトつきのサンドイッチ SE、Rubin の統合。
+  夜間の CI で V62 が通ったらチェックを付ける。第 2 段階: 多母集団（群ごとの切片と残差分散。係数は既定で共有、
+  パラメタ表で群ごとにもできる。識別の階数検査）と `pool_plausible_values()` / `PooledEstimate`（Rubin の規則、
+  Barnard–Rubin の自由度）。V69: 統合は mitools / mice と、多母集団は群のダミーを使った mirt の単一群の推定と、
+  焦点群の分散が自由な場合は R で書いた周辺尤度と照合（mirt の `multipleGroup()` は潜在回帰を扱わない）。夜間の CI で
+  V69 が通ったらチェックを付ける。次の段階: 多次元、ウェイトつきのサンドイッチ SE、まだエラーになる下流の統計量。
 - [ ] バッチ推定によるパラメトリック・ノンパラメトリックなブートストラップ（#181、DESIGN §36）: `FitResult.bootstrap()`、
   `BootstrapResult`（反復ごとの推定値、ブートストラップ SE、パーセンタイル区間、`statistic(fit, data)` とそのブートストラップ
   p 値）。V64: mirt の `boot.mirt()` とモンテカルロ誤差の範囲で一致、ブートストラップ M2 検定の第 1 種の誤りの研究。
@@ -166,6 +170,10 @@
 - [ ] 項目デザイン（#184、DESIGN §39）: `Model.with_item_design()`（Rasch の切片の LLTM、2PL の切片または傾き）、
   `FitResult.item_design`。単一群・1 因子。JSON は後で。V67 で TAM と照合（SE は数値 Hessian で。TAM の値は違う）。
   夜間の CI で V67 が通ったらチェックを付ける。
+- [ ] 項目デザインの第 2 段階（#184、DESIGN §39）: `(item, param)` を索引とするデザインで、PCM / GPCM / GRM の
+  カテゴリ切片（LPCM）と複数のパラメタを同時に構造化できる。JSON の保存と読み込み（スキーマ 14）。V68 で TAM と照合
+  （PCM、GPCM、傾きと切片の同時。GRM は等値制約で）。夜間の CI で V68 が通ったらチェックを付ける。残り: 多母集団・
+  多因子、ウェイト、複数の初期値、加速 EM。
 - [ ] 射影 IRT（`project()`）: 双因子・2 層・確認的モデルの 1 つの因子への 1 次元モデル。MML-PIRT（Chalmers, Falk &
   Reise, 2026。2PL と GRM の項目。Oakes・complete・Hessian の SE）または Ip (2010) と Stucky et al. (2013) の閉じた式
   （デルタ法の SE）。V61 で mirt `pirt()` と照合。照合が夜間 CI で通ったらチェックを付ける。
