@@ -105,7 +105,9 @@ without a design; older files read as empty) and the optional top-level key ``it
 (``{"estimate", "se", "vcov"}``: the design coefficients, their SEs and the covariance of all
 estimated coordinates; present only for a fit with an item design, DESIGN.md §39), and 15 the
 model key ``exploratory`` (whether the factor pattern is the echelon pattern of an exploratory
-model; older files read as ``false``, DESIGN.md §41).
+model; older files read as ``false``, DESIGN.md §41) and the quadrature type ``adaptive_qmc``
+(``sequence``, ``n_points``, ``max_stages``, ``stage_tol``, ``proposal_scale``; DESIGN.md
+§41.11).
 """
 SUPPORTED_SCHEMA_VERSIONS: frozenset[int] = frozenset(
     {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}
@@ -799,15 +801,47 @@ def _deserialize_qmc_quadrature(obj: dict[str, Any], field_name: str) -> Quadrat
     return Quadrature.qmc(n_points, mean=mean, cov=cov)
 
 
+def _serialize_adaptive_qmc_quadrature(quad: Quadrature) -> dict[str, Any]:
+    return {
+        "type": "adaptive_qmc",
+        "sequence": quad.sequence,
+        "n_points": int(quad.n_points),
+        "max_stages": int(quad.max_stages),
+        "stage_tol": _encode_float(quad.stage_tol),
+        "proposal_scale": _encode_float(quad.proposal_scale),
+    }
+
+
+def _deserialize_adaptive_qmc_quadrature(obj: dict[str, Any], field_name: str) -> Quadrature:
+    _check_keys(
+        obj,
+        required={"type", "sequence", "n_points", "max_stages", "stage_tol", "proposal_scale"},
+        field_name=field_name,
+    )
+    return Quadrature.adaptive_qmc(
+        _require_int(obj["n_points"], field_name=f"{field_name}.n_points", max_value=200_000),
+        sequence=_require_str(obj["sequence"], field_name=f"{field_name}.sequence"),
+        max_stages=_require_int(obj["max_stages"], field_name=f"{field_name}.max_stages"),
+        stage_tol=_decode_float(
+            obj["stage_tol"], field_name=f"{field_name}.stage_tol", finite=True
+        ),
+        proposal_scale=_decode_float(
+            obj["proposal_scale"], field_name=f"{field_name}.proposal_scale", finite=True
+        ),
+    )
+
+
 _QUADRATURE_SERIALIZERS: dict[str, Callable[[Any], dict[str, Any]]] = {
     "equispaced": _serialize_equispaced_quadrature,
     "gauss_hermite": _serialize_gauss_hermite_quadrature,
     "qmc": _serialize_qmc_quadrature,
+    "adaptive_qmc": _serialize_adaptive_qmc_quadrature,
 }
 _QUADRATURE_DESERIALIZERS: dict[str, Callable[[dict[str, Any], str], Quadrature]] = {
     "equispaced": _deserialize_equispaced_quadrature,
     "gauss_hermite": _deserialize_gauss_hermite_quadrature,
     "qmc": _deserialize_qmc_quadrature,
+    "adaptive_qmc": _deserialize_adaptive_qmc_quadrature,
 }
 
 

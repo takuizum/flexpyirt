@@ -141,9 +141,17 @@ def test_specification_errors() -> None:
     bifactor = Model.uniform(TwoPL(), items=df.columns).with_bifactor(general="G", specific=blocks)
     with pytest.raises(SpecificationError, match="bifactor"):
         fit(bifactor, df, quadrature=Quadrature.qmc(100))
-    with pytest.raises(SpecificationError, match="2 to 5 factors"):
-        Model.uniform(TwoPL(), items=[f"i{k}" for k in range(6)]).with_factors(
-            {f"F{m}": [f"i{m}"] for m in range(6)}
+    six = Model.uniform(TwoPL(), items=[f"i{k}" for k in range(6)]).with_factors(
+        {f"F{m}": [f"i{m}"] for m in range(6)}
+    )
+    six_data = pd.DataFrame(
+        np.random.default_rng(0).integers(0, 2, (50, 6)), columns=[f"i{k}" for k in range(6)]
+    )
+    with pytest.raises(SpecificationError, match="up to 5 factors"):
+        fit(six, six_data, quadrature=Quadrature.qmc(100))
+    with pytest.raises(SpecificationError, match="2 to 9 factors"):
+        Model.uniform(TwoPL(), items=[f"i{k}" for k in range(10)]).with_factors(
+            {f"F{m}": [f"i{m}"] for m in range(10)}
         )
 
 

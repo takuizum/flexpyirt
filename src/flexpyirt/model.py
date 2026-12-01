@@ -32,7 +32,12 @@ from flexpyirt.latent import (
     latent_param_names,
 )
 from flexpyirt.priors import PRIOR_TYPES, Prior
-from flexpyirt.quadrature import MAX_FACTORS, MAX_KERNEL_FACTORS, MAX_QMC_FACTORS
+from flexpyirt.quadrature import (
+    MAX_ADAPTIVE_FACTORS,
+    MAX_FACTORS,
+    MAX_KERNEL_FACTORS,
+    MAX_QMC_FACTORS,
+)
 
 __all__ = ["LATENT_ITEM", "SINGLE_GROUP", "Model"]
 
@@ -535,10 +540,11 @@ class Model:
         if not isinstance(factors, Mapping):
             raise SpecificationError("with_factors() requires a mapping of factor name -> items.")
         n_factors = len(factors)
-        if not (2 <= n_factors <= MAX_QMC_FACTORS):
+        if not (2 <= n_factors <= MAX_ADAPTIVE_FACTORS):
             raise SpecificationError(
-                f"with_factors() supports 2 to {MAX_QMC_FACTORS} factors, got {n_factors} "
-                f"(product grids up to {MAX_FACTORS}; more need Quadrature.qmc())."
+                f"with_factors() supports 2 to {MAX_ADAPTIVE_FACTORS} factors, got {n_factors} "
+                f"(product grids up to {MAX_FACTORS}, Quadrature.qmc() up to {MAX_QMC_FACTORS}, "
+                "Quadrature.adaptive_qmc() beyond)."
             )
         resolved: list[tuple[str, tuple[str, ...]]] = []
         seen_factors: set[str] = set()
@@ -598,8 +604,8 @@ class Model:
         Parameters
         ----------
         n_factors : int
-            Number of factors, 2 to 5 (product grids up to 3; 4 and 5 need
-            :meth:`Quadrature.qmc`).
+            Number of factors, 2 to 9 (product grids up to 3; 4 and 5 need
+            :meth:`Quadrature.qmc`, more :meth:`Quadrature.adaptive_qmc`).
         anchors : iterable of item names, optional
             The :math:`D-1` anchor items, in order. Default: the last item, then the one
             before it, and so on (mirt's ``mirt(data, D)`` fixes :math:`a_{J,m}=0` for
@@ -613,17 +619,18 @@ class Model:
         Raises
         ------
         SpecificationError
-            If ``n_factors`` is not an integer in 2..5, the anchors are not :math:`D-1`
+            If ``n_factors`` is not an integer in 2..9, the anchors are not :math:`D-1`
             distinct model items, a factor structure, groups, a latent distribution, a latent
             regression or an item design is already set, an item model is not 2PL, GRM or
             GPCM, or a slope is fixed or constrained equal across items.
         """
         if isinstance(n_factors, bool) or not isinstance(n_factors, int):
             raise SpecificationError(f"n_factors must be an integer, got {n_factors!r}.")
-        if not (2 <= n_factors <= MAX_QMC_FACTORS):
+        if not (2 <= n_factors <= MAX_ADAPTIVE_FACTORS):
             raise SpecificationError(
-                f"with_exploratory_factors() supports 2 to {MAX_QMC_FACTORS} factors, got "
-                f"{n_factors} (product grids up to {MAX_FACTORS}; more need Quadrature.qmc())."
+                f"with_exploratory_factors() supports 2 to {MAX_ADAPTIVE_FACTORS} factors, got "
+                f"{n_factors} (product grids up to {MAX_FACTORS}, Quadrature.qmc() up to "
+                f"{MAX_QMC_FACTORS}, Quadrature.adaptive_qmc() beyond)."
             )
         if self.factors is not None:
             raise SpecificationError(
@@ -664,9 +671,9 @@ class Model:
                 "with_exploratory_factors()."
             )
         n_factors = len(self.factors)
-        if not (2 <= n_factors <= MAX_QMC_FACTORS) or self.correlated_factors:
+        if not (2 <= n_factors <= MAX_ADAPTIVE_FACTORS) or self.correlated_factors:
             raise SpecificationError(
-                f"An exploratory model has 2 to {MAX_QMC_FACTORS} uncorrelated factors."
+                f"An exploratory model has 2 to {MAX_ADAPTIVE_FACTORS} uncorrelated factors."
             )
         expected_names = tuple(f"F{m + 1}" for m in range(n_factors))
         if self.factor_names != expected_names:

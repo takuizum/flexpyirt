@@ -258,6 +258,16 @@ def fit(
             FlexpyirtWarning,
             stacklevel=2,
         )
+    if quadrature.kind == "adaptive_qmc":
+        from flexpyirt import _adaptive
+
+        _adaptive.check_adaptive(spec, prep, n_starts=n_starts, se=se)
+        free_rows = final_table[final_table["free"]].drop_duplicates("free_id")
+        eta0 = np.zeros(int(free_rows["free_id"].max()) + 1 if len(free_rows) else 0)
+        eta0[free_rows["free_id"].to_numpy(dtype=int)] = free_rows["value"].to_numpy(dtype=float)
+        return _adaptive.fit_adaptive(
+            spec, prep, method=method, quadrature=quadrature, se=se, eta0=eta0
+        )
     compiled = compile_problem(
         spec,
         prep.y,
@@ -289,7 +299,9 @@ def fit(
                 f"{int(starts.loc[starts['best'], 'start'].iloc[0])}, "
                 f"log-lik {float(out.loglik):.4f}"
             )
-    if quadrature.kind == "qmc" and quadrature.proposal_mean is None:
+    # An exploratory model fixes the latent distribution at N(0, I), the standard QMC proposal,
+    # so the importance ratio is already 1 and one stage is exact for its nodes (§41.5).
+    if quadrature.kind == "qmc" and quadrature.proposal_mean is None and not spec.exploratory:
         # Second stage (DESIGN.md §31): move the fixed nodes to the first stage's latent
         # distribution so the reweighting stays close to 1, and refit from its estimates (the
         # best start's, with n_starts > 1). The reported fit is the second stage.
@@ -427,7 +439,9 @@ def _fit_tables(
     problems = [c.problem for c in compiled]
     # The float32 warmup (DESIGN.md §29) is a per-model two-stage run: fit those one by one.
     # So is QMC without a fixed proposal, whose second stage moves the nodes per model (§31).
-    two_stage_qmc = quadrature.kind == "qmc" and quadrature.proposal_mean is None
+    two_stage_qmc = (
+        quadrature.kind == "qmc" and quadrature.proposal_mean is None and not spec.exploratory
+    )
     batchable = len(tables) > 1 and method.warmup_dtype is None and not two_stage_qmc
     stack = _batch.stack_problems(problems, [c.eta0 for c in compiled]) if batchable else None
     if stack is None:
@@ -630,7 +644,9 @@ def _reflect_exploratory(eta: np.ndarray, table: pd.DataFrame, spec: Model) -> n
     return out
 
 
-def _warn_weak_anchors(eta: np.ndarray, table: pd.DataFrame, spec: Model, *, stacklevel: int) -> None:
+def _warn_weak_anchors(
+    eta: np.ndarray, table: pd.DataFrame, spec: Model, *, stacklevel: int
+) -> None:
     """Warn when an anchor's own slope is near 0 (weak orientation; DESIGN.md §41.2)."""
     slopes = _slope_matrix(eta, table, spec)
     col_of = {name: j for j, name in enumerate(spec.item_names)}

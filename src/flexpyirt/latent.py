@@ -12,7 +12,7 @@ import numpy as np
 from jax import Array
 
 from flexpyirt.errors import SpecificationError
-from flexpyirt.quadrature import MAX_QMC_FACTORS
+from flexpyirt.quadrature import MAX_ADAPTIVE_FACTORS
 
 __all__ = [
     "MAX_DAVIDIAN_DEGREE",
@@ -864,7 +864,7 @@ def eh_moments(nodes: np.ndarray, weights: np.ndarray) -> tuple[float, float, fl
 
 
 def latent_param_names(n_factors: int) -> tuple[str, ...]:
-    """Return the latent parameter names for ``n_factors`` from 1 to ``MAX_QMC_FACTORS``.
+    """Return the latent parameter names for ``n_factors`` from 1 to ``MAX_ADAPTIVE_FACTORS``.
 
     For ``n_factors == 1``, returns ``("mean", "var")``. For ``n_factors > 1``, returns
     ``("mean_1", ..., "mean_D", "var_1", ..., "var_D", "cor_12", ...)`` with correlation pairs in
@@ -872,9 +872,9 @@ def latent_param_names(n_factors: int) -> tuple[str, ...]:
     """
     if n_factors == 1:
         return ("mean", "var")
-    if not 2 <= n_factors <= MAX_QMC_FACTORS:
+    if not 2 <= n_factors <= MAX_ADAPTIVE_FACTORS:
         raise SpecificationError(
-            f"Multivariate normal supports 1 to {MAX_QMC_FACTORS} factors, got {n_factors}."
+            f"Multivariate normal supports 1 to {MAX_ADAPTIVE_FACTORS} factors, got {n_factors}."
         )
     means = tuple(f"mean_{i}" for i in range(1, n_factors + 1))
     vars_ = tuple(f"var_{i}" for i in range(1, n_factors + 1))
@@ -910,9 +910,9 @@ def correlation_matrix_is_positive_definite(cors: Sequence[float], n_factors: in
 
 def _correlation_matrix_np(cors: Sequence[float], n_factors: int) -> np.ndarray:
     """Return the correlation matrix from ``cor_ij`` in lexicographic ``i < j`` order."""
-    if not 2 <= n_factors <= MAX_QMC_FACTORS:
+    if not 2 <= n_factors <= MAX_ADAPTIVE_FACTORS:
         raise SpecificationError(
-            f"Multivariate normal supports 1 to {MAX_QMC_FACTORS} factors, got {n_factors}."
+            f"Multivariate normal supports 1 to {MAX_ADAPTIVE_FACTORS} factors, got {n_factors}."
         )
     corr = np.eye(n_factors)
     rows, cols = np.triu_indices(n_factors, 1)
@@ -985,9 +985,9 @@ def mvn_log_weights(nodes: Array, params: Array) -> Array:
         logw = jax.nn.log_softmax(-0.5 * quad)
         return jnp.where(is_pd, logw, jnp.nan)
 
-    if n_factors > MAX_QMC_FACTORS:
+    if n_factors > MAX_ADAPTIVE_FACTORS:
         raise SpecificationError(
-            f"Multivariate normal supports 1 to {MAX_QMC_FACTORS} factors, got {n_factors}."
+            f"Multivariate normal supports 1 to {MAX_ADAPTIVE_FACTORS} factors, got {n_factors}."
         )
     rows, cols = np.triu_indices(n_factors, 1)
     cors = params[2 * n_factors :]
