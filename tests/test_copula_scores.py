@@ -182,3 +182,23 @@ def test_plausible_values_follow_the_posterior() -> None:
     draws = res.score(rows, method="PV", key=jax.random.key(3), n_draws=4000)
     np.testing.assert_allclose(draws.mean(axis=1), eap["theta"], atol=0.06)
     np.testing.assert_allclose(draws.std(axis=1), eap["se"], rtol=0.08)
+
+
+def test_bootstrap_and_multiple_starts() -> None:
+    """Replicates are fitted one by one: their sub-pattern tables differ (DESIGN.md §40.6)."""
+    res, data = _fit(), _data("frank", True)
+    for kind in ("nonparametric", "parametric"):
+        boot = res.bootstrap(data, n_replicates=40, key=jax.random.key(7), kind=kind)
+        assert boot.n_converged == 40
+        table = boot.parameters.set_index("parameter")
+        deltas = table.loc[["latent.delta_t1", "latent.delta_t2"]]
+        ratio = (deltas["boot_se"] / deltas["se"]).to_numpy(dtype=float)
+        assert np.all((ratio > 0.6) & (ratio < 1.6))
+        assert np.all(
+            np.abs(deltas["bias"].to_numpy(dtype=float)) < deltas["se"].to_numpy(dtype=float)
+        )
+    spec = Model.uniform(TwoPL(), items=ITEMS).with_copula(testlets=TESTLETS, copula=Frank())
+    several = fit(
+        spec, data, n_starts=3, key=jax.random.key(0), method=BAEM(tol=1e-9, max_iter=2000)
+    )
+    np.testing.assert_allclose(several.loglik, res.loglik, rtol=1e-9)

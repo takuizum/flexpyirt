@@ -1494,7 +1494,6 @@ class FitResult:
         distribution and :math:`p`-value (Efron & Tibshirani, 1993; Tollenaar & Mooijaart,
         2003). ``statistic(fit, data)`` gets each replicate's fit and responses.
         """
-        self._model.require_no_copulas("bootstrap()")
         from flexpyirt.bootstrap import bootstrap
 
         return bootstrap(

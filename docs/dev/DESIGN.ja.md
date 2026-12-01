@@ -3856,13 +3856,27 @@ res.copulas  # DataFrame: testlet, copula, delta, delta_se, kendall_tau, kendall
 
 ### 40.6 A で使えない下流の機能
 
-局所独立を仮定するものは、対応するまで `SpecificationError`: S-X2、受験者適合度、M2、局所依存 / JSI、情報関数と信頼性、
-合計得点分布とそれを使う等化・分類、ブートストラップ、プロファイル尤度区間、Lagrange 乗数検定、EAP 以外のスコア、
-`project()`。対応するときは、テストレットのセル確率表を 1 つの多値項目として渡す（Lord–Wingersky の畳み込み）。
-`simulate_responses()` は推定結果からなら使える: テストレットの同時反応をセル確率表から 1 回引く（最初の項目の一様乱数の
-逆変換）。`Model` と項目バンクからのシミュレーションはエラー（バンクに依存パラメタがない）。JSON はスキーマ 14 の
-モデルのキー `copulas`（`name`、`items`、`family`）で保存する。
-`link()` と共通項目の点検は周辺のパラメタだけを使うので、そのまま使える。
+テストレットは、$\theta$ を与えて他の項目や他のテストレットと独立な 1 つの擬似項目として扱う。対応済みの機能:
+
+- **スコア。** EAP と PV は対数同時確率を使う。MAP / ML / WLE は、パターンの対数尤度にテストレットの部分パターンの
+  $\log P_c(u\mid\theta)$ を足す。ML の「全部最低 / 全部最高」の判定はテストレットの項目も含めた反応で行う。
+- **情報量。** テストレットの情報量は、同時反応を 1 つのカテゴリ観測とみた Fisher 情報量
+  $I_c(\theta)=\sum_{\mathbf y}\pi_{c\mathbf y}(\theta)\,(\partial\log\pi_{c\mathbf y}/\partial\theta)^2$。
+  `test_information()` と `reliability()` は、テストレットの項目の情報量の和をこれに置き換える。WLE（Warm, 1989）の
+  $I(\theta)$ は、欠測の項目を足し上げた表の情報量を使う。`item_information()` と `information_matrix()` はエラー
+  （テストレットの中の 1 項目の情報量は定義できない）。
+- **合計得点。** Lord–Wingersky の再帰は、テストレットをその合計得点の分布
+  $P(\sum_{j\in c}Y_j=s\mid\theta)$ を持つ擬似項目に置き換えて走らせる（`summed_score_table()`、`"EAPsum"`）。
+- **シミュレーションとブートストラップ。** `simulate_responses()` は推定結果からなら使える: テストレットの同時反応を
+  セル確率表から 1 回引く（最初の項目の一様乱数の逆変換）。`Model` と項目バンクからのシミュレーションはエラー
+  （バンクに依存パラメタがない）。ブートストラップは反復を 1 つずつ推定する（部分パターンの表が反復ごとに違うので
+  まとめて推定できない）。
+- **JSON。** スキーマ 14 のモデルのキー `copulas`（`name`、`items`、`family`）で保存する。
+- `link()` と共通項目の点検は周辺のパラメタだけを使うので、そのまま使える。
+
+まだ `SpecificationError` を出すもの: S-X2 と infit / outfit、受験者適合度、M2、局所依存 / JSI、得点分布を使う等化と分類
+（`irt_equate()`、`score_distribution()`、`scale_table()`、`classification_accuracy()`）、`empirical_item_curve()`、
+プロファイル尤度区間、Lagrange 乗数検定、`se="sandwich"` / `"crossprod"`。
 
 ### 40.7 A の段階
 
@@ -3872,8 +3886,9 @@ res.copulas  # DataFrame: testlet, copula, delta, delta_se, kendall_tau, kendall
 4. SE、スコアリング、`FitResult.copulas`。
 5. sirt との照合（V68）。
 6. 多値項目、`GumbelHougaard`、多母集団、JSON（`schema_version` を上げる）、シミュレーション（済み。§40.9）。
-7. 残り: 適合度（S-X2、M2、局所依存）、情報関数、得点分布と等化、EAP 以外のスコア、ブートストラップ、
-   境界混合の閉じた式による大きいテストレット。
+7. EAP 以外のスコア、合計得点表、テスト情報量と信頼性、ブートストラップ（済み。§40.9）。
+8. 残り: 適合度（S-X2、受験者適合度、M2、局所依存）、得点分布を使う等化と分類、プロファイル尤度区間、
+   Lagrange 乗数検定、境界混合の閉じた式による大きいテストレット。
 
 ### 40.8 B. 因子コピュラ
 
@@ -3947,6 +3962,13 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
   潜在平均・分散と群ごとの $\delta$ を回復し、$\delta$ を `free_id` で共有するとパラメタが 1 つ減る。(4) JSON はスキーマ 14。
   (5) シミュレーションしたデータに推定し直すと $\delta$ と傾きを 3.5〜4 SE 以内で回復し、周辺の比率はモデルの値と 0.03
   以内で一致する。R に参照があるのは 2 値・単一群（V68）だけで、(1)〜(3) は自前の計算との比較である。
+- **段階 7 の結果（2026-12-01）。** `tests/test_copula_scores.py`（2 値 8 項目、Frank、8% の MCAR）。全 $2^8$ パターンを
+  列挙した直接計算と比べる: テスト情報量は全パターンの Fisher 情報量と相対 $10^{-6}$（数値微分の精度）、合計得点表の
+  確率・EAP・SD は相対 $10^{-9}$ 以下、`"EAPsum"` は表と一致。MAP と ML は行ごとの対数尤度を `scipy` で 1 次元最適化した
+  値と $10^{-5}$、$10^{-4}$、MAP の SE は数値 2 階微分と相対 $10^{-4}$、WLE は $\log L+\tfrac12\log I$（$I$ は観測した
+  項目の全パターンの Fisher 情報量）の最大と $2\times10^{-4}$ で一致。PV の平均と SD は EAP とその SE に一致する
+  （4000 回、0.06 と 8%）。ブートストラップ 40 回は 2 種類とも全反復が収束し、$\delta$ のブートストラップ SE は Oakes の
+  SE の 0.6〜1.6 倍。これらも R の参照はなく、自前の列挙との比較である。
 - **B の結果（V69、2026-12-01）。** $N=1500$、6 項目、1 因子の正規モデルを切って作った $K=4$ と $K=2$ のデータ。4 つの
   リンクを全項目に当てた 8 ケースと、$K=4$ でリンクを混ぜた 1 ケース。閾値を固定した flexpyirt（`BAEM(tol=1e-10)`）と
   `mle1factor()` の対数尤度の差は $-10^{-9}$ から $10^{-7}$（flexpyirt が常に同じか上。`nlm()` が最大の少し手前で止まる）、

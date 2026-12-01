@@ -5070,16 +5070,33 @@ bound is a later stage). A testlet without missing responses uses every cell as 
 
 ### 40.6 Downstream features not available for model A
 
-Everything that assumes local independence raises `SpecificationError` until it is extended: S-X2,
-person fit, M2, local dependence / JSI, information and reliability, sum-score distributions and the
-equating and classification built on them, the bootstrap, profile-likelihood intervals, Lagrange
-multiplier tests, scoring other than EAP, `project()`. The extension passes the cell table of a
-testlet as one polytomous item (Lord–Wingersky convolution). `simulate_responses()` works from a
-fit: the joint response of a testlet is one draw from its cell table (inversion of the uniform
-number of its first item). Simulation from a `Model` with an item bank raises (a bank has no
-dependence parameters). JSON stores the testlets in the model key `copulas` (`name`, `items`,
-`family`) of schema version 14. `link()` and the common-item screening use the marginal parameters
-only and work unchanged.
+A testlet is treated as one pseudo-item that is independent of the other items and testlets given
+$\theta$. Supported:
+
+- **Scores.** EAP and PV use the log joint. MAP / ML / WLE add the testlets' sub-pattern terms
+  $\log P_c(u\mid\theta)$ to the pattern log-likelihood. ML decides "all lowest / all highest"
+  from the responses with the testlet items included.
+- **Information.** The information of a testlet is the Fisher information of its joint response
+  as one categorical observation,
+  $I_c(\theta)=\sum_{\mathbf y}\pi_{c\mathbf y}(\theta)\,(\partial\log\pi_{c\mathbf y}/\partial\theta)^2$.
+  `test_information()` and `reliability()` use it in place of the sum of the testlet items'
+  informations. The $I(\theta)$ of WLE (Warm, 1989) uses the table with the missing items summed
+  out. `item_information()` and `information_matrix()` raise (the information of one item inside
+  a testlet is not defined).
+- **Summed scores.** The Lord–Wingersky recursion replaces each testlet by a pseudo-item with the
+  distribution of its summed score $P(\sum_{j\in c}Y_j=s\mid\theta)$ (`summed_score_table()`,
+  `"EAPsum"`).
+- **Simulation and bootstrap.** `simulate_responses()` works from a fit: the joint response of a
+  testlet is one draw from its cell table (inversion of the uniform number of its first item).
+  Simulation from a `Model` with an item bank raises (a bank has no dependence parameters). The
+  bootstrap fits its replicates one by one (their sub-pattern tables differ, so they do not stack).
+- **JSON.** The model key `copulas` (`name`, `items`, `family`) of schema version 14.
+- `link()` and the common-item screening use the marginal parameters only and work unchanged.
+
+Still raising `SpecificationError`: S-X2 and infit / outfit, person fit, M2, local dependence / JSI,
+equating and classification from score distributions (`irt_equate()`, `score_distribution()`,
+`scale_table()`, `classification_accuracy()`), `empirical_item_curve()`, profile-likelihood
+intervals, Lagrange multiplier tests, `se="sandwich"` / `"crossprod"`.
 
 ### 40.7 Stages of model A
 
@@ -5091,9 +5108,11 @@ only and work unchanged.
 5. Validation against sirt (V68).
 6. Polytomous items, `GumbelHougaard`, multiple groups, JSON (bump `schema_version`), simulation
    (done; §40.9).
-7. Left: fit statistics (S-X2, M2, local dependence), information functions, score distributions
-   and equating, scoring other than EAP, the bootstrap, large testlets through the closed form
-   of the boundary mixture.
+7. Scores other than EAP, the summed-score table, test information and reliability, the bootstrap
+   (done; §40.9).
+8. Left: fit statistics (S-X2, person fit, M2, local dependence), equating and classification from
+   score distributions, profile-likelihood intervals, Lagrange multiplier tests, large testlets
+   through the closed form of the boundary mixture.
 
 ### 40.8 B. Factor copulas
 
@@ -5201,6 +5220,18 @@ existing quadrature grid.
   data recovers $\delta$ and the slopes within 3.5 to 4 SEs, and the marginal proportions agree
   with the model's within 0.03. R references exist for binary items in one group only (V68);
   (1)–(3) are comparisons with our own computations.
+- **Result of stage 7 (2026-12-01).** `tests/test_copula_scores.py` (8 binary items, Frank, 8%
+  MCAR), against a direct computation that enumerates all $2^8$ patterns: the test information
+  equals the Fisher information of all patterns to $10^{-6}$ relative (the accuracy of the
+  numerical derivative); the probabilities, EAPs and SDs of the summed-score table agree to
+  $10^{-9}$ relative or better and `"EAPsum"` returns the table. MAP and ML agree with a
+  one-dimensional `scipy` optimization of the row log-likelihood to $10^{-5}$ and $10^{-4}$, the
+  MAP SE with a numerical second derivative to $10^{-4}$ relative, and WLE with the maximum of
+  $\log L+\tfrac12\log I$ ($I$ the Fisher information of all patterns of the observed items) to
+  $2\times10^{-4}$. The mean and SD of the PVs agree with the EAP and its SE (4000 draws, 0.06 and
+  8%). With 40 replicates of either bootstrap every replicate converges and the bootstrap SE of
+  $\delta$ is 0.6 to 1.6 times the Oakes SE. These too have no R reference: they are comparisons
+  with our own enumeration.
 - **Result for B (V69, 2026-12-01).** $N=1500$, 6 items, $K=4$ and $K=2$ data cut from a
   one-factor normal model. Eight cases with one of the four links for every item and one $K=4$
   case with mixed links. With the thresholds fixed, the log-likelihoods of flexpyirt
