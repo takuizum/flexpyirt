@@ -120,6 +120,22 @@ the generic path to $10^{-12}$ at fixed parameters), and none changes the `ItemK
   log joint (the expected counts still need the full $O(PJ_fK_fQ)$ product). The dispatch is
   internal (`_core._is_rank_d`, an exact `type` check), so subclasses and user kernels keep the
   generic path. The offset still comes from the kernel's own $\log P_{j0}$.
+- *Extreme parameters (#193).* The split adds the offset and the contrasts, which at an extreme
+  slope ($a\approx10^{25}$, reached when EM is pushed far out, e.g. by a profile likelihood) are
+  both about $\pm10^{26}$ and cancel catastrophically in float64: the marginal log-likelihood came
+  out above the saturated one. Two guards keep the split exact enough everywhere:
+  (1) the E-step's item tables use $\log P$ floored at `LOG_PROB_FLOOR` $=-10^4$ (in every path, so
+  there is one definition of the likelihood; a probability below $e^{-10^4}$ is 0 in float64
+  anyway), which bounds the cancelling terms and the rounding error by about $J\cdot10^4\varepsilon$;
+  (2) a rank-$D$ family whose linear predictors exceed `RANK_D_MAX_LOGIT` $=10^3$ anywhere on the grid
+  takes the generic split with the floored tables instead (`lax.cond` on a scalar flag computed from
+  the item parameters; the predicate does not depend on the patterns, so it stays a branch under the
+  blocked E-step's `vmap`). Within $10^3$, $\log P\ge-10^3-\log K$, so the floor is inactive and the
+  two splits are the same function. Callers that use the probabilities themselves
+  (`_item_log_probs`: information, M2, simulation, the M-step and Oakes tables) are unchanged.
+  `tests/test_extreme_parameters.py` compares the marginal log-likelihood with a direct sum over
+  patterns and nodes at slopes of $10^{18}$–$10^{25}$ (3PL, 2PL, GPCM, with and without missing
+  responses, $10^{-9}$ relative). Speed is unchanged (2PL 20000×40 E-step 9.89 ms before and after).
 - *One group.* Without groups the expected counts are a plain `(J_f K_f, P) × (P, Q)` product,
   without the `(P, G)` group one-hot of the multi-group einsum (which XLA did not reduce to a
   matrix product: about 2.7× slower at `P = 24576`, `J = 40`, `Q = 61`).
@@ -4950,16 +4966,24 @@ two groups.
 
 ## 39. Item designs: LLTM and structured item parameters (#184)
 
-1. **Model.** $\xi_{j,p}=\mathbf q_j^\top\boldsymbol\beta$ for the items $j$ in a design matrix
-   $\mathbf Q$ and one item parameter $p$ (`design_param`: `"d"` by default, or `"a"`). This is
-   the linear logistic test model for Rasch intercepts (Fischer, 1973), its 2PL form (Embretson,
-   1999) and explanatory item models with item covariates (De Boeck & Wilson, 2004). Items
-   outside $\mathbf Q$ keep their own $p$. There is no residual item effect (that random item
+1. **Model.** $\xi_{j,p}=\mathbf q_{(j,p)}^\top\boldsymbol\beta$ for every structured item
+   parameter $(j,p)$, one row of the design matrix $\mathbf Q$ each. This is the linear logistic
+   test model for Rasch intercepts (Fischer, 1973), its 2PL form (Embretson, 1999), the linear
+   partial credit model for the category intercepts $d_{jk}$ of PCM / GPCM items (Fischer &
+   Ponocny, 1994; the same for GRM thresholds) and explanatory item models with item covariates
+   (De Boeck & Wilson, 2004). One design may structure several parameters of an item (thresholds,
+   or a slope and an intercept). Parameters outside $\mathbf Q$ keep their own value. There is no residual item effect (that random item
    model needs MHRM or a random-effects estimator).
-2. **API.** `Model.with_item_design(design, *, param="d")`, with `design` a DataFrame indexed by
-   item and one column per feature (stored as `item_design`, `design_features`, `design_param`;
-   checks in `_check_item_design`: known items, the parameter exists, finite, single group, one
-   factor). `FitResult.item_design` holds `feature`, `estimate`, `se`.
+2. **API.** `Model.with_item_design(design, *, param=None)`, with `design` a DataFrame with one
+   column per feature, indexed either by item (every row is the parameter `param`, `"d"` when
+   omitted) or by a two-level `(item, param)` index (each row names its parameter; `param` must
+   then be omitted). Stored as `item_design` (rows `(item, param, values)`) and
+   `design_features`; `design_params` lists the structured parameters. Checks in
+   `_check_item_design`: no row twice, known items, the parameter exists, finite, single group,
+   one factor. `FitResult.item_design` holds `feature`, `estimate`, `se`.
+   - *Stage 2 change.* Stage 1 (v0.2.0) stored rows `(item, values)` and a field
+     `design_param`; both became the `(item, param, values)` rows. Calls of
+     `with_item_design(design)` and `with_item_design(design, param="a")` are unchanged.
 3. **Estimation without changing the core** (`flexpyirt.item_design`).
    - **Reparameterization.** The usual parameter vector $\boldsymbol\psi$ (one entry per
      `free_id`) is $\mathbf D\boldsymbol\eta$. Each structured row of $\mathbf D$ is
@@ -4971,7 +4995,8 @@ two groups.
      EM is monotone.
    - **Start and bounds.** $\boldsymbol\beta$ starts at the least-squares fit of the default
      starting values. Bounds are those of the plain coordinates, and $\boldsymbol\beta$ is
-     unbounded.
+     unbounded. GRM thresholds must stay ordered: a Newton step that disorders them gives a NaN
+     objective and is cut back by the line search, as in the unstructured M-step.
    - **Identification.** $\mathbf Q$ must have full column rank (`IdentificationError`). Each
      structured parameter must be free on its own and without a prior in the table.
 4. **Standard errors.** $\mathbf I_\eta=\mathbf D^\top\mathbf I_\psi\mathbf D$ with
@@ -4984,11 +5009,16 @@ two groups.
      only, and the full covariance is in `_design_vcov`. Downstream methods (scoring, fit,
      information, linking) therefore treat the derived parameters as fixed.
    - `n_params` counts $\boldsymbol\beta$.
-   - `to_json()` raises for now: storing the design needs a schema change.
+   - **JSON (schema 14, §15.26).** The model keys `item_design` (a list of
+     `{"item", "param", "values"}`) and `design_features` (both empty without a design), and a
+     top-level `item_design` with `estimate`, `se` and `vcov` (the covariance of all of
+     $\boldsymbol\eta$, `_design_vcov`), written only for a fit with a design. On load the
+     derived rows may carry a non-NaN `se` (other fixed rows may not), their estimates must equal
+     $\mathbf q^\top\hat{\boldsymbol\beta}$ ($10^{-10}$), and `vcov` must be the leading block
+     of `item_design.vcov`. Schema 13 and older files read without a design.
 6. **Not supported yet.** Multiple groups, factors, a latent regression in the same model (§34),
    the empirical histogram, SQUAREM / Anderson /
-   the `float32` warmup, weights, sandwich SEs, several starts, and designs on more than one
-   parameter or on GRM / PCM thresholds (the LPCM).
+   the `float32` warmup, weights, sandwich SEs and several starts.
 7. **Validation (V67)** against TAM (`tam.mml(A = )` for a Rasch LLTM with a free variance;
    `tam.mml.2pl(A = , irtmodel = "2PL")` for designed 2PL intercepts).
    - **Agreement.** Estimates, slopes, variance and log-likelihood agree to about $10^{-8}$.
@@ -4998,6 +5028,19 @@ two groups.
      log-likelihood in $\boldsymbol\eta$ ($10^{-4}$).
    - **Identity design.** $\mathbf Q=\mathbf I$ reproduces the unstructured Rasch fit (log-likelihood
      $5\times10^{-12}$, estimates $4\times10^{-9}$, SEs $3\times10^{-11}$).
+8. **Validation (V68)** against TAM, for the LPCM and designs on two parameters.
+   - **Cases.** A PCM LPCM with a free variance (`tam.mml(A = )`, 4 categories; each
+     $d_{jk}=k\,\mathbf q_j^\top\boldsymbol\beta_{\text{loc}}+\sum_{h=2}^k\tau_h$). GPCM items
+     with free slopes and designed intercepts (`tam.mml.2pl(A = , irtmodel = "GPCM")`). A 2PL
+     whose intercepts follow a design and whose slopes are shared in two groups, written as one
+     design on `a` and `d` (`tam.mml.2pl(irtmodel = "2PL.groups", est.slopegroups = )`).
+   - **Mapping.** TAM's $P(X=k)\propto\exp(b_{ik}\theta+\mathbf a_{ik}^\top\boldsymbol\xi)$ gives
+     $d_{jk}=\mathbf a_{j,k+1}^\top\boldsymbol\xi$, so the row of $(j, d_k)$ is `A[j, k + 1, ]`.
+   - **Checks.** Estimates, slopes, variance and log-likelihood against TAM; SEs against a
+     central-difference Hessian, as in V67.
+   - **GRM** (no TAM counterpart): a design of indicator columns on `d1`, or on `a` and `d1`,
+     reproduces `equal_across_items()` (unit test), and $\mathbf Q=\mathbf I$ on all PCM
+     thresholds reproduces the unstructured PCM fit.
 
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
@@ -5046,6 +5089,7 @@ two groups.
 - Embretson, S. E. (1999). Generating items during testing: Psychometric issues and models. *Psychometrika*, 64(4), 407–433.
 - Firth, D. (1993). Bias reduction of maximum likelihood estimates. *Biometrika*, 80(1), 27–38.
 - Fischer, G. H. (1973). The linear logistic test model as an instrument in educational research. *Acta Psychologica*, 37(6), 359–374.
+- Fischer, G. H., & Ponocny, I. (1994). An extension of the partial credit model with an application to the measurement of change. *Psychometrika*, 59(2), 177–192.
 - Froelich, A. G., & Habing, B. (2008). Conditional covariance-based subtest selection for DIMTEST. *Applied Psychological Measurement*, 32(2), 138–155.
 - Garrido, L. E., Abad, F. J., & Ponsoda, V. (2013). A new look at Horn's parallel analysis with ordinal variables. *Psychological Methods*, 18(4), 454–474.
 - Genz, A. (2004). Numerical computation of rectangular bivariate and trivariate normal and t probabilities. *Statistics and Computing*, 14(3), 251–260.

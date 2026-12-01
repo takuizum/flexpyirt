@@ -2352,10 +2352,6 @@ class FitResult:
         SpecificationError
             If ``indent`` is invalid or the result contains an unregistered model/prior type.
         """
-        if self._item_design is not None:
-            raise SpecificationError(
-                "to_json() does not support fits with an item design yet (DESIGN.md §39)."
-            )
         return dump_fit_result(self, path=path, indent=indent)
 
     @classmethod

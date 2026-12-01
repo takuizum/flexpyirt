@@ -1567,10 +1567,35 @@ print(lltm.parameters.query("param == 'd'")[["item", "estimate", "se"]].head(3))
 - The design must have full column rank. The structured item parameters appear in `parameters` as
   derived values (`free` false) with delta-method standard errors; scoring, fit statistics and
   the other methods use them as given.
-- Single-group unidimensional models; plain EM; `se="oakes"`, `"hessian"` or `None`. Saving the
-  result as JSON is not available yet.
-- Validated against TAM (`tam.mml(A = )`, `tam.mml.2pl(A = )`). TAM's standard errors of the
-  coefficients differ ([Accuracy and validation](accuracy.md)).
+- Single-group unidimensional models; plain EM; `se="oakes"`, `"hessian"` or `None`. The result
+  saves to JSON and loads back like any other.
+- Validated against TAM (`tam.mml(A = )`, `tam.mml.2pl(A = )`, including PCM / GPCM designs and a
+  design on slopes and intercepts together). TAM's standard errors of the coefficients differ
+  ([Accuracy and validation](accuracy.md)).
+
+**Polytomous items (LPCM).** Index `design` by `(item, param)` to give each category
+intercept $d_{jk}$ of PCM, GPCM or GRM items its own row: the linear partial credit model
+(Fischer & Ponocny, 1994). Here each item's location depends on a feature, and the steps are
+common to all items ($d_{jk}=k\,(\beta_0+\beta_1 f_j)+\sum_{h=2}^{k}\tau_h$):
+
+```python
+rows = [(item, f"d{k}") for item in grm_df.columns for k in (1, 2, 3)]
+lpcm_design = pd.DataFrame(
+    {
+        "location": [float(k[1:]) for _, k in rows],  # k * location
+        "late_item": [float(k[1:]) * (item in ("s4", "s5")) for item, k in rows],
+        "step2": [float(k in ("d2", "d3")) for _, k in rows],
+        "step3": [float(k == "d3") for _, k in rows],
+    },
+    index=pd.MultiIndex.from_tuples(rows),
+)
+lpcm_spec = Model.uniform(PCM(n_categories=4), items=grm_df.columns)
+lpcm = fit(lpcm_spec.with_item_design(lpcm_design), grm_df)
+print(lpcm.item_design)
+```
+
+The same index structures several parameters at once, such as the rows `("q01", "a")`
+and `("q01", "d")` of a 2PL item.
 
 ## 13. Choosing the quadrature grid
 

@@ -69,7 +69,8 @@ Reckase, 2009）。
 
 **説明的項目モデル.** 項目パラメタそのものをモデル化できる: 線形ロジスティックテストモデルでは、Rasch の切片を
 $d_j=\mathbf q_j^\top\boldsymbol\beta$ とする。$\mathbf q_j$ は項目の特徴（たとえば項目が要する認知的操作）、
-$\boldsymbol\beta$ はその効果（Fischer, 1973; Embretson, 1999; De Boeck & Wilson, 2004）。尤度は項目モデルに
+$\boldsymbol\beta$ はその効果（Fischer, 1973; Embretson, 1999; De Boeck & Wilson, 2004）。線形部分得点モデルは多値項目の
+カテゴリ切片に同じことをする: $d_{jk}=\mathbf q_{jk}^\top\boldsymbol\beta$（Fischer & Ponocny, 1994）。尤度は項目モデルに
 $\mathbf q_j^\top\boldsymbol\beta$ を代入したものなので、同じ EM が使え、M-step は $\boldsymbol\beta$ について行う。
 
 ## 2. 周辺尤度
@@ -574,6 +575,7 @@ $\sum_{ab}n_{ab}\log\pi_{ab}(\rho)$ を最大化する。$\pi_{ab}$ はセル $(
 - Embretson, S. E. (1999). Generating items during testing: Psychometric issues and models. *Psychometrika*, 64(4), 407–433.
 - Firth, D. (1993). Bias reduction of maximum likelihood estimates. *Biometrika*, 80, 27–38.
 - Fischer, G. H. (1973). The linear logistic test model as an instrument in educational research. *Acta Psychologica*, 37(6), 359–374.
+- Fischer, G. H., & Ponocny, I. (1994). An extension of the partial credit model with an application to the measurement of change. *Psychometrika*, 59(2), 177–192.
 - Garrido, L. E., Abad, F. J., & Ponsoda, V. (2013). A new look at Horn's parallel analysis with ordinal variables. *Psychological Methods*, 18(4), 454–474.
 - Gibbons, R. D., & Hedeker, D. R. (1992). Full-information item bi-factor analysis. *Psychometrika*, 57(3), 423–436.
 - Glas, C. A. W. (1998). Detection of differential item functioning using Lagrange multiplier tests. *Statistica Sinica*, 8(3), 647–667.

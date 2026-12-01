@@ -541,8 +541,9 @@ to_json(path=None, *, indent=2) -> str
 
 Serialize the fitted result to a strict RFC 8259 JSON string, and also write it (UTF-8) to `path`
 (`str` or `os.PathLike`) when `path` is given. Uses plain, versioned JSON (no `pickle`) with
-top-level `"format": "flexpyirt.FitResult"`, `"schema_version": 12` (files with versions 1–11 are
-still read), and `"flexpyirt_version"`. Multidimensional results store their factor structure.
+top-level `"format": "flexpyirt.FitResult"`, `"schema_version": 14` (files with versions 1–13 are
+still read), and `"flexpyirt_version"`. Multidimensional results store their factor structure, and fits
+with an item design their design.
 Finite float64 values are written as `repr`-exact JSON numbers and non-finite values (`NaN`,
 `+inf`, `-inf`) are encoded explicitly as `"NaN"`, `"Infinity"`, and `"-Infinity"` in float-typed
 fields so every attribute round-trips bit-for-bit.
@@ -754,19 +755,21 @@ every group next to free group means).
 #### `Model.with_item_design`
 
 ```text
-model.with_item_design(design, *, param="d") -> Model
+model.with_item_design(design, *, param=None) -> Model
 ```
 
-Write the item parameter `param` of the items in `design` as $\mathbf q_j^\top\boldsymbol\beta$
-(LLTM, Fischer, 1973; 2PL form, Embretson, 1999). `design` is a DataFrame indexed by item with one
-column per feature (finite; add a column of ones for an intercept); `param` is `"d"` (Rasch /
-2PL / 3PL / 4PL intercepts) or `"a"` (2PL slopes). Items not in `design` keep their own
-parameter. The coefficients are reported in `FitResult.item_design` (`feature`, `estimate`,
+Write each item parameter in `design` as $\mathbf q^\top\boldsymbol\beta$ (LLTM, Fischer, 1973;
+2PL form, Embretson, 1999; LPCM, Fischer & Ponocny, 1994). `design` is a DataFrame with one column
+per feature (finite; add a column of ones for an intercept), indexed either by item, in which
+case every row is the parameter `param` (default `"d"`: Rasch / 2PL / 3PL / 4PL intercepts; or
+`"a"`, 2PL slopes), or by a two-level `(item, param)` index naming the parameter of each row (for
+example `d1`, `d2` of PCM / GPCM / GRM items, or both `a` and `d`; `param` must then be omitted).
+Parameters not in `design` keep their own value. The coefficients are reported in `FitResult.item_design` (`feature`, `estimate`,
 `se`); the structured parameters appear in `parameters` as derived values (`free` false) with
 delta-method SEs, and `vcov` covers the other free parameters. Single-group unidimensional
 models; `fit()` then supports plain EM, `se="oakes"` / `"hessian"` / `None`, no weights and one
-start, and `to_json()` is not available. **Raises**: `SpecificationError` (unknown items, a
-missing parameter, groups, factors or a latent regression), `IdentificationError` in `fit()` (a design without full
+start; `to_json()` stores the design and its coefficients. **Raises**: `SpecificationError`
+(unknown items, a missing parameter, a row listed twice, groups, factors or a latent regression), `IdentificationError` in `fit()` (a design without full
 column rank, or a structured parameter that is fixed, shared or has a prior).
 
 #### `Model.with_groups`
