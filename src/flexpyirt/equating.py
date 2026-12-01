@@ -22,7 +22,7 @@ import numpy as np
 import pandas as pd
 
 from flexpyirt import _equating
-from flexpyirt._equating import Form, FormFamily
+from flexpyirt._equating import Form, FormFamily, FormTestlet
 from flexpyirt._precision import check_x64
 from flexpyirt.errors import ConvergenceWarning, SpecificationError
 from flexpyirt.items import ItemKernel
@@ -88,7 +88,6 @@ def _require_fit(res: Any, role: str) -> FitResult:
             f"{role} has {res._model.n_factors} factors; IRT equating supports unidimensional "
             "models only."
         )
-    res._model.require_no_copulas("IRT equating and score distributions")
     if res._model.has_latent_regression:
         raise SpecificationError(
             f"{role} is a latent-regression model; IRT equating needs one population latent "
@@ -164,6 +163,7 @@ def _build_form(
         max_categories=max(k.n_categories for k in kernels),
         slope=jnp.asarray(slope, dtype=jnp.float64),
         intercept=jnp.asarray(intercept, dtype=jnp.float64),
+        testlets=_form_testlets(res, items, group),
     )
     group_index = [g for g, _ in res._model.resolved_groups()].index(group)
     nodes, weights = _fitted_grid(res, group, group_index)
@@ -176,6 +176,33 @@ def _build_form(
     )
 
 
+def _form_testlets(res: FitResult, items: list[str], group: str) -> tuple[FormTestlet, ...]:
+    """Testlets of ``res`` restricted to ``items`` (DESIGN.md §40.6).
+
+    The items of a testlet that are in the form keep its copula and dependence parameter (a
+    margin of these copulas is the same family with the same parameter); a testlet with fewer
+    than two items in the form drops out.
+    """
+    copulas = res.copulas
+    if copulas is None:
+        return ()
+    if "group" in copulas:
+        copulas = copulas[copulas["group"] == group]
+    deltas = dict(zip(copulas["testlet"], copulas["delta"].to_numpy(dtype=float), strict=True))
+    out = []
+    for name, members, family in res._model.copulas:
+        columns = tuple(items.index(m) for m in members if m in items)
+        if len(columns) >= 2:
+            out.append(
+                FormTestlet(
+                    columns=columns,
+                    copula=family,
+                    delta=jnp.asarray(deltas[name], dtype=jnp.float64),
+                )
+            )
+    return tuple(out)
+
+
 def _form_maker(res: FitResult, items: tuple[str, ...], group: str) -> Any:
     r"""Return ``make(eta, slope, intercept) -> Form``: the form as a function of ``res._eta``.
 
@@ -183,6 +210,7 @@ def _form_maker(res: FitResult, items: tuple[str, ...], group: str) -> Any:
     values, so derivatives of the equated scores with respect to the fit's free parameters can be
     taken by autodiff (DESIGN.md §35).
     """
+    res._model.require_no_copulas("Standard errors of equated scores (se=True)")
     estimates, free_ids = _extract_item_table(res, group)
     lookup = dict(res._model.items)
     by_kernel: dict[ItemKernel, list[int]] = {}

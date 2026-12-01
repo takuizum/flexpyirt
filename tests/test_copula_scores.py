@@ -433,3 +433,55 @@ def test_m2_margins_and_covariance_match_the_enumeration() -> None:
     want = len(y) * projected @ np.linalg.solve(complement.T @ covariance @ complement, projected)
     np.testing.assert_allclose(result["m2"].to_numpy(dtype=float)[0], want, rtol=1e-8)
     assert int(result["df"].to_numpy()[0]) == 36 - res.n_params
+
+
+def test_score_distribution_equating_and_classification() -> None:
+    """Score distributions use the testlet blocks: against the enumeration of all patterns."""
+    from flexpyirt import classification_accuracy, irt_equate, scale_table, score_distribution
+
+    res = _fit()
+    theta = np.asarray(Quadrature().grid(1))[:, 0]
+    weights = np.exp(-0.5 * theta**2)
+    weights /= weights.sum()
+    patterns = np.array(list(itertools.product((0.0, 1.0), repeat=8)))
+    conditional = _likelihood(res, patterns, theta)  # (256, Q)
+    sums = patterns.sum(axis=1).astype(int)
+    mass = np.array([(conditional[sums == s] @ weights).sum() for s in range(9)])
+
+    distribution = score_distribution(res)
+    np.testing.assert_allclose(distribution["probability"], mass, rtol=1e-10)
+    # A sub-form with one item of a testlet and both of the other: the margin keeps the copula.
+    subset = ["q0", "q3", "q4", "q5", "q7"]
+    columns = [ITEMS.index(name) for name in subset]
+    sub_patterns = np.full((2**5, 8), np.nan)
+    sub_patterns[:, columns] = np.array(list(itertools.product((0.0, 1.0), repeat=5)))
+    sub_mass = _likelihood(res, sub_patterns, theta) @ weights
+    sub_sums = np.nansum(sub_patterns, axis=1).astype(int)
+    want = np.array([sub_mass[sub_sums == s].sum() for s in range(6)])
+    np.testing.assert_allclose(
+        score_distribution(res, items=subset)["probability"], want, rtol=1e-10
+    )
+
+    table = scale_table(res, slope=10.0, intercept=50.0, method="EAPsum")
+    eap_table = summed_score_table(res)
+    np.testing.assert_allclose(table["scale_score"], 10.0 * eap_table["theta"] + 50.0, rtol=1e-10)
+    for method in ("true_score", "observed_score"):
+        equated = irt_equate(res, res, method=method)
+        scores = equated.table
+        inside = scores["score"].between(1, 7)
+        np.testing.assert_allclose(
+            scores.loc[inside, "equated"], scores.loc[inside, "score"], atol=1e-6
+        )
+    with pytest.raises(SpecificationError, match="testlet copulas"):
+        irt_equate(res, res, method="observed_score", se=True)
+
+    # Lee (2010): P(summed score at or above the cut | theta) from the enumeration.
+    lee = classification_accuracy(res, cut_scores=[4], method="lee", scale="summed_score")
+    at_or_above = conditional[sums >= 4].sum(axis=0)  # (Q,)
+    true_above = lee.conditional["true_category"].to_numpy() == 1
+    accuracy = np.where(true_above, at_or_above, 1 - at_or_above)
+    np.testing.assert_allclose(lee.conditional["accuracy"], accuracy, rtol=1e-9)
+    np.testing.assert_allclose(lee.summary["accuracy"].iloc[0], accuracy @ weights, rtol=1e-9)
+    rudner = classification_accuracy(res, cut_scores=[0.0], method="rudner", scale="theta")
+    information = test_information(res, theta)["information"].to_numpy()
+    np.testing.assert_allclose(rudner.conditional["se"], 1 / np.sqrt(information), rtol=1e-10)

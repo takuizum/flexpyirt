@@ -9,6 +9,7 @@ log-probabilities of each item kernel; there are no hand-written item-family der
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import jax
 import jax.numpy as jnp
@@ -133,6 +134,19 @@ def _collapse_testlets(
         probs = probs.at[:, :, block.member_columns, :].set(degenerate)
         probs = probs.at[:, :, n_items + c, :width].set(cells @ to_score)
     return probs
+
+
+def score_block_probabilities(prob: CompiledProblem, eta: Array, theta: Array) -> Array:
+    """Category probabilities of the independent score blocks at ``theta`` ``(T,)`` (§40.6).
+
+    :func:`category_probabilities` without testlets; otherwise ``(G, T, J + C, K')`` with the
+    testlet items scoring 0 and one pseudo-item per testlet (:func:`_collapse_testlets`).
+    """
+    probs = category_probabilities(prob, eta, theta)
+    if not prob.copulas:
+        return probs
+    at_theta = replace(prob, nodes=theta.reshape(-1, 1))
+    return _collapse_testlets(at_theta, eta, _item_log_probs(at_theta, eta), probs)
 
 
 def summed_score_eap(prob: CompiledProblem, eta: Array) -> tuple[Array, Array, Array]:
