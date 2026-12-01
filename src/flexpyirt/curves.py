@@ -230,6 +230,7 @@ def empirical_item_curve(
     """
     check_x64()
     _require_unidimensional(res, "empirical_item_curve()")
+    res._model.require_no_copulas("empirical_item_curve()")
     if isinstance(n_bins, bool) or not isinstance(n_bins, (int, np.integer)) or n_bins < 1:
         raise SpecificationError(f"n_bins must be a positive integer, got {n_bins!r}.")
     chosen = _select_items(res, items)

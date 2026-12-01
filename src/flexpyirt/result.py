@@ -605,6 +605,43 @@ class FitResult:
         return out
 
     @property
+    def copulas(self) -> pd.DataFrame | None:
+        r"""Residual-dependence copulas of the testlets (DESIGN.md §40), or ``None`` without one.
+
+        One row per testlet: ``testlet``, ``copula``, ``items``, the dependence parameter
+        ``delta`` with ``delta_se``, and ``kendall_tau`` with ``kendall_tau_se`` (delta method).
+        Kendall's :math:`\tau` is that of the bivariate copula with continuous margins (Nelsen,
+        2006): a scale-free reading of ``delta``, not the :math:`\tau` of the discrete
+        responses.
+        """
+        if not self._model.has_copulas:
+            return None
+        latent = self.parameters[self.parameters["item"] == LATENT_ITEM]
+        estimates = dict(
+            zip(latent["param"], latent["estimate"].to_numpy(dtype=float), strict=True)
+        )
+        errors = dict(zip(latent["param"], latent["se"].to_numpy(dtype=float), strict=True))
+        rows = []
+        for param, (name, items, family) in zip(
+            self._model.copula_parameter_names(), self._model.copulas, strict=True
+        ):
+            delta = float(estimates[param])
+            delta_se = float(errors[param])
+            tau, slope = jax.value_and_grad(family.kendall_tau)(jnp.asarray(delta))
+            rows.append(
+                {
+                    "testlet": name,
+                    "copula": family.name,
+                    "items": ", ".join(items),
+                    "delta": delta,
+                    "delta_se": delta_se,
+                    "kendall_tau": float(tau),
+                    "kendall_tau_se": abs(float(slope)) * delta_se,
+                }
+            )
+        return pd.DataFrame(rows)
+
+    @property
     def latent_weights(self) -> pd.DataFrame | None:
         """Per-group EH weights ``(group, node, weight)``, or ``None`` for ``Normal`` models."""
         if not self._model.is_empirical_histogram:
@@ -736,6 +773,8 @@ class FitResult:
                 "multimodal, so the posterior mode need not be unique); use method='EAP', 'ML', "
                 "'WLE', or 'PV'."
             )
+        if method != "EAP":
+            self._model.require_no_copulas(f"method={method!r}")
         if method == "EAPsum" and self._model.has_latent_regression:
             raise SpecificationError(
                 "method='EAPsum' is not available for latent-regression models: the summed-score "
@@ -938,6 +977,7 @@ class FitResult:
         """
         check_x64()
         self._require_no_latent_regression("item_fit()")
+        self._model.require_no_copulas("item_fit()")
         self._require_unweighted("item_fit()")
         stats = _check_statistics(statistics, _ITEM_FIT_STATISTICS, "item_fit()")
         table = None
@@ -1104,6 +1144,7 @@ class FitResult:
         """
         check_x64()
         self._require_no_latent_regression("person_fit()")
+        self._model.require_no_copulas("person_fit()")
         stats = _check_statistics(statistics, _PERSON_FIT_STATISTICS, "person_fit()")
         if "lz_star" in stats and method not in _LZ_STAR_CORRECTION:
             raise SpecificationError(
@@ -1343,6 +1384,7 @@ class FitResult:
 
         check_x64()
         self._require_no_latent_regression("local_dependence()")
+        self._model.require_no_copulas("local_dependence()")
         self._require_unweighted("local_dependence()")
         model = self._model
         y = coerce_responses(data, model, item_names=item_names)
@@ -1452,6 +1494,7 @@ class FitResult:
         distribution and :math:`p`-value (Efron & Tibshirani, 1993; Tollenaar & Mooijaart,
         2003). ``statistic(fit, data)`` gets each replicate's fit and responses.
         """
+        self._model.require_no_copulas("bootstrap()")
         from flexpyirt.bootstrap import bootstrap
 
         return bootstrap(
@@ -1564,6 +1607,7 @@ class FitResult:
             For unknown parameters, an invalid ``level``, data that are not the fitting data, an
             ``EmpiricalHistogram`` latent distribution or sampling weights.
         """
+        self._model.require_no_copulas("profile_ci()")
         from flexpyirt.inference import profile_ci
 
         return profile_ci(
@@ -1618,6 +1662,7 @@ class FitResult:
             Unknown names, a parameter that is already free on its own, data that are not the
             fitting data, an ``EmpiricalHistogram`` latent distribution or sampling weights.
         """
+        self._model.require_no_copulas("lagrange()")
         from flexpyirt.lagrange import lagrange
 
         return lagrange(self, data, free, group=group, item_names=item_names, p_adjust=p_adjust)
@@ -1707,6 +1752,7 @@ class FitResult:
 
         check_x64()
         self._require_no_latent_regression("jsi()")
+        self._model.require_no_copulas("jsi()")
         self._require_unweighted("jsi()")
         model = self._model
         if (
@@ -1920,6 +1966,7 @@ class FitResult:
         """
         check_x64()
         self._require_no_latent_regression("m2()")
+        self._model.require_no_copulas("m2()")
         self._require_unweighted("m2()")
         model = self._model
         if model.is_reduced:
@@ -2224,6 +2271,17 @@ class FitResult:
                 latent_str,
             ]
         )
+        copulas = self.copulas
+        if copulas is not None:
+            copula_title = "Testlet copulas"
+            lines.extend(
+                [
+                    "",
+                    copula_title,
+                    "-" * len(copula_title),
+                    copulas.to_string(index=False, float_format=_fmt, na_rep="NaN"),
+                ]
+            )
         if self.latent_weights is not None:
             weights_str = self.latent_weights.to_string(
                 index=False, float_format=_fmt, na_rep="NaN"
@@ -2352,6 +2410,7 @@ class FitResult:
         SpecificationError
             If ``indent`` is invalid or the result contains an unregistered model/prior type.
         """
+        self._model.require_no_copulas("to_json()")
         if self._item_design is not None:
             raise SpecificationError(
                 "to_json() does not support fits with an item design yet (DESIGN.md §39)."

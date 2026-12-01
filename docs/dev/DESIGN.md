@@ -5012,8 +5012,10 @@ res.copulas  # DataFrame: testlet, copula, delta, delta_se, kendall_tau, kendall
 ```
 - The copula classes live in a new module `flexpyirt.copulas` (frozen dataclasses with a pure
   function `cdf(u, delta)`).
-- Parameter-table rows: `item = "__copula__"`, `param = "delta_<testlet>"`. Value, fixing, bounds
-  and prior are edited like any other row.
+- Parameter-table rows: `item = "__latent__"`, `param = "delta_<testlet>"`, `model` the name of the
+  copula (`"frank"`, ...). Existing code splits the table as "every row that is not `__latent__` is
+  an item", so no new reserved name (`__copula__`) is introduced. Value, fixing and bounds are
+  edited like any other row. Priors are not supported (as for the latent-distribution rows).
 - Not supported (`SpecificationError`; lifted stage by stage): multiple groups, `with_factors` /
   `with_bifactor` / `with_two_tier`, latent distributions other than `Normal`, latent regression,
   item designs, `equal_across_items` that includes a testlet item, JSON.
@@ -5038,8 +5040,10 @@ A testlet is treated as one pseudo-item whose cells are the $\prod_jK_j$ joint r
    $\bar r_{g,c,u,q}=\sum_pc_ph_{pq}\mathbf 1[u_c(p)=u]$.
 
 The number of cells is bounded (default $\prod_jK_j\le4096$: 12 binary items). `BoundaryMixture`
-has a closed form and no bound (computed per sub-pattern). New pytree `CopulaBlock`
-(`CompiledProblem.copulas`; static shapes per testlet).
+takes the same path with the same bound for now (using its closed form per sub-pattern to lift the
+bound is a later stage). A testlet without missing responses uses every cell as a sub-pattern
+($\mathbf M_c=\mathbf I$; a shape that depends on the model only). New pytree `CopulaBlock`
+(`CompiledProblem.copulas`; static shapes per testlet) and `ExpectedCounts.c`.
 
 ### 40.5 M-step, standard errors and scoring of model A
 
@@ -5050,14 +5054,15 @@ has a closed form and no bound (computed per sub-pattern). New pytree `CopulaBlo
 - **Standard errors.** `"hessian"` is the Hessian of the marginal log-likelihood. `"oakes"` takes
   the total-derivative path (`_information_oakes_total`, §17.1), not the structured cross term
   (§15.20).
-- **Scoring.** EAP / MAP / PV use the same log joint. Responses inside a testlet are not
-  independent information, so the SEs are larger than under local independence.
+- **Scoring.** EAP uses the same log joint. Responses inside a testlet are not independent
+  information, so the SEs are larger than under local independence. MAP / ML / WLE / PV / EAPsum
+  use per-item computations and are not supported (they raise).
 - **Identification.** $\delta_c$ comes from the within-testlet association that $\theta$ does not
   explain. A model with every item in one testlet is an `IdentificationError` (dependence and
   latent variance cannot be separated).
 - **Tests.** For the likelihood-ratio test against independence (no `with_copula`), $\delta$ is on
   the boundary and the null distribution is not $\chi^2_1$ (for one testlet,
-  $\tfrac12\chi^2_0+\tfrac12\chi^2_1$). `compare_fits()` warns.
+  $\tfrac12\chi^2_0+\tfrac12\chi^2_1$). The warning in `compare_fits()` is not implemented yet.
 
 ### 40.6 Downstream features not available for model A
 
@@ -5137,6 +5142,24 @@ existing quadrature grid.
   through the `gsl` package, which the development machine lacks. Instead the Frank and
   Cook–Johnson values are compared with the defining formulas in 60-digit `decimal` arithmetic
   ($\delta$ from the lower to the upper bound, $10^{-11}$ relative).
+- **Result of stages 2–4 (2026-12-01).** `Model.with_copula()`, `CopulaBlock`, the log-likelihood,
+  E-step and joint Newton per testlet, Oakes / Hessian SEs, EAP, `FitResult.copulas` (single group,
+  one factor, `Normal`). `tests/test_copula_fit.py` (8 binary items, testlets of 3 and 2 items,
+  $N=1500$, with and without 8% MCAR): the log-likelihood agrees with a row-by-row direct
+  computation to $10^{-11}$ relative, the gradient of $Q$ with the gradient of the marginal
+  log-likelihood to $10^{-8}$ (Fisher's identity), EM is monotone, Oakes and Hessian SEs agree to
+  $10^{-6}$ relative and with SEs from central differences of the gradient to $10^{-4}$. The three
+  families recover the true $\delta$ within 3.5 SEs, and with $\delta$ fixed at its lower bound
+  the fit is the independence model (log-likelihood within 0.05). `BoundaryMixture` converged with
+  Newton as it is (no golden-section search for $\delta$ was needed).
+- **Result of stage 5 (V68 (c), 2026-12-01).** Simulated data: 8 binary items, $N=2000$, testlets
+  of 3 and 2 items. sirt: `rasch.copula2(theta.k = seq(-6, 6, len = 61), glob.conv = conv1 =
+  dev.crit = 1e-9, numdiff.parm = 1e-5)`, six cases (three families, with $a=1$ fixed and with a
+  slope per item). flexpyirt: `BAEM(tol=1e-10)`. The log-likelihoods differ by at most
+  $8\times10^{-12}$ and $a$, $d=-ab$ and $\delta$ by at most $6\times10^{-9}$ (tolerances:
+  $10^{-8}$ for the log-likelihood, $10^{-6}$ for the estimates). With tight convergence criteria
+  sirt's numerical-derivative Newton reaches the same point, so the "loose agreement" expected at
+  first was not needed.
 
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.

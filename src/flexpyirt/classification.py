@@ -360,6 +360,7 @@ def classification_accuracy(
     """
     check_x64()
     _require_unidimensional(res, "classification_accuracy()")
+    res._model.require_no_copulas("classification_accuracy()")
     if method not in get_args(ClassificationMethod):
         raise SpecificationError(
             f"Unknown method={method!r}; use one of {list(get_args(ClassificationMethod))}."

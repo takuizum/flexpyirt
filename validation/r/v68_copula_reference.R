@@ -54,6 +54,46 @@ for (type in names(deltas)) {
   )
 }
 
+# Part (c): end-to-end fits. 8 binary items, N = 2000, testlets q0-q2 and q4-q5; within a testlet,
+# with probability 0.35 a person's responses share one uniform number (a boundary mixture), so
+# no fitted family but "bound.mixt" is the generating one. rasch.copula2() on 61 nodes on [-6, 6]
+# (flexpyirt's default grid; sirt's weights are the normalized normal density), all convergence
+# criteria 1e-9. "rasch": a = 1 fixed (est.a = 0); "slopes": a slope per item (est.a = 1:I).
+# deviance = -2 log-likelihood.
+set.seed(68)
+n_fit <- 2000
+fit_cluster <- c(1, 1, 1, 0, 2, 2, 0, 0)
+fit_b <- c(-1.0, -0.3, 0.2, 0.6, 1.0, 0.0, -0.6, 0.4)
+fit_theta <- rnorm(n_fit)
+fit_p <- plogis(outer(fit_theta, fit_b, "-"))
+responses <- (matrix(runif(n_fit * 8), n_fit) < fit_p) * 1
+for (cc in 1:2) {
+  shared <- runif(n_fit)
+  copy <- runif(n_fit) < 0.35
+  for (j in which(fit_cluster == cc)) responses[copy, j] <- (shared[copy] < fit_p[copy, j]) * 1
+}
+colnames(responses) <- sprintf("q%d", 0:7)
+fit_nodes <- seq(-6, 6, length.out = 61)
+
+fits <- list()
+for (type in names(deltas)) {
+  for (variant in c("rasch", "slopes")) {
+    est_a <- if (variant == "rasch") rep(0, 8) else 1:8
+    sink(tempfile())
+    m <- suppressWarnings(rasch.copula2(
+      responses, itemcluster = fit_cluster, copula.type = type, progress = FALSE,
+      theta.k = fit_nodes, est.a = est_a, glob.conv = 1e-9, conv1 = 1e-9, dev.crit = 1e-9,
+      mmliter = 20000, numdiff.parm = 1e-5
+    ))
+    sink()
+    stopifnot(m$iter < 20000)
+    fits[[paste(type, variant, sep = "_")]] <- list(
+      copula_type = type, variant = variant, b = unname(m$item$b), a = unname(m$item$a),
+      delta = unname(m$summary.delta$delta), loglik = -m$deviance / 2, iterations = m$iter
+    )
+  }
+}
+
 res <- list(
   meta = list(case = "v68_copula",
               description = "V68: pattern likelihoods under residual-dependence copulas, sirt",
@@ -61,7 +101,9 @@ res <- list(
               mirt_sha = mirt_commit_sha(), sirt_version = as.character(packageVersion("sirt")),
               converged = TRUE),
   items = colnames(patterns), itemcluster = itemcluster, theta = theta,
-  patterns = unname(patterns), cases = cases
+  patterns = unname(patterns), cases = cases,
+  fit = list(items = colnames(responses), itemcluster = fit_cluster, nodes = range(fit_nodes),
+             quadpts = length(fit_nodes), responses = unname(responses), cases = fits)
 )
 path <- file.path(out_dir, "v68_copula.json")
 write_json(res, path, auto_unbox = TRUE, digits = NA, pretty = TRUE, na = "null")

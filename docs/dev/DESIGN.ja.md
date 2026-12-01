@@ -3813,7 +3813,9 @@ res = fit(spec, df)
 res.copulas  # DataFrame: testlet, copula, delta, delta_se, kendall_tau, kendall_tau_se
 ```
 - コピュラのクラスは新しいモジュール `flexpyirt.copulas`（不変の dataclass。`log_cdf` ではなく `cdf(u, delta)` の純粋関数を持つ）。
-- パラメタ表の行: `item = "__copula__"`、`param = "delta_<testlet>"`。値・固定・範囲・事前分布は他の行と同じに編集できる。
+- パラメタ表の行: `item = "__latent__"`、`param = "delta_<testlet>"`、`model` はコピュラの名前（`"frank"` など）。
+  既存のコードは「`__latent__` 以外の行は項目」として表を分けているので、新しい予約名（`__copula__`）は作らない。
+  値・固定・範囲は他の行と同じに編集できる。事前分布は未対応（潜在分布の行と同じ扱い）。
 - 未対応（`SpecificationError`。段階ごとに外す）: 多母集団、`with_factors` / `with_bifactor` / `with_two_tier`、
   `Normal` 以外の潜在分布、潜在回帰、項目デザイン、テストレットの項目を含む `equal_across_items`、JSON 保存。
 
@@ -3830,8 +3832,10 @@ res.copulas  # DataFrame: testlet, copula, delta, delta_se, kendall_tau, kendall
    既存の E-step は変わらない（`complete` フラグは立たない）。
 4. 期待度数は部分パターンごとの $\bar r_{g,c,u,q}=\sum_pc_ph_{pq}\mathbf 1[u_c(p)=u]$。
 
-セル数に上限を置く（既定 $\prod_jK_j\le4096$。2 値で 12 項目）。`BoundaryMixture` は閉じた式なので上限なし
-（部分パターンごとに直接計算する）。新しい pytree `CopulaBlock`（`CompiledProblem.copulas`、静的な形はテストレットごと）。
+セル数に上限を置く（既定 $\prod_jK_j\le4096$。2 値で 12 項目）。`BoundaryMixture` も今は同じ経路で同じ上限
+（閉じた式を部分パターンごとに使って上限を外すのは後の段階）。欠測のないテストレットは全セルを部分パターンにする
+（$\mathbf M_c=\mathbf I$。形がモデルだけで決まる）。新しい pytree `CopulaBlock`（`CompiledProblem.copulas`、静的な形は
+テストレットごと）と `ExpectedCounts.c`。
 
 ### 40.5 A の M-step、標準誤差、スコアリング
 
@@ -3840,12 +3844,12 @@ res.copulas  # DataFrame: testlet, copula, delta, delta_se, kendall_tau, kendall
   解く。`CoupledBlock`（§16.1）と同じ形で、所属項目は family の項目ごとの Newton から外す。
 - **標準誤差。** `"hessian"` は周辺対数尤度の Hessian。`"oakes"` は全微分の経路（`_information_oakes_total`、§17.1）。
   構造化した交差項（§15.20）は使わない。
-- **スコアリング。** EAP / MAP / PV は同じ対数同時確率を使う。テストレットの中の反応は独立な情報ではないので、
-  SE は局所独立のモデルより大きくなる。
+- **スコアリング。** EAP は同じ対数同時確率を使う。テストレットの中の反応は独立な情報ではないので、
+  SE は局所独立のモデルより大きくなる。MAP / ML / WLE / PV / EAPsum は項目ごとの計算を使うので未対応（エラー）。
 - **識別性。** $\delta_c$ は、$\theta$ で説明されないテストレット内の連関から決まる。全項目が 1 つのテストレットに入る
   モデルは `IdentificationError`（依存と潜在分散を分けられない）。
 - **検定。** 独立（`with_copula` なし）との尤度比検定は、$\delta$ が境界にあるので帰無分布が $\chi^2_1$ ではない
-  （1 テストレットなら $\tfrac12\chi^2_0+\tfrac12\chi^2_1$）。`compare_fits()` は警告を出す。
+  （1 テストレットなら $\tfrac12\chi^2_0+\tfrac12\chi^2_1$）。`compare_fits()` の警告は未実装。
 
 ### 40.6 A で使えない下流の機能
 
@@ -3904,6 +3908,18 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
   `m$item$b` で計算すると 0.1 ずれる。(a) の `copula::pCopula` は未実施: R の `copula` は `gsl` パッケージ経由で
   システムの GSL を要し、開発機にない。代わりに、Frank と Cook–Johnson の値を 60 桁の `decimal` で計算した定義式と
   比べた（$\delta$ は下限から上限まで、相対 $10^{-11}$）。
+- **段階 2〜4 の結果（2026-12-01）。** `Model.with_copula()`、`CopulaBlock`、対数尤度・E-step・テストレットごとの同時
+  Newton、Oakes / Hessian の SE、EAP、`FitResult.copulas`（単一群・1 因子・`Normal`）。`tests/test_copula_fit.py`
+  （2 値 8 項目、テストレット 3 項目と 2 項目、$N=1500$、8% の MCAR あり・なし）: 対数尤度は行ごとの直接計算と相対
+  $10^{-11}$、$Q$ の勾配は周辺対数尤度の勾配と $10^{-8}$（Fisher の恒等式）、EM は単調、Oakes と Hessian の SE は相対
+  $10^{-6}$、勾配の中心差分から作った SE と $10^{-4}$ で一致。3 族とも真の $\delta$ を 3.5 SE 以内で回復し、$\delta$ を
+  下限に固定すると独立モデルに一致する（対数尤度 0.05 以内）。`BoundaryMixture` も Newton のままで収束した
+  （$\delta$ の黄金分割探索は要らなかった）。
+- **段階 5 の結果（V68 (c)、2026-12-01）。** 2 値 8 項目、$N=2000$、テストレット 3 項目と 2 項目のシミュレーション。sirt は
+  `rasch.copula2(theta.k = seq(-6, 6, len = 61), glob.conv = conv1 = dev.crit = 1e-9, numdiff.parm = 1e-5)`、3 族 ×
+  （$a=1$ に固定、項目ごとの傾き）の 6 ケース。flexpyirt は `BAEM(tol=1e-10)`。対数尤度の差は $8\times10^{-12}$ 以下、
+  $a$・$d=-ab$・$\delta$ の差は $6\times10^{-9}$ 以下（許容誤差は対数尤度 $10^{-8}$、推定値 $10^{-6}$）。収束基準を
+  締めれば sirt の数値微分の Newton も同じ点に着くので、当初想定した「緩い一致」は要らなかった。
 
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
