@@ -2005,7 +2005,6 @@ class FitResult:
         """
         check_x64()
         self._require_no_latent_regression("m2()")
-        self._model.require_no_copulas("m2()")
         self._require_unweighted("m2()")
         model = self._model
         if model.is_reduced:

@@ -387,3 +387,49 @@ def test_person_fit_and_residual_item_fit() -> None:
     persons = res.person_fit(data)
     assert np.isfinite(persons["lz"]).mean() > 0.95
     assert abs(float(persons["lz"].mean())) < 0.5
+
+
+def test_m2_margins_and_covariance_match_the_enumeration() -> None:
+    """The mean and covariance of the M2 margins from all 2^8 patterns; then the statistic."""
+    from flexpyirt import _m2
+
+    res = _fit()
+    data = _data("frank")
+    spec = Model.uniform(TwoPL(), items=ITEMS).with_copula(testlets=TESTLETS, copula=Frank())
+    y = data.to_numpy().astype(int)
+    prep = prepare(spec, data, group=None, item_names=None, table=None)
+    comp = compile_problem(spec, prep.y, prep.group, res.parameters, Quadrature())
+    prob, eta = comp.problem, jnp.asarray(res._eta)
+
+    theta = np.asarray(Quadrature().grid(1))[:, 0]
+    weights = np.exp(-0.5 * theta**2)
+    weights /= weights.sum()
+    patterns = np.array(list(itertools.product((0.0, 1.0), repeat=8)))
+    mass = _likelihood(res, patterns, theta) @ weights
+    ii, jj = _m2._pairs(8)
+    statistics = np.column_stack([patterns, patterns[:, ii] * patterns[:, jj]])  # (256, 36)
+    mean = mass @ statistics
+    covariance = (statistics * mass[:, None]).T @ statistics - np.outer(mean, mean)
+
+    margins = np.asarray(_m2.model_margins(prob, eta))
+    np.testing.assert_allclose(margins, mean, atol=1e-12)
+    m1, m2 = (np.asarray(a, dtype=float) for a in _m2.conditional_moments(prob, eta))
+    w = np.exp(np.asarray(_core._latent_log_weights(prob, eta))[0])
+    tables = _core._copula_cell_tables(prob, eta, _core._item_log_probs(prob, eta))
+    testlets = [
+        (np.asarray(block.member_columns), np.asarray(tab[0], dtype=float))
+        for block, tab in zip(prob.copulas, tables, strict=True)
+    ]
+    plain = _m2._xi(m1, m2, w, margins)
+    xi = _m2._xi_with_testlets(plain, m1, m2, w, margins, testlets)
+    np.testing.assert_allclose(xi, covariance, atol=1e-12)
+    assert np.max(np.abs(plain - covariance)) > 1e-3  # local independence is not enough
+
+    result = res.m2(data)
+    jacobian = np.asarray(jax.jacfwd(lambda e: _m2.model_margins(prob, e))(eta))
+    complement = np.linalg.svd(jacobian, full_matrices=True)[0][:, jacobian.shape[1] :]
+    residual = np.concatenate([y.mean(axis=0), (y[:, ii] * y[:, jj]).mean(axis=0)]) - mean
+    projected = complement.T @ residual
+    want = len(y) * projected @ np.linalg.solve(complement.T @ covariance @ complement, projected)
+    np.testing.assert_allclose(result["m2"].to_numpy(dtype=float)[0], want, rtol=1e-8)
+    assert int(result["df"].to_numpy()[0]) == 36 - res.n_params
