@@ -2353,6 +2353,12 @@ class FitResult:
             else ""
         )
         items_html = _frame_to_html_table(self.items, digits=digits)
+        copulas = self.copulas
+        copulas_section = (
+            f"<h4>Testlet copulas</h4>{_frame_to_html_table(copulas, digits=digits)}"
+            if copulas is not None
+            else ""
+        )
         return (
             f"{_HTML_STYLE}"
             '<div class="flexpyirt-result">'
@@ -2361,6 +2367,7 @@ class FitResult:
             f"{note_html}"
             f"<h4>{html.escape(latent_heading)}</h4>"
             f"{latent_html}"
+            f"{copulas_section}"
             f"{weights_section}"
             "<h4>Item parameters</h4>"
             f"{items_html}"

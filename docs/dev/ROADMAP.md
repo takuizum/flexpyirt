@@ -234,8 +234,8 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
 - [ ] Residual-dependence copulas (DESIGN §40.1–40.7): `Model.with_copula()`, `flexpyirt.copulas`
   (`Frank`, `CookJohnson`, `BoundaryMixture`), `FitResult.copulas`. Starts with a single group, one
   factor, a `Normal` latent distribution and binary items. Hessian / Oakes SEs, EAP / MAP. Downstream
-  features that assume local independence raise. V68 against sirt's `rasch.copula2()` and the R
-  `copula` package. Check when V68 passes in the nightly CI. Next stages: polytomous items,
+  features that assume local independence raise. V68 against sirt's `rasch.copula2()` (the
+  comparison with the R `copula` package is not done; DESIGN §40.9). Check when V68 passes in the nightly CI. Next stages: polytomous items,
   `GumbelHougaard`, multiple groups, JSON, downstream features.
 - [ ] Factor-copula item model (DESIGN §40.8): an item kernel linked to the latent variable by a
   bivariate normal, Frank, Gumbel or survival Gumbel copula. One factor. Whether it is built in is

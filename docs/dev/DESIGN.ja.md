@@ -3759,7 +3759,7 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
    - **単位デザイン。** $\mathbf Q=\mathbf I$ は構造化しない Rasch の推定と一致する（対数尤度 $5\times10^{-12}$、
      推定値 $4\times10^{-9}$、SE $3\times10^{-11}$）。
 
-## 40. コピュラ IRT: 残差依存コピュラと因子コピュラ（設計。未実装）
+## 40. コピュラ IRT: 残差依存コピュラと因子コピュラ
 
 コピュラを使うモデルを 2 つ入れる。互いに独立で、別のブランチで実装する。
 
@@ -3783,6 +3783,8 @@ C_c\big(F_1(y_1-s_1\mid\theta),\dots,F_m(y_m-s_m\mid\theta);\delta_c\big).$$
   （2 値では $F_j(0)=1-P_j$）。非対称なコピュラ（Cook–Johnson）ではこの向きで結果が変わる。
 - 欠測のある項目は $F_j=1$ と置く。これは同時確率の表をその軸で足し上げることと同じ。
 - テストレットに入らない項目は §4.2 のまま。項目が入れるテストレットは高々 1 つ、テストレットは 2 項目以上。
+- 名義項目（`Nominal`、$K>2$）はテストレットに入れられない（`SpecificationError`）。コピュラは累積確率に当てるので、
+  カテゴリの順序が要る。順序のないカテゴリでは、符号化の順で尤度が変わってしまう。
 
 ### 40.2 コピュラの族
 
@@ -3812,7 +3814,7 @@ spec = Model.uniform(TwoPL(), items=df.columns).with_copula(
 res = fit(spec, df)
 res.copulas  # DataFrame: testlet, copula, delta, delta_se, kendall_tau, kendall_tau_se
 ```
-- コピュラのクラスは新しいモジュール `flexpyirt.copulas`（不変の dataclass。`log_cdf` ではなく `cdf(u, delta)` の純粋関数を持つ）。
+- コピュラのクラスは新しいモジュール `flexpyirt.copulas`（不変の dataclass。`cdf(u, delta)` の純粋関数を持つ）。
 - パラメタ表の行: `item = "__latent__"`、`param = "delta_<testlet>"`、`model` はコピュラの名前（`"frank"` など）。
   既存のコードは「`__latent__` 以外の行は項目」として表を分けているので、新しい予約名（`__copula__`）は作らない。
   値・固定・範囲は他の行と同じに編集できる。事前分布は未対応（潜在分布の行と同じ扱い）。
@@ -3823,7 +3825,8 @@ res.copulas  # DataFrame: testlet, copula, delta, delta_se, kendall_tau, kendall
 
 テストレットを、セルが同時反応 $\prod_jK_j$ 個の 1 つの擬似項目として扱う。
 
-1. 節点ごとに、累積確率の直積格子 $\prod_j(K_j+1)$ 上で $C_c$ を評価し（どれかの引数が 0 なら 0）、各軸の 1 階差分で
+1. 節点ごとに、累積確率 $F_j(0),\dots,F_j(K_j-1)=1$ の直積格子 $\prod_jK_j$ 上で $C_c$ を評価し、各軸の先頭に 0 の層を
+   足して（引数が $F_j(-1)=0$ ならコピュラは 0）、各軸の 1 階差分で
    全セルの確率表 $\pi_{c}(\theta_q)$（`(Q, cells)`）を一度に得る。差分は桁落ちで負になりうるので、小さい正の値で切る。
 2. コンパイル時に、テストレット $c$ の観測された部分パターン（欠測を含む）をユニーク化し、0/1 の接続行列
    $\mathbf M_c$（`(U_c, cells)`。欠測の軸は全カテゴリに 1）とパターンから部分パターンへの添字を作る。
@@ -3854,7 +3857,8 @@ res.copulas  # DataFrame: testlet, copula, delta, delta_se, kendall_tau, kendall
 ### 40.6 A で使えない下流の機能
 
 局所独立を仮定するものは、対応するまで `SpecificationError`: S-X2、M2、局所依存 / JSI、情報関数と信頼性、合計得点分布と
-それを使う等化・分類、シミュレーションとパラメトリックなブートストラップ、DIF、`project()`。対応するときは、
+それを使う等化・分類、シミュレーション、ブートストラップ、モデルに基づく平行分析、プロファイル尤度区間、
+Lagrange 乗数検定、EAP 以外のスコア、JSON、`project()`。対応するときは、
 テストレットのセル確率表を 1 つの多値項目として渡す（Lord–Wingersky の畳み込み、シミュレーション）。
 `link()` と共通項目の点検は周辺のパラメタだけを使うので、そのまま使える。
 

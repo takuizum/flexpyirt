@@ -168,7 +168,8 @@
   夜間の CI で V67 が通ったらチェックを付ける。
 - [ ] 残差依存コピュラ（DESIGN §40.1〜40.7）: `Model.with_copula()`、`flexpyirt.copulas`（`Frank`、`CookJohnson`、
   `BoundaryMixture`）、`FitResult.copulas`。単一群・1 因子・`Normal` の潜在分布・2 値項目から始める。Hessian / Oakes の SE、
-  EAP / MAP。局所独立を仮定する下流の機能はエラー。V68 で sirt の `rasch.copula2()` と R の `copula` パッケージに照合。
+  EAP / MAP。局所独立を仮定する下流の機能はエラー。V68 で sirt の `rasch.copula2()` に照合（R の `copula` パッケージとの
+  比較は未実施。DESIGN §40.9）。
   夜間の CI で V68 が通ったらチェックを付ける。次の段階: 多値項目、`GumbelHougaard`、多母集団、JSON、下流の機能。
 - [ ] 因子コピュラの項目モデル（DESIGN §40.8）: 2 変量正規・Frank・Gumbel・生存 Gumbel のコピュラで潜在変数と結ぶ
   項目カーネル。1 因子。組み込みにするかはオーナーが決める。V69 で FactorCopula の `mle1factor()` と照合。夜間の CI で
