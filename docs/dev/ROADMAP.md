@@ -231,6 +231,16 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
 - [ ] Item designs (#184, DESIGN §39): `Model.with_item_design()` (LLTM for Rasch intercepts, 2PL
   intercepts or slopes), `FitResult.item_design`. Single group, one factor; JSON later. V67 against
   TAM (SEs through a numerical Hessian; TAM's differ). Check when V67 passes in the nightly CI.
+- [ ] Residual-dependence copulas (DESIGN §40.1–40.7): `Model.with_copula()`, `flexpyirt.copulas`
+  (`Frank`, `CookJohnson`, `BoundaryMixture`), `FitResult.copulas`. Starts with a single group, one
+  factor, a `Normal` latent distribution and binary items. Hessian / Oakes SEs, EAP / MAP. Downstream
+  features that assume local independence raise. V68 against sirt's `rasch.copula2()` and the R
+  `copula` package. Check when V68 passes in the nightly CI. Next stages: polytomous items,
+  `GumbelHougaard`, multiple groups, JSON, downstream features.
+- [ ] Factor-copula item model (DESIGN §40.8): an item kernel linked to the latent variable by a
+  bivariate normal, Frank, Gumbel or survival Gumbel copula. One factor. Whether it is built in is
+  the owner's decision. V69 against FactorCopula's `mle1factor()`. Check when V69 passes in the
+  nightly CI. Next stages: two factors, $t_\nu$.
 - [ ] Projective IRT (`project()`): a unidimensional model on one factor of a bifactor, two-tier or
   confirmatory fit by MML-PIRT (Chalmers, Falk & Reise, 2026; 2PL and GRM items; Oakes, complete and
   Hessian SEs) or the closed forms of Ip (2010) and Stucky et al. (2013) with delta-method SEs.

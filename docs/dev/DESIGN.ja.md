@@ -3759,6 +3759,144 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
    - **単位デザイン。** $\mathbf Q=\mathbf I$ は構造化しない Rasch の推定と一致する（対数尤度 $5\times10^{-12}$、
      推定値 $4\times10^{-9}$、SE $3\times10^{-11}$）。
 
+## 40. コピュラ IRT: 残差依存コピュラと因子コピュラ（設計。未実装）
+
+コピュラを使うモデルを 2 つ入れる。互いに独立で、別のブランチで実装する。
+
+- **A. 残差依存コピュラ**（Braeken, Tuerlinckx & De Boeck, 2007; Braeken, 2011）。周辺の項目反応関数は変えず、
+  テストレット内の局所依存を $\theta$ を与えたときのコピュラで表す。コアに新しいブロックが要る（§40.1〜40.7）。
+- **B. 因子コピュラ**（Nikoloulopoulos & Joe, 2015）。局所独立はそのまま、項目と潜在変数を結ぶ関数をコピュラの
+  条件付き分布に置き換える。新しい項目カーネルだけで、コアは変えない（§40.8）。
+
+### 40.1 A のモデル
+
+テストレット $c$ は項目 $j=1..m$（カテゴリ数 $K_j$）を持つ。$F_j(k\mid\theta)=\sum_{l\le k}P_{jl}(\theta)$、
+$F_j(-1)=0$、$F_j(K_j-1)=1$ とおき、$m$ 次元のコピュラ $C_c(\cdot;\delta_c)$ で
+$$P(\mathbf Y_c\le\mathbf y\mid\theta)=C_c\big(F_1(y_1\mid\theta),\dots,F_m(y_m\mid\theta);\delta_c\big)$$
+と定める。同時確率は長方形の確率（各軸の 1 階差分）:
+$$P(\mathbf Y_c=\mathbf y\mid\theta)=\sum_{\mathbf s\in\{0,1\}^m}(-1)^{|\mathbf s|}\,
+C_c\big(F_1(y_1-s_1\mid\theta),\dots,F_m(y_m-s_m\mid\theta);\delta_c\big).$$
+- 周辺は $P_{jk}(\theta)$ のまま（$u_i=1$ でコピュラは 1 次元低いコピュラになる）。項目パラメタの意味は局所独立の
+  モデルと同じで、リンキングにそのまま使える。
+- 離散の周辺ではコピュラは一意でないが、モデル（同時確率）は一意に決まる。
+- コピュラは累積確率 $F_j$（$y\le k$ の向き）に当てる。sirt の `rasch.copula2` と同じ向き
+  （2 値では $F_j(0)=1-P_j$）。非対称なコピュラ（Cook–Johnson）ではこの向きで結果が変わる。
+- 欠測のある項目は $F_j=1$ と置く。これは同時確率の表をその軸で足し上げることと同じ。
+- テストレットに入らない項目は §4.2 のまま。項目が入れるテストレットは高々 1 つ、テストレットは 2 項目以上。
+
+### 40.2 コピュラの族
+
+| クラス | $C(u_1..u_m;\delta)$ | 範囲 | 独立 |
+|---|---|---|---|
+| `Frank` | $-\frac1\delta\log\Big(1+\frac{\prod_i(e^{-\delta u_i}-1)}{(e^{-\delta}-1)^{m-1}}\Big)$ | $\delta>0$ | $\delta\to0$ |
+| `CookJohnson` | $\big(\sum_iu_i^{-\delta}-m+1\big)^{-1/\delta}$ | $\delta>0$ | $\delta\to0$ |
+| `BoundaryMixture` | $(1-\delta)\prod_iu_i+\delta\min_iu_i$ | $0\le\delta\le1$ | $\delta=0$ |
+| `GumbelHougaard`（後の段階） | $\exp\{-(\sum_i(-\log u_i)^\delta)^{1/\delta}\}$ | $\delta\ge1$ | $\delta=1$ |
+
+- $m\ge3$ の Frank は $\delta>0$ でしかコピュラにならない。$m=2$ でも正の依存に限る（sirt と同じ）。
+- `Frank` は `expm1` / `log1p` で計算する。$\delta$ の下限は小さい正の値（既定 $10^{-4}$）にして $0/0$ を避ける。
+- `BoundaryMixture`（Braeken, 2011）の同時確率は閉じた式
+  $(1-\delta)\prod_jP_j(y_j)+\delta\,\big[\min_jF_j(y_j)-\max_jF_j(y_j-1)\big]_+$ で、$O(m)$。$\min$ / $\max$ は
+  滑らかでないので、自動微分は劣勾配になる。Newton が不安定なら、この族だけ $\delta_c$ を黄金分割探索にする
+  （実装時に測って決める）。
+- 表示用に Kendall の $\tau$ を出す（`CookJohnson` は $\delta/(\delta+2)$、`GumbelHougaard` は $1-1/\delta$、`Frank` は
+  Debye 関数。SE はデルタ法）。$m=2$ の連続な周辺での値で、離散データの $\tau$ ではないと docstring に書く。
+
+### 40.3 A の API
+
+```python
+spec = Model.uniform(TwoPL(), items=df.columns).with_copula(
+    testlets={"passage1": ["q01", "q02", "q03"], "passage2": ["q07", "q08"]},
+    copula=Frank(),  # または {"passage1": Frank(), "passage2": BoundaryMixture()}
+)
+res = fit(spec, df)
+res.copulas  # DataFrame: testlet, copula, delta, delta_se, kendall_tau, kendall_tau_se
+```
+- コピュラのクラスは新しいモジュール `flexpyirt.copulas`（不変の dataclass。`log_cdf` ではなく `cdf(u, delta)` の純粋関数を持つ）。
+- パラメタ表の行: `item = "__copula__"`、`param = "delta_<testlet>"`。値・固定・範囲・事前分布は他の行と同じに編集できる。
+- 未対応（`SpecificationError`。段階ごとに外す）: 多母集団、`with_factors` / `with_bifactor` / `with_two_tier`、
+  `Normal` 以外の潜在分布、潜在回帰、項目デザイン、テストレットの項目を含む `equal_across_items`、JSON 保存。
+
+### 40.4 A の E-step と期待度数
+
+テストレットを、セルが同時反応 $\prod_jK_j$ 個の 1 つの擬似項目として扱う。
+
+1. 節点ごとに、累積確率の直積格子 $\prod_j(K_j+1)$ 上で $C_c$ を評価し（どれかの引数が 0 なら 0）、各軸の 1 階差分で
+   全セルの確率表 $\pi_{c}(\theta_q)$（`(Q, cells)`）を一度に得る。差分は桁落ちで負になりうるので、小さい正の値で切る。
+2. コンパイル時に、テストレット $c$ の観測された部分パターン（欠測を含む）をユニーク化し、0/1 の接続行列
+   $\mathbf M_c$（`(U_c, cells)`。欠測の軸は全カテゴリに 1）とパターンから部分パターンへの添字を作る。
+   $\log P_c(u\mid\theta_q)=\log(\pi_c(\theta_q)\mathbf M_c^\top)_{u}$ をパターンへギャザーして $\ell_{pq}$ に足す。
+3. family 側の `y` では、テストレットの項目の列を欠測（`-1`）にする。family の対数確率と期待度数からその項目が落ち、
+   既存の E-step は変わらない（`complete` フラグは立たない）。
+4. 期待度数は部分パターンごとの $\bar r_{g,c,u,q}=\sum_pc_ph_{pq}\mathbf 1[u_c(p)=u]$。
+
+セル数に上限を置く（既定 $\prod_jK_j\le4096$。2 値で 12 項目）。`BoundaryMixture` は閉じた式なので上限なし
+（部分パターンごとに直接計算する）。新しい pytree `CopulaBlock`（`CompiledProblem.copulas`、静的な形はテストレットごと）。
+
+### 40.5 A の M-step、標準誤差、スコアリング
+
+- **M-step。** テストレットごとに、所属項目の自由パラメタと $\delta_c$ をまとめたベクトルについて
+  $\sum_{g,q,u}\bar r_{g,c,u,q}\log P_c(u\mid\theta_q)+\log\pi$ をマスク付き Newton（§4.3 の直線探索、§15.2 の範囲）で
+  解く。`CoupledBlock`（§16.1）と同じ形で、所属項目は family の項目ごとの Newton から外す。
+- **標準誤差。** `"hessian"` は周辺対数尤度の Hessian。`"oakes"` は全微分の経路（`_information_oakes_total`、§17.1）。
+  構造化した交差項（§15.20）は使わない。
+- **スコアリング。** EAP / MAP / PV は同じ対数同時確率を使う。テストレットの中の反応は独立な情報ではないので、
+  SE は局所独立のモデルより大きくなる。
+- **識別性。** $\delta_c$ は、$\theta$ で説明されないテストレット内の連関から決まる。全項目が 1 つのテストレットに入る
+  モデルは `IdentificationError`（依存と潜在分散を分けられない）。
+- **検定。** 独立（`with_copula` なし）との尤度比検定は、$\delta$ が境界にあるので帰無分布が $\chi^2_1$ ではない
+  （1 テストレットなら $\tfrac12\chi^2_0+\tfrac12\chi^2_1$）。`compare_fits()` は警告を出す。
+
+### 40.6 A で使えない下流の機能
+
+局所独立を仮定するものは、対応するまで `SpecificationError`: S-X2、M2、局所依存 / JSI、情報関数と信頼性、合計得点分布と
+それを使う等化・分類、シミュレーションとパラメトリックなブートストラップ、DIF、`project()`。対応するときは、
+テストレットのセル確率表を 1 つの多値項目として渡す（Lord–Wingersky の畳み込み、シミュレーション）。
+`link()` と共通項目の点検は周辺のパラメタだけを使うので、そのまま使える。
+
+### 40.7 A の段階
+
+1. コピュラの純粋関数とセル確率表（単体テスト、R の `copula::pCopula` と照合）。
+2. コンパイル（`CopulaBlock`）と対数尤度。固定したパラメタで総当たりの計算と比べる。
+3. M-step と EM（単一群、1 因子、`Normal`、`Frank` / `CookJohnson` / `BoundaryMixture`、2 値）。
+4. SE、スコアリング、`FitResult.copulas`。
+5. sirt との照合（V68）。
+6. 多値項目、`GumbelHougaard`、多母集団、JSON（`schema_version` を上げる）、下流の機能。
+
+### 40.8 B. 因子コピュラ
+
+**モデル**（Nikoloulopoulos & Joe, 2015）。$V\sim U(0,1)$ を潜在変数、$a_{jk}$ を項目 $j$ の周辺の累積確率
+（$0<a_{j0}<\dots<a_{j,K-2}<1$）、$C_j(\cdot,\cdot;\delta_j)$ を 2 変量のコピュラとして
+$$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v;\delta_j)}{\partial v},$$
+項目は $V$ を与えて独立。flexpyirt では $\theta\sim N(0,1)$、$v=\Phi(\theta)$ とし、既存の求積格子を使う。
+- **カーネル。** `CopulaLinked(n_categories, copula=...)`（名前は仮）。パラメタは正規尺度の閾値
+  $\tau_{jk}=\Phi^{-1}(a_{jk})$（昇順）と $\delta_j$。`log_prob` は条件付き分布の差分。E-step・M-step・SE・EAP は
+  §6 の契約どおり変更なしで動く。
+- **族。** 2 変量正規（$\rho$）、Frank、Gumbel、生存 Gumbel。2 変量正規は
+  $\Phi\big((\tau_{jk}-\rho\theta)/\sqrt{1-\rho^2}\big)$ で、正規オージャイブの GRM と同じ（単体テストで確かめる）。
+  $t_\nu$ と BB 族は後。
+- **識別性。** $\theta\to-\theta$ で Frank と 2 変量正規は $\delta\to-\delta$ になる。傾きと同じく正の初期値から始め、
+  符号は固定しない。Gumbel は正の依存のみ。
+- **周辺の意味。** $a_{jk}$ は母集団でのカテゴリの累積比率そのもの。FactorCopula は $a_{jk}$ を標本比率で先に固定して
+  $\delta$ だけを最尤推定する 2 段階推定を使う（実装時に確認）。flexpyirt の既定は同時最尤で、照合では閾値を同じ値に固定する。
+- **置き場所。** 組み込みの項目モデルにする（族が引数で、JSON の登録と照合テストが要るため）。ROADMAP の
+  「新しい項目モデルは本体に組み込まず」に対する例外なので、実装前にオーナーが決める。
+- **段階。** (1) 2 変量コピュラの条件付き分布（単体テスト: 数値微分、正規オージャイブとの一致）。(2) カーネルと推定。
+  (3) FactorCopula との照合（V69）。(4) 2 因子（$C_{j|V_1}$ の値に $C_{j|V_2;V_1}$ を重ねる）、$t_\nu$。
+
+### 40.9 照合（V68、V69）
+
+- **V68（A）。** (a) コピュラの値: R の `copula::pCopula`（Frank、Clayton、2〜4 次元）。(b) sirt の推定値・sirt の格子
+  （`theta.k` と正規化した正規密度の重み）での受験者ごとの尤度: `IRT.likelihood(rasch.copula2(...))`。
+  `copula.type = "bound.mixt" / "cook.johnson" / "frank"`、Rasch と `est.a` で傾きを推定した場合。sirt は負の差分を
+  $10^{-14}$ で切る。(c) 推定から通し: sirt は数値微分の Newton と緩い収束基準（`glob.conv = 1e-4`）なので、
+  flexpyirt の対数尤度が sirt 以上であることと、推定値の緩い一致を見る。許容誤差は測ってから決めて VALIDATION に書く。
+  (d) 単体テスト: 確率表の和が 1、周辺の一致、$\delta$ が下限のとき独立モデルと一致、SE と中心差分 Hessian、
+  パラメタ回復のシミュレーション。多値項目は R に参照がないので、(a) と総当たりで確かめる。
+- **V69（B）。** FactorCopula（CRAN 0.9.3）の `mle1factor()`: 2 変量正規・Frank・Gumbel、$K=2$ と $K=4$。閾値を
+  標本比率に固定して $\delta_j$ と対数尤度を比べる。FactorCopula は $(0,1)$ 上の Gauss–Legendre 求積を使うので、
+  同じ節点を渡せるなら渡し、渡せないなら両方の点数を増やして求積誤差を許容誤差に入れる。
+
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
@@ -3778,6 +3916,8 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 - Bock, R. D., & Mislevy, R. J. (1982). Adaptive EAP estimation of ability in a microcomputer environment. *Applied Psychological Measurement*, 6(4), 431–444.
 - Bollen, K. A. (1989). *Structural Equations with Latent Variables*. Wiley.
 - Bolt, D. M., Cohen, A. S., & Wollack, J. A. (2001). A mixture item response model for multiple-choice data. *Journal of Educational and Behavioral Statistics*, 26(4), 381–409.
+- Braeken, J. (2011). A boundary mixture approach to violations of conditional independence. *Psychometrika*, 76(1), 57–76.
+- Braeken, J., Tuerlinckx, F., & De Boeck, P. (2007). Copula functions for residual dependency. *Psychometrika*, 72(3), 393–411.
 - Braeken, J., & van Assen, M. A. L. M. (2017). An empirical Kaiser criterion. *Psychological Methods*, 22(3), 450–466.
 - Braun, H. I., & Holland, P. W. (1982). Observed-score test equating: A mathematical analysis of some ETS equating procedures. In P. W. Holland & D. B. Rubin (Eds.), *Test Equating* (pp. 9–49). Academic Press.
 - Cai, L. (2010). A two-tier full-information item factor analysis model with applications. *Psychometrika*, 75(4), 581–612.
@@ -3791,6 +3931,7 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 - Chen, W.-H., & Thissen, D. (1997). Local dependence indexes for item pairs using item response theory. *Journal of Educational and Behavioral Statistics*, 22(3), 265–289.
 - Christensen, K. B., Makransky, G., & Horton, M. (2017). Critical values for Yen's Q3: Identification of local dependence in the Rasch model using residual correlations. *Applied Psychological Measurement*, 41(3), 178–194.
 - Cohen, J. (1960). A coefficient of agreement for nominal scales. *Educational and Psychological Measurement*, 20(1), 37–46.
+- Cook, R. D., & Johnson, M. E. (1981). A family of distributions for modelling non-elliptically symmetric multivariate data. *JRSS B*, 43(2), 210–218.
 - von Davier, M. (2005). *A general diagnostic model applied to language testing data* (ETS Research Report RR-05-16). Educational Testing Service.
 - von Davier, M., Gonzalez, E., & Mislevy, R. J. (2009). What are plausible values and why are they useful? *IERI Monograph Series*, 2, 9–36.
 - Davison, A. C., & Hinkley, D. V. (1997). *Bootstrap Methods and Their Application*. Cambridge University Press.
@@ -3804,6 +3945,7 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 - Embretson, S. E. (1999). Generating items during testing: Psychometric issues and models. *Psychometrika*, 64(4), 407–433.
 - Firth, D. (1993). Bias reduction of maximum likelihood estimates. *Biometrika*, 80(1), 27–38.
 - Fischer, G. H. (1973). The linear logistic test model as an instrument in educational research. *Acta Psychologica*, 37(6), 359–374.
+- Frank, M. J. (1979). On the simultaneous associativity of $F(x, y)$ and $x + y - F(x, y)$. *Aequationes Mathematicae*, 19, 194–226.
 - Froelich, A. G., & Habing, B. (2008). Conditional covariance-based subtest selection for DIMTEST. *Applied Psychological Measurement*, 32(2), 138–155.
 - Garrido, L. E., Abad, F. J., & Ponsoda, V. (2013). A new look at Horn's parallel analysis with ordinal variables. *Psychological Methods*, 18(4), 454–474.
 - Genz, A. (2004). Numerical computation of rectangular bivariate and trivariate normal and t probabilities. *Statistics and Computing*, 14(3), 251–260.
@@ -3834,6 +3976,7 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 - Huynh, H., & Meyer, P. (2010). Use of robust z in detecting unstable items in item response theory models. *Practical Assessment, Research & Evaluation*, 15(2).
 - Ip, E. H. (2010). Empirically indistinguishable multidimensional IRT and locally dependent unidimensional item response models. *British Journal of Mathematical and Statistical Psychology*, 63(2), 395–416.
 - Jang, E. E., & Roussos, L. (2007). An investigation into the dimensionality of TOEFL using conditional covariance-based nonparametric approach. *Journal of Educational Measurement*, 44(1), 1–21.
+- Joe, H. (2014). *Dependence Modeling with Copulas*. Chapman & Hall/CRC.
 - Jodoin, M. G., & Gierl, M. J. (2001). Evaluating type I error and power rates using an effect size measure with the logistic regression procedure for DIF detection. *Applied Measurement in Education*, 14(4), 329–349.
 - Jöreskog, K. G. (1967). Some contributions to maximum likelihood factor analysis. *Psychometrika*, 32(4), 443–482.
 - Kim, S. (2006). A comparative study of IRT fixed parameter calibration methods. *Journal of Educational Measurement*, 43, 355–381.
@@ -3869,6 +4012,8 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 - Mislevy, R. J. (1991). Randomization-based inference about latent variables from complex samples. *Psychometrika*, 56(2), 177–196.
 - Muraki, E. (1992). A generalized partial credit model: Application of an EM algorithm. *Applied Psychological Measurement*, 16, 159–176.
 - Nandakumar, R., & Stout, W. (1993). Refinements of Stout's procedure for assessing latent trait unidimensionality. *Journal of Educational Statistics*, 18(1), 41–68.
+- Nelsen, R. B. (2006). *An Introduction to Copulas* (2nd ed.). Springer.
+- Nikoloulopoulos, A. K., & Joe, H. (2015). Factor copula models for item response data. *Psychometrika*, 80(1), 126–150.
 - O'Connor, B. P. (2000). SPSS and SAS programs for determining the number of components using parallel analysis and Velicer's MAP test. *Behavior Research Methods, Instruments, & Computers*, 32(3), 396–402.
 - Oakes, D. (1999). Direct calculation of the information matrix via the EM algorithm. *JRSS B*, 61, 479–482.
 - Oehlert, G. W. (1992). A note on the delta method. *The American Statistician*, 46(1), 27–29.
