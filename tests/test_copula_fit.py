@@ -29,6 +29,7 @@ from flexpyirt import (
     _core,
     compare_fits,
     fit,
+    simulate_responses,
 )
 from flexpyirt._compile import compile_problem, prepare
 from flexpyirt._copula import cell_probabilities
@@ -482,3 +483,35 @@ def test_json_round_trip() -> None:
     stored["schema_version"] = 13
     with pytest.raises(SpecificationError):
         FitResult.from_json(json.dumps(stored))
+
+
+@pytest.mark.slow
+def test_simulation_from_a_fit_reproduces_the_dependence() -> None:
+    """``simulate_responses`` draws each testlet from its cell table (DESIGN.md §40.6)."""
+    res = _fit("frank")
+    sim = simulate_responses(res, n_obs=6000, key=jax.random.PRNGKey(40))
+    again = simulate_responses(res, n_obs=6000, key=jax.random.PRNGKey(40))
+    pd.testing.assert_frame_equal(sim.responses, again.responses)
+    assert set(np.unique(sim.responses.to_numpy())) == {0, 1}
+    refit = fit(_spec("frank"), sim.responses.astype(float), method=BAEM(tol=1e-8, max_iter=2000))
+    truth, got = res.copulas, refit.copulas
+    assert truth is not None and got is not None
+    z = (got["delta"].to_numpy() - truth["delta"].to_numpy()) / got["delta_se"].to_numpy()
+    assert np.all(np.abs(z) < 3.5)
+    slopes = (refit.items["a"].to_numpy() - res.items["a"].to_numpy()) / refit.items[
+        "a_se"
+    ].to_numpy()
+    assert np.all(np.abs(slopes) < 4.0)
+    # The margins are those of the items: simulated proportions match the model's.
+    theta = np.asarray(Quadrature().grid(1))[:, 0]
+    weights = np.exp(-0.5 * theta**2)
+    weights /= weights.sum()
+    items = res.items.set_index("item")
+    expected = weights @ (
+        1 / (1 + np.exp(-(items["a"].to_numpy() * theta[:, None] + items["d"].to_numpy())))
+    )
+    np.testing.assert_allclose(sim.responses.mean().to_numpy(), expected, atol=0.03)
+    with pytest.raises(SpecificationError, match="testlet copulas"):
+        simulate_responses(
+            _spec("frank"), n_obs=10, key=jax.random.PRNGKey(0), parameters=res.items
+        )
