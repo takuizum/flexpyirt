@@ -21,6 +21,7 @@ random numbers; flexpyirt's take a JAX PRNG `key`.
 Apart from the first one or two, arguments of public functions are keyword-only (after `*`).
 
 - Fitting: [`fit`](#fit), [`FitResult`](#fitresult)
+- Plausible values: [`pool_plausible_values`](#pool_plausible_values), [`PooledEstimate`](#pooledestimate)
 - DIF: [`dif_screen`](#dif_screen), [`DIFScreenResult`](#difscreenresult), [`dif_effect_sizes`](#dif_effect_sizes) (and [`FitResult.dif`](#fitresultdif))
 - Scale linking: [`link`](#link), [`LinkResult`](#linkresult), [`screen_common_items`](#screen_common_items), [`CommonItemScreeningResult`](#commonitemscreeningresult), [`stack_screening_tables`](#stack_screening_tables)
 - Correlations (flexpyctt): [`polychoric`](#polychoric), [`PolychoricResult`](#polychoricresult)
@@ -738,12 +739,18 @@ $\theta_i\sim N(\mu+\mathbf x_i^\top\boldsymbol\beta,\sigma^2)$ (Mislevy, 1985; 
 row `beta_<name>` to the parameter table and a column to `FitResult.latent`. The latent `mean`
 (intercept) and `var` (residual variance) keep their defaults. Pass the values with
 `fit(..., covariates=)` and `FitResult.score(..., covariates=)`; they are used as given (not
-centered, no formula expansion). Single-group unidimensional models with a `Normal` latent
-distribution only ([guide section 8](guide.md#latent-regression-background-covariates)).
+centered, no formula expansion). Unidimensional models with a `Normal` latent distribution in
+every group ([guide section 8](guide.md#latent-regression-background-covariates)). With
+`with_groups()`, each group's `mean` and `var` are its intercept and residual variance (set by its
+`Normal`), and each `beta_<name>` row has one `free_id` in every group, so the coefficients are
+shared; give a group's `beta_<name>` rows another `free_id` (or `-1`) in the parameter table for
+group-specific coefficients. Combine analyses of the plausible values with
+[`pool_plausible_values`](#pool_plausible_values).
 
-**Raises**: `SpecificationError` (no or duplicated covariates, groups, factors, or a latent
-distribution other than `Normal`); `fit()` raises `IdentificationError` for a constant
-covariate.
+**Raises**: `SpecificationError` (no or duplicated covariates, factors, or a latent distribution
+other than `Normal`); `fit()` raises `IdentificationError` for a constant covariate, or when the
+free intercepts and coefficients are collinear (for example a covariate that is constant within
+every group next to free group means).
 
 #### `Model.with_item_design`
 
@@ -1189,6 +1196,50 @@ family or number of components; `IdentificationError` when `free_mean` or `free_
 intercepts or slopes.
 
 ---
+
+## Plausible values
+
+### `pool_plausible_values`
+
+```text
+pool_plausible_values(estimates, variances, *, df_complete=None, names=None) -> PooledEstimate
+```
+
+Combine an analysis repeated on $M$ sets of plausible values (or multiple imputations) by
+Rubin's rules (Rubin, 1987): $\bar Q=\frac1M\sum_m\hat Q_m$, $\bar U=\frac1M\sum_mU_m$,
+$B=\frac1{M-1}\sum_m(\hat Q_m-\bar Q)(\hat Q_m-\bar Q)^\top$ and the total variance
+$T=\bar U+(1+1/M)B$. The reference distribution is $t_\nu$ with $\nu=(M-1)/\lambda^2$,
+$\lambda=(1+1/M)B_{kk}/T_{kk}$, or with `df_complete` the small-sample degrees of freedom of
+Barnard and Rubin (1999). Same results as R `mitools::MIcombine()` and `mice::pool.scalar()`.
+
+| Parameter | Type | Description |
+|---|---|---|
+| `estimates` | array-like `(M,)` / `(M, K)`, DataFrame, or list of Series | One row per data set, one column per quantity (DataFrame columns or Series labels name them) |
+| `variances` | array-like `(M,)` / `(M, K)` / `(M, K, K)` | Sampling variances (squared SEs) of the estimates, or their covariance matrices |
+| `df_complete` | float, optional | Degrees of freedom of the analysis on complete data (e.g. $n-k$ of a regression); `None` means infinite (Rubin's large-sample rule) |
+| `names` | sequence of str, optional | Names of the quantities (default: DataFrame columns, else `q1`…`qK`) |
+
+**Returns**: [`PooledEstimate`](#pooledestimate)
+
+**Raises**: `SpecificationError` (fewer than two data sets, mismatched shapes, non-finite values,
+negative variances, non-symmetric covariance matrices, `df_complete <= 0`).
+
+### `PooledEstimate`
+
+| Attribute | Type | Description |
+|---|---|---|
+| `names` | tuple of str | Names of the $K$ quantities |
+| `n_imputations` | int | $M$ |
+| `estimate` | ndarray `(K,)` | $\bar Q$ |
+| `within`, `between`, `total` | ndarray `(K, K)` | $\bar U$, $B$ and $T$ |
+| `se` | ndarray `(K,)` | $\sqrt{T_{kk}}$ |
+| `df` | ndarray `(K,)` | Degrees of freedom $\nu$ (`inf` when $B_{kk}=0$ without `df_complete`) |
+| `relative_increase` | ndarray `(K,)` | Relative increase in variance $r=(1+1/M)B_{kk}/\bar U_{kk}$ |
+| `fraction_missing` | ndarray `(K,)` | Fraction of missing information $(r+2/(\nu+3))/(r+1)$ |
+
+`summary(*, level=0.95)` returns a DataFrame indexed by quantity with `estimate`, `se`, `df`, `t`,
+`p_value` (two-sided), `ci_lower`, `ci_upper`, `within`, `between`, `relative_increase` and
+`fraction_missing`.
 
 ## Differential item functioning (DIF)
 

@@ -216,7 +216,13 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
   conditional EAP / MAP / PV with `FitResult.score(..., covariates=)`. Single group, one factor,
   `Normal` latent distribution, Oakes / Hessian SEs. V62 against mirt `covdata =` / `formula =`
   (estimates, log-likelihood, EAP / MAP; SEs through the log-likelihood). Check when V62 passes
-  in the nightly CI. Next: multiple groups, factors, sandwich SEs with weights, Rubin pooling.
+  in the nightly CI. Stage 2: multiple groups (per-group intercept and residual variance,
+  coefficients shared by default or per group through the table; identification rank check) and
+  `pool_plausible_values()` / `PooledEstimate` (Rubin's rules, Barnard–Rubin df). V69: mitools /
+  mice for the pooling, and for the groups mirt single-group fits with a group dummy plus an R
+  marginal likelihood for a free focal variance (mirt's `multipleGroup()` has no latent
+  regression). Check when V69 passes in the nightly CI. Next: factors, sandwich SEs with weights,
+  the downstream statistics that still raise.
 - [ ] Parametric and nonparametric bootstrap on the batched estimator (#181, DESIGN §36):
   `FitResult.bootstrap()`, `BootstrapResult` (replicate estimates, bootstrap SEs, percentile
   intervals, `statistic(fit, data)` and its bootstrap p-value). V64: mirt `boot.mirt()` within
