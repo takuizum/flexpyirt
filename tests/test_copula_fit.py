@@ -17,11 +17,24 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from flexpyirt import BAEM, GRM, FitResult, Model, Normal, Quadrature, Rasch, TwoPL, _core, fit
+from flexpyirt import (
+    BAEM,
+    GRM,
+    FitResult,
+    Model,
+    Normal,
+    Quadrature,
+    Rasch,
+    TwoPL,
+    _core,
+    compare_fits,
+    fit,
+)
 from flexpyirt._compile import compile_problem, prepare
 from flexpyirt._copula import cell_probabilities
 from flexpyirt.copulas import BoundaryMixture, CookJohnson, Copula, Frank, GumbelHougaard
-from flexpyirt.errors import IdentificationError, SpecificationError
+from flexpyirt.errors import FlexpyirtWarning, IdentificationError, SpecificationError
+from flexpyirt.items import ItemModel
 from tests._reference import REFERENCE_DIR, check_reference_meta
 
 ITEMS = [f"q{j}" for j in range(8)]
@@ -179,6 +192,9 @@ def test_recovers_the_dependence_and_beats_independence(name: str) -> None:
     assert np.all(copulas["kendall_tau_se"] > 0)
     independent = fit(Model.uniform(TwoPL(), items=ITEMS), _data(name))
     assert res.loglik > independent.loglik + 20
+    with pytest.warns(FlexpyirtWarning, match="testlet copulas"):
+        table = compare_fits(independent, res)
+    assert table["df"].iloc[1] == 2
     assert res.n_params == independent.n_params + 2
     assert "Testlet copulas" in res.summary()
 
@@ -332,7 +348,7 @@ def test_fit_matches_sirt(copula_type: str, variant: str) -> None:
     np.testing.assert_allclose(copulas["delta"], case["delta"], atol=1e-6)
 
 
-POLYTOMOUS = {
+POLYTOMOUS: dict[str, ItemModel] = {
     "g0": GRM(3),
     "g1": GRM(3),
     "g2": GRM(4),
