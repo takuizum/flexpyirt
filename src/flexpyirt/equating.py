@@ -915,7 +915,8 @@ def _conversion_se(
                 (jnp.ones_like(theta0),),
             )
             slope = jnp.where(slope > 0.0, slope, 1.0)
-            return theta0 - (value - scores) / slope
+            corrected: jax.Array = theta0 - (value - scores) / slope
+            return corrected
         _, eap, _ = _equating.summed_score_eap(form, c[0] * own_nodes + c[1], weights)
         return eap[: theta.size]
 

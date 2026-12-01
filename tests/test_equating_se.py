@@ -29,6 +29,7 @@ from flexpyirt import (
     link_chain,
     scale_table,
 )
+from flexpyirt.equating import ScaleMethod
 from flexpyirt.errors import SpecificationError
 from flexpyirt.linking import delta_vcov
 
@@ -212,14 +213,14 @@ def test_errors() -> None:
 @pytest.mark.slow
 @pytest.mark.filterwarnings("ignore:invalid value encountered:RuntimeWarning")
 @pytest.mark.parametrize("method", ["true_score", "EAPsum"])
-def test_scale_table_conversion_se_equals_central_differences(method: str) -> None:
+def test_scale_table_conversion_se_equals_central_differences(method: ScaleMethod) -> None:
     f1, f2, _ = _fits()
 
     def theta(new: FitResult, old: FitResult) -> np.ndarray:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             lk = _link(new, old)
-        table = scale_table(new, slope=10.0, intercept=50.0, method=method, link=lk)  # type: ignore[arg-type]
+        table = scale_table(new, slope=10.0, intercept=50.0, method=method, link=lk)
         return table["theta"].to_numpy()
 
     got = scale_table(
@@ -228,7 +229,7 @@ def test_scale_table_conversion_se_equals_central_differences(method: str) -> No
         intercept=50.0,
         method=method,
         link=_link(f1, f2),
-        se=True,  # type: ignore[arg-type]
+        se=True,
     )
     want = _numeric_se(theta, [f1, f2])
     inner = slice(1, -1) if method == "true_score" else slice(None)
