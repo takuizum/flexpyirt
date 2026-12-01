@@ -22,7 +22,7 @@ Apart from the first one or two, arguments of public functions are keyword-only 
 
 - Fitting: [`fit`](#fit), [`FitResult`](#fitresult)
 - DIF: [`dif_screen`](#dif_screen), [`DIFScreenResult`](#difscreenresult), [`dif_effect_sizes`](#dif_effect_sizes) (and [`FitResult.dif`](#fitresultdif))
-- Scale linking: [`link`](#link), [`LinkResult`](#linkresult), [`screen_common_items`](#screen_common_items), [`CommonItemScreeningResult`](#commonitemscreeningresult), [`stack_screening_tables`](#stack_screening_tables)
+- Scale linking: [`link`](#link), [`LinkResult`](#linkresult), [`link_chain`](#link_chain), [`link_multiple`](#link_multiple), [`MultipleLinkResult`](#multiplelinkresult), [`screen_common_items`](#screen_common_items), [`CommonItemScreeningResult`](#commonitemscreeningresult), [`stack_screening_tables`](#stack_screening_tables)
 - Correlations (flexpyctt): [`polychoric`](#polychoric), [`PolychoricResult`](#polychoricresult)
 - Number of dimensions (flexpyctt, except `model_parallel_analysis` and `dimensionality`): [`parallel_analysis`](#parallel_analysis), [`velicer_map`](#velicer_map), [`empirical_kaiser`](#empirical_kaiser), [`efa`](#efa), [`hull`](#hull), [`comparison_data`](#comparison_data), [`model_parallel_analysis`](#model_parallel_analysis), [`detect`](#detect), [`exploratory_detect`](#exploratory_detect), [`dimtest`](#dimtest), [`dimensionality`](#dimensionality) and their results
 - Classical item analysis (flexpyctt): [`score_responses`](#score_responses), [`item_analysis`](#item_analysis), [`coefficient_alpha`](#coefficient_alpha), [`coefficient_omega`](#coefficient_omega), [`distractor_analysis`](#distractor_analysis) and their results
@@ -1380,7 +1380,7 @@ mismatched item kernels/categories on common items, invalid options/nodes/weight
 
 ### `LinkResult`
 
-Returned by `link()`, `link_chain()` and `LinkResult.inverse()`. Immutable.
+Returned by `link()`, `link_chain()`, `LinkResult.inverse()` and (in `MultipleLinkResult.links`) `link_multiple()`. Immutable.
 
 | Attribute / method | Type | Description |
 |---|---|---|
@@ -1388,7 +1388,7 @@ Returned by `link()`, `link_chain()` and `LinkResult.inverse()`. Immutable.
 | `A_se`, `B_se` | float / ndarray | Delta-method standard errors from the implicit function theorem (Ogasawara, 2001), or NaN when unavailable; same shapes as `A`, `B` (0 for the structural zeros of a diagonal $\mathbf A$) |
 | `vcov` | ndarray / None | Asymptotic covariance matrix of `(A, B)`, `(2, 2)`; for $D > 1$ factors the `(D*D + D, D*D + D)` covariance of `(A.ravel(), B)`, of rank at most the number of free transformation parameters. `None` when `se=None` on a side with free common-item parameters, all common parameters are fixed, or $H_{cc}$ is not positive definite |
 | `criterion` | float | Minimized criterion value at `(A, B)` |
-| `method` | `"stocking_lord"` / `"haebara"` | Criterion used |
+| `method` | `"stocking_lord"` / `"haebara"` / `"mean_mean"` / `"mean_geometric_mean"` | Method used (the last two only from `link_multiple()`) |
 | `symmetric` | bool | Whether the symmetric criterion was minimized |
 | `transformation` | `"diagonal"` / `"orthogonal"` / `"oblique"` | Family of $\mathbf A$ (always `"diagonal"` for one factor) |
 | `converged` | bool | Whether `grad_norm <= tol` was met |
@@ -1418,6 +1418,61 @@ and `items` are the first form's items on the last form's scale. Validated again
 
 **Raises**: `SpecificationError` (fewer than two links, a link that is not a unidimensional
 result of `link()`, or links that do not connect).
+
+### `link_multiple`
+
+```text
+link_multiple(results, *, base=0, method="haebara", items=None, groups=None, nodes=None,
+              weights=None, tol=1e-10, max_iter=200) -> MultipleLinkResult
+```
+
+Link several separately calibrated forms onto the scale of a base form at once: the constants
+$(A_t,B_t)$, $\theta_{\text{base}}=A_t\theta_t+B_t$, of every form are estimated together from all
+common items (multiple equating coefficients; Haberman, 2009; Battauz, 2017). Items are matched by
+name, and an item in at least two forms is a common item; any connected linkage plan works,
+cycles included.
+
+| `method` | Constants |
+|---|---|
+| `"haebara"` (default), `"stocking_lord"` | Every form's common-item parameters are put on the base scale and averaged into synthetic parameters $a_j^*=\operatorname{mean}_t(a_{jt}/A_t)$, $b_j^*=\operatorname{mean}_t(A_tb_{jt}+B_t)$; each form's item response curves (Haebara) or common-item test characteristic curve (Stocking–Lord) are compared with the synthetic ones on its scale, and the sum over forms is minimized |
+| `"mean_geometric_mean"` | Least squares of $\log a_{jt}=\log\alpha_j+\log A_t$ (Haberman, 2009), then of $A_tb_{jt}=b_j-B_t$ |
+| `"mean_mean"` | $a_{jt}=\alpha_jA_t$ fitted so that the sums over every item and every form agree (Battauz, 2017), then $B_t$ as above |
+
+| Argument | Type | Description |
+|---|---|---|
+| `results` | list or dict of `FitResult` | The forms' unidimensional fits; a list names them `form1`, `form2`, …, a dict by its keys |
+| `base` | int / str | Base form ($A=1$, $B=0$): its position or name (default 0) |
+| `items` | list of str | Common items to use (each in at least two forms); default every item in at least two forms |
+| `groups` | list of str / None | Group of each form in a multiple-group fit |
+| `nodes`, `weights` | array-like | Quadrature on each form's own scale for the criterion methods (the same for every form; uniform weights by default). Default: each form's fitted latent distribution |
+| `tol`, `max_iter` | float, int | Newton tolerance on $\|\nabla F\|_\infty$ and iteration limit |
+
+Common items must be dichotomous (2PL, Rasch, 3PL or 4PL; asymptotes are kept per form); the other
+items may be of any built-in model. Standard errors are by the delta method over the item
+parameters of every form (Ogasawara, 2001), combined with each fit's `vcov`. Validated against
+`equateMultiple::multiec()`.
+
+**Raises**: `PrecisionError`, `SpecificationError` (fewer than two forms, a multidimensional
+model, an unknown base, method or group, a common item that is not dichotomous or has different
+item models in two forms, forms not connected through common items).
+
+**Warns**: `ConvergenceWarning` if a criterion method does not converge.
+
+### `MultipleLinkResult`
+
+Returned by `link_multiple()`. Immutable.
+
+| Attribute / method | Type | Description |
+|---|---|---|
+| `forms`, `base` | tuple[str, ...], str | Form names and the base form |
+| `method` | str | Method used |
+| `links` | dict[str, `LinkResult`] | For every other form, its link onto the base form's scale, usable with `irt_equate()`, `inverse()` and `link_chain()`; its standard errors cover every form's parameters |
+| `constants` | DataFrame | `form`, `A`, `A_se`, `B`, `B_se` (the base form: 1, 0 and SEs 0) |
+| `vcov` | ndarray / None | Covariance of the non-base forms' $A$ followed by their $B$; `None` without standard errors |
+| `criterion`, `converged`, `n_iter`, `grad_norm` | | As in `LinkResult` (NaN, `True`, 0, NaN for the moment methods) |
+| `common_items` | tuple[str, ...] | Items used for linking |
+| `between(source, target)` | `LinkResult` | The link from one form onto another's scale, composed from `links` with the correlation between them kept |
+| `summary(*, digits=4)` | str | Readable plain-text summary |
 
 ### `screen_common_items`
 
@@ -2356,7 +2411,7 @@ for a multiple-group fit.
 
 ```text
 scale_table(res, *, slope, intercept, method="true_score", items=None, group=None,
-            lowest=None, highest=None, n_digits=0) -> DataFrame
+            lowest=None, highest=None, n_digits=0, link=None, se=False) -> DataFrame
 ```
 
 A raw-to-scale table: each summed score $x$ of a form gets $\theta(x)$, its standard error, and
@@ -2373,6 +2428,15 @@ infinite scale score). Columns `score`, `theta`, `theta_se`, `scale_score`, `sca
 `n_digits`, half to even). Raises `SpecificationError` for a multidimensional model, unknown
 items or group, a non-positive `slope`, `lowest >= highest`, a negative `n_digits`, or (true
 score) a decreasing test characteristic curve.
+
+With `link=` (a `LinkResult` whose source is `res`), $\theta$ is on the link's target scale, so a
+new form's scores can be reported on a base form's scale. `se=True` adds `theta_conversion_se` and
+`scale_score_conversion_se` ($\text{slope}\cdot$`theta_conversion_se`): the delta-method standard
+errors of the conversion itself, from the estimation of the item parameters of `res` and, with a
+link, of every fit the link was computed from. They are a different error from `theta_se` /
+`scale_score_se` (a person's measurement error), so the two are reported separately. NaN where
+$\theta$ is infinite. Needs `res.vcov` and, with a link, a link computed from fits with standard
+errors.
 
 ---
 

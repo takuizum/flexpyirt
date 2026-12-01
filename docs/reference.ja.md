@@ -17,7 +17,7 @@ JAX なしでインストールでき（`pip install flexpyctt`）、64 ビッ�
 
 - 推定: [`fit`](#fit), [`FitResult`](#fitresult)
 - DIF: [`dif_screen`](#dif_screen), [`DIFScreenResult`](#difscreenresult), [`dif_effect_sizes`](#dif_effect_sizes)（と [`FitResult.dif`](#fitresultdif)）
-- 尺度リンキング: [`link`](#link), [`LinkResult`](#linkresult), [`screen_common_items`](#screen_common_items), [`CommonItemScreeningResult`](#commonitemscreeningresult), [`stack_screening_tables`](#stack_screening_tables)
+- 尺度リンキング: [`link`](#link), [`LinkResult`](#linkresult), [`link_chain`](#link_chain), [`link_multiple`](#link_multiple), [`MultipleLinkResult`](#multiplelinkresult), [`screen_common_items`](#screen_common_items), [`CommonItemScreeningResult`](#commonitemscreeningresult), [`stack_screening_tables`](#stack_screening_tables)
 - 相関（flexpyctt）: [`polychoric`](#polychoric), [`PolychoricResult`](#polychoricresult)
 - 次元数（`model_parallel_analysis` と `dimensionality` 以外は flexpyctt）: [`parallel_analysis`](#parallel_analysis), [`velicer_map`](#velicer_map), [`empirical_kaiser`](#empirical_kaiser), [`efa`](#efa), [`hull`](#hull), [`comparison_data`](#comparison_data), [`model_parallel_analysis`](#model_parallel_analysis), [`detect`](#detect), [`exploratory_detect`](#exploratory_detect), [`dimtest`](#dimtest), [`dimensionality`](#dimensionality) とその結果
 - 古典的項目分析（flexpyctt）: [`score_responses`](#score_responses), [`item_analysis`](#item_analysis), [`coefficient_alpha`](#coefficient_alpha), [`coefficient_omega`](#coefficient_omega), [`distractor_analysis`](#distractor_analysis) とその結果
@@ -1236,7 +1236,7 @@ $\boldsymbol\theta^* = \mathbf A\boldsymbol\theta + \boldsymbol\beta$ で結び�
 
 ### `LinkResult`
 
-`link()`、`link_chain()`、`LinkResult.inverse()` の戻り値。変更不可。
+`link()`、`link_chain()`、`LinkResult.inverse()`、および `link_multiple()`（`MultipleLinkResult.links`）の戻り値。変更不可。
 
 | 属性・メソッド | 型 | 説明 |
 |---|---|---|
@@ -1244,7 +1244,7 @@ $\boldsymbol\theta^* = \mathbf A\boldsymbol\theta + \boldsymbol\beta$ で結び�
 | `A_se`, `B_se` | float / ndarray | 陰関数定理によるデルタ法標準誤差（Ogasawara, 2001）。計算できない場合は NaN。形は `A`・`B` と同じ（対角の $\mathbf A$ の構造的な 0 では 0） |
 | `vcov` | ndarray / None | `(A, B)` の漸近共分散行列 `(2, 2)`。因子数 $D > 1$ では `(A.ravel(), B)` の `(D*D + D, D*D + D)` 共分散行列で、階数は高々変換の自由パラメタ数。自由な共通項目がある側で `se=None`、全共通パラメタが固定、または $H_{cc}$ が正定値でない場合は `None` |
 | `criterion` | float | `(A, B)` での最小化された目的関数値 |
-| `method` | `"stocking_lord"` / `"haebara"` | 使用した基準 |
+| `method` | `"stocking_lord"` / `"haebara"` / `"mean_mean"` / `"mean_geometric_mean"` | 使用した方法（後の 2 つは `link_multiple()` だけ） |
 | `symmetric` | bool | 対称版かどうか |
 | `transformation` | `"diagonal"` / `"orthogonal"` / `"oblique"` | $\mathbf A$ の族（1 因子では常に `"diagonal"`） |
 | `converged` | bool | `grad_norm <= tol` を満たしたか |
@@ -1271,6 +1271,58 @@ $A=\prod_kA_k$、$B=A_K(\cdots(A_2B_1+B_2)\cdots)+B_K$（Kolen & Brennan, 2014, 
 項目を最後のフォームの尺度に変換したもの。equateIRT の `chainec()` と照合済み。
 
 **例外**: `SpecificationError`（リンクが 2 つ未満、`link()` の 1 次元の結果でないリンク、つながらないリンク）。
+
+### `link_multiple`
+
+```text
+link_multiple(results, *, base=0, method="haebara", items=None, groups=None, nodes=None,
+              weights=None, tol=1e-10, max_iter=200) -> MultipleLinkResult
+```
+
+別々に推定した複数のフォームを、基準フォームの尺度に同時にリンクする: 全フォームの係数 $(A_t,B_t)$
+（$\theta_{\text{base}}=A_t\theta_t+B_t$）を、すべての共通項目から同時に推定する（多重等化係数; Haberman, 2009; Battauz,
+2017）。項目は名前で対応づけ、2 つ以上のフォームにある項目が共通項目。つながっていればどんなリンク計画でもよく、循環も
+含む。
+
+| `method` | 係数 |
+|---|---|
+| `"haebara"`（既定）、`"stocking_lord"` | 各フォームの共通項目パラメタを基準尺度に移して平均した合成パラメタ $a_j^*=\operatorname{mean}_t(a_{jt}/A_t)$、$b_j^*=\operatorname{mean}_t(A_tb_{jt}+B_t)$ を作り、各フォームの項目反応曲線（Haebara）または共通項目のテスト特性曲線（Stocking–Lord）を、そのフォームの尺度上で合成パラメタのものと比べ、フォームについての和を最小化する |
+| `"mean_geometric_mean"` | $\log a_{jt}=\log\alpha_j+\log A_t$ の最小二乗（Haberman, 2009）、続いて $A_tb_{jt}=b_j-B_t$ の最小二乗 |
+| `"mean_mean"` | 各項目と各フォームについての和が合うように $a_{jt}=\alpha_jA_t$ を当てはめ（Battauz, 2017）、$B_t$ は上と同じ |
+
+| 引数 | 型 | 説明 |
+|---|---|---|
+| `results` | `FitResult` のリストまたは辞書 | 各フォームの 1 次元の推定結果。リストなら `form1`、`form2`、… と名づけ、辞書ならそのキー |
+| `base` | int / str | 基準フォーム（$A=1$、$B=0$）: 位置または名前（既定 0） |
+| `items` | str のリスト | 使う共通項目（それぞれ 2 つ以上のフォームにある）。既定は 2 つ以上のフォームにある全項目 |
+| `groups` | str / None のリスト | 多母集団の推定結果での各フォームの群 |
+| `nodes`, `weights` | 配列 | 目的関数の方法での、各フォーム自身の尺度上の求積（全フォームで共通。重みの既定は一様）。既定は各フォームの推定した潜在分布 |
+| `tol`, `max_iter` | float, int | $\|\nabla F\|_\infty$ についての Newton の許容値と反復の上限 |
+
+共通項目は 2 値（2PL、Rasch、3PL、4PL。漸近線はフォームごとのものを使う）。ほかの項目はどの組み込みモデルでもよい。
+標準誤差は全フォームの項目パラメタについてのデルタ法（Ogasawara, 2001）で、各推定結果の `vcov` と組み合わせる。
+`equateMultiple::multiec()` と照合済み。
+
+**例外**: `PrecisionError`、`SpecificationError`（フォームが 2 つ未満、多次元モデル、未知の基準・方法・群、2 値でない
+共通項目や 2 つのフォームで項目モデルの違う共通項目、共通項目でつながっていないフォーム）。
+
+**警告**: 目的関数の方法が収束しないと `ConvergenceWarning`。
+
+### `MultipleLinkResult`
+
+`link_multiple()` の戻り値。変更不可。
+
+| 属性・メソッド | 型 | 説明 |
+|---|---|---|
+| `forms`, `base` | tuple[str, ...], str | フォームの名前と基準フォーム |
+| `method` | str | 使った方法 |
+| `links` | dict[str, `LinkResult`] | 基準以外の各フォームから基準フォームの尺度へのリンク。`irt_equate()`、`inverse()`、`link_chain()` に使え、標準誤差は全フォームのパラメタを含む |
+| `constants` | DataFrame | `form`、`A`、`A_se`、`B`、`B_se`（基準フォームは 1、0、SE 0） |
+| `vcov` | ndarray / None | 基準以外のフォームの $A$、続いて $B$ の共分散。標準誤差がなければ `None` |
+| `criterion`, `converged`, `n_iter`, `grad_norm` | | `LinkResult` と同じ（積率の方法では NaN、`True`、0、NaN） |
+| `common_items` | tuple[str, ...] | リンクに使った項目 |
+| `between(source, target)` | `LinkResult` | あるフォームから別のフォームの尺度へのリンク。`links` から組み立て、両者の相関を保つ |
+| `summary(*, digits=4)` | str | 読みやすいテキスト要約 |
 
 ### `screen_common_items`
 
@@ -2124,7 +2176,7 @@ score_distribution(res, *, items=None, group=None) -> DataFrame
 
 ```text
 scale_table(res, *, slope, intercept, method="true_score", items=None, group=None,
-            lowest=None, highest=None, n_digits=0) -> DataFrame
+            lowest=None, highest=None, n_digits=0, link=None, se=False) -> DataFrame
 ```
 
 素点-尺度得点変換表: フォームの各合計得点 $x$ に $\theta(x)$ とその標準誤差、尺度得点
@@ -2139,6 +2191,12 @@ $\min\{\max\{\text{slope}\cdot\theta+\text{intercept},\text{lowest}\},\text{high
 `theta_se`, `scale_score`, `scale_score_se`（$\text{slope}\cdot$`theta_se`。切らない）, `scale_score_rounded`（NumPy の
 `round` で `n_digits` 桁。偶数丸め）。多次元モデル、未知の項目・群、正でない `slope`、`lowest >= highest`、負の
 `n_digits`、真値の方法で減少するテスト特性曲線のいずれかで `SpecificationError`。
+
+`link=`（元が `res` の `LinkResult`）があると、$\theta$ はリンクの目標の尺度上になり、新フォームの得点を基準フォームの
+尺度で報告できる。`se=True` で `theta_conversion_se` と `scale_score_conversion_se`（$\text{slope}\cdot$
+`theta_conversion_se`）が加わる。変換そのものの、`res` と（リンクがあれば）リンクを求めたすべての推定結果の項目パラメタの
+推定によるデルタ法の標準誤差。`theta_se` / `scale_score_se`（受検者の測定誤差）とは別の誤差なので、別に出す。
+$\theta$ が無限大のところは NaN。`res.vcov` と、リンクがあれば標準誤差のある推定結果から求めたリンクが要る。
 
 ---
 

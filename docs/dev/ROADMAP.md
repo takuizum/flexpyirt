@@ -62,7 +62,10 @@ A milestone is complete when all of its acceptance criteria are met. Milestones 
   groups; validated in V51 against equateIRT, SNSequate and references built from mirt and the
   equate package). Standard errors of equated scores (`irt_equate(..., se=True)`), chain links
   (`link_chain()`) and exact inverse links (`LinkResult.inverse()`) in #180 (DESIGN §35; V63
-  against equateIRT). Simultaneous linking of several forms is a follow-up (#180).
+  against equateIRT). Simultaneous linking of several forms (`link_multiple()`: Haebara,
+  Stocking–Lord, mean–mean and mean–geometric-mean multiple equating coefficients) and
+  conversion SEs in `scale_table(..., link=, se=True)` in #180 (DESIGN §35; V70 against
+  equateMultiple). Multidimensional links through these tools are a follow-up.
 - [x] Item fit: S-X2 (`FitResult.item_fit()`, unidimensional, per group for multiple groups; validated in V15).
 - [x] DIF: multiple-group likelihood-ratio tests (`FitResult.dif()`, schemes `add` / `drop`,
   Holm / BH adjustment; validated in V17).
