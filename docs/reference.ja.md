@@ -480,7 +480,7 @@ to_json(path=None, *, indent=2) -> str
 
 推定結果を厳格な RFC 8259 JSON 文字列に直列化し、`path`（`str` または `os.PathLike`）が指定されたときは
 UTF-8 ファイルにも書き出す。`pickle` を使わないバージョン付き JSON 形式で、最上位に
-`"format": "flexpyirt.FitResult"`、`"schema_version": 12`（version 1–11 のファイルも読める）、`"flexpyirt_version"` を記録する。多次元の結果は因子構造も保存する。有限な
+`"format": "flexpyirt.FitResult"`、`"schema_version": 14`（version 1–13 のファイルも読める）、`"flexpyirt_version"` を記録する。多次元の結果は因子構造を、項目デザインのある結果はデザインも保存する。有限な
 float64 値は `repr` 厳密な JSON 数値として、非有限値（`NaN`, `+inf`, `-inf`）は浮動小数点型フィールドに
 `"NaN"`, `"Infinity"`, `"-Infinity"` として明示的に符号化するため、すべての属性がビット単位で正確に往復する。
 
@@ -659,16 +659,18 @@ model.with_latent_regression(covariates) -> Model
 #### `Model.with_item_design`
 
 ```text
-model.with_item_design(design, *, param="d") -> Model
+model.with_item_design(design, *, param=None) -> Model
 ```
 
-`design` にある項目の項目パラメタ `param` を $\mathbf q_j^\top\boldsymbol\beta$ で表す（LLTM: Fischer, 1973。2PL の形:
-Embretson, 1999）。`design` は項目を索引、特徴を列とする DataFrame（有限。切片には 1 の列を加える）。`param` は `"d"`
-（Rasch / 2PL / 3PL / 4PL の切片）か `"a"`（2PL の傾き）。`design` にない項目は自分のパラメタを持つ。係数は
+`design` にある項目パラメタを $\mathbf q^\top\boldsymbol\beta$ で表す（LLTM: Fischer, 1973。2PL の形: Embretson, 1999。
+LPCM: Fischer & Ponocny, 1994）。`design` は特徴を列とする DataFrame（有限。切片には 1 の列を加える）。索引が項目なら
+どの行もパラメタ `param`（既定は `"d"`: Rasch / 2PL / 3PL / 4PL の切片。`"a"` なら 2PL の傾き）。2 段の
+`(item, param)` の索引なら行ごとにパラメタを名指す（PCM / GPCM / GRM 項目の `d1`、`d2` や、`a` と `d` の両方など。
+このとき `param` は省略する）。`design` にないパラメタは自分の値を持つ。係数は
 `FitResult.item_design`（`feature`、`estimate`、`se`）に返り、構造化したパラメタは `parameters` に派生値（`free` は偽）として
 デルタ法の SE つきで現れ、`vcov` はほかの自由パラメタだけを含む。単一群・1 次元のモデル。`fit()` はそのままの EM、
-`se="oakes"` / `"hessian"` / `None`、ウェイトなし、初期値 1 つに対応し、`to_json()` は使えない。**例外**:
-`SpecificationError`（未知の項目、パラメタがない、多母集団、多次元、潜在回帰との併用）。`fit()` では `IdentificationError`（列について最大階数で
+`se="oakes"` / `"hessian"` / `None`、ウェイトなし、初期値 1 つに対応し、`to_json()` はデザインとその係数を保存する。
+**例外**: `SpecificationError`（未知の項目、パラメタがない、同じ行が 2 度、多母集団、多次元、潜在回帰との併用）。`fit()` では `IdentificationError`（列について最大階数で
 ないデザイン、固定・共有・事前分布つきの構造化パラメタ）。
 
 #### `Model.with_groups`

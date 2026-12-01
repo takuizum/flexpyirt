@@ -77,7 +77,9 @@ Guide: [section 3](guide.md#3-specifying-a-model).
 **Explanatory item models.** An item parameter can itself be modeled: in the linear logistic test
 model the Rasch intercepts are $d_j=\mathbf q_j^\top\boldsymbol\beta$, with item features
 $\mathbf q_j$ (for example the cognitive operations an item requires) and their effects
-$\boldsymbol\beta$ (Fischer, 1973; Embretson, 1999; De Boeck & Wilson, 2004). The likelihood is
+$\boldsymbol\beta$ (Fischer, 1973; Embretson, 1999; De Boeck & Wilson, 2004). The linear
+partial credit model does the same for the category intercepts of polytomous items,
+$d_{jk}=\mathbf q_{jk}^\top\boldsymbol\beta$ (Fischer & Ponocny, 1994). The likelihood is
 that of the item model with $\mathbf q_j^\top\boldsymbol\beta$ substituted, so the same EM
 applies, with the M-step over $\boldsymbol\beta$.
 
@@ -693,6 +695,7 @@ Guide: [section 16](guide.md#16-polychoric-correlations), [section 17](guide.md#
 - Embretson, S. E. (1999). Generating items during testing: Psychometric issues and models. *Psychometrika*, 64(4), 407–433.
 - Firth, D. (1993). Bias reduction of maximum likelihood estimates. *Biometrika*, 80, 27–38.
 - Fischer, G. H. (1973). The linear logistic test model as an instrument in educational research. *Acta Psychologica*, 37(6), 359–374.
+- Fischer, G. H., & Ponocny, I. (1994). An extension of the partial credit model with an application to the measurement of change. *Psychometrika*, 59(2), 177–192.
 - Garrido, L. E., Abad, F. J., & Ponsoda, V. (2013). A new look at Horn's parallel analysis with ordinal variables. *Psychological Methods*, 18(4), 454–474.
 - Gibbons, R. D., & Hedeker, D. R. (1992). Full-information item bi-factor analysis. *Psychometrika*, 57(3), 423–436.
 - Glas, C. A. W. (1998). Detection of differential item functioning using Lagrange multiplier tests. *Statistica Sinica*, 8(3), 647–667.
