@@ -4947,7 +4947,7 @@ two groups.
    - **Identity design.** $\mathbf Q=\mathbf I$ reproduces the unstructured Rasch fit (log-likelihood
      $5\times10^{-12}$, estimates $4\times10^{-9}$, SEs $3\times10^{-11}$).
 
-## 40. Copula IRT: residual-dependence copulas and factor copulas (design; not implemented)
+## 40. Copula IRT: residual-dependence copulas and factor copulas
 
 Two copula models are planned. They are independent of each other and are implemented on separate
 branches.
@@ -4977,6 +4977,9 @@ C_c\big(F_1(y_1-s_1\mid\theta),\dots,F_m(y_m-s_m\mid\theta);\delta_c\big).$$
 - A missing item gets $F_j=1$, which equals summing the joint table over that axis.
 - Items outside testlets follow §4.2. An item belongs to at most one testlet; a testlet has at
   least two items.
+- Nominal items (`Nominal`, $K>2$) cannot be in a testlet (`SpecificationError`): the copula is
+  applied to cumulative probabilities, which need ordered categories. With unordered categories
+  the likelihood would depend on how they are coded.
 
 ### 40.2 Copula families
 
@@ -5024,8 +5027,9 @@ res.copulas  # DataFrame: testlet, copula, delta, delta_se, kendall_tau, kendall
 
 A testlet is treated as one pseudo-item whose cells are the $\prod_jK_j$ joint responses.
 
-1. At every node, $C_c$ is evaluated on the product grid $\prod_j(K_j+1)$ of the cumulative
-   probabilities (0 if any argument is 0), and a first difference along every axis gives the
+1. At every node, $C_c$ is evaluated on the product grid $\prod_jK_j$ of the cumulative
+   probabilities $F_j(0),\dots,F_j(K_j-1)=1$; a slab of zeros is put in front of every axis (the
+   copula is 0 when an argument is $F_j(-1)=0$), and a first difference along every axis gives the
    probability table of all cells $\pi_c(\theta_q)$ (`(Q, cells)`) at once. Differences can come
    out negative by cancellation and are clipped at a small positive value.
 2. At compile time the observed sub-patterns of testlet $c$ (missing responses included) are made
@@ -5068,8 +5072,9 @@ bound is a later stage). A testlet without missing responses uses every cell as 
 
 Everything that assumes local independence raises `SpecificationError` until it is extended: S-X2,
 M2, local dependence / JSI, information and reliability, sum-score distributions and the equating
-and classification built on them, simulation and the parametric bootstrap, DIF, `project()`. The
-extension passes the cell table of a testlet as one polytomous item (Lord–Wingersky convolution,
+and classification built on them, simulation, the bootstrap, model-based parallel analysis,
+profile-likelihood intervals, Lagrange multiplier tests, scoring other than EAP, JSON, `project()`.
+The extension passes the cell table of a testlet as one polytomous item (Lord–Wingersky convolution,
 simulation). `link()` and the common-item screening use the marginal parameters only and work
 unchanged.
 
