@@ -826,7 +826,14 @@ class Model:
         values with ``fit(..., covariates=)``; they are used as given (not centered). Factors and
         interactions are not expanded: give dummy and product columns explicitly.
 
-        Supported for single-group unidimensional models with a ``Normal`` latent distribution.
+        With :meth:`with_groups`, each group has its own intercept (``mean``) and residual
+        variance (``var``), set by its ``Normal`` as without covariates, and the coefficients are
+        shared by the groups: each ``beta_<name>`` row has one ``free_id`` in every group. Give a
+        group its own coefficients by editing the parameter table (a distinct ``free_id``, or
+        ``-1`` for a fresh one, on that group's ``beta_<name>`` rows) and passing it as
+        ``fit(..., table=)``. DESIGN.md §34.11.
+
+        Supported for unidimensional models with a ``Normal`` latent distribution (in every group).
 
         Parameters
         ----------
@@ -845,9 +852,12 @@ class Model:
         if dup:
             raise SpecificationError(f"Duplicated latent-regression covariates: {dup}.")
         if self.groups is not None:
-            raise SpecificationError(
-                "Latent regression is not supported for multiple-group models yet (DESIGN.md §34)."
-            )
+            other = sorted({type(d).__name__ for _, d in self.groups if not isinstance(d, Normal)})
+            if other:
+                raise SpecificationError(
+                    f"Latent regression needs a Normal latent distribution in every group, not "
+                    f"{other} (DESIGN.md §34)."
+                )
         if self.factors is not None:
             raise SpecificationError(
                 "Latent regression is only supported for unidimensional models (DESIGN.md §34)."

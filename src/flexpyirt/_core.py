@@ -135,6 +135,12 @@ class LatentBlock:
         regression). With :math:`C>0` the ``Normal`` parameters of a group are
         ``(mean, var, beta_1..C)``: the intercept, the residual variance and the coefficients of
         :math:`\theta_i\sim N(\mu+\mathbf x_i^\top\boldsymbol\beta,\sigma^2)` (DESIGN.md §34).
+    regression_slots : (S,) int32 or None
+        Distinct positions in ``eta`` of the free latent parameters of a latent regression (every
+        group's ``mean``, ``var`` and ``beta_*``, shared slots once), which the latent M-step
+        solves jointly (§34.11); ``None`` without a latent regression.
+    regression_lower, regression_upper : (S,) float or None
+        Bounds of those slots.
     """
 
     fixed_values: Array
@@ -149,6 +155,9 @@ class LatentBlock:
     davidian_degree: int = field(default=0, metadata={"static": True})
     mixture_components: int = field(default=0, metadata={"static": True})
     n_covariates: int = field(default=0, metadata={"static": True})
+    regression_slots: Array | None = None
+    regression_lower: Array | None = None
+    regression_upper: Array | None = None
 
 
 @jax.tree_util.register_dataclass
@@ -1446,10 +1455,9 @@ def m_step(
         return new_eta
 
     lat_block = prob.latent
-    lat = _expand(eta, lat_block.fixed_values, lat_block.free_index)
     if prob.covariates is not None:
-        lat_new = _m_step_regression(prob, lat, counts, n_steps, unconstrained)
-        return _scatter(new_eta, lat_new, lat_block.free_index)
+        return _m_step_regression(prob, new_eta, counts, n_steps, unconstrained)
+    lat = _expand(eta, lat_block.fixed_values, lat_block.free_index)
     if red is not None:
         # Two-tier: only the correlations among primary factors can be free (§17.2).
         def solve_reduced(n: Array, x: Array, free: Array, lo: Array, hi: Array) -> Array:
@@ -1487,44 +1495,37 @@ def m_step(
 
 
 def _m_step_regression(
-    prob: CompiledProblem, lat: Array, counts: ExpectedCounts, n_steps: int, unconstrained: bool
+    prob: CompiledProblem, eta: Array, counts: ExpectedCounts, n_steps: int, unconstrained: bool
 ) -> Array:
-    r"""Latent-regression M-step: masked Newton on ``(mean, var, beta)`` of each group (§34).
+    r"""Latent-regression M-step: masked Newton on all free ``(mean, var, beta)`` jointly (§34).
 
-    Maximizes :math:`\sum_{p\in g}\sum_q c_ph_{pq}\log w_{pq}(\mu_g,\sigma^2_g,
-    \boldsymbol\beta_g)` with :math:`w_{pq}` of :func:`_regression_log_weights`. Without the
-    grid normalization this is the weighted least-squares update of Mislevy (1985); with it, the
-    objective is the exact latent part of :math:`Q`, so EM stays monotone.
+    Maximizes :math:`\sum_p\sum_q c_ph_{pq}\log w_{pq}(\mu_{g(p)},\sigma^2_{g(p)},
+    \boldsymbol\beta_{g(p)})` with :math:`w_{pq}` of :func:`_regression_log_weights` over the
+    distinct free latent slots of every group, so coefficients shared across groups
+    (§34.11) are one coordinate. Without the grid normalization this is the weighted
+    least-squares update of Mislevy (1985); with it, the objective is the exact latent part of
+    :math:`Q`, so EM stays monotone. ``eta`` holds the updated item parameters.
     """
     lat_block = prob.latent
-    covariates = prob.covariates
-    assert covariates is not None
+    slots = lat_block.regression_slots
+    assert slots is not None
+    assert lat_block.regression_lower is not None and lat_block.regression_upper is not None
+    if slots.shape[0] == 0:
+        return eta
 
-    def objective_group(g: int) -> Callable[[Array], Array]:
-        def objective(params: Array) -> Array:
-            means = params[0] + covariates @ params[2:]
-            logw = jax.vmap(
-                lambda m: _normal_logw(prob.nodes, prob.node_log_base, jnp.stack([m, params[1]]))
-            )(means)
-            in_group = (prob.group == g).astype(logw.dtype)
-            return jnp.sum(in_group[:, None] * counts.n * logw)
+    def objective(values: Array) -> Array:
+        return jnp.sum(counts.n * _regression_log_weights(prob, eta.at[slots].set(values)))
 
-        return objective
-
-    rows = []
-    for g in range(prob.n_groups):
-        rows.append(
-            newton_ascent(
-                objective_group(g),
-                lat[g],
-                lat_block.free_index[g] >= 0,
-                lat_block.lower[g],
-                lat_block.upper[g],
-                n_steps,
-                unconstrained=unconstrained,
-            )
-        )
-    return jnp.stack(rows)
+    new_values = newton_ascent(
+        objective,
+        eta[slots],
+        jnp.ones(slots.shape, dtype=bool),
+        lat_block.regression_lower,
+        lat_block.regression_upper,
+        n_steps,
+        unconstrained=unconstrained,
+    )
+    return eta.at[slots].set(new_values)
 
 
 class EMResult(NamedTuple):
