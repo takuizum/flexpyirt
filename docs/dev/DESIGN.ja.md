@@ -3873,21 +3873,30 @@ res.copulas  # DataFrame: testlet, copula, delta, delta_se, kendall_tau, kendall
 （$0<a_{j0}<\dots<a_{j,K-2}<1$）、$C_j(\cdot,\cdot;\delta_j)$ を 2 変量のコピュラとして
 $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v;\delta_j)}{\partial v},$$
 項目は $V$ を与えて独立。flexpyirt では $\theta\sim N(0,1)$、$v=\Phi(\theta)$ とし、既存の求積格子を使う。
-- **カーネル。** `CopulaLinked(n_categories, copula=...)`（名前は仮）。パラメタは正規尺度の閾値
-  $\tau_{jk}=\Phi^{-1}(a_{jk})$（昇順）と $\delta_j$。`log_prob` は条件付き分布の差分。E-step・M-step・SE・EAP は
-  §6 の契約どおり変更なしで動く。
-- **族。** 2 変量正規（$\rho$）、Frank、Gumbel、生存 Gumbel。2 変量正規は
-  $\Phi\big((\tau_{jk}-\rho\theta)/\sqrt{1-\rho^2}\big)$ で、正規オージャイブの GRM と同じ（単体テストで確かめる）。
-  $t_\nu$ と BB 族は後。
-- **識別性。** $\theta\to-\theta$ で Frank と 2 変量正規は $\delta\to-\delta$ になる。傾きと同じく正の初期値から始め、
-  符号は固定しない。Gumbel は正の依存のみ。
-- **周辺の意味。** $a_{jk}$ は母集団でのカテゴリの累積比率そのもの。FactorCopula は $a_{jk}$ を標本比率で先に固定して
-  $\delta$ だけを最尤推定する 2 段階推定を使う（実装時に確認）。flexpyirt の既定は同時最尤で、照合では閾値を同じ値に固定する。
-- **置き場所。** 組み込みの項目モデルにする（族が引数で、JSON の登録と照合テストが要るため）。ROADMAP の
-  「新しい項目モデルは本体に組み込まず」に対する例外なので、実装前にオーナーが決める。
-- **段階。** (1) 2 変量コピュラの条件付き分布（単体テスト: 数値微分、正規オージャイブとの一致）。(2) カーネルと推定。
-  (3) FactorCopula との照合（V69）。(4) 2 因子（$C_{j|V_1}$ の値に $C_{j|V_2;V_1}$ を重ねる）、$t_\nu$。
-
+- **クラス。** `flexpyirt.factor_copula` の `FactorCopula(n_categories, link=...)` と `FactorCopulaKernel`。パラメタは
+  `delta`（依存パラメタ。カーネルの契約では傾きの位置）と正規尺度の閾値 `tau1 < ... < tau{K-1}`
+  （$\tau_k=\Phi^{-1}(a_{k-1})$）。`log_prob` は条件付き分布の差分。E-step・M-step・SE・EAP・JSON は §6、§20 の契約
+  どおり変更なしで動く。
+- **リンク（`link`）。** `"normal"`（2 変量正規、$\delta=\rho\in(-1,1)$）、`"frank"`（$0<\delta\le50$）、`"gumbel"` と
+  `"survival_gumbel"`（$1\le\delta\le50$）。2 変量正規は $\Phi\big((\tau_k-\rho\theta)/\sqrt{1-\rho^2}\big)$ で、正規
+  オージャイブの GRM と同じ（単体テストで確かめる）。Gumbel は上側（高いカテゴリと高い $\theta$）、生存 Gumbel は下側の
+  裾に依存が集まる。$t_\nu$ と BB 族は後。
+- **数値計算。** 下側 $\log C_{1|2}$ と上側 $\log(1-C_{1|2})$ を両方返し、中間のカテゴリは小さい方の裾の差で計算する。
+  Frank は分母を同符号の 3 項の和に書き直して桁落ちを避ける（$D=e_1e^{-\delta}+e_1g_v+g_ue_v$、
+  $e_x=e^{-\delta x}-1$、$g_x=e^{-\delta x}-e^{-\delta}$）。Gumbel は対数で計算し、上側は補数。閾値の順序が正しくても
+  極端な節点で隣り合う裾が同じ値に丸まることがあるので、差に下限を置く。順序が崩れた閾値は NaN（直線探索が退ける）。
+- **識別性。** `"normal"` 以外は正の依存のみ（Frank も $\delta>0$ に限った。分母の書き直しが $\delta>0$ を使う）。逆転項目は
+  先に反転する。`"normal"` は $\theta\to-\theta$ で $\rho\to-\rho$ になるので、傾きと同じく項目-残余相関から初期値を取り、
+  符号は固定しない。
+- **周辺の意味。** $a_{jk}$ は母集団でのカテゴリの累積比率そのもの（$\int_0^1C_{1|2}(a\mid v)\,dv=a$。単体テストで確かめる）。
+  FactorCopula の `mle1factor()` は $a_{jk}$ を標本比率（`cuts()`）で固定して $\delta$ だけを `nlm()` で最尤推定する
+  2 段階推定（実物で確認済み）。flexpyirt の既定は同時最尤で、初期値は標本比率。パラメタ表で `tau` の行を固定すれば
+  2 段階推定になる。
+- **置き場所。** 本体のモジュール（`flexpyirt.factor_copula`）だが、公開の拡張の契約（§20）だけで書き、
+  `register_item_model` で登録する。`BUILTIN_ITEM_MODELS` には入れず、コアも変えない。トップレベル（`flexpyirt.`）から
+  再公開するか、利用者向けの文書に載せるかは、夜間 CI で V69 が通ってからオーナーが決める。
+- **未対応。** 2 因子（$C_{j|V_1}$ の値に $C_{j|V_2;V_1}$ を重ねる）、$t_\nu$、多母集団での照合、`link()`、情報関数などの
+  下流の機能の照合（契約どおりには動くが、このモデルでは確かめていない）。
 ### 40.9 照合（V68、V69）
 
 - **V68（A）。** (a) コピュラの値: R の `copula::pCopula`（Frank、Clayton、2〜4 次元）。(b) sirt の推定値・sirt の格子
@@ -3897,9 +3906,10 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
   flexpyirt の対数尤度が sirt 以上であることと、推定値の緩い一致を見る。許容誤差は測ってから決めて VALIDATION に書く。
   (d) 単体テスト: 確率表の和が 1、周辺の一致、$\delta$ が下限のとき独立モデルと一致、SE と中心差分 Hessian、
   パラメタ回復のシミュレーション。多値項目は R に参照がないので、(a) と総当たりで確かめる。
-- **V69（B）。** FactorCopula（CRAN 0.9.3）の `mle1factor()`: 2 変量正規・Frank・Gumbel、$K=2$ と $K=4$。閾値を
-  標本比率に固定して $\delta_j$ と対数尤度を比べる。FactorCopula は $(0,1)$ 上の Gauss–Legendre 求積を使うので、
-  同じ節点を渡せるなら渡し、渡せないなら両方の点数を増やして求積誤差を許容誤差に入れる。
+- **V69（B）。** FactorCopula（CRAN 0.9.3）の `mle1factor()`: 2 変量正規・Frank・Gumbel・生存 Gumbel（`"bvn"`、`"frk"`、
+  `"gum"`、`"rgum"`）、$K=2$ と $K=4$。閾値を標本比率に固定して $\delta_j$ と対数尤度を比べる。`mle1factor()` は求積の
+  節点と重みを引数 `gl` で受け取るので、flexpyirt の既定の格子を一様尺度に移して渡す（節点 $\Phi(\theta_q)$、重みは
+  正規化した $\phi(\theta_q)$）。両者は同じ和を計算し、求積誤差は比較に入らない。
 - **段階 1 の結果（2026-12-01）。** `flexpyirt.copulas`（`Frank`、`CookJohnson`、`BoundaryMixture`）と
   `_copula.cell_probabilities`。(b) を固定パラメタで先に行った: 2 値 9 項目（テストレット 3・2・3 項目と単独の 1 項目）の
   全 $2^9$ パターンの尤度を `rasch.copula2(mmliter = 1, est.b = est.a = est.delta = 0)` の `IRT.likelihood()` と比べ、
@@ -3920,6 +3930,12 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
   （$a=1$ に固定、項目ごとの傾き）の 6 ケース。flexpyirt は `BAEM(tol=1e-10)`。対数尤度の差は $8\times10^{-12}$ 以下、
   $a$・$d=-ab$・$\delta$ の差は $6\times10^{-9}$ 以下（許容誤差は対数尤度 $10^{-8}$、推定値 $10^{-6}$）。収束基準を
   締めれば sirt の数値微分の Newton も同じ点に着くので、当初想定した「緩い一致」は要らなかった。
+- **B の結果（V69、2026-12-01）。** $N=1500$、6 項目、1 因子の正規モデルを切って作った $K=4$ と $K=2$ のデータ。4 つの
+  リンクを全項目に当てた 8 ケースと、$K=4$ でリンクを混ぜた 1 ケース。閾値を固定した flexpyirt（`BAEM(tol=1e-10)`）と
+  `mle1factor()` の対数尤度の差は $-10^{-9}$ から $10^{-7}$（flexpyirt が常に同じか上。`nlm()` が最大の少し手前で止まる）、
+  $\delta_j$ の差は $6\times10^{-5}$ 以下（許容誤差は対数尤度 $10^{-6}$、$\delta$ は $2\times10^{-4}$）。`"rgum"` が生存
+  Gumbel であることもこの一致で確かめた。同時最尤は 2 段階推定より対数尤度が 0.005〜5.4 高い。Oakes と Hessian の SE は
+  相対 $10^{-5}$ で一致し、JSON の保存と読み込みで推定値が変わらない。
 
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.

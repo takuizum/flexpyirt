@@ -237,10 +237,12 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
   features that assume local independence raise. V68 against sirt's `rasch.copula2()` and the R
   `copula` package. Check when V68 passes in the nightly CI. Next stages: polytomous items,
   `GumbelHougaard`, multiple groups, JSON, downstream features.
-- [ ] Factor-copula item model (DESIGN §40.8): an item kernel linked to the latent variable by a
-  bivariate normal, Frank, Gumbel or survival Gumbel copula. One factor. Whether it is built in is
-  the owner's decision. V69 against FactorCopula's `mle1factor()`. Check when V69 passes in the
-  nightly CI. Next stages: two factors, $t_\nu$.
+- [ ] Factor-copula item model (DESIGN §40.8): `flexpyirt.factor_copula.FactorCopula(n_categories,
+  link=)`, linked to the latent variable by a bivariate normal, Frank, Gumbel or survival Gumbel
+  copula. One factor. Implemented with the public extension contract only (no change to the core).
+  The top-level re-export and user documentation are the owner's decision. V69 against
+  FactorCopula's `mle1factor()`. Check when V69 passes in the nightly CI. Next stages: two factors,
+  $t_\nu$.
 - [ ] Projective IRT (`project()`): a unidimensional model on one factor of a bifactor, two-tier or
   confirmatory fit by MML-PIRT (Chalmers, Falk & Reise, 2026; 2PL and GRM items; Oakes, complete and
   Hessian SEs) or the closed forms of Ip (2010) and Stucky et al. (2013) with delta-method SEs.

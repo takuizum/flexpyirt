@@ -5092,27 +5092,41 @@ $C_j(\cdot,\cdot;\delta_j)$,
 $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v;\delta_j)}{\partial v},$$
 and the items are independent given $V$. In flexpyirt $\theta\sim N(0,1)$, $v=\Phi(\theta)$, on the
 existing quadrature grid.
-- **Kernel.** `CopulaLinked(n_categories, copula=...)` (working name). Parameters: the thresholds
-  on the normal scale $\tau_{jk}=\Phi^{-1}(a_{jk})$ (increasing) and $\delta_j$. `log_prob` is a
-  difference of conditional distributions. E-step, M-step, SEs and EAP work unchanged under the
-  contract of §6.
-- **Families.** Bivariate normal ($\rho$), Frank, Gumbel, survival Gumbel. The bivariate normal
-  gives $\Phi\big((\tau_{jk}-\rho\theta)/\sqrt{1-\rho^2}\big)$, the normal-ogive GRM (checked in a
-  unit test). $t_\nu$ and the BB families later.
-- **Identification.** Under $\theta\to-\theta$, Frank and the bivariate normal map
-  $\delta\to-\delta$. As for slopes, the start is positive and the sign is not fixed. Gumbel is
-  positive dependence only.
-- **Meaning of the margins.** $a_{jk}$ is the population cumulative proportion of the categories.
-  FactorCopula uses a two-stage estimator, fixing $a_{jk}$ at the sample proportions and maximizing
-  over $\delta$ only (to confirm during the implementation). The flexpyirt default is joint maximum
-  likelihood; the validation fixes the thresholds at the same values.
-- **Location.** A built-in item model (the family is an argument, and JSON registration and the
-  validation tests need it). This is an exception to the ROADMAP rule that new item models are not
-  built in, so the owner decides before the implementation.
-- **Stages.** (1) Conditional distributions of the bivariate copulas (unit tests: numerical
-  derivative, agreement with the normal ogive). (2) Kernel and estimation. (3) Validation against
-  FactorCopula (V69). (4) Two factors ($C_{j|V_2;V_1}$ on top of the value of $C_{j|V_1}$), $t_\nu$.
-
+- **Classes.** `FactorCopula(n_categories, link=...)` and `FactorCopulaKernel` in
+  `flexpyirt.factor_copula`. Parameters: `delta` (the dependence parameter; the slope position of
+  the kernel contract) and the thresholds on the normal scale `tau1 < ... < tau{K-1}`
+  ($\tau_k=\Phi^{-1}(a_{k-1})$). `log_prob` is a difference of conditional distributions. E-step,
+  M-step, SEs, EAP and JSON work unchanged under the contracts of §6 and §20.
+- **Links (`link`).** `"normal"` (bivariate normal, $\delta=\rho\in(-1,1)$), `"frank"`
+  ($0<\delta\le50$), `"gumbel"` and `"survival_gumbel"` ($1\le\delta\le50$). The bivariate normal
+  gives $\Phi\big((\tau_k-\rho\theta)/\sqrt{1-\rho^2}\big)$, the normal-ogive GRM (checked in a
+  unit test). Gumbel puts the dependence in the upper tail (high categories and high $\theta$),
+  survival Gumbel in the lower tail. $t_\nu$ and the BB families later.
+- **Numerics.** Both the lower part $\log C_{1|2}$ and the upper part $\log(1-C_{1|2})$ are
+  returned, and a middle category is the difference of the smaller pair of tails. For Frank the
+  denominator is rewritten as a sum of three terms of one sign, which avoids cancellation
+  ($D=e_1e^{-\delta}+e_1g_v+g_ue_v$, $e_x=e^{-\delta x}-1$, $g_x=e^{-\delta x}-e^{-\delta}$).
+  Gumbel is computed in logs, its upper part as the complement. Even with ordered thresholds two
+  neighbouring tails can round to the same value at an extreme node, so the difference has a
+  floor. Disordered thresholds give NaN (rejected by the line search).
+- **Identification.** All links but `"normal"` are positive dependence only (Frank is restricted
+  to $\delta>0$ too: the rewritten denominator uses it). Reverse-keyed items are recoded first.
+  For `"normal"`, $\theta\to-\theta$ maps $\rho\to-\rho$; as for slopes, the start comes from the
+  item–rest correlation and the sign is not fixed.
+- **Meaning of the margins.** $a_{jk}$ is the population cumulative proportion of the categories
+  ($\int_0^1C_{1|2}(a\mid v)\,dv=a$; checked in a unit test). FactorCopula's `mle1factor()` is a
+  two-stage estimator: it fixes $a_{jk}$ at the sample proportions (`cuts()`) and maximizes over
+  $\delta$ with `nlm()` (confirmed in the package). The flexpyirt default is joint maximum
+  likelihood started at the sample proportions; fixing the `tau` rows in the parameter table gives
+  the two-stage estimator.
+- **Location.** A module of the package (`flexpyirt.factor_copula`), but written against the
+  public extension contract (§20) only and registered with `register_item_model`. It is not in
+  `BUILTIN_ITEM_MODELS` and the core is unchanged. Whether it is re-exported from the top level
+  (`flexpyirt.`) and documented for users is the owner's decision once V69 passes in the nightly
+  CI.
+- **Not supported.** Two factors ($C_{j|V_2;V_1}$ on top of the value of $C_{j|V_1}$), $t_\nu$,
+  validation with multiple groups, and validation of `link()`, information functions and other
+  downstream features (they run under the contract but are not checked for this model).
 ### 40.9 Validation (V68, V69)
 
 - **V68 (A).** (a) Copula values: R `copula::pCopula` (Frank, Clayton, 2–4 dimensions). (b) Person
@@ -5125,11 +5139,12 @@ existing quadrature grid.
   VALIDATION. (d) Unit tests: tables sum to 1, margins, agreement with the independence model at
   the lower bound of $\delta$, SEs against a central-difference Hessian, a parameter-recovery
   simulation. Polytomous items have no R reference and are checked by (a) and brute force.
-- **V69 (B).** FactorCopula (CRAN 0.9.3) `mle1factor()`: bivariate normal, Frank and Gumbel, $K=2$
-  and $K=4$. Thresholds fixed at the sample proportions; $\delta_j$ and the log-likelihood are
-  compared. FactorCopula integrates with Gauss–Legendre nodes on $(0,1)$: the same nodes are passed
-  if the function accepts them, otherwise both sides use more nodes and the quadrature error goes
-  into the tolerance.
+- **V69 (B).** FactorCopula (CRAN 0.9.3) `mle1factor()`: bivariate normal, Frank, Gumbel and
+  survival Gumbel (`"bvn"`, `"frk"`, `"gum"`, `"rgum"`), $K=2$ and $K=4$. Thresholds fixed at the
+  sample proportions; $\delta_j$ and the log-likelihood are compared. `mle1factor()` takes the
+  quadrature nodes and weights in its argument `gl`, so flexpyirt's default grid is passed on the
+  uniform scale (nodes $\Phi(\theta_q)$, weights the normalized $\phi(\theta_q)$). The two programs
+  evaluate the same sum and no quadrature error enters the comparison.
 - **Result of stage 1 (2026-12-01).** `flexpyirt.copulas` (`Frank`, `CookJohnson`,
   `BoundaryMixture`) and `_copula.cell_probabilities`. Part (b) was done first, at fixed
   parameters: the likelihoods of all $2^9$ patterns of 9 binary items (testlets of 3, 2 and 3
@@ -5160,6 +5175,15 @@ existing quadrature grid.
   $10^{-8}$ for the log-likelihood, $10^{-6}$ for the estimates). With tight convergence criteria
   sirt's numerical-derivative Newton reaches the same point, so the "loose agreement" expected at
   first was not needed.
+- **Result for B (V69, 2026-12-01).** $N=1500$, 6 items, $K=4$ and $K=2$ data cut from a
+  one-factor normal model. Eight cases with one of the four links for every item and one $K=4$
+  case with mixed links. With the thresholds fixed, the log-likelihoods of flexpyirt
+  (`BAEM(tol=1e-10)`) and `mle1factor()` differ by $-10^{-9}$ to $10^{-7}$ (flexpyirt is never
+  lower: `nlm()` stops a little before the maximum) and $\delta_j$ by at most $6\times10^{-5}$
+  (tolerances: $10^{-6}$ for the log-likelihood, $2\times10^{-4}$ for $\delta$). The agreement also
+  confirms that `"rgum"` is the survival Gumbel copula. Joint maximum likelihood is 0.005 to 5.4
+  higher in log-likelihood than the two-stage estimate. Oakes and Hessian SEs agree to $10^{-5}$
+  relative, and saving to and loading from JSON leaves the estimates unchanged.
 
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
