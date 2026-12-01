@@ -13,7 +13,7 @@ import pytest
 from scipy import integrate
 
 from flexpyirt._copula import MAX_CELLS, MIN_CELL_PROBABILITY, cell_probabilities
-from flexpyirt.copulas import BoundaryMixture, CookJohnson, Copula, Frank
+from flexpyirt.copulas import BoundaryMixture, CookJohnson, Copula, Frank, GumbelHougaard
 from flexpyirt.errors import SpecificationError
 from tests._reference import REFERENCE_DIR, check_reference_meta
 
@@ -21,6 +21,7 @@ FAMILIES: list[tuple[Copula, list[float]]] = [
     (Frank(), [1e-4, 0.3, 2.0, 12.0, 50.0]),
     (CookJohnson(), [1e-4, 0.3, 2.0, 12.0, 25.0]),
     (BoundaryMixture(), [0.0, 0.2, 0.7, 1.0]),
+    (GumbelHougaard(), [1.0, 1.3, 3.0, 12.0, 50.0]),
 ]
 CASES = [(copula, delta) for copula, deltas in FAMILIES for delta in deltas]
 IDS = [f"{copula.name}-{delta:g}" for copula, delta in CASES]
@@ -89,12 +90,34 @@ def test_cook_johnson_matches_the_formula_in_high_precision(delta: float) -> Non
     np.testing.assert_allclose(got, want, rtol=1e-11)
 
 
+def _gumbel_decimal(u: list[float], delta: float) -> float:
+    d = Decimal(delta)
+    total = sum(((-Decimal(value).ln()) ** d for value in u if value < 1.0), Decimal(0))
+    return float((-(total ** (1 / d))).exp()) if total > 0 else 1.0
+
+
+@pytest.mark.parametrize("delta", [1.0, 1.3, 3.0, 12.0, 50.0])
+def test_gumbel_hougaard_matches_the_formula_in_high_precision(delta: float) -> None:
+    getcontext().prec = 60
+    rng = np.random.default_rng(12)
+    rows = [
+        *rng.uniform(0.001, 1.0, size=(20, 3)).tolist(),
+        [0.999999, 0.99999, 1.0],
+        [1e-6] * 3,
+        [1.0] * 3,
+    ]
+    got = np.asarray(GumbelHougaard().cdf(jnp.asarray(rows), jnp.asarray(delta)))
+    want = np.array([_gumbel_decimal(row, delta) for row in rows])
+    np.testing.assert_allclose(got, want, rtol=1e-11, atol=1e-300)
+
+
 def test_independence_at_the_lower_bound() -> None:
     u = jnp.asarray(np.random.default_rng(4).uniform(0.05, 1.0, size=(30, 3)))
     product = np.prod(np.asarray(u), axis=1)
     np.testing.assert_allclose(Frank().cdf(u, jnp.asarray(1e-4)), product, atol=1e-4)
     np.testing.assert_allclose(CookJohnson().cdf(u, jnp.asarray(1e-4)), product, atol=1e-4)
     np.testing.assert_allclose(BoundaryMixture().cdf(u, jnp.asarray(0.0)), product, rtol=1e-14)
+    np.testing.assert_allclose(GumbelHougaard().cdf(u, jnp.asarray(1.0)), product, rtol=1e-13)
 
 
 def test_kendall_tau() -> None:
@@ -106,6 +129,7 @@ def test_kendall_tau() -> None:
     np.testing.assert_allclose(CookJohnson().kendall_tau(jnp.asarray(2.0)), 0.5)
     np.testing.assert_allclose(BoundaryMixture().kendall_tau(jnp.asarray(1.0)), 1.0)
     np.testing.assert_allclose(BoundaryMixture().kendall_tau(jnp.asarray(0.0)), 0.0)
+    np.testing.assert_allclose(GumbelHougaard().kendall_tau(jnp.asarray(4.0)), 0.75)
 
 
 @pytest.mark.parametrize(("copula", "delta"), CASES, ids=IDS)

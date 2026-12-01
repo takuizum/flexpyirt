@@ -1079,6 +1079,7 @@ def test_schema_version_1_payload_still_loads(sample_payload: dict[str, Any]) ->
     del old["model"]["latent_regression"]  # added in version 13
     del old["model"]["item_design"]  # added in version 14
     del old["model"]["design_features"]  # added in version 14
+    del old["model"]["copulas"]  # added in version 15
     loaded = FitResult.from_json(json.dumps(old))
     assert not loaded._model.is_multidimensional
     expected = FitResult.from_json(json.dumps(sample_payload))
@@ -1093,6 +1094,7 @@ def test_schema_version_1_payload_still_loads(sample_payload: dict[str, Any]) ->
     del with_keys["model"]["latent_regression"]  # added in version 13
     del with_keys["model"]["item_design"]  # added in version 14
     del with_keys["model"]["design_features"]  # added in version 14
+    del with_keys["model"]["copulas"]  # added in version 15
     del with_keys["method"]["anderson"]  # added in version 11
     del with_keys["method"]["warmup_dtype"]  # added in version 12
     with pytest.raises(SpecificationError, match="factors"):
@@ -1173,6 +1175,7 @@ def test_schema_version_3_names_still_load() -> None:
     del old_obj["model"]["latent_regression"]  # added in version 13
     del old_obj["model"]["item_design"]  # added in version 14
     del old_obj["model"]["design_features"]  # added in version 14
+    del old_obj["model"]["copulas"]  # added in version 15
     old = json.dumps(old_obj)
     for new_name, old_name in [
         ('"n_categories"', '"n_cat"'),

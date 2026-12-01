@@ -249,8 +249,14 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
   (`Frank`, `CookJohnson`, `BoundaryMixture`), `FitResult.copulas`. Starts with a single group, one
   factor, a `Normal` latent distribution and binary items. Hessian / Oakes SEs, EAP / MAP. Downstream
   features that assume local independence raise. V71 against sirt's `rasch.copula2()` (the
-  comparison with the R `copula` package is not done; DESIGN §40.9). Check when V71 passes in the nightly CI. Next stages: polytomous items,
-  `GumbelHougaard`, multiple groups, JSON, downstream features.
+  comparison with the R `copula` package is not done; DESIGN §40.9). Polytomous items, `GumbelHougaard`, multiple groups, JSON and simulation from a
+  fit are covered as well (R references exist for binary items in one group only). Check when V71
+  passes in the nightly CI. Scores (MAP / ML / WLE / PV / EAPsum), the summed-score table, test
+  information and reliability and the bootstrap are covered too (checked against an enumeration of
+  all patterns), and so are fit statistics (S-X2, person fit, M2, local dependence), equating and
+  classification from score distributions, profile-likelihood intervals, Lagrange multiplier tests
+  and robust SEs. Next stages: standard errors of equated scores, priors on $\delta$, combination with
+  factor models.
 - [ ] Factor-copula item model (DESIGN §40.8): `flexpyirt.factor_copula.FactorCopula(n_categories,
   link=)`, linked to the latent variable by a bivariate normal, Frank, Gumbel or survival Gumbel
   copula. One factor. Implemented with the public extension contract only (no change to the core).

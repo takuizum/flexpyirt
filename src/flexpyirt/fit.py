@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import warnings
+from dataclasses import replace
 from typing import Any, Literal
 
 import jax
@@ -11,7 +12,15 @@ import numpy as np
 import pandas as pd
 
 from flexpyirt import _batch, _core, _progress, _robust_se
-from flexpyirt._compile import LATENT_ITEM, Prepared, compile_problem, meat_patterns, prepare
+from flexpyirt._compile import (
+    LATENT_ITEM,
+    Prepared,
+    compile_problem,
+    compress_patterns,
+    meat_patterns,
+    pattern_bucket,
+    prepare,
+)
 from flexpyirt._core import _expand
 from flexpyirt._precision import check_x64
 from flexpyirt.errors import (
@@ -211,11 +220,6 @@ def fit(
         raise SpecificationError(
             f"se={se!r} is not available for latent-regression models yet; use se='oakes' or "
             "se='hessian' (DESIGN.md §34)."
-        )
-    if spec.has_copulas and se in ("sandwich", "crossprod"):
-        raise SpecificationError(
-            f"se={se!r} is not available for models with testlet copulas yet; use se='oakes' or "
-            "se='hessian' (DESIGN.md §40.5)."
         )
     _check_starts(n_starts, start_scale, key)
     if spec.has_item_design and (
@@ -705,6 +709,8 @@ def _sandwich_meat(problem: _core.CompiledProblem, eta: jax.Array, prep: Prepare
     """
     if prep.weights is None and prep.cluster is None:
         return np.asarray(_information["crossprod"](problem, eta))
+    if problem.copulas:
+        return _sandwich_meat_by_pattern(problem, eta, prep)
     rows = meat_patterns(prep.y, prep.group, prep.weights, prep.cluster, prep.n_clusters)
     meat_problem = _core.with_responses(
         problem,
@@ -720,6 +726,46 @@ def _sandwich_meat(problem: _core.CompiledProblem, eta: jax.Array, prep: Prepare
         scores = (n_clusters / (n_clusters - 1)) * np.asarray(
             _score_cluster_cross_product(
                 meat_problem, eta, jnp.asarray(rows.cluster), n_clusters=n_clusters
+            )
+        )
+    return scores + np.asarray(_prior_curvature(problem, eta))
+
+
+def _sandwich_meat_by_pattern(
+    problem: _core.CompiledProblem, eta: jax.Array, prep: Prepared
+) -> np.ndarray:
+    r"""Middle matrix of the weighted / cluster sandwich from the compiled patterns (§17.6, §40.5).
+
+    The same matrix as :func:`_sandwich_meat`, but the rows are mapped to the patterns of
+    ``problem`` instead of being compiled again, so that structures tied to the patterns (the
+    sub-patterns of testlets with a copula) are kept: with weights the counts are
+    :math:`\sum_iw_i^2` per pattern; with clusters each (pattern, cluster) pair is one row with
+    count :math:`\sum_iw_i`.
+    """
+    _, _, _, pattern = compress_patterns(prep.y, prep.group, prep.weights)
+    n_rows = int(problem.counts.shape[0])
+    w = np.ones(prep.y.shape[0]) if prep.weights is None else np.asarray(prep.weights, float)
+    if prep.cluster is None or prep.n_clusters is None:
+        counts = np.bincount(pattern, weights=w**2, minlength=n_rows).astype(float)
+        meat_problem = replace(problem, counts=jnp.asarray(counts, dtype=jnp.float64))
+        scores = np.asarray(_score_cross_product(meat_problem, eta))
+    else:
+        keyed, inverse = np.unique(
+            np.column_stack([pattern, prep.cluster]), axis=0, return_inverse=True
+        )
+        counts = np.bincount(inverse.reshape(-1), weights=w, minlength=keyed.shape[0])
+        pad = pattern_bucket(keyed.shape[0]) - keyed.shape[0]
+        index = np.concatenate([keyed[:, 0], np.zeros(pad, dtype=keyed.dtype)])
+        cluster = np.concatenate([keyed[:, 1], np.zeros(pad, dtype=keyed.dtype)])
+        meat_problem = _core.take_patterns(
+            problem,
+            jnp.asarray(index, dtype=jnp.int32),
+            jnp.asarray(np.concatenate([counts, np.zeros(pad)]), dtype=jnp.float64),
+        )
+        n_clusters = prep.n_clusters
+        scores = (n_clusters / (n_clusters - 1)) * np.asarray(
+            _score_cluster_cross_product(
+                meat_problem, eta, jnp.asarray(cluster, dtype=jnp.int32), n_clusters=n_clusters
             )
         )
     return scores + np.asarray(_prior_curvature(problem, eta))
@@ -747,8 +793,10 @@ def _warn_copula_bounds(params: pd.DataFrame, spec: Model) -> None:
     if not at_bound.any():
         return
     labels = [
-        f"{param}={value:.4g}"
-        for param, value in zip(rows["param"][at_bound], estimate[at_bound], strict=True)
+        f"{param}={value:.4g}" + (f" (group {group!r})" if spec.is_multigroup else "")
+        for group, param, value in zip(
+            rows["group"][at_bound], rows["param"][at_bound], estimate[at_bound], strict=True
+        )
     ]
     warnings.warn(
         f"Dependence parameters at a bound: {', '.join(labels)}. At the lower bound the testlet "

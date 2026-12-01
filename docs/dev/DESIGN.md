@@ -5146,7 +5146,7 @@ C_c\big(F_1(y_1-s_1\mid\theta),\dots,F_m(y_m-s_m\mid\theta);\delta_c\big).$$
 | `Frank` | $-\frac1\delta\log\Big(1+\frac{\prod_i(e^{-\delta u_i}-1)}{(e^{-\delta}-1)^{m-1}}\Big)$ | $\delta>0$ | $\delta\to0$ |
 | `CookJohnson` | $\big(\sum_iu_i^{-\delta}-m+1\big)^{-1/\delta}$ | $\delta>0$ | $\delta\to0$ |
 | `BoundaryMixture` | $(1-\delta)\prod_iu_i+\delta\min_iu_i$ | $0\le\delta\le1$ | $\delta=0$ |
-| `GumbelHougaard` (later stage) | $\exp\{-(\sum_i(-\log u_i)^\delta)^{1/\delta}\}$ | $\delta\ge1$ | $\delta=1$ |
+| `GumbelHougaard` | $\exp\{-(\sum_i(-\log u_i)^\delta)^{1/\delta}\}$ | $\delta\ge1$ | $\delta=1$ |
 
 - For $m\ge3$ Frank is a copula only for $\delta>0$. Positive dependence only for $m=2$ as well
   (as in sirt).
@@ -5177,9 +5177,12 @@ res.copulas  # DataFrame: testlet, copula, delta, delta_se, kendall_tau, kendall
   copula (`"frank"`, ...). Existing code splits the table as "every row that is not `__latent__` is
   an item", so no new reserved name (`__copula__`) is introduced. Value, fixing and bounds are
   edited like any other row. Priors are not supported (as for the latent-distribution rows).
-- Not supported (`SpecificationError`; lifted stage by stage): multiple groups, `with_factors` /
-  `with_bifactor` / `with_two_tier`, latent distributions other than `Normal`, latent regression,
-  item designs, `equal_across_items` that includes a testlet item, JSON.
+- With multiple groups every group has its own `delta_<testlet>` row. To make them equal across
+  groups, give the rows the same `free_id` in the parameter table (`equal_across_groups()` handles
+  item rows only).
+- Not supported (`SpecificationError`; lifted stage by stage): `with_factors` / `with_bifactor` /
+  `with_two_tier`, latent distributions other than `Normal`, latent regression, item designs,
+  `equal_across_items` that includes a testlet item, a `free_id` shared between testlets.
 
 ### 40.4 E-step and expected counts of model A
 
@@ -5224,17 +5227,63 @@ bound is a later stage). A testlet without missing responses uses every cell as 
   latent variance cannot be separated).
 - **Tests.** For the likelihood-ratio test against independence (no `with_copula`), $\delta$ is on
   the boundary and the null distribution is not $\chi^2_1$ (for one testlet,
-  $\tfrac12\chi^2_0+\tfrac12\chi^2_1$). The warning in `compare_fits()` is not implemented yet.
+  $\tfrac12\chi^2_0+\tfrac12\chi^2_1$). `compare_fits()` warns when consecutive models differ in their number of testlets (Self & Liang,
+  1987).
 
 ### 40.6 Downstream features not available for model A
 
-Everything that assumes local independence raises `SpecificationError` until it is extended: S-X2,
-M2, local dependence / JSI, information and reliability, sum-score distributions and the equating
-and classification built on them, simulation, the bootstrap, model-based parallel analysis,
-profile-likelihood intervals, Lagrange multiplier tests, scoring other than EAP, JSON, `project()`.
-The extension passes the cell table of a testlet as one polytomous item (Lord–Wingersky convolution,
-simulation). `link()` and the common-item screening use the marginal parameters only and work
-unchanged.
+A testlet is treated as one pseudo-item that is independent of the other items and testlets given
+$\theta$. Supported:
+
+- **Scores.** EAP and PV use the log joint. MAP / ML / WLE add the testlets' sub-pattern terms
+  $\log P_c(u\mid\theta)$ to the pattern log-likelihood. ML decides "all lowest / all highest"
+  from the responses with the testlet items included.
+- **Information.** The information of a testlet is the Fisher information of its joint response
+  as one categorical observation,
+  $I_c(\theta)=\sum_{\mathbf y}\pi_{c\mathbf y}(\theta)\,(\partial\log\pi_{c\mathbf y}/\partial\theta)^2$.
+  `test_information()` and `reliability()` use it in place of the sum of the testlet items'
+  informations. The $I(\theta)$ of WLE (Warm, 1989) uses the table with the missing items summed
+  out. `item_information()` and `information_matrix()` raise (the information of one item inside
+  a testlet is not defined).
+- **Summed scores.** The Lord–Wingersky recursion replaces each testlet by a pseudo-item with the
+  distribution of its summed score $P(\sum_{j\in c}Y_j=s\mid\theta)$ (`summed_score_table()`,
+  `"EAPsum"`).
+- **Simulation and bootstrap.** `simulate_responses()` works from a fit: the joint response of a
+  testlet is one draw from its cell table (inversion of the uniform number of its first item).
+  Simulation from a `Model` with an item bank raises (a bank has no dependence parameters). The
+  bootstrap fits its replicates one by one (their sub-pattern tables differ, so they do not stack).
+- **Fit.** S-X2: for item $j$ of a testlet the expected proportions convolve the joint distribution
+  of the item response and the testlet's summed score $T_c$ with the recursion without the testlet,
+  $E_j[s,k]\propto\sum_qw_q\sum_tP(Y_j=k,T_c=t\mid\theta_q)L_{-c}(s-t\mid\theta_q)$. In the
+  degrees of freedom a dependence parameter counts for the items of its own testlet only. Item
+  infit / outfit use the item's margin and are unchanged. For person fit, $l_z$ and $l_z^*$ take a
+  testlet as one categorical observation (the joint response of the answered items) in the mean,
+  variance, covariance and information. The $z$ values of person infit / outfit are an
+  approximation that ignores the dependence inside testlets.
+- **M2.** The expected cross-product of two items of one testlet, and every entry of the covariance
+  matrix $\Xi_2$ of the margins whose product has two or more items of one testlet, are recomputed
+  from the moments $E[\prod_jY_j^{p_j}\mid\theta]$ of the cell table.
+- **Local dependence.** The expected tables of LD $X^2$ / $G^2$ are two-way margins of the cell
+  table for pairs inside a testlet, so the statistics show the dependence the copula leaves
+  unexplained. Q3 stays the correlation of EAP residuals.
+- **Equating and classification.** A form carries its testlets (item positions, copula, $\delta$)
+  and the score distributions use the recursion over the independent blocks
+  (`score_distribution()`, `scale_table()`, `irt_equate()`, `classification_accuracy()`). When a
+  form holds some items of a testlet only, they follow the marginal copula (the same family and
+  $\delta$). Rudner's method uses the testlet information. Standard errors of equated scores
+  (`se=True`) raise.
+- **Tests and SEs.** Profile-likelihood intervals, Lagrange multiplier tests and the likelihood-ratio
+  DIF tests work through the generic machinery. `se="sandwich"` / `"crossprod"` include the testlets'
+  sub-pattern terms in the per-pattern scores. The sandwich with weights or clusters builds its
+  middle matrix by mapping the rows to the compiled patterns (which keeps the sub-pattern tables;
+  `_core.take_patterns`).
+- **JSON.** The model key `copulas` (`name`, `items`, `family`) of schema version 15.
+- `link()` and the common-item screening use the marginal parameters only and work unchanged. The
+  simulation of the model-based parallel analysis draws from the cell tables.
+
+Still raising `SpecificationError`: `item_information()` and `information_matrix()` (not defined),
+`jsi()` (removing an item breaks its testlet), standard errors of equated scores, simulation from a
+`Model` with an item bank.
 
 ### 40.7 Stages of model A
 
@@ -5244,8 +5293,14 @@ unchanged.
    binary items).
 4. SEs, scoring, `FitResult.copulas`.
 5. Validation against sirt (V71).
-6. Polytomous items, `GumbelHougaard`, multiple groups, JSON (bump `schema_version`), downstream
-   features.
+6. Polytomous items, `GumbelHougaard`, multiple groups, JSON (bump `schema_version`), simulation
+   (done; §40.9).
+7. Scores other than EAP, the summed-score table, test information and reliability, the bootstrap
+   (done; §40.9).
+8. Fit statistics (S-X2, person fit, M2, local dependence), equating and classification from score
+   distributions, profile-likelihood intervals, Lagrange multiplier tests, robust SEs (done; §40.9).
+9. Left: standard errors of equated scores, large testlets through the closed form of the boundary
+   mixture, priors on $\delta$, combination with factor models (`with_factors`).
 
 ### 40.8 B. Factor copulas
 
@@ -5345,6 +5400,51 @@ existing quadrature grid.
   $10^{-8}$ for the log-likelihood, $10^{-6}$ for the estimates). With tight convergence criteria
   sirt's numerical-derivative Newton reaches the same point, so the "loose agreement" expected at
   first was not needed.
+- **Result of stage 6 (2026-12-01).** (1) `GumbelHougaard`: values agree with the defining formula
+  in 60-digit `decimal` arithmetic to $10^{-11}$ relative and with independence at $\delta=1$.
+  sirt has no counterpart, so estimation is checked by a direct computation and parameter
+  recovery. (2) Polytomous items and testlets whose items belong to different families (GRM $K=3$
+  and $K=4$ with a 2PL item, 24 cells, 6% MCAR): the log-likelihood agrees with a row-by-row
+  direct computation to $10^{-11}$ relative, Fisher's identity holds to $10^{-8}$, and $\delta$ is
+  recovered within 3.5 SEs. (3) Multiple groups: a `CopulaBlock` holds each group's $\delta$ and
+  item parameters, and takes the flat multiple-group path rather than the group-blocked E-step
+  (§26). A two-group fit without shared parameters agrees with the two single-group fits
+  (log-likelihood to $10^{-11}$ relative, $\delta$ to $10^{-5}$). A model with items equal across
+  groups recovers the latent mean and variance and each group's $\delta$; sharing a $\delta$
+  through `free_id` removes one parameter. (4) JSON is schema version 15. (5) Refitting simulated
+  data recovers $\delta$ and the slopes within 3.5 to 4 SEs, and the marginal proportions agree
+  with the model's within 0.03. R references exist for binary items in one group only (V71);
+  (1)–(3) are comparisons with our own computations.
+- **Result of stage 7 (2026-12-01).** `tests/test_copula_scores.py` (8 binary items, Frank, 8%
+  MCAR), against a direct computation that enumerates all $2^8$ patterns: the test information
+  equals the Fisher information of all patterns to $10^{-6}$ relative (the accuracy of the
+  numerical derivative); the probabilities, EAPs and SDs of the summed-score table agree to
+  $10^{-9}$ relative or better and `"EAPsum"` returns the table. MAP and ML agree with a
+  one-dimensional `scipy` optimization of the row log-likelihood to $10^{-5}$ and $10^{-4}$, the
+  MAP SE with a numerical second derivative to $10^{-4}$ relative, and WLE with the maximum of
+  $\log L+\tfrac12\log I$ ($I$ the Fisher information of all patterns of the observed items) to
+  $2\times10^{-4}$. The mean and SD of the PVs agree with the EAP and its SE (4000 draws, 0.06 and
+  8%). With 40 replicates of either bootstrap every replicate converges and the bootstrap SE of
+  $\delta$ is 0.6 to 1.6 times the Oakes SE. These too have no R reference: they are comparisons
+  with our own enumeration.
+- **Result of stage 8 (2026-12-01).** All against the enumeration of all $2^8$ patterns or an
+  independent computation (`tests/test_copula_scores.py`). S-X2 agrees with the statistic built
+  from enumerated expected proportions to $10^{-8}$ relative. For M2 the mean and covariance matrix
+  of the margins agree with the enumeration to $10^{-12}$ and the statistic with one assembled from
+  the enumerated values to $10^{-8}$ relative (the $\Xi_2$ of local independence is off by more
+  than $10^{-3}$). LD $X^2$ agrees with enumerated expected tables to $10^{-8}$ relative. $l_z$
+  agrees with the enumeration of the answered items' patterns to $10^{-7}$ relative and $l_z^*$ to
+  $10^{-5}$. Score distributions (all items, and a sub-form with part of a testlet) agree with the
+  enumeration to $10^{-10}$ relative, equating a form to itself is the identity ($10^{-6}$), and
+  Lee's classification accuracy agrees with the enumeration to $10^{-9}$ relative. At the endpoints
+  of a profile-likelihood interval the refitted likelihood ratio equals $\chi^2_{1,0.95}$ within
+  $5\times10^{-3}$. The Lagrange multiplier statistic agrees with one computed directly from the
+  score and information at the restricted estimate to $10^{-4}$ relative. The per-pattern scores
+  sum to the gradient, and their cross-product equals the sum of outer products of the scores of
+  single-row problems to $10^{-8}$ relative. The likelihood ratio of a DIF test equals a manual
+  refit. The weighted and cluster sandwich SEs reduce to the plain sandwich with unit weights (and
+  with every weight 2), and to $\sqrt{N/(N-1)}$ times it with one row per cluster ($10^{-6}$
+  relative).
 - **Result for B (V72, 2026-12-01).** $N=1500$, 6 items, $K=4$ and $K=2$ data cut from a
   one-factor normal model. Eight cases with one of the four links for every item and one $K=4$
   case with mixed links. With the thresholds fixed, the log-likelihoods of flexpyirt
@@ -5507,6 +5607,7 @@ existing quadrature grid.
 - Schilling, S., & Bock, R. D. (2005). High-dimensional maximum marginal likelihood item factor analysis by adaptive quadrature. *Psychometrika*, 70(3), 533–555.
 - Schwarz, G. (1978). Estimating the dimension of a model. *The Annals of Statistics*, 6(2), 461–464.
 - Sclove, S. L. (1987). Application of model-selection criteria to some problems in multivariate analysis. *Psychometrika*, 52(3), 333–343.
+- Self, S. G., & Liang, K.-Y. (1987). Asymptotic properties of maximum likelihood estimators and likelihood ratio tests under nonstandard conditions. *Journal of the American Statistical Association*, 82(398), 605–610.
 - Sinharay, S. (2016). Asymptotically correct standardization of person-fit statistics beyond dichotomous items. *Psychometrika*, 81(4), 992–1013.
 - Skinner, C. J. (1989). Domain means, regression and multivariate analysis. In C. J. Skinner, D. Holt & T. M. F. Smith (Eds.), *Analysis of Complex Surveys* (pp. 59–87). Wiley.
 - Smolyak, S. A. (1963). Quadrature and interpolation formulas for tensor products of certain classes of functions. *Soviet Mathematics Doklady*, 4, 240–243.

@@ -8,7 +8,6 @@ identities of the EM algorithm.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
 from functools import cache
 
 import jax
@@ -19,6 +18,8 @@ import pytest
 
 from flexpyirt import (
     BAEM,
+    GRM,
+    EmpiricalHistogram,
     FitResult,
     Model,
     Nominal,
@@ -27,22 +28,21 @@ from flexpyirt import (
     Rasch,
     TwoPL,
     _core,
-    classification_accuracy,
-    dimensionality,
-    empirical_item_curve,
+    compare_fits,
     fit,
-    model_parallel_analysis,
-    reliability,
-    score_distribution,
     simulate_responses,
-    summed_score_table,
-    test_information,
 )
 from flexpyirt._compile import compile_problem, prepare
 from flexpyirt._copula import cell_probabilities
-from flexpyirt.copulas import BoundaryMixture, CookJohnson, Copula, Frank
-from flexpyirt.errors import HeywoodWarning, IdentificationError, SpecificationError
+from flexpyirt.copulas import BoundaryMixture, CookJohnson, Copula, Frank, GumbelHougaard
+from flexpyirt.errors import (
+    FlexpyirtWarning,
+    HeywoodWarning,
+    IdentificationError,
+    SpecificationError,
+)
 from flexpyirt.information import item_information
+from flexpyirt.items import ItemModel
 from tests._reference import REFERENCE_DIR, check_reference_meta
 
 ITEMS = [f"q{j}" for j in range(8)]
@@ -52,6 +52,7 @@ FAMILIES: dict[str, tuple[Copula, tuple[float, float]]] = {
     "frank": (Frank(), (3.0, 1.5)),
     "cook_johnson": (CookJohnson(), (1.5, 0.8)),
     "boundary_mixture": (BoundaryMixture(), (0.4, 0.2)),
+    "gumbel_hougaard": (GumbelHougaard(), (2.0, 1.4)),
 }
 
 
@@ -193,7 +194,7 @@ def test_fisher_identity_of_the_e_step(name: str, missing: bool) -> None:
     n_obs = float(jnp.sum(prob.counts))
     for block, c in zip(prob.copulas, counts.c, strict=True):
         np.testing.assert_allclose(jnp.sum(c), n_obs, rtol=1e-12)
-        assert block.incidence.shape[0] == c.shape[0]
+        assert c.shape[:2] == (1, block.incidence.shape[0])
         assert bool(jnp.all(prob.y[:, jnp.asarray([0, 1, 2, 4, 5])] == -1))
 
 
@@ -230,6 +231,9 @@ def test_recovers_the_dependence_and_beats_independence(name: str) -> None:
     assert np.all(copulas["kendall_tau_se"] > 0)
     independent = fit(Model.uniform(TwoPL(), items=ITEMS), _data(name))
     assert res.loglik > independent.loglik + 20
+    with pytest.warns(FlexpyirtWarning, match="testlet copulas"):
+        table = compare_fits(independent, res)
+    assert table["df"].iloc[1] == 2
     assert res.n_params == independent.n_params + 2
     assert "Testlet copulas" in res.summary()
 
@@ -287,46 +291,14 @@ def test_eap_scores_and_rasch_items() -> None:
 
 
 @pytest.mark.slow
-def test_downstream_features_that_assume_local_independence_raise() -> None:
-    """Every guarded entry point (DESIGN.md §40.6) raises for a fit with testlet copulas."""
+def test_features_that_are_not_defined_or_not_supported_raise() -> None:
     res, data = _fit("frank"), _data("frank")
-    key = jax.random.key(0)
-    calls: dict[str, Callable[[], object]] = {
-        "item_fit": lambda: res.item_fit(data),
-        "person_fit": lambda: res.person_fit(data),
-        "local_dependence": lambda: res.local_dependence(data),
-        "jsi": lambda: res.jsi(data),
-        "m2": lambda: res.m2(data),
-        "MAP": lambda: res.score(data, method="MAP"),
-        "EAPsum": lambda: res.score(data, method="EAPsum"),
-        "PV": lambda: res.score(data, method="PV", key=key),
-        "bootstrap": lambda: res.bootstrap(data, n_replicates=2, key=key),
-        "profile_ci": lambda: res.profile_ci(data),
-        "lagrange": lambda: res.lagrange(data, ["q0.a"]),
-        "to_json": lambda: res.to_json(),
-        "item_information": lambda: item_information(res, [0.0]),
-        "test_information": lambda: test_information(res, [0.0]),
-        "reliability": lambda: reliability(res),
-        "summed_score_table": lambda: summed_score_table(res),
-        "score_distribution": lambda: score_distribution(res),
-        "classification_accuracy": lambda: classification_accuracy(
-            res, cut_scores=[4], method="lee", scale="summed_score"
-        ),
-        "empirical_item_curve": lambda: empirical_item_curve(res, data),
-        "simulate_responses": lambda: simulate_responses(res, n_obs=5, key=key),
-        "model_parallel_analysis": lambda: model_parallel_analysis(
-            res, data, key=key, n_replications=2
-        ),
-        "dimensionality": lambda: dimensionality(data, key=key, fit=res, n_replications=2),
-        "sandwich": lambda: fit(_spec("frank"), data, se="sandwich"),
-    }
-    for name, call in calls.items():
-        try:
-            call()
-        except SpecificationError as error:
-            assert "testlet copulas" in str(error), name
-        else:
-            pytest.fail(f"{name} did not raise for a fit with testlet copulas")
+    with pytest.raises(SpecificationError, match="testlet copulas"):
+        res.jsi(data)
+    with pytest.raises(SpecificationError, match="testlet copulas"):
+        item_information(res, [0.0])
+    with pytest.raises(SpecificationError, match="testlet copulas"):
+        simulate_responses(_spec("frank"), n_obs=5, key=jax.random.PRNGKey(0), parameters=res.items)
 
 
 @pytest.mark.slow
@@ -378,8 +350,12 @@ def test_specification_errors() -> None:
         Model.uniform(TwoPL(), items=[f"i{j}" for j in range(14)]).with_copula(
             testlets={"big": [f"i{j}" for j in range(13)]}
         )
-    with pytest.raises(SpecificationError, match="multiple groups"):
-        base.with_copula(testlets=TESTLETS).with_groups({"a": Normal(), "b": Normal()})
+    with pytest.raises(SpecificationError, match="other than Normal"):
+        base.with_copula(testlets=TESTLETS).with_groups(
+            a=EmpiricalHistogram(), b=EmpiricalHistogram()
+        )
+    with pytest.raises(SpecificationError, match="other than Normal"):
+        base.with_copula(testlets=TESTLETS).with_latent(EmpiricalHistogram())
     with pytest.raises(SpecificationError, match="equal_across_items"):
         base.with_copula(testlets=TESTLETS).equal_across_items(items=["q0", "q3"], params=["a"])
 
@@ -428,3 +404,273 @@ def test_fit_matches_sirt(copula_type: str, variant: str) -> None:
     copulas = res.copulas
     assert copulas is not None
     np.testing.assert_allclose(copulas["delta"], case["delta"], atol=1e-6)
+
+
+POLYTOMOUS: dict[str, ItemModel] = {
+    "g0": GRM(3),
+    "g1": GRM(3),
+    "g2": GRM(4),
+    "b3": TwoPL(),
+    "b4": TwoPL(),
+    "g5": GRM(3),
+    "b6": TwoPL(),
+}
+# Testlets whose items belong to different item families (and have different category counts).
+POLYTOMOUS_TESTLETS = {"mixed": ["g0", "g2", "b3"], "pair": ["g1", "b4"]}
+POLYTOMOUS_DELTAS = {"mixed": 3.0, "pair": 2.0}
+
+
+def _polytomous_spec() -> Model:
+    return Model.from_items(POLYTOMOUS).with_copula(testlets=POLYTOMOUS_TESTLETS, copula=Frank())
+
+
+@cache
+def _polytomous_data() -> pd.DataFrame:
+    """Graded and binary items; the testlets are drawn from the Frank cell table; 6% MCAR."""
+    rng = np.random.default_rng(41)
+    n = 2000
+    theta = rng.normal(size=n)
+    probs = {}
+    for name, model in POLYTOMOUS.items():
+        n_categories = model.kernel.n_categories
+        slope = rng.uniform(0.9, 1.6)
+        intercepts = np.sort(rng.normal(0.0, 1.0, n_categories - 1))[::-1]
+        params = jnp.asarray([slope, *intercepts])
+        probs[name] = np.exp(np.asarray(model.kernel.log_prob(jnp.asarray(theta)[:, None], params)))
+    y = np.zeros((n, len(POLYTOMOUS)))
+    names = list(POLYTOMOUS)
+    for j, name in enumerate(names):
+        y[:, j] = (rng.random(n)[:, None] > np.cumsum(probs[name], axis=1)).sum(axis=1)
+    for testlet, members in POLYTOMOUS_TESTLETS.items():
+        table = np.asarray(
+            cell_probabilities(
+                Frank(),
+                [jnp.asarray(probs[m]) for m in members],
+                jnp.asarray(POLYTOMOUS_DELTAS[testlet]),
+            )
+        )
+        shape = table.shape[1:]
+        flat = table.reshape(n, -1)
+        flat = flat / flat.sum(axis=1, keepdims=True)
+        cell = (rng.random(n)[:, None] > np.cumsum(flat, axis=1)).sum(axis=1)
+        cell = np.minimum(cell, flat.shape[1] - 1)
+        y[:, [names.index(m) for m in members]] = np.stack(np.unravel_index(cell, shape), axis=-1)
+    y[rng.random(y.shape) < 0.06] = np.nan
+    return pd.DataFrame(y, columns=names)
+
+
+@pytest.mark.slow
+def test_polytomous_and_mixed_family_testlets() -> None:
+    """GRM and 2PL items in one testlet: likelihood, E-step identity, recovery (DESIGN.md §40.4)."""
+    spec, data = _polytomous_spec(), _polytomous_data()
+    res = fit(spec, data, method=BAEM(tol=1e-9, max_iter=2000))
+    assert res.converged
+    copulas = res.copulas
+    assert copulas is not None
+    truth = np.array([POLYTOMOUS_DELTAS[name] for name in copulas["testlet"]])
+    assert np.all(
+        np.abs(copulas["delta"].to_numpy() - truth) < 3.5 * copulas["delta_se"].to_numpy()
+    )
+
+    # Row by row: the items' category probabilities from their own kernels, the testlets'
+    # cell tables summed over missing items.
+    theta = np.asarray(Quadrature().grid(1))
+    weights = np.exp(-0.5 * theta[:, 0] ** 2)
+    weights /= weights.sum()
+    names = list(POLYTOMOUS)
+    estimates = res.parameters[res.parameters["item"].isin(names)]
+    probs = {}
+    for name, model in POLYTOMOUS.items():
+        rows = estimates[estimates["item"] == name].set_index("param")["estimate"]
+        params = jnp.asarray(rows.loc[list(model.kernel.param_names)].to_numpy(dtype=float))
+        probs[name] = np.exp(np.asarray(model.kernel.log_prob(jnp.asarray(theta), params)))
+    y = data.to_numpy()
+    like = np.ones((len(y), len(weights)))
+    in_testlet = {m for members in POLYTOMOUS_TESTLETS.values() for m in members}
+    for j, name in enumerate(names):
+        if name in in_testlet:
+            continue
+        observed = ~np.isnan(y[:, j])
+        like[observed] *= probs[name][:, y[observed, j].astype(int)].T
+    for testlet, members in POLYTOMOUS_TESTLETS.items():
+        delta = float(copulas.loc[copulas["testlet"] == testlet, "delta"].iloc[0])
+        table = np.asarray(
+            cell_probabilities(
+                Frank(), [jnp.asarray(probs[m]) for m in members], jnp.asarray(delta)
+            )
+        )
+        columns = [names.index(m) for m in members]
+        for i, row in enumerate(y[:, columns]):
+            index: tuple[slice | int, ...] = tuple(
+                slice(None) if np.isnan(v) else int(v) for v in row
+            )
+            like[i] *= table[(slice(None), *index)].reshape(len(weights), -1).sum(axis=1)
+    np.testing.assert_allclose(res.loglik, np.sum(np.log(like @ weights)), rtol=1e-11)
+
+    prep = prepare(spec, data, group=None, item_names=None, table=None)
+    comp = compile_problem(spec, prep.y, prep.group, prep.table, Quadrature())
+    prob, eta = comp.problem, jnp.asarray(comp.eta0)
+    assert prob.copulas[0].incidence.shape[1] == 3 * 4 * 2
+    counts, _ = _core.e_step(prob, eta)
+    grad_q = jax.grad(lambda e: _core.expected_complete_loglik(prob, e, counts))(eta)
+    grad_l = jax.grad(lambda e: _core.marginal_loglik(prob, e))(eta)
+    np.testing.assert_allclose(grad_q, grad_l, rtol=1e-8, atol=1e-8)
+    hessian = fit(spec, data, method=BAEM(tol=1e-9, max_iter=2000), se="hessian")
+    np.testing.assert_allclose(res.parameters["se"], hessian.parameters["se"], rtol=1e-6)
+
+
+@pytest.mark.slow
+def test_json_round_trip() -> None:
+    """Schema version 15 stores the testlets and their copula families (DESIGN.md §40)."""
+    res, data = _fit("gumbel_hougaard", True), _data("gumbel_hougaard", True)
+    text = res.to_json()
+    stored = json.loads(text)
+    assert stored["schema_version"] == 15
+    assert stored["model"]["copulas"] == [
+        {"name": "t1", "items": ["q0", "q1", "q2"], "family": "gumbel_hougaard"},
+        {"name": "t2", "items": ["q4", "q5"], "family": "gumbel_hougaard"},
+    ]
+    loaded = FitResult.from_json(text)
+    pd.testing.assert_frame_equal(loaded.parameters, res.parameters)
+    assert loaded.copulas is not None and res.copulas is not None
+    pd.testing.assert_frame_equal(loaded.copulas, res.copulas)
+    pd.testing.assert_frame_equal(loaded.score(data), res.score(data))
+    stored["model"]["copulas"][0]["family"] = "clayton"
+    with pytest.raises(SpecificationError, match="not a known copula"):
+        FitResult.from_json(json.dumps(stored))
+    stored["schema_version"] = 14
+    with pytest.raises(SpecificationError):
+        FitResult.from_json(json.dumps(stored))
+
+
+@pytest.mark.slow
+def test_simulation_from_a_fit_reproduces_the_dependence() -> None:
+    """``simulate_responses`` draws each testlet from its cell table (DESIGN.md §40.6)."""
+    res = _fit("frank")
+    sim = simulate_responses(res, n_obs=6000, key=jax.random.PRNGKey(40))
+    again = simulate_responses(res, n_obs=6000, key=jax.random.PRNGKey(40))
+    pd.testing.assert_frame_equal(sim.responses, again.responses)
+    assert set(np.unique(sim.responses.to_numpy())) == {0, 1}
+    refit = fit(_spec("frank"), sim.responses.astype(float), method=BAEM(tol=1e-8, max_iter=2000))
+    truth, got = res.copulas, refit.copulas
+    assert truth is not None and got is not None
+    z = (got["delta"].to_numpy() - truth["delta"].to_numpy()) / got["delta_se"].to_numpy()
+    assert np.all(np.abs(z) < 3.5)
+    slopes = (refit.items["a"].to_numpy() - res.items["a"].to_numpy()) / refit.items[
+        "a_se"
+    ].to_numpy()
+    assert np.all(np.abs(slopes) < 4.0)
+    # The margins are those of the items: simulated proportions match the model's.
+    theta = np.asarray(Quadrature().grid(1))[:, 0]
+    weights = np.exp(-0.5 * theta**2)
+    weights /= weights.sum()
+    items = res.items.set_index("item")
+    expected = weights @ (
+        1 / (1 + np.exp(-(items["a"].to_numpy() * theta[:, None] + items["d"].to_numpy())))
+    )
+    np.testing.assert_allclose(sim.responses.mean().to_numpy(), expected, atol=0.03)
+    with pytest.raises(SpecificationError, match="testlet copulas"):
+        simulate_responses(
+            _spec("frank"), n_obs=10, key=jax.random.PRNGKey(0), parameters=res.items
+        )
+
+
+@cache
+def _two_groups() -> tuple[pd.DataFrame, np.ndarray]:
+    """Group ``a`` is ``_data("frank")``; group ``b`` has other dependence and latent moments."""
+    copula = Frank()
+    rng = np.random.default_rng(42)
+    item_rng = np.random.default_rng(40)  # the item parameters of _data()
+    a = item_rng.uniform(0.8, 1.6, len(ITEMS))
+    d = item_rng.normal(0.0, 0.8, len(ITEMS))
+    n = 1500
+    theta = rng.normal(0.5, 1.2, size=n)
+    p1 = 1 / (1 + np.exp(-(a * theta[:, None] + d)))
+    y = (rng.random(p1.shape) < p1).astype(float)
+    for c, delta in enumerate((1.0, 4.0), start=1):
+        members = np.flatnonzero(c == CLUSTER)
+        probs = [jnp.asarray(np.stack([1 - p1[:, j], p1[:, j]], axis=-1)) for j in members]
+        table = np.asarray(cell_probabilities(copula, probs, jnp.asarray(delta))).reshape(n, -1)
+        table = table / table.sum(axis=1, keepdims=True)
+        cell = (rng.random(n)[:, None] > np.cumsum(table, axis=1)).sum(axis=1)
+        cell = np.minimum(cell, table.shape[1] - 1)
+        y[:, members] = np.stack(np.unravel_index(cell, (2,) * len(members)), axis=-1)
+    both = pd.concat([_data("frank"), pd.DataFrame(y, columns=ITEMS)], ignore_index=True)
+    return both, np.array(["a"] * 1500 + ["b"] * n)
+
+
+@pytest.mark.slow
+def test_two_groups_without_shared_parameters_are_two_single_group_fits() -> None:
+    data, group = _two_groups()
+    method = BAEM(tol=1e-9, max_iter=3000)
+    base = Model.uniform(TwoPL(), items=ITEMS)
+    spec = base.with_groups(a=Normal.standard(), b=Normal.standard()).with_copula(testlets=TESTLETS)
+    res = fit(spec, data, group=group, method=method)
+    first = _fit("frank")
+    second = fit(base.with_copula(testlets=TESTLETS), data[group == "b"], method=method)
+    np.testing.assert_allclose(res.loglik, first.loglik + second.loglik, rtol=1e-11)
+    copulas = res.copulas
+    assert copulas is not None and first.copulas is not None and second.copulas is not None
+    assert list(copulas["group"]) == ["a", "a", "b", "b"]
+    separate = np.concatenate([first.copulas["delta"], second.copulas["delta"]])
+    np.testing.assert_allclose(copulas["delta"], separate, atol=1e-5)
+    separate_se = np.concatenate([first.copulas["delta_se"], second.copulas["delta_se"]])
+    np.testing.assert_allclose(copulas["delta_se"], separate_se, rtol=1e-4)
+
+
+@pytest.mark.slow
+def test_two_groups_with_anchored_items() -> None:
+    """Items equal across groups, free latent moments and dependence per group (§40.3)."""
+    data, group = _two_groups()
+    method = BAEM(tol=1e-9, max_iter=3000)
+    spec = (
+        Model.uniform(TwoPL(), items=ITEMS)
+        .with_groups(a=Normal.standard(), b=Normal.free())
+        .equal_across_groups(items=ITEMS)
+        .with_copula(testlets=TESTLETS)
+    )
+    res = fit(spec, data, group=group, method=method)
+    assert res.converged
+    copulas = res.copulas
+    assert copulas is not None
+    z = (copulas["delta"].to_numpy() - np.array([3.0, 1.5, 1.0, 4.0])) / copulas["delta_se"]
+    assert np.all(np.abs(z) < 3.5)
+    second = res.latent[res.latent["group"] == "b"]
+    mean, mean_se, var, var_se = (
+        float(second[column].iloc[0]) for column in ("mean", "mean_se", "var", "var_se")
+    )
+    assert abs(mean - 0.5) < 4 * mean_se
+    assert abs(var - 1.44) < 4 * var_se
+
+    prep = prepare(spec, data, group=group, item_names=None, table=None)
+    comp = compile_problem(spec, prep.y, prep.group, prep.table, Quadrature())
+    prob, eta = comp.problem, jnp.asarray(comp.eta0)
+    assert prob.blocks is None and prob.n_groups == 2
+    counts, loglik = _core.e_step(prob, eta)
+    assert counts.c[0].shape[0] == 2
+    np.testing.assert_allclose(loglik, _core.marginal_loglik(prob, eta), rtol=1e-13)
+    grad_q = jax.grad(lambda e: _core.expected_complete_loglik(prob, e, counts))(eta)
+    grad_l = jax.grad(lambda e: _core.marginal_loglik(prob, e))(eta)
+    np.testing.assert_allclose(grad_q, grad_l, rtol=1e-8, atol=1e-8)
+
+    # The dependence of one testlet set equal across groups: a shared free_id in the table.
+    table = spec.parameter_table(data, group=group)
+    rows = table.index[table["param"] == "delta_t1"]
+    table.loc[rows, "free_id"] = table.loc[rows[0], "free_id"]
+    free = table["free"].to_numpy()
+    table.loc[free, "free_id"] = pd.factorize(table.loc[free, "free_id"])[0]
+    shared = fit(spec, data, group=group, table=table, method=method)
+    assert shared.n_params == res.n_params - 1
+    assert shared.loglik < res.loglik
+    shared_copulas = shared.copulas
+    assert shared_copulas is not None
+    t1 = shared_copulas[shared_copulas["testlet"] == "t1"]
+    shared_delta = t1["delta"].to_numpy(dtype=float)
+    assert shared_delta[0] == shared_delta[1]
+    assert 1.0 < shared_delta[0] < 3.0
+
+    sim = simulate_responses(res, n_obs={"a": 300, "b": 200}, key=jax.random.PRNGKey(1))
+    assert sim.responses.shape == (500, 8) and sim.group is not None
+    loaded = FitResult.from_json(res.to_json())
+    assert loaded.copulas is not None
+    pd.testing.assert_frame_equal(loaded.copulas, copulas)

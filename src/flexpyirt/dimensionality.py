@@ -261,8 +261,6 @@ def model_parallel_analysis(
         If some simulated data sets had to be skipped.
     """
     check_x64()
-    # The data are simulated item by item, under local independence (DESIGN.md §40.6).
-    fit._model.require_no_copulas("model_parallel_analysis()")
     check_progress(progress)
     fit._require_unweighted("model_parallel_analysis()")
     fit._require_unidimensional_normal("model_parallel_analysis()")

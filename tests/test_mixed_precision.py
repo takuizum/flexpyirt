@@ -256,7 +256,7 @@ def test_json_round_trip() -> None:
     assert plain["method"]["warmup_dtype"] is None and "n_warmup_iter" not in plain
     # Below version 13 the model has no latent_regression key (DESIGN.md §34), and below 14 no
     # item design keys (DESIGN.md §39).
-    newer = {"latent_regression", "item_design", "design_features"}
+    newer = {"latent_regression", "item_design", "design_features", "copulas"}
     plain_v11 = {
         **plain,
         "model": {k: v for k, v in plain["model"].items() if k not in newer},

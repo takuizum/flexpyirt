@@ -178,7 +178,10 @@
   `BoundaryMixture`）、`FitResult.copulas`。単一群・1 因子・`Normal` の潜在分布・2 値項目から始める。Hessian / Oakes の SE、
   EAP / MAP。局所独立を仮定する下流の機能はエラー。V71 で sirt の `rasch.copula2()` に照合（R の `copula` パッケージとの
   比較は未実施。DESIGN §40.9）。
-  夜間の CI で V71 が通ったらチェックを付ける。次の段階: 多値項目、`GumbelHougaard`、多母集団、JSON、下流の機能。
+  多値項目、`GumbelHougaard`、多母集団、JSON、推定結果からのシミュレーションも対応（R の参照は 2 値・単一群のみ）。
+  スコア（MAP / ML / WLE / PV / EAPsum）、合計得点表、テスト情報量と信頼性、ブートストラップも対応（全パターンの列挙と比較）。
+  適合度（S-X2、受験者適合度、M2、局所依存）、得点分布を使う等化と分類、プロファイル尤度区間、Lagrange 乗数検定、頑健 SE も対応。
+  夜間の CI で V71 が通ったらチェックを付ける。次の段階: 等化得点の標準誤差、$\delta$ への事前分布、因子モデルとの併用。
 - [ ] 因子コピュラの項目モデル（DESIGN §40.8）: `flexpyirt.factor_copula.FactorCopula(n_categories, link=)`。2 変量正規・
   Frank・Gumbel・生存 Gumbel のコピュラで潜在変数と結ぶ。1 因子。公開の拡張の契約だけで実装（コアは変えない）。
   トップレベルからの再公開と利用者向け文書はオーナーが決める。V72 で FactorCopula の `mle1factor()` と照合。夜間の CI で

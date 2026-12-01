@@ -385,7 +385,7 @@ def test_json_round_trip_keeps_sum_of_weights(
         for k, v in old["method"].items()
         if k not in ("m_step_scale", "anderson", "warmup_dtype")
     }
-    newer = ("latent_regression", "item_design", "design_features")  # 13, 14
+    newer = ("latent_regression", "item_design", "design_features", "copulas")  # 13-15
     old["model"] = {k: v for k, v in old["model"].items() if k not in newer}
     assert FitResult.from_json(json.dumps(old))._sum_weights is None
 

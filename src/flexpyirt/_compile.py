@@ -1933,7 +1933,7 @@ def _copula_blocks(
     """
     if not model.has_copulas:
         return ()
-    group_name = model.resolved_groups()[0][0]
+    group_names = [g for g, _ in model.resolved_groups()]
     place = {col: (f, pos) for f, cols in enumerate(family_columns) for pos, col in enumerate(cols)}
     in_coupled = {
         (mem.family, int(pos))
@@ -1962,18 +1962,24 @@ def _copula_blocks(
                 )
             slots = family_slots[f]
             used = slots.free_index[pos] >= 0
-            local = slots.local_index[0, pos]
+            local = slots.local_index[:, pos]  # (G, P_f)
             member_local.append(np.where(local >= 0, local + len(slot_fid), -1).astype(np.int32))
             slot_fid.extend(slots.free_index[pos][used].tolist())
             slot_lo.extend(slots.lower[pos][used].tolist())
             slot_hi.extend(slots.upper[pos][used].tolist())
-        value, fid, lo, hi, _ = lookup[(group_name, LATENT_ITEM, param)]
-        delta_local = -1
-        if fid >= 0:
-            delta_local = len(slot_fid)
-            slot_fid.append(fid)
-            slot_lo.append(lo)
-            slot_hi.append(hi)
+        delta_values, delta_fids, delta_local = [], [], []
+        delta_slot: dict[int, int] = {}
+        for group_name in group_names:
+            value, fid, lo, hi, _ = lookup[(group_name, LATENT_ITEM, param)]
+            delta_values.append(value)
+            delta_fids.append(fid)
+            if fid >= 0 and fid not in delta_slot:
+                # A dependence parameter equal across groups (a shared free_id) is one slot.
+                delta_slot[fid] = len(slot_fid)
+                slot_fid.append(fid)
+                slot_lo.append(lo)
+                slot_hi.append(hi)
+            delta_local.append(delta_slot.get(fid, -1))
         for free_id in slot_fid:
             if free_id in owner:
                 raise SpecificationError(
@@ -1988,6 +1994,7 @@ def _copula_blocks(
             # model only).
             pattern_index = np.ravel_multi_index(tuple(sub.T), sizes)
             incidence = np.eye(math.prod(sizes))
+            unique = np.stack(np.unravel_index(np.arange(math.prod(sizes)), sizes), axis=1)
         else:
             unique, pattern_index = np.unique(sub, axis=0, return_inverse=True)
             incidence = np.stack(
@@ -2006,15 +2013,17 @@ def _copula_blocks(
             CopulaBlock(
                 incidence=jnp.asarray(incidence, dtype=jnp.float64),
                 pattern_index=jnp.asarray(np.ravel(pattern_index), dtype=jnp.int32),
-                fixed_delta=jnp.asarray(value, dtype=jnp.float64),
-                delta_free_index=jnp.asarray(fid, dtype=jnp.int32),
+                sub_patterns=jnp.asarray(unique, dtype=jnp.int32),
+                member_columns=jnp.asarray(cols, dtype=jnp.int32),
+                fixed_delta=jnp.asarray(delta_values, dtype=jnp.float64),
+                delta_free_index=jnp.asarray(delta_fids, dtype=jnp.int32),
                 slot_free_index=jnp.asarray(slot_fid, dtype=jnp.int32),
                 slot_lower=jnp.asarray(slot_lo, dtype=jnp.float64),
                 slot_upper=jnp.asarray(slot_hi, dtype=jnp.float64),
                 member_local_index=tuple(jnp.asarray(x) for x in member_local),
+                delta_local_index=jnp.asarray(delta_local, dtype=jnp.int32),
                 member_family=tuple(place[col][0] for col in cols),
                 member_position=tuple(place[col][1] for col in cols),
-                delta_local=delta_local,
                 copula=family,
             )
         )
@@ -2320,7 +2329,11 @@ def compile_problem(
     )
     blocks = (
         build_group_blocks(pat_groups[:n_patterns], n_groups, patterns.shape[0])
-        if n_groups >= GROUP_BLOCK_MIN_GROUPS and reduction is None and pat_covariates is None
+        if n_groups >= GROUP_BLOCK_MIN_GROUPS
+        and reduction is None
+        and pat_covariates is None
+        # Testlets with a copula take the flat multiple-group path (DESIGN.md §40.4).
+        and not model.has_copulas
         else None
     )
     coupled = _coupled_blocks(family_free_index, slot_bounds)

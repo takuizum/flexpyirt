@@ -3911,7 +3911,7 @@ C_c\big(F_1(y_1-s_1\mid\theta),\dots,F_m(y_m-s_m\mid\theta);\delta_c\big).$$
 | `Frank` | $-\frac1\delta\log\Big(1+\frac{\prod_i(e^{-\delta u_i}-1)}{(e^{-\delta}-1)^{m-1}}\Big)$ | $\delta>0$ | $\delta\to0$ |
 | `CookJohnson` | $\big(\sum_iu_i^{-\delta}-m+1\big)^{-1/\delta}$ | $\delta>0$ | $\delta\to0$ |
 | `BoundaryMixture` | $(1-\delta)\prod_iu_i+\delta\min_iu_i$ | $0\le\delta\le1$ | $\delta=0$ |
-| `GumbelHougaard`（後の段階） | $\exp\{-(\sum_i(-\log u_i)^\delta)^{1/\delta}\}$ | $\delta\ge1$ | $\delta=1$ |
+| `GumbelHougaard` | $\exp\{-(\sum_i(-\log u_i)^\delta)^{1/\delta}\}$ | $\delta\ge1$ | $\delta=1$ |
 
 - $m\ge3$ の Frank は $\delta>0$ でしかコピュラにならない。$m=2$ でも正の依存に限る（sirt と同じ）。
 - `Frank` は `expm1` / `log1p` で計算する。$\delta$ の下限は小さい正の値（既定 $10^{-4}$）にして $0/0$ を避ける。
@@ -3936,8 +3936,11 @@ res.copulas  # DataFrame: testlet, copula, delta, delta_se, kendall_tau, kendall
 - パラメタ表の行: `item = "__latent__"`、`param = "delta_<testlet>"`、`model` はコピュラの名前（`"frank"` など）。
   既存のコードは「`__latent__` 以外の行は項目」として表を分けているので、新しい予約名（`__copula__`）は作らない。
   値・固定・範囲は他の行と同じに編集できる。事前分布は未対応（潜在分布の行と同じ扱い）。
-- 未対応（`SpecificationError`。段階ごとに外す）: 多母集団、`with_factors` / `with_bifactor` / `with_two_tier`、
-  `Normal` 以外の潜在分布、潜在回帰、項目デザイン、テストレットの項目を含む `equal_across_items`、JSON 保存。
+- 多母集団では群ごとに `delta_<testlet>` の行を持つ。群間で等しくするには、パラメタ表でその行に同じ `free_id` を与える
+  （`equal_across_groups()` は項目の行だけを扱う）。
+- 未対応（`SpecificationError`。段階ごとに外す）: `with_factors` / `with_bifactor` / `with_two_tier`、
+  `Normal` 以外の潜在分布、潜在回帰、項目デザイン、テストレットの項目を含む `equal_across_items`、
+  テストレットをまたぐ `free_id` の共有。
 
 ### 40.4 A の E-step と期待度数
 
@@ -3970,15 +3973,49 @@ res.copulas  # DataFrame: testlet, copula, delta, delta_se, kendall_tau, kendall
 - **識別性。** $\delta_c$ は、$\theta$ で説明されないテストレット内の連関から決まる。全項目が 1 つのテストレットに入る
   モデルは `IdentificationError`（依存と潜在分散を分けられない）。
 - **検定。** 独立（`with_copula` なし）との尤度比検定は、$\delta$ が境界にあるので帰無分布が $\chi^2_1$ ではない
-  （1 テストレットなら $\tfrac12\chi^2_0+\tfrac12\chi^2_1$）。`compare_fits()` の警告は未実装。
+  （1 テストレットなら $\tfrac12\chi^2_0+\tfrac12\chi^2_1$）。`compare_fits()` は、隣り合うモデルでテストレットの数が違うときに警告を出す（Self & Liang, 1987）。
 
 ### 40.6 A で使えない下流の機能
 
-局所独立を仮定するものは、対応するまで `SpecificationError`: S-X2、M2、局所依存 / JSI、情報関数と信頼性、合計得点分布と
-それを使う等化・分類、シミュレーション、ブートストラップ、モデルに基づく平行分析、プロファイル尤度区間、
-Lagrange 乗数検定、EAP 以外のスコア、JSON、`project()`。対応するときは、
-テストレットのセル確率表を 1 つの多値項目として渡す（Lord–Wingersky の畳み込み、シミュレーション）。
-`link()` と共通項目の点検は周辺のパラメタだけを使うので、そのまま使える。
+テストレットは、$\theta$ を与えて他の項目や他のテストレットと独立な 1 つの擬似項目として扱う。対応済みの機能:
+
+- **スコア。** EAP と PV は対数同時確率を使う。MAP / ML / WLE は、パターンの対数尤度にテストレットの部分パターンの
+  $\log P_c(u\mid\theta)$ を足す。ML の「全部最低 / 全部最高」の判定はテストレットの項目も含めた反応で行う。
+- **情報量。** テストレットの情報量は、同時反応を 1 つのカテゴリ観測とみた Fisher 情報量
+  $I_c(\theta)=\sum_{\mathbf y}\pi_{c\mathbf y}(\theta)\,(\partial\log\pi_{c\mathbf y}/\partial\theta)^2$。
+  `test_information()` と `reliability()` は、テストレットの項目の情報量の和をこれに置き換える。WLE（Warm, 1989）の
+  $I(\theta)$ は、欠測の項目を足し上げた表の情報量を使う。`item_information()` と `information_matrix()` はエラー
+  （テストレットの中の 1 項目の情報量は定義できない）。
+- **合計得点。** Lord–Wingersky の再帰は、テストレットをその合計得点の分布
+  $P(\sum_{j\in c}Y_j=s\mid\theta)$ を持つ擬似項目に置き換えて走らせる（`summed_score_table()`、`"EAPsum"`）。
+- **シミュレーションとブートストラップ。** `simulate_responses()` は推定結果からなら使える: テストレットの同時反応を
+  セル確率表から 1 回引く（最初の項目の一様乱数の逆変換）。`Model` と項目バンクからのシミュレーションはエラー
+  （バンクに依存パラメタがない）。ブートストラップは反復を 1 つずつ推定する（部分パターンの表が反復ごとに違うので
+  まとめて推定できない）。
+- **適合度。** S-X2: テストレットの項目 $j$ の期待比率は、項目の反応とテストレットの合計得点 $T_c$ の同時分布を、
+  テストレットを除いた再帰 $L_{-c}$ と畳み込む:
+  $E_j[s,k]\propto\sum_qw_q\sum_tP(Y_j=k,T_c=t\mid\theta_q)L_{-c}(s-t\mid\theta_q)$。自由度では、依存パラメタを
+  そのテストレットの項目にだけ数える。項目の infit / outfit は項目の周辺だけを使うのでそのまま。受験者適合度の $l_z$ と
+  $l_z^*$ は、テストレットを 1 つのカテゴリ観測（答えた項目の同時反応）として平均・分散・共分散・情報量に入れる。
+  受験者の infit / outfit の $z$ 値はテストレット内の依存を無視した近似。
+- **M2。** 同じテストレットの 2 項目の積の期待値と、周辺の共分散行列 $\Xi_2$ のうち積に同じテストレットの項目が
+  2 つ以上入る要素を、セル確率表のモーメント $E[\prod_jY_j^{p_j}\mid\theta]$ で計算し直す。
+- **局所依存。** LD $X^2$ / $G^2$ の期待表は、同じテストレットのペアではセル確率表の 2 元周辺。コピュラが吸収しきれ
+  なかった依存を見る診断になる。Q3 は EAP の残差の相関のまま。
+- **等化と分類。** フォームがテストレット（項目の位置、コピュラ、$\delta$）を持ち、得点分布は独立なブロックの再帰で
+  計算する（`score_distribution()`、`scale_table()`、`irt_equate()`、`classification_accuracy()`）。フォームに
+  テストレットの一部の項目だけが入るときは、同じ族・同じ $\delta$ の周辺コピュラになる。Rudner の方法はテストレットの
+  情報量を使う。等化得点の標準誤差（`se=True`）はエラー。
+- **検定と SE。** プロファイル尤度区間、Lagrange 乗数検定、DIF の尤度比検定は汎用の経路でそのまま動く。
+  `se="sandwich"` / `"crossprod"` は、パターンごとのスコアにテストレットの部分パターンの項を入れる。ウェイトや
+  クラスタつきのサンドイッチは、行をコンパイル済みのパターンに対応づけて中央の行列を作る（部分パターンの表を保つため。
+  `_core.take_patterns`）。
+- **JSON。** スキーマ 15 のモデルのキー `copulas`（`name`、`items`、`family`）で保存する。
+- `link()` と共通項目の点検は周辺のパラメタだけを使うので、そのまま使える。モデルに基づく平行分析のシミュレーションは
+  セル確率表から引く。
+
+まだ `SpecificationError` を出すもの: `item_information()` と `information_matrix()`（定義できない）、`jsi()`（項目を
+除くとテストレットが崩れる）、等化得点の標準誤差、`Model` と項目バンクからのシミュレーション。
 
 ### 40.7 A の段階
 
@@ -3987,7 +4024,12 @@ Lagrange 乗数検定、EAP 以外のスコア、JSON、`project()`。対応す�
 3. M-step と EM（単一群、1 因子、`Normal`、`Frank` / `CookJohnson` / `BoundaryMixture`、2 値）。
 4. SE、スコアリング、`FitResult.copulas`。
 5. sirt との照合（V71）。
-6. 多値項目、`GumbelHougaard`、多母集団、JSON（`schema_version` を上げる）、下流の機能。
+6. 多値項目、`GumbelHougaard`、多母集団、JSON（`schema_version` を上げる）、シミュレーション（済み。§40.9）。
+7. EAP 以外のスコア、合計得点表、テスト情報量と信頼性、ブートストラップ（済み。§40.9）。
+8. 適合度（S-X2、受験者適合度、M2、局所依存）、得点分布を使う等化と分類、プロファイル尤度区間、Lagrange 乗数検定、
+   頑健 SE（済み。§40.9）。
+9. 残り: 等化得点の標準誤差、境界混合の閉じた式による大きいテストレット、$\delta$ への事前分布、
+   因子モデル（`with_factors`）との併用。
 
 ### 40.8 B. 因子コピュラ
 
@@ -4057,6 +4099,32 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
   （$a=1$ に固定、項目ごとの傾き）の 6 ケース。flexpyirt は `BAEM(tol=1e-10)`。対数尤度の差は $8\times10^{-12}$ 以下、
   $a$・$d=-ab$・$\delta$ の差は $6\times10^{-9}$ 以下（許容誤差は対数尤度 $10^{-8}$、推定値 $10^{-6}$）。収束基準を
   締めれば sirt の数値微分の Newton も同じ点に着くので、当初想定した「緩い一致」は要らなかった。
+- **段階 6 の結果（2026-12-01）。** (1) `GumbelHougaard`: 値は 60 桁の `decimal` の定義式と相対 $10^{-11}$、$\delta=1$ で
+  独立と一致。sirt に対応するものがないので、推定は直接計算とパラメタ回復で確かめる。(2) 多値項目と、異なる family の
+  項目が混ざるテストレット（GRM $K=3$ と $K=4$、2PL。24 セル。6% の MCAR）: 対数尤度は行ごとの直接計算と相対
+  $10^{-11}$、Fisher の恒等式 $10^{-8}$、$\delta$ を 3.5 SE 以内で回復。(3) 多母集団: `CopulaBlock` は群ごとの $\delta$ と
+  項目パラメタを持ち、群ブロック化した E-step（§26）ではなく平坦な多群の経路を使う。何も共有しない 2 群のフィットは、
+  群ごとの単独フィットと対数尤度が相対 $10^{-11}$、$\delta$ が $10^{-5}$ で一致する。項目を群間で等しくしたモデルは
+  潜在平均・分散と群ごとの $\delta$ を回復し、$\delta$ を `free_id` で共有するとパラメタが 1 つ減る。(4) JSON はスキーマ 15。
+  (5) シミュレーションしたデータに推定し直すと $\delta$ と傾きを 3.5〜4 SE 以内で回復し、周辺の比率はモデルの値と 0.03
+  以内で一致する。R に参照があるのは 2 値・単一群（V71）だけで、(1)〜(3) は自前の計算との比較である。
+- **段階 7 の結果（2026-12-01）。** `tests/test_copula_scores.py`（2 値 8 項目、Frank、8% の MCAR）。全 $2^8$ パターンを
+  列挙した直接計算と比べる: テスト情報量は全パターンの Fisher 情報量と相対 $10^{-6}$（数値微分の精度）、合計得点表の
+  確率・EAP・SD は相対 $10^{-9}$ 以下、`"EAPsum"` は表と一致。MAP と ML は行ごとの対数尤度を `scipy` で 1 次元最適化した
+  値と $10^{-5}$、$10^{-4}$、MAP の SE は数値 2 階微分と相対 $10^{-4}$、WLE は $\log L+\tfrac12\log I$（$I$ は観測した
+  項目の全パターンの Fisher 情報量）の最大と $2\times10^{-4}$ で一致。PV の平均と SD は EAP とその SE に一致する
+  （4000 回、0.06 と 8%）。ブートストラップ 40 回は 2 種類とも全反復が収束し、$\delta$ のブートストラップ SE は Oakes の
+  SE の 0.6〜1.6 倍。これらも R の参照はなく、自前の列挙との比較である。
+- **段階 8 の結果（2026-12-01）。** いずれも全 $2^8$ パターンの列挙、または独立な計算と比べる
+  （`tests/test_copula_scores.py`）。S-X2 は列挙から作った期待比率での統計量と相対 $10^{-8}$。M2 は周辺の平均と共分散
+  行列が列挙と $10^{-12}$、統計量は列挙の値から組み立てたものと相対 $10^{-8}$（局所独立の $\Xi_2$ は $10^{-3}$ 以上
+  ずれる）。LD $X^2$ は列挙からの期待表と相対 $10^{-8}$。$l_z$ は答えた項目の全パターンの列挙と相対 $10^{-7}$、$l_z^*$
+  は $10^{-5}$。得点分布（全項目と、テストレットの一部だけを含む部分フォーム）は列挙と相対 $10^{-10}$、同じフォーム
+  同士の等化は恒等写像（$10^{-6}$）、Lee の分類の正確さは列挙と相対 $10^{-9}$。プロファイル尤度区間の端点は、推定し直した
+  尤度比が $\chi^2_{1,0.95}$ と $5\times10^{-3}$ で一致。Lagrange 乗数検定は制約下の推定値でのスコアと情報量から直接
+  計算した値と相対 $10^{-4}$。パターンごとのスコアの和は勾配と一致し、クロス積は 1 行ずつの問題のスコアの外積の和と
+  相対 $10^{-8}$。DIF の尤度比は手で推定し直した値と一致する。ウェイトつき・クラスタつきのサンドイッチ SE は、
+  単位ウェイト（と全員 2 のウェイト）で通常のサンドイッチに、1 行 1 クラスタで $\sqrt{N/(N-1)}$ 倍に一致する（相対 $10^{-6}$）。
 - **B の結果（V72、2026-12-01）。** $N=1500$、6 項目、1 因子の正規モデルを切って作った $K=4$ と $K=2$ のデータ。4 つの
   リンクを全項目に当てた 8 ケースと、$K=4$ でリンクを混ぜた 1 ケース。閾値を固定した flexpyirt（`BAEM(tol=1e-10)`）と
   `mle1factor()` の対数尤度の差は $-10^{-9}$ から $10^{-7}$（flexpyirt が常に同じか上。`nlm()` が最大の少し手前で止まる）、
@@ -4216,6 +4284,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Schilling, S., & Bock, R. D. (2005). High-dimensional maximum marginal likelihood item factor analysis by adaptive quadrature. *Psychometrika*, 70(3), 533–555.
 - Schwarz, G. (1978). Estimating the dimension of a model. *The Annals of Statistics*, 6(2), 461–464.
 - Sclove, S. L. (1987). Application of model-selection criteria to some problems in multivariate analysis. *Psychometrika*, 52(3), 333–343.
+- Self, S. G., & Liang, K.-Y. (1987). Asymptotic properties of maximum likelihood estimators and likelihood ratio tests under nonstandard conditions. *Journal of the American Statistical Association*, 82(398), 605–610.
 - Sinharay, S. (2016). Asymptotically correct standardization of person-fit statistics beyond dichotomous items. *Psychometrika*, 81(4), 992–1013.
 - Skinner, C. J. (1989). Domain means, regression and multivariate analysis. In C. J. Skinner, D. Holt & T. M. F. Smith (Eds.), *Analysis of Complex Surveys* (pp. 59–87). Wiley.
 - Smolyak, S. A. (1963). Quadrature and interpolation formulas for tensor products of certain classes of functions. *Soviet Mathematics Doklady*, 4, 240–243.

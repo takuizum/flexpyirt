@@ -279,36 +279,43 @@ class CopulaBlock:
         1 where a cell is compatible with a sub-pattern (every category of a missing item).
     pattern_index : (P,) int
         Sub-pattern of each response pattern.
-    fixed_delta : () float
-        Value of the dependence parameter if fixed (and its starting value otherwise).
-    delta_free_index : () int
-        Index into ``eta`` of the dependence parameter, or ``-1`` if fixed.
+    sub_patterns : (U, m) int
+        Responses of the ``m`` items in each sub-pattern, missing as ``-1``.
+    member_columns : (m,) int
+        Column of each item in the response matrix.
+    fixed_delta : (G,) float
+        Value of each group's dependence parameter if fixed (and its starting value otherwise).
+    delta_free_index : (G,) int
+        Index into ``eta`` of each group's dependence parameter, or ``-1`` if fixed.
     slot_free_index : (S,) int
         Index into ``eta`` of each slot of the testlet's vector ``u_c``: the free parameters of
-        its items, then the dependence parameter if free.
+        its items in every group, then the free dependence parameters. Parameters equal across
+        groups share a slot.
     slot_lower, slot_upper : (S,) float
         Bounds of each slot.
-    member_local_index : tuple of (P_f,) int
+    member_local_index : tuple of (G, P_f) int
         Per item, the slot of each of its parameters in ``u_c``, or ``-1`` if fixed.
+    delta_local_index : (G,) int
+        Slot of each group's dependence parameter in ``u_c``, or ``-1`` if fixed.
     member_family, member_position : tuple of int
         Static family of each item and its position within the family.
-    delta_local : int
-        Static slot of the dependence parameter in ``u_c``, or ``-1`` if fixed.
     copula : Copula
         Static copula family.
     """
 
     incidence: Array
     pattern_index: Array
+    sub_patterns: Array
+    member_columns: Array
     fixed_delta: Array
     delta_free_index: Array
     slot_free_index: Array
     slot_lower: Array
     slot_upper: Array
     member_local_index: tuple[Array, ...]
+    delta_local_index: Array
     member_family: tuple[int, ...] = field(metadata={"static": True})
     member_position: tuple[int, ...] = field(metadata={"static": True})
-    delta_local: int = field(metadata={"static": True})
     copula: Copula = field(metadata={"static": True})
 
 
@@ -474,6 +481,29 @@ def with_responses(prob: CompiledProblem, **changes: Any) -> CompiledProblem:
     """
     families = tuple(replace(fam, complete=False) for fam in prob.families)
     return replace(prob, families=families, **changes)
+
+
+def take_patterns(prob: CompiledProblem, index: Array, counts: Array) -> CompiledProblem:
+    """Return ``prob`` with its pattern rows gathered at ``index`` and the given ``counts``.
+
+    Row ``r`` of the result is pattern ``index[r]`` of ``prob`` (its responses, group and, for
+    testlets with a copula, its sub-patterns; DESIGN.md §40.5) with count ``counts[r]``. A
+    pattern may be repeated, e.g. once per cluster for the cluster-robust sandwich (§17.6). The
+    group blocks are dropped and the ``complete`` flags reset, as in :func:`with_responses`.
+    """
+    copulas = tuple(
+        replace(block, pattern_index=block.pattern_index[index]) for block in prob.copulas
+    )
+    covariates = None if prob.covariates is None else prob.covariates[index]
+    return with_responses(
+        prob,
+        y=prob.y[index],
+        group=prob.group[index],
+        counts=counts,
+        blocks=None,
+        copulas=copulas,
+        covariates=covariates,
+    )
 
 
 def _encode(fam: FamilyBlock, y_f: Array, dtype: Any) -> Array:
@@ -816,25 +846,175 @@ def _copula_log_probs(block: CopulaBlock, member_log_probs: list[Array], delta: 
     return out
 
 
-def _copula_parts(prob: CompiledProblem, eta: Array, log_probs: list[Array]) -> list[Array]:
-    """Per testlet, the ``(U, Q)`` sub-pattern log-probabilities at ``eta`` (one group)."""
+def full_responses(prob: CompiledProblem) -> Array:
+    """``(P, J)`` response patterns with the testlet items filled in (DESIGN.md §40.4).
+
+    ``prob.y`` has the items of testlets with a copula as missing; their responses are in the
+    testlets' sub-patterns.
+    """
+    y = prob.y
+    for block in prob.copulas:
+        y = y.at[:, block.member_columns].set(block.sub_patterns[block.pattern_index])
+    return y
+
+
+def _testlet_table(
+    prob: CompiledProblem, eta: Array, block: CopulaBlock, theta: Array, g: Array
+) -> Array:
+    """``(K_1, ..., K_m)`` cell probabilities of one testlet at a scalar ``theta``, group ``g``."""
+    node = jnp.reshape(theta, (1, 1))
+    members = []
+    for f, pos in zip(block.member_family, block.member_position, strict=True):
+        fam = prob.families[f]
+        xi = _expand(eta, fam.fixed_values, fam.free_index)[g, pos]
+        members.append(jnp.exp(fam.kernel.log_prob(node, xi)))
+    delta = _expand(eta, block.fixed_delta, block.delta_free_index)[g]
+    return cell_probabilities(block.copula, members, delta)[0]
+
+
+def testlet_pattern_loglik(
+    prob: CompiledProblem, eta: Array, theta: Array, p: Array, g: Array
+) -> Array:
+    r""":math:`\sum_c\log P_c(u_c(p)\mid\theta)` of pattern ``p`` at a scalar ``theta`` (§40.4).
+
+    0 without testlets. Used by the scoring kernels, whose per-item likelihood skips the testlet
+    items (they are missing in ``prob.y``).
+    """
+    total = jnp.zeros((), dtype=prob.nodes.dtype)
+    for block in prob.copulas:
+        cells = jnp.ravel(_testlet_table(prob, eta, block, theta, g))
+        compatible = block.incidence[block.pattern_index[p]]
+        total = total + jnp.log(jnp.sum(cells * compatible))
+    return total
+
+
+def _observed_margin(table: Array, observed: Array) -> Array:
+    """Per cell, the probability of its class when the unobserved items are summed out."""
+    out = table
+    for axis in range(table.ndim):
+        summed = jnp.broadcast_to(jnp.sum(out, axis=axis, keepdims=True), out.shape)
+        out = jnp.where(observed[axis], out, summed)
+    return out
+
+
+def testlet_information(
+    prob: CompiledProblem,
+    eta: Array,
+    theta: Array,
+    g: Array,
+    observed: tuple[Array, ...] | None = None,
+) -> Array:
+    r"""Fisher information about a scalar ``theta`` in the testlets' joint responses (§40.6).
+
+    For testlet :math:`c` with cell probabilities :math:`\pi_{c\mathbf y}(\theta)`
+    (Braeken, Tuerlinckx & De Boeck, 2007),
+
+    .. math::
+        I_c(\theta)=\sum_{\mathbf y}\pi_{c\mathbf y}(\theta)
+        \Big(\frac{\partial\log\pi_{c\mathbf y}(\theta)}{\partial\theta}\Big)^2,
+
+    the information of one categorical observation; it replaces the sum of the item informations,
+    which holds under local independence only. With ``observed`` (per testlet, ``(m,)`` flags)
+    the cells are those of the observed items, the others summed out. Returns the sum over the
+    testlets.
+    """
+    total = jnp.zeros((), dtype=prob.nodes.dtype)
+    for c, block in enumerate(prob.copulas):
+        flags = (
+            jnp.ones(len(block.member_family), dtype=jnp.bool_) if observed is None else observed[c]
+        )
+
+        def log_margin(t: Array, blk: CopulaBlock = block, obs: Array = flags) -> Array:
+            return jnp.log(_observed_margin(_testlet_table(prob, eta, blk, t, g), obs))
+
+        table = _testlet_table(prob, eta, block, theta, g)
+        slope = jax.jacfwd(log_margin)(theta)
+        total = total + jnp.sum(table * slope * slope)
+    return total
+
+
+def testlet_person_terms(
+    prob: CompiledProblem, eta: Array, theta: Array, p: Array, g: Array
+) -> tuple[Array, Array, Array, Array, Array]:
+    r"""Testlet terms of the person-fit statistics of pattern ``p`` at ``theta`` (§40.6).
+
+    A testlet is one categorical observation whose categories are the joint responses of its
+    answered items, with probabilities :math:`\pi_u(\theta)` (the cell table, summed over the
+    unanswered items). Its terms in :math:`l_z` and :math:`l_z^*` (Drasgow, Levine & Williams,
+    1985; Snijders, 2001) are those of a polytomous item:
+
+    .. math::
+        \log\pi_{u_p},\quad \sum_u\pi_u\log\pi_u,\quad
+        \sum_u\pi_u(\log\pi_u)^2-\Big(\sum_u\pi_u\log\pi_u\Big)^2,\quad
+        \sum_u\pi_u'\log\pi_u,\quad \sum_u\pi_u'^2/\pi_u.
+
+    Returns the sums over the testlets: ``(loglik, mean, variance, covariance, information)``.
+    """
+    zero = jnp.zeros((), dtype=prob.nodes.dtype)
+    loglik, mean, variance, covariance, information = zero, zero, zero, zero, zero
+    for block in prob.copulas:
+        observed = block.sub_patterns[block.pattern_index[p]] >= 0
+
+        def log_margin(t: Array, blk: CopulaBlock = block, obs: Array = observed) -> Array:
+            return jnp.log(_observed_margin(_testlet_table(prob, eta, blk, t, g), obs))
+
+        table = _testlet_table(prob, eta, block, theta, g)
+        table = table / jnp.sum(table)
+        log_class = log_margin(theta)
+        slope = jax.jacfwd(log_margin)(theta)
+        compatible = block.incidence[block.pattern_index[p]].reshape(table.shape)
+        loglik = loglik + jnp.log(jnp.sum(table * compatible))
+        mean_c = jnp.sum(table * log_class)
+        mean = mean + mean_c
+        variance = variance + jnp.sum(table * log_class**2) - mean_c**2
+        covariance = covariance + jnp.sum(table * slope * log_class)
+        information = information + jnp.sum(table * slope**2)
+    return loglik, mean, variance, covariance, information
+
+
+def testlet_observed(prob: CompiledProblem, p: Array) -> tuple[Array, ...]:
+    """Per testlet, ``(m,)`` flags of the items pattern ``p`` responded to."""
+    return tuple(block.sub_patterns[block.pattern_index[p]] >= 0 for block in prob.copulas)
+
+
+def _copula_cell_tables(prob: CompiledProblem, eta: Array, log_probs: list[Array]) -> list[Array]:
+    """Per testlet, the ``(G, Q, K_1, ..., K_m)`` cell probabilities at the nodes."""
     out = []
     for block in prob.copulas:
-        members = [
-            log_probs[f][0, pos]
-            for f, pos in zip(block.member_family, block.member_position, strict=True)
-        ]
         delta = _expand(eta, block.fixed_delta, block.delta_free_index)
-        out.append(_copula_log_probs(block, members, delta))
+        per_group = []
+        for g in range(prob.n_groups):
+            members = [
+                jnp.exp(log_probs[f][g, pos])
+                for f, pos in zip(block.member_family, block.member_position, strict=True)
+            ]
+            per_group.append(cell_probabilities(block.copula, members, delta[g]))
+        out.append(jnp.stack(per_group))
+    return out
+
+
+def _copula_parts(prob: CompiledProblem, eta: Array, log_probs: list[Array]) -> list[Array]:
+    """Per testlet, the ``(G, U, Q)`` sub-pattern log-probabilities of every group at ``eta``."""
+    out = []
+    for block in prob.copulas:
+        delta = _expand(eta, block.fixed_delta, block.delta_free_index)  # (G,)
+        per_group = []
+        for g in range(prob.n_groups):
+            members = [
+                log_probs[f][g, pos]
+                for f, pos in zip(block.member_family, block.member_position, strict=True)
+            ]
+            per_group.append(_copula_log_probs(block, members, delta[g]))
+        out.append(jnp.stack(per_group))
     return out
 
 
 def _copula_pattern_part(prob: CompiledProblem, eta: Array, log_probs: list[Array]) -> Array:
     r"""``(P, Q)`` :math:`\sum_c\log P_c(u_c(p)\mid\theta_q)` over the testlets (§40.4)."""
     parts = _copula_parts(prob, eta, log_probs)
-    total = parts[0][prob.copulas[0].pattern_index]
+    total = parts[0][prob.group, prob.copulas[0].pattern_index]
     for block, part in zip(prob.copulas[1:], parts[1:], strict=True):
-        total = total + part[block.pattern_index]
+        total = total + part[prob.group, block.pattern_index]
     return total
 
 
@@ -955,8 +1135,9 @@ class ExpectedCounts(NamedTuple):
     r"""E-step output.
 
     ``r``: :math:`\bar r_{gjkq}` per family, shape ``(G, J_f, K_f, Q)``; ``n``: :math:`\bar n_{gq}`;
-    ``c``: per testlet with a copula, :math:`\bar r_{cuq}=\sum_pc_ph_{pq}\mathbf 1[u_c(p)=u]`,
-    shape ``(U, Q)`` (DESIGN.md §40.4; empty without testlets).
+    ``c``: per testlet with a copula,
+    :math:`\bar r_{gcuq}=\sum_{p\in g}c_ph_{pq}\mathbf 1[u_c(p)=u]`, shape ``(G, U, Q)``
+    (DESIGN.md §40.4; empty without testlets).
     """
 
     r: tuple[Array, ...]
@@ -1039,7 +1220,11 @@ def _e_step_details(prob: CompiledProblem, eta: Array) -> tuple[ExpectedCounts, 
         # Every pattern has its own prior: keep the per-pattern posterior counts (§34).
         return ExpectedCounts(r_bar, weighted), loglik, h
     c_bar = tuple(
-        jax.ops.segment_sum(weighted, block.pattern_index, num_segments=block.incidence.shape[0])
+        jax.ops.segment_sum(
+            weighted,
+            prob.group * block.incidence.shape[0] + block.pattern_index,
+            num_segments=prob.n_groups * block.incidence.shape[0],
+        ).reshape(prob.n_groups, block.incidence.shape[0], -1)
         for block in prob.copulas
     )
     return ExpectedCounts(r_bar, n_bar, c_bar), loglik, h
@@ -1390,7 +1575,8 @@ def _m_step_copulas(
     dependence parameter), maximizes
 
     .. math::
-        Q_c(u_c)=\sum_q\sum_u\bar r_{cuq}\log P_c(u\mid\theta_q;u_c)+\sum_s\log\pi(u_{cs}),
+        Q_c(u_c)=\sum_g\sum_q\sum_u\bar r_{gcuq}\log P_c(u\mid\theta_q;u_c^{(g)})
+        +\sum_s\log\pi(u_{cs}),
 
     the part of :math:`Q(\eta\mid\eta')` that depends on :math:`u_c` (Braeken, Tuerlinckx & De
     Boeck, 2007, with the EM algorithm of Bock & Aitkin, 1981). Reads ``u_c`` from ``eta`` and
@@ -1412,15 +1598,17 @@ def _m_step_copulas(
             sp1: Array = p1,
             sp2: Array = p2,
         ) -> Array:
-            members = []
-            for f, pos, local in zip(
-                blk.member_family, blk.member_position, blk.member_local_index, strict=True
-            ):
-                fam = prob.families[f]
-                xi = _local_to_xi(v, local, fam.fixed_values[0, pos])
-                members.append(fam.kernel.log_prob(prob.nodes, xi))
-            delta = v[blk.delta_local] if blk.delta_local >= 0 else blk.fixed_delta
-            q_lik = jnp.sum(c_bar * _copula_log_probs(blk, members, delta))
+            deltas = _local_to_xi(v, blk.delta_local_index, blk.fixed_delta)  # (G,)
+            q_lik = jnp.zeros((), dtype=v.dtype)
+            for g in range(prob.n_groups):
+                members = []
+                for f, pos, local in zip(
+                    blk.member_family, blk.member_position, blk.member_local_index, strict=True
+                ):
+                    fam = prob.families[f]
+                    xi = _local_to_xi(v, local[g], fam.fixed_values[g, pos])
+                    members.append(fam.kernel.log_prob(prob.nodes, xi))
+                q_lik = q_lik + jnp.sum(c_bar[g] * _copula_log_probs(blk, members, deltas[g]))
             return q_lik + jnp.sum(eval_log_prior(v, sk, sp1, sp2))
 
         u_new = newton_ascent(
@@ -3236,10 +3424,10 @@ def information_oakes_and_cross_product(prob: CompiledProblem, eta: Array) -> tu
     same as :func:`flexpyirt._robust_se.information_cross_product`: the pattern scores
     :math:`s_p=\sum_q h_{pq}\nabla_\eta\psi_{pq}` are the uncentered :math:`\bar s_p` of
     Oakes' cross term (DESIGN.md §15.20, §17.5). This is the bread and meat of the unweighted,
-    unclustered ``se="sandwich"``. Models with a dimension reduction (bifactor, two-tier) take the
-    separate passes.
+    unclustered ``se="sandwich"``. Models with a dimension reduction (bifactor, two-tier) or with
+    testlet copulas (DESIGN.md §40.5) take the separate passes.
     """
-    if prob.reduction is not None or eta.shape[0] == 0:
+    if prob.reduction is not None or prob.copulas or eta.shape[0] == 0:
         from flexpyirt._robust_se import information_cross_product
 
         return information_oakes(prob, eta), information_cross_product(prob, eta)

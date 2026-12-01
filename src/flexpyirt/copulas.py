@@ -27,7 +27,15 @@ import jax.numpy as jnp
 import numpy as np
 from jax import Array
 
-__all__ = ["MIN_ARGUMENT", "BoundaryMixture", "CookJohnson", "Copula", "Frank"]
+__all__ = [
+    "COPULA_FAMILIES",
+    "MIN_ARGUMENT",
+    "BoundaryMixture",
+    "CookJohnson",
+    "Copula",
+    "Frank",
+    "GumbelHougaard",
+]
 
 MIN_ARGUMENT = 1e-10
 """Copula arguments are clipped to ``[MIN_ARGUMENT, 1]`` (finite values and derivatives).
@@ -202,3 +210,49 @@ class BoundaryMixture:
         r""":math:`\tau=\delta(\delta+2)/3` (Fréchet family; Nelsen, 2006)."""
         out: Array = delta * (delta + 2.0) / 3.0
         return out
+
+
+@dataclass(frozen=True)
+class GumbelHougaard:
+    r"""Gumbel–Hougaard copula (Nelsen, 2006, §4.2; Joe, 2014, §4.8).
+
+    .. math::
+        C(u;\delta)=\exp\Big\{-\Big(\sum_{i=1}^m(-\log u_i)^\delta\Big)^{1/\delta}\Big\},
+        \qquad\delta\ge1,
+
+    with independence at :math:`\delta=1`. The dependence is stronger in the upper tail of the
+    arguments (cumulative probabilities near 1), the mirror image of :class:`CookJohnson`.
+    sirt has no counterpart.
+
+    Notes
+    -----
+    :math:`(-\log u_i)^\delta` and the outer power are evaluated in logs, with the value 0 for
+    an argument equal to 1 (and for all arguments equal to 1) set directly.
+    """
+
+    name: ClassVar[str] = "gumbel_hougaard"
+    lower: ClassVar[float] = 1.0
+    upper: ClassVar[float] = 50.0
+    start: ClassVar[float] = 1.5
+
+    def cdf(self, u: Array, delta: Array) -> Array:
+        """Copula value; see :meth:`Copula.cdf`."""
+        x = -jnp.log(jnp.clip(u, MIN_ARGUMENT, 1.0))
+        positive = x > 0.0
+        powers = jnp.where(positive, jnp.exp(delta * jnp.log(jnp.where(positive, x, 1.0))), 0.0)
+        total = jnp.sum(powers, axis=-1)
+        some = total > 0.0
+        root = jnp.where(some, jnp.exp(jnp.log(jnp.where(some, total, 1.0)) / delta), 0.0)
+        out: Array = jnp.exp(-root)
+        return out
+
+    def kendall_tau(self, delta: Array) -> Array:
+        r""":math:`\tau=1-1/\delta` (Nelsen, 2006)."""
+        out: Array = 1.0 - 1.0 / delta
+        return out
+
+
+COPULA_FAMILIES: dict[str, Copula] = {
+    family.name: family for family in (Frank(), CookJohnson(), BoundaryMixture(), GumbelHougaard())
+}
+"""Copula families by ``name``, as stored in the parameter table and in JSON."""

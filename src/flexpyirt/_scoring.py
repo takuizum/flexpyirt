@@ -15,7 +15,18 @@ import jax
 import jax.numpy as jnp
 from jax import Array
 
-from flexpyirt._core import CompiledProblem, FamilyBlock, _expand, _log_joint, eap, latent_means
+from flexpyirt._core import (
+    CompiledProblem,
+    FamilyBlock,
+    _expand,
+    _log_joint,
+    eap,
+    full_responses,
+    latent_means,
+    testlet_information,
+    testlet_observed,
+    testlet_pattern_loglik,
+)
 from flexpyirt.items import ItemKernel, NominalKernel
 
 __all__ = [
@@ -110,6 +121,11 @@ def _pattern_info(
         infos = jax.vmap(_item_info)(xi_g)
         total = total + jnp.sum(jnp.where(y_f >= 0, infos, 0.0))
     return total
+
+
+def _pattern_numbers(prob: CompiledProblem) -> Array:
+    """``(P,)`` row numbers of the patterns (the testlet terms look their sub-patterns up)."""
+    return jnp.arange(prob.y.shape[0])
 
 
 def _pattern_flags(
@@ -386,11 +402,13 @@ def map_scores(prob: CompiledProblem, eta: Array) -> tuple[Array, Array]:
     neg_inf = jnp.asarray(-jnp.inf, dtype=theta0.dtype)
     pos_inf = jnp.asarray(jnp.inf, dtype=theta0.dtype)
 
-    def solve_one(y_p: Array, g_p: Array, t0: Array, mu: Array) -> tuple[Array, Array]:
+    def solve_one(y_p: Array, g_p: Array, t0: Array, mu: Array, p: Array) -> tuple[Array, Array]:
         var = lat[g_p, 1]
 
         def objective(t: Array) -> Array:
-            return _pattern_loglik(t, y_p, g_p, prob.families, xi_list) - 0.5 * (t - mu) ** 2 / var
+            item_part = _pattern_loglik(t, y_p, g_p, prob.families, xi_list)
+            testlets = testlet_pattern_loglik(prob, eta, t, p, g_p)
+            return item_part + testlets - 0.5 * (t - mu) ** 2 / var
 
         theta_hat = _newton_1d(objective, t0, neg_inf, pos_inf)
         h = jax.grad(jax.grad(objective))(theta_hat)
@@ -398,7 +416,7 @@ def map_scores(prob: CompiledProblem, eta: Array) -> tuple[Array, Array]:
         se = jnp.where(ok_h, 1.0 / jnp.sqrt(jnp.where(ok_h, -h, 1.0)), jnp.nan)
         return theta_hat, se
 
-    return jax.vmap(solve_one)(prob.y, prob.group, theta0, means)
+    return jax.vmap(solve_one)(prob.y, prob.group, theta0, means, _pattern_numbers(prob))
 
 
 def _pattern_info_matrix(
@@ -558,11 +576,14 @@ def ml_scores(prob: CompiledProblem, eta: Array) -> tuple[Array, Array]:
     lo = jnp.asarray(-_MAX_THETA, dtype=theta0.dtype)
     hi = jnp.asarray(_MAX_THETA, dtype=theta0.dtype)
 
-    def solve_one(y_p: Array, g_p: Array, t0: Array) -> tuple[Array, Array]:
-        all_missing, all_low, all_high = _pattern_flags(y_p, g_p, prob.families, xi_list)
+    def solve_one(
+        y_p: Array, g_p: Array, t0: Array, p: Array, full_p: Array
+    ) -> tuple[Array, Array]:
+        all_missing, all_low, all_high = _pattern_flags(full_p, g_p, prob.families, xi_list)
 
         def objective(t: Array) -> Array:
-            return _pattern_loglik(t, y_p, g_p, prob.families, xi_list)
+            item_part = _pattern_loglik(t, y_p, g_p, prob.families, xi_list)
+            return item_part + testlet_pattern_loglik(prob, eta, t, p, g_p)
 
         theta_hat = _newton_1d(objective, t0, lo, hi)
         h = jax.grad(jax.grad(objective))(theta_hat)
@@ -599,7 +620,9 @@ def ml_scores(prob: CompiledProblem, eta: Array) -> tuple[Array, Array]:
         se_out = jnp.where(all_missing | all_low | all_high | diverged, jnp.nan, se_raw)
         return theta_out, se_out
 
-    return jax.vmap(solve_one)(prob.y, prob.group, theta0)
+    return jax.vmap(solve_one)(
+        prob.y, prob.group, theta0, _pattern_numbers(prob), full_responses(prob)
+    )
 
 
 def wle_scores(prob: CompiledProblem, eta: Array) -> tuple[Array, Array]:
@@ -630,14 +653,21 @@ def wle_scores(prob: CompiledProblem, eta: Array) -> tuple[Array, Array]:
     lo = jnp.asarray(-_MAX_THETA, dtype=theta0.dtype)
     hi = jnp.asarray(_MAX_THETA, dtype=theta0.dtype)
 
-    def solve_one(y_p: Array, g_p: Array, t0: Array) -> tuple[Array, Array]:
-        all_missing, _, _ = _pattern_flags(y_p, g_p, prob.families, xi_list)
+    def solve_one(
+        y_p: Array, g_p: Array, t0: Array, p: Array, full_p: Array
+    ) -> tuple[Array, Array]:
+        all_missing, _, _ = _pattern_flags(full_p, g_p, prob.families, xi_list)
+        observed = testlet_observed(prob, p)
 
         def objective(t: Array) -> Array:
+            # Items outside testlets add their own information; a testlet adds the information
+            # of its joint response (DESIGN.md §40.6).
             info = _pattern_info(t, y_p, g_p, prob.families, xi_list)
+            info = info + testlet_information(prob, eta, t, g_p, observed)
             pos = info > 0.0
             log_info = jnp.where(pos, jnp.log(jnp.where(pos, info, 1.0)), jnp.nan)
-            return _pattern_loglik(t, y_p, g_p, prob.families, xi_list) + 0.5 * log_info
+            item_part = _pattern_loglik(t, y_p, g_p, prob.families, xi_list)
+            return item_part + testlet_pattern_loglik(prob, eta, t, p, g_p) + 0.5 * log_info
 
         theta_hat = _newton_1d(objective, t0, lo, hi)
         h = jax.grad(jax.grad(objective))(theta_hat)
@@ -646,7 +676,9 @@ def wle_scores(prob: CompiledProblem, eta: Array) -> tuple[Array, Array]:
         se_out = jnp.where(ok, 1.0 / jnp.sqrt(jnp.where(ok, -h, 1.0)), jnp.nan)
         return theta_out, se_out
 
-    return jax.vmap(solve_one)(prob.y, prob.group, theta0)
+    return jax.vmap(solve_one)(
+        prob.y, prob.group, theta0, _pattern_numbers(prob), full_responses(prob)
+    )
 
 
 def plausible_values(

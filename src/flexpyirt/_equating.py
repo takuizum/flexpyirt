@@ -9,6 +9,7 @@ two short probability vectors outside ``jit``).
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 import jax
@@ -16,6 +17,8 @@ import jax.numpy as jnp
 import numpy as np
 from jax import Array
 
+from flexpyirt._copula import cell_probabilities
+from flexpyirt.copulas import Copula
 from flexpyirt.items import ItemKernel
 from flexpyirt.sumscore import summed_score_distribution
 
@@ -56,6 +59,26 @@ class FormFamily:
 
 @jax.tree_util.register_dataclass
 @dataclass(frozen=True)
+class FormTestlet:
+    """Items of a form whose responses follow a copula given theta (DESIGN.md §40.6).
+
+    Attributes
+    ----------
+    columns : tuple of int
+        Static positions of the testlet's items in the form (two or more).
+    copula : Copula
+        Static copula family.
+    delta : Array, shape ()
+        Dependence parameter.
+    """
+
+    columns: tuple[int, ...] = field(metadata={"static": True})
+    copula: Copula = field(metadata={"static": True})
+    delta: Array
+
+
+@jax.tree_util.register_dataclass
+@dataclass(frozen=True)
 class Form:
     r"""A test form evaluated on a common scale (Core pytree).
 
@@ -74,6 +97,8 @@ class Form:
         :math:`A` of :math:`\theta=A\theta_X+B` (1 without a link).
     intercept : Array, shape ()
         :math:`B` (0 without a link).
+    testlets : tuple of FormTestlet
+        Testlets with a copula; empty for a form of locally independent items.
     """
 
     families: tuple[FormFamily, ...]
@@ -81,6 +106,48 @@ class Form:
     max_categories: int = field(metadata={"static": True})
     slope: Array
     intercept: Array
+    testlets: tuple[FormTestlet, ...] = ()
+
+
+def _item_categories(form: Form) -> dict[int, int]:
+    """Return the number of categories of each item of the form, by position."""
+    return {c: fam.kernel.n_categories for fam in form.families for c in fam.columns}
+
+
+def form_score_probs(form: Form, theta: Array) -> Array:
+    r"""Category probabilities of the form's independent score blocks (DESIGN.md §40.6).
+
+    :func:`form_probs` for a form without testlets. Otherwise the items of each testlet always
+    score 0 and one pseudo-item per testlet is appended, scored by the testlet's summed score
+    with probabilities :math:`P(\sum_{j\in c}Y_j=s\mid\theta)` from its cell table (Braeken,
+    Tuerlinckx & De Boeck, 2007): given :math:`\theta` these blocks are independent, so the
+    Lord–Wingersky recursion applies to them. Shape ``(T, J + C, K')``.
+    """
+    probs = form_probs(form, theta)
+    if not form.testlets:
+        return probs
+    categories = _item_categories(form)
+    widths = [sum(categories[c] - 1 for c in t.columns) + 1 for t in form.testlets]
+    k_new = max(probs.shape[-1], *widths)
+    out = jnp.pad(probs, ((0, 0), (0, len(form.testlets)), (0, k_new - probs.shape[-1])))
+    degenerate = jnp.zeros(k_new, dtype=probs.dtype).at[0].set(1.0)
+    for c, (testlet, width) in enumerate(zip(form.testlets, widths, strict=True)):
+        sizes = [categories[col] for col in testlet.columns]
+        members = [probs[:, col, :size] for col, size in zip(testlet.columns, sizes, strict=True)]
+        cells = cell_probabilities(testlet.copula, members, testlet.delta)
+        cells = cells.reshape(cells.shape[0], -1)
+        cells = cells / jnp.sum(cells, axis=-1, keepdims=True)
+        scores = np.sum(np.stack(np.unravel_index(np.arange(math.prod(sizes)), sizes)), axis=0)
+        to_score = jnp.asarray(np.eye(width)[scores], dtype=probs.dtype)
+        out = out.at[:, jnp.asarray(testlet.columns), :].set(degenerate)
+        out = out.at[:, form.n_items + c, :width].set(cells @ to_score)
+    return out
+
+
+def _score_likelihood(form: Form, theta: Array) -> Array:
+    """``(T, J (K_max - 1) + 1)`` Lord–Wingersky likelihood of the summed score."""
+    n_scores = form.n_items * (form.max_categories - 1) + 1
+    return summed_score_distribution(form_score_probs(form, theta))[..., :n_scores]
 
 
 def form_probs(form: Form, theta: Array) -> Array:
@@ -219,7 +286,7 @@ def score_distribution(form: Form, nodes: Array, weights: Array) -> Array:
     Pommerich, Billeaud & Williams, 1995). ``nodes`` (common scale) and ``weights`` (summing to
     1) have shape ``(Q,)``; the result has shape ``(J (K_max - 1) + 1,)``.
     """
-    lik = summed_score_distribution(form_probs(form, nodes))  # (Q, S)
+    lik = _score_likelihood(form, nodes)  # (Q, S)
     return jnp.einsum("qs,q->s", lik, weights)
 
 
@@ -234,7 +301,7 @@ def summed_score_eap(form: Form, nodes: Array, weights: Array) -> tuple[Array, A
     (Thissen, Pommerich, Billeaud & Williams, 1995). Scores with :math:`f(x)=0` have NaN EAP and
     SD.
     """
-    joint = summed_score_distribution(form_probs(form, nodes)) * weights[:, None]  # (Q, S)
+    joint = _score_likelihood(form, nodes) * weights[:, None]  # (Q, S)
     prob = jnp.sum(joint, axis=0)
     positive = prob > 0.0
     denom = jnp.where(positive, prob, 1.0)

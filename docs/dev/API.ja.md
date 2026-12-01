@@ -154,6 +154,34 @@ res_ms = fit(spec, df, n_starts=8, key=jax.random.key(0))  # res_ms.starts に�
   事前分布ありの `aic`/`bic` での `FlexpyirtWarning`、`se="oakes"`・`se="hessian"` 両方への事後情報行列。
   潜在分布パラメタへの事前分布は `SpecificationError`。
 
+## 6.4 コピュラ IRT（DESIGN §40。利用者向け文書には未掲載）
+
+```python
+from flexpyirt import Model, TwoPL, fit
+from flexpyirt.copulas import Frank, BoundaryMixture
+from flexpyirt.factor_copula import FactorCopula
+
+# A. Residual dependence inside testlets: the item response functions stay as they are.
+spec = Model.uniform(TwoPL(), items=df.columns).with_copula(
+    testlets={"passage1": ["q01", "q02", "q03"], "passage2": ["q07", "q08"]},
+    copula={"passage1": Frank(), "passage2": BoundaryMixture()},
+)
+res = fit(spec, df)
+res.copulas  # testlet, copula, items, delta, delta_se, kendall_tau, kendall_tau_se
+res.local_dependence(df).pairs  # what the copulas leave unexplained
+res.m2(df)
+
+# B. Items linked to the latent variable by a copula instead of a logistic curve.
+spec = Model.from_items({name: FactorCopula(4, link="gumbel") for name in df.columns})
+res = fit(spec, df)
+```
+
+- A のコピュラは `Frank`、`CookJohnson`、`BoundaryMixture`、`GumbelHougaard`（`flexpyirt.copulas`）。単一群・多母集団、
+  1 因子、`Normal` の潜在分布。多母集団では群ごとに `delta_<testlet>` の行があり、パラメタ表で同じ `free_id` を与えると
+  群間で等しくなる。
+- A で使える機能と、まだエラーになる機能は DESIGN §40.6 にまとめてある。
+- B のリンクは `"normal"`、`"frank"`、`"gumbel"`、`"survival_gumbel"`。1 因子のみ。
+
 ## 7. 主なクラス・関数の一覧
 
 推定済みのモデルを使わない道具（下の表の `polychoric` から `logistic_dif` まで。`model_parallel_analysis` と

@@ -73,6 +73,92 @@ def observed_tables(y: np.ndarray, n_categories: list[int]) -> list[np.ndarray]:
     return out
 
 
+def testlet_s_x2_expected_tables(
+    traces: list[np.ndarray],
+    weights: np.ndarray,
+    testlets: list[tuple[np.ndarray, np.ndarray]],
+) -> list[np.ndarray]:
+    r"""S-X2 proportions :math:`E[s,k]` when some items form testlets with a copula (§40.6).
+
+    Given :math:`\theta`, the testlets and the items outside them are independent, so the
+    Lord–Wingersky recursion runs over these blocks, a testlet entering with the distribution
+    of its summed score :math:`T_c`. For an item outside the testlets the proportions are those
+    of :func:`s_x2_expected_tables` with that recursion. For item :math:`j` of testlet
+    :math:`c`,
+
+    .. math::
+        E_j[s,k]=\frac{\sum_qw_q\sum_tP(Y_j=k,\,T_c=t\mid\theta_q)\,L_{-c}(s-t\mid\theta_q)}
+                      {\sum_qL(s\mid\theta_q)\,w_q},
+
+    with :math:`P(Y_j=k,T_c=t\mid\theta)` a margin of the testlet's cell table (Braeken,
+    Tuerlinckx & De Boeck, 2007) and :math:`L_{-c}` the recursion without the testlet
+    (Orlando & Thissen, 2000, for the statistic).
+
+    Parameters
+    ----------
+    traces : list of (Q, K_j) arrays
+        Category probabilities of each item on the quadrature nodes.
+    weights : (Q,) array
+        Latent weights.
+    testlets : list of (columns, table)
+        Per testlet, the ``(m,)`` columns of its items and its ``(Q, K_1, ..., K_m)`` cell
+        probabilities.
+
+    Returns
+    -------
+    list of (S - 1, K_j) arrays
+        As :func:`s_x2_expected_tables`.
+    """
+    n_nodes = traces[0].shape[0]
+    member_of: dict[int, int] = {}
+    joints: list[list[np.ndarray]] = []  # per testlet, per member: (Q, K_j, W_c)
+    sums: list[np.ndarray] = []  # per testlet: (Q, W_c)
+    for c, (columns, table) in enumerate(testlets):
+        sizes = table.shape[1:]
+        cells = table.reshape(n_nodes, -1)
+        cells = cells / cells.sum(axis=1, keepdims=True)
+        index = np.stack(np.unravel_index(np.arange(cells.shape[1]), sizes))  # (m, cells)
+        score = index.sum(axis=0)
+        width = int(score.max()) + 1
+        to_score = np.eye(width)[score]  # (cells, W_c)
+        sums.append(cells @ to_score)
+        per_member = []
+        for axis, column in enumerate(columns.tolist()):
+            member_of[int(column)] = c
+            joint = np.stack(
+                [(cells * (index[axis] == k)) @ to_score for k in range(sizes[axis])], axis=1
+            )
+            per_member.append(joint)
+        joints.append(per_member)
+    outside = [j for j in range(len(traces)) if j not in member_of]
+    blocks = [traces[j] for j in outside] + sums
+    lik_all = lord_wingersky(blocks)
+    denom = lik_all @ weights
+    out: list[np.ndarray] = [np.empty(0)] * len(traces)
+    for position, j in enumerate(outside):
+        rest = lord_wingersky([b for i, b in enumerate(blocks) if i != position])
+        tr = traces[j]
+        e = np.full((lik_all.shape[0], tr.shape[1]), np.nan)
+        for k in range(tr.shape[1]):
+            e[k : k + rest.shape[0], k] = (rest @ (tr[:, k] * weights)) / denom[
+                k : k + rest.shape[0]
+            ]
+        out[j] = e[1:-1]
+    for c, (columns, _) in enumerate(testlets):
+        rest = lord_wingersky([b for i, b in enumerate(blocks) if i != len(outside) + c])
+        for axis, column in enumerate(columns.tolist()):
+            joint = joints[c][axis]
+            e = np.zeros((lik_all.shape[0], joint.shape[1]))
+            for k in range(joint.shape[1]):
+                for t in range(joint.shape[2]):
+                    e[t : t + rest.shape[0], k] += rest @ (joint[:, k, t] * weights)
+            e = e / denom[:, None]
+            # Cells that no response pattern reaches (as the NaN cells of the independent case).
+            e[e <= 0.0] = np.nan
+            out[int(column)] = e[1:-1]
+    return out
+
+
 def s_x2_expected_tables(traces: list[np.ndarray], weights: np.ndarray) -> list[np.ndarray]:
     r"""Model-implied proportions :math:`E[s,k]` of category :math:`k` at summed score :math:`s`.
 

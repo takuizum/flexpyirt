@@ -541,7 +541,7 @@ to_json(path=None, *, indent=2) -> str
 
 Serialize the fitted result to a strict RFC 8259 JSON string, and also write it (UTF-8) to `path`
 (`str` or `os.PathLike`) when `path` is given. Uses plain, versioned JSON (no `pickle`) with
-top-level `"format": "flexpyirt.FitResult"`, `"schema_version": 14` (files with versions 1–13 are
+top-level `"format": "flexpyirt.FitResult"`, `"schema_version": 15` (files with versions 1–14 are
 still read), and `"flexpyirt_version"`. Multidimensional results store their factor structure, and fits
 with an item design their design.
 Finite float64 values are written as `repr`-exact JSON numbers and non-finite values (`NaN`,
