@@ -261,7 +261,6 @@ def test_downstream_features_that_assume_local_independence_raise() -> None:
         "person_fit": lambda: res.person_fit(data),
         "local_dependence": lambda: res.local_dependence(data),
         "m2": lambda: res.m2(data),
-        "MAP": lambda: res.score(data, method="MAP"),
     }
     for name, call in calls.items():
         with pytest.raises(SpecificationError, match="testlet copulas"):

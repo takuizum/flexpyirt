@@ -775,8 +775,6 @@ class FitResult:
                 "multimodal, so the posterior mode need not be unique); use method='EAP', 'ML', "
                 "'WLE', or 'PV'."
             )
-        if method != "EAP":
-            self._model.require_no_copulas(f"method={method!r}")
         if method == "EAPsum" and self._model.has_latent_regression:
             raise SpecificationError(
                 "method='EAPsum' is not available for latent-regression models: the summed-score "

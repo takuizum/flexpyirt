@@ -270,6 +270,10 @@ class CopulaBlock:
         1 where a cell is compatible with a sub-pattern (every category of a missing item).
     pattern_index : (P,) int
         Sub-pattern of each response pattern.
+    sub_patterns : (U, m) int
+        Responses of the ``m`` items in each sub-pattern, missing as ``-1``.
+    member_columns : (m,) int
+        Column of each item in the response matrix.
     fixed_delta : (G,) float
         Value of each group's dependence parameter if fixed (and its starting value otherwise).
     delta_free_index : (G,) int
@@ -292,6 +296,8 @@ class CopulaBlock:
 
     incidence: Array
     pattern_index: Array
+    sub_patterns: Array
+    member_columns: Array
     fixed_delta: Array
     delta_free_index: Array
     slot_free_index: Array
@@ -769,6 +775,114 @@ def _copula_log_probs(block: CopulaBlock, member_log_probs: list[Array], delta: 
     table = cell_probabilities(block.copula, [jnp.exp(lp) for lp in member_log_probs], delta)
     cells = table.reshape(table.shape[0], -1)
     out: Array = jnp.log(cells @ block.incidence.T).T
+    return out
+
+
+def full_responses(prob: CompiledProblem) -> Array:
+    """``(P, J)`` response patterns with the testlet items filled in (DESIGN.md §40.4).
+
+    ``prob.y`` has the items of testlets with a copula as missing; their responses are in the
+    testlets' sub-patterns.
+    """
+    y = prob.y
+    for block in prob.copulas:
+        y = y.at[:, block.member_columns].set(block.sub_patterns[block.pattern_index])
+    return y
+
+
+def _testlet_table(
+    prob: CompiledProblem, eta: Array, block: CopulaBlock, theta: Array, g: Array
+) -> Array:
+    """``(K_1, ..., K_m)`` cell probabilities of one testlet at a scalar ``theta``, group ``g``."""
+    node = jnp.reshape(theta, (1, 1))
+    members = []
+    for f, pos in zip(block.member_family, block.member_position, strict=True):
+        fam = prob.families[f]
+        xi = _expand(eta, fam.fixed_values, fam.free_index)[g, pos]
+        members.append(jnp.exp(fam.kernel.log_prob(node, xi)))
+    delta = _expand(eta, block.fixed_delta, block.delta_free_index)[g]
+    return cell_probabilities(block.copula, members, delta)[0]
+
+
+def testlet_pattern_loglik(
+    prob: CompiledProblem, eta: Array, theta: Array, p: Array, g: Array
+) -> Array:
+    r""":math:`\sum_c\log P_c(u_c(p)\mid\theta)` of pattern ``p`` at a scalar ``theta`` (§40.4).
+
+    0 without testlets. Used by the scoring kernels, whose per-item likelihood skips the testlet
+    items (they are missing in ``prob.y``).
+    """
+    total = jnp.zeros((), dtype=prob.nodes.dtype)
+    for block in prob.copulas:
+        cells = jnp.ravel(_testlet_table(prob, eta, block, theta, g))
+        compatible = block.incidence[block.pattern_index[p]]
+        total = total + jnp.log(jnp.sum(cells * compatible))
+    return total
+
+
+def _observed_margin(table: Array, observed: Array) -> Array:
+    """Per cell, the probability of its class when the unobserved items are summed out."""
+    out = table
+    for axis in range(table.ndim):
+        summed = jnp.broadcast_to(jnp.sum(out, axis=axis, keepdims=True), out.shape)
+        out = jnp.where(observed[axis], out, summed)
+    return out
+
+
+def testlet_information(
+    prob: CompiledProblem,
+    eta: Array,
+    theta: Array,
+    g: Array,
+    observed: tuple[Array, ...] | None = None,
+) -> Array:
+    r"""Fisher information about a scalar ``theta`` in the testlets' joint responses (§40.6).
+
+    For testlet :math:`c` with cell probabilities :math:`\pi_{c\mathbf y}(\theta)`
+    (Braeken, Tuerlinckx & De Boeck, 2007),
+
+    .. math::
+        I_c(\theta)=\sum_{\mathbf y}\pi_{c\mathbf y}(\theta)
+        \Big(\frac{\partial\log\pi_{c\mathbf y}(\theta)}{\partial\theta}\Big)^2,
+
+    the information of one categorical observation; it replaces the sum of the item informations,
+    which holds under local independence only. With ``observed`` (per testlet, ``(m,)`` flags)
+    the cells are those of the observed items, the others summed out. Returns the sum over the
+    testlets.
+    """
+    total = jnp.zeros((), dtype=prob.nodes.dtype)
+    for c, block in enumerate(prob.copulas):
+        flags = (
+            jnp.ones(len(block.member_family), dtype=jnp.bool_) if observed is None else observed[c]
+        )
+
+        def log_margin(t: Array, blk: CopulaBlock = block, obs: Array = flags) -> Array:
+            return jnp.log(_observed_margin(_testlet_table(prob, eta, blk, t, g), obs))
+
+        table = _testlet_table(prob, eta, block, theta, g)
+        slope = jax.jacfwd(log_margin)(theta)
+        total = total + jnp.sum(table * slope * slope)
+    return total
+
+
+def testlet_observed(prob: CompiledProblem, p: Array) -> tuple[Array, ...]:
+    """Per testlet, ``(m,)`` flags of the items pattern ``p`` responded to."""
+    return tuple(block.sub_patterns[block.pattern_index[p]] >= 0 for block in prob.copulas)
+
+
+def _copula_cell_tables(prob: CompiledProblem, eta: Array, log_probs: list[Array]) -> list[Array]:
+    """Per testlet, the ``(G, Q, K_1, ..., K_m)`` cell probabilities at the nodes."""
+    out = []
+    for block in prob.copulas:
+        delta = _expand(eta, block.fixed_delta, block.delta_free_index)
+        per_group = []
+        for g in range(prob.n_groups):
+            members = [
+                jnp.exp(log_probs[f][g, pos])
+                for f, pos in zip(block.member_family, block.member_position, strict=True)
+            ]
+            per_group.append(cell_probabilities(block.copula, members, delta[g]))
+        out.append(jnp.stack(per_group))
     return out
 
 

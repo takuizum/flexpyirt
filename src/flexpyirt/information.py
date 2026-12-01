@@ -189,6 +189,27 @@ def _curves(res: FitResult, theta: np.ndarray, group_index: int) -> tuple[np.nda
     return information[:, :, 0, 0], expected
 
 
+def _with_testlets(
+    res: FitResult, theta: np.ndarray, group_index: int, item_information: np.ndarray
+) -> np.ndarray:
+    r"""``(T,)`` test information from the ``(T, J)`` item informations of a unidimensional model.
+
+    The sum over the items, except that the items of a testlet with a copula are replaced by
+    the information of the testlet's joint response (DESIGN.md §40.6):
+
+    .. math::
+        I(\theta)=\sum_{j\notin\text{testlets}}I_j(\theta)+\sum_cI_c(\theta).
+    """
+    model = res._model
+    if not model.has_copulas:
+        return np.asarray(item_information.sum(axis=1))
+    members = [model.item_names.index(name) for _, names, _ in model.copulas for name in names]
+    outside = np.delete(item_information, members, axis=1).sum(axis=1)
+    prob, eta = _problem(res)
+    testlets = _information.testlet_information_curve(prob, eta, jnp.asarray(theta))
+    return np.asarray(outside + np.asarray(testlets[group_index]))
+
+
 def _directional(matrices: np.ndarray, direction: np.ndarray | None) -> np.ndarray:
     r"""Return :math:`\mathbf u^\top\mathbf I\mathbf u` on the last two axes."""
     if direction is None:
@@ -327,12 +348,16 @@ def test_information(
     """
     check_x64()
     _require_fit(res, "test_information()")
-    res._model.require_no_copulas("test_information()")
     group_index = _resolve_group(res, group, "test_information()")
     values, index = _coerce_theta_points(res, theta)
     direction_u = _coerce_direction(res, direction, "test_information()")
     matrices, _ = _matrices(res, values, group_index)
     total_matrix = matrices.sum(axis=1)
+    if res._model.has_copulas:
+        # Copula models are unidimensional: the (1, 1) matrix is the information.
+        total_matrix = _with_testlets(res, values[:, 0], group_index, matrices[:, :, 0, 0])[
+            :, None, None
+        ]
     total = _directional(total_matrix, direction_u)
     if direction_u is None:
         with np.errstate(divide="ignore"):
@@ -456,8 +481,9 @@ def _marginal_reliability(res: FitResult) -> list[float]:
     out = []
     for g in range(len(_group_names(res))):
         mean, var = float(means[g]), float(variances[g])
-        information, _ = _curves(res, mean + np.sqrt(var) * z, g)
-        scaled = var * information.sum(axis=1)
+        points = mean + np.sqrt(var) * z
+        information, _ = _curves(res, points, g)
+        scaled = var * _with_testlets(res, points, g, information)
         out.append(float(np.sum(weights * scaled / (scaled + 1.0))))
     return out
 
@@ -525,7 +551,6 @@ def reliability(
     check_x64()
     _require_unidimensional(res, "reliability()")
     _require_normal(res, "reliability()")
-    res._model.require_no_copulas("reliability()")
     if data is None and (group is not None or item_names is not None):
         raise SpecificationError("group= and item_names= are only used together with data.")
     names = _group_names(res)
@@ -590,7 +615,6 @@ def summed_score_table(res: FitResult) -> pd.DataFrame:
     check_x64()
     _require_unidimensional(res, "summed_score_table()")
     _require_normal(res, "summed_score_table()")
-    res._model.require_no_copulas("summed_score_table()")
     prob, eta = _problem(res)
     max_score = sum(m.kernel.n_categories - 1 for _, m in res._model.items)
     p_score, theta, se = (np.asarray(a)[:, : max_score + 1] for a in _summed_score_eap(prob, eta))

@@ -1,0 +1,184 @@
+"""Scores, sum-score tables and information with testlet copulas (DESIGN.md §40.6).
+
+Everything is compared with an enumeration of all response patterns or with an independent
+one-dimensional optimization, using the cell tables checked against sirt (V68).
+"""
+
+from __future__ import annotations
+
+import itertools
+from functools import cache
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pandas as pd
+import pytest
+from scipy import optimize
+
+from flexpyirt import (
+    BAEM,
+    FitResult,
+    Model,
+    Quadrature,
+    TwoPL,
+    fit,
+    reliability,
+    summed_score_table,
+    test_information,
+)
+from flexpyirt._copula import cell_probabilities
+from flexpyirt.copulas import Frank
+from flexpyirt.errors import SpecificationError
+from flexpyirt.information import item_information
+from tests.test_copula_fit import CLUSTER, ITEMS, TESTLETS, _data
+
+pytestmark = pytest.mark.slow
+
+
+@cache
+def _fit() -> FitResult:
+    spec = Model.uniform(TwoPL(), items=ITEMS).with_copula(testlets=TESTLETS, copula=Frank())
+    return fit(spec, _data("frank", True), method=BAEM(tol=1e-9, max_iter=2000))
+
+
+def _likelihood(res: FitResult, rows: np.ndarray, theta: np.ndarray) -> np.ndarray:
+    """``(R, T)`` likelihood of response rows (NaN = missing) at ``theta``, computed directly."""
+    items = res.items.set_index("item")
+    p1 = 1 / (1 + np.exp(-(items["a"].to_numpy() * theta[:, None] + items["d"].to_numpy())))
+    like = np.ones((len(rows), len(theta)))
+    for j in np.flatnonzero(CLUSTER == 0):
+        observed = ~np.isnan(rows[:, j])
+        like[observed] *= np.where(rows[observed, j][:, None] == 1, p1[:, j], 1 - p1[:, j])
+    copulas = res.copulas
+    assert copulas is not None
+    for c, delta in enumerate(copulas["delta"], start=1):
+        members = np.flatnonzero(c == CLUSTER)
+        probs = [jnp.asarray(np.stack([1 - p1[:, j], p1[:, j]], axis=-1)) for j in members]
+        table = np.asarray(cell_probabilities(Frank(), probs, jnp.asarray(delta)))
+        for i, row in enumerate(rows[:, members]):
+            index: tuple[slice | int, ...] = tuple(
+                slice(None) if np.isnan(v) else int(v) for v in row
+            )
+            like[i] *= table[(slice(None), *index)].reshape(len(theta), -1).sum(axis=1)
+    return like
+
+
+def _rows() -> pd.DataFrame:
+    """A few response rows, with and without missing responses, and the extreme patterns."""
+    data = _data("frank", True)
+    extremes = pd.DataFrame([[0.0] * 8, [1.0] * 8], columns=ITEMS)
+    return pd.concat([data.iloc[:25], extremes], ignore_index=True)
+
+
+def _maximize(objective, lower: float = -12.0, upper: float = 12.0) -> float:  # type: ignore[no-untyped-def]
+    result = optimize.minimize_scalar(
+        lambda t: -objective(t), bounds=(lower, upper), method="bounded", options={"xatol": 1e-10}
+    )
+    return float(result.x)
+
+
+def test_map_and_ml_scores_maximize_the_direct_likelihood() -> None:
+    res, rows = _fit(), _rows()
+    values = rows.to_numpy()
+    map_scores = res.score(rows, method="MAP")
+    ml_scores = res.score(rows, method="ML")
+    for i in range(len(rows)):
+        row = values[i : i + 1]
+
+        def loglik(t: float, row: np.ndarray = row) -> float:
+            return float(np.log(_likelihood(res, row, np.array([t]))[0, 0]))
+
+        np.testing.assert_allclose(
+            map_scores["theta"].iloc[i], _maximize(lambda t: loglik(t) - 0.5 * t * t), atol=1e-5
+        )
+        step = 1e-3
+        mode = float(map_scores["theta"].iloc[i])
+        curvature = (loglik(mode + step) - 2 * loglik(mode) + loglik(mode - step)) / step**2 - 1.0
+        np.testing.assert_allclose(map_scores["se"].iloc[i], 1 / np.sqrt(-curvature), rtol=1e-4)
+        reference = _maximize(loglik)
+        if abs(reference) > 11.9:
+            # The likelihood is monotone (all lowest or all highest observed responses).
+            assert ml_scores["theta"].iloc[i] == np.sign(reference) * np.inf
+        else:
+            np.testing.assert_allclose(ml_scores["theta"].iloc[i], reference, atol=1e-4)
+    # All lowest / all highest responses, testlet items included: no finite ML estimate.
+    assert ml_scores["theta"].iloc[25] == -np.inf and ml_scores["theta"].iloc[26] == np.inf
+
+
+def _fisher_information(res: FitResult, theta: np.ndarray, columns: list[int]) -> np.ndarray:
+    """Fisher information of the responses to ``columns`` by enumerating their patterns."""
+    patterns = np.full((2 ** len(columns), 8), np.nan)
+    patterns[:, columns] = np.array(list(itertools.product((0.0, 1.0), repeat=len(columns))))
+    step = 1e-5
+    center = _likelihood(res, patterns, theta)
+    slope = (
+        np.log(_likelihood(res, patterns, theta + step))
+        - np.log(_likelihood(res, patterns, theta - step))
+    ) / (2 * step)
+    return np.asarray((center * slope**2).sum(axis=0))
+
+
+def test_test_information_is_the_fisher_information_of_all_patterns() -> None:
+    res = _fit()
+    theta = np.linspace(-3.0, 3.0, 13)
+    got = test_information(res, theta)
+    want = _fisher_information(res, theta, list(range(8)))
+    np.testing.assert_allclose(got["information"], want, rtol=1e-6)
+    np.testing.assert_allclose(got["se"], 1 / np.sqrt(want), rtol=1e-6)
+    # Less than the sum of the item informations, which ignores the dependence.
+    independent = fit(Model.uniform(TwoPL(), items=ITEMS), _data("frank", True))
+    assert np.all(got["information"] < test_information(independent, theta)["information"] + 0.3)
+    with pytest.raises(SpecificationError, match="testlet copulas"):
+        item_information(res, theta)
+    table = reliability(res, _data("frank", True))
+    assert 0.3 < float(table["marginal"].iloc[0]) < 0.95
+    assert 0.3 < float(table["empirical"].iloc[0]) < 0.95
+
+
+def test_wle_scores_solve_the_penalized_likelihood() -> None:
+    r"""Warm (1989): maximize :math:`\log L+\tfrac12\log I`, :math:`I` of the observed items."""
+    res, rows = _fit(), _rows()
+    values = rows.to_numpy()
+    scores = res.score(rows, method="WLE")
+    for i in (0, 3, 7, 11, 25, 26):
+        row = values[i : i + 1]
+        observed = [j for j in range(8) if not np.isnan(row[0, j])]
+
+        def objective(t: float, row: np.ndarray = row, observed: list[int] = observed) -> float:
+            info = _fisher_information(res, np.array([t]), observed)[0]
+            return float(np.log(_likelihood(res, row, np.array([t]))[0, 0]) + 0.5 * np.log(info))
+
+        np.testing.assert_allclose(scores["theta"].iloc[i], _maximize(objective), atol=2e-4)
+    assert np.all(np.isfinite(scores["theta"]))
+
+
+def test_summed_score_table_and_eapsum_match_the_enumeration() -> None:
+    res = _fit()
+    theta = np.asarray(Quadrature().grid(1))[:, 0]
+    weights = np.exp(-0.5 * theta**2)
+    weights /= weights.sum()
+    patterns = np.array(list(itertools.product((0.0, 1.0), repeat=8)))
+    joint = _likelihood(res, patterns, theta) * weights  # (256, Q)
+    sums = patterns.sum(axis=1).astype(int)
+    table = summed_score_table(res)
+    assert list(table["score"]) == list(range(9))
+    for s in range(9):
+        mass = joint[sums == s].sum(axis=0)
+        np.testing.assert_allclose(table["probability"].iloc[s], mass.sum(), rtol=1e-10)
+        mean = (theta * mass).sum() / mass.sum()
+        np.testing.assert_allclose(table["theta"].iloc[s], mean, rtol=1e-9, atol=1e-10)
+        sd = np.sqrt(((theta - mean) ** 2 * mass).sum() / mass.sum())
+        np.testing.assert_allclose(table["se"].iloc[s], sd, rtol=1e-9)
+    np.testing.assert_allclose(table["probability"].sum(), 1.0, rtol=1e-12)
+    complete = pd.DataFrame(patterns[::17], columns=ITEMS)
+    scores = res.score(complete, method="EAPsum")
+    np.testing.assert_allclose(scores["theta"], table["theta"].to_numpy()[sums[::17]], rtol=1e-12)
+
+
+def test_plausible_values_follow_the_posterior() -> None:
+    res, rows = _fit(), _rows()
+    eap = res.score(rows, method="EAP")
+    draws = res.score(rows, method="PV", key=jax.random.key(3), n_draws=4000)
+    np.testing.assert_allclose(draws.mean(axis=1), eap["theta"], atol=0.06)
+    np.testing.assert_allclose(draws.std(axis=1), eap["se"], rtol=0.08)

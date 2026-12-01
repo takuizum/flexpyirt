@@ -1947,6 +1947,7 @@ def _copula_blocks(
             # model only).
             pattern_index = np.ravel_multi_index(tuple(sub.T), sizes)
             incidence = np.eye(math.prod(sizes))
+            unique = np.stack(np.unravel_index(np.arange(math.prod(sizes)), sizes), axis=1)
         else:
             unique, pattern_index = np.unique(sub, axis=0, return_inverse=True)
             incidence = np.stack(
@@ -1965,6 +1966,8 @@ def _copula_blocks(
             CopulaBlock(
                 incidence=jnp.asarray(incidence, dtype=jnp.float64),
                 pattern_index=jnp.asarray(np.ravel(pattern_index), dtype=jnp.int32),
+                sub_patterns=jnp.asarray(unique, dtype=jnp.int32),
+                member_columns=jnp.asarray(cols, dtype=jnp.int32),
                 fixed_delta=jnp.asarray(delta_values, dtype=jnp.float64),
                 delta_free_index=jnp.asarray(delta_fids, dtype=jnp.int32),
                 slot_free_index=jnp.asarray(slot_fid, dtype=jnp.int32),
