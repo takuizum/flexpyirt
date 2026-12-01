@@ -252,6 +252,19 @@ small or absent in typical use, but you may see them when comparing the two prog
   flexpyirt is compared with an independent R computation of its formulas, and R code with mirt's
   conventions reproduces mirt's `M2()`; a simulation confirms that flexpyirt's statistic follows
   its reference $\chi^2$ distribution with MCAR missing responses.
+- **Latent-regression standard errors.** For a latent regression (`covdata =`, `formula =`),
+  the estimates, log-likelihood and EAP / MAP scores agree with mirt, but the standard errors do
+  not. mirt's `SE.type = "Oakes"` understates them (in a tested 2PL, the coefficient SEs were
+  about 30–45% smaller than the inverse Hessian of mirt's own log-likelihood), and its numerical
+  SEs differ by up to 4%. flexpyirt's log-likelihood equals mirt's at parameter values around
+  the estimates, and its SEs equal those from a finite-difference Hessian of that function, so
+  flexpyirt is checked through the log-likelihood instead of mirt's SEs.
+- **Score (Lagrange multiplier) tests.** mirt's `lagrange()` computes its information matrix for
+  a different model (without the item type and the constraints of the fit) and uses only the
+  released parameters' part of the score, which is incomplete when an equality across groups is
+  split. Its statistics differ from flexpyirt's (for example 0.36 against 0.48 for a Rasch slope,
+  1.0 against 2.2 for an intercept DIF test). flexpyirt is compared with the same statistic built
+  correctly from mirt's own log-likelihood and information.
 - **Multidimensional ML scoring.** When one dimension of an ML estimate diverges, flexpyirt reports
   $\pm\infty$ with SE NaN, whereas mirt can stop near its bound ($|\theta|\approx20$) with SE 0.
 
@@ -259,6 +272,10 @@ The complete validation plan, with every case, mirt call and measured difference
 [validation plan](https://github.com/takuizum/flexpyirt/blob/main/docs/dev/VALIDATION.md) on GitHub.
 ## Known differences from other packages
 
+- **Standard errors of design coefficients in TAM.** For a design matrix (`tam.mml(A = )`), TAM's
+  `se.xsi` are smaller than the inverse observed information (0.017 against 0.040 in a tested
+  LLTM), so flexpyirt's standard errors of item design coefficients differ from TAM's while the
+  estimates agree; flexpyirt's equal those from a numerical Hessian of the log-likelihood.
 - **Fourth-power MAP in EFA.dimensions.** EFA.dimensions (0.1.9.3) computes its "4th power" MAP statistic with a matrix power, $(\operatorname{tr}(R^{*4})-p)/(p(p-1))$, not by raising each partial correlation to the fourth power as Velicer, Eaton & Fava (2000) do (its values can exceed 1). flexpyirt uses the elementwise power; the squared version agrees with EFA.dimensions and psych.
 - **Sum-score DETECT in sirt's `conf.detect()`.** With `use_sum_score = TRUE` and the default
   `smooth = TRUE`, sirt 4.2 standardizes the total score before subtracting the two item scores,

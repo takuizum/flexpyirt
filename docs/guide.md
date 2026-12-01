@@ -733,6 +733,66 @@ Jacobians; fixed parameters contribute no variance (so Rasch/PCM with `a = 1` fi
 `b_se = d_se` / `b1_se = d1_se`), and the columns are NaN when `se=None` or every parameter
 entering a threshold is fixed.
 
+### Bootstrap
+
+`FitResult.bootstrap(data, key=...)` draws `n_replicates` data sets like the fitting data and
+re-estimates the model on all of them together (Efron & Tibshirani, 1993):
+
+- `kind="parametric"` (default): responses simulated from the fitted model, with the same group
+  sizes and the same missing responses as `data`;
+- `kind="nonparametric"`: respondents resampled with replacement within each group.
+
+The result holds the replicate estimates, bootstrap standard errors and percentile intervals.
+With `statistic(fit, data)` it also holds the bootstrap distribution of any quantity of a fit
+and its data, and `p_value()` turns it into a parametric bootstrap test, useful for fit
+statistics without a known reference distribution (Tollenaar & Mooijaart, 2003):
+
+```python
+boot = res.bootstrap(df, n_replicates=50, key=jax.random.key(1))
+print(boot.parameters[["parameter", "estimate", "se", "boot_se", "lower", "upper"]].head())
+
+m2_boot = res.bootstrap(
+    df, n_replicates=50, key=jax.random.key(2), statistic=lambda fit, x: fit.m2(x)["m2"].iloc[0]
+)
+print(m2_boot.p_value())  # (1 + #{M2* >= M2}) / (1 + B)
+```
+
+Use a few hundred replicates for standard errors and more (999 or so) for $p$-values and
+intervals. Each replicate starts from the estimates with the fit's parameter table and EM
+settings; replicates that do not converge (or, in the parametric bootstrap, in which a category
+is never observed) are left out with a warning. Not available for fits with sampling weights and
+for bifactor and two-tier models. Validated against mirt's `boot.mirt()` and by a simulation of
+the type I error of the bootstrap M2 test.
+
+### Wald tests and profile-likelihood intervals
+
+`FitResult.wald()` tests linear or nonlinear hypotheses about the parameters with the covariance
+matrix of the fit (Wald, 1943): $W=(g-\mathbf c)^\top(\mathbf G\mathbf V\mathbf G^\top)^{-1}(g-\mathbf c)$.
+Parameters are named as in `free_parameter_names` (`item.param`, `latent.param`; the group first
+for multiple groups):
+
+```python
+print(res.free_parameter_names[:4])
+print(res.wald({"q01.a": 1, "q02.a": -1}))  # a1 = a2
+print(res.wald([{"q01.a": 1, "q02.a": -1}, {"q01.a": 1, "q03.a": -1}]))  # a1 = a2 = a3, df = 2
+print(res.wald(lambda p: p["q01.a"] / p["q02.a"], rhs=1.0))  # nonlinear: the delta method
+```
+
+`FitResult.profile_ci(data)` gives profile-likelihood intervals: the parameter values at which
+the likelihood-ratio statistic against the fit reaches the $\chi^2_1$ cut-off, each found by
+refitting with the parameter fixed (Venzon & Moolgavkar, 1988; Chalmers, Pek & Liu, 2017).
+Unlike the Wald interval $\hat\eta\pm1.96\,\mathrm{SE}$ they need not be symmetric and they
+respect bounds: an interval that reaches a variance of 0 or a guessing parameter of 0 ends there
+(`lower_at_bound`).
+
+```python
+print(res.profile_ci(df, params=["q01.a", "q01.d"]))
+```
+
+Each parameter costs a few dozen refits, so choose `params` for large models. If a refit with
+the parameter fixed reaches a clearly higher likelihood than the fit (another local maximum),
+that end is NaN with a warning. Validated against mirt's `wald()` and `PLCI.mirt()`.
+
 ## 7. Scoring
 
 `FitResult.score()` estimates each respondent's latent ability $\theta$ with six methods:
@@ -1002,6 +1062,51 @@ print(mix.score(bi_df.iloc[:3], method="EAP").round(3))  # uses the fitted mixtu
   classes (`invariance = c(<items>, "free_means", "free_var")`), up to the scale of $\theta$
   (see [Accuracy and validation](accuracy.md)).
 
+### Latent regression (background covariates)
+
+In large-scale assessments the latent trait is often regressed on person covariates (gender,
+grade, home background):
+$\theta_i\sim N(\mu+\mathbf x_i^\top\boldsymbol\beta,\ \sigma^2)$ (Mislevy, 1985). Declare the
+covariates with `with_latent_regression()` and pass their values with `covariates=`, a
+DataFrame holding those columns (or an array with the columns in the declared order):
+
+```python
+rng = np.random.default_rng(3)
+n = 1000
+background = pd.DataFrame({"ses": rng.normal(size=n), "girl": rng.binomial(1, 0.5, n)})
+theta = 0.5 * background["ses"] - 0.3 * background["girl"] + rng.normal(size=n)
+a, d = rng.lognormal(0, 0.3, 10), rng.normal(size=10)
+p = 1 / (1 + np.exp(-(np.outer(theta, a) + d)))
+lr_items = [f"q{j}" for j in range(1, 11)]
+responses = pd.DataFrame((rng.random(p.shape) < p).astype(float), columns=lr_items)
+
+lr_spec = Model.uniform(TwoPL(), items=lr_items).with_latent_regression(["ses", "girl"])
+lr = fit(lr_spec, responses, covariates=background)
+print(lr.latent[["beta_ses", "beta_ses_se", "beta_girl", "beta_girl_se"]])
+```
+
+The latent `mean` is the intercept $\mu$ and `var` the residual variance $\sigma^2$; they keep
+their usual defaults (fixed at 0 and 1, or a free variance for Rasch / PCM), as in mirt.
+Covariates are used as given (not centered). Code a categorical covariate as dummy columns
+yourself. Every respondent then has their own prior, and scoring uses it: pass the covariates
+again.
+
+```python
+pv = lr.score(responses, covariates=background, method="PV", key=jax.random.key(0), n_draws=5)
+```
+
+These plausible values are conditioned on the covariates. That matters for secondary analyses:
+group means and regression coefficients computed from them are not attenuated, as they are
+with plausible values drawn without the covariates (Mislevy, 1991). Analyze each plausible
+value separately and combine the results with Rubin's rules.
+
+Latent regression is available for single-group unidimensional models with a `Normal` latent
+distribution, with `se="oakes"` or `"hessian"`, and with EAP, MAP, ML, WLE and PV scoring.
+Fit statistics, information and reliability, summed-score tables and equating raise
+`SpecificationError` for these models, because they need one population distribution. A row
+of covariates per respondent also means that rows are only merged when the covariates are
+equal too, so with continuous covariates estimation takes longer than without them.
+
 ### Several starting values
 
 Models whose likelihood can have several local maxima (normal-mixture latent densities, 3PL and
@@ -1178,6 +1283,27 @@ print("flagged:", screen.flagged_items)
 effects = dif_effect_sizes(screen, data=mg_df, group=group)
 print(effects.round(3))
 ```
+
+### Score tests of constraints (Lagrange multiplier)
+
+`FitResult.lagrange()` asks whether releasing constraints would improve the fit, using the
+restricted fit only (Rao, 1948; Glas, 1998). Each test names parameters as `item.param` (the group
+first for multiple groups): a fixed parameter is freed, and a parameter that shares its value with
+others (an equality across groups or items) gets a value of its own. It needs no refit, so it is
+a quick way to check every anchor of a multiple-group fit for DIF:
+
+```python
+anchor_check = mg.lagrange(
+    mg_df, [f"focal.{item}.d" for item in anchors], group=group, p_adjust="holm"
+)
+print(anchor_check)  # parameters, X2, df, p, p_adjusted
+joint = mg.lagrange(mg_df, [["focal.q01.a", "focal.q01.d"]], group=group)  # df = 2
+```
+
+The statistic is $\mathbf s^\top\mathbf I^{-1}\mathbf s$ with the score and the observed
+information of the released model at the restricted estimates; it is asymptotically equivalent
+to the likelihood-ratio test. Validated against a recomputation from mirt (mirt's own
+`lagrange()` gives different, incorrect values; see [Accuracy and validation](accuracy.md)).
 
 ### Observed-score DIF (Mantel–Haenszel, logistic regression)
 
@@ -1361,6 +1487,31 @@ print(res_common.n_params)  # 1 slope + one intercept per item
   (counted once per shared parameter), JSON and the other features work as usual.
 - A common free slope does not identify a free latent variance (`IdentificationError`), just as
   separate free slopes do not.
+
+### Item designs (LLTM)
+
+`Model.with_item_design(design)` writes an item parameter as a linear function of item features,
+$d_j=\mathbf q_j^\top\boldsymbol\beta$: the linear logistic test model (Fischer, 1973) for Rasch
+items, and its 2PL form (Embretson, 1999). `design` is a DataFrame with one row per item and one
+column per feature (add a column of ones for an intercept). The coefficients
+$\boldsymbol\beta$ are estimated, with standard errors, and reported in `FitResult.item_design`:
+
+```python
+features = pd.DataFrame({"intercept": 1.0, "second_half": [0.0] * 6 + [1.0] * 6}, index=items)
+lltm = fit(Model.uniform(Rasch(), items=items).with_item_design(features), df)
+print(lltm.item_design)  # feature, estimate, se
+print(lltm.parameters.query("param == 'd'")[["item", "estimate", "se"]].head(3))
+```
+
+- `param="a"` structures the slopes of 2PL items instead of the intercepts. Items not in
+  `design` keep their own parameter.
+- The design must have full column rank. The structured item parameters appear in `parameters` as
+  derived values (`free` false) with delta-method standard errors; scoring, fit statistics and
+  the other methods use them as given.
+- Single-group unidimensional models; plain EM; `se="oakes"`, `"hessian"` or `None`. Saving the
+  result as JSON is not available yet.
+- Validated against TAM (`tam.mml(A = )`, `tam.mml.2pl(A = )`). TAM's standard errors of the
+  coefficients differ ([Accuracy and validation](accuracy.md)).
 
 ## 13. Choosing the quadrature grid
 
@@ -1781,9 +1932,33 @@ print(raw_to_scale.round(2).head())
   `new_group=` / `old_group=` for a multiple-group fit).
 - True-score methods need test characteristic curves that do not decrease (no negative slopes,
   no nominal items whose expected score falls); observed-score equating has no such condition.
-- Standard errors of equated scores are not available yet. Validated against equateIRT and
-  SNSequate (dichotomous items) and against references built from mirt and the equate package
-  (polytomous and mixed formats).
+- Validated against equateIRT and SNSequate (dichotomous items) and against references built
+  from mirt and the equate package (polytomous and mixed formats).
+
+**Standard errors and chains of links.** `se=True` adds the delta-method standard error of every
+equated score (Ogasawara, 2001, 2003). It accounts for the item parameters of both forms and, with
+a link, for the linking constants, which depend on the common items of the two fits. The fits
+need standard errors (`se="oakes"` or another method, not `None`). Fits are treated as
+independent calibrations unless they are the same `FitResult` (a concurrent calibration), whose
+covariance matrix then carries the correlations. When forms are linked through intermediate forms,
+`link_chain()` composes the links $\theta_{k+1}=A_k\theta_k+B_k$ into one, with standard errors
+that count the shared middle forms once. `LinkResult.inverse()` returns the exact inverse of a link
+(to equate in the other direction without relinking).
+
+```python
+true_eq_se = irt_equate(src_res, res, link=linked_sl, se=True)
+print(true_eq_se.table.head().round(3))  # score, theta, equated, equated_se
+back = irt_equate(res, src_res, link=linked_sl.inverse(), se=True)
+```
+
+```text
+chain = link_chain([link(form1, form2), link(form2, form3)])  # form1 -> form3
+irt_equate(form1, form3, link=chain, se=True)
+```
+
+The populations' quadrature weights are held fixed in the standard errors, as in equateIRT and in
+the standard errors of `link()`. Validated against equateIRT (`direc()`, `chainec()`,
+`score(se = TRUE)`).
 
 ### Multidimensional models
 
@@ -2187,11 +2362,19 @@ except SpecificationError as e:
 - Chalmers, R. P. (2012). mirt: A multidimensional item response theory package for the R environment. *Journal of Statistical Software*, 48(6).
 - Chalmers, R. P. (2018). Model-based measures for detecting and quantifying response bias. *Psychometrika*, 83(3), 696–732.
 - Chalmers, R. P., Falk, C. F., & Reise, S. P. (2026). A general approach for estimating projective IRT models. *Applied Psychological Measurement*. https://doi.org/10.1177/01466216261474955
+- Chalmers, R. P., Pek, J., & Liu, Y. (2017). Profile-likelihood confidence intervals in item response theory models. *Multivariate Behavioral Research*, 52(5), 533–550.
+- Davison, A. C., & Hinkley, D. V. (1997). *Bootstrap Methods and Their Application*. Cambridge University Press.
+- De Boeck, P., & Wilson, M. (Eds.). (2004). *Explanatory Item Response Models: A Generalized Linear and Nonlinear Approach*. Springer.
 - Drasgow, F., & Lissak, R. I. (1983). Modified parallel analysis: A procedure for examining the latent dimensionality of dichotomously scored item responses. *Journal of Applied Psychology*, 68(3), 363–373.
 - Drasgow, F., Levine, M. V., & Williams, E. A. (1985). Appropriateness measurement with polychotomous item response models and standardized indices. *British Journal of Mathematical and Statistical Psychology*, 38(1), 67–86.
 - Edwards, M. C., Houts, C. R., & Cai, L. (2018). A diagnostic procedure to detect departures from local independence in item response theory models. *Psychological Methods*, 23(1), 138–149.
+- Efron, B., & Tibshirani, R. J. (1993). *An Introduction to the Bootstrap*. Chapman & Hall.
+- Embretson, S. E. (1999). Generating items during testing: Psychometric issues and models. *Psychometrika*, 64(4), 407–433.
 - Firth, D. (1993). Bias reduction of maximum likelihood estimates. *Biometrika*, 80(1), 27–38.
+- Fischer, G. H. (1973). The linear logistic test model as an instrument in educational research. *Acta Psychologica*, 37(6), 359–374.
 - Gibbons, R. D., & Hedeker, D. R. (1992). Full-information item bi-factor analysis. *Psychometrika*, 57(3), 423–436.
+- Glas, C. A. W. (1998). Detection of differential item functioning using Lagrange multiplier tests. *Statistica Sinica*, 8(3), 647–667.
+- Glas, C. A. W. (1999). Modification indices for the 2-PL and the nominal response model. *Psychometrika*, 64(3), 273–294.
 - Haebara, T. (1980). Equating logistic ability scales by a weighted least squares method. *Japanese Psychological Research*, 22(3), 144–149.
 - Henderson, N. C., & Varadhan, R. (2019). Damped Anderson acceleration with restarts and monotonicity control for accelerating EM and EM-like algorithms. *Journal of Computational and Graphical Statistics*, 28(4), 834–846.
 - Horn, J. L. (1965). A rationale and test for the number of factors in factor analysis. *Psychometrika*, 30(2), 179–185.
@@ -2209,13 +2392,16 @@ except SpecificationError as e:
 - Maydeu-Olivares, A., & Joe, H. (2006). Limited information goodness-of-fit testing in multidimensional contingency tables. *Psychometrika*, 71, 713–732.
 - Meade, A. W. (2010). A taxonomy of effect size measures for the differential functioning of items and scales. *Journal of Applied Psychology*, 95(4), 728–743.
 - Mislevy, R. J. (1984). Estimating latent distributions. *Psychometrika*, 49(3), 359–381.
+- Mislevy, R. J. (1985). Estimation of latent group effects. *Journal of the American Statistical Association*, 80(392), 993–997.
 - Mislevy, R. J. (1986). Bayes modal estimation in item response models. *Psychometrika*, 51, 177–195.
 - Mislevy, R. J. (1991). Randomization-based inference about latent variables from complex samples. *Psychometrika*, 56(2), 177–196.
 - Muraki, E. (1992). A generalized partial credit model: Application of an EM algorithm. *Applied Psychological Measurement*, 16, 159–176.
 - Oakes, D. (1999). Direct calculation of the information matrix via the EM algorithm. *JRSS B*, 61, 479–482.
 - Ogasawara, H. (2001). Standard errors of item response theory equating/linking by response function methods. *Applied Psychological Measurement*, 25(1), 53–67.
+- Ogasawara, H. (2003). Asymptotic standard errors of IRT observed-score equating methods. *Psychometrika*, 68(2), 193–211.
 - Olsson, U. (1979). Maximum likelihood estimation of the polychoric correlation coefficient. *Psychometrika*, 44(4), 443–460.
 - Oshima, T. C., Davey, T. C., & Lee, K. (2000). Multidimensional linking: Four practical approaches. *Journal of Educational Measurement*, 37, 357–373.
+- Rao, C. R. (1948). Large sample tests of statistical hypotheses concerning several parameters with applications to problems of estimation. *Mathematical Proceedings of the Cambridge Philosophical Society*, 44(1), 50–57.
 - Reckase, M. D. (2009). *Multidimensional Item Response Theory*. Springer.
 - Reckase, M. D., & McKinley, R. L. (1991). The discriminating power of items that measure more than one dimension. *Applied Psychological Measurement*, 15(4), 361–373.
 - Rudner, L. M. (2001). Computing the expected proportions of misclassified examinees. *Practical Assessment, Research, and Evaluation*, 7, Article 14.
@@ -2231,7 +2417,10 @@ except SpecificationError as e:
 - Swaminathan, H., & Gifford, J. A. (1986). Bayesian estimation in the three-parameter logistic model. *Psychometrika*, 51, 589–601.
 - Thissen, D., Cai, L., & Bock, R. D. (2010). The nominal categories item response model. In M. L. Nering & R. Ostini (Eds.), *Handbook of Polytomous Item Response Theory Models* (pp. 43–75). Routledge.
 - Thissen, D., Pommerich, M., Billeaud, K., & Williams, V. S. L. (1995). Item response theory for scores on tests including polytomous items with ordered responses. *Applied Psychological Measurement*, 19(1), 39–49.
+- Tollenaar, N., & Mooijaart, A. (2003). Type I errors and power of the parametric bootstrap goodness-of-fit test: Full and limited information. *British Journal of Mathematical and Statistical Psychology*, 56(2), 271–288.
 - Varadhan, R., & Roland, C. (2008). Simple and globally convergent methods for accelerating the convergence of any EM algorithm. *Scand. J. Statist.*, 35, 335–353.
+- Venzon, D. J., & Moolgavkar, S. H. (1988). A method for computing profile-likelihood-based confidence intervals. *Applied Statistics*, 37(1), 87–94.
+- Wald, A. (1943). Tests of statistical hypotheses concerning several parameters when the number of observations is large. *Transactions of the American Mathematical Society*, 54(3), 426–482.
 - Warm, T. A. (1989). Weighted likelihood estimation of ability in item response theory. *Psychometrika*, 54(3), 427–450.
 - White, H. (1982). Maximum likelihood estimation of misspecified models. *Econometrica*, 50(1), 1–25.
 - Woods, C. M. (2007). Empirical histograms in item response theory with ordinal data. *Educational and Psychological Measurement*, 67, 73–87.

@@ -157,8 +157,14 @@ _CACHE_SCRIPT = textwrap.dedent(
 
 
 def _run_cache_script(cache_dir: Path) -> dict[str, object]:
-    env = {**os.environ, "JAX_PLATFORMS": "cpu"}
-    env.pop("JAX_COMPILATION_CACHE_DIR", None)
+    # Drop CI's cache settings (JAX_COMPILATION_CACHE_DIR, JAX_PERSISTENT_CACHE_*, and
+    # JAX_COMPILATION_CACHE_MAX_SIZE, which needs filelock) so only the function under test applies.
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith(("JAX_COMPILATION_CACHE_", "JAX_PERSISTENT_CACHE_"))
+    }
+    env["JAX_PLATFORMS"] = "cpu"
     out = subprocess.run(
         [sys.executable, "-c", _CACHE_SCRIPT, str(cache_dir)],
         check=True,

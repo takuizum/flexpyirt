@@ -229,6 +229,15 @@ mirt で推定したモデルとの単純な比較ではないケースの許容
   残差を再尺度化するが、これは近似的にしか正しくない（テストしたケースで 6–18%）。どちらも flexpyirt の式を R で独立に
   計算した値と照合し、mirt の流儀で書いた R コードが mirt の `M2()` を再現することも確かめた。シミュレーションでは、
   MCAR の欠測があっても flexpyirt の統計量が参照 $\chi^2$ 分布に従うことを確かめた。
+- **潜在回帰の標準誤差.** 潜在回帰（`covdata =`、`formula =`）では、推定値・対数尤度・EAP / MAP は mirt と一致するが、
+  標準誤差は一致しない。mirt の `SE.type = "Oakes"` は小さく出る（テストした 2PL では、係数の SE が mirt 自身の
+  対数尤度の Hessian の逆行列より 30〜45% 小さかった）。数値微分の SE も最大 4% ずれる。推定値のまわりのパラメタで
+  flexpyirt の対数尤度は mirt と一致し、flexpyirt の SE はその関数の有限差分 Hessian による SE と一致するので、
+  flexpyirt は mirt の SE ではなく対数尤度を通じて確かめている。
+- **スコア（Lagrange 乗数）検定.** mirt の `lagrange()` は情報量行列を違うモデル（推定結果の項目の型と制約を除いたもの）で
+  求め、スコアのうち解放したパラメタの部分だけを使う。群間の等値を分けるときにはそれでは足りない。統計量は flexpyirt と
+  違う（たとえば Rasch の傾きで 0.48 に対し 0.36、切片の DIF 検定で 2.2 に対し 1.0）。flexpyirt は、mirt 自身の対数尤度と
+  情報量から正しく組み立てた同じ統計量と比べている。
 - **多次元の ML スコア.** ML 推定値のある次元が発散すると、flexpyirt は $\pm\infty$（SE は NaN）を報告するが、
   mirt は境界付近（$|\theta|\approx20$）で SE 0 のまま止まることがある。
 
@@ -236,6 +245,9 @@ mirt で推定したモデルとの単純な比較ではないケースの許容
 [検証計画](https://github.com/takuizum/flexpyirt/blob/main/docs/dev/VALIDATION.ja.md) にある。
 ## 他のパッケージとの既知の違い
 
+- **TAM のデザイン係数の標準誤差。** デザイン行列（`tam.mml(A = )`）では TAM の `se.xsi` は観測情報量の逆行列より
+  小さい（テストした LLTM で 0.040 に対し 0.017）。そのため項目デザインの係数の標準誤差は、推定値は一致しても TAM と
+  違う。flexpyirt の値は対数尤度の数値 Hessian によるものと一致する。
 - **EFA.dimensions の 4 乗版 MAP。** EFA.dimensions (0.1.9.3) は「4 乗」の MAP 統計量を行列のべき乗 $(\operatorname{tr}(R^{*4})-p)/(p(p-1))$ で計算しており、Velicer, Eaton & Fava (2000) のように各偏相関を 4 乗していない（値が 1 を超えることがある）。flexpyirt は要素ごとの 4 乗を使う。2 乗版は EFA.dimensions・psych と一致する。
 - **sirt の `conf.detect()` の総得点による DETECT。** `use_sum_score = TRUE` で既定の `smooth = TRUE` のまま
   だと、sirt 4.2 は総得点を標準化してから 2 項目の得点を引くため、「残りの得点」の群が残りの得点の群にならず、
