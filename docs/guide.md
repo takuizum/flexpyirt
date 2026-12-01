@@ -1116,7 +1116,10 @@ for m in range(pv.shape[1]):
     estimates.append(coef)
     covariances.append(resid @ resid / (n - 3) * np.linalg.inv(X.T @ X))
 pooled = pool_plausible_values(
-    np.array(estimates), np.array(covariances), names=["intercept", "ses", "girl"], df_complete=n - 3
+    np.array(estimates),
+    np.array(covariances),
+    names=["intercept", "ses", "girl"],
+    df_complete=n - 3,
 )
 print(pooled.summary().round(3))
 ```
