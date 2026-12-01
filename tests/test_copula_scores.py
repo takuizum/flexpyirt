@@ -259,3 +259,40 @@ def test_lagrange_test_of_releasing_a_dependence_parameter() -> None:
     want = float(gradient @ np.linalg.solve(information, gradient))
     np.testing.assert_allclose(got["X2"].iloc[0], want, rtol=1e-4)
     assert got["df"].iloc[0] == 1 and got["p"].iloc[0] < 0.01
+
+
+def _pair_x2(res: FitResult, data: pd.DataFrame) -> dict[tuple[str, str], float]:
+    pairs = res.local_dependence(data).pairs
+    values = pairs["x2"].to_numpy(dtype=float)
+    keys = zip(pairs["item_i"], pairs["item_j"], strict=True)
+    return {(str(a), str(b)): float(v) for (a, b), v in zip(keys, values, strict=True)}
+
+
+def test_local_dependence_uses_the_testlet_tables() -> None:
+    """LD X2 of every pair against expected tables from the enumeration of all patterns."""
+    res, data = _fit(), _data("frank", True)
+    got = _pair_x2(res, data)
+    theta = np.asarray(Quadrature().grid(1))[:, 0]
+    weights = np.exp(-0.5 * theta**2)
+    weights /= weights.sum()
+    patterns = np.array(list(itertools.product((0.0, 1.0), repeat=8)))
+    mass = _likelihood(res, patterns, theta) @ weights  # (256,)
+    y = data.to_numpy()
+    for i, j in [(0, 1), (0, 2), (1, 2), (4, 5), (0, 3), (2, 4), (6, 7)]:
+        expected = np.array(
+            [
+                [mass[(patterns[:, i] == a) & (patterns[:, j] == b)].sum() for b in (0, 1)]
+                for a in (0, 1)
+            ]
+        )
+        both = ~np.isnan(y[:, i]) & ~np.isnan(y[:, j])
+        observed = np.array(
+            [[np.sum((y[both, i] == a) & (y[both, j] == b)) for b in (0, 1)] for a in (0, 1)]
+        )
+        x2 = np.sum((observed - both.sum() * expected) ** 2 / (both.sum() * expected))
+        np.testing.assert_allclose(got[(ITEMS[i], ITEMS[j])], float(x2), rtol=1e-8)
+    # The copulas absorb dependence that an independence model leaves in the testlets.
+    independent = fit(Model.uniform(TwoPL(), items=ITEMS), data)
+    plain = _pair_x2(independent, data)
+    inside = [("q0", "q1"), ("q0", "q2"), ("q1", "q2"), ("q4", "q5")]
+    assert sum(got[pair] for pair in inside) < sum(plain[pair] for pair in inside)

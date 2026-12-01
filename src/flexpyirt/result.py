@@ -1384,7 +1384,6 @@ class FitResult:
 
         check_x64()
         self._require_no_latent_regression("local_dependence()")
-        self._model.require_no_copulas("local_dependence()")
         self._require_unweighted("local_dependence()")
         model = self._model
         y = coerce_responses(data, model, item_names=item_names)
@@ -1408,6 +1407,11 @@ class FitResult:
             item_block = np.empty(len(names), dtype=np.int64)
             for fam, blocks in zip(prob.families, red.family_block, strict=True):
                 item_block[np.asarray(fam.columns)] = np.asarray(blocks)
+        testlet_tables = (
+            _core._copula_cell_tables(prob, eta, _core._item_log_probs(prob, eta))
+            if model.has_copulas
+            else []
+        )
         upper = np.triu_indices(len(names), k=1)
         pair_frames: list[pd.DataFrame] = []
         q3_frames: list[pd.DataFrame] = []
@@ -1425,7 +1429,21 @@ class FitResult:
             # Pairs without two common respondents have no Q3; the mean is over the others.
             defined = q3[upper][np.isfinite(q3[upper])]
             q3_mean = float(defined.mean()) if defined.size else float("nan")
-            if red is None:
+            if model.has_copulas:
+                # Pairs inside a testlet take their joint probabilities from its cell table
+                # (DESIGN.md §40.6).
+                ld = _local_dependence.ld_pairs_from_tables(
+                    y_g,
+                    _local_dependence.testlet_pair_probabilities(
+                        [t[g] for t in on_grid],
+                        weights[g],
+                        [
+                            (np.asarray(block.member_columns), np.asarray(table[g]))
+                            for block, table in zip(prob.copulas, testlet_tables, strict=True)
+                        ],
+                    ),
+                )
+            elif red is None:
                 ld = _local_dependence.ld_pairs(y_g, [t[g] for t in on_grid], weights[g])
             else:
                 n_primary_nodes = primary_weights.shape[1]
