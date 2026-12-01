@@ -5112,14 +5112,16 @@ $\theta$. Supported:
   (`se=True`) raise.
 - **Tests and SEs.** Profile-likelihood intervals, Lagrange multiplier tests and the likelihood-ratio
   DIF tests work through the generic machinery. `se="sandwich"` / `"crossprod"` include the testlets'
-  sub-pattern terms in the per-pattern scores; the sandwich with weights or clusters raises.
+  sub-pattern terms in the per-pattern scores. The sandwich with weights or clusters builds its
+  middle matrix by mapping the rows to the compiled patterns (which keeps the sub-pattern tables;
+  `_core.take_patterns`).
 - **JSON.** The model key `copulas` (`name`, `items`, `family`) of schema version 14.
 - `link()` and the common-item screening use the marginal parameters only and work unchanged. The
   simulation of the model-based parallel analysis draws from the cell tables.
 
 Still raising `SpecificationError`: `item_information()` and `information_matrix()` (not defined),
-`jsi()` (removing an item breaks its testlet), standard errors of equated scores, the sandwich SE
-with weights or clusters, simulation from a `Model` with an item bank.
+`jsi()` (removing an item breaks its testlet), standard errors of equated scores, simulation from a
+`Model` with an item bank.
 
 ### 40.7 Stages of model A
 
@@ -5135,9 +5137,8 @@ with weights or clusters, simulation from a `Model` with an item bank.
    (done; §40.9).
 8. Fit statistics (S-X2, person fit, M2, local dependence), equating and classification from score
    distributions, profile-likelihood intervals, Lagrange multiplier tests, robust SEs (done; §40.9).
-9. Left: standard errors of equated scores, the sandwich SE with weights or clusters, large testlets
-   through the closed form of the boundary mixture, priors on $\delta$, combination with factor
-   models (`with_factors`).
+9. Left: standard errors of equated scores, large testlets through the closed form of the boundary
+   mixture, priors on $\delta$, combination with factor models (`with_factors`).
 
 ### 40.8 B. Factor copulas
 
@@ -5272,7 +5273,9 @@ existing quadrature grid.
   score and information at the restricted estimate to $10^{-4}$ relative. The per-pattern scores
   sum to the gradient, and their cross-product equals the sum of outer products of the scores of
   single-row problems to $10^{-8}$ relative. The likelihood ratio of a DIF test equals a manual
-  refit.
+  refit. The weighted and cluster sandwich SEs reduce to the plain sandwich with unit weights (and
+  with every weight 2), and to $\sqrt{N/(N-1)}$ times it with one row per cluster ($10^{-6}$
+  relative).
 - **Result for B (V69, 2026-12-01).** $N=1500$, 6 items, $K=4$ and $K=2$ data cut from a
   one-factor normal model. Eight cases with one of the four links for every item and one $K=4$
   case with mixed links. With the thresholds fixed, the log-likelihoods of flexpyirt

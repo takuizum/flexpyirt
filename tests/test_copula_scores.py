@@ -553,3 +553,29 @@ def test_dif_parallel_analysis_and_empirical_curves() -> None:
     endorsed = curve[curve["category"] == 1]
     assert np.all(np.diff(endorsed["observed"].to_numpy(dtype=float)) > 0)
     assert np.max(np.abs(endorsed["observed"] - endorsed["expected"])) < 0.12
+
+
+def test_weighted_and_cluster_sandwich() -> None:
+    """Unit weights and one-row clusters reduce to the plain sandwich (DESIGN.md §17.6, §40.5)."""
+    data = _data("frank", True)
+    spec = Model.uniform(TwoPL(), items=ITEMS).with_copula(testlets=TESTLETS, copula=Frank())
+    method = BAEM(tol=1e-9, max_iter=2000)
+    plain = fit(spec, data, method=method, se="sandwich")
+    n = len(data)
+    free = plain.parameters["free"].to_numpy(dtype=bool)
+    reference = plain.parameters["se"].to_numpy(dtype=float)[free]
+    for weights in (np.ones(n), np.full(n, 2.0)):
+        weighted = fit(spec, data, method=method, se="sandwich", weights=weights)
+        np.testing.assert_allclose(
+            weighted.parameters["se"].to_numpy(dtype=float)[free], reference, rtol=1e-6
+        )
+    alone = fit(spec, data, method=method, se="sandwich", cluster=np.arange(n))
+    np.testing.assert_allclose(
+        alone.parameters["se"].to_numpy(dtype=float)[free],
+        reference * np.sqrt(n / (n - 1)),
+        rtol=1e-6,
+    )
+    # Real clusters: positive standard errors of the same order.
+    clustered = fit(spec, data, method=method, se="sandwich", cluster=np.arange(n) // 10)
+    ratio = clustered.parameters["se"].to_numpy(dtype=float)[free] / reference
+    assert np.all((ratio > 0.5) & (ratio < 2.0))

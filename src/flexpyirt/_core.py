@@ -474,6 +474,29 @@ def with_responses(prob: CompiledProblem, **changes: Any) -> CompiledProblem:
     return replace(prob, families=families, **changes)
 
 
+def take_patterns(prob: CompiledProblem, index: Array, counts: Array) -> CompiledProblem:
+    """Return ``prob`` with its pattern rows gathered at ``index`` and the given ``counts``.
+
+    Row ``r`` of the result is pattern ``index[r]`` of ``prob`` (its responses, group and, for
+    testlets with a copula, its sub-patterns; DESIGN.md §40.5) with count ``counts[r]``. A
+    pattern may be repeated, e.g. once per cluster for the cluster-robust sandwich (§17.6). The
+    group blocks are dropped and the ``complete`` flags reset, as in :func:`with_responses`.
+    """
+    copulas = tuple(
+        replace(block, pattern_index=block.pattern_index[index]) for block in prob.copulas
+    )
+    covariates = None if prob.covariates is None else prob.covariates[index]
+    return with_responses(
+        prob,
+        y=prob.y[index],
+        group=prob.group[index],
+        counts=counts,
+        blocks=None,
+        copulas=copulas,
+        covariates=covariates,
+    )
+
+
 def _encode(fam: FamilyBlock, y_f: Array, dtype: Any) -> Array:
     r"""Responses of one family as the E-step's contraction operand (DESIGN.md §4.2).
 

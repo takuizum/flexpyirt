@@ -261,7 +261,7 @@ def test_features_that_are_not_defined_or_not_supported_raise() -> None:
     with pytest.raises(SpecificationError, match="testlet copulas"):
         item_information(res, [0.0])
     with pytest.raises(SpecificationError, match="testlet copulas"):
-        fit(_spec("frank"), data, se="sandwich", weights=np.ones(len(data)))
+        simulate_responses(_spec("frank"), n_obs=5, key=jax.random.PRNGKey(0), parameters=res.items)
 
 
 def test_specification_errors() -> None:
