@@ -12,8 +12,10 @@ so the marginal item response functions are unchanged. Each class here is one fa
 :math:`C(\cdot;\delta)` with a single dependence parameter. The classes are specifications (frozen,
 no fields); :meth:`Copula.cdf` is a pure JAX function used inside jit.
 
-This module is the first stage of the model: the families and their values. Estimation
-(``Model.with_copula``) is not implemented yet.
+Testlets are declared with :meth:`flexpyirt.Model.with_copula`. Arguments below
+:data:`MIN_ARGUMENT` are clipped, so a cumulative probability smaller than that (a steep item
+at an extreme node) is treated as :data:`MIN_ARGUMENT`; the margins are then exact to about
+that value only.
 """
 
 from __future__ import annotations

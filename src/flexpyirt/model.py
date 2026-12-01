@@ -920,8 +920,9 @@ class Model:
         ------
         SpecificationError
             If the model already has testlets, a name is empty or duplicated, a testlet has
-            fewer than two items, unknown or repeated items or too many joint response cells, an
-            item is in two testlets, or the model structure is not supported.
+            fewer than two items, unknown or repeated items, a nominal item with more than two
+            categories or too many joint response cells, an item is in two testlets, or the model
+            structure is not supported.
         IdentificationError
             If one testlet holds every item.
         """
@@ -986,6 +987,18 @@ class Model:
                         "belongs to at most one testlet."
                     )
                 owner[item] = name
+            kernels = dict(self.items)
+            unordered = [
+                i
+                for i in members
+                if isinstance(kernels[i].kernel, NominalKernel) and n_categories[i] > 2
+            ]
+            if unordered:
+                raise SpecificationError(
+                    f"Testlet {name!r} has nominal items {unordered}: the copula is applied to "
+                    "cumulative category probabilities, which need ordered categories "
+                    "(DESIGN.md §40.1)."
+                )
             n_cells = math.prod(n_categories[i] for i in members)
             if n_cells > MAX_CELLS:
                 raise SpecificationError(

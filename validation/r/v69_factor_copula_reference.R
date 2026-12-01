@@ -49,6 +49,7 @@ cases <- list()
 for (data_name in names(datasets)) {
   for (cop_name in names(assignments)) {
     if (cop_name == "mixed" && data_name == "k2") next
+    # mle1factor() does not return nlm()'s convergence code; meta$converged below is not checked.
     fit <- mle1factor(ordinal = datasets[[data_name]], copF1 = assignments[[cop_name]], gl = gl,
                       hessian = TRUE)
     cases[[paste(data_name, cop_name, sep = "_")]] <- list(

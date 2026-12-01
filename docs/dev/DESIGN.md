@@ -4947,7 +4947,7 @@ two groups.
    - **Identity design.** $\mathbf Q=\mathbf I$ reproduces the unstructured Rasch fit (log-likelihood
      $5\times10^{-12}$, estimates $4\times10^{-9}$, SEs $3\times10^{-11}$).
 
-## 40. Copula IRT: residual-dependence copulas and factor copulas (design; not implemented)
+## 40. Copula IRT: residual-dependence copulas and factor copulas
 
 Two copula models are planned. They are independent of each other and are implemented on separate
 branches.
@@ -4977,6 +4977,9 @@ C_c\big(F_1(y_1-s_1\mid\theta),\dots,F_m(y_m-s_m\mid\theta);\delta_c\big).$$
 - A missing item gets $F_j=1$, which equals summing the joint table over that axis.
 - Items outside testlets follow §4.2. An item belongs to at most one testlet; a testlet has at
   least two items.
+- Nominal items (`Nominal`, $K>2$) cannot be in a testlet (`SpecificationError`): the copula is
+  applied to cumulative probabilities, which need ordered categories. With unordered categories
+  the likelihood would depend on how they are coded.
 
 ### 40.2 Copula families
 
@@ -5027,8 +5030,9 @@ res.copulas  # DataFrame: testlet, copula, delta, delta_se, kendall_tau, kendall
 
 A testlet is treated as one pseudo-item whose cells are the $\prod_jK_j$ joint responses.
 
-1. At every node, $C_c$ is evaluated on the product grid $\prod_j(K_j+1)$ of the cumulative
-   probabilities (0 if any argument is 0), and a first difference along every axis gives the
+1. At every node, $C_c$ is evaluated on the product grid $\prod_jK_j$ of the cumulative
+   probabilities $F_j(0),\dots,F_j(K_j-1)=1$; a slab of zeros is put in front of every axis (the
+   copula is 0 when an argument is $F_j(-1)=0$), and a first difference along every axis gives the
    probability table of all cells $\pi_c(\theta_q)$ (`(Q, cells)`) at once. Differences can come
    out negative by cancellation and are clipped at a small positive value.
 2. At compile time the observed sub-patterns of testlet $c$ (missing responses included) are made
@@ -5162,7 +5166,9 @@ existing quadrature grid.
   returned, and a middle category is the difference of the smaller pair of tails. For Frank the
   denominator is rewritten as a sum of three terms of one sign, which avoids cancellation
   ($D=e_1e^{-\delta}+e_1g_v+g_ue_v$, $e_x=e^{-\delta x}-1$, $g_x=e^{-\delta x}-e^{-\delta}$).
-  Gumbel is computed in logs, its upper part as the complement. Even with ordered thresholds two
+  Gumbel is computed in logs as $-y\,\mathrm{expm1}(t/\delta)-(1-1/\delta)t$ with
+  $t=\log(1+(x/y)^\delta)$, $x=-\log u$, $y=-\log v$ (two non-positive terms; the textbook form
+  loses probabilities below about $10^{-10}$), its upper part as the complement. Even with ordered thresholds two
   neighbouring tails can round to the same value at an extreme node, so the difference has a
   floor. Disordered thresholds give NaN (rejected by the line search).
 - **Identification.** All links but `"normal"` are positive dependence only (Frank is restricted
@@ -5181,8 +5187,13 @@ existing quadrature grid.
   (`flexpyirt.`) and documented for users is the owner's decision once V69 passes in the nightly
   CI.
 - **Not supported.** Two factors ($C_{j|V_2;V_1}$ on top of the value of $C_{j|V_1}$), $t_\nu$,
-  validation with multiple groups, and validation of `link()`, information functions and other
-  downstream features (they run under the contract but are not checked for this model).
+  `link()` (it accepts built-in item models only, §20), validation with multiple groups, and
+  validation of information functions and other downstream features (they run under the contract
+  but are not checked for this model).
+- **Warnings.** `delta` is in the slope position, so the Heywood warning for slopes beyond 20 also
+  fires for a Frank `delta` above 20 (Kendall's $\tau\approx0.82$), and a reverse-keyed item under
+  Frank or Gumbel ends at the lower bound of `delta` with the generic boundary warning; the class
+  docstring says to recode such items.
 ### 40.9 Validation (V68, V69)
 
 - **V68 (A).** (a) Copula values: R `copula::pCopula` (Frank, Clayton, 2–4 dimensions). (b) Person

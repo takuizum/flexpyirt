@@ -561,6 +561,7 @@ def _finish(
     params["estimate"] = estimate
     params["se"] = se_column
     _warn_heywood(params, spec)
+    _warn_copula_bounds(params, spec)
     if spec.is_mixture:
         _warn_mixture_degenerate(params, spec, quadrature)
 
@@ -768,6 +769,43 @@ def _sandwich_meat_by_pattern(
             )
         )
     return scores + np.asarray(_prior_curvature(problem, eta))
+
+
+def _warn_copula_bounds(params: pd.DataFrame, spec: Model) -> None:
+    """Warn about free dependence parameters of testlet copulas at a bound (DESIGN.md §40.5).
+
+    At its lower bound a copula is independence (the testlet adds nothing; a negative
+    dependence cannot be represented), at its upper bound it is close to perfect dependence.
+    In both cases the standard errors of ``delta`` and Kendall's tau in ``FitResult.copulas``
+    are not those of an interior estimate.
+    """
+    if not spec.has_copulas:
+        return
+    rows = params[
+        (params["item"] == LATENT_ITEM)
+        & params["param"].isin(spec.copula_parameter_names())
+        & params["free"]
+    ]
+    estimate = rows["estimate"].to_numpy(dtype=float)
+    lower = rows["lower"].to_numpy(dtype=float)
+    upper = rows["upper"].to_numpy(dtype=float)
+    at_bound = (estimate - lower < HEYWOOD_BOUND_TOL) | (upper - estimate < HEYWOOD_BOUND_TOL)
+    if not at_bound.any():
+        return
+    labels = [
+        f"{param}={value:.4g}" + (f" (group {group!r})" if spec.is_multigroup else "")
+        for group, param, value in zip(
+            rows["group"][at_bound], rows["param"][at_bound], estimate[at_bound], strict=True
+        )
+    ]
+    warnings.warn(
+        f"Dependence parameters at a bound: {', '.join(labels)}. At the lower bound the testlet "
+        "is locally independent (or its dependence is negative, which these copulas cannot "
+        "represent); the standard errors of delta and Kendall's tau are then not valid. "
+        "Consider dropping the testlet from with_copula().",
+        HeywoodWarning,
+        stacklevel=3,
+    )
 
 
 def _warn_heywood(params: pd.DataFrame, spec: Model) -> None:

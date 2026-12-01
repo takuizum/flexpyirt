@@ -234,8 +234,8 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
 - [ ] Residual-dependence copulas (DESIGN §40.1–40.7): `Model.with_copula()`, `flexpyirt.copulas`
   (`Frank`, `CookJohnson`, `BoundaryMixture`), `FitResult.copulas`. Starts with a single group, one
   factor, a `Normal` latent distribution and binary items. Hessian / Oakes SEs, EAP / MAP. Downstream
-  features that assume local independence raise. V68 against sirt's `rasch.copula2()` and the R
-  `copula` package. Polytomous items, `GumbelHougaard`, multiple groups, JSON and simulation from a
+  features that assume local independence raise. V68 against sirt's `rasch.copula2()` (the
+  comparison with the R `copula` package is not done; DESIGN §40.9). Polytomous items, `GumbelHougaard`, multiple groups, JSON and simulation from a
   fit are covered as well (R references exist for binary items in one group only). Check when V68
   passes in the nightly CI. Scores (MAP / ML / WLE / PV / EAPsum), the summed-score table, test
   information and reliability and the bootstrap are covered too (checked against an enumeration of

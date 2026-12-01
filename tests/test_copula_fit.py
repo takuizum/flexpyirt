@@ -22,6 +22,7 @@ from flexpyirt import (
     EmpiricalHistogram,
     FitResult,
     Model,
+    Nominal,
     Normal,
     Quadrature,
     Rasch,
@@ -34,7 +35,12 @@ from flexpyirt import (
 from flexpyirt._compile import compile_problem, prepare
 from flexpyirt._copula import cell_probabilities
 from flexpyirt.copulas import BoundaryMixture, CookJohnson, Copula, Frank, GumbelHougaard
-from flexpyirt.errors import FlexpyirtWarning, IdentificationError, SpecificationError
+from flexpyirt.errors import (
+    FlexpyirtWarning,
+    HeywoodWarning,
+    IdentificationError,
+    SpecificationError,
+)
 from flexpyirt.information import item_information
 from flexpyirt.items import ItemModel
 from tests._reference import REFERENCE_DIR, check_reference_meta
@@ -127,6 +133,37 @@ def test_loglik_matches_a_direct_computation(name: str, missing: bool) -> None:
     res = _fit(name, missing)
     want = _direct_loglik(res, _data(name, missing), FAMILIES[name][0])
     np.testing.assert_allclose(res.loglik, want, rtol=1e-11)
+
+
+def test_em_steps_with_fixed_and_free_parameters() -> None:
+    """Fast check of the M-step: EM is monotone, fixed parameters stay, free ones move."""
+    data, spec = _data("frank"), _spec("frank")
+    table = spec.parameter_table(data)
+    fixed = ((table["item"] == "q0") & (table["param"] == "a")) | (table["param"] == "delta_t2")
+    table.loc[fixed, "free"] = False
+    table.loc[fixed, "free_id"] = -1
+    free = table["free"].to_numpy()
+    table.loc[free, "free_id"] = np.arange(int(free.sum()))
+    prep = prepare(spec, data, group=None, item_names=None, table=table)
+    comp = compile_problem(spec, prep.y, prep.group, prep.table, Quadrature())
+    prob, eta = comp.problem, jnp.asarray(comp.eta0)
+    assert eta.shape[0] == 16
+    # delta_t2 is fixed: the second testlet's vector holds its items' parameters only.
+    assert prob.copulas[1].delta_free_index == -1
+    assert prob.copulas[0].slot_free_index.shape[0] == 6
+    assert prob.copulas[1].slot_free_index.shape[0] == 4
+
+    @jax.jit
+    def step(e: jax.Array) -> tuple[jax.Array, jax.Array]:
+        counts, loglik = _core.e_step(prob, e)
+        return _core.m_step(prob, e, counts, 2), loglik
+
+    values = []
+    for _ in range(3):
+        eta, loglik = step(eta)
+        values.append(float(loglik))
+    assert np.all(np.diff(values) > 0)
+    assert float(jnp.max(jnp.abs(eta - jnp.asarray(comp.eta0)))) > 1e-3
 
 
 def test_e_step_of_compiled_testlets() -> None:
@@ -264,12 +301,35 @@ def test_features_that_are_not_defined_or_not_supported_raise() -> None:
         simulate_responses(_spec("frank"), n_obs=5, key=jax.random.PRNGKey(0), parameters=res.items)
 
 
+@pytest.mark.slow
+def test_dependence_parameter_at_its_bound_warns() -> None:
+    """Locally independent data: delta ends at its lower bound and the fit says so."""
+    rng = np.random.default_rng(7)
+    theta = rng.normal(size=800)
+    p1 = 1 / (1 + np.exp(-(theta[:, None] + np.linspace(-1.0, 1.0, 6))))
+    y = (rng.random(p1.shape) < p1).astype(float)
+    # Make the testlet's two items negatively dependent given theta.
+    flip = rng.random(800) < 0.5
+    y[flip, 1] = 1 - y[flip, 0]
+    items = [f"i{j}" for j in range(6)]
+    spec = Model.uniform(TwoPL(), items=items).with_copula(testlets={"t": ["i0", "i1"]})
+    with pytest.warns(HeywoodWarning, match="delta_t"):
+        res = fit(spec, pd.DataFrame(y, columns=items))
+    copulas = res.copulas
+    assert copulas is not None and copulas["delta"].iloc[0] < 1e-3
+    assert "Testlet copulas" in res._repr_html_()
+
+
 def test_specification_errors() -> None:
     base = Model.uniform(TwoPL(), items=ITEMS)
     with pytest.raises(SpecificationError, match="at least one testlet"):
         base.with_copula(testlets={})
     with pytest.raises(SpecificationError, match="at least two items"):
         base.with_copula(testlets={"t": ["q0"]})
+    with pytest.raises(SpecificationError, match="nominal items"):
+        Model.from_items({"n": Nominal(3), "a": TwoPL(), "b": TwoPL()}).with_copula(
+            testlets={"t": ["n", "a"]}
+        )
     with pytest.raises(SpecificationError, match="Unknown items"):
         base.with_copula(testlets={"t": ["q0", "nope"]})
     with pytest.raises(SpecificationError, match="at most one testlet"):

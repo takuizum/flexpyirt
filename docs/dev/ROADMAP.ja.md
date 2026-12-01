@@ -168,7 +168,8 @@
   夜間の CI で V67 が通ったらチェックを付ける。
 - [ ] 残差依存コピュラ（DESIGN §40.1〜40.7）: `Model.with_copula()`、`flexpyirt.copulas`（`Frank`、`CookJohnson`、
   `BoundaryMixture`）、`FitResult.copulas`。単一群・1 因子・`Normal` の潜在分布・2 値項目から始める。Hessian / Oakes の SE、
-  EAP / MAP。局所独立を仮定する下流の機能はエラー。V68 で sirt の `rasch.copula2()` と R の `copula` パッケージに照合。
+  EAP / MAP。局所独立を仮定する下流の機能はエラー。V68 で sirt の `rasch.copula2()` に照合（R の `copula` パッケージとの
+  比較は未実施。DESIGN §40.9）。
   多値項目、`GumbelHougaard`、多母集団、JSON、推定結果からのシミュレーションも対応（R の参照は 2 値・単一群のみ）。
   スコア（MAP / ML / WLE / PV / EAPsum）、合計得点表、テスト情報量と信頼性、ブートストラップも対応（全パターンの列挙と比較）。
   適合度（S-X2、受験者適合度、M2、局所依存）、得点分布を使う等化と分類、プロファイル尤度区間、Lagrange 乗数検定、頑健 SE も対応。
