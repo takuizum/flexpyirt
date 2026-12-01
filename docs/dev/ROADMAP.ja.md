@@ -49,7 +49,7 @@
 - [x] DIF: 多群の尤度比検定（`FitResult.dif()`、`add` / `drop` の 2 方式、Holm / BH 補正。V17 で照合済み）。
 - [x] M2 限定情報の適合度（`FitResult.m2()`、単一群 1 次元の $M_2$ / $M_2^*$、RMSEA と信頼区間、SRMSR、2 値の TLI / CFI。V18 で照合済み）。
 - [x] 名義反応モデル（`Nominal(n_categories)`、mirt の `itemtype = "nominal"` と同じ Thissen, Cai & Bock (2010) のパラメタ化。V23 で 1 因子・2 因子を照合済み、3 因子は単体テストのみ）。
-- [x] 次元性診断（DESIGN.md §16.8。問い A「次元はいくつか」と問い B「本質的一次元性は認められるか」を分けて扱う。探索的 MIRT は行わない）:
+- [x] 次元性診断（DESIGN.md §16.8。問い A「次元はいくつか」と問い B「本質的一次元性は認められるか」を分けて扱う。推定にはつなげない。探索的 MIRT は別に予定、DESIGN §41）:
   - [x] D1 ポリコリック・テトラコリック相関と平滑化（`polychoric()`、`PolychoricResult`。V24 で `lavaan::lavCor`、`psych::polychoric` / `cor.smooth` と照合済み）。
   - [x] D2 固有値、平行分析、改訂 MAP、EKC（`parallel_analysis()`、`velicer_map()`、`empirical_kaiser()`。V25 で EFAtools・psych・EFA.dimensions と照合済み）。
   - [x] D3 局所依存 Q3 / Q3* / LD-X2 / G2（`FitResult.local_dependence()`、`mirt::residuals` と照合）とモデルに基づく平行分析（`model_parallel_analysis()`、`ltm::unidimTest` と照合）、アンサンブル `dimensionality()`（V26 で照合済み。アンサンブルは再計算で確認）。
@@ -173,6 +173,23 @@
 - [ ] 射影 IRT（`project()`）: 双因子・2 層・確認的モデルの 1 つの因子への 1 次元モデル。MML-PIRT（Chalmers, Falk &
   Reise, 2026。2PL と GRM の項目。Oakes・complete・Hessian の SE）または Ip (2010) と Stucky et al. (2013) の閉じた式
   （デルタ法の SE）。V61 で mirt `pirt()` と照合。照合が夜間 CI で通ったらチェックを付ける。
+
+## 探索的 MIRT と回転（DESIGN §41）
+予定。この順に進め、各項目は照合が夜間の CI で通ったらチェックを付ける。
+- [ ] 探索的モデルの指定: `Model.with_exploratory_factors(n_factors, *, anchors=None)`（mirt と同じ階段形の識別、
+  潜在分布は $N(\mathbf 0,\mathbf I)$）。初期値はポリコリック相関と ULS の EFA から。項目は 2PL / GRM / GPCM。
+- [ ] 直積格子での $D=2,3$ の回転前の探索的推定。V70 で mirt `mirt(data, D)` と照合（推定値、対数尤度、Oakes の SE）。
+- [ ] JAX による解析的回転: `flexpyirt.rotate()`（GPA。varimax、quartimax、oblimin / quartimin、geomin、promax、
+  部分指定を含む target。ランダム始点）。V71 で固定した負荷量行列について GPArotation、`stats::varimax` /
+  `stats::promax`、statsmodels と照合。
+- [ ] 回転した結果: `FitResult.loadings(rotation=)`、`FitResult.rotate()`（回転後の同値なモデル。得点やほかの
+  メソッドに使う）、`summary(rotation=)`。V71 の mirt 部分（`summary(rotate = )`、`coef(rotate = )`、
+  `fscores(rotate = )`）。
+- [ ] 1 段の QMC による $D=4,5$（潜在分布が固定なので 1 段目は不要）。V70 の 4 因子のケースを細かい格子での mirt の
+  EM と照合。
+- [ ] 回転後の負荷量・因子間相関・傾きの標準誤差（陰関数微分とデルタ法）。V72 で R の数値的なデルタ法と照合。
+- [ ] 6 因子以上の適応型 QMC: 精度・節点列・段階の検討（コードは `benchmarks/`）のあと、$D=10$ までの探索的・確認的な
+  正規モデルに `Quadrature.adaptive_qmc()`。V73（厳密な分解、$D\le5$ の固定格子、mirt の MH-RM、母数の回復）。
 
 ## 継続的な作業
 - [ ] GitHub 上の最新の R mirt で照合し、参照値を定期的に確認する（#74）。

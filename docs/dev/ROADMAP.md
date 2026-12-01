@@ -72,7 +72,8 @@ A milestone is complete when all of its acceptance criteria are met. Milestones 
   mirt's `itemtype = "nominal"`; validated in V23 for one and two factors, three factors
   unit-tested only).
 - [x] Dimensionality diagnostics (DESIGN.md §16.8; question A "how many dimensions" kept apart
-  from question B "is essential unidimensionality tenable"; no exploratory MIRT):
+  from question B "is essential unidimensionality tenable"; they do not feed a fit; exploratory
+  MIRT is planned separately, DESIGN §41):
   - [x] D1 polychoric / tetrachoric correlations with smoothing (`polychoric()`, `PolychoricResult`;
     validated in V24 against `lavaan::lavCor` and `psych::polychoric` / `cor.smooth`).
   - [x] D2 eigenvalues, parallel analysis, revised MAP, EKC (`parallel_analysis()`, `velicer_map()`,
@@ -240,6 +241,28 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
   confirmatory fit by MML-PIRT (Chalmers, Falk & Reise, 2026; 2PL and GRM items; Oakes, complete and
   Hessian SEs) or the closed forms of Ip (2010) and Stucky et al. (2013) with delta-method SEs.
   Validated in V61 against mirt `pirt()`; checked once the comparison passes the nightly CI.
+
+## Exploratory MIRT and rotation (DESIGN §41)
+Planned, in this order; each item is checked when its comparison passes the nightly CI.
+- [ ] Exploratory model specification: `Model.with_exploratory_factors(n_factors, *, anchors=None)`
+  (echelon identification as mirt, $N(\mathbf 0,\mathbf I)$ latent), starting values from polychoric
+  correlations and ULS EFA, 2PL / GRM / GPCM items.
+- [ ] Unrotated exploratory fits with $D=2,3$ on product grids. V70 against mirt `mirt(data, D)`
+  (estimates, log-likelihood, Oakes SEs).
+- [ ] Analytic rotation in JAX: `flexpyirt.rotate()` (GPA; varimax, quartimax, oblimin /
+  quartimin, geomin, promax, target with partial targets; random starts). V71 against GPArotation,
+  `stats::varimax` / `stats::promax` and statsmodels on fixed loading matrices.
+- [ ] Rotated results: `FitResult.loadings(rotation=)`, `FitResult.rotate()` (the equivalent
+  rotated model, for scores and the other methods) and `summary(rotation=)`. The mirt part of V71
+  (`summary(rotate = )`, `coef(rotate = )`, `fscores(rotate = )`).
+- [ ] $D=4,5$ with one-stage QMC (no first stage, since the latent distribution is fixed). V70's
+  4-factor case against mirt EM on a fine grid.
+- [ ] Standard errors of rotated loadings, factor correlations and slopes (implicit
+  differentiation and the delta method). V72 against an R numerical delta method.
+- [ ] Adaptive QMC for six or more factors: a study of accuracy, node sequence and stages
+  (code in `benchmarks/`), then `Quadrature.adaptive_qmc()` for exploratory and confirmatory
+  Normal models up to $D=10$. V73 (exact factorization, fixed grids for $D\le5$, mirt MH-RM,
+  parameter recovery).
 
 ## Ongoing
 - [ ] Validate against the latest R mirt on GitHub, with a scheduled reference check (#74).
