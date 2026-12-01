@@ -257,7 +257,9 @@ def test_json_round_trip() -> None:
     # Below version 13 the model has no latent_regression key (DESIGN.md §34).
     plain_v11 = {
         **plain,
-        "model": {k: v for k, v in plain["model"].items() if k != "latent_regression"},
+        "model": {
+            k: v for k, v in plain["model"].items() if k not in ("latent_regression", "copulas")
+        },
     }
     assert FitResult.from_json(json.dumps(plain)).n_warmup_iter == 0
 

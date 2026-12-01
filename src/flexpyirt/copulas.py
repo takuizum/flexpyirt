@@ -25,7 +25,15 @@ import jax.numpy as jnp
 import numpy as np
 from jax import Array
 
-__all__ = ["MIN_ARGUMENT", "BoundaryMixture", "CookJohnson", "Copula", "Frank", "GumbelHougaard"]
+__all__ = [
+    "COPULA_FAMILIES",
+    "MIN_ARGUMENT",
+    "BoundaryMixture",
+    "CookJohnson",
+    "Copula",
+    "Frank",
+    "GumbelHougaard",
+]
 
 MIN_ARGUMENT = 1e-10
 """Copula arguments are clipped to ``[MIN_ARGUMENT, 1]`` (finite values and derivatives).
@@ -240,3 +248,9 @@ class GumbelHougaard:
         r""":math:`\tau=1-1/\delta` (Nelsen, 2006)."""
         out: Array = 1.0 - 1.0 / delta
         return out
+
+
+COPULA_FAMILIES: dict[str, Copula] = {
+    family.name: family for family in (Frank(), CookJohnson(), BoundaryMixture(), GumbelHougaard())
+}
+"""Copula families by ``name``, as stored in the parameter table and in JSON."""

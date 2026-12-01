@@ -2,7 +2,7 @@
 
 Implements the versioned plain-JSON format specified in DESIGN.md §15.26–§15.28:
 
-- Top-level metadata: ``"format": "flexpyirt.FitResult"``, ``"schema_version": 13`` (versions 1
+- Top-level metadata: ``"format": "flexpyirt.FitResult"``, ``"schema_version": 14`` (versions 1
   and 2, written before multidimensional models and across-item equalities were stored,
   version 3, written before the naming refactor of §15.46, version 4, written before bifactor
   models (§17.1), version 5, written before two-tier models (§17.2), and version 6, written
@@ -10,8 +10,8 @@ Implements the versioned plain-JSON format specified in DESIGN.md §15.26–§15
   ``LogitNormalPrior`` (§15.47–§15.48), and version 8, written before the cluster-robust
   sandwich (§17.6), and version 9, written before ``BAEM.asymptote_m_step`` (§15.49), and
   version 10, written before ``BAEM.anderson`` (§15.50), and version 11, written before the
-  ``float32`` warmup (§29), and version 12, written before latent regression (§34), are still
-  read), and
+  ``float32`` warmup (§29), and version 12, written before latent regression (§34), and version
+  13, written before testlet copulas (§40), are still read), and
   ``"flexpyirt_version"``.
 - Strict RFC 8259 JSON (``allow_nan=False`` on write; rejecting ``parse_constant`` on read).
   Finite IEEE-754 float64 values use standard ``repr``-exact JSON numbers; non-finite values in
@@ -40,6 +40,7 @@ from flexpyirt._compile import (
     validate_table_constraints,
 )
 from flexpyirt._precision import check_x64
+from flexpyirt.copulas import COPULA_FAMILIES, Copula
 from flexpyirt.errors import SpecificationError
 from flexpyirt.items import (
     GPCM,
@@ -80,7 +81,7 @@ __all__ = [
 ]
 
 FORMAT_TAG = "flexpyirt.FitResult"
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 """Schema version written by :func:`dump_fit_result`.
 
 2 adds the confirmatory factor structure, 3 across-item equalities, 4 renames the item-model
@@ -99,9 +100,11 @@ a cluster-robust sandwich; present only for ``fit(..., cluster=..., se="sandwich
 (``null`` or ``"float32"``; older files read as ``null``) and the optional top-level key
 ``n_warmup_iter`` (present only for a fit with a warmup, DESIGN.md §29), and 13 the model key
 ``latent_regression`` (the covariate names of a latent regression, an empty list without one;
-older files read as empty, DESIGN.md §34).
+older files read as empty, DESIGN.md §34), and 14 the model key ``copulas`` (the testlets of
+``Model.with_copula``: ``name``, ``items`` and the copula ``family``; an empty list without one;
+older files read as empty, DESIGN.md §40).
 """
-SUPPORTED_SCHEMA_VERSIONS: frozenset[int] = frozenset({1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13})
+SUPPORTED_SCHEMA_VERSIONS: frozenset[int] = frozenset(range(1, 15))
 """Schema versions accepted by :func:`load_fit_result`; version 1 has no factor keys."""
 
 _LEGACY_PRIOR_TYPES = {"LogNormal": "LogNormalPrior", "Beta": "BetaPrior"}
@@ -971,6 +974,10 @@ def _serialize_model(model: Model) -> dict[str, Any]:
             for eq_items, eq_params in model.equal_items
         ],
         "latent_regression": list(model.latent_regression),
+        "copulas": [
+            {"name": name, "items": list(items), "family": family.name}
+            for name, items, family in model.copulas
+        ],
     }
 
 
@@ -987,7 +994,8 @@ def _deserialize_model(raw: Any, *, schema_version: int = SCHEMA_VERSION) -> Mod
     ``n_primary_factors`` factors are primary), so the same validation applies as when it was
     first declared, and the fixed values, equalities and priors are checked against the
     multidimensional parameter names (``a1``..``aD``). Schema version 13 adds
-    ``latent_regression`` (DESIGN.md §34); older versions load without one.
+    ``latent_regression`` (DESIGN.md §34) and version 14 ``copulas`` (DESIGN.md §40); older
+    versions load without them.
     """
     obj = _require_dict(raw, field_name="model")
     required = {"items", "fixed", "latent", "groups", "equal", "priors"}
@@ -1001,6 +1009,8 @@ def _deserialize_model(raw: Any, *, schema_version: int = SCHEMA_VERSION) -> Mod
         required |= {"n_primary_factors"}
     if schema_version >= 13:
         required |= {"latent_regression"}
+    if schema_version >= 14:
+        required |= {"copulas"}
     _check_keys(obj, required=required, field_name="model")
     n_primary = 0
     if schema_version >= 6:
@@ -1216,7 +1226,30 @@ def _deserialize_model(raw: Any, *, schema_version: int = SCHEMA_VERSION) -> Mod
                 _require_list(obj["latent_regression"], field_name="model.latent_regression")
             )
         )
-    # Model.__post_init__ validates the latent regression (DESIGN.md §34).
+    copulas: list[tuple[str, tuple[str, ...], Copula]] = []
+    if schema_version >= 14:
+        for idx, entry in enumerate(_require_list(obj["copulas"], field_name="model.copulas")):
+            loc = f"model.copulas[{idx}]"
+            c_obj = _require_dict(entry, field_name=loc)
+            _check_keys(c_obj, required={"name", "items", "family"}, field_name=loc)
+            family = _require_str(c_obj["family"], field_name=f"{loc}.family")
+            if family not in COPULA_FAMILIES:
+                raise SpecificationError(
+                    f"{loc}.family {family!r} is not a known copula; expected one of "
+                    f"{sorted(COPULA_FAMILIES)}."
+                )
+            c_items = tuple(
+                _require_str(v, field_name=f"{loc}.items[{k}]")
+                for k, v in enumerate(_require_list(c_obj["items"], field_name=f"{loc}.items"))
+            )
+            copulas.append(
+                (
+                    _require_str(c_obj["name"], field_name=f"{loc}.name"),
+                    c_items,
+                    COPULA_FAMILIES[family],
+                )
+            )
+    # Model.__post_init__ validates the latent regression (§34) and the testlets (§40.3).
     return replace(
         base,
         fixed=tuple(fixed_list),
@@ -1226,6 +1259,7 @@ def _deserialize_model(raw: Any, *, schema_version: int = SCHEMA_VERSION) -> Mod
         equal_items=with_items.equal_items,
         priors=tuple(priors_list),
         latent_regression=regression,
+        copulas=tuple(copulas),
     )
 
 
