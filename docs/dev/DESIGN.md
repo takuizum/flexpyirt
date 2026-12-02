@@ -4482,14 +4482,64 @@ two groups.
    target factor (for a bifactor model, the general factor) and absorb the local dependence the
    nuisance factors cause, so a unidimensional model with them scores $\theta_f$ without the
    multidimensional model (short forms, linking, CAT banks; Stucky, Thissen & Edelen, 2013).
-   **Item models: 2PL and GRM only, for every method (decision).** The projection approximates
-   the marginal trace of a logistic kernel by the same kernel; Ip (2010), Stucky et al. (2013)
-   and Chalmers et al. (2026) derive and demonstrate it for M2PL to 2PL and MGRM to GRM only.
-   Whether a 3PL / 4PL (with asymptotes) or a GPCM / nominal / user-defined item has a valid
-   projection is not established, even though the MML objective could be maximized for any item
-   model (the paper and mirt's `pirt()` call MML-PIRT general). Those items raise
-   `SpecificationError`; extending to them is a separate decision (#173), to be made with a
-   justification and a mirt check.
+   **Item models (decision, #173).** Which item models can be projected, and by which method,
+   follows from what each method computes.
+   - *Closed forms: 2PL, GRM, 3PL and 4PL.* The closed forms (item 4) approximate a marginal
+     logistic curve $\bar\sigma_j(\theta_f)=\int\sigma(\mathbf a^\top\boldsymbol\theta+d)\,
+     g(\boldsymbol\theta_{-f}\mid\theta_f)\,d\boldsymbol\theta_{-f}$ by a logistic curve. Ip
+     (2010), Stucky et al. (2013) and Chalmers et al. (2026) derive and demonstrate this for
+     M2PL to 2PL and MGRM to GRM (each cumulative curve $P(y\ge k)$ of the GRM is one such
+     curve). It applies to any item whose response function is affine in such curves with
+     coefficients that do not depend on $\boldsymbol\theta$, and the 3PL / 4PL is one.
+   - *3PL / 4PL: the asymptotes are carried over exactly.* $P_j(1\mid\boldsymbol\theta)=g+(u-g)
+     \sigma(\mathbf a^\top\boldsymbol\theta+d)$ is affine in the logistic, so the integral passes
+     through it: $\bar P_j(1\mid\theta_f)=g+(u-g)\,\bar\sigma_j(\theta_f)$ exactly. When
+     $\mathbf a^\top\boldsymbol\Phi_{\cdot f}>0$ the conditional mean of the linear predictor goes
+     to $\mp\infty$ with $\theta_f$ while its variance $v$ stays fixed (item 4), so
+     $\bar\sigma_j\to0$ and $\bar\sigma_j\to1$ at the two ends and the asymptotes of the marginal
+     trace are $g$ and $u$ themselves. The lower and upper asymptotes keep their meaning (the
+     probability of a correct response at the low and high ends of the target factor) and are not
+     approximated; only the 2PL part is. Projecting a 3PL / 4PL item is projecting its 2PL part:
+     $a^*$ and $d^*$ as in item 4, $g^*=g$, $u^*=u$. The cited papers do not treat asymptotes, but
+     this needs no approximation beyond theirs: the identity above and the projection of
+     $\bar\sigma_j$. mirt's `Ip2010()` / `FA.projection()` transform the same columns (`a1` and
+     the columns named `d*`) and drop `g` and `u`.
+   - *MML keeps $g$ and $u$ at the parent's values.* mirt's `pirt()` refits the 3PL with its
+     default table, so $g$ is re-estimated. Here $g$ and $u$ are fixed rows of the projected
+     table, at the parent's estimates, for every method, and MML estimates $a^*$ and $d^*$ only.
+     Reasons: (i) the asymptotes of the marginal trace are known exactly (above), and a free $g$
+     absorbs the approximation error of the logistic part instead. For $\theta_f\to-\infty$,
+     $\bar\sigma_j(\theta_f)\approx\exp\big((\mathbf a^\top\boldsymbol\Phi_{\cdot f})\theta_f+d+v/2
+     \big)$ decays at the rate $\mathbf a^\top\boldsymbol\Phi_{\cdot f}$, faster than the
+     approximating logistic with $a^*<\mathbf a^\top\boldsymbol\Phi_{\cdot f}$, so the free fit
+     moves $g$ away from the asymptote to absorb the difference (in a mirt check on a simulated bifactor 3PL
+     the free $g$ differed from the parent's by up to 0.012). (ii) Without a prior (projection
+     drops priors) $g$ is weakly identified, and not at all for an item with
+     $\mathbf a^\top\boldsymbol\Phi_{\cdot f}\approx0$, whose marginal trace is flat. (iii) The
+     closed forms and MML then report the same asymptotes, and a projected item bank keeps the
+     parent's. Their standard errors are not reported (fixed rows); they are the parent's.
+     mirt reproduces this with `pirt(m, pars = sv)`, where `sv` (from `pars = "values"`) has
+     `g` / `u` at the parent's estimates with `est = FALSE`.
+   - *GPCM, nominal and user-defined items: MML only.* Up to a constant, the MML-PIRT objective
+     is $-\sum_q\bar n_j(\theta_q)\,\mathrm{KL}\big(\bar p_j(\cdot\mid\theta_q)\,\big\|\,
+     P_j(\cdot\mid\theta_q;\xi^*_j)\big)$ with $\bar p_j=\bar r_j/\bar n_j$ the parent's
+     marginal trace at node $q$: the projected item is the member of its own family closest to the
+     marginal trace, weighted by where the examinees are. This is defined for any item model the
+     M-step fits, which is why Chalmers et al. (2026) call MML-PIRT general and mirt's `pirt()`
+     refits any `itemtype` (also `customItem`s); only how close the approximation is depends on the family, as it already
+     does for the 2PL. The closed
+     forms do not apply: the adjacent-category logits $\log P_k/P_{k-1}$ of the GPCM and the
+     nominal model are logistic only given $y\in\{k-1,k\}$, an event whose probability depends on
+     $\boldsymbol\theta$, so integrating out $\boldsymbol\theta_{-f}$ does not act on each logit
+     separately as it does on the GRM's cumulative curves (mirt's `"LKA"` / `"FA"` rescale every
+     column named `d*` anyway; that is not followed here). A user-defined kernel has no known form.
+     These items raise `SpecificationError` for the closed forms.
+   - *Rasch and PCM: rejected for every method.* Their slope is fixed at 1, while the projected
+     slope $a^*$ is smaller than $\mathbf a^\top\boldsymbol\Phi_{\cdot f}$ (item 4): keeping it at
+     1 is not a projection, and freeing it changes the item model (a 2PL / GPCM, which can be
+     fitted as such).
+   The implementation and its mirt check follow separately; until then `project()` raises
+   `SpecificationError` for every item model but 2PL and GRM.
 2. **API.** `project(result, data, *, method="MML", factor=None, item_names=None, se="oakes") ->
    FitResult` in `flexpyirt.projection`, re-exported from `flexpyirt`. `method` is `"MML"`
    (Chalmers, Falk & Reise, 2026; mirt `pirt(estimator = "MML")`), `"logistic_kernel"` (Ip, 2010;
