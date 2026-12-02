@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
-from typing import ClassVar
+from typing import ClassVar, Literal
 
 import jax.numpy as jnp
 import numpy as np
@@ -328,14 +328,19 @@ def test_asymptotes_are_carried_over_and_the_logistic_part_projected() -> None:
         0,
         LOGISTIC_KERNEL_CONSTANT,
     )
-    for method in ("MML", "logistic_kernel", "normal_ogive"):
-        rows = _item_rows(project(parent, data, method=method))  # type: ignore[arg-type]
+    methods: tuple[Literal["MML", "logistic_kernel", "normal_ogive"], ...] = (
+        "MML",
+        "logistic_kernel",
+        "normal_ogive",
+    )
+    for method in methods:
+        rows = _item_rows(project(parent, data, method=method))
         for p in ("g", "u"):
             assert not rows.loc[("i0", p), "free"]
-            assert np.isnan(rows.loc[("i0", p), "se"])
+            assert np.isnan(float(rows["se"].to_dict()[("i0", p)]))
             assert _value(rows, "i0", p) == _value(prow, "i0", p)
         if method == "MML":  # the parent has no covariance for the delta method
-            assert np.isfinite(rows.loc[("i0", "a"), "se"])
+            assert np.isfinite(float(rows["se"].to_dict()[("i0", "a")]))
         if method == "logistic_kernel":
             assert _value(rows, "i0", "a") == pytest.approx(float(a_star), rel=1e-12)
             assert _value(rows, "i0", "d") == pytest.approx(
