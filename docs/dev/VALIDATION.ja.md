@@ -136,6 +136,7 @@
 | V78 | $D\ge6$ の適応型 QMC（DESIGN §41.11）: (a) 4 項目ずつの無相関な 6 因子（$N=1500$）を 1 次元の Gauss–Hermite の推定 6 つと比べる: 推定値 2e-2 以内（実測 8.9e-3）、SE 2e-2（相対。1.1%）、対数尤度 2.0（$-1.09$）。(b) 2 因子の探索的モデルを Gauss–Hermite 41 点の格子と比べる（対数尤度 0.3、切片と oblimin 負荷量 2e-2、EAP 5e-2）。(c) 6 因子の探索的 2PL（$J=24$、$N=2000$）を 3 つのシードの mirt MH-RM と比べる: 切片と共通性はシード平均からモンテカルロ SD の 4 倍か 0.03 以内（実測 0.037 と 0.032、SD は 0.021 と 0.020）、列をそろえた oblimin 負荷量 0.06 以内（0.053） | `mirt(data, 6, method = "MHRM", technical = list(NCYCLES = 4000, set.seed = s))`、$s=1,2,3$ | §41 |
 | V89 | 適応型 QMC の第 2 段階（DESIGN §41.11）: `Quadrature.adaptive_qmc()`（2048 点）の 2 因子モデルを R mirt の $41^2$ 格子の EM と比べる: (a) 2 群（2PL、$N=1200+1000$、全項目を群間で等値、焦点群の平均・分散・共分散を自由）、(b) 相関が自由で対数正規 / 正規の事前分布をおいた GRM（$K=3$、MAP）。推定値 1e-2 以内、SE 3e-2（相対。事前分布のある傾き 1 つで実測 2.4%）、対数尤度 0.3。Gauss–Hermite 41 点の格子での flexpyirt の BA-EM とも比べる: 2 群、項目間で共有する傾き、クラスターつきのウェイト（サンドイッチ SE）、$g$ に Beta 事前分布をおいた 3PL（推定値 0.1 SE か 1e-2 以内、SE 3e-2、3PL は 4e-2: 傾き 1 つで 3.5%）。EAP は格子の推定の 2e-2 以内、MAP / ML / WLE は 5e-2 以内、同じパラメタでは 1e-5 以内（求積が要らない）。PV は適応 EAP と SD を再現（5%）。3 つの初期値が同じ最大値に達する。提案分布の幅の既定（潜在分散が自由なら 1.5）の根拠は DESIGN §41.11 | `multipleGroup(data, model, group = factor(, levels = c("ref", "foc")), invariance = c(items, "free_means", "free_var"), quadpts = 41, SE.type = "Oakes", TOL = 1e-8)`、`mirt(..., PRIOR = (..., a1, lnorm, 0.2, 0.5), (..., d1, norm, 1, 2), (..., d2, norm, -1, 2))` | §41 |
 | V90 | 多母集団の MH-RM（DESIGN §42.1、第 2 段階）: 2 群の確認的 2PL（$D=2$、$N=1500+1500$、全項目を群間で等値、焦点群の平均・分散・共分散を自由）を mirt の $41^2$ 格子の EM と比べる: 推定値は 0.06 か EM の SE 1 つ分以内（V74 と同じく、止めた Robbins–Monro の反復のモンテカルロ誤差。焦点群の `COV_11`（SE 0.133）は 3 つのシードで 0.035–0.086 低く、mirt 自身の MH-RM のシードは 0.02–0.12 ずれた）、EM の最大値からのずれは mirt の MH-RM のシードの 1.5 倍以内。MH-RM の推定値での Louis の SE は Oakes の 20% 以内（推定値の誤差を受け継ぐ）。MH-RM の推定値での格子の対数尤度は最大値から $0.05\,p$ 以内の低さ。EM の最大値では、サンプラーで平均した完全データのスコアが動かすのはどのパラメタも 0.007 以下（固定点に偏りはない）で、そこでの Louis の SE は Oakes と 0.4% 以内（4000 サイクル。別データの単体テストは 8000 サイクルで 5%）。単体テスト: 群ごとの微分を `jax.hessian` と、群ごとに書き下した完全データ尤度と比べる。BA-EM との一致 | `multipleGroup(data, model, group = factor(, levels = c("ref", "foc")), invariance = c(items, "free_means", "free_var"), method = "MHRM", SE.type = "MHRM", technical = list(set.seed = s))`、$s=1,2,3$。同じものを `method = "EM"`、`quadpts = 41`、`SE.type = "Oakes"`、`TOL = 1e-8` で | §42 |
+| V94 | 多次元のフォームの同時リンキング（DESIGN §35.16、#206。参照実装はない: equateMultiple と sirt は 1 次元、plink は 2 つずつのリンクを連鎖する）。(a) 1 因子: V70 の `est2pl` / `est3pl` のフォーム（共通項目のパラメタはすべて自由）で、多次元の目的関数とその勾配が 1 次元のものと相対 $10^{-13}$ / $10^{-11}$ 以内で一致し、その解が equateMultiple の係数と $10^{-8}$ 以内（基準 1 の Haebara と Stocking–Lord、基準 3 の Haebara）、項目パラメタについての $\kappa$ のヤコビアンが 1 次元のものと $10^{-9}$ 以内で一致する（したがって共分散は V70 のもの）。(b) 既知の対角・直交・斜交変換で作った、循環する誤差のない 2 因子 2PL の 4 フォーム: 係数 $10^{-8}$ 以内、目的関数 $\le10^{-18}$。(c) 同じフォームに誤差を加えたもの: 目的関数と `between(s, t)` が基準 1 と基準 3 で $10^{-8}$ 以内で一致。(d) 2 因子 2PL の 3 フォーム: `vcov` が全体の中心差分による共分散と相対 $10^{-4}$ 以内で一致（対角、斜交） | V70 の参照値を通じた `equateMultiple::multiec()`。復元、不変性、数値微分（`tests/test_link_multiple_multidim.py`） | #206 |
 
 ## mirt 側の設定と既知の差（M1 で判明）
 - **MH-RM の標準誤差（V74、2026-12-02 判明）**: V74c の確認的 GRM で、mirt の `method = "MHRM", SE.type = "MHRM"` の SE は、
@@ -1326,6 +1327,14 @@
      既定（`warmup_dtype=None`）は `float32` のコードを通らないので、ほかのすべてのテストが既定の不変を確かめる。
 
 ## 照合以外の検証
+- **多次元のリンクの連鎖と逆リンク（#206、DESIGN §35.15）**: 多次元のリンク $\boldsymbol\theta^*=\mathbf A\boldsymbol\theta+
+  \boldsymbol\beta$ の連鎖や逆リンクをデルタ法の標準誤差つきで求める R の実装は見当たらない（equateIRT の `chainec()` は
+  1 次元）ので、参照値のケースはない。`link_chain()` と `inverse()` は $\kappa=(\operatorname{vec}\mathbf A,\boldsymbol\beta)$
+  についてどの $D$ にも同じ式を使う。$D=1$ ではそれが 1 次元の式とその微分に相対 $4\times10^{-16}$ で一致し、V63 と V70 は
+  これを通る。$D=2,3$ では `jax.jacobian` の微分が中心差分と一致する。2 因子 2PL の 3 つのフォーム
+  （`tests/test_link_multidim_chain.py`、共分散行列は代わりのもの）で、`link()` の共分散（対角・直交・斜交）、連鎖（斜交の
+  あと対角）と逆リンク（直交）の共分散が、全体（推定結果 → リンク → 連鎖・逆リンク）の中心差分による共分散と相対
+  $10^{-4}$ 以内で一致する。リンクとその逆の連鎖は共分散 0 の恒等変換になる。
 - **準モンテカルロ求積（V60、#164、DESIGN §31）**: 参照値は mirt の `QMCEM` ではなく、13^4 の直積格子での mirt の通常の
   EM。V60 のデータでは、`QMCEM`（mirt 1.48.5 `2b342bb`、既定の 10,000 点でも 20,000 点でも）は傾きが約 1.6 倍、因子間相関が
   0.91〜0.97（シミュレーションは 0.3〜0.5）の解へずれていき、最後の数サイクルで自身の対数尤度が下がる（mirt は
