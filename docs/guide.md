@@ -1177,7 +1177,7 @@ res2.latent[["beta_ses_1", "beta_ses_2", "cor_12"]]
 
 Latent regression is available for unidimensional models and confirmatory models with two or
 three factors (not bifactor, two-tier or exploratory models, and on product grids, not
-`Quadrature.qmc()`), with a `Normal` latent distribution in every group, with `se="oakes"` or `"hessian"`, and with EAP, MAP, ML, WLE and PV scoring.
+`Quadrature.qmc()`), with a `Normal` latent distribution in every group, with every `se` (including the sandwich with sampling weights and clusters for survey data), and with EAP, MAP, ML, WLE and PV scoring.
 Fit statistics, information and reliability, summed-score tables and equating raise
 `SpecificationError` for these models, because they need one population distribution. A row
 of covariates per respondent also means that rows are only merged when the covariates are

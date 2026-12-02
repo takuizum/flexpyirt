@@ -3528,7 +3528,7 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 2. **範囲。** `Normal` の潜在分布で、群は 1 つでも複数でもよい（多母集団は第 2 段階から。項目 11）。因子は 1 つか、
    直積格子の上の確認的な 2〜3 因子（第 3 段階。項目 12。`Model._check_latent_regression`）。まだ扱わないのは、
    bifactor・two-tier・探索的モデル、QMC の格子、EH・Davidian・混合、
-   `se="sandwich"` / `"crossprod"`、そして母集団の分布を 1 つ必要とする統計量や、共変量なしでデータをコンパイルし直す
+   そして母集団の分布を 1 つ必要とする統計量や、共変量なしでデータをコンパイルし直す
    統計量すべて（項目適合度・受験者適合度、M2、局所依存、JSI、DIF、情報量・信頼性、合計得点の表と `EAPsum`、
    IRT 等化、シミュレーション、射影）。これらは `SpecificationError` を出す。`FitResult` のメソッドは
    `_require_no_latent_regression()`、`irt_equate()` / `score_distribution()` / `scale_table()` は各自の
@@ -3626,7 +3626,21 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
     **照合（V85）。** 因子相関を自由にした 2 因子 2PL で、mirt `mirt(..., covdata =, formula = list(F1 = ~ x1 + x2,
     F2 = ~ x1 + x2))` と推定値、対数尤度、EAP・MAP を照合し、SE は V62 と同じく対数尤度（ずらした点で mirt と一致する）の
     中心差分 Hessian と照合する。
-13. **次の段階。** 調査データ向けの標本ウェイトとクラスタつきのサンドイッチ SE、まだエラーになる下流の統計量（項目 2）。
+13. **クロス積 SE とサンドイッチ SE（第 3 段階）。** `se="crossprod"` と `se="sandwich"`（`weights=`・`cluster=` つきも）は
+    共変量がないときと同じ式を使う（§17.5、§17.6）。$B=\sum_p c_ps_ps_p^\top$、$H^{-1}MH^{-1}$ で
+    $M=\sum_i w_i^2s_is_i^\top$ または $\frac{G}{G-1}\sum_cu_cu_c^\top$。変わるのはスコアだけで、
+    $s_p=\nabla_\eta\log\sum_q w_{pq}(\eta)\prod_jP_j(y_{pj}\mid\boldsymbol\theta_q)$ は本人の事前分布を使う。
+    チャンクに分けたスコアの計算（`_robust_se._fold_pattern_scores`）では、線形化する潜在の表を `(G, Q)` の対数重みでは
+    なく群の潜在ベクトルの `(G, L)` 行列にし、各パターンが群の行と自分の共変量から $\log w_{pq}$ を微分する関数の中で
+    計算する（`pattern_regression_log_weights`、E ステップと共通）。パターンごとの余接ベクトルは `(P, Q)` ではなく
+    `(G, L)` で済む。パン（bread）は全微分形の Oakes の情報行列（項目 6）なので、`information_oakes_and_cross_product`
+    は別々に計算する。ウェイトやクラスタがあるとき、中身（meat）は行をコンパイルし直さず（共変量が落ちる）、
+    コンパイル済みのパターン（群・共変量・反応で決まる）に対応づける（`_sandwich_meat_by_pattern`）。
+    **照合（V86）。** mirt の SE は使えず（項目 9）、`covdata` とウェイト・クラスタを組み合わせられないので、項目 4 の
+    離散化した周辺対数尤度を R で実装したものを参照にする。nlminb と Newton 法で推定し、受験者ごとのスコアを
+    `numDeriv::jacobian`、Hessian を `numDeriv::hessian` で求めて、クロス積・サンドイッチ・クラスタつきサンドイッチを
+    組み立てる。共通係数の 2 群（ウェイトなし、ウェイトと 40 クラスタつき）と、相関のある 2 因子で照合する。
+14. **次の段階。** まだエラーになる下流の統計量（項目 2）。
 
 ## 35. 等化得点の標準誤差、リンクの連鎖・逆リンク・同時リンキング（#180）
 

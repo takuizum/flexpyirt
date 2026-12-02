@@ -228,8 +228,6 @@ def test_covariate_errors() -> None:
         fit(_spec(), y, covariates=cov.assign(x1=np.where(cov.index == 3, np.nan, cov["x1"])))
     with pytest.raises(IdentificationError, match="constant"):
         fit(_spec(), y, covariates=cov.assign(x2=1.0))
-    with pytest.raises(SpecificationError, match="se='sandwich'"):
-        fit(_spec(), y, covariates=cov, se="sandwich")
 
 
 def test_array_covariates_in_declared_order() -> None:
@@ -519,3 +517,49 @@ def test_factors_identification_and_unsupported() -> None:
         prepare(spec, y, group=group, item_names=None, table=None, covariates=within)
     with pytest.raises(SpecificationError, match="product quadrature"):
         fit(_spec_2d(), y, covariates=cov, quadrature=Quadrature.qmc(256))
+
+
+# --- Cross-product and sandwich SEs (DESIGN.md §34.13; R comparison V86) -----------------------
+
+
+@pytest.mark.slow
+def test_pattern_scores_sum_to_the_gradient_and_match_one_pattern_problems() -> None:
+    from flexpyirt._core import take_patterns
+    from flexpyirt._robust_se import score_cross_product, score_sum
+
+    y, cov = _group_data()[0], _group_data()[2]
+    group = _group_data()[1]
+    spec = _group_spec(Normal(free_mean=True))
+    prep = prepare(spec, y, group=group, item_names=None, table=None, covariates=cov)
+    prob = compile_problem(
+        spec, prep.y, prep.group, prep.table, QUAD, covariates=prep.covariates
+    ).problem
+    n_free = int(prep.table["free_id"].max()) + 1
+    eta = (
+        jnp.asarray(np.random.default_rng(3).normal(0.0, 0.1, n_free))
+        .at[: 2 * len(ITEMS)]
+        .add(jnp.tile(jnp.array([1.0, 0.0]), len(ITEMS)))
+    )
+    grad = jax.grad(lambda e: marginal_loglik(prob, e))(eta)
+    np.testing.assert_allclose(score_sum(prob, eta), grad, rtol=1e-10, atol=1e-10)
+    cross = np.zeros((n_free, n_free))
+    counts = np.asarray(prob.counts)
+    for p in range(5):
+        one = take_patterns(prob, jnp.asarray([p]), jnp.asarray([1.0]))
+        s = np.asarray(jax.grad(lambda e, one=one: marginal_loglik(one, e))(eta))
+        cross += counts[p] * np.outer(s, s)
+    first = take_patterns(prob, jnp.arange(5), jnp.asarray(counts[:5]))
+    np.testing.assert_allclose(score_cross_product(first, eta), cross, rtol=1e-10, atol=1e-10)
+
+
+@pytest.mark.slow
+def test_sandwich_and_crossprod_run_with_weights_and_clusters() -> None:
+    y, cov = _data()
+    rng = np.random.default_rng(5)
+    w = rng.uniform(0.5, 2.0, len(y))
+    cluster = rng.integers(0, 20, len(y))
+    res = fit(
+        _spec(), y, covariates=cov, weights=w, cluster=cluster, se="sandwich", quadrature=QUAD
+    )
+    free = res.parameters[res.parameters["free"]]
+    assert np.all(np.isfinite(free["se"])) and np.all(free["se"] > 0)

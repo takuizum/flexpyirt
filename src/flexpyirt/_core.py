@@ -749,6 +749,25 @@ def latent_means(prob: CompiledProblem, eta: Array) -> Array:
     return means + jnp.einsum("pdc,pc->pd", beta_t, prob.covariates)
 
 
+def pattern_regression_log_weights(
+    nodes: Array, base: Array, lat: Array, x: Array, n_covariates: int
+) -> Array:
+    r"""``(Q,)`` normalized log prior weights of one person under a latent regression (§34).
+
+    ``lat`` is the person's group latent vector ``(mean_1..D, var_1..D, cor_ij..., beta)`` and
+    ``x`` the ``(C,)`` covariates; the coefficients are stored factor by factor (§34.12):
+
+    .. math::
+        \log w_q=\log\mathrm{softmax}_q\big(b_q+\log\phi_D(\boldsymbol\theta_q;\,
+        \boldsymbol\mu+B^\top\mathbf x,\ \Sigma)\big)
+    """
+    n_factors = 1 if nodes.ndim == 1 else int(nodes.shape[1])
+    n_normal = n_factors * (n_factors + 3) // 2
+    beta_t = lat[n_normal : n_normal + n_factors * n_covariates].reshape(n_factors, n_covariates)
+    means = lat[:n_factors] + beta_t @ x
+    return _normal_logw(nodes, base, jnp.concatenate([means, lat[n_factors:n_normal]]))
+
+
 def _regression_log_weights(prob: CompiledProblem, eta: Array) -> Array:
     r"""``(P, Q)`` normalized log prior weights of each pattern under a latent regression (§34).
 
@@ -758,21 +777,15 @@ def _regression_log_weights(prob: CompiledProblem, eta: Array) -> Array:
 
     the per-pattern analogue of :func:`_normal_logw` (Mislevy, 1985), with :math:`D=1`
     :math:`\phi(\theta_q;\mu+\mathbf x_p^\top\boldsymbol\beta,\sigma^2)`. Each pattern's
-    prior is normalized on the grid, as each group's is without covariates.
+    prior is normalized on the grid, as each group's is without covariates
+    (:func:`pattern_regression_log_weights`).
     """
+    assert prob.covariates is not None
     lat = _expand(eta, prob.latent.fixed_values, prob.latent.free_index)[prob.group]
-    means = latent_means(prob, eta)
-    n_factors = _n_factors(prob)
-    if n_factors == 1:
-        out: Array = jax.vmap(
-            lambda m, v: _normal_logw(prob.nodes, prob.node_log_base, jnp.stack([m, v]))
-        )(means, lat[:, 1])
-        return out
-    n_normal = n_factors * (n_factors + 3) // 2  # means, variances and correlations
-    cov_params = lat[:, n_factors:n_normal]
-    out = jax.vmap(
-        lambda m, c: _normal_logw(prob.nodes, prob.node_log_base, jnp.concatenate([m, c]))
-    )(means, cov_params)
+    n_cov = prob.latent.n_covariates
+    out: Array = jax.vmap(
+        lambda row, x: pattern_regression_log_weights(prob.nodes, prob.node_log_base, row, x, n_cov)
+    )(lat, prob.covariates)
     return out
 
 
@@ -3448,10 +3461,16 @@ def information_oakes_and_cross_product(prob: CompiledProblem, eta: Array) -> tu
     same as :func:`flexpyirt._robust_se.information_cross_product`: the pattern scores
     :math:`s_p=\sum_q h_{pq}\nabla_\eta\psi_{pq}` are the uncentered :math:`\bar s_p` of
     Oakes' cross term (DESIGN.md §15.20, §17.5). This is the bread and meat of the unweighted,
-    unclustered ``se="sandwich"``. Models with a dimension reduction (bifactor, two-tier) or with
-    testlet copulas (DESIGN.md §40.5) take the separate passes.
+    unclustered ``se="sandwich"``. Models with a dimension reduction (bifactor, two-tier), with
+    testlet copulas (DESIGN.md §40.5) or with a latent regression (whose Oakes information takes
+    the total-derivative form, §34.6) take the separate passes.
     """
-    if prob.reduction is not None or prob.copulas or eta.shape[0] == 0:
+    if (
+        prob.reduction is not None
+        or prob.copulas
+        or prob.covariates is not None
+        or eta.shape[0] == 0
+    ):
         from flexpyirt._robust_se import information_cross_product
 
         return information_oakes(prob, eta), information_cross_product(prob, eta)

@@ -4636,8 +4636,7 @@ two groups.
 2. **Scope.** `Normal` latent distribution, one or more groups (multiple groups since stage 2,
    item 11), one factor or 2–3 confirmatory factors on a product grid (stage 3, item 12;
    `Model._check_latent_regression`). Not yet: bifactor / two-tier / exploratory models, QMC
-   grids, EH / Davidian / mixtures, `se="sandwich"` /
-   `"crossprod"`, and every statistic that needs one population distribution or recompiles the
+   grids, EH / Davidian / mixtures, and every statistic that needs one population distribution or recompiles the
    data without covariates (item and person fit, M2, local dependence, JSI, DIF, information and
    reliability, summed-score tables and `EAPsum`, IRT equating, simulation, projection). Those
    raise `SpecificationError`: the `FitResult` methods through
@@ -4772,8 +4771,27 @@ two groups.
     with a free factor correlation; estimates, log-likelihood, EAP / MAP, and the SEs against a
     central-difference Hessian of the log-likelihood (which matches mirt's at perturbed points),
     as in V62.
-13. **Next.** The sandwich SE with sampling weights and clusters for survey data, and the
-    downstream statistics that still raise (item 2).
+13. **Cross-product and sandwich SEs (stage 3).** `se="crossprod"` and `se="sandwich"` (with
+    `weights=` and `cluster=` too) take the same formulas as without covariates (§17.5, §17.6):
+    $B=\sum_p c_ps_ps_p^\top$, $H^{-1}MH^{-1}$ with $M=\sum_i w_i^2s_is_i^\top$ or
+    $\frac{G}{G-1}\sum_cu_cu_c^\top$. Only the scores change: $s_p=\nabla_\eta\log\sum_q
+    w_{pq}(\eta)\prod_jP_j(y_{pj}\mid\boldsymbol\theta_q)$ with the person's own prior. In the
+    chunked score pass (`_robust_se._fold_pattern_scores`) the linearized latent table is the
+    `(G, L)` matrix of the groups' latent vectors instead of the `(G, Q)` log weights, and each
+    pattern computes $\log w_{pq}$ from its group's row and its covariates
+    (`pattern_regression_log_weights`, shared with the E-step) inside the differentiated function,
+    so the per-pattern cotangent stays `(G, L)` rather than `(P, Q)`. The bread is the
+    total-derivative Oakes information (item 6), so `information_oakes_and_cross_product` takes
+    the separate passes. With weights or clusters the meat maps the rows onto the compiled
+    patterns (`_sandwich_meat_by_pattern`, keyed by (group, covariates, responses)) instead of
+    compiling the rows again, which would drop the covariates. **Validation (V86).** mirt's SEs
+    are not usable (item 9) and it has no weights or clusters with `covdata`, so the reference is an
+    R implementation of the discretized marginal log-likelihood of item 4: estimates from nlminb and
+    Newton steps, per-person scores from `numDeriv::jacobian`, the Hessian from
+    `numDeriv::hessian`, and the crossprod, sandwich and cluster sandwich assembled from them, for
+    two groups with shared coefficients (unweighted, and with weights and 40 clusters) and for two
+    correlated factors.
+14. **Next.** The downstream statistics that still raise (item 2).
 
 ## 35. Standard errors of equated scores, chain, inverse and simultaneous links (#180)
 
