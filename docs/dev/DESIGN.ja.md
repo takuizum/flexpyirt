@@ -3939,9 +3939,30 @@ res.copulas  # DataFrame: testlet, copula, delta, delta_se, kendall_tau, kendall
   値・固定・範囲は他の行と同じに編集できる。事前分布は未対応（潜在分布の行と同じ扱い）。
 - 多母集団では群ごとに `delta_<testlet>` の行を持つ。群間で等しくするには、パラメタ表でその行に同じ `free_id` を与える
   （`equal_across_groups()` は項目の行だけを扱う）。
-- 未対応（`SpecificationError`。段階ごとに外す）: `with_factors` / `with_bifactor` / `with_two_tier`、
-  `Normal` 以外の潜在分布、潜在回帰、項目デザイン、テストレットの項目を含む `equal_across_items`、
-  テストレットをまたぐ `free_id` の共有。
+- **潜在分布。** どの潜在分布でも使える（`Normal`、`EmpiricalHistogram`、`DavidianCurve`、`NormalMixture`）。
+  コピュラが変えるのは対数同時確率の項目の部分 $\ell_{pq}$ だけで、潜在分布の M-step はテストレットを
+  $\bar n_{gq}$ を通してしか見ないので、変更はない。`delta_<testlet>` の行はどの潜在分布でも表に入る。
+  `EmpiricalHistogram` では、表の `__latent__` の行はこの行だけになる（ヒストグラムの重みは表の行ではない）。
+- **パラメタの共有。** `equal_across_items()` にテストレットの項目を含めてよい。`free_id` は、別のテストレットの
+  項目どうし、テストレットの項目とテストレットの外の項目、別のテストレットの `delta` の行どうし（共通の依存
+  パラメタ）で共有できる。`delta` の行が `free_id` を共有できる相手は `delta` の行だけで、潜在分布のパラメタとの
+  共有は `SpecificationError`（項目の行との共有は、`__latent__` の行すべてについて表の検査がすでに拒否する）。
+  M-step は §40.5。
+- **多次元モデル。** コピュラはベクトル $\boldsymbol\theta$ 全体を与えた条件つきで定義する。
+  $F_j(k\mid\boldsymbol\theta)$ は項目の多次元の反応関数の累積確率で、§40.1 は $\theta$ を
+  $\boldsymbol\theta$ に置き換えてそのまま成り立つ。
+  - `with_factors()`: 制限なし。1 つのテストレットに別の因子の項目が入ってよい。
+  - `with_bifactor()` / `with_two_tier()`: **テストレットは 1 つの特殊因子の中に収まっていなければならない。**
+    次元縮約（§17.1、§17.2）は、主因子を与えたときの尤度が特殊因子ごとの積になることを使う:
+    $L_p(\boldsymbol\theta_g)=\prod_s\sum_tw^{(s)}_t\prod_{j\in s}P_j(y_{pj}\mid\boldsymbol\theta_g,\theta_t)$。
+    特殊因子 $s$ と $s'$ の項目を含むテストレットの同時確率
+    $P_c(\mathbf y\mid\boldsymbol\theta_g,\theta_s,\theta_{s'})$ は積に分かれないので、縮約が誤りになる。
+    このようなテストレットは `SpecificationError`（同じモデルは `with_factors()` で縮約なしに推定できる。
+    3 因子まで）。許すのは、テストレットの項目が負荷する特殊因子が全体で高々 1 つの場合。特殊因子を持たない
+    項目はテストレットに入ってよい（主因子だけに依存するので、テストレットの確率は
+    $(\boldsymbol\theta_g,\theta_s)$ の関数になり、ブロック $s$ の積に入る）。全項目が特殊因子を持たない
+    テストレットは、特殊因子を持たない項目のブロックに入る。
+- 未対応（`SpecificationError`）: 潜在回帰、項目デザイン、探索的モデル（`with_exploratory_factors()`、§41.3）。
 
 ### 40.4 A の E-step と期待度数
 
@@ -3956,6 +3977,11 @@ res.copulas  # DataFrame: testlet, copula, delta, delta_se, kendall_tau, kendall
 3. family 側の `y` では、テストレットの項目の列を欠測（`-1`）にする。family の対数確率と期待度数からその項目が落ち、
    既存の E-step は変わらない（`complete` フラグは立たない）。
 4. 期待度数は部分パターンごとの $\bar r_{g,c,u,q}=\sum_pc_ph_{pq}\mathbf 1[u_c(p)=u]$。
+5. 双因子・2 層の縮約（§17.1）があるとき、テストレットはそのブロック $b(c)$ の格子の上に置く
+   （`CopulaBlock.grid_block`。§40.3）。部分パターンの対数確率をブロックの $(Q_pn)$ 個の節点で評価して
+   $\ell^{(b(c))}_{pgt}$ に足し、期待度数にはブロックの事後分布を使う:
+   $\bar r_{g,c,u,(g',t)}=\sum_pc_ph^{(b(c))}_{pg't}\mathbf 1[u_c(p)=u]$。縮約のほかの部分は変わらない。
+   縮約のない多次元モデルは共通の $(Q, D)$ の格子を使い、1〜4 はそのまま。
 
 セル数に上限を置く（既定 $\prod_jK_j\le4096$。2 値で 12 項目）。`BoundaryMixture` も今は同じ経路で同じ上限
 （閉じた式を部分パターンごとに使って上限を外すのは後の段階）。欠測のないテストレットは全セルを部分パターンにする
@@ -3967,18 +3993,37 @@ res.copulas  # DataFrame: testlet, copula, delta, delta_se, kendall_tau, kendall
 - **M-step。** テストレットごとに、所属項目の自由パラメタと $\delta_c$ をまとめたベクトルについて
   $\sum_{g,q,u}\bar r_{g,c,u,q}\log P_c(u\mid\theta_q)+\log\pi$ をマスク付き Newton（§4.3 の直線探索、§15.2 の範囲）で
   解く。`CoupledBlock`（§16.1）と同じ形で、所属項目は family の項目ごとの Newton から外す。
+- **パラメタを共有するときの M-step。** $Q$ は、テストレットの外の項目ごとの項と、テストレットごとの項
+  $Q_c=\sum_{g,q,u}\bar r_{g,c,u,q}\log P_c(u\mid\theta_q)$ の和。`free_id` を共有する 2 つの項は別々に最大化できない。
+  コンパイル時に、テストレットの外の項目とテストレット（項目と $\delta$ をまとめて 1 つの頂点）を頂点、共有される
+  `free_id` を辺とするグラフを作り、連結成分をとる（§16.1 が項目について行うのと同じ）。項目 1 つだけ、または
+  テストレット 1 つだけの成分は、それぞれの Newton のまま。それ以外の成分は `CoupledBlock` になり、成分の自由
+  パラメタの和集合について、項の和
+  $Q_{\mathcal C}(u)=\sum_{j\in\mathcal C}Q_j(u)+\sum_{c\in\mathcal C}Q_c(u)+\sum_s\log\pi(u_s)$
+  をマスク付き Newton で解く（`CoupledBlock.testlets` が成分のテストレットを持つ。事前分布は 1 回だけ数える）。
+  共有されるパラメタの勾配と Hessian は、それが現れるすべての項の寄与の和になる。例: 全項目に共通の識別力
+  （`equal_across_items(items=None, params=["a"])`）は、全項目と全テストレットを含む 1 つの成分。`delta` の行が同じ
+  `free_id` を持つ 2 つのテストレットは、テストレット 2 つの成分。
+- **パラメタを共有するときの標準誤差。** `"hessian"`、`"oakes"`（全微分の経路）、`"sandwich"` / `"crossprod"` の
+  パターンごとのスコアは、`free_id` ごとに 1 要素を持つ $\eta$ で対数尤度を微分するので、寄与は自動的に足し合わされる。
+  成分には依存しない。
 - **標準誤差。** `"hessian"` は周辺対数尤度の Hessian。`"oakes"` は全微分の経路（`_information_oakes_total`、§17.1）。
   構造化した交差項（§15.20）は使わない。
 - **スコアリング。** EAP は同じ対数同時確率を使う。テストレットの中の反応は独立な情報ではないので、
   SE は局所独立のモデルより大きくなる。MAP / ML / WLE / PV / EAPsum は項目ごとの計算を使うので未対応（エラー）。
 - **識別性。** $\delta_c$ は、$\theta$ で説明されないテストレット内の連関から決まる。全項目が 1 つのテストレットに入る
-  モデルは `IdentificationError`（依存と潜在分散を分けられない）。
+  モデルは `IdentificationError`（依存と潜在分散を分けられない）。双因子・2 層モデルでは、同じ項目にかかる
+  特殊因子とコピュラが、同じ残差の連関を 2 通りに説明する。モデルは関数形の違いだけで識別され、特殊因子の項目の
+  大半を含むテストレットの $\delta_c$ はほとんど決まらない（3 項目の特殊因子とそのうち 2 項目のテストレット、
+  $N=500$ の試行では、$\delta_c$ の SE が推定値の約 40 倍になった）。エラーにはしない（SE に表れる）。コピュラは
+  特殊因子を超える依存（長い課題文の中の 1 組など）に使うか、特殊因子のほうを外す。
 - **検定。** 独立（`with_copula` なし）との尤度比検定は、$\delta$ が境界にあるので帰無分布が $\chi^2_1$ ではない
   （1 テストレットなら $\tfrac12\chi^2_0+\tfrac12\chi^2_1$）。`compare_fits()` は、隣り合うモデルでテストレットの数が違うときに警告を出す（Self & Liang, 1987）。
 
 ### 40.6 A で使えない下流の機能
 
-テストレットは、$\theta$ を与えて他の項目や他のテストレットと独立な 1 つの擬似項目として扱う。対応済みの機能:
+テストレットは、$\theta$ を与えて他の項目や他のテストレットと独立な 1 つの擬似項目として扱う。対応済みの機能
+（1 次元モデル。潜在分布は、テストレットなしでその機能が対応しているものすべて。多次元はこの節の最後）:
 
 - **スコア。** EAP と PV は対数同時確率を使う。MAP / ML / WLE は、パターンの対数尤度にテストレットの部分パターンの
   $\log P_c(u\mid\theta)$ を足す。ML の「全部最低 / 全部最高」の判定はテストレットの項目も含めた反応で行う。
@@ -4018,6 +4063,24 @@ res.copulas  # DataFrame: testlet, copula, delta, delta_se, kendall_tau, kendall
 まだ `SpecificationError` を出すもの: `item_information()` と `information_matrix()`（定義できない）、`jsi()`（項目を
 除くとテストレットが崩れる）、等化得点の標準誤差、`Model` と項目バンクからのシミュレーション。
 
+**テストレットのある多次元モデル**（`with_factors`、`with_bifactor`、`with_two_tier`。§40.3）。対応済み:
+
+- 推定、`"hessian"` / `"oakes"` / `"sandwich"` / `"crossprod"` の SE、`FitResult.copulas`、JSON、
+  `compare_fits()`、再推定で動くもの（ブートストラップ、プロファイル尤度区間、Lagrange 乗数検定、DIF の尤度比検定）。
+- **スコア。** EAP と事後 SD は対数同時確率を使う（縮約モデルでは §17.1 のブロックの事後分布）。`with_factors()` の
+  モデルでは、MAP / ML / WLE がパターンの対数尤度に $\sum_c\log P_c(u\mid\boldsymbol\theta)$ を足し、WLE は
+  $\mathbf I(\boldsymbol\theta)$ にテストレットの情報行列
+  $\mathbf I_c(\boldsymbol\theta)=\sum_{\mathbf y}\pi_{c\mathbf y}\nabla\log\pi_{c\mathbf y}\nabla\log\pi_{c\mathbf y}^\top$
+  （答えた項目の表）を足す。PV は格子の上で同じ対数事後を使う。双因子・2 層モデルは、テストレットなしのときと同じく
+  EAP だけ。
+- **情報量。** `test_information(direction=)` は
+  $\mathbf I(\boldsymbol\theta)=\sum_{j\notin\text{テストレット}}\mathbf I_j+\sum_c\mathbf I_c$ を使う。
+- 推定結果からの**シミュレーション**（各受験者の $\boldsymbol\theta$ でのセル確率表）。
+
+テストレットのある多次元モデルで `SpecificationError` を出すもの（テストレットの項を 1 因子でしか書いておらず、
+照合もしていない）: S-X2（`item_fit()`）、`m2()`、`local_dependence()`。（受験者適合度、合計得点表と `"EAPsum"`、
+信頼性、等化と分類は、テストレットがなくても 1 次元だけの機能。）
+
 ### 40.7 A の段階
 
 1. コピュラの純粋関数とセル確率表（単体テスト、R の `copula::pCopula` と照合）。
@@ -4029,8 +4092,10 @@ res.copulas  # DataFrame: testlet, copula, delta, delta_se, kendall_tau, kendall
 7. EAP 以外のスコア、合計得点表、テスト情報量と信頼性、ブートストラップ（済み。§40.9）。
 8. 適合度（S-X2、受験者適合度、M2、局所依存）、得点分布を使う等化と分類、プロファイル尤度区間、Lagrange 乗数検定、
    頑健 SE（済み。§40.9）。
-9. 残り: 等化得点の標準誤差、境界混合の閉じた式による大きいテストレット、$\delta$ への事前分布、
-   因子モデル（`with_factors`）との併用。
+9. `Normal` 以外の潜在分布、項目やテストレットをまたぐパラメタの共有、多次元モデル（`with_factors`、
+   `with_bifactor`、`with_two_tier`）（済み。§40.9、V83）。
+10. 残り: 等化得点の標準誤差、境界混合の閉じた式による大きいテストレット、$\delta$ への事前分布、潜在回帰、
+    項目デザイン、多次元モデルでの S-X2・M2・局所依存。
 
 ### 40.8 B. 因子コピュラ
 

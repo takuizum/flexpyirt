@@ -5183,9 +5183,38 @@ res.copulas  # DataFrame: testlet, copula, delta, delta_se, kendall_tau, kendall
 - With multiple groups every group has its own `delta_<testlet>` row. To make them equal across
   groups, give the rows the same `free_id` in the parameter table (`equal_across_groups()` handles
   item rows only).
-- Not supported (`SpecificationError`; lifted stage by stage): `with_factors` / `with_bifactor` /
-  `with_two_tier`, latent distributions other than `Normal`, latent regression, item designs,
-  `equal_across_items` that includes a testlet item, a `free_id` shared between testlets.
+- **Latent distributions.** Every latent distribution is supported (`Normal`,
+  `EmpiricalHistogram`, `DavidianCurve`, `NormalMixture`). The copula changes the item part
+  $\ell_{pq}$ of the log joint only; the latent M-step sees the testlets through
+  $\bar n_{gq}$ alone and is unchanged. Every latent distribution has the `delta_<testlet>` rows;
+  with `EmpiricalHistogram` they are the only `__latent__` rows of the table (the histogram
+  weights are not table rows).
+- **Shared parameters.** `equal_across_items()` may include testlet items, and a `free_id` may be
+  shared between the items of different testlets, between a testlet item and an item outside the
+  testlets, and between the `delta` rows of different testlets (one common dependence
+  parameter). A `delta` row can share a `free_id` with other `delta` rows only: sharing with a
+  parameter of the latent distribution is a `SpecificationError` (as is sharing with an item
+  row, which the table already rejects for every `__latent__` row). §40.5 gives the M-step.
+- **Multidimensional models.** The copula is conditional on the whole vector
+  $\boldsymbol\theta$: $F_j(k\mid\boldsymbol\theta)$ is the cumulative probability of the
+  item's multidimensional response function, and §40.1 holds with $\theta$ replaced by
+  $\boldsymbol\theta$.
+  - `with_factors()`: no restriction. A testlet may hold items of different factors.
+  - `with_bifactor()` / `with_two_tier()`: **a testlet must lie within one specific factor.**
+    The dimension reduction (§17.1, §17.2) needs the likelihood given the primary factors to be
+    a product over the specific factors,
+    $L_p(\boldsymbol\theta_g)=\prod_s\sum_tw^{(s)}_t\prod_{j\in s}P_j(y_{pj}\mid\boldsymbol\theta_g,\theta_t)$.
+    A testlet whose items load on the specific factors $s$ and $s'$ has a joint probability
+    $P_c(\mathbf y\mid\boldsymbol\theta_g,\theta_s,\theta_{s'})$ that does not factor, so the
+    reduction would be wrong. Such a testlet is a `SpecificationError` (the same model can be
+    fitted without the reduction by `with_factors()`, up to three factors). Allowed: the items
+    of a testlet load on at most one specific factor between them. Items without a specific
+    factor may be in the testlet (they depend on the primary factors only, so the testlet's
+    probability is a function of $(\boldsymbol\theta_g,\theta_s)$ and joins the product of
+    block $s$); a testlet whose items all lack a specific factor joins the block of the items
+    without a specific factor.
+- Not supported (`SpecificationError`): latent regression, item designs, exploratory models
+  (`with_exploratory_factors()`, §41.3).
 
 ### 40.4 E-step and expected counts of model A
 
@@ -5206,6 +5235,12 @@ A testlet is treated as one pseudo-item whose cells are the $\prod_jK_j$ joint r
    (the `complete` flag is not set).
 4. The expected counts are per sub-pattern,
    $\bar r_{g,c,u,q}=\sum_pc_ph_{pq}\mathbf 1[u_c(p)=u]$.
+5. With a bifactor or two-tier reduction (§17.1) a testlet lives on the grid of its block
+   $b(c)$ (`CopulaBlock.grid_block`; §40.3). Its sub-pattern log-probabilities, evaluated on
+   the block's $(Q_pn)$ nodes, are added to $\ell^{(b(c))}_{pgt}$, and its expected counts use
+   the block posterior, $\bar r_{g,c,u,(g',t)}=\sum_pc_ph^{(b(c))}_{pg't}\mathbf 1[u_c(p)=u]$.
+   Nothing else in the reduction changes. Without a reduction a multidimensional model uses the
+   shared $(Q, D)$ grid and steps 1–4 as they are.
 
 The number of cells is bounded (default $\prod_jK_j\le4096$: 12 binary items). `BoundaryMixture`
 takes the same path with the same bound for now (using its closed form per sub-pattern to lift the
@@ -5219,6 +5254,24 @@ bound is a later stage). A testlet without missing responses uses every cell as 
   $\sum_{g,q,u}\bar r_{g,c,u,q}\log P_c(u\mid\theta_q)+\log\pi$ over the free parameters of its
   items and $\delta_c$ together. Same shape as `CoupledBlock` (§16.1); the member items are removed
   from the per-item Newton of their family.
+- **M-step with shared parameters.** $Q$ is a sum of terms, one per item outside the testlets
+  and one per testlet, $Q_c=\sum_{g,q,u}\bar r_{g,c,u,q}\log P_c(u\mid\theta_q)$. Two terms that
+  share a `free_id` cannot be maximized separately. Compilation builds a graph whose nodes are
+  the items outside testlets and the testlets (a testlet is one node: its items and its
+  $\delta$), with an edge for every shared `free_id`, and takes the connected components
+  (§16.1 does the same for items). A component that is a single item, or a single testlet,
+  keeps its own Newton. Every other component is a `CoupledBlock`: one masked Newton on the
+  sum of its terms over the union of its free parameters,
+  $Q_{\mathcal C}(u)=\sum_{j\in\mathcal C}Q_j(u)+\sum_{c\in\mathcal C}Q_c(u)+\sum_s\log\pi(u_s)$
+  (`CoupledBlock.testlets` lists its testlets; every prior is counted once). The gradient and
+  Hessian of a shared parameter are therefore the sums of the contributions of all the terms
+  it appears in. Examples: a common slope for all items (`equal_across_items(items=None,
+  params=["a"])`) is one component holding every item and every testlet; two testlets with
+  the same `free_id` on their `delta` rows are one component of two testlets.
+- **Standard errors with shared parameters.** `"hessian"`, `"oakes"` (total-derivative path) and
+  the per-pattern scores of `"sandwich"` / `"crossprod"` differentiate the log-likelihood with
+  respect to $\eta$, which has one entry per `free_id`, so the contributions are summed by
+  construction; nothing depends on the components.
 - **Standard errors.** `"hessian"` is the Hessian of the marginal log-likelihood. `"oakes"` takes
   the total-derivative path (`_information_oakes_total`, §17.1), not the structured cross term
   (§15.20).
@@ -5227,7 +5280,13 @@ bound is a later stage). A testlet without missing responses uses every cell as 
   use per-item computations and are not supported (they raise).
 - **Identification.** $\delta_c$ comes from the within-testlet association that $\theta$ does not
   explain. A model with every item in one testlet is an `IdentificationError` (dependence and
-  latent variance cannot be separated).
+  latent variance cannot be separated). In a bifactor or two-tier model a specific factor and a
+  copula on the same items explain the same residual association in two ways. The model is
+  identified by the functional forms only, and $\delta_c$ of a testlet that holds most items of
+  its specific factor is poorly determined (in a trial with a three-item specific factor and a
+  testlet of two of them, $N=500$, the SE of $\delta_c$ was about 40 times its estimate). This is not
+  rejected; the SE shows it. Use a copula for dependence beyond the specific factor (a pair
+  inside a longer passage), or drop the specific factor.
 - **Tests.** For the likelihood-ratio test against independence (no `with_copula`), $\delta$ is on
   the boundary and the null distribution is not $\chi^2_1$ (for one testlet,
   $\tfrac12\chi^2_0+\tfrac12\chi^2_1$). `compare_fits()` warns when consecutive models differ in their number of testlets (Self & Liang,
@@ -5236,7 +5295,8 @@ bound is a later stage). A testlet without missing responses uses every cell as 
 ### 40.6 Downstream features not available for model A
 
 A testlet is treated as one pseudo-item that is independent of the other items and testlets given
-$\theta$. Supported:
+$\theta$. Supported (unidimensional models, with every latent distribution the feature
+supports without testlets; the multidimensional case is at the end of this section):
 
 - **Scores.** EAP and PV use the log joint. MAP / ML / WLE add the testlets' sub-pattern terms
   $\log P_c(u\mid\theta)$ to the pattern log-likelihood. ML decides "all lowest / all highest"
@@ -5288,6 +5348,28 @@ Still raising `SpecificationError`: `item_information()` and `information_matrix
 `jsi()` (removing an item breaks its testlet), standard errors of equated scores, simulation from a
 `Model` with an item bank.
 
+**Multidimensional models with testlets** (`with_factors`, `with_bifactor`, `with_two_tier`;
+§40.3). Supported:
+
+- Estimation, `"hessian"` / `"oakes"` / `"sandwich"` / `"crossprod"` SEs, `FitResult.copulas`,
+  JSON, `compare_fits()`, and what works through refits (the bootstrap, profile-likelihood
+  intervals, Lagrange multiplier tests, likelihood-ratio DIF tests).
+- **Scores.** EAP and its posterior SD use the log joint (for a reduced model, the block
+  posteriors of §17.1). For `with_factors()` models, MAP / ML / WLE add
+  $\sum_c\log P_c(u\mid\boldsymbol\theta)$ to the pattern log-likelihood, WLE adds the testlets'
+  information matrices
+  $\mathbf I_c(\boldsymbol\theta)=\sum_{\mathbf y}\pi_{c\mathbf y}\nabla\log\pi_{c\mathbf y}\nabla\log\pi_{c\mathbf y}^\top$
+  (of the answered items) to $\mathbf I(\boldsymbol\theta)$, and PVs use the same log
+  posterior on their lattice. Bifactor and two-tier models have EAP only, as without testlets.
+- **Information.** `test_information(direction=)` uses
+  $\mathbf I(\boldsymbol\theta)=\sum_{j\notin\text{testlets}}\mathbf I_j+\sum_c\mathbf I_c$.
+- **Simulation** from a fit (the cell tables at each person's $\boldsymbol\theta$).
+
+Raising `SpecificationError` for a multidimensional model with testlets, because their testlet
+terms were written and checked for one factor only: S-X2 (`item_fit()`), `m2()`,
+`local_dependence()`. (Person fit, the summed-score table and `"EAPsum"`, reliability,
+equating and classification are unidimensional features without testlets as well.)
+
 ### 40.7 Stages of model A
 
 1. Pure copula functions and the cell table (unit tests, R `copula::pCopula`).
@@ -5302,8 +5384,11 @@ Still raising `SpecificationError`: `item_information()` and `information_matrix
    (done; §40.9).
 8. Fit statistics (S-X2, person fit, M2, local dependence), equating and classification from score
    distributions, profile-likelihood intervals, Lagrange multiplier tests, robust SEs (done; §40.9).
-9. Left: standard errors of equated scores, large testlets through the closed form of the boundary
-   mixture, priors on $\delta$, combination with factor models (`with_factors`).
+9. Latent distributions other than `Normal`, parameters shared across items and testlets,
+   multidimensional models (`with_factors`, `with_bifactor`, `with_two_tier`) (done; §40.9, V83).
+10. Left: standard errors of equated scores, large testlets through the closed form of the
+    boundary mixture, priors on $\delta$, latent regression, item designs, and for
+    multidimensional models S-X2, M2 and local dependence.
 
 ### 40.8 B. Factor copulas
 
