@@ -210,6 +210,9 @@
 - [ ] 6〜9 因子の適応型 QMC（`Quadrature.adaptive_qmc()`。Laplace で中心を置いたパターンごとの Sobol 点、段ごとに
   L-BFGS。検討は `benchmarks/adaptive_qmc_study.py`）。V78: 6 因子の厳密な分解、2 因子の Gauss–Hermite との照合、
   6 因子の探索的モデルの mirt MH-RM との照合。
+- [ ] 1 群を超える適応型 QMC（#215）: 平均・分散・相関が自由な多母集団、事前分布と境界、項目間で共有するパラメタ、
+  複数の初期値、ウェイトとクラスター（`se="sandwich"` / `"crossprod"`）、MAP / ML / WLE / PV の得点。V89 で mirt の細かい
+  格子の EM と、Gauss–Hermite 格子の BA-EM と照合。
 - [ ] `compare_fits()` は、因子数の違う探索的モデルの尤度比検定が $\chi^2$ に従わないことを警告する（§41.8）。
 
 ## MH-RM 推定（DESIGN §42）

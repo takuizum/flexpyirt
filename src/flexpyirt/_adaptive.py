@@ -500,9 +500,28 @@ def _bounds(table: pd.DataFrame, n_free: int) -> tuple[np.ndarray, np.ndarray]:
     for fid, a, b in zip(free["free_id"], free["lower"], free["upper"], strict=True):
         lo[int(fid)] = max(lo[int(fid)], float(a))
         hi[int(fid)] = min(hi[int(fid)], float(b))
-    lo = np.where(np.isfinite(lo), lo + _BOUND_MARGIN * (1.0 + np.abs(lo)), lo)
-    hi = np.where(np.isfinite(hi), hi - _BOUND_MARGIN * (1.0 + np.abs(hi)), hi)
+    fin_lo, fin_hi = np.isfinite(lo), np.isfinite(hi)
+    lo[fin_lo] += _BOUND_MARGIN * (1.0 + np.abs(lo[fin_lo]))
+    hi[fin_hi] -= _BOUND_MARGIN * (1.0 + np.abs(hi[fin_hi]))
     return lo, hi
+
+
+# Proposal scales (DESIGN.md §41.11): the default, and the default when a latent variance or
+# correlation is free (their scores weight the posterior tails).
+_SCALE = 1.2
+_SCALE_FREE_LATENT = 1.5
+
+
+def resolve_quadrature(quadrature: Quadrature, model: Model, table: pd.DataFrame) -> Quadrature:
+    """Return ``quadrature`` with its default ``proposal_scale`` (``None``) resolved."""
+    from dataclasses import replace
+
+    if quadrature.proposal_scale is not None:
+        return quadrature
+    lat = _latent(model, table)
+    d = lat.n_factors
+    free_shape = bool((lat.free_index[:, d:] >= 0).any())
+    return replace(quadrature, proposal_scale=_SCALE_FREE_LATENT if free_shape else _SCALE)
 
 
 def _model_terms(model: Model, table: pd.DataFrame, n_free: int) -> _Model:
@@ -556,6 +575,7 @@ def fit_adaptive(
     from flexpyirt.result import FitResult
 
     table = prep.table
+    quadrature = resolve_quadrature(quadrature, model, table)
     n_free = int(eta0.shape[0])
     mod = _model_terms(model, table, n_free)
     lo, hi = _bounds(table, n_free)
@@ -687,6 +707,7 @@ def _run_stages(
     centers = jax.jit(partial(_map_centers, mod))
     make = jax.jit(_make_stage)
     scale = quadrature.proposal_scale
+    assert scale is not None
     history: list[tuple[int, int, float, float]] = []
     n_iter_total = 0
     stage = None
@@ -984,7 +1005,8 @@ def _scoring_terms(
     table["value"] = table["estimate"]
     eta = jnp.asarray(np.asarray(fit._eta, dtype=float))
     mod = _model_terms(model, table, int(eta.shape[0]))
-    quadrature = fit._quadrature
+    quadrature = resolve_quadrature(fit._quadrature, model, table)
+    assert quadrature.proposal_scale is not None
     n_cat = max(int(f.kernel.n_categories) for f in mod.families)
     n_groups = len(_group_names(model, table))
     pats = _pack_rows(y, group, n_groups, quadrature.n_points, n_cat)
@@ -1227,6 +1249,8 @@ def adaptive_loglik(
     :math:`\sum_p n_p\log\sum_q w_{pq}L_p(\boldsymbol\theta_{pq})` is returned.
     """
     eta_j = jnp.asarray(np.asarray(eta, dtype=float))
+    quadrature = resolve_quadrature(quadrature, model, table)
+    assert quadrature.proposal_scale is not None
     mod = _model_terms(model, table, int(eta_j.shape[0]))
     n_cat = max(int(f.kernel.n_categories) for f in mod.families)
     n_groups = len(_group_names(model, table))

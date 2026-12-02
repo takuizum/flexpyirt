@@ -814,7 +814,10 @@ def _serialize_adaptive_qmc_quadrature(quad: Quadrature) -> dict[str, Any]:
         "max_stages": int(quad.max_stages),
         "stage_tol": _encode_float(quad.stage_tol),
         "stage_iterations": int(quad.stage_iterations),
-        "proposal_scale": _encode_float(quad.proposal_scale),
+        # None: the default scale, resolved at fit time (fitted results store the number).
+        "proposal_scale": None
+        if quad.proposal_scale is None
+        else _encode_float(quad.proposal_scale),
     }
 
 
@@ -842,7 +845,9 @@ def _deserialize_adaptive_qmc_quadrature(obj: dict[str, Any], field_name: str) -
         stage_iterations=_require_int(
             obj["stage_iterations"], field_name=f"{field_name}.stage_iterations"
         ),
-        proposal_scale=_decode_float(
+        proposal_scale=None
+        if obj["proposal_scale"] is None
+        else _decode_float(
             obj["proposal_scale"], field_name=f"{field_name}.proposal_scale", finite=True
         ),
     )

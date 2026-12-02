@@ -62,7 +62,7 @@ def test_quadrature_options() -> None:
         "adaptive_qmc",
         2048,
         "sobol",
-        1.2,
+        None,
     )
     with pytest.raises(SpecificationError, match="points"):
         Quadrature.adaptive_qmc(10)
@@ -86,22 +86,15 @@ def test_standard_points_are_deterministic_normal() -> None:
 
 
 def test_unsupported_models_raise() -> None:
-    data, blocks = _cluster_data()
+    data, _ = _cluster_data()
     items = list(data.columns)
     quad = Quadrature.adaptive_qmc(128)
     one = Model.uniform(TwoPL(), items=items)
     with pytest.raises(SpecificationError, match="multidimensional"):
         fit(one, data, quadrature=quad)
-    correlated = Model.uniform(TwoPL(), items=items).with_factors(
-        {f"F{m + 1}": b for m, b in enumerate(blocks)}
-    )
-    with pytest.raises(SpecificationError, match="free parameters"):
-        fit(correlated, data, quadrature=quad)
     expl = Model.uniform(TwoPL(), items=items).with_exploratory_factors(2)
-    with pytest.raises(SpecificationError, match="n_starts"):
-        fit(expl, data, quadrature=quad, n_starts=2, key=__import__("jax").random.key(0))
     with pytest.raises(SpecificationError, match="se="):
-        fit(expl, data, quadrature=quad, se="sandwich")
+        fit(expl, data, quadrature=quad, se="louis")
 
 
 def test_more_than_five_factors_need_adaptive_quadrature() -> None:

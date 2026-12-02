@@ -713,8 +713,9 @@ def result_loglik(
     table = params.copy()
     table["value"] = table["estimate"]
     if quad.kind == "adaptive_qmc":
-        from flexpyirt._adaptive import adaptive_loglik
+        from flexpyirt._adaptive import adaptive_loglik, resolve_quadrature
 
+        quad = resolve_quadrature(quad, model, table)
         return quad, adaptive_loglik(model, table, eta, quad, prep.y)
     if quad.kind == "qmc" and quad.proposal_mean is None and not model.exploratory:
         from flexpyirt._adaptive import _fixed_latent, _latent_moments

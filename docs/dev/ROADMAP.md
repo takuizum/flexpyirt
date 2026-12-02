@@ -292,6 +292,10 @@ Implemented on 2026-12-01; each item is checked when its comparison passes the n
   per-pattern Sobol points, L-BFGS per stage; study in `benchmarks/adaptive_qmc_study.py`). V78:
   exact factorization with six factors, two factors against Gauss–Hermite, six-factor
   exploratory fit against mirt MH-RM.
+- [ ] Adaptive QMC beyond one group (#215): multiple groups with free latent means, variances and
+  correlations, priors and bounds, parameters shared across items, several starts, weights and
+  clusters (`se="sandwich"` / `"crossprod"`), and MAP / ML / WLE / PV scores. V89 against mirt EM
+  on a fine grid and BA-EM on a Gauss–Hermite grid.
 - [ ] `compare_fits()` warns that the likelihood-ratio test between exploratory models with
   different numbers of factors is not chi-square (§41.8).
 
