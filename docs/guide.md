@@ -775,7 +775,7 @@ variance as `se="sandwich"`:
 ```python
 boot_w = res_cl.bootstrap(
     df,
-    n_replicates=200,
+    n_replicates=20,
     key=jax.random.key(3),
     kind="nonparametric",
     weights=sampling_weights,
