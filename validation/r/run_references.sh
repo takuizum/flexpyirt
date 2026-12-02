@@ -20,7 +20,7 @@ STAGE1=(
   m6_m2_groups_missing_map classification v48_plots v50_screening v51_irt_equating
   v55_many_groups v56_multigroup_shapes v57_weighted_cluster_se v60_qmc v61_projection
   v62_latent_regression
-  v69_latent_regression_groups
+  v69_latent_regression_groups v85_latent_regression_factors v87_latent_regression_downstream
   v64_bootstrap
   v65_wald_plci
   v66_lagrange

@@ -103,7 +103,8 @@ def model_margins(prob: CompiledProblem, eta: Array, group: int = 0) -> Array:
     :math:`E[y_iy_j]` for :math:`i < j` in column-major order.
     """
     m1, _ = conditional_moments(prob, eta, group)
-    w = jnp.exp(_core._latent_log_weights(prob, eta)[group])  # (Q,)
+    # The persons' prior mixture under a latent regression (DESIGN.md §34.14).
+    w = jnp.exp(_core.population_log_weights(prob, eta)[group])  # (Q,)
     n_items = int(m1.shape[0])
     ii, jj = _pairs(n_items)
     e1 = m1 @ w
@@ -245,6 +246,29 @@ def _xi(m1: np.ndarray, m2: np.ndarray, w: np.ndarray, e: np.ndarray) -> np.ndar
 
     xi = np.block([[xi11, xi12], [xi12.T, xi22]])
     return np.asarray(0.5 * (xi + xi.T), dtype=float)
+
+
+def _between_person_covariance(
+    prob: CompiledProblem, eta: Array, m1: np.ndarray, group: int, margins: np.ndarray
+) -> np.ndarray:
+    r"""Covariance over the persons of their model-implied margins (latent regression, §34.14).
+
+    Under a latent regression the persons are independent but not identically distributed:
+    person :math:`i` has margins :math:`\pi_i` (its own prior), the sample margins estimate
+    :math:`\bar\pi=N^{-1}\sum_i\pi_i`, and the covariance of
+    :math:`\sqrt N(\hat p-\bar\pi)` given the covariates is
+    :math:`N^{-1}\sum_i\Xi_{2,i}=\Xi_2(\bar w)-N^{-1}\sum_i(\pi_i-\bar\pi)(\pi_i-\bar\pi)^\top`,
+    where :math:`\Xi_2(\bar w)` is :func:`_xi` under the mixture of the priors. This returns the
+    second term, computed per pattern with the pattern counts.
+    """
+    in_group = (np.asarray(prob.group) == group) & (np.asarray(prob.counts) > 0)
+    counts = np.asarray(prob.counts)[in_group]
+    weights = np.exp(np.asarray(_core._regression_log_weights(prob, eta), dtype=float))[in_group]
+    ii, jj = _pairs(m1.shape[0])
+    per_person = np.concatenate([weights @ m1.T, weights @ (m1[ii] * m1[jj]).T], axis=1)
+    dev = per_person - margins[None, :]
+    out = (dev * counts[:, None]).T @ dev / counts.sum()
+    return np.asarray(0.5 * (out + out.T), dtype=float)
 
 
 def _svd_complement(delta: np.ndarray) -> tuple[np.ndarray | None, int]:
@@ -569,7 +593,7 @@ def m2_statistic(
             keep = [c for c in range(jac.shape[1]) if c not in lat_fids]
             jac = jac[:, keep]
     s = margins_all.size // n_groups
-    log_w = np.asarray(_core._latent_log_weights(prob, eta), dtype=float)
+    log_w = np.asarray(_core.population_log_weights(prob, eta), dtype=float)
 
     testlet_tables = (
         _core._copula_cell_tables(prob, eta, _core._item_log_probs(prob, eta))
@@ -582,6 +606,8 @@ def m2_statistic(
         m1, m2 = (np.asarray(a, dtype=float) for a in conditional_moments(prob, eta, g))
         w = np.exp(log_w[g])
         xi = _xi(m1, m2, w, margins)
+        if prob.covariates is not None:
+            xi = xi - _between_person_covariance(prob, eta, m1, g, margins)
         if prob.copulas:
             xi = _xi_with_testlets(
                 xi,

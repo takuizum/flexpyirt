@@ -243,10 +243,10 @@ def fit(
             f"se={se!r} is not available for bifactor and two-tier models; "
             "use se='oakes' or se='hessian'."
         )
-    if spec.has_latent_regression and se in ("sandwich", "crossprod"):
+    if spec.has_latent_regression and quadrature is not None and quadrature.kind == "qmc":
         raise SpecificationError(
-            f"se={se!r} is not available for latent-regression models yet; use se='oakes' or "
-            "se='hessian' (DESIGN.md §34)."
+            "Latent regression needs a product quadrature grid; Quadrature.qmc() is not "
+            "supported with it (DESIGN.md §34.12)."
         )
     _check_starts(n_starts, start_scale, key)
     if spec.has_item_design and (
@@ -870,7 +870,9 @@ def _sandwich_meat(problem: _core.CompiledProblem, eta: jax.Array, prep: Prepare
     """
     if prep.weights is None and prep.cluster is None:
         return np.asarray(_information["crossprod"](problem, eta))
-    if problem.copulas:
+    if problem.copulas or problem.covariates is not None:
+        # Patterns tied to sub-patterns (copulas) or to covariates (latent regression, §34.13)
+        # are mapped rather than compiled again.
         return _sandwich_meat_by_pattern(problem, eta, prep)
     rows = meat_patterns(prep.y, prep.group, prep.weights, prep.cluster, prep.n_clusters)
     meat_problem = _core.with_responses(
@@ -899,11 +901,12 @@ def _sandwich_meat_by_pattern(
 
     The same matrix as :func:`_sandwich_meat`, but the rows are mapped to the patterns of
     ``problem`` instead of being compiled again, so that structures tied to the patterns (the
-    sub-patterns of testlets with a copula) are kept: with weights the counts are
+    sub-patterns of testlets with a copula, the covariates of a latent regression) are kept:
+    with weights the counts are
     :math:`\sum_iw_i^2` per pattern; with clusters each (pattern, cluster) pair is one row with
     count :math:`\sum_iw_i`.
     """
-    _, _, _, pattern = compress_patterns(prep.y, prep.group, prep.weights)
+    _, _, _, pattern = compress_patterns(prep.y, prep.group, prep.weights, prep.covariates)
     n_rows = int(problem.counts.shape[0])
     w = np.ones(prep.y.shape[0]) if prep.weights is None else np.asarray(prep.weights, float)
     if prep.cluster is None or prep.n_clusters is None:
