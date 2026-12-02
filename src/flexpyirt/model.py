@@ -1091,6 +1091,15 @@ class Model:
                 "it assumes local independence (DESIGN.md §40.6)."
             )
 
+    def require_unidimensional_copulas(self, what: str) -> None:
+        """Raise for a multidimensional model with testlet copulas (DESIGN.md §40.6)."""
+        if self.copulas and self.is_multidimensional:
+            raise SpecificationError(
+                f"{what} is not available for multidimensional models with testlet copulas "
+                "(with_copula() with with_factors(), with_bifactor() or with_two_tier()) yet "
+                "(DESIGN.md §40.6)."
+            )
+
     def copula_parameter_names(self) -> tuple[str, ...]:
         """Return the dependence parameter names ``delta_<testlet>`` (DESIGN.md §40.3)."""
         return tuple(f"delta_{name}" for name, _, _ in self.copulas)
@@ -1116,9 +1125,20 @@ class Model:
         parameter table. sirt's ``rasch.copula2(itemcluster = , copula.type = )`` fits the same
         model for binary items.
 
-        Supported for unidimensional models with ``Normal`` latent distributions, with one or
-        several groups. Each group has its own ``delta_<testlet>`` row; give the rows of two
-        groups the same ``free_id`` in the parameter table to make the dependence equal.
+        Each group has its own ``delta_<testlet>`` row; give the rows of two groups, or of two
+        testlets, the same ``free_id`` in the parameter table to make the dependence equal.
+
+        Can be combined with every latent distribution, with several groups, with
+        :meth:`equal_across_items` (also across testlets, and between testlet items and other
+        items) and with multidimensional models, where the copula is conditional on the whole
+        vector :math:`\boldsymbol\theta`. With :meth:`with_bifactor` or :meth:`with_two_tier`
+        the items of a testlet may load on at most one specific factor between them: the
+        dimension reduction needs the likelihood given the primary factors to be a product over
+        the specific factors, which a testlet across two of them breaks (:meth:`with_factors`
+        has no such restriction). A specific factor and a copula on the same items compete for
+        the same residual dependence, so the dependence parameter of a testlet that covers most
+        of a specific factor is poorly determined. Not supported: latent regression, item
+        designs and exploratory models.
 
         Parameters
         ----------
@@ -1134,7 +1154,8 @@ class Model:
         SpecificationError
             If the model already has testlets, a name is empty or duplicated, a testlet has
             fewer than two items, unknown or repeated items, a nominal item with more than two
-            categories or too many joint response cells, an item is in two testlets, or the model
+            categories or too many joint response cells, an item is in two testlets, a testlet
+            has items on two specific factors of a bifactor or two-tier model, or the model
             structure is not supported.
         IdentificationError
             If one testlet holds every item.
@@ -1218,24 +1239,29 @@ class Model:
                     f"Testlet {name!r} has {n_cells} joint response cells; the limit is "
                     f"{MAX_CELLS} (DESIGN.md §40.4)."
                 )
+            if self.is_reduced:
+                assert self.factors is not None
+                specific = [
+                    factor
+                    for factor, assigned in self.factors[self.n_primary :]
+                    if set(assigned) & set(members)
+                ]
+                if len(specific) > 1:
+                    raise SpecificationError(
+                        f"Testlet {name!r} has items on the specific factors {specific}: with "
+                        "a bifactor or two-tier dimension reduction a testlet must lie within "
+                        "one specific factor (its joint probability would not factor over the "
+                        "specific factors; DESIGN.md §40.3). Use with_factors() for such a "
+                        "model."
+                    )
             if len(members) == len(self.items):
                 raise IdentificationError(
                     f"Testlet {name!r} holds every item: residual dependence and the latent "
                     "trait cannot be separated (DESIGN.md §40.5)."
                 )
         unsupported = [
-            (self.factors is not None, "with_factors(), with_bifactor() and with_two_tier()"),
-            (
-                (self.latent is not None and not isinstance(self.latent, Normal))
-                or any(not isinstance(dist, Normal) for _, dist in self.groups or ()),
-                "latent distributions other than Normal",
-            ),
             (self.has_latent_regression, "latent regression"),
             (self.has_item_design, "item designs"),
-            (
-                any(set(items) & set(owner) for items, _ in self.equal_items),
-                "equal_across_items() that includes a testlet item",
-            ),
         ]
         for present, what in unsupported:
             if present:

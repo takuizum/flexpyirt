@@ -181,7 +181,13 @@
   多値項目、`GumbelHougaard`、多母集団、JSON、推定結果からのシミュレーションも対応（R の参照は 2 値・単一群のみ）。
   スコア（MAP / ML / WLE / PV / EAPsum）、合計得点表、テスト情報量と信頼性、ブートストラップも対応（全パターンの列挙と比較）。
   適合度（S-X2、受験者適合度、M2、局所依存）、得点分布を使う等化と分類、プロファイル尤度区間、Lagrange 乗数検定、頑健 SE も対応。
-  夜間の CI で V71 が通ったらチェックを付ける。次の段階: 等化得点の標準誤差、$\delta$ への事前分布、因子モデルとの併用。
+  組み合わせ（DESIGN §40.3、V83、#216）: すべての潜在分布（`EmpiricalHistogram`、`DavidianCurve`、`NormalMixture`）、
+  項目やテストレットをまたぐパラメタの共有（`equal_across_items()`、テストレットをまたぐ `free_id`、共通の `delta`）、
+  多次元モデル（`with_factors`。`with_bifactor` / `with_two_tier` は各テストレットが 1 つの特殊因子の中に収まる場合）。
+  `with_factors` では EAP / MAP / ML / WLE / PV のスコアとテスト情報量も対応。V83 でパターンの対数尤度を R の独立な
+  実装と照合し、推定は直接計算と比べる。
+  夜間の CI で V71 と V83 が通ったらチェックを付ける。次の段階: 等化得点の標準誤差、$\delta$ への事前分布、潜在回帰、
+  項目デザイン、テストレットのある多次元モデルでの S-X2・M2・局所依存。
 - [ ] 因子コピュラの項目モデル（DESIGN §40.8）: `flexpyirt.factor_copula.FactorCopula(n_categories, link=)`。2 変量正規・
   Frank・Gumbel・生存 Gumbel のコピュラで潜在変数と結ぶ。1 因子。公開の拡張の契約だけで実装（コアは変えない）。
   トップレベルからの再公開と利用者向け文書はオーナーが決める。V72 で FactorCopula の `mle1factor()` と照合。夜間の CI で
