@@ -46,7 +46,7 @@ if TYPE_CHECKING:
     from flexpyirt.quadrature import Quadrature
     from flexpyirt.result import FitResult
 
-__all__ = ["adaptive_eap", "fit_adaptive", "standard_points"]
+__all__ = ["adaptive_eap", "adaptive_loglik", "fit_adaptive", "standard_points"]
 
 # Scrambling seed of the QMC sequence: fixed, so a fit is deterministic (DESIGN.md §41.11).
 _SEED = 20261201
@@ -629,7 +629,7 @@ def adaptive_eap(fit: FitResult, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]
     table = fit.parameters.copy()
     table["value"] = table["estimate"]
     families = _families(model, table)
-    mean_np, cov_np = _latent_moments(model, table)
+    mean_np, cov_np = _latent_moments(model, _fixed_latent(table))
     mean, lchol = jnp.asarray(mean_np), jnp.asarray(np.linalg.cholesky(cov_np))
     quadrature = fit._quadrature
     eta = jnp.asarray(np.asarray(fit._eta, dtype=float))
@@ -648,3 +648,35 @@ def adaptive_eap(fit: FitResult, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]
         np.clip(np.diagonal(np.asarray(cov), axis1=-2, axis2=-1).reshape(-1, d)[:n], 0.0, None)
     )
     return mu_np, sd_np
+
+
+def _fixed_latent(table: pd.DataFrame) -> pd.DataFrame:
+    """Copy of ``table`` with the latent rows fixed at their ``value`` (estimated moments)."""
+    out = table.copy()
+    out.loc[out["item"] == LATENT_ITEM, "free"] = False
+    return out
+
+
+def adaptive_loglik(
+    model: Model, table: pd.DataFrame, eta: np.ndarray, quadrature: Quadrature, y: np.ndarray
+) -> float:
+    r"""Marginal log-likelihood at ``eta`` on adaptive nodes, one stage (DESIGN.md §42.5).
+
+    ``table`` holds the estimates in ``value``. Every pattern is centered at its MAP estimate with
+    the Laplace covariance under ``eta`` (as the first stage of a fit), and
+    :math:`\sum_p n_p\log\sum_q w_{pq}L_p(\boldsymbol\theta_{pq})` is returned.
+    """
+    families = _families(model, table)
+    mean_np, cov_np = _latent_moments(model, _fixed_latent(table))
+    mean, lchol = jnp.asarray(mean_np), jnp.asarray(np.linalg.cholesky(cov_np))
+    patterns, counts = _pack(y)
+    n_cat = max(int(f.kernel.n_categories) for f in families)
+    block = _blocks(patterns.shape[0], quadrature.n_points, patterns.shape[1], n_cat)
+    y_blocks, c_blocks = _blocked(patterns, counts, block)
+    z = jnp.asarray(standard_points(quadrature.n_points, model.n_factors, quadrature.sequence))
+    eta_j = jnp.asarray(np.asarray(eta, dtype=float))
+    mu, cov = jax.jit(partial(_map_centers, families))(y_blocks, eta_j, mean, lchol)
+    stage = _make_stage(
+        y_blocks, c_blocks, mu, quadrature.proposal_scale * _cholesky(cov), z, mean, lchol
+    )
+    return float(jax.jit(partial(_marginal_loglik, families))(stage, eta_j))

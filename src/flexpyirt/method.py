@@ -7,7 +7,7 @@ from typing import Literal
 
 from flexpyirt.errors import SpecificationError
 
-__all__ = ["BAEM"]
+__all__ = ["BAEM", "MHRM"]
 
 
 @dataclass(frozen=True)
@@ -126,3 +126,83 @@ class BAEM:
         and leaves the last digits to the ``float64`` stage (DESIGN.md §29).
         """
         return max(10.0 * self.tol, 1e-3)
+
+
+@dataclass(frozen=True)
+class MHRM:
+    r"""Settings of the Metropolis–Hastings Robbins–Monro algorithm (Cai, 2010; DESIGN.md §42).
+
+    MH-RM maximizes the marginal likelihood stochastically. Each cycle imputes the latent traits
+    :math:`\boldsymbol\Theta` by random-walk Metropolis (Metropolis et al., 1953; Hastings,
+    1970) from :math:`p(\boldsymbol\Theta\mid\mathbf Y,\boldsymbol\eta_k)` and takes a
+    stochastic Newton step on the complete-data log-likelihood
+    :math:`\ell(\boldsymbol\eta;\mathbf Y,\boldsymbol\Theta)` with gradient :math:`\mathbf s_k`
+    and negative Hessian :math:`\mathbf H_k`. Stage I (``n_burn_in`` cycles) and stage II
+    (``n_sem_cycles``) take :math:`\boldsymbol\eta_{k+1}=\boldsymbol\eta_k+\gamma_0\,
+    \operatorname{clip}(\mathbf H_k^{-1}\mathbf s_k,\pm1)`; stage III starts from the mean of
+    the stage-II iterates and uses the Robbins–Monro recursion (Robbins & Monro, 1951)
+
+    .. math::
+        \boldsymbol\Gamma_k=\boldsymbol\Gamma_{k-1}+\gamma_k(\mathbf H_k-\boldsymbol\Gamma_{k-1}),
+        \qquad \boldsymbol\eta_k=\boldsymbol\eta_{k-1}+\gamma_k\boldsymbol\Gamma_k^{-1}\mathbf s_k,
+        \qquad \gamma_k=(g_1/k)^{g_2}.
+
+    The defaults are mirt's (``BURNIN``, ``SEMCYCLES``, ``NCYCLES``, ``TOL``, ``gain``,
+    ``MHDRAWS``, ``MHRM_SE_draws`` is 2000 in mirt). A fit needs a JAX PRNG key
+    (``fit(..., method=MHRM(), key=jax.random.key(0))``) and is deterministic given it.
+
+    Parameters
+    ----------
+    n_burn_in : int
+        Stage-I cycles (mirt ``BURNIN``); the Metropolis proposal scale is tuned during them.
+    n_sem_cycles : int
+        Stage-II cycles (mirt ``SEMCYCLES``), averaged to start stage III.
+    max_cycles : int
+        Maximum stage-III cycles (mirt ``NCYCLES``).
+    tol : float
+        Stage III stops when the largest absolute parameter change is below ``tol`` on three
+        consecutive cycles (mirt's rule and its MH-RM default ``TOL``).
+    gain : tuple of float
+        :math:`(g_1, g_2)` of the stage-III gain :math:`\gamma_k=(g_1/k)^{g_2}` (mirt ``gain``);
+        :math:`g_2\in(1/2, 1]`.
+    initial_gain : float
+        Gain :math:`\gamma_0` of stages I and II.
+    n_mh_steps : int
+        Metropolis steps per person and cycle (mirt ``MHDRAWS``).
+    target_acceptance : float
+        Acceptance rate the proposal scale :math:`c` is tuned towards in stage I, by
+        :math:`c\leftarrow c\exp(a-a^*)`; :math:`c` is fixed from stage II on.
+    n_se_cycles : int
+        Cycles at the fixed estimate for the Louis (1982) information of ``se="louis"``.
+    """
+
+    n_burn_in: int = 150
+    n_sem_cycles: int = 100
+    max_cycles: int = 2000
+    tol: float = 1e-3
+    gain: tuple[float, float] = (0.1, 0.75)
+    initial_gain: float = 0.2
+    n_mh_steps: int = 5
+    target_acceptance: float = 0.3
+    n_se_cycles: int = 1000
+
+    def __post_init__(self) -> None:
+        """Validate settings."""
+        for name in ("n_burn_in", "n_sem_cycles", "max_cycles", "n_mh_steps", "n_se_cycles"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise SpecificationError(f"{name} must be a positive integer, got {value!r}.")
+        if not self.tol > 0:
+            raise SpecificationError(f"tol must be positive, got {self.tol}.")
+        gain = tuple(self.gain)
+        if len(gain) != 2 or not gain[0] > 0 or not 0.5 < gain[1] <= 1.0:
+            raise SpecificationError(
+                f"gain must be (g1, g2) with g1 > 0 and 0.5 < g2 <= 1, got {self.gain!r}."
+            )
+        object.__setattr__(self, "gain", (float(gain[0]), float(gain[1])))
+        if not 0 < self.initial_gain <= 1:
+            raise SpecificationError(f"initial_gain must be in (0, 1], got {self.initial_gain}.")
+        if not 0 < self.target_acceptance < 1:
+            raise SpecificationError(
+                f"target_acceptance must be in (0, 1), got {self.target_acceptance}."
+            )

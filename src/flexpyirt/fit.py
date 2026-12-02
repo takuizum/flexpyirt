@@ -31,14 +31,14 @@ from flexpyirt.errors import (
 )
 from flexpyirt.items import ItemKernel, NominalKernel
 from flexpyirt.latent import mixture_components, mixture_param_names
-from flexpyirt.method import BAEM
+from flexpyirt.method import BAEM, MHRM
 from flexpyirt.model import Model
 from flexpyirt.quadrature import Quadrature
 from flexpyirt.result import FitResult, _is_prng_key
 
 __all__ = ["fit"]
 
-SEMethod = Literal["oakes", "hessian", "sandwich", "crossprod"]
+SEMethod = Literal["oakes", "hessian", "sandwich", "crossprod", "louis"]
 _SE_METHODS: tuple[str, ...] = ("oakes", "hessian", "sandwich", "crossprod")
 
 HEYWOOD_BOUND_TOL = 1e-4
@@ -87,7 +87,7 @@ def fit(
     group: Any = None,
     table: pd.DataFrame | None = None,
     item_names: list[str] | None = None,
-    method: BAEM | None = None,
+    method: BAEM | MHRM | None = None,
     quadrature: Quadrature | None = None,
     se: SEMethod | None = "oakes",
     weights: Any = None,
@@ -123,24 +123,30 @@ def fit(
         ``spec``.
     item_names : list of str, optional
         Column names when ``data`` is an array.
-    method : BAEM, optional
-        EM settings (default ``BAEM()``).
+    method : BAEM or MHRM, optional
+        Estimation method: Bock–Aitkin EM settings (default ``BAEM()``), or :class:`MHRM` for
+        Metropolis–Hastings Robbins–Monro estimation (Cai, 2010; DESIGN.md §42), which needs
+        ``key`` and supports single-group multidimensional normal models with 2PL, GRM and GPCM
+        items. With MH-RM, ``quadrature`` is the quadrature of the result (its ``loglik``,
+        scores and other methods; default: the product grid for up to 3 factors,
+        :meth:`Quadrature.qmc` for 4–5 and :meth:`Quadrature.adaptive_qmc` beyond) and
+        ``se`` is ``"louis"`` (the default ``"oakes"`` is read as ``"louis"``) or ``None``.
     quadrature : Quadrature, optional
         Quadrature grid (default: 61 points on [-6, 6] for 1 factor, 31 per dimension for 2
         factors, and 15 per dimension for 3 factors, matching mirt's defaults).
-    se : {"oakes", "hessian", "sandwich", "crossprod"} or None
-        Standard-error method, or ``None`` to skip. ``"oakes"`` (Oakes, 1999) and ``"hessian"``
-        invert the observed information :math:`H`. ``"crossprod"`` inverts the cross-product of
-        the per-pattern scores :math:`B=\sum_p c_p s_p s_p^\top` (mirt
-        ``SE.type = "crossprod"``), and ``"sandwich"`` is the robust covariance
-        :math:`H^{-1}BH^{-1}` (Huber, 1967; White, 1982; mirt ``SE.type = "sandwich"``), which
-        stays valid when the model is misspecified. With priors, the prior curvature is added
-        to :math:`B` as it is to :math:`H`. Both are unavailable for ``DavidianCurve`` and
-        ``NormalMixture`` latent distributions and for bifactor and two-tier models. With
-        ``weights``, ``"sandwich"`` uses :math:`B=\sum_i w_i^2 s_i s_i^\top`, the design-based
-        variance of a weighted estimator (Binder, 1983), whereas ``"crossprod"`` (like mirt)
-        uses :math:`\sum_i w_i s_i s_i^\top`; with ``cluster``, the scores are summed within
-        clusters (see ``cluster``).
+    se : {"oakes", "hessian", "sandwich", "crossprod", "louis"} or None
+        Standard-error method, or ``None`` to skip. ``"louis"`` is only for ``method=MHRM()``:
+        Louis' (1982) identity with Monte Carlo averages from the sampler at the estimate.
+        ``"oakes"`` (Oakes, 1999) and ``"hessian"`` invert the observed information :math:`H`.
+        ``"crossprod"`` inverts the cross-product of the per-pattern scores :math:`B=\sum_p c_p s_p
+        s_p^\top` (mirt ``SE.type = "crossprod"``), and ``"sandwich"`` is the robust covariance
+        :math:`H^{-1}BH^{-1}` (Huber, 1967; White, 1982; mirt ``SE.type = "sandwich"``), which stays
+        valid when the model is misspecified. With priors, the prior curvature is added to :math:`B`
+        as it is to :math:`H`. Both are unavailable for ``DavidianCurve`` and ``NormalMixture``
+        latent distributions and for bifactor and two-tier models. With ``weights``, ``"sandwich"``
+        uses :math:`B=\sum_i w_i^2 s_i s_i^\top`, the design-based variance of a weighted estimator
+        (Binder, 1983), whereas ``"crossprod"`` (like mirt) uses :math:`\sum_i w_i s_i s_i^\top`;
+        with ``cluster``, the scores are summed within clusters (see ``cluster``).
     weights : array-like, optional
         Sampling (survey) weights, one finite non-negative number per row (mirt
         ``survey.weights``). The estimates maximize the weighted marginal log-likelihood
@@ -182,7 +188,8 @@ def fit(
         Standard deviation :math:`s` of the start perturbations (unconstrained scale).
     key : jax.Array, optional
         JAX PRNG key (e.g. ``jax.random.key(0)``) for the start perturbations; required when
-        ``n_starts > 1``. The perturbations are deterministic given ``key``.
+        ``n_starts > 1``, and for the Metropolis sampler of ``method=MHRM()``. The perturbations
+        and the MH-RM fit are deterministic given ``key``.
     progress : bool, default False
         If ``True``, show the EM iteration, log-likelihood and largest parameter change on
         ``sys.stderr`` while fitting (one line, rewritten in place), then a summary line, and a
@@ -201,6 +208,25 @@ def fit(
     """
     check_x64()
     _progress.check_progress(progress)
+    if isinstance(method, MHRM):
+        return _fit_mhrm(
+            spec,
+            data,
+            method=method,
+            group=group,
+            table=table,
+            item_names=item_names,
+            quadrature=quadrature,
+            se=se,
+            weights=weights,
+            cluster=cluster,
+            covariates=covariates,
+            n_starts=n_starts,
+            key=key,
+            progress=progress,
+        )
+    if se == "louis":
+        raise SpecificationError("se='louis' is the MH-RM information; use it with method=MHRM().")
     if se is not None and se not in _SE_METHODS:
         raise SpecificationError(
             f"Unknown se={se!r}; use 'oakes', 'hessian', 'sandwich', 'crossprod' or None."
@@ -338,6 +364,56 @@ def fit(
         stacklevel=3,
         starts=starts,
         n_warmup_iter=n_warmup_iter,
+        progress=progress,
+    )
+
+
+def _fit_mhrm(
+    spec: Model,
+    data: Any,
+    *,
+    method: MHRM,
+    group: Any,
+    table: pd.DataFrame | None,
+    item_names: list[str] | None,
+    quadrature: Quadrature | None,
+    se: str | None,
+    weights: Any,
+    cluster: Any,
+    covariates: Any,
+    n_starts: int,
+    key: Any,
+    progress: bool,
+) -> FitResult:
+    """Fit by MH-RM (DESIGN.md §42); ``se="oakes"`` (the default of fit) means ``"louis"``."""
+    from flexpyirt import _mhrm
+
+    if se == "oakes":
+        se = "louis"
+    if spec.is_multigroup or group is not None:
+        raise SpecificationError("MHRM supports a single group only.")
+    prep = prepare(
+        spec,
+        data,
+        group=group,
+        item_names=item_names,
+        table=table,
+        weights=weights,
+        cluster=cluster,
+        covariates=covariates,
+    )
+    _mhrm.check_mhrm(spec, prep, n_starts=n_starts, se=se, key=key)
+    free_rows = prep.table[prep.table["free"]].drop_duplicates("free_id")
+    eta0 = np.zeros(int(free_rows["free_id"].max()) + 1 if len(free_rows) else 0)
+    eta0[free_rows["free_id"].to_numpy(dtype=int)] = free_rows["value"].to_numpy(dtype=float)
+    return _mhrm.fit_mhrm(
+        spec,
+        prep,
+        method=method,
+        quadrature=quadrature,
+        se=se,
+        eta0=eta0,
+        key=key,
         progress=progress,
     )
 
