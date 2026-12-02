@@ -36,12 +36,15 @@ __all__ = [
     "LinkingProblem",
     "MultipleLinkMethod",
     "MultipleLinkingProblem",
+    "compose_constants",
+    "inverse_constants",
     "linking_constants",
     "linking_criterion",
     "linking_jacobians",
     "linking_vcov",
     "moment_constants",
     "multidim_linking_criterion",
+    "multidim_linking_jacobians",
     "multidim_linking_vcov",
     "multiple_constants",
     "multiple_item_params",
@@ -982,6 +985,138 @@ def newton_minimize(
     return x_fin, v_fin, grad_norm, it_fin, converged
 
 
+def _multidim_parameter_jacobians(
+    c_hat: Array,
+    eta_s: Array,
+    eta_t: Array,
+    prob: LinkingProblem,
+    *,
+    method: LinkMethod,
+    symmetric: bool,
+    transformation: LinkTransformation,
+) -> tuple[Array, Array, Array]:
+    r"""Jacobians of the transformation parameters ``c`` with respect to ``eta_s`` and ``eta_t``.
+
+    :math:`J=-H_{cc}^{-1}H_{c\eta}` at :math:`\nabla_cF=0` (Ogasawara, 2001), with ``is_pd`` as in
+    :func:`linking_jacobians`.
+    """
+    eye = jnp.eye(c_hat.shape[0], dtype=c_hat.dtype)
+
+    def grad_c(c: Array, es: Array, et: Array) -> Array:
+        g: Array = jax.grad(
+            lambda x: multidim_linking_criterion(
+                x, es, et, prob, method=method, symmetric=symmetric, transformation=transformation
+            )
+        )(c)
+        return g
+
+    h_cc = jax.jacfwd(grad_c, argnums=0)(c_hat, eta_s, eta_t)
+    h_cc = 0.5 * (h_cc + h_cc.T)
+    h_finite = jnp.all(jnp.isfinite(h_cc))
+    eigs = jnp.linalg.eigvalsh(jnp.where(h_finite, h_cc, eye))
+    is_pd = h_finite & (eigs[0] > 1e-14)
+    safe_h = jnp.where(is_pd, h_cc, eye)
+    j_s = -jnp.linalg.solve(safe_h, jax.jacrev(grad_c, argnums=1)(c_hat, eta_s, eta_t))
+    j_t = -jnp.linalg.solve(safe_h, jax.jacrev(grad_c, argnums=2)(c_hat, eta_s, eta_t))
+    return j_s, j_t, is_pd
+
+
+def multidim_linking_jacobians(
+    c_hat: Array,
+    eta_s: Array,
+    eta_t: Array,
+    prob: LinkingProblem,
+    *,
+    method: LinkMethod,
+    symmetric: bool,
+    transformation: LinkTransformation,
+) -> tuple[Array, Array, Array]:
+    r"""Jacobians of :math:`\kappa=(\operatorname{vec}\mathbf A,\boldsymbol\beta)` (DESIGN.md §35).
+
+    With :math:`J_s=\partial\hat c/\partial\eta_s^\top=-H_{cc}^{-1}H_{c,\eta_s}` (likewise
+    :math:`J_t`; Ogasawara, 2001) and :math:`G=\partial\kappa/\partial c^\top`,
+
+    .. math::
+        \frac{\partial\hat\kappa}{\partial\eta_s^\top}=GJ_s,\qquad
+        \frac{\partial\hat\kappa}{\partial\eta_t^\top}=GJ_t,
+
+    where :math:`\kappa` stacks :math:`\mathbf A` row-major and then :math:`\boldsymbol\beta`.
+
+    Returns
+    -------
+    k_s, k_t : Array, shapes (D*D + D, m_s), (D*D + D, m_t)
+    is_pd : Array, scalar bool
+        ``True`` iff :math:`H_{cc}` is finite and positive definite.
+    """
+    n_factors = prob.tgt_nodes.shape[1]
+    j_s, j_t, is_pd = _multidim_parameter_jacobians(
+        c_hat, eta_s, eta_t, prob, method=method, symmetric=symmetric, transformation=transformation
+    )
+    jac = jax.jacfwd(lambda x: linking_constants(x, n_factors, transformation))(c_hat)
+    return jac @ j_s, jac @ j_t, is_pd
+
+
+def compose_constants(kappas: Array, n_factors: int) -> Array:
+    r"""Compose consecutive links into one (Kolen & Brennan, 2014, §6.4; DESIGN.md §35).
+
+    For links :math:`\boldsymbol\theta_{k+1}=\mathbf A_k\boldsymbol\theta_k+\boldsymbol\beta_k`,
+
+    .. math::
+        \mathbf A=\mathbf A_K\cdots\mathbf A_1,\qquad
+        \boldsymbol\beta=\mathbf A_K(\cdots(\mathbf A_2\boldsymbol\beta_1+\boldsymbol\beta_2)
+        \cdots)+\boldsymbol\beta_K,
+
+    by the recursion :math:`(\mathbf A,\boldsymbol\beta)\leftarrow(\mathbf A_k\mathbf A,\,
+    \mathbf A_k\boldsymbol\beta+\boldsymbol\beta_k)` from :math:`(\mathbf I,\mathbf 0)`. For
+    :math:`D=1` this is :math:`A=\prod_kA_k`, :math:`B=A_K(\cdots(A_2B_1+B_2)\cdots)+B_K`.
+
+    Parameters
+    ----------
+    kappas : Array, shape (K, D*D + D)
+        Rows :math:`(\operatorname{vec}\mathbf A_k\text{ row-major},\boldsymbol\beta_k)`.
+    n_factors : int
+        :math:`D`.
+
+    Returns
+    -------
+    Array, shape (D*D + D,)
+    """
+    d = n_factors
+
+    def step(carry: tuple[Array, Array], row: Array) -> tuple[tuple[Array, Array], None]:
+        a_mat, beta = carry
+        a_k = row[: d * d].reshape(d, d)
+        return (a_k @ a_mat, a_k @ beta + row[d * d :]), None
+
+    init = (jnp.eye(d, dtype=kappas.dtype), jnp.zeros((d,), dtype=kappas.dtype))
+    (a_mat, beta), _ = jax.lax.scan(step, init, kappas)
+    return jnp.concatenate([a_mat.reshape(-1), beta])
+
+
+def inverse_constants(kappa: Array, n_factors: int) -> Array:
+    r"""Constants of the inverse link (DESIGN.md §35).
+
+    :math:`\boldsymbol\theta=\mathbf A^{-1}\boldsymbol\theta^*-\mathbf A^{-1}\boldsymbol\beta`, so
+    the constants are :math:`(\mathbf A^{-1},
+    -\mathbf A^{-1}\boldsymbol\beta)`, which is :math:`(1/A,-B/A)` for :math:`D=1`.
+
+    Parameters
+    ----------
+    kappa : Array, shape (D*D + D,)
+        :math:`(\operatorname{vec}\mathbf A\text{ row-major},\boldsymbol\beta)`.
+    n_factors : int
+        :math:`D`.
+
+    Returns
+    -------
+    Array, shape (D*D + D,)
+    """
+    d = n_factors
+    a_mat = kappa[: d * d].reshape(d, d)
+    a_inv = jnp.linalg.solve(a_mat, jnp.eye(d, dtype=kappa.dtype))
+    return jnp.concatenate([a_inv.reshape(-1), -(a_inv @ kappa[d * d :])])
+
+
 def multidim_linking_vcov(
     c_hat: Array,
     eta_s: Array,
@@ -1034,25 +1169,9 @@ def multidim_linking_vcov(
         ``True`` iff :math:`H_{cc}` is finite and positive definite and the result is finite.
     """
     n_factors = prob.tgt_nodes.shape[1]
-    eye = jnp.eye(c_hat.shape[0], dtype=c_hat.dtype)
-
-    def grad_c(c: Array, es: Array, et: Array) -> Array:
-        g: Array = jax.grad(
-            lambda x: multidim_linking_criterion(
-                x, es, et, prob, method=method, symmetric=symmetric, transformation=transformation
-            )
-        )(c)
-        return g
-
-    h_cc = jax.jacfwd(grad_c, argnums=0)(c_hat, eta_s, eta_t)
-    h_cc = 0.5 * (h_cc + h_cc.T)
-    h_finite = jnp.all(jnp.isfinite(h_cc))
-    eigs = jnp.linalg.eigvalsh(jnp.where(h_finite, h_cc, eye))
-    is_pd = h_finite & (eigs[0] > 1e-14)
-    safe_h = jnp.where(is_pd, h_cc, eye)
-
-    j_s = -jnp.linalg.solve(safe_h, jax.jacrev(grad_c, argnums=1)(c_hat, eta_s, eta_t))
-    j_t = -jnp.linalg.solve(safe_h, jax.jacrev(grad_c, argnums=2)(c_hat, eta_s, eta_t))
+    j_s, j_t, is_pd = _multidim_parameter_jacobians(
+        c_hat, eta_s, eta_t, prob, method=method, symmetric=symmetric, transformation=transformation
+    )
     cov_c = j_s @ vcov_s @ j_s.T + j_t @ vcov_t @ j_t.T
     if vcov_st is not None:
         cross = j_s @ vcov_st @ j_t.T
