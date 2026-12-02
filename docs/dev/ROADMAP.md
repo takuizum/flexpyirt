@@ -259,6 +259,17 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
   JSON save / load (schema 14). V68 against TAM (PCM, GPCM, slopes and intercepts together; GRM
   through equalities). Check when V68 passes in the nightly CI. Still open: multiple groups and
   factors, weights, several starts, accelerated EM.
+- [ ] Item designs, stage 3 (#184, DESIGN §39.9): multiple groups (the coefficients are common to
+  the groups and link them), several factors, bifactor and two-tier models; the identification
+  check knows when a design fixes the location. V79 against TAM (two groups, Rasch and 2PL; two
+  dimensions). Check when V79 passes in the nightly CI. Still open: weights, several starts,
+  accelerated EM.
+- [ ] Item designs, stage 4 (#184, DESIGN §39.10): sampling weights, `se="sandwich"` (also with
+  `cluster=`) and `se="crossprod"`. V80 against TAM `pweights`. Check when V80 passes in the
+  nightly CI. Still open: several starts, accelerated EM.
+- [ ] Item designs, stage 5 (#184, DESIGN §39.11): `fit(n_starts > 1)` and `BAEM(squarem=True)`
+  (checked against plain EM in unit tests). Anderson acceleration and the `float32` warmup stay
+  unsupported. Check with V79 / V80.
 - [ ] Residual-dependence copulas (DESIGN §40.1–40.7): `Model.with_copula()`, `flexpyirt.copulas`
   (`Frank`, `CookJohnson`, `BoundaryMixture`), `FitResult.copulas`. Starts with a single group, one
   factor, a `Normal` latent distribution and binary items. Hessian / Oakes SEs, EAP / MAP. Downstream

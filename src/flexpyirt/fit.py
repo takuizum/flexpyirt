@@ -250,15 +250,12 @@ def fit(
         )
     _check_starts(n_starts, start_scale, key)
     if spec.has_item_design and (
-        se in ("sandwich", "crossprod")
-        or weights is not None
-        or n_starts > 1
-        or spec.is_empirical_histogram
-        or (method is not None and (method.squarem or method.anderson or method.warmup_dtype))
+        spec.is_empirical_histogram
+        or (method is not None and (method.anderson or method.warmup_dtype))
     ):
         raise SpecificationError(
-            "A model with an item design supports se='oakes', 'hessian' or None, plain EM, no "
-            "weights, one start and Normal, Davidian or mixture latent distributions "
+            "A model with an item design supports plain EM and SQUAREM (no Anderson acceleration "
+            "or float32 warmup) and Normal, Davidian or mixture latent distributions "
             "(DESIGN.md §39)."
         )
     method = BAEM() if method is None else method
@@ -317,7 +314,17 @@ def fit(
     if spec.has_item_design:
         from flexpyirt.item_design import fit_design
 
-        return fit_design(spec, prep, compiled, method=method, quadrature=quadrature, se=se)
+        return fit_design(
+            spec,
+            prep,
+            compiled,
+            method=method,
+            quadrature=quadrature,
+            se=se,
+            n_starts=n_starts,
+            start_scale=start_scale,
+            key=key,
+        )
 
     starts = None
     n_warmup_iter = 0

@@ -3,14 +3,28 @@
 from __future__ import annotations
 
 import json
+import warnings
 from functools import cache
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from flexpyirt import BAEM, GPCM, GRM, PCM, FitResult, Model, Normal, Rasch, TwoPL, fit
-from flexpyirt.errors import IdentificationError, SpecificationError
+from flexpyirt import (
+    BAEM,
+    GPCM,
+    GRM,
+    PCM,
+    FitResult,
+    Model,
+    Normal,
+    Quadrature,
+    Rasch,
+    TwoPL,
+    fit,
+)
+from flexpyirt._compile import prepare
+from flexpyirt.errors import FlexpyirtWarning, IdentificationError, SpecificationError
 
 ITEMS = [f"i{j}" for j in range(8)]
 
@@ -86,13 +100,11 @@ def test_errors() -> None:
         base.with_item_design(_design(), param="g")
     with pytest.raises(SpecificationError, match="DataFrame"):
         base.with_item_design(np.ones((8, 2)))  # type: ignore[arg-type]
-    with pytest.raises(SpecificationError, match="single-group"):
-        base.with_groups(a=Normal.standard(), b=Normal.free()).with_item_design(_design())
     collinear = _design().assign(twice=lambda f: 2 * f["hard"])
     with pytest.raises(IdentificationError, match="full column rank"):
         fit(base.with_item_design(collinear), _data())
     with pytest.raises(SpecificationError, match="item design"):
-        fit(base.with_item_design(_design()), _data(), se="sandwich")
+        fit(base.with_item_design(_design()), _data(), method=BAEM(anderson=True))
     with pytest.raises(SpecificationError, match="param= is only"):
         base.with_item_design(_multi_design(), param="d")
     with pytest.raises(SpecificationError, match="listed twice"):
@@ -253,3 +265,277 @@ def test_gpcm_design_round_trips_through_json() -> None:
     pd.testing.assert_frame_equal(loaded.parameters, res.parameters, check_exact=True)
     pd.testing.assert_frame_equal(loaded.items, res.items, check_exact=True)
     assert loaded._model.design_params == ("d1", "d2")
+
+
+# ---- Multiple groups and factors (stage 3, DESIGN.md §39.9) ------------------------------------
+
+MULTI_ITEMS = [f"m{j}" for j in range(9)]
+# Three item types (indicator columns); the design equals three across-item equalities.
+_TYPES = [j % 3 for j in range(9)]
+
+
+def _type_design(param: str = "d") -> pd.DataFrame:
+    values = np.eye(3)[_TYPES]
+    return pd.DataFrame(
+        values,
+        index=pd.MultiIndex.from_tuples([(i, param) for i in MULTI_ITEMS]),
+        columns=["easy", "medium", "hard"],
+    )
+
+
+def _type_equalities(model: Model, param: str = "d") -> Model:
+    for k in range(3):
+        chosen = [i for i, t in zip(MULTI_ITEMS, _TYPES, strict=True) if t == k]
+        model = model.equal_across_items(items=chosen, params=[param])
+    return model
+
+
+@cache
+def _two_group_data() -> tuple[pd.DataFrame, np.ndarray]:
+    rng = np.random.default_rng(1843)
+    n = 500
+    theta = np.concatenate([rng.normal(0, 1, n), rng.normal(0.4, 1.2, n)])
+    d = np.array([0.6, 0.0, -0.7])[_TYPES]
+    y = rng.random((2 * n, 9)) < 1 / (1 + np.exp(-(1.1 * theta[:, None] + d)))
+    return pd.DataFrame(y.astype(float), columns=MULTI_ITEMS), np.repeat(["a", "b"], n)
+
+
+@cache
+def _two_factor_data() -> pd.DataFrame:
+    rng = np.random.default_rng(1844)
+    theta = rng.multivariate_normal([0, 0], [[1, 0.4], [0.4, 1]], 800)
+    loadings = np.zeros((9, 2))
+    loadings[:5, 0] = 1.2
+    loadings[4:, 1] = 1.0
+    d = np.array([0.6, 0.0, -0.7])[_TYPES]
+    y = rng.random((800, 9)) < 1 / (1 + np.exp(-(theta @ loadings.T + d)))
+    return pd.DataFrame(y.astype(float), columns=MULTI_ITEMS)
+
+
+def _assert_equal_fits(structured: FitResult, shared: FitResult) -> None:
+    assert structured.loglik == pytest.approx(shared.loglik, abs=1e-8)
+    assert structured.n_params == shared.n_params
+    coef = structured.item_design
+    assert coef is not None
+    first = shared.parameters.drop_duplicates(["item", "param"]).set_index(["item", "param"])
+    for k in range(3):
+        key = (MULTI_ITEMS[k], "d")
+        assert coef["estimate"].iloc[k] == pytest.approx(first.loc[key, "estimate"], abs=1e-6)
+        assert coef["se"].iloc[k] == pytest.approx(first.loc[key, "se"], rel=1e-5)
+    # The other free parameters, in the same order, with the same estimates and SEs.
+    other = shared.parameters[shared.parameters["free"] & (shared.parameters["param"] != "d")]
+    mine = structured.parameters[structured.parameters["free"]]
+    np.testing.assert_allclose(mine["estimate"], other["estimate"], atol=1e-6)
+    np.testing.assert_allclose(mine["se"], other["se"], rtol=1e-5)
+
+
+@pytest.mark.slow  # JIT compilation of a multigroup / multidimensional fit
+def test_two_group_design_is_equal_across_items_and_groups() -> None:
+    data, group = _two_group_data()
+    base = Model.uniform(TwoPL(), items=MULTI_ITEMS).with_groups(
+        a=Normal.standard(), b=Normal.free()
+    )
+    method = BAEM(tol=1e-9)
+    shared = fit(
+        _type_equalities(base.equal_across_groups(items=None)), data, group=group, method=method
+    )
+    structured = fit(
+        base.equal_across_groups(items=None, params=["a"]).with_item_design(_type_design()),
+        data,
+        group=group,
+        method=method,
+    )
+    _assert_equal_fits(structured, shared)
+    # One coefficient per feature, shared by the groups; every group row is derived.
+    d_rows = structured.parameters[structured.parameters["param"] == "d"]
+    assert len(d_rows) == 18 and not d_rows["free"].any()
+    np.testing.assert_array_equal(
+        d_rows.loc[d_rows["group"] == "a", "estimate"].to_numpy(),
+        d_rows.loc[d_rows["group"] == "b", "estimate"].to_numpy(),
+    )
+    _assert_json_round_trip(structured)
+
+
+@pytest.mark.slow  # JIT compilation of a multigroup / multidimensional fit
+def test_design_links_groups_without_anchors() -> None:
+    """The structured parameters are common to the groups, so they identify the focal mean."""
+    data, group = _two_group_data()
+    spec = (
+        Model.uniform(Rasch(), items=MULTI_ITEMS)
+        .with_groups(a=Normal(free_var=True), b=Normal.free())
+        .with_item_design(_type_design())
+    )
+    res = fit(spec, data, group=group)
+    assert res.converged and res.n_params == 3 + 3
+
+
+def test_group_specific_structured_rows_are_rejected() -> None:
+    data, group = _two_group_data()
+    spec = (
+        Model.uniform(Rasch(), items=MULTI_ITEMS)
+        .with_groups(a=Normal(free_var=True), b=Normal.free())
+        .with_item_design(_type_design())
+    )
+    table = spec.parameter_table(data, group=group)
+    split = (table["group"] == "b") & (table["item"] == "m0") & (table["param"] == "d")
+    table.loc[split, "free_id"] = int(table["free_id"].max()) + 1
+    with pytest.raises(IdentificationError, match="common to all groups"):
+        fit(spec, data, group=group, table=table)
+
+
+@pytest.mark.slow  # JIT compilation of a multigroup / multidimensional fit
+def test_two_factor_design_is_equal_across_items() -> None:
+    data = _two_factor_data()
+    base = Model.uniform(TwoPL(), items=MULTI_ITEMS).with_factors(
+        {"f1": MULTI_ITEMS[:5], "f2": MULTI_ITEMS[4:]}
+    )
+    method = BAEM(tol=1e-9)
+    shared = fit(_type_equalities(base), data, method=method)
+    structured = fit(base.with_item_design(_type_design()), data, method=method)
+    _assert_equal_fits(structured, shared)
+    _assert_json_round_trip(structured)
+
+
+@pytest.mark.slow  # JIT compilation of a multigroup / multidimensional fit
+def test_bifactor_design_is_equal_across_items() -> None:
+    data = _two_factor_data()
+    base = Model.uniform(TwoPL(), items=MULTI_ITEMS).with_bifactor(
+        specific={"s1": MULTI_ITEMS[:4], "s2": MULTI_ITEMS[4:]}
+    )
+    method = BAEM(tol=1e-8)
+    quad = Quadrature.equispaced(21, bounds=(-5, 5))
+    shared = fit(_type_equalities(base), data, method=method, quadrature=quad)
+    structured = fit(base.with_item_design(_type_design()), data, method=method, quadrature=quad)
+    assert structured.loglik == pytest.approx(shared.loglik, abs=1e-7)
+    coef = structured.item_design
+    assert coef is not None
+    first = shared.parameters.set_index(["item", "param"])
+    for k in range(3):
+        key = (MULTI_ITEMS[k], "d")
+        assert coef["estimate"].iloc[k] == pytest.approx(first.loc[key, "estimate"], abs=1e-5)
+        assert coef["se"].iloc[k] == pytest.approx(first.loc[key, "se"], rel=1e-4)
+
+
+def _assert_json_round_trip(res: FitResult) -> None:
+    loaded = FitResult.from_json(res.to_json())
+    pd.testing.assert_frame_equal(loaded.parameters, res.parameters, check_exact=True)
+    assert loaded.item_design is not None and res.item_design is not None
+    pd.testing.assert_frame_equal(loaded.item_design, res.item_design, check_exact=True)
+    assert loaded._model == res._model
+
+
+def test_design_anchors_the_location() -> None:
+    """A design whose span excludes the shift pattern fixes the latent mean (§39.9)."""
+    data, group = _two_group_data()
+    spec = Model.uniform(Rasch(), items=MULTI_ITEMS).with_groups(a=Normal.free(), b=Normal.free())
+    # Items of type 0 have d = 0: the location is fixed, both means are identified.
+    no_intercept = _type_design().iloc[:, 1:]
+    table = spec.with_item_design(no_intercept).parameter_table(data, group=group)
+    assert table.loc[table["param"] == "mean", "free"].all()
+    # The indicator columns span the constant: a common shift is absorbed, so it is rejected.
+    with pytest.raises(IdentificationError, match="latent mean"):
+        spec.with_item_design(_type_design()).parameter_table(data, group=group)
+    # Several factors: each factor's mean is checked the same way.
+    two = Model.uniform(Rasch(), items=MULTI_ITEMS).with_factors(
+        {"f1": MULTI_ITEMS[:5], "f2": MULTI_ITEMS[5:]}
+    )
+    # A location column per factor absorbs a shift of that factor; type indicators that mix the
+    # factors do not.
+    per_factor = pd.DataFrame(
+        {"loc1": [1.0] * 5 + [0.0] * 4, "loc2": [0.0] * 5 + [1.0] * 4},
+        index=_type_design().index,
+    )
+    for design, ok in ((no_intercept, True), (_type_design(), True), (per_factor, False)):
+        table = two.with_item_design(design).parameter_table(data)
+        means = table["param"].isin(["mean_1", "mean_2"]).to_numpy()
+        table.loc[means, "free"] = True
+        table.loc[means, "free_id"] = [int(table["free_id"].max()) + 1 + k for k in range(2)]
+        if ok:
+            prepare(two.with_item_design(design), data, group=None, item_names=None, table=table)
+        else:
+            with pytest.raises(IdentificationError, match="latent mean"):
+                prepare(
+                    two.with_item_design(design), data, group=None, item_names=None, table=table
+                )
+
+
+# ---- Sampling weights and robust standard errors (stage 4, DESIGN.md §39.10) -------------------
+
+
+@cache
+def _weighted_case() -> tuple[pd.DataFrame, np.ndarray, np.ndarray]:
+    data, _ = _two_group_data()
+    rng = np.random.default_rng(1845)
+    weights = rng.uniform(0.5, 2.0, len(data))
+    cluster = rng.integers(0, 40, len(data))
+    return data, weights, cluster
+
+
+@pytest.mark.slow  # several weighted fits
+@pytest.mark.parametrize("se", ["sandwich", "crossprod", "cluster"])
+def test_weighted_design_is_equal_across_items(se: str) -> None:
+    """With weights, robust SEs of an indicator design equal those of ``equal_across_items``."""
+    data, weights, cluster = _weighted_case()
+    base = Model.uniform(TwoPL(), items=MULTI_ITEMS)
+    kwargs: dict[str, object] = {"weights": weights, "method": BAEM(tol=1e-9)}
+    if se == "cluster":
+        kwargs.update(se="sandwich", cluster=cluster)
+    else:
+        kwargs["se"] = se
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", FlexpyirtWarning)  # crossprod with sampling weights
+        shared = fit(_type_equalities(base), data, **kwargs)  # type: ignore[arg-type]
+        structured = fit(base.with_item_design(_type_design()), data, **kwargs)  # type: ignore[arg-type]
+    _assert_equal_fits(structured, shared)
+    assert structured._sum_weights == pytest.approx(float(weights.sum()))
+    assert structured._n_clusters == shared._n_clusters
+    _assert_json_round_trip(structured)
+
+
+# ---- Several starts and SQUAREM (stage 5, DESIGN.md §39.11) ------------------------------------
+
+
+@pytest.mark.slow  # JIT compilation of the accelerated / batched design EM
+def test_squarem_reaches_the_plain_em_optimum() -> None:
+    data, group = _two_group_data()
+    spec = (
+        Model.uniform(TwoPL(), items=MULTI_ITEMS)
+        .with_groups(a=Normal.standard(), b=Normal.free())
+        .equal_across_groups(items=None, params=["a"])
+        .with_item_design(_type_design())
+    )
+    plain = fit(spec, data, group=group, method=BAEM(tol=1e-9))
+    fast = fit(spec, data, group=group, method=BAEM(tol=1e-9, squarem=True))
+    assert fast.converged
+    assert fast.loglik == pytest.approx(plain.loglik, abs=1e-8)
+    assert fast.item_design is not None and plain.item_design is not None
+    np.testing.assert_allclose(
+        fast.item_design["estimate"], plain.item_design["estimate"], atol=1e-6
+    )
+    np.testing.assert_allclose(fast.item_design["se"], plain.item_design["se"], rtol=1e-4)
+    assert fast.n_iter < plain.n_iter
+    assert fast.history["log_posterior"].diff().dropna().ge(-1e-8).all()  # monotone
+    assert fast.n_em_evaluations == int(fast.history["em_evaluations"].iloc[-1])
+
+
+@pytest.mark.slow  # JIT compilation of the accelerated / batched design EM
+def test_several_starts() -> None:
+    import jax
+
+    data = _data()
+    spec = Model.uniform(TwoPL(), items=ITEMS).with_item_design(_design())
+    one = fit(spec, data, method=BAEM(tol=1e-9))
+    many = fit(spec, data, method=BAEM(tol=1e-9), n_starts=4, key=jax.random.key(184))
+    starts = many.starts
+    assert starts is not None and len(starts) == 4 and starts["best"].sum() == 1
+    assert starts["converged"].all()
+    best = starts.loc[starts["best"]].iloc[0]
+    assert best["log_posterior"] >= starts["log_posterior"].max() - 1e-6
+    assert many.loglik == pytest.approx(one.loglik, abs=1e-7)
+    assert many.item_design is not None and one.item_design is not None
+    np.testing.assert_allclose(many.item_design["estimate"], one.item_design["estimate"], atol=1e-5)
+    # The first start is the usual starting value: it gives the single-start fit.
+    assert starts["loglik"].iloc[0] == pytest.approx(one.loglik, abs=1e-9)
+    loaded = FitResult.from_json(many.to_json())
+    assert loaded.item_design is not None
+    pd.testing.assert_frame_equal(loaded.item_design, many.item_design, check_exact=True)

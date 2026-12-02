@@ -1844,11 +1844,16 @@ def _deserialize_design_result(
         design_vcov[: eta.shape[0], : eta.shape[0]], vcov, equal_nan=True
     ):
         raise SpecificationError("vcov must be the leading block of item_design.vcov.")
-    keyed = parameters.set_index(["item", "param"])["estimate"]
+    item_col = parameters["item"].to_numpy(dtype=object)
+    param_col = parameters["param"].to_numpy(dtype=object)
+    estimate_col = parameters["estimate"].to_numpy(dtype=float)
     for item, param, values in model.item_design:
         want = float(np.dot(values, beta))
-        got = float(keyed.loc[(item, param)])
-        if not math.isclose(got, want, rel_tol=1e-10, abs_tol=1e-10):
+        # One row per group; every group has the design value (DESIGN.md §39.9).
+        got_all = estimate_col[(item_col == item) & (param_col == param)]
+        bad = [float(g) for g in got_all if not math.isclose(g, want, rel_tol=1e-10, abs_tol=1e-10)]
+        if bad:
+            got = bad[0]
             raise SpecificationError(
                 f"Parameter {item}.{param} ({got!r}) does not equal its item design value "
                 f"({want!r})."

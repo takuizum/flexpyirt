@@ -181,6 +181,14 @@
   カテゴリ切片（LPCM）と複数のパラメタを同時に構造化できる。JSON の保存と読み込み（スキーマ 14）。V68 で TAM と照合
   （PCM、GPCM、傾きと切片の同時。GRM は等値制約で）。夜間の CI で V68 が通ったらチェックを付ける。残り: 多母集団・
   多因子、ウェイト、複数の初期値、加速 EM。
+- [ ] 項目デザインの第 3 段階（#184、DESIGN §39.9）: 多母集団（係数は群に共通で、群をつなぐ）、多因子、bifactor と
+  two-tier。識別の検査はデザインが位置を固定する場合を扱う。V79 で TAM と照合（2 群の Rasch と 2PL、2 次元）。夜間の
+  CI で V79 が通ったらチェックを付ける。残り: ウェイト、複数の初期値、加速 EM。
+- [ ] 項目デザインの第 4 段階（#184、DESIGN §39.10）: 標本ウェイト、`se="sandwich"`（`cluster=` も）、
+  `se="crossprod"`。V80 で TAM の `pweights` と照合。夜間の CI で V80 が通ったらチェックを付ける。残り: 複数の初期値、
+  加速 EM。
+- [ ] 項目デザインの第 5 段階（#184、DESIGN §39.11）: `fit(n_starts > 1)` と `BAEM(squarem=True)`（単体テストで
+  そのままの EM と比べる）。Anderson 加速と `float32` のウォームアップは未対応のまま。V79 / V80 と一緒にチェックを付ける。
 - [ ] 残差依存コピュラ（DESIGN §40.1〜40.7）: `Model.with_copula()`、`flexpyirt.copulas`（`Frank`、`CookJohnson`、
   `BoundaryMixture`）、`FitResult.copulas`。単一群・1 因子・`Normal` の潜在分布・2 値項目から始める。Hessian / Oakes の SE、
   EAP / MAP。局所独立を仮定する下流の機能はエラー。V71 で sirt の `rasch.copula2()` に照合（R の `copula` パッケージとの
