@@ -292,6 +292,10 @@ Implemented on 2026-12-01; each item is checked when its comparison passes the n
   per-pattern Sobol points, L-BFGS per stage; study in `benchmarks/adaptive_qmc_study.py`). V78:
   exact factorization with six factors, two factors against Gauss–Hermite, six-factor
   exploratory fit against mirt MH-RM.
+- [ ] Exploratory models with 3PL, 4PL and nominal items (#215; nominal loadings with mirt's
+  scoring-function rescaling). V88 against mirt `mirt(data, 2, itemtype = )` (estimates,
+  log-likelihood, Oakes SEs, rotated loadings, rotated slopes and EAPs for 3PL; the 4PL on the
+  log posterior, since mirt's EM stops short of the maximum).
 - [ ] `compare_fits()` warns that the likelihood-ratio test between exploratory models with
   different numbers of factors is not chi-square (§41.8).
 

@@ -1612,7 +1612,7 @@ Every item loads on every factor (`F1`…`FD`, 2 to 9 factors) and the latent di
 $N(\mathbf 0,\mathbf I)$. The rotation is identified by fixing $D(D-1)/2$ slopes at 0 in
 echelon form: anchor $i$ has $a_{im}=0$ for $m>i$. The default anchors are the last item, then
 the one before it, and so on (mirt's `mirt(data, D)`); `anchors` names other items. Items are
-`TwoPL`, `GRM` or `GPCM`. Starting values come from polychoric correlations and an unrotated EFA.
+`TwoPL`, `ThreePL`, `FourPL`, `GRM`, `GPCM` or `Nominal`. Starting values come from polychoric correlations and an unrotated EFA.
 After the fit, each factor is reflected so that its slopes sum to a positive number. Two or three
 factors use product grids, four or five `Quadrature.qmc()`, six to nine
 `Quadrature.adaptive_qmc()` (per-pattern quasi-Monte Carlo points; EAP scoring only).
@@ -1625,7 +1625,9 @@ result.loadings(*, rotation="oblimin", se=False, **options) -> Loadings
 
 Standardized loadings $\boldsymbol\lambda_j=(\mathbf a_j/1.702)/\sqrt{1+\lVert\mathbf a_j/1.702\rVert^2}$
 of an exploratory fit, rotated by [`rotate`](#rotate) (`rotation="none"` for the unrotated
-ones; mirt `summary(fit, rotate = )`). `se=True` adds delta-method standard errors of the pattern
+ones; mirt `summary(fit, rotate = )`). As in mirt, the slopes of GPCM and nominal items with
+$K>2$ categories are first multiplied by $\sqrt{(K-1)\,1.702}$, and for nominal items also by
+$\max_k\mathrm{ak}_k/(K-1)$ (the largest scoring coefficient). `se=True` adds delta-method standard errors of the pattern
 loadings and factor correlations. `options` are passed to `rotate`.
 
 #### `FitResult.rotate`

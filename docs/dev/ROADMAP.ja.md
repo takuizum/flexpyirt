@@ -210,6 +210,9 @@
 - [ ] 6〜9 因子の適応型 QMC（`Quadrature.adaptive_qmc()`。Laplace で中心を置いたパターンごとの Sobol 点、段ごとに
   L-BFGS。検討は `benchmarks/adaptive_qmc_study.py`）。V78: 6 因子の厳密な分解、2 因子の Gauss–Hermite との照合、
   6 因子の探索的モデルの mirt MH-RM との照合。
+- [ ] 3PL、4PL、名義反応の項目による探索的モデル（#215。名義反応の負荷量は mirt の得点関数の再尺度化に合わせる）。
+  V88 で mirt `mirt(data, 2, itemtype = )` と照合（推定値、対数尤度、Oakes の SE、回転した負荷量、3PL の回転した
+  傾きと EAP。4PL は mirt の EM が最大値の手前で止まるので対数事後で比べる）。
 - [ ] `compare_fits()` は、因子数の違う探索的モデルの尤度比検定が $\chi^2$ に従わないことを警告する（§41.8）。
 
 ## MH-RM 推定（DESIGN §42）
