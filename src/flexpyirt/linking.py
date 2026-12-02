@@ -34,9 +34,12 @@ from flexpyirt._linking import (
     LinkTransformation,
     MultipleLinkingProblem,
     MultipleLinkMethod,
+    compose_constants,
+    inverse_constants,
     linking_jacobians,
     linking_vcov,
     moment_constants,
+    multidim_linking_jacobians,
     multidim_linking_vcov,
     multiple_item_params,
     multiple_linking_jacobian,
@@ -77,11 +80,12 @@ __all__ = [
 _LINK_METHODS: tuple[str, ...] = ("haebara", "stocking_lord")
 
 Sensitivity = tuple[FitResult, np.ndarray, np.ndarray]
-r"""``(fit, free_ids, J)`` with :math:`J=\partial(\hat A,\hat B)/\partial\eta[\text{free\_ids}]`.
+r"""``(fit, free_ids, J)`` with :math:`J=\partial\hat\kappa/\partial\eta[\text{free\_ids}]`.
 
-``J`` has shape ``(2, len(free_ids))`` and ``eta`` is the fit's free-parameter vector (DESIGN.md
-§35). A link has one entry per side; a chain one per side of each link, multiplied through the
-chain rule."""
+:math:`\kappa=(A,B)` for a unidimensional link and :math:`(\operatorname{vec}\mathbf A
+\text{ row-major},\boldsymbol\beta)` for :math:`D` factors, so ``J`` has shape
+``(D*D + D, len(free_ids))``; ``eta`` is the fit's free-parameter vector (DESIGN.md §35). A link
+has one entry per side; a chain one per side of each link, multiplied through the chain rule."""
 
 
 def delta_vcov(contributions: Iterable[Sensitivity], n_rows: int) -> np.ndarray | None:
@@ -125,6 +129,29 @@ _solve_multidim_linking = jax.jit(
 _multidim_linking_vcov = jax.jit(
     multidim_linking_vcov, static_argnames=("method", "symmetric", "transformation")
 )
+_multidim_linking_jacobians = jax.jit(
+    multidim_linking_jacobians, static_argnames=("method", "symmetric", "transformation")
+)
+
+
+def _split_constants(
+    kappa: np.ndarray, n_factors: int, vcov: np.ndarray | None
+) -> tuple[Any, Any, Any, Any]:
+    """Return ``(A, B, A_se, B_se)`` from ``kappa = (vec A, beta)`` and its covariance."""
+    d = n_factors
+    ses = (
+        np.sqrt(np.clip(np.diag(vcov), 0.0, None))
+        if vcov is not None
+        else np.full(kappa.shape, np.nan)
+    )
+    if d == 1:
+        return float(kappa[0]), float(kappa[1]), float(ses[0]), float(ses[1])
+    return (
+        kappa[: d * d].reshape(d, d),
+        kappa[d * d :].copy(),
+        ses[: d * d].reshape(d, d),
+        ses[d * d :].copy(),
+    )
 
 
 def _resolve_group(res: FitResult, group: str | None, role: str) -> tuple[str, int]:
@@ -590,8 +617,8 @@ class LinkResult:
     _target_group: str = field(repr=False)
     _factor_names: tuple[str, ...] = field(default=(), repr=False)
     _sensitivity: tuple[Sensitivity, ...] = field(default=(), repr=False, compare=False)
-    """Derivatives of ``(A, B)`` with respect to the free parameters of the fits they come from
-    (unidimensional links with standard errors; empty otherwise). See :data:`Sensitivity`."""
+    """Derivatives of the constants with respect to the free parameters of the fits they come from
+    (links with standard errors; empty otherwise). See :data:`Sensitivity`."""
     _fits: tuple[FitResult, FitResult] | None = field(default=None, repr=False, compare=False)
     """``(source, target)`` fits of the link (``None`` for a hand-made ``LinkResult``)."""
     _n_links: int = field(default=1, repr=False)
@@ -722,15 +749,27 @@ class LinkResult:
             )
         return arr @ a_mat.T + beta
 
+    @property
+    def _dimension(self) -> int:
+        """Number of factors :math:`D` of the link (1 for a unidimensional link)."""
+        return len(self._factor_names) or 1
+
+    def _kappa(self) -> np.ndarray:
+        r"""Constants as one vector :math:`(\operatorname{vec}\mathbf A, \boldsymbol\beta)`."""
+        return np.concatenate(
+            [np.ravel(np.asarray(self.A, dtype=np.float64)), np.ravel(np.asarray(self.B))]
+        ).astype(np.float64)
+
     def inverse(self) -> LinkResult:
         r"""Return the link in the opposite direction, from the target scale to the source scale.
 
         :math:`\theta=A^{-1}\theta^*-B/A`, so :math:`(A',B')=(1/A,\,-B/A)`, with delta-method
-        standard errors from the same derivatives (DESIGN.md §35). Unlike ``link(target, source)``,
-        which minimizes the criterion in the other direction (a different estimate unless
-        ``symmetric=True``), this is the exact inverse of this link. ``items`` are the target fit's
-        items on the source scale. Unidimensional links from :func:`link` or :func:`link_chain`
-        only.
+        standard errors from the same derivatives (DESIGN.md §35). For :math:`D>1` factors,
+        :math:`(\mathbf A',\boldsymbol\beta')=(\mathbf A^{-1},-\mathbf A^{-1}\boldsymbol\beta)`.
+        Unlike ``link(target, source)``, which minimizes the criterion in the other direction (a
+        different estimate unless ``symmetric=True``), this is the exact inverse of this link.
+        ``items`` are the target fit's items on the source scale. Links from :func:`link` or
+        :func:`link_chain` only.
 
         Returns
         -------
@@ -739,29 +778,35 @@ class LinkResult:
         Raises
         ------
         SpecificationError
-            For a multidimensional link or a ``LinkResult`` not made by :func:`link`.
+            For a ``LinkResult`` not made by :func:`link`, :func:`link_chain` or
+            :func:`link_multiple`.
         """
-        if self._factor_names:
-            raise SpecificationError("inverse() supports unidimensional links only.")
         if self._fits is None:
             raise SpecificationError("inverse() needs a LinkResult made by link() or link_chain().")
-        a, b = float(self.A), float(self.B)
-        deriv = np.array([[-1.0 / a**2, 0.0], [b / a**2, -1.0 / a]])
+        d = self._dimension
+        kappa = jnp.asarray(self._kappa(), dtype=jnp.float64)
+        inv = np.asarray(inverse_constants(kappa, d), dtype=np.float64)
+        deriv = np.asarray(jax.jacobian(lambda k: inverse_constants(k, d))(kappa), dtype=float)
         sensitivity = tuple((f, fids, deriv @ jac) for f, fids, jac in self._sensitivity)
-        vcov = None if self.vcov is None else deriv @ np.asarray(self.vcov) @ deriv.T
+        vcov = None
+        if self.vcov is not None:
+            vcov = deriv @ np.asarray(self.vcov) @ deriv.T
+            vcov = 0.5 * (vcov + vcov.T)
+        a_new, b_new, a_se, b_se = _split_constants(inv, d, vcov)
         source, target = self._fits
         tgt_est, _ = _extract_item_table(target, self._target_group)
         return replace(
             self,
-            A=1.0 / a,
-            B=-b / a,
-            A_se=math.sqrt(max(float(vcov[0, 0]), 0.0)) if vcov is not None else math.nan,
-            B_se=math.sqrt(max(float(vcov[1, 1]), 0.0)) if vcov is not None else math.nan,
+            A=a_new,
+            B=b_new,
+            A_se=a_se,
+            B_se=b_se,
             vcov=vcov,
-            items=_transformed_items_table(target, tgt_est, set(), 1.0 / a, -b / a),
+            items=_transformed_items_table(target, tgt_est, set(), a_new, b_new),
             common_items=(),
             _source_group=self._target_group,
             _target_group=self._source_group,
+            _factor_names=target._model.factor_names if d > 1 else (),
             _sensitivity=sensitivity,
             _fits=(target, source),
         )
@@ -1242,6 +1287,19 @@ def link(
                 ses = np.sqrt(np.clip(np.diag(vcov_out), 0.0, None))
                 a_se = ses[: n_factors * n_factors].reshape(n_factors, n_factors)
                 b_se = ses[n_factors * n_factors :]
+                k_s, k_t, _ = _multidim_linking_jacobians(
+                    ab_hat_j,
+                    eta_s_j,
+                    eta_t_j,
+                    prob,
+                    method=method,
+                    symmetric=symmetric,
+                    transformation=transformation,
+                )
+                sensitivity = (
+                    (source, np.asarray(src_fids, dtype=np.int64), np.asarray(k_s, dtype=float)),
+                    (target, np.asarray(tgt_fids, dtype=np.int64), np.asarray(k_t, dtype=float)),
+                )
 
     common_src_names = tuple(s for s, _ in pairs)
     items_df = _transformed_items_table(source, src_est, set(common_src_names), a_const, b_const)
@@ -1269,16 +1327,6 @@ def link(
     )
 
 
-def _compose(ab: Array) -> Array:
-    r"""Compose links :math:`\theta_{k+1}=A_k\theta_k+B_k` (rows of ``ab``) into one ``(A, B)``."""
-
-    def step(carry: Array, row: Array) -> tuple[Array, None]:
-        return jnp.stack([row[0] * carry[0], row[0] * carry[1] + row[1]]), None
-
-    out, _ = jax.lax.scan(step, jnp.array([1.0, 0.0], dtype=ab.dtype), ab)
-    return out
-
-
 def link_chain(links: Iterable[LinkResult]) -> LinkResult:
     r"""Compose consecutive links into one: the chain (indirect) linking of several forms.
 
@@ -1288,24 +1336,29 @@ def link_chain(links: Iterable[LinkResult]) -> LinkResult:
     .. math::
         A=\prod_kA_k,\qquad B=A_K(\cdots(A_2B_1+B_2)\cdots)+B_K
 
-    (Kolen & Brennan, 2014, §6.4; Battauz, 2013). Standard errors are by the delta method over
-    the item parameters of every form: each link's constants depend on the common-item
-    parameters of its two fits (Ogasawara, 2001), and a form in the middle of the chain enters
-    two links, so the links are correlated through its covariance matrix. The derivatives are
-    collected per fit and combined with each fit's ``vcov``; distinct fits are independent
-    calibrations (DESIGN.md §35). This matches ``equateIRT::chainec()``.
+    (Kolen & Brennan, 2014, §6.4; Battauz, 2013). For :math:`D>1` factors,
+    :math:`\mathbf A=\mathbf A_K\cdots\mathbf A_1` and :math:`\boldsymbol\beta=\mathbf A_K(\cdots
+    (\mathbf A_2\boldsymbol\beta_1+\boldsymbol\beta_2)\cdots)+\boldsymbol\beta_K`. Standard errors
+    are by the delta method over the item parameters of every form: each link's constants depend
+    on the common-item parameters of its two fits (Ogasawara, 2001), and a form in the middle of
+    the chain enters two links, so the links are correlated through its covariance matrix. The
+    derivatives are collected per fit and combined with each fit's ``vcov``; distinct fits are
+    independent calibrations (DESIGN.md §35). This matches ``equateIRT::chainec()``.
 
     The result is a :class:`LinkResult` from the first link's source to the last link's target,
     usable wherever a link is (``irt_equate(first_fit, last_fit, link=chain)``,
     :meth:`LinkResult.transform_theta`). Its ``items`` are the first form's items on the last
     form's scale; ``criterion`` is NaN, ``converged`` is ``True`` only if every link converged,
-    ``n_iter`` is the total and ``grad_norm`` the largest.
+    ``n_iter`` is the total and ``grad_norm`` the largest. A chain of multidimensional links keeps
+    their ``transformation`` when they all share it and is ``"oblique"`` otherwise (a product of
+    diagonal and orthogonal matrices is neither).
 
     Parameters
     ----------
     links : iterable of LinkResult
-        Two or more unidimensional links from :func:`link`, in order: the target fit and group of
-        each link must be the source fit and group of the next.
+        Two or more links from :func:`link` (or :func:`link_chain`, :func:`link_multiple`,
+        :meth:`LinkResult.inverse`) with the same number of factors, in order: the target fit and
+        group of each link must be the source fit and group of the next.
 
     Returns
     -------
@@ -1314,8 +1367,8 @@ def link_chain(links: Iterable[LinkResult]) -> LinkResult:
     Raises
     ------
     SpecificationError
-        Fewer than two links, a link that is not a unidimensional result of :func:`link`, or
-        links that do not connect.
+        Fewer than two links, a link that is not a result of :func:`link`, links with different
+        numbers of factors, or links that do not connect.
     """
     chain = list(links)
     if len(chain) < 2:
@@ -1323,10 +1376,14 @@ def link_chain(links: Iterable[LinkResult]) -> LinkResult:
     for k, lk in enumerate(chain):
         if not isinstance(lk, LinkResult):
             raise SpecificationError(f"links[{k}] must be a LinkResult, got {type(lk).__name__}.")
-        if lk._factor_names:
-            raise SpecificationError("link_chain() supports unidimensional links only.")
         if lk._fits is None:
             raise SpecificationError(f"links[{k}] is not a result of link().")
+    d = chain[0]._dimension
+    if any(lk._dimension != d for lk in chain):
+        raise SpecificationError(
+            "link_chain() needs links with the same number of factors, got "
+            f"{[lk._dimension for lk in chain]}."
+        )
     for k in range(len(chain) - 1):
         here, nxt = chain[k], chain[k + 1]
         assert here._fits is not None and nxt._fits is not None
@@ -1335,9 +1392,10 @@ def link_chain(links: Iterable[LinkResult]) -> LinkResult:
                 f"links[{k}] and links[{k + 1}] do not connect: the target of a link must be the "
                 "source of the next (the same FitResult and group)."
             )
-    ab = jnp.asarray([[float(lk.A), float(lk.B)] for lk in chain], dtype=jnp.float64)
-    composed = np.asarray(_compose(ab), dtype=float)
-    deriv = np.asarray(jax.jacobian(_compose)(ab), dtype=float)  # (2, K, 2)
+    kappas = jnp.asarray(np.stack([lk._kappa() for lk in chain]), dtype=jnp.float64)
+    composed = np.asarray(compose_constants(kappas, d), dtype=float)
+    deriv = np.asarray(jax.jacobian(lambda k: compose_constants(k, d))(kappas), dtype=float)
+    n_rows = composed.shape[0]
     sensitivity: tuple[Sensitivity, ...] = ()
     vcov: np.ndarray | None = None
     if all(lk._sensitivity for lk in chain):
@@ -1346,28 +1404,27 @@ def link_chain(links: Iterable[LinkResult]) -> LinkResult:
             for k, lk in enumerate(chain)
             for fit_res, fids, jac in lk._sensitivity
         )
-        vcov = delta_vcov(sensitivity, 2)
+        vcov = delta_vcov(sensitivity, n_rows)
         if vcov is None:
             sensitivity = ()
-    a_se = math.sqrt(max(float(vcov[0, 0]), 0.0)) if vcov is not None else math.nan
-    b_se = math.sqrt(max(float(vcov[1, 1]), 0.0)) if vcov is not None else math.nan
+    a_const, b_const, a_se, b_se = _split_constants(composed, d, vcov)
     first, last = chain[0], chain[-1]
     assert first._fits is not None and last._fits is not None
     source = first._fits[0]
     src_est, _ = _extract_item_table(source, first._source_group)
-    items_df = _transformed_items_table(
-        source, src_est, set(first.common_items), composed[0], composed[1]
-    )
+    items_df = _transformed_items_table(source, src_est, set(first.common_items), a_const, b_const)
+    kinds = {lk.transformation for lk in chain}
+    transformation: LinkTransformation = kinds.pop() if len(kinds) == 1 else "oblique"
     return LinkResult(
-        A=float(composed[0]),
-        B=float(composed[1]),
+        A=a_const,
+        B=b_const,
         A_se=a_se,
         B_se=b_se,
         vcov=vcov,
         criterion=math.nan,
         method=first.method,
         symmetric=first.symmetric,
-        transformation="diagonal",
+        transformation=transformation if d > 1 else "diagonal",
         converged=all(lk.converged for lk in chain),
         n_iter=sum(lk.n_iter for lk in chain),
         grad_norm=max(lk.grad_norm for lk in chain),
@@ -1375,6 +1432,7 @@ def link_chain(links: Iterable[LinkResult]) -> LinkResult:
         items=items_df,
         _source_group=first._source_group,
         _target_group=last._target_group,
+        _factor_names=first._factor_names,
         _sensitivity=sensitivity,
         _fits=(source, last._fits[1]),
         _n_links=sum(lk._n_links for lk in chain),
