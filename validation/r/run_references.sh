@@ -25,6 +25,7 @@ STAGE1=(
   v65_wald_plci
   v66_lagrange
   v74_mhrm v75_exploratory v76_rotation v78_mhrm
+  v83_copula_combinations
   v89_adaptive_qmc v90_mhrm_multigroup
 )
 # Inputs: m4_scoring (v4, v9, v11), m4_mirt_map / m4_mirt_mlwle / m6_fit_multidim (v14_mirt2d),
