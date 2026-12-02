@@ -4970,7 +4970,7 @@ two groups.
    - **Larger excess.** This means another local maximum or numerical trouble at extreme values
      (#193: cancellation in the complete-family E-step at slopes around $10^{25}$). That end is
      NaN with a `ConvergenceWarning`.
-6. **Not supported.** `EmpiricalHistogram` (no parametric latent to fix) and sampling weights.
+6. **Not supported.** `EmpiricalHistogram` (no parametric latent to fix). Sampling weights: item 8.
    There is no batching across refits yet: one parameter costs about 20–40 refits.
 7. **Validation (V65)** against mirt on LSAT7 2PL, LSAT7 Rasch with a free variance, and a
    simulated 3PL.
@@ -4984,6 +4984,30 @@ two groups.
    - **3PL comparison.** flexpyirt's ends are compared within $10^{-2}$ where mirt converged
      (t04.a excluded). Each flexpyirt end point is checked directly: a refit with the parameter
      fixed there gives the cut-off within $2\times10^{-3}$.
+8. **Sampling weights and clusters (#217, V92).** `profile_ci(..., weights=, cluster=)`; a
+   weighted fit needs its own weights (same total and positive rows), an unweighted fit refuses
+   them, and a clustered fit without `cluster=` warns.
+   - **Pseudo-likelihood.** The profiled function is the weighted log pseudo-likelihood
+     $\ell_w=\sum_iw_i\log L_i$ (with the prior), refitted with the weights. Under a sampling
+     design its deviance is not $\chi^2_1$: for a scalar parameter,
+     $D_w(\eta_{k0})\to\delta_k\chi^2_1$ with
+     $$\delta_k=\frac{[\mathbf H_w^{-1}\mathbf B_w\mathbf H_w^{-1}]_{kk}}{[\mathbf H_w^{-1}]_{kk}},$$
+     the design-based variance of `se="sandwich"` (§17.6, same weights and clusters) over the
+     inverse weighted information. This is the first-order Rao–Scott correction (Rao & Scott,
+     1984; Lumley & Scott, 2014), exact asymptotically for one parameter: $D_w(v)\approx
+     (v-\hat\eta_k)^2/[\mathbf H_w^{-1}]_{kk}$ near the estimate, while
+     $\operatorname{Var}\hat\eta_k=[\mathbf V]_{kk}$.
+   - **Interval.** $\{v:D_w(v)\le\delta_k\chi^2_{1,\text{level}}\}$, found by the same search
+     with the cut-off $\delta_k\chi^2$ and the step from $\sqrt{[\mathbf H_w^{-1}]_{kk}}$. To
+     first order it is the Wald interval with the sandwich SE; away from the estimate it keeps
+     the shape of the likelihood and the parameter's bounds. $\mathbf H_w$ (Oakes) and
+     $\mathbf B_w$ are evaluated once at the tightly refitted maximum. The result has a column
+     `design_effect` ($\delta_k$). Without weights and clusters nothing changes.
+   - **Validation (V92).** Against an R recomputation: mirt with `survey.weights` for the fits
+     and every restricted refit, $\delta_k$ from numDeriv person scores and a numDeriv Hessian of
+     the weighted log-likelihood written in R, and `uniroot` on the scaled deviance: design
+     effects (1.54–6.40) within $1.6\times10^{-7}$ relative, end points within
+     $4.3\times10^{-8}$; the score statistics of item §38.8 within $1.1\times10^{-7}$.
 
 ## 38. Lagrange multiplier (score) tests (#183)
 
@@ -5015,7 +5039,7 @@ two groups.
    parameterization $(d_A,\ \delta=d_B-d_A)$, where the score of $d_A$ is 0.
 5. **Singular information.** If $\mathbf I$ is singular (a release that is not identified, such
    as a free latent mean without an anchor), `X2` is NaN.
-6. **Not supported.** `EmpiricalHistogram` and sampling weights (`SpecificationError`).
+6. **Not supported.** `EmpiricalHistogram` (`SpecificationError`). Sampling weights: item 8.
 7. **mirt's `lagrange()` (V66).** It is wrong in two ways.
    - **Information for the wrong model.** It refits `mirt(dat, model, sv = ...)` without the
      item type or the constraints, so for the LSAT7 Rasch case the matrix is that of a 2PL with
@@ -5029,6 +5053,21 @@ two groups.
      model (each constrained set moved together) and mirt's Oakes information of that model
      (item type kept, released rows estimated with `const = "none"`, single-member groups
      cleared).
+8. **Sampling weights and clusters (#217, V92).** `lagrange(..., weights=, cluster=)`, with the
+   checks of §37.8. The score of the weighted pseudo-likelihood has the design-based variance
+   $\mathbf B_w$ (§17.6), not $\mathbf H_w$, so $LM$ is not $\chi^2$. The statistic is then the
+   generalized (robust) score statistic (Boos, 1992; Rao, Scott & Skinner, 1998):
+   $$X^2=\mathbf s^\top\mathbf H^{-1}\mathbf C^\top\big(\mathbf C\mathbf H^{-1}\mathbf B
+   \mathbf H^{-1}\mathbf C^\top\big)^{-1}\mathbf C\mathbf H^{-1}\mathbf s\sim\chi^2_{df},$$
+   with $\mathbf s$, $\mathbf H$ (Oakes) and $\mathbf B$ of the released model at the
+   restricted estimates, and $\mathbf C$ the restriction in the released parameters: a row
+   $\mathbf e_k$ for a released fixed parameter and $\mathbf e_k-\mathbf e_j$ for a parameter $k$
+   split from the shared parameter $j$ (`_release`). $\mathbf C\mathbf H^{-1}\mathbf s$
+   estimates $\mathbf C(\hat{\boldsymbol\eta}-\tilde{\boldsymbol\eta})$ (one Newton step
+   from the restricted estimates), and $\mathbf C\mathbf V\mathbf C^\top$ is its design-based
+   variance. When $\mathbf B=\mathbf H$ and the restricted score equations hold, $X^2$ equals
+   item 4's $\mathbf s^\top\mathbf H^{-1}\mathbf s$. Validated in V92 (numDeriv scores and
+   Hessian of an R log-likelihood at mirt's weighted restricted estimates).
 
 ## 39. Item designs: LLTM and structured item parameters (#184)
 

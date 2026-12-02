@@ -3772,7 +3772,7 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
      パラメタも新しい最大値を使う）。
    - **大きな超過。** ほかの局所最大か、極端な値での数値の問題（#193: 傾き $10^{25}$ 程度での完全ファミリーの
      E-step の桁落ち）を意味する。その端点は NaN にし、`ConvergenceWarning` を出す。
-6. **未対応。** `EmpiricalHistogram`（固定できるパラメトリックな潜在分布がない）と標本ウェイト。推定し直しのバッチ化は
+6. **未対応。** `EmpiricalHistogram`（固定できるパラメトリックな潜在分布がない）。標本ウェイトは項目 8。推定し直しのバッチ化は
    まだで、1 パラメタに 20〜40 回の推定し直しがかかる。
 7. **照合（V65）。** LSAT7 の 2PL、分散自由の LSAT7 Rasch、シミュレーションの 3PL で mirt と比べる。
    - **Wald。** 3 つの検定（2 行の検定と C が 0 でない検定を含む）が相対 $10^{-7}$ 以内。
@@ -3782,6 +3782,25 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
      早く止まる（mirt の端点での逸脱度は 0.59）。
    - **3PL の比較。** mirt が収束したところでは flexpyirt の端点を $10^{-2}$ 以内で比べる（t04.a は除く）。flexpyirt の
      各端点は直接も確かめる: そこにパラメタを固定して推定し直すと、逸脱度が切断点に $2\times10^{-3}$ 以内で一致する。
+8. **標本ウェイトとクラスタ（#217、V92）。** `profile_ci(..., weights=, cluster=)`。ウェイト付きの推定結果には同じ
+   ウェイト（合計と正の行数が同じ）が要り、ウェイトのない推定結果は受け付けない。クラスタ付きの推定結果を `cluster=`
+   なしで使うと警告する。
+   - **擬似尤度。** プロファイルする関数はウェイト付きの対数擬似尤度 $\ell_w=\sum_iw_i\log L_i$（と事前分布）で、
+     ウェイト付きで推定し直す。標本設計のもとでは逸脱度は $\chi^2_1$ に従わない。スカラーのパラメタでは
+     $D_w(\eta_{k0})\to\delta_k\chi^2_1$、
+     $$\delta_k=\frac{[\mathbf H_w^{-1}\mathbf B_w\mathbf H_w^{-1}]_{kk}}{[\mathbf H_w^{-1}]_{kk}}$$
+     で、`se="sandwich"`（§17.6、同じウェイトとクラスタ）のデザインベースの分散をウェイト付き情報量の逆で割った
+     もの。1 次の Rao–Scott 補正（Rao & Scott, 1984; Lumley & Scott, 2014）で、1 パラメタなら漸近的に正確
+     （推定値の近くで $D_w(v)\approx(v-\hat\eta_k)^2/[\mathbf H_w^{-1}]_{kk}$、$\operatorname{Var}\hat\eta_k=
+     [\mathbf V]_{kk}$）。
+   - **区間。** $\{v:D_w(v)\le\delta_k\chi^2_{1,\text{level}}\}$。探索は同じで、閾値を $\delta_k\chi^2$、刻みを
+     $\sqrt{[\mathbf H_w^{-1}]_{kk}}$ から取る。1 次ではサンドイッチ SE の Wald 区間と同じで、推定値から離れると尤度の
+     形とパラメタの境界を保つ。$\mathbf H_w$（Oakes）と $\mathbf B_w$ は、厳しく推定し直した最大値で 1 回だけ評価する。
+     結果には `design_effect`（$\delta_k$）の列が付く。ウェイトもクラスタもなければ何も変わらない。
+   - **照合（V92）。** R での再計算と比べる：推定とすべての制約付き再推定は mirt の `survey.weights`、$\delta_k$ は
+     R で書いた対数尤度の numDeriv による個人スコアとウェイト付き対数尤度のヘッセ行列、端点は尺度調整した逸脱度の
+     `uniroot`。デザイン効果（1.54〜6.40）は相対 $1.6\times10^{-7}$ 以内、端点は $4.3\times10^{-8}$ 以内、§38.8 の
+     スコア統計量は $1.1\times10^{-7}$ 以内。
 
 ## 38. Lagrange 乗数（スコア）検定（#183）
 
@@ -3803,7 +3822,7 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
    だけを持ち、そのスコアは解放したものの符号反転になる（V66 の DIF のケースで −13.77 と +13.77）。全体を使う形は
    パラメタの付け替えに対して不変で、$d_A$ のスコアが 0 になる付け方 $(d_A,\ \delta=d_B-d_A)$ での解放分だけの形と一致する。
 5. **特異な情報量。** $\mathbf I$ が特異なら（識別できない解放。アンカーのない自由な潜在平均など）`X2` は NaN。
-6. **未対応。** `EmpiricalHistogram` と標本ウェイト（`SpecificationError`）。
+6. **未対応。** `EmpiricalHistogram`（`SpecificationError`）。標本ウェイトは項目 8。
 7. **mirt の `lagrange()`（V66）。** 2 つの点で誤っている。
    - **違うモデルの情報量。** 情報量を `mirt(dat, model, sv = ...)` で、項目の型も制約も渡さずに求めるので、LSAT7 の
      Rasch では、潜在分散を固定した 2PL の行列になる（$[\mathbf I^{-1}]_{11}$ が 0.0366 でなく 0.0289）。
@@ -3812,6 +3831,18 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
    - **代わりの参照値。** mirt 自身の部品から正しく組み立てた統計量: 解放したモデルのすべての自由パラメタについての
      mirt の対数尤度の Richardson 勾配（制約した組はまとめて動かす）と、そのモデルの mirt の Oakes 情報量（項目の型を
      保ち、解放した行を `const = "none"` で推定し、1 つだけ残った組は外す）。
+8. **標本ウェイトとクラスタ（#217、V92）。** `lagrange(..., weights=, cluster=)`。検査は §37.8 と同じ。ウェイト付き
+   擬似尤度のスコアの分散はデザインベースの $\mathbf B_w$（§17.6）で $\mathbf H_w$ ではないので、$LM$ は $\chi^2$ に
+   従わない。そこで一般化（頑健）スコア統計量を使う（Boos, 1992; Rao, Scott & Skinner, 1998）:
+   $$X^2=\mathbf s^\top\mathbf H^{-1}\mathbf C^\top\big(\mathbf C\mathbf H^{-1}\mathbf B
+   \mathbf H^{-1}\mathbf C^\top\big)^{-1}\mathbf C\mathbf H^{-1}\mathbf s\sim\chi^2_{df}$$
+   $\mathbf s$、$\mathbf H$（Oakes）、$\mathbf B$ は制約付き推定値での解放モデルのもの、$\mathbf C$ は解放モデルの
+   パラメタでの制約：解放した固定パラメタには $\mathbf e_k$、共有パラメタ $j$ から分けたパラメタ $k$ には
+   $\mathbf e_k-\mathbf e_j$（`_release`）。$\mathbf C\mathbf H^{-1}\mathbf s$ は
+   $\mathbf C(\hat{\boldsymbol\eta}-\tilde{\boldsymbol\eta})$（制約付き推定値からの 1 回の Newton ステップ）の
+   推定で、$\mathbf C\mathbf V\mathbf C^\top$ はそのデザインベースの分散。$\mathbf B=\mathbf H$ で制約付きの
+   スコア方程式が成り立てば、$X^2$ は項目 4 の $\mathbf s^\top\mathbf H^{-1}\mathbf s$ に一致する。V92 で照合
+   （mirt のウェイト付き制約付き推定値で、R の対数尤度の numDeriv によるスコアとヘッセ行列）。
 
 ## 39. 項目デザイン: LLTM と構造化した項目パラメタ（#184）
 

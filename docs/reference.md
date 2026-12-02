@@ -423,7 +423,8 @@ unknown names, a malformed hypothesis, linearly dependent rows or non-finite val
 #### `FitResult.profile_ci`
 
 ```text
-profile_ci(data, *, params=None, level=0.95, group=None, item_names=None) -> DataFrame
+profile_ci(data, *, params=None, level=0.95, group=None, item_names=None, weights=None,
+           cluster=None) -> DataFrame
 ```
 
 Profile-likelihood confidence intervals $\{v: 2[\ell(\hat{\boldsymbol\eta})-\ell_p(v)]\le\chi^2_{1,\text{level}}\}$
@@ -435,12 +436,18 @@ maximum (another local maximum, or numerical trouble at extreme values), that en
 `ConvergenceWarning`; a small excess (EM stopped short of a maximum on a bound) moves the
 maximum and restarts the search. `data` must be the fitting data; `params` defaults to all free
 parameters. Returns `parameter`, `estimate`, `lower`, `upper`, `lower_at_bound`,
-`upper_at_bound`. Not available with `EmpiricalHistogram` or sampling weights.
+`upper_at_bound`. Not available with `EmpiricalHistogram`. For a fit with sampling weights pass
+the same `weights=` (and `cluster=`): the weighted log pseudo-likelihood is profiled and each
+cut-off is multiplied by the parameter's design effect
+$\delta_k=[\mathbf H_w^{-1}\mathbf B_w\mathbf H_w^{-1}]_{kk}/[\mathbf H_w^{-1}]_{kk}$ (the
+`se="sandwich"` variance over the inverse weighted information; Rao & Scott, 1984), returned as
+the column `design_effect`.
 
 #### `FitResult.lagrange`
 
 ```text
-lagrange(data, free, *, group=None, item_names=None, p_adjust="none") -> DataFrame
+lagrange(data, free, *, group=None, item_names=None, p_adjust="none", weights=None,
+         cluster=None) -> DataFrame
 ```
 
 Lagrange multiplier (score) tests of releasing constraints (Rao, 1948; Glas, 1998; mirt
@@ -454,7 +461,12 @@ with priors). `data` must be the fitting data. `p_adjust` is `"none"`, `"holm"` 
 tests. Returns one row per test: `parameters`, `X2`, `df`, `p`, `p_adjusted` (`X2` NaN when the
 released model is not identified). Raises `SpecificationError` for unknown labels, a parameter
 that is already free on its own, a test listing a parameter twice, data that are not the fitting
-data, an `EmpiricalHistogram` latent distribution or sampling weights.
+data, weights or clusters that are not the fit's, or an `EmpiricalHistogram` latent distribution.
+For a fit with sampling weights pass the same `weights=` (and `cluster=`): the statistic is then
+the generalized score statistic
+$\mathbf s^\top\mathbf I^{-1}\mathbf C^\top(\mathbf C\mathbf V\mathbf C^\top)^{-1}\mathbf C
+\mathbf I^{-1}\mathbf s$, with $\mathbf V$ the design-based (`se="sandwich"`) covariance and
+$\mathbf C$ the released restrictions (Boos, 1992; Rao, Scott & Skinner, 1998).
 
 #### `FitResult.jsi`
 

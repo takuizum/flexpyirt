@@ -708,6 +708,11 @@ print(res.profile_ci(df, params=["q01.a", "q01.d"]))
 1 パラメタに数十回の推定し直しがかかるので、大きなモデルでは `params` を選ぶ。パラメタを固定した推定し直しが推定結果より
 はっきり高い尤度に達したら（ほかの局所最大）、その端点は警告とともに NaN になる。mirt の `wald()` と `PLCI.mirt()` と照合済み。
 
+標本ウェイトがあるときは、推定に使った `weights=`（と `cluster=`）を渡す。ウェイト付きの擬似尤度をプロファイルし、閾値に
+各パラメタのデザイン効果（`se="sandwich"` の分散をウェイト付き情報量の逆で割ったもの。`design_effect` の列。Rao &
+Scott, 1984）を掛けるので、区間は尤度の形を保ったまま、サンドイッチ SE と同じデザインベースの被覆を持つ。R での再計算
+（mirt の `survey.weights` による再推定）と照合済み。
+
 ## 7. スコアリング
 
 `FitResult.score()` は 6 つの手法で回答者ごとの潜在能力 $\theta$ を推定する。
@@ -1212,7 +1217,9 @@ joint = mg.lagrange(mg_df, [["focal.q01.a", "focal.q01.d"]], group=group)  # df 
 
 統計量は、制約したモデルの推定値での、解放したモデルのスコアと観測情報量による $\mathbf s^\top\mathbf I^{-1}\mathbf s$ で、
 尤度比検定と漸近的に同等。mirt から組み立て直した値と照合済み（mirt 自身の `lagrange()` は誤った違う値を返す。
-[精度と検証](accuracy.ja.md) を参照）。
+[精度と検証](accuracy.ja.md) を参照）。標本ウェイトがあるときは、推定に使った `weights=`（と `cluster=`）を渡す。
+統計量はウェイト付きスコアのデザインベースの分散を使う（Boos, 1992 と Rao, Scott & Skinner, 1998 の一般化スコア検定）。
+R での再計算と照合済み。
 
 ### 観測得点による DIF（Mantel–Haenszel、ロジスティック回帰）
 
