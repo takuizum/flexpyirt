@@ -5351,7 +5351,8 @@ Still raising `SpecificationError`: `item_information()` and `information_matrix
 **Multidimensional models with testlets** (`with_factors`, `with_bifactor`, `with_two_tier`;
 §40.3). Supported:
 
-- Estimation, `"hessian"` / `"oakes"` / `"sandwich"` / `"crossprod"` SEs, `FitResult.copulas`,
+- Estimation, `"hessian"` / `"oakes"` SEs (and `"sandwich"` / `"crossprod"` for `with_factors()`;
+  reduced models do not have them without testlets either), `FitResult.copulas`,
   JSON, `compare_fits()`, and what works through refits (the bootstrap, profile-likelihood
   intervals, Lagrange multiplier tests, likelihood-ratio DIF tests).
 - **Scores.** EAP and its posterior SD use the log joint (for a reduced model, the block
@@ -5533,6 +5534,47 @@ existing quadrature grid.
   refit. The weighted and cluster sandwich SEs reduce to the plain sandwich with unit weights (and
   with every weight 2), and to $\sqrt{N/(N-1)}$ times it with one row per cluster ($10^{-6}$
   relative).
+- **Result of stage 9 (V83, 2026-12-02; #216).** Combinations of `with_copula()` (§40.3).
+  (1) **R (V83).** No R package fits these models, so the reference is an independent
+  implementation of §40.1 in R (`validation/r/v83_copula_combinations_reference.R`): category
+  probabilities from `mirt::probtrace()` of an object with every parameter fixed, and the Frank
+  copula, the inclusion–exclusion sum over the corners of the rectangle and the sum over the
+  full product grid (weights the normalized multivariate normal density) written in the script.
+  Log-likelihoods of every response pattern and of 40 patterns with missing responses: two
+  correlated factors ($15^2$ nodes; a testlet inside a factor and one across the factors), a
+  bifactor model ($11^3$ nodes; testlets inside a specific factor, of a specific-factor item
+  with an item without one, and of items without a specific factor) and a two-tier model
+  ($7^4$ nodes), each with a 3-category graded item in a testlet. flexpyirt, with the dimension
+  reduction for the last two, agrees to $5\times10^{-15}$ relative (tolerance $10^{-10}$), and
+  the probabilities of the complete patterns sum to 1 within $10^{-15}$ in R.
+  (2) **Own computations** (`tests/test_copula_combinations.py`). The direct computation
+  (`tests/_copula_direct.py`) evaluates the Frank formula and the inclusion–exclusion sum row
+  by row in NumPy, without `flexpyirt._copula` and on the full grid. Latent distributions
+  (8 binary items, testlets of 3 and 2 items, $N=1500$, a two-component trait, 6% MCAR;
+  `EmpiricalHistogram`, `DavidianCurve(2)`, `NormalMixture(2)`): the log-likelihood agrees to
+  $10^{-11}$ relative at the starting values and $10^{-10}$ at the estimates, Fisher's identity
+  holds to $10^{-8}$, the SEs agree with central differences of the gradient to
+  $2\times10^{-3}$ relative (for `EmpiricalHistogram` conditional on the weights, as without
+  testlets), $\delta$ is recovered within 3.5 SEs, and JSON and simulation from the fit work.
+  Shared parameters ($N=2000$, one slope for all eight items and one $\delta$ for both
+  testlets, 10 free parameters in one component): log-likelihood $10^{-11}$, Fisher's identity,
+  a gradient below $10^{-3}$ at the estimate (the joint M-step reaches a stationary point),
+  Oakes against the Hessian $10^{-6}$ and against central differences $10^{-4}$ relative, the
+  slope and $\delta$ within 3.5 SEs, and a likelihood-ratio statistic against the model without
+  the constraints below the 0.9999 quantile of $\chi^2_8$; a testlet item sharing a slope with
+  an outside item, and two groups with items equal across groups and across items, pass
+  Fisher's identity and monotone EM steps. Two correlated factors ($N=2000$, 8 items, 31 points
+  per dimension): log-likelihood $10^{-11}$, gradient below $10^{-3}$, SEs against central
+  differences $10^{-4}$, both $\delta$ and the factor correlation within 3.5 SEs; EAP against
+  the posterior mean of the direct likelihood ($10^{-8}$ relative), MAP and ML against a
+  Nelder–Mead maximization of it ($10^{-4}$ and $10^{-3}$), the PV mean against the EAP (0.08),
+  and the directional test information against central differences of the log cell
+  probabilities ($10^{-6}$ relative). Bifactor ($N=2500$, 10 items, two specific factors of
+  four items, a testlet inside a specific factor and one of a specific-factor item with an item
+  without one, 11 points per dimension): log-likelihood against the full $11^3$ grid
+  $10^{-11}$, SEs against central differences $10^{-4}$ and the Hessian $10^{-6}$, $\delta$
+  within 3.5 SEs. In a trial with a three-item specific factor and a testlet of two of them the
+  SE of $\delta$ was about 40 times its estimate (§40.5, identification).
 - **Result for B (V72, 2026-12-01).** $N=1500$, 6 items, $K=4$ and $K=2$ data cut from a
   one-factor normal model. Eight cases with one of the four links for every item and one $K=4$
   case with mixed links. With the thresholds fixed, the log-likelihoods of flexpyirt
