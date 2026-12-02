@@ -1030,7 +1030,22 @@ lr_own = fit(lr_groups, responses, group=track, covariates=background, table=tab
 
 どの群の中でも定数の共変量（群の指示変数など）は、自由な群平均と重なるので `IdentificationError` になる。
 
-潜在回帰は、すべての群が `Normal` の潜在分布の 1 次元モデルで、`se="oakes"` か `"hessian"`、スコアリングは EAP・
+確認的な 2〜3 因子（`with_factors()`）では、共変量ごとに因子ごとの係数 `beta_<名前>_<m>`（因子 `m`）があり、
+因子の平均・分散・相関が切片と残差の共分散になる: $\boldsymbol\theta_i\sim N(\boldsymbol\mu+B^\top\mathbf x_i,\Sigma)$。
+ある因子の回帰から共変量を外すには、パラメタ表でその `beta_<名前>_<m>` の行を 0 に固定する。
+
+```python
+lr2 = (
+    Model.uniform(TwoPL(), items=items)
+    .with_factors({"reading": items[:10], "math": items[10:]}, correlated=True)
+    .with_latent_regression(["ses", "female"])
+)
+res2 = fit(lr2, responses, covariates=background)
+res2.latent[["beta_ses_1", "beta_ses_2", "cor_12"]]
+```
+
+潜在回帰は、すべての群が `Normal` の潜在分布の、1 次元モデルと確認的な 2〜3 因子のモデル（bifactor・two-tier・
+探索的モデルは除く。格子は直積で、`Quadrature.qmc()` は使えない）で、`se="oakes"` か `"hessian"`、スコアリングは EAP・
 MAP・ML・WLE・PV で使える。適合度、情報量と信頼性、合計得点の表、等化は母集団の分布を 1 つ必要とするので、これらの
 モデルでは `SpecificationError` を出す。受験者ごとに共変量があるため、行がまとまるのは共変量も等しいときだけで、
 連続の共変量があると推定に時間がかかる。

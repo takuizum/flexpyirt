@@ -156,7 +156,9 @@
   パラメタ表で群ごとにもできる。識別の階数検査）と `pool_plausible_values()` / `PooledEstimate`（Rubin の規則、
   Barnard–Rubin の自由度）。V69: 統合は mitools / mice と、多母集団は群のダミーを使った mirt の単一群の推定と、
   焦点群の分散が自由な場合は R で書いた周辺尤度と照合（mirt の `multipleGroup()` は潜在回帰を扱わない）。夜間の CI で
-  V69 が通ったらチェックを付ける。次の段階: 多次元、ウェイトつきのサンドイッチ SE、まだエラーになる下流の統計量。
+  V69 が通ったらチェックを付ける。第 3a 段階: 確認的な 2〜3 因子（$\boldsymbol\theta_i\sim N(\boldsymbol\mu+B^\top\mathbf x_i,\Sigma)$、
+  行 `beta_<名前>_<m>`。DESIGN §34.12）。V85 で mirt の `formula = list(F1 = ..., F2 = ...)` と照合。夜間の CI で V85 が
+  通ったらチェックを付ける。次の段階: ウェイトつきのサンドイッチ SE、まだエラーになる下流の統計量。
 - [ ] バッチ推定によるパラメトリック・ノンパラメトリックなブートストラップ（#181、DESIGN §36）: `FitResult.bootstrap()`、
   `BootstrapResult`（反復ごとの推定値、ブートストラップ SE、パーセンタイル区間、`statistic(fit, data)` とそのブートストラップ
   p 値）。V64: mirt の `boot.mirt()` とモンテカルロ誤差の範囲で一致、ブートストラップ M2 検定の第 1 種の誤りの研究。

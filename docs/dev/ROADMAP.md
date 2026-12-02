@@ -225,8 +225,10 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
   `pool_plausible_values()` / `PooledEstimate` (Rubin's rules, Barnard–Rubin df). V69: mitools /
   mice for the pooling, and for the groups mirt single-group fits with a group dummy plus an R
   marginal likelihood for a free focal variance (mirt's `multipleGroup()` has no latent
-  regression). Check when V69 passes in the nightly CI. Next: factors, sandwich SEs with weights,
-  the downstream statistics that still raise.
+  regression). Check when V69 passes in the nightly CI. Stage 3a: 2–3 confirmatory factors
+  ($\boldsymbol\theta_i\sim N(\boldsymbol\mu+B^\top\mathbf x_i,\Sigma)$, rows `beta_<name>_<m>`;
+  DESIGN §34.12), V85 against mirt `formula = list(F1 = ..., F2 = ...)`. Check when V85 passes in
+  the nightly CI. Next: sandwich SEs with weights, the downstream statistics that still raise.
 - [ ] Parametric and nonparametric bootstrap on the batched estimator (#181, DESIGN §36):
   `FitResult.bootstrap()`, `BootstrapResult` (replicate estimates, bootstrap SEs, percentile
   intervals, `statistic(fit, data)` and its bootstrap p-value). V64: mirt `boot.mirt()` within

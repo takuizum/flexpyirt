@@ -740,8 +740,12 @@ $\theta_i\sim N(\mu+\mathbf x_i^\top\boldsymbol\beta,\sigma^2)$ (Mislevy, 1985; 
 row `beta_<name>` to the parameter table and a column to `FitResult.latent`. The latent `mean`
 (intercept) and `var` (residual variance) keep their defaults. Pass the values with
 `fit(..., covariates=)` and `FitResult.score(..., covariates=)`; they are used as given (not
-centered, no formula expansion). Unidimensional models with a `Normal` latent distribution in
-every group ([guide section 8](guide.md#latent-regression-background-covariates)). With
+centered, no formula expansion). Unidimensional models and confirmatory models with two or
+three factors, with a `Normal` latent distribution in every group and a product grid
+([guide section 8](guide.md#latent-regression-background-covariates)). With factors, each
+covariate adds one row `beta_<name>_<m>` per factor `m`, and `mean_m`, `var_m` and `cor_ij` are
+the intercepts and the residual covariance; fix a row at 0 to leave a covariate out of a
+factor. With
 `with_groups()`, each group's `mean` and `var` are its intercept and residual variance (set by its
 `Normal`), and each `beta_<name>` row has one `free_id` in every group, so the coefficients are
 shared; give a group's `beta_<name>` rows another `free_id` (or `-1`) in the parameter table for

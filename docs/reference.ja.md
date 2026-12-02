@@ -653,7 +653,9 @@ model.with_latent_regression(covariates) -> Model
 （Mislevy, 1985。mirt の `covdata =` / `formula =`）。`covariates` は共変量名を順に並べたもの。共変量ごとに
 パラメタ表に自由な行 `beta_<名前>` が、`FitResult.latent` に列が加わる。潜在分布の `mean`（切片）と `var`
 （残差分散）は既定のまま。値は `fit(..., covariates=)` と `FitResult.score(..., covariates=)` に渡す。与えたまま
-使う（中心化も式の展開もしない）。すべての群が `Normal` の潜在分布の 1 次元モデルのみ（[ガイド 8 節](guide.ja.md#潜在回帰背景変数)）。
+使う（中心化も式の展開もしない）。すべての群が `Normal` の潜在分布で、格子が直積の、1 次元モデルと確認的な 2〜3 因子の
+モデルのみ（[ガイド 8 節](guide.ja.md#潜在回帰背景変数)）。因子があると共変量ごとに因子 `m` の行 `beta_<名前>_<m>` が加わり、
+`mean_m`・`var_m`・`cor_ij` が切片と残差の共分散になる。ある因子から共変量を外すには、その行を 0 に固定する。
 `with_groups()` と組み合わせると、各群の `mean` と `var` がその群の切片と残差分散（群の `Normal` で決まる）になり、
 `beta_<名前>` の行はどの群でも同じ `free_id` を持つので係数は共有される。群ごとの係数にするには、パラメタ表でその群の
 `beta_<名前>` 行に別の `free_id`（または `-1`）を入れる。推算値の分析の統合は
