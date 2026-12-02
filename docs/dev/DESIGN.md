@@ -5056,8 +5056,15 @@ two groups.
      \operatorname{sym}(\mathbf T^\top\mathbf G)$ orthogonal, $\mathbf G-\mathbf T
      \operatorname{diag}(\mathbf T^\top\mathbf G)$ oblique), and the step $\mathbf T-\alpha\mathbf G_p$
      is mapped back (polar factor; column normalization) with step halving until $f$ decreases
-     (Bernaards & Jennrich, 2005). Convergence: $\lVert\mathbf G_p\rVert_F<10^{-8}$ within 1,000
-     iterations, otherwise a `ConvergenceWarning`. The loop is a jitted `lax.while_loop`.
+     (Bernaards & Jennrich, 2005). The loop is a jitted `lax.while_loop`.
+   - **Newton finish (implemented 2026-12-01).** GPA's sufficient-decrease test stops making
+     progress once the decrease is at rounding level: on Harman's 24 tests the projected gradient
+     stalls at $2$–$3\times10^{-8}$ for varimax, quartimax and geomin, whatever the number of
+     iterations. GPA therefore stops at $\lVert\mathbf G_p\rVert_F<10^{-7}$ and Newton steps in
+     the local coordinates of item 7 (gradient and Hessian by JAX, kept only when they lower the
+     projected gradient) finish to the requested `tol` (default $10^{-8}$; `max_iter=10_000`
+     GPA iterations), otherwise a `ConvergenceWarning`. The rotated loadings then agree with
+     GPArotation run to `eps = 1e-10` within $10^{-12}$.
    - **Criteria (decision).** Orthogonal: `"varimax"` (Kaiser, 1958), `"quartimax"`. Oblique:
      `"oblimin"` with `gamma=0` (= `"quartimin"`; Jennrich & Sampson, 1966), `"geomin"`
      with `delta=0.01` (Yates, 1987; also `oblique=False`), `"promax"` with power `kappa=4`
@@ -5084,20 +5091,29 @@ two groups.
    asymptotes, and latent $N(\mathbf 0,\boldsymbol\Phi)$; it has the same likelihood, and its
    standardized loadings are $\boldsymbol\Lambda^*$ (the row scale
    $1+\mathbf a^{*\top}\boldsymbol\Phi\mathbf a^*/1.702^2$ is unchanged).
-   - **Rotated fit.** `FitResult.rotate(method, ...)` returns a `FitResult` of this equivalent
-     model with the rotation recorded. Scores (EAP / MAP / ML / WLE and plausible values), item
-     fit, $M_2$, information, plots, simulation and JSON run on it unchanged; EAP equals
-     $\mathbf T^\top$ times the unrotated EAP (a unit test). Methods that refit or need an
-     identified parameterization (`lagrange()`, bootstrap refits, profile intervals, `fit(start=)`)
-     raise `SpecificationError` on a rotated result. `lagrange()` on an unrotated exploratory fit
-     refuses the echelon zeros (they are not restrictions).
+   - **Rotated fit (implemented).** `FitResult.rotate(method, *, se=True, ...)` returns a
+     `FitResult` of this equivalent model with the rotation recorded (`_rotation`). Every item
+     loads on every factor there, so $\mathbf A^*$ and $\boldsymbol\Phi$ would not be identified
+     as free parameters: they are fixed in its parameter table (their `se` column holds the
+     delta-method SEs), the intercepts keep their estimates and covariance, and `n_params`, AIC
+     and BIC are those of the unrotated fit. Scores (EAP / MAP / ML / WLE and plausible values),
+     item fit, $M_2$, information, plots and simulation run on it unchanged; EAP equals
+     $\mathbf T^\top$ times the unrotated EAP (a unit test). Methods that refit, need an
+     identified parameterization or would save a table whose fixed rows carry SEs
+     (`lagrange()`, `bootstrap()`, `profile_ci()`, `to_json()`, `loadings()`, `rotate()`) raise
+     `SpecificationError` on a rotated result: save and refit the unrotated fit and rotate after
+     loading.
    - **Loadings.** `FitResult.loadings(*, rotation="oblimin", se=False, **options)` returns the
      pattern and structure ($\boldsymbol\Lambda^*\boldsymbol\Phi$) loadings, $\boldsymbol\Phi$,
      communalities, sums of squared loadings, $\mathbf T$ and the criterion value; `rotation="none"`
      gives the unrotated standardized loadings. `summary(rotation=)` prints them for exploratory
      fits, with the same default as mirt's `summary()` (`"oblimin"`) and the rotation named in the
      header. Rotation of a confirmatory fit raises `SpecificationError`.
-     `flexpyirt.rotate(loadings, *, method, ...)` is the same rotation on any loading matrix.
+     `flexpyirt.rotate(loadings, *, method, ...)` is the same rotation on any loading matrix and
+     returns a `Rotation` (loadings, $\boldsymbol\Phi$, $\mathbf T$, criterion, convergence,
+     number of distinct local minima over the starts). mirt's `rotate = "geominQ"` /
+     `"geominT"` are `"geomin"` with `oblique=True` / `False`, and `"targetQ"` / `"pstQ"` are
+     `"target"`.
    - **Standard errors.** In local coordinates $\mathbf c$ of $\mathbf T$ ($\hat{\mathbf T}
      \exp(\mathbf S)$, $\mathbf S$ skew, $D(D-1)/2$ coordinates, orthogonal; each column moved on
      the unit sphere, $D(D-1)$ coordinates, oblique), $\hat{\mathbf c}$ minimizes
@@ -5108,7 +5124,9 @@ two groups.
      \mathbf J^\top$ with $\widehat{\mathrm{Cov}}$ the Oakes covariance of the unrotated fit.
      Promax differentiates through its closed form and the implicit varimax step. A singular
      $\mathbf H_{cc}$ (no strict local minimum) gives NaN SEs and a warning. mirt reports no SEs
-     for rotated loadings.
+     for rotated loadings. A unit test checks the SEs of oblimin, varimax, geomin and promax
+     against central differences of the whole rotation (rerun from scratch at each perturbed
+     estimate) times the Oakes covariance, within $10^{-4}$ relative.
 8. **Number of factors.** Exploratory fits with $D$ and $D+1$ factors are nested, but the
    likelihood-ratio statistic is not $\chi^2$ when the smaller model is true (singular
    information at the boundary; Hayashi, Bentler & Yuan, 2007), so the existing model comparison
@@ -5121,7 +5139,9 @@ two groups.
    - **V71 (rotation)** `rotate()` against GPArotation (`GPForth` / `GPFoblq` with each criterion
      and a tight `eps`) and `stats::varimax` / `stats::promax` on fixed loading matrices, and
      against statsmodels' `factor_rotation` as a second, independent check in the tests (dev
-     dependency only); `loadings()`, `rotate()`, `summary(rotation=)` and rotated EAP scores
+     dependency only; dropped when implemented: GPArotation agrees within $10^{-12}$ on every
+     criterion and statsmodels lacks geomin and promax); `loadings()`, `rotate()`,
+     `summary(rotation=)` and rotated EAP scores
      against mirt `summary(rotate = )`, `coef(rotate = )` and `fscores(rotate = )`.
    - **V72 (rotated SEs)** against an R delta method: a central-difference Jacobian (numDeriv) of
      the GPArotation solution, started at the converged $\mathbf T$, with respect to the unrotated
@@ -5133,62 +5153,82 @@ two groups.
     one-stage QMC; (6) rotated SEs and V72; (7) the adaptive QMC study of item 11; (8)
     `Quadrature.adaptive_qmc()` and V73. Each step is accepted when its comparison passes, as in
     ROADMAP.
-11. **Six or more factors: adaptive QMC (decision, 2026-12-01; not implemented).**
+11. **Six or more factors: adaptive QMC (implemented 2026-12-01).**
     - **Why shared nodes stop at five.** The E-step integrates each pattern's posterior
       $L_p(\boldsymbol\theta)\,g(\boldsymbol\theta)$ on nodes shared by all patterns. Product grids
       grow as $q^D$, sparse grids have negative weights (§12.6), and fixed QMC nodes spread over
       the prior: with many items each posterior is concentrated, the share of shared nodes that
       fall where it has mass shrinks exponentially in $D$, and so the number of nodes for a given
       accuracy grows quickly (with Halton's degradation, the reason for the cap of §31.2).
-    - **Nodes.** `Quadrature.adaptive_qmc(n_points=500)` gives each pattern $p$ its own nodes
-      $\boldsymbol\theta_{pq}=\hat{\boldsymbol\mu}_p+\hat{\mathbf L}_p\mathbf z_q$ with the standard
-      QMC points $\mathbf z_q$ and the posterior mean and Cholesky factor of the posterior
-      covariance of $p$ (Schilling & Bock, 2005, with QMC points instead of Gauss–Hermite
-      products; the alternative named second in §12.6). Since posteriors are close to normal, a
-      few hundred points per pattern are expected to be enough for $D\approx10$ (to be measured in the
-      study below). The weights are the importance weights of §31.3 per pattern,
-      $w_{pq}\propto\exp\big(-\log Q+\tfrac12\lVert\mathbf z_q\rVert^2+\log|\hat{\mathbf L}_p|
-      +\log\phi(\boldsymbol\theta_{pq};\boldsymbol\mu,\Sigma)\big)$, positive, and
-      $\tilde L_p=\sum_q w_{pq}L_p(\boldsymbol\theta_{pq})$ is the marginal likelihood of $p$.
-    - **Stages (decision).** As in §31.4 and unlike mirt's `QMCEM`, the nodes are fixed within a
-      stage, so each stage is an exact EM for its own discretized likelihood (monotone, SQUAREM
-      and Oakes' identity unchanged), and the centers move only between stages. Stage 1 centers
-      every pattern at its MAP estimate with the inverse negative Hessian as covariance, under the
-      starting values (a `vmap`ped Newton per pattern). Each later stage recenters at the posterior
-      means and covariances of the previous stage. Stages stop when the log-likelihood changes by
-      less than a tolerance between stages (at most 5 stages); the reported fit is the last stage.
-      Oakes' SEs differentiate the last stage's fixed-node objective, so they do not differentiate
-      through the adaptation (the objection of §12.6).
-    - **E-step and M-step.** The shared-node tables $\bar n_q$, $\bar r_{jkq}$ no longer exist; the
-      item M-step stays item-wise, with the expected complete-data log-likelihood
-      $\sum_p n_p\sum_q w^{\text{post}}_{pq}\log P_j(y_{pj}\mid\boldsymbol\theta_{pq})$ summed over
-      (pattern, node) pairs instead of tables. Cost per E-step and per M-step evaluation is
-      $O(N_{\text{patterns}}JKQ)$, e.g. $10^4\times50\times4\times500=10^9$; patterns are processed
-      in fixed-size blocks as in §26, so memory is bounded by the block size. The latent M-step
-      (confirmatory models with free correlations) uses the same weighted moments.
-    - **Diagnostic.** The effective sample size $(\sum_q w_{pq})^2/\sum_q w_{pq}^2$ of each
-      pattern is kept; a small minimum gives a warning, since the importance ratio may then have
-      heavy tails.
-    - **Scope.** Normal latent distributions, one group, exploratory and confirmatory models
-      (`with_factors`, so the exact factorization check below is possible), $D\ge2$ (so it can be
-      compared with the fixed grids at $D\le5$), supported up to $D=10$ until checked beyond.
-      Per-pattern features (EAP / MAP scoring, Oakes SEs, rotation, loadings) run on the adaptive
-      nodes; which population-level features ($M_2$, information, item fit) run at $D\ge6$ is
-      decided per feature and the rest raise `SpecificationError`.
-    - **Study before implementation.** Accuracy against $Q$ and $D$, the node
-      sequence (Halton degrades in high dimensions; candidates are a scrambled Halton or a Sobol
-      sequence with a fixed seed, so the fit stays deterministic), whether the proposal covariance
-      needs inflating for the finite-variance condition of §31.4, and the number of stages, with
-      the code in `benchmarks/` as for §12.6.
-    - **Validation (V73).** There is no exact reference for $D\ge6$, so: (a) exact factorization:
-      a confirmatory independent-cluster model with uncorrelated factors and $D=6$–$8$ against
-      separate unidimensional fits (the likelihood factorizes); (b) $D=3$–$5$ against product grids
-      and V60's fine grid; (c) exploratory fits with $D=6$–$8$ against mirt `method = "MHRM"` on
-      rotation-invariant quantities (log-likelihood, $\mathbf A\mathbf A^\top$, rotated loadings
-      after aligning columns) with tolerances set by MH-RM's Monte Carlo error; (d) parameter
-      recovery in simulations.
-    - **MH-RM** stays unplanned; it is reconsidered only if the study shows adaptive QMC does not
-      reach the needed accuracy.
+    - **Nodes** (`flexpyirt._adaptive`). `Quadrature.adaptive_qmc(n_points=2048, *,
+      sequence="sobol", max_stages=5, stage_tol=1e-2, proposal_scale=1.2)` gives each pattern
+      $p$ its own nodes $\boldsymbol\theta_{pq}=\hat{\boldsymbol\mu}_p+s\hat{\mathbf L}_p
+      \mathbf z_q$, with scrambled Sobol points $\mathbf z_q=\Phi^{-1}(\mathbf u_q)$ (scipy,
+      fixed seed, so a fit is deterministic), the scale $s$ and the importance weights
+      $$\log w_{pq}=-\log Q+\tfrac D2\log2\pi+\tfrac12\lVert\mathbf z_q\rVert^2+\log|s\hat{\mathbf
+      L}_p|+\log\phi(\boldsymbol\theta_{pq};\boldsymbol\mu,\Sigma),$$
+      positive; $\tilde L_p=\sum_q w_{pq}L_p(\boldsymbol\theta_{pq})$ estimates the marginal
+      likelihood of $p$ (Schilling & Bock, 2005, with QMC points instead of Gauss–Hermite
+      products). The $\tfrac D2\log2\pi$ term cancels in the normalized weights of §31 but not
+      here.
+    - **Centers (decision, revised).** Every stage centers each pattern at its MAP estimate with
+      the inverse negative Hessian (Laplace) under the current parameters (a Newton iteration per
+      pattern, `lax.map`). The plan was to recenter at the importance-sampled posterior moments;
+      the study (below) found them worse: their covariance is biased low with few points, which
+      narrows the proposal. $s=1.2$ widens the proposal, whose tails are otherwise lighter than
+      the logistic posterior's.
+    - **Stages and maximization (decision, revised).** The nodes are fixed within a stage (as
+      §31.4, unlike mirt's `QMCEM`), so each stage maximizes a fixed smooth discretized
+      likelihood. It is maximized by L-BFGS (scipy) on JAX gradients, not EM: without shared
+      nodes the item-wise M-step costs about 20 likelihood passes (measured with six factors, 24
+      items, $N=1500$, 256 points: 1.7 s per EM iteration against 0.08 s per pass), and EM needs
+      hundreds of iterations. Pattern blocks are `jax.checkpoint`ed so that reverse-mode memory
+      is one block. Stages stop when the log-likelihood changes by less than `stage_tol` (at most
+      `max_stages`, otherwise a `ConvergenceWarning`); Newton steps with the Hessian then finish
+      the last stage until every coordinate of the step is below `BAEM.tol`.
+    - **Standard errors.** The inverse negative Hessian of the last stage's discretized
+      log-likelihood (the observed information; at its maximum it equals Oakes' identity for
+      these fixed nodes), computed one column (a JVP of the gradient) at a time: `jax.hessian`
+      pushes every tangent through at once and ran out of memory (43 GB with 1024 points). The
+      adaptation itself is not differentiated (the objection of §12.6).
+    - **Diagnostic.** The smallest effective number of points $(\sum_q w_{pq})^2/\sum_q w_{pq}^2$
+      over patterns gives a warning below 5% of $Q$.
+    - **Scope (implemented).** One group; a latent distribution without free parameters
+      (exploratory models, or confirmatory models with fixed correlations; free correlations
+      would need a latent M-step and are not supported); no priors, no parameters shared across
+      items, no weights or clusters, one start; `se` is `"oakes"`, `"hessian"` (the same
+      matrix here) or `None`; $D=2,\dots,9$ (latent correlation names `cor_ij` use one digit per
+      factor, so `with_factors()` and `with_exploratory_factors()` accept up to nine factors and
+      `Quadrature.qmc()` still stops at five). Scoring is EAP only (adaptive nodes per scored
+      pattern); features that need nodes shared by all patterns raise `SpecificationError`
+      through `Quadrature.grid()`. Loadings, rotation and rotated SEs work (they need only the
+      parameters and their covariance), and JSON saves the quadrature (schema 15).
+    - **Study** (`benchmarks/adaptive_qmc_study.py`, 2026-12-01). Error of the log-likelihood at
+      the generating parameters (2PL, four items per factor, $N=1500$) against 32,768 points:
+      | $D$ | rule | 256 | 512 | 1024 | 2048 |
+      |---|---|---|---|---|---|
+      | 2 | Sobol, $s=1.2$ | $-0.01$ | $+0.07$ | $-0.05$ | $+0.03$ |
+      | 2 | Halton, $s=1.2$ | $-1.8$ | $-2.2$ | $-0.01$ | $+0.08$ |
+      | 6 | Sobol, $s=1.2$, Laplace centers | $-0.8$ | $-3.3$ | $-1.3$ | $-0.6$ |
+      | 6 | Sobol, $s=1.2$, two moment recenterings | $-6.4$ | $-7.6$ | $-2.4$ | $-0.7$ |
+      | 6 | Sobol, $s=1.5$, Laplace centers | $+14.4$ | $-9.1$ | $-2.7$ | $-1.3$ |
+      Scale 1.0 was worse (heavy tails missed: $-20$ at 256 points with six factors). Three
+      alternatives did not help with six factors: antithetic points ($\mathbf z$ and
+      $-\mathbf z$), a multivariate $t$ proposal ($\nu=4,8,16$) and adaptive Gauss–Hermite
+      products with 2–4 points per dimension ($-46$ with 729 points, $-2.4$ with 4,096).
+      Fits (V73a below): with 512 points the six-factor estimates were off by up to 0.07 and the
+      stages did not settle; with 2048 points, by $8.9\times10^{-3}$ (6 minutes), hence the
+      default. More points per pattern are needed than the "few hundred" first expected,
+      because posteriors with four items per factor are wide and skewed.
+    - **Validation (V73).** (a) Exact factorization: a confirmatory model with six uncorrelated
+      factors of four items each against six separate unidimensional fits (Gauss–Hermite, 61
+      points): estimates within $8.9\times10^{-3}$, SEs within 1.1%, log-likelihood $-1.09$
+      (`tests/test_adaptive_qmc.py`). (b) A two-factor exploratory fit against a 41-point
+      Gauss–Hermite product grid (log-likelihood, intercepts, oblimin loadings, EAP). (c) A
+      six-factor exploratory 2PL against mirt `method = "MHRM"` with three seeds on
+      rotation-invariant quantities. (d) Parameter recovery is covered by (a), whose data are
+      simulated.
+    - **MH-RM** stays unplanned.
 
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.

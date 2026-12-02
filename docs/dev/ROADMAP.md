@@ -243,26 +243,30 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
   Validated in V61 against mirt `pirt()`; checked once the comparison passes the nightly CI.
 
 ## Exploratory MIRT and rotation (DESIGN §41)
-Planned, in this order; each item is checked when its comparison passes the nightly CI.
+Implemented on 2026-12-01; each item is checked when its comparison passes the nightly CI.
 - [ ] Exploratory model specification: `Model.with_exploratory_factors(n_factors, *, anchors=None)`
-  (echelon identification as mirt, $N(\mathbf 0,\mathbf I)$ latent), starting values from polychoric
-  correlations and ULS EFA, 2PL / GRM / GPCM items.
+  (mirt's echelon identification on the last items, $N(\mathbf 0,\mathbf I)$ latent), starting
+  values from polychoric correlations and ULS EFA, 2PL / GRM / GPCM items, reflection to positive
+  slope sums and a warning for weak anchors; JSON schema 15.
 - [ ] Unrotated exploratory fits with $D=2,3$ on product grids. V70 against mirt `mirt(data, D)`
-  (estimates, log-likelihood, Oakes SEs).
-- [ ] Analytic rotation in JAX: `flexpyirt.rotate()` (GPA; varimax, quartimax, oblimin /
-  quartimin, geomin, promax, target with partial targets; random starts). V71 against GPArotation,
-  `stats::varimax` / `stats::promax` and statsmodels on fixed loading matrices.
+  (estimates, log-likelihood, Oakes SEs, EAP).
+- [ ] Analytic rotation in JAX: `flexpyirt.rotate()` (GPA with a Newton finish; varimax,
+  quartimax, oblimin / quartimin, geomin, promax, target with partial targets; random starts).
+  V71a against GPArotation on fixed loading matrices.
 - [ ] Rotated results: `FitResult.loadings(rotation=)`, `FitResult.rotate()` (the equivalent
-  rotated model, for scores and the other methods) and `summary(rotation=)`. The mirt part of V71
-  (`summary(rotate = )`, `coef(rotate = )`, `fscores(rotate = )`).
+  rotated model, for scores and the other methods) and `summary(rotation=)`. V71b against mirt
+  `summary(rotate = )`, `coef(rotate = )`, `fscores(rotate = )`.
 - [ ] $D=4,5$ with one-stage QMC (no first stage, since the latent distribution is fixed). V70's
-  4-factor case against mirt EM on a fine grid.
+  four-factor case against mirt EM on an $11^4$ grid.
 - [ ] Standard errors of rotated loadings, factor correlations and slopes (implicit
-  differentiation and the delta method). V72 against an R numerical delta method.
-- [ ] Adaptive QMC for six or more factors: a study of accuracy, node sequence and stages
-  (code in `benchmarks/`), then `Quadrature.adaptive_qmc()` for exploratory and confirmatory
-  Normal models up to $D=10$. V73 (exact factorization, fixed grids for $D\le5$, mirt MH-RM,
-  parameter recovery).
+  differentiation and the delta method). V72 against an R numerical delta method; unit test
+  against finite differences of the whole rotation.
+- [ ] Adaptive QMC for six to nine factors (`Quadrature.adaptive_qmc()`; Laplace-centered
+  per-pattern Sobol points, L-BFGS per stage; study in `benchmarks/adaptive_qmc_study.py`). V73:
+  exact factorization with six factors, two factors against Gauss–Hermite, six-factor
+  exploratory fit against mirt MH-RM.
+- [ ] `compare_fits()` warns that the likelihood-ratio test between exploratory models with
+  different numbers of factors is not chi-square (§41.8).
 
 ## Ongoing
 - [ ] Validate against the latest R mirt on GitHub, with a scheduled reference check (#74).

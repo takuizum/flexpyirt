@@ -18,6 +18,7 @@ JAX なしでインストールでき（`pip install flexpyctt`）、64 ビッ�
 - 推定: [`fit`](#fit), [`FitResult`](#fitresult)
 - DIF: [`dif_screen`](#dif_screen), [`DIFScreenResult`](#difscreenresult), [`dif_effect_sizes`](#dif_effect_sizes)（と [`FitResult.dif`](#fitresultdif)）
 - 尺度リンキング: [`link`](#link), [`LinkResult`](#linkresult), [`screen_common_items`](#screen_common_items), [`CommonItemScreeningResult`](#commonitemscreeningresult), [`stack_screening_tables`](#stack_screening_tables)
+- 探索的因子分析: [`Model.with_exploratory_factors`](#modelwith_exploratory_factors), [`FitResult.loadings`](#fitresultloadings), [`FitResult.rotate`](#fitresultrotate), [`Loadings`](#loadings), [`rotate`](#rotate), [`Rotation`](#rotation)
 - 相関（flexpyctt）: [`polychoric`](#polychoric), [`PolychoricResult`](#polychoricresult)
 - 次元数（`model_parallel_analysis` と `dimensionality` 以外は flexpyctt）: [`parallel_analysis`](#parallel_analysis), [`velicer_map`](#velicer_map), [`empirical_kaiser`](#empirical_kaiser), [`efa`](#efa), [`hull`](#hull), [`comparison_data`](#comparison_data), [`model_parallel_analysis`](#model_parallel_analysis), [`detect`](#detect), [`exploratory_detect`](#exploratory_detect), [`dimtest`](#dimtest), [`dimensionality`](#dimensionality) とその結果
 - 古典的項目分析（flexpyctt）: [`score_responses`](#score_responses), [`item_analysis`](#item_analysis), [`coefficient_alpha`](#coefficient_alpha), [`coefficient_omega`](#coefficient_omega), [`distractor_analysis`](#distractor_analysis) とその結果
@@ -1334,6 +1335,68 @@ stack_screening_tables(results) -> DataFrame
 
 1 つの基準フォームに対して点検した複数の実施回の `table` を、`{実施回: CommonItemScreeningResult}` の対応から積む。先頭に
 `administration`、`model` の後に最終の係数 `A`、`B` を置く。空の対応や点検の結果でない値には `SpecificationError`。
+
+## 探索的因子分析と回転
+
+探索的な多次元モデルは [`Model.with_exploratory_factors`](#modelwith_exploratory_factors) と [`fit`](#fit) で
+推定し、負荷量はあとで回転する。
+
+#### `Model.with_exploratory_factors`
+
+```text
+model.with_exploratory_factors(n_factors, *, anchors=None) -> Model
+```
+
+全項目が全因子（`F1`…`FD`、2〜9 因子）に負荷し、潜在分布は $N(\mathbf 0,\mathbf I)$。回転は $D(D-1)/2$ 個の傾きを
+階段形に 0 に固定して識別する（アンカー $i$ は $m>i$ で $a_{im}=0$）。既定のアンカーは最後の項目、その 1 つ前の項目、
+…（mirt の `mirt(data, D)` と同じ）。`anchors` でほかの項目を指定できる。項目は `TwoPL`、`GRM`、`GPCM`。初期値は
+ポリコリック相関と回転前の EFA から作る。推定後、各因子の傾きの和が正になるよう鏡映する。2〜3 因子は直積格子、
+4〜5 因子は `Quadrature.qmc()`、6〜9 因子は `Quadrature.adaptive_qmc()`（パターンごとの準モンテカルロ点。得点は
+EAP のみ）を使う。
+
+#### `FitResult.loadings`
+
+```text
+result.loadings(*, rotation="oblimin", se=False, **options) -> Loadings
+```
+
+探索的モデルの標準化負荷量 $\boldsymbol\lambda_j=(\mathbf a_j/1.702)/\sqrt{1+\lVert\mathbf a_j/1.702\rVert^2}$ を
+[`rotate`](#rotate) で回転したもの（`rotation="none"` で回転前。mirt の `summary(fit, rotate = )`）。`se=True` で
+パターン負荷量と因子間相関のデルタ法の標準誤差を加える。`options` は `rotate` に渡す。
+
+#### `FitResult.rotate`
+
+```text
+result.rotate(rotation="oblimin", *, se=True, **options) -> FitResult
+```
+
+回転後の傾き $\mathbf A^*$ と因子間相関 $\boldsymbol\Phi$ を持つ同じモデル（パラメタ表では固定し、デルタ法の SE を
+付ける）。得点やほかのメソッドは回転後の因子についてのものになる（mirt の `coef(fit, rotate = )`、
+`fscores(fit, rotate = )`）。`bootstrap()`、`profile_ci()`、`lagrange()`、`to_json()` はエラーになる。
+
+### `Loadings`
+
+フィールドは `pattern`、`structure`、`phi`、`communality`、`ss_loadings`、`rotation`（`Rotation` または `None`）、
+`pattern_se` と `phi_se`（`se=True` のとき）。
+
+### `rotate`
+
+```text
+rotate(loadings, *, method="oblimin", oblique=None, gamma=0.0, delta=0.01, kappa=4.0,
+       target=None, normalize=False, n_starts=1, key=None, tol=1e-8, max_iter=10_000) -> Rotation
+```
+
+任意の負荷量行列（項目 × 因子）を、GPArotation と同じ基準による勾配射影法で回転する: `"varimax"`、`"quartimax"`
+（直交）、`"oblimin"`（`gamma`）、`"quartimin"`、`"geomin"`（`delta`。既定は斜交、`oblique=False` で直交）、
+`"target"`（`target` の NaN は指定なし）、`"promax"`（`kappa`）。`normalize=True` で Kaiser の行の正規化。
+`n_starts > 1` では `key` からランダムな直交行列の始点を試し、基準値が最小のものを採る。各列は絶対値最大の負荷量が
+正になるよう鏡映する。
+
+### `Rotation`
+
+フィールドは `loadings`、`phi`、`rotation_matrix`（直交なら $\boldsymbol\Lambda^*=\boldsymbol\Lambda\mathbf T$、
+斜交なら $\boldsymbol\Lambda\mathbf T^{-\top}$）、`method`、`oblique`、`criterion`、`converged`、`n_iter`、
+`n_local_minima` と、プロパティ `structure`。
 
 ## 相関
 

@@ -8,7 +8,9 @@
 # eps = 1e-14 so that its tolerance does not limit the comparison), the power-4 target and a
 # least-squares fit, Phi = U^-1 U^-T. Loadings are reflected as mirt does (largest absolute loading
 # of each column positive).
+source(file.path("validation", "r", "setup.R"))  # recorded: mirt calls this GPArotation
 suppressMessages({
+  library(mirt)
   library(GPArotation)
   library(jsonlite)
 })
@@ -98,6 +100,7 @@ bundle <- list(
     case = "v71_rotation",
     description = "V71a: analytic rotations of fixed loading matrices against GPArotation",
     r_version = R.version.string,
+    mirt_version = mirt_version_string(), mirt_sha = mirt_commit_sha(),
     gparotation_version = as.character(packageVersion("GPArotation")),
     eps = 1e-10,
     converged = all(unlist(lapply(cases, function(x) lapply(x$rotations, `[[`, "converged"))))

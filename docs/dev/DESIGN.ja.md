@@ -3840,8 +3840,12 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
      は `jax.grad` で求める（基準ごとに勾配を手で書かない）。勾配は接空間に射影し（直交では $\mathbf G-\mathbf T
      \operatorname{sym}(\mathbf T^\top\mathbf G)$、斜交では $\mathbf G-\mathbf T\operatorname{diag}(\mathbf T^\top\mathbf G)$）、
      $\mathbf T-\alpha\mathbf G_p$ を戻し（極分解の直交因子、または列の正規化）、$f$ が減るまで刻みを半分にする
-     （Bernaards & Jennrich, 2005）。収束は 1,000 反復以内に $\lVert\mathbf G_p\rVert_F<10^{-8}$、届かなければ
-     `ConvergenceWarning`。ループは jit した `lax.while_loop`。
+     （Bernaards & Jennrich, 2005）。ループは jit した `lax.while_loop`。
+   - **Newton による仕上げ（2026-12-01 実装）。** GPA の十分減少の判定は、減少が丸め誤差の水準になると進まなくなる。
+     Harman の 24 検査では、varimax・quartimax・geomin で射影勾配が反復回数によらず $2$〜$3\times10^{-8}$ で止まる。
+     そこで GPA は $\lVert\mathbf G_p\rVert_F<10^{-7}$ で止め、7 項の局所座標での Newton 法（勾配とヘッセ行列は JAX。
+     射影勾配を下げるときだけ採る）で、指定の `tol`（既定 $10^{-8}$。GPA は `max_iter=10_000` 反復まで）まで仕上げる。
+     届かなければ `ConvergenceWarning`。回転後の負荷量は `eps = 1e-10` で回した GPArotation と $10^{-12}$ 以内で一致する。
    - **基準（決定）。** 直交: `"varimax"`（Kaiser, 1958）、`"quartimax"`。斜交: `"oblimin"`（`gamma=0` で
      `"quartimin"` と同じ。Jennrich & Sampson, 1966）、`"geomin"`（`delta=0.01`。Yates, 1987。`oblique=False` も可）、
      `"promax"`（べき `kappa=4`。Hendrickson & White, 1964。varimax のあと `stats::promax` の閉形式の Procrustes）、
@@ -3860,17 +3864,22 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
    $\mathbf T$ が直交行列で $\boldsymbol\Phi=\mathbf I$）、回転後のモデルは傾き $\mathbf A^*=\mathbf A\mathbf T^{-\top}$、
    同じ切片と漸近線、潜在 $N(\mathbf 0,\boldsymbol\Phi)$ を持つ。尤度は同じで、標準化負荷量は $\boldsymbol\Lambda^*$
    になる（行の尺度 $1+\mathbf a^{*\top}\boldsymbol\Phi\mathbf a^*/1.702^2$ は変わらない）。
-   - **回転した推定結果。** `FitResult.rotate(method, ...)` はこの同値なモデルの `FitResult` を返し、回転を記録する。
-     得点（EAP / MAP / ML / WLE と推算値）、項目適合度、$M_2$、情報量、図、シミュレーション、JSON はそのまま動く。
-     EAP は回転前の EAP に $\mathbf T^\top$ をかけたものに等しい（単体テスト）。推定し直すもの、または識別された
-     パラメタ化が要るもの（`lagrange()`、ブートストラップの再推定、プロファイル区間、`fit(start=)`）は、回転した
-     結果に対して `SpecificationError`。回転前の探索的モデルの `lagrange()` は階段形の 0 を対象にしない（制約ではない
-     ため）。
+   - **回転した推定結果（実装済み）。** `FitResult.rotate(method, *, se=True, ...)` はこの同値なモデルの `FitResult`
+     を返し、回転を記録する（`_rotation`）。そこでは全項目が全因子に負荷するので、$\mathbf A^*$ と $\boldsymbol\Phi$ は
+     自由パラメタとしては識別されない。そのためパラメタ表では固定とし（`se` 列にデルタ法の SE を入れる）、切片は
+     推定値と共分散をそのまま持ち、`n_params`・AIC・BIC は回転前の推定のものとする。得点（EAP / MAP / ML / WLE と
+     推算値）、項目適合度、$M_2$、情報量、図、シミュレーションはそのまま動く。EAP は回転前の EAP に $\mathbf T^\top$ を
+     かけたものに等しい（単体テスト）。推定し直すもの、識別されたパラメタ化が要るもの、SE を持つ固定行を保存して
+     しまうもの（`lagrange()`、`bootstrap()`、`profile_ci()`、`to_json()`、`loadings()`、`rotate()`）は、回転した結果
+     に対して `SpecificationError`。回転前の推定を保存し、読み込んでから回転する。回転前の探索的モデルの
+     `lagrange()` は階段形の 0 を対象にしない（制約ではないため）。
    - **負荷量。** `FitResult.loadings(*, rotation="oblimin", se=False, **options)` はパターン負荷量と構造負荷量
      （$\boldsymbol\Lambda^*\boldsymbol\Phi$）、$\boldsymbol\Phi$、共通性、負荷量の平方和、$\mathbf T$、基準値を返す。
      `rotation="none"` は回転前の標準化負荷量。`summary(rotation=)` は探索的モデルでこれを表示し、既定は mirt の
      `summary()` と同じ `"oblimin"`、見出しに回転の名前を出す。確認的モデルの回転は `SpecificationError`。
-     `flexpyirt.rotate(loadings, *, method, ...)` は任意の負荷量行列に対する同じ回転。
+     `flexpyirt.rotate(loadings, *, method, ...)` は任意の負荷量行列に対する同じ回転で、`Rotation`（負荷量、
+     $\boldsymbol\Phi$、$\mathbf T$、基準値、収束、始点ごとの異なる極小の数）を返す。mirt の `rotate = "geominQ"` /
+     `"geominT"` は `"geomin"` の `oblique=True` / `False`、`"targetQ"` / `"pstQ"` は `"target"`。
    - **標準誤差。** $\mathbf T$ の局所座標 $\mathbf c$（直交では $\hat{\mathbf T}\exp(\mathbf S)$、$\mathbf S$ は歪対称で
      $D(D-1)/2$ 座標。斜交では各列を単位球面上で動かす $D(D-1)$ 座標）で、$\hat{\mathbf c}$ は
      $f(\mathbf c;\boldsymbol\eta)$ を最小にするので、$\partial\hat{\mathbf c}/\partial\boldsymbol\eta=
@@ -3878,7 +3887,8 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
      $(\boldsymbol\Lambda^*,\boldsymbol\Phi,\mathbf A^*)$ の共分散は $\mathbf J\,\widehat{\mathrm{Cov}}(\hat{\boldsymbol\eta})
      \mathbf J^\top$ で、$\widehat{\mathrm{Cov}}$ は回転前の推定の Oakes 共分散。promax は閉形式と varimax の陰関数の
      段を通して微分する。$\mathbf H_{cc}$ が特異（厳密な極小でない）なら SE は NaN とし警告する。mirt は回転後の
-     負荷量の SE を出さない。
+     負荷量の SE を出さない。oblimin・varimax・geomin・promax の SE は、推定値を動かすたびに回転を最初からやり直す
+     中心差分に Oakes 共分散をかけたものと、相対 $10^{-4}$ 以内で一致する（単体テスト）。
 8. **因子数。** $D$ 因子と $D+1$ 因子の探索的モデルは入れ子だが、小さいモデルが正しいとき尤度比統計量は $\chi^2$ に
    従わない（境界で情報行列が特異になる。Hayashi, Bentler & Yuan, 2007）。そこで既存のモデル比較はこの組に警告を出し、
    AIC / BIC、$M_2$ / RMSEA、§16.8 (A) の次元性診断を案内する。一連の $D$ をまとめて推定する補助関数は、必要が
@@ -3889,7 +3899,8 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
      mirt の EM と比べる。
    - **V71（回転）** `rotate()` を、固定した負荷量行列で GPArotation（各基準で `GPForth` / `GPFoblq`、厳しい
      `eps`）と `stats::varimax` / `stats::promax` と比べ、テストでは独立な 2 つ目の確認として statsmodels の
-     `factor_rotation`（開発用の依存のみ）とも比べる。`loadings()`、`rotate()`、`summary(rotation=)`、回転後の EAP を
+     `factor_rotation`（開発用の依存のみ）とも比べる（実装時に取りやめ。GPArotation とすべての基準で $10^{-12}$ 以内
+     で一致し、statsmodels には geomin と promax がない）。`loadings()`、`rotate()`、`summary(rotation=)`、回転後の EAP を
      mirt の `summary(rotate = )`、`coef(rotate = )`、`fscores(rotate = )` と比べる。
    - **V72（回転後の SE）** R のデルタ法と比べる。収束した $\mathbf T$ から始めた GPArotation の解の、回転前の
      パラメタに関する中心差分ヤコビアン（numDeriv）に mirt の Oakes 共分散をかけたもの。SE がアンカーによらない
@@ -3898,46 +3909,63 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
     `rotate()` と行列での V71。(4) `loadings()`、`FitResult.rotate()`、`summary(rotation=)` と V71 の mirt 部分。
     (5) 1 段の QMC による $D=4,5$。(6) 回転後の SE と V72。(7) 11 項の適応型 QMC の検討。
     (8) `Quadrature.adaptive_qmc()` と V73。各段は ROADMAP と同じく、照合が通ったら受け入れる。
-11. **6 因子以上: 適応型 QMC（決定、2026-12-01。未実装）。**
+11. **6 因子以上: 適応型 QMC（2026-12-01 実装）。**
     - **共通の節点が 5 因子で止まる理由。** E ステップは各パターンの事後分布 $L_p(\boldsymbol\theta)\,g(\boldsymbol\theta)$
       を全パターン共通の節点で積分する。直積格子は $q^D$ で増え、スパース格子は負の重みを持つ（§12.6）。固定した
       QMC 節点は事前分布全体に散らばるが、項目が多いと各事後分布は狭い範囲に集中し、そこに入る共通節点の割合は
       $D$ について指数的に減る。そのため一定の精度に要る節点数が急に増える（Halton 列の劣化と合わせ、§31.2 の上限の
       理由）。
-    - **節点。** `Quadrature.adaptive_qmc(n_points=500)` はパターン $p$ ごとに節点
-      $\boldsymbol\theta_{pq}=\hat{\boldsymbol\mu}_p+\hat{\mathbf L}_p\mathbf z_q$ を置く。$\mathbf z_q$ は標準の QMC 点、
-      $\hat{\boldsymbol\mu}_p$ と $\hat{\mathbf L}_p$ は $p$ の事後平均と事後共分散のコレスキー因子（Schilling & Bock, 2005。
-      Gauss–Hermite の直積の代わりに QMC 点を使う。§12.6 で 2 番目に挙げた候補）。事後分布は正規に近いので、
-      $D\approx10$ でも 1 パターンあたり数百点で足りる見込み（下の検討で測る）。重みはパターンごとの §31.3 の重要度
-      重み $w_{pq}\propto\exp\big(-\log Q+\tfrac12\lVert\mathbf z_q\rVert^2+\log|\hat{\mathbf L}_p|
-      +\log\phi(\boldsymbol\theta_{pq};\boldsymbol\mu,\Sigma)\big)$ で正。$\tilde L_p=\sum_q w_{pq}L_p(\boldsymbol\theta_{pq})$ が
-      $p$ の周辺尤度。
-    - **段階（決定）。** §31.4 と同じく、mirt の `QMCEM` とは違って、段の中では節点を固定する。各段はそれ自身の
-      離散化尤度に対する厳密な EM で（単調性、SQUAREM、Oakes の恒等式はそのまま）、中心は段と段のあいだでだけ
-      動かす。1 段目は初期値のもとで、各パターンを MAP 推定値に、負のヘッセ行列の逆行列を共分散にして中心を置く
-      （パターンごとの Newton を `vmap`）。以降の段は前の段の事後平均と事後共分散に置き直す。段のあいだの対数尤度の
-      変化が許容値を下回ったら止め（最大 5 段）、報告するのは最後の段。Oakes の SE は最後の段の固定節点の目的関数を
-      微分するので、適応の過程は微分しない（§12.6 の懸念への答え）。
-    - **E ステップと M ステップ。** 共通節点の表 $\bar n_q$、$\bar r_{jkq}$ はなくなる。項目の M ステップは項目ごとのまま
-      で、完全データの対数尤度の期待値 $\sum_p n_p\sum_q w^{\text{post}}_{pq}\log P_j(y_{pj}\mid\boldsymbol\theta_{pq})$ を
-      表ではなく（パターン、節点）の組で足す。E ステップと M ステップの評価 1 回あたり $O(N_{\text{patterns}}JKQ)$、
-      たとえば $10^4\times50\times4\times500=10^9$。パターンは §26 と同じく固定サイズのブロックで処理し、メモリは
-      ブロックの大きさで抑える。潜在の M ステップ（相関が自由な確認的モデル）も同じ重み付きモーメントを使う。
-    - **診断。** 各パターンの有効標本サイズ $(\sum_q w_{pq})^2/\sum_q w_{pq}^2$ を保持し、最小値が小さければ警告する
-      （重要度比の裾が重い恐れがある）。
-    - **範囲。** 正規潜在分布、単一群、探索的モデルと確認的モデル（`with_factors`。下の厳密な分解の確認に使う）、
-      $D\ge2$（$D\le5$ で固定格子と比べられるように）。それより上を確かめるまでは $D=10$ まで。パターンごとの機能
-      （EAP / MAP 採点、Oakes の SE、回転、負荷量）は適応節点で動く。母集団レベルの機能（$M_2$、情報量、項目適合度）の
-      どれを $D\ge6$ で動かすかは機能ごとに決め、残りは `SpecificationError`。
-    - **実装前の検討。** $Q$ と $D$ に対する精度、節点列（Halton は高次元で劣化する。候補は固定シードのスクランブル
-      Halton か Sobol で、推定は決定的なままにする）、§31.4 の分散有限の条件のために提案共分散を膨らませる必要が
-      あるか、段の数。コードは §12.6 と同じく `benchmarks/` に置く。
-    - **照合（V73）。** $D\ge6$ には厳密な参照値がないので、(a) 厳密な分解: 無相関の因子を持つ独立クラスターの
-      確認的モデル（$D=6$〜$8$）を、1 次元の個別の推定と比べる（尤度が分解する）。(b) $D=3$〜$5$ を直積格子と V60 の
-      細かい格子と比べる。(c) $D=6$〜$8$ の探索的モデルを mirt `method = "MHRM"` と、回転で変わらない量（対数尤度、
-      $\mathbf A\mathbf A^\top$、列をそろえた回転後の負荷量）で比べ、許容誤差は MH-RM のモンテカルロ誤差から決める。
-      (d) シミュレーションでの母数の回復。
-    - **MH-RM** は予定しない。検討で適応型 QMC が必要な精度に届かないとわかったときにだけ考え直す。
+    - **節点**（`flexpyirt._adaptive`）。`Quadrature.adaptive_qmc(n_points=2048, *, sequence="sobol", max_stages=5,
+      stage_tol=1e-2, proposal_scale=1.2)` はパターン $p$ ごとに節点
+      $\boldsymbol\theta_{pq}=\hat{\boldsymbol\mu}_p+s\hat{\mathbf L}_p\mathbf z_q$ を置く。$\mathbf z_q=\Phi^{-1}(\mathbf u_q)$ は
+      スクランブルした Sobol 点（scipy、シード固定なので推定は決定的）、$s$ は尺度。重要度重みは
+      $$\log w_{pq}=-\log Q+\tfrac D2\log2\pi+\tfrac12\lVert\mathbf z_q\rVert^2+\log|s\hat{\mathbf
+      L}_p|+\log\phi(\boldsymbol\theta_{pq};\boldsymbol\mu,\Sigma)$$
+      で正。$\tilde L_p=\sum_q w_{pq}L_p(\boldsymbol\theta_{pq})$ が $p$ の周辺尤度の推定値（Schilling & Bock, 2005。
+      Gauss–Hermite の直積の代わりに QMC 点を使う）。$\tfrac D2\log2\pi$ の項は §31 の正規化した重みでは消えるが、
+      ここでは消えない。
+    - **中心（決定、変更）。** 各段で、すべてのパターンを現在のパラメタのもとでの MAP 推定値と負のヘッセ行列の逆行列
+      （Laplace）に置く（パターンごとの Newton 法、`lax.map`）。当初は重要度標本による事後モーメントに置き直す予定
+      だったが、検討（下）でそのほうが悪かった。点が少ないと共分散が小さく偏り、提案分布が狭くなる。$s=1.2$ は
+      提案分布を広げる。広げないと、裾がロジスティックの事後分布より軽い。
+    - **段と最大化（決定、変更）。** §31.4 と同じく（mirt の `QMCEM` とは違い）段の中では節点を固定するので、各段は
+      固定した滑らかな離散化尤度を最大化する。EM ではなく、JAX の勾配による L-BFGS（scipy）で最大化する。共通の
+      節点がないと項目ごとの M ステップは尤度の計算およそ 20 回分かかり（6 因子・24 項目・$N=1500$・256 点で計測:
+      EM 1 反復 1.7 秒、尤度 1 回 0.08 秒）、EM は数百反復を要する。パターンのブロックは `jax.checkpoint` し、
+      逆モード微分のメモリを 1 ブロック分にする。段のあいだの対数尤度の変化が `stage_tol` を下回ったら止め（最大
+      `max_stages`、超えたら `ConvergenceWarning`）、最後の段をヘッセ行列による Newton 法で、ステップのどの座標も
+      `BAEM.tol` を下回るまで仕上げる。
+    - **標準誤差。** 最後の段の離散化対数尤度の負のヘッセ行列の逆行列（観測情報量。最大点では、この固定節点に対する
+      Oakes の恒等式と同じ）。列ごと（勾配の JVP）に計算する。`jax.hessian` はすべての接ベクトルを一度に流すため
+      メモリが足りなくなった（1024 点で 43 GB）。適応の過程は微分しない（§12.6 の懸念）。
+    - **診断。** パターンの有効点数 $(\sum_q w_{pq})^2/\sum_q w_{pq}^2$ の最小値が $Q$ の 5% を下回ると警告する。
+    - **範囲（実装済み）。** 単一群。自由パラメタのない潜在分布（探索的モデル、または相関を固定した確認的モデル。
+      相関が自由だと潜在の M ステップが要るので対象外）。事前分布、項目間で共有するパラメタ、ウェイト・クラスター、
+      複数の初期値は不可。`se` は `"oakes"`、`"hessian"`（ここでは同じ行列）か `None`。$D=2,\dots,9$（潜在の相関の名前
+      `cor_ij` が因子ごとに 1 桁なので、`with_factors()` と `with_exploratory_factors()` は 9 因子まで受け付け、
+      `Quadrature.qmc()` は 5 因子のまま）。得点は EAP のみ（採点するパターンごとに適応節点を置く）。全パターン共通の
+      節点が要る機能は `Quadrature.grid()` を通して `SpecificationError`。負荷量・回転・回転後の SE は動く（パラメタと
+      共分散だけを使うため）。JSON は求積を保存する（スキーマ 15）。
+    - **検討**（`benchmarks/adaptive_qmc_study.py`、2026-12-01）。生成パラメタでの対数尤度の、32,768 点に対する誤差
+      （2PL、因子あたり 4 項目、$N=1500$）:
+      | $D$ | 規則 | 256 | 512 | 1024 | 2048 |
+      |---|---|---|---|---|---|
+      | 2 | Sobol、$s=1.2$ | $-0.01$ | $+0.07$ | $-0.05$ | $+0.03$ |
+      | 2 | Halton、$s=1.2$ | $-1.8$ | $-2.2$ | $-0.01$ | $+0.08$ |
+      | 6 | Sobol、$s=1.2$、Laplace の中心 | $-0.8$ | $-3.3$ | $-1.3$ | $-0.6$ |
+      | 6 | Sobol、$s=1.2$、モーメントで 2 回置き直し | $-6.4$ | $-7.6$ | $-2.4$ | $-0.7$ |
+      | 6 | Sobol、$s=1.5$、Laplace の中心 | $+14.4$ | $-9.1$ | $-2.7$ | $-1.3$ |
+      尺度 1.0 はより悪い（重い裾を取りこぼす。6 因子・256 点で $-20$）。6 因子では次の 3 つも改善しなかった:
+      対称点（$\mathbf z$ と $-\mathbf z$）、多変量 $t$ の提案分布（$\nu=4,8,16$）、次元あたり 2〜4 点の適応
+      Gauss–Hermite の直積（729 点で $-46$、4,096 点で $-2.4$）。推定（下の V73a）: 512 点では 6 因子の推定値が最大
+      0.07 ずれ、段が落ち着かなかった。2048 点では $8.9\times10^{-3}$（6 分）なので、これを既定にした。因子あたり
+      4 項目の事後分布は広く歪んでいるので、当初の見込み（数百点）より多くの点が要る。
+    - **照合（V73）。** (a) 厳密な分解: 4 項目ずつの無相関な 6 因子の確認的モデルを、1 次元の個別の推定 6 つ
+      （Gauss–Hermite 61 点）と比べる。推定値 $8.9\times10^{-3}$ 以内、SE 1.1% 以内、対数尤度 $-1.09$
+      （`tests/test_adaptive_qmc.py`）。(b) 2 因子の探索的モデルを Gauss–Hermite 41 点の直積と比べる（対数尤度、切片、
+      oblimin 負荷量、EAP）。(c) 6 因子の探索的 2PL を、3 つのシードでの mirt `method = "MHRM"` と回転によらない量で
+      比べる。(d) 母数の回復は、データをシミュレーションした (a) で兼ねる。
+    - **MH-RM** は予定しない。
 
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.

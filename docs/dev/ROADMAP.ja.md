@@ -175,21 +175,26 @@
   （デルタ法の SE）。V61 で mirt `pirt()` と照合。照合が夜間 CI で通ったらチェックを付ける。
 
 ## 探索的 MIRT と回転（DESIGN §41）
-予定。この順に進め、各項目は照合が夜間の CI で通ったらチェックを付ける。
-- [ ] 探索的モデルの指定: `Model.with_exploratory_factors(n_factors, *, anchors=None)`（mirt と同じ階段形の識別、
-  潜在分布は $N(\mathbf 0,\mathbf I)$）。初期値はポリコリック相関と ULS の EFA から。項目は 2PL / GRM / GPCM。
-- [ ] 直積格子での $D=2,3$ の回転前の探索的推定。V70 で mirt `mirt(data, D)` と照合（推定値、対数尤度、Oakes の SE）。
-- [ ] JAX による解析的回転: `flexpyirt.rotate()`（GPA。varimax、quartimax、oblimin / quartimin、geomin、promax、
-  部分指定を含む target。ランダム始点）。V71 で固定した負荷量行列について GPArotation、`stats::varimax` /
-  `stats::promax`、statsmodels と照合。
+2026-12-01 に実装。各項目は照合が夜間の CI で通ったらチェックを付ける。
+- [ ] 探索的モデルの指定: `Model.with_exploratory_factors(n_factors, *, anchors=None)`（mirt と同じく最後の項目を
+  アンカーにする階段形の識別、潜在分布は $N(\mathbf 0,\mathbf I)$）。初期値はポリコリック相関と ULS の EFA から。
+  項目は 2PL / GRM / GPCM。傾きの列和が正になるよう鏡映し、弱いアンカーには警告。JSON スキーマ 15。
+- [ ] 直積格子での $D=2,3$ の回転前の探索的推定。V70 で mirt `mirt(data, D)` と照合（推定値、対数尤度、Oakes の SE、
+  EAP）。
+- [ ] JAX による解析的回転: `flexpyirt.rotate()`（GPA と Newton 法による仕上げ。varimax、quartimax、oblimin /
+  quartimin、geomin、promax、部分指定を含む target。ランダム始点）。V71a で固定した負荷量行列について GPArotation と
+  照合。
 - [ ] 回転した結果: `FitResult.loadings(rotation=)`、`FitResult.rotate()`（回転後の同値なモデル。得点やほかの
-  メソッドに使う）、`summary(rotation=)`。V71 の mirt 部分（`summary(rotate = )`、`coef(rotate = )`、
-  `fscores(rotate = )`）。
-- [ ] 1 段の QMC による $D=4,5$（潜在分布が固定なので 1 段目は不要）。V70 の 4 因子のケースを細かい格子での mirt の
+  メソッドに使う）、`summary(rotation=)`。V71b で mirt の `summary(rotate = )`、`coef(rotate = )`、
+  `fscores(rotate = )` と照合。
+- [ ] 1 段の QMC による $D=4,5$（潜在分布が固定なので 1 段目は不要）。V70 の 4 因子のケースを $11^4$ 格子での mirt の
   EM と照合。
-- [ ] 回転後の負荷量・因子間相関・傾きの標準誤差（陰関数微分とデルタ法）。V72 で R の数値的なデルタ法と照合。
-- [ ] 6 因子以上の適応型 QMC: 精度・節点列・段階の検討（コードは `benchmarks/`）のあと、$D=10$ までの探索的・確認的な
-  正規モデルに `Quadrature.adaptive_qmc()`。V73（厳密な分解、$D\le5$ の固定格子、mirt の MH-RM、母数の回復）。
+- [ ] 回転後の負荷量・因子間相関・傾きの標準誤差（陰関数微分とデルタ法）。V72 で R の数値的なデルタ法と照合。回転
+  全体の差分との単体テスト。
+- [ ] 6〜9 因子の適応型 QMC（`Quadrature.adaptive_qmc()`。Laplace で中心を置いたパターンごとの Sobol 点、段ごとに
+  L-BFGS。検討は `benchmarks/adaptive_qmc_study.py`）。V73: 6 因子の厳密な分解、2 因子の Gauss–Hermite との照合、
+  6 因子の探索的モデルの mirt MH-RM との照合。
+- [ ] `compare_fits()` は、因子数の違う探索的モデルの尤度比検定が $\chi^2$ に従わないことを警告する（§41.8）。
 
 ## 継続的な作業
 - [ ] GitHub 上の最新の R mirt で照合し、参照値を定期的に確認する（#74）。

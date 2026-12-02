@@ -23,6 +23,7 @@ Apart from the first one or two, arguments of public functions are keyword-only 
 - Fitting: [`fit`](#fit), [`FitResult`](#fitresult)
 - DIF: [`dif_screen`](#dif_screen), [`DIFScreenResult`](#difscreenresult), [`dif_effect_sizes`](#dif_effect_sizes) (and [`FitResult.dif`](#fitresultdif))
 - Scale linking: [`link`](#link), [`LinkResult`](#linkresult), [`screen_common_items`](#screen_common_items), [`CommonItemScreeningResult`](#commonitemscreeningresult), [`stack_screening_tables`](#stack_screening_tables)
+- Exploratory factor analysis: [`Model.with_exploratory_factors`](#modelwith_exploratory_factors), [`FitResult.loadings`](#fitresultloadings), [`FitResult.rotate`](#fitresultrotate), [`Loadings`](#loadings), [`rotate`](#rotate), [`Rotation`](#rotation)
 - Correlations (flexpyctt): [`polychoric`](#polychoric), [`PolychoricResult`](#polychoricresult)
 - Number of dimensions (flexpyctt, except `model_parallel_analysis` and `dimensionality`): [`parallel_analysis`](#parallel_analysis), [`velicer_map`](#velicer_map), [`empirical_kaiser`](#empirical_kaiser), [`efa`](#efa), [`hull`](#hull), [`comparison_data`](#comparison_data), [`model_parallel_analysis`](#model_parallel_analysis), [`detect`](#detect), [`exploratory_detect`](#exploratory_detect), [`dimtest`](#dimtest), [`dimensionality`](#dimensionality) and their results
 - Classical item analysis (flexpyctt): [`score_responses`](#score_responses), [`item_analysis`](#item_analysis), [`coefficient_alpha`](#coefficient_alpha), [`coefficient_omega`](#coefficient_omega), [`distractor_analysis`](#distractor_analysis) and their results
@@ -1489,6 +1490,73 @@ Stack the `table`s of several administrations screened against one base form, fr
 `{administration: CommonItemScreeningResult}`, with `administration` first and the final
 constants `A`, `B` after `model`. Raises `SpecificationError` for an empty mapping or a value that
 is not a screening result.
+
+## Exploratory factor analysis and rotation
+
+Exploratory multidimensional models are fitted with [`Model.with_exploratory_factors`](#modelwith_exploratory_factors)
+and [`fit`](#fit); their loadings are rotated afterwards.
+
+#### `Model.with_exploratory_factors`
+
+```text
+model.with_exploratory_factors(n_factors, *, anchors=None) -> Model
+```
+
+Every item loads on every factor (`F1`…`FD`, 2 to 9 factors) and the latent distribution is
+$N(\mathbf 0,\mathbf I)$. The rotation is identified by fixing $D(D-1)/2$ slopes at 0 in
+echelon form: anchor $i$ has $a_{im}=0$ for $m>i$. The default anchors are the last item, then
+the one before it, and so on (mirt's `mirt(data, D)`); `anchors` names other items. Items are
+`TwoPL`, `GRM` or `GPCM`. Starting values come from polychoric correlations and an unrotated EFA.
+After the fit, each factor is reflected so that its slopes sum to a positive number. Two or three
+factors use product grids, four or five `Quadrature.qmc()`, six to nine
+`Quadrature.adaptive_qmc()` (per-pattern quasi-Monte Carlo points; EAP scoring only).
+
+#### `FitResult.loadings`
+
+```text
+result.loadings(*, rotation="oblimin", se=False, **options) -> Loadings
+```
+
+Standardized loadings $\boldsymbol\lambda_j=(\mathbf a_j/1.702)/\sqrt{1+\lVert\mathbf a_j/1.702\rVert^2}$
+of an exploratory fit, rotated by [`rotate`](#rotate) (`rotation="none"` for the unrotated
+ones; mirt `summary(fit, rotate = )`). `se=True` adds delta-method standard errors of the pattern
+loadings and factor correlations. `options` are passed to `rotate`.
+
+#### `FitResult.rotate`
+
+```text
+result.rotate(rotation="oblimin", *, se=True, **options) -> FitResult
+```
+
+The same model with rotated slopes $\mathbf A^*$ and factor correlations $\boldsymbol\Phi$
+(fixed in its table, with delta-method SEs); scores and the other methods then refer to the rotated
+factors (mirt `coef(fit, rotate = )`, `fscores(fit, rotate = )`). `bootstrap()`, `profile_ci()`,
+`lagrange()` and `to_json()` raise on it.
+
+### `Loadings`
+
+Fields `pattern`, `structure`, `phi`, `communality`, `ss_loadings`, `rotation` (a `Rotation`, or
+`None`), `pattern_se` and `phi_se` (with `se=True`).
+
+### `rotate`
+
+```text
+rotate(loadings, *, method="oblimin", oblique=None, gamma=0.0, delta=0.01, kappa=4.0,
+       target=None, normalize=False, n_starts=1, key=None, tol=1e-8, max_iter=10_000) -> Rotation
+```
+
+Rotates any loading matrix (items × factors) by gradient projection with the criteria of
+GPArotation: `"varimax"`, `"quartimax"` (orthogonal), `"oblimin"` (`gamma`), `"quartimin"`,
+`"geomin"` (`delta`; oblique by default, `oblique=False` for orthogonal), `"target"` (NaN entries
+of `target` are unspecified) and `"promax"` (`kappa`). `normalize=True` applies Kaiser row
+normalization. With `n_starts > 1`, random orthogonal starts from `key` are tried and the lowest
+criterion is kept. Each column is reflected so that its largest absolute loading is positive.
+
+### `Rotation`
+
+Fields `loadings`, `phi`, `rotation_matrix` ($\boldsymbol\Lambda^*=\boldsymbol\Lambda\mathbf T$
+orthogonal, $\boldsymbol\Lambda\mathbf T^{-\top}$ oblique), `method`, `oblique`, `criterion`,
+`converged`, `n_iter`, `n_local_minima`, and the property `structure`.
 
 ## Correlations
 

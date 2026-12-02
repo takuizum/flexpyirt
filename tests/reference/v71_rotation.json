@@ -3,6 +3,8 @@
     "case": "v71_rotation",
     "description": "V71a: analytic rotations of fixed loading matrices against GPArotation",
     "r_version": "R version 4.6.2 (2026-10-29)",
+    "mirt_version": "1.48.5",
+    "mirt_sha": "2b342bb17e773d8d97f1ffd0a8144244901dfbff",
     "gparotation_version": "2026.8.2",
     "eps": 1e-10,
     "converged": true
