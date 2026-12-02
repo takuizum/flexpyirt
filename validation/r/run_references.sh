@@ -25,6 +25,7 @@ STAGE1=(
   v65_wald_plci
   v66_lagrange
   v74_mhrm v75_exploratory v76_rotation v78_mhrm
+  v91_weighted_bootstrap
 )
 # Inputs: m4_scoring (v4, v9, v11), m4_mirt_map / m4_mirt_mlwle / m6_fit_multidim (v14_mirt2d),
 # m5_dif / m5_itemfit_multigroup (v4), m5_itemfit (v3, v5, v8, v11), m5_m2 (v1, v2, v11),
