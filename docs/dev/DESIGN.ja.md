@@ -3717,6 +3717,40 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
       リンクとその逆の連鎖は共分散 0 の恒等変換になる（`tests/test_link_multidim_chain.py`）。
     - **残り**（#206）: $D>1$ の `link_multiple()` と、多次元の `irt_equate()` / `scale_table(..., link=)`（合計得点の分布を
       $D$ 次元の格子で求める必要がある）。`irt_equate()` と `scale_table()` は今も多次元の推定結果を拒む。
+16. **多次元のフォームの同時リンキング**（#206、段階 2。`link_multiple(..., transformation="diagonal")`）。基準以外の
+    各フォームに §19 のいずれかの族の $\boldsymbol\theta_{\text{base}}=\mathbf A_t\boldsymbol\theta_t+\boldsymbol\beta_t$ を
+    与える（$\mathbf A_{\text{base}}=\mathbf I$、$\boldsymbol\beta_{\text{base}}=\mathbf 0$）。パラメタは各フォームの
+    `unpack_transformation` の $c_t$ をつないだもの。
+    - **参照実装の調査。** 多次元の同時リンキングの R 実装は見つからなかった: equateMultiple と sirt の
+      `linking.haberman()` は 1 次元。plink の多次元の方法（Oshima, Davey & Lee; Li & Lissitz; Min）は群を 2 つずつリンクして
+      基準群へ連鎖する（"chain link all of the tests together"）。これは 2 つずつの `link()` の `link_chain()` で、全フォーム
+      についての 1 つの目的関数ではない。
+    - **合成パラメタ。** Battauz（2017）の $a_{jt}/A_t$ と $A_tb_{jt}+B_t$ の平均には、困難度の多次元版が要る。傾きは基準
+      尺度で平均する: $\mathbf a_j^*=\operatorname{mean}_t\mathbf A_t^{-\top}\mathbf a_{jt}$。位置は、フォーム $t$ の尺度で
+      超平面 $\mathbf a_{jt}^\top\boldsymbol\theta+d_{jt}=0$ の原点にいちばん近い点
+      $\mathbf p_{jt}=-d_{jt}\mathbf a_{jt}/\|\mathbf a_{jt}\|^2$（Reckase の多次元困難度の点）を基準尺度に移し
+      $\mathbf q_{jt}=\mathbf A_t\mathbf p_{jt}+\boldsymbol\beta_t$（アフィン写像なので、点は項目の変換後の超平面上にある）、
+      平均する: $\mathbf q_j^*=\operatorname{mean}_t\mathbf q_{jt}$、$d_j^*=-\mathbf a_j^{*\top}\mathbf q_j^*$。フォーム $t$ の
+      尺度に戻した合成項目は、傾き $\mathbf A_t^\top\mathbf a_j^*$、切片 $d_j^*+\mathbf a_j^{*\top}\boldsymbol\beta_t$、漸近線は
+      そのフォーム自身のもの。$D=1$ では $p=b$ で、Battauz の $a^*$、$b^*$ そのものなので、目的関数は 1 次元のものに帰着
+      する。フォームの項目が変換を除いて一致すれば、$\mathbf q_{jt}$ はすべて 1 つの超平面上にあり、合成項目はその項目に
+      なる（目的関数 0）。共通項目は 1 次元と同じく 2 値（$D$ 個の傾きを持つ 2PL、3PL、4PL）。
+    - **目的関数と解法。** 項目 12 の Haebara と Stocking–Lord の和を、各フォームの $(Q,D)$ 格子（既定は推定した潜在分布、
+      または全フォームに使う形 $(Q,D)$ の `nodes=`）でとり、`newton_minimize` で最小化する。初期値: 交互最小二乗
+      $\boldsymbol\alpha_j=\operatorname{mean}_t\mathbf A_t^{-\top}\mathbf a_{jt}$、
+      $\mathbf A_t^\top=\arg\min\sum_j\|\mathbf a_{jt}-\mathbf A_t^\top\boldsymbol\alpha_j\|^2$（族への射影: 対角部分、または
+      極分解の直交因子と特異値の平均）、続けて切片の最小二乗で $\boldsymbol\beta_t$。積率の方法（`"mean_mean"`、
+      `"mean_geometric_mean"`）はここでは多次元版がないので、$D>1$ では拒む。
+    - **結果。** `links[t]` は多次元の `LinkResult` で、その `_sensitivity` は全フォームのパラメタについての $\kappa_t$ の
+      行を持つ。したがって `between()`、`inverse()`、`link_chain()`（項目 15）はそのまま動く。`vcov` は基準以外のフォームの
+      $\kappa_t$ を（入力順に）並べたものの共分散。`constants` の列は `form`、`constant`（`A[i,j]`、`B[i]`）、`estimate`、`se`。
+    - **照合の方針**（参照実装なし）: (a) $D=1$ への帰着: 一般の $D$ で書いた多次元の目的関数を V70 のフォームで $D=1$ と
+      して評価すると、1 次元の目的関数とその勾配に丸め誤差まで一致し、その解が V70 の equateMultiple の係数を再現する。
+      (b) 正確な復元: 既知の変換で作った誤差のない 2・3 因子のフォーム（3 つの族、共通項目は循環）から、目的関数 0 で
+      変換を $10^{-8}$ まで復元する。(c) 基準の不変性: 目的関数は基準の取り替えについて同変なので、`between(s, t)` は
+      どの基準でも一致しなければならない（1 次元の方法も同じ性質を持つ）。(d) デルタ法の SE が、全体（推定結果 →
+      `link_multiple()`）の中心差分による共分散と相対 $10^{-4}$ で一致する。偏りと被覆率のシミュレーションは入れない:
+      (a)〜(d) で式と微分を確かめ、推定量の統計的性質は、帰着先の公刊された 1 次元の方法のものである。
 
 ## 36. パラメトリック・ノンパラメトリックなブートストラップ（#181）
 
