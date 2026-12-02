@@ -297,8 +297,18 @@ class Model:
         return (*latent_param_names(self.n_factors), *self.regression_parameter_names())
 
     def regression_parameter_names(self) -> tuple[str, ...]:
-        """Return the latent-regression coefficient names ``beta_<covariate>`` (DESIGN.md §34)."""
-        return tuple(f"beta_{name}" for name in self.latent_regression)
+        r"""Return the latent-regression coefficient names (DESIGN.md §34).
+
+        ``beta_<covariate>`` for one factor; ``beta_<covariate>_<m>`` for factor ``m`` of a
+        multidimensional model, factor by factor (the rows of :math:`B^\top`, §34.12).
+        """
+        if self.factors is None:
+            return tuple(f"beta_{name}" for name in self.latent_regression)
+        return tuple(
+            f"beta_{name}_{m}"
+            for m in range(1, self.n_factors + 1)
+            for name in self.latent_regression
+        )
 
     def item_kernel(self, item_model: ItemModel) -> ItemKernel:
         """Return ``item_model``'s kernel adapted to this model's dimensionality."""
@@ -1039,7 +1049,16 @@ class Model:
         ``-1`` for a fresh one, on that group's ``beta_<name>`` rows) and passing it as
         ``fit(..., table=)``. DESIGN.md §34.11.
 
-        Supported for unidimensional models with a ``Normal`` latent distribution (in every group).
+        With 2 or 3 confirmatory factors (:meth:`with_factors`),
+        :math:`\boldsymbol\theta_i\sim N(\boldsymbol\mu+B^\top\mathbf x_i,\ \Sigma)`: the
+        ``mean_m`` rows are the intercepts, ``var_m`` and ``cor_ij`` the residual covariance
+        :math:`\Sigma`, and each covariate adds one row ``beta_<name>_<m>`` per factor ``m``. Fix a
+        row at 0 in the parameter table to leave a covariate out of a factor's regression
+        (mirt's per-factor ``formula`` list). DESIGN.md §34.12.
+
+        Supported for unidimensional models and confirmatory models with 2 or 3 factors (not
+        bifactor, two-tier or exploratory), with a ``Normal`` latent distribution in every group
+        and a product quadrature grid (not ``Quadrature.qmc()`` or ``adaptive_qmc()``).
 
         Parameters
         ----------
@@ -1064,9 +1083,13 @@ class Model:
                     f"Latent regression needs a Normal latent distribution in every group, not "
                     f"{other} (DESIGN.md §34)."
                 )
-        if self.factors is not None:
+        if self.factors is not None and (
+            self.is_reduced or self.exploratory or not 2 <= self.n_factors <= 3
+        ):
             raise SpecificationError(
-                "Latent regression is only supported for unidimensional models (DESIGN.md §34)."
+                "Latent regression is supported for unidimensional models and confirmatory "
+                "models with 2 or 3 factors (not bifactor, two-tier or exploratory models; "
+                "DESIGN.md §34.12)."
             )
         if self.latent is not None and not isinstance(self.latent, Normal):
             raise SpecificationError(
@@ -1085,6 +1108,15 @@ class Model:
             raise SpecificationError(
                 f"{what} is not available for models with testlet copulas (with_copula()) yet: "
                 "it assumes local independence (DESIGN.md §40.6)."
+            )
+
+    def require_unidimensional_copulas(self, what: str) -> None:
+        """Raise for a multidimensional model with testlet copulas (DESIGN.md §40.6)."""
+        if self.copulas and self.is_multidimensional:
+            raise SpecificationError(
+                f"{what} is not available for multidimensional models with testlet copulas "
+                "(with_copula() with with_factors(), with_bifactor() or with_two_tier()) yet "
+                "(DESIGN.md §40.6)."
             )
 
     def copula_parameter_names(self) -> tuple[str, ...]:
@@ -1112,9 +1144,20 @@ class Model:
         parameter table. sirt's ``rasch.copula2(itemcluster = , copula.type = )`` fits the same
         model for binary items.
 
-        Supported for unidimensional models with ``Normal`` latent distributions, with one or
-        several groups. Each group has its own ``delta_<testlet>`` row; give the rows of two
-        groups the same ``free_id`` in the parameter table to make the dependence equal.
+        Each group has its own ``delta_<testlet>`` row; give the rows of two groups, or of two
+        testlets, the same ``free_id`` in the parameter table to make the dependence equal.
+
+        Can be combined with every latent distribution, with several groups, with
+        :meth:`equal_across_items` (also across testlets, and between testlet items and other
+        items) and with multidimensional models, where the copula is conditional on the whole
+        vector :math:`\boldsymbol\theta`. With :meth:`with_bifactor` or :meth:`with_two_tier`
+        the items of a testlet may load on at most one specific factor between them: the
+        dimension reduction needs the likelihood given the primary factors to be a product over
+        the specific factors, which a testlet across two of them breaks (:meth:`with_factors`
+        has no such restriction). A specific factor and a copula on the same items compete for
+        the same residual dependence, so the dependence parameter of a testlet that covers most
+        of a specific factor is poorly determined. Not supported: latent regression, item
+        designs and exploratory models.
 
         Parameters
         ----------
@@ -1130,7 +1173,8 @@ class Model:
         SpecificationError
             If the model already has testlets, a name is empty or duplicated, a testlet has
             fewer than two items, unknown or repeated items, a nominal item with more than two
-            categories or too many joint response cells, an item is in two testlets, or the model
+            categories or too many joint response cells, an item is in two testlets, a testlet
+            has items on two specific factors of a bifactor or two-tier model, or the model
             structure is not supported.
         IdentificationError
             If one testlet holds every item.
@@ -1214,24 +1258,29 @@ class Model:
                     f"Testlet {name!r} has {n_cells} joint response cells; the limit is "
                     f"{MAX_CELLS} (DESIGN.md §40.4)."
                 )
+            if self.is_reduced:
+                assert self.factors is not None
+                specific = [
+                    factor
+                    for factor, assigned in self.factors[self.n_primary :]
+                    if set(assigned) & set(members)
+                ]
+                if len(specific) > 1:
+                    raise SpecificationError(
+                        f"Testlet {name!r} has items on the specific factors {specific}: with "
+                        "a bifactor or two-tier dimension reduction a testlet must lie within "
+                        "one specific factor (its joint probability would not factor over the "
+                        "specific factors; DESIGN.md §40.3). Use with_factors() for such a "
+                        "model."
+                    )
             if len(members) == len(self.items):
                 raise IdentificationError(
                     f"Testlet {name!r} holds every item: residual dependence and the latent "
                     "trait cannot be separated (DESIGN.md §40.5)."
                 )
         unsupported = [
-            (self.factors is not None, "with_factors(), with_bifactor() and with_two_tier()"),
-            (
-                (self.latent is not None and not isinstance(self.latent, Normal))
-                or any(not isinstance(dist, Normal) for _, dist in self.groups or ()),
-                "latent distributions other than Normal",
-            ),
             (self.has_latent_regression, "latent regression"),
             (self.has_item_design, "item designs"),
-            (
-                any(set(items) & set(owner) for items, _ in self.equal_items),
-                "equal_across_items() that includes a testlet item",
-            ),
         ]
         for present, what in unsupported:
             if present:

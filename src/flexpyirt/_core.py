@@ -213,13 +213,19 @@ class CoupledBlock:
     slot_lower, slot_upper : (S,) float
         Bounds of each slot (intersected with the prior's support).
     members : tuple[CoupledMember, ...]
-        One entry per family with items in the component.
+        One entry per family with items in the component; the items of testlets are not listed
+        here.
+    testlets : tuple of int
+        Static indices into ``CompiledProblem.copulas`` of the testlets in the component: those
+        sharing a ``free_id`` with another testlet or with an item outside them (DESIGN.md
+        §40.5). Their items' free parameters and dependence parameters are slots of ``u_c``.
     """
 
     slot_free_index: Array
     slot_lower: Array
     slot_upper: Array
     members: tuple[CoupledMember, ...]
+    testlets: tuple[int, ...] = field(default=(), metadata={"static": True})
 
 
 @jax.tree_util.register_dataclass
@@ -288,19 +294,19 @@ class CopulaBlock:
     delta_free_index : (G,) int
         Index into ``eta`` of each group's dependence parameter, or ``-1`` if fixed.
     slot_free_index : (S,) int
-        Index into ``eta`` of each slot of the testlet's vector ``u_c``: the free parameters of
-        its items in every group, then the free dependence parameters. Parameters equal across
-        groups share a slot.
+        Index into ``eta`` of each slot of the testlet's vector ``u_c``: the distinct free
+        parameters of its items in every group, then the free dependence parameters.
+        Parameters equal across groups or across the testlet's items share a slot.
     slot_lower, slot_upper : (S,) float
         Bounds of each slot.
-    member_local_index : tuple of (G, P_f) int
-        Per item, the slot of each of its parameters in ``u_c``, or ``-1`` if fixed.
-    delta_local_index : (G,) int
-        Slot of each group's dependence parameter in ``u_c``, or ``-1`` if fixed.
     member_family, member_position : tuple of int
         Static family of each item and its position within the family.
     copula : Copula
         Static copula family.
+    grid_block : int
+        Static block of the bifactor / two-tier reduction whose grid the testlet lives on
+        (DESIGN.md §40.3): the specific factor of its items, or the block of items without a
+        specific factor. 0 without a reduction.
     """
 
     incidence: Array
@@ -312,11 +318,10 @@ class CopulaBlock:
     slot_free_index: Array
     slot_lower: Array
     slot_upper: Array
-    member_local_index: tuple[Array, ...]
-    delta_local_index: Array
     member_family: tuple[int, ...] = field(metadata={"static": True})
     member_position: tuple[int, ...] = field(metadata={"static": True})
     copula: Copula = field(metadata={"static": True})
+    grid_block: int = field(default=0, metadata={"static": True})
 
 
 @jax.tree_util.register_dataclass
@@ -721,34 +726,98 @@ def _latent_log_weights(prob: CompiledProblem, eta: Array) -> Array:
     )
 
 
-def latent_means(prob: CompiledProblem, eta: Array) -> Array:
-    r"""``(P,)`` prior mean of each pattern's latent trait (one factor).
+def _n_factors(prob: CompiledProblem) -> int:
+    """Return the static number of factors of the grid (1 for ``(Q,)`` nodes)."""
+    return 1 if prob.nodes.ndim == 1 else int(prob.nodes.shape[1])
 
-    :math:`\mu_{g(p)}+\mathbf x_p^\top\boldsymbol\beta_{g(p)}` with a latent regression
-    (DESIGN.md §34), else the group mean :math:`\mu_{g(p)}`.
+
+def latent_means(prob: CompiledProblem, eta: Array) -> Array:
+    r"""Prior mean of each pattern's latent trait: ``(P,)`` for one factor, ``(P, D)`` otherwise.
+
+    :math:`\boldsymbol\mu_{g(p)}+B_{g(p)}^\top\mathbf x_p` with a latent regression
+    (DESIGN.md §34, §34.12), else the group mean :math:`\boldsymbol\mu_{g(p)}`. The group's
+    latent vector is ``(mean_1..D, var_1..D, cor_ij..., beta)`` with the ``D * C`` coefficients
+    factor by factor, so ``beta.reshape(D, C)`` is :math:`B^\top`.
     """
     lat = _expand(eta, prob.latent.fixed_values, prob.latent.free_index)[prob.group]
+    n_factors = _n_factors(prob)
+    if n_factors == 1:
+        if prob.covariates is None:
+            out: Array = lat[:, 0]
+            return out
+        return lat[:, 0] + jnp.sum(prob.covariates * lat[:, 2:], axis=1)
+    means = lat[:, :n_factors]
     if prob.covariates is None:
-        out: Array = lat[:, 0]
-        return out
-    return lat[:, 0] + jnp.sum(prob.covariates * lat[:, 2:], axis=1)
+        return means
+    n_cov = prob.latent.n_covariates
+    beta_t = lat[:, -n_factors * n_cov :].reshape(-1, n_factors, n_cov)  # (P, D, C)
+    return means + jnp.einsum("pdc,pc->pd", beta_t, prob.covariates)
+
+
+def pattern_regression_log_weights(
+    nodes: Array, base: Array, lat: Array, x: Array, n_covariates: int
+) -> Array:
+    r"""``(Q,)`` normalized log prior weights of one person under a latent regression (§34).
+
+    ``lat`` is the person's group latent vector ``(mean_1..D, var_1..D, cor_ij..., beta)`` and
+    ``x`` the ``(C,)`` covariates; the coefficients are stored factor by factor (§34.12):
+
+    .. math::
+        \log w_q=\log\mathrm{softmax}_q\big(b_q+\log\phi_D(\boldsymbol\theta_q;\,
+        \boldsymbol\mu+B^\top\mathbf x,\ \Sigma)\big)
+    """
+    n_factors = 1 if nodes.ndim == 1 else int(nodes.shape[1])
+    n_normal = n_factors * (n_factors + 3) // 2
+    beta_t = lat[n_normal : n_normal + n_factors * n_covariates].reshape(n_factors, n_covariates)
+    means = lat[:n_factors] + beta_t @ x
+    return _normal_logw(nodes, base, jnp.concatenate([means, lat[n_factors:n_normal]]))
 
 
 def _regression_log_weights(prob: CompiledProblem, eta: Array) -> Array:
     r"""``(P, Q)`` normalized log prior weights of each pattern under a latent regression (§34).
 
     .. math::
-        \log w_{pq}=\log\mathrm{softmax}_q\big(b_q+\log\phi(\theta_q;\,
-        \mu+\mathbf x_p^\top\boldsymbol\beta,\ \sigma^2)\big)
+        \log w_{pq}=\log\mathrm{softmax}_q\big(b_q+\log\phi_D(\boldsymbol\theta_q;\,
+        \boldsymbol\mu+B^\top\mathbf x_p,\ \Sigma)\big)
 
-    the per-pattern analogue of :func:`_normal_logw` (Mislevy, 1985). Each pattern's prior is
-    normalized on the grid, as each group's is without covariates.
+    the per-pattern analogue of :func:`_normal_logw` (Mislevy, 1985), with :math:`D=1`
+    :math:`\phi(\theta_q;\mu+\mathbf x_p^\top\boldsymbol\beta,\sigma^2)`. Each pattern's
+    prior is normalized on the grid, as each group's is without covariates
+    (:func:`pattern_regression_log_weights`).
     """
+    assert prob.covariates is not None
     lat = _expand(eta, prob.latent.fixed_values, prob.latent.free_index)[prob.group]
-    means = latent_means(prob, eta)
+    n_cov = prob.latent.n_covariates
     out: Array = jax.vmap(
-        lambda m, v: _normal_logw(prob.nodes, prob.node_log_base, jnp.stack([m, v]))
-    )(means, lat[:, 1])
+        lambda row, x: pattern_regression_log_weights(prob.nodes, prob.node_log_base, row, x, n_cov)
+    )(lat, prob.covariates)
+    return out
+
+
+def population_log_weights(prob: CompiledProblem, eta: Array) -> Array:
+    r"""``(G, Q)`` log weights of each group's population distribution on the grid.
+
+    Without covariates, the groups' latent weights (:func:`_latent_log_weights`). Under a latent
+    regression (DESIGN.md §34.14) the population of group :math:`g` is the mixture of its
+    persons' priors over the sample's covariates,
+
+    .. math::
+        \bar w_{gq}=\frac{\sum_{p:\,g(p)=g}c_p\,w_{pq}}{\sum_{p:\,g(p)=g}c_p},
+
+    so that :math:`\sum_i\int f(\theta)\,g_i(\theta)\,d\theta=N_g\sum_qf(\theta_q)\bar w_{gq}`
+    for any :math:`f`: expected tables, marginal moments and summed-score distributions that are
+    linear in the prior are exact sums over the persons (Mislevy, 1985). Differentiable in
+    :math:`\eta`, coefficients included.
+    """
+    if prob.covariates is None:
+        return _latent_log_weights(prob, eta)
+    log_w = _regression_log_weights(prob, eta)  # (P, Q), finite on the grid
+    positive = prob.counts > 0
+    log_c = jnp.where(positive, jnp.log(jnp.where(positive, prob.counts, 1.0)), -jnp.inf)
+    in_group = prob.group[:, None] == jnp.arange(prob.n_groups)[None, :]  # (P, G)
+    log_cg = jnp.where(in_group, log_c[:, None], -jnp.inf)  # (P, G)
+    mixed = jax.scipy.special.logsumexp(log_cg[:, :, None] + log_w[:, None, :], axis=0)
+    out: Array = jax.nn.log_softmax(mixed, axis=1)
     return out
 
 
@@ -809,7 +878,9 @@ def _bifactor_parts(prob: CompiledProblem, eta: Array) -> tuple[Array, Array, Ar
         \lambda_{pg}=\log w^{(0)}_g+\sum_b L^{(b)}_{pg}.
 
     For a two-tier model :math:`g` runs over the :math:`Q_p` nodes of the primary product grid
-    (Cai, 2010; §17.2). Returns ``(lambda (P, Q_p), u (P, B, Q_p, n), L (P, B, Q_p))``.
+    (Cai, 2010; §17.2). A testlet with a copula adds :math:`\log P_c(u_c(p)\mid\theta_g,
+    \theta_t)` to :math:`\ell^{(b)}` of its block (§40.3). Returns
+    ``(lambda (P, Q_p), u (P, B, Q_p, n), L (P, B, Q_p))``.
     """
     red = prob.reduction
     assert red is not None
@@ -818,13 +889,20 @@ def _bifactor_parts(prob: CompiledProblem, eta: Array) -> tuple[Array, Array, Ar
     n_prim = red.primary_nodes.shape[0]
     n_pat = prob.y.shape[0]
     ell = jnp.zeros((n_pat, prob.n_groups, n_blocks, n_prim * n_pts), dtype=prob.nodes.dtype)
-    for f, (oh, logp) in enumerate(zip(_one_hots(prob), _item_log_probs(prob, eta), strict=True)):
+    log_probs = _item_log_probs(prob, eta)
+    for f, (oh, logp) in enumerate(zip(_one_hots(prob), log_probs, strict=True)):
         blk = jax.nn.one_hot(red.family_block[f], n_blocks, dtype=oh.dtype)  # (J_f, B)
         # Mask the small (G, B, J_f, K, Q) table first so the pattern contraction is one matmul
         # per (group, block) without a (P, J_f, B, Q) intermediate.
         masked = jnp.einsum("gjqk,jb->gbjkq", logp, blk)
         ell = ell + jnp.einsum("pjk,gbjkq->pgbq", oh, masked)
     own = jnp.take_along_axis(ell, prob.group[:, None, None, None], axis=1)[:, 0]
+    if prob.copulas:
+        # A testlet lies on the grid of one block (DESIGN.md §40.3): its sub-pattern
+        # log-probabilities join that block's item part.
+        parts = _copula_parts(prob, eta, log_probs)
+        for testlet, part in zip(prob.copulas, parts, strict=True):
+            own = own.at[:, testlet.grid_block, :].add(part[prob.group, testlet.pattern_index])
     log_wg, log_wb = _bifactor_log_weights(prob, eta)
     inner = own.reshape(n_pat, n_blocks, n_prim, n_pts) + log_wb[prob.group][:, :, None, :]
     block_ll = jax.scipy.special.logsumexp(inner, axis=3)  # (P, B, Q_p)
@@ -861,8 +939,11 @@ def full_responses(prob: CompiledProblem) -> Array:
 def _testlet_table(
     prob: CompiledProblem, eta: Array, block: CopulaBlock, theta: Array, g: Array
 ) -> Array:
-    """``(K_1, ..., K_m)`` cell probabilities of one testlet at a scalar ``theta``, group ``g``."""
-    node = jnp.reshape(theta, (1, 1))
+    """``(K_1, ..., K_m)`` cell probabilities of one testlet at one ``theta``, group ``g``.
+
+    ``theta`` is a scalar (one factor) or a ``(D,)`` vector.
+    """
+    node = jnp.reshape(theta, (1, -1))
     members = []
     for f, pos in zip(block.member_family, block.member_position, strict=True):
         fam = prob.families[f]
@@ -875,9 +956,10 @@ def _testlet_table(
 def testlet_pattern_loglik(
     prob: CompiledProblem, eta: Array, theta: Array, p: Array, g: Array
 ) -> Array:
-    r""":math:`\sum_c\log P_c(u_c(p)\mid\theta)` of pattern ``p`` at a scalar ``theta`` (§40.4).
+    r""":math:`\sum_c\log P_c(u_c(p)\mid\theta)` of pattern ``p`` at one ``theta`` (§40.4).
 
-    0 without testlets. Used by the scoring kernels, whose per-item likelihood skips the testlet
+    ``theta`` is a scalar (one factor) or a ``(D,)`` vector. 0 without testlets. Used by the
+    scoring kernels, whose per-item likelihood skips the testlet
     items (they are missing in ``prob.y``).
     """
     total = jnp.zeros((), dtype=prob.nodes.dtype)
@@ -904,7 +986,7 @@ def testlet_information(
     g: Array,
     observed: tuple[Array, ...] | None = None,
 ) -> Array:
-    r"""Fisher information about a scalar ``theta`` in the testlets' joint responses (§40.6).
+    r"""Fisher information about ``theta`` in the testlets' joint responses (§40.6).
 
     For testlet :math:`c` with cell probabilities :math:`\pi_{c\mathbf y}(\theta)`
     (Braeken, Tuerlinckx & De Boeck, 2007),
@@ -916,9 +998,11 @@ def testlet_information(
     the information of one categorical observation; it replaces the sum of the item informations,
     which holds under local independence only. With ``observed`` (per testlet, ``(m,)`` flags)
     the cells are those of the observed items, the others summed out. Returns the sum over the
-    testlets.
+    testlets. For a ``(D,)`` vector ``theta`` the result is the ``(D, D)`` matrix
+    :math:`\sum_{\mathbf y}\pi_{c\mathbf y}\,\nabla\log\pi_{c\mathbf y}\,
+    \nabla\log\pi_{c\mathbf y}^\top`.
     """
-    total = jnp.zeros((), dtype=prob.nodes.dtype)
+    total = jnp.zeros(theta.shape * 2, dtype=prob.nodes.dtype)
     for c, block in enumerate(prob.copulas):
         flags = (
             jnp.ones(len(block.member_family), dtype=jnp.bool_) if observed is None else observed[c]
@@ -929,7 +1013,10 @@ def testlet_information(
 
         table = _testlet_table(prob, eta, block, theta, g)
         slope = jax.jacfwd(log_margin)(theta)
-        total = total + jnp.sum(table * slope * slope)
+        if theta.ndim == 0:
+            total = total + jnp.sum(table * slope * slope)
+        else:
+            total = total + jnp.einsum("...,...m,...n->mn", table, slope, slope)
     return total
 
 
@@ -1145,6 +1232,19 @@ class ExpectedCounts(NamedTuple):
     c: tuple[Array, ...] = ()
 
 
+def _sub_pattern_counts(prob: CompiledProblem, block: CopulaBlock, weighted: Array) -> Array:
+    r"""``(G, U, Q)`` expected counts of a testlet's sub-patterns (DESIGN.md §40.4).
+
+    :math:`\bar r_{gcuq}=\sum_{p\in g}c_ph_{pq}\mathbf 1[u_c(p)=u]` with ``weighted`` the
+    ``(P, Q)`` :math:`c_ph_{pq}` on the testlet's grid.
+    """
+    n_sub = block.incidence.shape[0]
+    out: Array = jax.ops.segment_sum(
+        weighted, prob.group * n_sub + block.pattern_index, num_segments=prob.n_groups * n_sub
+    ).reshape(prob.n_groups, n_sub, -1)
+    return out
+
+
 def _bifactor_posterior(prob: CompiledProblem, eta: Array) -> tuple[Array, Array, Array]:
     r"""Posterior of a bifactor model (DESIGN.md §17.1).
 
@@ -1169,7 +1269,9 @@ def _bifactor_e_step(prob: CompiledProblem, eta: Array) -> tuple[ExpectedCounts,
         q=(g', t)
 
     ``n`` is the primary marginal followed by each block's specific marginal, flattened to
-    ``(G, Q_p + B n)`` (§17.2).
+    ``(G, Q_p + B n)`` (§17.2). The expected counts of a testlet with a copula use the posterior
+    of its block, :math:`\bar r_{gcuq}=\sum_{p\in g}c_ph^{(b(c))}_{pq}\mathbf 1[u_c(p)=u]`
+    (§40.4).
     """
     red = prob.reduction
     assert red is not None
@@ -1191,7 +1293,11 @@ def _bifactor_e_step(prob: CompiledProblem, eta: Array) -> tuple[ExpectedCounts,
     n_specific = jnp.einsum("pa,pbgt->abt", cg, h_block)
     n_bar = jnp.concatenate([n_general, n_specific.reshape(prob.n_groups, -1)], axis=1)
     loglik = jnp.sum(prob.counts * lse)
-    return ExpectedCounts(r_bar, n_bar), loglik, h
+    c_bar = tuple(
+        _sub_pattern_counts(prob, testlet, prob.counts[:, None] * weighted[:, testlet.grid_block])
+        for testlet in prob.copulas
+    )
+    return ExpectedCounts(r_bar, n_bar, c_bar), loglik, h
 
 
 def _e_step_details(prob: CompiledProblem, eta: Array) -> tuple[ExpectedCounts, Array, Array]:
@@ -1219,14 +1325,7 @@ def _e_step_details(prob: CompiledProblem, eta: Array) -> tuple[ExpectedCounts, 
     if prob.covariates is not None:
         # Every pattern has its own prior: keep the per-pattern posterior counts (§34).
         return ExpectedCounts(r_bar, weighted), loglik, h
-    c_bar = tuple(
-        jax.ops.segment_sum(
-            weighted,
-            prob.group * block.incidence.shape[0] + block.pattern_index,
-            num_segments=prob.n_groups * block.incidence.shape[0],
-        ).reshape(prob.n_groups, block.incidence.shape[0], -1)
-        for block in prob.copulas
-    )
+    c_bar = tuple(_sub_pattern_counts(prob, block, weighted) for block in prob.copulas)
     return ExpectedCounts(r_bar, n_bar, c_bar), loglik, h
 
 
@@ -1561,6 +1660,35 @@ def _coupled_masks(prob: CompiledProblem) -> list[Array]:
     return masks
 
 
+def _testlet_nodes(prob: CompiledProblem, block: CopulaBlock) -> Array:
+    """``(Q, D)`` nodes of a testlet: the shared grid, or the grid of its block (§17.1, §40.3)."""
+    if prob.reduction is None:
+        return prob.nodes
+    return prob.reduction.block_nodes[block.grid_block]
+
+
+def _testlet_q(prob: CompiledProblem, eta: Array, block: CopulaBlock, c_bar: Array) -> Array:
+    r"""Return a testlet's part of :math:`Q(\eta\mid\eta')` (DESIGN.md §40.5).
+
+    .. math::
+        Q_c(\eta)=\sum_g\sum_q\sum_u\bar r_{gcuq}\log P_c(u\mid\boldsymbol\theta_q;\eta)
+
+    with ``c_bar`` the ``(G, U, Q)`` expected counts of its sub-patterns (Braeken, Tuerlinckx &
+    De Boeck, 2007, with the EM algorithm of Bock & Aitkin, 1981).
+    """
+    deltas = _expand(eta, block.fixed_delta, block.delta_free_index)  # (G,)
+    nodes = _testlet_nodes(prob, block)
+    total = jnp.zeros((), dtype=nodes.dtype)
+    for g in range(prob.n_groups):
+        members = []
+        for f, pos in zip(block.member_family, block.member_position, strict=True):
+            fam = prob.families[f]
+            xi = _expand(eta, fam.fixed_values[g, pos], fam.free_index[g, pos])
+            members.append(fam.kernel.log_prob(nodes, xi))
+        total = total + jnp.sum(c_bar[g] * _copula_log_probs(block, members, deltas[g]))
+    return total
+
+
 def _m_step_copulas(
     prob: CompiledProblem,
     eta: Array,
@@ -1578,13 +1706,15 @@ def _m_step_copulas(
         Q_c(u_c)=\sum_g\sum_q\sum_u\bar r_{gcuq}\log P_c(u\mid\theta_q;u_c^{(g)})
         +\sum_s\log\pi(u_{cs}),
 
-    the part of :math:`Q(\eta\mid\eta')` that depends on :math:`u_c` (Braeken, Tuerlinckx & De
-    Boeck, 2007, with the EM algorithm of Bock & Aitkin, 1981). Reads ``u_c`` from ``eta`` and
-    writes it into ``new_eta``.
+    the part of :math:`Q(\eta\mid\eta')` that depends on :math:`u_c` (:func:`_testlet_q`).
+    Reads ``u_c`` from ``eta`` and writes it into ``new_eta``. A testlet that shares a parameter
+    with another testlet or with an item outside it is solved with them by
+    :func:`_m_step_coupled` instead.
     """
-    for block, c in zip(prob.copulas, counts.c, strict=True):
+    in_component = {t for block in prob.coupled for t in block.testlets}
+    for index, (block, c) in enumerate(zip(prob.copulas, counts.c, strict=True)):
         fids = block.slot_free_index
-        if fids.shape[0] == 0:  # static: every parameter of the testlet is fixed
+        if index in in_component or fids.shape[0] == 0:  # static
             continue
         kind = prob.priors.kind[fids]
         p1 = prob.priors.param1[fids]
@@ -1594,21 +1724,12 @@ def _m_step_copulas(
             v: Array,
             blk: CopulaBlock = block,
             c_bar: Array = c,
+            slots: Array = fids,
             sk: Array = kind,
             sp1: Array = p1,
             sp2: Array = p2,
         ) -> Array:
-            deltas = _local_to_xi(v, blk.delta_local_index, blk.fixed_delta)  # (G,)
-            q_lik = jnp.zeros((), dtype=v.dtype)
-            for g in range(prob.n_groups):
-                members = []
-                for f, pos, local in zip(
-                    blk.member_family, blk.member_position, blk.member_local_index, strict=True
-                ):
-                    fam = prob.families[f]
-                    xi = _local_to_xi(v, local[g], fam.fixed_values[g, pos])
-                    members.append(fam.kernel.log_prob(prob.nodes, xi))
-                q_lik = q_lik + jnp.sum(c_bar[g] * _copula_log_probs(blk, members, deltas[g]))
+            q_lik = _testlet_q(prob, eta.at[slots].set(v), blk, c_bar)
             return q_lik + jnp.sum(eval_log_prior(v, sk, sp1, sp2))
 
         u_new = newton_ascent(
@@ -1642,7 +1763,10 @@ def _m_step_coupled(
 
     the part of :math:`Q(\eta\mid\eta')` (Bock & Aitkin, 1981; Dempster, Laird & Rubin, 1977)
     that depends on :math:`u_c`, with every prior counted once. Reads ``u_c`` from ``eta`` (the
-    previous iterate) and writes it into ``new_eta``.
+    previous iterate) and writes it into ``new_eta``. A component may hold testlets with a
+    copula (``CoupledBlock.testlets``): their parts :math:`Q_c` of :func:`_testlet_q` are added,
+    so parameters shared between testlets, or between a testlet and other items, get one
+    update from the sum of the contributions (DESIGN.md §40.5).
     """
     for block in prob.coupled:
         fids = block.slot_free_index
@@ -1652,9 +1776,18 @@ def _m_step_coupled(
         p2 = prob.priors.param2[fids]
 
         def coupled_q(
-            v: Array, blk: CoupledBlock = block, sk: Array = kind, sp1: Array = p1, sp2: Array = p2
+            v: Array,
+            blk: CoupledBlock = block,
+            slots: Array = fids,
+            sk: Array = kind,
+            sp1: Array = p1,
+            sp2: Array = p2,
         ) -> Array:
             total = jnp.sum(eval_log_prior(v, sk, sp1, sp2))
+            if blk.testlets:
+                eta_v = eta.at[slots].set(v)
+                for t in blk.testlets:
+                    total = total + _testlet_q(prob, eta_v, prob.copulas[t], counts.c[t])
             for mem in blk.members:
                 fam = prob.families[mem.family]
                 r_m = counts.r[mem.family][:, mem.positions]  # (G, n, K, Q)
@@ -3424,10 +3557,16 @@ def information_oakes_and_cross_product(prob: CompiledProblem, eta: Array) -> tu
     same as :func:`flexpyirt._robust_se.information_cross_product`: the pattern scores
     :math:`s_p=\sum_q h_{pq}\nabla_\eta\psi_{pq}` are the uncentered :math:`\bar s_p` of
     Oakes' cross term (DESIGN.md §15.20, §17.5). This is the bread and meat of the unweighted,
-    unclustered ``se="sandwich"``. Models with a dimension reduction (bifactor, two-tier) or with
-    testlet copulas (DESIGN.md §40.5) take the separate passes.
+    unclustered ``se="sandwich"``. Models with a dimension reduction (bifactor, two-tier), with
+    testlet copulas (DESIGN.md §40.5) or with a latent regression (whose Oakes information takes
+    the total-derivative form, §34.6) take the separate passes.
     """
-    if prob.reduction is not None or prob.copulas or eta.shape[0] == 0:
+    if (
+        prob.reduction is not None
+        or prob.copulas
+        or prob.covariates is not None
+        or eta.shape[0] == 0
+    ):
         from flexpyirt._robust_se import information_cross_product
 
         return information_oakes(prob, eta), information_cross_product(prob, eta)

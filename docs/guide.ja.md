@@ -1030,9 +1030,28 @@ lr_own = fit(lr_groups, responses, group=track, covariates=background, table=tab
 
 どの群の中でも定数の共変量（群の指示変数など）は、自由な群平均と重なるので `IdentificationError` になる。
 
-潜在回帰は、すべての群が `Normal` の潜在分布の 1 次元モデルで、`se="oakes"` か `"hessian"`、スコアリングは EAP・
-MAP・ML・WLE・PV で使える。適合度、情報量と信頼性、合計得点の表、等化は母集団の分布を 1 つ必要とするので、これらの
-モデルでは `SpecificationError` を出す。受験者ごとに共変量があるため、行がまとまるのは共変量も等しいときだけで、
+確認的な 2〜3 因子（`with_factors()`）では、共変量ごとに因子ごとの係数 `beta_<名前>_<m>`（因子 `m`）があり、
+因子の平均・分散・相関が切片と残差の共分散になる: $\boldsymbol\theta_i\sim N(\boldsymbol\mu+B^\top\mathbf x_i,\Sigma)$。
+ある因子の回帰から共変量を外すには、パラメタ表でその `beta_<名前>_<m>` の行を 0 に固定する。
+
+```python
+lr2 = (
+    Model.uniform(TwoPL(), items=items)
+    .with_factors({"reading": items[:10], "math": items[10:]}, correlated=True)
+    .with_latent_regression(["ses", "female"])
+)
+res2 = fit(lr2, responses, covariates=background)
+res2.latent[["beta_ses_1", "beta_ses_2", "cor_12"]]
+```
+
+潜在回帰は、すべての群が `Normal` の潜在分布の、1 次元モデルと確認的な 2〜3 因子のモデル（bifactor・two-tier・
+探索的モデルは除く。格子は直積で、`Quadrature.qmc()` は使えない）で、`se` はどれでも（調査データ向けの標本ウェイトとクラスタつきのサンドイッチも）、スコアリングは EAP・
+MAP・ML・WLE・PV で使える。推定後、受験者の事前分布が要る統計量には共変量をもう一度渡す。`item_fit()`、`person_fit()`、`local_dependence()`、
+`m2()`（欠測なしのデータ）、`jsi()`、`score(method="EAPsum")` は `covariates=` を取り、
+`simulate_responses(res, covariates=, key=)` は行ごとに 1 人をシミュレートする。S-X2・LD・M2 の期待値は受験者それぞれの
+事前分布についての和で、EAPsum も本人の事前分布を使う。情報量の曲線と真値等化は項目パラメタだけを使うので、いつもどおり
+使える。周辺信頼性、`summed_score_table()`、観測得点等化、`score_distribution()`、`scale_table()`、`project()`、`dif()` は、
+潜在特性の母集団分布が 1 つ必要だが潜在回帰にはそれがないので、`SpecificationError` を出す。受験者ごとに共変量があるため、行がまとまるのは共変量も等しいときだけで、
 連続の共変量があると推定に時間がかかる。
 
 ### 複数の初期値

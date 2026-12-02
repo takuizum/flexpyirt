@@ -1159,10 +1159,34 @@ lr_own = fit(lr_groups, responses, group=track, covariates=background, table=tab
 A covariate that is constant within every group (a group indicator, say) duplicates the free
 group means and raises `IdentificationError`.
 
-Latent regression is available for unidimensional models with a `Normal` latent distribution in
-every group, with `se="oakes"` or `"hessian"`, and with EAP, MAP, ML, WLE and PV scoring.
-Fit statistics, information and reliability, summed-score tables and equating raise
-`SpecificationError` for these models, because they need one population distribution. A row
+With two or three confirmatory factors (`with_factors()`), each covariate has one coefficient per
+factor, `beta_<name>_<m>` for factor `m`, and the factor means, variances and correlations become
+the intercepts and the residual covariance:
+$\boldsymbol\theta_i\sim N(\boldsymbol\mu+B^\top\mathbf x_i,\Sigma)$. To leave a covariate out
+of one factor's regression, fix its `beta_<name>_<m>` row at 0 in the parameter table.
+
+```python
+lr2 = (
+    Model.uniform(TwoPL(), items=items)
+    .with_factors({"reading": items[:10], "math": items[10:]}, correlated=True)
+    .with_latent_regression(["ses", "female"])
+)
+res2 = fit(lr2, responses, covariates=background)
+res2.latent[["beta_ses_1", "beta_ses_2", "cor_12"]]
+```
+
+Latent regression is available for unidimensional models and confirmatory models with two or
+three factors (not bifactor, two-tier or exploratory models, and on product grids, not
+`Quadrature.qmc()`), with a `Normal` latent distribution in every group, with every `se` (including the sandwich with sampling weights and clusters for survey data), and with EAP, MAP, ML, WLE and PV scoring.
+After the fit, pass the covariates again wherever the statistic needs the respondents' priors:
+`item_fit()`, `person_fit()`, `local_dependence()`, `m2()` (complete data), `jsi()` and
+`score(method="EAPsum")` take `covariates=`, and `simulate_responses(res, covariates=, key=)`
+simulates one respondent per row. The expected tables of S-X2, LD and M2 are sums over the
+respondents' own priors, and the EAPsum of each respondent uses their own prior. Information
+curves and true-score equating use the item parameters only and work as usual. Marginal
+reliability, `summed_score_table()`, observed-score equating, `score_distribution()`,
+`scale_table()`, `project()` and `dif()` raise `SpecificationError`: they need one population
+distribution of the latent trait, which a latent regression does not have. A row
 of covariates per respondent also means that rows are only merged when the covariates are
 equal too, so with continuous covariates estimation takes longer than without them.
 
