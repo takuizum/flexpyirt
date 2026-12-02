@@ -1495,6 +1495,18 @@ English | [日本語](VALIDATION.ja.md)
      (`warmup_dtype=None`) runs no `float32` code, so every other test checks it unchanged.
 
 ## Validation beyond agreement
+- **Multidimensional chains and inverse links (#206, DESIGN §35.15)**: no R implementation of
+  chains or inverses of multidimensional links $\boldsymbol\theta^*=\mathbf A\boldsymbol\theta+
+  \boldsymbol\beta$ with delta-method standard errors is known (equateIRT's `chainec()` is
+  unidimensional), so no reference case. `link_chain()` and `inverse()` use one formula for every
+  $D$ on $\kappa=(\operatorname{vec}\mathbf A,\boldsymbol\beta)$; for $D=1$ it equals the
+  unidimensional formulas and their derivatives to $4\times10^{-16}$ relative, and V63 and V70
+  run through it. For $D=2,3$ its `jax.jacobian` derivatives equal central differences. For three
+  two-factor 2PL forms (`tests/test_link_multidim_chain.py`, stand-in covariance matrices),
+  `link()`'s covariance (diagonal, orthogonal, oblique), a chain's (oblique then diagonal) and an
+  inverse's (orthogonal) equal the covariance from central differences of the whole pipeline
+  (fits → links → chain or inverse) within $10^{-4}$ relative; a link chained with its inverse is
+  the identity with zero covariance.
 - **Quasi-Monte Carlo quadrature (V60, #164, DESIGN §31)**: the reference is mirt's ordinary EM
   on a 13^4 product grid, not mirt's `QMCEM`. On the V60 data, `QMCEM` (mirt 1.48.5 `2b342bb`, at
   its default 10,000 points and at 20,000) drifts to slopes about 1.6 times too large and factor

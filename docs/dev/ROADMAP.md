@@ -65,7 +65,9 @@ A milestone is complete when all of its acceptance criteria are met. Milestones 
   against equateIRT). Simultaneous linking of several forms (`link_multiple()`: Haebara,
   Stocking–Lord, mean–mean and mean–geometric-mean multiple equating coefficients) and
   conversion SEs in `scale_table(..., link=, se=True)` in #180 (DESIGN §35; V70 against
-  equateMultiple). Multidimensional links through these tools are a follow-up.
+  equateMultiple). Multidimensional links in `link_chain()` and `inverse()` with delta-method
+  SEs in #206 (DESIGN §35.15; checked by central differences, no R reference); multidimensional
+  `link_multiple()` and `irt_equate()` are still open (#206).
 - [x] Item fit: S-X2 (`FitResult.item_fit()`, unidimensional, per group for multiple groups; validated in V15).
 - [x] DIF: multiple-group likelihood-ratio tests (`FitResult.dif()`, schemes `add` / `drop`,
   Holm / BH adjustment; validated in V17).

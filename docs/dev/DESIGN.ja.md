@@ -3613,7 +3613,8 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
    $c=(A,B)$ について、等化得点は $e(x)=e(x;\eta_X,\eta_Y,c)$ で、$c=c(\eta_s,\eta_t)$ は $\nabla_cF=0$ を通じてリンクの
    2 つの推定結果の共通項目パラメタに依存する（§16.5; Ogasawara, 2001）: $\partial c/\partial\eta=-H_{cc}^{-1}H_{c\eta}$
    （`_linking.linking_jacobians`。`linking_vcov` から切り出した）。`LinkResult._sensitivity` はこの微分を
-   `(fit, free_ids, J)` の組で持ち（標準誤差のある 1 次元のリンク）、`LinkResult._fits` は 2 つの推定結果を持つ。
+   `(fit, free_ids, J)` の組で持ち（標準誤差のあるリンク。$D$ 因子では $J$ は
+   $\kappa=(\operatorname{vec}\mathbf A,\boldsymbol\beta)$ の微分、項目 15）、`LinkResult._fits` は 2 つの推定結果を持つ。
 3. **推定結果ごとのデルタ法。** `linking.delta_vcov(contributions, n)` は、同じ `FitResult` オブジェクト（等価ではなく
    同一性）への微分をすべてその推定結果の $\eta$ 全体の勾配 $G_f$ に足し合わせ、$\sum_fG_fV_fG_f^\top$（$V_f$ は
    `fit.vcov`）を返す。したがって同時推定（`new is old`）、1 つの推定結果の 2 群の間のリンク、連鎖の 2 つのリンクに
@@ -3635,17 +3636,17 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
    潜在分布の平均・分散があるとき、そのばらつきを含めない（正しいモデルのもとでリンク係数には 1 次まで厳密、§16.5。
    観測得点等化では一般にはそうでない）。後の版で重みを潜在パラメタを通じて微分するかもしれない。
 8. **連鎖**（`link_chain(links)`; Kolen & Brennan, 2014, §6.4; Battauz, 2013）。リンクはつながっていなければならない
-   （あるリンクの目標の推定結果オブジェクトと群が次のリンクの元）。まとめた $(A,B)$ は `_compose`
-   （$(A,B)\leftarrow(A_kA,\,A_kB+B_k)$ の `lax.scan`）、各リンクの係数についてのその微分は `jax.jacobian` から求め、
+   （あるリンクの目標の推定結果オブジェクトと群が次のリンクの元）。まとめた $(A,B)$ は `_linking.compose_constants`
+   （$(A,B)\leftarrow(A_kA,\,A_kB+B_k)$ の `lax.scan`。$D$ 因子で書いてある、項目 15）、各リンクの係数についてのその微分は
+   `jax.jacobian` から求め、
    連鎖の `_sensitivity` は各リンクの $J$ にそれを左から掛けたもの。`delta_vcov` で `vcov` を得る。結果は
    `criterion` が NaN、`converged` が論理積、`n_iter` が和、`grad_norm` が最大、`items` が最初のフォームの項目を最後の
    尺度に変換したもの、要約用に `_n_links` を持つ `LinkResult`。
-9. **逆リンク**（`LinkResult.inverse()`）: $(1/A,-B/A)$。その微分
-   $\begin{pmatrix}-1/A^2&0\\B/A^2&-1/A\end{pmatrix}$ を `vcov` と各 $J$ に掛ける。目的関数を逆向きに最小化する
+9. **逆リンク**（`LinkResult.inverse()`）: $(1/A,-B/A)$（`_linking.inverse_constants`）。その微分
+   $\begin{pmatrix}-1/A^2&0\\B/A^2&-1/A\end{pmatrix}$（`jax.jacobian`）を `vcov` と各 $J$ に掛ける。目的関数を逆向きに最小化する
    `link(target, source)` と違い、ちょうど逆になる。equateIRT との比較に要る（リンク `test1.test2` についての
    `score()` は test2 の得点を test1 の得点に変換する。V63）。
-10. **ここではしないこと。** 多次元のリンク（`irt_equate()` と `link_chain()` は 1 次元なので、それらを通じた標準誤差も
-    ない）。別の issue にする。
+10. **ここではしないこと。** 多次元のリンクは #206 に回した。済んだことは項目 15 に書く。
 11. **照合（V63）。** equateIRT の `est2pl` のフォーム test1〜test3 と共分散行列: 30 点 Gauss–Hermite 格子上の直接の
     Haebara と Stocking–Lord のリンク、連鎖 test1 → test3、TSE と OSE の `score(se = TRUE)`。係数と共分散は
     $\sim10^{-9}$、等化得点は $\sim10^{-9}$、SE は相対 $\sim4\times10^{-9}$ で一致（TSE の最高点は 0 に対し equateIRT は
@@ -3697,6 +3698,25 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
     $10^{-7}$ で止め（係数が $2.3\times10^{-7}$ ずれる）、それを止める規則 $10^{-5}$ で数値微分する（共分散が最大成分の
     $3.4\times10^{-4}$ ずれる）。flexpyirt の平均-平均の SE は、ほかの方法と同じく中心差分と $10^{-4}$ で一致する
     （`tests/test_link_multiple.py`）。
+15. **連鎖と逆リンクの多次元化**（#206）。確認的なリンク $\boldsymbol\theta^*=\mathbf A\boldsymbol\theta+\boldsymbol\beta$
+    （§19）を、`vcov` の並びと同じ $\kappa=(\operatorname{vec}\mathbf A\text{（行優先）},\boldsymbol\beta)$ で扱う。$D=1$ では
+    $(A,B)$ なので、1 つのコードがどの $D$ にも使える。
+    - **感度。** `link()` は $\partial\hat\kappa/\partial\eta=GJ$ を保存する。$J=-H_{cc}^{-1}H_{c\eta}$ は変換パラメタ $c$
+      （対角・直交・斜交、§19）について、$G=\partial\kappa/\partial c^\top$（`_linking.multidim_linking_jacobians`。
+      `multidim_linking_vcov` も同じ $J$ を使う）なので、`delta_vcov` は `vcov` を再現する。
+    - **連鎖。** `compose_constants`: $(\mathbf I,\mathbf 0)$ から $(\mathbf A,\boldsymbol\beta)\leftarrow(\mathbf A_k\mathbf A,\,
+      \mathbf A_k\boldsymbol\beta+\boldsymbol\beta_k)$、つまり $\mathbf A=\mathbf A_K\cdots\mathbf A_1$。リンクの $D$ は
+      同じでなければならない。連鎖の `transformation` は、リンクが共通ならそれ、そうでなければ `"oblique"`（対角と回転の積は
+      どちらでもない）。因子名は最初の元のもの。
+    - **逆リンク。** `inverse_constants`: $(\mathbf A^{-1},-\mathbf A^{-1}\boldsymbol\beta)$（`jnp.linalg.solve`）。リンクと
+      同じ族（$(k\mathbf R)^{-1}=k^{-1}\mathbf R^\top$）。因子名は目標のもの。
+    - **照合**（多次元の連鎖の R 実装は見当たらない。VALIDATION.md「照合以外の検証」）。$D=1$ では 2 つの閉じた式とその
+      微分が 1 次元の式と相対 $4\times10^{-16}$ で一致し、V63 と V70（連鎖、逆リンク、`between()`）はこれを通る。$D=2,3$
+      では `jax.jacobian` の微分が閉じた式の中心差分と一致する。2 因子 2PL のフォームで、`link()` の `vcov`（対角・直交・
+      斜交）、連鎖と逆リンクの `vcov` が、全体（推定結果 → リンク → 連鎖）の中心差分による共分散と相対 $10^{-4}$ で一致し、
+      リンクとその逆の連鎖は共分散 0 の恒等変換になる（`tests/test_link_multidim_chain.py`）。
+    - **残り**（#206）: $D>1$ の `link_multiple()` と、多次元の `irt_equate()` / `scale_table(..., link=)`（合計得点の分布を
+      $D$ 次元の格子で求める必要がある）。`irt_equate()` と `scale_table()` は今も多次元の推定結果を拒む。
 
 ## 36. パラメトリック・ノンパラメトリックなブートストラップ（#181）
 

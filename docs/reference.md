@@ -1452,7 +1452,7 @@ Returned by `link()`, `link_chain()`, `LinkResult.inverse()` and (in `MultipleLi
 | `common_items` | tuple[str, ...] | Source item names used as common items |
 | `items` | DataFrame | All source items transformed onto the target scale (`item`, `model`, `common`, internal slope–intercept parameters and display IRT thresholds `b` / `bk`); directly usable with `Model.fix_from()` |
 | `transform_theta(theta)` | scalar / ndarray / Series / DataFrame | Transform source-scale ability scores via $\theta^* = A\theta + B$ (`theta` and all `pv1..` columns of a scoring DataFrame; `se` $\mapsto A\,\mathrm{se}$, excluding linking error). For $D > 1$ factors: the `theta_<factor>` / `pv<m>_<factor>` columns or an array whose last axis has length $D$; `se_<factor>` is rescaled under a diagonal $\mathbf A$ and NaN otherwise |
-| `inverse()` | `LinkResult` | The exact inverse link, target scale to source scale: $(1/A,\,-B/A)$ with delta-method SEs from the same derivatives; `items` are the target's items on the source scale. Unidimensional only. Unlike `link(target, source)`, no new criterion is minimized |
+| `inverse()` | `LinkResult` | The exact inverse link, target scale to source scale: $(1/A,\,-B/A)$ with delta-method SEs from the same derivatives; `items` are the target's items on the source scale. For $D > 1$ factors, $(\mathbf A^{-1},\,-\mathbf A^{-1}\boldsymbol\beta)$. Unlike `link(target, source)`, no new criterion is minimized |
 | `summary(*, digits=4)` | str | Readable plain-text summary (Jupyter displays HTML via `_repr_html_()`) |
 
 ### `link_chain`
@@ -1461,7 +1461,7 @@ Returned by `link()`, `link_chain()`, `LinkResult.inverse()` and (in `MultipleLi
 link_chain(links) -> LinkResult
 ```
 
-Compose consecutive unidimensional links $\theta_{k+1}=A_k\theta_k+B_k$ (each from `link(fit_k,
+Compose consecutive links $\theta_{k+1}=A_k\theta_k+B_k$ (each from `link(fit_k,
 fit_{k+1})`, the target fit and group of one being the source of the next) into one link from
 the first form to the last: $A=\prod_kA_k$, $B=A_K(\cdots(A_2B_1+B_2)\cdots)+B_K$ (Kolen &
 Brennan, 2014, §6.4). Standard errors are by the delta method over every form's item parameters:
@@ -1469,10 +1469,15 @@ a middle form enters two links, and its covariance matrix makes the links correl
 2013; as `equateIRT::chainec()`). The result is a `LinkResult` usable with `irt_equate()` and
 `transform_theta()`; its `criterion` is NaN, `converged` is true only if every link converged
 and `items` are the first form's items on the last form's scale. Validated against equateIRT
-`chainec()`.
+`chainec()`. Links of confirmatory multidimensional models (all with the same number of factors)
+compose as $\mathbf A=\mathbf A_K\cdots\mathbf A_1$, $\boldsymbol\beta=\mathbf A_K(\cdots(\mathbf
+A_2\boldsymbol\beta_1+\boldsymbol\beta_2)\cdots)+\boldsymbol\beta_K$; the chain keeps the links'
+`transformation` when they share it and is `"oblique"` otherwise. Their standard errors are
+checked against numerical derivatives of the whole computation (no R implementation to compare
+with).
 
-**Raises**: `SpecificationError` (fewer than two links, a link that is not a unidimensional
-result of `link()`, or links that do not connect).
+**Raises**: `SpecificationError` (fewer than two links, a link that is not a result of `link()`,
+links with different numbers of factors, or links that do not connect).
 
 ### `link_multiple`
 
