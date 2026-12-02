@@ -229,7 +229,8 @@ def fit(
         raise SpecificationError("se='louis' is the MH-RM information; use it with method=MHRM().")
     if se is not None and se not in _SE_METHODS:
         raise SpecificationError(
-            f"Unknown se={se!r}; use 'oakes', 'hessian', 'sandwich', 'crossprod' or None."
+            f"Unknown se={se!r}; use 'oakes', 'hessian', 'sandwich', 'crossprod' or None "
+            "('louis' with method=MHRM())."
         )
     if se in ("sandwich", "crossprod") and (spec.is_davidian or spec.is_mixture):
         latent_name = "DavidianCurve" if spec.is_davidian else "NormalMixture"

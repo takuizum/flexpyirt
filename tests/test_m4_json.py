@@ -583,7 +583,7 @@ def test_malformed_registry_types(sample_payload: dict[str, Any]) -> None:
 
     # Unknown method
     bad_meth = _clone(sample_payload)
-    bad_meth["method"] = {"type": "MHRM"}
+    bad_meth["method"] = {"type": "MCEM"}
     with pytest.raises(SpecificationError, match="Unknown estimation method type"):
         FitResult.from_json(json.dumps(bad_meth))
 
