@@ -32,17 +32,24 @@ from flexpyirt._linking import (
     LinkingProblem,
     LinkMethod,
     LinkTransformation,
+    MultidimMultipleLinkingProblem,
     MultipleLinkingProblem,
     MultipleLinkMethod,
+    compose_constants,
+    inverse_constants,
     linking_jacobians,
     linking_vcov,
     moment_constants,
+    multidim_linking_jacobians,
     multidim_linking_vcov,
+    multidim_multiple_constants,
+    multidim_multiple_linking_jacobian,
     multiple_item_params,
     multiple_linking_jacobian,
     proportional_fit,
     solve_linking,
     solve_multidim_linking,
+    solve_multidim_multiple_linking,
     solve_multiple_linking,
     transform_kernel_params,
     transform_multidim_kernel_params,
@@ -77,11 +84,12 @@ __all__ = [
 _LINK_METHODS: tuple[str, ...] = ("haebara", "stocking_lord")
 
 Sensitivity = tuple[FitResult, np.ndarray, np.ndarray]
-r"""``(fit, free_ids, J)`` with :math:`J=\partial(\hat A,\hat B)/\partial\eta[\text{free\_ids}]`.
+r"""``(fit, free_ids, J)`` with :math:`J=\partial\hat\kappa/\partial\eta[\text{free\_ids}]`.
 
-``J`` has shape ``(2, len(free_ids))`` and ``eta`` is the fit's free-parameter vector (DESIGN.md
-§35). A link has one entry per side; a chain one per side of each link, multiplied through the
-chain rule."""
+:math:`\kappa=(A,B)` for a unidimensional link and :math:`(\operatorname{vec}\mathbf A
+\text{ row-major},\boldsymbol\beta)` for :math:`D` factors, so ``J`` has shape
+``(D*D + D, len(free_ids))``; ``eta`` is the fit's free-parameter vector (DESIGN.md §35). A link
+has one entry per side; a chain one per side of each link, multiplied through the chain rule."""
 
 
 def delta_vcov(contributions: Iterable[Sensitivity], n_rows: int) -> np.ndarray | None:
@@ -125,6 +133,29 @@ _solve_multidim_linking = jax.jit(
 _multidim_linking_vcov = jax.jit(
     multidim_linking_vcov, static_argnames=("method", "symmetric", "transformation")
 )
+_multidim_linking_jacobians = jax.jit(
+    multidim_linking_jacobians, static_argnames=("method", "symmetric", "transformation")
+)
+
+
+def _split_constants(
+    kappa: np.ndarray, n_factors: int, vcov: np.ndarray | None
+) -> tuple[Any, Any, Any, Any]:
+    """Return ``(A, B, A_se, B_se)`` from ``kappa = (vec A, beta)`` and its covariance."""
+    d = n_factors
+    ses = (
+        np.sqrt(np.clip(np.diag(vcov), 0.0, None))
+        if vcov is not None
+        else np.full(kappa.shape, np.nan)
+    )
+    if d == 1:
+        return float(kappa[0]), float(kappa[1]), float(ses[0]), float(ses[1])
+    return (
+        kappa[: d * d].reshape(d, d),
+        kappa[d * d :].copy(),
+        ses[: d * d].reshape(d, d),
+        ses[d * d :].copy(),
+    )
 
 
 def _resolve_group(res: FitResult, group: str | None, role: str) -> tuple[str, int]:
@@ -590,8 +621,8 @@ class LinkResult:
     _target_group: str = field(repr=False)
     _factor_names: tuple[str, ...] = field(default=(), repr=False)
     _sensitivity: tuple[Sensitivity, ...] = field(default=(), repr=False, compare=False)
-    """Derivatives of ``(A, B)`` with respect to the free parameters of the fits they come from
-    (unidimensional links with standard errors; empty otherwise). See :data:`Sensitivity`."""
+    """Derivatives of the constants with respect to the free parameters of the fits they come from
+    (links with standard errors; empty otherwise). See :data:`Sensitivity`."""
     _fits: tuple[FitResult, FitResult] | None = field(default=None, repr=False, compare=False)
     """``(source, target)`` fits of the link (``None`` for a hand-made ``LinkResult``)."""
     _n_links: int = field(default=1, repr=False)
@@ -722,15 +753,27 @@ class LinkResult:
             )
         return arr @ a_mat.T + beta
 
+    @property
+    def _dimension(self) -> int:
+        """Number of factors :math:`D` of the link (1 for a unidimensional link)."""
+        return len(self._factor_names) or 1
+
+    def _kappa(self) -> np.ndarray:
+        r"""Constants as one vector :math:`(\operatorname{vec}\mathbf A, \boldsymbol\beta)`."""
+        return np.concatenate(
+            [np.ravel(np.asarray(self.A, dtype=np.float64)), np.ravel(np.asarray(self.B))]
+        ).astype(np.float64)
+
     def inverse(self) -> LinkResult:
         r"""Return the link in the opposite direction, from the target scale to the source scale.
 
         :math:`\theta=A^{-1}\theta^*-B/A`, so :math:`(A',B')=(1/A,\,-B/A)`, with delta-method
-        standard errors from the same derivatives (DESIGN.md §35). Unlike ``link(target, source)``,
-        which minimizes the criterion in the other direction (a different estimate unless
-        ``symmetric=True``), this is the exact inverse of this link. ``items`` are the target fit's
-        items on the source scale. Unidimensional links from :func:`link` or :func:`link_chain`
-        only.
+        standard errors from the same derivatives (DESIGN.md §35). For :math:`D>1` factors,
+        :math:`(\mathbf A',\boldsymbol\beta')=(\mathbf A^{-1},-\mathbf A^{-1}\boldsymbol\beta)`.
+        Unlike ``link(target, source)``, which minimizes the criterion in the other direction (a
+        different estimate unless ``symmetric=True``), this is the exact inverse of this link.
+        ``items`` are the target fit's items on the source scale. Links from :func:`link` or
+        :func:`link_chain` only.
 
         Returns
         -------
@@ -739,29 +782,35 @@ class LinkResult:
         Raises
         ------
         SpecificationError
-            For a multidimensional link or a ``LinkResult`` not made by :func:`link`.
+            For a ``LinkResult`` not made by :func:`link`, :func:`link_chain` or
+            :func:`link_multiple`.
         """
-        if self._factor_names:
-            raise SpecificationError("inverse() supports unidimensional links only.")
         if self._fits is None:
             raise SpecificationError("inverse() needs a LinkResult made by link() or link_chain().")
-        a, b = float(self.A), float(self.B)
-        deriv = np.array([[-1.0 / a**2, 0.0], [b / a**2, -1.0 / a]])
+        d = self._dimension
+        kappa = jnp.asarray(self._kappa(), dtype=jnp.float64)
+        inv = np.asarray(inverse_constants(kappa, d), dtype=np.float64)
+        deriv = np.asarray(jax.jacobian(lambda k: inverse_constants(k, d))(kappa), dtype=float)
         sensitivity = tuple((f, fids, deriv @ jac) for f, fids, jac in self._sensitivity)
-        vcov = None if self.vcov is None else deriv @ np.asarray(self.vcov) @ deriv.T
+        vcov = None
+        if self.vcov is not None:
+            vcov = deriv @ np.asarray(self.vcov) @ deriv.T
+            vcov = 0.5 * (vcov + vcov.T)
+        a_new, b_new, a_se, b_se = _split_constants(inv, d, vcov)
         source, target = self._fits
         tgt_est, _ = _extract_item_table(target, self._target_group)
         return replace(
             self,
-            A=1.0 / a,
-            B=-b / a,
-            A_se=math.sqrt(max(float(vcov[0, 0]), 0.0)) if vcov is not None else math.nan,
-            B_se=math.sqrt(max(float(vcov[1, 1]), 0.0)) if vcov is not None else math.nan,
+            A=a_new,
+            B=b_new,
+            A_se=a_se,
+            B_se=b_se,
             vcov=vcov,
-            items=_transformed_items_table(target, tgt_est, set(), 1.0 / a, -b / a),
+            items=_transformed_items_table(target, tgt_est, set(), a_new, b_new),
             common_items=(),
             _source_group=self._target_group,
             _target_group=self._source_group,
+            _factor_names=target._model.factor_names if d > 1 else (),
             _sensitivity=sensitivity,
             _fits=(target, source),
         )
@@ -1242,6 +1291,19 @@ def link(
                 ses = np.sqrt(np.clip(np.diag(vcov_out), 0.0, None))
                 a_se = ses[: n_factors * n_factors].reshape(n_factors, n_factors)
                 b_se = ses[n_factors * n_factors :]
+                k_s, k_t, _ = _multidim_linking_jacobians(
+                    ab_hat_j,
+                    eta_s_j,
+                    eta_t_j,
+                    prob,
+                    method=method,
+                    symmetric=symmetric,
+                    transformation=transformation,
+                )
+                sensitivity = (
+                    (source, np.asarray(src_fids, dtype=np.int64), np.asarray(k_s, dtype=float)),
+                    (target, np.asarray(tgt_fids, dtype=np.int64), np.asarray(k_t, dtype=float)),
+                )
 
     common_src_names = tuple(s for s, _ in pairs)
     items_df = _transformed_items_table(source, src_est, set(common_src_names), a_const, b_const)
@@ -1269,16 +1331,6 @@ def link(
     )
 
 
-def _compose(ab: Array) -> Array:
-    r"""Compose links :math:`\theta_{k+1}=A_k\theta_k+B_k` (rows of ``ab``) into one ``(A, B)``."""
-
-    def step(carry: Array, row: Array) -> tuple[Array, None]:
-        return jnp.stack([row[0] * carry[0], row[0] * carry[1] + row[1]]), None
-
-    out, _ = jax.lax.scan(step, jnp.array([1.0, 0.0], dtype=ab.dtype), ab)
-    return out
-
-
 def link_chain(links: Iterable[LinkResult]) -> LinkResult:
     r"""Compose consecutive links into one: the chain (indirect) linking of several forms.
 
@@ -1288,24 +1340,29 @@ def link_chain(links: Iterable[LinkResult]) -> LinkResult:
     .. math::
         A=\prod_kA_k,\qquad B=A_K(\cdots(A_2B_1+B_2)\cdots)+B_K
 
-    (Kolen & Brennan, 2014, §6.4; Battauz, 2013). Standard errors are by the delta method over
-    the item parameters of every form: each link's constants depend on the common-item
-    parameters of its two fits (Ogasawara, 2001), and a form in the middle of the chain enters
-    two links, so the links are correlated through its covariance matrix. The derivatives are
-    collected per fit and combined with each fit's ``vcov``; distinct fits are independent
-    calibrations (DESIGN.md §35). This matches ``equateIRT::chainec()``.
+    (Kolen & Brennan, 2014, §6.4; Battauz, 2013). For :math:`D>1` factors,
+    :math:`\mathbf A=\mathbf A_K\cdots\mathbf A_1` and :math:`\boldsymbol\beta=\mathbf A_K(\cdots
+    (\mathbf A_2\boldsymbol\beta_1+\boldsymbol\beta_2)\cdots)+\boldsymbol\beta_K`. Standard errors
+    are by the delta method over the item parameters of every form: each link's constants depend
+    on the common-item parameters of its two fits (Ogasawara, 2001), and a form in the middle of
+    the chain enters two links, so the links are correlated through its covariance matrix. The
+    derivatives are collected per fit and combined with each fit's ``vcov``; distinct fits are
+    independent calibrations (DESIGN.md §35). This matches ``equateIRT::chainec()``.
 
     The result is a :class:`LinkResult` from the first link's source to the last link's target,
     usable wherever a link is (``irt_equate(first_fit, last_fit, link=chain)``,
     :meth:`LinkResult.transform_theta`). Its ``items`` are the first form's items on the last
     form's scale; ``criterion`` is NaN, ``converged`` is ``True`` only if every link converged,
-    ``n_iter`` is the total and ``grad_norm`` the largest.
+    ``n_iter`` is the total and ``grad_norm`` the largest. A chain of multidimensional links keeps
+    their ``transformation`` when they all share it and is ``"oblique"`` otherwise (a product of
+    diagonal and orthogonal matrices is neither).
 
     Parameters
     ----------
     links : iterable of LinkResult
-        Two or more unidimensional links from :func:`link`, in order: the target fit and group of
-        each link must be the source fit and group of the next.
+        Two or more links from :func:`link` (or :func:`link_chain`, :func:`link_multiple`,
+        :meth:`LinkResult.inverse`) with the same number of factors, in order: the target fit and
+        group of each link must be the source fit and group of the next.
 
     Returns
     -------
@@ -1314,8 +1371,8 @@ def link_chain(links: Iterable[LinkResult]) -> LinkResult:
     Raises
     ------
     SpecificationError
-        Fewer than two links, a link that is not a unidimensional result of :func:`link`, or
-        links that do not connect.
+        Fewer than two links, a link that is not a result of :func:`link`, links with different
+        numbers of factors, or links that do not connect.
     """
     chain = list(links)
     if len(chain) < 2:
@@ -1323,10 +1380,14 @@ def link_chain(links: Iterable[LinkResult]) -> LinkResult:
     for k, lk in enumerate(chain):
         if not isinstance(lk, LinkResult):
             raise SpecificationError(f"links[{k}] must be a LinkResult, got {type(lk).__name__}.")
-        if lk._factor_names:
-            raise SpecificationError("link_chain() supports unidimensional links only.")
         if lk._fits is None:
             raise SpecificationError(f"links[{k}] is not a result of link().")
+    d = chain[0]._dimension
+    if any(lk._dimension != d for lk in chain):
+        raise SpecificationError(
+            "link_chain() needs links with the same number of factors, got "
+            f"{[lk._dimension for lk in chain]}."
+        )
     for k in range(len(chain) - 1):
         here, nxt = chain[k], chain[k + 1]
         assert here._fits is not None and nxt._fits is not None
@@ -1335,9 +1396,10 @@ def link_chain(links: Iterable[LinkResult]) -> LinkResult:
                 f"links[{k}] and links[{k + 1}] do not connect: the target of a link must be the "
                 "source of the next (the same FitResult and group)."
             )
-    ab = jnp.asarray([[float(lk.A), float(lk.B)] for lk in chain], dtype=jnp.float64)
-    composed = np.asarray(_compose(ab), dtype=float)
-    deriv = np.asarray(jax.jacobian(_compose)(ab), dtype=float)  # (2, K, 2)
+    kappas = jnp.asarray(np.stack([lk._kappa() for lk in chain]), dtype=jnp.float64)
+    composed = np.asarray(compose_constants(kappas, d), dtype=float)
+    deriv = np.asarray(jax.jacobian(lambda k: compose_constants(k, d))(kappas), dtype=float)
+    n_rows = composed.shape[0]
     sensitivity: tuple[Sensitivity, ...] = ()
     vcov: np.ndarray | None = None
     if all(lk._sensitivity for lk in chain):
@@ -1346,28 +1408,27 @@ def link_chain(links: Iterable[LinkResult]) -> LinkResult:
             for k, lk in enumerate(chain)
             for fit_res, fids, jac in lk._sensitivity
         )
-        vcov = delta_vcov(sensitivity, 2)
+        vcov = delta_vcov(sensitivity, n_rows)
         if vcov is None:
             sensitivity = ()
-    a_se = math.sqrt(max(float(vcov[0, 0]), 0.0)) if vcov is not None else math.nan
-    b_se = math.sqrt(max(float(vcov[1, 1]), 0.0)) if vcov is not None else math.nan
+    a_const, b_const, a_se, b_se = _split_constants(composed, d, vcov)
     first, last = chain[0], chain[-1]
     assert first._fits is not None and last._fits is not None
     source = first._fits[0]
     src_est, _ = _extract_item_table(source, first._source_group)
-    items_df = _transformed_items_table(
-        source, src_est, set(first.common_items), composed[0], composed[1]
-    )
+    items_df = _transformed_items_table(source, src_est, set(first.common_items), a_const, b_const)
+    kinds = {lk.transformation for lk in chain}
+    transformation: LinkTransformation = kinds.pop() if len(kinds) == 1 else "oblique"
     return LinkResult(
-        A=float(composed[0]),
-        B=float(composed[1]),
+        A=a_const,
+        B=b_const,
         A_se=a_se,
         B_se=b_se,
         vcov=vcov,
         criterion=math.nan,
         method=first.method,
         symmetric=first.symmetric,
-        transformation="diagonal",
+        transformation=transformation if d > 1 else "diagonal",
         converged=all(lk.converged for lk in chain),
         n_iter=sum(lk.n_iter for lk in chain),
         grad_norm=max(lk.grad_norm for lk in chain),
@@ -1375,6 +1436,7 @@ def link_chain(links: Iterable[LinkResult]) -> LinkResult:
         items=items_df,
         _source_group=first._source_group,
         _target_group=last._target_group,
+        _factor_names=first._factor_names,
         _sensitivity=sensitivity,
         _fits=(source, last._fits[1]),
         _n_links=sum(lk._n_links for lk in chain),
@@ -1394,6 +1456,12 @@ _MULTIPLE_LINK_METHODS: tuple[str, ...] = (
 
 _solve_multiple_linking = jax.jit(solve_multiple_linking, static_argnames=("method",))
 _multiple_linking_jacobian = jax.jit(multiple_linking_jacobian, static_argnames=("method",))
+_solve_multidim_multiple_linking = jax.jit(
+    solve_multidim_multiple_linking, static_argnames=("method",)
+)
+_multidim_multiple_linking_jacobian = jax.jit(
+    multidim_multiple_linking_jacobian, static_argnames=("method",)
+)
 
 
 @dataclass(frozen=True)
@@ -1405,7 +1473,8 @@ class MultipleLinkResult:
     forms : tuple of str
         Names of the forms, in input order.
     base : str
-        Name of the base form (:math:`A=1`, :math:`B=0`).
+        Name of the base form (:math:`A=1`, :math:`B=0`; :math:`\mathbf A=\mathbf I`,
+        :math:`\boldsymbol\beta=\mathbf 0` for :math:`D>1` factors).
     method : {"haebara", "stocking_lord", "mean_mean", "mean_geometric_mean"}
         Linking method.
     links : dict of str to LinkResult
@@ -1416,10 +1485,15 @@ class MultipleLinkResult:
         correlations (:meth:`between`).
     constants : DataFrame
         Columns ``form``, ``A``, ``A_se``, ``B``, ``B_se``, one row per form (the base form has
-        ``A=1``, ``B=0`` and standard errors 0).
+        ``A=1``, ``B=0`` and standard errors 0). For :math:`D>1` factors, columns ``form``,
+        ``constant`` (``A[i,j]``, ``B[i]``), ``estimate``, ``se``, one row per constant.
     vcov : ndarray or None
         Covariance of :math:`(A_t)_{t\ne\text{base}}` followed by :math:`(B_t)_{t\ne\text{base}}`
-        (forms in input order), or ``None`` without standard errors.
+        (forms in input order), or ``None`` without standard errors. For :math:`D>1` factors, the
+        covariance of :math:`(\operatorname{vec}\mathbf A_t,\boldsymbol\beta_t)` (row-major)
+        stacked over the non-base forms in input order.
+    transformation : {"diagonal", "orthogonal", "oblique"}
+        Family of the matrices :math:`\mathbf A_t` (``"diagonal"`` for one factor).
     criterion : float
         Minimized criterion (NaN for the moment methods).
     converged : bool
@@ -1443,6 +1517,7 @@ class MultipleLinkResult:
     n_iter: int
     grad_norm: float
     common_items: tuple[str, ...]
+    transformation: LinkTransformation = "diagonal"
 
     def between(self, source: str, target: str) -> LinkResult:
         r"""Return the link from form ``source`` onto form ``target``'s scale.
@@ -1502,7 +1577,9 @@ class MultipleLinkResult:
                 f"  Convergence:   {status} ({self.n_iter} iterations, "
                 f"max|grad|={self.grad_norm:.2e})",
                 "",
-                "Linking constants (theta_base = A * theta_form + B):",
+                f"Linking constants (theta_base = A * theta_form + B; {self.transformation}):"
+                if self.links and next(iter(self.links.values()))._factor_names
+                else "Linking constants (theta_base = A * theta_form + B):",
                 self.constants.to_string(index=False, float_format=_fmt, na_rep="NaN"),
             ]
         )
@@ -1569,16 +1646,249 @@ def _resolve_forms(
             raise SpecificationError(
                 f"Form {name!r} must be a FitResult, got {type(res).__name__}."
             )
-        if res._model.n_factors != 1 or res._model.is_reduced:
+        if res._model.is_reduced:
             raise SpecificationError(
-                f"Form {name!r}: link_multiple() supports unidimensional models only."
+                f"Form {name!r}: link_multiple() does not support bifactor or two-tier models."
             )
         gname, gidx = _resolve_group(res, group, f"form {name!r}")
         if (id(res), gname) in seen:
             raise SpecificationError(f"Form {name!r} repeats a form (the same fit and group).")
         seen.add((id(res), gname))
         forms.append((name, res, gname, gidx))
+    dims = {res._model.n_factors for _, res, _, _ in forms}
+    if len(dims) > 1:
+        raise SpecificationError(
+            "link_multiple() needs forms with the same number of factors, got "
+            f"{[res._model.n_factors for _, res, _, _ in forms]}."
+        )
     return forms
+
+
+def _multidim_multiple_start(
+    fixed: np.ndarray,
+    present: np.ndarray,
+    base: int,
+    n_factors: int,
+    transformation: LinkTransformation,
+) -> np.ndarray:
+    r"""Return starting transformation parameters for simultaneous multidimensional linking.
+
+    Alternating least squares on the slopes, :math:`\boldsymbol\alpha_j=\operatorname{mean}_t
+    \mathbf A_t^{-\top}\mathbf a_{jt}` and :math:`\mathbf A_t^\top=\arg\min\sum_j\|\mathbf a_{jt}
+    -\mathbf A_t^\top\boldsymbol\alpha_j\|^2` (:math:`\mathbf A_{\text{base}}=\mathbf I`), each
+    :math:`\mathbf A_t` projected on the family (diagonal part; polar factor times the mean
+    singular value); then :math:`\boldsymbol\beta_t` from the intercepts on the base scale,
+    :math:`d_{jt}-(\mathbf A_t^{-\top}\mathbf a_{jt})^\top\boldsymbol\beta_t=\delta_j`, by
+    alternating item means :math:`\delta_j` and least-squares fits of each form.
+    """
+    d = n_factors
+    n_forms = present.shape[0]
+    slopes = fixed[..., :d]
+    intercepts = fixed[..., d]
+    mask = present > 0
+    a_mats = np.stack([np.eye(d) for _ in range(n_forms)])
+
+    def project(a_mat: np.ndarray) -> np.ndarray:
+        if transformation == "diagonal":
+            return np.diag(np.clip(np.diag(a_mat), 1e-3, None))
+        if transformation == "orthogonal":
+            u, sing, vt = np.linalg.svd(a_mat)
+            rot = u @ vt
+            if np.linalg.det(rot) < 0:
+                u[:, -1] = -u[:, -1]
+                rot = u @ vt
+            return float(np.mean(sing)) * rot
+        if np.linalg.det(a_mat) <= 1e-6:
+            return np.diag(np.clip(np.abs(np.diag(a_mat)), 1e-3, None))
+        return a_mat
+
+    for _ in range(200):
+        base_slopes = np.einsum("tkl,til->tik", np.linalg.inv(a_mats).transpose(0, 2, 1), slopes)
+        alpha = np.einsum("ti,tik->ik", mask, base_slopes) / mask.sum(axis=0)[:, None]
+        new = a_mats.copy()
+        for t in range(n_forms):
+            if t == base:
+                continue
+            rows = mask[t]
+            fitted = np.linalg.lstsq(alpha[rows], slopes[t, rows], rcond=None)[0]  # A_t^T
+            new[t] = project(fitted.T)
+        change = float(np.max(np.abs(new - a_mats)))
+        a_mats = new
+        if change < 1e-10:
+            break
+
+    base_slopes = np.einsum("tkl,til->tik", np.linalg.inv(a_mats).transpose(0, 2, 1), slopes)
+    betas = np.zeros((n_forms, d))
+    for _ in range(200):
+        shifted = intercepts - np.einsum("tik,tk->ti", base_slopes, betas)
+        delta = np.sum(mask * shifted, axis=0) / mask.sum(axis=0)
+        new = betas.copy()
+        for t in range(n_forms):
+            if t == base:
+                continue
+            rows = mask[t]
+            sol = np.linalg.lstsq(
+                base_slopes[t, rows], intercepts[t, rows] - delta[rows], rcond=None
+            )[0]
+            new[t] = sol
+        change = float(np.max(np.abs(new - betas)))
+        betas = new
+        if change < 1e-10:
+            break
+
+    parts: list[np.ndarray] = []
+    for t in range(n_forms):
+        if t == base:
+            continue
+        a_mat, beta = a_mats[t], betas[t]
+        if transformation == "diagonal":
+            parts.append(np.concatenate([np.diag(a_mat), beta]))
+        elif transformation == "oblique":
+            parts.append(np.concatenate([a_mat.reshape(-1), beta]))
+        else:
+            sing = np.linalg.svd(a_mat, compute_uv=False)
+            rot = a_mat / float(np.mean(sing))
+            log_rot = np.real(scipy.linalg.logm(rot))
+            angles = -0.5 * (log_rot - log_rot.T)[np.triu_indices(d, k=1)]
+            if not np.all(np.isfinite(angles)):
+                angles = np.zeros(d * (d - 1) // 2)
+            parts.append(np.concatenate([[float(np.mean(sing))], angles, beta]))
+    out = np.concatenate(parts)
+    return np.where(np.isfinite(out), out, 0.0)
+
+
+def _multidim_constants_table(
+    names: list[str], kappas: dict[int, np.ndarray], ses: dict[int, np.ndarray], n_factors: int
+) -> pd.DataFrame:
+    """Long table of every form's constants ``A[i,j]``, ``B[i]`` with standard errors."""
+    d = n_factors
+    rows: list[dict[str, Any]] = []
+    for t, name in enumerate(names):
+        kappa, se = kappas[t], ses[t]
+        labels = [f"A[{i + 1},{j + 1}]" for i in range(d) for j in range(d)]
+        labels += [f"B[{i + 1}]" for i in range(d)]
+        rows += [
+            {"form": name, "constant": label, "estimate": float(k), "se": float(e)}
+            for label, k, e in zip(labels, kappa, se, strict=True)
+        ]
+    return pd.DataFrame(rows, columns=["form", "constant", "estimate", "se"])
+
+
+def _link_multiple_multidim(
+    forms: list[tuple[str, FitResult, str, int]],
+    *,
+    base_idx: int,
+    method: LinkMethod,
+    transformation: LinkTransformation,
+    common: list[str],
+    item_forms: dict[str, list[int]],
+    estimates: list[dict[str, np.ndarray]],
+    fixed: np.ndarray,
+    free_index: np.ndarray,
+    present: np.ndarray,
+    node_arr: np.ndarray,
+    weight_arr: np.ndarray,
+    eta: Array,
+    fids_per_form: list[np.ndarray],
+    tol: float,
+    max_iter: int,
+) -> MultipleLinkResult:
+    """Simultaneous linking of :math:`D>1`-factor forms (DESIGN.md §35.16)."""
+    n_forms = len(forms)
+    d = node_arr.shape[2]
+    width = d * d + d
+    prob = MultidimMultipleLinkingProblem(
+        fixed=jnp.asarray(fixed),
+        free_index=jnp.asarray(free_index),
+        present=jnp.asarray(present),
+        nodes=jnp.asarray(node_arr),
+        weights=jnp.asarray(weight_arr),
+        base=base_idx,
+        transformation=transformation,
+    )
+    # ``fixed`` holds every estimate (free ones included), so it is the starting point's data.
+    c0 = _multidim_multiple_start(fixed, present, base_idx, d, transformation)
+    c_j, crit_j, grad_j, iter_j, conv_j = _solve_multidim_multiple_linking(
+        prob, eta, jnp.asarray(c0, dtype=jnp.float64), method=method, tol=tol, max_iter=max_iter
+    )
+    criterion, grad_norm = float(crit_j), float(grad_j)
+    n_iter, converged = int(iter_j), bool(conv_j)
+    if not converged:
+        warnings.warn(
+            f"link_multiple({method!r}, transformation={transformation!r}) did not converge in "
+            f"{n_iter} iterations (max|grad| = {grad_norm:.3e} > tol = {tol:.3e}).",
+            ConvergenceWarning,
+            stacklevel=3,
+        )
+    others = [t for t in range(n_forms) if t != base_idx]
+    kappa_all = np.asarray(
+        multidim_multiple_constants(c_j, n_forms, base_idx, d, transformation), dtype=np.float64
+    )
+    contributions: list[Sensitivity] = []
+    vcov: np.ndarray | None = None
+    if converged:
+        jac_j, pd_j = _multidim_multiple_linking_jacobian(c_j, eta, prob, method=method)
+        jac = np.asarray(jac_j, dtype=np.float64)
+        if bool(pd_j) and np.all(np.isfinite(jac)):
+            col = 0
+            for t, (_, res, _, _) in enumerate(forms):
+                size = fids_per_form[t].size
+                contributions.append((res, fids_per_form[t], jac[:, col : col + size]))
+                col += size
+            vcov = delta_vcov(contributions, kappa_all.size)
+            if vcov is None:
+                contributions = []
+
+    identity = np.concatenate([np.eye(d).reshape(-1), np.zeros(d)])
+    kappas = {base_idx: identity}
+    ses = {base_idx: np.zeros(width)}
+    base_name, base_fit, base_group, _ = forms[base_idx]
+    links: dict[str, LinkResult] = {}
+    for k, t in enumerate(others):
+        name, res, gname, _ = forms[t]
+        rows = np.arange(k * width, (k + 1) * width)
+        block = None if vcov is None else vcov[np.ix_(rows, rows)]
+        a_mat, beta, a_se, b_se = _split_constants(kappa_all[rows], d, block)
+        kappas[t] = kappa_all[rows]
+        ses[t] = np.concatenate([np.ravel(a_se), np.ravel(b_se)])
+        own_common = tuple(item for item in common if t in item_forms[item])
+        links[name] = LinkResult(
+            A=a_mat,
+            B=beta,
+            A_se=a_se,
+            B_se=b_se,
+            vcov=block,
+            criterion=criterion,
+            method=method,
+            symmetric=False,
+            transformation=transformation,
+            converged=converged,
+            n_iter=n_iter,
+            grad_norm=grad_norm,
+            common_items=own_common,
+            items=_transformed_items_table(res, estimates[t], set(own_common), a_mat, beta),
+            _source_group=gname,
+            _target_group=base_group,
+            _factor_names=res._model.factor_names,
+            _sensitivity=tuple((f, fids, deriv[rows]) for f, fids, deriv in contributions),
+            _fits=(res, base_fit),
+            _n_forms=n_forms,
+        )
+    names = [f[0] for f in forms]
+    return MultipleLinkResult(
+        forms=tuple(names),
+        base=base_name,
+        method=method,
+        links=links,
+        constants=_multidim_constants_table(names, kappas, ses, d),
+        vcov=vcov,
+        criterion=criterion,
+        converged=converged,
+        n_iter=n_iter,
+        grad_norm=grad_norm,
+        common_items=tuple(common),
+        transformation=transformation,
+    )
 
 
 def link_multiple(
@@ -1586,6 +1896,7 @@ def link_multiple(
     *,
     base: int | str = 0,
     method: MultipleLinkMethod = "haebara",
+    transformation: LinkTransformation = "diagonal",
     items: Iterable[str] | None = None,
     groups: Sequence[str | None] | None = None,
     nodes: Any = None,
@@ -1623,16 +1934,31 @@ def link_multiple(
     but kept per form, as in equateMultiple). Other items of the forms may be of any built-in
     model; they are only transformed in each link's ``items``.
 
+    **Multidimensional models.** Confirmatory models with the same number of factors :math:`D>1`
+    (factors matched by position) are linked by :math:`\boldsymbol\theta_{\text{base}}=\mathbf A_t
+    \boldsymbol\theta_t+\boldsymbol\beta_t` with :math:`\mathbf A_t` in the family
+    ``transformation`` (as in :func:`link`), by ``"haebara"`` or ``"stocking_lord"`` only. The
+    synthetic slopes average :math:`\mathbf A_t^{-\top}\mathbf a_{jt}`; the synthetic location
+    averages the point of each item's hyperplane :math:`\mathbf a_{jt}^\top\boldsymbol\theta+d_{jt}
+    =0` closest to the origin, :math:`-d_{jt}\mathbf a_{jt}/\|\mathbf a_{jt}\|^2`, mapped to the
+    base scale (DESIGN.md §35.16). For one factor this is the unidimensional method above. No
+    reference implementation exists; the method is checked by its reduction to one factor, exact
+    recovery of known transformations, invariance to the base form and numerical derivatives of
+    its standard errors (VALIDATION.md V94).
+
     Parameters
     ----------
     results : list of FitResult or mapping of str to FitResult
-        The forms' fits (unidimensional). With a list the forms are named ``form1``, ``form2``, …
-        in order; with a mapping by its keys. A multiple-group fit may appear more than once with
-        different ``groups``.
+        The forms' fits (all with the same number of factors). With a list the forms are named
+        ``form1``, ``form2``, … in order; with a mapping by its keys. A multiple-group fit may
+        appear more than once with different ``groups``.
     base : int or str, default 0
         Base form: its position in ``results`` or its name.
     method : {"haebara", "stocking_lord", "mean_mean", "mean_geometric_mean"}, default "haebara"
-        Linking method.
+        Linking method (``"haebara"`` or ``"stocking_lord"`` for :math:`D>1` factors).
+    transformation : {"diagonal", "orthogonal", "oblique"}, default "diagonal"
+        Family of :math:`\mathbf A_t` for :math:`D>1` factors (see :func:`link`); no effect for
+        one factor.
     items : iterable of str, optional
         Common items to use (each must be in at least two forms); default every item in at least
         two forms.
@@ -1640,7 +1966,8 @@ def link_multiple(
         Group of each form in a multiple-group fit (``None`` for a single-group fit).
     nodes, weights : array-like, optional
         Quadrature on each form's own scale for ``"haebara"`` and ``"stocking_lord"`` (the same for
-        every form; ``weights`` default uniform). Default: each form's fitted latent distribution.
+        every form; shape ``(Q, D)`` for :math:`D>1` factors; ``weights`` default uniform). Default:
+        each form's fitted latent distribution.
     tol : float, default 1e-10
         Tolerance on :math:`\|\nabla F\|_\infty` for the criterion methods.
     max_iter : int, default 200
@@ -1655,9 +1982,10 @@ def link_multiple(
     PrecisionError
         If JAX is not configured for 64-bit floating point.
     SpecificationError
-        Fewer than two forms, a multidimensional model, an unknown base, method or group, a common
-        item that is not dichotomous or has different item models in two forms, or forms not
-        connected through common items.
+        Fewer than two forms, forms with different numbers of factors, a bifactor or two-tier
+        model, a moment method for :math:`D>1` factors, an unknown base, method, transformation or
+        group, a common item that is not dichotomous or has different item models in two forms, or
+        forms not connected through common items.
     """
     check_x64()
     forms = _resolve_forms(results, groups)
@@ -1675,6 +2003,16 @@ def link_multiple(
         base_idx = base
     if method not in _MULTIPLE_LINK_METHODS:
         raise SpecificationError(f"Unknown method={method!r}; use one of {_MULTIPLE_LINK_METHODS}.")
+    if transformation not in _LINK_TRANSFORMATIONS:
+        raise SpecificationError(
+            f"Unknown transformation={transformation!r}; use one of {_LINK_TRANSFORMATIONS}."
+        )
+    n_factors = forms[0][1]._model.n_factors
+    if n_factors > 1 and method not in _LINK_METHODS:
+        raise SpecificationError(
+            f"method={method!r} is unidimensional; link_multiple() of {n_factors}-factor forms "
+            f"supports {_LINK_METHODS}."
+        )
     if (
         isinstance(tol, bool)
         or not isinstance(tol, (int, float))
@@ -1741,11 +2079,12 @@ def link_multiple(
 
     # Parameters, free-parameter positions and quadrature of every form.
     n_items = len(common)
+    width = n_factors + 3  # slopes, d, g, u
     present = np.zeros((n_forms, n_items))
-    fixed = np.zeros((n_forms, n_items, 4))
-    fixed[..., 0] = 1.0
-    fixed[..., 3] = 1.0
-    free_index = np.full((n_forms, n_items, 4), -1, dtype=np.int32)
+    fixed = np.zeros((n_forms, n_items, width))
+    fixed[..., :n_factors] = 1.0
+    fixed[..., n_factors + 2] = 1.0
+    free_index = np.full((n_forms, n_items, width), -1, dtype=np.int32)
     fids_per_form: list[np.ndarray] = []
     eta_parts: list[np.ndarray] = []
     offset = 0
@@ -1771,25 +2110,45 @@ def link_multiple(
             raise SpecificationError("weights= needs nodes= in link_multiple().")
         grids = [_fitted_grid(res, gname, gidx) for _, res, gname, gidx in forms]
     else:
-        u_nodes = _coerce_1d_float(nodes, "nodes")
+        u_nodes = _coerce_nodes(nodes, n_factors)
         if weights is None:
-            u_weights = np.full(u_nodes.shape, 1.0 / u_nodes.size)
+            u_weights = np.full(u_nodes.shape[0], 1.0 / u_nodes.shape[0])
         else:
             u_weights = _coerce_1d_float(weights, "weights")
-            if u_weights.shape != u_nodes.shape:
+            if u_weights.shape[0] != u_nodes.shape[0]:
                 raise SpecificationError(
-                    f"weights shape {u_weights.shape} must match nodes shape {u_nodes.shape}."
+                    f"weights shape {u_weights.shape} must match nodes ({u_nodes.shape[0]} points)."
                 )
             if np.any(u_weights < 0.0) or float(np.sum(u_weights)) <= 0.0:
                 raise SpecificationError("weights must be non-negative with a positive sum.")
             u_weights = u_weights / float(np.sum(u_weights))
         grids = [(u_nodes, u_weights)] * n_forms
     n_points = max(g[0].shape[0] for g in grids)
-    node_arr = np.zeros((n_forms, n_points))
+    node_arr = np.zeros((n_forms, n_points, n_factors))
     weight_arr = np.zeros((n_forms, n_points))
     for t, (g_nodes, g_weights) in enumerate(grids):
-        node_arr[t, : g_nodes.shape[0]] = g_nodes
+        node_arr[t, : g_nodes.shape[0]] = np.reshape(g_nodes, (g_nodes.shape[0], n_factors))
         weight_arr[t, : g_weights.shape[0]] = g_weights
+    if n_factors > 1:
+        return _link_multiple_multidim(
+            forms,
+            base_idx=base_idx,
+            method=method,  # type: ignore[arg-type]
+            transformation=transformation,
+            common=common,
+            item_forms=item_forms,
+            estimates=estimates,
+            fixed=fixed,
+            free_index=free_index,
+            present=present,
+            node_arr=node_arr,
+            weight_arr=weight_arr,
+            eta=eta,
+            fids_per_form=fids_per_form,
+            tol=float(tol),
+            max_iter=int(max_iter),
+        )
+    node_arr = node_arr[..., 0]
     prob = MultipleLinkingProblem(
         fixed=jnp.asarray(fixed),
         free_index=jnp.asarray(free_index),
