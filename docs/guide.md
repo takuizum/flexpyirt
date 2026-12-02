@@ -1867,8 +1867,14 @@ print(proj_lka.items[["item", "a", "d"]].round(3))
   large samples (Chalmers et al., 2026).
 - `factor=` chooses another factor: a primary factor of a two-tier model or any factor of a
   confirmatory model (`with_factors()`). Its mean must be 0 and its variance 1.
-- Every method takes 2PL and GRM items only: the projection was derived and checked for these
-  logistic kernels. Other item models (3PL, 4PL, GPCM, nominal) raise `SpecificationError`.
+- Item models. Every method takes 2PL, GRM, 3PL and 4PL items. For a 3PL / 4PL item, only the
+  logistic part is projected: the lower and upper asymptotes of the marginal curve are exactly
+  the bifactor model's `g` and `u`, so they are kept at those values (also by `"MML"`, which then
+  estimates the slope and intercept only; mirt's `pirt()` re-estimates `g` unless it is fixed
+  through `pars=`). GPCM, nominal and user-defined items are projected by `"MML"` only, because
+  the closed forms hold only for logistic curves of the kind above. Items with a fixed slope
+  (Rasch, PCM) raise `SpecificationError`: the projected slope is smaller than the bifactor
+  one, so fit them as 2PL or GPCM items to project them.
 - The projected model's `loglik` is not maximized, so do not compare it with the bifactor model in
   a likelihood-ratio test. Not supported: multiple groups, sampling weights and non-`Normal` latent
   distributions.
