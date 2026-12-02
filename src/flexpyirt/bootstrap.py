@@ -224,7 +224,7 @@ def _run_all(
     """Estimate every replicate: together when they stack, else one by one (DESIGN.md §36.4)."""
     from flexpyirt.fit import _run_em, _run_options
 
-    method = res._method
+    method = res._baem
     if not problems:
         return []
     n_rows = max(int(p.y.shape[0]) for p in problems)
@@ -452,7 +452,7 @@ def bootstrap(
                     prep_r,
                     prob,
                     run,
-                    method=res._method,
+                    method=res._baem,
                     quadrature=quad,
                     se=None,
                     stacklevel=3,

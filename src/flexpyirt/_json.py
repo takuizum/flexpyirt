@@ -66,7 +66,7 @@ from flexpyirt.latent import (
     Normal,
     NormalMixture,
 )
-from flexpyirt.method import BAEM
+from flexpyirt.method import BAEM, MHRM
 from flexpyirt.model import Model
 from flexpyirt.priors import BetaPrior, LogitNormalPrior, LogNormalPrior, NormalPrior, Prior
 from flexpyirt.quadrature import Quadrature
@@ -82,7 +82,7 @@ __all__ = [
 ]
 
 FORMAT_TAG = "flexpyirt.FitResult"
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 """Schema version written by :func:`dump_fit_result`.
 
 2 adds the confirmatory factor structure, 3 across-item equalities, 4 renames the item-model
@@ -111,9 +111,11 @@ model key ``copulas`` (the testlets of ``Model.with_copula``: ``name``, ``items`
 model key ``exploratory`` (whether the factor pattern is the echelon pattern of an exploratory
 model; older files read as ``false``, DESIGN.md §41) and the quadrature type ``adaptive_qmc``
 (``sequence``, ``n_points``, ``max_stages``, ``stage_tol``, ``stage_iterations``,
-``proposal_scale``; §41.11).
+``proposal_scale``; §41.11), and 17 the method type ``MHRM`` (``n_burn_in``, ``n_sem_cycles``,
+``max_cycles``, ``tol``, ``gain``, ``initial_gain``, ``n_mh_steps``, ``target_acceptance``,
+``n_se_cycles``) and the ``se_method`` ``"louis"`` (DESIGN.md §42).
 """
-SUPPORTED_SCHEMA_VERSIONS: frozenset[int] = frozenset(range(1, 17))
+SUPPORTED_SCHEMA_VERSIONS: frozenset[int] = frozenset(range(1, 18))
 """Schema versions accepted by :func:`load_fit_result`; version 1 has no factor keys."""
 
 _LEGACY_PRIOR_TYPES = {"LogNormal": "LogNormalPrior", "Beta": "BetaPrior"}
@@ -133,6 +135,7 @@ _SPECIAL_FLOATS: dict[str, float] = {
 }
 _VALID_SE_METHODS: tuple[str | None, ...] = (
     None,
+    "louis",
     "oakes",
     "hessian",
     "sandwich",
@@ -945,15 +948,67 @@ def _deserialize_baem(
     )
 
 
+_MHRM_INT_KEYS = ("n_burn_in", "n_sem_cycles", "max_cycles", "n_mh_steps", "n_se_cycles")
+_MHRM_FLOAT_KEYS = ("tol", "initial_gain", "target_acceptance")
+
+
+def _serialize_mhrm(method: MHRM) -> dict[str, Any]:
+    out: dict[str, Any] = {"type": "MHRM"}
+    for key in _MHRM_INT_KEYS:
+        out[key] = int(getattr(method, key))
+    for key in _MHRM_FLOAT_KEYS:
+        out[key] = _encode_float(float(getattr(method, key)))
+    out["gain"] = [_encode_float(float(g)) for g in method.gain]
+    return out
+
+
+def _deserialize_mhrm(
+    obj: dict[str, Any], field_name: str, schema_version: int = SCHEMA_VERSION
+) -> MHRM:
+    if schema_version < 17:
+        raise SpecificationError(f"{field_name}: method type 'MHRM' needs schema version >= 17.")
+    _check_keys(
+        obj,
+        required={"type", "gain", *_MHRM_INT_KEYS, *_MHRM_FLOAT_KEYS},
+        field_name=field_name,
+    )
+    gain = _require_list(obj["gain"], field_name=f"{field_name}.gain")
+    if len(gain) != 2:
+        raise SpecificationError(f"{field_name}.gain must have two entries.")
+
+    def as_int(key: str) -> int:
+        return _require_int(obj[key], field_name=f"{field_name}.{key}", max_value=_INT32_MAX)
+
+    def as_float(key: str) -> float:
+        return _decode_float(obj[key], field_name=f"{field_name}.{key}", finite=True)
+
+    return MHRM(
+        n_burn_in=as_int("n_burn_in"),
+        n_sem_cycles=as_int("n_sem_cycles"),
+        max_cycles=as_int("max_cycles"),
+        n_mh_steps=as_int("n_mh_steps"),
+        n_se_cycles=as_int("n_se_cycles"),
+        tol=as_float("tol"),
+        initial_gain=as_float("initial_gain"),
+        target_acceptance=as_float("target_acceptance"),
+        gain=(
+            _decode_float(gain[0], field_name=f"{field_name}.gain[0]", finite=True),
+            _decode_float(gain[1], field_name=f"{field_name}.gain[1]", finite=True),
+        ),
+    )
+
+
 _METHOD_SERIALIZERS: dict[type[Any], Callable[[Any], dict[str, Any]]] = {
     BAEM: _serialize_baem,
+    MHRM: _serialize_mhrm,
 }
-_METHOD_DESERIALIZERS: dict[str, Callable[[dict[str, Any], str, int], BAEM]] = {
+_METHOD_DESERIALIZERS: dict[str, Callable[[dict[str, Any], str, int], BAEM | MHRM]] = {
     "BAEM": _deserialize_baem,
+    "MHRM": _deserialize_mhrm,
 }
 
 
-def _serialize_method(method: BAEM) -> dict[str, Any]:
+def _serialize_method(method: BAEM | MHRM) -> dict[str, Any]:
     """Serialize a registered estimation method."""
     serializer = _METHOD_SERIALIZERS.get(type(method))
     if serializer is None:
@@ -963,7 +1018,9 @@ def _serialize_method(method: BAEM) -> dict[str, Any]:
     return serializer(method)
 
 
-def _deserialize_method(raw: Any, *, field_name: str, schema_version: int = SCHEMA_VERSION) -> BAEM:
+def _deserialize_method(
+    raw: Any, *, field_name: str, schema_version: int = SCHEMA_VERSION
+) -> BAEM | MHRM:
     """Deserialize an estimation method by its registered name."""
     obj = _require_dict(raw, field_name=field_name)
     if "type" not in obj:
@@ -1982,7 +2039,7 @@ def load_fit_result(source: str | os.PathLike[str]) -> FitResult:
         n_warmup_iter = _require_int(
             obj["n_warmup_iter"], field_name="n_warmup_iter", min_value=1, max_value=_INT32_MAX
         )
-        if method.warmup_dtype is None:
+        if not isinstance(method, BAEM) or method.warmup_dtype is None:
             raise SpecificationError("n_warmup_iter is only valid with a method warmup_dtype.")
     loglik = _decode_float(obj["loglik"], field_name="loglik")
     log_posterior = _decode_float(obj["log_posterior"], field_name="log_posterior")

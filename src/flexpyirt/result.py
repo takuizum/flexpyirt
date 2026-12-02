@@ -43,7 +43,7 @@ from flexpyirt.latent import (
     mixture_components,
     mixture_param_names,
 )
-from flexpyirt.method import BAEM
+from flexpyirt.method import BAEM, MHRM
 from flexpyirt.quadrature import MAX_FACTORS, Quadrature
 
 if TYPE_CHECKING:
@@ -363,7 +363,7 @@ class FitResult:
     _model: Model = field(repr=False)
     _eta: np.ndarray = field(repr=False)
     _quadrature: Quadrature = field(repr=False)
-    _method: BAEM = field(default_factory=BAEM, repr=False)
+    _method: BAEM | MHRM = field(default_factory=BAEM, repr=False)
     _eh_weights: np.ndarray | None = field(default=None, repr=False)
     _sum_weights: float | None = field(default=None, repr=False)
     _n_clusters: int | None = field(default=None, repr=False)
@@ -451,6 +451,21 @@ class FitResult:
             raise SpecificationError(
                 f"{what} is not available for a rotated result (FitResult.rotate()); call it "
                 "on the unrotated exploratory fit."
+            )
+
+    @property
+    def _baem(self) -> BAEM:
+        """The EM settings of a BA-EM fit, for methods that refit (raises for MH-RM)."""
+        self._require_em("This method")
+        assert isinstance(self._method, BAEM)
+        return self._method
+
+    def _require_em(self, what: str) -> None:
+        """Raise for methods that refit, on an MH-RM result (DESIGN.md §42.6)."""
+        if isinstance(self._method, MHRM):
+            raise SpecificationError(
+                f"{what} refits the model and is not available for an MH-RM fit yet; refit with "
+                "method=BAEM() first."
             )
 
     # ---- exploratory models (DESIGN.md §41) -------------------------------------------------
@@ -1648,6 +1663,7 @@ class FitResult:
         2003). ``statistic(fit, data)`` gets each replicate's fit and responses.
         """
         self._require_unrotated("bootstrap()")
+        self._require_em("bootstrap()")
         from flexpyirt.bootstrap import bootstrap
 
         return bootstrap(
@@ -1761,6 +1777,7 @@ class FitResult:
             ``EmpiricalHistogram`` latent distribution or sampling weights.
         """
         self._require_unrotated("profile_ci()")
+        self._require_em("profile_ci()")
         from flexpyirt.inference import profile_ci
 
         return profile_ci(
@@ -2303,10 +2320,17 @@ class FitResult:
     def _convergence_label(self) -> str:
         """Concise description of convergence, iterations, and EM map evaluations."""
         status = "Converged" if self.converged else "NOT converged"
+        if isinstance(self._method, MHRM):
+            detail = ""
+            if "stage" in self.history:
+                counts = sorted(self.history["stage"].value_counts().items())
+                detail = " (" + ", ".join(f"stage {k}: {v}" for k, v in counts) + ")"
+            return f"MH-RM {status.lower()} after {self.n_iter} cycles{detail}"
         evals = f"{self.n_em_evaluations} EM evaluations"
         if self.n_safeguards > 0:
             # n_safeguards counts restarts under Anderson acceleration (DESIGN.md §15.50).
-            what = "Anderson restarts" if self._method.anderson else "SQUAREM safeguards"
+            anderson = isinstance(self._method, BAEM) and self._method.anderson
+            what = "Anderson restarts" if anderson else "SQUAREM safeguards"
             evals += f", {self.n_safeguards} {what}"
         if self._n_warmup_iter > 0:
             evals += f", after {self._n_warmup_iter} float32 warmup iterations"
