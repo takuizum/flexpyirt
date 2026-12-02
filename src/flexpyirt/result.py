@@ -1155,6 +1155,7 @@ class FitResult:
     ) -> pd.DataFrame:
         """S-X2 table of :meth:`item_fit` (DESIGN.md §15.40)."""
         model = self._model
+        model.require_unidimensional_copulas("item_fit()")
         if model.is_reduced or (model.is_multidimensional and model.is_multigroup):
             raise SpecificationError(
                 "item_fit() does not support bifactor, two-tier or multiple-group "
@@ -1573,6 +1574,7 @@ class FitResult:
         self._require_no_latent_regression("local_dependence()")
         self._require_unweighted("local_dependence()")
         model = self._model
+        model.require_unidimensional_copulas("local_dependence()")
         y = coerce_responses(data, model, item_names=item_names)
         codes, group_names = coerce_groups(group, model, y.shape[0], require_all=False)
         names = [name for name, _ in model.items]
@@ -2175,6 +2177,7 @@ class FitResult:
         self._require_no_latent_regression("m2()")
         self._require_unweighted("m2()")
         model = self._model
+        model.require_unidimensional_copulas("m2()")
         if model.is_reduced:
             raise SpecificationError(
                 "m2() does not support bifactor or two-tier models yet (with_factors() models "
