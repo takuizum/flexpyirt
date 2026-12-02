@@ -292,6 +292,10 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
   `g` / `u` kept at the parent's estimates; GPCM, nominal and user-defined items by MML only;
   Rasch and PCM rejected. V61c-e against mirt `pirt()` (3PL with `g` fixed through `pars`, GPCM,
   nominal); checked once the comparison passes the nightly CI.
+- [ ] Projection of weighted fits (#173, DESIGN §32.2): `project(..., weights=)` with the parent's
+  weights (checked by their sum); weighted E-table, objective and log-likelihood; MML SEs warn as
+  for `fit(..., weights=)`. V61f against mirt `pirt(survey.weights = )`; checked once the
+  comparison passes the nightly CI.
 
 ## Exploratory MIRT and rotation (DESIGN §41)
 Implemented on 2026-12-01; each item is checked when its comparison passes the nightly CI.

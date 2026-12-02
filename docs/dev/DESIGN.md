@@ -4552,10 +4552,20 @@ two groups.
    models (target: a primary factor; a specific factor is rejected because the block grids of
    §17.1 hold it only for its own items) and confirmatory models on product grids
    (`with_factors()`, any factor). The target factor's mean must be 0 and its variance 1 (they are
-   the projected metric). Rejected with `SpecificationError`: unidimensional, multiple-group,
-   EH / Davidian / mixture and weighted fits (the weights are not stored in the `FitResult`),
-   items with a fixed slope (Rasch, PCM), and for the closed forms items other than 2PL, 3PL,
-   4PL and GRM (item 1).
+   the projected metric). **Weighted parents** (`fit(..., weights=)`, #173): `project(...,
+   weights=)` takes the same weights. They are required for a weighted parent and rejected for
+   an unweighted one; only their sum is stored in the `FitResult`, and it must match to
+   $10^{-10}$ relative. Both compiled problems carry the weights, so the parent's E-step, and with
+   it the marginal table $\bar r$, is weighted, MML maximizes the weighted $Q^*$, and `loglik` is
+   weighted (`_sum_weights` is set on the result). The closed forms take the weighted estimates
+   and covariance as they are. The MML SEs invert the information of the weighted objective
+   (item 3), which, as for `fit(..., weights=)` (§17.4), is a variance estimate for frequency
+   weights only, so `se=` warns with `FlexpyirtWarning`; a design-based sandwich of the
+   projection is not provided. This is what mirt does: `pirt()` takes the E-table of the weighted
+   parent, and `pirt(m, survey.weights = w)` passes the weights on to its `mirt()` call (V61f).
+   Rejected with `SpecificationError`: unidimensional, multiple-group and EH / Davidian /
+   mixture fits, items with a fixed slope (Rasch, PCM), and for the closed forms items other
+   than 2PL, 3PL, 4PL and GRM (item 1).
    **Projected table.** Same items and item models, `Normal()` fixed at $N(0,1)$. Every
    parameter but the 3PL / 4PL asymptotes (fixed at the parent's estimates, item 1) has the
    status of the projected model's default table, whether or not the parent fixed it: a parent whose parameters are all fixed (an item bank's bifactor

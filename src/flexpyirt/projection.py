@@ -33,7 +33,7 @@ import pandas as pd
 from flexpyirt import _core, _projection
 from flexpyirt._compile import TABLE_COLUMNS, compile_problem, prepare
 from flexpyirt._precision import check_x64
-from flexpyirt.errors import ConvergenceWarning, SpecificationError
+from flexpyirt.errors import ConvergenceWarning, FlexpyirtWarning, SpecificationError
 from flexpyirt.items import ItemKernel
 from flexpyirt.latent import Normal
 from flexpyirt.model import LATENT_ITEM, Model
@@ -86,6 +86,7 @@ def project(
     method: ProjectionMethod = "MML",
     factor: str | None = None,
     item_names: list[str] | None = None,
+    weights: Any = None,
     se: ProjectionSE | None = "oakes",
 ) -> FitResult:
     r"""Project a multidimensional model onto one factor (projective IRT).
@@ -141,6 +142,14 @@ def project(
         mean must be fixed at 0 and its variance at 1.
     item_names : list of str, optional
         Column names when ``data`` is an array.
+    weights : array-like, optional
+        The sampling weights the parent was fitted with (``fit(..., weights=)``; mirt
+        ``survey.weights``), required for a weighted parent and rejected otherwise (only their
+        sum is stored in the ``FitResult``, which must match). The marginal table comes from the
+        parent's weighted E-step, so ``"MML"`` maximizes the weighted objective and its SEs are
+        the inverse information of that objective, valid for frequency weights (a
+        ``FlexpyirtWarning`` says so, as in :func:`fit`); the closed forms use the weighted
+        estimates and their covariance. ``loglik`` is weighted.
     se : {"oakes", "complete", "hessian"} or None
         Covariance of the projected parameters, or ``None`` to skip. For ``"MML"``, with
         :math:`I_{\bar r}` the negative Hessian of the objective above (the marginal table held
@@ -170,7 +179,8 @@ def project(
     Raises
     ------
     SpecificationError
-        For a unidimensional, multiple-group, weighted or non-Normal parent, a factor that cannot
+        For a unidimensional, multiple-group or non-Normal parent, weights that do not match the
+        parent's, a factor that cannot
         be projected onto, an item with a fixed slope (Rasch, PCM), or, for the closed forms, an
         item model other than 2PL, 3PL, 4PL or GRM.
 
@@ -209,8 +219,11 @@ def project(
     _check_target_scale(result, target)
 
     proj_spec = Model(items=parent.items, latent=Normal())
-    prep = prepare(parent, data, group=None, item_names=item_names, table=None)
-    proj_table = prepare(proj_spec, data, group=None, item_names=item_names, table=None).table
+    prep = prepare(parent, data, group=None, item_names=item_names, table=None, weights=weights)
+    _check_weights(result, prep.weights)
+    proj_table = prepare(
+        proj_spec, data, group=None, item_names=item_names, table=None, weights=weights
+    ).table
     proj_table = _projected_layout(result, proj_table, target)
 
     eta_parent = jnp.asarray(result._eta)
@@ -219,10 +232,17 @@ def project(
             result, target, _projection.LOGISTIC_KERNEL_CONSTANT, _row_keys(proj_table)
         )
         proj_table["value"] = _starting_values(proj_table, start(eta_parent))
-        compiled = compile_problem(proj_spec, prep.y, prep.group, proj_table, result._quadrature)
+        compiled = compile_problem(
+            proj_spec, prep.y, prep.group, proj_table, result._quadrature, weights=prep.weights
+        )
         problem = compiled.problem
         parent_problem = compile_problem(
-            parent, prep.y, prep.group, result.parameters[list(TABLE_COLUMNS)], result._quadrature
+            parent,
+            prep.y,
+            prep.group,
+            result.parameters[list(TABLE_COLUMNS)],
+            result._quadrature,
+            weights=prep.weights,
         ).problem
         nodes_1d = jnp.asarray(result._quadrature.nodes(), dtype=jnp.float64)
         r_marg, n_marg = _marginal_item_counts(parent_problem, eta_parent, target, nodes_1d)
@@ -230,6 +250,14 @@ def project(
         eta, converged = _maximize(problem, jnp.asarray(compiled.eta0), counts)
         vcov = None
         if se is not None and eta.shape[0] > 0:
+            if prep.weights is not None:
+                warnings.warn(
+                    f"se={se!r} with weights inverts the information of the weighted projected "
+                    "objective: a valid variance estimate only when the weights are frequencies "
+                    "(repeated rows), as for fit(..., weights=) (DESIGN.md §32.3).",
+                    FlexpyirtWarning,
+                    stacklevel=2,
+                )
             vcov = _invert(_mml_information(problem, eta, counts, se))
         se_method = None if se is None else f"projection_{se}"
     else:
@@ -242,7 +270,7 @@ def project(
         proj_table["value"] = np.where(free, proj_table["value"].to_numpy(dtype=float), full)
         eta = jnp.asarray(full[free_rows])
         problem = compile_problem(
-            proj_spec, prep.y, prep.group, proj_table, result._quadrature
+            proj_spec, prep.y, prep.group, proj_table, result._quadrature, weights=prep.weights
         ).problem
         converged = True
         vcov = None
@@ -284,6 +312,7 @@ def project(
         _eta=eta_np,
         _quadrature=result._quadrature,
         _method=result._method,
+        _sum_weights=None if prep.weights is None else float(prep.weights.sum()),
     )
 
 
@@ -308,10 +337,6 @@ def _check_parent(result: FitResult, method: str) -> Model:
         )
     if model.is_empirical_histogram or model.is_davidian or model.is_mixture:
         raise SpecificationError("project() supports Normal latent distributions only.")
-    if result._sum_weights is not None:
-        raise SpecificationError(
-            "project() does not support models fitted with sampling weights (weights=)."
-        )
     names = {m.name for _, m in model.items}
     fixed_slope = sorted(names & set(_FIXED_SLOPE_ITEM_MODELS))
     fixed_slope += sorted(
@@ -332,6 +357,31 @@ def _check_parent(result: FitResult, method: str) -> Model:
                 "(DESIGN.md §32.1). Use method='MML'."
             )
     return model
+
+
+def _check_weights(result: FitResult, weights: np.ndarray | None) -> None:
+    """Raise unless ``weights`` are given exactly when the parent was fitted with weights.
+
+    The weights are not stored in the ``FitResult``, only their sum, which must match.
+    """
+    if result._sum_weights is None:
+        if weights is not None:
+            raise SpecificationError(
+                "weights= was given, but the parent was fitted without weights; the projection "
+                "uses the parent's E-step, so it takes the parent's weights only."
+            )
+        return
+    if weights is None:
+        raise SpecificationError(
+            "The parent was fitted with weights=; pass the same weights to project() (they are "
+            "not stored in the FitResult)."
+        )
+    total = float(weights.sum())
+    if not np.isclose(total, result._sum_weights, rtol=1e-10, atol=0.0):
+        raise SpecificationError(
+            f"The weights sum to {total:.10g}, but the parent's weights summed to "
+            f"{result._sum_weights:.10g}; pass the weights the parent was fitted with."
+        )
 
 
 def _target_factor(model: Model, factor: str | None) -> int:
