@@ -9,7 +9,8 @@ from typing import Any, Literal
 
 import pandas as pd
 
-from flexpyirt.errors import SpecificationError
+from flexpyirt.copulas import Copula, Frank
+from flexpyirt.errors import IdentificationError, SpecificationError
 from flexpyirt.items import (
     GPCM,
     GRM,
@@ -98,6 +99,9 @@ class Model:
         structured item parameter (DESIGN.md §39); empty without one.
     design_features : tuple of str
         Column names of :math:`\mathbf Q`.
+    copulas : tuple of (testlet, tuple of item names, Copula)
+        Testlets with residual dependence from :meth:`with_copula` (DESIGN.md §40); empty
+        without one.
     exploratory : bool
         Whether ``factors`` is the echelon pattern of an exploratory model from
         :meth:`with_exploratory_factors` (DESIGN.md §41).
@@ -117,6 +121,7 @@ class Model:
     latent_regression: tuple[str, ...] = ()
     item_design: tuple[tuple[str, str, tuple[float, ...]], ...] = ()
     design_features: tuple[str, ...] = ()
+    copulas: tuple[tuple[str, tuple[str, ...], Copula], ...] = ()
     exploratory: bool = False
 
     def __post_init__(self) -> None:
@@ -154,6 +159,8 @@ class Model:
             self._check_latent_regression()
         if self.item_design:
             self._check_item_design()
+        if self.copulas:
+            self._check_copulas()
         if self.exploratory:
             self._check_exploratory()
 
@@ -720,6 +727,10 @@ class Model:
             raise SpecificationError(
                 "Exploratory models do not support item designs (DESIGN.md §41.3)."
             )
+        if self.copulas:
+            raise SpecificationError(
+                "Exploratory models do not support testlet copulas (DESIGN.md §41.3)."
+            )
         lookup = dict(self.items)
         fixed_slopes = sorted(
             f"{item}.{param}"
@@ -1021,7 +1032,14 @@ class Model:
         values with ``fit(..., covariates=)``; they are used as given (not centered). Factors and
         interactions are not expanded: give dummy and product columns explicitly.
 
-        Supported for single-group unidimensional models with a ``Normal`` latent distribution.
+        With :meth:`with_groups`, each group has its own intercept (``mean``) and residual
+        variance (``var``), set by its ``Normal`` as without covariates, and the coefficients are
+        shared by the groups: each ``beta_<name>`` row has one ``free_id`` in every group. Give a
+        group its own coefficients by editing the parameter table (a distinct ``free_id``, or
+        ``-1`` for a fresh one, on that group's ``beta_<name>`` rows) and passing it as
+        ``fit(..., table=)``. DESIGN.md §34.11.
+
+        Supported for unidimensional models with a ``Normal`` latent distribution (in every group).
 
         Parameters
         ----------
@@ -1040,9 +1058,12 @@ class Model:
         if dup:
             raise SpecificationError(f"Duplicated latent-regression covariates: {dup}.")
         if self.groups is not None:
-            raise SpecificationError(
-                "Latent regression is not supported for multiple-group models yet (DESIGN.md §34)."
-            )
+            other = sorted({type(d).__name__ for _, d in self.groups if not isinstance(d, Normal)})
+            if other:
+                raise SpecificationError(
+                    f"Latent regression needs a Normal latent distribution in every group, not "
+                    f"{other} (DESIGN.md §34)."
+                )
         if self.factors is not None:
             raise SpecificationError(
                 "Latent regression is only supported for unidimensional models (DESIGN.md §34)."
@@ -1052,6 +1073,171 @@ class Model:
                 "Latent regression needs a Normal latent distribution, not "
                 f"{type(self.latent).__name__} (DESIGN.md §34)."
             )
+
+    @property
+    def has_copulas(self) -> bool:
+        """Whether testlets were declared with :meth:`with_copula`."""
+        return bool(self.copulas)
+
+    def require_no_copulas(self, what: str) -> None:
+        """Raise for a model with testlet copulas (``what`` assumes local independence; §40.6)."""
+        if self.copulas:
+            raise SpecificationError(
+                f"{what} is not available for models with testlet copulas (with_copula()) yet: "
+                "it assumes local independence (DESIGN.md §40.6)."
+            )
+
+    def copula_parameter_names(self) -> tuple[str, ...]:
+        """Return the dependence parameter names ``delta_<testlet>`` (DESIGN.md §40.3)."""
+        return tuple(f"delta_{name}" for name, _, _ in self.copulas)
+
+    def with_copula(
+        self,
+        *,
+        testlets: Mapping[str, ItemSelector],
+        copula: Copula | Mapping[str, Copula] | None = None,
+    ) -> Model:
+        r"""Return a model with residual dependence inside testlets (DESIGN.md §40).
+
+        Conditional on :math:`\theta`, the items of a testlet are no longer independent: their
+        joint distribution is a copula of the cumulative category probabilities
+        :math:`F_j(k\mid\theta)` (Braeken, Tuerlinckx & De Boeck, 2007),
+
+        .. math::
+            P(\mathbf Y_c\le\mathbf y\mid\theta)
+            =C_c\big(F_1(y_1\mid\theta),\dots,F_m(y_m\mid\theta);\delta_c\big).
+
+        The marginal item response functions, and so the meaning of the item parameters, are
+        unchanged. Each testlet adds one row ``delta_<testlet>`` to the latent rows of the
+        parameter table. sirt's ``rasch.copula2(itemcluster = , copula.type = )`` fits the same
+        model for binary items.
+
+        Supported for unidimensional models with ``Normal`` latent distributions, with one or
+        several groups. Each group has its own ``delta_<testlet>`` row; give the rows of two
+        groups the same ``free_id`` in the parameter table to make the dependence equal.
+
+        Parameters
+        ----------
+        testlets : mapping of str to iterable of item names or callable
+            Testlet names mapped to their items; each needs at least two items and an item may
+            be in at most one testlet. Items in no testlet stay locally independent.
+        copula : Copula or mapping of str to Copula, optional
+            Copula family of every testlet, or of each testlet by name
+            (:class:`~flexpyirt.copulas.Frank` by default).
+
+        Raises
+        ------
+        SpecificationError
+            If the model already has testlets, a name is empty or duplicated, a testlet has
+            fewer than two items, unknown or repeated items, a nominal item with more than two
+            categories or too many joint response cells, an item is in two testlets, or the model
+            structure is not supported.
+        IdentificationError
+            If one testlet holds every item.
+        """
+        if self.copulas:
+            raise SpecificationError(
+                "This model already has testlets; declare all of them in one with_copula() call."
+            )
+        if not testlets:
+            raise SpecificationError("with_copula() needs at least one testlet.")
+        names = [str(name) for name in testlets]
+        if isinstance(copula, Mapping):
+            families = {str(name): family for name, family in copula.items()}
+            if set(families) != set(names):
+                raise SpecificationError(
+                    f"copula must name every testlet exactly; got {sorted(families)} for "
+                    f"testlets {sorted(names)}."
+                )
+        else:
+            families = dict.fromkeys(names, Frank() if copula is None else copula)
+        resolved: list[tuple[str, tuple[str, ...], Copula]] = []
+        for raw_name, selector in testlets.items():
+            name = str(raw_name)
+            if isinstance(selector, str):
+                raise SpecificationError(
+                    f"Testlet {name!r} items must be an iterable of item names or a callable, "
+                    f"not a single string {selector!r}."
+                )
+            resolved.append((name, self._select(selector), families[name]))
+        return replace(self, copulas=tuple(resolved))
+
+    def _check_copulas(self) -> None:
+        """Raise unless the testlets are valid and supported for this model (DESIGN.md §40.3)."""
+        from flexpyirt._copula import MAX_CELLS
+
+        owner: dict[str, str] = {}
+        n_categories = {name: m.kernel.n_categories for name, m in self.items}
+        seen: set[str] = set()
+        for name, members, family in self.copulas:
+            if not name.strip():
+                raise SpecificationError("Testlet names must be non-empty strings.")
+            if name in seen:
+                raise SpecificationError(f"Duplicated testlet name: {name!r}.")
+            seen.add(name)
+            if not isinstance(family, Copula):
+                raise SpecificationError(
+                    f"Testlet {name!r} needs a copula from flexpyirt.copulas, got {family!r}."
+                )
+            unknown = [i for i in members if i not in n_categories]
+            if unknown:
+                raise SpecificationError(f"Testlet {name!r} lists unknown items: {unknown}.")
+            if len(set(members)) != len(members):
+                dup = sorted({i for i in members if members.count(i) > 1})
+                raise SpecificationError(f"Testlet {name!r} lists duplicated items: {dup}.")
+            if len(members) < 2:
+                raise SpecificationError(
+                    f"Testlet {name!r} needs at least two items, got {len(members)}."
+                )
+            for item in members:
+                if item in owner:
+                    raise SpecificationError(
+                        f"Item {item!r} is in testlets {owner[item]!r} and {name!r}; an item "
+                        "belongs to at most one testlet."
+                    )
+                owner[item] = name
+            kernels = dict(self.items)
+            unordered = [
+                i
+                for i in members
+                if isinstance(kernels[i].kernel, NominalKernel) and n_categories[i] > 2
+            ]
+            if unordered:
+                raise SpecificationError(
+                    f"Testlet {name!r} has nominal items {unordered}: the copula is applied to "
+                    "cumulative category probabilities, which need ordered categories "
+                    "(DESIGN.md §40.1)."
+                )
+            n_cells = math.prod(n_categories[i] for i in members)
+            if n_cells > MAX_CELLS:
+                raise SpecificationError(
+                    f"Testlet {name!r} has {n_cells} joint response cells; the limit is "
+                    f"{MAX_CELLS} (DESIGN.md §40.4)."
+                )
+            if len(members) == len(self.items):
+                raise IdentificationError(
+                    f"Testlet {name!r} holds every item: residual dependence and the latent "
+                    "trait cannot be separated (DESIGN.md §40.5)."
+                )
+        unsupported = [
+            (self.factors is not None, "with_factors(), with_bifactor() and with_two_tier()"),
+            (
+                (self.latent is not None and not isinstance(self.latent, Normal))
+                or any(not isinstance(dist, Normal) for _, dist in self.groups or ()),
+                "latent distributions other than Normal",
+            ),
+            (self.has_latent_regression, "latent regression"),
+            (self.has_item_design, "item designs"),
+            (
+                any(set(items) & set(owner) for items, _ in self.equal_items),
+                "equal_across_items() that includes a testlet item",
+            ),
+        ]
+        for present, what in unsupported:
+            if present:
+                raise SpecificationError(
+                    f"with_copula() does not support {what} yet (DESIGN.md §40.3)."
+                )
 
     @property
     def has_item_design(self) -> bool:

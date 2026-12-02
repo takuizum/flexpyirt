@@ -68,9 +68,12 @@ $10^{-8}$ 程度）。
 | DIF のスクリーニング、Wald 検定、効果量 | `scheme = "drop"`・`"drop_sequential"`・`"add_sequential"` の `DIF()`、`DIF(Wald = TRUE)`、`DRF()` の内部の計算、`empirical_ES()`、`RMSD_DIF()` |
 | 共通項目の点検 | 個別の `mirt()` 推定と、頑健 z・変位・RMSD、除外の順序、各段階のリンキング係数の素の R による再計算。ドリフトした項目の確認に equateIRT の `dif.test` |
 | IRT 等化と素点–尺度得点の変換表 | equateIRT の真値等化・観測得点等化、SNSequate の `irt.eq()`、および mirt の `expected.test()`・`probtrace()`・`testinfo()`・`fscores(method = "EAPsum")` と equate の等パーセンタイル等化による再計算 |
+| 等化得点の SE、リンクの連鎖、複数フォームの同時リンキング | equateIRT の `direc()`・`chainec()`・`score(se = TRUE)`。equateMultiple の `multiec()`（Haebara・Stocking–Lord・平均-平均・平均-幾何平均の多重等化係数とその SE）と `score(se = TRUE)`。`scale_table(se=True)` の SE は中心差分と比べる |
 | 分類の正確さと一貫性 | cacIRT の `class.Lee()`、`Lee.poly.D()` / `Lee.poly.P()`、`Rud.D()` / `Rud.P()` と、mirt の `probtrace()`・`expected.test()`・`testinfo()` からの再計算 |
 | 図のもとになる数値 | 経験的項目曲線は `itemfit(..., return.tables = TRUE)`、トレースラインは `probtrace()`、サーストン閾値は `probtrace()` に対する `uniroot()` と TAM の `tam.threshold()` |
 | 射影 IRT | `bfactor()` の推定結果に対する mirt の `pirt()`: MML の推定値と Oakes・完全データ・Hessian の SE、ロジスティック核と正規オージャイブの閉じた式とデルタ法の SE |
+| 潜在回帰 | 2PL・GRM・Rasch の `mirt(..., covdata =, formula =)`: 推定値、対数尤度、EAP と MAP の得点。標準誤差は対数尤度を通じて（下記）。群が複数のときは mirt の `multipleGroup()` が潜在回帰を扱わないので、群の指示変数（とその共変量との積）を加えた同等の単一群モデルで mirt と比べ、焦点群の分散が自由な場合は mirt と一致することを確かめた R の周辺尤度の実装と比べる |
+| 推算値の統合（`pool_plausible_values`） | mitools の `MIcombine()`（統合した推定値、全共分散、自由度、欠測情報の割合）と mice の `pool.scalar()`（小標本の自由度も）。約 $10^{-14}$ まで一致 |
 | モデル比較（`compare_fits`） | Rasch / 2PL / 3PL、PCM / GPCM、入れ子の 2 群モデルでの `anova(mod1, mod2, ...)`: 表全体が $10^{-10}$ で一致 |
 | シミュレーション（`simulate_responses`） | 乱数は R と一致させられないため、同じパラメタ・$\theta$・一様乱数で `probtrace()` の確率と R と同じ回答になること、生成したデータのカテゴリと合計得点の分布がモンテカルロ誤差の範囲でモデルと一致すること、再推定でパラメタが戻ることを確かめる |
 | ロバスト標準誤差 | `mirt(..., SE.type = "crossprod")`・`SE.type = "sandwich"`: mirt の推定値での共分散行列全体と、通しで当てはめたときの標準誤差 |
@@ -165,6 +168,7 @@ JAX による実装で、同じ照合を通り、すべての照合ケースで 
 | V58 | 3PL / 4PL の混合 M-step | V11 のケース（SQUAREM あり） | V11 の参照値 |
 | V59 | `float32` ウォームアップ | V11・V14 のケース。2PL、GRM、2 群、EH、MAP | 各ケースの参照値。ウォームアップなしの推定 |
 | V61 | 射影 IRT | 双因子 2PL（Ip, 2010, 表 3）と双因子 GRM | `bfactor()` の推定結果に対する `pirt()` |
+| V70 | 複数フォームの同時リンキング | 共通項目が循環する 2PL のフォーム 5 つと 3PL のフォーム 5 つ。4 つの方法、2 つの基準フォーム。SE つきの等化得点 | equateMultiple `multiec()`、`score()` |
 
 mirt で推定したモデルとの単純な比較ではないケースの許容誤差:
 

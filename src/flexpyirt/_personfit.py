@@ -17,7 +17,13 @@ import jax.numpy as jnp
 import numpy as np
 from jax import Array
 
-from flexpyirt._core import CompiledProblem
+from flexpyirt._core import (
+    CompiledProblem,
+    full_responses,
+    testlet_information,
+    testlet_observed,
+    testlet_person_terms,
+)
 from flexpyirt._scoring import _expand_items, _expand_latent, _pattern_info
 from flexpyirt.items import ItemKernel
 
@@ -115,7 +121,7 @@ def pattern_statistics(
     latent = _expand_latent(prob, eta)
     n_items = prob.y.shape[1]
 
-    def one(y_p: Array, g_p: Array, t_raw: Array) -> dict[str, Array]:
+    def one(y_p: Array, g_p: Array, t_raw: Array, p: Array, masked_p: Array) -> dict[str, Array]:
         finite = jnp.isfinite(t_raw)
         t = jnp.where(finite, t_raw, 0.0)
         ll = jnp.zeros((), t.dtype)
@@ -129,9 +135,12 @@ def pattern_statistics(
         for fam, xi in zip(prob.families, xi_list, strict=True):
             y_f = y_p[fam.columns]
             obs = y_f >= 0
+            # Items of a testlet with a copula enter l_z through their testlet (below); their
+            # residuals use the item's own margin (DESIGN.md §40.6).
+            alone = masked_p[fam.columns] >= 0
 
-            def moments(p: Array, k: ItemKernel = fam.kernel) -> tuple[Array, ...]:
-                return _item_moments(t, p, k)
+            def moments(params: Array, k: ItemKernel = fam.kernel) -> tuple[Array, ...]:
+                return _item_moments(t, params, k)
 
             prob_k, lp, dlp = jax.vmap(moments)(xi[g_p])  # (J_f, K) each
             pos = prob_k > 0.0
@@ -144,11 +153,11 @@ def pattern_statistics(
             info_j = jnp.where(pos, prob_k * dlp**2, 0.0).sum(axis=1)
             y_safe = jnp.maximum(y_f, 0)
             picked = lp[jnp.arange(y_f.shape[0]), y_safe]
-            ll = ll + jnp.sum(jnp.where(obs, picked, 0.0))
-            mu = mu + jnp.sum(jnp.where(obs, mu_j, 0.0))
-            var = var + jnp.sum(jnp.where(obs, var_j, 0.0))
-            cov = cov + jnp.sum(jnp.where(obs, cov_j, 0.0))
-            info = info + jnp.sum(jnp.where(obs, info_j, 0.0))
+            ll = ll + jnp.sum(jnp.where(alone, picked, 0.0))
+            mu = mu + jnp.sum(jnp.where(alone, mu_j, 0.0))
+            var = var + jnp.sum(jnp.where(alone, var_j, 0.0))
+            cov = cov + jnp.sum(jnp.where(alone, cov_j, 0.0))
+            info = info + jnp.sum(jnp.where(alone, info_j, 0.0))
 
             score = jnp.arange(prob_k.shape[1], dtype=t.dtype)
             expected = prob_k @ score
@@ -160,6 +169,10 @@ def pattern_statistics(
             resid2 = resid2.at[fam.columns].set(jnp.where(obs, r2_j, jnp.nan))
             w_all = w_all.at[fam.columns].set(jnp.where(obs, w_j, jnp.nan))
             c_all = c_all.at[fam.columns].set(jnp.where(obs, c_j, jnp.nan))
+
+        if prob.copulas:
+            ll_c, mu_c, var_c, cov_c, info_c = testlet_person_terms(prob, eta, t, p, g_p)
+            ll, mu, var, cov, info = ll + ll_c, mu + mu_c, var + var_c, cov + cov_c, info + info_c
 
         n_obs = jnp.sum(y_p >= 0)
         ok = finite & (n_obs > 0)
@@ -175,7 +188,8 @@ def pattern_statistics(
         elif correction == CORRECTION_WLE:
 
             def test_info(s: Array) -> Array:
-                return _pattern_info(s, y_p, g_p, prob.families, xi_list)
+                items = _pattern_info(s, masked_p, g_p, prob.families, xi_list)
+                return items + testlet_information(prob, eta, s, g_p, testlet_observed(prob, p))
 
             r0 = jax.grad(test_info)(t) / (2.0 * test_info(t))
         else:
@@ -197,7 +211,9 @@ def pattern_statistics(
             "c": jnp.where(finite, c_all, nan_row),
         }
 
-    return jax.vmap(one)(prob.y, prob.group, theta)
+    return jax.vmap(one)(
+        full_responses(prob), prob.group, theta, jnp.arange(prob.y.shape[0]), prob.y
+    )
 
 
 def mean_square(

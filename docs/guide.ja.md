@@ -976,10 +976,62 @@ pv = lr.score(responses, covariates=background, method="PV", key=jax.random.key(
 ```
 
 この推算値は共変量で条件付けられている。これは二次分析で効く。推算値から計算した群平均や回帰係数は、共変量なしで
-引いた推算値のように 0 の方向へ縮まない（Mislevy, 1991）。推算値ごとに分析し、Rubin の規則で結果をまとめる。
+引いた推算値のように 0 の方向へ縮まない（Mislevy, 1991）。推算値ごとに分析し、Rubin の規則で結果をまとめる
+（Rubin, 1987）。`pool_plausible_values()` は各分析の推定値とその標本分散（または共分散行列）を受け取り、統合した推定値、
+全分散（推算値内と推算値間の和）、$t$ 分布による区間を返す。たとえば推算値を共変量に回帰する場合:
 
-潜在回帰は、単一群・1 次元・`Normal` の潜在分布のモデルで、`se="oakes"` か `"hessian"`、スコアリングは EAP・MAP・
-ML・WLE・PV で使える。適合度、情報量と信頼性、合計得点の表、等化は母集団の分布を 1 つ必要とするので、これらの
+```python
+from flexpyirt import pool_plausible_values
+
+X = np.column_stack([np.ones(n), background[["ses", "girl"]].to_numpy()])
+estimates, covariances = [], []
+for m in range(pv.shape[1]):
+    y_m = np.asarray(pv)[:, m]
+    coef, *_ = np.linalg.lstsq(X, y_m, rcond=None)
+    resid = y_m - X @ coef
+    estimates.append(coef)
+    covariances.append(resid @ resid / (n - 3) * np.linalg.inv(X.T @ X))
+pooled = pool_plausible_values(
+    np.array(estimates),
+    np.array(covariances),
+    names=["intercept", "ses", "girl"],
+    df_complete=n - 3,
+)
+print(pooled.summary().round(3))
+```
+
+`df_complete` は完全なデータでの分析の自由度（ここでは $n-3$）。渡すと区間は Barnard と Rubin (1999) の小標本の自由度を
+使う。省くと大標本の規則になり、分析の自由度が数百以上なら十分に正確。`pooled.fraction_missing` は、潜在特性の
+測定誤差で失われた情報の割合。
+
+群が複数のとき（`with_groups()`）は、群ごとに切片と残差分散を持ち、共変量がないときと同じく群の `Normal` で決まる
+（参照群は 0 と 1 に固定）。係数は群で共有する:
+
+```python
+track = np.where(rng.random(n) < 0.5, "general", "vocational")
+lr_groups = (
+    Model.uniform(TwoPL(), items=lr_items)
+    .with_groups(general=Normal.standard(), vocational=Normal.free())
+    .equal_across_groups(items=None)
+    .with_latent_regression(["ses", "girl"])
+)
+lr_mg = fit(lr_groups, responses, group=track, covariates=background)
+print(lr_mg.latent[["group", "mean", "var", "beta_ses", "beta_girl"]])
+```
+
+群ごとに別の係数にするには、パラメタ表でその群の `beta_*` 行に別の `free_id` を入れ（`-1` なら新しい番号）、表を渡す:
+
+```python
+table = lr_groups.parameter_table(responses, group=track)
+own = (table["group"] == "vocational") & table["param"].str.startswith("beta_")
+table.loc[own, "free_id"] = -1
+lr_own = fit(lr_groups, responses, group=track, covariates=background, table=table)
+```
+
+どの群の中でも定数の共変量（群の指示変数など）は、自由な群平均と重なるので `IdentificationError` になる。
+
+潜在回帰は、すべての群が `Normal` の潜在分布の 1 次元モデルで、`se="oakes"` か `"hessian"`、スコアリングは EAP・
+MAP・ML・WLE・PV で使える。適合度、情報量と信頼性、合計得点の表、等化は母集団の分布を 1 つ必要とするので、これらの
 モデルでは `SpecificationError` を出す。受験者ごとに共変量があるため、行がまとまるのは共変量も等しいときだけで、
 連続の共変量があると推定に時間がかかる。
 
@@ -1771,6 +1823,24 @@ irt_equate(form1, form3, link=chain, se=True)
 標準誤差では母集団の求積の重みを固定する（equateIRT や `link()` の標準誤差と同じ）。equateIRT（`direc()`、
 `chainec()`、`score(se = TRUE)`）と照合済み。
 
+**複数フォームの同時リンキング.** `link_multiple()` は、2 つずつではなく、すべての共通項目から 1 回の推定で全フォームを
+基準フォームの尺度にリンクする（多重等化係数; Haberman, 2009; Battauz, 2017）。共通項目でつながっていればどんな計画でも
+よく、最後のフォームが最初のフォームと項目を共有する循環も扱える。方法は `"haebara"`（既定）、`"stocking_lord"`、
+`"mean_mean"`、`"mean_geometric_mean"` で、共通項目は 2 値に限る。各フォームから基準へのリンクは全フォームのパラメタに
+ついての標準誤差を持つ `LinkResult` で、`between()` は任意の 2 つのフォームを、リンク間の相関を保ってリンクする。
+`scale_table(..., link=, se=True)` はフォームの得点を基準の尺度で、変換そのものの標準誤差（`theta_conversion_se`、
+`scale_score_conversion_se`）つきで出す。測定誤差 `theta_se` / `scale_score_se` とは別に出す。
+
+```text
+multi = link_multiple({"y2024": f24, "y2025": f25, "y2026": f26}, base="y2024")
+print(multi.constants)                       # form, A, A_se, B, B_se
+irt_equate(f26, f24, link=multi.links["y2026"], se=True)
+lk = multi.between("y2025", "y2026")         # y2025 -> y2026
+scale_table(f26, slope=10.0, intercept=50.0, link=multi.links["y2026"], se=True)
+```
+
+equateMultiple（`multiec()`、`score(se = TRUE)`）と照合済み。
+
 ### 多次元モデル
 
 因子数が同じ確認的モデルの 2 つの推定結果は、$\boldsymbol\theta^* = \mathbf A\boldsymbol\theta + \boldsymbol\beta$ で
@@ -2123,6 +2193,7 @@ except SpecificationError as e:
 
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
 - Anderson, D. G. (1965). Iterative procedures for nonlinear integral equations. *Journal of the ACM*, 12(4), 547–560.
+- Barnard, J., & Rubin, D. B. (1999). Small-sample degrees of freedom with multiple imputation. *Biometrika*, 86(4), 948–955.
 - Binder, D. A. (1983). On the variances of asymptotically normal estimators from complex surveys. *International Statistical Review*, 51(3), 279–292.
 - Bock, R. D. (1972). Estimating item parameters and latent ability when responses are scored in two or more nominal categories. *Psychometrika*, 37(1), 29–51.
 - Bock, R. D., & Aitkin, M. (1981). Marginal maximum likelihood estimation of item parameters: Application of an EM algorithm. *Psychometrika*, 46, 443–459.
@@ -2174,6 +2245,7 @@ except SpecificationError as e:
 - Rao, C. R. (1948). Large sample tests of statistical hypotheses concerning several parameters with applications to problems of estimation. *Mathematical Proceedings of the Cambridge Philosophical Society*, 44(1), 50–57.
 - Reckase, M. D. (2009). *Multidimensional Item Response Theory*. Springer.
 - Reckase, M. D., & McKinley, R. L. (1991). The discriminating power of items that measure more than one dimension. *Applied Psychological Measurement*, 15(4), 361–373.
+- Rubin, D. B. (1987). *Multiple imputation for nonresponse in surveys*. Wiley.
 - Rudner, L. M. (2001). Computing the expected proportions of misclassified examinees. *Practical Assessment, Research, and Evaluation*, 7, Article 14.
 - Rudner, L. M. (2005). Expected classification accuracy. *Practical Assessment, Research, and Evaluation*, 10, Article 13.
 - Ruscio, J., & Roche, B. (2012). Determining the number of factors to retain in an exploratory factor analysis using comparison data of known factorial structure. *Psychological Assessment*, 24(2), 282–292.

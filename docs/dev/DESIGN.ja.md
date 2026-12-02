@@ -3525,8 +3525,8 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
    どちらも既定のまま（0 と 1 に固定。全項目が Rasch / PCM なら分散は自由）。mirt も切片を 0、`COV_11` を 1 に
    固定するので同じ。共変量ごとにパラメタ表に `beta_<名前>` の行（項目 `__latent__`、モデル `Normal`、自由、
    初期値 0）を足す。共変量は与えられたまま使う。中心化はせず、式の展開もしない（ダミー変数や積の列は利用者が作る）。
-2. **最初の版の範囲。** 単一群・1 次元・`Normal` の潜在分布（`Model._check_latent_regression`）。まだ扱わないのは、
-   多母集団（群ブロック化した E-step、§26 は群ごとに 1 つの事前分布を前提にしている）、多次元、EH・Davidian・混合、
+2. **範囲。** 1 次元・`Normal` の潜在分布で、群は 1 つでも複数でもよい（多母集団は第 2 段階から。項目 11。
+   `Model._check_latent_regression`）。まだ扱わないのは、多次元、EH・Davidian・混合、
    `se="sandwich"` / `"crossprod"`、そして母集団の分布を 1 つ必要とする統計量や、共変量なしでデータをコンパイルし直す
    統計量すべて（項目適合度・受験者適合度、M2、局所依存、JSI、DIF、情報量・信頼性、合計得点の表と `EAPsum`、
    IRT 等化、シミュレーション、射影）。これらは `SpecificationError` を出す。`FitResult` のメソッドは
@@ -3538,15 +3538,17 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
    同じ行数。ウェイト 0 の行は反応と一緒に除く）。定数の共変量は `IdentificationError`（係数が切片と重なる）。
    パターン圧縮（§4.1）は (群, 共変量の行のコード, 反応) をキーにするので、共変量も等しい行だけがまとまる。
    `CompiledProblem` に `covariates (P, C)`（パディング行は 0）、`LatentBlock` に静的な `n_covariates` を足し、
-   群の潜在ベクトルは `(mean, var, beta_1..C)` になる。共変量があるときは群ブロック化した経路を使わない。
+   群の潜在ベクトルは `(mean, var, beta_1..C)` になる。共変量があるときは群ブロック化した経路（§26。群ごとに
+   事前分布が 1 つであることを前提にしている）を使わない。
 4. **E-step。** 各パターンが自分の事前分布を持ち、群の場合と同じく格子上で正規化する（§15.44）:
    $\log w_{pq}=\log\operatorname{softmax}_q(b_q+\log\phi(\theta_q;\mu+\mathbf x_p^\top
    \boldsymbol\beta,\sigma^2))$（`_regression_log_weights`）。これを `_log_joint` で項目の部分に足すので、
    `marginal_loglik`、`eap`、推算値（細かい格子上）、Hessian による SE はほかに変更が要らない。
    `ExpectedCounts.n` は群ごとの和 `(G, Q)` ではなく `(P, Q)` の $c_ph_{pq}$ になる。項目の $\bar r$ は変わらない。
 5. **M-step。** 項目はこれまでどおり。潜在の部分
-   $\sum_p\sum_qc_ph_{pq}\log w_{pq}(\mu,\sigma^2,\boldsymbol\beta)$ は `(mean, var, beta)` について §13.1 の
-   マスク付き Newton で最大化する（`_m_step_regression`）。格子上の正規化がなければ Mislevy (1985) の重み付き最小二乗の
+   $\sum_p\sum_qc_ph_{pq}\log w_{pq}(\mu,\sigma^2,\boldsymbol\beta)$ は、すべての群の自由な潜在パラメタ
+   （重複しないスロット）について §13.1 のマスク付き Newton でまとめて最大化する（`_m_step_regression`。スロットと
+   その範囲は `compile_problem` が作る `LatentBlock.regression_slots`）。群で共有する係数は 1 つの座標になる（項目 11）。格子上の正規化がなければ Mislevy (1985) の重み付き最小二乗の
    更新そのもの。正規化を含めると $Q$ の潜在の部分そのものなので EM は単調で、不動点は報告する対数尤度（離散化した
    周辺尤度）の最大点になる。
 6. **標準誤差。** `information_hessian` は `marginal_loglik` を直接微分する。`information_oakes` は Oakes の恒等式を
@@ -3564,11 +3566,46 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
    推定値のまわりのパラメタで flexpyirt の対数尤度は mirt と $4\times10^{-12}$ 以内で一致するので同じ関数であり、
    flexpyirt の SE はその有限差分 Hessian による SE と一致する。そこで V62 は SE を mirt の SE とではなく、関数を通じて
    （mirt でずらした点の対数尤度、有限差分 Hessian）確かめる。
-10. **次の段階。** 多母集団（群ごとの $\boldsymbol\beta$、または共有）、多次元
-    （$\boldsymbol\theta_i\sim N(B^\top\mathbf x_i,\Sigma)$）、調査データ向けの標本ウェイトとクラスタつきのサンドイッチ SE、
-    Rubin の規則で推算値の分析を統合する `pool_plausible_values()`。
+10. **Rubin の規則（`pool_plausible_values()`、第 2 段階）。** $M$ 組の推算値で同じ分析を繰り返すと、推定値
+    $\hat Q_m$ と標本共分散 $U_m$ が得られる。`flexpyirt.plausible.pool_plausible_values(estimates, variances, *,
+    df_complete=None)` は `PooledEstimate` を返す: $\bar Q$、$\bar U$、$B$（$\hat Q_m$ の共分散、除数 $M-1$）、
+    $T=\bar U+(1+1/M)B$、分散の相対増加 $r=(1+1/M)B_{kk}/\bar U_{kk}$、欠測情報の割合
+    $\gamma=(r+2/(\nu+3))/(r+1)$（Rubin, 1987, §3.1）。`variances` は SE の 2 乗（`(M,)`、`(M, K)`）か共分散行列
+    （`(M, K, K)`）。**自由度（決定）:** 既定は Rubin の $\nu_{\mathrm{old}}=(M-1)/\lambda^2$、
+    $\lambda=(1+1/M)B_{kk}/T_{kk}$。`df_complete` $=\nu_{\mathrm{com}}$ を渡すと Barnard–Rubin (1999) の
+    $\nu=(1/\nu_{\mathrm{old}}+1/\nu_{\mathrm{obs}})^{-1}$、
+    $\nu_{\mathrm{obs}}=\frac{\nu_{\mathrm{com}}+1}{\nu_{\mathrm{com}}+3}\nu_{\mathrm{com}}(1-\lambda)$。
+    既定を大標本の規則にしたのは、推算値でよく行う分析（群平均、割合、数千人の回帰）では $\nu_{\mathrm{com}}$ が数百以上で
+    両者がほぼ一致し、また $\nu_{\mathrm{com}}$ は分析（調査設計なら反復法）によって決まり、この関数には分からないため。
+    人数が少ないときは利用者が渡す。$B_{kk}=0$ なら $\nu=\infty$（`df_complete` があれば $\nu_{\mathrm{obs}}$）、
+    $\gamma=0$。`PooledEstimate.summary(level=)` は $t_\nu$ による検定と区間を付ける。モジュールは NumPy / SciPy だけで
+    （`FitResult` を使わない）、統合する推算値と同じ flexpyirt に置く。mitools の `MIcombine(df.complete =)` は
+    Barnard と Rubin の $1-\lambda=\bar U/(\bar U+(1+1/M)B)$ の代わりに $\bar U/(\bar U+B)$ を使うので、小標本の自由度の
+    参照は mice の `pool.scalar(dfcom =)` だけにした（V69a）。多変量の $D_1$ / $D_2$ 検定は作らない。
+11. **多母集団（第 2 段階）。** `with_groups()` と組み合わせると、群 $g$ では
+    $\theta_i\sim N(\mu_g+\mathbf x_i^\top\boldsymbol\beta_g,\sigma^2_g)$。切片と残差分散はその群の `mean` と `var`
+    で、共変量がないときと同じく群の `Normal` で決まる（参照群は 0 と 1 に固定、`Normal.free()` で自由）。したがって
+    多母集団モデルの識別の規則（§14）がそのまま使える。すべての群が `Normal` であること（EH・Davidian・混合はエラー）。
+    **共有。** `build_table` は各 `beta_<名前>` 行を群をまたいで 1 つの `free_id` にまとめる（`equal_across_groups` と
+    同じ union-find）。したがって既定では $\boldsymbol\beta_g=\boldsymbol\beta$。大規模調査の条件付けモデルは係数が共通で
+    平均が群ごとなのがふつうのため。群ごとの係数はパラメタ表で指定する（その群の `beta_<名前>` 行に別の `free_id`、
+    または `-1` を入れて `fit(..., table=)` に渡す）。モデルにフラグは足さないので JSON スキーマは変わらない（保存した
+    推定結果は `free_id` を含むパラメタ表を持つ）。**識別の検査。** `check_regression_identified`（`prepare` の中、表の
+    検証のあと）は、自由な `mean` と `beta_*` のスロットについて $\partial m_i/\partial\eta_s$ の $N\times S$ 行列
+    （$m_i=\mu_{g(i)}+\mathbf x_i^\top\boldsymbol\beta_{g(i)}$。群の指示変数か、スロットの群の中での共変量）を作り、
+    階数が $S$ より小さければ `IdentificationError` を出す。たとえば群の平均が自由なのに、どの群の中でも定数の共変量。
+    **コア。** E-step は変わらない（各パターンはもともと自分の群の `(mean, var, beta)` を使う）。M-step は自由な潜在
+    スロットをまとめて解く（項目 5）。Oakes の SE は全微分の形（項目 6）で、Hessian と一致する（テスト済み）。
+    **照合（V69b）。** mirt の `multipleGroup()` は `formula =` を渡すと止まる（"latent regression models not supported
+    for multiple group yet"）。焦点群の分散を 1 に固定すると、係数を共有する 2 群のモデルは、群のダミー $g_B$ を共変量に
+    加えた単一群のモデルと同じ（その係数が $\mu_B$）で、群ごとの係数は交互作用 $g_Bx_c$ を加えたモデルと同じ。この 2 つは
+    mirt と比べる。焦点群の分散が自由なモデルは単一群では表せないので、R で書いた周辺対数尤度（解析的な勾配、nlminb の
+    あと Newton 法）の最大点を参照にする。この R の関数は、ダミーのモデルについて mirt の推定値とずらした点で mirt の
+    対数尤度と $2\times10^{-12}$ 以内で一致する。SE は V62 と同じく中心差分の Hessian で確かめる（項目 9）。
+12. **次の段階。** 多次元（$\boldsymbol\theta_i\sim N(\boldsymbol\mu_g+B^\top\mathbf x_i,\Sigma_g)$）、調査データ向けの
+    標本ウェイトとクラスタつきのサンドイッチ SE、まだエラーになる下流の統計量（項目 2）。
 
-## 35. 等化得点の標準誤差、リンクの連鎖と逆リンク（#180）
+## 35. 等化得点の標準誤差、リンクの連鎖・逆リンク・同時リンキング（#180）
 
 1. **問題。** `irt_equate()`（§23）は標準誤差を出さず、途中のフォームを介したリンクは手で合成するしかなく、標準誤差も
    なかった。
@@ -3607,13 +3644,59 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
    $\begin{pmatrix}-1/A^2&0\\B/A^2&-1/A\end{pmatrix}$ を `vcov` と各 $J$ に掛ける。目的関数を逆向きに最小化する
    `link(target, source)` と違い、ちょうど逆になる。equateIRT との比較に要る（リンク `test1.test2` についての
    `score()` は test2 の得点を test1 の得点に変換する。V63）。
-10. **ここではしないこと。** 複数フォームの同時リンキング（Haberman, 2009; Battauz, 2017。参照実装は equateMultiple
-    パッケージ）、`scale_table()` の標準誤差、多次元のリンク。#180 は 1 つ目のために開いたままにする。
+10. **ここではしないこと。** 多次元のリンク（`irt_equate()` と `link_chain()` は 1 次元なので、それらを通じた標準誤差も
+    ない）。別の issue にする。
 11. **照合（V63）。** equateIRT の `est2pl` のフォーム test1〜test3 と共分散行列: 30 点 Gauss–Hermite 格子上の直接の
     Haebara と Stocking–Lord のリンク、連鎖 test1 → test3、TSE と OSE の `score(se = TRUE)`。係数と共分散は
     $\sim10^{-9}$、等化得点は $\sim10^{-9}$、SE は相対 $\sim4\times10^{-9}$ で一致（TSE の最高点は 0 に対し equateIRT は
     $4\times10^{-15}$）。内部では、SE が全体（推定結果 → リンク → 等化）の中心差分と $10^{-4}$ で一致する
     （`tests/test_equating_se.py`）。
+12. **同時リンキング**（`link_multiple(results, *, base=0, method="haebara", items=None, groups=None, nodes=None,
+    weights=None, tol=1e-10, max_iter=200)`; Haberman, 2009; Battauz, 2017）。全フォームの係数 $(A_t,B_t)$
+    （$\theta_{\text{base}}=A_t\theta_t+B_t$）を、2 つ以上のフォームにある項目すべて（名前で対応づける）から同時に推定する。
+    つながっていればどんなリンク計画でもよく、循環も含む（union–find で、つながっていないフォームを拒む）。方法は
+    `equateMultiple::multiec()` のうち、共分散行列のある別々の推定に合う 4 つで、尤度に基づく `lik` / `indlik` は入れない。
+    - **目的関数の方法** `"haebara"` / `"stocking_lord"`（equateMultiple の `irf` / `trf`）。各フォームの共通項目パラメタを
+      IRT の形 $a_{jt}$、$b_{jt}=-d_{jt}/a_{jt}$ で基準尺度に移し、その項目を含むフォームについて平均した合成パラメタ
+      $a_j^*=\operatorname{mean}_t(a_{jt}/A_t)$、$b_j^*=\operatorname{mean}_t(A_tb_{jt}+B_t)$ を作る。各フォームの曲線を、
+      合成パラメタをそのフォームの尺度に戻したもの（$a_j^*A_t$、$(b_j^*-B_t)/A_t$、漸近線 $g,u$ はそのフォーム自身のもの）と
+      自分の節点で比べ、フォームについての和を $c=(A_{-\text{base}},B_{-\text{base}})$ について、平均-幾何平均の解から
+      `_linking.newton_minimize`（§19 の Newton 反復を `solve_multidim_linking` から切り出したもの）で最小化する。
+      Haebara は `link()` と同じく両カテゴリを足し（equateMultiple の値の 4 倍）、Stocking–Lord は ½ をつけない。既定の
+      求積は各フォームの自分の尺度上の推定した潜在分布で、`nodes=` はすべてのフォームに使う。微分は全フォームの共通項目の
+      自由パラメタをつないだものについての $\partial c/\partial\eta=-H_{cc}^{-1}H_{c\eta}$（Ogasawara, 2001）。
+    - **積率の方法**（`_linking.moment_constants`）。`"mean_geometric_mean"`（Haberman, 2009）: $\log|a_{jt}|=\log\alpha_j
+      +\log A_t$ の最小二乗。`"mean_mean"`（Battauz, 2017）: 比例当てはめの方程式 $\sum_t\delta_{jt}(|a_{jt}|-\alpha_jA_t)=0$
+      （各項目）、$\sum_j\delta_{jt}(|a_{jt}|-\alpha_jA_t)=0$（各フォーム）を IPF（`proportional_fit`）で丸め誤差まで解き、
+      解からの方程式の 1 回の Newton ステップで微分する。どちらも続けて $A_tb_{jt}=b_j-B_t$ の最小二乗。`eta` の閉じた
+      関数なので `jax.jacrev` で直接微分できる。`criterion` と `grad_norm` は NaN。
+    - **共通項目**は 2 値（2PL、Rasch、3PL、4PL。項目ごとに 1 つのカーネル）。合成パラメタは equateMultiple と同じく
+      $a$ と $b$ を平均する。多値項目では位置パラメタの取り方がいくつもあり、どれも照合していないので拒む。フォームの
+      ほかの項目はどの組み込みモデルでもよい。
+    - **結果。** `MultipleLinkResult`（`forms`、`base`、`method`、`links`、`constants`、equateMultiple と同じ順の
+      $(A_{-\text{base}},B_{-\text{base}})$ の `vcov`、`criterion`、`converged`、`n_iter`、`grad_norm`、`common_items`、
+      `between()`、要約）。`links[t]` はフォーム $t$ から基準へのふつうの `LinkResult` で、その `_sensitivity` は
+      **すべての**フォームについての微分の $(A_t,B_t)$ の行を持つ。したがって `irt_equate()`、`inverse()`、`link_chain()` は
+      そのまま動き、1 つの結果のリンクどうしの相関を保つ: `between(s, t)` は
+      `link_chain([links[s], links[t].inverse()])`。`LinkResult.method` は `MultipleLinkMethod` に広げ、`_n_forms` を要約の
+      表示に使う。
+13. **`scale_table()` の標準誤差**（`scale_table(..., link=None, se=False)`）。リンク（元が `res`）があると、$\theta(x)$ は
+    リンクの目標の尺度上になる: フォームは $(\theta-B)/A$ で評価し、EAPsum では母集団の節点を $A\theta_q+B$ に移す
+    （重みは固定）。`se=True` で `theta_conversion_se` と `scale_score_conversion_se`（$\text{slope}\cdot$
+    `theta_conversion_se`）が加わる。変換 $\theta(x)$ の、項目パラメタ（とリンク）の推定によるデルタ法の誤差で、真値では
+    項目 4 と同じ Newton の補正、EAPsum では EAP の項目パラメタへの依存を通じて微分する。$\theta$ が無限大の得点は NaN。
+    既存の `theta_se` / `scale_score_se`（受検者の測定誤差）の意味は変えない。2 つは種類の違う誤差なので、
+    `scale_score_se` にまとめず別に出す。`irt_equate()` の `equated_se` を旧フォームの変換に通すやり方はとらない: 真値では
+    $e(x)=\tau_Y(\theta_x)$ の旧フォームでの変換は $\theta_x$ そのものであり、その変換を固定とみなすと $e(x)$ との相関
+    （どちらも $\eta_Y$ に依存する）が落ちる。全体（推定結果 → リンク → `scale_table()`）の中心差分で確かめる。R の参照は
+    ない。
+14. **照合（V70）。** equateIRT の `est2pl` と `est3pl`（20 項目のフォームが 5 つ、共通項目は循環）を `modIRT()` で変換し、
+    `multiec()`（equateMultiple 1.2.0）の 4 つの方法を基準フォーム 1 で、`irf` を基準フォーム 3 でも求め、2PL の `irf` の
+    結果の `score(se = TRUE)`（TSE、OSE）を求める。目的関数の方法と平均-幾何平均では係数は $3\times10^{-10}$、共分散は
+    最大成分の $3\times10^{-10}$ 以内、等化得点と SE は $10^{-6}$ 以内。equateMultiple の平均-平均は比例当てはめを変化
+    $10^{-7}$ で止め（係数が $2.3\times10^{-7}$ ずれる）、それを止める規則 $10^{-5}$ で数値微分する（共分散が最大成分の
+    $3.4\times10^{-4}$ ずれる）。flexpyirt の平均-平均の SE は、ほかの方法と同じく中心差分と $10^{-4}$ で一致する
+    （`tests/test_link_multiple.py`）。
 
 ## 36. パラメトリック・ノンパラメトリックなブートストラップ（#181）
 
@@ -3795,7 +3878,262 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
      `equal_across_items()` を再現する（単体テスト）。PCM の全閾値への $\mathbf Q=\mathbf I$ は構造化しない PCM の
      推定を再現する。
 
-## 41. 探索的 MIRT と解析的回転（設計。未実装）
+## 40. コピュラ IRT: 残差依存コピュラと因子コピュラ
+
+コピュラを使うモデルを 2 つ入れる。互いに独立で、別のブランチで実装する。
+
+- **A. 残差依存コピュラ**（Braeken, Tuerlinckx & De Boeck, 2007; Braeken, 2011）。周辺の項目反応関数は変えず、
+  テストレット内の局所依存を $\theta$ を与えたときのコピュラで表す。コアに新しいブロックが要る（§40.1〜40.7）。
+- **B. 因子コピュラ**（Nikoloulopoulos & Joe, 2015）。局所独立はそのまま、項目と潜在変数を結ぶ関数をコピュラの
+  条件付き分布に置き換える。新しい項目カーネルだけで、コアは変えない（§40.8）。
+
+### 40.1 A のモデル
+
+テストレット $c$ は項目 $j=1..m$（カテゴリ数 $K_j$）を持つ。$F_j(k\mid\theta)=\sum_{l\le k}P_{jl}(\theta)$、
+$F_j(-1)=0$、$F_j(K_j-1)=1$ とおき、$m$ 次元のコピュラ $C_c(\cdot;\delta_c)$ で
+$$P(\mathbf Y_c\le\mathbf y\mid\theta)=C_c\big(F_1(y_1\mid\theta),\dots,F_m(y_m\mid\theta);\delta_c\big)$$
+と定める。同時確率は長方形の確率（各軸の 1 階差分）:
+$$P(\mathbf Y_c=\mathbf y\mid\theta)=\sum_{\mathbf s\in\{0,1\}^m}(-1)^{|\mathbf s|}\,
+C_c\big(F_1(y_1-s_1\mid\theta),\dots,F_m(y_m-s_m\mid\theta);\delta_c\big).$$
+- 周辺は $P_{jk}(\theta)$ のまま（$u_i=1$ でコピュラは 1 次元低いコピュラになる）。項目パラメタの意味は局所独立の
+  モデルと同じで、リンキングにそのまま使える。
+- 離散の周辺ではコピュラは一意でないが、モデル（同時確率）は一意に決まる。
+- コピュラは累積確率 $F_j$（$y\le k$ の向き）に当てる。sirt の `rasch.copula2` と同じ向き
+  （2 値では $F_j(0)=1-P_j$）。非対称なコピュラ（Cook–Johnson）ではこの向きで結果が変わる。
+- 欠測のある項目は $F_j=1$ と置く。これは同時確率の表をその軸で足し上げることと同じ。
+- テストレットに入らない項目は §4.2 のまま。項目が入れるテストレットは高々 1 つ、テストレットは 2 項目以上。
+- 名義項目（`Nominal`、$K>2$）はテストレットに入れられない（`SpecificationError`）。コピュラは累積確率に当てるので、
+  カテゴリの順序が要る。順序のないカテゴリでは、符号化の順で尤度が変わってしまう。
+
+### 40.2 コピュラの族
+
+| クラス | $C(u_1..u_m;\delta)$ | 範囲 | 独立 |
+|---|---|---|---|
+| `Frank` | $-\frac1\delta\log\Big(1+\frac{\prod_i(e^{-\delta u_i}-1)}{(e^{-\delta}-1)^{m-1}}\Big)$ | $\delta>0$ | $\delta\to0$ |
+| `CookJohnson` | $\big(\sum_iu_i^{-\delta}-m+1\big)^{-1/\delta}$ | $\delta>0$ | $\delta\to0$ |
+| `BoundaryMixture` | $(1-\delta)\prod_iu_i+\delta\min_iu_i$ | $0\le\delta\le1$ | $\delta=0$ |
+| `GumbelHougaard` | $\exp\{-(\sum_i(-\log u_i)^\delta)^{1/\delta}\}$ | $\delta\ge1$ | $\delta=1$ |
+
+- $m\ge3$ の Frank は $\delta>0$ でしかコピュラにならない。$m=2$ でも正の依存に限る（sirt と同じ）。
+- `Frank` は `expm1` / `log1p` で計算する。$\delta$ の下限は小さい正の値（既定 $10^{-4}$）にして $0/0$ を避ける。
+- `BoundaryMixture`（Braeken, 2011）の同時確率は閉じた式
+  $(1-\delta)\prod_jP_j(y_j)+\delta\,\big[\min_jF_j(y_j)-\max_jF_j(y_j-1)\big]_+$ で、$O(m)$。$\min$ / $\max$ は
+  滑らかでないので、自動微分は劣勾配になる。Newton が不安定なら、この族だけ $\delta_c$ を黄金分割探索にする
+  （実装時に測って決める）。
+- 表示用に Kendall の $\tau$ を出す（`CookJohnson` は $\delta/(\delta+2)$、`GumbelHougaard` は $1-1/\delta$、`Frank` は
+  Debye 関数。SE はデルタ法）。$m=2$ の連続な周辺での値で、離散データの $\tau$ ではないと docstring に書く。
+
+### 40.3 A の API
+
+```python
+spec = Model.uniform(TwoPL(), items=df.columns).with_copula(
+    testlets={"passage1": ["q01", "q02", "q03"], "passage2": ["q07", "q08"]},
+    copula=Frank(),  # または {"passage1": Frank(), "passage2": BoundaryMixture()}
+)
+res = fit(spec, df)
+res.copulas  # DataFrame: testlet, copula, delta, delta_se, kendall_tau, kendall_tau_se
+```
+- コピュラのクラスは新しいモジュール `flexpyirt.copulas`（不変の dataclass。`cdf(u, delta)` の純粋関数を持つ）。
+- パラメタ表の行: `item = "__latent__"`、`param = "delta_<testlet>"`、`model` はコピュラの名前（`"frank"` など）。
+  既存のコードは「`__latent__` 以外の行は項目」として表を分けているので、新しい予約名（`__copula__`）は作らない。
+  値・固定・範囲は他の行と同じに編集できる。事前分布は未対応（潜在分布の行と同じ扱い）。
+- 多母集団では群ごとに `delta_<testlet>` の行を持つ。群間で等しくするには、パラメタ表でその行に同じ `free_id` を与える
+  （`equal_across_groups()` は項目の行だけを扱う）。
+- 未対応（`SpecificationError`。段階ごとに外す）: `with_factors` / `with_bifactor` / `with_two_tier`、
+  `Normal` 以外の潜在分布、潜在回帰、項目デザイン、テストレットの項目を含む `equal_across_items`、
+  テストレットをまたぐ `free_id` の共有。
+
+### 40.4 A の E-step と期待度数
+
+テストレットを、セルが同時反応 $\prod_jK_j$ 個の 1 つの擬似項目として扱う。
+
+1. 節点ごとに、累積確率 $F_j(0),\dots,F_j(K_j-1)=1$ の直積格子 $\prod_jK_j$ 上で $C_c$ を評価し、各軸の先頭に 0 の層を
+   足して（引数が $F_j(-1)=0$ ならコピュラは 0）、各軸の 1 階差分で
+   全セルの確率表 $\pi_{c}(\theta_q)$（`(Q, cells)`）を一度に得る。差分は桁落ちで負になりうるので、小さい正の値で切る。
+2. コンパイル時に、テストレット $c$ の観測された部分パターン（欠測を含む）をユニーク化し、0/1 の接続行列
+   $\mathbf M_c$（`(U_c, cells)`。欠測の軸は全カテゴリに 1）とパターンから部分パターンへの添字を作る。
+   $\log P_c(u\mid\theta_q)=\log(\pi_c(\theta_q)\mathbf M_c^\top)_{u}$ をパターンへギャザーして $\ell_{pq}$ に足す。
+3. family 側の `y` では、テストレットの項目の列を欠測（`-1`）にする。family の対数確率と期待度数からその項目が落ち、
+   既存の E-step は変わらない（`complete` フラグは立たない）。
+4. 期待度数は部分パターンごとの $\bar r_{g,c,u,q}=\sum_pc_ph_{pq}\mathbf 1[u_c(p)=u]$。
+
+セル数に上限を置く（既定 $\prod_jK_j\le4096$。2 値で 12 項目）。`BoundaryMixture` も今は同じ経路で同じ上限
+（閉じた式を部分パターンごとに使って上限を外すのは後の段階）。欠測のないテストレットは全セルを部分パターンにする
+（$\mathbf M_c=\mathbf I$。形がモデルだけで決まる）。新しい pytree `CopulaBlock`（`CompiledProblem.copulas`、静的な形は
+テストレットごと）と `ExpectedCounts.c`。
+
+### 40.5 A の M-step、標準誤差、スコアリング
+
+- **M-step。** テストレットごとに、所属項目の自由パラメタと $\delta_c$ をまとめたベクトルについて
+  $\sum_{g,q,u}\bar r_{g,c,u,q}\log P_c(u\mid\theta_q)+\log\pi$ をマスク付き Newton（§4.3 の直線探索、§15.2 の範囲）で
+  解く。`CoupledBlock`（§16.1）と同じ形で、所属項目は family の項目ごとの Newton から外す。
+- **標準誤差。** `"hessian"` は周辺対数尤度の Hessian。`"oakes"` は全微分の経路（`_information_oakes_total`、§17.1）。
+  構造化した交差項（§15.20）は使わない。
+- **スコアリング。** EAP は同じ対数同時確率を使う。テストレットの中の反応は独立な情報ではないので、
+  SE は局所独立のモデルより大きくなる。MAP / ML / WLE / PV / EAPsum は項目ごとの計算を使うので未対応（エラー）。
+- **識別性。** $\delta_c$ は、$\theta$ で説明されないテストレット内の連関から決まる。全項目が 1 つのテストレットに入る
+  モデルは `IdentificationError`（依存と潜在分散を分けられない）。
+- **検定。** 独立（`with_copula` なし）との尤度比検定は、$\delta$ が境界にあるので帰無分布が $\chi^2_1$ ではない
+  （1 テストレットなら $\tfrac12\chi^2_0+\tfrac12\chi^2_1$）。`compare_fits()` は、隣り合うモデルでテストレットの数が違うときに警告を出す（Self & Liang, 1987）。
+
+### 40.6 A で使えない下流の機能
+
+テストレットは、$\theta$ を与えて他の項目や他のテストレットと独立な 1 つの擬似項目として扱う。対応済みの機能:
+
+- **スコア。** EAP と PV は対数同時確率を使う。MAP / ML / WLE は、パターンの対数尤度にテストレットの部分パターンの
+  $\log P_c(u\mid\theta)$ を足す。ML の「全部最低 / 全部最高」の判定はテストレットの項目も含めた反応で行う。
+- **情報量。** テストレットの情報量は、同時反応を 1 つのカテゴリ観測とみた Fisher 情報量
+  $I_c(\theta)=\sum_{\mathbf y}\pi_{c\mathbf y}(\theta)\,(\partial\log\pi_{c\mathbf y}/\partial\theta)^2$。
+  `test_information()` と `reliability()` は、テストレットの項目の情報量の和をこれに置き換える。WLE（Warm, 1989）の
+  $I(\theta)$ は、欠測の項目を足し上げた表の情報量を使う。`item_information()` と `information_matrix()` はエラー
+  （テストレットの中の 1 項目の情報量は定義できない）。
+- **合計得点。** Lord–Wingersky の再帰は、テストレットをその合計得点の分布
+  $P(\sum_{j\in c}Y_j=s\mid\theta)$ を持つ擬似項目に置き換えて走らせる（`summed_score_table()`、`"EAPsum"`）。
+- **シミュレーションとブートストラップ。** `simulate_responses()` は推定結果からなら使える: テストレットの同時反応を
+  セル確率表から 1 回引く（最初の項目の一様乱数の逆変換）。`Model` と項目バンクからのシミュレーションはエラー
+  （バンクに依存パラメタがない）。ブートストラップは反復を 1 つずつ推定する（部分パターンの表が反復ごとに違うので
+  まとめて推定できない）。
+- **適合度。** S-X2: テストレットの項目 $j$ の期待比率は、項目の反応とテストレットの合計得点 $T_c$ の同時分布を、
+  テストレットを除いた再帰 $L_{-c}$ と畳み込む:
+  $E_j[s,k]\propto\sum_qw_q\sum_tP(Y_j=k,T_c=t\mid\theta_q)L_{-c}(s-t\mid\theta_q)$。自由度では、依存パラメタを
+  そのテストレットの項目にだけ数える。項目の infit / outfit は項目の周辺だけを使うのでそのまま。受験者適合度の $l_z$ と
+  $l_z^*$ は、テストレットを 1 つのカテゴリ観測（答えた項目の同時反応）として平均・分散・共分散・情報量に入れる。
+  受験者の infit / outfit の $z$ 値はテストレット内の依存を無視した近似。
+- **M2。** 同じテストレットの 2 項目の積の期待値と、周辺の共分散行列 $\Xi_2$ のうち積に同じテストレットの項目が
+  2 つ以上入る要素を、セル確率表のモーメント $E[\prod_jY_j^{p_j}\mid\theta]$ で計算し直す。
+- **局所依存。** LD $X^2$ / $G^2$ の期待表は、同じテストレットのペアではセル確率表の 2 元周辺。コピュラが吸収しきれ
+  なかった依存を見る診断になる。Q3 は EAP の残差の相関のまま。
+- **等化と分類。** フォームがテストレット（項目の位置、コピュラ、$\delta$）を持ち、得点分布は独立なブロックの再帰で
+  計算する（`score_distribution()`、`scale_table()`、`irt_equate()`、`classification_accuracy()`）。フォームに
+  テストレットの一部の項目だけが入るときは、同じ族・同じ $\delta$ の周辺コピュラになる。Rudner の方法はテストレットの
+  情報量を使う。等化得点の標準誤差（`se=True`）はエラー。
+- **検定と SE。** プロファイル尤度区間、Lagrange 乗数検定、DIF の尤度比検定は汎用の経路でそのまま動く。
+  `se="sandwich"` / `"crossprod"` は、パターンごとのスコアにテストレットの部分パターンの項を入れる。ウェイトや
+  クラスタつきのサンドイッチは、行をコンパイル済みのパターンに対応づけて中央の行列を作る（部分パターンの表を保つため。
+  `_core.take_patterns`）。
+- **JSON。** スキーマ 15 のモデルのキー `copulas`（`name`、`items`、`family`）で保存する。
+- `link()` と共通項目の点検は周辺のパラメタだけを使うので、そのまま使える。モデルに基づく平行分析のシミュレーションは
+  セル確率表から引く。
+
+まだ `SpecificationError` を出すもの: `item_information()` と `information_matrix()`（定義できない）、`jsi()`（項目を
+除くとテストレットが崩れる）、等化得点の標準誤差、`Model` と項目バンクからのシミュレーション。
+
+### 40.7 A の段階
+
+1. コピュラの純粋関数とセル確率表（単体テスト、R の `copula::pCopula` と照合）。
+2. コンパイル（`CopulaBlock`）と対数尤度。固定したパラメタで総当たりの計算と比べる。
+3. M-step と EM（単一群、1 因子、`Normal`、`Frank` / `CookJohnson` / `BoundaryMixture`、2 値）。
+4. SE、スコアリング、`FitResult.copulas`。
+5. sirt との照合（V71）。
+6. 多値項目、`GumbelHougaard`、多母集団、JSON（`schema_version` を上げる）、シミュレーション（済み。§40.9）。
+7. EAP 以外のスコア、合計得点表、テスト情報量と信頼性、ブートストラップ（済み。§40.9）。
+8. 適合度（S-X2、受験者適合度、M2、局所依存）、得点分布を使う等化と分類、プロファイル尤度区間、Lagrange 乗数検定、
+   頑健 SE（済み。§40.9）。
+9. 残り: 等化得点の標準誤差、境界混合の閉じた式による大きいテストレット、$\delta$ への事前分布、
+   因子モデル（`with_factors`）との併用。
+
+### 40.8 B. 因子コピュラ
+
+**モデル**（Nikoloulopoulos & Joe, 2015）。$V\sim U(0,1)$ を潜在変数、$a_{jk}$ を項目 $j$ の周辺の累積確率
+（$0<a_{j0}<\dots<a_{j,K-2}<1$）、$C_j(\cdot,\cdot;\delta_j)$ を 2 変量のコピュラとして
+$$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v;\delta_j)}{\partial v},$$
+項目は $V$ を与えて独立。flexpyirt では $\theta\sim N(0,1)$、$v=\Phi(\theta)$ とし、既存の求積格子を使う。
+- **クラス。** `flexpyirt.factor_copula` の `FactorCopula(n_categories, link=...)` と `FactorCopulaKernel`。パラメタは
+  `delta`（依存パラメタ。カーネルの契約では傾きの位置）と正規尺度の閾値 `tau1 < ... < tau{K-1}`
+  （$\tau_k=\Phi^{-1}(a_{k-1})$）。`log_prob` は条件付き分布の差分。E-step・M-step・SE・EAP・JSON は §6、§20 の契約
+  どおり変更なしで動く。
+- **リンク（`link`）。** `"normal"`（2 変量正規、$\delta=\rho\in(-1,1)$）、`"frank"`（$0<\delta\le50$）、`"gumbel"` と
+  `"survival_gumbel"`（$1\le\delta\le50$）。2 変量正規は $\Phi\big((\tau_k-\rho\theta)/\sqrt{1-\rho^2}\big)$ で、正規
+  オージャイブの GRM と同じ（単体テストで確かめる）。Gumbel は上側（高いカテゴリと高い $\theta$）、生存 Gumbel は下側の
+  裾に依存が集まる。$t_\nu$ と BB 族は後。
+- **数値計算。** 下側 $\log C_{1|2}$ と上側 $\log(1-C_{1|2})$ を両方返し、中間のカテゴリは小さい方の裾の差で計算する。
+  Frank は分母を同符号の 3 項の和に書き直して桁落ちを避ける（$D=e_1e^{-\delta}+e_1g_v+g_ue_v$、
+  $e_x=e^{-\delta x}-1$、$g_x=e^{-\delta x}-e^{-\delta}$）。Gumbel は対数で $-y\,\mathrm{expm1}(t/\delta)-(1-1/\delta)t$（$t=\log(1+(x/y)^\delta)$、$x=-\log u$、$y=-\log v$）と
+  計算する（非正の 2 項の和。教科書の式は $10^{-10}$ 未満の確率を失う）。上側は補数。閾値の順序が正しくても
+  極端な節点で隣り合う裾が同じ値に丸まることがあるので、差に下限を置く。順序が崩れた閾値は NaN（直線探索が退ける）。
+- **識別性。** `"normal"` 以外は正の依存のみ（Frank も $\delta>0$ に限った。分母の書き直しが $\delta>0$ を使う）。逆転項目は
+  先に反転する。`"normal"` は $\theta\to-\theta$ で $\rho\to-\rho$ になるので、傾きと同じく項目-残余相関から初期値を取り、
+  符号は固定しない。
+- **周辺の意味。** $a_{jk}$ は母集団でのカテゴリの累積比率そのもの（$\int_0^1C_{1|2}(a\mid v)\,dv=a$。単体テストで確かめる）。
+  FactorCopula の `mle1factor()` は $a_{jk}$ を標本比率（`cuts()`）で固定して $\delta$ だけを `nlm()` で最尤推定する
+  2 段階推定（実物で確認済み）。flexpyirt の既定は同時最尤で、初期値は標本比率。パラメタ表で `tau` の行を固定すれば
+  2 段階推定になる。
+- **置き場所。** 本体のモジュール（`flexpyirt.factor_copula`）だが、公開の拡張の契約（§20）だけで書き、
+  `register_item_model` で登録する。`BUILTIN_ITEM_MODELS` には入れず、コアも変えない。トップレベル（`flexpyirt.`）から
+  再公開するか、利用者向けの文書に載せるかは、夜間 CI で V72 が通ってからオーナーが決める。
+- **未対応。** 2 因子（$C_{j|V_1}$ の値に $C_{j|V_2;V_1}$ を重ねる）、$t_\nu$、`link()`（組み込みの項目モデルだけを
+  受け付ける。§20）、多母集団での照合、情報関数などの下流の機能の照合（契約どおりには動くが、このモデルでは
+  確かめていない）。
+- **警告。** `delta` は傾きの位置にあるので、傾きが 20 を超えたときの Heywood 警告は Frank の `delta` が 20 を超えた
+  とき（Kendall の $\tau\approx0.82$）にも出る。Frank や Gumbel で逆転項目を推定すると `delta` が下限に張り付き、
+  一般的な境界の警告が出る。クラスの docstring に、そういう項目は反転するよう書いてある。
+### 40.9 照合（V71、V72）
+
+- **V71（A）。** (a) コピュラの値: R の `copula::pCopula`（Frank、Clayton、2〜4 次元）。(b) sirt の推定値・sirt の格子
+  （`theta.k` と正規化した正規密度の重み）での受験者ごとの尤度: `IRT.likelihood(rasch.copula2(...))`。
+  `copula.type = "bound.mixt" / "cook.johnson" / "frank"`、Rasch と `est.a` で傾きを推定した場合。sirt は負の差分を
+  $10^{-14}$ で切る。(c) 推定から通し: sirt は数値微分の Newton と緩い収束基準（`glob.conv = 1e-4`）なので、
+  flexpyirt の対数尤度が sirt 以上であることと、推定値の緩い一致を見る。許容誤差は測ってから決めて VALIDATION に書く。
+  (d) 単体テスト: 確率表の和が 1、周辺の一致、$\delta$ が下限のとき独立モデルと一致、SE と中心差分 Hessian、
+  パラメタ回復のシミュレーション。多値項目は R に参照がないので、(a) と総当たりで確かめる。
+- **V72（B）。** FactorCopula（CRAN 0.9.3）の `mle1factor()`: 2 変量正規・Frank・Gumbel・生存 Gumbel（`"bvn"`、`"frk"`、
+  `"gum"`、`"rgum"`）、$K=2$ と $K=4$。閾値を標本比率に固定して $\delta_j$ と対数尤度を比べる。`mle1factor()` は求積の
+  節点と重みを引数 `gl` で受け取るので、flexpyirt の既定の格子を一様尺度に移して渡す（節点 $\Phi(\theta_q)$、重みは
+  正規化した $\phi(\theta_q)$）。両者は同じ和を計算し、求積誤差は比較に入らない。
+- **段階 1 の結果（2026-12-01）。** `flexpyirt.copulas`（`Frank`、`CookJohnson`、`BoundaryMixture`）と
+  `_copula.cell_probabilities`。(b) を固定パラメタで先に行った: 2 値 9 項目（テストレット 3・2・3 項目と単独の 1 項目）の
+  全 $2^9$ パターンの尤度を `rasch.copula2(mmliter = 1, est.b = est.a = est.delta = 0)` の `IRT.likelihood()` と比べ、
+  3 族とも絶対差 $5\times10^{-15}$ 以下（`tests/reference/v71_copula.json`、許容誤差は相対 $10^{-10}$ と絶対 $10^{-14}$）。
+  sirt は 1 反復の最後に困難度を定数だけずらすが、保存される尤度はずらす前（渡した `b.init`）のもの。返ってきた
+  `m$item$b` で計算すると 0.1 ずれる。(a) の `copula::pCopula` は未実施: R の `copula` は `gsl` パッケージ経由で
+  システムの GSL を要し、開発機にない。代わりに、Frank と Cook–Johnson の値を 60 桁の `decimal` で計算した定義式と
+  比べた（$\delta$ は下限から上限まで、相対 $10^{-11}$）。
+- **段階 2〜4 の結果（2026-12-01）。** `Model.with_copula()`、`CopulaBlock`、対数尤度・E-step・テストレットごとの同時
+  Newton、Oakes / Hessian の SE、EAP、`FitResult.copulas`（単一群・1 因子・`Normal`）。`tests/test_copula_fit.py`
+  （2 値 8 項目、テストレット 3 項目と 2 項目、$N=1500$、8% の MCAR あり・なし）: 対数尤度は行ごとの直接計算と相対
+  $10^{-11}$、$Q$ の勾配は周辺対数尤度の勾配と $10^{-8}$（Fisher の恒等式）、EM は単調、Oakes と Hessian の SE は相対
+  $10^{-6}$、勾配の中心差分から作った SE と $10^{-4}$ で一致。3 族とも真の $\delta$ を 3.5 SE 以内で回復し、$\delta$ を
+  下限に固定すると独立モデルに一致する（対数尤度 0.05 以内）。`BoundaryMixture` も Newton のままで収束した
+  （$\delta$ の黄金分割探索は要らなかった）。
+- **段階 5 の結果（V71 (c)、2026-12-01）。** 2 値 8 項目、$N=2000$、テストレット 3 項目と 2 項目のシミュレーション。sirt は
+  `rasch.copula2(theta.k = seq(-6, 6, len = 61), glob.conv = conv1 = dev.crit = 1e-9, numdiff.parm = 1e-5)`、3 族 ×
+  （$a=1$ に固定、項目ごとの傾き）の 6 ケース。flexpyirt は `BAEM(tol=1e-10)`。対数尤度の差は $8\times10^{-12}$ 以下、
+  $a$・$d=-ab$・$\delta$ の差は $6\times10^{-9}$ 以下（許容誤差は対数尤度 $10^{-8}$、推定値 $10^{-6}$）。収束基準を
+  締めれば sirt の数値微分の Newton も同じ点に着くので、当初想定した「緩い一致」は要らなかった。
+- **段階 6 の結果（2026-12-01）。** (1) `GumbelHougaard`: 値は 60 桁の `decimal` の定義式と相対 $10^{-11}$、$\delta=1$ で
+  独立と一致。sirt に対応するものがないので、推定は直接計算とパラメタ回復で確かめる。(2) 多値項目と、異なる family の
+  項目が混ざるテストレット（GRM $K=3$ と $K=4$、2PL。24 セル。6% の MCAR）: 対数尤度は行ごとの直接計算と相対
+  $10^{-11}$、Fisher の恒等式 $10^{-8}$、$\delta$ を 3.5 SE 以内で回復。(3) 多母集団: `CopulaBlock` は群ごとの $\delta$ と
+  項目パラメタを持ち、群ブロック化した E-step（§26）ではなく平坦な多群の経路を使う。何も共有しない 2 群のフィットは、
+  群ごとの単独フィットと対数尤度が相対 $10^{-11}$、$\delta$ が $10^{-5}$ で一致する。項目を群間で等しくしたモデルは
+  潜在平均・分散と群ごとの $\delta$ を回復し、$\delta$ を `free_id` で共有するとパラメタが 1 つ減る。(4) JSON はスキーマ 15。
+  (5) シミュレーションしたデータに推定し直すと $\delta$ と傾きを 3.5〜4 SE 以内で回復し、周辺の比率はモデルの値と 0.03
+  以内で一致する。R に参照があるのは 2 値・単一群（V71）だけで、(1)〜(3) は自前の計算との比較である。
+- **段階 7 の結果（2026-12-01）。** `tests/test_copula_scores.py`（2 値 8 項目、Frank、8% の MCAR）。全 $2^8$ パターンを
+  列挙した直接計算と比べる: テスト情報量は全パターンの Fisher 情報量と相対 $10^{-6}$（数値微分の精度）、合計得点表の
+  確率・EAP・SD は相対 $10^{-9}$ 以下、`"EAPsum"` は表と一致。MAP と ML は行ごとの対数尤度を `scipy` で 1 次元最適化した
+  値と $10^{-5}$、$10^{-4}$、MAP の SE は数値 2 階微分と相対 $10^{-4}$、WLE は $\log L+\tfrac12\log I$（$I$ は観測した
+  項目の全パターンの Fisher 情報量）の最大と $2\times10^{-4}$ で一致。PV の平均と SD は EAP とその SE に一致する
+  （4000 回、0.06 と 8%）。ブートストラップ 40 回は 2 種類とも全反復が収束し、$\delta$ のブートストラップ SE は Oakes の
+  SE の 0.6〜1.6 倍。これらも R の参照はなく、自前の列挙との比較である。
+- **段階 8 の結果（2026-12-01）。** いずれも全 $2^8$ パターンの列挙、または独立な計算と比べる
+  （`tests/test_copula_scores.py`）。S-X2 は列挙から作った期待比率での統計量と相対 $10^{-8}$。M2 は周辺の平均と共分散
+  行列が列挙と $10^{-12}$、統計量は列挙の値から組み立てたものと相対 $10^{-8}$（局所独立の $\Xi_2$ は $10^{-3}$ 以上
+  ずれる）。LD $X^2$ は列挙からの期待表と相対 $10^{-8}$。$l_z$ は答えた項目の全パターンの列挙と相対 $10^{-7}$、$l_z^*$
+  は $10^{-5}$。得点分布（全項目と、テストレットの一部だけを含む部分フォーム）は列挙と相対 $10^{-10}$、同じフォーム
+  同士の等化は恒等写像（$10^{-6}$）、Lee の分類の正確さは列挙と相対 $10^{-9}$。プロファイル尤度区間の端点は、推定し直した
+  尤度比が $\chi^2_{1,0.95}$ と $5\times10^{-3}$ で一致。Lagrange 乗数検定は制約下の推定値でのスコアと情報量から直接
+  計算した値と相対 $10^{-4}$。パターンごとのスコアの和は勾配と一致し、クロス積は 1 行ずつの問題のスコアの外積の和と
+  相対 $10^{-8}$。DIF の尤度比は手で推定し直した値と一致する。ウェイトつき・クラスタつきのサンドイッチ SE は、
+  単位ウェイト（と全員 2 のウェイト）で通常のサンドイッチに、1 行 1 クラスタで $\sqrt{N/(N-1)}$ 倍に一致する（相対 $10^{-6}$）。
+- **B の結果（V72、2026-12-01）。** $N=1500$、6 項目、1 因子の正規モデルを切って作った $K=4$ と $K=2$ のデータ。4 つの
+  リンクを全項目に当てた 8 ケースと、$K=4$ でリンクを混ぜた 1 ケース。閾値を固定した flexpyirt（`BAEM(tol=1e-10)`）と
+  `mle1factor()` の対数尤度の差は $-10^{-9}$ から $10^{-7}$（flexpyirt が常に同じか上。`nlm()` が最大の少し手前で止まる）、
+  $\delta_j$ の差は $6\times10^{-5}$ 以下（許容誤差は対数尤度 $10^{-6}$、$\delta$ は $2\times10^{-4}$）。`"rgum"` が生存
+  Gumbel であることもこの一致で確かめた。同時最尤は 2 段階推定より対数尤度が 0.005〜5.4 高い。Oakes と Hessian の SE は
+  相対 $10^{-5}$ で一致し、JSON の保存と読み込みで推定値が変わらない。
+
+## 41. 探索的 MIRT と解析的回転
 
 1. **範囲（決定、2026-12-01）。** BA-EM による探索的項目因子分析（Bock, Gibbons & Muraki, 1988）。$D\le3$ は直積格子
    （§4.9）、$D=4,5$ は節点固定の QMC（§31）、$D\ge6$ は適応型 QMC（11 項）で行い、§1 の非目的は外す。6 因子以上にも
@@ -3894,21 +4232,21 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
    AIC / BIC、$M_2$ / RMSEA、§16.8 (A) の次元性診断を案内する。一連の $D$ をまとめて推定する補助関数は、必要が
    出るまで加えない。
 9. **照合（予定）。**
-   - **V70（推定）** mirt `mirt(data, D, itemtype = )` と同じ求積で比べる。2PL の $D=2,3$、GRM と GPCM の $D=2$。
+   - **V75（推定）** mirt `mirt(data, D, itemtype = )` と同じ求積で比べる。2PL の $D=2,3$、GRM と GPCM の $D=2$。
      回転前の傾きと切片、対数尤度、Oakes の SE。$D=4$ は `Quadrature.qmc()` を、V60 と同じく細かい直積格子での
      mirt の EM と比べる。
-   - **V71（回転）** `rotate()` を、固定した負荷量行列で GPArotation（各基準で `GPForth` / `GPFoblq`、厳しい
+   - **V76（回転）** `rotate()` を、固定した負荷量行列で GPArotation（各基準で `GPForth` / `GPFoblq`、厳しい
      `eps`）と `stats::varimax` / `stats::promax` と比べ、テストでは独立な 2 つ目の確認として statsmodels の
      `factor_rotation`（開発用の依存のみ）とも比べる（実装時に取りやめ。GPArotation とすべての基準で $10^{-12}$ 以内
      で一致し、statsmodels には geomin と promax がない）。`loadings()`、`rotate()`、`summary(rotation=)`、回転後の EAP を
      mirt の `summary(rotate = )`、`coef(rotate = )`、`fscores(rotate = )` と比べる。
-   - **V72（回転後の SE）** R のデルタ法と比べる。収束した $\mathbf T$ から始めた GPArotation の解の、回転前の
+   - **V77（回転後の SE）** R のデルタ法と比べる。収束した $\mathbf T$ から始めた GPArotation の解の、回転前の
      パラメタに関する中心差分ヤコビアン（numDeriv）に mirt の Oakes 共分散をかけたもの。SE がアンカーによらない
      ことの単体テストも置く。
-10. **作業順。** (1) モデル指定、識別、初期値。(2) 回転前の推定と $D=2,3$ の V70。(3) GPA のカーネル、基準、
-    `rotate()` と行列での V71。(4) `loadings()`、`FitResult.rotate()`、`summary(rotation=)` と V71 の mirt 部分。
-    (5) 1 段の QMC による $D=4,5$。(6) 回転後の SE と V72。(7) 11 項の適応型 QMC の検討。
-    (8) `Quadrature.adaptive_qmc()` と V73。各段は ROADMAP と同じく、照合が通ったら受け入れる。
+10. **作業順。** (1) モデル指定、識別、初期値。(2) 回転前の推定と $D=2,3$ の V75。(3) GPA のカーネル、基準、
+    `rotate()` と行列での V76。(4) `loadings()`、`FitResult.rotate()`、`summary(rotation=)` と V76 の mirt 部分。
+    (5) 1 段の QMC による $D=4,5$。(6) 回転後の SE と V77。(7) 11 項の適応型 QMC の検討。
+    (8) `Quadrature.adaptive_qmc()` と V78。各段は ROADMAP と同じく、照合が通ったら受け入れる。
 11. **6 因子以上: 適応型 QMC（2026-12-01 実装）。**
     - **共通の節点が 5 因子で止まる理由。** E ステップは各パターンの事後分布 $L_p(\boldsymbol\theta)\,g(\boldsymbol\theta)$
       を全パターン共通の節点で積分する。直積格子は $q^D$ で増え、スパース格子は負の重みを持つ（§12.6）。固定した
@@ -3957,10 +4295,10 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
       | 6 | Sobol、$s=1.5$、Laplace の中心 | $+14.4$ | $-9.1$ | $-2.7$ | $-1.3$ |
       尺度 1.0 はより悪い（重い裾を取りこぼす。6 因子・256 点で $-20$）。6 因子では次の 3 つも改善しなかった:
       対称点（$\mathbf z$ と $-\mathbf z$）、多変量 $t$ の提案分布（$\nu=4,8,16$）、次元あたり 2〜4 点の適応
-      Gauss–Hermite の直積（729 点で $-46$、4,096 点で $-2.4$）。推定（下の V73a）: 512 点では 6 因子の推定値が最大
+      Gauss–Hermite の直積（729 点で $-46$、4,096 点で $-2.4$）。推定（下の V78a）: 512 点では 6 因子の推定値が最大
       0.07 ずれ、段が落ち着かなかった。2048 点では $8.9\times10^{-3}$（6 分）なので、これを既定にした。因子あたり
       4 項目の事後分布は広く歪んでいるので、当初の見込み（数百点）より多くの点が要る。
-    - **照合（V73）。** (a) 厳密な分解: 4 項目ずつの無相関な 6 因子の確認的モデルを、1 次元の個別の推定 6 つ
+    - **照合（V78）。** (a) 厳密な分解: 4 項目ずつの無相関な 6 因子の確認的モデルを、1 次元の個別の推定 6 つ
       （Gauss–Hermite 61 点）と比べる。推定値 $8.9\times10^{-3}$ 以内、SE 1.1% 以内、対数尤度 $-1.09$
       （`tests/test_adaptive_qmc.py`）。(b) 2 因子の探索的モデルを Gauss–Hermite 41 点の直積と比べる（対数尤度、切片、
       oblimin 負荷量、EAP）。(c) 6 因子の探索的 2PL を、3 つのシードでの mirt `method = "MHRM"` と回転によらない量で
@@ -3973,6 +4311,7 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 - Akaike, H. (1974). A new look at the statistical model identification. *IEEE Transactions on Automatic Control*, 19(6), 716–723.
 - Asparouhov, T. (2005). Sampling weights in latent variable modeling. *Structural Equation Modeling*, 12(3), 411–434.
 - Auerswald, M., & Moshagen, M. (2019). How to determine the number of factors to retain in exploratory factor analysis: A comparison of extraction methods under realistic conditions. *Psychological Methods*, 24(4), 468–491.
+- Barnard, J., & Rubin, D. B. (1999). Small-sample degrees of freedom with multiple imputation. *Biometrika*, 86(4), 948–955.
 - Barton, M. A., & Lord, F. M. (1981). An upper asymptote for the three-parameter logistic item-response model. *ETS Research Report Series*, RR-81-20.
 - Battauz, M. (2013). IRT test equating in complex linkage plans. *Psychometrika*, 78(3), 464–480.
 - Benjamini, Y., & Hochberg, Y. (1995). Controlling the false discovery rate: A practical and powerful approach to multiple testing. *JRSS B*, 57(1), 289–300.
@@ -3988,6 +4327,8 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 - Bock, R. D., Gibbons, R., & Muraki, E. (1988). Full-information item factor analysis. *Applied Psychological Measurement*, 12(3), 261–280.
 - Bollen, K. A. (1989). *Structural Equations with Latent Variables*. Wiley.
 - Bolt, D. M., Cohen, A. S., & Wollack, J. A. (2001). A mixture item response model for multiple-choice data. *Journal of Educational and Behavioral Statistics*, 26(4), 381–409.
+- Braeken, J. (2011). A boundary mixture approach to violations of conditional independence. *Psychometrika*, 76(1), 57–76.
+- Braeken, J., Tuerlinckx, F., & De Boeck, P. (2007). Copula functions for residual dependency. *Psychometrika*, 72(3), 393–411.
 - Braeken, J., & van Assen, M. A. L. M. (2017). An empirical Kaiser criterion. *Psychological Methods*, 22(3), 450–466.
 - Braun, H. I., & Holland, P. W. (1982). Observed-score test equating: A mathematical analysis of some ETS equating procedures. In P. W. Holland & D. B. Rubin (Eds.), *Test Equating* (pp. 9–49). Academic Press.
 - Browne, M. W. (1972). Oblique rotation to a partially specified target. *British Journal of Mathematical and Statistical Psychology*, 25(2), 207–212.
@@ -4002,6 +4343,7 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 - Chen, W.-H., & Thissen, D. (1997). Local dependence indexes for item pairs using item response theory. *Journal of Educational and Behavioral Statistics*, 22(3), 265–289.
 - Christensen, K. B., Makransky, G., & Horton, M. (2017). Critical values for Yen's Q3: Identification of local dependence in the Rasch model using residual correlations. *Applied Psychological Measurement*, 41(3), 178–194.
 - Cohen, J. (1960). A coefficient of agreement for nominal scales. *Educational and Psychological Measurement*, 20(1), 37–46.
+- Cook, R. D., & Johnson, M. E. (1981). A family of distributions for modelling non-elliptically symmetric multivariate data. *JRSS B*, 43(2), 210–218.
 - Hayashi, K., Bentler, P. M., & Yuan, K.-H. (2007). On the likelihood ratio test for the number of factors in exploratory factor analysis. *Structural Equation Modeling*, 14(3), 505–526.
 - Hendrickson, A. E., & White, P. O. (1964). Promax: A quick method for rotation to oblique simple structure. *British Journal of Statistical Psychology*, 17(1), 65–70.
 - Jennrich, R. I. (1973). Standard errors for obliquely rotated factor loadings. *Psychometrika*, 38(4), 593–604.
@@ -4010,6 +4352,7 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 - Jennrich, R. I., & Bentler, P. M. (2011). Exploratory bi-factor analysis. *Psychometrika*, 76(4), 537–549.
 - Jennrich, R. I., & Sampson, P. F. (1966). Rotation for simple loadings. *Psychometrika*, 31(3), 313–323.
 - Kaiser, H. F. (1958). The varimax criterion for analytic rotation in factor analysis. *Psychometrika*, 23(3), 187–200.
+- Rubin, D. B. (1987). *Multiple imputation for nonresponse in surveys*. Wiley.
 - von Davier, M. (2005). *A general diagnostic model applied to language testing data* (ETS Research Report RR-05-16). Educational Testing Service.
 - von Davier, M., Gonzalez, E., & Mislevy, R. J. (2009). What are plausible values and why are they useful? *IERI Monograph Series*, 2, 9–36.
 - Davison, A. C., & Hinkley, D. V. (1997). *Bootstrap Methods and Their Application*. Cambridge University Press.
@@ -4023,6 +4366,7 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 - Embretson, S. E. (1999). Generating items during testing: Psychometric issues and models. *Psychometrika*, 64(4), 407–433.
 - Firth, D. (1993). Bias reduction of maximum likelihood estimates. *Biometrika*, 80(1), 27–38.
 - Fischer, G. H. (1973). The linear logistic test model as an instrument in educational research. *Acta Psychologica*, 37(6), 359–374.
+- Frank, M. J. (1979). On the simultaneous associativity of $F(x, y)$ and $x + y - F(x, y)$. *Aequationes Mathematicae*, 19, 194–226.
 - Fischer, G. H., & Ponocny, I. (1994). An extension of the partial credit model with an application to the measurement of change. *Psychometrika*, 59(2), 177–192.
 - Froelich, A. G., & Habing, B. (2008). Conditional covariance-based subtest selection for DIMTEST. *Applied Psychological Measurement*, 32(2), 138–155.
 - Garrido, L. E., Abad, F. J., & Ponsoda, V. (2013). A new look at Horn's parallel analysis with ordinal variables. *Psychological Methods*, 18(4), 454–474.
@@ -4054,6 +4398,7 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 - Huynh, H., & Meyer, P. (2010). Use of robust z in detecting unstable items in item response theory models. *Practical Assessment, Research & Evaluation*, 15(2).
 - Ip, E. H. (2010). Empirically indistinguishable multidimensional IRT and locally dependent unidimensional item response models. *British Journal of Mathematical and Statistical Psychology*, 63(2), 395–416.
 - Jang, E. E., & Roussos, L. (2007). An investigation into the dimensionality of TOEFL using conditional covariance-based nonparametric approach. *Journal of Educational Measurement*, 44(1), 1–21.
+- Joe, H. (2014). *Dependence Modeling with Copulas*. Chapman & Hall/CRC.
 - Jodoin, M. G., & Gierl, M. J. (2001). Evaluating type I error and power rates using an effect size measure with the logistic regression procedure for DIF detection. *Applied Measurement in Education*, 14(4), 329–349.
 - Jöreskog, K. G. (1967). Some contributions to maximum likelihood factor analysis. *Psychometrika*, 32(4), 443–482.
 - Kim, S. (2006). A comparative study of IRT fixed parameter calibration methods. *Journal of Educational Measurement*, 43, 355–381.
@@ -4089,6 +4434,8 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 - Mislevy, R. J. (1991). Randomization-based inference about latent variables from complex samples. *Psychometrika*, 56(2), 177–196.
 - Muraki, E. (1992). A generalized partial credit model: Application of an EM algorithm. *Applied Psychological Measurement*, 16, 159–176.
 - Nandakumar, R., & Stout, W. (1993). Refinements of Stout's procedure for assessing latent trait unidimensionality. *Journal of Educational Statistics*, 18(1), 41–68.
+- Nelsen, R. B. (2006). *An Introduction to Copulas* (2nd ed.). Springer.
+- Nikoloulopoulos, A. K., & Joe, H. (2015). Factor copula models for item response data. *Psychometrika*, 80(1), 126–150.
 - O'Connor, B. P. (2000). SPSS and SAS programs for determining the number of components using parallel analysis and Velicer's MAP test. *Behavior Research Methods, Instruments, & Computers*, 32(3), 396–402.
 - Oakes, D. (1999). Direct calculation of the information matrix via the EM algorithm. *JRSS B*, 61, 479–482.
 - Oehlert, G. W. (1992). A note on the delta method. *The American Statistician*, 46(1), 27–29.
@@ -4121,6 +4468,7 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 - Schilling, S., & Bock, R. D. (2005). High-dimensional maximum marginal likelihood item factor analysis by adaptive quadrature. *Psychometrika*, 70(3), 533–555.
 - Schwarz, G. (1978). Estimating the dimension of a model. *The Annals of Statistics*, 6(2), 461–464.
 - Sclove, S. L. (1987). Application of model-selection criteria to some problems in multivariate analysis. *Psychometrika*, 52(3), 333–343.
+- Self, S. G., & Liang, K.-Y. (1987). Asymptotic properties of maximum likelihood estimators and likelihood ratio tests under nonstandard conditions. *Journal of the American Statistical Association*, 82(398), 605–610.
 - Sinharay, S. (2016). Asymptotically correct standardization of person-fit statistics beyond dichotomous items. *Psychometrika*, 81(4), 992–1013.
 - Skinner, C. J. (1989). Domain means, regression and multivariate analysis. In C. J. Skinner, D. Holt & T. M. F. Smith (Eds.), *Analysis of Complex Surveys* (pp. 59–87). Wiley.
 - Smolyak, S. A. (1963). Quadrature and interpolation formulas for tensor products of certain classes of functions. *Soviet Mathematics Doklady*, 4, 240–243.

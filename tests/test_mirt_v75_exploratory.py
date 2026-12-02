@@ -1,13 +1,13 @@
-"""Exploratory MIRT against R mirt (VALIDATION.md V70 and V71b, DESIGN.md §41).
+"""Exploratory MIRT against R mirt (VALIDATION.md V75 and V76b, DESIGN.md §41).
 
-Reference ``tests/reference/v70_exploratory.json`` comes from
-``validation/r/v70_exploratory_reference.R``: ``mirt(data, D, itemtype = )`` on the same product
+Reference ``tests/reference/v75_exploratory.json`` comes from
+``validation/r/v75_exploratory_reference.R``: ``mirt(data, D, itemtype = )`` on the same product
 grid (31 points per dimension for two factors, 15 for three, on [-6, 6]), ``TOL = 1e-8``,
 ``SE.type = "Oakes"``, with mirt's exploratory identification (the last items are the anchors,
 as flexpyirt's default). The four-factor case is fitted with ``Quadrature.qmc()`` (one stage,
 DESIGN.md §41.5) against mirt's EM on an 11^4 grid, so its tolerances are those of V60.
 
-V71b compares ``loadings()``, ``rotate()`` and rotated EAP scores with mirt's
+V76b compares ``loadings()``, ``rotate()`` and rotated EAP scores with mirt's
 ``summary(rotate = )``, ``coef(rotate = )`` and ``fscores(rotate = )``. mirt calls GPArotation with
 its default tolerance (``eps = 1e-5``), which, with the estimation differences, sets the 1e-4
 tolerances of the rotated quantities.
@@ -30,7 +30,7 @@ from tests._reference import check_reference_meta
 # mirt reference comparison: nightly and release-PR CI only (CONTRIBUTING.md, "Tests").
 pytestmark = pytest.mark.slow
 
-REFERENCE_FILE = Path(__file__).parent / "reference" / "v70_exploratory.json"
+REFERENCE_FILE = Path(__file__).parent / "reference" / "v75_exploratory.json"
 GRID_CASES = ["2pl_2d", "2pl_3d", "grm_2d", "gpcm_2d"]
 TOL_PARAM = 1e-4
 TOL_LOGLIK_REL = 1e-6

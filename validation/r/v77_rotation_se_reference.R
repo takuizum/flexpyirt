@@ -1,10 +1,10 @@
-# V72 reference values (VALIDATION.md V72: standard errors of rotated loadings, DESIGN.md §41.7).
-# Run from the repository root, after v70_exploratory_reference.R:
-#   Rscript validation/r/v72_rotation_se_reference.R
-# Writes tests/reference/v72_rotation_se.json. CI does not run R; the JSON is committed.
+# V77 reference values (VALIDATION.md V77: standard errors of rotated loadings, DESIGN.md §41.7).
+# Run from the repository root, after v75_exploratory_reference.R:
+#   Rscript validation/r/v77_rotation_se_reference.R
+# Writes tests/reference/v77_rotation_se.json. CI does not run R; the JSON is committed.
 #
 # mirt reports no standard errors for rotated loadings. The reference is an independent numerical
-# delta method: refit the V70 data with mirt (same settings), take mirt's Oakes covariance of the
+# delta method: refit the V75 data with mirt (same settings), take mirt's Oakes covariance of the
 # free slopes, and differentiate the rotated quantities with respect to the slopes by central
 # differences (numDeriv::jacobian, Richardson). Each evaluation standardizes the slopes,
 # lambda = (a / 1.702) / sqrt(1 + ||a / 1.702||^2), and reruns GPArotation from the rotation at
@@ -19,7 +19,7 @@ suppressMessages({
   library(numDeriv)
 })
 
-ref <- fromJSON(file.path("tests", "reference", "v70_exploratory.json"), simplifyVector = TRUE)
+ref <- fromJSON(file.path("tests", "reference", "v75_exploratory.json"), simplifyVector = TRUE)
 out_dir <- file.path("tests", "reference")
 
 standardize <- function(a) {
@@ -103,8 +103,8 @@ cases <- list(`2pl_2d` = run_case("2pl_2d"), `2pl_3d` = run_case("2pl_3d"))
 
 bundle <- list(
   meta = list(
-    case = "v72_rotation_se",
-    description = "V72: delta-method SEs of rotated loadings (numDeriv over GPArotation, mirt vcov)",
+    case = "v77_rotation_se",
+    description = "V77: delta-method SEs of rotated loadings (numDeriv over GPArotation, mirt vcov)",
     r_version = R.version.string,
     mirt_version = mirt_version_string(), mirt_sha = mirt_commit_sha(),
     gparotation_version = as.character(packageVersion("GPArotation")),
@@ -112,6 +112,6 @@ bundle <- list(
   ),
   cases = cases
 )
-path <- file.path(out_dir, "v72_rotation_se.json")
+path <- file.path(out_dir, "v77_rotation_se.json")
 write_json(bundle, path, auto_unbox = TRUE, digits = NA, pretty = TRUE, na = "null")
 cat("wrote", path, "\n")

@@ -1,7 +1,7 @@
-# V73c reference values (VALIDATION.md V73: adaptive QMC for six or more factors, DESIGN.md §41.11)
+# V78c reference values (VALIDATION.md V78: adaptive QMC for six or more factors, DESIGN.md §41.11)
 # from R mirt's MH-RM. Run from the repository root:
-#   Rscript validation/r/v73_mhrm_reference.R
-# Writes tests/reference/v73_mhrm.json. CI does not run R; the JSON is committed.
+#   Rscript validation/r/v78_mhrm_reference.R
+# Writes tests/reference/v78_mhrm.json. CI does not run R; the JSON is committed.
 #
 # There is no exact reference for an exploratory model with six factors. mirt's
 # method = "MHRM" (Cai, 2010) is stochastic, so it is run with several seeds and flexpyirt is
@@ -69,8 +69,8 @@ for (s in seeds) {
 packed <- pack_patterns(dat)
 bundle <- list(
   meta = list(
-    case = "v73_mhrm",
-    description = "V73c: exploratory 2PL with six factors, mirt MH-RM with three seeds",
+    case = "v78_mhrm",
+    description = "V78c: exploratory 2PL with six factors, mirt MH-RM with three seeds",
     r_version = R.version.string,
     mirt_version = mirt_version_string(), mirt_sha = mirt_commit_sha(),
     n_factors = D,
@@ -82,6 +82,6 @@ bundle <- list(
   truth = list(a = a, d = as.numeric(d)),
   fits = unname(fits)
 )
-path <- file.path(out_dir, "v73_mhrm.json")
+path <- file.path(out_dir, "v78_mhrm.json")
 write_json(bundle, path, auto_unbox = TRUE, digits = NA, pretty = TRUE, na = "null")
 cat("wrote", path, "\n")

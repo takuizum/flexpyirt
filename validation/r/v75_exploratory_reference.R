@@ -1,6 +1,6 @@
-# V70 / V71b reference values (VALIDATION.md V70, V71: exploratory MIRT, DESIGN.md §41) from R mirt.
-# Run from the repository root:  Rscript validation/r/v70_exploratory_reference.R
-# Writes tests/reference/v70_exploratory.json. CI does not run R; the JSON is committed.
+# V75 / V76b reference values (VALIDATION.md V75, V76: exploratory MIRT, DESIGN.md §41) from R mirt.
+# Run from the repository root:  Rscript validation/r/v75_exploratory_reference.R
+# Writes tests/reference/v75_exploratory.json. CI does not run R; the JSON is committed.
 #
 # Each case is an exploratory fit `mirt(data, D, itemtype = )` on a product grid matching
 # flexpyirt's (quadpts per dimension, theta_lim inside technical), SE.type = "Oakes",
@@ -9,7 +9,7 @@
 # three-factor case takes 2,345 SQUAREM cycles, 7 minutes, to reach TOL = 1e-8). mirt's exploratory identification fixes a_{J,m} = 0 for m >= 2, a_{J-1,m} = 0 for
 # m >= 3, ... with N(0, I) latent (the default anchors of flexpyirt's with_exploratory_factors()).
 #
-# For V71b each case also stores mirt's rotated output for several rotations:
+# For V76b each case also stores mirt's rotated output for several rotations:
 #   summary(m, rotate = r)  -> standardized rotated loadings, Phi (fcor), h2
 #   coef(m, rotate = r)     -> rotated slopes (IRT metric)
 #   fscores(m, rotate = r, method = "EAP", full.scores = FALSE)  -> rotated EAPs per pattern
@@ -144,7 +144,7 @@ run_case <- function(case, description, dat, n_factors, itemtype, quadpts, theta
 
 cases <- list()
 
-# ---- V70a: 2PL, two factors ------------------------------------------------------------------
+# ---- V75a: 2PL, two factors ------------------------------------------------------------------
 set.seed(20261201)
 J <- 10L
 a <- matrix(0, J, 2)
@@ -154,10 +154,10 @@ a[, 1] <- a[, 1] + 0.2
 d <- matrix(seq(-1.0, 1.0, length.out = J))
 dat <- as.data.frame(simdata(a, d, 2000L, itemtype = "2PL"))
 colnames(dat) <- sprintf("i%02d", seq_len(J))
-cases$`2pl_2d` <- run_case("2pl_2d", "V70a: exploratory 2PL, two factors, J = 10, N = 2000",
+cases$`2pl_2d` <- run_case("2pl_2d", "V75a: exploratory 2PL, two factors, J = 10, N = 2000",
                            dat, 2L, "2PL", 31L, c(-6, 6))
 
-# ---- V70b: 2PL, three factors ----------------------------------------------------------------
+# ---- V75b: 2PL, three factors ----------------------------------------------------------------
 set.seed(20261202)
 J <- 12L
 a <- matrix(0, J, 3)
@@ -168,10 +168,10 @@ a[c(4, 8, 12), ] <- a[c(4, 8, 12), ] + 0.5
 d <- matrix(seq(-1.2, 1.2, length.out = J))
 dat <- as.data.frame(simdata(a, d, 2500L, itemtype = "2PL"))
 colnames(dat) <- sprintf("i%02d", seq_len(J))
-cases$`2pl_3d` <- run_case("2pl_3d", "V70b: exploratory 2PL, three factors, J = 12, N = 2500",
+cases$`2pl_3d` <- run_case("2pl_3d", "V75b: exploratory 2PL, three factors, J = 12, N = 2500",
                            dat, 3L, "2PL", 15L, c(-6, 6))
 
-# ---- V70c: GRM (4 categories), two factors -----------------------------------------------------
+# ---- V75c: GRM (4 categories), two factors -----------------------------------------------------
 set.seed(20261203)
 J <- 8L
 a <- matrix(0, J, 2)
@@ -180,10 +180,10 @@ a[4:8, 2] <- runif(5, 1.0, 2.0)
 d <- t(sapply(seq_len(J), function(j) sort(rnorm(3, 0, 1), decreasing = TRUE)))
 dat <- as.data.frame(simdata(a, d, 1500L, itemtype = "graded"))
 colnames(dat) <- sprintf("i%02d", seq_len(J))
-cases$grm_2d <- run_case("grm_2d", "V70c: exploratory GRM (K = 4), two factors, J = 8, N = 1500",
+cases$grm_2d <- run_case("grm_2d", "V75c: exploratory GRM (K = 4), two factors, J = 8, N = 1500",
                          dat, 2L, "graded", 31L, c(-6, 6))
 
-# ---- V70d: GPCM (3 categories), two factors ----------------------------------------------------
+# ---- V75d: GPCM (3 categories), two factors ----------------------------------------------------
 set.seed(20261204)
 J <- 8L
 a <- matrix(0, J, 2)
@@ -192,7 +192,7 @@ a[4:8, 2] <- runif(5, 0.8, 1.6)
 d <- cbind(0, t(sapply(seq_len(J), function(j) cumsum(rnorm(2, 0, 0.8)))))
 dat <- as.data.frame(simdata(a, d, 1500L, itemtype = "gpcm"))
 colnames(dat) <- sprintf("i%02d", seq_len(J))
-cases$gpcm_2d <- run_case("gpcm_2d", "V70d: exploratory GPCM (K = 3), two factors, J = 8, N = 1500",
+cases$gpcm_2d <- run_case("gpcm_2d", "V75d: exploratory GPCM (K = 3), two factors, J = 8, N = 1500",
                           dat, 2L, "gpcm", 31L, c(-6, 6))
 
 # ---- V70e: 2PL, four factors on a fine grid (flexpyirt: Quadrature.qmc) ----------------------
@@ -218,8 +218,8 @@ cases <- strip_classes(cases)
 
 bundle <- list(
   meta = list(
-    case = "v70_exploratory",
-    description = "V70 / V71b: exploratory MIRT (unrotated fits and mirt's rotations)",
+    case = "v75_exploratory",
+    description = "V75 / V76b: exploratory MIRT (unrotated fits and mirt's rotations)",
     r_version = R.version.string,
     mirt_version = mirt_version_string(), mirt_sha = mirt_commit_sha(),
     gparotation_version = as.character(packageVersion("GPArotation")),
@@ -230,6 +230,6 @@ bundle <- list(
   cases = cases
 )
 
-path <- file.path(out_dir, "v70_exploratory.json")
+path <- file.path(out_dir, "v75_exploratory.json")
 write_json(bundle, path, auto_unbox = TRUE, digits = NA, pretty = TRUE, na = "null")
 cat("wrote", path, "\n")

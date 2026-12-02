@@ -1,7 +1,7 @@
 {
   "meta": {
-    "case": "v73_mhrm",
-    "description": "V73c: exploratory 2PL with six factors, mirt MH-RM with three seeds",
+    "case": "v78_mhrm",
+    "description": "V78c: exploratory 2PL with six factors, mirt MH-RM with three seeds",
     "r_version": "R version 4.6.2 (2026-10-29)",
     "mirt_version": "1.48.5",
     "mirt_sha": "2b342bb17e773d8d97f1ffd0a8144244901dfbff",

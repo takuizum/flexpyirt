@@ -1,12 +1,12 @@
-"""Standard errors of rotated loadings against an R delta method (VALIDATION.md V72, DESIGN §41.7).
+"""Standard errors of rotated loadings against an R delta method (VALIDATION.md V77, DESIGN §41.7).
 
-Reference ``tests/reference/v72_rotation_se.json`` comes from
-``validation/r/v72_rotation_se_reference.R``: mirt refits the V70 data, and the rotated loadings,
+Reference ``tests/reference/v77_rotation_se.json`` comes from
+``validation/r/v77_rotation_se_reference.R``: mirt refits the V75 data, and the rotated loadings,
 factor correlations and rotated slopes are differentiated with respect to the free slopes by
 numDeriv's Richardson central differences, each evaluation rerunning GPArotation from the rotation
 at the estimate; the Jacobian times mirt's Oakes covariance gives the SEs. flexpyirt's come from
 implicit differentiation of the rotation with its own fit and Oakes covariance, so the tolerance
-covers the V70 differences in the estimates and SEs.
+covers the V75 differences in the estimates and SEs.
 """
 
 from __future__ import annotations
@@ -20,11 +20,11 @@ import numpy as np
 import pytest
 
 from tests._reference import check_reference_meta
-from tests.test_mirt_v70_exploratory import _fit
+from tests.test_mirt_v75_exploratory import _fit
 
 pytestmark = pytest.mark.slow
 
-REFERENCE_FILE = Path(__file__).parent / "reference" / "v72_rotation_se.json"
+REFERENCE_FILE = Path(__file__).parent / "reference" / "v77_rotation_se.json"
 TOL_SE_REL = 5e-3
 TOL_PATTERN = 1e-4
 

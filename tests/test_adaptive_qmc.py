@@ -1,7 +1,7 @@
-"""Adaptive QMC quadrature for many factors (DESIGN.md §41.11, VALIDATION.md V73a/V73b).
+"""Adaptive QMC quadrature for many factors (DESIGN.md §41.11, VALIDATION.md V78a/V78b).
 
-V73a: with uncorrelated factors and every item loading on one factor, the marginal likelihood
-factorizes, so a six-factor fit must reproduce six separate unidimensional fits. V73b: a
+V78a: with uncorrelated factors and every item loading on one factor, the marginal likelihood
+factorizes, so a six-factor fit must reproduce six separate unidimensional fits. V78b: a
 two-factor exploratory fit against a fine Gauss-Hermite product grid.
 """
 
@@ -113,7 +113,7 @@ def test_more_than_five_factors_need_adaptive_quadrature() -> None:
         fit(model, data, quadrature=Quadrature.qmc(1000))
 
 
-# ---- V73a: exact factorization --------------------------------------------------------------
+# ---- V78a: exact factorization --------------------------------------------------------------
 
 
 @cache
@@ -161,7 +161,7 @@ def test_six_factors_reproduce_separate_unidimensional_fits() -> None:
     assert res.loglik == pytest.approx(sum(f.loglik for f in sep), abs=2.0)
 
 
-# ---- V73b: two factors against a fine product grid ------------------------------------------
+# ---- V78b: two factors against a fine product grid ------------------------------------------
 
 
 @pytest.mark.slow
@@ -188,9 +188,9 @@ def test_two_factor_exploratory_against_gauss_hermite() -> None:
     pd.testing.assert_frame_equal(loaded.score(data.iloc[:10]), eap_adaptive)
 
 
-# ---- V73c: six-factor exploratory fit against mirt's MH-RM -----------------------------------
+# ---- V78c: six-factor exploratory fit against mirt's MH-RM -----------------------------------
 
-MHRM_FILE = __import__("pathlib").Path(__file__).parent / "reference" / "v73_mhrm.json"
+MHRM_FILE = __import__("pathlib").Path(__file__).parent / "reference" / "v78_mhrm.json"
 
 
 def _align(reference: np.ndarray, loadings: np.ndarray) -> np.ndarray:

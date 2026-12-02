@@ -231,7 +231,10 @@ def _run_all(
     padded = [_pad_problem(p, n_rows) for p in problems]
     stack = (
         _batch.stack_problems(padded, [eta0] * len(padded))
-        if method.warmup_dtype is None and all(p.blocks is None for p in padded)
+        if method.warmup_dtype is None
+        and all(p.blocks is None for p in padded)
+        # Testlets with a copula have per-replicate sub-pattern tables: one by one (§40.6).
+        and not padded[0].copulas
         else None
     )
     if stack is not None:

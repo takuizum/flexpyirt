@@ -62,7 +62,10 @@ A milestone is complete when all of its acceptance criteria are met. Milestones 
   groups; validated in V51 against equateIRT, SNSequate and references built from mirt and the
   equate package). Standard errors of equated scores (`irt_equate(..., se=True)`), chain links
   (`link_chain()`) and exact inverse links (`LinkResult.inverse()`) in #180 (DESIGN §35; V63
-  against equateIRT). Simultaneous linking of several forms is a follow-up (#180).
+  against equateIRT). Simultaneous linking of several forms (`link_multiple()`: Haebara,
+  Stocking–Lord, mean–mean and mean–geometric-mean multiple equating coefficients) and
+  conversion SEs in `scale_table(..., link=, se=True)` in #180 (DESIGN §35; V70 against
+  equateMultiple). Multidimensional links through these tools are a follow-up.
 - [x] Item fit: S-X2 (`FitResult.item_fit()`, unidimensional, per group for multiple groups; validated in V15).
 - [x] DIF: multiple-group likelihood-ratio tests (`FitResult.dif()`, schemes `add` / `drop`,
   Holm / BH adjustment; validated in V17).
@@ -217,7 +220,13 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
   conditional EAP / MAP / PV with `FitResult.score(..., covariates=)`. Single group, one factor,
   `Normal` latent distribution, Oakes / Hessian SEs. V62 against mirt `covdata =` / `formula =`
   (estimates, log-likelihood, EAP / MAP; SEs through the log-likelihood). Check when V62 passes
-  in the nightly CI. Next: multiple groups, factors, sandwich SEs with weights, Rubin pooling.
+  in the nightly CI. Stage 2: multiple groups (per-group intercept and residual variance,
+  coefficients shared by default or per group through the table; identification rank check) and
+  `pool_plausible_values()` / `PooledEstimate` (Rubin's rules, Barnard–Rubin df). V69: mitools /
+  mice for the pooling, and for the groups mirt single-group fits with a group dummy plus an R
+  marginal likelihood for a free focal variance (mirt's `multipleGroup()` has no latent
+  regression). Check when V69 passes in the nightly CI. Next: factors, sandwich SEs with weights,
+  the downstream statistics that still raise.
 - [ ] Parametric and nonparametric bootstrap on the batched estimator (#181, DESIGN §36):
   `FitResult.bootstrap()`, `BootstrapResult` (replicate estimates, bootstrap SEs, percentile
   intervals, `statistic(fit, data)` and its bootstrap p-value). V64: mirt `boot.mirt()` within
@@ -237,6 +246,24 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
   JSON save / load (schema 14). V68 against TAM (PCM, GPCM, slopes and intercepts together; GRM
   through equalities). Check when V68 passes in the nightly CI. Still open: multiple groups and
   factors, weights, several starts, accelerated EM.
+- [ ] Residual-dependence copulas (DESIGN §40.1–40.7): `Model.with_copula()`, `flexpyirt.copulas`
+  (`Frank`, `CookJohnson`, `BoundaryMixture`), `FitResult.copulas`. Starts with a single group, one
+  factor, a `Normal` latent distribution and binary items. Hessian / Oakes SEs, EAP / MAP. Downstream
+  features that assume local independence raise. V71 against sirt's `rasch.copula2()` (the
+  comparison with the R `copula` package is not done; DESIGN §40.9). Polytomous items, `GumbelHougaard`, multiple groups, JSON and simulation from a
+  fit are covered as well (R references exist for binary items in one group only). Check when V71
+  passes in the nightly CI. Scores (MAP / ML / WLE / PV / EAPsum), the summed-score table, test
+  information and reliability and the bootstrap are covered too (checked against an enumeration of
+  all patterns), and so are fit statistics (S-X2, person fit, M2, local dependence), equating and
+  classification from score distributions, profile-likelihood intervals, Lagrange multiplier tests
+  and robust SEs. Next stages: standard errors of equated scores, priors on $\delta$, combination with
+  factor models.
+- [ ] Factor-copula item model (DESIGN §40.8): `flexpyirt.factor_copula.FactorCopula(n_categories,
+  link=)`, linked to the latent variable by a bivariate normal, Frank, Gumbel or survival Gumbel
+  copula. One factor. Implemented with the public extension contract only (no change to the core).
+  The top-level re-export and user documentation are the owner's decision. V72 against
+  FactorCopula's `mle1factor()`. Check when V72 passes in the nightly CI. Next stages: two factors,
+  $t_\nu$.
 - [ ] Projective IRT (`project()`): a unidimensional model on one factor of a bifactor, two-tier or
   confirmatory fit by MML-PIRT (Chalmers, Falk & Reise, 2026; 2PL and GRM items; Oakes, complete and
   Hessian SEs) or the closed forms of Ip (2010) and Stucky et al. (2013) with delta-method SEs.
@@ -248,21 +275,21 @@ Implemented on 2026-12-01; each item is checked when its comparison passes the n
   (mirt's echelon identification on the last items, $N(\mathbf 0,\mathbf I)$ latent), starting
   values from polychoric correlations and ULS EFA, 2PL / GRM / GPCM items, reflection to positive
   slope sums and a warning for weak anchors; JSON schema 15.
-- [ ] Unrotated exploratory fits with $D=2,3$ on product grids. V70 against mirt `mirt(data, D)`
+- [ ] Unrotated exploratory fits with $D=2,3$ on product grids. V75 against mirt `mirt(data, D)`
   (estimates, log-likelihood, Oakes SEs, EAP).
 - [ ] Analytic rotation in JAX: `flexpyirt.rotate()` (GPA with a Newton finish; varimax,
   quartimax, oblimin / quartimin, geomin, promax, target with partial targets; random starts).
-  V71a against GPArotation on fixed loading matrices.
+  V76a against GPArotation on fixed loading matrices.
 - [ ] Rotated results: `FitResult.loadings(rotation=)`, `FitResult.rotate()` (the equivalent
-  rotated model, for scores and the other methods) and `summary(rotation=)`. V71b against mirt
+  rotated model, for scores and the other methods) and `summary(rotation=)`. V76b against mirt
   `summary(rotate = )`, `coef(rotate = )`, `fscores(rotate = )`.
-- [ ] $D=4,5$ with one-stage QMC (no first stage, since the latent distribution is fixed). V70's
+- [ ] $D=4,5$ with one-stage QMC (no first stage, since the latent distribution is fixed). V75's
   four-factor case against mirt EM on an $11^4$ grid.
 - [ ] Standard errors of rotated loadings, factor correlations and slopes (implicit
-  differentiation and the delta method). V72 against an R numerical delta method; unit test
+  differentiation and the delta method). V77 against an R numerical delta method; unit test
   against finite differences of the whole rotation.
 - [ ] Adaptive QMC for six to nine factors (`Quadrature.adaptive_qmc()`; Laplace-centered
-  per-pattern Sobol points, L-BFGS per stage; study in `benchmarks/adaptive_qmc_study.py`). V73:
+  per-pattern Sobol points, L-BFGS per stage; study in `benchmarks/adaptive_qmc_study.py`). V78:
   exact factorization with six factors, two factors against Gauss–Hermite, six-factor
   exploratory fit against mirt MH-RM.
 - [ ] `compare_fits()` warns that the likelihood-ratio test between exploratory models with

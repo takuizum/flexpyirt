@@ -226,7 +226,11 @@ covariates $\mathbf x_i$. The E-step uses each respondent's own prior weights on
 the M-step maximizes $\sum_i\sum_q h_{iq}\log w_{iq}(\mu,\sigma^2,\boldsymbol\beta)$, a weighted
 regression of the posterior on the covariates. Posterior draws from this model (plausible values)
 are conditioned on the covariates, which keeps secondary analyses of them unbiased (Mislevy,
-1991).
+1991). With several groups each group has its own intercept and residual variance, and the
+coefficients are shared unless they are freed per group. An analysis is run on each set of
+plausible values and the results are combined by Rubin's (1987) rules: the pooled estimate is the
+mean of the estimates, and its variance adds the mean sampling variance and $(1+1/M)$ times the
+variance of the estimates across the $M$ sets, which carries the measurement error of $\theta$.
 
 Guide: [section 8](guide.md#8-latent-distributions-and-identification).
 
@@ -741,6 +745,7 @@ Guide: [section 16](guide.md#16-polychoric-correlations), [section 17](guide.md#
 - Reckase, M. D. (2009). *Multidimensional Item Response Theory*. Springer.
 - Reckase, M. D., & McKinley, R. L. (1991). The discriminating power of items that measure more than one dimension. *Applied Psychological Measurement*, 15(4), 361–373.
 - Rubin, D. B. (1976). Inference and missing data. *Biometrika*, 63, 581–592.
+- Rubin, D. B. (1987). *Multiple imputation for nonresponse in surveys*. Wiley.
 - Ruscio, J., & Roche, B. (2012). Determining the number of factors to retain in an exploratory factor analysis using comparison data of known factorial structure. *Psychological Assessment*, 24(2), 282–292.
 - Samejima, F. (1969). Estimation of latent ability using a response pattern of graded scores. *Psychometrika Monograph*, 17.
 - Skinner, C. J. (1989). Domain means, regression and multivariate analysis. In C. J. Skinner, D. Holt & T. M. F. Smith (Eds.), *Analysis of Complex Surveys* (pp. 59–87). Wiley.

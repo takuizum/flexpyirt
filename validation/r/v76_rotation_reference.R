@@ -1,6 +1,6 @@
-# V71a reference values (VALIDATION.md V71: analytic rotation, DESIGN.md §41.6) from GPArotation.
-# Run from the repository root:  Rscript validation/r/v71_rotation_reference.R
-# Writes tests/reference/v71_rotation.json. CI does not run R; the JSON is committed.
+# V76a reference values (VALIDATION.md V76: analytic rotation, DESIGN.md §41.6) from GPArotation.
+# Run from the repository root:  Rscript validation/r/v76_rotation_reference.R
+# Writes tests/reference/v76_rotation.json. CI does not run R; the JSON is committed.
 #
 # flexpyirt.rotate() is compared with GPArotation on fixed loading matrices, so no IRT estimation
 # error enters: each rotation is run to a tight tolerance (eps = 1e-10) from the identity. Promax
@@ -97,8 +97,8 @@ cases <- list(
 
 bundle <- list(
   meta = list(
-    case = "v71_rotation",
-    description = "V71a: analytic rotations of fixed loading matrices against GPArotation",
+    case = "v76_rotation",
+    description = "V76a: analytic rotations of fixed loading matrices against GPArotation",
     r_version = R.version.string,
     mirt_version = mirt_version_string(), mirt_sha = mirt_commit_sha(),
     gparotation_version = as.character(packageVersion("GPArotation")),
@@ -108,6 +108,6 @@ bundle <- list(
   cases = cases
 )
 
-path <- file.path(out_dir, "v71_rotation.json")
+path <- file.path(out_dir, "v76_rotation.json")
 write_json(bundle, path, auto_unbox = TRUE, digits = NA, pretty = TRUE, na = "null")
 cat("wrote", path, "\n")

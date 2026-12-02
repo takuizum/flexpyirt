@@ -691,6 +691,45 @@ class FitResult:
         return out
 
     @property
+    def copulas(self) -> pd.DataFrame | None:
+        r"""Residual-dependence copulas of the testlets (DESIGN.md §40), or ``None`` without one.
+
+        One row per testlet (and group, with a ``group`` column, for a multiple-group model):
+        ``testlet``, ``copula``, ``items``, the dependence parameter
+        ``delta`` with ``delta_se``, and ``kendall_tau`` with ``kendall_tau_se`` (delta method).
+        Kendall's :math:`\tau` is that of the bivariate copula with continuous margins (Nelsen,
+        2006): a scale-free reading of ``delta``, not the :math:`\tau` of the discrete
+        responses.
+        """
+        if not self._model.has_copulas:
+            return None
+        latent = self.parameters[self.parameters["item"] == LATENT_ITEM]
+        keys = list(zip(latent["group"], latent["param"], strict=True))
+        estimates = dict(zip(keys, latent["estimate"].to_numpy(dtype=float), strict=True))
+        errors = dict(zip(keys, latent["se"].to_numpy(dtype=float), strict=True))
+        testlets = list(zip(self._model.copula_parameter_names(), self._model.copulas, strict=True))
+        rows = []
+        for group, _ in self._model.resolved_groups():
+            for param, (name, items, family) in testlets:
+                delta = float(estimates[(group, param)])
+                delta_se = float(errors[(group, param)])
+                tau, slope = jax.value_and_grad(family.kendall_tau)(jnp.asarray(delta))
+                row: dict[str, object] = {"group": group} if self._model.is_multigroup else {}
+                row.update(
+                    {
+                        "testlet": name,
+                        "copula": family.name,
+                        "items": ", ".join(items),
+                        "delta": delta,
+                        "delta_se": delta_se,
+                        "kendall_tau": float(tau),
+                        "kendall_tau_se": abs(float(slope)) * delta_se,
+                    }
+                )
+                rows.append(row)
+        return pd.DataFrame(rows)
+
+    @property
     def latent_weights(self) -> pd.DataFrame | None:
         """Per-group EH weights ``(group, node, weight)``, or ``None`` for ``Normal`` models."""
         if not self._model.is_empirical_histogram:
@@ -1086,7 +1125,11 @@ class FitResult:
         compiled = compile_problem(model, y, codes, self.parameters, self._quadrature)
         prob = compiled.problem
         eta = jnp.asarray(self._eta)
-        log_probs = [np.exp(np.asarray(lp)) for lp in _core._item_log_probs(prob, eta)]
+        item_log_probs = _core._item_log_probs(prob, eta)
+        log_probs = [np.exp(np.asarray(lp)) for lp in item_log_probs]
+        testlet_tables = (
+            _core._copula_cell_tables(prob, eta, item_log_probs) if model.has_copulas else []
+        )
         all_weights = np.exp(np.asarray(_core._latent_log_weights(prob, eta)))
         params = self.parameters
         rows = []
@@ -1106,14 +1149,36 @@ class FitResult:
                 for pos, col in enumerate(np.asarray(fam.columns)):
                     traces[int(col)] = lp_np[g, pos]  # (Q, K_j)
             observed = _itemfit.observed_tables(y_g, n_categories)
-            expected = _itemfit.s_x2_expected_tables(traces, all_weights[g])
+            if model.has_copulas:
+                expected = _itemfit.testlet_s_x2_expected_tables(
+                    traces,
+                    all_weights[g],
+                    [
+                        (np.asarray(block.member_columns), np.asarray(table[g]))
+                        for block, table in zip(prob.copulas, testlet_tables, strict=True)
+                    ],
+                )
+            else:
+                expected = _itemfit.s_x2_expected_tables(traces, all_weights[g])
             n_s = observed[0].sum(axis=1)
             in_group = params["group"] == g_name
             is_latent = params["item"] == LATENT_ITEM
-            n_free_latent = int(params.loc[in_group & is_latent, "free"].sum())
+            # A testlet's dependence parameter counts for the items of that testlet only.
+            is_delta = params["param"].isin(model.copula_parameter_names())
+            n_free_latent = int(params.loc[in_group & is_latent & ~is_delta, "free"].sum())
+            own_delta = {
+                item: int(
+                    params.loc[in_group & is_latent & (params["param"] == delta), "free"].sum()
+                )
+                for delta, (_, members, _) in zip(
+                    model.copula_parameter_names(), model.copulas, strict=True
+                )
+                for item in members
+            }
             for j, (name, _) in enumerate(model.items):
                 o, e = _itemfit.collapse_cells(observed[j], expected[j] * n_s[:, None], min_cell)
                 n_free_item = int(params.loc[in_group & (params["item"] == name), "free"].sum())
+                n_free_item += own_delta.get(name, 0)
                 stat, df, rmsea, pval = _itemfit.s_x2(
                     o, e, n_free_item, n_free_latent, y_g.shape[0]
                 )
@@ -1366,8 +1431,16 @@ class FitResult:
         :math:`\theta_i\sim N(\hat\mu,\hat\sigma^2)` (the fitted latent distribution), then each
         response is drawn from :math:`P_{jk}(\theta_i)` by inversion of a uniform draw.
         """
-        latent = self.latent.iloc[0]
         n, n_items = missing.shape
+        if self._model.has_copulas:
+            # The testlets' joint responses come from their cell tables (DESIGN.md §40.6).
+            from flexpyirt.simulate import simulate_responses
+
+            sim = simulate_responses(self, n_obs=n, key=key)
+            drawn = np.array(sim.responses.to_numpy(dtype=np.float64))
+            drawn[missing] = np.nan
+            return drawn
+        latent = self.latent.iloc[0]
         k_theta, k_unif = jax.random.split(key)
         theta = float(latent["mean"]) + np.sqrt(float(latent["var"])) * np.asarray(
             jax.random.normal(k_theta, (n,), dtype=jnp.float64)
@@ -1469,6 +1542,11 @@ class FitResult:
             item_block = np.empty(len(names), dtype=np.int64)
             for fam, blocks in zip(prob.families, red.family_block, strict=True):
                 item_block[np.asarray(fam.columns)] = np.asarray(blocks)
+        testlet_tables = (
+            _core._copula_cell_tables(prob, eta, _core._item_log_probs(prob, eta))
+            if model.has_copulas
+            else []
+        )
         upper = np.triu_indices(len(names), k=1)
         pair_frames: list[pd.DataFrame] = []
         q3_frames: list[pd.DataFrame] = []
@@ -1486,7 +1564,21 @@ class FitResult:
             # Pairs without two common respondents have no Q3; the mean is over the others.
             defined = q3[upper][np.isfinite(q3[upper])]
             q3_mean = float(defined.mean()) if defined.size else float("nan")
-            if red is None:
+            if model.has_copulas:
+                # Pairs inside a testlet take their joint probabilities from its cell table
+                # (DESIGN.md §40.6).
+                ld = _local_dependence.ld_pairs_from_tables(
+                    y_g,
+                    _local_dependence.testlet_pair_probabilities(
+                        [t[g] for t in on_grid],
+                        weights[g],
+                        [
+                            (np.asarray(block.member_columns), np.asarray(table[g]))
+                            for block, table in zip(prob.copulas, testlet_tables, strict=True)
+                        ],
+                    ),
+                )
+            elif red is None:
                 ld = _local_dependence.ld_pairs(y_g, [t[g] for t in on_grid], weights[g])
             else:
                 n_primary_nodes = primary_weights.shape[1]
@@ -1813,6 +1905,7 @@ class FitResult:
 
         check_x64()
         self._require_no_latent_regression("jsi()")
+        self._model.require_no_copulas("jsi()")
         self._require_unweighted("jsi()")
         model = self._model
         if (
@@ -2351,6 +2444,17 @@ class FitResult:
                 latent_str,
             ]
         )
+        copulas = self.copulas
+        if copulas is not None:
+            copula_title = "Testlet copulas"
+            lines.extend(
+                [
+                    "",
+                    copula_title,
+                    "-" * len(copula_title),
+                    copulas.to_string(index=False, float_format=_fmt, na_rep="NaN"),
+                ]
+            )
         if self.latent_weights is not None:
             weights_str = self.latent_weights.to_string(
                 index=False, float_format=_fmt, na_rep="NaN"
@@ -2440,6 +2544,12 @@ class FitResult:
             else ""
         )
         items_html = _frame_to_html_table(self.items, digits=digits)
+        copulas = self.copulas
+        copulas_section = (
+            f"<h4>Testlet copulas</h4>{_frame_to_html_table(copulas, digits=digits)}"
+            if copulas is not None
+            else ""
+        )
         return (
             f"{_HTML_STYLE}"
             '<div class="flexpyirt-result">'
@@ -2448,6 +2558,7 @@ class FitResult:
             f"{note_html}"
             f"<h4>{html.escape(latent_heading)}</h4>"
             f"{latent_html}"
+            f"{copulas_section}"
             f"{weights_section}"
             "<h4>Item parameters</h4>"
             f"{items_html}"

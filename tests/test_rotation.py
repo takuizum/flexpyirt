@@ -1,10 +1,10 @@
-"""Analytic rotation against GPArotation (VALIDATION.md V71a, DESIGN.md §41.6).
+"""Analytic rotation against GPArotation (VALIDATION.md V76a, DESIGN.md §41.6).
 
-Reference ``tests/reference/v71_rotation.json`` comes from ``validation/r/v71_rotation_reference.R``:
-GPArotation's ``GPForth`` / ``GPFoblq`` with ``eps = 1e-10`` from the identity, and mirt's own
-promax (with a tightly converged varimax), on Harman's 24 tests (4-factor ML loadings) and a
-3-factor matrix in an arbitrary orientation. Both sides reflect each column so that its largest
-absolute loading is positive.
+Reference ``tests/reference/v76_rotation.json`` comes from
+``validation/r/v76_rotation_reference.R``: GPArotation's ``GPForth`` / ``GPFoblq`` with
+``eps = 1e-10`` from the identity, and mirt's own promax (with a tightly converged varimax), on
+Harman's 24 tests (4-factor ML loadings) and a 3-factor matrix in an arbitrary orientation. Both
+sides reflect each column so that its largest absolute loading is positive.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ import pytest
 from flexpyirt import rotate
 from flexpyirt.errors import SpecificationError
 
-REFERENCE_FILE = Path(__file__).parent / "reference" / "v71_rotation.json"
+REFERENCE_FILE = Path(__file__).parent / "reference" / "v76_rotation.json"
 TOL_LOADINGS = 1e-6
 TOL_PHI = 1e-6
 TOL_CRITERION = 1e-8  # relative

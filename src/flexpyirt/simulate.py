@@ -16,7 +16,7 @@ Random numbers come from an explicit JAX PRNG key, so a draw is reproducible fro
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -27,6 +27,7 @@ import pandas as pd
 
 from flexpyirt import _core
 from flexpyirt._compile import LATENT_ITEM, build_table, compile_problem
+from flexpyirt._copula import cell_probabilities
 from flexpyirt._precision import check_x64
 from flexpyirt.errors import SpecificationError
 from flexpyirt.latent import (
@@ -182,6 +183,43 @@ def responses_from_uniforms(probs: np.ndarray, uniforms: np.ndarray) -> np.ndarr
     """
     cum = np.cumsum(probs, axis=1)[:, :-1]
     return np.asarray((uniforms[:, None] > cum).sum(axis=1), dtype=np.int64)
+
+
+def _testlet_responses(
+    src: _Source, probs: Sequence[np.ndarray], uniforms: np.ndarray, codes: np.ndarray
+) -> dict[str, np.ndarray]:
+    r"""Responses of the items in testlets with a copula (DESIGN.md §40.6).
+
+    The joint response of a testlet is one draw from its cell table
+    :math:`P(\mathbf Y_c=\mathbf y\mid\theta_i)` (Braeken, Tuerlinckx & De Boeck, 2007), by
+    inversion of the uniform number of the testlet's first item; the cells are ordered with the
+    first item as the major axis. ``codes`` is each respondent's group.
+    """
+    model = src.model
+    out: dict[str, np.ndarray] = {}
+    for (_, members, family), param in zip(
+        model.copulas, model.copula_parameter_names(), strict=True
+    ):
+        columns = [model.item_names.index(name) for name in members]
+        responses = np.zeros((len(codes), len(members)), dtype=np.int64)
+        for g, (group, _) in enumerate(model.resolved_groups()):
+            rows = np.flatnonzero(codes == g)
+            if rows.size == 0:
+                continue
+            table = np.asarray(
+                cell_probabilities(
+                    family,
+                    [jnp.asarray(probs[col][g][rows]) for col in columns],
+                    jnp.asarray(_latent_values(src, group)[param], dtype=jnp.float64),
+                )
+            )
+            cells = responses_from_uniforms(
+                table.reshape(table.shape[0], -1), uniforms[rows, columns[0]]
+            )
+            responses[rows] = np.stack(np.unravel_index(cells, table.shape[1:]), axis=-1)
+        for k, name in enumerate(members):
+            out[name] = responses[:, k]
+    return out
 
 
 def _latent_values(src: _Source, group: str) -> dict[str, float]:
@@ -433,6 +471,10 @@ def simulate_responses(
         raise SpecificationError(
             "key must be a JAX PRNG key from jax.random.key() or jax.random.PRNGKey()."
         )
+    if isinstance(source, Model):
+        # A Model source takes its parameters from an item bank, which has no dependence
+        # parameters (DESIGN.md §40.6).
+        source.require_no_copulas("simulate_responses() from a Model")
     if isinstance(source, FitResult):
         if parameters is not None:
             raise SpecificationError(
@@ -482,6 +524,8 @@ def simulate_responses(
         name: responses_from_uniforms(p[codes, rows], uniforms[:, j])
         for j, ((name, _), p) in enumerate(zip(model.items, probs, strict=True))
     }
+    if model.has_copulas:
+        columns.update(_testlet_responses(src, probs, uniforms, codes))
     return SimulatedData(
         responses=pd.DataFrame(columns),
         theta=theta_arr[:, 0].copy() if model.n_factors == 1 else theta_arr,

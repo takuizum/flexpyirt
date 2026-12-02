@@ -19,7 +19,12 @@ from flexpyirt import _classification, _core, _information
 from flexpyirt._compile import coerce_groups
 from flexpyirt._precision import check_x64
 from flexpyirt.errors import SpecificationError
-from flexpyirt.information import _group_names, _problem, _require_unidimensional
+from flexpyirt.information import (
+    _group_names,
+    _problem,
+    _require_unidimensional,
+    _with_testlets,
+)
 from flexpyirt.result import FitResult
 from flexpyirt.sumscore import summed_score_distribution
 
@@ -39,6 +44,7 @@ _INVERSE_STEPS = 200
 """Bisection steps; the bracket shrinks below the float64 spacing well before this."""
 
 _category_probabilities = jax.jit(_information.category_probabilities)
+_score_block_probabilities = jax.jit(_information.score_block_probabilities)
 _item_curves = jax.jit(_information.item_curves)
 _lee_probabilities = jax.jit(
     lambda probs, cuts: _classification.lee_probabilities(summed_score_distribution(probs), cuts)
@@ -408,13 +414,22 @@ def classification_accuracy(
         conditional: dict[str, Any] = {"theta": theta, "weight": weights}
         if method == "lee":
             probs = np.asarray(_category_probabilities(prob, eta, theta_j))[g]
-            p_cat = np.asarray(_lee_probabilities(jnp.asarray(probs), cuts_j))
+            # With testlet copulas the summed score is that of the independent blocks (§40.6).
+            blocks = (
+                np.asarray(_score_block_probabilities(prob, eta, theta_j))[g]
+                if prob.copulas
+                else probs
+            )
+            p_cat = np.asarray(_lee_probabilities(jnp.asarray(blocks), cuts_j))
             true_score = np.einsum("tjk,k->t", probs, np.arange(probs.shape[-1], dtype=np.float64))
             true = np.asarray(_classification.categories(jnp.asarray(true_score), cuts_j))
         else:
-            information = np.asarray(_item_curves(prob, eta, theta_j.reshape(-1, 1))[0])[
-                g, :, :, 0, 0
-            ].sum(axis=1)
+            information = _with_testlets(
+                res,
+                np.asarray(theta, dtype=np.float64),
+                g,
+                np.asarray(_item_curves(prob, eta, theta_j.reshape(-1, 1))[0])[g, :, :, 0, 0],
+            )
             with np.errstate(divide="ignore"):
                 se = 1.0 / np.sqrt(information)
             p_cat = np.asarray(_rudner_probabilities(theta_j, jnp.asarray(se), cuts_j))
