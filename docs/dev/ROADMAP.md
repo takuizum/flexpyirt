@@ -67,7 +67,8 @@ A milestone is complete when all of its acceptance criteria are met. Milestones 
   conversion SEs in `scale_table(..., link=, se=True)` in #180 (DESIGN §35; V70 against
   equateMultiple). Multidimensional links in `link_chain()` and `inverse()` with delta-method
   SEs in #206 (DESIGN §35.15; checked by central differences, no R reference); multidimensional
-  `link_multiple()` and `irt_equate()` are still open (#206).
+  `link_multiple()` (diagonal, orthogonal, oblique; Haebara and Stocking–Lord) in #206 (DESIGN
+  §35.16; V94). Multidimensional observed-score `irt_equate()` is designed (§35.17) and open.
 - [x] Item fit: S-X2 (`FitResult.item_fit()`, unidimensional, per group for multiple groups; validated in V15).
 - [x] DIF: multiple-group likelihood-ratio tests (`FitResult.dif()`, schemes `add` / `drop`,
   Holm / BH adjustment; validated in V17).

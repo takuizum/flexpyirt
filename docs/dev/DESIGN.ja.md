@@ -3715,8 +3715,58 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
       では `jax.jacobian` の微分が閉じた式の中心差分と一致する。2 因子 2PL のフォームで、`link()` の `vcov`（対角・直交・
       斜交）、連鎖と逆リンクの `vcov` が、全体（推定結果 → リンク → 連鎖）の中心差分による共分散と相対 $10^{-4}$ で一致し、
       リンクとその逆の連鎖は共分散 0 の恒等変換になる（`tests/test_link_multidim_chain.py`）。
-    - **残り**（#206）: $D>1$ の `link_multiple()` と、多次元の `irt_equate()` / `scale_table(..., link=)`（合計得点の分布を
-      $D$ 次元の格子で求める必要がある）。`irt_equate()` と `scale_table()` は今も多次元の推定結果を拒む。
+    - **#206 の残り**: $D>1$ の `link_multiple()`（項目 16）と、多次元の `irt_equate()` / `scale_table()`（項目 17、未了）。
+      `irt_equate()` と `scale_table()` は今も多次元の推定結果を拒む。
+16. **多次元のフォームの同時リンキング**（#206、段階 2。`link_multiple(..., transformation="diagonal")`）。基準以外の
+    各フォームに §19 のいずれかの族の $\boldsymbol\theta_{\text{base}}=\mathbf A_t\boldsymbol\theta_t+\boldsymbol\beta_t$ を
+    与える（$\mathbf A_{\text{base}}=\mathbf I$、$\boldsymbol\beta_{\text{base}}=\mathbf 0$）。パラメタは各フォームの
+    `unpack_transformation` の $c_t$ をつないだもの。
+    - **参照実装の調査。** 多次元の同時リンキングの R 実装は見つからなかった: equateMultiple と sirt の
+      `linking.haberman()` は 1 次元。plink の多次元の方法（Oshima, Davey & Lee; Li & Lissitz; Min）は群を 2 つずつリンクして
+      基準群へ連鎖する（"chain link all of the tests together"）。これは 2 つずつの `link()` の `link_chain()` で、全フォーム
+      についての 1 つの目的関数ではない。
+    - **合成パラメタ。** Battauz（2017）の $a_{jt}/A_t$ と $A_tb_{jt}+B_t$ の平均には、困難度の多次元版が要る。傾きは基準
+      尺度で平均する: $\mathbf a_j^*=\operatorname{mean}_t\mathbf A_t^{-\top}\mathbf a_{jt}$。位置は、フォーム $t$ の尺度で
+      超平面 $\mathbf a_{jt}^\top\boldsymbol\theta+d_{jt}=0$ の原点にいちばん近い点
+      $\mathbf p_{jt}=-d_{jt}\mathbf a_{jt}/\|\mathbf a_{jt}\|^2$（Reckase の多次元困難度の点）を基準尺度に移し
+      $\mathbf q_{jt}=\mathbf A_t\mathbf p_{jt}+\boldsymbol\beta_t$（アフィン写像なので、点は項目の変換後の超平面上にある）、
+      平均する: $\mathbf q_j^*=\operatorname{mean}_t\mathbf q_{jt}$、$d_j^*=-\mathbf a_j^{*\top}\mathbf q_j^*$。フォーム $t$ の
+      尺度に戻した合成項目は、傾き $\mathbf A_t^\top\mathbf a_j^*$、切片 $d_j^*+\mathbf a_j^{*\top}\boldsymbol\beta_t$、漸近線は
+      そのフォーム自身のもの。$D=1$ では $p=b$ で、Battauz の $a^*$、$b^*$ そのものなので、目的関数は 1 次元のものに帰着
+      する。フォームの項目が変換を除いて一致すれば、$\mathbf q_{jt}$ はすべて 1 つの超平面上にあり、合成項目はその項目に
+      なる（目的関数 0）。共通項目は 1 次元と同じく 2 値（$D$ 個の傾きを持つ 2PL、3PL、4PL）。
+    - **目的関数と解法。** 項目 12 の Haebara と Stocking–Lord の和を、各フォームの $(Q,D)$ 格子（既定は推定した潜在分布、
+      または全フォームに使う形 $(Q,D)$ の `nodes=`）でとり、`newton_minimize` で最小化する。初期値: 交互最小二乗
+      $\boldsymbol\alpha_j=\operatorname{mean}_t\mathbf A_t^{-\top}\mathbf a_{jt}$、
+      $\mathbf A_t^\top=\arg\min\sum_j\|\mathbf a_{jt}-\mathbf A_t^\top\boldsymbol\alpha_j\|^2$（族への射影: 対角部分、または
+      極分解の直交因子と特異値の平均）、続けて切片の最小二乗で $\boldsymbol\beta_t$。積率の方法（`"mean_mean"`、
+      `"mean_geometric_mean"`）はここでは多次元版がないので、$D>1$ では拒む。
+    - **結果。** `links[t]` は多次元の `LinkResult` で、その `_sensitivity` は全フォームのパラメタについての $\kappa_t$ の
+      行を持つ。したがって `between()`、`inverse()`、`link_chain()`（項目 15）はそのまま動く。`vcov` は基準以外のフォームの
+      $\kappa_t$ を（入力順に）並べたものの共分散。`constants` の列は `form`、`constant`（`A[i,j]`、`B[i]`）、`estimate`、`se`。
+    - **照合の方針**（参照実装なし）: (a) $D=1$ への帰着: 一般の $D$ で書いた多次元の目的関数を V70 のフォームで $D=1$ と
+      して評価すると、1 次元の目的関数とその勾配に丸め誤差まで一致し、その解が V70 の equateMultiple の係数を再現する。
+      (b) 正確な復元: 既知の変換で作った誤差のない 2・3 因子のフォーム（3 つの族、共通項目は循環）から、目的関数 0 で
+      変換を $10^{-8}$ まで復元する。(c) 基準の不変性: 目的関数は基準の取り替えについて同変なので、`between(s, t)` は
+      どの基準でも一致しなければならない（1 次元の方法も同じ性質を持つ）。(d) デルタ法の SE が、全体（推定結果 →
+      `link_multiple()`）の中心差分による共分散と相対 $10^{-4}$ で一致する。偏りと被覆率のシミュレーションは入れない:
+      (a)〜(d) で式と微分を確かめ、推定量の統計的性質は、帰着先の公刊された 1 次元の方法のものである。
+17. **多次元の `irt_equate()` / `scale_table()`（#206、段階 3: 設計のみ、未了）。**
+    - **真値等化は $D>1$ では定義できない**: $\tau_X(\boldsymbol\theta)=x$ は $(D-1)$ 次元の集合で、その上で $\tau_Y$ は一定で
+      ないので、等化した真値が 1 つに決まらない。`method="true_score"` は今後も多次元の推定結果を拒む（合成方向、たとえば
+      Reckase の参照合成を使うなら、別に定める別の方法になる）。
+    - **観測得点等化は定義できる**: 合計得点の分布 $f_X(x)=\sum_qw_q\,P(X=x\mid\boldsymbol\theta_q)$ は、$D$ 次元の格子の各節点
+      での Lord–Wingersky 再帰だけで求まり、`_equating.score_distribution` / `form_probs` はすでに $(Q,D)$ の節点で
+      `kernel.log_prob` を評価できる。合成母集団は項目 5 と同じ: 新しい母集団の $(Q,D)$ 格子を
+      $\mathbf A\boldsymbol\theta_q+\boldsymbol\beta$ で旧尺度に移し（重みは固定）、旧母集団の格子はそのまま使う。
+      等パーセンタイルの段階は変わらない。SE はリンクの $\kappa$ の微分（項目 15）を通じて、項目 6 と同じ `jax.jacrev` で求める。
+    - **作業。** `equating._require_fit` / `_FormSpec` / `_form_maker` を $D$ 個の傾きと `_fitted_grid` の `(Q, D)` の母集団格子に
+      対応させ、$D>1$ の `irt_equate(method="observed_score")` を多次元のリンクで動かす（形と因子名を検査）。
+      `score_distribution()` も $D>1$ に。`scale_table()` は 1 次元のまま: その $\theta(x)$ の変換にも多次元版がない（EAPsum は
+      得点ごとに $D$ 次元のベクトルになる）。
+    - **照合の計画。** 多次元 IRT の観測得点等化の R 実装は見当たらない。(a) $D=1$ で V51・V63 の結果に帰着、(b) 合計得点の
+      分布を、短いフォームの全反応パターンの総当たりと同じ格子で比べる、(c) 各項目が 1 つの因子だけに負荷し因子が独立な
+      $D=2$ のフォームを、その因子での 1 次元の計算と比べる、(d) SE を全体の中心差分と比べる。
 
 ## 36. パラメトリック・ノンパラメトリックなブートストラップ（#181）
 
