@@ -188,7 +188,8 @@ def test_weighted_profile_is_scaled_and_scale_free() -> None:
             Model.uniform(TwoPL(), items=ITEMS), _data(), weights=_weights(), se="sandwich",
             quadrature=QUAD, method=BAEM(tol=1e-9),
         )  # fmt: skip
-    se = float(sandwich.parameters.set_index(["item", "param"]).loc[("i0", "a"), "se"])
+    rows = sandwich.parameters
+    se = float(rows.loc[(rows["item"] == "i0") & (rows["param"] == "a"), "se"].iloc[0])
     half = 1.959964 * se
     assert (ci["upper"] - ci["lower"]) == pytest.approx(2 * half, rel=0.1)
     scaled = _weighted_fit(3.0).profile_ci(_data(), params=["i0.a"], weights=3.0 * _weights())
