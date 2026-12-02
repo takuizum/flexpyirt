@@ -3422,11 +3422,45 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
    その周辺トレースを同じ型の 1 次元項目モデル $P_j(y\mid\theta_f;\xi^*_j)$ で近似する。射影したパラメタ $\xi^*_j$ は
    射影先の因子（双因子モデルでは一般因子）の尺度のままで、局外因子による局所依存を取り込むので、多次元モデルを使わずに
    1 次元モデルで $\theta_f$ を推定できる（短縮版、リンキング、CAT の項目バンク。Stucky, Thissen & Edelen, 2013）。
-   **項目モデルはどの方法でも 2PL と GRM だけ（決定）.** 射影はロジスティック核の周辺トレースを同じ核で近似するもので、
-   Ip (2010)、Stucky et al. (2013)、Chalmers et al. (2026) が導き、示しているのは M2PL→2PL と MGRM→GRM だけ。MML の
-   目的関数はどの項目モデルでも最大化できる（論文と mirt の `pirt()` は MML-PIRT を一般的なものとしている）が、漸近線のある
-   3PL・4PL や、GPCM・名義・ユーザー定義の項目に妥当な射影があるかは確立していない。これらは `SpecificationError` とし、
-   拡張するかは根拠と mirt との照合を用意したうえで別に決める（#173）。
+   **項目モデル（決定、#173）.** どの項目モデルをどの方法で射影できるかは、各方法が何を計算するかで決まる。
+   - *閉じた式: 2PL、GRM、3PL、4PL.* 閉じた式（4 項）は、周辺ロジスティック曲線
+     $\bar\sigma_j(\theta_f)=\int\sigma(\mathbf a^\top\boldsymbol\theta+d)\,g(\boldsymbol\theta_{-f}\mid\theta_f)\,
+     d\boldsymbol\theta_{-f}$ をロジスティック曲線で近似する。Ip (2010)、Stucky et al. (2013)、Chalmers et al. (2026) が
+     導き、示しているのは M2PL→2PL と MGRM→GRM（GRM の累積曲線 $P(y\ge k)$ はそれぞれこの形の曲線）。反応関数が、
+     $\boldsymbol\theta$ によらない係数でこの曲線のアフィン関数になっている項目ならどれにも当てはまり、3PL・4PL はそうなっている。
+   - *3PL・4PL: 漸近線はそのまま引き継ぐ.* $P_j(1\mid\boldsymbol\theta)=g+(u-g)\sigma(\mathbf a^\top\boldsymbol\theta+d)$
+     はロジスティックのアフィン関数なので、積分はそのまま通り、$\bar P_j(1\mid\theta_f)=g+(u-g)\,\bar\sigma_j(\theta_f)$ が
+     厳密に成り立つ。$\mathbf a^\top\boldsymbol\Phi_{\cdot f}>0$ なら、線形予測子の条件付き平均は $\theta_f$ とともに $\mp\infty$
+     に向かい、条件付き分散 $v$ は一定（4 項）なので、両端で $\bar\sigma_j\to0$、$\bar\sigma_j\to1$ となり、周辺トレースの漸近線は
+     $g$ と $u$ そのもの。下側・上側の漸近線は意味（射影先の因子の低い端・高い端で正答する確率）を保ち、近似されない。近似するのは
+     2PL の部分だけ。3PL・4PL の項目の射影は 2PL 部分の射影で、$a^*$ と $d^*$ は 4 項のとおり、$g^*=g$、$u^*=u$。引用した論文は
+     漸近線を扱っていないが、必要なのは上の恒等式と $\bar\sigma_j$ の射影だけで、論文以上の近似はいらない。mirt の
+     `Ip2010()`・`FA.projection()` も同じ列（`a1` と名前が `d*` の列）を変換し、`g` と `u` は出力しない。
+   - *MML でも $g$ と $u$ は親モデルの値のまま.* mirt の `pirt()` は 3PL を既定の表で推定し直すので、$g$ も推定し直す。
+     ここでは $g$ と $u$ をどの方法でも射影後の表の固定行（親モデルの推定値）にし、MML は $a^*$ と $d^*$ だけを推定する。
+     理由: (i) 周辺トレースの漸近線は（上のとおり）厳密に分かっていて、自由な $g$ はかわりにロジスティック部分の近似誤差を
+     吸収してしまう。$\theta_f\to-\infty$ で $\bar\sigma_j(\theta_f)\approx\exp\big((\mathbf a^\top\boldsymbol\Phi_{\cdot f})
+     \theta_f+d+v/2\big)$ は速さ $\mathbf a^\top\boldsymbol\Phi_{\cdot f}$ で減衰し、$a^*<\mathbf a^\top\boldsymbol\Phi_{\cdot f}$
+     の近似ロジスティックより速いので、自由に推定すると $g$ が漸近線から離れてその差を吸収する（シミュレーションした双因子 3PL の
+     mirt での確認で、自由な $g$ は親モデルの値から最大 0.012 ずれた）。(ii) 事前分布がないと（射影では事前分布を外す）$g$ の識別は
+     弱く、$\mathbf a^\top\boldsymbol\Phi_{\cdot f}\approx0$ の項目では周辺トレースが平らなので識別されない。(iii) 閉じた式と MML が
+     同じ漸近線を報告し、射影した項目バンクも親モデルの漸近線を保つ。$g$、$u$ の標準誤差は（固定行なので）報告しない。親モデルの
+     ものがそれにあたる。mirt では、`pars = "values"` で得た `sv` の `g`・`u` を親モデルの推定値、`est = FALSE` にして
+     `pirt(m, pars = sv)` とすると同じになる。
+   - *GPCM・名義・ユーザー定義の項目: MML だけ.* 定数を除くと、MML-PIRT の目的関数は
+     $-\sum_q\bar n_j(\theta_q)\,\mathrm{KL}\big(\bar p_j(\cdot\mid\theta_q)\,\big\|\,P_j(\cdot\mid\theta_q;\xi^*_j)\big)$
+     （$\bar p_j=\bar r_j/\bar n_j$ はノード $q$ での親モデルの周辺トレース）: 射影した項目は、受検者のいる場所で重み付けて、
+     周辺トレースに最も近い同じ型の項目である。これは M-step で推定できるどの項目モデルでも定義でき、そのため Chalmers et al.
+     (2026) は MML-PIRT を一般的な方法とし、mirt の `pirt()` はどの `itemtype`（`customItem` も）でも推定し直す。型によって
+     変わるのは近似の近さだけで、これは 2PL でも同じこと。閉じた式は当てはまらない: GPCM と名義モデルの隣接カテゴリのロジット
+     $\log P_k/P_{k-1}$ は $y\in\{k-1,k\}$ を与えたときだけロジスティックで、その事象の確率は $\boldsymbol\theta$ による。
+     そのため $\boldsymbol\theta_{-f}$ を積分で消す操作は、GRM の累積曲線のように各ロジットに別々には働かない（mirt の
+     `"LKA"`・`"FA"` は名前が `d*` の列をすべて縮めるが、ここではそれに従わない）。ユーザー定義の核は形が分からない。
+     これらの項目は閉じた式では `SpecificationError`。
+   - *Rasch と PCM: どの方法でも拒否.* 傾きが 1 に固定されているが、射影後の傾き $a^*$ は
+     $\mathbf a^\top\boldsymbol\Phi_{\cdot f}$ より小さい（4 項）。1 のままでは射影にならず、自由にすると項目モデルが変わる
+     （2PL・GPCM になり、それはそのモデルとして推定できる）。
+   実装と mirt との照合は別に行う。それまでは `project()` は 2PL と GRM 以外の項目モデルを `SpecificationError` とする。
 2. **API.** `flexpyirt.projection` の `project(result, data, *, method="MML", factor=None, item_names=None,
    se="oakes") -> FitResult`。`flexpyirt` から再公開する。`method` は `"MML"`（Chalmers, Falk & Reise, 2026。mirt
    `pirt(estimator = "MML")`）、`"logistic_kernel"`（Ip, 2010。mirt `"LKA"`）、`"normal_ogive"`（Stucky et al., 2013。
@@ -3693,7 +3727,8 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
    $c=(A,B)$ について、等化得点は $e(x)=e(x;\eta_X,\eta_Y,c)$ で、$c=c(\eta_s,\eta_t)$ は $\nabla_cF=0$ を通じてリンクの
    2 つの推定結果の共通項目パラメタに依存する（§16.5; Ogasawara, 2001）: $\partial c/\partial\eta=-H_{cc}^{-1}H_{c\eta}$
    （`_linking.linking_jacobians`。`linking_vcov` から切り出した）。`LinkResult._sensitivity` はこの微分を
-   `(fit, free_ids, J)` の組で持ち（標準誤差のある 1 次元のリンク）、`LinkResult._fits` は 2 つの推定結果を持つ。
+   `(fit, free_ids, J)` の組で持ち（標準誤差のあるリンク。$D$ 因子では $J$ は
+   $\kappa=(\operatorname{vec}\mathbf A,\boldsymbol\beta)$ の微分、項目 15）、`LinkResult._fits` は 2 つの推定結果を持つ。
 3. **推定結果ごとのデルタ法。** `linking.delta_vcov(contributions, n)` は、同じ `FitResult` オブジェクト（等価ではなく
    同一性）への微分をすべてその推定結果の $\eta$ 全体の勾配 $G_f$ に足し合わせ、$\sum_fG_fV_fG_f^\top$（$V_f$ は
    `fit.vcov`）を返す。したがって同時推定（`new is old`）、1 つの推定結果の 2 群の間のリンク、連鎖の 2 つのリンクに
@@ -3715,17 +3750,17 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
    潜在分布の平均・分散があるとき、そのばらつきを含めない（正しいモデルのもとでリンク係数には 1 次まで厳密、§16.5。
    観測得点等化では一般にはそうでない）。後の版で重みを潜在パラメタを通じて微分するかもしれない。
 8. **連鎖**（`link_chain(links)`; Kolen & Brennan, 2014, §6.4; Battauz, 2013）。リンクはつながっていなければならない
-   （あるリンクの目標の推定結果オブジェクトと群が次のリンクの元）。まとめた $(A,B)$ は `_compose`
-   （$(A,B)\leftarrow(A_kA,\,A_kB+B_k)$ の `lax.scan`）、各リンクの係数についてのその微分は `jax.jacobian` から求め、
+   （あるリンクの目標の推定結果オブジェクトと群が次のリンクの元）。まとめた $(A,B)$ は `_linking.compose_constants`
+   （$(A,B)\leftarrow(A_kA,\,A_kB+B_k)$ の `lax.scan`。$D$ 因子で書いてある、項目 15）、各リンクの係数についてのその微分は
+   `jax.jacobian` から求め、
    連鎖の `_sensitivity` は各リンクの $J$ にそれを左から掛けたもの。`delta_vcov` で `vcov` を得る。結果は
    `criterion` が NaN、`converged` が論理積、`n_iter` が和、`grad_norm` が最大、`items` が最初のフォームの項目を最後の
    尺度に変換したもの、要約用に `_n_links` を持つ `LinkResult`。
-9. **逆リンク**（`LinkResult.inverse()`）: $(1/A,-B/A)$。その微分
-   $\begin{pmatrix}-1/A^2&0\\B/A^2&-1/A\end{pmatrix}$ を `vcov` と各 $J$ に掛ける。目的関数を逆向きに最小化する
+9. **逆リンク**（`LinkResult.inverse()`）: $(1/A,-B/A)$（`_linking.inverse_constants`）。その微分
+   $\begin{pmatrix}-1/A^2&0\\B/A^2&-1/A\end{pmatrix}$（`jax.jacobian`）を `vcov` と各 $J$ に掛ける。目的関数を逆向きに最小化する
    `link(target, source)` と違い、ちょうど逆になる。equateIRT との比較に要る（リンク `test1.test2` についての
    `score()` は test2 の得点を test1 の得点に変換する。V63）。
-10. **ここではしないこと。** 多次元のリンク（`irt_equate()` と `link_chain()` は 1 次元なので、それらを通じた標準誤差も
-    ない）。別の issue にする。
+10. **ここではしないこと。** 多次元のリンクは #206 に回した。済んだことは項目 15 に書く。
 11. **照合（V63）。** equateIRT の `est2pl` のフォーム test1〜test3 と共分散行列: 30 点 Gauss–Hermite 格子上の直接の
     Haebara と Stocking–Lord のリンク、連鎖 test1 → test3、TSE と OSE の `score(se = TRUE)`。係数と共分散は
     $\sim10^{-9}$、等化得点は $\sim10^{-9}$、SE は相対 $\sim4\times10^{-9}$ で一致（TSE の最高点は 0 に対し equateIRT は
@@ -3777,6 +3812,75 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
     $10^{-7}$ で止め（係数が $2.3\times10^{-7}$ ずれる）、それを止める規則 $10^{-5}$ で数値微分する（共分散が最大成分の
     $3.4\times10^{-4}$ ずれる）。flexpyirt の平均-平均の SE は、ほかの方法と同じく中心差分と $10^{-4}$ で一致する
     （`tests/test_link_multiple.py`）。
+15. **連鎖と逆リンクの多次元化**（#206）。確認的なリンク $\boldsymbol\theta^*=\mathbf A\boldsymbol\theta+\boldsymbol\beta$
+    （§19）を、`vcov` の並びと同じ $\kappa=(\operatorname{vec}\mathbf A\text{（行優先）},\boldsymbol\beta)$ で扱う。$D=1$ では
+    $(A,B)$ なので、1 つのコードがどの $D$ にも使える。
+    - **感度。** `link()` は $\partial\hat\kappa/\partial\eta=GJ$ を保存する。$J=-H_{cc}^{-1}H_{c\eta}$ は変換パラメタ $c$
+      （対角・直交・斜交、§19）について、$G=\partial\kappa/\partial c^\top$（`_linking.multidim_linking_jacobians`。
+      `multidim_linking_vcov` も同じ $J$ を使う）なので、`delta_vcov` は `vcov` を再現する。
+    - **連鎖。** `compose_constants`: $(\mathbf I,\mathbf 0)$ から $(\mathbf A,\boldsymbol\beta)\leftarrow(\mathbf A_k\mathbf A,\,
+      \mathbf A_k\boldsymbol\beta+\boldsymbol\beta_k)$、つまり $\mathbf A=\mathbf A_K\cdots\mathbf A_1$。リンクの $D$ は
+      同じでなければならない。連鎖の `transformation` は、リンクが共通ならそれ、そうでなければ `"oblique"`（対角と回転の積は
+      どちらでもない）。因子名は最初の元のもの。
+    - **逆リンク。** `inverse_constants`: $(\mathbf A^{-1},-\mathbf A^{-1}\boldsymbol\beta)$（`jnp.linalg.solve`）。リンクと
+      同じ族（$(k\mathbf R)^{-1}=k^{-1}\mathbf R^\top$）。因子名は目標のもの。
+    - **照合**（多次元の連鎖の R 実装は見当たらない。VALIDATION.md「照合以外の検証」）。$D=1$ では 2 つの閉じた式とその
+      微分が 1 次元の式と相対 $4\times10^{-16}$ で一致し、V63 と V70（連鎖、逆リンク、`between()`）はこれを通る。$D=2,3$
+      では `jax.jacobian` の微分が閉じた式の中心差分と一致する。2 因子 2PL のフォームで、`link()` の `vcov`（対角・直交・
+      斜交）、連鎖と逆リンクの `vcov` が、全体（推定結果 → リンク → 連鎖）の中心差分による共分散と相対 $10^{-4}$ で一致し、
+      リンクとその逆の連鎖は共分散 0 の恒等変換になる（`tests/test_link_multidim_chain.py`）。
+    - **#206 の残り**: $D>1$ の `link_multiple()`（項目 16）と、多次元の `irt_equate()` / `scale_table()`（項目 17、未了）。
+      `irt_equate()` と `scale_table()` は今も多次元の推定結果を拒む。
+16. **多次元のフォームの同時リンキング**（#206、段階 2。`link_multiple(..., transformation="diagonal")`）。基準以外の
+    各フォームに §19 のいずれかの族の $\boldsymbol\theta_{\text{base}}=\mathbf A_t\boldsymbol\theta_t+\boldsymbol\beta_t$ を
+    与える（$\mathbf A_{\text{base}}=\mathbf I$、$\boldsymbol\beta_{\text{base}}=\mathbf 0$）。パラメタは各フォームの
+    `unpack_transformation` の $c_t$ をつないだもの。
+    - **参照実装の調査。** 多次元の同時リンキングの R 実装は見つからなかった: equateMultiple と sirt の
+      `linking.haberman()` は 1 次元。plink の多次元の方法（Oshima, Davey & Lee; Li & Lissitz; Min）は群を 2 つずつリンクして
+      基準群へ連鎖する（"chain link all of the tests together"）。これは 2 つずつの `link()` の `link_chain()` で、全フォーム
+      についての 1 つの目的関数ではない。
+    - **合成パラメタ。** Battauz（2017）の $a_{jt}/A_t$ と $A_tb_{jt}+B_t$ の平均には、困難度の多次元版が要る。傾きは基準
+      尺度で平均する: $\mathbf a_j^*=\operatorname{mean}_t\mathbf A_t^{-\top}\mathbf a_{jt}$。位置は、フォーム $t$ の尺度で
+      超平面 $\mathbf a_{jt}^\top\boldsymbol\theta+d_{jt}=0$ の原点にいちばん近い点
+      $\mathbf p_{jt}=-d_{jt}\mathbf a_{jt}/\|\mathbf a_{jt}\|^2$（Reckase の多次元困難度の点）を基準尺度に移し
+      $\mathbf q_{jt}=\mathbf A_t\mathbf p_{jt}+\boldsymbol\beta_t$（アフィン写像なので、点は項目の変換後の超平面上にある）、
+      平均する: $\mathbf q_j^*=\operatorname{mean}_t\mathbf q_{jt}$、$d_j^*=-\mathbf a_j^{*\top}\mathbf q_j^*$。フォーム $t$ の
+      尺度に戻した合成項目は、傾き $\mathbf A_t^\top\mathbf a_j^*$、切片 $d_j^*+\mathbf a_j^{*\top}\boldsymbol\beta_t$、漸近線は
+      そのフォーム自身のもの。$D=1$ では $p=b$ で、Battauz の $a^*$、$b^*$ そのものなので、目的関数は 1 次元のものに帰着
+      する。フォームの項目が変換を除いて一致すれば、$\mathbf q_{jt}$ はすべて 1 つの超平面上にあり、合成項目はその項目に
+      なる（目的関数 0）。共通項目は 1 次元と同じく 2 値（$D$ 個の傾きを持つ 2PL、3PL、4PL）。
+    - **目的関数と解法。** 項目 12 の Haebara と Stocking–Lord の和を、各フォームの $(Q,D)$ 格子（既定は推定した潜在分布、
+      または全フォームに使う形 $(Q,D)$ の `nodes=`）でとり、`newton_minimize` で最小化する。初期値: 交互最小二乗
+      $\boldsymbol\alpha_j=\operatorname{mean}_t\mathbf A_t^{-\top}\mathbf a_{jt}$、
+      $\mathbf A_t^\top=\arg\min\sum_j\|\mathbf a_{jt}-\mathbf A_t^\top\boldsymbol\alpha_j\|^2$（族への射影: 対角部分、または
+      極分解の直交因子と特異値の平均）、続けて切片の最小二乗で $\boldsymbol\beta_t$。積率の方法（`"mean_mean"`、
+      `"mean_geometric_mean"`）はここでは多次元版がないので、$D>1$ では拒む。
+    - **結果。** `links[t]` は多次元の `LinkResult` で、その `_sensitivity` は全フォームのパラメタについての $\kappa_t$ の
+      行を持つ。したがって `between()`、`inverse()`、`link_chain()`（項目 15）はそのまま動く。`vcov` は基準以外のフォームの
+      $\kappa_t$ を（入力順に）並べたものの共分散。`constants` の列は `form`、`constant`（`A[i,j]`、`B[i]`）、`estimate`、`se`。
+    - **照合の方針**（参照実装なし）: (a) $D=1$ への帰着: 一般の $D$ で書いた多次元の目的関数を V70 のフォームで $D=1$ と
+      して評価すると、1 次元の目的関数とその勾配に丸め誤差まで一致し、その解が V70 の equateMultiple の係数を再現する。
+      (b) 正確な復元: 既知の変換で作った誤差のない 2・3 因子のフォーム（3 つの族、共通項目は循環）から、目的関数 0 で
+      変換を $10^{-8}$ まで復元する。(c) 基準の不変性: 目的関数は基準の取り替えについて同変なので、`between(s, t)` は
+      どの基準でも一致しなければならない（1 次元の方法も同じ性質を持つ）。(d) デルタ法の SE が、全体（推定結果 →
+      `link_multiple()`）の中心差分による共分散と相対 $10^{-4}$ で一致する。偏りと被覆率のシミュレーションは入れない:
+      (a)〜(d) で式と微分を確かめ、推定量の統計的性質は、帰着先の公刊された 1 次元の方法のものである。
+17. **多次元の `irt_equate()` / `scale_table()`（#206、段階 3: 設計のみ、未了）。**
+    - **真値等化は $D>1$ では定義できない**: $\tau_X(\boldsymbol\theta)=x$ は $(D-1)$ 次元の集合で、その上で $\tau_Y$ は一定で
+      ないので、等化した真値が 1 つに決まらない。`method="true_score"` は今後も多次元の推定結果を拒む（合成方向、たとえば
+      Reckase の参照合成を使うなら、別に定める別の方法になる）。
+    - **観測得点等化は定義できる**: 合計得点の分布 $f_X(x)=\sum_qw_q\,P(X=x\mid\boldsymbol\theta_q)$ は、$D$ 次元の格子の各節点
+      での Lord–Wingersky 再帰だけで求まり、`_equating.score_distribution` / `form_probs` はすでに $(Q,D)$ の節点で
+      `kernel.log_prob` を評価できる。合成母集団は項目 5 と同じ: 新しい母集団の $(Q,D)$ 格子を
+      $\mathbf A\boldsymbol\theta_q+\boldsymbol\beta$ で旧尺度に移し（重みは固定）、旧母集団の格子はそのまま使う。
+      等パーセンタイルの段階は変わらない。SE はリンクの $\kappa$ の微分（項目 15）を通じて、項目 6 と同じ `jax.jacrev` で求める。
+    - **作業。** `equating._require_fit` / `_FormSpec` / `_form_maker` を $D$ 個の傾きと `_fitted_grid` の `(Q, D)` の母集団格子に
+      対応させ、$D>1$ の `irt_equate(method="observed_score")` を多次元のリンクで動かす（形と因子名を検査）。
+      `score_distribution()` も $D>1$ に。`scale_table()` は 1 次元のまま: その $\theta(x)$ の変換にも多次元版がない（EAPsum は
+      得点ごとに $D$ 次元のベクトルになる）。
+    - **照合の計画。** 多次元 IRT の観測得点等化の R 実装は見当たらない。(a) $D=1$ で V51・V63 の結果に帰着、(b) 合計得点の
+      分布を、短いフォームの全反応パターンの総当たりと同じ格子で比べる、(c) 各項目が 1 つの因子だけに負荷し因子が独立な
+      $D=2$ のフォームを、その因子での 1 次元の計算と比べる、(d) SE を全体の中心差分と比べる。
 
 ## 36. パラメトリック・ノンパラメトリックなブートストラップ（#181）
 
@@ -4019,9 +4123,30 @@ res.copulas  # DataFrame: testlet, copula, delta, delta_se, kendall_tau, kendall
   値・固定・範囲は他の行と同じに編集できる。事前分布は未対応（潜在分布の行と同じ扱い）。
 - 多母集団では群ごとに `delta_<testlet>` の行を持つ。群間で等しくするには、パラメタ表でその行に同じ `free_id` を与える
   （`equal_across_groups()` は項目の行だけを扱う）。
-- 未対応（`SpecificationError`。段階ごとに外す）: `with_factors` / `with_bifactor` / `with_two_tier`、
-  `Normal` 以外の潜在分布、潜在回帰、項目デザイン、テストレットの項目を含む `equal_across_items`、
-  テストレットをまたぐ `free_id` の共有。
+- **潜在分布。** どの潜在分布でも使える（`Normal`、`EmpiricalHistogram`、`DavidianCurve`、`NormalMixture`）。
+  コピュラが変えるのは対数同時確率の項目の部分 $\ell_{pq}$ だけで、潜在分布の M-step はテストレットを
+  $\bar n_{gq}$ を通してしか見ないので、変更はない。`delta_<testlet>` の行はどの潜在分布でも表に入る。
+  `EmpiricalHistogram` では、表の `__latent__` の行はこの行だけになる（ヒストグラムの重みは表の行ではない）。
+- **パラメタの共有。** `equal_across_items()` にテストレットの項目を含めてよい。`free_id` は、別のテストレットの
+  項目どうし、テストレットの項目とテストレットの外の項目、別のテストレットの `delta` の行どうし（共通の依存
+  パラメタ）で共有できる。`delta` の行が `free_id` を共有できる相手は `delta` の行だけで、潜在分布のパラメタとの
+  共有は `SpecificationError`（項目の行との共有は、`__latent__` の行すべてについて表の検査がすでに拒否する）。
+  M-step は §40.5。
+- **多次元モデル。** コピュラはベクトル $\boldsymbol\theta$ 全体を与えた条件つきで定義する。
+  $F_j(k\mid\boldsymbol\theta)$ は項目の多次元の反応関数の累積確率で、§40.1 は $\theta$ を
+  $\boldsymbol\theta$ に置き換えてそのまま成り立つ。
+  - `with_factors()`: 制限なし。1 つのテストレットに別の因子の項目が入ってよい。
+  - `with_bifactor()` / `with_two_tier()`: **テストレットは 1 つの特殊因子の中に収まっていなければならない。**
+    次元縮約（§17.1、§17.2）は、主因子を与えたときの尤度が特殊因子ごとの積になることを使う:
+    $L_p(\boldsymbol\theta_g)=\prod_s\sum_tw^{(s)}_t\prod_{j\in s}P_j(y_{pj}\mid\boldsymbol\theta_g,\theta_t)$。
+    特殊因子 $s$ と $s'$ の項目を含むテストレットの同時確率
+    $P_c(\mathbf y\mid\boldsymbol\theta_g,\theta_s,\theta_{s'})$ は積に分かれないので、縮約が誤りになる。
+    このようなテストレットは `SpecificationError`（同じモデルは `with_factors()` で縮約なしに推定できる。
+    3 因子まで）。許すのは、テストレットの項目が負荷する特殊因子が全体で高々 1 つの場合。特殊因子を持たない
+    項目はテストレットに入ってよい（主因子だけに依存するので、テストレットの確率は
+    $(\boldsymbol\theta_g,\theta_s)$ の関数になり、ブロック $s$ の積に入る）。全項目が特殊因子を持たない
+    テストレットは、特殊因子を持たない項目のブロックに入る。
+- 未対応（`SpecificationError`）: 潜在回帰、項目デザイン、探索的モデル（`with_exploratory_factors()`、§41.3）。
 
 ### 40.4 A の E-step と期待度数
 
@@ -4036,6 +4161,11 @@ res.copulas  # DataFrame: testlet, copula, delta, delta_se, kendall_tau, kendall
 3. family 側の `y` では、テストレットの項目の列を欠測（`-1`）にする。family の対数確率と期待度数からその項目が落ち、
    既存の E-step は変わらない（`complete` フラグは立たない）。
 4. 期待度数は部分パターンごとの $\bar r_{g,c,u,q}=\sum_pc_ph_{pq}\mathbf 1[u_c(p)=u]$。
+5. 双因子・2 層の縮約（§17.1）があるとき、テストレットはそのブロック $b(c)$ の格子の上に置く
+   （`CopulaBlock.grid_block`。§40.3）。部分パターンの対数確率をブロックの $(Q_pn)$ 個の節点で評価して
+   $\ell^{(b(c))}_{pgt}$ に足し、期待度数にはブロックの事後分布を使う:
+   $\bar r_{g,c,u,(g',t)}=\sum_pc_ph^{(b(c))}_{pg't}\mathbf 1[u_c(p)=u]$。縮約のほかの部分は変わらない。
+   縮約のない多次元モデルは共通の $(Q, D)$ の格子を使い、1〜4 はそのまま。
 
 セル数に上限を置く（既定 $\prod_jK_j\le4096$。2 値で 12 項目）。`BoundaryMixture` も今は同じ経路で同じ上限
 （閉じた式を部分パターンごとに使って上限を外すのは後の段階）。欠測のないテストレットは全セルを部分パターンにする
@@ -4047,18 +4177,37 @@ res.copulas  # DataFrame: testlet, copula, delta, delta_se, kendall_tau, kendall
 - **M-step。** テストレットごとに、所属項目の自由パラメタと $\delta_c$ をまとめたベクトルについて
   $\sum_{g,q,u}\bar r_{g,c,u,q}\log P_c(u\mid\theta_q)+\log\pi$ をマスク付き Newton（§4.3 の直線探索、§15.2 の範囲）で
   解く。`CoupledBlock`（§16.1）と同じ形で、所属項目は family の項目ごとの Newton から外す。
+- **パラメタを共有するときの M-step。** $Q$ は、テストレットの外の項目ごとの項と、テストレットごとの項
+  $Q_c=\sum_{g,q,u}\bar r_{g,c,u,q}\log P_c(u\mid\theta_q)$ の和。`free_id` を共有する 2 つの項は別々に最大化できない。
+  コンパイル時に、テストレットの外の項目とテストレット（項目と $\delta$ をまとめて 1 つの頂点）を頂点、共有される
+  `free_id` を辺とするグラフを作り、連結成分をとる（§16.1 が項目について行うのと同じ）。項目 1 つだけ、または
+  テストレット 1 つだけの成分は、それぞれの Newton のまま。それ以外の成分は `CoupledBlock` になり、成分の自由
+  パラメタの和集合について、項の和
+  $Q_{\mathcal C}(u)=\sum_{j\in\mathcal C}Q_j(u)+\sum_{c\in\mathcal C}Q_c(u)+\sum_s\log\pi(u_s)$
+  をマスク付き Newton で解く（`CoupledBlock.testlets` が成分のテストレットを持つ。事前分布は 1 回だけ数える）。
+  共有されるパラメタの勾配と Hessian は、それが現れるすべての項の寄与の和になる。例: 全項目に共通の識別力
+  （`equal_across_items(items=None, params=["a"])`）は、全項目と全テストレットを含む 1 つの成分。`delta` の行が同じ
+  `free_id` を持つ 2 つのテストレットは、テストレット 2 つの成分。
+- **パラメタを共有するときの標準誤差。** `"hessian"`、`"oakes"`（全微分の経路）、`"sandwich"` / `"crossprod"` の
+  パターンごとのスコアは、`free_id` ごとに 1 要素を持つ $\eta$ で対数尤度を微分するので、寄与は自動的に足し合わされる。
+  成分には依存しない。
 - **標準誤差。** `"hessian"` は周辺対数尤度の Hessian。`"oakes"` は全微分の経路（`_information_oakes_total`、§17.1）。
   構造化した交差項（§15.20）は使わない。
 - **スコアリング。** EAP は同じ対数同時確率を使う。テストレットの中の反応は独立な情報ではないので、
   SE は局所独立のモデルより大きくなる。MAP / ML / WLE / PV / EAPsum は項目ごとの計算を使うので未対応（エラー）。
 - **識別性。** $\delta_c$ は、$\theta$ で説明されないテストレット内の連関から決まる。全項目が 1 つのテストレットに入る
-  モデルは `IdentificationError`（依存と潜在分散を分けられない）。
+  モデルは `IdentificationError`（依存と潜在分散を分けられない）。双因子・2 層モデルでは、同じ項目にかかる
+  特殊因子とコピュラが、同じ残差の連関を 2 通りに説明する。モデルは関数形の違いだけで識別され、特殊因子の項目の
+  大半を含むテストレットの $\delta_c$ はほとんど決まらない（3 項目の特殊因子とそのうち 2 項目のテストレット、
+  $N=500$ の試行では、$\delta_c$ の SE が推定値の約 40 倍になった）。エラーにはしない（SE に表れる）。コピュラは
+  特殊因子を超える依存（長い課題文の中の 1 組など）に使うか、特殊因子のほうを外す。
 - **検定。** 独立（`with_copula` なし）との尤度比検定は、$\delta$ が境界にあるので帰無分布が $\chi^2_1$ ではない
   （1 テストレットなら $\tfrac12\chi^2_0+\tfrac12\chi^2_1$）。`compare_fits()` は、隣り合うモデルでテストレットの数が違うときに警告を出す（Self & Liang, 1987）。
 
 ### 40.6 A で使えない下流の機能
 
-テストレットは、$\theta$ を与えて他の項目や他のテストレットと独立な 1 つの擬似項目として扱う。対応済みの機能:
+テストレットは、$\theta$ を与えて他の項目や他のテストレットと独立な 1 つの擬似項目として扱う。対応済みの機能
+（1 次元モデル。潜在分布は、テストレットなしでその機能が対応しているものすべて。多次元はこの節の最後）:
 
 - **スコア。** EAP と PV は対数同時確率を使う。MAP / ML / WLE は、パターンの対数尤度にテストレットの部分パターンの
   $\log P_c(u\mid\theta)$ を足す。ML の「全部最低 / 全部最高」の判定はテストレットの項目も含めた反応で行う。
@@ -4098,6 +4247,25 @@ res.copulas  # DataFrame: testlet, copula, delta, delta_se, kendall_tau, kendall
 まだ `SpecificationError` を出すもの: `item_information()` と `information_matrix()`（定義できない）、`jsi()`（項目を
 除くとテストレットが崩れる）、等化得点の標準誤差、`Model` と項目バンクからのシミュレーション。
 
+**テストレットのある多次元モデル**（`with_factors`、`with_bifactor`、`with_two_tier`。§40.3）。対応済み:
+
+- 推定、`"hessian"` / `"oakes"` の SE（`with_factors()` では `"sandwich"` / `"crossprod"` も。縮約モデルは
+  テストレットがなくてもこの 2 つを持たない）、`FitResult.copulas`、JSON、
+  `compare_fits()`、再推定で動くもの（ブートストラップ、プロファイル尤度区間、Lagrange 乗数検定、DIF の尤度比検定）。
+- **スコア。** EAP と事後 SD は対数同時確率を使う（縮約モデルでは §17.1 のブロックの事後分布）。`with_factors()` の
+  モデルでは、MAP / ML / WLE がパターンの対数尤度に $\sum_c\log P_c(u\mid\boldsymbol\theta)$ を足し、WLE は
+  $\mathbf I(\boldsymbol\theta)$ にテストレットの情報行列
+  $\mathbf I_c(\boldsymbol\theta)=\sum_{\mathbf y}\pi_{c\mathbf y}\nabla\log\pi_{c\mathbf y}\nabla\log\pi_{c\mathbf y}^\top$
+  （答えた項目の表）を足す。PV は格子の上で同じ対数事後を使う。双因子・2 層モデルは、テストレットなしのときと同じく
+  EAP だけ。
+- **情報量。** `test_information(direction=)` は
+  $\mathbf I(\boldsymbol\theta)=\sum_{j\notin\text{テストレット}}\mathbf I_j+\sum_c\mathbf I_c$ を使う。
+- 推定結果からの**シミュレーション**（各受験者の $\boldsymbol\theta$ でのセル確率表）。
+
+テストレットのある多次元モデルで `SpecificationError` を出すもの（テストレットの項を 1 因子でしか書いておらず、
+照合もしていない）: S-X2（`item_fit()`）、`m2()`、`local_dependence()`。（受験者適合度、合計得点表と `"EAPsum"`、
+信頼性、等化と分類は、テストレットがなくても 1 次元だけの機能。）
+
 ### 40.7 A の段階
 
 1. コピュラの純粋関数とセル確率表（単体テスト、R の `copula::pCopula` と照合）。
@@ -4109,8 +4277,10 @@ res.copulas  # DataFrame: testlet, copula, delta, delta_se, kendall_tau, kendall
 7. EAP 以外のスコア、合計得点表、テスト情報量と信頼性、ブートストラップ（済み。§40.9）。
 8. 適合度（S-X2、受験者適合度、M2、局所依存）、得点分布を使う等化と分類、プロファイル尤度区間、Lagrange 乗数検定、
    頑健 SE（済み。§40.9）。
-9. 残り: 等化得点の標準誤差、境界混合の閉じた式による大きいテストレット、$\delta$ への事前分布、
-   因子モデル（`with_factors`）との併用。
+9. `Normal` 以外の潜在分布、項目やテストレットをまたぐパラメタの共有、多次元モデル（`with_factors`、
+   `with_bifactor`、`with_two_tier`）（済み。§40.9、V83）。
+10. 残り: 等化得点の標準誤差、境界混合の閉じた式による大きいテストレット、$\delta$ への事前分布、潜在回帰、
+    項目デザイン、多次元モデルでの S-X2・M2・局所依存。
 
 ### 40.8 B. 因子コピュラ
 
@@ -4206,6 +4376,32 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
   計算した値と相対 $10^{-4}$。パターンごとのスコアの和は勾配と一致し、クロス積は 1 行ずつの問題のスコアの外積の和と
   相対 $10^{-8}$。DIF の尤度比は手で推定し直した値と一致する。ウェイトつき・クラスタつきのサンドイッチ SE は、
   単位ウェイト（と全員 2 のウェイト）で通常のサンドイッチに、1 行 1 クラスタで $\sqrt{N/(N-1)}$ 倍に一致する（相対 $10^{-6}$）。
+- **段階 9 の結果（V83、2026-12-02、#216）。** `with_copula()` の組み合わせ（§40.3）。
+  (1) **R（V83）。** これらのモデルを推定できる R パッケージはないので、参照値は §40.1 の定義を R で独立に実装したもの
+  （`validation/r/v83_copula_combinations_reference.R`）: カテゴリ確率は全パラメタを固定したオブジェクトの
+  `mirt::probtrace()`、Frank コピュラ・長方形の頂点についての包除和・直積格子全体の和（重みは正規化した多変量正規密度）は
+  スクリプトに書いた。全反応パターンと欠測のある 40 パターンの対数尤度: 相関のある 2 因子（$15^2$ 節点。因子の中の
+  テストレットと 2 因子にまたがるテストレット）、双因子（$11^3$ 節点。特殊因子の中、特殊因子の項目と特殊因子を持たない
+  項目、特殊因子を持たない項目どうしのテストレット）、2 層（$7^4$ 節点）。どれも 3 カテゴリの段階反応項目がテストレットに
+  入る。flexpyirt（後の 2 つは次元縮約を使う）は相対 $5\times10^{-15}$ で一致（許容誤差 $10^{-10}$）。R 側では、欠測のない
+  パターンの確率の和が $10^{-15}$ 以内で 1。
+  (2) **自前の計算との比較**（`tests/test_copula_combinations.py`）。直接計算（`tests/_copula_direct.py`）は、Frank の式と
+  包除和を NumPy で 1 行ずつ、`flexpyirt._copula` を使わず、格子全体で評価する。潜在分布（2 値 8 項目、3 項目と 2 項目の
+  テストレット、$N=1500$、2 成分の特性値、6% の MCAR。`EmpiricalHistogram`、`DavidianCurve(2)`、`NormalMixture(2)`）:
+  対数尤度は初期値で相対 $10^{-11}$、推定値で $10^{-10}$ で一致、Fisher の恒等式は $10^{-8}$、SE は勾配の中心差分と
+  相対 $2\times10^{-3}$ で一致（`EmpiricalHistogram` は、テストレットなしのときと同じく重みを与えた条件つき）、$\delta$ は
+  3.5 SE 以内で復元、JSON と推定結果からのシミュレーションも動く。パラメタの共有（$N=2000$、8 項目に共通の識別力と
+  両テストレットに共通の $\delta$、自由パラメタ 10 個が 1 つの成分）: 対数尤度 $10^{-11}$、Fisher の恒等式、推定値での
+  勾配 $10^{-3}$ 未満（同時 M-step が停留点に達する）、Oakes と Hessian は相対 $10^{-6}$、中心差分とは $10^{-4}$、識別力と
+  $\delta$ は 3.5 SE 以内、制約のないモデルとの尤度比統計量は $\chi^2_8$ の 0.9999 分位点未満。テストレットの項目が外の
+  項目と識別力を共有するモデル、群間と項目間の両方で等値にした 2 群のモデルは、Fisher の恒等式と EM の単調性を満たす。
+  相関のある 2 因子（$N=2000$、8 項目、各次元 31 点）: 対数尤度 $10^{-11}$、勾配 $10^{-3}$ 未満、SE は中心差分と
+  $10^{-4}$、2 つの $\delta$ と因子間相関は 3.5 SE 以内。EAP は直接計算の尤度の事後平均と相対 $10^{-8}$、MAP と ML は
+  その Nelder–Mead による最大化と $10^{-4}$・$10^{-3}$、PV の平均は EAP と 0.08、方向つきのテスト情報量はセル確率の
+  対数の中心差分と相対 $10^{-6}$ で一致。双因子（$N=2500$、10 項目、4 項目の特殊因子が 2 つ、特殊因子の中のテストレットと、
+  特殊因子の項目と特殊因子を持たない項目のテストレット、各次元 11 点）: $11^3$ の格子全体の対数尤度と $10^{-11}$、SE は
+  中心差分と $10^{-4}$、Hessian と $10^{-6}$、$\delta$ は 3.5 SE 以内。3 項目の特殊因子とそのうち 2 項目のテストレットの
+  試行では、$\delta$ の SE が推定値の約 40 倍になった（§40.5 の識別性）。
 - **B の結果（V72、2026-12-01）。** $N=1500$、6 項目、1 因子の正規モデルを切って作った $K=4$ と $K=2$ のデータ。4 つの
   リンクを全項目に当てた 8 ケースと、$K=4$ でリンクを混ぜた 1 ケース。閾値を固定した flexpyirt（`BAEM(tol=1e-10)`）と
   `mle1factor()` の対数尤度の差は $-10^{-9}$ から $10^{-7}$（flexpyirt が常に同じか上。`nlm()` が最大の少し手前で止まる）、

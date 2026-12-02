@@ -368,11 +368,20 @@ def test_information(
     direction_u = _coerce_direction(res, direction, "test_information()")
     matrices, _ = _matrices(res, values, group_index)
     total_matrix = matrices.sum(axis=1)
-    if res._model.has_copulas:
-        # Copula models are unidimensional: the (1, 1) matrix is the information.
+    if res._model.has_copulas and values.shape[1] == 1:
         total_matrix = _with_testlets(res, values[:, 0], group_index, matrices[:, :, 0, 0])[
             :, None, None
         ]
+    elif res._model.has_copulas:
+        # The testlets' items are replaced by the information matrices of the testlets' joint
+        # responses (DESIGN.md §40.6).
+        model = res._model
+        members = [model.item_names.index(name) for _, names, _ in model.copulas for name in names]
+        prob, eta = _problem(res)
+        testlets = _information.testlet_information_curve(prob, eta, jnp.asarray(values))
+        total_matrix = np.delete(matrices, members, axis=1).sum(axis=1) + np.asarray(
+            testlets[group_index]
+        )
     total = _directional(total_matrix, direction_u)
     if direction_u is None:
         with np.errstate(divide="ignore"):

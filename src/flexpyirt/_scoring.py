@@ -349,7 +349,9 @@ def _map_scores_multidim(prob: CompiledProblem, eta: Array) -> tuple[Array, Arra
 
     Starts from EAP. All-missing patterns return the prior mean and
     :math:`\sqrt{\Sigma_{mm}}`. Under a latent regression the prior mean is each pattern's
-    :math:`\boldsymbol\mu+B^\top\mathbf x_p` (DESIGN.md §34.12).
+    :math:`\boldsymbol\mu+B^\top\mathbf x_p` (DESIGN.md §34.12). Testlets with a copula add
+    their sub-pattern terms :math:`\log P_c(u\mid\boldsymbol\theta)` to :math:`\log L`
+    (DESIGN.md §40.6).
     """
     n_factors = int(prob.nodes.shape[1])
     theta0, _ = eap(prob, eta)  # (P, D)
@@ -357,14 +359,15 @@ def _map_scores_multidim(prob: CompiledProblem, eta: Array) -> tuple[Array, Arra
     lat = _expand_latent(prob, eta)
     pattern_means = latent_means(prob, eta)  # (P, D)
 
-    def solve_one(y_p: Array, g_p: Array, t0: Array, mu: Array) -> tuple[Array, Array]:
+    def solve_one(y_p: Array, g_p: Array, t0: Array, mu: Array, p: Array) -> tuple[Array, Array]:
         _, cov = _mvn_mean_cov(lat[g_p], n_factors)
         prec = jnp.linalg.inv(cov)
 
         def objective(t: Array) -> Array:
             dev = t - mu
             quad: Array = dev @ prec @ dev
-            return _pattern_loglik(t, y_p, g_p, prob.families, xi_list) - 0.5 * quad
+            item_part = _pattern_loglik(t, y_p, g_p, prob.families, xi_list)
+            return item_part + testlet_pattern_loglik(prob, eta, t, p, g_p) - 0.5 * quad
 
         theta_hat = _newton_nd(objective, t0)
         h = jax.hessian(objective)(theta_hat)
@@ -375,7 +378,7 @@ def _map_scores_multidim(prob: CompiledProblem, eta: Array) -> tuple[Array, Arra
         se = jnp.where(neg_def, jnp.sqrt(jnp.diag(cov_hat)), jnp.nan)
         return theta_hat, se
 
-    return jax.vmap(solve_one)(prob.y, prob.group, theta0, pattern_means)
+    return jax.vmap(solve_one)(prob.y, prob.group, theta0, pattern_means, _pattern_numbers(prob))
 
 
 def map_scores(prob: CompiledProblem, eta: Array) -> tuple[Array, Array]:
@@ -501,11 +504,14 @@ def _ml_scores_multidim(prob: CompiledProblem, eta: Array) -> tuple[Array, Array
     xi_list = _expand_items(prob, eta)
     n_factors = int(prob.nodes.shape[1])
 
-    def solve_one(y_p: Array, g_p: Array, t0: Array) -> tuple[Array, Array]:
-        all_missing, all_low, all_high = _pattern_flags_multidim(y_p, prob.families)
+    def solve_one(
+        y_p: Array, g_p: Array, t0: Array, p: Array, full_p: Array
+    ) -> tuple[Array, Array]:
+        all_missing, all_low, all_high = _pattern_flags_multidim(full_p, prob.families)
 
         def objective(t: Array) -> Array:
-            return _pattern_loglik(t, y_p, g_p, prob.families, xi_list)
+            item_part = _pattern_loglik(t, y_p, g_p, prob.families, xi_list)
+            return item_part + testlet_pattern_loglik(prob, eta, t, p, g_p)
 
         theta_hat = _newton_nd(objective, t0, bound=_MAX_THETA)
         h = jax.hessian(objective)(theta_hat)
@@ -523,7 +529,9 @@ def _ml_scores_multidim(prob: CompiledProblem, eta: Array) -> tuple[Array, Array
         se_out = jnp.where(all_missing | extreme, jnp.nan, se_out)
         return theta_out, se_out
 
-    return jax.vmap(solve_one)(prob.y, prob.group, theta0)
+    return jax.vmap(solve_one)(
+        prob.y, prob.group, theta0, _pattern_numbers(prob), full_responses(prob)
+    )
 
 
 def _wle_scores_multidim(prob: CompiledProblem, eta: Array) -> tuple[Array, Array]:
@@ -540,14 +548,21 @@ def _wle_scores_multidim(prob: CompiledProblem, eta: Array) -> tuple[Array, Arra
     xi_list = _expand_items(prob, eta)
     n_factors = int(prob.nodes.shape[1])
 
-    def solve_one(y_p: Array, g_p: Array, t0: Array) -> tuple[Array, Array]:
-        all_missing, _, _ = _pattern_flags_multidim(y_p, prob.families)
+    def solve_one(
+        y_p: Array, g_p: Array, t0: Array, p: Array, full_p: Array
+    ) -> tuple[Array, Array]:
+        all_missing, _, _ = _pattern_flags_multidim(full_p, prob.families)
+        observed = testlet_observed(prob, p)
 
         def objective(t: Array) -> Array:
+            # A testlet adds the information matrix of its joint response (DESIGN.md §40.6).
             info = _pattern_info_matrix(t, y_p, g_p, prob.families, xi_list)
+            if prob.copulas:
+                info = info + testlet_information(prob, eta, t, g_p, observed)
             sign, logdet = jnp.linalg.slogdet(info)
             log_det = jnp.where(sign > 0.0, logdet, jnp.nan)
-            return _pattern_loglik(t, y_p, g_p, prob.families, xi_list) + 0.5 * log_det
+            item_part = _pattern_loglik(t, y_p, g_p, prob.families, xi_list)
+            return item_part + testlet_pattern_loglik(prob, eta, t, p, g_p) + 0.5 * log_det
 
         theta_hat = _newton_nd(objective, t0, bound=_MAX_THETA)
         h = jax.hessian(objective)(theta_hat)
@@ -556,7 +571,9 @@ def _wle_scores_multidim(prob: CompiledProblem, eta: Array) -> tuple[Array, Arra
         theta_out = jnp.where(all_missing, jnp.nan, theta_hat)
         return theta_out, jnp.where(ok, se, jnp.nan)
 
-    return jax.vmap(solve_one)(prob.y, prob.group, theta0)
+    return jax.vmap(solve_one)(
+        prob.y, prob.group, theta0, _pattern_numbers(prob), full_responses(prob)
+    )
 
 
 def ml_scores(prob: CompiledProblem, eta: Array) -> tuple[Array, Array]:
@@ -792,8 +809,8 @@ def _plausible_values_multidim(
     grids = jnp.meshgrid(*([jnp.arange(n_pts)] * n_factors), indexing="ij")
     cell_index = jnp.stack([g.ravel() for g in grids], axis=1)  # (n^D, D)
 
-    def pattern_logits(args: tuple[Array, Array, Array, Array]) -> Array:
-        y_p, g_p, a_p, b_p = args
+    def pattern_logits(args: tuple[Array, Array, Array, Array, Array]) -> Array:
+        y_p, g_p, a_p, b_p, p = args
         mu, cov = _mvn_mean_cov(lat[g_p], n_factors)
         prec = jnp.linalg.inv(cov)
         nodes = a_p[None, :] + (b_p - a_p)[None, :] * unit[cell_index]  # (n^D, D)
@@ -801,12 +818,15 @@ def _plausible_values_multidim(
         def log_post(t: Array) -> Array:
             dev = t - mu
             quad: Array = dev @ prec @ dev
-            return _pattern_loglik(t, y_p, g_p, prob.families, xi_list) - 0.5 * quad
+            item_part = _pattern_loglik(t, y_p, g_p, prob.families, xi_list)
+            return item_part + testlet_pattern_loglik(prob, eta, t, p, g_p) - 0.5 * quad
 
         out: Array = jax.vmap(log_post)(nodes)
         return out
 
-    logits = jax.lax.map(pattern_logits, (prob.y, prob.group, a, b), batch_size=8)
+    logits = jax.lax.map(
+        pattern_logits, (prob.y, prob.group, a, b, _pattern_numbers(prob)), batch_size=8
+    )
     keys = jax.random.split(key, inverse.shape[0])
 
     def draw_one(args: tuple[Array, Array]) -> Array:

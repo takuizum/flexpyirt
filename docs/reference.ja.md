@@ -1313,7 +1313,7 @@ $\boldsymbol\theta^* = \mathbf A\boldsymbol\theta + \boldsymbol\beta$ で結び�
 | `common_items` | tuple[str, ...] | 共通項目として使用した `source` 側の項目名 |
 | `items` | DataFrame | `source` の全項目を基準尺度へ変換した表（`item`, `model`, `common`、内部の傾き–切片パラメタと表示用 IRT 閾値 `b` / `bk`）。そのまま `Model.fix_from()` に渡せる |
 | `transform_theta(theta)` | scalar / ndarray / Series / DataFrame | 能力値を $\theta^* = A\theta + B$ で変換（採点 DataFrame の `theta` と全 `pv1..` 列。`se` は $A\,\mathrm{se}$ でリンキング誤差を含まない）。因子数 $D > 1$ では `theta_<因子>`・`pv<m>_<因子>` 列、または最後の軸の長さが $D$ の配列。`se_<因子>` は対角の $\mathbf A$ では定数倍、それ以外では NaN |
-| `inverse()` | `LinkResult` | ちょうど逆のリンク（目標の尺度から元の尺度へ）: $(1/A,\,-B/A)$。標準誤差は同じ微分からデルタ法で求める。`items` は目標の項目を元の尺度に変換したもの。1 次元のみ。`link(target, source)` と違い、目的関数を最小化し直さない |
+| `inverse()` | `LinkResult` | ちょうど逆のリンク（目標の尺度から元の尺度へ）: $(1/A,\,-B/A)$。標準誤差は同じ微分からデルタ法で求める。`items` は目標の項目を元の尺度に変換したもの。$D > 1$ 因子では $(\mathbf A^{-1},\,-\mathbf A^{-1}\boldsymbol\beta)$。`link(target, source)` と違い、目的関数を最小化し直さない |
 | `summary(*, digits=4)` | str | 読みやすいテキスト要約（Jupyter では `_repr_html_()` で HTML 表示） |
 
 ### `link_chain`
@@ -1322,21 +1322,24 @@ $\boldsymbol\theta^* = \mathbf A\boldsymbol\theta + \boldsymbol\beta$ で結び�
 link_chain(links) -> LinkResult
 ```
 
-連続する 1 次元のリンク $\theta_{k+1}=A_k\theta_k+B_k$（それぞれ `link(fit_k, fit_{k+1})` の結果で、あるリンクの目標の
+連続するリンク $\theta_{k+1}=A_k\theta_k+B_k$（それぞれ `link(fit_k, fit_{k+1})` の結果で、あるリンクの目標の
 推定結果と群が次のリンクの元になる）を、最初のフォームから最後のフォームへの 1 つのリンクにまとめる:
 $A=\prod_kA_k$、$B=A_K(\cdots(A_2B_1+B_2)\cdots)+B_K$（Kolen & Brennan, 2014, §6.4）。標準誤差はすべてのフォームの
 項目パラメタについてのデルタ法による。途中のフォームは 2 つのリンクに入り、その共分散行列がリンク間の相関を生む
 （Battauz, 2013。`equateIRT::chainec()` と同じ）。結果は `irt_equate()` や `transform_theta()` に使える
 `LinkResult` で、`criterion` は NaN、`converged` はすべてのリンクが収束したときだけ真、`items` は最初のフォームの
-項目を最後のフォームの尺度に変換したもの。equateIRT の `chainec()` と照合済み。
+項目を最後のフォームの尺度に変換したもの。equateIRT の `chainec()` と照合済み。確認的多次元モデルのリンク（因子数がすべて
+同じもの）は $\mathbf A=\mathbf A_K\cdots\mathbf A_1$、$\boldsymbol\beta=\mathbf A_K(\cdots(\mathbf A_2\boldsymbol\beta_1+
+\boldsymbol\beta_2)\cdots)+\boldsymbol\beta_K$ とまとめる。連鎖の `transformation` は、リンクが共通ならそれ、そうでなければ
+`"oblique"`。その標準誤差は計算全体の数値微分で確かめてある（比べられる R の実装はない）。
 
-**例外**: `SpecificationError`（リンクが 2 つ未満、`link()` の 1 次元の結果でないリンク、つながらないリンク）。
+**例外**: `SpecificationError`（リンクが 2 つ未満、`link()` の結果でないリンク、因子数の違うリンク、つながらないリンク）。
 
 ### `link_multiple`
 
 ```text
-link_multiple(results, *, base=0, method="haebara", items=None, groups=None, nodes=None,
-              weights=None, tol=1e-10, max_iter=200) -> MultipleLinkResult
+link_multiple(results, *, base=0, method="haebara", transformation="diagonal", items=None,
+              groups=None, nodes=None, weights=None, tol=1e-10, max_iter=200) -> MultipleLinkResult
 ```
 
 別々に推定した複数のフォームを、基準フォームの尺度に同時にリンクする: 全フォームの係数 $(A_t,B_t)$
@@ -1352,18 +1355,26 @@ link_multiple(results, *, base=0, method="haebara", items=None, groups=None, nod
 
 | 引数 | 型 | 説明 |
 |---|---|---|
-| `results` | `FitResult` のリストまたは辞書 | 各フォームの 1 次元の推定結果。リストなら `form1`、`form2`、… と名づけ、辞書ならそのキー |
+| `results` | `FitResult` のリストまたは辞書 | 各フォームの推定結果（因子数はすべて同じ）。リストなら `form1`、`form2`、… と名づけ、辞書ならそのキー |
 | `base` | int / str | 基準フォーム（$A=1$、$B=0$）: 位置または名前（既定 0） |
+| `transformation` | `"diagonal"` / `"orthogonal"` / `"oblique"` | $D>1$ 因子での $\mathbf A_t$ の族（`link()` と同じ）。1 因子では効果なし |
 | `items` | str のリスト | 使う共通項目（それぞれ 2 つ以上のフォームにある）。既定は 2 つ以上のフォームにある全項目 |
 | `groups` | str / None のリスト | 多母集団の推定結果での各フォームの群 |
-| `nodes`, `weights` | 配列 | 目的関数の方法での、各フォーム自身の尺度上の求積（全フォームで共通。重みの既定は一様）。既定は各フォームの推定した潜在分布 |
+| `nodes`, `weights` | 配列 | 目的関数の方法での、各フォーム自身の尺度上の求積（全フォームで共通。$D>1$ 因子では形 `(Q, D)`。重みの既定は一様）。既定は各フォームの推定した潜在分布 |
 | `tol`, `max_iter` | float, int | $\|\nabla F\|_\infty$ についての Newton の許容値と反復の上限 |
 
 共通項目は 2 値（2PL、Rasch、3PL、4PL。漸近線はフォームごとのものを使う）。ほかの項目はどの組み込みモデルでもよい。
 標準誤差は全フォームの項目パラメタについてのデルタ法（Ogasawara, 2001）で、各推定結果の `vcov` と組み合わせる。
 `equateMultiple::multiec()` と照合済み。
 
-**例外**: `PrecisionError`、`SpecificationError`（フォームが 2 つ未満、多次元モデル、未知の基準・方法・群、2 値でない
+**多次元のフォーム。** $D>1$ 因子の確認的モデル（因子は位置で対応づける）は、`"haebara"` または `"stocking_lord"` で
+$\boldsymbol\theta_{\text{base}}=\mathbf A_t\boldsymbol\theta_t+\boldsymbol\beta_t$ とリンクする。合成パラメタの傾きは
+$\mathbf A_t^{-\top}\mathbf a_{jt}$ の平均、位置は各項目の超平面 $\mathbf a_{jt}^\top\boldsymbol\theta+d_{jt}=0$ の原点に
+いちばん近い点を基準尺度に移した平均で、1 因子では上の方法になる。比べられる参照実装はない: 1 因子への帰着
+（equateMultiple の結果）、既知の変換の正確な復元、基準フォームの選び方についての不変性、標準誤差の数値微分で確かめてある。
+
+**例外**: `PrecisionError`、`SpecificationError`（フォームが 2 つ未満、因子数の違うフォーム、双因子・二層モデル、$D>1$ 因子での
+積率の方法、未知の基準・方法・変換・群、2 値でない
 共通項目や 2 つのフォームで項目モデルの違う共通項目、共通項目でつながっていないフォーム）。
 
 **警告**: 目的関数の方法が収束しないと `ConvergenceWarning`。
@@ -1377,8 +1388,9 @@ link_multiple(results, *, base=0, method="haebara", items=None, groups=None, nod
 | `forms`, `base` | tuple[str, ...], str | フォームの名前と基準フォーム |
 | `method` | str | 使った方法 |
 | `links` | dict[str, `LinkResult`] | 基準以外の各フォームから基準フォームの尺度へのリンク。`irt_equate()`、`inverse()`、`link_chain()` に使え、標準誤差は全フォームのパラメタを含む |
-| `constants` | DataFrame | `form`、`A`、`A_se`、`B`、`B_se`（基準フォームは 1、0、SE 0） |
-| `vcov` | ndarray / None | 基準以外のフォームの $A$、続いて $B$ の共分散。標準誤差がなければ `None` |
+| `constants` | DataFrame | `form`、`A`、`A_se`、`B`、`B_se`（基準フォームは 1、0、SE 0）。$D>1$ 因子では `form`、`constant`（`A[i,j]`、`B[i]`）、`estimate`、`se` |
+| `vcov` | ndarray / None | 基準以外のフォームの $A$、続いて $B$ の共分散（$D>1$ 因子では、基準以外の各フォームの `(A.ravel(), B)` を順に並べたもの）。標準誤差がなければ `None` |
+| `transformation` | str | $\mathbf A_t$ の族（1 因子では `"diagonal"`） |
 | `criterion`, `converged`, `n_iter`, `grad_norm` | | `LinkResult` と同じ（積率の方法では NaN、`True`、0、NaN） |
 | `common_items` | tuple[str, ...] | リンクに使った項目 |
 | `between(source, target)` | `LinkResult` | あるフォームから別のフォームの尺度へのリンク。`links` から組み立て、両者の相関を保つ |
