@@ -4681,7 +4681,15 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
    （$D\ge2$）の正規潜在分布、探索的（§41）と確認的（`with_factors`）のモデルで、潜在の平均・分散・相関はどれも
    自由でも固定でもよい。項目モデルは 2PL、GRM、GPCM。項目間で共有するパラメタも可。多母集団、bifactor / two-tier、
    正規でない潜在分布、重み、クラスター、事前分布、項目デザイン、潜在回帰、`n_starts > 1` はそれぞれ
-   `SpecificationError`。
+   `SpecificationError`。**第 2 段階（2026-12-02、#215。V90 で照合）: 多母集団。** 群ごとに項目パラメタ（BA-EM の
+   `equal_across_groups` と同じく自由パラメタの番号を共有して群間で等しくする）と正規の潜在分布を持ち、平均・分散・
+   相関はどれも自由にできる。受検者ごとの完全データ尤度は受検者の群を使う。項目の項はすべての群のパラメタで評価して
+   受検者の群のものを残し（群の one-hot との積。gather より速い）、群 $g$ の項目 $j$ の微分はその群の受検者だけで和を
+   とり（所属のマスク）、群の one-hot の選択で $\boldsymbol\eta$ に写す。したがって群間で共有するパラメタには和が
+   入る。項目の項の計算量は $G$ 倍になるが、ふつうの少数の群なら小さい。QMC 求積での結果の対数尤度は BA-EM と同じく
+   群で平均した提案分布（§31）を使う。**正規でない潜在分布は対象外のまま:** mirt の MH-RM は `dentype = "EH"`、`"EHW"`、
+   `"Davidian-k"`、`"mixture-k"` を受け付けず（"only applicable when method = 'EM'"、mirt 1.48.5 で確認、2026-12-02）、
+   照合する参照がない。調査ウェイトも受け付けない（`method %in% c("EM", "QMCEM", "MCEM")`）。
 2. **完全データ尤度。** 受検者の特性 $\boldsymbol\Theta=(\boldsymbol\theta_1,\dots,\boldsymbol\theta_N)$ を欠測データと
    みなし、
    $$\ell(\boldsymbol\eta;\mathbf Y,\boldsymbol\Theta)=\sum_{i=1}^N\Big[\sum_j\log P_j(y_{ij}\mid

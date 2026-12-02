@@ -2893,8 +2893,8 @@ complete-data log-likelihood. Stages I and II take $\boldsymbol\eta+\gamma_0\ope
 \mathbf H^{-1}\mathbf s,\pm1)$; stage III starts from the mean of the stage-II iterates and uses
 the Robbins–Monro update $\boldsymbol\Gamma_k=\boldsymbol\Gamma_{k-1}+\gamma_k(\mathbf H_k-
 \boldsymbol\Gamma_{k-1})$, $\boldsymbol\eta_k=\boldsymbol\eta_{k-1}+\gamma_k\boldsymbol\Gamma_k^{-1}
-\mathbf s_k$ with $\gamma_k=(g_1/k)^{g_2}$. The defaults are mirt's. For single-group
-multidimensional models with a normal latent distribution (exploratory or confirmatory, latent
+\mathbf s_k$ with $\gamma_k=(g_1/k)^{g_2}$. The defaults are mirt's. For
+multidimensional models (one or more groups) with normal latent distributions (exploratory or confirmatory, latent
 correlations free or fixed) and 2PL, GRM and GPCM items; other models raise `SpecificationError`.
 The result's `loglik` is the marginal log-likelihood at the estimates on its quadrature (by default
 the product grid for up to 3 factors, `Quadrature.qmc()` for 4–5 and `Quadrature.adaptive_qmc()`

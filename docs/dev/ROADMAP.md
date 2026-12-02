@@ -348,6 +348,10 @@ Each item is checked when its comparison passes the nightly CI.
   (agreement with BA-EM for $D=2$, exact factorization for $D=6$, mirt MH-RM on the six-factor
   exploratory 2PL of V78c and a three-factor confirmatory GRM).
 
+- [ ] MH-RM with multiple groups (#215; group-wise item parameters and latent distributions).
+  V90 against mirt `multipleGroup(method = "MHRM")` and EM. Non-normal latent distributions stay
+  out: mirt's MH-RM refuses them, so there is no reference.
+
 ## Ongoing
 - [ ] Validate against the latest R mirt on GitHub, with a scheduled reference check (#74).
 - [x] Public extension API for user-defined item models, with docs examples (#86): the

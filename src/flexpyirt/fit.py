@@ -126,8 +126,8 @@ def fit(
     method : BAEM or MHRM, optional
         Estimation method: Bock–Aitkin EM settings (default ``BAEM()``), or :class:`MHRM` for
         Metropolis–Hastings Robbins–Monro estimation (Cai, 2010; DESIGN.md §42), which needs
-        ``key`` and supports single-group multidimensional normal models with 2PL, GRM and GPCM
-        items. With MH-RM, ``quadrature`` is the quadrature of the result (its ``loglik``,
+        ``key`` and supports multidimensional normal models (one or more groups) with 2PL, GRM
+        and GPCM items. With MH-RM, ``quadrature`` is the quadrature of the result (its ``loglik``,
         scores and other methods; default: the product grid for up to 3 factors,
         :meth:`Quadrature.qmc` for 4–5 and :meth:`Quadrature.adaptive_qmc` beyond) and
         ``se`` is ``"louis"`` (the default ``"oakes"`` is read as ``"louis"``) or ``None``.
@@ -406,8 +406,6 @@ def _fit_mhrm(
 
     if se == "oakes":
         se = "louis"
-    if spec.is_multigroup or group is not None:
-        raise SpecificationError("MHRM supports a single group only.")
     prep = prepare(
         spec,
         data,
