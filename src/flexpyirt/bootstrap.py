@@ -31,6 +31,7 @@ from flexpyirt._compile import (
 )
 from flexpyirt._precision import check_x64
 from flexpyirt.errors import FlexpyirtWarning, SpecificationError
+from flexpyirt.method import MHRM
 from flexpyirt.result import _HTML_STYLE, FitResult, _frame_to_html_table, _is_prng_key
 
 __all__ = ["BootstrapKind", "BootstrapResult", "bootstrap"]
@@ -446,6 +447,17 @@ def bootstrap(
         raise SpecificationError("bootstrap() does not support bifactor and two-tier models yet.")
 
     spec = res._model
+    if isinstance(res._method, MHRM):
+        return _mhrm_bootstrap(
+            res,
+            data,
+            n_replicates=n_replicates,
+            key=key,
+            kind=kind,
+            item_names=item_names,
+            statistic=statistic,
+            level=level,
+        )
     if design:
         return _design_bootstrap(
             res,
@@ -602,6 +614,22 @@ def _collect(
             FlexpyirtWarning,
             stacklevel=4,
         )
+    return _summarize(res, kind, estimates, converged, eta0, level, stats, observed)
+
+
+def _summarize(
+    res: FitResult,
+    kind: BootstrapKind,
+    estimates: np.ndarray,
+    converged: np.ndarray,
+    eta0: np.ndarray,
+    level: float,
+    stats: np.ndarray | None,
+    observed: np.ndarray | None,
+) -> BootstrapResult:
+    """Build the :class:`BootstrapResult` from the replicate estimates (DESIGN.md §36.6)."""
+    n_free = eta0.shape[0]
+    spec = res._model
     labels = _labels(res.parameters, n_free, spec.is_multigroup)
     replicates = pd.DataFrame(estimates, columns=labels)
     used = estimates[converged]
@@ -727,3 +755,89 @@ def _design_bootstrap(
         level=level,
         batch_size=batch_size,
     )
+
+
+def _mhrm_bootstrap(
+    res: FitResult,
+    data: Any,
+    *,
+    n_replicates: int,
+    key: jax.Array,
+    kind: BootstrapKind,
+    item_names: list[str] | None,
+    statistic: Callable[[FitResult, pd.DataFrame], Any] | None,
+    level: float,
+) -> BootstrapResult:
+    r"""Bootstrap an MH-RM fit by MH-RM refits, one replicate at a time (DESIGN.md §42.9).
+
+    Replicate :math:`b` is drawn as for a BA-EM fit (one group: rows resampled, or responses
+    simulated with the data's missing cells) with ``split(key)[b]``'s first half, and refitted by
+    :func:`flexpyirt._mhrm.fit_mhrm` with the fit's ``MHRM`` settings, the estimates as starting
+    values, no standard errors and the second half as its key. The replicate estimates therefore
+    include MH-RM's own Monte Carlo error, as the original estimate does.
+    """
+    from flexpyirt import _mhrm
+    from flexpyirt.simulate import simulate_responses
+
+    spec = res._model
+    method = res._method
+    assert isinstance(method, MHRM)
+    y, _ = _observed_data(res, data, None, item_names)
+    table = res.parameters.copy()
+    table["value"] = table["estimate"]
+    table = table[list(TABLE_COLUMNS)]
+    eta0 = np.asarray(res._eta, dtype=np.float64)
+    y_data = np.where(y < 0, np.nan, y.astype(np.float64))
+    columns = list(spec.item_names)
+    n_free = eta0.shape[0]
+    estimates = np.full((n_replicates, n_free), np.nan)
+    converged = np.zeros(n_replicates, dtype=bool)
+    observed = (
+        None
+        if statistic is None
+        else np.asarray(statistic(res, pd.DataFrame(y_data, columns=columns)), dtype=np.float64)
+    )
+    stats = None if observed is None else np.full((n_replicates, *observed.shape), np.nan)
+    keys = jax.random.split(key, n_replicates)
+    for b in range(n_replicates):
+        k_draw, k_fit = jax.random.split(keys[b])
+        if kind == "nonparametric":
+            rows = np.asarray(jax.random.randint(k_draw, (y.shape[0],), 0, y.shape[0]))
+            y_b = y_data[rows]
+        else:
+            sim = simulate_responses(res, n_obs=y.shape[0], key=k_draw)
+            y_b = np.array(sim.responses.to_numpy(dtype=np.float64), copy=True)
+            y_b[y < 0] = np.nan
+        try:
+            prep_b = prepare(spec, y_b, group=None, item_names=columns, table=table)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                fit_b = _mhrm.fit_mhrm(
+                    spec,
+                    prep_b,
+                    method=method,
+                    quadrature=res._quadrature,
+                    se=None,
+                    eta0=eta0,
+                    key=k_fit,
+                )
+        except SpecificationError:
+            continue
+        eta_b = np.asarray(fit_b._eta, dtype=np.float64)
+        ok = bool(fit_b.converged) and bool(np.all(np.isfinite(eta_b)))
+        converged[b] = ok
+        if not ok:
+            continue
+        estimates[b] = eta_b
+        if statistic is not None and stats is not None:
+            stats[b] = np.asarray(
+                statistic(fit_b, pd.DataFrame(y_b, columns=columns)), dtype=np.float64
+            )
+    if converged.sum() < n_replicates:
+        warnings.warn(
+            f"{n_replicates - int(converged.sum())} of {n_replicates} bootstrap replicates did "
+            "not converge or could not be fitted; they are left out.",
+            FlexpyirtWarning,
+            stacklevel=3,
+        )
+    return _summarize(res, kind, estimates, converged, eta0, level, stats, observed)

@@ -21,6 +21,7 @@ import scipy.stats
 from flexpyirt._compile import LATENT_ITEM, TABLE_COLUMNS, compile_problem, prepare
 from flexpyirt._precision import check_x64
 from flexpyirt.errors import ConvergenceWarning, SpecificationError
+from flexpyirt.method import BAEM, MHRM
 from flexpyirt.result import FitResult
 
 __all__ = ["free_parameter_labels", "profile_ci", "wald"]
@@ -235,7 +236,18 @@ def profile_ci(
         raise SpecificationError(
             f"data has {prep.y.shape[0]} rows but the fit used {res.n_obs}; pass the fitting data."
         )
-    method = replace(res._baem, tol=min(res._baem.tol, _PROFILE_TOL), warmup_dtype=None)
+    if isinstance(res._method, MHRM):
+        # The profile of the marginal likelihood on the result's quadrature (the one its loglik
+        # uses), maximized by BA-EM: deterministic, unlike MH-RM refits (DESIGN.md §42.9).
+        if res._quadrature.kind == "adaptive_qmc":
+            raise SpecificationError(
+                "profile_ci() of an MH-RM fit refits by BA-EM on the result's quadrature, which "
+                "is adaptive here (6 or more factors); it needs fixed nodes."
+            )
+        base = BAEM()
+    else:
+        base = res._baem
+    method = replace(base, tol=min(base.tol, _PROFILE_TOL), warmup_dtype=None)
     quad = res._quadrature
 
     # The maximum itself, refitted tightly from the estimates.

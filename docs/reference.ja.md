@@ -2598,7 +2598,9 @@ Metropolis–Hastings Robbins–Monro 推定（Cai, 2010）。`fit(spec, data, m
 （$\gamma_k=(g_1/k)^{g_2}$）を使う。既定値は mirt のもの。1 群の多次元モデルで潜在分布が正規のもの（探索的・確認的。潜在相関は
 自由でも固定でもよい）と 2PL・GRM・GPCM 項目が対象で、それ以外は `SpecificationError`。結果の `loglik` は、その求積（既定は
 3 因子までは直積格子、4〜5 因子は `Quadrature.qmc()`、それ以上は `Quadrature.adaptive_qmc()`）上の推定値での周辺対数尤度で、
-採点やその他の機能もその求積で動く。`bootstrap()` と `profile_ci()` は使えない。`history` には列 `stage`・`gain`・`acceptance`・
+採点やその他の機能もその求積で動く。`bootstrap()` は各反復を `key` から分けたキーで 1 つずつ MH-RM で推定し直す
+（ブートストラップ SE には推定値と同じく MH-RM のモンテカルロ誤差が入る）。`profile_ci()` は結果の求積上の尤度を BA-EM で
+プロファイルし、その求積上の BA-EM の推定結果の区間になる（`Quadrature.adaptive_qmc()` では使えない）。`history` には列 `stage`・`gain`・`acceptance`・
 `proposal_scale`・`complete_loglik` が加わる。推定値にはモンテカルロ誤差がある（既定値では、よく決まるパラメタで標準誤差の
 約 0.1〜0.3 倍、決まりにくいものではそれ以上）。`tol` を小さくするとサイクルが増える代わりに小さくなる。
 
