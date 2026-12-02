@@ -295,6 +295,16 @@ Implemented on 2026-12-01; each item is checked when its comparison passes the n
 - [ ] `compare_fits()` warns that the likelihood-ratio test between exploratory models with
   different numbers of factors is not chi-square (§41.8).
 
+## MH-RM estimation (DESIGN §42)
+Each item is checked when its comparison passes the nightly CI.
+- [ ] `fit(..., method=MHRM(), key=)`: Metropolis–Hastings Robbins–Monro (Cai, 2010) with mirt's
+  three stages and defaults, for single-group multidimensional Normal models (exploratory and
+  confirmatory, free latent correlations allowed) with 2PL, GRM and GPCM items; Louis
+  standard errors from the sampler at the estimate; the result's log-likelihood, scores and other
+  methods on a deterministic quadrature (product grid, QMC, or adaptive QMC for $D\ge6$). V74
+  (agreement with BA-EM for $D=2$, exact factorization for $D=6$, mirt MH-RM on the six-factor
+  exploratory 2PL of V73c and a three-factor confirmatory GRM).
+
 ## Ongoing
 - [ ] Validate against the latest R mirt on GitHub, with a scheduled reference check (#74).
 - [x] Public extension API for user-defined item models, with docs examples (#86): the

@@ -21,8 +21,9 @@ English | [日本語](DESIGN.ja.md)
   linking criteria without hand-written derivatives).
 
 ### Non-goals (at least for v1)
-- Covering every feature of R `mirt`. MHRM, MCEM, CDM and CAT are out of scope (exploratory
-  MIRT, including six or more factors through adaptive QMC instead of MH-RM: §41).
+- Covering every feature of R `mirt`. MCEM, CDM and CAT are out of scope (exploratory MIRT,
+  including six or more factors through adaptive QMC: §41; MH-RM as a second, stochastic
+  estimator: §42).
 - Reproducing R's `mirt.model` string syntax.
 - Beating mirt (C++) on speed for its own sake. Small problems may lose to jit compilation time.
   The selling points are "verified correctness" and "differentiable, extensible".
@@ -677,7 +678,8 @@ data-independent shapes (§15.21).
      tables $\bar n_q$, $\bar r_{jkq}$ and the item-wise M-step on them go away, Oakes must
      differentiate through the adaptation, and mirt has no EM reference for it.
    - *MH-RM* (Cai, 2010, *Psychometrika* 75(1)) and MCEM: stochastic; mirt has both; outside the
-     deterministic BA-EM design (§1 non-goals).
+     deterministic BA-EM design (§1 non-goals). MH-RM was added later as a separate estimator
+     (§42), not as a quadrature.
 
    **mirt and R references.** mirt 1.48 offers `method = "QMCEM"` (Halton points from
    `sfsmisc::QUnif` with `leap = 409` through `qnorm`, moved by $\boldsymbol\mu$ and
@@ -5462,7 +5464,8 @@ existing quadrature grid.
    Muraki, 1988): product grids for $D\le3$ (§4.9), fixed-node QMC for $D=4,5$ (§31), and
    adaptive QMC for $D\ge6$ (item 11), so the non-goal of §1 is lifted. Six or more factors do
    not need a stochastic algorithm such as MH-RM (Cai, 2010, *Psychometrika* 75(1)): what fails
-   there is integrating every pattern on shared nodes, not EM. Rotation is
+   there is integrating every pattern on shared nodes, not EM. (MH-RM was added later as a second
+   estimator for other reasons; §42.) Rotation is
    implemented in flexpyirt with JAX (not in flexpyctt, and not through a Python rotation
    library): statsmodels' `factor_rotation` lacks geomin and promax and cannot be differentiated,
    `factor_analyzer` is unmaintained (§16.8), and writing the criteria in JAX gives the GPA
@@ -5712,7 +5715,136 @@ existing quadrature grid.
       the seed means (seed SDs 0.02), aligned oblimin loadings within 0.053; it is this case
       that showed the need for short stages. (d) Parameter recovery is covered by (a), whose data are
       simulated.
-    - **MH-RM** stays unplanned.
+    - **MH-RM** is not needed for accuracy here; it was added later as a separate estimator (§42),
+      which also covers confirmatory models with free correlations that adaptive QMC does not.
+
+## 42. Metropolis–Hastings Robbins–Monro estimation (MH-RM)
+
+1. **Scope (decision, 2026-12-02).** MH-RM (Cai, 2010, *Psychometrika* 75(1); confirmatory
+   models: Cai, 2010, *JEBS* 35(3)) is added as a second estimator next to
+   BA-EM, selected with `fit(..., method=MHRM(...))`. It does not replace the deterministic paths of
+   §31 and §41.11; it is there because (a) it is a different algorithm that reaches the same maximum
+   likelihood estimate, so it checks the quadrature paths independently; (b) its cost grows linearly
+   in $N$, $J$ and $D$ with no nodes at all, so confirmatory models with many factors and *free*
+   correlations, which adaptive QMC does not support (§41.11), can be fitted; (c) mirt users know
+   it. First stage: one group, multidimensional ($D\ge2$) Normal latent distributions, exploratory
+   (§41) and confirmatory (`with_factors`) models, with any latent mean, variance or correlation
+   free or fixed; item models 2PL, GRM and GPCM; parameters shared across items allowed. Not with
+   multiple groups, bifactor / two-tier models, non-normal latent distributions, weights, clusters,
+   priors, item designs, latent regression or `n_starts > 1`: each raises `SpecificationError`.
+2. **Complete-data likelihood.** With the person traits $\boldsymbol\Theta=(\boldsymbol\theta_1,
+   \dots,\boldsymbol\theta_N)$ treated as missing data,
+   $$\ell(\boldsymbol\eta;\mathbf Y,\boldsymbol\Theta)=\sum_{i=1}^N\Big[\sum_j\log P_j(y_{ij}\mid
+   \boldsymbol\theta_i;\boldsymbol\eta)+\log\phi(\boldsymbol\theta_i;\boldsymbol\mu(\boldsymbol\eta),
+   \boldsymbol\Sigma(\boldsymbol\eta))\Big],$$
+   missing responses contributing nothing. Fisher's identity gives the observed-data score as
+   $E[\nabla\ell\mid\mathbf Y]$, which MH-RM approximates stochastically. The gradient and the
+   negative Hessian $\mathbf H=-\nabla^2\ell$ are taken per item: `jax.grad` / `jax.hessian` of
+   $\sum_i\log P_j(y_{ij}\mid\boldsymbol\theta_i)$ with respect to the item's parameter row, `vmap`ped
+   over the items of one kernel, then scatter-added onto $\boldsymbol\eta$ through the free-index map
+   (so a parameter shared by several items receives the sum, and $\mathbf H$ is block diagonal over
+   items otherwise); the latent block is the autodiff Hessian of $\sum_i\log\phi$. A unit test
+   checks both against `jax.hessian` of the whole $\ell$.
+3. **Algorithm (Cai, 2010, *Psychometrika*; with mirt's three stages and defaults).**
+   - **Sampler.** Each cycle draws $\boldsymbol\Theta$ from $p(\boldsymbol\Theta\mid\mathbf Y,
+     \boldsymbol\eta_k)$ by random-walk Metropolis (Metropolis et al., 1953; Hastings, 1970),
+     independently per person (vectorized over persons): $\boldsymbol\theta^*=\boldsymbol\theta+c\,
+     \boldsymbol\varepsilon$, $\boldsymbol\varepsilon\sim N(\mathbf 0,\mathbf I_D)$, accepted with
+     probability $\min\{1,\exp(\ell_i(\boldsymbol\theta^*)-\ell_i(\boldsymbol\theta))\}$. The chain
+     continues across cycles; each cycle takes `n_mh_steps` steps (default 5, mirt `MHDRAWS`) and uses
+     the final state (one imputation per cycle, mirt `KDRAWS = 1`). The chains start at
+     $\boldsymbol\theta_i=\mathbf 0$ and first run 50 steps at the starting values.
+   - **Proposal scale.** $c$ starts at 1 and is tuned during the warm-up steps and stage I by
+     $c\leftarrow c\exp(a-a^*)$, with $a$ the acceptance rate over persons of the last step or cycle
+     and $a^*=$ `target_acceptance` (default 0.3; mirt keeps its rate between 0.3 and 0.4). It is
+     frozen from stage II on, so stages II and III use a fixed Markov kernel.
+   - **Stage I** (`n_burn_in`, default 150, mirt `BURNIN`): $\boldsymbol\eta_{k+1}=
+     \boldsymbol\eta_k+\gamma_0\,\operatorname{clip}(\mathbf H_k^{-1}\mathbf s_k,\pm1)$ with
+     $\gamma_0=0.2$, $\mathbf s_k=\nabla\ell$ and $\mathbf H_k$ at the current draws (one Newton step
+     on the complete-data log-likelihood, clipped elementwise as mirt does). mirt takes a BFGS
+     maximization of $\ell$ (15 iterations) instead; the fixed point is the same.
+   - **Stage II** (`n_sem_cycles`, default 100, mirt `SEMCYCLES`): the same update; then
+     $\boldsymbol\eta$ is set to the mean of the stage-II iterates and $\boldsymbol\Gamma_0$ to the
+     mean of the stage-II $\mathbf H_k$.
+   - **Stage III** (at most `max_cycles`, default 2000, mirt `NCYCLES`): with the gain
+     $\gamma_k=(g_1/k)^{g_2}$, $(g_1,g_2)=$ `gain` $=(0.1,0.75)$ (mirt's `gain`; the exponent in
+     $(\tfrac12,1]$ meets the Robbins–Monro conditions $\sum\gamma_k=\infty$, $\sum\gamma_k^2<\infty$;
+     Robbins & Monro, 1951),
+     $$\boldsymbol\Gamma_k=\boldsymbol\Gamma_{k-1}+\gamma_k(\mathbf H_k-\boldsymbol\Gamma_{k-1}),
+     \qquad\boldsymbol\eta_k=\boldsymbol\eta_{k-1}+\gamma_k\boldsymbol\Gamma_k^{-1}\mathbf s_k.$$
+     **Convergence** (mirt's rule): the largest absolute change of $\boldsymbol\eta$ is below `tol`
+     (default $10^{-3}$, mirt's MH-RM `TOL`) on three consecutive cycles; otherwise a
+     `ConvergenceWarning`.
+   - **Feasibility.** A step that leaves the table bounds, makes $\boldsymbol\Sigma$ not positive
+     definite or makes $\ell$ non-finite at the current draws (e.g. disordered GRM thresholds) is
+     halved, up to 10 times, and the iterate is kept otherwise (mirt halves towards the bound).
+   - **Determinism.** `fit(..., method=MHRM(), key=jax.random.key(s))` requires a JAX PRNG key; all
+     random numbers come from splits of it, so a fit is a deterministic function of the data, the
+     settings and the key (on one platform). Starting values are those of BA-EM (§4.10, §41.4).
+   - **Implementation.** One jitted cycle kernel for stages I–III (sampler, derivatives, update)
+     driven by a Python loop that checks convergence, as the adaptive stages of §41.11 are. The
+     problem's structure (item blocks, one-hot maps, data, bounds) is passed as a pytree, so fits of
+     problems with the same shapes compile once; no per-shape Python branching inside the kernel.
+     The per-item derivatives are mapped onto $\boldsymbol\eta$ by products with constant one-hot
+     matrices rather than scatters, which are slow on CPU.
+4. **Standard errors (`se="louis"`, the default with MH-RM, or `None`).** After convergence the
+   chain runs `n_se_cycles` (default 1000, mirt `MHRM_SE_draws` 2000) more cycles at the fixed
+   estimate $\hat{\boldsymbol\eta}$, and the observed information is Louis' (1982) identity
+   $\mathbf I=E[\mathbf H\mid\mathbf Y]-\operatorname{Cov}(\nabla\ell\mid\mathbf Y)$ with Monte
+   Carlo averages. Persons are independent given $\mathbf Y$, so the covariance of the total score is
+   the sum of the per-person covariances:
+   $$\hat{\mathbf I}=\frac1K\sum_{k=1}^K\mathbf H_k-\sum_{i=1}^N\Big[\frac1K\sum_k\mathbf s_{ik}
+   \mathbf s_{ik}^\top-\bar{\mathbf s}_i\bar{\mathbf s}_i^\top\Big],\qquad
+   \bar{\mathbf s}_i=\frac1K\sum_k\mathbf s_{ik}.$$
+   Cai (2010, both papers; after Gu & Kong, 1998) runs the same identity as a Robbins–Monro recursion during stage III (mirt
+   `SE.type = "MHRM"` reruns it at the fixed estimate with the gain $(0.1/t)^{0.75}$); at a fixed
+   $\boldsymbol\eta$ the plain average (gain $1/k$) is the efficient choice, and the per-person form
+   drops the $N(N-1)$ cross-person products of the total score, which have expectation zero but add
+   Monte Carlo noise. With $K$ autocorrelated draws the per-person covariances are biased low by
+   about $\tau/K$ ($\tau$ the integrated autocorrelation time in cycles). A non-invertible
+   $\hat{\mathbf I}$ gives NaN SEs and a warning. Oakes or Hessian SEs on a quadrature are not
+   offered with MH-RM. The SEs are evaluated at the MH-RM estimate, so they inherit its Monte Carlo
+   error (V74a).
+5. **Log-likelihood and quadrature of the result.** MH-RM gives no marginal log-likelihood. The
+   result carries a quadrature — the `quadrature` argument, by default the product grid for $D\le3$,
+   `Quadrature.qmc()` for $D=4,5$ (moved to the estimated $N(\hat{\boldsymbol\mu},
+   \hat{\boldsymbol\Sigma})$ as the second stage of §31 does, except for exploratory models) and
+   `Quadrature.adaptive_qmc()` for $D\ge6$ — and `loglik` is the marginal log-likelihood at
+   $\hat{\boldsymbol\eta}$ on it, one deterministic evaluation (adaptive: one stage centered at each
+   pattern's Laplace approximation under $\hat{\boldsymbol\eta}$). AIC / BIC, model comparison,
+   scores (EAP / MAP / ML / WLE / PV on fixed nodes, EAP on adaptive nodes), item fit, $M_2$,
+   information, plots and simulation then run unchanged, with the restrictions of that quadrature.
+   Adaptive scoring uses the estimated latent moments even when they were free. mirt's MH-RM
+   log-likelihood is an importance-sampling estimate (`draws`), so it is itself random.
+6. **Result.** `_method` is the `MHRM` object (saved in JSON with type `"MHRM"`; schema 17).
+   `n_iter` counts the cycles of stages I–III (`n_em_evaluations` the same); `history` has the
+   usual columns (`loglik` and `log_posterior` NaN, since no marginal likelihood is computed per
+   cycle; `safeguard` marks a halved step) plus `stage`, `gain`, `acceptance`, `proposal_scale` and
+   `complete_loglik` (not saved in JSON). Exploratory fits are reflected as in §41.2 before the SE
+   stage (the chains with them), so `loadings()`, `rotate()` with rotated SEs from the Louis
+   covariance (§41.7) and `summary(rotation=)` work. `summary()` names MH-RM on the convergence
+   line. Methods that refit (`bootstrap()`, `profile_ci()`) raise `SpecificationError` on an MH-RM
+   result in this stage.
+7. **Validation (V74).** (a) Agreement with BA-EM on product grids for $D=2$: a confirmatory 2PL
+   with a free correlation, exploratory GRM ($K=4$) and GPCM ($K=3$); estimates within a tolerance
+   set by the Monte Carlo spread over seeds, Louis SEs against Oakes SEs, and the log-likelihood at
+   the MH-RM estimate against the BA-EM maximum. (b) Exact factorization: the six-factor
+   independent-cluster 2PL of V78a against separate unidimensional fits. (c) mirt: the six-factor
+   exploratory 2PL of V78c (`tests/reference/v78_mhrm.json`; intercepts, communalities, aligned
+   oblimin loadings) and a new three-factor confirmatory GRM with correlated factors
+   (`validation/r/v74_mhrm_reference.R`: mirt MH-RM with three seeds and `SE.type = "MHRM"`, and
+   mirt EM with Oakes SEs). (d) Unit tests: the mapped derivatives against `jax.hessian`, the same
+   key gives the same fit, and the specification errors.
+   **Monte Carlo error at the defaults (measured 2026-12-02).** With mirt's gain and stopping rule
+   stage III stops after 50–150 cycles, so the estimates keep a Monte Carlo error of about 0.1–0.3
+   SE for well-determined parameters and up to about 0.9 SE for weakly determined ones (V74a/b);
+   `tol=2e-4` lowers the RMS error of the V74a 2PL from 0.014 to 0.009 at twice the cycles.
+   Cai's original gain $1/k$ (`gain=(1, 1)`) was not more accurate under the same stopping rule
+   (V74b: largest error 0.13–0.29 against 0.16–0.35), so mirt's defaults stay. SEs are evaluated
+   at the estimate and inherit its error.
+8. **Order of work.** (1) kernels and the derivative check; (2) stages I–III and V74a estimates;
+   (3) Louis SEs; (4) the result: log-likelihood on the quadrature, reflection, JSON, summary; (5)
+   V74b and V74c.
 
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
@@ -5743,6 +5875,7 @@ existing quadrature grid.
 - Browne, M. W. (1972). Oblique rotation to a partially specified target. *British Journal of Mathematical and Statistical Psychology*, 25(2), 207–212.
 - Cai, L. (2010). A two-tier full-information item factor analysis model with applications. *Psychometrika*, 75(4), 581–612.
 - Cai, L. (2010). High-dimensional exploratory item factor analysis by a Metropolis–Hastings Robbins–Monro algorithm. *Psychometrika*, 75(1), 33–57.
+- Cai, L. (2010). Metropolis–Hastings Robbins–Monro algorithm for confirmatory item factor analysis. *Journal of Educational and Behavioral Statistics*, 35(3), 307–335.
 - Candell, G. L., & Drasgow, F. (1988). An iterative procedure for linking metrics and assessing item bias in item response theory. *Applied Psychological Measurement*, 12(3), 253–260.
 - Casella, G., & Berger, R. L. (2002). *Statistical Inference* (2nd ed.). Duxbury.
 - Chalmers, R. P. (2012). mirt: A multidimensional item response theory package for the R environment. *Journal of Statistical Software*, 48(6).
@@ -5753,6 +5886,8 @@ existing quadrature grid.
 - Christensen, K. B., Makransky, G., & Horton, M. (2017). Critical values for Yen's Q3: Identification of local dependence in the Rasch model using residual correlations. *Applied Psychological Measurement*, 41(3), 178–194.
 - Cohen, J. (1960). A coefficient of agreement for nominal scales. *Educational and Psychological Measurement*, 20(1), 37–46.
 - Cook, R. D., & Johnson, M. E. (1981). A family of distributions for modelling non-elliptically symmetric multivariate data. *JRSS B*, 43(2), 210–218.
+- Gu, M. G., & Kong, F. H. (1998). A stochastic approximation algorithm with Markov chain Monte-Carlo method for incomplete data estimation problems. *Proceedings of the National Academy of Sciences*, 95(13), 7270–7274.
+- Hastings, W. K. (1970). Monte Carlo sampling methods using Markov chains and their applications. *Biometrika*, 57(1), 97–109.
 - Hayashi, K., Bentler, P. M., & Yuan, K.-H. (2007). On the likelihood ratio test for the number of factors in exploratory factor analysis. *Structural Equation Modeling*, 14(3), 505–526.
 - Hendrickson, A. E., & White, P. O. (1964). Promax: A quick method for rotation to oblique simple structure. *British Journal of Statistical Psychology*, 17(1), 65–70.
 - Jennrich, R. I. (1973). Standard errors for obliquely rotated factor loadings. *Psychometrika*, 38(4), 593–604.
@@ -5836,6 +5971,7 @@ existing quadrature grid.
 - Maydeu-Olivares, A., & Joe, H. (2006). Limited information goodness-of-fit testing in multidimensional contingency tables. *Psychometrika*, 71(4), 713–732.
 - Maydeu-Olivares, A., & Joe, H. (2014). Assessing approximate fit in categorical data analysis. *Multivariate Behavioral Research*, 49(4), 305–328.
 - McLachlan, G. J., & Peel, D. (2000). *Finite Mixture Models*. Wiley.
+- Metropolis, N., Rosenbluth, A. W., Rosenbluth, M. N., Teller, A. H., & Teller, E. (1953). Equation of state calculations by fast computing machines. *Journal of Chemical Physics*, 21(6), 1087–1092.
 - Meade, A. W. (2010). A taxonomy of effect size measures for the differential functioning of items and scales. *Journal of Applied Psychology*, 95(4), 728–743.
 - Mislevy, R. J. (1984). Estimating latent distributions. *Psychometrika*, 49(3), 359–381.
 - Mislevy, R. J. (1985). Estimation of latent group effects. *Journal of the American Statistical Association*, 80(392), 993–997.
@@ -5866,6 +6002,7 @@ existing quadrature grid.
 - Reckase, M. D., & McKinley, R. L. (1991). The discriminating power of items that measure more than one dimension. *Applied Psychological Measurement*, 15(4), 361–373.
 - Revelle, W. (2024). *psych: Procedures for psychological, psychometric, and personality research* (R package). Northwestern University.
 - Roberts, J. S., Donoghue, J. R., & Laughlin, J. E. (2000). A general item response theory model for unfolding unidimensional polytomous responses. *Applied Psychological Measurement*, 24(1), 3–32.
+- Robbins, H., & Monro, S. (1951). A stochastic approximation method. *Annals of Mathematical Statistics*, 22(3), 400–407.
 - Robins, J., Breslow, N., & Greenland, S. (1986). Estimators of the Mantel–Haenszel variance consistent in both sparse data and large-strata limiting models. *Biometrics*, 42(2), 311–323.
 - Rodriguez, A., Reise, S. P., & Haviland, M. G. (2016). Evaluating bifactor models: Calculating and interpreting statistical indices. *Psychological Methods*, 21(2), 137–150.
 - Rost, J. (1990). Rasch models in latent classes: An integration of two approaches to item analysis. *Applied Psychological Measurement*, 14(3), 271–282.

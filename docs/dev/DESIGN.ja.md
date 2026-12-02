@@ -17,7 +17,7 @@
 - JAX による jit・vmap・GPU 対応、自動微分による拡張容易性（新しい項目モデルやリンキング基準を微分を手書きせず追加できる）。
 
 ### 非目的（少なくとも v1 では）
-- R `mirt` の全機能の網羅。MHRM, MCEM, CDM, CAT は対象外（探索的 MIRT は §41。6 因子以上も MH-RM ではなく適応型 QMC で扱う）。
+- R `mirt` の全機能の網羅。MCEM, CDM, CAT は対象外（探索的 MIRT は §41。6 因子以上も適応型 QMC で扱う。MH-RM は 2 つ目の確率的な推定法として §42）。
 - R の `mirt.model` 文字列構文の再現。
 - 速度で mirt（C++）に勝つこと自体。小規模問題では jit のコンパイル時間で負けてよい。売りは「正しさの検証済み」＋「微分可能・拡張可能」。
 
@@ -540,7 +540,7 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
      5,000 点の QMC に勝つ）。しかし節点がパターンごとなので、共有節点の表 $\bar n_q$, $\bar r_{jkq}$ とそれを使う
      項目ごとの M-step がなくなり、Oakes は適応の部分も微分しなければならず、mirt には EM の参照値がない。
    - *MH-RM*（Cai, 2010, *Psychometrika* 75(1)）と MCEM: 確率的。mirt にはどちらもあるが、決定論的な BA-EM の
-     設計の外（§1 の非目的）。
+     設計の外（§1 の非目的）。MH-RM は後に、求積ではなく別の推定法として加えた（§42）。
 
    **mirt と R の参照値。** mirt 1.48 には `method = "QMCEM"`（`sfsmisc::QUnif` の `leap = 409` の Halton 点を `qnorm`
    に通し、毎サイクル $\boldsymbol\mu$ と $\operatorname{chol}(\Sigma)$ で動かす。重みは等しく、既定は 5,000 点。Oakes の
@@ -4138,7 +4138,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 1. **範囲（決定、2026-12-01）。** BA-EM による探索的項目因子分析（Bock, Gibbons & Muraki, 1988）。$D\le3$ は直積格子
    （§4.9）、$D=4,5$ は節点固定の QMC（§31）、$D\ge6$ は適応型 QMC（11 項）で行い、§1 の非目的は外す。6 因子以上にも
    MH-RM（Cai, 2010, *Psychometrika* 75(1)）のような確率的アルゴリズムは要らない。そこで破綻するのは EM ではなく、
-   全パターンを共通の節点で積分することである。
+   全パターンを共通の節点で積分することである（MH-RM は別の理由で、後に 2 つ目の推定法として加えた。§42）。
    回転は flexpyirt に JAX で実装する（flexpyctt には置かず、Python の回転ライブラリにも頼らない）。statsmodels の
    `factor_rotation` には geomin と promax がなく微分もできない。`factor_analyzer` は保守が止まっている（§16.8）。
    基準関数を JAX で書けば、GPA の勾配は自動微分で、回転後の負荷量の標準誤差は陰関数微分で得られる（7 項）。
@@ -4314,7 +4314,108 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       oblimin 負荷量、EAP）。(c) 6 因子の探索的 2PL を、3 つのシードでの mirt `method = "MHRM"` と回転によらない量で
       比べる。切片はシード平均から 0.037、共通性は 0.032 以内（シードの SD は 0.02）、列をそろえた oblimin 負荷量は 0.053
       以内。短い段が必要だとわかったのはこのケースである。(d) 母数の回復は、データをシミュレーションした (a) で兼ねる。
-    - **MH-RM** は予定しない。
+    - ここでは精度のために **MH-RM** は要らない。MH-RM は後に別の推定法として加えた（§42）。適応型 QMC が扱わない、
+      相関が自由な確認的モデルも扱える。
+
+## 42. Metropolis–Hastings Robbins–Monro 推定（MH-RM）
+
+1. **範囲（決定、2026-12-02）。** MH-RM（Cai, 2010, *Psychometrika* 75(1)。確認的モデルは Cai, 2010, *JEBS* 35(3)）を
+   BA-EM と並ぶ 2 つ目の推定法として加え、`fit(..., method=MHRM(...))` で選ぶ。§31 と §41.11 の決定論的な経路を
+   置き換えるものではない。加える理由は、(a) 同じ最尤推定値に別のアルゴリズムで達するので、求積の経路を独立に
+   確かめられる、(b) 節点を使わず、計算量が $N$, $J$, $D$ に線形なので、適応型 QMC が扱わない（§41.11）多因子で
+   相関が*自由*な確認的モデルを推定できる、(c) mirt の利用者になじみがある、の 3 つ。第 1 段階: 1 群、多次元
+   （$D\ge2$）の正規潜在分布、探索的（§41）と確認的（`with_factors`）のモデルで、潜在の平均・分散・相関はどれも
+   自由でも固定でもよい。項目モデルは 2PL、GRM、GPCM。項目間で共有するパラメタも可。多母集団、bifactor / two-tier、
+   正規でない潜在分布、重み、クラスター、事前分布、項目デザイン、潜在回帰、`n_starts > 1` はそれぞれ
+   `SpecificationError`。
+2. **完全データ尤度。** 受検者の特性 $\boldsymbol\Theta=(\boldsymbol\theta_1,\dots,\boldsymbol\theta_N)$ を欠測データと
+   みなし、
+   $$\ell(\boldsymbol\eta;\mathbf Y,\boldsymbol\Theta)=\sum_{i=1}^N\Big[\sum_j\log P_j(y_{ij}\mid
+   \boldsymbol\theta_i;\boldsymbol\eta)+\log\phi(\boldsymbol\theta_i;\boldsymbol\mu(\boldsymbol\eta),
+   \boldsymbol\Sigma(\boldsymbol\eta))\Big]$$
+   とする（欠測の反応は寄与しない）。Fisher の恒等式により観測データのスコアは $E[\nabla\ell\mid\mathbf Y]$ で、MH-RM は
+   これを確率的に近似する。勾配と負のヘッセ行列 $\mathbf H=-\nabla^2\ell$ は項目ごとに求める。項目のパラメタ行に
+   関する $\sum_i\log P_j(y_{ij}\mid\boldsymbol\theta_i)$ の `jax.grad` / `jax.hessian` を同じカーネルの項目で `vmap` し、
+   自由パラメタへの one-hot の対応表で $\boldsymbol\eta$ に足し込む（複数の項目が共有するパラメタは和を受け取り、
+   そうでなければ $\mathbf H$ は項目ごとのブロック対角）。潜在のブロックは $\sum_i\log\phi$ の自動微分のヘッセ行列。
+   足し込みは散布（CPU では遅い）ではなく定数の one-hot 行列との積で行う。単体テストで両方を $\ell$ 全体の
+   `jax.hessian` と比べる。
+3. **アルゴリズム（Cai, 2010, *Psychometrika*。段の構成と既定値は mirt の 3 段に合わせる）。**
+   - **サンプラー。** 各サイクルで $p(\boldsymbol\Theta\mid\mathbf Y,\boldsymbol\eta_k)$ から $\boldsymbol\Theta$ をランダム
+     ウォーク Metropolis（Metropolis et al., 1953; Hastings, 1970）で受検者ごとに独立に（受検者についてベクトル化して）
+     引く。$\boldsymbol\theta^*=\boldsymbol\theta+c\,\boldsymbol\varepsilon$、$\boldsymbol\varepsilon\sim
+     N(\mathbf 0,\mathbf I_D)$ を確率 $\min\{1,\exp(\ell_i(\boldsymbol\theta^*)-\ell_i(\boldsymbol\theta))\}$ で受理する。
+     連鎖はサイクルをまたいで続け、各サイクルで `n_mh_steps` 歩（既定 5、mirt `MHDRAWS`）進めて最後の状態を使う
+     （サイクルあたり 1 回の代入、mirt `KDRAWS = 1`）。連鎖は $\boldsymbol\theta_i=\mathbf 0$ から始め、まず初期値の
+     もとで 50 歩進める。
+   - **提案の幅。** $c$ は 1 から始め、この 50 歩と第 I 段で $c\leftarrow c\exp(a-a^*)$ により調整する。$a$ は直前の
+     1 歩またはサイクルの受検者全体の受理率、$a^*$ は `target_acceptance`（既定 0.3。mirt は受理率を 0.3〜0.4 に
+     保つ）。第 II 段からは固定するので、第 II・III 段のマルコフ核は一定。
+   - **第 I 段**（`n_burn_in`、既定 150、mirt `BURNIN`）: $\boldsymbol\eta_{k+1}=\boldsymbol\eta_k+\gamma_0\,
+     \operatorname{clip}(\mathbf H_k^{-1}\mathbf s_k,\pm1)$、$\gamma_0=0.2$。$\mathbf s_k=\nabla\ell$ と $\mathbf H_k$ は
+     その時点の代入値で求める（完全データ対数尤度の Newton 1 歩を、mirt と同じく要素ごとに切り詰める）。mirt は
+     代わりに $\ell$ を BFGS で（15 反復）最大化する。不動点は同じ。
+   - **第 II 段**（`n_sem_cycles`、既定 100、mirt `SEMCYCLES`）: 同じ更新。最後に $\boldsymbol\eta$ を第 II 段の反復の
+     平均に、$\boldsymbol\Gamma_0$ を第 II 段の $\mathbf H_k$ の平均にする。
+   - **第 III 段**（最大 `max_cycles`、既定 2000、mirt `NCYCLES`）: ゲイン $\gamma_k=(g_1/k)^{g_2}$、
+     $(g_1,g_2)=$ `gain` $=(0.1,0.75)$（mirt の `gain`。指数が $(\tfrac12,1]$ にあれば Robbins–Monro の条件
+     $\sum\gamma_k=\infty$, $\sum\gamma_k^2<\infty$ を満たす。Robbins & Monro, 1951）で
+     $$\boldsymbol\Gamma_k=\boldsymbol\Gamma_{k-1}+\gamma_k(\mathbf H_k-\boldsymbol\Gamma_{k-1}),
+     \qquad\boldsymbol\eta_k=\boldsymbol\eta_{k-1}+\gamma_k\boldsymbol\Gamma_k^{-1}\mathbf s_k.$$
+     **収束**（mirt の規則）: $\boldsymbol\eta$ の変化の絶対値の最大が 3 サイクル続けて `tol`（既定 $10^{-3}$、mirt の
+     MH-RM の `TOL`）未満。届かなければ `ConvergenceWarning`。
+   - **実行可能性。** 表の上下限を出る、$\boldsymbol\Sigma$ が正定値でなくなる、その時点の代入値で $\ell$ が有限で
+     なくなる（例: GRM の閾値の順序が崩れる）ステップは最大 10 回半分にし、それでもだめなら反復を据え置く（mirt は
+     境界に向かって半分にする）。
+   - **決定性。** `fit(..., method=MHRM(), key=jax.random.key(s))` で JAX の PRNG キーが必須。乱数はすべてその分割から
+     作るので、推定はデータ・設定・キーの決定的な関数になる（同じプラットフォーム上で）。初期値は BA-EM と同じ
+     （§4.10、§41.4）。
+   - **実装。** 第 I〜III 段に共通の jit 済みのサイクルのカーネル 1 つ（サンプラー、微分、更新）を、収束を判定する
+     Python のループで回す（§41.11 の適応段と同じ形）。問題の構造（項目ブロック、対応表、データ、上下限）は pytree
+     として渡すので、形の同じ問題を何度推定してもコンパイルは 1 回。カーネル内に形に依存する Python の分岐はない。
+4. **標準誤差（`se="louis"`。MH-RM の既定。または `None`）。** 収束後、推定値 $\hat{\boldsymbol\eta}$ に固定したまま連鎖を
+   さらに `n_se_cycles`（既定 1000、mirt `MHRM_SE_draws` は 2000）サイクル進め、観測情報量を Louis（1982）の恒等式
+   $\mathbf I=E[\mathbf H\mid\mathbf Y]-\operatorname{Cov}(\nabla\ell\mid\mathbf Y)$ のモンテカルロ平均で求める。
+   $\mathbf Y$ のもとで受検者は独立なので、総スコアの共分散は受検者ごとの共分散の和になる:
+   $$\hat{\mathbf I}=\frac1K\sum_{k=1}^K\mathbf H_k-\sum_{i=1}^N\Big[\frac1K\sum_k\mathbf s_{ik}
+   \mathbf s_{ik}^\top-\bar{\mathbf s}_i\bar{\mathbf s}_i^\top\Big],\qquad
+   \bar{\mathbf s}_i=\frac1K\sum_k\mathbf s_{ik}.$$
+   Cai（2010、両論文。Gu & Kong, 1998 に従う）は同じ恒等式を第 III 段の Robbins–Monro 漸化式で回す（mirt
+   `SE.type = "MHRM"` は推定値に固定してゲイン $(0.1/t)^{0.75}$ で回し直す）。$\boldsymbol\eta$ が固定なら単純平均
+   （ゲイン $1/k$）が効率的で、受検者ごとの形にすると、総スコアの受検者間の $N(N-1)$ 個の積（期待値 0 だが
+   モンテカルロの雑音を足す）が消える。自己相関のある $K$ 個の代入値から求める受検者ごとの共分散は、およそ
+   $\tau/K$（$\tau$ はサイクル単位の積分自己相関時間）だけ小さめに偏る。$\hat{\mathbf I}$ が正定値でなければ SE は
+   NaN にして警告する。MH-RM では求積上の Oakes やヘッセ行列の SE は出さない。SE は MH-RM の推定値で評価するので、
+   推定値のモンテカルロ誤差を受け継ぐ（V74a）。
+5. **結果の対数尤度と求積。** MH-RM は周辺対数尤度を出さない。結果は求積を持つ。`quadrature` 引数で、既定は
+   $D\le3$ で直積格子、$D=4,5$ で `Quadrature.qmc()`（探索的モデル以外では §31 の第 2 段と同じく推定した
+   $N(\hat{\boldsymbol\mu},\hat{\boldsymbol\Sigma})$ に移す）、$D\ge6$ で `Quadrature.adaptive_qmc()`。`loglik` は
+   その求積上の $\hat{\boldsymbol\eta}$ での周辺対数尤度で、決定的な 1 回の評価（適応型では、$\hat{\boldsymbol\eta}$ の
+   もとで各パターンをラプラス近似の位置に置いた 1 段）。AIC / BIC、モデル比較、採点（固定節点では EAP / MAP /
+   ML / WLE / PV、適応節点では EAP）、項目適合度、$M_2$、情報量、図、シミュレーションはそのまま動き、制限はその
+   求積のものと同じ。適応型の採点は、潜在のモーメントが自由パラメタでも推定値を使う。mirt の MH-RM の対数尤度は
+   重点サンプリングによる推定（`draws`）なので、それ自体が乱数で揺れる。
+6. **結果。** `_method` は `MHRM` オブジェクト（JSON では型 `"MHRM"`、スキーマ 17）。`n_iter` は第 I〜III 段の
+   サイクル数（`n_em_evaluations` も同じ）。`history` は通常の列（サイクルごとの周辺尤度は計算しないので `loglik` と
+   `log_posterior` は NaN。`safeguard` はステップを半分にしたサイクル）に加えて `stage`、`gain`、`acceptance`、
+   `proposal_scale`、`complete_loglik` を持つ（JSON には保存しない）。探索的モデルは SE の段の前に §41.2 の鏡映を
+   行う（連鎖も一緒に）ので、`loadings()`、Louis の共分散からの回転後の SE を伴う `rotate()`（§41.7）、
+   `summary(rotation=)` が動く。`summary()` は収束の行に MH-RM と書く。推定し直す機能（`bootstrap()`、
+   `profile_ci()`）は、この段階では MH-RM の結果に対して `SpecificationError`。
+7. **照合（V74）。** (a) $D=2$ で直積格子上の BA-EM との一致: 相関が自由な確認的 2PL、探索的 GRM（$K=4$）と
+   GPCM（$K=3$）。推定値はシード間のモンテカルロのばらつきから決めた許容誤差で、Louis の SE は Oakes の SE と、
+   MH-RM の推定値での対数尤度は BA-EM の最大値と比べる。(b) 厳密な分解: V78a の 6 因子の独立クラスター 2PL を
+   1 次元の個別の推定と比べる。(c) mirt: V78c の 6 因子の探索的 2PL（`tests/reference/v78_mhrm.json`。切片、共通性、
+   列をそろえた oblimin 負荷量）と、新しい相関のある 3 因子の確認的 GRM（`validation/r/v74_mhrm_reference.R`: 3 つの
+   シードの mirt MH-RM と `SE.type = "MHRM"`、Oakes の SE 付きの mirt EM）。(d) 単体テスト: 足し込んだ微分を
+   `jax.hessian` と比べる、同じキーなら同じ推定、設定の誤りの検出。
+   **既定値でのモンテカルロ誤差（2026-12-02 測定）。** mirt のゲインと停止規則では第 III 段は 50〜150 サイクルで止まるので、
+   推定値には、よく決まるパラメタで約 0.1〜0.3 SE、決まりにくいものでは最大約 0.9 SE のモンテカルロ誤差が残る
+   （V74a/b）。`tol=2e-4` にすると V74a の 2PL の RMS 誤差は 0.014 から 0.009 に下がり、サイクルは 2 倍になる。
+   Cai の元のゲイン $1/k$（`gain=(1, 1)`）は同じ停止規則のもとでより正確ではなかった（V74b: 最大誤差 0.13〜0.29 と
+   0.16〜0.35）ので、mirt の既定値のままにする。SE は推定値で評価するので、その誤差を受け継ぐ。
+8. **作業順。** (1) カーネルと微分の確認、(2) 第 I〜III 段と V74a の推定値、(3) Louis の SE、(4) 結果（求積上の
+   対数尤度、鏡映、JSON、summary）、(5) V74b と V74c。
 
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
@@ -4345,6 +4446,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Browne, M. W. (1972). Oblique rotation to a partially specified target. *British Journal of Mathematical and Statistical Psychology*, 25(2), 207–212.
 - Cai, L. (2010). A two-tier full-information item factor analysis model with applications. *Psychometrika*, 75(4), 581–612.
 - Cai, L. (2010). High-dimensional exploratory item factor analysis by a Metropolis–Hastings Robbins–Monro algorithm. *Psychometrika*, 75(1), 33–57.
+- Cai, L. (2010). Metropolis–Hastings Robbins–Monro algorithm for confirmatory item factor analysis. *Journal of Educational and Behavioral Statistics*, 35(3), 307–335.
 - Candell, G. L., & Drasgow, F. (1988). An iterative procedure for linking metrics and assessing item bias in item response theory. *Applied Psychological Measurement*, 12(3), 253–260.
 - Casella, G., & Berger, R. L. (2002). *Statistical Inference* (2nd ed.). Duxbury.
 - Chalmers, R. P. (2012). mirt: A multidimensional item response theory package for the R environment. *Journal of Statistical Software*, 48(6).
@@ -4355,6 +4457,8 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Christensen, K. B., Makransky, G., & Horton, M. (2017). Critical values for Yen's Q3: Identification of local dependence in the Rasch model using residual correlations. *Applied Psychological Measurement*, 41(3), 178–194.
 - Cohen, J. (1960). A coefficient of agreement for nominal scales. *Educational and Psychological Measurement*, 20(1), 37–46.
 - Cook, R. D., & Johnson, M. E. (1981). A family of distributions for modelling non-elliptically symmetric multivariate data. *JRSS B*, 43(2), 210–218.
+- Gu, M. G., & Kong, F. H. (1998). A stochastic approximation algorithm with Markov chain Monte-Carlo method for incomplete data estimation problems. *Proceedings of the National Academy of Sciences*, 95(13), 7270–7274.
+- Hastings, W. K. (1970). Monte Carlo sampling methods using Markov chains and their applications. *Biometrika*, 57(1), 97–109.
 - Hayashi, K., Bentler, P. M., & Yuan, K.-H. (2007). On the likelihood ratio test for the number of factors in exploratory factor analysis. *Structural Equation Modeling*, 14(3), 505–526.
 - Hendrickson, A. E., & White, P. O. (1964). Promax: A quick method for rotation to oblique simple structure. *British Journal of Statistical Psychology*, 17(1), 65–70.
 - Jennrich, R. I. (1973). Standard errors for obliquely rotated factor loadings. *Psychometrika*, 38(4), 593–604.
@@ -4438,6 +4542,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Maydeu-Olivares, A., & Joe, H. (2006). Limited information goodness-of-fit testing in multidimensional contingency tables. *Psychometrika*, 71(4), 713–732.
 - Maydeu-Olivares, A., & Joe, H. (2014). Assessing approximate fit in categorical data analysis. *Multivariate Behavioral Research*, 49(4), 305–328.
 - McLachlan, G. J., & Peel, D. (2000). *Finite Mixture Models*. Wiley.
+- Metropolis, N., Rosenbluth, A. W., Rosenbluth, M. N., Teller, A. H., & Teller, E. (1953). Equation of state calculations by fast computing machines. *Journal of Chemical Physics*, 21(6), 1087–1092.
 - Meade, A. W. (2010). A taxonomy of effect size measures for the differential functioning of items and scales. *Journal of Applied Psychology*, 95(4), 728–743.
 - Mislevy, R. J. (1984). Estimating latent distributions. *Psychometrika*, 49(3), 359–381.
 - Mislevy, R. J. (1985). Estimation of latent group effects. *Journal of the American Statistical Association*, 80(392), 993–997.
@@ -4468,6 +4573,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Reckase, M. D., & McKinley, R. L. (1991). The discriminating power of items that measure more than one dimension. *Applied Psychological Measurement*, 15(4), 361–373.
 - Revelle, W. (2024). *psych: Procedures for psychological, psychometric, and personality research* (R package). Northwestern University.
 - Roberts, J. S., Donoghue, J. R., & Laughlin, J. E. (2000). A general item response theory model for unfolding unidimensional polytomous responses. *Applied Psychological Measurement*, 24(1), 3–32.
+- Robbins, H., & Monro, S. (1951). A stochastic approximation method. *Annals of Mathematical Statistics*, 22(3), 400–407.
 - Robins, J., Breslow, N., & Greenland, S. (1986). Estimators of the Mantel–Haenszel variance consistent in both sparse data and large-strata limiting models. *Biometrics*, 42(2), 311–323.
 - Rodriguez, A., Reise, S. P., & Haviland, M. G. (2016). Evaluating bifactor models: Calculating and interpreting statistical indices. *Psychological Methods*, 21(2), 137–150.
 - Rost, J. (1990). Rasch models in latent classes: An integration of two approaches to item analysis. *Applied Psychological Measurement*, 14(3), 271–282.
