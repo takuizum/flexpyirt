@@ -172,8 +172,10 @@ def test_two_factor_exploratory_against_gauss_hermite() -> None:
     eap_grid = grid.score(data.iloc[:10], method="EAP")
     eap_adaptive = adaptive.score(data.iloc[:10])
     np.testing.assert_allclose(eap_adaptive.to_numpy(), eap_grid.to_numpy(), atol=5e-2)
-    with pytest.raises(SpecificationError, match="adaptive QMC"):
-        adaptive.score(data.iloc[:10], method="MAP")
+    # MAP needs no quadrature (second stage of §41.11): only the estimates differ.
+    map_grid = grid.score(data.iloc[:10], method="MAP")
+    map_adaptive = adaptive.score(data.iloc[:10], method="MAP")
+    np.testing.assert_allclose(map_adaptive.to_numpy(), map_grid.to_numpy(), atol=5e-2)
     # JSON keeps the quadrature, and scoring works after loading.
     payload = json.loads(adaptive.to_json())
     assert payload["quadrature"]["type"] == "adaptive_qmc"
