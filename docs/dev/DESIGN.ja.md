@@ -3442,7 +3442,7 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
      吸収してしまう。$\theta_f\to-\infty$ で $\bar\sigma_j(\theta_f)\approx\exp\big((\mathbf a^\top\boldsymbol\Phi_{\cdot f})
      \theta_f+d+v/2\big)$ は速さ $\mathbf a^\top\boldsymbol\Phi_{\cdot f}$ で減衰し、$a^*<\mathbf a^\top\boldsymbol\Phi_{\cdot f}$
      の近似ロジスティックより速いので、自由に推定すると $g$ が漸近線から離れてその差を吸収する（シミュレーションした双因子 3PL の
-     mirt での確認で、自由な $g$ は親モデルの値から最大 0.018 ずれた）。(ii) 事前分布がないと（射影では事前分布を外す）$g$ の識別は
+     mirt での確認で、自由な $g$ は親モデルの値から最大 0.012 ずれた）。(ii) 事前分布がないと（射影では事前分布を外す）$g$ の識別は
      弱く、$\mathbf a^\top\boldsymbol\Phi_{\cdot f}\approx0$ の項目では周辺トレースが平らなので識別されない。(iii) 閉じた式と MML が
      同じ漸近線を報告し、射影した項目バンクも親モデルの漸近線を保つ。$g$、$u$ の標準誤差は（固定行なので）報告しない。親モデルの
      ものがそれにあたる。mirt では、`pars = "values"` で得た `sv` の `g`・`u` を親モデルの推定値、`est = FALSE` にして

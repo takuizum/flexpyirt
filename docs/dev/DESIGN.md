@@ -4513,7 +4513,7 @@ two groups.
      \big)$ decays at the rate $\mathbf a^\top\boldsymbol\Phi_{\cdot f}$, faster than the
      approximating logistic with $a^*<\mathbf a^\top\boldsymbol\Phi_{\cdot f}$, so the free fit
      moves $g$ away from the asymptote to absorb the difference (in a mirt check on a simulated bifactor 3PL
-     the free $g$ differed from the parent's by up to 0.018). (ii) Without a prior (projection
+     the free $g$ differed from the parent's by up to 0.012). (ii) Without a prior (projection
      drops priors) $g$ is weakly identified, and not at all for an item with
      $\mathbf a^\top\boldsymbol\Phi_{\cdot f}\approx0$, whose marginal trace is flat. (iii) The
      closed forms and MML then report the same asymptotes, and a projected item bank keeps the
