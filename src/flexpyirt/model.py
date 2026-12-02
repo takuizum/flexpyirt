@@ -297,8 +297,18 @@ class Model:
         return (*latent_param_names(self.n_factors), *self.regression_parameter_names())
 
     def regression_parameter_names(self) -> tuple[str, ...]:
-        """Return the latent-regression coefficient names ``beta_<covariate>`` (DESIGN.md §34)."""
-        return tuple(f"beta_{name}" for name in self.latent_regression)
+        r"""Return the latent-regression coefficient names (DESIGN.md §34).
+
+        ``beta_<covariate>`` for one factor; ``beta_<covariate>_<m>`` for factor ``m`` of a
+        multidimensional model, factor by factor (the rows of :math:`B^\top`, §34.12).
+        """
+        if self.factors is None:
+            return tuple(f"beta_{name}" for name in self.latent_regression)
+        return tuple(
+            f"beta_{name}_{m}"
+            for m in range(1, self.n_factors + 1)
+            for name in self.latent_regression
+        )
 
     def item_kernel(self, item_model: ItemModel) -> ItemKernel:
         """Return ``item_model``'s kernel adapted to this model's dimensionality."""
@@ -1039,7 +1049,16 @@ class Model:
         ``-1`` for a fresh one, on that group's ``beta_<name>`` rows) and passing it as
         ``fit(..., table=)``. DESIGN.md §34.11.
 
-        Supported for unidimensional models with a ``Normal`` latent distribution (in every group).
+        With 2 or 3 confirmatory factors (:meth:`with_factors`),
+        :math:`\boldsymbol\theta_i\sim N(\boldsymbol\mu+B^\top\mathbf x_i,\ \Sigma)`: the
+        ``mean_m`` rows are the intercepts, ``var_m`` and ``cor_ij`` the residual covariance
+        :math:`\Sigma`, and each covariate adds one row ``beta_<name>_<m>`` per factor ``m``. Fix a
+        row at 0 in the parameter table to leave a covariate out of a factor's regression
+        (mirt's per-factor ``formula`` list). DESIGN.md §34.12.
+
+        Supported for unidimensional models and confirmatory models with 2 or 3 factors (not
+        bifactor, two-tier or exploratory), with a ``Normal`` latent distribution in every group
+        and a product quadrature grid (not ``Quadrature.qmc()`` or ``adaptive_qmc()``).
 
         Parameters
         ----------
@@ -1064,9 +1083,13 @@ class Model:
                     f"Latent regression needs a Normal latent distribution in every group, not "
                     f"{other} (DESIGN.md §34)."
                 )
-        if self.factors is not None:
+        if self.factors is not None and (
+            self.is_reduced or self.exploratory or not 2 <= self.n_factors <= 3
+        ):
             raise SpecificationError(
-                "Latent regression is only supported for unidimensional models (DESIGN.md §34)."
+                "Latent regression is supported for unidimensional models and confirmatory "
+                "models with 2 or 3 factors (not bifactor, two-tier or exploratory models; "
+                "DESIGN.md §34.12)."
             )
         if self.latent is not None and not isinstance(self.latent, Normal):
             raise SpecificationError(

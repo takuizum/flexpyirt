@@ -67,6 +67,7 @@ _ml = jax.jit(_scoring.ml_scores)
 _wle = jax.jit(_scoring.wle_scores)
 _pv = jax.jit(_scoring.plausible_values, static_argnames=("n_draws",))
 _summed_score_eap = jax.jit(_information.summed_score_eap)
+_summed_score_eap_by_pattern = jax.jit(_information.summed_score_eap_by_pattern)
 _person_statistics = jax.jit(_personfit.pattern_statistics, static_argnames=("correction",))
 
 PersonFitStatistic = Literal["lz", "lz_star", "infit", "outfit"]
@@ -548,13 +549,6 @@ class FitResult:
                 "the statistic and its reference distribution are defined for unweighted data."
             )
 
-    def _require_no_latent_regression(self, what: str) -> None:
-        """Raise for a latent-regression fit (statistics not yet defined for it; DESIGN.md §34)."""
-        if self._model.has_latent_regression:
-            raise SpecificationError(
-                f"{what} is not available for latent-regression models yet (DESIGN.md §34)."
-            )
-
     def _data_label(self) -> str:
         n_items = len(self._model.item_names)
         weighted = ""
@@ -876,11 +870,6 @@ class FitResult:
                 "multimodal, so the posterior mode need not be unique); use method='EAP', 'ML', "
                 "'WLE', or 'PV'."
             )
-        if method == "EAPsum" and self._model.has_latent_regression:
-            raise SpecificationError(
-                "method='EAPsum' is not available for latent-regression models: the summed-score "
-                "table needs one population latent distribution (DESIGN.md §34)."
-            )
         if method == "EAPsum" and (
             self._model.is_multidimensional
             or self._model.is_empirical_histogram
@@ -961,6 +950,25 @@ class FitResult:
             cols = [f"pv{m}" for m in range(1, n_draws + 1)]
             return pd.DataFrame(draws, columns=cols, index=index)
 
+        if method == "EAPsum" and compiled.problem.covariates is not None:
+            # Each respondent's own prior: the posterior given the summed score and the
+            # covariates (DESIGN.md §34.14).
+            pat_y = np.asarray(compiled.problem.y)
+            pat_sums = np.where(pat_y >= 0, pat_y, 0).sum(axis=1)
+            theta_p, se_p = (
+                np.asarray(a)
+                for a in _summed_score_eap_by_pattern(
+                    compiled.problem, eta, jnp.asarray(pat_sums, dtype=jnp.int32)
+                )
+            )
+            complete = (y >= 0).all(axis=1)
+            return pd.DataFrame(
+                {
+                    "theta": np.where(complete, theta_p[:n][inverse], np.nan),
+                    "se": np.where(complete, se_p[:n][inverse], np.nan),
+                },
+                index=index,
+            )
         if method == "EAPsum":
             _, table_theta, table_se = (
                 np.asarray(a) for a in _summed_score_eap(compiled.problem, eta)
@@ -1046,6 +1054,7 @@ class FitResult:
         min_cell: float = 1.0,
         group: Any = None,
         item_names: list[str] | None = None,
+        covariates: Any = None,
     ) -> pd.DataFrame:
         r"""Item fit statistics: Orlando–Thissen S-X2 and infit / outfit (DESIGN.md §15.40, §25).
 
@@ -1131,15 +1140,16 @@ class FitResult:
             multidimensional models or a ``method`` other than EAP, MAP, ML or WLE.
         """
         check_x64()
-        self._require_no_latent_regression("item_fit()")
         self._require_unweighted("item_fit()")
         stats = _check_statistics(statistics, _ITEM_FIT_STATISTICS, "item_fit()")
         table = None
         if "s_x2" in stats:
-            table = self._s_x2(data, min_cell=min_cell, group=group, item_names=item_names)
+            table = self._s_x2(
+                data, min_cell=min_cell, group=group, item_names=item_names, covariates=covariates
+            )
         if "infit" in stats or "outfit" in stats:
             residual = self._residual_item_fit(
-                data, method=method, group=group, item_names=item_names
+                data, method=method, group=group, item_names=item_names, covariates=covariates
             )
             keys = ["group", "item"] if self._model.is_multigroup else ["item"]
             if "infit" not in stats:
@@ -1151,9 +1161,15 @@ class FitResult:
         return table
 
     def _s_x2(
-        self, data: Any, *, min_cell: float, group: Any, item_names: list[str] | None
+        self,
+        data: Any,
+        *,
+        min_cell: float,
+        group: Any,
+        item_names: list[str] | None,
+        covariates: Any = None,
     ) -> pd.DataFrame:
-        """S-X2 table of :meth:`item_fit` (DESIGN.md §15.40)."""
+        """S-X2 table of :meth:`item_fit` (DESIGN.md §15.40; latent regression §34.14)."""
         model = self._model
         model.require_unidimensional_copulas("item_fit()")
         if model.is_reduced or (model.is_multidimensional and model.is_multigroup):
@@ -1175,7 +1191,8 @@ class FitResult:
             )
         codes, group_names = coerce_groups(group, model, y.shape[0], require_all=False)
         n_categories = [m.kernel.n_categories for _, m in model.items]
-        compiled = compile_problem(model, y, codes, self.parameters, self._quadrature)
+        x = coerce_covariates(covariates, model, y.shape[0])
+        compiled = compile_problem(model, y, codes, self.parameters, self._quadrature, covariates=x)
         prob = compiled.problem
         eta = jnp.asarray(self._eta)
         item_log_probs = _core._item_log_probs(prob, eta)
@@ -1183,7 +1200,9 @@ class FitResult:
         testlet_tables = (
             _core._copula_cell_tables(prob, eta, item_log_probs) if model.has_copulas else []
         )
-        all_weights = np.exp(np.asarray(_core._latent_log_weights(prob, eta)))
+        # Under a latent regression, each group's population is the mixture of its persons'
+        # priors, which makes the expected tables exact sums over the persons (§34.14).
+        all_weights = np.exp(np.asarray(_core.population_log_weights(prob, eta)))
         params = self.parameters
         rows = []
         for g, g_name in enumerate(group_names):
@@ -1218,7 +1237,11 @@ class FitResult:
             is_latent = params["item"] == LATENT_ITEM
             # A testlet's dependence parameter counts for the items of that testlet only.
             is_delta = params["param"].isin(model.copula_parameter_names())
-            n_free_latent = int(params.loc[in_group & is_latent & ~is_delta, "free"].sum())
+            # Latent-regression coefficients are not counted, as in mirt (DESIGN.md §34.14).
+            is_beta = params["param"].isin(model.regression_parameter_names())
+            n_free_latent = int(
+                params.loc[in_group & is_latent & ~is_delta & ~is_beta, "free"].sum()
+            )
             own_delta = {
                 item: int(
                     params.loc[in_group & is_latent & (params["param"] == delta), "free"].sum()
@@ -1247,6 +1270,7 @@ class FitResult:
         group: Any = None,
         item_names: list[str] | None = None,
         statistics: PersonFitStatistic | Sequence[PersonFitStatistic] = ("lz", "infit", "outfit"),
+        covariates: Any = None,
     ) -> pd.DataFrame:
         r"""Person fit: :math:`l_z`, :math:`l_z^*` and person infit / outfit (DESIGN.md §25).
 
@@ -1324,7 +1348,6 @@ class FitResult:
             ``"lz_star"`` with ``method="EAP"``.
         """
         check_x64()
-        self._require_no_latent_regression("person_fit()")
         stats = _check_statistics(statistics, _PERSON_FIT_STATISTICS, "person_fit()")
         if "lz_star" in stats and method not in _LZ_STAR_CORRECTION:
             raise SpecificationError(
@@ -1332,7 +1355,7 @@ class FitResult:
                 "has no estimating equation (use method='ML', 'MAP' or 'WLE')."
             )
         theta, per_row, _, _ = self._residual_rows(
-            data, method=method, group=group, item_names=item_names
+            data, method=method, group=group, item_names=item_names, covariates=covariates
         )
         out: dict[str, np.ndarray] = {"theta": theta}
         if "lz" in stats:
@@ -1359,6 +1382,7 @@ class FitResult:
         group: Any,
         item_names: list[str] | None,
         theta: np.ndarray | None = None,
+        covariates: Any = None,
     ) -> tuple[np.ndarray, dict[str, np.ndarray], np.ndarray, list[Any]]:
         """Ability estimates and per-row person-fit quantities (DESIGN.md §25).
 
@@ -1377,15 +1401,24 @@ class FitResult:
                 f"Person and residual item fit need a point estimate of theta; method must be "
                 f"one of {_RESIDUAL_FIT_METHODS}, got {method!r}."
             )
-        if theta is None:
-            theta = self.score(data, method=method, group=group, item_names=item_names)[
-                "theta"
-            ].to_numpy()
-        theta = np.asarray(theta, dtype=np.float64)
         y = coerce_responses(data, model, item_names=item_names)
+        x = coerce_covariates(covariates, model, y.shape[0])
+        if theta is None:
+            theta = self.score(
+                data, method=method, group=group, item_names=item_names, covariates=x
+            )["theta"].to_numpy()
+        theta = np.asarray(theta, dtype=np.float64)
         codes, group_names = coerce_groups(group, model, y.shape[0], require_all=False)
+        # With covariates, rows merge only with equal covariates, so that each pattern has one
+        # estimate (DESIGN.md §34.14).
         compiled = compile_problem(
-            model, y, codes, self.parameters, self._quadrature, eh_weights=self._eh_weights
+            model,
+            y,
+            codes,
+            self.parameters,
+            self._quadrature,
+            eh_weights=self._eh_weights,
+            covariates=x,
         )
         prob = compiled.problem
         theta_pattern = np.zeros(prob.y.shape[0])
@@ -1401,11 +1434,17 @@ class FitResult:
         return theta, per_row, codes, list(group_names)
 
     def _residual_item_fit(
-        self, data: Any, *, method: ScoreMethod, group: Any, item_names: list[str] | None
+        self,
+        data: Any,
+        *,
+        method: ScoreMethod,
+        group: Any,
+        item_names: list[str] | None,
+        covariates: Any = None,
     ) -> pd.DataFrame:
         """Item infit / outfit table of :meth:`item_fit` (DESIGN.md §25)."""
         _, per_row, codes, group_names = self._residual_rows(
-            data, method=method, group=group, item_names=item_names
+            data, method=method, group=group, item_names=item_names, covariates=covariates
         )
         rows = []
         for g, g_name in enumerate(group_names):
@@ -1474,9 +1513,13 @@ class FitResult:
         """Per item, ``(Q, K_j)`` category probabilities of group 0 at ``nodes`` (default: grid)."""
         return [trace[0] for trace in self._group_traces(prob, nodes)]
 
-    def _compiled_for(self, y: np.ndarray) -> _core.CompiledProblem:
+    def _compiled_for(self, y: np.ndarray, covariates: Any = None) -> _core.CompiledProblem:
+        """Compile single-group ``y`` (with the covariates of a latent regression, §34.14)."""
         codes, _ = coerce_groups(None, self._model, y.shape[0], require_all=False)
-        return compile_problem(self._model, y, codes, self.parameters, self._quadrature).problem
+        x = coerce_covariates(covariates, self._model, y.shape[0])
+        return compile_problem(
+            self._model, y, codes, self.parameters, self._quadrature, covariates=x
+        ).problem
 
     def _simulate_responses(self, key: Any, missing: np.ndarray) -> np.ndarray:
         r"""Simulate responses from the fitted model, NaN where ``missing`` (``(N, J)`` bool).
@@ -1514,6 +1557,7 @@ class FitResult:
         *,
         group: Any = None,
         item_names: list[str] | None = None,
+        covariates: Any = None,
     ) -> LocalDependenceResult:
         r"""Local-dependence statistics for every item pair (DESIGN.md §16.11).
 
@@ -1571,15 +1615,21 @@ class FitResult:
         from flexpyirt.dimensionality import LocalDependenceResult
 
         check_x64()
-        self._require_no_latent_regression("local_dependence()")
         self._require_unweighted("local_dependence()")
         model = self._model
         model.require_unidimensional_copulas("local_dependence()")
         y = coerce_responses(data, model, item_names=item_names)
         codes, group_names = coerce_groups(group, model, y.shape[0], require_all=False)
         names = [name for name, _ in model.items]
+        x = coerce_covariates(covariates, model, y.shape[0])
         compiled = compile_problem(
-            model, y, codes, self.parameters, self._quadrature, eh_weights=self._eh_weights
+            model,
+            y,
+            codes,
+            self.parameters,
+            self._quadrature,
+            eh_weights=self._eh_weights,
+            covariates=x,
         )
         prob = compiled.problem
         eta = jnp.asarray(self._eta)
@@ -1588,7 +1638,8 @@ class FitResult:
         on_grid = self._group_traces(prob)  # per item (G, Q, K_j)
         red = prob.reduction
         if red is None:
-            weights = np.exp(np.asarray(_core._latent_log_weights(prob, eta)))  # (G, Q)
+            # The persons' prior mixture under a latent regression (DESIGN.md §34.14).
+            weights = np.exp(np.asarray(_core.population_log_weights(prob, eta)))  # (G, Q)
         else:
             log_primary, log_block = _core._bifactor_log_weights(prob, eta)
             primary_weights = np.exp(np.asarray(log_primary))  # (G, Q_p)
@@ -1885,6 +1936,7 @@ class FitResult:
         newton_steps: int = 1,
         tol: float = 1e-8,
         max_iter: int = 100,
+        covariates: Any = None,
     ) -> JSIResult:
         r"""Jackknife slope index (Edwards, Houts & Cai, 2018; DESIGN.md §16.17).
 
@@ -1960,7 +2012,6 @@ class FitResult:
         from flexpyirt.errors import ConvergenceWarning
 
         check_x64()
-        self._require_no_latent_regression("jsi()")
         self._model.require_no_copulas("jsi()")
         self._require_unweighted("jsi()")
         model = self._model
@@ -2003,7 +2054,7 @@ class FitResult:
                 stacklevel=2,
             )
         y = coerce_responses(data, self._model, item_names=item_names)
-        prob = self._compiled_for(y)
+        prob = self._compiled_for(y, covariates=covariates)
         eta = np.asarray(self._eta, dtype=np.float64)
 
         params = self.parameters
@@ -2088,6 +2139,7 @@ class FitResult:
         group: Any = None,
         item_names: list[str] | None = None,
         ci: float = 0.90,
+        covariates: Any = None,
     ) -> pd.DataFrame:
         r"""Compute the :math:`M_2` / :math:`M_2^*` limited-information fit statistic (§16.3).
 
@@ -2174,7 +2226,6 @@ class FitResult:
             that nobody answered (in some group).
         """
         check_x64()
-        self._require_no_latent_regression("m2()")
         self._require_unweighted("m2()")
         model = self._model
         model.require_unidimensional_copulas("m2()")
@@ -2204,8 +2255,15 @@ class FitResult:
                 f" in group {group_names[int(np.argmin(sizes))]!r}" if model.is_multigroup else ""
             )
             raise SpecificationError(f"m2() requires at least 2 respondents{where}.")
+        x = coerce_covariates(covariates, model, y.shape[0])
+        if x is not None and (y < 0).any():
+            raise SpecificationError(
+                "m2() for a latent-regression model needs complete data: with missing responses "
+                "the expected margin of the respondents to an item or pair depends on who they "
+                "are, which the MCAR rescaling of Gamma does not cover (DESIGN.md §34.14)."
+            )
 
-        compiled = compile_problem(model, y, codes, self.parameters, self._quadrature)
+        compiled = compile_problem(model, y, codes, self.parameters, self._quadrature, covariates=x)
         n_categories = [m.kernel.n_categories for _, m in model.items]
         res = _m2.m2_statistic(
             compiled.problem,

@@ -80,7 +80,7 @@ class _FormSpec:
     weights: np.ndarray
 
 
-def _require_fit(res: Any, role: str) -> FitResult:
+def _require_fit(res: Any, role: str, *, allow_regression: bool = False) -> FitResult:
     if not isinstance(res, FitResult):
         raise SpecificationError(f"{role} must be a FitResult, got {type(res).__name__}.")
     if res._model.n_factors != 1:
@@ -88,10 +88,12 @@ def _require_fit(res: Any, role: str) -> FitResult:
             f"{role} has {res._model.n_factors} factors; IRT equating supports unidimensional "
             "models only."
         )
-    if res._model.has_latent_regression:
+    if res._model.has_latent_regression and not allow_regression:
         raise SpecificationError(
-            f"{role} is a latent-regression model; IRT equating needs one population latent "
-            "distribution, which a latent regression does not have (DESIGN.md §34)."
+            f"{role} is a latent-regression model; observed-score equating and summed-score "
+            "distributions need one population latent distribution, which a latent regression "
+            "does not have (one prior per person). True-score equating uses the item parameters "
+            "only and is available (DESIGN.md §34.14)."
         )
     return res
 
@@ -744,8 +746,9 @@ def irt_equate(
         method) a test characteristic curve that decreases.
     """
     check_x64()
-    new = _require_fit(new, "new")
-    old = _require_fit(old, "old")
+    # True-score equating uses the item parameters only (DESIGN.md §34.14).
+    new = _require_fit(new, "new", allow_regression=method == "true_score")
+    old = _require_fit(old, "old", allow_regression=method == "true_score")
     if not isinstance(se, bool):
         raise SpecificationError(f"se must be a bool, got {se!r}.")
     if method not in get_args(EquatingMethod):
