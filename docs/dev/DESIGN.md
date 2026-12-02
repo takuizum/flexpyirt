@@ -6143,14 +6143,54 @@ existing quadrature grid.
       adaptation itself is not differentiated (the objection of §12.6).
     - **Diagnostic.** The smallest effective number of points $(\sum_q w_{pq})^2/\sum_q w_{pq}^2$
       over patterns gives a warning below 5% of $Q$.
-    - **Scope (implemented).** One group; a latent distribution without free parameters
-      (exploratory models, or confirmatory models with fixed correlations; free correlations
-      would need a latent M-step and are not supported); no priors, no parameters shared across
-      items, no weights or clusters, one start; `se` is `"oakes"`, `"hessian"` (the same
-      matrix here) or `None`; $D=2,\dots,9$ (latent correlation names `cor_ij` use one digit per
+    - **Scope (first stage, 2026-12-01).** One group; a latent distribution without free
+      parameters; no priors, no parameters shared across items, no weights or clusters, one
+      start; `se` is `"oakes"`, `"hessian"` or `None`; EAP scoring only. Lifted in the second
+      stage (below).
+    - **Second stage (decision and implementation, 2026-12-02, #215; validated in V89).** Because each stage
+      maximizes the discretized likelihood directly (L-BFGS, not EM), nothing needs a latent
+      M-step:
+      - *Groups and free latent moments.* Patterns are compressed per (group, pattern) and
+        blocked so that each block holds one group's patterns; the stage stores only the
+        proposal terms $-\log Q+\tfrac D2\log2\pi+\tfrac12\lVert\mathbf z_q\rVert^2+
+        \log|s\hat{\mathbf L}_p|$, and $\log\phi(\boldsymbol\theta_{pq};\boldsymbol\mu_g,
+        \boldsymbol\Sigma_g)$ is evaluated in the objective at the current latent parameters of
+        the pattern's group, so free means, variances and correlations (any group) are
+        estimated with the item parameters. A covariance that is not positive definite gives a
+        non-finite value, which the line search rejects. The Laplace centers use the group's
+        latent distribution.
+      - *Proposal scale with free variances.* The score of a latent variance weights the
+        posterior tails by $(\theta-\mu)^2$. On the two-group case of V89a, at the grid MLE,
+        the fixed-node score of the focal `var_1` was 0.84 with $s=1.2$ and 2048 points (0.18
+        with 8192), which moved the estimate by 0.15 SE and raised its SE by 17%; with $s=1.5$
+        it was $-0.05$ and every latent SE was within 0.1% of the grid's (measured 2026-12-02).
+        `proposal_scale=None` (the default) is therefore 1.2, or 1.5 when a latent variance or
+        correlation is free; the fitted result stores the number.
+      - *Priors, bounds and shared parameters.* The objective is the log posterior
+        $\tilde\ell+\log\pi$ (§4.7); L-BFGS-B gets the table bounds (finite bounds moved
+        inside by $10^{-8}(1+|b|)$, since $g=0$ or a variance of 0 has no finite likelihood) and
+        Newton steps are halved until they stay inside. A free index shared by several items or
+        groups maps to one value, so equality constraints need nothing else.
+      - *Several starts.* The stages run from each start of §30.7 (perturbed on the bound-free
+        scale, as BA-EM) in turn and the highest log posterior wins, with BA-EM's tie rule and
+        `FitResult.starts`.
+      - *Weights, clusters and covariances.* Pattern counts are sums of weights. `"crossprod"`
+        and `"sandwich"` use per-pattern scores $\mathbf s_p=\nabla\log\tilde L_p$ on the last
+        stage's nodes (forward mode per block), mapped back to rows, with BA-EM's meat
+        (§17.5–§17.6: $\sum_iw_i^2\mathbf s_i\mathbf s_i^\top$, or the cluster sums with
+        $G/(G-1)$) plus the prior curvature, and the inverse negative Hessian as the bread.
+      - *Scores.* MAP, ML and WLE need no quadrature: they run the Newton iterations and SE
+        rules of the fixed-node scorers (§15.39, §15.41) on the same objectives, started at the
+        adaptive EAP. PV draws are sampling–importance resampling on each row's adaptive nodes
+        (Rubin, 1987; Smith & Gelfand, 1992): node $q$ with probability $w_{pq}L_p/\tilde L_p$,
+        so the draws follow the weighted-node posterior whose moments are the adaptive EAP and
+        SD; with 2048 points ties are rare for a few draws. EAPsum stays unidimensional.
+      - *Not yet.* Non-normal latent distributions, bifactor / two-tier models, testlet
+        copulas, item designs and latent regressions still raise `SpecificationError`.
+    - **Both stages:** $D=2,\dots,9$ (latent correlation names `cor_ij` use one digit per
       factor, so `with_factors()` and `with_exploratory_factors()` accept up to nine factors and
-      `Quadrature.qmc()` still stops at five). Scoring is EAP only (adaptive nodes per scored
-      pattern); features that need nodes shared by all patterns raise `SpecificationError`
+      `Quadrature.qmc()` still stops at five). Features that need nodes shared by all patterns
+      (item fit, $M_2$, information on the grid) raise `SpecificationError`
       through `Quadrature.grid()`. Loadings, rotation and rotated SEs work (they need only the
       parameters and their covariance), and JSON saves the quadrature (schema 15).
     - **Study** (`benchmarks/adaptive_qmc_study.py`, 2026-12-01). Error of the log-likelihood at

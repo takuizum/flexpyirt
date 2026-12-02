@@ -126,14 +126,15 @@ def _build(model: Model, prep: Prepared, n_free: int, n_mh_steps: int) -> _Stati
     table = prep.table
     blocks = []
     for fam in _families(model, table):
-        fi = fam.free_index
+        # One group (DESIGN.md §42.1): the families' first group axis.
+        fi = fam.free_index[0]
         blocks.append(
             _Block(
                 kernel=fam.kernel,
                 columns=jnp.asarray(fam.columns),
                 free=jnp.asarray(fi >= 0),
                 safe_index=jnp.asarray(np.where(fi >= 0, fi, 0)),
-                fixed=jnp.asarray(fam.fixed),
+                fixed=jnp.asarray(fam.fixed[0]),
                 select=jnp.asarray(_selection(fi, n_free)),
             )
         )
@@ -712,8 +713,9 @@ def result_loglik(
     table = params.copy()
     table["value"] = table["estimate"]
     if quad.kind == "adaptive_qmc":
-        from flexpyirt._adaptive import adaptive_loglik
+        from flexpyirt._adaptive import adaptive_loglik, resolve_quadrature
 
+        quad = resolve_quadrature(quad, model, table)
         return quad, adaptive_loglik(model, table, eta, quad, prep.y)
     if quad.kind == "qmc" and quad.proposal_mean is None and not model.exploratory:
         from flexpyirt._adaptive import _fixed_latent, _latent_moments

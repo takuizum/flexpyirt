@@ -1647,7 +1647,7 @@ the one before it, and so on (mirt's `mirt(data, D)`); `anchors` names other ite
 `TwoPL`, `GRM` or `GPCM`. Starting values come from polychoric correlations and an unrotated EFA.
 After the fit, each factor is reflected so that its slopes sum to a positive number. Two or three
 factors use product grids, four or five `Quadrature.qmc()`, six to nine
-`Quadrature.adaptive_qmc()` (per-pattern quasi-Monte Carlo points; EAP scoring only).
+`Quadrature.adaptive_qmc()` (per-pattern quasi-Monte Carlo points).
 
 #### `FitResult.loadings`
 
