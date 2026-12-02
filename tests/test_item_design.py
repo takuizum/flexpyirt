@@ -104,7 +104,7 @@ def test_errors() -> None:
     with pytest.raises(IdentificationError, match="full column rank"):
         fit(base.with_item_design(collinear), _data())
     with pytest.raises(SpecificationError, match="item design"):
-        fit(base.with_item_design(_design()), _data(), method=BAEM(squarem=True))
+        fit(base.with_item_design(_design()), _data(), method=BAEM(anderson=True))
     with pytest.raises(SpecificationError, match="param= is only"):
         base.with_item_design(_multi_design(), param="d")
     with pytest.raises(SpecificationError, match="listed twice"):
@@ -490,3 +490,52 @@ def test_weighted_design_is_equal_across_items(se: str) -> None:
     assert structured._sum_weights == pytest.approx(float(weights.sum()))
     assert structured._n_clusters == shared._n_clusters
     _assert_json_round_trip(structured)
+
+
+# ---- Several starts and SQUAREM (stage 5, DESIGN.md §39.11) ------------------------------------
+
+
+@pytest.mark.slow  # JIT compilation of the accelerated / batched design EM
+def test_squarem_reaches_the_plain_em_optimum() -> None:
+    data, group = _two_group_data()
+    spec = (
+        Model.uniform(TwoPL(), items=MULTI_ITEMS)
+        .with_groups(a=Normal.standard(), b=Normal.free())
+        .equal_across_groups(items=None, params=["a"])
+        .with_item_design(_type_design())
+    )
+    plain = fit(spec, data, group=group, method=BAEM(tol=1e-9))
+    fast = fit(spec, data, group=group, method=BAEM(tol=1e-9, squarem=True))
+    assert fast.converged
+    assert fast.loglik == pytest.approx(plain.loglik, abs=1e-8)
+    assert fast.item_design is not None and plain.item_design is not None
+    np.testing.assert_allclose(
+        fast.item_design["estimate"], plain.item_design["estimate"], atol=1e-6
+    )
+    np.testing.assert_allclose(fast.item_design["se"], plain.item_design["se"], rtol=1e-4)
+    assert fast.n_iter < plain.n_iter
+    assert fast.history["log_posterior"].diff().dropna().ge(-1e-8).all()  # monotone
+    assert fast.n_em_evaluations == int(fast.history["em_evaluations"].iloc[-1])
+
+
+@pytest.mark.slow  # JIT compilation of the accelerated / batched design EM
+def test_several_starts() -> None:
+    import jax
+
+    data = _data()
+    spec = Model.uniform(TwoPL(), items=ITEMS).with_item_design(_design())
+    one = fit(spec, data, method=BAEM(tol=1e-9))
+    many = fit(spec, data, method=BAEM(tol=1e-9), n_starts=4, key=jax.random.key(184))
+    starts = many.starts
+    assert starts is not None and len(starts) == 4 and starts["best"].sum() == 1
+    assert starts["converged"].all()
+    best = starts.loc[starts["best"]].iloc[0]
+    assert best["log_posterior"] >= starts["log_posterior"].max() - 1e-6
+    assert many.loglik == pytest.approx(one.loglik, abs=1e-7)
+    assert many.item_design is not None and one.item_design is not None
+    np.testing.assert_allclose(many.item_design["estimate"], one.item_design["estimate"], atol=1e-5)
+    # The first start is the usual starting value: it gives the single-start fit.
+    assert starts["loglik"].iloc[0] == pytest.approx(one.loglik, abs=1e-9)
+    loaded = FitResult.from_json(many.to_json())
+    assert loaded.item_design is not None
+    pd.testing.assert_frame_equal(loaded.item_design, many.item_design, check_exact=True)

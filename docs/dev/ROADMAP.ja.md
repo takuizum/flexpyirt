@@ -180,6 +180,8 @@
 - [ ] 項目デザインの第 4 段階（#184、DESIGN §39.10）: 標本ウェイト、`se="sandwich"`（`cluster=` も）、
   `se="crossprod"`。V80 で TAM の `pweights` と照合。夜間の CI で V80 が通ったらチェックを付ける。残り: 複数の初期値、
   加速 EM。
+- [ ] 項目デザインの第 5 段階（#184、DESIGN §39.11）: `fit(n_starts > 1)` と `BAEM(squarem=True)`（単体テストで
+  そのままの EM と比べる）。Anderson 加速と `float32` のウォームアップは未対応のまま。V79 / V80 と一緒にチェックを付ける。
 - [ ] 残差依存コピュラ（DESIGN §40.1〜40.7）: `Model.with_copula()`、`flexpyirt.copulas`（`Frank`、`CookJohnson`、
   `BoundaryMixture`）、`FitResult.copulas`。単一群・1 因子・`Normal` の潜在分布・2 値項目から始める。Hessian / Oakes の SE、
   EAP / MAP。局所独立を仮定する下流の機能はエラー。V71 で sirt の `rasch.copula2()` に照合（R の `copula` パッケージとの

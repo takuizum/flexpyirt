@@ -5083,8 +5083,7 @@ two groups.
      $\mathbf q^\top\hat{\boldsymbol\beta}$ ($10^{-10}$), and `vcov` must be the leading block
      of `item_design.vcov`. Schema 13 and older files read without a design.
 6. **Not supported yet.** A latent regression in the same model (§34),
-   the empirical histogram, SQUAREM / Anderson /
-   the `float32` warmup and several starts.
+   the empirical histogram, Anderson acceleration and the `float32` warmup.
 7. **Validation (V67)** against TAM (`tam.mml(A = )` for a Rasch LLTM with a free variance;
    `tam.mml.2pl(A = , irtmodel = "2PL")` for designed 2PL intercepts).
    - **Agreement.** Estimates, slopes, variance and log-likelihood agree to about $10^{-8}$.
@@ -5145,6 +5144,21 @@ two groups.
     TAM rescales the weights to sum to $N$, which scales its log-likelihood by $N/\sum w$). The
     sandwich, cross-product and cluster SEs of indicator designs equal those of
     `equal_across_items()` to machine precision (unit tests).
+11. **Several starts and SQUAREM (stage 5).**
+    - **SQUAREM** (`design_squarem`): scheme S3 of Varadhan & Roland (2008) on the design EM map
+      in $\boldsymbol\eta$, with the safeguard of §4.6 (backtrack $\alpha\leftarrow(\alpha-1)/2$
+      at most 10 times while the candidate leaves the open bounds or its log posterior is below
+      that of $\boldsymbol\eta_1$; one stabilizing EM step after an accepted candidate, else
+      $\boldsymbol\eta_2$). Monotone; `history` records the EM evaluations (2 or 3) and the
+      safeguard per iteration.
+    - **Several starts.** The starts of the usual problem (`_batch.perturbed_starts`, start 1 the
+      default) are mapped to $\boldsymbol\eta$ (plain coordinates; $\boldsymbol\beta$ by least
+      squares), run together with `vmap` (plain EM or SQUAREM) and the best is chosen by the rule
+      of `fit()` (converged first, ties to the earliest start); `FitResult.starts` as usual.
+    - **Checks** (unit tests, no external reference: plain EM is validated in V67–V80). SQUAREM
+      reaches the plain-EM optimum (log-likelihood $10^{-8}$, coefficients $10^{-6}$) in fewer
+      iterations, monotonically; with several starts start 1 reproduces the single-start fit.
+    - Anderson acceleration and the `float32` warmup stay unsupported.
 
 ## 40. Copula IRT: residual-dependence copulas and factor copulas
 
