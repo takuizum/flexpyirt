@@ -34,6 +34,7 @@ __all__ = [
     "LinkTransformation",
     "LinkingFamily",
     "LinkingProblem",
+    "MultidimMultipleLinkingProblem",
     "MultipleLinkMethod",
     "MultipleLinkingProblem",
     "compose_constants",
@@ -46,6 +47,10 @@ __all__ = [
     "multidim_linking_criterion",
     "multidim_linking_jacobians",
     "multidim_linking_vcov",
+    "multidim_multiple_constants",
+    "multidim_multiple_linking_criterion",
+    "multidim_multiple_linking_jacobian",
+    "multidim_multiple_transformations",
     "multiple_constants",
     "multiple_item_params",
     "multiple_linking_criterion",
@@ -55,6 +60,7 @@ __all__ = [
     "proportional_fit",
     "solve_linking",
     "solve_multidim_linking",
+    "solve_multidim_multiple_linking",
     "solve_multiple_linking",
     "transform_kernel_params",
     "transform_multidim_kernel_params",
@@ -1429,3 +1435,192 @@ def multiple_linking_jacobian(
     safe_h = jnp.where(is_pd, h_cc, eye)
     jac = -jnp.linalg.solve(safe_h, jax.jacrev(grad_c, argnums=1)(c_hat, eta))
     return jac, is_pd
+
+
+# ---- Simultaneous linking of multidimensional forms (DESIGN.md §35.16) -------------------------
+
+
+@jax.tree_util.register_dataclass
+@dataclass(frozen=True)
+class MultidimMultipleLinkingProblem:
+    r"""Static-shape pytree of a simultaneous multidimensional linking problem (Core pytree).
+
+    The common items are dichotomous with :math:`D` slopes,
+    :math:`P(\boldsymbol\theta)=g+(u-g)\,\sigma(\mathbf a^\top\boldsymbol\theta+d)`. Arrays are
+    indexed ``[form, item]`` over the items in at least two forms.
+
+    Attributes
+    ----------
+    fixed : Array, shape (T, I, D + 3)
+        Values of :math:`(\mathbf a, d, g, u)` used where a parameter is fixed or the item absent.
+    free_index : Array, shape (T, I, D + 3)
+        Int32 index into the concatenated free-parameter vector ``eta`` (``-1`` if fixed).
+    present : Array, shape (T, I)
+        1 where the item is in the form, else 0.
+    nodes : Array, shape (T, Q, D)
+        Quadrature nodes of each form on its own scale.
+    weights : Array, shape (T, Q)
+        Quadrature weights of each form (summing to 1; padded with zeros).
+    base : int
+        Static index of the base form (:math:`\mathbf A=\mathbf I`, :math:`\boldsymbol\beta=0`).
+    transformation : {"diagonal", "orthogonal", "oblique"}
+        Static family of every :math:`\mathbf A_t` (DESIGN.md §19).
+    """
+
+    fixed: Array
+    free_index: Array
+    present: Array
+    nodes: Array
+    weights: Array
+    base: int = field(metadata={"static": True})
+    transformation: LinkTransformation = field(metadata={"static": True})
+
+
+def multidim_multiple_transformations(
+    c: Array, n_forms: int, base: int, n_factors: int, transformation: LinkTransformation
+) -> tuple[Array, Array, Array]:
+    r"""Return :math:`(\mathbf A_t)`, :math:`(\boldsymbol\beta_t)` and validity from ``c``.
+
+    ``c`` concatenates the parameters :math:`c_t` (:func:`unpack_transformation`) of the forms
+    other than ``base`` in order; the base form has :math:`(\mathbf I,\mathbf 0)`.
+    """
+    d = n_factors
+    width = n_transformation_params(d, transformation)
+    a_list: list[Array] = []
+    b_list: list[Array] = []
+    valid = jnp.asarray(True)
+    k = 0
+    for t in range(n_forms):
+        if t == base:
+            a_list.append(jnp.eye(d, dtype=c.dtype))
+            b_list.append(jnp.zeros((d,), dtype=c.dtype))
+            continue
+        a_mat, beta, ok = unpack_transformation(c[k * width : (k + 1) * width], d, transformation)
+        a_list.append(a_mat)
+        b_list.append(beta)
+        valid = valid & ok
+        k += 1
+    return jnp.stack(a_list), jnp.stack(b_list), valid
+
+
+def multidim_multiple_constants(
+    c: Array, n_forms: int, base: int, n_factors: int, transformation: LinkTransformation
+) -> Array:
+    r"""Stacked :math:`(\operatorname{vec}\mathbf A_t,\boldsymbol\beta_t)` of the non-base forms."""
+    a_mats, betas, _ = multidim_multiple_transformations(
+        c, n_forms, base, n_factors, transformation
+    )
+    others = [t for t in range(n_forms) if t != base]
+    return jnp.concatenate([jnp.concatenate([a_mats[t].reshape(-1), betas[t]]) for t in others])
+
+
+def multidim_multiple_linking_criterion(
+    c: Array,
+    eta: Array,
+    prob: MultidimMultipleLinkingProblem,
+    *,
+    method: LinkMethod,
+) -> Array:
+    r"""Simultaneous multidimensional Haebara or Stocking–Lord criterion (DESIGN.md §35.16).
+
+    With :math:`\boldsymbol\theta_{\text{base}}=\mathbf A_t\boldsymbol\theta_t+\boldsymbol\beta_t`,
+    the common-item slopes of form :math:`t` are put on the base scale and averaged over the forms
+    :math:`\mathcal T_j` containing item :math:`j`, and so are the points
+    :math:`\mathbf p_{jt}=-d_{jt}\mathbf a_{jt}/\|\mathbf a_{jt}\|^2` of the hyperplanes
+    :math:`\mathbf a_{jt}^\top\boldsymbol\theta+d_{jt}=0` (Reckase's multidimensional difficulty
+    point):
+
+    .. math::
+        \mathbf a_j^*=\frac1{|\mathcal T_j|}\sum_{t\in\mathcal T_j}
+        \mathbf A_t^{-\top}\mathbf a_{jt},\qquad
+        \mathbf q_j^*=\frac1{|\mathcal T_j|}\sum_{t\in\mathcal T_j}(\mathbf A_t\mathbf p_{jt}
+        +\boldsymbol\beta_t),\qquad d_j^*=-\mathbf a_j^{*\top}\mathbf q_j^*.
+
+    On form :math:`t`'s scale the synthetic item has slopes :math:`\mathbf A_t^\top\mathbf a_j^*`,
+    intercept :math:`d_j^*+\mathbf a_j^{*\top}\boldsymbol\beta_t` and the form's own asymptotes;
+    the Haebara and Stocking–Lord sums of :func:`multiple_linking_criterion` compare it with the
+    form's own item at the form's nodes. For :math:`D=1`, :math:`p_{jt}=b_{jt}` and this is the
+    criterion of Battauz (2017). Returns ``NaN`` for an invalid ``c``.
+    """
+    n_forms = prob.present.shape[0]
+    d = prob.nodes.shape[2]
+    a_mats, betas, valid = multidim_multiple_transformations(
+        c, n_forms, prob.base, d, prob.transformation
+    )
+    xi = _expand(eta, prob.fixed, prob.free_index)
+    slopes, intercept = xi[..., :d], xi[..., d]
+    lower, upper = xi[..., d + 1], xi[..., d + 2]
+    present = prob.present
+    count = jnp.sum(present, axis=0)
+    norm2 = jnp.sum(slopes**2, axis=2)
+    safe_norm2 = jnp.where(present > 0, norm2, 1.0)
+    points = -(intercept / safe_norm2)[..., None] * slopes  # (T, I, D)
+    a_inv_t = jnp.swapaxes(jnp.linalg.inv(a_mats), 1, 2)  # A_t^{-T}
+    base_slopes = jnp.einsum("tkl,til->tik", a_inv_t, slopes)
+    base_points = jnp.einsum("tkl,til->tik", a_mats, points) + betas[:, None, :]
+    weight = (present / count[None, :])[..., None]
+    slope_star = jnp.sum(weight * base_slopes, axis=0)  # (I, D)
+    point_star = jnp.sum(weight * base_points, axis=0)
+    intercept_star = -jnp.sum(slope_star * point_star, axis=1)  # (I,)
+    back_slopes = jnp.einsum("tlk,il->tik", a_mats, slope_star)  # A_t^T a*
+    back_intercept = intercept_star[None, :] + betas @ slope_star.T  # (T, I)
+    own_lp = jnp.einsum("tqd,tid->tqi", prob.nodes, slopes) + intercept[:, None, :]
+    syn_lp = jnp.einsum("tqd,tid->tqi", prob.nodes, back_slopes) + back_intercept[:, None, :]
+    span = (upper - lower)[:, None, :]
+    own = lower[:, None, :] + span * jax.nn.sigmoid(own_lp)
+    synthetic = lower[:, None, :] + span * jax.nn.sigmoid(syn_lp)
+    diff = (own - synthetic) * present[:, None, :]
+    if method == "haebara":
+        val = 2.0 * jnp.sum(prob.weights * jnp.sum(diff**2, axis=2))
+    else:
+        val = jnp.sum(prob.weights * jnp.sum(diff, axis=2) ** 2)
+    return jnp.where(valid, val, jnp.nan)
+
+
+def solve_multidim_multiple_linking(
+    prob: MultidimMultipleLinkingProblem,
+    eta: Array,
+    c0: Array,
+    *,
+    method: LinkMethod,
+    tol: float | Array = 1e-10,
+    max_iter: int | Array = 200,
+) -> tuple[Array, Array, Array, Array, Array]:
+    """Minimize :func:`multidim_multiple_linking_criterion` by :func:`newton_minimize`."""
+
+    def criterion_at(c: Array) -> Array:
+        return multidim_multiple_linking_criterion(c, eta, prob, method=method)
+
+    return newton_minimize(criterion_at, c0, tol=tol, max_iter=max_iter)
+
+
+def multidim_multiple_linking_jacobian(
+    c_hat: Array, eta: Array, prob: MultidimMultipleLinkingProblem, *, method: LinkMethod
+) -> tuple[Array, Array]:
+    r"""Jacobian of the stacked :math:`\kappa_t` of the non-base forms with respect to ``eta``.
+
+    :math:`G\,(-H_{cc}^{-1}H_{c\eta})` (Ogasawara, 2001) with
+    :math:`G=\partial\kappa/\partial c^\top`; also returns whether :math:`H_{cc}` is positive
+    definite.
+    """
+
+    def grad_c(c: Array, e: Array) -> Array:
+        g: Array = jax.grad(
+            lambda x: multidim_multiple_linking_criterion(x, e, prob, method=method)
+        )(c)
+        return g
+
+    eye = jnp.eye(c_hat.shape[0], dtype=c_hat.dtype)
+    h_cc = jax.jacfwd(grad_c, argnums=0)(c_hat, eta)
+    h_cc = 0.5 * (h_cc + h_cc.T)
+    h_finite = jnp.all(jnp.isfinite(h_cc))
+    eigs = jnp.linalg.eigvalsh(jnp.where(h_finite, h_cc, eye))
+    is_pd = h_finite & (eigs[0] > 1e-14)
+    safe_h = jnp.where(is_pd, h_cc, eye)
+    jac_c = -jnp.linalg.solve(safe_h, jax.jacrev(grad_c, argnums=1)(c_hat, eta))
+    n_forms = prob.present.shape[0]
+    d = prob.nodes.shape[2]
+    g_mat = jax.jacfwd(
+        lambda x: multidim_multiple_constants(x, n_forms, prob.base, d, prob.transformation)
+    )(c_hat)
+    return g_mat @ jac_c, is_pd
