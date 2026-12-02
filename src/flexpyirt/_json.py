@@ -110,7 +110,8 @@ model key ``copulas`` (the testlets of ``Model.with_copula``: ``name``, ``items`
 ``family``; an empty list without one; older files read as empty, DESIGN.md §40), and 16 the
 model key ``exploratory`` (whether the factor pattern is the echelon pattern of an exploratory
 model; older files read as ``false``, DESIGN.md §41) and the quadrature type ``adaptive_qmc``
-(``sequence``, ``n_points``, ``max_stages``, ``stage_tol``, ``proposal_scale``; §41.11).
+(``sequence``, ``n_points``, ``max_stages``, ``stage_tol``, ``stage_iterations``,
+``proposal_scale``; §41.11).
 """
 SUPPORTED_SCHEMA_VERSIONS: frozenset[int] = frozenset(range(1, 17))
 """Schema versions accepted by :func:`load_fit_result`; version 1 has no factor keys."""
@@ -809,6 +810,7 @@ def _serialize_adaptive_qmc_quadrature(quad: Quadrature) -> dict[str, Any]:
         "n_points": int(quad.n_points),
         "max_stages": int(quad.max_stages),
         "stage_tol": _encode_float(quad.stage_tol),
+        "stage_iterations": int(quad.stage_iterations),
         "proposal_scale": _encode_float(quad.proposal_scale),
     }
 
@@ -816,7 +818,15 @@ def _serialize_adaptive_qmc_quadrature(quad: Quadrature) -> dict[str, Any]:
 def _deserialize_adaptive_qmc_quadrature(obj: dict[str, Any], field_name: str) -> Quadrature:
     _check_keys(
         obj,
-        required={"type", "sequence", "n_points", "max_stages", "stage_tol", "proposal_scale"},
+        required={
+            "type",
+            "sequence",
+            "n_points",
+            "max_stages",
+            "stage_tol",
+            "stage_iterations",
+            "proposal_scale",
+        },
         field_name=field_name,
     )
     return Quadrature.adaptive_qmc(
@@ -825,6 +835,9 @@ def _deserialize_adaptive_qmc_quadrature(obj: dict[str, Any], field_name: str) -
         max_stages=_require_int(obj["max_stages"], field_name=f"{field_name}.max_stages"),
         stage_tol=_decode_float(
             obj["stage_tol"], field_name=f"{field_name}.stage_tol", finite=True
+        ),
+        stage_iterations=_require_int(
+            obj["stage_iterations"], field_name=f"{field_name}.stage_iterations"
         ),
         proposal_scale=_decode_float(
             obj["proposal_scale"], field_name=f"{field_name}.proposal_scale", finite=True

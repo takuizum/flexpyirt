@@ -4253,8 +4253,8 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       QMC 節点は事前分布全体に散らばるが、項目が多いと各事後分布は狭い範囲に集中し、そこに入る共通節点の割合は
       $D$ について指数的に減る。そのため一定の精度に要る節点数が急に増える（Halton 列の劣化と合わせ、§31.2 の上限の
       理由）。
-    - **節点**（`flexpyirt._adaptive`）。`Quadrature.adaptive_qmc(n_points=2048, *, sequence="sobol", max_stages=5,
-      stage_tol=1e-2, proposal_scale=1.2)` はパターン $p$ ごとに節点
+    - **節点**（`flexpyirt._adaptive`）。`Quadrature.adaptive_qmc(n_points=2048, *, sequence="sobol", max_stages=100,
+      stage_tol=1e-2, stage_iterations=10, proposal_scale=1.2)` はパターン $p$ ごとに節点
       $\boldsymbol\theta_{pq}=\hat{\boldsymbol\mu}_p+s\hat{\mathbf L}_p\mathbf z_q$ を置く。$\mathbf z_q=\Phi^{-1}(\mathbf u_q)$ は
       スクランブルした Sobol 点（scipy、シード固定なので推定は決定的）、$s$ は尺度。重要度重みは
       $$\log w_{pq}=-\log Q+\tfrac D2\log2\pi+\tfrac12\lVert\mathbf z_q\rVert^2+\log|s\hat{\mathbf
@@ -4270,9 +4270,15 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       固定した滑らかな離散化尤度を最大化する。EM ではなく、JAX の勾配による L-BFGS（scipy）で最大化する。共通の
       節点がないと項目ごとの M ステップは尤度の計算およそ 20 回分かかり（6 因子・24 項目・$N=1500$・256 点で計測:
       EM 1 反復 1.7 秒、尤度 1 回 0.08 秒）、EM は数百反復を要する。パターンのブロックは `jax.checkpoint` し、
-      逆モード微分のメモリを 1 ブロック分にする。段のあいだの対数尤度の変化が `stage_tol` を下回ったら止め（最大
-      `max_stages`、超えたら `ConvergenceWarning`）、最後の段をヘッセ行列による Newton 法で、ステップのどの座標も
-      `BAEM.tol` を下回るまで仕上げる。
+      逆モード微分のメモリを 1 ブロック分にする。
+    - **短い段（決定、2026-12-02）。** 1 つの段は L-BFGS を最大 `stage_iterations=10` 反復だけ行い、そのあと節点を
+      現在の推定値で置き直す。置き直した節点での段の上昇が `stage_tol` 未満なら落ち着いたとする（探索的モデルのほぼ平らな回転
+      の方向では L-BFGS だけでは収束が遅い）（最大 `max_stages=100` 段、超えたら `ConvergenceWarning`）。そのあと最後の段をヘッセ行列による Newton
+      法で、ステップのどの座標も `BAEM.tol` を下回るまで仕上げる。段を収束まで回す方式は、V78c の 6 因子の探索的 2PL
+      （24 項目、自由パラメタ 153）で失敗した。節点を置いたときのパラメタから離れると重要度重みが退化し（有効点数の
+      最小値が 2048 点中 1.0）、固定節点での目的関数は $-28{,}215$ と mirt の MH-RM の対数尤度より約 930 高くなり、切片は
+      最大 $\pm14$ になった。最適化が各パターンを少数の節点で当てはめた、同時最尤に近い解である。確認的な V78a
+      （パラメタ 48）では起きなかった。
     - **標準誤差。** 最後の段の離散化対数尤度の負のヘッセ行列の逆行列（観測情報量。最大点では、この固定節点に対する
       Oakes の恒等式と同じ）。列ごと（勾配の JVP）に計算する。`jax.hessian` はすべての接ベクトルを一度に流すため
       メモリが足りなくなった（1024 点で 43 GB）。適応の過程は微分しない（§12.6 の懸念）。

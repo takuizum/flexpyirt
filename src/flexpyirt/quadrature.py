@@ -62,8 +62,9 @@ class Quadrature:
     proposal_mean: tuple[float, ...] | None = None
     proposal_cov: tuple[tuple[float, ...], ...] | None = None
     sequence: str = "sobol"
-    max_stages: int = 5
+    max_stages: int = 100
     stage_tol: float = 1e-2
+    stage_iterations: int = 10
     proposal_scale: float = 1.2
 
     def __post_init__(self) -> None:
@@ -78,8 +79,12 @@ class Quadrature:
                 raise SpecificationError(
                     f"sequence must be one of {_ADAPTIVE_SEQUENCES}, got {self.sequence!r}."
                 )
-            if isinstance(self.max_stages, bool) or not 2 <= int(self.max_stages) <= 20:
-                raise SpecificationError(f"max_stages must be 2 to 20, got {self.max_stages!r}.")
+            if isinstance(self.max_stages, bool) or not 2 <= int(self.max_stages) <= 1000:
+                raise SpecificationError(f"max_stages must be 2 to 1000, got {self.max_stages!r}.")
+            if isinstance(self.stage_iterations, bool) or int(self.stage_iterations) < 1:
+                raise SpecificationError(
+                    f"stage_iterations must be a positive integer, got {self.stage_iterations!r}."
+                )
             if not (math.isfinite(self.proposal_scale) and 1.0 <= self.proposal_scale <= 4.0):
                 raise SpecificationError(
                     f"proposal_scale must be in [1, 4], got {self.proposal_scale!r}."
@@ -193,8 +198,9 @@ class Quadrature:
         n_points: int = 2048,
         *,
         sequence: str = "sobol",
-        max_stages: int = 5,
+        max_stages: int = 100,
         stage_tol: float = 1e-2,
+        stage_iterations: int = 10,
         proposal_scale: float = 1.2,
     ) -> Quadrature:
         r"""Return adaptive quasi-Monte Carlo quadrature: per-pattern nodes (DESIGN.md §41.11).
@@ -206,8 +212,10 @@ class Quadrature:
         (Schilling & Bock, 2005, with ``n_points`` scrambled Sobol or Halton points and a fixed
         seed). Because each posterior is concentrated and close to normal, a few hundred points
         per pattern suffice for many factors, where nodes shared by all patterns fail. The nodes
-        are fixed within a stage (an exact EM for that stage) and recentered between stages, at
-        most ``max_stages`` times, until the log-likelihood changes by less than ``stage_tol``.
+        are fixed within a stage, which takes at most ``stage_iterations`` L-BFGS iterations, and
+        are recentered at the current estimate between stages (at most ``max_stages``) until a
+        stage gains less than ``stage_tol``; Newton steps then finish. Letting the parameters move
+        far on fixed nodes lets the optimizer fit each pattern at a few nodes.
         For 2 to 9 factors; a single group whose latent distribution has no free parameters
         (exploratory models, or confirmatory models with fixed correlations).
 
@@ -224,6 +232,7 @@ class Quadrature:
             sequence=sequence,
             max_stages=int(max_stages),
             stage_tol=float(stage_tol),
+            stage_iterations=int(stage_iterations),
             proposal_scale=float(proposal_scale),
         )
 

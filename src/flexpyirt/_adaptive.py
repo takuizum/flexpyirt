@@ -381,7 +381,6 @@ def fit_adaptive(
 
     mu, cov = centers(y_blocks, eta, mean, lchol)
     history: list[tuple[int, int, float, float]] = []
-    prev_stage_ll = None
     converged = False
     n_iter_total = 0
     stage = None
@@ -389,18 +388,26 @@ def fit_adaptive(
     settled = False
     for stage_no in range(1, quadrature.max_stages + 1):
         stage = make(y_blocks, c_blocks, mu, scale * _cholesky(cov), z, mean, lchol)
-        eta, ll, n_iter = _lbfgs_stage(families, stage, eta, method, history, stage_no)
+        eta, start_ll, ll, n_iter, stage_converged = _lbfgs_stage(
+            families, stage, eta, method, history, stage_no, quadrature.stage_iterations
+        )
         n_iter_total += n_iter
-        settled = prev_stage_ll is not None and abs(ll - prev_stage_ll) < quadrature.stage_tol
+        # Settled: on nodes recentered at the current estimate, the stage gained less than
+        # stage_tol (or L-BFGS converged with no more gain). The Newton steps below converge from
+        # there; L-BFGS alone is slow along the nearly flat rotation directions of exploratory
+        # models.
+        settled = ll - start_ll < quadrature.stage_tol or (
+            stage_converged and ll - start_ll < 10 * quadrature.stage_tol
+        )
         if settled or stage_no == quadrature.max_stages:
             break
-        prev_stage_ll = ll
         mu, cov = centers(y_blocks, eta, mean, lchol)
     assert stage is not None
     if not settled:
         warnings.warn(
-            f"Adaptive QMC stages did not settle in {quadrature.max_stages} stages (log-likelihood "
-            f"change >= {quadrature.stage_tol}).",
+            f"Adaptive QMC stages did not settle in {quadrature.max_stages} stages of at most "
+            f"{quadrature.stage_iterations} L-BFGS iterations (gain on recentered nodes >= "
+            f"{quadrature.stage_tol}).",
             ConvergenceWarning,
             stacklevel=3,
         )
@@ -512,21 +519,26 @@ def _lbfgs_stage(
     method: BAEM,
     history: list[tuple[int, int, float, float]],
     stage_no: int,
-) -> tuple[Array, float, int]:
-    r"""Maximize one stage's discretized log-likelihood on its fixed nodes by L-BFGS.
+    max_iter: int,
+) -> tuple[Array, float, float, int, bool]:
+    r"""Ascend one stage's discretized log-likelihood on its fixed nodes by L-BFGS.
 
-    Within a stage the objective is a fixed smooth function of the item parameters, so this
-    reaches the maximum EM would, with autodiff gradients (scipy's L-BFGS-B, no bounds; a
-    non-finite value, e.g. disordered GRM thresholds, is rejected by its line search). EM is
-    slow here: without shared nodes its item-wise M-step costs about 20 likelihood passes
-    (DESIGN.md §41.11). Returns ``(eta, loglik, n_iter)``.
+    Within a stage the objective is a fixed smooth function of the item parameters (autodiff
+    gradients; scipy's L-BFGS-B, no bounds; a non-finite value, e.g. disordered GRM thresholds,
+    is rejected by its line search). At most ``max_iter`` iterations: far from the parameters the
+    nodes were centered for, the importance weights degenerate and the fixed-node objective can
+    be raised by fitting each pattern at a few nodes (a joint-ML-like solution), so the stage
+    stops early and the nodes are recentered (DESIGN.md §41.11). Returns ``(eta, loglik at the
+    start, loglik at the end, n_iter, converged)``, ``converged`` meaning that L-BFGS met its own
+    criterion within ``max_iter``.
     """
     from scipy.optimize import minimize
 
     value_and_grad = jax.jit(jax.value_and_grad(partial(_marginal_loglik, families), argnums=1))
     total = float(jnp.sum(stage.counts))
+    start_ll = float(_marginal_loglik(families, stage, eta))
     if int(eta.shape[0]) == 0:
-        return eta, float(_marginal_loglik(families, stage, eta)), 0
+        return eta, start_ll, start_ll, 0, True
 
     def objective(x: np.ndarray) -> tuple[float, np.ndarray]:
         val, grad = value_and_grad(stage, jnp.asarray(x))
@@ -551,10 +563,11 @@ def _lbfgs_stage(
         jac=True,
         method="L-BFGS-B",
         callback=record,
-        options={"maxiter": method.max_iter, "gtol": 1e-10, "ftol": 1e-15, "maxcor": 30},
+        options={"maxiter": max_iter, "gtol": 1e-9, "ftol": 1e-14, "maxcor": 30},
     )
     x = jnp.asarray(opt.x)
-    return x, float(_marginal_loglik(families, stage, x)), int(opt.nit)
+    end_ll = float(_marginal_loglik(families, stage, x))
+    return x, start_ll, end_ll, int(opt.nit), bool(opt.success) and int(opt.nit) < max_iter
 
 
 def _newton_polish(

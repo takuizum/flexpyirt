@@ -5626,7 +5626,8 @@ existing quadrature grid.
       fall where it has mass shrinks exponentially in $D$, and so the number of nodes for a given
       accuracy grows quickly (with Halton's degradation, the reason for the cap of §31.2).
     - **Nodes** (`flexpyirt._adaptive`). `Quadrature.adaptive_qmc(n_points=2048, *,
-      sequence="sobol", max_stages=5, stage_tol=1e-2, proposal_scale=1.2)` gives each pattern
+      sequence="sobol", max_stages=100, stage_tol=1e-2, stage_iterations=10,
+      proposal_scale=1.2)` gives each pattern
       $p$ its own nodes $\boldsymbol\theta_{pq}=\hat{\boldsymbol\mu}_p+s\hat{\mathbf L}_p
       \mathbf z_q$, with scrambled Sobol points $\mathbf z_q=\Phi^{-1}(\mathbf u_q)$ (scipy,
       fixed seed, so a fit is deterministic), the scale $s$ and the importance weights
@@ -5648,9 +5649,19 @@ existing quadrature grid.
       nodes the item-wise M-step costs about 20 likelihood passes (measured with six factors, 24
       items, $N=1500$, 256 points: 1.7 s per EM iteration against 0.08 s per pass), and EM needs
       hundreds of iterations. Pattern blocks are `jax.checkpoint`ed so that reverse-mode memory
-      is one block. Stages stop when the log-likelihood changes by less than `stage_tol` (at most
-      `max_stages`, otherwise a `ConvergenceWarning`); Newton steps with the Hessian then finish
-      the last stage until every coordinate of the step is below `BAEM.tol`.
+      is one block.
+    - **Short stages (decision, 2026-12-02).** A stage takes at most `stage_iterations=10`
+      L-BFGS iterations and the nodes are then recentered at the current estimate; the fit has
+      settled when a stage gains less than `stage_tol` on the recentered nodes (L-BFGS alone
+      converges slowly along the nearly flat rotation directions of exploratory models) (at most `max_stages=100` stages, otherwise a `ConvergenceWarning`).
+      Newton steps with the Hessian then finish the last stage until every coordinate of the step
+      is below `BAEM.tol`. Letting a stage run to convergence failed on the six-factor
+      exploratory 2PL of V78c (24 items, 153 free parameters): far from the parameters the nodes
+      were centered for, the importance weights degenerate (smallest effective number of points
+      1.0 of 2048), and the fixed-node objective rose to $-28{,}215$, about 930 above mirt's
+      MH-RM log-likelihood, with intercepts up to $\pm14$ — the optimizer fitted each pattern at
+      a few of its nodes, a joint-ML-like solution. The confirmatory V78a case (48 parameters)
+      did not show it.
     - **Standard errors.** The inverse negative Hessian of the last stage's discretized
       log-likelihood (the observed information; at its maximum it equals Oakes' identity for
       these fixed nodes), computed one column (a JVP of the gradient) at a time: `jax.hessian`
