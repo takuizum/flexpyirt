@@ -356,7 +356,7 @@ flexpyirt on the fitted grid.
 
 ```text
 bootstrap(data, *, n_replicates=200, key, kind="parametric", group=None, item_names=None,
-          statistic=None, level=0.95, batch_size=None) -> BootstrapResult
+          statistic=None, level=0.95, batch_size=None, weights=None, cluster=None) -> BootstrapResult
 ```
 
 Re-estimate the model on `n_replicates` data sets drawn like the fitting data, all together with
@@ -375,11 +375,14 @@ replicate uses the fit's parameter table and EM settings and starts from the est
 | `statistic` | callable, optional | `statistic(fit, data) -> float or array`, evaluated on the original fit and data and on every replicate (a `FitResult` without standard errors and the replicate's responses as a DataFrame) |
 | `level` | float | Level of the percentile intervals in `BootstrapResult.parameters` (default 0.95) |
 | `batch_size` | int, optional | Models estimated together per chunk on GPU / TPU |
+| `weights` | array, optional | The fit's sampling weights (required for a weighted fit); `"nonparametric"` only. The replicates are the design-based rescaling bootstrap: in each group (one stratum when clusters span groups) $n-1$ of the $n$ clusters, or respondents, are drawn with replacement and the weights multiplied by $\frac{n}{n-1}$ times the number of draws (Rao, Wu & Yue, 1992) |
+| `cluster` | array, optional | Cluster of each row, as in `fit()`; clusters are resampled instead of respondents. `"nonparametric"` only |
 
 **Returns**: [`BootstrapResult`](#bootstrapresult)
 
-**Raises**: `SpecificationError` (invalid arguments, data with a different number of rows, a fit
-with sampling weights, or a bifactor / two-tier model). **Warns**: `FlexpyirtWarning` when
+**Raises**: `SpecificationError` (invalid arguments, data with a different number of rows, weights
+or clusters that are not the fit's, `"parametric"` with weights or clusters, or a bifactor /
+two-tier model). **Warns**: `FlexpyirtWarning` when
 replicates did not converge or could not be fitted (a category never observed); they are left
 out.
 

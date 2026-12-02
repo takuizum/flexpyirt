@@ -4910,10 +4910,63 @@ two groups.
    `interval(level)` and `p_value(alternative)`:
    $p=(1+\#\{T^*_b\ge T\})/(1+B)$ (Davison & Hinkley, 1997, eq. 4.11), `"less"`, and
    `"two_sided"` = $\min(1,2\min(p_\ge,p_\le))$.
-7. **Not supported.** Fits with sampling weights (replicates would need the sampling design;
-   `SpecificationError`), bifactor and two-tier models (not yet). Bias-corrected (BCa) intervals
-   and a jackknife are possible additions.
-8. **Validation (V64).** (a) mirt's `boot.mirt()` with 2000 replicates against flexpyirt's
+7. **Not supported.** Bifactor and two-tier models (not yet), and the parametric bootstrap of a
+   weighted or clustered design (item 8). Bias-corrected (BCa) intervals and a jackknife are
+   possible additions.
+8. **Sampling weights and clusters: the design-based bootstrap (#217, V91).**
+   - **API.** `bootstrap(..., weights=None, cluster=None)`. A fit with `weights=` needs the same
+     weights (their sum must equal `FitResult._sum_weights` to $10^{-10}$ relative, and the
+     number of rows with a positive weight `n_obs`); an unweighted fit refuses `weights`.
+     `cluster` gives the primary sampling units (PSUs); a fit with clusters checks their number
+     against `_n_clusters`. Both require `kind="nonparametric"`: a parametric bootstrap draws
+     from the model and has no sampling design to follow. A nonparametric bootstrap of a fit
+     with clusters but without `cluster=` resamples respondents and warns
+     (`FlexpyirtWarning`).
+   - **Replicates: the rescaling bootstrap** (Rao & Wu, 1988; Rao, Wu & Yue, 1992). The PSUs are
+     the clusters, or the respondents without `cluster`. The strata are the model's groups when
+     every PSU lies in one group, and one stratum otherwise (clusters that span groups). In
+     stratum $h$ with $n_h\ge2$ PSUs, draw $n_h-1$ PSUs with replacement; with $r^{(b)}_{hc}$ the
+     number of times PSU $c$ is drawn, the replicate weight of respondent $i$ in PSU $c$ is
+     $$w^{(b)}_i=w_i\,\frac{n_h}{n_h-1}\,r^{(b)}_{hc}.$$
+     ($w_i=1$ for an unweighted fit with clusters.) The model is refitted to
+     $\max_\eta\sum_iw_i^{(b)}\log L_i(\eta)$ (plus the prior). This is the "subbootstrap" of
+     R's survey package (`as.svrepdesign(type = "subbootstrap")`, `subbootweights()`), with the
+     rescaling factor $\lambda=1$ of Rao, Wu & Yue (sampling with replacement, or a negligible
+     first-stage sampling fraction).
+   - **Why $n_h-1$.** With $m_h=n_h-1$ draws the bootstrap variance of a linear statistic equals
+     the with-replacement design-based variance estimator $\frac{n_h}{n_h-1}\sum_c(u_c-\bar u)^2$
+     exactly, for any $n_h$ (Rao & Wu, 1988). The weighted estimator is a smooth function of
+     the weighted score totals, so `boot_se` estimates the same variance as
+     `fit(..., se="sandwich")` with the same `weights` / `cluster` (§17.6: $\frac{G}{G-1}
+     \sum_cu_cu_c^\top$ with clusters), up to the centring of the scores within strata, which
+     the sandwich does not do, and its missing $\frac{n}{n-1}$ without clusters. An unweighted, unclustered fit keeps the
+     ordinary bootstrap of item 3 (all $n_g$ rows drawn): its results do not change.
+   - **Computation.** The data are compiled once with the fit's weights; replicate $b$ changes
+     only the pattern counts, $c^{(b)}_p=\sum_{i:\,y_i=p}w^{(b)}_i$, so the replicates stack
+     for `run_batch` as in the unweighted case. Rows with weight 0 are dropped first, as in
+     `fit()`.
+   - **Summaries.** As in item 6: `boot_se` is the SD (ddof 1) of the converged replicates, which
+     is survey's replicate variance with `scale` $=1/(B-1)$ centred at the replicate mean
+     (`mse = FALSE`). With `statistic`, the replicate fit is weighted (its `_sum_weights` is the
+     replicate total, so data-based fit statistics refuse it, §17.4), and `data` holds the drawn
+     rows, each PSU's rows repeated $r^{(b)}_{hc}$ times; the replicate weights are not passed.
+   - **Validation (V91).** (a) R recomputation (`validation/r/v91_weighted_bootstrap_reference.R`):
+     30 replicate-weight vectors from survey's `subbootweights()`, a mirt refit with
+     `survey.weights` for each; flexpyirt's replicates with survey's multipliers in place of its
+     own draws (which also checks the strata and the factor $n_h/(n_h-1)$). A 2PL with 40
+     schools (one stratum, PSU = school, 3% missing) and a two-group 2PL (strata = groups,
+     PSU = respondent): replicate estimates within $10^{-6}$ (measured $1.0\times10^{-9}$ and
+     $5.1\times10^{-7}$), bootstrap SEs $10^{-5}$ relative. In the two-group case the focal
+     variance is fixed at 1: with it free, mirt's EM stopped $4\times10^{-4}$ to $6\times10^{-2}$
+     below the weighted maximum in log-likelihood. (b) Repeated sampling
+     (`validation/simulation/weighted_bootstrap.py`, 200 informative two-stage samples of 40
+     schools from a population of 1000 schools, $B=200$): bootstrap SE over the empirical SD
+     0.97–1.10 for 14 of the 16 parameters; the item with $d=2.7$ gets 1.78 and 1.93, because a
+     few replicates have very large estimates (the SD is not robust to them; the sandwich gives
+     0.92–0.94 there). Percentile coverage 0.932 on average (0.905–0.960; binomial SE 0.015),
+     Wald coverage with the sandwich 0.950. (c) Unit tests: the draws, the strata, a replicate
+     equals `fit()` with the replicate weights, the SEs against the cluster sandwich, errors.
+9. **Validation (V64).** (a) mirt's `boot.mirt()` with 2000 replicates against flexpyirt's
    nonparametric bootstrap with 2000 (2PL with missing responses, GRM): random on both sides,
    so the tolerance comes from the Monte Carlo error. (b) A simulation study of the type I
    error of the parametric bootstrap M2 test (`validation/simulation/bootstrap_type1.py`).

@@ -1652,6 +1652,8 @@ class FitResult:
         statistic: Callable[[FitResult, pd.DataFrame], Any] | None = None,
         level: float = 0.95,
         batch_size: int | None = None,
+        weights: Any = None,
+        cluster: Any = None,
     ) -> BootstrapResult:
         r"""Bootstrap the fit; see :func:`flexpyirt.bootstrap.bootstrap` (DESIGN.md §36).
 
@@ -1660,7 +1662,9 @@ class FitResult:
         re-estimated together by the batched estimator. Returns replicate estimates, bootstrap
         standard errors, percentile intervals and, with ``statistic(fit)``, its bootstrap
         distribution and :math:`p`-value (Efron & Tibshirani, 1993; Tollenaar & Mooijaart,
-        2003). ``statistic(fit, data)`` gets each replicate's fit and responses.
+        2003). ``statistic(fit, data)`` gets each replicate's fit and responses. With sampling
+        weights or clusters (``weights=``, ``cluster=``, the fit's own), the nonparametric
+        bootstrap is the design-based rescaling bootstrap (Rao, Wu & Yue, 1992).
         """
         self._require_unrotated("bootstrap()")
         self._require_em("bootstrap()")
@@ -1677,6 +1681,8 @@ class FitResult:
             statistic=statistic,
             level=level,
             batch_size=batch_size,
+            weights=weights,
+            cluster=cluster,
         )
 
     @property
