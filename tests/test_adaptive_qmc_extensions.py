@@ -34,6 +34,7 @@ from flexpyirt import (
     fit,
 )
 from flexpyirt.errors import SpecificationError
+from flexpyirt.result import ScoreMethod
 from tests._reference import check_reference_meta
 
 REFERENCE_FILE = Path(__file__).parent / "reference" / "v89_adaptive_qmc.json"
@@ -149,7 +150,7 @@ def test_adaptive_matches_the_grid(name: str) -> None:
 
 @pytest.mark.slow
 @pytest.mark.parametrize("method", ["EAP", "MAP", "ML", "WLE"])
-def test_scores_match_the_grid(method: str) -> None:
+def test_scores_match_the_grid(method: ScoreMethod) -> None:
     grid, adaptive = _pair("groups")
     data, groups = _two_groups()
     rows = [0, 1, 2, 3, 1500, 1501, 1502]
@@ -162,7 +163,7 @@ def test_scores_match_the_grid(method: str) -> None:
 
 @pytest.mark.slow
 @pytest.mark.parametrize("method", ["MAP", "ML", "WLE"])
-def test_point_scores_equal_the_grid_scorers_at_the_same_estimates(method: str) -> None:
+def test_point_scores_equal_the_grid_scorers_at_the_same_estimates(method: ScoreMethod) -> None:
     """MAP, ML and WLE need no quadrature: same parameters, same scores."""
     from dataclasses import replace
 
