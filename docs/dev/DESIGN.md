@@ -4683,17 +4683,15 @@ two groups.
    row `beta_<name>` (item `__latent__`, model `Normal`, free, start 0). Covariates are used as
    given: no centering, and no formula expansion (dummy and product columns are given
    explicitly).
-2. **Scope.** Unidimensional, `Normal` latent distribution, one or more groups (multiple groups
-   since stage 2, item 11; `Model._check_latent_regression`). Not yet: factors, EH / Davidian /
-   mixtures, `se="sandwich"` /
-   `"crossprod"`, and every statistic that needs one population distribution or recompiles the
-   data without covariates (item and person fit, M2, local dependence, JSI, DIF, information and
-   reliability, summed-score tables and `EAPsum`, IRT equating, simulation, projection). Those
-   raise `SpecificationError`: the `FitResult` methods through
-   `_require_no_latent_regression()`, `irt_equate()` / `score_distribution()` /
-   `scale_table()` through their `_require_fit()`, and the rest through `compile_problem()`,
-   which refuses a latent-regression model without covariates. `link()` works: it uses the item
-   parameters only.
+2. **Scope.** `Normal` latent distribution, one or more groups (multiple groups since stage 2,
+   item 11), one factor or 2–3 confirmatory factors on a product grid (stage 3, item 12;
+   `Model._check_latent_regression`). Not supported: bifactor / two-tier / exploratory models,
+   QMC grids, EH / Davidian / mixtures. The statistics after a fit are defined with the persons'
+   priors in item 14; those that need one population distribution of $\theta$
+   (`reliability()`, `summed_score_table()`, observed-score equating, `score_distribution()`,
+   `scale_table()`), `project()` and `dif()` raise `SpecificationError` (item 14 says why).
+   `compile_problem()` still refuses a latent-regression model without covariates; item-only
+   computations compile `item_side()` (item 14).
 3. **Compile.** `fit(..., covariates=)` and `FitResult.score(..., covariates=)` take a DataFrame
    (or mapping) with the declared columns, or an `(N, C)` array in their order
    (`coerce_covariates`: numeric, finite, one row per response row; rows with weight 0 are
@@ -4787,9 +4785,129 @@ two groups.
     analytic gradient, nlminb, then Newton steps), which itself equals mirt's log-likelihood
     within $2\times10^{-12}$ at mirt's estimates and at perturbed values of the dummy model. SEs
     are checked against a central-difference Hessian as in V62 (item 9).
-12. **Next.** Factors ($\boldsymbol\theta_i\sim N(\boldsymbol\mu_g+B^\top\mathbf x_i,\Sigma_g)$),
-    the sandwich SE with sampling weights and clusters for survey data, and the downstream
-    statistics that still raise (item 2).
+12. **Factors (stage 3).** With 2 or 3 confirmatory factors,
+    $\boldsymbol\theta_i\sim N(\boldsymbol\mu_g+B_g^\top\mathbf x_i,\ \Sigma_g)$ with
+    $B_g\in\mathbb R^{C\times D}$. The `mean_m` rows are the intercepts, `var_m` and `cor_ij` the
+    residual covariance $\Sigma_g$ (their defaults unchanged: means 0, variances 1, correlations
+    free with `correlated=True`), and each covariate adds one row `beta_<name>_<m>` per factor
+    (free, start 0), factor by factor, so the group's latent vector is
+    `(mean_1..D, var_1..D, cor_ij..., beta_<c>_1..., beta_<c>_D...)` and its last $DC$ entries
+    reshaped to $(D, C)$ are $B^\top$. The names keep the factor index last, like `mean_m`.
+    Leaving a covariate out of one factor's regression (mirt's `formula = list(F1 = ~ x1, F2 =
+    ~ x1 + x2)`) is a table edit: fix `beta_<name>_<m>` at 0. Sharing across groups is per row
+    (item 11). **Core.** `latent_means` returns the `(P, D)` prior means
+    $\boldsymbol\mu_{g(p)}+B_{g(p)}^\top\mathbf x_p$, and `_regression_log_weights` evaluates the
+    grid-normalized $\log\phi_D(\boldsymbol\theta_q;\cdot,\Sigma_{g(p)})$ per pattern with
+    `mvn_log_weights` (its positive-definiteness guard included). **M-step (decision).** The
+    masked Newton of item 5 over all free latent slots, not the closed form
+    $\hat B=(X^\top W X)^{-1}X^\top W\bar{\boldsymbol\theta}$,
+    $\hat\Sigma=\frac1N\sum_i(\operatorname{E}[\boldsymbol\theta_i\boldsymbol\theta_i^\top]
+    -\ldots)$: the closed form maximizes the continuous-normal version of the latent part of $Q$, not
+    the grid-normalized one the log-likelihood uses, so it would converge to a slightly different
+    point (by the grid's discretization error) and could not keep fixed variances or bounds on
+    correlations. The Newton objective is exact, keeps EM monotone, and handles shared and fixed
+    coefficients. **Identification.** `check_regression_identified` checks the rank factor by
+    factor (the free `mean_m` and `beta_<name>_<m>` columns). The residual covariance is
+    identified by the item side exactly as without covariates. **Scoring.** EAP and PV use the
+    per-pattern weights; MAP uses $N(\boldsymbol\mu+B^\top\mathbf x_p,\Sigma)$ as the continuous
+    prior (`_map_scores_multidim`). **Not supported:** `Quadrature.qmc()` (its nodes are moved to a
+    fitted proposal, which a per-person prior does not have; `fit()` raises) and
+    `adaptive_qmc()`, bifactor / two-tier (dimension reduction assumes one prior per group) and
+    exploratory models. **JSON.** No change: the coefficient rows are in the saved table and the
+    model key `latent_regression` already holds the names. **Validation (V85).** mirt
+    `mirt(..., covdata =, formula = list(F1 = ~ x1 + x2, F2 = ~ x1 + x2))` on a 2-factor 2PL
+    with a free factor correlation; estimates, log-likelihood, EAP / MAP, and the SEs against a
+    central-difference Hessian of the log-likelihood (which matches mirt's at perturbed points),
+    as in V62.
+13. **Cross-product and sandwich SEs (stage 3).** `se="crossprod"` and `se="sandwich"` (with
+    `weights=` and `cluster=` too) take the same formulas as without covariates (§17.5, §17.6):
+    $B=\sum_p c_ps_ps_p^\top$, $H^{-1}MH^{-1}$ with $M=\sum_i w_i^2s_is_i^\top$ or
+    $\frac{G}{G-1}\sum_cu_cu_c^\top$. Only the scores change: $s_p=\nabla_\eta\log\sum_q
+    w_{pq}(\eta)\prod_jP_j(y_{pj}\mid\boldsymbol\theta_q)$ with the person's own prior. In the
+    chunked score pass (`_robust_se._fold_pattern_scores`) the linearized latent table is the
+    `(G, L)` matrix of the groups' latent vectors instead of the `(G, Q)` log weights, and each
+    pattern computes $\log w_{pq}$ from its group's row and its covariates
+    (`pattern_regression_log_weights`, shared with the E-step) inside the differentiated function,
+    so the per-pattern cotangent stays `(G, L)` rather than `(P, Q)`. The bread is the
+    total-derivative Oakes information (item 6), so `information_oakes_and_cross_product` takes
+    the separate passes. With weights or clusters the meat maps the rows onto the compiled
+    patterns (`_sandwich_meat_by_pattern`, keyed by (group, covariates, responses)) instead of
+    compiling the rows again, which would drop the covariates. **Validation (V86).** mirt's SEs
+    are not usable (item 9) and it has no weights or clusters with `covdata`, so the reference is an
+    R implementation of the discretized marginal log-likelihood of item 4: estimates from nlminb and
+    Newton steps, per-person scores from `numDeriv::jacobian`, the Hessian from
+    `numDeriv::hessian`, and the crossprod, sandwich and cluster sandwich assembled from them, for
+    two groups with shared coefficients (unweighted, and with weights and 40 clusters) and for two
+    correlated factors.
+14. **Statistics after the fit (stage 3).** A fitted latent regression has one prior
+    $g_i(\boldsymbol\theta)=\phi(\boldsymbol\theta;\boldsymbol\mu_g+B_g^\top\mathbf x_i,\Sigma_g)$
+    per person, not one population distribution. Each statistic is defined from these priors
+    (decisions):
+    - **Item-only quantities** (item and test information, `information_matrix()`,
+      `expected_score()`, IRT true-score equating, `link()`) depend on the item parameters only,
+      so they are unchanged. They compile `item_side(model, table)`: the model without its
+      regression and the table without the `beta_*` rows (`free_id` kept, so the fit's `eta`
+      indexes it). Its latent part is the residual distribution, never used by these functions;
+      every function that integrates over $\theta$ refuses latent-regression fits or uses the
+      persons' priors.
+    - **Statistics at a point estimate** (`person_fit()`, infit / outfit of `item_fit()`) take
+      `covariates=` and score each person with their own prior (EAP / MAP; ML and WLE ignore it,
+      but the covariates are still needed so that patterns merge only with equal covariates).
+    - **Statistics with model-implied tables** (S-X2, LD $X^2$ / $G^2$, M2): their expectations are
+      sums over the persons, $\sum_i\int f(\boldsymbol\theta)g_i(\boldsymbol\theta)\,d\boldsymbol\theta$,
+      which is $N_g\int f\,\bar g_g$ with the mixture of the group's priors over the persons in
+      `data`, $\bar w_{gq}=\sum_{p\in g}c_pw_{pq}/\sum_{p\in g}c_p$
+      (`_core.population_log_weights`; for any $f$ linear in the prior this is exact, not an
+      approximation). So S-X2 (Orlando & Thissen, 2000) uses $\bar w$ for
+      $E(\text{cell})=n_s\,P(y_j=k,S=s)/P(S=s)$ and LD (Chen & Thissen, 1997) for the pair tables.
+      The S-X2 degrees of freedom do not subtract the coefficients, as in mirt (mirt keeps them in a
+      separate `lrPars` object outside the group parameters it counts). With missing responses the
+      LD expectation uses the whole sample's mixture, which is exact under MCAR independent of
+      the covariates (the assumption the MCAR rescaling already makes).
+    - **M2** (Maydeu-Olivares & Joe, 2005): $\bar\pi=N^{-1}\sum_i\pi_i$ is computed with $\bar w$,
+      and $\Delta=\partial\bar\pi/\partial\eta$ by autodiff through $\bar w(\eta)$, so it has
+      columns for the coefficients and $q$ counts them. The persons are independent but not
+      identically distributed, so the covariance of $\sqrt N(\hat p-\bar\pi)$ given the
+      covariates is $\Gamma=N^{-1}\sum_i\Xi_{2,i}=\Xi_2(\bar w)-N^{-1}\sum_i(\pi_i-\bar\pi)
+      (\pi_i-\bar\pi)^\top$ (`_m2._between_person_covariance`), not $\Xi_2(\bar w)$, which would
+      treat the covariates as random and make M2 conservative. $M_2$ stays asymptotically
+      $\chi^2_{s-q}$ because the projection removes $\Delta$ for any $\sqrt N$-consistent
+      estimator. With missing responses the expected margin of the respondents to an item depends on
+      who they are, which the MCAR rescaling of $\Gamma$ (§16.23) does not cover, so `m2()` raises
+      for a latent-regression fit with missing responses.
+    - **JSI** (Edwards, Houts & Cai, 2018): the refit without item $j$ keeps the regression; `jsi()`
+      takes `covariates=` and compiles the data with them. Single group as before.
+    - **EAPsum**: there is no summed-score table (it would differ per person), so
+      `score(method="EAPsum", covariates=)` returns each person's posterior given their summed score
+      and their prior, $\hat\theta_i=\sum_q\theta_qL(s_i\mid\theta_q)w_{iq}/\sum_qL(s_i\mid\theta_q)
+      w_{iq}$ (`summed_score_eap_by_pattern`). mirt's `fscores(method = "EAPsum")` instead uses the
+      residual $N(\mu,\sigma^2)$ for everyone, ignoring the covariates (VALIDATION.md, known
+      differences).
+    - **Simulation**: `simulate_responses(fit, covariates=, group=, key=)` draws one person per row,
+      $\boldsymbol\theta_i=\boldsymbol\mu_g+B_g^\top\mathbf x_i+L_g\mathbf z_i$, with the same key
+      split as without covariates (so with $B=0$ the draws equal the plain model's). A `Model`
+      source needs `theta=`.
+    - **Kept as errors:** `reliability()` (marginal reliability integrates
+      $\sigma^2I/(\sigma^2I+1)$ over one $N(\mu,\sigma^2)$; with person priors, neither the
+      residual nor the mixture variance gives the usual meaning, and mirt's `marginal_rxx()` simply
+      uses the residual $N(0,1)$, ignoring the covariates), `summed_score_table()` (one table per
+      person), observed-score equating, `score_distribution()` and `scale_table()` (the population
+      would be the covariate sample, which these functions do not take; a fit without covariates
+      gives the usual population), `project()` (the projected item parameters integrate the
+      nuisance factors over their conditional distribution given the target, which differs per
+      person, so there is no single set of projected parameters) and `dif()` (refits multiple-group
+      models without the regression).
+    - **Validation (V87).** mirt's infit / outfit (`itemfit()`), `personfit()` and `testinfo()`
+      use each person's prior and are compared directly. Its S-X2 and EAPsum ignore the
+      covariates (they use the residual $N(0,1)$), and its `M2()` and `residuals(type = "LD")` stop
+      on latent regressions, so S-X2 (expected tables by a Lord–Wingersky recursion in R, collapsed
+      by mirt's own `collapseCells()`), EAPsum, LD $X^2$ / $G^2$ and M2 are recomputed in R from mirt's estimates with the definitions above (M2 with
+      $\Gamma=N^{-1}\sum_i(E_i[\mathbf m\mathbf m^\top]-\pi_i\pi_i^\top)$ written directly, an
+      independent form of the subtraction here, and $\Delta$ by `numDeriv`). JSI uses mirt refits
+      without the item for the slopes and `numDeriv::hessian` of an R marginal likelihood (equal to
+      mirt's) for their SEs. Simulation is checked exactly (same $\mathbf z$ as the plain model).
+15. **Next.** Bifactor / two-tier and QMC grids with covariates, and combinations with copulas,
+    item designs, adaptive QMC and MH-RM.
 
 ## 35. Standard errors of equated scores, chain, inverse and simultaneous links (#180)
 

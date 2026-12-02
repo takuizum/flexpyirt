@@ -726,34 +726,98 @@ def _latent_log_weights(prob: CompiledProblem, eta: Array) -> Array:
     )
 
 
-def latent_means(prob: CompiledProblem, eta: Array) -> Array:
-    r"""``(P,)`` prior mean of each pattern's latent trait (one factor).
+def _n_factors(prob: CompiledProblem) -> int:
+    """Return the static number of factors of the grid (1 for ``(Q,)`` nodes)."""
+    return 1 if prob.nodes.ndim == 1 else int(prob.nodes.shape[1])
 
-    :math:`\mu_{g(p)}+\mathbf x_p^\top\boldsymbol\beta_{g(p)}` with a latent regression
-    (DESIGN.md §34), else the group mean :math:`\mu_{g(p)}`.
+
+def latent_means(prob: CompiledProblem, eta: Array) -> Array:
+    r"""Prior mean of each pattern's latent trait: ``(P,)`` for one factor, ``(P, D)`` otherwise.
+
+    :math:`\boldsymbol\mu_{g(p)}+B_{g(p)}^\top\mathbf x_p` with a latent regression
+    (DESIGN.md §34, §34.12), else the group mean :math:`\boldsymbol\mu_{g(p)}`. The group's
+    latent vector is ``(mean_1..D, var_1..D, cor_ij..., beta)`` with the ``D * C`` coefficients
+    factor by factor, so ``beta.reshape(D, C)`` is :math:`B^\top`.
     """
     lat = _expand(eta, prob.latent.fixed_values, prob.latent.free_index)[prob.group]
+    n_factors = _n_factors(prob)
+    if n_factors == 1:
+        if prob.covariates is None:
+            out: Array = lat[:, 0]
+            return out
+        return lat[:, 0] + jnp.sum(prob.covariates * lat[:, 2:], axis=1)
+    means = lat[:, :n_factors]
     if prob.covariates is None:
-        out: Array = lat[:, 0]
-        return out
-    return lat[:, 0] + jnp.sum(prob.covariates * lat[:, 2:], axis=1)
+        return means
+    n_cov = prob.latent.n_covariates
+    beta_t = lat[:, -n_factors * n_cov :].reshape(-1, n_factors, n_cov)  # (P, D, C)
+    return means + jnp.einsum("pdc,pc->pd", beta_t, prob.covariates)
+
+
+def pattern_regression_log_weights(
+    nodes: Array, base: Array, lat: Array, x: Array, n_covariates: int
+) -> Array:
+    r"""``(Q,)`` normalized log prior weights of one person under a latent regression (§34).
+
+    ``lat`` is the person's group latent vector ``(mean_1..D, var_1..D, cor_ij..., beta)`` and
+    ``x`` the ``(C,)`` covariates; the coefficients are stored factor by factor (§34.12):
+
+    .. math::
+        \log w_q=\log\mathrm{softmax}_q\big(b_q+\log\phi_D(\boldsymbol\theta_q;\,
+        \boldsymbol\mu+B^\top\mathbf x,\ \Sigma)\big)
+    """
+    n_factors = 1 if nodes.ndim == 1 else int(nodes.shape[1])
+    n_normal = n_factors * (n_factors + 3) // 2
+    beta_t = lat[n_normal : n_normal + n_factors * n_covariates].reshape(n_factors, n_covariates)
+    means = lat[:n_factors] + beta_t @ x
+    return _normal_logw(nodes, base, jnp.concatenate([means, lat[n_factors:n_normal]]))
 
 
 def _regression_log_weights(prob: CompiledProblem, eta: Array) -> Array:
     r"""``(P, Q)`` normalized log prior weights of each pattern under a latent regression (§34).
 
     .. math::
-        \log w_{pq}=\log\mathrm{softmax}_q\big(b_q+\log\phi(\theta_q;\,
-        \mu+\mathbf x_p^\top\boldsymbol\beta,\ \sigma^2)\big)
+        \log w_{pq}=\log\mathrm{softmax}_q\big(b_q+\log\phi_D(\boldsymbol\theta_q;\,
+        \boldsymbol\mu+B^\top\mathbf x_p,\ \Sigma)\big)
 
-    the per-pattern analogue of :func:`_normal_logw` (Mislevy, 1985). Each pattern's prior is
-    normalized on the grid, as each group's is without covariates.
+    the per-pattern analogue of :func:`_normal_logw` (Mislevy, 1985), with :math:`D=1`
+    :math:`\phi(\theta_q;\mu+\mathbf x_p^\top\boldsymbol\beta,\sigma^2)`. Each pattern's
+    prior is normalized on the grid, as each group's is without covariates
+    (:func:`pattern_regression_log_weights`).
     """
+    assert prob.covariates is not None
     lat = _expand(eta, prob.latent.fixed_values, prob.latent.free_index)[prob.group]
-    means = latent_means(prob, eta)
+    n_cov = prob.latent.n_covariates
     out: Array = jax.vmap(
-        lambda m, v: _normal_logw(prob.nodes, prob.node_log_base, jnp.stack([m, v]))
-    )(means, lat[:, 1])
+        lambda row, x: pattern_regression_log_weights(prob.nodes, prob.node_log_base, row, x, n_cov)
+    )(lat, prob.covariates)
+    return out
+
+
+def population_log_weights(prob: CompiledProblem, eta: Array) -> Array:
+    r"""``(G, Q)`` log weights of each group's population distribution on the grid.
+
+    Without covariates, the groups' latent weights (:func:`_latent_log_weights`). Under a latent
+    regression (DESIGN.md §34.14) the population of group :math:`g` is the mixture of its
+    persons' priors over the sample's covariates,
+
+    .. math::
+        \bar w_{gq}=\frac{\sum_{p:\,g(p)=g}c_p\,w_{pq}}{\sum_{p:\,g(p)=g}c_p},
+
+    so that :math:`\sum_i\int f(\theta)\,g_i(\theta)\,d\theta=N_g\sum_qf(\theta_q)\bar w_{gq}`
+    for any :math:`f`: expected tables, marginal moments and summed-score distributions that are
+    linear in the prior are exact sums over the persons (Mislevy, 1985). Differentiable in
+    :math:`\eta`, coefficients included.
+    """
+    if prob.covariates is None:
+        return _latent_log_weights(prob, eta)
+    log_w = _regression_log_weights(prob, eta)  # (P, Q), finite on the grid
+    positive = prob.counts > 0
+    log_c = jnp.where(positive, jnp.log(jnp.where(positive, prob.counts, 1.0)), -jnp.inf)
+    in_group = prob.group[:, None] == jnp.arange(prob.n_groups)[None, :]  # (P, G)
+    log_cg = jnp.where(in_group, log_c[:, None], -jnp.inf)  # (P, G)
+    mixed = jax.scipy.special.logsumexp(log_cg[:, :, None] + log_w[:, None, :], axis=0)
+    out: Array = jax.nn.log_softmax(mixed, axis=1)
     return out
 
 
@@ -3493,10 +3557,16 @@ def information_oakes_and_cross_product(prob: CompiledProblem, eta: Array) -> tu
     same as :func:`flexpyirt._robust_se.information_cross_product`: the pattern scores
     :math:`s_p=\sum_q h_{pq}\nabla_\eta\psi_{pq}` are the uncentered :math:`\bar s_p` of
     Oakes' cross term (DESIGN.md §15.20, §17.5). This is the bread and meat of the unweighted,
-    unclustered ``se="sandwich"``. Models with a dimension reduction (bifactor, two-tier) or with
-    testlet copulas (DESIGN.md §40.5) take the separate passes.
+    unclustered ``se="sandwich"``. Models with a dimension reduction (bifactor, two-tier), with
+    testlet copulas (DESIGN.md §40.5) or with a latent regression (whose Oakes information takes
+    the total-derivative form, §34.6) take the separate passes.
     """
-    if prob.reduction is not None or prob.copulas or eta.shape[0] == 0:
+    if (
+        prob.reduction is not None
+        or prob.copulas
+        or prob.covariates is not None
+        or eta.shape[0] == 0
+    ):
         from flexpyirt._robust_se import information_cross_product
 
         return information_oakes(prob, eta), information_cross_product(prob, eta)
