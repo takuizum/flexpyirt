@@ -33,8 +33,10 @@ from flexpyirt.items import (
     GPCM,
     GRM,
     PCM,
+    DichotomousKernel,
     FourPL,
     FourPLKernel,
+    GPCMKernel,
     GradedKernel,
     ItemKernel,
     ItemModel,
@@ -1089,6 +1091,9 @@ def build_table(model: Model, y: np.ndarray) -> pd.DataFrame:
     # Latent-regression coefficients are shared across groups by default (DESIGN.md §34.11).
     for beta in model.regression_parameter_names():
         union(np.flatnonzero((item_col == LATENT_ITEM) & (param_col == beta) & free_mask))
+    # An item design gives a parameter the same value in every group (one beta, §39.9).
+    for item, param, _ in model.item_design:
+        union(np.flatnonzero((item_col == item) & (param_col == param) & free_mask))
     for items, params in model.equal_items:
         in_items = np.isin(item_col, list(items)) & free_mask
         for group_name in dict.fromkeys(group_col.tolist()):
@@ -1503,6 +1508,48 @@ def eh_param_count(t: pd.DataFrame, model: Model, quad: Quadrature) -> int:
     return ref_params + focal_params
 
 
+def _design_fixes_location(t: pd.DataFrame, model: Model, factor: int) -> bool:
+    r"""Whether the item design fixes the location of factor ``factor`` (0-based; DESIGN.md §39.9).
+
+    Shifting the factor by :math:`c` shifts each structured intercept row by :math:`-v_rc`,
+    :math:`v_r=m_r a_j` with :math:`a_j` the item's slope on the factor (a free slope counts as 1)
+    and :math:`m_r` the category multiplier (:math:`k` for the :math:`d_k` of PCM / GPCM items, 1
+    otherwise). The common coefficients :math:`\boldsymbol\beta` absorb the shift only if
+    :math:`\mathbf v` lies in the column space of the rows' :math:`\mathbf Q`; otherwise the design
+    anchors the location like a fixed intercept. Items of other kernels (nominal, custom) make the
+    answer ``False`` (conservative).
+    """
+    if not model.item_design:
+        return False
+    lookup = {name: model.item_kernel(m) for name, m in model.items}
+    first = t["group"].iloc[0]
+    rows = t[(t["group"] == first) & (t["item"] != LATENT_ITEM)]
+    slopes = {
+        (i, p): (float(v), bool(f))
+        for i, p, v, f in zip(rows["item"], rows["param"], rows["value"], rows["free"], strict=True)
+    }
+    q_rows: list[tuple[float, ...]] = []
+    shift: list[float] = []
+    for item, param, values in model.item_design:
+        kernel = lookup[item]
+        if param not in kernel.intercept_params:
+            continue
+        if isinstance(kernel, GPCMKernel):
+            multiplier = float(param[1:])
+        elif isinstance(kernel, (DichotomousKernel, FourPLKernel, GradedKernel)):
+            multiplier = 1.0
+        else:
+            return False
+        value, free = slopes[(item, kernel.slope_params[factor])]
+        q_rows.append(values)
+        shift.append(multiplier * (1.0 if free else value))
+    v = np.asarray(shift)
+    if not np.any(v != 0.0):
+        return False
+    q = np.asarray(q_rows, dtype=float)
+    return bool(np.linalg.matrix_rank(np.column_stack([q, v])) > np.linalg.matrix_rank(q))
+
+
 def _check_identification(t: pd.DataFrame, model: Model) -> None:
     """Scale identification rules of DESIGN.md §4.5, §14.5, and §15.31 (necessary conditions)."""
     if model.is_reduced:
@@ -1572,6 +1619,9 @@ def _check_identification(t: pd.DataFrame, model: Model) -> None:
             fixed_rows &= item_value != 0
         anchored = {find(k) for k in np.unique(item_group[fixed_rows]).tolist()}
         anchored |= {find(k) for k, g in enumerate(groups) if not lat_free[(g, latent_param)]}
+        if latent_param == "mean" and _design_fixes_location(t, model, 0):
+            # The design's coefficients are common to the groups, so it anchors every group.
+            anchored |= {find(k) for k in range(len(groups))}
         for k, g in enumerate(groups):
             if lat_free[(g, latent_param)] and find(k) not in anchored:
                 where = "" if not model.is_multigroup else f" of group {g!r}"
@@ -1714,7 +1764,7 @@ def _check_identification_mirt_group(t: pd.DataFrame, model: Model, *, check_sca
                 if (~itm_ints["free"]).any():
                     has_fixed_int = True
                     break
-            if not has_fixed_int:
+            if not has_fixed_int and not _design_fixes_location(t, model, m - 1):
                 raise IdentificationError(
                     f"The latent mean of factor {fname!r} (mean_{m}) is free, but no item "
                     "loading on it has a fixed intercept."

@@ -767,11 +767,14 @@ case every row is the parameter `param` (default `"d"`: Rasch / 2PL / 3PL / 4PL 
 example `d1`, `d2` of PCM / GPCM / GRM items, or both `a` and `d`; `param` must then be omitted).
 Parameters not in `design` keep their own value. The coefficients are reported in `FitResult.item_design` (`feature`, `estimate`,
 `se`); the structured parameters appear in `parameters` as derived values (`free` false) with
-delta-method SEs, and `vcov` covers the other free parameters. Single-group unidimensional
-models; `fit()` then supports plain EM, `se="oakes"` / `"hessian"` / `None`, no weights and one
+delta-method SEs, and `vcov` covers the other free parameters. With multiple groups the
+coefficients are common to the groups, so the structured parameters are equal across groups and
+link the groups' scales; models with several factors, bifactor and two-tier models are supported.
+`fit()` then supports plain EM, `se="oakes"` / `"hessian"` / `None`, no weights and one
 start; `to_json()` stores the design and its coefficients. **Raises**: `SpecificationError`
-(unknown items, a missing parameter, a row listed twice, groups, factors or a latent regression), `IdentificationError` in `fit()` (a design without full
-column rank, or a structured parameter that is fixed, shared or has a prior).
+(unknown items, a missing parameter, a row listed twice or a latent regression), `IdentificationError` in `fit()` (a design without full
+column rank, or a structured parameter that is fixed, shared, different across groups or has a
+prior).
 
 #### `Model.with_groups`
 

@@ -1567,10 +1567,13 @@ print(lltm.parameters.query("param == 'd'")[["item", "estimate", "se"]].head(3))
 - The design must have full column rank. The structured item parameters appear in `parameters` as
   derived values (`free` false) with delta-method standard errors; scoring, fit statistics and
   the other methods use them as given.
-- Single-group unidimensional models; plain EM; `se="oakes"`, `"hessian"` or `None`. The result
+- With several groups the coefficients are common to the groups: the structured parameters are
+  equal across groups and link the groups' scales like anchor items. Models with several factors,
+  bifactor and two-tier models work the same way.
+- Plain EM; `se="oakes"`, `"hessian"` or `None`. The result
   saves to JSON and loads back like any other.
 - Validated against TAM (`tam.mml(A = )`, `tam.mml.2pl(A = )`, including PCM / GPCM designs and a
-  design on slopes and intercepts together). TAM's standard errors of the coefficients differ
+  design on slopes and intercepts together, two groups and two factors). TAM's standard errors of the coefficients differ
   ([Accuracy and validation](accuracy.md)).
 
 **Polytomous items (LPCM).** Index `design` by `(item, param)` to give each category

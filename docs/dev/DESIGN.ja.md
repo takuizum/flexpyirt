@@ -3825,7 +3825,7 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
    （どの行もパラメタ `param`。省略時は `"d"`）か、2 段の `(item, param)`（行ごとにパラメタを名指す。このとき `param` は
    省略する）。`item_design`（行 `(item, param, values)`）と `design_features` として持ち、`design_params` は構造化した
    パラメタの一覧。`_check_item_design` が確かめる: 同じ行が 2 度ないこと、既知の項目、パラメタがあること、有限、
-   単一群、1 因子。`FitResult.item_design` は `feature`、`estimate`、`se`。
+   潜在回帰がないこと。`FitResult.item_design` は `feature`、`estimate`、`se`。
    - *第 2 段階での変更。* 第 1 段階（v0.2.0）は行 `(item, values)` とフィールド `design_param` を持っていた。どちらも
      行 `(item, param, values)` になった。`with_item_design(design)` と `with_item_design(design, param="a")` の
      呼び方は変わらない。
@@ -3856,7 +3856,7 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
      派生した行は NaN でない `se` を持ってよく（ほかの固定した行はだめ）、その推定値は
      $\mathbf q^\top\hat{\boldsymbol\beta}$ に等しく（$10^{-10}$）、`vcov` は `item_design.vcov` の左上のブロックで
      なければならない。スキーマ 13 以前のファイルはデザインなしとして読む。
-6. **未対応。** 多母集団、多次元、同じモデルでの潜在回帰（§34）、経験ヒストグラム、SQUAREM / Anderson / `float32` のウォームアップ、ウェイト、
+6. **未対応。** 同じモデルでの潜在回帰（§34）、経験ヒストグラム、SQUAREM / Anderson / `float32` のウォームアップ、ウェイト、
    サンドイッチ SE、複数の初期値。
 7. **照合（V67）。** TAM と比べる（分散自由の Rasch LLTM は `tam.mml(A = )`、2PL の切片のデザインは
    `tam.mml.2pl(A = , irtmodel = "2PL")`）。
@@ -3877,6 +3877,28 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
    - **GRM**（TAM に対応するものがない）: `d1`、または `a` と `d1` への指示変数の列のデザインは
      `equal_across_items()` を再現する（単体テスト）。PCM の全閾値への $\mathbf Q=\mathbf I$ は構造化しない PCM の
      推定を再現する。
+9. **多母集団と多因子（第 3 段階）。**
+   - **多母集団。** $\boldsymbol\beta$ は群に共通。構造化した $(j,p)$ は群ごとに 1 行あり、既定の表はそれらの行に
+     1 つの `free_id` を与える（`build_table` での併合。潜在回帰の係数と同じ、§34.11）。そのため構造化したパラメタは
+     群の間で等しく、アンカー項目と同じく群の尺度をつなぐ。群ごとの係数は用意しない（TAM にも mirt にもない。
+     構造化した行を群ごとに自由にした表は `IdentificationError`）。構造化しないパラメタはモデル自身の等値制約に従い、
+     それらには今までどおり `equal_across_groups()` が要る。
+   - **多因子。** 変更はない。$\mathbf Q$ はどの項目パラメタ（`d`、`d1`..、`a1`..）にも使え、E ステップ、
+     $Q(\mathbf D\boldsymbol\eta)+\log\pi$ の同時 M ステップ、Oakes / Hessian の情報量はコアのものなので、多次元・
+     bifactor・two-tier（縮約した E ステップ、§17）をすでに扱える。潜在の分散・共分散は
+     $\boldsymbol\eta_{\text{plain}}$ に入る。
+   - **識別**（`_check_identification` とその多次元版の `_design_fixes_location`）。因子を $c$ だけずらすと、
+     構造化した切片の行はそれぞれ $-v_rc$ だけ動く。$v_r=m_ra_j$（$a_j$ は項目のその因子への傾きで、自由なら 1。
+     $m_r$ は PCM / GPCM 項目の $d_k$ なら $k$、それ以外は 1）。共通の $\boldsymbol\beta$ がこれを吸収できるのは
+     $\mathbf v\in\operatorname{col}(\mathbf Q_r)$ のときだけ。そうでなければデザインは固定した切片と同じく
+     すべての群の位置を固定し、潜在平均を自由にできる（たとえば切片の列がなく、行がすべて 0 の項目があるデザイン）。
+     名義項目と独自の項目は「固定しない」とする（保守的）。傾きへのデザインは尺度を固定しない
+     （$s\mathbf Q\boldsymbol\beta=\mathbf Q(s\boldsymbol\beta)$）。
+   - **照合（V86）。** TAM と比べる: 2 群の Rasch LLTM（`tam.mml(A = , group = )`）、2 群で切片をデザインで与えた
+     2PL（`tam.mml.2pl(A = , group = )`）、項目間 2 次元の Rasch LLTM（`tam.mml(A = , Q = )`）。潜在平均はすべて
+     自由で切片の列はない。平均を固定すると TAM の共分散の更新は最尤推定にならないため（VALIDATION.md V86）。SE は
+     V67 と同じく中心差分 Hessian と比べる。指示変数の列のデザインは、2 群・相関のある 2 因子・bifactor で
+     `equal_across_items()`（と `equal_across_groups()`）を機械精度で再現する（単体テスト）。
 
 ## 40. コピュラ IRT: 残差依存コピュラと因子コピュラ
 

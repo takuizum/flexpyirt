@@ -127,15 +127,23 @@ def _design_matrix(
     structured: list[int] = []
     q_matrix = []
     for item, param, values in spec.item_design:
+        # One row per group; the default table gives them one common free_id (§39.9).
         rows = table[(table["item"] == item) & (table["param"] == param)]
-        fid = int(rows["free_id"].iloc[0])
-        shared = int((table["free_id"] == fid).sum()) if fid >= 0 else 0
-        if fid < 0 or shared != 1:
+        fids = rows["free_id"].to_numpy(dtype=np.int64)
+        fid = int(fids[0])
+        same_id = table[table["free_id"] == fid] if fid >= 0 else table.iloc[:0]
+        if (
+            np.any(fids != fid)
+            or fid < 0
+            or len(same_id) != len(rows)
+            or not same_id.index.equals(rows.index)
+        ):
             raise IdentificationError(
-                f"{item}.{param} must be a free parameter of its own to be given by the item "
-                "design (it is fixed or shared in the parameter table)."
+                f"{item}.{param} must be a free parameter of its own, common to all groups, to be "
+                "given by the item design (it is fixed, differs across groups or is shared with "
+                "another parameter in the parameter table)."
             )
-        if rows["prior"].iloc[0] is not None:
+        if any(p is not None for p in rows["prior"]):
             raise IdentificationError(
                 f"{item}.{param} has a prior; priors on design-structured parameters are not "
                 "supported."

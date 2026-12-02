@@ -5045,8 +5045,8 @@ two groups.
    omitted) or by a two-level `(item, param)` index (each row names its parameter; `param` must
    then be omitted). Stored as `item_design` (rows `(item, param, values)`) and
    `design_features`; `design_params` lists the structured parameters. Checks in
-   `_check_item_design`: no row twice, known items, the parameter exists, finite, single group,
-   one factor. `FitResult.item_design` holds `feature`, `estimate`, `se`.
+   `_check_item_design`: no row twice, known items, the parameter exists, finite, no latent
+   regression. `FitResult.item_design` holds `feature`, `estimate`, `se`.
    - *Stage 2 change.* Stage 1 (v0.2.0) stored rows `(item, values)` and a field
      `design_param`; both became the `(item, param, values)` rows. Calls of
      `with_item_design(design)` and `with_item_design(design, param="a")` are unchanged.
@@ -5082,7 +5082,7 @@ two groups.
      derived rows may carry a non-NaN `se` (other fixed rows may not), their estimates must equal
      $\mathbf q^\top\hat{\boldsymbol\beta}$ ($10^{-10}$), and `vcov` must be the leading block
      of `item_design.vcov`. Schema 13 and older files read without a design.
-6. **Not supported yet.** Multiple groups, factors, a latent regression in the same model (§34),
+6. **Not supported yet.** A latent regression in the same model (§34),
    the empirical histogram, SQUAREM / Anderson /
    the `float32` warmup, weights, sandwich SEs and several starts.
 7. **Validation (V67)** against TAM (`tam.mml(A = )` for a Rasch LLTM with a free variance;
@@ -5107,6 +5107,35 @@ two groups.
    - **GRM** (no TAM counterpart): a design of indicator columns on `d1`, or on `a` and `d1`,
      reproduces `equal_across_items()` (unit test), and $\mathbf Q=\mathbf I$ on all PCM
      thresholds reproduces the unstructured PCM fit.
+9. **Multiple groups and factors (stage 3).**
+   - **Groups.** $\boldsymbol\beta$ is common to the groups: a structured $(j,p)$ has one row per
+     group, and the default table gives those rows one `free_id` (a union in `build_table`, as for
+     latent-regression coefficients, §34.11). The structured parameters are therefore equal across
+     groups and link the groups' scales like anchor items. Group-specific coefficients are not
+     offered (no TAM or mirt counterpart; a user table that frees a structured row per group is an
+     `IdentificationError`). Unstructured parameters follow the model's own equalities, and
+     `equal_across_groups()` is still needed for them.
+   - **Factors.** Nothing changes: $\mathbf Q$ acts on any item parameter (`d`, `d1`.., `a1`..),
+     and the E-step, the joint M-step on $Q(\mathbf D\boldsymbol\eta)+\log\pi$ and the Oakes /
+     Hessian information are those of the core, which already cover multidimensional, bifactor and
+     two-tier problems (the reduced E-step, §17). Latent (co)variances are part of
+     $\boldsymbol\eta_{\text{plain}}$.
+   - **Identification** (`_design_fixes_location` in `_check_identification` and its
+     multidimensional form). A shift $c$ of a factor moves each structured intercept row by
+     $-v_rc$, $v_r=m_ra_j$ ($a_j$ the item's slope on the factor, 1 when free; $m_r=k$ for the
+     $d_k$ of PCM / GPCM items, 1 otherwise). The common $\boldsymbol\beta$ absorbs it only if
+     $\mathbf v\in\operatorname{col}(\mathbf Q_r)$; otherwise the design fixes the location of
+     every group like a fixed intercept, and free latent means are allowed (for instance a design
+     without an intercept column where some items have all-zero rows). Nominal and custom items
+     answer "not fixed" (conservative). Designs on slopes never fix the scale ($s\mathbf
+     Q\boldsymbol\beta=\mathbf Q(s\boldsymbol\beta)$).
+   - **Validation (V86)** against TAM: a Rasch LLTM in two groups (`tam.mml(A = , group = )`), a
+     2PL with designed intercepts in two groups (`tam.mml.2pl(A = , group = )`) and a
+     between-item two-dimensional Rasch LLTM (`tam.mml(A = , Q = )`), every latent mean free and
+     no intercept column: TAM's covariance update is not the maximum-likelihood one when a mean
+     is fixed (VALIDATION.md V86). SEs against a central-difference Hessian, as in V67. Designs of indicator columns reproduce
+     `equal_across_items()` (with `equal_across_groups()`) to machine precision in two groups, in
+     two correlated factors and in a bifactor model (unit tests).
 
 ## 40. Copula IRT: residual-dependence copulas and factor copulas
 
