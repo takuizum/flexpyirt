@@ -220,7 +220,8 @@ def test_4pl_reaches_at_least_mirts_maximum() -> None:
     assert logpost_mirt - 1e-6 <= res.log_posterior <= logpost_mirt + TOL_4PL_LOGPOST
     # Asymptotes and intercepts are close. The slopes are not: the posterior is flat along them
     # (A A^T differs by up to 25% where slopes reach 3) and mirt stopped short of the maximum.
+    estimates = res.parameters.set_index(["item", "param"])["estimate"].astype(float)
     for item in case["items"]:
         for name in ("g", "u", "d"):
-            got = float(res.parameters.set_index(["item", "param"]).at[(item, name), "estimate"])
+            got = float(estimates.loc[(item, name)])
             assert got == pytest.approx(case["params"][item][name], abs=TOL_4PL_ASYMPTOTE)

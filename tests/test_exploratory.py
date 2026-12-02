@@ -458,7 +458,8 @@ def test_nominal_rotated_standard_errors_match_finite_differences() -> None:
         out = rotate(standardized_loadings(slopes, scales=scales), method="oblimin", tol=1e-12)
         lam = out.loadings.to_numpy()
         sign = np.sign((lam * lo.pattern.to_numpy()).sum(axis=0))
-        return (lam * sign).ravel()
+        flat: np.ndarray = (lam * sign).ravel()
+        return flat
 
     h = 1e-5
     ids = free["free_id"].to_numpy(dtype=int)
