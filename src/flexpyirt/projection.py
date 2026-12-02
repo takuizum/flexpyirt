@@ -285,6 +285,13 @@ def _check_parent(result: FitResult) -> Model:
         raise SpecificationError("project() needs a multidimensional model; this one has 1 factor.")
     if model.is_multigroup:
         raise SpecificationError("project() supports single-group models only.")
+    if model.has_latent_regression:
+        raise SpecificationError(
+            "project() is not defined for a latent regression: the projected item parameters "
+            "integrate the other factors over their distribution given the target factor, which "
+            "differs per person, so there is no single set of projected parameters "
+            "(DESIGN.md §34.14)."
+        )
     if model.is_empirical_histogram or model.is_davidian or model.is_mixture:
         raise SpecificationError("project() supports Normal latent distributions only.")
     if result._sum_weights is not None:

@@ -230,8 +230,13 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
   DESIGN §34.12), V85 against mirt `formula = list(F1 = ..., F2 = ...)`. Check when V85 passes in
   the nightly CI. Stage 3b: `se="crossprod"` / `"sandwich"` (with weights and clusters) for
   latent regressions (DESIGN §34.13), V86 against an R marginal likelihood with numDeriv person
-  scores. Check when V86 passes in the nightly CI. Next: the downstream statistics that still
-  raise.
+  scores. Check when V86 passes in the nightly CI. Stage 3c: statistics after the fit with the
+  persons' priors (`covariates=` in `item_fit`, `person_fit`, `local_dependence`, `m2`, `jsi`,
+  per-person EAPsum, `simulate_responses`; item-only information and true-score equating; DESIGN
+  §34.14), V87 against mirt (infit / outfit, person fit, test information) and an R
+  recomputation (S-X2, EAPsum, LD, M2, JSI). Check when V87 passes in the nightly CI. Still
+  raising by design: marginal reliability, summed-score tables, observed-score equating,
+  `project()`, `dif()`.
 - [ ] Parametric and nonparametric bootstrap on the batched estimator (#181, DESIGN §36):
   `FitResult.bootstrap()`, `BootstrapResult` (replicate estimates, bootstrap SEs, percentile
   intervals, `statistic(fit, data)` and its bootstrap p-value). V64: mirt `boot.mirt()` within

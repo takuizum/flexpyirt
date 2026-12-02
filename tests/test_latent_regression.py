@@ -26,6 +26,7 @@ from flexpyirt import (
     TwoPL,
     fit,
     irt_equate,
+    simulate_responses,
 )
 from flexpyirt._compile import compile_problem, compress_patterns, prepare
 from flexpyirt._core import (
@@ -239,14 +240,24 @@ def test_array_covariates_in_declared_order() -> None:
 
 
 def test_functions_without_support_raise() -> None:
+    from flexpyirt import project, reliability, score_distribution, summed_score_table
+
     y, cov = _data()
     res = _fit()
-    with pytest.raises(SpecificationError, match="EAPsum"):
-        res.score(y, covariates=cov, method="EAPsum")
-    with pytest.raises(SpecificationError, match="latent-regression"):
-        res.item_fit(y)
-    with pytest.raises(SpecificationError, match="latent-regression"):
-        irt_equate(res, res)
+    for call in (
+        lambda: reliability(res),
+        lambda: summed_score_table(res),
+        lambda: score_distribution(res),
+        lambda: irt_equate(res, res, method="observed_score"),
+    ):
+        with pytest.raises(SpecificationError, match="latent"):
+            call()
+    with pytest.raises(SpecificationError, match="pass covariates="):
+        res.item_fit(y.fillna(0))
+    with pytest.raises(SpecificationError, match="complete data"):
+        res.m2(y, covariates=cov)
+    with pytest.raises(SpecificationError, match="needs a multidimensional"):
+        project(res, y)
 
 
 # --- Multiple groups (DESIGN.md §34.11) ------------------------------------------------------
@@ -488,6 +499,10 @@ def test_factors_scores_use_each_persons_prior() -> None:
     assert lat["beta_x1_2"] < 0 and (shifted["theta_F2"] < eap["theta_F2"]).all()
     pv = res.score(y, covariates=cov, method="PV", key=jax.random.key(1), n_draws=10)
     assert pv.shape[0] == len(y)
+    from flexpyirt import project
+
+    with pytest.raises(SpecificationError, match="no single set"):
+        project(res, y)
 
 
 @pytest.mark.slow
@@ -563,3 +578,119 @@ def test_sandwich_and_crossprod_run_with_weights_and_clusters() -> None:
     )
     free = res.parameters[res.parameters["free"]]
     assert np.all(np.isfinite(free["se"])) and np.all(free["se"] > 0)
+
+
+# --- Statistics after the fit (DESIGN.md §34.14; R / mirt comparison V87) -----------------------
+
+
+def test_population_weights_are_the_mixture_of_the_persons_priors() -> None:
+    from flexpyirt._core import population_log_weights
+
+    y, cov = _data()
+    prep = prepare(_spec(), y, group=None, item_names=None, table=None, covariates=cov)
+    prob = compile_problem(
+        _spec(), prep.y, prep.group, prep.table, QUAD, covariates=prep.covariates
+    ).problem
+    eta = jnp.asarray(_fit()._eta)
+    w = np.exp(np.asarray(_regression_log_weights(prob, eta)))
+    c = np.asarray(prob.counts)
+    expected = (c[:, None] * w).sum(axis=0) / c.sum()
+    got = np.exp(np.asarray(population_log_weights(prob, eta)))[0]
+    np.testing.assert_allclose(got, expected, rtol=1e-12, atol=1e-15)
+
+
+def test_simulation_draws_from_each_persons_prior() -> None:
+    from flexpyirt.simulate import _normal_draws
+
+    _, cov = _data()
+    res = _fit()
+    key = jax.random.key(7)
+    sim = simulate_responses(res, covariates=cov, key=key)
+    lat = res.latent.iloc[0]
+    shift = cov["x1"].to_numpy() * lat["beta_x1"] + cov["x2"].to_numpy() * lat["beta_x2"]
+    k_theta, _ = jax.random.split(key)
+    z = _normal_draws({"mean": 0.0, "var": 1.0}, 1, jax.random.split(k_theta, 1)[0], len(cov))
+    np.testing.assert_allclose(sim.theta, shift + z[:, 0], rtol=0, atol=1e-12)
+    assert sim.responses.shape == (len(cov), len(ITEMS))
+    with pytest.raises(SpecificationError, match="covariates="):
+        simulate_responses(res, n_obs=10, key=key)
+
+
+@cache
+def _fit_zero_beta() -> tuple[FitResult, FitResult, pd.DataFrame]:
+    """A latent-regression fit with the coefficients fixed at 0 and the same fit without them."""
+    y, _ = _data()
+    y = y.fillna(0.0)
+    _, cov = _data()
+    table = prepare(_spec(), y, group=None, item_names=None, table=None, covariates=cov).table
+    table = table.copy()
+    beta = table["param"].astype(str).str.startswith("beta_")
+    table.loc[beta, ["free", "value", "free_id"]] = [False, 0.0, -1]
+    with_cov = fit(_spec(), y, covariates=cov, table=table, quadrature=QUAD, method=BAEM(tol=1e-9))
+    plain = fit(Model.uniform(TwoPL(), items=ITEMS), y, quadrature=QUAD, method=BAEM(tol=1e-9))
+    return with_cov, plain, y
+
+
+@pytest.mark.slow
+def test_statistics_with_zero_coefficients_equal_the_plain_model() -> None:
+    with_cov, plain, y = _fit_zero_beta()
+    _, cov = _data()
+    np.testing.assert_allclose(with_cov._eta, plain._eta, atol=1e-6)
+    pairs = [
+        (with_cov.item_fit(y, covariates=cov), plain.item_fit(y), ["s_x2", "df"]),
+        (with_cov.person_fit(y, covariates=cov), plain.person_fit(y), ["lz", "infit", "outfit"]),
+        (with_cov.m2(y, covariates=cov), plain.m2(y), ["m2", "df"]),
+        (
+            with_cov.score(y, covariates=cov, method="EAPsum"),
+            plain.score(y, method="EAPsum"),
+            ["theta", "se"],
+        ),
+        (
+            with_cov.local_dependence(y, covariates=cov).pairs,
+            plain.local_dependence(y).pairs,
+            ["x2", "g2"],
+        ),
+    ]
+    for got, want, columns in pairs:
+        for column in columns:
+            np.testing.assert_allclose(got[column], want[column], rtol=1e-5, atol=1e-5)
+    np.testing.assert_allclose(
+        with_cov.jsi(y, covariates=cov).matrix, plain.jsi(y).matrix, rtol=1e-4, atol=1e-4
+    )
+
+
+@pytest.mark.slow
+def test_m2_gamma_is_the_average_of_the_persons_covariances() -> None:
+    from flexpyirt import _m2
+
+    data, cov = _data()
+    y = data.fillna(0.0).to_numpy().astype(np.int64)
+    res = _fit()
+    prep = prepare(_spec(), y, group=None, item_names=ITEMS, table=None, covariates=cov)
+    prob = compile_problem(
+        _spec(), prep.y, prep.group, prep.table, QUAD, covariates=prep.covariates
+    ).problem
+    eta = jnp.asarray(res._eta)
+    m1, m2 = (np.asarray(a) for a in _m2.conditional_moments(prob, eta, 0))
+    margins = np.asarray(_m2.model_margins(prob, eta, 0))
+    w_bar = np.exp(np.asarray(population_log_weights_np(prob, eta)))
+    gamma = _m2._xi(m1, m2, w_bar, margins) - _m2._between_person_covariance(
+        prob, eta, m1, 0, margins
+    )
+    # Direct average over a few single-person problems weighted by their counts.
+    w = np.exp(np.asarray(_regression_log_weights(prob, eta)))
+    c = np.asarray(prob.counts)
+    direct = np.zeros_like(gamma)
+    for p in np.flatnonzero(c > 0):
+        pi_p = np.concatenate(
+            [w[p] @ m1.T, w[p] @ (m1[_m2._pairs(len(ITEMS))[0]] * m1[_m2._pairs(len(ITEMS))[1]]).T]
+        )
+        direct += c[p] * _m2._xi(m1, m2, w[p], pi_p)
+    direct /= c.sum()
+    np.testing.assert_allclose(gamma, direct, rtol=1e-9, atol=1e-12)
+
+
+def population_log_weights_np(prob: Any, eta: Any) -> Any:
+    from flexpyirt._core import population_log_weights
+
+    return population_log_weights(prob, eta)[0]

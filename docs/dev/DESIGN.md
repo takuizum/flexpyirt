@@ -4635,15 +4635,13 @@ two groups.
    explicitly).
 2. **Scope.** `Normal` latent distribution, one or more groups (multiple groups since stage 2,
    item 11), one factor or 2–3 confirmatory factors on a product grid (stage 3, item 12;
-   `Model._check_latent_regression`). Not yet: bifactor / two-tier / exploratory models, QMC
-   grids, EH / Davidian / mixtures, and every statistic that needs one population distribution or recompiles the
-   data without covariates (item and person fit, M2, local dependence, JSI, DIF, information and
-   reliability, summed-score tables and `EAPsum`, IRT equating, simulation, projection). Those
-   raise `SpecificationError`: the `FitResult` methods through
-   `_require_no_latent_regression()`, `irt_equate()` / `score_distribution()` /
-   `scale_table()` through their `_require_fit()`, and the rest through `compile_problem()`,
-   which refuses a latent-regression model without covariates. `link()` works: it uses the item
-   parameters only.
+   `Model._check_latent_regression`). Not supported: bifactor / two-tier / exploratory models,
+   QMC grids, EH / Davidian / mixtures. The statistics after a fit are defined with the persons'
+   priors in item 14; those that need one population distribution of $\theta$
+   (`reliability()`, `summed_score_table()`, observed-score equating, `score_distribution()`,
+   `scale_table()`), `project()` and `dif()` raise `SpecificationError` (item 14 says why).
+   `compile_problem()` still refuses a latent-regression model without covariates; item-only
+   computations compile `item_side()` (item 14).
 3. **Compile.** `fit(..., covariates=)` and `FitResult.score(..., covariates=)` take a DataFrame
    (or mapping) with the declared columns, or an `(N, C)` array in their order
    (`coerce_covariates`: numeric, finite, one row per response row; rows with weight 0 are
@@ -4791,7 +4789,75 @@ two groups.
     `numDeriv::hessian`, and the crossprod, sandwich and cluster sandwich assembled from them, for
     two groups with shared coefficients (unweighted, and with weights and 40 clusters) and for two
     correlated factors.
-14. **Next.** The downstream statistics that still raise (item 2).
+14. **Statistics after the fit (stage 3).** A fitted latent regression has one prior
+    $g_i(\boldsymbol\theta)=\phi(\boldsymbol\theta;\boldsymbol\mu_g+B_g^\top\mathbf x_i,\Sigma_g)$
+    per person, not one population distribution. Each statistic is defined from these priors
+    (decisions):
+    - **Item-only quantities** (item and test information, `information_matrix()`,
+      `expected_score()`, IRT true-score equating, `link()`) depend on the item parameters only,
+      so they are unchanged. They compile `item_side(model, table)`: the model without its
+      regression and the table without the `beta_*` rows (`free_id` kept, so the fit's `eta`
+      indexes it). Its latent part is the residual distribution, never used by these functions;
+      every function that integrates over $\theta$ refuses latent-regression fits or uses the
+      persons' priors.
+    - **Statistics at a point estimate** (`person_fit()`, infit / outfit of `item_fit()`) take
+      `covariates=` and score each person with their own prior (EAP / MAP; ML and WLE ignore it,
+      but the covariates are still needed so that patterns merge only with equal covariates).
+    - **Statistics with model-implied tables** (S-X2, LD $X^2$ / $G^2$, M2): their expectations are
+      sums over the persons, $\sum_i\int f(\boldsymbol\theta)g_i(\boldsymbol\theta)\,d\boldsymbol\theta$,
+      which is $N_g\int f\,\bar g_g$ with the mixture of the group's priors over the persons in
+      `data`, $\bar w_{gq}=\sum_{p\in g}c_pw_{pq}/\sum_{p\in g}c_p$
+      (`_core.population_log_weights`; for any $f$ linear in the prior this is exact, not an
+      approximation). So S-X2 (Orlando & Thissen, 2000) uses $\bar w$ for
+      $E(\text{cell})=n_s\,P(y_j=k,S=s)/P(S=s)$ and LD (Chen & Thissen, 1997) for the pair tables.
+      The S-X2 degrees of freedom do not subtract the coefficients, as in mirt (mirt keeps them in a
+      separate `lrPars` object outside the group parameters it counts). With missing responses the
+      LD expectation uses the whole sample's mixture, which is exact under MCAR independent of
+      the covariates (the assumption the MCAR rescaling already makes).
+    - **M2** (Maydeu-Olivares & Joe, 2005): $\bar\pi=N^{-1}\sum_i\pi_i$ is computed with $\bar w$,
+      and $\Delta=\partial\bar\pi/\partial\eta$ by autodiff through $\bar w(\eta)$, so it has
+      columns for the coefficients and $q$ counts them. The persons are independent but not
+      identically distributed, so the covariance of $\sqrt N(\hat p-\bar\pi)$ given the
+      covariates is $\Gamma=N^{-1}\sum_i\Xi_{2,i}=\Xi_2(\bar w)-N^{-1}\sum_i(\pi_i-\bar\pi)
+      (\pi_i-\bar\pi)^\top$ (`_m2._between_person_covariance`), not $\Xi_2(\bar w)$, which would
+      treat the covariates as random and make M2 conservative. $M_2$ stays asymptotically
+      $\chi^2_{s-q}$ because the projection removes $\Delta$ for any $\sqrt N$-consistent
+      estimator. With missing responses the expected margin of the respondents to an item depends on
+      who they are, which the MCAR rescaling of $\Gamma$ (§16.23) does not cover, so `m2()` raises
+      for a latent-regression fit with missing responses.
+    - **JSI** (Edwards, Houts & Cai, 2018): the refit without item $j$ keeps the regression; `jsi()`
+      takes `covariates=` and compiles the data with them. Single group as before.
+    - **EAPsum**: there is no summed-score table (it would differ per person), so
+      `score(method="EAPsum", covariates=)` returns each person's posterior given their summed score
+      and their prior, $\hat\theta_i=\sum_q\theta_qL(s_i\mid\theta_q)w_{iq}/\sum_qL(s_i\mid\theta_q)
+      w_{iq}$ (`summed_score_eap_by_pattern`). mirt's `fscores(method = "EAPsum")` instead uses the
+      residual $N(\mu,\sigma^2)$ for everyone, ignoring the covariates (VALIDATION.md, known
+      differences).
+    - **Simulation**: `simulate_responses(fit, covariates=, group=, key=)` draws one person per row,
+      $\boldsymbol\theta_i=\boldsymbol\mu_g+B_g^\top\mathbf x_i+L_g\mathbf z_i$, with the same key
+      split as without covariates (so with $B=0$ the draws equal the plain model's). A `Model`
+      source needs `theta=`.
+    - **Kept as errors:** `reliability()` (marginal reliability integrates
+      $\sigma^2I/(\sigma^2I+1)$ over one $N(\mu,\sigma^2)$; with person priors, neither the
+      residual nor the mixture variance gives the usual meaning, and mirt's `marginal_rxx()` simply
+      uses the residual $N(0,1)$, ignoring the covariates), `summed_score_table()` (one table per
+      person), observed-score equating, `score_distribution()` and `scale_table()` (the population
+      would be the covariate sample, which these functions do not take; a fit without covariates
+      gives the usual population), `project()` (the projected item parameters integrate the
+      nuisance factors over their conditional distribution given the target, which differs per
+      person, so there is no single set of projected parameters) and `dif()` (refits multiple-group
+      models without the regression).
+    - **Validation (V87).** mirt's infit / outfit (`itemfit()`), `personfit()` and `testinfo()`
+      use each person's prior and are compared directly. Its S-X2 and EAPsum ignore the
+      covariates (they use the residual $N(0,1)$), and its `M2()` and `residuals(type = "LD")` stop
+      on latent regressions, so S-X2 (expected tables by a Lord–Wingersky recursion in R, collapsed
+      by mirt's own `collapseCells()`), EAPsum, LD $X^2$ / $G^2$ and M2 are recomputed in R from mirt's estimates with the definitions above (M2 with
+      $\Gamma=N^{-1}\sum_i(E_i[\mathbf m\mathbf m^\top]-\pi_i\pi_i^\top)$ written directly, an
+      independent form of the subtraction here, and $\Delta$ by `numDeriv`). JSI uses mirt refits
+      without the item for the slopes and `numDeriv::hessian` of an R marginal likelihood (equal to
+      mirt's) for their SEs. Simulation is checked exactly (same $\mathbf z$ as the plain model).
+15. **Next.** Bifactor / two-tier and QMC grids with covariates, and combinations with copulas,
+    item designs, adaptive QMC and MH-RM.
 
 ## 35. Standard errors of equated scores, chain, inverse and simultaneous links (#180)
 

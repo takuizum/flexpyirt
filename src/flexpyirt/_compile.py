@@ -10,7 +10,7 @@ import functools
 import math
 import warnings
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 import jax.numpy as jnp
@@ -362,6 +362,22 @@ def check_regression_identified(
                 "covariate that is constant within every group duplicates free group means; "
                 "DESIGN.md §34.11)."
             )
+
+
+def item_side(model: Model, table: pd.DataFrame) -> tuple[Model, pd.DataFrame]:
+    r"""Return ``model`` and ``table`` without the latent regression, for item-only computations.
+
+    Item information, expected scores, true-score equating and the category probabilities of a
+    simulation use the item parameters only (DESIGN.md §34.14). They compile this view, whose
+    latent distribution is the residual :math:`N(\boldsymbol\mu,\Sigma)` of the intercepts,
+    not the population; it must not be used for anything that integrates over the latent
+    distribution. ``free_id`` values are kept, so the fit's ``eta`` indexes the view.
+    """
+    if not model.has_latent_regression:
+        return model, table
+    betas = set(model.regression_parameter_names())
+    keep = ~((table["item"] == LATENT_ITEM) & table["param"].astype(str).isin(betas))
+    return replace(model, latent_regression=()), table[keep.to_numpy()].reset_index(drop=True)
 
 
 def coerce_clusters(cluster: Any, n: int) -> tuple[np.ndarray, int] | None:

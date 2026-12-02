@@ -167,7 +167,7 @@ score(data, *, method="EAP", group=None, item_names=None, key=None, n_draws=5,
 
 ```text
 item_fit(data, *, statistics=("s_x2",), method="EAP", min_cell=1.0, group=None,
-         item_names=None) -> DataFrame
+         item_names=None, covariates=None) -> DataFrame
 ```
 
 項目適合度。Orlando–Thissen の S-X2（既定）と infit / outfit（[ガイド 5 節](guide.ja.md#項目適合度s-x2)）。
@@ -195,6 +195,7 @@ $0,\dots,K_j-1$ の残差、$W_{ij}$ はその条件付き分散（[`FitResult.p
 | `min_cell` | S-X2 のセルをまとめる前のセルあたり最小期待度数（既定 `1.0`） |
 | `group` | 群ラベル（多母集団モデルでは必須。群ごとに計算する） |
 | `item_names` | `data` が配列のときの列名 |
+| `covariates` | 潜在回帰の推定では必須: `data` の各行の共変量（`fit()` と同じ）。モデルが含意する表はこの受験者たちの事前分布についての和 |
 
 **戻り値**: `item` 列に続けて、S-X2 なら `s_x2`, `df`, `rmsea`（$\sqrt{\max(0, X^2/df-1)/(N-1)}$）, `p`、infit なら
 `infit`, `z_infit`、outfit なら `outfit`, `z_outfit` 列の `DataFrame`。S-X2 の表をまとめた結果 `df <= 0` になる項目は
@@ -208,7 +209,7 @@ $0,\dots,K_j-1$ の残差、$W_{ij}$ はその条件付き分散（[`FitResult.p
 
 ```text
 person_fit(data, *, method="EAP", group=None, item_names=None,
-           statistics=("lz", "infit", "outfit")) -> DataFrame
+           statistics=("lz", "infit", "outfit"), covariates=None) -> DataFrame
 ```
 
 各受験者の能力推定値での受験者適合度（[ガイド 5 節](guide.ja.md#受験者適合度と-infit--outfit)）。
@@ -229,6 +230,7 @@ person_fit(data, *, method="EAP", group=None, item_names=None,
 | `group` | 群ラベル（多母集団モデルでは必須） |
 | `item_names` | `data` が配列のときの列名 |
 | `statistics` | `"lz"`・`"lz_star"`・`"infit"`・`"outfit"` のいずれか（既定 `("lz", "infit", "outfit")`） |
+| `covariates` | 潜在回帰の推定では必須: `data` の各行の共変量。EAP と MAP は各受験者の事前分布を使う |
 
 **戻り値**: 受験者 1 人 1 行の `DataFrame`（`data` が DataFrame ならインデックスを引き継ぐ）。`theta` に続けて、要求した
 統計量の `lz`・`lz_star`・`infit`・`z_infit`・`outfit`・`z_outfit` と `n_items`（回答した項目数）。推定値が有限でない行
@@ -240,7 +242,7 @@ person_fit(data, *, method="EAP", group=None, item_names=None,
 #### `FitResult.m2`
 
 ```text
-m2(data, *, group=None, item_names=None, ci=0.90) -> DataFrame
+m2(data, *, group=None, item_names=None, ci=0.90, covariates=None) -> DataFrame
 ```
 
 Maydeu-Olivares & Joe (2005, 2006) による限定情報の適合度統計量 $M_2$ / $M_2^*$
@@ -260,6 +262,7 @@ $G$ 群の周辺を並べ（共分散はブロック対角、$\Delta_2$ の群 $
 | `group` | 行ごとの群ラベル（多母集団モデルでは必須） |
 | `item_names` | `data` が配列のときの列名 |
 | `ci` | RMSEA 信頼区間の信頼水準（`(0, 1)` の開区間、既定 `0.90`） |
+| `covariates` | 潜在回帰の推定では必須（欠測なしのデータのみ）: `data` の各行の共変量。モデルの周辺は受験者の事前分布の平均、$\Delta$ は係数も含み、$\Gamma$ は受験者それぞれの共分散の平均 |
 
 **戻り値**: 1 行の `DataFrame`。列は `m2`, `df`（$J + \binom{J}{2} - k$）, `p`, `rmsea`,
 `rmsea_<lo>`, `rmsea_<hi>`（`ci` に従う。例: `0.90` で `rmsea_5`, `rmsea_95`）, `srmsr`
@@ -275,7 +278,8 @@ $G$ 群の周辺を並べ（共分散はブロック対角、$\Delta_2$ の群 $
 #### `FitResult.local_dependence`
 
 ```text
-local_dependence(data, *, group=None, item_names=None) -> LocalDependenceResult
+local_dependence(data, *, group=None, item_names=None, covariates=None)
+    -> LocalDependenceResult
 ```
 
 すべての項目ペアの局所依存の統計量を求める
@@ -287,7 +291,8 @@ $p$ 値、符号付きの Cramér の $V$）。mirt の `residuals(type = "Q3" /
 
 期待度数の表と EAP には、推定した格子の上の推定した潜在分布を使う。`Normal`、`EmpiricalHistogram`、
 `DavidianCurve`、`NormalMixture` と、2〜3 因子のモデルでは直積格子の上の多変量正規分布（EAP はベクトル）。
-多母集団モデルでは `group` が必要で、すべての統計量を群ごとに、その群の受験者・項目パラメタ・潜在分布で求める。
+多母集団モデルでは `group` が必要で、すべての統計量を群ごとに、その群の受験者・項目パラメタ・潜在分布で求める。潜在回帰の推定では
+`covariates=`（`data` の各行の共変量）を渡す。EAP は各受験者の事前分布を使い、期待される表は受験者それぞれの期待される表の和。
 
 双因子・two-tier モデル（`with_bifactor()`、`with_two_tier()`）では、期待度数表を完全な直積格子ではなく縮約した
 格子の上で求める。同じ特殊因子内のペアは主因子とその特殊因子について和をとり、それ以外のペアは各項目の特殊因子を
@@ -406,7 +411,8 @@ $LM=\mathbf s^\top\mathbf I^{-1}\mathbf s\sim\chi^2_{df}$（$df$ は解放した
 #### `FitResult.jsi`
 
 ```text
-jsi(data, *, item_names=None, method="refit", newton_steps=1, tol=1e-8, max_iter=100) -> JSIResult
+jsi(data, *, item_names=None, method="refit", newton_steps=1, tol=1e-8, max_iter=100,
+    covariates=None) -> JSIResult
 ```
 
 単一群・1 次元・`Normal` 潜在分布で項目が 3 つ以上のモデルについて、Edwards, Houts & Cai (2018) のジャックナイフ
@@ -423,6 +429,7 @@ $$\mathrm{JSI}_{ji} = \frac{\hat a_i - \hat a_i^{(-j)}}{\mathrm{SE}(\hat a_i^{(-
 | `method` | `"refit"`（既定）: 全項目モデルの推定値から、最大のステップが `tol` 未満になるまで Newton–Raphson で推定し直し、SE も推定し直したモデルから求める。mirt の `residuals(type = "JSI")` と同じ。`"newton"`: Newton 法を `newton_steps` ステップだけ行う（Taylor 近似）。`"one_step"`: 全項目モデルの共分散行列で 1 ステップ進め、分母にも全項目モデルの SE を使う。全体で E ステップ $J$ 回分ほど |
 | `newton_steps` | `"newton"` のステップ数 |
 | `tol`, `max_iter` | `"refit"` の収束条件 |
+| `covariates` | 潜在回帰の推定では必須: `data` の各行の共変量。再推定も回帰を保つ |
 
 近似は 15 項目程度から推定し直した値と 0.02 程度で一致する。10 項目未満では 1 項目を除いたときの推定値の変化が
 大きすぎるので、警告（`FlexpyirtWarning`）を出す。
@@ -2351,8 +2358,8 @@ $X^2=2(\ell_m-\ell_{m-1})$、自由度 $\mathit{df}=k_m-k_{m-1}$ で検定する
 ### `simulate_responses`
 
 ```text
-simulate_responses(source, *, n_obs=None, key, parameters=None, theta=None, group=None)
-    -> SimulatedData
+simulate_responses(source, *, n_obs=None, key, parameters=None, theta=None, group=None,
+                   covariates=None) -> SimulatedData
 ```
 
 推定済みのモデル、または項目パラメタを与えた `Model` から項目反応を生成する
@@ -2370,7 +2377,8 @@ $X_{ij}=\min\{k: u_{ij}\le\sum_{c\le k}P_{jc}(\boldsymbol\theta_i)\}$ で引く�
 | `key` | `jax.Array` | JAX の PRNG キー（`jax.random.key(0)`）。同じキーからは同じデータ |
 | `parameters` | DataFrame、省略可 | `Model` のとき（必須）: `Model.fix_from()` と同じ傾き・切片表現の項目バンクで、すべての項目パラメタを含む |
 | `theta` | 配列、省略可 | 生成の代わりに使う潜在特性: 1 因子は `(N,)`、それ以外は `(N, D)` |
-| `group` | 配列、省略可 | 多母集団モデルで `theta` を与えるとき: 各行の群ラベル |
+| `group` | 配列、省略可 | 多母集団モデルで `theta`（または `covariates`）を与えるとき: 各行の群ラベル |
+| `covariates` | DataFrame / 配列、省略可 | 潜在回帰の推定では必須（`theta` を与えるときを除く）: 行ごとに 1 人、$\boldsymbol\theta_i\sim N(\boldsymbol\mu_g+B_g^\top\mathbf x_i,\Sigma_g)$。`n_obs` は省く |
 
 `Model` から生成するときの潜在分布は仕様のもの: `Normal` の `mean` と `var`（因子間相関 0）、または
 `NormalMixture` の `means`・`variances`・`weights`。`EmpiricalHistogram` と `DavidianCurve` は推定前に形がないので

@@ -789,6 +789,33 @@ def _regression_log_weights(prob: CompiledProblem, eta: Array) -> Array:
     return out
 
 
+def population_log_weights(prob: CompiledProblem, eta: Array) -> Array:
+    r"""``(G, Q)`` log weights of each group's population distribution on the grid.
+
+    Without covariates, the groups' latent weights (:func:`_latent_log_weights`). Under a latent
+    regression (DESIGN.md §34.14) the population of group :math:`g` is the mixture of its
+    persons' priors over the sample's covariates,
+
+    .. math::
+        \bar w_{gq}=\frac{\sum_{p:\,g(p)=g}c_p\,w_{pq}}{\sum_{p:\,g(p)=g}c_p},
+
+    so that :math:`\sum_i\int f(\theta)\,g_i(\theta)\,d\theta=N_g\sum_qf(\theta_q)\bar w_{gq}`
+    for any :math:`f`: expected tables, marginal moments and summed-score distributions that are
+    linear in the prior are exact sums over the persons (Mislevy, 1985). Differentiable in
+    :math:`\eta`, coefficients included.
+    """
+    if prob.covariates is None:
+        return _latent_log_weights(prob, eta)
+    log_w = _regression_log_weights(prob, eta)  # (P, Q), finite on the grid
+    positive = prob.counts > 0
+    log_c = jnp.where(positive, jnp.log(jnp.where(positive, prob.counts, 1.0)), -jnp.inf)
+    in_group = prob.group[:, None] == jnp.arange(prob.n_groups)[None, :]  # (P, G)
+    log_cg = jnp.where(in_group, log_c[:, None], -jnp.inf)  # (P, G)
+    mixed = jax.scipy.special.logsumexp(log_cg[:, :, None] + log_w[:, None, :], axis=0)
+    out: Array = jax.nn.log_softmax(mixed, axis=1)
+    return out
+
+
 def _reduced_log_weights_group(red: BifactorBlock, params: Array) -> tuple[Array, Array]:
     r"""Primary ``(Q_p,)`` and block ``(B, n)`` log weights of one group (§17.1, §17.2).
 
