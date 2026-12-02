@@ -5084,7 +5084,7 @@ two groups.
      of `item_design.vcov`. Schema 13 and older files read without a design.
 6. **Not supported yet.** A latent regression in the same model (§34),
    the empirical histogram, SQUAREM / Anderson /
-   the `float32` warmup, weights, sandwich SEs and several starts.
+   the `float32` warmup and several starts.
 7. **Validation (V67)** against TAM (`tam.mml(A = )` for a Rasch LLTM with a free variance;
    `tam.mml.2pl(A = , irtmodel = "2PL")` for designed 2PL intercepts).
    - **Agreement.** Estimates, slopes, variance and log-likelihood agree to about $10^{-8}$.
@@ -5136,6 +5136,15 @@ two groups.
      is fixed (VALIDATION.md V79). SEs against a central-difference Hessian, as in V67. Designs of indicator columns reproduce
      `equal_across_items()` (with `equal_across_groups()`) to machine precision in two groups, in
      two correlated factors and in a bifactor model (unit tests).
+10. **Weights and robust SEs (stage 4).** Weights enter the compiled counts, so the design EM
+    maximizes the weighted log-likelihood unchanged. A per-pattern score in
+    $\boldsymbol\eta$ is $\mathbf D^\top\mathbf s_p$, so every matrix of §17.5–§17.6 maps as
+    $\mathbf D^\top\mathbf M\mathbf D$ (`_design_information`): the cross-product information,
+    the Oakes bread and the (weighted, cluster-robust) middle matrix of `se="sandwich"`.
+    Validation (V80) against TAM `pweights` (a Rasch LLTM and a 2PL with designed intercepts;
+    TAM rescales the weights to sum to $N$, which scales its log-likelihood by $N/\sum w$). The
+    sandwich, cross-product and cluster SEs of indicator designs equal those of
+    `equal_across_items()` to machine precision (unit tests).
 
 ## 40. Copula IRT: residual-dependence copulas and factor copulas
 

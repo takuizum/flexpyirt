@@ -677,7 +677,7 @@ LPCM: Fischer & Ponocny, 1994）。`design` は特徴を列とする DataFrame�
 `FitResult.item_design`（`feature`、`estimate`、`se`）に返り、構造化したパラメタは `parameters` に派生値（`free` は偽）として
 デルタ法の SE つきで現れ、`vcov` はほかの自由パラメタだけを含む。多母集団では係数は群に共通なので、構造化したパラメタは群の間で等しく、
 群の尺度をつなぐ。多因子・bifactor・two-tier のモデルにも使える。`fit()` はそのままの EM、
-`se="oakes"` / `"hessian"` / `None`、ウェイトなし、初期値 1 つに対応し、`to_json()` はデザインとその係数を保存する。
+すべての `se`（`weights=` と `cluster=` ではデザインに基づくサンドイッチ）、初期値 1 つに対応し、`to_json()` はデザインとその係数を保存する。
 **例外**: `SpecificationError`（未知の項目、パラメタがない、同じ行が 2 度、潜在回帰との併用）。`fit()` では `IdentificationError`（列について最大階数で
 ないデザイン、固定・共有・群で異なる・事前分布つきの構造化パラメタ）。
 

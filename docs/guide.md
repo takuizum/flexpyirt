@@ -1570,7 +1570,7 @@ print(lltm.parameters.query("param == 'd'")[["item", "estimate", "se"]].head(3))
 - With several groups the coefficients are common to the groups: the structured parameters are
   equal across groups and link the groups' scales like anchor items. Models with several factors,
   bifactor and two-tier models work the same way.
-- Plain EM; `se="oakes"`, `"hessian"` or `None`. The result
+- Plain EM; every `se`, sampling weights (`weights=`, with `se="sandwich"` and `cluster=`). The result
   saves to JSON and loads back like any other.
 - Validated against TAM (`tam.mml(A = )`, `tam.mml.2pl(A = )`, including PCM / GPCM designs and a
   design on slopes and intercepts together, two groups and two factors). TAM's standard errors of the coefficients differ

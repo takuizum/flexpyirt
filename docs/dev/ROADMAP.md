@@ -251,6 +251,9 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
   check knows when a design fixes the location. V79 against TAM (two groups, Rasch and 2PL; two
   dimensions). Check when V79 passes in the nightly CI. Still open: weights, several starts,
   accelerated EM.
+- [ ] Item designs, stage 4 (#184, DESIGN §39.10): sampling weights, `se="sandwich"` (also with
+  `cluster=`) and `se="crossprod"`. V80 against TAM `pweights`. Check when V80 passes in the
+  nightly CI. Still open: several starts, accelerated EM.
 - [ ] Residual-dependence copulas (DESIGN §40.1–40.7): `Model.with_copula()`, `flexpyirt.copulas`
   (`Frank`, `CookJohnson`, `BoundaryMixture`), `FitResult.copulas`. Starts with a single group, one
   factor, a `Normal` latent distribution and binary items. Hessian / Oakes SEs, EAP / MAP. Downstream

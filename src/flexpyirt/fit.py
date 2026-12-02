@@ -250,16 +250,13 @@ def fit(
         )
     _check_starts(n_starts, start_scale, key)
     if spec.has_item_design and (
-        se in ("sandwich", "crossprod")
-        or weights is not None
-        or n_starts > 1
+        n_starts > 1
         or spec.is_empirical_histogram
         or (method is not None and (method.squarem or method.anderson or method.warmup_dtype))
     ):
         raise SpecificationError(
-            "A model with an item design supports se='oakes', 'hessian' or None, plain EM, no "
-            "weights, one start and Normal, Davidian or mixture latent distributions "
-            "(DESIGN.md §39)."
+            "A model with an item design supports plain EM, one start and Normal, Davidian or "
+            "mixture latent distributions (DESIGN.md §39)."
         )
     method = BAEM() if method is None else method
     if n_starts > 1 and method.warmup_dtype is not None:

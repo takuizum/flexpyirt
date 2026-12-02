@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import warnings
 from functools import cache
 
 import numpy as np
@@ -23,7 +24,7 @@ from flexpyirt import (
     fit,
 )
 from flexpyirt._compile import prepare
-from flexpyirt.errors import IdentificationError, SpecificationError
+from flexpyirt.errors import FlexpyirtWarning, IdentificationError, SpecificationError
 
 ITEMS = [f"i{j}" for j in range(8)]
 
@@ -103,7 +104,7 @@ def test_errors() -> None:
     with pytest.raises(IdentificationError, match="full column rank"):
         fit(base.with_item_design(collinear), _data())
     with pytest.raises(SpecificationError, match="item design"):
-        fit(base.with_item_design(_design()), _data(), se="sandwich")
+        fit(base.with_item_design(_design()), _data(), method=BAEM(squarem=True))
     with pytest.raises(SpecificationError, match="param= is only"):
         base.with_item_design(_multi_design(), param="d")
     with pytest.raises(SpecificationError, match="listed twice"):
@@ -456,3 +457,36 @@ def test_design_anchors_the_location() -> None:
                 prepare(
                     two.with_item_design(design), data, group=None, item_names=None, table=table
                 )
+
+
+# ---- Sampling weights and robust standard errors (stage 4, DESIGN.md §39.10) -------------------
+
+
+@cache
+def _weighted_case() -> tuple[pd.DataFrame, np.ndarray, np.ndarray]:
+    data, _ = _two_group_data()
+    rng = np.random.default_rng(1845)
+    weights = rng.uniform(0.5, 2.0, len(data))
+    cluster = rng.integers(0, 40, len(data))
+    return data, weights, cluster
+
+
+@pytest.mark.slow  # several weighted fits
+@pytest.mark.parametrize("se", ["sandwich", "crossprod", "cluster"])
+def test_weighted_design_is_equal_across_items(se: str) -> None:
+    """With weights, robust SEs of an indicator design equal those of ``equal_across_items``."""
+    data, weights, cluster = _weighted_case()
+    base = Model.uniform(TwoPL(), items=MULTI_ITEMS)
+    kwargs: dict[str, object] = {"weights": weights, "method": BAEM(tol=1e-9)}
+    if se == "cluster":
+        kwargs.update(se="sandwich", cluster=cluster)
+    else:
+        kwargs["se"] = se
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", FlexpyirtWarning)  # crossprod with sampling weights
+        shared = fit(_type_equalities(base), data, **kwargs)  # type: ignore[arg-type]
+        structured = fit(base.with_item_design(_type_design()), data, **kwargs)  # type: ignore[arg-type]
+    _assert_equal_fits(structured, shared)
+    assert structured._sum_weights == pytest.approx(float(weights.sum()))
+    assert structured._n_clusters == shared._n_clusters
+    _assert_json_round_trip(structured)

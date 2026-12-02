@@ -11,6 +11,7 @@ unchanged.
 
 from __future__ import annotations
 
+import importlib
 import warnings
 from functools import partial
 from typing import NamedTuple
@@ -166,6 +167,40 @@ def _design_matrix(
     return design, np.asarray(structured, dtype=np.int64), q, plain
 
 
+def _design_information(
+    problem: _core.CompiledProblem,
+    prep: Prepared,
+    design: np.ndarray,
+    psi: np.ndarray,
+    se: str,
+) -> tuple[np.ndarray, np.ndarray | None]:
+    r"""Information (or bread) and sandwich middle matrix in :math:`\boldsymbol\eta` (§39.10).
+
+    Every per-pattern score in :math:`\boldsymbol\eta` is :math:`\mathbf D^\top\mathbf s_p`, so
+    each matrix of the usual problem at :math:`\boldsymbol\psi=\mathbf D\hat{\boldsymbol\eta}`
+    maps exactly as :math:`\mathbf D^\top\mathbf M\mathbf D`: the Oakes / Hessian / cross-product
+    information, and for ``se="sandwich"`` the Oakes bread with the (weighted, cluster-robust)
+    middle matrix of DESIGN.md §17.5–§17.6 (Huber, 1967; Binder, 1983). Returns ``(info, meat)``
+    with ``meat`` ``None`` unless ``se == "sandwich"``.
+    """
+    _fit = importlib.import_module("flexpyirt.fit")  # the module (flexpyirt.fit is the function)
+
+    psi_j = jnp.asarray(psi)
+    meat_psi = None
+    if se == "sandwich" and prep.weights is None and prep.cluster is None:
+        info_j, cross = _fit._oakes_and_cross_product(problem, psi_j)
+        info_psi = np.asarray(info_j, dtype=np.float64)
+        meat_psi = np.asarray(cross, dtype=np.float64)
+    elif se == "sandwich":
+        info_psi = np.asarray(_fit._information["oakes"](problem, psi_j), dtype=np.float64)
+        meat_psi = np.asarray(_fit._sandwich_meat(problem, psi_j, prep), dtype=np.float64)
+    else:
+        info_psi = np.asarray(_fit._information[se](problem, psi_j), dtype=np.float64)
+    info = design.T @ info_psi @ design
+    meat = None if meat_psi is None else design.T @ meat_psi @ design
+    return info, meat
+
+
 def fit_design(
     spec: Model,
     prep: Prepared,
@@ -208,11 +243,12 @@ def fit_design(
     psi = design @ eta
     vcov_eta = None
     if se is not None:
-        info_fn = _core.information_hessian if se == "hessian" else _core.information_oakes
-        info_psi = np.asarray(jax.jit(info_fn)(problem, jnp.asarray(psi)), dtype=np.float64)
-        info = design.T @ info_psi @ design
+        info_eta, meat_eta = _design_information(problem, prep, design, psi, se)
         try:
-            vcov_eta = np.linalg.inv(0.5 * (info + info.T))
+            vcov_eta = np.linalg.inv(0.5 * (info_eta + info_eta.T))
+            if meat_eta is not None:
+                vcov_eta = vcov_eta @ (0.5 * (meat_eta + meat_eta.T)) @ vcov_eta
+                vcov_eta = 0.5 * (vcov_eta + vcov_eta.T)
             if not np.all(np.isfinite(vcov_eta)) or np.any(np.diag(vcov_eta) <= 0):
                 raise np.linalg.LinAlgError
         except np.linalg.LinAlgError:
@@ -285,4 +321,6 @@ def fit_design(
         _method=method,
         _item_design=item_design,
         _design_vcov=vcov_eta,
+        _sum_weights=None if prep.weights is None else float(prep.weights.sum()),
+        _n_clusters=prep.n_clusters if se == "sandwich" else None,
     )

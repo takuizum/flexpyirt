@@ -770,8 +770,8 @@ Parameters not in `design` keep their own value. The coefficients are reported i
 delta-method SEs, and `vcov` covers the other free parameters. With multiple groups the
 coefficients are common to the groups, so the structured parameters are equal across groups and
 link the groups' scales; models with several factors, bifactor and two-tier models are supported.
-`fit()` then supports plain EM, `se="oakes"` / `"hessian"` / `None`, no weights and one
-start; `to_json()` stores the design and its coefficients. **Raises**: `SpecificationError`
+`fit()` then supports plain EM, every `se` (with `weights=` and `cluster=`, the design-based
+sandwich) and one start; `to_json()` stores the design and its coefficients. **Raises**: `SpecificationError`
 (unknown items, a missing parameter, a row listed twice or a latent regression), `IdentificationError` in `fit()` (a design without full
 column rank, or a structured parameter that is fixed, shared, different across groups or has a
 prior).
