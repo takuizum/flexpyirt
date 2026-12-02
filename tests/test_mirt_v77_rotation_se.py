@@ -65,7 +65,7 @@ def test_rotated_standard_errors_match_r_delta_method(key: str, mirt_rotation: s
         # R's upper.tri() is column-major: (1,2), (1,3), (2,3) for three factors.
         order = [(i, j) for j in range(d) for i in range(j)]
         want = {pair: v for pair, v in zip(order, phi_ref, strict=True)}
-        expect = [want[(i, j)] for i, j in zip(*np.triu_indices(d, 1), strict=True)]
+        expect = [want[(int(i), int(j))] for i, j in zip(*np.triu_indices(d, 1), strict=True)]
         np.testing.assert_allclose(got, expect, rtol=TOL_SE_REL)
     rotated = res.rotate(rotation, **kwargs)
     d = lo.pattern.shape[1]

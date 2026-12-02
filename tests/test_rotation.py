@@ -48,7 +48,8 @@ CASES: dict[str, dict[str, Any]] = {
 def _reference() -> dict[str, Any]:
     raw: dict[str, Any] = json.loads(REFERENCE_FILE.read_text())
     assert raw["meta"]["converged"] is True
-    return raw["cases"]
+    cases: dict[str, Any] = raw["cases"]
+    return cases
 
 
 def _target(case: dict[str, Any]) -> np.ndarray:
@@ -116,7 +117,7 @@ def test_orientation_of_the_input_does_not_matter() -> None:
     a = np.asarray(_reference()["irt3"]["loadings"], dtype=float)
     q, _ = np.linalg.qr(np.random.default_rng(0).normal(size=(3, 3)))
     for method in ("varimax", "quartimin"):
-        r1, r2 = rotate(a, method=method), rotate(a @ q, method=method)  # type: ignore[arg-type]
+        r1, r2 = rotate(a, method=method), rotate(a @ q, method=method)
         assert r2.criterion == pytest.approx(r1.criterion, rel=1e-8)
 
 

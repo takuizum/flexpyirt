@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from functools import cache
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -16,8 +17,8 @@ from flexpyirt.errors import FlexpyirtWarning, SpecificationError
 ITEMS = [f"i{j}" for j in range(8)]
 
 
-def _model(n_factors: int = 2, **kwargs: object) -> Model:
-    return Model.uniform(TwoPL(), items=ITEMS).with_exploratory_factors(n_factors, **kwargs)
+def _model(n_factors: int = 2, anchors: Any = None) -> Model:
+    return Model.uniform(TwoPL(), items=ITEMS).with_exploratory_factors(n_factors, anchors=anchors)
 
 
 @cache
@@ -82,7 +83,7 @@ def test_polytomous_items_accepted(item_model: object) -> None:
     [
         (lambda: _model(1), "2 to 9 factors"),
         (lambda: _model(10), "2 to 9 factors"),
-        (lambda: _model(True), "integer"),  # type: ignore[arg-type]
+        (lambda: _model(True), "integer"),
         (lambda: Model.uniform(TwoPL(), items=ITEMS[:3]).with_exploratory_factors(3), "at least 4"),
         (lambda: _model(3, anchors=["i1"]), "2 distinct items"),
         (lambda: _model(3, anchors=["i1", "i1"]), "2 distinct items"),
