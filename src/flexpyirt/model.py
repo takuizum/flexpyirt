@@ -12,12 +12,15 @@ import pandas as pd
 from flexpyirt.copulas import Copula, Frank
 from flexpyirt.errors import IdentificationError, SpecificationError
 from flexpyirt.items import (
+    GPCM,
+    GRM,
     PCM,
     GPCMKernel,
     ItemKernel,
     ItemModel,
     NominalKernel,
     Rasch,
+    TwoPL,
     check_item_model,
     is_builtin_item_model,
 )
@@ -30,7 +33,12 @@ from flexpyirt.latent import (
     latent_param_names,
 )
 from flexpyirt.priors import PRIOR_TYPES, Prior
-from flexpyirt.quadrature import MAX_FACTORS, MAX_KERNEL_FACTORS, MAX_QMC_FACTORS
+from flexpyirt.quadrature import (
+    MAX_ADAPTIVE_FACTORS,
+    MAX_FACTORS,
+    MAX_KERNEL_FACTORS,
+    MAX_QMC_FACTORS,
+)
 
 __all__ = ["LATENT_ITEM", "SINGLE_GROUP", "Model"]
 
@@ -38,6 +46,9 @@ LATENT_ITEM = "__latent__"
 SINGLE_GROUP = "all"
 
 ItemSelector = Iterable[Any] | Callable[[str], bool] | None
+
+# Item models supported by exploratory models in the first stage (DESIGN.md §41.3).
+_EXPLORATORY_ITEM_MODELS: tuple[type, ...] = (TwoPL, GRM, GPCM)
 
 
 @dataclass(frozen=True)
@@ -91,6 +102,9 @@ class Model:
     copulas : tuple of (testlet, tuple of item names, Copula)
         Testlets with residual dependence from :meth:`with_copula` (DESIGN.md §40); empty
         without one.
+    exploratory : bool
+        Whether ``factors`` is the echelon pattern of an exploratory model from
+        :meth:`with_exploratory_factors` (DESIGN.md §41).
     """
 
     items: tuple[tuple[str, ItemModel], ...]
@@ -108,6 +122,7 @@ class Model:
     item_design: tuple[tuple[str, str, tuple[float, ...]], ...] = ()
     design_features: tuple[str, ...] = ()
     copulas: tuple[tuple[str, tuple[str, ...], Copula], ...] = ()
+    exploratory: bool = False
 
     def __post_init__(self) -> None:
         """Validate item names and group latent-distribution consistency."""
@@ -146,6 +161,8 @@ class Model:
             self._check_item_design()
         if self.copulas:
             self._check_copulas()
+        if self.exploratory:
+            self._check_exploratory()
 
     # ---- constructors ------------------------------------------------------------------------
 
@@ -212,6 +229,21 @@ class Model:
     def factor_names(self) -> tuple[str, ...]:
         """Declared factor names in order (empty tuple for a unidimensional model)."""
         return () if self.factors is None else tuple(name for name, _ in self.factors)
+
+    @property
+    def anchor_items(self) -> tuple[str, ...]:
+        r"""Anchor items of an exploratory model, in order (empty tuple otherwise).
+
+        Anchor :math:`i=1,\dots,D-1` has its slopes on factors :math:`m>i` fixed at 0
+        (DESIGN.md §41.2).
+        """
+        if not self.exploratory or self.factors is None:
+            return ()
+        sets = [set(assigned) for _, assigned in self.factors]
+        return tuple(
+            next(item for item in self.item_names if item in sets[m] and item not in sets[m + 1])
+            for m in range(len(sets) - 1)
+        )
 
     @property
     def has_latent_regression(self) -> bool:
@@ -496,6 +528,11 @@ class Model:
                 "This model is a bifactor or two-tier model; with_factors() cannot be combined "
                 "with with_bifactor() or with_two_tier()."
             )
+        if self.exploratory:
+            raise SpecificationError(
+                "This model is exploratory; with_factors() cannot be combined with "
+                "with_exploratory_factors()."
+            )
         if self.groups is not None and any(
             isinstance(dist, EmpiricalHistogram) for _, dist in self.groups
         ):
@@ -510,10 +547,11 @@ class Model:
         if not isinstance(factors, Mapping):
             raise SpecificationError("with_factors() requires a mapping of factor name -> items.")
         n_factors = len(factors)
-        if not (2 <= n_factors <= MAX_QMC_FACTORS):
+        if not (2 <= n_factors <= MAX_ADAPTIVE_FACTORS):
             raise SpecificationError(
-                f"with_factors() supports 2 to {MAX_QMC_FACTORS} factors, got {n_factors} "
-                f"(product grids up to {MAX_FACTORS}; more need Quadrature.qmc())."
+                f"with_factors() supports 2 to {MAX_ADAPTIVE_FACTORS} factors, got {n_factors} "
+                f"(product grids up to {MAX_FACTORS}, Quadrature.qmc() up to {MAX_QMC_FACTORS}, "
+                "Quadrature.adaptive_qmc() beyond)."
             )
         resolved: list[tuple[str, tuple[str, ...]]] = []
         seen_factors: set[str] = set()
@@ -546,6 +584,170 @@ class Model:
         candidate = replace(self, factors=tuple(resolved), correlated_factors=bool(correlated))
         self._check_parameter_names(candidate, "with_factors")
         return candidate
+
+    def with_exploratory_factors(
+        self,
+        n_factors: int,
+        *,
+        anchors: Iterable[Any] | None = None,
+    ) -> Model:
+        r"""Return an exploratory multidimensional model with ``n_factors`` factors (DESIGN.md §41).
+
+        Every item loads on every factor and the latent distribution is
+        :math:`N(\mathbf 0,\mathbf I_D)` with nothing estimated. The likelihood is invariant
+        under :math:`\mathbf A\mapsto\mathbf A\mathbf R` for orthogonal :math:`\mathbf R`, so
+        :math:`D(D-1)/2` slopes are fixed at 0 in echelon form: anchor item
+        :math:`i=1,\dots,D-1` has
+
+        .. math::
+            a_{im}=0\quad\text{for } m>i
+
+        (Bock, Gibbons & Muraki, 1988; the identification of mirt's ``mirt(data, D)``,
+        Chalmers, 2012). The zeros are a parameterization, not a restriction: the
+        log-likelihood and any rotated solution do not depend on which items are the anchors.
+        Factors are named ``F1``, ..., ``FD`` and item parameters are ``a1``..``aD`` and ``d``
+        (or ``d1``..), as in :meth:`with_factors`.
+
+        Parameters
+        ----------
+        n_factors : int
+            Number of factors, 2 to 9 (product grids up to 3; 4 and 5 need
+            :meth:`Quadrature.qmc`, more :meth:`Quadrature.adaptive_qmc`).
+        anchors : iterable of item names, optional
+            The :math:`D-1` anchor items, in order. Default: the last item, then the one
+            before it, and so on (mirt's ``mirt(data, D)`` fixes :math:`a_{J,m}=0` for
+            :math:`m\ge2`, :math:`a_{J-1,m}=0` for :math:`m\ge3`, ...). An anchor whose own
+            slope is near 0 identifies the orientation weakly.
+
+        Returns
+        -------
+        Model
+
+        Raises
+        ------
+        SpecificationError
+            If ``n_factors`` is not an integer in 2..9, the anchors are not :math:`D-1`
+            distinct model items, a factor structure, groups, a latent distribution, a latent
+            regression or an item design is already set, an item model is not 2PL, GRM or
+            GPCM, or a slope is fixed or constrained equal across items.
+        """
+        if isinstance(n_factors, bool) or not isinstance(n_factors, int):
+            raise SpecificationError(f"n_factors must be an integer, got {n_factors!r}.")
+        if not (2 <= n_factors <= MAX_ADAPTIVE_FACTORS):
+            raise SpecificationError(
+                f"with_exploratory_factors() supports 2 to {MAX_ADAPTIVE_FACTORS} factors, got "
+                f"{n_factors} (product grids up to {MAX_FACTORS}, Quadrature.qmc() up to "
+                f"{MAX_QMC_FACTORS}, Quadrature.adaptive_qmc() beyond)."
+            )
+        if self.factors is not None:
+            raise SpecificationError(
+                "This model already has a factor structure; with_exploratory_factors() cannot be "
+                "combined with with_factors(), with_bifactor() or with_two_tier()."
+            )
+        if len(self.items) < n_factors + 1:
+            raise SpecificationError(
+                f"An exploratory model with {n_factors} factors needs at least {n_factors + 1} "
+                f"items, got {len(self.items)}."
+            )
+        if anchors is None:
+            chosen = tuple(reversed(self.item_names))[: n_factors - 1]
+        else:
+            if isinstance(anchors, str):
+                raise SpecificationError(
+                    f"anchors must be an iterable of item names, not a single string {anchors!r}."
+                )
+            chosen = self._select(anchors)
+            if len(chosen) != n_factors - 1 or len(set(chosen)) != len(chosen):
+                raise SpecificationError(
+                    f"anchors must list {n_factors - 1} distinct items for {n_factors} factors, "
+                    f"got {list(chosen)}."
+                )
+        pattern = tuple(
+            (f"F{m + 1}", tuple(i for i in self.item_names if i not in chosen[:m]))
+            for m in range(n_factors)
+        )
+        candidate = replace(self, factors=pattern, correlated_factors=False, exploratory=True)
+        self._check_parameter_names(candidate, "with_exploratory_factors")
+        return candidate
+
+    def _check_exploratory(self) -> None:
+        """Validate an exploratory model (DESIGN.md §41.2–§41.3)."""
+        if self.factors is None or self.is_reduced:
+            raise SpecificationError(
+                "An exploratory model needs the echelon factor pattern of "
+                "with_exploratory_factors()."
+            )
+        n_factors = len(self.factors)
+        if not (2 <= n_factors <= MAX_ADAPTIVE_FACTORS) or self.correlated_factors:
+            raise SpecificationError(
+                f"An exploratory model has 2 to {MAX_ADAPTIVE_FACTORS} uncorrelated factors."
+            )
+        expected_names = tuple(f"F{m + 1}" for m in range(n_factors))
+        if self.factor_names != expected_names:
+            raise SpecificationError(
+                f"Exploratory factors are named {list(expected_names)}, got "
+                f"{list(self.factor_names)}."
+            )
+        names = self.item_names
+        dropped: list[str] = []
+        for m, (_, assigned) in enumerate(self.factors):
+            if m > 0:
+                prev = set(self.factors[m - 1][1])
+                gone = [i for i in names if i in prev and i not in assigned]
+                if len(gone) != 1:
+                    raise SpecificationError(
+                        "The factor pattern of an exploratory model must drop exactly one anchor "
+                        "item per factor (echelon form)."
+                    )
+                dropped.extend(gone)
+            if assigned != tuple(i for i in names if i not in dropped):
+                raise SpecificationError(
+                    "The factor pattern of an exploratory model must be in echelon form."
+                )
+        bad = [name for name, m in self.items if type(m) not in _EXPLORATORY_ITEM_MODELS]
+        if bad:
+            raise SpecificationError(
+                "Exploratory models support 2PL, GRM and GPCM items only for now (DESIGN.md "
+                f"§41.3); other item models: {bad}."
+            )
+        if self.groups is not None:
+            raise SpecificationError(
+                "Exploratory models do not support multiple groups (DESIGN.md §41.3)."
+            )
+        if self.latent is not None:
+            raise SpecificationError(
+                "The latent distribution of an exploratory model is fixed at N(0, I); "
+                "with_latent() is not supported."
+            )
+        if self.latent_regression:
+            raise SpecificationError(
+                "Exploratory models do not support a latent regression (DESIGN.md §41.3)."
+            )
+        if self.item_design:
+            raise SpecificationError(
+                "Exploratory models do not support item designs (DESIGN.md §41.3)."
+            )
+        if self.copulas:
+            raise SpecificationError(
+                "Exploratory models do not support testlet copulas (DESIGN.md §41.3)."
+            )
+        lookup = dict(self.items)
+        fixed_slopes = sorted(
+            f"{item}.{param}"
+            for item, param, _ in self.fixed
+            if param in self.item_kernel(lookup[item]).slope_params
+        )
+        if fixed_slopes:
+            raise SpecificationError(
+                "Slopes of an exploratory model cannot be fixed (the echelon zeros are its "
+                f"only fixed slopes); fixed: {fixed_slopes}."
+            )
+        for eq_items, eq_params in self.equal_items:
+            slopes = self.item_kernel(lookup[eq_items[0]]).slope_params
+            if any(p in slopes for p in eq_params):
+                raise SpecificationError(
+                    "Slopes of an exploratory model cannot be constrained equal across items."
+                )
 
     def _check_parameter_names(self, candidate: Model, builder: str) -> None:
         """Check that fixed values, priors and equalities name parameters of ``candidate``."""

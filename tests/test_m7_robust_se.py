@@ -418,7 +418,7 @@ def test_unknown_se_lists_the_options() -> None:
     data = _simulate_2pl(17, 50, 5)
     spec = Model.uniform(TwoPL(), items=data.columns)
     with pytest.raises(SpecificationError, match="'oakes', 'hessian', 'sandwich', 'crossprod'"):
-        fit(spec, data, se="louis")  # type: ignore[arg-type]
+        fit(spec, data, se="bogus")  # type: ignore[arg-type]
 
 
 def test_jsi_one_step_needs_the_observed_information() -> None:

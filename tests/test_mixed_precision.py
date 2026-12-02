@@ -256,7 +256,7 @@ def test_json_round_trip() -> None:
     assert plain["method"]["warmup_dtype"] is None and "n_warmup_iter" not in plain
     # Below version 13 the model has no latent_regression key (DESIGN.md §34), and below 14 no
     # item design keys (DESIGN.md §39).
-    newer = {"latent_regression", "item_design", "design_features", "copulas"}
+    newer = {"latent_regression", "item_design", "design_features", "copulas", "exploratory"}
     plain_v11 = {
         **plain,
         "model": {k: v for k, v in plain["model"].items() if k not in newer},
@@ -272,6 +272,6 @@ def test_json_round_trip() -> None:
         FitResult.from_json(json.dumps({**plain_v11, "schema_version": 11}))
     old = {**plain_v11, "schema_version": 11}
     old["method"] = {k: v for k, v in plain["method"].items() if k != "warmup_dtype"}
-    assert FitResult.from_json(json.dumps(old))._method.warmup_dtype is None
+    assert FitResult.from_json(json.dumps(old))._baem.warmup_dtype is None
     with pytest.raises(SpecificationError, match="n_warmup_iter"):
         FitResult.from_json(json.dumps({**old, "n_warmup_iter": 3}))

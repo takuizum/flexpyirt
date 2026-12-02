@@ -103,8 +103,10 @@ def compare_fits(*results: FitResult, names: Sequence[str] | None = None) -> pd.
         When a row has ``df <= 0`` (the fits are not ordered from the most restricted model),
         when the log-likelihood decreases while parameters are added (a non-nested pair or a
         local maximum), when a fit has active priors (the criteria use the marginal
-        log-likelihood at the MAP estimate, as ``FitResult.aic`` warns), or when consecutive
-        fits differ in their testlet copulas (a test on the boundary; DESIGN.md §40.5).
+        log-likelihood at the MAP estimate, as ``FitResult.aic`` warns), when consecutive
+        fits differ in their testlet copulas (a test on the boundary; DESIGN.md §40.5), or when
+        exploratory fits with different numbers of factors are compared (their likelihood-ratio
+        test is not chi-square; DESIGN.md §41.8).
 
     Notes
     -----
@@ -163,6 +165,23 @@ def compare_fits(*results: FitResult, names: Sequence[str] | None = None) -> pd.
             "bound of the dependence parameter, so the likelihood-ratio statistic does not "
             "follow chi-square with df degrees of freedom and the p-value is conservative (for "
             "one testlet, halve it). Use the information criteria (DESIGN.md §40.5).",
+            FlexpyirtWarning,
+            stacklevel=2,
+        )
+
+    exploratory_pairs = [
+        f"{labels[m - 1]} -> {labels[m]}"
+        for m in range(1, len(results))
+        if (results[m - 1]._model.exploratory or results[m]._model.exploratory)
+        and results[m - 1]._model.n_factors != results[m]._model.n_factors
+    ]
+    if exploratory_pairs:
+        warnings.warn(
+            f"{exploratory_pairs} compare exploratory models with different numbers of factors: "
+            "the likelihood-ratio statistic is not chi-square when the smaller model is true "
+            "(the extra factor's parameters are not identified there; Hayashi, Bentler & Yuan, "
+            "2007), so its p value is not valid. Use AIC / BIC, M2 / RMSEA and the "
+            "dimensionality diagnostics instead (DESIGN.md §41.8).",
             FlexpyirtWarning,
             stacklevel=2,
         )

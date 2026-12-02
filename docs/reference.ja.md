@@ -19,6 +19,7 @@ JAX なしでインストールでき（`pip install flexpyctt`）、64 ビッ�
 - 推算値: [`pool_plausible_values`](#pool_plausible_values), [`PooledEstimate`](#pooledestimate)
 - DIF: [`dif_screen`](#dif_screen), [`DIFScreenResult`](#difscreenresult), [`dif_effect_sizes`](#dif_effect_sizes)（と [`FitResult.dif`](#fitresultdif)）
 - 尺度リンキング: [`link`](#link), [`LinkResult`](#linkresult), [`link_chain`](#link_chain), [`link_multiple`](#link_multiple), [`MultipleLinkResult`](#multiplelinkresult), [`screen_common_items`](#screen_common_items), [`CommonItemScreeningResult`](#commonitemscreeningresult), [`stack_screening_tables`](#stack_screening_tables)
+- 探索的因子分析: [`Model.with_exploratory_factors`](#modelwith_exploratory_factors), [`FitResult.loadings`](#fitresultloadings), [`FitResult.rotate`](#fitresultrotate), [`Loadings`](#loadings), [`rotate`](#rotate), [`Rotation`](#rotation)
 - 相関（flexpyctt）: [`polychoric`](#polychoric), [`PolychoricResult`](#polychoricresult)
 - 次元数（`model_parallel_analysis` と `dimensionality` 以外は flexpyctt）: [`parallel_analysis`](#parallel_analysis), [`velicer_map`](#velicer_map), [`empirical_kaiser`](#empirical_kaiser), [`efa`](#efa), [`hull`](#hull), [`comparison_data`](#comparison_data), [`model_parallel_analysis`](#model_parallel_analysis), [`detect`](#detect), [`exploratory_detect`](#exploratory_detect), [`dimtest`](#dimtest), [`dimensionality`](#dimensionality) とその結果
 - 古典的項目分析（flexpyctt）: [`score_responses`](#score_responses), [`item_analysis`](#item_analysis), [`coefficient_alpha`](#coefficient_alpha), [`coefficient_omega`](#coefficient_omega), [`distractor_analysis`](#distractor_analysis) とその結果
@@ -33,7 +34,7 @@ JAX なしでインストールでき（`pip install flexpyctt`）、64 ビッ�
 - 項目モデル: [`TwoPL`](#twopl), [`Rasch`](#rasch), [`ThreePL`](#threepl), [`FourPL`](#fourpl), [`GRM`](#grm), [`GPCM`](#gpcm), [`PCM`](#pcm), [`Nominal`](#nominal)、[ユーザー定義の項目モデル](#ユーザー定義の項目モデル)
 - 事前分布: [`NormalPrior`](#normalprior), [`LogNormalPrior`](#lognormalprior), [`BetaPrior`](#betaprior), [`LogitNormalPrior`](#logitnormalprior)
 - 潜在分布: [`Normal`](#normal)
-- 設定: [`BAEM`](#baem), [`Quadrature`](#quadrature)
+- 設定: [`BAEM`](#baem), [`MHRM`](#mhrm), [`Quadrature`](#quadrature)
 - 例外と警告: [`flexpyirt.errors`](#flexpyirterrors)
 
 ---
@@ -57,15 +58,15 @@ Bock–Aitkin EM による周辺最尤推定（事前分布を付けた場合は
 | `group` | 配列（長さ = 行数）, 任意 | 多母集団モデルの群ラベル。`Model.with_groups()` で宣言した群名 |
 | `table` | DataFrame, 任意 | `Model.parameter_table()` を編集した表。指定すると `spec` の固定・等値・事前分布・初期値より優先 |
 | `item_names` | list[str], 任意 | `data` が配列のときの列名 |
-| `method` | `BAEM`, 任意 | EM の設定（既定 `BAEM()`） |
+| `method` | `BAEM` / `MHRM`, 任意 | EM の設定（既定 `BAEM()`）、または Metropolis–Hastings Robbins–Monro 推定の [`MHRM`](#mhrm)（`key` が必要。このとき `quadrature` は結果の求積で、その `loglik`・採点・その他の機能に使う。`se` は `"louis"` か `None` で、既定の `"oakes"` は `"louis"` と読む） |
 | `quadrature` | `Quadrature`, 任意 | 求積格子（既定: 1 因子は 61 点、2 因子は各軸 31 点、3 因子は各軸 15 点、いずれも $[-6, 6]$） |
-| `se` | `"oakes"` / `"hessian"` / `"sandwich"` / `"crossprod"` / `None` | 標準誤差の計算方法: 観測情報行列の逆行列（`"oakes"`・`"hessian"`）、パターンごとのスコアのクロス積の逆行列（`"crossprod"`。mirt の `SE.type = "crossprod"`）、ロバストなサンドイッチ共分散（`"sandwich"`。mirt の `SE.type = "sandwich"`）。どれも MAP 時は事前分布の Hessian を含む。`weights` があるとき、`"sandwich"` は標本設計に基づく共分散 $H^{-1}(\sum_i w_i^2 s_i s_i^\top)H^{-1}$、`"crossprod"` は（mirt と同じく）$\sum_i w_i s_i s_i^\top$ を使う。`"sandwich"`・`"crossprod"` は `DavidianCurve`・`NormalMixture`、双因子・two-tier モデルでは `SpecificationError`。`None` なら計算しない |
+| `se` | `"oakes"` / `"hessian"` / `"sandwich"` / `"crossprod"` / `"louis"` / `None` | 標準誤差の計算方法（`"louis"` は `method=MHRM()` のときだけ。推定値でのサンプラーのモンテカルロ平均による Louis の恒等式）: 観測情報行列の逆行列（`"oakes"`・`"hessian"`）、パターンごとのスコアのクロス積の逆行列（`"crossprod"`。mirt の `SE.type = "crossprod"`）、ロバストなサンドイッチ共分散（`"sandwich"`。mirt の `SE.type = "sandwich"`）。どれも MAP 時は事前分布の Hessian を含む。`weights` があるとき、`"sandwich"` は標本設計に基づく共分散 $H^{-1}(\sum_i w_i^2 s_i s_i^\top)H^{-1}$、`"crossprod"` は（mirt と同じく）$\sum_i w_i s_i s_i^\top$ を使う。`"sandwich"`・`"crossprod"` は `DavidianCurve`・`NormalMixture`、双因子・two-tier モデルでは `SpecificationError`。`None` なら計算しない |
 | `weights` | 配列（長さ = 行数）, 任意 | 標本ウェイト。有限で非負の数（mirt の `survey.weights`）。推定値は $\sum_i w_i\log L_i$ を最大化する。ウェイトは与えられたまま使う（再スケールしない）。ウェイト 0 の行は無視する。整数ウェイトは行の繰り返しと同じ。このとき `se="oakes"` / `"hessian"` / `"crossprod"` は重み付き情報行列の逆行列を推定し、度数ウェイトでのみ正しく、標本ウェイトでは正しくない（`FlexpyirtWarning` で知らせる）。`se="sandwich"` を使う |
 | `cluster` | 配列（長さ = 行数）, 任意 | 各行のクラスタのラベル（学校など）。ハッシュ可能な値なら何でもよい。クラスタロバストなサンドイッチに使う（`se="sandwich"` のときだけ。それ以外は `SpecificationError`）。重み付きスコアをクラスタ内で合計し、中央の行列を $\frac{G}{G-1}\sum_c u_c u_c^\top$ とする。クラスタは 2 つ以上必要 |
 | `covariates` | DataFrame / 2 次元配列, 任意 | [`Model.with_latent_regression`](#modelwith_latent_regression) で宣言した潜在回帰の、受験者の共変量。宣言した列を持つ DataFrame か、その順に列を並べた `(N, C)` 配列。数値で有限。潜在回帰のモデルでは必須で、それ以外ではエラー。`se` は `"oakes"`、`"hessian"`、`None` のみ |
 | `n_starts` | int, 既定 1 | 初期値の数。初期値 1 は通常の初期値で、初期値 $2..M$ は各自由パラメタに制約のない尺度（境界がなければそのまま、境界が 1 つならその距離の $\log$、2 つの境界の間なら $\operatorname{logit}$）で $N(0, s^2)$ のノイズを加える。すべての初期値をまとめて推定し、収束した初期値のうち対数事後が最も高いものを結果とする（丸め誤差の範囲の同点は番号の小さい初期値）。`FitResult.starts` に一覧がある |
 | `start_scale` | float, 既定 0.5 | 初期値の摂動の標準偏差 $s$ |
-| `key` | JAX の PRNG キー, 任意 | 初期値の摂動のキー（例: `jax.random.key(0)`）。`n_starts > 1` のとき必須 |
+| `key` | JAX の PRNG キー, 任意 | 初期値の摂動のキー（例: `jax.random.key(0)`）。`n_starts > 1` のとき、および `method=MHRM()` のサンプラーに必須（推定はキーを与えれば決定的） |
 | `progress` | bool, 既定 `False` | 推定中に EM の反復回数、対数尤度、パラメータの最大変化量を標準エラー出力の 1 行に上書きしながら表示し、終わると要約行を、標準誤差の計算中はその旨を表示する（`n_starts > 1` のときはすべての初期値をまとめて 1 行）。推定値は変わらない。`FitResult.dif()`、`dif_screen()`、`model_parallel_analysis()`、`dimensionality()` も同じ引数を取り、実行中の再推定・ラウンド・反復を表示する |
 
 **戻り値**: [`FitResult`](#fitresult)
@@ -1435,6 +1436,68 @@ stack_screening_tables(results) -> DataFrame
 1 つの基準フォームに対して点検した複数の実施回の `table` を、`{実施回: CommonItemScreeningResult}` の対応から積む。先頭に
 `administration`、`model` の後に最終の係数 `A`、`B` を置く。空の対応や点検の結果でない値には `SpecificationError`。
 
+## 探索的因子分析と回転
+
+探索的な多次元モデルは [`Model.with_exploratory_factors`](#modelwith_exploratory_factors) と [`fit`](#fit) で
+推定し、負荷量はあとで回転する。
+
+#### `Model.with_exploratory_factors`
+
+```text
+model.with_exploratory_factors(n_factors, *, anchors=None) -> Model
+```
+
+全項目が全因子（`F1`…`FD`、2〜9 因子）に負荷し、潜在分布は $N(\mathbf 0,\mathbf I)$。回転は $D(D-1)/2$ 個の傾きを
+階段形に 0 に固定して識別する（アンカー $i$ は $m>i$ で $a_{im}=0$）。既定のアンカーは最後の項目、その 1 つ前の項目、
+…（mirt の `mirt(data, D)` と同じ）。`anchors` でほかの項目を指定できる。項目は `TwoPL`、`GRM`、`GPCM`。初期値は
+ポリコリック相関と回転前の EFA から作る。推定後、各因子の傾きの和が正になるよう鏡映する。2〜3 因子は直積格子、
+4〜5 因子は `Quadrature.qmc()`、6〜9 因子は `Quadrature.adaptive_qmc()`（パターンごとの準モンテカルロ点。得点は
+EAP のみ）を使う。
+
+#### `FitResult.loadings`
+
+```text
+result.loadings(*, rotation="oblimin", se=False, **options) -> Loadings
+```
+
+探索的モデルの標準化負荷量 $\boldsymbol\lambda_j=(\mathbf a_j/1.702)/\sqrt{1+\lVert\mathbf a_j/1.702\rVert^2}$ を
+[`rotate`](#rotate) で回転したもの（`rotation="none"` で回転前。mirt の `summary(fit, rotate = )`）。`se=True` で
+パターン負荷量と因子間相関のデルタ法の標準誤差を加える。`options` は `rotate` に渡す。
+
+#### `FitResult.rotate`
+
+```text
+result.rotate(rotation="oblimin", *, se=True, **options) -> FitResult
+```
+
+回転後の傾き $\mathbf A^*$ と因子間相関 $\boldsymbol\Phi$ を持つ同じモデル（パラメタ表では固定し、デルタ法の SE を
+付ける）。得点やほかのメソッドは回転後の因子についてのものになる（mirt の `coef(fit, rotate = )`、
+`fscores(fit, rotate = )`）。`bootstrap()`、`profile_ci()`、`lagrange()`、`to_json()` はエラーになる。
+
+### `Loadings`
+
+フィールドは `pattern`、`structure`、`phi`、`communality`、`ss_loadings`、`rotation`（`Rotation` または `None`）、
+`pattern_se` と `phi_se`（`se=True` のとき）。
+
+### `rotate`
+
+```text
+rotate(loadings, *, method="oblimin", oblique=None, gamma=0.0, delta=0.01, kappa=4.0,
+       target=None, normalize=False, n_starts=1, key=None, tol=1e-8, max_iter=10_000) -> Rotation
+```
+
+任意の負荷量行列（項目 × 因子）を、GPArotation と同じ基準による勾配射影法で回転する: `"varimax"`、`"quartimax"`
+（直交）、`"oblimin"`（`gamma`）、`"quartimin"`、`"geomin"`（`delta`。既定は斜交、`oblique=False` で直交）、
+`"target"`（`target` の NaN は指定なし）、`"promax"`（`kappa`）。`normalize=True` で Kaiser の行の正規化。
+`n_starts > 1` では `key` からランダムな直交行列の始点を試し、基準値が最小のものを採る。各列は絶対値最大の負荷量が
+正になるよう鏡映する。
+
+### `Rotation`
+
+フィールドは `loadings`、`phi`、`rotation_matrix`（直交なら $\boldsymbol\Lambda^*=\boldsymbol\Lambda\mathbf T$、
+斜交なら $\boldsymbol\Lambda\mathbf T^{-\top}$）、`method`、`oblique`、`criterion`、`converged`、`n_iter`、
+`n_local_minima` と、プロパティ `structure`。
+
 ## 相関
 
 パッケージ: flexpyctt（`from flexpyctt import polychoric`）。
@@ -2516,6 +2579,37 @@ BAEM(tol=1e-4, max_iter=2000, m_step_newton_steps=3, squarem=False, m_step_scale
 | `asymptote_m_step` | 3PL / 4PL 項目の M-step。`"joint"`（既定）: $(a, d, g, u)$ をまとめて Newton 法で更新する。`"mixture"`: 混合モデルによる書き直し（EMM。Zheng, Meng, Guo & Liu, 2018）で、漸近線を閉形式で、$(a, d)$ を重み付き 2PL で更新する。最大値・事前分布・SE は同じだが、反復回数がずっと多い（[ガイド 4 節](guide.ja.md#4-推定する)） |
 | `anderson` | EM の Anderson 加速（Anderson, 1965; Henderson & Varadhan, 2019）を有効にする。範囲のあるパラメタは $\operatorname{logit}$ / $\log$ 尺度で直近 5 回の EM ステップを組み合わせ、1 反復あたり EM 評価 1 回。提案が範囲を出るか対数事後確率を下げたら EM ステップからやり直す。`squarem` とは同時に指定できない（既定 `False`、[ガイド 4 節](guide.ja.md#4-推定する)） |
 | `warmup_dtype` | `None`（既定）または `"float32"`: 最大変化が `warmup_tol` $=\max(10\,\mathtt{tol},10^{-3})$ 未満になるまで `float32` で EM を回し、そこから元の問題で `float64` により `tol` 未満まで回す。推定値・対数尤度・SE は `float64` の段階から得られ、ウォームアップなしの推定と `tol` 程度で一致する。`FitResult.n_warmup_iter` は `float32` の反復回数。`float64` が遅いハードウェア（GPU）向けで、CPU では効果が小さい（[ガイド 4 節](guide.ja.md#4-推定する)） |
+
+### `MHRM`
+
+```text
+MHRM(n_burn_in=150, n_sem_cycles=100, max_cycles=2000, tol=1e-3, gain=(0.1, 0.75),
+     initial_gain=0.2, n_mh_steps=5, target_acceptance=0.3, n_se_cycles=1000)
+```
+
+Metropolis–Hastings Robbins–Monro 推定（Cai, 2010）。`fit(spec, data, method=MHRM(), key=jax.random.key(0))` のように渡す。
+各サイクルで潜在特性をランダムウォーク Metropolis（受検者ごとに 1 本の連鎖）で代入し、完全データ対数尤度で確率的な Newton
+ステップを取る。第 I・II 段は $\boldsymbol\eta+\gamma_0\operatorname{clip}(\mathbf H^{-1}\mathbf s,\pm1)$、第 III 段は第 II 段の
+反復の平均から始めて Robbins–Monro の更新 $\boldsymbol\Gamma_k=\boldsymbol\Gamma_{k-1}+\gamma_k(\mathbf H_k-
+\boldsymbol\Gamma_{k-1})$、$\boldsymbol\eta_k=\boldsymbol\eta_{k-1}+\gamma_k\boldsymbol\Gamma_k^{-1}\mathbf s_k$
+（$\gamma_k=(g_1/k)^{g_2}$）を使う。既定値は mirt のもの。1 群の多次元モデルで潜在分布が正規のもの（探索的・確認的。潜在相関は
+自由でも固定でもよい）と 2PL・GRM・GPCM 項目が対象で、それ以外は `SpecificationError`。結果の `loglik` は、その求積（既定は
+3 因子までは直積格子、4〜5 因子は `Quadrature.qmc()`、それ以上は `Quadrature.adaptive_qmc()`）上の推定値での周辺対数尤度で、
+採点やその他の機能もその求積で動く。`bootstrap()` と `profile_ci()` は使えない。`history` には列 `stage`・`gain`・`acceptance`・
+`proposal_scale`・`complete_loglik` が加わる。推定値にはモンテカルロ誤差がある（既定値では、よく決まるパラメタで標準誤差の
+約 0.1〜0.3 倍、決まりにくいものではそれ以上）。`tol` を小さくするとサイクルが増える代わりに小さくなる。
+
+| 引数 | 説明 |
+|---|---|
+| `n_burn_in` | 第 I 段のサイクル数（mirt `BURNIN`）。この間に提案の幅を調整する |
+| `n_sem_cycles` | 第 II 段のサイクル数（mirt `SEMCYCLES`）。平均して第 III 段の開始点にする |
+| `max_cycles` | 第 III 段の最大サイクル数（mirt `NCYCLES`）。達すると `ConvergenceWarning` |
+| `tol` | 第 III 段で 3 サイクル続けてパラメタの変化の絶対値の最大がこれ未満なら収束（mirt の規則と MH-RM の `TOL`） |
+| `gain` | 第 III 段のゲイン $(g_1/k)^{g_2}$ の $(g_1, g_2)$。$0.5<g_2\le1$（mirt `gain`） |
+| `initial_gain` | 第 I・II 段のゲイン $\gamma_0$ |
+| `n_mh_steps` | 受検者・サイクルあたりの Metropolis の歩数（mirt `MHDRAWS`） |
+| `target_acceptance` | 第 I 段で提案の幅を合わせる受理率 |
+| `n_se_cycles` | `se="louis"` の Louis の情報量のために推定値で回すサイクル数: $\hat{\mathbf I}=\overline{\mathbf H}-\sum_i\widehat{\operatorname{Cov}}(\mathbf s_i)$（完全データの情報量の平均から受検者ごとのスコアの共分散の和を引く。Louis, 1982） |
 
 ### `Quadrature`
 

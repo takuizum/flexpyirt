@@ -28,6 +28,7 @@ from flexpyctt.item_analysis import (
 )
 
 from flexpyirt import errors
+from flexpyirt._exploratory import Loadings
 from flexpyirt.bootstrap import BootstrapResult
 from flexpyirt.cache import enable_compilation_cache
 from flexpyirt.classification import ClassificationResult, classification_accuracy
@@ -79,13 +80,14 @@ from flexpyirt.information import (
 from flexpyirt.items import GPCM, GRM, PCM, FourPL, Nominal, Rasch, ThreePL, TwoPL
 from flexpyirt.latent import DavidianCurve, EmpiricalHistogram, Normal, NormalMixture
 from flexpyirt.linking import LinkResult, MultipleLinkResult, link, link_chain, link_multiple
-from flexpyirt.method import BAEM
+from flexpyirt.method import BAEM, MHRM
 from flexpyirt.model import Model
 from flexpyirt.plausible import PooledEstimate, pool_plausible_values
 from flexpyirt.priors import BetaPrior, LogitNormalPrior, LogNormalPrior, NormalPrior
 from flexpyirt.projection import project
 from flexpyirt.quadrature import Quadrature
 from flexpyirt.result import FitResult
+from flexpyirt.rotation import Rotation, rotate
 from flexpyirt.screening import (
     CommonItemScreeningResult,
     screen_common_items,
@@ -103,6 +105,7 @@ __all__ = [
     "BAEM",
     "GPCM",
     "GRM",
+    "MHRM",
     "PCM",
     "AlphaResult",
     "BetaPrior",
@@ -126,6 +129,7 @@ __all__ = [
     "IRTEquatingResult",
     "JSIResult",
     "LinkResult",
+    "Loadings",
     "LocalDependenceResult",
     "LogNormalPrior",
     "LogitNormalPrior",
@@ -143,6 +147,7 @@ __all__ = [
     "PooledEstimate",
     "Quadrature",
     "Rasch",
+    "Rotation",
     "SimulatedData",
     "ThreePL",
     "TwoPL",
@@ -186,6 +191,7 @@ __all__ = [
     "pool_plausible_values",
     "project",
     "reliability",
+    "rotate",
     "scale_table",
     "score_distribution",
     "score_responses",

@@ -525,7 +525,7 @@ def test_json_round_trip() -> None:
     res, data = _fit("gumbel_hougaard", True), _data("gumbel_hougaard", True)
     text = res.to_json()
     stored = json.loads(text)
-    assert stored["schema_version"] == 15
+    assert stored["schema_version"] >= 15
     assert stored["model"]["copulas"] == [
         {"name": "t1", "items": ["q0", "q1", "q2"], "family": "gumbel_hougaard"},
         {"name": "t2", "items": ["q4", "q5"], "family": "gumbel_hougaard"},

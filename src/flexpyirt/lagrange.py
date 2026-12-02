@@ -93,6 +93,19 @@ def lagrange(
     if any(len(set(t)) != len(t) for t in tests):
         raise SpecificationError("A test lists the same parameter twice.")
     spec = res._model
+    if spec.exploratory:
+        # The echelon zeros identify the rotation; they are not restrictions (DESIGN.md §41.7).
+        echelon = {
+            f"{anchor}.a{m}"
+            for i, anchor in enumerate(spec.anchor_items)
+            for m in range(i + 2, spec.n_factors + 1)
+        }
+        bad = sorted({name for t in tests for name in t if name in echelon})
+        if bad:
+            raise SpecificationError(
+                f"{bad} are the echelon zeros that identify the rotation of the exploratory "
+                "model, not restrictions; releasing them gives no test."
+            )
     table = res.parameters[list(TABLE_COLUMNS)].copy()
     table["value"] = res.parameters["estimate"].to_numpy()
     rows_out = []

@@ -24,6 +24,7 @@ Apart from the first one or two, arguments of public functions are keyword-only 
 - Plausible values: [`pool_plausible_values`](#pool_plausible_values), [`PooledEstimate`](#pooledestimate)
 - DIF: [`dif_screen`](#dif_screen), [`DIFScreenResult`](#difscreenresult), [`dif_effect_sizes`](#dif_effect_sizes) (and [`FitResult.dif`](#fitresultdif))
 - Scale linking: [`link`](#link), [`LinkResult`](#linkresult), [`link_chain`](#link_chain), [`link_multiple`](#link_multiple), [`MultipleLinkResult`](#multiplelinkresult), [`screen_common_items`](#screen_common_items), [`CommonItemScreeningResult`](#commonitemscreeningresult), [`stack_screening_tables`](#stack_screening_tables)
+- Exploratory factor analysis: [`Model.with_exploratory_factors`](#modelwith_exploratory_factors), [`FitResult.loadings`](#fitresultloadings), [`FitResult.rotate`](#fitresultrotate), [`Loadings`](#loadings), [`rotate`](#rotate), [`Rotation`](#rotation)
 - Correlations (flexpyctt): [`polychoric`](#polychoric), [`PolychoricResult`](#polychoricresult)
 - Number of dimensions (flexpyctt, except `model_parallel_analysis` and `dimensionality`): [`parallel_analysis`](#parallel_analysis), [`velicer_map`](#velicer_map), [`empirical_kaiser`](#empirical_kaiser), [`efa`](#efa), [`hull`](#hull), [`comparison_data`](#comparison_data), [`model_parallel_analysis`](#model_parallel_analysis), [`detect`](#detect), [`exploratory_detect`](#exploratory_detect), [`dimtest`](#dimtest), [`dimensionality`](#dimensionality) and their results
 - Classical item analysis (flexpyctt): [`score_responses`](#score_responses), [`item_analysis`](#item_analysis), [`coefficient_alpha`](#coefficient_alpha), [`coefficient_omega`](#coefficient_omega), [`distractor_analysis`](#distractor_analysis) and their results
@@ -38,7 +39,7 @@ Apart from the first one or two, arguments of public functions are keyword-only 
 - Item models: [`TwoPL`](#twopl), [`Rasch`](#rasch), [`ThreePL`](#threepl), [`FourPL`](#fourpl), [`GRM`](#grm), [`GPCM`](#gpcm), [`PCM`](#pcm), [`Nominal`](#nominal), [user-defined item models](#user-defined-item-models)
 - Priors: [`NormalPrior`](#normalprior), [`LogNormalPrior`](#lognormalprior), [`BetaPrior`](#betaprior), [`LogitNormalPrior`](#logitnormalprior)
 - Latent distribution: [`Normal`](#normal)
-- Settings: [`BAEM`](#baem), [`Quadrature`](#quadrature)
+- Settings: [`BAEM`](#baem), [`MHRM`](#mhrm), [`Quadrature`](#quadrature)
 - Exceptions and warnings: [`flexpyirt.errors`](#flexpyirterrors)
 
 ---
@@ -63,15 +64,15 @@ Bock–Aitkin EM algorithm (Bock & Aitkin, 1981).
 | `group` | array (one label per row), optional | Group labels for a multiple-group model; the group names declared in `Model.with_groups()` |
 | `table` | DataFrame, optional | An edited `Model.parameter_table()`. Overrides the fixed values, equalities, priors and starting values of `spec` |
 | `item_names` | list[str], optional | Column names when `data` is an array |
-| `method` | `BAEM`, optional | EM settings (default `BAEM()`) |
+| `method` | `BAEM` / `MHRM`, optional | EM settings (default `BAEM()`), or [`MHRM`](#mhrm) for Metropolis–Hastings Robbins–Monro estimation (needs `key`; then `quadrature` is the quadrature of the result, used for its `loglik`, scores and other methods, and `se` is `"louis"` or `None`, the default `"oakes"` being read as `"louis"`) |
 | `quadrature` | `Quadrature`, optional | Quadrature grid (default: 61 points on $[-6, 6]$ for 1 factor, 31 per dimension for 2 factors, 15 per dimension for 3 factors) |
-| `se` | `"oakes"` / `"hessian"` / `"sandwich"` / `"crossprod"` / `None` | Standard-error method: the inverse observed information (`"oakes"`, `"hessian"`), the inverse cross-product of the per-pattern scores (`"crossprod"`, mirt `SE.type = "crossprod"`) or the robust sandwich covariance (`"sandwich"`, mirt `SE.type = "sandwich"`). All include the prior Hessian under MAP. With `weights`, `"sandwich"` is the design-based covariance $H^{-1}(\sum_i w_i^2 s_i s_i^\top)H^{-1}$ and `"crossprod"` uses $\sum_i w_i s_i s_i^\top$ (as mirt). `"sandwich"` and `"crossprod"` raise `SpecificationError` with `DavidianCurve` or `NormalMixture` and for bifactor and two-tier models. `None` skips it |
+| `se` | `"oakes"` / `"hessian"` / `"sandwich"` / `"crossprod"` / `"louis"` / `None` | Standard-error method (`"louis"` only with `method=MHRM()`: Louis' identity with Monte Carlo averages from the sampler at the estimate): the inverse observed information (`"oakes"`, `"hessian"`), the inverse cross-product of the per-pattern scores (`"crossprod"`, mirt `SE.type = "crossprod"`) or the robust sandwich covariance (`"sandwich"`, mirt `SE.type = "sandwich"`). All include the prior Hessian under MAP. With `weights`, `"sandwich"` is the design-based covariance $H^{-1}(\sum_i w_i^2 s_i s_i^\top)H^{-1}$ and `"crossprod"` uses $\sum_i w_i s_i s_i^\top$ (as mirt). `"sandwich"` and `"crossprod"` raise `SpecificationError` with `DavidianCurve` or `NormalMixture` and for bifactor and two-tier models. `None` skips it |
 | `weights` | array (one number per row), optional | Sampling (survey) weights, finite and non-negative (mirt's `survey.weights`). The estimates maximize $\sum_i w_i\log L_i$. Weights are used as given (not rescaled); rows with weight 0 are ignored; integer weights are the same as repeating rows. `se="oakes"` / `"hessian"` / `"crossprod"` then estimate the inverse weighted information, which is valid for frequency weights only, not for sampling weights (a `FlexpyirtWarning` says so); use `se="sandwich"` |
 | `cluster` | array (one label per row), optional | Cluster label of each row (for example the school), any hashable values, for the cluster-robust sandwich (`se="sandwich"` only, else `SpecificationError`). The weighted scores are summed within clusters and the middle matrix is $\frac{G}{G-1}\sum_c u_c u_c^\top$; at least two clusters are required |
 | `covariates` | DataFrame / 2-D array, optional | Person covariates of a latent regression declared with [`Model.with_latent_regression`](#modelwith_latent_regression): a DataFrame holding the declared columns, or an `(N, C)` array in their order; numeric and finite. Required for such a model and an error otherwise. Only `se="oakes"`, `"hessian"` or `None` |
 | `n_starts` | int, default 1 | Number of starting values. Start 1 is the usual one; starts $2..M$ add $N(0, s^2)$ noise to every free parameter on its unconstrained scale (identity if unbounded, $\log$ of the distance to a single bound, $\operatorname{logit}$ between two bounds). All starts are estimated together; the result is the converged start with the highest log posterior (ties within rounding go to the earliest start), and `FitResult.starts` lists them |
 | `start_scale` | float, default 0.5 | Standard deviation $s$ of the start perturbations |
-| `key` | JAX PRNG key, optional | Key of the start perturbations (e.g. `jax.random.key(0)`); required when `n_starts > 1` |
+| `key` | JAX PRNG key, optional | Key of the start perturbations (e.g. `jax.random.key(0)`); required when `n_starts > 1`, and for the sampler of `method=MHRM()` (the fit is deterministic given the key) |
 | `progress` | bool, default `False` | Show the EM iteration, log-likelihood and largest parameter change on standard error while fitting (one line rewritten in place), then a summary line and a line while the standard errors are computed (with `n_starts > 1`, one line for all starts). The estimates are unchanged. `FitResult.dif()`, `dif_screen()`, `model_parallel_analysis()` and `dimensionality()` take the same argument and show the refit, round or replication |
 
 **Returns**: [`FitResult`](#fitresult)
@@ -1596,6 +1597,73 @@ Stack the `table`s of several administrations screened against one base form, fr
 constants `A`, `B` after `model`. Raises `SpecificationError` for an empty mapping or a value that
 is not a screening result.
 
+## Exploratory factor analysis and rotation
+
+Exploratory multidimensional models are fitted with [`Model.with_exploratory_factors`](#modelwith_exploratory_factors)
+and [`fit`](#fit); their loadings are rotated afterwards.
+
+#### `Model.with_exploratory_factors`
+
+```text
+model.with_exploratory_factors(n_factors, *, anchors=None) -> Model
+```
+
+Every item loads on every factor (`F1`…`FD`, 2 to 9 factors) and the latent distribution is
+$N(\mathbf 0,\mathbf I)$. The rotation is identified by fixing $D(D-1)/2$ slopes at 0 in
+echelon form: anchor $i$ has $a_{im}=0$ for $m>i$. The default anchors are the last item, then
+the one before it, and so on (mirt's `mirt(data, D)`); `anchors` names other items. Items are
+`TwoPL`, `GRM` or `GPCM`. Starting values come from polychoric correlations and an unrotated EFA.
+After the fit, each factor is reflected so that its slopes sum to a positive number. Two or three
+factors use product grids, four or five `Quadrature.qmc()`, six to nine
+`Quadrature.adaptive_qmc()` (per-pattern quasi-Monte Carlo points; EAP scoring only).
+
+#### `FitResult.loadings`
+
+```text
+result.loadings(*, rotation="oblimin", se=False, **options) -> Loadings
+```
+
+Standardized loadings $\boldsymbol\lambda_j=(\mathbf a_j/1.702)/\sqrt{1+\lVert\mathbf a_j/1.702\rVert^2}$
+of an exploratory fit, rotated by [`rotate`](#rotate) (`rotation="none"` for the unrotated
+ones; mirt `summary(fit, rotate = )`). `se=True` adds delta-method standard errors of the pattern
+loadings and factor correlations. `options` are passed to `rotate`.
+
+#### `FitResult.rotate`
+
+```text
+result.rotate(rotation="oblimin", *, se=True, **options) -> FitResult
+```
+
+The same model with rotated slopes $\mathbf A^*$ and factor correlations $\boldsymbol\Phi$
+(fixed in its table, with delta-method SEs); scores and the other methods then refer to the rotated
+factors (mirt `coef(fit, rotate = )`, `fscores(fit, rotate = )`). `bootstrap()`, `profile_ci()`,
+`lagrange()` and `to_json()` raise on it.
+
+### `Loadings`
+
+Fields `pattern`, `structure`, `phi`, `communality`, `ss_loadings`, `rotation` (a `Rotation`, or
+`None`), `pattern_se` and `phi_se` (with `se=True`).
+
+### `rotate`
+
+```text
+rotate(loadings, *, method="oblimin", oblique=None, gamma=0.0, delta=0.01, kappa=4.0,
+       target=None, normalize=False, n_starts=1, key=None, tol=1e-8, max_iter=10_000) -> Rotation
+```
+
+Rotates any loading matrix (items × factors) by gradient projection with the criteria of
+GPArotation: `"varimax"`, `"quartimax"` (orthogonal), `"oblimin"` (`gamma`), `"quartimin"`,
+`"geomin"` (`delta`; oblique by default, `oblique=False` for orthogonal), `"target"` (NaN entries
+of `target` are unspecified) and `"promax"` (`kappa`). `normalize=True` applies Kaiser row
+normalization. With `n_starts > 1`, random orthogonal starts from `key` are tried and the lowest
+criterion is kept. Each column is reflected so that its largest absolute loading is positive.
+
+### `Rotation`
+
+Fields `loadings`, `phi`, `rotation_matrix` ($\boldsymbol\Lambda^*=\boldsymbol\Lambda\mathbf T$
+orthogonal, $\boldsymbol\Lambda\mathbf T^{-\top}$ oblique), `method`, `oblique`, `criterion`,
+`converged`, `n_iter`, `n_local_minima`, and the property `structure`.
+
 ## Correlations
 
 Package: flexpyctt (`from flexpyctt import polychoric`).
@@ -2777,6 +2845,43 @@ BAEM(tol=1e-4, max_iter=2000, m_step_newton_steps=3, squarem=False, m_step_scale
 | `asymptote_m_step` | M-step of 3PL / 4PL items. `"joint"` (default): Newton on $(a, d, g, u)$ jointly. `"mixture"`: the mixture reformulation (EMM; Zheng, Meng, Guo & Liu, 2018), with closed-form asymptotes and a weighted 2PL fit of $(a, d)$. Same maximum, priors and SEs, but many more iterations ([guide section 4](guide.md#4-fitting)) |
 | `anderson` | Enable Anderson acceleration of EM (Anderson, 1965; Henderson & Varadhan, 2019): the last five EM steps on the $\operatorname{logit}$ / $\log$ scales of the bounded parameters, one EM evaluation per iteration, restarting from the EM step whenever a proposal leaves the bounds or lowers the log posterior. Cannot be combined with `squarem` (default `False`; [guide section 4](guide.md#4-fitting)) |
 | `warmup_dtype` | `None` (default) or `"float32"`: run EM in `float32` until the largest change is below `warmup_tol` $=\max(10\,\mathtt{tol},10^{-3})$, then in `float64` on the original problem until it is below `tol`. Estimates, log-likelihood and SEs come from the `float64` stage and agree with a fit without warmup to about `tol`; `FitResult.n_warmup_iter` counts the `float32` iterations. Pays off on hardware with slow `float64` (GPUs), not on a CPU ([guide section 4](guide.md#4-fitting)) |
+
+### `MHRM`
+
+```text
+MHRM(n_burn_in=150, n_sem_cycles=100, max_cycles=2000, tol=1e-3, gain=(0.1, 0.75),
+     initial_gain=0.2, n_mh_steps=5, target_acceptance=0.3, n_se_cycles=1000)
+```
+
+Metropolis–Hastings Robbins–Monro estimation (Cai, 2010), passed as
+`fit(spec, data, method=MHRM(), key=jax.random.key(0))`. Each cycle imputes the latent traits by
+random-walk Metropolis (one chain per respondent) and takes a stochastic Newton step on the
+complete-data log-likelihood. Stages I and II take $\boldsymbol\eta+\gamma_0\operatorname{clip}(
+\mathbf H^{-1}\mathbf s,\pm1)$; stage III starts from the mean of the stage-II iterates and uses
+the Robbins–Monro update $\boldsymbol\Gamma_k=\boldsymbol\Gamma_{k-1}+\gamma_k(\mathbf H_k-
+\boldsymbol\Gamma_{k-1})$, $\boldsymbol\eta_k=\boldsymbol\eta_{k-1}+\gamma_k\boldsymbol\Gamma_k^{-1}
+\mathbf s_k$ with $\gamma_k=(g_1/k)^{g_2}$. The defaults are mirt's. For single-group
+multidimensional models with a normal latent distribution (exploratory or confirmatory, latent
+correlations free or fixed) and 2PL, GRM and GPCM items; other models raise `SpecificationError`.
+The result's `loglik` is the marginal log-likelihood at the estimates on its quadrature (by default
+the product grid for up to 3 factors, `Quadrature.qmc()` for 4–5 and `Quadrature.adaptive_qmc()`
+beyond), on which scores and the other methods run; `bootstrap()` and `profile_ci()` are not
+available. `history` adds the columns `stage`, `gain`, `acceptance`, `proposal_scale` and
+`complete_loglik`. The estimates carry Monte Carlo error (with the defaults, about 0.1–0.3 standard
+errors for well-determined parameters and more for weakly determined ones); a smaller `tol` reduces
+it at the cost of more cycles.
+
+| Argument | Description |
+|---|---|
+| `n_burn_in` | Stage-I cycles (mirt `BURNIN`); the proposal scale is tuned during them |
+| `n_sem_cycles` | Stage-II cycles (mirt `SEMCYCLES`), averaged to start stage III |
+| `max_cycles` | Maximum stage-III cycles (mirt `NCYCLES`); reaching it gives a `ConvergenceWarning` |
+| `tol` | Converged when the largest absolute parameter change is below this on three consecutive stage-III cycles (mirt's rule and its MH-RM `TOL`) |
+| `gain` | $(g_1, g_2)$ of the stage-III gain $(g_1/k)^{g_2}$, $0.5<g_2\le1$ (mirt `gain`) |
+| `initial_gain` | Gain $\gamma_0$ of stages I and II |
+| `n_mh_steps` | Metropolis steps per respondent and cycle (mirt `MHDRAWS`) |
+| `target_acceptance` | Acceptance rate the proposal scale is tuned towards in stage I |
+| `n_se_cycles` | Cycles at the estimate for the Louis information of `se="louis"`: $\hat{\mathbf I}=\overline{\mathbf H}-\sum_i\widehat{\operatorname{Cov}}(\mathbf s_i)$, the mean complete-data information minus the sum of the per-respondent score covariances (Louis, 1982) |
 
 ### `Quadrature`
 

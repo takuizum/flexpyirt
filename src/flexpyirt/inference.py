@@ -235,7 +235,7 @@ def profile_ci(
         raise SpecificationError(
             f"data has {prep.y.shape[0]} rows but the fit used {res.n_obs}; pass the fitting data."
         )
-    method = replace(res._method, tol=min(res._method.tol, _PROFILE_TOL), warmup_dtype=None)
+    method = replace(res._baem, tol=min(res._baem.tol, _PROFILE_TOL), warmup_dtype=None)
     quad = res._quadrature
 
     # The maximum itself, refitted tightly from the estimates.

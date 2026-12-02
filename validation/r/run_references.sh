@@ -24,13 +24,15 @@ STAGE1=(
   v64_bootstrap
   v65_wald_plci
   v66_lagrange
+  v74_mhrm v75_exploratory v76_rotation v78_mhrm
 )
 # Inputs: m4_scoring (v4, v9, v11), m4_mirt_map / m4_mirt_mlwle / m6_fit_multidim (v14_mirt2d),
 # m5_dif / m5_itemfit_multigroup (v4), m5_itemfit (v3, v5, v8, v11), m5_m2 (v1, v2, v11),
-# m7_local_dependence (v22), person_fit (v37), v54_compare_simulate (v4, v8, v11).
+# m7_local_dependence (v22), person_fit (v37), v54_compare_simulate (v4, v8, v11),
+# v77_rotation_se (v75_exploratory).
 STAGE2=(
   m4_scoring m4_mirt_map m4_mirt_mlwle m5_dif m5_itemfit m5_itemfit_multigroup m5_m2
-  m6_fit_multidim m7_local_dependence person_fit v54_compare_simulate
+  m6_fit_multidim m7_local_dependence person_fit v54_compare_simulate v77_rotation_se
 )
 
 JOBS="${JOBS:-2}"

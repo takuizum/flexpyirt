@@ -49,7 +49,7 @@
 - [x] DIF: 多群の尤度比検定（`FitResult.dif()`、`add` / `drop` の 2 方式、Holm / BH 補正。V17 で照合済み）。
 - [x] M2 限定情報の適合度（`FitResult.m2()`、単一群 1 次元の $M_2$ / $M_2^*$、RMSEA と信頼区間、SRMSR、2 値の TLI / CFI。V18 で照合済み）。
 - [x] 名義反応モデル（`Nominal(n_categories)`、mirt の `itemtype = "nominal"` と同じ Thissen, Cai & Bock (2010) のパラメタ化。V23 で 1 因子・2 因子を照合済み、3 因子は単体テストのみ）。
-- [x] 次元性診断（DESIGN.md §16.8。問い A「次元はいくつか」と問い B「本質的一次元性は認められるか」を分けて扱う。探索的 MIRT は行わない）:
+- [x] 次元性診断（DESIGN.md §16.8。問い A「次元はいくつか」と問い B「本質的一次元性は認められるか」を分けて扱う。推定にはつなげない。探索的 MIRT は別に予定、DESIGN §41）:
   - [x] D1 ポリコリック・テトラコリック相関と平滑化（`polychoric()`、`PolychoricResult`。V24 で `lavaan::lavCor`、`psych::polychoric` / `cor.smooth` と照合済み）。
   - [x] D2 固有値、平行分析、改訂 MAP、EKC（`parallel_analysis()`、`velicer_map()`、`empirical_kaiser()`。V25 で EFAtools・psych・EFA.dimensions と照合済み）。
   - [x] D3 局所依存 Q3 / Q3* / LD-X2 / G2（`FitResult.local_dependence()`、`mirt::residuals` と照合）とモデルに基づく平行分析（`model_parallel_analysis()`、`ltm::unidimTest` と照合）、アンサンブル `dimensionality()`（V26 で照合済み。アンサンブルは再計算で確認）。
@@ -189,6 +189,36 @@
 - [ ] 射影 IRT（`project()`）: 双因子・2 層・確認的モデルの 1 つの因子への 1 次元モデル。MML-PIRT（Chalmers, Falk &
   Reise, 2026。2PL と GRM の項目。Oakes・complete・Hessian の SE）または Ip (2010) と Stucky et al. (2013) の閉じた式
   （デルタ法の SE）。V61 で mirt `pirt()` と照合。照合が夜間 CI で通ったらチェックを付ける。
+
+## 探索的 MIRT と回転（DESIGN §41）
+2026-12-01 に実装。各項目は照合が夜間の CI で通ったらチェックを付ける。
+- [ ] 探索的モデルの指定: `Model.with_exploratory_factors(n_factors, *, anchors=None)`（mirt と同じく最後の項目を
+  アンカーにする階段形の識別、潜在分布は $N(\mathbf 0,\mathbf I)$）。初期値はポリコリック相関と ULS の EFA から。
+  項目は 2PL / GRM / GPCM。傾きの列和が正になるよう鏡映し、弱いアンカーには警告。JSON スキーマ 15。
+- [ ] 直積格子での $D=2,3$ の回転前の探索的推定。V75 で mirt `mirt(data, D)` と照合（推定値、対数尤度、Oakes の SE、
+  EAP）。
+- [ ] JAX による解析的回転: `flexpyirt.rotate()`（GPA と Newton 法による仕上げ。varimax、quartimax、oblimin /
+  quartimin、geomin、promax、部分指定を含む target。ランダム始点）。V76a で固定した負荷量行列について GPArotation と
+  照合。
+- [ ] 回転した結果: `FitResult.loadings(rotation=)`、`FitResult.rotate()`（回転後の同値なモデル。得点やほかの
+  メソッドに使う）、`summary(rotation=)`。V76b で mirt の `summary(rotate = )`、`coef(rotate = )`、
+  `fscores(rotate = )` と照合。
+- [ ] 1 段の QMC による $D=4,5$（潜在分布が固定なので 1 段目は不要）。V75 の 4 因子のケースを $11^4$ 格子での mirt の
+  EM と照合。
+- [ ] 回転後の負荷量・因子間相関・傾きの標準誤差（陰関数微分とデルタ法）。V77 で R の数値的なデルタ法と照合。回転
+  全体の差分との単体テスト。
+- [ ] 6〜9 因子の適応型 QMC（`Quadrature.adaptive_qmc()`。Laplace で中心を置いたパターンごとの Sobol 点、段ごとに
+  L-BFGS。検討は `benchmarks/adaptive_qmc_study.py`）。V78: 6 因子の厳密な分解、2 因子の Gauss–Hermite との照合、
+  6 因子の探索的モデルの mirt MH-RM との照合。
+- [ ] `compare_fits()` は、因子数の違う探索的モデルの尤度比検定が $\chi^2$ に従わないことを警告する（§41.8）。
+
+## MH-RM 推定（DESIGN §42）
+各項目は、その照合が夜間の CI で通ったらチェックする。
+- [ ] `fit(..., method=MHRM(), key=)`: mirt の 3 段と既定値に合わせた Metropolis–Hastings Robbins–Monro（Cai, 2010）。
+  1 群の多次元正規モデル（探索的・確認的。潜在相関は自由でもよい）、2PL・GRM・GPCM 項目。標準誤差は推定値での
+  サンプラーによる Louis の情報量から。結果の対数尤度・採点・その他の機能は決定的な求積（直積格子、QMC、$D\ge6$ では
+  適応型 QMC）上で。V74（$D=2$ で BA-EM との一致、$D=6$ で厳密な分解、V78c の 6 因子の探索的 2PL と 3 因子の確認的
+  GRM で mirt MH-RM と比較）。
 
 ## 継続的な作業
 - [ ] GitHub 上の最新の R mirt で照合し、参照値を定期的に確認する（#74）。
