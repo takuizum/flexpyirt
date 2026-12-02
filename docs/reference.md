@@ -1452,7 +1452,7 @@ Returned by `link()`, `link_chain()`, `LinkResult.inverse()` and (in `MultipleLi
 | `common_items` | tuple[str, ...] | Source item names used as common items |
 | `items` | DataFrame | All source items transformed onto the target scale (`item`, `model`, `common`, internal slope–intercept parameters and display IRT thresholds `b` / `bk`); directly usable with `Model.fix_from()` |
 | `transform_theta(theta)` | scalar / ndarray / Series / DataFrame | Transform source-scale ability scores via $\theta^* = A\theta + B$ (`theta` and all `pv1..` columns of a scoring DataFrame; `se` $\mapsto A\,\mathrm{se}$, excluding linking error). For $D > 1$ factors: the `theta_<factor>` / `pv<m>_<factor>` columns or an array whose last axis has length $D$; `se_<factor>` is rescaled under a diagonal $\mathbf A$ and NaN otherwise |
-| `inverse()` | `LinkResult` | The exact inverse link, target scale to source scale: $(1/A,\,-B/A)$ with delta-method SEs from the same derivatives; `items` are the target's items on the source scale. Unidimensional only. Unlike `link(target, source)`, no new criterion is minimized |
+| `inverse()` | `LinkResult` | The exact inverse link, target scale to source scale: $(1/A,\,-B/A)$ with delta-method SEs from the same derivatives; `items` are the target's items on the source scale. For $D > 1$ factors, $(\mathbf A^{-1},\,-\mathbf A^{-1}\boldsymbol\beta)$. Unlike `link(target, source)`, no new criterion is minimized |
 | `summary(*, digits=4)` | str | Readable plain-text summary (Jupyter displays HTML via `_repr_html_()`) |
 
 ### `link_chain`
@@ -1461,7 +1461,7 @@ Returned by `link()`, `link_chain()`, `LinkResult.inverse()` and (in `MultipleLi
 link_chain(links) -> LinkResult
 ```
 
-Compose consecutive unidimensional links $\theta_{k+1}=A_k\theta_k+B_k$ (each from `link(fit_k,
+Compose consecutive links $\theta_{k+1}=A_k\theta_k+B_k$ (each from `link(fit_k,
 fit_{k+1})`, the target fit and group of one being the source of the next) into one link from
 the first form to the last: $A=\prod_kA_k$, $B=A_K(\cdots(A_2B_1+B_2)\cdots)+B_K$ (Kolen &
 Brennan, 2014, §6.4). Standard errors are by the delta method over every form's item parameters:
@@ -1469,16 +1469,21 @@ a middle form enters two links, and its covariance matrix makes the links correl
 2013; as `equateIRT::chainec()`). The result is a `LinkResult` usable with `irt_equate()` and
 `transform_theta()`; its `criterion` is NaN, `converged` is true only if every link converged
 and `items` are the first form's items on the last form's scale. Validated against equateIRT
-`chainec()`.
+`chainec()`. Links of confirmatory multidimensional models (all with the same number of factors)
+compose as $\mathbf A=\mathbf A_K\cdots\mathbf A_1$, $\boldsymbol\beta=\mathbf A_K(\cdots(\mathbf
+A_2\boldsymbol\beta_1+\boldsymbol\beta_2)\cdots)+\boldsymbol\beta_K$; the chain keeps the links'
+`transformation` when they share it and is `"oblique"` otherwise. Their standard errors are
+checked against numerical derivatives of the whole computation (no R implementation to compare
+with).
 
-**Raises**: `SpecificationError` (fewer than two links, a link that is not a unidimensional
-result of `link()`, or links that do not connect).
+**Raises**: `SpecificationError` (fewer than two links, a link that is not a result of `link()`,
+links with different numbers of factors, or links that do not connect).
 
 ### `link_multiple`
 
 ```text
-link_multiple(results, *, base=0, method="haebara", items=None, groups=None, nodes=None,
-              weights=None, tol=1e-10, max_iter=200) -> MultipleLinkResult
+link_multiple(results, *, base=0, method="haebara", transformation="diagonal", items=None,
+              groups=None, nodes=None, weights=None, tol=1e-10, max_iter=200) -> MultipleLinkResult
 ```
 
 Link several separately calibrated forms onto the scale of a base form at once: the constants
@@ -1495,11 +1500,12 @@ cycles included.
 
 | Argument | Type | Description |
 |---|---|---|
-| `results` | list or dict of `FitResult` | The forms' unidimensional fits; a list names them `form1`, `form2`, …, a dict by its keys |
+| `results` | list or dict of `FitResult` | The forms' fits, all with the same number of factors; a list names them `form1`, `form2`, …, a dict by its keys |
 | `base` | int / str | Base form ($A=1$, $B=0$): its position or name (default 0) |
+| `transformation` | `"diagonal"` / `"orthogonal"` / `"oblique"` | Family of $\mathbf A_t$ for $D>1$ factors, as in `link()`; no effect for one factor |
 | `items` | list of str | Common items to use (each in at least two forms); default every item in at least two forms |
 | `groups` | list of str / None | Group of each form in a multiple-group fit |
-| `nodes`, `weights` | array-like | Quadrature on each form's own scale for the criterion methods (the same for every form; uniform weights by default). Default: each form's fitted latent distribution |
+| `nodes`, `weights` | array-like | Quadrature on each form's own scale for the criterion methods (the same for every form, shape `(Q, D)` for $D>1$ factors; uniform weights by default). Default: each form's fitted latent distribution |
 | `tol`, `max_iter` | float, int | Newton tolerance on $\|\nabla F\|_\infty$ and iteration limit |
 
 Common items must be dichotomous (2PL, Rasch, 3PL or 4PL; asymptotes are kept per form); the other
@@ -1507,8 +1513,18 @@ items may be of any built-in model. Standard errors are by the delta method over
 parameters of every form (Ogasawara, 2001), combined with each fit's `vcov`. Validated against
 `equateMultiple::multiec()`.
 
-**Raises**: `PrecisionError`, `SpecificationError` (fewer than two forms, a multidimensional
-model, an unknown base, method or group, a common item that is not dichotomous or has different
+**Multidimensional forms.** Confirmatory models with $D>1$ factors (matched by position) are linked
+by $\boldsymbol\theta_{\text{base}}=\mathbf A_t\boldsymbol\theta_t+\boldsymbol\beta_t$ with
+`"haebara"` or `"stocking_lord"`. The synthetic slopes average $\mathbf A_t^{-\top}\mathbf a_{jt}$,
+and the synthetic location averages, on the base scale, the point of each item's hyperplane
+$\mathbf a_{jt}^\top\boldsymbol\theta+d_{jt}=0$ closest to the origin; for one factor this is the
+method above. There is no reference implementation to compare with: the method is checked by its
+reduction to one factor (equateMultiple's results), exact recovery of known transformations,
+invariance to the choice of base form and numerical derivatives of its standard errors.
+
+**Raises**: `PrecisionError`, `SpecificationError` (fewer than two forms, forms with different
+numbers of factors, a bifactor or two-tier model, a moment method for $D>1$ factors, an unknown
+base, method, transformation or group, a common item that is not dichotomous or has different
 item models in two forms, forms not connected through common items).
 
 **Warns**: `ConvergenceWarning` if a criterion method does not converge.
@@ -1522,8 +1538,9 @@ Returned by `link_multiple()`. Immutable.
 | `forms`, `base` | tuple[str, ...], str | Form names and the base form |
 | `method` | str | Method used |
 | `links` | dict[str, `LinkResult`] | For every other form, its link onto the base form's scale, usable with `irt_equate()`, `inverse()` and `link_chain()`; its standard errors cover every form's parameters |
-| `constants` | DataFrame | `form`, `A`, `A_se`, `B`, `B_se` (the base form: 1, 0 and SEs 0) |
-| `vcov` | ndarray / None | Covariance of the non-base forms' $A$ followed by their $B$; `None` without standard errors |
+| `constants` | DataFrame | `form`, `A`, `A_se`, `B`, `B_se` (the base form: 1, 0 and SEs 0); for $D>1$ factors `form`, `constant` (`A[i,j]`, `B[i]`), `estimate`, `se` |
+| `vcov` | ndarray / None | Covariance of the non-base forms' $A$ followed by their $B$ (for $D>1$ factors, of each non-base form's `(A.ravel(), B)` in turn); `None` without standard errors |
+| `transformation` | str | Family of $\mathbf A_t$ (`"diagonal"` for one factor) |
 | `criterion`, `converged`, `n_iter`, `grad_norm` | | As in `LinkResult` (NaN, `True`, 0, NaN for the moment methods) |
 | `common_items` | tuple[str, ...] | Items used for linking |
 | `between(source, target)` | `LinkResult` | The link from one form onto another's scale, composed from `links` with the correlation between them kept |

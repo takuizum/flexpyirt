@@ -4482,14 +4482,64 @@ two groups.
    target factor (for a bifactor model, the general factor) and absorb the local dependence the
    nuisance factors cause, so a unidimensional model with them scores $\theta_f$ without the
    multidimensional model (short forms, linking, CAT banks; Stucky, Thissen & Edelen, 2013).
-   **Item models: 2PL and GRM only, for every method (decision).** The projection approximates
-   the marginal trace of a logistic kernel by the same kernel; Ip (2010), Stucky et al. (2013)
-   and Chalmers et al. (2026) derive and demonstrate it for M2PL to 2PL and MGRM to GRM only.
-   Whether a 3PL / 4PL (with asymptotes) or a GPCM / nominal / user-defined item has a valid
-   projection is not established, even though the MML objective could be maximized for any item
-   model (the paper and mirt's `pirt()` call MML-PIRT general). Those items raise
-   `SpecificationError`; extending to them is a separate decision (#173), to be made with a
-   justification and a mirt check.
+   **Item models (decision, #173).** Which item models can be projected, and by which method,
+   follows from what each method computes.
+   - *Closed forms: 2PL, GRM, 3PL and 4PL.* The closed forms (item 4) approximate a marginal
+     logistic curve $\bar\sigma_j(\theta_f)=\int\sigma(\mathbf a^\top\boldsymbol\theta+d)\,
+     g(\boldsymbol\theta_{-f}\mid\theta_f)\,d\boldsymbol\theta_{-f}$ by a logistic curve. Ip
+     (2010), Stucky et al. (2013) and Chalmers et al. (2026) derive and demonstrate this for
+     M2PL to 2PL and MGRM to GRM (each cumulative curve $P(y\ge k)$ of the GRM is one such
+     curve). It applies to any item whose response function is affine in such curves with
+     coefficients that do not depend on $\boldsymbol\theta$, and the 3PL / 4PL is one.
+   - *3PL / 4PL: the asymptotes are carried over exactly.* $P_j(1\mid\boldsymbol\theta)=g+(u-g)
+     \sigma(\mathbf a^\top\boldsymbol\theta+d)$ is affine in the logistic, so the integral passes
+     through it: $\bar P_j(1\mid\theta_f)=g+(u-g)\,\bar\sigma_j(\theta_f)$ exactly. When
+     $\mathbf a^\top\boldsymbol\Phi_{\cdot f}>0$ the conditional mean of the linear predictor goes
+     to $\mp\infty$ with $\theta_f$ while its variance $v$ stays fixed (item 4), so
+     $\bar\sigma_j\to0$ and $\bar\sigma_j\to1$ at the two ends and the asymptotes of the marginal
+     trace are $g$ and $u$ themselves. The lower and upper asymptotes keep their meaning (the
+     probability of a correct response at the low and high ends of the target factor) and are not
+     approximated; only the 2PL part is. Projecting a 3PL / 4PL item is projecting its 2PL part:
+     $a^*$ and $d^*$ as in item 4, $g^*=g$, $u^*=u$. The cited papers do not treat asymptotes, but
+     this needs no approximation beyond theirs: the identity above and the projection of
+     $\bar\sigma_j$. mirt's `Ip2010()` / `FA.projection()` transform the same columns (`a1` and
+     the columns named `d*`) and drop `g` and `u`.
+   - *MML keeps $g$ and $u$ at the parent's values.* mirt's `pirt()` refits the 3PL with its
+     default table, so $g$ is re-estimated. Here $g$ and $u$ are fixed rows of the projected
+     table, at the parent's estimates, for every method, and MML estimates $a^*$ and $d^*$ only.
+     Reasons: (i) the asymptotes of the marginal trace are known exactly (above), and a free $g$
+     absorbs the approximation error of the logistic part instead. For $\theta_f\to-\infty$,
+     $\bar\sigma_j(\theta_f)\approx\exp\big((\mathbf a^\top\boldsymbol\Phi_{\cdot f})\theta_f+d+v/2
+     \big)$ decays at the rate $\mathbf a^\top\boldsymbol\Phi_{\cdot f}$, faster than the
+     approximating logistic with $a^*<\mathbf a^\top\boldsymbol\Phi_{\cdot f}$, so the free fit
+     moves $g$ away from the asymptote to absorb the difference (in a mirt check on a simulated bifactor 3PL
+     the free $g$ differed from the parent's by up to 0.012). (ii) Without a prior (projection
+     drops priors) $g$ is weakly identified, and not at all for an item with
+     $\mathbf a^\top\boldsymbol\Phi_{\cdot f}\approx0$, whose marginal trace is flat. (iii) The
+     closed forms and MML then report the same asymptotes, and a projected item bank keeps the
+     parent's. Their standard errors are not reported (fixed rows); they are the parent's.
+     mirt reproduces this with `pirt(m, pars = sv)`, where `sv` (from `pars = "values"`) has
+     `g` / `u` at the parent's estimates with `est = FALSE`.
+   - *GPCM, nominal and user-defined items: MML only.* Up to a constant, the MML-PIRT objective
+     is $-\sum_q\bar n_j(\theta_q)\,\mathrm{KL}\big(\bar p_j(\cdot\mid\theta_q)\,\big\|\,
+     P_j(\cdot\mid\theta_q;\xi^*_j)\big)$ with $\bar p_j=\bar r_j/\bar n_j$ the parent's
+     marginal trace at node $q$: the projected item is the member of its own family closest to the
+     marginal trace, weighted by where the examinees are. This is defined for any item model the
+     M-step fits, which is why Chalmers et al. (2026) call MML-PIRT general and mirt's `pirt()`
+     refits any `itemtype` (also `customItem`s); only how close the approximation is depends on the family, as it already
+     does for the 2PL. The closed
+     forms do not apply: the adjacent-category logits $\log P_k/P_{k-1}$ of the GPCM and the
+     nominal model are logistic only given $y\in\{k-1,k\}$, an event whose probability depends on
+     $\boldsymbol\theta$, so integrating out $\boldsymbol\theta_{-f}$ does not act on each logit
+     separately as it does on the GRM's cumulative curves (mirt's `"LKA"` / `"FA"` rescale every
+     column named `d*` anyway; that is not followed here). A user-defined kernel has no known form.
+     These items raise `SpecificationError` for the closed forms.
+   - *Rasch and PCM: rejected for every method.* Their slope is fixed at 1, while the projected
+     slope $a^*$ is smaller than $\mathbf a^\top\boldsymbol\Phi_{\cdot f}$ (item 4): keeping it at
+     1 is not a projection, and freeing it changes the item model (a 2PL / GPCM, which can be
+     fitted as such).
+   The implementation and its mirt check follow separately; until then `project()` raises
+   `SpecificationError` for every item model but 2PL and GRM.
 2. **API.** `project(result, data, *, method="MML", factor=None, item_names=None, se="oakes") ->
    FitResult` in `flexpyirt.projection`, re-exported from `flexpyirt`. `method` is `"MML"`
    (Chalmers, Falk & Reise, 2026; mirt `pirt(estimator = "MML")`), `"logistic_kernel"` (Ip, 2010;
@@ -4751,7 +4801,8 @@ two groups.
    parameters of the link's two fits through $\nabla_cF=0$ (§16.5; Ogasawara, 2001):
    $\partial c/\partial\eta=-H_{cc}^{-1}H_{c\eta}$ (`_linking.linking_jacobians`, split out of
    `linking_vcov`). `LinkResult._sensitivity` stores these derivatives as
-   `(fit, free_ids, J)` triples (unidimensional links with standard errors), and
+   `(fit, free_ids, J)` triples (links with standard errors; for $D$ factors $J$ is the
+   derivative of $\kappa=(\operatorname{vec}\mathbf A,\boldsymbol\beta)$, item 15), and
    `LinkResult._fits` the two fits.
 3. **Delta method over fits.** `linking.delta_vcov(contributions, n)` adds every derivative on
    the same `FitResult` object (identity, not equality) into one gradient $G_f$ over that fit's
@@ -4785,19 +4836,20 @@ two groups.
    differentiate the weights through the latent parameters.
 8. **Chains** (`link_chain(links)`; Kolen & Brennan, 2014, §6.4; Battauz, 2013). The links must
    connect (the target fit object and group of one are the source of the next). The composed
-   $(A,B)$ is `_compose` (a `lax.scan` of $(A,B)\leftarrow(A_kA,\,A_kB+B_k)$), its derivative
+   $(A,B)$ is `_linking.compose_constants` (a `lax.scan` of $(A,B)\leftarrow(A_kA,\,A_kB+B_k)$,
+   written for $D$ factors, item 15), its derivative
    with respect to each link's constants comes from `jax.jacobian`, and the chain's
    `_sensitivity` is each link's $J$ premultiplied by it; `delta_vcov` gives `vcov`. The
    result is a `LinkResult` with `criterion` NaN, `converged` the conjunction, `n_iter` the sum,
    `grad_norm` the maximum, `items` the first form's items on the last scale and `_n_links` for
    the summaries.
-9. **Inverse** (`LinkResult.inverse()`): $(1/A,-B/A)$ with the derivative
-   $\begin{pmatrix}-1/A^2&0\\B/A^2&-1/A\end{pmatrix}$ applied to `vcov` and to every $J$. This is
+9. **Inverse** (`LinkResult.inverse()`): $(1/A,-B/A)$ (`_linking.inverse_constants`) with the
+   derivative $\begin{pmatrix}-1/A^2&0\\B/A^2&-1/A\end{pmatrix}$ (`jax.jacobian`) applied to
+   `vcov` and to every $J$. This is
    the exact inverse, unlike `link(target, source)`, which minimizes the criterion in the other
    direction. Needed to compare with equateIRT, whose `score()` for the link `test1.test2`
    converts the scores of test2 into test1's (V63).
-10. **Not done here.** Multidimensional links (no standard errors through `irt_equate()` or
-    `link_chain()`, which are unidimensional); a separate issue.
+10. **Not done here.** Multidimensional links were left to #206; item 15 records what is done.
 11. **Validation (V63).** equateIRT's `est2pl` forms test1–test3 with their covariance matrices:
     direct Haebara and Stocking–Lord links on the 30-point Gauss–Hermite grid, the chain
     test1 → test3, and `score(se = TRUE)` for TSE and OSE. Constants and covariances agree to
@@ -4869,6 +4921,108 @@ two groups.
     numerically with a stopping rule of $10^{-5}$ (covariance off by $3.4\times10^{-4}$ of its
     largest entry); flexpyirt's mean–mean SEs equal central differences to $10^{-4}$
     (`tests/test_link_multiple.py`), as do those of every method.
+15. **Multidimensional links in chains and inverses** (#206). A confirmatory link
+    $\boldsymbol\theta^*=\mathbf A\boldsymbol\theta+\boldsymbol\beta$ (§19) is carried as
+    $\kappa=(\operatorname{vec}\mathbf A\text{ row-major},\boldsymbol\beta)$, the layout of its
+    `vcov`; for $D=1$ this is $(A,B)$, so one code path serves every $D$.
+    - **Sensitivity.** `link()` stores $\partial\hat\kappa/\partial\eta=GJ$ with
+      $J=-H_{cc}^{-1}H_{c\eta}$ over the transformation parameters $c$ (diagonal, orthogonal or
+      oblique, §19) and $G=\partial\kappa/\partial c^\top$ (`_linking.multidim_linking_jacobians`;
+      `multidim_linking_vcov` uses the same $J$), so `delta_vcov` reproduces `vcov`.
+    - **Chain.** `compose_constants`: $(\mathbf A,\boldsymbol\beta)\leftarrow(\mathbf A_k\mathbf A,\,
+      \mathbf A_k\boldsymbol\beta+\boldsymbol\beta_k)$ from $(\mathbf I,\mathbf 0)$, so
+      $\mathbf A=\mathbf A_K\cdots\mathbf A_1$. The links must have the same $D$. The chain's
+      `transformation` is the links' when they share one and `"oblique"` otherwise (a product of a
+      diagonal and a rotation is neither); the factor names are the first source's.
+    - **Inverse.** `inverse_constants`: $(\mathbf A^{-1},-\mathbf A^{-1}\boldsymbol\beta)$ (by
+      `jnp.linalg.solve`), the same family as the link ($(k\mathbf R)^{-1}=k^{-1}\mathbf R^\top$);
+      the factor names are the target's.
+    - **Validation** (no R implementation of multidimensional chains is known; VALIDATION.md
+      "Validation beyond agreement"). For $D=1$ the two closed forms and their derivatives equal the
+      unidimensional formulas to $4\times10^{-16}$ relative, and V63 and V70 (chain, inverse,
+      `between()`) run through them. For $D=2,3$ the `jax.jacobian` derivatives equal central
+      differences of the closed forms. For two-factor 2PL forms, `link()`'s `vcov` (diagonal,
+      orthogonal, oblique), a chain's and an inverse's equal the covariance from central differences
+      of the whole pipeline (fits → links → chain) to $10^{-4}$ relative; a link chained with its
+      inverse is the identity with zero covariance (`tests/test_link_multidim_chain.py`).
+    - **Rest of #206**: `link_multiple()` for $D>1$ (item 16) and multidimensional `irt_equate()` /
+      `scale_table()` (item 17, open); `irt_equate()` and `scale_table()` still refuse
+      multidimensional fits.
+16. **Simultaneous linking of multidimensional forms** (#206, stage 2;
+    `link_multiple(..., transformation="diagonal")`). Every form other than the base gets
+    $\boldsymbol\theta_{\text{base}}=\mathbf A_t\boldsymbol\theta_t+\boldsymbol\beta_t$ in one of the
+    families of §19 ($\mathbf A_{\text{base}}=\mathbf I$, $\boldsymbol\beta_{\text{base}}=\mathbf 0$);
+    the parameters are the forms' $c_t$ of `unpack_transformation`, concatenated.
+    - **Reference search.** No R implementation of simultaneous multidimensional linking was found:
+      equateMultiple and sirt's `linking.haberman()` are unidimensional, and plink's
+      multidimensional methods (Oshima, Davey & Lee; Li & Lissitz; Min) link groups pairwise and
+      chain them to the base group ("chain link all of the tests together"), which is
+      `link_chain()` of pairwise `link()`s, not one criterion over all forms.
+    - **Synthetic parameters.** Battauz's (2017) averages of $a_{jt}/A_t$ and $A_tb_{jt}+B_t$ need
+      a multidimensional analogue of the difficulty. The slopes average on the base scale,
+      $\mathbf a_j^*=\operatorname{mean}_t\mathbf A_t^{-\top}\mathbf a_{jt}$. For the location, the
+      point of the hyperplane $\mathbf a_{jt}^\top\boldsymbol\theta+d_{jt}=0$ closest to the origin
+      of form $t$'s scale, $\mathbf p_{jt}=-d_{jt}\mathbf a_{jt}/\|\mathbf a_{jt}\|^2$ (Reckase's
+      multidimensional difficulty point), is mapped to the base scale,
+      $\mathbf q_{jt}=\mathbf A_t\mathbf p_{jt}+\boldsymbol\beta_t$ (an affine map keeps the
+      point on the item's transformed hyperplane), and averaged: $\mathbf q_j^*=\operatorname{mean}_t
+      \mathbf q_{jt}$, $d_j^*=-\mathbf a_j^{*\top}\mathbf q_j^*$. Back on form $t$'s scale the
+      synthetic item has slopes $\mathbf A_t^\top\mathbf a_j^*$ and intercept
+      $d_j^*+\mathbf a_j^{*\top}\boldsymbol\beta_t$, with the form's own asymptotes. For $D=1$,
+      $p=b$ and this is exactly Battauz's $a^*$, $b^*$, so the criteria reduce to the unidimensional
+      ones. If the forms' items agree up to the transformations, every $\mathbf q_{jt}$ lies on one
+      hyperplane and the synthetic item is that item (zero criterion). Common items must be
+      dichotomous (2PL, 3PL, 4PL with $D$ slopes), as in the unidimensional case.
+    - **Criteria and solver.** The Haebara and Stocking–Lord sums of item 12 over each form's own
+      $(Q,D)$ grid (default its fitted latent distribution, or `nodes=` of shape $(Q,D)$ for every
+      form), minimized by `newton_minimize`. Start: alternating least squares
+      $\boldsymbol\alpha_j=\operatorname{mean}_t\mathbf A_t^{-\top}\mathbf a_{jt}$,
+      $\mathbf A_t^\top=\arg\min\sum_j\|\mathbf a_{jt}-\mathbf A_t^\top\boldsymbol\alpha_j\|^2$
+      (projected on the family: diagonal part, or polar factor with the mean singular value), then
+      $\boldsymbol\beta_t$ by least squares of the intercepts. The moment methods (`"mean_mean"`,
+      `"mean_geometric_mean"`) have no multidimensional counterpart here and are refused for $D>1$.
+    - **Results.** `links[t]` are multidimensional `LinkResult`s whose `_sensitivity` holds the
+      rows of $\kappa_t$ over every form's parameters, so `between()`, `inverse()` and
+      `link_chain()` (item 15) work unchanged. `vcov` is the covariance of the stacked $\kappa_t$
+      of the non-base forms (input order); `constants` has columns `form`, `constant` (`A[i,j]`,
+      `B[i]`), `estimate`, `se`.
+    - **Validation decision** (no reference implementation): (a) $D=1$ reduction: the
+      multidimensional criterion written for general $D$, evaluated on the V70 forms with $D=1$,
+      equals the unidimensional criterion and its gradient to rounding and its solution reproduces
+      V70's equateMultiple constants; (b) exact recovery: noiseless two- and three-factor forms
+      generated by known transformations (all three families, a cycle of common items) give the
+      transformations to $10^{-8}$ with zero criterion; (c) base invariance: the criterion is
+      equivariant under a change of base, so `between(s, t)` must agree for every base
+      (the unidimensional method has the same property); (d) delta-method SEs equal the
+      covariance from central differences of the whole pipeline (fits → `link_multiple()`) to
+      $10^{-4}$ relative. A simulation of bias and coverage is left out: (a)–(d) check the
+      formulas and derivatives, and the estimator's statistical properties are those of the
+      published unidimensional method it reduces to.
+17. **Multidimensional `irt_equate()` / `scale_table()` (#206, stage 3: design only, open).**
+    - **True-score equating is not defined for $D>1$**: $\tau_X(\boldsymbol\theta)=x$ is a
+      $(D-1)$-dimensional set, and $\tau_Y$ is not constant on it, so there is no single equated
+      true score. `method="true_score"` keeps refusing multidimensional fits (a composite
+      direction, e.g. Reckase's reference composite, would be a different, separately specified
+      method).
+    - **Observed-score equating is defined**: the summed-score distributions
+      $f_X(x)=\sum_qw_q\,P(X=x\mid\boldsymbol\theta_q)$ need only the Lord–Wingersky recursion at each
+      node of a $D$-dimensional grid, and `_equating.score_distribution` / `form_probs` already
+      evaluate `kernel.log_prob` on $(Q,D)$ nodes. The synthetic population is as in item 5: the new
+      population's $(Q,D)$ grid moved to the old scale by $\mathbf A\boldsymbol\theta_q+\boldsymbol
+      \beta$ (weights fixed), the old population's grid as is; the equipercentile step is
+      unchanged. The SEs go through the link's $\kappa$ derivatives (item 15) by the same
+      `jax.jacrev` of item 6.
+    - **Work.** `equating._require_fit` / `_FormSpec` / `_form_maker` with $D$ slopes and
+      `(Q, D)` population grids from `_fitted_grid`; `irt_equate(method="observed_score")` for
+      $D>1$ with a multidimensional link (shapes and factor names checked); `score_distribution()`
+      for $D>1$. `scale_table()` stays unidimensional: its $\theta(x)$ conversion has no
+      multidimensional counterpart either (EAPsum gives a $D$-vector per score).
+    - **Validation plan.** No R implementation of multidimensional IRT observed-score equating is
+      known. (a) $D=1$ reduction to V51/V63 results; (b) the summed-score distribution against
+      brute-force enumeration of all response patterns of a short form on the same grid; (c) a
+      $D=2$ form whose items load on one factor only, with independent factors, against the
+      unidimensional computation on that factor; (d) SEs against central differences of the whole
+      pipeline.
 
 ## 36. Parametric and nonparametric bootstrap (#181)
 
