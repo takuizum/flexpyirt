@@ -691,8 +691,12 @@ R の survey パッケージと同じ）。各群（クラスタが群をまた�
 
 ```python
 boot_w = res_cl.bootstrap(
-    df, n_replicates=200, key=jax.random.key(3), kind="nonparametric",
-    weights=sampling_weights, cluster=schools,
+    df,
+    n_replicates=200,
+    key=jax.random.key(3),
+    kind="nonparametric",
+    weights=sampling_weights,
+    cluster=schools,
 )
 ```
 
