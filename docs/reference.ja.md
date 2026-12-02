@@ -1304,7 +1304,7 @@ $\boldsymbol\theta^* = \mathbf A\boldsymbol\theta + \boldsymbol\beta$ で結び�
 | `common_items` | tuple[str, ...] | 共通項目として使用した `source` 側の項目名 |
 | `items` | DataFrame | `source` の全項目を基準尺度へ変換した表（`item`, `model`, `common`、内部の傾き–切片パラメタと表示用 IRT 閾値 `b` / `bk`）。そのまま `Model.fix_from()` に渡せる |
 | `transform_theta(theta)` | scalar / ndarray / Series / DataFrame | 能力値を $\theta^* = A\theta + B$ で変換（採点 DataFrame の `theta` と全 `pv1..` 列。`se` は $A\,\mathrm{se}$ でリンキング誤差を含まない）。因子数 $D > 1$ では `theta_<因子>`・`pv<m>_<因子>` 列、または最後の軸の長さが $D$ の配列。`se_<因子>` は対角の $\mathbf A$ では定数倍、それ以外では NaN |
-| `inverse()` | `LinkResult` | ちょうど逆のリンク（目標の尺度から元の尺度へ）: $(1/A,\,-B/A)$。標準誤差は同じ微分からデルタ法で求める。`items` は目標の項目を元の尺度に変換したもの。1 次元のみ。`link(target, source)` と違い、目的関数を最小化し直さない |
+| `inverse()` | `LinkResult` | ちょうど逆のリンク（目標の尺度から元の尺度へ）: $(1/A,\,-B/A)$。標準誤差は同じ微分からデルタ法で求める。`items` は目標の項目を元の尺度に変換したもの。$D > 1$ 因子では $(\mathbf A^{-1},\,-\mathbf A^{-1}\boldsymbol\beta)$。`link(target, source)` と違い、目的関数を最小化し直さない |
 | `summary(*, digits=4)` | str | 読みやすいテキスト要約（Jupyter では `_repr_html_()` で HTML 表示） |
 
 ### `link_chain`
@@ -1313,15 +1313,18 @@ $\boldsymbol\theta^* = \mathbf A\boldsymbol\theta + \boldsymbol\beta$ で結び�
 link_chain(links) -> LinkResult
 ```
 
-連続する 1 次元のリンク $\theta_{k+1}=A_k\theta_k+B_k$（それぞれ `link(fit_k, fit_{k+1})` の結果で、あるリンクの目標の
+連続するリンク $\theta_{k+1}=A_k\theta_k+B_k$（それぞれ `link(fit_k, fit_{k+1})` の結果で、あるリンクの目標の
 推定結果と群が次のリンクの元になる）を、最初のフォームから最後のフォームへの 1 つのリンクにまとめる:
 $A=\prod_kA_k$、$B=A_K(\cdots(A_2B_1+B_2)\cdots)+B_K$（Kolen & Brennan, 2014, §6.4）。標準誤差はすべてのフォームの
 項目パラメタについてのデルタ法による。途中のフォームは 2 つのリンクに入り、その共分散行列がリンク間の相関を生む
 （Battauz, 2013。`equateIRT::chainec()` と同じ）。結果は `irt_equate()` や `transform_theta()` に使える
 `LinkResult` で、`criterion` は NaN、`converged` はすべてのリンクが収束したときだけ真、`items` は最初のフォームの
-項目を最後のフォームの尺度に変換したもの。equateIRT の `chainec()` と照合済み。
+項目を最後のフォームの尺度に変換したもの。equateIRT の `chainec()` と照合済み。確認的多次元モデルのリンク（因子数がすべて
+同じもの）は $\mathbf A=\mathbf A_K\cdots\mathbf A_1$、$\boldsymbol\beta=\mathbf A_K(\cdots(\mathbf A_2\boldsymbol\beta_1+
+\boldsymbol\beta_2)\cdots)+\boldsymbol\beta_K$ とまとめる。連鎖の `transformation` は、リンクが共通ならそれ、そうでなければ
+`"oblique"`。その標準誤差は計算全体の数値微分で確かめてある（比べられる R の実装はない）。
 
-**例外**: `SpecificationError`（リンクが 2 つ未満、`link()` の 1 次元の結果でないリンク、つながらないリンク）。
+**例外**: `SpecificationError`（リンクが 2 つ未満、`link()` の結果でないリンク、因子数の違うリンク、つながらないリンク）。
 
 ### `link_multiple`
 

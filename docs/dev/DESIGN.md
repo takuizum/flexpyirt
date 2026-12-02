@@ -4751,7 +4751,8 @@ two groups.
    parameters of the link's two fits through $\nabla_cF=0$ (§16.5; Ogasawara, 2001):
    $\partial c/\partial\eta=-H_{cc}^{-1}H_{c\eta}$ (`_linking.linking_jacobians`, split out of
    `linking_vcov`). `LinkResult._sensitivity` stores these derivatives as
-   `(fit, free_ids, J)` triples (unidimensional links with standard errors), and
+   `(fit, free_ids, J)` triples (links with standard errors; for $D$ factors $J$ is the
+   derivative of $\kappa=(\operatorname{vec}\mathbf A,\boldsymbol\beta)$, item 15), and
    `LinkResult._fits` the two fits.
 3. **Delta method over fits.** `linking.delta_vcov(contributions, n)` adds every derivative on
    the same `FitResult` object (identity, not equality) into one gradient $G_f$ over that fit's
@@ -4785,19 +4786,20 @@ two groups.
    differentiate the weights through the latent parameters.
 8. **Chains** (`link_chain(links)`; Kolen & Brennan, 2014, §6.4; Battauz, 2013). The links must
    connect (the target fit object and group of one are the source of the next). The composed
-   $(A,B)$ is `_compose` (a `lax.scan` of $(A,B)\leftarrow(A_kA,\,A_kB+B_k)$), its derivative
+   $(A,B)$ is `_linking.compose_constants` (a `lax.scan` of $(A,B)\leftarrow(A_kA,\,A_kB+B_k)$,
+   written for $D$ factors, item 15), its derivative
    with respect to each link's constants comes from `jax.jacobian`, and the chain's
    `_sensitivity` is each link's $J$ premultiplied by it; `delta_vcov` gives `vcov`. The
    result is a `LinkResult` with `criterion` NaN, `converged` the conjunction, `n_iter` the sum,
    `grad_norm` the maximum, `items` the first form's items on the last scale and `_n_links` for
    the summaries.
-9. **Inverse** (`LinkResult.inverse()`): $(1/A,-B/A)$ with the derivative
-   $\begin{pmatrix}-1/A^2&0\\B/A^2&-1/A\end{pmatrix}$ applied to `vcov` and to every $J$. This is
+9. **Inverse** (`LinkResult.inverse()`): $(1/A,-B/A)$ (`_linking.inverse_constants`) with the
+   derivative $\begin{pmatrix}-1/A^2&0\\B/A^2&-1/A\end{pmatrix}$ (`jax.jacobian`) applied to
+   `vcov` and to every $J$. This is
    the exact inverse, unlike `link(target, source)`, which minimizes the criterion in the other
    direction. Needed to compare with equateIRT, whose `score()` for the link `test1.test2`
    converts the scores of test2 into test1's (V63).
-10. **Not done here.** Multidimensional links (no standard errors through `irt_equate()` or
-    `link_chain()`, which are unidimensional); a separate issue.
+10. **Not done here.** Multidimensional links were left to #206; item 15 records what is done.
 11. **Validation (V63).** equateIRT's `est2pl` forms test1–test3 with their covariance matrices:
     direct Haebara and Stocking–Lord links on the 30-point Gauss–Hermite grid, the chain
     test1 → test3, and `score(se = TRUE)` for TSE and OSE. Constants and covariances agree to
@@ -4869,6 +4871,33 @@ two groups.
     numerically with a stopping rule of $10^{-5}$ (covariance off by $3.4\times10^{-4}$ of its
     largest entry); flexpyirt's mean–mean SEs equal central differences to $10^{-4}$
     (`tests/test_link_multiple.py`), as do those of every method.
+15. **Multidimensional links in chains and inverses** (#206). A confirmatory link
+    $\boldsymbol\theta^*=\mathbf A\boldsymbol\theta+\boldsymbol\beta$ (§19) is carried as
+    $\kappa=(\operatorname{vec}\mathbf A\text{ row-major},\boldsymbol\beta)$, the layout of its
+    `vcov`; for $D=1$ this is $(A,B)$, so one code path serves every $D$.
+    - **Sensitivity.** `link()` stores $\partial\hat\kappa/\partial\eta=GJ$ with
+      $J=-H_{cc}^{-1}H_{c\eta}$ over the transformation parameters $c$ (diagonal, orthogonal or
+      oblique, §19) and $G=\partial\kappa/\partial c^\top$ (`_linking.multidim_linking_jacobians`;
+      `multidim_linking_vcov` uses the same $J$), so `delta_vcov` reproduces `vcov`.
+    - **Chain.** `compose_constants`: $(\mathbf A,\boldsymbol\beta)\leftarrow(\mathbf A_k\mathbf A,\,
+      \mathbf A_k\boldsymbol\beta+\boldsymbol\beta_k)$ from $(\mathbf I,\mathbf 0)$, so
+      $\mathbf A=\mathbf A_K\cdots\mathbf A_1$. The links must have the same $D$. The chain's
+      `transformation` is the links' when they share one and `"oblique"` otherwise (a product of a
+      diagonal and a rotation is neither); the factor names are the first source's.
+    - **Inverse.** `inverse_constants`: $(\mathbf A^{-1},-\mathbf A^{-1}\boldsymbol\beta)$ (by
+      `jnp.linalg.solve`), the same family as the link ($(k\mathbf R)^{-1}=k^{-1}\mathbf R^\top$);
+      the factor names are the target's.
+    - **Validation** (no R implementation of multidimensional chains is known; VALIDATION.md
+      "Validation beyond agreement"). For $D=1$ the two closed forms and their derivatives equal the
+      unidimensional formulas to $4\times10^{-16}$ relative, and V63 and V70 (chain, inverse,
+      `between()`) run through them. For $D=2,3$ the `jax.jacobian` derivatives equal central
+      differences of the closed forms. For two-factor 2PL forms, `link()`'s `vcov` (diagonal,
+      orthogonal, oblique), a chain's and an inverse's equal the covariance from central differences
+      of the whole pipeline (fits → links → chain) to $10^{-4}$ relative; a link chained with its
+      inverse is the identity with zero covariance (`tests/test_link_multidim_chain.py`).
+    - **Still open** (#206): `link_multiple()` for $D>1$, and multidimensional `irt_equate()` /
+      `scale_table(..., link=)` (which need the summed-score distribution on a $D$-dimensional
+      grid); `irt_equate()` and `scale_table()` still refuse multidimensional fits.
 
 ## 36. Parametric and nonparametric bootstrap (#181)
 
