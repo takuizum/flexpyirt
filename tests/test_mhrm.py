@@ -20,7 +20,20 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from flexpyirt import BAEM, GPCM, GRM, MHRM, FitResult, Model, ThreePL, TwoPL, _mhrm, fit
+from flexpyirt import (
+    BAEM,
+    GPCM,
+    GRM,
+    MHRM,
+    FitResult,
+    Model,
+    Normal,
+    Quadrature,
+    ThreePL,
+    TwoPL,
+    _mhrm,
+    fit,
+)
 from flexpyirt._compile import prepare
 from flexpyirt.errors import SpecificationError
 
@@ -116,8 +129,10 @@ def test_unsupported_options_raise() -> None:
         fit(model, data, se="louis")
 
 
-def _static(model: Model, data: pd.DataFrame) -> tuple[_mhrm._Static, np.ndarray]:
-    prep = prepare(model, data, group=None, item_names=None, table=None)
+def _static(
+    model: Model, data: pd.DataFrame, group: np.ndarray | None = None
+) -> tuple[_mhrm._Static, np.ndarray]:
+    prep = prepare(model, data, group=group, item_names=None, table=None)
     table = prep.table
     n_free = int(table["free_id"].max()) + 1
     rows = table[table["free"]].drop_duplicates("free_id")
@@ -380,3 +395,151 @@ def test_baem_and_mhrm_scores_and_rotation_agree() -> None:
     lo = mh.loadings(se=True)
     assert lo.pattern_se is not None
     assert np.all(np.isfinite(lo.pattern_se.to_numpy()))
+
+
+# ---- multiple groups (DESIGN.md §42.1, second stage) -------------------------------------------
+
+
+@cache
+def _two_group_data() -> tuple[pd.DataFrame, np.ndarray]:
+    """Two groups, two correlated factors, 2PL; the focal group has other latent moments."""
+    rng = np.random.default_rng(21)
+    j = 10
+    slopes = np.zeros((j, 2))
+    slopes[:5, 0] = rng.uniform(1, 2, 5)
+    slopes[5:, 1] = rng.uniform(1, 2, 5)
+    slopes[4, 1] = 0.6
+    d = rng.normal(0, 0.8, j)
+
+    def draw(n: int, mean: list[float], cov: list[list[float]]) -> np.ndarray:
+        theta = rng.multivariate_normal(mean, cov, n)
+        prob = 1 / (1 + np.exp(-(theta @ slopes.T + d)))
+        out: np.ndarray = (rng.random(prob.shape) < prob).astype(int)
+        return out
+
+    y = np.vstack(
+        [
+            draw(1200, [0, 0], [[1, 0.3], [0.3, 1]]),
+            draw(1000, [0.4, -0.2], [[1.3, 0.5], [0.5, 0.8]]),
+        ]
+    )
+    items = [f"i{k}" for k in range(j)]
+    return pd.DataFrame(y, columns=items), np.array(["ref"] * 1200 + ["foc"] * 1000)
+
+
+def _two_group_model(items: list[str]) -> Model:
+    return (
+        Model.uniform(TwoPL(), items=items)
+        .with_factors({"F1": items[:5], "F2": items[4:]})
+        .with_groups({"ref": Normal(), "foc": Normal.free()})
+        .equal_across_groups(items=items[:6])
+    )
+
+
+def test_two_group_derivatives_match_autodiff_and_a_direct_likelihood() -> None:
+    """Group-wise item parameters and latent moments: mapped derivatives equal ``jax.hessian``."""
+    from scipy.stats import multivariate_normal
+
+    data, groups = _two_group_data()
+    data, groups = data.iloc[1100:1300].reset_index(drop=True), groups[1100:1300]
+    items = list(data.columns)
+    model = _two_group_model(items)
+    st, eta0 = _static(model, data, groups)
+    rng = np.random.default_rng(1)
+    eta = jnp.asarray(eta0 + 0.05 * rng.standard_normal(eta0.shape))
+    theta = jnp.asarray(rng.standard_normal((st.y.shape[0], 2)))
+
+    def total(x: jax.Array) -> jax.Array:
+        return jnp.sum(_mhrm._person_logjoint(st, theta, x))
+
+    value, grad, neg_hess = jax.jit(_mhrm.complete_derivatives)(st, theta, eta)
+    scores = jax.jit(_mhrm.person_scores)(st, theta, eta)
+    np.testing.assert_allclose(value, total(eta), rtol=1e-12)
+    np.testing.assert_allclose(grad, jax.grad(total)(eta), atol=1e-9)
+    np.testing.assert_allclose(neg_hess, -jax.hessian(total)(eta), atol=1e-9)
+    per_person = jax.jacfwd(lambda x: _mhrm._person_logjoint(st, theta, x))(eta)
+    np.testing.assert_allclose(scores, per_person, atol=1e-10)
+
+    # The complete-data log-likelihood written out from the parameter table, group by group.
+    prep = prepare(model, data, group=groups, item_names=None, table=None)
+    table = prep.table.copy()
+    values = table["value"].to_numpy(dtype=float).copy()
+    free = table["free"].to_numpy(dtype=bool)
+    values[free] = np.asarray(eta)[table["free_id"].to_numpy()[free]]
+    table["value"] = values
+    th = np.asarray(theta)
+    expected = 0.0
+    for code, name in enumerate(prep.group_names):
+        rows = prep.group == code
+        sub = table[table["group"] == name].set_index(["item", "param"])["value"]
+        a = np.array([[sub[(i, "a1")], sub[(i, "a2")]] for i in items])
+        d = np.array([sub[(i, "d")] for i in items])
+        p = 1 / (1 + np.exp(-(th[rows] @ a.T + d)))
+        y = prep.y[rows]
+        expected += float(np.sum(np.where(y == 1, np.log(p), np.log1p(-p))))
+        lat = sub.loc["__latent__"]
+        cov = np.array(
+            [
+                [lat["var_1"], lat["cor_12"] * np.sqrt(lat["var_1"] * lat["var_2"])],
+                [lat["cor_12"] * np.sqrt(lat["var_1"] * lat["var_2"]), lat["var_2"]],
+            ]
+        )
+        mean = [lat["mean_1"], lat["mean_2"]]
+        expected += float(np.sum(multivariate_normal(mean, cov).logpdf(th[rows])))
+    assert float(value) == pytest.approx(expected, rel=1e-12)
+
+
+@pytest.mark.slow
+def test_two_groups_agree_with_baem() -> None:
+    data, groups = _two_group_data()
+    model = _two_group_model(list(data.columns))
+    em = fit(
+        model, data, group=groups, method=BAEM(tol=1e-8), quadrature=Quadrature.gauss_hermite(31)
+    )
+    mh = fit(model, data, group=groups, method=MHRM(), key=jax.random.key(0))
+    assert mh.converged
+    free = em.parameters["free"].to_numpy(dtype=bool)
+    est_em = em.parameters["estimate"].to_numpy(dtype=float)[free]
+    est_mh = mh.parameters["estimate"].to_numpy(dtype=float)[free]
+    se_em = em.parameters["se"].to_numpy(dtype=float)[free]
+    # Monte Carlo error of the stopped Robbins-Monro iterates: 0.08 or one SE (as V74 and V90).
+    assert np.all(np.abs(est_mh - est_em) <= np.maximum(0.08, se_em))
+    se_mh = mh.parameters["se"].to_numpy(dtype=float)[free]
+    # At the MH-RM estimate (its Monte Carlo error moves the SEs of weakly determined
+    # parameters by up to a third); at the EM maximum see the test below.
+    np.testing.assert_allclose(se_mh, se_em, rtol=0.35)
+    assert mh.loglik <= em.loglik + 1e-6
+    # Each estimate is off by a few tenths of an SE (Monte Carlo error), which costs about
+    # 0.5 * sum (delta / SE)^2 ~ 0.05 per parameter in log-likelihood.
+    assert mh.loglik > em.loglik - max(0.5, 0.05 * em.n_params)
+    scores = mh.score(data.iloc[[0, 1500]], group=groups[[0, 1500]])
+    assert scores.shape == (2, 4)
+
+
+@pytest.mark.slow
+def test_two_group_louis_information_at_the_mle_matches_oakes() -> None:
+    """Louis (1982) from the sampler at the BA-EM maximum reproduces the Oakes SEs (§42.4)."""
+    data, groups = _two_group_data()
+    model = _two_group_model(list(data.columns))
+    em = fit(
+        model, data, group=groups, method=BAEM(tol=1e-9), quadrature=Quadrature.gauss_hermite(31)
+    )
+    assert em.vcov is not None
+    st, _ = _static(model, data, groups)
+    eta = jnp.asarray(em._eta)
+    theta = jnp.zeros((st.y.shape[0], 2))
+    theta, _, scale = _mhrm._warmup(
+        st,
+        jax.random.key(0),
+        theta,
+        eta,
+        jnp.asarray(1.0),
+        jnp.asarray(True),
+        target=0.3,
+        n_steps=300,
+    )
+    info, _ = _mhrm._louis(st, jax.random.key(1), theta, eta, scale, n_cycles=8000)
+    se = np.sqrt(np.diag(np.linalg.inv(np.asarray(info))))
+    # Measured 2026-12-02: within 3% with 8000 cycles here (V90's data: 0.4% with 4000); with
+    # 2000 cycles one seed was 14% off for a focal-only item (Monte Carlo error of the average).
+    np.testing.assert_allclose(se, np.sqrt(np.diag(em.vcov)), rtol=0.05)
