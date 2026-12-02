@@ -223,6 +223,9 @@
   適応型 QMC）上で。V74（$D=2$ で BA-EM との一致、$D=6$ で厳密な分解、V78c の 6 因子の探索的 2PL と 3 因子の確認的
   GRM で mirt MH-RM と比較）。
 
+- [ ] 多母集団の MH-RM（#215。群ごとの項目パラメタと潜在分布）。V90 で mirt `multipleGroup(method = "MHRM")` と EM と
+  照合。正規でない潜在分布は対象外のまま（mirt の MH-RM が受け付けず、参照がない）。
+
 ## 継続的な作業
 - [ ] GitHub 上の最新の R mirt で照合し、参照値を定期的に確認する（#74）。
 - [x] ユーザー定義の項目モデルの公開拡張 API と docs の例（#86）: `ItemModel` / `ItemKernel` の契約、JSON 用の

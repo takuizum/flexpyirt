@@ -2591,7 +2591,7 @@ Metropolis–Hastings Robbins–Monro 推定（Cai, 2010）。`fit(spec, data, m
 ステップを取る。第 I・II 段は $\boldsymbol\eta+\gamma_0\operatorname{clip}(\mathbf H^{-1}\mathbf s,\pm1)$、第 III 段は第 II 段の
 反復の平均から始めて Robbins–Monro の更新 $\boldsymbol\Gamma_k=\boldsymbol\Gamma_{k-1}+\gamma_k(\mathbf H_k-
 \boldsymbol\Gamma_{k-1})$、$\boldsymbol\eta_k=\boldsymbol\eta_{k-1}+\gamma_k\boldsymbol\Gamma_k^{-1}\mathbf s_k$
-（$\gamma_k=(g_1/k)^{g_2}$）を使う。既定値は mirt のもの。1 群の多次元モデルで潜在分布が正規のもの（探索的・確認的。潜在相関は
+（$\gamma_k=(g_1/k)^{g_2}$）を使う。既定値は mirt のもの。多次元モデル（1 群でも多母集団でもよい）で潜在分布が正規のもの（探索的・確認的。潜在相関は
 自由でも固定でもよい）と 2PL・GRM・GPCM 項目が対象で、それ以外は `SpecificationError`。結果の `loglik` は、その求積（既定は
 3 因子までは直積格子、4〜5 因子は `Quadrature.qmc()`、それ以上は `Quadrature.adaptive_qmc()`）上の推定値での周辺対数尤度で、
 採点やその他の機能もその求積で動く。`bootstrap()` と `profile_ci()` は使えない。`history` には列 `stage`・`gain`・`acceptance`・

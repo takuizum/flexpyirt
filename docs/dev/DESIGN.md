@@ -5772,6 +5772,20 @@ existing quadrature grid.
    free or fixed; item models 2PL, GRM and GPCM; parameters shared across items allowed. Not with
    multiple groups, bifactor / two-tier models, non-normal latent distributions, weights, clusters,
    priors, item designs, latent regression or `n_starts > 1`: each raises `SpecificationError`.
+   **Second stage (2026-12-02, #215; validated in V90): multiple groups.** Each group has its own item parameters
+   (shared across groups through common free indices, as BA-EM's `equal_across_groups`) and its
+   own Normal latent distribution, any of whose means, variances and correlations may be free.
+   The per-person complete-data likelihood takes the person's group: the item terms are evaluated
+   with every group's parameters and the person's are kept (one-hot over groups, a product rather
+   than a gather), and the derivatives of item $j$ in group $g$ sum over that group's persons only
+   (a membership mask), then map onto $\boldsymbol\eta$ by the group's one-hot selection, so a
+   parameter shared across groups receives the sum. The cost grows by the factor $G$ in the item
+   terms, which is small for the usual few groups. The result's log-likelihood on a QMC
+   quadrature uses BA-EM's group-averaged proposal (§31). **Non-normal latent distributions stay
+   out of scope:** mirt's MH-RM refuses `dentype = "EH"`, `"EHW"`, `"Davidian-k"` and
+   `"mixture-k"` ("only applicable when method = 'EM'", checked on mirt 1.48.5, 2026-12-02), so
+   there is no reference to validate them against; survey weights are refused too
+   (`method %in% c("EM", "QMCEM", "MCEM")`).
 2. **Complete-data likelihood.** With the person traits $\boldsymbol\Theta=(\boldsymbol\theta_1,
    \dots,\boldsymbol\theta_N)$ treated as missing data,
    $$\ell(\boldsymbol\eta;\mathbf Y,\boldsymbol\Theta)=\sum_{i=1}^N\Big[\sum_j\log P_j(y_{ij}\mid
