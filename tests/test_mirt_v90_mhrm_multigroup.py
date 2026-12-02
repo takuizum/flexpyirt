@@ -76,18 +76,12 @@ def _ours(res: FitResult) -> dict[str, tuple[float, float]]:
         if item != "__latent__" and bool(np.isfinite(se)):
             out[f"{item}.{param}"] = (float(est), float(se))
     lat = p[(p["group"] == "foc") & (p["item"] == "__latent__")].set_index("param")
+    est = lat["estimate"].astype(float).to_dict()
+    se = lat["se"].astype(float).to_dict()
     for m in (1, 2):
-        out[f"MEAN_{m}"] = (
-            float(lat.at[f"mean_{m}", "estimate"]),
-            float(lat.at[f"mean_{m}", "se"]),
-        )
-        out[f"COV_{m}{m}"] = (
-            float(lat.at[f"var_{m}", "estimate"]),
-            float(lat.at[f"var_{m}", "se"]),
-        )
-    cov = float(lat.at["cor_12", "estimate"]) * np.sqrt(
-        float(lat.at["var_1", "estimate"]) * float(lat.at["var_2", "estimate"])
-    )
+        out[f"MEAN_{m}"] = (est[f"mean_{m}"], se[f"mean_{m}"])
+        out[f"COV_{m}{m}"] = (est[f"var_{m}"], se[f"var_{m}"])
+    cov = est["cor_12"] * float(np.sqrt(est["var_1"] * est["var_2"]))
     out["COV_21"] = (cov, float("nan"))
     return out
 
