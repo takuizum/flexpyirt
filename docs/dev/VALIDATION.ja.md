@@ -135,6 +135,7 @@
 | V77 | 回転後の負荷量・因子間相関・傾きの標準誤差（DESIGN §41.7）: flexpyirt の陰関数微分を、R のデルタ法（推定値での回転から GPArotation をやり直す numDeriv の Richardson ヤコビアンに、mirt の傾きの Oakes 共分散をかけたもの）と比べる。2PL の $D=2,3$、oblimin、geominQ、varimax: 5e-3 以内（相対）。flexpyirt 自身の推定と共分散を使うので、許容誤差は V75 の差を含む。回転全体の中心差分と 1e-4（相対）以内で一致することも単体テストで確かめる | numDeriv `jacobian()`、GPArotation、mirt `vcov()` | §41 |
 | V78 | $D\ge6$ の適応型 QMC（DESIGN §41.11）: (a) 4 項目ずつの無相関な 6 因子（$N=1500$）を 1 次元の Gauss–Hermite の推定 6 つと比べる: 推定値 2e-2 以内（実測 8.9e-3）、SE 2e-2（相対。1.1%）、対数尤度 2.0（$-1.09$）。(b) 2 因子の探索的モデルを Gauss–Hermite 41 点の格子と比べる（対数尤度 0.3、切片と oblimin 負荷量 2e-2、EAP 5e-2）。(c) 6 因子の探索的 2PL（$J=24$、$N=2000$）を 3 つのシードの mirt MH-RM と比べる: 切片と共通性はシード平均からモンテカルロ SD の 4 倍か 0.03 以内（実測 0.037 と 0.032、SD は 0.021 と 0.020）、列をそろえた oblimin 負荷量 0.06 以内（0.053） | `mirt(data, 6, method = "MHRM", technical = list(NCYCLES = 4000, set.seed = s))`、$s=1,2,3$ | §41 |
 | V88 | 3PL・4PL・名義反応の項目による探索的 MIRT（DESIGN §41.3、§41.6）。mirt の階段形の識別で 2 因子: (a) 3PL（$J=12$、$N=5000$）と (c) 名義反応（$K=4$、$J=8$、$N=2500$、順序の入れ替わった得点関数）: 回転前の推定値 1e-4 以内（実測 約 2e-6）、対数尤度 1e-6（相対）、Oakes の SE 1e-3（相対）。回転前と回転後（oblimin、geominQ、varimax、promax）の負荷量を名義反応の再尺度化 $\max_k\mathrm{ak}_k/(K-1)$ をつけて `summary(rotate = )` と比べ、3PL では `coef(rotate = )` の傾きと `fscores(rotate = )` の EAP も比べる。(b) 4PL（$J=12$、$N=10000$、$g\sim\mathrm{Beta}(3,17)$、$u\sim\mathrm{Beta}(17,3)$）: mirt が最大値に達しない（下）ので、flexpyirt の対数事後が mirt の推定値でのそれ以上で 0.1 以内（実測 +0.018）、漸近線と切片 0.05 以内（傾きは比べない。事後分布がその方向に平らで、$\mathbf A\mathbf A^\top$ は mirt と最大 25% 違う）。名義反応の回転後の SE（尺度を $\mathrm{ak}$ を通して微分）は単体テストで有限差分と比べる | `mirt(data, 2, itemtype = , quadpts = 31, TOL = 1e-8, accelerate = "squarem", SE.type = "Oakes")`、4PL は `pars` で `expbeta` の事前分布 | §41 |
+| V94 | 多次元のフォームの同時リンキング（DESIGN §35.16、#206。参照実装はない: equateMultiple と sirt は 1 次元、plink は 2 つずつのリンクを連鎖する）。(a) 1 因子: V70 の `est2pl` / `est3pl` のフォーム（共通項目のパラメタはすべて自由）で、多次元の目的関数とその勾配が 1 次元のものと相対 $10^{-13}$ / $10^{-11}$ 以内で一致し、その解が equateMultiple の係数と $10^{-8}$ 以内（基準 1 の Haebara と Stocking–Lord、基準 3 の Haebara）、項目パラメタについての $\kappa$ のヤコビアンが 1 次元のものと $10^{-9}$ 以内で一致する（したがって共分散は V70 のもの）。(b) 既知の対角・直交・斜交変換で作った、循環する誤差のない 2 因子 2PL の 4 フォーム: 係数 $10^{-8}$ 以内、目的関数 $\le10^{-18}$。(c) 同じフォームに誤差を加えたもの: 目的関数と `between(s, t)` が基準 1 と基準 3 で $10^{-8}$ 以内で一致。(d) 2 因子 2PL の 3 フォーム: `vcov` が全体の中心差分による共分散と相対 $10^{-4}$ 以内で一致（対角、斜交） | V70 の参照値を通じた `equateMultiple::multiec()`。復元、不変性、数値微分（`tests/test_link_multiple_multidim.py`） | #206 |
 
 ## mirt 側の設定と既知の差（M1 で判明）
 - **MH-RM の標準誤差（V74、2026-12-02 判明）**: V74c の確認的 GRM で、mirt の `method = "MHRM", SE.type = "MHRM"` の SE は、
@@ -1326,6 +1327,14 @@
      既定（`warmup_dtype=None`）は `float32` のコードを通らないので、ほかのすべてのテストが既定の不変を確かめる。
 
 ## 照合以外の検証
+- **多次元のリンクの連鎖と逆リンク（#206、DESIGN §35.15）**: 多次元のリンク $\boldsymbol\theta^*=\mathbf A\boldsymbol\theta+
+  \boldsymbol\beta$ の連鎖や逆リンクをデルタ法の標準誤差つきで求める R の実装は見当たらない（equateIRT の `chainec()` は
+  1 次元）ので、参照値のケースはない。`link_chain()` と `inverse()` は $\kappa=(\operatorname{vec}\mathbf A,\boldsymbol\beta)$
+  についてどの $D$ にも同じ式を使う。$D=1$ ではそれが 1 次元の式とその微分に相対 $4\times10^{-16}$ で一致し、V63 と V70 は
+  これを通る。$D=2,3$ では `jax.jacobian` の微分が中心差分と一致する。2 因子 2PL の 3 つのフォーム
+  （`tests/test_link_multidim_chain.py`、共分散行列は代わりのもの）で、`link()` の共分散（対角・直交・斜交）、連鎖（斜交の
+  あと対角）と逆リンク（直交）の共分散が、全体（推定結果 → リンク → 連鎖・逆リンク）の中心差分による共分散と相対
+  $10^{-4}$ 以内で一致する。リンクとその逆の連鎖は共分散 0 の恒等変換になる。
 - **準モンテカルロ求積（V60、#164、DESIGN §31）**: 参照値は mirt の `QMCEM` ではなく、13^4 の直積格子での mirt の通常の
   EM。V60 のデータでは、`QMCEM`（mirt 1.48.5 `2b342bb`、既定の 10,000 点でも 20,000 点でも）は傾きが約 1.6 倍、因子間相関が
   0.91〜0.97（シミュレーションは 0.3〜0.5）の解へずれていき、最後の数サイクルで自身の対数尤度が下がる（mirt は
