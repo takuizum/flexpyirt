@@ -892,7 +892,11 @@ class FitResult:
                 "distributions only."
             )
         if method == "PV":
-            if self._model.n_factors > MAX_FACTORS and not self._model.is_reduced:
+            if (
+                self._model.n_factors > MAX_FACTORS
+                and not self._model.is_reduced
+                and self._quadrature.kind != "adaptive_qmc"
+            ):
                 raise SpecificationError(
                     f"method='PV' supports up to {MAX_FACTORS} factors, got "
                     f"{self._model.n_factors} (its per-pattern lattice grows as n**D; "
@@ -917,22 +921,9 @@ class FitResult:
                 "method='EAP' (DESIGN.md §17.1, §17.2)."
             )
         if self._quadrature.kind == "adaptive_qmc":
-            if method != "EAP":
-                raise SpecificationError(
-                    f"method={method!r} is not available for a fit with adaptive QMC quadrature; "
-                    "use method='EAP' (per-pattern adaptive nodes; DESIGN.md §41.11)."
-                )
-            from flexpyirt._adaptive import adaptive_eap
-
-            y_ad = coerce_responses(data, self._model, item_names=item_names)
-            mean_ad, sd_ad = adaptive_eap(self, y_ad)
-            index_ad = data.index if isinstance(data, pd.DataFrame) else None
-            cols_ad: dict[str, np.ndarray] = {}
-            for i, f in enumerate(self._model.factor_names):
-                cols_ad[f"theta_{f}"] = mean_ad[:, i]
-            for i, f in enumerate(self._model.factor_names):
-                cols_ad[f"se_{f}"] = sd_ad[:, i]
-            return pd.DataFrame(cols_ad, index=index_ad)
+            return self._score_adaptive(
+                data, method=method, group=group, item_names=item_names, key=key, n_draws=n_draws
+            )
         y = coerce_responses(data, self._model, item_names=item_names)
         codes, _ = coerce_groups(group, self._model, y.shape[0], require_all=False)
         x = coerce_covariates(covariates, self._model, y.shape[0])
@@ -999,6 +990,52 @@ class FitResult:
             {"theta": np.asarray(theta)[:n][inverse], "se": np.asarray(se)[:n][inverse]},
             index=index,
         )
+
+    def _score_adaptive(
+        self,
+        data: Any,
+        *,
+        method: str,
+        group: Any,
+        item_names: Sequence[str] | None,
+        key: Any,
+        n_draws: int,
+    ) -> pd.DataFrame:
+        """Score with per-pattern adaptive nodes (DESIGN.md §41.11).
+
+        EAP and PV use each row's nodes centered at its Laplace approximation; MAP, ML and WLE
+        need no quadrature and run the Newton iterations of the fixed-node scorers.
+        """
+        from flexpyirt import _adaptive
+
+        if method == "EAPsum":
+            raise SpecificationError(
+                "method='EAPsum' supports unidimensional models with Normal latent "
+                "distributions only."
+            )
+        y = coerce_responses(data, self._model, item_names=item_names)
+        codes, _ = coerce_groups(group, self._model, y.shape[0], require_all=False)
+        codes = np.asarray(codes, dtype=int)
+        index = data.index if isinstance(data, pd.DataFrame) else None
+        fnames = self._model.factor_names
+        if method == "PV":
+            draws = _adaptive.adaptive_plausible_values(self, y, codes, key, n_draws)
+            cols_pv = {
+                f"pv{m}_{f}": draws[:, m - 1, i]
+                for m in range(1, n_draws + 1)
+                for i, f in enumerate(fnames)
+            }
+            return pd.DataFrame(cols_pv, index=index)
+        if method == "EAP":
+            theta, se = _adaptive.adaptive_eap(self, y, codes)
+        else:
+            theta, se = _adaptive.adaptive_point_scores(self, y, codes, method)
+        cols: dict[str, np.ndarray] = {}
+        for i, f in enumerate(fnames):
+            cols[f"theta_{f}"] = theta[:, i]
+        for i, f in enumerate(fnames):
+            cols[f"se_{f}"] = se[:, i]
+        return pd.DataFrame(cols, index=index)
 
     def item_fit(
         self,

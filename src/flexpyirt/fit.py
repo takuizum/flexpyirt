@@ -302,7 +302,15 @@ def fit(
         eta0 = np.zeros(int(free_rows["free_id"].max()) + 1 if len(free_rows) else 0)
         eta0[free_rows["free_id"].to_numpy(dtype=int)] = free_rows["value"].to_numpy(dtype=float)
         return _adaptive.fit_adaptive(
-            spec, prep, method=method, quadrature=quadrature, se=se, eta0=eta0
+            spec,
+            prep,
+            method=method,
+            quadrature=quadrature,
+            se=se,
+            eta0=eta0,
+            n_starts=n_starts,
+            start_scale=start_scale,
+            key=key,
         )
     compiled = compile_problem(
         spec,

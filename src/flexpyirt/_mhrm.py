@@ -126,14 +126,15 @@ def _build(model: Model, prep: Prepared, n_free: int, n_mh_steps: int) -> _Stati
     table = prep.table
     blocks = []
     for fam in _families(model, table):
-        fi = fam.free_index
+        # One group (DESIGN.md §42.1): the families' first group axis.
+        fi = fam.free_index[0]
         blocks.append(
             _Block(
                 kernel=fam.kernel,
                 columns=jnp.asarray(fam.columns),
                 free=jnp.asarray(fi >= 0),
                 safe_index=jnp.asarray(np.where(fi >= 0, fi, 0)),
-                fixed=jnp.asarray(fam.fixed),
+                fixed=jnp.asarray(fam.fixed[0]),
                 select=jnp.asarray(_selection(fi, n_free)),
             )
         )
