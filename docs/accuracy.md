@@ -176,7 +176,7 @@ parts.
 | V57 | Weighted and cluster-robust sandwich SEs | 2PL with 40 schools and unequal weights; two groups with 30 schools | mirt's weighted Oakes covariance + per-person scores by `numDeriv` |
 | V58 | Mixture M-step for 3PL / 4PL | the V11 cases, with SQUAREM | the V11 references |
 | V59 | `float32` warmup | the V11 and V14 cases; 2PL, GRM, two groups, EH, MAP | the references of those cases; fits without warmup |
-| V61 | Projective IRT | bifactor 2PL (Ip, 2010, Table 3), GRM, 3PL, GPCM and nominal models | `pirt()` on `bfactor()` fits |
+| V61 | Projective IRT | bifactor 2PL (Ip, 2010, Table 3), GRM, 3PL, GPCM and nominal models; a weighted fit | `pirt()` on `bfactor()` fits |
 | V70 | Simultaneous linking of several forms | five 2PL forms and five 3PL forms with a cycle of common items; all four methods, two base forms; equated scores with SEs | equateMultiple `multiec()`, `score()` |
 
 Tolerances of the cases that are not plain comparisons of fitted models with mirt:

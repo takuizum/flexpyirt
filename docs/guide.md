@@ -1876,8 +1876,11 @@ print(proj_lka.items[["item", "a", "d"]].round(3))
   (Rasch, PCM) raise `SpecificationError`: the projected slope is smaller than the bifactor
   one, so fit them as 2PL or GPCM items to project them.
 - The projected model's `loglik` is not maximized, so do not compare it with the bifactor model in
-  a likelihood-ratio test. Not supported: multiple groups, sampling weights and non-`Normal` latent
-  distributions.
+  a likelihood-ratio test. Not supported: multiple groups and non-`Normal` latent distributions.
+- A model fitted with `weights=` is projected with the same weights, `project(result, data,
+  weights=w)` (the projection checks that they sum to the same total). The projection is then
+  weighted like the fit, and, as for `fit(..., weights=)`, the `"MML"` standard errors treat the
+  weights as frequencies and come with a warning.
 
 ## 15. Scale linking
 
