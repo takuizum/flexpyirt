@@ -15,11 +15,14 @@ from flexpyirt.items import (
     GPCM,
     GRM,
     PCM,
+    FourPL,
     GPCMKernel,
     ItemKernel,
     ItemModel,
+    Nominal,
     NominalKernel,
     Rasch,
+    ThreePL,
     TwoPL,
     check_item_model,
     is_builtin_item_model,
@@ -47,8 +50,9 @@ SINGLE_GROUP = "all"
 
 ItemSelector = Iterable[Any] | Callable[[str], bool] | None
 
-# Item models supported by exploratory models in the first stage (DESIGN.md §41.3).
-_EXPLORATORY_ITEM_MODELS: tuple[type, ...] = (TwoPL, GRM, GPCM)
+# Item models supported by exploratory models (DESIGN.md §41.3): those with the linear predictor
+# a'theta + d and one slope per factor.
+_EXPLORATORY_ITEM_MODELS: tuple[type, ...] = (TwoPL, ThreePL, FourPL, GRM, GPCM, Nominal)
 
 
 @dataclass(frozen=True)
@@ -628,8 +632,8 @@ class Model:
         SpecificationError
             If ``n_factors`` is not an integer in 2..9, the anchors are not :math:`D-1`
             distinct model items, a factor structure, groups, a latent distribution, a latent
-            regression or an item design is already set, an item model is not 2PL, GRM or
-            GPCM, or a slope is fixed or constrained equal across items.
+            regression or an item design is already set, an item model is not 2PL, 3PL, 4PL,
+            GRM, GPCM or nominal, or a slope is fixed or constrained equal across items.
         """
         if isinstance(n_factors, bool) or not isinstance(n_factors, int):
             raise SpecificationError(f"n_factors must be an integer, got {n_factors!r}.")
@@ -707,7 +711,7 @@ class Model:
         bad = [name for name, m in self.items if type(m) not in _EXPLORATORY_ITEM_MODELS]
         if bad:
             raise SpecificationError(
-                "Exploratory models support 2PL, GRM and GPCM items only for now (DESIGN.md "
+                "Exploratory models support 2PL, 3PL, 4PL, GRM, GPCM and nominal items (DESIGN.md "
                 f"§41.3); other item models: {bad}."
             )
         if self.groups is not None:

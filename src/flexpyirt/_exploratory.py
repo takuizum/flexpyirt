@@ -10,9 +10,10 @@ The standardized loadings of an item with slopes :math:`\mathbf a_j` and
 (the normal-ogive factor-analytic metric of mirt's ``summary()``; Bock, Gibbons & Muraki, 1988).
 For GPCM items with :math:`K>2` categories, mirt first multiplies the slopes by
 :math:`c_j=\sqrt{(K-1)\,1.702}` (its ``Lambdas()``; the rescaling of the scoring function is 1 for
-GPCM's fixed scores :math:`0,\dots,K-1`), and so does :func:`slope_scales`. mirt also reflects
-such an item's row by the sign of its first slope; that only changes displayed signs and is not
-copied.
+GPCM's fixed scores :math:`0,\dots,K-1`), and so does :func:`slope_scales`. For nominal items
+with :math:`K>2` that rescaling is :math:`\max_k\mathrm{ak}_k/(K-1)`, which depends on the
+estimated scoring function. mirt also reflects such an item's row by the sign of its first slope;
+that only changes displayed signs and is not copied.
 Rotating them by :math:`\mathbf T` is the same as rotating the slopes,
 :math:`\mathbf A^*=\mathbf A\mathbf T^{-\top}` (oblique) or :math:`\mathbf A\mathbf T`
 (orthogonal), because the row scale is invariant.
@@ -100,15 +101,60 @@ def slope_matrix(fit: FitResult) -> np.ndarray:
     return slopes
 
 
-def slope_scales(model: Any) -> np.ndarray:
+def scale_terms(fit: FitResult) -> list[tuple[int, int, np.ndarray, np.ndarray, np.ndarray]]:
+    r"""Return the interior scoring coefficients of the nominal items with :math:`K>2`.
+
+    One ``(j, K, values, free, free_ids)`` per such item: its column, number of categories, the
+    estimates of :math:`\mathrm{ak}_1,\dots,\mathrm{ak}_{K-2}`, which of them are free, and the
+    free indices of those (so :mod:`flexpyirt._rotation_se` can differentiate the scale).
+    """
+    from flexpyirt.items import Nominal
+
+    model = fit._model
+    params = fit.parameters
+    rows = params[params["item"] != LATENT_ITEM].set_index(["item", "param"])
+    out = []
+    for j, (name, m) in enumerate(model.items):
+        if not (isinstance(m, Nominal) and m.n_categories > 2):
+            continue
+        keys = [(name, f"ak{k}") for k in range(1, m.n_categories - 1)]
+        sub = rows.loc[keys]
+        free = sub["free"].to_numpy(dtype=bool)
+        out.append(
+            (
+                j,
+                m.n_categories,
+                sub["estimate"].to_numpy(dtype=float),
+                free,
+                sub["free_id"].to_numpy(dtype=int)[free],
+            )
+        )
+    return out
+
+
+def nominal_scale(n_categories: int, interior: Any, xp: Any = np) -> Any:
+    r"""Return mirt's slope multiplier of a nominal item with interior scores ``interior``.
+
+    :math:`\sqrt{(K-1)\,1.702}\,\max_k\mathrm{ak}_k/(K-1)`, the maximum over
+    :math:`0,\mathrm{ak}_1,\dots,\mathrm{ak}_{K-2},K-1` (``xp`` is NumPy or ``jax.numpy``).
+    """
+    k1 = n_categories - 1
+    top = xp.maximum(xp.max(interior), float(k1)) if len(interior) else float(k1)
+    return math.sqrt(k1 * SCALE) * top / k1
+
+
+def slope_scales(fit: FitResult) -> np.ndarray:
     r"""Return the per-item slope multipliers :math:`c_j` of the standardized loadings.
 
-    :math:`\sqrt{(K-1)\,1.702}` for GPCM items with :math:`K>2` categories (mirt's
-    ``Lambdas()``), 1 otherwise.
+    As mirt's ``Lambdas()``: :math:`\sqrt{(K-1)\,1.702}` for GPCM items with :math:`K>2`
+    categories, :math:`\sqrt{(K-1)\,1.702}\,\max_k\mathrm{ak}_k/(K-1)` for nominal items with
+    :math:`K>2` (``nominal_rescale_d``: the largest scoring coefficient, including the fixed
+    :math:`\mathrm{ak}_0=0` and :math:`\mathrm{ak}_{K-1}=K-1`, over :math:`K-1`), 1 otherwise.
     """
     from flexpyirt.items import GPCM
 
-    return np.array(
+    model = fit._model
+    scales = np.array(
         [
             math.sqrt((m.n_categories - 1) * SCALE)
             if isinstance(m, GPCM) and m.n_categories > 2
@@ -116,6 +162,9 @@ def slope_scales(model: Any) -> np.ndarray:
             for _, m in model.items
         ]
     )
+    for j, k, values, _, _ in scale_terms(fit):
+        scales[j] = nominal_scale(k, values)
+    return scales
 
 
 def standardized_loadings(
@@ -156,7 +205,7 @@ def loadings_of(fit: FitResult, rotation: str, *, se: bool, options: dict[str, A
     model = fit._model
     items = pd.Index(model.item_names)
     factors = pd.Index(model.factor_names)
-    lam0 = standardized_loadings(slope_matrix(fit), scales=slope_scales(model))
+    lam0 = standardized_loadings(slope_matrix(fit), scales=slope_scales(fit))
     communality = pd.Series((lam0**2).sum(axis=1), index=items, name="h2")
     if rotation == "none":
         if options:
@@ -200,7 +249,7 @@ def rotated_fit(fit: FitResult, rotation: str, *, se: bool, options: dict[str, A
     items = pd.Index(model.item_names)
     factors = pd.Index(model.factor_names)
     slopes = slope_matrix(fit)
-    lam0 = standardized_loadings(slopes, scales=slope_scales(model))
+    lam0 = standardized_loadings(slopes, scales=slope_scales(fit))
     rot = rotate(pd.DataFrame(lam0, index=items, columns=factors), method=rotation, **options)  # type: ignore[arg-type]
     t = rot.rotation_matrix
     rotated_slopes = slopes @ np.linalg.inv(t).T if rot.oblique else slopes @ t

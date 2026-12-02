@@ -30,7 +30,7 @@ from jax import Array
 
 from flexpyirt import _rotation
 from flexpyirt._compile import LATENT_ITEM
-from flexpyirt._exploratory import slope_scales
+from flexpyirt._exploratory import nominal_scale, scale_terms, slope_scales
 from flexpyirt.errors import FlexpyirtWarning, SpecificationError
 from flexpyirt.rotation import Rotation, _promax
 
@@ -90,10 +90,19 @@ def rotated_standard_errors(
     def slopes_of(eta: Array) -> Array:
         return jnp.asarray(fixed).at[js, ms].set(eta[ids])
 
-    scales = jnp.asarray(slope_scales(model))
+    base_scales = jnp.asarray(slope_scales(fit))
+    # Nominal items: the multiplier depends on the estimated scoring function (mirt's Lambdas()).
+    nominal_terms = scale_terms(fit)
+
+    def scales_of(eta: Array) -> Array:
+        scales = base_scales
+        for j, n_cat, values, free, free_ids in nominal_terms:
+            interior = jnp.asarray(values).at[np.flatnonzero(free)].set(eta[free_ids])
+            scales = scales.at[j].set(nominal_scale(n_cat, interior, jnp))
+        return scales
 
     def lam_of(eta: Array) -> Array:
-        return _standardized(slopes_of(eta), scales)
+        return _standardized(slopes_of(eta), scales_of(eta))
 
     if rot is None:
         jac = np.asarray(

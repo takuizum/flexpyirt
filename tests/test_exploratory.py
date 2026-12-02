@@ -10,7 +10,21 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from flexpyirt import BAEM, GPCM, GRM, FitResult, Model, Normal, Rasch, ThreePL, TwoPL, fit
+from flexpyirt import (
+    BAEM,
+    GPCM,
+    GRM,
+    PCM,
+    FitResult,
+    FourPL,
+    Model,
+    Nominal,
+    Normal,
+    Rasch,
+    ThreePL,
+    TwoPL,
+    fit,
+)
 from flexpyirt._compile import build_table, exploratory_slope_starts
 from flexpyirt.errors import FlexpyirtWarning, SpecificationError
 
@@ -72,8 +86,8 @@ def test_echelon_zeros_are_the_only_fixed_slopes() -> None:
     assert float(fixed["value"].iloc[0]) == 0.0
 
 
-@pytest.mark.parametrize("item_model", [GRM(4), GPCM(3)])
-def test_polytomous_items_accepted(item_model: object) -> None:
+@pytest.mark.parametrize("item_model", [GRM(4), GPCM(3), ThreePL(), FourPL(), Nominal(4)])
+def test_item_models_accepted(item_model: object) -> None:
     model = Model.uniform(item_model, items=ITEMS).with_exploratory_factors(2)  # type: ignore[arg-type]
     assert model.exploratory
 
@@ -91,11 +105,11 @@ def test_polytomous_items_accepted(item_model: object) -> None:
         (lambda: _model(2, anchors=["nope"]), "Unknown items"),
         (
             lambda: Model.uniform(Rasch(), items=ITEMS).with_exploratory_factors(2),
-            "2PL, GRM and GPCM",
+            "2PL, 3PL, 4PL, GRM, GPCM and nominal",
         ),
         (
-            lambda: Model.uniform(ThreePL(), items=ITEMS).with_exploratory_factors(2),
-            "2PL, GRM and GPCM",
+            lambda: Model.uniform(PCM(3), items=ITEMS).with_exploratory_factors(2),
+            "2PL, 3PL, 4PL, GRM, GPCM and nominal",
         ),
         (
             lambda: _model(2).with_groups({"a": Normal(), "b": Normal()}),
@@ -378,3 +392,80 @@ def test_compare_fits_warns_for_exploratory_factor_counts() -> None:
         with pytest.warns(FlexpyirtWarning, match="not chi-square"):
             table = compare_fits(*pair)
         assert table["df"].iloc[1] == pair[1].n_params - pair[0].n_params
+
+
+@cache
+def _nominal_fit() -> FitResult:
+    """Exploratory nominal fit (K = 3) where one item's interior score exceeds K - 1."""
+    rng = np.random.default_rng(11)
+    n_items, n = 8, 1500
+    slopes = np.zeros((n_items, 2))
+    slopes[:5, 0] = rng.uniform(0.8, 1.4, 5)
+    slopes[3:, 1] = rng.uniform(0.8, 1.4, 5)
+    ak = np.tile([0.0, 1.0, 2.0], (n_items, 1))
+    ak[0, 1] = 2.8  # interior score above K - 1 = 2: mirt's Lambdas() rescales by 2.8 / 2
+    ak[5, 1] = 0.6
+    d = np.column_stack([np.zeros(n_items), rng.normal(0.3, 0.5, (n_items, 2)).cumsum(axis=1)])
+    theta = rng.standard_normal((n, 2))
+    eta = (theta @ slopes.T)[:, :, None] * ak[None] + d[None]
+    prob = np.exp(eta - eta.max(axis=2, keepdims=True))
+    prob /= prob.sum(axis=2, keepdims=True)
+    y = (rng.random((n, n_items, 1)) > prob.cumsum(axis=2)).sum(axis=2)
+    data = pd.DataFrame(y, columns=ITEMS)
+    model = Model.uniform(Nominal(3), items=ITEMS).with_exploratory_factors(2)
+    return fit(model, data, method=BAEM(tol=1e-8, max_iter=20_000, squarem=True))
+
+
+@pytest.mark.slow
+def test_nominal_slope_scale_follows_the_largest_score() -> None:
+    """mirt's Lambdas(): sqrt((K - 1) 1.702) max(ak) / (K - 1) for nominal items (DESIGN §41.6)."""
+    from flexpyirt._exploratory import slope_matrix, slope_scales, standardized_loadings
+
+    res = _nominal_fit()
+    assert res.converged
+    ak1 = res.items["ak1"].to_numpy(dtype=float)
+    assert ak1[0] > 2.0
+    expected = np.sqrt(2 * 1.702) * np.maximum(ak1, 2.0) / 2.0
+    np.testing.assert_allclose(slope_scales(res), expected, rtol=1e-12)
+    lam = standardized_loadings(slope_matrix(res), scales=expected)
+    lo = res.loadings(rotation="none")
+    np.testing.assert_allclose(lo.pattern.to_numpy(), lam, atol=1e-12)
+
+
+@pytest.mark.slow
+def test_nominal_rotated_standard_errors_match_finite_differences() -> None:
+    """The delta method differentiates the nominal scale through ak (DESIGN §41.7)."""
+    from flexpyirt import rotate
+    from flexpyirt._exploratory import nominal_scale, standardized_loadings
+
+    res = _nominal_fit()
+    lo = res.loadings(rotation="oblimin", se=True)
+    assert lo.pattern_se is not None and res.vcov is not None
+    params = res.parameters
+    free = params[params["free"].astype(bool) & (params["item"].isin(ITEMS))]
+    eta = np.asarray(res._eta, dtype=float)
+    cols = {name: j for j, name in enumerate(ITEMS)}
+
+    def rotated(e: np.ndarray) -> np.ndarray:
+        slopes = np.zeros((len(ITEMS), 2))
+        ak1 = np.full(len(ITEMS), 1.0)
+        for item, param, k in zip(free["item"], free["param"], free["free_id"], strict=True):
+            if param in ("a1", "a2"):
+                slopes[cols[item], int(param[1:]) - 1] = e[k]
+            elif param == "ak1":
+                ak1[cols[item]] = e[k]
+        scales = np.array([nominal_scale(3, np.array([v])) for v in ak1])
+        out = rotate(standardized_loadings(slopes, scales=scales), method="oblimin", tol=1e-12)
+        lam = out.loadings.to_numpy()
+        sign = np.sign((lam * lo.pattern.to_numpy()).sum(axis=0))
+        return (lam * sign).ravel()
+
+    h = 1e-5
+    ids = free["free_id"].to_numpy(dtype=int)
+    jac = np.zeros((2 * len(ITEMS), eta.shape[0]))
+    for k in ids:
+        step = np.zeros_like(eta)
+        step[k] = h
+        jac[:, k] = (rotated(eta + step) - rotated(eta - step)) / (2 * h)
+    se = np.sqrt(np.diag(jac @ res.vcov @ jac.T))
+    np.testing.assert_allclose(lo.pattern_se.to_numpy().ravel(), se, rtol=1e-4, atol=1e-7)
