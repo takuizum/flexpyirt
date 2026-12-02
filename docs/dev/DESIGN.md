@@ -4895,9 +4895,9 @@ two groups.
       orthogonal, oblique), a chain's and an inverse's equal the covariance from central differences
       of the whole pipeline (fits → links → chain) to $10^{-4}$ relative; a link chained with its
       inverse is the identity with zero covariance (`tests/test_link_multidim_chain.py`).
-    - **Still open** (#206): `link_multiple()` for $D>1$, and multidimensional `irt_equate()` /
-      `scale_table(..., link=)` (which need the summed-score distribution on a $D$-dimensional
-      grid); `irt_equate()` and `scale_table()` still refuse multidimensional fits.
+    - **Rest of #206**: `link_multiple()` for $D>1$ (item 16) and multidimensional `irt_equate()` /
+      `scale_table()` (item 17, open); `irt_equate()` and `scale_table()` still refuse
+      multidimensional fits.
 16. **Simultaneous linking of multidimensional forms** (#206, stage 2;
     `link_multiple(..., transformation="diagonal")`). Every form other than the base gets
     $\boldsymbol\theta_{\text{base}}=\mathbf A_t\boldsymbol\theta_t+\boldsymbol\beta_t$ in one of the
@@ -4948,6 +4948,31 @@ two groups.
       $10^{-4}$ relative. A simulation of bias and coverage is left out: (a)–(d) check the
       formulas and derivatives, and the estimator's statistical properties are those of the
       published unidimensional method it reduces to.
+17. **Multidimensional `irt_equate()` / `scale_table()` (#206, stage 3: design only, open).**
+    - **True-score equating is not defined for $D>1$**: $\tau_X(\boldsymbol\theta)=x$ is a
+      $(D-1)$-dimensional set, and $\tau_Y$ is not constant on it, so there is no single equated
+      true score. `method="true_score"` keeps refusing multidimensional fits (a composite
+      direction, e.g. Reckase's reference composite, would be a different, separately specified
+      method).
+    - **Observed-score equating is defined**: the summed-score distributions
+      $f_X(x)=\sum_qw_q\,P(X=x\mid\boldsymbol\theta_q)$ need only the Lord–Wingersky recursion at each
+      node of a $D$-dimensional grid, and `_equating.score_distribution` / `form_probs` already
+      evaluate `kernel.log_prob` on $(Q,D)$ nodes. The synthetic population is as in item 5: the new
+      population's $(Q,D)$ grid moved to the old scale by $\mathbf A\boldsymbol\theta_q+\boldsymbol
+      \beta$ (weights fixed), the old population's grid as is; the equipercentile step is
+      unchanged. The SEs go through the link's $\kappa$ derivatives (item 15) by the same
+      `jax.jacrev` of item 6.
+    - **Work.** `equating._require_fit` / `_FormSpec` / `_form_maker` with $D$ slopes and
+      `(Q, D)` population grids from `_fitted_grid`; `irt_equate(method="observed_score")` for
+      $D>1$ with a multidimensional link (shapes and factor names checked); `score_distribution()`
+      for $D>1$. `scale_table()` stays unidimensional: its $\theta(x)$ conversion has no
+      multidimensional counterpart either (EAPsum gives a $D$-vector per score).
+    - **Validation plan.** No R implementation of multidimensional IRT observed-score equating is
+      known. (a) $D=1$ reduction to V51/V63 results; (b) the summed-score distribution against
+      brute-force enumeration of all response patterns of a short form on the same grid; (c) a
+      $D=2$ form whose items load on one factor only, with independent factors, against the
+      unidimensional computation on that factor; (d) SEs against central differences of the whole
+      pipeline.
 
 ## 36. Parametric and nonparametric bootstrap (#181)
 
