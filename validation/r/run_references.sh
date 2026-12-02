@@ -18,7 +18,7 @@ STAGE1=(
   m7_bifactor m7_information m7_information_multidim m7_local_dependence_bifactor
   m7_logit_norm_prior m7_robust_se m7_sumscore m7_two_tier m7_weights
   m6_m2_groups_missing_map classification v48_plots v50_screening v51_irt_equating
-  v55_many_groups v56_multigroup_shapes v57_weighted_cluster_se v60_qmc v61_projection
+  v55_many_groups v56_multigroup_shapes v57_weighted_cluster_se v60_qmc v61_projection v61_projection_items
   v62_latent_regression
   v69_latent_regression_groups v85_latent_regression_factors v87_latent_regression_downstream
   v64_bootstrap

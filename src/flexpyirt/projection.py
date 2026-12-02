@@ -4,15 +4,18 @@ A multidimensional model (typically a bifactor model) is projected onto one of i
 integrating the other factors out of every item response function (Ip, 2010). The projected
 item parameters describe each item on the target factor alone, with the local dependence
 caused by the nuisance factors absorbed into the item parameters. :func:`project` estimates
-them in three ways, for 2PL and GRM items (the logistic kernels the methods were derived and
-checked for):
+them in three ways (DESIGN.md §32.1 for which item models each one takes):
 
 * ``"MML"``: maximum marginal likelihood on the marginal expected table of the parent model
   (MML-PIRT; Chalmers, Falk & Reise, 2026), with standard errors from the information of the
-  projected objective.
+  projected objective. Any item model with a free slope.
 * ``"logistic_kernel"``: the closed-form logistic kernel approximation (Ip, 2010).
 * ``"normal_ogive"``: the closed-form approximation through the normal-ogive (factor-analytic)
   loadings with :math:`D=1.702` (Stucky, Thissen & Edelen, 2013).
+
+The closed forms take 2PL, 3PL, 4PL and GRM items. The asymptotes :math:`g` and :math:`u` of a
+3PL / 4PL item are exactly the asymptotes of its marginal trace, so every method keeps them at
+the parent's estimates and projects the logistic part only.
 """
 
 from __future__ import annotations
@@ -46,9 +49,13 @@ _CONSTANTS = {
     "logistic_kernel": _projection.LOGISTIC_KERNEL_CONSTANT,
     "normal_ogive": _projection.NORMAL_OGIVE_CONSTANT,
 }
-_ITEM_MODELS = ("2PL", "GRM")
-"""Item models that can be projected: the logistic kernels of Ip (2010), Stucky et al. (2013)
-and Chalmers et al. (2026) (M2PL to 2PL, MGRM to GRM)."""
+_CLOSED_FORM_ITEM_MODELS = ("2PL", "3PL", "4PL", "GRM")
+"""Item models of the closed forms: response functions affine in marginal logistic curves
+(DESIGN.md §32.1). Every other item model whose slope is free is projected by ``"MML"`` only."""
+_FIXED_SLOPE_ITEM_MODELS = ("Rasch", "PCM")
+"""Item models whose slope is fixed at 1, which cannot carry the projected slope (§32.1)."""
+_ASYMPTOTES = {"3PL": ("g", "u"), "4PL": ("g", "u")}
+"""Asymptotes kept at the parent's estimates (fixed rows) for every method (§32.1)."""
 _INTERCEPT = re.compile(r"d[0-9]*")
 """Intercepts rescaled by the closed-form projections (``d`` and the GRM's ``d1..d{K-1}``)."""
 
@@ -111,12 +118,18 @@ def project(
       (the variance of the nuisance part given :math:`\theta_f`), and :math:`c=16\sqrt3/(15\pi)`
       or :math:`c=1/1.702`.
 
+    The asymptotes :math:`g` and :math:`u` of 3PL / 4PL items are carried over from the parent
+    (fixed): the marginal trace is :math:`g+(u-g)\bar\sigma_j(\theta_f)` exactly, so only its
+    logistic part :math:`\bar\sigma_j` is approximated (DESIGN.md §32.1).
+
     Parameters
     ----------
     result : FitResult
-        A single-group multidimensional fit with 2PL and GRM items and a ``Normal`` latent
-        distribution: a bifactor or two-tier model (:meth:`Model.with_bifactor`,
-        :meth:`Model.with_two_tier`) or a confirmatory model (:meth:`Model.with_factors`).
+        A single-group multidimensional fit with a ``Normal`` latent distribution and items
+        with a free slope (not Rasch or PCM); the closed forms take 2PL, 3PL, 4PL and GRM items
+        only, ``"MML"`` also GPCM, nominal and user-defined items. The parent is a bifactor or
+        two-tier model (:meth:`Model.with_bifactor`, :meth:`Model.with_two_tier`) or a
+        confirmatory model (:meth:`Model.with_factors`).
     data : DataFrame or array-like
         The responses ``result`` was fitted to. ``"MML"`` needs them for the E-step; every method
         uses them to lay out the projected model and for its log-likelihood.
@@ -158,7 +171,8 @@ def project(
     ------
     SpecificationError
         For a unidimensional, multiple-group, weighted or non-Normal parent, a factor that cannot
-        be projected onto, or an item model other than 2PL or GRM.
+        be projected onto, an item with a fixed slope (Rasch, PCM), or, for the closed forms, an
+        item model other than 2PL, 3PL, 4PL or GRM.
 
     Notes
     -----
@@ -190,7 +204,7 @@ def project(
         raise SpecificationError(
             f"Unknown method={method!r}; use 'MML', 'logistic_kernel' or 'normal_ogive'."
         )
-    parent = _check_parent(result)
+    parent = _check_parent(result, method)
     target = _target_factor(parent, factor)
     _check_target_scale(result, target)
 
@@ -276,7 +290,7 @@ def project(
 # ---- checks -----------------------------------------------------------------------------------
 
 
-def _check_parent(result: FitResult) -> Model:
+def _check_parent(result: FitResult, method: str) -> Model:
     """Return the parent's specification after checking that it can be projected."""
     if not isinstance(result, FitResult):
         raise SpecificationError(f"project() needs a FitResult, got {type(result).__name__}.")
@@ -298,12 +312,25 @@ def _check_parent(result: FitResult) -> Model:
         raise SpecificationError(
             "project() does not support models fitted with sampling weights (weights=)."
         )
-    unsupported = sorted({m.name for _, m in model.items if m.name not in _ITEM_MODELS})
-    if unsupported:
+    names = {m.name for _, m in model.items}
+    fixed_slope = sorted(names & set(_FIXED_SLOPE_ITEM_MODELS))
+    fixed_slope += sorted(
+        {m.name for _, m in model.items if m.name not in fixed_slope and not m.default_free()[0]}
+    )
+    if fixed_slope:
         raise SpecificationError(
-            f"project() supports 2PL and GRM items only, not {unsupported}: projective IRT "
-            "approximates the marginal trace of a logistic kernel (DESIGN.md §32.1)."
+            f"project() cannot project items with a fixed slope ({fixed_slope}): the projected "
+            "slope is smaller than the parent's, so it must be free. Fit those items as 2PL or "
+            "GPCM items instead (DESIGN.md §32.1)."
         )
+    if method != "MML":
+        no_closed_form = sorted(names - set(_CLOSED_FORM_ITEM_MODELS))
+        if no_closed_form:
+            raise SpecificationError(
+                f"method={method!r} supports 2PL, 3PL, 4PL and GRM items only, not "
+                f"{no_closed_form}: the closed forms approximate marginal logistic curves "
+                "(DESIGN.md §32.1). Use method='MML'."
+            )
     return model
 
 
@@ -353,7 +380,9 @@ def _projected_layout(result: FitResult, table: pd.DataFrame, target: int) -> pd
 
     Every parameter has the projected model's default status (``table`` is that model's default
     table), whether or not it was fixed in the parent, so a parent fixed at an item bank's values
-    is projected too; the parent's estimates are the starting values. Parameters are not shared
+    is projected too; the parent's estimates are the starting values. The exceptions are the
+    asymptotes ``g`` and ``u`` of 3PL / 4PL items, which are the marginal trace's asymptotes
+    exactly and are fixed at the parent's estimates (§32.1). Parameters are not shared
     across items and priors are dropped.
     """
     parent = result._model
@@ -371,6 +400,8 @@ def _projected_layout(result: FitResult, table: pd.DataFrame, target: int) -> pd
         kernel = parent.item_kernel(models[item])
         proj_kernel = models[item].kernel
         values[pos] = parent_value[(item, _parent_name(kernel, proj_kernel, param, target))]
+        if param in _ASYMPTOTES.get(models[item].name, ()):
+            free[pos] = False
     out = table.copy()
     out["free"] = free
     out["value"] = values
