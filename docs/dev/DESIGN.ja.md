@@ -3422,11 +3422,45 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
    その周辺トレースを同じ型の 1 次元項目モデル $P_j(y\mid\theta_f;\xi^*_j)$ で近似する。射影したパラメタ $\xi^*_j$ は
    射影先の因子（双因子モデルでは一般因子）の尺度のままで、局外因子による局所依存を取り込むので、多次元モデルを使わずに
    1 次元モデルで $\theta_f$ を推定できる（短縮版、リンキング、CAT の項目バンク。Stucky, Thissen & Edelen, 2013）。
-   **項目モデルはどの方法でも 2PL と GRM だけ（決定）.** 射影はロジスティック核の周辺トレースを同じ核で近似するもので、
-   Ip (2010)、Stucky et al. (2013)、Chalmers et al. (2026) が導き、示しているのは M2PL→2PL と MGRM→GRM だけ。MML の
-   目的関数はどの項目モデルでも最大化できる（論文と mirt の `pirt()` は MML-PIRT を一般的なものとしている）が、漸近線のある
-   3PL・4PL や、GPCM・名義・ユーザー定義の項目に妥当な射影があるかは確立していない。これらは `SpecificationError` とし、
-   拡張するかは根拠と mirt との照合を用意したうえで別に決める（#173）。
+   **項目モデル（決定、#173）.** どの項目モデルをどの方法で射影できるかは、各方法が何を計算するかで決まる。
+   - *閉じた式: 2PL、GRM、3PL、4PL.* 閉じた式（4 項）は、周辺ロジスティック曲線
+     $\bar\sigma_j(\theta_f)=\int\sigma(\mathbf a^\top\boldsymbol\theta+d)\,g(\boldsymbol\theta_{-f}\mid\theta_f)\,
+     d\boldsymbol\theta_{-f}$ をロジスティック曲線で近似する。Ip (2010)、Stucky et al. (2013)、Chalmers et al. (2026) が
+     導き、示しているのは M2PL→2PL と MGRM→GRM（GRM の累積曲線 $P(y\ge k)$ はそれぞれこの形の曲線）。反応関数が、
+     $\boldsymbol\theta$ によらない係数でこの曲線のアフィン関数になっている項目ならどれにも当てはまり、3PL・4PL はそうなっている。
+   - *3PL・4PL: 漸近線はそのまま引き継ぐ.* $P_j(1\mid\boldsymbol\theta)=g+(u-g)\sigma(\mathbf a^\top\boldsymbol\theta+d)$
+     はロジスティックのアフィン関数なので、積分はそのまま通り、$\bar P_j(1\mid\theta_f)=g+(u-g)\,\bar\sigma_j(\theta_f)$ が
+     厳密に成り立つ。$\mathbf a^\top\boldsymbol\Phi_{\cdot f}>0$ なら、線形予測子の条件付き平均は $\theta_f$ とともに $\mp\infty$
+     に向かい、条件付き分散 $v$ は一定（4 項）なので、両端で $\bar\sigma_j\to0$、$\bar\sigma_j\to1$ となり、周辺トレースの漸近線は
+     $g$ と $u$ そのもの。下側・上側の漸近線は意味（射影先の因子の低い端・高い端で正答する確率）を保ち、近似されない。近似するのは
+     2PL の部分だけ。3PL・4PL の項目の射影は 2PL 部分の射影で、$a^*$ と $d^*$ は 4 項のとおり、$g^*=g$、$u^*=u$。引用した論文は
+     漸近線を扱っていないが、必要なのは上の恒等式と $\bar\sigma_j$ の射影だけで、論文以上の近似はいらない。mirt の
+     `Ip2010()`・`FA.projection()` も同じ列（`a1` と名前が `d*` の列）を変換し、`g` と `u` は出力しない。
+   - *MML でも $g$ と $u$ は親モデルの値のまま.* mirt の `pirt()` は 3PL を既定の表で推定し直すので、$g$ も推定し直す。
+     ここでは $g$ と $u$ をどの方法でも射影後の表の固定行（親モデルの推定値）にし、MML は $a^*$ と $d^*$ だけを推定する。
+     理由: (i) 周辺トレースの漸近線は（上のとおり）厳密に分かっていて、自由な $g$ はかわりにロジスティック部分の近似誤差を
+     吸収してしまう。$\theta_f\to-\infty$ で $\bar\sigma_j(\theta_f)\approx\exp\big((\mathbf a^\top\boldsymbol\Phi_{\cdot f})
+     \theta_f+d+v/2\big)$ は速さ $\mathbf a^\top\boldsymbol\Phi_{\cdot f}$ で減衰し、$a^*<\mathbf a^\top\boldsymbol\Phi_{\cdot f}$
+     の近似ロジスティックより速いので、自由に推定すると $g$ が漸近線から離れてその差を吸収する（シミュレーションした双因子 3PL の
+     mirt での確認で、自由な $g$ は親モデルの値から最大 0.018 ずれた）。(ii) 事前分布がないと（射影では事前分布を外す）$g$ の識別は
+     弱く、$\mathbf a^\top\boldsymbol\Phi_{\cdot f}\approx0$ の項目では周辺トレースが平らなので識別されない。(iii) 閉じた式と MML が
+     同じ漸近線を報告し、射影した項目バンクも親モデルの漸近線を保つ。$g$、$u$ の標準誤差は（固定行なので）報告しない。親モデルの
+     ものがそれにあたる。mirt では、`pars = "values"` で得た `sv` の `g`・`u` を親モデルの推定値、`est = FALSE` にして
+     `pirt(m, pars = sv)` とすると同じになる。
+   - *GPCM・名義・ユーザー定義の項目: MML だけ.* 定数を除くと、MML-PIRT の目的関数は
+     $-\sum_q\bar n_j(\theta_q)\,\mathrm{KL}\big(\bar p_j(\cdot\mid\theta_q)\,\big\|\,P_j(\cdot\mid\theta_q;\xi^*_j)\big)$
+     （$\bar p_j=\bar r_j/\bar n_j$ はノード $q$ での親モデルの周辺トレース）: 射影した項目は、受検者のいる場所で重み付けて、
+     周辺トレースに最も近い同じ型の項目である。これは M-step で推定できるどの項目モデルでも定義でき、そのため Chalmers et al.
+     (2026) は MML-PIRT を一般的な方法とし、mirt の `pirt()` はどの `itemtype`（`customItem` も）でも推定し直す。型によって
+     変わるのは近似の近さだけで、これは 2PL でも同じこと。閉じた式は当てはまらない: GPCM と名義モデルの隣接カテゴリのロジット
+     $\log P_k/P_{k-1}$ は $y\in\{k-1,k\}$ を与えたときだけロジスティックで、その事象の確率は $\boldsymbol\theta$ による。
+     そのため $\boldsymbol\theta_{-f}$ を積分で消す操作は、GRM の累積曲線のように各ロジットに別々には働かない（mirt の
+     `"LKA"`・`"FA"` は名前が `d*` の列をすべて縮めるが、ここではそれに従わない）。ユーザー定義の核は形が分からない。
+     これらの項目は閉じた式では `SpecificationError`。
+   - *Rasch と PCM: どの方法でも拒否.* 傾きが 1 に固定されているが、射影後の傾き $a^*$ は
+     $\mathbf a^\top\boldsymbol\Phi_{\cdot f}$ より小さい（4 項）。1 のままでは射影にならず、自由にすると項目モデルが変わる
+     （2PL・GPCM になり、それはそのモデルとして推定できる）。
+   実装と mirt との照合は別に行う。それまでは `project()` は 2PL と GRM 以外の項目モデルを `SpecificationError` とする。
 2. **API.** `flexpyirt.projection` の `project(result, data, *, method="MML", factor=None, item_names=None,
    se="oakes") -> FitResult`。`flexpyirt` から再公開する。`method` は `"MML"`（Chalmers, Falk & Reise, 2026。mirt
    `pirt(estimator = "MML")`）、`"logistic_kernel"`（Ip, 2010。mirt `"LKA"`）、`"normal_ogive"`（Stucky et al., 2013。
