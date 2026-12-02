@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 
 from flexpyirt import _core, _information
-from flexpyirt._compile import coerce_groups, compile_problem
+from flexpyirt._compile import coerce_groups, compile_problem, item_side
 from flexpyirt._precision import check_x64
 from flexpyirt.errors import SpecificationError
 from flexpyirt.result import FitResult
@@ -78,6 +78,18 @@ def _resolve_group(res: FitResult, group: str | None, what: str) -> int:
 def _require_fit(res: FitResult, what: str) -> None:
     if not isinstance(res, FitResult):
         raise SpecificationError(f"{what} needs a FitResult, got {type(res).__name__}.")
+
+
+def _require_population(res: FitResult, what: str) -> None:
+    """Raise for a latent-regression fit, whose population is not one distribution (§34.14)."""
+    if res._model.has_latent_regression:
+        raise SpecificationError(
+            f"{what} integrates over one population distribution of theta; a latent regression "
+            "has one prior per person instead (its mixture over a covariate sample is not a "
+            "property of the fitted model). Use FitResult.score(method='EAPsum', covariates=) "
+            "for summed-score EAPs and the empirical reliability of those scores "
+            "(DESIGN.md §34.14)."
+        )
 
 
 def _coerce_theta(theta: Any) -> np.ndarray:
@@ -165,14 +177,17 @@ def _coerce_direction(res: FitResult, direction: Any, what: str) -> np.ndarray |
 
 
 def _problem(res: FitResult) -> tuple[_core.CompiledProblem, jax.Array]:
-    """Compile ``res`` on one placeholder response pattern per group."""
-    model = res._model
+    """Compile ``res`` on one placeholder response pattern per group.
+
+    A latent-regression fit is compiled without its regression (:func:`item_side`): the item
+    functions here use the item parameters only, and the population functions
+    (:func:`reliability`, :func:`summed_score_table`) refuse such fits (DESIGN.md §34.14).
+    """
+    model, table = item_side(res._model, res.parameters)
     n_groups = len(model.resolved_groups())
     y = np.zeros((n_groups, len(model.items)), dtype=np.int64)
     codes = np.arange(n_groups)
-    compiled = compile_problem(
-        model, y, codes, res.parameters, res._quadrature, eh_weights=res._eh_weights
-    )
+    compiled = compile_problem(model, y, codes, table, res._quadrature, eh_weights=res._eh_weights)
     return compiled.problem, jnp.asarray(res._eta)
 
 
@@ -560,6 +575,7 @@ def reliability(
     check_x64()
     _require_unidimensional(res, "reliability()")
     _require_normal(res, "reliability()")
+    _require_population(res, "reliability()")
     if data is None and (group is not None or item_names is not None):
         raise SpecificationError("group= and item_names= are only used together with data.")
     names = _group_names(res)
@@ -624,6 +640,7 @@ def summed_score_table(res: FitResult) -> pd.DataFrame:
     check_x64()
     _require_unidimensional(res, "summed_score_table()")
     _require_normal(res, "summed_score_table()")
+    _require_population(res, "summed_score_table()")
     prob, eta = _problem(res)
     max_score = sum(m.kernel.n_categories - 1 for _, m in res._model.items)
     p_score, theta, se = (np.asarray(a)[:, : max_score + 1] for a in _summed_score_eap(prob, eta))

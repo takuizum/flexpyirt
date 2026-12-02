@@ -69,7 +69,7 @@ Bock–Aitkin EM algorithm (Bock & Aitkin, 1981).
 | `se` | `"oakes"` / `"hessian"` / `"sandwich"` / `"crossprod"` / `"louis"` / `None` | Standard-error method (`"louis"` only with `method=MHRM()`: Louis' identity with Monte Carlo averages from the sampler at the estimate): the inverse observed information (`"oakes"`, `"hessian"`), the inverse cross-product of the per-pattern scores (`"crossprod"`, mirt `SE.type = "crossprod"`) or the robust sandwich covariance (`"sandwich"`, mirt `SE.type = "sandwich"`). All include the prior Hessian under MAP. With `weights`, `"sandwich"` is the design-based covariance $H^{-1}(\sum_i w_i^2 s_i s_i^\top)H^{-1}$ and `"crossprod"` uses $\sum_i w_i s_i s_i^\top$ (as mirt). `"sandwich"` and `"crossprod"` raise `SpecificationError` with `DavidianCurve` or `NormalMixture` and for bifactor and two-tier models. `None` skips it |
 | `weights` | array (one number per row), optional | Sampling (survey) weights, finite and non-negative (mirt's `survey.weights`). The estimates maximize $\sum_i w_i\log L_i$. Weights are used as given (not rescaled); rows with weight 0 are ignored; integer weights are the same as repeating rows. `se="oakes"` / `"hessian"` / `"crossprod"` then estimate the inverse weighted information, which is valid for frequency weights only, not for sampling weights (a `FlexpyirtWarning` says so); use `se="sandwich"` |
 | `cluster` | array (one label per row), optional | Cluster label of each row (for example the school), any hashable values, for the cluster-robust sandwich (`se="sandwich"` only, else `SpecificationError`). The weighted scores are summed within clusters and the middle matrix is $\frac{G}{G-1}\sum_c u_c u_c^\top$; at least two clusters are required |
-| `covariates` | DataFrame / 2-D array, optional | Person covariates of a latent regression declared with [`Model.with_latent_regression`](#modelwith_latent_regression): a DataFrame holding the declared columns, or an `(N, C)` array in their order; numeric and finite. Required for such a model and an error otherwise. Only `se="oakes"`, `"hessian"` or `None` |
+| `covariates` | DataFrame / 2-D array, optional | Person covariates of a latent regression declared with [`Model.with_latent_regression`](#modelwith_latent_regression): a DataFrame holding the declared columns, or an `(N, C)` array in their order; numeric and finite. Required for such a model and an error otherwise. Every `se` works, including `"sandwich"` with `weights` and `cluster` |
 | `n_starts` | int, default 1 | Number of starting values. Start 1 is the usual one; starts $2..M$ add $N(0, s^2)$ noise to every free parameter on its unconstrained scale (identity if unbounded, $\log$ of the distance to a single bound, $\operatorname{logit}$ between two bounds). All starts are estimated together; the result is the converged start with the highest log posterior (ties within rounding go to the earliest start), and `FitResult.starts` lists them |
 | `start_scale` | float, default 0.5 | Standard deviation $s$ of the start perturbations |
 | `key` | JAX PRNG key, optional | Key of the start perturbations (e.g. `jax.random.key(0)`); required when `n_starts > 1`, and for the sampler of `method=MHRM()` (the fit is deterministic given the key) |
@@ -185,7 +185,7 @@ multidimensional model or a latent distribution other than `Normal`.
 
 ```text
 item_fit(data, *, statistics=("s_x2",), method="EAP", min_cell=1.0, group=None,
-         item_names=None) -> DataFrame
+         item_names=None, covariates=None) -> DataFrame
 ```
 
 Item fit: Orlando–Thissen S-X2 (the default) and infit / outfit
@@ -219,6 +219,7 @@ as in mirt (descriptive outside the Rasch family).
 | `min_cell` | Minimum expected count per S-X2 cell before collapsing (default `1.0`) |
 | `group` | Group labels (required for a multiple-group model; statistics are computed within each group) |
 | `item_names` | Column names when `data` is an array |
+| `covariates` | For a latent-regression fit (required then): the covariates of the rows of `data`, as in `fit()`. The model-implied tables are sums over these persons' priors |
 
 **Returns**: `DataFrame` with column `item`, then `s_x2`, `df`, `rmsea`
 ($\sqrt{\max(0, X^2/df-1)/(N-1)}$) and `p` for S-X2, `infit`, `z_infit` for infit and `outfit`,
@@ -233,7 +234,7 @@ non-positive `min_cell`; for infit / outfit: multidimensional models or another 
 
 ```text
 person_fit(data, *, method="EAP", group=None, item_names=None,
-           statistics=("lz", "infit", "outfit")) -> DataFrame
+           statistics=("lz", "infit", "outfit"), covariates=None) -> DataFrame
 ```
 
 Person fit at each respondent's ability estimate ([guide section 5](guide.md#person-fit-and-infit--outfit)).
@@ -255,6 +256,7 @@ With $A$ the answered items and $P_{jk}=P_{jk}(\hat\theta)$:
 | `group` | Group labels (required for a multiple-group model) |
 | `item_names` | Column names when `data` is an array |
 | `statistics` | Any of `"lz"`, `"lz_star"`, `"infit"`, `"outfit"` (default `("lz", "infit", "outfit")`) |
+| `covariates` | For a latent-regression fit (required then): the covariates of the rows of `data`; EAP and MAP use each respondent's prior |
 
 **Returns**: `DataFrame`, one row per respondent (index follows `data` when it is a DataFrame):
 `theta`, then `lz`, `lz_star`, `infit`, `z_infit`, `outfit`, `z_outfit` for the requested
@@ -268,7 +270,7 @@ with `method="EAP"`.
 #### `FitResult.m2`
 
 ```text
-m2(data, *, group=None, item_names=None, ci=0.90) -> DataFrame
+m2(data, *, group=None, item_names=None, ci=0.90, covariates=None) -> DataFrame
 ```
 
 Limited-information goodness-of-fit statistic $M_2$ / $M_2^*$ of Maydeu-Olivares & Joe (2005, 2006)
@@ -292,6 +294,7 @@ at the MAP estimates with every free parameter counted in $k$, as in mirt
 | `group` | Group labels, one per row (required for a multiple-group model) |
 | `item_names` | Column names when `data` is an array |
 | `ci` | Confidence level strictly in `(0, 1)` for the RMSEA confidence interval (default `0.90`) |
+| `covariates` | For a latent-regression fit (required then, with complete data): the covariates of the rows of `data`. The model-implied margins average the persons' priors, $\Delta$ includes the coefficients, and $\Gamma$ is the average of the persons' own covariances |
 
 **Returns**: One-row `DataFrame` with columns `m2`, `df` ($J + \binom{J}{2} - k$), `p`, `rmsea`,
 `rmsea_<lo>`, `rmsea_<hi>` (named from `ci`, e.g. `rmsea_5`, `rmsea_95` for `0.90`), `srmsr`
@@ -309,7 +312,8 @@ item or pair of items that nobody answered (in some group).
 #### `FitResult.local_dependence`
 
 ```text
-local_dependence(data, *, group=None, item_names=None) -> LocalDependenceResult
+local_dependence(data, *, group=None, item_names=None, covariates=None)
+    -> LocalDependenceResult
 ```
 
 Local-dependence statistics for every item pair
@@ -326,7 +330,9 @@ The expected tables and the EAP use the fitted latent distribution on the fitted
 `EmpiricalHistogram`, `DavidianCurve` or `NormalMixture`, and the multivariate Normal on the
 product grid (with the vector EAP) for models with 2 or 3 factors. In a multiple-group model
 `group` is required and every statistic is computed within a group, from that group's
-respondents, item parameters and latent distribution.
+respondents, item parameters and latent distribution. For a latent-regression fit pass
+`covariates=` (the covariates of the rows of `data`): the EAPs use each respondent's prior, and
+the expected tables are the sums of the respondents' own expected tables.
 
 For bifactor and two-tier models (`with_bifactor()`, `with_two_tier()`) the expected tables are
 summed on the reduced grids instead of the full product grid: over the primary factors and the
@@ -459,7 +465,8 @@ data, an `EmpiricalHistogram` latent distribution or sampling weights.
 #### `FitResult.jsi`
 
 ```text
-jsi(data, *, item_names=None, method="refit", newton_steps=1, tol=1e-8, max_iter=100) -> JSIResult
+jsi(data, *, item_names=None, method="refit", newton_steps=1, tol=1e-8, max_iter=100,
+    covariates=None) -> JSIResult
 ```
 
 Edwards, Houts & Cai's (2018) jackknife slope index for a single-group unidimensional model with
@@ -477,6 +484,7 @@ Items without a free slope give NaN. `data` is the fitting data.
 | `method` | `"refit"` (default): Newton–Raphson from the full estimates until the largest step is below `tol`, SE from the refit, as mirt's `residuals(type = "JSI")`. `"newton"`: `newton_steps` Newton steps (a Taylor approximation). `"one_step"`: one step with the full model's covariance matrix and the full model's SE in the denominator, about $J$ E-steps in all |
 | `newton_steps` | Steps for `"newton"` |
 | `tol`, `max_iter` | Convergence of `"refit"` |
+| `covariates` | For a latent-regression fit (required then): the covariates of the rows of `data`; the refits keep the regression |
 
 The approximations agree with the refit to about 0.02 from 15 items on; with fewer than 10 items
 they warn (`FlexpyirtWarning`), because removing one item changes the estimates too much.
@@ -740,8 +748,12 @@ $\theta_i\sim N(\mu+\mathbf x_i^\top\boldsymbol\beta,\sigma^2)$ (Mislevy, 1985; 
 row `beta_<name>` to the parameter table and a column to `FitResult.latent`. The latent `mean`
 (intercept) and `var` (residual variance) keep their defaults. Pass the values with
 `fit(..., covariates=)` and `FitResult.score(..., covariates=)`; they are used as given (not
-centered, no formula expansion). Unidimensional models with a `Normal` latent distribution in
-every group ([guide section 8](guide.md#latent-regression-background-covariates)). With
+centered, no formula expansion). Unidimensional models and confirmatory models with two or
+three factors, with a `Normal` latent distribution in every group and a product grid
+([guide section 8](guide.md#latent-regression-background-covariates)). With factors, each
+covariate adds one row `beta_<name>_<m>` per factor `m`, and `mean_m`, `var_m` and `cor_ij` are
+the intercepts and the residual covariance; fix a row at 0 to leave a covariate out of a
+factor. With
 `with_groups()`, each group's `mean` and `var` are its intercept and residual variance (set by its
 `Normal`), and each `beta_<name>` row has one `free_id` in every group, so the coefficients are
 shared; give a group's `beta_<name>` rows another `free_id` (or `-1`) in the parameter table for
@@ -2620,8 +2632,8 @@ Nesting cannot be checked and is the caller's responsibility; no boundary correc
 ### `simulate_responses`
 
 ```text
-simulate_responses(source, *, n_obs=None, key, parameters=None, theta=None, group=None)
-    -> SimulatedData
+simulate_responses(source, *, n_obs=None, key, parameters=None, theta=None, group=None,
+                   covariates=None) -> SimulatedData
 ```
 
 Simulated item responses from a fitted model or from a `Model` with given item parameters
@@ -2641,7 +2653,8 @@ distribution, as fitted). Every item model and every model structure (unidimensi
 | `key` | `jax.Array` | JAX PRNG key (`jax.random.key(0)`); the same key gives the same data |
 | `parameters` | DataFrame, optional | With a `Model` (required): an item bank as for `Model.fix_from()` in the slope–intercept parameterization, with every item parameter |
 | `theta` | array, optional | Latent traits to use instead of draws: `(N,)` for one factor, `(N, D)` otherwise |
-| `group` | array, optional | With `theta` for a multiple-group model: the group label of each row |
+| `group` | array, optional | With `theta` (or `covariates`) for a multiple-group model: the group label of each row |
+| `covariates` | DataFrame / array, optional | For a latent-regression fit (required then, unless `theta` is given): one respondent per row, $\boldsymbol\theta_i\sim N(\boldsymbol\mu_g+B_g^\top\mathbf x_i,\Sigma_g)$; omit `n_obs` |
 
 From a `Model`, the latent distribution is the specification's: a `Normal`'s `mean` and `var`
 (factor correlations 0) or a `NormalMixture`'s `means`, `variances` and `weights`.

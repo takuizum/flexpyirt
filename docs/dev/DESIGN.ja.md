@@ -3559,14 +3559,13 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
    どちらも既定のまま（0 と 1 に固定。全項目が Rasch / PCM なら分散は自由）。mirt も切片を 0、`COV_11` を 1 に
    固定するので同じ。共変量ごとにパラメタ表に `beta_<名前>` の行（項目 `__latent__`、モデル `Normal`、自由、
    初期値 0）を足す。共変量は与えられたまま使う。中心化はせず、式の展開もしない（ダミー変数や積の列は利用者が作る）。
-2. **範囲。** 1 次元・`Normal` の潜在分布で、群は 1 つでも複数でもよい（多母集団は第 2 段階から。項目 11。
-   `Model._check_latent_regression`）。まだ扱わないのは、多次元、EH・Davidian・混合、
-   `se="sandwich"` / `"crossprod"`、そして母集団の分布を 1 つ必要とする統計量や、共変量なしでデータをコンパイルし直す
-   統計量すべて（項目適合度・受験者適合度、M2、局所依存、JSI、DIF、情報量・信頼性、合計得点の表と `EAPsum`、
-   IRT 等化、シミュレーション、射影）。これらは `SpecificationError` を出す。`FitResult` のメソッドは
-   `_require_no_latent_regression()`、`irt_equate()` / `score_distribution()` / `scale_table()` は各自の
-   `_require_fit()`、残りは `compile_problem()` が止める（共変量のない潜在回帰モデルを拒否する）。`link()` は項目
-   パラメタしか使わないので使える。
+2. **範囲。** `Normal` の潜在分布で、群は 1 つでも複数でもよい（多母集団は第 2 段階から。項目 11）。因子は 1 つか、
+   直積格子の上の確認的な 2〜3 因子（第 3 段階。項目 12。`Model._check_latent_regression`）。扱わないのは、
+   bifactor・two-tier・探索的モデル、QMC の格子、EH・Davidian・混合。推定後の統計量は項目 14 で受験者ごとの事前分布から
+   定義する。$\theta$ の母集団分布を 1 つ必要とするもの（`reliability()`、`summed_score_table()`、観測得点等化、
+   `score_distribution()`、`scale_table()`）と `project()`、`dif()` は `SpecificationError` を出す（理由は項目 14）。
+   `compile_problem()` は共変量のない潜在回帰モデルを引き続き拒否し、項目だけを使う計算は `item_side()` をコンパイルする
+   （項目 14）。
 3. **コンパイル。** `fit(..., covariates=)` と `FitResult.score(..., covariates=)` は、宣言した列を持つ
    DataFrame（またはマッピング）か、その順の `(N, C)` 配列を受け取る（`coerce_covariates`。数値・有限・反応データと
    同じ行数。ウェイト 0 の行は反応と一緒に除く）。定数の共変量は `IdentificationError`（係数が切片と重なる）。
@@ -3636,8 +3635,89 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
     mirt と比べる。焦点群の分散が自由なモデルは単一群では表せないので、R で書いた周辺対数尤度（解析的な勾配、nlminb の
     あと Newton 法）の最大点を参照にする。この R の関数は、ダミーのモデルについて mirt の推定値とずらした点で mirt の
     対数尤度と $2\times10^{-12}$ 以内で一致する。SE は V62 と同じく中心差分の Hessian で確かめる（項目 9）。
-12. **次の段階。** 多次元（$\boldsymbol\theta_i\sim N(\boldsymbol\mu_g+B^\top\mathbf x_i,\Sigma_g)$）、調査データ向けの
-    標本ウェイトとクラスタつきのサンドイッチ SE、まだエラーになる下流の統計量（項目 2）。
+12. **多次元（第 3 段階）。** 確認的な 2〜3 因子では
+    $\boldsymbol\theta_i\sim N(\boldsymbol\mu_g+B_g^\top\mathbf x_i,\ \Sigma_g)$、$B_g\in\mathbb R^{C\times D}$。
+    `mean_m` の行が切片、`var_m` と `cor_ij` が残差の共分散 $\Sigma_g$（既定は変わらない。平均 0、分散 1、
+    `correlated=True` なら相関は自由）。共変量ごとに因子ごとの行 `beta_<name>_<m>`（自由、初期値 0）を因子の順に足す。
+    群の潜在ベクトルは `(mean_1..D, var_1..D, cor_ij..., beta_<c>_1..., beta_<c>_D...)` で、最後の $DC$ 個を
+    $(D, C)$ に並べ直すと $B^\top$ になる。名前の最後に因子番号を置くのは `mean_m` に合わせた。ある因子の回帰から
+    共変量を外す（mirt の `formula = list(F1 = ~ x1, F2 = ~ x1 + x2)`）には、表で `beta_<name>_<m>` を 0 に固定する。
+    群間の共有は行ごと（項目 11）。**コア。** `latent_means` は `(P, D)` の事前平均
+    $\boldsymbol\mu_{g(p)}+B_{g(p)}^\top\mathbf x_p$ を返し、`_regression_log_weights` はパターンごとに格子で正規化した
+    $\log\phi_D(\boldsymbol\theta_q;\cdot,\Sigma_{g(p)})$ を `mvn_log_weights`（正定値の検査を含む）で計算する。
+    **M ステップ（決定）。** 閉じた形 $\hat B=(X^\top W X)^{-1}X^\top W\bar{\boldsymbol\theta}$ と事後モーメントによる
+    $\hat\Sigma$ ではなく、項目 5 のマスクつき Newton 法を自由な潜在パラメタすべてに使う。閉じた形は $Q$ の潜在部分の
+    連続な正規版を最大化するので、対数尤度が使う格子正規化版とは格子の離散化誤差の分だけずれた点に収束し、固定した分散や
+    相関の範囲も守れない。Newton 法の目的関数は正確で、EM の単調性を保ち、共有・固定した係数も扱える。
+    **識別。** `check_regression_identified` は因子ごとに（自由な `mean_m` と `beta_<name>_<m>` の列で）階数を調べる。
+    残差の共分散は、共変量がないときと同じく項目の側で識別される。**採点。** EAP と PV はパターンごとの重みを使い、
+    MAP は $N(\boldsymbol\mu+B^\top\mathbf x_p,\Sigma)$ を連続な事前分布に使う（`_map_scores_multidim`）。
+    **扱わないもの：** `Quadrature.qmc()`（節点を推定した提案分布に動かすが、人ごとの事前分布にはそれがない。`fit()` が
+    エラーを出す）と `adaptive_qmc()`、bifactor・two-tier（次元の縮約は群ごとに事前分布が 1 つだと仮定する）、
+    探索的モデル。**JSON。** 変更なし（係数の行は保存される表にあり、モデルのキー `latent_regression` が名前を持つ）。
+    **照合（V85）。** 因子相関を自由にした 2 因子 2PL で、mirt `mirt(..., covdata =, formula = list(F1 = ~ x1 + x2,
+    F2 = ~ x1 + x2))` と推定値、対数尤度、EAP・MAP を照合し、SE は V62 と同じく対数尤度（ずらした点で mirt と一致する）の
+    中心差分 Hessian と照合する。
+13. **クロス積 SE とサンドイッチ SE（第 3 段階）。** `se="crossprod"` と `se="sandwich"`（`weights=`・`cluster=` つきも）は
+    共変量がないときと同じ式を使う（§17.5、§17.6）。$B=\sum_p c_ps_ps_p^\top$、$H^{-1}MH^{-1}$ で
+    $M=\sum_i w_i^2s_is_i^\top$ または $\frac{G}{G-1}\sum_cu_cu_c^\top$。変わるのはスコアだけで、
+    $s_p=\nabla_\eta\log\sum_q w_{pq}(\eta)\prod_jP_j(y_{pj}\mid\boldsymbol\theta_q)$ は本人の事前分布を使う。
+    チャンクに分けたスコアの計算（`_robust_se._fold_pattern_scores`）では、線形化する潜在の表を `(G, Q)` の対数重みでは
+    なく群の潜在ベクトルの `(G, L)` 行列にし、各パターンが群の行と自分の共変量から $\log w_{pq}$ を微分する関数の中で
+    計算する（`pattern_regression_log_weights`、E ステップと共通）。パターンごとの余接ベクトルは `(P, Q)` ではなく
+    `(G, L)` で済む。パン（bread）は全微分形の Oakes の情報行列（項目 6）なので、`information_oakes_and_cross_product`
+    は別々に計算する。ウェイトやクラスタがあるとき、中身（meat）は行をコンパイルし直さず（共変量が落ちる）、
+    コンパイル済みのパターン（群・共変量・反応で決まる）に対応づける（`_sandwich_meat_by_pattern`）。
+    **照合（V86）。** mirt の SE は使えず（項目 9）、`covdata` とウェイト・クラスタを組み合わせられないので、項目 4 の
+    離散化した周辺対数尤度を R で実装したものを参照にする。nlminb と Newton 法で推定し、受験者ごとのスコアを
+    `numDeriv::jacobian`、Hessian を `numDeriv::hessian` で求めて、クロス積・サンドイッチ・クラスタつきサンドイッチを
+    組み立てる。共通係数の 2 群（ウェイトなし、ウェイトと 40 クラスタつき）と、相関のある 2 因子で照合する。
+14. **推定後の統計量（第 3 段階）。** 推定した潜在回帰には、母集団の分布が 1 つではなく、受験者ごとの事前分布
+    $g_i(\boldsymbol\theta)=\phi(\boldsymbol\theta;\boldsymbol\mu_g+B_g^\top\mathbf x_i,\Sigma_g)$ がある。各統計量はこれから定義する（決定）。
+    - **項目だけで決まる量**（項目・テスト情報量、`information_matrix()`、`expected_score()`、IRT 真値等化、`link()`）は
+      項目パラメタだけに依存するので変わらない。`item_side(model, table)`（回帰を除いたモデルと、`beta_*` の行を除いた表。
+      `free_id` は保つので推定の `eta` で引ける）をコンパイルする。その潜在部分は残差の分布で、これらの関数は使わない。
+      $\theta$ で積分する関数は、潜在回帰の推定を拒否するか、受験者ごとの事前分布を使う。
+    - **点推定値での統計量**（`person_fit()`、`item_fit()` の infit / outfit）は `covariates=` を取り、各受験者を本人の
+      事前分布で採点する（EAP / MAP。ML と WLE は使わないが、共変量が等しいときだけパターンをまとめるために必要）。
+    - **モデルが含意する表を使う統計量**（S-X2、LD の $X^2$ / $G^2$、M2）: 期待値は受験者についての和
+      $\sum_i\int f(\boldsymbol\theta)g_i(\boldsymbol\theta)\,d\boldsymbol\theta$ で、これは `data` の受験者の事前分布の混合
+      $\bar w_{gq}=\sum_{p\in g}c_pw_{pq}/\sum_{p\in g}c_p$ を使った $N_g\int f\,\bar g_g$ に等しい
+      （`_core.population_log_weights`。事前分布について線形な $f$ なら近似ではなく厳密）。S-X2（Orlando & Thissen, 2000）は
+      $E(\text{セル})=n_s\,P(y_j=k,S=s)/P(S=s)$ に、LD（Chen & Thissen, 1997）は対の表に $\bar w$ を使う。S-X2 の自由度は
+      mirt と同じく係数を引かない（mirt は係数を、数える群パラメタとは別の `lrPars` に持つ）。欠測があるとき、LD の期待値は
+      標本全体の混合を使う。これは共変量と独立な MCAR のもとで厳密（MCAR の補正がすでに置いている仮定）。
+    - **M2**（Maydeu-Olivares & Joe, 2005）: $\bar\pi=N^{-1}\sum_i\pi_i$ は $\bar w$ で計算し、
+      $\Delta=\partial\bar\pi/\partial\eta$ は $\bar w(\eta)$ を通した自動微分なので係数の列も持ち、$q$ は係数も数える。
+      受験者は独立だが同一分布ではないので、共変量を与えたときの $\sqrt N(\hat p-\bar\pi)$ の共分散は
+      $\Gamma=N^{-1}\sum_i\Xi_{2,i}=\Xi_2(\bar w)-N^{-1}\sum_i(\pi_i-\bar\pi)(\pi_i-\bar\pi)^\top$
+      （`_m2._between_person_covariance`）。$\Xi_2(\bar w)$ のままでは共変量を確率変数として扱うことになり、M2 は保守的になる。
+      射影が $\Delta$ を取り除くので、$\sqrt N$ 一致推定量なら $M_2$ は漸近的に $\chi^2_{s-q}$ のまま。欠測があると、ある
+      項目に答えた受験者の期待周辺は誰が答えたかに依存し、$\Gamma$ の MCAR の補正（§16.23）では扱えないので、欠測のある
+      潜在回帰の推定では `m2()` はエラーを出す。
+    - **JSI**（Edwards, Houts & Cai, 2018）: 項目 $j$ を除いた再推定でも回帰を保つ。`jsi()` は `covariates=` を取り、
+      共変量つきでデータをコンパイルする。これまでどおり単一群のみ。
+    - **EAPsum**: 合計得点の表は 1 つにならない（人ごとに違う）ので、`score(method="EAPsum", covariates=)` は合計得点と
+      本人の事前分布を与えたときの事後分布、$\hat\theta_i=\sum_q\theta_qL(s_i\mid\theta_q)w_{iq}/\sum_qL(s_i\mid\theta_q)w_{iq}$
+      （`summed_score_eap_by_pattern`）を返す。mirt の `fscores(method = "EAPsum")` は共変量を無視して全員に残差の
+      $N(\mu,\sigma^2)$ を使う（VALIDATION.md の既知の違い）。
+    - **シミュレーション**: `simulate_responses(fit, covariates=, group=, key=)` は行ごとに 1 人
+      $\boldsymbol\theta_i=\boldsymbol\mu_g+B_g^\top\mathbf x_i+L_g\mathbf z_i$ を引く。鍵の分け方は共変量がないときと同じ
+      （$B=0$ なら共変量のないモデルと同じ値）。`Model` から作るときは `theta=` が必要。
+    - **エラーのまま残すもの:** `reliability()`（周辺信頼性は $\sigma^2I/(\sigma^2I+1)$ を 1 つの $N(\mu,\sigma^2)$ で積分する。
+      人ごとの事前分布では、残差分散でも混合の分散でも通常の意味にならない。mirt の `marginal_rxx()` は共変量を無視して残差の
+      $N(0,1)$ を使っているだけ）、`summed_score_table()`（人ごとに表が違う）、観測得点等化・`score_distribution()`・
+      `scale_table()`（母集団は共変量の標本になるが、これらの関数はそれを受け取らない。共変量なしの推定なら通常の母集団になる）、
+      `project()`（射影した項目パラメタは、目的の因子を与えたときの他の因子の条件付き分布で積分するが、それが人ごとに違うので
+      射影したパラメタが 1 組に決まらない）、`dif()`（回帰のない多母集団モデルを推定し直す）。
+    - **照合（V87）。** mirt の infit / outfit（`itemfit()`）、`personfit()`、`testinfo()` は各受験者の事前分布を使うので、
+      直接比べる。S-X2 と EAPsum は共変量を無視し（残差の $N(0,1)$ を使う）、`M2()` と `residuals(type = "LD")` は潜在回帰で
+      止まるので、S-X2（期待される表は R の Lord–Wingersky の再帰で、セルの併合は mirt 自身の `collapseCells()`）、EAPsum、
+      LD の $X^2$ / $G^2$、M2 は mirt の推定値から上の定義で R で計算し直す（M2 の $\Gamma$ は
+      $N^{-1}\sum_i(E_i[\mathbf m\mathbf m^\top]-\pi_i\pi_i^\top)$ を直接書いた、ここでの引き算とは独立な形。$\Delta$ は
+      `numDeriv`）。JSI の傾きは項目を除いた mirt の再推定、その SE は R の周辺尤度（mirt と一致）の `numDeriv::hessian`。
+      シミュレーションは厳密に確かめる（共変量のないモデルと同じ $\mathbf z$）。
+15. **次の段階。** 共変量つきの bifactor・two-tier と QMC の格子、コピュラ・項目デザイン・適応型 QMC・MH-RM との組み合わせ。
 
 ## 35. 等化得点の標準誤差、リンクの連鎖・逆リンク・同時リンキング（#180）
 

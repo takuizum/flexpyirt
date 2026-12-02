@@ -348,16 +348,19 @@ def _map_scores_multidim(prob: CompiledProblem, eta: Array) -> tuple[Array, Arra
         \qquad \mathrm{SE}_m = \big[(-\nabla^2 f(\hat{\boldsymbol\theta}))^{-1}\big]_{mm}^{1/2}.
 
     Starts from EAP. All-missing patterns return the prior mean and
-    :math:`\sqrt{\Sigma_{mm}}`. Testlets with a copula add their sub-pattern terms
-    :math:`\log P_c(u\mid\boldsymbol\theta)` to :math:`\log L` (DESIGN.md §40.6).
+    :math:`\sqrt{\Sigma_{mm}}`. Under a latent regression the prior mean is each pattern's
+    :math:`\boldsymbol\mu+B^\top\mathbf x_p` (DESIGN.md §34.12). Testlets with a copula add
+    their sub-pattern terms :math:`\log P_c(u\mid\boldsymbol\theta)` to :math:`\log L`
+    (DESIGN.md §40.6).
     """
     n_factors = int(prob.nodes.shape[1])
     theta0, _ = eap(prob, eta)  # (P, D)
     xi_list = _expand_items(prob, eta)
     lat = _expand_latent(prob, eta)
+    pattern_means = latent_means(prob, eta)  # (P, D)
 
-    def solve_one(y_p: Array, g_p: Array, t0: Array, p: Array) -> tuple[Array, Array]:
-        mu, cov = _mvn_mean_cov(lat[g_p], n_factors)
+    def solve_one(y_p: Array, g_p: Array, t0: Array, mu: Array, p: Array) -> tuple[Array, Array]:
+        _, cov = _mvn_mean_cov(lat[g_p], n_factors)
         prec = jnp.linalg.inv(cov)
 
         def objective(t: Array) -> Array:
@@ -375,7 +378,7 @@ def _map_scores_multidim(prob: CompiledProblem, eta: Array) -> tuple[Array, Arra
         se = jnp.where(neg_def, jnp.sqrt(jnp.diag(cov_hat)), jnp.nan)
         return theta_hat, se
 
-    return jax.vmap(solve_one)(prob.y, prob.group, theta0, _pattern_numbers(prob))
+    return jax.vmap(solve_one)(prob.y, prob.group, theta0, pattern_means, _pattern_numbers(prob))
 
 
 def map_scores(prob: CompiledProblem, eta: Array) -> tuple[Array, Array]:
