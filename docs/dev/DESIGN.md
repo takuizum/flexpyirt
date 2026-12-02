@@ -4633,9 +4633,10 @@ two groups.
    row `beta_<name>` (item `__latent__`, model `Normal`, free, start 0). Covariates are used as
    given: no centering, and no formula expansion (dummy and product columns are given
    explicitly).
-2. **Scope.** Unidimensional, `Normal` latent distribution, one or more groups (multiple groups
-   since stage 2, item 11; `Model._check_latent_regression`). Not yet: factors, EH / Davidian /
-   mixtures, `se="sandwich"` /
+2. **Scope.** `Normal` latent distribution, one or more groups (multiple groups since stage 2,
+   item 11), one factor or 2–3 confirmatory factors on a product grid (stage 3, item 12;
+   `Model._check_latent_regression`). Not yet: bifactor / two-tier / exploratory models, QMC
+   grids, EH / Davidian / mixtures, `se="sandwich"` /
    `"crossprod"`, and every statistic that needs one population distribution or recompiles the
    data without covariates (item and person fit, M2, local dependence, JSI, DIF, information and
    reliability, summed-score tables and `EAPsum`, IRT equating, simulation, projection). Those
@@ -4737,9 +4738,42 @@ two groups.
     analytic gradient, nlminb, then Newton steps), which itself equals mirt's log-likelihood
     within $2\times10^{-12}$ at mirt's estimates and at perturbed values of the dummy model. SEs
     are checked against a central-difference Hessian as in V62 (item 9).
-12. **Next.** Factors ($\boldsymbol\theta_i\sim N(\boldsymbol\mu_g+B^\top\mathbf x_i,\Sigma_g)$),
-    the sandwich SE with sampling weights and clusters for survey data, and the downstream
-    statistics that still raise (item 2).
+12. **Factors (stage 3).** With 2 or 3 confirmatory factors,
+    $\boldsymbol\theta_i\sim N(\boldsymbol\mu_g+B_g^\top\mathbf x_i,\ \Sigma_g)$ with
+    $B_g\in\mathbb R^{C\times D}$. The `mean_m` rows are the intercepts, `var_m` and `cor_ij` the
+    residual covariance $\Sigma_g$ (their defaults unchanged: means 0, variances 1, correlations
+    free with `correlated=True`), and each covariate adds one row `beta_<name>_<m>` per factor
+    (free, start 0), factor by factor, so the group's latent vector is
+    `(mean_1..D, var_1..D, cor_ij..., beta_<c>_1..., beta_<c>_D...)` and its last $DC$ entries
+    reshaped to $(D, C)$ are $B^\top$. The names keep the factor index last, like `mean_m`.
+    Leaving a covariate out of one factor's regression (mirt's `formula = list(F1 = ~ x1, F2 =
+    ~ x1 + x2)`) is a table edit: fix `beta_<name>_<m>` at 0. Sharing across groups is per row
+    (item 11). **Core.** `latent_means` returns the `(P, D)` prior means
+    $\boldsymbol\mu_{g(p)}+B_{g(p)}^\top\mathbf x_p$, and `_regression_log_weights` evaluates the
+    grid-normalized $\log\phi_D(\boldsymbol\theta_q;\cdot,\Sigma_{g(p)})$ per pattern with
+    `mvn_log_weights` (its positive-definiteness guard included). **M-step (decision).** The
+    masked Newton of item 5 over all free latent slots, not the closed form
+    $\hat B=(X^\top W X)^{-1}X^\top W\bar{\boldsymbol\theta}$,
+    $\hat\Sigma=\frac1N\sum_i(\operatorname{E}[\boldsymbol\theta_i\boldsymbol\theta_i^\top]
+    -\ldots)$: the closed form maximizes the continuous-normal version of the latent part of $Q$, not
+    the grid-normalized one the log-likelihood uses, so it would converge to a slightly different
+    point (by the grid's discretization error) and could not keep fixed variances or bounds on
+    correlations. The Newton objective is exact, keeps EM monotone, and handles shared and fixed
+    coefficients. **Identification.** `check_regression_identified` checks the rank factor by
+    factor (the free `mean_m` and `beta_<name>_<m>` columns). The residual covariance is
+    identified by the item side exactly as without covariates. **Scoring.** EAP and PV use the
+    per-pattern weights; MAP uses $N(\boldsymbol\mu+B^\top\mathbf x_p,\Sigma)$ as the continuous
+    prior (`_map_scores_multidim`). **Not supported:** `Quadrature.qmc()` (its nodes are moved to a
+    fitted proposal, which a per-person prior does not have; `fit()` raises) and
+    `adaptive_qmc()`, bifactor / two-tier (dimension reduction assumes one prior per group) and
+    exploratory models. **JSON.** No change: the coefficient rows are in the saved table and the
+    model key `latent_regression` already holds the names. **Validation (V85).** mirt
+    `mirt(..., covdata =, formula = list(F1 = ~ x1 + x2, F2 = ~ x1 + x2))` on a 2-factor 2PL
+    with a free factor correlation; estimates, log-likelihood, EAP / MAP, and the SEs against a
+    central-difference Hessian of the log-likelihood (which matches mirt's at perturbed points),
+    as in V62.
+13. **Next.** The sandwich SE with sampling weights and clusters for survey data, and the
+    downstream statistics that still raise (item 2).
 
 ## 35. Standard errors of equated scores, chain, inverse and simultaneous links (#180)
 

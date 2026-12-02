@@ -3525,8 +3525,9 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
    どちらも既定のまま（0 と 1 に固定。全項目が Rasch / PCM なら分散は自由）。mirt も切片を 0、`COV_11` を 1 に
    固定するので同じ。共変量ごとにパラメタ表に `beta_<名前>` の行（項目 `__latent__`、モデル `Normal`、自由、
    初期値 0）を足す。共変量は与えられたまま使う。中心化はせず、式の展開もしない（ダミー変数や積の列は利用者が作る）。
-2. **範囲。** 1 次元・`Normal` の潜在分布で、群は 1 つでも複数でもよい（多母集団は第 2 段階から。項目 11。
-   `Model._check_latent_regression`）。まだ扱わないのは、多次元、EH・Davidian・混合、
+2. **範囲。** `Normal` の潜在分布で、群は 1 つでも複数でもよい（多母集団は第 2 段階から。項目 11）。因子は 1 つか、
+   直積格子の上の確認的な 2〜3 因子（第 3 段階。項目 12。`Model._check_latent_regression`）。まだ扱わないのは、
+   bifactor・two-tier・探索的モデル、QMC の格子、EH・Davidian・混合、
    `se="sandwich"` / `"crossprod"`、そして母集団の分布を 1 つ必要とする統計量や、共変量なしでデータをコンパイルし直す
    統計量すべて（項目適合度・受験者適合度、M2、局所依存、JSI、DIF、情報量・信頼性、合計得点の表と `EAPsum`、
    IRT 等化、シミュレーション、射影）。これらは `SpecificationError` を出す。`FitResult` のメソッドは
@@ -3602,8 +3603,30 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
     mirt と比べる。焦点群の分散が自由なモデルは単一群では表せないので、R で書いた周辺対数尤度（解析的な勾配、nlminb の
     あと Newton 法）の最大点を参照にする。この R の関数は、ダミーのモデルについて mirt の推定値とずらした点で mirt の
     対数尤度と $2\times10^{-12}$ 以内で一致する。SE は V62 と同じく中心差分の Hessian で確かめる（項目 9）。
-12. **次の段階。** 多次元（$\boldsymbol\theta_i\sim N(\boldsymbol\mu_g+B^\top\mathbf x_i,\Sigma_g)$）、調査データ向けの
-    標本ウェイトとクラスタつきのサンドイッチ SE、まだエラーになる下流の統計量（項目 2）。
+12. **多次元（第 3 段階）。** 確認的な 2〜3 因子では
+    $\boldsymbol\theta_i\sim N(\boldsymbol\mu_g+B_g^\top\mathbf x_i,\ \Sigma_g)$、$B_g\in\mathbb R^{C\times D}$。
+    `mean_m` の行が切片、`var_m` と `cor_ij` が残差の共分散 $\Sigma_g$（既定は変わらない。平均 0、分散 1、
+    `correlated=True` なら相関は自由）。共変量ごとに因子ごとの行 `beta_<name>_<m>`（自由、初期値 0）を因子の順に足す。
+    群の潜在ベクトルは `(mean_1..D, var_1..D, cor_ij..., beta_<c>_1..., beta_<c>_D...)` で、最後の $DC$ 個を
+    $(D, C)$ に並べ直すと $B^\top$ になる。名前の最後に因子番号を置くのは `mean_m` に合わせた。ある因子の回帰から
+    共変量を外す（mirt の `formula = list(F1 = ~ x1, F2 = ~ x1 + x2)`）には、表で `beta_<name>_<m>` を 0 に固定する。
+    群間の共有は行ごと（項目 11）。**コア。** `latent_means` は `(P, D)` の事前平均
+    $\boldsymbol\mu_{g(p)}+B_{g(p)}^\top\mathbf x_p$ を返し、`_regression_log_weights` はパターンごとに格子で正規化した
+    $\log\phi_D(\boldsymbol\theta_q;\cdot,\Sigma_{g(p)})$ を `mvn_log_weights`（正定値の検査を含む）で計算する。
+    **M ステップ（決定）。** 閉じた形 $\hat B=(X^\top W X)^{-1}X^\top W\bar{\boldsymbol\theta}$ と事後モーメントによる
+    $\hat\Sigma$ ではなく、項目 5 のマスクつき Newton 法を自由な潜在パラメタすべてに使う。閉じた形は $Q$ の潜在部分の
+    連続な正規版を最大化するので、対数尤度が使う格子正規化版とは格子の離散化誤差の分だけずれた点に収束し、固定した分散や
+    相関の範囲も守れない。Newton 法の目的関数は正確で、EM の単調性を保ち、共有・固定した係数も扱える。
+    **識別。** `check_regression_identified` は因子ごとに（自由な `mean_m` と `beta_<name>_<m>` の列で）階数を調べる。
+    残差の共分散は、共変量がないときと同じく項目の側で識別される。**採点。** EAP と PV はパターンごとの重みを使い、
+    MAP は $N(\boldsymbol\mu+B^\top\mathbf x_p,\Sigma)$ を連続な事前分布に使う（`_map_scores_multidim`）。
+    **扱わないもの：** `Quadrature.qmc()`（節点を推定した提案分布に動かすが、人ごとの事前分布にはそれがない。`fit()` が
+    エラーを出す）と `adaptive_qmc()`、bifactor・two-tier（次元の縮約は群ごとに事前分布が 1 つだと仮定する）、
+    探索的モデル。**JSON。** 変更なし（係数の行は保存される表にあり、モデルのキー `latent_regression` が名前を持つ）。
+    **照合（V85）。** 因子相関を自由にした 2 因子 2PL で、mirt `mirt(..., covdata =, formula = list(F1 = ~ x1 + x2,
+    F2 = ~ x1 + x2))` と推定値、対数尤度、EAP・MAP を照合し、SE は V62 と同じく対数尤度（ずらした点で mirt と一致する）の
+    中心差分 Hessian と照合する。
+13. **次の段階。** 調査データ向けの標本ウェイトとクラスタつきのサンドイッチ SE、まだエラーになる下流の統計量（項目 2）。
 
 ## 35. 等化得点の標準誤差、リンクの連鎖・逆リンク・同時リンキング（#180）
 

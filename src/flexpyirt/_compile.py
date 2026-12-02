@@ -313,7 +313,12 @@ def check_covariates_vary(x: np.ndarray, names: Sequence[str]) -> None:
 
 
 def check_regression_identified(
-    table: pd.DataFrame, x: np.ndarray, group: np.ndarray, group_names: Sequence[str]
+    table: pd.DataFrame,
+    x: np.ndarray,
+    group: np.ndarray,
+    group_names: Sequence[str],
+    covariate_names: Sequence[str],
+    n_factors: int = 1,
 ) -> None:
     r"""Raise when the free intercepts and coefficients of a latent regression are collinear.
 
@@ -322,36 +327,41 @@ def check_regression_identified(
     persons' prior means: the indicator of its groups, or the covariate within its groups. The
     parameters are identified only if these columns have full rank (DESIGN.md §34.11); for
     example a covariate that is constant within every group duplicates the free group means.
+
+    With several factors the check is made factor by factor (the ``mean_m`` and
+    ``beta_<name>_<m>`` rows of factor ``m``; §34.12): a slot shared by two factors would make
+    the stacked design block-diagonal per factor, so the per-factor ranks are what matters.
     """
-    lat = table[(table["item"] == LATENT_ITEM) & table["free"]]
-    is_beta = lat["param"].astype(str).str.startswith("beta_").to_numpy()
-    lat = lat[(lat["param"] == "mean").to_numpy() | is_beta]
-    if lat.empty:
-        return
-    fids = sorted(set(lat["free_id"].astype(int).tolist()))
-    col_of = {fid: k for k, fid in enumerate(fids)}
+    lat_all = table[(table["item"] == LATENT_ITEM) & table["free"]]
     names = [str(g) for g in group_names]
-    beta_cols = {f"beta_{c}": k for k, c in enumerate(_regression_names(table))}
-    design = np.zeros((x.shape[0], len(fids)))
-    for g_name, param, fid in zip(lat["group"], lat["param"], lat["free_id"], strict=True):
-        in_group = group == names.index(str(g_name))
-        values = 1.0 if param == "mean" else x[:, beta_cols[str(param)]]
-        design[:, col_of[int(fid)]] += np.where(in_group, values, 0.0)
-    rank = int(np.linalg.matrix_rank(design))
-    if rank < len(fids):
-        labels = sorted({f"{g}.{p}" for g, p in zip(lat["group"], lat["param"], strict=True)})
-        raise IdentificationError(
-            f"The free latent-regression intercepts and coefficients {labels} are not identified: "
-            f"their design has rank {rank} < {len(fids)} (for example a covariate that is "
-            "constant within every group duplicates free group means; DESIGN.md §34.11)."
-        )
-
-
-def _regression_names(table: pd.DataFrame) -> list[str]:
-    """Covariate names in the order of the first group's ``beta_<name>`` rows."""
-    lat = table[table["item"] == LATENT_ITEM]
-    first = lat[lat["group"] == lat["group"].iloc[0]]
-    return [str(p)[5:] for p in first["param"] if str(p).startswith("beta_")]
+    for factor in range(1, n_factors + 1):
+        roles: dict[str, int | None] = {}
+        if n_factors == 1:
+            roles["mean"] = None
+            roles.update({f"beta_{c}": k for k, c in enumerate(covariate_names)})
+        else:
+            roles[f"mean_{factor}"] = None
+            roles.update({f"beta_{c}_{factor}": k for k, c in enumerate(covariate_names)})
+        lat = lat_all[lat_all["param"].astype(str).isin(roles).to_numpy()]
+        if lat.empty:
+            continue
+        fids = sorted(set(lat["free_id"].astype(int).tolist()))
+        col_of = {fid: k for k, fid in enumerate(fids)}
+        design = np.zeros((x.shape[0], len(fids)))
+        for g_name, param, fid in zip(lat["group"], lat["param"], lat["free_id"], strict=True):
+            in_group = group == names.index(str(g_name))
+            column = roles[str(param)]
+            values = 1.0 if column is None else x[:, column]
+            design[:, col_of[int(fid)]] += np.where(in_group, values, 0.0)
+        rank = int(np.linalg.matrix_rank(design))
+        if rank < len(fids):
+            labels = sorted({f"{g}.{p}" for g, p in zip(lat["group"], lat["param"], strict=True)})
+            raise IdentificationError(
+                f"The free latent-regression intercepts and coefficients {labels} are not "
+                f"identified: their design has rank {rank} < {len(fids)} (for example a "
+                "covariate that is constant within every group duplicates free group means; "
+                "DESIGN.md §34.11)."
+            )
 
 
 def coerce_clusters(cluster: Any, n: int) -> tuple[np.ndarray, int] | None:
@@ -1028,6 +1038,11 @@ def build_table(model: Model, y: np.ndarray) -> pd.DataFrame:
                     for i in range(1, n_factors + 1)
                     for j in range(i + 1, n_factors + 1)
                     if not model.is_reduced or j <= model.n_primary
+                ),
+                # Latent-regression coefficients of each factor start at 0 (DESIGN.md §34.12).
+                *(
+                    (beta, 0.0, True, -np.inf, np.inf)
+                    for beta in model.regression_parameter_names()
                 ),
             ]
             lat_model = "MVN"
@@ -1906,7 +1921,9 @@ def prepare(
     default = build_table(model, y)
     final = validate_table(default if table is None else table, default, model, y, codes)
     if x is not None:
-        check_regression_identified(final, x, codes, names)
+        check_regression_identified(
+            final, x, codes, names, model.latent_regression, model.n_factors
+        )
     return Prepared(
         y=y,
         group=codes,

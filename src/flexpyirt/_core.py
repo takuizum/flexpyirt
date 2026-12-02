@@ -721,34 +721,58 @@ def _latent_log_weights(prob: CompiledProblem, eta: Array) -> Array:
     )
 
 
-def latent_means(prob: CompiledProblem, eta: Array) -> Array:
-    r"""``(P,)`` prior mean of each pattern's latent trait (one factor).
+def _n_factors(prob: CompiledProblem) -> int:
+    """Return the static number of factors of the grid (1 for ``(Q,)`` nodes)."""
+    return 1 if prob.nodes.ndim == 1 else int(prob.nodes.shape[1])
 
-    :math:`\mu_{g(p)}+\mathbf x_p^\top\boldsymbol\beta_{g(p)}` with a latent regression
-    (DESIGN.md §34), else the group mean :math:`\mu_{g(p)}`.
+
+def latent_means(prob: CompiledProblem, eta: Array) -> Array:
+    r"""Prior mean of each pattern's latent trait: ``(P,)`` for one factor, ``(P, D)`` otherwise.
+
+    :math:`\boldsymbol\mu_{g(p)}+B_{g(p)}^\top\mathbf x_p` with a latent regression
+    (DESIGN.md §34, §34.12), else the group mean :math:`\boldsymbol\mu_{g(p)}`. The group's
+    latent vector is ``(mean_1..D, var_1..D, cor_ij..., beta)`` with the ``D * C`` coefficients
+    factor by factor, so ``beta.reshape(D, C)`` is :math:`B^\top`.
     """
     lat = _expand(eta, prob.latent.fixed_values, prob.latent.free_index)[prob.group]
+    n_factors = _n_factors(prob)
+    if n_factors == 1:
+        if prob.covariates is None:
+            out: Array = lat[:, 0]
+            return out
+        return lat[:, 0] + jnp.sum(prob.covariates * lat[:, 2:], axis=1)
+    means = lat[:, :n_factors]
     if prob.covariates is None:
-        out: Array = lat[:, 0]
-        return out
-    return lat[:, 0] + jnp.sum(prob.covariates * lat[:, 2:], axis=1)
+        return means
+    n_cov = prob.latent.n_covariates
+    beta_t = lat[:, -n_factors * n_cov :].reshape(-1, n_factors, n_cov)  # (P, D, C)
+    return means + jnp.einsum("pdc,pc->pd", beta_t, prob.covariates)
 
 
 def _regression_log_weights(prob: CompiledProblem, eta: Array) -> Array:
     r"""``(P, Q)`` normalized log prior weights of each pattern under a latent regression (§34).
 
     .. math::
-        \log w_{pq}=\log\mathrm{softmax}_q\big(b_q+\log\phi(\theta_q;\,
-        \mu+\mathbf x_p^\top\boldsymbol\beta,\ \sigma^2)\big)
+        \log w_{pq}=\log\mathrm{softmax}_q\big(b_q+\log\phi_D(\boldsymbol\theta_q;\,
+        \boldsymbol\mu+B^\top\mathbf x_p,\ \Sigma)\big)
 
-    the per-pattern analogue of :func:`_normal_logw` (Mislevy, 1985). Each pattern's prior is
-    normalized on the grid, as each group's is without covariates.
+    the per-pattern analogue of :func:`_normal_logw` (Mislevy, 1985), with :math:`D=1`
+    :math:`\phi(\theta_q;\mu+\mathbf x_p^\top\boldsymbol\beta,\sigma^2)`. Each pattern's
+    prior is normalized on the grid, as each group's is without covariates.
     """
     lat = _expand(eta, prob.latent.fixed_values, prob.latent.free_index)[prob.group]
     means = latent_means(prob, eta)
-    out: Array = jax.vmap(
-        lambda m, v: _normal_logw(prob.nodes, prob.node_log_base, jnp.stack([m, v]))
-    )(means, lat[:, 1])
+    n_factors = _n_factors(prob)
+    if n_factors == 1:
+        out: Array = jax.vmap(
+            lambda m, v: _normal_logw(prob.nodes, prob.node_log_base, jnp.stack([m, v]))
+        )(means, lat[:, 1])
+        return out
+    n_normal = n_factors * (n_factors + 3) // 2  # means, variances and correlations
+    cov_params = lat[:, n_factors:n_normal]
+    out = jax.vmap(
+        lambda m, c: _normal_logw(prob.nodes, prob.node_log_base, jnp.concatenate([m, c]))
+    )(means, cov_params)
     return out
 
 

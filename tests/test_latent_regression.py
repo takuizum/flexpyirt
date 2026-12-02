@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from functools import cache
 from pathlib import Path
+from typing import Any
 
 import jax
 import jax.numpy as jnp
@@ -201,10 +202,10 @@ def test_json_round_trip(tmp_path: Path) -> None:
         ),
         (lambda m: m.with_latent(EmpiricalHistogram()).with_latent_regression(["x1"]), "Normal"),
         (
-            lambda m: m.with_factors({"f": ITEMS[:4], "g": ITEMS[4:]}).with_latent_regression(
-                ["x1"]
-            ),
-            "unidimensional",
+            lambda m: m.with_bifactor(
+                specific={"s1": ITEMS[:4], "s2": ITEMS[4:]}
+            ).with_latent_regression(["x1"]),
+            "2 or 3 factors",
         ),
         (lambda m: m.with_latent_regression(["x1", "x1"]), "Duplicated"),
         (lambda m: m.with_latent_regression([]), "at least one"),
@@ -359,3 +360,162 @@ def test_groups_identification_and_family_errors() -> None:
         covariates=within,
     )
     assert prep.covariates is not None
+
+
+# --- Several factors (DESIGN.md §34.12) -------------------------------------------------------
+
+QUAD_2D = Quadrature.equispaced(15, bounds=(-5, 5))
+FACTORS = {"F1": ITEMS[:4], "F2": ITEMS[4:]}
+
+
+@cache
+def _data_2d() -> tuple[pd.DataFrame, pd.DataFrame]:
+    rng = np.random.default_rng(1792)
+    n = 500
+    x = np.column_stack([rng.normal(size=n), rng.binomial(1, 0.5, n).astype(float)])
+    beta = np.array([[0.5, -0.4], [0.3, 0.6]])  # (C, D)
+    chol = np.linalg.cholesky(np.array([[1.0, 0.4], [0.4, 1.0]]))
+    theta = x @ beta + rng.normal(size=(n, 2)) @ chol.T
+    a = np.zeros((len(ITEMS), 2))
+    a[:4, 0], a[4:, 1] = 1.4, 1.2
+    d = rng.normal(size=len(ITEMS))
+    prob = 1 / (1 + np.exp(-(theta @ a.T + d)))
+    y = (rng.random(prob.shape) < prob).astype(float)
+    return pd.DataFrame(y, columns=ITEMS), pd.DataFrame(x, columns=["x1", "x2"])
+
+
+def _spec_2d() -> Model:
+    return (
+        Model.uniform(TwoPL(), items=ITEMS)
+        .with_factors(FACTORS, correlated=True)
+        .with_latent_regression(["x1", "x2"])
+    )
+
+
+@cache
+def _fit_2d() -> FitResult:
+    y, cov = _data_2d()
+    return fit(_spec_2d(), y, covariates=cov, quadrature=QUAD_2D, method=BAEM(tol=1e-8), se=None)
+
+
+def _problem_2d() -> tuple[Any, pd.DataFrame]:
+    y, cov = _data_2d()
+    prep = prepare(_spec_2d(), y, group=None, item_names=None, table=None, covariates=cov)
+    comp = compile_problem(
+        _spec_2d(), prep.y, prep.group, prep.table, QUAD_2D, covariates=prep.covariates
+    )
+    return comp.problem, prep.table
+
+
+def test_factors_parameter_table() -> None:
+    _, table = _problem_2d()
+    lat = table[table["item"] == "__latent__"]
+    assert lat["param"].tolist() == [
+        "mean_1", "mean_2", "var_1", "var_2", "cor_12",
+        "beta_x1_1", "beta_x2_1", "beta_x1_2", "beta_x2_2",
+    ]  # fmt: skip
+    assert lat["free"].tolist() == [False] * 4 + [True] * 5
+
+
+@pytest.mark.slow
+def test_factors_weights_are_each_patterns_bivariate_normal() -> None:
+    prob, _ = _problem_2d()
+    res = _fit_2d()
+    eta = jnp.asarray(res._eta)
+    logw = np.asarray(_regression_log_weights(prob, eta))
+    lat = res.latent.iloc[0]
+    b_t = np.array([[lat["beta_x1_1"], lat["beta_x2_1"]], [lat["beta_x1_2"], lat["beta_x2_2"]]])
+    rho = lat["cor_12"]
+    prec = np.linalg.inv(np.array([[1.0, rho], [rho, 1.0]]))
+    nodes = np.asarray(prob.nodes)
+    x = np.asarray(prob.covariates)
+    for p in (0, 7, 31):
+        dev = nodes - b_t @ x[p]
+        dens = np.exp(-0.5 * np.einsum("qd,de,qe->q", dev, prec, dev))
+        np.testing.assert_allclose(np.exp(logw[p]), dens / dens.sum(), rtol=1e-10, atol=1e-15)
+
+
+@pytest.mark.slow
+def test_factors_recover_coefficients_and_em_is_monotone() -> None:
+    res = _fit_2d()
+    assert res.converged
+    assert np.all(np.diff(res.history["loglik"].to_numpy()) > -1e-8)
+    lat = res.latent.iloc[0]
+    truth = {"beta_x1_1": 0.5, "beta_x2_1": 0.3, "beta_x1_2": -0.4, "beta_x2_2": 0.6}
+    for name, value in truth.items():
+        assert lat[name] == pytest.approx(value, abs=0.25)
+
+
+@pytest.mark.slow
+def test_factors_zero_coefficients_give_the_model_without_covariates() -> None:
+    prob, _ = _problem_2d()
+    y, _ = _data_2d()
+    plain = Model.uniform(TwoPL(), items=ITEMS).with_factors(FACTORS, correlated=True)
+    prep0 = prepare(plain, y, group=None, item_names=None, table=None)
+    prob0 = compile_problem(plain, prep0.y, prep0.group, prep0.table, QUAD_2D).problem
+    eta = np.asarray(_fit_2d()._eta).copy()
+    eta[-4:] = 0.0
+    ll = float(marginal_loglik(prob, jnp.asarray(eta)))
+    ll0 = float(marginal_loglik(prob0, jnp.asarray(eta[:-4])))
+    assert ll == pytest.approx(ll0, rel=1e-12, abs=1e-9)
+
+
+@pytest.mark.slow
+def test_factors_oakes_equals_hessian() -> None:
+    prob, _ = _problem_2d()
+    eta = jnp.asarray(_fit_2d()._eta)
+    oakes = np.asarray(information_oakes(prob, eta))
+    hess = np.asarray(information_hessian(prob, eta))
+    np.testing.assert_allclose(oakes, hess, rtol=1e-6, atol=1e-6)
+
+
+@pytest.mark.slow
+def test_factors_scores_use_each_persons_prior() -> None:
+    y, cov = _data_2d()
+    res = _fit_2d()
+    eap = res.score(y, covariates=cov)
+    map_ = res.score(y, covariates=cov, method="MAP")
+    assert (
+        np.max(
+            np.abs(
+                map_[["theta_F1", "theta_F2"]].to_numpy() - eap[["theta_F1", "theta_F2"]].to_numpy()
+            )
+        )
+        < 0.3
+    )
+    lat = res.latent.iloc[0]
+    shifted = res.score(y, covariates=cov.assign(x1=cov["x1"] + 1.0))
+    # Moving x1 by 1 moves each factor's EAP in the direction of its coefficient.
+    assert lat["beta_x1_1"] > 0 and (shifted["theta_F1"] > eap["theta_F1"]).all()
+    assert lat["beta_x1_2"] < 0 and (shifted["theta_F2"] < eap["theta_F2"]).all()
+    pv = res.score(y, covariates=cov, method="PV", key=jax.random.key(1), n_draws=10)
+    assert pv.shape[0] == len(y)
+
+
+@pytest.mark.slow
+def test_factors_coefficient_left_out_by_the_table() -> None:
+    y, cov = _data_2d()
+    _, table = _problem_2d()
+    table = table.copy()
+    row = (table["item"] == "__latent__") & (table["param"] == "beta_x2_1")
+    table.loc[row, ["free", "value", "free_id"]] = [False, 0.0, -1]
+    res = fit(_spec_2d(), y, covariates=cov, table=table, quadrature=QUAD_2D, se=None)
+    lat = res.latent.iloc[0]
+    assert lat["beta_x2_1"] == 0.0 and lat["beta_x2_2"] != 0.0
+
+
+def test_factors_identification_and_unsupported() -> None:
+    y, cov = _data_2d()
+    group = np.where(np.arange(len(y)) % 2 == 0, "A", "B")
+    spec = (
+        Model.uniform(TwoPL(), items=ITEMS)
+        .with_factors(FACTORS, correlated=True)
+        .with_groups(A=Normal.standard(), B=Normal.free())
+        .equal_across_groups(items=None)
+        .with_latent_regression(["x1"])
+    )
+    within = cov.assign(x1=(group == "B").astype(float))
+    with pytest.raises(IdentificationError, match="not identified"):
+        prepare(spec, y, group=group, item_names=None, table=None, covariates=within)
+    with pytest.raises(SpecificationError, match="product quadrature"):
+        fit(_spec_2d(), y, covariates=cov, quadrature=Quadrature.qmc(256))

@@ -248,6 +248,11 @@ def fit(
             f"se={se!r} is not available for latent-regression models yet; use se='oakes' or "
             "se='hessian' (DESIGN.md §34)."
         )
+    if spec.has_latent_regression and quadrature is not None and quadrature.kind == "qmc":
+        raise SpecificationError(
+            "Latent regression needs a product quadrature grid; Quadrature.qmc() is not "
+            "supported with it (DESIGN.md §34.12)."
+        )
     _check_starts(n_starts, start_scale, key)
     if spec.has_item_design and (
         se in ("sandwich", "crossprod")
