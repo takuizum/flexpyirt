@@ -263,7 +263,7 @@ def test_json_round_trip_and_old_schema(tmp_path: pytest.TempPathFactory) -> Non
     raw = json.loads(path.read_text())
     assert raw["schema_version"] == SCHEMA_VERSION
     assert raw["method"]["m_step_scale"] == "unconstrained"
-    assert FitResult.from_json(path)._method.m_step_scale == "unconstrained"
+    assert FitResult.from_json(path)._baem.m_step_scale == "unconstrained"
     # A version-7 file has no m_step_scale key and reads as the natural scale.
     raw["schema_version"] = 7
     del raw["method"]["m_step_scale"]
@@ -278,4 +278,4 @@ def test_json_round_trip_and_old_schema(tmp_path: pytest.TempPathFactory) -> Non
     old.write_text(json.dumps(raw))
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        assert FitResult.from_json(old)._method.m_step_scale == "natural"
+        assert FitResult.from_json(old)._baem.m_step_scale == "natural"

@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 from functools import cache
 from pathlib import Path
+from typing import Any
 
 import jax
 import jax.numpy as jnp
@@ -250,7 +251,7 @@ def test_six_independent_clusters_reproduce_separate_fits() -> None:
             if item == "__latent__":
                 continue
             name = "d" if row["param"] == "d" else f"a{m + 1}"
-            got = params.loc[(item, name)]
+            got = params.loc[[(str(item), name)]].iloc[0]
             z.append((float(got["estimate"]) - float(row["estimate"])) / float(row["se"]))
             ratio.append(float(got["se"]) / float(row["se"]))
     z_arr, ratio_arr = np.abs(np.array(z)), np.array(ratio)
@@ -278,7 +279,7 @@ def _align(reference: np.ndarray, loadings: np.ndarray) -> np.ndarray:
     return aligned * np.sign(np.sum(aligned * reference, axis=0))
 
 
-def _reference_data(ref: dict) -> pd.DataFrame:
+def _reference_data(ref: dict[str, Any]) -> pd.DataFrame:
     data = pd.DataFrame(np.asarray(ref["patterns"], dtype=float), columns=ref["items"])
     return data.loc[data.index.repeat(np.asarray(ref["counts"], dtype=int))].reset_index(drop=True)
 
@@ -307,8 +308,9 @@ def test_six_factor_exploratory_against_mirt_mhrm() -> None:
 
 
 @cache
-def _v74() -> dict:
-    return json.loads((REFERENCE / "v74_mhrm.json").read_text())
+def _v74() -> dict[str, Any]:
+    data: dict[str, Any] = json.loads((REFERENCE / "v74_mhrm.json").read_text())
+    return data
 
 
 def _v74_model(items: list[str]) -> Model:

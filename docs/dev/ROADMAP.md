@@ -303,7 +303,7 @@ Each item is checked when its comparison passes the nightly CI.
   standard errors from the sampler at the estimate; the result's log-likelihood, scores and other
   methods on a deterministic quadrature (product grid, QMC, or adaptive QMC for $D\ge6$). V74
   (agreement with BA-EM for $D=2$, exact factorization for $D=6$, mirt MH-RM on the six-factor
-  exploratory 2PL of V73c and a three-factor confirmatory GRM).
+  exploratory 2PL of V78c and a three-factor confirmatory GRM).
 
 ## Ongoing
 - [ ] Validate against the latest R mirt on GitHub, with a scheduled reference check (#74).
