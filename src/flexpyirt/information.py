@@ -255,6 +255,12 @@ def item_information(
     1991). mirt's ``iteminfo(..., degrees = )`` is ``direction = cos(degrees)`` when the angles
     satisfy :math:`\sum_m\cos^2\alpha_m=1` (mirt does not normalize the direction).
 
+    For an item inside a testlet with a copula (:meth:`Model.with_copula`) it is the
+    information of the item's response taken alone: the copula leaves the margin
+    :math:`P_{jk}(\theta)` unchanged (Braeken, Tuerlinckx & De Boeck, 2007). The items of a
+    testlet are not independent given :math:`\theta`, so their informations do not add up and
+    the sum of the columns is not :func:`test_information` (DESIGN.md §40.6).
+
     Parameters
     ----------
     res : FitResult
@@ -287,7 +293,6 @@ def item_information(
     """
     check_x64()
     _require_fit(res, "item_information()")
-    res._model.require_no_copulas("item_information()")
     group_index = _resolve_group(res, group, "item_information()")
     values, index = _coerce_theta_points(res, theta)
     direction_u = _coerce_direction(res, direction, "item_information()")
@@ -385,6 +390,10 @@ def information_matrix(
     (Reckase, 2009, ch. 5), by automatic differentiation of the category log-probabilities.
     It is mirt's ``iteminfo(..., multidim_matrix = TRUE)``, summed over items for the test.
 
+    With testlet copulas (:meth:`Model.with_copula`) the test matrix replaces the items of each
+    testlet by the information of its joint response, as :func:`test_information` does, and an
+    item's matrix is the information of its response taken alone (DESIGN.md §40.6).
+
     Parameters
     ----------
     res : FitResult
@@ -411,7 +420,6 @@ def information_matrix(
     """
     check_x64()
     _require_fit(res, "information_matrix()")
-    res._model.require_no_copulas("information_matrix()")
     group_index = _resolve_group(res, group, "information_matrix()")
     values, _ = _coerce_theta_points(res, theta)
     names = list(res._model.item_names)
@@ -419,6 +427,11 @@ def information_matrix(
         raise SpecificationError(f"Unknown item={item!r}; available items: {names}.")
     matrices, _ = _matrices(res, values, group_index)
     if item is None:
+        if res._model.has_copulas:
+            # Copula models are unidimensional: the (1, 1) matrix is the test information.
+            return _with_testlets(res, values[:, 0], group_index, matrices[:, :, 0, 0])[
+                :, None, None
+            ]
         return matrices.sum(axis=1)
     return matrices[:, names.index(item)].copy()
 

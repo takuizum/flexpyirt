@@ -3976,7 +3976,7 @@ res.copulas  # DataFrame: testlet, copula, delta, delta_se, kendall_tau, kendall
 - **検定。** 独立（`with_copula` なし）との尤度比検定は、$\delta$ が境界にあるので帰無分布が $\chi^2_1$ ではない
   （1 テストレットなら $\tfrac12\chi^2_0+\tfrac12\chi^2_1$）。`compare_fits()` は、隣り合うモデルでテストレットの数が違うときに警告を出す（Self & Liang, 1987）。
 
-### 40.6 A で使えない下流の機能
+### 40.6 A の下流の機能
 
 テストレットは、$\theta$ を与えて他の項目や他のテストレットと独立な 1 つの擬似項目として扱う。対応済みの機能:
 
@@ -3991,7 +3991,8 @@ res.copulas  # DataFrame: testlet, copula, delta, delta_se, kendall_tau, kendall
   その項目の情報量になる。テストレットの項目の情報量は足し合わない（一般に $I_c\ne\sum_{j\in c}I_j$）ので、
   `item_information()` の列の和は `test_information()` にならない（局所独立のときだけ一致する）。
   `information_matrix(item=j)` は同じ値の $1\times1$ 行列。`item` を省いた `information_matrix()` はテストレットを
-  入れたテスト情報量（`test_information()` の行列）。
+  入れたテスト情報量（`test_information()` の行列）。`BoundaryMixture` では、テストレットの項目の累積確率の 2 つが
+  等しくなる $\theta$（$\min$ / $\max$ の折れ目。左右の微分が違う）で $I_c$ が定義されない。自動微分はそこで劣勾配の 1 つを返す。
 - **合計得点。** Lord–Wingersky の再帰は、テストレットをその合計得点の分布
   $P(\sum_{j\in c}Y_j=s\mid\theta)$ を持つ擬似項目に置き換えて走らせる（`summed_score_table()`、`"EAPsum"`）。
 - **シミュレーションとブートストラップ。** `simulate_responses()` は推定結果からなら使える: テストレットの同時反応を
@@ -4043,7 +4044,7 @@ res.copulas  # DataFrame: testlet, copula, delta, delta_se, kendall_tau, kendall
 7. EAP 以外のスコア、合計得点表、テスト情報量と信頼性、ブートストラップ（済み。§40.9）。
 8. 適合度（S-X2、受験者適合度、M2、局所依存）、得点分布を使う等化と分類、プロファイル尤度区間、Lagrange 乗数検定、
    頑健 SE（済み。§40.9）。
-9. 項目情報量、JSI、等化得点の標準誤差、`Model` からのシミュレーション（済み。§40.9、V79）。
+9. 項目情報量、JSI、等化得点の標準誤差、`Model` からのシミュレーション（済み。§40.9、V82）。
 10. 残り: 境界混合の閉じた式による大きいテストレット、$\delta$ への事前分布、§40.3 の組み合わせ（issue #216）。
 
 ### 40.8 B. 因子コピュラ
@@ -4081,7 +4082,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - **警告。** `delta` は傾きの位置にあるので、傾きが 20 を超えたときの Heywood 警告は Frank の `delta` が 20 を超えた
   とき（Kendall の $\tau\approx0.82$）にも出る。Frank や Gumbel で逆転項目を推定すると `delta` が下限に張り付き、
   一般的な境界の警告が出る。クラスの docstring に、そういう項目は反転するよう書いてある。
-### 40.9 照合（V71、V72）
+### 40.9 照合（V71、V72、V82）
 
 - **V71（A）。** (a) コピュラの値: R の `copula::pCopula`（Frank、Clayton、2〜4 次元）。(b) sirt の推定値・sirt の格子
   （`theta.k` と正規化した正規密度の重み）での受験者ごとの尤度: `IRT.likelihood(rasch.copula2(...))`。
@@ -4146,6 +4147,19 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
   $\delta_j$ の差は $6\times10^{-5}$ 以下（許容誤差は対数尤度 $10^{-6}$、$\delta$ は $2\times10^{-4}$）。`"rgum"` が生存
   Gumbel であることもこの一致で確かめた。同時最尤は 2 段階推定より対数尤度が 0.005〜5.4 高い。Oakes と Hessian の SE は
   相対 $10^{-5}$ で一致し、JSON の保存と読み込みで推定値が変わらない。
+- **段階 9 の結果（V82、2026-12-02）。** (1) 固定したパラメタでの項目情報量とテスト情報量
+  （`tests/reference/v82_copula_information.json`。7 項目、2PL と $K=3,4$ の段階反応、3 項目と 2 項目のテストレット、
+  4 つの族）: `item_information()` は mirt の `iteminfo()` と相対 $4\times10^{-15}$、`test_information()` は R での
+  独立な計算（`probtrace()` からの包除原理によるセル確率表、Richardson 補外した中心差分、$h=10^{-5}$）と相対
+  $5\times10^{-10}$（許容 $10^{-8}$）、段階反応の項目と `GumbelHougaard` のセル確率表は R と $10^{-12}$ で一致。最初の格子は
+  境界混合の折れ目 2 つ（$\theta=1$ で $F_{q5}(1)=F_{q6}(0)$）に当たり、2 つのプログラムが違う片側の値を返した
+  （$5\times10^{-5}$）ので、格子を 0.1 ずらした。(2) JSI: 3 項目のテストレットの項目、2 項目のテストレットの項目
+  （テストレットが解ける）、テストレット外の項目を除いた再推定が、縮めたモデルを別に `fit()` して Hessian の SE を
+  使った値と JSI の尺度で $2\times10^{-5}$ で一致。(3) 等化得点の SE（観測得点と真値、コピュラの推定結果 2 つ）は、
+  推定結果を動かして公開の `irt_equate()` から取った中心差分と相対 $10^{-4}$ で一致。真値等化の $\delta$ での微分は
+  $10^{-8}$ 未満、観測得点等化では $10^{-3}$ より大きい。(4) `dependence=` を与えた `Model` からのシミュレーションは、
+  同じ値・同じ鍵の推定結果からと同じデータになり、$\theta=0$ でのテストレットの同時反応（$N=20000$）はセル確率表に
+  対する $\chi^2$ 検定を通る。
 
 ## 41. 探索的 MIRT と解析的回転
 

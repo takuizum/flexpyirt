@@ -5233,7 +5233,7 @@ bound is a later stage). A testlet without missing responses uses every cell as 
   $\tfrac12\chi^2_0+\tfrac12\chi^2_1$). `compare_fits()` warns when consecutive models differ in their number of testlets (Self & Liang,
   1987).
 
-### 40.6 Downstream features not available for model A
+### 40.6 Downstream features of model A
 
 A testlet is treated as one pseudo-item that is independent of the other items and testlets given
 $\theta$. Supported:
@@ -5254,7 +5254,9 @@ $\theta$. Supported:
   sum of the columns of `item_information()` is not `test_information()` (it is under local
   independence only). `information_matrix(item=j)` is the same $1\times1$ value;
   `information_matrix()` without `item` is the test information with the testlets (the matrix of
-  `test_information()`).
+  `test_information()`). For `BoundaryMixture`, $I_c$ is not defined at a $\theta$ where two
+  cumulative probabilities of a testlet's items are equal (a kink of $\min$ / $\max$; the
+  one-sided derivatives differ); autodiff returns one subgradient there.
 - **Summed scores.** The Lord–Wingersky recursion replaces each testlet by a pseudo-item with the
   distribution of its summed score $P(\sum_{j\in c}Y_j=s\mid\theta)$ (`summed_score_table()`,
   `"EAPsum"`).
@@ -5324,7 +5326,7 @@ item designs (§40.3).
 8. Fit statistics (S-X2, person fit, M2, local dependence), equating and classification from score
    distributions, profile-likelihood intervals, Lagrange multiplier tests, robust SEs (done; §40.9).
 9. Item information, JSI, standard errors of equated scores, simulation from a `Model` (done;
-   §40.9, V79).
+   §40.9, V82).
 10. Left: large testlets through the closed form of the boundary mixture, priors on $\delta$,
    combinations of §40.3 (issue #216).
 
@@ -5378,7 +5380,7 @@ existing quadrature grid.
   fires for a Frank `delta` above 20 (Kendall's $\tau\approx0.82$), and a reverse-keyed item under
   Frank or Gumbel ends at the lower bound of `delta` with the generic boundary warning; the class
   docstring says to recode such items.
-### 40.9 Validation (V71, V72)
+### 40.9 Validation (V71, V72, V82)
 
 - **V71 (A).** (a) Copula values: R `copula::pCopula` (Frank, Clayton, 2–4 dimensions). (b) Person
   likelihoods at sirt's estimates on sirt's grid (`theta.k` with normalized normal-density
@@ -5480,6 +5482,23 @@ existing quadrature grid.
   confirms that `"rgum"` is the survival Gumbel copula. Joint maximum likelihood is 0.005 to 5.4
   higher in log-likelihood than the two-stage estimate. Oakes and Hessian SEs agree to $10^{-5}$
   relative, and saving to and loading from JSON leaves the estimates unchanged.
+- **Result of stage 9 (V82, 2026-12-02).** (1) Item and test information at fixed parameters
+  (`tests/reference/v82_copula_information.json`; seven items, 2PL and graded with $K=3,4$,
+  testlets of three and two items; the four families): `item_information()` against mirt's
+  `iteminfo()` to $4\times10^{-15}$ relative; `test_information()` against an independent R
+  computation (inclusion–exclusion cell tables from `probtrace()`, Richardson-extrapolated
+  central differences, $h=10^{-5}$) to $5\times10^{-10}$ relative (tolerance $10^{-8}$); the cell
+  tables of graded items and `GumbelHougaard` against R to $10^{-12}$. The first grid hit two
+  kinks of the boundary mixture ($F_{q5}(1)=F_{q6}(0)$ at $\theta=1$), where the two programs
+  return different one-sided values ($5\times10^{-5}$); the grid is shifted by 0.1. (2) JSI: the
+  refit for removing an item of a three-item testlet, of a two-item testlet (which dissolves) and
+  of an item outside testlets agrees with a separate `fit()` of the reduced model with Hessian
+  SEs to $2\times10^{-5}$ on the JSI scale. (3) Equated-score SEs (observed-score and true-score,
+  two copula fits) agree with central differences of the public `irt_equate()` through the
+  perturbed fits to $10^{-4}$ relative; the true-score derivatives in $\delta$ are below
+  $10^{-8}$ and the observed-score ones above $10^{-3}$. (4) Simulation from a `Model` with
+  `dependence=` gives the same data as from a fit with the same values and key, and the joint
+  responses of a testlet at $\theta=0$ ($N=20000$) pass a $\chi^2$ test against its cell table.
 
 ## 41. Exploratory MIRT and analytic rotation
 

@@ -256,8 +256,10 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
   information and reliability and the bootstrap are covered too (checked against an enumeration of
   all patterns), and so are fit statistics (S-X2, person fit, M2, local dependence), equating and
   classification from score distributions, profile-likelihood intervals, Lagrange multiplier tests
-  and robust SEs. Next stages: standard errors of equated scores, priors on $\delta$, combination with
-  factor models.
+  and robust SEs. Item information, JSI, standard errors of equated scores and simulation from a
+  `Model` (`dependence=`) are covered too (V82: item information against mirt's `iteminfo()`, test
+  information against an independent R computation; DESIGN §40.9). Next stages (#216): non-normal
+  latent distributions, parameters shared across testlets, factor models, priors on $\delta$.
 - [ ] Factor-copula item model (DESIGN §40.8): `flexpyirt.factor_copula.FactorCopula(n_categories,
   link=)`, linked to the latent variable by a bivariate normal, Frank, Gumbel or survival Gumbel
   copula. One factor. Implemented with the public extension contract only (no change to the core).
