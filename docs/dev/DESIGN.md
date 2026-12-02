@@ -5129,11 +5129,11 @@ two groups.
      without an intercept column where some items have all-zero rows). Nominal and custom items
      answer "not fixed" (conservative). Designs on slopes never fix the scale ($s\mathbf
      Q\boldsymbol\beta=\mathbf Q(s\boldsymbol\beta)$).
-   - **Validation (V86)** against TAM: a Rasch LLTM in two groups (`tam.mml(A = , group = )`), a
+   - **Validation (V79)** against TAM: a Rasch LLTM in two groups (`tam.mml(A = , group = )`), a
      2PL with designed intercepts in two groups (`tam.mml.2pl(A = , group = )`) and a
      between-item two-dimensional Rasch LLTM (`tam.mml(A = , Q = )`), every latent mean free and
      no intercept column: TAM's covariance update is not the maximum-likelihood one when a mean
-     is fixed (VALIDATION.md V86). SEs against a central-difference Hessian, as in V67. Designs of indicator columns reproduce
+     is fixed (VALIDATION.md V79). SEs against a central-difference Hessian, as in V67. Designs of indicator columns reproduce
      `equal_across_items()` (with `equal_across_groups()`) to machine precision in two groups, in
      two correlated factors and in a bifactor model (unit tests).
 

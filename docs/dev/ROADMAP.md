@@ -248,8 +248,8 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
   factors, weights, several starts, accelerated EM.
 - [ ] Item designs, stage 3 (#184, DESIGN §39.9): multiple groups (the coefficients are common to
   the groups and link them), several factors, bifactor and two-tier models; the identification
-  check knows when a design fixes the location. V86 against TAM (two groups, Rasch and 2PL; two
-  dimensions). Check when V86 passes in the nightly CI. Still open: weights, several starts,
+  check knows when a design fixes the location. V79 against TAM (two groups, Rasch and 2PL; two
+  dimensions). Check when V79 passes in the nightly CI. Still open: weights, several starts,
   accelerated EM.
 - [ ] Residual-dependence copulas (DESIGN §40.1–40.7): `Model.with_copula()`, `flexpyirt.copulas`
   (`Frank`, `CookJohnson`, `BoundaryMixture`), `FitResult.copulas`. Starts with a single group, one

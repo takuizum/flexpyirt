@@ -1,6 +1,6 @@
-"""V86: item designs with multiple groups and factors against TAM (VALIDATION.md V86, §39).
+"""V79: item designs with multiple groups and factors against TAM (VALIDATION.md V79, §39).
 
-Reference values come from ``validation/r/v86_item_design_groups_reference.R`` (#184):
+Reference values come from ``validation/r/v79_item_design_groups_reference.R`` (#184):
 
 - ``groups``: a Rasch LLTM in two groups, each N(mu_g, s_g^2) (``tam.mml(A = , group = )``);
 - ``groups_2pl``: a 2PL with free slopes and designed intercepts, both common to two groups, the
@@ -9,7 +9,7 @@ Reference values come from ``validation/r/v86_item_design_groups_reference.R`` (
   matrix (``tam.mml(A = , Q = )``).
 
 Every latent mean is free and the designs have no intercept column: TAM's covariance update is
-not the maximum-likelihood one when a mean is fixed (VALIDATION.md V86).
+not the maximum-likelihood one when a mean is fixed (VALIDATION.md V79).
 
 The design coefficients, slopes, latent means and (co)variances and the log-likelihood are
 compared with TAM. As in V67, TAM's ``se.xsi`` are not the inverse observed information, so the
@@ -40,7 +40,7 @@ from tests._reference import check_reference_meta
 # Reference comparison: nightly and release-PR CI only (CONTRIBUTING.md, "Tests").
 pytestmark = pytest.mark.slow
 
-REFERENCE = Path(__file__).parent / "reference" / "v86_item_design_groups.json"
+REFERENCE = Path(__file__).parent / "reference" / "v79_item_design_groups.json"
 QUAD_1D = Quadrature.equispaced(81, bounds=(-8, 8))
 QUAD_2D = Quadrature.equispaced(41, bounds=(-8, 8))
 CASES = ["groups", "groups_2pl", "twodim"]

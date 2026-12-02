@@ -1,7 +1,7 @@
 {
   "meta": {
-    "case": "v86_item_design_groups",
-    "description": "V86: item designs with two groups and two factors, TAM",
+    "case": "v79_item_design_groups",
+    "description": "V79: item designs with two groups and two factors, TAM",
     "r_version": "R version 4.6.2 (2026-10-29)",
     "mirt_version": "1.48.5",
     "mirt_sha": "2b342bb17e773d8d97f1ffd0a8144244901dfbff",

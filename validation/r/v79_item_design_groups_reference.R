@@ -1,7 +1,7 @@
-# V86 reference values (VALIDATION.md V86, DESIGN.md §39.9, #184): item designs with multiple
+# V79 reference values (VALIDATION.md V79, DESIGN.md §39.9, #184): item designs with multiple
 # groups and multiple factors, with TAM. Run from the repository root:
-#   Rscript validation/r/v86_item_design_groups_reference.R
-# Writes tests/reference/v86_item_design_groups.json. CI does not run R; the JSON file is
+#   Rscript validation/r/v79_item_design_groups_reference.R
+# Writes tests/reference/v79_item_design_groups.json. CI does not run R; the JSON file is
 # committed.
 #
 # TAM's P(X_i = 1) is proportional to exp(b_i . theta + A[i, 2, ] . xi), so the design row of
@@ -12,7 +12,7 @@
 # whose features are all 0 have d = 0 and fix the location). TAM's covariance update centres the
 # second moments at the estimated means and only then resets fixed means
 # (tam_mml_mstep_regression), so with a mean fixed at 0 its variance is not the maximum-likelihood
-# one (VALIDATION.md V86). The grids reach +-8 because TAM's log-likelihood does not renormalize
+# one (VALIDATION.md V79). The grids reach +-8 because TAM's log-likelihood does not renormalize
 # the prior on the grid (an offset of the tail mass beyond the grid).
 #   "groups":     Rasch LLTM, 10 items, two groups of N = 1000 (tam.mml(A = , group = )), each
 #                 N(mu_g, s_g^2).
@@ -115,14 +115,14 @@ cases[["twodim"]] <- list(
 )
 
 res <- list(
-  meta = list(case = "v86_item_design_groups",
-              description = "V86: item designs with two groups and two factors, TAM",
+  meta = list(case = "v79_item_design_groups",
+              description = "V79: item designs with two groups and two factors, TAM",
               r_version = R.version.string, mirt_version = mirt_version_string(),
               mirt_sha = mirt_commit_sha(), tam_version = as.character(packageVersion("TAM")),
               converged = TRUE, theta_lim = c(-8, 8), grid_check = range(nodes1),
               quadpts = 81, quadpts_2d = 41),
   cases = cases
 )
-path <- file.path(out_dir, "v86_item_design_groups.json")
+path <- file.path(out_dir, "v79_item_design_groups.json")
 write_json(res, path, auto_unbox = TRUE, digits = NA, pretty = TRUE, na = "null")
 cat("wrote", path, "\n")

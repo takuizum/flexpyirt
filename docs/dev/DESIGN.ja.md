@@ -3894,9 +3894,9 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
      すべての群の位置を固定し、潜在平均を自由にできる（たとえば切片の列がなく、行がすべて 0 の項目があるデザイン）。
      名義項目と独自の項目は「固定しない」とする（保守的）。傾きへのデザインは尺度を固定しない
      （$s\mathbf Q\boldsymbol\beta=\mathbf Q(s\boldsymbol\beta)$）。
-   - **照合（V86）。** TAM と比べる: 2 群の Rasch LLTM（`tam.mml(A = , group = )`）、2 群で切片をデザインで与えた
+   - **照合（V79）。** TAM と比べる: 2 群の Rasch LLTM（`tam.mml(A = , group = )`）、2 群で切片をデザインで与えた
      2PL（`tam.mml.2pl(A = , group = )`）、項目間 2 次元の Rasch LLTM（`tam.mml(A = , Q = )`）。潜在平均はすべて
-     自由で切片の列はない。平均を固定すると TAM の共分散の更新は最尤推定にならないため（VALIDATION.md V86）。SE は
+     自由で切片の列はない。平均を固定すると TAM の共分散の更新は最尤推定にならないため（VALIDATION.md V79）。SE は
      V67 と同じく中心差分 Hessian と比べる。指示変数の列のデザインは、2 群・相関のある 2 因子・bifactor で
      `equal_across_items()`（と `equal_across_groups()`）を機械精度で再現する（単体テスト）。
 
