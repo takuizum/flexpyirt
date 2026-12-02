@@ -8,6 +8,11 @@ The standardized loadings of an item with slopes :math:`\mathbf a_j` and
     \mathbf a_j/1.702^2}}
 
 (the normal-ogive factor-analytic metric of mirt's ``summary()``; Bock, Gibbons & Muraki, 1988).
+For GPCM items with :math:`K>2` categories, mirt first multiplies the slopes by
+:math:`c_j=\sqrt{(K-1)\,1.702}` (its ``Lambdas()``; the rescaling of the scoring function is 1 for
+GPCM's fixed scores :math:`0,\dots,K-1`), and so does :func:`slope_scales`. mirt also reflects
+such an item's row by the sign of its first slope; that only changes displayed signs and is not
+copied.
 Rotating them by :math:`\mathbf T` is the same as rotating the slopes,
 :math:`\mathbf A^*=\mathbf A\mathbf T^{-\top}` (oblique) or :math:`\mathbf A\mathbf T`
 (orthogonal), because the row scale is invariant.
@@ -15,6 +20,7 @@ Rotating them by :math:`\mathbf T` is the same as rotating the slopes,
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
@@ -94,13 +100,37 @@ def slope_matrix(fit: FitResult) -> np.ndarray:
     return slopes
 
 
-def standardized_loadings(slopes: np.ndarray, phi: np.ndarray | None = None) -> np.ndarray:
+def slope_scales(model: Any) -> np.ndarray:
+    r"""Return the per-item slope multipliers :math:`c_j` of the standardized loadings.
+
+    :math:`\sqrt{(K-1)\,1.702}` for GPCM items with :math:`K>2` categories (mirt's
+    ``Lambdas()``), 1 otherwise.
+    """
+    from flexpyirt.items import GPCM
+
+    return np.array(
+        [
+            math.sqrt((m.n_categories - 1) * SCALE)
+            if isinstance(m, GPCM) and m.n_categories > 2
+            else 1.0
+            for _, m in model.items
+        ]
+    )
+
+
+def standardized_loadings(
+    slopes: np.ndarray, phi: np.ndarray | None = None, scales: np.ndarray | None = None
+) -> np.ndarray:
     r"""Return the standardized loadings of ``slopes`` row by row.
 
-    :math:`\boldsymbol\lambda_j=(\mathbf a_j/1.702)/\sqrt{1+\mathbf a_j^\top\boldsymbol\Phi
-    \mathbf a_j/1.702^2}` (module docstring).
+    :math:`\boldsymbol\lambda_j=(c_j\mathbf a_j/1.702)/\sqrt{1+c_j^2\mathbf a_j^\top\boldsymbol\Phi
+    \mathbf a_j/1.702^2}` with the multipliers :math:`c_j` of :func:`slope_scales` (1 when
+    ``scales`` is omitted; module docstring).
     """
-    scaled = np.asarray(slopes, dtype=float) / SCALE
+    slopes = np.asarray(slopes, dtype=float)
+    if scales is not None:
+        slopes = slopes * np.asarray(scales, dtype=float)[:, None]
+    scaled = slopes / SCALE
     cov = np.eye(scaled.shape[1]) if phi is None else np.asarray(phi, dtype=float)
     denom = np.sqrt(1.0 + np.einsum("jm,mk,jk->j", scaled, cov, scaled))
     out: np.ndarray = scaled / denom[:, None]
@@ -126,7 +156,7 @@ def loadings_of(fit: FitResult, rotation: str, *, se: bool, options: dict[str, A
     model = fit._model
     items = pd.Index(model.item_names)
     factors = pd.Index(model.factor_names)
-    lam0 = standardized_loadings(slope_matrix(fit))
+    lam0 = standardized_loadings(slope_matrix(fit), scales=slope_scales(model))
     communality = pd.Series((lam0**2).sum(axis=1), index=items, name="h2")
     if rotation == "none":
         if options:
@@ -170,7 +200,7 @@ def rotated_fit(fit: FitResult, rotation: str, *, se: bool, options: dict[str, A
     items = pd.Index(model.item_names)
     factors = pd.Index(model.factor_names)
     slopes = slope_matrix(fit)
-    lam0 = standardized_loadings(slopes)
+    lam0 = standardized_loadings(slopes, scales=slope_scales(model))
     rot = rotate(pd.DataFrame(lam0, index=items, columns=factors), method=rotation, **options)  # type: ignore[arg-type]
     t = rot.rotation_matrix
     rotated_slopes = slopes @ np.linalg.inv(t).T if rot.oblique else slopes @ t

@@ -30,6 +30,7 @@ from jax import Array
 
 from flexpyirt import _rotation
 from flexpyirt._compile import LATENT_ITEM
+from flexpyirt._exploratory import slope_scales
 from flexpyirt.errors import FlexpyirtWarning, SpecificationError
 from flexpyirt.rotation import Rotation, _promax
 
@@ -64,8 +65,8 @@ def _slope_map(fit: FitResult) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.n
     return fixed, np.array(js, dtype=int), np.array(ms, dtype=int), np.array(ids, dtype=int)
 
 
-def _standardized(slopes: Array) -> Array:
-    scaled = slopes / _SCALE
+def _standardized(slopes: Array, scales: Array) -> Array:
+    scaled = slopes * scales[:, None] / _SCALE
     return scaled / jnp.sqrt(1.0 + jnp.sum(scaled**2, axis=1, keepdims=True))
 
 
@@ -89,8 +90,10 @@ def rotated_standard_errors(
     def slopes_of(eta: Array) -> Array:
         return jnp.asarray(fixed).at[js, ms].set(eta[ids])
 
+    scales = jnp.asarray(slope_scales(model))
+
     def lam_of(eta: Array) -> Array:
-        return _standardized(slopes_of(eta))
+        return _standardized(slopes_of(eta), scales)
 
     if rot is None:
         jac = np.asarray(

@@ -4171,7 +4171,10 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
    ので、標準の QMC 節点で重要度比がすでに 1 であり、§31.4 の 1 段目は省く（標準節点で EM を 1 回だけ回す）。
 6. **回転。** 基準関数は回転前の解の標準化負荷量
    $\boldsymbol\lambda_j=(\mathbf a_j/1.702)/\sqrt{1+\lVert\mathbf a_j/1.702\rVert^2}$（mirt の `summary()` と同じ）に
-   かけ、共通性は $h_j^2=\lVert\boldsymbol\lambda_j\rVert^2$。
+   かけ、共通性は $h_j^2=\lVert\boldsymbol\lambda_j\rVert^2$。$K>2$ カテゴリの GPCM 項目では、mirt の `Lambdas()` が先に
+   傾きに $\sqrt{(K-1)\,1.702}$ をかける（GPCM の固定した得点では得点関数の再尺度化は 1）。flexpyirt も同じにする
+   （V75 を実行して判明、2026-12-02）。mirt はさらにその項目の行を最初の傾きの符号で鏡映するが、表示の符号が
+   変わるだけなので（基準は負荷量の 2 乗を使う）まねない。
    - **GPA。** 直交（Jennrich, 2001）: $\boldsymbol\Lambda^*=\boldsymbol\Lambda\mathbf T$、$\mathbf T^\top\mathbf T=\mathbf I$。
      斜交（Jennrich, 2002）: $\boldsymbol\Lambda^*=\boldsymbol\Lambda\mathbf T^{-\top}$、$\boldsymbol\Phi=\mathbf T^\top\mathbf T$
      （$\mathbf T$ の列は単位長）。$f(\mathbf T)=Q(\boldsymbol\Lambda^*(\mathbf T))$ の勾配 $\mathbf G=\partial f/\partial\mathbf T$
@@ -4231,7 +4234,8 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
    従わない（境界で情報行列が特異になる。Hayashi, Bentler & Yuan, 2007）。そこで既存のモデル比較はこの組に警告を出し、
    AIC / BIC、$M_2$ / RMSEA、§16.8 (A) の次元性診断を案内する。一連の $D$ をまとめて推定する補助関数は、必要が
    出るまで加えない。
-9. **照合（予定）。**
+9. **照合**（計画。実行したケースと結果は VALIDATION.md の V75〜V78 にある。すべて通り、途中で見つかった mirt との
+   違いもそこに挙げた）。
    - **V75（推定）** mirt `mirt(data, D, itemtype = )` と同じ求積で比べる。2PL の $D=2,3$、GRM と GPCM の $D=2$。
      回転前の傾きと切片、対数尤度、Oakes の SE。$D=4$ は `Quadrature.qmc()` を、V60 と同じく細かい直積格子での
      mirt の EM と比べる。
@@ -4308,7 +4312,8 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       （Gauss–Hermite 61 点）と比べる。推定値 $8.9\times10^{-3}$ 以内、SE 1.1% 以内、対数尤度 $-1.09$
       （`tests/test_adaptive_qmc.py`）。(b) 2 因子の探索的モデルを Gauss–Hermite 41 点の直積と比べる（対数尤度、切片、
       oblimin 負荷量、EAP）。(c) 6 因子の探索的 2PL を、3 つのシードでの mirt `method = "MHRM"` と回転によらない量で
-      比べる。(d) 母数の回復は、データをシミュレーションした (a) で兼ねる。
+      比べる。切片はシード平均から 0.037、共通性は 0.032 以内（シードの SD は 0.02）、列をそろえた oblimin 負荷量は 0.053
+      以内。短い段が必要だとわかったのはこのケースである。(d) 母数の回復は、データをシミュレーションした (a) で兼ねる。
     - **MH-RM** は予定しない。
 
 ## 参考文献

@@ -5511,7 +5511,12 @@ existing quadrature grid.
    standard nodes).
 6. **Rotation.** The criteria act on the standardized loadings of the unrotated solution,
    $\boldsymbol\lambda_j=(\mathbf a_j/1.702)/\sqrt{1+\lVert\mathbf a_j/1.702\rVert^2}$ (as mirt's
-   `summary()`), with communality $h_j^2=\lVert\boldsymbol\lambda_j\rVert^2$.
+   `summary()`), with communality $h_j^2=\lVert\boldsymbol\lambda_j\rVert^2$. For GPCM items with
+   $K>2$ categories mirt's `Lambdas()` first multiplies the slopes by $\sqrt{(K-1)\,1.702}$ (its
+   rescaling of the scoring function is 1 for GPCM's fixed scores), and flexpyirt does the same
+   (found when V75 was run, 2026-12-02). mirt also reflects such an item's row by the sign of its
+   first slope; that changes only displayed signs (the criteria use squared loadings) and is
+   not copied.
    - **GPA.** Orthogonal (Jennrich, 2001): $\boldsymbol\Lambda^*=\boldsymbol\Lambda\mathbf T$,
      $\mathbf T^\top\mathbf T=\mathbf I$. Oblique (Jennrich, 2002): $\boldsymbol\Lambda^*=
      \boldsymbol\Lambda\mathbf T^{-\top}$, $\boldsymbol\Phi=\mathbf T^\top\mathbf T$ with unit-length
@@ -5597,7 +5602,8 @@ existing quadrature grid.
    information at the boundary; Hayashi, Bentler & Yuan, 2007), so the existing model comparison
    warns for that pair and the user is pointed to AIC / BIC, $M_2$ / RMSEA and the dimensionality
    diagnostics of §16.8 (A). No helper that fits a range of $D$ is added until there is a need.
-9. **Validation (planned).**
+9. **Validation** (the plan; the cases as run and their results are in VALIDATION.md V75–V78:
+   all pass, with the mirt differences found on the way listed there).
    - **V75 (estimation)** against mirt `mirt(data, D, itemtype = )` with the same quadrature:
      2PL with $D=2,3$, GRM and GPCM with $D=2$; unrotated slopes and intercepts, log-likelihood and
      Oakes SEs. $D=4$ with `Quadrature.qmc()` against mirt EM on a fine product grid, as V60.
@@ -5702,7 +5708,9 @@ existing quadrature grid.
       (`tests/test_adaptive_qmc.py`). (b) A two-factor exploratory fit against a 41-point
       Gauss–Hermite product grid (log-likelihood, intercepts, oblimin loadings, EAP). (c) A
       six-factor exploratory 2PL against mirt `method = "MHRM"` with three seeds on
-      rotation-invariant quantities. (d) Parameter recovery is covered by (a), whose data are
+      rotation-invariant quantities: intercepts within 0.037 and communalities within 0.032 of
+      the seed means (seed SDs 0.02), aligned oblimin loadings within 0.053; it is this case
+      that showed the need for short stages. (d) Parameter recovery is covered by (a), whose data are
       simulated.
     - **MH-RM** stays unplanned.
 
