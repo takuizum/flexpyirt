@@ -268,6 +268,10 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
   confirmatory fit by MML-PIRT (Chalmers, Falk & Reise, 2026; 2PL and GRM items; Oakes, complete and
   Hessian SEs) or the closed forms of Ip (2010) and Stucky et al. (2013) with delta-method SEs.
   Validated in V61 against mirt `pirt()`; checked once the comparison passes the nightly CI.
+- [ ] Projective IRT for more item models (#173, DESIGN §32.1): 3PL / 4PL by every method with
+  `g` / `u` kept at the parent's estimates; GPCM, nominal and user-defined items by MML only;
+  Rasch and PCM rejected. V61c-e against mirt `pirt()` (3PL with `g` fixed through `pars`, GPCM,
+  nominal); checked once the comparison passes the nightly CI.
 
 ## Exploratory MIRT and rotation (DESIGN §41)
 Implemented on 2026-12-01; each item is checked when its comparison passes the nightly CI.

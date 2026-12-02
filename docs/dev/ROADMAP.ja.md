@@ -189,6 +189,9 @@
 - [ ] 射影 IRT（`project()`）: 双因子・2 層・確認的モデルの 1 つの因子への 1 次元モデル。MML-PIRT（Chalmers, Falk &
   Reise, 2026。2PL と GRM の項目。Oakes・complete・Hessian の SE）または Ip (2010) と Stucky et al. (2013) の閉じた式
   （デルタ法の SE）。V61 で mirt `pirt()` と照合。照合が夜間 CI で通ったらチェックを付ける。
+- [ ] 射影 IRT の項目モデルの拡張（#173、DESIGN §32.1）: 3PL・4PL はどの方法でも `g`・`u` を親モデルの推定値のままにする。
+  GPCM・名義・ユーザー定義の項目は MML だけ。Rasch と PCM は拒否。V61c–e で mirt `pirt()` と照合（3PL は `pars` で `g` を
+  固定、GPCM、名義）。照合が夜間 CI で通ったらチェックを付ける。
 
 ## 探索的 MIRT と回転（DESIGN §41）
 2026-12-01 に実装。各項目は照合が夜間の CI で通ったらチェックを付ける。

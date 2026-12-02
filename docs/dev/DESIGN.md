@@ -4538,8 +4538,6 @@ two groups.
      slope $a^*$ is smaller than $\mathbf a^\top\boldsymbol\Phi_{\cdot f}$ (item 4): keeping it at
      1 is not a projection, and freeing it changes the item model (a 2PL / GPCM, which can be
      fitted as such).
-   The implementation and its mirt check follow separately; until then `project()` raises
-   `SpecificationError` for every item model but 2PL and GRM.
 2. **API.** `project(result, data, *, method="MML", factor=None, item_names=None, se="oakes") ->
    FitResult` in `flexpyirt.projection`, re-exported from `flexpyirt`. `method` is `"MML"`
    (Chalmers, Falk & Reise, 2026; mirt `pirt(estimator = "MML")`), `"logistic_kernel"` (Ip, 2010;
@@ -4556,10 +4554,11 @@ two groups.
    (`with_factors()`, any factor). The target factor's mean must be 0 and its variance 1 (they are
    the projected metric). Rejected with `SpecificationError`: unidimensional, multiple-group,
    EH / Davidian / mixture and weighted fits (the weights are not stored in the `FitResult`),
-   and item models other than 2PL and GRM (item 1).
+   items with a fixed slope (Rasch, PCM), and for the closed forms items other than 2PL, 3PL,
+   4PL and GRM (item 1).
    **Projected table.** Same items and item models, `Normal()` fixed at $N(0,1)$. Every
-   parameter has the status of the projected model's default table, whether or not the parent
-   fixed it: a parent whose parameters are all fixed (an item bank's bifactor
+   parameter but the 3PL / 4PL asymptotes (fixed at the parent's estimates, item 1) has the
+   status of the projected model's default table, whether or not the parent fixed it: a parent whose parameters are all fixed (an item bank's bifactor
    calibration loaded with `fit(..., table=)`) is projected too, and an item without a loading
    on the target factor still gets a free slope (it relates to the target through a
    correlation). Parameters are not shared across items and priors are dropped. `loglik` is the
@@ -4622,8 +4621,8 @@ two groups.
    $J\,\widehat{\mathrm{Cov}}(\hat\eta)\,J^\top$ with $J=\partial\xi^*/\partial\eta$ by
    `jax.jacfwd` through the closed form (the latent correlations included); `None` when the parent
    has no covariance (mirt `FA.projection_SE`).
-5. **Not included (yet).** Item models other than 2PL and GRM (item 1), projected item models of
-   another family (mirt `itemtype`), projection
+5. **Not included (yet).** Rasch and PCM items, the closed forms for GPCM, nominal and
+   user-defined items (item 1), projected item models of another family (mirt `itemtype`), projection
    onto several factors (mirt `model` > 1 with `project` of length > 1), multiple groups
    (mirt `invariance`), and the `shortform` option (fit `project()` and keep a subset of the
    items' rows instead).
@@ -4635,8 +4634,13 @@ two groups.
    against product grid), the marginal table sums to the observed category counts, the closed
    forms are exact for a normal-ogive kernel with correlated factors (numerical integration),
    Ip's worked example ($a=2.63$, $a_s=3.07$, $d=-1.49$ gives $a^*=1.274$, $d^*=-0.721$), the
-   two-tier path onto each primary factor, and the errors (3PL and GPCM items are rejected by
-   every method).
+   two-tier path onto each primary factor, and the errors. **Other item models (V61c-e).** A
+   bifactor 3PL (MML with `g` fixed through `pirt(pars = )`, `"LKA"`, `"FA"`), a bifactor GPCM and
+   a bifactor nominal model (MML), at mirt's parent estimates and end to end, with the V61
+   tolerances. Unit tests: a 3PL / 4PL parent with $g=0$, $u=1$ projects to the 2PL projection
+   of the same values (every method), the asymptotes are fixed rows equal to the parent's, a
+   user-defined 2PL projects like the built-in one, and the closed forms reject GPCM and
+   user-defined items, every method rejects Rasch.
 
 ## 33. Progress output (`progress=True`)
 
