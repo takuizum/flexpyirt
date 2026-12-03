@@ -338,23 +338,28 @@ def test_specification_errors() -> None:
         Model.uniform(TwoPL(), items=[f"i{j}" for j in range(14)]).with_copula(
             testlets={"big": [f"i{j}" for j in range(13)]}
         )
-    with pytest.raises(SpecificationError, match="other than Normal"):
-        base.with_copula(testlets=TESTLETS).with_groups(
-            a=EmpiricalHistogram(), b=EmpiricalHistogram()
-        )
-    with pytest.raises(SpecificationError, match="other than Normal"):
-        base.with_copula(testlets=TESTLETS).with_latent(EmpiricalHistogram())
-    with pytest.raises(SpecificationError, match="equal_across_items"):
-        base.with_copula(testlets=TESTLETS).equal_across_items(items=["q0", "q3"], params=["a"])
+    # Other latent distributions, shared parameters and multidimensional models are supported
+    # (tests/test_copula_combinations.py).
+    base.with_copula(testlets=TESTLETS).with_groups(a=EmpiricalHistogram(), b=EmpiricalHistogram())
+    base.with_copula(testlets=TESTLETS).equal_across_items(items=["q0", "q3"], params=["a"])
 
 
-def test_shared_free_ids_in_the_table_are_rejected() -> None:
+def test_a_free_id_shared_inside_a_testlet_is_one_slot() -> None:
+    """Two items of one testlet with a common slope: the testlet's own Newton, one slot fewer."""
     data, spec = _data("frank"), _spec("frank")
     table = spec.parameter_table(data)
     slopes = table.index[(table["param"] == "a") & table["item"].isin(["q0", "q1"])]
     table.loc[slopes, "free_id"] = table.loc[slopes[0], "free_id"]
-    with pytest.raises(SpecificationError, match="testlet"):
-        fit(spec, data, table=table)
+    free = table["free"].to_numpy()
+    table.loc[free, "free_id"] = pd.factorize(table.loc[free, "free_id"])[0]
+    prep = prepare(spec, data, group=None, item_names=None, table=table)
+    comp = compile_problem(spec, prep.y, prep.group, prep.table, Quadrature())
+    prob, eta = comp.problem, jnp.asarray(comp.eta0)
+    assert not prob.coupled
+    assert prob.copulas[0].slot_free_index.shape[0] == 6  # 2 slopes, 3 intercepts, delta
+    counts, loglik = jax.jit(_core.e_step)(prob, eta)
+    new_eta = jax.jit(lambda e, c: _core.m_step(prob, e, c, 3))(eta, counts)
+    assert float(_core.marginal_loglik(prob, new_eta)) > float(loglik)
 
 
 SIRT_TYPES: dict[str, Copula] = {

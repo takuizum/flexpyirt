@@ -65,7 +65,10 @@ A milestone is complete when all of its acceptance criteria are met. Milestones 
   against equateIRT). Simultaneous linking of several forms (`link_multiple()`: Haebara,
   Stocking–Lord, mean–mean and mean–geometric-mean multiple equating coefficients) and
   conversion SEs in `scale_table(..., link=, se=True)` in #180 (DESIGN §35; V70 against
-  equateMultiple). Multidimensional links through these tools are a follow-up.
+  equateMultiple). Multidimensional links in `link_chain()` and `inverse()` with delta-method
+  SEs in #206 (DESIGN §35.15; checked by central differences, no R reference); multidimensional
+  `link_multiple()` (diagonal, orthogonal, oblique; Haebara and Stocking–Lord) in #206 (DESIGN
+  §35.16; V94). Multidimensional observed-score `irt_equate()` is designed (§35.17) and open.
 - [x] Item fit: S-X2 (`FitResult.item_fit()`, unidimensional, per group for multiple groups; validated in V15).
 - [x] DIF: multiple-group likelihood-ratio tests (`FitResult.dif()`, schemes `add` / `drop`,
   Holm / BH adjustment; validated in V17).
@@ -225,8 +228,18 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
   `pool_plausible_values()` / `PooledEstimate` (Rubin's rules, Barnard–Rubin df). V69: mitools /
   mice for the pooling, and for the groups mirt single-group fits with a group dummy plus an R
   marginal likelihood for a free focal variance (mirt's `multipleGroup()` has no latent
-  regression). Check when V69 passes in the nightly CI. Next: factors, sandwich SEs with weights,
-  the downstream statistics that still raise.
+  regression). Check when V69 passes in the nightly CI. Stage 3a: 2–3 confirmatory factors
+  ($\boldsymbol\theta_i\sim N(\boldsymbol\mu+B^\top\mathbf x_i,\Sigma)$, rows `beta_<name>_<m>`;
+  DESIGN §34.12), V85 against mirt `formula = list(F1 = ..., F2 = ...)`. Check when V85 passes in
+  the nightly CI. Stage 3b: `se="crossprod"` / `"sandwich"` (with weights and clusters) for
+  latent regressions (DESIGN §34.13), V86 against an R marginal likelihood with numDeriv person
+  scores. Check when V86 passes in the nightly CI. Stage 3c: statistics after the fit with the
+  persons' priors (`covariates=` in `item_fit`, `person_fit`, `local_dependence`, `m2`, `jsi`,
+  per-person EAPsum, `simulate_responses`; item-only information and true-score equating; DESIGN
+  §34.14), V87 against mirt (infit / outfit, person fit, test information) and an R
+  recomputation (S-X2, EAPsum, LD, M2, JSI). Check when V87 passes in the nightly CI. Still
+  raising by design: marginal reliability, summed-score tables, observed-score equating,
+  `project()`, `dif()`.
 - [ ] Parametric and nonparametric bootstrap on the batched estimator (#181, DESIGN §36):
   `FitResult.bootstrap()`, `BootstrapResult` (replicate estimates, bootstrap SEs, percentile
   intervals, `statistic(fit, data)` and its bootstrap p-value). V64: mirt `boot.mirt()` within
@@ -258,8 +271,16 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
   classification from score distributions, profile-likelihood intervals, Lagrange multiplier tests
   and robust SEs. Item information, JSI, standard errors of equated scores and simulation from a
   `Model` (`dependence=`) are covered too (V82: item information against mirt's `iteminfo()`, test
-  information against an independent R computation; DESIGN §40.9). Next stages (#216): non-normal
-  latent distributions, parameters shared across testlets, factor models, priors on $\delta$.
+  information against an independent R computation; DESIGN §40.9). Combinations (DESIGN §40.3;
+  V83, #216): every latent distribution
+  (`EmpiricalHistogram`, `DavidianCurve`, `NormalMixture`), parameters shared across items and
+  testlets (`equal_across_items()`, a `free_id` shared between testlets, a common `delta`), and
+  multidimensional models (`with_factors`; `with_bifactor` / `with_two_tier` with every testlet
+  inside one specific factor), with EAP / MAP / ML / WLE / PV scores and the test information
+  for `with_factors`. V83 compares pattern log-likelihoods with an independent R implementation;
+  estimation is checked against direct computations. Check when V83 passes in the nightly CI.
+  Next stages: priors on $\delta$, latent regression, item designs, and S-X2 / M2 / local
+  dependence for multidimensional models with testlets.
 - [ ] Factor-copula item model (DESIGN §40.8): `flexpyirt.factor_copula.FactorCopula(n_categories,
   link=)`, linked to the latent variable by a bivariate normal, Frank, Gumbel or survival Gumbel
   copula. One factor. Implemented with the public extension contract only (no change to the core).
@@ -270,6 +291,14 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
   confirmatory fit by MML-PIRT (Chalmers, Falk & Reise, 2026; 2PL and GRM items; Oakes, complete and
   Hessian SEs) or the closed forms of Ip (2010) and Stucky et al. (2013) with delta-method SEs.
   Validated in V61 against mirt `pirt()`; checked once the comparison passes the nightly CI.
+- [ ] Projective IRT for more item models (#173, DESIGN §32.1): 3PL / 4PL by every method with
+  `g` / `u` kept at the parent's estimates; GPCM, nominal and user-defined items by MML only;
+  Rasch and PCM rejected. V61c-e against mirt `pirt()` (3PL with `g` fixed through `pars`, GPCM,
+  nominal); checked once the comparison passes the nightly CI.
+- [ ] Projection of weighted fits (#173, DESIGN §32.2): `project(..., weights=)` with the parent's
+  weights (checked by their sum); weighted E-table, objective and log-likelihood; MML SEs warn as
+  for `fit(..., weights=)`. V61f against mirt `pirt(survey.weights = )`; checked once the
+  comparison passes the nightly CI.
 
 ## Exploratory MIRT and rotation (DESIGN §41)
 Implemented on 2026-12-01; each item is checked when its comparison passes the nightly CI.

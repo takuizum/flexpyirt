@@ -1030,9 +1030,28 @@ lr_own = fit(lr_groups, responses, group=track, covariates=background, table=tab
 
 どの群の中でも定数の共変量（群の指示変数など）は、自由な群平均と重なるので `IdentificationError` になる。
 
-潜在回帰は、すべての群が `Normal` の潜在分布の 1 次元モデルで、`se="oakes"` か `"hessian"`、スコアリングは EAP・
-MAP・ML・WLE・PV で使える。適合度、情報量と信頼性、合計得点の表、等化は母集団の分布を 1 つ必要とするので、これらの
-モデルでは `SpecificationError` を出す。受験者ごとに共変量があるため、行がまとまるのは共変量も等しいときだけで、
+確認的な 2〜3 因子（`with_factors()`）では、共変量ごとに因子ごとの係数 `beta_<名前>_<m>`（因子 `m`）があり、
+因子の平均・分散・相関が切片と残差の共分散になる: $\boldsymbol\theta_i\sim N(\boldsymbol\mu+B^\top\mathbf x_i,\Sigma)$。
+ある因子の回帰から共変量を外すには、パラメタ表でその `beta_<名前>_<m>` の行を 0 に固定する。
+
+```python
+lr2 = (
+    Model.uniform(TwoPL(), items=items)
+    .with_factors({"reading": items[:10], "math": items[10:]}, correlated=True)
+    .with_latent_regression(["ses", "female"])
+)
+res2 = fit(lr2, responses, covariates=background)
+res2.latent[["beta_ses_1", "beta_ses_2", "cor_12"]]
+```
+
+潜在回帰は、すべての群が `Normal` の潜在分布の、1 次元モデルと確認的な 2〜3 因子のモデル（bifactor・two-tier・
+探索的モデルは除く。格子は直積で、`Quadrature.qmc()` は使えない）で、`se` はどれでも（調査データ向けの標本ウェイトとクラスタつきのサンドイッチも）、スコアリングは EAP・
+MAP・ML・WLE・PV で使える。推定後、受験者の事前分布が要る統計量には共変量をもう一度渡す。`item_fit()`、`person_fit()`、`local_dependence()`、
+`m2()`（欠測なしのデータ）、`jsi()`、`score(method="EAPsum")` は `covariates=` を取り、
+`simulate_responses(res, covariates=, key=)` は行ごとに 1 人をシミュレートする。S-X2・LD・M2 の期待値は受験者それぞれの
+事前分布についての和で、EAPsum も本人の事前分布を使う。情報量の曲線と真値等化は項目パラメタだけを使うので、いつもどおり
+使える。周辺信頼性、`summed_score_table()`、観測得点等化、`score_distribution()`、`scale_table()`、`project()`、`dif()` は、
+潜在特性の母集団分布が 1 つ必要だが潜在回帰にはそれがないので、`SpecificationError` を出す。受験者ごとに共変量があるため、行がまとまるのは共変量も等しいときだけで、
 連続の共変量があると推定に時間がかかる。
 
 ### 複数の初期値
@@ -1668,10 +1687,15 @@ print(proj_lka.items[["item", "a", "d"]].round(3))
   （Chalmers et al., 2026）。
 - `factor=` で別の因子を選べる。2 層モデルの主因子、または確認的モデル（`with_factors()`）の任意の因子。
   その因子の平均は 0、分散は 1 でなければならない。
-- どの方法も 2PL と GRM の項目だけを受け付ける。射影はこれらのロジスティック核について導かれ、確かめられている。
-  それ以外の項目モデル（3PL、4PL、GPCM、名義）は `SpecificationError`。
+- 項目モデル。どの方法も 2PL、GRM、3PL、4PL の項目を受け付ける。3PL・4PL の項目はロジスティックの部分だけを射影する。
+  周辺曲線の下側・上側の漸近線は双因子モデルの `g`・`u` そのものなので、その値のままにする（`"MML"` でも同じで、傾きと
+  切片だけを推定する。mirt の `pirt()` は `pars=` で固定しない限り `g` を推定し直す）。GPCM、名義、ユーザー定義の項目は
+  `"MML"` だけで射影する。閉じた式は上のようなロジスティック曲線にだけ成り立つため。傾きが固定の項目（Rasch、PCM）は
+  `SpecificationError`。射影後の傾きは双因子モデルの傾きより小さくなるので、射影するには 2PL・GPCM の項目として推定する。
 - 射影モデルの `loglik` は最大化した値ではないので、双因子モデルとの尤度比検定には使わない。
-  多群、標本ウェイト、`Normal` 以外の潜在分布には対応していない。
+  多群、`Normal` 以外の潜在分布には対応していない。
+- `weights=` で推定したモデルは同じウェイトで射影する: `project(result, data, weights=w)`（ウェイトの和が同じか確かめる）。
+  射影も推定と同じく重み付きになり、`fit(..., weights=)` と同じく `"MML"` の標準誤差はウェイトを度数として扱い、警告が出る。
 
 ## 15. 尺度リンキング
 
