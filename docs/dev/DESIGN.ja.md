@@ -17,7 +17,7 @@
 - JAX による jit・vmap・GPU 対応、自動微分による拡張容易性（新しい項目モデルやリンキング基準を微分を手書きせず追加できる）。
 
 ### 非目的（少なくとも v1 では）
-- R `mirt` の全機能の網羅。MCEM, CDM, CAT は対象外（探索的 MIRT は §41。6 因子以上も適応型 QMC で扱う。MH-RM は 2 つ目の確率的な推定法として §42）。
+- R `mirt` の全機能の網羅。MCEM, CDM, CAT は対象外（探索的 MIRT は §41。6 因子以上も適応型 QMC で扱う。MH-RM は 2 つ目の確率的な推定法として §42。ギブスサンプリングによるベイズ推定は試験的に §43）。
 - R の `mirt.model` 文字列構文の再現。
 - 速度で mirt（C++）に勝つこと自体。小規模問題では jit のコンパイル時間で負けてよい。売りは「正しさの検証済み」＋「微分可能・拡張可能」。
 
@@ -4906,15 +4906,112 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
      (c) 単体テスト：反復がその行とキーでの `fit_mhrm` に等しいこと、同じキーで同じ反復、統計量付きのパラメトリック・
      ブートストラップが動くこと。
 
+## 43. ギブスサンプリングによるベイズ推定（試験的）
+
+1. **範囲（決定、2026-12-03）。** データ拡大のギブスサンプラーで、受検者と項目のパラメタの同時事後分布から抽出する。
+   BA-EM と MH-RM（§42）に続く 3 つ目の推定法だが、結果は標準誤差つきの点推定ではなく事後分布の標本なので、
+   `fit(..., method=)` ではなく専用の入口と結果の型を持つ。まず **`flexpyirt.experimental`** 名前空間に置く。API は
+   非推奨期間なしに変わりうる、README と利用者向けサイトに載せない、呼ぶと `ExperimentalWarning`（`FlexpyirtWarning`）を
+   出す。項目 9 の検査と外部の参照（V95）が CI で通ってから `flexpyirt.experimental` の外に出す。置く理由は、(a) MAP
+   （§4.7）や固定した項目較正での推算値では得られない、受検者と項目を合わせた事後の不確かさがわかる、(b) 条件付き
+   抽出は要素ごとか項目ごとなので、受検者・項目・チェーンについてベクトル化でき、アクセラレータに向く、(c) 周辺尤度の
+   計算が重いモデル（MH-RM と同じく多因子）にもデータ拡大の枠組みが広がる、の 3 つ。
+2. **モデル（この順に進める）。**
+   - **段階 A — プロビット 2PL**（正規累積モデル、傾き・切片、1 因子、1 群）:
+     $P(y_{ij}=1\mid\theta_i)=\Phi(a_j\theta_i+d_j)$。Albert（1992）のデータ拡大
+     $Z_{ij}\sim N(a_j\theta_i+d_j,1)$、$y_{ij}=\mathbf 1\{Z_{ij}>0\}$ で、完全条件付き分布はすべて標準的な分布になる。
+     これを試作とし、サンプラー、項目 5 の混合の工夫、診断、照合をまずここで作って確かめる。
+   - **段階 B — ロジスティック 2PL / Rasch**（`TwoPL` / `Rasch` と同じモデル）。Pólya–Gamma のデータ拡大（Polson, Scott &
+     Windle, 2013）: $\omega_{ij}\sim\mathrm{PG}(1,\eta_{ij})$、$\eta_{ij}=a_j\theta_i+d_j$ を与えると尤度は
+     $\kappa_{ij}=y_{ij}-\tfrac12$ を使って $\eta_{ij}$ の正規型になり、受検者と項目の条件付き分布は再び正規になる。
+     PG(1, c) は Polson らと同じ Devroye の交代級数による棄却法（受理率 0.999 超）を `lax.while_loop` で書く。
+     級数を打ち切る近似は使わない。
+   - **段階 C** — 多因子（$\boldsymbol\theta_i\sim N(\mathbf 0,\boldsymbol\Sigma)$、確認的なパターン。相関は LKJ 事前分布と
+     Metropolis で更新）、多母集団、3PL（Béguin & Glas, 2001: 当て推量の潜在指示変数で $g_j$ がベータ共役になる）、
+     段階反応モデル（Albert & Chib, 1993。閾値のギブスはほとんど動かないので、閾値は Cowles, 1996 の Metropolis で
+     まとめて更新）。
+3. **事前分布と識別（段階 A）。** $\theta_i\sim N(0,1)$ で位置と尺度を固定する。$a_j\sim N(\mu_a,\sigma_a^2)$ を $a_j>0$ に
+   切断（既定 $\mu_a=1$、$\sigma_a=1$）して反転 $(\theta,a)\to(-\theta,-a)$ を除く。$d_j\sim N(\mu_d,\sigma_d^2)$（既定 0、2）、
+   それぞれ独立。当面はサンプラー専用の事前分布クラスを使い、`priors.py` に合わせるのは `experimental` を出る条件に含める。
+4. **1 回の掃引の完全条件付き分布（段階 A）。** 観測された反応で $m_{ij}=1$、欠測で $0$ とする（欠測はどの和からも
+   落ちる。その $Z_{ij}$ も抽出して捨てるので、パターンによって shape は変わらない）。
+   1. $Z_{ij}\mid\cdot\sim N(\eta_{ij},1)$ を、$y_{ij}=1$ なら $(0,\infty)$、$y_{ij}=0$ なら $(-\infty,0)$ に切断。
+   2. $\theta_i\mid\cdot\sim N\!\big(v_i\sum_j m_{ij}a_j(Z_{ij}-d_j),\,v_i\big)$、
+      $v_i=(1+\sum_j m_{ij}a_j^2)^{-1}$。
+   3. $(a_j,d_j)\mid\cdot$: 観測のある受検者での $Z_{\cdot j}$ の $(\theta_i,1)$ へのベイズ回帰で、2 変量正規
+      $N(\mathbf b_j,\mathbf V_j)$、
+      $\mathbf V_j^{-1}=\boldsymbol\Lambda_0+\sum_i m_{ij}\mathbf x_i\mathbf x_i^\top$、
+      $\mathbf b_j=\mathbf V_j(\boldsymbol\Lambda_0\boldsymbol\beta_0+\sum_i m_{ij}\mathbf x_iZ_{ij})$、
+      $\mathbf x_i=(\theta_i,1)^\top$ を $a_j>0$ に切断したもの。$a_j$ を周辺の切断正規から引き、次に $d_j\mid a_j$ を条件付き
+      正規から引く。これは組の厳密な抽出である（2 回のギブスではなく 1 ブロック）。
+   4. 項目 5 の混合のための移動。
+
+   **切断正規。** `jax.random.truncated_normal` は一様乱数を $\Phi$ で写すので、遠い裾で精度がなくなる。サンプラーは
+   $X\sim N(0,1)\mid X>l$ を精度が残る側の逆関数法で引く: $l<0$ なら $X=\Phi^{-1}(\Phi(l)+U\Phi(-l))$、$l\ge0$ なら
+   $X=-\Phi^{-1}(U\Phi(-l))$（$U\sim\mathrm{U}(0,1)$）。どちらも float64 で $|l|\approx37$ まで正確で、$l$ はそこで切る
+   （プロビットの線形予測子が 37 を超えると確率は $1-10^{-300}$）。
+5. **混合（決定、2026-12-03）。** 項目 4 の素朴な掃引は 2 つの理由で混合が遅い。(i) 尤度は $(\theta,a,d)$ に
+   $a_j\theta_i+d_j$ を通してだけ依存するので、$\boldsymbol\theta$ の位置と尺度は $(\mathbf a,\mathbf d)$ と打ち消し合い、
+   事前分布 $\theta_i\sim N(0,1)$ でしか決まらない。掃引はこの尾根を小さな歩幅でしか進まない（長いテストでは傾きの
+   自己相関が 1 に近い）。(ii) $Z$ を与えるとパラメタがほぼ決まる（情報量の多いデータ拡大。van Dyk & Meng, 2001）。
+   そこで、事後分布を不変に保ちつつ尾根を一度に動く移動を加える。
+   - **尾根に沿った群移動**（パラメタ拡大。Liu & Wu, 1999; Liu & Sabatti, 2000）。変換
+     $$T_{\mu,s}:\ \theta_i\mapsto(\theta_i-\mu)/s,\quad a_j\mapsto a_js,\quad d_j\mapsto d_j+a_j\mu$$
+     はすべての $a_j\theta_i+d_j$、したがって $Z$ と尤度を変えず、$a_j>0$ も保つ。Liu & Sabatti（2000）により、
+     $g$ を $\pi(g)\propto p(T_g x)\,|J_g|\,H(dg)$（$H$ は Haar 測度）から引いて $T_gx$ に移ると $p$ は不変。1 パラメタの
+     部分群を 2 つ使う。どちらも可換なので左右の Haar 測度は一致する。
+     - *位置*（$s=1$。$J=1$、$H=d\mu$）:
+       $\pi(\mu)\propto\prod_i\phi(\theta_i-\mu)\prod_j\phi\big((d_j+a_j\mu-\mu_d)/\sigma_d\big)$ は、精度
+       $N+\sum_ja_j^2/\sigma_d^2$、平均 $\big(\sum_i\theta_i-\sum_ja_j(d_j-\mu_d)/\sigma_d^2\big)/\text{精度}$ の正規分布。
+       厳密に抽出できる。
+     - *尺度*（$\mu=0$。$|J|=s^{J-N}$、$H=ds/s$）:
+       $\pi(s)\propto s^{J-N-1}\exp\!\big(-\tfrac{S}{2s^2}\big)\prod_j\pi_a(a_js)$、$S=\sum_i\theta_i^2$。傾きの事前分布が
+       なければ $w=s^{-2}$ は $\mathrm{Gamma}\big((N-J)/2,\ S/2\big)$。これを提案分布とする独立型 Metropolis で、受理比は
+       傾きの事前分布の比 $\prod_j\pi_a(a_js')/\pi_a(a_js)$ になり、傾きの事前分布がきつくなければ 1 に近い。$N>J$ が必要。
+     尤度が打ち消すので移動の計算量は $O(N+J)$ で、掃引に比べればほぼ無料。
+   - **織り込み（ASIS; Yu & Meng, 2011）**（次の段階）: 項目のブロックについて、十分なデータ拡大（$Z$）と補助的な
+     データ拡大（$\varepsilon_{ij}=Z_{ij}-a_j\theta_i-d_j$）を 1 回の掃引の中で交互に使う。
+   - **項目ブロックの HMC**（比較用）: 項目パラメタを $\boldsymbol\theta$ を与えた条件付き分布で HMC/NUTS（自動微分）で
+     更新し、受検者は共役の抽出のままにする。
+
+   効果は仮定せずに測る。`benchmarks/gibbs_mixing.py` が、傾き・切片・$\theta$ の bulk / tail ESS を秒あたりと掃引あたりで、
+   各移動の有無について報告する。どの変種も、ベンチマークに数える前に項目 9 の同時分布の検定を通すこと。
+6. **JAX での実装。** 1 回の掃引は純粋関数 `(key, state, data, prior) -> state`、`state = (theta, a, d)`（$Z$ は各掃引の
+   最初に引き、持ち越さない）。ウォームアップと抽出は 2 つの `lax.scan`。チェーンは分割したキーと散らした初期値
+   （$d_j$ は観測された正答率から、$a_j=1$、$\theta_i=0$ をチェーンごとに揺らす）について `vmap` する。scan は
+   `thin` 回の掃引ごとに $(\mathbf a,\mathbf d)$ を出力する。$\boldsymbol\theta$（チェーンあたり $N\times$ 抽出数）は carry に
+   Welford 法の平均と分散を持ち、全抽出は `store_theta=True` のときだけ保存する。データは欠測をマスクした反応行列で、
+   shape は固定。同じプラットフォームでは、推定はデータ・設定・キーの決定的な関数になる。
+7. **結果（`GibbsResult`）。** 形 (チェーン, 抽出, 項目) の抽出 `a`・`d`、$\theta$ の事後平均と事後 SD、任意で $\theta$ の
+   抽出、尺度移動の受理率、設定とキー。`summary()` はパラメタごとの DataFrame で、平均、SD、2.5/50/97.5% 分位点、
+   平均の MCSE、順位正規化した分割 $\hat R$、bulk / tail ESS を返す。ArviZ の `InferenceData` への変換は後で任意依存に
+   する。
+8. **診断。** Vehtari, Gelman, Simpson, Carpenter & Bürkner（2021）の順位正規化した分割 $\hat R$（bulk と折り返しの
+   大きいほう）と bulk / tail ESS。ESS は FFT による自己相関と Geyer（1992）の初期単調列から、jit の外の NumPy で
+   計算する。R の参照は `posterior` パッケージ（`rhat`、`ess_bulk`、`ess_tail`）に固定した配列を渡したもの。
+9. **照合（V95）。** mirt に MCMC はないので、正しさを 3 通りで示す。
+   - **同時分布の検定**（Geweke, 2004, "getting it right"）: パラメタを与えてモデルから $\mathbf y$ を引くことと、
+     $\mathbf y$ を与えて 1 回掃引することを交互に繰り返すと、パラメタは事前分布に従うはずである。$a_1$、$d_1$、
+     $\theta_1$ の平均と分散を事前分布のものと（ESS から求めた）モンテカルロ標準誤差の 4 倍以内で比べ、間引いた抽出で
+     Kolmogorov–Smirnov 検定もする。回収の研究では見つからない条件付き分布の誤りや、群移動のヤコビアンの誤りを
+     見つけられる。素朴な掃引と、混合の移動それぞれについて行う。
+   - **外部の事後分布**（今後）: 段階 A は `MCMCpack::MCMCirt1d`（Albert のサンプラー。$(\alpha,\beta)$ のパラメタ化を
+     変換して）、段階 B は Stan NUTS の長い実行と比べ、事後平均と事後 SD が差の MCSE の 4 倍以内。
+   - **回収と確認**: シミュレーションデータで生成パラメタを回収すること、$N$ が大きいときロジスティックモデルの事後
+     平均が `fit()` の MML 推定値に近づくこと。
+
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
 - Akaike, H. (1974). A new look at the statistical model identification. *IEEE Transactions on Automatic Control*, 19(6), 716–723.
+- Albert, J. H. (1992). Bayesian estimation of normal ogive item response curves using Gibbs sampling. *Journal of Educational Statistics*, 17(3), 251–269.
+- Albert, J. H., & Chib, S. (1993). Bayesian analysis of binary and polychotomous response data. *Journal of the American Statistical Association*, 88(422), 669–679.
 - Asparouhov, T. (2005). Sampling weights in latent variable modeling. *Structural Equation Modeling*, 12(3), 411–434.
 - Auerswald, M., & Moshagen, M. (2019). How to determine the number of factors to retain in exploratory factor analysis: A comparison of extraction methods under realistic conditions. *Psychological Methods*, 24(4), 468–491.
 - Barnard, J., & Rubin, D. B. (1999). Small-sample degrees of freedom with multiple imputation. *Biometrika*, 86(4), 948–955.
 - Barton, M. A., & Lord, F. M. (1981). An upper asymptote for the three-parameter logistic item-response model. *ETS Research Report Series*, RR-81-20.
 - Battauz, M. (2013). IRT test equating in complex linkage plans. *Psychometrika*, 78(3), 464–480.
+- Béguin, A. A., & Glas, C. A. W. (2001). MCMC estimation and some model-fit analysis of multidimensional IRT models. *Psychometrika*, 66(4), 541–561.
 - Benjamini, Y., & Hochberg, Y. (1995). Controlling the false discovery rate: A practical and powerful approach to multiple testing. *JRSS B*, 57(1), 289–300.
 - Bernaards, C. A., & Jennrich, R. I. (2005). Gradient projection algorithms and software for arbitrary rotation criteria in factor analysis. *Educational and Psychological Measurement*, 65(5), 676–696.
 - Berndt, E. R., Hall, B. H., Hall, R. E., & Hausman, J. A. (1974). Estimation and inference in nonlinear structural models. *Annals of Economic and Social Measurement*, 3(4), 653–665.
@@ -4946,6 +5043,9 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Christensen, K. B., Makransky, G., & Horton, M. (2017). Critical values for Yen's Q3: Identification of local dependence in the Rasch model using residual correlations. *Applied Psychological Measurement*, 41(3), 178–194.
 - Cohen, J. (1960). A coefficient of agreement for nominal scales. *Educational and Psychological Measurement*, 20(1), 37–46.
 - Cook, R. D., & Johnson, M. E. (1981). A family of distributions for modelling non-elliptically symmetric multivariate data. *JRSS B*, 43(2), 210–218.
+- Cowles, M. K. (1996). Accelerating Monte Carlo Markov chain convergence for cumulative-link generalized linear models. *Statistics and Computing*, 6(2), 101–111.
+- Geweke, J. (2004). Getting it right: Joint distribution tests of posterior simulators. *Journal of the American Statistical Association*, 99(467), 799–804.
+- Geyer, C. J. (1992). Practical Markov chain Monte Carlo. *Statistical Science*, 7(4), 473–483.
 - Gu, M. G., & Kong, F. H. (1998). A stochastic approximation algorithm with Markov chain Monte-Carlo method for incomplete data estimation problems. *Proceedings of the National Academy of Sciences*, 95(13), 7270–7274.
 - Hastings, W. K. (1970). Monte Carlo sampling methods using Markov chains and their applications. *Biometrika*, 57(1), 97–109.
 - Hayashi, K., Bentler, P. M., & Yuan, K.-H. (2007). On the likelihood ratio test for the number of factors in exploratory factor analysis. *Structural Equation Modeling*, 14(3), 505–526.
@@ -4956,7 +5056,12 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Jennrich, R. I., & Bentler, P. M. (2011). Exploratory bi-factor analysis. *Psychometrika*, 76(4), 537–549.
 - Jennrich, R. I., & Sampson, P. F. (1966). Rotation for simple loadings. *Psychometrika*, 31(3), 313–323.
 - Kaiser, H. F. (1958). The varimax criterion for analytic rotation in factor analysis. *Psychometrika*, 23(3), 187–200.
+- Liu, J. S., & Sabatti, C. (2000). Generalised Gibbs sampler and multigrid Monte Carlo for Bayesian computation. *Biometrika*, 87(2), 353–369.
+- Liu, J. S., & Wu, Y. N. (1999). Parameter expansion for data augmentation. *Journal of the American Statistical Association*, 94(448), 1264–1274.
+- Polson, N. G., Scott, J. G., & Windle, J. (2013). Bayesian inference for logistic models using Pólya–Gamma latent variables. *Journal of the American Statistical Association*, 108(504), 1339–1349.
 - Rubin, D. B. (1987). *Multiple imputation for nonresponse in surveys*. Wiley.
+- van Dyk, D. A., & Meng, X.-L. (2001). The art of data augmentation. *Journal of Computational and Graphical Statistics*, 10(1), 1–50.
+- Vehtari, A., Gelman, A., Simpson, D., Carpenter, B., & Bürkner, P.-C. (2021). Rank-normalization, folding, and localization: An improved $\widehat{R}$ for assessing convergence of MCMC. *Bayesian Analysis*, 16(2), 667–718.
 - von Davier, M. (2005). *A general diagnostic model applied to language testing data* (ETS Research Report RR-05-16). Educational Testing Service.
 - von Davier, M., Gonzalez, E., & Mislevy, R. J. (2009). What are plausible values and why are they useful? *IERI Monograph Series*, 2, 9–36.
 - Davison, A. C., & Hinkley, D. V. (1997). *Bootstrap Methods and Their Application*. Cambridge University Press.
@@ -5112,6 +5217,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Yates, A. (1987). *Multivariate exploratory data analysis: A perspective on exploratory factor analysis*. State University of New York Press.
 - Yen, W. M. (1981). Using simulation results to choose a latent trait model. *Applied Psychological Measurement*, 5(2), 245–262.
 - Yen, W. M. (1984). Effects of local item dependence on the fit and equating performance of the three-parameter logistic model. *Applied Psychological Measurement*, 8(2), 125–145.
+- Yu, Y., & Meng, X.-L. (2011). To center or not to center: That is not the question—An ancillarity–sufficiency interweaving strategy (ASIS) for boosting MCMC efficiency. *Journal of Computational and Graphical Statistics*, 20(3), 531–570.
 - Zhang, D., & Davidian, M. (2001). Linear mixed models with flexible distributions of random effects for longitudinal data. *Biometrics*, 57, 795–802.
 - Zhang, J. (2007). Conditional covariance theory and DETECT for polytomous items. *Psychometrika*, 72(1), 69–91.
 - Zhang, J., & Stout, W. (1999). The theoretical DETECT index of dimensionality and its application to approximate simple structure. *Psychometrika*, 64(2), 213–249.
