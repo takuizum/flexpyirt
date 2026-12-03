@@ -126,8 +126,8 @@ def fit(
     method : BAEM or MHRM, optional
         Estimation method: Bock–Aitkin EM settings (default ``BAEM()``), or :class:`MHRM` for
         Metropolis–Hastings Robbins–Monro estimation (Cai, 2010; DESIGN.md §42), which needs
-        ``key`` and supports single-group multidimensional normal models with 2PL, GRM and GPCM
-        items. With MH-RM, ``quadrature`` is the quadrature of the result (its ``loglik``,
+        ``key`` and supports multidimensional normal models (one or more groups) with 2PL, GRM
+        and GPCM items. With MH-RM, ``quadrature`` is the quadrature of the result (its ``loglik``,
         scores and other methods; default: the product grid for up to 3 factors,
         :meth:`Quadrature.qmc` for 4–5 and :meth:`Quadrature.adaptive_qmc` beyond) and
         ``se`` is ``"louis"`` (the default ``"oakes"`` is read as ``"louis"``) or ``None``.
@@ -250,15 +250,12 @@ def fit(
         )
     _check_starts(n_starts, start_scale, key)
     if spec.has_item_design and (
-        se in ("sandwich", "crossprod")
-        or weights is not None
-        or n_starts > 1
-        or spec.is_empirical_histogram
-        or (method is not None and (method.squarem or method.anderson or method.warmup_dtype))
+        spec.is_empirical_histogram
+        or (method is not None and (method.anderson or method.warmup_dtype))
     ):
         raise SpecificationError(
-            "A model with an item design supports se='oakes', 'hessian' or None, plain EM, no "
-            "weights, one start and Normal, Davidian or mixture latent distributions "
+            "A model with an item design supports plain EM and SQUAREM (no Anderson acceleration "
+            "or float32 warmup) and Normal, Davidian or mixture latent distributions "
             "(DESIGN.md §39)."
         )
     method = BAEM() if method is None else method
@@ -302,7 +299,15 @@ def fit(
         eta0 = np.zeros(int(free_rows["free_id"].max()) + 1 if len(free_rows) else 0)
         eta0[free_rows["free_id"].to_numpy(dtype=int)] = free_rows["value"].to_numpy(dtype=float)
         return _adaptive.fit_adaptive(
-            spec, prep, method=method, quadrature=quadrature, se=se, eta0=eta0
+            spec,
+            prep,
+            method=method,
+            quadrature=quadrature,
+            se=se,
+            eta0=eta0,
+            n_starts=n_starts,
+            start_scale=start_scale,
+            key=key,
         )
     compiled = compile_problem(
         spec,
@@ -317,7 +322,17 @@ def fit(
     if spec.has_item_design:
         from flexpyirt.item_design import fit_design
 
-        return fit_design(spec, prep, compiled, method=method, quadrature=quadrature, se=se)
+        return fit_design(
+            spec,
+            prep,
+            compiled,
+            method=method,
+            quadrature=quadrature,
+            se=se,
+            n_starts=n_starts,
+            start_scale=start_scale,
+            key=key,
+        )
 
     starts = None
     n_warmup_iter = 0
@@ -391,8 +406,6 @@ def _fit_mhrm(
 
     if se == "oakes":
         se = "louis"
-    if spec.is_multigroup or group is not None:
-        raise SpecificationError("MHRM supports a single group only.")
     prep = prepare(
         spec,
         data,

@@ -4061,7 +4061,7 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
    （どの行もパラメタ `param`。省略時は `"d"`）か、2 段の `(item, param)`（行ごとにパラメタを名指す。このとき `param` は
    省略する）。`item_design`（行 `(item, param, values)`）と `design_features` として持ち、`design_params` は構造化した
    パラメタの一覧。`_check_item_design` が確かめる: 同じ行が 2 度ないこと、既知の項目、パラメタがあること、有限、
-   単一群、1 因子。`FitResult.item_design` は `feature`、`estimate`、`se`。
+   潜在回帰がないこと。`FitResult.item_design` は `feature`、`estimate`、`se`。
    - *第 2 段階での変更。* 第 1 段階（v0.2.0）は行 `(item, values)` とフィールド `design_param` を持っていた。どちらも
      行 `(item, param, values)` になった。`with_item_design(design)` と `with_item_design(design, param="a")` の
      呼び方は変わらない。
@@ -4092,8 +4092,7 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
      派生した行は NaN でない `se` を持ってよく（ほかの固定した行はだめ）、その推定値は
      $\mathbf q^\top\hat{\boldsymbol\beta}$ に等しく（$10^{-10}$）、`vcov` は `item_design.vcov` の左上のブロックで
      なければならない。スキーマ 13 以前のファイルはデザインなしとして読む。
-6. **未対応。** 多母集団、多次元、同じモデルでの潜在回帰（§34）、経験ヒストグラム、SQUAREM / Anderson / `float32` のウォームアップ、ウェイト、
-   サンドイッチ SE、複数の初期値。
+6. **未対応。** 同じモデルでの潜在回帰（§34）、経験ヒストグラム、Anderson 加速、`float32` のウォームアップ。
 7. **照合（V67）。** TAM と比べる（分散自由の Rasch LLTM は `tam.mml(A = )`、2PL の切片のデザインは
    `tam.mml.2pl(A = , irtmodel = "2PL")`）。
    - **一致。** 推定値・傾き・分散・対数尤度は $10^{-8}$ 程度で一致する。
@@ -4113,6 +4112,47 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
    - **GRM**（TAM に対応するものがない）: `d1`、または `a` と `d1` への指示変数の列のデザインは
      `equal_across_items()` を再現する（単体テスト）。PCM の全閾値への $\mathbf Q=\mathbf I$ は構造化しない PCM の
      推定を再現する。
+9. **多母集団と多因子（第 3 段階）。**
+   - **多母集団。** $\boldsymbol\beta$ は群に共通。構造化した $(j,p)$ は群ごとに 1 行あり、既定の表はそれらの行に
+     1 つの `free_id` を与える（`build_table` での併合。潜在回帰の係数と同じ、§34.11）。そのため構造化したパラメタは
+     群の間で等しく、アンカー項目と同じく群の尺度をつなぐ。群ごとの係数は用意しない（TAM にも mirt にもない。
+     構造化した行を群ごとに自由にした表は `IdentificationError`）。構造化しないパラメタはモデル自身の等値制約に従い、
+     それらには今までどおり `equal_across_groups()` が要る。
+   - **多因子。** 変更はない。$\mathbf Q$ はどの項目パラメタ（`d`、`d1`..、`a1`..）にも使え、E ステップ、
+     $Q(\mathbf D\boldsymbol\eta)+\log\pi$ の同時 M ステップ、Oakes / Hessian の情報量はコアのものなので、多次元・
+     bifactor・two-tier（縮約した E ステップ、§17）をすでに扱える。潜在の分散・共分散は
+     $\boldsymbol\eta_{\text{plain}}$ に入る。
+   - **識別**（`_check_identification` とその多次元版の `_design_fixes_location`）。因子を $c$ だけずらすと、
+     構造化した切片の行はそれぞれ $-v_rc$ だけ動く。$v_r=m_ra_j$（$a_j$ は項目のその因子への傾きで、自由なら 1。
+     $m_r$ は PCM / GPCM 項目の $d_k$ なら $k$、それ以外は 1）。共通の $\boldsymbol\beta$ がこれを吸収できるのは
+     $\mathbf v\in\operatorname{col}(\mathbf Q_r)$ のときだけ。そうでなければデザインは固定した切片と同じく
+     すべての群の位置を固定し、潜在平均を自由にできる（たとえば切片の列がなく、行がすべて 0 の項目があるデザイン）。
+     名義項目と独自の項目は「固定しない」とする（保守的）。傾きへのデザインは尺度を固定しない
+     （$s\mathbf Q\boldsymbol\beta=\mathbf Q(s\boldsymbol\beta)$）。
+   - **照合（V79）。** TAM と比べる: 2 群の Rasch LLTM（`tam.mml(A = , group = )`）、2 群で切片をデザインで与えた
+     2PL（`tam.mml.2pl(A = , group = )`）、項目間 2 次元の Rasch LLTM（`tam.mml(A = , Q = )`）。潜在平均はすべて
+     自由で切片の列はない。平均を固定すると TAM の共分散の更新は最尤推定にならないため（VALIDATION.md V79）。SE は
+     V67 と同じく中心差分 Hessian と比べる。指示変数の列のデザインは、2 群・相関のある 2 因子・bifactor で
+     `equal_across_items()`（と `equal_across_groups()`）を機械精度で再現する（単体テスト）。
+10. **ウェイトと頑健な SE（第 4 段階）。** ウェイトはコンパイルした度数に入るので、デザインの EM はそのままで重み付き
+    対数尤度を最大化する。$\boldsymbol\eta$ でのパターンごとのスコアは $\mathbf D^\top\mathbf s_p$ なので、
+    §17.5〜§17.6 の行列はどれも $\mathbf D^\top\mathbf M\mathbf D$ に移る（`_design_information`）: 外積の情報量、
+    Oakes のパン、`se="sandwich"` の（重み付き・クラスタ頑健な）中央の行列。照合（V80）は TAM の `pweights` と
+    （Rasch LLTM と、切片をデザインで与えた 2PL。TAM はウェイトの和を $N$ にそろえるので、対数尤度は
+    $N/\sum w$ 倍になる）。指示変数のデザインのサンドイッチ・外積・クラスタの SE は `equal_across_items()` のものと
+    機械精度で一致する（単体テスト）。
+11. **複数の初期値と SQUAREM（第 5 段階）。**
+    - **SQUAREM**（`design_squarem`）: Varadhan & Roland (2008) のスキーム S3 を $\boldsymbol\eta$ でのデザインの EM
+      写像に当てる。§4.6 と同じ安全策（候補が開いた境界の外に出るか、対数事後が $\boldsymbol\eta_1$ より低い間は
+      $\alpha\leftarrow(\alpha-1)/2$ と最大 10 回戻す。受け入れた候補のあとに安定化の EM を 1 回、そうでなければ
+      $\boldsymbol\eta_2$）。単調。`history` に反復ごとの EM の評価回数（2 か 3）と安全策を記録する。
+    - **複数の初期値。** 通常の問題の初期値（`_batch.perturbed_starts`。初期値 1 は既定値）を $\boldsymbol\eta$ に
+      移し（そのままの座標と、最小二乗の $\boldsymbol\beta$）、`vmap` でまとめて推定し（そのままの EM か SQUAREM）、
+      `fit()` と同じ規則（収束したものを優先し、同点は早い初期値）で最良のものを選ぶ。`FitResult.starts` も同じ。
+    - **確認**（単体テスト。外部の参照値はない。そのままの EM は V67〜V80 で照合済み）。SQUAREM はそのままの EM の
+      最適値（対数尤度 $10^{-8}$、係数 $10^{-6}$）に、少ない反復で単調に達する。複数の初期値では初期値 1 が
+      1 つの初期値での推定を再現する。
+    - Anderson 加速と `float32` のウォームアップは未対応のまま。
 
 ## 40. コピュラ IRT: 残差依存コピュラと因子コピュラ
 
@@ -4615,12 +4655,40 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       Oakes の恒等式と同じ）。列ごと（勾配の JVP）に計算する。`jax.hessian` はすべての接ベクトルを一度に流すため
       メモリが足りなくなった（1024 点で 43 GB）。適応の過程は微分しない（§12.6 の懸念）。
     - **診断。** パターンの有効点数 $(\sum_q w_{pq})^2/\sum_q w_{pq}^2$ の最小値が $Q$ の 5% を下回ると警告する。
-    - **範囲（実装済み）。** 単一群。自由パラメタのない潜在分布（探索的モデル、または相関を固定した確認的モデル。
-      相関が自由だと潜在の M ステップが要るので対象外）。事前分布、項目間で共有するパラメタ、ウェイト・クラスター、
-      複数の初期値は不可。`se` は `"oakes"`、`"hessian"`（ここでは同じ行列）か `None`。$D=2,\dots,9$（潜在の相関の名前
+    - **範囲（第 1 段階、2026-12-01）。** 単一群。自由パラメタのない潜在分布。事前分布、項目間で共有するパラメタ、
+      ウェイト・クラスター、複数の初期値は不可。`se` は `"oakes"`、`"hessian"` か `None`。得点は EAP のみ。第 2 段階
+      （下）で外した。
+    - **第 2 段階（決定と実装、2026-12-02、#215。V89 で照合）。** 各段階は離散化した尤度を直接（EM ではなく L-BFGS で）最大化する
+      ので、潜在の M ステップは要らない。
+      - *多母集団と自由な潜在モーメント。* パターンを（群、パターン）ごとに圧縮し、各ブロックが 1 つの群のパターンだけを
+        持つよう分ける。段階に保存するのは提案分布の項 $-\log Q+\tfrac D2\log2\pi+\tfrac12\lVert\mathbf z_q\rVert^2+
+        \log|s\hat{\mathbf L}_p|$ だけで、$\log\phi(\boldsymbol\theta_{pq};\boldsymbol\mu_g,\boldsymbol\Sigma_g)$ は目的関数の中で
+        パターンの群の現在の潜在パラメタで評価する。したがって自由な平均・分散・相関（どの群でも）を項目パラメタと
+        一緒に推定する。正定値でない共分散は非有限値になり、直線探索が退ける。Laplace の中心は群の潜在分布を使う。
+      - *自由な分散があるときの提案分布の幅。* 潜在分散のスコアは事後分布の裾を $(\theta-\mu)^2$ で重み付ける。V89a の
+        2 群の例で、格子の最尤推定値での焦点群 `var_1` の固定節点スコアは $s=1.2$、2048 点で 0.84（8192 点で 0.18）で、
+        推定値を 0.15 SE ずらし、SE を 17% 大きくした。$s=1.5$ では $-0.05$ で、潜在の SE はすべて格子の 0.1% 以内だった
+        （2026-12-02 計測）。そこで `proposal_scale=None`（既定）は 1.2、潜在の分散か相関が自由なら 1.5 とし、推定結果には
+        その数値を保存する。
+      - *事前分布・境界・共有パラメタ。* 目的関数は対数事後 $\tilde\ell+\log\pi$（§4.7）。L-BFGS-B には表の境界を渡し
+        （有限の境界は $10^{-8}(1+|b|)$ だけ内側に寄せる。$g=0$ や分散 0 では尤度が有限でないため）、Newton の刻みは
+        内側に入るまで半分にする。複数の項目や群が共有する自由パラメタの番号は 1 つの値に写るので、等値制約に
+        ほかの手当ては要らない。
+      - *複数の初期値。* §30.7 の各初期値（BA-EM と同じく境界のない尺度で摂動）から順に段階を回し、対数事後が最大のものを
+        採る。同点の規則と `FitResult.starts` は BA-EM と同じ。
+      - *ウェイト・クラスター・共分散。* パターンの度数はウェイトの和。`"crossprod"` と `"sandwich"` は最後の段階の節点での
+        パターンごとのスコア $\mathbf s_p=\nabla\log\tilde L_p$（ブロックごとに前進モード）を行に戻し、BA-EM と同じ meat
+        （§17.5–§17.6: $\sum_iw_i^2\mathbf s_i\mathbf s_i^\top$、またはクラスターの和と $G/(G-1)$）に事前分布の曲率を加え、
+        bread は負のヘッセ行列の逆行列。
+      - *得点。* MAP・ML・WLE は求積が要らないので、固定節点の採点（§15.39、§15.41）と同じ目的関数・Newton 反復・SE の
+        規則を、適応 EAP から始めて使う。PV は各行の適応節点での sampling–importance resampling（Rubin, 1987; Smith &
+        Gelfand, 1992）で、節点 $q$ を確率 $w_{pq}L_p/\tilde L_p$ で選ぶ。したがって引いた値は、モーメントが適応 EAP と SD に
+        なる重み付き節点の事後分布に従う。2048 点なら少数の draw で同じ点が出ることはまれ。EAPsum は 1 次元のまま。
+      - *まだ不可。* 正規でない潜在分布、バイファクター / 2 層、テストレットのコピュラ、項目デザイン、潜在回帰は
+        `SpecificationError` のまま。
+    - **両段階で共通。** $D=2,\dots,9$（潜在の相関の名前
       `cor_ij` が因子ごとに 1 桁なので、`with_factors()` と `with_exploratory_factors()` は 9 因子まで受け付け、
-      `Quadrature.qmc()` は 5 因子のまま）。得点は EAP のみ（採点するパターンごとに適応節点を置く）。全パターン共通の
-      節点が要る機能は `Quadrature.grid()` を通して `SpecificationError`。負荷量・回転・回転後の SE は動く（パラメタと
+      `Quadrature.qmc()` は 5 因子のまま）。全パターン共通の節点が要る機能（項目適合度、$M_2$、格子上の情報量）は `Quadrature.grid()` を通して `SpecificationError`。負荷量・回転・回転後の SE は動く（パラメタと
       共分散だけを使うため）。JSON は求積を保存する（スキーマ 15）。
     - **検討**（`benchmarks/adaptive_qmc_study.py`、2026-12-01）。生成パラメタでの対数尤度の、32,768 点に対する誤差
       （2PL、因子あたり 4 項目、$N=1500$）:
@@ -4655,7 +4723,15 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
    （$D\ge2$）の正規潜在分布、探索的（§41）と確認的（`with_factors`）のモデルで、潜在の平均・分散・相関はどれも
    自由でも固定でもよい。項目モデルは 2PL、GRM、GPCM。項目間で共有するパラメタも可。多母集団、bifactor / two-tier、
    正規でない潜在分布、重み、クラスター、事前分布、項目デザイン、潜在回帰、`n_starts > 1` はそれぞれ
-   `SpecificationError`。
+   `SpecificationError`。**第 2 段階（2026-12-02、#215。V90 で照合）: 多母集団。** 群ごとに項目パラメタ（BA-EM の
+   `equal_across_groups` と同じく自由パラメタの番号を共有して群間で等しくする）と正規の潜在分布を持ち、平均・分散・
+   相関はどれも自由にできる。受検者ごとの完全データ尤度は受検者の群を使う。項目の項はすべての群のパラメタで評価して
+   受検者の群のものを残し（群の one-hot との積。gather より速い）、群 $g$ の項目 $j$ の微分はその群の受検者だけで和を
+   とり（所属のマスク）、群の one-hot の選択で $\boldsymbol\eta$ に写す。したがって群間で共有するパラメタには和が
+   入る。項目の項の計算量は $G$ 倍になるが、ふつうの少数の群なら小さい。QMC 求積での結果の対数尤度は BA-EM と同じく
+   群で平均した提案分布（§31）を使う。**正規でない潜在分布は対象外のまま:** mirt の MH-RM は `dentype = "EH"`、`"EHW"`、
+   `"Davidian-k"`、`"mixture-k"` を受け付けず（"only applicable when method = 'EM'"、mirt 1.48.5 で確認、2026-12-02）、
+   照合する参照がない。調査ウェイトも受け付けない（`method %in% c("EM", "QMCEM", "MCEM")`）。
 2. **完全データ尤度。** 受検者の特性 $\boldsymbol\Theta=(\boldsymbol\theta_1,\dots,\boldsymbol\theta_N)$ を欠測データと
    みなし、
    $$\ell(\boldsymbol\eta;\mathbf Y,\boldsymbol\Theta)=\sum_{i=1}^N\Big[\sum_j\log P_j(y_{ij}\mid

@@ -1439,9 +1439,11 @@ print(lltm.parameters.query("param == 'd'")[["item", "estimate", "se"]].head(3))
 - `param="a"` なら切片の代わりに 2PL 項目の傾きを構造化する。`design` にない項目は自分のパラメタを持つ。
 - デザインは列について最大階数であること。構造化した項目パラメタは `parameters` に派生値（`free` は偽）として、デルタ法の
   標準誤差つきで現れる。スコアリング、適合度、その他のメソッドはそれを与えられた値として使う。
-- 単一群・1 次元のモデル。EM はそのままの形。`se="oakes"`、`"hessian"`、`None`。結果はほかと同じく JSON に保存して
+- 多母集団では係数は群に共通。構造化したパラメタは群の間で等しく、アンカー項目と同じく群の尺度をつなぐ。多因子・
+  bifactor・two-tier のモデルも同じように使える。
+- EM はそのままの形か SQUAREM（`BAEM(squarem=True)`）、複数の初期値（`n_starts=`）。`se` はすべて使え、標本ウェイト（`weights=`。`se="sandwich"` と `cluster=` も）に対応する。結果はほかと同じく JSON に保存して
   読み戻せる。
-- TAM（`tam.mml(A = )`、`tam.mml.2pl(A = )`。PCM / GPCM のデザインと、傾きと切片を同時に構造化したデザインも）と照合済み。
+- TAM（`tam.mml(A = )`、`tam.mml.2pl(A = )`。PCM / GPCM のデザインと、傾きと切片を同時に構造化したデザイン、2 群、2 因子も）と照合済み。
   係数の標準誤差は TAM と違う（[精度と検証](accuracy.ja.md)）。
 
 **多値項目（LPCM）。** `design` の索引を `(item, param)` にすると、PCM・GPCM・GRM 項目のカテゴリ切片
