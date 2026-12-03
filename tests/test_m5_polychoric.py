@@ -11,7 +11,6 @@ its own suite, and the two are required to agree here (DESIGN.md §16.18).
 from __future__ import annotations
 
 import json
-import warnings
 from functools import cache
 from typing import Any
 
@@ -34,6 +33,7 @@ from flexpyirt.errors import (
     SpecificationError,
 )
 from tests._reference import CTT_REFERENCE_DIR, check_reference_meta
+from tests._warnings import warnings_as_errors
 
 LAVAAN_TOL = 1e-6
 PSYCH_TOL = 1e-3
@@ -112,8 +112,7 @@ def _case(name: str) -> dict[str, Any]:
 
 @cache
 def _fit(name: str) -> PolychoricResult:
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
+    with warnings_as_errors():
         return polychoric(_frame(_case(name)), smooth=False)
 
 
