@@ -1483,7 +1483,7 @@ model.with_exploratory_factors(n_factors, *, anchors=None) -> Model
 
 全項目が全因子（`F1`…`FD`、2〜9 因子）に負荷し、潜在分布は $N(\mathbf 0,\mathbf I)$。回転は $D(D-1)/2$ 個の傾きを
 階段形に 0 に固定して識別する（アンカー $i$ は $m>i$ で $a_{im}=0$）。既定のアンカーは最後の項目、その 1 つ前の項目、
-…（mirt の `mirt(data, D)` と同じ）。`anchors` でほかの項目を指定できる。項目は `TwoPL`、`GRM`、`GPCM`。初期値は
+…（mirt の `mirt(data, D)` と同じ）。`anchors` でほかの項目を指定できる。項目は `TwoPL`、`ThreePL`、`FourPL`、`GRM`、`GPCM`、`Nominal`。初期値は
 ポリコリック相関と回転前の EFA から作る。推定後、各因子の傾きの和が正になるよう鏡映する。2〜3 因子は直積格子、
 4〜5 因子は `Quadrature.qmc()`、6〜9 因子は `Quadrature.adaptive_qmc()`（パターンごとの準モンテカルロ点）を使う。
 
@@ -1494,7 +1494,8 @@ result.loadings(*, rotation="oblimin", se=False, **options) -> Loadings
 ```
 
 探索的モデルの標準化負荷量 $\boldsymbol\lambda_j=(\mathbf a_j/1.702)/\sqrt{1+\lVert\mathbf a_j/1.702\rVert^2}$ を
-[`rotate`](#rotate) で回転したもの（`rotation="none"` で回転前。mirt の `summary(fit, rotate = )`）。`se=True` で
+[`rotate`](#rotate) で回転したもの（`rotation="none"` で回転前。mirt の `summary(fit, rotate = )`）。mirt と同じく、$K>2$ カテゴリの GPCM と名義反応の
+項目の傾きには先に $\sqrt{(K-1)\,1.702}$ を、名義反応ではさらに $\max_k\mathrm{ak}_k/(K-1)$（最大の得点係数）をかける。`se=True` で
 パターン負荷量と因子間相関のデルタ法の標準誤差を加える。`options` は `rotate` に渡す。
 
 #### `FitResult.rotate`
