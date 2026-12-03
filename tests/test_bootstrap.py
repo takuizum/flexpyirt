@@ -13,8 +13,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from flexpyirt import GRM, BootstrapResult, FitResult, Model, Normal, TwoPL, fit
-from flexpyirt.errors import SpecificationError
+from flexpyirt import BAEM, GRM, BootstrapResult, FitResult, Model, Normal, TwoPL, fit
+from flexpyirt._compile import prepare
+from flexpyirt.bootstrap import _design_draws, _design_strata
+from flexpyirt.errors import FlexpyirtWarning, SpecificationError
 
 ITEMS = [f"i{j}" for j in range(6)]
 
@@ -185,3 +187,125 @@ def test_errors() -> None:
         warnings.simplefilter("ignore")
         with pytest.raises(SpecificationError, match="sampling weights"):
             weighted.bootstrap(data, key=key)
+
+
+# ---- sampling weights and clusters: the design-based bootstrap (DESIGN.md §36.8) ------------
+
+
+@cache
+def _survey() -> tuple[pd.DataFrame, np.ndarray, np.ndarray]:
+    """A 2PL with 30 clusters of 20, a cluster effect and informative weights."""
+    rng = np.random.default_rng(217)
+    n_clusters, size = 30, 20
+    cluster = np.repeat(np.arange(n_clusters), size)
+    theta = rng.normal(0, 0.6, n_clusters)[cluster] + rng.normal(0, 0.8, cluster.size)
+    a = rng.lognormal(0, 0.25, len(ITEMS))
+    d = rng.normal(size=len(ITEMS))
+    p = 1 / (1 + np.exp(-(np.outer(theta, a) + d)))
+    y = (rng.random(p.shape) < p).astype(float)
+    weights = np.exp(0.5 * theta + rng.normal(0, 0.3, theta.size))
+    weights[:5] = 0.0  # ignored, as in fit()
+    return pd.DataFrame(y, columns=ITEMS), weights, np.asarray([f"s{c}" for c in cluster])
+
+
+@cache
+def _survey_fit() -> FitResult:
+    data, weights, cluster = _survey()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", FlexpyirtWarning)
+        return fit(
+            Model.uniform(TwoPL(), items=ITEMS),
+            data,
+            weights=weights,
+            cluster=cluster,
+            se="sandwich",
+            method=BAEM(tol=1e-8),
+        )
+
+
+def test_design_draws() -> None:
+    """n_h - 1 PSUs drawn per stratum; every row of a PSU gets its count (Rao-Wu-Yue)."""
+    strata = np.repeat([0, 1], [6, 9])
+    psu = np.r_[np.repeat([0, 1, 2], 2), np.arange(3, 12)]
+    counts, factor = _design_draws(jax.random.key(1), strata, psu, 400)
+    np.testing.assert_allclose(factor, np.r_[np.full(6, 1.5), np.full(9, 9 / 8)])
+    first_rows = np.r_[0, 2, 4]  # one row per PSU of stratum 0
+    assert (counts[:, first_rows].sum(axis=1) == 2).all()
+    assert (counts[:, 6:].sum(axis=1) == 8).all()
+    np.testing.assert_array_equal(counts[:, 0], counts[:, 1])  # same PSU, same count
+    # E[r] = (n_h - 1) / n_h, so E[w^(b)] = w (SD of the mean at most 0.05 here).
+    np.testing.assert_allclose((counts * factor).mean(axis=0), 1.0, atol=0.2)
+    again, _ = _design_draws(jax.random.key(1), strata, psu, 400)
+    np.testing.assert_array_equal(again, counts)
+
+
+def test_design_strata() -> None:
+    group = np.array([0, 0, 1, 1])
+    np.testing.assert_array_equal(_design_strata(group, np.array([0, 0, 1, 1])), group)
+    np.testing.assert_array_equal(_design_strata(group, np.array([0, 1, 0, 1])), np.zeros(4))
+    with pytest.raises(SpecificationError, match="two primary sampling units"):
+        _design_draws(jax.random.key(0), np.array([0, 0, 1]), np.array([0, 1, 2]), 3)
+
+
+@pytest.mark.slow
+def test_weighted_replicate_is_a_weighted_fit() -> None:
+    """A replicate equals fit() with the replicate weights w_i n/(n-1) r_c."""
+    data, weights, cluster = _survey()
+    res = _survey_fit()
+    boot = res.bootstrap(
+        data, n_replicates=3, key=jax.random.key(7), kind="nonparametric",
+        weights=weights, cluster=cluster,
+    )  # fmt: skip
+    keep = weights > 0
+    spec = Model.uniform(TwoPL(), items=ITEMS)
+    codes = prepare(
+        spec, data, group=None, item_names=None, table=None, weights=weights, cluster=cluster
+    ).cluster
+    assert codes is not None
+    counts, factor = _design_draws(
+        jax.random.key(7), np.zeros(int(keep.sum()), dtype=np.int64), codes, 3
+    )
+    w_b = weights[keep] * factor * counts[1]
+    rows = w_b > 0
+    refit = fit(
+        spec,
+        data[keep][rows],
+        weights=w_b[rows],
+        table=res.parameters,
+        se=None,
+        method=BAEM(tol=1e-8),
+    )
+    np.testing.assert_allclose(boot.replicates.iloc[1], refit._eta, atol=1e-6)
+
+
+@pytest.mark.slow
+def test_design_bootstrap_close_to_cluster_sandwich() -> None:
+    """boot_se estimates the design-based variance of fit(se="sandwich") (DESIGN.md §36.8)."""
+    data, weights, cluster = _survey()
+    boot = _survey_fit().bootstrap(
+        data, n_replicates=200, key=jax.random.key(8), kind="nonparametric",
+        weights=weights, cluster=cluster,
+    )  # fmt: skip
+    assert boot.n_converged == 200
+    ratio = boot.parameters["boot_se"] / boot.parameters["se"]
+    # Monte Carlo error of an SD from 200 replicates: about 5%.
+    assert 0.85 < float(np.median(ratio)) < 1.15
+    assert np.all((ratio > 0.6) & (ratio < 1.5))
+
+
+def test_design_bootstrap_errors() -> None:
+    data, weights, cluster = _survey()
+    res, key = _survey_fit(), jax.random.key(0)
+    with pytest.raises(SpecificationError, match="kind='nonparametric'"):
+        res.bootstrap(data, key=key, weights=weights, cluster=cluster)
+    with pytest.raises(SpecificationError, match="fit's weights"):
+        res.bootstrap(data, key=key, kind="nonparametric", weights=2 * weights)
+    with pytest.raises(SpecificationError, match="clusters"):
+        res.bootstrap(
+            data, key=key, kind="nonparametric", weights=weights,
+            cluster=np.where(cluster == "s1", "s2", cluster),
+        )  # fmt: skip
+    with pytest.raises(SpecificationError, match="has none"):
+        _fit().bootstrap(_data(), key=key, kind="nonparametric", weights=np.ones(len(_data())))
+    with pytest.warns(FlexpyirtWarning, match="cluster="):
+        res.bootstrap(data, key=key, n_replicates=2, kind="nonparametric", weights=weights)

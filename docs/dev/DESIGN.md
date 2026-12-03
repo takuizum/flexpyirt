@@ -5196,10 +5196,63 @@ two groups.
    `interval(level)` and `p_value(alternative)`:
    $p=(1+\#\{T^*_b\ge T\})/(1+B)$ (Davison & Hinkley, 1997, eq. 4.11), `"less"`, and
    `"two_sided"` = $\min(1,2\min(p_\ge,p_\le))$.
-7. **Not supported.** Fits with sampling weights (replicates would need the sampling design;
-   `SpecificationError`), bifactor and two-tier models (not yet). Bias-corrected (BCa) intervals
-   and a jackknife are possible additions.
-8. **Validation (V64).** (a) mirt's `boot.mirt()` with 2000 replicates against flexpyirt's
+7. **Not supported.** Bifactor and two-tier models (not yet), and the parametric bootstrap of a
+   weighted or clustered design (item 8). Bias-corrected (BCa) intervals and a jackknife are
+   possible additions.
+8. **Sampling weights and clusters: the design-based bootstrap (#217, V91).**
+   - **API.** `bootstrap(..., weights=None, cluster=None)`. A fit with `weights=` needs the same
+     weights (their sum must equal `FitResult._sum_weights` to $10^{-10}$ relative, and the
+     number of rows with a positive weight `n_obs`); an unweighted fit refuses `weights`.
+     `cluster` gives the primary sampling units (PSUs); a fit with clusters checks their number
+     against `_n_clusters`. Both require `kind="nonparametric"`: a parametric bootstrap draws
+     from the model and has no sampling design to follow. A nonparametric bootstrap of a fit
+     with clusters but without `cluster=` resamples respondents and warns
+     (`FlexpyirtWarning`).
+   - **Replicates: the rescaling bootstrap** (Rao & Wu, 1988; Rao, Wu & Yue, 1992). The PSUs are
+     the clusters, or the respondents without `cluster`. The strata are the model's groups when
+     every PSU lies in one group, and one stratum otherwise (clusters that span groups). In
+     stratum $h$ with $n_h\ge2$ PSUs, draw $n_h-1$ PSUs with replacement; with $r^{(b)}_{hc}$ the
+     number of times PSU $c$ is drawn, the replicate weight of respondent $i$ in PSU $c$ is
+     $$w^{(b)}_i=w_i\,\frac{n_h}{n_h-1}\,r^{(b)}_{hc}.$$
+     ($w_i=1$ for an unweighted fit with clusters.) The model is refitted to
+     $\max_\eta\sum_iw_i^{(b)}\log L_i(\eta)$ (plus the prior). This is the "subbootstrap" of
+     R's survey package (`as.svrepdesign(type = "subbootstrap")`, `subbootweights()`), with the
+     rescaling factor $\lambda=1$ of Rao, Wu & Yue (sampling with replacement, or a negligible
+     first-stage sampling fraction).
+   - **Why $n_h-1$.** With $m_h=n_h-1$ draws the bootstrap variance of a linear statistic equals
+     the with-replacement design-based variance estimator $\frac{n_h}{n_h-1}\sum_c(u_c-\bar u)^2$
+     exactly, for any $n_h$ (Rao & Wu, 1988). The weighted estimator is a smooth function of
+     the weighted score totals, so `boot_se` estimates the same variance as
+     `fit(..., se="sandwich")` with the same `weights` / `cluster` (§17.6: $\frac{G}{G-1}
+     \sum_cu_cu_c^\top$ with clusters), up to the centring of the scores within strata, which
+     the sandwich does not do, and its missing $\frac{n}{n-1}$ without clusters. An unweighted, unclustered fit keeps the
+     ordinary bootstrap of item 3 (all $n_g$ rows drawn): its results do not change.
+   - **Computation.** The data are compiled once with the fit's weights; replicate $b$ changes
+     only the pattern counts, $c^{(b)}_p=\sum_{i:\,y_i=p}w^{(b)}_i$, so the replicates stack
+     for `run_batch` as in the unweighted case. Rows with weight 0 are dropped first, as in
+     `fit()`.
+   - **Summaries.** As in item 6: `boot_se` is the SD (ddof 1) of the converged replicates, which
+     is survey's replicate variance with `scale` $=1/(B-1)$ centred at the replicate mean
+     (`mse = FALSE`). With `statistic`, the replicate fit is weighted (its `_sum_weights` is the
+     replicate total, so data-based fit statistics refuse it, §17.4), and `data` holds the drawn
+     rows, each PSU's rows repeated $r^{(b)}_{hc}$ times; the replicate weights are not passed.
+   - **Validation (V91).** (a) R recomputation (`validation/r/v91_weighted_bootstrap_reference.R`):
+     30 replicate-weight vectors from survey's `subbootweights()`, a mirt refit with
+     `survey.weights` for each; flexpyirt's replicates with survey's multipliers in place of its
+     own draws (which also checks the strata and the factor $n_h/(n_h-1)$). A 2PL with 40
+     schools (one stratum, PSU = school, 3% missing) and a two-group 2PL (strata = groups,
+     PSU = respondent): replicate estimates within $10^{-6}$ (measured $1.0\times10^{-9}$ and
+     $5.1\times10^{-7}$), bootstrap SEs $10^{-5}$ relative. In the two-group case the focal
+     variance is fixed at 1: with it free, mirt's EM stopped $4\times10^{-4}$ to $6\times10^{-2}$
+     below the weighted maximum in log-likelihood. (b) Repeated sampling
+     (`validation/simulation/weighted_bootstrap.py`, 200 informative two-stage samples of 40
+     schools from a population of 1000 schools, $B=200$): bootstrap SE over the empirical SD
+     0.97–1.10 for 14 of the 16 parameters; the item with $d=2.7$ gets 1.78 and 1.93, because a
+     few replicates have very large estimates (the SD is not robust to them; the sandwich gives
+     0.92–0.94 there). Percentile coverage 0.932 on average (0.905–0.960; binomial SE 0.015),
+     Wald coverage with the sandwich 0.950. (c) Unit tests: the draws, the strata, a replicate
+     equals `fit()` with the replicate weights, the SEs against the cluster sandwich, errors.
+9. **Validation (V64).** (a) mirt's `boot.mirt()` with 2000 replicates against flexpyirt's
    nonparametric bootstrap with 2000 (2PL with missing responses, GRM): random on both sides,
    so the tolerance comes from the Monte Carlo error. (b) A simulation study of the type I
    error of the parametric bootstrap M2 test (`validation/simulation/bootstrap_type1.py`).
@@ -5669,7 +5722,7 @@ bound is a later stage). A testlet without missing responses uses every cell as 
   $\tfrac12\chi^2_0+\tfrac12\chi^2_1$). `compare_fits()` warns when consecutive models differ in their number of testlets (Self & Liang,
   1987).
 
-### 40.6 Downstream features not available for model A
+### 40.6 Downstream features of model A
 
 A testlet is treated as one pseudo-item that is independent of the other items and testlets given
 $\theta$. Supported (unidimensional models, with every latent distribution the feature
@@ -5683,14 +5736,25 @@ supports without testlets; the multidimensional case is at the end of this secti
   $I_c(\theta)=\sum_{\mathbf y}\pi_{c\mathbf y}(\theta)\,(\partial\log\pi_{c\mathbf y}/\partial\theta)^2$.
   `test_information()` and `reliability()` use it in place of the sum of the testlet items'
   informations. The $I(\theta)$ of WLE (Warm, 1989) uses the table with the missing items summed
-  out. `item_information()` and `information_matrix()` raise (the information of one item inside
-  a testlet is not defined).
+  out. `item_information()` of an item inside a testlet is the information of its response
+  taken alone, $I_j(\theta)=\sum_kP_{jk}(\partial\log P_{jk}/\partial\theta)^2$: the copula
+  leaves the margin $P_{jk}(\theta)$ unchanged, and the marginal copula of a single item is that
+  margin, so this is the information of the item in a form that holds no other item of its
+  testlet. The items of a testlet do not add up, $I_c\ne\sum_{j\in c}I_j$ in general, so the
+  sum of the columns of `item_information()` is not `test_information()` (it is under local
+  independence only). `information_matrix(item=j)` is the same $1\times1$ value;
+  `information_matrix()` without `item` is the test information with the testlets (the matrix of
+  `test_information()`). For `BoundaryMixture`, $I_c$ is not defined at a $\theta$ where two
+  cumulative probabilities of a testlet's items are equal (a kink of $\min$ / $\max$; the
+  one-sided derivatives differ); autodiff returns one subgradient there.
 - **Summed scores.** The Lord–Wingersky recursion replaces each testlet by a pseudo-item with the
   distribution of its summed score $P(\sum_{j\in c}Y_j=s\mid\theta)$ (`summed_score_table()`,
   `"EAPsum"`).
 - **Simulation and bootstrap.** `simulate_responses()` works from a fit: the joint response of a
   testlet is one draw from its cell table (inversion of the uniform number of its first item).
-  Simulation from a `Model` with an item bank raises (a bank has no dependence parameters). The
+  From a `Model` with an item bank the dependence parameters are given by `dependence=` (testlet
+  name to $\delta_c$, the same in every group; required exactly when the model has testlets, and
+  inside the family's bounds); the draws are then those of a fit with the same values. The
   bootstrap fits its replicates one by one (their sub-pattern tables differ, so they do not stack).
 - **Fit.** S-X2: for item $j$ of a testlet the expected proportions convolve the joint distribution
   of the item response and the testlet's summed score $T_c$ with the recursion without the testlet,
@@ -5711,7 +5775,20 @@ supports without testlets; the multidimensional case is at the end of this secti
   (`score_distribution()`, `scale_table()`, `irt_equate()`, `classification_accuracy()`). When a
   form holds some items of a testlet only, they follow the marginal copula (the same family and
   $\delta$). Rudner's method uses the testlet information. Standard errors of equated scores
-  (`se=True`) raise.
+  (`se=True`, §35) take the dependence parameters into the delta method with the item
+  parameters: the form is a function of the fit's free parameters, with $\delta_c$ of the form's
+  group read from `eta` through its `free_id` (a testlet with fewer than two items in the form
+  drops out, so its $\delta_c$ has derivative 0). IRT true-score equating uses the margins only,
+  so its derivatives with respect to $\delta_c$ are 0; observed-score equating depends on
+  $\delta_c$ through the score distributions.
+- **JSI.** Removing item $j$ treats its responses as missing (§16.17), which for a testlet item
+  marginalizes its axis of the cell table: the testlet becomes $c\setminus\{j\}$ with the same
+  family and $\delta_c$ (an argument at 1 gives the same family in $m-1$ dimensions for all four
+  families of §40.2). In the compiled problem this sets the item's axis of the incidence matrix
+  $\mathbf M_c$ to every category (shape-preserving, so one compilation serves every removed
+  item). When $c\setminus\{j\}$ has one item left, $\delta_c$ no longer enters the likelihood
+  and is held at its estimate (left out of the Newton steps). JSI then shows dependence that the
+  copula leaves unexplained, as LD $X^2$ does.
 - **Tests and SEs.** Profile-likelihood intervals, Lagrange multiplier tests and the likelihood-ratio
   DIF tests work through the generic machinery. `se="sandwich"` / `"crossprod"` include the testlets'
   sub-pattern terms in the per-pattern scores. The sandwich with weights or clusters builds its
@@ -5721,9 +5798,8 @@ supports without testlets; the multidimensional case is at the end of this secti
 - `link()` and the common-item screening use the marginal parameters only and work unchanged. The
   simulation of the model-based parallel analysis draws from the cell tables.
 
-Still raising `SpecificationError`: `item_information()` and `information_matrix()` (not defined),
-`jsi()` (removing an item breaks its testlet), standard errors of equated scores, simulation from a
-`Model` with an item bank.
+Nothing in this section raises any more; copula models still raise with latent regression and
+item designs (§40.3).
 
 **Multidimensional models with testlets** (`with_factors`, `with_bifactor`, `with_two_tier`;
 §40.3). Supported:
@@ -5762,11 +5838,13 @@ equating and classification are unidimensional features without testlets as well
    (done; §40.9).
 8. Fit statistics (S-X2, person fit, M2, local dependence), equating and classification from score
    distributions, profile-likelihood intervals, Lagrange multiplier tests, robust SEs (done; §40.9).
-9. Latent distributions other than `Normal`, parameters shared across items and testlets,
-   multidimensional models (`with_factors`, `with_bifactor`, `with_two_tier`) (done; §40.9, V83).
-10. Left: standard errors of equated scores, large testlets through the closed form of the
-    boundary mixture, priors on $\delta$, latent regression, item designs, and for
-    multidimensional models S-X2, M2 and local dependence.
+9. Item information, JSI, standard errors of equated scores, simulation from a `Model` (done;
+   §40.9, V82).
+10. Latent distributions other than `Normal`, parameters shared across items and testlets,
+    multidimensional models (`with_factors`, `with_bifactor`, `with_two_tier`) (done; §40.9, V83).
+11. Left: large testlets through the closed form of the boundary mixture, priors on $\delta$,
+    latent regression, item designs, and for multidimensional models S-X2, M2 and local
+    dependence.
 
 ### 40.8 B. Factor copulas
 
@@ -5818,7 +5896,7 @@ existing quadrature grid.
   fires for a Frank `delta` above 20 (Kendall's $\tau\approx0.82$), and a reverse-keyed item under
   Frank or Gumbel ends at the lower bound of `delta` with the generic boundary warning; the class
   docstring says to recode such items.
-### 40.9 Validation (V71, V72)
+### 40.9 Validation (V71, V72, V82)
 
 - **V71 (A).** (a) Copula values: R `copula::pCopula` (Frank, Clayton, 2–4 dimensions). (b) Person
   likelihoods at sirt's estimates on sirt's grid (`theta.k` with normalized normal-density
@@ -5961,6 +6039,23 @@ existing quadrature grid.
   confirms that `"rgum"` is the survival Gumbel copula. Joint maximum likelihood is 0.005 to 5.4
   higher in log-likelihood than the two-stage estimate. Oakes and Hessian SEs agree to $10^{-5}$
   relative, and saving to and loading from JSON leaves the estimates unchanged.
+- **Result of stage 9 (V82, 2026-12-02).** (1) Item and test information at fixed parameters
+  (`tests/reference/v82_copula_information.json`; seven items, 2PL and graded with $K=3,4$,
+  testlets of three and two items; the four families): `item_information()` against mirt's
+  `iteminfo()` to $4\times10^{-15}$ relative; `test_information()` against an independent R
+  computation (inclusion–exclusion cell tables from `probtrace()`, Richardson-extrapolated
+  central differences, $h=10^{-5}$) to $5\times10^{-10}$ relative (tolerance $10^{-8}$); the cell
+  tables of graded items and `GumbelHougaard` against R to $10^{-12}$. The first grid hit two
+  kinks of the boundary mixture ($F_{q5}(1)=F_{q6}(0)$ at $\theta=1$), where the two programs
+  return different one-sided values ($5\times10^{-5}$); the grid is shifted by 0.1. (2) JSI: the
+  refit for removing an item of a three-item testlet, of a two-item testlet (which dissolves) and
+  of an item outside testlets agrees with a separate `fit()` of the reduced model with Hessian
+  SEs to $2\times10^{-5}$ on the JSI scale. (3) Equated-score SEs (observed-score and true-score,
+  two copula fits) agree with central differences of the public `irt_equate()` through the
+  perturbed fits to $10^{-4}$ relative; the true-score derivatives in $\delta$ are below
+  $10^{-8}$ and the observed-score ones above $10^{-3}$. (4) Simulation from a `Model` with
+  `dependence=` gives the same data as from a fit with the same values and key, and the joint
+  responses of a testlet at $\theta=0$ ($N=20000$) pass a $\chi^2$ test against its cell table.
 
 ## 41. Exploratory MIRT and analytic rotation
 

@@ -179,7 +179,9 @@ res = fit(spec, df)
 - A のコピュラは `Frank`、`CookJohnson`、`BoundaryMixture`、`GumbelHougaard`（`flexpyirt.copulas`）。単一群・多母集団、
   1 因子、`Normal` の潜在分布。多母集団では群ごとに `delta_<testlet>` の行があり、パラメタ表で同じ `free_id` を与えると
   群間で等しくなる。
-- A で使える機能と、まだエラーになる機能は DESIGN §40.6 にまとめてある。
+- A で使える機能と、テストレット内の依存のもとでのそれぞれの定義は DESIGN §40.6 にまとめてある。
+  `simulate_responses(spec, parameters=bank, dependence={"passage1": 2.0, ...})` で `Model` からシミュレーションする。
+  テストレットの項目の `item_information()` は、その項目の反応だけの情報量。
 - B のリンクは `"normal"`、`"frank"`、`"gumbel"`、`"survival_gumbel"`。1 因子のみ。
 
 ## 7. 主なクラス・関数の一覧

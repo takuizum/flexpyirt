@@ -31,8 +31,6 @@ from flexpyirt import (
 from flexpyirt._compile import compile_problem, prepare
 from flexpyirt._copula import cell_probabilities
 from flexpyirt.copulas import Frank
-from flexpyirt.errors import SpecificationError
-from flexpyirt.information import item_information
 from tests.test_copula_fit import CLUSTER, ITEMS, TESTLETS, _data
 
 pytestmark = pytest.mark.slow
@@ -131,8 +129,6 @@ def test_test_information_is_the_fisher_information_of_all_patterns() -> None:
     # Less than the sum of the item informations, which ignores the dependence.
     independent = fit(Model.uniform(TwoPL(), items=ITEMS), _data("frank", True))
     assert np.all(got["information"] < test_information(independent, theta)["information"] + 0.3)
-    with pytest.raises(SpecificationError, match="testlet copulas"):
-        item_information(res, theta)
     table = reliability(res, _data("frank", True))
     assert 0.3 < float(table["marginal"].iloc[0]) < 0.95
     assert 0.3 < float(table["empirical"].iloc[0]) < 0.95
@@ -472,8 +468,6 @@ def test_score_distribution_equating_and_classification() -> None:
         np.testing.assert_allclose(
             scores.loc[inside, "equated"], scores.loc[inside, "score"], atol=1e-6
         )
-    with pytest.raises(SpecificationError, match="testlet copulas"):
-        irt_equate(res, res, method="observed_score", se=True)
 
     # Lee (2010): P(summed score at or above the cut | theta) from the enumeration.
     lee = classification_accuracy(res, cut_scores=[4], method="lee", scale="summed_score")
