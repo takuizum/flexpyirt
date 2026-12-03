@@ -1,11 +1,16 @@
-r"""Jitted kernels of the probit 2PL Gibbs sampler (DESIGN.md §43).
+r"""Jitted kernels of the probit and logistic 2PL Gibbs samplers (DESIGN.md §43).
 
-Model (Albert, 1992): :math:`P(y_{ij}=1\mid\theta_i)=\Phi(a_j\theta_i+d_j)`,
+Model: :math:`P(y_{ij}=1\mid\theta_i)=F(a_j\theta_i+d_j)` with :math:`F=\Phi` (probit; Albert,
+1992) or the logistic function (Pólya–Gamma augmentation; Polson, Scott & Windle, 2013),
 :math:`\theta_i\sim N(0,1)`, :math:`a_j\sim N(\mu_a,\sigma_a^2)` truncated to :math:`a_j>0`,
-:math:`d_j\sim N(\mu_d,\sigma_d^2)`. One sweep draws the augmented responses :math:`Z`, the
-persons, the item pairs and then the group moves along the location / scale ridge
-(Liu & Sabatti, 2000). Everything here is a pure function of arrays; names, validation and
-results live in :mod:`flexpyirt.experimental.gibbs`.
+:math:`d_j\sim N(\mu_d,\sigma_d^2)`. One sweep draws the augmentation, the persons, the item pairs
+and then the group moves along the location / scale ridge (Liu & Sabatti, 2000). Both
+augmentations make the likelihood Gaussian in :math:`\eta_{ij}`: with weights :math:`w_{ij}` and
+weighted pseudo-responses :math:`(wu)_{ij}` it is
+:math:`\exp\{(wu)_{ij}\eta_{ij}-w_{ij}\eta_{ij}^2/2\}`, where :math:`w=1`, :math:`wu=Z` for the
+probit and :math:`w=\omega\sim\mathrm{PG}(1,\eta)`, :math:`wu=y-1/2` for the logit. Everything
+here is a pure function of arrays; names, validation and results live in
+:mod:`flexpyirt.experimental.gibbs`.
 """
 
 from __future__ import annotations
@@ -18,6 +23,8 @@ import jax.numpy as jnp
 import numpy as np
 from jax import Array
 from jax.scipy.special import log_ndtr, ndtr, ndtri
+
+from flexpyirt.experimental._polya_gamma import polya_gamma
 
 __all__ = [
     "Data",
@@ -65,7 +72,8 @@ class Moves(NamedTuple):
     check that the joint-distribution test notices. ``collapsed_items`` replaces the augmented item
     draw by the partially collapsed Metropolis step of :func:`_collapsed_items`. ``interweave``
     (only without ``collapsed_items``) follows the augmented item draw by the ancillary one of
-    :func:`_ancillary_items` (ASIS).
+    :func:`_ancillary_items` (ASIS; probit only). ``logistic`` selects the logistic model and its
+    Pólya–Gamma augmentation.
     """
 
     location: bool = True
@@ -74,6 +82,7 @@ class Moves(NamedTuple):
     collapsed_items: bool = True
     newton_steps: int = 8
     interweave: bool = False
+    logistic: bool = False
 
 
 def std_normal_above(key: Array, lower: Array) -> Array:
@@ -152,35 +161,43 @@ def _draw_z(key: Array, state: State, data: Data) -> Array:
     return eta + sign * x
 
 
-def _draw_theta(key: Array, z: Array, state: State, data: Data) -> Array:
-    r"""Draw the persons given :math:`Z` (§43.4.2).
+def _draw_omega(key: Array, state: State) -> Array:
+    r"""Draw :math:`\omega_{ij}\sim\mathrm{PG}(1,\eta_{ij})` (logistic model)."""
+    eta = state.theta[:, None] * state.a[None, :] + state.d[None, :]
+    return polya_gamma(key, eta)
 
-    :math:`\theta_i\sim N(v_i\sum_j m_{ij}a_j(Z_{ij}-d_j), v_i)`,
-    :math:`v_i=(1+\sum_j m_{ij}a_j^2)^{-1}`.
+
+def _draw_theta(key: Array, w: Array, wu: Array, state: State, data: Data) -> Array:
+    r"""Draw the persons given the augmentation (§43.4.2).
+
+    :math:`\theta_i\sim N(v_i\sum_j m_{ij}a_j((wu)_{ij}-w_{ij}d_j), v_i)`,
+    :math:`v_i=(1+\sum_j m_{ij}w_{ij}a_j^2)^{-1}`; :math:`w=1`, :math:`wu=Z` for the probit.
     """
     a = state.a[None, :]
-    precision = 1.0 + jnp.sum(data.mask * a**2, axis=1)
-    mean = jnp.sum(data.mask * a * (z - state.d[None, :]), axis=1) / precision
+    precision = 1.0 + jnp.sum(data.mask * w * a**2, axis=1)
+    mean = jnp.sum(data.mask * a * (wu - w * state.d[None, :]), axis=1) / precision
     return mean + jax.random.normal(key, mean.shape, dtype=mean.dtype) / jnp.sqrt(precision)
 
 
 def _draw_items(
-    key: Array, z: Array, theta: Array, data: Data, prior: Prior
+    key: Array, w: Array, wu: Array, theta: Array, data: Data, prior: Prior
 ) -> tuple[Array, Array]:
     r"""Exact draw of :math:`(a_j,d_j)` from the truncated bivariate normal of §43.4.3.
 
-    With precision :math:`\mathbf P_j=\boldsymbol\Lambda_0+\sum_i m_{ij}\mathbf x_i\mathbf x_i^\top`
-    and :math:`\mathbf r_j=\boldsymbol\Lambda_0\boldsymbol\beta_0+\sum_i m_{ij}\mathbf x_iZ_{ij}`,
+    With precision :math:`\mathbf P_j=\boldsymbol\Lambda_0+\sum_i m_{ij}w_{ij}\mathbf x_i
+    \mathbf x_i^\top` and :math:`\mathbf r_j=\boldsymbol\Lambda_0\boldsymbol\beta_0+\sum_i m_{ij}
+    \mathbf x_i(wu)_{ij}`,
     :math:`a_j` has the marginal :math:`N(b_{j1},\,1/(P_{11}-P_{12}^2/P_{22}))` truncated to
     :math:`a_j>0` and :math:`d_j\mid a_j\sim N((r_{j2}-P_{12}a_j)/P_{22},\,1/P_{22})`.
     """
-    w = data.mask
+    mw = data.mask * w
+    mwu = data.mask * wu
     t = theta[:, None]
-    s_tt = jnp.sum(w * t**2, axis=0)
-    s_t1 = jnp.sum(w * t, axis=0)
-    s_11 = jnp.sum(w, axis=0)
-    s_tz = jnp.sum(w * t * z, axis=0)
-    s_1z = jnp.sum(w * z, axis=0)
+    s_tt = jnp.sum(mw * t**2, axis=0)
+    s_t1 = jnp.sum(mw * t, axis=0)
+    s_11 = jnp.sum(mw, axis=0)
+    s_tz = jnp.sum(t * mwu, axis=0)
+    s_1z = jnp.sum(mwu, axis=0)
     lam_a = 1.0 / prior.slope_sd**2
     lam_d = 1.0 / prior.intercept_sd**2
     p_aa = lam_a + s_tt
@@ -245,7 +262,7 @@ def _ancillary_items(
 
 
 def _item_log_posterior(
-    a: Array, d: Array, theta: Array, data: Data, prior: Prior
+    a: Array, d: Array, theta: Array, data: Data, prior: Prior, logistic: bool
 ) -> tuple[Array, Array, Array]:
     r"""Item log posteriors given :math:`\theta` with :math:`Z` integrated out, with derivatives.
 
@@ -254,13 +271,21 @@ def _item_log_posterior(
     :math:`\partial\ell/\partial\eta=\lambda` and
     :math:`\partial^2\ell/\partial\eta^2=-\lambda(\lambda+\eta)`. Returns the values ``(J,)``,
     gradients ``(J, 2)`` and Hessians ``(J, 2, 2)`` in :math:`(a_j,d_j)`; the truncation of the
-    slope prior is left to the caller.
+    slope prior is left to the caller. For the logistic model :math:`\log F(s\eta)=
+    -\log(1+e^{-s\eta})`, :math:`\partial\ell/\partial\eta=y-\sigma(\eta)` and
+    :math:`\partial^2\ell/\partial\eta^2=-\sigma(\eta)(1-\sigma(\eta))`.
     """
     eta = theta[:, None] * a[None, :] + d[None, :]
     sign = 2.0 * data.y - 1.0
-    log_cdf = log_ndtr(sign * eta)
-    lam = sign * jnp.exp(-0.5 * eta**2 - 0.5 * jnp.log(2.0 * jnp.pi) - log_cdf)
-    curvature = -lam * (lam + eta)
+    if logistic:
+        log_cdf = -jnp.logaddexp(0.0, -sign * eta)
+        prob = jax.nn.sigmoid(eta)
+        lam = data.y - prob
+        curvature = -prob * (1.0 - prob)
+    else:
+        log_cdf = log_ndtr(sign * eta)
+        lam = sign * jnp.exp(-0.5 * eta**2 - 0.5 * jnp.log(2.0 * jnp.pi) - log_cdf)
+        curvature = -lam * (lam + eta)
     w = data.mask
     t = theta[:, None]
     lam_a = 1.0 / prior.slope_sd**2
@@ -281,7 +306,7 @@ def _item_log_posterior(
 
 
 def _collapsed_items(
-    key: Array, state: State, data: Data, prior: Prior, newton_steps: int
+    key: Array, state: State, data: Data, prior: Prior, newton_steps: int, logistic: bool
 ) -> tuple[State, Array]:
     r"""Draw the items by independence Metropolis on :math:`p(a_j,d_j\mid\theta,y)` (collapsed).
 
@@ -290,8 +315,8 @@ def _collapsed_items(
     :math:`N(\hat{\mathbf b}_j,(-\nabla^2\ell_j(\hat{\mathbf b}_j))^{-1})` with
     :math:`\hat{\mathbf b}_j` from ``newton_steps`` Newton steps started at the prior mean, so it
     depends on :math:`\theta` and :math:`y` only, as an independence proposal must. The log
-    posterior is concave (probit regression with a normal prior), so Newton converges; its steps
-    are capped at length 1. Proposals with :math:`a_j\le0` are rejected (truncated prior).
+    posterior is concave (probit or logistic regression with a normal prior), so Newton converges;
+    its steps are capped at length 1. Proposals with :math:`a_j\le0` are rejected (truncated prior).
     """
     theta = state.theta
     n_items = state.a.shape[0]
@@ -304,14 +329,14 @@ def _collapsed_items(
     )
 
     def newton(_step: Array, b: Array) -> Array:
-        _, grad, hess = _item_log_posterior(b[:, 0], b[:, 1], theta, data, prior)
+        _, grad, hess = _item_log_posterior(b[:, 0], b[:, 1], theta, data, prior, logistic)
         step: Array = -jnp.linalg.solve(hess, grad[..., None])[..., 0]
         norm = jnp.linalg.norm(step, axis=-1, keepdims=True)
         damped: Array = b + step * jnp.minimum(1.0, 1.0 / jnp.maximum(norm, 1e-300))
         return damped
 
     mode = jax.lax.fori_loop(0, newton_steps, newton, start)
-    _, _, hess = _item_log_posterior(mode[:, 0], mode[:, 1], theta, data, prior)
+    _, _, hess = _item_log_posterior(mode[:, 0], mode[:, 1], theta, data, prior, logistic)
     cov = jnp.linalg.inv(-hess)
     chol = jnp.linalg.cholesky(cov)
     key_p, key_u = jax.random.split(key)
@@ -324,8 +349,8 @@ def _collapsed_items(
         return -0.5 * jnp.einsum("jk,jkl,jl->j", r, precision, r)
 
     current = jnp.stack([state.a, state.d], axis=-1)
-    lp_prop = _item_log_posterior(proposal[:, 0], proposal[:, 1], theta, data, prior)[0]
-    lp_cur = _item_log_posterior(state.a, state.d, theta, data, prior)[0]
+    lp_prop = _item_log_posterior(proposal[:, 0], proposal[:, 1], theta, data, prior, logistic)[0]
+    lp_cur = _item_log_posterior(state.a, state.d, theta, data, prior, logistic)[0]
     log_ratio = lp_prop - lp_cur - log_q(proposal) + log_q(current)
     log_ratio = jnp.where(proposal[:, 0] > 0.0, log_ratio, -jnp.inf)
     log_ratio = jnp.where(jnp.isnan(log_ratio), -jnp.inf, log_ratio)
@@ -381,16 +406,28 @@ def sweep(key: Array, state: State, data: Data, prior: Prior, moves: Moves) -> t
     items of the collapsed item step]`` (0 for a step that is off).
     """
     key_z, key_t, key_i, key_l, key_s = jax.random.split(key, 5)
-    z = _draw_z(key_z, state, data)
-    theta = _draw_theta(key_t, z, state, data)
+    if moves.logistic:
+        w = _draw_omega(key_z, state)
+        wu = data.y - 0.5
+    else:
+        z = _draw_z(key_z, state, data)
+        w, wu = jnp.ones_like(z), z
+    theta = _draw_theta(key_t, w, wu, state, data)
     zero = jnp.zeros((), dtype=theta.dtype)
     if moves.collapsed_items:
         state, item_accept = _collapsed_items(
-            key_i, State(theta=theta, a=state.a, d=state.d), data, prior, moves.newton_steps
+            key_i,
+            State(theta=theta, a=state.a, d=state.d),
+            data,
+            prior,
+            moves.newton_steps,
+            moves.logistic,
         )
     else:
-        a, d = _draw_items(key_i, z, theta, data, prior)
-        if moves.interweave:
+        # The items use the same augmentation as the persons: Albert's order is Z, theta | Z,
+        # then items | Z, theta (and likewise omega for the logit).
+        a, d = _draw_items(key_i, w, wu, theta, data, prior)
+        if moves.interweave and not moves.logistic:
             # Z stays consistent with y under the new (a, d): it is re-expressed through eps.
             # fold_in keeps the random streams of the other item steps unchanged.
             key_w = jax.random.fold_in(key_i, 1)

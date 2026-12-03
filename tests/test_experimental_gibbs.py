@@ -1,4 +1,4 @@
-"""Experimental probit 2PL Gibbs sampler (DESIGN.md §43; V95 c–e).
+"""Experimental 2PL Gibbs samplers, probit and logistic (DESIGN.md §43; V95 c–e).
 
 The joint-distribution test (Geweke, 2004) alternates a draw of the responses given the parameters
 with one sweep given the responses; the parameters must then follow the prior. It checks every
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import warnings
 from functools import partial
+from typing import Any
 
 import jax
 import jax.numpy as jnp
@@ -22,9 +23,11 @@ from flexpyirt.errors import SpecificationError
 from flexpyirt.experimental import (
     ExperimentalWarning,
     _gibbs,
+    _polya_gamma,
     ess_basic,
     ess_bulk,
     ess_tail,
+    gibbs_logistic_2pl,
     gibbs_probit_2pl,
     mcse_mean,
     rhat,
@@ -130,6 +133,40 @@ def test_diagnostics_edge_cases() -> None:
         rhat(np.zeros((2, 3, 4)))
 
 
+# --- Pólya–Gamma -------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("c", [0.0, 0.3, 1.0, 2.5, 5.0, 12.0, 40.0, -3.0])
+def test_polya_gamma_moments_and_laplace_transform(c: float) -> None:
+    n = 200_000
+    x = np.asarray(_polya_gamma.polya_gamma(jax.random.key(int(abs(c) * 10)), jnp.full(n, c)))
+    assert np.all(x > 0.0)
+    mean = float(_polya_gamma.polya_gamma_mean(jnp.asarray(c)))
+    var = float(_polya_gamma.polya_gamma_variance(jnp.asarray(c)))
+    assert abs(x.mean() - mean) < 4.5 * np.sqrt(var / n)
+    # Var of (x - mean)^2 is bounded by the fourth moment; use the sample's.
+    sq = (x - mean) ** 2
+    assert abs(sq.mean() - var) < 4.5 * sq.std() / np.sqrt(n)
+    for s in (0.5, 2.0, 10.0):
+        e = np.exp(-s * x)
+        exact = float(_polya_gamma.polya_gamma_laplace(jnp.asarray(c), jnp.asarray(s)))
+        assert abs(e.mean() - exact) < 4.5 * e.std() / np.sqrt(n), s
+
+
+def test_polya_gamma_shape_and_closed_forms() -> None:
+    c = jnp.arange(6.0).reshape(2, 3)
+    assert _polya_gamma.polya_gamma(jax.random.key(0), c).shape == (2, 3)
+    assert _polya_gamma.polya_gamma(jax.random.key(0), jnp.zeros(4, dtype=int)).dtype == jnp.float64
+    # Series expansions at 0 agree with the closed forms just outside their range.
+    for f, edge in (
+        (_polya_gamma.polya_gamma_mean, 1e-4),
+        (_polya_gamma.polya_gamma_variance, 1e-2),
+    ):
+        below, above = float(f(jnp.asarray(edge * 0.999))), float(f(jnp.asarray(edge * 1.001)))
+        assert below == pytest.approx(above, rel=1e-6)
+    assert float(_polya_gamma.polya_gamma_laplace(jnp.asarray(2.0), jnp.asarray(0.0))) == 1.0
+
+
 # --- joint-distribution test -------------------------------------------------------------------
 
 
@@ -150,7 +187,8 @@ def _successive_conditional(
     def step(state: _gibbs.State, k: jax.Array) -> tuple[_gibbs.State, jax.Array]:
         k_y, k_s = jax.random.split(k)
         eta = state.theta[:, None] * state.a[None, :] + state.d[None, :]
-        y = (jax.random.uniform(k_y, eta.shape) < ndtr(eta)).astype(eta.dtype)
+        prob = jax.nn.sigmoid(eta) if moves.logistic else ndtr(eta)
+        y = (jax.random.uniform(k_y, eta.shape) < prob).astype(eta.dtype)
         new, _ = _gibbs.sweep(k_s, state, _gibbs.Data(y=y, mask=mask), PRIOR, moves)
         return new, jnp.stack([new.a[0], new.d[0], new.theta[0]])
 
@@ -200,8 +238,26 @@ def _prior_z_scores(moves: _gibbs.Moves, seed: int, n_iter: int = 60_000) -> dic
             _gibbs.Moves(location=True, scale=True, collapsed_items=False, interweave=True),
             marks=pytest.mark.slow,
         ),
+        pytest.param(
+            _gibbs.Moves(location=False, scale=False, collapsed_items=False, logistic=True),
+            marks=pytest.mark.slow,
+        ),
+        pytest.param(
+            _gibbs.Moves(location=True, scale=True, collapsed_items=True, logistic=True),
+            marks=pytest.mark.slow,
+        ),
     ],
-    ids=["plain", "location", "scale", "collapsed", "all", "asis", "asis_moves"],
+    ids=[
+        "plain",
+        "location",
+        "scale",
+        "collapsed",
+        "all",
+        "asis",
+        "asis_moves",
+        "logistic",
+        "logistic_all",
+    ],
 )
 def test_joint_distribution(moves: _gibbs.Moves) -> None:
     z = _prior_z_scores(moves, seed=11)
@@ -218,22 +274,23 @@ def test_joint_distribution_detects_a_wrong_jacobian() -> None:
 
 
 def _simulate(
-    seed: int, n_persons: int, n_items: int
+    seed: int, n_persons: int, n_items: int, *, logistic: bool = False
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     rng = np.random.default_rng(seed)
     theta = rng.normal(size=n_persons)
-    a = rng.uniform(0.6, 1.8, n_items)
-    d = rng.normal(0.0, 0.8, n_items)
-    y = (rng.uniform(size=(n_persons, n_items)) < stats.norm.cdf(theta[:, None] * a + d)).astype(
-        float
-    )
+    a = rng.uniform(0.6, 1.8, n_items) * (1.7 if logistic else 1.0)
+    d = rng.normal(0.0, 0.8, n_items) * (1.7 if logistic else 1.0)
+    eta = theta[:, None] * a + d
+    prob = stats.logistic.cdf(eta) if logistic else stats.norm.cdf(eta)
+    y = (rng.uniform(size=(n_persons, n_items)) < prob).astype(float)
     return y, theta, a, d
 
 
-def _run(y: np.ndarray | pd.DataFrame, **kwargs: object) -> object:
+def _run(y: np.ndarray | pd.DataFrame, *, logistic: bool = False, **kwargs: Any) -> object:
+    sampler = gibbs_logistic_2pl if logistic else gibbs_probit_2pl
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", ExperimentalWarning)
-        return gibbs_probit_2pl(y, **kwargs)  # type: ignore[arg-type]
+        return sampler(y, **kwargs)
 
 
 @pytest.mark.parametrize(
@@ -257,9 +314,30 @@ def test_recovery(item_step: str) -> None:
 
 
 @pytest.mark.slow
+def test_logistic_recovery_and_item_steps_agree() -> None:
+    y, theta, a, d = _simulate(15, 1500, 8, logistic=True)
+    common: dict[str, Any] = dict(
+        key=jax.random.key(4), n_chains=2, n_warmup=300, n_draws=600, logistic=True
+    )
+    collapsed = _run(y, item_step="collapsed", **common)
+    augmented = _run(y, item_step="augmented", **common)
+    summary = collapsed.summary()  # type: ignore[attr-defined]
+    assert collapsed.settings["link"] == "logit"  # type: ignore[attr-defined]
+    np.testing.assert_allclose(summary.loc["a"]["mean"].to_numpy(), a, atol=0.4)
+    np.testing.assert_allclose(summary.loc["d"]["mean"].to_numpy(), d, atol=0.3)
+    assert summary["rhat"].max() < 1.05
+    assert np.corrcoef(theta, collapsed.theta_mean)[0, 1] > 0.85  # type: ignore[attr-defined]
+    # Both item steps target the same posterior: posterior means within a few posterior SDs'
+    # worth of Monte Carlo error (the augmented step's ESS is a few hundred here).
+    other = augmented.summary()  # type: ignore[attr-defined]
+    gap = (summary["mean"] - other["mean"]).abs() / summary["sd"]
+    assert gap.max() < 0.35, gap
+
+
+@pytest.mark.slow
 def test_collapsed_step_mixes_better_for_large_slopes() -> None:
     y, *_ = _simulate(6, 1500, 6)
-    common = dict(key=jax.random.key(1), n_chains=2, n_warmup=200, n_draws=600)
+    common: dict[str, Any] = dict(key=jax.random.key(1), n_chains=2, n_warmup=200, n_draws=600)
     augmented = _run(y, item_step="augmented", **common).summary()  # type: ignore[attr-defined]
     collapsed = _run(y, item_step="collapsed", **common).summary()  # type: ignore[attr-defined]
     assert collapsed.loc["a"]["ess_bulk"].min() > 3.0 * augmented.loc["a"]["ess_bulk"].min()
@@ -299,4 +377,6 @@ def test_specification_errors() -> None:
         _run(y, key=jax.random.key(0), n_draws=0)
     with pytest.raises(SpecificationError, match="item_step"):
         _run(y, key=jax.random.key(0), item_step="exact")
+    with pytest.raises(SpecificationError, match="item_step"):
+        _run(y, key=jax.random.key(0), item_step="asis", logistic=True)
     _run(y[:4], key=jax.random.key(0), scale_move=False, n_warmup=2, n_draws=2)

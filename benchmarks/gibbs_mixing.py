@@ -1,13 +1,14 @@
-"""Mixing of the experimental probit 2PL Gibbs sampler with and without each device (DESIGN §43.5).
+"""Mixing of the experimental 2PL Gibbs samplers with and without each device (DESIGN §43.5).
 
-Simulates a probit 2PL data set and reports, for each combination of the item step
-(``augmented`` / ``asis`` / ``collapsed``) and the group moves, the smallest bulk and tail ESS of
-the slopes and intercepts, the largest rank-normalized R-hat, the acceptance rates, the wall time
-(of a second, already compiled run) and the smallest bulk ESS per second.
+Simulates a probit (``--link probit``) or logistic (``--link logit``, Pólya–Gamma sampler) 2PL
+data set and reports, for each combination of the item step (``augmented``, ``asis`` for probit
+only, ``collapsed``) and the group moves, the smallest bulk and tail ESS of the slopes and
+intercepts, the largest rank-normalized R-hat, the acceptance rates, the wall time (of a second,
+already compiled run) and the smallest bulk ESS per second.
 
 Usage::
 
-    uv run python -m benchmarks.gibbs_mixing [--persons 2000] [--items 10] [--draws 2000]
+    uv run python -m benchmarks.gibbs_mixing [--persons 2000] [--items 10] [--link probit]
 """
 
 from __future__ import annotations
@@ -22,12 +23,15 @@ import numpy as np
 from scipy import stats
 
 
-def _simulate(seed: int, n_persons: int, n_items: int) -> np.ndarray:
+def _simulate(seed: int, n_persons: int, n_items: int, logistic: bool) -> np.ndarray:
+    # Logistic parameters are the probit ones times 1.7, so both data sets are alike.
     rng = np.random.default_rng(seed)
+    scale = 1.7 if logistic else 1.0
     theta = rng.normal(size=n_persons)
-    a = rng.uniform(0.6, 1.8, n_items)
-    d = rng.normal(0.0, 0.8, n_items)
-    p = stats.norm.cdf(theta[:, None] * a + d)
+    a = rng.uniform(0.6, 1.8, n_items) * scale
+    d = rng.normal(0.0, 0.8, n_items) * scale
+    eta = theta[:, None] * a + d
+    p: np.ndarray = stats.logistic.cdf(eta) if logistic else stats.norm.cdf(eta)
     return (rng.uniform(size=p.shape) < p).astype(float)
 
 
@@ -40,13 +44,21 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--warmup", type=int, default=1000)
     parser.add_argument("--draws", type=int, default=2000)
     parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--link", choices=["probit", "logit"], default="probit")
     args = parser.parse_args(argv)
+    logistic = args.link == "logit"
 
     jax.config.update("jax_enable_x64", True)  # type: ignore[no-untyped-call]
-    from flexpyirt.experimental import ExperimentalWarning, gibbs_probit_2pl
+    from flexpyirt.experimental import (
+        ExperimentalWarning,
+        gibbs_logistic_2pl,
+        gibbs_probit_2pl,
+    )
+
+    sampler = gibbs_logistic_2pl if logistic else gibbs_probit_2pl
 
     warnings.simplefilter("ignore", ExperimentalWarning)
-    y = _simulate(args.seed, args.persons, args.items)
+    y = _simulate(args.seed, args.persons, args.items, logistic)
     variants = [
         ("augmented", False, False),
         ("augmented", True, False),
@@ -57,9 +69,11 @@ def main(argv: Sequence[str] | None = None) -> None:
         ("collapsed", False, False),
         ("collapsed", True, True),
     ]
+    if logistic:
+        variants = [v for v in variants if v[0] != "asis"]
     print(
-        f"N={args.persons} J={args.items} chains={args.chains} warmup={args.warmup} "
-        f"draws={args.draws}"
+        f"link={args.link} N={args.persons} J={args.items} chains={args.chains} "
+        f"warmup={args.warmup} draws={args.draws}"
     )
     header = (
         f"{'item_step':10} {'loc':>3} {'scale':>5} {'ess_a':>7} {'ess_d':>7} {'tail':>7} "
@@ -76,9 +90,9 @@ def main(argv: Sequence[str] | None = None) -> None:
         )
         run_settings = dict(settings, n_warmup=args.warmup, n_draws=args.draws)
         # The counts are static arguments of the jitted kernel: the first run compiles.
-        gibbs_probit_2pl(y, **run_settings)  # type: ignore[arg-type]
+        sampler(y, **run_settings)
         start = time.perf_counter()
-        res = gibbs_probit_2pl(y, **run_settings)  # type: ignore[arg-type]
+        res = sampler(y, **run_settings)
         seconds = time.perf_counter() - start
         s = res.summary()
         ess_a = s.loc["a"]["ess_bulk"].min()

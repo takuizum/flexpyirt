@@ -1,8 +1,9 @@
-"""Experimental Gibbs sampler against R references (DESIGN.md §43.8–43.9; V95a, V95b).
+"""Experimental Gibbs sampler against R references (DESIGN.md §43.8–43.9; V95a, V95b, V95d).
 
 References: ``validation/r/v95a_mcmcirt1d_reference.R`` (MCMCpack::MCMCirt1d, 4 chains of 200,000
-iterations) and ``validation/r/v95b_posterior_diagnostics_reference.R`` (R posterior on fixed
-arrays), committed under ``tests/reference/gibbs/``.
+iterations), ``validation/r/v95b_posterior_diagnostics_reference.R`` (R posterior on fixed
+arrays) and ``validation/r/v95d_polya_gamma_reference.R`` (BayesLogit::rpg, 10^6 draws per
+tilting parameter), committed under ``tests/reference/gibbs/``.
 """
 
 from __future__ import annotations
@@ -14,18 +15,20 @@ from pathlib import Path
 from typing import Any
 
 import jax
+import jax.numpy as jnp
 import numpy as np
 import pytest
 
 from flexpyirt.experimental import (
     ExperimentalWarning,
+    GibbsPriors,
     GibbsResult,
-    ProbitPriors,
     diagnostics,
     gibbs_probit_2pl,
     mcse_mean,
     mcse_sd,
 )
+from flexpyirt.experimental._polya_gamma import polya_gamma
 
 REFERENCE = Path(__file__).parent / "reference" / "gibbs"
 DIAGNOSTICS = ("rhat", "rhat_basic", "ess_bulk", "ess_tail", "ess_basic", "mcse_mean", "mcse_sd")
@@ -51,6 +54,23 @@ def test_diagnostics_match_posterior(case: str) -> None:
         assert getattr(diagnostics, name)(draws) == pytest.approx(values[name], rel=rel), name
 
 
+# --- V95d: Pólya–Gamma draws against BayesLogit::rpg -------------------------------------------
+
+
+@pytest.mark.parametrize("index", range(6))
+def test_polya_gamma_matches_bayeslogit(index: int) -> None:
+    case = _load("v95d_polya_gamma.json")["cases"][index]
+    n_ref = _load("v95d_polya_gamma.json")["meta"]["n_draws"]
+    n = 200_000
+    x = np.asarray(polya_gamma(jax.random.key(100 + index), jnp.full(n, float(case["c"]))))
+    grid = np.asarray(case["grid"])
+    ecdf = np.asarray(case["ecdf"])
+    # Empirical CDFs at 11 quantiles of the reference draws; both sides are binomial.
+    se = np.sqrt(ecdf * (1.0 - ecdf) * (1.0 / n + 1.0 / n_ref))
+    z = ((x[:, None] <= grid).mean(axis=0) - ecdf) / se
+    assert np.max(np.abs(z)) < 4.0, z
+
+
 # --- V95a: posterior against MCMCpack::MCMCirt1d -----------------------------------------------
 
 
@@ -68,7 +88,7 @@ def _gibbs_fit() -> tuple[dict[str, Any], GibbsResult]:
             n_chains=4,
             n_warmup=1000,
             n_draws=5000,
-            priors=ProbitPriors(slope_mean=1.0, slope_sd=1.0, intercept_mean=0.0, intercept_sd=2.0),
+            priors=GibbsPriors(slope_mean=1.0, slope_sd=1.0, intercept_mean=0.0, intercept_sd=2.0),
             store_theta=True,
         )
     return ref, res
