@@ -271,7 +271,7 @@
 ## ギブスサンプリング（試験的。DESIGN §43）
 §43 の項目 9 と V95 が CI で通るまで `flexpyirt.experimental` に置く。
 - [ ] 段階 A: プロビット 2PL のギブスサンプラー（Albert, 1992）と、位置・尺度の尾根に沿った群移動（Liu & Sabatti,
-  2000）、分割 $\hat R$ と bulk / tail ESS、素朴な掃引と各移動の同時分布の検定（Geweke, 2004）。V95a で
+  2000）と部分的に周辺化した項目の更新（van Dyk & Park, 2008）、分割 $\hat R$ と bulk / tail ESS、素朴な掃引と各移動の同時分布の検定（Geweke, 2004）。V95a で
   `MCMCpack::MCMCirt1d`、V95b で診断を R の `posterior` と照合。
 - [ ] 混合: 項目ブロックの織り込み（ASIS）、比較用の項目ブロックの HMC、`benchmarks/gibbs_mixing.py`（各移動の有無での
   秒あたり ESS）。

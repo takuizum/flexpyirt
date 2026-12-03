@@ -374,8 +374,9 @@ Each item is checked when its comparison passes the nightly CI.
 ## Gibbs sampling (experimental; DESIGN §43)
 In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
 - [ ] Stage A: probit 2PL Gibbs sampler (Albert, 1992) with group moves along the location/scale
-  ridge (Liu & Sabatti, 2000), split-$\hat R$ and bulk/tail ESS, joint-distribution test (Geweke,
-  2004) for the plain sweep and each move. V95a against `MCMCpack::MCMCirt1d`, V95b diagnostics
+  ridge (Liu & Sabatti, 2000) and a partially collapsed item step (van Dyk & Park, 2008),
+  split-$\hat R$ and bulk/tail ESS, joint-distribution test (Geweke, 2004) for the plain sweep and
+  each move. V95a against `MCMCpack::MCMCirt1d`, V95b diagnostics
   against R `posterior`.
 - [ ] Mixing: interweaving (ASIS) for the item block; HMC for the item block as a comparison;
   `benchmarks/gibbs_mixing.py` (ESS per second with and without each move).

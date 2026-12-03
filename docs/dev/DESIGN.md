@@ -6537,8 +6537,8 @@ existing quadrature grid.
    (§42), but its result is a posterior sample, not a point estimate with standard errors, so it has
    its own entry point and result type rather than `fit(..., method=)`. It starts in the
    **`flexpyirt.experimental`** namespace: the API may change without a deprecation period, it is not
-   listed in the README or the user site, and calling it emits `ExperimentalWarning` (a
-   `FlexpyirtWarning`). It leaves `flexpyirt.experimental` only after the samplers pass the checks of
+   listed in the README or the user site, and calling it emits `flexpyirt.experimental.ExperimentalWarning` (a
+   `FlexpyirtWarning`; not in `flexpyirt.errors`, so the user reference need not list it). It leaves `flexpyirt.experimental` only after the samplers pass the checks of
    item 9 and an external reference (V95) in CI. Why it is worth having: (a) full posterior
    uncertainty for the persons and the items together, which MAP (§4.7) and plausible values on a
    fixed item calibration do not give; (b) the conditional draws are elementwise or per item, so
@@ -6614,6 +6614,43 @@ existing quadrature grid.
        $\prod_j\pi_a(a_js')/\pi_a(a_js)$, close to 1 unless the slope prior is tight. The move
        needs $N>J$.
      The moves cost $O(N+J)$ (the likelihood cancels), so they are almost free next to the sweep.
+   - **Partially collapsed item step** (van Dyk & Park, 2008), the default
+     (`item_step="collapsed"`). Each $(a_j,d_j)$ is drawn from $p(a_j,d_j\mid\boldsymbol\theta,
+     \mathbf y)$ with $Z$ integrated out, which removes cause (ii). The composite kernel is valid:
+     "draw $Z$, draw $\boldsymbol\theta\mid Z$, discard $Z$" and "draw the items given
+     $\boldsymbol\theta$ from the $Z$-marginal" each leave $p(\boldsymbol\theta,\mathbf a,\mathbf d
+     \mid\mathbf y)$ invariant. The draw is an independence Metropolis step per item with the
+     Laplace proposal $N(\hat{\mathbf b}_j,(-\nabla^2\ell_j)^{-1})$, $\ell_j=\sum_i m_{ij}
+     \log\Phi(s_{ij}\eta_{ij})+\log\pi(a_j,d_j)$, $s_{ij}=2y_{ij}-1$; $\hat{\mathbf b}_j$ comes
+     from 8 Newton steps (capped at length 1) started at the prior mean, never at the current
+     value, so the proposal depends on $(\boldsymbol\theta,\mathbf y)$ only, as an independence
+     proposal must. $\ell_j$ is concave (probit regression with a normal prior), and derivatives
+     use $\lambda=s\phi(\eta)/\Phi(s\eta)$ on the log scale: $\partial_\eta=\lambda$,
+     $\partial^2_\eta=-\lambda(\lambda+\eta)$. Proposals with $a_j\le0$ are rejected.
+     `item_step="augmented"` keeps the exact draw of item 4.3.
+
+     **Measured (2026-12-03, `benchmarks/gibbs_mixing.py` with its defaults: $N=2000$, $J=10$,
+     slopes 0.6–1.8, 4 chains × 2,000 draws after 1,000 warm-up sweeps, CPU, timed on a compiled
+     run).** Smallest bulk ESS of the slopes / intercepts, largest $\hat R$, smallest ESS per
+     second:
+
+     | item step | location | scale | ESS $a$ | ESS $d$ | $\hat R$ | s | ESS/s |
+     |---|---|---|---|---|---|---|---|
+     | augmented | – | – | 54 | 51 | 1.067 | 11.6 | 4.4 |
+     | augmented | ✓ | – | 53 | 54 | 1.068 | 11.1 | 4.8 |
+     | augmented | – | ✓ | 56 | 51 | 1.065 | 11.1 | 4.6 |
+     | augmented | ✓ | ✓ | 55 | 54 | 1.064 | 11.4 | 4.8 |
+     | collapsed | – | – | 7 | 5 | 2.315 | 45.6 | 0.1 |
+     | collapsed | ✓ | ✓ | 1,005 | 1,267 | 1.003 | 45.5 | 22.1 |
+
+     With the augmented sweep the worst items (slopes near 1.7) stay near ESS 55 whatever the
+     moves: cause (ii) dominates there (the location move does raise the median ESS of the
+     intercepts about threefold). The collapsed item step *without* the group moves is far worse:
+     once (ii) is gone the ridge (i) sets the pace, and an item draw given $\boldsymbol\theta$
+     cannot move along it. Together they give about 20 times the ESS per draw and 4.6 times the
+     ESS per second of the plain sweep (a sweep costs 4 times as much because of the Newton steps;
+     item acceptance 0.98, scale acceptance 0.97). The two devices are complementary, so both are
+     on by default.
    - **Interweaving (ASIS; Yu & Meng, 2011)**, next: alternate the sufficient augmentation
      ($Z$) with the ancillary one ($\varepsilon_{ij}=Z_{ij}-a_j\theta_i-d_j$) within a sweep for the
      item block.
@@ -6632,7 +6669,8 @@ existing quadrature grid.
    `store_theta=True`. The data are the response matrix with missing entries masked, shapes fixed.
    A fit is a deterministic function of the data, the settings and the key on one platform.
 7. **Result (`GibbsResult`).** Draws `a`, `d` of shape (chains, draws, items), posterior means
-   and SDs of $\theta$, optional $\theta$ draws, acceptance rates of the scale move, the settings
+   and SDs of $\theta$, optional $\theta$ draws, acceptance rates of the scale move and the
+   collapsed item step, the settings
    and the key. `summary()` gives a DataFrame per parameter with the mean, SD, 2.5/50/97.5%
    quantiles, MCSE of the mean, rank-normalized split-$\hat R$ and bulk/tail ESS. Conversion to
    ArviZ `InferenceData` is an optional dependency later.
@@ -6714,6 +6752,7 @@ existing quadrature grid.
 - Polson, N. G., Scott, J. G., & Windle, J. (2013). Bayesian inference for logistic models using Pólya–Gamma latent variables. *Journal of the American Statistical Association*, 108(504), 1339–1349.
 - Rubin, D. B. (1987). *Multiple imputation for nonresponse in surveys*. Wiley.
 - van Dyk, D. A., & Meng, X.-L. (2001). The art of data augmentation. *Journal of Computational and Graphical Statistics*, 10(1), 1–50.
+- van Dyk, D. A., & Park, T. (2008). Partially collapsed Gibbs samplers: Theory and methods. *Journal of the American Statistical Association*, 103(482), 790–796.
 - Vehtari, A., Gelman, A., Simpson, D., Carpenter, B., & Bürkner, P.-C. (2021). Rank-normalization, folding, and localization: An improved $\widehat{R}$ for assessing convergence of MCMC. *Bayesian Analysis*, 16(2), 667–718.
 - von Davier, M. (2005). *A general diagnostic model applied to language testing data* (ETS Research Report RR-05-16). Educational Testing Service.
 - von Davier, M., Gonzalez, E., & Mislevy, R. J. (2009). What are plausible values and why are they useful? *IERI Monograph Series*, 2, 9–36.

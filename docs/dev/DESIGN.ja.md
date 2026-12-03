@@ -4911,8 +4911,8 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 1. **範囲（決定、2026-12-03）。** データ拡大のギブスサンプラーで、受検者と項目のパラメタの同時事後分布から抽出する。
    BA-EM と MH-RM（§42）に続く 3 つ目の推定法だが、結果は標準誤差つきの点推定ではなく事後分布の標本なので、
    `fit(..., method=)` ではなく専用の入口と結果の型を持つ。まず **`flexpyirt.experimental`** 名前空間に置く。API は
-   非推奨期間なしに変わりうる、README と利用者向けサイトに載せない、呼ぶと `ExperimentalWarning`（`FlexpyirtWarning`）を
-   出す。項目 9 の検査と外部の参照（V95）が CI で通ってから `flexpyirt.experimental` の外に出す。置く理由は、(a) MAP
+   非推奨期間なしに変わりうる、README と利用者向けサイトに載せない、呼ぶと `flexpyirt.experimental.ExperimentalWarning`
+   （`FlexpyirtWarning`。`flexpyirt.errors` には置かないので、利用者向けリファレンスに載せなくてよい）を出す。項目 9 の検査と外部の参照（V95）が CI で通ってから `flexpyirt.experimental` の外に出す。置く理由は、(a) MAP
    （§4.7）や固定した項目較正での推算値では得られない、受検者と項目を合わせた事後の不確かさがわかる、(b) 条件付き
    抽出は要素ごとか項目ごとなので、受検者・項目・チェーンについてベクトル化でき、アクセラレータに向く、(c) 周辺尤度の
    計算が重いモデル（MH-RM と同じく多因子）にもデータ拡大の枠組みが広がる、の 3 つ。
@@ -4969,6 +4969,35 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
        なければ $w=s^{-2}$ は $\mathrm{Gamma}\big((N-J)/2,\ S/2\big)$。これを提案分布とする独立型 Metropolis で、受理比は
        傾きの事前分布の比 $\prod_j\pi_a(a_js')/\pi_a(a_js)$ になり、傾きの事前分布がきつくなければ 1 に近い。$N>J$ が必要。
      尤度が打ち消すので移動の計算量は $O(N+J)$ で、掃引に比べればほぼ無料。
+   - **部分的に周辺化した項目の更新**（van Dyk & Park, 2008）。既定（`item_step="collapsed"`）。各 $(a_j,d_j)$ を $Z$ を
+     積分消去した $p(a_j,d_j\mid\boldsymbol\theta,\mathbf y)$ から引き、原因 (ii) を除く。合成した核は正しい:
+     「$Z$ を引き、$\boldsymbol\theta\mid Z$ を引き、$Z$ を捨てる」と「$\boldsymbol\theta$ を与えて $Z$ について周辺化した
+     分布から項目を引く」は、どちらも $p(\boldsymbol\theta,\mathbf a,\mathbf d\mid\mathbf y)$ を不変に保つ。抽出は項目ごとの
+     独立型 Metropolis で、提案分布は Laplace 近似 $N(\hat{\mathbf b}_j,(-\nabla^2\ell_j)^{-1})$、
+     $\ell_j=\sum_i m_{ij}\log\Phi(s_{ij}\eta_{ij})+\log\pi(a_j,d_j)$、$s_{ij}=2y_{ij}-1$。$\hat{\mathbf b}_j$ は事前分布の平均から
+     始めた Newton 8 回（歩幅は長さ 1 まで）で求め、現在の値からは始めない。したがって提案分布は
+     $(\boldsymbol\theta,\mathbf y)$ だけに依存し、独立型の提案分布の条件を満たす。$\ell_j$ は凹（正規事前分布つきの
+     プロビット回帰）で、微分は対数尺度で計算した $\lambda=s\phi(\eta)/\Phi(s\eta)$ を使う: $\partial_\eta=\lambda$、
+     $\partial^2_\eta=-\lambda(\lambda+\eta)$。$a_j\le0$ の提案は棄却する。`item_step="augmented"` は項目 4.3 の厳密な抽出を使う。
+
+     **測定（2026-12-03。`benchmarks/gibbs_mixing.py` の既定: $N=2000$、$J=10$、傾き 0.6〜1.8、4 チェーン × ウォーム
+     アップ 1,000 回の後 2,000 抽出、CPU、コンパイル済みの実行で計測）。** 傾き / 切片の bulk ESS の最小、$\hat R$ の最大、
+     秒あたり ESS の最小:
+
+     | 項目の更新 | 位置 | 尺度 | ESS $a$ | ESS $d$ | $\hat R$ | 秒 | ESS/秒 |
+     |---|---|---|---|---|---|---|---|
+     | augmented | – | – | 54 | 51 | 1.067 | 11.6 | 4.4 |
+     | augmented | ✓ | – | 53 | 54 | 1.068 | 11.1 | 4.8 |
+     | augmented | – | ✓ | 56 | 51 | 1.065 | 11.1 | 4.6 |
+     | augmented | ✓ | ✓ | 55 | 54 | 1.064 | 11.4 | 4.8 |
+     | collapsed | – | – | 7 | 5 | 2.315 | 45.6 | 0.1 |
+     | collapsed | ✓ | ✓ | 1,005 | 1,267 | 1.003 | 45.5 | 22.1 |
+
+     拡大掃引では、最悪の項目（傾き 1.7 付近）は移動の有無にかかわらず ESS 55 前後にとどまる。そこでは原因 (ii) が
+     支配的である（位置の移動で切片の ESS の中央値は約 3 倍になる）。群移動*なし*の周辺化した項目の更新はずっと悪い。
+     (ii) がなくなると尾根 (i) が律速になり、$\boldsymbol\theta$ を与えた項目の抽出では尾根に沿って動けないため。両方を
+     合わせると、素朴な掃引に比べて抽出あたりの ESS で約 20 倍、秒あたりで 4.6 倍になる（Newton のため 1 回の掃引は
+     4 倍かかる。項目の受理率 0.98、尺度の受理率 0.97）。2 つの工夫は補い合うので、既定で両方を使う。
    - **織り込み（ASIS; Yu & Meng, 2011）**（次の段階）: 項目のブロックについて、十分なデータ拡大（$Z$）と補助的な
      データ拡大（$\varepsilon_{ij}=Z_{ij}-a_j\theta_i-d_j$）を 1 回の掃引の中で交互に使う。
    - **項目ブロックの HMC**（比較用）: 項目パラメタを $\boldsymbol\theta$ を与えた条件付き分布で HMC/NUTS（自動微分）で
@@ -4983,7 +5012,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
    Welford 法の平均と分散を持ち、全抽出は `store_theta=True` のときだけ保存する。データは欠測をマスクした反応行列で、
    shape は固定。同じプラットフォームでは、推定はデータ・設定・キーの決定的な関数になる。
 7. **結果（`GibbsResult`）。** 形 (チェーン, 抽出, 項目) の抽出 `a`・`d`、$\theta$ の事後平均と事後 SD、任意で $\theta$ の
-   抽出、尺度移動の受理率、設定とキー。`summary()` はパラメタごとの DataFrame で、平均、SD、2.5/50/97.5% 分位点、
+   抽出、尺度移動と周辺化した項目の更新の受理率、設定とキー。`summary()` はパラメタごとの DataFrame で、平均、SD、2.5/50/97.5% 分位点、
    平均の MCSE、順位正規化した分割 $\hat R$、bulk / tail ESS を返す。ArviZ の `InferenceData` への変換は後で任意依存に
    する。
 8. **診断。** Vehtari, Gelman, Simpson, Carpenter & Bürkner（2021）の順位正規化した分割 $\hat R$（bulk と折り返しの
@@ -5061,6 +5090,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Polson, N. G., Scott, J. G., & Windle, J. (2013). Bayesian inference for logistic models using Pólya–Gamma latent variables. *Journal of the American Statistical Association*, 108(504), 1339–1349.
 - Rubin, D. B. (1987). *Multiple imputation for nonresponse in surveys*. Wiley.
 - van Dyk, D. A., & Meng, X.-L. (2001). The art of data augmentation. *Journal of Computational and Graphical Statistics*, 10(1), 1–50.
+- van Dyk, D. A., & Park, T. (2008). Partially collapsed Gibbs samplers: Theory and methods. *Journal of the American Statistical Association*, 103(482), 790–796.
 - Vehtari, A., Gelman, A., Simpson, D., Carpenter, B., & Bürkner, P.-C. (2021). Rank-normalization, folding, and localization: An improved $\widehat{R}$ for assessing convergence of MCMC. *Bayesian Analysis*, 16(2), 667–718.
 - von Davier, M. (2005). *A general diagnostic model applied to language testing data* (ETS Research Report RR-05-16). Educational Testing Service.
 - von Davier, M., Gonzalez, E., & Mislevy, R. J. (2009). What are plausible values and why are they useful? *IERI Monograph Series*, 2, 9–36.
