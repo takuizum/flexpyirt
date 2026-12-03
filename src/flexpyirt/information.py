@@ -225,6 +225,31 @@ def _with_testlets(
     return np.asarray(outside + np.asarray(testlets[group_index]))
 
 
+def _test_matrices(
+    res: FitResult, theta: np.ndarray, group_index: int, matrices: np.ndarray
+) -> np.ndarray:
+    r"""``(T, D, D)`` test information matrices from the ``(T, J, D, D)`` item matrices.
+
+    The sum over the items, except that the items of a testlet with a copula are replaced by
+    the information matrix of the testlet's joint response (DESIGN.md §40.6):
+
+    .. math::
+        \mathbf I(\boldsymbol\theta)=\sum_{j\notin\text{testlets}}\mathbf I_j(\boldsymbol\theta)
+            +\sum_c\mathbf I_c(\boldsymbol\theta).
+    """
+    model = res._model
+    if not model.has_copulas:
+        return np.asarray(matrices.sum(axis=1))
+    if theta.shape[1] == 1:
+        return _with_testlets(res, theta[:, 0], group_index, matrices[:, :, 0, 0])[:, None, None]
+    members = [model.item_names.index(name) for _, names, _ in model.copulas for name in names]
+    prob, eta = _problem(res)
+    testlets = _information.testlet_information_curve(prob, eta, jnp.asarray(theta))
+    return np.asarray(
+        np.delete(matrices, members, axis=1).sum(axis=1) + np.asarray(testlets[group_index])
+    )
+
+
 def _directional(matrices: np.ndarray, direction: np.ndarray | None) -> np.ndarray:
     r"""Return :math:`\mathbf u^\top\mathbf I\mathbf u` on the last two axes."""
     if direction is None:
@@ -372,21 +397,7 @@ def test_information(
     values, index = _coerce_theta_points(res, theta)
     direction_u = _coerce_direction(res, direction, "test_information()")
     matrices, _ = _matrices(res, values, group_index)
-    total_matrix = matrices.sum(axis=1)
-    if res._model.has_copulas and values.shape[1] == 1:
-        total_matrix = _with_testlets(res, values[:, 0], group_index, matrices[:, :, 0, 0])[
-            :, None, None
-        ]
-    elif res._model.has_copulas:
-        # The testlets' items are replaced by the information matrices of the testlets' joint
-        # responses (DESIGN.md §40.6).
-        model = res._model
-        members = [model.item_names.index(name) for _, names, _ in model.copulas for name in names]
-        prob, eta = _problem(res)
-        testlets = _information.testlet_information_curve(prob, eta, jnp.asarray(values))
-        total_matrix = np.delete(matrices, members, axis=1).sum(axis=1) + np.asarray(
-            testlets[group_index]
-        )
+    total_matrix = _test_matrices(res, values, group_index, matrices)
     total = _directional(total_matrix, direction_u)
     if direction_u is None:
         with np.errstate(divide="ignore"):
@@ -451,12 +462,7 @@ def information_matrix(
         raise SpecificationError(f"Unknown item={item!r}; available items: {names}.")
     matrices, _ = _matrices(res, values, group_index)
     if item is None:
-        if res._model.has_copulas:
-            # Copula models are unidimensional: the (1, 1) matrix is the test information.
-            return _with_testlets(res, values[:, 0], group_index, matrices[:, :, 0, 0])[
-                :, None, None
-            ]
-        return matrices.sum(axis=1)
+        return _test_matrices(res, values, group_index, matrices)
     return matrices[:, names.index(item)].copy()
 
 
