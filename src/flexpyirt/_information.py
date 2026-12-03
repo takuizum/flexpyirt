@@ -22,6 +22,7 @@ from flexpyirt._core import (
     _expand,
     _item_log_probs,
     _latent_log_weights,
+    _regression_log_weights,
     testlet_information,
 )
 from flexpyirt.items import ItemKernel
@@ -149,6 +150,27 @@ def score_block_probabilities(prob: CompiledProblem, eta: Array, theta: Array) -
     return _collapse_testlets(at_theta, eta, _item_log_probs(at_theta, eta), probs)
 
 
+def summed_score_likelihood(prob: CompiledProblem, eta: Array) -> Array:
+    r"""``(G, Q, S)`` Lord–Wingersky likelihood :math:`L_g(s\mid\theta_q)` of every summed score.
+
+    ``S = J (K_max - 1) + 1``; testlets with a copula enter as one composite item each.
+    """
+    n_items = prob.y.shape[1]
+    n_nodes = prob.nodes.shape[0]
+    k_max = max(fam.kernel.n_categories for fam in prob.families)
+    probs = jnp.zeros((prob.n_groups, n_nodes, n_items, k_max), dtype=prob.nodes.dtype)
+    log_probs = _item_log_probs(prob, eta)
+    for fam, log_p in zip(prob.families, log_probs, strict=True):
+        p_f = jnp.exp(jnp.swapaxes(log_p, 1, 2))  # (G, Q, J_f, K_f)
+        probs = probs.at[:, :, fam.columns, : fam.kernel.n_categories].set(p_f)
+    n_scores = n_items * (k_max - 1) + 1
+    if prob.copulas:
+        probs = _collapse_testlets(prob, eta, log_probs, probs)
+    lik = summed_score_distribution(probs)[..., :n_scores]  # (G, Q, S)
+    out: Array = lik
+    return out
+
+
 def summed_score_eap(prob: CompiledProblem, eta: Array) -> tuple[Array, Array, Array]:
     r"""Return the summed-score distribution, EAP and posterior SD of every group.
 
@@ -165,18 +187,7 @@ def summed_score_eap(prob: CompiledProblem, eta: Array) -> tuple[Array, Array, A
     ``(G, J (K_max - 1) + 1)``; scores above the largest possible score have probability 0, and
     scores with probability 0 have NaN EAP and SD.
     """
-    n_items = prob.y.shape[1]
-    n_nodes = prob.nodes.shape[0]
-    k_max = max(fam.kernel.n_categories for fam in prob.families)
-    probs = jnp.zeros((prob.n_groups, n_nodes, n_items, k_max), dtype=prob.nodes.dtype)
-    log_probs = _item_log_probs(prob, eta)
-    for fam, log_p in zip(prob.families, log_probs, strict=True):
-        p_f = jnp.exp(jnp.swapaxes(log_p, 1, 2))  # (G, Q, J_f, K_f)
-        probs = probs.at[:, :, fam.columns, : fam.kernel.n_categories].set(p_f)
-    n_scores = n_items * (k_max - 1) + 1
-    if prob.copulas:
-        probs = _collapse_testlets(prob, eta, log_probs, probs)
-    lik = summed_score_distribution(probs)[..., :n_scores]  # (G, Q, S)
+    lik = summed_score_likelihood(prob, eta)  # (G, Q, S)
     weights = jnp.exp(_latent_log_weights(prob, eta))
     weights = weights / jnp.sum(weights, axis=1, keepdims=True)
     joint = lik * weights[:, :, None]
@@ -188,3 +199,33 @@ def summed_score_eap(prob: CompiledProblem, eta: Array) -> tuple[Array, Array, A
     var = jnp.sum((nodes[None, :, None] - mean[:, None, :]) ** 2 * joint, axis=1) / denom
     sd = jnp.sqrt(jnp.maximum(var, 0.0))
     return p_score, jnp.where(positive, mean, jnp.nan), jnp.where(positive, sd, jnp.nan)
+
+
+def summed_score_eap_by_pattern(
+    prob: CompiledProblem, eta: Array, sums: Array
+) -> tuple[Array, Array]:
+    r"""``(P,)`` summed-score EAP and posterior SD with each pattern's own prior (§34.14).
+
+    Under a latent regression the prior of pattern :math:`p` is :math:`w_{pq}`
+    (:func:`~flexpyirt._core._regression_log_weights`), so
+
+    .. math::
+        \hat\theta_p=\frac{\sum_q\theta_qL_{g(p)}(s_p\mid\theta_q)w_{pq}}
+            {\sum_qL_{g(p)}(s_p\mid\theta_q)w_{pq}}
+
+    with the summed score :math:`s_p` of the pattern: the posterior given the summed score and
+    the covariates (Thissen, Pommerich, Billeaud & Williams, 1995; Mislevy, 1985).
+    """
+    lik = summed_score_likelihood(prob, eta)  # (G, Q, S)
+    own = lik[prob.group, :, sums]  # (P, Q)
+    joint = own * jnp.exp(_regression_log_weights(prob, eta))
+    total = jnp.sum(joint, axis=1)
+    positive = total > 0.0
+    denom = jnp.where(positive, total, 1.0)
+    nodes = prob.nodes[:, 0] if prob.nodes.ndim == 2 else prob.nodes
+    mean = joint @ nodes / denom
+    var = jnp.sum((nodes[None, :] - mean[:, None]) ** 2 * joint, axis=1) / denom
+    return (
+        jnp.where(positive, mean, jnp.nan),
+        jnp.where(positive, jnp.sqrt(jnp.maximum(var, 0.0)), jnp.nan),
+    )

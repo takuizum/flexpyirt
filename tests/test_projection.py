@@ -7,8 +7,10 @@ path, the two-tier path, the result object, and the errors.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
+from typing import ClassVar, Literal
 
 import jax.numpy as jnp
 import numpy as np
@@ -21,6 +23,7 @@ from flexpyirt import (
     GPCM,
     GRM,
     FitResult,
+    FourPL,
     Model,
     Quadrature,
     ThreePL,
@@ -35,6 +38,7 @@ from flexpyirt._projection import (
 )
 from flexpyirt.errors import SpecificationError
 from flexpyirt.items import ItemModel
+from tests.test_custom_items import Logistic
 
 QUAD = Quadrature.equispaced(21, bounds=(-6.0, 6.0))
 ITEMS = [f"i{k}" for k in range(8)]
@@ -238,6 +242,16 @@ def test_projected_result_is_a_working_unidimensional_fit(tmp_path: Path) -> Non
 # ---- errors ---------------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class _FixedSlope(Logistic):
+    """A user-defined 2PL whose slopes are fixed (Rasch and PCM cannot enter bifactor models)."""
+
+    name: ClassVar[str] = "FixedSlope"
+
+    def default_free(self) -> tuple[bool, ...]:
+        return (False, True)
+
+
 @cache
 def _small_fit(item_model: str) -> tuple[pd.DataFrame, FitResult]:
     slopes = np.zeros((6, 2))
@@ -251,6 +265,9 @@ def _small_fit(item_model: str) -> tuple[pd.DataFrame, FitResult]:
         spec = Model.from_items(models).with_bifactor(specific={"s": items[:3]})
     elif item_model == "3pl":
         models = {i: TwoPL() for i in items[1:]} | {"i0": ThreePL()}
+        spec = Model.from_items(models).with_bifactor(specific={"s": items[:3]})
+    elif item_model == "fixed_slope":
+        models = {i: TwoPL() for i in items[1:]} | {"i0": _FixedSlope()}
         spec = Model.from_items(models).with_bifactor(specific={"s": items[:3]})
     elif item_model == "unidimensional":
         spec = Model.uniform(TwoPL(), items=items)
@@ -278,15 +295,109 @@ def test_rejects_specific_factor_and_unknown_names() -> None:
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize(("item_model", "name"), [("3pl", "3PL"), ("gpcm", "GPCM")])
-@pytest.mark.parametrize("method", ["MML", "logistic_kernel", "normal_ogive"])
-def test_rejects_item_models_other_than_2pl_and_grm(
-    item_model: str, name: str, method: str
-) -> None:
-    """Projection is defined for the logistic kernels (2PL, GRM) only, whatever the method."""
-    data, result = _small_fit(item_model)
-    with pytest.raises(SpecificationError, match=name):
+@pytest.mark.parametrize("method", ["logistic_kernel", "normal_ogive"])
+def test_closed_forms_reject_items_without_logistic_curves(method: str) -> None:
+    """GPCM, nominal and user-defined items are projected by MML only (DESIGN.md §32.1)."""
+    data, result = _small_fit("gpcm")
+    with pytest.raises(SpecificationError, match=r"GPCM.*method='MML'"):
         project(result, data, method=method)  # type: ignore[arg-type]
+    projected = project(result, data)
+    assert projected.converged
+    assert np.isfinite(_item_rows(projected)["se"]).all()
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("method", ["MML", "logistic_kernel", "normal_ogive"])
+def test_rejects_items_with_a_fixed_slope(method: str) -> None:
+    data, result = _small_fit("fixed_slope")
+    with pytest.raises(SpecificationError, match=r"fixed slope \(\['FixedSlope'\]\)"):
+        project(result, data, method=method)  # type: ignore[arg-type]
+
+
+# ---- 3PL / 4PL and user-defined items (DESIGN.md §32.1) --------------------------------------
+
+
+@pytest.mark.slow
+def test_asymptotes_are_carried_over_and_the_logistic_part_projected() -> None:
+    """3PL: g and u are fixed at the parent's values; a*, d* are the 2PL closed form."""
+    data, parent = _small_fit("3pl")
+    prow = _item_rows(parent)
+    a_star, scale = kernel_scale(
+        jnp.asarray([_value(prow, "i0", "a1"), _value(prow, "i0", "a2")]),
+        jnp.eye(2),
+        0,
+        LOGISTIC_KERNEL_CONSTANT,
+    )
+    methods: tuple[Literal["MML", "logistic_kernel", "normal_ogive"], ...] = (
+        "MML",
+        "logistic_kernel",
+        "normal_ogive",
+    )
+    for method in methods:
+        rows = _item_rows(project(parent, data, method=method))
+        for p in ("g", "u"):
+            assert not rows.loc[("i0", p), "free"]
+            assert np.isnan(float(rows["se"].to_dict()[("i0", p)]))
+            assert _value(rows, "i0", p) == _value(prow, "i0", p)
+        if method == "MML":  # the parent has no covariance for the delta method
+            assert np.isfinite(float(rows["se"].to_dict()[("i0", "a")]))
+        if method == "logistic_kernel":
+            assert _value(rows, "i0", "a") == pytest.approx(float(a_star), rel=1e-12)
+            assert _value(rows, "i0", "d") == pytest.approx(
+                float(scale) * _value(prow, "i0", "d"), rel=1e-12
+            )
+
+
+@cache
+def _at_values(item_model: str) -> tuple[pd.DataFrame, FitResult]:
+    """The bifactor 2PL of :func:`_one_specific` refitted as a 3PL / 4PL with g = 0, u = 1 fixed."""
+    data, bifactor, _ = _one_specific()
+    models: dict[str, ItemModel] = {
+        i: (ThreePL() if item_model == "3PL" else FourPL()) for i in ITEMS
+    }
+    spec = Model.from_items(models).with_bifactor(specific={"s": ITEMS[:4]}, general="g")
+    table = spec.parameter_table(data)
+    estimates = bifactor.parameters.set_index(["item", "param"])["estimate"].to_dict()
+    asymptote = {"g": 0.0, "u": 1.0}
+    table["value"] = [
+        asymptote[p] if p in asymptote else float(estimates[(i, p)])
+        for i, p in zip(table["item"], table["param"], strict=True)
+    ]
+    table["free"] = False
+    table["free_id"] = -1
+    return data, fit(spec, data, table=table, quadrature=QUAD, se=None)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("item_model", ["3PL", "4PL"])
+@pytest.mark.parametrize("method", ["MML", "logistic_kernel"])
+def test_asymptote_model_at_zero_guessing_projects_like_the_2pl(
+    item_model: str, method: str
+) -> None:
+    """With g = 0 and u = 1 a 3PL / 4PL parent gives the 2PL projection of the same values."""
+    data, bifactor, _ = _one_specific()
+    data_x, parent = _at_values(item_model)
+    expected = _item_rows(project(bifactor, data, method=method, se=None))  # type: ignore[arg-type]
+    rows = _item_rows(project(parent, data_x, method=method, se=None))  # type: ignore[arg-type]
+    for item in ITEMS:
+        for p in ("a", "d"):
+            assert _value(rows, item, p) == pytest.approx(_value(expected, item, p), abs=1e-8)
+        assert (_value(rows, item, "g"), _value(rows, item, "u")) == (0.0, 1.0)
+
+
+@pytest.mark.slow
+def test_user_defined_items_are_projected_by_mml_like_the_builtin() -> None:
+    data, bifactor, _ = _one_specific()
+    spec = Model.from_items({i: Logistic() for i in ITEMS}).with_bifactor(
+        specific={"s": ITEMS[:4]}, general="g"
+    )
+    custom = fit(spec, data, quadrature=QUAD, method=BAEM(tol=1e-10))
+    ours = _item_rows(project(custom, data))
+    expected = _item_rows(project(bifactor, data))
+    np.testing.assert_allclose(ours["estimate"], expected["estimate"], atol=1e-6)
+    np.testing.assert_allclose(ours["se"], expected["se"], rtol=1e-4)
+    with pytest.raises(SpecificationError, match="Logistic"):
+        project(custom, data, method="logistic_kernel")
 
 
 @pytest.mark.slow
