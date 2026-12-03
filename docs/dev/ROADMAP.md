@@ -255,6 +255,10 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
   `bootstrap(..., kind="nonparametric", weights=, cluster=)`, the Rao–Wu–Yue rescaling bootstrap.
   V91: every replicate against mirt refits with survey's `subbootweights()` multipliers, and a
   repeated-sampling study of an informative two-stage design. Check when V91 passes in the
+- [ ] Profile intervals and score tests under sampling weights and clusters (#217, DESIGN §37.8,
+  §38.8): `profile_ci()` with the Rao–Scott design effect on each cut-off, `lagrange()` as the
+  generalized score test with the design-based variance. V92 against an R recomputation (mirt
+  refits with `survey.weights`, numDeriv scores and Hessian). Check when V92 passes in the
   nightly CI.
 - [ ] Item designs (#184, DESIGN §39): `Model.with_item_design()` (LLTM for Rasch intercepts, 2PL
   intercepts or slopes), `FitResult.item_design`. Single group, one factor; JSON later. V67 against

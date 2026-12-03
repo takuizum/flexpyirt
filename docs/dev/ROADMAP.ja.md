@@ -178,6 +178,10 @@
   `bootstrap(..., kind="nonparametric", weights=, cluster=)`（Rao–Wu–Yue のリスケーリング・ブートストラップ）。V91 で
   survey の `subbootweights()` の乗数による mirt の再推定とすべての反復を照合し、情報のある 2 段抽出の繰り返し標本で
   確かめる。夜間の CI で V91 が通ったらチェックを付ける。
+- [ ] 標本ウェイトとクラスタのもとでのプロファイル区間とスコア検定（#217、DESIGN §37.8、§38.8）: 閾値を Rao–Scott の
+  デザイン効果で尺度調整する `profile_ci()` と、デザインベースの分散を使う一般化スコア検定としての `lagrange()`。V92 で
+  R での再計算（mirt の `survey.weights` による再推定、numDeriv のスコアとヘッセ行列）と照合。夜間の CI で V92 が
+  通ったらチェックを付ける。
 - [ ] 項目デザイン（#184、DESIGN §39）: `Model.with_item_design()`（Rasch の切片の LLTM、2PL の切片または傾き）、
   `FitResult.item_design`。単一群・1 因子。JSON は後で。V67 で TAM と照合（SE は数値 Hessian で。TAM の値は違う）。
   夜間の CI で V67 が通ったらチェックを付ける。

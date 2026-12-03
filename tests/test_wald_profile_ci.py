@@ -5,6 +5,7 @@ The mirt comparison is ``tests/test_mirt_v65_wald_plci.py`` (V65).
 
 from __future__ import annotations
 
+import warnings
 from functools import cache
 
 import numpy as np
@@ -13,7 +14,7 @@ import pytest
 import scipy.stats
 
 from flexpyirt import BAEM, FitResult, Model, Normal, Quadrature, Rasch, TwoPL, fit
-from flexpyirt.errors import SpecificationError
+from flexpyirt.errors import FlexpyirtWarning, SpecificationError
 
 ITEMS = [f"i{j}" for j in range(6)]
 QUAD = Quadrature.equispaced(41, bounds=(-6, 6))
@@ -138,3 +139,70 @@ def test_profile_errors() -> None:
         res.profile_ci(_data(), level=1.0)
     with pytest.raises(SpecificationError, match="rows"):
         res.profile_ci(_data().iloc[:100], params=["i0.a"])
+
+
+# ---- sampling weights and clusters (DESIGN.md §37.8) -------------------------------------
+
+
+@cache
+def _weights() -> np.ndarray:
+    return np.random.default_rng(37).uniform(0.4, 2.0, len(_data()))
+
+
+def _weighted_fit(scale: float) -> FitResult:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", FlexpyirtWarning)
+        return fit(
+            Model.uniform(TwoPL(), items=ITEMS),
+            _data(),
+            weights=scale * _weights(),
+            quadrature=QUAD,
+            method=BAEM(tol=1e-9),
+        )
+
+
+@pytest.mark.slow
+def test_weighted_profile_is_scaled_and_scale_free() -> None:
+    """End points at delta * chi2 (Rao-Scott), unchanged when all weights are multiplied."""
+    res = _weighted_fit(1.0)
+    ci = res.profile_ci(_data(), params=["i0.a"], weights=_weights()).iloc[0]
+    delta = float(ci["design_effect"])
+    assert 0.5 < delta < 2.0
+    critical = scipy.stats.chi2.ppf(0.95, 1)
+    for end in ("lower", "upper"):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", FlexpyirtWarning)
+            refit = fit(
+                Model.uniform(TwoPL(), items=ITEMS).fix(item="i0", a=float(ci[end])),
+                _data(),
+                weights=_weights(),
+                quadrature=QUAD,
+                method=BAEM(tol=1e-10),
+                se=None,
+            )
+        assert 2 * (res.loglik - refit.loglik) == pytest.approx(delta * critical, abs=2e-4)
+    # Close to the Wald interval with the design-based (sandwich) SE.
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", FlexpyirtWarning)
+        sandwich = fit(
+            Model.uniform(TwoPL(), items=ITEMS), _data(), weights=_weights(), se="sandwich",
+            quadrature=QUAD, method=BAEM(tol=1e-9),
+        )  # fmt: skip
+    rows = sandwich.parameters
+    se = float(rows.loc[(rows["item"] == "i0") & (rows["param"] == "a"), "se"].iloc[0])
+    half = 1.959964 * se
+    assert (ci["upper"] - ci["lower"]) == pytest.approx(2 * half, rel=0.1)
+    scaled = _weighted_fit(3.0).profile_ci(_data(), params=["i0.a"], weights=3.0 * _weights())
+    np.testing.assert_allclose(
+        scaled[["lower", "upper"]].to_numpy()[0], [ci["lower"], ci["upper"]], atol=1e-5
+    )
+
+
+def test_weighted_profile_errors() -> None:
+    res = _weighted_fit(1.0)
+    with pytest.raises(SpecificationError, match="pass the same weights"):
+        res.profile_ci(_data(), params=["i0.a"])
+    with pytest.raises(SpecificationError, match="fit's weights"):
+        res.profile_ci(_data(), params=["i0.a"], weights=2 * _weights())
+    with pytest.raises(SpecificationError, match="has none"):
+        _fit().profile_ci(_data(), params=["i0.a"], weights=_weights())
