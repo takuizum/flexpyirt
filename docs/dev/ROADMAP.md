@@ -378,8 +378,9 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
   split-$\hat R$ and bulk/tail ESS, joint-distribution test (Geweke, 2004) for the plain sweep and
   each move. V95a against `MCMCpack::MCMCirt1d`, V95b diagnostics against R `posterior` (both
   pass locally; checked when they pass in the nightly CI).
-- [ ] Mixing: interweaving (ASIS) for the item block; HMC for the item block as a comparison;
-  `benchmarks/gibbs_mixing.py` (ESS per second with and without each move).
+- [ ] Mixing: interweaving (ASIS) for the item block (`item_step="asis"`, implemented; helps for small
+  $N$ only, DESIGN §43.5); HMC for the item block as a comparison; `benchmarks/gibbs_mixing.py`
+  (ESS per second with and without each move).
 - [ ] Stage B: logistic 2PL / Rasch by Pólya–Gamma augmentation; V95c against Stan NUTS.
 - [ ] Stage C: several factors, several groups, 3PL, graded model.
 

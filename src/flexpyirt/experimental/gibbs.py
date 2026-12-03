@@ -76,7 +76,7 @@ class GibbsResult:
         Acceptance rate of the scale move per chain during sampling (0 when it is off).
     item_acceptance : numpy.ndarray, shape (n_chains,)
         Acceptance rate of the collapsed item step per chain, averaged over items (0 with
-        ``item_step="augmented"``).
+        ``item_step="augmented"`` or ``"asis"``).
     priors : ProbitPriors
         The priors used.
     settings : dict
@@ -179,7 +179,7 @@ def gibbs_probit_2pl(
     n_draws: int = 1000,
     thin: int = 1,
     priors: ProbitPriors | None = None,
-    item_step: Literal["collapsed", "augmented"] = "collapsed",
+    item_step: Literal["collapsed", "augmented", "asis"] = "collapsed",
     location_move: bool = True,
     scale_move: bool = True,
     store_theta: bool = False,
@@ -209,12 +209,13 @@ def gibbs_probit_2pl(
         Sweeps per kept draw.
     priors : ProbitPriors, optional
         Priors; defaults to ``ProbitPriors()``.
-    item_step : {"collapsed", "augmented"}
+    item_step : {"collapsed", "augmented", "asis"}
         ``"collapsed"`` (default) draws each :math:`(a_j,d_j)` from :math:`p(a_j,d_j\mid\theta,y)`
         with :math:`Z` integrated out, by an independence Metropolis step with a Laplace proposal
         (partially collapsed Gibbs; van Dyk & Park, 2008). ``"augmented"`` draws them exactly from
         the truncated bivariate normal given :math:`Z` (Albert, 1992), which mixes slowly for items
-        with large slopes (DESIGN.md §43.5).
+        with large slopes. ``"asis"`` follows that draw by one given the ancillary augmentation
+        :math:`\varepsilon=Z-a\theta-d` (interweaving; Yu & Meng, 2011) (DESIGN.md §43.5).
     location_move, scale_move : bool
         Whether to add the location and scale group moves after each sweep. The scale move needs
         more persons than items.
@@ -249,8 +250,10 @@ def gibbs_probit_2pl(
     for name, value in (("n_chains", n_chains), ("n_draws", n_draws), ("thin", thin)):
         if not isinstance(value, int) or value < 1:
             raise SpecificationError(f"{name} must be a positive integer; got {value!r}")
-    if item_step not in ("collapsed", "augmented"):
-        raise SpecificationError(f"item_step must be 'collapsed' or 'augmented'; got {item_step!r}")
+    if item_step not in ("collapsed", "augmented", "asis"):
+        raise SpecificationError(
+            f"item_step must be 'collapsed', 'augmented' or 'asis'; got {item_step!r}"
+        )
     if not isinstance(n_warmup, int) or n_warmup < 0:
         raise SpecificationError(f"n_warmup must be a non-negative integer; got {n_warmup!r}")
     priors = ProbitPriors() if priors is None else priors
@@ -282,7 +285,10 @@ def gibbs_probit_2pl(
         n_draws=n_draws,
         thin=thin,
         moves=_gibbs.Moves(
-            location=location_move, scale=scale_move, collapsed_items=item_step == "collapsed"
+            location=location_move,
+            scale=scale_move,
+            collapsed_items=item_step == "collapsed",
+            interweave=item_step == "asis",
         ),
         store_theta=store_theta,
     )

@@ -1,9 +1,9 @@
 """Mixing of the experimental probit 2PL Gibbs sampler with and without each device (DESIGN §43.5).
 
 Simulates a probit 2PL data set and reports, for each combination of the item step
-(``augmented`` / ``collapsed``) and the group moves, the smallest bulk and tail ESS of the slopes
-and intercepts, the largest rank-normalized R-hat, the acceptance rates, the wall time (of a second,
-already compiled run) and the smallest bulk ESS per second.
+(``augmented`` / ``asis`` / ``collapsed``) and the group moves, the smallest bulk and tail ESS of
+the slopes and intercepts, the largest rank-normalized R-hat, the acceptance rates, the wall time
+(of a second, already compiled run) and the smallest bulk ESS per second.
 
 Usage::
 
@@ -52,6 +52,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         ("augmented", True, False),
         ("augmented", False, True),
         ("augmented", True, True),
+        ("asis", False, False),
+        ("asis", True, True),
         ("collapsed", False, False),
         ("collapsed", True, True),
     ]

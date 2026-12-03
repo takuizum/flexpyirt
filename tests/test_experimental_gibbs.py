@@ -54,6 +54,35 @@ def test_std_normal_above_moments(lower: float) -> None:
     assert x.var() == pytest.approx(var, rel=0.03)
 
 
+@pytest.mark.parametrize(
+    ("lower", "upper"),
+    [
+        (-np.inf, np.inf),
+        (-1.0, 2.0),
+        (0.5, 0.6),
+        (3.0, 3.5),
+        (8.0, np.inf),
+        (-np.inf, -6.0),
+        (5.0, 5.0 + 1e-6),
+        (-2.0, -1.999),
+    ],
+)
+def test_std_normal_between_moments(lower: float, upper: float) -> None:
+    n = 200_000
+    x = np.asarray(
+        _gibbs.std_normal_between(jax.random.key(2), jnp.full(n, lower), jnp.full(n, upper))
+    )
+    assert np.all(np.isfinite(x))
+    assert np.all((x >= lower) & (x <= upper))
+    exact = stats.truncnorm(a=lower, b=upper)
+    mean, var = float(exact.mean()), float(exact.var())
+    assert abs(x.mean() - mean) < 5.0 * np.sqrt(var / n) + 1e-12
+    if upper - lower > 1e-2:  # SciPy's variance is inaccurate for very narrow intervals
+        assert x.var() == pytest.approx(var, rel=0.03)
+    else:
+        assert x.std() < upper - lower
+
+
 # --- diagnostics -------------------------------------------------------------------------------
 
 
@@ -166,8 +195,13 @@ def _prior_z_scores(moves: _gibbs.Moves, seed: int, n_iter: int = 60_000) -> dic
         pytest.param(
             _gibbs.Moves(location=True, scale=True, collapsed_items=True), marks=pytest.mark.slow
         ),
+        _gibbs.Moves(location=False, scale=False, collapsed_items=False, interweave=True),
+        pytest.param(
+            _gibbs.Moves(location=True, scale=True, collapsed_items=False, interweave=True),
+            marks=pytest.mark.slow,
+        ),
     ],
-    ids=["plain", "location", "scale", "collapsed", "all"],
+    ids=["plain", "location", "scale", "collapsed", "all", "asis", "asis_moves"],
 )
 def test_joint_distribution(moves: _gibbs.Moves) -> None:
     z = _prior_z_scores(moves, seed=11)
@@ -207,6 +241,7 @@ def _run(y: np.ndarray | pd.DataFrame, **kwargs: object) -> object:
     [
         pytest.param("collapsed", marks=pytest.mark.slow),
         pytest.param("augmented", marks=pytest.mark.slow),
+        pytest.param("asis", marks=pytest.mark.slow),
     ],
 )
 def test_recovery(item_step: str) -> None:

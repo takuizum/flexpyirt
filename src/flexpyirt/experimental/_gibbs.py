@@ -26,6 +26,7 @@ __all__ = [
     "State",
     "run_chains",
     "std_normal_above",
+    "std_normal_between",
     "sweep",
 ]
 
@@ -62,7 +63,9 @@ class Moves(NamedTuple):
 
     ``scale_shape_offset`` is 0 for the correct move; tests set it to break the move's Jacobian and
     check that the joint-distribution test notices. ``collapsed_items`` replaces the augmented item
-    draw by the partially collapsed Metropolis step of :func:`_collapsed_items`.
+    draw by the partially collapsed Metropolis step of :func:`_collapsed_items`. ``interweave``
+    (only without ``collapsed_items``) follows the augmented item draw by the ancillary one of
+    :func:`_ancillary_items` (ASIS).
     """
 
     location: bool = True
@@ -70,6 +73,7 @@ class Moves(NamedTuple):
     scale_shape_offset: float = 0.0
     collapsed_items: bool = True
     newton_steps: int = 8
+    interweave: bool = False
 
 
 def std_normal_above(key: Array, lower: Array) -> Array:
@@ -103,6 +107,41 @@ def std_normal_above(key: Array, lower: Array) -> Array:
     # u * Phi(-l) can underflow for l near the clip; the draw is then l to within O(1/l).
     x = jnp.where(jnp.isfinite(x), x, lower)
     return jnp.maximum(x, lower)
+
+
+def std_normal_between(key: Array, lower: Array, upper: Array) -> Array:
+    r"""Draw :math:`X\sim N(0,1)` conditional on :math:`l<X<u`, elementwise.
+
+    Inversion on the side that keeps precision: in the upper tail (:math:`l\ge0`)
+    :math:`X=-\Phi^{-1}(\Phi(-l)-U(\Phi(-l)-\Phi(-u)))`, otherwise
+    :math:`X=\Phi^{-1}(\Phi(l)+U(\Phi(u)-\Phi(l)))`; infinite bounds are allowed. The draw is
+    clipped to :math:`[l,u]` against rounding in very narrow intervals.
+
+    Parameters
+    ----------
+    key : jax.Array
+        PRNG key.
+    lower, upper : jax.Array
+        Bounds :math:`l<u` (broadcast together).
+
+    Returns
+    -------
+    jax.Array
+        Draws.
+    """
+    lower, upper = jnp.broadcast_arrays(lower, upper)
+    lo = jnp.clip(lower, -_TAIL_LIMIT, _TAIL_LIMIT)
+    hi = jnp.clip(upper, -_TAIL_LIMIT, _TAIL_LIMIT)
+    tiny = np.finfo(lo.dtype).tiny
+    u = jax.random.uniform(key, lo.shape, dtype=lo.dtype, minval=tiny, maxval=1.0)
+    upper_tail = lo >= 0.0
+    tail_lo, tail_hi = ndtr(-lo), ndtr(-hi)
+    x_upper = -ndtri(tail_lo - u * (tail_lo - tail_hi))
+    cdf_lo, cdf_hi = ndtr(lo), ndtr(hi)
+    x_lower = ndtri(cdf_lo + u * (cdf_hi - cdf_lo))
+    x = jnp.where(upper_tail, x_upper, x_lower)
+    x = jnp.where(jnp.isfinite(x), x, jnp.where(upper_tail, lo, hi))
+    return jnp.clip(x, lo, hi)
 
 
 def _draw_z(key: Array, state: State, data: Data) -> Array:
@@ -157,6 +196,52 @@ def _draw_items(
     mean_d = (r_d - p_ad * a) / p_dd
     d = mean_d + jax.random.normal(key_d, a.shape, dtype=a.dtype) / jnp.sqrt(p_dd)
     return a, d
+
+
+def _ancillary_items(
+    key: Array, z: Array, theta: Array, a: Array, d: Array, data: Data, prior: Prior
+) -> tuple[Array, Array]:
+    r"""ASIS step: update :math:`(a_j,d_j)` given the ancillary augmentation (Yu & Meng, 2011).
+
+    With :math:`\varepsilon_{ij}=Z_{ij}-a_j\theta_i-d_j`, which is :math:`N(0,1)` whatever the item
+    parameters, :math:`p(a_j,d_j\mid\varepsilon,\theta,y)\propto\pi(a_j,d_j)\prod_i
+    \mathbf 1\{s_{ij}(a_j\theta_i+d_j+\varepsilon_{ij})>0\}`, the prior restricted to a convex
+    polygon that contains the current value. One Gibbs pass draws :math:`a_j\mid d_j` and then
+    :math:`d_j\mid a_j` from the prior truncated to the feasible interval; :math:`Z` is then
+    :math:`a_j\theta_i+d_j+\varepsilon_{ij}` and is not needed further. Missing responses impose no
+    constraint.
+    """
+    eps = z - (theta[:, None] * a[None, :] + d[None, :])
+    sign = 2.0 * data.y - 1.0
+    observed = data.mask > 0.0
+    inf = jnp.inf
+    # a | d: s (a theta + d + eps) > 0  <=>  s theta a > s c with c = -eps - d.
+    c = -eps - d[None, :]
+    slope_coef = sign * theta[:, None]
+    safe = jnp.where(slope_coef == 0.0, 1.0, slope_coef)
+    bound = c * sign / safe
+    from_below = observed & (slope_coef > 0.0)
+    from_above = observed & (slope_coef < 0.0)
+    a_lo = jnp.maximum(jnp.max(jnp.where(from_below, bound, -inf), axis=0), 0.0)
+    a_hi = jnp.min(jnp.where(from_above, bound, inf), axis=0)
+    key_a, key_d = jax.random.split(key)
+    std_a = std_normal_between(
+        key_a,
+        (a_lo - prior.slope_mean) / prior.slope_sd,
+        (a_hi - prior.slope_mean) / prior.slope_sd,
+    )
+    a_new = jnp.where(a_lo < a_hi, prior.slope_mean + prior.slope_sd * std_a, a)
+    # d | a: s (d - c') > 0 with c' = -eps - a theta.
+    c2 = -eps - a_new[None, :] * theta[:, None]
+    d_lo = jnp.max(jnp.where(observed & (sign > 0.0), c2, -inf), axis=0)
+    d_hi = jnp.min(jnp.where(observed & (sign < 0.0), c2, inf), axis=0)
+    std_d = std_normal_between(
+        key_d,
+        (d_lo - prior.intercept_mean) / prior.intercept_sd,
+        (d_hi - prior.intercept_mean) / prior.intercept_sd,
+    )
+    d_new = jnp.where(d_lo < d_hi, prior.intercept_mean + prior.intercept_sd * std_d, d)
+    return a_new, d_new
 
 
 def _item_log_posterior(
@@ -305,6 +390,11 @@ def sweep(key: Array, state: State, data: Data, prior: Prior, moves: Moves) -> t
         )
     else:
         a, d = _draw_items(key_i, z, theta, data, prior)
+        if moves.interweave:
+            # Z stays consistent with y under the new (a, d): it is re-expressed through eps.
+            # fold_in keeps the random streams of the other item steps unchanged.
+            key_w = jax.random.fold_in(key_i, 1)
+            a, d = _ancillary_items(key_w, z, theta, a, d, data, prior)
         state, item_accept = State(theta=theta, a=a, d=d), zero
     if moves.location:
         state = _location_move(key_l, state, prior)

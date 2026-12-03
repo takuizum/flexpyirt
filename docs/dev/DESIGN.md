@@ -6636,24 +6636,50 @@ existing quadrature grid.
 
      | item step | location | scale | ESS $a$ | ESS $d$ | $\hat R$ | s | ESS/s |
      |---|---|---|---|---|---|---|---|
-     | augmented | – | – | 54 | 51 | 1.067 | 11.6 | 4.4 |
-     | augmented | ✓ | – | 53 | 54 | 1.068 | 11.1 | 4.8 |
-     | augmented | – | ✓ | 56 | 51 | 1.065 | 11.1 | 4.6 |
-     | augmented | ✓ | ✓ | 55 | 54 | 1.064 | 11.4 | 4.8 |
-     | collapsed | – | – | 7 | 5 | 2.315 | 45.6 | 0.1 |
-     | collapsed | ✓ | ✓ | 1,005 | 1,267 | 1.003 | 45.5 | 22.1 |
+     | augmented | – | – | 54 | 51 | 1.067 | 14.2 | 3.6 |
+     | augmented | ✓ | – | 53 | 54 | 1.068 | 13.9 | 3.8 |
+     | augmented | – | ✓ | 56 | 51 | 1.065 | 14.0 | 3.7 |
+     | augmented | ✓ | ✓ | 55 | 54 | 1.064 | 14.0 | 3.9 |
+     | asis | – | – | 48 | 45 | 1.085 | 16.1 | 2.8 |
+     | asis | ✓ | ✓ | 49 | 48 | 1.066 | 15.6 | 3.1 |
+     | collapsed | – | – | 7 | 5 | 2.315 | 45.9 | 0.1 |
+     | collapsed | ✓ | ✓ | 1,005 | 1,267 | 1.003 | 46.0 | 21.8 |
 
      With the augmented sweep the worst items (slopes near 1.7) stay near ESS 55 whatever the
      moves: cause (ii) dominates there (the location move does raise the median ESS of the
      intercepts about threefold). The collapsed item step *without* the group moves is far worse:
      once (ii) is gone the ridge (i) sets the pace, and an item draw given $\boldsymbol\theta$
-     cannot move along it. Together they give about 20 times the ESS per draw and 4.6 times the
-     ESS per second of the plain sweep (a sweep costs 4 times as much because of the Newton steps;
+     cannot move along it. Together they give about 20 times the ESS per draw and 6 times the
+     ESS per second of the plain sweep (a sweep costs 3.2 times as much because of the Newton steps;
      item acceptance 0.98, scale acceptance 0.97). The two devices are complementary, so both are
      on by default.
-   - **Interweaving (ASIS; Yu & Meng, 2011)**, next: alternate the sufficient augmentation
-     ($Z$) with the ancillary one ($\varepsilon_{ij}=Z_{ij}-a_j\theta_i-d_j$) within a sweep for the
-     item block.
+   - **Interweaving (ASIS; Yu & Meng, 2011)**, `item_step="asis"` (implemented 2026-12-03). After
+     the augmented item draw (sufficient augmentation $Z$), the items are drawn again given the
+     ancillary augmentation $\varepsilon_{ij}=Z_{ij}-a_j\theta_i-d_j$, which is $N(0,1)$ whatever
+     the item parameters. Given $\varepsilon$ and $\boldsymbol\theta$,
+     $p(a_j,d_j\mid\varepsilon,\boldsymbol\theta,\mathbf y)\propto\pi(a_j,d_j)\prod_i
+     \mathbf 1\{s_{ij}(a_j\theta_i+d_j+\varepsilon_{ij})>0\}$, the prior restricted to a convex
+     polygon that contains the current value; one Gibbs pass draws $a_j\mid d_j$ and $d_j\mid a_j$
+     from the prior truncated to the feasible interval (two-sided truncated normals by inversion on
+     the precise side). Updating $(a_j,d_j)$ with $\varepsilon$ fixed leaves the joint posterior
+     invariant because $(Z,\varepsilon)$ is a bijection given the items and $p(\varepsilon\mid
+     a,d)$ does not depend on them; the joint-distribution test passes with and without the moves.
+     **Expected limit, confirmed:** the polygon's width is set by the smallest margins
+     $|a_j\theta_i+d_j+\varepsilon_{ij}|$ over the $N$ observed persons, $O(1/N)$, while the
+     posterior's width is $O(1/\sqrt N)$, so the ancillary step moves less as $N$ grows. Measured
+     with `benchmarks/gibbs_mixing.py` (smallest ESS of the slopes; with both moves):
+
+     | $N$ | augmented | asis | collapsed | ESS/s augmented / asis / collapsed |
+     |---|---|---|---|---|
+     | 50 | 221 | 518 | 1,359 | 176 / **382** / 302 |
+     | 200 | 119 | 220 | 1,588 | 49 / 79 / **163** |
+     | 2,000 | 55 | 49 | 1,005 | 3.9 / 3.1 / **21.8** |
+
+     ASIS doubles the ESS of the slopes for small $N$ and is the fastest per second at $N=50$
+     (a sweep costs about the same as the augmented one, a third of the collapsed one), but it is
+     no help for large $N$. The default stays `"collapsed"`. The interweaving of the persons with
+     the items along the location/scale ridge is what the group moves already do (Yu & Meng, 2011,
+     relate ASIS with a group-generated ancillary augmentation to PX-DA and Liu & Sabatti's moves).
    - **HMC for the item block**, as a comparison: the item parameters drawn by HMC/NUTS on their
      conditional given $\boldsymbol\theta$ (autodiff), the persons still by the conjugate step.
 
