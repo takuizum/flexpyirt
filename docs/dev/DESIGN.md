@@ -5370,8 +5370,8 @@ two groups.
    omitted) or by a two-level `(item, param)` index (each row names its parameter; `param` must
    then be omitted). Stored as `item_design` (rows `(item, param, values)`) and
    `design_features`; `design_params` lists the structured parameters. Checks in
-   `_check_item_design`: no row twice, known items, the parameter exists, finite, single group,
-   one factor. `FitResult.item_design` holds `feature`, `estimate`, `se`.
+   `_check_item_design`: no row twice, known items, the parameter exists, finite, no latent
+   regression. `FitResult.item_design` holds `feature`, `estimate`, `se`.
    - *Stage 2 change.* Stage 1 (v0.2.0) stored rows `(item, values)` and a field
      `design_param`; both became the `(item, param, values)` rows. Calls of
      `with_item_design(design)` and `with_item_design(design, param="a")` are unchanged.
@@ -5407,9 +5407,8 @@ two groups.
      derived rows may carry a non-NaN `se` (other fixed rows may not), their estimates must equal
      $\mathbf q^\top\hat{\boldsymbol\beta}$ ($10^{-10}$), and `vcov` must be the leading block
      of `item_design.vcov`. Schema 13 and older files read without a design.
-6. **Not supported yet.** Multiple groups, factors, a latent regression in the same model (§34),
-   the empirical histogram, SQUAREM / Anderson /
-   the `float32` warmup, weights, sandwich SEs and several starts.
+6. **Not supported yet.** A latent regression in the same model (§34),
+   the empirical histogram, Anderson acceleration and the `float32` warmup.
 7. **Validation (V67)** against TAM (`tam.mml(A = )` for a Rasch LLTM with a free variance;
    `tam.mml.2pl(A = , irtmodel = "2PL")` for designed 2PL intercepts).
    - **Agreement.** Estimates, slopes, variance and log-likelihood agree to about $10^{-8}$.
@@ -5432,6 +5431,59 @@ two groups.
    - **GRM** (no TAM counterpart): a design of indicator columns on `d1`, or on `a` and `d1`,
      reproduces `equal_across_items()` (unit test), and $\mathbf Q=\mathbf I$ on all PCM
      thresholds reproduces the unstructured PCM fit.
+9. **Multiple groups and factors (stage 3).**
+   - **Groups.** $\boldsymbol\beta$ is common to the groups: a structured $(j,p)$ has one row per
+     group, and the default table gives those rows one `free_id` (a union in `build_table`, as for
+     latent-regression coefficients, §34.11). The structured parameters are therefore equal across
+     groups and link the groups' scales like anchor items. Group-specific coefficients are not
+     offered (no TAM or mirt counterpart; a user table that frees a structured row per group is an
+     `IdentificationError`). Unstructured parameters follow the model's own equalities, and
+     `equal_across_groups()` is still needed for them.
+   - **Factors.** Nothing changes: $\mathbf Q$ acts on any item parameter (`d`, `d1`.., `a1`..),
+     and the E-step, the joint M-step on $Q(\mathbf D\boldsymbol\eta)+\log\pi$ and the Oakes /
+     Hessian information are those of the core, which already cover multidimensional, bifactor and
+     two-tier problems (the reduced E-step, §17). Latent (co)variances are part of
+     $\boldsymbol\eta_{\text{plain}}$.
+   - **Identification** (`_design_fixes_location` in `_check_identification` and its
+     multidimensional form). A shift $c$ of a factor moves each structured intercept row by
+     $-v_rc$, $v_r=m_ra_j$ ($a_j$ the item's slope on the factor, 1 when free; $m_r=k$ for the
+     $d_k$ of PCM / GPCM items, 1 otherwise). The common $\boldsymbol\beta$ absorbs it only if
+     $\mathbf v\in\operatorname{col}(\mathbf Q_r)$; otherwise the design fixes the location of
+     every group like a fixed intercept, and free latent means are allowed (for instance a design
+     without an intercept column where some items have all-zero rows). Nominal and custom items
+     answer "not fixed" (conservative). Designs on slopes never fix the scale ($s\mathbf
+     Q\boldsymbol\beta=\mathbf Q(s\boldsymbol\beta)$).
+   - **Validation (V79)** against TAM: a Rasch LLTM in two groups (`tam.mml(A = , group = )`), a
+     2PL with designed intercepts in two groups (`tam.mml.2pl(A = , group = )`) and a
+     between-item two-dimensional Rasch LLTM (`tam.mml(A = , Q = )`), every latent mean free and
+     no intercept column: TAM's covariance update is not the maximum-likelihood one when a mean
+     is fixed (VALIDATION.md V79). SEs against a central-difference Hessian, as in V67. Designs of indicator columns reproduce
+     `equal_across_items()` (with `equal_across_groups()`) to machine precision in two groups, in
+     two correlated factors and in a bifactor model (unit tests).
+10. **Weights and robust SEs (stage 4).** Weights enter the compiled counts, so the design EM
+    maximizes the weighted log-likelihood unchanged. A per-pattern score in
+    $\boldsymbol\eta$ is $\mathbf D^\top\mathbf s_p$, so every matrix of §17.5–§17.6 maps as
+    $\mathbf D^\top\mathbf M\mathbf D$ (`_design_information`): the cross-product information,
+    the Oakes bread and the (weighted, cluster-robust) middle matrix of `se="sandwich"`.
+    Validation (V80) against TAM `pweights` (a Rasch LLTM and a 2PL with designed intercepts;
+    TAM rescales the weights to sum to $N$, which scales its log-likelihood by $N/\sum w$). The
+    sandwich, cross-product and cluster SEs of indicator designs equal those of
+    `equal_across_items()` to machine precision (unit tests).
+11. **Several starts and SQUAREM (stage 5).**
+    - **SQUAREM** (`design_squarem`): scheme S3 of Varadhan & Roland (2008) on the design EM map
+      in $\boldsymbol\eta$, with the safeguard of §4.6 (backtrack $\alpha\leftarrow(\alpha-1)/2$
+      at most 10 times while the candidate leaves the open bounds or its log posterior is below
+      that of $\boldsymbol\eta_1$; one stabilizing EM step after an accepted candidate, else
+      $\boldsymbol\eta_2$). Monotone; `history` records the EM evaluations (2 or 3) and the
+      safeguard per iteration.
+    - **Several starts.** The starts of the usual problem (`_batch.perturbed_starts`, start 1 the
+      default) are mapped to $\boldsymbol\eta$ (plain coordinates; $\boldsymbol\beta$ by least
+      squares), run together with `vmap` (plain EM or SQUAREM) and the best is chosen by the rule
+      of `fit()` (converged first, ties to the earliest start); `FitResult.starts` as usual.
+    - **Checks** (unit tests, no external reference: plain EM is validated in V67–V80). SQUAREM
+      reaches the plain-EM optimum (log-likelihood $10^{-8}$, coefficients $10^{-6}$) in fewer
+      iterations, monotonically; with several starts start 1 reproduces the single-start fit.
+    - Anderson acceleration and the `float32` warmup stay unsupported.
 
 ## 40. Copula IRT: residual-dependence copulas and factor copulas
 
@@ -6130,14 +6182,54 @@ existing quadrature grid.
       adaptation itself is not differentiated (the objection of §12.6).
     - **Diagnostic.** The smallest effective number of points $(\sum_q w_{pq})^2/\sum_q w_{pq}^2$
       over patterns gives a warning below 5% of $Q$.
-    - **Scope (implemented).** One group; a latent distribution without free parameters
-      (exploratory models, or confirmatory models with fixed correlations; free correlations
-      would need a latent M-step and are not supported); no priors, no parameters shared across
-      items, no weights or clusters, one start; `se` is `"oakes"`, `"hessian"` (the same
-      matrix here) or `None`; $D=2,\dots,9$ (latent correlation names `cor_ij` use one digit per
+    - **Scope (first stage, 2026-12-01).** One group; a latent distribution without free
+      parameters; no priors, no parameters shared across items, no weights or clusters, one
+      start; `se` is `"oakes"`, `"hessian"` or `None`; EAP scoring only. Lifted in the second
+      stage (below).
+    - **Second stage (decision and implementation, 2026-12-02, #215; validated in V89).** Because each stage
+      maximizes the discretized likelihood directly (L-BFGS, not EM), nothing needs a latent
+      M-step:
+      - *Groups and free latent moments.* Patterns are compressed per (group, pattern) and
+        blocked so that each block holds one group's patterns; the stage stores only the
+        proposal terms $-\log Q+\tfrac D2\log2\pi+\tfrac12\lVert\mathbf z_q\rVert^2+
+        \log|s\hat{\mathbf L}_p|$, and $\log\phi(\boldsymbol\theta_{pq};\boldsymbol\mu_g,
+        \boldsymbol\Sigma_g)$ is evaluated in the objective at the current latent parameters of
+        the pattern's group, so free means, variances and correlations (any group) are
+        estimated with the item parameters. A covariance that is not positive definite gives a
+        non-finite value, which the line search rejects. The Laplace centers use the group's
+        latent distribution.
+      - *Proposal scale with free variances.* The score of a latent variance weights the
+        posterior tails by $(\theta-\mu)^2$. On the two-group case of V89a, at the grid MLE,
+        the fixed-node score of the focal `var_1` was 0.84 with $s=1.2$ and 2048 points (0.18
+        with 8192), which moved the estimate by 0.15 SE and raised its SE by 17%; with $s=1.5$
+        it was $-0.05$ and every latent SE was within 0.1% of the grid's (measured 2026-12-02).
+        `proposal_scale=None` (the default) is therefore 1.2, or 1.5 when a latent variance or
+        correlation is free; the fitted result stores the number.
+      - *Priors, bounds and shared parameters.* The objective is the log posterior
+        $\tilde\ell+\log\pi$ (§4.7); L-BFGS-B gets the table bounds (finite bounds moved
+        inside by $10^{-8}(1+|b|)$, since $g=0$ or a variance of 0 has no finite likelihood) and
+        Newton steps are halved until they stay inside. A free index shared by several items or
+        groups maps to one value, so equality constraints need nothing else.
+      - *Several starts.* The stages run from each start of §30.7 (perturbed on the bound-free
+        scale, as BA-EM) in turn and the highest log posterior wins, with BA-EM's tie rule and
+        `FitResult.starts`.
+      - *Weights, clusters and covariances.* Pattern counts are sums of weights. `"crossprod"`
+        and `"sandwich"` use per-pattern scores $\mathbf s_p=\nabla\log\tilde L_p$ on the last
+        stage's nodes (forward mode per block), mapped back to rows, with BA-EM's meat
+        (§17.5–§17.6: $\sum_iw_i^2\mathbf s_i\mathbf s_i^\top$, or the cluster sums with
+        $G/(G-1)$) plus the prior curvature, and the inverse negative Hessian as the bread.
+      - *Scores.* MAP, ML and WLE need no quadrature: they run the Newton iterations and SE
+        rules of the fixed-node scorers (§15.39, §15.41) on the same objectives, started at the
+        adaptive EAP. PV draws are sampling–importance resampling on each row's adaptive nodes
+        (Rubin, 1987; Smith & Gelfand, 1992): node $q$ with probability $w_{pq}L_p/\tilde L_p$,
+        so the draws follow the weighted-node posterior whose moments are the adaptive EAP and
+        SD; with 2048 points ties are rare for a few draws. EAPsum stays unidimensional.
+      - *Not yet.* Non-normal latent distributions, bifactor / two-tier models, testlet
+        copulas, item designs and latent regressions still raise `SpecificationError`.
+    - **Both stages:** $D=2,\dots,9$ (latent correlation names `cor_ij` use one digit per
       factor, so `with_factors()` and `with_exploratory_factors()` accept up to nine factors and
-      `Quadrature.qmc()` still stops at five). Scoring is EAP only (adaptive nodes per scored
-      pattern); features that need nodes shared by all patterns raise `SpecificationError`
+      `Quadrature.qmc()` still stops at five). Features that need nodes shared by all patterns
+      (item fit, $M_2$, information on the grid) raise `SpecificationError`
       through `Quadrature.grid()`. Loadings, rotation and rotated SEs work (they need only the
       parameters and their covariance), and JSON saves the quadrature (schema 15).
     - **Study** (`benchmarks/adaptive_qmc_study.py`, 2026-12-01). Error of the log-likelihood at
@@ -6184,6 +6276,20 @@ existing quadrature grid.
    free or fixed; item models 2PL, GRM and GPCM; parameters shared across items allowed. Not with
    multiple groups, bifactor / two-tier models, non-normal latent distributions, weights, clusters,
    priors, item designs, latent regression or `n_starts > 1`: each raises `SpecificationError`.
+   **Second stage (2026-12-02, #215; validated in V90): multiple groups.** Each group has its own item parameters
+   (shared across groups through common free indices, as BA-EM's `equal_across_groups`) and its
+   own Normal latent distribution, any of whose means, variances and correlations may be free.
+   The per-person complete-data likelihood takes the person's group: the item terms are evaluated
+   with every group's parameters and the person's are kept (one-hot over groups, a product rather
+   than a gather), and the derivatives of item $j$ in group $g$ sum over that group's persons only
+   (a membership mask), then map onto $\boldsymbol\eta$ by the group's one-hot selection, so a
+   parameter shared across groups receives the sum. The cost grows by the factor $G$ in the item
+   terms, which is small for the usual few groups. The result's log-likelihood on a QMC
+   quadrature uses BA-EM's group-averaged proposal (§31). **Non-normal latent distributions stay
+   out of scope:** mirt's MH-RM refuses `dentype = "EH"`, `"EHW"`, `"Davidian-k"` and
+   `"mixture-k"` ("only applicable when method = 'EM'", checked on mirt 1.48.5, 2026-12-02), so
+   there is no reference to validate them against; survey weights are refused too
+   (`method %in% c("EM", "QMCEM", "MCEM")`).
 2. **Complete-data likelihood.** With the person traits $\boldsymbol\Theta=(\boldsymbol\theta_1,
    \dots,\boldsymbol\theta_N)$ treated as missing data,
    $$\ell(\boldsymbol\eta;\mathbf Y,\boldsymbol\Theta)=\sum_{i=1}^N\Big[\sum_j\log P_j(y_{ij}\mid

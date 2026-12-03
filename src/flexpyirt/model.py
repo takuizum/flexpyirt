@@ -1376,11 +1376,6 @@ class Model:
                 raise SpecificationError(
                     f"Item {item!r} has no parameter {param!r} (it has {list(names)})."
                 )
-        if self.groups is not None or self.factors is not None:
-            raise SpecificationError(
-                "An item design is supported for single-group unidimensional models only "
-                "(DESIGN.md §39)."
-            )
         if self.latent_regression:
             raise SpecificationError(
                 "An item design cannot be combined with a latent regression yet (DESIGN.md §39)."

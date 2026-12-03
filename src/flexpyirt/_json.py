@@ -814,7 +814,10 @@ def _serialize_adaptive_qmc_quadrature(quad: Quadrature) -> dict[str, Any]:
         "max_stages": int(quad.max_stages),
         "stage_tol": _encode_float(quad.stage_tol),
         "stage_iterations": int(quad.stage_iterations),
-        "proposal_scale": _encode_float(quad.proposal_scale),
+        # None: the default scale, resolved at fit time (fitted results store the number).
+        "proposal_scale": None
+        if quad.proposal_scale is None
+        else _encode_float(quad.proposal_scale),
     }
 
 
@@ -842,7 +845,9 @@ def _deserialize_adaptive_qmc_quadrature(obj: dict[str, Any], field_name: str) -
         stage_iterations=_require_int(
             obj["stage_iterations"], field_name=f"{field_name}.stage_iterations"
         ),
-        proposal_scale=_decode_float(
+        proposal_scale=None
+        if obj["proposal_scale"] is None
+        else _decode_float(
             obj["proposal_scale"], field_name=f"{field_name}.proposal_scale", finite=True
         ),
     )
@@ -1844,11 +1849,16 @@ def _deserialize_design_result(
         design_vcov[: eta.shape[0], : eta.shape[0]], vcov, equal_nan=True
     ):
         raise SpecificationError("vcov must be the leading block of item_design.vcov.")
-    keyed = parameters.set_index(["item", "param"])["estimate"]
+    item_col = parameters["item"].to_numpy(dtype=object)
+    param_col = parameters["param"].to_numpy(dtype=object)
+    estimate_col = parameters["estimate"].to_numpy(dtype=float)
     for item, param, values in model.item_design:
         want = float(np.dot(values, beta))
-        got = float(keyed.loc[(item, param)])
-        if not math.isclose(got, want, rel_tol=1e-10, abs_tol=1e-10):
+        # One row per group; every group has the design value (DESIGN.md §39.9).
+        got_all = estimate_col[(item_col == item) & (param_col == param)]
+        bad = [float(g) for g in got_all if not math.isclose(g, want, rel_tol=1e-10, abs_tol=1e-10)]
+        if bad:
+            got = bad[0]
             raise SpecificationError(
                 f"Parameter {item}.{param} ({got!r}) does not equal its item design value "
                 f"({want!r})."
