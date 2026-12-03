@@ -39,7 +39,7 @@ from flexpyirt import (
 )
 from flexpyirt._compile import LATENT_ITEM, compile_problem, prepare
 from flexpyirt.errors import SpecificationError
-from flexpyirt.information import test_information
+from flexpyirt.information import information_matrix, test_information
 from flexpyirt.items import ItemModel
 from flexpyirt.latent import LatentSpec
 from tests._copula_direct import (
@@ -822,3 +822,24 @@ def test_bifactor_fit() -> None:
     pd.testing.assert_frame_equal(loaded.parameters, res.parameters)
     simulated = simulate_responses(res, n_obs=4000, key=jax.random.PRNGKey(5)).responses
     np.testing.assert_allclose(simulated.mean().to_numpy(), data.mean().to_numpy(), atol=0.04)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("name", ["factors", "bifactor"])
+def test_information_matrix_of_multidimensional_fits(name: str) -> None:
+    """The test matrix carries the testlets' joint information on every axis (#237)."""
+    res = _factor_fit() if name == "factors" else _bifactor_fit()
+    n_factors = 2 if name == "factors" else 3
+    rng = np.random.default_rng(4)
+    theta = rng.normal(size=(5, n_factors))
+    matrices = information_matrix(res, theta)
+    assert matrices.shape == (5, n_factors, n_factors)
+    np.testing.assert_allclose(matrices, np.swapaxes(matrices, 1, 2), atol=1e-12)
+    for _ in range(3):
+        direction = rng.normal(size=n_factors)
+        unit = direction / np.linalg.norm(direction)
+        got = test_information(res, theta, direction=direction)["information"].to_numpy()
+        np.testing.assert_allclose(np.einsum("m,tmn,n->t", unit, matrices, unit), got, rtol=1e-12)
+    # The copula adds information beyond the items' margins taken as independent.
+    items = sum(information_matrix(res, theta, item=i) for i in res._model.item_names)
+    assert not np.allclose(matrices, items)
