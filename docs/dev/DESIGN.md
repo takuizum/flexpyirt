@@ -6050,8 +6050,10 @@ existing quadrature grid.
    `with_factors`-type model (factors `F1`, …, `FD`, every item loading on every factor,
    `correlated_factors=False`) with the echelon zeros fixed and a flag `exploratory=True`, so the
    Compile layer, the E-step, the M-step and Oakes SEs are unchanged; the §4.5 / §15.31 rotational
-   checks pass for the echelon pattern. Item models in the first stage: 2PL, GRM and GPCM (3PL /
-   4PL and nominal later). Not with multiple groups, bifactor / two-tier, non-normal latent
+   checks pass for the echelon pattern. Item models: 2PL, GRM and GPCM, and (second stage, #215,
+   2026-12-02) 3PL, 4PL and nominal, whose asymptotes and scoring functions are estimated as in
+   confirmatory models (their starts follow the confirmatory rules of §4.10 with the EFA slopes of
+   item 4); validated in V88. Not with multiple groups, bifactor / two-tier, non-normal latent
    distributions, FIPC, item designs (§39) or latent regression (§34): each raises
    `SpecificationError`.
 4. **Starting values.** Local maxima are common, so starts come from the data: polychoric
@@ -6077,9 +6079,14 @@ existing quadrature grid.
    `summary()`), with communality $h_j^2=\lVert\boldsymbol\lambda_j\rVert^2$. For GPCM items with
    $K>2$ categories mirt's `Lambdas()` first multiplies the slopes by $\sqrt{(K-1)\,1.702}$ (its
    rescaling of the scoring function is 1 for GPCM's fixed scores), and flexpyirt does the same
-   (found when V75 was run, 2026-12-02). mirt also reflects such an item's row by the sign of its
-   first slope; that changes only displayed signs (the criteria use squared loadings) and is
-   not copied.
+   (found when V75 was run, 2026-12-02). For nominal items with $K>2$ the rescaling is mirt's
+   `nominal_rescale_d`, $\max_k\mathrm{ak}_k/(K-1)$ over the scoring coefficients including the
+   fixed $\mathrm{ak}_0=0$ and $\mathrm{ak}_{K-1}=K-1$, so the multiplier is
+   $c_j=\sqrt{(K-1)\,1.702}\,\max_k\mathrm{ak}_k/(K-1)$ and depends on the estimates; the delta
+   method of item 7 differentiates it through $\mathrm{ak}$ (read from `mirt:::Lambdas` on mirt
+   1.48.5, 2026-12-02). 3PL and 4PL items use their slopes alone, as 2PL. mirt also reflects a GPCM
+   or nominal item's row by the sign of its first slope; that changes only displayed signs (the
+   criteria use squared loadings) and is not copied.
    - **GPA.** Orthogonal (Jennrich, 2001): $\boldsymbol\Lambda^*=\boldsymbol\Lambda\mathbf T$,
      $\mathbf T^\top\mathbf T=\mathbf I$. Oblique (Jennrich, 2002): $\boldsymbol\Lambda^*=
      \boldsymbol\Lambda\mathbf T^{-\top}$, $\boldsymbol\Phi=\mathbf T^\top\mathbf T$ with unit-length

@@ -4553,7 +4553,8 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
    項目（既定は mirt と同じく最後の項目、その 1 つ前の項目、…）。返すのは `with_factors` 型のモデル（因子 `F1`, …, `FD`、全項目が
    全因子に負荷し、`correlated_factors=False`）で、階段形の 0 を固定し、フラグ `exploratory=True` を持つ。したがって
    Compile 層、E ステップ、M ステップ、Oakes の SE は変えない。§4.5 / §15.31 の回転の識別検査は階段形のパターンで
-   通る。第 1 段階の項目モデルは 2PL、GRM、GPCM（3PL / 4PL と名義反応は後）。多母集団、バイファクター / 2 層、
+   通る。項目モデルは 2PL、GRM、GPCM と、第 2 段階（#215、2026-12-02）の 3PL、4PL、名義反応。漸近線と得点関数は
+   確認的モデルと同じく推定する（初期値は 4 項の EFA の傾きで §4.10 の確認的モデルの規則に従う）。V88 で照合。多母集団、バイファクター / 2 層、
    正規でない潜在分布、FIPC、項目デザイン（§39）、潜在回帰（§34）とは組み合わせず、どれも `SpecificationError`。
 4. **初期値。** 局所解が多いので、初期値はデータから作る。ポリコリック相関（`flexpyctt.polychoric`。JAX 版の `flexpyirt.polychoric` はデータの形ごとに
    約 10 秒コンパイルする（2026-12-01 計測）ため NumPy 版を使う）→
@@ -4570,8 +4571,12 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
    $\boldsymbol\lambda_j=(\mathbf a_j/1.702)/\sqrt{1+\lVert\mathbf a_j/1.702\rVert^2}$（mirt の `summary()` と同じ）に
    かけ、共通性は $h_j^2=\lVert\boldsymbol\lambda_j\rVert^2$。$K>2$ カテゴリの GPCM 項目では、mirt の `Lambdas()` が先に
    傾きに $\sqrt{(K-1)\,1.702}$ をかける（GPCM の固定した得点では得点関数の再尺度化は 1）。flexpyirt も同じにする
-   （V75 を実行して判明、2026-12-02）。mirt はさらにその項目の行を最初の傾きの符号で鏡映するが、表示の符号が
-   変わるだけなので（基準は負荷量の 2 乗を使う）まねない。
+   （V75 を実行して判明、2026-12-02）。$K>2$ の名義反応の項目では、再尺度化は mirt の `nominal_rescale_d`、すなわち
+   固定した $\mathrm{ak}_0=0$ と $\mathrm{ak}_{K-1}=K-1$ を含む得点係数の $\max_k\mathrm{ak}_k/(K-1)$ なので、乗数は
+   $c_j=\sqrt{(K-1)\,1.702}\,\max_k\mathrm{ak}_k/(K-1)$ で推定値に依存する。7 項のデルタ法はこれを $\mathrm{ak}$ を通して
+   微分する（mirt 1.48.5 の `mirt:::Lambdas` を読んで確認、2026-12-02）。3PL と 4PL の項目は 2PL と同じく傾きだけを使う。
+   mirt はさらに GPCM と名義反応の項目の行を最初の傾きの符号で鏡映するが、表示の符号が変わるだけなので（基準は
+   負荷量の 2 乗を使う）まねない。
    - **GPA。** 直交（Jennrich, 2001）: $\boldsymbol\Lambda^*=\boldsymbol\Lambda\mathbf T$、$\mathbf T^\top\mathbf T=\mathbf I$。
      斜交（Jennrich, 2002）: $\boldsymbol\Lambda^*=\boldsymbol\Lambda\mathbf T^{-\top}$、$\boldsymbol\Phi=\mathbf T^\top\mathbf T$
      （$\mathbf T$ の列は単位長）。$f(\mathbf T)=Q(\boldsymbol\Lambda^*(\mathbf T))$ の勾配 $\mathbf G=\partial f/\partial\mathbf T$
