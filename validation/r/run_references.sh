@@ -18,7 +18,7 @@ STAGE1=(
   m7_bifactor m7_information m7_information_multidim m7_local_dependence_bifactor
   m7_logit_norm_prior m7_robust_se m7_sumscore m7_two_tier m7_weights
   m6_m2_groups_missing_map classification v48_plots v50_screening v51_irt_equating
-  v55_many_groups v56_multigroup_shapes v57_weighted_cluster_se v60_qmc v61_projection
+  v55_many_groups v56_multigroup_shapes v57_weighted_cluster_se v60_qmc v61_projection v61_projection_items v61_projection_weights
   v62_latent_regression
   v69_latent_regression_groups v85_latent_regression_factors v87_latent_regression_downstream
   v64_bootstrap
@@ -27,6 +27,7 @@ STAGE1=(
   v74_mhrm v75_exploratory v76_rotation v78_mhrm
   v83_copula_combinations
   v88_exploratory_items
+  v89_adaptive_qmc v90_mhrm_multigroup
 )
 # Inputs: m4_scoring (v4, v9, v11), m4_mirt_map / m4_mirt_mlwle / m6_fit_multidim (v14_mirt2d),
 # m5_dif / m5_itemfit_multigroup (v4), m5_itemfit (v3, v5, v8, v11), m5_m2 (v1, v2, v11),

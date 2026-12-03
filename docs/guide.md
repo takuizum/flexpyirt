@@ -1591,10 +1591,13 @@ print(lltm.parameters.query("param == 'd'")[["item", "estimate", "se"]].head(3))
 - The design must have full column rank. The structured item parameters appear in `parameters` as
   derived values (`free` false) with delta-method standard errors; scoring, fit statistics and
   the other methods use them as given.
-- Single-group unidimensional models; plain EM; `se="oakes"`, `"hessian"` or `None`. The result
+- With several groups the coefficients are common to the groups: the structured parameters are
+  equal across groups and link the groups' scales like anchor items. Models with several factors,
+  bifactor and two-tier models work the same way.
+- Plain EM or SQUAREM (`BAEM(squarem=True)`), several starts (`n_starts=`); every `se`, sampling weights (`weights=`, with `se="sandwich"` and `cluster=`). The result
   saves to JSON and loads back like any other.
 - Validated against TAM (`tam.mml(A = )`, `tam.mml.2pl(A = )`, including PCM / GPCM designs and a
-  design on slopes and intercepts together). TAM's standard errors of the coefficients differ
+  design on slopes and intercepts together, two groups and two factors). TAM's standard errors of the coefficients differ
   ([Accuracy and validation](accuracy.md)).
 
 **Polytomous items (LPCM).** Index `design` by `(item, param)` to give each category
@@ -1891,11 +1894,20 @@ print(proj_lka.items[["item", "a", "d"]].round(3))
   large samples (Chalmers et al., 2026).
 - `factor=` chooses another factor: a primary factor of a two-tier model or any factor of a
   confirmatory model (`with_factors()`). Its mean must be 0 and its variance 1.
-- Every method takes 2PL and GRM items only: the projection was derived and checked for these
-  logistic kernels. Other item models (3PL, 4PL, GPCM, nominal) raise `SpecificationError`.
+- Item models. Every method takes 2PL, GRM, 3PL and 4PL items. For a 3PL / 4PL item, only the
+  logistic part is projected: the lower and upper asymptotes of the marginal curve are exactly
+  the bifactor model's `g` and `u`, so they are kept at those values (also by `"MML"`, which then
+  estimates the slope and intercept only; mirt's `pirt()` re-estimates `g` unless it is fixed
+  through `pars=`). GPCM, nominal and user-defined items are projected by `"MML"` only, because
+  the closed forms hold only for logistic curves of the kind above. Items with a fixed slope
+  (Rasch, PCM) raise `SpecificationError`: the projected slope is smaller than the bifactor
+  one, so fit them as 2PL or GPCM items to project them.
 - The projected model's `loglik` is not maximized, so do not compare it with the bifactor model in
-  a likelihood-ratio test. Not supported: multiple groups, sampling weights and non-`Normal` latent
-  distributions.
+  a likelihood-ratio test. Not supported: multiple groups and non-`Normal` latent distributions.
+- A model fitted with `weights=` is projected with the same weights, `project(result, data,
+  weights=w)` (the projection checks that they sum to the same total). The projection is then
+  weighted like the fit, and, as for `fit(..., weights=)`, the `"MML"` standard errors treat the
+  weights as frequencies and come with a warning.
 
 ## 15. Scale linking
 

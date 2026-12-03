@@ -259,6 +259,17 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
   JSON save / load (schema 14). V68 against TAM (PCM, GPCM, slopes and intercepts together; GRM
   through equalities). Check when V68 passes in the nightly CI. Still open: multiple groups and
   factors, weights, several starts, accelerated EM.
+- [ ] Item designs, stage 3 (#184, DESIGN §39.9): multiple groups (the coefficients are common to
+  the groups and link them), several factors, bifactor and two-tier models; the identification
+  check knows when a design fixes the location. V79 against TAM (two groups, Rasch and 2PL; two
+  dimensions). Check when V79 passes in the nightly CI. Still open: weights, several starts,
+  accelerated EM.
+- [ ] Item designs, stage 4 (#184, DESIGN §39.10): sampling weights, `se="sandwich"` (also with
+  `cluster=`) and `se="crossprod"`. V80 against TAM `pweights`. Check when V80 passes in the
+  nightly CI. Still open: several starts, accelerated EM.
+- [ ] Item designs, stage 5 (#184, DESIGN §39.11): `fit(n_starts > 1)` and `BAEM(squarem=True)`
+  (checked against plain EM in unit tests). Anderson acceleration and the `float32` warmup stay
+  unsupported. Check with V79 / V80.
 - [ ] Residual-dependence copulas (DESIGN §40.1–40.7): `Model.with_copula()`, `flexpyirt.copulas`
   (`Frank`, `CookJohnson`, `BoundaryMixture`), `FitResult.copulas`. Starts with a single group, one
   factor, a `Normal` latent distribution and binary items. Hessian / Oakes SEs, EAP / MAP. Downstream
@@ -288,6 +299,14 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
   confirmatory fit by MML-PIRT (Chalmers, Falk & Reise, 2026; 2PL and GRM items; Oakes, complete and
   Hessian SEs) or the closed forms of Ip (2010) and Stucky et al. (2013) with delta-method SEs.
   Validated in V61 against mirt `pirt()`; checked once the comparison passes the nightly CI.
+- [ ] Projective IRT for more item models (#173, DESIGN §32.1): 3PL / 4PL by every method with
+  `g` / `u` kept at the parent's estimates; GPCM, nominal and user-defined items by MML only;
+  Rasch and PCM rejected. V61c-e against mirt `pirt()` (3PL with `g` fixed through `pars`, GPCM,
+  nominal); checked once the comparison passes the nightly CI.
+- [ ] Projection of weighted fits (#173, DESIGN §32.2): `project(..., weights=)` with the parent's
+  weights (checked by their sum); weighted E-table, objective and log-likelihood; MML SEs warn as
+  for `fit(..., weights=)`. V61f against mirt `pirt(survey.weights = )`; checked once the
+  comparison passes the nightly CI.
 
 ## Exploratory MIRT and rotation (DESIGN §41)
 Implemented on 2026-12-01; each item is checked when its comparison passes the nightly CI.
@@ -312,6 +331,10 @@ Implemented on 2026-12-01; each item is checked when its comparison passes the n
   per-pattern Sobol points, L-BFGS per stage; study in `benchmarks/adaptive_qmc_study.py`). V78:
   exact factorization with six factors, two factors against Gauss–Hermite, six-factor
   exploratory fit against mirt MH-RM.
+- [ ] Adaptive QMC beyond one group (#215): multiple groups with free latent means, variances and
+  correlations, priors and bounds, parameters shared across items, several starts, weights and
+  clusters (`se="sandwich"` / `"crossprod"`), and MAP / ML / WLE / PV scores. V89 against mirt EM
+  on a fine grid and BA-EM on a Gauss–Hermite grid.
 - [ ] Exploratory models with 3PL, 4PL and nominal items (#215; nominal loadings with mirt's
   scoring-function rescaling). V88 against mirt `mirt(data, 2, itemtype = )` (estimates,
   log-likelihood, Oakes SEs, rotated loadings, rotated slopes and EAPs for 3PL; the 4PL on the
@@ -328,6 +351,10 @@ Each item is checked when its comparison passes the nightly CI.
   methods on a deterministic quadrature (product grid, QMC, or adaptive QMC for $D\ge6$). V74
   (agreement with BA-EM for $D=2$, exact factorization for $D=6$, mirt MH-RM on the six-factor
   exploratory 2PL of V78c and a three-factor confirmatory GRM).
+
+- [ ] MH-RM with multiple groups (#215; group-wise item parameters and latent distributions).
+  V90 against mirt `multipleGroup(method = "MHRM")` and EM. Non-normal latent distributions stay
+  out: mirt's MH-RM refuses them, so there is no reference.
 
 ## Ongoing
 - [ ] Validate against the latest R mirt on GitHub, with a scheduled reference check (#74).

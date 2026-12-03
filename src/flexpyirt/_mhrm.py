@@ -28,7 +28,7 @@ from jax import Array
 
 from flexpyirt import _progress
 from flexpyirt._adaptive import _families
-from flexpyirt._compile import LATENT_ITEM, Prepared
+from flexpyirt._compile import Prepared
 from flexpyirt.errors import ConvergenceWarning, FlexpyirtWarning, SpecificationError
 
 if TYPE_CHECKING:
@@ -68,10 +68,10 @@ class _Block:
 
     kernel: Any
     columns: Array  # (J_f,) int
-    free: Array  # (J_f, P_f) bool
-    safe_index: Array  # (J_f, P_f) int, 0 where fixed
-    fixed: Array  # (J_f, P_f)
-    select: Array  # (J_f, P_f, n_free) one-hot
+    free: Array  # (G, J_f, P_f) bool
+    safe_index: Array  # (G, J_f, P_f) int, 0 where fixed
+    fixed: Array  # (G, J_f, P_f)
+    select: Array  # (G, J_f, P_f, n_free) one-hot
 
 
 @partial(
@@ -90,13 +90,13 @@ class _Block:
 )
 @dataclass(frozen=True)
 class _Latent:
-    """The latent mean, variances and correlations and their map to ``eta``."""
+    """The latent means, variances and correlations per group and their map to ``eta``."""
 
     any_free: bool
-    free: Array  # (L,) bool
-    safe_index: Array  # (L,) int
-    fixed: Array  # (L,)
-    select: Array  # (L, n_free)
+    free: Array  # (G, L) bool
+    safe_index: Array  # (G, L) int
+    fixed: Array  # (G, L)
+    select: Array  # (G, L, n_free)
     mean_idx: Array  # (D,)
     var_idx: Array  # (D,)
     cor_idx: Array  # (D, D), 0 on the diagonal
@@ -105,7 +105,7 @@ class _Latent:
 
 @partial(
     jax.tree_util.register_dataclass,
-    data_fields=["blocks", "latent", "y", "lower", "upper"],
+    data_fields=["blocks", "latent", "y", "group", "lower", "upper"],
     meta_fields=["n_free", "n_mh_steps"],
 )
 @dataclass(frozen=True)
@@ -115,6 +115,7 @@ class _Static:
     blocks: tuple[_Block, ...]
     latent: _Latent
     y: Array  # (N, J) int, -1 missing
+    group: Array  # (N, G) one-hot group membership
     lower: Array  # (n_free,)
     upper: Array  # (n_free,)
     n_free: int
@@ -126,7 +127,7 @@ def _build(model: Model, prep: Prepared, n_free: int, n_mh_steps: int) -> _Stati
     table = prep.table
     blocks = []
     for fam in _families(model, table):
-        fi = fam.free_index
+        fi = fam.free_index  # (G, J_f, P_f)
         blocks.append(
             _Block(
                 kernel=fam.kernel,
@@ -137,31 +138,37 @@ def _build(model: Model, prep: Prepared, n_free: int, n_mh_steps: int) -> _Stati
                 select=jnp.asarray(_selection(fi, n_free)),
             )
         )
-    rows = table[table["item"] == LATENT_ITEM].reset_index(drop=True)
-    pos = {p: k for k, p in enumerate(rows["param"])}
+    from flexpyirt._adaptive import _latent as latent_map
+    from flexpyirt.latent import latent_param_names
+
+    lm = latent_map(model, table)
+    names = latent_param_names(model.n_factors)
+    pos = {p: k for k, p in enumerate(names)}
     d = model.n_factors
     cor = np.zeros((d, d), dtype=int)
     for i in range(d):
         for k in range(i + 1, d):
             cor[i, k] = cor[k, i] = pos[f"cor_{i + 1}{k + 1}"]
-    free = rows["free"].to_numpy(dtype=bool)
-    lfi = np.where(free, rows["free_id"].to_numpy(dtype=int), -1)
+    lfi = lm.free_index
+    free = lfi >= 0
     latent = _Latent(
         any_free=bool(free.any()),
         free=jnp.asarray(free),
         safe_index=jnp.asarray(np.where(free, lfi, 0)),
-        fixed=jnp.asarray(rows["value"].to_numpy(dtype=float)),
+        fixed=jnp.asarray(lm.fixed),
         select=jnp.asarray(_selection(lfi, n_free)),
         mean_idx=jnp.asarray([pos[f"mean_{m}"] for m in range(1, d + 1)]),
         var_idx=jnp.asarray([pos[f"var_{m}"] for m in range(1, d + 1)]),
         cor_idx=jnp.asarray(cor),
         cor_mask=jnp.asarray(~np.eye(d, dtype=bool)),
     )
+    n_groups = lfi.shape[0]
     lower, upper = _bounds(table, n_free)
     return _Static(
         blocks=tuple(blocks),
         latent=latent,
         y=jnp.asarray(prep.y.astype(int)),
+        group=jax.nn.one_hot(jnp.asarray(prep.group.astype(int)), n_groups, dtype=jnp.float64),
         lower=jnp.asarray(lower),
         upper=jnp.asarray(upper),
         n_free=n_free,
@@ -187,6 +194,25 @@ def _moments(lat: _Latent, values: Array) -> tuple[Array, Array]:
     return mean, chol
 
 
+def _group_moments(lat: _Latent, values: Array) -> tuple[Array, Array]:
+    """Means ``(G, D)`` and Cholesky factors ``(G, D, D)`` of every group's latent distribution."""
+    out: tuple[Array, Array] = jax.vmap(partial(_moments, lat))(values)
+    return out
+
+
+def _person_log_mvn(lat: _Latent, values: Array, theta: Array, group: Array) -> Array:
+    r"""Return each person's latent log density under its group's distribution, ``(N,)``.
+
+    :math:`\log\phi(\boldsymbol\theta_i;\boldsymbol\mu_{g(i)},\boldsymbol\Sigma_{g(i)})`.
+
+    Every group's density is evaluated at every person and the person's own is kept (``group``
+    one-hot), which costs ``G`` evaluations of a ``D``-variate density per person.
+    """
+    means, chols = _group_moments(lat, values)
+    dens = jax.vmap(lambda m, c: _log_mvn(theta, m, c))(means, chols)  # (G, N)
+    return jnp.sum(jnp.where(group.T > 0, dens, 0.0), axis=0)
+
+
 def _log_mvn(theta: Array, mean: Array, chol: Array) -> Array:
     """Log density of ``N(mean, chol chol^T)`` at the rows of ``theta`` ``(N, D)``.
 
@@ -206,10 +232,13 @@ def _person_logjoint(st: _Static, theta: Array, eta: Array) -> Array:
     :math:`\sum_j\log P_j(y_{ij}\mid\boldsymbol\theta_i)+\log\phi(\boldsymbol\theta_i;
     \boldsymbol\mu,\boldsymbol\Sigma)`; a missing response contributes nothing.
     """
-    mean, chol = _moments(st.latent, _latent_values(st.latent, eta))
-    total = _log_mvn(theta, mean, chol)
+    total = _person_log_mvn(st.latent, _latent_values(st.latent, eta), theta, st.group)
     for block, par in zip(st.blocks, _item_params(st, eta), strict=True):
-        logp = jax.vmap(block.kernel.log_prob, in_axes=(None, 0))(theta, par)  # (J_f, N, K)
+        # Every group's parameters at every person (G, J_f, N, K); the person's group is kept.
+        logp = jax.vmap(jax.vmap(block.kernel.log_prob, in_axes=(None, 0)), in_axes=(None, 0))(
+            theta, par
+        )
+        logp = jnp.einsum("gjnk,ng->jnk", logp, st.group)
         # One-hot selection (a missing response, -1, selects nothing); faster than a gather.
         pick = jax.nn.one_hot(st.y[:, block.columns].T, logp.shape[-1], dtype=logp.dtype)
         total = total + jnp.sum(jnp.where(pick > 0, logp, 0.0), axis=(0, 2))
@@ -255,16 +284,18 @@ def _metropolis(
     return theta, rate, scale
 
 
-def _item_loglik(kernel: Any, params: Array, y: Array, theta: Array) -> Array:
-    r"""Return :math:`\sum_i\log P(y_i\mid\boldsymbol\theta_i)` of one item (``y`` ``(N,)``)."""
+def _item_loglik(kernel: Any, params: Array, y: Array, theta: Array, member: Array) -> Array:
+    r"""Return :math:`\sum_{i\in g}\log P(y_i\mid\boldsymbol\theta_i)` of one item in one group.
+
+    ``y`` is ``(N,)`` and ``member`` ``(N,)`` marks the group's persons.
+    """
     logp = kernel.log_prob(theta, params)  # (N, K)
-    pick = jax.nn.one_hot(y, logp.shape[-1], dtype=logp.dtype)
+    pick = jax.nn.one_hot(y, logp.shape[-1], dtype=logp.dtype) * member[:, None]
     return jnp.sum(jnp.where(pick > 0, logp, 0.0))
 
 
-def _latent_loglik(lat: _Latent, values: Array, theta: Array) -> Array:
-    mean, chol = _moments(lat, values)
-    return jnp.sum(_log_mvn(theta, mean, chol))
+def _latent_loglik(lat: _Latent, values: Array, theta: Array, group: Array) -> Array:
+    return jnp.sum(_person_log_mvn(lat, values, theta, group))
 
 
 def complete_derivatives(st: _Static, theta: Array, eta: Array) -> tuple[Array, Array, Array]:
@@ -279,24 +310,30 @@ def complete_derivatives(st: _Static, theta: Array, eta: Array) -> tuple[Array, 
     total = jnp.zeros((), dtype=eta.dtype)
     grad = jnp.zeros((st.n_free,), dtype=eta.dtype)
     hess = jnp.zeros((st.n_free, st.n_free), dtype=eta.dtype)
+    members = st.group.T  # (G, N)
     for block, par in zip(st.blocks, _item_params(st, eta), strict=True):
         y_f = st.y[:, block.columns].T  # (J_f, N)
         one = partial(_item_loglik, block.kernel)
-        val = jax.vmap(one, in_axes=(0, 0, None))(par, y_f, theta)
-        g = jax.vmap(jax.grad(one), in_axes=(0, 0, None))(par, y_f, theta)
-        h = jax.vmap(jax.hessian(one), in_axes=(0, 0, None))(par, y_f, theta)
+
+        def per_group(fn: Any, par_g: Array, member: Array, y_f: Array = y_f) -> Array:
+            out: Array = jax.vmap(fn, in_axes=(0, 0, None, None))(par_g, y_f, theta, member)
+            return out
+
+        val = jax.vmap(partial(per_group, one))(par, members)  # (G, J_f)
+        g = jax.vmap(partial(per_group, jax.grad(one)))(par, members)  # (G, J_f, P)
+        h = jax.vmap(partial(per_group, jax.hessian(one)))(par, members)  # (G, J_f, P, P)
         total = total + jnp.sum(val)
-        grad = grad + jnp.einsum("ja,jaf->f", g, block.select)
-        half = jnp.einsum("jab,jbg->jag", h, block.select)
-        hess = hess + jnp.einsum("jaf,jag->fg", block.select, half)
+        grad = grad + jnp.einsum("gja,gjaf->f", g, block.select)
+        half = jnp.einsum("gjab,gjbh->gjah", h, block.select)
+        hess = hess + jnp.einsum("gjaf,gjah->fh", block.select, half)
     lat = st.latent
     values = _latent_values(lat, eta)
-    total = total + _latent_loglik(lat, values, theta)
+    total = total + _latent_loglik(lat, values, theta, st.group)
     if lat.any_free:
-        g_lat = jax.grad(_latent_loglik, argnums=1)(lat, values, theta)
-        h_lat = jax.hessian(_latent_loglik, argnums=1)(lat, values, theta)
-        grad = grad + g_lat @ lat.select
-        hess = hess + lat.select.T @ h_lat @ lat.select
+        g_lat = jax.grad(_latent_loglik, argnums=1)(lat, values, theta, st.group)  # (G, L)
+        h_lat = jax.hessian(_latent_loglik, argnums=1)(lat, values, theta, st.group)
+        grad = grad + jnp.einsum("gl,glf->f", g_lat, lat.select)
+        hess = hess + jnp.einsum("glf,glkm,kmh->fh", lat.select, h_lat, lat.select)
     return total, grad, -0.5 * (hess + hess.T)
 
 
@@ -311,23 +348,25 @@ def person_scores(st: _Static, theta: Array, eta: Array) -> Array:
 
     for block, par in zip(st.blocks, _item_params(st, eta), strict=True):
         y_f = st.y[:, block.columns].T  # (J_f, N)
-        # Forward mode: P_f passes over the item's N terms instead of N reverse passes.
-        g = jax.vmap(jax.jacfwd(partial(item_terms, block.kernel)))(par, y_f)  # (J_f, N, P_f)
-        out = out + jnp.einsum("jna,jaf->nf", g, block.select)
+        # Forward mode: P_f passes over the item's N terms instead of N reverse passes; each
+        # person's score is taken with respect to its own group's parameters.
+        jac = jax.vmap(jax.jacfwd(partial(item_terms, block.kernel)))
+        g = jax.vmap(lambda par_g, jac=jac, y_f=y_f: jac(par_g, y_f))(par)  # (G, J_f, N, P_f)
+        out = out + jnp.einsum("gjna,ng,gjaf->nf", g, st.group, block.select)
     lat = st.latent
     if lat.any_free:
         values = _latent_values(lat, eta)
 
         def per_person(v: Array) -> Array:
-            mean, chol = _moments(lat, v)
-            return _log_mvn(theta, mean, chol)
+            return _person_log_mvn(lat, v, theta, st.group)
 
-        out = out + jax.jacfwd(per_person)(values) @ lat.select  # (N, L) forward mode
+        jac_lat = jax.jacfwd(per_person)(values)  # (N, G, L) forward mode
+        out = out + jnp.einsum("ngl,glf->nf", jac_lat, lat.select)
     return out
 
 
 def _feasible(st: _Static, theta: Array, eta: Array) -> Array:
-    _, chol = _moments(st.latent, _latent_values(st.latent, eta))
+    _, chol = _group_moments(st.latent, _latent_values(st.latent, eta))
     inside = jnp.all((eta >= st.lower) & (eta <= st.upper))
     ll = jnp.sum(_person_logjoint(st, theta, eta))
     return inside & jnp.all(jnp.isfinite(chol)) & jnp.isfinite(ll)
@@ -433,8 +472,6 @@ def check_mhrm(model: Model, prep: Prepared, *, n_starts: int, se: str | None, k
             "MHRM is for exploratory and confirmatory multidimensional models (not "
             "unidimensional, bifactor or two-tier models; DESIGN.md §42)."
         )
-    if model.is_multigroup:
-        raise SpecificationError("MHRM supports a single group only.")
     if model.is_davidian or model.is_mixture or model.is_empirical_histogram:
         raise SpecificationError("MHRM supports a normal latent distribution only.")
     if model.has_item_design or model.has_latent_regression:
@@ -712,13 +749,17 @@ def result_loglik(
     table = params.copy()
     table["value"] = table["estimate"]
     if quad.kind == "adaptive_qmc":
-        from flexpyirt._adaptive import adaptive_loglik
+        from flexpyirt._adaptive import adaptive_loglik, resolve_quadrature
 
-        return quad, adaptive_loglik(model, table, eta, quad, prep.y)
+        quad = resolve_quadrature(quad, model, table)
+        return quad, adaptive_loglik(model, table, eta, quad, prep.y, prep.group)
     if quad.kind == "qmc" and quad.proposal_mean is None and not model.exploratory:
-        from flexpyirt._adaptive import _fixed_latent, _latent_moments
+        # As the second QMC stage of BA-EM: the nodes follow the estimated latent distribution,
+        # averaged over groups (DESIGN.md §31).
+        from flexpyirt.fit import _qmc_proposal
 
-        mean, cov = _latent_moments(model, _fixed_latent(table))
+        standard = compile_problem(model, prep.y, prep.group, table, quad).problem
+        mean, cov = _qmc_proposal(standard, jnp.asarray(eta))
         quad = quad.with_proposal(mean, cov)
     compiled = compile_problem(model, prep.y, prep.group, table, quad)
     return quad, float(_core.marginal_loglik(compiled.problem, jnp.asarray(eta)))
