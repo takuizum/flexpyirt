@@ -1,0 +1,411 @@
+r"""Jitted kernels of the probit 2PL Gibbs sampler (DESIGN.md §43).
+
+Model (Albert, 1992): :math:`P(y_{ij}=1\mid\theta_i)=\Phi(a_j\theta_i+d_j)`,
+:math:`\theta_i\sim N(0,1)`, :math:`a_j\sim N(\mu_a,\sigma_a^2)` truncated to :math:`a_j>0`,
+:math:`d_j\sim N(\mu_d,\sigma_d^2)`. One sweep draws the augmented responses :math:`Z`, the
+persons, the item pairs and then the group moves along the location / scale ridge
+(Liu & Sabatti, 2000). Everything here is a pure function of arrays; names, validation and
+results live in :mod:`flexpyirt.experimental.gibbs`.
+"""
+
+from __future__ import annotations
+
+from functools import partial
+from typing import NamedTuple
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+from jax import Array
+from jax.scipy.special import log_ndtr, ndtr, ndtri
+
+__all__ = [
+    "Data",
+    "Moves",
+    "Prior",
+    "State",
+    "run_chains",
+    "std_normal_above",
+    "sweep",
+]
+
+_TAIL_LIMIT = 37.0
+"""Truncation points beyond this are clipped (DESIGN.md §43.4)."""
+
+
+class Data(NamedTuple):
+    """Responses (0/1, missing set to 0) and the observation mask (1 observed, 0 missing)."""
+
+    y: Array
+    mask: Array
+
+
+class Prior(NamedTuple):
+    """Means and SDs of the slope (truncated to positive) and intercept priors."""
+
+    slope_mean: Array
+    slope_sd: Array
+    intercept_mean: Array
+    intercept_sd: Array
+
+
+class State(NamedTuple):
+    """Carried state of one chain (``Z`` is redrawn at the start of each sweep)."""
+
+    theta: Array
+    a: Array
+    d: Array
+
+
+class Moves(NamedTuple):
+    """Which group moves follow the sweep (static; hashable).
+
+    ``scale_shape_offset`` is 0 for the correct move; tests set it to break the move's Jacobian and
+    check that the joint-distribution test notices. ``collapsed_items`` replaces the augmented item
+    draw by the partially collapsed Metropolis step of :func:`_collapsed_items`.
+    """
+
+    location: bool = True
+    scale: bool = True
+    scale_shape_offset: float = 0.0
+    collapsed_items: bool = True
+    newton_steps: int = 8
+
+
+def std_normal_above(key: Array, lower: Array) -> Array:
+    r"""Draw :math:`X\sim N(0,1)` conditional on :math:`X>l`, elementwise.
+
+    Inversion on the side that keeps precision (DESIGN.md §43.4):
+    :math:`X=\Phi^{-1}(\Phi(l)+U\Phi(-l))` for :math:`l<0` and
+    :math:`X=-\Phi^{-1}(U\Phi(-l))` for :math:`l\ge0`, :math:`U\sim\mathrm U(0,1)`.
+    :math:`l` is clipped to :math:`[-37,37]`.
+
+    Parameters
+    ----------
+    key : jax.Array
+        PRNG key.
+    lower : jax.Array
+        Truncation points :math:`l`.
+
+    Returns
+    -------
+    jax.Array
+        Draws, same shape as ``lower``.
+    """
+    lower = jnp.clip(lower, -_TAIL_LIMIT, _TAIL_LIMIT)
+    tiny = np.finfo(lower.dtype).tiny
+    u = jax.random.uniform(key, lower.shape, dtype=lower.dtype, minval=tiny, maxval=1.0)
+    upper_mass = ndtr(-lower)
+    below = jnp.minimum(ndtr(lower) + u * upper_mass, 1.0 - np.finfo(lower.dtype).epsneg)
+    x_negative = ndtri(below)
+    x_positive = -ndtri(u * upper_mass)
+    x = jnp.where(lower < 0.0, x_negative, x_positive)
+    # u * Phi(-l) can underflow for l near the clip; the draw is then l to within O(1/l).
+    x = jnp.where(jnp.isfinite(x), x, lower)
+    return jnp.maximum(x, lower)
+
+
+def _draw_z(key: Array, state: State, data: Data) -> Array:
+    r"""Draw :math:`Z_{ij}\sim N(\eta_{ij},1)` truncated to the side of :math:`y_{ij}` (§43.4.1)."""
+    eta = state.theta[:, None] * state.a[None, :] + state.d[None, :]
+    sign = 2.0 * data.y - 1.0
+    x = std_normal_above(key, -sign * eta)
+    return eta + sign * x
+
+
+def _draw_theta(key: Array, z: Array, state: State, data: Data) -> Array:
+    r"""Draw the persons given :math:`Z` (§43.4.2).
+
+    :math:`\theta_i\sim N(v_i\sum_j m_{ij}a_j(Z_{ij}-d_j), v_i)`,
+    :math:`v_i=(1+\sum_j m_{ij}a_j^2)^{-1}`.
+    """
+    a = state.a[None, :]
+    precision = 1.0 + jnp.sum(data.mask * a**2, axis=1)
+    mean = jnp.sum(data.mask * a * (z - state.d[None, :]), axis=1) / precision
+    return mean + jax.random.normal(key, mean.shape, dtype=mean.dtype) / jnp.sqrt(precision)
+
+
+def _draw_items(
+    key: Array, z: Array, theta: Array, data: Data, prior: Prior
+) -> tuple[Array, Array]:
+    r"""Exact draw of :math:`(a_j,d_j)` from the truncated bivariate normal of §43.4.3.
+
+    With precision :math:`\mathbf P_j=\boldsymbol\Lambda_0+\sum_i m_{ij}\mathbf x_i\mathbf x_i^\top`
+    and :math:`\mathbf r_j=\boldsymbol\Lambda_0\boldsymbol\beta_0+\sum_i m_{ij}\mathbf x_iZ_{ij}`,
+    :math:`a_j` has the marginal :math:`N(b_{j1},\,1/(P_{11}-P_{12}^2/P_{22}))` truncated to
+    :math:`a_j>0` and :math:`d_j\mid a_j\sim N((r_{j2}-P_{12}a_j)/P_{22},\,1/P_{22})`.
+    """
+    w = data.mask
+    t = theta[:, None]
+    s_tt = jnp.sum(w * t**2, axis=0)
+    s_t1 = jnp.sum(w * t, axis=0)
+    s_11 = jnp.sum(w, axis=0)
+    s_tz = jnp.sum(w * t * z, axis=0)
+    s_1z = jnp.sum(w * z, axis=0)
+    lam_a = 1.0 / prior.slope_sd**2
+    lam_d = 1.0 / prior.intercept_sd**2
+    p_aa = lam_a + s_tt
+    p_ad = s_t1
+    p_dd = lam_d + s_11
+    r_a = lam_a * prior.slope_mean + s_tz
+    r_d = lam_d * prior.intercept_mean + s_1z
+    det = p_aa * p_dd - p_ad**2
+    mean_a = (p_dd * r_a - p_ad * r_d) / det
+    sd_a = jnp.sqrt(p_dd / det)
+    key_a, key_d = jax.random.split(key)
+    a = mean_a + sd_a * std_normal_above(key_a, -mean_a / sd_a)
+    mean_d = (r_d - p_ad * a) / p_dd
+    d = mean_d + jax.random.normal(key_d, a.shape, dtype=a.dtype) / jnp.sqrt(p_dd)
+    return a, d
+
+
+def _item_log_posterior(
+    a: Array, d: Array, theta: Array, data: Data, prior: Prior
+) -> tuple[Array, Array, Array]:
+    r"""Item log posteriors given :math:`\theta` with :math:`Z` integrated out, with derivatives.
+
+    :math:`\ell_j=\sum_i m_{ij}\log\Phi(s_{ij}\eta_{ij})+\log\pi(a_j,d_j)`,
+    :math:`s_{ij}=2y_{ij}-1`. With :math:`\lambda=s\,\phi(\eta)/\Phi(s\eta)` (on the log scale),
+    :math:`\partial\ell/\partial\eta=\lambda` and
+    :math:`\partial^2\ell/\partial\eta^2=-\lambda(\lambda+\eta)`. Returns the values ``(J,)``,
+    gradients ``(J, 2)`` and Hessians ``(J, 2, 2)`` in :math:`(a_j,d_j)`; the truncation of the
+    slope prior is left to the caller.
+    """
+    eta = theta[:, None] * a[None, :] + d[None, :]
+    sign = 2.0 * data.y - 1.0
+    log_cdf = log_ndtr(sign * eta)
+    lam = sign * jnp.exp(-0.5 * eta**2 - 0.5 * jnp.log(2.0 * jnp.pi) - log_cdf)
+    curvature = -lam * (lam + eta)
+    w = data.mask
+    t = theta[:, None]
+    lam_a = 1.0 / prior.slope_sd**2
+    lam_d = 1.0 / prior.intercept_sd**2
+    value = (
+        jnp.sum(w * log_cdf, axis=0)
+        - 0.5 * lam_a * (a - prior.slope_mean) ** 2
+        - 0.5 * lam_d * (d - prior.intercept_mean) ** 2
+    )
+    grad_a = jnp.sum(w * lam * t, axis=0) - lam_a * (a - prior.slope_mean)
+    grad_d = jnp.sum(w * lam, axis=0) - lam_d * (d - prior.intercept_mean)
+    h_aa = jnp.sum(w * curvature * t**2, axis=0) - lam_a
+    h_ad = jnp.sum(w * curvature * t, axis=0)
+    h_dd = jnp.sum(w * curvature, axis=0) - lam_d
+    grad = jnp.stack([grad_a, grad_d], axis=-1)
+    hess = jnp.stack([jnp.stack([h_aa, h_ad], -1), jnp.stack([h_ad, h_dd], -1)], -2)
+    return value, grad, hess
+
+
+def _collapsed_items(
+    key: Array, state: State, data: Data, prior: Prior, newton_steps: int
+) -> tuple[State, Array]:
+    r"""Draw the items by independence Metropolis on :math:`p(a_j,d_j\mid\theta,y)` (collapsed).
+
+    :math:`Z` is integrated out, which removes the slow coupling of the items with the augmented
+    data (van Dyk & Park, 2008). The proposal is the Laplace approximation
+    :math:`N(\hat{\mathbf b}_j,(-\nabla^2\ell_j(\hat{\mathbf b}_j))^{-1})` with
+    :math:`\hat{\mathbf b}_j` from ``newton_steps`` Newton steps started at the prior mean, so it
+    depends on :math:`\theta` and :math:`y` only, as an independence proposal must. The log
+    posterior is concave (probit regression with a normal prior), so Newton converges; its steps
+    are capped at length 1. Proposals with :math:`a_j\le0` are rejected (truncated prior).
+    """
+    theta = state.theta
+    n_items = state.a.shape[0]
+    start = jnp.stack(
+        [
+            jnp.broadcast_to(prior.slope_mean, (n_items,)),
+            jnp.broadcast_to(prior.intercept_mean, (n_items,)),
+        ],
+        axis=-1,
+    )
+
+    def newton(_step: Array, b: Array) -> Array:
+        _, grad, hess = _item_log_posterior(b[:, 0], b[:, 1], theta, data, prior)
+        step: Array = -jnp.linalg.solve(hess, grad[..., None])[..., 0]
+        norm = jnp.linalg.norm(step, axis=-1, keepdims=True)
+        damped: Array = b + step * jnp.minimum(1.0, 1.0 / jnp.maximum(norm, 1e-300))
+        return damped
+
+    mode = jax.lax.fori_loop(0, newton_steps, newton, start)
+    _, _, hess = _item_log_posterior(mode[:, 0], mode[:, 1], theta, data, prior)
+    cov = jnp.linalg.inv(-hess)
+    chol = jnp.linalg.cholesky(cov)
+    key_p, key_u = jax.random.split(key)
+    noise = jax.random.normal(key_p, (n_items, 2), dtype=theta.dtype)
+    proposal = mode + jnp.einsum("jkl,jl->jk", chol, noise)
+    precision = -hess
+
+    def log_q(b: Array) -> Array:
+        r = b - mode
+        return -0.5 * jnp.einsum("jk,jkl,jl->j", r, precision, r)
+
+    current = jnp.stack([state.a, state.d], axis=-1)
+    lp_prop = _item_log_posterior(proposal[:, 0], proposal[:, 1], theta, data, prior)[0]
+    lp_cur = _item_log_posterior(state.a, state.d, theta, data, prior)[0]
+    log_ratio = lp_prop - lp_cur - log_q(proposal) + log_q(current)
+    log_ratio = jnp.where(proposal[:, 0] > 0.0, log_ratio, -jnp.inf)
+    log_ratio = jnp.where(jnp.isnan(log_ratio), -jnp.inf, log_ratio)
+    accept = jnp.log(jax.random.uniform(key_u, (n_items,), dtype=theta.dtype)) < log_ratio
+    new = jnp.where(accept[:, None], proposal, current)
+    return State(theta=theta, a=new[:, 0], d=new[:, 1]), jnp.mean(accept.astype(theta.dtype))
+
+
+def _location_move(key: Array, state: State, prior: Prior) -> State:
+    r"""Exact draw along :math:`T_\mu:\theta\mapsto\theta-\mu,\ d\mapsto d+a\mu` (§43.5).
+
+    :math:`\pi(\mu)` is normal with precision :math:`N+\sum_ja_j^2/\sigma_d^2` and mean
+    :math:`(\sum_i\theta_i-\sum_ja_j(d_j-\mu_d)/\sigma_d^2)/\text{precision}`.
+    """
+    lam_d = 1.0 / prior.intercept_sd**2
+    precision = state.theta.shape[0] + lam_d * jnp.sum(state.a**2)
+    mean = (
+        jnp.sum(state.theta) - lam_d * jnp.sum(state.a * (state.d - prior.intercept_mean))
+    ) / precision
+    mu = mean + jax.random.normal(key, (), dtype=mean.dtype) / jnp.sqrt(precision)
+    return State(theta=state.theta - mu, a=state.a, d=state.d + state.a * mu)
+
+
+def _scale_move(key: Array, state: State, prior: Prior, shape_offset: float) -> tuple[State, Array]:
+    r"""Independence Metropolis along :math:`T_s:\theta\mapsto\theta/s,\ a\mapsto as` (§43.5).
+
+    :math:`\pi(s)\propto s^{J-N-1}\exp(-S/(2s^2))\prod_j\pi_a(a_js)`, :math:`S=\sum_i\theta_i^2`.
+    The proposal :math:`s^{-2}\sim\mathrm{Gamma}((N-J)/2,\,S/2)` is exact without the slope prior,
+    so the acceptance ratio is :math:`\prod_j\pi_a(a_js')/\pi_a(a_j)`.
+    """
+    n_persons = state.theta.shape[0]
+    n_items = state.a.shape[0]
+    shape = 0.5 * (n_persons - n_items) + shape_offset
+    rate = 0.5 * jnp.sum(state.theta**2)
+    key_g, key_u = jax.random.split(key)
+    precision_ratio = jax.random.gamma(key_g, shape, dtype=state.theta.dtype) / rate
+    s = 1.0 / jnp.sqrt(precision_ratio)
+
+    def log_slope_prior(a: Array) -> Array:
+        return -0.5 * jnp.sum(((a - prior.slope_mean) / prior.slope_sd) ** 2)
+
+    log_ratio = log_slope_prior(state.a * s) - log_slope_prior(state.a)
+    accept = jnp.log(jax.random.uniform(key_u, dtype=log_ratio.dtype)) < log_ratio
+    moved = State(theta=state.theta / s, a=state.a * s, d=state.d)
+    new = jax.tree.map(lambda m, c: jnp.where(accept, m, c), moved, state)
+    return new, accept.astype(state.theta.dtype)
+
+
+def sweep(key: Array, state: State, data: Data, prior: Prior, moves: Moves) -> tuple[State, Array]:
+    """One Gibbs sweep followed by the group moves (DESIGN.md §43.4).
+
+    Returns the new state and the acceptance of the Metropolis steps: ``[scale move, mean over
+    items of the collapsed item step]`` (0 for a step that is off).
+    """
+    key_z, key_t, key_i, key_l, key_s = jax.random.split(key, 5)
+    z = _draw_z(key_z, state, data)
+    theta = _draw_theta(key_t, z, state, data)
+    zero = jnp.zeros((), dtype=theta.dtype)
+    if moves.collapsed_items:
+        state, item_accept = _collapsed_items(
+            key_i, State(theta=theta, a=state.a, d=state.d), data, prior, moves.newton_steps
+        )
+    else:
+        a, d = _draw_items(key_i, z, theta, data, prior)
+        state, item_accept = State(theta=theta, a=a, d=d), zero
+    if moves.location:
+        state = _location_move(key_l, state, prior)
+    scale_accept = zero
+    if moves.scale:
+        state, scale_accept = _scale_move(key_s, state, prior, moves.scale_shape_offset)
+    return state, jnp.stack([scale_accept, item_accept])
+
+
+class ChainOutput(NamedTuple):
+    """Output of :func:`run_chains`, each with a leading chain axis."""
+
+    a: Array
+    d: Array
+    theta: Array | None
+    theta_mean: Array
+    theta_m2: Array
+    acceptance: Array
+
+
+def _run_one_chain(
+    key: Array,
+    init: State,
+    data: Data,
+    prior: Prior,
+    *,
+    n_warmup: int,
+    n_draws: int,
+    thin: int,
+    moves: Moves,
+    store_theta: bool,
+) -> ChainOutput:
+    key_warmup, key_draws = jax.random.split(key)
+
+    def warmup_step(state: State, k: Array) -> tuple[State, None]:
+        return sweep(k, state, data, prior, moves)[0], None
+
+    state, _ = jax.lax.scan(warmup_step, init, jax.random.split(key_warmup, n_warmup))
+    n_persons = init.theta.shape[0]
+    zeros = jnp.zeros(n_persons, dtype=init.theta.dtype)
+
+    def draw_step(
+        carry: tuple[State, Array, Array, Array, Array], k: Array
+    ) -> tuple[tuple[State, Array, Array, Array, Array], tuple[Array, Array, Array | None]]:
+        state, accepted_total, mean, m2, count = carry
+
+        def thin_step(c: tuple[State, Array], kk: Array) -> tuple[tuple[State, Array], None]:
+            s, acc = c
+            s_new, accepted = sweep(kk, s, data, prior, moves)
+            return (s_new, acc + accepted), None
+
+        (state, accepted_total), _ = jax.lax.scan(
+            thin_step, (state, accepted_total), jax.random.split(k, thin)
+        )
+        count = count + 1.0
+        delta = state.theta - mean
+        mean = mean + delta / count
+        m2 = m2 + delta * (state.theta - mean)
+        out = (state.a, state.d, state.theta if store_theta else None)
+        return (state, accepted_total, mean, m2, count), out
+
+    carry0 = (
+        state,
+        jnp.zeros(2, dtype=zeros.dtype),
+        zeros,
+        zeros,
+        jnp.zeros((), dtype=zeros.dtype),
+    )
+    (_, accepted_total, mean, m2, _), (a, d, theta) = jax.lax.scan(
+        draw_step, carry0, jax.random.split(key_draws, n_draws)
+    )
+    return ChainOutput(
+        a=a,
+        d=d,
+        theta=theta,
+        theta_mean=mean,
+        theta_m2=m2,
+        acceptance=accepted_total / (n_draws * thin),
+    )
+
+
+@partial(jax.jit, static_argnames=("n_warmup", "n_draws", "thin", "moves", "store_theta"))
+def run_chains(
+    keys: Array,
+    inits: State,
+    data: Data,
+    prior: Prior,
+    *,
+    n_warmup: int,
+    n_draws: int,
+    thin: int,
+    moves: Moves,
+    store_theta: bool,
+) -> ChainOutput:
+    """Run independent chains, ``vmap``-ped over ``keys`` and the leading axis of ``inits``."""
+    run = partial(
+        _run_one_chain,
+        n_warmup=n_warmup,
+        n_draws=n_draws,
+        thin=thin,
+        moves=moves,
+        store_theta=store_theta,
+    )
+    return jax.vmap(run, in_axes=(0, 0, None, None))(keys, inits, data, prior)

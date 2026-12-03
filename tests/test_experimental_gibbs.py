@@ -1,0 +1,265 @@
+"""Experimental probit 2PL Gibbs sampler (DESIGN.md §43; V95 c–e).
+
+The joint-distribution test (Geweke, 2004) alternates a draw of the responses given the parameters
+with one sweep given the responses; the parameters must then follow the prior. It checks every
+conditional and the Jacobians of the group moves, and a deliberately broken scale move must fail it.
+"""
+
+from __future__ import annotations
+
+import warnings
+from functools import partial
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pandas as pd
+import pytest
+from jax.scipy.special import ndtr
+from scipy import stats
+
+from flexpyirt.errors import SpecificationError
+from flexpyirt.experimental import (
+    ExperimentalWarning,
+    _gibbs,
+    ess_basic,
+    ess_bulk,
+    ess_tail,
+    gibbs_probit_2pl,
+    mcse_mean,
+    rhat,
+    rhat_basic,
+)
+
+PRIOR = _gibbs.Prior(
+    slope_mean=jnp.asarray(1.0),
+    slope_sd=jnp.asarray(1.0),
+    intercept_mean=jnp.asarray(0.0),
+    intercept_sd=jnp.asarray(2.0),
+)
+
+
+# --- truncated normal --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("lower", [-40.0, -6.0, -1.0, 0.0, 0.5, 3.0, 8.0, 20.0, 36.0])
+def test_std_normal_above_moments(lower: float) -> None:
+    n = 200_000
+    x = np.asarray(_gibbs.std_normal_above(jax.random.key(1), jnp.full(n, lower)))
+    assert np.all(np.isfinite(x))
+    assert np.all(x >= min(lower, 37.0))
+    exact = stats.truncnorm(a=lower, b=np.inf)
+    mean, var = float(exact.mean()), float(exact.var())
+    assert abs(x.mean() - mean) < 5.0 * np.sqrt(var / n)
+    assert x.var() == pytest.approx(var, rel=0.03)
+
+
+# --- diagnostics -------------------------------------------------------------------------------
+
+
+def _ar1(rng: np.random.Generator, rho: float, n_chains: int, n: int) -> np.ndarray:
+    eps = rng.normal(size=(n_chains, n))
+    x = np.empty_like(eps)
+    x[:, 0] = eps[:, 0] / np.sqrt(1 - rho**2)
+    for t in range(1, n):
+        x[:, t] = rho * x[:, t - 1] + eps[:, t]
+    return x
+
+
+def test_diagnostics_iid() -> None:
+    x = np.random.default_rng(0).normal(size=(4, 2000))
+    assert rhat(x) < 1.01
+    assert rhat_basic(x) < 1.01
+    assert ess_bulk(x) == pytest.approx(8000, rel=0.15)
+    assert ess_basic(x) == pytest.approx(8000, rel=0.15)
+    assert ess_tail(x) == pytest.approx(8000, rel=0.25)
+    assert mcse_mean(x) == pytest.approx(1 / np.sqrt(8000), rel=0.15)
+
+
+def test_diagnostics_ar1() -> None:
+    rho = 0.9
+    x = _ar1(np.random.default_rng(1), rho, 4, 10_000)
+    expected = 40_000 * (1 - rho) / (1 + rho)
+    assert ess_basic(x) == pytest.approx(expected, rel=0.2)
+    assert ess_bulk(x) == pytest.approx(expected, rel=0.2)
+
+
+def test_diagnostics_flags_unmixed_chains() -> None:
+    x = np.random.default_rng(2).normal(size=(4, 1000)) + np.array([0.0, 0.0, 0.0, 1.0])[:, None]
+    assert rhat(x) > 1.1
+    # Same location, different scale: only the folded part of rank-normalized R-hat sees it.
+    y = np.random.default_rng(3).normal(size=(4, 1000)) * np.array([1.0, 1.0, 1.0, 3.0])[:, None]
+    assert rhat(y) > 1.05
+
+
+def test_diagnostics_edge_cases() -> None:
+    assert np.isnan(rhat(np.ones((2, 10))))
+    assert np.isnan(ess_bulk(np.ones((2, 10))))
+    # Odd chain length: the middle draw is dropped when splitting.
+    assert np.isfinite(ess_bulk(np.random.default_rng(4).normal(size=(3, 101))))
+    with pytest.raises(ValueError, match="shape"):
+        rhat(np.zeros((2, 3, 4)))
+
+
+# --- joint-distribution test -------------------------------------------------------------------
+
+
+@partial(jax.jit, static_argnames=("moves", "n_iter", "n_persons", "n_items"))
+def _successive_conditional(
+    key: jax.Array, *, moves: _gibbs.Moves, n_iter: int, n_persons: int, n_items: int
+) -> tuple[jax.Array, jax.Array, jax.Array]:
+    """Geweke's successive-conditional simulator: y | parameters, then one sweep given y."""
+    key_init, key_run = jax.random.split(key)
+    k_a, k_d, k_t = jax.random.split(key_init, 3)
+    a0 = PRIOR.slope_mean + PRIOR.slope_sd * _gibbs.std_normal_above(
+        k_a, jnp.full(n_items, -PRIOR.slope_mean / PRIOR.slope_sd)
+    )
+    d0 = PRIOR.intercept_mean + PRIOR.intercept_sd * jax.random.normal(k_d, (n_items,))
+    init = _gibbs.State(theta=jax.random.normal(k_t, (n_persons,)), a=a0, d=d0)
+    mask = jnp.ones((n_persons, n_items))
+
+    def step(state: _gibbs.State, k: jax.Array) -> tuple[_gibbs.State, jax.Array]:
+        k_y, k_s = jax.random.split(k)
+        eta = state.theta[:, None] * state.a[None, :] + state.d[None, :]
+        y = (jax.random.uniform(k_y, eta.shape) < ndtr(eta)).astype(eta.dtype)
+        new, _ = _gibbs.sweep(k_s, state, _gibbs.Data(y=y, mask=mask), PRIOR, moves)
+        return new, jnp.stack([new.a[0], new.d[0], new.theta[0]])
+
+    _, out = jax.lax.scan(step, init, jax.random.split(key_run, n_iter))
+    return out[:, 0], out[:, 1], out[:, 2]
+
+
+def _prior_z_scores(moves: _gibbs.Moves, seed: int, n_iter: int = 60_000) -> dict[str, float]:
+    """Deviation of the simulator's first and second moments from the prior's, in MCSE units."""
+    a, d, theta = (
+        np.asarray(v)
+        for v in _successive_conditional(
+            jax.random.key(seed), moves=moves, n_iter=n_iter, n_persons=12, n_items=3
+        )
+    )
+    slope = stats.truncnorm(a=-1.0, b=np.inf, loc=1.0, scale=1.0)
+    exact = {
+        "a": (float(slope.mean()), float(slope.var())),
+        "d": (0.0, 4.0),
+        "theta": (0.0, 1.0),
+    }
+    z: dict[str, float] = {}
+    for name, draws in (("a", a), ("d", d), ("theta", theta)):
+        mean, var = exact[name]
+        z[f"{name}_mean"] = float((draws.mean() - mean) / mcse_mean(draws[None, :]))
+        sq = (draws - mean) ** 2
+        z[f"{name}_var"] = float((sq.mean() - var) / mcse_mean(sq[None, :]))
+    return z
+
+
+@pytest.mark.parametrize(
+    "moves",
+    [
+        _gibbs.Moves(location=False, scale=False, collapsed_items=False),
+        _gibbs.Moves(location=True, scale=False, collapsed_items=False),
+        _gibbs.Moves(location=False, scale=True, collapsed_items=False),
+        pytest.param(
+            _gibbs.Moves(location=False, scale=False, collapsed_items=True), marks=pytest.mark.slow
+        ),
+        pytest.param(
+            _gibbs.Moves(location=True, scale=True, collapsed_items=True), marks=pytest.mark.slow
+        ),
+    ],
+    ids=["plain", "location", "scale", "collapsed", "all"],
+)
+def test_joint_distribution(moves: _gibbs.Moves) -> None:
+    z = _prior_z_scores(moves, seed=11)
+    assert max(abs(v) for v in z.values()) < 4.0, z
+
+
+def test_joint_distribution_detects_a_wrong_jacobian() -> None:
+    broken = _gibbs.Moves(location=False, scale=True, collapsed_items=False, scale_shape_offset=2.0)
+    z = _prior_z_scores(broken, seed=11)
+    assert max(abs(v) for v in z.values()) > 8.0, z
+
+
+# --- public function ---------------------------------------------------------------------------
+
+
+def _simulate(
+    seed: int, n_persons: int, n_items: int
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    rng = np.random.default_rng(seed)
+    theta = rng.normal(size=n_persons)
+    a = rng.uniform(0.6, 1.8, n_items)
+    d = rng.normal(0.0, 0.8, n_items)
+    y = (rng.uniform(size=(n_persons, n_items)) < stats.norm.cdf(theta[:, None] * a + d)).astype(
+        float
+    )
+    return y, theta, a, d
+
+
+def _run(y: np.ndarray | pd.DataFrame, **kwargs: object) -> object:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ExperimentalWarning)
+        return gibbs_probit_2pl(y, **kwargs)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "item_step",
+    [
+        pytest.param("collapsed", marks=pytest.mark.slow),
+        pytest.param("augmented", marks=pytest.mark.slow),
+    ],
+)
+def test_recovery(item_step: str) -> None:
+    y, theta, a, d = _simulate(5, 1500, 8)
+    res = _run(y, key=jax.random.key(0), n_chains=2, n_warmup=300, n_draws=400, item_step=item_step)
+    summary = res.summary()  # type: ignore[attr-defined]
+    np.testing.assert_allclose(summary.loc["a"]["mean"].to_numpy(), a, atol=0.25)
+    np.testing.assert_allclose(summary.loc["d"]["mean"].to_numpy(), d, atol=0.2)
+    assert np.corrcoef(theta, res.theta_mean)[0, 1] > 0.85  # type: ignore[attr-defined]
+    if item_step == "collapsed":
+        # The augmented sweep mixes too slowly for this short run (DESIGN.md §43.5).
+        assert summary["rhat"].max() < 1.05
+
+
+@pytest.mark.slow
+def test_collapsed_step_mixes_better_for_large_slopes() -> None:
+    y, *_ = _simulate(6, 1500, 6)
+    common = dict(key=jax.random.key(1), n_chains=2, n_warmup=200, n_draws=600)
+    augmented = _run(y, item_step="augmented", **common).summary()  # type: ignore[attr-defined]
+    collapsed = _run(y, item_step="collapsed", **common).summary()  # type: ignore[attr-defined]
+    assert collapsed.loc["a"]["ess_bulk"].min() > 3.0 * augmented.loc["a"]["ess_bulk"].min()
+
+
+def test_missing_responses_and_names() -> None:
+    y, *_ = _simulate(7, 400, 5)
+    y[np.random.default_rng(0).uniform(size=y.shape) < 0.2] = np.nan
+    frame = pd.DataFrame(y, columns=[f"q{j}" for j in range(5)])
+    res = _run(
+        frame, key=jax.random.key(2), n_chains=2, n_warmup=100, n_draws=100, store_theta=True
+    )
+    assert res.item_names == ("q0", "q1", "q2", "q3", "q4")  # type: ignore[attr-defined]
+    assert res.a.shape == (2, 100, 5)  # type: ignore[attr-defined]
+    assert res.theta.shape == (2, 100, 400)  # type: ignore[attr-defined]
+    np.testing.assert_allclose(res.theta.mean(axis=(0, 1)), res.theta_mean, atol=1e-10)  # type: ignore[attr-defined]
+    np.testing.assert_allclose(res.theta.std(axis=(0, 1), ddof=1), res.theta_sd, atol=1e-10)  # type: ignore[attr-defined]
+    assert np.all(np.isfinite(res.summary().to_numpy()))  # type: ignore[attr-defined]
+
+
+def test_same_key_same_draws_and_warning() -> None:
+    y, *_ = _simulate(8, 100, 4)
+    with pytest.warns(ExperimentalWarning):
+        first = gibbs_probit_2pl(y, key=jax.random.key(3), n_chains=2, n_warmup=10, n_draws=20)
+    second = _run(y, key=jax.random.key(3), n_chains=2, n_warmup=10, n_draws=20)
+    np.testing.assert_array_equal(first.a, second.a)  # type: ignore[attr-defined]
+    np.testing.assert_array_equal(first.theta_mean, second.theta_mean)  # type: ignore[attr-defined]
+
+
+def test_specification_errors() -> None:
+    y, *_ = _simulate(9, 20, 4)
+    with pytest.raises(SpecificationError, match="0, 1 or missing"):
+        _run(y + 1.0, key=jax.random.key(0))
+    with pytest.raises(SpecificationError, match="more persons than items"):
+        _run(y[:4], key=jax.random.key(0))
+    with pytest.raises(SpecificationError, match="n_draws"):
+        _run(y, key=jax.random.key(0), n_draws=0)
+    with pytest.raises(SpecificationError, match="item_step"):
+        _run(y, key=jax.random.key(0), item_step="exact")
+    _run(y[:4], key=jax.random.key(0), scale_move=False, n_warmup=2, n_draws=2)
