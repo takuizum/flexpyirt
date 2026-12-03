@@ -58,7 +58,7 @@ jobs:
             # mirt from CRAN first: its dependencies come as binaries; install_mirt.R then
             # replaces mirt itself with the GitHub version.
             pkgs <- c("mirt", "remotes", "jsonlite", "cacIRT", "dcurver", "equate", "equateIRT", "ltm",
-                      "poibin", "polycor", "sirt", "SNSequate", "TAM")
+                      "poibin", "polycor", "sirt", "SNSequate", "survey", "TAM")
             install.packages(pkgs, lib = lib)
             stopifnot(all(vapply(pkgs, requireNamespace, logical(1), quietly = TRUE)))'
       - name: Install mirt from GitHub (${{ env.MIRT_REF }})

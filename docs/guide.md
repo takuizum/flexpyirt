@@ -760,9 +760,32 @@ print(m2_boot.p_value())  # (1 + #{M2* >= M2}) / (1 + B)
 Use a few hundred replicates for standard errors and more (999 or so) for $p$-values and
 intervals. Each replicate starts from the estimates with the fit's parameter table and EM
 settings; replicates that do not converge (or, in the parametric bootstrap, in which a category
-is never observed) are left out with a warning. Not available for fits with sampling weights and
-for bifactor and two-tier models. Validated against mirt's `boot.mirt()` and by a simulation of
-the type I error of the bootstrap M2 test.
+is never observed) are left out with a warning. Not available for bifactor and two-tier models.
+Validated against mirt's `boot.mirt()` and by a simulation of the type I error of the bootstrap
+M2 test.
+
+**Sampling weights and clusters.** For a fit with `weights=` (and `cluster=`), pass the same
+`weights=` and `cluster=` with `kind="nonparametric"`. The replicates then follow the sampling
+design (the rescaling bootstrap of Rao, Wu & Yue, 1992, as in R's survey package): in each group
+(one stratum when clusters span groups), $n-1$ of the $n$ clusters, or of the respondents without
+`cluster=`, are drawn with replacement, and the model is refitted with the weights multiplied by
+$\frac{n}{n-1}$ times the number of draws. The bootstrap SEs estimate the same design-based
+variance as `se="sandwich"`:
+
+```python
+boot_w = res_cl.bootstrap(
+    df,
+    n_replicates=20,
+    key=jax.random.key(3),
+    kind="nonparametric",
+    weights=sampling_weights,
+    cluster=schools,
+)
+```
+
+The parametric bootstrap is not available under weights or clusters (it ignores the design).
+Validated against an R recomputation (the survey package's replicate weights and mirt refits)
+and by a repeated-sampling simulation of an informative two-stage design.
 
 ### Wald tests and profile-likelihood intervals
 

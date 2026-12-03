@@ -319,7 +319,7 @@ mirt の既定との違いが 2 つある。`dentype = "EH"` / `"Davidian-k"` �
 
 ```text
 bootstrap(data, *, n_replicates=200, key, kind="parametric", group=None, item_names=None,
-          statistic=None, level=0.95, batch_size=None) -> BootstrapResult
+          statistic=None, level=0.95, batch_size=None, weights=None, cluster=None) -> BootstrapResult
 ```
 
 推定に使ったデータと同じようにして作った `n_replicates` 組のデータで、バッチ推定によりまとめてモデルを推定し直す
@@ -337,10 +337,13 @@ EM の設定を使い、推定値から始める。
 | `statistic` | 呼び出し可能, 任意 | `statistic(fit, data) -> float または配列`。元の推定結果とデータ、各反復（標準誤差なしの `FitResult` と反復の反応の DataFrame）で評価する |
 | `level` | float | `BootstrapResult.parameters` のパーセンタイル区間の水準（既定 0.95） |
 | `batch_size` | int, 任意 | GPU / TPU で 1 チャンクにまとめて推定するモデルの数 |
+| `weights` | 配列, 任意 | 推定に使った標本ウェイト（ウェイト付きの推定結果では必須）。`"nonparametric"` のみ。反復はデザインベースのリスケーリング・ブートストラップ：各群（クラスタが群をまたぐときは 1 層）で $n$ 個のクラスタ（または回答者）から $n-1$ 個を復元抽出し、ウェイトに $\frac{n}{n-1}$ と選ばれた回数を掛ける（Rao, Wu & Yue, 1992） |
+| `cluster` | 配列, 任意 | 各行のクラスタ（`fit()` と同じ）。回答者の代わりにクラスタを再標本化する。`"nonparametric"` のみ |
 
 **戻り値**: [`BootstrapResult`](#bootstrapresult)
 
-**例外**: `SpecificationError`（不正な引数、行数の違うデータ、標本ウェイトのある推定結果、双因子 / two-tier モデル）。
+**例外**: `SpecificationError`（不正な引数、行数の違うデータ、推定結果のものと違うウェイトやクラスタ、ウェイトやクラスタのある
+`"parametric"`、双因子 / two-tier モデル）。
 **警告**: 収束しなかった、または推定できなかった（あるカテゴリがまったく出ない）反復があるとき `FlexpyirtWarning`。
 それらは除く。
 

@@ -251,6 +251,11 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
 - [ ] Lagrange multiplier (score) tests (#183, DESIGN §38): `FitResult.lagrange()` for releasing
   fixed parameters and equalities (full score; Holm / BH). V66 against a recomputation from mirt's
   pieces (mirt's `lagrange()` is wrong). Check when V66 passes in the nightly CI.
+- [ ] Design-based bootstrap under sampling weights and clusters (#217, DESIGN §36.8):
+  `bootstrap(..., kind="nonparametric", weights=, cluster=)`, the Rao–Wu–Yue rescaling bootstrap.
+  V91: every replicate against mirt refits with survey's `subbootweights()` multipliers, and a
+  repeated-sampling study of an informative two-stage design. Check when V91 passes in the
+  nightly CI.
 - [ ] Item designs (#184, DESIGN §39): `Model.with_item_design()` (LLTM for Rasch intercepts, 2PL
   intercepts or slopes), `FitResult.item_design`. Single group, one factor; JSON later. V67 against
   TAM (SEs through a numerical Hessian; TAM's differ). Check when V67 passes in the nightly CI.

@@ -174,6 +174,10 @@
 - [ ] Lagrange 乗数（スコア）検定（#183、DESIGN §38）: 固定パラメタと等値の解放についての `FitResult.lagrange()`
   （スコア全体。Holm / BH）。V66 で mirt の部品から組み立て直した値と照合（mirt の `lagrange()` は誤り）。夜間の CI で
   V66 が通ったらチェックを付ける。
+- [ ] 標本ウェイトとクラスタのもとでのデザインベースのブートストラップ（#217、DESIGN §36.8）:
+  `bootstrap(..., kind="nonparametric", weights=, cluster=)`（Rao–Wu–Yue のリスケーリング・ブートストラップ）。V91 で
+  survey の `subbootweights()` の乗数による mirt の再推定とすべての反復を照合し、情報のある 2 段抽出の繰り返し標本で
+  確かめる。夜間の CI で V91 が通ったらチェックを付ける。
 - [ ] 項目デザイン（#184、DESIGN §39）: `Model.with_item_design()`（Rasch の切片の LLTM、2PL の切片または傾き）、
   `FitResult.item_design`。単一群・1 因子。JSON は後で。V67 で TAM と照合（SE は数値 Hessian で。TAM の値は違う）。
   夜間の CI で V67 が通ったらチェックを付ける。
