@@ -6483,8 +6483,7 @@ existing quadrature grid.
    `complete_loglik` (not saved in JSON). Exploratory fits are reflected as in §41.2 before the SE
    stage (the chains with them), so `loadings()`, `rotate()` with rotated SEs from the Louis
    covariance (§41.7) and `summary(rotation=)` work. `summary()` names MH-RM on the convergence
-   line. Methods that refit (`bootstrap()`, `profile_ci()`) raise `SpecificationError` on an MH-RM
-   result in this stage.
+   line. `bootstrap()` and `profile_ci()` work as described in item 9.
 7. **Validation (V74).** (a) Agreement with BA-EM on product grids for $D=2$: a confirmatory 2PL
    with a free correlation, exploratory GRM ($K=4$) and GPCM ($K=3$); estimates within a tolerance
    set by the Monte Carlo spread over seeds, Louis SEs against Oakes SEs, and the log-likelihood at
@@ -6505,6 +6504,31 @@ existing quadrature grid.
 8. **Order of work.** (1) kernels and the derivative check; (2) stages I–III and V74a estimates;
    (3) Louis SEs; (4) the result: log-likelihood on the quadrature, reflection, JSON, summary; (5)
    V74b and V74c.
+9. **Bootstrap and profile intervals of MH-RM fits (#217, V93).**
+   - **`bootstrap()`** refits every replicate by MH-RM: the replicate's data are drawn as for a
+     BA-EM fit (rows resampled, or responses simulated with the data's missing cells), and
+     `_mhrm.fit_mhrm` runs with the fit's `MHRM` settings, the estimates as starting values, no
+     SEs, and its own key. Replicate $b$ uses `split(split(key, B)[b])`: the first half draws
+     the data, the second runs MH-RM, so a key reproduces every replicate. The replicates are
+     fitted one at a time (MH-RM has no batched path), and with `statistic` each replicate is
+     the `FitResult` that `fit_mhrm` returns (its log-likelihood on the result's quadrature).
+     The replicate estimates include MH-RM's Monte Carlo error, as the original estimate does,
+     so `boot_se` is the SD of the MH-RM estimator. Refitting by BA-EM instead would bootstrap a
+     different estimator and is only valid where BA-EM can fit the model (fixed nodes), which is
+     not what MH-RM is for (§42.1).
+   - **`profile_ci()`** profiles the marginal likelihood on the result's quadrature, the same
+     function `loglik` reports, and maximizes it by BA-EM (`BAEM()` at `tol = 1e-9`, starting
+     from the MH-RM estimates; the maximum is refitted first, §37.3). A profile needs
+     deterministic restricted maxima, which stochastic MH-RM refits do not give. The interval
+     is therefore the BA-EM fit's interval on that quadrature. With `Quadrature.adaptive_qmc()`
+     (six or more factors) it raises `SpecificationError`: its nodes depend on the estimates.
+   - **Validation (V93).** (a) `profile_ci()` of an MH-RM fit equals `profile_ci()` of the
+     BA-EM fit on the same quadrature (confirmatory 2PL, two factors, three parameters including
+     the correlation) within $10^{-6}$. (b) `validation/simulation/mhrm_bootstrap.py`: 200
+     nonparametric MH-RM replicates, each also fitted by BA-EM on the same rows: replicate
+     differences at most 0.21 bootstrap SE (RMS), MH-RM bootstrap SEs 0.992–1.042 of the BA-EM
+     bootstrap SEs and 0.94–1.15 of the Oakes SEs. (c) Unit tests: a replicate is `fit_mhrm` on its rows with its key, the
+     same key gives the same replicates, and a parametric bootstrap with a statistic runs.
 
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.

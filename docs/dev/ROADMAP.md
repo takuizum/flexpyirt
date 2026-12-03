@@ -363,6 +363,9 @@ Each item is checked when its comparison passes the nightly CI.
   methods on a deterministic quadrature (product grid, QMC, or adaptive QMC for $D\ge6$). V74
   (agreement with BA-EM for $D=2$, exact factorization for $D=6$, mirt MH-RM on the six-factor
   exploratory 2PL of V78c and a three-factor confirmatory GRM).
+- [ ] `bootstrap()` and `profile_ci()` on MH-RM fits (#217, DESIGN §42.9): replicates refitted by
+  MH-RM with threaded keys; profiles by BA-EM on the result's quadrature. V93 (profile equal to
+  the BA-EM fit's; MH-RM bootstrap against BA-EM refits of the same replicates).
 
 - [ ] MH-RM with multiple groups (#215; group-wise item parameters and latent distributions).
   V90 against mirt `multipleGroup(method = "MHRM")` and EM. Non-normal latent distributions stay

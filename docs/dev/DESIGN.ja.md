@@ -4869,8 +4869,8 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
    `log_posterior` は NaN。`safeguard` はステップを半分にしたサイクル）に加えて `stage`、`gain`、`acceptance`、
    `proposal_scale`、`complete_loglik` を持つ（JSON には保存しない）。探索的モデルは SE の段の前に §41.2 の鏡映を
    行う（連鎖も一緒に）ので、`loadings()`、Louis の共分散からの回転後の SE を伴う `rotate()`（§41.7）、
-   `summary(rotation=)` が動く。`summary()` は収束の行に MH-RM と書く。推定し直す機能（`bootstrap()`、
-   `profile_ci()`）は、この段階では MH-RM の結果に対して `SpecificationError`。
+   `summary(rotation=)` が動く。`summary()` は収束の行に MH-RM と書く。`bootstrap()` と
+   `profile_ci()` は項目 9 のとおり。
 7. **照合（V74）。** (a) $D=2$ で直積格子上の BA-EM との一致: 相関が自由な確認的 2PL、探索的 GRM（$K=4$）と
    GPCM（$K=3$）。推定値はシード間のモンテカルロのばらつきから決めた許容誤差で、Louis の SE は Oakes の SE と、
    MH-RM の推定値での対数尤度は BA-EM の最大値と比べる。(b) 厳密な分解: V78a の 6 因子の独立クラスター 2PL を
@@ -4885,6 +4885,26 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
    0.16〜0.35）ので、mirt の既定値のままにする。SE は推定値で評価するので、その誤差を受け継ぐ。
 8. **作業順。** (1) カーネルと微分の確認、(2) 第 I〜III 段と V74a の推定値、(3) Louis の SE、(4) 結果（求積上の
    対数尤度、鏡映、JSON、summary）、(5) V74b と V74c。
+9. **MH-RM の推定結果のブートストラップとプロファイル区間（#217、V93）。**
+   - **`bootstrap()`** は各反復を MH-RM で推定し直す。反復のデータは BA-EM の推定結果と同じように作り（行の再標本化、
+     またはデータの欠測を保った反応の生成）、推定結果の `MHRM` の設定、推定値を初期値、SE なし、反復ごとのキーで
+     `_mhrm.fit_mhrm` を実行する。反復 $b$ は `split(split(key, B)[b])` を使い、前半でデータを作り、後半で MH-RM を
+     走らせるので、キーで全反復が再現する。反復は 1 つずつ推定する（MH-RM にはバッチの経路がない）。`statistic` には
+     `fit_mhrm` が返す `FitResult`（対数尤度は結果の求積上）を渡す。反復の推定値には元の推定値と同じく MH-RM の
+     モンテカルロ誤差が入るので、`boot_se` は MH-RM 推定量の SD。BA-EM で推定し直すと別の推定量のブートストラップに
+     なり、BA-EM で推定できる（固定した節点の）モデルでしか使えず、それは MH-RM の目的（§42.1）ではない。
+   - **`profile_ci()`** は結果の求積上の周辺尤度（`loglik` が報告するのと同じ関数）をプロファイルし、BA-EM
+     （`BAEM()`、`tol = 1e-9`、MH-RM の推定値から開始。最大値はまず推定し直す、§37.3）で最大化する。プロファイルには
+     決定的な制約付きの最大値が要り、確率的な MH-RM の再推定では得られない。したがって区間はその求積上の BA-EM の
+     推定結果の区間に等しい。`Quadrature.adaptive_qmc()`（6 因子以上）では節点が推定値に依存するので
+     `SpecificationError`。
+   - **照合（V93）。** (a) MH-RM の推定結果の `profile_ci()` が、同じ求積上の BA-EM の推定結果の `profile_ci()` と
+     $10^{-6}$ 以内で一致する（2 因子の確認的 2PL、相関を含む 3 パラメタ）。(b) `validation/simulation/mhrm_bootstrap.py`：
+     200 個のノンパラメトリックな MH-RM の反復を、同じ行で BA-EM でも推定する。反復の差は最大でブートストラップ SE の
+     0.21 倍（RMS）、MH-RM のブートストラップ SE は BA-EM のブートストラップ SE の 0.992〜1.042 倍、Oakes SE の
+     0.94〜1.15 倍。
+     (c) 単体テスト：反復がその行とキーでの `fit_mhrm` に等しいこと、同じキーで同じ反復、統計量付きのパラメトリック・
+     ブートストラップが動くこと。
 
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.

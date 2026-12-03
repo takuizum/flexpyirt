@@ -2915,8 +2915,11 @@ multidimensional models (one or more groups) with normal latent distributions (e
 correlations free or fixed) and 2PL, GRM and GPCM items; other models raise `SpecificationError`.
 The result's `loglik` is the marginal log-likelihood at the estimates on its quadrature (by default
 the product grid for up to 3 factors, `Quadrature.qmc()` for 4–5 and `Quadrature.adaptive_qmc()`
-beyond), on which scores and the other methods run; `bootstrap()` and `profile_ci()` are not
-available. `history` adds the columns `stage`, `gain`, `acceptance`, `proposal_scale` and
+beyond), on which scores and the other methods run. `bootstrap()` refits every replicate by
+MH-RM, one at a time, with a key split from its `key` (so the bootstrap SEs include MH-RM's Monte
+Carlo error, like the estimates); `profile_ci()` profiles the likelihood on the result's
+quadrature by BA-EM, which gives the BA-EM fit's interval there (not with
+`Quadrature.adaptive_qmc()`). `history` adds the columns `stage`, `gain`, `acceptance`, `proposal_scale` and
 `complete_loglik`. The estimates carry Monte Carlo error (with the defaults, about 0.1–0.3 standard
 errors for well-determined parameters and more for weakly determined ones); a smaller `tol` reduces
 it at the cost of more cycles.

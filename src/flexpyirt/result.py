@@ -1757,7 +1757,6 @@ class FitResult:
         bootstrap is the design-based rescaling bootstrap (Rao, Wu & Yue, 1992).
         """
         self._require_unrotated("bootstrap()")
-        self._require_em("bootstrap()")
         from flexpyirt.bootstrap import bootstrap
 
         return bootstrap(
@@ -1885,7 +1884,6 @@ class FitResult:
             the fit's, or an ``EmpiricalHistogram`` latent distribution.
         """
         self._require_unrotated("profile_ci()")
-        self._require_em("profile_ci()")
         from flexpyirt.inference import profile_ci
 
         return profile_ci(

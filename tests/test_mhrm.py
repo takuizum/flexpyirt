@@ -40,6 +40,8 @@ from flexpyirt.errors import SpecificationError
 REFERENCE = Path(__file__).parent / "reference"
 # Short stages for the quick tests: they check the plumbing, not the accuracy.
 QUICK = MHRM(n_burn_in=20, n_sem_cycles=10, max_cycles=20, n_se_cycles=10)
+# The same with a loose tolerance, so that fits (and bootstrap replicates) count as converged.
+QUICK_CONVERGED = MHRM(n_burn_in=20, n_sem_cycles=10, max_cycles=40, n_se_cycles=10, tol=0.5)
 
 
 @cache
@@ -193,8 +195,6 @@ def test_same_key_same_fit_and_round_trip() -> None:
     pd.testing.assert_frame_equal(loaded.parameters, a.parameters)
     assert loaded.loglik == a.loglik
     assert json.loads(a.to_json())["method"]["type"] == "MHRM"
-    with pytest.raises(SpecificationError, match="MH-RM"):
-        a.profile_ci(data, params=["i0.d"])
     # The log-likelihood is the deterministic one on the result's quadrature.
     assert a._quadrature.kind == "equispaced"
     scores = a.score(data.iloc[:5])
@@ -543,3 +543,71 @@ def test_two_group_louis_information_at_the_mle_matches_oakes() -> None:
     # Measured 2026-12-02: within 3% with 8000 cycles here (V90's data: 0.4% with 4000); with
     # 2000 cycles one seed was 14% off for a focal-only item (Monte Carlo error of the average).
     np.testing.assert_allclose(se, np.sqrt(np.diag(em.vcov)), rtol=0.05)
+
+
+# ---- V93: bootstrap and profile intervals of MH-RM fits (DESIGN.md §42.9) ---------------------
+
+
+@pytest.mark.slow
+def test_bootstrap_refits_by_mhrm() -> None:
+    """A replicate is fit_mhrm on its resampled rows with the replicate's key; keys reproduce."""
+    data = _two_factor_data(400)
+    model = _confirmatory(list(data.columns))
+    res = fit(model, data, method=QUICK_CONVERGED, key=jax.random.key(11), se=None)
+    key = jax.random.key(12)
+    boot = res.bootstrap(data, n_replicates=2, key=key, kind="nonparametric")
+    assert boot.n_converged == 2
+    again = res.bootstrap(data, n_replicates=2, key=key, kind="nonparametric")
+    pd.testing.assert_frame_equal(boot.replicates, again.replicates)
+    k_draw, k_fit = jax.random.split(jax.random.split(key, 2)[1])
+    rows = np.asarray(jax.random.randint(k_draw, (400,), 0, 400))
+    table = res.parameters.copy()
+    table["value"] = table["estimate"]
+    prep = prepare(
+        model, data.iloc[rows].to_numpy(float), group=None, item_names=list(data.columns),
+        table=table.drop(columns=["estimate", "se"]),
+    )  # fmt: skip
+    direct = _mhrm.fit_mhrm(
+        model,
+        prep,
+        method=QUICK_CONVERGED,
+        quadrature=res._quadrature,
+        se=None,
+        eta0=res._eta,
+        key=k_fit,
+    )
+    np.testing.assert_allclose(boot.replicates.iloc[1], direct._eta, atol=1e-12)
+    parametric = res.bootstrap(data, n_replicates=2, key=key, statistic=lambda f, x: f.loglik)
+    assert parametric.statistics is not None and parametric.statistics.shape == (2,)
+
+
+@pytest.mark.slow
+def test_profile_ci_of_mhrm_fit_is_the_baem_profile() -> None:
+    """Profiled by BA-EM on the result's quadrature: the BA-EM fit's interval (V93a)."""
+    data = _two_factor_data(1000)
+    model = _confirmatory(list(data.columns))
+    res = fit(model, data, method=MHRM(), key=jax.random.key(1), se=None)
+    em = fit(model, data, quadrature=res._quadrature, method=BAEM(tol=1e-9), se=None)
+    params = ["i0.a1", "i7.d", "latent.cor_12"]
+    got = res.profile_ci(data, params=params)
+    expected = em.profile_ci(data, params=params)
+    np.testing.assert_allclose(
+        got[["estimate", "lower", "upper"]], expected[["estimate", "lower", "upper"]], atol=1e-6
+    )
+
+
+@pytest.mark.slow
+def test_mhrm_bootstrap_study() -> None:
+    """V93b: the committed study (validation/simulation/mhrm_bootstrap.py, B = 200)."""
+    out = json.loads(
+        (
+            Path(__file__).parents[1] / "validation" / "simulation" / "mhrm_bootstrap.json"
+        ).read_text()
+    )
+    summary = out["summary"]
+    assert out["n_converged"] >= 0.95 * out["n_boot"]
+    assert summary["replicate_diff_over_se_max"] < 0.3
+    lo, hi = summary["boot_se_ratio_mhrm_em"]
+    assert lo > 0.95 and hi < 1.08
+    lo, hi = summary["boot_se_over_oakes"]
+    assert lo > 0.85 and hi < 1.25
