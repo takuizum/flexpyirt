@@ -13,7 +13,7 @@ from numpy.typing import ArrayLike, NDArray
 from scipy.special import ndtri
 from scipy.stats import rankdata
 
-__all__ = ["ess_basic", "ess_bulk", "ess_tail", "mcse_mean", "rhat", "rhat_basic"]
+__all__ = ["ess_basic", "ess_bulk", "ess_tail", "mcse_mean", "mcse_sd", "rhat", "rhat_basic"]
 
 _Float = NDArray[np.float64]
 
@@ -190,8 +190,10 @@ def ess_tail(draws: ArrayLike) -> float:
     x = _as_draws(draws)
     values = []
     for prob in (0.05, 0.95):
-        indicator = (x <= np.quantile(x, prob)).astype(np.float64)
-        values.append(_ess(_split_chains(indicator)))
+        q = np.quantile(x, prob)
+        # As posterior: the lower tail by x <= q, the upper tail by x >= q.
+        indicator = (x <= q) if prob < 0.5 else (x >= q)
+        values.append(_ess(_split_chains(indicator.astype(np.float64))))
     return float(min(values))
 
 
@@ -210,3 +212,28 @@ def mcse_mean(draws: ArrayLike) -> float:
     """
     x = _as_draws(draws)
     return float(np.std(x, ddof=1) / np.sqrt(ess_basic(x)))
+
+
+def mcse_sd(draws: ArrayLike) -> float:
+    r"""Monte Carlo standard error of the posterior SD (``posterior::mcse_sd``).
+
+    With :math:`s_t=(x_t-\bar x)^2`, :math:`\hat\sigma^2=\bar s` and the ESS of :math:`s` from
+    :func:`ess_basic`, :math:`\mathrm{MCSE}=\sqrt{\widehat{\operatorname{Var}}(s)/
+    (\mathrm{ESS}\cdot4\hat\sigma^2)}` (delta method for :math:`\sqrt{\cdot}`).
+
+    Parameters
+    ----------
+    draws : array_like, shape (n_chains, n_draws)
+        Draws of one quantity.
+
+    Returns
+    -------
+    float
+        MCSE of the posterior SD.
+    """
+    x = _as_draws(draws)
+    sq = (x - x.mean()) ** 2
+    ess = ess_basic(sq)
+    expected_var = float(sq.mean())
+    var_of_var = float(np.mean((sq - expected_var) ** 2)) / ess
+    return float(np.sqrt(var_of_var / expected_var / 4.0))

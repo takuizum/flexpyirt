@@ -8,12 +8,14 @@ Import it explicitly: ``from flexpyirt.experimental import gibbs_probit_2pl``.
 
 from __future__ import annotations
 
+from flexpyirt.experimental import diagnostics
 from flexpyirt.experimental._warnings import ExperimentalWarning
 from flexpyirt.experimental.diagnostics import (
     ess_basic,
     ess_bulk,
     ess_tail,
     mcse_mean,
+    mcse_sd,
     rhat,
     rhat_basic,
 )
@@ -23,11 +25,13 @@ __all__ = [
     "ExperimentalWarning",
     "GibbsResult",
     "ProbitPriors",
+    "diagnostics",
     "ess_basic",
     "ess_bulk",
     "ess_tail",
     "gibbs_probit_2pl",
     "mcse_mean",
+    "mcse_sd",
     "rhat",
     "rhat_basic",
 ]

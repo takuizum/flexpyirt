@@ -6685,9 +6685,14 @@ existing quadrature grid.
      with the prior's within 4 Monte Carlo standard errors (from the ESS), and a Kolmogorov–Smirnov
      test on thinned draws. This catches a wrong conditional or a wrong Jacobian in a group move,
      which a recovery study does not. It runs for the plain sweep and for each mixing move.
-   - **External posterior** (to come): stage A against `MCMCpack::MCMCirt1d` (Albert's sampler,
-     after mapping its $(\alpha,\beta)$ parameterization), stage B against long Stan NUTS runs;
-     posterior means and SDs within 4 MCSE of the difference.
+   - **External posterior.** Stage A against `MCMCpack::MCMCirt1d` (Albert's sampler; its
+     $z=-\alpha_j+\beta_j\theta_i+e$ maps to $a_j=\beta_j$, $d_j=-\alpha_j$, and its prior
+     $N_2((0,1),\operatorname{diag}(4,1))$ is ours without the truncation $a_j>0$, which the data
+     keep far away: smallest slope draw 0.27). 4 chains of 200,000 iterations in R against 4 × 5,000
+     draws here: posterior means and SDs of every item within 4 MCSE of the difference, of every
+     person within 4.5 (2026-12-03: largest 2.0 for items, 3.0 for 500 persons; mean $|z|$ 0.8, as
+     for a standard normal). Stage B against long Stan NUTS runs (to come). The diagnostics of
+     item 8 equal R `posterior` on fixed arrays (V95b).
    - **Recovery and sanity**: simulated data recover the generating parameters, and for large $N$
      the posterior means of the logistic model approach the MML estimates of `fit()`.
 

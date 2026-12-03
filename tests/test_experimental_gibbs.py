@@ -157,7 +157,9 @@ def _prior_z_scores(moves: _gibbs.Moves, seed: int, n_iter: int = 60_000) -> dic
     [
         _gibbs.Moves(location=False, scale=False, collapsed_items=False),
         _gibbs.Moves(location=True, scale=False, collapsed_items=False),
-        _gibbs.Moves(location=False, scale=True, collapsed_items=False),
+        pytest.param(
+            _gibbs.Moves(location=False, scale=True, collapsed_items=False), marks=pytest.mark.slow
+        ),
         pytest.param(
             _gibbs.Moves(location=False, scale=False, collapsed_items=True), marks=pytest.mark.slow
         ),
