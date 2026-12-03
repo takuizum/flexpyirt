@@ -41,7 +41,6 @@ from flexpyirt.errors import (
     IdentificationError,
     SpecificationError,
 )
-from flexpyirt.information import item_information
 from flexpyirt.items import ItemModel
 from tests._reference import REFERENCE_DIR, check_reference_meta
 
@@ -288,17 +287,6 @@ def test_eap_scores_and_rasch_items() -> None:
     rasch = fit(Model.uniform(Rasch(), items=ITEMS).with_copula(testlets=TESTLETS), _data("frank"))
     assert rasch.converged
     assert rasch.copulas is not None and np.all(rasch.copulas["delta"] > 0.5)
-
-
-@pytest.mark.slow
-def test_features_that_are_not_defined_or_not_supported_raise() -> None:
-    res, data = _fit("frank"), _data("frank")
-    with pytest.raises(SpecificationError, match="testlet copulas"):
-        res.jsi(data)
-    with pytest.raises(SpecificationError, match="testlet copulas"):
-        item_information(res, [0.0])
-    with pytest.raises(SpecificationError, match="testlet copulas"):
-        simulate_responses(_spec("frank"), n_obs=5, key=jax.random.PRNGKey(0), parameters=res.items)
 
 
 @pytest.mark.slow
@@ -574,10 +562,6 @@ def test_simulation_from_a_fit_reproduces_the_dependence() -> None:
         1 / (1 + np.exp(-(items["a"].to_numpy() * theta[:, None] + items["d"].to_numpy())))
     )
     np.testing.assert_allclose(sim.responses.mean().to_numpy(), expected, atol=0.03)
-    with pytest.raises(SpecificationError, match="testlet copulas"):
-        simulate_responses(
-            _spec("frank"), n_obs=10, key=jax.random.PRNGKey(0), parameters=res.items
-        )
 
 
 @cache

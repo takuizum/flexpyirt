@@ -108,8 +108,54 @@ def _dummy_responses(model: Model) -> np.ndarray:
     return np.asarray(rows * 2, dtype=np.int32)
 
 
-def _source_from_model(spec: Model, parameters: pd.DataFrame) -> _Source:
-    """Fix every item parameter from ``parameters`` (as ``Model.fix_from``) and check the latent."""
+def _dependence_values(spec: Model, dependence: Mapping[str, float] | None) -> dict[str, float]:
+    """Validate ``dependence`` against the model's testlets; return ``delta_<testlet>`` values."""
+    if not spec.has_copulas:
+        if dependence is not None:
+            raise SpecificationError(
+                "dependence= is for models with testlet copulas (with_copula()); this model has "
+                "none."
+            )
+        return {}
+    names = [name for name, _, _ in spec.copulas]
+    if dependence is None:
+        raise SpecificationError(
+            f"The model has testlets {names}: pass dependence= with the dependence parameter of "
+            "each (an item bank has none; DESIGN.md §40.6)."
+        )
+    if not isinstance(dependence, Mapping):
+        raise SpecificationError(
+            f"dependence must be a mapping of testlet names to values, got "
+            f"{type(dependence).__name__}."
+        )
+    given = {str(k): v for k, v in dependence.items()}
+    if set(given) != set(names):
+        raise SpecificationError(
+            f"dependence must name every testlet exactly; got {sorted(given)} for testlets "
+            f"{sorted(names)}."
+        )
+    out = {}
+    for name, _, family in spec.copulas:
+        value = given[name]
+        if isinstance(value, bool) or not isinstance(value, (int, float, np.integer, np.floating)):
+            raise SpecificationError(f"dependence[{name!r}] must be a number, got {value!r}.")
+        value = float(value)
+        if not (family.lower <= value <= family.upper):
+            raise SpecificationError(
+                f"dependence[{name!r}] = {value} is outside the bounds [{family.lower}, "
+                f"{family.upper}] of the {family.name} copula."
+            )
+        out[f"delta_{name}"] = value
+    return out
+
+
+def _source_from_model(
+    spec: Model, parameters: pd.DataFrame, dependence: Mapping[str, float] | None = None
+) -> _Source:
+    """Fix every item parameter from ``parameters`` (as ``Model.fix_from``) and check the latent.
+
+    The dependence parameters of testlet copulas come from ``dependence`` (DESIGN.md §40.6).
+    """
     if not isinstance(parameters, pd.DataFrame):
         raise SpecificationError(
             "parameters must be a DataFrame (an item bank as in Model.fix_from()), got "
@@ -123,8 +169,12 @@ def _source_from_model(spec: Model, parameters: pd.DataFrame) -> _Source:
                 f"a {name} has its shape only after fitting. Simulate from a FitResult, or "
                 "pass theta=."
             )
+    deltas = _dependence_values(spec, dependence)
     model = spec.fix_from(parameters)
     table = build_table(model, _dummy_responses(model))
+    if deltas:
+        rows = (table["item"] == LATENT_ITEM) & table["param"].isin(list(deltas))
+        table.loc[rows, "value"] = table.loc[rows, "param"].map(deltas).to_numpy(dtype=float)
     free_items = table[(table["item"] != LATENT_ITEM) & table["free"]]
     if not free_items.empty:
         missing = sorted(
@@ -432,6 +482,7 @@ def simulate_responses(
     parameters: pd.DataFrame | None = None,
     theta: Any = None,
     group: Any = None,
+    dependence: Mapping[str, float] | None = None,
     covariates: Any = None,
 ) -> SimulatedData:
     r"""Simulate item responses from a fitted model or from a model with given parameters.
@@ -482,6 +533,11 @@ def simulate_responses(
     group : array-like, optional
         With ``theta`` for a multiple-group model: the group label of each row of ``theta``;
         with ``covariates``, the group label of each row of ``covariates``.
+    dependence : mapping of str to float, optional
+        With a ``Model`` that has testlet copulas (:meth:`Model.with_copula`), and then
+        required: the dependence parameter :math:`\delta_c` of each testlet by name, the same in
+        every group and inside the copula family's bounds. The joint response of a testlet is
+        drawn from its cell table, as from a fit with these values (DESIGN.md §40.6).
     covariates : DataFrame or array-like, optional
         For a latent-regression fit (required then, unless ``theta`` is given): the covariates
         of the respondents to simulate, as in :func:`fit`. Respondent :math:`i` (one per row,
@@ -521,11 +577,11 @@ def simulate_responses(
         raise SpecificationError(
             "key must be a JAX PRNG key from jax.random.key() or jax.random.PRNGKey()."
         )
-    if isinstance(source, Model):
-        # A Model source takes its parameters from an item bank, which has no dependence
-        # parameters (DESIGN.md §40.6).
-        source.require_no_copulas("simulate_responses() from a Model")
     if isinstance(source, FitResult):
+        if dependence is not None:
+            raise SpecificationError(
+                "dependence= is used with a Model only; a FitResult has its own estimates."
+            )
         if parameters is not None:
             raise SpecificationError(
                 "parameters= is used with a Model only; a FitResult has its own estimates."
@@ -538,9 +594,9 @@ def simulate_responses(
                 "Model.fix_from()) for the item parameters."
             )
         if theta is None:
-            src = _source_from_model(source, parameters)
+            src = _source_from_model(source, parameters, dependence)
         else:
-            src = _source_from_model(_without_latent_shape(source), parameters)
+            src = _source_from_model(_without_latent_shape(source), parameters, dependence)
     else:
         raise SpecificationError(
             f"source must be a FitResult or a Model, got {type(source).__name__}."

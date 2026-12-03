@@ -178,6 +178,10 @@
   `bootstrap(..., kind="nonparametric", weights=, cluster=)`（Rao–Wu–Yue のリスケーリング・ブートストラップ）。V91 で
   survey の `subbootweights()` の乗数による mirt の再推定とすべての反復を照合し、情報のある 2 段抽出の繰り返し標本で
   確かめる。夜間の CI で V91 が通ったらチェックを付ける。
+- [ ] 標本ウェイトとクラスタのもとでのプロファイル区間とスコア検定（#217、DESIGN §37.8、§38.8）: 閾値を Rao–Scott の
+  デザイン効果で尺度調整する `profile_ci()` と、デザインベースの分散を使う一般化スコア検定としての `lagrange()`。V92 で
+  R での再計算（mirt の `survey.weights` による再推定、numDeriv のスコアとヘッセ行列）と照合。夜間の CI で V92 が
+  通ったらチェックを付ける。
 - [ ] 項目デザイン（#184、DESIGN §39）: `Model.with_item_design()`（Rasch の切片の LLTM、2PL の切片または傾き）、
   `FitResult.item_design`。単一群・1 因子。JSON は後で。V67 で TAM と照合（SE は数値 Hessian で。TAM の値は違う）。
   夜間の CI で V67 が通ったらチェックを付ける。
@@ -200,12 +204,13 @@
   多値項目、`GumbelHougaard`、多母集団、JSON、推定結果からのシミュレーションも対応（R の参照は 2 値・単一群のみ）。
   スコア（MAP / ML / WLE / PV / EAPsum）、合計得点表、テスト情報量と信頼性、ブートストラップも対応（全パターンの列挙と比較）。
   適合度（S-X2、受験者適合度、M2、局所依存）、得点分布を使う等化と分類、プロファイル尤度区間、Lagrange 乗数検定、頑健 SE も対応。
+  項目情報量、JSI、等化得点の標準誤差、`Model` からのシミュレーション（`dependence=`）も対応済み（V82: 項目情報量は mirt の `iteminfo()`、テスト情報量は R での独立な計算と照合。DESIGN §40.9）。
   組み合わせ（DESIGN §40.3、V83、#216）: すべての潜在分布（`EmpiricalHistogram`、`DavidianCurve`、`NormalMixture`）、
   項目やテストレットをまたぐパラメタの共有（`equal_across_items()`、テストレットをまたぐ `free_id`、共通の `delta`）、
   多次元モデル（`with_factors`。`with_bifactor` / `with_two_tier` は各テストレットが 1 つの特殊因子の中に収まる場合）。
   `with_factors` では EAP / MAP / ML / WLE / PV のスコアとテスト情報量も対応。V83 でパターンの対数尤度を R の独立な
   実装と照合し、推定は直接計算と比べる。
-  夜間の CI で V71 と V83 が通ったらチェックを付ける。次の段階: 等化得点の標準誤差、$\delta$ への事前分布、潜在回帰、
+  夜間の CI で V71 と V83 が通ったらチェックを付ける。次の段階: $\delta$ への事前分布、潜在回帰、
   項目デザイン、テストレットのある多次元モデルでの S-X2・M2・局所依存。
 - [ ] 因子コピュラの項目モデル（DESIGN §40.8）: `flexpyirt.factor_copula.FactorCopula(n_categories, link=)`。2 変量正規・
   Frank・Gumbel・生存 Gumbel のコピュラで潜在変数と結ぶ。1 因子。公開の拡張の契約だけで実装（コアは変えない）。

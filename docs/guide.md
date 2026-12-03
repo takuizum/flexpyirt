@@ -816,6 +816,12 @@ Each parameter costs a few dozen refits, so choose `params` for large models. If
 the parameter fixed reaches a clearly higher likelihood than the fit (another local maximum),
 that end is NaN with a warning. Validated against mirt's `wald()` and `PLCI.mirt()`.
 
+With sampling weights, pass the fit's `weights=` (and `cluster=`). The weighted pseudo-likelihood
+is profiled, and each cut-off is scaled by the parameter's design effect (the `se="sandwich"`
+variance over the inverse weighted information, column `design_effect`; Rao & Scott, 1984), so
+the interval has the design-based coverage of the sandwich SE while keeping the shape of the
+likelihood. Validated against an R recomputation (mirt refits with `survey.weights`).
+
 ## 7. Scoring
 
 `FitResult.score()` estimates each respondent's latent ability $\theta$ with six methods:
@@ -1410,6 +1416,9 @@ The statistic is $\mathbf s^\top\mathbf I^{-1}\mathbf s$ with the score and the 
 information of the released model at the restricted estimates; it is asymptotically equivalent
 to the likelihood-ratio test. Validated against a recomputation from mirt (mirt's own
 `lagrange()` gives different, incorrect values; see [Accuracy and validation](accuracy.md)).
+With sampling weights, pass the fit's `weights=` (and `cluster=`): the statistic then uses the
+design-based variance of the weighted score (the generalized score test of Boos, 1992, and Rao,
+Scott & Skinner, 1998), validated against an R recomputation.
 
 ### Observed-score DIF (Mantel–Haenszel, logistic regression)
 

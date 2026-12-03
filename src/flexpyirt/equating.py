@@ -22,6 +22,7 @@ import numpy as np
 import pandas as pd
 
 from flexpyirt import _equating
+from flexpyirt._compile import LATENT_ITEM
 from flexpyirt._equating import Form, FormFamily, FormTestlet
 from flexpyirt._precision import check_x64
 from flexpyirt.errors import ConvergenceWarning, SpecificationError
@@ -210,10 +211,11 @@ def _form_maker(res: FitResult, items: tuple[str, ...], group: str) -> Any:
 
     Free item parameters are read from ``eta`` (by their ``free_id``), fixed ones keep their
     values, so derivatives of the equated scores with respect to the fit's free parameters can be
-    taken by autodiff (DESIGN.md §35).
+    taken by autodiff (DESIGN.md §35). The dependence parameters of the form's testlets are read
+    the same way (DESIGN.md §40.6).
     """
-    res._model.require_no_copulas("Standard errors of equated scores (se=True)")
     estimates, free_ids = _extract_item_table(res, group)
+    testlet_parts = _testlet_parts(res, items, group)
     lookup = dict(res._model.items)
     by_kernel: dict[ItemKernel, list[int]] = {}
     for position, name in enumerate(items):
@@ -238,15 +240,47 @@ def _form_maker(res: FitResult, items: tuple[str, ...], group: str) -> Any:
             )
             for kernel, cols, fixed, fids in parts
         )
+        testlets = tuple(
+            FormTestlet(
+                columns=columns,
+                copula=family,
+                delta=eta[fid] if fid >= 0 else jnp.asarray(value, dtype=jnp.float64),
+            )
+            for columns, family, value, fid in testlet_parts
+        )
         return Form(
             families=families,
             n_items=len(items),
             max_categories=max_categories,
             slope=slope,
             intercept=intercept,
+            testlets=testlets,
         )
 
     return make
+
+
+def _testlet_parts(
+    res: FitResult, items: tuple[str, ...], group: str
+) -> list[tuple[tuple[int, ...], Any, float, int]]:
+    """Per testlet with two or more items in the form: columns, copula, estimate and free id."""
+    if not res._model.has_copulas:
+        return []
+    table = res.parameters
+    rows = table[(table["group"] == group) & (table["item"] == LATENT_ITEM)]
+    by_param = {
+        str(param): (float(est), int(fid) if bool(free) else -1)
+        for param, est, fid, free in zip(
+            rows["param"], rows["estimate"], rows["free_id"], rows["free"], strict=True
+        )
+    }
+    out = []
+    for name, members, family in res._model.copulas:
+        columns = tuple(items.index(m) for m in members if m in items)
+        if len(columns) >= 2:
+            value, fid = by_param[f"delta_{name}"]
+            out.append((columns, family, value, fid))
+    return out
 
 
 def _equated_se(
