@@ -4925,7 +4925,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
      Windle, 2013）: $\omega_{ij}\sim\mathrm{PG}(1,\eta_{ij})$、$\eta_{ij}=a_j\theta_i+d_j$ を与えると尤度は
      $\kappa_{ij}=y_{ij}-\tfrac12$ を使って $\eta_{ij}$ の正規型になり、受検者と項目の条件付き分布は再び正規になる。
      PG(1, c) は Polson らと同じ Devroye の交代級数による棄却法（受理率 0.999 超）を `lax.while_loop` で書く。
-     級数を打ち切る近似は使わない。
+     級数を打ち切る近似は使わない。2PL は実装済み（`gibbs_logistic_2pl`、2026-12-03。項目 10）。Rasch はまだ。
    - **段階 C** — 多因子（$\boldsymbol\theta_i\sim N(\mathbf 0,\boldsymbol\Sigma)$、確認的なパターン。相関は LKJ 事前分布と
      Metropolis で更新）、多母集団、3PL（Béguin & Glas, 2001: 当て推量の潜在指示変数で $g_j$ がベータ共役になる）、
      段階反応モデル（Albert & Chib, 1993。閾値のギブスはほとんど動かないので、閾値は Cowles, 1996 の Metropolis で
@@ -5054,6 +5054,40 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
      項目 8 の診断は固定した配列で R の `posterior` と一致する（V95b）。
    - **回収と確認**: シミュレーションデータで生成パラメタを回収すること、$N$ が大きいときロジスティックモデルの事後
      平均が `fit()` の MML 推定値に近づくこと。
+10. **段階 B: ロジスティック 2PL（2026-12-03 実装）。** `gibbs_logistic_2pl(responses, *, key, ...,
+    item_step="collapsed" | "augmented")` は `gibbs_probit_2pl` と同じ引数を取り（`"asis"` はない。下記）、
+    `settings["link"] == "logit"` の `GibbsResult` を返す。事前分布と識別はロジットの尺度で項目 3 と同じ。
+    - **両リンクで 1 つのカーネル。** どちらのデータ拡大でも $\eta_{ij}$ の尤度は、重み $w_{ij}$ と擬似応答 $u_{ij}$ を
+      持つ正規型になる。プロビットは $w=1$、$wu=Z$、ロジットは $w=\omega_{ij}\sim\mathrm{PG}(1,\eta_{ij})$、
+      $wu=\kappa_{ij}=y_{ij}-\tfrac12$。すべての和に $m_{ij}$ を掛けて、$\theta_i\mid\cdot\sim N\big(v_i\sum_jm_{ij}a_j
+      (\kappa_{ij}-\omega_{ij}d_j),v_i\big)$、$v_i=(1+\sum_jm_{ij}\omega_{ij}a_j^2)^{-1}$。項目のブロックは項目 4.3 の
+      重み付き回帰で、$\mathbf V_j^{-1}=\boldsymbol\Lambda_0+\sum_im_{ij}\omega_{ij}\mathbf x_i\mathbf x_i^\top$、
+      $\mathbf b_j=\mathbf V_j(\boldsymbol\Lambda_0\boldsymbol\beta_0+\sum_im_{ij}\kappa_{ij}\mathbf x_i)$。プロビットの
+      サンプラーは $w=1$ の場合にあたり、1 つの掃引関数を静的なフラグで切り替えて両方に使う。
+    - **混合の工夫。** 項目 5 の群移動は事前分布の項にしか触れない（尤度は打ち消し合う）ので、そのまま使える。周辺化した
+      項目の更新はロジスティックの対数尤度 $\ell_j=\sum_im_{ij}\log\sigma(s_{ij}\eta_{ij})+\log\pi(a_j,d_j)$（凹）を使い、
+      $\partial_\eta=y-\sigma(\eta)$、$\partial^2_\eta=-\sigma(\eta)(1-\sigma(\eta))$。残り（事前平均からの Newton 法、
+      独立 Metropolis）は項目 5 と同じ。ASIS は提供しない。$\omega$ には項目の更新を簡単に保つ補助的な対応物がない
+      （プロビットの補助的な残差に当たるものが PG の表現にはない）。
+    - **PG(1, c) のサンプラー**（`experimental/_polya_gamma.py`）。BayesLogit と同じ Devroye の方法（`draw_like_devroye`、
+      `rtigauss`、`mass_texpon`、`a(n, x)`、$t=0.64$）: $z=|c|/2$ として、$(t,\infty)$ の指数の裾（確率 `mass_texpon`）か
+      $(0,t)$ に切断した $\mathrm{IG}(1/z,1)$ から $X$ を提案し、交代級数で受理し、$X/4$ を返す。要素ごとのループは
+      `vmap` と相性が悪い（入れ子の `while_loop` は最も遅い要素が終わるまで全分岐を回す）ので、サンプラーは
+      **要素ごとに段階（提案 / 切断 IG / 級数の判定 / 完了）を持つ、配列上の 1 つの `lax.while_loop`** にした。各反復で
+      全要素の一様乱数を 1 ブロック引き、提案中の要素は指数の裾か切断 IG を選ぶ。切断 IG は 4 回の試行を同時に行って
+      最初に受理されたものを取り（マスク `ok & (cumsum(ok) == 1)` で選ぶ。`argmax` と gather より速い）、級数の判定は
+      6 項を同時に評価して最初に決まった項で止まる。切断 IG の試行がすべて失敗した要素は**切断 IG の段階に留まる**。
+      最初の版は 2 つの提案の選択に戻っていたため、混合が指数の裾に偏り、抽出に偏りが出た（$c=2.5$ で平均の
+      $z=8.6$）。BayesLogit は `rtigauss` の中でループする。2〜3 反復で全要素が終わり、20,000 個の抽出は CPU 2 コアで
+      17 ms（`vmap` 下の入れ子のループでは 97 ms）。
+    - **照合。** PG の抽出は BayesLogit 2.4 の `rpg` と一致する（V95d: $c\in\{0,0.5,1.5,3,6,15\}$ で $10^6$ 個の参照の
+      抽出の 11 分位点における経験分布関数が $|z|<4$。最大 2.8）。厳密な平均、分散、ラプラス変換
+      $E e^{-s\omega}=\cosh(c/2)/\cosh\sqrt{c^2/4+s/2}$ とも、$c$ が 0〜40 で MCSE の 4.5 倍以内。同時分布の検定（項目 9）は
+      素朴なロジスティックの掃引と、両方の移動を付けた周辺化した更新で通り、シミュレーションデータを回収し、2 つの
+      項目の更新は事後平均で一致する。
+    - **実測**（`benchmarks/gibbs_mixing.py --link logit`。項目 5 のプロビットの設定で、生成した傾きと切片を 1.7 倍）:
+
+      MEASUREMENTS_JA
 
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.

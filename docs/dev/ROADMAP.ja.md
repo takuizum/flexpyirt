@@ -275,7 +275,9 @@
   `MCMCpack::MCMCirt1d`、V95b で診断を R の `posterior` と照合（どちらも手元で通過。夜間の CI で通ったらチェック）。
 - [ ] 混合: 項目ブロックの織り込み（ASIS。`item_step="asis"` を実装済み、効くのは小さな $N$ だけ。DESIGN §43.5）、比較用の項目ブロックの HMC、`benchmarks/gibbs_mixing.py`（各移動の有無での
   秒あたり ESS）。
-- [ ] 段階 B: Pólya–Gamma のデータ拡大によるロジスティック 2PL / Rasch。V95c で Stan NUTS と照合。
+- [ ] 段階 B: Pólya–Gamma のデータ拡大によるロジスティック 2PL / Rasch。2PL は実装済み（`gibbs_logistic_2pl`、
+  DESIGN §43.10。PG の抽出は V95d で BayesLogit と照合し、同時分布の検定と回収は手元で通過）。Rasch と、V95c での
+  Stan NUTS との照合はこれから。
 - [ ] 段階 C: 多因子、多母集団、3PL、段階反応モデル。
 
 ## 継続的な作業

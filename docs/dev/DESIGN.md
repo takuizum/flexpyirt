@@ -6555,7 +6555,8 @@ existing quadrature grid.
      $\eta_{ij}=a_j\theta_i+d_j$, the likelihood is Gaussian in $\eta_{ij}$ with
      $\kappa_{ij}=y_{ij}-\tfrac12$, so the person and item conditionals are again normal. PG(1, c)
      draws use Devroye's alternating-series rejection sampler as in Polson et al. (acceptance above
-     0.999), written with `lax.while_loop`; no truncated-series approximation.
+     0.999), written with `lax.while_loop`; no truncated-series approximation. The 2PL is
+     implemented (`gibbs_logistic_2pl`, 2026-12-03; item 10); Rasch is not yet.
    - **Stage C** — several factors ($\boldsymbol\theta_i\sim N(\mathbf 0,\boldsymbol\Sigma)$,
      confirmatory patterns; correlations by an LKJ prior with a Metropolis step), several groups,
      3PL (Béguin & Glas, 2001: a latent indicator of guessing makes $g_j$ Beta-conjugate) and the
@@ -6721,6 +6722,52 @@ existing quadrature grid.
      item 8 equal R `posterior` on fixed arrays (V95b).
    - **Recovery and sanity**: simulated data recover the generating parameters, and for large $N$
      the posterior means of the logistic model approach the MML estimates of `fit()`.
+10. **Stage B: logistic 2PL (implemented 2026-12-03).** `gibbs_logistic_2pl(responses, *, key,
+    ..., item_step="collapsed" | "augmented")` takes the arguments of `gibbs_probit_2pl` (no
+    `"asis"`, see below) and returns a `GibbsResult` with `settings["link"] == "logit"`; the priors
+    and identification are those of item 3 on the logit scale.
+    - **One kernel for both links.** Both augmentations make the likelihood of $\eta_{ij}$ Gaussian
+      with a weight $w_{ij}$ and a pseudo-response $u_{ij}$: probit $w=1$, $wu=Z$; logit
+      $w=\omega_{ij}\sim\mathrm{PG}(1,\eta_{ij})$, $wu=\kappa_{ij}=y_{ij}-\tfrac12$. With
+      $m_{ij}$ in every sum, $\theta_i\mid\cdot\sim N\big(v_i\sum_jm_{ij}a_j(\kappa_{ij}-
+      \omega_{ij}d_j),v_i\big)$, $v_i=(1+\sum_jm_{ij}\omega_{ij}a_j^2)^{-1}$, and the item block is
+      the weighted regression of item 4.3 with $\mathbf V_j^{-1}=\boldsymbol\Lambda_0+\sum_im_{ij}
+      \omega_{ij}\mathbf x_i\mathbf x_i^\top$, $\mathbf b_j=\mathbf V_j(\boldsymbol\Lambda_0
+      \boldsymbol\beta_0+\sum_im_{ij}\kappa_{ij}\mathbf x_i)$. The probit sampler is the case
+      $w=1$; one sweep function serves both, switched by a static flag.
+    - **Mixing devices.** The group moves of item 5 touch only the prior terms (the likelihood
+      cancels), so they carry over unchanged. The collapsed item step uses the logistic
+      log-likelihood $\ell_j=\sum_im_{ij}\log\sigma(s_{ij}\eta_{ij})+\log\pi(a_j,d_j)$ (concave),
+      with $\partial_\eta=y-\sigma(\eta)$ and $\partial^2_\eta=-\sigma(\eta)(1-\sigma(\eta))$; the
+      rest (Newton from the prior mean, independence Metropolis) is as in item 5. ASIS is not
+      offered: $\omega$ has no ancillary counterpart that keeps the item update simple (the
+      ancillary residual of the probit model has no analogue in the PG representation).
+    - **PG(1, c) sampler** (`experimental/_polya_gamma.py`). Devroye's sampler as in BayesLogit
+      (`draw_like_devroye`, `rtigauss`, `mass_texpon`, `a(n, x)`, $t=0.64$): with $z=|c|/2$,
+      propose $X$ from the exponential tail on $(t,\infty)$ (probability `mass_texpon`) or from
+      $\mathrm{IG}(1/z,1)$ truncated to $(0,t)$, accept by the alternating series, return $X/4$.
+      A per-element loop is a poor fit for `vmap` (nested `while_loop`s run every branch until the
+      slowest lane finishes), so the sampler is **one `lax.while_loop` over arrays with a phase per
+      element** (propose / truncated-IG / series test / done). An iteration draws one block of
+      uniforms for all elements; a proposing element picks the exponential tail or the truncated
+      IG; the truncated IG makes 4 attempts at once and takes the first accepted one (selected by
+      a mask, `ok & (cumsum(ok) == 1)`, cheaper than `argmax` and a gather); the series test
+      evaluates 6 terms at once and stops at the first that decides. An element whose truncated-IG
+      attempts all fail **stays in the truncated-IG phase**: the first version went back to the
+      choice between the two proposals, which reweights the mixture toward the exponential tail and
+      gave biased draws ($z=8.6$ for the mean at $c=2.5$); BayesLogit loops inside `rtigauss`.
+      Two or three iterations finish all elements; 20,000 draws take 17 ms on 2 CPU cores
+      (97 ms with nested loops under `vmap`).
+    - **Validation.** The PG draws match BayesLogit 2.4 `rpg` (V95d: empirical CDFs at 11 quantiles
+      of $10^6$ reference draws for $c\in\{0,0.5,1.5,3,6,15\}$, $|z|<4$; largest 2.8), the exact
+      mean, variance and Laplace transform $E e^{-s\omega}=\cosh(c/2)/\cosh\sqrt{c^2/4+s/2}$
+      within 4.5 MCSE for $c$ from 0 to 40. The joint-distribution test (item 9) passes for the
+      plain logistic sweep and for the collapsed step with both moves; simulated data are recovered,
+      and the two item steps agree on the posterior means.
+    - **Measured** (`benchmarks/gibbs_mixing.py --link logit`, the probit settings of item 5 with
+      the generating slopes and intercepts times 1.7):
+
+      MEASUREMENTS_EN
 
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
