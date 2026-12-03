@@ -285,15 +285,18 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
   information and reliability and the bootstrap are covered too (checked against an enumeration of
   all patterns), and so are fit statistics (S-X2, person fit, M2, local dependence), equating and
   classification from score distributions, profile-likelihood intervals, Lagrange multiplier tests
-  and robust SEs. Combinations (DESIGN §40.3; V83, #216): every latent distribution
+  and robust SEs. Item information, JSI, standard errors of equated scores and simulation from a
+  `Model` (`dependence=`) are covered too (V82: item information against mirt's `iteminfo()`, test
+  information against an independent R computation; DESIGN §40.9). Combinations (DESIGN §40.3;
+  V83, #216): every latent distribution
   (`EmpiricalHistogram`, `DavidianCurve`, `NormalMixture`), parameters shared across items and
   testlets (`equal_across_items()`, a `free_id` shared between testlets, a common `delta`), and
   multidimensional models (`with_factors`; `with_bifactor` / `with_two_tier` with every testlet
   inside one specific factor), with EAP / MAP / ML / WLE / PV scores and the test information
   for `with_factors`. V83 compares pattern log-likelihoods with an independent R implementation;
   estimation is checked against direct computations. Check when V83 passes in the nightly CI.
-  Next stages: standard errors of equated scores, priors on $\delta$, latent regression, item
-  designs, and S-X2 / M2 / local dependence for multidimensional models with testlets.
+  Next stages: priors on $\delta$, latent regression, item designs, and S-X2 / M2 / local
+  dependence for multidimensional models with testlets.
 - [ ] Factor-copula item model (DESIGN §40.8): `flexpyirt.factor_copula.FactorCopula(n_categories,
   link=)`, linked to the latent variable by a bivariate normal, Frank, Gumbel or survival Gumbel
   copula. One factor. Implemented with the public extension contract only (no change to the core).

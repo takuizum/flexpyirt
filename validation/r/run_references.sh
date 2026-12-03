@@ -24,7 +24,7 @@ STAGE1=(
   v64_bootstrap
   v65_wald_plci
   v66_lagrange
-  v74_mhrm v75_exploratory v76_rotation v78_mhrm
+  v74_mhrm v75_exploratory v76_rotation v78_mhrm v82_copula_information
   v83_copula_combinations
   v89_adaptive_qmc v90_mhrm_multigroup
   v91_weighted_bootstrap

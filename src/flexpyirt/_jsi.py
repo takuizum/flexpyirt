@@ -2,11 +2,14 @@ r"""Jackknife slope index kernels (Edwards, Houts & Cai, 2018; DESIGN.md §16.17
 
 Removing item :math:`j` is the same as treating its responses as missing: its one-hot rows are
 zero, so it drops out of the marginal likelihood while every array keeps its shape. One jit
-compilation therefore serves every removed item (DESIGN.md §5).
+compilation therefore serves every removed item (DESIGN.md §5). For an item in a testlet with a
+copula, its axis of the testlet's incidence matrix is set to every category, which sums the cell
+table over the item: the testlet without it (DESIGN.md §40.6).
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import NamedTuple
 
 import jax
@@ -19,7 +22,34 @@ from flexpyirt import _core
 
 def without_item(prob: _core.CompiledProblem, item: Array) -> _core.CompiledProblem:
     """Return ``prob`` with every response to column ``item`` set to missing."""
-    return _core.with_responses(prob, y=prob.y.at[:, item].set(-1))
+    out = _core.with_responses(prob, y=prob.y.at[:, item].set(-1))
+    if not prob.copulas:
+        return out
+    return replace(out, copulas=tuple(_block_without(prob, b, item) for b in prob.copulas))
+
+
+def _block_without(
+    prob: _core.CompiledProblem, block: _core.CopulaBlock, item: Array
+) -> _core.CopulaBlock:
+    r"""``block`` with the responses to column ``item`` missing (unchanged if not a member).
+
+    With the incidence matrix :math:`\mathbf M_c` viewed as ``(U, K_1, ..., K_m)``, the axis
+    :math:`a` of the item becomes :math:`\max_k\mathbf M_c[u,\dots,k,\dots]` broadcast over
+    the axis: 1 in every category, as for a missing response.
+    """
+    shape = tuple(prob.families[f].kernel.n_categories for f in block.member_family)
+    cells = block.incidence.reshape(block.incidence.shape[0], *shape)
+    sub_patterns = block.sub_patterns
+    for axis in range(len(shape)):
+        removed = block.member_columns[axis] == item
+        any_category = jnp.broadcast_to(jnp.max(cells, axis=axis + 1, keepdims=True), cells.shape)
+        cells = jnp.where(removed, any_category, cells)
+        sub_patterns = sub_patterns.at[:, axis].set(jnp.where(removed, -1, sub_patterns[:, axis]))
+    return replace(
+        block,
+        incidence=cells.reshape(block.incidence.shape),
+        sub_patterns=sub_patterns,
+    )
 
 
 @jax.jit
