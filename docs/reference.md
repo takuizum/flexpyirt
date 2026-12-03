@@ -69,7 +69,7 @@ Bock–Aitkin EM algorithm (Bock & Aitkin, 1981).
 | `se` | `"oakes"` / `"hessian"` / `"sandwich"` / `"crossprod"` / `"louis"` / `None` | Standard-error method (`"louis"` only with `method=MHRM()`: Louis' identity with Monte Carlo averages from the sampler at the estimate): the inverse observed information (`"oakes"`, `"hessian"`), the inverse cross-product of the per-pattern scores (`"crossprod"`, mirt `SE.type = "crossprod"`) or the robust sandwich covariance (`"sandwich"`, mirt `SE.type = "sandwich"`). All include the prior Hessian under MAP. With `weights`, `"sandwich"` is the design-based covariance $H^{-1}(\sum_i w_i^2 s_i s_i^\top)H^{-1}$ and `"crossprod"` uses $\sum_i w_i s_i s_i^\top$ (as mirt). `"sandwich"` and `"crossprod"` raise `SpecificationError` with `DavidianCurve` or `NormalMixture` and for bifactor and two-tier models. `None` skips it |
 | `weights` | array (one number per row), optional | Sampling (survey) weights, finite and non-negative (mirt's `survey.weights`). The estimates maximize $\sum_i w_i\log L_i$. Weights are used as given (not rescaled); rows with weight 0 are ignored; integer weights are the same as repeating rows. `se="oakes"` / `"hessian"` / `"crossprod"` then estimate the inverse weighted information, which is valid for frequency weights only, not for sampling weights (a `FlexpyirtWarning` says so); use `se="sandwich"` |
 | `cluster` | array (one label per row), optional | Cluster label of each row (for example the school), any hashable values, for the cluster-robust sandwich (`se="sandwich"` only, else `SpecificationError`). The weighted scores are summed within clusters and the middle matrix is $\frac{G}{G-1}\sum_c u_c u_c^\top$; at least two clusters are required |
-| `covariates` | DataFrame / 2-D array, optional | Person covariates of a latent regression declared with [`Model.with_latent_regression`](#modelwith_latent_regression): a DataFrame holding the declared columns, or an `(N, C)` array in their order; numeric and finite. Required for such a model and an error otherwise. Only `se="oakes"`, `"hessian"` or `None` |
+| `covariates` | DataFrame / 2-D array, optional | Person covariates of a latent regression declared with [`Model.with_latent_regression`](#modelwith_latent_regression): a DataFrame holding the declared columns, or an `(N, C)` array in their order; numeric and finite. Required for such a model and an error otherwise. Every `se` works, including `"sandwich"` with `weights` and `cluster` |
 | `n_starts` | int, default 1 | Number of starting values. Start 1 is the usual one; starts $2..M$ add $N(0, s^2)$ noise to every free parameter on its unconstrained scale (identity if unbounded, $\log$ of the distance to a single bound, $\operatorname{logit}$ between two bounds). All starts are estimated together; the result is the converged start with the highest log posterior (ties within rounding go to the earliest start), and `FitResult.starts` lists them |
 | `start_scale` | float, default 0.5 | Standard deviation $s$ of the start perturbations |
 | `key` | JAX PRNG key, optional | Key of the start perturbations (e.g. `jax.random.key(0)`); required when `n_starts > 1`, and for the sampler of `method=MHRM()` (the fit is deterministic given the key) |
@@ -185,7 +185,7 @@ multidimensional model or a latent distribution other than `Normal`.
 
 ```text
 item_fit(data, *, statistics=("s_x2",), method="EAP", min_cell=1.0, group=None,
-         item_names=None) -> DataFrame
+         item_names=None, covariates=None) -> DataFrame
 ```
 
 Item fit: Orlando–Thissen S-X2 (the default) and infit / outfit
@@ -219,6 +219,7 @@ as in mirt (descriptive outside the Rasch family).
 | `min_cell` | Minimum expected count per S-X2 cell before collapsing (default `1.0`) |
 | `group` | Group labels (required for a multiple-group model; statistics are computed within each group) |
 | `item_names` | Column names when `data` is an array |
+| `covariates` | For a latent-regression fit (required then): the covariates of the rows of `data`, as in `fit()`. The model-implied tables are sums over these persons' priors |
 
 **Returns**: `DataFrame` with column `item`, then `s_x2`, `df`, `rmsea`
 ($\sqrt{\max(0, X^2/df-1)/(N-1)}$) and `p` for S-X2, `infit`, `z_infit` for infit and `outfit`,
@@ -233,7 +234,7 @@ non-positive `min_cell`; for infit / outfit: multidimensional models or another 
 
 ```text
 person_fit(data, *, method="EAP", group=None, item_names=None,
-           statistics=("lz", "infit", "outfit")) -> DataFrame
+           statistics=("lz", "infit", "outfit"), covariates=None) -> DataFrame
 ```
 
 Person fit at each respondent's ability estimate ([guide section 5](guide.md#person-fit-and-infit--outfit)).
@@ -255,6 +256,7 @@ With $A$ the answered items and $P_{jk}=P_{jk}(\hat\theta)$:
 | `group` | Group labels (required for a multiple-group model) |
 | `item_names` | Column names when `data` is an array |
 | `statistics` | Any of `"lz"`, `"lz_star"`, `"infit"`, `"outfit"` (default `("lz", "infit", "outfit")`) |
+| `covariates` | For a latent-regression fit (required then): the covariates of the rows of `data`; EAP and MAP use each respondent's prior |
 
 **Returns**: `DataFrame`, one row per respondent (index follows `data` when it is a DataFrame):
 `theta`, then `lz`, `lz_star`, `infit`, `z_infit`, `outfit`, `z_outfit` for the requested
@@ -268,7 +270,7 @@ with `method="EAP"`.
 #### `FitResult.m2`
 
 ```text
-m2(data, *, group=None, item_names=None, ci=0.90) -> DataFrame
+m2(data, *, group=None, item_names=None, ci=0.90, covariates=None) -> DataFrame
 ```
 
 Limited-information goodness-of-fit statistic $M_2$ / $M_2^*$ of Maydeu-Olivares & Joe (2005, 2006)
@@ -292,6 +294,7 @@ at the MAP estimates with every free parameter counted in $k$, as in mirt
 | `group` | Group labels, one per row (required for a multiple-group model) |
 | `item_names` | Column names when `data` is an array |
 | `ci` | Confidence level strictly in `(0, 1)` for the RMSEA confidence interval (default `0.90`) |
+| `covariates` | For a latent-regression fit (required then, with complete data): the covariates of the rows of `data`. The model-implied margins average the persons' priors, $\Delta$ includes the coefficients, and $\Gamma$ is the average of the persons' own covariances |
 
 **Returns**: One-row `DataFrame` with columns `m2`, `df` ($J + \binom{J}{2} - k$), `p`, `rmsea`,
 `rmsea_<lo>`, `rmsea_<hi>` (named from `ci`, e.g. `rmsea_5`, `rmsea_95` for `0.90`), `srmsr`
@@ -309,7 +312,8 @@ item or pair of items that nobody answered (in some group).
 #### `FitResult.local_dependence`
 
 ```text
-local_dependence(data, *, group=None, item_names=None) -> LocalDependenceResult
+local_dependence(data, *, group=None, item_names=None, covariates=None)
+    -> LocalDependenceResult
 ```
 
 Local-dependence statistics for every item pair
@@ -326,7 +330,9 @@ The expected tables and the EAP use the fitted latent distribution on the fitted
 `EmpiricalHistogram`, `DavidianCurve` or `NormalMixture`, and the multivariate Normal on the
 product grid (with the vector EAP) for models with 2 or 3 factors. In a multiple-group model
 `group` is required and every statistic is computed within a group, from that group's
-respondents, item parameters and latent distribution.
+respondents, item parameters and latent distribution. For a latent-regression fit pass
+`covariates=` (the covariates of the rows of `data`): the EAPs use each respondent's prior, and
+the expected tables are the sums of the respondents' own expected tables.
 
 For bifactor and two-tier models (`with_bifactor()`, `with_two_tier()`) the expected tables are
 summed on the reduced grids instead of the full product grid: over the primary factors and the
@@ -462,7 +468,8 @@ data, an `EmpiricalHistogram` latent distribution or sampling weights.
 #### `FitResult.jsi`
 
 ```text
-jsi(data, *, item_names=None, method="refit", newton_steps=1, tol=1e-8, max_iter=100) -> JSIResult
+jsi(data, *, item_names=None, method="refit", newton_steps=1, tol=1e-8, max_iter=100,
+    covariates=None) -> JSIResult
 ```
 
 Edwards, Houts & Cai's (2018) jackknife slope index for a single-group unidimensional model with
@@ -480,6 +487,7 @@ Items without a free slope give NaN. `data` is the fitting data.
 | `method` | `"refit"` (default): Newton–Raphson from the full estimates until the largest step is below `tol`, SE from the refit, as mirt's `residuals(type = "JSI")`. `"newton"`: `newton_steps` Newton steps (a Taylor approximation). `"one_step"`: one step with the full model's covariance matrix and the full model's SE in the denominator, about $J$ E-steps in all |
 | `newton_steps` | Steps for `"newton"` |
 | `tol`, `max_iter` | Convergence of `"refit"` |
+| `covariates` | For a latent-regression fit (required then): the covariates of the rows of `data`; the refits keep the regression |
 
 The approximations agree with the refit to about 0.02 from 15 items on; with fewer than 10 items
 they warn (`FlexpyirtWarning`), because removing one item changes the estimates too much.
@@ -743,8 +751,12 @@ $\theta_i\sim N(\mu+\mathbf x_i^\top\boldsymbol\beta,\sigma^2)$ (Mislevy, 1985; 
 row `beta_<name>` to the parameter table and a column to `FitResult.latent`. The latent `mean`
 (intercept) and `var` (residual variance) keep their defaults. Pass the values with
 `fit(..., covariates=)` and `FitResult.score(..., covariates=)`; they are used as given (not
-centered, no formula expansion). Unidimensional models with a `Normal` latent distribution in
-every group ([guide section 8](guide.md#latent-regression-background-covariates)). With
+centered, no formula expansion). Unidimensional models and confirmatory models with two or
+three factors, with a `Normal` latent distribution in every group and a product grid
+([guide section 8](guide.md#latent-regression-background-covariates)). With factors, each
+covariate adds one row `beta_<name>_<m>` per factor `m`, and `mean_m`, `var_m` and `cor_ij` are
+the intercepts and the residual covariance; fix a row at 0 to leave a covariate out of a
+factor. With
 `with_groups()`, each group's `mean` and `var` are its intercept and residual variance (set by its
 `Normal`), and each `beta_<name>` row has one `free_id` in every group, so the coefficients are
 shared; give a group's `beta_<name>` rows another `free_id` (or `-1`) in the parameter table for
@@ -770,11 +782,14 @@ case every row is the parameter `param` (default `"d"`: Rasch / 2PL / 3PL / 4PL 
 example `d1`, `d2` of PCM / GPCM / GRM items, or both `a` and `d`; `param` must then be omitted).
 Parameters not in `design` keep their own value. The coefficients are reported in `FitResult.item_design` (`feature`, `estimate`,
 `se`); the structured parameters appear in `parameters` as derived values (`free` false) with
-delta-method SEs, and `vcov` covers the other free parameters. Single-group unidimensional
-models; `fit()` then supports plain EM, `se="oakes"` / `"hessian"` / `None`, no weights and one
-start; `to_json()` stores the design and its coefficients. **Raises**: `SpecificationError`
-(unknown items, a missing parameter, a row listed twice, groups, factors or a latent regression), `IdentificationError` in `fit()` (a design without full
-column rank, or a structured parameter that is fixed, shared or has a prior).
+delta-method SEs, and `vcov` covers the other free parameters. With multiple groups the
+coefficients are common to the groups, so the structured parameters are equal across groups and
+link the groups' scales; models with several factors, bifactor and two-tier models are supported.
+`fit()` then supports plain EM and SQUAREM, every `se` (with `weights=` and `cluster=`, the design-based
+sandwich) and `n_starts`; `to_json()` stores the design and its coefficients. **Raises**: `SpecificationError`
+(unknown items, a missing parameter, a row listed twice or a latent regression), `IdentificationError` in `fit()` (a design without full
+column rank, or a structured parameter that is fixed, shared, different across groups or has a
+prior).
 
 #### `Model.with_groups`
 
@@ -1455,7 +1470,7 @@ Returned by `link()`, `link_chain()`, `LinkResult.inverse()` and (in `MultipleLi
 | `common_items` | tuple[str, ...] | Source item names used as common items |
 | `items` | DataFrame | All source items transformed onto the target scale (`item`, `model`, `common`, internal slope–intercept parameters and display IRT thresholds `b` / `bk`); directly usable with `Model.fix_from()` |
 | `transform_theta(theta)` | scalar / ndarray / Series / DataFrame | Transform source-scale ability scores via $\theta^* = A\theta + B$ (`theta` and all `pv1..` columns of a scoring DataFrame; `se` $\mapsto A\,\mathrm{se}$, excluding linking error). For $D > 1$ factors: the `theta_<factor>` / `pv<m>_<factor>` columns or an array whose last axis has length $D$; `se_<factor>` is rescaled under a diagonal $\mathbf A$ and NaN otherwise |
-| `inverse()` | `LinkResult` | The exact inverse link, target scale to source scale: $(1/A,\,-B/A)$ with delta-method SEs from the same derivatives; `items` are the target's items on the source scale. Unidimensional only. Unlike `link(target, source)`, no new criterion is minimized |
+| `inverse()` | `LinkResult` | The exact inverse link, target scale to source scale: $(1/A,\,-B/A)$ with delta-method SEs from the same derivatives; `items` are the target's items on the source scale. For $D > 1$ factors, $(\mathbf A^{-1},\,-\mathbf A^{-1}\boldsymbol\beta)$. Unlike `link(target, source)`, no new criterion is minimized |
 | `summary(*, digits=4)` | str | Readable plain-text summary (Jupyter displays HTML via `_repr_html_()`) |
 
 ### `link_chain`
@@ -1464,7 +1479,7 @@ Returned by `link()`, `link_chain()`, `LinkResult.inverse()` and (in `MultipleLi
 link_chain(links) -> LinkResult
 ```
 
-Compose consecutive unidimensional links $\theta_{k+1}=A_k\theta_k+B_k$ (each from `link(fit_k,
+Compose consecutive links $\theta_{k+1}=A_k\theta_k+B_k$ (each from `link(fit_k,
 fit_{k+1})`, the target fit and group of one being the source of the next) into one link from
 the first form to the last: $A=\prod_kA_k$, $B=A_K(\cdots(A_2B_1+B_2)\cdots)+B_K$ (Kolen &
 Brennan, 2014, §6.4). Standard errors are by the delta method over every form's item parameters:
@@ -1472,16 +1487,21 @@ a middle form enters two links, and its covariance matrix makes the links correl
 2013; as `equateIRT::chainec()`). The result is a `LinkResult` usable with `irt_equate()` and
 `transform_theta()`; its `criterion` is NaN, `converged` is true only if every link converged
 and `items` are the first form's items on the last form's scale. Validated against equateIRT
-`chainec()`.
+`chainec()`. Links of confirmatory multidimensional models (all with the same number of factors)
+compose as $\mathbf A=\mathbf A_K\cdots\mathbf A_1$, $\boldsymbol\beta=\mathbf A_K(\cdots(\mathbf
+A_2\boldsymbol\beta_1+\boldsymbol\beta_2)\cdots)+\boldsymbol\beta_K$; the chain keeps the links'
+`transformation` when they share it and is `"oblique"` otherwise. Their standard errors are
+checked against numerical derivatives of the whole computation (no R implementation to compare
+with).
 
-**Raises**: `SpecificationError` (fewer than two links, a link that is not a unidimensional
-result of `link()`, or links that do not connect).
+**Raises**: `SpecificationError` (fewer than two links, a link that is not a result of `link()`,
+links with different numbers of factors, or links that do not connect).
 
 ### `link_multiple`
 
 ```text
-link_multiple(results, *, base=0, method="haebara", items=None, groups=None, nodes=None,
-              weights=None, tol=1e-10, max_iter=200) -> MultipleLinkResult
+link_multiple(results, *, base=0, method="haebara", transformation="diagonal", items=None,
+              groups=None, nodes=None, weights=None, tol=1e-10, max_iter=200) -> MultipleLinkResult
 ```
 
 Link several separately calibrated forms onto the scale of a base form at once: the constants
@@ -1498,11 +1518,12 @@ cycles included.
 
 | Argument | Type | Description |
 |---|---|---|
-| `results` | list or dict of `FitResult` | The forms' unidimensional fits; a list names them `form1`, `form2`, …, a dict by its keys |
+| `results` | list or dict of `FitResult` | The forms' fits, all with the same number of factors; a list names them `form1`, `form2`, …, a dict by its keys |
 | `base` | int / str | Base form ($A=1$, $B=0$): its position or name (default 0) |
+| `transformation` | `"diagonal"` / `"orthogonal"` / `"oblique"` | Family of $\mathbf A_t$ for $D>1$ factors, as in `link()`; no effect for one factor |
 | `items` | list of str | Common items to use (each in at least two forms); default every item in at least two forms |
 | `groups` | list of str / None | Group of each form in a multiple-group fit |
-| `nodes`, `weights` | array-like | Quadrature on each form's own scale for the criterion methods (the same for every form; uniform weights by default). Default: each form's fitted latent distribution |
+| `nodes`, `weights` | array-like | Quadrature on each form's own scale for the criterion methods (the same for every form, shape `(Q, D)` for $D>1$ factors; uniform weights by default). Default: each form's fitted latent distribution |
 | `tol`, `max_iter` | float, int | Newton tolerance on $\|\nabla F\|_\infty$ and iteration limit |
 
 Common items must be dichotomous (2PL, Rasch, 3PL or 4PL; asymptotes are kept per form); the other
@@ -1510,8 +1531,18 @@ items may be of any built-in model. Standard errors are by the delta method over
 parameters of every form (Ogasawara, 2001), combined with each fit's `vcov`. Validated against
 `equateMultiple::multiec()`.
 
-**Raises**: `PrecisionError`, `SpecificationError` (fewer than two forms, a multidimensional
-model, an unknown base, method or group, a common item that is not dichotomous or has different
+**Multidimensional forms.** Confirmatory models with $D>1$ factors (matched by position) are linked
+by $\boldsymbol\theta_{\text{base}}=\mathbf A_t\boldsymbol\theta_t+\boldsymbol\beta_t$ with
+`"haebara"` or `"stocking_lord"`. The synthetic slopes average $\mathbf A_t^{-\top}\mathbf a_{jt}$,
+and the synthetic location averages, on the base scale, the point of each item's hyperplane
+$\mathbf a_{jt}^\top\boldsymbol\theta+d_{jt}=0$ closest to the origin; for one factor this is the
+method above. There is no reference implementation to compare with: the method is checked by its
+reduction to one factor (equateMultiple's results), exact recovery of known transformations,
+invariance to the choice of base form and numerical derivatives of its standard errors.
+
+**Raises**: `PrecisionError`, `SpecificationError` (fewer than two forms, forms with different
+numbers of factors, a bifactor or two-tier model, a moment method for $D>1$ factors, an unknown
+base, method, transformation or group, a common item that is not dichotomous or has different
 item models in two forms, forms not connected through common items).
 
 **Warns**: `ConvergenceWarning` if a criterion method does not converge.
@@ -1525,8 +1556,9 @@ Returned by `link_multiple()`. Immutable.
 | `forms`, `base` | tuple[str, ...], str | Form names and the base form |
 | `method` | str | Method used |
 | `links` | dict[str, `LinkResult`] | For every other form, its link onto the base form's scale, usable with `irt_equate()`, `inverse()` and `link_chain()`; its standard errors cover every form's parameters |
-| `constants` | DataFrame | `form`, `A`, `A_se`, `B`, `B_se` (the base form: 1, 0 and SEs 0) |
-| `vcov` | ndarray / None | Covariance of the non-base forms' $A$ followed by their $B$; `None` without standard errors |
+| `constants` | DataFrame | `form`, `A`, `A_se`, `B`, `B_se` (the base form: 1, 0 and SEs 0); for $D>1$ factors `form`, `constant` (`A[i,j]`, `B[i]`), `estimate`, `se` |
+| `vcov` | ndarray / None | Covariance of the non-base forms' $A$ followed by their $B$ (for $D>1$ factors, of each non-base form's `(A.ravel(), B)` in turn); `None` without standard errors |
+| `transformation` | str | Family of $\mathbf A_t$ (`"diagonal"` for one factor) |
 | `criterion`, `converged`, `n_iter`, `grad_norm` | | As in `LinkResult` (NaN, `True`, 0, NaN for the moment methods) |
 | `common_items` | tuple[str, ...] | Items used for linking |
 | `between(source, target)` | `LinkResult` | The link from one form onto another's scale, composed from `links` with the correlation between them kept |
@@ -1618,7 +1650,7 @@ the one before it, and so on (mirt's `mirt(data, D)`); `anchors` names other ite
 `TwoPL`, `GRM` or `GPCM`. Starting values come from polychoric correlations and an unrotated EFA.
 After the fit, each factor is reflected so that its slopes sum to a positive number. Two or three
 factors use product grids, four or five `Quadrature.qmc()`, six to nine
-`Quadrature.adaptive_qmc()` (per-pattern quasi-Monte Carlo points; EAP scoring only).
+`Quadrature.adaptive_qmc()` (per-pattern quasi-Monte Carlo points).
 
 #### `FitResult.loadings`
 
@@ -2604,8 +2636,8 @@ Nesting cannot be checked and is the caller's responsibility; no boundary correc
 ### `simulate_responses`
 
 ```text
-simulate_responses(source, *, n_obs=None, key, parameters=None, theta=None, group=None)
-    -> SimulatedData
+simulate_responses(source, *, n_obs=None, key, parameters=None, theta=None, group=None,
+                   covariates=None) -> SimulatedData
 ```
 
 Simulated item responses from a fitted model or from a `Model` with given item parameters
@@ -2625,7 +2657,8 @@ distribution, as fitted). Every item model and every model structure (unidimensi
 | `key` | `jax.Array` | JAX PRNG key (`jax.random.key(0)`); the same key gives the same data |
 | `parameters` | DataFrame, optional | With a `Model` (required): an item bank as for `Model.fix_from()` in the slope–intercept parameterization, with every item parameter |
 | `theta` | array, optional | Latent traits to use instead of draws: `(N,)` for one factor, `(N, D)` otherwise |
-| `group` | array, optional | With `theta` for a multiple-group model: the group label of each row |
+| `group` | array, optional | With `theta` (or `covariates`) for a multiple-group model: the group label of each row |
+| `covariates` | DataFrame / array, optional | For a latent-regression fit (required then, unless `theta` is given): one respondent per row, $\boldsymbol\theta_i\sim N(\boldsymbol\mu_g+B_g^\top\mathbf x_i,\Sigma_g)$; omit `n_obs` |
 
 From a `Model`, the latent distribution is the specification's: a `Normal`'s `mean` and `var`
 (factor correlations 0) or a `NormalMixture`'s `means`, `variances` and `weights`.
@@ -2863,8 +2896,8 @@ complete-data log-likelihood. Stages I and II take $\boldsymbol\eta+\gamma_0\ope
 \mathbf H^{-1}\mathbf s,\pm1)$; stage III starts from the mean of the stage-II iterates and uses
 the Robbins–Monro update $\boldsymbol\Gamma_k=\boldsymbol\Gamma_{k-1}+\gamma_k(\mathbf H_k-
 \boldsymbol\Gamma_{k-1})$, $\boldsymbol\eta_k=\boldsymbol\eta_{k-1}+\gamma_k\boldsymbol\Gamma_k^{-1}
-\mathbf s_k$ with $\gamma_k=(g_1/k)^{g_2}$. The defaults are mirt's. For single-group
-multidimensional models with a normal latent distribution (exploratory or confirmatory, latent
+\mathbf s_k$ with $\gamma_k=(g_1/k)^{g_2}$. The defaults are mirt's. For
+multidimensional models (one or more groups) with normal latent distributions (exploratory or confirmatory, latent
 correlations free or fixed) and 2PL, GRM and GPCM items; other models raise `SpecificationError`.
 The result's `loglik` is the marginal log-likelihood at the estimates on its quadrature (by default
 the product grid for up to 3 factors, `Quadrature.qmc()` for 4–5 and `Quadrature.adaptive_qmc()`

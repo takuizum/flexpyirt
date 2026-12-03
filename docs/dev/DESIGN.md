@@ -4482,14 +4482,62 @@ two groups.
    target factor (for a bifactor model, the general factor) and absorb the local dependence the
    nuisance factors cause, so a unidimensional model with them scores $\theta_f$ without the
    multidimensional model (short forms, linking, CAT banks; Stucky, Thissen & Edelen, 2013).
-   **Item models: 2PL and GRM only, for every method (decision).** The projection approximates
-   the marginal trace of a logistic kernel by the same kernel; Ip (2010), Stucky et al. (2013)
-   and Chalmers et al. (2026) derive and demonstrate it for M2PL to 2PL and MGRM to GRM only.
-   Whether a 3PL / 4PL (with asymptotes) or a GPCM / nominal / user-defined item has a valid
-   projection is not established, even though the MML objective could be maximized for any item
-   model (the paper and mirt's `pirt()` call MML-PIRT general). Those items raise
-   `SpecificationError`; extending to them is a separate decision (#173), to be made with a
-   justification and a mirt check.
+   **Item models (decision, #173).** Which item models can be projected, and by which method,
+   follows from what each method computes.
+   - *Closed forms: 2PL, GRM, 3PL and 4PL.* The closed forms (item 4) approximate a marginal
+     logistic curve $\bar\sigma_j(\theta_f)=\int\sigma(\mathbf a^\top\boldsymbol\theta+d)\,
+     g(\boldsymbol\theta_{-f}\mid\theta_f)\,d\boldsymbol\theta_{-f}$ by a logistic curve. Ip
+     (2010), Stucky et al. (2013) and Chalmers et al. (2026) derive and demonstrate this for
+     M2PL to 2PL and MGRM to GRM (each cumulative curve $P(y\ge k)$ of the GRM is one such
+     curve). It applies to any item whose response function is affine in such curves with
+     coefficients that do not depend on $\boldsymbol\theta$, and the 3PL / 4PL is one.
+   - *3PL / 4PL: the asymptotes are carried over exactly.* $P_j(1\mid\boldsymbol\theta)=g+(u-g)
+     \sigma(\mathbf a^\top\boldsymbol\theta+d)$ is affine in the logistic, so the integral passes
+     through it: $\bar P_j(1\mid\theta_f)=g+(u-g)\,\bar\sigma_j(\theta_f)$ exactly. When
+     $\mathbf a^\top\boldsymbol\Phi_{\cdot f}>0$ the conditional mean of the linear predictor goes
+     to $\mp\infty$ with $\theta_f$ while its variance $v$ stays fixed (item 4), so
+     $\bar\sigma_j\to0$ and $\bar\sigma_j\to1$ at the two ends and the asymptotes of the marginal
+     trace are $g$ and $u$ themselves. The lower and upper asymptotes keep their meaning (the
+     probability of a correct response at the low and high ends of the target factor) and are not
+     approximated; only the 2PL part is. Projecting a 3PL / 4PL item is projecting its 2PL part:
+     $a^*$ and $d^*$ as in item 4, $g^*=g$, $u^*=u$. The cited papers do not treat asymptotes, but
+     this needs no approximation beyond theirs: the identity above and the projection of
+     $\bar\sigma_j$. mirt's `Ip2010()` / `FA.projection()` transform the same columns (`a1` and
+     the columns named `d*`) and drop `g` and `u`.
+   - *MML keeps $g$ and $u$ at the parent's values.* mirt's `pirt()` refits the 3PL with its
+     default table, so $g$ is re-estimated. Here $g$ and $u$ are fixed rows of the projected
+     table, at the parent's estimates, for every method, and MML estimates $a^*$ and $d^*$ only.
+     Reasons: (i) the asymptotes of the marginal trace are known exactly (above), and a free $g$
+     absorbs the approximation error of the logistic part instead. For $\theta_f\to-\infty$,
+     $\bar\sigma_j(\theta_f)\approx\exp\big((\mathbf a^\top\boldsymbol\Phi_{\cdot f})\theta_f+d+v/2
+     \big)$ decays at the rate $\mathbf a^\top\boldsymbol\Phi_{\cdot f}$, faster than the
+     approximating logistic with $a^*<\mathbf a^\top\boldsymbol\Phi_{\cdot f}$, so the free fit
+     moves $g$ away from the asymptote to absorb the difference (in a mirt check on a simulated bifactor 3PL
+     the free $g$ differed from the parent's by up to 0.012). (ii) Without a prior (projection
+     drops priors) $g$ is weakly identified, and not at all for an item with
+     $\mathbf a^\top\boldsymbol\Phi_{\cdot f}\approx0$, whose marginal trace is flat. (iii) The
+     closed forms and MML then report the same asymptotes, and a projected item bank keeps the
+     parent's. Their standard errors are not reported (fixed rows); they are the parent's.
+     mirt reproduces this with `pirt(m, pars = sv)`, where `sv` (from `pars = "values"`) has
+     `g` / `u` at the parent's estimates with `est = FALSE`.
+   - *GPCM, nominal and user-defined items: MML only.* Up to a constant, the MML-PIRT objective
+     is $-\sum_q\bar n_j(\theta_q)\,\mathrm{KL}\big(\bar p_j(\cdot\mid\theta_q)\,\big\|\,
+     P_j(\cdot\mid\theta_q;\xi^*_j)\big)$ with $\bar p_j=\bar r_j/\bar n_j$ the parent's
+     marginal trace at node $q$: the projected item is the member of its own family closest to the
+     marginal trace, weighted by where the examinees are. This is defined for any item model the
+     M-step fits, which is why Chalmers et al. (2026) call MML-PIRT general and mirt's `pirt()`
+     refits any `itemtype` (also `customItem`s); only how close the approximation is depends on the family, as it already
+     does for the 2PL. The closed
+     forms do not apply: the adjacent-category logits $\log P_k/P_{k-1}$ of the GPCM and the
+     nominal model are logistic only given $y\in\{k-1,k\}$, an event whose probability depends on
+     $\boldsymbol\theta$, so integrating out $\boldsymbol\theta_{-f}$ does not act on each logit
+     separately as it does on the GRM's cumulative curves (mirt's `"LKA"` / `"FA"` rescale every
+     column named `d*` anyway; that is not followed here). A user-defined kernel has no known form.
+     These items raise `SpecificationError` for the closed forms.
+   - *Rasch and PCM: rejected for every method.* Their slope is fixed at 1, while the projected
+     slope $a^*$ is smaller than $\mathbf a^\top\boldsymbol\Phi_{\cdot f}$ (item 4): keeping it at
+     1 is not a projection, and freeing it changes the item model (a 2PL / GPCM, which can be
+     fitted as such).
 2. **API.** `project(result, data, *, method="MML", factor=None, item_names=None, se="oakes") ->
    FitResult` in `flexpyirt.projection`, re-exported from `flexpyirt`. `method` is `"MML"`
    (Chalmers, Falk & Reise, 2026; mirt `pirt(estimator = "MML")`), `"logistic_kernel"` (Ip, 2010;
@@ -4504,12 +4552,23 @@ two groups.
    models (target: a primary factor; a specific factor is rejected because the block grids of
    §17.1 hold it only for its own items) and confirmatory models on product grids
    (`with_factors()`, any factor). The target factor's mean must be 0 and its variance 1 (they are
-   the projected metric). Rejected with `SpecificationError`: unidimensional, multiple-group,
-   EH / Davidian / mixture and weighted fits (the weights are not stored in the `FitResult`),
-   and item models other than 2PL and GRM (item 1).
+   the projected metric). **Weighted parents** (`fit(..., weights=)`, #173): `project(...,
+   weights=)` takes the same weights. They are required for a weighted parent and rejected for
+   an unweighted one; only their sum is stored in the `FitResult`, and it must match to
+   $10^{-10}$ relative. Both compiled problems carry the weights, so the parent's E-step, and with
+   it the marginal table $\bar r$, is weighted, MML maximizes the weighted $Q^*$, and `loglik` is
+   weighted (`_sum_weights` is set on the result). The closed forms take the weighted estimates
+   and covariance as they are. The MML SEs invert the information of the weighted objective
+   (item 3), which, as for `fit(..., weights=)` (§17.4), is a variance estimate for frequency
+   weights only, so `se=` warns with `FlexpyirtWarning`; a design-based sandwich of the
+   projection is not provided. This is what mirt does: `pirt()` takes the E-table of the weighted
+   parent, and `pirt(m, survey.weights = w)` passes the weights on to its `mirt()` call (V61f).
+   Rejected with `SpecificationError`: unidimensional, multiple-group and EH / Davidian /
+   mixture fits, items with a fixed slope (Rasch, PCM), and for the closed forms items other
+   than 2PL, 3PL, 4PL and GRM (item 1).
    **Projected table.** Same items and item models, `Normal()` fixed at $N(0,1)$. Every
-   parameter has the status of the projected model's default table, whether or not the parent
-   fixed it: a parent whose parameters are all fixed (an item bank's bifactor
+   parameter but the 3PL / 4PL asymptotes (fixed at the parent's estimates, item 1) has the
+   status of the projected model's default table, whether or not the parent fixed it: a parent whose parameters are all fixed (an item bank's bifactor
    calibration loaded with `fit(..., table=)`) is projected too, and an item without a loading
    on the target factor still gets a free slope (it relates to the target through a
    correlation). Parameters are not shared across items and priors are dropped. `loglik` is the
@@ -4572,8 +4631,8 @@ two groups.
    $J\,\widehat{\mathrm{Cov}}(\hat\eta)\,J^\top$ with $J=\partial\xi^*/\partial\eta$ by
    `jax.jacfwd` through the closed form (the latent correlations included); `None` when the parent
    has no covariance (mirt `FA.projection_SE`).
-5. **Not included (yet).** Item models other than 2PL and GRM (item 1), projected item models of
-   another family (mirt `itemtype`), projection
+5. **Not included (yet).** Rasch and PCM items, the closed forms for GPCM, nominal and
+   user-defined items (item 1), projected item models of another family (mirt `itemtype`), projection
    onto several factors (mirt `model` > 1 with `project` of length > 1), multiple groups
    (mirt `invariance`), and the `shortform` option (fit `project()` and keep a subset of the
    items' rows instead).
@@ -4585,8 +4644,13 @@ two groups.
    against product grid), the marginal table sums to the observed category counts, the closed
    forms are exact for a normal-ogive kernel with correlated factors (numerical integration),
    Ip's worked example ($a=2.63$, $a_s=3.07$, $d=-1.49$ gives $a^*=1.274$, $d^*=-0.721$), the
-   two-tier path onto each primary factor, and the errors (3PL and GPCM items are rejected by
-   every method).
+   two-tier path onto each primary factor, and the errors. **Other item models (V61c-e).** A
+   bifactor 3PL (MML with `g` fixed through `pirt(pars = )`, `"LKA"`, `"FA"`), a bifactor GPCM and
+   a bifactor nominal model (MML), at mirt's parent estimates and end to end, with the V61
+   tolerances. Unit tests: a 3PL / 4PL parent with $g=0$, $u=1$ projects to the 2PL projection
+   of the same values (every method), the asymptotes are fixed rows equal to the parent's, a
+   user-defined 2PL projects like the built-in one, and the closed forms reject GPCM and
+   user-defined items, every method rejects Rasch.
 
 ## 33. Progress output (`progress=True`)
 
@@ -4633,17 +4697,15 @@ two groups.
    row `beta_<name>` (item `__latent__`, model `Normal`, free, start 0). Covariates are used as
    given: no centering, and no formula expansion (dummy and product columns are given
    explicitly).
-2. **Scope.** Unidimensional, `Normal` latent distribution, one or more groups (multiple groups
-   since stage 2, item 11; `Model._check_latent_regression`). Not yet: factors, EH / Davidian /
-   mixtures, `se="sandwich"` /
-   `"crossprod"`, and every statistic that needs one population distribution or recompiles the
-   data without covariates (item and person fit, M2, local dependence, JSI, DIF, information and
-   reliability, summed-score tables and `EAPsum`, IRT equating, simulation, projection). Those
-   raise `SpecificationError`: the `FitResult` methods through
-   `_require_no_latent_regression()`, `irt_equate()` / `score_distribution()` /
-   `scale_table()` through their `_require_fit()`, and the rest through `compile_problem()`,
-   which refuses a latent-regression model without covariates. `link()` works: it uses the item
-   parameters only.
+2. **Scope.** `Normal` latent distribution, one or more groups (multiple groups since stage 2,
+   item 11), one factor or 2–3 confirmatory factors on a product grid (stage 3, item 12;
+   `Model._check_latent_regression`). Not supported: bifactor / two-tier / exploratory models,
+   QMC grids, EH / Davidian / mixtures. The statistics after a fit are defined with the persons'
+   priors in item 14; those that need one population distribution of $\theta$
+   (`reliability()`, `summed_score_table()`, observed-score equating, `score_distribution()`,
+   `scale_table()`), `project()` and `dif()` raise `SpecificationError` (item 14 says why).
+   `compile_problem()` still refuses a latent-regression model without covariates; item-only
+   computations compile `item_side()` (item 14).
 3. **Compile.** `fit(..., covariates=)` and `FitResult.score(..., covariates=)` take a DataFrame
    (or mapping) with the declared columns, or an `(N, C)` array in their order
    (`coerce_covariates`: numeric, finite, one row per response row; rows with weight 0 are
@@ -4737,9 +4799,129 @@ two groups.
     analytic gradient, nlminb, then Newton steps), which itself equals mirt's log-likelihood
     within $2\times10^{-12}$ at mirt's estimates and at perturbed values of the dummy model. SEs
     are checked against a central-difference Hessian as in V62 (item 9).
-12. **Next.** Factors ($\boldsymbol\theta_i\sim N(\boldsymbol\mu_g+B^\top\mathbf x_i,\Sigma_g)$),
-    the sandwich SE with sampling weights and clusters for survey data, and the downstream
-    statistics that still raise (item 2).
+12. **Factors (stage 3).** With 2 or 3 confirmatory factors,
+    $\boldsymbol\theta_i\sim N(\boldsymbol\mu_g+B_g^\top\mathbf x_i,\ \Sigma_g)$ with
+    $B_g\in\mathbb R^{C\times D}$. The `mean_m` rows are the intercepts, `var_m` and `cor_ij` the
+    residual covariance $\Sigma_g$ (their defaults unchanged: means 0, variances 1, correlations
+    free with `correlated=True`), and each covariate adds one row `beta_<name>_<m>` per factor
+    (free, start 0), factor by factor, so the group's latent vector is
+    `(mean_1..D, var_1..D, cor_ij..., beta_<c>_1..., beta_<c>_D...)` and its last $DC$ entries
+    reshaped to $(D, C)$ are $B^\top$. The names keep the factor index last, like `mean_m`.
+    Leaving a covariate out of one factor's regression (mirt's `formula = list(F1 = ~ x1, F2 =
+    ~ x1 + x2)`) is a table edit: fix `beta_<name>_<m>` at 0. Sharing across groups is per row
+    (item 11). **Core.** `latent_means` returns the `(P, D)` prior means
+    $\boldsymbol\mu_{g(p)}+B_{g(p)}^\top\mathbf x_p$, and `_regression_log_weights` evaluates the
+    grid-normalized $\log\phi_D(\boldsymbol\theta_q;\cdot,\Sigma_{g(p)})$ per pattern with
+    `mvn_log_weights` (its positive-definiteness guard included). **M-step (decision).** The
+    masked Newton of item 5 over all free latent slots, not the closed form
+    $\hat B=(X^\top W X)^{-1}X^\top W\bar{\boldsymbol\theta}$,
+    $\hat\Sigma=\frac1N\sum_i(\operatorname{E}[\boldsymbol\theta_i\boldsymbol\theta_i^\top]
+    -\ldots)$: the closed form maximizes the continuous-normal version of the latent part of $Q$, not
+    the grid-normalized one the log-likelihood uses, so it would converge to a slightly different
+    point (by the grid's discretization error) and could not keep fixed variances or bounds on
+    correlations. The Newton objective is exact, keeps EM monotone, and handles shared and fixed
+    coefficients. **Identification.** `check_regression_identified` checks the rank factor by
+    factor (the free `mean_m` and `beta_<name>_<m>` columns). The residual covariance is
+    identified by the item side exactly as without covariates. **Scoring.** EAP and PV use the
+    per-pattern weights; MAP uses $N(\boldsymbol\mu+B^\top\mathbf x_p,\Sigma)$ as the continuous
+    prior (`_map_scores_multidim`). **Not supported:** `Quadrature.qmc()` (its nodes are moved to a
+    fitted proposal, which a per-person prior does not have; `fit()` raises) and
+    `adaptive_qmc()`, bifactor / two-tier (dimension reduction assumes one prior per group) and
+    exploratory models. **JSON.** No change: the coefficient rows are in the saved table and the
+    model key `latent_regression` already holds the names. **Validation (V85).** mirt
+    `mirt(..., covdata =, formula = list(F1 = ~ x1 + x2, F2 = ~ x1 + x2))` on a 2-factor 2PL
+    with a free factor correlation; estimates, log-likelihood, EAP / MAP, and the SEs against a
+    central-difference Hessian of the log-likelihood (which matches mirt's at perturbed points),
+    as in V62.
+13. **Cross-product and sandwich SEs (stage 3).** `se="crossprod"` and `se="sandwich"` (with
+    `weights=` and `cluster=` too) take the same formulas as without covariates (§17.5, §17.6):
+    $B=\sum_p c_ps_ps_p^\top$, $H^{-1}MH^{-1}$ with $M=\sum_i w_i^2s_is_i^\top$ or
+    $\frac{G}{G-1}\sum_cu_cu_c^\top$. Only the scores change: $s_p=\nabla_\eta\log\sum_q
+    w_{pq}(\eta)\prod_jP_j(y_{pj}\mid\boldsymbol\theta_q)$ with the person's own prior. In the
+    chunked score pass (`_robust_se._fold_pattern_scores`) the linearized latent table is the
+    `(G, L)` matrix of the groups' latent vectors instead of the `(G, Q)` log weights, and each
+    pattern computes $\log w_{pq}$ from its group's row and its covariates
+    (`pattern_regression_log_weights`, shared with the E-step) inside the differentiated function,
+    so the per-pattern cotangent stays `(G, L)` rather than `(P, Q)`. The bread is the
+    total-derivative Oakes information (item 6), so `information_oakes_and_cross_product` takes
+    the separate passes. With weights or clusters the meat maps the rows onto the compiled
+    patterns (`_sandwich_meat_by_pattern`, keyed by (group, covariates, responses)) instead of
+    compiling the rows again, which would drop the covariates. **Validation (V86).** mirt's SEs
+    are not usable (item 9) and it has no weights or clusters with `covdata`, so the reference is an
+    R implementation of the discretized marginal log-likelihood of item 4: estimates from nlminb and
+    Newton steps, per-person scores from `numDeriv::jacobian`, the Hessian from
+    `numDeriv::hessian`, and the crossprod, sandwich and cluster sandwich assembled from them, for
+    two groups with shared coefficients (unweighted, and with weights and 40 clusters) and for two
+    correlated factors.
+14. **Statistics after the fit (stage 3).** A fitted latent regression has one prior
+    $g_i(\boldsymbol\theta)=\phi(\boldsymbol\theta;\boldsymbol\mu_g+B_g^\top\mathbf x_i,\Sigma_g)$
+    per person, not one population distribution. Each statistic is defined from these priors
+    (decisions):
+    - **Item-only quantities** (item and test information, `information_matrix()`,
+      `expected_score()`, IRT true-score equating, `link()`) depend on the item parameters only,
+      so they are unchanged. They compile `item_side(model, table)`: the model without its
+      regression and the table without the `beta_*` rows (`free_id` kept, so the fit's `eta`
+      indexes it). Its latent part is the residual distribution, never used by these functions;
+      every function that integrates over $\theta$ refuses latent-regression fits or uses the
+      persons' priors.
+    - **Statistics at a point estimate** (`person_fit()`, infit / outfit of `item_fit()`) take
+      `covariates=` and score each person with their own prior (EAP / MAP; ML and WLE ignore it,
+      but the covariates are still needed so that patterns merge only with equal covariates).
+    - **Statistics with model-implied tables** (S-X2, LD $X^2$ / $G^2$, M2): their expectations are
+      sums over the persons, $\sum_i\int f(\boldsymbol\theta)g_i(\boldsymbol\theta)\,d\boldsymbol\theta$,
+      which is $N_g\int f\,\bar g_g$ with the mixture of the group's priors over the persons in
+      `data`, $\bar w_{gq}=\sum_{p\in g}c_pw_{pq}/\sum_{p\in g}c_p$
+      (`_core.population_log_weights`; for any $f$ linear in the prior this is exact, not an
+      approximation). So S-X2 (Orlando & Thissen, 2000) uses $\bar w$ for
+      $E(\text{cell})=n_s\,P(y_j=k,S=s)/P(S=s)$ and LD (Chen & Thissen, 1997) for the pair tables.
+      The S-X2 degrees of freedom do not subtract the coefficients, as in mirt (mirt keeps them in a
+      separate `lrPars` object outside the group parameters it counts). With missing responses the
+      LD expectation uses the whole sample's mixture, which is exact under MCAR independent of
+      the covariates (the assumption the MCAR rescaling already makes).
+    - **M2** (Maydeu-Olivares & Joe, 2005): $\bar\pi=N^{-1}\sum_i\pi_i$ is computed with $\bar w$,
+      and $\Delta=\partial\bar\pi/\partial\eta$ by autodiff through $\bar w(\eta)$, so it has
+      columns for the coefficients and $q$ counts them. The persons are independent but not
+      identically distributed, so the covariance of $\sqrt N(\hat p-\bar\pi)$ given the
+      covariates is $\Gamma=N^{-1}\sum_i\Xi_{2,i}=\Xi_2(\bar w)-N^{-1}\sum_i(\pi_i-\bar\pi)
+      (\pi_i-\bar\pi)^\top$ (`_m2._between_person_covariance`), not $\Xi_2(\bar w)$, which would
+      treat the covariates as random and make M2 conservative. $M_2$ stays asymptotically
+      $\chi^2_{s-q}$ because the projection removes $\Delta$ for any $\sqrt N$-consistent
+      estimator. With missing responses the expected margin of the respondents to an item depends on
+      who they are, which the MCAR rescaling of $\Gamma$ (§16.23) does not cover, so `m2()` raises
+      for a latent-regression fit with missing responses.
+    - **JSI** (Edwards, Houts & Cai, 2018): the refit without item $j$ keeps the regression; `jsi()`
+      takes `covariates=` and compiles the data with them. Single group as before.
+    - **EAPsum**: there is no summed-score table (it would differ per person), so
+      `score(method="EAPsum", covariates=)` returns each person's posterior given their summed score
+      and their prior, $\hat\theta_i=\sum_q\theta_qL(s_i\mid\theta_q)w_{iq}/\sum_qL(s_i\mid\theta_q)
+      w_{iq}$ (`summed_score_eap_by_pattern`). mirt's `fscores(method = "EAPsum")` instead uses the
+      residual $N(\mu,\sigma^2)$ for everyone, ignoring the covariates (VALIDATION.md, known
+      differences).
+    - **Simulation**: `simulate_responses(fit, covariates=, group=, key=)` draws one person per row,
+      $\boldsymbol\theta_i=\boldsymbol\mu_g+B_g^\top\mathbf x_i+L_g\mathbf z_i$, with the same key
+      split as without covariates (so with $B=0$ the draws equal the plain model's). A `Model`
+      source needs `theta=`.
+    - **Kept as errors:** `reliability()` (marginal reliability integrates
+      $\sigma^2I/(\sigma^2I+1)$ over one $N(\mu,\sigma^2)$; with person priors, neither the
+      residual nor the mixture variance gives the usual meaning, and mirt's `marginal_rxx()` simply
+      uses the residual $N(0,1)$, ignoring the covariates), `summed_score_table()` (one table per
+      person), observed-score equating, `score_distribution()` and `scale_table()` (the population
+      would be the covariate sample, which these functions do not take; a fit without covariates
+      gives the usual population), `project()` (the projected item parameters integrate the
+      nuisance factors over their conditional distribution given the target, which differs per
+      person, so there is no single set of projected parameters) and `dif()` (refits multiple-group
+      models without the regression).
+    - **Validation (V87).** mirt's infit / outfit (`itemfit()`), `personfit()` and `testinfo()`
+      use each person's prior and are compared directly. Its S-X2 and EAPsum ignore the
+      covariates (they use the residual $N(0,1)$), and its `M2()` and `residuals(type = "LD")` stop
+      on latent regressions, so S-X2 (expected tables by a Lord–Wingersky recursion in R, collapsed
+      by mirt's own `collapseCells()`), EAPsum, LD $X^2$ / $G^2$ and M2 are recomputed in R from mirt's estimates with the definitions above (M2 with
+      $\Gamma=N^{-1}\sum_i(E_i[\mathbf m\mathbf m^\top]-\pi_i\pi_i^\top)$ written directly, an
+      independent form of the subtraction here, and $\Delta$ by `numDeriv`). JSI uses mirt refits
+      without the item for the slopes and `numDeriv::hessian` of an R marginal likelihood (equal to
+      mirt's) for their SEs. Simulation is checked exactly (same $\mathbf z$ as the plain model).
+15. **Next.** Bifactor / two-tier and QMC grids with covariates, and combinations with copulas,
+    item designs, adaptive QMC and MH-RM.
 
 ## 35. Standard errors of equated scores, chain, inverse and simultaneous links (#180)
 
@@ -4751,7 +4933,8 @@ two groups.
    parameters of the link's two fits through $\nabla_cF=0$ (§16.5; Ogasawara, 2001):
    $\partial c/\partial\eta=-H_{cc}^{-1}H_{c\eta}$ (`_linking.linking_jacobians`, split out of
    `linking_vcov`). `LinkResult._sensitivity` stores these derivatives as
-   `(fit, free_ids, J)` triples (unidimensional links with standard errors), and
+   `(fit, free_ids, J)` triples (links with standard errors; for $D$ factors $J$ is the
+   derivative of $\kappa=(\operatorname{vec}\mathbf A,\boldsymbol\beta)$, item 15), and
    `LinkResult._fits` the two fits.
 3. **Delta method over fits.** `linking.delta_vcov(contributions, n)` adds every derivative on
    the same `FitResult` object (identity, not equality) into one gradient $G_f$ over that fit's
@@ -4785,19 +4968,20 @@ two groups.
    differentiate the weights through the latent parameters.
 8. **Chains** (`link_chain(links)`; Kolen & Brennan, 2014, §6.4; Battauz, 2013). The links must
    connect (the target fit object and group of one are the source of the next). The composed
-   $(A,B)$ is `_compose` (a `lax.scan` of $(A,B)\leftarrow(A_kA,\,A_kB+B_k)$), its derivative
+   $(A,B)$ is `_linking.compose_constants` (a `lax.scan` of $(A,B)\leftarrow(A_kA,\,A_kB+B_k)$,
+   written for $D$ factors, item 15), its derivative
    with respect to each link's constants comes from `jax.jacobian`, and the chain's
    `_sensitivity` is each link's $J$ premultiplied by it; `delta_vcov` gives `vcov`. The
    result is a `LinkResult` with `criterion` NaN, `converged` the conjunction, `n_iter` the sum,
    `grad_norm` the maximum, `items` the first form's items on the last scale and `_n_links` for
    the summaries.
-9. **Inverse** (`LinkResult.inverse()`): $(1/A,-B/A)$ with the derivative
-   $\begin{pmatrix}-1/A^2&0\\B/A^2&-1/A\end{pmatrix}$ applied to `vcov` and to every $J$. This is
+9. **Inverse** (`LinkResult.inverse()`): $(1/A,-B/A)$ (`_linking.inverse_constants`) with the
+   derivative $\begin{pmatrix}-1/A^2&0\\B/A^2&-1/A\end{pmatrix}$ (`jax.jacobian`) applied to
+   `vcov` and to every $J$. This is
    the exact inverse, unlike `link(target, source)`, which minimizes the criterion in the other
    direction. Needed to compare with equateIRT, whose `score()` for the link `test1.test2`
    converts the scores of test2 into test1's (V63).
-10. **Not done here.** Multidimensional links (no standard errors through `irt_equate()` or
-    `link_chain()`, which are unidimensional); a separate issue.
+10. **Not done here.** Multidimensional links were left to #206; item 15 records what is done.
 11. **Validation (V63).** equateIRT's `est2pl` forms test1–test3 with their covariance matrices:
     direct Haebara and Stocking–Lord links on the 30-point Gauss–Hermite grid, the chain
     test1 → test3, and `score(se = TRUE)` for TSE and OSE. Constants and covariances agree to
@@ -4869,6 +5053,108 @@ two groups.
     numerically with a stopping rule of $10^{-5}$ (covariance off by $3.4\times10^{-4}$ of its
     largest entry); flexpyirt's mean–mean SEs equal central differences to $10^{-4}$
     (`tests/test_link_multiple.py`), as do those of every method.
+15. **Multidimensional links in chains and inverses** (#206). A confirmatory link
+    $\boldsymbol\theta^*=\mathbf A\boldsymbol\theta+\boldsymbol\beta$ (§19) is carried as
+    $\kappa=(\operatorname{vec}\mathbf A\text{ row-major},\boldsymbol\beta)$, the layout of its
+    `vcov`; for $D=1$ this is $(A,B)$, so one code path serves every $D$.
+    - **Sensitivity.** `link()` stores $\partial\hat\kappa/\partial\eta=GJ$ with
+      $J=-H_{cc}^{-1}H_{c\eta}$ over the transformation parameters $c$ (diagonal, orthogonal or
+      oblique, §19) and $G=\partial\kappa/\partial c^\top$ (`_linking.multidim_linking_jacobians`;
+      `multidim_linking_vcov` uses the same $J$), so `delta_vcov` reproduces `vcov`.
+    - **Chain.** `compose_constants`: $(\mathbf A,\boldsymbol\beta)\leftarrow(\mathbf A_k\mathbf A,\,
+      \mathbf A_k\boldsymbol\beta+\boldsymbol\beta_k)$ from $(\mathbf I,\mathbf 0)$, so
+      $\mathbf A=\mathbf A_K\cdots\mathbf A_1$. The links must have the same $D$. The chain's
+      `transformation` is the links' when they share one and `"oblique"` otherwise (a product of a
+      diagonal and a rotation is neither); the factor names are the first source's.
+    - **Inverse.** `inverse_constants`: $(\mathbf A^{-1},-\mathbf A^{-1}\boldsymbol\beta)$ (by
+      `jnp.linalg.solve`), the same family as the link ($(k\mathbf R)^{-1}=k^{-1}\mathbf R^\top$);
+      the factor names are the target's.
+    - **Validation** (no R implementation of multidimensional chains is known; VALIDATION.md
+      "Validation beyond agreement"). For $D=1$ the two closed forms and their derivatives equal the
+      unidimensional formulas to $4\times10^{-16}$ relative, and V63 and V70 (chain, inverse,
+      `between()`) run through them. For $D=2,3$ the `jax.jacobian` derivatives equal central
+      differences of the closed forms. For two-factor 2PL forms, `link()`'s `vcov` (diagonal,
+      orthogonal, oblique), a chain's and an inverse's equal the covariance from central differences
+      of the whole pipeline (fits → links → chain) to $10^{-4}$ relative; a link chained with its
+      inverse is the identity with zero covariance (`tests/test_link_multidim_chain.py`).
+    - **Rest of #206**: `link_multiple()` for $D>1$ (item 16) and multidimensional `irt_equate()` /
+      `scale_table()` (item 17, open); `irt_equate()` and `scale_table()` still refuse
+      multidimensional fits.
+16. **Simultaneous linking of multidimensional forms** (#206, stage 2;
+    `link_multiple(..., transformation="diagonal")`). Every form other than the base gets
+    $\boldsymbol\theta_{\text{base}}=\mathbf A_t\boldsymbol\theta_t+\boldsymbol\beta_t$ in one of the
+    families of §19 ($\mathbf A_{\text{base}}=\mathbf I$, $\boldsymbol\beta_{\text{base}}=\mathbf 0$);
+    the parameters are the forms' $c_t$ of `unpack_transformation`, concatenated.
+    - **Reference search.** No R implementation of simultaneous multidimensional linking was found:
+      equateMultiple and sirt's `linking.haberman()` are unidimensional, and plink's
+      multidimensional methods (Oshima, Davey & Lee; Li & Lissitz; Min) link groups pairwise and
+      chain them to the base group ("chain link all of the tests together"), which is
+      `link_chain()` of pairwise `link()`s, not one criterion over all forms.
+    - **Synthetic parameters.** Battauz's (2017) averages of $a_{jt}/A_t$ and $A_tb_{jt}+B_t$ need
+      a multidimensional analogue of the difficulty. The slopes average on the base scale,
+      $\mathbf a_j^*=\operatorname{mean}_t\mathbf A_t^{-\top}\mathbf a_{jt}$. For the location, the
+      point of the hyperplane $\mathbf a_{jt}^\top\boldsymbol\theta+d_{jt}=0$ closest to the origin
+      of form $t$'s scale, $\mathbf p_{jt}=-d_{jt}\mathbf a_{jt}/\|\mathbf a_{jt}\|^2$ (Reckase's
+      multidimensional difficulty point), is mapped to the base scale,
+      $\mathbf q_{jt}=\mathbf A_t\mathbf p_{jt}+\boldsymbol\beta_t$ (an affine map keeps the
+      point on the item's transformed hyperplane), and averaged: $\mathbf q_j^*=\operatorname{mean}_t
+      \mathbf q_{jt}$, $d_j^*=-\mathbf a_j^{*\top}\mathbf q_j^*$. Back on form $t$'s scale the
+      synthetic item has slopes $\mathbf A_t^\top\mathbf a_j^*$ and intercept
+      $d_j^*+\mathbf a_j^{*\top}\boldsymbol\beta_t$, with the form's own asymptotes. For $D=1$,
+      $p=b$ and this is exactly Battauz's $a^*$, $b^*$, so the criteria reduce to the unidimensional
+      ones. If the forms' items agree up to the transformations, every $\mathbf q_{jt}$ lies on one
+      hyperplane and the synthetic item is that item (zero criterion). Common items must be
+      dichotomous (2PL, 3PL, 4PL with $D$ slopes), as in the unidimensional case.
+    - **Criteria and solver.** The Haebara and Stocking–Lord sums of item 12 over each form's own
+      $(Q,D)$ grid (default its fitted latent distribution, or `nodes=` of shape $(Q,D)$ for every
+      form), minimized by `newton_minimize`. Start: alternating least squares
+      $\boldsymbol\alpha_j=\operatorname{mean}_t\mathbf A_t^{-\top}\mathbf a_{jt}$,
+      $\mathbf A_t^\top=\arg\min\sum_j\|\mathbf a_{jt}-\mathbf A_t^\top\boldsymbol\alpha_j\|^2$
+      (projected on the family: diagonal part, or polar factor with the mean singular value), then
+      $\boldsymbol\beta_t$ by least squares of the intercepts. The moment methods (`"mean_mean"`,
+      `"mean_geometric_mean"`) have no multidimensional counterpart here and are refused for $D>1$.
+    - **Results.** `links[t]` are multidimensional `LinkResult`s whose `_sensitivity` holds the
+      rows of $\kappa_t$ over every form's parameters, so `between()`, `inverse()` and
+      `link_chain()` (item 15) work unchanged. `vcov` is the covariance of the stacked $\kappa_t$
+      of the non-base forms (input order); `constants` has columns `form`, `constant` (`A[i,j]`,
+      `B[i]`), `estimate`, `se`.
+    - **Validation decision** (no reference implementation): (a) $D=1$ reduction: the
+      multidimensional criterion written for general $D$, evaluated on the V70 forms with $D=1$,
+      equals the unidimensional criterion and its gradient to rounding and its solution reproduces
+      V70's equateMultiple constants; (b) exact recovery: noiseless two- and three-factor forms
+      generated by known transformations (all three families, a cycle of common items) give the
+      transformations to $10^{-8}$ with zero criterion; (c) base invariance: the criterion is
+      equivariant under a change of base, so `between(s, t)` must agree for every base
+      (the unidimensional method has the same property); (d) delta-method SEs equal the
+      covariance from central differences of the whole pipeline (fits → `link_multiple()`) to
+      $10^{-4}$ relative. A simulation of bias and coverage is left out: (a)–(d) check the
+      formulas and derivatives, and the estimator's statistical properties are those of the
+      published unidimensional method it reduces to.
+17. **Multidimensional `irt_equate()` / `scale_table()` (#206, stage 3: design only, open).**
+    - **True-score equating is not defined for $D>1$**: $\tau_X(\boldsymbol\theta)=x$ is a
+      $(D-1)$-dimensional set, and $\tau_Y$ is not constant on it, so there is no single equated
+      true score. `method="true_score"` keeps refusing multidimensional fits (a composite
+      direction, e.g. Reckase's reference composite, would be a different, separately specified
+      method).
+    - **Observed-score equating is defined**: the summed-score distributions
+      $f_X(x)=\sum_qw_q\,P(X=x\mid\boldsymbol\theta_q)$ need only the Lord–Wingersky recursion at each
+      node of a $D$-dimensional grid, and `_equating.score_distribution` / `form_probs` already
+      evaluate `kernel.log_prob` on $(Q,D)$ nodes. The synthetic population is as in item 5: the new
+      population's $(Q,D)$ grid moved to the old scale by $\mathbf A\boldsymbol\theta_q+\boldsymbol
+      \beta$ (weights fixed), the old population's grid as is; the equipercentile step is
+      unchanged. The SEs go through the link's $\kappa$ derivatives (item 15) by the same
+      `jax.jacrev` of item 6.
+    - **Work.** `equating._require_fit` / `_FormSpec` / `_form_maker` with $D$ slopes and
+      `(Q, D)` population grids from `_fitted_grid`; `irt_equate(method="observed_score")` for
+      $D>1$ with a multidimensional link (shapes and factor names checked); `score_distribution()`
+      for $D>1$. `scale_table()` stays unidimensional: its $\theta(x)$ conversion has no
+      multidimensional counterpart either (EAPsum gives a $D$-vector per score).
+    - **Validation plan.** No R implementation of multidimensional IRT observed-score equating is
+      known. (a) $D=1$ reduction to V51/V63 results; (b) the summed-score distribution against
+      brute-force enumeration of all response patterns of a short form on the same grid; (c) a
+      $D=2$ form whose items load on one factor only, with independent factors, against the
+      unidimensional computation on that factor; (d) SEs against central differences of the whole
+      pipeline.
 
 ## 36. Parametric and nonparametric bootstrap (#181)
 
@@ -5098,8 +5384,8 @@ two groups.
    omitted) or by a two-level `(item, param)` index (each row names its parameter; `param` must
    then be omitted). Stored as `item_design` (rows `(item, param, values)`) and
    `design_features`; `design_params` lists the structured parameters. Checks in
-   `_check_item_design`: no row twice, known items, the parameter exists, finite, single group,
-   one factor. `FitResult.item_design` holds `feature`, `estimate`, `se`.
+   `_check_item_design`: no row twice, known items, the parameter exists, finite, no latent
+   regression. `FitResult.item_design` holds `feature`, `estimate`, `se`.
    - *Stage 2 change.* Stage 1 (v0.2.0) stored rows `(item, values)` and a field
      `design_param`; both became the `(item, param, values)` rows. Calls of
      `with_item_design(design)` and `with_item_design(design, param="a")` are unchanged.
@@ -5135,9 +5421,8 @@ two groups.
      derived rows may carry a non-NaN `se` (other fixed rows may not), their estimates must equal
      $\mathbf q^\top\hat{\boldsymbol\beta}$ ($10^{-10}$), and `vcov` must be the leading block
      of `item_design.vcov`. Schema 13 and older files read without a design.
-6. **Not supported yet.** Multiple groups, factors, a latent regression in the same model (§34),
-   the empirical histogram, SQUAREM / Anderson /
-   the `float32` warmup, weights, sandwich SEs and several starts.
+6. **Not supported yet.** A latent regression in the same model (§34),
+   the empirical histogram, Anderson acceleration and the `float32` warmup.
 7. **Validation (V67)** against TAM (`tam.mml(A = )` for a Rasch LLTM with a free variance;
    `tam.mml.2pl(A = , irtmodel = "2PL")` for designed 2PL intercepts).
    - **Agreement.** Estimates, slopes, variance and log-likelihood agree to about $10^{-8}$.
@@ -5160,6 +5445,59 @@ two groups.
    - **GRM** (no TAM counterpart): a design of indicator columns on `d1`, or on `a` and `d1`,
      reproduces `equal_across_items()` (unit test), and $\mathbf Q=\mathbf I$ on all PCM
      thresholds reproduces the unstructured PCM fit.
+9. **Multiple groups and factors (stage 3).**
+   - **Groups.** $\boldsymbol\beta$ is common to the groups: a structured $(j,p)$ has one row per
+     group, and the default table gives those rows one `free_id` (a union in `build_table`, as for
+     latent-regression coefficients, §34.11). The structured parameters are therefore equal across
+     groups and link the groups' scales like anchor items. Group-specific coefficients are not
+     offered (no TAM or mirt counterpart; a user table that frees a structured row per group is an
+     `IdentificationError`). Unstructured parameters follow the model's own equalities, and
+     `equal_across_groups()` is still needed for them.
+   - **Factors.** Nothing changes: $\mathbf Q$ acts on any item parameter (`d`, `d1`.., `a1`..),
+     and the E-step, the joint M-step on $Q(\mathbf D\boldsymbol\eta)+\log\pi$ and the Oakes /
+     Hessian information are those of the core, which already cover multidimensional, bifactor and
+     two-tier problems (the reduced E-step, §17). Latent (co)variances are part of
+     $\boldsymbol\eta_{\text{plain}}$.
+   - **Identification** (`_design_fixes_location` in `_check_identification` and its
+     multidimensional form). A shift $c$ of a factor moves each structured intercept row by
+     $-v_rc$, $v_r=m_ra_j$ ($a_j$ the item's slope on the factor, 1 when free; $m_r=k$ for the
+     $d_k$ of PCM / GPCM items, 1 otherwise). The common $\boldsymbol\beta$ absorbs it only if
+     $\mathbf v\in\operatorname{col}(\mathbf Q_r)$; otherwise the design fixes the location of
+     every group like a fixed intercept, and free latent means are allowed (for instance a design
+     without an intercept column where some items have all-zero rows). Nominal and custom items
+     answer "not fixed" (conservative). Designs on slopes never fix the scale ($s\mathbf
+     Q\boldsymbol\beta=\mathbf Q(s\boldsymbol\beta)$).
+   - **Validation (V79)** against TAM: a Rasch LLTM in two groups (`tam.mml(A = , group = )`), a
+     2PL with designed intercepts in two groups (`tam.mml.2pl(A = , group = )`) and a
+     between-item two-dimensional Rasch LLTM (`tam.mml(A = , Q = )`), every latent mean free and
+     no intercept column: TAM's covariance update is not the maximum-likelihood one when a mean
+     is fixed (VALIDATION.md V79). SEs against a central-difference Hessian, as in V67. Designs of indicator columns reproduce
+     `equal_across_items()` (with `equal_across_groups()`) to machine precision in two groups, in
+     two correlated factors and in a bifactor model (unit tests).
+10. **Weights and robust SEs (stage 4).** Weights enter the compiled counts, so the design EM
+    maximizes the weighted log-likelihood unchanged. A per-pattern score in
+    $\boldsymbol\eta$ is $\mathbf D^\top\mathbf s_p$, so every matrix of §17.5–§17.6 maps as
+    $\mathbf D^\top\mathbf M\mathbf D$ (`_design_information`): the cross-product information,
+    the Oakes bread and the (weighted, cluster-robust) middle matrix of `se="sandwich"`.
+    Validation (V80) against TAM `pweights` (a Rasch LLTM and a 2PL with designed intercepts;
+    TAM rescales the weights to sum to $N$, which scales its log-likelihood by $N/\sum w$). The
+    sandwich, cross-product and cluster SEs of indicator designs equal those of
+    `equal_across_items()` to machine precision (unit tests).
+11. **Several starts and SQUAREM (stage 5).**
+    - **SQUAREM** (`design_squarem`): scheme S3 of Varadhan & Roland (2008) on the design EM map
+      in $\boldsymbol\eta$, with the safeguard of §4.6 (backtrack $\alpha\leftarrow(\alpha-1)/2$
+      at most 10 times while the candidate leaves the open bounds or its log posterior is below
+      that of $\boldsymbol\eta_1$; one stabilizing EM step after an accepted candidate, else
+      $\boldsymbol\eta_2$). Monotone; `history` records the EM evaluations (2 or 3) and the
+      safeguard per iteration.
+    - **Several starts.** The starts of the usual problem (`_batch.perturbed_starts`, start 1 the
+      default) are mapped to $\boldsymbol\eta$ (plain coordinates; $\boldsymbol\beta$ by least
+      squares), run together with `vmap` (plain EM or SQUAREM) and the best is chosen by the rule
+      of `fit()` (converged first, ties to the earliest start); `FitResult.starts` as usual.
+    - **Checks** (unit tests, no external reference: plain EM is validated in V67–V80). SQUAREM
+      reaches the plain-EM optimum (log-likelihood $10^{-8}$, coefficients $10^{-6}$) in fewer
+      iterations, monotonically; with several starts start 1 reproduces the single-start fit.
+    - Anderson acceleration and the `float32` warmup stay unsupported.
 
 ## 40. Copula IRT: residual-dependence copulas and factor copulas
 
@@ -5236,9 +5574,38 @@ res.copulas  # DataFrame: testlet, copula, delta, delta_se, kendall_tau, kendall
 - With multiple groups every group has its own `delta_<testlet>` row. To make them equal across
   groups, give the rows the same `free_id` in the parameter table (`equal_across_groups()` handles
   item rows only).
-- Not supported (`SpecificationError`; lifted stage by stage): `with_factors` / `with_bifactor` /
-  `with_two_tier`, latent distributions other than `Normal`, latent regression, item designs,
-  `equal_across_items` that includes a testlet item, a `free_id` shared between testlets.
+- **Latent distributions.** Every latent distribution is supported (`Normal`,
+  `EmpiricalHistogram`, `DavidianCurve`, `NormalMixture`). The copula changes the item part
+  $\ell_{pq}$ of the log joint only; the latent M-step sees the testlets through
+  $\bar n_{gq}$ alone and is unchanged. Every latent distribution has the `delta_<testlet>` rows;
+  with `EmpiricalHistogram` they are the only `__latent__` rows of the table (the histogram
+  weights are not table rows).
+- **Shared parameters.** `equal_across_items()` may include testlet items, and a `free_id` may be
+  shared between the items of different testlets, between a testlet item and an item outside the
+  testlets, and between the `delta` rows of different testlets (one common dependence
+  parameter). A `delta` row can share a `free_id` with other `delta` rows only: sharing with a
+  parameter of the latent distribution is a `SpecificationError` (as is sharing with an item
+  row, which the table already rejects for every `__latent__` row). §40.5 gives the M-step.
+- **Multidimensional models.** The copula is conditional on the whole vector
+  $\boldsymbol\theta$: $F_j(k\mid\boldsymbol\theta)$ is the cumulative probability of the
+  item's multidimensional response function, and §40.1 holds with $\theta$ replaced by
+  $\boldsymbol\theta$.
+  - `with_factors()`: no restriction. A testlet may hold items of different factors.
+  - `with_bifactor()` / `with_two_tier()`: **a testlet must lie within one specific factor.**
+    The dimension reduction (§17.1, §17.2) needs the likelihood given the primary factors to be
+    a product over the specific factors,
+    $L_p(\boldsymbol\theta_g)=\prod_s\sum_tw^{(s)}_t\prod_{j\in s}P_j(y_{pj}\mid\boldsymbol\theta_g,\theta_t)$.
+    A testlet whose items load on the specific factors $s$ and $s'$ has a joint probability
+    $P_c(\mathbf y\mid\boldsymbol\theta_g,\theta_s,\theta_{s'})$ that does not factor, so the
+    reduction would be wrong. Such a testlet is a `SpecificationError` (the same model can be
+    fitted without the reduction by `with_factors()`, up to three factors). Allowed: the items
+    of a testlet load on at most one specific factor between them. Items without a specific
+    factor may be in the testlet (they depend on the primary factors only, so the testlet's
+    probability is a function of $(\boldsymbol\theta_g,\theta_s)$ and joins the product of
+    block $s$); a testlet whose items all lack a specific factor joins the block of the items
+    without a specific factor.
+- Not supported (`SpecificationError`): latent regression, item designs, exploratory models
+  (`with_exploratory_factors()`, §41.3).
 
 ### 40.4 E-step and expected counts of model A
 
@@ -5259,6 +5626,12 @@ A testlet is treated as one pseudo-item whose cells are the $\prod_jK_j$ joint r
    (the `complete` flag is not set).
 4. The expected counts are per sub-pattern,
    $\bar r_{g,c,u,q}=\sum_pc_ph_{pq}\mathbf 1[u_c(p)=u]$.
+5. With a bifactor or two-tier reduction (§17.1) a testlet lives on the grid of its block
+   $b(c)$ (`CopulaBlock.grid_block`; §40.3). Its sub-pattern log-probabilities, evaluated on
+   the block's $(Q_pn)$ nodes, are added to $\ell^{(b(c))}_{pgt}$, and its expected counts use
+   the block posterior, $\bar r_{g,c,u,(g',t)}=\sum_pc_ph^{(b(c))}_{pg't}\mathbf 1[u_c(p)=u]$.
+   Nothing else in the reduction changes. Without a reduction a multidimensional model uses the
+   shared $(Q, D)$ grid and steps 1–4 as they are.
 
 The number of cells is bounded (default $\prod_jK_j\le4096$: 12 binary items). `BoundaryMixture`
 takes the same path with the same bound for now (using its closed form per sub-pattern to lift the
@@ -5272,6 +5645,24 @@ bound is a later stage). A testlet without missing responses uses every cell as 
   $\sum_{g,q,u}\bar r_{g,c,u,q}\log P_c(u\mid\theta_q)+\log\pi$ over the free parameters of its
   items and $\delta_c$ together. Same shape as `CoupledBlock` (§16.1); the member items are removed
   from the per-item Newton of their family.
+- **M-step with shared parameters.** $Q$ is a sum of terms, one per item outside the testlets
+  and one per testlet, $Q_c=\sum_{g,q,u}\bar r_{g,c,u,q}\log P_c(u\mid\theta_q)$. Two terms that
+  share a `free_id` cannot be maximized separately. Compilation builds a graph whose nodes are
+  the items outside testlets and the testlets (a testlet is one node: its items and its
+  $\delta$), with an edge for every shared `free_id`, and takes the connected components
+  (§16.1 does the same for items). A component that is a single item, or a single testlet,
+  keeps its own Newton. Every other component is a `CoupledBlock`: one masked Newton on the
+  sum of its terms over the union of its free parameters,
+  $Q_{\mathcal C}(u)=\sum_{j\in\mathcal C}Q_j(u)+\sum_{c\in\mathcal C}Q_c(u)+\sum_s\log\pi(u_s)$
+  (`CoupledBlock.testlets` lists its testlets; every prior is counted once). The gradient and
+  Hessian of a shared parameter are therefore the sums of the contributions of all the terms
+  it appears in. Examples: a common slope for all items (`equal_across_items(items=None,
+  params=["a"])`) is one component holding every item and every testlet; two testlets with
+  the same `free_id` on their `delta` rows are one component of two testlets.
+- **Standard errors with shared parameters.** `"hessian"`, `"oakes"` (total-derivative path) and
+  the per-pattern scores of `"sandwich"` / `"crossprod"` differentiate the log-likelihood with
+  respect to $\eta$, which has one entry per `free_id`, so the contributions are summed by
+  construction; nothing depends on the components.
 - **Standard errors.** `"hessian"` is the Hessian of the marginal log-likelihood. `"oakes"` takes
   the total-derivative path (`_information_oakes_total`, §17.1), not the structured cross term
   (§15.20).
@@ -5280,7 +5671,13 @@ bound is a later stage). A testlet without missing responses uses every cell as 
   use per-item computations and are not supported (they raise).
 - **Identification.** $\delta_c$ comes from the within-testlet association that $\theta$ does not
   explain. A model with every item in one testlet is an `IdentificationError` (dependence and
-  latent variance cannot be separated).
+  latent variance cannot be separated). In a bifactor or two-tier model a specific factor and a
+  copula on the same items explain the same residual association in two ways. The model is
+  identified by the functional forms only, and $\delta_c$ of a testlet that holds most items of
+  its specific factor is poorly determined (in a trial with a three-item specific factor and a
+  testlet of two of them, $N=500$, the SE of $\delta_c$ was about 40 times its estimate). This is not
+  rejected; the SE shows it. Use a copula for dependence beyond the specific factor (a pair
+  inside a longer passage), or drop the specific factor.
 - **Tests.** For the likelihood-ratio test against independence (no `with_copula`), $\delta$ is on
   the boundary and the null distribution is not $\chi^2_1$ (for one testlet,
   $\tfrac12\chi^2_0+\tfrac12\chi^2_1$). `compare_fits()` warns when consecutive models differ in their number of testlets (Self & Liang,
@@ -5289,7 +5686,8 @@ bound is a later stage). A testlet without missing responses uses every cell as 
 ### 40.6 Downstream features not available for model A
 
 A testlet is treated as one pseudo-item that is independent of the other items and testlets given
-$\theta$. Supported:
+$\theta$. Supported (unidimensional models, with every latent distribution the feature
+supports without testlets; the multidimensional case is at the end of this section):
 
 - **Scores.** EAP and PV use the log joint. MAP / ML / WLE add the testlets' sub-pattern terms
   $\log P_c(u\mid\theta)$ to the pattern log-likelihood. ML decides "all lowest / all highest"
@@ -5341,6 +5739,29 @@ Still raising `SpecificationError`: `item_information()` and `information_matrix
 `jsi()` (removing an item breaks its testlet), standard errors of equated scores, simulation from a
 `Model` with an item bank.
 
+**Multidimensional models with testlets** (`with_factors`, `with_bifactor`, `with_two_tier`;
+§40.3). Supported:
+
+- Estimation, `"hessian"` / `"oakes"` SEs (and `"sandwich"` / `"crossprod"` for `with_factors()`;
+  reduced models do not have them without testlets either), `FitResult.copulas`,
+  JSON, `compare_fits()`, and what works through refits (the bootstrap, profile-likelihood
+  intervals, Lagrange multiplier tests, likelihood-ratio DIF tests).
+- **Scores.** EAP and its posterior SD use the log joint (for a reduced model, the block
+  posteriors of §17.1). For `with_factors()` models, MAP / ML / WLE add
+  $\sum_c\log P_c(u\mid\boldsymbol\theta)$ to the pattern log-likelihood, WLE adds the testlets'
+  information matrices
+  $\mathbf I_c(\boldsymbol\theta)=\sum_{\mathbf y}\pi_{c\mathbf y}\nabla\log\pi_{c\mathbf y}\nabla\log\pi_{c\mathbf y}^\top$
+  (of the answered items) to $\mathbf I(\boldsymbol\theta)$, and PVs use the same log
+  posterior on their lattice. Bifactor and two-tier models have EAP only, as without testlets.
+- **Information.** `test_information(direction=)` uses
+  $\mathbf I(\boldsymbol\theta)=\sum_{j\notin\text{testlets}}\mathbf I_j+\sum_c\mathbf I_c$.
+- **Simulation** from a fit (the cell tables at each person's $\boldsymbol\theta$).
+
+Raising `SpecificationError` for a multidimensional model with testlets, because their testlet
+terms were written and checked for one factor only: S-X2 (`item_fit()`), `m2()`,
+`local_dependence()`. (Person fit, the summed-score table and `"EAPsum"`, reliability,
+equating and classification are unidimensional features without testlets as well.)
+
 ### 40.7 Stages of model A
 
 1. Pure copula functions and the cell table (unit tests, R `copula::pCopula`).
@@ -5355,8 +5776,11 @@ Still raising `SpecificationError`: `item_information()` and `information_matrix
    (done; §40.9).
 8. Fit statistics (S-X2, person fit, M2, local dependence), equating and classification from score
    distributions, profile-likelihood intervals, Lagrange multiplier tests, robust SEs (done; §40.9).
-9. Left: standard errors of equated scores, large testlets through the closed form of the boundary
-   mixture, priors on $\delta$, combination with factor models (`with_factors`).
+9. Latent distributions other than `Normal`, parameters shared across items and testlets,
+   multidimensional models (`with_factors`, `with_bifactor`, `with_two_tier`) (done; §40.9, V83).
+10. Left: standard errors of equated scores, large testlets through the closed form of the
+    boundary mixture, priors on $\delta$, latent regression, item designs, and for
+    multidimensional models S-X2, M2 and local dependence.
 
 ### 40.8 B. Factor copulas
 
@@ -5501,6 +5925,47 @@ existing quadrature grid.
   refit. The weighted and cluster sandwich SEs reduce to the plain sandwich with unit weights (and
   with every weight 2), and to $\sqrt{N/(N-1)}$ times it with one row per cluster ($10^{-6}$
   relative).
+- **Result of stage 9 (V83, 2026-12-02; #216).** Combinations of `with_copula()` (§40.3).
+  (1) **R (V83).** No R package fits these models, so the reference is an independent
+  implementation of §40.1 in R (`validation/r/v83_copula_combinations_reference.R`): category
+  probabilities from `mirt::probtrace()` of an object with every parameter fixed, and the Frank
+  copula, the inclusion–exclusion sum over the corners of the rectangle and the sum over the
+  full product grid (weights the normalized multivariate normal density) written in the script.
+  Log-likelihoods of every response pattern and of 40 patterns with missing responses: two
+  correlated factors ($15^2$ nodes; a testlet inside a factor and one across the factors), a
+  bifactor model ($11^3$ nodes; testlets inside a specific factor, of a specific-factor item
+  with an item without one, and of items without a specific factor) and a two-tier model
+  ($7^4$ nodes), each with a 3-category graded item in a testlet. flexpyirt, with the dimension
+  reduction for the last two, agrees to $5\times10^{-15}$ relative (tolerance $10^{-10}$), and
+  the probabilities of the complete patterns sum to 1 within $10^{-15}$ in R.
+  (2) **Own computations** (`tests/test_copula_combinations.py`). The direct computation
+  (`tests/_copula_direct.py`) evaluates the Frank formula and the inclusion–exclusion sum row
+  by row in NumPy, without `flexpyirt._copula` and on the full grid. Latent distributions
+  (8 binary items, testlets of 3 and 2 items, $N=1500$, a two-component trait, 6% MCAR;
+  `EmpiricalHistogram`, `DavidianCurve(2)`, `NormalMixture(2)`): the log-likelihood agrees to
+  $10^{-11}$ relative at the starting values and $10^{-10}$ at the estimates, Fisher's identity
+  holds to $10^{-8}$, the SEs agree with central differences of the gradient to
+  $2\times10^{-3}$ relative (for `EmpiricalHistogram` conditional on the weights, as without
+  testlets), $\delta$ is recovered within 3.5 SEs, and JSON and simulation from the fit work.
+  Shared parameters ($N=2000$, one slope for all eight items and one $\delta$ for both
+  testlets, 10 free parameters in one component): log-likelihood $10^{-11}$, Fisher's identity,
+  a gradient below $10^{-3}$ at the estimate (the joint M-step reaches a stationary point),
+  Oakes against the Hessian $10^{-6}$ and against central differences $10^{-4}$ relative, the
+  slope and $\delta$ within 3.5 SEs, and a likelihood-ratio statistic against the model without
+  the constraints below the 0.9999 quantile of $\chi^2_8$; a testlet item sharing a slope with
+  an outside item, and two groups with items equal across groups and across items, pass
+  Fisher's identity and monotone EM steps. Two correlated factors ($N=2000$, 8 items, 31 points
+  per dimension): log-likelihood $10^{-11}$, gradient below $10^{-3}$, SEs against central
+  differences $10^{-4}$, both $\delta$ and the factor correlation within 3.5 SEs; EAP against
+  the posterior mean of the direct likelihood ($10^{-8}$ relative), MAP and ML against a
+  Nelder–Mead maximization of it ($10^{-4}$ and $10^{-3}$), the PV mean against the EAP (0.08),
+  and the directional test information against central differences of the log cell
+  probabilities ($10^{-6}$ relative). Bifactor ($N=2500$, 10 items, two specific factors of
+  four items, a testlet inside a specific factor and one of a specific-factor item with an item
+  without one, 11 points per dimension): log-likelihood against the full $11^3$ grid
+  $10^{-11}$, SEs against central differences $10^{-4}$ and the Hessian $10^{-6}$, $\delta$
+  within 3.5 SEs. In a trial with a three-item specific factor and a testlet of two of them the
+  SE of $\delta$ was about 40 times its estimate (§40.5, identification).
 - **Result for B (V72, 2026-12-01).** $N=1500$, 6 items, $K=4$ and $K=2$ data cut from a
   one-factor normal model. Eight cases with one of the four links for every item and one $K=4$
   case with mixed links. With the thresholds fixed, the log-likelihoods of flexpyirt
@@ -5731,14 +6196,54 @@ existing quadrature grid.
       adaptation itself is not differentiated (the objection of §12.6).
     - **Diagnostic.** The smallest effective number of points $(\sum_q w_{pq})^2/\sum_q w_{pq}^2$
       over patterns gives a warning below 5% of $Q$.
-    - **Scope (implemented).** One group; a latent distribution without free parameters
-      (exploratory models, or confirmatory models with fixed correlations; free correlations
-      would need a latent M-step and are not supported); no priors, no parameters shared across
-      items, no weights or clusters, one start; `se` is `"oakes"`, `"hessian"` (the same
-      matrix here) or `None`; $D=2,\dots,9$ (latent correlation names `cor_ij` use one digit per
+    - **Scope (first stage, 2026-12-01).** One group; a latent distribution without free
+      parameters; no priors, no parameters shared across items, no weights or clusters, one
+      start; `se` is `"oakes"`, `"hessian"` or `None`; EAP scoring only. Lifted in the second
+      stage (below).
+    - **Second stage (decision and implementation, 2026-12-02, #215; validated in V89).** Because each stage
+      maximizes the discretized likelihood directly (L-BFGS, not EM), nothing needs a latent
+      M-step:
+      - *Groups and free latent moments.* Patterns are compressed per (group, pattern) and
+        blocked so that each block holds one group's patterns; the stage stores only the
+        proposal terms $-\log Q+\tfrac D2\log2\pi+\tfrac12\lVert\mathbf z_q\rVert^2+
+        \log|s\hat{\mathbf L}_p|$, and $\log\phi(\boldsymbol\theta_{pq};\boldsymbol\mu_g,
+        \boldsymbol\Sigma_g)$ is evaluated in the objective at the current latent parameters of
+        the pattern's group, so free means, variances and correlations (any group) are
+        estimated with the item parameters. A covariance that is not positive definite gives a
+        non-finite value, which the line search rejects. The Laplace centers use the group's
+        latent distribution.
+      - *Proposal scale with free variances.* The score of a latent variance weights the
+        posterior tails by $(\theta-\mu)^2$. On the two-group case of V89a, at the grid MLE,
+        the fixed-node score of the focal `var_1` was 0.84 with $s=1.2$ and 2048 points (0.18
+        with 8192), which moved the estimate by 0.15 SE and raised its SE by 17%; with $s=1.5$
+        it was $-0.05$ and every latent SE was within 0.1% of the grid's (measured 2026-12-02).
+        `proposal_scale=None` (the default) is therefore 1.2, or 1.5 when a latent variance or
+        correlation is free; the fitted result stores the number.
+      - *Priors, bounds and shared parameters.* The objective is the log posterior
+        $\tilde\ell+\log\pi$ (§4.7); L-BFGS-B gets the table bounds (finite bounds moved
+        inside by $10^{-8}(1+|b|)$, since $g=0$ or a variance of 0 has no finite likelihood) and
+        Newton steps are halved until they stay inside. A free index shared by several items or
+        groups maps to one value, so equality constraints need nothing else.
+      - *Several starts.* The stages run from each start of §30.7 (perturbed on the bound-free
+        scale, as BA-EM) in turn and the highest log posterior wins, with BA-EM's tie rule and
+        `FitResult.starts`.
+      - *Weights, clusters and covariances.* Pattern counts are sums of weights. `"crossprod"`
+        and `"sandwich"` use per-pattern scores $\mathbf s_p=\nabla\log\tilde L_p$ on the last
+        stage's nodes (forward mode per block), mapped back to rows, with BA-EM's meat
+        (§17.5–§17.6: $\sum_iw_i^2\mathbf s_i\mathbf s_i^\top$, or the cluster sums with
+        $G/(G-1)$) plus the prior curvature, and the inverse negative Hessian as the bread.
+      - *Scores.* MAP, ML and WLE need no quadrature: they run the Newton iterations and SE
+        rules of the fixed-node scorers (§15.39, §15.41) on the same objectives, started at the
+        adaptive EAP. PV draws are sampling–importance resampling on each row's adaptive nodes
+        (Rubin, 1987; Smith & Gelfand, 1992): node $q$ with probability $w_{pq}L_p/\tilde L_p$,
+        so the draws follow the weighted-node posterior whose moments are the adaptive EAP and
+        SD; with 2048 points ties are rare for a few draws. EAPsum stays unidimensional.
+      - *Not yet.* Non-normal latent distributions, bifactor / two-tier models, testlet
+        copulas, item designs and latent regressions still raise `SpecificationError`.
+    - **Both stages:** $D=2,\dots,9$ (latent correlation names `cor_ij` use one digit per
       factor, so `with_factors()` and `with_exploratory_factors()` accept up to nine factors and
-      `Quadrature.qmc()` still stops at five). Scoring is EAP only (adaptive nodes per scored
-      pattern); features that need nodes shared by all patterns raise `SpecificationError`
+      `Quadrature.qmc()` still stops at five). Features that need nodes shared by all patterns
+      (item fit, $M_2$, information on the grid) raise `SpecificationError`
       through `Quadrature.grid()`. Loadings, rotation and rotated SEs work (they need only the
       parameters and their covariance), and JSON saves the quadrature (schema 15).
     - **Study** (`benchmarks/adaptive_qmc_study.py`, 2026-12-01). Error of the log-likelihood at
@@ -5785,6 +6290,20 @@ existing quadrature grid.
    free or fixed; item models 2PL, GRM and GPCM; parameters shared across items allowed. Not with
    multiple groups, bifactor / two-tier models, non-normal latent distributions, weights, clusters,
    priors, item designs, latent regression or `n_starts > 1`: each raises `SpecificationError`.
+   **Second stage (2026-12-02, #215; validated in V90): multiple groups.** Each group has its own item parameters
+   (shared across groups through common free indices, as BA-EM's `equal_across_groups`) and its
+   own Normal latent distribution, any of whose means, variances and correlations may be free.
+   The per-person complete-data likelihood takes the person's group: the item terms are evaluated
+   with every group's parameters and the person's are kept (one-hot over groups, a product rather
+   than a gather), and the derivatives of item $j$ in group $g$ sum over that group's persons only
+   (a membership mask), then map onto $\boldsymbol\eta$ by the group's one-hot selection, so a
+   parameter shared across groups receives the sum. The cost grows by the factor $G$ in the item
+   terms, which is small for the usual few groups. The result's log-likelihood on a QMC
+   quadrature uses BA-EM's group-averaged proposal (§31). **Non-normal latent distributions stay
+   out of scope:** mirt's MH-RM refuses `dentype = "EH"`, `"EHW"`, `"Davidian-k"` and
+   `"mixture-k"` ("only applicable when method = 'EM'", checked on mirt 1.48.5, 2026-12-02), so
+   there is no reference to validate them against; survey weights are refused too
+   (`method %in% c("EM", "QMCEM", "MCEM")`).
 2. **Complete-data likelihood.** With the person traits $\boldsymbol\Theta=(\boldsymbol\theta_1,
    \dots,\boldsymbol\theta_N)$ treated as missing data,
    $$\ell(\boldsymbol\eta;\mathbf Y,\boldsymbol\Theta)=\sum_{i=1}^N\Big[\sum_j\log P_j(y_{ij}\mid
