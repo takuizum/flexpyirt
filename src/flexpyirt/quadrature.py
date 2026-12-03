@@ -65,7 +65,7 @@ class Quadrature:
     max_stages: int = 100
     stage_tol: float = 1e-2
     stage_iterations: int = 10
-    proposal_scale: float = 1.2
+    proposal_scale: float | None = None
 
     def __post_init__(self) -> None:
         """Validate the grid."""
@@ -85,7 +85,9 @@ class Quadrature:
                 raise SpecificationError(
                     f"stage_iterations must be a positive integer, got {self.stage_iterations!r}."
                 )
-            if not (math.isfinite(self.proposal_scale) and 1.0 <= self.proposal_scale <= 4.0):
+            if self.proposal_scale is not None and not (
+                math.isfinite(self.proposal_scale) and 1.0 <= self.proposal_scale <= 4.0
+            ):
                 raise SpecificationError(
                     f"proposal_scale must be in [1, 4], got {self.proposal_scale!r}."
                 )
@@ -201,7 +203,7 @@ class Quadrature:
         max_stages: int = 100,
         stage_tol: float = 1e-2,
         stage_iterations: int = 10,
-        proposal_scale: float = 1.2,
+        proposal_scale: float | None = None,
     ) -> Quadrature:
         r"""Return adaptive quasi-Monte Carlo quadrature: per-pattern nodes (DESIGN.md §41.11).
 
@@ -216,15 +218,18 @@ class Quadrature:
         are recentered at the current estimate between stages (at most ``max_stages``) until a
         stage gains less than ``stage_tol``; Newton steps then finish. Letting the parameters move
         far on fixed nodes lets the optimizer fit each pattern at a few nodes.
-        For 2 to 9 factors; a single group whose latent distribution has no free parameters
-        (exploratory models, or confirmatory models with fixed correlations).
+        For 2 to 9 factors, one or more groups, Normal latent distributions with fixed or free
+        means, variances and correlations.
 
         ``proposal_scale`` widens the proposal (:math:`\hat{\mathbf L}_p` times the scale): a
         proposal as narrow as the normal approximation of the posterior has lighter tails than
-        the logistic posterior, which biases the log-likelihood downward. The defaults (2048
-        scrambled Sobol points, scale 1.2) come from the study of DESIGN.md §41.11: with six
-        factors of four items each, 2048 points reproduce the exact (factorized) estimates within
-        0.01, while 512 points are off by up to 0.07.
+        the logistic posterior, which biases the log-likelihood downward. ``None`` (the default)
+        is 1.2, or 1.5 when a latent variance or correlation is free: their scores weight the
+        posterior tails by :math:`(\theta-\mu)^2`, and with 1.2 the fixed-node score of a free
+        variance was biased (DESIGN.md §41.11). The defaults (2048 scrambled Sobol points, scale
+        1.2) come from the study of DESIGN.md §41.11: with six factors of four items each, 2048
+        points reproduce the exact (factorized) estimates within 0.01, while 512 points are off
+        by up to 0.07.
         """
         return cls(
             n_points=int(n_points),
@@ -233,7 +238,7 @@ class Quadrature:
             max_stages=int(max_stages),
             stage_tol=float(stage_tol),
             stage_iterations=int(stage_iterations),
-            proposal_scale=float(proposal_scale),
+            proposal_scale=None if proposal_scale is None else float(proposal_scale),
         )
 
     def with_proposal(

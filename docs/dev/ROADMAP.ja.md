@@ -181,6 +181,14 @@
   カテゴリ切片（LPCM）と複数のパラメタを同時に構造化できる。JSON の保存と読み込み（スキーマ 14）。V68 で TAM と照合
   （PCM、GPCM、傾きと切片の同時。GRM は等値制約で）。夜間の CI で V68 が通ったらチェックを付ける。残り: 多母集団・
   多因子、ウェイト、複数の初期値、加速 EM。
+- [ ] 項目デザインの第 3 段階（#184、DESIGN §39.9）: 多母集団（係数は群に共通で、群をつなぐ）、多因子、bifactor と
+  two-tier。識別の検査はデザインが位置を固定する場合を扱う。V79 で TAM と照合（2 群の Rasch と 2PL、2 次元）。夜間の
+  CI で V79 が通ったらチェックを付ける。残り: ウェイト、複数の初期値、加速 EM。
+- [ ] 項目デザインの第 4 段階（#184、DESIGN §39.10）: 標本ウェイト、`se="sandwich"`（`cluster=` も）、
+  `se="crossprod"`。V80 で TAM の `pweights` と照合。夜間の CI で V80 が通ったらチェックを付ける。残り: 複数の初期値、
+  加速 EM。
+- [ ] 項目デザインの第 5 段階（#184、DESIGN §39.11）: `fit(n_starts > 1)` と `BAEM(squarem=True)`（単体テストで
+  そのままの EM と比べる）。Anderson 加速と `float32` のウォームアップは未対応のまま。V79 / V80 と一緒にチェックを付ける。
 - [ ] 残差依存コピュラ（DESIGN §40.1〜40.7）: `Model.with_copula()`、`flexpyirt.copulas`（`Frank`、`CookJohnson`、
   `BoundaryMixture`）、`FitResult.copulas`。単一群・1 因子・`Normal` の潜在分布・2 値項目から始める。Hessian / Oakes の SE、
   EAP / MAP。局所独立を仮定する下流の機能はエラー。V71 で sirt の `rasch.copula2()` に照合（R の `copula` パッケージとの
@@ -230,6 +238,9 @@
 - [ ] 6〜9 因子の適応型 QMC（`Quadrature.adaptive_qmc()`。Laplace で中心を置いたパターンごとの Sobol 点、段ごとに
   L-BFGS。検討は `benchmarks/adaptive_qmc_study.py`）。V78: 6 因子の厳密な分解、2 因子の Gauss–Hermite との照合、
   6 因子の探索的モデルの mirt MH-RM との照合。
+- [ ] 1 群を超える適応型 QMC（#215）: 平均・分散・相関が自由な多母集団、事前分布と境界、項目間で共有するパラメタ、
+  複数の初期値、ウェイトとクラスター（`se="sandwich"` / `"crossprod"`）、MAP / ML / WLE / PV の得点。V89 で mirt の細かい
+  格子の EM と、Gauss–Hermite 格子の BA-EM と照合。
 - [ ] `compare_fits()` は、因子数の違う探索的モデルの尤度比検定が $\chi^2$ に従わないことを警告する（§41.8）。
 
 ## MH-RM 推定（DESIGN §42）
@@ -239,6 +250,9 @@
   サンプラーによる Louis の情報量から。結果の対数尤度・採点・その他の機能は決定的な求積（直積格子、QMC、$D\ge6$ では
   適応型 QMC）上で。V74（$D=2$ で BA-EM との一致、$D=6$ で厳密な分解、V78c の 6 因子の探索的 2PL と 3 因子の確認的
   GRM で mirt MH-RM と比較）。
+
+- [ ] 多母集団の MH-RM（#215。群ごとの項目パラメタと潜在分布）。V90 で mirt `multipleGroup(method = "MHRM")` と EM と
+  照合。正規でない潜在分布は対象外のまま（mirt の MH-RM が受け付けず、参照がない）。
 
 ## 継続的な作業
 - [ ] GitHub 上の最新の R mirt で照合し、参照値を定期的に確認する（#74）。

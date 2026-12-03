@@ -779,11 +779,14 @@ case every row is the parameter `param` (default `"d"`: Rasch / 2PL / 3PL / 4PL 
 example `d1`, `d2` of PCM / GPCM / GRM items, or both `a` and `d`; `param` must then be omitted).
 Parameters not in `design` keep their own value. The coefficients are reported in `FitResult.item_design` (`feature`, `estimate`,
 `se`); the structured parameters appear in `parameters` as derived values (`free` false) with
-delta-method SEs, and `vcov` covers the other free parameters. Single-group unidimensional
-models; `fit()` then supports plain EM, `se="oakes"` / `"hessian"` / `None`, no weights and one
-start; `to_json()` stores the design and its coefficients. **Raises**: `SpecificationError`
-(unknown items, a missing parameter, a row listed twice, groups, factors or a latent regression), `IdentificationError` in `fit()` (a design without full
-column rank, or a structured parameter that is fixed, shared or has a prior).
+delta-method SEs, and `vcov` covers the other free parameters. With multiple groups the
+coefficients are common to the groups, so the structured parameters are equal across groups and
+link the groups' scales; models with several factors, bifactor and two-tier models are supported.
+`fit()` then supports plain EM and SQUAREM, every `se` (with `weights=` and `cluster=`, the design-based
+sandwich) and `n_starts`; `to_json()` stores the design and its coefficients. **Raises**: `SpecificationError`
+(unknown items, a missing parameter, a row listed twice or a latent regression), `IdentificationError` in `fit()` (a design without full
+column rank, or a structured parameter that is fixed, shared, different across groups or has a
+prior).
 
 #### `Model.with_groups`
 
@@ -1644,7 +1647,7 @@ the one before it, and so on (mirt's `mirt(data, D)`); `anchors` names other ite
 `TwoPL`, `GRM` or `GPCM`. Starting values come from polychoric correlations and an unrotated EFA.
 After the fit, each factor is reflected so that its slopes sum to a positive number. Two or three
 factors use product grids, four or five `Quadrature.qmc()`, six to nine
-`Quadrature.adaptive_qmc()` (per-pattern quasi-Monte Carlo points; EAP scoring only).
+`Quadrature.adaptive_qmc()` (per-pattern quasi-Monte Carlo points).
 
 #### `FitResult.loadings`
 
@@ -2890,8 +2893,8 @@ complete-data log-likelihood. Stages I and II take $\boldsymbol\eta+\gamma_0\ope
 \mathbf H^{-1}\mathbf s,\pm1)$; stage III starts from the mean of the stage-II iterates and uses
 the Robbins–Monro update $\boldsymbol\Gamma_k=\boldsymbol\Gamma_{k-1}+\gamma_k(\mathbf H_k-
 \boldsymbol\Gamma_{k-1})$, $\boldsymbol\eta_k=\boldsymbol\eta_{k-1}+\gamma_k\boldsymbol\Gamma_k^{-1}
-\mathbf s_k$ with $\gamma_k=(g_1/k)^{g_2}$. The defaults are mirt's. For single-group
-multidimensional models with a normal latent distribution (exploratory or confirmatory, latent
+\mathbf s_k$ with $\gamma_k=(g_1/k)^{g_2}$. The defaults are mirt's. For
+multidimensional models (one or more groups) with normal latent distributions (exploratory or confirmatory, latent
 correlations free or fixed) and 2PL, GRM and GPCM items; other models raise `SpecificationError`.
 The result's `loglik` is the marginal log-likelihood at the estimates on its quadrature (by default
 the product grid for up to 3 factors, `Quadrature.qmc()` for 4–5 and `Quadrature.adaptive_qmc()`
