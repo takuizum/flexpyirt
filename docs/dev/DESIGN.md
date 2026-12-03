@@ -5309,7 +5309,7 @@ two groups.
    - **Larger excess.** This means another local maximum or numerical trouble at extreme values
      (#193: cancellation in the complete-family E-step at slopes around $10^{25}$). That end is
      NaN with a `ConvergenceWarning`.
-6. **Not supported.** `EmpiricalHistogram` (no parametric latent to fix) and sampling weights.
+6. **Not supported.** `EmpiricalHistogram` (no parametric latent to fix). Sampling weights: item 8.
    There is no batching across refits yet: one parameter costs about 20–40 refits.
 7. **Validation (V65)** against mirt on LSAT7 2PL, LSAT7 Rasch with a free variance, and a
    simulated 3PL.
@@ -5323,6 +5323,30 @@ two groups.
    - **3PL comparison.** flexpyirt's ends are compared within $10^{-2}$ where mirt converged
      (t04.a excluded). Each flexpyirt end point is checked directly: a refit with the parameter
      fixed there gives the cut-off within $2\times10^{-3}$.
+8. **Sampling weights and clusters (#217, V92).** `profile_ci(..., weights=, cluster=)`; a
+   weighted fit needs its own weights (same total and positive rows), an unweighted fit refuses
+   them, and a clustered fit without `cluster=` warns.
+   - **Pseudo-likelihood.** The profiled function is the weighted log pseudo-likelihood
+     $\ell_w=\sum_iw_i\log L_i$ (with the prior), refitted with the weights. Under a sampling
+     design its deviance is not $\chi^2_1$: for a scalar parameter,
+     $D_w(\eta_{k0})\to\delta_k\chi^2_1$ with
+     $$\delta_k=\frac{[\mathbf H_w^{-1}\mathbf B_w\mathbf H_w^{-1}]_{kk}}{[\mathbf H_w^{-1}]_{kk}},$$
+     the design-based variance of `se="sandwich"` (§17.6, same weights and clusters) over the
+     inverse weighted information. This is the first-order Rao–Scott correction (Rao & Scott,
+     1984; Lumley & Scott, 2014), exact asymptotically for one parameter: $D_w(v)\approx
+     (v-\hat\eta_k)^2/[\mathbf H_w^{-1}]_{kk}$ near the estimate, while
+     $\operatorname{Var}\hat\eta_k=[\mathbf V]_{kk}$.
+   - **Interval.** $\{v:D_w(v)\le\delta_k\chi^2_{1,\text{level}}\}$, found by the same search
+     with the cut-off $\delta_k\chi^2$ and the step from $\sqrt{[\mathbf H_w^{-1}]_{kk}}$. To
+     first order it is the Wald interval with the sandwich SE; away from the estimate it keeps
+     the shape of the likelihood and the parameter's bounds. $\mathbf H_w$ (Oakes) and
+     $\mathbf B_w$ are evaluated once at the tightly refitted maximum. The result has a column
+     `design_effect` ($\delta_k$). Without weights and clusters nothing changes.
+   - **Validation (V92).** Against an R recomputation: mirt with `survey.weights` for the fits
+     and every restricted refit, $\delta_k$ from numDeriv person scores and a numDeriv Hessian of
+     the weighted log-likelihood written in R, and `uniroot` on the scaled deviance: design
+     effects (1.54–6.40) within $1.6\times10^{-7}$ relative, end points within
+     $4.3\times10^{-8}$; the score statistics of item §38.8 within $1.1\times10^{-7}$.
 
 ## 38. Lagrange multiplier (score) tests (#183)
 
@@ -5354,7 +5378,7 @@ two groups.
    parameterization $(d_A,\ \delta=d_B-d_A)$, where the score of $d_A$ is 0.
 5. **Singular information.** If $\mathbf I$ is singular (a release that is not identified, such
    as a free latent mean without an anchor), `X2` is NaN.
-6. **Not supported.** `EmpiricalHistogram` and sampling weights (`SpecificationError`).
+6. **Not supported.** `EmpiricalHistogram` (`SpecificationError`). Sampling weights: item 8.
 7. **mirt's `lagrange()` (V66).** It is wrong in two ways.
    - **Information for the wrong model.** It refits `mirt(dat, model, sv = ...)` without the
      item type or the constraints, so for the LSAT7 Rasch case the matrix is that of a 2PL with
@@ -5368,6 +5392,21 @@ two groups.
      model (each constrained set moved together) and mirt's Oakes information of that model
      (item type kept, released rows estimated with `const = "none"`, single-member groups
      cleared).
+8. **Sampling weights and clusters (#217, V92).** `lagrange(..., weights=, cluster=)`, with the
+   checks of §37.8. The score of the weighted pseudo-likelihood has the design-based variance
+   $\mathbf B_w$ (§17.6), not $\mathbf H_w$, so $LM$ is not $\chi^2$. The statistic is then the
+   generalized (robust) score statistic (Boos, 1992; Rao, Scott & Skinner, 1998):
+   $$X^2=\mathbf s^\top\mathbf H^{-1}\mathbf C^\top\big(\mathbf C\mathbf H^{-1}\mathbf B
+   \mathbf H^{-1}\mathbf C^\top\big)^{-1}\mathbf C\mathbf H^{-1}\mathbf s\sim\chi^2_{df},$$
+   with $\mathbf s$, $\mathbf H$ (Oakes) and $\mathbf B$ of the released model at the
+   restricted estimates, and $\mathbf C$ the restriction in the released parameters: a row
+   $\mathbf e_k$ for a released fixed parameter and $\mathbf e_k-\mathbf e_j$ for a parameter $k$
+   split from the shared parameter $j$ (`_release`). $\mathbf C\mathbf H^{-1}\mathbf s$
+   estimates $\mathbf C(\hat{\boldsymbol\eta}-\tilde{\boldsymbol\eta})$ (one Newton step
+   from the restricted estimates), and $\mathbf C\mathbf V\mathbf C^\top$ is its design-based
+   variance. When $\mathbf B=\mathbf H$ and the restricted score equations hold, $X^2$ equals
+   item 4's $\mathbf s^\top\mathbf H^{-1}\mathbf s$. Validated in V92 (numDeriv scores and
+   Hessian of an R log-likelihood at mirt's weighted restricted estimates).
 
 ## 39. Item designs: LLTM and structured item parameters (#184)
 
@@ -6050,8 +6089,10 @@ existing quadrature grid.
    `with_factors`-type model (factors `F1`, …, `FD`, every item loading on every factor,
    `correlated_factors=False`) with the echelon zeros fixed and a flag `exploratory=True`, so the
    Compile layer, the E-step, the M-step and Oakes SEs are unchanged; the §4.5 / §15.31 rotational
-   checks pass for the echelon pattern. Item models in the first stage: 2PL, GRM and GPCM (3PL /
-   4PL and nominal later). Not with multiple groups, bifactor / two-tier, non-normal latent
+   checks pass for the echelon pattern. Item models: 2PL, GRM and GPCM, and (second stage, #215,
+   2026-12-02) 3PL, 4PL and nominal, whose asymptotes and scoring functions are estimated as in
+   confirmatory models (their starts follow the confirmatory rules of §4.10 with the EFA slopes of
+   item 4); validated in V88. Not with multiple groups, bifactor / two-tier, non-normal latent
    distributions, FIPC, item designs (§39) or latent regression (§34): each raises
    `SpecificationError`.
 4. **Starting values.** Local maxima are common, so starts come from the data: polychoric
@@ -6077,9 +6118,14 @@ existing quadrature grid.
    `summary()`), with communality $h_j^2=\lVert\boldsymbol\lambda_j\rVert^2$. For GPCM items with
    $K>2$ categories mirt's `Lambdas()` first multiplies the slopes by $\sqrt{(K-1)\,1.702}$ (its
    rescaling of the scoring function is 1 for GPCM's fixed scores), and flexpyirt does the same
-   (found when V75 was run, 2026-12-02). mirt also reflects such an item's row by the sign of its
-   first slope; that changes only displayed signs (the criteria use squared loadings) and is
-   not copied.
+   (found when V75 was run, 2026-12-02). For nominal items with $K>2$ the rescaling is mirt's
+   `nominal_rescale_d`, $\max_k\mathrm{ak}_k/(K-1)$ over the scoring coefficients including the
+   fixed $\mathrm{ak}_0=0$ and $\mathrm{ak}_{K-1}=K-1$, so the multiplier is
+   $c_j=\sqrt{(K-1)\,1.702}\,\max_k\mathrm{ak}_k/(K-1)$ and depends on the estimates; the delta
+   method of item 7 differentiates it through $\mathrm{ak}$ (read from `mirt:::Lambdas` on mirt
+   1.48.5, 2026-12-02). 3PL and 4PL items use their slopes alone, as 2PL. mirt also reflects a GPCM
+   or nominal item's row by the sign of its first slope; that changes only displayed signs (the
+   criteria use squared loadings) and is not copied.
    - **GPA.** Orthogonal (Jennrich, 2001): $\boldsymbol\Lambda^*=\boldsymbol\Lambda\mathbf T$,
      $\mathbf T^\top\mathbf T=\mathbf I$. Oblique (Jennrich, 2002): $\boldsymbol\Lambda^*=
      \boldsymbol\Lambda\mathbf T^{-\top}$, $\boldsymbol\Phi=\mathbf T^\top\mathbf T$ with unit-length
@@ -6437,8 +6483,7 @@ existing quadrature grid.
    `complete_loglik` (not saved in JSON). Exploratory fits are reflected as in §41.2 before the SE
    stage (the chains with them), so `loadings()`, `rotate()` with rotated SEs from the Louis
    covariance (§41.7) and `summary(rotation=)` work. `summary()` names MH-RM on the convergence
-   line. Methods that refit (`bootstrap()`, `profile_ci()`) raise `SpecificationError` on an MH-RM
-   result in this stage.
+   line. `bootstrap()` and `profile_ci()` work as described in item 9.
 7. **Validation (V74).** (a) Agreement with BA-EM on product grids for $D=2$: a confirmatory 2PL
    with a free correlation, exploratory GRM ($K=4$) and GPCM ($K=3$); estimates within a tolerance
    set by the Monte Carlo spread over seeds, Louis SEs against Oakes SEs, and the log-likelihood at
@@ -6459,6 +6504,31 @@ existing quadrature grid.
 8. **Order of work.** (1) kernels and the derivative check; (2) stages I–III and V74a estimates;
    (3) Louis SEs; (4) the result: log-likelihood on the quadrature, reflection, JSON, summary; (5)
    V74b and V74c.
+9. **Bootstrap and profile intervals of MH-RM fits (#217, V93).**
+   - **`bootstrap()`** refits every replicate by MH-RM: the replicate's data are drawn as for a
+     BA-EM fit (rows resampled, or responses simulated with the data's missing cells), and
+     `_mhrm.fit_mhrm` runs with the fit's `MHRM` settings, the estimates as starting values, no
+     SEs, and its own key. Replicate $b$ uses `split(split(key, B)[b])`: the first half draws
+     the data, the second runs MH-RM, so a key reproduces every replicate. The replicates are
+     fitted one at a time (MH-RM has no batched path), and with `statistic` each replicate is
+     the `FitResult` that `fit_mhrm` returns (its log-likelihood on the result's quadrature).
+     The replicate estimates include MH-RM's Monte Carlo error, as the original estimate does,
+     so `boot_se` is the SD of the MH-RM estimator. Refitting by BA-EM instead would bootstrap a
+     different estimator and is only valid where BA-EM can fit the model (fixed nodes), which is
+     not what MH-RM is for (§42.1).
+   - **`profile_ci()`** profiles the marginal likelihood on the result's quadrature, the same
+     function `loglik` reports, and maximizes it by BA-EM (`BAEM()` at `tol = 1e-9`, starting
+     from the MH-RM estimates; the maximum is refitted first, §37.3). A profile needs
+     deterministic restricted maxima, which stochastic MH-RM refits do not give. The interval
+     is therefore the BA-EM fit's interval on that quadrature. With `Quadrature.adaptive_qmc()`
+     (six or more factors) it raises `SpecificationError`: its nodes depend on the estimates.
+   - **Validation (V93).** (a) `profile_ci()` of an MH-RM fit equals `profile_ci()` of the
+     BA-EM fit on the same quadrature (confirmatory 2PL, two factors, three parameters including
+     the correlation) within $10^{-6}$. (b) `validation/simulation/mhrm_bootstrap.py`: 200
+     nonparametric MH-RM replicates, each also fitted by BA-EM on the same rows: replicate
+     differences at most 0.21 bootstrap SE (RMS), MH-RM bootstrap SEs 0.992–1.042 of the BA-EM
+     bootstrap SEs and 0.94–1.15 of the Oakes SEs. (c) Unit tests: a replicate is `fit_mhrm` on its rows with its key, the
+     same key gives the same replicates, and a parametric bootstrap with a statistic runs.
 
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.

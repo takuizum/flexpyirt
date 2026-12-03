@@ -432,7 +432,8 @@ unknown names, a malformed hypothesis, linearly dependent rows or non-finite val
 #### `FitResult.profile_ci`
 
 ```text
-profile_ci(data, *, params=None, level=0.95, group=None, item_names=None) -> DataFrame
+profile_ci(data, *, params=None, level=0.95, group=None, item_names=None, weights=None,
+           cluster=None) -> DataFrame
 ```
 
 Profile-likelihood confidence intervals $\{v: 2[\ell(\hat{\boldsymbol\eta})-\ell_p(v)]\le\chi^2_{1,\text{level}}\}$
@@ -444,12 +445,18 @@ maximum (another local maximum, or numerical trouble at extreme values), that en
 `ConvergenceWarning`; a small excess (EM stopped short of a maximum on a bound) moves the
 maximum and restarts the search. `data` must be the fitting data; `params` defaults to all free
 parameters. Returns `parameter`, `estimate`, `lower`, `upper`, `lower_at_bound`,
-`upper_at_bound`. Not available with `EmpiricalHistogram` or sampling weights.
+`upper_at_bound`. Not available with `EmpiricalHistogram`. For a fit with sampling weights pass
+the same `weights=` (and `cluster=`): the weighted log pseudo-likelihood is profiled and each
+cut-off is multiplied by the parameter's design effect
+$\delta_k=[\mathbf H_w^{-1}\mathbf B_w\mathbf H_w^{-1}]_{kk}/[\mathbf H_w^{-1}]_{kk}$ (the
+`se="sandwich"` variance over the inverse weighted information; Rao & Scott, 1984), returned as
+the column `design_effect`.
 
 #### `FitResult.lagrange`
 
 ```text
-lagrange(data, free, *, group=None, item_names=None, p_adjust="none") -> DataFrame
+lagrange(data, free, *, group=None, item_names=None, p_adjust="none", weights=None,
+         cluster=None) -> DataFrame
 ```
 
 Lagrange multiplier (score) tests of releasing constraints (Rao, 1948; Glas, 1998; mirt
@@ -463,7 +470,12 @@ with priors). `data` must be the fitting data. `p_adjust` is `"none"`, `"holm"` 
 tests. Returns one row per test: `parameters`, `X2`, `df`, `p`, `p_adjusted` (`X2` NaN when the
 released model is not identified). Raises `SpecificationError` for unknown labels, a parameter
 that is already free on its own, a test listing a parameter twice, data that are not the fitting
-data, an `EmpiricalHistogram` latent distribution or sampling weights.
+data, weights or clusters that are not the fit's, or an `EmpiricalHistogram` latent distribution.
+For a fit with sampling weights pass the same `weights=` (and `cluster=`): the statistic is then
+the generalized score statistic
+$\mathbf s^\top\mathbf I^{-1}\mathbf C^\top(\mathbf C\mathbf V\mathbf C^\top)^{-1}\mathbf C
+\mathbf I^{-1}\mathbf s$, with $\mathbf V$ the design-based (`se="sandwich"`) covariance and
+$\mathbf C$ the released restrictions (Boos, 1992; Rao, Scott & Skinner, 1998).
 
 #### `FitResult.jsi`
 
@@ -1647,7 +1659,7 @@ Every item loads on every factor (`F1`…`FD`, 2 to 9 factors) and the latent di
 $N(\mathbf 0,\mathbf I)$. The rotation is identified by fixing $D(D-1)/2$ slopes at 0 in
 echelon form: anchor $i$ has $a_{im}=0$ for $m>i$. The default anchors are the last item, then
 the one before it, and so on (mirt's `mirt(data, D)`); `anchors` names other items. Items are
-`TwoPL`, `GRM` or `GPCM`. Starting values come from polychoric correlations and an unrotated EFA.
+`TwoPL`, `ThreePL`, `FourPL`, `GRM`, `GPCM` or `Nominal`. Starting values come from polychoric correlations and an unrotated EFA.
 After the fit, each factor is reflected so that its slopes sum to a positive number. Two or three
 factors use product grids, four or five `Quadrature.qmc()`, six to nine
 `Quadrature.adaptive_qmc()` (per-pattern quasi-Monte Carlo points).
@@ -1660,7 +1672,9 @@ result.loadings(*, rotation="oblimin", se=False, **options) -> Loadings
 
 Standardized loadings $\boldsymbol\lambda_j=(\mathbf a_j/1.702)/\sqrt{1+\lVert\mathbf a_j/1.702\rVert^2}$
 of an exploratory fit, rotated by [`rotate`](#rotate) (`rotation="none"` for the unrotated
-ones; mirt `summary(fit, rotate = )`). `se=True` adds delta-method standard errors of the pattern
+ones; mirt `summary(fit, rotate = )`). As in mirt, the slopes of GPCM and nominal items with
+$K>2$ categories are first multiplied by $\sqrt{(K-1)\,1.702}$, and for nominal items also by
+$\max_k\mathrm{ak}_k/(K-1)$ (the largest scoring coefficient). `se=True` adds delta-method standard errors of the pattern
 loadings and factor correlations. `options` are passed to `rotate`.
 
 #### `FitResult.rotate`
@@ -2901,8 +2915,11 @@ multidimensional models (one or more groups) with normal latent distributions (e
 correlations free or fixed) and 2PL, GRM and GPCM items; other models raise `SpecificationError`.
 The result's `loglik` is the marginal log-likelihood at the estimates on its quadrature (by default
 the product grid for up to 3 factors, `Quadrature.qmc()` for 4–5 and `Quadrature.adaptive_qmc()`
-beyond), on which scores and the other methods run; `bootstrap()` and `profile_ci()` are not
-available. `history` adds the columns `stage`, `gain`, `acceptance`, `proposal_scale` and
+beyond), on which scores and the other methods run. `bootstrap()` refits every replicate by
+MH-RM, one at a time, with a key split from its `key` (so the bootstrap SEs include MH-RM's Monte
+Carlo error, like the estimates); `profile_ci()` profiles the likelihood on the result's
+quadrature by BA-EM, which gives the BA-EM fit's interval there (not with
+`Quadrature.adaptive_qmc()`). `history` adds the columns `stage`, `gain`, `acceptance`, `proposal_scale` and
 `complete_loglik`. The estimates carry Monte Carlo error (with the defaults, about 0.1–0.3 standard
 errors for well-determined parameters and more for weakly determined ones); a smaller `tol` reduces
 it at the cost of more cycles.

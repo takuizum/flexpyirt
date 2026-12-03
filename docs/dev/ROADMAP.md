@@ -255,6 +255,10 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
   `bootstrap(..., kind="nonparametric", weights=, cluster=)`, the Rao–Wu–Yue rescaling bootstrap.
   V91: every replicate against mirt refits with survey's `subbootweights()` multipliers, and a
   repeated-sampling study of an informative two-stage design. Check when V91 passes in the
+- [ ] Profile intervals and score tests under sampling weights and clusters (#217, DESIGN §37.8,
+  §38.8): `profile_ci()` with the Rao–Scott design effect on each cut-off, `lagrange()` as the
+  generalized score test with the design-based variance. V92 against an R recomputation (mirt
+  refits with `survey.weights`, numDeriv scores and Hessian). Check when V92 passes in the
   nightly CI.
 - [ ] Item designs (#184, DESIGN §39): `Model.with_item_design()` (LLTM for Rasch intercepts, 2PL
   intercepts or slopes), `FitResult.item_design`. Single group, one factor; JSON later. V67 against
@@ -343,6 +347,10 @@ Implemented on 2026-12-01; each item is checked when its comparison passes the n
   correlations, priors and bounds, parameters shared across items, several starts, weights and
   clusters (`se="sandwich"` / `"crossprod"`), and MAP / ML / WLE / PV scores. V89 against mirt EM
   on a fine grid and BA-EM on a Gauss–Hermite grid.
+- [ ] Exploratory models with 3PL, 4PL and nominal items (#215; nominal loadings with mirt's
+  scoring-function rescaling). V88 against mirt `mirt(data, 2, itemtype = )` (estimates,
+  log-likelihood, Oakes SEs, rotated loadings, rotated slopes and EAPs for 3PL; the 4PL on the
+  log posterior, since mirt's EM stops short of the maximum).
 - [ ] `compare_fits()` warns that the likelihood-ratio test between exploratory models with
   different numbers of factors is not chi-square (§41.8).
 
@@ -355,6 +363,9 @@ Each item is checked when its comparison passes the nightly CI.
   methods on a deterministic quadrature (product grid, QMC, or adaptive QMC for $D\ge6$). V74
   (agreement with BA-EM for $D=2$, exact factorization for $D=6$, mirt MH-RM on the six-factor
   exploratory 2PL of V78c and a three-factor confirmatory GRM).
+- [ ] `bootstrap()` and `profile_ci()` on MH-RM fits (#217, DESIGN §42.9): replicates refitted by
+  MH-RM with threaded keys; profiles by BA-EM on the result's quadrature. V93 (profile equal to
+  the BA-EM fit's; MH-RM bootstrap against BA-EM refits of the same replicates).
 
 - [ ] MH-RM with multiple groups (#215; group-wise item parameters and latent distributions).
   V90 against mirt `multipleGroup(method = "MHRM")` and EM. Non-normal latent distributions stay

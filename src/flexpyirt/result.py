@@ -1757,7 +1757,6 @@ class FitResult:
         bootstrap is the design-based rescaling bootstrap (Rao, Wu & Yue, 1992).
         """
         self._require_unrotated("bootstrap()")
-        self._require_em("bootstrap()")
         from flexpyirt.bootstrap import bootstrap
 
         return bootstrap(
@@ -1835,6 +1834,8 @@ class FitResult:
         level: float = 0.95,
         group: Any = None,
         item_names: list[str] | None = None,
+        weights: Any = None,
+        cluster: Any = None,
     ) -> pd.DataFrame:
         r"""Profile-likelihood confidence intervals of free parameters (DESIGN.md §37).
 
@@ -1859,25 +1860,41 @@ class FitResult:
             Confidence level.
         group, item_names
             As in :func:`fit`.
+        weights, cluster : array-like, optional
+            The fit's sampling weights (required for a weighted fit) and clusters, as in
+            :func:`fit`. The weighted log pseudo-likelihood is profiled and the cut-off of each
+            parameter is scaled by its design effect
+            :math:`\delta_k=[\mathbf H_w^{-1}\mathbf B_w\mathbf H_w^{-1}]_{kk}/
+            [\mathbf H_w^{-1}]_{kk}` (the design-based variance of ``se="sandwich"`` over the
+            inverse weighted information): the interval is
+            :math:`\{v:\ 2[\ell_w(\hat{\boldsymbol\eta})-\ell_{w,p}(v)]\le
+            \delta_k\chi^2_{1,\text{level}}\}` (Rao & Scott, 1984; DESIGN.md §37.8).
 
         Returns
         -------
         DataFrame
             ``parameter``, ``estimate``, ``lower``, ``upper``, ``lower_at_bound``,
-            ``upper_at_bound``.
+            ``upper_at_bound``; with ``weights`` or ``cluster`` also ``design_effect``
+            (:math:`\delta_k`).
 
         Raises
         ------
         SpecificationError
-            For unknown parameters, an invalid ``level``, data that are not the fitting data, an
-            ``EmpiricalHistogram`` latent distribution or sampling weights.
+            For unknown parameters, an invalid ``level``, data, weights or clusters that are not
+            the fit's, or an ``EmpiricalHistogram`` latent distribution.
         """
         self._require_unrotated("profile_ci()")
-        self._require_em("profile_ci()")
         from flexpyirt.inference import profile_ci
 
         return profile_ci(
-            self, data, params=params, level=level, group=group, item_names=item_names
+            self,
+            data,
+            params=params,
+            level=level,
+            group=group,
+            item_names=item_names,
+            weights=weights,
+            cluster=cluster,
         )
 
     def lagrange(
@@ -1888,6 +1905,8 @@ class FitResult:
         group: Any = None,
         item_names: list[str] | None = None,
         p_adjust: PAdjust = "none",
+        weights: Any = None,
+        cluster: Any = None,
     ) -> pd.DataFrame:
         r"""Lagrange multiplier (score) tests of releasing constraints (DESIGN.md §38).
 
@@ -1916,6 +1935,15 @@ class FitResult:
             As in :func:`fit`.
         p_adjust : {"none", "holm", "BH"}, default "none"
             Multiple-testing adjustment over the tests (Holm, 1979; Benjamini & Hochberg, 1995).
+        weights, cluster : array-like, optional
+            The fit's sampling weights (required for a weighted fit) and clusters, as in
+            :func:`fit`. The statistic is then the generalized score statistic with the
+            design-based variance of the weighted score (Boos, 1992; Rao, Scott & Skinner, 1998;
+            DESIGN.md §38.8),
+            :math:`\mathbf s^\top\mathbf H^{-1}\mathbf C^\top(\mathbf C\mathbf V
+            \mathbf C^\top)^{-1}\mathbf C\mathbf H^{-1}\mathbf s` with
+            :math:`\mathbf V=\mathbf H^{-1}\mathbf B\mathbf H^{-1}` as in ``se="sandwich"`` and
+            :math:`\mathbf C` the released restrictions.
 
         Returns
         -------
@@ -1925,13 +1953,22 @@ class FitResult:
         Raises
         ------
         SpecificationError
-            Unknown names, a parameter that is already free on its own, data that are not the
-            fitting data, an ``EmpiricalHistogram`` latent distribution or sampling weights.
+            Unknown names, a parameter that is already free on its own, data, weights or clusters
+            that are not the fit's, or an ``EmpiricalHistogram`` latent distribution.
         """
         self._require_unrotated("lagrange()")
         from flexpyirt.lagrange import lagrange
 
-        return lagrange(self, data, free, group=group, item_names=item_names, p_adjust=p_adjust)
+        return lagrange(
+            self,
+            data,
+            free,
+            group=group,
+            item_names=item_names,
+            p_adjust=p_adjust,
+            weights=weights,
+            cluster=cluster,
+        )
 
     def jsi(
         self,

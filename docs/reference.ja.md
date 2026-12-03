@@ -384,7 +384,8 @@ $W=(g(\hat{\boldsymbol\eta})-\mathbf c)^\top(\mathbf G\mathbf V\mathbf G^\top)^{
 #### `FitResult.profile_ci`
 
 ```text
-profile_ci(data, *, params=None, level=0.95, group=None, item_names=None) -> DataFrame
+profile_ci(data, *, params=None, level=0.95, group=None, item_names=None, weights=None,
+           cluster=None) -> DataFrame
 ```
 
 プロファイル尤度による信頼区間 $\{v: 2[\ell(\hat{\boldsymbol\eta})-\ell_p(v)]\le\chi^2_{1,\text{level}}\}$（事前分布があれば
@@ -393,13 +394,17 @@ profile_ci(data, *, params=None, level=0.95, group=None, item_names=None) -> Dat
 （`lower_at_bound` / `upper_at_bound`）。パラメタを固定した推定し直しが最大値をはっきり上回るとき（ほかの局所最大か、
 極端な値での数値の問題）、その端点は `ConvergenceWarning` とともに NaN。わずかな超過（境界上の最大値の手前で EM が
 止まった）なら最大値を移して探索し直す。`data` は推定に使ったデータ。`params` の既定はすべての自由パラメタ。戻り値は
-`parameter`、`estimate`、`lower`、`upper`、`lower_at_bound`、`upper_at_bound`。`EmpiricalHistogram` と標本ウェイトでは
-使えない。
+`parameter`、`estimate`、`lower`、`upper`、`lower_at_bound`、`upper_at_bound`。`EmpiricalHistogram` では使えない。
+標本ウェイトのある推定結果では同じ `weights=`（と `cluster=`）を渡す。ウェイト付きの対数擬似尤度をプロファイルし、
+閾値に各パラメタのデザイン効果 $\delta_k=[\mathbf H_w^{-1}\mathbf B_w\mathbf H_w^{-1}]_{kk}/[\mathbf H_w^{-1}]_{kk}$
+（`se="sandwich"` の分散をウェイト付き情報量の逆で割ったもの。Rao & Scott, 1984）を掛ける。$\delta_k$ は
+`design_effect` の列で返す。
 
 #### `FitResult.lagrange`
 
 ```text
-lagrange(data, free, *, group=None, item_names=None, p_adjust="none") -> DataFrame
+lagrange(data, free, *, group=None, item_names=None, p_adjust="none", weights=None,
+         cluster=None) -> DataFrame
 ```
 
 制約を外すことの Lagrange 乗数（スコア）検定（Rao, 1948; Glas, 1998。mirt の `lagrange()`）。`free` は検定の並び:
@@ -409,7 +414,11 @@ lagrange(data, free, *, group=None, item_names=None, p_adjust="none") -> DataFra
 $LM=\mathbf s^\top\mathbf I^{-1}\mathbf s\sim\chi^2_{df}$（$df$ は解放した数。事前分布があれば対数事後）。`data` は推定に使った
 データ。`p_adjust` は検定についての `"none"`、`"holm"`、`"BH"`。戻り値は検定ごとに 1 行: `parameters`、`X2`、`df`、`p`、
 `p_adjusted`（解放したモデルが識別できなければ `X2` は NaN）。未知の名前、すでに単独で自由なパラメタ、同じパラメタを
-2 回挙げた検定、推定に使ったものでないデータ、`EmpiricalHistogram` の潜在分布、標本ウェイトでは `SpecificationError`。
+2 回挙げた検定、推定に使ったものでないデータ・ウェイト・クラスタ、`EmpiricalHistogram` の潜在分布では
+`SpecificationError`。標本ウェイトのある推定結果では同じ `weights=`（と `cluster=`）を渡す。統計量は一般化スコア統計量
+$\mathbf s^\top\mathbf I^{-1}\mathbf C^\top(\mathbf C\mathbf V\mathbf C^\top)^{-1}\mathbf C\mathbf I^{-1}\mathbf s$
+（$\mathbf V$ はデザインベース（`se="sandwich"`）の共分散、$\mathbf C$ は解放した制約。Boos, 1992; Rao, Scott &
+Skinner, 1998）。
 
 #### `FitResult.jsi`
 
@@ -1474,7 +1483,7 @@ model.with_exploratory_factors(n_factors, *, anchors=None) -> Model
 
 全項目が全因子（`F1`…`FD`、2〜9 因子）に負荷し、潜在分布は $N(\mathbf 0,\mathbf I)$。回転は $D(D-1)/2$ 個の傾きを
 階段形に 0 に固定して識別する（アンカー $i$ は $m>i$ で $a_{im}=0$）。既定のアンカーは最後の項目、その 1 つ前の項目、
-…（mirt の `mirt(data, D)` と同じ）。`anchors` でほかの項目を指定できる。項目は `TwoPL`、`GRM`、`GPCM`。初期値は
+…（mirt の `mirt(data, D)` と同じ）。`anchors` でほかの項目を指定できる。項目は `TwoPL`、`ThreePL`、`FourPL`、`GRM`、`GPCM`、`Nominal`。初期値は
 ポリコリック相関と回転前の EFA から作る。推定後、各因子の傾きの和が正になるよう鏡映する。2〜3 因子は直積格子、
 4〜5 因子は `Quadrature.qmc()`、6〜9 因子は `Quadrature.adaptive_qmc()`（パターンごとの準モンテカルロ点）を使う。
 
@@ -1485,7 +1494,8 @@ result.loadings(*, rotation="oblimin", se=False, **options) -> Loadings
 ```
 
 探索的モデルの標準化負荷量 $\boldsymbol\lambda_j=(\mathbf a_j/1.702)/\sqrt{1+\lVert\mathbf a_j/1.702\rVert^2}$ を
-[`rotate`](#rotate) で回転したもの（`rotation="none"` で回転前。mirt の `summary(fit, rotate = )`）。`se=True` で
+[`rotate`](#rotate) で回転したもの（`rotation="none"` で回転前。mirt の `summary(fit, rotate = )`）。mirt と同じく、$K>2$ カテゴリの GPCM と名義反応の
+項目の傾きには先に $\sqrt{(K-1)\,1.702}$ を、名義反応ではさらに $\max_k\mathrm{ak}_k/(K-1)$（最大の得点係数）をかける。`se=True` で
 パターン負荷量と因子間相関のデルタ法の標準誤差を加える。`options` は `rotate` に渡す。
 
 #### `FitResult.rotate`
@@ -2620,7 +2630,9 @@ Metropolis–Hastings Robbins–Monro 推定（Cai, 2010）。`fit(spec, data, m
 （$\gamma_k=(g_1/k)^{g_2}$）を使う。既定値は mirt のもの。多次元モデル（1 群でも多母集団でもよい）で潜在分布が正規のもの（探索的・確認的。潜在相関は
 自由でも固定でもよい）と 2PL・GRM・GPCM 項目が対象で、それ以外は `SpecificationError`。結果の `loglik` は、その求積（既定は
 3 因子までは直積格子、4〜5 因子は `Quadrature.qmc()`、それ以上は `Quadrature.adaptive_qmc()`）上の推定値での周辺対数尤度で、
-採点やその他の機能もその求積で動く。`bootstrap()` と `profile_ci()` は使えない。`history` には列 `stage`・`gain`・`acceptance`・
+採点やその他の機能もその求積で動く。`bootstrap()` は各反復を `key` から分けたキーで 1 つずつ MH-RM で推定し直す
+（ブートストラップ SE には推定値と同じく MH-RM のモンテカルロ誤差が入る）。`profile_ci()` は結果の求積上の尤度を BA-EM で
+プロファイルし、その求積上の BA-EM の推定結果の区間になる（`Quadrature.adaptive_qmc()` では使えない）。`history` には列 `stage`・`gain`・`acceptance`・
 `proposal_scale`・`complete_loglik` が加わる。推定値にはモンテカルロ誤差がある（既定値では、よく決まるパラメタで標準誤差の
 約 0.1〜0.3 倍、決まりにくいものではそれ以上）。`tol` を小さくするとサイクルが増える代わりに小さくなる。
 

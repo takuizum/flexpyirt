@@ -4008,7 +4008,7 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
      パラメタも新しい最大値を使う）。
    - **大きな超過。** ほかの局所最大か、極端な値での数値の問題（#193: 傾き $10^{25}$ 程度での完全ファミリーの
      E-step の桁落ち）を意味する。その端点は NaN にし、`ConvergenceWarning` を出す。
-6. **未対応。** `EmpiricalHistogram`（固定できるパラメトリックな潜在分布がない）と標本ウェイト。推定し直しのバッチ化は
+6. **未対応。** `EmpiricalHistogram`（固定できるパラメトリックな潜在分布がない）。標本ウェイトは項目 8。推定し直しのバッチ化は
    まだで、1 パラメタに 20〜40 回の推定し直しがかかる。
 7. **照合（V65）。** LSAT7 の 2PL、分散自由の LSAT7 Rasch、シミュレーションの 3PL で mirt と比べる。
    - **Wald。** 3 つの検定（2 行の検定と C が 0 でない検定を含む）が相対 $10^{-7}$ 以内。
@@ -4018,6 +4018,25 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
      早く止まる（mirt の端点での逸脱度は 0.59）。
    - **3PL の比較。** mirt が収束したところでは flexpyirt の端点を $10^{-2}$ 以内で比べる（t04.a は除く）。flexpyirt の
      各端点は直接も確かめる: そこにパラメタを固定して推定し直すと、逸脱度が切断点に $2\times10^{-3}$ 以内で一致する。
+8. **標本ウェイトとクラスタ（#217、V92）。** `profile_ci(..., weights=, cluster=)`。ウェイト付きの推定結果には同じ
+   ウェイト（合計と正の行数が同じ）が要り、ウェイトのない推定結果は受け付けない。クラスタ付きの推定結果を `cluster=`
+   なしで使うと警告する。
+   - **擬似尤度。** プロファイルする関数はウェイト付きの対数擬似尤度 $\ell_w=\sum_iw_i\log L_i$（と事前分布）で、
+     ウェイト付きで推定し直す。標本設計のもとでは逸脱度は $\chi^2_1$ に従わない。スカラーのパラメタでは
+     $D_w(\eta_{k0})\to\delta_k\chi^2_1$、
+     $$\delta_k=\frac{[\mathbf H_w^{-1}\mathbf B_w\mathbf H_w^{-1}]_{kk}}{[\mathbf H_w^{-1}]_{kk}}$$
+     で、`se="sandwich"`（§17.6、同じウェイトとクラスタ）のデザインベースの分散をウェイト付き情報量の逆で割った
+     もの。1 次の Rao–Scott 補正（Rao & Scott, 1984; Lumley & Scott, 2014）で、1 パラメタなら漸近的に正確
+     （推定値の近くで $D_w(v)\approx(v-\hat\eta_k)^2/[\mathbf H_w^{-1}]_{kk}$、$\operatorname{Var}\hat\eta_k=
+     [\mathbf V]_{kk}$）。
+   - **区間。** $\{v:D_w(v)\le\delta_k\chi^2_{1,\text{level}}\}$。探索は同じで、閾値を $\delta_k\chi^2$、刻みを
+     $\sqrt{[\mathbf H_w^{-1}]_{kk}}$ から取る。1 次ではサンドイッチ SE の Wald 区間と同じで、推定値から離れると尤度の
+     形とパラメタの境界を保つ。$\mathbf H_w$（Oakes）と $\mathbf B_w$ は、厳しく推定し直した最大値で 1 回だけ評価する。
+     結果には `design_effect`（$\delta_k$）の列が付く。ウェイトもクラスタもなければ何も変わらない。
+   - **照合（V92）。** R での再計算と比べる：推定とすべての制約付き再推定は mirt の `survey.weights`、$\delta_k$ は
+     R で書いた対数尤度の numDeriv による個人スコアとウェイト付き対数尤度のヘッセ行列、端点は尺度調整した逸脱度の
+     `uniroot`。デザイン効果（1.54〜6.40）は相対 $1.6\times10^{-7}$ 以内、端点は $4.3\times10^{-8}$ 以内、§38.8 の
+     スコア統計量は $1.1\times10^{-7}$ 以内。
 
 ## 38. Lagrange 乗数（スコア）検定（#183）
 
@@ -4039,7 +4058,7 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
    だけを持ち、そのスコアは解放したものの符号反転になる（V66 の DIF のケースで −13.77 と +13.77）。全体を使う形は
    パラメタの付け替えに対して不変で、$d_A$ のスコアが 0 になる付け方 $(d_A,\ \delta=d_B-d_A)$ での解放分だけの形と一致する。
 5. **特異な情報量。** $\mathbf I$ が特異なら（識別できない解放。アンカーのない自由な潜在平均など）`X2` は NaN。
-6. **未対応。** `EmpiricalHistogram` と標本ウェイト（`SpecificationError`）。
+6. **未対応。** `EmpiricalHistogram`（`SpecificationError`）。標本ウェイトは項目 8。
 7. **mirt の `lagrange()`（V66）。** 2 つの点で誤っている。
    - **違うモデルの情報量。** 情報量を `mirt(dat, model, sv = ...)` で、項目の型も制約も渡さずに求めるので、LSAT7 の
      Rasch では、潜在分散を固定した 2PL の行列になる（$[\mathbf I^{-1}]_{11}$ が 0.0366 でなく 0.0289）。
@@ -4048,6 +4067,18 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
    - **代わりの参照値。** mirt 自身の部品から正しく組み立てた統計量: 解放したモデルのすべての自由パラメタについての
      mirt の対数尤度の Richardson 勾配（制約した組はまとめて動かす）と、そのモデルの mirt の Oakes 情報量（項目の型を
      保ち、解放した行を `const = "none"` で推定し、1 つだけ残った組は外す）。
+8. **標本ウェイトとクラスタ（#217、V92）。** `lagrange(..., weights=, cluster=)`。検査は §37.8 と同じ。ウェイト付き
+   擬似尤度のスコアの分散はデザインベースの $\mathbf B_w$（§17.6）で $\mathbf H_w$ ではないので、$LM$ は $\chi^2$ に
+   従わない。そこで一般化（頑健）スコア統計量を使う（Boos, 1992; Rao, Scott & Skinner, 1998）:
+   $$X^2=\mathbf s^\top\mathbf H^{-1}\mathbf C^\top\big(\mathbf C\mathbf H^{-1}\mathbf B
+   \mathbf H^{-1}\mathbf C^\top\big)^{-1}\mathbf C\mathbf H^{-1}\mathbf s\sim\chi^2_{df}$$
+   $\mathbf s$、$\mathbf H$（Oakes）、$\mathbf B$ は制約付き推定値での解放モデルのもの、$\mathbf C$ は解放モデルの
+   パラメタでの制約：解放した固定パラメタには $\mathbf e_k$、共有パラメタ $j$ から分けたパラメタ $k$ には
+   $\mathbf e_k-\mathbf e_j$（`_release`）。$\mathbf C\mathbf H^{-1}\mathbf s$ は
+   $\mathbf C(\hat{\boldsymbol\eta}-\tilde{\boldsymbol\eta})$（制約付き推定値からの 1 回の Newton ステップ）の
+   推定で、$\mathbf C\mathbf V\mathbf C^\top$ はそのデザインベースの分散。$\mathbf B=\mathbf H$ で制約付きの
+   スコア方程式が成り立てば、$X^2$ は項目 4 の $\mathbf s^\top\mathbf H^{-1}\mathbf s$ に一致する。V92 で照合
+   （mirt のウェイト付き制約付き推定値で、R の対数尤度の numDeriv によるスコアとヘッセ行列）。
 
 ## 39. 項目デザイン: LLTM と構造化した項目パラメタ（#184）
 
@@ -4553,7 +4584,8 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
    項目（既定は mirt と同じく最後の項目、その 1 つ前の項目、…）。返すのは `with_factors` 型のモデル（因子 `F1`, …, `FD`、全項目が
    全因子に負荷し、`correlated_factors=False`）で、階段形の 0 を固定し、フラグ `exploratory=True` を持つ。したがって
    Compile 層、E ステップ、M ステップ、Oakes の SE は変えない。§4.5 / §15.31 の回転の識別検査は階段形のパターンで
-   通る。第 1 段階の項目モデルは 2PL、GRM、GPCM（3PL / 4PL と名義反応は後）。多母集団、バイファクター / 2 層、
+   通る。項目モデルは 2PL、GRM、GPCM と、第 2 段階（#215、2026-12-02）の 3PL、4PL、名義反応。漸近線と得点関数は
+   確認的モデルと同じく推定する（初期値は 4 項の EFA の傾きで §4.10 の確認的モデルの規則に従う）。V88 で照合。多母集団、バイファクター / 2 層、
    正規でない潜在分布、FIPC、項目デザイン（§39）、潜在回帰（§34）とは組み合わせず、どれも `SpecificationError`。
 4. **初期値。** 局所解が多いので、初期値はデータから作る。ポリコリック相関（`flexpyctt.polychoric`。JAX 版の `flexpyirt.polychoric` はデータの形ごとに
    約 10 秒コンパイルする（2026-12-01 計測）ため NumPy 版を使う）→
@@ -4570,8 +4602,12 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
    $\boldsymbol\lambda_j=(\mathbf a_j/1.702)/\sqrt{1+\lVert\mathbf a_j/1.702\rVert^2}$（mirt の `summary()` と同じ）に
    かけ、共通性は $h_j^2=\lVert\boldsymbol\lambda_j\rVert^2$。$K>2$ カテゴリの GPCM 項目では、mirt の `Lambdas()` が先に
    傾きに $\sqrt{(K-1)\,1.702}$ をかける（GPCM の固定した得点では得点関数の再尺度化は 1）。flexpyirt も同じにする
-   （V75 を実行して判明、2026-12-02）。mirt はさらにその項目の行を最初の傾きの符号で鏡映するが、表示の符号が
-   変わるだけなので（基準は負荷量の 2 乗を使う）まねない。
+   （V75 を実行して判明、2026-12-02）。$K>2$ の名義反応の項目では、再尺度化は mirt の `nominal_rescale_d`、すなわち
+   固定した $\mathrm{ak}_0=0$ と $\mathrm{ak}_{K-1}=K-1$ を含む得点係数の $\max_k\mathrm{ak}_k/(K-1)$ なので、乗数は
+   $c_j=\sqrt{(K-1)\,1.702}\,\max_k\mathrm{ak}_k/(K-1)$ で推定値に依存する。7 項のデルタ法はこれを $\mathrm{ak}$ を通して
+   微分する（mirt 1.48.5 の `mirt:::Lambdas` を読んで確認、2026-12-02）。3PL と 4PL の項目は 2PL と同じく傾きだけを使う。
+   mirt はさらに GPCM と名義反応の項目の行を最初の傾きの符号で鏡映するが、表示の符号が変わるだけなので（基準は
+   負荷量の 2 乗を使う）まねない。
    - **GPA。** 直交（Jennrich, 2001）: $\boldsymbol\Lambda^*=\boldsymbol\Lambda\mathbf T$、$\mathbf T^\top\mathbf T=\mathbf I$。
      斜交（Jennrich, 2002）: $\boldsymbol\Lambda^*=\boldsymbol\Lambda\mathbf T^{-\top}$、$\boldsymbol\Phi=\mathbf T^\top\mathbf T$
      （$\mathbf T$ の列は単位長）。$f(\mathbf T)=Q(\boldsymbol\Lambda^*(\mathbf T))$ の勾配 $\mathbf G=\partial f/\partial\mathbf T$
@@ -4833,8 +4869,8 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
    `log_posterior` は NaN。`safeguard` はステップを半分にしたサイクル）に加えて `stage`、`gain`、`acceptance`、
    `proposal_scale`、`complete_loglik` を持つ（JSON には保存しない）。探索的モデルは SE の段の前に §41.2 の鏡映を
    行う（連鎖も一緒に）ので、`loadings()`、Louis の共分散からの回転後の SE を伴う `rotate()`（§41.7）、
-   `summary(rotation=)` が動く。`summary()` は収束の行に MH-RM と書く。推定し直す機能（`bootstrap()`、
-   `profile_ci()`）は、この段階では MH-RM の結果に対して `SpecificationError`。
+   `summary(rotation=)` が動く。`summary()` は収束の行に MH-RM と書く。`bootstrap()` と
+   `profile_ci()` は項目 9 のとおり。
 7. **照合（V74）。** (a) $D=2$ で直積格子上の BA-EM との一致: 相関が自由な確認的 2PL、探索的 GRM（$K=4$）と
    GPCM（$K=3$）。推定値はシード間のモンテカルロのばらつきから決めた許容誤差で、Louis の SE は Oakes の SE と、
    MH-RM の推定値での対数尤度は BA-EM の最大値と比べる。(b) 厳密な分解: V78a の 6 因子の独立クラスター 2PL を
@@ -4849,6 +4885,26 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
    0.16〜0.35）ので、mirt の既定値のままにする。SE は推定値で評価するので、その誤差を受け継ぐ。
 8. **作業順。** (1) カーネルと微分の確認、(2) 第 I〜III 段と V74a の推定値、(3) Louis の SE、(4) 結果（求積上の
    対数尤度、鏡映、JSON、summary）、(5) V74b と V74c。
+9. **MH-RM の推定結果のブートストラップとプロファイル区間（#217、V93）。**
+   - **`bootstrap()`** は各反復を MH-RM で推定し直す。反復のデータは BA-EM の推定結果と同じように作り（行の再標本化、
+     またはデータの欠測を保った反応の生成）、推定結果の `MHRM` の設定、推定値を初期値、SE なし、反復ごとのキーで
+     `_mhrm.fit_mhrm` を実行する。反復 $b$ は `split(split(key, B)[b])` を使い、前半でデータを作り、後半で MH-RM を
+     走らせるので、キーで全反復が再現する。反復は 1 つずつ推定する（MH-RM にはバッチの経路がない）。`statistic` には
+     `fit_mhrm` が返す `FitResult`（対数尤度は結果の求積上）を渡す。反復の推定値には元の推定値と同じく MH-RM の
+     モンテカルロ誤差が入るので、`boot_se` は MH-RM 推定量の SD。BA-EM で推定し直すと別の推定量のブートストラップに
+     なり、BA-EM で推定できる（固定した節点の）モデルでしか使えず、それは MH-RM の目的（§42.1）ではない。
+   - **`profile_ci()`** は結果の求積上の周辺尤度（`loglik` が報告するのと同じ関数）をプロファイルし、BA-EM
+     （`BAEM()`、`tol = 1e-9`、MH-RM の推定値から開始。最大値はまず推定し直す、§37.3）で最大化する。プロファイルには
+     決定的な制約付きの最大値が要り、確率的な MH-RM の再推定では得られない。したがって区間はその求積上の BA-EM の
+     推定結果の区間に等しい。`Quadrature.adaptive_qmc()`（6 因子以上）では節点が推定値に依存するので
+     `SpecificationError`。
+   - **照合（V93）。** (a) MH-RM の推定結果の `profile_ci()` が、同じ求積上の BA-EM の推定結果の `profile_ci()` と
+     $10^{-6}$ 以内で一致する（2 因子の確認的 2PL、相関を含む 3 パラメタ）。(b) `validation/simulation/mhrm_bootstrap.py`：
+     200 個のノンパラメトリックな MH-RM の反復を、同じ行で BA-EM でも推定する。反復の差は最大でブートストラップ SE の
+     0.21 倍（RMS）、MH-RM のブートストラップ SE は BA-EM のブートストラップ SE の 0.992〜1.042 倍、Oakes SE の
+     0.94〜1.15 倍。
+     (c) 単体テスト：反復がその行とキーでの `fit_mhrm` に等しいこと、同じキーで同じ反復、統計量付きのパラメトリック・
+     ブートストラップが動くこと。
 
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.

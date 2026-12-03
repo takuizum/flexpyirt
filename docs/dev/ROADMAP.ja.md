@@ -178,6 +178,10 @@
   `bootstrap(..., kind="nonparametric", weights=, cluster=)`（Rao–Wu–Yue のリスケーリング・ブートストラップ）。V91 で
   survey の `subbootweights()` の乗数による mirt の再推定とすべての反復を照合し、情報のある 2 段抽出の繰り返し標本で
   確かめる。夜間の CI で V91 が通ったらチェックを付ける。
+- [ ] 標本ウェイトとクラスタのもとでのプロファイル区間とスコア検定（#217、DESIGN §37.8、§38.8）: 閾値を Rao–Scott の
+  デザイン効果で尺度調整する `profile_ci()` と、デザインベースの分散を使う一般化スコア検定としての `lagrange()`。V92 で
+  R での再計算（mirt の `survey.weights` による再推定、numDeriv のスコアとヘッセ行列）と照合。夜間の CI で V92 が
+  通ったらチェックを付ける。
 - [ ] 項目デザイン（#184、DESIGN §39）: `Model.with_item_design()`（Rasch の切片の LLTM、2PL の切片または傾き）、
   `FitResult.item_design`。単一群・1 因子。JSON は後で。V67 で TAM と照合（SE は数値 Hessian で。TAM の値は違う）。
   夜間の CI で V67 が通ったらチェックを付ける。
@@ -245,6 +249,9 @@
 - [ ] 1 群を超える適応型 QMC（#215）: 平均・分散・相関が自由な多母集団、事前分布と境界、項目間で共有するパラメタ、
   複数の初期値、ウェイトとクラスター（`se="sandwich"` / `"crossprod"`）、MAP / ML / WLE / PV の得点。V89 で mirt の細かい
   格子の EM と、Gauss–Hermite 格子の BA-EM と照合。
+- [ ] 3PL、4PL、名義反応の項目による探索的モデル（#215。名義反応の負荷量は mirt の得点関数の再尺度化に合わせる）。
+  V88 で mirt `mirt(data, 2, itemtype = )` と照合（推定値、対数尤度、Oakes の SE、回転した負荷量、3PL の回転した
+  傾きと EAP。4PL は mirt の EM が最大値の手前で止まるので対数事後で比べる）。
 - [ ] `compare_fits()` は、因子数の違う探索的モデルの尤度比検定が $\chi^2$ に従わないことを警告する（§41.8）。
 
 ## MH-RM 推定（DESIGN §42）
@@ -254,6 +261,9 @@
   サンプラーによる Louis の情報量から。結果の対数尤度・採点・その他の機能は決定的な求積（直積格子、QMC、$D\ge6$ では
   適応型 QMC）上で。V74（$D=2$ で BA-EM との一致、$D=6$ で厳密な分解、V78c の 6 因子の探索的 2PL と 3 因子の確認的
   GRM で mirt MH-RM と比較）。
+- [ ] MH-RM の推定結果での `bootstrap()` と `profile_ci()`（#217、DESIGN §42.9）: 反復はキーを引き継いで MH-RM で推定
+  し直し、プロファイルは結果の求積上で BA-EM で求める。V93（プロファイルが BA-EM の推定結果のものと一致、MH-RM の
+  ブートストラップを同じ反復の BA-EM の推定と比較）。
 
 - [ ] 多母集団の MH-RM（#215。群ごとの項目パラメタと潜在分布）。V90 で mirt `multipleGroup(method = "MHRM")` と EM と
   照合。正規でない潜在分布は対象外のまま（mirt の MH-RM が受け付けず、参照がない）。
