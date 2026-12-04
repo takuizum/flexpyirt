@@ -19,7 +19,9 @@ intercepts in the cut points: :math:`Z_{ij}\sim N(a_j\theta_i,1)` and :math:`y_{
 :math:`-d_{jk}<Z_{ij}\le-d_{j,k+1}` (Albert & Chib, 1993), with ``State.d`` of shape
 :math:`(J,K_{\max}-1)` and the padding masked by ``Data.threshold_mask``. Everything here is a
 pure function of arrays; names, validation and results live in
-:mod:`flexpyirt.experimental.gibbs`.
+:mod:`flexpyirt.experimental.gibbs`. The 3PL (DESIGN.md §43.15; ``State.g`` set) adds latent
+guessing indicators :math:`W_{ij}` (Béguin & Glas, 2001; Sahu, 2002): the 2PL sweep runs on
+:math:`W` in place of :math:`y`, and :math:`g_j\mid W,y` is Beta.
 """
 
 from __future__ import annotations
@@ -75,6 +77,8 @@ class Prior(NamedTuple):
 
     ``group_mean_*`` and ``group_sd_*`` are the means and SDs of the priors of the focal groups'
     means and SDs (the latter truncated to positive); ``None`` for one group (DESIGN.md §43.13).
+    ``guessing_alpha`` and ``guessing_beta`` are the shapes of the Beta prior of the 3PL's lower
+    asymptotes; ``None`` without guessing (DESIGN.md §43.15).
     """
 
     slope_mean: Array
@@ -85,13 +89,16 @@ class Prior(NamedTuple):
     group_mean_sd: Array | None = None
     group_sd_mean: Array | None = None
     group_sd_sd: Array | None = None
+    guessing_alpha: Array | None = None
+    guessing_beta: Array | None = None
 
 
 class State(NamedTuple):
     """Carried state of one chain (``Z`` is redrawn at the start of each sweep).
 
     ``group_mean`` and ``group_sd`` (shape ``(G,)``, entry 0 fixed at 0 and 1) are the population
-    parameters with several groups and ``None`` with one.
+    parameters with several groups and ``None`` with one. ``g`` (shape ``(J,)``) holds the 3PL's
+    lower asymptotes and is ``None`` without guessing.
     """
 
     theta: Array
@@ -99,10 +106,11 @@ class State(NamedTuple):
     d: Array
     group_mean: Array | None = None
     group_sd: Array | None = None
+    g: Array | None = None
 
 
 class Moves(NamedTuple):
-    """Which group moves follow the sweep (static; hashable).
+    r"""Which group moves follow the sweep (static; hashable).
 
     ``scale_shape_offset`` is 0 for the correct move; tests set it to break the move's Jacobian and
     check that the joint-distribution test notices. ``collapsed_items`` replaces the augmented item
@@ -118,7 +126,11 @@ class Moves(NamedTuple):
     ``True`` for the correct collapsed graded item step and location move, and tests clear them
     (dropping the proposal density from the Metropolis ratio, and moving only the first threshold
     of each item in the location move, as for a 2PL intercept) to check that the
-    joint-distribution test notices.
+    joint-distribution test notices. ``guessing_complement`` is ``True`` for the correct 3PL
+    indicator draw; tests clear it (dropping :math:`1-g_j` from the denominator) to check that the
+    joint-distribution test notices. ``joint_guessing`` follows the 3PL's :math:`g_j\mid W` draw by
+    the joint step of :func:`_joint_guessing_items` (:math:`W` integrated out);
+    ``guessing_jacobian=False`` (test only) drops the logit Jacobian from that step's target.
     """
 
     location: bool = True
@@ -133,6 +145,9 @@ class Moves(NamedTuple):
     graded: bool = False
     threshold_proposal_ratio: bool = True
     count_thresholds: bool = True
+    guessing_complement: bool = True
+    joint_guessing: bool = True
+    guessing_jacobian: bool = True
 
 
 def std_normal_above(key: Array, lower: Array) -> Array:
@@ -1011,6 +1026,167 @@ def _scale_move(
     return new, accept.astype(state.theta.dtype)
 
 
+def _draw_indicators(key: Array, state: State, data: Data, moves: Moves) -> Array:
+    r"""Draw the 3PL's latent indicators :math:`W_{ij}` (DESIGN.md §43.15).
+
+    :math:`W_{ij}=0` when :math:`y_{ij}=0`, and for a correct response
+    :math:`P(W_{ij}=1\mid\cdot)=F(\eta_{ij})/(g_j+(1-g_j)F(\eta_{ij}))` (Béguin & Glas, 2001;
+    Sahu, 2002): 1 if the person knows the answer, 0 if the correct response is a guess.
+    ``moves.guessing_complement=False`` (test only) uses :math:`F/(g_j+F)`.
+    """
+    assert state.g is not None
+    eta = state.theta[:, None] * state.a[None, :] + state.d[None, :]
+    known = jax.nn.sigmoid(eta) if moves.logistic else ndtr(eta)
+    g = state.g[None, :]
+    guess = g * (1.0 - known) if moves.guessing_complement else g
+    prob = known / (known + guess)
+    u = jax.random.uniform(key, eta.shape, dtype=eta.dtype)
+    return data.y * (u < prob).astype(eta.dtype)
+
+
+def _draw_guessing(key: Array, indicators: Array, data: Data, prior: Prior) -> Array:
+    r"""Draw :math:`g_j\mid W,y` from its Beta conditional (DESIGN.md §43.15).
+
+    :math:`\mathrm{Beta}(\alpha_g+\sum_im_{ij}(1-W_{ij})y_{ij},\
+    \beta_g+\sum_im_{ij}(1-W_{ij})(1-y_{ij}))`: only the guesses inform :math:`g_j`.
+    """
+    assert prior.guessing_alpha is not None and prior.guessing_beta is not None
+    guessed = data.mask * (1.0 - indicators)
+    right = jnp.sum(guessed * data.y, axis=0)
+    wrong = jnp.sum(guessed * (1.0 - data.y), axis=0)
+    return jax.random.beta(
+        key, prior.guessing_alpha + right, prior.guessing_beta + wrong, dtype=right.dtype
+    )
+
+
+def _three_pl_item_log_posterior(
+    b: Array,
+    theta: Array,
+    y: Array,
+    observed: Array,
+    prior: Prior,
+    logistic: bool,
+    jacobian: bool = True,
+) -> Array:
+    r"""Log posterior of one 3PL item in :math:`(a,d,\lambda)`, :math:`g=1/(1+e^{-\lambda})`.
+
+    Given :math:`\theta` with :math:`W` and the augmentation integrated out (DESIGN.md §43.15):
+    :math:`\sum_im_i\{y_i\log(g+(1-g)F(\eta_i))+(1-y_i)\log((1-g)F(-\eta_i))\}` plus the normal
+    priors of :math:`a` and :math:`d` and the Beta prior of :math:`g` with the logit's Jacobian,
+    :math:`\alpha_g\log g+\beta_g\log(1-g)`. ``jacobian=False`` (test only) drops the Jacobian,
+    leaving :math:`(\alpha_g-1)\log g+(\beta_g-1)\log(1-g)`.
+    """
+    assert prior.guessing_alpha is not None and prior.guessing_beta is not None
+    a, d, lam = b[0], b[1], b[2]
+    eta = a * theta + d
+    log_f = jax.nn.log_sigmoid(eta) if logistic else log_ndtr(eta)
+    log_not_f = jax.nn.log_sigmoid(-eta) if logistic else log_ndtr(-eta)
+    log_g = jax.nn.log_sigmoid(lam)
+    log_not_g = jax.nn.log_sigmoid(-lam)
+    right = jnp.logaddexp(log_g, log_not_g + log_f)
+    wrong = log_not_g + log_not_f
+    loglik = jnp.sum(jnp.where(observed, jnp.where(y > 0.5, right, wrong), 0.0))
+    lam_a = 1.0 / prior.slope_sd**2
+    lam_d = 1.0 / prior.intercept_sd**2
+    shape_shift = 0.0 if jacobian else 1.0
+    return (
+        loglik
+        - 0.5 * lam_a * (a - prior.slope_mean) ** 2
+        - 0.5 * lam_d * (d - prior.intercept_mean) ** 2
+        + (prior.guessing_alpha - shape_shift) * log_g
+        + (prior.guessing_beta - shape_shift) * log_not_g
+    )
+
+
+def _joint_guessing_items(
+    key: Array,
+    state: State,
+    data: Data,
+    prior: Prior,
+    newton_steps: int,
+    logistic: bool,
+    jacobian: bool = True,
+) -> tuple[State, Array]:
+    r"""Draw :math:`(a_j,d_j,g_j)` jointly with :math:`W` and the augmentation integrated out.
+
+    Independence Metropolis in :math:`(a_j,d_j,\mathrm{logit}\,g_j)` with a Laplace-type proposal
+    (van Dyk & Park, 2008; DESIGN.md §43.15). The 3PL log-likelihood is not concave, so the
+    Newton steps and the proposal use the negative Hessian with its eigenvalues floored at
+    :math:`10^{-2}`; the start depends on the data only. Proposals with :math:`a_j\le0` are
+    rejected. Returns the new state and the mean acceptance over items.
+    """
+    assert state.g is not None and prior.guessing_alpha is not None
+    assert prior.guessing_beta is not None
+    theta = state.theta
+    dtype = theta.dtype
+    observed = data.mask > 0.0
+
+    def log_post(b: Array, y_j: Array, observed_j: Array) -> Array:
+        return _three_pl_item_log_posterior(b, theta, y_j, observed_j, prior, logistic, jacobian)
+
+    value = jax.vmap(log_post, in_axes=(0, 1, 1))
+    grad = jax.vmap(jax.grad(log_post), in_axes=(0, 1, 1))
+    hessian = jax.vmap(jax.hessian(log_post), in_axes=(0, 1, 1))
+
+    def floored_precision(b: Array) -> Array:
+        h = hessian(b, data.y, observed)
+        h = 0.5 * (h + jnp.swapaxes(h, -1, -2))
+        eigval, eigvec = jnp.linalg.eigh(-h)
+        floored = jnp.maximum(eigval, 1e-2)
+        precision: Array = jnp.einsum("jab,jb,jcb->jac", eigvec, floored, eigvec)
+        return precision
+
+    def newton(_step: Array, b: Array) -> Array:
+        step: Array = jnp.linalg.solve(floored_precision(b), grad(b, data.y, observed)[..., None])[
+            ..., 0
+        ]
+        norm = jnp.linalg.norm(step, axis=-1, keepdims=True)
+        moved: Array = b + step * jnp.minimum(1.0, 1.0 / jnp.maximum(norm, 1e-300))
+        return moved
+
+    n_items = state.a.shape[0]
+    with_guess = jnp.mean(data.y * data.mask, axis=0) / jnp.maximum(
+        jnp.mean(data.mask, axis=0), 1e-12
+    )
+    start_g = prior.guessing_alpha / (prior.guessing_alpha + prior.guessing_beta)
+    p = jnp.clip((with_guess - start_g) / (1.0 - start_g), 0.02, 0.98)
+    start = jnp.stack(
+        [
+            jnp.broadcast_to(prior.slope_mean, (n_items,)).astype(dtype),
+            jnp.sqrt(2.0) * ndtri(p),
+            jnp.broadcast_to(jnp.log(start_g / (1.0 - start_g)), (n_items,)).astype(dtype),
+        ],
+        axis=-1,
+    )
+    mode = jax.lax.fori_loop(0, newton_steps, newton, start)
+    precision = floored_precision(mode)
+    chol = jnp.linalg.cholesky(jnp.linalg.inv(precision))
+    key_p, key_u = jax.random.split(key)
+    proposal = mode + jnp.einsum(
+        "jkl,jl->jk", chol, jax.random.normal(key_p, mode.shape, dtype=dtype)
+    )
+
+    def log_q(b: Array) -> Array:
+        r = b - mode
+        return -0.5 * jnp.einsum("jk,jkl,jl->j", r, precision, r)
+
+    current = jnp.stack([state.a, state.d, jnp.log(state.g) - jnp.log1p(-state.g)], axis=-1)
+    log_ratio = (
+        value(proposal, data.y, observed)
+        - value(current, data.y, observed)
+        - log_q(proposal)
+        + log_q(current)
+    )
+    log_ratio = jnp.where(proposal[:, 0] > 0.0, log_ratio, -jnp.inf)
+    log_ratio = jnp.where(jnp.isnan(log_ratio), -jnp.inf, log_ratio)
+    accept = jnp.log(jax.random.uniform(key_u, (n_items,), dtype=dtype)) < log_ratio
+    new = jnp.where(accept[:, None], proposal, current)
+    return (
+        state._replace(a=new[:, 0], d=new[:, 1], g=jax.nn.sigmoid(new[:, 2])),
+        jnp.mean(accept.astype(dtype)),
+    )
+
+
 def sweep(key: Array, state: State, data: Data, prior: Prior, moves: Moves) -> tuple[State, Array]:
     """One Gibbs sweep followed by the group moves (DESIGN.md §43.4).
 
@@ -1027,10 +1203,21 @@ def sweep(key: Array, state: State, data: Data, prior: Prior, moves: Moves) -> t
         raise SpecificationError("several groups need data.group and the population priors")
     if grouped and moves.common_slope:
         raise SpecificationError("several groups are not available with common_slope")
+    guessing = state.g is not None
+    if guessing and (prior.guessing_alpha is None or prior.guessing_beta is None):
+        raise SpecificationError("the 3PL needs the guessing prior")
+    if guessing and (moves.graded or moves.common_slope):
+        raise SpecificationError("guessing is not available with graded or common_slope")
     if moves.graded:
         return _sweep_graded(key, state, data, prior, moves)
-    population = (state.group_mean, state.group_sd)
+    population = (state.group_mean, state.group_sd, state.g)
     key_z, key_t, key_i, key_l, key_s = jax.random.split(key, 5)
+    full_data = data
+    if guessing:
+        # 3PL (§43.15): the 2PL sweep runs on the indicators W in place of y. fold_in keeps the
+        # random streams of the other models unchanged.
+        indicators = _draw_indicators(jax.random.fold_in(key_z, 1), state, data, moves)
+        data = data._replace(y=indicators)
     if moves.logistic:
         w = _draw_omega(key_z, state)
         wu = data.y - 0.5
@@ -1073,8 +1260,23 @@ def sweep(key: Array, state: State, data: Data, prior: Prior, moves: Moves) -> t
             key_w = jax.random.fold_in(key_i, 1)
             a, d = _ancillary_items(key_w, z, theta, a, d, data, prior)
         state, item_accept = State(theta=theta, a=a, d=d), zero
-    state = state._replace(group_mean=population[0], group_sd=population[1])
-    return _population_and_moves(key_t, key_l, key_s, state, data, prior, moves, item_accept)
+    state = state._replace(group_mean=population[0], group_sd=population[1], g=population[2])
+    if guessing:
+        state = state._replace(
+            g=_draw_guessing(jax.random.fold_in(key_z, 2), data.y, full_data, prior)
+        )
+        if moves.joint_guessing:
+            # W is stale from here on; it is redrawn at the start of the next sweep.
+            state, item_accept = _joint_guessing_items(
+                jax.random.fold_in(key_z, 3),
+                state,
+                full_data,
+                prior,
+                moves.newton_steps,
+                moves.logistic,
+                moves.guessing_jacobian,
+            )
+    return _population_and_moves(key_t, key_l, key_s, state, full_data, prior, moves, item_accept)
 
 
 def _population_and_moves(
@@ -1158,7 +1360,8 @@ class ChainOutput(NamedTuple):
     """Output of :func:`run_chains`, each with a leading chain axis.
 
     ``acceptance`` has the three rates of :func:`sweep`; ``group_mean`` and ``group_sd`` are the
-    population draws with several groups, ``None`` with one.
+    population draws with several groups, ``None`` with one; ``g`` the 3PL's lower asymptotes,
+    ``None`` without guessing.
     """
 
     a: Array
@@ -1169,6 +1372,7 @@ class ChainOutput(NamedTuple):
     acceptance: Array
     group_mean: Array | None = None
     group_sd: Array | None = None
+    g: Array | None = None
 
 
 def _run_one_chain(
@@ -1196,7 +1400,7 @@ def _run_one_chain(
         carry: tuple[State, Array, Array, Array, Array], k: Array
     ) -> tuple[
         tuple[State, Array, Array, Array, Array],
-        tuple[Array, Array, Array | None, Array | None, Array | None],
+        tuple[Array, Array, Array | None, Array | None, Array | None, Array | None],
     ]:
         state, accepted_total, mean, m2, count = carry
 
@@ -1214,7 +1418,14 @@ def _run_one_chain(
         delta = theta - mean
         mean = mean + delta / count
         m2 = m2 + delta * (theta - mean)
-        out = (state.a, state.d, theta if store_theta else None, state.group_mean, state.group_sd)
+        out = (
+            state.a,
+            state.d,
+            theta if store_theta else None,
+            state.group_mean,
+            state.group_sd,
+            state.g,
+        )
         return (state, accepted_total, mean, m2, count), out
 
     carry0 = (
@@ -1224,7 +1435,7 @@ def _run_one_chain(
         zeros,
         jnp.zeros((), dtype=zeros.dtype),
     )
-    (_, accepted_total, mean, m2, _), (a, d, theta, group_mean, group_sd) = jax.lax.scan(
+    (_, accepted_total, mean, m2, _), (a, d, theta, group_mean, group_sd, g) = jax.lax.scan(
         draw_step, carry0, jax.random.split(key_draws, n_draws)
     )
     return ChainOutput(
@@ -1236,6 +1447,7 @@ def _run_one_chain(
         acceptance=accepted_total / (n_draws * thin),
         group_mean=group_mean,
         group_sd=group_sd,
+        g=g,
     )
 
 

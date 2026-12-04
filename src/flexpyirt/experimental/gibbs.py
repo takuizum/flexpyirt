@@ -1,11 +1,10 @@
-r"""Bayesian probit / logistic 2PL, logistic Rasch and probit graded models by Gibbs sampling.
-
-Experimental (DESIGN.md §43).
+r"""Bayesian 2PL, 3PL, Rasch and graded models by Gibbs sampling (experimental; DESIGN.md §43).
 
 .. warning::
    Experimental: the API may change without a deprecation period. Calling
-   :func:`gibbs_probit_2pl`, :func:`gibbs_logistic_2pl`, :func:`gibbs_logistic_rasch` or
-   :func:`gibbs_probit_graded` emits :class:`~flexpyirt.experimental.ExperimentalWarning`.
+   :func:`gibbs_probit_2pl`, :func:`gibbs_logistic_2pl`, :func:`gibbs_logistic_rasch`,
+   :func:`gibbs_probit_graded`, :func:`gibbs_probit_3pl` or :func:`gibbs_logistic_3pl` emits
+   :class:`~flexpyirt.experimental.ExperimentalWarning`.
 """
 
 from __future__ import annotations
@@ -32,8 +31,10 @@ __all__ = [
     "GibbsPriors",
     "GibbsResult",
     "gibbs_logistic_2pl",
+    "gibbs_logistic_3pl",
     "gibbs_logistic_rasch",
     "gibbs_probit_2pl",
+    "gibbs_probit_3pl",
     "gibbs_probit_graded",
 ]
 
@@ -50,7 +51,9 @@ class GibbsPriors:
     priors :math:`\mu_g\sim N(m_\mu,s_\mu^2)` and :math:`\sigma_g\sim N(m_\sigma,s_\sigma^2)`
     truncated to :math:`\sigma_g>0` (a half-normal-type prior on an SD; Gelman, 2006). For
     :func:`gibbs_probit_graded` the intercept prior is that of each threshold, the thresholds of an
-    item restricted to be ordered (DESIGN.md §43.14).
+    item restricted to be ordered (DESIGN.md §43.14). For the 3PL samplers the lower asymptotes
+    have :math:`g_j\sim\mathrm{Beta}(\alpha_g,\beta_g)` on the natural scale (as
+    :class:`~flexpyirt.priors.BetaPrior`; DESIGN.md §43.15).
 
     Parameters
     ----------
@@ -63,6 +66,10 @@ class GibbsPriors:
     group_sd_mean, group_sd_sd : float
         :math:`m_\sigma` and :math:`s_\sigma>0` of the prior of the focal groups' SDs before
         truncation.
+    guessing_alpha, guessing_beta : float
+        Shapes :math:`\alpha_g,\beta_g>0` of the Beta prior of the 3PL's lower asymptotes; the
+        default :math:`\mathrm{Beta}(5,17)` has mean 0.23 and a central 95% interval of about
+        :math:`(0.08,0.43)`.
     """
 
     slope_mean: float = 1.0
@@ -73,6 +80,8 @@ class GibbsPriors:
     group_mean_sd: float = 2.0
     group_sd_mean: float = 1.0
     group_sd_sd: float = 1.0
+    guessing_alpha: float = 5.0
+    guessing_beta: float = 17.0
 
     def __post_init__(self) -> None:
         """Validate the prior parameters."""
@@ -85,11 +94,20 @@ class GibbsPriors:
             "group_mean_sd",
             "group_sd_mean",
             "group_sd_sd",
+            "guessing_alpha",
+            "guessing_beta",
         ):
             value = getattr(self, name)
             if not np.isfinite(value):
                 raise SpecificationError(f"{name} must be finite; got {value!r}")
-        for name in ("slope_sd", "intercept_sd", "group_mean_sd", "group_sd_sd"):
+        for name in (
+            "slope_sd",
+            "intercept_sd",
+            "group_mean_sd",
+            "group_sd_sd",
+            "guessing_alpha",
+            "guessing_beta",
+        ):
             if getattr(self, name) <= 0:
                 raise SpecificationError(f"{name} must be positive; got {getattr(self, name)!r}")
 
@@ -114,12 +132,14 @@ class GibbsResult:
         Acceptance rate of the scale move per chain during sampling (0 when it is off).
     item_acceptance : numpy.ndarray, shape (n_chains,)
         Acceptance rate of the collapsed item step per chain, averaged over items (0 with
-        ``item_step="augmented"`` or ``"asis"``).
+        ``item_step="augmented"`` or ``"asis"``); for the 3PL with ``guessing_step="joint"``, the
+        acceptance of the joint :math:`(a_j,d_j,g_j)` step.
     priors : GibbsPriors
         The priors used.
     settings : dict
-        ``model`` (``"2pl"``, ``"rasch"`` or ``"graded"``), ``link`` (``"probit"`` or ``"logit"``),
-        ``n_warmup``, ``n_draws``, ``thin``, ``item_step``, ``location_move``, ``scale_move``.
+        ``model`` (``"2pl"``, ``"3pl"``, ``"rasch"`` or ``"graded"``), ``link`` (``"probit"`` or
+        ``"logit"``), ``n_warmup``, ``n_draws``, ``thin``, ``item_step``, ``location_move``,
+        ``scale_move``.
     latent_sd : numpy.ndarray or None, shape (n_chains, n_draws)
         Draws of the latent SD :math:`\tau` of the Rasch model; ``None`` for the 2PL.
     group_names : tuple or None
@@ -131,6 +151,8 @@ class GibbsResult:
         Acceptance rate of the groups' SD step per chain, averaged over the focal groups.
     n_categories : tuple of int or None
         Number of categories :math:`K_j` per item for the graded model; ``None`` otherwise.
+    g : numpy.ndarray or None, shape (n_chains, n_draws, n_items)
+        Draws of the 3PL's lower asymptotes; ``None`` for the other models.
     """
 
     item_names: tuple[str, ...]
@@ -149,6 +171,7 @@ class GibbsResult:
     group_sd: NDArray[np.float64] | None = None
     group_sd_acceptance: NDArray[np.float64] | None = None
     n_categories: tuple[int, ...] | None = None
+    g: NDArray[np.float64] | None = None
 
     @property
     def n_chains(self) -> int:
@@ -169,7 +192,7 @@ class GibbsResult:
             One row per (``parameter``, ``item``): ``a`` and ``d`` per item for the 2PL; ``d`` per
             item and ``("latent_sd", "theta")`` for the Rasch model; ``a`` and ``d1``, ``d2``, ...
             (mirt's names) for the graded model, each threshold for the items that have it;
-            with several groups also
+            ``a``, ``d`` and ``g`` for the 3PL; with several groups also
             ``("group_mean", g)`` and ``("group_sd", g)`` for each focal group ``g`` (the second
             level holds the group label as a string). Columns ``mean``, ``sd``,
             ``q2.5``, ``q50``, ``q97.5``, ``mcse_mean``, ``rhat`` (rank-normalized split),
@@ -187,6 +210,8 @@ class GibbsResult:
                     for j, item in enumerate(self.item_names)
                     if k < self.n_categories[j] - 1
                 ]
+        if self.g is not None:
+            entries += [("g", item, self.g[:, :, j]) for j, item in enumerate(self.item_names)]
         if self.latent_sd is not None:
             entries.append(("latent_sd", "theta", self.latent_sd))
         if self.group_names is not None:
@@ -328,13 +353,16 @@ def _initial_states(
     common_slope: bool = False,
     n_groups: int = 1,
     n_categories: tuple[int, ...] | None = None,
+    guessing_mean: float | None = None,
 ) -> _gibbs.State:
     r"""Dispersed starting values: intercepts from the proportions, slopes 1, persons 0.
 
     With ``common_slope`` each chain starts with one slope shared by all items. With several
     groups the focal groups' means start near 0 and their SDs near 1 (jittered per chain, from a
     ``fold_in`` of the key so the one-group starting values are unchanged). With ``n_categories``
-    (graded model) the thresholds come from :func:`_graded_initial_thresholds`.
+    (graded model) the thresholds come from :func:`_graded_initial_thresholds`. With
+    ``guessing_mean`` (3PL) the lower asymptotes start near the prior mean, from a ``fold_in`` of
+    the key.
 
     With :math:`a=1` and :math:`\theta\sim N(0,1)`, :math:`P=\Phi(d/\sqrt2)` for the probit and
     approximately :math:`\sigma(d/\sqrt{1+\pi/8})` for the logit.
@@ -351,13 +379,17 @@ def _initial_states(
     if n_categories is not None:
         d = _graded_initial_thresholds(key_d, values, n_categories, n_chains)
     theta = jnp.zeros((n_chains, n_persons))
+    state = _gibbs.State(theta=theta, a=a, d=d)
+    if guessing_mean is not None:
+        jitter = 0.05 * jax.random.normal(jax.random.fold_in(key, 2), (n_chains, n_items))
+        state = state._replace(g=jnp.clip(guessing_mean + jitter, 0.02, 0.6))
     if n_groups == 1:
-        return _gibbs.State(theta=theta, a=a, d=d)
+        return state
     key_m, key_s = jax.random.split(jax.random.fold_in(key, 1))
     focal = jnp.arange(n_groups) > 0
     group_mean = jnp.where(focal, 0.3 * jax.random.normal(key_m, (n_chains, n_groups)), 0.0)
     group_sd = jnp.where(focal, jnp.exp(0.2 * jax.random.normal(key_s, (n_chains, n_groups))), 1.0)
-    return _gibbs.State(theta=theta, a=a, d=d, group_mean=group_mean, group_sd=group_sd)
+    return state._replace(group_mean=group_mean, group_sd=group_sd)
 
 
 def gibbs_probit_2pl(
@@ -799,6 +831,258 @@ def gibbs_probit_graded(
     )
 
 
+def gibbs_probit_3pl(
+    responses: ArrayLike | pd.DataFrame,
+    *,
+    key: jax.Array,
+    n_chains: int = 4,
+    n_warmup: int = 1000,
+    n_draws: int = 1000,
+    thin: int = 1,
+    priors: GibbsPriors | None = None,
+    item_step: Literal["collapsed", "augmented", "asis"] = "collapsed",
+    guessing_step: Literal["joint", "conditional"] = "joint",
+    location_move: bool = True,
+    scale_move: bool = True,
+    store_theta: bool = False,
+    group: ArrayLike | pd.Series | None = None,
+    reference_group: Hashable | None = None,
+) -> GibbsResult:
+    r"""Draw from the posterior of a probit 3PL by data-augmentation Gibbs sampling.
+
+    Model: :math:`P(y_{ij}=1\mid\theta_i)=g_j+(1-g_j)\Phi(a_j\theta_i+d_j)` with the priors of
+    :class:`GibbsPriors`, :math:`g_j\sim\mathrm{Beta}(\alpha_g,\beta_g)`. Each sweep draws the
+    latent indicators :math:`W_{ij}` (1: the person knows the answer, 0: a guess; :math:`W_{ij}=0`
+    when :math:`y_{ij}=0`, otherwise
+    :math:`P(W_{ij}=1)=\Phi(\eta_{ij})/(g_j+(1-g_j)\Phi(\eta_{ij}))`; Béguin & Glas, 2001;
+    Sahu, 2002), then the probit 2PL sweep of :func:`gibbs_probit_2pl` on :math:`W` (Albert,
+    1992), then
+    :math:`g_j\sim\mathrm{Beta}(\alpha_g+\sum_im_{ij}(1-W_{ij})y_{ij},\beta_g+\sum_im_{ij}(1-W_{ij})
+    (1-y_{ij}))`, then (by default) the location and scale group moves (Liu & Sabatti, 2000;
+    DESIGN.md §43.15). Missing responses (NaN) are skipped. The lower asymptote is weakly
+    identified; its prior matters, and :math:`g_j` mixes more slowly than :math:`a_j` and
+    :math:`d_j`.
+
+
+    Parameters
+    ----------
+    responses : array_like or pandas.DataFrame, shape (n_persons, n_items)
+        0/1 responses; NaN for missing.
+    key : jax.Array
+        PRNG key; the run is a deterministic function of the data, the settings and the key.
+    n_chains : int
+        Number of independent chains (run in parallel with ``vmap``).
+    n_warmup : int
+        Sweeps discarded at the start of each chain.
+    n_draws : int
+        Draws kept per chain.
+    thin : int
+        Sweeps per kept draw.
+    priors : GibbsPriors, optional
+        Priors; ``guessing_alpha`` and ``guessing_beta`` give the Beta prior of :math:`g_j`.
+        Defaults to ``GibbsPriors()``.
+    item_step : {"collapsed", "augmented", "asis"}
+        How :math:`(a_j,d_j)` are drawn given the indicators :math:`W`, as in
+        :func:`gibbs_probit_2pl` with :math:`W` in place of :math:`y`: ``"collapsed"`` (default)
+        with :math:`Z` integrated out (van Dyk & Park, 2008), ``"augmented"`` given :math:`Z`
+        (Albert, 1992), ``"asis"`` adding the ancillary draw (Yu & Meng, 2011).
+    guessing_step : {"joint", "conditional"}
+        ``"joint"`` (default) follows the draws given :math:`W` by an independence Metropolis step
+        on :math:`(a_j,d_j,\mathrm{logit}\,g_j)` with :math:`W` and the augmentation integrated
+        out (Laplace-type proposal; van Dyk & Park, 2008), which breaks the coupling of
+        :math:`g_j` and :math:`d_j` through :math:`W`; ``"conditional"`` keeps only the draws
+        given :math:`W` (Béguin & Glas, 2001), cheaper but slower to mix (DESIGN.md §43.15).
+    location_move, scale_move : bool
+        Whether to add the location and scale group moves after each sweep. They leave every
+        :math:`a_j\theta_i+d_j` unchanged, so the likelihood is invariant and :math:`g_j` does not
+        move. The scale move needs more persons than items.
+    store_theta : bool
+        Keep every draw of the person parameters; otherwise only their posterior means and SDs.
+    group : array_like or pandas.Series, optional, shape (n_persons,)
+        Group label of each person for a multiple-group model, as in
+        :func:`gibbs_probit_2pl` (DESIGN.md §43.13).
+    reference_group : hashable, optional
+        Label of the reference group; defaults to the first label in order of appearance.
+
+    Returns
+    -------
+    GibbsResult
+        Draws with ``g`` (shape (n_chains, n_draws, n_items)) and a :meth:`~GibbsResult.summary`
+        with rows ``a``, ``d`` and ``g``; ``settings["model"]`` is ``"3pl"``.
+
+    Raises
+    ------
+    SpecificationError
+        Responses other than 0, 1 or NaN; non-positive counts; the scale move with
+        ``n_persons <= n_items`` (with groups as in :func:`gibbs_probit_2pl`); invalid groups.
+    PrecisionError
+        64-bit floating point is not enabled in JAX.
+
+    Warns
+    -----
+    ExperimentalWarning
+        Always: this function is experimental.
+    """
+    warnings.warn(
+        "gibbs_probit_3pl is experimental; its API may change without notice",
+        ExperimentalWarning,
+        stacklevel=2,
+    )
+    if guessing_step not in ("joint", "conditional"):
+        raise SpecificationError(
+            f"guessing_step must be 'joint' or 'conditional'; got {guessing_step!r}"
+        )
+    allowed = (
+        "collapsed",
+        "augmented",
+        "asis",
+    )
+    if item_step not in allowed:
+        raise SpecificationError(f"item_step must be one of {allowed}; got {item_step!r}")
+    return _run(
+        responses,
+        logistic=False,
+        guessing=True,
+        joint_guessing=guessing_step == "joint",
+        key=key,
+        n_chains=n_chains,
+        n_warmup=n_warmup,
+        n_draws=n_draws,
+        thin=thin,
+        priors=priors,
+        item_step=item_step,
+        location_move=location_move,
+        scale_move=scale_move,
+        store_theta=store_theta,
+        group=group,
+        reference_group=reference_group,
+    )
+
+
+def gibbs_logistic_3pl(
+    responses: ArrayLike | pd.DataFrame,
+    *,
+    key: jax.Array,
+    n_chains: int = 4,
+    n_warmup: int = 1000,
+    n_draws: int = 1000,
+    thin: int = 1,
+    priors: GibbsPriors | None = None,
+    item_step: Literal["collapsed", "augmented"] = "collapsed",
+    guessing_step: Literal["joint", "conditional"] = "joint",
+    location_move: bool = True,
+    scale_move: bool = True,
+    store_theta: bool = False,
+    group: ArrayLike | pd.Series | None = None,
+    reference_group: Hashable | None = None,
+) -> GibbsResult:
+    r"""Draw from the posterior of a logistic 3PL by Pólya–Gamma Gibbs sampling.
+
+    Model: :math:`P(y_{ij}=1\mid\theta_i)=g_j+(1-g_j)/(1+e^{-(a_j\theta_i+d_j)})`, the model of
+    :class:`~flexpyirt.ThreePL` (upper asymptote 1), with the priors of :class:`GibbsPriors`,
+    :math:`g_j\sim\mathrm{Beta}(\alpha_g,\beta_g)` (as :class:`~flexpyirt.priors.BetaPrior` on the
+    natural scale). Each sweep draws the latent indicators :math:`W_{ij}` (Béguin & Glas, 2001;
+    Sahu, 2002), given which the 2PL part is a logistic regression on :math:`W`, then the
+    Pólya–Gamma sweep of :func:`gibbs_logistic_2pl` on :math:`W` (Polson, Scott & Windle, 2013),
+    then :math:`g_j` from its Beta conditional, then (by default) the location and scale group
+    moves (DESIGN.md §43.15). Missing responses (NaN) are skipped. The lower asymptote is weakly
+    identified; its prior matters, and :math:`g_j` mixes more slowly than :math:`a_j` and
+    :math:`d_j`.
+
+
+    Parameters
+    ----------
+    responses : array_like or pandas.DataFrame, shape (n_persons, n_items)
+        0/1 responses; NaN for missing.
+    key : jax.Array
+        PRNG key; the run is a deterministic function of the data, the settings and the key.
+    n_chains : int
+        Number of independent chains (run in parallel with ``vmap``).
+    n_warmup : int
+        Sweeps discarded at the start of each chain.
+    n_draws : int
+        Draws kept per chain.
+    thin : int
+        Sweeps per kept draw.
+    priors : GibbsPriors, optional
+        Priors; ``guessing_alpha`` and ``guessing_beta`` give the Beta prior of :math:`g_j`.
+        Defaults to ``GibbsPriors()``.
+    item_step : {"collapsed", "augmented"}
+        How :math:`(a_j,d_j)` are drawn given the indicators :math:`W`, as in
+        :func:`gibbs_logistic_2pl` with :math:`W` in place of :math:`y`: ``"collapsed"`` (default)
+        with :math:`\omega` integrated out, ``"augmented"`` given :math:`\omega`.
+    guessing_step : {"joint", "conditional"}
+        ``"joint"`` (default) follows the draws given :math:`W` by an independence Metropolis step
+        on :math:`(a_j,d_j,\mathrm{logit}\,g_j)` with :math:`W` and the augmentation integrated
+        out (Laplace-type proposal; van Dyk & Park, 2008), which breaks the coupling of
+        :math:`g_j` and :math:`d_j` through :math:`W`; ``"conditional"`` keeps only the draws
+        given :math:`W` (Béguin & Glas, 2001), cheaper but slower to mix (DESIGN.md §43.15).
+    location_move, scale_move : bool
+        Whether to add the location and scale group moves after each sweep. They leave every
+        :math:`a_j\theta_i+d_j` unchanged, so the likelihood is invariant and :math:`g_j` does not
+        move. The scale move needs more persons than items.
+    store_theta : bool
+        Keep every draw of the person parameters; otherwise only their posterior means and SDs.
+    group : array_like or pandas.Series, optional, shape (n_persons,)
+        Group label of each person for a multiple-group model, as in
+        :func:`gibbs_probit_2pl` (DESIGN.md §43.13).
+    reference_group : hashable, optional
+        Label of the reference group; defaults to the first label in order of appearance.
+
+    Returns
+    -------
+    GibbsResult
+        Draws with ``g`` (shape (n_chains, n_draws, n_items)) and a :meth:`~GibbsResult.summary`
+        with rows ``a``, ``d`` and ``g``; ``settings["model"]`` is ``"3pl"``.
+
+    Raises
+    ------
+    SpecificationError
+        Responses other than 0, 1 or NaN; non-positive counts; the scale move with
+        ``n_persons <= n_items`` (with groups as in :func:`gibbs_probit_2pl`); invalid groups.
+    PrecisionError
+        64-bit floating point is not enabled in JAX.
+
+    Warns
+    -----
+    ExperimentalWarning
+        Always: this function is experimental.
+    """
+    warnings.warn(
+        "gibbs_logistic_3pl is experimental; its API may change without notice",
+        ExperimentalWarning,
+        stacklevel=2,
+    )
+    if guessing_step not in ("joint", "conditional"):
+        raise SpecificationError(
+            f"guessing_step must be 'joint' or 'conditional'; got {guessing_step!r}"
+        )
+    allowed = (
+        "collapsed",
+        "augmented",
+    )
+    if item_step not in allowed:
+        raise SpecificationError(f"item_step must be one of {allowed}; got {item_step!r}")
+    return _run(
+        responses,
+        logistic=True,
+        guessing=True,
+        joint_guessing=guessing_step == "joint",
+        key=key,
+        n_chains=n_chains,
+        n_warmup=n_warmup,
+        n_draws=n_draws,
+        thin=thin,
+        priors=priors,
+        item_step=item_step,
+        location_move=location_move,
+        scale_move=scale_move,
+        store_theta=store_theta,
+        group=group,
+        reference_group=reference_group,
+    )
+
+
 def _run(
     responses: ArrayLike | pd.DataFrame,
     *,
@@ -806,6 +1090,8 @@ def _run(
     common_slope: bool = False,
     graded: bool = False,
     n_categories: int | Sequence[int] | None = None,
+    guessing: bool = False,
+    joint_guessing: bool = True,
     key: jax.Array,
     n_chains: int,
     n_warmup: int,
@@ -885,9 +1171,16 @@ def _run(
             group_sd_mean=jnp.asarray(priors.group_sd_mean, dtype=jnp.float64),
             group_sd_sd=jnp.asarray(priors.group_sd_sd, dtype=jnp.float64),
         )
+    guessing_mean: float | None = None
+    if guessing:
+        prior = prior._replace(
+            guessing_alpha=jnp.asarray(priors.guessing_alpha, dtype=jnp.float64),
+            guessing_beta=jnp.asarray(priors.guessing_beta, dtype=jnp.float64),
+        )
+        guessing_mean = priors.guessing_alpha / (priors.guessing_alpha + priors.guessing_beta)
     key_init, key_run = jax.random.split(key)
     inits = _initial_states(
-        key_init, values, n_chains, logistic, common_slope, n_groups, categories
+        key_init, values, n_chains, logistic, common_slope, n_groups, categories, guessing_mean
     )
     out = _gibbs.run_chains(
         jax.random.split(key_run, n_chains),
@@ -905,6 +1198,7 @@ def _run(
             logistic=logistic,
             common_slope=common_slope,
             graded=graded,
+            joint_guessing=joint_guessing,
         ),
         store_theta=store_theta,
     )
@@ -940,8 +1234,11 @@ def _run(
         group_sd=None if out.group_sd is None else np.asarray(out.group_sd),
         group_sd_acceptance=None if group_names is None else np.asarray(out.acceptance[:, 2]),
         n_categories=categories,
+        g=None if out.g is None else np.asarray(out.g),
         settings={
-            "model": "graded" if graded else "rasch" if common_slope else "2pl",
+            "model": (
+                "graded" if graded else "rasch" if common_slope else "3pl" if guessing else "2pl"
+            ),
             "link": "logit" if logistic else "probit",
             "n_warmup": n_warmup,
             "n_draws": n_draws,
@@ -950,5 +1247,6 @@ def _run(
             "location_move": location_move,
             "scale_move": scale_move,
             "n_groups": n_groups,
+            **({"guessing_step": "joint" if joint_guessing else "conditional"} if guessing else {}),
         },
     )
