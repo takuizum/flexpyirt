@@ -5051,7 +5051,8 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
      $a_j=\beta_j$、$d_j=-\alpha_j$ に対応し、事前分布 $N_2((0,1),\operatorname{diag}(4,1))$ は切断 $a_j>0$ を除いてこちらと同じ。
      データが切断から遠いので影響しない。傾きの抽出の最小は 0.27）と比べる。R の 4 チェーン × 200,000 反復と、こちらの
      4 × 5,000 抽出で、すべての項目の事後平均と事後 SD が差の MCSE の 4 倍以内、すべての受検者が 4.5 倍以内（2026-12-03:
-     項目の最大 2.0、500 人で最大 3.0。$|z|$ の平均 0.8 は標準正規と同じ）。段階 B は Stan NUTS の長い実行と比べる（今後）。
+     項目の最大 2.0、500 人で最大 3.0。$|z|$ の平均 0.8 は標準正規と同じ）。段階 B のうち Rasch は NumPyro の NUTS と比べ（V95g、項目 11）、
+     ロジスティック 2PL は NUTS の長い実行と比べる（V95c、今後）。
      項目 8 の診断は固定した配列で R の `posterior` と一致する（V95b）。
    - **回収と確認**: シミュレーションデータで生成パラメタを回収すること、$N$ が大きいときロジスティックモデルの事後
      平均が `fit()` の MML 推定値に近づくこと。
@@ -5166,10 +5167,20 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
     - **照合。** 同時分布の検定（項目 9。$a$、$d_1$、$z_1$ を事前分布と比べる）を、素朴な掃引、各群移動、周辺化した更新、
       すべてを合わせたものについて行う。シミュレーションデータで、両方の項目の更新について $\mathbf d$ と $\tau$ を回収する。
       生成した傾きがすべて 1 で $\tau=1$ のとき、$d_j$ と $\tau$ の事後平均が `gibbs_logistic_2pl` の $d_j$ と傾きの平均に
-      近い（モデルが違うので、確認の目安にとどまる）。**外部の参照はまだない:** MCMCpack と sirt はプロビットの IRT
-      モデルしか抽出せず、`MCMCpack::MCMChlogit`（ランダム切片のロジット）は分散に逆ウィシャートの事前分布を置くので
-      $\tau$ の事前分布に合わせられない。参照は同じ事前分布でこのモデルを書いた Stan NUTS の長い実行になり、V95c と
-      合わせて加える（V95g）。
+      近い（モデルが違うので、確認の目安にとどまる）。
+    - **外部の参照（V95g、決定 2026-12-04）: NumPyro の NUTS。** 合わせられる事前分布でこのモデルを抽出する R の
+      パッケージはない。MCMCpack と sirt はプロビットの IRT モデルしか抽出せず、`MCMCpack::MCMChlogit`（ランダム切片の
+      ロジット）は分散に逆ウィシャートの事前分布を置くので $\tau$ の事前分布に合わせられない。Stan なら使えるが、入って
+      おらず、ビルドが重い。NumPyro（Phan, Pradhan & Jankowiak, 2019）はモデルと事前分布をここと全く同じに書け
+      （$\tau\sim N^+(1,1)$、$d_j\sim N(0,2^2)$、$z_i\sim N(0,1)$、観測されたセルのベルヌーイ・ロジット）、NUTS
+      （Hoffman & Gelman, 2014）で抽出する。ギブスサンプラーと共有するのは JAX だけで、データ拡大も条件付き抽出も
+      群移動もないので、段階 A の MCMCirt1d と同じく、この 3 つすべての独立な検査になる。参照は R から作るという決まりから
+      外れるが、合う R のパッケージがないのが理由で、スクリプトの形は同じ: `validation/numpyro/v95g_rasch_reference.py`
+      （依存グループ `validation`。CI には入れない）が `tests/reference/gibbs/v95g_rasch_numpyro.json` を書き、テストは
+      JSON だけを読む。ケース: 500 人、8 項目、$\tau=1.3$、欠測 5%。NUTS は 4 チェーン × 25,000 抽出（発散なし、
+      $\hat R$ の最大 1.0002、bulk ESS の最小 33,000）、ギブスは 4 × 5,000 抽出。$\tau$ とすべての $d_j$ の事後平均と事後
+      SD が差の MCSE の 4 倍以内、すべての受検者が 4.5 倍以内、受検者の $z$ の二乗平均が $(0.75,1.3)$
+      （2026-12-04: $\tau$ で最大 2.0、切片で 1.9、500 人で 3.2、$z^2$ の平均 1.05）。
 
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
@@ -5230,6 +5241,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Kaiser, H. F. (1958). The varimax criterion for analytic rotation in factor analysis. *Psychometrika*, 23(3), 187–200.
 - Liu, J. S., & Sabatti, C. (2000). Generalised Gibbs sampler and multigrid Monte Carlo for Bayesian computation. *Biometrika*, 87(2), 353–369.
 - Liu, J. S., & Wu, Y. N. (1999). Parameter expansion for data augmentation. *Journal of the American Statistical Association*, 94(448), 1264–1274.
+- Phan, D., Pradhan, N., & Jankowiak, M. (2019). Composable effects for flexible and accelerated probabilistic programming in NumPyro. *arXiv:1912.11554*.
 - Papaspiliopoulos, O., Roberts, G. O., & Sköld, M. (2007). A general framework for the parametrization of hierarchical models. *Statistical Science*, 22(1), 59–73.
 - Polson, N. G., Scott, J. G., & Windle, J. (2013). Bayesian inference for logistic models using Pólya–Gamma latent variables. *Journal of the American Statistical Association*, 108(504), 1339–1349.
 - Rubin, D. B. (1987). *Multiple imputation for nonresponse in surveys*. Wiley.
@@ -5271,6 +5283,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Hanson, B. A., & Brennan, R. L. (1990). An investigation of classification consistency indexes estimated under alternative strong true score models. *Journal of Educational Measurement*, 27(4), 345–359.
 - Harman, H. H., & Jones, W. H. (1966). Factor analysis by minimizing residuals (minres). *Psychometrika*, 31(3), 351–368.
 - Heiss, F., & Winschel, V. (2008). Likelihood approximation by numerical integration on sparse grids. *Journal of Econometrics*, 144(1), 62–80.
+- Hoffman, M. D., & Gelman, A. (2014). The No-U-Turn sampler: Adaptively setting path lengths in Hamiltonian Monte Carlo. *Journal of Machine Learning Research*, 15, 1593–1623.
 - Holland, P. W., & Thayer, D. T. (1988). Differential item performance and the Mantel–Haenszel procedure. In H. Wainer & H. I. Braun (Eds.), *Test Validity* (pp. 129–145). Erlbaum.
 - Holm, S. (1979). A simple sequentially rejective multiple test procedure. *Scandinavian Journal of Statistics*, 6(2), 65–70.
 - Hong, Y. (2013). On computing the distribution function for the Poisson binomial distribution. *Computational Statistics & Data Analysis*, 59, 41–51.

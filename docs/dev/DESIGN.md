@@ -6719,7 +6719,8 @@ existing quadrature grid.
      keep far away: smallest slope draw 0.27). 4 chains of 200,000 iterations in R against 4 × 5,000
      draws here: posterior means and SDs of every item within 4 MCSE of the difference, of every
      person within 4.5 (2026-12-03: largest 2.0 for items, 3.0 for 500 persons; mean $|z|$ 0.8, as
-     for a standard normal). Stage B against long Stan NUTS runs (to come). The diagnostics of
+     for a standard normal). Stage B: Rasch against NUTS in NumPyro (V95g, item 11); the
+     logistic 2PL against long NUTS runs (V95c, to come). The diagnostics of
      item 8 equal R `posterior` on fixed arrays (V95b).
    - **Recovery and sanity**: simulated data recover the generating parameters, and for large $N$
      the posterior means of the logistic model approach the MML estimates of `fit()`.
@@ -6864,11 +6865,25 @@ existing quadrature grid.
       for the plain sweep, each group move, the collapsed step and all together; recovery of
       $\mathbf d$ and $\tau$ on simulated data with both item steps; and, with generating slopes
       all 1 and $\tau=1$, posterior means of $d_j$ and $\tau$ close to those of $d_j$ and the mean
-      slope from `gibbs_logistic_2pl` (a different model, so only a sanity check). **No external
-      reference yet:** MCMCpack and sirt sample only the probit IRT model, and
-      `MCMCpack::MCMChlogit` (random-intercept logit) puts an inverse-Wishart prior on the variance,
-      which cannot match the prior on $\tau$; the reference is a long Stan NUTS run of this model
-      with the same priors, to be added with V95c (V95g).
+      slope from `gibbs_logistic_2pl` (a different model, so only a sanity check).
+    - **External reference (V95g, decision 2026-12-04): NUTS in NumPyro.** No R package samples
+      this model with a prior we can match: MCMCpack and sirt sample only the probit IRT model,
+      and `MCMCpack::MCMChlogit` (random-intercept logit) puts an inverse-Wishart prior on the
+      variance, which cannot match the prior on $\tau$. Stan would do, but is not installed and is
+      costly to build. NumPyro (Phan, Pradhan & Jankowiak, 2019) writes the model and the priors
+      exactly as here ($\tau\sim N^+(1,1)$, $d_j\sim N(0,2^2)$, $z_i\sim N(0,1)$, Bernoulli-logit
+      over the observed cells) and samples them with NUTS (Hoffman & Gelman, 2014). It shares
+      only JAX with the Gibbs sampler: no augmentation, no conditional draws, no group moves, so
+      it is an independent check of all three, as MCMCirt1d is for stage A. This departs from
+      the rule that references come from R; the reason is that no R package fits, and the same
+      script pattern applies: `validation/numpyro/v95g_rasch_reference.py` (dependency group
+      `validation`, not installed in CI) writes `tests/reference/gibbs/v95g_rasch_numpyro.json`,
+      and the tests read only the JSON. Case: 500 persons, 8 items, $\tau=1.3$, 5% missing; NUTS
+      with 4 chains of 25,000 draws (no divergences, largest $\hat R$ 1.0002, smallest bulk ESS
+      33,000) against 4 × 5,000 Gibbs draws. Posterior means and SDs of $\tau$ and every $d_j$
+      within 4 MCSE of the difference, of every person within 4.5, mean squared $z$ of the
+      persons in $(0.75,1.3)$ (2026-12-04: largest 2.0 for $\tau$, 1.9 for the intercepts, 3.2
+      for 500 persons, mean $z^2$ 1.05).
 
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
@@ -6929,6 +6944,7 @@ existing quadrature grid.
 - Kaiser, H. F. (1958). The varimax criterion for analytic rotation in factor analysis. *Psychometrika*, 23(3), 187–200.
 - Liu, J. S., & Sabatti, C. (2000). Generalised Gibbs sampler and multigrid Monte Carlo for Bayesian computation. *Biometrika*, 87(2), 353–369.
 - Liu, J. S., & Wu, Y. N. (1999). Parameter expansion for data augmentation. *Journal of the American Statistical Association*, 94(448), 1264–1274.
+- Phan, D., Pradhan, N., & Jankowiak, M. (2019). Composable effects for flexible and accelerated probabilistic programming in NumPyro. *arXiv:1912.11554*.
 - Papaspiliopoulos, O., Roberts, G. O., & Sköld, M. (2007). A general framework for the parametrization of hierarchical models. *Statistical Science*, 22(1), 59–73.
 - Polson, N. G., Scott, J. G., & Windle, J. (2013). Bayesian inference for logistic models using Pólya–Gamma latent variables. *Journal of the American Statistical Association*, 108(504), 1339–1349.
 - Rubin, D. B. (1987). *Multiple imputation for nonresponse in surveys*. Wiley.
@@ -6970,6 +6986,7 @@ existing quadrature grid.
 - Hanson, B. A., & Brennan, R. L. (1990). An investigation of classification consistency indexes estimated under alternative strong true score models. *Journal of Educational Measurement*, 27(4), 345–359.
 - Harman, H. H., & Jones, W. H. (1966). Factor analysis by minimizing residuals (minres). *Psychometrika*, 31(3), 351–368.
 - Heiss, F., & Winschel, V. (2008). Likelihood approximation by numerical integration on sparse grids. *Journal of Econometrics*, 144(1), 62–80.
+- Hoffman, M. D., & Gelman, A. (2014). The No-U-Turn sampler: Adaptively setting path lengths in Hamiltonian Monte Carlo. *Journal of Machine Learning Research*, 15, 1593–1623.
 - Holland, P. W., & Thayer, D. T. (1988). Differential item performance and the Mantel–Haenszel procedure. In H. Wainer & H. I. Braun (Eds.), *Test Validity* (pp. 129–145). Erlbaum.
 - Holm, S. (1979). A simple sequentially rejective multiple test procedure. *Scandinavian Journal of Statistics*, 6(2), 65–70.
 - Hong, Y. (2013). On computing the distribution function for the Poisson binomial distribution. *Computational Statistics & Data Analysis*, 59, 41–51.

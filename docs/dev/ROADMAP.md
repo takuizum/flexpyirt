@@ -384,8 +384,9 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
 - [ ] Stage B: logistic 2PL / Rasch by Pólya–Gamma augmentation. The 2PL is implemented
   (`gibbs_logistic_2pl`, DESIGN §43.10; PG draws checked against BayesLogit in V95d, joint-distribution
   test and recovery pass locally), and so is Rasch (`gibbs_logistic_rasch`, DESIGN §43.11: the
-  non-centered common-slope form on the same sweep; joint-distribution test for each move, recovery
-  and agreement with the 2PL pass locally, V95g). V95c against Stan NUTS, for both, to come.
+  non-centered common-slope form on the same sweep; joint-distribution test for each move, recovery,
+  agreement with the 2PL and V95g against NUTS in NumPyro pass locally). V95c (the 2PL against
+  NUTS) to come.
 - [ ] Stage C: several factors, several groups, 3PL, graded model.
 
 ## Ongoing

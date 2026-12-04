@@ -278,7 +278,7 @@
 - [ ] 段階 B: Pólya–Gamma のデータ拡大によるロジスティック 2PL / Rasch。2PL は実装済み（`gibbs_logistic_2pl`、
   DESIGN §43.10。PG の抽出は V95d で BayesLogit と照合し、同時分布の検定と回収は手元で通過）。Rasch も実装済み
   （`gibbs_logistic_rasch`、DESIGN §43.11: 同じ掃引の上の非中心化した共通の傾きの形。各移動の同時分布の検定、回収、
-  2PL との一致は手元で通過、V95g）。V95c での Stan NUTS との照合は両方ともこれから。
+  2PL との一致、V95g での NumPyro の NUTS との照合は手元で通過）。V95c（2PL と NUTS の照合）はこれから。
 - [ ] 段階 C: 多因子、多母集団、3PL、段階反応モデル。
 
 ## 継続的な作業
