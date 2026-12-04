@@ -7605,9 +7605,17 @@ existing quadrature grid.
          $$\log\pi(x)=(n_g-1)x-\tfrac12A_{gk}e^{2x}-B_{gk}e^{x}+\log\pi_\sigma(e^{-x}),\quad
          A_{gk}=\Psi_{g,kk}\sum_{i\in g}r_{ik}^2,\ B_{gk}=\sum_{i\in g}r_{ik}\sum_{l\ne k}\Psi_{g,kl}u_{il},$$
          the form of the correlated scale move of item 16 with $n_g-1$ in place of $N-J_k$. The
-         proposal is the Laplace approximation in $x$ of the first three terms (mode
-         $e^{\hat x}=(-B+\sqrt{B^2+4A(n_g-1)})/(2A)$, curvature $-e^{\hat x}\sqrt{B^2+4A(n_g-1)}$), the
-         independence Metropolis ratio adds the SD prior and the proposal densities. For
+         proposal is centred and scaled by the Laplace approximation in $x$ of the first three
+         terms (mode $e^{\hat x}=(-B+\sqrt{B^2+4A(n_g-1)})/(2A)$, curvature
+         $-e^{\hat x}\sqrt{B^2+4A(n_g-1)}$), the independence Metropolis ratio adds the SD prior and
+         the proposal densities. **The proposal is a defensive mixture** (Hesterberg, 1995),
+         $0.9\,N(\hat x,s^2)+0.1\,t_4(\hat x,s^2)$, not the Laplace normal alone: below the mode the
+         target decays like $e^{(n_g-1)x}$, exponentially, which is heavier than a normal tail, so
+         an independence step from a current value far below the mode (a chain started at
+         $\sigma=1$ when the posterior is near 0.7) has $q(x)$ tens of nats below $\pi(x)$ and
+         rejects every proposal; found on simulated data, where all four chains stuck for hundreds
+         of sweeps. The $t$ component bounds the importance ratio in that tail; near the mode the
+         acceptance is about 0.98. For
          $\boldsymbol\Phi_g=\mathbf I$ the first three terms are the Gamma target of item 13
          ($e^{2x}=\sigma^{-2}\sim\mathrm{Gamma}((n_g-1)/2,A/2)$), approximated here by its Laplace
          proposal; the code of item 13 stays as it is for orthogonal factors.
@@ -7618,7 +7626,12 @@ existing quadrature grid.
          in the reference group), the same function of $\boldsymbol\Phi_g$ as in item 16 with $N$
          replaced by $n_g$. So the partial-correlation step of item 16 runs per group on
          $(\mathbf S_g,n_g)$, `vmap`ped over the groups. With $n_g<K$ the scatter is singular but
-         the posterior is proper (the LKJ prior is); the step's start already has a ridge.
+         the posterior is proper (the LKJ prior is); the step's start already has a ridge. The
+         focal groups propose from the same defensive mixture (multivariate $t_4$ with the Laplace
+         location and scale as the 0.1 component): their correlations follow the focal SDs, and
+         while an SD is far off the target in $\operatorname{atanh}z$ is not even concave, so the
+         Laplace normal alone stuck there too. The reference group keeps item 16's step unchanged
+         (its SDs are fixed at 1), which is what keeps $G=1$ equal to item 16.
       Steps 3–5 come after the items and replace the correlation step and population step of item
       16; they need $n_g\ge2$ (as item 13).
     - **Location move.** $T_{\boldsymbol\mu}$ of item 16 ($\boldsymbol\theta_i-\boldsymbol\mu$, the
@@ -7787,6 +7800,7 @@ existing quadrature grid.
 - Hanson, B. A., & Brennan, R. L. (1990). An investigation of classification consistency indexes estimated under alternative strong true score models. *Journal of Educational Measurement*, 27(4), 345–359.
 - Harman, H. H., & Jones, W. H. (1966). Factor analysis by minimizing residuals (minres). *Psychometrika*, 31(3), 351–368.
 - Heiss, F., & Winschel, V. (2008). Likelihood approximation by numerical integration on sparse grids. *Journal of Econometrics*, 144(1), 62–80.
+- Hesterberg, T. (1995). Weighted average importance sampling and defensive mixture distributions. *Technometrics*, 37(2), 185–194.
 - Hoffman, M. D., & Gelman, A. (2014). The No-U-Turn sampler: Adaptively setting path lengths in Hamiltonian Monte Carlo. *Journal of Machine Learning Research*, 15, 1593–1623.
 - Holland, P. W., & Thayer, D. T. (1988). Differential item performance and the Mantel–Haenszel procedure. In H. Wainer & H. I. Braun (Eds.), *Test Validity* (pp. 129–145). Erlbaum.
 - Holm, S. (1979). A simple sequentially rejective multiple test procedure. *Scandinavian Journal of Statistics*, 6(2), 65–70.

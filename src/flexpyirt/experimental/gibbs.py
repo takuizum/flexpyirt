@@ -162,9 +162,10 @@ class GibbsResult:
         Group labels with several groups, the reference group first; ``None`` with one group.
     group_mean, group_sd : numpy.ndarray or None, shape (n_chains, n_draws, n_groups)
         Draws of the groups' latent means and SDs (the reference group's column is fixed at 0
-        and 1); ``None`` with one group. With ``factors=`` (orthogonal) a last axis per factor.
+        and 1); ``None`` with one group. With ``factors=`` a last axis per factor.
     group_sd_acceptance : numpy.ndarray or None, shape (n_chains,)
-        Acceptance rate of the groups' SD step per chain, averaged over the focal groups.
+        Acceptance rate of the groups' SD step per chain, averaged over the focal groups (and
+        factors).
     n_categories : tuple of int or None
         Number of categories :math:`K_j` per item for the graded model; ``None`` otherwise.
     g : numpy.ndarray or None, shape (n_chains, n_draws, n_items)
@@ -178,8 +179,10 @@ class GibbsResult:
         The confirmatory pattern: ``True`` where an item loads on a factor.
     factor_correlation : numpy.ndarray or None, shape (n_chains, n_draws, n_factors, n_factors)
         Draws of the factor correlation matrix; ``None`` for orthogonal factors or one factor.
+        With several groups, one matrix per group: shape (n_chains, n_draws, n_groups,
+        n_factors, n_factors), the reference group first (DESIGN.md §43.19).
     correlation_acceptance : numpy.ndarray or None, shape (n_chains,)
-        Acceptance rate of the correlation step per chain.
+        Acceptance rate of the correlation step per chain (averaged over the groups).
     """
 
     item_names: tuple[str, ...]
@@ -228,9 +231,10 @@ class GibbsResult:
             level holds the group label as a string). With ``factors=`` the slopes are
             ``("a1", item)``, ``("a2", item)``, ... for the free ones (mirt's names) and each
             factor correlation is ``("cor", "F1~F2")``; with groups the population rows are
-            ``("group_mean", "g:F1")`` per focal group and factor. Columns ``mean``, ``sd``,
-            ``q2.5``, ``q50``, ``q97.5``, ``mcse_mean``, ``rhat`` (rank-normalized split),
-            ``ess_bulk`` and ``ess_tail`` (Vehtari et al., 2021).
+            ``("group_mean", "g:F1")`` per focal group and factor, and correlated factors have
+            ``("cor", "g:F1~F2")`` per group, the reference group included. Columns ``mean``,
+            ``sd``, ``q2.5``, ``q50``, ``q97.5``, ``mcse_mean``, ``rhat`` (rank-normalized
+            split), ``ess_bulk`` and ``ess_tail`` (Vehtari et al., 2021).
         """
         entries: list[tuple[str, str, NDArray[np.float64]]] = []
         if self.factor_names is not None:
@@ -258,16 +262,30 @@ class GibbsResult:
             entries.append(("latent_sd", "theta", self.latent_sd))
         if self.factor_names is not None and self.factor_correlation is not None:
             names = self.factor_names
-            entries += [
-                ("cor", f"{names[k]}~{names[m]}", self.factor_correlation[:, :, m, k])
-                for k in range(len(names))
-                for m in range(k + 1, len(names))
-            ]
+            if self.factor_correlation.ndim == 5:
+                # Several groups (DESIGN.md §43.19): one matrix per group, reference first.
+                assert self.group_names is not None
+                entries += [
+                    (
+                        "cor",
+                        f"{group}:{names[k]}~{names[m]}",
+                        self.factor_correlation[:, :, g, m, k],
+                    )
+                    for g, group in enumerate(self.group_names)
+                    for k in range(len(names))
+                    for m in range(k + 1, len(names))
+                ]
+            else:
+                entries += [
+                    ("cor", f"{names[k]}~{names[m]}", self.factor_correlation[:, :, m, k])
+                    for k in range(len(names))
+                    for m in range(k + 1, len(names))
+                ]
         if self.group_names is not None:
             assert self.group_mean is not None and self.group_sd is not None
             for label, draws in (("group_mean", self.group_mean), ("group_sd", self.group_sd)):
                 if draws.ndim == 4:
-                    # Orthogonal factors: one row per focal group and factor.
+                    # Several factors: one row per focal group and factor.
                     assert self.factor_names is not None
                     entries += [
                         (label, f"{name}:{factor}", draws[:, :, g, k])
@@ -485,7 +503,8 @@ def _initial_states(
     the key.
     ``slope_mask`` (several factors) each free slope is jittered, fixed slopes are 0, the persons
     and population parameters get a factor axis, and correlated factors start at the identity
-    correlation matrix; the random numbers are those of one factor in the first coordinate.
+    correlation matrix (one per group with several groups); the random numbers are those of one
+    factor in the first coordinate.
 
     With :math:`a=1` and :math:`\theta\sim N(0,1)`, :math:`P=\Phi(d/\sqrt2)` for the probit and
     approximately :math:`\sigma(d/\sqrt{1+\pi/8})` for the logit.
@@ -508,11 +527,11 @@ def _initial_states(
     if n_categories is not None:
         d = _graded_initial_thresholds(key_d, values, n_categories, n_chains)
     theta = jnp.zeros((n_chains, n_persons, *factor_axis))
-    correlation = (
-        jnp.broadcast_to(jnp.eye(n_factors), (n_chains, n_factors, n_factors))
-        if correlated
-        else None
-    )
+    correlation_shape: tuple[int, ...] = (n_chains, n_factors, n_factors)
+    if correlated and n_groups > 1:
+        # One correlation matrix per group (DESIGN.md §43.19).
+        correlation_shape = (n_chains, n_groups, n_factors, n_factors)
+    correlation = jnp.broadcast_to(jnp.eye(n_factors), correlation_shape) if correlated else None
     state = _gibbs.State(theta=theta, a=a, d=d, correlation=correlation)
     if guessing_mean is not None:
         jitter = 0.05 * jax.random.normal(jax.random.fold_in(key, 2), (n_chains, n_items))
@@ -603,8 +622,9 @@ def gibbs_probit_2pl(
         :class:`GibbsPriors`, drawn by an independence Metropolis step with a Laplace proposal in
         canonical partial correlations (Lewandowski, Kurowicka & Joe, 2009). Every free slope has
         the slope prior truncated to be positive, which fixes the sign of each factor; the
-        location move and one scale move per factor carry over. Not with ``group=`` unless
-        ``correlated=False``.
+        location move and one scale move per factor carry over. With ``group=`` each focal group
+        has its own factor means, SDs and correlation matrix (LKJ prior), and the reference
+        group, at means 0 and SDs 1, its own correlation matrix (DESIGN.md §43.19).
     correlated : bool
         With ``factors=``, whether the factor correlations are free (default) or fixed at 0
         (orthogonal factors), as ``Model.with_factors(correlated=)``.
@@ -622,7 +642,7 @@ def gibbs_probit_2pl(
         above ``n_items``); groups of the wrong length, with missing labels, with one label, or
         with a focal group of one person; an unknown ``reference_group``; ``factors=`` with
         unknown items, an empty factor, an item on no factor, ``item_step="asis"``, or
-        ``group=`` with correlated factors; ``correlated=False`` without ``factors=``;
+        ``correlated=False`` without ``factors=``;
         ``item_step="hmc"`` with ``n_warmup < 20``, ``group=`` or ``factors=``.
     IdentificationError
         A confirmatory pattern that is not identified: with correlated factors, a factor with
@@ -737,8 +757,9 @@ def gibbs_logistic_2pl(
         :class:`GibbsPriors`, drawn by an independence Metropolis step with a Laplace proposal in
         canonical partial correlations (Lewandowski, Kurowicka & Joe, 2009). Every free slope has
         the slope prior truncated to be positive, which fixes the sign of each factor; the
-        location move and one scale move per factor carry over. Not with ``group=`` unless
-        ``correlated=False``.
+        location move and one scale move per factor carry over. With ``group=`` each focal group
+        has its own factor means, SDs and correlation matrix (LKJ prior), and the reference
+        group, at means 0 and SDs 1, its own correlation matrix (DESIGN.md §43.19).
     correlated : bool
         With ``factors=``, whether the factor correlations are free (default) or fixed at 0
         (orthogonal factors), as ``Model.with_factors(correlated=)``.
@@ -756,7 +777,7 @@ def gibbs_logistic_2pl(
         above ``n_items``); groups of the wrong length, with missing labels, with one label, or
         with a focal group of one person; an unknown ``reference_group``; ``factors=`` with
         unknown items, an empty factor, an item on no factor, ``item_step="asis"``, or
-        ``group=`` with correlated factors; ``correlated=False`` without ``factors=``;
+        ``correlated=False`` without ``factors=``;
         ``item_step="hmc"`` with ``n_warmup < 20``, ``group=`` or ``factors=``.
     IdentificationError
         A confirmatory pattern that is not identified: with correlated factors, a factor with
@@ -982,8 +1003,9 @@ def gibbs_probit_graded(
         :class:`GibbsPriors`, drawn by an independence Metropolis step with a Laplace proposal in
         canonical partial correlations (Lewandowski, Kurowicka & Joe, 2009). Every free slope has
         the slope prior truncated to be positive, which fixes the sign of each factor; the
-        location move and one scale move per factor carry over. Not with ``group=`` unless
-        ``correlated=False``.
+        location move and one scale move per factor carry over. With ``group=`` each focal group
+        has its own factor means, SDs and correlation matrix (LKJ prior), and the reference
+        group, at means 0 and SDs 1, its own correlation matrix (DESIGN.md §43.19).
     correlated : bool
         With ``factors=``, whether the factor correlations are free (default) or fixed at 0
         (orthogonal factors), as ``Model.with_factors(correlated=)``.
@@ -1348,10 +1370,6 @@ def _run(
             raise SpecificationError("guessing (the 3PL) is not available with factors")
         slope_mask, factor_names = _prepare_factors(factors, names, correlated)
     correlated_factors = factor_names is not None and correlated and len(factor_names) > 1
-    if correlated_factors and group is not None:
-        raise SpecificationError(
-            "several groups need orthogonal factors for now; pass correlated=False"
-        )
     # The scale moves need more persons (reference persons with groups) than free slopes on
     # each factor (DESIGN.md §43.5, §43.13, §43.16).
     n_slopes = n_items if slope_mask is None else int(slope_mask.sum(axis=0).max())

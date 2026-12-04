@@ -704,8 +704,6 @@ def test_specification_errors() -> None:
         run(factors={})
     with pytest.raises(SpecificationError, match="asis"):
         run(factors=FACTORS, item_step="asis")
-    with pytest.raises(SpecificationError, match="orthogonal"):
-        run(factors=FACTORS, group=["a"] * 15 + ["b"] * 15)
     with pytest.raises(SpecificationError, match="correlated=False needs factors"):
         run(correlated=False)
     with pytest.raises(SpecificationError, match="free slopes on a factor"):

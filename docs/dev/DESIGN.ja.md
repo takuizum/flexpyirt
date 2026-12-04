@@ -5738,9 +5738,15 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
          $d\sigma=\sigma\,dx$）
          $$\log\pi(x)=(n_g-1)x-\tfrac12A_{gk}e^{2x}-B_{gk}e^{x}+\log\pi_\sigma(e^{-x}),\quad
          A_{gk}=\Psi_{g,kk}\sum_{i\in g}r_{ik}^2,\ B_{gk}=\sum_{i\in g}r_{ik}\sum_{l\ne k}\Psi_{g,kl}u_{il}.$$
-         項目 16 の相関のある尺度の移動と同じ形で、$N-J_k$ の代わりに $n_g-1$。提案は最初の 3 項の $x$ での
-         ラプラス近似（モード $e^{\hat x}=(-B+\sqrt{B^2+4A(n_g-1)})/(2A)$、曲率
+         項目 16 の相関のある尺度の移動と同じ形で、$N-J_k$ の代わりに $n_g-1$。提案の中心と尺度は最初の 3 項の
+         $x$ でのラプラス近似（モード $e^{\hat x}=(-B+\sqrt{B^2+4A(n_g-1)})/(2A)$、曲率
          $-e^{\hat x}\sqrt{B^2+4A(n_g-1)}$）で、独立 Metropolis の比に SD の事前分布と提案密度を加える。
+         **提案はラプラスの正規分布だけではなく防御的混合**（Hesterberg, 1995）
+         $0.9\,N(\hat x,s^2)+0.1\,t_4(\hat x,s^2)$ にする: モードより下では目標が $e^{(n_g-1)x}$ と指数的に
+         減衰し、これは正規分布の裾より重いので、モードより遠く下にある現在値（事後分布が 0.7 付近なのに
+         $\sigma=1$ から始めたチェーン）からの独立な更新では $q(x)$ が $\pi(x)$ より数十ナット小さく、すべての提案を
+         棄却する。シミュレーションのデータで見つけた（4 チェーンすべてが数百掃引のあいだ止まった）。$t$ の成分が
+         その裾での重要度比を抑える。モードの近くでは受理率は約 0.98。
          $\boldsymbol\Phi_g=\mathbf I$ では最初の 3 項は項目 13 のガンマの目標
          （$e^{2x}=\sigma^{-2}\sim\mathrm{Gamma}((n_g-1)/2,A/2)$）で、ここではそのラプラスの提案で近似する。
          直交因子では項目 13 のコードをそのまま使う。
@@ -5750,7 +5756,10 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
          $\mathbf S_g=\sum_{i\in g}\mathbf u_i\mathbf u_i^\top$（基準群では $\mathbf u_i=\boldsymbol\theta_i$）。
          これは $N$ を $n_g$ に置き換えた項目 16 と同じ $\boldsymbol\Phi_g$ の関数なので、項目 16 の偏相関の更新を
          群ごとに $(\mathbf S_g,n_g)$ で行い、群について `vmap` する。$n_g<K$ では散布行列が特異になるが、事後分布は
-         （LKJ 事前分布が正則なので）正則。更新の開始点にはすでにリッジがある。
+         （LKJ 事前分布が正則なので）正則。更新の開始点にはすでにリッジがある。焦点群は同じ防御的混合
+         （ラプラスの位置と尺度の多変量 $t_4$ を 0.1 の成分とする）から提案する: その相関は焦点群の SD に従い、SD が
+         大きくずれているあいだは $\operatorname{atanh}z$ での目標が凹でさえないので、ラプラスの正規分布だけでは
+         ここでも止まった。基準群は項目 16 の更新をそのまま使う（SD は 1 に固定）。これで $G=1$ が項目 16 と一致する。
       手順 3–5 は項目の後に行い、項目 16 の相関の更新と母集団の更新に代わる。$n_g\ge2$ が要る（項目 13 と同じ）。
     - **位置の移動。** 項目 16 の $T_{\boldsymbol\mu}$（$\boldsymbol\theta_i-\boldsymbol\mu$、切片または閾値に
       $+\mathbf a_j^\top\boldsymbol\mu$、$\boldsymbol\mu_g-\boldsymbol\mu$）。焦点群の受検者の事前分布は
@@ -5909,6 +5918,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Hanson, B. A., & Brennan, R. L. (1990). An investigation of classification consistency indexes estimated under alternative strong true score models. *Journal of Educational Measurement*, 27(4), 345–359.
 - Harman, H. H., & Jones, W. H. (1966). Factor analysis by minimizing residuals (minres). *Psychometrika*, 31(3), 351–368.
 - Heiss, F., & Winschel, V. (2008). Likelihood approximation by numerical integration on sparse grids. *Journal of Econometrics*, 144(1), 62–80.
+- Hesterberg, T. (1995). Weighted average importance sampling and defensive mixture distributions. *Technometrics*, 37(2), 185–194.
 - Hoffman, M. D., & Gelman, A. (2014). The No-U-Turn sampler: Adaptively setting path lengths in Hamiltonian Monte Carlo. *Journal of Machine Learning Research*, 15, 1593–1623.
 - Holland, P. W., & Thayer, D. T. (1988). Differential item performance and the Mantel–Haenszel procedure. In H. Wainer & H. I. Braun (Eds.), *Test Validity* (pp. 129–145). Erlbaum.
 - Holm, S. (1979). A simple sequentially rejective multiple test procedure. *Scandinavian Journal of Statistics*, 6(2), 65–70.
