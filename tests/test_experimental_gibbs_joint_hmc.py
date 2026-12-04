@@ -9,16 +9,31 @@ with a fixed step size and metric, as after warm-up; dropping the log-Jacobian o
 
 from __future__ import annotations
 
-from functools import partial
+import json
+import warnings
+from functools import cache, partial
+from pathlib import Path
+from typing import Any
 
 import jax
 import jax.numpy as jnp
 import numpy as np
+import pandas as pd
 import pytest
 from jax.scipy.special import ndtr
 from scipy import stats
 
-from flexpyirt.experimental import _gibbs, _gibbs_joint_hmc, mcse_mean
+from flexpyirt.errors import SpecificationError
+from flexpyirt.experimental import (
+    ExperimentalWarning,
+    GibbsResult,
+    _gibbs,
+    _gibbs_joint_hmc,
+    gibbs_logistic_3pl,
+    gibbs_probit_3pl,
+    mcse_mean,
+    mcse_sd,
+)
 
 # A wider guessing prior than the default Beta(5, 17), as in the 3PL tests.
 GUESSING_ALPHA, GUESSING_BETA = 2.0, 5.0
@@ -222,3 +237,142 @@ def test_joint_distribution_detects_a_missing_jacobian(broken: str) -> None:
     settings = _gibbs_joint_hmc.JointHMCSettings(**{broken: False})
     z = _prior_z_scores(_gibbs.Moves(location=False, scale=False), seed=21, settings=settings)
     assert max(abs(v) for v in z.values()) > 8.0, z
+
+
+# --- public functions --------------------------------------------------------------------------
+
+
+def _run(responses: Any, *, logistic: bool = False, **kwargs: Any) -> GibbsResult:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ExperimentalWarning)
+        sampler = gibbs_logistic_3pl if logistic else gibbs_probit_3pl
+        return sampler(responses, guessing_step="hmc", **kwargs)
+
+
+def _simulate(
+    seed: int, n_persons: int, n_items: int, *, logistic: bool = False, missing: float = 0.0
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    rng = np.random.default_rng(seed)
+    theta = rng.normal(size=n_persons)
+    a = np.linspace(0.8, 2.0, n_items)
+    d = rng.normal(0.0, 1.0, n_items)
+    g = np.linspace(0.1, 0.3, n_items)
+    eta = theta[:, None] * a + d
+    known = stats.logistic.cdf(eta) if logistic else stats.norm.cdf(eta)
+    y = (rng.uniform(size=eta.shape) < g + (1.0 - g) * known).astype(np.float64)
+    y[rng.uniform(size=y.shape) < missing] = np.nan
+    return y, a, d, g, theta
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("logistic", [False, True], ids=["probit", "logistic"])
+def test_recovery(logistic: bool) -> None:
+    y, a, d, g, theta = _simulate(41, 1500, 10, logistic=logistic, missing=0.05)
+    res = _run(y, logistic=logistic, key=jax.random.key(5), n_warmup=500, n_draws=1000)
+    summary = res.summary()
+    assert res.settings["model"] == "3pl"
+    assert res.settings["guessing_step"] == "hmc"
+    assert np.asarray(res.settings["hmc_step_size"]).shape == (4,)
+    assert np.all(np.asarray(res.settings["hmc_leapfrog_steps"]) >= 1)
+    assert res.g is not None and res.g.shape == (4, 1000, 10)
+    assert summary["rhat"].max() < 1.05
+    assert np.all((res.item_acceptance > 0.6) & (res.item_acceptance < 0.99))
+    for name, truth in (("a", a), ("d", d), ("g", g)):
+        for j, item in enumerate(res.item_names):
+            row = summary.loc[name].loc[item]
+            assert abs(row["mean"] - truth[j]) < 4 * row["sd"] + 0.05, (name, item, row)
+    assert np.corrcoef(theta, res.theta_mean)[0, 1] > 0.75
+
+
+@pytest.mark.slow
+def test_same_key_same_draws_and_names() -> None:
+    y, _, _, _, _ = _simulate(44, 60, 4, missing=0.1)
+    frame = pd.DataFrame(y, columns=["w", "x", "y", "z"])
+    settings: dict[str, Any] = dict(
+        key=jax.random.key(3), n_chains=2, n_warmup=20, n_draws=20, store_theta=True
+    )
+    first = _run(frame, **settings)
+    second = _run(frame, **settings)
+    for name in ("a", "d", "g", "theta", "theta_mean"):
+        np.testing.assert_array_equal(getattr(first, name), getattr(second, name))
+    assert first.item_names == ("w", "x", "y", "z")
+    assert first.theta is not None
+    np.testing.assert_allclose(first.theta.mean(axis=(0, 1)), first.theta_mean, atol=1e-10)
+    assert list(first.summary().loc["g"].index) == ["w", "x", "y", "z"]
+
+
+def test_specification_errors() -> None:
+    y, _, _, _, _ = _simulate(45, 20, 3)
+    key = jax.random.key(0)
+    with pytest.raises(SpecificationError, match="n_warmup >= 20"):
+        _run(y, key=key, n_warmup=10)
+    with pytest.raises(SpecificationError, match="not available with group or factors"):
+        _run(y, key=key, group=np.repeat([0, 1], 10))
+    with pytest.raises(SpecificationError, match="not available with group or factors"):
+        _run(y, logistic=True, key=key, factors={"f": ["item1", "item2", "item3"]})
+    with pytest.raises(SpecificationError, match="item_step must be left at 'collapsed'"):
+        _run(y, key=key, item_step="augmented")
+    with pytest.raises(SpecificationError, match="'joint', 'conditional' or 'hmc'"):
+        _run_raw(y, key=key, guessing_step="nuts")
+
+
+def _run_raw(responses: Any, **kwargs: Any) -> GibbsResult:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ExperimentalWarning)
+        return gibbs_probit_3pl(responses, **kwargs)
+
+
+# --- V95k: posterior against NUTS (NumPyro) ----------------------------------------------------
+
+
+@cache
+def _reference_fit() -> tuple[dict[str, Any], GibbsResult]:
+    path = Path(__file__).parent / "reference" / "gibbs" / "v95k_3pl_numpyro.json"
+    ref: dict[str, Any] = json.loads(path.read_text())
+    y = np.array(
+        [[np.nan if v is None else v for v in row] for row in ref["responses"]], dtype=np.float64
+    )
+    res = _run(
+        y,
+        logistic=True,
+        key=jax.random.key(199),
+        n_chains=4,
+        n_warmup=1000,
+        n_draws=2500,
+        store_theta=True,
+    )
+    return ref, res
+
+
+def _z_scores(draws: np.ndarray, ref: dict[str, list[float]]) -> tuple[np.ndarray, np.ndarray]:
+    """Differences of posterior means and SDs in units of the MCSE of the difference."""
+    k = draws.shape[2]
+    z_mean, z_sd = np.empty(k), np.empty(k)
+    for j in range(k):
+        x = draws[:, :, j]
+        z_mean[j] = (x.mean() - ref["mean"][j]) / np.hypot(mcse_mean(x), ref["mcse_mean"][j])
+        z_sd[j] = (x.std(ddof=1) - ref["sd"][j]) / np.hypot(mcse_sd(x), ref["mcse_sd"][j])
+    return z_mean, z_sd
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("parameter", ["a", "d", "g"])
+def test_item_posterior_matches_nuts(parameter: str) -> None:
+    ref, res = _reference_fit()
+    assert res.summary()["rhat"].max() < 1.01
+    z_mean, z_sd = _z_scores(getattr(res, parameter), ref[parameter])
+    assert np.max(np.abs(z_mean)) < 4.0, z_mean
+    assert np.max(np.abs(z_sd)) < 4.0, z_sd
+
+
+@pytest.mark.slow
+def test_person_posterior_matches_nuts() -> None:
+    ref, res = _reference_fit()
+    assert res.theta is not None
+    step = ref["meta"]["person_step"]
+    z_mean, z_sd = _z_scores(res.theta[:, :, ::step], ref["theta"])
+    # 120 persons: a per-person bound of 4.5 MCSE, and the z-scores should look standard normal.
+    assert np.max(np.abs(z_mean)) < 4.5
+    assert np.max(np.abs(z_sd)) < 4.5
+    assert 0.6 < np.mean(z_mean**2) < 1.5
+    assert 0.6 < np.mean(z_sd**2) < 1.5
