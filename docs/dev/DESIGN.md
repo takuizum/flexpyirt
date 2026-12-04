@@ -6767,7 +6767,41 @@ existing quadrature grid.
     - **Measured** (`benchmarks/gibbs_mixing.py --link logit`, the probit settings of item 5 with
       the generating slopes and intercepts times 1.7):
 
-      MEASUREMENTS_EN
+      Measured 2026-12-04 with $J=10$, 4 chains × 2,000 draws after 1,000 warm-up sweeps, timed on
+      a compiled run, on the CPU of a Linux host (Intel Xeon 2.80 GHz, 16 vCPUs), not the machine
+      of the probit table, so the seconds compare only within this table. Smallest bulk ESS of the
+      slopes / intercepts, largest $\hat R$, smallest ESS per second; $N=2000$:
+
+      | item step | location | scale | ESS $a$ | ESS $d$ | $\hat R$ | s | ESS/s |
+      |---|---|---|---|---|---|---|---|
+      | augmented | – | – | 242 | 243 | 1.020 | 216.8 | 1.1 |
+      | augmented | ✓ | – | 244 | 269 | 1.021 | 226.1 | 1.1 |
+      | augmented | – | ✓ | 254 | 244 | 1.020 | 266.1 | 0.9 |
+      | augmented | ✓ | ✓ | 252 | 268 | 1.019 | 241.2 | 1.0 |
+      | collapsed | – | – | 1,479 | 1,018 | 1.007 | 246.3 | 4.1 |
+      | collapsed | ✓ | ✓ | 1,618 | 2,246 | 1.002 | 246.6 | 6.6 |
+
+      $N=200$, same settings:
+
+      | item step | location | scale | ESS $a$ | ESS $d$ | $\hat R$ | s | ESS/s |
+      |---|---|---|---|---|---|---|---|
+      | augmented | – | – | 734 | 955 | 1.006 | 28.0 | 26.2 |
+      | augmented | ✓ | – | 718 | 1,640 | 1.007 | 28.3 | 25.4 |
+      | augmented | – | ✓ | 825 | 956 | 1.007 | 28.4 | 29.1 |
+      | augmented | ✓ | ✓ | 771 | 1,673 | 1.006 | 28.4 | 27.1 |
+      | collapsed | – | – | 2,180 | 975 | 1.005 | 31.6 | 30.8 |
+      | collapsed | ✓ | ✓ | 2,262 | 4,453 | 1.002 | 32.1 | 70.4 |
+
+      Item acceptance of the collapsed step 0.973 ($N=2000$) and 0.928 ($N=200$), scale acceptance
+      0.80 and 0.50. Against the probit sampler at $N=2000$ (item 5: collapsed with both moves,
+      ESS 1,005 / 1,267, $\hat R$ 1.003, 21.8 ESS/s) the logistic one gets more ESS per draw
+      (1,618 / 2,246, $\hat R$ 1.002) but fewer per second (6.6, on another host): the PG draws dominate the cost of
+      a sweep, so the augmented and collapsed sweeps take about the same time here, where the
+      probit collapsed sweep costs 3.2 times the augmented one. Two differences from the probit
+      table: the plain augmented sweep mixes about 4.5 times better (ESS 242 against 54), and the
+      collapsed step without the group moves converges ($\hat R$ 1.007 against 2.315); the moves
+      still double the ESS of the intercepts at $N=2000$ and quadruple it at $N=200$, so the
+      defaults are the same as for the probit sampler.
 
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
