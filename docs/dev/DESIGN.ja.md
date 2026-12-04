@@ -4925,7 +4925,8 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
      Windle, 2013）: $\omega_{ij}\sim\mathrm{PG}(1,\eta_{ij})$、$\eta_{ij}=a_j\theta_i+d_j$ を与えると尤度は
      $\kappa_{ij}=y_{ij}-\tfrac12$ を使って $\eta_{ij}$ の正規型になり、受検者と項目の条件付き分布は再び正規になる。
      PG(1, c) は Polson らと同じ Devroye の交代級数による棄却法（受理率 0.999 超）を `lax.while_loop` で書く。
-     級数を打ち切る近似は使わない。2PL は実装済み（`gibbs_logistic_2pl`、2026-12-03。項目 10）。Rasch はまだ。
+     級数を打ち切る近似は使わない。2PL は実装済み（`gibbs_logistic_2pl`、2026-12-03。項目 10）。Rasch も実装済み
+     （`gibbs_logistic_rasch`、2026-12-04。項目 11）。
    - **段階 C** — 多因子（$\boldsymbol\theta_i\sim N(\mathbf 0,\boldsymbol\Sigma)$、確認的なパターン。相関は LKJ 事前分布と
      Metropolis で更新）、多母集団、3PL（Béguin & Glas, 2001: 当て推量の潜在指示変数で $g_j$ がベータ共役になる）、
      段階反応モデル（Albert & Chib, 1993。閾値のギブスはほとんど動かないので、閾値は Cowles, 1996 の Metropolis で
@@ -5119,6 +5120,55 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       54）ことと、群移動なしの周辺化した更新が収束する（$\hat R$ 1.007 と 2.315）こと。それでも移動は切片の ESS を
       $N=2000$ で 2 倍、$N=200$ で 4 倍にするので、既定はプロビットのサンプラーと同じにする。
 
+11. **段階 B: Rasch（決定と実装、2026-12-04）。** `gibbs_logistic_rasch(responses, *, key, ...,
+    item_step="collapsed" | "augmented")` は `gibbs_logistic_2pl` と同じ引数を取り、`settings["model"] == "rasch"` の
+    `GibbsResult` を返す。
+    - **パラメタ化（決定）。** §4.5 の識別による `Rasch` のモデル: $P(y_{ij}=1\mid\theta_i)=\sigma(\theta_i+d_j)$、傾きは 1 に
+      固定、$\theta_i\sim N(0,\tau^2)$ で潜在 SD $\tau$ は自由、平均は 0 に固定。このモデルを与えるベイズのパラメタ化は 2 つ
+      ある。(a) *中心化*: $\theta_i\mid\tau\sim N(0,\tau^2)$ とし、$\tau^2$ を逆ガンマの条件付き分布から抽出する。
+      (b) *非中心化（共通の傾き）*: $\theta_i=\tau z_i$、$z_i\sim N(0,1)$ とすると $P=\sigma(\tau z_i+d_j)$ は傾きがすべて
+      $\tau$ の 2PL になる。$\tau$ の事前分布が同じなら事後分布も同じ。**(b) を採る。** サンプラーは共通の傾き $a=\tau$
+      を 1 つ持つ 2PL を回し、各抽出を Rasch のパラメタ化で返す: $\tau=a$、$\theta_i=a z_i$、$d_j$ はそのまま
+      （$a z_i+d_j=\theta_i+d_j$）なので、返す抽出は Rasch の事後分布からの厳密な抽出になる。理由: (1) 共通の掃引に
+      そのまま乗る。状態は $J$ 個の等しい要素を持つ傾きのベクトルを保つので、PG の抽出、$z_i\mid\cdot$（項目 10）、
+      位置の移動、周辺化した対数尤度は 2PL のコードのままで、変わるのは項目のブロックと尺度の移動のヤコビアンだけ
+      （下記）。(2) 項目 5 の尺度の移動に意味が残る。$T_s$ に沿って積 $\theta=az$ は変わらないので、この移動は $\tau$ を
+      中心化した条件付き分布 $p(\tau\mid\boldsymbol\theta,\mathbf d,\mathbf y)$ から抽出し、項目のブロックは $\mathbf z$ を
+      与えて $a$ を抽出する（非中心化）。掃引は 2 つのパラメタ化を交互に使うことになり、各受検者の項目数が少ないときの
+      中心化したサンプラーの $\tau$ と $\boldsymbol\theta$ の遅い結合を取り除く（Papaspiliopoulos, Roberts & Sköld, 2007;
+      Yu & Meng, 2011）。一方 (a) で傾きを 1 に固定すると、尤度を保つ尺度の変換がない。(3) $\tau$ の事前分布は項目 3 の
+      傾きの事前分布 $N(\mu_a,\sigma_a^2)$ を $\tau>0$ に切断したもの（既定 $N^+(1,1)$）で、Gelman（2006）が分散の
+      逆ガンマに代えて勧める、SD への半正規型の事前分布にあたる（「漠然とした」$\mathrm{IG}(\epsilon,\epsilon)$ は
+      $\tau$ が小さいとき $\epsilon$ に敏感）。したがってこのサンプラーでは `GibbsPriors.slope_mean` / `slope_sd` は
+      $\tau$ の事前分布の $\mu_a$、$\sigma_a$ を意味する。
+    - **API（決定）。** `gibbs_logistic_2pl` のオプションではなく別の関数にする。公開するサンプラーはモデルごとに 1 つ
+      （項目モデルのクラスと同じ）で、結果の意味も違う（自由な傾きがなく、潜在 SD がある）。`GibbsResult` に
+      `latent_sd`（$\tau$ の抽出、形 (chains, draws)。2PL では `None`）を加える。`a` は固定した傾き（すべて 1）を持ち、
+      `summary()` は項目ごとの `d` と `latent_sd` を並べる。カーネルでは `Moves(common_slope=True)` が共通の掃引の
+      静的なフラグ（公開 API ではロジスティックのみ。項目 10 と同じく ASIS は提供しない）。
+    - **$\omega$ と $\mathbf z$ を与えた項目のブロック（`item_step="augmented"`、厳密）。** $(a,d_1,\dots,d_J)$ は矢じり型の
+      精度行列を持つ同時正規分布に従う: $P_{aa}=\lambda_a+\sum_{ij}m_{ij}\omega_{ij}z_i^2$、$P_{ad_j}=\sum_im_{ij}
+      \omega_{ij}z_i$、$P_{d_jd_j}=\lambda_d+\sum_im_{ij}\omega_{ij}$、$r_a=\lambda_a\mu_a+\sum_{ij}m_{ij}\kappa_{ij}z_i$、
+      $r_{d_j}=\lambda_d\mu_d+\sum_im_{ij}\kappa_{ij}$（$\lambda_a=\sigma_a^{-2}$、$\lambda_d=\sigma_d^{-2}$）。$a$ を与えると
+      $d_j$ は独立なので、それらを積分すると $a\sim N(\tilde r/\tilde P,1/\tilde P)$ を $a>0$ に切断したもの
+      （$\tilde P=P_{aa}-\sum_jP_{ad_j}^2/P_{d_jd_j}$、$\tilde r=r_a-\sum_jP_{ad_j}r_{d_j}/P_{d_jd_j}$）になり、続いて
+      $d_j\mid a\sim N\big((r_{d_j}-P_{ad_j}a)/P_{d_jd_j},1/P_{d_jd_j}\big)$。項目 4.3 と同じく 1 つのブロックの厳密な
+      抽出で、項目ごとの和も同じものを使う。
+    - **周辺化した項目の更新（`item_step="collapsed"`、既定）。** $\omega$ を積分して、まず各 $d_j\mid\mathbf z,a,\mathbf y$ を
+      1 次元のラプラス提案（$\mu_d$ からの Newton 法）による独立 Metropolis で、次に $a\mid\mathbf z,\mathbf d,\mathbf y$ を
+      $\ell(a)=\sum_{ij}m_{ij}\log\sigma(s_{ij}(az_i+d_j))+\log\pi_a(a)$ で同様に更新する（$\mu_a$ からの Newton 法。
+      $a\le0$ の提案は棄却）。どちらも $p(\mathbf z,a,\mathbf d\mid\mathbf y)$ の条件付き分布なので、項目 5 と同じく合成した
+      核は正しい（van Dyk & Park, 2008）。報告する受理率は $J$ 個の切片の更新と傾きの更新の平均。
+    - **群移動。** *位置*: $T_\mu: z_i\mapsto z_i-\mu$、$d_j\mapsto d_j+a\mu$。$a_j=a$ とした項目 5 の厳密な抽出（精度
+      $N+Ja^2/\sigma_d^2$）。*尺度*: $T_s: z_i\mapsto z_i/s$、$a\mapsto as$。傾きは 1 つなので $|J_s|=s^{1-N}$、
+      $\pi(s)\propto s^{-N}\exp(-S/(2s^2))\,\pi_a(as)$、$S=\sum_iz_i^2$。提案は $s^{-2}\sim\mathrm{Gamma}((N-1)/2,\,S/2)$、
+      受理比は $\pi_a(as')/\pi_a(as)$。この移動に要るのは $N>J$ ではなく $N>1$。
+    - **照合。** 同時分布の検定（項目 9。$a$、$d_1$、$z_1$ を事前分布と比べる）を、素朴な掃引、各群移動、周辺化した更新、
+      すべてを合わせたものについて行う。シミュレーションデータで、両方の項目の更新について $\mathbf d$ と $\tau$ を回収する。
+      生成した傾きがすべて 1 で $\tau=1$ のとき、$d_j$ と $\tau$ の事後平均が `gibbs_logistic_2pl` の $d_j$ と傾きの平均に
+      近い（モデルが違うので、確認の目安にとどまる）。**外部の参照はまだない:** MCMCpack と sirt はプロビットのモデル
+      しか抽出しないので、参照は同じ事前分布でこのモデルを書いた Stan NUTS の長い実行になり、V95c と合わせて加える。
+
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
@@ -5163,6 +5213,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Cohen, J. (1960). A coefficient of agreement for nominal scales. *Educational and Psychological Measurement*, 20(1), 37–46.
 - Cook, R. D., & Johnson, M. E. (1981). A family of distributions for modelling non-elliptically symmetric multivariate data. *JRSS B*, 43(2), 210–218.
 - Cowles, M. K. (1996). Accelerating Monte Carlo Markov chain convergence for cumulative-link generalized linear models. *Statistics and Computing*, 6(2), 101–111.
+- Gelman, A. (2006). Prior distributions for variance parameters in hierarchical models. *Bayesian Analysis*, 1(3), 515–534.
 - Geweke, J. (2004). Getting it right: Joint distribution tests of posterior simulators. *Journal of the American Statistical Association*, 99(467), 799–804.
 - Geyer, C. J. (1992). Practical Markov chain Monte Carlo. *Statistical Science*, 7(4), 473–483.
 - Gu, M. G., & Kong, F. H. (1998). A stochastic approximation algorithm with Markov chain Monte-Carlo method for incomplete data estimation problems. *Proceedings of the National Academy of Sciences*, 95(13), 7270–7274.
@@ -5177,6 +5228,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Kaiser, H. F. (1958). The varimax criterion for analytic rotation in factor analysis. *Psychometrika*, 23(3), 187–200.
 - Liu, J. S., & Sabatti, C. (2000). Generalised Gibbs sampler and multigrid Monte Carlo for Bayesian computation. *Biometrika*, 87(2), 353–369.
 - Liu, J. S., & Wu, Y. N. (1999). Parameter expansion for data augmentation. *Journal of the American Statistical Association*, 94(448), 1264–1274.
+- Papaspiliopoulos, O., Roberts, G. O., & Sköld, M. (2007). A general framework for the parametrization of hierarchical models. *Statistical Science*, 22(1), 59–73.
 - Polson, N. G., Scott, J. G., & Windle, J. (2013). Bayesian inference for logistic models using Pólya–Gamma latent variables. *Journal of the American Statistical Association*, 108(504), 1339–1349.
 - Rubin, D. B. (1987). *Multiple imputation for nonresponse in surveys*. Wiley.
 - van Dyk, D. A., & Meng, X.-L. (2001). The art of data augmentation. *Journal of Computational and Graphical Statistics*, 10(1), 1–50.

@@ -6556,7 +6556,8 @@ existing quadrature grid.
      $\kappa_{ij}=y_{ij}-\tfrac12$, so the person and item conditionals are again normal. PG(1, c)
      draws use Devroye's alternating-series rejection sampler as in Polson et al. (acceptance above
      0.999), written with `lax.while_loop`; no truncated-series approximation. The 2PL is
-     implemented (`gibbs_logistic_2pl`, 2026-12-03; item 10); Rasch is not yet.
+     implemented (`gibbs_logistic_2pl`, 2026-12-03; item 10), and so is Rasch
+     (`gibbs_logistic_rasch`, 2026-12-04; item 11).
    - **Stage C** — several factors ($\boldsymbol\theta_i\sim N(\mathbf 0,\boldsymbol\Sigma)$,
      confirmatory patterns; correlations by an LKJ prior with a Metropolis step), several groups,
      3PL (Béguin & Glas, 2001: a latent indicator of guessing makes $g_j$ Beta-conjugate) and the
@@ -6803,6 +6804,70 @@ existing quadrature grid.
       still double the ESS of the intercepts at $N=2000$ and quadruple it at $N=200$, so the
       defaults are the same as for the probit sampler.
 
+11. **Stage B: Rasch (decision and implementation, 2026-12-04).** `gibbs_logistic_rasch(responses,
+    *, key, ..., item_step="collapsed" | "augmented")` takes the arguments of `gibbs_logistic_2pl`
+    and returns a `GibbsResult` with `settings["model"] == "rasch"`.
+    - **Parameterization (decision).** The model of `Rasch` with the identification of §4.5:
+      $P(y_{ij}=1\mid\theta_i)=\sigma(\theta_i+d_j)$, slopes fixed at 1, $\theta_i\sim N(0,\tau^2)$
+      with the latent SD $\tau$ free and the mean fixed at 0. Two Bayesian parameterizations give
+      this model: (a) *centered*, $\theta_i\mid\tau\sim N(0,\tau^2)$ with $\tau^2$ drawn from its
+      inverse-gamma conditional; (b) *non-centered, common slope*, $\theta_i=\tau z_i$ with
+      $z_i\sim N(0,1)$, so that $P=\sigma(\tau z_i+d_j)$ is a 2PL whose slopes all equal $\tau$.
+      With the same prior on $\tau$ they are the same posterior. **Chosen: (b).** The sampler runs
+      a 2PL with one common slope $a=\tau$ and reports every draw in the Rasch parameterization:
+      $\tau=a$, $\theta_i=a z_i$, $d_j$ unchanged ($a z_i+d_j=\theta_i+d_j$), so the reported draws
+      are exact draws of the Rasch posterior. Reasons: (1) it maps onto the shared sweep: the state
+      keeps the slope vector with $J$ equal entries, so the PG draw, $z_i\mid\cdot$ (item 10), the
+      location move and the collapsed log-likelihood are the 2PL code unchanged, and only the item
+      block and the Jacobian of the scale move change (below); (2) the scale move of item 5 keeps
+      a meaning: along $T_s$ the product $\theta=az$ is fixed, so the move draws $\tau$ from its
+      centered conditional $p(\tau\mid\boldsymbol\theta,\mathbf d,\mathbf y)$, while the item block
+      draws $a$ given $\mathbf z$ (non-centered); the sweep thus alternates the two
+      parameterizations, which removes the slow $\tau$–$\boldsymbol\theta$ coupling of the centered
+      sampler when each person answers few items (Papaspiliopoulos, Roberts & Sköld, 2007; Yu &
+      Meng, 2011), whereas with slopes fixed at 1 in (a) there is no scale transformation that
+      keeps the likelihood; (3) the prior on $\tau$ is the slope prior of item 3,
+      $N(\mu_a,\sigma_a^2)$ truncated to $\tau>0$ (default $N^+(1,1)$), a half-normal-type prior on
+      an SD as Gelman (2006) recommends instead of the inverse-gamma on the variance, whose
+      "vague" $\mathrm{IG}(\epsilon,\epsilon)$ is sensitive to $\epsilon$ when $\tau$ is small.
+      `GibbsPriors.slope_mean` / `slope_sd` therefore mean $\mu_a$, $\sigma_a$ of the prior on $\tau$
+      for this sampler.
+    - **API (decision).** A separate function rather than an option of `gibbs_logistic_2pl`: the
+      public samplers are one per model (as the item model classes), and the result means
+      something else (no free slopes, a latent SD). `GibbsResult` gains `latent_sd` (draws of
+      $\tau$, shape (chains, draws); `None` for the 2PL); `a` holds the fixed slopes (all 1) and
+      `summary()` lists `d` per item and `latent_sd`. In the kernel, `Moves(common_slope=True)`
+      is a static flag of the shared sweep (logistic only in the public API; ASIS is not offered,
+      as in item 10).
+    - **Item block given $\omega$ and $\mathbf z$ (`item_step="augmented"`, exact).** $(a,d_1,\dots,
+      d_J)$ is jointly normal with an arrowhead precision: $P_{aa}=\lambda_a+\sum_{ij}m_{ij}
+      \omega_{ij}z_i^2$, $P_{ad_j}=\sum_im_{ij}\omega_{ij}z_i$, $P_{d_jd_j}=\lambda_d+\sum_im_{ij}
+      \omega_{ij}$, and $r_a=\lambda_a\mu_a+\sum_{ij}m_{ij}\kappa_{ij}z_i$, $r_{d_j}=\lambda_d\mu_d+
+      \sum_im_{ij}\kappa_{ij}$ ($\lambda_a=\sigma_a^{-2}$, $\lambda_d=\sigma_d^{-2}$). The $d_j$ are
+      independent given $a$, so integrating them out gives $a\sim N(\tilde r/\tilde P,1/\tilde P)$
+      truncated to $a>0$, with $\tilde P=P_{aa}-\sum_jP_{ad_j}^2/P_{d_jd_j}$ and $\tilde r=r_a-
+      \sum_jP_{ad_j}r_{d_j}/P_{d_jd_j}$; then $d_j\mid a\sim N\big((r_{d_j}-P_{ad_j}a)/P_{d_jd_j},
+      1/P_{d_jd_j}\big)$. One exact block draw, as in item 4.3, from the same per-item sums.
+    - **Collapsed item step (`item_step="collapsed"`, default).** With $\omega$ integrated out:
+      first each $d_j\mid\mathbf z,a,\mathbf y$ by an independence Metropolis step with the 1-D
+      Laplace proposal (Newton from $\mu_d$), then $a\mid\mathbf z,\mathbf d,\mathbf y$ likewise with
+      $\ell(a)=\sum_{ij}m_{ij}\log\sigma(s_{ij}(az_i+d_j))+\log\pi_a(a)$ (Newton from $\mu_a$;
+      proposals with $a\le0$ rejected). Both are conditionals of $p(\mathbf z,a,\mathbf d\mid
+      \mathbf y)$, so the composite kernel is valid as in item 5 (van Dyk & Park, 2008). The
+      reported acceptance is the mean of the $J$ intercept steps and the slope step.
+    - **Group moves.** *Location*: $T_\mu: z_i\mapsto z_i-\mu$, $d_j\mapsto d_j+a\mu$, the exact draw
+      of item 5 with $a_j=a$ (precision $N+Ja^2/\sigma_d^2$). *Scale*: $T_s: z_i\mapsto z_i/s$,
+      $a\mapsto as$; one slope, so $|J_s|=s^{1-N}$ and $\pi(s)\propto s^{-N}\exp(-S/(2s^2))\,
+      \pi_a(as)$, $S=\sum_iz_i^2$; proposal $s^{-2}\sim\mathrm{Gamma}((N-1)/2,\,S/2)$, acceptance
+      ratio $\pi_a(as')/\pi_a(as)$. The move needs $N>1$ instead of $N>J$.
+    - **Validation.** The joint-distribution test (item 9; $a$, $d_1$ and $z_1$ against the prior)
+      for the plain sweep, each group move, the collapsed step and all together; recovery of
+      $\mathbf d$ and $\tau$ on simulated data with both item steps; and, with generating slopes
+      all 1 and $\tau=1$, posterior means of $d_j$ and $\tau$ close to those of $d_j$ and the mean
+      slope from `gibbs_logistic_2pl` (a different model, so only a sanity check). **No external
+      reference yet:** MCMCpack and sirt sample only the probit model, so the reference is a long
+      Stan NUTS run of this model with the same priors, to be added with V95c.
+
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
@@ -6847,6 +6912,7 @@ existing quadrature grid.
 - Cohen, J. (1960). A coefficient of agreement for nominal scales. *Educational and Psychological Measurement*, 20(1), 37–46.
 - Cook, R. D., & Johnson, M. E. (1981). A family of distributions for modelling non-elliptically symmetric multivariate data. *JRSS B*, 43(2), 210–218.
 - Cowles, M. K. (1996). Accelerating Monte Carlo Markov chain convergence for cumulative-link generalized linear models. *Statistics and Computing*, 6(2), 101–111.
+- Gelman, A. (2006). Prior distributions for variance parameters in hierarchical models. *Bayesian Analysis*, 1(3), 515–534.
 - Geweke, J. (2004). Getting it right: Joint distribution tests of posterior simulators. *Journal of the American Statistical Association*, 99(467), 799–804.
 - Geyer, C. J. (1992). Practical Markov chain Monte Carlo. *Statistical Science*, 7(4), 473–483.
 - Gu, M. G., & Kong, F. H. (1998). A stochastic approximation algorithm with Markov chain Monte-Carlo method for incomplete data estimation problems. *Proceedings of the National Academy of Sciences*, 95(13), 7270–7274.
@@ -6861,6 +6927,7 @@ existing quadrature grid.
 - Kaiser, H. F. (1958). The varimax criterion for analytic rotation in factor analysis. *Psychometrika*, 23(3), 187–200.
 - Liu, J. S., & Sabatti, C. (2000). Generalised Gibbs sampler and multigrid Monte Carlo for Bayesian computation. *Biometrika*, 87(2), 353–369.
 - Liu, J. S., & Wu, Y. N. (1999). Parameter expansion for data augmentation. *Journal of the American Statistical Association*, 94(448), 1264–1274.
+- Papaspiliopoulos, O., Roberts, G. O., & Sköld, M. (2007). A general framework for the parametrization of hierarchical models. *Statistical Science*, 22(1), 59–73.
 - Polson, N. G., Scott, J. G., & Windle, J. (2013). Bayesian inference for logistic models using Pólya–Gamma latent variables. *Journal of the American Statistical Association*, 108(504), 1339–1349.
 - Rubin, D. B. (1987). *Multiple imputation for nonresponse in surveys*. Wiley.
 - van Dyk, D. A., & Meng, X.-L. (2001). The art of data augmentation. *Journal of Computational and Graphical Statistics*, 10(1), 1–50.
