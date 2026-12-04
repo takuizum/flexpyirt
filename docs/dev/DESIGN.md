@@ -7656,8 +7656,8 @@ existing quadrature grid.
     - **Mixing (measured on V95n).** 600 persons, 10 items, logistic, joint step, 4 chains × 5,000
       draws after 1,000 warm-up (292 s): bulk ESS of $g_j$ 2,393 to 4,322 (median 3,225), largest
       $\hat R$ 1.0020; the correlation 1,057, $\hat R$ 1.0025; slopes and intercepts 1,906 to 3,963.
-      Acceptance: joint step 0.78, correlation step 0.98, scale moves 0.88. The correlation mixes
-      more slowly than in the 2PL, as $g_j$ and the slopes do in item 15; on simulated probit data
+      Acceptance: joint step 0.78, correlation step 0.98, scale moves 0.88. The correlation has the
+      smallest ESS (not compared with the 2PL here); on simulated probit data
       with 4 × 500 draws $\hat R$ reached 1.11, so short probit runs need more draws.
 
 ## References
