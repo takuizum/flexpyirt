@@ -394,6 +394,11 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
     population step and the location / scale moves that carry the focal groups' means and SDs;
     joint-distribution test for each move with two broken moves detected, recovery with both
     links, and V95h against NUTS in NumPyro pass locally (checked when they pass in the nightly CI).
+  - [ ] Several groups for Rasch (`group=` / `reference_group=` on `gibbs_logistic_rasch`, DESIGN
+    §43.21: the reference group's SD $\tau$ free as in `fit()`, the groups' means and SDs on the
+    $z$ scale with their priors there, reported on the $\theta$ scale): joint-distribution test for
+    each move with two broken moves detected, recovery with both item steps, and V95p against NUTS
+    in NumPyro pass locally (checked when they pass in the nightly CI).
   - [ ] Graded model (`gibbs_probit_graded`, DESIGN §43.14; probit, Albert & Chib, 1993; the
     thresholds jointly with the slope by the collapsed step, Cowles, 1996; mixed binary and
     graded items): joint-distribution test for each move with two broken steps detected,
