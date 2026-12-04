@@ -155,8 +155,11 @@ def test_normal_ogive_kernel_probabilities() -> None:
     theta = jnp.linspace(-6.0, 6.0, 41)[:, None]
     params = jnp.asarray([1.7, 2.5, 0.3, -1.9])
     prob = np.exp(np.asarray(kernel.log_prob(theta, params)))
-    cum = ndtr(np.asarray(theta) * 1.7 + np.asarray([[np.inf, 2.5, 0.3, -1.9, -np.inf]]))
-    np.testing.assert_allclose(prob, cum[:, :-1] - cum[:, 1:], rtol=1e-12, atol=1e-300)
+    z = np.asarray(theta) * 1.7 + np.asarray([[np.inf, 2.5, 0.3, -1.9, -np.inf]])
+    # P(y = k) = Phi(z_k) - Phi(z_{k+1}), on the upper tail when both are positive (precision).
+    upper = z[:, 1:] > 0
+    expected = np.where(upper, ndtr(-z[:, 1:]) - ndtr(-z[:, :-1]), ndtr(z[:, :-1]) - ndtr(z[:, 1:]))
+    np.testing.assert_allclose(prob, expected, rtol=1e-12, atol=1e-300)
     np.testing.assert_allclose(prob.sum(axis=1), 1.0, rtol=1e-13)
     assert np.isfinite(np.asarray(kernel.log_prob(theta, params))).all()
 
