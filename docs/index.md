@@ -114,22 +114,29 @@ multiple groups, fixed item parameter calibration and multidimensional models.
 with `fig_curves.savefig("item_curves.png")`, or show it in a notebook.
 
 ```python
-from flexpyirt.plotting import plot_information, plot_item_curves
+from flexpyirt.plotting import plot_information, plot_item_curves, plot_parameter_ellipses
 
 # Item characteristic curves with the observed proportions
 fig_curves = plot_item_curves(res, ["q01", "q02", "q03"], data=df)
 
 # Test information and the standard error of theta
 ax_information = plot_information(res, standard_error=True)
+
+# Estimates of d and a with their 1σ / 2σ joint ellipses from the covariance matrix
+ax_ellipses = plot_parameter_ellipses(res)
 ```
 
 ![Item characteristic curves of three items with observed proportions](images/readme/item_curves.png)
 
 ![Test information and standard error](images/readme/information.png)
 
+![Estimates of d and a with their joint sampling ellipses](images/readme/parameter_ellipses.png)
+
 The points are the observed proportions of correct responses in ten groups of respondents sorted by
 their ability estimate. Test characteristic curves, Wright maps and per-group curves for DIF are
-drawn in the same way (see [plots](guide.md#plots) in the user guide).
+drawn in the same way (see [plots](guide.md#plots) in the user guide). The ellipses show how
+precisely each item's intercept and slope are estimated together, and how strongly their estimates
+correlate (see [standard errors](guide.md#6-standard-errors)).
 
 ## Features
 
@@ -143,7 +150,7 @@ drawn in the same way (see [plots](guide.md#plots) in the user guide).
 | Fit | S-X2, infit / outfit, person fit, $M_2$, local dependence |
 | DIF | likelihood-ratio and Wald tests with anchor purification and effect sizes; Mantel–Haenszel and logistic regression |
 | Linking and equating | Haebara and Stocking–Lord linking with standard errors, common-item screening, IRT true-score and observed-score equating, raw-to-scale tables |
-| Information and plots | item and test information, reliability, classification accuracy; item curves, information curves, Wright maps |
+| Information and plots | item and test information, reliability, classification accuracy; item curves, information curves, Wright maps, parameter ellipses |
 | Without a fitted model | polychoric correlations, number of dimensions, DETECT, DIMTEST, classical item analysis (from the companion package [flexpyctt](https://pypi.org/project/flexpyctt/), installed with flexpyirt) |
 
 Details, limits and what is not supported yet: **[features](features.md)**.

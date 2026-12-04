@@ -24,6 +24,7 @@ BLOCK_RE = re.compile(r"^```python\n(.*?)^```", re.M | re.S)
 FIGURES = {
     "item_curves": "fig_curves",
     "information": "ax_information",
+    "parameter_ellipses": "ax_ellipses",
 }
 """File stem -> name of the Figure or Axes in the README's namespace."""
 
