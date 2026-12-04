@@ -164,7 +164,8 @@ def _simulate(seed: int, n_persons: int, n_items: int, *, logistic: bool) -> np.
     d = rng.normal(0.0, 0.8, n_items) * (1.7 if logistic else 1.0)
     eta = theta[:, None] * a + d
     prob = stats.logistic.cdf(eta) if logistic else stats.norm.cdf(eta)
-    return (rng.uniform(size=(n_persons, n_items)) < prob).astype(float)
+    y: np.ndarray = (rng.uniform(size=(n_persons, n_items)) < prob).astype(float)
+    return y
 
 
 def _run(y: np.ndarray, *, logistic: bool = False, **kwargs: Any) -> Any:
@@ -206,8 +207,9 @@ def test_same_key_same_draws_and_settings() -> None:
     np.testing.assert_array_equal(first.d, second.d)
     np.testing.assert_array_equal(first.theta_mean, second.theta_mean)
     assert first.settings["item_step"] == "hmc"
-    step_size = first.settings["hmc_step_size"]
-    steps = first.settings["hmc_leapfrog_steps"]
+    step_size = np.asarray(first.settings["hmc_step_size"])
+    steps = np.asarray(first.settings["hmc_leapfrog_steps"])
+    assert steps.dtype.kind == "i"
     assert step_size.shape == (2, 4) and np.all(step_size > 0.0)
     assert steps.shape == (2, 4) and np.all((steps >= 1) & (steps <= 32))
     assert np.all((first.item_acceptance > 0.0) & (first.item_acceptance <= 1.0))

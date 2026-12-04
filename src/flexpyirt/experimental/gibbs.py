@@ -1469,7 +1469,9 @@ def _run(
         step_size = np.asarray(tuning.step_size)
         hmc_settings = {
             "hmc_step_size": step_size,
-            "hmc_leapfrog_steps": _gibbs_hmc.leapfrog_steps(step_size, _gibbs_hmc.HMCSettings()),
+            "hmc_leapfrog_steps": np.asarray(
+                _gibbs_hmc.leapfrog_steps(step_size, _gibbs_hmc.HMCSettings())
+            ),
         }
     else:
         out = _gibbs.run_chains(
