@@ -5797,13 +5797,17 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       リンク、段階反応の項目。2 つの傾き、基準群と焦点群の $\theta$ の 1 座標、焦点群の平均、焦点群の SD、基準群と
       焦点群の相関の平均と分散が MCSE の 4 倍以内。`population_cross_term=False` と 1 群の形の尺度の移動はこの検定に
       落ちなければならない（MCSE の 8 倍超）。シミュレーションのデータで焦点群の平均、SD、相関を回収する。$G=1$ の
-      カーネルと項目 16 の一致、決定性、要約の行。
+      カーネルと項目 16 の一致、決定性、要約の行。**測定（2026-12-04）:** すべて通る。素朴な掃引の最大の $|z|$ は 1.5。
+      $B$ を落とした SD の更新は MCSE の 17.2 倍（焦点群の SD、LKJ(0.5)、80,000 掃引）、1 群の形の尺度の移動は 26.0 倍
+      （焦点群の平均の分散）で落ちる。既存の設定は変更前のコードとビット単位で一致する。
     - **外部の参照（V95o）。** このモデルを抽出する R のパッケージはない（項目 16）。同じモデルと事前分布の
       NumPyro の NUTS（群ごとの `LKJCholesky(K, η)`、焦点群の平均は `Normal`、SD は `TruncatedNormal`、
       $\boldsymbol\theta_i=\boldsymbol\mu_g+\boldsymbol\sigma_g\circ\mathbf L_g\mathbf z_i$）:
       `validation/numpyro/v95o_factors_groups_reference.py` →
       `tests/reference/gibbs/v95o_factors_groups_numpyro.json`。V95g と同じく比べる（自由な傾き、切片、焦点群の
-      平均と SD、各群の相関の平均と SD が差の MCSE の 4 倍以内、受検者の一部は 4.5 倍以内）。
+      平均と SD、各群の相関の平均と SD が差の MCSE の 4 倍以内、受検者の一部は 4.5 倍以内）。2026-12-04: 300/150/150 人、
+      10 項目、相関 0.4/0.7/0.0。NUTS 4 × 25,000、発散なし、最大の $\hat R$ 1.0003。最大の $|z|$ は 2.8（相関）、受検者は
+      2.9、受検者の $z^2$ の平均 1.09 / 1.02。焦点群の SD と相関の更新の受理率 0.97、尺度の移動 0.94。
     - **多群でまだ扱わないもの:** 項目 16 が扱わないものすべて（ASIS、Rasch の形、当て推量）と、群ごとの潜在分布の
       指定（$N(\mathbf 0,\boldsymbol\Phi)$ に固定した焦点群や、群に共通の相関）。
 
