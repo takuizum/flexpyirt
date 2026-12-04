@@ -6592,7 +6592,7 @@ existing quadrature grid.
      3PL (Béguin & Glas, 2001: a latent indicator of guessing makes $g_j$ Beta-conjugate) and the
      graded model (Albert & Chib, 1993, with the thresholds drawn jointly by Cowles', 1996,
      Metropolis step, since Gibbs on the thresholds hardly moves). Planned in item 12; several
-     groups are implemented (item 13).
+     groups (item 13) and the graded model (item 14) are implemented.
 3. **Priors and identification (stage A).** $\theta_i\sim N(0,1)$ fixes the location and scale.
    $a_j\sim N(\mu_a,\sigma_a^2)$ truncated to $a_j>0$ (defaults $\mu_a=1$, $\sigma_a=1$) removes the
    reflection $(\theta,a)\to(-\theta,-a)$; $d_j\sim N(\mu_d,\sigma_d^2)$ (defaults $0$, $2$),
@@ -7068,6 +7068,116 @@ existing quadrature grid.
       with the same model and priors (probit 2PL, three groups): `validation/numpyro/
       v95h_groups_reference.py` → `tests/reference/gibbs/v95h_groups_numpyro.json`, compared as in
       V95g (means and SDs of every $a_j$, $d_j$, $\mu_g$, $\sigma_g$ within 4 MCSE of the difference).
+14. **Stage C: graded model (decision and implementation, 2026-12-04).**
+    `gibbs_probit_graded(responses, *, key, n_categories=None, ...)`, with the arguments of
+    `gibbs_probit_2pl` (except `item_step="asis"`), including `group=` and `reference_group=`.
+    - **Model.** Item $j$ has $K_j\ge2$ ordered categories $0,\dots,K_j-1$, as `GRM(n_categories)`
+      and the slope–intercept form of `GradedKernel`, with the normal ogive in place of the
+      logistic function: $P(y_{ij}\ge k\mid\theta_i)=\Phi(a_j\theta_i+d_{jk})$, $k=1,\dots,K_j-1$,
+      $d_{j1}>\dots>d_{j,K_j-1}$, so
+      $P(y_{ij}=k)=\Phi(a_j\theta_i+d_{jk})-\Phi(a_j\theta_i+d_{j,k+1})$ with $d_{j0}=+\infty$,
+      $d_{jK_j}=-\infty$ (Samejima, 1969). For $K_j=2$ it is the probit 2PL with $d_j=d_{j1}$, so
+      binary and graded items mix freely in one run (mixed formats). $K_j$ defaults to the
+      item's largest observed code plus 1 (at least 2); `n_categories=` (an int, or one per item)
+      sets it, for example when the top category happens not to be observed.
+    - **Priors.** $a_j$ as in item 3; the thresholds of an item are independent
+      $N(\mu_d,\sigma_d^2)$ restricted to the ordered set,
+      $\pi(\mathbf d_j)\propto\prod_k\phi((d_{jk}-\mu_d)/\sigma_d)\,
+      \mathbf 1\{d_{j1}>\dots>d_{j,K_j-1}\}$, the same `GibbsPriors` fields as the 2PL intercept.
+      Its normalizing constant is $1/(K_j-1)!$ (the order statistics of iid normals), free of
+      parameters, so the joint-distribution test can draw $\mathbf d_j$ by sorting iid normals.
+      $\theta$ and the groups as in items 3 and 13.
+    - **Augmentation (Albert & Chib, 1993).** $Z_{ij}=a_j\theta_i+\varepsilon_{ij}$,
+      $\varepsilon_{ij}\sim N(0,1)$, and $y_{ij}=k$ iff $-d_{jk}<Z_{ij}\le-d_{j,k+1}$. The
+      intercepts sit in the cut points $-d_{jk}$, not in the mean of $Z$, so the persons and the
+      slopes see a regression without intercept.
+    - **Full conditionals of the plain sweep** (`item_step="augmented"`).
+      1. $Z_{ij}\mid\cdot$: $N(a_j\theta_i,1)$ truncated to $(-d_{j,y_{ij}},-d_{j,y_{ij}+1}]$, two-sided
+         (`std_normal_between`); for a missing response it is drawn and not used.
+      2. $\theta_i\mid Z,\mathbf a$: item 4.2 with $(wu)_{ij}=Z_{ij}$, $w=1$ and no intercept (with
+         groups, the person's own prior, item 13).
+      3. $a_j\mid Z,\boldsymbol\theta\sim N\big((\mu_a/\sigma_a^2+\sum_im_{ij}\theta_iZ_{ij})/P,\
+         1/P\big)$, $P=1/\sigma_a^2+\sum_im_{ij}\theta_i^2$, truncated to $a_j>0$. The thresholds
+         enter $p(Z,y\mid a,\theta,\mathbf d)$ only through the indicator, so $a_j$ and
+         $\mathbf d_j$ are independent given $Z$.
+      4. $d_{jk}\mid Z,d_{j,-k}$ for $k=1,\dots,K_j-1$ in turn: the prior $N(\mu_d,\sigma_d^2)$
+         truncated to $(L,U)$, $L=\max(d_{j,k+1},\max_{i:y_{ij}\ge k}-Z_{ij})$,
+         $U=\min(d_{j,k-1},\min_{i:y_{ij}<k}-Z_{ij})$ over observed responses (Albert & Chib,
+         1993, with a proper prior).
+      Step 4 is exact but the interval $(L,U)$ shrinks as $O(1/N)$: the thresholds hardly move for
+      large $N$ (Cowles, 1996). It is kept as the reference sweep of the tests.
+    - **Collapsed item step (default, `item_step="collapsed"`).** Cowles' (1996) remedy is to draw
+      the thresholds with $Z$ integrated out by Metropolis–Hastings and then $Z$ given them. Ours
+      draws $\mathbf b_j=(a_j,d_{j1},\dots,d_{j,K_j-1})$ jointly from $p(\mathbf b_j\mid
+      \boldsymbol\theta,\mathbf y)$ with $Z$ integrated out, the collapsed step of item 5 extended to
+      the vector (van Dyk & Park, 2008); $Z$ is redrawn at the start of the next sweep. The target
+      $$\ell_j(\mathbf b_j)=\sum_im_{ij}\log\{\Phi(a_j\theta_i+d_{j,y_{ij}})-
+      \Phi(a_j\theta_i+d_{j,y_{ij}+1})\}+\log\pi(\mathbf b_j)$$
+      is concave on the ordered set (the ordinal-probit log-likelihood is concave in the slope and
+      the cut points, Pratt, 1981; the prior is log-concave), so Newton's method is reliable. The
+      proposal is the Laplace approximation $N(\hat{\mathbf b}_j,(-\nabla^2\ell_j)^{-1})$ after 8
+      Newton steps from a start that depends on the data only: $a=\mu_a$ and
+      $d_{jk}=\sqrt2\,\Phi^{-1}(\tilde p_{jk})$, $\tilde p_{jk}=(n_{j,\ge k}+(K_j-k)/K_j)/(n_j+1)$,
+      which is strictly decreasing in $k$ even when a category is empty. Each Newton step is
+      capped at length 1 and cut back to 0.95 of the step to the boundary of the ordered set
+      (fraction to the boundary), so the iterates stay ordered and the log terms finite.
+      Proposals that are not ordered, or with $a_j\le0$, are rejected (target zero); the
+      independence Metropolis ratio is
+      $\ell_j(\mathbf b')-\ell_j(\mathbf b)-\log q(\mathbf b')+\log q(\mathbf b)$.
+      $\log\{\Phi(h)-\Phi(l)\}$ is computed as $\log\Phi(h)+\log(-\mathrm{expm1}(\log\Phi(l)-
+      \log\Phi(h)))$, accurate in both tails; derivatives by JAX automatic differentiation,
+      `vmap` over items.
+    - **Shapes.** Thresholds are padded to $K_{\max}-1$ per item with a mask (§5); padded entries
+      are 0 in the state, masked out of every sum, held at 0 by the proposal (their noise is
+      masked), and reported as NaN. One compiled kernel serves any mix of $K_j$.
+    - **Moves.** *Location* $T_\mu$: $\theta_i\mapsto\theta_i-\mu$, $d_{jk}\mapsto d_{jk}+a_j\mu$ for
+      every threshold, which keeps the order and the likelihood; $\pi(\mu)$ is normal with precision
+      $N+\sum_j(K_j-1)a_j^2/\sigma_d^2$ and mean
+      $(\sum_i\theta_i-\sum_ja_j\sum_k(d_{jk}-\mu_d)/\sigma_d^2)/\text{precision}$ (with groups,
+      item 13 with the same threshold sums). *Scale* $T_s$: unchanged from item 5 ($\theta/s$,
+      $a s$; the thresholds do not move, $K=J$ slopes). *Several groups*: unchanged (item 13).
+      **Not offered:** ASIS (the ancillary feasible set of a threshold is the same $O(1/N)$
+      interval as step 4); the logistic graded model (Pólya–Gamma augmentation handles a product
+      of logistic terms, but the cumulative logit's category probability is a difference
+      $\sigma(\eta+d_k)-\sigma(\eta+d_{k+1})$, so $\theta_i$ would have no conditionally Gaussian
+      draw; a sequential or adjacent-category logit is a different model); the Rasch
+      (common-slope) form.
+    - **Missing responses and empty categories.** Missing responses are masked out of every sum,
+      as before. A category of item $j$ that is never observed (for example in a small sample)
+      leaves its two thresholds identified by the prior and the order only: the posterior is
+      proper, so the sampler runs; it is not refused as in the BA-EM path (§14.7), where
+      maximum likelihood has no estimate. The data-only Newton start stays strictly ordered,
+      and the collapsed step stays valid (its mode may then lie near the boundary, which lowers
+      the acceptance only).
+    - **Kernel.** `Data` gains `threshold_mask` (shape $(J,K_{\max}-1)$; `None` for the binary
+      models); `State.d` has shape $(J,K_{\max}-1)$; `Moves(graded=True)` selects the graded sweep
+      inside `_gibbs.sweep`, which shares the persons' draw, the population step and both moves
+      with the 2PL. `Moves(graded=True)` with `logistic`, `interweave` or `common_slope` raises
+      `SpecificationError`. Two test-only flags break the sweep on purpose:
+      `threshold_proposal_ratio=False` drops $-\log q(\mathbf b')+\log q(\mathbf b)$ from the
+      collapsed step's ratio, and `count_thresholds=False` makes the location move shift and count
+      the first threshold of each item only, as for a 2PL intercept.
+    - **Result.** `GibbsResult.d` has shape (chains, draws, items, $K_{\max}-1$), NaN where an item
+      has fewer thresholds; `n_categories` holds $K_j$; `settings["model"]` is `"graded"`;
+      `summary()` has rows `("a", item)` and `("d1", item)`, `("d2", item)`, ... (mirt's `d1`,
+      `d2`, ...).
+    - **Validation.** The joint-distribution test (item 9) with items of 2, 3 and 4 categories,
+      $\mathbf d_j$ drawn by sorting, for the plain sweep, each move, the collapsed step, all
+      together and with three groups: means and variances of $a_1$, each threshold of the
+      4-category item (exact moments of normal order statistics: for three, $\pm\sigma_d\cdot
+      3/(2\sqrt\pi)$ and $\sigma_d^2(1+\sqrt3/(2\pi)-9/(4\pi))$ at the ends, $0$ and
+      $\sigma_d^2(1-\sqrt3/\pi)$ in the middle, shifted by $\mu_d$), the binary item's $d$ and a
+      $\theta$ within 4 MCSE. Both broken flags must fail it (> 8 MCSE). Recovery on simulated
+      data; with every item binary, the posterior equals that of `gibbs_probit_2pl`; missing
+      responses, an empty category, determinism and specification errors.
+    - **External reference (V95j).** No R package samples this model with these priors:
+      MCMCpack's `MCMCordfactanal` (one factor) puts a flat prior on the cut points, fixes the
+      first at 0 and adds an item intercept, and `MCMCoprobit` is a regression without latent
+      persons. NUTS in NumPyro with the same model and priors (ordered thresholds by the
+      `ordered_vector` constraint with the iid normal density as a factor), items with 2 to 5
+      categories: `validation/numpyro/v95j_graded_reference.py` →
+      `tests/reference/gibbs/v95j_graded_numpyro.json` (item summaries and a subset of persons),
+      compared as in V95g.
 
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
@@ -7135,6 +7245,7 @@ existing quadrature grid.
 - Phan, D., Pradhan, N., & Jankowiak, M. (2019). Composable effects for flexible and accelerated probabilistic programming in NumPyro. *arXiv:1912.11554*.
 - Papaspiliopoulos, O., Roberts, G. O., & Sköld, M. (2007). A general framework for the parametrization of hierarchical models. *Statistical Science*, 22(1), 59–73.
 - Polson, N. G., Scott, J. G., & Windle, J. (2013). Bayesian inference for logistic models using Pólya–Gamma latent variables. *Journal of the American Statistical Association*, 108(504), 1339–1349.
+- Pratt, J. W. (1981). Concavity of the log likelihood. *Journal of the American Statistical Association*, 76(373), 103–106.
 - Rubin, D. B. (1987). *Multiple imputation for nonresponse in surveys*. Wiley.
 - van Dyk, D. A., & Meng, X.-L. (2001). The art of data augmentation. *Journal of Computational and Graphical Statistics*, 10(1), 1–50.
 - van Dyk, D. A., & Park, T. (2008). Partially collapsed Gibbs samplers: Theory and methods. *Journal of the American Statistical Association*, 103(482), 790–796.

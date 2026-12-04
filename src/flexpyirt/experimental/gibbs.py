@@ -1,15 +1,17 @@
-r"""Bayesian probit / logistic 2PL and logistic Rasch by Gibbs sampling (experimental; §43).
+r"""Bayesian probit / logistic 2PL, logistic Rasch and probit graded models by Gibbs sampling.
+
+Experimental (DESIGN.md §43).
 
 .. warning::
    Experimental: the API may change without a deprecation period. Calling
-   :func:`gibbs_probit_2pl`, :func:`gibbs_logistic_2pl` or :func:`gibbs_logistic_rasch` emits
-   :class:`~flexpyirt.experimental.ExperimentalWarning`.
+   :func:`gibbs_probit_2pl`, :func:`gibbs_logistic_2pl`, :func:`gibbs_logistic_rasch` or
+   :func:`gibbs_probit_graded` emits :class:`~flexpyirt.experimental.ExperimentalWarning`.
 """
 
 from __future__ import annotations
 
 import warnings
-from collections.abc import Hashable
+from collections.abc import Hashable, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -32,6 +34,7 @@ __all__ = [
     "gibbs_logistic_2pl",
     "gibbs_logistic_rasch",
     "gibbs_probit_2pl",
+    "gibbs_probit_graded",
 ]
 
 
@@ -45,7 +48,9 @@ class GibbsPriors:
     (truncated to :math:`\tau>0`; DESIGN.md §43.11). With several groups (``group=``; DESIGN.md
     §43.13) the reference group is :math:`N(0,1)` and each focal group's mean and SD have the
     priors :math:`\mu_g\sim N(m_\mu,s_\mu^2)` and :math:`\sigma_g\sim N(m_\sigma,s_\sigma^2)`
-    truncated to :math:`\sigma_g>0` (a half-normal-type prior on an SD; Gelman, 2006).
+    truncated to :math:`\sigma_g>0` (a half-normal-type prior on an SD; Gelman, 2006). For
+    :func:`gibbs_probit_graded` the intercept prior is that of each threshold, the thresholds of an
+    item restricted to be ordered (DESIGN.md §43.14).
 
     Parameters
     ----------
@@ -91,14 +96,16 @@ class GibbsPriors:
 
 @dataclass(frozen=True)
 class GibbsResult:
-    r"""Posterior draws of a 2PL or Rasch Gibbs run.
+    r"""Posterior draws of a 2PL, Rasch or graded Gibbs run.
 
     Attributes
     ----------
     item_names : tuple of str
         Item names (DataFrame columns, or ``item1``, ``item2``, ...).
     a, d : numpy.ndarray, shape (n_chains, n_draws, n_items)
-        Draws of the slopes and intercepts (for the Rasch model the slopes are fixed at 1).
+        Draws of the slopes and intercepts (for the Rasch model the slopes are fixed at 1). For
+        the graded model ``d`` has shape (n_chains, n_draws, n_items, max(n_categories) - 1):
+        the thresholds :math:`d_{j1}>\dots>d_{j,K_j-1}`, NaN beyond an item's last one.
     theta_mean, theta_sd : numpy.ndarray, shape (n_persons,)
         Posterior means and SDs of the person parameters, pooled over chains.
     theta : numpy.ndarray or None, shape (n_chains, n_draws, n_persons)
@@ -111,7 +118,7 @@ class GibbsResult:
     priors : GibbsPriors
         The priors used.
     settings : dict
-        ``model`` (``"2pl"`` or ``"rasch"``), ``link`` (``"probit"`` or ``"logit"``),
+        ``model`` (``"2pl"``, ``"rasch"`` or ``"graded"``), ``link`` (``"probit"`` or ``"logit"``),
         ``n_warmup``, ``n_draws``, ``thin``, ``item_step``, ``location_move``, ``scale_move``.
     latent_sd : numpy.ndarray or None, shape (n_chains, n_draws)
         Draws of the latent SD :math:`\tau` of the Rasch model; ``None`` for the 2PL.
@@ -122,6 +129,8 @@ class GibbsResult:
         and 1); ``None`` with one group.
     group_sd_acceptance : numpy.ndarray or None, shape (n_chains,)
         Acceptance rate of the groups' SD step per chain, averaged over the focal groups.
+    n_categories : tuple of int or None
+        Number of categories :math:`K_j` per item for the graded model; ``None`` otherwise.
     """
 
     item_names: tuple[str, ...]
@@ -139,6 +148,7 @@ class GibbsResult:
     group_mean: NDArray[np.float64] | None = None
     group_sd: NDArray[np.float64] | None = None
     group_sd_acceptance: NDArray[np.float64] | None = None
+    n_categories: tuple[int, ...] | None = None
 
     @property
     def n_chains(self) -> int:
@@ -157,7 +167,9 @@ class GibbsResult:
         -------
         pandas.DataFrame
             One row per (``parameter``, ``item``): ``a`` and ``d`` per item for the 2PL; ``d`` per
-            item and ``("latent_sd", "theta")`` for the Rasch model; with several groups also
+            item and ``("latent_sd", "theta")`` for the Rasch model; ``a`` and ``d1``, ``d2``, ...
+            (mirt's names) for the graded model, each threshold for the items that have it;
+            with several groups also
             ``("group_mean", g)`` and ``("group_sd", g)`` for each focal group ``g`` (the second
             level holds the group label as a string). Columns ``mean``, ``sd``,
             ``q2.5``, ``q50``, ``q97.5``, ``mcse_mean``, ``rhat`` (rank-normalized split),
@@ -166,7 +178,15 @@ class GibbsResult:
         entries: list[tuple[str, str, NDArray[np.float64]]] = []
         if self.latent_sd is None:
             entries += [("a", item, self.a[:, :, j]) for j, item in enumerate(self.item_names)]
-        entries += [("d", item, self.d[:, :, j]) for j, item in enumerate(self.item_names)]
+        if self.n_categories is None:
+            entries += [("d", item, self.d[:, :, j]) for j, item in enumerate(self.item_names)]
+        else:
+            for k in range(max(self.n_categories) - 1):
+                entries += [
+                    (f"d{k + 1}", item, self.d[:, :, j, k])
+                    for j, item in enumerate(self.item_names)
+                    if k < self.n_categories[j] - 1
+                ]
         if self.latent_sd is not None:
             entries.append(("latent_sd", "theta", self.latent_sd))
         if self.group_names is not None:
@@ -199,7 +219,7 @@ class GibbsResult:
 
 
 def _prepare_responses(
-    responses: ArrayLike | pd.DataFrame,
+    responses: ArrayLike | pd.DataFrame, *, ordinal: bool = False
 ) -> tuple[NDArray[np.float64], tuple[str, ...]]:
     if isinstance(responses, pd.DataFrame):
         names = tuple(str(c) for c in responses.columns)
@@ -212,9 +232,39 @@ def _prepare_responses(
             f"responses must be a 2-D (persons x items) array; got {values.ndim}-D"
         )
     observed = values[~np.isnan(values)]
-    if not np.all((observed == 0.0) | (observed == 1.0)):
+    if ordinal:
+        if not np.all((observed >= 0.0) & (observed == np.round(observed)) & np.isfinite(observed)):
+            raise SpecificationError(
+                "responses must be integer category codes 0, 1, 2, ... or missing (NaN)"
+            )
+    elif not np.all((observed == 0.0) | (observed == 1.0)):
         raise SpecificationError("responses must be 0, 1 or missing (NaN)")
     return values, names
+
+
+def _prepare_categories(
+    values: NDArray[np.float64], n_categories: int | Sequence[int] | None
+) -> tuple[int, ...]:
+    """Return the categories per item: given, or the largest observed code plus 1 (at least 2)."""
+    n_items = values.shape[1]
+    with np.errstate(invalid="ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        largest = np.nanmax(np.where(np.isnan(values), -1.0, values), axis=0)
+    if n_categories is None:
+        return tuple(max(2, int(m) + 1) for m in largest)
+    given = [n_categories] * n_items if isinstance(n_categories, int) else list(n_categories)
+    if len(given) != n_items:
+        raise SpecificationError(
+            f"n_categories must be an int or one per item ({n_items}); got {len(given)}"
+        )
+    for j, k in enumerate(given):
+        if not isinstance(k, (int, np.integer)) or isinstance(k, bool) or k < 2:
+            raise SpecificationError(f"n_categories must be integers >= 2; got {k!r} for item {j}")
+        if largest[j] > k - 1:
+            raise SpecificationError(
+                f"item {j} has code {int(largest[j])} but n_categories {k} (codes 0..{k - 1})"
+            )
+    return tuple(int(k) for k in given)
 
 
 def _prepare_groups(
@@ -245,6 +295,31 @@ def _prepare_groups(
     return codes, tuple(names)
 
 
+def _graded_initial_thresholds(
+    key: jax.Array, values: NDArray[np.float64], n_categories: tuple[int, ...], n_chains: int
+) -> jax.Array:
+    r"""Ordered starting thresholds of the graded model, shape (chains, items, max K - 1).
+
+    :math:`d_{jk}=\sqrt2\,\Phi^{-1}(\tilde p_{jk})`,
+    :math:`\tilde p_{jk}=(n_{j,\ge k}+(K_j-k)/K_j)/(n_j+1)` (strictly decreasing in :math:`k`; with
+    :math:`a=1`, :math:`\theta\sim N(0,1)`, :math:`P(y\ge k)=\Phi(d_k/\sqrt2)`), plus one jitter
+    per item and chain, which keeps the order; padding 0.
+    """
+    n_items = values.shape[1]
+    width = max(n_categories) - 1
+    observed = ~np.isnan(values)
+    n = observed.sum(axis=0)
+    d0 = np.zeros((n_items, width))
+    for j, k_j in enumerate(n_categories):
+        codes = values[observed[:, j], j]
+        for k in range(1, k_j):
+            p = (np.sum(codes >= k) + (k_j - k) / k_j) / (n[j] + 1.0)
+            d0[j, k - 1] = np.sqrt(2.0) * float(ndtri(p))
+    mask = np.arange(width)[None, :] < (np.asarray(n_categories) - 1)[:, None]
+    jitter = 0.5 * jax.random.normal(key, (n_chains, n_items, 1))
+    return jnp.where(jnp.asarray(mask)[None], jnp.asarray(d0)[None] + jitter, 0.0)
+
+
 def _initial_states(
     key: jax.Array,
     values: NDArray[np.float64],
@@ -252,12 +327,14 @@ def _initial_states(
     logistic: bool,
     common_slope: bool = False,
     n_groups: int = 1,
+    n_categories: tuple[int, ...] | None = None,
 ) -> _gibbs.State:
     r"""Dispersed starting values: intercepts from the proportions, slopes 1, persons 0.
 
     With ``common_slope`` each chain starts with one slope shared by all items. With several
     groups the focal groups' means start near 0 and their SDs near 1 (jittered per chain, from a
-    ``fold_in`` of the key so the one-group starting values are unchanged).
+    ``fold_in`` of the key so the one-group starting values are unchanged). With ``n_categories``
+    (graded model) the thresholds come from :func:`_graded_initial_thresholds`.
 
     With :math:`a=1` and :math:`\theta\sim N(0,1)`, :math:`P=\Phi(d/\sqrt2)` for the probit and
     approximately :math:`\sigma(d/\sqrt{1+\pi/8})` for the logit.
@@ -271,6 +348,8 @@ def _initial_states(
     a = jnp.exp(0.2 * jax.random.normal(key_a, (n_chains, 1 if common_slope else n_items)))
     a = jnp.broadcast_to(a, (n_chains, n_items))
     d = d0[None, :] + 0.5 * jax.random.normal(key_d, (n_chains, n_items))
+    if n_categories is not None:
+        d = _graded_initial_thresholds(key_d, values, n_categories, n_chains)
     theta = jnp.zeros((n_chains, n_persons))
     if n_groups == 1:
         return _gibbs.State(theta=theta, a=a, d=d)
@@ -601,11 +680,132 @@ def gibbs_logistic_rasch(
     )
 
 
+def gibbs_probit_graded(
+    responses: ArrayLike | pd.DataFrame,
+    *,
+    key: jax.Array,
+    n_categories: int | Sequence[int] | None = None,
+    n_chains: int = 4,
+    n_warmup: int = 1000,
+    n_draws: int = 1000,
+    thin: int = 1,
+    priors: GibbsPriors | None = None,
+    item_step: Literal["collapsed", "augmented"] = "collapsed",
+    location_move: bool = True,
+    scale_move: bool = True,
+    store_theta: bool = False,
+    group: ArrayLike | pd.Series | None = None,
+    reference_group: Hashable | None = None,
+) -> GibbsResult:
+    r"""Draw from the posterior of a probit graded response model by Gibbs sampling.
+
+    Model: :math:`P(y_{ij}\ge k\mid\theta_i)=\Phi(a_j\theta_i+d_{jk})`, :math:`k=1,\dots,K_j-1`,
+    :math:`d_{j1}>\dots>d_{j,K_j-1}`, categories :math:`0,\dots,K_j-1` (Samejima, 1969): the
+    slope–intercept form of :class:`~flexpyirt.GRM` with the normal ogive. Priors: :math:`a_j` as
+    in :class:`GibbsPriors`, and the thresholds of an item independent
+    :math:`N(\mu_d,\sigma_d^2)` restricted to the ordered set. An item with two categories is the
+    probit 2PL, so binary and graded items can be mixed.
+
+    Each sweep draws :math:`Z_{ij}\sim N(a_j\theta_i,1)` truncated to the cut points
+    :math:`(-d_{j,y_{ij}},-d_{j,y_{ij}+1}]` (Albert & Chib, 1993), then :math:`\theta_i`, then the
+    items, then (by default) the location and scale group moves of Liu & Sabatti (2000), the
+    location move shifting every threshold (DESIGN.md §43.14). Missing responses (NaN) are
+    skipped. A category that is never observed leaves its thresholds identified by the prior and
+    the order only; the posterior is proper, so the run proceeds.
+
+    Parameters
+    ----------
+    responses : array_like or pandas.DataFrame, shape (n_persons, n_items)
+        Integer category codes :math:`0,1,\dots`; NaN for missing.
+    key : jax.Array
+        PRNG key; the run is a deterministic function of the data, the settings and the key.
+    n_categories : int or sequence of int, optional
+        Number of categories :math:`K_j\ge2`, for all items or one per item (mirt's ``K``).
+        Defaults to each item's largest observed code plus 1 (at least 2).
+    n_chains : int
+        Number of independent chains (run in parallel with ``vmap``).
+    n_warmup : int
+        Sweeps discarded at the start of each chain.
+    n_draws : int
+        Draws kept per chain.
+    thin : int
+        Sweeps per kept draw.
+    priors : GibbsPriors, optional
+        Priors; ``intercept_mean`` and ``intercept_sd`` apply to every threshold. Defaults to
+        ``GibbsPriors()``.
+    item_step : {"collapsed", "augmented"}
+        ``"collapsed"`` (default) draws each :math:`(a_j,d_{j1},\dots,d_{j,K_j-1})` jointly from
+        :math:`p(\cdot\mid\theta,y)` with :math:`Z` integrated out, by an independence Metropolis
+        step with a Laplace proposal (Cowles, 1996; van Dyk & Park, 2008); the target is concave
+        on the ordered set (Pratt, 1981). ``"augmented"`` draws :math:`a_j` and then each threshold
+        exactly given :math:`Z` (Albert & Chib, 1993), whose thresholds hardly move for large
+        samples (Cowles, 1996).
+    location_move, scale_move : bool
+        Whether to add the location and scale group moves after each sweep. The scale move needs
+        more persons than items.
+    store_theta : bool
+        Keep every draw of the person parameters; otherwise only their posterior means and SDs.
+    group : array_like or pandas.Series, optional, shape (n_persons,)
+        Group label of each person for a multiple-group model, as in
+        :func:`gibbs_probit_2pl` (DESIGN.md §43.13).
+    reference_group : hashable, optional
+        Label of the reference group; defaults to the first label in order of appearance.
+
+    Returns
+    -------
+    GibbsResult
+        Draws with ``d`` of shape (n_chains, n_draws, n_items, max(n_categories) - 1) (NaN beyond
+        an item's last threshold), ``n_categories``, and a :meth:`~GibbsResult.summary` with rows
+        ``a`` and ``d1``, ``d2``, ...; ``settings["model"]`` is ``"graded"``.
+
+    Raises
+    ------
+    SpecificationError
+        Responses that are not non-negative integers or NaN; ``n_categories`` below 2, of the
+        wrong length, or below an observed code; non-positive counts; the scale move with
+        ``n_persons <= n_items`` (with groups as in :func:`gibbs_probit_2pl`); invalid groups.
+    PrecisionError
+        64-bit floating point is not enabled in JAX.
+
+    Warns
+    -----
+    ExperimentalWarning
+        Always: this function is experimental.
+    """
+    warnings.warn(
+        "gibbs_probit_graded is experimental; its API may change without notice",
+        ExperimentalWarning,
+        stacklevel=2,
+    )
+    if item_step not in ("collapsed", "augmented"):
+        raise SpecificationError(f"item_step must be 'collapsed' or 'augmented'; got {item_step!r}")
+    return _run(
+        responses,
+        logistic=False,
+        graded=True,
+        n_categories=n_categories,
+        key=key,
+        n_chains=n_chains,
+        n_warmup=n_warmup,
+        n_draws=n_draws,
+        thin=thin,
+        priors=priors,
+        item_step=item_step,
+        location_move=location_move,
+        scale_move=scale_move,
+        store_theta=store_theta,
+        group=group,
+        reference_group=reference_group,
+    )
+
+
 def _run(
     responses: ArrayLike | pd.DataFrame,
     *,
     logistic: bool,
     common_slope: bool = False,
+    graded: bool = False,
+    n_categories: int | Sequence[int] | None = None,
     key: jax.Array,
     n_chains: int,
     n_warmup: int,
@@ -626,8 +826,9 @@ def _run(
     if not isinstance(n_warmup, int) or n_warmup < 0:
         raise SpecificationError(f"n_warmup must be a non-negative integer; got {n_warmup!r}")
     priors = GibbsPriors() if priors is None else priors
-    values, names = _prepare_responses(responses)
+    values, names = _prepare_responses(responses, ordinal=graded)
     n_persons, n_items = values.shape
+    categories = _prepare_categories(values, n_categories) if graded else None
     codes: NDArray[np.int32] | None = None
     group_names: tuple[Hashable, ...] | None = None
     if group is None:
@@ -660,6 +861,11 @@ def _run(
     data = _gibbs.Data(
         y=jnp.asarray(np.where(mask, values, 0.0)), mask=jnp.asarray(mask.astype(np.float64))
     )
+    threshold_mask: NDArray[np.bool_] | None = None
+    if categories is not None:
+        width = max(categories) - 1
+        threshold_mask = np.arange(width)[None, :] < (np.asarray(categories) - 1)[:, None]
+        data = data._replace(threshold_mask=jnp.asarray(threshold_mask.astype(np.float64)))
     prior = _gibbs.Prior(
         slope_mean=jnp.asarray(priors.slope_mean, dtype=jnp.float64),
         slope_sd=jnp.asarray(priors.slope_sd, dtype=jnp.float64),
@@ -680,7 +886,9 @@ def _run(
             group_sd_sd=jnp.asarray(priors.group_sd_sd, dtype=jnp.float64),
         )
     key_init, key_run = jax.random.split(key)
-    inits = _initial_states(key_init, values, n_chains, logistic, common_slope, n_groups)
+    inits = _initial_states(
+        key_init, values, n_chains, logistic, common_slope, n_groups, categories
+    )
     out = _gibbs.run_chains(
         jax.random.split(key_run, n_chains),
         inits,
@@ -696,6 +904,7 @@ def _run(
             interweave=item_step == "asis",
             logistic=logistic,
             common_slope=common_slope,
+            graded=graded,
         ),
         store_theta=store_theta,
     )
@@ -712,10 +921,13 @@ def _run(
         a_draws = np.ones_like(a_draws)
     else:
         latent_sd = None
+    d_draws = np.asarray(out.d)
+    if threshold_mask is not None:
+        d_draws = np.where(threshold_mask[None, None], d_draws, np.nan)
     return GibbsResult(
         item_names=names,
         a=a_draws,
-        d=np.asarray(out.d),
+        d=d_draws,
         theta_mean=grand,
         theta_sd=theta_sd,
         theta=None if out.theta is None else np.asarray(out.theta),
@@ -727,8 +939,9 @@ def _run(
         group_mean=None if out.group_mean is None else np.asarray(out.group_mean),
         group_sd=None if out.group_sd is None else np.asarray(out.group_sd),
         group_sd_acceptance=None if group_names is None else np.asarray(out.acceptance[:, 2]),
+        n_categories=categories,
         settings={
-            "model": "rasch" if common_slope else "2pl",
+            "model": "graded" if graded else "rasch" if common_slope else "2pl",
             "link": "logit" if logistic else "probit",
             "n_warmup": n_warmup,
             "n_draws": n_draws,
