@@ -6562,7 +6562,8 @@ existing quadrature grid.
      confirmatory patterns; correlations by an LKJ prior with a Metropolis step), several groups,
      3PL (Béguin & Glas, 2001: a latent indicator of guessing makes $g_j$ Beta-conjugate) and the
      graded model (Albert & Chib, 1993, with the thresholds drawn jointly by Cowles', 1996,
-     Metropolis step, since Gibbs on the thresholds hardly moves).
+     Metropolis step, since Gibbs on the thresholds hardly moves). Planned in item 12; several
+     groups are implemented (item 13).
 3. **Priors and identification (stage A).** $\theta_i\sim N(0,1)$ fixes the location and scale.
    $a_j\sim N(\mu_a,\sigma_a^2)$ truncated to $a_j>0$ (defaults $\mu_a=1$, $\sigma_a=1$) removes the
    reflection $(\theta,a)\to(-\theta,-a)$; $d_j\sim N(\mu_d,\sigma_d^2)$ (defaults $0$, $2$),
@@ -6891,6 +6892,152 @@ existing quadrature grid.
       persons in $(0.75,1.3)$ (2026-12-04: largest 2.0 for $\tau$, 1.9 for the intercepts, 3.2
       for 500 persons, mean $z^2$ 1.05).
 
+12. **Stage C: plan (decision, 2026-12-04).** Four pieces, each its own PR on top of the previous one,
+    in this order: **(1) several groups, (2) the graded model, (3) the 3PL, (4) several factors.**
+    Every piece keeps the shared sweep (`_gibbs.sweep`, static `Moves` flags) and passes the
+    joint-distribution test of item 9 for the plain sweep and each move before anything else.
+    1. **Several groups** (item 13; first). $\theta_i\sim N(\mu_{g(i)},\sigma_{g(i)}^2)$ with the
+       reference group at $N(0,1)$, the identification of the BA-EM path (§4.5, `Model.with_groups`;
+       Mislevy, 1984). The persons' conditional
+       is that of item 4.2 with a person-specific prior mean and precision; $\mu_g\mid\cdot$ is
+       normal and $\sigma_g\mid\cdot$ an independence Metropolis step whose proposal is exact
+       without the prior on $\sigma_g$ (as the scale move of item 5; Fox & Glas, 2001, use the same
+       conjugate structure for the population parameters of a multilevel IRT model). **Carries
+       over:** the augmentation (both links), the three item steps (augmented, collapsed, ASIS;
+       the items' conditional given $\boldsymbol\theta$ does not involve the groups) and both group
+       moves, extended to move $\mu_g$ and $\sigma_g$ with the persons (item 13). Not with the
+       common slope (Rasch) for now: there $\theta=\tau z$ and the groups' parameters would live
+       on the $z$ scale; it needs its own parameterization decision.
+    2. **Graded model** (probit; Albert & Chib, 1993). In the slope–intercept form of `GRM`,
+       $P(y_{ij}\ge k\mid\theta_i)=\Phi(a_j\theta_i+d_{jk})$, $d_{j1}>\dots>d_{j,K_j-1}$: with
+       $Z_{ij}\sim N(a_j\theta_i,1)$, $y_{ij}=k$ iff $-d_{jk}<Z_{ij}\le-d_{j,k+1}$
+       ($d_{j0}=+\infty$, $d_{jK_j}=-\infty$). $Z$ is a two-sided truncated normal
+       (`std_normal_between`), $\theta_i\mid Z$ is item 4.2 with $(wu)_{ij}=Z_{ij}$ and no
+       intercept, and $a_j\mid Z,\boldsymbol\theta$ is a truncated normal. Gibbs on the thresholds
+       given $Z$ (each uniform between the largest $Z$ below and the smallest above) hardly moves
+       for large $N$ (Cowles, 1996): the interval shrinks as $O(1/N)$, the cause (ii) of item 5 in
+       its extreme form. Cowles' remedy is to draw the thresholds with $Z$ integrated out by
+       Metropolis and then $Z$ given them; ours is the collapsed item step of item 5 extended to the
+       vector $(a_j,d_{j1},\dots,d_{j,K_j-1})$: an independence Metropolis step with the Laplace
+       proposal of the ordinal-probit log-likelihood $\sum_im_{ij}\log\{\Phi(\eta_{ij}+d_{jy})-
+       \Phi(\eta_{ij}+d_{j,y+1})\}$ (concave in $(a_j,\mathbf d_j)$ on the ordered set), proposals
+       that are not ordered rejected. Categories vary by item, so the thresholds are padded to
+       $K_{\max}-1$ with a mask (DESIGN §5). **Carries over:** both group moves, with the location
+       move shifting every threshold, $d_{jk}\mapsto d_{jk}+a_j\mu$ (precision
+       $N+\sum_j(K_j-1)a_j^2/\sigma_d^2$); several groups unchanged. Not offered: the logistic
+       graded model (PG augmentation does not give the cumulative logit's thresholds a Gaussian
+       conditional) and ASIS (its feasible set for thresholds is the same $O(1/N)$ interval).
+    3. **3PL** (Béguin & Glas, 2001; Sahu, 2002). $P(y_{ij}=1)=g_j+(1-g_j)F(\eta_{ij})$. A latent
+       indicator $W_{ij}$ (1: the person knows the answer, probability $F(\eta_{ij})$; 0: guesses,
+       correct with probability $g_j$) gives $W_{ij}=0$ when $y_{ij}=0$ and
+       $P(W_{ij}=1\mid y_{ij}=1,\cdot)=F(\eta_{ij})/\{g_j+(1-g_j)F(\eta_{ij})\}$. Given $W$, the 2PL
+       sweep runs on $W$ in place of $y$ (Albert's $Z$ or PG's $\omega$), and
+       $g_j\mid W,\mathbf y\sim\mathrm{Beta}(\alpha+\sum_im_{ij}(1-W_{ij})y_{ij},\
+       \beta+\sum_im_{ij}(1-W_{ij})(1-y_{ij}))$ under a $\mathrm{Beta}(\alpha,\beta)$ prior.
+       **Carries over:** the group moves ($g_j$ is not transformed and the likelihood is unchanged)
+       and several groups. The collapsed item step would integrate out $W$ as well, which makes
+       $\ell_j$ non-concave in $(a_j,d_j)$; whether its Laplace proposal still accepts well is to
+       be measured at that stage, with the augmented step as the fallback. The prior on $g_j$ is
+       decided there (the 3PL is weakly identified without one).
+    4. **Several factors** (Béguin & Glas, 2001; Edwards, 2010). $\boldsymbol\theta_i\sim
+       N(\mathbf 0,\boldsymbol\Sigma)$ with $\boldsymbol\Sigma$ a correlation matrix and a
+       confirmatory pattern of free slopes (a mask on $\mathbf a_j$, shapes fixed).
+       $\boldsymbol\theta_i\mid\cdot$ is multivariate normal with precision
+       $\boldsymbol\Sigma^{-1}+\sum_jm_{ij}w_{ij}\mathbf a_j\mathbf a_j^\top$; $(\mathbf a_j,d_j)$
+       is the regression of item 4.3 on the free coordinates; the sign of each factor is fixed by
+       truncating one free slope per factor (or all, as now) to be positive;
+       $\boldsymbol\Sigma\mid\boldsymbol\theta$ by Metropolis under an LKJ prior (Lewandowski,
+       Kurowicka & Joe, 2009). **Carries over:** the augmentation and the item steps per item;
+       the location move per factor (a vector $\boldsymbol\mu$). The scale move does **not** carry
+       over as it is: rescaling one factor takes $\boldsymbol\Sigma$ off the set of correlation
+       matrices, so it has to become a move on the covariance with a Jacobian for the
+       correlation constraint, or a parameter expansion with a free covariance; this is the open
+       design question of the stage and is decided there. The step for $\boldsymbol\Sigma$ is the
+       multivariate form of the step for $(\mu_g,\sigma_g)$ of piece 1.
+
+    **Why several groups first.** (a) It reuses the most: both links, all three item steps and both
+    group moves run unchanged or with an added term, so the joint-distribution tests of stages A
+    and B keep covering the shared code. (b) It is the multiple-group calibration of the BA-EM path
+    (§4.5, `Model.with_groups`), used for linking, DIF and equating, so the Gibbs posterior can be set
+    against the MML estimates of the focal groups' means and SDs. (c) Its population step is the
+    one-dimensional case of piece 4's step for $\boldsymbol\Sigma$, and the extension of the scale
+    move to population parameters (item 13) is the first half of piece 4's open question. The
+    graded model is the second: it is the most used polytomous model, but it needs a new
+    augmentation, a new item block and its own mixing device.
+13. **Stage C: several groups (decision and implementation, 2026-12-04).** `gibbs_probit_2pl` and
+    `gibbs_logistic_2pl` take `group=` (one label per person, as `fit(..., group=)`) and
+    `reference_group=` (default: the first label in order of appearance).
+    - **Model and priors.** Groups $g=1,\dots,G$, $g=1$ the reference:
+      $\theta_i\sim N(\mu_{g(i)},\sigma_{g(i)}^2)$ with $\mu_1=0$, $\sigma_1=1$ (which fixes the
+      location and scale, as in item 3 and §4.5); for $g\ge2$, $\mu_g\sim N(m_\mu,s_\mu^2)$ (defaults 0, 2)
+      and $\sigma_g\sim N(m_\sigma,s_\sigma^2)$ truncated to $\sigma_g>0$ (defaults 1, 1; a
+      half-normal-type prior on an SD, Gelman, 2006, as for $\tau$ in item 11), independent. The
+      item priors are those of item 3. `GibbsPriors` gains `group_mean_mean`, `group_mean_sd`,
+      `group_sd_mean`, `group_sd_sd`.
+    - **Full conditionals.** With $n_g$ persons in group $g$:
+      1. $\theta_i\mid\cdot\sim N\big(v_i(\mu_g/\sigma_g^2+\sum_jm_{ij}a_j((wu)_{ij}-w_{ij}d_j)),
+         v_i\big)$, $v_i=(1/\sigma_g^2+\sum_jm_{ij}w_{ij}a_j^2)^{-1}$, $g=g(i)$ (item 10 with the
+         person's own prior).
+      2. Items: unchanged (augmented, collapsed or ASIS), since they depend on
+         $\boldsymbol\theta$ only.
+      3. $\mu_g\mid\boldsymbol\theta,\sigma_g\sim N\big((\sum_{i\in g}\theta_i/\sigma_g^2+
+         m_\mu/s_\mu^2)/P,\ 1/P\big)$, $P=n_g/\sigma_g^2+1/s_\mu^2$, for $g\ge2$.
+      4. $\sigma_g\mid\boldsymbol\theta,\mu_g$: the target is $\propto\sigma_g^{-n_g}
+         \exp(-S_g/(2\sigma_g^2))\,\pi_\sigma(\sigma_g)$, $S_g=\sum_{i\in g}(\theta_i-\mu_g)^2$.
+         Proposing $\sigma_g^{-2}\sim\mathrm{Gamma}((n_g-1)/2,\,S_g/2)$ reproduces the first two
+         factors exactly (the change of variables $w=\sigma^{-2}$ contributes $w^{-3/2}$), so the
+         independence Metropolis ratio is $\pi_\sigma(\sigma_g')/\pi_\sigma(\sigma_g)$, close to 1.
+         Needs $n_g\ge2$. The reported `group_sd_acceptance` is the mean over the focal groups.
+      Steps 3–4 come after the items and before the group moves; their random numbers come from
+      `fold_in` of the persons' key, so the streams of the one-group sampler are unchanged and a
+      one-group run gives bit-identical draws with and without the new code.
+    - **Group moves with several groups.** The moves of item 5 must carry the population
+      parameters along, or they would break the persons' priors in the focal groups. With
+      $\mathbf x=(\boldsymbol\theta,\mathbf a,\mathbf d,\mu_{2..G},\sigma_{2..G})$:
+      - *Location* $T_\mu$: $\theta_i\mapsto\theta_i-\mu$, $d_j\mapsto d_j+a_j\mu$,
+        $\mu_g\mapsto\mu_g-\mu$ ($g\ge2$). The likelihood and the focal persons' priors
+        ($\theta_i-\mu_g$) are unchanged and $J=1$, so $\pi(\mu)$ collects the reference persons,
+        the intercept prior and the prior of the $\mu_g$: normal with precision
+        $n_1+\sum_ja_j^2/\sigma_d^2+(G-1)/s_\mu^2$ and mean
+        $\big(\sum_{i\in1}\theta_i-\sum_ja_j(d_j-\mu_d)/\sigma_d^2+\sum_{g\ge2}(\mu_g-m_\mu)/s_\mu^2
+        \big)/\text{precision}$, an exact draw.
+      - *Scale* $T_s$: $\theta_i\mapsto\theta_i/s$, $a_j\mapsto a_js$, $\mu_g\mapsto\mu_g/s$,
+        $\sigma_g\mapsto\sigma_g/s$ ($g\ge2$). $|J_s|=s^{K-N-2(G-1)}$ ($K$ free slopes); each focal
+        person's prior density gains a factor $s$ from its normalizing constant $1/\sigma_g$, which
+        gives $s^{\sum_{g\ge2}n_g}$, so with $H=ds/s$
+        $$\pi(s)\propto s^{K-n_1-2(G-1)-1}\exp\!\big(-\tfrac{S_1}{2s^2}\big)\prod_k\pi_a(a_ks)
+        \prod_{g\ge2}\pi_\mu(\mu_g/s)\,\pi_\sigma(\sigma_g/s),$$
+        $S_1=\sum_{i\in1}\theta_i^2$. The proposal $s^{-2}\sim\mathrm{Gamma}\big((n_1+2(G-1)-K)/2,\
+        S_1/2\big)$ is exact without the priors of the slopes and the population parameters,
+        which form the acceptance ratio. For $G=1$ this is item 5. The move needs
+        $n_1+2(G-1)>K$ (reference persons, not all persons); the public functions check it.
+      Only the reference group pins the scale, so the moves' gain is that of a single-group run
+      with $n_1$ persons; the focal groups follow through their $(\mu_g,\sigma_g)$.
+    - **Kernel.** `Data` gains `group` (person → group index, the reference first) and
+      `group_size`; `State` gains `group_mean` and `group_sd` of shape $(G,)$ with entry 0 fixed
+      at $(0,1)$; `Prior` gains the four population prior parameters. All default to `None`, and
+      `None` selects the one-group code at trace time, so the Rasch sampler and every existing
+      caller are unchanged. `Moves(common_slope=True)` with groups is refused
+      (`SpecificationError`). `run_chains` emits the draws of `group_mean` and `group_sd`.
+    - **Result.** `GibbsResult` gains `group_names` (reference first), `group_mean` and
+      `group_sd` (draws, shape (chains, draws, $G$), reference column fixed at 0 and 1) and
+      `group_sd_acceptance`; `summary()` adds rows `("group_mean", g)` and `("group_sd", g)` for
+      the focal groups. `theta_mean`/`theta_sd` stay per person, in the reference scale.
+    - **Validation.** The joint-distribution test (item 9) with three groups — $\mu_g$, $\sigma_g$
+      drawn from their priors and then the persons from their groups — for the plain sweep, each
+      move, the collapsed step, ASIS and all together (probit; the logistic sweep with all moves,
+      slow): means and variances of $a_1$, $d_1$, a reference and a focal $\theta$, $\mu_2$ and
+      $\sigma_2$ within 4 MCSE of the prior's. A scale move with the one-group shape (offset
+      $-(G-1)$) and a location move that leaves the $\mu_g$ in place must both fail it.
+      Recovery of the focal means and SDs on simulated data with both links; one-group runs equal
+      the code without groups draw for draw; determinism and missing responses as in stage A.
+    - **External reference (V95h).** As for Rasch (item 11), no R package samples this model with
+      matching priors (MCMCpack's `MCMCirt1d` has one $N(0,1)$ population;
+      `MCMCirtHier1d` regresses $\theta$ on covariates with a common variance). NUTS in NumPyro
+      with the same model and priors (probit 2PL, three groups): `validation/numpyro/
+      v95h_groups_reference.py` → `tests/reference/gibbs/v95h_groups_numpyro.json`, compared as in
+      V95g (means and SDs of every $a_j$, $d_j$, $\mu_g$, $\sigma_g$ within 4 MCSE of the difference).
+
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
@@ -6935,6 +7082,10 @@ existing quadrature grid.
 - Cohen, J. (1960). A coefficient of agreement for nominal scales. *Educational and Psychological Measurement*, 20(1), 37–46.
 - Cook, R. D., & Johnson, M. E. (1981). A family of distributions for modelling non-elliptically symmetric multivariate data. *JRSS B*, 43(2), 210–218.
 - Cowles, M. K. (1996). Accelerating Monte Carlo Markov chain convergence for cumulative-link generalized linear models. *Statistics and Computing*, 6(2), 101–111.
+- Edwards, M. C. (2010). A Markov chain Monte Carlo approach to confirmatory item factor analysis. *Psychometrika*, 75(3), 474–497.
+- Fox, J.-P., & Glas, C. A. W. (2001). Bayesian estimation of a multilevel IRT model using Gibbs sampling. *Psychometrika*, 66(2), 271–288.
+- Lewandowski, D., Kurowicka, D., & Joe, H. (2009). Generating random correlation matrices based on vines and extended onion method. *Journal of Multivariate Analysis*, 100(9), 1989–2001.
+- Sahu, S. K. (2002). Bayesian estimation and model choice in item response models. *Journal of Statistical Computation and Simulation*, 72(3), 217–232.
 - Gelman, A. (2006). Prior distributions for variance parameters in hierarchical models. *Bayesian Analysis*, 1(3), 515–534.
 - Geweke, J. (2004). Getting it right: Joint distribution tests of posterior simulators. *Journal of the American Statistical Association*, 99(467), 799–804.
 - Geyer, C. J. (1992). Practical Markov chain Monte Carlo. *Statistical Science*, 7(4), 473–483.
