@@ -1,0 +1,43 @@
+"""Experimental estimators (DESIGN.md §43).
+
+Everything here may change without a deprecation period and is not yet validated to the standard of
+the rest of flexpyirt; calling an estimator emits :class:`ExperimentalWarning` (a
+:class:`~flexpyirt.errors.FlexpyirtWarning`).
+Import it explicitly: ``from flexpyirt.experimental import gibbs_logistic_2pl``.
+"""
+
+from __future__ import annotations
+
+from flexpyirt.experimental import diagnostics
+from flexpyirt.experimental._warnings import ExperimentalWarning
+from flexpyirt.experimental.diagnostics import (
+    ess_basic,
+    ess_bulk,
+    ess_tail,
+    mcse_mean,
+    mcse_sd,
+    rhat,
+    rhat_basic,
+)
+from flexpyirt.experimental.gibbs import (
+    GibbsPriors,
+    GibbsResult,
+    gibbs_logistic_2pl,
+    gibbs_probit_2pl,
+)
+
+__all__ = [
+    "ExperimentalWarning",
+    "GibbsPriors",
+    "GibbsResult",
+    "diagnostics",
+    "ess_basic",
+    "ess_bulk",
+    "ess_tail",
+    "gibbs_logistic_2pl",
+    "gibbs_probit_2pl",
+    "mcse_mean",
+    "mcse_sd",
+    "rhat",
+    "rhat_basic",
+]

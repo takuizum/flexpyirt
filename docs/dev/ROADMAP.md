@@ -371,6 +371,21 @@ Each item is checked when its comparison passes the nightly CI.
   V90 against mirt `multipleGroup(method = "MHRM")` and EM. Non-normal latent distributions stay
   out: mirt's MH-RM refuses them, so there is no reference.
 
+## Gibbs sampling (experimental; DESIGN §43)
+In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
+- [ ] Stage A: probit 2PL Gibbs sampler (Albert, 1992) with group moves along the location/scale
+  ridge (Liu & Sabatti, 2000) and a partially collapsed item step (van Dyk & Park, 2008),
+  split-$\hat R$ and bulk/tail ESS, joint-distribution test (Geweke, 2004) for the plain sweep and
+  each move. V95a against `MCMCpack::MCMCirt1d`, V95b diagnostics against R `posterior` (both
+  pass locally; checked when they pass in the nightly CI).
+- [ ] Mixing: interweaving (ASIS) for the item block (`item_step="asis"`, implemented; helps for small
+  $N$ only, DESIGN §43.5); HMC for the item block as a comparison; `benchmarks/gibbs_mixing.py`
+  (ESS per second with and without each move).
+- [ ] Stage B: logistic 2PL / Rasch by Pólya–Gamma augmentation. The 2PL is implemented
+  (`gibbs_logistic_2pl`, DESIGN §43.10; PG draws checked against BayesLogit in V95d, joint-distribution
+  test and recovery pass locally); Rasch, and V95c against Stan NUTS, to come.
+- [ ] Stage C: several factors, several groups, 3PL, graded model.
+
 ## Ongoing
 - [ ] Validate against the latest R mirt on GitHub, with a scheduled reference check (#74).
 - [x] Public extension API for user-defined item models, with docs examples (#86): the

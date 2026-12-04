@@ -268,6 +268,18 @@
 - [ ] 多母集団の MH-RM（#215。群ごとの項目パラメタと潜在分布）。V90 で mirt `multipleGroup(method = "MHRM")` と EM と
   照合。正規でない潜在分布は対象外のまま（mirt の MH-RM が受け付けず、参照がない）。
 
+## ギブスサンプリング（試験的。DESIGN §43）
+§43 の項目 9 と V95 が CI で通るまで `flexpyirt.experimental` に置く。
+- [ ] 段階 A: プロビット 2PL のギブスサンプラー（Albert, 1992）と、位置・尺度の尾根に沿った群移動（Liu & Sabatti,
+  2000）と部分的に周辺化した項目の更新（van Dyk & Park, 2008）、分割 $\hat R$ と bulk / tail ESS、素朴な掃引と各移動の同時分布の検定（Geweke, 2004）。V95a で
+  `MCMCpack::MCMCirt1d`、V95b で診断を R の `posterior` と照合（どちらも手元で通過。夜間の CI で通ったらチェック）。
+- [ ] 混合: 項目ブロックの織り込み（ASIS。`item_step="asis"` を実装済み、効くのは小さな $N$ だけ。DESIGN §43.5）、比較用の項目ブロックの HMC、`benchmarks/gibbs_mixing.py`（各移動の有無での
+  秒あたり ESS）。
+- [ ] 段階 B: Pólya–Gamma のデータ拡大によるロジスティック 2PL / Rasch。2PL は実装済み（`gibbs_logistic_2pl`、
+  DESIGN §43.10。PG の抽出は V95d で BayesLogit と照合し、同時分布の検定と回収は手元で通過）。Rasch と、V95c での
+  Stan NUTS との照合はこれから。
+- [ ] 段階 C: 多因子、多母集団、3PL、段階反応モデル。
+
 ## 継続的な作業
 - [ ] GitHub 上の最新の R mirt で照合し、参照値を定期的に確認する（#74）。
 - [x] ユーザー定義の項目モデルの公開拡張 API と docs の例（#86）: `ItemModel` / `ItemKernel` の契約、JSON 用の

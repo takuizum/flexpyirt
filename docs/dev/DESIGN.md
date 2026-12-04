@@ -23,7 +23,7 @@ English | [日本語](DESIGN.ja.md)
 ### Non-goals (at least for v1)
 - Covering every feature of R `mirt`. MCEM, CDM and CAT are out of scope (exploratory MIRT,
   including six or more factors through adaptive QMC: §41; MH-RM as a second, stochastic
-  estimator: §42).
+  estimator: §42; Bayesian estimation by Gibbs sampling, experimental: §43).
 - Reproducing R's `mirt.model` string syntax.
 - Beating mirt (C++) on speed for its own sake. Small problems may lose to jit compilation time.
   The selling points are "verified correctness" and "differentiable, extensible".
@@ -6559,15 +6559,293 @@ existing quadrature grid.
      bootstrap SEs and 0.94–1.15 of the Oakes SEs. (c) Unit tests: a replicate is `fit_mhrm` on its rows with its key, the
      same key gives the same replicates, and a parametric bootstrap with a statistic runs.
 
+## 43. Bayesian estimation by Gibbs sampling (experimental)
+
+1. **Scope (decision, 2026-12-03).** A data-augmentation Gibbs sampler draws from the joint
+   posterior of the person and item parameters. It is a third estimator next to BA-EM and MH-RM
+   (§42), but its result is a posterior sample, not a point estimate with standard errors, so it has
+   its own entry point and result type rather than `fit(..., method=)`. It starts in the
+   **`flexpyirt.experimental`** namespace: the API may change without a deprecation period, it is not
+   listed in the README or the user site, and calling it emits `flexpyirt.experimental.ExperimentalWarning` (a
+   `FlexpyirtWarning`; not in `flexpyirt.errors`, so the user reference need not list it). It leaves `flexpyirt.experimental` only after the samplers pass the checks of
+   item 9 and an external reference (V95) in CI. Why it is worth having: (a) full posterior
+   uncertainty for the persons and the items together, which MAP (§4.7) and plausible values on a
+   fixed item calibration do not give; (b) the conditional draws are elementwise or per item, so
+   they vectorize over persons, items and chains and suit accelerators; (c) the augmentation
+   schemes extend to models whose marginal likelihood is costly (many factors, as MH-RM does).
+2. **Models, in order.**
+   - **Stage A — probit 2PL** (normal ogive, slope–intercept, one factor, one group):
+     $P(y_{ij}=1\mid\theta_i)=\Phi(a_j\theta_i+d_j)$, with Albert's (1992) augmentation
+     $Z_{ij}\sim N(a_j\theta_i+d_j,1)$, $y_{ij}=\mathbf 1\{Z_{ij}>0\}$. Every full conditional is
+     standard. This is the prototype: the sampler, the mixing devices of item 5, the diagnostics and
+     the validation are built and checked here first.
+   - **Stage B — logistic 2PL / Rasch**, the models of `TwoPL` / `Rasch`, with Pólya–Gamma
+     augmentation (Polson, Scott & Windle, 2013): given $\omega_{ij}\sim\mathrm{PG}(1,\eta_{ij})$,
+     $\eta_{ij}=a_j\theta_i+d_j$, the likelihood is Gaussian in $\eta_{ij}$ with
+     $\kappa_{ij}=y_{ij}-\tfrac12$, so the person and item conditionals are again normal. PG(1, c)
+     draws use Devroye's alternating-series rejection sampler as in Polson et al. (acceptance above
+     0.999), written with `lax.while_loop`; no truncated-series approximation. The 2PL is
+     implemented (`gibbs_logistic_2pl`, 2026-12-03; item 10); Rasch is not yet.
+   - **Stage C** — several factors ($\boldsymbol\theta_i\sim N(\mathbf 0,\boldsymbol\Sigma)$,
+     confirmatory patterns; correlations by an LKJ prior with a Metropolis step), several groups,
+     3PL (Béguin & Glas, 2001: a latent indicator of guessing makes $g_j$ Beta-conjugate) and the
+     graded model (Albert & Chib, 1993, with the thresholds drawn jointly by Cowles', 1996,
+     Metropolis step, since Gibbs on the thresholds hardly moves).
+3. **Priors and identification (stage A).** $\theta_i\sim N(0,1)$ fixes the location and scale.
+   $a_j\sim N(\mu_a,\sigma_a^2)$ truncated to $a_j>0$ (defaults $\mu_a=1$, $\sigma_a=1$) removes the
+   reflection $(\theta,a)\to(-\theta,-a)$; $d_j\sim N(\mu_d,\sigma_d^2)$ (defaults $0$, $2$),
+   independent. These are the sampler's own prior classes for now; reusing `priors.py` is part of
+   leaving `experimental`.
+4. **Full conditionals of one sweep (stage A).** With $m_{ij}=1$ for an observed response and $0$
+   for a missing one (missing responses drop out of every sum; their $Z_{ij}$ are drawn and
+   ignored, so no shape depends on the pattern):
+   1. $Z_{ij}\mid\cdot\sim N(\eta_{ij},1)$ truncated to $(0,\infty)$ if $y_{ij}=1$ and to
+      $(-\infty,0)$ if $y_{ij}=0$.
+   2. $\theta_i\mid\cdot\sim N\!\big(v_i\sum_j m_{ij}a_j(Z_{ij}-d_j),\,v_i\big)$,
+      $v_i=(1+\sum_j m_{ij}a_j^2)^{-1}$.
+   3. $(a_j,d_j)\mid\cdot$: the Bayesian regression of $Z_{\cdot j}$ on $(\theta_i,1)$ over the
+      observed persons gives the bivariate normal $N(\mathbf b_j,\mathbf V_j)$ with
+      $\mathbf V_j^{-1}=\boldsymbol\Lambda_0+\sum_i m_{ij}\mathbf x_i\mathbf x_i^\top$,
+      $\mathbf b_j=\mathbf V_j(\boldsymbol\Lambda_0\boldsymbol\beta_0+\sum_i m_{ij}\mathbf x_iZ_{ij})$,
+      $\mathbf x_i=(\theta_i,1)^\top$; truncated to $a_j>0$. $a_j$ is drawn from its marginal
+      truncated normal and then $d_j\mid a_j$ from the conditional normal, which is an exact draw
+      of the pair (one block, not two Gibbs steps).
+   4. The mixing moves of item 5.
+
+   **Truncated normals.** `jax.random.truncated_normal` maps a uniform through $\Phi$ and loses
+   all precision in the far tail. The sampler draws $X\sim N(0,1)\mid X>l$ by inversion on the side
+   that keeps precision: $X=\Phi^{-1}(\Phi(l)+U\Phi(-l))$ for $l<0$ and
+   $X=-\Phi^{-1}(U\Phi(-l))$ for $l\ge0$, with $U\sim\mathrm{U}(0,1)$; both are accurate in float64
+   up to $|l|\approx37$, and $l$ is clipped there (a probit linear predictor beyond 37 has
+   probability $1-10^{-300}$).
+5. **Mixing (decision, 2026-12-03).** The plain sweep of item 4 mixes slowly for two reasons.
+   (i) The likelihood depends on $(\theta,a,d)$ only through $a_j\theta_i+d_j$, so the location and
+   scale of $\boldsymbol\theta$ trade off against $(\mathbf a,\mathbf d)$ and are pinned only by the
+   prior $\theta_i\sim N(0,1)$: the sweep moves along that ridge by small steps (autocorrelations of
+   the slopes near 1 for long tests). (ii) Given $Z$, the parameters are almost determined
+   (high-information augmentation; van Dyk & Meng, 2001). The sampler therefore adds moves that
+   leave the posterior invariant and travel along the ridge in one step:
+   - **Group moves along the ridge** (parameter expansion; Liu & Wu, 1999; Liu & Sabatti, 2000).
+     The transformations
+     $$T_{\mu,s}:\ \theta_i\mapsto(\theta_i-\mu)/s,\quad a_j\mapsto a_js,\quad d_j\mapsto d_j+a_j\mu$$
+     keep every $a_j\theta_i+d_j$, hence $Z$ and the likelihood, unchanged and keep $a_j>0$. By
+     Liu & Sabatti (2000), drawing $g$ from $\pi(g)\propto p(T_g x)\,|J_g|\,H(dg)$ ($H$ the Haar
+     measure) and moving to $T_gx$ leaves $p$ invariant. Two one-parameter subgroups are used,
+     both abelian, so left and right Haar measures agree:
+     - *Location* ($s=1$; $J=1$, $H=d\mu$):
+       $\pi(\mu)\propto\prod_i\phi(\theta_i-\mu)\prod_j\phi\big((d_j+a_j\mu-\mu_d)/\sigma_d\big)$ is
+       normal with precision $N+\sum_ja_j^2/\sigma_d^2$ and mean
+       $\big(\sum_i\theta_i-\sum_ja_j(d_j-\mu_d)/\sigma_d^2\big)/\text{precision}$: an exact draw.
+     - *Scale* ($\mu=0$; $|J|=s^{J-N}$, $H=ds/s$):
+       $\pi(s)\propto s^{J-N-1}\exp\!\big(-\tfrac{S}{2s^2}\big)\prod_j\pi_a(a_js)$ with
+       $S=\sum_i\theta_i^2$. Without the slope prior, $w=s^{-2}$ is
+       $\mathrm{Gamma}\big((N-J)/2,\ S/2\big)$; that is the proposal of an independence Metropolis
+       step whose acceptance ratio is the slope-prior ratio
+       $\prod_j\pi_a(a_js')/\pi_a(a_js)$, close to 1 unless the slope prior is tight. The move
+       needs $N>J$.
+     The moves cost $O(N+J)$ (the likelihood cancels), so they are almost free next to the sweep.
+   - **Partially collapsed item step** (van Dyk & Park, 2008), the default
+     (`item_step="collapsed"`). Each $(a_j,d_j)$ is drawn from $p(a_j,d_j\mid\boldsymbol\theta,
+     \mathbf y)$ with $Z$ integrated out, which removes cause (ii). The composite kernel is valid:
+     "draw $Z$, draw $\boldsymbol\theta\mid Z$, discard $Z$" and "draw the items given
+     $\boldsymbol\theta$ from the $Z$-marginal" each leave $p(\boldsymbol\theta,\mathbf a,\mathbf d
+     \mid\mathbf y)$ invariant. The draw is an independence Metropolis step per item with the
+     Laplace proposal $N(\hat{\mathbf b}_j,(-\nabla^2\ell_j)^{-1})$, $\ell_j=\sum_i m_{ij}
+     \log\Phi(s_{ij}\eta_{ij})+\log\pi(a_j,d_j)$, $s_{ij}=2y_{ij}-1$; $\hat{\mathbf b}_j$ comes
+     from 8 Newton steps (capped at length 1) started at the prior mean, never at the current
+     value, so the proposal depends on $(\boldsymbol\theta,\mathbf y)$ only, as an independence
+     proposal must. $\ell_j$ is concave (probit regression with a normal prior), and derivatives
+     use $\lambda=s\phi(\eta)/\Phi(s\eta)$ on the log scale: $\partial_\eta=\lambda$,
+     $\partial^2_\eta=-\lambda(\lambda+\eta)$. Proposals with $a_j\le0$ are rejected.
+     `item_step="augmented"` keeps the exact draw of item 4.3.
+
+     **Measured (2026-12-03, `benchmarks/gibbs_mixing.py` with its defaults: $N=2000$, $J=10$,
+     slopes 0.6–1.8, 4 chains × 2,000 draws after 1,000 warm-up sweeps, CPU, timed on a compiled
+     run).** Smallest bulk ESS of the slopes / intercepts, largest $\hat R$, smallest ESS per
+     second:
+
+     | item step | location | scale | ESS $a$ | ESS $d$ | $\hat R$ | s | ESS/s |
+     |---|---|---|---|---|---|---|---|
+     | augmented | – | – | 54 | 51 | 1.067 | 14.2 | 3.6 |
+     | augmented | ✓ | – | 53 | 54 | 1.068 | 13.9 | 3.8 |
+     | augmented | – | ✓ | 56 | 51 | 1.065 | 14.0 | 3.7 |
+     | augmented | ✓ | ✓ | 55 | 54 | 1.064 | 14.0 | 3.9 |
+     | asis | – | – | 48 | 45 | 1.085 | 16.1 | 2.8 |
+     | asis | ✓ | ✓ | 49 | 48 | 1.066 | 15.6 | 3.1 |
+     | collapsed | – | – | 7 | 5 | 2.315 | 45.9 | 0.1 |
+     | collapsed | ✓ | ✓ | 1,005 | 1,267 | 1.003 | 46.0 | 21.8 |
+
+     With the augmented sweep the worst items (slopes near 1.7) stay near ESS 55 whatever the
+     moves: cause (ii) dominates there (the location move does raise the median ESS of the
+     intercepts about threefold). The collapsed item step *without* the group moves is far worse:
+     once (ii) is gone the ridge (i) sets the pace, and an item draw given $\boldsymbol\theta$
+     cannot move along it. Together they give about 20 times the ESS per draw and 6 times the
+     ESS per second of the plain sweep (a sweep costs 3.2 times as much because of the Newton steps;
+     item acceptance 0.98, scale acceptance 0.97). The two devices are complementary, so both are
+     on by default.
+   - **Interweaving (ASIS; Yu & Meng, 2011)**, `item_step="asis"` (implemented 2026-12-03). After
+     the augmented item draw (sufficient augmentation $Z$), the items are drawn again given the
+     ancillary augmentation $\varepsilon_{ij}=Z_{ij}-a_j\theta_i-d_j$, which is $N(0,1)$ whatever
+     the item parameters. Given $\varepsilon$ and $\boldsymbol\theta$,
+     $p(a_j,d_j\mid\varepsilon,\boldsymbol\theta,\mathbf y)\propto\pi(a_j,d_j)\prod_i
+     \mathbf 1\{s_{ij}(a_j\theta_i+d_j+\varepsilon_{ij})>0\}$, the prior restricted to a convex
+     polygon that contains the current value; one Gibbs pass draws $a_j\mid d_j$ and $d_j\mid a_j$
+     from the prior truncated to the feasible interval (two-sided truncated normals by inversion on
+     the precise side). Updating $(a_j,d_j)$ with $\varepsilon$ fixed leaves the joint posterior
+     invariant because $(Z,\varepsilon)$ is a bijection given the items and $p(\varepsilon\mid
+     a,d)$ does not depend on them; the joint-distribution test passes with and without the moves.
+     **Expected limit, confirmed:** the polygon's width is set by the smallest margins
+     $|a_j\theta_i+d_j+\varepsilon_{ij}|$ over the $N$ observed persons, $O(1/N)$, while the
+     posterior's width is $O(1/\sqrt N)$, so the ancillary step moves less as $N$ grows. Measured
+     with `benchmarks/gibbs_mixing.py` (smallest ESS of the slopes; with both moves):
+
+     | $N$ | augmented | asis | collapsed | ESS/s augmented / asis / collapsed |
+     |---|---|---|---|---|
+     | 50 | 221 | 518 | 1,359 | 176 / **382** / 302 |
+     | 200 | 119 | 220 | 1,588 | 49 / 79 / **163** |
+     | 2,000 | 55 | 49 | 1,005 | 3.9 / 3.1 / **21.8** |
+
+     ASIS doubles the ESS of the slopes for small $N$ and is the fastest per second at $N=50$
+     (a sweep costs about the same as the augmented one, a third of the collapsed one), but it is
+     no help for large $N$. The default stays `"collapsed"`. The interweaving of the persons with
+     the items along the location/scale ridge is what the group moves already do (Yu & Meng, 2011,
+     relate ASIS with a group-generated ancillary augmentation to PX-DA and Liu & Sabatti's moves).
+   - **HMC for the item block**, as a comparison: the item parameters drawn by HMC/NUTS on their
+     conditional given $\boldsymbol\theta$ (autodiff), the persons still by the conjugate step.
+
+   The gain is measured, not assumed: `benchmarks/gibbs_mixing.py` reports bulk and tail ESS per
+   second and per sweep of the slopes, intercepts and $\theta$ with and without each move. Every
+   variant must pass the joint-distribution test of item 9 before its benchmark counts.
+6. **JAX implementation.** One sweep is a pure function `(key, state, data, prior) -> state` with
+   `state = (theta, a, d)` ($Z$ is drawn first in each sweep and is not carried). Warm-up and
+   sampling are two `lax.scan`s; chains are `vmap`ped over split keys and dispersed starting values
+   ($d_j$ from the observed proportions, $a_j=1$, $\theta_i=0$, each jittered per chain). The scan
+   emits $(\mathbf a,\mathbf d)$ every `thin` sweeps; for $\boldsymbol\theta$ ($N\times$draws per
+   chain) the carry keeps Welford running means and variances, and full draws only with
+   `store_theta=True`. The data are the response matrix with missing entries masked, shapes fixed.
+   A fit is a deterministic function of the data, the settings and the key on one platform.
+7. **Result (`GibbsResult`).** Draws `a`, `d` of shape (chains, draws, items), posterior means
+   and SDs of $\theta$, optional $\theta$ draws, acceptance rates of the scale move and the
+   collapsed item step, the settings
+   and the key. `summary()` gives a DataFrame per parameter with the mean, SD, 2.5/50/97.5%
+   quantiles, MCSE of the mean, rank-normalized split-$\hat R$ and bulk/tail ESS. Conversion to
+   ArviZ `InferenceData` is an optional dependency later.
+8. **Diagnostics.** Rank-normalized split-$\hat R$ (the larger of the bulk and folded values) and
+   bulk / tail ESS of Vehtari, Gelman, Simpson, Carpenter & Bürkner (2021), the ESS from
+   autocorrelations by FFT with Geyer's (1992) initial monotone sequence, in NumPy outside jit.
+   R reference: the `posterior` package (`rhat`, `ess_bulk`, `ess_tail`) on fixed arrays.
+9. **Validation (V95).** There is no MCMC in mirt, so correctness is shown in three ways.
+   - **Joint-distribution test** (Geweke, 2004, "getting it right"): alternate a draw of $\mathbf y$
+     from the model given the parameters with one sweep given $\mathbf y$; the parameters must then
+     be distributed as the prior. Means and variances of $a_1$, $d_1$ and $\theta_1$ are compared
+     with the prior's within 4 Monte Carlo standard errors (from the ESS), and a Kolmogorov–Smirnov
+     test on thinned draws. This catches a wrong conditional or a wrong Jacobian in a group move,
+     which a recovery study does not. It runs for the plain sweep and for each mixing move.
+   - **External posterior.** Stage A against `MCMCpack::MCMCirt1d` (Albert's sampler; its
+     $z=-\alpha_j+\beta_j\theta_i+e$ maps to $a_j=\beta_j$, $d_j=-\alpha_j$, and its prior
+     $N_2((0,1),\operatorname{diag}(4,1))$ is ours without the truncation $a_j>0$, which the data
+     keep far away: smallest slope draw 0.27). 4 chains of 200,000 iterations in R against 4 × 5,000
+     draws here: posterior means and SDs of every item within 4 MCSE of the difference, of every
+     person within 4.5 (2026-12-03: largest 2.0 for items, 3.0 for 500 persons; mean $|z|$ 0.8, as
+     for a standard normal). Stage B against long Stan NUTS runs (to come). The diagnostics of
+     item 8 equal R `posterior` on fixed arrays (V95b).
+   - **Recovery and sanity**: simulated data recover the generating parameters, and for large $N$
+     the posterior means of the logistic model approach the MML estimates of `fit()`.
+10. **Stage B: logistic 2PL (implemented 2026-12-03).** `gibbs_logistic_2pl(responses, *, key,
+    ..., item_step="collapsed" | "augmented")` takes the arguments of `gibbs_probit_2pl` (no
+    `"asis"`, see below) and returns a `GibbsResult` with `settings["link"] == "logit"`; the priors
+    and identification are those of item 3 on the logit scale.
+    - **One kernel for both links.** Both augmentations make the likelihood of $\eta_{ij}$ Gaussian
+      with a weight $w_{ij}$ and a pseudo-response $u_{ij}$: probit $w=1$, $wu=Z$; logit
+      $w=\omega_{ij}\sim\mathrm{PG}(1,\eta_{ij})$, $wu=\kappa_{ij}=y_{ij}-\tfrac12$. With
+      $m_{ij}$ in every sum, $\theta_i\mid\cdot\sim N\big(v_i\sum_jm_{ij}a_j(\kappa_{ij}-
+      \omega_{ij}d_j),v_i\big)$, $v_i=(1+\sum_jm_{ij}\omega_{ij}a_j^2)^{-1}$, and the item block is
+      the weighted regression of item 4.3 with $\mathbf V_j^{-1}=\boldsymbol\Lambda_0+\sum_im_{ij}
+      \omega_{ij}\mathbf x_i\mathbf x_i^\top$, $\mathbf b_j=\mathbf V_j(\boldsymbol\Lambda_0
+      \boldsymbol\beta_0+\sum_im_{ij}\kappa_{ij}\mathbf x_i)$. The probit sampler is the case
+      $w=1$; one sweep function serves both, switched by a static flag.
+    - **Mixing devices.** The group moves of item 5 touch only the prior terms (the likelihood
+      cancels), so they carry over unchanged. The collapsed item step uses the logistic
+      log-likelihood $\ell_j=\sum_im_{ij}\log\sigma(s_{ij}\eta_{ij})+\log\pi(a_j,d_j)$ (concave),
+      with $\partial_\eta=y-\sigma(\eta)$ and $\partial^2_\eta=-\sigma(\eta)(1-\sigma(\eta))$; the
+      rest (Newton from the prior mean, independence Metropolis) is as in item 5. ASIS is not
+      offered: $\omega$ has no ancillary counterpart that keeps the item update simple (the
+      ancillary residual of the probit model has no analogue in the PG representation).
+    - **PG(1, c) sampler** (`experimental/_polya_gamma.py`). Devroye's sampler as in BayesLogit
+      (`draw_like_devroye`, `rtigauss`, `mass_texpon`, `a(n, x)`, $t=0.64$): with $z=|c|/2$,
+      propose $X$ from the exponential tail on $(t,\infty)$ (probability `mass_texpon`) or from
+      $\mathrm{IG}(1/z,1)$ truncated to $(0,t)$, accept by the alternating series, return $X/4$.
+      A per-element loop is a poor fit for `vmap` (nested `while_loop`s run every branch until the
+      slowest lane finishes), so the sampler is **one `lax.while_loop` over arrays with a phase per
+      element** (propose / truncated-IG / series test / done). An iteration draws one block of
+      uniforms for all elements; a proposing element picks the exponential tail or the truncated
+      IG; the truncated IG makes 4 attempts at once and takes the first accepted one (selected by
+      a mask, `ok & (cumsum(ok) == 1)`, cheaper than `argmax` and a gather); the series test
+      evaluates 6 terms at once and stops at the first that decides. An element whose truncated-IG
+      attempts all fail **stays in the truncated-IG phase**: the first version went back to the
+      choice between the two proposals, which reweights the mixture toward the exponential tail and
+      gave biased draws ($z=8.6$ for the mean at $c=2.5$); BayesLogit loops inside `rtigauss`.
+      Two or three iterations finish all elements; 20,000 draws take 17 ms on 2 CPU cores
+      (97 ms with nested loops under `vmap`).
+    - **Validation.** The PG draws match BayesLogit 2.4 `rpg` (V95d: empirical CDFs at 11 quantiles
+      of $10^6$ reference draws for $c\in\{0,0.5,1.5,3,6,15\}$, $|z|<4$; largest 2.8), the exact
+      mean, variance and Laplace transform $E e^{-s\omega}=\cosh(c/2)/\cosh\sqrt{c^2/4+s/2}$
+      within 4.5 MCSE for $c$ from 0 to 40. The joint-distribution test (item 9) passes for the
+      plain logistic sweep and for the collapsed step with both moves; simulated data are recovered,
+      and the two item steps agree on the posterior means.
+    - **Measured** (`benchmarks/gibbs_mixing.py --link logit`, the probit settings of item 5 with
+      the generating slopes and intercepts times 1.7):
+
+      Measured 2026-12-04 with $J=10$, 4 chains × 2,000 draws after 1,000 warm-up sweeps, timed on
+      a compiled run, on the CPU of a Linux host (Intel Xeon 2.80 GHz, 16 vCPUs), not the machine
+      of the probit table, so the seconds compare only within this table. The host is a shared VM:
+      repeated runs of the same variant varied by about ±20% in seconds (ESS and $\hat R$ are fixed
+      by the seed). Smallest bulk ESS of the
+      slopes / intercepts, largest $\hat R$, smallest ESS per second; $N=2000$:
+
+      | item step | location | scale | ESS $a$ | ESS $d$ | $\hat R$ | s | ESS/s |
+      |---|---|---|---|---|---|---|---|
+      | augmented | – | – | 242 | 243 | 1.020 | 216.8 | 1.1 |
+      | augmented | ✓ | – | 244 | 269 | 1.021 | 226.1 | 1.1 |
+      | augmented | – | ✓ | 254 | 244 | 1.020 | 266.1 | 0.9 |
+      | augmented | ✓ | ✓ | 252 | 268 | 1.019 | 241.2 | 1.0 |
+      | collapsed | – | – | 1,479 | 1,018 | 1.007 | 246.3 | 4.1 |
+      | collapsed | ✓ | ✓ | 1,618 | 2,246 | 1.002 | 246.6 | 6.6 |
+
+      $N=200$, same settings:
+
+      | item step | location | scale | ESS $a$ | ESS $d$ | $\hat R$ | s | ESS/s |
+      |---|---|---|---|---|---|---|---|
+      | augmented | – | – | 734 | 955 | 1.006 | 28.0 | 26.2 |
+      | augmented | ✓ | – | 718 | 1,640 | 1.007 | 28.3 | 25.4 |
+      | augmented | – | ✓ | 825 | 956 | 1.007 | 28.4 | 29.1 |
+      | augmented | ✓ | ✓ | 771 | 1,673 | 1.006 | 28.4 | 27.1 |
+      | collapsed | – | – | 2,180 | 975 | 1.005 | 31.6 | 30.8 |
+      | collapsed | ✓ | ✓ | 2,262 | 4,453 | 1.002 | 32.1 | 70.4 |
+
+      Item acceptance of the collapsed step 0.973 ($N=2000$) and 0.928 ($N=200$), scale acceptance
+      0.80 and 0.50. Against the probit sampler at $N=2000$ (item 5: collapsed with both moves,
+      ESS 1,005 / 1,267, $\hat R$ 1.003, 21.8 ESS/s) the logistic one gets more ESS per draw
+      (1,618 / 2,246, $\hat R$ 1.002) but fewer per second (6.6, on another host): the PG draws dominate the cost of
+      a sweep, so the augmented and collapsed sweeps take about the same time here, where the
+      probit collapsed sweep costs 3.2 times the augmented one. Two differences from the probit
+      table: the plain augmented sweep mixes about 4.5 times better (ESS 242 against 54), and the
+      collapsed step without the group moves converges ($\hat R$ 1.007 against 2.315); the moves
+      still double the ESS of the intercepts at $N=2000$ and quadruple it at $N=200$, so the
+      defaults are the same as for the probit sampler.
+
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
 - Akaike, H. (1974). A new look at the statistical model identification. *IEEE Transactions on Automatic Control*, 19(6), 716–723.
+- Albert, J. H. (1992). Bayesian estimation of normal ogive item response curves using Gibbs sampling. *Journal of Educational Statistics*, 17(3), 251–269.
+- Albert, J. H., & Chib, S. (1993). Bayesian analysis of binary and polychotomous response data. *Journal of the American Statistical Association*, 88(422), 669–679.
 - Asparouhov, T. (2005). Sampling weights in latent variable modeling. *Structural Equation Modeling*, 12(3), 411–434.
 - Auerswald, M., & Moshagen, M. (2019). How to determine the number of factors to retain in exploratory factor analysis: A comparison of extraction methods under realistic conditions. *Psychological Methods*, 24(4), 468–491.
 - Barnard, J., & Rubin, D. B. (1999). Small-sample degrees of freedom with multiple imputation. *Biometrika*, 86(4), 948–955.
 - Barton, M. A., & Lord, F. M. (1981). An upper asymptote for the three-parameter logistic item-response model. *ETS Research Report Series*, RR-81-20.
 - Battauz, M. (2013). IRT test equating in complex linkage plans. *Psychometrika*, 78(3), 464–480.
+- Béguin, A. A., & Glas, C. A. W. (2001). MCMC estimation and some model-fit analysis of multidimensional IRT models. *Psychometrika*, 66(4), 541–561.
 - Benjamini, Y., & Hochberg, Y. (1995). Controlling the false discovery rate: A practical and powerful approach to multiple testing. *JRSS B*, 57(1), 289–300.
 - Bernaards, C. A., & Jennrich, R. I. (2005). Gradient projection algorithms and software for arbitrary rotation criteria in factor analysis. *Educational and Psychological Measurement*, 65(5), 676–696.
 - Berndt, E. R., Hall, B. H., Hall, R. E., & Hausman, J. A. (1974). Estimation and inference in nonlinear structural models. *Annals of Economic and Social Measurement*, 3(4), 653–665.
@@ -6599,6 +6877,9 @@ existing quadrature grid.
 - Christensen, K. B., Makransky, G., & Horton, M. (2017). Critical values for Yen's Q3: Identification of local dependence in the Rasch model using residual correlations. *Applied Psychological Measurement*, 41(3), 178–194.
 - Cohen, J. (1960). A coefficient of agreement for nominal scales. *Educational and Psychological Measurement*, 20(1), 37–46.
 - Cook, R. D., & Johnson, M. E. (1981). A family of distributions for modelling non-elliptically symmetric multivariate data. *JRSS B*, 43(2), 210–218.
+- Cowles, M. K. (1996). Accelerating Monte Carlo Markov chain convergence for cumulative-link generalized linear models. *Statistics and Computing*, 6(2), 101–111.
+- Geweke, J. (2004). Getting it right: Joint distribution tests of posterior simulators. *Journal of the American Statistical Association*, 99(467), 799–804.
+- Geyer, C. J. (1992). Practical Markov chain Monte Carlo. *Statistical Science*, 7(4), 473–483.
 - Gu, M. G., & Kong, F. H. (1998). A stochastic approximation algorithm with Markov chain Monte-Carlo method for incomplete data estimation problems. *Proceedings of the National Academy of Sciences*, 95(13), 7270–7274.
 - Hastings, W. K. (1970). Monte Carlo sampling methods using Markov chains and their applications. *Biometrika*, 57(1), 97–109.
 - Hayashi, K., Bentler, P. M., & Yuan, K.-H. (2007). On the likelihood ratio test for the number of factors in exploratory factor analysis. *Structural Equation Modeling*, 14(3), 505–526.
@@ -6609,7 +6890,13 @@ existing quadrature grid.
 - Jennrich, R. I., & Bentler, P. M. (2011). Exploratory bi-factor analysis. *Psychometrika*, 76(4), 537–549.
 - Jennrich, R. I., & Sampson, P. F. (1966). Rotation for simple loadings. *Psychometrika*, 31(3), 313–323.
 - Kaiser, H. F. (1958). The varimax criterion for analytic rotation in factor analysis. *Psychometrika*, 23(3), 187–200.
+- Liu, J. S., & Sabatti, C. (2000). Generalised Gibbs sampler and multigrid Monte Carlo for Bayesian computation. *Biometrika*, 87(2), 353–369.
+- Liu, J. S., & Wu, Y. N. (1999). Parameter expansion for data augmentation. *Journal of the American Statistical Association*, 94(448), 1264–1274.
+- Polson, N. G., Scott, J. G., & Windle, J. (2013). Bayesian inference for logistic models using Pólya–Gamma latent variables. *Journal of the American Statistical Association*, 108(504), 1339–1349.
 - Rubin, D. B. (1987). *Multiple imputation for nonresponse in surveys*. Wiley.
+- van Dyk, D. A., & Meng, X.-L. (2001). The art of data augmentation. *Journal of Computational and Graphical Statistics*, 10(1), 1–50.
+- van Dyk, D. A., & Park, T. (2008). Partially collapsed Gibbs samplers: Theory and methods. *Journal of the American Statistical Association*, 103(482), 790–796.
+- Vehtari, A., Gelman, A., Simpson, D., Carpenter, B., & Bürkner, P.-C. (2021). Rank-normalization, folding, and localization: An improved $\widehat{R}$ for assessing convergence of MCMC. *Bayesian Analysis*, 16(2), 667–718.
 - von Davier, M. (2005). *A general diagnostic model applied to language testing data* (ETS Research Report RR-05-16). Educational Testing Service.
 - von Davier, M., Gonzalez, E., & Mislevy, R. J. (2009). What are plausible values and why are they useful? *IERI Monograph Series*, 2, 9–36.
 - Davison, A. C., & Hinkley, D. V. (1997). *Bootstrap Methods and Their Application*. Cambridge University Press.
@@ -6765,6 +7052,7 @@ existing quadrature grid.
 - Yates, A. (1987). *Multivariate exploratory data analysis: A perspective on exploratory factor analysis*. State University of New York Press.
 - Yen, W. M. (1981). Using simulation results to choose a latent trait model. *Applied Psychological Measurement*, 5(2), 245–262.
 - Yen, W. M. (1984). Effects of local item dependence on the fit and equating performance of the three-parameter logistic model. *Applied Psychological Measurement*, 8(2), 125–145.
+- Yu, Y., & Meng, X.-L. (2011). To center or not to center: That is not the question—An ancillarity–sufficiency interweaving strategy (ASIS) for boosting MCMC efficiency. *Journal of Computational and Graphical Statistics*, 20(3), 531–570.
 - Zhang, D., & Davidian, M. (2001). Linear mixed models with flexible distributions of random effects for longitudinal data. *Biometrics*, 57, 795–802.
 - Zhang, J. (2007). Conditional covariance theory and DETECT for polytomous items. *Psychometrika*, 72(1), 69–91.
 - Zhang, J., & Stout, W. (1999). The theoretical DETECT index of dimensionality and its application to approximate simple structure. *Psychometrika*, 64(2), 213–249.
