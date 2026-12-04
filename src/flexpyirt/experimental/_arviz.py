@@ -1,0 +1,156 @@
+"""Conversion of a :class:`~flexpyirt.experimental.GibbsResult` to ArviZ (DESIGN.md §43.7).
+
+ArviZ is the optional extra ``flexpyirt[arviz]`` and is imported here only when a conversion is
+asked for. ArviZ 0.x keeps the groups in ``az.InferenceData``, ArviZ 1.x in ``xarray.DataTree``;
+both are built from the same ``xarray.Dataset`` per group, so only the wrapping depends on the
+version.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+
+from flexpyirt.errors import MissingDependencyError
+
+if TYPE_CHECKING:
+    from flexpyirt.experimental.gibbs import GibbsResult
+
+_SAMPLE_DIMS = ("chain", "draw")
+
+_POSTERIOR_DIMS: dict[str, tuple[str, ...]] = {
+    # Field of GibbsResult -> dims after (chain, draw) with one factor; with factors ``factor``
+    # is appended where the array has one more axis. A new draw field is one line here
+    # (exploratory: "loadings": ("item", "factor"), "communality": ("item",)).
+    "a": ("item",),
+    "d": ("item",),
+    "g": ("item",),
+    "latent_sd": (),
+    "group_mean": ("group",),
+    "group_sd": ("group",),
+    "factor_correlation": ("factor", "factor_other"),
+    "theta": ("person",),
+}
+"""Posterior variables and their trailing dims."""
+
+_ACCEPTANCE = (
+    "scale_acceptance",
+    "item_acceptance",
+    "group_sd_acceptance",
+    "correlation_acceptance",
+)
+"""Per-chain acceptance rates stored in ``sample_stats`` (dims ``("chain",)``)."""
+
+_HMC_TUNING = ("hmc_step_size", "hmc_leapfrog_steps")
+"""Per-chain, per-item HMC tuning from ``settings`` stored in ``sample_stats``."""
+
+
+def _import_arviz() -> Any:
+    """Import and return ArviZ, or raise a clear error when it is missing."""
+    try:
+        import arviz
+    except ImportError as exc:
+        raise MissingDependencyError(
+            "GibbsResult.to_inference_data() needs ArviZ, which is not installed; install it with "
+            '`uv add "flexpyirt[arviz]"` (or `pip install "flexpyirt[arviz]"`).'
+        ) from exc
+    return arviz
+
+
+def _trailing_dims(name: str, values: np.ndarray, base: tuple[str, ...]) -> tuple[str, ...]:
+    """Return the dims after (chain, draw).
+
+    ``base``, plus a ``factor`` axis when the array has one more axis (the graded model's
+    ``threshold`` axis for ``d``).
+    """
+    extra = values.ndim - 2 - len(base)
+    assert extra in (0, 1), f"{name} has unexpected shape {values.shape}"
+    if extra == 0:
+        return base
+    return (*base, "threshold" if name == "d" else "factor")
+
+
+def _attrs(result: GibbsResult) -> dict[str, Any]:
+    """Provenance, scalar settings (booleans as 0/1) and priors as ``prior_<field>``."""
+    from flexpyirt import __version__
+
+    attrs: dict[str, Any] = {
+        "created_at": datetime.now(UTC).isoformat(),
+        "inference_library": "flexpyirt",
+        "inference_library_version": __version__,
+    }
+    for key, value in result.settings.items():
+        if isinstance(value, (bool, np.bool_)):
+            attrs[key] = int(value)
+        elif isinstance(value, (str, int, float, np.integer, np.floating)):
+            attrs[key] = value
+    for prior in dataclasses.fields(result.priors):
+        attrs[f"prior_{prior.name}"] = float(getattr(result.priors, prior.name))
+    return attrs
+
+
+def to_inference_data(result: GibbsResult) -> Any:
+    """Build the ArviZ groups of ``result`` (see :meth:`GibbsResult.to_inference_data`)."""
+    arviz = _import_arviz()
+    import xarray as xr
+
+    n_chains, n_draws = result.n_chains, result.n_draws
+    coords: dict[str, Any] = {
+        "chain": np.arange(n_chains),
+        "draw": np.arange(n_draws),
+        "item": list(result.item_names),
+    }
+    if result.factor_names is not None:
+        coords["factor"] = list(result.factor_names)
+        coords["factor_other"] = list(result.factor_names)
+    if result.group_names is not None:
+        coords["group"] = [str(name) for name in result.group_names]
+    if result.n_categories is not None:
+        coords["threshold"] = np.arange(1, max(result.n_categories))
+    if result.theta is not None:
+        coords["person"] = np.arange(result.theta.shape[2])
+
+    posterior: dict[str, tuple[tuple[str, ...], np.ndarray]] = {}
+    for name, base in _POSTERIOR_DIMS.items():
+        values = getattr(result, name)
+        if values is None or (name == "a" and result.latent_sd is not None):
+            # The Rasch model's slopes are fixed at 1 and not a parameter.
+            continue
+        values = np.asarray(values)
+        posterior[name] = (_SAMPLE_DIMS + _trailing_dims(name, values, base), values)
+
+    sample_stats: dict[str, tuple[tuple[str, ...], np.ndarray]] = {}
+    for name in _ACCEPTANCE:
+        values = getattr(result, name)
+        if values is not None:
+            sample_stats[name] = (("chain",), np.asarray(values))
+    for name in _HMC_TUNING:
+        if name in result.settings:
+            values = np.asarray(result.settings[name])
+            sample_stats[name] = (("chain", "item"), values)
+
+    constant_data: dict[str, tuple[tuple[str, ...], np.ndarray]] = {}
+    if result.slope_mask is not None:
+        constant_data["slope_mask"] = (("item", "factor"), np.asarray(result.slope_mask))
+    if result.n_categories is not None:
+        constant_data["n_categories"] = (("item",), np.asarray(result.n_categories))
+
+    attrs = _attrs(result)
+
+    def dataset(variables: dict[str, tuple[tuple[str, ...], np.ndarray]]) -> Any:
+        used = {dim for dims, _ in variables.values() for dim in dims}
+        return xr.Dataset(
+            variables,
+            coords={dim: value for dim, value in coords.items() if dim in used},
+            attrs=dict(attrs),
+        )
+
+    groups = {"posterior": dataset(posterior), "sample_stats": dataset(sample_stats)}
+    if constant_data:
+        groups["constant_data"] = dataset(constant_data)
+    if int(str(arviz.__version__).split(".")[0]) >= 1:
+        return xr.DataTree.from_dict(groups)
+    return arviz.InferenceData(**groups)

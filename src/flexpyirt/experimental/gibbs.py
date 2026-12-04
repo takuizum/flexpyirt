@@ -15,7 +15,7 @@ from __future__ import annotations
 import warnings
 from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Any, Literal
 
 import jax
 import jax.numpy as jnp
@@ -26,7 +26,7 @@ from scipy.special import logit, ndtri
 
 from flexpyirt._precision import check_x64
 from flexpyirt.errors import IdentificationError, SpecificationError
-from flexpyirt.experimental import _gibbs, _gibbs_hmc
+from flexpyirt.experimental import _arviz, _gibbs, _gibbs_hmc
 from flexpyirt.experimental._warnings import ExperimentalWarning
 from flexpyirt.experimental.diagnostics import ess_bulk, ess_tail, mcse_mean, rhat
 
@@ -213,6 +213,52 @@ class GibbsResult:
     def n_draws(self) -> int:
         """Number of kept draws per chain."""
         return int(self.a.shape[1])
+
+    def to_inference_data(self) -> Any:
+        """Convert the draws to ArviZ (DESIGN.md §43.7).
+
+        Needs the optional extra ``flexpyirt[arviz]`` (``uv add "flexpyirt[arviz]"``).
+
+        Returns
+        -------
+        arviz.InferenceData or xarray.DataTree
+            ``az.InferenceData`` under ArviZ 0.x, ``xarray.DataTree`` (its successor, with the
+            same groups) under ArviZ 1.x. Groups:
+
+            ``posterior``
+                Dims ``("chain", "draw", ...)``: ``a`` (``item``, plus ``factor`` with
+                ``factors=``; absent for the Rasch model, whose slopes are fixed at 1), ``d``
+                (``item``, plus ``threshold`` 1, 2, ... for the graded model; NaN beyond an
+                item's last threshold), ``g`` (``item``; 3PL), ``latent_sd`` (Rasch),
+                ``group_mean`` and ``group_sd`` (``group``, the reference group first with its
+                fixed 0 and 1, plus ``factor`` for orthogonal factors), ``factor_correlation``
+                (``factor``, ``factor_other``) and ``theta`` (``person``, plus ``factor``) when
+                it was stored with ``store_theta=True``. Slopes fixed at 0 by the confirmatory
+                pattern stay 0.
+            ``sample_stats``
+                Per-chain values, dims ``("chain",)``: ``scale_acceptance``,
+                ``item_acceptance`` and, when present, ``group_sd_acceptance`` and
+                ``correlation_acceptance``; with ``item_step="hmc"`` also ``hmc_step_size``
+                and ``hmc_leapfrog_steps`` (``chain``, ``item``).
+            ``constant_data``
+                ``slope_mask`` (``item``, ``factor``) with ``factors=`` and ``n_categories``
+                (``item``) for the graded model; absent otherwise.
+
+            Every group's ``attrs`` hold ``created_at``, ``inference_library``,
+            ``inference_library_version``, the scalar ``settings`` (booleans as 0/1) and the
+            priors as ``prior_<name>``.
+
+        Raises
+        ------
+        MissingDependencyError
+            If ArviZ is not installed.
+
+        Examples
+        --------
+        >>> import arviz as az  # doctest: +SKIP
+        >>> az.summary(result.to_inference_data(), var_names=["a", "d"])  # doctest: +SKIP
+        """
+        return _arviz.to_inference_data(self)
 
     def summary(self) -> pd.DataFrame:
         """Posterior summary of the item parameters.
