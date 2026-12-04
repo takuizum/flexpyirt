@@ -382,7 +382,7 @@ def test_specification_errors() -> None:
     with pytest.raises(SpecificationError, match="has code 3"):
         _run(y, n_categories=[3, 2, 3], key=key)
     with pytest.raises(SpecificationError, match="item_step"):
-        _run(y, item_step="asis", key=key)  # type: ignore[arg-type]
+        _run(y, item_step="asis", key=key)
     with pytest.raises(SpecificationError, match="reference_group needs group"):
         _run(y, reference_group="a", key=key)
     with pytest.raises(SpecificationError, match="more persons than items"):
