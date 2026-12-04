@@ -397,7 +397,11 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
     graded items): joint-distribution test for each move with two broken steps detected,
     recovery, agreement with the 2PL sampler on binary items, and V95j against NUTS in NumPyro
     pass locally (checked when they pass in the nightly CI).
-  - [ ] 3PL (latent guessing indicators; Béguin & Glas, 2001; Sahu, 2002).
+  - [ ] 3PL (`gibbs_probit_3pl`, `gibbs_logistic_3pl`, DESIGN §43.15; latent guessing
+    indicators, Béguin & Glas, 2001; Sahu, 2002; Beta prior on $g_j$ and a joint step on
+    $(a_j, d_j, \mathrm{logit}\,g_j)$): joint-distribution test for each move with two broken
+    steps detected, recovery with both links, agreement with the 2PL when $g_j$ is held near 0,
+    and V95k against NUTS in NumPyro pass locally (checked when they pass in the nightly CI).
   - [ ] Several factors (confirmatory pattern, LKJ prior; the scale move for a correlation matrix
     is to be decided).
 
