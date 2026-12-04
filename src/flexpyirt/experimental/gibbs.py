@@ -1,5 +1,8 @@
 r"""Bayesian 2PL, 3PL, Rasch and graded models by Gibbs sampling (experimental; DESIGN.md §43).
 
+The 2PL and graded samplers also take a confirmatory pattern of several factors (``factors=``;
+DESIGN.md §43.16).
+
 .. warning::
    Experimental: the API may change without a deprecation period. Calling
    :func:`gibbs_probit_2pl`, :func:`gibbs_logistic_2pl`, :func:`gibbs_logistic_rasch`,
@@ -10,7 +13,7 @@ r"""Bayesian 2PL, 3PL, Rasch and graded models by Gibbs sampling (experimental; 
 from __future__ import annotations
 
 import warnings
-from collections.abc import Hashable, Sequence
+from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -22,7 +25,7 @@ from numpy.typing import ArrayLike, NDArray
 from scipy.special import logit, ndtri
 
 from flexpyirt._precision import check_x64
-from flexpyirt.errors import SpecificationError
+from flexpyirt.errors import IdentificationError, SpecificationError
 from flexpyirt.experimental import _gibbs
 from flexpyirt.experimental._warnings import ExperimentalWarning
 from flexpyirt.experimental.diagnostics import ess_bulk, ess_tail, mcse_mean, rhat
@@ -53,7 +56,10 @@ class GibbsPriors:
     :func:`gibbs_probit_graded` the intercept prior is that of each threshold, the thresholds of an
     item restricted to be ordered (DESIGN.md §43.14). For the 3PL samplers the lower asymptotes
     have :math:`g_j\sim\mathrm{Beta}(\alpha_g,\beta_g)` on the natural scale (as
-    :class:`~flexpyirt.priors.BetaPrior`; DESIGN.md §43.15).
+    :class:`~flexpyirt.priors.BetaPrior`; DESIGN.md §43.15). With several correlated factors
+    (``factors=``; DESIGN.md §43.16) the factor correlation matrix has the LKJ prior
+    :math:`p(\boldsymbol\Phi)\propto|\boldsymbol\Phi|^{\eta-1}` (Lewandowski, Kurowicka & Joe,
+    2009) and each free slope the slope prior.
 
     Parameters
     ----------
@@ -70,6 +76,9 @@ class GibbsPriors:
         Shapes :math:`\alpha_g,\beta_g>0` of the Beta prior of the 3PL's lower asymptotes; the
         default :math:`\mathrm{Beta}(5,17)` has mean 0.23 and a central 95% interval of about
         :math:`(0.08,0.43)`.
+    correlation_concentration : float
+        :math:`\eta>0` of the LKJ prior of the factor correlation matrix; 1 is uniform over
+        correlation matrices.
     """
 
     slope_mean: float = 1.0
@@ -82,6 +91,7 @@ class GibbsPriors:
     group_sd_sd: float = 1.0
     guessing_alpha: float = 5.0
     guessing_beta: float = 17.0
+    correlation_concentration: float = 1.0
 
     def __post_init__(self) -> None:
         """Validate the prior parameters."""
@@ -96,6 +106,7 @@ class GibbsPriors:
             "group_sd_sd",
             "guessing_alpha",
             "guessing_beta",
+            "correlation_concentration",
         ):
             value = getattr(self, name)
             if not np.isfinite(value):
@@ -107,6 +118,7 @@ class GibbsPriors:
             "group_sd_sd",
             "guessing_alpha",
             "guessing_beta",
+            "correlation_concentration",
         ):
             if getattr(self, name) <= 0:
                 raise SpecificationError(f"{name} must be positive; got {getattr(self, name)!r}")
@@ -146,13 +158,24 @@ class GibbsResult:
         Group labels with several groups, the reference group first; ``None`` with one group.
     group_mean, group_sd : numpy.ndarray or None, shape (n_chains, n_draws, n_groups)
         Draws of the groups' latent means and SDs (the reference group's column is fixed at 0
-        and 1); ``None`` with one group.
+        and 1); ``None`` with one group. With ``factors=`` (orthogonal) a last axis per factor.
     group_sd_acceptance : numpy.ndarray or None, shape (n_chains,)
         Acceptance rate of the groups' SD step per chain, averaged over the focal groups.
     n_categories : tuple of int or None
         Number of categories :math:`K_j` per item for the graded model; ``None`` otherwise.
     g : numpy.ndarray or None, shape (n_chains, n_draws, n_items)
         Draws of the 3PL's lower asymptotes; ``None`` for the other models.
+    factor_names : tuple of str or None
+        Factor names with ``factors=`` (DESIGN.md §43.16); then ``a`` has shape (n_chains,
+        n_draws, n_items, n_factors) (0 for fixed slopes), ``theta_mean`` and ``theta_sd`` have
+        shape (n_persons, n_factors) and ``theta`` (n_chains, n_draws, n_persons, n_factors).
+        ``None`` without ``factors=``.
+    slope_mask : numpy.ndarray or None, shape (n_items, n_factors)
+        The confirmatory pattern: ``True`` where an item loads on a factor.
+    factor_correlation : numpy.ndarray or None, shape (n_chains, n_draws, n_factors, n_factors)
+        Draws of the factor correlation matrix; ``None`` for orthogonal factors or one factor.
+    correlation_acceptance : numpy.ndarray or None, shape (n_chains,)
+        Acceptance rate of the correlation step per chain.
     """
 
     item_names: tuple[str, ...]
@@ -172,6 +195,10 @@ class GibbsResult:
     group_sd_acceptance: NDArray[np.float64] | None = None
     n_categories: tuple[int, ...] | None = None
     g: NDArray[np.float64] | None = None
+    factor_names: tuple[str, ...] | None = None
+    slope_mask: NDArray[np.bool_] | None = None
+    factor_correlation: NDArray[np.float64] | None = None
+    correlation_acceptance: NDArray[np.float64] | None = None
 
     @property
     def n_chains(self) -> int:
@@ -194,12 +221,23 @@ class GibbsResult:
             (mirt's names) for the graded model, each threshold for the items that have it;
             ``a``, ``d`` and ``g`` for the 3PL; with several groups also
             ``("group_mean", g)`` and ``("group_sd", g)`` for each focal group ``g`` (the second
-            level holds the group label as a string). Columns ``mean``, ``sd``,
+            level holds the group label as a string). With ``factors=`` the slopes are
+            ``("a1", item)``, ``("a2", item)``, ... for the free ones (mirt's names) and each
+            factor correlation is ``("cor", "F1~F2")``; with groups the population rows are
+            ``("group_mean", "g:F1")`` per focal group and factor. Columns ``mean``, ``sd``,
             ``q2.5``, ``q50``, ``q97.5``, ``mcse_mean``, ``rhat`` (rank-normalized split),
             ``ess_bulk`` and ``ess_tail`` (Vehtari et al., 2021).
         """
         entries: list[tuple[str, str, NDArray[np.float64]]] = []
-        if self.latent_sd is None:
+        if self.factor_names is not None:
+            assert self.slope_mask is not None
+            for k in range(len(self.factor_names)):
+                entries += [
+                    (f"a{k + 1}", item, self.a[:, :, j, k])
+                    for j, item in enumerate(self.item_names)
+                    if self.slope_mask[j, k]
+                ]
+        elif self.latent_sd is None:
             entries += [("a", item, self.a[:, :, j]) for j, item in enumerate(self.item_names)]
         if self.n_categories is None:
             entries += [("d", item, self.d[:, :, j]) for j, item in enumerate(self.item_names)]
@@ -214,9 +252,26 @@ class GibbsResult:
             entries += [("g", item, self.g[:, :, j]) for j, item in enumerate(self.item_names)]
         if self.latent_sd is not None:
             entries.append(("latent_sd", "theta", self.latent_sd))
+        if self.factor_names is not None and self.factor_correlation is not None:
+            names = self.factor_names
+            entries += [
+                ("cor", f"{names[k]}~{names[m]}", self.factor_correlation[:, :, m, k])
+                for k in range(len(names))
+                for m in range(k + 1, len(names))
+            ]
         if self.group_names is not None:
             assert self.group_mean is not None and self.group_sd is not None
             for label, draws in (("group_mean", self.group_mean), ("group_sd", self.group_sd)):
+                if draws.ndim == 4:
+                    # Orthogonal factors: one row per focal group and factor.
+                    assert self.factor_names is not None
+                    entries += [
+                        (label, f"{name}:{factor}", draws[:, :, g, k])
+                        for g, name in enumerate(self.group_names)
+                        if g > 0
+                        for k, factor in enumerate(self.factor_names)
+                    ]
+                    continue
                 entries += [
                     (label, str(name), draws[:, :, g])
                     for g, name in enumerate(self.group_names)
@@ -320,6 +375,64 @@ def _prepare_groups(
     return codes, tuple(names)
 
 
+def _prepare_factors(
+    factors: Mapping[str, Iterable[str] | Callable[[str], bool]],
+    names: tuple[str, ...],
+    correlated: bool,
+) -> tuple[NDArray[np.bool_], tuple[str, ...]]:
+    r"""Return the confirmatory pattern :math:`\mathbf Q` (items x factors) and the factor names.
+
+    Checks the necessary conditions of the BA-EM path (DESIGN.md §15.29, §15.31, §43.16): every
+    factor has an item and every item a factor; with correlated factors each factor has at least
+    :math:`K-1` fixed slopes; no two factors have the same items.
+    """
+    if not isinstance(factors, Mapping) or len(factors) == 0:
+        raise SpecificationError("factors must be a non-empty mapping of factor names to items")
+    factor_names = tuple(str(f) for f in factors)
+    if len(set(factor_names)) != len(factor_names) or any(not f for f in factor_names):
+        raise SpecificationError(f"factor names must be distinct and non-empty; got {factor_names}")
+    index = {name: j for j, name in enumerate(names)}
+    mask = np.zeros((len(names), len(factor_names)), dtype=bool)
+    for k, (factor, items) in enumerate(factors.items()):
+        if callable(items):
+            chosen = [name for name in names if items(name)]
+        elif isinstance(items, str):
+            raise SpecificationError(
+                f"factor {factor!r} must list item names, not a single string {items!r}"
+            )
+        else:
+            chosen = [str(item) for item in items]
+        unknown = [item for item in chosen if item not in index]
+        if unknown:
+            raise SpecificationError(f"factor {factor!r} lists unknown items {unknown}")
+        if len(set(chosen)) != len(chosen):
+            raise SpecificationError(f"factor {factor!r} lists an item twice")
+        if not chosen:
+            raise SpecificationError(f"factor {factor!r} has no items")
+        mask[[index[item] for item in chosen], k] = True
+    orphans = [names[j] for j in np.flatnonzero(~mask.any(axis=1))]
+    if orphans:
+        raise SpecificationError(f"items {orphans} load on no factor")
+    n_factors = len(factor_names)
+    if correlated and n_factors > 1:
+        for k, factor in enumerate(factor_names):
+            fixed = int((~mask[:, k]).sum())
+            if fixed < n_factors - 1:
+                raise IdentificationError(
+                    f"factor {factor!r} has {n_factors - 1} free correlation(s) but only {fixed} "
+                    f"fixed slope(s); confirmatory models need at least {n_factors - 1} items not "
+                    "loading on each correlated factor to prevent rotational indeterminacy"
+                )
+    for k in range(n_factors):
+        for m in range(k + 1, n_factors):
+            if np.array_equal(mask[:, k], mask[:, m]):
+                raise IdentificationError(
+                    f"factors {factor_names[k]!r} and {factor_names[m]!r} have the same items, "
+                    "which is rotationally unidentified"
+                )
+    return mask, factor_names
+
+
 def _graded_initial_thresholds(
     key: jax.Array, values: NDArray[np.float64], n_categories: tuple[int, ...], n_chains: int
 ) -> jax.Array:
@@ -354,6 +467,9 @@ def _initial_states(
     n_groups: int = 1,
     n_categories: tuple[int, ...] | None = None,
     guessing_mean: float | None = None,
+    *,
+    slope_mask: NDArray[np.bool_] | None = None,
+    correlated: bool = False,
 ) -> _gibbs.State:
     r"""Dispersed starting values: intercepts from the proportions, slopes 1, persons 0.
 
@@ -363,6 +479,9 @@ def _initial_states(
     (graded model) the thresholds come from :func:`_graded_initial_thresholds`. With
     ``guessing_mean`` (3PL) the lower asymptotes start near the prior mean, from a ``fold_in`` of
     the key.
+    ``slope_mask`` (several factors) each free slope is jittered, fixed slopes are 0, the persons
+    and population parameters get a factor axis, and correlated factors start at the identity
+    correlation matrix; the random numbers are those of one factor in the first coordinate.
 
     With :math:`a=1` and :math:`\theta\sim N(0,1)`, :math:`P=\Phi(d/\sqrt2)` for the probit and
     approximately :math:`\sigma(d/\sqrt{1+\pi/8})` for the logit.
@@ -373,22 +492,34 @@ def _initial_states(
     d0 = jnp.asarray(logit(p) * np.sqrt(1.0 + np.pi / 8.0) if logistic else ndtri(p) * np.sqrt(2.0))
     n_persons, n_items = values.shape
     key_a, key_d = jax.random.split(key)
-    a = jnp.exp(0.2 * jax.random.normal(key_a, (n_chains, 1 if common_slope else n_items)))
-    a = jnp.broadcast_to(a, (n_chains, n_items))
+    n_factors = 1 if slope_mask is None else slope_mask.shape[1]
+    factor_axis: tuple[int, ...] = () if slope_mask is None else (n_factors,)
+    a = jnp.exp(
+        0.2 * jax.random.normal(key_a, (n_chains, 1 if common_slope else n_items, *factor_axis))
+    )
+    a = jnp.broadcast_to(a, (n_chains, n_items, *factor_axis))
+    if slope_mask is not None:
+        a = jnp.where(jnp.asarray(slope_mask)[None], a, 0.0)
     d = d0[None, :] + 0.5 * jax.random.normal(key_d, (n_chains, n_items))
     if n_categories is not None:
         d = _graded_initial_thresholds(key_d, values, n_categories, n_chains)
-    theta = jnp.zeros((n_chains, n_persons))
-    state = _gibbs.State(theta=theta, a=a, d=d)
+    theta = jnp.zeros((n_chains, n_persons, *factor_axis))
+    correlation = (
+        jnp.broadcast_to(jnp.eye(n_factors), (n_chains, n_factors, n_factors))
+        if correlated
+        else None
+    )
+    state = _gibbs.State(theta=theta, a=a, d=d, correlation=correlation)
     if guessing_mean is not None:
         jitter = 0.05 * jax.random.normal(jax.random.fold_in(key, 2), (n_chains, n_items))
         state = state._replace(g=jnp.clip(guessing_mean + jitter, 0.02, 0.6))
     if n_groups == 1:
         return state
     key_m, key_s = jax.random.split(jax.random.fold_in(key, 1))
-    focal = jnp.arange(n_groups) > 0
-    group_mean = jnp.where(focal, 0.3 * jax.random.normal(key_m, (n_chains, n_groups)), 0.0)
-    group_sd = jnp.where(focal, jnp.exp(0.2 * jax.random.normal(key_s, (n_chains, n_groups))), 1.0)
+    focal = (jnp.arange(n_groups) > 0).reshape(n_groups, *(1,) * len(factor_axis))
+    shape = (n_chains, n_groups, *factor_axis)
+    group_mean = jnp.where(focal, 0.3 * jax.random.normal(key_m, shape), 0.0)
+    group_sd = jnp.where(focal, jnp.exp(0.2 * jax.random.normal(key_s, shape)), 1.0)
     return state._replace(group_mean=group_mean, group_sd=group_sd)
 
 
@@ -407,6 +538,8 @@ def gibbs_probit_2pl(
     store_theta: bool = False,
     group: ArrayLike | pd.Series | None = None,
     reference_group: Hashable | None = None,
+    factors: Mapping[str, Iterable[str] | Callable[[str], bool]] | None = None,
+    correlated: bool = True,
 ) -> GibbsResult:
     r"""Draw from the posterior of a probit 2PL by data-augmentation Gibbs sampling.
 
@@ -454,6 +587,19 @@ def gibbs_probit_2pl(
         group.
     reference_group : hashable, optional
         Label of the reference group; defaults to the first label in order of appearance.
+    factors : mapping of str to iterable of item names or callable, optional
+        Several factors (DESIGN.md §43.16): factor names, in order, mapped to the items that load
+        on each (names, or a predicate on the name), as ``Model.with_factors``; slopes on the
+        other factors are fixed at 0. :math:`\boldsymbol\theta_i\sim N(\mathbf 0,
+        \boldsymbol\Phi)` with :math:`\boldsymbol\Phi` a correlation matrix under the LKJ prior of
+        :class:`GibbsPriors`, drawn by an independence Metropolis step with a Laplace proposal in
+        canonical partial correlations (Lewandowski, Kurowicka & Joe, 2009). Every free slope has
+        the slope prior truncated to be positive, which fixes the sign of each factor; the
+        location move and one scale move per factor carry over. Not with ``group=`` unless
+        ``correlated=False``.
+    correlated : bool
+        With ``factors=``, whether the factor correlations are free (default) or fixed at 0
+        (orthogonal factors), as ``Model.with_factors(correlated=)``.
 
     Returns
     -------
@@ -466,7 +612,12 @@ def gibbs_probit_2pl(
         Responses other than 0, 1 or NaN; non-positive counts; the scale move with
         ``n_persons <= n_items`` (with groups: reference persons plus twice the focal groups not
         above ``n_items``); groups of the wrong length, with missing labels, with one label, or
-        with a focal group of one person; an unknown ``reference_group``.
+        with a focal group of one person; an unknown ``reference_group``; ``factors=`` with
+        unknown items, an empty factor, an item on no factor, ``item_step="asis"``, or
+        ``group=`` with correlated factors; ``correlated=False`` without ``factors=``.
+    IdentificationError
+        A confirmatory pattern that is not identified: with correlated factors, a factor with
+        fewer than ``n_factors - 1`` fixed slopes, or two factors with the same items.
     PrecisionError
         64-bit floating point is not enabled in JAX.
 
@@ -499,6 +650,8 @@ def gibbs_probit_2pl(
         store_theta=store_theta,
         group=group,
         reference_group=reference_group,
+        factors=factors,
+        correlated=correlated,
     )
 
 
@@ -517,6 +670,8 @@ def gibbs_logistic_2pl(
     store_theta: bool = False,
     group: ArrayLike | pd.Series | None = None,
     reference_group: Hashable | None = None,
+    factors: Mapping[str, Iterable[str] | Callable[[str], bool]] | None = None,
+    correlated: bool = True,
 ) -> GibbsResult:
     r"""Draw from the posterior of a logistic 2PL by Pólya–Gamma Gibbs sampling.
 
@@ -562,6 +717,19 @@ def gibbs_logistic_2pl(
         group.
     reference_group : hashable, optional
         Label of the reference group; defaults to the first label in order of appearance.
+    factors : mapping of str to iterable of item names or callable, optional
+        Several factors (DESIGN.md §43.16): factor names, in order, mapped to the items that load
+        on each (names, or a predicate on the name), as ``Model.with_factors``; slopes on the
+        other factors are fixed at 0. :math:`\boldsymbol\theta_i\sim N(\mathbf 0,
+        \boldsymbol\Phi)` with :math:`\boldsymbol\Phi` a correlation matrix under the LKJ prior of
+        :class:`GibbsPriors`, drawn by an independence Metropolis step with a Laplace proposal in
+        canonical partial correlations (Lewandowski, Kurowicka & Joe, 2009). Every free slope has
+        the slope prior truncated to be positive, which fixes the sign of each factor; the
+        location move and one scale move per factor carry over. Not with ``group=`` unless
+        ``correlated=False``.
+    correlated : bool
+        With ``factors=``, whether the factor correlations are free (default) or fixed at 0
+        (orthogonal factors), as ``Model.with_factors(correlated=)``.
 
     Returns
     -------
@@ -574,7 +742,12 @@ def gibbs_logistic_2pl(
         Responses other than 0, 1 or NaN; non-positive counts; the scale move with
         ``n_persons <= n_items`` (with groups: reference persons plus twice the focal groups not
         above ``n_items``); groups of the wrong length, with missing labels, with one label, or
-        with a focal group of one person; an unknown ``reference_group``.
+        with a focal group of one person; an unknown ``reference_group``; ``factors=`` with
+        unknown items, an empty factor, an item on no factor, ``item_step="asis"``, or
+        ``group=`` with correlated factors; ``correlated=False`` without ``factors=``.
+    IdentificationError
+        A confirmatory pattern that is not identified: with correlated factors, a factor with
+        fewer than ``n_factors - 1`` fixed slopes, or two factors with the same items.
     PrecisionError
         64-bit floating point is not enabled in JAX.
 
@@ -605,6 +778,8 @@ def gibbs_logistic_2pl(
         store_theta=store_theta,
         group=group,
         reference_group=reference_group,
+        factors=factors,
+        correlated=correlated,
     )
 
 
@@ -728,6 +903,8 @@ def gibbs_probit_graded(
     store_theta: bool = False,
     group: ArrayLike | pd.Series | None = None,
     reference_group: Hashable | None = None,
+    factors: Mapping[str, Iterable[str] | Callable[[str], bool]] | None = None,
+    correlated: bool = True,
 ) -> GibbsResult:
     r"""Draw from the posterior of a probit graded response model by Gibbs sampling.
 
@@ -782,6 +959,19 @@ def gibbs_probit_graded(
         :func:`gibbs_probit_2pl` (DESIGN.md §43.13).
     reference_group : hashable, optional
         Label of the reference group; defaults to the first label in order of appearance.
+    factors : mapping of str to iterable of item names or callable, optional
+        Several factors (DESIGN.md §43.16): factor names, in order, mapped to the items that load
+        on each (names, or a predicate on the name), as ``Model.with_factors``; slopes on the
+        other factors are fixed at 0. :math:`\boldsymbol\theta_i\sim N(\mathbf 0,
+        \boldsymbol\Phi)` with :math:`\boldsymbol\Phi` a correlation matrix under the LKJ prior of
+        :class:`GibbsPriors`, drawn by an independence Metropolis step with a Laplace proposal in
+        canonical partial correlations (Lewandowski, Kurowicka & Joe, 2009). Every free slope has
+        the slope prior truncated to be positive, which fixes the sign of each factor; the
+        location move and one scale move per factor carry over. Not with ``group=`` unless
+        ``correlated=False``.
+    correlated : bool
+        With ``factors=``, whether the factor correlations are free (default) or fixed at 0
+        (orthogonal factors), as ``Model.with_factors(correlated=)``.
 
     Returns
     -------
@@ -795,7 +985,10 @@ def gibbs_probit_graded(
     SpecificationError
         Responses that are not non-negative integers or NaN; ``n_categories`` below 2, of the
         wrong length, or below an observed code; non-positive counts; the scale move with
-        ``n_persons <= n_items`` (with groups as in :func:`gibbs_probit_2pl`); invalid groups.
+        ``n_persons <= n_items`` (with groups as in :func:`gibbs_probit_2pl`); invalid groups;
+        invalid ``factors=`` as in :func:`gibbs_probit_2pl`.
+    IdentificationError
+        A confirmatory pattern that is not identified, as in :func:`gibbs_probit_2pl`.
     PrecisionError
         64-bit floating point is not enabled in JAX.
 
@@ -828,6 +1021,8 @@ def gibbs_probit_graded(
         store_theta=store_theta,
         group=group,
         reference_group=reference_group,
+        factors=factors,
+        correlated=correlated,
     )
 
 
@@ -1104,6 +1299,8 @@ def _run(
     store_theta: bool,
     group: ArrayLike | pd.Series | None = None,
     reference_group: Hashable | None = None,
+    factors: Mapping[str, Iterable[str] | Callable[[str], bool]] | None = None,
+    correlated: bool = True,
 ) -> GibbsResult:
     check_x64()
     for name, value in (("n_chains", n_chains), ("n_draws", n_draws), ("thin", thin)):
@@ -1115,6 +1312,27 @@ def _run(
     values, names = _prepare_responses(responses, ordinal=graded)
     n_persons, n_items = values.shape
     categories = _prepare_categories(values, n_categories) if graded else None
+    slope_mask: NDArray[np.bool_] | None = None
+    factor_names: tuple[str, ...] | None = None
+    if factors is None:
+        if not correlated:
+            raise SpecificationError("correlated=False needs factors")
+    else:
+        if item_step == "asis":
+            raise SpecificationError("item_step='asis' is not available with factors")
+        if guessing:
+            # DESIGN.md §43.16: the 3PL with several factors is not offered.
+            raise SpecificationError("guessing (the 3PL) is not available with factors")
+        slope_mask, factor_names = _prepare_factors(factors, names, correlated)
+    correlated_factors = factor_names is not None and correlated and len(factor_names) > 1
+    if correlated_factors and group is not None:
+        raise SpecificationError(
+            "several groups need orthogonal factors for now; pass correlated=False"
+        )
+    # The scale moves need more persons (reference persons with groups) than free slopes on
+    # each factor (DESIGN.md §43.5, §43.13, §43.16).
+    n_slopes = n_items if slope_mask is None else int(slope_mask.sum(axis=0).max())
+    slopes_text = "items" if slope_mask is None else "free slopes on a factor"
     codes: NDArray[np.int32] | None = None
     group_names: tuple[Hashable, ...] | None = None
     if group is None:
@@ -1126,11 +1344,12 @@ def _run(
         codes, group_names = _prepare_groups(group, n_persons, reference_group)
     if codes is not None and group_names is not None:
         n_reference = int(np.sum(codes == 0))
-        if scale_move and n_reference + 2 * (len(group_names) - 1) <= n_items:
+        if scale_move and n_reference + 2 * (len(group_names) - 1) <= n_slopes:
             raise SpecificationError(
                 "the scale move needs more reference-group persons plus twice the focal groups "
-                f"than items; got {n_reference} reference persons, {len(group_names) - 1} focal "
-                f"groups and {n_items} items (pass scale_move=False)"
+                f"than {slopes_text}; got {n_reference} reference persons, "
+                f"{len(group_names) - 1} focal groups and {n_slopes} {slopes_text} "
+                "(pass scale_move=False)"
             )
     elif common_slope:
         if scale_move and n_persons < 2:
@@ -1138,10 +1357,10 @@ def _run(
                 f"the scale move needs at least two persons; got {n_persons} "
                 "(pass scale_move=False)"
             )
-    elif scale_move and n_persons <= n_items:
+    elif scale_move and n_persons <= n_slopes:
         raise SpecificationError(
-            f"the scale move needs more persons than items; got {n_persons} persons and "
-            f"{n_items} items (pass scale_move=False)"
+            f"the scale move needs more persons than {slopes_text}; got {n_persons} persons and "
+            f"{n_slopes} {slopes_text} (pass scale_move=False)"
         )
     mask = ~np.isnan(values)
     data = _gibbs.Data(
@@ -1152,12 +1371,20 @@ def _run(
         width = max(categories) - 1
         threshold_mask = np.arange(width)[None, :] < (np.asarray(categories) - 1)[:, None]
         data = data._replace(threshold_mask=jnp.asarray(threshold_mask.astype(np.float64)))
+    if slope_mask is not None:
+        data = data._replace(slope_mask=jnp.asarray(slope_mask.astype(np.float64)))
     prior = _gibbs.Prior(
         slope_mean=jnp.asarray(priors.slope_mean, dtype=jnp.float64),
         slope_sd=jnp.asarray(priors.slope_sd, dtype=jnp.float64),
         intercept_mean=jnp.asarray(priors.intercept_mean, dtype=jnp.float64),
         intercept_sd=jnp.asarray(priors.intercept_sd, dtype=jnp.float64),
     )
+    if correlated_factors:
+        prior = prior._replace(
+            correlation_concentration=jnp.asarray(
+                priors.correlation_concentration, dtype=jnp.float64
+            )
+        )
     n_groups = 1
     if codes is not None and group_names is not None:
         n_groups = len(group_names)
@@ -1180,7 +1407,16 @@ def _run(
         guessing_mean = priors.guessing_alpha / (priors.guessing_alpha + priors.guessing_beta)
     key_init, key_run = jax.random.split(key)
     inits = _initial_states(
-        key_init, values, n_chains, logistic, common_slope, n_groups, categories, guessing_mean
+        key_init,
+        values,
+        n_chains,
+        logistic,
+        common_slope,
+        n_groups,
+        categories,
+        guessing_mean,
+        slope_mask=slope_mask,
+        correlated=correlated_factors,
     )
     out = _gibbs.run_chains(
         jax.random.split(key_run, n_chains),
@@ -1199,6 +1435,7 @@ def _run(
             common_slope=common_slope,
             graded=graded,
             joint_guessing=joint_guessing,
+            factors=slope_mask is not None,
         ),
         store_theta=store_theta,
     )
@@ -1235,6 +1472,10 @@ def _run(
         group_sd_acceptance=None if group_names is None else np.asarray(out.acceptance[:, 2]),
         n_categories=categories,
         g=None if out.g is None else np.asarray(out.g),
+        factor_names=factor_names,
+        slope_mask=slope_mask,
+        factor_correlation=None if out.correlation is None else np.asarray(out.correlation),
+        correlation_acceptance=np.asarray(out.acceptance[:, 3]) if correlated_factors else None,
         settings={
             "model": (
                 "graded" if graded else "rasch" if common_slope else "3pl" if guessing else "2pl"
@@ -1248,5 +1489,7 @@ def _run(
             "scale_move": scale_move,
             "n_groups": n_groups,
             **({"guessing_step": "joint" if joint_guessing else "conditional"} if guessing else {}),
+            "n_factors": 1 if factor_names is None else len(factor_names),
+            "correlated": correlated_factors,
         },
     )

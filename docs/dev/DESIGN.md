@@ -6984,7 +6984,7 @@ existing quadrature grid.
        matrices, so it has to become a move on the covariance with a Jacobian for the
        correlation constraint, or a parameter expansion with a free covariance; this is the open
        design question of the stage and is decided there. The step for $\boldsymbol\Sigma$ is the
-       multivariate form of the step for $(\mu_g,\sigma_g)$ of piece 1.
+       multivariate form of the step for $(\mu_g,\sigma_g)$ of piece 1. Decided and implemented in item 16.
 
     **Why several groups first.** (a) It reuses the most: both links, all three item steps and both
     group moves run unchanged or with an added term, so the joint-distribution tests of stages A
@@ -7267,6 +7267,180 @@ existing quadrature grid.
       NUTS in NumPyro with the same model and priors (logistic 3PL): `validation/numpyro/
       v95k_3pl_reference.py` → `tests/reference/gibbs/v95k_3pl_numpyro.json` (item summaries and
       every fifth person), compared as in V95g.
+16. **Stage C: several factors (decision and implementation, 2026-12-04).** It follows the 3PL of
+    item 15 (piece 3 of item 12). `gibbs_probit_2pl`, `gibbs_logistic_2pl` and
+    `gibbs_probit_graded` take `factors=` (a mapping from factor names, in order, to the items that
+    load on each, as `Model.with_factors`) and `correlated=` (default `True`, as
+    `with_factors(correlated=)`).
+    - **Model.** $K\ge1$ factors, $\boldsymbol\theta_i\sim N(\mathbf 0,\boldsymbol\Phi)$ with
+      $\boldsymbol\Phi$ a correlation matrix (unit variances), and the linear predictor
+      $\eta_{ij}=\mathbf a_j^\top\boldsymbol\theta_i+d_j$ (graded: $\mathbf a_j^\top
+      \boldsymbol\theta_i+d_{jk}$), $P(y_{ij}=1)=F(\eta_{ij})$ with $F=\Phi$ or the logistic
+      function. A fixed $J\times K$ mask $\mathbf Q$ says which slopes are free ($q_{jk}=1$:
+      item $j$ loads on factor $k$); the others are 0. For $K=1$ with every item on the factor this
+      is the one-factor model of items 3–14.
+    - **Identification (decision).** The confirmatory identification of the BA-EM path (§15.29,
+      §15.31): the location and scale of each factor are fixed by the prior (mean 0, variance 1);
+      the rotation by the zeros of $\mathbf Q$, with the necessary conditions of `_compile`
+      checked in the Python shell (every factor has an item and every item a factor; with
+      `correlated=True` each factor has at least $K-1$ fixed zero slopes; no two factors have the
+      same set of items), raising `IdentificationError`; and the reflection of each factor by
+      truncating **every free slope** to be positive, as the one-factor prior of item 3 does.
+      `correlated=False` fixes $\boldsymbol\Phi=\mathbf I$ (orthogonal factors, the
+      `correlated=False` of `with_factors`, with no rotational condition beyond distinct item
+      sets). Truncating every free slope rules out negative cross-loadings; that is a restriction
+      of the model, accepted because it removes every reflection without post-processing and is
+      what $K=1$ needs anyway. **Not offered first: exploratory models** (§41.2: $D(D-1)/2$
+      echelon zeros, $\boldsymbol\Phi=\mathbf I$). There the positivity of all slopes would be a
+      real restriction (a rotated solution has negative loadings), so slopes of either sign with
+      only the anchors' diagonal positive, and an alignment of the draws by rotation and sign
+      afterwards, would be needed; that is a separate piece of work.
+    - **Priors.** Each free slope $a_{jk}\sim N(\mu_a,\sigma_a^2)$ truncated to $a_{jk}>0$, $d_j$
+      (or each threshold) as in items 3 and 14, all independent; $\boldsymbol\Phi\sim\mathrm{LKJ}
+      (\eta)$ (Lewandowski, Kurowicka & Joe, 2009), $p(\boldsymbol\Phi)\propto|\boldsymbol\Phi|
+      ^{\eta-1}$, default $\eta=1$ (uniform over correlation matrices; each correlation then has
+      $(\rho+1)/2\sim\mathrm{Beta}(\eta-1+K/2,\eta-1+K/2)$, so $\operatorname{Var}\rho=1/(2\eta+K-1)$).
+      `GibbsPriors.correlation_concentration` is $\eta$.
+    - **Persons.** With weights $w_{ij}$ and pseudo-responses $(wu)_{ij}$ of item 10,
+      $\boldsymbol\theta_i\mid\cdot\sim N(\mathbf P_i^{-1}\mathbf r_i,\mathbf P_i^{-1})$,
+      $\mathbf P_i=\boldsymbol\Phi^{-1}+\sum_jm_{ij}w_{ij}\mathbf a_j\mathbf a_j^\top$,
+      $\mathbf r_i=\sum_jm_{ij}\mathbf a_j((wu)_{ij}-w_{ij}d_j)$ (graded: $(wu)_{ij}=Z_{ij}$, no
+      intercept); drawn as $\mathbf P_i^{-1}\mathbf r_i+\mathbf L_i^{-\top}\boldsymbol\epsilon$,
+      $\mathbf P_i=\mathbf L_i\mathbf L_i^\top$, one $K\times K$ Cholesky factor per person.
+    - **Items, augmented** (`item_step="augmented"`). Given the augmentation, $(\mathbf a_j,d_j)$
+      is the weighted Bayesian regression of item 4.3 on $\mathbf x_i=(\boldsymbol\theta_i,1)$,
+      $K+1$ coefficients, truncated to the positive orthant in the free slopes. With one free slope
+      item 4.3 draws it exactly (marginal truncated normal, then $d_j$); with several, the
+      truncated multivariate normal has no direct draw, so the free slopes are drawn one at a time,
+      each $a_{jk}\mid\mathbf a_{j,-k}$ with $d_j$ integrated out (a univariate truncated normal
+      from the Schur complement $\mathbf P_{aa}-\mathbf p_{ad}\mathbf p_{ad}^\top/P_{dd}$), and then
+      $d_j\mid\mathbf a_j$. The slope updates are a Gibbs scan of $p(\mathbf a_j\mid\cdot)$ with
+      $d_j$ marginalized and the last draw is from $p(d_j\mid\mathbf a_j,\cdot)$, so the block
+      leaves $p(\mathbf a_j,d_j\mid\cdot)$ invariant; for $K=1$ it is item 4.3. Fixed slopes stay
+      0 (static loop over $k$, masked). Graded: $\mathbf a_j\mid Z,\boldsymbol\theta$ the same way
+      without intercept, the thresholds as in item 14.
+    - **Items, collapsed** (default). The independence Metropolis step of item 5 (binary) or item 14
+      (graded) on $\mathbf b_j=(\mathbf a_j,d_j)$ or $(\mathbf a_j,d_{j1},\dots)$, with $\eta_{ij}=
+      \mathbf a_j^\top\boldsymbol\theta_i+\dots$; the log posterior is still concave. Fixed slopes
+      are padded coordinates as the padded thresholds of item 14: gradient 0 and Hessian
+      $-\mathbf I$ in their rows (binary), or a standard normal stand-in term (graded), noise
+      masked, so they stay 0 and cancel in the ratio. Newton starts at $\mu_a$ for every free
+      slope and at the data-only start of items 5 and 14 for the intercepts.
+    - **Correlation step (decision).** $p(\boldsymbol\Phi\mid\boldsymbol\theta)\propto
+      |\boldsymbol\Phi|^{\eta-1-N/2}\exp(-\tfrac12\operatorname{tr}\boldsymbol\Phi^{-1}\mathbf S)$,
+      $\mathbf S=\sum_i\boldsymbol\theta_i\boldsymbol\theta_i^\top$, after the items. It is drawn
+      by an **independence Metropolis step with a Laplace proposal in unconstrained coordinates**:
+      the $K(K-1)/2$ canonical partial correlations $z_{kl}\in(-1,1)$ of the C-vine (Joe, 2006;
+      Lewandowski et al., 2009), $z_{kl}=\tanh y_{kl}$, map to the Cholesky factor of
+      $\boldsymbol\Phi$ ($L_{l1}=z_{1l}$, $L_{lk}=z_{kl}(1-\sum_{m<k}L_{lm}^2)^{1/2}$,
+      $L_{ll}=(1-\sum_{m<l}L_{lm}^2)^{1/2}$). In these coordinates
+      $|\boldsymbol\Phi|=\prod_{k<l}(1-z_{kl}^2)$ and the Jacobian of $\mathbf z\mapsto
+      \boldsymbol\Phi$ is $\prod_{k<l}(1-z_{kl}^2)^{(K-k-1)/2}$ (Joe, 2006), so with
+      $dz=(1-z^2)dy$
+      $$\log p(\mathbf y\mid\boldsymbol\theta)=\sum_{k<l}\big(\eta-\tfrac N2+\tfrac{K-k-1}2\big)
+      \log(1-z_{kl}^2)-\tfrac12\operatorname{tr}(\boldsymbol\Phi^{-1}\mathbf S)+\text{const}.$$
+      The proposal $N(\hat{\mathbf y},(-\nabla^2\log p)^{-1})$ comes from 8 Newton steps (length
+      capped at 1) started at the transformed sample correlation of $\boldsymbol\theta$, a function
+      of the conditioning variables only; the negative Hessian's eigenvalues are floored at
+      $10^{-8}$ so the proposal always exists. Derivatives by JAX automatic differentiation.
+      **Why this and not parameter expansion.** (a) The LKJ prior is proper, has one parameter,
+      and is what NumPyro's NUTS uses (`LKJCholesky`), so V95l matches the prior exactly.
+      (b) Parameter-expanded draws of a correlation matrix (Imai & van Dyk, 2005; Liu & Daniels,
+      2006) are exact only for the prior induced by an inverse-Wishart on the expanded covariance
+      (Barnard, McCulloch & Meng, 2000), need a Metropolis correction for any other prior, and
+      rescale $\boldsymbol\theta$ and the slopes together, so the truncated slope prior enters
+      the ratio as well. (c) It is the device of the collapsed item step, with no tuning: given
+      $\boldsymbol\theta$, $\operatorname{atanh}\rho$ has posterior SD about $1/\sqrt N$ whatever
+      $\rho$ (Fisher), so the Laplace proposal is accurate and the acceptance is reported
+      (`correlation_acceptance`). A random-walk step would need a scale.
+    - **Location move**, per factor at once: $T_{\boldsymbol\mu}:\boldsymbol\theta_i\mapsto
+      \boldsymbol\theta_i-\boldsymbol\mu$, $d_j\mapsto d_j+\mathbf a_j^\top\boldsymbol\mu$ (every
+      threshold for graded items), $\boldsymbol\mu_g\mapsto\boldsymbol\mu_g-\boldsymbol\mu$ with
+      groups. $J=1$, and $\pi(\boldsymbol\mu)$ is normal with precision
+      $n_1\boldsymbol\Phi^{-1}+\sum_jn_j\mathbf a_j\mathbf a_j^\top/\sigma_d^2+(G-1)\mathbf I/s_\mu^2$
+      and linear term $\boldsymbol\Phi^{-1}\sum_{i\in1}\boldsymbol\theta_i-\sum_j\mathbf a_j
+      \sum_k(d_{jk}-\mu_d)/\sigma_d^2+\sum_{g\ge2}(\boldsymbol\mu_g-m_\mu)/s_\mu^2$ ($n_j$ thresholds
+      of item $j$; $n_1=N$ without groups): an exact draw. $K=1$ is items 5, 13 and 14.
+    - **Scale moves (decision on the open question of item 12).** One per factor, in turn:
+      $T_{s}^{(k)}:\theta_{ik}\mapsto\theta_{ik}/s$, $a_{jk}\mapsto a_{jk}s$, **with
+      $\boldsymbol\Phi$ held fixed**. The likelihood is unchanged, the zeros of $\mathbf Q$ stay
+      zeros, and $\boldsymbol\Phi$ is not transformed, so no Jacobian for the correlation
+      constraint arises: the move acts on $(\boldsymbol\theta_{\cdot k},\mathbf a_{\cdot k})$ only
+      and the persons' prior $N(\mathbf 0,\boldsymbol\Phi)$ is simply evaluated at the moved
+      point. With $J_k$ free slopes on factor $k$, $|J|=s^{J_k-N}$, and in $v=-\log s$ (Haar
+      measure $dv$), with $\mathbf P=\boldsymbol\Phi^{-1}$,
+      $$\log\pi(v)=(N-J_k)v-\tfrac12A_ke^{2v}-B_ke^{v}+\sum_j\log\pi_a(a_{jk}e^{-v}),\quad
+      A_k=P_{kk}\sum_i\theta_{ik}^2,\ B_k=\sum_i\theta_{ik}\sum_{l\ne k}P_{kl}\theta_{il}.$$
+      For orthogonal factors (and $K=1$) $B_k=0$, and the move is that of item 5 for each factor:
+      $e^{2v}=s^{-2}\sim\mathrm{Gamma}((N-J_k)/2,A_k/2)$ proposed, slope-prior ratio (with groups,
+      item 13 per factor, the focal groups' $\mu_{gk}$, $\sigma_{gk}$ moving with factor $k$). For
+      correlated factors $B_k$ is of order $\rho N$, which that proposal ignores (acceptance near 0),
+      so the proposal is the Laplace approximation in $v$ of the first three terms: the mode is
+      $e^{\hat v}=(-B_k+\sqrt{B_k^2+4A_k(N-J_k)})/(2A_k)$, the curvature
+      $-e^{\hat v}\sqrt{B_k^2+4A_k(N-J_k)}$ (negative); the independence Metropolis step starts
+      from $v=0$ (the identity) as in item 5. The moves need $N>J_k$ for every factor (with groups,
+      reference persons plus $2(G-1)$).
+    - **Several groups.** Carried over for orthogonal factors ($\boldsymbol\Phi=\mathbf I$, and so
+      $K=1$): $\boldsymbol\theta_i\sim N(\boldsymbol\mu_g,\operatorname{diag}\boldsymbol\sigma_g^2)$,
+      the reference group at $N(\mathbf 0,\mathbf I)$; the factors are independent given the
+      population parameters, so the population step of item 13 runs per factor, as BA-EM's
+      multiple-group models with `correlated=False` (§15.43). **Not offered with correlated
+      factors:** each focal group would need its own covariance (correlations and SDs, as BA-EM
+      frees them), whose SDs no longer have the Gamma conditional of item 13 and whose
+      correlations need a step like the one above per group; refused (`SpecificationError`) for
+      now.
+    - **Carries over:** both links (Pólya–Gamma for the logit: the person precision and the item
+      regression take the weights $\omega_{ij}$, and the collapsed step the logistic
+      log-likelihood; nothing else changes, so it costs no new code), both item steps, the graded
+      model (probit), the location move and the scale moves. **Not offered:** ASIS (its gain is for
+      small $N$ only, item 5, and its feasible set becomes a $(K+1)$-dimensional polytope), the
+      Rasch (common-slope) form (a multidimensional Rasch model has free factor variances with
+      fixed slopes, another parameterization), exploratory models and correlated factors with
+      several groups (above), and **factors with guessing** (the 3PL of item 15). Given the
+      guessing indicators $W$ the multidimensional 2PL step would apply to the responses with
+      $W_{ij}=0$ unchanged, but the step that mixes the 3PL well, the joint step on
+      $(a_j,d_j,\operatorname{logit}g_j)$ with $W$ integrated out, would become a
+      $(|\mathbf q_j|+2)$-dimensional step with masked slopes. The location and scale moves would
+      carry over (they leave every $\eta_{ij}$ unchanged), but that step's masked gradient and
+      Hessian and the weaker identification of $g_j$ against several slopes would need their own
+      joint-distribution tests and a reference, so the combination is not cheap. `_run` raises `SpecificationError` when
+      guessing is combined with `factors=` (the public 3PL functions take no `factors=`), and
+      `sweep` raises it for `Moves(factors=True)` with a `State.g`.
+    - **Kernel.** `Moves(factors=True)` selects `_sweep_factors` inside `_gibbs.sweep`; `State.theta`
+      is $(N,K)$, `State.a` is $(J,K)$, `State.correlation` is the $K\times K$ matrix
+      (`None` for orthogonal factors), `Data.slope_mask` holds $\mathbf Q$, and
+      `Prior.correlation_concentration` holds $\eta$. The random streams follow those of the
+      one-factor sweep (the extra coordinates and the correlation step use `fold_in`), so **with
+      $K=1$ the factor sweep gives the draws of the one-factor sweep** to rounding ($10^{-9}$
+      relative over 2 chains × 60 sweeps), for every move set, with groups and with graded items.
+      Two test-only flags break it: `correlation_jacobian=False` drops the Jacobian terms
+      $\sum(\tfrac{K-k-1}2+1)\log(1-z^2)$ from the correlation step, and `scale_cross_term=False`
+      makes the scale move ignore $B_k$ (it treats $\boldsymbol\Phi$ as $\mathbf I$).
+    - **Result.** With `factors=`, `GibbsResult.a` has shape (chains, draws, items, $K$) (0 for
+      fixed slopes), `theta_mean`/`theta_sd` have shape (persons, $K$) and `theta` (chains, draws,
+      persons, $K$); `factor_names` and `slope_mask` record the pattern, `factor_correlation` holds
+      the draws of $\boldsymbol\Phi$ (chains, draws, $K$, $K$; `None` when orthogonal) and
+      `correlation_acceptance` the step's acceptance. `summary()` has rows `("a1", item)`,
+      `("a2", item)`, ... for the free slopes (mirt's names) and `("cor", "F1~F2")` per pair; with
+      groups (orthogonal factors) `group_mean`/`group_sd` gain a factor axis and the rows are
+      `("group_mean", "g:F1")` per focal group and factor.
+    - **Validation.** The joint-distribution test (item 9) with $K=2$ (two items per factor and a
+      cross-loading item), $\boldsymbol\Phi$ drawn from the LKJ prior by the C-vine method
+      ($(z_{kl}+1)/2\sim\mathrm{Beta}(\eta+(K-1-k)/2,\cdot)$; Lewandowski et al., 2009): the plain
+      sweep, each move, the collapsed step, all together, the logistic link, graded items, and
+      orthogonal factors with three groups; the correlation step alone with $K=3$. Means and
+      variances of slopes, an intercept, a $\theta$ coordinate and the correlations within 4 MCSE.
+      Both broken flags must fail it (> 8 MCSE). Recovery of loadings and correlations; $K=1$
+      against the one-factor kernel draw for draw and against the public functions without
+      `factors=`; the closed-form Jacobian against automatic differentiation; missing responses,
+      determinism and specification errors.
+    - **External reference (V95l).** No R package samples this model with these priors
+      (MCMCpack's `MCMCirtKd` has independent normal factors with no correlation, and
+      `MCMCordfactanal` the same; Edwards', 2010, sampler is not packaged). NUTS in NumPyro with
+      the same model and priors (`LKJCholesky(K, η)`, $\boldsymbol\theta_i=\mathbf L\mathbf z_i$,
+      free slopes `TruncatedNormal`): `validation/numpyro/v95l_factors_reference.py` →
+      `tests/reference/gibbs/v95l_factors_numpyro.json` (item summaries, the correlation and a
+      subset of persons), compared as in V95g.
 
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
@@ -7314,6 +7488,10 @@ existing quadrature grid.
 - Cowles, M. K. (1996). Accelerating Monte Carlo Markov chain convergence for cumulative-link generalized linear models. *Statistics and Computing*, 6(2), 101–111.
 - Edwards, M. C. (2010). A Markov chain Monte Carlo approach to confirmatory item factor analysis. *Psychometrika*, 75(3), 474–497.
 - Fox, J.-P., & Glas, C. A. W. (2001). Bayesian estimation of a multilevel IRT model using Gibbs sampling. *Psychometrika*, 66(2), 271–288.
+- Barnard, J., McCulloch, R., & Meng, X.-L. (2000). Modeling covariance matrices in terms of standard deviations and correlations, with application to shrinkage. *Statistica Sinica*, 10(4), 1281–1311.
+- Imai, K., & van Dyk, D. A. (2005). A Bayesian analysis of the multinomial probit model using marginal data augmentation. *Journal of Econometrics*, 124(2), 311–334.
+- Joe, H. (2006). Generating random correlation matrices based on partial correlations. *Journal of Multivariate Analysis*, 97(10), 2177–2189.
+- Liu, X., & Daniels, M. J. (2006). A new algorithm for simulating a correlation matrix based on parameter expansion and reparameterization. *Journal of Computational and Graphical Statistics*, 15(4), 897–914.
 - Lewandowski, D., Kurowicka, D., & Joe, H. (2009). Generating random correlation matrices based on vines and extended onion method. *Journal of Multivariate Analysis*, 100(9), 1989–2001.
 - Sahu, S. K. (2002). Bayesian estimation and model choice in item response models. *Journal of Statistical Computation and Simulation*, 72(3), 217–232.
 - Gelman, A. (2006). Prior distributions for variance parameters in hierarchical models. *Bayesian Analysis*, 1(3), 515–534.
