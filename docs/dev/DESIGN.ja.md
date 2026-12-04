@@ -5230,7 +5230,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
        （ベクトル $\boldsymbol\mu$）。尺度の移動は**そのままでは引き継げない**: 1 つの因子の尺度を変えると
        $\boldsymbol\Sigma$ が相関行列の集合から外れるので、相関の制約に対するヤコビアンを持つ共分散の上の移動にするか、
        自由な共分散によるパラメタ拡大にする必要がある。これがこの段階の未決の設計問題で、そこで決める。
-       $\boldsymbol\Sigma$ の更新は部分 1 の $(\mu_g,\sigma_g)$ の更新の多変量版にあたる。項目 16 で決定して実装した（項目 15 は 3PL に残す）。
+       $\boldsymbol\Sigma$ の更新は部分 1 の $(\mu_g,\sigma_g)$ の更新の多変量版にあたる。項目 16 で決定して実装した。
 
     **多群を最初にする理由。** (a) 最も多くを再利用する。両方のリンク、3 つの項目の更新、両方の群移動が、そのまま
     あるいは項を 1 つ足すだけで動くので、段階 A と B の同時分布の検定が共通のコードを引き続き覆う。(b) BA-EM の経路の
@@ -5453,7 +5453,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       `mcmc.3pno.testlet` は独自の事前分布とテストレットの構造でプロビットの 3PL を抽出する）。同じモデルと事前分布
       （ロジスティックの 3PL）の NumPyro の NUTS: `validation/numpyro/v95k_3pl_reference.py` →
       `tests/reference/gibbs/v95k_3pl_numpyro.json`（項目の要約と 5 人ごとの受検者）。V95g と同じく比べる。
-16. **段階 C: 多因子（決定と実装、2026-12-04）。** 項目 15 は並行して開発している 3PL（項目 12 の部分 3）に残す。
+16. **段階 C: 多因子（決定と実装、2026-12-04）。** 項目 15 の 3PL（項目 12 の部分 3）に続く。
     `gibbs_probit_2pl`、`gibbs_logistic_2pl`、`gibbs_probit_graded` は `factors=`（因子名から、その因子に負荷する
     項目への対応。順序つき。`Model.with_factors` と同じ）と `correlated=`（既定 `True`。`with_factors(correlated=)`
     と同じ）を受け取る。
@@ -5554,8 +5554,14 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       周辺化した更新はロジスティックの対数尤度を使う。他は変わらないので新しいコードはいらない）、両方の項目の
       更新、段階反応モデル（プロビット）、位置の移動と尺度の移動。**扱わないもの:** ASIS（効果は小さい $N$ だけ
       （項目 5）で、実行可能集合が $(K+1)$ 次元の多面体になる）、Rasch（共通傾き）の形（多次元 Rasch は傾きを固定して
-      因子の分散を自由にする別のパラメータ化）、探索的モデルと相関のある因子の多群（上記）、3PL（部分 3、並行して
-      開発）。
+      因子の分散を自由にする別のパラメータ化）、探索的モデルと相関のある因子の多群（上記）、**当て推量と多因子の組み合わせ**（項目 15 の 3PL）。
+      当て推量の指示変数 $W$ を与えれば、多次元 2PL の更新は $W_{ij}=0$ の応答にそのまま使える。しかし 3PL の混合を
+      よくする更新、すなわち $W$ を周辺化した $(a_j,d_j,\operatorname{logit}g_j)$ の同時の更新は、傾きをマスクした
+      $(|\mathbf q_j|+2)$ 次元の更新になる。位置と尺度の移動は（すべての $\eta_{ij}$ を変えないので）そのまま使えるが、
+      その更新のマスクした勾配とヘッセ行列と、複数の傾きに対して弱くなる $g_j$ の識別には、同時分布の検定と参照値が
+      要るので、安くはない。`_run` は
+      当て推量と `factors=` の組み合わせで `SpecificationError` を投げ（公開の 3PL 関数は `factors=` を取らない）、
+      `sweep` は `State.g` のある `Moves(factors=True)` で投げる。
     - **カーネル。** `Moves(factors=True)` が `_gibbs.sweep` の中で `_sweep_factors` を選ぶ。`State.theta` は
       $(N,K)$、`State.a` は $(J,K)$、`State.correlation` は $K\times K$ の行列（直交因子では `None`）、
       `Data.slope_mask` が $\mathbf Q$、`Prior.correlation_concentration` が $\eta$。乱数の流れは 1 因子の掃引に従う

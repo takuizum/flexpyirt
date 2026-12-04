@@ -6953,7 +6953,7 @@ existing quadrature grid.
        matrices, so it has to become a move on the covariance with a Jacobian for the
        correlation constraint, or a parameter expansion with a free covariance; this is the open
        design question of the stage and is decided there. The step for $\boldsymbol\Sigma$ is the
-       multivariate form of the step for $(\mu_g,\sigma_g)$ of piece 1. Decided and implemented in item 16 (item 15 is left to the 3PL).
+       multivariate form of the step for $(\mu_g,\sigma_g)$ of piece 1. Decided and implemented in item 16.
 
     **Why several groups first.** (a) It reuses the most: both links, all three item steps and both
     group moves run unchanged or with an added term, so the joint-distribution tests of stages A
@@ -7236,8 +7236,8 @@ existing quadrature grid.
       NUTS in NumPyro with the same model and priors (logistic 3PL): `validation/numpyro/
       v95k_3pl_reference.py` → `tests/reference/gibbs/v95k_3pl_numpyro.json` (item summaries and
       every fifth person), compared as in V95g.
-16. **Stage C: several factors (decision and implementation, 2026-12-04).** Item 15 is left to the
-    3PL (piece 3 of item 12), developed in parallel. `gibbs_probit_2pl`, `gibbs_logistic_2pl` and
+16. **Stage C: several factors (decision and implementation, 2026-12-04).** It follows the 3PL of
+    item 15 (piece 3 of item 12). `gibbs_probit_2pl`, `gibbs_logistic_2pl` and
     `gibbs_probit_graded` take `factors=` (a mapping from factor names, in order, to the items that
     load on each, as `Model.with_factors`) and `correlated=` (default `True`, as
     `with_factors(correlated=)`).
@@ -7365,7 +7365,16 @@ existing quadrature grid.
       small $N$ only, item 5, and its feasible set becomes a $(K+1)$-dimensional polytope), the
       Rasch (common-slope) form (a multidimensional Rasch model has free factor variances with
       fixed slopes, another parameterization), exploratory models and correlated factors with
-      several groups (above), and the 3PL (piece 3, in parallel).
+      several groups (above), and **factors with guessing** (the 3PL of item 15). Given the
+      guessing indicators $W$ the multidimensional 2PL step would apply to the responses with
+      $W_{ij}=0$ unchanged, but the step that mixes the 3PL well, the joint step on
+      $(a_j,d_j,\operatorname{logit}g_j)$ with $W$ integrated out, would become a
+      $(|\mathbf q_j|+2)$-dimensional step with masked slopes. The location and scale moves would
+      carry over (they leave every $\eta_{ij}$ unchanged), but that step's masked gradient and
+      Hessian and the weaker identification of $g_j$ against several slopes would need their own
+      joint-distribution tests and a reference, so the combination is not cheap. `_run` raises `SpecificationError` when
+      guessing is combined with `factors=` (the public 3PL functions take no `factors=`), and
+      `sweep` raises it for `Moves(factors=True)` with a `State.g`.
     - **Kernel.** `Moves(factors=True)` selects `_sweep_factors` inside `_gibbs.sweep`; `State.theta`
       is $(N,K)$, `State.a` is $(J,K)$, `State.correlation` is the $K\times K$ matrix
       (`None` for orthogonal factors), `Data.slope_mask` holds $\mathbf Q$, and
