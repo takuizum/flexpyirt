@@ -21,7 +21,8 @@ intercepts in the cut points: :math:`Z_{ij}\sim N(a_j\theta_i,1)` and :math:`y_{
 pure function of arrays; names, validation and results live in
 :mod:`flexpyirt.experimental.gibbs`. The 3PL (DESIGN.md §43.15; ``State.g`` set) adds latent
 guessing indicators :math:`W_{ij}` (Béguin & Glas, 2001; Sahu, 2002): the 2PL sweep runs on
-:math:`W` in place of :math:`y`, and :math:`g_j\mid W,y` is Beta.
+:math:`W` in place of :math:`y`, and :math:`g_j\mid W,y` is Beta. With several factors
+(DESIGN.md §43.16) the same indicators run the several-factor sweep (DESIGN.md §43.18).
 """
 
 from __future__ import annotations
@@ -142,10 +143,13 @@ class Moves(NamedTuple):
     the joint step of :func:`_joint_guessing_items` (:math:`W` integrated out);
     ``guessing_jacobian=False`` (test only) drops the logit Jacobian from that step's target.
     ``factors`` selects the several-factor sweep of :func:`_sweep_factors` (DESIGN.md §43.16; not
-    with ``interweave``, ``common_slope`` or guessing); ``correlation_jacobian`` and
+    with ``interweave`` or ``common_slope``; with guessing, §43.18); ``correlation_jacobian`` and
     ``scale_cross_term`` are ``True`` for the correct correlation step and scale moves, and tests
     clear them (dropping the Jacobian of the partial-correlation transform, and treating the
-    correlation matrix as the identity in the scale moves).
+    correlation matrix as the identity in the scale moves). ``guessing_all_factors`` and
+    ``joint_guessing_all_slopes`` are ``True`` for the correct 3PL with several factors; tests clear
+    them (drawing :math:`W` from the first factor's predictor only, and checking only the first
+    slope's sign in the joint step) to check that the joint-distribution test notices (§43.18).
     """
 
     location: bool = True
@@ -166,6 +170,8 @@ class Moves(NamedTuple):
     factors: bool = False
     correlation_jacobian: bool = True
     scale_cross_term: bool = True
+    guessing_all_factors: bool = True
+    joint_guessing_all_slopes: bool = True
 
 
 def std_normal_above(key: Array, lower: Array) -> Array:
@@ -1044,16 +1050,22 @@ def _scale_move(
     return new, accept.astype(state.theta.dtype)
 
 
-def _draw_indicators(key: Array, state: State, data: Data, moves: Moves) -> Array:
+def _draw_indicators(
+    key: Array, state: State, data: Data, moves: Moves, eta: Array | None = None
+) -> Array:
     r"""Draw the 3PL's latent indicators :math:`W_{ij}` (DESIGN.md §43.15).
 
     :math:`W_{ij}=0` when :math:`y_{ij}=0`, and for a correct response
     :math:`P(W_{ij}=1\mid\cdot)=F(\eta_{ij})/(g_j+(1-g_j)F(\eta_{ij}))` (Béguin & Glas, 2001;
     Sahu, 2002): 1 if the person knows the answer, 0 if the correct response is a guess.
-    ``moves.guessing_complement=False`` (test only) uses :math:`F/(g_j+F)`.
+    ``moves.guessing_complement=False`` (test only) uses :math:`F/(g_j+F)`. ``eta`` (several
+    factors, DESIGN.md §43.18) is the linear predictor
+    :math:`\mathbf a_j^\top\boldsymbol\theta_i+d_j`; by default the one-factor
+    :math:`a_j\theta_i+d_j`.
     """
     assert state.g is not None
-    eta = state.theta[:, None] * state.a[None, :] + state.d[None, :]
+    if eta is None:
+        eta = state.theta[:, None] * state.a[None, :] + state.d[None, :]
     known = jax.nn.sigmoid(eta) if moves.logistic else ndtr(eta)
     g = state.g[None, :]
     guess = g * (1.0 - known) if moves.guessing_complement else g
@@ -1226,8 +1238,6 @@ def sweep(key: Array, state: State, data: Data, prior: Prior, moves: Moves) -> t
         raise SpecificationError("the 3PL needs the guessing prior")
     if guessing and (moves.graded or moves.common_slope):
         raise SpecificationError("guessing is not available with graded or common_slope")
-    if guessing and moves.factors:
-        raise SpecificationError("guessing is not available with several factors")
     if moves.factors:
         return _sweep_factors(key, state, data, prior, moves)
     if moves.graded:
@@ -2063,6 +2073,157 @@ def _scale_move_factor(
     return new, accept.astype(dtype)
 
 
+def _three_pl_item_log_posterior_factors(
+    b: Array,
+    theta: Array,
+    y: Array,
+    observed: Array,
+    slope_mask: Array,
+    prior: Prior,
+    logistic: bool,
+    jacobian: bool = True,
+) -> Array:
+    r"""Log posterior of one 3PL item, several factors, in :math:`(\mathbf a,d,\lambda)` (§43.18).
+
+    :func:`_three_pl_item_log_posterior` with :math:`\eta_i=(\mathbf q\odot\mathbf a)^\top
+    \boldsymbol\theta_i+d`: the 3PL log-likelihood given :math:`\boldsymbol\theta` with :math:`W`
+    and the augmentation integrated out, the normal priors of the free slopes and :math:`d`, and
+    :math:`\alpha_g\log g+\beta_g\log(1-g)` (the Beta prior with the logit's Jacobian;
+    ``jacobian=False``, test only, drops the Jacobian). Fixed slopes (:math:`q_k=0`) do not enter,
+    so their gradient and Hessian entries are 0.
+    """
+    assert prior.guessing_alpha is not None and prior.guessing_beta is not None
+    n_factors = theta.shape[1]
+    slopes = b[:n_factors]
+    d, lam = b[n_factors], b[n_factors + 1]
+    eta = theta @ (slope_mask * slopes) + d
+    log_f = jax.nn.log_sigmoid(eta) if logistic else log_ndtr(eta)
+    log_not_f = jax.nn.log_sigmoid(-eta) if logistic else log_ndtr(-eta)
+    log_g = jax.nn.log_sigmoid(lam)
+    log_not_g = jax.nn.log_sigmoid(-lam)
+    right = jnp.logaddexp(log_g, log_not_g + log_f)
+    wrong = log_not_g + log_not_f
+    loglik = jnp.sum(jnp.where(observed, jnp.where(y > 0.5, right, wrong), 0.0))
+    lam_a = 1.0 / prior.slope_sd**2
+    lam_d = 1.0 / prior.intercept_sd**2
+    shape_shift = 0.0 if jacobian else 1.0
+    return (
+        loglik
+        - 0.5 * lam_a * jnp.sum(slope_mask * (slopes - prior.slope_mean) ** 2)
+        - 0.5 * lam_d * (d - prior.intercept_mean) ** 2
+        + (prior.guessing_alpha - shape_shift) * log_g
+        + (prior.guessing_beta - shape_shift) * log_not_g
+    )
+
+
+def _joint_guessing_items_factors(
+    key: Array,
+    state: State,
+    data: Data,
+    prior: Prior,
+    newton_steps: int,
+    logistic: bool,
+    jacobian: bool = True,
+    all_slopes: bool = True,
+) -> tuple[State, Array]:
+    r"""Joint step on :math:`(\mathbf a_j,d_j,\mathrm{logit}\,g_j)` with several factors (§43.18).
+
+    Independence Metropolis (van Dyk & Park, 2008) on
+    :math:`p(\mathbf a_j,d_j,g_j\mid\boldsymbol\theta,\mathbf y)` with :math:`W` and the
+    augmentation integrated out, as :func:`_joint_guessing_items`, in :math:`K+2` coordinates. Fixed
+    slopes are padded coordinates: the Hessian gets :math:`-1` on their diagonal and no coupling,
+    so the eigenvalue floor :math:`10^{-2}` of the negative Hessian acts on the free block only;
+    the start, the Newton steps and the proposal noise are masked, so fixed slopes stay 0 and
+    cancel in the ratio. Proposals with a free slope :math:`\le0` are rejected
+    (``all_slopes=False``, test only, checks the first slope only, as the one-factor step). With
+    one factor this is :func:`_joint_guessing_items`. Returns the new state and the mean acceptance.
+    """
+    assert state.g is not None and prior.guessing_alpha is not None
+    assert prior.guessing_beta is not None and data.slope_mask is not None
+    theta = state.theta
+    dtype = theta.dtype
+    observed = data.mask > 0.0
+    q = data.slope_mask
+    n_items, n_factors = q.shape
+    ones = jnp.ones((n_items, 2), dtype=q.dtype)
+    b_mask = jnp.concatenate([q, ones], axis=1)
+
+    def log_post(b: Array, y_j: Array, observed_j: Array, q_j: Array) -> Array:
+        return _three_pl_item_log_posterior_factors(
+            b, theta, y_j, observed_j, q_j, prior, logistic, jacobian
+        )
+
+    axes = (0, 1, 1, 0)
+    value = jax.vmap(log_post, in_axes=axes)
+    grad = jax.vmap(jax.grad(log_post), in_axes=axes)
+    hessian = jax.vmap(jax.hessian(log_post), in_axes=axes)
+
+    def floored_precision(b: Array) -> Array:
+        h = _masked_hessian(hessian(b, data.y, observed, q), b_mask)
+        h = 0.5 * (h + jnp.swapaxes(h, -1, -2))
+        eigval, eigvec = jnp.linalg.eigh(-h)
+        floored = jnp.maximum(eigval, 1e-2)
+        precision: Array = jnp.einsum("jab,jb,jcb->jac", eigvec, floored, eigvec)
+        return precision
+
+    def newton(_step: Array, b: Array) -> Array:
+        gradient = b_mask * grad(b, data.y, observed, q)
+        step: Array = jnp.linalg.solve(floored_precision(b), gradient[..., None])[..., 0]
+        norm = jnp.linalg.norm(step, axis=-1, keepdims=True)
+        moved: Array = b + b_mask * step * jnp.minimum(1.0, 1.0 / jnp.maximum(norm, 1e-300))
+        return moved
+
+    with_guess = jnp.mean(data.y * data.mask, axis=0) / jnp.maximum(
+        jnp.mean(data.mask, axis=0), 1e-12
+    )
+    start_g = prior.guessing_alpha / (prior.guessing_alpha + prior.guessing_beta)
+    p = jnp.clip((with_guess - start_g) / (1.0 - start_g), 0.02, 0.98)
+    start = jnp.concatenate(
+        [
+            (q * prior.slope_mean).astype(dtype),
+            (jnp.sqrt(2.0) * ndtri(p))[:, None],
+            jnp.broadcast_to(jnp.log(start_g / (1.0 - start_g)), (n_items, 1)).astype(dtype),
+        ],
+        axis=-1,
+    )
+    mode = jax.lax.fori_loop(0, newton_steps, newton, start)
+    precision = floored_precision(mode)
+    chol = jnp.linalg.cholesky(jnp.linalg.inv(precision))
+    key_p, key_u = jax.random.split(key)
+    noise = b_mask * jax.random.normal(key_p, mode.shape, dtype=dtype)
+    proposal = b_mask * (mode + jnp.einsum("jkl,jl->jk", chol, noise))
+
+    def log_q(b: Array) -> Array:
+        r = b - mode
+        return -0.5 * jnp.einsum("jk,jkl,jl->j", r, precision, r)
+
+    current = jnp.concatenate(
+        [state.a, state.d[:, None], (jnp.log(state.g) - jnp.log1p(-state.g))[:, None]], axis=-1
+    )
+    log_ratio = (
+        value(proposal, data.y, observed, q)
+        - value(current, data.y, observed, q)
+        - log_q(proposal)
+        + log_q(current)
+    )
+    if all_slopes:
+        positive = jnp.all(jnp.where(q > 0.0, proposal[:, :n_factors] > 0.0, True), axis=1)
+    else:
+        positive = proposal[:, 0] > 0.0
+    log_ratio = jnp.where(positive, log_ratio, -jnp.inf)
+    log_ratio = jnp.where(jnp.isnan(log_ratio), -jnp.inf, log_ratio)
+    accept = jnp.log(jax.random.uniform(key_u, (n_items,), dtype=dtype)) < log_ratio
+    new = jnp.where(accept[:, None], proposal, current)
+    return (
+        state._replace(
+            a=new[:, :n_factors],
+            d=new[:, n_factors],
+            g=jax.nn.sigmoid(new[:, n_factors + 1]),
+        ),
+        jnp.mean(accept.astype(dtype)),
+    )
+
+
 def _sweep_factors(
     key: Array, state: State, data: Data, prior: Prior, moves: Moves
 ) -> tuple[State, Array]:
@@ -2073,8 +2234,11 @@ def _sweep_factors(
     augmented), the correlation matrix (correlated factors), the population step per factor
     (orthogonal factors with groups), then the location move and one scale move per factor. The
     random streams follow :func:`sweep`, so with one factor the draws are those of the one-factor
-    sweep. Returns the new state and the acceptance ``[scale moves (mean over factors), item
-    step, group SD step, correlation step]``.
+    sweep. With guessing (``state.g`` set; DESIGN.md §43.18) the indicators :math:`W` replace
+    :math:`y` in those steps, and :math:`g\mid W` and the joint step of
+    :func:`_joint_guessing_items_factors` follow the items, as in the one-factor 3PL. Returns the
+    new state and the acceptance ``[scale moves (mean over factors), item step, group SD step,
+    correlation step]``.
     """
     if data.slope_mask is None or state.theta.ndim != 2 or state.a.ndim != 2:
         raise SpecificationError("several factors need data.slope_mask and 2-D theta and slopes")
@@ -2096,6 +2260,8 @@ def _sweep_factors(
             raise SpecificationError("the graded model is probit only")
     key_z, key_t, key_i, key_l, key_s = jax.random.split(key, 5)
     zero = jnp.zeros((), dtype=state.theta.dtype)
+    guessing = state.g is not None
+    full_data = data
     if moves.graded:
         upper_d, lower_d = _category_bounds(state.d, data, jnp.inf)
         mean = state.theta @ state.a.T
@@ -2113,6 +2279,15 @@ def _sweep_factors(
             state, item_accept = moved._replace(a=a, d=d), zero
     else:
         eta = _linear_predictor_factors(state)
+        if guessing:
+            # 3PL (§43.18): the steps of §43.16 run on the indicators W in place of y; fold_in
+            # keeps the random streams of the other models unchanged, as in sweep (§43.15).
+            assert state.g is not None
+            eta_w = eta
+            if not moves.guessing_all_factors:
+                eta_w = state.theta[:, :1] * state.a[None, :, 0] + state.d[None, :]
+            indicators = _draw_indicators(jax.random.fold_in(key_z, 1), state, data, moves, eta_w)
+            data = data._replace(y=indicators)
         if moves.logistic:
             w = polya_gamma(key_z, eta)
             wu = data.y - 0.5
@@ -2129,6 +2304,23 @@ def _sweep_factors(
         else:
             a, d = _draw_items_factors(key_i, w, wu, theta, state.a, data, prior)
             state, item_accept = moved._replace(a=a, d=d), zero
+    if guessing:
+        state = state._replace(
+            g=_draw_guessing(jax.random.fold_in(key_z, 2), data.y, full_data, prior)
+        )
+        if moves.joint_guessing:
+            # W is stale from here on; it is redrawn at the start of the next sweep.
+            state, item_accept = _joint_guessing_items_factors(
+                jax.random.fold_in(key_z, 3),
+                state,
+                full_data,
+                prior,
+                moves.newton_steps,
+                moves.logistic,
+                moves.guessing_jacobian,
+                moves.joint_guessing_all_slopes,
+            )
+        data = full_data
     correlation_accept = zero
     if state.correlation is not None:
         state, correlation_accept = _draw_correlation(

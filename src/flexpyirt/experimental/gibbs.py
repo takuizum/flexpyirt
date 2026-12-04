@@ -1,7 +1,7 @@
 r"""Bayesian 2PL, 3PL, Rasch and graded models by Gibbs sampling (experimental; DESIGN.md §43).
 
-The 2PL and graded samplers also take a confirmatory pattern of several factors (``factors=``;
-DESIGN.md §43.16).
+The 2PL, graded and 3PL samplers also take a confirmatory pattern of several factors
+(``factors=``; DESIGN.md §43.16, §43.18).
 
 .. warning::
    Experimental: the API may change without a deprecation period. Calling
@@ -1057,6 +1057,8 @@ def gibbs_probit_3pl(
     store_theta: bool = False,
     group: ArrayLike | pd.Series | None = None,
     reference_group: Hashable | None = None,
+    factors: Mapping[str, Iterable[str] | Callable[[str], bool]] | None = None,
+    correlated: bool = True,
 ) -> GibbsResult:
     r"""Draw from the posterior of a probit 3PL by data-augmentation Gibbs sampling.
 
@@ -1113,6 +1115,18 @@ def gibbs_probit_3pl(
         :func:`gibbs_probit_2pl` (DESIGN.md §43.13).
     reference_group : hashable, optional
         Label of the reference group; defaults to the first label in order of appearance.
+    factors : mapping of str to iterable of item names or callable, optional
+        Several factors (DESIGN.md §43.16, §43.18), as in :func:`gibbs_probit_2pl`:
+        :math:`P(y_{ij}=1)=g_j+(1-g_j)F(\mathbf a_j^\top\boldsymbol\theta_i+d_j)` with a
+        confirmatory pattern of positive free slopes and
+        :math:`\boldsymbol\theta_i\sim N(\mathbf 0,\boldsymbol\Phi)`. The indicators
+        :math:`W` use every factor; given :math:`W` the several-factor 2PL sweep runs on
+        :math:`W`, and the joint step works on the free slopes, :math:`d_j` and
+        :math:`\mathrm{logit}\,g_j`. With two or more factors every factor needs at least three
+        items. Not with ``group=`` unless ``correlated=False``, nor with ``item_step="asis"``.
+    correlated : bool
+        With ``factors=``, whether the factor correlations are free (default) or fixed at 0
+        (orthogonal factors), as ``Model.with_factors(correlated=)``.
 
     Returns
     -------
@@ -1124,7 +1138,11 @@ def gibbs_probit_3pl(
     ------
     SpecificationError
         Responses other than 0, 1 or NaN; non-positive counts; the scale move with
-        ``n_persons <= n_items`` (with groups as in :func:`gibbs_probit_2pl`); invalid groups.
+        ``n_persons <= n_items`` (with groups as in :func:`gibbs_probit_2pl`); invalid groups;
+        invalid ``factors=`` as in :func:`gibbs_probit_2pl`.
+    IdentificationError
+        A confirmatory pattern that is not identified, as in :func:`gibbs_probit_2pl`; with two or
+        more factors, a factor with fewer than three items (DESIGN.md §43.18).
     PrecisionError
         64-bit floating point is not enabled in JAX.
 
@@ -1166,6 +1184,8 @@ def gibbs_probit_3pl(
         store_theta=store_theta,
         group=group,
         reference_group=reference_group,
+        factors=factors,
+        correlated=correlated,
     )
 
 
@@ -1185,6 +1205,8 @@ def gibbs_logistic_3pl(
     store_theta: bool = False,
     group: ArrayLike | pd.Series | None = None,
     reference_group: Hashable | None = None,
+    factors: Mapping[str, Iterable[str] | Callable[[str], bool]] | None = None,
+    correlated: bool = True,
 ) -> GibbsResult:
     r"""Draw from the posterior of a logistic 3PL by Pólya–Gamma Gibbs sampling.
 
@@ -1238,6 +1260,18 @@ def gibbs_logistic_3pl(
         :func:`gibbs_probit_2pl` (DESIGN.md §43.13).
     reference_group : hashable, optional
         Label of the reference group; defaults to the first label in order of appearance.
+    factors : mapping of str to iterable of item names or callable, optional
+        Several factors (DESIGN.md §43.16, §43.18), as in :func:`gibbs_probit_2pl`:
+        :math:`P(y_{ij}=1)=g_j+(1-g_j)F(\mathbf a_j^\top\boldsymbol\theta_i+d_j)` with a
+        confirmatory pattern of positive free slopes and
+        :math:`\boldsymbol\theta_i\sim N(\mathbf 0,\boldsymbol\Phi)`. The indicators
+        :math:`W` use every factor; given :math:`W` the several-factor 2PL sweep runs on
+        :math:`W`, and the joint step works on the free slopes, :math:`d_j` and
+        :math:`\mathrm{logit}\,g_j`. With two or more factors every factor needs at least three
+        items. Not with ``group=`` unless ``correlated=False``, nor with ``item_step="asis"``.
+    correlated : bool
+        With ``factors=``, whether the factor correlations are free (default) or fixed at 0
+        (orthogonal factors), as ``Model.with_factors(correlated=)``.
 
     Returns
     -------
@@ -1249,7 +1283,11 @@ def gibbs_logistic_3pl(
     ------
     SpecificationError
         Responses other than 0, 1 or NaN; non-positive counts; the scale move with
-        ``n_persons <= n_items`` (with groups as in :func:`gibbs_probit_2pl`); invalid groups.
+        ``n_persons <= n_items`` (with groups as in :func:`gibbs_probit_2pl`); invalid groups;
+        invalid ``factors=`` as in :func:`gibbs_probit_2pl`.
+    IdentificationError
+        A confirmatory pattern that is not identified, as in :func:`gibbs_probit_2pl`; with two or
+        more factors, a factor with fewer than three items (DESIGN.md §43.18).
     PrecisionError
         64-bit floating point is not enabled in JAX.
 
@@ -1290,6 +1328,8 @@ def gibbs_logistic_3pl(
         store_theta=store_theta,
         group=group,
         reference_group=reference_group,
+        factors=factors,
+        correlated=correlated,
     )
 
 
@@ -1343,10 +1383,15 @@ def _run(
     else:
         if item_step == "asis":
             raise SpecificationError("item_step='asis' is not available with factors")
-        if guessing:
-            # DESIGN.md §43.16: the 3PL with several factors is not offered.
-            raise SpecificationError("guessing (the 3PL) is not available with factors")
         slope_mask, factor_names = _prepare_factors(factors, names, correlated)
+        if guessing and len(factor_names) > 1:
+            # DESIGN.md §43.18: the three-indicator rule (Bollen, 1989), a conservative check.
+            for factor, count in zip(factor_names, slope_mask.sum(axis=0), strict=True):
+                if count < 3:
+                    raise IdentificationError(
+                        f"factor {factor!r} has {int(count)} item(s); with guessing (the 3PL) "
+                        "and several factors every factor needs at least three items"
+                    )
     correlated_factors = factor_names is not None and correlated and len(factor_names) > 1
     if correlated_factors and group is not None:
         raise SpecificationError(
