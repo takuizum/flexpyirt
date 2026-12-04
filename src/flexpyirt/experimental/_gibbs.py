@@ -11,9 +11,11 @@ weighted pseudo-responses :math:`(wu)_{ij}` it is
 probit and :math:`w=\omega\sim\mathrm{PG}(1,\eta)`, :math:`wu=y-1/2` for the logit. The Rasch
 model is the same sweep with one slope shared by all items (``Moves(common_slope=True)``;
 DESIGN.md §43.11): :math:`\theta_i=\tau z_i`, :math:`z_i\sim N(0,1)`, :math:`a_j=a=\tau`, so the
-state's ``theta`` holds :math:`z` and its ``a`` holds :math:`J` equal entries. Everything
-here is a pure function of arrays; names, validation and results live in
-:mod:`flexpyirt.experimental.gibbs`.
+state's ``theta`` holds :math:`z` and its ``a`` holds :math:`J` equal entries. With several groups
+(DESIGN.md §43.13) :math:`\theta_i\sim N(\mu_{g(i)},\sigma_{g(i)}^2)`, the reference group (index
+0) at :math:`N(0,1)`; the population parameters are drawn after the items and the group moves
+carry them along. Everything here is a pure function of arrays; names, validation and results live
+in :mod:`flexpyirt.experimental.gibbs`.
 """
 
 from __future__ import annotations
@@ -47,27 +49,48 @@ _TAIL_LIMIT = 37.0
 
 
 class Data(NamedTuple):
-    """Responses (0/1, missing set to 0) and the observation mask (1 observed, 0 missing)."""
+    """Responses (0/1, missing set to 0) and the observation mask (1 observed, 0 missing).
+
+    With several groups, ``group`` maps each person to a group index (0 is the reference group)
+    and ``group_size`` holds the number of persons per group (float, shape ``(G,)``); both are
+    ``None`` for one group.
+    """
 
     y: Array
     mask: Array
+    group: Array | None = None
+    group_size: Array | None = None
 
 
 class Prior(NamedTuple):
-    """Means and SDs of the slope (truncated to positive) and intercept priors."""
+    """Means and SDs of the slope (truncated to positive) and intercept priors.
+
+    ``group_mean_*`` and ``group_sd_*`` are the means and SDs of the priors of the focal groups'
+    means and SDs (the latter truncated to positive); ``None`` for one group (DESIGN.md §43.13).
+    """
 
     slope_mean: Array
     slope_sd: Array
     intercept_mean: Array
     intercept_sd: Array
+    group_mean_mean: Array | None = None
+    group_mean_sd: Array | None = None
+    group_sd_mean: Array | None = None
+    group_sd_sd: Array | None = None
 
 
 class State(NamedTuple):
-    """Carried state of one chain (``Z`` is redrawn at the start of each sweep)."""
+    """Carried state of one chain (``Z`` is redrawn at the start of each sweep).
+
+    ``group_mean`` and ``group_sd`` (shape ``(G,)``, entry 0 fixed at 0 and 1) are the population
+    parameters with several groups and ``None`` with one.
+    """
 
     theta: Array
     a: Array
     d: Array
+    group_mean: Array | None = None
+    group_sd: Array | None = None
 
 
 class Moves(NamedTuple):
@@ -79,7 +102,10 @@ class Moves(NamedTuple):
     (only without ``collapsed_items``) follows the augmented item draw by the ancillary one of
     :func:`_ancillary_items` (ASIS; probit only). ``logistic`` selects the logistic model and its
     Pólya–Gamma augmentation. ``common_slope`` ties the slopes into one (the Rasch model in its
-    non-centered parameterization, DESIGN.md §43.11; not with ``interweave``).
+    non-centered parameterization, DESIGN.md §43.11; not with ``interweave`` or several groups).
+    ``move_group_means`` is ``True`` for the correct location move with several groups; tests
+    clear it to leave the focal groups' means in place and check that the joint-distribution test
+    notices.
     """
 
     location: bool = True
@@ -90,6 +116,7 @@ class Moves(NamedTuple):
     interweave: bool = False
     logistic: bool = False
     common_slope: bool = False
+    move_group_means: bool = True
 
 
 def std_normal_above(key: Array, lower: Array) -> Array:
@@ -178,11 +205,22 @@ def _draw_theta(key: Array, w: Array, wu: Array, state: State, data: Data) -> Ar
     r"""Draw the persons given the augmentation (§43.4.2).
 
     :math:`\theta_i\sim N(v_i\sum_j m_{ij}a_j((wu)_{ij}-w_{ij}d_j), v_i)`,
-    :math:`v_i=(1+\sum_j m_{ij}w_{ij}a_j^2)^{-1}`; :math:`w=1`, :math:`wu=Z` for the probit.
+    :math:`v_i=(1+\sum_j m_{ij}w_{ij}a_j^2)^{-1}`; :math:`w=1`, :math:`wu=Z` for the probit. With
+    several groups (§43.13) the prior :math:`N(\mu_g,\sigma_g^2)` of the person's group gives
+    :math:`v_i=(\sigma_g^{-2}+\sum_jm_{ij}w_{ij}a_j^2)^{-1}` and adds :math:`\mu_g/\sigma_g^2` to
+    the sum.
     """
     a = state.a[None, :]
-    precision = 1.0 + jnp.sum(data.mask * w * a**2, axis=1)
-    mean = jnp.sum(data.mask * a * (wu - w * state.d[None, :]), axis=1) / precision
+    data_precision = jnp.sum(data.mask * w * a**2, axis=1)
+    data_shift = jnp.sum(data.mask * a * (wu - w * state.d[None, :]), axis=1)
+    if state.group_mean is None or state.group_sd is None or data.group is None:
+        precision = 1.0 + data_precision
+        mean = data_shift / precision
+    else:
+        # Several groups (§43.13): the prior N(mu_g, sigma_g^2) of the person's own group.
+        prior_precision = 1.0 / state.group_sd[data.group] ** 2
+        precision = prior_precision + data_precision
+        mean = (prior_precision * state.group_mean[data.group] + data_shift) / precision
     return mean + jax.random.normal(key, mean.shape, dtype=mean.dtype) / jnp.sqrt(precision)
 
 
@@ -523,6 +561,53 @@ def _collapsed_items(
     return State(theta=theta, a=new[:, 0], d=new[:, 1]), jnp.mean(accept.astype(theta.dtype))
 
 
+def _draw_population(key: Array, state: State, data: Data, prior: Prior) -> tuple[State, Array]:
+    r"""Draw the focal groups' means and SDs given the persons (DESIGN.md §43.13).
+
+    For each focal group :math:`g\ge1` (index 0 is the reference, fixed at :math:`N(0,1)`):
+    :math:`\mu_g\mid\theta,\sigma_g\sim N((\sum_{i\in g}\theta_i/\sigma_g^2+m_\mu/s_\mu^2)/P,1/P)`,
+    :math:`P=n_g/\sigma_g^2+1/s_\mu^2`; then :math:`\sigma_g` by an independence Metropolis step
+    on :math:`\propto\sigma_g^{-n_g}\exp(-S_g/(2\sigma_g^2))\pi_\sigma(\sigma_g)`,
+    :math:`S_g=\sum_{i\in g}(\theta_i-\mu_g)^2`, with the proposal
+    :math:`\sigma_g^{-2}\sim\mathrm{Gamma}((n_g-1)/2,S_g/2)` (exact without the prior), so the
+    acceptance ratio is :math:`\pi_\sigma(\sigma_g')/\pi_\sigma(\sigma_g)`. Returns the new
+    state and the mean acceptance over the focal groups.
+    """
+    assert state.group_mean is not None and state.group_sd is not None
+    assert data.group is not None and data.group_size is not None
+    assert prior.group_mean_mean is not None and prior.group_mean_sd is not None
+    assert prior.group_sd_mean is not None and prior.group_sd_sd is not None
+    n_groups = state.group_mean.shape[0]
+    focal = jnp.arange(n_groups) > 0
+    n = data.group_size
+    key_m, key_g, key_u = jax.random.split(key, 3)
+    theta_sum = jax.ops.segment_sum(state.theta, data.group, num_segments=n_groups)
+    lam_mu = 1.0 / prior.group_mean_sd**2
+    var = state.group_sd**2
+    precision = n / var + lam_mu
+    mean = (theta_sum / var + lam_mu * prior.group_mean_mean) / precision
+    drawn_mean = mean + jax.random.normal(key_m, mean.shape, dtype=mean.dtype) / jnp.sqrt(precision)
+    group_mean = jnp.where(focal, drawn_mean, 0.0)
+    resid = state.theta - group_mean[data.group]
+    ss = jax.ops.segment_sum(resid**2, data.group, num_segments=n_groups)
+    # The reference group is not drawn; harmless shape and rate keep its lane finite.
+    shape = jnp.where(focal, 0.5 * (n - 1.0), 1.0)
+    rate = jnp.where(focal, 0.5 * ss, 1.0)
+    precision_draw = jax.random.gamma(key_g, shape, dtype=mean.dtype) / rate
+    proposal = 1.0 / jnp.sqrt(precision_draw)
+
+    def log_prior(sd: Array) -> Array:
+        return -0.5 * ((sd - prior.group_sd_mean) / prior.group_sd_sd) ** 2
+
+    log_ratio = log_prior(proposal) - log_prior(state.group_sd)
+    log_ratio = jnp.where(jnp.isnan(log_ratio), -jnp.inf, log_ratio)
+    accept = jnp.log(jax.random.uniform(key_u, mean.shape, dtype=mean.dtype)) < log_ratio
+    group_sd = jnp.where(focal, jnp.where(accept, proposal, state.group_sd), 1.0)
+    rate_accepted = jnp.sum(jnp.where(focal, accept, False)) / jnp.maximum(n_groups - 1, 1)
+    new = state._replace(group_mean=group_mean, group_sd=group_sd)
+    return new, rate_accepted.astype(mean.dtype)
+
+
 def _location_move(key: Array, state: State, prior: Prior) -> State:
     r"""Exact draw along :math:`T_\mu:\theta\mapsto\theta-\mu,\ d\mapsto d+a\mu` (§43.5).
 
@@ -535,11 +620,47 @@ def _location_move(key: Array, state: State, prior: Prior) -> State:
         jnp.sum(state.theta) - lam_d * jnp.sum(state.a * (state.d - prior.intercept_mean))
     ) / precision
     mu = mean + jax.random.normal(key, (), dtype=mean.dtype) / jnp.sqrt(precision)
-    return State(theta=state.theta - mu, a=state.a, d=state.d + state.a * mu)
+    return state._replace(theta=state.theta - mu, d=state.d + state.a * mu)
+
+
+def _location_move_groups(key: Array, state: State, data: Data, prior: Prior) -> State:
+    r"""Location move with several groups (DESIGN.md §43.13).
+
+    :math:`T_\mu:\theta_i\mapsto\theta_i-\mu`, :math:`d_j\mapsto d_j+a_j\mu`,
+    :math:`\mu_g\mapsto\mu_g-\mu` (:math:`g\ge1`). :math:`\pi(\mu)` is normal with precision
+    :math:`n_0+\sum_ja_j^2/\sigma_d^2+(G-1)/s_\mu^2` and mean
+    :math:`(\sum_{i\in0}\theta_i-\sum_ja_j(d_j-\mu_d)/\sigma_d^2+\sum_{g\ge1}(\mu_g-m_\mu)/s_\mu^2)
+    /\text{precision}`; the focal persons' priors depend on :math:`\theta_i-\mu_g` only.
+    """
+    assert state.group_mean is not None and data.group is not None
+    assert data.group_size is not None
+    assert prior.group_mean_mean is not None and prior.group_mean_sd is not None
+    n_groups = state.group_mean.shape[0]
+    focal = jnp.arange(n_groups) > 0
+    lam_d = 1.0 / prior.intercept_sd**2
+    lam_mu = 1.0 / prior.group_mean_sd**2
+    reference = data.group == 0
+    precision = data.group_size[0] + lam_d * jnp.sum(state.a**2) + (n_groups - 1) * lam_mu
+    mean = (
+        jnp.sum(jnp.where(reference, state.theta, 0.0))
+        - lam_d * jnp.sum(state.a * (state.d - prior.intercept_mean))
+        + lam_mu * jnp.sum(jnp.where(focal, state.group_mean - prior.group_mean_mean, 0.0))
+    ) / precision
+    mu = mean + jax.random.normal(key, (), dtype=mean.dtype) / jnp.sqrt(precision)
+    return state._replace(
+        theta=state.theta - mu,
+        d=state.d + state.a * mu,
+        group_mean=jnp.where(focal, state.group_mean - mu, 0.0),
+    )
 
 
 def _scale_move(
-    key: Array, state: State, prior: Prior, shape_offset: float, common_slope: bool = False
+    key: Array,
+    state: State,
+    prior: Prior,
+    shape_offset: float,
+    common_slope: bool = False,
+    data: Data | None = None,
 ) -> tuple[State, Array]:
     r"""Independence Metropolis along :math:`T_s:\theta\mapsto\theta/s,\ a\mapsto as` (§43.5).
 
@@ -547,11 +668,25 @@ def _scale_move(
     over the :math:`K` free slopes (:math:`K=J`, or :math:`K=1` with ``common_slope``;
     DESIGN.md §43.11). The proposal :math:`s^{-2}\sim\mathrm{Gamma}((N-K)/2,\,S/2)` is exact
     without the slope prior, so the acceptance ratio is :math:`\prod_k\pi_a(a_ks')/\pi_a(a_k)`.
+
+    With several groups (``data.group`` set; DESIGN.md §43.13) the focal groups' means and SDs
+    move too, :math:`\mu_g\mapsto\mu_g/s`, :math:`\sigma_g\mapsto\sigma_g/s`, and only the
+    reference group pins the scale: the proposal is
+    :math:`s^{-2}\sim\mathrm{Gamma}((n_0+2(G-1)-K)/2,\,S_0/2)`, :math:`S_0=\sum_{i\in0}\theta_i^2`,
+    and the priors of :math:`\mu_g` and :math:`\sigma_g` join the acceptance ratio.
     """
-    n_persons = state.theta.shape[0]
     n_slopes = 1 if common_slope else state.a.shape[0]
-    shape = 0.5 * (n_persons - n_slopes) + shape_offset
-    rate = 0.5 * jnp.sum(state.theta**2)
+    grouped = data is not None and data.group is not None and state.group_mean is not None
+    if grouped:
+        assert data is not None and data.group is not None and data.group_size is not None
+        assert state.group_mean is not None and state.group_sd is not None
+        n_groups = state.group_mean.shape[0]
+        reference = data.group == 0
+        shape = 0.5 * (data.group_size[0] + 2.0 * (n_groups - 1) - n_slopes) + shape_offset
+        rate = 0.5 * jnp.sum(jnp.where(reference, state.theta**2, 0.0))
+    else:
+        shape = 0.5 * (state.theta.shape[0] - n_slopes) + shape_offset
+        rate = 0.5 * jnp.sum(state.theta**2)
     key_g, key_u = jax.random.split(key)
     precision_ratio = jax.random.gamma(key_g, shape, dtype=state.theta.dtype) / rate
     s = 1.0 / jnp.sqrt(precision_ratio)
@@ -561,8 +696,28 @@ def _scale_move(
 
     slopes = state.a[:1] if common_slope else state.a
     log_ratio = log_slope_prior(slopes * s) - log_slope_prior(slopes)
+    moved = state._replace(theta=state.theta / s, a=state.a * s)
+    if grouped:
+        assert state.group_mean is not None and state.group_sd is not None
+        assert prior.group_mean_mean is not None and prior.group_mean_sd is not None
+        assert prior.group_sd_mean is not None and prior.group_sd_sd is not None
+        focal = jnp.arange(state.group_mean.shape[0]) > 0
+
+        def log_population_prior(mean: Array, sd: Array) -> Array:
+            z_mean = (mean - prior.group_mean_mean) / prior.group_mean_sd
+            z_sd = (sd - prior.group_sd_mean) / prior.group_sd_sd
+            return -0.5 * jnp.sum(jnp.where(focal, z_mean**2 + z_sd**2, 0.0))
+
+        log_ratio = (
+            log_ratio
+            + log_population_prior(state.group_mean / s, state.group_sd / s)
+            - log_population_prior(state.group_mean, state.group_sd)
+        )
+        moved = moved._replace(
+            group_mean=jnp.where(focal, state.group_mean / s, 0.0),
+            group_sd=jnp.where(focal, state.group_sd / s, 1.0),
+        )
     accept = jnp.log(jax.random.uniform(key_u, dtype=log_ratio.dtype)) < log_ratio
-    moved = State(theta=state.theta / s, a=state.a * s, d=state.d)
     new = jax.tree.map(lambda m, c: jnp.where(accept, m, c), moved, state)
     return new, accept.astype(state.theta.dtype)
 
@@ -570,9 +725,20 @@ def _scale_move(
 def sweep(key: Array, state: State, data: Data, prior: Prior, moves: Moves) -> tuple[State, Array]:
     """One Gibbs sweep followed by the group moves (DESIGN.md §43.4).
 
+    With several groups (``state.group_mean`` set; DESIGN.md §43.13) the population parameters
+    are drawn after the items, from a ``fold_in`` of the persons' key so that the random streams
+    of the one-group sampler are unchanged, and the group moves carry them along.
+
     Returns the new state and the acceptance of the Metropolis steps: ``[scale move, mean over
-    items of the collapsed item step]`` (0 for a step that is off).
+    items of the collapsed item step, mean over focal groups of the group SD step]`` (0 for a
+    step that is off).
     """
+    grouped = state.group_mean is not None
+    if grouped and (data.group is None or prior.group_mean_mean is None):
+        raise SpecificationError("several groups need data.group and the population priors")
+    if grouped and moves.common_slope:
+        raise SpecificationError("several groups are not available with common_slope")
+    population = (state.group_mean, state.group_sd)
     key_z, key_t, key_i, key_l, key_s = jax.random.split(key, 5)
     if moves.logistic:
         w = _draw_omega(key_z, state)
@@ -616,18 +782,36 @@ def sweep(key: Array, state: State, data: Data, prior: Prior, moves: Moves) -> t
             key_w = jax.random.fold_in(key_i, 1)
             a, d = _ancillary_items(key_w, z, theta, a, d, data, prior)
         state, item_accept = State(theta=theta, a=a, d=d), zero
+    state = state._replace(group_mean=population[0], group_sd=population[1])
+    population_accept = zero
+    if grouped:
+        state, population_accept = _draw_population(
+            jax.random.fold_in(key_t, 1), state, data, prior
+        )
     if moves.location:
-        state = _location_move(key_l, state, prior)
+        if grouped and moves.move_group_means:
+            state = _location_move_groups(key_l, state, data, prior)
+        else:
+            state = _location_move(key_l, state, prior)
     scale_accept = zero
     if moves.scale:
         state, scale_accept = _scale_move(
-            key_s, state, prior, moves.scale_shape_offset, moves.common_slope
+            key_s,
+            state,
+            prior,
+            moves.scale_shape_offset,
+            moves.common_slope,
+            data if grouped else None,
         )
-    return state, jnp.stack([scale_accept, item_accept])
+    return state, jnp.stack([scale_accept, item_accept, population_accept])
 
 
 class ChainOutput(NamedTuple):
-    """Output of :func:`run_chains`, each with a leading chain axis."""
+    """Output of :func:`run_chains`, each with a leading chain axis.
+
+    ``acceptance`` has the three rates of :func:`sweep`; ``group_mean`` and ``group_sd`` are the
+    population draws with several groups, ``None`` with one.
+    """
 
     a: Array
     d: Array
@@ -635,6 +819,8 @@ class ChainOutput(NamedTuple):
     theta_mean: Array
     theta_m2: Array
     acceptance: Array
+    group_mean: Array | None = None
+    group_sd: Array | None = None
 
 
 def _run_one_chain(
@@ -660,7 +846,10 @@ def _run_one_chain(
 
     def draw_step(
         carry: tuple[State, Array, Array, Array, Array], k: Array
-    ) -> tuple[tuple[State, Array, Array, Array, Array], tuple[Array, Array, Array | None]]:
+    ) -> tuple[
+        tuple[State, Array, Array, Array, Array],
+        tuple[Array, Array, Array | None, Array | None, Array | None],
+    ]:
         state, accepted_total, mean, m2, count = carry
 
         def thin_step(c: tuple[State, Array], kk: Array) -> tuple[tuple[State, Array], None]:
@@ -677,17 +866,17 @@ def _run_one_chain(
         delta = theta - mean
         mean = mean + delta / count
         m2 = m2 + delta * (theta - mean)
-        out = (state.a, state.d, theta if store_theta else None)
+        out = (state.a, state.d, theta if store_theta else None, state.group_mean, state.group_sd)
         return (state, accepted_total, mean, m2, count), out
 
     carry0 = (
         state,
-        jnp.zeros(2, dtype=zeros.dtype),
+        jnp.zeros(3, dtype=zeros.dtype),
         zeros,
         zeros,
         jnp.zeros((), dtype=zeros.dtype),
     )
-    (_, accepted_total, mean, m2, _), (a, d, theta) = jax.lax.scan(
+    (_, accepted_total, mean, m2, _), (a, d, theta, group_mean, group_sd) = jax.lax.scan(
         draw_step, carry0, jax.random.split(key_draws, n_draws)
     )
     return ChainOutput(
@@ -697,6 +886,8 @@ def _run_one_chain(
         theta_mean=mean,
         theta_m2=m2,
         acceptance=accepted_total / (n_draws * thin),
+        group_mean=group_mean,
+        group_sd=group_sd,
     )
 
 

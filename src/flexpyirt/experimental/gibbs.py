@@ -9,6 +9,7 @@ r"""Bayesian probit / logistic 2PL and logistic Rasch by Gibbs sampling (experim
 from __future__ import annotations
 
 import warnings
+from collections.abc import Hashable
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -41,7 +42,10 @@ class GibbsPriors:
     :math:`a_j\sim N(\mu_a,\sigma_a^2)` truncated to :math:`a_j>0` and
     :math:`d_j\sim N(\mu_d,\sigma_d^2)`, independent; :math:`\theta_i\sim N(0,1)` fixes the scale.
     For :func:`gibbs_logistic_rasch` the slope prior is the prior of the latent SD :math:`\tau`
-    (truncated to :math:`\tau>0`; DESIGN.md §43.11).
+    (truncated to :math:`\tau>0`; DESIGN.md §43.11). With several groups (``group=``; DESIGN.md
+    §43.13) the reference group is :math:`N(0,1)` and each focal group's mean and SD have the
+    priors :math:`\mu_g\sim N(m_\mu,s_\mu^2)` and :math:`\sigma_g\sim N(m_\sigma,s_\sigma^2)`
+    truncated to :math:`\sigma_g>0` (a half-normal-type prior on an SD; Gelman, 2006).
 
     Parameters
     ----------
@@ -49,20 +53,38 @@ class GibbsPriors:
         :math:`\mu_a` and :math:`\sigma_a>0` of the slope prior before truncation.
     intercept_mean, intercept_sd : float
         :math:`\mu_d` and :math:`\sigma_d>0` of the intercept prior.
+    group_mean_mean, group_mean_sd : float
+        :math:`m_\mu` and :math:`s_\mu>0` of the prior of the focal groups' means.
+    group_sd_mean, group_sd_sd : float
+        :math:`m_\sigma` and :math:`s_\sigma>0` of the prior of the focal groups' SDs before
+        truncation.
     """
 
     slope_mean: float = 1.0
     slope_sd: float = 1.0
     intercept_mean: float = 0.0
     intercept_sd: float = 2.0
+    group_mean_mean: float = 0.0
+    group_mean_sd: float = 2.0
+    group_sd_mean: float = 1.0
+    group_sd_sd: float = 1.0
 
     def __post_init__(self) -> None:
         """Validate the prior parameters."""
-        for name in ("slope_mean", "slope_sd", "intercept_mean", "intercept_sd"):
+        for name in (
+            "slope_mean",
+            "slope_sd",
+            "intercept_mean",
+            "intercept_sd",
+            "group_mean_mean",
+            "group_mean_sd",
+            "group_sd_mean",
+            "group_sd_sd",
+        ):
             value = getattr(self, name)
             if not np.isfinite(value):
                 raise SpecificationError(f"{name} must be finite; got {value!r}")
-        for name in ("slope_sd", "intercept_sd"):
+        for name in ("slope_sd", "intercept_sd", "group_mean_sd", "group_sd_sd"):
             if getattr(self, name) <= 0:
                 raise SpecificationError(f"{name} must be positive; got {getattr(self, name)!r}")
 
@@ -93,6 +115,13 @@ class GibbsResult:
         ``n_warmup``, ``n_draws``, ``thin``, ``item_step``, ``location_move``, ``scale_move``.
     latent_sd : numpy.ndarray or None, shape (n_chains, n_draws)
         Draws of the latent SD :math:`\tau` of the Rasch model; ``None`` for the 2PL.
+    group_names : tuple or None
+        Group labels with several groups, the reference group first; ``None`` with one group.
+    group_mean, group_sd : numpy.ndarray or None, shape (n_chains, n_draws, n_groups)
+        Draws of the groups' latent means and SDs (the reference group's column is fixed at 0
+        and 1); ``None`` with one group.
+    group_sd_acceptance : numpy.ndarray or None, shape (n_chains,)
+        Acceptance rate of the groups' SD step per chain, averaged over the focal groups.
     """
 
     item_names: tuple[str, ...]
@@ -106,6 +135,10 @@ class GibbsResult:
     priors: GibbsPriors
     settings: dict[str, object] = field(default_factory=dict)
     latent_sd: NDArray[np.float64] | None = None
+    group_names: tuple[Hashable, ...] | None = None
+    group_mean: NDArray[np.float64] | None = None
+    group_sd: NDArray[np.float64] | None = None
+    group_sd_acceptance: NDArray[np.float64] | None = None
 
     @property
     def n_chains(self) -> int:
@@ -124,7 +157,9 @@ class GibbsResult:
         -------
         pandas.DataFrame
             One row per (``parameter``, ``item``): ``a`` and ``d`` per item for the 2PL; ``d`` per
-            item and ``("latent_sd", "theta")`` for the Rasch model. Columns ``mean``, ``sd``,
+            item and ``("latent_sd", "theta")`` for the Rasch model; with several groups also
+            ``("group_mean", g)`` and ``("group_sd", g)`` for each focal group ``g`` (the second
+            level holds the group label as a string). Columns ``mean``, ``sd``,
             ``q2.5``, ``q50``, ``q97.5``, ``mcse_mean``, ``rhat`` (rank-normalized split),
             ``ess_bulk`` and ``ess_tail`` (Vehtari et al., 2021).
         """
@@ -134,6 +169,14 @@ class GibbsResult:
         entries += [("d", item, self.d[:, :, j]) for j, item in enumerate(self.item_names)]
         if self.latent_sd is not None:
             entries.append(("latent_sd", "theta", self.latent_sd))
+        if self.group_names is not None:
+            assert self.group_mean is not None and self.group_sd is not None
+            for label, draws in (("group_mean", self.group_mean), ("group_sd", self.group_sd)):
+                entries += [
+                    (label, str(name), draws[:, :, g])
+                    for g, name in enumerate(self.group_names)
+                    if g > 0
+                ]
         rows = []
         for parameter, item, x in entries:
             q = np.quantile(x, [0.025, 0.5, 0.975])
@@ -174,16 +217,47 @@ def _prepare_responses(
     return values, names
 
 
+def _prepare_groups(
+    group: ArrayLike | pd.Series, n_persons: int, reference_group: Hashable | None
+) -> tuple[NDArray[np.int32], tuple[Hashable, ...]]:
+    """Map group labels to indices with the reference group at 0 (others by first appearance)."""
+    labels = group.to_numpy() if isinstance(group, pd.Series) else np.asarray(group)
+    if labels.ndim != 1 or labels.shape[0] != n_persons:
+        raise SpecificationError(
+            f"group must have one label per person ({n_persons}); got shape {labels.shape}"
+        )
+    if pd.isna(labels).any():
+        raise SpecificationError("group must not contain missing labels")
+    names = list(pd.unique(labels))
+    if reference_group is not None:
+        if reference_group not in names:
+            raise SpecificationError(f"reference_group {reference_group!r} is not in group")
+        names.remove(reference_group)
+        names.insert(0, reference_group)
+    if len(names) < 2:
+        raise SpecificationError("group must have at least two labels; omit it for one group")
+    index = {name: g for g, name in enumerate(names)}
+    codes = np.fromiter((index[x] for x in labels), dtype=np.int32, count=n_persons)
+    sizes = np.bincount(codes, minlength=len(names))
+    if np.any(sizes[1:] < 2):
+        small = [names[g] for g in range(1, len(names)) if sizes[g] < 2]
+        raise SpecificationError(f"each focal group needs at least two persons; got {small!r}")
+    return codes, tuple(names)
+
+
 def _initial_states(
     key: jax.Array,
     values: NDArray[np.float64],
     n_chains: int,
     logistic: bool,
     common_slope: bool = False,
+    n_groups: int = 1,
 ) -> _gibbs.State:
     r"""Dispersed starting values: intercepts from the proportions, slopes 1, persons 0.
 
-    With ``common_slope`` each chain starts with one slope shared by all items.
+    With ``common_slope`` each chain starts with one slope shared by all items. With several
+    groups the focal groups' means start near 0 and their SDs near 1 (jittered per chain, from a
+    ``fold_in`` of the key so the one-group starting values are unchanged).
 
     With :math:`a=1` and :math:`\theta\sim N(0,1)`, :math:`P=\Phi(d/\sqrt2)` for the probit and
     approximately :math:`\sigma(d/\sqrt{1+\pi/8})` for the logit.
@@ -198,7 +272,13 @@ def _initial_states(
     a = jnp.broadcast_to(a, (n_chains, n_items))
     d = d0[None, :] + 0.5 * jax.random.normal(key_d, (n_chains, n_items))
     theta = jnp.zeros((n_chains, n_persons))
-    return _gibbs.State(theta=theta, a=a, d=d)
+    if n_groups == 1:
+        return _gibbs.State(theta=theta, a=a, d=d)
+    key_m, key_s = jax.random.split(jax.random.fold_in(key, 1))
+    focal = jnp.arange(n_groups) > 0
+    group_mean = jnp.where(focal, 0.3 * jax.random.normal(key_m, (n_chains, n_groups)), 0.0)
+    group_sd = jnp.where(focal, jnp.exp(0.2 * jax.random.normal(key_s, (n_chains, n_groups))), 1.0)
+    return _gibbs.State(theta=theta, a=a, d=d, group_mean=group_mean, group_sd=group_sd)
 
 
 def gibbs_probit_2pl(
@@ -214,6 +294,8 @@ def gibbs_probit_2pl(
     location_move: bool = True,
     scale_move: bool = True,
     store_theta: bool = False,
+    group: ArrayLike | pd.Series | None = None,
+    reference_group: Hashable | None = None,
 ) -> GibbsResult:
     r"""Draw from the posterior of a probit 2PL by data-augmentation Gibbs sampling.
 
@@ -253,6 +335,14 @@ def gibbs_probit_2pl(
     store_theta : bool
         Keep every draw of the person parameters (memory ``n_chains * n_draws * n_persons``);
         otherwise only their posterior means and SDs.
+    group : array_like or pandas.Series, optional, shape (n_persons,)
+        Group label of each person for a multiple-group model, as in ``fit(..., group=)``:
+        :math:`\theta_i\sim N(\mu_g,\sigma_g^2)` with the reference group at :math:`N(0,1)` and
+        the focal groups' means and SDs drawn with the priors of :class:`GibbsPriors`; the group
+        moves carry them along (DESIGN.md §43.13). At least two labels, two persons per focal
+        group.
+    reference_group : hashable, optional
+        Label of the reference group; defaults to the first label in order of appearance.
 
     Returns
     -------
@@ -263,7 +353,9 @@ def gibbs_probit_2pl(
     ------
     SpecificationError
         Responses other than 0, 1 or NaN; non-positive counts; the scale move with
-        ``n_persons <= n_items``.
+        ``n_persons <= n_items`` (with groups: reference persons plus twice the focal groups not
+        above ``n_items``); groups of the wrong length, with missing labels, with one label, or
+        with a focal group of one person; an unknown ``reference_group``.
     PrecisionError
         64-bit floating point is not enabled in JAX.
 
@@ -294,6 +386,8 @@ def gibbs_probit_2pl(
         location_move=location_move,
         scale_move=scale_move,
         store_theta=store_theta,
+        group=group,
+        reference_group=reference_group,
     )
 
 
@@ -310,6 +404,8 @@ def gibbs_logistic_2pl(
     location_move: bool = True,
     scale_move: bool = True,
     store_theta: bool = False,
+    group: ArrayLike | pd.Series | None = None,
+    reference_group: Hashable | None = None,
 ) -> GibbsResult:
     r"""Draw from the posterior of a logistic 2PL by Pólya–Gamma Gibbs sampling.
 
@@ -347,6 +443,14 @@ def gibbs_logistic_2pl(
         more persons than items.
     store_theta : bool
         Keep every draw of the person parameters; otherwise only their posterior means and SDs.
+    group : array_like or pandas.Series, optional, shape (n_persons,)
+        Group label of each person for a multiple-group model, as in ``fit(..., group=)``:
+        :math:`\theta_i\sim N(\mu_g,\sigma_g^2)` with the reference group at :math:`N(0,1)` and
+        the focal groups' means and SDs drawn with the priors of :class:`GibbsPriors`; the group
+        moves carry them along (DESIGN.md §43.13). At least two labels, two persons per focal
+        group.
+    reference_group : hashable, optional
+        Label of the reference group; defaults to the first label in order of appearance.
 
     Returns
     -------
@@ -357,7 +461,9 @@ def gibbs_logistic_2pl(
     ------
     SpecificationError
         Responses other than 0, 1 or NaN; non-positive counts; the scale move with
-        ``n_persons <= n_items``.
+        ``n_persons <= n_items`` (with groups: reference persons plus twice the focal groups not
+        above ``n_items``); groups of the wrong length, with missing labels, with one label, or
+        with a focal group of one person; an unknown ``reference_group``.
     PrecisionError
         64-bit floating point is not enabled in JAX.
 
@@ -386,6 +492,8 @@ def gibbs_logistic_2pl(
         location_move=location_move,
         scale_move=scale_move,
         store_theta=store_theta,
+        group=group,
+        reference_group=reference_group,
     )
 
 
@@ -508,6 +616,8 @@ def _run(
     location_move: bool,
     scale_move: bool,
     store_theta: bool,
+    group: ArrayLike | pd.Series | None = None,
+    reference_group: Hashable | None = None,
 ) -> GibbsResult:
     check_x64()
     for name, value in (("n_chains", n_chains), ("n_draws", n_draws), ("thin", thin)):
@@ -518,7 +628,24 @@ def _run(
     priors = GibbsPriors() if priors is None else priors
     values, names = _prepare_responses(responses)
     n_persons, n_items = values.shape
-    if common_slope:
+    codes: NDArray[np.int32] | None = None
+    group_names: tuple[Hashable, ...] | None = None
+    if group is None:
+        if reference_group is not None:
+            raise SpecificationError("reference_group needs group")
+    else:
+        if common_slope:
+            raise SpecificationError("several groups are not available for the Rasch sampler")
+        codes, group_names = _prepare_groups(group, n_persons, reference_group)
+    if codes is not None and group_names is not None:
+        n_reference = int(np.sum(codes == 0))
+        if scale_move and n_reference + 2 * (len(group_names) - 1) <= n_items:
+            raise SpecificationError(
+                "the scale move needs more reference-group persons plus twice the focal groups "
+                f"than items; got {n_reference} reference persons, {len(group_names) - 1} focal "
+                f"groups and {n_items} items (pass scale_move=False)"
+            )
+    elif common_slope:
         if scale_move and n_persons < 2:
             raise SpecificationError(
                 f"the scale move needs at least two persons; got {n_persons} "
@@ -539,8 +666,21 @@ def _run(
         intercept_mean=jnp.asarray(priors.intercept_mean, dtype=jnp.float64),
         intercept_sd=jnp.asarray(priors.intercept_sd, dtype=jnp.float64),
     )
+    n_groups = 1
+    if codes is not None and group_names is not None:
+        n_groups = len(group_names)
+        data = data._replace(
+            group=jnp.asarray(codes),
+            group_size=jnp.asarray(np.bincount(codes, minlength=n_groups), dtype=jnp.float64),
+        )
+        prior = prior._replace(
+            group_mean_mean=jnp.asarray(priors.group_mean_mean, dtype=jnp.float64),
+            group_mean_sd=jnp.asarray(priors.group_mean_sd, dtype=jnp.float64),
+            group_sd_mean=jnp.asarray(priors.group_sd_mean, dtype=jnp.float64),
+            group_sd_sd=jnp.asarray(priors.group_sd_sd, dtype=jnp.float64),
+        )
     key_init, key_run = jax.random.split(key)
-    inits = _initial_states(key_init, values, n_chains, logistic, common_slope)
+    inits = _initial_states(key_init, values, n_chains, logistic, common_slope, n_groups)
     out = _gibbs.run_chains(
         jax.random.split(key_run, n_chains),
         inits,
@@ -583,6 +723,10 @@ def _run(
         item_acceptance=np.asarray(out.acceptance[:, 1]),
         priors=priors,
         latent_sd=latent_sd,
+        group_names=group_names,
+        group_mean=None if out.group_mean is None else np.asarray(out.group_mean),
+        group_sd=None if out.group_sd is None else np.asarray(out.group_sd),
+        group_sd_acceptance=None if group_names is None else np.asarray(out.acceptance[:, 2]),
         settings={
             "model": "rasch" if common_slope else "2pl",
             "link": "logit" if logistic else "probit",
@@ -592,5 +736,6 @@ def _run(
             "item_step": item_step,
             "location_move": location_move,
             "scale_move": scale_move,
+            "n_groups": n_groups,
         },
     )
