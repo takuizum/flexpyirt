@@ -3,7 +3,7 @@
 References: ``validation/r/v95a_mcmcirt1d_reference.R`` (MCMCpack::MCMCirt1d, 4 chains of 200,000
 iterations), ``validation/r/v95b_posterior_diagnostics_reference.R`` (R posterior on fixed
 arrays), ``validation/r/v95d_polya_gamma_reference.R`` (BayesLogit::rpg, 10^6 draws per
-tilting parameter) and ``validation/numpyro/v95_nuts_references.py`` (V95c: NUTS in NumPyro for
+tilting parameter) and ``validation/numpyro/v95_nuts_references.py`` (V95h: NUTS in NumPyro for
 the logistic 2PL, 4 chains of 25,000 draws), committed under ``tests/reference/gibbs/``.
 """
 
@@ -138,12 +138,12 @@ def test_person_posterior_matches_mcmcirt1d() -> None:
     assert 0.75 < np.mean(z_sd**2) < 1.3
 
 
-# --- V95c: logistic 2PL posterior against NUTS (NumPyro) ---------------------------------------
+# --- V95h: logistic 2PL posterior against NUTS (NumPyro) ---------------------------------------
 
 
 @cache
 def _logistic_fit() -> tuple[dict[str, Any], GibbsResult]:
-    ref = _load("v95c_logistic_2pl_numpyro.json")
+    ref = _load("v95h_logistic_2pl_numpyro.json")
     y = np.array(
         [[np.nan if v is None else v for v in row] for row in ref["responses"]], dtype=np.float64
     )

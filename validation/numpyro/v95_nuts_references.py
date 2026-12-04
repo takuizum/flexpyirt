@@ -1,9 +1,9 @@
-r"""V95c and V95g references: posteriors of the logistic 2PL and Rasch models by NUTS in NumPyro.
+r"""V95h and V95g references: posteriors of the logistic 2PL and Rasch models by NUTS in NumPyro.
 
 The models and priors are those of ``flexpyirt.experimental.gibbs_logistic_2pl`` and
 ``gibbs_logistic_rasch`` with the default ``GibbsPriors``, written directly (DESIGN.md §43.10–11):
 
-- V95c, logistic 2PL: :math:`a_j\sim N(1,1)` truncated to :math:`a_j>0`, :math:`d_j\sim N(0,2^2)`,
+- V95h, logistic 2PL: :math:`a_j\sim N(1,1)` truncated to :math:`a_j>0`, :math:`d_j\sim N(0,2^2)`,
   :math:`\theta_i\sim N(0,1)`, :math:`y_{ij}\sim\mathrm{Bernoulli}(\sigma(a_j\theta_i+d_j))`.
 - V95g, logistic Rasch: :math:`\tau\sim N(1,1)` truncated to :math:`\tau>0`,
   :math:`d_j\sim N(0,2^2)`, :math:`z_i\sim N(0,1)`, :math:`\theta_i=\tau z_i`,
@@ -13,14 +13,14 @@ The models and priors are those of ``flexpyirt.experimental.gibbs_logistic_2pl``
 Only the observed responses enter the likelihood. NUTS (Hoffman & Gelman, 2014) shares nothing
 with the Gibbs samplers but JAX: no augmentation, no conditional draws, no group moves.
 
-Writes ``tests/reference/gibbs/v95c_logistic_2pl_numpyro.json`` and ``v95g_rasch_numpyro.json``:
+Writes ``tests/reference/gibbs/v95h_logistic_2pl_numpyro.json`` and ``v95g_rasch_numpyro.json``:
 the responses (NaN as null), the generating values, and per parameter block the posterior mean,
 SD, MCSE of the mean and SD, bulk ESS and :math:`\hat R` (flexpyirt's diagnostics, checked against
 R ``posterior`` in V95b).
 
 Usage::
 
-    uv run --group validation python validation/numpyro/v95_nuts_references.py [--case c|g|all]
+    uv run --group validation python validation/numpyro/v95_nuts_references.py [--case h|g|all]
 """
 
 from __future__ import annotations
@@ -180,13 +180,13 @@ def case_g() -> None:
     write("v95g_rasch_numpyro", ref, ("latent_sd", "d", "theta"))
 
 
-def case_c() -> None:
-    """V95c: logistic 2PL."""
+def case_h() -> None:
+    """V95h: logistic 2PL."""
     y, truth = simulate_2pl()
     samples, meta = run_nuts(two_pl_model, y, seed=2027)
     ref = {
         "meta": {
-            "case": "v95c_logistic_2pl_numpyro",
+            "case": "v95h_logistic_2pl_numpyro",
             "sampler": "NUTS, target_accept_prob 0.9",
             "prior": "a ~ N(1, 1) truncated to a > 0, d ~ N(0, 2^2), theta ~ N(0, 1)",
             "min_a": float(samples["a"].min()),
@@ -198,16 +198,16 @@ def case_c() -> None:
         "d": summarize(samples["d"]),
         "theta": summarize(samples["theta"]),
     }
-    write("v95c_logistic_2pl_numpyro", ref, ("a", "d", "theta"))
+    write("v95h_logistic_2pl_numpyro", ref, ("a", "d", "theta"))
 
 
 def main() -> None:
     """Run the requested cases."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--case", choices=["c", "g", "all"], default="all")
+    parser.add_argument("--case", choices=["h", "g", "all"], default="all")
     args = parser.parse_args()
-    if args.case in ("c", "all"):
-        case_c()
+    if args.case in ("h", "all"):
+        case_h()
     if args.case in ("g", "all"):
         case_g()
 
