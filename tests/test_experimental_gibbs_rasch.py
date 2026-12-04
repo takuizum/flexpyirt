@@ -187,7 +187,7 @@ def test_recovery(item_step: str) -> None:
     summary = res.summary()
     assert res.settings["model"] == "rasch"
     assert list(summary.index.get_level_values("parameter").unique()) == ["d", "latent_sd"]
-    tau = summary.loc[("latent_sd", "theta")]
+    tau = summary.loc[["latent_sd"]].iloc[0]
     # Recovery against the generating values, which differ from the posterior by sampling error
     # (the sample mean and SD of theta are not exactly 0 and 1.3).
     assert abs(tau["mean"] - np.std(theta)) < 4 * tau["sd"] + 0.05, tau
@@ -216,7 +216,7 @@ def test_agrees_with_the_2pl_when_the_slopes_are_one() -> None:
     gap = (rasch.loc["d"]["mean"] - two_pl.loc["d"]["mean"]).abs() / two_pl.loc["d"]["sd"]
     assert gap.max() < 1.5, gap
     assert gap.mean() < 0.6, gap
-    tau = rasch.loc[("latent_sd", "theta")]
+    tau = rasch.loc[["latent_sd"]].iloc[0]
     assert abs(tau["mean"] - two_pl.loc["a"]["mean"].mean()) < 0.1, (tau, two_pl.loc["a"])
 
 
