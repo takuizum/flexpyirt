@@ -33,6 +33,7 @@ import pandas as pd
 import pytest
 from jax import Array
 from jax.scipy.special import log_ndtr
+from scipy import stats
 from scipy.special import expit, ndtr
 
 from flexpyirt import (
@@ -186,6 +187,8 @@ def _row(parameter: str, draws: np.ndarray, estimate: float, se: float) -> dict[
         "sd_ratio": sd / se,
         "ratio_limit": SD_BIAS + MC_FACTOR * mc_sd / sd,
         "ess_basic": ess_basic(draws),
+        # Reported, not tested: a skewed posterior has its mean about skew * SD / 2 from its mode.
+        "skew": float(stats.skew(draws, axis=None)),
     }
 
 
