@@ -7413,7 +7413,7 @@ existing quadrature grid.
       echelon zeros, $\boldsymbol\Phi=\mathbf I$). There the positivity of all slopes would be a
       real restriction (a rotated solution has negative loadings), so slopes of either sign with
       only the anchors' diagonal positive, and an alignment of the draws by rotation and sign
-      afterwards, would be needed; that is a separate piece of work.
+      afterwards, would be needed: item 17.
     - **Priors.** Each free slope $a_{jk}\sim N(\mu_a,\sigma_a^2)$ truncated to $a_{jk}>0$, $d_j$
       (or each threshold) as in items 3 and 14, all independent; $\boldsymbol\Phi\sim\mathrm{LKJ}
       (\eta)$ (Lewandowski, Kurowicka & Joe, 2009), $p(\boldsymbol\Phi)\propto|\boldsymbol\Phi|
@@ -7514,7 +7514,7 @@ existing quadrature grid.
       model (probit), the location move and the scale moves. **Not offered:** ASIS (its gain is for
       small $N$ only, item 5, and its feasible set becomes a $(K+1)$-dimensional polytope), the
       Rasch (common-slope) form (a multidimensional Rasch model has free factor variances with
-      fixed slopes, another parameterization), exploratory models and correlated factors with
+      fixed slopes, another parameterization), exploratory models (item 17) and correlated factors with
       several groups (above), and **factors with guessing** (the 3PL of item 15). Given the
       guessing indicators $W$ the multidimensional 2PL step would apply to the responses with
       $W_{ij}=0$ unchanged, but the step that mixes the 3PL well, the joint step on
@@ -7560,6 +7560,125 @@ existing quadrature grid.
       free slopes `TruncatedNormal`): `validation/numpyro/v95l_factors_reference.py` →
       `tests/reference/gibbs/v95l_factors_numpyro.json` (item summaries, the correlation and a
       subset of persons), compared as in V95g.
+17. **Stage C: exploratory models (decision and implementation, 2026-12-04).** It completes item 16,
+    which left them out. `gibbs_probit_2pl`, `gibbs_logistic_2pl` and `gibbs_probit_graded` take
+    `factors=K`, an integer $K\ge2$: every item loads on every factor and the draws are rotated
+    afterwards (`rotation=`, `rotation_options=`).
+    - **API (decision).** An integer for `factors=` mirrors BA-EM, where
+      `Model.with_exploratory_factors(n_factors)` takes a count and `with_factors` a mapping: a
+      mapping names a pattern, a count only a dimension, so the two cannot be confused and no new
+      argument is needed for the model. The factors are named `F1`, …, `FK` as in BA-EM. As there,
+      $K\ge2$ and at least $K+1$ items (§41.3). `correlated=False` with an integer raises
+      `SpecificationError`: the sampling is always orthogonal, and whether the reported solution is
+      oblique is decided by the rotation, as for `FitResult.loadings()`. `rotation=` takes the
+      methods of `flexpyirt.rotate()` (`"varimax"`, `"quartimax"`, `"oblimin"`, `"quartimin"`,
+      `"geomin"`, `"promax"`, `"target"`) or `"none"`, default `"oblimin"` (the default of
+      `FitResult.loadings()` and `summary()`, and of mirt's `summary()`); `rotation_options` is
+      passed to `rotate()` (for example `{"gamma": 0.5}`, `{"target": B}`) and raises with a
+      confirmatory pattern or `factors=None`.
+    - **Model and prior.** $\boldsymbol\theta_i\sim N(\mathbf 0,\mathbf I_K)$, $\eta_{ij}=
+      \mathbf a_j^\top\boldsymbol\theta_i+d_j$ (graded: $+d_{jk}$), with
+      $\mathbf a_j\sim N(\mathbf 0,\sigma_a^2\mathbf I_K)$ for every item (no truncation, mean 0;
+      $\sigma_a$ is `GibbsPriors.slope_sd`, and `slope_mean` is not used), intercepts and
+      thresholds as before. This prior and the likelihood are invariant under
+      $\mathbf A\mapsto\mathbf A\mathbf R$, $\boldsymbol\theta_i\mapsto\mathbf R^\top
+      \boldsymbol\theta_i$ for every orthogonal $\mathbf R$, so the posterior is too.
+    - **Identification during sampling (decision): no constraint; rotate and align each draw
+      afterwards** (option (b) of the task; Aßmann, Boysen-Hogrefe & Pape, 2016; Erosheva &
+      Curtis, 2017; Papastamoulis & Ntzoufras, 2022). The alternative (a), a lower-triangular
+      loading matrix with a positive diagonal (Geweke & Zhou, 1996; Lopes & West, 2004), is what
+      the echelon zeros of BA-EM look like, but it is not equivalent here. In BA-EM the zeros are
+      a parameterization: the maximum of the likelihood, and so the rotated solution, do not depend
+      on which items are the anchors (§41.2; a unit test refits with other anchors). Under a prior
+      they are not. The prior on the constrained loadings is not the image of a rotation-invariant
+      prior, so the posterior of the rotated loadings depends on the anchors. When an anchor's
+      own loading is near 0 the posterior is multimodal across the positivity boundary and mixes
+      badly (Carvalho et al., 2008; the "choice of leaders"). Option (b) keeps the posterior
+      invariant, so every rotated summary has a posterior that depends on the data and the
+      criterion only, as the BA-EM rotation does. The sampler needs no constraint: the augmented
+      slope step is an exact multivariate normal draw (simpler than the truncated scan of item 16),
+      and the collapsed step drops its positivity rejection. The draws wander along the rotation
+      orbit, which does not matter for the rotated summaries, because each is a function of the
+      orbit.
+    - **Rotation and alignment of the draws (decision).** Per draw $s$, the standardized loadings
+      $\boldsymbol\lambda_{js}=(\mathbf a_{js}/c)/\sqrt{1+\lVert\mathbf a_{js}/c\rVert^2}$, with
+      $c=1.702$ for the logit (§41.6, mirt's `summary()`) and $c=1$ for the probit and the graded
+      model (the normal-ogive metric exactly); then:
+      1. **Reference orientation.** $\bar{\mathbf M}=S^{-1}\sum_s\boldsymbol\Lambda_s
+         \boldsymbol\Lambda_s^\top$ is invariant; its $K$ leading eigenvectors and eigenvalues give
+         $\mathbf L_0=\mathbf V_K\mathbf E_K^{1/2}$ (principal axes).
+      2. **Procrustes.** $\boldsymbol\Lambda_s\mathbf R_s$ with $\mathbf R_s=\mathbf U\mathbf V^\top$
+         from the SVD $\boldsymbol\Lambda_s^\top\mathbf L_0=\mathbf U\mathbf D\mathbf V^\top$
+         (Schönemann, 1966), which removes the drift along the orbit, so that every draw starts the
+         rotation in the same basin. Without it, a criterion with several local minima (geomin)
+         would land in different minima for different draws.
+      3. **Rotation.** `flexpyirt.rotate(Λ_s R_s, method=rotation, **rotation_options)` from the
+         identity start: the same code, criteria, defaults, Newton finish and reflection of
+         columns as `FitResult.loadings()` (§41.6). This gives $\boldsymbol\Lambda_s^*$,
+         $\boldsymbol\Phi_s$ and $\mathbf T_s$.
+      4. **Signs and order.** A rotation criterion is invariant under signed permutations of the
+         columns, so each draw is matched to a reference by the column permutation $\mathbf P_s$
+         and signs $\mathbf S_s$ maximizing $\operatorname{tr}(\mathbf S_s\mathbf P_s^\top
+         \boldsymbol\Lambda_s^{*\top}\boldsymbol\Lambda_{\text{ref}})$. This is a linear
+         assignment on $|\boldsymbol\Lambda_s^{*\top}\boldsymbol\Lambda_{\text{ref}}|$ (Kuhn, 1955;
+         `scipy.optimize.linear_sum_assignment`) with the signs of the matched entries. The first
+         reference is the rotation of $\mathbf L_0$; then the reference is the mean of the aligned
+         draws, repeated until no draw changes (at most 20 passes). This is the
+         sign-and-permutation step of Papastamoulis & Ntzoufras' (2022) rotation–sign–permutation
+         algorithm.
+      With $\mathbf G_s=\mathbf R_s\mathbf T_s^{-\top}\mathbf P_s\mathbf S_s$ (oblique;
+      $\mathbf T_s$ for an orthogonal rotation), the reported slopes are $\mathbf A_s\mathbf G_s$
+      (BA-EM's $\mathbf A^*$ of §41.7) and the persons are
+      $\mathbf S_s\mathbf P_s^\top\mathbf T_s^\top\mathbf R_s^\top\boldsymbol\theta_{is}$, which
+      keeps every $\eta_{ij}$. $\boldsymbol\Phi_s$ is permuted and reflected the same way.
+      `rotation="none"` stops after step 2 and step 4 (principal-axis orientation). Unlike BA-EM's
+      `"none"`, this does not depend on anchor items.
+    - **Summaries.** $\hat R$, bulk and tail ESS, MCSE and quantiles are those of `summary()`
+      computed on the aligned draws. The alignment uses all draws through the reference, as every
+      relabelling method does (Papastamoulis & Ntzoufras, 2022). Communalities
+      $h_{js}^2=\lVert\boldsymbol\lambda_{js}\rVert^2$, intercepts and thresholds are invariant
+      and need no alignment (with $\boldsymbol\theta\sim N(\mathbf 0,\mathbf I)$, $d_j$ is unchanged
+      by $\mathbf R$). `GibbsResult.loadings` holds $\boldsymbol\Lambda^*_s$ (chains, draws, items,
+      $K$), `communality` $h^2_s$, `a` the rotated slopes $\mathbf A_s\mathbf G_s$, and
+      `factor_correlation` $\boldsymbol\Phi_s$ (`None` for an orthogonal rotation). `summary()` has
+      rows `("F1", item)`, … for the loadings, `("h2", item)`, `("a1", item)`, … and
+      `("cor", "F1~F2")`. The running person moments of the kernel are in the sampling orientation,
+      so `theta_mean`/`theta_sd` come from the rotated person draws and need `store_theta=True`
+      (NaN otherwise).
+    - **Moves.** Kept: both links, both item steps, the graded model, the location move (exact; the
+      prior mean of $\mathbf a_j$ does not enter) and the per-factor scale moves of item 16 with
+      $\boldsymbol\Phi=\mathbf I$. A scale move multiplies a column of $\mathbf A$ by $s>0$ and keeps
+      every sign, so its Gamma proposal and slope-prior ratio are those of item 16 with $\mu_a=0$
+      and no truncation. A uniformly random rotation of $(\mathbf A,\boldsymbol\theta)$ would be
+      accepted with probability 1 and changes no rotated summary, so it is not added.
+      **Not offered:** several groups (refused, as BA-EM refuses them for exploratory models,
+      §41.3: focal-group means and SDs per factor are not invariant under rotation, so the
+      posterior would lose the invariance that the post-processing needs), guessing (as in item 16),
+      the Rasch form (no free slopes to rotate) and ASIS (as in item 16).
+    - **Kernel.** One static flag, `Moves(unconstrained_slopes=True)`, used only with
+      `factors=True`. In the augmented step (binary and graded) it draws $\mathbf a_j$ jointly from
+      $N(\mathbf Q_j^{-1}\mathbf t_j,\mathbf Q_j^{-1})$ (Cholesky), and in both collapsed steps it
+      drops the positivity rejection. The data carry an all-ones `slope_mask` and the prior
+      $\mu_a=0$. Confirmatory and one-factor draws do not pass through the flag, so they are
+      unchanged bit for bit. The rotation and alignment are NumPy and SciPy in the Python shell
+      (`_gibbs_exploratory.py`), outside jit.
+    - **Validation.** The joint-distribution test (item 9) with $K=2$ on rotation-invariant
+      statistics: the entries of $\mathbf A\mathbf A^\top$, $\lVert\boldsymbol\theta_i\rVert^2$,
+      $\mathbf a_j^\top\boldsymbol\theta_i$ and the intercepts or thresholds, for the plain sweep,
+      each move, all moves, the logistic link and graded items, with a broken variant failing it
+      (> 8 MCSE). Recovery of the loading matrix up to rotation: Tucker congruence above 0.95 per
+      factor after Procrustes to the truth. Agreement of the posterior means of the rotated
+      loadings with `fit()` of `with_exploratory_factors` and `loadings()` (logistic 2PL, moderate
+      $N$). The alignment on synthetic draws with known permutations and sign flips. Determinism and
+      specification errors.
+    - **External reference (V95m).** NUTS in NumPyro with the same model and priors (unconstrained
+      $\mathbf a_j\sim N(\mathbf 0,\sigma_a^2\mathbf I)$, $\boldsymbol\theta_i\sim N(\mathbf 0,
+      \mathbf I)$): `validation/numpyro/v95m_exploratory_reference.py` →
+      `tests/reference/gibbs/v95m_exploratory_numpyro.json`. Compared on rotation-invariant
+      quantities: communalities, intercepts, the off-diagonal entries of
+      $\boldsymbol\Lambda\boldsymbol\Lambda^\top$ and $\lVert\boldsymbol\theta_i\rVert^2$ for a
+      subset of persons, as in V95g. The rotated loadings of both samplers, each aligned by the
+      procedure above, are compared too.
 
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
@@ -7568,6 +7687,7 @@ existing quadrature grid.
 - Albert, J. H. (1992). Bayesian estimation of normal ogive item response curves using Gibbs sampling. *Journal of Educational Statistics*, 17(3), 251–269.
 - Albert, J. H., & Chib, S. (1993). Bayesian analysis of binary and polychotomous response data. *Journal of the American Statistical Association*, 88(422), 669–679.
 - Asparouhov, T. (2005). Sampling weights in latent variable modeling. *Structural Equation Modeling*, 12(3), 411–434.
+- Aßmann, C., Boysen-Hogrefe, J., & Pape, M. (2016). Bayesian analysis of static and dynamic factor models: An ex-post approach towards the rotation problem. *Journal of Econometrics*, 192(1), 190–206.
 - Auerswald, M., & Moshagen, M. (2019). How to determine the number of factors to retain in exploratory factor analysis: A comparison of extraction methods under realistic conditions. *Psychological Methods*, 24(4), 468–491.
 - Barnard, J., & Rubin, D. B. (1999). Small-sample degrees of freedom with multiple imputation. *Biometrika*, 86(4), 948–955.
 - Barton, M. A., & Lord, F. M. (1981). An upper asymptote for the three-parameter logistic item-response model. *ETS Research Report Series*, RR-81-20.
@@ -7596,6 +7716,7 @@ existing quadrature grid.
 - Cai, L. (2010). High-dimensional exploratory item factor analysis by a Metropolis–Hastings Robbins–Monro algorithm. *Psychometrika*, 75(1), 33–57.
 - Cai, L. (2010). Metropolis–Hastings Robbins–Monro algorithm for confirmatory item factor analysis. *Journal of Educational and Behavioral Statistics*, 35(3), 307–335.
 - Candell, G. L., & Drasgow, F. (1988). An iterative procedure for linking metrics and assessing item bias in item response theory. *Applied Psychological Measurement*, 12(3), 253–260.
+- Carvalho, C. M., Chang, J., Lucas, J. E., Nevins, J. R., Wang, Q., & West, M. (2008). High-dimensional sparse factor modeling: Applications in gene expression genomics. *Journal of the American Statistical Association*, 103(484), 1438–1456.
 - Casella, G., & Berger, R. L. (2002). *Statistical Inference* (2nd ed.). Duxbury.
 - Chalmers, R. P. (2012). mirt: A multidimensional item response theory package for the R environment. *Journal of Statistical Software*, 48(6).
 - Chalmers, R. P. (2018). Model-based measures for detecting and quantifying response bias. *Psychometrika*, 83(3), 696–732.
@@ -7607,12 +7728,17 @@ existing quadrature grid.
 - Cook, R. D., & Johnson, M. E. (1981). A family of distributions for modelling non-elliptically symmetric multivariate data. *JRSS B*, 43(2), 210–218.
 - Cowles, M. K. (1996). Accelerating Monte Carlo Markov chain convergence for cumulative-link generalized linear models. *Statistics and Computing*, 6(2), 101–111.
 - Edwards, M. C. (2010). A Markov chain Monte Carlo approach to confirmatory item factor analysis. *Psychometrika*, 75(3), 474–497.
+- Erosheva, E. A., & Curtis, S. M. (2017). Dealing with reflection invariance in Bayesian factor analysis. *Psychometrika*, 82(2), 295–307.
 - Fox, J.-P., & Glas, C. A. W. (2001). Bayesian estimation of a multilevel IRT model using Gibbs sampling. *Psychometrika*, 66(2), 271–288.
 - Barnard, J., McCulloch, R., & Meng, X.-L. (2000). Modeling covariance matrices in terms of standard deviations and correlations, with application to shrinkage. *Statistica Sinica*, 10(4), 1281–1311.
+- Geweke, J., & Zhou, G. (1996). Measuring the pricing error of the arbitrage pricing theory. *Review of Financial Studies*, 9(2), 557–587.
 - Imai, K., & van Dyk, D. A. (2005). A Bayesian analysis of the multinomial probit model using marginal data augmentation. *Journal of Econometrics*, 124(2), 311–334.
 - Joe, H. (2006). Generating random correlation matrices based on partial correlations. *Journal of Multivariate Analysis*, 97(10), 2177–2189.
+- Kuhn, H. W. (1955). The Hungarian method for the assignment problem. *Naval Research Logistics Quarterly*, 2(1–2), 83–97.
 - Liu, X., & Daniels, M. J. (2006). A new algorithm for simulating a correlation matrix based on parameter expansion and reparameterization. *Journal of Computational and Graphical Statistics*, 15(4), 897–914.
 - Lewandowski, D., Kurowicka, D., & Joe, H. (2009). Generating random correlation matrices based on vines and extended onion method. *Journal of Multivariate Analysis*, 100(9), 1989–2001.
+- Lopes, H. F., & West, M. (2004). Bayesian model assessment in factor analysis. *Statistica Sinica*, 14(1), 41–67.
+- Papastamoulis, P., & Ntzoufras, I. (2022). On the identifiability of Bayesian factor analytic models. *Statistics and Computing*, 32, 23.
 - Sahu, S. K. (2002). Bayesian estimation and model choice in item response models. *Journal of Statistical Computation and Simulation*, 72(3), 217–232.
 - Gelman, A. (2006). Prior distributions for variance parameters in hierarchical models. *Bayesian Analysis*, 1(3), 515–534.
 - Geweke, J. (2004). Getting it right: Joint distribution tests of posterior simulators. *Journal of the American Statistical Association*, 99(467), 799–804.
@@ -7634,6 +7760,7 @@ existing quadrature grid.
 - Polson, N. G., Scott, J. G., & Windle, J. (2013). Bayesian inference for logistic models using Pólya–Gamma latent variables. *Journal of the American Statistical Association*, 108(504), 1339–1349.
 - Pratt, J. W. (1981). Concavity of the log likelihood. *Journal of the American Statistical Association*, 76(373), 103–106.
 - Rubin, D. B. (1987). *Multiple imputation for nonresponse in surveys*. Wiley.
+- Schönemann, P. H. (1966). A generalized solution of the orthogonal Procrustes problem. *Psychometrika*, 31(1), 1–10.
 - van Dyk, D. A., & Meng, X.-L. (2001). The art of data augmentation. *Journal of Computational and Graphical Statistics*, 10(1), 1–50.
 - van Dyk, D. A., & Park, T. (2008). Partially collapsed Gibbs samplers: Theory and methods. *Journal of the American Statistical Association*, 103(482), 790–796.
 - Vehtari, A., Gelman, A., Simpson, D., Carpenter, B., & Bürkner, P.-C. (2021). Rank-normalization, folding, and localization: An improved $\widehat{R}$ for assessing convergence of MCMC. *Bayesian Analysis*, 16(2), 667–718.

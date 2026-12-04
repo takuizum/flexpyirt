@@ -5585,7 +5585,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       除けること、$K=1$ にはどのみち必要なことから受け入れる。**最初は扱わないもの: 探索的モデル**
       （§41.2: $D(D-1)/2$ 個の階段状のゼロ、$\boldsymbol\Phi=\mathbf I$）。そこではすべての傾きを正にすることが
       実際の制約になる（回転した解は負の負荷を持つ）ので、アンカーの対角だけを正にして他の傾きは符号を問わず、
-      抽出後に回転と符号で揃える処理が要る。これは別の作業にする。
+      抽出後に回転と符号で揃える処理が要る（項目 17）。
     - **事前分布。** 自由な傾きはそれぞれ $a_{jk}\sim N(\mu_a,\sigma_a^2)$ を $a_{jk}>0$ に切断、$d_j$（または各閾値）は
       項目 3 と 14 のとおりで、すべて独立。$\boldsymbol\Phi\sim\mathrm{LKJ}(\eta)$（Lewandowski, Kurowicka & Joe,
       2009）、$p(\boldsymbol\Phi)\propto|\boldsymbol\Phi|^{\eta-1}$、既定 $\eta=1$（相関行列の上で一様。このとき
@@ -5667,7 +5667,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       周辺化した更新はロジスティックの対数尤度を使う。他は変わらないので新しいコードはいらない）、両方の項目の
       更新、段階反応モデル（プロビット）、位置の移動と尺度の移動。**扱わないもの:** ASIS（効果は小さい $N$ だけ
       （項目 5）で、実行可能集合が $(K+1)$ 次元の多面体になる）、Rasch（共通傾き）の形（多次元 Rasch は傾きを固定して
-      因子の分散を自由にする別のパラメータ化）、探索的モデルと相関のある因子の多群（上記）、**当て推量と多因子の組み合わせ**（項目 15 の 3PL）。
+      因子の分散を自由にする別のパラメータ化）、探索的モデル（項目 17）と相関のある因子の多群（上記）、**当て推量と多因子の組み合わせ**（項目 15 の 3PL）。
       当て推量の指示変数 $W$ を与えれば、多次元 2PL の更新は $W_{ij}=0$ の応答にそのまま使える。しかし 3PL の混合を
       よくする更新、すなわち $W$ を周辺化した $(a_j,d_j,\operatorname{logit}g_j)$ の同時の更新は、傾きをマスクした
       $(|\mathbf q_j|+2)$ 次元の更新になる。位置と尺度の移動は（すべての $\eta_{ij}$ を変えないので）そのまま使えるが、
@@ -5702,6 +5702,92 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       $\boldsymbol\theta_i=\mathbf L\mathbf z_i$、自由な傾きは `TruncatedNormal`）:
       `validation/numpyro/v95l_factors_reference.py` → `tests/reference/gibbs/v95l_factors_numpyro.json`
       （項目の要約、相関、受検者の一部）。V95g と同じく比べる。
+17. **段階 C: 探索的モデル（決定と実装、2026-12-04）。** 項目 16 が除いたものを補う。`gibbs_probit_2pl`、
+    `gibbs_logistic_2pl`、`gibbs_probit_graded` は `factors=K`（整数 $K\ge2$）を取る。すべての項目がすべての因子に
+    負荷し、抽出は後から回転する（`rotation=`、`rotation_options=`）。
+    - **API（決定）。** `factors=` に整数を渡す形は BA-EM に合わせた。BA-EM では
+      `Model.with_exploratory_factors(n_factors)` が数を、`with_factors` が対応を取る。対応はパターンを名指し、数は
+      次元だけを言うので取り違えようがなく、モデルのために新しい引数も要らない。因子の名前は BA-EM と同じく
+      `F1`、…、`FK`。BA-EM と同じく $K\ge2$ で、項目は $K+1$ 個以上（§41.3）。整数と `correlated=False` を
+      合わせると `SpecificationError`。抽出はいつも直交で、報告する解が斜交かどうかは `FitResult.loadings()` と
+      同じく回転が決める。`rotation=` は `flexpyirt.rotate()` の方法（`"varimax"`、`"quartimax"`、`"oblimin"`、
+      `"quartimin"`、`"geomin"`、`"promax"`、`"target"`）か `"none"` を取り、既定は `"oblimin"`（`FitResult.loadings()`
+      と `summary()`、mirt の `summary()` の既定）。`rotation_options` は `rotate()` に渡す（たとえば
+      `{"gamma": 0.5}`、`{"target": B}`）。確認的なパターンや `factors=None` と合わせると例外を投げる。
+    - **モデルと事前分布。** $\boldsymbol\theta_i\sim N(\mathbf 0,\mathbf I_K)$、$\eta_{ij}=\mathbf a_j^\top
+      \boldsymbol\theta_i+d_j$（段階反応では $+d_{jk}$）。すべての項目で $\mathbf a_j\sim N(\mathbf 0,
+      \sigma_a^2\mathbf I_K)$（切断なし、平均 0。$\sigma_a$ は `GibbsPriors.slope_sd` で、`slope_mean` は使わない）、
+      切片と閾値はこれまでどおり。この事前分布と尤度はすべての直交行列 $\mathbf R$ について
+      $\mathbf A\mapsto\mathbf A\mathbf R$、$\boldsymbol\theta_i\mapsto\mathbf R^\top\boldsymbol\theta_i$ で
+      不変なので、事後分布も不変。
+    - **抽出中の識別（決定）: 制約を置かず、各抽出を後から回転して揃える**（課題の選択肢 (b)。Aßmann,
+      Boysen-Hogrefe & Pape, 2016; Erosheva & Curtis, 2017; Papastamoulis & Ntzoufras, 2022）。もう一つの (a)、
+      対角が正の下三角の負荷行列（Geweke & Zhou, 1996; Lopes & West, 2004）は BA-EM の階段状のゼロと見た目が
+      同じだが、ここでは同等ではない。BA-EM ではゼロはパラメータ化にすぎず、尤度の最大点も回転した解もどの項目を
+      アンカーにするかによらない（§41.2。単体テストが別のアンカーで当てはめ直す）。事前分布の下ではそうならない。
+      制約した負荷の事前分布は回転不変な事前分布の像ではないので、回転した負荷の事後分布がアンカーに依存する。
+      アンカー自身の負荷が 0 に近いと、事後分布は正の境界をまたいで多峰になり、混合が悪い（Carvalho et al.,
+      2008。「リーダーの選び方」）。(b) は事後分布を不変に保つので、回転した要約の事後分布は BA-EM の回転と同じく
+      データと基準だけで決まる。サンプラーに制約は要らない。拡大データの傾きの更新は多変量正規からの厳密な抽出に
+      なり（項目 16 の切断した走査より単純）、周辺化した更新は正の棄却を外す。抽出は回転の軌道に沿って動き回るが、
+      回転した要約はどれも軌道の関数なので影響しない。
+    - **抽出の回転と揃え（決定）。** 抽出 $s$ ごとに標準化負荷 $\boldsymbol\lambda_{js}=(\mathbf a_{js}/c)/
+      \sqrt{1+\lVert\mathbf a_{js}/c\rVert^2}$（ロジットでは $c=1.702$。§41.6、mirt の `summary()`。プロビットと
+      段階反応モデルでは $c=1$ で、正規累積の尺度そのもの）を作り、次を行う。
+      1. **基準の向き。** $\bar{\mathbf M}=S^{-1}\sum_s\boldsymbol\Lambda_s\boldsymbol\Lambda_s^\top$ は不変で、
+         その上位 $K$ 個の固有ベクトルと固有値から $\mathbf L_0=\mathbf V_K\mathbf E_K^{1/2}$（主軸）を作る。
+      2. **プロクラステス。** SVD $\boldsymbol\Lambda_s^\top\mathbf L_0=\mathbf U\mathbf D\mathbf V^\top$ から
+         $\mathbf R_s=\mathbf U\mathbf V^\top$ として $\boldsymbol\Lambda_s\mathbf R_s$（Schönemann, 1966）。軌道に
+         沿ったずれを除き、すべての抽出が同じ谷から回転を始めるようにする。これがないと、局所最小が複数ある基準
+         （geomin）では抽出ごとに違う最小に落ちる。
+      3. **回転。** 単位行列から始めて `flexpyirt.rotate(Λ_s R_s, method=rotation, **rotation_options)`。
+         `FitResult.loadings()` と同じコード、基準、既定、ニュートンでの仕上げ、列の反転（§41.6）。これで
+         $\boldsymbol\Lambda_s^*$、$\boldsymbol\Phi_s$、$\mathbf T_s$ を得る。
+      4. **符号と順序。** 回転の基準は列の符号つき置換で不変なので、各抽出を基準に合わせる。列の置換
+         $\mathbf P_s$ と符号 $\mathbf S_s$ は $\operatorname{tr}(\mathbf S_s\mathbf P_s^\top\boldsymbol\Lambda_s^{*\top}
+         \boldsymbol\Lambda_{\text{ref}})$ を最大にするもので、$|\boldsymbol\Lambda_s^{*\top}
+         \boldsymbol\Lambda_{\text{ref}}|$ の線形割り当て（Kuhn, 1955。`scipy.optimize.linear_sum_assignment`）と、
+         対応した要素の符号で決める。最初の基準は $\mathbf L_0$ を回転したもので、その後は揃えた抽出の平均を基準にして、
+         どの抽出も変わらなくなるまで繰り返す（最大 20 回）。これは Papastamoulis & Ntzoufras（2022）の回転・符号・
+         置換のアルゴリズムの符号と置換の段階。
+      $\mathbf G_s=\mathbf R_s\mathbf T_s^{-\top}\mathbf P_s\mathbf S_s$（斜交。直交回転では $\mathbf T_s$）とし、
+      報告する傾きは $\mathbf A_s\mathbf G_s$（§41.7 の BA-EM の $\mathbf A^*$）、受検者は
+      $\mathbf S_s\mathbf P_s^\top\mathbf T_s^\top\mathbf R_s^\top\boldsymbol\theta_{is}$ で、これはすべての
+      $\eta_{ij}$ を保つ。$\boldsymbol\Phi_s$ も同じく置換して反転する。`rotation="none"` は手順 2 と 4 だけを行う
+      （主軸の向き）。BA-EM の `"none"` と違い、アンカーの項目によらない。
+    - **要約。** $\hat R$、bulk と tail の ESS、MCSE、分位点は、揃えた抽出で計算した `summary()` のもの。揃えは
+      基準を通してすべての抽出を使うが、これはラベルを付け直すどの方法でも同じ（Papastamoulis & Ntzoufras,
+      2022）。共通性 $h_{js}^2=\lVert\boldsymbol\lambda_{js}\rVert^2$、切片、閾値は不変で、揃える必要はない
+      （$\boldsymbol\theta\sim N(\mathbf 0,\mathbf I)$ なので $d_j$ は $\mathbf R$ で変わらない）。
+      `GibbsResult.loadings` は $\boldsymbol\Lambda^*_s$（連鎖、抽出、項目、$K$）、`communality` は $h^2_s$、`a` は
+      回転した傾き $\mathbf A_s\mathbf G_s$、`factor_correlation` は $\boldsymbol\Phi_s$（直交回転では `None`）を持つ。
+      `summary()` の行は負荷の `("F1", item)`、…、`("h2", item)`、`("a1", item)`、…、`("cor", "F1~F2")`。カーネルが
+      累積する受検者のモーメントは抽出時の向きなので、`theta_mean`/`theta_sd` は回転した受検者の抽出から作り、
+      `store_theta=True` が要る（そうでなければ NaN）。
+    - **移動。** 残すもの: 両方のリンク、両方の項目の更新、段階反応モデル、位置の移動（厳密。$\mathbf a_j$ の
+      事前平均は入らない）、$\boldsymbol\Phi=\mathbf I$ での項目 16 の因子ごとの尺度の移動。尺度の移動は
+      $\mathbf A$ の列を $s>0$ 倍してすべての符号を保つので、ガンマの提案と傾きの事前分布の比は $\mu_a=0$、切断なしの
+      項目 16 のものになる。$(\mathbf A,\boldsymbol\theta)$ を一様に無作為に回転する移動は確率 1 で受理され、回転した
+      要約を何も変えないので加えない。**扱わないもの:** 多群（拒否。BA-EM も探索的モデルでは多群を拒否する、
+      §41.3。焦点群の因子ごとの平均と SD は回転で不変ではないので、後処理に要る不変性を事後分布が失う）、
+      当て推量（項目 16 と同じ）、Rasch の形（回転する自由な傾きがない）、ASIS（項目 16 と同じ）。
+    - **カーネル。** 静的なフラグ 1 つ、`Moves(unconstrained_slopes=True)` で、`factors=True` とだけ使う。拡大データの
+      更新（2 値と段階反応）では $\mathbf a_j$ を $N(\mathbf Q_j^{-1}\mathbf t_j,\mathbf Q_j^{-1})$ から（コレスキー
+      分解で）まとめて抽出し、両方の周辺化した更新では正の棄却を外す。データはすべて 1 の `slope_mask` を、事前分布は
+      $\mu_a=0$ を持つ。確認的なパターンと 1 因子の抽出はこのフラグを通らないので、ビット単位で変わらない。回転と
+      揃えは Python の外側の層の NumPy と SciPy（`_gibbs_exploratory.py`）で、jit の外で行う。
+    - **検証。** $K=2$ での同時分布の検定（項目 9）を回転不変な統計量で行う。$\mathbf A\mathbf A^\top$ の要素、
+      $\lVert\boldsymbol\theta_i\rVert^2$、$\mathbf a_j^\top\boldsymbol\theta_i$、切片または閾値を、素朴な掃引、各移動、
+      すべての移動、ロジスティックのリンク、段階反応の項目で調べ、壊した版が失敗する（MCSE の 8 倍超）ことも確かめる。
+      回転を除いた負荷行列の回収: 真値へのプロクラステスの後、因子ごとのタッカーの一致係数が 0.95 を超える。回転した
+      負荷の事後平均が `with_exploratory_factors` の `fit()` と `loadings()` に一致する（ロジスティック 2PL、中程度の
+      $N$）。既知の置換と符号の反転を入れた合成の抽出での揃え。決定性と指定の誤り。
+    - **外部の参照値（V95m）。** 同じモデルと事前分布（制約のない $\mathbf a_j\sim N(\mathbf 0,\sigma_a^2\mathbf I)$、
+      $\boldsymbol\theta_i\sim N(\mathbf 0,\mathbf I)$）の NumPyro の NUTS:
+      `validation/numpyro/v95m_exploratory_reference.py` → `tests/reference/gibbs/v95m_exploratory_numpyro.json`。
+      回転不変な量、すなわち共通性、切片、$\boldsymbol\Lambda\boldsymbol\Lambda^\top$ の非対角要素、受検者の一部の
+      $\lVert\boldsymbol\theta_i\rVert^2$ を V95g と同じく比べる。両方のサンプラーの回転した負荷も、それぞれ上の手順で
+      揃えて比べる。
 
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
@@ -5710,6 +5796,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Albert, J. H. (1992). Bayesian estimation of normal ogive item response curves using Gibbs sampling. *Journal of Educational Statistics*, 17(3), 251–269.
 - Albert, J. H., & Chib, S. (1993). Bayesian analysis of binary and polychotomous response data. *Journal of the American Statistical Association*, 88(422), 669–679.
 - Asparouhov, T. (2005). Sampling weights in latent variable modeling. *Structural Equation Modeling*, 12(3), 411–434.
+- Aßmann, C., Boysen-Hogrefe, J., & Pape, M. (2016). Bayesian analysis of static and dynamic factor models: An ex-post approach towards the rotation problem. *Journal of Econometrics*, 192(1), 190–206.
 - Auerswald, M., & Moshagen, M. (2019). How to determine the number of factors to retain in exploratory factor analysis: A comparison of extraction methods under realistic conditions. *Psychological Methods*, 24(4), 468–491.
 - Barnard, J., & Rubin, D. B. (1999). Small-sample degrees of freedom with multiple imputation. *Biometrika*, 86(4), 948–955.
 - Barton, M. A., & Lord, F. M. (1981). An upper asymptote for the three-parameter logistic item-response model. *ETS Research Report Series*, RR-81-20.
@@ -5738,6 +5825,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Cai, L. (2010). High-dimensional exploratory item factor analysis by a Metropolis–Hastings Robbins–Monro algorithm. *Psychometrika*, 75(1), 33–57.
 - Cai, L. (2010). Metropolis–Hastings Robbins–Monro algorithm for confirmatory item factor analysis. *Journal of Educational and Behavioral Statistics*, 35(3), 307–335.
 - Candell, G. L., & Drasgow, F. (1988). An iterative procedure for linking metrics and assessing item bias in item response theory. *Applied Psychological Measurement*, 12(3), 253–260.
+- Carvalho, C. M., Chang, J., Lucas, J. E., Nevins, J. R., Wang, Q., & West, M. (2008). High-dimensional sparse factor modeling: Applications in gene expression genomics. *Journal of the American Statistical Association*, 103(484), 1438–1456.
 - Casella, G., & Berger, R. L. (2002). *Statistical Inference* (2nd ed.). Duxbury.
 - Chalmers, R. P. (2012). mirt: A multidimensional item response theory package for the R environment. *Journal of Statistical Software*, 48(6).
 - Chalmers, R. P. (2018). Model-based measures for detecting and quantifying response bias. *Psychometrika*, 83(3), 696–732.
@@ -5749,12 +5837,17 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Cook, R. D., & Johnson, M. E. (1981). A family of distributions for modelling non-elliptically symmetric multivariate data. *JRSS B*, 43(2), 210–218.
 - Cowles, M. K. (1996). Accelerating Monte Carlo Markov chain convergence for cumulative-link generalized linear models. *Statistics and Computing*, 6(2), 101–111.
 - Edwards, M. C. (2010). A Markov chain Monte Carlo approach to confirmatory item factor analysis. *Psychometrika*, 75(3), 474–497.
+- Erosheva, E. A., & Curtis, S. M. (2017). Dealing with reflection invariance in Bayesian factor analysis. *Psychometrika*, 82(2), 295–307.
 - Fox, J.-P., & Glas, C. A. W. (2001). Bayesian estimation of a multilevel IRT model using Gibbs sampling. *Psychometrika*, 66(2), 271–288.
 - Barnard, J., McCulloch, R., & Meng, X.-L. (2000). Modeling covariance matrices in terms of standard deviations and correlations, with application to shrinkage. *Statistica Sinica*, 10(4), 1281–1311.
+- Geweke, J., & Zhou, G. (1996). Measuring the pricing error of the arbitrage pricing theory. *Review of Financial Studies*, 9(2), 557–587.
 - Imai, K., & van Dyk, D. A. (2005). A Bayesian analysis of the multinomial probit model using marginal data augmentation. *Journal of Econometrics*, 124(2), 311–334.
 - Joe, H. (2006). Generating random correlation matrices based on partial correlations. *Journal of Multivariate Analysis*, 97(10), 2177–2189.
+- Kuhn, H. W. (1955). The Hungarian method for the assignment problem. *Naval Research Logistics Quarterly*, 2(1–2), 83–97.
 - Liu, X., & Daniels, M. J. (2006). A new algorithm for simulating a correlation matrix based on parameter expansion and reparameterization. *Journal of Computational and Graphical Statistics*, 15(4), 897–914.
 - Lewandowski, D., Kurowicka, D., & Joe, H. (2009). Generating random correlation matrices based on vines and extended onion method. *Journal of Multivariate Analysis*, 100(9), 1989–2001.
+- Lopes, H. F., & West, M. (2004). Bayesian model assessment in factor analysis. *Statistica Sinica*, 14(1), 41–67.
+- Papastamoulis, P., & Ntzoufras, I. (2022). On the identifiability of Bayesian factor analytic models. *Statistics and Computing*, 32, 23.
 - Sahu, S. K. (2002). Bayesian estimation and model choice in item response models. *Journal of Statistical Computation and Simulation*, 72(3), 217–232.
 - Gelman, A. (2006). Prior distributions for variance parameters in hierarchical models. *Bayesian Analysis*, 1(3), 515–534.
 - Geweke, J. (2004). Getting it right: Joint distribution tests of posterior simulators. *Journal of the American Statistical Association*, 99(467), 799–804.
@@ -5776,6 +5869,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Polson, N. G., Scott, J. G., & Windle, J. (2013). Bayesian inference for logistic models using Pólya–Gamma latent variables. *Journal of the American Statistical Association*, 108(504), 1339–1349.
 - Pratt, J. W. (1981). Concavity of the log likelihood. *Journal of the American Statistical Association*, 76(373), 103–106.
 - Rubin, D. B. (1987). *Multiple imputation for nonresponse in surveys*. Wiley.
+- Schönemann, P. H. (1966). A generalized solution of the orthogonal Procrustes problem. *Psychometrika*, 31(1), 1–10.
 - van Dyk, D. A., & Meng, X.-L. (2001). The art of data augmentation. *Journal of Computational and Graphical Statistics*, 10(1), 1–50.
 - van Dyk, D. A., & Park, T. (2008). Partially collapsed Gibbs samplers: Theory and methods. *Journal of the American Statistical Association*, 103(482), 790–796.
 - Vehtari, A., Gelman, A., Simpson, D., Carpenter, B., & Bürkner, P.-C. (2021). Rank-normalization, folding, and localization: An improved $\widehat{R}$ for assessing convergence of MCMC. *Bayesian Analysis*, 16(2), 667–718.
