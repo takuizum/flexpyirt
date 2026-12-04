@@ -233,3 +233,20 @@ def test_specification_errors(logistic: bool) -> None:
         _run(y, key=jax.random.key(0), item_step="hmc", n_warmup=19, logistic=logistic)
     with pytest.raises(SpecificationError, match="'hmc'"):
         _run(y, key=jax.random.key(0), item_step="nuts", logistic=logistic)
+    with pytest.raises(SpecificationError, match="group or factors"):
+        _run(
+            y,
+            key=jax.random.key(0),
+            item_step="hmc",
+            group=np.repeat([0, 1], 20),
+            scale_move=False,
+            logistic=logistic,
+        )
+    with pytest.raises(SpecificationError, match="group or factors"):
+        _run(
+            y,
+            key=jax.random.key(0),
+            item_step="hmc",
+            factors={"f1": ["i0", "i1"], "f2": ["i2", "i3"]},
+            logistic=logistic,
+        )

@@ -6714,7 +6714,9 @@ existing quadrature grid.
      relate ASIS with a group-generated ancillary augmentation to PX-DA and Liu & Sabatti's moves).
    - **HMC for the item block** (decision, 2026-12-04), `item_step="hmc"`, as a comparison. The
      persons keep their conjugate draw; each item pair is then updated by one Hamiltonian Monte
-     Carlo transition (Neal, 2011) on the same conditional as the collapsed step.
+     Carlo transition (Neal, 2011) on the same conditional as the collapsed step. Only for the
+     one-group, one-factor 2PL (`gibbs_probit_2pl`, `gibbs_logistic_2pl`); `group=` and `factors=`
+     with `item_step="hmc"` raise `SpecificationError`.
      - *Target.* $p(a_j,d_j\mid\boldsymbol\theta,\mathbf y)\propto\exp\ell_j(a_j,d_j)$ with the
        augmentation ($Z$ or $\omega$) integrated out: $\ell_j=\sum_im_{ij}\log F(s_{ij}\eta_{ij})
        +\log\pi(a_j,d_j)$, $F=\Phi$ or the logistic function, the function the collapsed step

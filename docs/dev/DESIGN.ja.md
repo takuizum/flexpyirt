@@ -5048,6 +5048,8 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
      ASIS を PX-DA や Liu & Sabatti の移動と関係づけている）。
    - **項目ブロックの HMC**（決定、2026-12-04）、`item_step="hmc"`、比較用。受検者は共役の抽出のままにし、続いて各項目の組を、
      周辺化した更新と同じ条件付き分布の上での 1 回のハミルトニアン・モンテカルロ（HMC）の遷移（Neal, 2011）で更新する。
+     1 群・1 因子の 2PL（`gibbs_probit_2pl`、`gibbs_logistic_2pl`）だけで、`item_step="hmc"` に `group=` か `factors=` を
+     渡すと `SpecificationError`。
      - *目標分布。* データ拡大（$Z$ または $\omega$）を積分消去した $p(a_j,d_j\mid\boldsymbol\theta,\mathbf y)\propto
        \exp\ell_j(a_j,d_j)$。$\ell_j=\sum_im_{ij}\log F(s_{ij}\eta_{ij})+\log\pi(a_j,d_j)$、$F=\Phi$ またはロジスティック関数で、
        周辺化した更新がすでに評価している関数である。そこと同じく、「データ拡大と $\boldsymbol\theta$ を引き、データ拡大を捨てる」
