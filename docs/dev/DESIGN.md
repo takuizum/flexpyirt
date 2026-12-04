@@ -7607,7 +7607,9 @@ existing quadrature grid.
       (`guessing_step="joint"`, the default); the correlation step; the population step
       (orthogonal factors with groups); the location move; the scale moves. $W$, $g$ and the joint
       step take their random numbers from `fold_in` of the augmentation's key, as in item 15, so
-      **with $K=1$ the factor sweep gives the 3PL draws of item 15** (measured below).
+      **with $K=1$ the factor sweep gives the 3PL draws of item 15** (largest relative difference
+      $1.3\times10^{-11}$ over 2 chains × 60 sweeps, both links, both `guessing_step` values, both item
+      steps, with groups).
     - **Identification (decision).** The conditions of item 16 still hold and are still checked:
       location and scale by the prior, rotation by the zeros of $\mathbf Q$, reflection by the
       positive slopes. Guessing adds no rotational freedom, since $g_j$ belongs to one item and the
@@ -7651,6 +7653,12 @@ existing quadrature grid.
       cross-loadings): `validation/numpyro/v95n_factors_3pl_reference.py` →
       `tests/reference/gibbs/v95n_factors_3pl_numpyro.json`, compared as in V95g. The ESS and
       $\hat R$ of $g$ and of the correlation are reported for both samplers.
+    - **Mixing (measured on V95n).** 600 persons, 10 items, logistic, joint step, 4 chains × 5,000
+      draws after 1,000 warm-up (292 s): bulk ESS of $g_j$ 2,393 to 4,322 (median 3,225), largest
+      $\hat R$ 1.0020; the correlation 1,057, $\hat R$ 1.0025; slopes and intercepts 1,906 to 3,963.
+      Acceptance: joint step 0.78, correlation step 0.98, scale moves 0.88. The correlation mixes
+      more slowly than in the 2PL, as $g_j$ and the slopes do in item 15; on simulated probit data
+      with 4 × 500 draws $\hat R$ reached 1.11, so short probit runs need more draws.
 
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.

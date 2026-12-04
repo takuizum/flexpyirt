@@ -5737,7 +5737,8 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       入らない。$W$ はそのあと古くなり、項目 15 と同じく次の掃引で抽出し直す。
     - **掃引。** $W$、拡大、受検者、$W$ を与えた項目、$g\mid W$、同時の更新（`guessing_step="joint"`、既定）、
       相関の更新、母集団の更新（多群の直交因子）、位置の移動、尺度の移動。$W$、$g$、同時の更新は項目 15 と同じく
-      拡大の鍵の `fold_in` から乱数を取るので、**$K=1$ の因子の掃引は項目 15 の 3PL の抽出を返す**（下で測った）。
+      拡大の鍵の `fold_in` から乱数を取るので、**$K=1$ の因子の掃引は項目 15 の 3PL の抽出を返す**（2 チェーン × 60 掃引で相対差の最大
+      $1.3\times10^{-11}$。両方のリンク、`guessing_step` の両方の値、両方の項目の更新、多群）。
     - **識別（決定）。** 項目 16 の条件はそのまま成り立ち、そのまま検査する: 位置と尺度は事前分布、回転は
       $\mathbf Q$ のゼロ、反転は正の傾き。$g_j$ は 1 つの項目のもので、尤度は $\eta$ を通してしか
       $\boldsymbol\theta$ に依存しないので、当て推量は回転の自由度を増やさない。しかし $g_j$ は
@@ -5773,6 +5774,11 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       事前分布の NumPyro の NUTS（ロジスティック、交差負荷のある相関した 2 因子）:
       `validation/numpyro/v95n_factors_3pl_reference.py` → `tests/reference/gibbs/v95n_factors_3pl_numpyro.json`。
       V95g と同じく比べる。$g$ と相関の ESS と $\hat R$ を両方のサンプラーについて報告する。
+    - **混合（V95n で測った）。** 600 人、10 項目、ロジスティック、同時の更新、ウォームアップ 1,000 のあと
+      4 チェーン × 5,000 抽出（292 秒）: $g_j$ のバルク ESS は 2,393 から 4,322（中央値 3,225）、最大の
+      $\hat R$ 1.0020。相関は 1,057、$\hat R$ 1.0025。傾きと切片は 1,906 から 3,963。受理率: 同時の更新 0.78、
+      相関の更新 0.98、尺度の移動 0.88。項目 15 で $g_j$ と傾きがそうだったように、相関は 2PL より遅く混合する。
+      プロビットの模擬データで 4 × 500 抽出では $\hat R$ が 1.11 になったので、短いプロビットの実行にはもっと抽出が要る。
 
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.

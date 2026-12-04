@@ -409,8 +409,15 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
     step in partial correlations, one scale move per factor with the correlation held fixed;
     groups with orthogonal factors): joint-distribution test for each move with two broken steps
     detected, recovery, one factor equal to the one-factor sampler draw for draw, and V95l against
-    NUTS in NumPyro pass locally (checked when they pass in the nightly CI). Exploratory models,
-    correlated factors with groups and factors with guessing (the 3PL) are not offered yet.
+    NUTS in NumPyro pass locally (checked when they pass in the nightly CI). Exploratory models
+    and correlated factors with groups are not offered yet.
+  - [ ] Several factors with guessing (`factors=` / `correlated=` on the 3PL samplers, DESIGN
+    §43.18: the indicators $W$ from every factor, the several-factor sweep on $W$, and the joint
+    step on $(\mathbf a_j, d_j, \mathrm{logit}\,g_j)$ with masked slopes; at least three items
+    per factor): joint-distribution test for each move, both links, correlated and orthogonal
+    factors and groups, with two broken steps detected, recovery, one factor equal to the 3PL
+    sampler draw for draw, and V95n against NUTS in NumPyro pass locally (checked when they pass
+    in the nightly CI). Exploratory factors with guessing are not offered yet.
 
 ## Ongoing
 - [ ] Validate against the latest R mirt on GitHub, with a scheduled reference check (#74).
