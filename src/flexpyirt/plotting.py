@@ -7,7 +7,8 @@ it the plot functions raise :class:`~flexpyirt.errors.MissingDependencyError`.
 The functions are thin: every number they draw comes from a public function returning a
 DataFrame (:func:`~flexpyirt.item_probabilities`, :func:`~flexpyirt.empirical_item_curve`,
 :func:`~flexpyirt.item_information`, :func:`~flexpyirt.test_information`,
-:func:`~flexpyirt.expected_score`, :func:`~flexpyirt.wright_map_table`), and only those
+:func:`~flexpyirt.expected_score`, :func:`~flexpyirt.wright_map_table`,
+:func:`~flexpyirt.item_parameter_covariance`), and only those
 numbers are validated. They return matplotlib objects and never call ``plt.show()``.
 """
 
@@ -24,6 +25,7 @@ from flexpyirt.curves import (
     PersonMethod,
     _select_items,
     empirical_item_curve,
+    item_parameter_covariance,
     item_probabilities,
     wright_map_table,
 )
@@ -47,6 +49,7 @@ __all__ = [
     "plot_expected_score",
     "plot_information",
     "plot_item_curves",
+    "plot_parameter_ellipses",
     "plot_wright_map",
 ]
 
@@ -55,6 +58,10 @@ r"""Default :math:`\theta` grid of the curves."""
 _PANEL_COLUMNS = 3
 """Panels per row of :func:`plot_item_curves`."""
 _THETA_LABEL = r"$\theta$"
+_INNER_FILL_ALPHA = 0.18
+"""Fill opacity of the innermost ellipse of :func:`plot_parameter_ellipses`."""
+_FILL_ALPHA_RATIO = 0.4
+"""Each further ellipse is filled at this fraction of the opacity of the one inside it."""
 
 
 def _pyplot() -> ModuleType:
@@ -409,3 +416,121 @@ def plot_wright_map(
     if len(groups) > 1:
         right.legend(fontsize="small")
     return figure  # type: ignore[no-any-return]
+
+
+def plot_parameter_ellipses(
+    res: FitResult,
+    x: str = "d",
+    y: str = "a",
+    *,
+    items: str | Sequence[str] | None = None,
+    group: str | None = None,
+    radii: Sequence[float] = (1.0, 2.0),
+    labels: bool = True,
+    ax: Axes | None = None,
+) -> Axes:
+    r"""Plot each item's estimates of two parameters with their joint sampling ellipses.
+
+    For item :math:`j` with estimates :math:`\hat{\boldsymbol\xi}_j=(\hat x_j,\hat y_j)^\top` and
+    covariance :math:`\hat{\boldsymbol\Sigma}_j` (:func:`~flexpyirt.item_parameter_covariance`,
+    the block of ``res.vcov``), the ellipse of radius :math:`r` is
+
+    .. math::
+
+        \{\boldsymbol\xi:(\boldsymbol\xi-\hat{\boldsymbol\xi}_j)^\top
+        \hat{\boldsymbol\Sigma}_j^{-1}(\boldsymbol\xi-\hat{\boldsymbol\xi}_j)\le r^2\},
+
+    with axes along the eigenvectors of :math:`\hat{\boldsymbol\Sigma}_j` and half-lengths
+    :math:`r\sqrt{\lambda}`. Under asymptotic normality it covers the true value with
+    probability :math:`1-e^{-r^2/2}` (:math:`\chi^2_2`): 39% for :math:`r=1` and 86% for
+    :math:`r=2` (not the 68% and 95% of one parameter); ``radii=(2.4477,)`` gives a 95%
+    region. The inner ellipse is filled darkest and each outer one lighter. A fixed parameter
+    flattens the ellipse to a segment. A multiple-group model draws every group in its own
+    colour unless ``group`` names one.
+
+    Parameters
+    ----------
+    res : FitResult
+        A fitted model with a covariance matrix (``se`` not ``None``).
+    x, y : str, default "d" and "a"
+        Parameter names on the x and y axes, as in ``res.parameters["param"]``.
+    items : str or sequence of str, optional
+        Items to draw. Default: every item that has both parameters.
+    group : str, optional
+        Group name (default: every group of a multiple-group model).
+    radii : sequence of float, default (1.0, 2.0)
+        Mahalanobis radii :math:`r` of the ellipses (1σ and 2σ), each positive.
+    labels : bool, default True
+        Write the item name beside each estimate.
+    ax : matplotlib Axes, optional
+        Axes to draw into (default: a new figure).
+
+    Returns
+    -------
+    matplotlib Axes
+
+    Raises
+    ------
+    MissingDependencyError
+        If matplotlib is not installed.
+    SpecificationError
+        As :func:`~flexpyirt.item_parameter_covariance`, or for empty or non-positive
+        ``radii``.
+    """
+    plt = _pyplot()
+    from matplotlib.patches import Ellipse, Patch
+
+    sizes = [float(r) for r in radii]
+    if not sizes or not all(np.isfinite(r) and r > 0 for r in sizes):
+        raise SpecificationError(f"radii must be positive numbers, got {list(radii)!r}.")
+    table = item_parameter_covariance(res, x, y, items=items, group=group)
+    axes = _new_axes(ax)
+    colors = plt.rcParams["axes.prop_cycle"].by_key()["color"]
+    multigroup = "group" in table.columns
+    groups = list(dict.fromkeys(table["group"])) if multigroup else [None]
+    ordered = sorted(sizes)
+    alphas = {r: _INNER_FILL_ALPHA * _FILL_ALPHA_RATIO**k for k, r in enumerate(ordered)}
+    for g_pos, g in enumerate(groups):
+        color = colors[g_pos % len(colors)]
+        rows = table if g is None else table[table["group"] == g]
+        values = rows[["x", "y", "x_var", "y_var", "covariance"]].to_numpy(dtype=np.float64)
+        for item, (x_hat, y_hat, x_var, y_var, cov_xy) in zip(rows["item"], values, strict=True):
+            center = (float(x_hat), float(y_hat))
+            cov = np.array([[x_var, cov_xy], [cov_xy, y_var]])
+            eigenvalues, eigenvectors = np.linalg.eigh(cov)
+            eigenvalues = np.clip(eigenvalues, 0.0, None)
+            angle = float(np.degrees(np.arctan2(eigenvectors[1, 1], eigenvectors[0, 1])))
+            for r in reversed(ordered):
+                axes.add_patch(
+                    Ellipse(
+                        center,
+                        2.0 * r * float(np.sqrt(eigenvalues[1])),
+                        2.0 * r * float(np.sqrt(eigenvalues[0])),
+                        angle=angle,
+                        facecolor=color,
+                        edgecolor=color,
+                        alpha=alphas[r],
+                        linewidth=1.2 if r == ordered[0] else 0.6,
+                    )
+                )
+            if labels:
+                axes.annotate(
+                    str(item),
+                    center,
+                    xytext=(5, 5),
+                    textcoords="offset points",
+                    fontsize="small",
+                )
+        axes.scatter(
+            rows["x"].to_numpy(), rows["y"].to_numpy(), color=color, s=14, zorder=3, label=g
+        )
+    axes.autoscale_view()
+    axes.set_xlabel(x)
+    axes.set_ylabel(y)
+    handles, names = axes.get_legend_handles_labels()
+    gray = "0.4"
+    for r in ordered:
+        handles.append(Patch(facecolor=gray, edgecolor=gray, alpha=alphas[r]))
+        names.append(f"r = {r:g} ({1.0 - np.exp(-0.5 * r * r):.0%})")
+    axes.legend(handles, names, fontsize="small")
+    return axes

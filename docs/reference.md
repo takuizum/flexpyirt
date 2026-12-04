@@ -31,7 +31,7 @@ Apart from the first one or two, arguments of public functions are keyword-only 
 - Observed-score DIF (flexpyctt): [`mantel_haenszel`](#mantel_haenszel), [`mantel`](#mantel), [`generalized_mantel_haenszel`](#generalized_mantel_haenszel), [`logistic_dif`](#logistic_dif), [`DIFResult`](#difresult)
 - Information and reliability: [`item_information`](#item_information), [`test_information`](#test_information), [`information_matrix`](#information_matrix), [`expected_score`](#expected_score), [`reliability`](#reliability)
 - Summed scores: [`summed_score_table`](#summed_score_table), [`summed_score_distribution`](#summed_score_distribution)
-- Plots: [`item_probabilities`](#item_probabilities), [`empirical_item_curve`](#empirical_item_curve), [`wright_map_table`](#wright_map_table), [`WrightMapTable`](#wrightmaptable), [`flexpyirt.plotting`](#flexpyirtplotting)
+- Plots: [`item_probabilities`](#item_probabilities), [`empirical_item_curve`](#empirical_item_curve), [`wright_map_table`](#wright_map_table), [`WrightMapTable`](#wrightmaptable), [`item_parameter_covariance`](#item_parameter_covariance), [`flexpyirt.plotting`](#flexpyirtplotting)
 - IRT equating: [`irt_equate`](#irt_equate), [`IRTEquatingResult`](#irtequatingresult), [`score_distribution`](#score_distribution), [`scale_table`](#scale_table)
 - Model comparison and simulation: [`compare_fits`](#compare_fits), [`simulate_responses`](#simulate_responses), [`SimulatedData`](#simulateddata)
 - Classification: [`classification_accuracy`](#classification_accuracy), [`ClassificationResult`](#classificationresult)
@@ -2788,6 +2788,31 @@ A named tuple of two DataFrames (`persons, items = wright_map_table(...)` unpack
 | `persons` | `theta` per respondent, with the index of `data` (and a leading `group` column for a multiple-group model) |
 | `items` | One row per item threshold: `item`, `category` ($1,\dots,K_j-1$), `location` (with a leading `group` column and every group's thresholds for a multiple-group model) |
 
+### `item_parameter_covariance`
+
+```text
+item_parameter_covariance(res, x="d", y="a", *, items=None, group=None) -> DataFrame
+```
+
+Each item's estimates of two parameters and their $2\times2$ sampling covariance, the block of
+`res.vcov` at the two parameters' `free_id` (so it follows the fit's `se` method). Unlike the
+other functions of this section it works for any model, multidimensional ones included. A fixed
+parameter has variance and covariance 0.
+
+| Argument | Type | Description |
+|---|---|---|
+| `res` | `FitResult` | A fitted model with `vcov` (`se` not `None`) |
+| `x`, `y` | str | Parameter names as in `res.parameters["param"]`, default `"d"` and `"a"` |
+| `items` | str / list[str], optional | Items to include (default: every item that has both parameters) |
+| `group` | str, optional | Group name (default: every group of a multiple-group model) |
+
+**Returns**: `DataFrame` with one row per item: `item`, `x`, `y` (estimates), `x_var`, `y_var`,
+`covariance`, `correlation` (NaN when a variance is 0), and a leading `group` column for a
+multiple-group model.
+
+**Raises**: `SpecificationError` without `vcov`, for `x == y`, an unknown item or group, or an
+item without parameter `x` or `y`.
+
 ### `flexpyirt.plotting`
 
 ```text
@@ -2795,6 +2820,7 @@ plot_item_curves(res, items=None, *, data=None, group=None, n_bins=10, theta=Non
 plot_information(res, items=None, *, standard_error=False, group=None, theta=None, ax=None) -> Axes
 plot_expected_score(res, *, group=None, theta=None, ax=None) -> Axes
 plot_wright_map(res, data, *, group=None, item_names=None, method="EAP", n_bins=30) -> Figure
+plot_parameter_ellipses(res, x="d", y="a", *, items=None, group=None, radii=(1.0, 2.0), labels=True, ax=None) -> Axes
 ```
 
 Import with `from flexpyirt.plotting import ...`. Needs matplotlib (`pip install
@@ -2808,6 +2834,7 @@ Import with `from flexpyirt.plotting import ...`. Needs matplotlib (`pip install
 | `plot_information` | Test information, or the information of `items`; `standard_error=True` adds the SE on a second y axis (`ax.twinx()`). `group=` is a group name (default: every group) | [`test_information`](#test_information), [`item_information`](#item_information) |
 | `plot_expected_score` | Test characteristic curve, one line per group by default | [`expected_score`](#expected_score) (`total`) |
 | `plot_wright_map` | Horizontal histogram of the person scores (`n_bins` bins) beside the item thresholds, sharing the $\theta$ axis | [`wright_map_table`](#wright_map_table) |
+| `plot_parameter_ellipses` | Each item's estimates of `x` and `y` with nested ellipses $\{\xi:(\xi-\hat\xi)^\top\hat\Sigma^{-1}(\xi-\hat\xi)\le r^2\}$ for $r$ in `radii` (Mahalanobis radii; coverage $1-e^{-r^2/2}$, 39% and 86% for 1 and 2, shown in the legend), the inner one filled darker; one colour per group; `labels=` writes the item names. Any model with `vcov` | [`item_parameter_covariance`](#item_parameter_covariance) |
 
 ---
 

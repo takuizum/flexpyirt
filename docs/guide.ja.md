@@ -656,6 +656,33 @@ print((res_sw.parameters["se"] / res.parameters["se"]).describe())  # モデル�
 `vcov` から計算し、固定パラメタは分散に寄与しない（`a = 1` 固定の Rasch / PCM では `b_se = d_se` /
 `b1_se = d1_se`）。`se=None` のとき、または閾値に入るパラメタがすべて固定のときは NaN になる。
 
+**2 つのパラメタの同時楕円。** 同じ項目のパラメタの推定値は互いに相関しており、その共分散も `vcov` に
+入っている。`item_parameter_covariance(res, x, y)` は項目ごとに 2 つのパラメタの推定値と、`vcov` の
+$2\times2$ のブロック（`x_var`、`y_var`、`covariance`、`correlation`）を返す。`plot_parameter_ellipses()`
+はそれを推定値を中心とする入れ子の楕円として描く（既定では x 軸が $d$、y 軸が $a$）。
+
+```python
+from flexpyirt import item_parameter_covariance
+from flexpyirt.plotting import plot_parameter_ellipses
+
+ellipses = item_parameter_covariance(res)  # x = d, y = a
+print(ellipses.head(3).round(3))  # item, x, y, x_var, y_var, covariance, correlation
+ax_ellipses = plot_parameter_ellipses(res)  # 項目ごとの 1σ と 2σ の楕円
+```
+
+![d と a の同時楕円](images/plots/parameter_ellipses.png)
+
+- `radii=(1.0, 2.0)` はマハラノビス半径で、「1σ」と「2σ」にあたる。パラメタが 2 つのとき、この領域が
+  真値を含む確率は $1-e^{-r^2/2}$ で約 39% と 86% になり、1 つのパラメタの 68%・95% とは違う。
+  `radii=(2.4477,)` で 95% の領域を描く。凡例にこの確率を示す。内側の楕円ほど濃く塗る。
+- 傾きが相関を表す。$d<0$ の項目と $d>0$ の項目はたいてい逆向きに傾く。ほとんどの回答が 1 つの
+  カテゴリに偏ると、傾きと切片の効果を区別しにくくなるため。
+- `res.parameters["param"]` の任意の 2 つを組み合わせられる（3PL 項目の `"g"`、GRM 項目の `"d1"` と
+  `"d2"`、2 因子モデルの `"a1"` と `"a2"`）。固定パラメタがあると楕円は線分になる。多群モデルは群ごとに
+  色を変えて描く。
+- 楕円は推定に使った `se` の方法の共分散で描く（`se="sandwich"` ならロバストな楕円）。楕円は項目ごとで、
+  項目をまたぐ共分散は描かない。
+
 ### ブートストラップ
 
 `FitResult.bootstrap(data, key=...)` は推定に使ったデータと同じ形のデータを `n_replicates` 組作り、それらすべてで
