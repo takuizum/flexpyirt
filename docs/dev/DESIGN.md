@@ -7580,7 +7580,7 @@ existing quadrature grid.
       |---|---|---|---|---|---|
       | logistic 2PL | `gibbs_logistic_2pl` | `TwoPL`, MLE | 5,000 | 10 | $a_j$, $d_j$ |
       | Rasch | `gibbs_logistic_rasch` | `Rasch` (latent variance free), MLE | 5,000 | 10, $\tau=1.3$ | $d_j$, $\tau$ |
-      | logistic 3PL | `gibbs_logistic_3pl` | `ThreePL` with the sampler's priors, MAP | 8,000 | 10 | $a_j$, $d_j$, $g_j$ |
+      | logistic 3PL | `gibbs_logistic_3pl` | `ThreePL` with the sampler's priors, MAP | 5,000 | 10 | $a_j$, $d_j$, $g_j$ |
       | several groups | `gibbs_probit_2pl(group=)` | normal-ogive 2PL, 3 groups, items equal across groups, MLE | 4,000 + 3,000 + 3,000 | 10 | $a_j$, $d_j$, focal $\mu_g$, $\sigma_g$ |
       | correlated factors | `gibbs_probit_2pl(factors=)` | normal-ogive 2PL, `with_factors` (correlated), MLE | 5,000 | 6 + 6, one cross-loading | free $a_{jk}$, $d_j$, $\rho_{12}$ |
       | graded | `gibbs_probit_graded` | normal-ogive graded, MLE | 5,000 | 6 four-category, 2 binary | $a_j$, $d_{jk}$ |
@@ -7641,7 +7641,61 @@ existing quadrature grid.
       (item 18) and correlated factors with groups (item 19), which can add a case here when they
       land. The persons' posteriors are not compared: their posteriors stay wide at any $N$ (fixed
       test length), so BvM does not apply.
-    - **Results.** Filled in from the runs.
+    - **ESS floor (decision after the first runs, 2026-12-04).** The Monte Carlo allowance is only as
+      good as the MCSE, which needs a reasonable ESS. The first 3PL run (8,000 persons) had ESS
+      11–112 per 1,000 draws, so its allowance reached 1.2 SE and the check was nearly empty. The
+      test therefore also requires `ess_basic` (the ESS of `mcse_mean`) of at least 50 for every
+      compared parameter (the allowance is then at most $4/\sqrt{50}=0.57$ SE); the other cases have
+      89 or more. The 3PL cannot meet it at a test's cost (a 10-fold longer run), so its floor is 10
+      and its check is weaker; this is reported as a finding below, not a tolerance. The 3PL case
+      moved from 8,000 to 5,000 persons: the ESS was no better at 8,000 and the run cost 1.6 times as
+      much.
+    - **Results (2026-12-04).** 2 chains × 500 draws, on 4 cores of a shared, heavily loaded VM
+      (times are wall clock there; the Gibbs run is nearly all of it, `fit()` takes 10–35 s). $z$ and
+      the SD ratio as defined above; "limit" is the parameter's own allowance at the largest value;
+      ESS is `ess_basic`. Every parameter is within its limits.
+
+      | Case | Parameters | mean $z$ | max $z$ (limit) | SD ratio range | max $\lvert$ratio $-1\rvert$ (limit) | min ESS | Time |
+      |---|---|---|---|---|---|---|---|
+      | logistic 2PL | 20 | 0.035 | 0.10 (0.42) | 0.95–1.05 | 0.054 (0.21) | 246 | 6.5 min |
+      | Rasch | 11 | 0.039 | 0.10 (0.32) | 0.97–1.02 | 0.027 (0.20) | 527 | 5.4 min |
+      | logistic 3PL | 30 | 0.223 | 0.63 (0.84) | 0.92–1.17 | 0.171 (0.34) | 25 | 7.0 min |
+      | several groups | 24 | 0.064 | 0.15 (0.42) | 0.95–1.07 | 0.065 (0.27) | 114 | 4.5–17 min |
+      | correlated factors | 26 | 0.059 | 0.21 (0.52) | 0.90–1.06 | 0.096 (0.21) | 89 | 1.8 min |
+      | probit graded | 28 | 0.049 | 0.17 (0.45) | 0.94–1.05 | 0.062 (0.19) | 281 | 3.4 min |
+
+      The focal groups (several groups): $\mu_{\text{high}}$ 0.477 against 0.477 ($z=0.01$),
+      $\sigma_{\text{high}}$ 1.191 against 1.193 (0.06), $\mu_{\text{low}}$ −0.330 against −0.333
+      (0.09), $\sigma_{\text{low}}$ 0.799 against 0.801 (0.11); the factor correlation 0.398
+      against 0.397 (0.07); Rasch's $\tau$ 1.318 against 1.317 (0.06). For the five 2PL-type cases
+      the mean $z$ of 0.035–0.064 is what Monte Carlo error alone gives (MCSE 0.03–0.06 SE), so
+      the systematic difference is far below the 0.2 budget, and the SD ratios scatter around 1
+      within their MCSEs. The several-groups time varied fourfold with the load of the VM.
+    - **Findings (3PL).** (1) **The 3PL item block mixes slowly at large $N$**: ESS 25–120 per
+      1,000 draws at 5,000 persons and 11–112 at 8,000 for the logistic link, 9–124 at 8,000 for the
+      probit (`gibbs_probit_3pl`, same settings), and 256–811 per 8,000 draws in the long run below,
+      that is 3–12% of the draws, against 9–90% for the other models. The cause is not investigated
+      here (no sampler code in this item; the item steps are those of item 15); it makes the 3PL
+      case the costliest and its test the weakest (allowance up to 0.97 SE).
+      (2) **The 3PL posterior means sit systematically off the MAP, by up to a quarter of an SE.**
+      The short test run gave $z$ up to 0.63 (item 9), within the limits only through the Monte
+      Carlo allowance, so the same case was rerun offline with 2 chains × 4,000 draws after 500
+      warm-up (ESS 256–811; 28 minutes on 8 cores): mean $z$ 0.14, max 0.25 (item 9's $a$, limit
+      0.39), SD ratios 0.92–1.07, so the 0.63 was Monte Carlo error. What remains is not noise: for
+      all 10 items the posterior mean of $a_j$ is above the MAP (by 0.12–0.26 SE) and that of $d_j$
+      below (0.10–0.23 SE), while $g_j$ agrees (0.00–0.12 SE). Sign and size match the mean–mode
+      shift of a skewed posterior, $\gamma s/2$ in SE units from the draws' marginal skewness
+      $\gamma$: 0.15–0.31 for $a_j$ ($\gamma\approx0.3$–$0.6$) and −0.07 to −0.19 for $d_j$. (The
+      heuristic does not fit $g_j$, whose marginal skewness of about −0.4 would predict a shift
+      below the MAP; $g_j$ is bounded and enters with a Beta prior, and the joint mode is what
+      `fit()` finds, so marginal skewness need not locate it.) The 3PL posterior at 5,000 persons
+      is visibly non-normal, more than the 2PL-type models' (whose mean $z$ of 0.04–0.06 leaves no
+      room for a systematic shift beyond Monte Carlo error), so its systematic difference slightly
+      exceeds the 0.2 SE budget of the tolerance (0.25 for the worst parameter). That is a property of the posterior, not of the
+      sampler: the posterior mean and the posterior mode are different estimates, and BvM only
+      makes them meet as $N$ grows (the 8,000-person run's max of 0.37 at ESS ~50 does not resolve
+      it). The tolerance is not changed; the short test passes within its Monte Carlo allowance,
+      and the long-run values are recorded here.
 
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
