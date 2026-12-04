@@ -4930,7 +4930,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
    - **段階 C** — 多因子（$\boldsymbol\theta_i\sim N(\mathbf 0,\boldsymbol\Sigma)$、確認的なパターン。相関は LKJ 事前分布と
      Metropolis で更新）、多母集団、3PL（Béguin & Glas, 2001: 当て推量の潜在指示変数で $g_j$ がベータ共役になる）、
      段階反応モデル（Albert & Chib, 1993。閾値のギブスはほとんど動かないので、閾値は Cowles, 1996 の Metropolis で
-     まとめて更新）。計画は項目 12。多群は実装済み（項目 13）。
+     まとめて更新）。計画は項目 12。多群（項目 13）と段階反応モデル（項目 14）は実装済み。
 3. **事前分布と識別（段階 A）。** $\theta_i\sim N(0,1)$ で位置と尺度を固定する。$a_j\sim N(\mu_a,\sigma_a^2)$ を $a_j>0$ に
    切断（既定 $\mu_a=1$、$\sigma_a=1$）して反転 $(\theta,a)\to(-\theta,-a)$ を除く。$d_j\sim N(\mu_d,\sigma_d^2)$（既定 0、2）、
    それぞれ独立。当面はサンプラー専用の事前分布クラスを使い、`priors.py` に合わせるのは `experimental` を出る条件に含める。
@@ -5294,6 +5294,94 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       同じモデルと事前分布（プロビット 2PL、3 群）の NumPyro の NUTS: `validation/numpyro/v95h_groups_reference.py` →
       `tests/reference/gibbs/v95h_groups_numpyro.json`。V95g と同じく比べる（すべての $a_j$、$d_j$、$\mu_g$、$\sigma_g$ の
       平均と SD が差の MCSE の 4 倍以内）。
+14. **段階 C: 段階反応モデル（決定と実装、2026-12-04）。**
+    `gibbs_probit_graded(responses, *, key, n_categories=None, ...)`。引数は `gibbs_probit_2pl` と同じ
+    （`item_step="asis"` を除く）で、`group=` と `reference_group=` も取る。
+    - **モデル。** 項目 $j$ は $K_j\ge2$ 個の順序つきカテゴリ $0,\dots,K_j-1$ を持つ。`GRM(n_categories)` と
+      `GradedKernel` の傾き・切片の形で、ロジスティック関数の代わりに正規累積分布を使う:
+      $P(y_{ij}\ge k\mid\theta_i)=\Phi(a_j\theta_i+d_{jk})$、$k=1,\dots,K_j-1$、$d_{j1}>\dots>d_{j,K_j-1}$。
+      したがって $P(y_{ij}=k)=\Phi(a_j\theta_i+d_{jk})-\Phi(a_j\theta_i+d_{j,k+1})$、$d_{j0}=+\infty$、
+      $d_{jK_j}=-\infty$（Samejima, 1969）。$K_j=2$ のときは $d_j=d_{j1}$ のプロビット 2PL なので、2 値の項目と
+      多値の項目を 1 回の実行に自由に混ぜられる（混合形式）。$K_j$ の既定は、その項目で観測された最大の
+      コード + 1（2 以上）。`n_categories=`（整数、または項目ごと）で指定でき、たとえば最上位のカテゴリが
+      たまたま観測されなかったときに使う。
+    - **事前分布。** $a_j$ は項目 3 と同じ。1 項目の閾値は独立な $N(\mu_d,\sigma_d^2)$ を順序つきの集合に
+      制限したもの: $\pi(\mathbf d_j)\propto\prod_k\phi((d_{jk}-\mu_d)/\sigma_d)\,
+      \mathbf 1\{d_{j1}>\dots>d_{j,K_j-1}\}$。`GibbsPriors` の欄は 2PL の切片と同じ。正規化定数は
+      $1/(K_j-1)!$（独立同分布の正規の順序統計量）でパラメータによらないので、同時分布の検定では独立な
+      正規を並べ替えて $\mathbf d_j$ を抽出できる。$\theta$ と群は項目 3 と 13 と同じ。
+    - **データ拡大（Albert & Chib, 1993）。** $Z_{ij}=a_j\theta_i+\varepsilon_{ij}$、
+      $\varepsilon_{ij}\sim N(0,1)$ とし、$y_{ij}=k$ となるのは $-d_{jk}<Z_{ij}\le-d_{j,k+1}$ のとき。切片は
+      $Z$ の平均ではなく切断点 $-d_{jk}$ に入るので、受検者と傾きからは切片のない回帰に見える。
+    - **素朴な掃引の完全条件付き分布**（`item_step="augmented"`）。
+      1. $Z_{ij}\mid\cdot$: $N(a_j\theta_i,1)$ を $(-d_{j,y_{ij}},-d_{j,y_{ij}+1}]$ に切断した両側切断正規
+         （`std_normal_between`）。欠測の反応では抽出するが使わない。
+      2. $\theta_i\mid Z,\mathbf a$: 項目 4.2 で $(wu)_{ij}=Z_{ij}$、$w=1$、切片なし（群があるときは受検者
+         自身の群の事前分布。項目 13）。
+      3. $a_j\mid Z,\boldsymbol\theta\sim N\big((\mu_a/\sigma_a^2+\sum_im_{ij}\theta_iZ_{ij})/P,\ 1/P\big)$、
+         $P=1/\sigma_a^2+\sum_im_{ij}\theta_i^2$ を $a_j>0$ に切断。閾値は $p(Z,y\mid a,\theta,\mathbf d)$ に
+         指示関数を通してしか入らないので、$Z$ のもとで $a_j$ と $\mathbf d_j$ は独立。
+      4. $k=1,\dots,K_j-1$ の順に $d_{jk}\mid Z,d_{j,-k}$: 事前分布 $N(\mu_d,\sigma_d^2)$ を $(L,U)$ に切断した
+         もの。$L=\max(d_{j,k+1},\max_{i:y_{ij}\ge k}-Z_{ij})$、$U=\min(d_{j,k-1},\min_{i:y_{ij}<k}-Z_{ij})$
+         （観測された反応について。Albert & Chib, 1993 を正則な事前分布で）。
+      手順 4 は厳密だが、区間 $(L,U)$ は $O(1/N)$ で縮む: $N$ が大きいと閾値はほとんど動かない
+      （Cowles, 1996）。テストの基準の掃引として残す。
+    - **周辺化した項目の更新（既定、`item_step="collapsed"`）。** Cowles (1996) の対策は、$Z$ を積分消去した
+      閾値をメトロポリス・ヘイスティングスで抽出し、そのもとで $Z$ を抽出すること。ここでは
+      $\mathbf b_j=(a_j,d_{j1},\dots,d_{j,K_j-1})$ を、$Z$ を積分消去した $p(\mathbf b_j\mid\boldsymbol\theta,
+      \mathbf y)$ から一緒に抽出する。項目 5 の周辺化した更新をベクトルに広げたもの（van Dyk & Park, 2008）で、
+      $Z$ は次の掃引の始めに抽出し直す。目標
+      $$\ell_j(\mathbf b_j)=\sum_im_{ij}\log\{\Phi(a_j\theta_i+d_{j,y_{ij}})-
+      \Phi(a_j\theta_i+d_{j,y_{ij}+1})\}+\log\pi(\mathbf b_j)$$
+      は順序つきの集合の上で凹（順序プロビットの対数尤度は傾きと切断点について凹。Pratt, 1981。事前分布は
+      対数凹）なので、ニュートン法が確実に働く。提案はデータだけによる出発点から 8 回のニュートン法のあとの
+      ラプラス近似 $N(\hat{\mathbf b}_j,(-\nabla^2\ell_j)^{-1})$。出発点は $a=\mu_a$、
+      $d_{jk}=\sqrt2\,\Phi^{-1}(\tilde p_{jk})$、$\tilde p_{jk}=(n_{j,\ge k}+(K_j-k)/K_j)/(n_j+1)$ で、カテゴリが
+      空でも $k$ について狭義に減少する。ニュートン法の各ステップは長さを 1 で抑え、順序つきの集合の境界までの
+      ステップの 0.95 倍に縮める（境界までの割合）ので、反復は順序を保ち、対数の項は有限のまま。順序のない
+      提案と $a_j\le0$ の提案は棄却する（目標が 0）。独立メトロポリスの比は
+      $\ell_j(\mathbf b')-\ell_j(\mathbf b)-\log q(\mathbf b')+\log q(\mathbf b)$。
+      $\log\{\Phi(h)-\Phi(l)\}$ は $\log\Phi(h)+\log(-\mathrm{expm1}(\log\Phi(l)-\log\Phi(h)))$ として計算し、
+      両方の裾で正確。微分は JAX の自動微分で、項目について `vmap`。
+    - **形。** 閾値は項目ごとに $K_{\max}-1$ までマスクつきで埋める（§5）。埋めた要素は状態では 0、すべての和から
+      マスクで除き、提案でも 0 に保ち（その乱数をマスクする）、結果では NaN。1 つのコンパイル済みカーネルで
+      どんな $K_j$ の組み合わせも扱う。
+    - **移動。** *位置* $T_\mu$: $\theta_i\mapsto\theta_i-\mu$、すべての閾値で $d_{jk}\mapsto d_{jk}+a_j\mu$。
+      順序と尤度は変わらない。$\pi(\mu)$ は正規で、精度 $N+\sum_j(K_j-1)a_j^2/\sigma_d^2$、平均
+      $(\sum_i\theta_i-\sum_ja_j\sum_k(d_{jk}-\mu_d)/\sigma_d^2)/\text{精度}$（群があるときは同じ閾値の和で
+      項目 13）。*尺度* $T_s$: 項目 5 のまま（$\theta/s$、$as$。閾値は動かず、傾きは $K=J$ 個）。*多群*:
+      項目 13 のまま。**提供しないもの:** ASIS（閾値の補助的な実行可能集合は手順 4 と同じ $O(1/N)$ の区間）、
+      ロジスティックの段階反応モデル（Pólya–Gamma のデータ拡大はロジスティックの項の積を扱うが、累積ロジットの
+      カテゴリ確率は差 $\sigma(\eta+d_k)-\sigma(\eta+d_{k+1})$ なので、$\theta_i$ に条件付き正規の抽出がない。
+      逐次ロジットや隣接カテゴリロジットは別のモデル）、Rasch（共通の傾き）の形。
+    - **欠測と空のカテゴリ。** 欠測の反応はこれまでどおりすべての和からマスクで除く。項目 $j$ のあるカテゴリが
+      一度も観測されないとき（たとえば小さな標本で）、その両側の閾値は事前分布と順序だけで識別される: 事後分布は
+      正則なので、サンプラーは動く。最尤法では推定値がない BA-EM の経路（§14.7）のようには拒否しない。データだけの
+      ニュートン法の出発点は狭義に順序を保ち、周辺化した更新も正しいまま（そのときモードが境界の近くにあることが
+      あり、下がるのは受容率だけ）。
+    - **カーネル。** `Data` に `threshold_mask`（形 $(J,K_{\max}-1)$。2 値のモデルでは `None`）を加える。
+      `State.d` の形は $(J,K_{\max}-1)$。`Moves(graded=True)` が `_gibbs.sweep` の中で段階反応の掃引を選び、
+      受検者の抽出、母集団の更新、両方の移動を 2PL と共有する。`Moves(graded=True)` に `logistic`、
+      `interweave`、`common_slope` を合わせると `SpecificationError`。テスト専用の 2 つのフラグで掃引をわざと
+      壊す: `threshold_proposal_ratio=False` は周辺化した更新の比から $-\log q(\mathbf b')+\log q(\mathbf b)$ を
+      落とし、`count_thresholds=False` は位置の移動に $\sum_j(K_j-1)a_j^2$ の代わりに項目ごとに切片 1 つ
+      （$\sum_ja_j^2$）を数えさせる。
+    - **結果。** `GibbsResult.d` の形は (チェーン, 抽出, 項目, $K_{\max}-1$) で、閾値の少ない項目では NaN。
+      `n_categories` に $K_j$ を持つ。`settings["model"]` は `"graded"`。`summary()` の行は `("a", 項目)` と
+      `("d1", 項目)`、`("d2", 項目)`、...（mirt の `d1`、`d2`、...）。
+    - **照合。** 2、3、4 カテゴリの項目で、$\mathbf d_j$ を並べ替えで抽出した同時分布の検定（項目 9）を、素朴な
+      掃引、各移動、周辺化した更新、すべてを合わせたもの、3 群について行う: $a_1$、4 カテゴリの項目の各閾値
+      （正規の順序統計量の厳密なモーメント: 3 つでは両端が $\pm\sigma_d\cdot3/(2\sqrt\pi)$ と
+      $\sigma_d^2(1+\sqrt3/(2\pi)-9/(4\pi))$、中央が $0$ と $\sigma_d^2(1-\sqrt3/\pi)$。$\mu_d$ だけずらす）、
+      2 値の項目の $d$、1 つの $\theta$ の平均と分散が MCSE の 4 倍以内。壊した 2 つのフラグはどちらもこの検定に
+      落ちなければならない（MCSE の 8 倍超）。シミュレーションデータでの回収。すべての項目が 2 値のとき事後分布が
+      `gibbs_probit_2pl` と一致。欠測、空のカテゴリ、決定性、指定の誤り。
+    - **外部の参照（V95j）。** この事前分布でこのモデルを抽出する R のパッケージはない: MCMCpack の
+      `MCMCordfactanal`（1 因子）は切断点に平坦な事前分布を置き、最初の切断点を 0 に固定して項目の切片を足す。
+      `MCMCoprobit` は潜在的な受検者のない回帰。同じモデルと事前分布の NumPyro の NUTS（順序つきの閾値は
+      `ordered_vector` の制約で、独立同分布の正規の密度を factor で加える）、2〜5 カテゴリの項目:
+      `validation/numpyro/v95j_graded_reference.py` → `tests/reference/gibbs/v95j_graded_numpyro.json`
+      （項目の要約と受検者の一部）。V95g と同じく比べる。
 
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
@@ -5361,6 +5449,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Phan, D., Pradhan, N., & Jankowiak, M. (2019). Composable effects for flexible and accelerated probabilistic programming in NumPyro. *arXiv:1912.11554*.
 - Papaspiliopoulos, O., Roberts, G. O., & Sköld, M. (2007). A general framework for the parametrization of hierarchical models. *Statistical Science*, 22(1), 59–73.
 - Polson, N. G., Scott, J. G., & Windle, J. (2013). Bayesian inference for logistic models using Pólya–Gamma latent variables. *Journal of the American Statistical Association*, 108(504), 1339–1349.
+- Pratt, J. W. (1981). Concavity of the log likelihood. *Journal of the American Statistical Association*, 76(373), 103–106.
 - Rubin, D. B. (1987). *Multiple imputation for nonresponse in surveys*. Wiley.
 - van Dyk, D. A., & Meng, X.-L. (2001). The art of data augmentation. *Journal of Computational and Graphical Statistics*, 10(1), 1–50.
 - van Dyk, D. A., & Park, T. (2008). Partially collapsed Gibbs samplers: Theory and methods. *Journal of the American Statistical Association*, 103(482), 790–796.
