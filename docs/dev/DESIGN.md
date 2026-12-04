@@ -7615,7 +7615,10 @@ existing quadrature grid.
       3. **Rotation.** `flexpyirt.rotate(Λ_s R_s, method=rotation, **rotation_options)` from the
          identity start: the same code, criteria, defaults, Newton finish and reflection of
          columns as `FitResult.loadings()` (§41.6). This gives $\boldsymbol\Lambda_s^*$,
-         $\boldsymbol\Phi_s$ and $\mathbf T_s$.
+         $\boldsymbol\Phi_s$ and $\mathbf T_s$. One call per draw costs about 10 ms for oblimin
+         and 40 ms for geomin (8 items, 2 factors; measured 2026-12-04). Vectorizing GPA over draws
+         with `jax.vmap` was slower (a vectorized `while_loop` runs until the slowest draw stops)
+         and, without the Newton finish, left some geomin draws unconverged, so it is not used.
       4. **Signs and order.** A rotation criterion is invariant under signed permutations of the
          columns, so each draw is matched to a reference by the column permutation $\mathbf P_s$
          and signs $\mathbf S_s$ maximizing $\operatorname{tr}(\mathbf S_s\mathbf P_s^\top

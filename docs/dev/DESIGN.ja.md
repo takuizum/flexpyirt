@@ -5742,7 +5742,10 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
          （geomin）では抽出ごとに違う最小に落ちる。
       3. **回転。** 単位行列から始めて `flexpyirt.rotate(Λ_s R_s, method=rotation, **rotation_options)`。
          `FitResult.loadings()` と同じコード、基準、既定、ニュートンでの仕上げ、列の反転（§41.6）。これで
-         $\boldsymbol\Lambda_s^*$、$\boldsymbol\Phi_s$、$\mathbf T_s$ を得る。
+         $\boldsymbol\Lambda_s^*$、$\boldsymbol\Phi_s$、$\mathbf T_s$ を得る。1 回の呼び出しは抽出あたり oblimin で約 10 ms、
+         geomin で約 40 ms（8 項目、2 因子。2026-12-04 に測定）。`jax.vmap` で GPA を抽出についてベクトル化すると遅く
+         （ベクトル化した `while_loop` は最も遅い抽出が止まるまで回る）、ニュートンでの仕上げがないと geomin の一部の
+         抽出が収束しなかったので、使わない。
       4. **符号と順序。** 回転の基準は列の符号つき置換で不変なので、各抽出を基準に合わせる。列の置換
          $\mathbf P_s$ と符号 $\mathbf S_s$ は $\operatorname{tr}(\mathbf S_s\mathbf P_s^\top\boldsymbol\Lambda_s^{*\top}
          \boldsymbol\Lambda_{\text{ref}})$ を最大にするもので、$|\boldsymbol\Lambda_s^{*\top}
