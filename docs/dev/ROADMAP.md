@@ -402,8 +402,13 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
     $(a_j, d_j, \mathrm{logit}\,g_j)$): joint-distribution test for each move with two broken
     steps detected, recovery with both links, agreement with the 2PL when $g_j$ is held near 0,
     and V95k against NUTS in NumPyro pass locally (checked when they pass in the nightly CI).
-  - [ ] Several factors (confirmatory pattern, LKJ prior; the scale move for a correlation matrix
-    is to be decided).
+  - [ ] Several factors (`factors=` / `correlated=` on the 2PL and graded samplers, DESIGN §43.16:
+    confirmatory pattern, LKJ prior on the correlation matrix drawn by an independence Metropolis
+    step in partial correlations, one scale move per factor with the correlation held fixed;
+    groups with orthogonal factors): joint-distribution test for each move with two broken steps
+    detected, recovery, one factor equal to the one-factor sampler draw for draw, and V95l against
+    NUTS in NumPyro pass locally (checked when they pass in the nightly CI). Exploratory models,
+    correlated factors with groups and factors with guessing (the 3PL) are not offered yet.
 
 ## Ongoing
 - [ ] Validate against the latest R mirt on GitHub, with a scheduled reference check (#74).
