@@ -6733,7 +6733,7 @@ existing quadrature grid.
        the deepest tree. The number of leapfrog steps is $L_j=\mathrm{clip}(\mathrm{round}(
        (\pi/2)/\epsilon_j),1,32)$, and each sweep jitters the step size by a factor
        $\mathrm U(0.9,1.1)$ drawn independently of the state, which breaks exact periodicities
-       (Neal, 2011, §5.4.2.2). One HMC transition per item per sweep, the items in lockstep
+       (Neal, 2011). One HMC transition per item per sweep, the items in lockstep
        (a `while_loop` up to $\max_jL_j$, items past their $L_j$ frozen by a mask); a non-finite
        energy rejects. This is written in JAX inside flexpyirt (BlackJAX and NumPyro are not
        runtime dependencies).
@@ -6774,10 +6774,63 @@ existing quadrature grid.
        $\boldsymbol\theta$ crosses it. Without the group moves HMC should be as slow as the
        collapsed step without them; any ESS gain must come from the moves.
      - *Validation.* Joint-distribution test with fixed (post-adaptation-style) step size and
-       metric, both links, with and without both moves; dropping the log-Jacobian must fail it
-       (> 8 MCSE); posterior means and SDs agree with the collapsed step within 4 MCSE of the
-       difference. Existing item steps give bit-identical draws (the HMC sweep is a separate
+       metric, both links, with and without both moves (2026-12-04: largest $|z|$ 1.8); dropping
+       the log-Jacobian fails it ($z=-104$ for the mean of $a$); posterior means and SDs agree
+       with the collapsed step within 4 MCSE of the difference. Existing item steps give
+       bit-identical draws for every link, item step and move set (the HMC sweep is a separate
        function in `_gibbs_hmc.py`).
+
+     **Measured (2026-12-04, `benchmarks/gibbs_mixing.py --item-steps collapsed,hmc`, defaults
+     otherwise: $J=10$, 4 chains × 2,000 draws after 1,000 warm-up sweeps, CPU).** Timings on
+     this shared VM vary by about ±20% from run to run, and these ran while other sessions'
+     jobs held the load average at about 8 (probit $N=2000$), 17–23 (logit $N=2000$) and 9–17
+     ($N=200$); ESS per draw does not depend on the load, seconds do. The logit $N=2000$
+     seconds are not comparable between rows (the same HMC kernel took 274 s without the moves
+     and 427 s with them).
+
+     | link | $N$ | item step | location | scale | ESS $a$ | ESS $d$ | $\hat R$ | s | ESS/s |
+     |---|---|---|---|---|---|---|---|---|---|
+     | probit | 2,000 | collapsed | – | – | 7 | 5 | 2.315 | 52.0 | 0.1 |
+     | probit | 2,000 | collapsed | ✓ | ✓ | 1,005 | 1,267 | 1.003 | 59.7 | 16.8 |
+     | probit | 2,000 | hmc | – | – | 959 | 761 | 1.011 | 32.8 | 23.2 |
+     | probit | 2,000 | hmc | ✓ | ✓ | 1,018 | 1,451 | 1.004 | 33.7 | 30.2 |
+     | logit | 2,000 | collapsed | – | – | 1,479 | 1,018 | 1.007 | 256.7 | 4.0 |
+     | logit | 2,000 | collapsed | ✓ | ✓ | 1,618 | 2,246 | 1.002 | 228.8 | 7.1 |
+     | logit | 2,000 | hmc | – | – | 1,516 | 1,175 | 1.006 | 274.2 | 4.3 |
+     | logit | 2,000 | hmc | ✓ | ✓ | 1,628 | 2,247 | 1.005 | 426.9 | 3.8 |
+     | probit | 200 | collapsed | – | – | 1,278 | 445 | 1.012 | 18.5 | 24.0 |
+     | probit | 200 | collapsed | ✓ | ✓ | 1,588 | 3,281 | 1.005 | 19.1 | 83.2 |
+     | probit | 200 | hmc | – | – | 1,612 | 461 | 1.010 | 10.2 | 45.2 |
+     | probit | 200 | hmc | ✓ | ✓ | 1,668 | 4,408 | 1.004 | 10.7 | 155.8 |
+     | logit | 200 | collapsed | – | – | 2,180 | 975 | 1.005 | 40.1 | 24.3 |
+     | logit | 200 | collapsed | ✓ | ✓ | 2,262 | 4,453 | 1.002 | 43.8 | 51.6 |
+     | logit | 200 | hmc | – | – | 3,006 | 1,382 | 1.003 | 39.4 | 35.1 |
+     | logit | 200 | hmc | ✓ | ✓ | 2,860 | 5,277 | 1.001 | 34.5 | 82.8 |
+
+     Adapted tuning: step sizes about 0.9–1.0 in whitened units, 1–2 leapfrog steps per item,
+     item acceptance 0.88. **The expectation above was wrong for the probit at $N=2000$:**
+     without the group moves HMC reaches ESS 959 where the collapsed step is stuck at 7. Storing
+     $\boldsymbol\theta$ shows that HMC moves along the ridge itself (bulk ESS of
+     $\bar\theta$ 90 and of $\mathrm{sd}(\theta)$ 298 against 5 and 6; the collapsed chains
+     disagree, chain means of $\bar\theta$ from $-0.25$ to $0.00$). Longer trajectories help
+     (one leapfrog step, about 1.0 rad: ESS $a$ 546; 1.8 rad: 827; 2.4 rad: 1,029), which
+     points to the anti-correlated proposal of a trajectory past a quarter period
+     (overrelaxation; Neal, 1998), but even one step (positively correlated) is far
+     better than the collapsed step, so that is not the whole explanation; it is not resolved
+     here. For the logit, and for $N=200$, the collapsed step without moves is not stuck and
+     the two steps are within the run-to-run spread. With both moves (the default) the two have
+     about the same ESS per draw; HMC is cheaper per sweep for the probit (1–2 gradient
+     evaluations against 8 Newton steps), so it has about 1.8 times the ESS per second at both
+     $N$ for the probit. For the logit the sweep is dominated by the Pólya–Gamma draws and the
+     timings above are inconclusive.
+
+     **Verdict.** HMC is a valid alternative but not a replacement: with the default moves it
+     gives the same ESS per draw as `"collapsed"`, and a gain in ESS per second only for the
+     probit, where the item step is a large part of the sweep. The default stays
+     `"collapsed"`; `"hmc"` is kept as an experimental option because it needs no Laplace
+     approximation (so it extends to item models whose conditional is far from Gaussian) and
+     because it is more robust without the moves. Why the collapsed probit step without the
+     moves is stuck at $N=2000$ is left open.
 
    The gain is measured, not assumed: `benchmarks/gibbs_mixing.py` reports bulk and tail ESS per
    second and per sweep of the slopes, intercepts and $\theta$ with and without each move. Every
@@ -7665,6 +7718,7 @@ existing quadrature grid.
 - Mislevy, R. J. (1991). Randomization-based inference about latent variables from complex samples. *Psychometrika*, 56(2), 177–196.
 - Muraki, E. (1992). A generalized partial credit model: Application of an EM algorithm. *Applied Psychological Measurement*, 16, 159–176.
 - Nandakumar, R., & Stout, W. (1993). Refinements of Stout's procedure for assessing latent trait unidimensionality. *Journal of Educational Statistics*, 18(1), 41–68.
+- Neal, R. M. (1998). Suppressing random walks in Markov chain Monte Carlo using ordered overrelaxation. In M. I. Jordan (Ed.), *Learning in Graphical Models* (pp. 205–228). Kluwer.
 - Neal, R. M. (2011). MCMC using Hamiltonian dynamics. In S. Brooks, A. Gelman, G. L. Jones, & X.-L. Meng (Eds.), *Handbook of Markov Chain Monte Carlo* (pp. 113–162). Chapman & Hall/CRC.
 - Nelsen, R. B. (2006). *An Introduction to Copulas* (2nd ed.). Springer.
 - Nikoloulopoulos, A. K., & Joe, H. (2015). Factor copula models for item response data. *Psychometrika*, 80(1), 126–150.

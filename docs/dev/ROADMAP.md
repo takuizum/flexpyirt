@@ -379,7 +379,9 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
   each move. V95a against `MCMCpack::MCMCirt1d`, V95b diagnostics against R `posterior` (both
   pass locally; checked when they pass in the nightly CI).
 - [ ] Mixing: interweaving (ASIS) for the item block (`item_step="asis"`, implemented; helps for small
-  $N$ only, DESIGN §43.5); HMC for the item block as a comparison; `benchmarks/gibbs_mixing.py`
+  $N$ only, DESIGN §43.5); HMC for the item block as a comparison (`item_step="hmc"`, implemented;
+  with the moves the same ESS per draw as `"collapsed"`, faster per second for the probit only,
+  DESIGN §43.5); `benchmarks/gibbs_mixing.py`
   (ESS per second with and without each move).
 - [ ] Stage B: logistic 2PL / Rasch by Pólya–Gamma augmentation. The 2PL is implemented
   (`gibbs_logistic_2pl`, DESIGN §43.10; PG draws checked against BayesLogit in V95d, joint-distribution
