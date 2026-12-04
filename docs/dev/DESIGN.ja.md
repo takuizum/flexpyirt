@@ -5046,8 +5046,97 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
      周辺化した更新の 3 分の 1）が、大きな $N$ では役に立たない。既定は `"collapsed"` のまま。位置・尺度の尾根に沿った
      受検者と項目の織り込みは、群移動がすでに行っている（Yu & Meng, 2011 は、群から作った補助的なデータ拡大による
      ASIS を PX-DA や Liu & Sabatti の移動と関係づけている）。
-   - **項目ブロックの HMC**（比較用）: 項目パラメタを $\boldsymbol\theta$ を与えた条件付き分布で HMC/NUTS（自動微分）で
-     更新し、受検者は共役の抽出のままにする。
+   - **項目ブロックの HMC**（決定、2026-12-04）、`item_step="hmc"`、比較用。受検者は共役の抽出のままにし、続いて各項目の組を、
+     周辺化した更新と同じ条件付き分布の上での 1 回のハミルトニアン・モンテカルロ（HMC）の遷移（Neal, 2011）で更新する。
+     1 群・1 因子の 2PL（`gibbs_probit_2pl`、`gibbs_logistic_2pl`）だけで、`item_step="hmc"` に `group=` か `factors=` を
+     渡すと `SpecificationError`。
+     - *目標分布。* データ拡大（$Z$ または $\omega$）を積分消去した $p(a_j,d_j\mid\boldsymbol\theta,\mathbf y)\propto
+       \exp\ell_j(a_j,d_j)$。$\ell_j=\sum_im_{ij}\log F(s_{ij}\eta_{ij})+\log\pi(a_j,d_j)$、$F=\Phi$ またはロジスティック関数で、
+       周辺化した更新がすでに評価している関数である。そこと同じく、「データ拡大と $\boldsymbol\theta$ を引き、データ拡大を捨てる」
+       と「$\boldsymbol\theta$ を与えてデータ拡大について周辺化した分布から項目を更新する」がそれぞれ事後分布を不変に保つので、
+       核は正しい。
+     - *変換。* HMC は $u_j=\log a_j$ とした $x_j=(u_j,d_j)$ の上で動かすので、切断 $a_j>0$ は消える。目標は
+       $\ell_j(e^{u_j},d_j)+u_j$ で、最後の項は対数ヤコビアン（切断した傾きの事前分布の正規化定数はパラメタによらない）。
+       勾配は $\ell_j$ の自動微分による（$\sum_j$ の `jax.grad`。$\boldsymbol\theta$ を与えると項目は独立なので、1 回の逆伝播で
+       $J$ 個の勾配がすべて得られる）。
+     - *変種: NUTS ではなく軌道長固定の HMC。* 各項目の目標は 2 次元でほぼ正規（$\ell_j$ は $(a_j,d_j)$ について凹）なので、
+       相関を消す軌道長は前もって分かる。4 分の 1 周期、白色化した単位で $\pi/2$ である。NUTS（Hoffman & Gelman, 2014）は
+       その長さを見つけるのに木の倍増を費やし、`vmap` の下ではすべての項目が最も深い木を待つことになる。リープフロッグの
+       ステップ数は $L_j=\mathrm{clip}(\mathrm{round}((\pi/2)/\epsilon_j),1,32)$ とし、各掃引で状態と独立に引いた係数
+       $\mathrm U(0.9,1.1)$ でステップ幅を揺らして、厳密な周期性を壊す（Neal, 2011）。掃引ごとに項目あたり
+       1 回の HMC 遷移を行い、項目は足並みをそろえて進める（$\max_jL_j$ までの `while_loop` で、$L_j$ を過ぎた項目はマスクで
+       止める）。エネルギーが有限でなければ棄却する。これは flexpyirt の中で JAX で書く（BlackJAX と NumPyro は実行時の
+       依存関係ではない）。
+     - *計量。* 運動エネルギーには項目ごとに密な $2\times2$ の計量を使い、白色化で適用する。$x_j=\mathbf L_jz_j$、
+       $\mathbf L_j\mathbf L_j^\top$ が計量の逆行列で、運動量は $N(0,\mathbf I)$。この更新が目標とするのは
+       $\boldsymbol\theta$ を与えた*条件付き*分布だが、ウォームアップの抽出の標本共分散（Stan の選択。Betancourt, 2017）が
+       推定するのは*周辺*事後分布で、位置・尺度の尾根に沿って、移動の有無で変わる分だけ広い。そこで計量の逆行列は曲率から
+       適応させる。現在の状態での $\mathbf P_j=\mathbf D_j(-\nabla^2\ell_j)\mathbf D_j$、$\mathbf D_j=\mathrm{diag}(a_j,1)$
+       （周辺化した更新の $(a,d)$ でのヘッセ行列を、1 階微分の項を除いて $(u,d)$ に写したもので、常に正定値）の、遅い窓での
+       平均の逆行列である。
+     - *適応はウォームアップ中だけ。* 項目ごと・チェーンごとに行う。掃引 $[0,0.75W)$（$W$ = `n_warmup`）は、現在の状態での
+       $\mathbf P_j$ を掃引ごとに計算し直して白色化する。掃引 $[0.15W,0.75W)$ ではそれを累積もする。$0.75W$ で計量を
+       累積した平均の逆行列に固定し、双対平均化をやり直す。全体を通して、ステップ幅は Hoffman & Gelman（2014, Algorithm 5。
+       目標の受理率 $\delta=0.8$、$\gamma=0.05$、$t_0=10$、$\kappa=0.75$、$\mu=\log(10\epsilon_0)$、$\epsilon_0=1$）の
+       双対平均化に従い、受理確率 $\min(1,e^{-\Delta H})$（エネルギーが有限でなければ 0）を使う。ウォームアップの後は、
+       ステップ幅を平均した反復 $\exp\bar x$ に、計量を累積したものに固定する。**適応はウォームアップの後で止めなければ
+       ならない。** ステップ幅や計量がチェーンの履歴に依存する核はマルコフでなく、事後分布を不変に保つとは限らない
+       （特に、ウォームアップでの掃引ごとの曲率による計量は現在の $(a_j,d_j)$ に依存し、正しい固定の計量ではない）。
+       残すのはウォームアップ後の抽出だけなので、残るチェーンは調整を固定した正しい MCMC である。`GibbsResult.settings` は、
+       適応したステップ幅（`hmc_step_size`、チェーン × 項目）とリープフロッグのステップ数（`hmc_leapfrog_steps`）を報告する。
+       適応にはウォームアップが要るので、`item_step="hmc"` は `n_warmup >= 20` を要求する。
+     - *群移動。* 周辺化した更新と同じく、$\boldsymbol\theta$ を与えた項目の更新の後に位置と尺度の移動を行う。移動は HMC の
+       遷移の間で $(a_j,d_j)$ を変えるが、それ自体で事後分布を不変に保つので問題ない。ウォームアップの後の調整は移動に依存しない。
+     - *見込み。* HMC が目標とするのは周辺化した更新と同じ条件付き分布で、それはほぼ正規であり、ラプラス近似の独立提案が
+       すでに受理率約 0.98 で引いている。したがって HMC は掃引あたりで周辺化した更新より良く混合することはない。尾根 (i) は
+       $(\boldsymbol\theta,\mathbf a,\mathbf d)$ の同時の空間にあり、$\boldsymbol\theta$ を与えた項目の更新はそれを越えられない。
+       群移動がなければ、HMC は移動なしの周辺化した更新と同じくらい遅いはずで、ESS の向上はすべて移動から来るはずである。
+     - *検証。* ステップ幅と計量を固定した（適応後と同じ形の）同時分布の検定を、両方のリンクで、両方の移動の有無について行う
+       （2026-12-04: $|z|$ の最大 1.8）。対数ヤコビアンを落とすと失敗する（$a$ の平均で $z=-104$）。事後平均と事後 SD が、
+       周辺化した更新と差の 4 MCSE 以内で一致する。既存の項目の更新は、どのリンク・項目の更新・移動の組でもビット単位で
+       同じ抽出を与える（HMC の掃引は `_gibbs_hmc.py` の別の関数）。
+
+     **測定（2026-12-04、`benchmarks/gibbs_mixing.py --item-steps collapsed,hmc`、ほかは既定値: $J=10$、1,000 回の
+     ウォームアップの後 4 チェーン × 2,000 抽出、CPU）。** この共有 VM での時間は実行ごとに約 ±20% ばらつき、さらにこれらは
+     ほかのセッションの処理でロードアベレージが約 8（プロビット $N=2000$）、17–23（ロジット $N=2000$）、9–17（$N=200$）の
+     ときに走った。掃引あたりの ESS は負荷によらないが、秒は負荷による。ロジット $N=2000$ の秒は行どうしで比べられない
+     （同じ HMC の核が移動なしで 274 秒、移動ありで 427 秒かかった）。
+
+     | リンク | $N$ | 項目の更新 | 位置 | 尺度 | ESS $a$ | ESS $d$ | $\hat R$ | 秒 | ESS/秒 |
+     |---|---|---|---|---|---|---|---|---|---|
+     | probit | 2,000 | collapsed | – | – | 7 | 5 | 2.315 | 52.0 | 0.1 |
+     | probit | 2,000 | collapsed | ✓ | ✓ | 1,005 | 1,267 | 1.003 | 59.7 | 16.8 |
+     | probit | 2,000 | hmc | – | – | 959 | 761 | 1.011 | 32.8 | 23.2 |
+     | probit | 2,000 | hmc | ✓ | ✓ | 1,018 | 1,451 | 1.004 | 33.7 | 30.2 |
+     | logit | 2,000 | collapsed | – | – | 1,479 | 1,018 | 1.007 | 256.7 | 4.0 |
+     | logit | 2,000 | collapsed | ✓ | ✓ | 1,618 | 2,246 | 1.002 | 228.8 | 7.1 |
+     | logit | 2,000 | hmc | – | – | 1,516 | 1,175 | 1.006 | 274.2 | 4.3 |
+     | logit | 2,000 | hmc | ✓ | ✓ | 1,628 | 2,247 | 1.005 | 426.9 | 3.8 |
+     | probit | 200 | collapsed | – | – | 1,278 | 445 | 1.012 | 18.5 | 24.0 |
+     | probit | 200 | collapsed | ✓ | ✓ | 1,588 | 3,281 | 1.005 | 19.1 | 83.2 |
+     | probit | 200 | hmc | – | – | 1,612 | 461 | 1.010 | 10.2 | 45.2 |
+     | probit | 200 | hmc | ✓ | ✓ | 1,668 | 4,408 | 1.004 | 10.7 | 155.8 |
+     | logit | 200 | collapsed | – | – | 2,180 | 975 | 1.005 | 40.1 | 24.3 |
+     | logit | 200 | collapsed | ✓ | ✓ | 2,262 | 4,453 | 1.002 | 43.8 | 51.6 |
+     | logit | 200 | hmc | – | – | 3,006 | 1,382 | 1.003 | 39.4 | 35.1 |
+     | logit | 200 | hmc | ✓ | ✓ | 2,860 | 5,277 | 1.001 | 34.5 | 82.8 |
+
+     適応した調整: ステップ幅は白色化した単位で約 0.9–1.0、項目あたりのリープフロッグは 1–2 ステップ、項目の受理率 0.88。
+     **上の見込みはプロビットの $N=2000$ では外れた。** 群移動なしで、周辺化した更新が ESS 7 で止まるところ、HMC は ESS 959
+     に達する。$\boldsymbol\theta$ を保存すると、HMC は尾根に沿って自分で動いている（$\bar\theta$ の bulk ESS 90、
+     $\mathrm{sd}(\theta)$ の bulk ESS 298 に対し、周辺化した更新は 5 と 6。周辺化した更新のチェーンは一致せず、$\bar\theta$ の
+     チェーン平均は $-0.25$ から $0.00$）。軌道を長くすると良くなる（リープフロッグ 1 ステップ、約 1.0 rad: ESS $a$ 546。
+     1.8 rad: 827。2.4 rad: 1,029）ので、4 分の 1 周期を越える軌道の負に相関した提案（過緩和。Neal, 1998）を示唆するが、
+     1 ステップ（正の相関）でも周辺化した更新よりはるかに良いので、それだけでは説明がつかない。ここでは解決していない。
+     ロジットと $N=200$ では、移動なしの周辺化した更新も止まらず、2 つの更新の差は実行ごとのばらつきの範囲にある。
+     両方の移動つき（既定）では、2 つの掃引あたりの ESS はほぼ同じ。プロビットでは HMC の方が掃引が安い（勾配 1–2 回に対し
+     ニュートン 8 ステップ）ので、プロビットではどちらの $N$ でも秒あたり ESS が約 1.8 倍になる。ロジットでは掃引の時間の
+     大半は Pólya–Gamma の抽出で、上の時間からは結論が出ない。
+
+     **判定。** HMC は正しい代替だが、置き換えではない。既定の移動つきでは `"collapsed"` と同じ掃引あたりの ESS を与え、
+     秒あたりで得をするのは、項目の更新が掃引の大きな部分を占めるプロビットだけである。既定は `"collapsed"` のまま。
+     `"hmc"` は、ラプラス近似を必要としない（条件付き分布が正規から遠い項目モデルにも広げられる）ことと、移動なしでより
+     頑健であることから、試験的な選択肢として残す。移動なしの周辺化したプロビットの更新が $N=2000$ で止まる理由は未解決とする。
 
    効果は仮定せずに測る。`benchmarks/gibbs_mixing.py` が、傾き・切片・$\theta$ の bulk / tail ESS を秒あたりと掃引あたりで、
    各移動の有無について報告する。どの変種も、ベンチマークに数える前に項目 9 の同時分布の検定を通すこと。
@@ -5630,6 +5719,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Bernaards, C. A., & Jennrich, R. I. (2005). Gradient projection algorithms and software for arbitrary rotation criteria in factor analysis. *Educational and Psychological Measurement*, 65(5), 676–696.
 - Berndt, E. R., Hall, B. H., Hall, R. E., & Hausman, J. A. (1974). Estimation and inference in nonlinear structural models. *Annals of Economic and Social Measurement*, 3(4), 653–665.
 - Bertsekas, D. P. (1982). Projected Newton methods for optimization problems with simple constraints. *SIAM Journal on Control and Optimization*, 20(2), 221–246.
+- Betancourt, M. (2017). A conceptual introduction to Hamiltonian Monte Carlo. *arXiv:1701.02434*.
 - Binder, D. A. (1983). On the variances of asymptotically normal estimators from complex surveys. *International Statistical Review*, 51(3), 279–292.
 - Birnbaum, A. (1968). Some latent trait models and their use in inferring an examinee's ability. In F. M. Lord & M. R. Novick, *Statistical Theories of Mental Test Scores* (pp. 397–479). Addison-Wesley.
 - Bock, R. D. (1972). Estimating item parameters and latent ability when responses are scored in two or more nominal categories. *Psychometrika*, 37(1), 29–51.
@@ -5772,6 +5862,8 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Mislevy, R. J. (1991). Randomization-based inference about latent variables from complex samples. *Psychometrika*, 56(2), 177–196.
 - Muraki, E. (1992). A generalized partial credit model: Application of an EM algorithm. *Applied Psychological Measurement*, 16, 159–176.
 - Nandakumar, R., & Stout, W. (1993). Refinements of Stout's procedure for assessing latent trait unidimensionality. *Journal of Educational Statistics*, 18(1), 41–68.
+- Neal, R. M. (1998). Suppressing random walks in Markov chain Monte Carlo using ordered overrelaxation. In M. I. Jordan (Ed.), *Learning in Graphical Models* (pp. 205–228). Kluwer.
+- Neal, R. M. (2011). MCMC using Hamiltonian dynamics. In S. Brooks, A. Gelman, G. L. Jones, & X.-L. Meng (Eds.), *Handbook of Markov Chain Monte Carlo* (pp. 113–162). Chapman & Hall/CRC.
 - Nelsen, R. B. (2006). *An Introduction to Copulas* (2nd ed.). Springer.
 - Nikoloulopoulos, A. K., & Joe, H. (2015). Factor copula models for item response data. *Psychometrika*, 80(1), 126–150.
 - O'Connor, B. P. (2000). SPSS and SAS programs for determining the number of components using parallel analysis and Velicer's MAP test. *Behavior Research Methods, Instruments, & Computers*, 32(3), 396–402.

@@ -6712,8 +6712,127 @@ existing quadrature grid.
      no help for large $N$. The default stays `"collapsed"`. The interweaving of the persons with
      the items along the location/scale ridge is what the group moves already do (Yu & Meng, 2011,
      relate ASIS with a group-generated ancillary augmentation to PX-DA and Liu & Sabatti's moves).
-   - **HMC for the item block**, as a comparison: the item parameters drawn by HMC/NUTS on their
-     conditional given $\boldsymbol\theta$ (autodiff), the persons still by the conjugate step.
+   - **HMC for the item block** (decision, 2026-12-04), `item_step="hmc"`, as a comparison. The
+     persons keep their conjugate draw; each item pair is then updated by one Hamiltonian Monte
+     Carlo transition (Neal, 2011) on the same conditional as the collapsed step. Only for the
+     one-group, one-factor 2PL (`gibbs_probit_2pl`, `gibbs_logistic_2pl`); `group=` and `factors=`
+     with `item_step="hmc"` raise `SpecificationError`.
+     - *Target.* $p(a_j,d_j\mid\boldsymbol\theta,\mathbf y)\propto\exp\ell_j(a_j,d_j)$ with the
+       augmentation ($Z$ or $\omega$) integrated out: $\ell_j=\sum_im_{ij}\log F(s_{ij}\eta_{ij})
+       +\log\pi(a_j,d_j)$, $F=\Phi$ or the logistic function, the function the collapsed step
+       already evaluates. As there, the kernel is valid because "draw the augmentation and
+       $\boldsymbol\theta$, discard the augmentation" and "update the items from the
+       augmentation-marginal given $\boldsymbol\theta$" each leave the posterior invariant.
+     - *Transform.* HMC runs on $x_j=(u_j,d_j)$ with $u_j=\log a_j$, so the truncation $a_j>0$
+       disappears; the target is $\ell_j(e^{u_j},d_j)+u_j$, the last term the log-Jacobian
+       (the normalizing constant of the truncated slope prior does not depend on the parameters).
+       Gradients come from autodiff of $\ell_j$ (`jax.grad` of $\sum_j$; the items are
+       independent given $\boldsymbol\theta$, so one backward pass gives all $J$ gradients).
+     - *Variant: static HMC, not NUTS.* Each item's target is two-dimensional and nearly Gaussian
+       ($\ell_j$ is concave in $(a_j,d_j)$), so the trajectory length that decorrelates is known in
+       advance: a quarter period, $\pi/2$ in whitened units. NUTS (Hoffman & Gelman, 2014) would
+       spend its tree doubling on finding that length, and under `vmap` every item would wait for
+       the deepest tree. The number of leapfrog steps is $L_j=\mathrm{clip}(\mathrm{round}(
+       (\pi/2)/\epsilon_j),1,32)$, and each sweep jitters the step size by a factor
+       $\mathrm U(0.9,1.1)$ drawn independently of the state, which breaks exact periodicities
+       (Neal, 2011). One HMC transition per item per sweep, the items in lockstep
+       (a `while_loop` up to $\max_jL_j$, items past their $L_j$ frozen by a mask); a non-finite
+       energy rejects. This is written in JAX inside flexpyirt (BlackJAX and NumPyro are not
+       runtime dependencies).
+     - *Metric.* The kinetic energy uses a dense $2\times2$ metric per item, applied by
+       whitening: $x_j=\mathbf L_jz_j$ with $\mathbf L_j\mathbf L_j^\top$ the inverse metric and
+       momentum $N(0,\mathbf I)$. The step targets the *conditional* given $\boldsymbol\theta$,
+       whereas the sample covariance of warm-up draws (Stan's choice; Betancourt, 2017) estimates
+       the *marginal* posterior, which is wider along the location/scale ridge by an amount that
+       depends on the moves. So the inverse metric is adapted from curvature instead: the mean
+       over the slow window of $\mathbf P_j=\mathbf D_j(-\nabla^2\ell_j)\mathbf D_j$,
+       $\mathbf D_j=\mathrm{diag}(a_j,1)$, at the current state (the Hessian in $(a,d)$ of the
+       collapsed step, mapped to $(u,d)$ without the first-derivative term, so it is always
+       positive definite), inverted.
+     - *Adaptation, warm-up only.* Per item and per chain. Sweeps $[0,0.75W)$ ($W$ = `n_warmup`)
+       whiten with $\mathbf P_j$ at the current state, recomputed every sweep; sweeps
+       $[0.15W,0.75W)$ also accumulate it. At $0.75W$ the metric is fixed to the inverse of the
+       accumulated mean, and dual averaging restarts. Throughout, the step size follows the dual
+       averaging of Hoffman & Gelman (2014, Algorithm 5; target acceptance $\delta=0.8$,
+       $\gamma=0.05$, $t_0=10$, $\kappa=0.75$, $\mu=\log(10\epsilon_0)$, $\epsilon_0=1$), on the
+       acceptance probability $\min(1,e^{-\Delta H})$ (0 for a non-finite energy). After warm-up
+       the step size is fixed to the averaged iterate $\exp\bar x$ and the metric to the
+       accumulated one. **Adaptation must stop after warm-up**: a kernel whose step size or
+       metric depends on the chain's history is not Markov, and need not leave the posterior
+       invariant (in particular the per-sweep curvature metric of the warm-up depends on the
+       current $(a_j,d_j)$ and is not a valid fixed metric). Only post-warm-up draws are kept, so
+       the kept chain is a valid MCMC with fixed tuning. `GibbsResult.settings` reports the
+       adapted step sizes (`hmc_step_size`, chains × items) and leapfrog steps
+       (`hmc_leapfrog_steps`). Because adaptation needs a warm-up, `item_step="hmc"` requires
+       `n_warmup >= 20`.
+     - *Group moves.* As with the collapsed step: the item update given $\boldsymbol\theta$, then
+       the location and scale moves. The moves change $(a_j,d_j)$ between HMC transitions, which is
+       allowed (they leave the posterior invariant on their own); the tuning does not depend on them
+       after warm-up.
+     - *Expectation.* HMC targets the same conditional as the collapsed step, which is nearly
+       Gaussian and which the Laplace independence proposal already draws with acceptance
+       about 0.98. So HMC cannot mix better than the collapsed step per sweep: the ridge (i) is in
+       $(\boldsymbol\theta,\mathbf a,\mathbf d)$ jointly and no update of the items given
+       $\boldsymbol\theta$ crosses it. Without the group moves HMC should be as slow as the
+       collapsed step without them; any ESS gain must come from the moves.
+     - *Validation.* Joint-distribution test with fixed (post-adaptation-style) step size and
+       metric, both links, with and without both moves (2026-12-04: largest $|z|$ 1.8); dropping
+       the log-Jacobian fails it ($z=-104$ for the mean of $a$); posterior means and SDs agree
+       with the collapsed step within 4 MCSE of the difference. Existing item steps give
+       bit-identical draws for every link, item step and move set (the HMC sweep is a separate
+       function in `_gibbs_hmc.py`).
+
+     **Measured (2026-12-04, `benchmarks/gibbs_mixing.py --item-steps collapsed,hmc`, defaults
+     otherwise: $J=10$, 4 chains × 2,000 draws after 1,000 warm-up sweeps, CPU).** Timings on
+     this shared VM vary by about ±20% from run to run, and these ran while other sessions'
+     jobs held the load average at about 8 (probit $N=2000$), 17–23 (logit $N=2000$) and 9–17
+     ($N=200$); ESS per draw does not depend on the load, seconds do. The logit $N=2000$
+     seconds are not comparable between rows (the same HMC kernel took 274 s without the moves
+     and 427 s with them).
+
+     | link | $N$ | item step | location | scale | ESS $a$ | ESS $d$ | $\hat R$ | s | ESS/s |
+     |---|---|---|---|---|---|---|---|---|---|
+     | probit | 2,000 | collapsed | – | – | 7 | 5 | 2.315 | 52.0 | 0.1 |
+     | probit | 2,000 | collapsed | ✓ | ✓ | 1,005 | 1,267 | 1.003 | 59.7 | 16.8 |
+     | probit | 2,000 | hmc | – | – | 959 | 761 | 1.011 | 32.8 | 23.2 |
+     | probit | 2,000 | hmc | ✓ | ✓ | 1,018 | 1,451 | 1.004 | 33.7 | 30.2 |
+     | logit | 2,000 | collapsed | – | – | 1,479 | 1,018 | 1.007 | 256.7 | 4.0 |
+     | logit | 2,000 | collapsed | ✓ | ✓ | 1,618 | 2,246 | 1.002 | 228.8 | 7.1 |
+     | logit | 2,000 | hmc | – | – | 1,516 | 1,175 | 1.006 | 274.2 | 4.3 |
+     | logit | 2,000 | hmc | ✓ | ✓ | 1,628 | 2,247 | 1.005 | 426.9 | 3.8 |
+     | probit | 200 | collapsed | – | – | 1,278 | 445 | 1.012 | 18.5 | 24.0 |
+     | probit | 200 | collapsed | ✓ | ✓ | 1,588 | 3,281 | 1.005 | 19.1 | 83.2 |
+     | probit | 200 | hmc | – | – | 1,612 | 461 | 1.010 | 10.2 | 45.2 |
+     | probit | 200 | hmc | ✓ | ✓ | 1,668 | 4,408 | 1.004 | 10.7 | 155.8 |
+     | logit | 200 | collapsed | – | – | 2,180 | 975 | 1.005 | 40.1 | 24.3 |
+     | logit | 200 | collapsed | ✓ | ✓ | 2,262 | 4,453 | 1.002 | 43.8 | 51.6 |
+     | logit | 200 | hmc | – | – | 3,006 | 1,382 | 1.003 | 39.4 | 35.1 |
+     | logit | 200 | hmc | ✓ | ✓ | 2,860 | 5,277 | 1.001 | 34.5 | 82.8 |
+
+     Adapted tuning: step sizes about 0.9–1.0 in whitened units, 1–2 leapfrog steps per item,
+     item acceptance 0.88. **The expectation above was wrong for the probit at $N=2000$:**
+     without the group moves HMC reaches ESS 959 where the collapsed step is stuck at 7. Storing
+     $\boldsymbol\theta$ shows that HMC moves along the ridge itself (bulk ESS of
+     $\bar\theta$ 90 and of $\mathrm{sd}(\theta)$ 298 against 5 and 6; the collapsed chains
+     disagree, chain means of $\bar\theta$ from $-0.25$ to $0.00$). Longer trajectories help
+     (one leapfrog step, about 1.0 rad: ESS $a$ 546; 1.8 rad: 827; 2.4 rad: 1,029), which
+     points to the anti-correlated proposal of a trajectory past a quarter period
+     (overrelaxation; Neal, 1998), but even one step (positively correlated) is far
+     better than the collapsed step, so that is not the whole explanation; it is not resolved
+     here. For the logit, and for $N=200$, the collapsed step without moves is not stuck and
+     the two steps are within the run-to-run spread. With both moves (the default) the two have
+     about the same ESS per draw; HMC is cheaper per sweep for the probit (1–2 gradient
+     evaluations against 8 Newton steps), so it has about 1.8 times the ESS per second at both
+     $N$ for the probit. For the logit the sweep is dominated by the Pólya–Gamma draws and the
+     timings above are inconclusive.
+
+     **Verdict.** HMC is a valid alternative but not a replacement: with the default moves it
+     gives the same ESS per draw as `"collapsed"`, and a gain in ESS per second only for the
+     probit, where the item step is a large part of the sweep. The default stays
+     `"collapsed"`; `"hmc"` is kept as an experimental option because it needs no Laplace
+     approximation (so it extends to item models whose conditional is far from Gaussian) and
+     because it is more robust without the moves. Why the collapsed probit step without the
+     moves is stuck at $N=2000$ is left open.
 
    The gain is measured, not assumed: `benchmarks/gibbs_mixing.py` reports bulk and tail ESS per
    second and per sweep of the slopes, intercepts and $\theta$ with and without each move. Every
@@ -7458,6 +7577,7 @@ existing quadrature grid.
 - Bernaards, C. A., & Jennrich, R. I. (2005). Gradient projection algorithms and software for arbitrary rotation criteria in factor analysis. *Educational and Psychological Measurement*, 65(5), 676–696.
 - Berndt, E. R., Hall, B. H., Hall, R. E., & Hausman, J. A. (1974). Estimation and inference in nonlinear structural models. *Annals of Economic and Social Measurement*, 3(4), 653–665.
 - Bertsekas, D. P. (1982). Projected Newton methods for optimization problems with simple constraints. *SIAM Journal on Control and Optimization*, 20(2), 221–246.
+- Betancourt, M. (2017). A conceptual introduction to Hamiltonian Monte Carlo. *arXiv:1701.02434*.
 - Binder, D. A. (1983). On the variances of asymptotically normal estimators from complex surveys. *International Statistical Review*, 51(3), 279–292.
 - Birnbaum, A. (1968). Some latent trait models and their use in inferring an examinee's ability. In F. M. Lord & M. R. Novick, *Statistical Theories of Mental Test Scores* (pp. 397–479). Addison-Wesley.
 - Bock, R. D. (1972). Estimating item parameters and latent ability when responses are scored in two or more nominal categories. *Psychometrika*, 37(1), 29–51.
@@ -7600,6 +7720,8 @@ existing quadrature grid.
 - Mislevy, R. J. (1991). Randomization-based inference about latent variables from complex samples. *Psychometrika*, 56(2), 177–196.
 - Muraki, E. (1992). A generalized partial credit model: Application of an EM algorithm. *Applied Psychological Measurement*, 16, 159–176.
 - Nandakumar, R., & Stout, W. (1993). Refinements of Stout's procedure for assessing latent trait unidimensionality. *Journal of Educational Statistics*, 18(1), 41–68.
+- Neal, R. M. (1998). Suppressing random walks in Markov chain Monte Carlo using ordered overrelaxation. In M. I. Jordan (Ed.), *Learning in Graphical Models* (pp. 205–228). Kluwer.
+- Neal, R. M. (2011). MCMC using Hamiltonian dynamics. In S. Brooks, A. Gelman, G. L. Jones, & X.-L. Meng (Eds.), *Handbook of Markov Chain Monte Carlo* (pp. 113–162). Chapman & Hall/CRC.
 - Nelsen, R. B. (2006). *An Introduction to Copulas* (2nd ed.). Springer.
 - Nikoloulopoulos, A. K., & Joe, H. (2015). Factor copula models for item response data. *Psychometrika*, 80(1), 126–150.
 - O'Connor, B. P. (2000). SPSS and SAS programs for determining the number of components using parallel analysis and Velicer's MAP test. *Behavior Research Methods, Instruments, & Computers*, 32(3), 396–402.
