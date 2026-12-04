@@ -148,8 +148,12 @@ def _prior_z_scores(moves: _gibbs.Moves, seed: int, n_iter: int = 60_000) -> dic
 @pytest.mark.parametrize(
     "moves",
     [
-        _gibbs.Moves(location=False, scale=False, collapsed_items=False),
-        _gibbs.Moves(location=True, scale=False, collapsed_items=False),
+        pytest.param(
+            _gibbs.Moves(location=False, scale=False, collapsed_items=False), marks=pytest.mark.slow
+        ),
+        pytest.param(
+            _gibbs.Moves(location=True, scale=False, collapsed_items=False), marks=pytest.mark.slow
+        ),
         pytest.param(
             _gibbs.Moves(location=False, scale=True, collapsed_items=False), marks=pytest.mark.slow
         ),
@@ -175,6 +179,7 @@ def test_joint_distribution(moves: _gibbs.Moves) -> None:
     assert max(abs(v) for v in z.values()) < 4.0, z
 
 
+@pytest.mark.slow
 def test_joint_distribution_detects_a_location_move_that_leaves_the_group_means() -> None:
     # The one-group location move shifts every person but not the focal groups' means, which
     # breaks the focal persons' priors N(mu_g, sigma_g^2).
@@ -194,6 +199,7 @@ def test_joint_distribution_detects_the_one_group_jacobian() -> None:
     assert max(abs(v) for v in z.values()) > 8.0, z
 
 
+@pytest.mark.slow
 def test_one_group_kernel_is_the_plain_kernel() -> None:
     # With G = 1 the grouped code reduces to the one-group sampler draw for draw.
     rng = np.random.default_rng(3)
@@ -302,6 +308,7 @@ def test_recovery(logistic: bool) -> None:
 FAST: dict[str, Any] = dict(n_chains=2, n_warmup=20, n_draws=30, store_theta=True)
 
 
+@pytest.mark.slow
 def test_missing_responses_series_and_reference_group() -> None:
     y, labels, _ = _simulate(52, (40, 30, 30), (0.0, 0.5, -0.5), (1.0, 0.8, 1.2), 5)
     y[np.random.default_rng(1).uniform(size=y.shape) < 0.2] = np.nan
