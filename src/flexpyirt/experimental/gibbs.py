@@ -1,8 +1,8 @@
-r"""Bayesian probit and logistic 2PL by Gibbs sampling (experimental; DESIGN.md §43).
+r"""Bayesian probit / logistic 2PL and logistic Rasch by Gibbs sampling (experimental; §43).
 
 .. warning::
    Experimental: the API may change without a deprecation period. Calling
-   :func:`gibbs_probit_2pl` or :func:`gibbs_logistic_2pl` emits
+   :func:`gibbs_probit_2pl`, :func:`gibbs_logistic_2pl` or :func:`gibbs_logistic_rasch` emits
    :class:`~flexpyirt.experimental.ExperimentalWarning`.
 """
 
@@ -25,7 +25,13 @@ from flexpyirt.experimental import _gibbs
 from flexpyirt.experimental._warnings import ExperimentalWarning
 from flexpyirt.experimental.diagnostics import ess_bulk, ess_tail, mcse_mean, rhat
 
-__all__ = ["GibbsPriors", "GibbsResult", "gibbs_logistic_2pl", "gibbs_probit_2pl"]
+__all__ = [
+    "GibbsPriors",
+    "GibbsResult",
+    "gibbs_logistic_2pl",
+    "gibbs_logistic_rasch",
+    "gibbs_probit_2pl",
+]
 
 
 @dataclass(frozen=True)
@@ -34,6 +40,8 @@ class GibbsPriors:
 
     :math:`a_j\sim N(\mu_a,\sigma_a^2)` truncated to :math:`a_j>0` and
     :math:`d_j\sim N(\mu_d,\sigma_d^2)`, independent; :math:`\theta_i\sim N(0,1)` fixes the scale.
+    For :func:`gibbs_logistic_rasch` the slope prior is the prior of the latent SD :math:`\tau`
+    (truncated to :math:`\tau>0`; DESIGN.md §43.11).
 
     Parameters
     ----------
@@ -61,14 +69,14 @@ class GibbsPriors:
 
 @dataclass(frozen=True)
 class GibbsResult:
-    """Posterior draws of a 2PL Gibbs run.
+    r"""Posterior draws of a 2PL or Rasch Gibbs run.
 
     Attributes
     ----------
     item_names : tuple of str
         Item names (DataFrame columns, or ``item1``, ``item2``, ...).
     a, d : numpy.ndarray, shape (n_chains, n_draws, n_items)
-        Draws of the slopes and intercepts.
+        Draws of the slopes and intercepts (for the Rasch model the slopes are fixed at 1).
     theta_mean, theta_sd : numpy.ndarray, shape (n_persons,)
         Posterior means and SDs of the person parameters, pooled over chains.
     theta : numpy.ndarray or None, shape (n_chains, n_draws, n_persons)
@@ -81,8 +89,10 @@ class GibbsResult:
     priors : GibbsPriors
         The priors used.
     settings : dict
-        ``link`` (``"probit"`` or ``"logit"``), ``n_warmup``, ``n_draws``, ``thin``,
-        ``item_step``, ``location_move``, ``scale_move``.
+        ``model`` (``"2pl"`` or ``"rasch"``), ``link`` (``"probit"`` or ``"logit"``),
+        ``n_warmup``, ``n_draws``, ``thin``, ``item_step``, ``location_move``, ``scale_move``.
+    latent_sd : numpy.ndarray or None, shape (n_chains, n_draws)
+        Draws of the latent SD :math:`\tau` of the Rasch model; ``None`` for the 2PL.
     """
 
     item_names: tuple[str, ...]
@@ -95,6 +105,7 @@ class GibbsResult:
     item_acceptance: NDArray[np.float64]
     priors: GibbsPriors
     settings: dict[str, object] = field(default_factory=dict)
+    latent_sd: NDArray[np.float64] | None = None
 
     @property
     def n_chains(self) -> int:
@@ -112,30 +123,35 @@ class GibbsResult:
         Returns
         -------
         pandas.DataFrame
-            One row per (``parameter``, ``item``) with ``mean``, ``sd``, ``q2.5``, ``q50``,
-            ``q97.5``, ``mcse_mean``, ``rhat`` (rank-normalized split), ``ess_bulk`` and
-            ``ess_tail`` (Vehtari et al., 2021).
+            One row per (``parameter``, ``item``): ``a`` and ``d`` per item for the 2PL; ``d`` per
+            item and ``("latent_sd", "theta")`` for the Rasch model. Columns ``mean``, ``sd``,
+            ``q2.5``, ``q50``, ``q97.5``, ``mcse_mean``, ``rhat`` (rank-normalized split),
+            ``ess_bulk`` and ``ess_tail`` (Vehtari et al., 2021).
         """
+        entries: list[tuple[str, str, NDArray[np.float64]]] = []
+        if self.latent_sd is None:
+            entries += [("a", item, self.a[:, :, j]) for j, item in enumerate(self.item_names)]
+        entries += [("d", item, self.d[:, :, j]) for j, item in enumerate(self.item_names)]
+        if self.latent_sd is not None:
+            entries.append(("latent_sd", "theta", self.latent_sd))
         rows = []
-        for parameter, draws in (("a", self.a), ("d", self.d)):
-            for j, item in enumerate(self.item_names):
-                x = draws[:, :, j]
-                q = np.quantile(x, [0.025, 0.5, 0.975])
-                rows.append(
-                    {
-                        "parameter": parameter,
-                        "item": item,
-                        "mean": float(x.mean()),
-                        "sd": float(x.std(ddof=1)),
-                        "q2.5": float(q[0]),
-                        "q50": float(q[1]),
-                        "q97.5": float(q[2]),
-                        "mcse_mean": mcse_mean(x),
-                        "rhat": rhat(x),
-                        "ess_bulk": ess_bulk(x),
-                        "ess_tail": ess_tail(x),
-                    }
-                )
+        for parameter, item, x in entries:
+            q = np.quantile(x, [0.025, 0.5, 0.975])
+            rows.append(
+                {
+                    "parameter": parameter,
+                    "item": item,
+                    "mean": float(x.mean()),
+                    "sd": float(x.std(ddof=1)),
+                    "q2.5": float(q[0]),
+                    "q50": float(q[1]),
+                    "q97.5": float(q[2]),
+                    "mcse_mean": mcse_mean(x),
+                    "rhat": rhat(x),
+                    "ess_bulk": ess_bulk(x),
+                    "ess_tail": ess_tail(x),
+                }
+            )
         return pd.DataFrame(rows).set_index(["parameter", "item"])
 
 
@@ -159,9 +175,15 @@ def _prepare_responses(
 
 
 def _initial_states(
-    key: jax.Array, values: NDArray[np.float64], n_chains: int, logistic: bool
+    key: jax.Array,
+    values: NDArray[np.float64],
+    n_chains: int,
+    logistic: bool,
+    common_slope: bool = False,
 ) -> _gibbs.State:
     r"""Dispersed starting values: intercepts from the proportions, slopes 1, persons 0.
+
+    With ``common_slope`` each chain starts with one slope shared by all items.
 
     With :math:`a=1` and :math:`\theta\sim N(0,1)`, :math:`P=\Phi(d/\sqrt2)` for the probit and
     approximately :math:`\sigma(d/\sqrt{1+\pi/8})` for the logit.
@@ -172,7 +194,8 @@ def _initial_states(
     d0 = jnp.asarray(logit(p) * np.sqrt(1.0 + np.pi / 8.0) if logistic else ndtri(p) * np.sqrt(2.0))
     n_persons, n_items = values.shape
     key_a, key_d = jax.random.split(key)
-    a = jnp.exp(0.2 * jax.random.normal(key_a, (n_chains, n_items)))
+    a = jnp.exp(0.2 * jax.random.normal(key_a, (n_chains, 1 if common_slope else n_items)))
+    a = jnp.broadcast_to(a, (n_chains, n_items))
     d = d0[None, :] + 0.5 * jax.random.normal(key_d, (n_chains, n_items))
     theta = jnp.zeros((n_chains, n_persons))
     return _gibbs.State(theta=theta, a=a, d=d)
@@ -366,10 +389,115 @@ def gibbs_logistic_2pl(
     )
 
 
+def gibbs_logistic_rasch(
+    responses: ArrayLike | pd.DataFrame,
+    *,
+    key: jax.Array,
+    n_chains: int = 4,
+    n_warmup: int = 1000,
+    n_draws: int = 1000,
+    thin: int = 1,
+    priors: GibbsPriors | None = None,
+    item_step: Literal["collapsed", "augmented"] = "collapsed",
+    location_move: bool = True,
+    scale_move: bool = True,
+    store_theta: bool = False,
+) -> GibbsResult:
+    r"""Draw from the posterior of a logistic Rasch model by Pólya–Gamma Gibbs sampling.
+
+    Model: :math:`P(y_{ij}=1\mid\theta_i)=1/(1+e^{-(\theta_i+d_j)})` with
+    :math:`\theta_i\sim N(0,\tau^2)`, the model of :class:`~flexpyirt.Rasch` (slopes fixed at 1,
+    latent SD :math:`\tau` free, mean 0). Priors: :math:`\tau\sim N(\mu_a,\sigma_a^2)` truncated
+    to :math:`\tau>0` (the slope prior of :class:`GibbsPriors`, a half-normal-type prior on an SD;
+    Gelman, 2006) and :math:`d_j\sim N(\mu_d,\sigma_d^2)`.
+
+    The sampler uses the non-centered parameterization :math:`\theta_i=\tau z_i`,
+    :math:`z_i\sim N(0,1)`, under which the model is a 2PL whose slopes all equal :math:`\tau`
+    (Papaspiliopoulos, Roberts & Sköld, 2007): the Pólya–Gamma sweep of
+    :func:`gibbs_logistic_2pl` with one common slope (Polson, Scott & Windle, 2013), followed by the
+    location and scale group moves (Liu & Sabatti, 2000). Along the scale move :math:`\theta=\tau z`
+    is fixed, so it draws :math:`\tau` given :math:`\theta` while the item block draws it given
+    :math:`z`. Every draw is reported in the Rasch parameterization: :math:`\tau`,
+    :math:`\theta_i=\tau z_i` and :math:`d_j` (DESIGN.md §43.11). Missing responses (NaN) are
+    skipped.
+
+    Parameters
+    ----------
+    responses : array_like or pandas.DataFrame, shape (n_persons, n_items)
+        0/1 responses; NaN for missing.
+    key : jax.Array
+        PRNG key; the run is a deterministic function of the data, the settings and the key.
+    n_chains : int
+        Number of independent chains (run in parallel with ``vmap``).
+    n_warmup : int
+        Sweeps discarded at the start of each chain.
+    n_draws : int
+        Draws kept per chain.
+    thin : int
+        Sweeps per kept draw.
+    priors : GibbsPriors, optional
+        ``slope_mean`` and ``slope_sd`` give the prior of :math:`\tau`, ``intercept_mean`` and
+        ``intercept_sd`` that of :math:`d_j`; defaults to ``GibbsPriors()``.
+    item_step : {"collapsed", "augmented"}
+        ``"collapsed"`` (default) draws each :math:`d_j` and then :math:`\tau` with :math:`\omega`
+        integrated out, by independence Metropolis steps with Laplace proposals (van Dyk & Park,
+        2008). ``"augmented"`` draws :math:`(\tau,d_1,\dots,d_J)` exactly from its normal
+        conditional given :math:`\omega` (truncated to :math:`\tau>0`).
+    location_move, scale_move : bool
+        Whether to add the location and scale group moves after each sweep. The scale move needs at
+        least two persons.
+    store_theta : bool
+        Keep every draw of the person parameters :math:`\theta_i=\tau z_i`; otherwise only their
+        posterior means and SDs.
+
+    Returns
+    -------
+    GibbsResult
+        Draws with ``latent_sd`` (:math:`\tau`), ``d``, ``a`` fixed at 1, and a
+        :meth:`~GibbsResult.summary` with :math:`\hat R` and ESS; ``settings["model"]`` is
+        ``"rasch"``.
+
+    Raises
+    ------
+    SpecificationError
+        Responses other than 0, 1 or NaN; non-positive counts; the scale move with one person.
+    PrecisionError
+        64-bit floating point is not enabled in JAX.
+
+    Warns
+    -----
+    ExperimentalWarning
+        Always: this function is experimental.
+    """
+    warnings.warn(
+        "gibbs_logistic_rasch is experimental; its API may change without notice",
+        ExperimentalWarning,
+        stacklevel=2,
+    )
+    if item_step not in ("collapsed", "augmented"):
+        raise SpecificationError(f"item_step must be 'collapsed' or 'augmented'; got {item_step!r}")
+    return _run(
+        responses,
+        logistic=True,
+        common_slope=True,
+        key=key,
+        n_chains=n_chains,
+        n_warmup=n_warmup,
+        n_draws=n_draws,
+        thin=thin,
+        priors=priors,
+        item_step=item_step,
+        location_move=location_move,
+        scale_move=scale_move,
+        store_theta=store_theta,
+    )
+
+
 def _run(
     responses: ArrayLike | pd.DataFrame,
     *,
     logistic: bool,
+    common_slope: bool = False,
     key: jax.Array,
     n_chains: int,
     n_warmup: int,
@@ -390,7 +518,13 @@ def _run(
     priors = GibbsPriors() if priors is None else priors
     values, names = _prepare_responses(responses)
     n_persons, n_items = values.shape
-    if scale_move and n_persons <= n_items:
+    if common_slope:
+        if scale_move and n_persons < 2:
+            raise SpecificationError(
+                f"the scale move needs at least two persons; got {n_persons} "
+                "(pass scale_move=False)"
+            )
+    elif scale_move and n_persons <= n_items:
         raise SpecificationError(
             f"the scale move needs more persons than items; got {n_persons} persons and "
             f"{n_items} items (pass scale_move=False)"
@@ -406,7 +540,7 @@ def _run(
         intercept_sd=jnp.asarray(priors.intercept_sd, dtype=jnp.float64),
     )
     key_init, key_run = jax.random.split(key)
-    inits = _initial_states(key_init, values, n_chains, logistic)
+    inits = _initial_states(key_init, values, n_chains, logistic, common_slope)
     out = _gibbs.run_chains(
         jax.random.split(key_run, n_chains),
         inits,
@@ -421,6 +555,7 @@ def _run(
             collapsed_items=item_step == "collapsed",
             interweave=item_step == "asis",
             logistic=logistic,
+            common_slope=common_slope,
         ),
         store_theta=store_theta,
     )
@@ -430,9 +565,16 @@ def _run(
     total = n_chains * n_draws
     pooled_ss = m2.sum(axis=0) + n_draws * ((chain_means - grand) ** 2).sum(axis=0)
     theta_sd = np.sqrt(pooled_ss / max(total - 1, 1))
+    a_draws = np.asarray(out.a)
+    if common_slope:
+        # Rasch parameterization (§43.11): tau is the common slope, the slopes are fixed at 1.
+        latent_sd: NDArray[np.float64] | None = a_draws[:, :, 0].copy()
+        a_draws = np.ones_like(a_draws)
+    else:
+        latent_sd = None
     return GibbsResult(
         item_names=names,
-        a=np.asarray(out.a),
+        a=a_draws,
         d=np.asarray(out.d),
         theta_mean=grand,
         theta_sd=theta_sd,
@@ -440,7 +582,9 @@ def _run(
         scale_acceptance=np.asarray(out.acceptance[:, 0]),
         item_acceptance=np.asarray(out.acceptance[:, 1]),
         priors=priors,
+        latent_sd=latent_sd,
         settings={
+            "model": "rasch" if common_slope else "2pl",
             "link": "logit" if logistic else "probit",
             "n_warmup": n_warmup,
             "n_draws": n_draws,

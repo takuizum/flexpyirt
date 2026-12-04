@@ -23,6 +23,7 @@ from flexpyirt.experimental.gibbs import (
     GibbsPriors,
     GibbsResult,
     gibbs_logistic_2pl,
+    gibbs_logistic_rasch,
     gibbs_probit_2pl,
 )
 
@@ -35,6 +36,7 @@ __all__ = [
     "ess_bulk",
     "ess_tail",
     "gibbs_logistic_2pl",
+    "gibbs_logistic_rasch",
     "gibbs_probit_2pl",
     "mcse_mean",
     "mcse_sd",

@@ -1,9 +1,10 @@
-"""Experimental Gibbs sampler against R references (DESIGN.md §43.8–43.9; V95a, V95b, V95d).
+"""Experimental Gibbs sampler against external references (DESIGN.md §43.8–43.10; V95a–d).
 
 References: ``validation/r/v95a_mcmcirt1d_reference.R`` (MCMCpack::MCMCirt1d, 4 chains of 200,000
 iterations), ``validation/r/v95b_posterior_diagnostics_reference.R`` (R posterior on fixed
-arrays) and ``validation/r/v95d_polya_gamma_reference.R`` (BayesLogit::rpg, 10^6 draws per
-tilting parameter), committed under ``tests/reference/gibbs/``.
+arrays), ``validation/r/v95d_polya_gamma_reference.R`` (BayesLogit::rpg, 10^6 draws per
+tilting parameter) and ``validation/numpyro/v95_nuts_references.py`` (V95i: NUTS in NumPyro for
+the logistic 2PL, 4 chains of 25,000 draws), committed under ``tests/reference/gibbs/``.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from flexpyirt.experimental import (
     GibbsPriors,
     GibbsResult,
     diagnostics,
+    gibbs_logistic_2pl,
     gibbs_probit_2pl,
     mcse_mean,
     mcse_sd,
@@ -130,6 +132,52 @@ def test_person_posterior_matches_mcmcirt1d() -> None:
     assert res.theta is not None
     z_mean, z_sd = _z_scores(res.theta, ref["theta"])
     # 500 persons: a per-person bound of 4.5 MCSE, and the z-scores should look standard normal.
+    assert np.max(np.abs(z_mean)) < 4.5
+    assert np.max(np.abs(z_sd)) < 4.5
+    assert 0.75 < np.mean(z_mean**2) < 1.3
+    assert 0.75 < np.mean(z_sd**2) < 1.3
+
+
+# --- V95i: logistic 2PL posterior against NUTS (NumPyro) ---------------------------------------
+
+
+@cache
+def _logistic_fit() -> tuple[dict[str, Any], GibbsResult]:
+    ref = _load("v95i_logistic_2pl_numpyro.json")
+    y = np.array(
+        [[np.nan if v is None else v for v in row] for row in ref["responses"]], dtype=np.float64
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ExperimentalWarning)
+        res = gibbs_logistic_2pl(
+            y, key=jax.random.key(96), n_chains=4, n_warmup=1000, n_draws=5000, store_theta=True
+        )
+    return ref, res
+
+
+@pytest.mark.slow
+def test_logistic_reference_run_converged() -> None:
+    ref, _ = _logistic_fit()
+    assert ref["meta"]["divergences"] == 0
+    assert max(ref["a"]["rhat"] + ref["d"]["rhat"] + ref["theta"]["rhat"]) < 1.01
+    # Unlike V95a, both sides truncate the slope prior at 0, so draws near 0 (the smallest is
+    # recorded in meta["min_a"]) are part of the comparison rather than a mismatch.
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("parameter", ["a", "d"])
+def test_logistic_item_posterior_matches_nuts(parameter: str) -> None:
+    ref, res = _logistic_fit()
+    z_mean, z_sd = _z_scores(getattr(res, parameter), ref[parameter])
+    assert np.max(np.abs(z_mean)) < 4.0, z_mean
+    assert np.max(np.abs(z_sd)) < 4.0, z_sd
+
+
+@pytest.mark.slow
+def test_logistic_person_posterior_matches_nuts() -> None:
+    ref, res = _logistic_fit()
+    assert res.theta is not None
+    z_mean, z_sd = _z_scores(res.theta, ref["theta"])
     assert np.max(np.abs(z_mean)) < 4.5
     assert np.max(np.abs(z_sd)) < 4.5
     assert 0.75 < np.mean(z_mean**2) < 1.3
