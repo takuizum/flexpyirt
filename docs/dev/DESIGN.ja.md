@@ -5166,8 +5166,10 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
     - **照合。** 同時分布の検定（項目 9。$a$、$d_1$、$z_1$ を事前分布と比べる）を、素朴な掃引、各群移動、周辺化した更新、
       すべてを合わせたものについて行う。シミュレーションデータで、両方の項目の更新について $\mathbf d$ と $\tau$ を回収する。
       生成した傾きがすべて 1 で $\tau=1$ のとき、$d_j$ と $\tau$ の事後平均が `gibbs_logistic_2pl` の $d_j$ と傾きの平均に
-      近い（モデルが違うので、確認の目安にとどまる）。**外部の参照はまだない:** MCMCpack と sirt はプロビットのモデル
-      しか抽出しないので、参照は同じ事前分布でこのモデルを書いた Stan NUTS の長い実行になり、V95c と合わせて加える。
+      近い（モデルが違うので、確認の目安にとどまる）。**外部の参照はまだない:** MCMCpack と sirt はプロビットの IRT
+      モデルしか抽出せず、`MCMCpack::MCMChlogit`（ランダム切片のロジット）は分散に逆ウィシャートの事前分布を置くので
+      $\tau$ の事前分布に合わせられない。参照は同じ事前分布でこのモデルを書いた Stan NUTS の長い実行になり、V95c と
+      合わせて加える（V95g）。
 
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.

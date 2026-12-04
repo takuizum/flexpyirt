@@ -6865,8 +6865,10 @@ existing quadrature grid.
       $\mathbf d$ and $\tau$ on simulated data with both item steps; and, with generating slopes
       all 1 and $\tau=1$, posterior means of $d_j$ and $\tau$ close to those of $d_j$ and the mean
       slope from `gibbs_logistic_2pl` (a different model, so only a sanity check). **No external
-      reference yet:** MCMCpack and sirt sample only the probit model, so the reference is a long
-      Stan NUTS run of this model with the same priors, to be added with V95c.
+      reference yet:** MCMCpack and sirt sample only the probit IRT model, and
+      `MCMCpack::MCMChlogit` (random-intercept logit) puts an inverse-Wishart prior on the variance,
+      which cannot match the prior on $\tau$; the reference is a long Stan NUTS run of this model
+      with the same priors, to be added with V95c (V95g).
 
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
