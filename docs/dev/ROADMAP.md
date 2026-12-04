@@ -409,8 +409,14 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
     step in partial correlations, one scale move per factor with the correlation held fixed;
     groups with orthogonal factors): joint-distribution test for each move with two broken steps
     detected, recovery, one factor equal to the one-factor sampler draw for draw, and V95l against
-    NUTS in NumPyro pass locally (checked when they pass in the nightly CI). Exploratory models,
-    correlated factors with groups and factors with guessing (the 3PL) are not offered yet.
+    NUTS in NumPyro pass locally (checked when they pass in the nightly CI). Exploratory models
+    and factors with guessing (the 3PL) are not offered yet.
+  - [ ] Correlated factors with several groups (`factors=` with `group=`, DESIGN §43.19: each focal
+    group with its own factor means, SDs and LKJ correlation matrix, the reference group with means
+    0, SDs 1 and its own correlation matrix, as BA-EM; defensive mixture proposals for the focal SD
+    and correlation steps): joint-distribution test for each move with two broken steps detected,
+    recovery, one group equal to the correlated sampler draw for draw, and V95o against NUTS in
+    NumPyro pass locally (checked when they pass in the nightly CI).
 
 ## Ongoing
 - [ ] Validate against the latest R mirt on GitHub, with a scheduled reference check (#74).
