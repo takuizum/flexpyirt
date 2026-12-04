@@ -392,7 +392,11 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
     population step and the location / scale moves that carry the focal groups' means and SDs;
     joint-distribution test for each move with two broken moves detected, recovery with both
     links, and V95h against NUTS in NumPyro pass locally (checked when they pass in the nightly CI).
-  - [ ] Graded model (probit; Albert & Chib, 1993, thresholds by the collapsed step, Cowles, 1996).
+  - [ ] Graded model (`gibbs_probit_graded`, DESIGN §43.14; probit, Albert & Chib, 1993; the
+    thresholds jointly with the slope by the collapsed step, Cowles, 1996; mixed binary and
+    graded items): joint-distribution test for each move with two broken steps detected,
+    recovery, agreement with the 2PL sampler on binary items, and V95j against NUTS in NumPyro
+    pass locally (checked when they pass in the nightly CI).
   - [ ] 3PL (latent guessing indicators; Béguin & Glas, 2001; Sahu, 2002).
   - [ ] Several factors (confirmatory pattern, LKJ prior; the scale move for a correlation matrix
     is to be decided).
