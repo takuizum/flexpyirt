@@ -26,7 +26,7 @@ from scipy.special import logit, ndtri
 
 from flexpyirt._precision import check_x64
 from flexpyirt.errors import IdentificationError, SpecificationError
-from flexpyirt.experimental import _gibbs
+from flexpyirt.experimental import _gibbs, _gibbs_hmc
 from flexpyirt.experimental._warnings import ExperimentalWarning
 from flexpyirt.experimental.diagnostics import ess_bulk, ess_tail, mcse_mean, rhat
 
@@ -40,6 +40,9 @@ __all__ = [
     "gibbs_probit_3pl",
     "gibbs_probit_graded",
 ]
+
+_HMC_MIN_WARMUP = 20
+"""Fewest warm-up sweeps for ``item_step="hmc"``, which adapts during warm-up (DESIGN.md §43.5)."""
 
 
 @dataclass(frozen=True)
@@ -143,7 +146,7 @@ class GibbsResult:
     scale_acceptance : numpy.ndarray, shape (n_chains,)
         Acceptance rate of the scale move per chain during sampling (0 when it is off).
     item_acceptance : numpy.ndarray, shape (n_chains,)
-        Acceptance rate of the collapsed item step per chain, averaged over items (0 with
+        Acceptance rate of the collapsed or HMC item step per chain, averaged over items (0 with
         ``item_step="augmented"`` or ``"asis"``); for the 3PL with ``guessing_step="joint"``, the
         acceptance of the joint :math:`(a_j,d_j,g_j)` step.
     priors : GibbsPriors
@@ -151,7 +154,8 @@ class GibbsResult:
     settings : dict
         ``model`` (``"2pl"``, ``"3pl"``, ``"rasch"`` or ``"graded"``), ``link`` (``"probit"`` or
         ``"logit"``), ``n_warmup``, ``n_draws``, ``thin``, ``item_step``, ``location_move``,
-        ``scale_move``.
+        ``scale_move``; with ``item_step="hmc"`` also ``hmc_step_size`` and
+        ``hmc_leapfrog_steps`` (chains × items), the adapted tuning.
     latent_sd : numpy.ndarray or None, shape (n_chains, n_draws)
         Draws of the latent SD :math:`\tau` of the Rasch model; ``None`` for the 2PL.
     group_names : tuple or None
@@ -532,7 +536,7 @@ def gibbs_probit_2pl(
     n_draws: int = 1000,
     thin: int = 1,
     priors: GibbsPriors | None = None,
-    item_step: Literal["collapsed", "augmented", "asis"] = "collapsed",
+    item_step: Literal["collapsed", "augmented", "asis", "hmc"] = "collapsed",
     location_move: bool = True,
     scale_move: bool = True,
     store_theta: bool = False,
@@ -566,13 +570,17 @@ def gibbs_probit_2pl(
         Sweeps per kept draw.
     priors : GibbsPriors, optional
         Item priors; defaults to ``GibbsPriors()``.
-    item_step : {"collapsed", "augmented", "asis"}
+    item_step : {"collapsed", "augmented", "asis", "hmc"}
         ``"collapsed"`` (default) draws each :math:`(a_j,d_j)` from :math:`p(a_j,d_j\mid\theta,y)`
         with :math:`Z` integrated out, by an independence Metropolis step with a Laplace proposal
         (partially collapsed Gibbs; van Dyk & Park, 2008). ``"augmented"`` draws them exactly from
         the truncated bivariate normal given :math:`Z` (Albert, 1992), which mixes slowly for items
         with large slopes. ``"asis"`` follows that draw by one given the ancillary augmentation
-        :math:`\varepsilon=Z-a\theta-d` (interweaving; Yu & Meng, 2011) (DESIGN.md §43.5).
+        :math:`\varepsilon=Z-a\theta-d` (interweaving; Yu & Meng, 2011). ``"hmc"`` (a comparison)
+        updates each :math:`(\log a_j,d_j)` by one static HMC transition on the same conditional as
+        ``"collapsed"`` (Neal, 2011), with the step size (dual averaging; Hoffman & Gelman, 2014)
+        and a dense metric adapted during warm-up only, then fixed; it needs ``n_warmup >= 20``
+        and one group and one factor (DESIGN.md §43.5).
     location_move, scale_move : bool
         Whether to add the location and scale group moves after each sweep. The scale move needs
         more persons than items.
@@ -614,7 +622,8 @@ def gibbs_probit_2pl(
         above ``n_items``); groups of the wrong length, with missing labels, with one label, or
         with a focal group of one person; an unknown ``reference_group``; ``factors=`` with
         unknown items, an empty factor, an item on no factor, ``item_step="asis"``, or
-        ``group=`` with correlated factors; ``correlated=False`` without ``factors=``.
+        ``group=`` with correlated factors; ``correlated=False`` without ``factors=``;
+        ``item_step="hmc"`` with ``n_warmup < 20``, ``group=`` or ``factors=``.
     IdentificationError
         A confirmatory pattern that is not identified: with correlated factors, a factor with
         fewer than ``n_factors - 1`` fixed slopes, or two factors with the same items.
@@ -631,9 +640,9 @@ def gibbs_probit_2pl(
         ExperimentalWarning,
         stacklevel=2,
     )
-    if item_step not in ("collapsed", "augmented", "asis"):
+    if item_step not in ("collapsed", "augmented", "asis", "hmc"):
         raise SpecificationError(
-            f"item_step must be 'collapsed', 'augmented' or 'asis'; got {item_step!r}"
+            f"item_step must be 'collapsed', 'augmented', 'asis' or 'hmc'; got {item_step!r}"
         )
     return _run(
         responses,
@@ -664,7 +673,7 @@ def gibbs_logistic_2pl(
     n_draws: int = 1000,
     thin: int = 1,
     priors: GibbsPriors | None = None,
-    item_step: Literal["collapsed", "augmented"] = "collapsed",
+    item_step: Literal["collapsed", "augmented", "hmc"] = "collapsed",
     location_move: bool = True,
     scale_move: bool = True,
     store_theta: bool = False,
@@ -699,11 +708,14 @@ def gibbs_logistic_2pl(
         Sweeps per kept draw.
     priors : GibbsPriors, optional
         Item priors; defaults to ``GibbsPriors()``.
-    item_step : {"collapsed", "augmented"}
+    item_step : {"collapsed", "augmented", "hmc"}
         ``"collapsed"`` (default) draws each :math:`(a_j,d_j)` from :math:`p(a_j,d_j\mid\theta,y)`
         with :math:`\omega` integrated out, by an independence Metropolis step with a Laplace
         proposal (van Dyk & Park, 2008). ``"augmented"`` draws them exactly from the truncated
         bivariate normal given :math:`\omega`, which mixes slowly for items with large slopes.
+        ``"hmc"`` (a comparison) updates each :math:`(\log a_j,d_j)` by one static HMC transition
+        on the conditional of ``"collapsed"``, tuned during warm-up only; it needs
+        ``n_warmup >= 20`` and one group and one factor (DESIGN.md §43.5).
     location_move, scale_move : bool
         Whether to add the location and scale group moves after each sweep. The scale move needs
         more persons than items.
@@ -744,7 +756,8 @@ def gibbs_logistic_2pl(
         above ``n_items``); groups of the wrong length, with missing labels, with one label, or
         with a focal group of one person; an unknown ``reference_group``; ``factors=`` with
         unknown items, an empty factor, an item on no factor, ``item_step="asis"``, or
-        ``group=`` with correlated factors; ``correlated=False`` without ``factors=``.
+        ``group=`` with correlated factors; ``correlated=False`` without ``factors=``;
+        ``item_step="hmc"`` with ``n_warmup < 20``, ``group=`` or ``factors=``.
     IdentificationError
         A confirmatory pattern that is not identified: with correlated factors, a factor with
         fewer than ``n_factors - 1`` fixed slopes, or two factors with the same items.
@@ -761,8 +774,10 @@ def gibbs_logistic_2pl(
         ExperimentalWarning,
         stacklevel=2,
     )
-    if item_step not in ("collapsed", "augmented"):
-        raise SpecificationError(f"item_step must be 'collapsed' or 'augmented'; got {item_step!r}")
+    if item_step not in ("collapsed", "augmented", "hmc"):
+        raise SpecificationError(
+            f"item_step must be 'collapsed', 'augmented' or 'hmc'; got {item_step!r}"
+        )
     return _run(
         responses,
         logistic=True,
@@ -1308,6 +1323,14 @@ def _run(
             raise SpecificationError(f"{name} must be a positive integer; got {value!r}")
     if not isinstance(n_warmup, int) or n_warmup < 0:
         raise SpecificationError(f"n_warmup must be a non-negative integer; got {n_warmup!r}")
+    if item_step == "hmc" and n_warmup < _HMC_MIN_WARMUP:
+        raise SpecificationError(
+            f"item_step='hmc' adapts its step size during warm-up and needs "
+            f"n_warmup >= {_HMC_MIN_WARMUP}; got {n_warmup}"
+        )
+    if item_step == "hmc" and (group is not None or factors is not None):
+        # DESIGN.md §43.5: the HMC item step is a comparison on the one-group, one-factor 2PL.
+        raise SpecificationError("item_step='hmc' is not available with group or factors")
     priors = GibbsPriors() if priors is None else priors
     values, names = _prepare_responses(responses, ordinal=graded)
     n_persons, n_items = values.shape
@@ -1418,27 +1441,48 @@ def _run(
         slope_mask=slope_mask,
         correlated=correlated_factors,
     )
-    out = _gibbs.run_chains(
-        jax.random.split(key_run, n_chains),
-        inits,
-        data,
-        prior,
-        n_warmup=n_warmup,
-        n_draws=n_draws,
-        thin=thin,
-        moves=_gibbs.Moves(
-            location=location_move,
-            scale=scale_move,
-            collapsed_items=item_step == "collapsed",
-            interweave=item_step == "asis",
-            logistic=logistic,
-            common_slope=common_slope,
-            graded=graded,
-            joint_guessing=joint_guessing,
-            factors=slope_mask is not None,
-        ),
-        store_theta=store_theta,
+    moves = _gibbs.Moves(
+        location=location_move,
+        scale=scale_move,
+        collapsed_items=item_step == "collapsed",
+        interweave=item_step == "asis",
+        logistic=logistic,
+        common_slope=common_slope,
+        graded=graded,
+        joint_guessing=joint_guessing,
+        factors=slope_mask is not None,
     )
+    hmc_settings: dict[str, object] = {}
+    if item_step == "hmc":
+        out, tuning = _gibbs_hmc.run_chains(
+            jax.random.split(key_run, n_chains),
+            inits,
+            data,
+            prior,
+            n_warmup=n_warmup,
+            n_draws=n_draws,
+            thin=thin,
+            moves=moves,
+            settings=_gibbs_hmc.HMCSettings(),
+            store_theta=store_theta,
+        )
+        step_size = np.asarray(tuning.step_size)
+        hmc_settings = {
+            "hmc_step_size": step_size,
+            "hmc_leapfrog_steps": _gibbs_hmc.leapfrog_steps(step_size, _gibbs_hmc.HMCSettings()),
+        }
+    else:
+        out = _gibbs.run_chains(
+            jax.random.split(key_run, n_chains),
+            inits,
+            data,
+            prior,
+            n_warmup=n_warmup,
+            n_draws=n_draws,
+            thin=thin,
+            moves=moves,
+            store_theta=store_theta,
+        )
     chain_means = np.asarray(out.theta_mean)
     m2 = np.asarray(out.theta_m2)
     grand = chain_means.mean(axis=0)
@@ -1491,5 +1535,6 @@ def _run(
             **({"guessing_step": "joint" if joint_guessing else "conditional"} if guessing else {}),
             "n_factors": 1 if factor_names is None else len(factor_names),
             "correlated": correlated_factors,
+            **hmc_settings,
         },
     )
