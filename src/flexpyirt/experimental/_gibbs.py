@@ -596,8 +596,10 @@ def _draw_population(key: Array, state: State, data: Data, prior: Prior) -> tupl
     precision_draw = jax.random.gamma(key_g, shape, dtype=mean.dtype) / rate
     proposal = 1.0 / jnp.sqrt(precision_draw)
 
+    sd_mean, sd_sd = prior.group_sd_mean, prior.group_sd_sd
+
     def log_prior(sd: Array) -> Array:
-        return -0.5 * ((sd - prior.group_sd_mean) / prior.group_sd_sd) ** 2
+        return -0.5 * ((sd - sd_mean) / sd_sd) ** 2
 
     log_ratio = log_prior(proposal) - log_prior(state.group_sd)
     log_ratio = jnp.where(jnp.isnan(log_ratio), -jnp.inf, log_ratio)
@@ -677,6 +679,7 @@ def _scale_move(
     """
     n_slopes = 1 if common_slope else state.a.shape[0]
     grouped = data is not None and data.group is not None and state.group_mean is not None
+    shape: Array | float
     if grouped:
         assert data is not None and data.group is not None and data.group_size is not None
         assert state.group_mean is not None and state.group_sd is not None
@@ -703,9 +706,12 @@ def _scale_move(
         assert prior.group_sd_mean is not None and prior.group_sd_sd is not None
         focal = jnp.arange(state.group_mean.shape[0]) > 0
 
+        mean_mean, mean_sd = prior.group_mean_mean, prior.group_mean_sd
+        sd_mean, sd_sd = prior.group_sd_mean, prior.group_sd_sd
+
         def log_population_prior(mean: Array, sd: Array) -> Array:
-            z_mean = (mean - prior.group_mean_mean) / prior.group_mean_sd
-            z_sd = (sd - prior.group_sd_mean) / prior.group_sd_sd
+            z_mean = (mean - mean_mean) / mean_sd
+            z_sd = (sd - sd_mean) / sd_sd
             return -0.5 * jnp.sum(jnp.where(focal, z_mean**2 + z_sd**2, 0.0))
 
         log_ratio = (

@@ -296,8 +296,8 @@ def test_recovery(logistic: bool) -> None:
     ref = theta[labels == "g0"]
     for g in (1, 2):
         sample = (theta[labels == f"g{g}"] - ref.mean()) / ref.std()
-        row_mean = summary.loc[("group_mean", f"g{g}")]
-        row_sd = summary.loc[("group_sd", f"g{g}")]
+        row_mean = summary.loc["group_mean"].loc[f"g{g}"]
+        row_sd = summary.loc["group_sd"].loc[f"g{g}"]
         assert abs(row_mean["mean"] - sample.mean()) < 4 * row_mean["sd"] + 0.05, row_mean
         assert abs(row_sd["mean"] - sample.std()) < 4 * row_sd["sd"] + 0.05, row_sd
     assert np.corrcoef(theta, res.theta_mean)[0, 1] > 0.85
@@ -345,7 +345,11 @@ def test_specification_errors() -> None:
     with pytest.raises(SpecificationError, match="one label per person"):
         _run(y, group=labels[:-1], key=jax.random.key(0))
     with pytest.raises(SpecificationError, match="missing labels"):
-        _run(y, group=np.where(np.arange(20) == 3, None, labels), key=jax.random.key(0))
+        _run(
+            y,
+            group=np.array([None if i == 3 else v for i, v in enumerate(labels)]),
+            key=jax.random.key(0),
+        )
     with pytest.raises(SpecificationError, match="at least two labels"):
         _run(y, group=np.full(20, "g0"), key=jax.random.key(0))
     with pytest.raises(SpecificationError, match="at least two persons"):
