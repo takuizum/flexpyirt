@@ -386,7 +386,16 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
   test, recovery and V95i against NUTS in NumPyro pass locally), and so is Rasch (`gibbs_logistic_rasch`, DESIGN §43.11: the
   non-centered common-slope form on the same sweep; joint-distribution test for each move, recovery,
   agreement with the 2PL and V95g against NUTS in NumPyro pass locally).
-- [ ] Stage C: several factors, several groups, 3PL, graded model.
+- [ ] Stage C: several factors, several groups, 3PL, graded model, in the order several groups →
+  graded model → 3PL → several factors (DESIGN §43.12).
+  - [ ] Several groups (`group=` / `reference_group=` on the 2PL samplers, DESIGN §43.13): the
+    population step and the location / scale moves that carry the focal groups' means and SDs;
+    joint-distribution test for each move with two broken moves detected, recovery with both
+    links, and V95h against NUTS in NumPyro pass locally (checked when they pass in the nightly CI).
+  - [ ] Graded model (probit; Albert & Chib, 1993, thresholds by the collapsed step, Cowles, 1996).
+  - [ ] 3PL (latent guessing indicators; Béguin & Glas, 2001; Sahu, 2002).
+  - [ ] Several factors (confirmatory pattern, LKJ prior; the scale move for a correlation matrix
+    is to be decided).
 
 ## Ongoing
 - [ ] Validate against the latest R mirt on GitHub, with a scheduled reference check (#74).

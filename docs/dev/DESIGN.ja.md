@@ -4953,7 +4953,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
    - **段階 C** — 多因子（$\boldsymbol\theta_i\sim N(\mathbf 0,\boldsymbol\Sigma)$、確認的なパターン。相関は LKJ 事前分布と
      Metropolis で更新）、多母集団、3PL（Béguin & Glas, 2001: 当て推量の潜在指示変数で $g_j$ がベータ共役になる）、
      段階反応モデル（Albert & Chib, 1993。閾値のギブスはほとんど動かないので、閾値は Cowles, 1996 の Metropolis で
-     まとめて更新）。
+     まとめて更新）。計画は項目 12。多群は実装済み（項目 13）。
 3. **事前分布と識別（段階 A）。** $\theta_i\sim N(0,1)$ で位置と尺度を固定する。$a_j\sim N(\mu_a,\sigma_a^2)$ を $a_j>0$ に
    切断（既定 $\mu_a=1$、$\sigma_a=1$）して反転 $(\theta,a)\to(-\theta,-a)$ を除く。$d_j\sim N(\mu_d,\sigma_d^2)$（既定 0、2）、
    それぞれ独立。当面はサンプラー専用の事前分布クラスを使い、`priors.py` に合わせるのは `experimental` を出る条件に含める。
@@ -5210,6 +5210,115 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       SD が差の MCSE の 4 倍以内、すべての受検者が 4.5 倍以内、受検者の $z$ の二乗平均が $(0.75,1.3)$
       （2026-12-04: $\tau$ で最大 2.0、切片で 1.9、500 人で 3.2、$z^2$ の平均 1.05）。
 
+12. **段階 C: 計画（決定、2026-12-04）。** 4 つの部分に分け、それぞれ前のものの上に積む別の PR にする。順序は
+    **(1) 多群、(2) 段階反応モデル、(3) 3PL、(4) 多因子。** どの部分も共通の掃引（`_gibbs.sweep`、静的な `Moves` の
+    フラグ）を使い続け、何より先に、素朴な掃引と各移動について項目 9 の同時分布の検定を通す。
+    1. **多群**（項目 13。最初）。$\theta_i\sim N(\mu_{g(i)},\sigma_{g(i)}^2)$ で、基準群を $N(0,1)$ に置く。BA-EM の
+       経路と同じ識別（§4.5、`Model.with_groups`。Mislevy, 1984）。受検者の条件付き分布は項目 4.2 のもので、事前分布の
+       平均と精度が受検者ごとになる。$\mu_g\mid\cdot$ は正規分布、$\sigma_g\mid\cdot$ は独立 Metropolis で、その提案は
+       $\sigma_g$ の事前分布がなければ厳密（項目 5 の尺度の移動と同じ。Fox & Glas, 2001 も多水準 IRT モデルの母集団
+       パラメタに同じ共役の構造を使う）。**引き継ぐもの:** データ拡大（両方のリンク）、3 つの項目の更新（augmented、
+       collapsed、ASIS。$\boldsymbol\theta$ を与えた項目の条件付き分布に群は現れない）、両方の群移動（$\mu_g$ と
+       $\sigma_g$ を受検者と一緒に動かすよう拡張する。項目 13）。共通の傾き（Rasch）とは当面組み合わせない。そこでは
+       $\theta=\tau z$ で、群のパラメタは $z$ の尺度に置かれることになり、パラメタ化を別に決める必要がある。
+    2. **段階反応モデル**（プロビット。Albert & Chib, 1993）。`GRM` の傾き・切片の形
+       $P(y_{ij}\ge k\mid\theta_i)=\Phi(a_j\theta_i+d_{jk})$、$d_{j1}>\dots>d_{j,K_j-1}$ では、
+       $Z_{ij}\sim N(a_j\theta_i,1)$ とし、$-d_{jk}<Z_{ij}\le-d_{j,k+1}$ のとき $y_{ij}=k$
+       （$d_{j0}=+\infty$、$d_{jK_j}=-\infty$）。$Z$ は両側を切断した正規分布（`std_normal_between`）、
+       $\theta_i\mid Z$ は項目 4.2 で $(wu)_{ij}=Z_{ij}$ とし切片を除いたもの、$a_j\mid Z,\boldsymbol\theta$ は切断正規分布。
+       $Z$ を与えた閾値のギブス（各閾値は下の $Z$ の最大と上の $Z$ の最小の間の一様分布）は $N$ が大きいとほとんど
+       動かない（Cowles, 1996）。区間が $O(1/N)$ で縮むためで、項目 5 の原因 (ii) の極端な形にあたる。Cowles の対処は
+       $Z$ を積分した閾値を Metropolis で抽出し、続けてそれを与えて $Z$ を抽出すること。ここでは項目 5 の周辺化した
+       項目の更新をベクトル $(a_j,d_{j1},\dots,d_{j,K_j-1})$ に広げる: 順序プロビットの対数尤度
+       $\sum_im_{ij}\log\{\Phi(\eta_{ij}+d_{jy})-\Phi(\eta_{ij}+d_{j,y+1})\}$（順序づいた集合の上で $(a_j,\mathbf d_j)$ に
+       ついて凹）のラプラス提案による独立 Metropolis で、順序の崩れた提案は棄却する。カテゴリ数は項目ごとに違うので、
+       閾値は $K_{\max}-1$ までパディングしてマスクする（DESIGN §5）。**引き継ぐもの:** 両方の群移動。位置の移動は
+       すべての閾値をずらす: $d_{jk}\mapsto d_{jk}+a_j\mu$（精度 $N+\sum_j(K_j-1)a_j^2/\sigma_d^2$）。多群はそのまま。
+       **提供しないもの:** ロジスティックの段階反応モデル（PG のデータ拡大では累積ロジットの閾値の条件付き分布が
+       正規にならない）と ASIS（閾値の実行可能集合が同じ $O(1/N)$ の区間になる）。
+    3. **3PL**（Béguin & Glas, 2001; Sahu, 2002）。$P(y_{ij}=1)=g_j+(1-g_j)F(\eta_{ij})$。潜在的な指示変数 $W_{ij}$
+       （1: 答えを知っている。確率 $F(\eta_{ij})$。0: 当て推量で、確率 $g_j$ で正答）を置くと、$y_{ij}=0$ なら $W_{ij}=0$、
+       $P(W_{ij}=1\mid y_{ij}=1,\cdot)=F(\eta_{ij})/\{g_j+(1-g_j)F(\eta_{ij})\}$。$W$ を与えると、2PL の掃引を $y$ の代わりに
+       $W$ で回し（Albert の $Z$ または PG の $\omega$）、$\mathrm{Beta}(\alpha,\beta)$ の事前分布のもとで
+       $g_j\mid W,\mathbf y\sim\mathrm{Beta}(\alpha+\sum_im_{ij}(1-W_{ij})y_{ij},\
+       \beta+\sum_im_{ij}(1-W_{ij})(1-y_{ij}))$。**引き継ぐもの:** 群移動（$g_j$ は変換されず、尤度も変わらない）と
+       多群。周辺化した項目の更新では $W$ も積分することになり、$\ell_j$ が $(a_j,d_j)$ について凹でなくなる。そのラプラス
+       提案がなお十分に受理されるかはその段階で測り、だめなら augmented の更新に戻す。$g_j$ の事前分布もそこで決める
+       （事前分布なしでは 3PL の識別は弱い）。
+    4. **多因子**（Béguin & Glas, 2001; Edwards, 2010）。$\boldsymbol\theta_i\sim N(\mathbf 0,\boldsymbol\Sigma)$ で
+       $\boldsymbol\Sigma$ は相関行列、自由な傾きは確認的なパターン（$\mathbf a_j$ へのマスク。形は固定）。
+       $\boldsymbol\theta_i\mid\cdot$ は精度 $\boldsymbol\Sigma^{-1}+\sum_jm_{ij}w_{ij}\mathbf a_j\mathbf a_j^\top$ の多変量正規分布、
+       $(\mathbf a_j,d_j)$ は自由な座標の上での項目 4.3 の回帰。各因子の符号は因子ごとに 1 つの自由な傾きを（あるいは今と
+       同じくすべてを）正に切断して固定する。$\boldsymbol\Sigma\mid\boldsymbol\theta$ は LKJ 事前分布（Lewandowski,
+       Kurowicka & Joe, 2009）のもとで Metropolis。**引き継ぐもの:** データ拡大と項目ごとの更新、因子ごとの位置の移動
+       （ベクトル $\boldsymbol\mu$）。尺度の移動は**そのままでは引き継げない**: 1 つの因子の尺度を変えると
+       $\boldsymbol\Sigma$ が相関行列の集合から外れるので、相関の制約に対するヤコビアンを持つ共分散の上の移動にするか、
+       自由な共分散によるパラメタ拡大にする必要がある。これがこの段階の未決の設計問題で、そこで決める。
+       $\boldsymbol\Sigma$ の更新は部分 1 の $(\mu_g,\sigma_g)$ の更新の多変量版にあたる。
+
+    **多群を最初にする理由。** (a) 最も多くを再利用する。両方のリンク、3 つの項目の更新、両方の群移動が、そのまま
+    あるいは項を 1 つ足すだけで動くので、段階 A と B の同時分布の検定が共通のコードを引き続き覆う。(b) BA-EM の経路の
+    多群の較正（§4.5、`Model.with_groups`）にあたり、リンキング・DIF・等化に使われる。ギブスの事後分布を、焦点群の平均と
+    SD の MML 推定値と比べられる。(c) その母集団の更新は部分 4 の $\boldsymbol\Sigma$ の更新の 1 次元の場合で、尺度の
+    移動を母集団パラメタに広げること（項目 13）は部分 4 の未決の問題の前半にあたる。段階反応モデルは 2 番目。最も使われる
+    多値モデルだが、新しいデータ拡大、新しい項目のブロック、それ専用の混合の工夫が要る。
+13. **段階 C: 多群（決定と実装、2026-12-04）。** `gibbs_probit_2pl` と `gibbs_logistic_2pl` は `group=`（受検者ごとに
+    1 つのラベル。`fit(..., group=)` と同じ）と `reference_group=`（既定: 現れた順で最初のラベル）を取る。
+    - **モデルと事前分布。** 群 $g=1,\dots,G$、$g=1$ が基準: $\theta_i\sim N(\mu_{g(i)},\sigma_{g(i)}^2)$、$\mu_1=0$、
+      $\sigma_1=1$（項目 3 と §4.5 と同じく位置と尺度を固定する）。$g\ge2$ では $\mu_g\sim N(m_\mu,s_\mu^2)$（既定 0、2）、
+      $\sigma_g\sim N(m_\sigma,s_\sigma^2)$ を $\sigma_g>0$ に切断したもの（既定 1、1。項目 11 の $\tau$ と同じく、SD への
+      半正規型の事前分布。Gelman, 2006）。互いに独立。項目の事前分布は項目 3 のもの。`GibbsPriors` に
+      `group_mean_mean`、`group_mean_sd`、`group_sd_mean`、`group_sd_sd` を加える。
+    - **完全条件付き分布。** 群 $g$ の受検者数を $n_g$ とする:
+      1. $\theta_i\mid\cdot\sim N\big(v_i(\mu_g/\sigma_g^2+\sum_jm_{ij}a_j((wu)_{ij}-w_{ij}d_j)),v_i\big)$、
+         $v_i=(1/\sigma_g^2+\sum_jm_{ij}w_{ij}a_j^2)^{-1}$、$g=g(i)$（項目 10 を受検者自身の事前分布にしたもの）。
+      2. 項目: 変わらない（augmented、collapsed、ASIS）。$\boldsymbol\theta$ にしかよらないため。
+      3. $g\ge2$ について $\mu_g\mid\boldsymbol\theta,\sigma_g\sim N\big((\sum_{i\in g}\theta_i/\sigma_g^2+m_\mu/s_\mu^2)/P,\ 1/P\big)$、
+         $P=n_g/\sigma_g^2+1/s_\mu^2$。
+      4. $\sigma_g\mid\boldsymbol\theta,\mu_g$: 目標は $\propto\sigma_g^{-n_g}\exp(-S_g/(2\sigma_g^2))\,\pi_\sigma(\sigma_g)$、
+         $S_g=\sum_{i\in g}(\theta_i-\mu_g)^2$。$\sigma_g^{-2}\sim\mathrm{Gamma}((n_g-1)/2,\,S_g/2)$ を提案すると最初の 2 つの
+         因子が厳密に再現される（変数変換 $w=\sigma^{-2}$ が $w^{-3/2}$ を与える）ので、独立 Metropolis の比は
+         $\pi_\sigma(\sigma_g')/\pi_\sigma(\sigma_g)$ で 1 に近い。$n_g\ge2$ が要る。報告する `group_sd_acceptance` は焦点群に
+         わたる平均。
+      3–4 は項目の後、群移動の前に行う。乱数は受検者の鍵の `fold_in` から取るので、1 群のサンプラーの乱数の流れは
+      変わらず、1 群の実行は新しいコードの有無でビット単位で同じ抽出を返す。
+    - **多群での群移動。** 項目 5 の移動は母集団パラメタも一緒に動かさなければならない。そうしないと焦点群の受検者の
+      事前分布を壊す。$\mathbf x=(\boldsymbol\theta,\mathbf a,\mathbf d,\mu_{2..G},\sigma_{2..G})$ とする:
+      - *位置* $T_\mu$: $\theta_i\mapsto\theta_i-\mu$、$d_j\mapsto d_j+a_j\mu$、$\mu_g\mapsto\mu_g-\mu$（$g\ge2$）。尤度と
+        焦点群の受検者の事前分布（$\theta_i-\mu_g$）は変わらず $J=1$ なので、$\pi(\mu)$ には基準群の受検者、切片の
+        事前分布、$\mu_g$ の事前分布が集まる: 精度 $n_1+\sum_ja_j^2/\sigma_d^2+(G-1)/s_\mu^2$、平均
+        $\big(\sum_{i\in1}\theta_i-\sum_ja_j(d_j-\mu_d)/\sigma_d^2+\sum_{g\ge2}(\mu_g-m_\mu)/s_\mu^2\big)/\text{精度}$ の
+        正規分布で、厳密に抽出する。
+      - *尺度* $T_s$: $\theta_i\mapsto\theta_i/s$、$a_j\mapsto a_js$、$\mu_g\mapsto\mu_g/s$、$\sigma_g\mapsto\sigma_g/s$
+        （$g\ge2$）。$|J_s|=s^{K-N-2(G-1)}$（$K$ は自由な傾きの数）。焦点群の各受検者の事前密度は正規化定数
+        $1/\sigma_g$ から因子 $s$ を得て、合わせて $s^{\sum_{g\ge2}n_g}$ になるので、$H=ds/s$ として
+        $$\pi(s)\propto s^{K-n_1-2(G-1)-1}\exp\!\big(-\tfrac{S_1}{2s^2}\big)\prod_k\pi_a(a_ks)
+        \prod_{g\ge2}\pi_\mu(\mu_g/s)\,\pi_\sigma(\sigma_g/s),$$
+        $S_1=\sum_{i\in1}\theta_i^2$。提案 $s^{-2}\sim\mathrm{Gamma}\big((n_1+2(G-1)-K)/2,\ S_1/2\big)$ は傾きと母集団
+        パラメタの事前分布がなければ厳密で、それらが受理比になる。$G=1$ では項目 5 に戻る。この移動には
+        $n_1+2(G-1)>K$（全受検者ではなく基準群の受検者）が要り、公開関数が検査する。
+      尺度を固定するのは基準群だけなので、移動の効果は $n_1$ 人の 1 群の実行のものと同じで、焦点群は
+      $(\mu_g,\sigma_g)$ を通じてついてくる。
+    - **カーネル。** `Data` に `group`（受検者 → 群の番号。基準群が先頭）と `group_size` を、`State` に形 $(G,)$ の
+      `group_mean` と `group_sd`（要素 0 は $(0,1)$ に固定）を、`Prior` に母集団の事前分布の 4 つのパラメタを加える。
+      どれも既定は `None` で、`None` ならトレース時に 1 群のコードを選ぶので、Rasch のサンプラーと既存の呼び出しは
+      変わらない。`Moves(common_slope=True)` と多群の組み合わせは拒否する（`SpecificationError`）。`run_chains` は
+      `group_mean` と `group_sd` の抽出を返す。
+    - **結果。** `GibbsResult` に `group_names`（基準群が先頭）、`group_mean` と `group_sd`（抽出。形
+      (chains, draws, $G$)、基準群の列は 0 と 1 に固定）、`group_sd_acceptance` を加える。`summary()` は焦点群について
+      行 `("group_mean", g)` と `("group_sd", g)` を加える。`theta_mean`/`theta_sd` は受検者ごとのままで、基準群の尺度。
+    - **照合。** 3 群での同時分布の検定（項目 9。$\mu_g$、$\sigma_g$ を事前分布から抽出し、続けて受検者を各群から
+      抽出する）を、素朴な掃引、各移動、周辺化した更新、ASIS、すべてを合わせたもの（プロビット。ロジスティックの掃引は
+      すべての移動つきで、slow）について行う: $a_1$、$d_1$、基準群と焦点群の $\theta$、$\mu_2$、$\sigma_2$ の平均と分散が
+      事前分布のものと MCSE の 4 倍以内。1 群の形の尺度の移動（オフセット $-(G-1)$）と、$\mu_g$ を動かさない位置の
+      移動は、どちらもこの検定に落ちなければならない。両方のリンクでシミュレーションデータから焦点群の平均と SD を
+      回収する。1 群の実行は群のないコードと抽出ごとに一致する。決定性と欠測は段階 A と同じ。
+    - **外部の参照（V95h）。** Rasch（項目 11）と同じく、合う事前分布でこのモデルを抽出する R のパッケージはない
+      （MCMCpack の `MCMCirt1d` は $N(0,1)$ の母集団が 1 つ、`MCMCirtHier1d` は共通の分散で $\theta$ を共変量に回帰する）。
+      同じモデルと事前分布（プロビット 2PL、3 群）の NumPyro の NUTS: `validation/numpyro/v95h_groups_reference.py` →
+      `tests/reference/gibbs/v95h_groups_numpyro.json`。V95g と同じく比べる（すべての $a_j$、$d_j$、$\mu_g$、$\sigma_g$ の
+      平均と SD が差の MCSE の 4 倍以内）。
+
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
@@ -5254,6 +5363,10 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Cohen, J. (1960). A coefficient of agreement for nominal scales. *Educational and Psychological Measurement*, 20(1), 37–46.
 - Cook, R. D., & Johnson, M. E. (1981). A family of distributions for modelling non-elliptically symmetric multivariate data. *JRSS B*, 43(2), 210–218.
 - Cowles, M. K. (1996). Accelerating Monte Carlo Markov chain convergence for cumulative-link generalized linear models. *Statistics and Computing*, 6(2), 101–111.
+- Edwards, M. C. (2010). A Markov chain Monte Carlo approach to confirmatory item factor analysis. *Psychometrika*, 75(3), 474–497.
+- Fox, J.-P., & Glas, C. A. W. (2001). Bayesian estimation of a multilevel IRT model using Gibbs sampling. *Psychometrika*, 66(2), 271–288.
+- Lewandowski, D., Kurowicka, D., & Joe, H. (2009). Generating random correlation matrices based on vines and extended onion method. *Journal of Multivariate Analysis*, 100(9), 1989–2001.
+- Sahu, S. K. (2002). Bayesian estimation and model choice in item response models. *Journal of Statistical Computation and Simulation*, 72(3), 217–232.
 - Gelman, A. (2006). Prior distributions for variance parameters in hierarchical models. *Bayesian Analysis*, 1(3), 515–534.
 - Geweke, J. (2004). Getting it right: Joint distribution tests of posterior simulators. *Journal of the American Statistical Association*, 99(467), 799–804.
 - Geyer, C. J. (1992). Practical Markov chain Monte Carlo. *Statistical Science*, 7(4), 473–483.
