@@ -7124,8 +7124,8 @@ existing quadrature grid.
       with the 2PL. `Moves(graded=True)` with `logistic`, `interweave` or `common_slope` raises
       `SpecificationError`. Two test-only flags break the sweep on purpose:
       `threshold_proposal_ratio=False` drops $-\log q(\mathbf b')+\log q(\mathbf b)$ from the
-      collapsed step's ratio, and `count_thresholds=False` gives the location move one intercept
-      per item ($\sum_ja_j^2$) instead of $\sum_j(K_j-1)a_j^2$.
+      collapsed step's ratio, and `count_thresholds=False` makes the location move shift and count
+      the first threshold of each item only, as for a 2PL intercept.
     - **Result.** `GibbsResult.d` has shape (chains, draws, items, $K_{\max}-1$), NaN where an item
       has fewer thresholds; `n_categories` holds $K_j$; `settings["model"]` is `"graded"`;
       `summary()` has rows `("a", item)` and `("d1", item)`, `("d2", item)`, ... (mirt's `d1`,

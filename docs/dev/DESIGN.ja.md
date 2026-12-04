@@ -5364,8 +5364,8 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       受検者の抽出、母集団の更新、両方の移動を 2PL と共有する。`Moves(graded=True)` に `logistic`、
       `interweave`、`common_slope` を合わせると `SpecificationError`。テスト専用の 2 つのフラグで掃引をわざと
       壊す: `threshold_proposal_ratio=False` は周辺化した更新の比から $-\log q(\mathbf b')+\log q(\mathbf b)$ を
-      落とし、`count_thresholds=False` は位置の移動に $\sum_j(K_j-1)a_j^2$ の代わりに項目ごとに切片 1 つ
-      （$\sum_ja_j^2$）を数えさせる。
+      落とし、`count_thresholds=False` は位置の移動に、2PL の切片のように各項目の最初の閾値だけを
+      動かして数えさせる。
     - **結果。** `GibbsResult.d` の形は (チェーン, 抽出, 項目, $K_{\max}-1$) で、閾値の少ない項目では NaN。
       `n_categories` に $K_j$ を持つ。`settings["model"]` は `"graded"`。`summary()` の行は `("a", 項目)` と
       `("d1", 項目)`、`("d2", 項目)`、...（mirt の `d1`、`d2`、...）。

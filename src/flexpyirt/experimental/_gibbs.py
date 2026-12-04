@@ -116,8 +116,9 @@ class Moves(NamedTuple):
     notices. ``graded`` selects the probit graded model (DESIGN.md §43.14; not with ``logistic``,
     ``interweave`` or ``common_slope``); ``threshold_proposal_ratio`` and ``count_thresholds`` are
     ``True`` for the correct collapsed graded item step and location move, and tests clear them
-    (dropping the proposal density from the Metropolis ratio, and counting one intercept per item
-    in the location move) to check that the joint-distribution test notices.
+    (dropping the proposal density from the Metropolis ratio, and moving only the first threshold
+    of each item in the location move, as for a 2PL intercept) to check that the
+    joint-distribution test notices.
     """
 
     location: bool = True
@@ -859,7 +860,8 @@ def _intercept_terms(
     Returns :math:`\sum_jn_ja_j^2`, :math:`\sum_ja_j\sum_k(d_{jk}-\mu_d)` and the shift
     :math:`d_{jk}\mapsto d_{jk}+a_j\mu`.
     :math:`n_j=1` for the binary models and :math:`K_j-1` thresholds for the graded model
-    (DESIGN.md §43.14); with ``count_thresholds=False`` (test only) the graded model counts one.
+    (DESIGN.md §43.14); with ``count_thresholds=False`` (test only) the graded model shifts and
+    counts its first threshold only, as if it were a 2PL intercept.
     """
     if state.d.ndim == 1:
         return (
@@ -869,7 +871,10 @@ def _intercept_terms(
         )
     assert data is not None and data.threshold_mask is not None
     m = data.threshold_mask
-    counts = jnp.sum(m, axis=1) if count_thresholds else jnp.ones_like(state.a)
+    if not count_thresholds:
+        # Test only: the 2PL move applied to the first threshold alone.
+        m = m * (jnp.arange(m.shape[1]) == 0)[None, :]
+    counts = jnp.sum(m, axis=1)
     return (
         jnp.sum(counts * state.a**2),
         jnp.sum(state.a * jnp.sum(m * (state.d - prior.intercept_mean), axis=1)),
