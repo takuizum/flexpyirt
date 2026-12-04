@@ -5148,8 +5148,42 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
    shape は固定。同じプラットフォームでは、推定はデータ・設定・キーの決定的な関数になる。
 7. **結果（`GibbsResult`）。** 形 (チェーン, 抽出, 項目) の抽出 `a`・`d`、$\theta$ の事後平均と事後 SD、任意で $\theta$ の
    抽出、尺度移動と周辺化した項目の更新の受理率、設定とキー。`summary()` はパラメタごとの DataFrame で、平均、SD、2.5/50/97.5% 分位点、
-   平均の MCSE、順位正規化した分割 $\hat R$、bulk / tail ESS を返す。ArviZ の `InferenceData` への変換は後で任意依存に
-   する。
+   平均の MCSE、順位正規化した分割 $\hat R$、bulk / tail ESS を返す。
+   **ArviZ（決定、2026-12-04）。** `GibbsResult.to_inference_data()` が抽出を ArviZ に変換する。
+   - *依存。* ArviZ は任意依存 `flexpyirt[arviz]`（`arviz>=0.20`）で、`polars`・`plot` と並べる。CI でテストが走るよう
+     `dev` グループにも入れる。uv では `uv add "flexpyirt[arviz]"`。メソッドの中でだけ import するので
+     `import flexpyirt` には要らない。ないときは `MissingDependencyError`（`flexpyirt.plotting` と同じ形）を投げ、
+     任意依存の名前を示す。
+   - *入れ物。* ArviZ 1.0 は `az.InferenceData` を同じグループを持つ `xarray.DataTree` に置き換えた。メソッドは
+     グループごとの `xarray.Dataset` を自分で作り（xarray はどの ArviZ にも付いてくる）、ArviZ 0.x では
+     `az.InferenceData(...)`、1.x では `xarray.DataTree.from_dict(...)` を返す。版で変わるのは包む 1 行だけで、
+     `az.from_dict` は 2 つの版でシグネチャが違うので使わない。名前は 1.x も使っている ArviZ の「InferenceData schema」に従う。
+   - *`posterior`*。どの変数も先頭の次元は `("chain", "draw")`（座標 `0..`）。`a` は `("item",)`、因子があれば
+     `("item", "factor")`（Rasch モデルでは傾きが 1 に固定なので入れない）。`d` は `("item",)`、段階反応モデルでは
+     `("item", "threshold")`。3PL の `g` は `("item",)`。Rasch モデルの `latent_sd` は `()`。`group_mean`・`group_sd` は
+     `("group",)`、直交因子では `("group", "factor")`。`factor_correlation` は `("factor", "factor_other")`。`theta` は
+     `("person",)` か `("person", "factor")` で、保存したとき（`store_theta=True`）だけ（$\theta$ のプールした平均と SD は
+     抽出ではないので結果に残す）。座標: `item` は項目名、`factor` と `factor_other` は因子名、`group` は群のラベルを文字列にした
+     もの（`summary()` と同じく基準群が先頭）、`threshold` は `1..max K - 1`（mirt の `d1`、`d2`、...）、`person` は
+     `0..N-1`（回答行列の行）。変換はフィールド名から後ろの次元への 1 つの表で決まるので、`GibbsResult` の新しいフィールド
+     （§43.17 の探索的モデルの `loadings` `("item", "factor")` と `communality` `("item",)`。因子つき 3PL は `g`
+     `("item",)` のまま）は 1 行で足せる。
+   - *パディングと固定値。* 項目の最後の閾値より先の閾値は結果と同じく NaN にする。存在しない値であり、NaN なら長方形の
+     `("item", "threshold")` 変数のままにできる（長さの揃わない別々の変数 `d1`、`d2`、... では項目ごとに引けない）。
+     ArviZ の要約ではその行が NaN になり、利用者は `dropna()` で落とせる。モデルが固定した値は NaN にせず値のまま残す:
+     確認的パターンで 0 に固定した傾きと、基準群の平均 0・SD 1。`a`・`theta` や群のパラメタを配列として使えるようにするため。
+     ArviZ でのその $\hat R$ は NaN になる。パターンとカテゴリ数は `constant_data` に入れる: `slope_mask`
+     `("item", "factor")`（bool）と `n_categories` `("item",)`。
+   - *`sample_stats`*。チェーンごとの値しかない（抽出ごとの統計量はない）ので、変数の次元は `("chain", "draw")` ではなく
+     `("chain",)`: `scale_acceptance`、`item_acceptance`、あれば `group_sd_acceptance` と `correlation_acceptance`。
+     `item_step="hmc"` ではさらに `hmc_step_size` と `hmc_leapfrog_steps`（`("chain", "item")`）。ArviZ がこのグループから
+     読むのは名前の決まった抽出ごとの変数（`diverging`、`energy`）だけなので、ほかの変数は害にならない。
+   - *`attrs`*（すべてのグループ）: `created_at`（UTC、ISO 8601）、`inference_library` `"flexpyirt"`、
+     `inference_library_version`、スカラーの設定（`model`、`link`、`n_warmup`、`n_draws`、`thin`、`item_step`、
+     `location_move`、`scale_move`、`n_groups`、`n_factors`、`correlated`、あれば `guessing_step`。netCDF には真偽値の
+     属性がないので真偽値は 0/1）、事前分布を `prior_<フィールド>`（`prior_slope_mean`、...）。キーは結果が持たないので入れない。
+   - *確認。* テストは変種ごとに往復した値を結果の配列と比べ、`az.rhat`・`az.ess`・`az.summary` を項目 8 の診断と比べる。
+     ArviZ がなければスキップする（`pytest.importorskip`）。
 8. **診断。** Vehtari, Gelman, Simpson, Carpenter & Bürkner（2021）の順位正規化した分割 $\hat R$（bulk と折り返しの
    大きいほう）と bulk / tail ESS。ESS は FFT による自己相関と Geyer（1992）の初期単調列から、jit の外の NumPy で
    計算する。R の参照は `posterior` パッケージ（`rhat`、`ess_bulk`、`ess_tail`）に固定した配列を渡したもの。
