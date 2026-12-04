@@ -14,8 +14,12 @@ DESIGN.md §43.11): :math:`\theta_i=\tau z_i`, :math:`z_i\sim N(0,1)`, :math:`a_
 state's ``theta`` holds :math:`z` and its ``a`` holds :math:`J` equal entries. With several groups
 (DESIGN.md §43.13) :math:`\theta_i\sim N(\mu_{g(i)},\sigma_{g(i)}^2)`, the reference group (index
 0) at :math:`N(0,1)`; the population parameters are drawn after the items and the group moves
-carry them along. Everything here is a pure function of arrays; names, validation and results live
-in :mod:`flexpyirt.experimental.gibbs`.
+carry them along. The probit graded model (DESIGN.md §43.14; ``Moves(graded=True)``) keeps the
+intercepts in the cut points: :math:`Z_{ij}\sim N(a_j\theta_i,1)` and :math:`y_{ij}=k` iff
+:math:`-d_{jk}<Z_{ij}\le-d_{j,k+1}` (Albert & Chib, 1993), with ``State.d`` of shape
+:math:`(J,K_{\max}-1)` and the padding masked by ``Data.threshold_mask``. Everything here is a
+pure function of arrays; names, validation and results live in
+:mod:`flexpyirt.experimental.gibbs`.
 """
 
 from __future__ import annotations
@@ -49,17 +53,21 @@ _TAIL_LIMIT = 37.0
 
 
 class Data(NamedTuple):
-    """Responses (0/1, missing set to 0) and the observation mask (1 observed, 0 missing).
+    r"""Responses (0/1, missing set to 0) and the observation mask (1 observed, 0 missing).
 
     With several groups, ``group`` maps each person to a group index (0 is the reference group)
     and ``group_size`` holds the number of persons per group (float, shape ``(G,)``); both are
-    ``None`` for one group.
+    ``None`` for one group. For the graded model ``y`` holds the category codes
+    :math:`0,\dots,K_j-1` and ``threshold_mask`` (shape :math:`(J,K_{\max}-1)`, 1 for the
+    :math:`K_j-1` real thresholds of item :math:`j`, which come first) marks the padding; it is
+    ``None`` for the binary models.
     """
 
     y: Array
     mask: Array
     group: Array | None = None
     group_size: Array | None = None
+    threshold_mask: Array | None = None
 
 
 class Prior(NamedTuple):
@@ -105,7 +113,11 @@ class Moves(NamedTuple):
     non-centered parameterization, DESIGN.md §43.11; not with ``interweave`` or several groups).
     ``move_group_means`` is ``True`` for the correct location move with several groups; tests
     clear it to leave the focal groups' means in place and check that the joint-distribution test
-    notices.
+    notices. ``graded`` selects the probit graded model (DESIGN.md §43.14; not with ``logistic``,
+    ``interweave`` or ``common_slope``); ``threshold_proposal_ratio`` and ``count_thresholds`` are
+    ``True`` for the correct collapsed graded item step and location move, and tests clear them
+    (dropping the proposal density from the Metropolis ratio, and counting one intercept per item
+    in the location move) to check that the joint-distribution test notices.
     """
 
     location: bool = True
@@ -117,6 +129,9 @@ class Moves(NamedTuple):
     logistic: bool = False
     common_slope: bool = False
     move_group_means: bool = True
+    graded: bool = False
+    threshold_proposal_ratio: bool = True
+    count_thresholds: bool = True
 
 
 def std_normal_above(key: Array, lower: Array) -> Array:
@@ -561,6 +576,232 @@ def _collapsed_items(
     return State(theta=theta, a=new[:, 0], d=new[:, 1]), jnp.mean(accept.astype(theta.dtype))
 
 
+# --- probit graded model (DESIGN.md §43.14) ----------------------------------------------------
+
+_CUT_LIMIT = 1.0e3
+"""Finite stand-in for the infinite outer cut points inside differentiated code."""
+
+
+def _extended_thresholds(d: Array, threshold_mask: Array, limit: float) -> Array:
+    r"""Pad the thresholds with the outer cut points of every item.
+
+    Returns :math:`(d_{j0},\dots,d_{jK_{\max}})` with :math:`d_{j0}=+\infty` and
+    :math:`d_{jk}=-\infty` beyond the item's last threshold, ``limit`` standing for infinity.
+    """
+    n_items = d.shape[0]
+    inner = jnp.where(threshold_mask > 0.0, d, -limit)
+    top = jnp.full((n_items, 1), limit, dtype=d.dtype)
+    bottom = jnp.full((n_items, 1), -limit, dtype=d.dtype)
+    return jnp.concatenate([top, inner, bottom], axis=1)
+
+
+def _category_bounds(d: Array, data: Data, limit: float) -> tuple[Array, Array]:
+    r"""Per response the thresholds :math:`d_{j,y_{ij}}` and :math:`d_{j,y_{ij}+1}` (N, J)."""
+    assert data.threshold_mask is not None
+    ext = _extended_thresholds(d, data.threshold_mask, limit)
+    code = data.y.astype(jnp.int32)
+    items = jnp.arange(d.shape[0])[None, :]
+    return ext[items, code], ext[items, code + 1]
+
+
+def _draw_z_graded(key: Array, state: State, data: Data) -> Array:
+    r"""Draw :math:`Z_{ij}\sim N(a_j\theta_i,1)` truncated to :math:`(-d_{j,y},-d_{j,y+1}]`.
+
+    Albert & Chib (1993); the cut points are :math:`-d_{jk}`, so the intercepts do not enter the
+    mean of :math:`Z` (DESIGN.md §43.14). Missing responses (coded 0) are drawn and not used.
+    """
+    upper_d, lower_d = _category_bounds(state.d, data, jnp.inf)
+    mean = state.theta[:, None] * state.a[None, :]
+    return mean + std_normal_between(key, -upper_d - mean, -lower_d - mean)
+
+
+def _draw_slopes_graded(key: Array, z: Array, theta: Array, data: Data, prior: Prior) -> Array:
+    r"""Draw :math:`a_j\mid Z,\theta` (graded model; DESIGN.md §43.14).
+
+    :math:`N((\mu_a/\sigma_a^2+\sum_im_{ij}\theta_iZ_{ij})/P,1/P)` truncated to :math:`a_j>0`,
+    :math:`P=1/\sigma_a^2+\sum_im_{ij}\theta_i^2`; the thresholds enter only the truncation of
+    :math:`Z`, so they drop out.
+    """
+    lam_a = 1.0 / prior.slope_sd**2
+    t = theta[:, None]
+    precision = lam_a + jnp.sum(data.mask * t**2, axis=0)
+    mean = (lam_a * prior.slope_mean + jnp.sum(data.mask * t * z, axis=0)) / precision
+    sd = 1.0 / jnp.sqrt(precision)
+    return mean + sd * std_normal_above(key, -mean / sd)
+
+
+def _draw_thresholds_graded(key: Array, z: Array, d: Array, data: Data, prior: Prior) -> Array:
+    r"""Draw each :math:`d_{jk}\mid Z,d_{j,-k}` in turn, :math:`k=1,\dots,K_j-1` (plain sweep).
+
+    The prior :math:`N(\mu_d,\sigma_d^2)` truncated to :math:`(L,U)`,
+    :math:`L=\max(d_{j,k+1},\max_{i:y_{ij}\ge k}-Z_{ij})`,
+    :math:`U=\min(d_{j,k-1},\min_{i:y_{ij}<k}-Z_{ij})` over the observed responses (Albert &
+    Chib, 1993, with a proper prior). Exact, but :math:`U-L=O(1/N)` (Cowles, 1996).
+    """
+    assert data.threshold_mask is not None
+    m = data.threshold_mask
+    n_thresholds = d.shape[1]
+    observed = data.mask > 0.0
+    neg_z = -z
+    inf = jnp.inf
+    for k in range(n_thresholds):
+        category = k + 1
+        above = observed & (data.y >= category)
+        below = observed & (data.y < category)
+        lower = jnp.max(jnp.where(above, neg_z, -inf), axis=0)
+        upper = jnp.min(jnp.where(below, neg_z, inf), axis=0)
+        if k + 1 < n_thresholds:
+            lower = jnp.maximum(lower, jnp.where(m[:, k + 1] > 0.0, d[:, k + 1], -inf))
+        if k > 0:
+            upper = jnp.minimum(upper, d[:, k - 1])
+        x = std_normal_between(
+            jax.random.fold_in(key, k),
+            (lower - prior.intercept_mean) / prior.intercept_sd,
+            (upper - prior.intercept_mean) / prior.intercept_sd,
+        )
+        drawn = prior.intercept_mean + prior.intercept_sd * x
+        keep = (m[:, k] > 0.0) & (lower < upper)
+        d = d.at[:, k].set(jnp.where(keep, drawn, jnp.where(m[:, k] > 0.0, d[:, k], 0.0)))
+    return d
+
+
+def _log_prob_between(lower: Array, upper: Array) -> Array:
+    r""":math:`\log\{\Phi(u)-\Phi(l)\}=\log\Phi(u)+\log(-\mathrm{expm1}(\log\Phi(l)-\log\Phi(u)))`.
+
+    Accurate in both tails; :math:`-\infty` (or NaN) when :math:`l\ge u`.
+    """
+    log_upper = log_ndtr(upper)
+    return log_upper + jnp.log(-jnp.expm1(log_ndtr(lower) - log_upper))
+
+
+def _graded_item_log_posterior(
+    b: Array,
+    theta: Array,
+    code: Array,
+    observed: Array,
+    threshold_mask: Array,
+    prior: Prior,
+) -> Array:
+    r"""Log posterior of one graded item given :math:`\theta`, :math:`Z` integrated out (§43.14).
+
+    With :math:`\mathbf b=(a,d_1,\dots,d_{K_{\max}-1})`:
+    :math:`\sum_im_i\log\{\Phi(a\theta_i+d_{y_i})-\Phi(a\theta_i+d_{y_i+1})\}+\log\pi(\mathbf b)`.
+    Padded thresholds get a standard normal stand-in term (no likelihood), which keeps the Hessian
+    regular; it cancels in the Metropolis ratio because those coordinates stay at 0. Not ordered
+    thresholds give :math:`-\infty` (the truncation of the slope prior is left to the caller).
+    """
+    a, d = b[0], b[1:]
+    ext = _extended_thresholds(d[None, :], threshold_mask[None, :], _CUT_LIMIT)[0]
+    eta = a * theta
+    upper = eta + ext[code]
+    lower = eta + ext[code + 1]
+    loglik = jnp.sum(jnp.where(observed, _log_prob_between(lower, upper), 0.0))
+    lam_a = 1.0 / prior.slope_sd**2
+    lam_d = 1.0 / prior.intercept_sd**2
+    log_prior = (
+        -0.5 * lam_a * (a - prior.slope_mean) ** 2
+        - 0.5 * lam_d * jnp.sum(threshold_mask * (d - prior.intercept_mean) ** 2)
+        - 0.5 * jnp.sum((1.0 - threshold_mask) * d**2)
+    )
+    pair = threshold_mask[1:] > 0.0
+    ordered = jnp.all(jnp.where(pair, d[:-1] > d[1:], True))
+    return jnp.where(ordered, loglik + log_prior, -jnp.inf)
+
+
+def _graded_start(data: Data, prior: Prior, dtype: jnp.dtype) -> Array:
+    r"""Data-only Newton start :math:`(\mu_a,\sqrt2\,\Phi^{-1}(\tilde p_{jk}))` (DESIGN.md §43.14).
+
+    :math:`\tilde p_{jk}=(n_{j,\ge k}+(K_j-k)/K_j)/(n_j+1)` is strictly decreasing in :math:`k`,
+    also when a category is empty.
+    """
+    assert data.threshold_mask is not None
+    m = data.threshold_mask
+    n_items, n_thresholds = m.shape
+    categories = jnp.arange(1, n_thresholds + 1, dtype=dtype)
+    n_cat = 1.0 + jnp.sum(m, axis=1, keepdims=True)
+    at_least = jnp.sum(
+        data.mask[:, :, None] * (data.y[:, :, None] >= categories[None, None, :]), axis=0
+    )
+    n = jnp.sum(data.mask, axis=0)[:, None]
+    p = (at_least + (n_cat - categories[None, :]) / n_cat) / (n + 1.0)
+    d0 = jnp.where(m > 0.0, jnp.sqrt(2.0) * ndtri(jnp.clip(p, 1e-12, 1.0 - 1e-12)), 0.0)
+    a0 = jnp.broadcast_to(prior.slope_mean, (n_items, 1)).astype(dtype)
+    return jnp.concatenate([a0, d0.astype(dtype)], axis=1)
+
+
+def _collapsed_graded_items(
+    key: Array,
+    state: State,
+    data: Data,
+    prior: Prior,
+    newton_steps: int,
+    proposal_ratio: bool,
+) -> tuple[State, Array]:
+    r"""Draw :math:`(a_j,\mathbf d_j)` jointly with :math:`Z` integrated out (DESIGN.md §43.14).
+
+    Independence Metropolis on :math:`p(a_j,\mathbf d_j\mid\theta,y)` with the Laplace proposal
+    :math:`N(\hat{\mathbf b}_j,(-\nabla^2\ell_j(\hat{\mathbf b}_j))^{-1})` (Cowles, 1996; van Dyk &
+    Park, 2008). The target is concave on the ordered set (Pratt, 1981); ``newton_steps`` Newton
+    steps start at :func:`_graded_start`, each capped at length 1 and cut back to 0.95 of the step
+    to the boundary of the ordered set. Proposals that are not ordered or have :math:`a_j\le0`
+    are rejected. ``proposal_ratio=False`` (test only) drops the proposal density from the ratio.
+    Returns the new state and the mean acceptance over items.
+    """
+    assert data.threshold_mask is not None
+    theta = state.theta
+    dtype = theta.dtype
+    m = data.threshold_mask
+    code = data.y.astype(jnp.int32)
+    observed = data.mask > 0.0
+    b_mask = jnp.concatenate([jnp.ones((m.shape[0], 1), dtype=dtype), m], axis=1)
+    pair = m[:, 1:] > 0.0
+
+    def log_post(b: Array, code_j: Array, observed_j: Array, mask_j: Array) -> Array:
+        return _graded_item_log_posterior(b, theta, code_j, observed_j, mask_j, prior)
+
+    value = jax.vmap(log_post, in_axes=(0, 1, 1, 0))
+    grad = jax.vmap(jax.grad(log_post), in_axes=(0, 1, 1, 0))
+    hessian = jax.vmap(jax.hessian(log_post), in_axes=(0, 1, 1, 0))
+
+    def newton(_step: Array, b: Array) -> Array:
+        g = grad(b, code, observed, m)
+        h = hessian(b, code, observed, m)
+        step: Array = -jnp.linalg.solve(h, g[..., None])[..., 0]
+        norm = jnp.linalg.norm(step, axis=-1, keepdims=True)
+        step = step * jnp.minimum(1.0, 1.0 / jnp.maximum(norm, 1e-300))
+        d, d_step = b[:, 1:], step[:, 1:]
+        gap = d[:, :-1] - d[:, 1:]
+        gap_step = d_step[:, :-1] - d_step[:, 1:]
+        to_boundary = jnp.where(
+            pair & (gap_step < 0.0), gap / jnp.where(gap_step < 0.0, -gap_step, 1.0), jnp.inf
+        )
+        fraction = jnp.minimum(1.0, 0.95 * jnp.min(to_boundary, axis=1, initial=jnp.inf))
+        moved: Array = b + fraction[:, None] * step
+        return moved
+
+    mode = jax.lax.fori_loop(0, newton_steps, newton, _graded_start(data, prior, dtype))
+    precision = -hessian(mode, code, observed, m)
+    chol = jnp.linalg.cholesky(jnp.linalg.inv(precision))
+    key_p, key_u = jax.random.split(key)
+    noise = b_mask * jax.random.normal(key_p, mode.shape, dtype=dtype)
+    proposal = mode + jnp.einsum("jkl,jl->jk", chol, noise)
+    proposal = b_mask * proposal
+
+    def log_q(b: Array) -> Array:
+        r = b - mode
+        return -0.5 * jnp.einsum("jk,jkl,jl->j", r, precision, r)
+
+    current = jnp.concatenate([state.a[:, None], state.d], axis=1)
+    log_ratio = value(proposal, code, observed, m) - value(current, code, observed, m)
+    if proposal_ratio:
+        log_ratio = log_ratio - log_q(proposal) + log_q(current)
+    log_ratio = jnp.where(proposal[:, 0] > 0.0, log_ratio, -jnp.inf)
+    log_ratio = jnp.where(jnp.isnan(log_ratio), -jnp.inf, log_ratio)
+    accept = jnp.log(jax.random.uniform(key_u, (m.shape[0],), dtype=dtype)) < log_ratio
+    new = jnp.where(accept[:, None], proposal, current)
+    return state._replace(a=new[:, 0], d=new[:, 1:]), jnp.mean(accept.astype(dtype))
+
+
 def _draw_population(key: Array, state: State, data: Data, prior: Prior) -> tuple[State, Array]:
     r"""Draw the focal groups' means and SDs given the persons (DESIGN.md §43.13).
 
@@ -610,29 +851,65 @@ def _draw_population(key: Array, state: State, data: Data, prior: Prior) -> tupl
     return new, rate_accepted.astype(mean.dtype)
 
 
-def _location_move(key: Array, state: State, prior: Prior) -> State:
+def _intercept_terms(
+    state: State, prior: Prior, data: Data | None, count_thresholds: bool
+) -> tuple[Array, Array, Callable[[Array], Array]]:
+    r"""Intercept terms of the location move.
+
+    Returns :math:`\sum_jn_ja_j^2`, :math:`\sum_ja_j\sum_k(d_{jk}-\mu_d)` and the shift
+    :math:`d_{jk}\mapsto d_{jk}+a_j\mu`.
+    :math:`n_j=1` for the binary models and :math:`K_j-1` thresholds for the graded model
+    (DESIGN.md §43.14); with ``count_thresholds=False`` (test only) the graded model counts one.
+    """
+    if state.d.ndim == 1:
+        return (
+            jnp.sum(state.a**2),
+            jnp.sum(state.a * (state.d - prior.intercept_mean)),
+            lambda mu: state.d + state.a * mu,
+        )
+    assert data is not None and data.threshold_mask is not None
+    m = data.threshold_mask
+    counts = jnp.sum(m, axis=1) if count_thresholds else jnp.ones_like(state.a)
+    return (
+        jnp.sum(counts * state.a**2),
+        jnp.sum(state.a * jnp.sum(m * (state.d - prior.intercept_mean), axis=1)),
+        lambda mu: state.d + m * state.a[:, None] * mu,
+    )
+
+
+def _location_move(
+    key: Array,
+    state: State,
+    prior: Prior,
+    data: Data | None = None,
+    count_thresholds: bool = True,
+) -> State:
     r"""Exact draw along :math:`T_\mu:\theta\mapsto\theta-\mu,\ d\mapsto d+a\mu` (§43.5).
 
     :math:`\pi(\mu)` is normal with precision :math:`N+\sum_ja_j^2/\sigma_d^2` and mean
-    :math:`(\sum_i\theta_i-\sum_ja_j(d_j-\mu_d)/\sigma_d^2)/\text{precision}`.
+    :math:`(\sum_i\theta_i-\sum_ja_j(d_j-\mu_d)/\sigma_d^2)/\text{precision}`. For the graded
+    model every threshold moves, :math:`d_{jk}\mapsto d_{jk}+a_j\mu`, and the sums run over the
+    thresholds: precision :math:`N+\sum_j(K_j-1)a_j^2/\sigma_d^2` (DESIGN.md §43.14).
     """
     lam_d = 1.0 / prior.intercept_sd**2
-    precision = state.theta.shape[0] + lam_d * jnp.sum(state.a**2)
-    mean = (
-        jnp.sum(state.theta) - lam_d * jnp.sum(state.a * (state.d - prior.intercept_mean))
-    ) / precision
+    a2, a_dev, shift = _intercept_terms(state, prior, data, count_thresholds)
+    precision = state.theta.shape[0] + lam_d * a2
+    mean = (jnp.sum(state.theta) - lam_d * a_dev) / precision
     mu = mean + jax.random.normal(key, (), dtype=mean.dtype) / jnp.sqrt(precision)
-    return state._replace(theta=state.theta - mu, d=state.d + state.a * mu)
+    return state._replace(theta=state.theta - mu, d=shift(mu))
 
 
-def _location_move_groups(key: Array, state: State, data: Data, prior: Prior) -> State:
+def _location_move_groups(
+    key: Array, state: State, data: Data, prior: Prior, count_thresholds: bool = True
+) -> State:
     r"""Location move with several groups (DESIGN.md §43.13).
 
     :math:`T_\mu:\theta_i\mapsto\theta_i-\mu`, :math:`d_j\mapsto d_j+a_j\mu`,
     :math:`\mu_g\mapsto\mu_g-\mu` (:math:`g\ge1`). :math:`\pi(\mu)` is normal with precision
     :math:`n_0+\sum_ja_j^2/\sigma_d^2+(G-1)/s_\mu^2` and mean
     :math:`(\sum_{i\in0}\theta_i-\sum_ja_j(d_j-\mu_d)/\sigma_d^2+\sum_{g\ge1}(\mu_g-m_\mu)/s_\mu^2)
-    /\text{precision}`; the focal persons' priors depend on :math:`\theta_i-\mu_g` only.
+    /\text{precision}`; the focal persons' priors depend on :math:`\theta_i-\mu_g` only. For the
+    graded model the intercept sums run over the thresholds (DESIGN.md §43.14).
     """
     assert state.group_mean is not None and data.group is not None
     assert data.group_size is not None
@@ -642,16 +919,17 @@ def _location_move_groups(key: Array, state: State, data: Data, prior: Prior) ->
     lam_d = 1.0 / prior.intercept_sd**2
     lam_mu = 1.0 / prior.group_mean_sd**2
     reference = data.group == 0
-    precision = data.group_size[0] + lam_d * jnp.sum(state.a**2) + (n_groups - 1) * lam_mu
+    a2, a_dev, shift = _intercept_terms(state, prior, data, count_thresholds)
+    precision = data.group_size[0] + lam_d * a2 + (n_groups - 1) * lam_mu
     mean = (
         jnp.sum(jnp.where(reference, state.theta, 0.0))
-        - lam_d * jnp.sum(state.a * (state.d - prior.intercept_mean))
+        - lam_d * a_dev
         + lam_mu * jnp.sum(jnp.where(focal, state.group_mean - prior.group_mean_mean, 0.0))
     ) / precision
     mu = mean + jax.random.normal(key, (), dtype=mean.dtype) / jnp.sqrt(precision)
     return state._replace(
         theta=state.theta - mu,
-        d=state.d + state.a * mu,
+        d=shift(mu),
         group_mean=jnp.where(focal, state.group_mean - mu, 0.0),
     )
 
@@ -744,6 +1022,8 @@ def sweep(key: Array, state: State, data: Data, prior: Prior, moves: Moves) -> t
         raise SpecificationError("several groups need data.group and the population priors")
     if grouped and moves.common_slope:
         raise SpecificationError("several groups are not available with common_slope")
+    if moves.graded:
+        return _sweep_graded(key, state, data, prior, moves)
     population = (state.group_mean, state.group_sd)
     key_z, key_t, key_i, key_l, key_s = jax.random.split(key, 5)
     if moves.logistic:
@@ -789,6 +1069,22 @@ def sweep(key: Array, state: State, data: Data, prior: Prior, moves: Moves) -> t
             a, d = _ancillary_items(key_w, z, theta, a, d, data, prior)
         state, item_accept = State(theta=theta, a=a, d=d), zero
     state = state._replace(group_mean=population[0], group_sd=population[1])
+    return _population_and_moves(key_t, key_l, key_s, state, data, prior, moves, item_accept)
+
+
+def _population_and_moves(
+    key_t: Array,
+    key_l: Array,
+    key_s: Array,
+    state: State,
+    data: Data,
+    prior: Prior,
+    moves: Moves,
+    item_accept: Array,
+) -> tuple[State, Array]:
+    """End a sweep: the population step (several groups) and the group moves."""
+    grouped = state.group_mean is not None
+    zero = jnp.zeros((), dtype=state.theta.dtype)
     population_accept = zero
     if grouped:
         state, population_accept = _draw_population(
@@ -796,9 +1092,9 @@ def sweep(key: Array, state: State, data: Data, prior: Prior, moves: Moves) -> t
         )
     if moves.location:
         if grouped and moves.move_group_means:
-            state = _location_move_groups(key_l, state, data, prior)
+            state = _location_move_groups(key_l, state, data, prior, moves.count_thresholds)
         else:
-            state = _location_move(key_l, state, prior)
+            state = _location_move(key_l, state, prior, data, moves.count_thresholds)
     scale_accept = zero
     if moves.scale:
         state, scale_accept = _scale_move(
@@ -810,6 +1106,47 @@ def sweep(key: Array, state: State, data: Data, prior: Prior, moves: Moves) -> t
             data if grouped else None,
         )
     return state, jnp.stack([scale_accept, item_accept, population_accept])
+
+
+def _sweep_graded(
+    key: Array, state: State, data: Data, prior: Prior, moves: Moves
+) -> tuple[State, Array]:
+    r"""One sweep of the probit graded model (DESIGN.md §43.14).
+
+    :math:`Z\mid\cdot`, :math:`\theta\mid Z,\mathbf a` (no intercept), then the items: with
+    ``collapsed_items`` the joint independence Metropolis step of
+    :func:`_collapsed_graded_items` with :math:`Z` integrated out, otherwise
+    :math:`a_j\mid Z,\theta` and the thresholds one at a time given :math:`Z`; then the
+    population step and the group moves shared with the 2PL.
+    """
+    if data.threshold_mask is None or state.d.ndim != 2:
+        raise SpecificationError("the graded model needs data.threshold_mask and 2-D thresholds")
+    if moves.logistic or moves.interweave or moves.common_slope:
+        raise SpecificationError(
+            "the graded model is probit only, without interweave or common_slope"
+        )
+    population = (state.group_mean, state.group_sd)
+    key_z, key_t, key_i, key_l, key_s = jax.random.split(key, 5)
+    z = _draw_z_graded(key_z, state, data)
+    no_intercept = state._replace(d=jnp.zeros_like(state.a))
+    theta = _draw_theta(key_t, jnp.ones_like(z), z, no_intercept, data)
+    zero = jnp.zeros((), dtype=theta.dtype)
+    if moves.collapsed_items:
+        state, item_accept = _collapsed_graded_items(
+            key_i,
+            State(theta=theta, a=state.a, d=state.d),
+            data,
+            prior,
+            moves.newton_steps,
+            moves.threshold_proposal_ratio,
+        )
+    else:
+        key_a, key_d = jax.random.split(key_i)
+        a = _draw_slopes_graded(key_a, z, theta, data, prior)
+        d = _draw_thresholds_graded(key_d, z, state.d, data, prior)
+        state, item_accept = State(theta=theta, a=a, d=d), zero
+    state = state._replace(group_mean=population[0], group_sd=population[1])
+    return _population_and_moves(key_t, key_l, key_s, state, data, prior, moves, item_accept)
 
 
 class ChainOutput(NamedTuple):

@@ -25,6 +25,7 @@ from flexpyirt.experimental.gibbs import (
     gibbs_logistic_2pl,
     gibbs_logistic_rasch,
     gibbs_probit_2pl,
+    gibbs_probit_graded,
 )
 
 __all__ = [
@@ -38,6 +39,7 @@ __all__ = [
     "gibbs_logistic_2pl",
     "gibbs_logistic_rasch",
     "gibbs_probit_2pl",
+    "gibbs_probit_graded",
     "mcse_mean",
     "mcse_sd",
     "rhat",
