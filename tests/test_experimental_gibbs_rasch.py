@@ -1,5 +1,9 @@
 """Experimental logistic Rasch Gibbs sampler (DESIGN.md §43.11; V95g).
 
+The external reference is a long NUTS run of the same model and priors in NumPyro
+(``validation/numpyro/v95g_rasch_reference.py``, committed as
+``tests/reference/gibbs/v95g_rasch_numpyro.json``).
+
 The sampler runs the shared Pólya–Gamma sweep with one common slope (``Moves(common_slope=True)``):
 :math:`\\theta_i=\\tau z_i`, :math:`z_i\\sim N(0,1)`, :math:`a_j=\\tau`. The joint-distribution test
 (Geweke, 2004) checks every conditional and the Jacobian of the scale move with one slope.
@@ -7,8 +11,10 @@ The sampler runs the shared Pólya–Gamma sweep with one common slope (``Moves(
 
 from __future__ import annotations
 
+import json
 import warnings
-from functools import partial
+from functools import cache, partial
+from pathlib import Path
 from typing import Any
 
 import jax
@@ -26,6 +32,7 @@ from flexpyirt.experimental import (
     gibbs_logistic_2pl,
     gibbs_logistic_rasch,
     mcse_mean,
+    mcse_sd,
 )
 
 PRIOR = _gibbs.Prior(
@@ -263,3 +270,60 @@ def test_specification_errors() -> None:
     # Fewer persons than items is fine for the Rasch scale move (one slope).
     res = _run(y[:3], key=jax.random.key(0), n_chains=1, n_warmup=1, n_draws=1)
     assert res.latent_sd is not None
+
+
+# --- V95g: posterior against NUTS (NumPyro) ----------------------------------------------------
+
+
+@cache
+def _reference_fit() -> tuple[dict[str, Any], GibbsResult]:
+    path = Path(__file__).parent / "reference" / "gibbs" / "v95g_rasch_numpyro.json"
+    ref: dict[str, Any] = json.loads(path.read_text())
+    y = np.array(
+        [[np.nan if v is None else v for v in row] for row in ref["responses"]], dtype=np.float64
+    )
+    res = _run(
+        y, key=jax.random.key(195), n_chains=4, n_warmup=1000, n_draws=5000, store_theta=True
+    )
+    return ref, res
+
+
+def _z_scores(draws: np.ndarray, ref: dict[str, list[float]]) -> tuple[np.ndarray, np.ndarray]:
+    """Differences of posterior means and SDs in units of the MCSE of the difference."""
+    k = draws.shape[2]
+    z_mean, z_sd = np.empty(k), np.empty(k)
+    for j in range(k):
+        x = draws[:, :, j]
+        z_mean[j] = (x.mean() - ref["mean"][j]) / np.hypot(mcse_mean(x), ref["mcse_mean"][j])
+        z_sd[j] = (x.std(ddof=1) - ref["sd"][j]) / np.hypot(mcse_sd(x), ref["mcse_sd"][j])
+    return z_mean, z_sd
+
+
+@pytest.mark.slow
+def test_reference_run_converged() -> None:
+    ref, _ = _reference_fit()
+    assert ref["meta"]["divergences"] == 0
+    rhats = ref["latent_sd"]["rhat"] + ref["d"]["rhat"] + ref["theta"]["rhat"]
+    assert max(rhats) < 1.01
+
+
+@pytest.mark.slow
+def test_item_posterior_matches_nuts() -> None:
+    ref, res = _reference_fit()
+    assert res.latent_sd is not None
+    for draws, values in ((res.latent_sd[:, :, None], ref["latent_sd"]), (res.d, ref["d"])):
+        z_mean, z_sd = _z_scores(draws, values)
+        assert np.max(np.abs(z_mean)) < 4.0, z_mean
+        assert np.max(np.abs(z_sd)) < 4.0, z_sd
+
+
+@pytest.mark.slow
+def test_person_posterior_matches_nuts() -> None:
+    ref, res = _reference_fit()
+    assert res.theta is not None
+    z_mean, z_sd = _z_scores(res.theta, ref["theta"])
+    # 500 persons: a per-person bound of 4.5 MCSE, and the z-scores should look standard normal.
+    assert np.max(np.abs(z_mean)) < 4.5
+    assert np.max(np.abs(z_sd)) < 4.5
+    assert 0.75 < np.mean(z_mean**2) < 1.3
+    assert 0.75 < np.mean(z_sd**2) < 1.3
