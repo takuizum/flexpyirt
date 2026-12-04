@@ -7900,13 +7900,19 @@ existing quadrature grid.
       and the reference and a focal correlation within 4 MCSE. `population_cross_term=False` and a
       scale move with the one-group shape must fail it (> 8 MCSE). Recovery of focal means, SDs and
       correlations on simulated data; the $G=1$ kernel against item 16; determinism; summary rows.
+      **Measured (2026-12-04):** all pass; plain sweep largest $|z|$ 1.5; the SD step without $B$
+      fails at 17.2 MCSE (a focal SD, LKJ(0.5), 80,000 sweeps), the one-group scale shape at 26.0
+      (the variance of a focal mean); existing configurations bit-identical to the code before.
     - **External reference (V95o).** No R package samples this model (item 16). NUTS in NumPyro
       with the same model and priors (a `LKJCholesky(K, η)` per group, focal means `Normal`, SDs
       `TruncatedNormal`, $\boldsymbol\theta_i=\boldsymbol\mu_g+\boldsymbol\sigma_g\circ
       \mathbf L_g\mathbf z_i$): `validation/numpyro/v95o_factors_groups_reference.py` →
       `tests/reference/gibbs/v95o_factors_groups_numpyro.json`, compared as in V95g (means and SDs
       of every free slope, intercept, focal mean and SD and every group's correlation within 4 MCSE
-      of the difference, a subset of persons within 4.5).
+      of the difference, a subset of persons within 4.5). 2026-12-04: 300/150/150 persons, 10 items,
+      correlations 0.4/0.7/0.0; NUTS 4 × 25,000, no divergences, largest $\hat R$ 1.0003; largest
+      $|z|$ 2.8 (a correlation), persons 2.9, mean $z^2$ of the persons 1.09 / 1.02; acceptance of
+      the focal SD and correlation steps 0.97, of the scale moves 0.94.
     - **Still not offered** with groups: everything item 16 does not offer (ASIS, the Rasch form,
       guessing), and per-group latent specifications (a focal group fixed at $N(\mathbf 0,
       \boldsymbol\Phi)$, or equal correlations across groups).
