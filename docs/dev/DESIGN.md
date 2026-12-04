@@ -6896,8 +6896,16 @@ existing quadrature grid.
      boolean attributes) and the priors as `prior_<field>` (`prior_slope_mean`, ...). The key is
      not stored (the result does not keep it).
    - *Checks.* The tests compare the round trip with the result's arrays for each variant and
-     `az.rhat`, `az.ess` and `az.summary` with the diagnostics of item 8; they are skipped without
-     ArviZ (`pytest.importorskip`).
+     `az.rhat`, `az.ess` and `az.summary` with the diagnostics of item 8 (relative 1e-6); they are
+     skipped without ArviZ (`pytest.importorskip`). Two differences in ArviZ's tail ESS, found
+     here, are not bugs of either side: (a) ArviZ 1.x takes the tail quantiles from
+     `rcParams["stats.ci_prob"]` (default 0.89, so the 11% and 89% quantiles), where Vehtari et al.
+     (2021), R `posterior` 1.8, ArviZ 0.x and `summary()` use 5% and 95%; with `stats.ci_prob`
+     0.95 (or `az.ess(..., method="tail", prob=(0.05, 0.95))`) they agree. (b) For the upper
+     quantile ArviZ counts $x\le q$ and `posterior` (and item 8) $x\ge q$, which differ when
+     draws repeat, i.e. after a rejected Metropolis step (the collapsed and HMC item steps, the
+     scale move); the agreement test therefore uses a run without Metropolis steps on the items.
+     Item 8 keeps `posterior`'s convention, the external reference.
 8. **Diagnostics.** Rank-normalized split-$\hat R$ (the larger of the bulk and folded values) and
    bulk / tail ESS of Vehtari, Gelman, Simpson, Carpenter & Bürkner (2021), the ESS from
    autocorrelations by FFT with Geyer's (1992) initial monotone sequence, in NumPy outside jit.

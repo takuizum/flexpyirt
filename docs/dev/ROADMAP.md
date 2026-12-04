@@ -432,6 +432,10 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
     recovery, one group equal to the correlated sampler draw for draw, and V95o against NUTS in
     NumPyro pass locally (checked when they pass in the nightly CI). Guessing with correlated factors
     and groups together is refused for now.
+- [ ] ArviZ: `GibbsResult.to_inference_data()` with the optional extra `flexpyirt[arviz]`
+  (DESIGN §43.7; `az.InferenceData` under ArviZ 0.x, `xarray.DataTree` under 1.x) for every
+  variant above; round trip and agreement of `az.summary` / `az.rhat` / `az.ess` with the
+  diagnostics of DESIGN §43.8 pass locally (ArviZ 1.x's tail ESS needs `stats.ci_prob` 0.95).
 
 ## Ongoing
 - [ ] Validate against the latest R mirt on GitHub, with a scheduled reference check (#74).
