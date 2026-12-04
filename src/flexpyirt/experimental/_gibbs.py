@@ -108,7 +108,8 @@ class State(NamedTuple):
     lower asymptotes and is ``None`` without guessing. With several factors (DESIGN.md §43.16)
     ``theta`` has shape :math:`(N,K)`, ``a`` :math:`(J,K)`, the population parameters
     :math:`(G,K)`, and ``correlation`` is the factor correlation matrix :math:`(K,K)` (``None`` for
-    orthogonal factors).
+    orthogonal factors), or with several groups one per group, :math:`(G,K,K)` with the reference
+    group first (DESIGN.md §43.19).
     """
 
     theta: Array
@@ -154,6 +155,9 @@ class Moves(NamedTuple):
     positivity of the slopes for the exploratory model of DESIGN.md §43.17: the augmented slope
     step draws each :math:`\mathbf a_j` jointly from its normal conditional and the collapsed steps
     keep proposals of either sign.
+    ``population_cross_term`` is ``True`` for the correct SD step of correlated factors with
+    several groups (DESIGN.md §43.19); tests clear it (treating each group's correlation matrix as
+    the identity in that step).
     """
 
     location: bool = True
@@ -177,6 +181,7 @@ class Moves(NamedTuple):
     guessing_all_factors: bool = True
     joint_guessing_all_slopes: bool = True
     unconstrained_slopes: bool = False
+    population_cross_term: bool = True
 
 
 def std_normal_above(key: Array, lower: Array) -> Array:
@@ -1420,6 +1425,11 @@ def _draw_theta_factors(
     :math:`\mathbf P_i=\mathbf L_i\mathbf L_i^\top`. Orthogonal factors (``state.correlation`` is
     ``None``) have :math:`\boldsymbol\Phi=\mathbf I`, or with several groups the prior
     :math:`N(\boldsymbol\mu_g,\operatorname{diag}\boldsymbol\sigma_g^2)` of the person's group.
+    Correlated factors with several groups (``state.correlation`` of shape :math:`(G,K,K)`;
+    DESIGN.md §43.19) have :math:`N(\boldsymbol\mu_g,\boldsymbol\Sigma_g)`,
+    :math:`\boldsymbol\Sigma_g=\mathbf D_g\boldsymbol\Phi_g\mathbf D_g`: :math:`\mathbf P_i`
+    takes :math:`\boldsymbol\Sigma_g^{-1}` and :math:`\mathbf r_i` gains
+    :math:`\boldsymbol\Sigma_g^{-1}\boldsymbol\mu_g`.
     ``intercept=False`` (graded model) drops :math:`d_j`.
     """
     a = state.a
@@ -1428,7 +1438,16 @@ def _draw_theta_factors(
     data_precision = jnp.einsum("ij,jk,jl->ikl", mw, a, a)
     shift = (data.mask * residual) @ a
     n_factors = a.shape[1]
-    if state.correlation is not None:
+    if state.correlation is not None and state.correlation.ndim == 3:
+        # Several groups (DESIGN.md §43.19): N(mu_g, D_g Phi_g D_g) for the person's group.
+        assert state.group_mean is not None and state.group_sd is not None
+        assert data.group is not None
+        scale = 1.0 / state.group_sd
+        prior_precision = scale[:, :, None] * jnp.linalg.inv(state.correlation) * scale[:, None, :]
+        person_precision = prior_precision[data.group]
+        precision = person_precision + data_precision
+        shift = shift + jnp.einsum("ikl,il->ik", person_precision, state.group_mean[data.group])
+    elif state.correlation is not None:
         precision = jnp.linalg.inv(state.correlation)[None, :, :] + data_precision
     elif state.group_mean is not None and state.group_sd is not None and data.group is not None:
         prior_precision = 1.0 / state.group_sd[data.group] ** 2
@@ -1875,10 +1894,37 @@ def _draw_correlation(
     """
     assert state.correlation is not None and prior.correlation_concentration is not None
     theta = state.theta
-    dtype = theta.dtype
-    n_persons = jnp.asarray(theta.shape[0], dtype=dtype)
-    scatter = theta.T @ theta
-    concentration = prior.correlation_concentration
+    n_persons = jnp.asarray(theta.shape[0], dtype=theta.dtype)
+    correlation, accept = _correlation_step(
+        key,
+        state.correlation,
+        theta.T @ theta,
+        n_persons,
+        prior.correlation_concentration,
+        newton_steps,
+        jacobian,
+    )
+    return state._replace(correlation=correlation), accept
+
+
+def _correlation_step(
+    key: Array,
+    current_correlation: Array,
+    scatter: Array,
+    n_persons: Array,
+    concentration: Array,
+    newton_steps: int,
+    jacobian: bool,
+) -> tuple[Array, Array]:
+    r"""Run the correlation step of :func:`_draw_correlation` on a scatter matrix.
+
+    The target :math:`|\boldsymbol\Phi|^{\eta-1-n/2}\exp(-\tfrac12\operatorname{tr}
+    \boldsymbol\Phi^{-1}\mathbf S)` depends on the persons only through :math:`\mathbf S` and
+    :math:`n`, so with several groups (DESIGN.md §43.19) it runs per group on the standardized
+    scatter :math:`\mathbf S_g=\sum_{i\in g}\mathbf u_i\mathbf u_i^\top` and :math:`n_g`. Returns
+    the new correlation matrix and the acceptance indicator.
+    """
+    dtype = scatter.dtype
 
     def target(y: Array) -> Array:
         return _correlation_log_target(y, scatter, n_persons, concentration, jacobian)
@@ -1909,7 +1955,7 @@ def _draw_correlation(
     chol = jnp.linalg.cholesky(jnp.linalg.inv(precision))
     key_p, key_u = jax.random.split(key)
     proposal = mode + chol @ jax.random.normal(key_p, mode.shape, dtype=dtype)
-    current_z = _partial_correlations_from_cholesky(jnp.linalg.cholesky(state.correlation))
+    current_z = _partial_correlations_from_cholesky(jnp.linalg.cholesky(current_correlation))
     current = jnp.arctanh(jnp.clip(current_z, -1.0 + 1e-15, 1.0 - 1e-15))
 
     def log_q(y: Array) -> Array:
@@ -1925,8 +1971,133 @@ def _draw_correlation(
     # Exact unit diagonal and symmetry against rounding.
     proposed = 0.5 * (proposed + proposed.T)
     proposed = proposed.at[jnp.diag_indices(n_factors)].set(1.0)
-    correlation = jnp.where(accept, proposed, state.correlation)
-    return state._replace(correlation=correlation), accept.astype(dtype)
+    correlation = jnp.where(accept, proposed, current_correlation)
+    return correlation, accept.astype(dtype)
+
+
+def _laplace_log_scale(count: Array, quad: Array, cross: Array) -> tuple[Array, Array]:
+    r"""Mode and SD of the Laplace approximation of :math:`cx-\tfrac12Ae^{2x}-Be^x` in :math:`x`.
+
+    :math:`e^{\hat x}=(-B+\sqrt{B^2+4Ac})/(2A)`, curvature :math:`-e^{\hat x}\sqrt{B^2+4Ac}`
+    (DESIGN.md §43.16, §43.19).
+    """
+    root = jnp.sqrt(cross**2 + 4.0 * quad * count)
+    mode = jnp.log((root - cross) / (2.0 * quad))
+    return mode, 1.0 / jnp.sqrt(jnp.exp(mode) * root)
+
+
+def _population_correlated(
+    key_population: Array,
+    key_correlation: Array,
+    state: State,
+    data: Data,
+    prior: Prior,
+    newton_steps: int,
+    jacobian: bool,
+    cross_term: bool,
+) -> tuple[State, Array, Array]:
+    r"""Draw the population of correlated factors with several groups (DESIGN.md §43.19).
+
+    Group :math:`g` has :math:`\boldsymbol\theta_i\sim N(\boldsymbol\mu_g,\mathbf D_g
+    \boldsymbol\Phi_g\mathbf D_g)`, the reference group (index 0) :math:`N(\mathbf 0,
+    \boldsymbol\Phi_1)`. In turn: each focal :math:`\boldsymbol\mu_g` from its normal conditional
+    (precision :math:`n_g\boldsymbol\Sigma_g^{-1}+\mathbf I/s_\mu^2`); each focal
+    :math:`\sigma_{gk}`, :math:`k=1,\dots,K`, by independence Metropolis in
+    :math:`x=-\log\sigma_{gk}` with the Laplace proposal of
+    :math:`(n_g-1)x-\tfrac12A_{gk}e^{2x}-B_{gk}e^x`,
+    :math:`A_{gk}=\Psi_{g,kk}\sum_{i\in g}r_{ik}^2`,
+    :math:`B_{gk}=\sum_{i\in g}r_{ik}\sum_{l\ne k}\Psi_{g,kl}u_{il}` (:math:`\mathbf r_i=
+    \boldsymbol\theta_i-\boldsymbol\mu_g`, :math:`\mathbf u_i=\mathbf D_g^{-1}\mathbf r_i`,
+    :math:`\boldsymbol\Psi_g=\boldsymbol\Phi_g^{-1}`), the SD prior in the ratio; then every
+    group's :math:`\boldsymbol\Phi_g` by :func:`_correlation_step` on
+    :math:`\mathbf S_g=\sum_{i\in g}\mathbf u_i\mathbf u_i^\top`. The reference group's correlation
+    step uses ``key_correlation`` itself and focal group :math:`g` its ``fold_in`` by :math:`g`, so
+    one group gives the draws of :func:`_draw_correlation`. ``cross_term=False`` (test only) sets
+    :math:`B_{gk}=0`. Returns the state and the acceptance of the SD step (mean over the focal
+    groups and factors; 0 with one group) and of the correlation step (mean over the groups).
+    """
+    assert state.correlation is not None and state.correlation.ndim == 3
+    assert state.group_mean is not None and state.group_sd is not None
+    assert data.group is not None and data.group_size is not None
+    assert prior.group_mean_mean is not None and prior.group_mean_sd is not None
+    assert prior.group_sd_mean is not None and prior.group_sd_sd is not None
+    assert prior.correlation_concentration is not None
+    theta = state.theta
+    dtype = theta.dtype
+    n_groups, n_factors = state.group_mean.shape
+    focal = jnp.arange(n_groups) > 0
+    member = (data.group[:, None] == jnp.arange(n_groups)[None, :]).astype(dtype)
+    size = data.group_size
+    psi = jnp.linalg.inv(state.correlation)
+    key_mean, key_sd = jax.random.split(key_population)
+    sd_mean, sd_sd = prior.group_sd_mean, prior.group_sd_sd
+    concentration = prior.correlation_concentration
+
+    # Means: N(P^{-1} t, P^{-1}) with P = n_g Sigma_g^{-1} + I / s_mu^2.
+    scale = 1.0 / state.group_sd
+    sigma_inverse = scale[:, :, None] * psi * scale[:, None, :]
+    lam_mu = 1.0 / prior.group_mean_sd**2
+    precision = size[:, None, None] * sigma_inverse + lam_mu * jnp.eye(n_factors, dtype=dtype)
+    linear = jnp.einsum("gkl,gl->gk", sigma_inverse, member.T @ theta) + lam_mu * (
+        prior.group_mean_mean
+    )
+    chol = jnp.linalg.cholesky(precision)
+    mean = jax.vmap(lambda c, t: jax.scipy.linalg.cho_solve((c, True), t))(chol, linear)
+    noise = jax.random.normal(key_mean, (n_groups, n_factors), dtype=dtype)
+    spread = jax.vmap(lambda c, e: jax.scipy.linalg.solve_triangular(c.T, e, lower=False))(
+        chol, noise
+    )
+    group_mean = jnp.where(focal[:, None], mean + spread, 0.0)
+
+    # SDs, one factor at a time.
+    group_sd = state.group_sd
+    residual = theta - group_mean[data.group]
+    count = size - 1.0
+    sd_accepted = jnp.zeros((), dtype=dtype)
+    for k in range(n_factors):
+        key_draw, key_u = jax.random.split(_key_for(key_sd, k))
+        standardized = residual / group_sd[data.group]
+        person_psi = psi[data.group]
+        others = jnp.einsum("il,il->i", person_psi[:, k, :], standardized) - (
+            person_psi[:, k, k] * standardized[:, k]
+        )
+        quad = psi[:, k, k] * (member.T @ residual[:, k] ** 2)
+        cross = member.T @ (residual[:, k] * others) if cross_term else jnp.zeros_like(quad)
+        mode, spread_x = _laplace_log_scale(count, quad, cross)
+        proposal = mode + spread_x * jax.random.normal(key_draw, (n_groups,), dtype=dtype)
+        current = -jnp.log(group_sd[:, k])
+
+        def log_target(x: Array, quad: Array = quad, cross: Array = cross) -> Array:
+            prior_z = (jnp.exp(-x) - sd_mean) / sd_sd
+            value: Array = (
+                count * x - 0.5 * quad * jnp.exp(2.0 * x) - cross * jnp.exp(x) - 0.5 * prior_z**2
+            )
+            return value
+
+        def log_q(x: Array, mode: Array = mode, spread_x: Array = spread_x) -> Array:
+            return -0.5 * ((x - mode) / spread_x) ** 2
+
+        log_ratio = log_target(proposal) - log_target(current) - log_q(proposal) + log_q(current)
+        log_ratio = jnp.where(jnp.isnan(log_ratio), -jnp.inf, log_ratio)
+        uniform = jax.random.uniform(key_u, (n_groups,), dtype=dtype)
+        accept = focal & (jnp.log(uniform) < log_ratio)
+        group_sd = group_sd.at[:, k].set(jnp.where(accept, jnp.exp(-proposal), group_sd[:, k]))
+        sd_accepted = sd_accepted + jnp.sum(accept.astype(dtype))
+    sd_rate = (
+        sd_accepted / ((n_groups - 1) * n_factors) if n_groups > 1 else jnp.zeros((), dtype=dtype)
+    )
+
+    # Correlations of every group from the standardized scatter.
+    standardized = residual / group_sd[data.group]
+    scatter = jnp.einsum("ig,ik,il->gkl", member, standardized, standardized)
+    keys = jnp.stack(
+        [key_correlation] + [jax.random.fold_in(key_correlation, g) for g in range(1, n_groups)]
+    )
+    correlation, correlation_accept = jax.vmap(
+        lambda k, c, sc, n: _correlation_step(k, c, sc, n, concentration, newton_steps, jacobian)
+    )(keys, state.correlation, scatter, size)
+    new = state._replace(group_mean=group_mean, group_sd=group_sd, correlation=correlation)
+    return new, sd_rate, jnp.mean(correlation_accept)
 
 
 def _population_factors(key: Array, state: State, data: Data, prior: Prior) -> tuple[State, Array]:
@@ -2059,10 +2230,27 @@ def _scale_move_factor(
     if correlated:
         assert state.correlation is not None
         inverse = jnp.linalg.inv(state.correlation)
-        quad = inverse[k, k] * jnp.sum(theta_k**2)
-        others = state.theta @ inverse[:, k] - inverse[k, k] * theta_k
-        cross = jnp.sum(theta_k * others)
-        count = state.theta.shape[0] - n_free + 2.0 * shape_offset
+        if grouped:
+            # Several groups (DESIGN.md §43.19): the reference persons pin the scale, and the
+            # focal groups' persons, means and SDs add n_1 + 2(G - 1) - J_k to the count.
+            assert data.group is not None and data.group_size is not None
+            assert state.group_mean is not None
+            reference_theta = jnp.where((data.group == 0)[:, None], state.theta, 0.0)
+            reference_k = reference_theta[:, k]
+            quad = inverse[k, k] * jnp.sum(reference_k**2)
+            others = reference_theta @ inverse[:, k] - inverse[k, k] * reference_k
+            cross = jnp.sum(reference_k * others)
+            count = (
+                data.group_size[0]
+                + 2.0 * (state.group_mean.shape[0] - 1)
+                - n_free
+                + 2.0 * shape_offset
+            )
+        else:
+            quad = inverse[k, k] * jnp.sum(theta_k**2)
+            others = state.theta @ inverse[:, k] - inverse[k, k] * theta_k
+            cross = jnp.sum(theta_k * others)
+            count = state.theta.shape[0] - n_free + 2.0 * shape_offset
         root = jnp.sqrt(cross**2 + 4.0 * quad * count)
         mode = jnp.log((root - cross) / (2.0 * quad))
         sd = 1.0 / jnp.sqrt(jnp.exp(mode) * root)
@@ -2287,7 +2475,9 @@ def _sweep_factors(
     The augmentation (Albert's :math:`Z`, Pólya–Gamma :math:`\omega`, or the graded model's
     two-sided :math:`Z`), the persons from their multivariate normal, the items (collapsed or
     augmented), the correlation matrix (correlated factors), the population step per factor
-    (orthogonal factors with groups), then the location move and one scale move per factor. The
+    (orthogonal factors with groups) or :func:`_population_correlated` (correlated factors with
+    groups, DESIGN.md §43.19; the moves then see the reference group's correlation), then the
+    location move and one scale move per factor. The
     random streams follow :func:`sweep`, so with one factor the draws are those of the one-factor
     sweep. With guessing (``state.g`` set; DESIGN.md §43.18) the indicators :math:`W` replace
     :math:`y` in those steps, and :math:`g\mid W` and the joint step of
@@ -2302,8 +2492,13 @@ def _sweep_factors(
             "several factors are not available with interweave or common_slope"
         )
     grouped = state.group_mean is not None
-    if grouped and state.correlation is not None:
-        raise SpecificationError("several groups need orthogonal factors (correlation None)")
+    if grouped and state.correlation is not None and state.correlation.ndim != 3:
+        raise SpecificationError(
+            "several groups need orthogonal factors (correlation None) or one correlation "
+            "matrix per group, shape (G, K, K)"
+        )
+    if not grouped and state.correlation is not None and state.correlation.ndim != 2:
+        raise SpecificationError("one group needs one correlation matrix, shape (K, K)")
     if state.correlation is not None and prior.correlation_concentration is None:
         raise SpecificationError("correlated factors need prior.correlation_concentration")
     if moves.unconstrained_slopes and (grouped or state.correlation is not None):
@@ -2397,19 +2592,36 @@ def _sweep_factors(
             )
         data = full_data
     correlation_accept = zero
-    if state.correlation is not None:
-        state, correlation_accept = _draw_correlation(
+    population_accept = zero
+    group_correlation = None
+    if grouped and state.correlation is not None:
+        state, population_accept, correlation_accept = _population_correlated(
+            jax.random.fold_in(key_t, 1),
             jax.random.fold_in(key_t, 2),
             state,
+            data,
             prior,
             moves.newton_steps,
             moves.correlation_jacobian,
+            moves.population_cross_term,
         )
-    population_accept = zero
-    if grouped:
-        state, population_accept = _population_factors(
-            jax.random.fold_in(key_t, 1), state, data, prior
-        )
+        # The moves see the reference group's correlation (DESIGN.md §43.19).
+        group_correlation = state.correlation
+        assert group_correlation is not None
+        state = state._replace(correlation=group_correlation[0])
+    else:
+        if state.correlation is not None:
+            state, correlation_accept = _draw_correlation(
+                jax.random.fold_in(key_t, 2),
+                state,
+                prior,
+                moves.newton_steps,
+                moves.correlation_jacobian,
+            )
+        if grouped:
+            state, population_accept = _population_factors(
+                jax.random.fold_in(key_t, 1), state, data, prior
+            )
     if moves.location:
         if grouped and not moves.move_group_means:
             raise SpecificationError("move_group_means=False is not available with factors")
@@ -2429,6 +2641,8 @@ def _sweep_factors(
             )
             rates.append(rate)
         scale_accept = jnp.mean(jnp.stack(rates))
+    if group_correlation is not None:
+        state = state._replace(correlation=group_correlation)
     return state, jnp.stack([scale_accept, item_accept, population_accept, correlation_accept])
 
 
