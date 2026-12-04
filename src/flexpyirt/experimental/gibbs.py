@@ -158,7 +158,7 @@ class GibbsResult:
         Group labels with several groups, the reference group first; ``None`` with one group.
     group_mean, group_sd : numpy.ndarray or None, shape (n_chains, n_draws, n_groups)
         Draws of the groups' latent means and SDs (the reference group's column is fixed at 0
-        and 1); ``None`` with one group.
+        and 1); ``None`` with one group. With ``factors=`` (orthogonal) a last axis per factor.
     group_sd_acceptance : numpy.ndarray or None, shape (n_chains,)
         Acceptance rate of the groups' SD step per chain, averaged over the focal groups.
     n_categories : tuple of int or None
@@ -223,7 +223,8 @@ class GibbsResult:
             ``("group_mean", g)`` and ``("group_sd", g)`` for each focal group ``g`` (the second
             level holds the group label as a string). With ``factors=`` the slopes are
             ``("a1", item)``, ``("a2", item)``, ... for the free ones (mirt's names) and each
-            factor correlation is ``("cor", "F1~F2")``. Columns ``mean``, ``sd``,
+            factor correlation is ``("cor", "F1~F2")``; with groups the population rows are
+            ``("group_mean", "g:F1")`` per focal group and factor. Columns ``mean``, ``sd``,
             ``q2.5``, ``q50``, ``q97.5``, ``mcse_mean``, ``rhat`` (rank-normalized split),
             ``ess_bulk`` and ``ess_tail`` (Vehtari et al., 2021).
         """
@@ -261,6 +262,16 @@ class GibbsResult:
         if self.group_names is not None:
             assert self.group_mean is not None and self.group_sd is not None
             for label, draws in (("group_mean", self.group_mean), ("group_sd", self.group_sd)):
+                if draws.ndim == 4:
+                    # Orthogonal factors: one row per focal group and factor.
+                    assert self.factor_names is not None
+                    entries += [
+                        (label, f"{name}:{factor}", draws[:, :, g, k])
+                        for g, name in enumerate(self.group_names)
+                        if g > 0
+                        for k, factor in enumerate(self.factor_names)
+                    ]
+                    continue
                 entries += [
                     (label, str(name), draws[:, :, g])
                     for g, name in enumerate(self.group_names)

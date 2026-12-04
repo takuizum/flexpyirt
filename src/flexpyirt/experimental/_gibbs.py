@@ -1653,7 +1653,9 @@ def _collapsed_graded_items_factors(
 
     :func:`_collapsed_graded_items` on :math:`(\mathbf a_j,d_{j1},\dots)`: Newton from
     :math:`\mu_a` on the free slopes and the data-only thresholds of :func:`_graded_start`, the
-    steps cut back to stay ordered, fixed slopes and padding held at 0 by masked noise.
+    steps cut back to stay ordered. Fixed slopes and padding get gradient 0 and Hessian
+    :math:`-1` on their diagonal (no coupling with the free coordinates), so Newton and the
+    proposal keep them at 0 and the proposal density is that of the free block.
     """
     assert data.threshold_mask is not None and data.slope_mask is not None
     theta = state.theta
@@ -1674,9 +1676,13 @@ def _collapsed_graded_items_factors(
     grad = jax.vmap(jax.grad(log_post), in_axes=axes)
     hessian = jax.vmap(jax.hessian(log_post), in_axes=axes)
 
+    def masked_hessian(b: Array) -> Array:
+        # Fixed slopes and padding: Hessian -1 on their diagonal, no coupling (as the binary step).
+        return _masked_hessian(hessian(b, code, observed, q, m), b_mask)
+
     def newton(_step: Array, b: Array) -> Array:
-        g = grad(b, code, observed, q, m)
-        h = hessian(b, code, observed, q, m)
+        g = b_mask * grad(b, code, observed, q, m)
+        h = masked_hessian(b)
         step: Array = -jnp.linalg.solve(h, g[..., None])[..., 0]
         norm = jnp.linalg.norm(step, axis=-1, keepdims=True)
         step = step * jnp.minimum(1.0, 1.0 / jnp.maximum(norm, 1e-300))
@@ -1693,7 +1699,7 @@ def _collapsed_graded_items_factors(
     thresholds = _graded_start(data, prior, dtype)[:, 1:]
     start = jnp.concatenate([(q * prior.slope_mean).astype(dtype), thresholds], axis=1)
     mode = jax.lax.fori_loop(0, newton_steps, newton, start)
-    precision = -hessian(mode, code, observed, q, m)
+    precision = -masked_hessian(mode)
     chol = jnp.linalg.cholesky(jnp.linalg.inv(precision))
     key_p, key_u = jax.random.split(key)
     noise = b_mask * jax.random.normal(key_p, mode.shape, dtype=dtype)

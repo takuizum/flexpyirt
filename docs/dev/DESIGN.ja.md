@@ -5568,7 +5568,8 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       `theta_mean`/`theta_sd` は (受検者, $K$)、`theta` は (チェーン, 抽出, 受検者, $K$)。`factor_names` と
       `slope_mask` がパターンを記録し、`factor_correlation` が $\boldsymbol\Phi$ の抽出（チェーン, 抽出, $K$, $K$。
       直交では `None`）、`correlation_acceptance` がその受理率を持つ。`summary()` の行は自由な傾きの
-      `("a1", 項目)`、`("a2", 項目)`、...（mirt の名前）と、組ごとの `("cor", "F1~F2")`。
+      `("a1", 項目)`、`("a2", 項目)`、...（mirt の名前）と、組ごとの `("cor", "F1~F2")`。多群（直交因子）では
+      `group_mean`/`group_sd` に因子の軸が付き、行は焦点群と因子ごとの `("group_mean", "g:F1")`。
     - **照合。** $K=2$（因子ごとに 2 項目と交差負荷の項目 1 つ）で、$\boldsymbol\Phi$ を C-vine 法
       （$(z_{kl}+1)/2\sim\mathrm{Beta}(\eta+(K-1-k)/2,\cdot)$。Lewandowski et al., 2009）で LKJ 事前分布から抽出した
       同時分布の検定（項目 9）: 素朴な掃引、各移動、周辺化した更新、すべてを合わせたもの、ロジスティックの

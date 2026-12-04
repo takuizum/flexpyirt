@@ -7381,7 +7381,9 @@ existing quadrature grid.
       persons, $K$); `factor_names` and `slope_mask` record the pattern, `factor_correlation` holds
       the draws of $\boldsymbol\Phi$ (chains, draws, $K$, $K$; `None` when orthogonal) and
       `correlation_acceptance` the step's acceptance. `summary()` has rows `("a1", item)`,
-      `("a2", item)`, ... for the free slopes (mirt's names) and `("cor", "F1~F2")` per pair.
+      `("a2", item)`, ... for the free slopes (mirt's names) and `("cor", "F1~F2")` per pair; with
+      groups (orthogonal factors) `group_mean`/`group_sd` gain a factor axis and the rows are
+      `("group_mean", "g:F1")` per focal group and factor.
     - **Validation.** The joint-distribution test (item 9) with $K=2$ (two items per factor and a
       cross-loading item), $\boldsymbol\Phi$ drawn from the LKJ prior by the C-vine method
       ($(z_{kl}+1)/2\sim\mathrm{Beta}(\eta+(K-1-k)/2,\cdot)$; Lewandowski et al., 2009): the plain
