@@ -296,6 +296,9 @@
     直交因子では多群）: 各移動の同時分布の検定と壊した 2 つの更新の検出、回収、1 因子で 1 因子のサンプラーと
     抽出ごとに一致、NumPyro の NUTS との V95l が手元で通る（夜間の CI で通ったらチェック）。探索的モデル、
     相関のある因子の多群、当て推量（3PL）との組み合わせはまだ扱わない。
+- [ ] ArviZ: 任意依存 `flexpyirt[arviz]` による `GibbsResult.to_inference_data()`（DESIGN §43.7。ArviZ 0.x では
+  `az.InferenceData`、1.x では `xarray.DataTree`）。上のすべての変種で、往復と、`az.summary` / `az.rhat` / `az.ess` と
+  DESIGN §43.8 の診断の一致が手元で通る（ArviZ 1.x の tail ESS は `stats.ci_prob` を 0.95 にする）。
 
 ## 継続的な作業
 - [ ] GitHub 上の最新の R mirt で照合し、参照値を定期的に確認する（#74）。

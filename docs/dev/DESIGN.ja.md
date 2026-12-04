@@ -5182,8 +5182,14 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
      `inference_library_version`、スカラーの設定（`model`、`link`、`n_warmup`、`n_draws`、`thin`、`item_step`、
      `location_move`、`scale_move`、`n_groups`、`n_factors`、`correlated`、あれば `guessing_step`。netCDF には真偽値の
      属性がないので真偽値は 0/1）、事前分布を `prior_<フィールド>`（`prior_slope_mean`、...）。キーは結果が持たないので入れない。
-   - *確認。* テストは変種ごとに往復した値を結果の配列と比べ、`az.rhat`・`az.ess`・`az.summary` を項目 8 の診断と比べる。
-     ArviZ がなければスキップする（`pytest.importorskip`）。
+   - *確認。* テストは変種ごとに往復した値を結果の配列と比べ、`az.rhat`・`az.ess`・`az.summary` を項目 8 の診断と比べる
+     （相対 1e-6）。ArviZ がなければスキップする（`pytest.importorskip`）。ここで見つけた ArviZ の tail ESS の 2 つの違いは、
+     どちらの側の誤りでもない: (a) ArviZ 1.x は tail の分位点を `rcParams["stats.ci_prob"]`（既定 0.89、つまり 11% と 89%
+     の分位点）から取る。Vehtari et al.（2021）、R `posterior` 1.8、ArviZ 0.x と `summary()` は 5% と 95%。`stats.ci_prob`
+     を 0.95 にする（または `az.ess(..., method="tail", prob=(0.05, 0.95))`）と一致する。(b) 上側の分位点で ArviZ は
+     $x\le q$、`posterior`（と項目 8）は $x\ge q$ を数える。抽出に同じ値が繰り返されるとき、つまりメトロポリスの提案が
+     棄却された後（周辺化した項目の更新・HMC の項目の更新・尺度移動）に違いが出る。そのため一致のテストは項目にメトロポリスの
+     更新を使わない実行で比べる。項目 8 は外部の参照である `posterior` の約束に従ったままにする。
 8. **診断。** Vehtari, Gelman, Simpson, Carpenter & Bürkner（2021）の順位正規化した分割 $\hat R$（bulk と折り返しの
    大きいほう）と bulk / tail ESS。ESS は FFT による自己相関と Geyer（1992）の初期単調列から、jit の外の NumPy で
    計算する。R の参照は `posterior` パッケージ（`rhat`、`ess_bulk`、`ess_tail`）に固定した配列を渡したもの。
