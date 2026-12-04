@@ -1915,6 +1915,7 @@ def _correlation_step(
     concentration: Array,
     newton_steps: int,
     jacobian: bool,
+    defensive: Array | None = None,
 ) -> tuple[Array, Array]:
     r"""Run the correlation step of :func:`_draw_correlation` on a scatter matrix.
 
@@ -1922,7 +1923,9 @@ def _correlation_step(
     \boldsymbol\Phi^{-1}\mathbf S)` depends on the persons only through :math:`\mathbf S` and
     :math:`n`, so with several groups (DESIGN.md §43.19) it runs per group on the standardized
     scatter :math:`\mathbf S_g=\sum_{i\in g}\mathbf u_i\mathbf u_i^\top` and :math:`n_g`. Returns
-    the new correlation matrix and the acceptance indicator.
+    the new correlation matrix and the acceptance indicator. ``defensive`` (a boolean, ``True`` for
+    the focal groups of DESIGN.md §43.19) replaces the Laplace proposal by the defensive mixture
+    of :func:`_defensive_draw`; ``None`` keeps the step of item 16 unchanged.
     """
     dtype = scatter.dtype
 
@@ -1954,13 +1957,19 @@ def _correlation_step(
     precision = regularized_precision(mode)
     chol = jnp.linalg.cholesky(jnp.linalg.inv(precision))
     key_p, key_u = jax.random.split(key)
-    proposal = mode + chol @ jax.random.normal(key_p, mode.shape, dtype=dtype)
+    normal = jax.random.normal(key_p, mode.shape, dtype=dtype)
+    proposal = mode + chol @ normal
+    if defensive is not None:
+        mixed = _defensive_draw(jax.random.fold_in(key_p, 1), mode, chol, normal)
+        proposal = jnp.where(defensive, mixed, proposal)
     current_z = _partial_correlations_from_cholesky(jnp.linalg.cholesky(current_correlation))
     current = jnp.arctanh(jnp.clip(current_z, -1.0 + 1e-15, 1.0 - 1e-15))
 
     def log_q(y: Array) -> Array:
         r = y - mode
         value: Array = -0.5 * r @ precision @ r
+        if defensive is not None:
+            value = jnp.where(defensive, _defensive_log_q(-2.0 * value, mode.shape[0]), value)
         return value
 
     log_ratio = target(proposal) - target(current) - log_q(proposal) + log_q(current)
@@ -1973,6 +1982,52 @@ def _correlation_step(
     proposed = proposed.at[jnp.diag_indices(n_factors)].set(1.0)
     correlation = jnp.where(accept, proposed, current_correlation)
     return correlation, accept.astype(dtype)
+
+
+_DEFENSIVE_WEIGHT = 0.1
+"""Weight of the Student-t component of the defensive proposals (DESIGN.md §43.19)."""
+
+_DEFENSIVE_DF = 4.0
+"""Degrees of freedom of the Student-t component of the defensive proposals."""
+
+
+def _defensive_draw(key: Array, mode: Array, chol: Array, normal: Array) -> Array:
+    r"""Draw from the defensive mixture of a Laplace normal and a Student-t (DESIGN.md §43.19).
+
+    :math:`(1-w)N(\hat{\mathbf y},\mathbf C)+w\,t_\nu(\hat{\mathbf y},\mathbf C)` with :math:`w`
+    :data:`_DEFENSIVE_WEIGHT` and :math:`\nu` :data:`_DEFENSIVE_DF` (Hesterberg, 1995). ``chol`` is
+    the Cholesky factor of :math:`\mathbf C` (a scalar SD in one dimension) and ``normal`` the
+    standard normal draw of the Gaussian proposal, which the Gaussian component reuses; the choice
+    and the :math:`\chi^2_\nu` mixing variable take their random numbers from ``key``.
+    """
+    key_c, key_w = jax.random.split(key)
+    dtype = mode.dtype
+    use_t = jax.random.uniform(key_c, dtype=dtype) < _DEFENSIVE_WEIGHT
+    chi2 = 2.0 * jax.random.gamma(key_w, _DEFENSIVE_DF / 2.0, dtype=dtype)
+    factor = jnp.where(use_t, jnp.sqrt(_DEFENSIVE_DF / chi2), 1.0)
+    step = chol @ normal if chol.ndim == 2 else chol * normal
+    drawn: Array = mode + factor * step
+    return drawn
+
+
+def _defensive_log_q(quadratic: Array, dimension: int) -> Array:
+    r"""Log density of the defensive mixture at :math:`q=\mathbf r^\top\mathbf P\mathbf r`.
+
+    :math:`\log\{(1-w)\phi_d(q)+w\,t_{\nu,d}(q)\}` without the common factor
+    :math:`|\mathbf P|^{1/2}`, which cancels in an independence Metropolis ratio.
+    """
+    nu = _DEFENSIVE_DF
+    log_normal = -0.5 * dimension * jnp.log(2.0 * jnp.pi) - 0.5 * quadratic
+    log_t = (
+        jax.scipy.special.gammaln(0.5 * (nu + dimension))
+        - jax.scipy.special.gammaln(0.5 * nu)
+        - 0.5 * dimension * jnp.log(nu * jnp.pi)
+        - 0.5 * (nu + dimension) * jnp.log1p(quadratic / nu)
+    )
+    mixed: Array = jnp.logaddexp(
+        jnp.log1p(-_DEFENSIVE_WEIGHT) + log_normal, jnp.log(_DEFENSIVE_WEIGHT) + log_t
+    )
+    return mixed
 
 
 def _laplace_log_scale(count: Array, quad: Array, cross: Array) -> tuple[Array, Array]:
@@ -2012,7 +2067,11 @@ def _population_correlated(
     group's :math:`\boldsymbol\Phi_g` by :func:`_correlation_step` on
     :math:`\mathbf S_g=\sum_{i\in g}\mathbf u_i\mathbf u_i^\top`. The reference group's correlation
     step uses ``key_correlation`` itself and focal group :math:`g` its ``fold_in`` by :math:`g`, so
-    one group gives the draws of :func:`_draw_correlation`. ``cross_term=False`` (test only) sets
+    one group gives the draws of :func:`_draw_correlation`. The SD steps and the focal groups'
+    correlation steps propose from the defensive mixture of :func:`_defensive_draw`: in
+    :math:`x` the SD target has an exponential left tail, heavier than the Laplace normal's, so a
+    Gaussian independence proposal sticks when a chain starts far below the mode (and the focal
+    correlations follow the SDs). ``cross_term=False`` (test only) sets
     :math:`B_{gk}=0`. Returns the state and the acceptance of the SD step (mean over the focal
     groups and factors; 0 with one group) and of the correlation step (mean over the groups).
     """
@@ -2064,7 +2123,10 @@ def _population_correlated(
         quad = psi[:, k, k] * (member.T @ residual[:, k] ** 2)
         cross = member.T @ (residual[:, k] * others) if cross_term else jnp.zeros_like(quad)
         mode, spread_x = _laplace_log_scale(count, quad, cross)
-        proposal = mode + spread_x * jax.random.normal(key_draw, (n_groups,), dtype=dtype)
+        normal = jax.random.normal(key_draw, (n_groups,), dtype=dtype)
+        proposal = jax.vmap(_defensive_draw)(
+            jax.random.split(jax.random.fold_in(key_draw, 1), n_groups), mode, spread_x, normal
+        )
         current = -jnp.log(group_sd[:, k])
 
         def log_target(x: Array, quad: Array = quad, cross: Array = cross) -> Array:
@@ -2075,7 +2137,7 @@ def _population_correlated(
             return value
 
         def log_q(x: Array, mode: Array = mode, spread_x: Array = spread_x) -> Array:
-            return -0.5 * ((x - mode) / spread_x) ** 2
+            return _defensive_log_q(((x - mode) / spread_x) ** 2, 1)
 
         log_ratio = log_target(proposal) - log_target(current) - log_q(proposal) + log_q(current)
         log_ratio = jnp.where(jnp.isnan(log_ratio), -jnp.inf, log_ratio)
@@ -2094,8 +2156,10 @@ def _population_correlated(
         [key_correlation] + [jax.random.fold_in(key_correlation, g) for g in range(1, n_groups)]
     )
     correlation, correlation_accept = jax.vmap(
-        lambda k, c, sc, n: _correlation_step(k, c, sc, n, concentration, newton_steps, jacobian)
-    )(keys, state.correlation, scatter, size)
+        lambda k, c, sc, n, f: _correlation_step(
+            k, c, sc, n, concentration, newton_steps, jacobian, f
+        )
+    )(keys, state.correlation, scatter, size, focal)
     new = state._replace(group_mean=group_mean, group_sd=group_sd, correlation=correlation)
     return new, sd_rate, jnp.mean(correlation_accept)
 
