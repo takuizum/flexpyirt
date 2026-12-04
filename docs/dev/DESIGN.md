@@ -7503,19 +7503,15 @@ existing quadrature grid.
       $K=1$): $\boldsymbol\theta_i\sim N(\boldsymbol\mu_g,\operatorname{diag}\boldsymbol\sigma_g^2)$,
       the reference group at $N(\mathbf 0,\mathbf I)$; the factors are independent given the
       population parameters, so the population step of item 13 runs per factor, as BA-EM's
-      multiple-group models with `correlated=False` (§15.43). **Not offered with correlated
-      factors:** each focal group would need its own covariance (correlations and SDs, as BA-EM
-      frees them), whose SDs no longer have the Gamma conditional of item 13 and whose
-      correlations need a step like the one above per group; refused (`SpecificationError`) for
-      now.
+      multiple-group models with `correlated=False` (§15.43). Correlated factors with several
+      groups: item 19 (each focal group with its own means, SDs and correlation matrix).
     - **Carries over:** both links (Pólya–Gamma for the logit: the person precision and the item
       regression take the weights $\omega_{ij}$, and the collapsed step the logistic
       log-likelihood; nothing else changes, so it costs no new code), both item steps, the graded
       model (probit), the location move and the scale moves. **Not offered:** ASIS (its gain is for
       small $N$ only, item 5, and its feasible set becomes a $(K+1)$-dimensional polytope), the
       Rasch (common-slope) form (a multidimensional Rasch model has free factor variances with
-      fixed slopes, another parameterization), exploratory models and correlated factors with
-      several groups (above), and **factors with guessing** (the 3PL of item 15). Given the
+      fixed slopes, another parameterization), exploratory models, and **factors with guessing** (the 3PL of item 15). Given the
       guessing indicators $W$ the multidimensional 2PL step would apply to the responses with
       $W_{ij}=0$ unchanged, but the step that mixes the 3PL well, the joint step on
       $(a_j,d_j,\operatorname{logit}g_j)$ with $W$ integrated out, would become a
@@ -7560,6 +7556,125 @@ existing quadrature grid.
       free slopes `TruncatedNormal`): `validation/numpyro/v95l_factors_reference.py` →
       `tests/reference/gibbs/v95l_factors_numpyro.json` (item summaries, the correlation and a
       subset of persons), compared as in V95g.
+19. **Stage C: correlated factors with several groups (decision and implementation, 2026-12-04).**
+    Item 16 refused `factors=` with `correlated=True` together with `group=`. This item lifts that
+    refusal for `gibbs_probit_2pl`, `gibbs_logistic_2pl` and `gibbs_probit_graded`. (Items 17 and
+    18 are the exploratory models and the factors with guessing, in their own pull requests; this
+    item does not depend on them.)
+    - **What BA-EM does (§15.43, `Model.with_groups`).** Each group's `Normal` applies to every
+      factor, the `cor_ij` follow `with_factors(correlated=...)` **in every group, the reference
+      group included**, and `Normal.free()` frees a focal group's factor means and variances
+      (mirt's `multipleGroup(..., invariance = c(anchors, "free_means", "free_var"))` with
+      `COV = F1*F2`). The reference group's means are 0 and its variances 1, so it fixes the
+      location and scale of each factor; its correlations stay free.
+    - **Model and identification (decision).** The same, as a Bayesian model: the reference group
+      ($g=1$) has $\boldsymbol\theta_i\sim N(\mathbf 0,\boldsymbol\Phi_1)$, and each focal group
+      $g\ge2$ has $\boldsymbol\theta_i\sim N(\boldsymbol\mu_g,\boldsymbol\Sigma_g)$ with
+      $\boldsymbol\Sigma_g=\mathbf D_g\boldsymbol\Phi_g\mathbf D_g$, $\mathbf D_g=
+      \operatorname{diag}(\sigma_{g1},\dots,\sigma_{gK})$: its own mean vector, its own SD per factor
+      and its own correlation matrix. The location and scale of every factor are fixed by the
+      reference group (means 0, SDs 1; §4.5, Mislevy, 1984), the rotation by the zeros of
+      $\mathbf Q$ and the reflections by the positive slopes, as in item 16. All item parameters
+      are shared by the groups (every item an anchor), which links the focal groups' scales.
+      Differences from BA-EM, and why: (a) every focal group's means and SDs are free, as in item
+      13 (BA-EM lets a focal group be `Normal.standard()`; the Gibbs samplers have no per-group
+      latent specification yet); (b) SDs rather than variances, so that the prior is the
+      half-normal-type prior of item 13 on an SD (Gelman, 2006); (c) priors at all. The covariance
+      is separated into SDs and a correlation matrix (Barnard, McCulloch & Meng, 2000) rather than
+      given an inverse-Wishart prior, so that every group's correlations have the LKJ prior of
+      item 16 and are drawn by the same partial-correlation step, the SDs keep the prior of item 13,
+      and NumPyro can write the same prior (V95o).
+    - **Priors.** $\mu_{gk}\sim N(m_\mu,s_\mu^2)$ and $\sigma_{gk}\sim N(m_\sigma,s_\sigma^2)$
+      truncated to $\sigma_{gk}>0$ (the `GibbsPriors` fields of item 13, each factor alike),
+      $\boldsymbol\Phi_g\sim\mathrm{LKJ}(\eta)$ for every group including the reference
+      (`correlation_concentration`), the items as in item 16, all independent.
+    - **Full conditionals.** With $n_g$ persons in group $g$, $\mathbf r_i=\boldsymbol\theta_i-
+      \boldsymbol\mu_g$, $\mathbf u_i=\mathbf D_g^{-1}\mathbf r_i$ and $\boldsymbol\Psi_g=
+      \boldsymbol\Phi_g^{-1}$:
+      1. Persons: item 16 with the person's own prior, $\mathbf P_i=\boldsymbol\Sigma_g^{-1}+
+         \sum_jm_{ij}w_{ij}\mathbf a_j\mathbf a_j^\top$ and $\boldsymbol\Sigma_g^{-1}\boldsymbol\mu_g$
+         added to $\mathbf r_i$ of item 16 ($g=g(i)$).
+      2. Items: unchanged (they depend on $\boldsymbol\theta$ only).
+      3. For each focal group, $\boldsymbol\mu_g\mid\boldsymbol\Sigma_g,\boldsymbol\theta\sim
+         N(\mathbf P^{-1}\mathbf t,\mathbf P^{-1})$, $\mathbf P=n_g\boldsymbol\Sigma_g^{-1}+
+         \mathbf I/s_\mu^2$, $\mathbf t=\boldsymbol\Sigma_g^{-1}\sum_{i\in g}\boldsymbol\theta_i+
+         m_\mu\mathbf 1/s_\mu^2$: an exact draw.
+      4. For each focal group and $k=1,\dots,K$ in turn, $\sigma_{gk}$ given the rest. In
+         $x=-\log\sigma_{gk}$ (the density of $\sigma$ is $\sigma^{-n_g}e^{-\frac12\sum_i\mathbf u_i^\top
+         \boldsymbol\Psi_g\mathbf u_i}\pi_\sigma(\sigma)$ and $d\sigma=\sigma\,dx$)
+         $$\log\pi(x)=(n_g-1)x-\tfrac12A_{gk}e^{2x}-B_{gk}e^{x}+\log\pi_\sigma(e^{-x}),\quad
+         A_{gk}=\Psi_{g,kk}\sum_{i\in g}r_{ik}^2,\ B_{gk}=\sum_{i\in g}r_{ik}\sum_{l\ne k}\Psi_{g,kl}u_{il},$$
+         the form of the correlated scale move of item 16 with $n_g-1$ in place of $N-J_k$. The
+         proposal is the Laplace approximation in $x$ of the first three terms (mode
+         $e^{\hat x}=(-B+\sqrt{B^2+4A(n_g-1)})/(2A)$, curvature $-e^{\hat x}\sqrt{B^2+4A(n_g-1)}$), the
+         independence Metropolis ratio adds the SD prior and the proposal densities. For
+         $\boldsymbol\Phi_g=\mathbf I$ the first three terms are the Gamma target of item 13
+         ($e^{2x}=\sigma^{-2}\sim\mathrm{Gamma}((n_g-1)/2,A/2)$), approximated here by its Laplace
+         proposal; the code of item 13 stays as it is for orthogonal factors.
+      5. For every group, the reference included, $\boldsymbol\Phi_g\mid\boldsymbol\mu_g,
+         \mathbf D_g,\boldsymbol\theta$: $p(\boldsymbol\theta_{g}\mid\cdot)\propto|\mathbf D_g|^{-n_g}
+         |\boldsymbol\Phi_g|^{-n_g/2}\exp(-\frac12\operatorname{tr}\boldsymbol\Phi_g^{-1}\mathbf S_g)$
+         with $\mathbf S_g=\sum_{i\in g}\mathbf u_i\mathbf u_i^\top$ ($\mathbf u_i=\boldsymbol\theta_i$
+         in the reference group), the same function of $\boldsymbol\Phi_g$ as in item 16 with $N$
+         replaced by $n_g$. So the partial-correlation step of item 16 runs per group on
+         $(\mathbf S_g,n_g)$, `vmap`ped over the groups. With $n_g<K$ the scatter is singular but
+         the posterior is proper (the LKJ prior is); the step's start already has a ridge.
+      Steps 3–5 come after the items and replace the correlation step and population step of item
+      16; they need $n_g\ge2$ (as item 13).
+    - **Location move.** $T_{\boldsymbol\mu}$ of item 16 ($\boldsymbol\theta_i-\boldsymbol\mu$, the
+      intercepts or thresholds $+\mathbf a_j^\top\boldsymbol\mu$, $\boldsymbol\mu_g-\boldsymbol\mu$).
+      The focal persons' priors depend on $\boldsymbol\theta_i-\boldsymbol\mu_g$ only and the
+      $\boldsymbol\Sigma_g$ are not moved, so $\pi(\boldsymbol\mu)$ is the normal of item 16 with
+      $\boldsymbol\Phi=\boldsymbol\Phi_1$: precision $n_1\boldsymbol\Phi_1^{-1}+\sum_jn_j\mathbf a_j
+      \mathbf a_j^\top/\sigma_d^2+(G-1)\mathbf I/s_\mu^2$, an exact draw.
+    - **Scale moves**, one per factor: $\theta_{ik}/s$ (every person), $a_{jk}s$, and for the focal
+      groups $\mu_{gk}/s$ and $\sigma_{gk}/s$, **every $\boldsymbol\Phi_g$ held fixed**. Then
+      $\mathbf u_i$ of a focal person does not change, so its prior density changes only by the
+      factor $s$ from $1/\sigma_{gk}$, which gives $s^{\sum_{g\ge2}n_g}$; with $|J|=
+      s^{J_k-N-2(G-1)}$ and $v=-\log s$,
+      $$\log\pi(v)=(n_1+2(G-1)-J_k)v-\tfrac12A_ke^{2v}-B_ke^{v}+\sum_j\log\pi_a(a_{jk}e^{-v})+
+      \sum_{g\ge2}\big(\log\pi_\mu(\mu_{gk}e^{v})+\log\pi_\sigma(\sigma_{gk}e^{v})\big),$$
+      $A_k$, $B_k$ those of item 16 over the reference persons with $\boldsymbol\Psi_1$. The proposal
+      is item 16's Laplace approximation of the first three terms with $n_1+2(G-1)-J_k$ in place
+      of $N-J_k$; the ratio adds the slope and population priors. For $G=1$ this is item 16, for
+      $\boldsymbol\Phi_g=\mathbf I$ item 16's orthogonal move with groups. The move needs
+      $n_1+2(G-1)>J_k$, checked as before.
+    - **Kernel.** No new fields: with groups, `State.correlation` has shape $(G,K,K)$ (entry 0 the
+      reference group), and `_sweep_factors` with both `State.group_mean` and `State.correlation`
+      selects steps 3–5 (`_population_correlated`) and passes $\boldsymbol\Phi_1$ to the moves.
+      That combination raised `SpecificationError` before, so **no existing configuration reaches
+      the new code** and their draws are bit-identical. The streams: the population step takes
+      `fold_in(key, 1)` of the persons' key, the correlation step `fold_in(key, 2)` as in item 16,
+      the reference group's draw using that key itself and focal group $g$ its `fold_in(·, g)`, so
+      a **one-group kernel run of the new code** ($G=1$, `State.correlation` of shape $(1,K,K)$)
+      equals the correlated sampler of item 16 draw for draw (to rounding). One test-only flag
+      breaks it: `population_cross_term=False` drops $B_{gk}$ from step 4 (treats
+      $\boldsymbol\Phi_g$ as $\mathbf I$ there); the existing `scale_cross_term=False` and
+      `scale_shape_offset` break the scale moves.
+    - **Result.** With correlated factors and groups, `GibbsResult.factor_correlation` has shape
+      (chains, draws, $G$, $K$, $K$), reference first; `group_mean`/`group_sd` have the factor axis
+      of the orthogonal case; `correlation_acceptance` is the mean over the groups and
+      `group_sd_acceptance` over the focal groups and factors. `summary()` adds
+      `("cor", "g:F1~F2")` per group (the reference group included) and pair, besides the
+      orthogonal case's `("group_mean", "g:F1")` and `("group_sd", "g:F1")`.
+    - **Validation.** The joint-distribution test (item 9) with the two-factor pattern of item 16
+      and three groups (8 reference persons, two focal groups of 4), every $\boldsymbol\Phi_g$ from
+      the LKJ prior, focal $\boldsymbol\mu_g$, $\boldsymbol\sigma_g$ from theirs: the plain sweep,
+      each move, the collapsed step, all together, the logistic link and graded items: means and
+      variances of two slopes, a reference and a focal $\theta$ coordinate, a focal mean, a focal SD
+      and the reference and a focal correlation within 4 MCSE. `population_cross_term=False` and a
+      scale move with the one-group shape must fail it (> 8 MCSE). Recovery of focal means, SDs and
+      correlations on simulated data; the $G=1$ kernel against item 16; determinism; summary rows.
+    - **External reference (V95o).** No R package samples this model (item 16). NUTS in NumPyro
+      with the same model and priors (a `LKJCholesky(K, η)` per group, focal means `Normal`, SDs
+      `TruncatedNormal`, $\boldsymbol\theta_i=\boldsymbol\mu_g+\boldsymbol\sigma_g\circ
+      \mathbf L_g\mathbf z_i$): `validation/numpyro/v95o_factors_groups_reference.py` →
+      `tests/reference/gibbs/v95o_factors_groups_numpyro.json`, compared as in V95g (means and SDs
+      of every free slope, intercept, focal mean and SD and every group's correlation within 4 MCSE
+      of the difference, a subset of persons within 4.5).
+    - **Still not offered** with groups: everything item 16 does not offer (ASIS, the Rasch form,
+      guessing), and per-group latent specifications (a focal group fixed at $N(\mathbf 0,
+      \boldsymbol\Phi)$, or equal correlations across groups).
 
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
