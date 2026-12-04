@@ -8,13 +8,17 @@ and then the group moves along the location / scale ridge (Liu & Sabatti, 2000).
 augmentations make the likelihood Gaussian in :math:`\eta_{ij}`: with weights :math:`w_{ij}` and
 weighted pseudo-responses :math:`(wu)_{ij}` it is
 :math:`\exp\{(wu)_{ij}\eta_{ij}-w_{ij}\eta_{ij}^2/2\}`, where :math:`w=1`, :math:`wu=Z` for the
-probit and :math:`w=\omega\sim\mathrm{PG}(1,\eta)`, :math:`wu=y-1/2` for the logit. Everything
+probit and :math:`w=\omega\sim\mathrm{PG}(1,\eta)`, :math:`wu=y-1/2` for the logit. The Rasch
+model is the same sweep with one slope shared by all items (``Moves(common_slope=True)``;
+DESIGN.md §43.11): :math:`\theta_i=\tau z_i`, :math:`z_i\sim N(0,1)`, :math:`a_j=a=\tau`, so the
+state's ``theta`` holds :math:`z` and its ``a`` holds :math:`J` equal entries. Everything
 here is a pure function of arrays; names, validation and results live in
 :mod:`flexpyirt.experimental.gibbs`.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from functools import partial
 from typing import NamedTuple
 
@@ -24,6 +28,7 @@ import numpy as np
 from jax import Array
 from jax.scipy.special import log_ndtr, ndtr, ndtri
 
+from flexpyirt.errors import SpecificationError
 from flexpyirt.experimental._polya_gamma import polya_gamma
 
 __all__ = [
@@ -73,7 +78,8 @@ class Moves(NamedTuple):
     draw by the partially collapsed Metropolis step of :func:`_collapsed_items`. ``interweave``
     (only without ``collapsed_items``) follows the augmented item draw by the ancillary one of
     :func:`_ancillary_items` (ASIS; probit only). ``logistic`` selects the logistic model and its
-    Pólya–Gamma augmentation.
+    Pólya–Gamma augmentation. ``common_slope`` ties the slopes into one (the Rasch model in its
+    non-centered parameterization, DESIGN.md §43.11; not with ``interweave``).
     """
 
     location: bool = True
@@ -83,6 +89,7 @@ class Moves(NamedTuple):
     newton_steps: int = 8
     interweave: bool = False
     logistic: bool = False
+    common_slope: bool = False
 
 
 def std_normal_above(key: Array, lower: Array) -> Array:
@@ -179,6 +186,34 @@ def _draw_theta(key: Array, w: Array, wu: Array, state: State, data: Data) -> Ar
     return mean + jax.random.normal(key, mean.shape, dtype=mean.dtype) / jnp.sqrt(precision)
 
 
+class _ItemSums(NamedTuple):
+    r"""Per-item likelihood sums of the item block given the augmentation (no prior terms).
+
+    :math:`\sum_i m_{ij}w_{ij}\theta_i^2`, :math:`\sum_i m_{ij}w_{ij}\theta_i`,
+    :math:`\sum_i m_{ij}w_{ij}`, :math:`\sum_i m_{ij}\theta_i(wu)_{ij}`,
+    :math:`\sum_i m_{ij}(wu)_{ij}`.
+    """
+
+    tt: Array
+    t1: Array
+    one: Array
+    tu: Array
+    u: Array
+
+
+def _item_sums(w: Array, wu: Array, theta: Array, data: Data) -> _ItemSums:
+    mw = data.mask * w
+    mwu = data.mask * wu
+    t = theta[:, None]
+    return _ItemSums(
+        tt=jnp.sum(mw * t**2, axis=0),
+        t1=jnp.sum(mw * t, axis=0),
+        one=jnp.sum(mw, axis=0),
+        tu=jnp.sum(t * mwu, axis=0),
+        u=jnp.sum(mwu, axis=0),
+    )
+
+
 def _draw_items(
     key: Array, w: Array, wu: Array, theta: Array, data: Data, prior: Prior
 ) -> tuple[Array, Array]:
@@ -190,21 +225,14 @@ def _draw_items(
     :math:`a_j` has the marginal :math:`N(b_{j1},\,1/(P_{11}-P_{12}^2/P_{22}))` truncated to
     :math:`a_j>0` and :math:`d_j\mid a_j\sim N((r_{j2}-P_{12}a_j)/P_{22},\,1/P_{22})`.
     """
-    mw = data.mask * w
-    mwu = data.mask * wu
-    t = theta[:, None]
-    s_tt = jnp.sum(mw * t**2, axis=0)
-    s_t1 = jnp.sum(mw * t, axis=0)
-    s_11 = jnp.sum(mw, axis=0)
-    s_tz = jnp.sum(t * mwu, axis=0)
-    s_1z = jnp.sum(mwu, axis=0)
+    sums = _item_sums(w, wu, theta, data)
     lam_a = 1.0 / prior.slope_sd**2
     lam_d = 1.0 / prior.intercept_sd**2
-    p_aa = lam_a + s_tt
-    p_ad = s_t1
-    p_dd = lam_d + s_11
-    r_a = lam_a * prior.slope_mean + s_tz
-    r_d = lam_d * prior.intercept_mean + s_1z
+    p_aa = lam_a + sums.tt
+    p_ad = sums.t1
+    p_dd = lam_d + sums.one
+    r_a = lam_a * prior.slope_mean + sums.tu
+    r_d = lam_d * prior.intercept_mean + sums.u
     det = p_aa * p_dd - p_ad**2
     mean_a = (p_dd * r_a - p_ad * r_d) / det
     sd_a = jnp.sqrt(p_dd / det)
@@ -213,6 +241,36 @@ def _draw_items(
     mean_d = (r_d - p_ad * a) / p_dd
     d = mean_d + jax.random.normal(key_d, a.shape, dtype=a.dtype) / jnp.sqrt(p_dd)
     return a, d
+
+
+def _draw_common_items(
+    key: Array, w: Array, wu: Array, theta: Array, data: Data, prior: Prior
+) -> tuple[Array, Array]:
+    r"""Exact draw of the common slope and the intercepts (Rasch; DESIGN.md §43.11).
+
+    :math:`(a,d_1,\dots,d_J)` is normal with the arrowhead precision
+    :math:`P_{aa}=\lambda_a+\sum_{ij}m_{ij}w_{ij}z_i^2`, :math:`P_{ad_j}=\sum_im_{ij}w_{ij}z_i`,
+    :math:`P_{d_jd_j}=\lambda_d+\sum_im_{ij}w_{ij}`. With the :math:`d_j` integrated out,
+    :math:`a\sim N(\tilde r/\tilde P,1/\tilde P)` truncated to :math:`a>0`,
+    :math:`\tilde P=P_{aa}-\sum_jP_{ad_j}^2/P_{d_jd_j}`,
+    :math:`\tilde r=r_a-\sum_jP_{ad_j}r_{d_j}/P_{d_jd_j}`; then
+    :math:`d_j\mid a\sim N((r_{d_j}-P_{ad_j}a)/P_{d_jd_j},1/P_{d_jd_j})`. Returns the slope
+    broadcast to the :math:`J` items.
+    """
+    sums = _item_sums(w, wu, theta, data)
+    lam_a = 1.0 / prior.slope_sd**2
+    lam_d = 1.0 / prior.intercept_sd**2
+    p_dd = lam_d + sums.one
+    r_d = lam_d * prior.intercept_mean + sums.u
+    p_tilde = lam_a + jnp.sum(sums.tt) - jnp.sum(sums.t1**2 / p_dd)
+    r_tilde = lam_a * prior.slope_mean + jnp.sum(sums.tu) - jnp.sum(sums.t1 * r_d / p_dd)
+    mean_a = r_tilde / p_tilde
+    sd_a = 1.0 / jnp.sqrt(p_tilde)
+    key_a, key_d = jax.random.split(key)
+    a = mean_a + sd_a * std_normal_above(key_a, -mean_a / sd_a)
+    mean_d = (r_d - sums.t1 * a) / p_dd
+    d = mean_d + jax.random.normal(key_d, mean_d.shape, dtype=mean_d.dtype) / jnp.sqrt(p_dd)
+    return jnp.broadcast_to(a, d.shape), d
 
 
 def _ancillary_items(
@@ -261,6 +319,121 @@ def _ancillary_items(
     return a_new, d_new
 
 
+def _link_terms(eta: Array, data: Data, logistic: bool) -> tuple[Array, Array, Array]:
+    r"""Per-response :math:`\log F(s\eta)` and its first and second derivatives in :math:`\eta`.
+
+    Probit: :math:`\lambda=s\,\phi(\eta)/\Phi(s\eta)` and curvature :math:`-\lambda(\lambda+\eta)`;
+    logistic: :math:`y-\sigma(\eta)` and :math:`-\sigma(\eta)(1-\sigma(\eta))`;
+    :math:`s=2y-1`. Missing responses are not masked here.
+    """
+    sign = 2.0 * data.y - 1.0
+    if logistic:
+        log_cdf = -jnp.logaddexp(0.0, -sign * eta)
+        prob = jax.nn.sigmoid(eta)
+        return log_cdf, data.y - prob, -prob * (1.0 - prob)
+    log_cdf = log_ndtr(sign * eta)
+    lam = sign * jnp.exp(-0.5 * eta**2 - 0.5 * jnp.log(2.0 * jnp.pi) - log_cdf)
+    return log_cdf, lam, -lam * (lam + eta)
+
+
+def _laplace_metropolis_1d(
+    key: Array,
+    log_posterior: Callable[[Array], tuple[Array, Array, Array]],
+    start: Array,
+    current: Array,
+    newton_steps: int,
+    positive: bool,
+) -> tuple[Array, Array]:
+    r"""Independence Metropolis steps on independent 1-D concave log posteriors (elementwise).
+
+    The proposal is :math:`N(\hat x,-1/\ell''(\hat x))` with :math:`\hat x` from ``newton_steps``
+    Newton steps (capped at length 1) started at ``start``, which must not depend on ``current``.
+    ``log_posterior(x)`` returns :math:`(\ell,\ell',\ell'')` elementwise. With ``positive``,
+    proposals :math:`\le0` are rejected. Returns the new values and the acceptance indicators.
+    """
+
+    def newton(_step: Array, x: Array) -> Array:
+        _, grad, hess = log_posterior(x)
+        step = -grad / hess
+        return x + jnp.clip(step, -1.0, 1.0)
+
+    mode = jax.lax.fori_loop(0, newton_steps, newton, start)
+    precision = -log_posterior(mode)[2]
+    key_p, key_u = jax.random.split(key)
+    proposal = mode + jax.random.normal(key_p, mode.shape, dtype=mode.dtype) / jnp.sqrt(precision)
+    log_ratio = (
+        log_posterior(proposal)[0]
+        - log_posterior(current)[0]
+        + 0.5 * precision * ((proposal - mode) ** 2 - (current - mode) ** 2)
+    )
+    if positive:
+        log_ratio = jnp.where(proposal > 0.0, log_ratio, -jnp.inf)
+    log_ratio = jnp.where(jnp.isnan(log_ratio), -jnp.inf, log_ratio)
+    accept = jnp.log(jax.random.uniform(key_u, mode.shape, dtype=mode.dtype)) < log_ratio
+    return jnp.where(accept, proposal, current), accept
+
+
+def _collapsed_common_items(
+    key: Array, state: State, data: Data, prior: Prior, newton_steps: int, logistic: bool
+) -> tuple[State, Array]:
+    r"""Collapsed item step of the common-slope (Rasch) sampler (DESIGN.md §43.11).
+
+    With the augmentation integrated out, first each :math:`d_j\mid z,a,y` and then
+    :math:`a\mid z,d,y` by an independence Metropolis step with a 1-D Laplace proposal (van Dyk &
+    Park, 2008):
+    :math:`\ell_j(d)=\sum_im_{ij}\log F(s_{ij}(az_i+d))-\lambda_d(d-\mu_d)^2/2` and
+    :math:`\ell(a)=\sum_{ij}m_{ij}\log F(s_{ij}(az_i+d_j))-\lambda_a(a-\mu_a)^2/2`, :math:`a>0`.
+    Returns the new state and the mean acceptance over the :math:`J+1` steps.
+    """
+    z = state.theta[:, None]
+    slope = state.a[0]
+    lam_a = 1.0 / prior.slope_sd**2
+    lam_d = 1.0 / prior.intercept_sd**2
+    n_items = state.d.shape[0]
+
+    def intercept_posterior(d: Array) -> tuple[Array, Array, Array]:
+        log_cdf, lam, curvature = _link_terms(slope * z + d[None, :], data, logistic)
+        m = data.mask
+        r = d - prior.intercept_mean
+        return (
+            jnp.sum(m * log_cdf, axis=0) - 0.5 * lam_d * r**2,
+            jnp.sum(m * lam, axis=0) - lam_d * r,
+            jnp.sum(m * curvature, axis=0) - lam_d,
+        )
+
+    key_d, key_a = jax.random.split(key)
+    d, accept_d = _laplace_metropolis_1d(
+        key_d,
+        intercept_posterior,
+        jnp.broadcast_to(prior.intercept_mean, (n_items,)).astype(state.d.dtype),
+        state.d,
+        newton_steps,
+        positive=False,
+    )
+
+    def slope_posterior(a: Array) -> tuple[Array, Array, Array]:
+        log_cdf, lam, curvature = _link_terms(a[0] * z + d[None, :], data, logistic)
+        m = data.mask
+        r = a - prior.slope_mean
+        return (
+            jnp.sum(m * log_cdf)[None] - 0.5 * lam_a * r**2,
+            jnp.sum(m * lam * z)[None] - lam_a * r,
+            jnp.sum(m * curvature * z**2)[None] - lam_a,
+        )
+
+    a, accept_a = _laplace_metropolis_1d(
+        key_a,
+        slope_posterior,
+        jnp.reshape(prior.slope_mean, (1,)).astype(state.a.dtype),
+        state.a[:1],
+        newton_steps,
+        positive=True,
+    )
+    accept = jnp.concatenate([accept_d, accept_a]).astype(state.d.dtype)
+    new = State(theta=state.theta, a=jnp.broadcast_to(a, (n_items,)), d=d)
+    return new, jnp.mean(accept)
+
+
 def _item_log_posterior(
     a: Array, d: Array, theta: Array, data: Data, prior: Prior, logistic: bool
 ) -> tuple[Array, Array, Array]:
@@ -276,16 +449,7 @@ def _item_log_posterior(
     :math:`\partial^2\ell/\partial\eta^2=-\sigma(\eta)(1-\sigma(\eta))`.
     """
     eta = theta[:, None] * a[None, :] + d[None, :]
-    sign = 2.0 * data.y - 1.0
-    if logistic:
-        log_cdf = -jnp.logaddexp(0.0, -sign * eta)
-        prob = jax.nn.sigmoid(eta)
-        lam = data.y - prob
-        curvature = -prob * (1.0 - prob)
-    else:
-        log_cdf = log_ndtr(sign * eta)
-        lam = sign * jnp.exp(-0.5 * eta**2 - 0.5 * jnp.log(2.0 * jnp.pi) - log_cdf)
-        curvature = -lam * (lam + eta)
+    log_cdf, lam, curvature = _link_terms(eta, data, logistic)
     w = data.mask
     t = theta[:, None]
     lam_a = 1.0 / prior.slope_sd**2
@@ -374,16 +538,19 @@ def _location_move(key: Array, state: State, prior: Prior) -> State:
     return State(theta=state.theta - mu, a=state.a, d=state.d + state.a * mu)
 
 
-def _scale_move(key: Array, state: State, prior: Prior, shape_offset: float) -> tuple[State, Array]:
+def _scale_move(
+    key: Array, state: State, prior: Prior, shape_offset: float, common_slope: bool = False
+) -> tuple[State, Array]:
     r"""Independence Metropolis along :math:`T_s:\theta\mapsto\theta/s,\ a\mapsto as` (§43.5).
 
-    :math:`\pi(s)\propto s^{J-N-1}\exp(-S/(2s^2))\prod_j\pi_a(a_js)`, :math:`S=\sum_i\theta_i^2`.
-    The proposal :math:`s^{-2}\sim\mathrm{Gamma}((N-J)/2,\,S/2)` is exact without the slope prior,
-    so the acceptance ratio is :math:`\prod_j\pi_a(a_js')/\pi_a(a_j)`.
+    :math:`\pi(s)\propto s^{K-N-1}\exp(-S/(2s^2))\prod_k\pi_a(a_ks)`, :math:`S=\sum_i\theta_i^2`,
+    over the :math:`K` free slopes (:math:`K=J`, or :math:`K=1` with ``common_slope``;
+    DESIGN.md §43.11). The proposal :math:`s^{-2}\sim\mathrm{Gamma}((N-K)/2,\,S/2)` is exact
+    without the slope prior, so the acceptance ratio is :math:`\prod_k\pi_a(a_ks')/\pi_a(a_k)`.
     """
     n_persons = state.theta.shape[0]
-    n_items = state.a.shape[0]
-    shape = 0.5 * (n_persons - n_items) + shape_offset
+    n_slopes = 1 if common_slope else state.a.shape[0]
+    shape = 0.5 * (n_persons - n_slopes) + shape_offset
     rate = 0.5 * jnp.sum(state.theta**2)
     key_g, key_u = jax.random.split(key)
     precision_ratio = jax.random.gamma(key_g, shape, dtype=state.theta.dtype) / rate
@@ -392,7 +559,8 @@ def _scale_move(key: Array, state: State, prior: Prior, shape_offset: float) -> 
     def log_slope_prior(a: Array) -> Array:
         return -0.5 * jnp.sum(((a - prior.slope_mean) / prior.slope_sd) ** 2)
 
-    log_ratio = log_slope_prior(state.a * s) - log_slope_prior(state.a)
+    slopes = state.a[:1] if common_slope else state.a
+    log_ratio = log_slope_prior(slopes * s) - log_slope_prior(slopes)
     accept = jnp.log(jax.random.uniform(key_u, dtype=log_ratio.dtype)) < log_ratio
     moved = State(theta=state.theta / s, a=state.a * s, d=state.d)
     new = jax.tree.map(lambda m, c: jnp.where(accept, m, c), moved, state)
@@ -414,7 +582,22 @@ def sweep(key: Array, state: State, data: Data, prior: Prior, moves: Moves) -> t
         w, wu = jnp.ones_like(z), z
     theta = _draw_theta(key_t, w, wu, state, data)
     zero = jnp.zeros((), dtype=theta.dtype)
-    if moves.collapsed_items:
+    if moves.common_slope:
+        if moves.interweave:
+            raise SpecificationError("interweave is not available with common_slope")
+        if moves.collapsed_items:
+            state, item_accept = _collapsed_common_items(
+                key_i,
+                State(theta=theta, a=state.a, d=state.d),
+                data,
+                prior,
+                moves.newton_steps,
+                moves.logistic,
+            )
+        else:
+            a, d = _draw_common_items(key_i, w, wu, theta, data, prior)
+            state, item_accept = State(theta=theta, a=a, d=d), zero
+    elif moves.collapsed_items:
         state, item_accept = _collapsed_items(
             key_i,
             State(theta=theta, a=state.a, d=state.d),
@@ -437,7 +620,9 @@ def sweep(key: Array, state: State, data: Data, prior: Prior, moves: Moves) -> t
         state = _location_move(key_l, state, prior)
     scale_accept = zero
     if moves.scale:
-        state, scale_accept = _scale_move(key_s, state, prior, moves.scale_shape_offset)
+        state, scale_accept = _scale_move(
+            key_s, state, prior, moves.scale_shape_offset, moves.common_slope
+        )
     return state, jnp.stack([scale_accept, item_accept])
 
 
@@ -487,10 +672,12 @@ def _run_one_chain(
             thin_step, (state, accepted_total), jax.random.split(k, thin)
         )
         count = count + 1.0
-        delta = state.theta - mean
+        # With a common slope the state holds z; the Rasch person parameter is a z (§43.11).
+        theta = state.theta * state.a[0] if moves.common_slope else state.theta
+        delta = theta - mean
         mean = mean + delta / count
-        m2 = m2 + delta * (state.theta - mean)
-        out = (state.a, state.d, state.theta if store_theta else None)
+        m2 = m2 + delta * (theta - mean)
+        out = (state.a, state.d, theta if store_theta else None)
         return (state, accepted_total, mean, m2, count), out
 
     carry0 = (
