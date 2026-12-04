@@ -150,6 +150,10 @@ class Moves(NamedTuple):
     ``joint_guessing_all_slopes`` are ``True`` for the correct 3PL with several factors; tests clear
     them (drawing :math:`W` from the first factor's predictor only, and checking only the first
     slope's sign in the joint step) to check that the joint-distribution test notices (§43.18).
+    ``unconstrained_slopes`` (only with ``factors``, orthogonal factors and one group) drops the
+    positivity of the slopes for the exploratory model of DESIGN.md §43.17: the augmented slope
+    step draws each :math:`\mathbf a_j` jointly from its normal conditional and the collapsed steps
+    keep proposals of either sign.
     """
 
     location: bool = True
@@ -172,6 +176,7 @@ class Moves(NamedTuple):
     scale_cross_term: bool = True
     guessing_all_factors: bool = True
     joint_guessing_all_slopes: bool = True
+    unconstrained_slopes: bool = False
 
 
 def std_normal_above(key: Array, lower: Array) -> Array:
@@ -1238,6 +1243,8 @@ def sweep(key: Array, state: State, data: Data, prior: Prior, moves: Moves) -> t
         raise SpecificationError("the 3PL needs the guessing prior")
     if guessing and (moves.graded or moves.common_slope):
         raise SpecificationError("guessing is not available with graded or common_slope")
+    if moves.unconstrained_slopes and not moves.factors:
+        raise SpecificationError("unconstrained_slopes needs factors (DESIGN.md §43.17)")
     if moves.factors:
         return _sweep_factors(key, state, data, prior, moves)
     if moves.graded:
@@ -1462,8 +1469,34 @@ def _draw_slopes_coordinatewise(
     return a
 
 
+def _draw_slopes_joint(key: Array, precision: Array, linear: Array) -> Array:
+    r"""Draw each item's slopes from their untruncated normal conditional (§43.17).
+
+    The conditional :math:`N(\mathbf Q_j^{-1}\mathbf t_j,\mathbf Q_j^{-1})` of the exploratory
+    model, with ``precision`` :math:`\mathbf Q_j` of shape (J, K, K) and ``linear``
+    :math:`\mathbf t_j` of shape (J, K). The draw is
+    :math:`\mathbf Q_j^{-1}\mathbf t_j+\mathbf L_j^{-\top}\boldsymbol\epsilon_j` with
+    :math:`\mathbf Q_j=\mathbf L_j\mathbf L_j^\top`.
+    """
+    chol = jnp.linalg.cholesky(precision)
+    mean = jax.scipy.linalg.cho_solve((chol, True), linear[..., None])[..., 0]
+    noise = jax.random.normal(key, linear.shape, dtype=linear.dtype)
+    spread = jax.scipy.linalg.solve_triangular(
+        jnp.swapaxes(chol, -1, -2), noise[..., None], lower=False
+    )[..., 0]
+    drawn: Array = mean + spread
+    return drawn
+
+
 def _draw_items_factors(
-    key: Array, w: Array, wu: Array, theta: Array, a: Array, data: Data, prior: Prior
+    key: Array,
+    w: Array,
+    wu: Array,
+    theta: Array,
+    a: Array,
+    data: Data,
+    prior: Prior,
+    unconstrained: bool = False,
 ) -> tuple[Array, Array]:
     r"""Draw :math:`(\mathbf a_j,d_j)` given the augmentation, several factors (§43.16).
 
@@ -1472,7 +1505,8 @@ def _draw_items_factors(
     free slopes one at a time with :math:`d_j` integrated out (precision
     :math:`\mathbf P_{aa}-\mathbf p_{ad}\mathbf p_{ad}^\top/P_{dd}`, linear term
     :math:`\mathbf r_a-\mathbf p_{ad}r_d/P_{dd}`), each truncated to be positive, then
-    :math:`d_j\mid\mathbf a_j\sim N((r_d-\mathbf p_{ad}^\top\mathbf a_j)/P_{dd},1/P_{dd})`.
+    :math:`d_j\mid\mathbf a_j\sim N((r_d-\mathbf p_{ad}^\top\mathbf a_j)/P_{dd},1/P_{dd})`. With
+    ``unconstrained`` (exploratory model, §43.17) the slopes are drawn jointly without truncation.
     """
     assert data.slope_mask is not None
     mw = data.mask * w
@@ -1490,21 +1524,30 @@ def _draw_items_factors(
     schur = p_aa - p_ad[:, :, None] * p_ad[:, None, :] / p_dd[:, None, None]
     linear = r_a - p_ad * (r_d / p_dd)[:, None]
     key_a, key_d = jax.random.split(key)
-    a = _draw_slopes_coordinatewise(key_a, schur, linear, a, data.slope_mask)
+    if unconstrained:
+        a = _draw_slopes_joint(key_a, schur, linear)
+    else:
+        a = _draw_slopes_coordinatewise(key_a, schur, linear, a, data.slope_mask)
     mean_d = (r_d - jnp.sum(p_ad * a, axis=1)) / p_dd
     d = mean_d + jax.random.normal(key_d, mean_d.shape, dtype=mean_d.dtype) / jnp.sqrt(p_dd)
     return a, d
 
 
 def _draw_slopes_graded_factors(
-    key: Array, z: Array, theta: Array, a: Array, data: Data, prior: Prior
+    key: Array,
+    z: Array,
+    theta: Array,
+    a: Array,
+    data: Data,
+    prior: Prior,
+    unconstrained: bool = False,
 ) -> Array:
     r"""Draw :math:`\mathbf a_j\mid Z,\boldsymbol\theta` (graded model, several factors; §43.16).
 
     The regression of :math:`Z_{\cdot j}` on :math:`\boldsymbol\theta_i` without intercept,
     precision :math:`\lambda_a\mathbf I+\sum_im_{ij}\boldsymbol\theta_i\boldsymbol\theta_i^\top`,
     linear term :math:`\lambda_a\mu_a+\sum_im_{ij}\boldsymbol\theta_iZ_{ij}`, free slopes one at a
-    time, each truncated to be positive.
+    time, each truncated to be positive (``unconstrained``: jointly, untruncated; §43.17).
     """
     assert data.slope_mask is not None
     lam_a = 1.0 / prior.slope_sd**2
@@ -1513,6 +1556,8 @@ def _draw_slopes_graded_factors(
         "ij,ik,il->jkl", data.mask, theta, theta
     )
     linear = lam_a * prior.slope_mean + (data.mask * z).T @ theta
+    if unconstrained:
+        return _draw_slopes_joint(key, precision, linear)
     return _draw_slopes_coordinatewise(key, precision, linear, a, data.slope_mask)
 
 
@@ -1564,14 +1609,20 @@ def _item_log_posterior_factors(
 
 
 def _collapsed_items_factors(
-    key: Array, state: State, data: Data, prior: Prior, newton_steps: int, logistic: bool
+    key: Array,
+    state: State,
+    data: Data,
+    prior: Prior,
+    newton_steps: int,
+    logistic: bool,
+    unconstrained: bool = False,
 ) -> tuple[State, Array]:
     r"""Collapsed item step with several factors (DESIGN.md §43.16).
 
     Independence Metropolis on :math:`p(\mathbf a_j,d_j\mid\boldsymbol\theta,y)` with the Laplace
     proposal after ``newton_steps`` Newton steps (capped at length 1) from the prior means, as in
     :func:`_collapsed_items`; fixed slopes stay 0 (masked noise) and proposals with a free slope
-    :math:`\le0` are rejected.
+    :math:`\le0` are rejected (kept with ``unconstrained``, the exploratory model of §43.17).
     """
     assert data.slope_mask is not None
     theta = state.theta
@@ -1605,8 +1656,9 @@ def _collapsed_items_factors(
     lp_prop = _item_log_posterior_factors(proposal, theta, data, prior, logistic)[0]
     lp_cur = _item_log_posterior_factors(current, theta, data, prior, logistic)[0]
     log_ratio = lp_prop - lp_cur - log_q(proposal) + log_q(current)
-    positive = jnp.all(jnp.where(q > 0.0, proposal[:, :n_factors] > 0.0, True), axis=1)
-    log_ratio = jnp.where(positive, log_ratio, -jnp.inf)
+    if not unconstrained:
+        positive = jnp.all(jnp.where(q > 0.0, proposal[:, :n_factors] > 0.0, True), axis=1)
+        log_ratio = jnp.where(positive, log_ratio, -jnp.inf)
     log_ratio = jnp.where(jnp.isnan(log_ratio), -jnp.inf, log_ratio)
     accept = jnp.log(jax.random.uniform(key_u, (n_items,), dtype=theta.dtype)) < log_ratio
     new = jnp.where(accept[:, None], proposal, current)
@@ -1658,6 +1710,7 @@ def _collapsed_graded_items_factors(
     prior: Prior,
     newton_steps: int,
     proposal_ratio: bool,
+    unconstrained: bool = False,
 ) -> tuple[State, Array]:
     r"""Collapsed graded item step with several factors (DESIGN.md §43.16).
 
@@ -1665,7 +1718,8 @@ def _collapsed_graded_items_factors(
     :math:`\mu_a` on the free slopes and the data-only thresholds of :func:`_graded_start`, the
     steps cut back to stay ordered. Fixed slopes and padding get gradient 0 and Hessian
     :math:`-1` on their diagonal (no coupling with the free coordinates), so Newton and the
-    proposal keep them at 0 and the proposal density is that of the free block.
+    proposal keep them at 0 and the proposal density is that of the free block. With
+    ``unconstrained`` (exploratory model, §43.17) proposals with negative slopes are kept.
     """
     assert data.threshold_mask is not None and data.slope_mask is not None
     theta = state.theta
@@ -1723,8 +1777,9 @@ def _collapsed_graded_items_factors(
     log_ratio = value(proposal, code, observed, q, m) - value(current, code, observed, q, m)
     if proposal_ratio:
         log_ratio = log_ratio - log_q(proposal) + log_q(current)
-    positive = jnp.all(jnp.where(q > 0.0, proposal[:, :n_factors] > 0.0, True), axis=1)
-    log_ratio = jnp.where(positive, log_ratio, -jnp.inf)
+    if not unconstrained:
+        positive = jnp.all(jnp.where(q > 0.0, proposal[:, :n_factors] > 0.0, True), axis=1)
+        log_ratio = jnp.where(positive, log_ratio, -jnp.inf)
     log_ratio = jnp.where(jnp.isnan(log_ratio), -jnp.inf, log_ratio)
     accept = jnp.log(jax.random.uniform(key_u, (m.shape[0],), dtype=dtype)) < log_ratio
     new = jnp.where(accept[:, None], proposal, current)
@@ -2251,6 +2306,10 @@ def _sweep_factors(
         raise SpecificationError("several groups need orthogonal factors (correlation None)")
     if state.correlation is not None and prior.correlation_concentration is None:
         raise SpecificationError("correlated factors need prior.correlation_concentration")
+    if moves.unconstrained_slopes and (grouped or state.correlation is not None):
+        raise SpecificationError(
+            "unconstrained slopes (exploratory model) need orthogonal factors and one group"
+        )
     if moves.graded:
         if data.threshold_mask is None or state.d.ndim != 2:
             raise SpecificationError(
@@ -2270,11 +2329,19 @@ def _sweep_factors(
         moved = state._replace(theta=theta)
         if moves.collapsed_items:
             state, item_accept = _collapsed_graded_items_factors(
-                key_i, moved, data, prior, moves.newton_steps, moves.threshold_proposal_ratio
+                key_i,
+                moved,
+                data,
+                prior,
+                moves.newton_steps,
+                moves.threshold_proposal_ratio,
+                moves.unconstrained_slopes,
             )
         else:
             key_a, key_d = jax.random.split(key_i)
-            a = _draw_slopes_graded_factors(key_a, z, theta, state.a, data, prior)
+            a = _draw_slopes_graded_factors(
+                key_a, z, theta, state.a, data, prior, moves.unconstrained_slopes
+            )
             d = _draw_thresholds_graded(key_d, z, state.d, data, prior)
             state, item_accept = moved._replace(a=a, d=d), zero
     else:
@@ -2299,10 +2366,18 @@ def _sweep_factors(
         moved = state._replace(theta=theta)
         if moves.collapsed_items:
             state, item_accept = _collapsed_items_factors(
-                key_i, moved, data, prior, moves.newton_steps, moves.logistic
+                key_i,
+                moved,
+                data,
+                prior,
+                moves.newton_steps,
+                moves.logistic,
+                moves.unconstrained_slopes,
             )
         else:
-            a, d = _draw_items_factors(key_i, w, wu, theta, state.a, data, prior)
+            a, d = _draw_items_factors(
+                key_i, w, wu, theta, state.a, data, prior, moves.unconstrained_slopes
+            )
             state, item_accept = moved._replace(a=a, d=d), zero
     if guessing:
         state = state._replace(
