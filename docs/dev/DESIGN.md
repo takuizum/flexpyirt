@@ -7670,7 +7670,9 @@ existing quadrature grid.
       against 0.397 (0.07); Rasch's $\tau$ 1.318 against 1.317 (0.06). For the five 2PL-type cases
       the mean $z$ of 0.035–0.064 is what Monte Carlo error alone gives (MCSE 0.03–0.06 SE), so
       the systematic difference is far below the 0.2 budget, and the SD ratios scatter around 1
-      within their MCSEs. The several-groups time varied fourfold with the load of the VM.
+      within their MCSEs. The several-groups time varied fourfold with the load of the VM. On the
+      same VM when it was quiet (all 16 cores), `pytest -n 0` runs the module in 8.5 minutes: 40–130 s
+      per case (the logistic cases are the slowest), peak memory 1.8 GB.
     - **Findings (3PL).** (1) **The 3PL item block mixes slowly at large $N$**: ESS 25–120 per
       1,000 draws at 5,000 persons and 11–112 at 8,000 for the logistic link, 9–124 at 8,000 for the
       probit (`gibbs_probit_3pl`, same settings), and 256–811 per 8,000 draws in the long run below,
