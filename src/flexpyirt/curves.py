@@ -1,6 +1,7 @@
 r"""The numbers behind the plots: trace lines, empirical item curves and Wright-map tables.
 
-Result / Python shell layer (DESIGN.md §21) for unidimensional models. Every function takes a
+Result / Python shell layer (DESIGN.md §21), for unidimensional models except the parameter
+covariance table, which takes any model. Every function takes a
 :class:`~flexpyirt.FitResult` first and returns DataFrames; :mod:`flexpyirt.plotting` draws
 them, so what a figure shows is exactly what these functions return.
 """
@@ -31,6 +32,7 @@ from flexpyirt.result import FitResult
 __all__ = [
     "WrightMapTable",
     "empirical_item_curve",
+    "item_parameter_covariance",
     "item_probabilities",
     "wright_map_table",
 ]
@@ -422,3 +424,107 @@ def wright_map_table(
             frame.insert(0, "group", g_name)
         frames.append(frame)
     return WrightMapTable(persons=persons, items=pd.concat(frames, ignore_index=True))
+
+
+def item_parameter_covariance(
+    res: FitResult,
+    x: str = "d",
+    y: str = "a",
+    *,
+    items: str | Sequence[str] | None = None,
+    group: str | None = None,
+) -> pd.DataFrame:
+    r"""Estimates and the :math:`2\times2` sampling covariance of two parameters of each item.
+
+    For item :math:`j` the rows give :math:`\hat{\boldsymbol\xi}_j=(\hat x_j,\hat y_j)^\top` and
+
+    .. math::
+
+        \hat{\boldsymbol\Sigma}_j=\begin{pmatrix}\widehat{\mathrm{Var}}(\hat x_j) &
+        \widehat{\mathrm{Cov}}(\hat x_j,\hat y_j)\\ \widehat{\mathrm{Cov}}(\hat x_j,\hat y_j) &
+        \widehat{\mathrm{Var}}(\hat y_j)\end{pmatrix},
+
+    the block of ``res.vcov`` at the two parameters' ``free_id`` (so it follows the fit's ``se``
+    method). A fixed parameter has variance and covariance 0. These are the numbers behind
+    :func:`flexpyirt.plotting.plot_parameter_ellipses` (DESIGN.md §21.6).
+
+    Parameters
+    ----------
+    res : FitResult
+        A fitted model with a covariance matrix (``se`` not ``None``).
+    x, y : str, default "d" and "a"
+        Parameter names as in ``res.parameters["param"]`` (e.g. ``"a"``, ``"d"``, ``"g"``,
+        ``"a1"``, ``"d2"``).
+    items : str or sequence of str, optional
+        Items to include. Default: every item that has both parameters.
+    group : str, optional
+        Group name (default: every group of a multiple-group model).
+
+    Returns
+    -------
+    DataFrame
+        One row per item (and group): ``item``, ``x``, ``y`` (the estimates), ``x_var``,
+        ``y_var``, ``covariance`` and ``correlation`` (NaN when a variance is 0), with a leading
+        ``group`` column for a multiple-group model.
+
+    Raises
+    ------
+    SpecificationError
+        Without ``res.vcov``, for ``x == y``, an unknown item or group, or an item without
+        parameter ``x`` or ``y``.
+    """
+    if res.vcov is None:
+        raise SpecificationError(
+            "item_parameter_covariance() needs the covariance matrix of the fit (fit with "
+            "se='oakes', 'hessian', 'sandwich' or 'crossprod', not se=None)."
+        )
+    if x == y:
+        raise SpecificationError(f"x and y must be different parameters, got {x!r} twice.")
+    multigroup = res._model.is_multigroup
+    if group is not None:
+        _resolve_group(res, group, "item_parameter_covariance()")
+    groups = [group] if group is not None else _group_names(res)
+    table = res.parameters
+    names = list(res._model.item_names)
+    params: dict[str, set[str]] = {i: set() for i in names}
+    for item, param in zip(table["item"], table["param"], strict=True):
+        if item in params:
+            params[item].add(str(param))
+    if items is None:
+        chosen = [i for i in names if {x, y} <= params[i]]
+        if not chosen:
+            raise SpecificationError(
+                f"No item has both parameters {x!r} and {y!r}; the item parameters are "
+                f"{sorted(set().union(*params.values()))}."
+            )
+    else:
+        chosen = _select_items(res, items)
+        lacking = [i for i in chosen if not {x, y} <= params[i]]
+        if lacking:
+            raise SpecificationError(
+                f"Items {lacking} do not have both parameters {x!r} and {y!r}."
+            )
+    vcov = np.asarray(res.vcov, dtype=np.float64)
+    rows: list[dict[str, Any]] = []
+    for g in groups:
+        g_rows = table[table["group"] == g]
+        for item in chosen:
+            item_rows = g_rows[g_rows["item"] == item].set_index("param")
+            est = item_rows.loc[[x, y], "estimate"].to_numpy(dtype=np.float64)
+            fids = item_rows.loc[[x, y], "free_id"].to_numpy(dtype=np.int64)
+            cov = np.zeros((2, 2))
+            free = fids >= 0
+            if free.any():
+                cov[np.ix_(free, free)] = vcov[np.ix_(fids[free], fids[free])]
+            denominator = np.sqrt(cov[0, 0] * cov[1, 1])
+            row = {
+                "item": item,
+                "x": est[0],
+                "y": est[1],
+                "x_var": cov[0, 0],
+                "y_var": cov[1, 1],
+                "covariance": cov[0, 1],
+                "correlation": cov[0, 1] / denominator if denominator > 0 else np.nan,
+            }
+            rows.append({"group": g, **row} if multigroup else row)
+    return pd.DataFrame(rows)

@@ -110,22 +110,28 @@ print(scores.head().round(3))
 `fig_curves.savefig("item_curves.png")` で保存するか、ノートブックで表示する。
 
 ```python
-from flexpyirt.plotting import plot_information, plot_item_curves
+from flexpyirt.plotting import plot_information, plot_item_curves, plot_parameter_ellipses
 
 # 観測比率つきの項目特性曲線
 fig_curves = plot_item_curves(res, ["q01", "q02", "q03"], data=df)
 
 # テスト情報量と theta の標準誤差
 ax_information = plot_information(res, standard_error=True)
+
+# d と a の推定値と、共分散行列から描く 1σ・2σ の同時楕円
+ax_ellipses = plot_parameter_ellipses(res)
 ```
 
 ![3 項目の項目特性曲線と観測比率](images/readme/item_curves.png)
 
 ![テスト情報量と標準誤差](images/readme/information.png)
 
+![d と a の推定値と同時標本楕円](images/readme/parameter_ellipses.png)
+
 点は、能力値の推定値の順に回答者を 10 グループに分けたときの、各グループの正答率である。テスト特性曲線、
 Wright マップ、DIF を見るための群ごとの曲線も同じように描ける（ユーザーガイドの
-[図](guide.ja.md#図)）。
+[図](guide.ja.md#図)）。楕円は、各項目の切片と傾きが合わせてどれだけ精度よく推定されたか、
+その推定値がどれだけ相関しているかを表す（ユーザーガイドの[標準誤差](guide.ja.md#6-標準誤差)）。
 
 ## できること
 
@@ -139,7 +145,7 @@ Wright マップ、DIF を見るための群ごとの曲線も同じように描
 | 適合度 | S-X2、infit / outfit、受検者適合度、$M_2$、局所依存 |
 | DIF | 尤度比検定・Wald 検定（アンカーの純化、効果量つき）。Mantel–Haenszel 法、ロジスティック回帰 |
 | リンキングと等化 | 標準誤差つきの Haebara・Stocking–Lord リンキング、共通項目のスクリーニング、IRT 真値等化・観測得点等化、素点-尺度得点変換表 |
-| 情報量と図 | 項目・テスト情報量、信頼性、分類の正確さ。項目特性曲線、情報量の曲線、Wright マップ |
+| 情報量と図 | 項目・テスト情報量、信頼性、分類の正確さ。項目特性曲線、情報量の曲線、Wright マップ、パラメタの楕円 |
 | モデルを使わない分析 | ポリコリック相関、次元数、DETECT、DIMTEST、古典的項目分析（対になるパッケージ [flexpyctt](https://pypi.org/project/flexpyctt/) が提供する。flexpyirt と一緒に入る） |
 
 詳しい内容、制限、まだ対応していないものは **[機能一覧](features.ja.md)** にある。

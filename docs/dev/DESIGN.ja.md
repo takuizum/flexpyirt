@@ -2768,6 +2768,29 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
    （`empirical_item_curve`, `wright_map_table`, `plot_item_curves`, `plot_wright_map`。
    `reliability` や `score` と同じ）では `data` の各行の群ラベル。
 
+6. **2 つの項目パラメタの同時標本楕円: `item_parameter_covariance(res, x="d", y="a", *, items=None,
+   group=None)` と `plot_parameter_ellipses(res, x="d", y="a", *, items=None, group=None,
+   radii=(1.0, 2.0), labels=True, ax=None) -> Axes`。** 項目 $j$ について、`res.parameters["param"]`
+   の名前で指定した 2 つのパラメタの推定値 $\hat{\boldsymbol\xi}_j=(\hat x_j,\hat y_j)^\top$ と、
+   その共分散 $\hat{\boldsymbol\Sigma}_j$（`res.vcov` の 2 つの `free_id` の $2\times2$ ブロック。
+   推定の `se` の方法に従い、等値制約で共有するパラメタは共有した行を読む）を表にする。列は `item`、
+   `x`、`y`、`x_var`、`y_var`、`covariance`、`correlation`（多群では先頭に `group`。`group` で 1 群を
+   選ばなければ全群）。固定パラメタは分散と共分散が 0 で、相関は NaN。既定の項目は両方のパラメタを
+   持つ項目（`("d", "a")` なら 2PL / 3PL / 4PL / Rasch）。それを持たない項目を `items=` で指定したとき、
+   `x == y` のとき、`vcov` のない推定（`se=None`）では `SpecificationError`。図は項目ごとに領域
+   $$\{\boldsymbol\xi:(\boldsymbol\xi-\hat{\boldsymbol\xi}_j)^\top\hat{\boldsymbol\Sigma}_j^{-1}
+   (\boldsymbol\xi-\hat{\boldsymbol\xi}_j)\le r^2\},\quad r\in\texttt{radii}$$
+   を描く。楕円の軸は $\hat{\boldsymbol\Sigma}_j$ の固有ベクトルの向きで、半径は $r\sqrt{\lambda}$。
+   **`radii` はマハラノビス半径（「1σ・2σ」）で、被覆確率ではない**。漸近正規性のもとで真値を含む確率は
+   $1-e^{-r^2/2}$（$\chi^2_2$）で、$r=1,2$ なら 39%・86%。凡例にこの確率を書く。いちばん内側の楕円を
+   不透明度 0.18 で塗り、外側はそれぞれ内側の 0.4 倍にする。外側の楕円が重なっても内側が読めるように
+   するため。固定パラメタがあると楕円は線分になる。群は 1 色ずつ。この節のほかの図と違い、2 つの関数は
+   項目パラメタを持つどのモデルでも使える（多次元でも。例: `x="a1", y="a2"`）。`res.parameters` と
+   `res.vcov` を読むだけだから。数値は mirt と照合済みの共分散そのもの（VALIDATION.md の SE のケース）なので、新しい参照値は
+   作らない。テストは表が `res.vcov` と一致すること、描いた楕円が表と一致することを確かめる。範囲外:
+   IRT パラメタ化（$b=-d/a$。`b_se` と同じくデルタ法が要る）、潜在分布のパラメタの楕円、項目をまたぐ
+   共分散。
+
 ## 22. 共通項目の点検と項目パラメータドリフト（#105）
 
 1. **`screen_common_items()`（V50、#105）**: 1 次元リンキング（§16.5）の共通項目について項目パラメータドリフトを点検し、

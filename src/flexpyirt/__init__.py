@@ -37,6 +37,7 @@ from flexpyirt.correlation import PolychoricResult, polychoric
 from flexpyirt.curves import (
     WrightMapTable,
     empirical_item_curve,
+    item_parameter_covariance,
     item_probabilities,
     wright_map_table,
 )
@@ -178,6 +179,7 @@ __all__ = [
     "irt_equate",
     "item_analysis",
     "item_information",
+    "item_parameter_covariance",
     "item_probabilities",
     "link",
     "link_chain",

@@ -733,6 +733,36 @@ Jacobians; fixed parameters contribute no variance (so Rasch/PCM with `a = 1` fi
 `b_se = d_se` / `b1_se = d1_se`), and the columns are NaN when `se=None` or every parameter
 entering a threshold is fixed.
 
+**Joint ellipses of two parameters.** The estimates of an item's parameters are correlated, and
+`vcov` holds those covariances too. `item_parameter_covariance(res, x, y)` returns, per item, the
+estimates of two parameters and their $2\times2$ block of `vcov` (`x_var`, `y_var`, `covariance`,
+`correlation`); `plot_parameter_ellipses()` draws each block as nested ellipses around the
+estimate (by default $d$ on the x axis and $a$ on the y axis).
+
+```python
+from flexpyirt import item_parameter_covariance
+from flexpyirt.plotting import plot_parameter_ellipses
+
+ellipses = item_parameter_covariance(res)  # x = d, y = a
+print(ellipses.head(3).round(3))  # item, x, y, x_var, y_var, covariance, correlation
+ax_ellipses = plot_parameter_ellipses(res)  # 1σ and 2σ ellipses per item
+```
+
+![Joint ellipses of d and a](images/plots/parameter_ellipses.png)
+
+- `radii=(1.0, 2.0)` are Mahalanobis radii, "1σ" and "2σ". For two parameters these regions
+  contain the true value with probability $1-e^{-r^2/2}$, about 39% and 86%, not the 68% and
+  95% of a single parameter; `radii=(2.4477,)` draws a 95% region. The legend shows the
+  probability. The inner ellipse is filled darker than the outer one.
+- The tilt shows the correlation: items with $d<0$ usually tilt one way and items with $d>0$ the
+  other, because a slope and an intercept are hard to tell apart when most answers fall in one
+  category.
+- Any two parameters of `res.parameters["param"]` can be paired (`"g"` of a 3PL item, `"d1"` and
+  `"d2"` of a GRM item, `"a1"` and `"a2"` of a two-factor model). A fixed parameter flattens the
+  ellipse to a segment. A multiple-group model draws each group in its own colour.
+- The ellipses use the covariance of the `se` method of the fit (`se="sandwich"` gives the robust
+  ones). They are per item: the covariance between items is not shown.
+
 ### Bootstrap
 
 `FitResult.bootstrap(data, key=...)` draws `n_replicates` data sets like the fitting data and

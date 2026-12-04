@@ -3630,6 +3630,35 @@ data-independent shapes (§15.21).
    rows of `data` where `data` is taken (`empirical_item_curve`, `wright_map_table`,
    `plot_item_curves`, `plot_wright_map`, like `reliability` and `score`).
 
+6. **Joint sampling ellipses of two item parameters: `item_parameter_covariance(res, x="d",
+   y="a", *, items=None, group=None)` and `plot_parameter_ellipses(res, x="d", y="a", *,
+   items=None, group=None, radii=(1.0, 2.0), labels=True, ax=None) -> Axes`.** For item $j$ the
+   table gives the estimates $\hat{\boldsymbol\xi}_j=(\hat x_j,\hat y_j)^\top$ of the two
+   parameters named in `res.parameters["param"]` and their covariance
+   $\hat{\boldsymbol\Sigma}_j$, the $2\times2$ block of `res.vcov` at the two `free_id`s (so it
+   follows the fit's `se` method; parameters shared by an equality constraint read the shared
+   rows). Columns `item`, `x`, `y`, `x_var`, `y_var`, `covariance`, `correlation` (a leading
+   `group` column for a multiple-group fit, every group unless `group` names one). A fixed
+   parameter has variance and covariance 0 and the correlation is NaN. The default items are
+   those with both parameters (2PL / 3PL / 4PL / Rasch for `("d", "a")`); `items=` naming an item
+   without them, `x == y`, or a fit without `vcov` (`se=None`) raise `SpecificationError`. The
+   plot draws, per item, the regions
+   $$\{\boldsymbol\xi:(\boldsymbol\xi-\hat{\boldsymbol\xi}_j)^\top\hat{\boldsymbol\Sigma}_j^{-1}
+   (\boldsymbol\xi-\hat{\boldsymbol\xi}_j)\le r^2\},\quad r\in\texttt{radii},$$
+   ellipses with axes along the eigenvectors of $\hat{\boldsymbol\Sigma}_j$ and half-lengths
+   $r\sqrt{\lambda}$. **`radii` are Mahalanobis radii ("1σ, 2σ"), not coverage levels**: under
+   asymptotic normality the region covers the true value with probability $1-e^{-r^2/2}$
+   ($\chi^2_2$), 39% and 86% for $r=1,2$; the legend states it. The innermost ellipse is filled
+   at opacity 0.18 and each outer one at 0.4 times the one inside it, so the inner region stays
+   readable when the outer ones overlap. A fixed parameter flattens the ellipse to a segment.
+   Groups get one colour each. Unlike the other figures of this section the two functions work
+   for any model with item parameters (multidimensional ones too, e.g. `x="a1", y="a2"`):
+   they only read `res.parameters` and `res.vcov`. The numbers are the covariance already
+   checked against mirt (the SE cases of VALIDATION.md), so no new reference values; tests check the table against
+   `res.vcov` and the drawn ellipses against the table. Left out: IRT parameterisations
+   ($b=-d/a$, which needs the delta method, as `b_se` does), ellipses of latent parameters
+   and the covariance across items.
+
 ## 22. Common-item screening and item parameter drift (#105)
 
 1. **`screen_common_items()` (V50, #105)**: screens the common items of a unidimensional linking
