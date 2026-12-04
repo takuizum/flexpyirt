@@ -1,7 +1,7 @@
 """Experimental logistic Rasch Gibbs sampler (DESIGN.md §43.11; V95g).
 
 The external reference is a long NUTS run of the same model and priors in NumPyro
-(``validation/numpyro/v95g_rasch_reference.py``, committed as
+(``validation/numpyro/v95_nuts_references.py``, committed as
 ``tests/reference/gibbs/v95g_rasch_numpyro.json``).
 
 The sampler runs the shared Pólya–Gamma sweep with one common slope (``Moves(common_slope=True)``):
