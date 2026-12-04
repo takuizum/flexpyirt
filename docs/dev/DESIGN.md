@@ -6563,7 +6563,7 @@ existing quadrature grid.
      3PL (Béguin & Glas, 2001: a latent indicator of guessing makes $g_j$ Beta-conjugate) and the
      graded model (Albert & Chib, 1993, with the thresholds drawn jointly by Cowles', 1996,
      Metropolis step, since Gibbs on the thresholds hardly moves). Planned in item 12; several
-     groups (item 13) and the graded model (item 14) are implemented.
+     groups (item 13), the graded model (item 14) and the 3PL (item 15) are implemented.
 3. **Priors and identification (stage A).** $\theta_i\sim N(0,1)$ fixes the location and scale.
    $a_j\sim N(\mu_a,\sigma_a^2)$ truncated to $a_j>0$ (defaults $\mu_a=1$, $\sigma_a=1$) removes the
    reflection $(\theta,a)\to(-\theta,-a)$; $d_j\sim N(\mu_d,\sigma_d^2)$ (defaults $0$, $2$),
@@ -7147,6 +7147,95 @@ existing quadrature grid.
       categories: `validation/numpyro/v95j_graded_reference.py` →
       `tests/reference/gibbs/v95j_graded_numpyro.json` (item summaries and a subset of persons),
       compared as in V95g.
+15. **Stage C: 3PL (decision and implementation, 2026-12-04).** `gibbs_probit_3pl(responses, *,
+    key, ...)` and `gibbs_logistic_3pl(responses, *, key, ...)`, with the arguments of the 2PL
+    samplers (including `group=` and `reference_group=`) and `guessing_step="joint"` or
+    `"conditional"`.
+    - **Model.** $P(y_{ij}=1\mid\theta_i)=g_j+(1-g_j)F(a_j\theta_i+d_j)$ with $F=\Phi$ or the
+      logistic function: the slope–intercept form and the name `g` of `ThreePL` (Birnbaum, 1968;
+      the BA-EM 3PL is the logistic one, its upper asymptote fixed at 1).
+    - **Priors.** $a_j$, $d_j$, $\theta$ and the groups as in items 3 and 13;
+      $g_j\sim\mathrm{Beta}(\alpha_g,\beta_g)$, independent, the `BetaPrior(a, b)` of the BA-EM path
+      on the natural scale (§4.7). `GibbsPriors` gains `guessing_alpha` and `guessing_beta`,
+      default $\mathrm{Beta}(5,17)$: mean 0.23, central 95% about $(0.08,0.43)$, weakly
+      informative around $1/4$ for four-option items. The 3PL is weakly identified without a prior
+      on $g_j$ (an item whose low-ability responses are few cannot separate $g_j$ from $d_j$), so
+      the prior is not optional.
+    - **Augmentation (Béguin & Glas, 2001; Sahu, 2002).** A latent indicator $W_{ij}$: 1 if the
+      person knows the answer (probability $F(\eta_{ij})$), 0 if the person guesses, then correct
+      with probability $g_j$. So $y_{ij}=0\Rightarrow W_{ij}=0$ and
+      $$P(W_{ij}=1\mid y_{ij}=1,\cdot)=\frac{F(\eta_{ij})}{g_j+(1-g_j)F(\eta_{ij})}.$$
+      Given $W$, $P(W_{ij}\mid\eta_{ij})=F(\eta_{ij})^{W_{ij}}(1-F(\eta_{ij}))^{1-W_{ij}}$ is a 2PL
+      with $W$ as the responses, and $g_j$ enters only through the guesses:
+      $$g_j\mid W,y\sim\mathrm{Beta}\Big(\alpha_g+\sum_im_{ij}(1-W_{ij})y_{ij},\
+      \beta_g+\sum_im_{ij}(1-W_{ij})(1-y_{ij})\Big).$$
+    - **Links.** Both. Given $W$ the 2PL part is a Bernoulli with success probability
+      $F(\eta)$, so Albert's $Z$ (probit) and Pólya–Gamma's $\omega$ (logit; Polson, Scott & Windle,
+      2013) apply unchanged, with $W$ in place of $y$. The logistic 3PL is the model of the BA-EM
+      path.
+    - **Sweep.** $W\mid y,\eta,g$; then the 2PL sweep of item 4 (or item 10) on $W$: the
+      augmentation, $\theta$, the items; then $g\mid W,y$; then the population step and the group
+      moves. $W$ and $g$ take their random numbers from `fold_in` of the augmentation's key, so the
+      streams of the other models are unchanged and their draws are bit-identical.
+    - **Mixing devices.** Each step of the 2PL sweep conditions on $W$, so it carries over with
+      $W$ as data: the collapsed item step (now $p(a_j,d_j\mid\theta,W)$, $Z$ or $\omega$
+      integrated out and $W$ kept: still a concave probit/logit regression), ASIS (probit, the
+      ancillary $\varepsilon$ given $W$) and several groups. The location and scale moves leave
+      every $\eta_{ij}$ unchanged, so $P(y\mid\eta,g)$ is invariant and they target
+      $p(\theta,\mathbf a,\mathbf d\mid g,y)$ as before; $g$ is not moved and its prior does not
+      enter. $W$ is redrawn at the start of the next sweep, as $Z$ is.
+    - **Mixing of $g_j$ (measured).** The $g_j$ update conditions on $W$: given $W$, $g_j$ sees only
+      the guesses, and $W$ given $g_j$ and $d_j$ decides which correct responses are guesses, so
+      $g_j$ and $d_j$ move together slowly (the augmentation coupling of item 5 in a new place).
+      Measured on simulated data (1,000 persons, 20 items, $a\in[0.8,2]$, $d\sim N(0,1)$,
+      $g\in[0.1,0.3]$; 4 chains × 1,000 draws after 1,000 warm-up; collapsed item step; both moves;
+      bulk ESS of $g_j$ over the items, median / smallest, and the largest $\hat R$):
+
+      | link | `guessing_step` | ESS of $g_j$ | $\hat R$ | time |
+      |---|---|---|---|---|
+      | logit | conditional | 83 / 32 | 1.10 | 190 s |
+      | logit | joint | 674 / 389 | 1.013 | 255 s |
+      | probit | conditional | 120 / 27 | 1.15 | 29 s |
+      | probit | joint | 442 / 71 | 1.056 | 85 s |
+
+      $a_j$ and $d_j$ follow the same pattern. The **joint step** draws $(a_j,d_j,\lambda_j)$,
+      $\lambda_j=\mathrm{logit}\,g_j$, from $p(a_j,d_j,g_j\mid\boldsymbol\theta,\mathbf y)$ with
+      $W$ and $Z$ (or $\omega$) integrated out, by independence Metropolis (van Dyk & Park, 2008):
+      the target is the 3PL log-likelihood plus the normal priors and the Beta prior with the
+      logit's Jacobian, $\alpha_g\log g+\beta_g\log(1-g)$. It is not concave, so the Newton steps
+      (from a start that depends on the data only: $a=\mu_a$, $\lambda$ at the prior mean, $d$
+      from the proportion correct with the prior mean guessing removed) and the proposal use the
+      negative Hessian with its eigenvalues floored at $10^{-2}$. Used alone it sticks on some
+      items (probit: smallest ESS 19, worse than the conditional draws), so it **follows** the
+      conditional draws rather than replacing them: after the items given $W$ and $g_j\mid W$,
+      the joint step, after which $W$ is stale and is redrawn at the next sweep. Acceptance is
+      0.74 (logit) and 0.82 (probit). The joint step is the default; `"conditional"` keeps the
+      draws given $W$ only.
+    - **Not offered.** Graded items in the same run (a graded item has no lower asymptote; mixing
+      would need per-item models in the sweep), the Rasch form with guessing, and the 4PL.
+    - **Kernel.** `State` gains `g` (shape $(J,)$; `None` without guessing) and `Prior` gains
+      `guessing_alpha`, `guessing_beta`; `None` selects the code without guessing at trace time.
+      `Moves(joint_guessing=True)` adds the joint step. With `Moves(graded=True)` or
+      `common_slope`, guessing raises `SpecificationError`. Two test-only flags break the sweep on
+      purpose: `guessing_complement=False` draws $W$ with $F/(g+F)$, dropping the $(1-g_j)$ of the
+      denominator, and `guessing_jacobian=False` drops the logit's Jacobian from the joint step's
+      target.
+    - **Result.** `GibbsResult.g` (draws, shape (chains, draws, items), `None` otherwise);
+      `summary()` adds rows `("g", item)`; `settings["model"]` is `"3pl"` and
+      `settings["guessing_step"]` records the step; with the joint step, `item_acceptance` is its
+      acceptance.
+    - **Validation.** The joint-distribution test (item 9), with $g_j$ drawn from its prior, for the
+      plain sweep, each move, the collapsed step, ASIS, the joint step, all together, the logistic
+      sweep with all moves, and three groups: means and variances of $a_1$, $d_1$, $g_1$ and a
+      $\theta$ within 4 MCSE. Both broken flags must fail it (> 8 MCSE). Recovery with both links; with a
+      prior that pins $g_j$ near 0 the posterior equals the 2PL's; missing responses, determinism
+      and specification errors.
+    - **External reference (V95k).** No R package samples the 3PL with these priors (MCMCpack has
+      no 3PL; sirt's `mcmc.3pno.testlet` samples a probit 3PL with its own priors and testlet
+      structure).
+      NUTS in NumPyro with the same model and priors (logistic 3PL): `validation/numpyro/
+      v95k_3pl_reference.py` → `tests/reference/gibbs/v95k_3pl_numpyro.json` (item summaries and
+      every fifth person), compared as in V95g.
 
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.

@@ -4930,7 +4930,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
    - **段階 C** — 多因子（$\boldsymbol\theta_i\sim N(\mathbf 0,\boldsymbol\Sigma)$、確認的なパターン。相関は LKJ 事前分布と
      Metropolis で更新）、多母集団、3PL（Béguin & Glas, 2001: 当て推量の潜在指示変数で $g_j$ がベータ共役になる）、
      段階反応モデル（Albert & Chib, 1993。閾値のギブスはほとんど動かないので、閾値は Cowles, 1996 の Metropolis で
-     まとめて更新）。計画は項目 12。多群（項目 13）と段階反応モデル（項目 14）は実装済み。
+     まとめて更新）。計画は項目 12。多群（項目 13）、段階反応モデル（項目 14）、3PL（項目 15）は実装済み。
 3. **事前分布と識別（段階 A）。** $\theta_i\sim N(0,1)$ で位置と尺度を固定する。$a_j\sim N(\mu_a,\sigma_a^2)$ を $a_j>0$ に
    切断（既定 $\mu_a=1$、$\sigma_a=1$）して反転 $(\theta,a)\to(-\theta,-a)$ を除く。$d_j\sim N(\mu_d,\sigma_d^2)$（既定 0、2）、
    それぞれ独立。当面はサンプラー専用の事前分布クラスを使い、`priors.py` に合わせるのは `experimental` を出る条件に含める。
@@ -5382,6 +5382,77 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       `ordered_vector` の制約で、独立同分布の正規の密度を factor で加える）、2〜5 カテゴリの項目:
       `validation/numpyro/v95j_graded_reference.py` → `tests/reference/gibbs/v95j_graded_numpyro.json`
       （項目の要約と受検者の一部）。V95g と同じく比べる。
+15. **段階 C: 3PL（決定と実装、2026-12-04）。** `gibbs_probit_3pl(responses, *, key, ...)` と
+    `gibbs_logistic_3pl(responses, *, key, ...)`。引数は 2PL のサンプラーと同じ（`group=` と `reference_group=` を
+    含む）で、`guessing_step="joint"` または `"conditional"` を加える。
+    - **モデル。** $P(y_{ij}=1\mid\theta_i)=g_j+(1-g_j)F(a_j\theta_i+d_j)$、$F=\Phi$ またはロジスティック関数。
+      `ThreePL` の傾き・切片の形と名前 `g`（Birnbaum, 1968。BA-EM の 3PL はロジスティックで、上側の漸近線は 1 に
+      固定）。
+    - **事前分布。** $a_j$、$d_j$、$\theta$、群は項目 3 と 13 と同じ。$g_j\sim\mathrm{Beta}(\alpha_g,\beta_g)$ を独立に置く。
+      BA-EM の経路の `BetaPrior(a, b)` と同じく自然な尺度で（§4.7）。`GibbsPriors` に `guessing_alpha` と
+      `guessing_beta` を加え、既定は $\mathrm{Beta}(5,17)$: 平均 0.23、中央 95% はおよそ $(0.08,0.43)$ で、
+      4 択の項目の $1/4$ のまわりに弱い情報を置く。$g_j$ に事前分布がないと 3PL は弱くしか識別されない（能力の低い
+      反応が少ない項目では $g_j$ と $d_j$ を分けられない）ので、事前分布は省けない。
+    - **データ拡大（Béguin & Glas, 2001; Sahu, 2002）。** 潜在指示変数 $W_{ij}$: 受検者が答えを知っていれば 1
+      （確率 $F(\eta_{ij})$）、当て推量なら 0 で、そのとき確率 $g_j$ で正答する。したがって
+      $y_{ij}=0\Rightarrow W_{ij}=0$ で、
+      $$P(W_{ij}=1\mid y_{ij}=1,\cdot)=\frac{F(\eta_{ij})}{g_j+(1-g_j)F(\eta_{ij})}.$$
+      $W$ のもとで $P(W_{ij}\mid\eta_{ij})=F(\eta_{ij})^{W_{ij}}(1-F(\eta_{ij}))^{1-W_{ij}}$ は $W$ を反応とする 2PL で、
+      $g_j$ は当て推量を通してしか入らない:
+      $$g_j\mid W,y\sim\mathrm{Beta}\Big(\alpha_g+\sum_im_{ij}(1-W_{ij})y_{ij},\
+      \beta_g+\sum_im_{ij}(1-W_{ij})(1-y_{ij})\Big).$$
+    - **リンク。** 両方。$W$ のもとで 2PL の部分は成功確率 $F(\eta)$ のベルヌーイなので、Albert の $Z$（プロビット）と
+      Pólya–Gamma の $\omega$（ロジット。Polson, Scott & Windle, 2013）が、$y$ の代わりに $W$ でそのまま使える。
+      ロジスティックの 3PL は BA-EM の経路のモデル。
+    - **掃引。** $W\mid y,\eta,g$。続いて項目 4（または項目 10）の 2PL の掃引を $W$ について: データ拡大、$\theta$、
+      項目。続いて $g\mid W,y$。続いて母集団の更新と群の移動。$W$ と $g$ の乱数はデータ拡大の鍵の `fold_in` から
+      取るので、ほかのモデルの乱数の流れは変わらず、その抽出はビット単位で一致する。
+    - **混合の工夫。** 2PL の掃引の各更新は $W$ を条件にするので、$W$ をデータとしてそのまま使える: 周辺化した項目の
+      更新（$p(a_j,d_j\mid\theta,W)$ で、$Z$ または $\omega$ を積分消去し $W$ は残す。凹なプロビット/ロジット回帰の
+      まま）、ASIS（プロビット。$W$ のもとでの補助的な $\varepsilon$）、多群。位置と尺度の移動はすべての
+      $\eta_{ij}$ を変えないので、$P(y\mid\eta,g)$ は不変で、これまでどおり $p(\theta,\mathbf a,\mathbf d\mid g,y)$ を
+      目標にする。$g$ は動かさず、その事前分布は入らない。$W$ は $Z$ と同じく次の掃引の始めに抽出し直す。
+    - **$g_j$ の混合（測定）。** $g_j$ の更新は $W$ を条件にする: $W$ のもとで $g_j$ に見えるのは当て推量だけで、
+      $g_j$ と $d_j$ のもとでの $W$ がどの正答を当て推量とするかを決めるので、$g_j$ と $d_j$ は一緒にゆっくり動く
+      （項目 5 のデータ拡大による結合が別の場所に出たもの）。シミュレーションデータで測った（1,000 人、20 項目、
+      $a\in[0.8,2]$、$d\sim N(0,1)$、$g\in[0.1,0.3]$。4 チェーン × 1,000 抽出、ウォームアップ 1,000。周辺化した
+      項目の更新、両方の移動。項目にわたる $g_j$ の bulk ESS の中央値 / 最小と、最大の $\hat R$）:
+
+      | リンク | `guessing_step` | $g_j$ の ESS | $\hat R$ | 時間 |
+      |---|---|---|---|---|
+      | ロジット | conditional | 83 / 32 | 1.10 | 190 秒 |
+      | ロジット | joint | 674 / 389 | 1.013 | 255 秒 |
+      | プロビット | conditional | 120 / 27 | 1.15 | 29 秒 |
+      | プロビット | joint | 442 / 71 | 1.056 | 85 秒 |
+
+      $a_j$ と $d_j$ も同じ傾向。**同時の更新**は $(a_j,d_j,\lambda_j)$、$\lambda_j=\mathrm{logit}\,g_j$ を、$W$ と
+      $Z$（または $\omega$）を積分消去した $p(a_j,d_j,g_j\mid\boldsymbol\theta,\mathbf y)$ から独立メトロポリスで
+      抽出する（van Dyk & Park, 2008）: 目標は 3PL の対数尤度に、正規の事前分布と、ロジットのヤコビアンつきの
+      ベータの事前分布 $\alpha_g\log g+\beta_g\log(1-g)$ を足したもの。凹ではないので、ニュートン法（データだけによる
+      出発点: $a=\mu_a$、$\lambda$ は事前分布の平均、$d$ は事前分布の平均の当て推量を除いた正答率から）と提案には、
+      固有値を $10^{-2}$ で下から抑えた負のヘッセ行列を使う。単独で使うと一部の項目で止まる（プロビット: 最小の ESS が
+      19 で、条件付きの抽出より悪い）ので、条件付きの抽出を置き換えずにその**あとに**置く: $W$ のもとでの項目と
+      $g_j\mid W$ のあとに同時の更新を行い、そこから先 $W$ は古くなるので次の掃引で抽出し直す。受容率は 0.74
+      （ロジット）と 0.82（プロビット）。同時の更新が既定で、`"conditional"` は $W$ のもとでの抽出だけを残す。
+    - **提供しないもの。** 同じ実行での多値の項目（多値の項目には下側の漸近線がなく、混ぜるには掃引の中で項目ごとの
+      モデルが要る）、当て推量つきの Rasch の形、4PL。
+    - **カーネル。** `State` に `g`（形 $(J,)$。当て推量がなければ `None`）、`Prior` に `guessing_alpha` と
+      `guessing_beta` を加える。`None` はトレースの時点で当て推量のないコードを選ぶ。`Moves(joint_guessing=True)` が
+      同時の更新を加える。`Moves(graded=True)` または `common_slope` と当て推量を合わせると `SpecificationError`。
+      テスト専用の 2 つのフラグで掃引をわざと壊す: `guessing_complement=False` は分母の $(1-g_j)$ を落とした
+      $F/(g+F)$ で $W$ を抽出し、`guessing_jacobian=False` は同時の更新の目標からロジットのヤコビアンを落とす。
+    - **結果。** `GibbsResult.g`（抽出、形 (チェーン, 抽出, 項目)。ほかのモデルでは `None`）。`summary()` に
+      `("g", 項目)` の行を加える。`settings["model"]` は `"3pl"` で、`settings["guessing_step"]` に更新の種類を
+      記録する。同時の更新のとき `item_acceptance` はその受容率。
+    - **照合。** $g_j$ を事前分布から抽出した同時分布の検定（項目 9）を、素朴な掃引、各移動、周辺化した更新、ASIS、
+      同時の更新、すべてを合わせたもの、すべての移動つきのロジスティックの掃引、3 群について行う: $a_1$、$d_1$、
+      $g_1$、1 つの $\theta$ の平均と分散が MCSE の 4 倍以内。壊した 2 つのフラグはどちらもこの検定に落ちなければ
+      ならない（MCSE の 8 倍超）。両方のリンクで回収。$g_j$ を 0 の近くに抑える事前分布では事後分布が 2PL と一致。
+      欠測、決定性、指定の誤り。
+    - **外部の参照（V95k）。** この事前分布で 3PL を抽出する R のパッケージはない（MCMCpack に 3PL はなく、sirt の
+      `mcmc.3pno.testlet` は独自の事前分布とテストレットの構造でプロビットの 3PL を抽出する）。同じモデルと事前分布
+      （ロジスティックの 3PL）の NumPyro の NUTS: `validation/numpyro/v95k_3pl_reference.py` →
+      `tests/reference/gibbs/v95k_3pl_numpyro.json`（項目の要約と 5 人ごとの受検者）。V95g と同じく比べる。
 
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
