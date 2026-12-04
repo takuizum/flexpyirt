@@ -5230,7 +5230,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
        （ベクトル $\boldsymbol\mu$）。尺度の移動は**そのままでは引き継げない**: 1 つの因子の尺度を変えると
        $\boldsymbol\Sigma$ が相関行列の集合から外れるので、相関の制約に対するヤコビアンを持つ共分散の上の移動にするか、
        自由な共分散によるパラメタ拡大にする必要がある。これがこの段階の未決の設計問題で、そこで決める。
-       $\boldsymbol\Sigma$ の更新は部分 1 の $(\mu_g,\sigma_g)$ の更新の多変量版にあたる。
+       $\boldsymbol\Sigma$ の更新は部分 1 の $(\mu_g,\sigma_g)$ の更新の多変量版にあたる。項目 16 で決定して実装した（項目 15 は 3PL に残す）。
 
     **多群を最初にする理由。** (a) 最も多くを再利用する。両方のリンク、3 つの項目の更新、両方の群移動が、そのまま
     あるいは項を 1 つ足すだけで動くので、段階 A と B の同時分布の検定が共通のコードを引き続き覆う。(b) BA-EM の経路の
@@ -5453,6 +5453,135 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       `mcmc.3pno.testlet` は独自の事前分布とテストレットの構造でプロビットの 3PL を抽出する）。同じモデルと事前分布
       （ロジスティックの 3PL）の NumPyro の NUTS: `validation/numpyro/v95k_3pl_reference.py` →
       `tests/reference/gibbs/v95k_3pl_numpyro.json`（項目の要約と 5 人ごとの受検者）。V95g と同じく比べる。
+16. **段階 C: 多因子（決定と実装、2026-12-04）。** 項目 15 は並行して開発している 3PL（項目 12 の部分 3）に残す。
+    `gibbs_probit_2pl`、`gibbs_logistic_2pl`、`gibbs_probit_graded` は `factors=`（因子名から、その因子に負荷する
+    項目への対応。順序つき。`Model.with_factors` と同じ）と `correlated=`（既定 `True`。`with_factors(correlated=)`
+    と同じ）を受け取る。
+    - **モデル。** 因子は $K\ge1$ 個、$\boldsymbol\theta_i\sim N(\mathbf 0,\boldsymbol\Phi)$ で $\boldsymbol\Phi$ は
+      相関行列（分散 1）。線形予測子は $\eta_{ij}=\mathbf a_j^\top\boldsymbol\theta_i+d_j$（段階反応では
+      $\mathbf a_j^\top\boldsymbol\theta_i+d_{jk}$）、$P(y_{ij}=1)=F(\eta_{ij})$、$F=\Phi$ またはロジスティック関数。
+      固定した $J\times K$ のマスク $\mathbf Q$ でどの傾きが自由かを決め（$q_{jk}=1$: 項目 $j$ が因子 $k$ に負荷する）、
+      それ以外は 0。$K=1$ ですべての項目がその因子に負荷するとき、項目 3〜14 の 1 因子モデルになる。
+    - **識別（決定）。** BA-EM の確認的な識別（§15.29、§15.31）: 各因子の位置と尺度は事前分布（平均 0、分散 1）で
+      固定する。回転は $\mathbf Q$ のゼロで固定し、`_compile` の必要条件（すべての因子に項目があり、すべての項目に
+      因子がある。`correlated=True` では各因子に固定したゼロの傾きが $K-1$ 個以上ある。2 つの因子が同じ項目の
+      集合を持たない）を Python の層で検査して `IdentificationError` を出す。各因子の反転は、項目 3 の 1 因子の
+      事前分布と同じく、**自由な傾きをすべて**正に切断して除く。`correlated=False` は $\boldsymbol\Phi=\mathbf I$
+      に固定する（直交因子。`with_factors` の `correlated=False`。回転の条件は項目の集合が異なることだけ）。
+      自由な傾きをすべて切断すると負の交差負荷は表せない。これはモデルの制約だが、後処理なしにすべての反転を
+      除けること、$K=1$ にはどのみち必要なことから受け入れる。**最初は扱わないもの: 探索的モデル**
+      （§41.2: $D(D-1)/2$ 個の階段状のゼロ、$\boldsymbol\Phi=\mathbf I$）。そこではすべての傾きを正にすることが
+      実際の制約になる（回転した解は負の負荷を持つ）ので、アンカーの対角だけを正にして他の傾きは符号を問わず、
+      抽出後に回転と符号で揃える処理が要る。これは別の作業にする。
+    - **事前分布。** 自由な傾きはそれぞれ $a_{jk}\sim N(\mu_a,\sigma_a^2)$ を $a_{jk}>0$ に切断、$d_j$（または各閾値）は
+      項目 3 と 14 のとおりで、すべて独立。$\boldsymbol\Phi\sim\mathrm{LKJ}(\eta)$（Lewandowski, Kurowicka & Joe,
+      2009）、$p(\boldsymbol\Phi)\propto|\boldsymbol\Phi|^{\eta-1}$、既定 $\eta=1$（相関行列の上で一様。このとき
+      各相関は $(\rho+1)/2\sim\mathrm{Beta}(\eta-1+K/2,\eta-1+K/2)$ なので $\operatorname{Var}\rho=1/(2\eta+K-1)$）。
+      `GibbsPriors.correlation_concentration` が $\eta$。
+    - **受検者。** 項目 10 の重み $w_{ij}$ と疑似反応 $(wu)_{ij}$ を使って
+      $\boldsymbol\theta_i\mid\cdot\sim N(\mathbf P_i^{-1}\mathbf r_i,\mathbf P_i^{-1})$、
+      $\mathbf P_i=\boldsymbol\Phi^{-1}+\sum_jm_{ij}w_{ij}\mathbf a_j\mathbf a_j^\top$、
+      $\mathbf r_i=\sum_jm_{ij}\mathbf a_j((wu)_{ij}-w_{ij}d_j)$（段階反応では $(wu)_{ij}=Z_{ij}$ で切片なし）。
+      $\mathbf P_i=\mathbf L_i\mathbf L_i^\top$ として $\mathbf P_i^{-1}\mathbf r_i+\mathbf L_i^{-\top}\boldsymbol\epsilon$
+      で抽出する。受検者ごとに $K\times K$ のコレスキー分解が 1 つ。
+    - **項目、拡大データ**（`item_step="augmented"`）。拡大データを与えると $(\mathbf a_j,d_j)$ は
+      $\mathbf x_i=(\boldsymbol\theta_i,1)$ への項目 4.3 の重みつきベイズ回帰で、係数は $K+1$ 個、自由な傾きについて
+      正の象限に切断される。自由な傾きが 1 つなら項目 4.3 が厳密に抽出する（周辺の切断正規、次に $d_j$）。
+      複数あると切断多変量正規を直接は抽出できないので、自由な傾きを 1 つずつ、$d_j$ を積分消去した
+      $a_{jk}\mid\mathbf a_{j,-k}$（シューア補行列 $\mathbf P_{aa}-\mathbf p_{ad}\mathbf p_{ad}^\top/P_{dd}$ からの 1 変量の
+      切断正規）として抽出し、最後に $d_j\mid\mathbf a_j$ を抽出する。傾きの更新は $d_j$ を周辺化した
+      $p(\mathbf a_j\mid\cdot)$ のギブスの走査で、最後の抽出は $p(d_j\mid\mathbf a_j,\cdot)$ からなので、このブロックは
+      $p(\mathbf a_j,d_j\mid\cdot)$ を不変にする。$K=1$ では項目 4.3 そのもの。固定した傾きは 0 のまま（$k$ について
+      静的なループ、マスク）。段階反応では $\mathbf a_j\mid Z,\boldsymbol\theta$ を切片なしで同じように抽出し、閾値は
+      項目 14 のとおり。
+    - **項目、周辺化**（既定）。項目 5（2 値）または項目 14（段階反応）の独立 Metropolis を
+      $\mathbf b_j=(\mathbf a_j,d_j)$ または $(\mathbf a_j,d_{j1},\dots)$ に対して、$\eta_{ij}=
+      \mathbf a_j^\top\boldsymbol\theta_i+\dots$ で行う。対数事後密度は凹のまま。固定した傾きは項目 14 の埋めた閾値と
+      同じく埋めた座標として扱う: その行の勾配は 0、ヘッセ行列は $-\mathbf I$（2 値）、または標準正規の代わりの項
+      （段階反応）、ノイズはマスクする。したがって 0 のままで、比の中で打ち消す。ニュートン法はすべての自由な傾きを
+      $\mu_a$ から、切片は項目 5 と 14 のデータだけによる初期値から始める。
+    - **相関の更新（決定）。** 項目の後で
+      $p(\boldsymbol\Phi\mid\boldsymbol\theta)\propto|\boldsymbol\Phi|^{\eta-1-N/2}
+      \exp(-\tfrac12\operatorname{tr}\boldsymbol\Phi^{-1}\mathbf S)$、$\mathbf S=\sum_i\boldsymbol\theta_i
+      \boldsymbol\theta_i^\top$ から抽出する。方法は**制約のない座標でのラプラス提案による独立 Metropolis**:
+      C-vine の $K(K-1)/2$ 個の正準偏相関 $z_{kl}\in(-1,1)$（Joe, 2006; Lewandowski et al., 2009）、
+      $z_{kl}=\tanh y_{kl}$ を $\boldsymbol\Phi$ のコレスキー因子に写す（$L_{l1}=z_{1l}$、
+      $L_{lk}=z_{kl}(1-\sum_{m<k}L_{lm}^2)^{1/2}$、$L_{ll}=(1-\sum_{m<l}L_{lm}^2)^{1/2}$）。この座標で
+      $|\boldsymbol\Phi|=\prod_{k<l}(1-z_{kl}^2)$、$\mathbf z\mapsto\boldsymbol\Phi$ のヤコビアンは
+      $\prod_{k<l}(1-z_{kl}^2)^{(K-k-1)/2}$（Joe, 2006）なので、$dz=(1-z^2)dy$ とあわせて
+      $$\log p(\mathbf y\mid\boldsymbol\theta)=\sum_{k<l}\big(\eta-\tfrac N2+\tfrac{K-k-1}2\big)
+      \log(1-z_{kl}^2)-\tfrac12\operatorname{tr}(\boldsymbol\Phi^{-1}\mathbf S)+\text{const}.$$
+      提案 $N(\hat{\mathbf y},(-\nabla^2\log p)^{-1})$ は、$\boldsymbol\theta$ の標本相関を変換した点（条件づける変数
+      だけの関数）から始めた 8 回のニュートン法（長さを 1 で打ち切る）から作る。負のヘッセ行列の固有値は
+      $10^{-8}$ で下から抑え、提案が必ず存在するようにする。微分は JAX の自動微分。
+      **パラメータ拡大を使わない理由。** (a) LKJ 事前分布は正則でパラメータが 1 つ、NumPyro の NUTS が使うもの
+      （`LKJCholesky`）なので、V95l で事前分布を厳密に揃えられる。(b) 相関行列のパラメータ拡大による抽出
+      （Imai & van Dyk, 2005; Liu & Daniels, 2006）が厳密になるのは、拡大した共分散に置いた逆ウィシャートが誘導する
+      事前分布（Barnard, McCulloch & Meng, 2000）のときだけで、他の事前分布には Metropolis の補正が要り、
+      $\boldsymbol\theta$ と傾きを一緒に尺度変換するので、切断した傾きの事前分布も比に入る。(c) 周辺化した項目の
+      更新と同じ道具で、調整がいらない: $\boldsymbol\theta$ を与えると $\operatorname{atanh}\rho$ の事後 SD は $\rho$ に
+      よらずおよそ $1/\sqrt N$（Fisher）なので、ラプラス提案は正確で、受理率は報告する（`correlation_acceptance`）。
+      ランダムウォークでは歩幅が要る。
+    - **位置の移動**（全因子を一度に）: $T_{\boldsymbol\mu}:\boldsymbol\theta_i\mapsto\boldsymbol\theta_i-\boldsymbol\mu$、
+      $d_j\mapsto d_j+\mathbf a_j^\top\boldsymbol\mu$（段階反応の項目ではすべての閾値）、多群では
+      $\boldsymbol\mu_g\mapsto\boldsymbol\mu_g-\boldsymbol\mu$。$J=1$ で、$\pi(\boldsymbol\mu)$ は精度
+      $n_1\boldsymbol\Phi^{-1}+\sum_jn_j\mathbf a_j\mathbf a_j^\top/\sigma_d^2+(G-1)\mathbf I/s_\mu^2$、1 次の項
+      $\boldsymbol\Phi^{-1}\sum_{i\in1}\boldsymbol\theta_i-\sum_j\mathbf a_j\sum_k(d_{jk}-\mu_d)/\sigma_d^2+
+      \sum_{g\ge2}(\boldsymbol\mu_g-m_\mu)/s_\mu^2$ の正規（$n_j$ は項目 $j$ の閾値の数。多群でなければ $n_1=N$）:
+      厳密な抽出。$K=1$ では項目 5、13、14 になる。
+    - **尺度の移動（項目 12 の未決の問いへの決定）。** 因子ごとに 1 つずつ順に:
+      $T_{s}^{(k)}:\theta_{ik}\mapsto\theta_{ik}/s$、$a_{jk}\mapsto a_{jk}s$、**$\boldsymbol\Phi$ は固定**。尤度は変わらず、
+      $\mathbf Q$ のゼロはゼロのまま、$\boldsymbol\Phi$ は変換しないので、相関の制約のためのヤコビアンは生じない:
+      移動は $(\boldsymbol\theta_{\cdot k},\mathbf a_{\cdot k})$ だけに作用し、受検者の事前分布
+      $N(\mathbf 0,\boldsymbol\Phi)$ を移動先で評価するだけ。因子 $k$ の自由な傾きが $J_k$ 個のとき $|J|=s^{J_k-N}$、
+      $v=-\log s$（ハール測度 $dv$）と $\mathbf P=\boldsymbol\Phi^{-1}$ で
+      $$\log\pi(v)=(N-J_k)v-\tfrac12A_ke^{2v}-B_ke^{v}+\sum_j\log\pi_a(a_{jk}e^{-v}),\quad
+      A_k=P_{kk}\sum_i\theta_{ik}^2,\ B_k=\sum_i\theta_{ik}\sum_{l\ne k}P_{kl}\theta_{il}.$$
+      直交因子（と $K=1$）では $B_k=0$ で、因子ごとに項目 5 の移動になる: $e^{2v}=s^{-2}\sim
+      \mathrm{Gamma}((N-J_k)/2,A_k/2)$ を提案し、比は傾きの事前分布（多群では因子ごとに項目 13、焦点群の
+      $\mu_{gk}$、$\sigma_{gk}$ が因子 $k$ とともに動く）。相関のある因子では $B_k$ が $\rho N$ の大きさで、その提案は
+      これを無視する（受理率がほぼ 0）ので、提案は最初の 3 項の $v$ でのラプラス近似にする: モードは
+      $e^{\hat v}=(-B_k+\sqrt{B_k^2+4A_k(N-J_k)})/(2A_k)$、曲率は $-e^{\hat v}\sqrt{B_k^2+4A_k(N-J_k)}$（負）。
+      独立 Metropolis は項目 5 と同じく $v=0$（恒等変換）から始める。移動にはすべての因子で $N>J_k$ が要る
+      （多群では基準群の受検者数に $2(G-1)$ を足したもの）。
+    - **多群。** 直交因子（$\boldsymbol\Phi=\mathbf I$、したがって $K=1$ も）では引き継ぐ:
+      $\boldsymbol\theta_i\sim N(\boldsymbol\mu_g,\operatorname{diag}\boldsymbol\sigma_g^2)$、基準群は
+      $N(\mathbf 0,\mathbf I)$。母集団パラメータを与えると因子は独立なので、項目 13 の母集団の更新を因子ごとに行う。
+      BA-EM の `correlated=False` の多群モデル（§15.43）と同じ。**相関のある因子では扱わない:** 焦点群ごとに
+      共分散（BA-EM が自由にするように相関と SD）が要り、その SD は項目 13 のガンマの条件付き分布を持たず、相関には
+      群ごとに上と同じような更新が要る。当面は拒否する（`SpecificationError`）。
+    - **引き継ぐもの:** 両方のリンク（ロジットでは Pólya–Gamma: 受検者の精度と項目の回帰が重み $\omega_{ij}$ を取り、
+      周辺化した更新はロジスティックの対数尤度を使う。他は変わらないので新しいコードはいらない）、両方の項目の
+      更新、段階反応モデル（プロビット）、位置の移動と尺度の移動。**扱わないもの:** ASIS（効果は小さい $N$ だけ
+      （項目 5）で、実行可能集合が $(K+1)$ 次元の多面体になる）、Rasch（共通傾き）の形（多次元 Rasch は傾きを固定して
+      因子の分散を自由にする別のパラメータ化）、探索的モデルと相関のある因子の多群（上記）、3PL（部分 3、並行して
+      開発）。
+    - **カーネル。** `Moves(factors=True)` が `_gibbs.sweep` の中で `_sweep_factors` を選ぶ。`State.theta` は
+      $(N,K)$、`State.a` は $(J,K)$、`State.correlation` は $K\times K$ の行列（直交因子では `None`）、
+      `Data.slope_mask` が $\mathbf Q$、`Prior.correlation_concentration` が $\eta$。乱数の流れは 1 因子の掃引に従う
+      （増えた座標と相関の更新は `fold_in` を使う）ので、**$K=1$ の因子の掃引は 1 因子の掃引と同じ抽出を返す**
+      （丸め誤差まで。2 チェーン × 60 掃引で相対 $10^{-9}$）。すべての移動の組、多群、段階反応の項目で確かめる。
+      テスト専用の 2 つのフラグで壊す: `correlation_jacobian=False` は相関の更新からヤコビアンの項
+      $\sum(\tfrac{K-k-1}2+1)\log(1-z^2)$ を落とし、`scale_cross_term=False` は尺度の移動で $B_k$ を無視する
+      （$\boldsymbol\Phi$ を $\mathbf I$ として扱う）。
+    - **結果。** `factors=` を渡すと `GibbsResult.a` の形は (チェーン, 抽出, 項目, $K$)（固定した傾きは 0）、
+      `theta_mean`/`theta_sd` は (受検者, $K$)、`theta` は (チェーン, 抽出, 受検者, $K$)。`factor_names` と
+      `slope_mask` がパターンを記録し、`factor_correlation` が $\boldsymbol\Phi$ の抽出（チェーン, 抽出, $K$, $K$。
+      直交では `None`）、`correlation_acceptance` がその受理率を持つ。`summary()` の行は自由な傾きの
+      `("a1", 項目)`、`("a2", 項目)`、...（mirt の名前）と、組ごとの `("cor", "F1~F2")`。
+    - **照合。** $K=2$（因子ごとに 2 項目と交差負荷の項目 1 つ）で、$\boldsymbol\Phi$ を C-vine 法
+      （$(z_{kl}+1)/2\sim\mathrm{Beta}(\eta+(K-1-k)/2,\cdot)$。Lewandowski et al., 2009）で LKJ 事前分布から抽出した
+      同時分布の検定（項目 9）: 素朴な掃引、各移動、周辺化した更新、すべてを合わせたもの、ロジスティックの
+      リンク、段階反応の項目、3 群の直交因子。相関の更新だけを $K=3$ で。傾き、切片、$\theta$ の 1 座標、相関の
+      平均と分散が MCSE の 4 倍以内。壊した 2 つのフラグはどちらもこの検定に落ちなければならない（MCSE の 8 倍超）。
+      負荷と相関の回収。$K=1$ で 1 因子のカーネルと抽出ごとに一致し、`factors=` なしの公開関数とも一致する。
+      閉じた形のヤコビアンと自動微分の一致。欠測、決定性、指定の誤り。
+    - **外部の参照（V95l）。** この事前分布でこのモデルを抽出する R のパッケージはない（MCMCpack の
+      `MCMCirtKd` は相関のない独立な正規の因子、`MCMCordfactanal` も同じ。Edwards, 2010 のサンプラーは
+      パッケージになっていない）。同じモデルと事前分布の NumPyro の NUTS（`LKJCholesky(K, η)`、
+      $\boldsymbol\theta_i=\mathbf L\mathbf z_i$、自由な傾きは `TruncatedNormal`）:
+      `validation/numpyro/v95l_factors_reference.py` → `tests/reference/gibbs/v95l_factors_numpyro.json`
+      （項目の要約、相関、受検者の一部）。V95g と同じく比べる。
 
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
@@ -5500,6 +5629,10 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Cowles, M. K. (1996). Accelerating Monte Carlo Markov chain convergence for cumulative-link generalized linear models. *Statistics and Computing*, 6(2), 101–111.
 - Edwards, M. C. (2010). A Markov chain Monte Carlo approach to confirmatory item factor analysis. *Psychometrika*, 75(3), 474–497.
 - Fox, J.-P., & Glas, C. A. W. (2001). Bayesian estimation of a multilevel IRT model using Gibbs sampling. *Psychometrika*, 66(2), 271–288.
+- Barnard, J., McCulloch, R., & Meng, X.-L. (2000). Modeling covariance matrices in terms of standard deviations and correlations, with application to shrinkage. *Statistica Sinica*, 10(4), 1281–1311.
+- Imai, K., & van Dyk, D. A. (2005). A Bayesian analysis of the multinomial probit model using marginal data augmentation. *Journal of Econometrics*, 124(2), 311–334.
+- Joe, H. (2006). Generating random correlation matrices based on partial correlations. *Journal of Multivariate Analysis*, 97(10), 2177–2189.
+- Liu, X., & Daniels, M. J. (2006). A new algorithm for simulating a correlation matrix based on parameter expansion and reparameterization. *Journal of Computational and Graphical Statistics*, 15(4), 897–914.
 - Lewandowski, D., Kurowicka, D., & Joe, H. (2009). Generating random correlation matrices based on vines and extended onion method. *Journal of Multivariate Analysis*, 100(9), 1989–2001.
 - Sahu, S. K. (2002). Bayesian estimation and model choice in item response models. *Journal of Statistical Computation and Simulation*, 72(3), 217–232.
 - Gelman, A. (2006). Prior distributions for variance parameters in hierarchical models. *Bayesian Analysis*, 1(3), 515–534.
