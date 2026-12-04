@@ -1,6 +1,6 @@
 {
  "meta": {
-  "case": "v95h_logistic_2pl_numpyro",
+  "case": "v95i_logistic_2pl_numpyro",
   "sampler": "NUTS, target_accept_prob 0.9",
   "prior": "a ~ N(1, 1) truncated to a > 0, d ~ N(0, 2^2), theta ~ N(0, 1)",
   "min_a": 0.041418555959453186,

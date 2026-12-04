@@ -6720,7 +6720,7 @@ existing quadrature grid.
      draws here: posterior means and SDs of every item within 4 MCSE of the difference, of every
      person within 4.5 (2026-12-03: largest 2.0 for items, 3.0 for 500 persons; mean $|z|$ 0.8, as
      for a standard normal). Stage B: Rasch against NUTS in NumPyro (V95g, item 11); the
-     logistic 2PL against long NUTS runs (V95c, to come). The diagnostics of
+     logistic 2PL against NUTS in NumPyro (V95i, item 10). The diagnostics of
      item 8 equal R `posterior` on fixed arrays (V95b).
    - **Recovery and sanity**: simulated data recover the generating parameters, and for large $N$
      the posterior means of the logistic model approach the MML estimates of `fit()`.
@@ -6765,7 +6765,13 @@ existing quadrature grid.
       mean, variance and Laplace transform $E e^{-s\omega}=\cosh(c/2)/\cosh\sqrt{c^2/4+s/2}$
       within 4.5 MCSE for $c$ from 0 to 40. The joint-distribution test (item 9) passes for the
       plain logistic sweep and for the collapsed step with both moves; simulated data are recovered,
-      and the two item steps agree on the posterior means.
+      and the two item steps agree on the posterior means. Posterior against NUTS in NumPyro
+      (V95i, 2026-12-04; why NumPyro and not R: item 11): the same model and priors, 500 persons,
+      8 items with generating slopes 0.8 to 2.5, 5% missing; NUTS with 4 chains of 25,000 draws
+      (no divergences, largest $\hat R$ 1.0002, smallest bulk ESS 52,000; smallest slope draw
+      0.04, so both samplers meet the truncation at 0) against 4 × 5,000 Gibbs draws (collapsed,
+      both moves). Means and SDs of every $a_j$ and $d_j$ within 4 MCSE of the difference (largest
+      2.4), every person within 4.5 (largest 3.5), mean squared $z$ of the persons 1.09.
     - **Measured** (`benchmarks/gibbs_mixing.py --link logit`, the probit settings of item 5 with
       the generating slopes and intercepts times 1.7):
 
@@ -6876,7 +6882,7 @@ existing quadrature grid.
       only JAX with the Gibbs sampler: no augmentation, no conditional draws, no group moves, so
       it is an independent check of all three, as MCMCirt1d is for stage A. This departs from
       the rule that references come from R; the reason is that no R package fits, and the same
-      script pattern applies: `validation/numpyro/v95g_rasch_reference.py` (dependency group
+      script pattern applies: `validation/numpyro/v95_nuts_references.py` (dependency group
       `validation`, not installed in CI) writes `tests/reference/gibbs/v95g_rasch_numpyro.json`,
       and the tests read only the JSON. Case: 500 persons, 8 items, $\tau=1.3$, 5% missing; NUTS
       with 4 chains of 25,000 draws (no divergences, largest $\hat R$ 1.0002, smallest bulk ESS
