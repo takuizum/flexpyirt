@@ -1196,9 +1196,9 @@ of one factor's regression, fix its `beta_<name>_<m>` row at 0 in the parameter 
 
 ```python
 lr2 = (
-    Model.uniform(TwoPL(), items=items)
-    .with_factors({"reading": items[:10], "math": items[10:]}, correlated=True)
-    .with_latent_regression(["ses", "female"])
+    Model.uniform(TwoPL(), items=lr_items)
+    .with_factors({"reading": lr_items[:5], "math": lr_items[5:]}, correlated=True)
+    .with_latent_regression(["ses", "girl"])
 )
 res2 = fit(lr2, responses, covariates=background)
 res2.latent[["beta_ses_1", "beta_ses_2", "cor_12"]]
