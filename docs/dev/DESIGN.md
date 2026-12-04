@@ -7914,7 +7914,8 @@ existing quadrature grid.
       $|z|$ 2.8 (a correlation), persons 2.9, mean $z^2$ of the persons 1.09 / 1.02; acceptance of
       the focal SD and correlation steps 0.97, of the scale moves 0.94.
     - **Still not offered** with groups: everything item 16 does not offer (ASIS, the Rasch form,
-      guessing), and per-group latent specifications (a focal group fixed at $N(\mathbf 0,
+      guessing; item 18 offers guessing with orthogonal factors and groups, and `_run` raises
+      `SpecificationError` for guessing with correlated factors and groups), and per-group latent specifications (a focal group fixed at $N(\mathbf 0,
       \boldsymbol\Phi)$, or equal correlations across groups).
 
 ## References
