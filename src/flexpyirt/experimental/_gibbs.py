@@ -62,7 +62,9 @@ class Data(NamedTuple):
     ``None`` for one group. For the graded model ``y`` holds the category codes
     :math:`0,\dots,K_j-1` and ``threshold_mask`` (shape :math:`(J,K_{\max}-1)`, 1 for the
     :math:`K_j-1` real thresholds of item :math:`j`, which come first) marks the padding; it is
-    ``None`` for the binary models.
+    ``None`` for the binary models. With several factors (DESIGN.md §43.16) ``slope_mask`` (shape
+    :math:`(J,K)`, 1 for a free slope, 0 for a slope fixed at 0) is the confirmatory pattern
+    :math:`\mathbf Q`; ``None`` for one factor.
     """
 
     y: Array
@@ -70,15 +72,18 @@ class Data(NamedTuple):
     group: Array | None = None
     group_size: Array | None = None
     threshold_mask: Array | None = None
+    slope_mask: Array | None = None
 
 
 class Prior(NamedTuple):
-    """Means and SDs of the slope (truncated to positive) and intercept priors.
+    r"""Means and SDs of the slope (truncated to positive) and intercept priors.
 
     ``group_mean_*`` and ``group_sd_*`` are the means and SDs of the priors of the focal groups'
     means and SDs (the latter truncated to positive); ``None`` for one group (DESIGN.md §43.13).
     ``guessing_alpha`` and ``guessing_beta`` are the shapes of the Beta prior of the 3PL's lower
     asymptotes; ``None`` without guessing (DESIGN.md §43.15).
+    ``correlation_concentration`` is :math:`\eta` of the LKJ prior of the factor correlation matrix
+    (DESIGN.md §43.16); ``None`` without correlated factors.
     """
 
     slope_mean: Array
@@ -91,6 +96,7 @@ class Prior(NamedTuple):
     group_sd_sd: Array | None = None
     guessing_alpha: Array | None = None
     guessing_beta: Array | None = None
+    correlation_concentration: Array | None = None
 
 
 class State(NamedTuple):
@@ -98,7 +104,10 @@ class State(NamedTuple):
 
     ``group_mean`` and ``group_sd`` (shape ``(G,)``, entry 0 fixed at 0 and 1) are the population
     parameters with several groups and ``None`` with one. ``g`` (shape ``(J,)``) holds the 3PL's
-    lower asymptotes and is ``None`` without guessing.
+    lower asymptotes and is ``None`` without guessing. With several factors (DESIGN.md §43.16)
+    ``theta`` has shape :math:`(N,K)`, ``a`` :math:`(J,K)`, the population parameters
+    :math:`(G,K)`, and ``correlation`` is the factor correlation matrix :math:`(K,K)` (``None`` for
+    orthogonal factors).
     """
 
     theta: Array
@@ -107,6 +116,7 @@ class State(NamedTuple):
     group_mean: Array | None = None
     group_sd: Array | None = None
     g: Array | None = None
+    correlation: Array | None = None
 
 
 class Moves(NamedTuple):
@@ -131,6 +141,11 @@ class Moves(NamedTuple):
     joint-distribution test notices. ``joint_guessing`` follows the 3PL's :math:`g_j\mid W` draw by
     the joint step of :func:`_joint_guessing_items` (:math:`W` integrated out);
     ``guessing_jacobian=False`` (test only) drops the logit Jacobian from that step's target.
+    ``factors`` selects the several-factor sweep of :func:`_sweep_factors` (DESIGN.md §43.16; not
+    with ``interweave``, ``common_slope`` or guessing); ``correlation_jacobian`` and
+    ``scale_cross_term`` are ``True`` for the correct correlation step and scale moves, and tests
+    clear them (dropping the Jacobian of the partial-correlation transform, and treating the
+    correlation matrix as the identity in the scale moves).
     """
 
     location: bool = True
@@ -148,6 +163,9 @@ class Moves(NamedTuple):
     guessing_complement: bool = True
     joint_guessing: bool = True
     guessing_jacobian: bool = True
+    factors: bool = False
+    correlation_jacobian: bool = True
+    scale_cross_term: bool = True
 
 
 def std_normal_above(key: Array, lower: Array) -> Array:
@@ -1196,7 +1214,7 @@ def sweep(key: Array, state: State, data: Data, prior: Prior, moves: Moves) -> t
 
     Returns the new state and the acceptance of the Metropolis steps: ``[scale move, mean over
     items of the collapsed item step, mean over focal groups of the group SD step]`` (0 for a
-    step that is off).
+    step that is off); the several-factor sweep (``moves.factors``) adds the correlation step.
     """
     grouped = state.group_mean is not None
     if grouped and (data.group is None or prior.group_mean_mean is None):
@@ -1208,6 +1226,10 @@ def sweep(key: Array, state: State, data: Data, prior: Prior, moves: Moves) -> t
         raise SpecificationError("the 3PL needs the guessing prior")
     if guessing and (moves.graded or moves.common_slope):
         raise SpecificationError("guessing is not available with graded or common_slope")
+    if guessing and moves.factors:
+        raise SpecificationError("guessing is not available with several factors")
+    if moves.factors:
+        return _sweep_factors(key, state, data, prior, moves)
     if moves.graded:
         return _sweep_graded(key, state, data, prior, moves)
     population = (state.group_mean, state.group_sd, state.g)
@@ -1356,12 +1378,794 @@ def _sweep_graded(
     return _population_and_moves(key_t, key_l, key_s, state, data, prior, moves, item_accept)
 
 
+# --- several factors (DESIGN.md §43.16) --------------------------------------------------------
+
+
+def _key_for(key: Array, k: int) -> Array:
+    """Return the key of coordinate ``k``: ``key`` itself for ``k = 0``, as with one factor."""
+    return key if k == 0 else jax.random.fold_in(key, k)
+
+
+def _linear_predictor_factors(state: State) -> Array:
+    r""":math:`\eta_{ij}=\mathbf a_j^\top\boldsymbol\theta_i+d_j` (binary items), shape (N, J)."""
+    return state.theta @ state.a.T + state.d[None, :]
+
+
+def _draw_theta_factors(
+    key: Array, w: Array, wu: Array, state: State, data: Data, intercept: bool = True
+) -> Array:
+    r"""Draw the persons given the augmentation, several factors (DESIGN.md §43.16).
+
+    :math:`\boldsymbol\theta_i\sim N(\mathbf P_i^{-1}\mathbf r_i,\mathbf P_i^{-1})` with
+    :math:`\mathbf P_i=\boldsymbol\Phi^{-1}+\sum_jm_{ij}w_{ij}\mathbf a_j\mathbf a_j^\top` and
+    :math:`\mathbf r_i=\sum_jm_{ij}\mathbf a_j((wu)_{ij}-w_{ij}d_j)`; drawn as
+    :math:`\mathbf P_i^{-1}\mathbf r_i+\mathbf L_i^{-\top}\boldsymbol\epsilon` with
+    :math:`\mathbf P_i=\mathbf L_i\mathbf L_i^\top`. Orthogonal factors (``state.correlation`` is
+    ``None``) have :math:`\boldsymbol\Phi=\mathbf I`, or with several groups the prior
+    :math:`N(\boldsymbol\mu_g,\operatorname{diag}\boldsymbol\sigma_g^2)` of the person's group.
+    ``intercept=False`` (graded model) drops :math:`d_j`.
+    """
+    a = state.a
+    mw = data.mask * w
+    residual = wu - w * state.d[None, :] if intercept else wu
+    data_precision = jnp.einsum("ij,jk,jl->ikl", mw, a, a)
+    shift = (data.mask * residual) @ a
+    n_factors = a.shape[1]
+    if state.correlation is not None:
+        precision = jnp.linalg.inv(state.correlation)[None, :, :] + data_precision
+    elif state.group_mean is not None and state.group_sd is not None and data.group is not None:
+        prior_precision = 1.0 / state.group_sd[data.group] ** 2
+        precision = data_precision + jax.vmap(jnp.diag)(prior_precision)
+        shift = shift + prior_precision * state.group_mean[data.group]
+    else:
+        precision = data_precision + jnp.eye(n_factors, dtype=a.dtype)[None, :, :]
+    chol = jnp.linalg.cholesky(precision)
+    half = jax.lax.linalg.triangular_solve(chol, shift[:, :, None], left_side=True, lower=True)
+    mean = jax.lax.linalg.triangular_solve(
+        chol, half, left_side=True, lower=True, transpose_a=True
+    )[:, :, 0]
+    noise = jax.random.normal(key, mean.shape, dtype=mean.dtype)
+    spread = jax.lax.linalg.triangular_solve(
+        chol, noise[:, :, None], left_side=True, lower=True, transpose_a=True
+    )[:, :, 0]
+    return mean + spread
+
+
+def _draw_slopes_coordinatewise(
+    key: Array, precision: Array, linear: Array, a: Array, slope_mask: Array
+) -> Array:
+    r"""One Gibbs scan over the free slopes of each item from a truncated normal.
+
+    For the normal :math:`N(\mathbf Q^{-1}\mathbf t,\mathbf Q^{-1})` truncated to the positive
+    orthant in the free coordinates (``precision`` :math:`\mathbf Q` of shape (J, K, K),
+    ``linear`` :math:`\mathbf t` of shape (J, K)), draw each free :math:`a_{jk}\mid
+    \mathbf a_{j,-k}\sim N((t_k-\sum_{l\ne k}Q_{kl}a_l)/Q_{kk},1/Q_{kk})` truncated to
+    :math:`a_{jk}>0`, in turn; fixed slopes are set to 0. With one slope this is the exact draw.
+    """
+    for k in range(a.shape[1]):
+        q_kk = precision[:, k, k]
+        others = jnp.sum(precision[:, k, :] * a, axis=1) - q_kk * a[:, k]
+        mean = (linear[:, k] - others) / q_kk
+        sd = 1.0 / jnp.sqrt(q_kk)
+        drawn = mean + sd * std_normal_above(_key_for(key, k), -mean / sd)
+        a = a.at[:, k].set(jnp.where(slope_mask[:, k] > 0.0, drawn, 0.0))
+    return a
+
+
+def _draw_items_factors(
+    key: Array, w: Array, wu: Array, theta: Array, a: Array, data: Data, prior: Prior
+) -> tuple[Array, Array]:
+    r"""Draw :math:`(\mathbf a_j,d_j)` given the augmentation, several factors (§43.16).
+
+    The weighted regression of item 4.3 on :math:`(\boldsymbol\theta_i,1)` with
+    :math:`\mathbf P_j=\boldsymbol\Lambda_0+\sum_im_{ij}w_{ij}\mathbf x_i\mathbf x_i^\top`: the
+    free slopes one at a time with :math:`d_j` integrated out (precision
+    :math:`\mathbf P_{aa}-\mathbf p_{ad}\mathbf p_{ad}^\top/P_{dd}`, linear term
+    :math:`\mathbf r_a-\mathbf p_{ad}r_d/P_{dd}`), each truncated to be positive, then
+    :math:`d_j\mid\mathbf a_j\sim N((r_d-\mathbf p_{ad}^\top\mathbf a_j)/P_{dd},1/P_{dd})`.
+    """
+    assert data.slope_mask is not None
+    mw = data.mask * w
+    mwu = data.mask * wu
+    lam_a = 1.0 / prior.slope_sd**2
+    lam_d = 1.0 / prior.intercept_sd**2
+    n_factors = theta.shape[1]
+    p_aa = lam_a * jnp.eye(n_factors, dtype=theta.dtype) + jnp.einsum(
+        "ij,ik,il->jkl", mw, theta, theta
+    )
+    p_ad = mw.T @ theta
+    p_dd = lam_d + jnp.sum(mw, axis=0)
+    r_a = lam_a * prior.slope_mean + mwu.T @ theta
+    r_d = lam_d * prior.intercept_mean + jnp.sum(mwu, axis=0)
+    schur = p_aa - p_ad[:, :, None] * p_ad[:, None, :] / p_dd[:, None, None]
+    linear = r_a - p_ad * (r_d / p_dd)[:, None]
+    key_a, key_d = jax.random.split(key)
+    a = _draw_slopes_coordinatewise(key_a, schur, linear, a, data.slope_mask)
+    mean_d = (r_d - jnp.sum(p_ad * a, axis=1)) / p_dd
+    d = mean_d + jax.random.normal(key_d, mean_d.shape, dtype=mean_d.dtype) / jnp.sqrt(p_dd)
+    return a, d
+
+
+def _draw_slopes_graded_factors(
+    key: Array, z: Array, theta: Array, a: Array, data: Data, prior: Prior
+) -> Array:
+    r"""Draw :math:`\mathbf a_j\mid Z,\boldsymbol\theta` (graded model, several factors; §43.16).
+
+    The regression of :math:`Z_{\cdot j}` on :math:`\boldsymbol\theta_i` without intercept,
+    precision :math:`\lambda_a\mathbf I+\sum_im_{ij}\boldsymbol\theta_i\boldsymbol\theta_i^\top`,
+    linear term :math:`\lambda_a\mu_a+\sum_im_{ij}\boldsymbol\theta_iZ_{ij}`, free slopes one at a
+    time, each truncated to be positive.
+    """
+    assert data.slope_mask is not None
+    lam_a = 1.0 / prior.slope_sd**2
+    n_factors = theta.shape[1]
+    precision = lam_a * jnp.eye(n_factors, dtype=theta.dtype) + jnp.einsum(
+        "ij,ik,il->jkl", data.mask, theta, theta
+    )
+    linear = lam_a * prior.slope_mean + (data.mask * z).T @ theta
+    return _draw_slopes_coordinatewise(key, precision, linear, a, data.slope_mask)
+
+
+def _masked_hessian(hess: Array, b_mask: Array) -> Array:
+    """Keep the free block of per-item Hessians and put -1 on the diagonal of fixed coordinates."""
+    pair = b_mask[:, :, None] * b_mask[:, None, :]
+    eye = jnp.eye(b_mask.shape[1], dtype=hess.dtype)[None, :, :]
+    return pair * hess - (1.0 - b_mask)[:, :, None] * eye
+
+
+def _item_log_posterior_factors(
+    b: Array, theta: Array, data: Data, prior: Prior, logistic: bool
+) -> tuple[Array, Array, Array]:
+    r"""Item log posteriors given :math:`\boldsymbol\theta`, augmentation integrated out (§43.16).
+
+    With :math:`\mathbf b_j=(\mathbf a_j,d_j)` and :math:`\mathbf x_i=(\boldsymbol\theta_i,1)`:
+    :math:`\ell_j=\sum_im_{ij}\log F(s_{ij}\mathbf b_j^\top\mathbf x_i)-\tfrac{\lambda_a}2
+    \sum_kq_{jk}(a_{jk}-\mu_a)^2-\tfrac{\lambda_d}2(d_j-\mu_d)^2`, gradient
+    :math:`\sum_im_{ij}\lambda_{ij}\mathbf x_i-\dots` and Hessian
+    :math:`\sum_im_{ij}c_{ij}\mathbf x_i\mathbf x_i^\top-\boldsymbol\Lambda_0` (``_link_terms``).
+    Fixed slopes get gradient 0 and Hessian :math:`-1` on their diagonal, so Newton leaves them
+    at 0. Returns values (J,), gradients (J, K+1) and Hessians (J, K+1, K+1).
+    """
+    assert data.slope_mask is not None
+    n_factors = theta.shape[1]
+    a, d = b[:, :n_factors], b[:, n_factors]
+    eta = theta @ a.T + d[None, :]
+    log_cdf, lam, curvature = _link_terms(eta, data, logistic)
+    m = data.mask
+    q = data.slope_mask
+    lam_a = 1.0 / prior.slope_sd**2
+    lam_d = 1.0 / prior.intercept_sd**2
+    x = jnp.concatenate([theta, jnp.ones((theta.shape[0], 1), dtype=theta.dtype)], axis=1)
+    value = (
+        jnp.sum(m * log_cdf, axis=0)
+        - 0.5 * lam_a * jnp.sum(q * (a - prior.slope_mean) ** 2, axis=1)
+        - 0.5 * lam_d * (d - prior.intercept_mean) ** 2
+    )
+    prior_grad = jnp.concatenate(
+        [lam_a * (a - prior.slope_mean), (lam_d * (d - prior.intercept_mean))[:, None]], axis=1
+    )
+    b_mask = jnp.concatenate([q, jnp.ones((q.shape[0], 1), dtype=q.dtype)], axis=1)
+    grad = b_mask * ((m * lam).T @ x - prior_grad)
+    prior_diag = jnp.concatenate(
+        [jnp.full((n_factors,), lam_a, dtype=theta.dtype), jnp.reshape(lam_d, (1,))]
+    )
+    hess = jnp.einsum("ij,ik,il->jkl", m * curvature, x, x) - jnp.diag(prior_diag)[None, :, :]
+    return value, grad, _masked_hessian(hess, b_mask)
+
+
+def _collapsed_items_factors(
+    key: Array, state: State, data: Data, prior: Prior, newton_steps: int, logistic: bool
+) -> tuple[State, Array]:
+    r"""Collapsed item step with several factors (DESIGN.md §43.16).
+
+    Independence Metropolis on :math:`p(\mathbf a_j,d_j\mid\boldsymbol\theta,y)` with the Laplace
+    proposal after ``newton_steps`` Newton steps (capped at length 1) from the prior means, as in
+    :func:`_collapsed_items`; fixed slopes stay 0 (masked noise) and proposals with a free slope
+    :math:`\le0` are rejected.
+    """
+    assert data.slope_mask is not None
+    theta = state.theta
+    q = data.slope_mask
+    n_items, n_factors = q.shape
+    b_mask = jnp.concatenate([q, jnp.ones((n_items, 1), dtype=q.dtype)], axis=1)
+    start = jnp.concatenate(
+        [q * prior.slope_mean, jnp.broadcast_to(prior.intercept_mean, (n_items, 1))], axis=1
+    ).astype(theta.dtype)
+
+    def newton(_step: Array, b: Array) -> Array:
+        _, grad, hess = _item_log_posterior_factors(b, theta, data, prior, logistic)
+        step: Array = -jnp.linalg.solve(hess, grad[..., None])[..., 0]
+        norm = jnp.linalg.norm(step, axis=-1, keepdims=True)
+        damped: Array = b + step * jnp.minimum(1.0, 1.0 / jnp.maximum(norm, 1e-300))
+        return damped
+
+    mode = jax.lax.fori_loop(0, newton_steps, newton, start)
+    _, _, hess = _item_log_posterior_factors(mode, theta, data, prior, logistic)
+    chol = jnp.linalg.cholesky(jnp.linalg.inv(-hess))
+    key_p, key_u = jax.random.split(key)
+    noise = b_mask * jax.random.normal(key_p, (n_items, n_factors + 1), dtype=theta.dtype)
+    proposal = b_mask * (mode + jnp.einsum("jkl,jl->jk", chol, noise))
+    precision = -hess
+
+    def log_q(b: Array) -> Array:
+        r = b - mode
+        return -0.5 * jnp.einsum("jk,jkl,jl->j", r, precision, r)
+
+    current = jnp.concatenate([state.a, state.d[:, None]], axis=1)
+    lp_prop = _item_log_posterior_factors(proposal, theta, data, prior, logistic)[0]
+    lp_cur = _item_log_posterior_factors(current, theta, data, prior, logistic)[0]
+    log_ratio = lp_prop - lp_cur - log_q(proposal) + log_q(current)
+    positive = jnp.all(jnp.where(q > 0.0, proposal[:, :n_factors] > 0.0, True), axis=1)
+    log_ratio = jnp.where(positive, log_ratio, -jnp.inf)
+    log_ratio = jnp.where(jnp.isnan(log_ratio), -jnp.inf, log_ratio)
+    accept = jnp.log(jax.random.uniform(key_u, (n_items,), dtype=theta.dtype)) < log_ratio
+    new = jnp.where(accept[:, None], proposal, current)
+    return (
+        state._replace(a=new[:, :n_factors], d=new[:, n_factors]),
+        jnp.mean(accept.astype(theta.dtype)),
+    )
+
+
+def _graded_item_log_posterior_factors(
+    b: Array,
+    theta: Array,
+    code: Array,
+    observed: Array,
+    slope_mask: Array,
+    threshold_mask: Array,
+    prior: Prior,
+) -> Array:
+    r"""Log posterior of one graded item with several factors, :math:`Z` integrated out (§43.16).
+
+    :math:`\mathbf b=(\mathbf a,d_1,\dots,d_{K_{\max}-1})`, :math:`\eta_i=\mathbf a^\top
+    \boldsymbol\theta_i`; the target of :func:`_graded_item_log_posterior` with the free slopes'
+    priors. Fixed slopes and padded thresholds get a standard normal stand-in term.
+    """
+    n_factors = theta.shape[1]
+    a, d = b[:n_factors], b[n_factors:]
+    ext = _extended_thresholds(d[None, :], threshold_mask[None, :], _CUT_LIMIT)[0]
+    eta = theta @ a
+    upper = eta + ext[code]
+    lower = eta + ext[code + 1]
+    loglik = jnp.sum(jnp.where(observed, _log_prob_between(lower, upper), 0.0))
+    lam_a = 1.0 / prior.slope_sd**2
+    lam_d = 1.0 / prior.intercept_sd**2
+    log_prior = (
+        -0.5 * lam_a * jnp.sum(slope_mask * (a - prior.slope_mean) ** 2)
+        - 0.5 * jnp.sum((1.0 - slope_mask) * a**2)
+        - 0.5 * lam_d * jnp.sum(threshold_mask * (d - prior.intercept_mean) ** 2)
+        - 0.5 * jnp.sum((1.0 - threshold_mask) * d**2)
+    )
+    pair = threshold_mask[1:] > 0.0
+    ordered = jnp.all(jnp.where(pair, d[:-1] > d[1:], True))
+    return jnp.where(ordered, loglik + log_prior, -jnp.inf)
+
+
+def _collapsed_graded_items_factors(
+    key: Array,
+    state: State,
+    data: Data,
+    prior: Prior,
+    newton_steps: int,
+    proposal_ratio: bool,
+) -> tuple[State, Array]:
+    r"""Collapsed graded item step with several factors (DESIGN.md §43.16).
+
+    :func:`_collapsed_graded_items` on :math:`(\mathbf a_j,d_{j1},\dots)`: Newton from
+    :math:`\mu_a` on the free slopes and the data-only thresholds of :func:`_graded_start`, the
+    steps cut back to stay ordered, fixed slopes and padding held at 0 by masked noise.
+    """
+    assert data.threshold_mask is not None and data.slope_mask is not None
+    theta = state.theta
+    dtype = theta.dtype
+    m = data.threshold_mask
+    q = data.slope_mask
+    n_factors = q.shape[1]
+    code = data.y.astype(jnp.int32)
+    observed = data.mask > 0.0
+    b_mask = jnp.concatenate([q, m], axis=1)
+    pair = m[:, 1:] > 0.0
+
+    def log_post(b: Array, code_j: Array, observed_j: Array, q_j: Array, mask_j: Array) -> Array:
+        return _graded_item_log_posterior_factors(b, theta, code_j, observed_j, q_j, mask_j, prior)
+
+    axes = (0, 1, 1, 0, 0)
+    value = jax.vmap(log_post, in_axes=axes)
+    grad = jax.vmap(jax.grad(log_post), in_axes=axes)
+    hessian = jax.vmap(jax.hessian(log_post), in_axes=axes)
+
+    def newton(_step: Array, b: Array) -> Array:
+        g = grad(b, code, observed, q, m)
+        h = hessian(b, code, observed, q, m)
+        step: Array = -jnp.linalg.solve(h, g[..., None])[..., 0]
+        norm = jnp.linalg.norm(step, axis=-1, keepdims=True)
+        step = step * jnp.minimum(1.0, 1.0 / jnp.maximum(norm, 1e-300))
+        d, d_step = b[:, n_factors:], step[:, n_factors:]
+        gap = d[:, :-1] - d[:, 1:]
+        gap_step = d_step[:, :-1] - d_step[:, 1:]
+        to_boundary = jnp.where(
+            pair & (gap_step < 0.0), gap / jnp.where(gap_step < 0.0, -gap_step, 1.0), jnp.inf
+        )
+        fraction = jnp.minimum(1.0, 0.95 * jnp.min(to_boundary, axis=1, initial=jnp.inf))
+        moved: Array = b + fraction[:, None] * step
+        return moved
+
+    thresholds = _graded_start(data, prior, dtype)[:, 1:]
+    start = jnp.concatenate([(q * prior.slope_mean).astype(dtype), thresholds], axis=1)
+    mode = jax.lax.fori_loop(0, newton_steps, newton, start)
+    precision = -hessian(mode, code, observed, q, m)
+    chol = jnp.linalg.cholesky(jnp.linalg.inv(precision))
+    key_p, key_u = jax.random.split(key)
+    noise = b_mask * jax.random.normal(key_p, mode.shape, dtype=dtype)
+    proposal = b_mask * (mode + jnp.einsum("jkl,jl->jk", chol, noise))
+
+    def log_q(b: Array) -> Array:
+        r = b - mode
+        return -0.5 * jnp.einsum("jk,jkl,jl->j", r, precision, r)
+
+    current = jnp.concatenate([state.a, state.d], axis=1)
+    log_ratio = value(proposal, code, observed, q, m) - value(current, code, observed, q, m)
+    if proposal_ratio:
+        log_ratio = log_ratio - log_q(proposal) + log_q(current)
+    positive = jnp.all(jnp.where(q > 0.0, proposal[:, :n_factors] > 0.0, True), axis=1)
+    log_ratio = jnp.where(positive, log_ratio, -jnp.inf)
+    log_ratio = jnp.where(jnp.isnan(log_ratio), -jnp.inf, log_ratio)
+    accept = jnp.log(jax.random.uniform(key_u, (m.shape[0],), dtype=dtype)) < log_ratio
+    new = jnp.where(accept[:, None], proposal, current)
+    return (
+        state._replace(a=new[:, :n_factors], d=new[:, n_factors:]),
+        jnp.mean(accept.astype(dtype)),
+    )
+
+
+def _partial_correlation_pairs(n_factors: int) -> list[tuple[int, int]]:
+    """Pairs :math:`(k, l)`, :math:`k<l`, of the canonical partial correlations, row by row."""
+    return [(k, row) for row in range(1, n_factors) for k in range(row)]
+
+
+def _cholesky_from_partial_correlations(z: Array, n_factors: int) -> Array:
+    r"""Cholesky factor of the correlation matrix from the C-vine partial correlations.
+
+    :math:`L_{11}=1`, :math:`L_{l1}=z_{1l}`, :math:`L_{lk}=z_{kl}(1-\sum_{m<k}L_{lm}^2)^{1/2}`,
+    :math:`L_{ll}=(1-\sum_{m<l}L_{lm}^2)^{1/2}` (Joe, 2006; Lewandowski, Kurowicka & Joe, 2009).
+    ``z`` is ordered as :func:`_partial_correlation_pairs`.
+    """
+    rows = [jnp.zeros(n_factors, dtype=z.dtype).at[0].set(1.0)]
+    index = 0
+    for row in range(1, n_factors):
+        entries = []
+        remaining = jnp.ones((), dtype=z.dtype)
+        for _k in range(row):
+            value = z[index] * jnp.sqrt(remaining)
+            entries.append(value)
+            remaining = remaining - value**2
+            index += 1
+        entries.append(jnp.sqrt(remaining))
+        entries += [jnp.zeros((), dtype=z.dtype)] * (n_factors - row - 1)
+        rows.append(jnp.stack(entries))
+    return jnp.stack(rows)
+
+
+def _partial_correlations_from_cholesky(chol: Array) -> Array:
+    r"""Invert :func:`_cholesky_from_partial_correlations`.
+
+    :math:`z_{kl}=L_{lk}/(1-\sum_{m<k}L_{lm}^2)^{1/2}`.
+    """
+    n_factors = chol.shape[0]
+    values = []
+    for k, row in _partial_correlation_pairs(n_factors):
+        remaining = 1.0 - jnp.sum(chol[row, :k] ** 2)
+        values.append(chol[row, k] / jnp.sqrt(remaining))
+    return jnp.stack(values)
+
+
+def _log_one_minus_tanh_squared(y: Array) -> Array:
+    r""":math:`\log(1-\tanh^2y)=2\log2-2|y|-2\log(1+e^{-2|y|})`, accurate for large :math:`|y|`."""
+    t = jnp.abs(y)
+    return 2.0 * (jnp.log(2.0) - t - jnp.log1p(jnp.exp(-2.0 * t)))
+
+
+def _correlation_log_target(
+    y: Array, scatter: Array, n_persons: Array, concentration: Array, jacobian: bool
+) -> Array:
+    r"""Log density of :math:`\mathbf y=\operatorname{atanh}\mathbf z` given the persons (§43.16).
+
+    :math:`\sum_{k<l}(\eta-N/2+(K-k-1)/2)\log(1-z_{kl}^2)-\tfrac12\operatorname{tr}
+    (\boldsymbol\Phi^{-1}\mathbf S)`: the LKJ prior :math:`|\boldsymbol\Phi|^{\eta-1}`, the
+    likelihood of :math:`N` persons with scatter :math:`\mathbf S`, the Jacobian
+    :math:`\prod(1-z_{kl}^2)^{(K-k-1)/2}` of :math:`\mathbf z\mapsto\boldsymbol\Phi` (Joe, 2006;
+    :math:`k` 1-based) and :math:`\prod(1-z_{kl}^2)` of :math:`\mathbf y\mapsto\mathbf z`.
+    ``jacobian=False`` (test only) drops both Jacobians.
+    """
+    n_factors = scatter.shape[0]
+    z = jnp.tanh(y)
+    chol = _cholesky_from_partial_correlations(z, n_factors)
+    log_one_minus = _log_one_minus_tanh_squared(y)
+    level = jnp.asarray([k for k, _row in _partial_correlation_pairs(n_factors)], dtype=y.dtype)
+    if jacobian:
+        coefficient = concentration - 0.5 * n_persons + 0.5 * (n_factors - level - 2.0)
+    else:
+        coefficient = concentration - 1.0 - 0.5 * n_persons + jnp.zeros_like(level)
+    half = jax.scipy.linalg.solve_triangular(chol, scatter, lower=True)
+    whitened = jax.scipy.linalg.solve_triangular(chol, half.T, lower=True)
+    return jnp.sum(coefficient * log_one_minus) - 0.5 * jnp.trace(whitened)
+
+
+def _draw_correlation(
+    key: Array, state: State, prior: Prior, newton_steps: int, jacobian: bool
+) -> tuple[State, Array]:
+    r"""Draw the factor correlation matrix given the persons (DESIGN.md §43.16).
+
+    Independence Metropolis on :math:`\mathbf y=\operatorname{atanh}\mathbf z` (C-vine partial
+    correlations) with the Laplace proposal :math:`N(\hat{\mathbf y},(-\nabla^2\log p)^{-1})`:
+    ``newton_steps`` Newton steps (capped at length 1) from the transformed sample correlation of
+    :math:`\boldsymbol\theta`, the negative Hessian's eigenvalues floored at :math:`10^{-8}`.
+    Returns the new state and the acceptance indicator.
+    """
+    assert state.correlation is not None and prior.correlation_concentration is not None
+    theta = state.theta
+    dtype = theta.dtype
+    n_persons = jnp.asarray(theta.shape[0], dtype=dtype)
+    scatter = theta.T @ theta
+    concentration = prior.correlation_concentration
+
+    def target(y: Array) -> Array:
+        return _correlation_log_target(y, scatter, n_persons, concentration, jacobian)
+
+    gradient = jax.grad(target)
+    hessian = jax.hessian(target)
+
+    def regularized_precision(y: Array) -> Array:
+        values, vectors = jnp.linalg.eigh(-hessian(y))
+        floored: Array = (vectors * jnp.maximum(values, 1e-8)) @ vectors.T
+        return floored
+
+    sd = jnp.sqrt(jnp.diag(scatter))
+    sample = scatter / (sd[:, None] * sd[None, :])
+    n_factors = scatter.shape[0]
+    sample = (sample + 1e-6 * jnp.eye(n_factors, dtype=dtype)) / (1.0 + 1e-6)
+    z0 = _partial_correlations_from_cholesky(jnp.linalg.cholesky(sample))
+    start = jnp.arctanh(jnp.clip(z0, -0.999, 0.999))
+
+    def newton(_step: Array, y: Array) -> Array:
+        step = jnp.linalg.solve(regularized_precision(y), gradient(y))
+        norm = jnp.linalg.norm(step)
+        moved: Array = y + step * jnp.minimum(1.0, 1.0 / jnp.maximum(norm, 1e-300))
+        return moved
+
+    mode = jax.lax.fori_loop(0, newton_steps, newton, start)
+    precision = regularized_precision(mode)
+    chol = jnp.linalg.cholesky(jnp.linalg.inv(precision))
+    key_p, key_u = jax.random.split(key)
+    proposal = mode + chol @ jax.random.normal(key_p, mode.shape, dtype=dtype)
+    current_z = _partial_correlations_from_cholesky(jnp.linalg.cholesky(state.correlation))
+    current = jnp.arctanh(jnp.clip(current_z, -1.0 + 1e-15, 1.0 - 1e-15))
+
+    def log_q(y: Array) -> Array:
+        r = y - mode
+        value: Array = -0.5 * r @ precision @ r
+        return value
+
+    log_ratio = target(proposal) - target(current) - log_q(proposal) + log_q(current)
+    log_ratio = jnp.where(jnp.isnan(log_ratio), -jnp.inf, log_ratio)
+    accept = jnp.log(jax.random.uniform(key_u, dtype=dtype)) < log_ratio
+    new_chol = _cholesky_from_partial_correlations(jnp.tanh(proposal), n_factors)
+    proposed = new_chol @ new_chol.T
+    # Exact unit diagonal and symmetry against rounding.
+    proposed = 0.5 * (proposed + proposed.T)
+    proposed = proposed.at[jnp.diag_indices(n_factors)].set(1.0)
+    correlation = jnp.where(accept, proposed, state.correlation)
+    return state._replace(correlation=correlation), accept.astype(dtype)
+
+
+def _population_factors(key: Array, state: State, data: Data, prior: Prior) -> tuple[State, Array]:
+    r"""Draw the population parameters of item 13 per factor (orthogonal factors; DESIGN.md §43.16).
+
+    Given the population parameters the factors are independent, so each factor's focal means
+    and SDs are drawn by :func:`_draw_population` on that factor's coordinates.
+    """
+    assert state.group_mean is not None and state.group_sd is not None
+    means, sds, rates = [], [], []
+    for k in range(state.theta.shape[1]):
+        view = state._replace(
+            theta=state.theta[:, k],
+            group_mean=state.group_mean[:, k],
+            group_sd=state.group_sd[:, k],
+        )
+        new, rate = _draw_population(_key_for(key, k), view, data, prior)
+        assert new.group_mean is not None and new.group_sd is not None
+        means.append(new.group_mean)
+        sds.append(new.group_sd)
+        rates.append(rate)
+    new_state = state._replace(group_mean=jnp.stack(means, 1), group_sd=jnp.stack(sds, 1))
+    return new_state, jnp.mean(jnp.stack(rates))
+
+
+def _location_move_factors(
+    key: Array, state: State, data: Data, prior: Prior, count_thresholds: bool = True
+) -> State:
+    r"""Exact draw along :math:`T_{\boldsymbol\mu}` with several factors (DESIGN.md §43.16).
+
+    :math:`\boldsymbol\theta_i\mapsto\boldsymbol\theta_i-\boldsymbol\mu`,
+    :math:`d_{jk}\mapsto d_{jk}+\mathbf a_j^\top\boldsymbol\mu`, and
+    :math:`\boldsymbol\mu_g\mapsto\boldsymbol\mu_g-\boldsymbol\mu` with groups;
+    :math:`\pi(\boldsymbol\mu)` is normal with precision
+    :math:`n_1\boldsymbol\Phi^{-1}+\sum_jn_j\mathbf a_j\mathbf a_j^\top/\sigma_d^2+(G-1)\mathbf I/
+    s_\mu^2` and linear term :math:`\boldsymbol\Phi^{-1}\sum_{i\in1}\boldsymbol\theta_i-
+    \sum_j\mathbf a_j\sum_k(d_{jk}-\mu_d)/\sigma_d^2+\sum_{g\ge2}(\boldsymbol\mu_g-m_\mu)/s_\mu^2`.
+    """
+    a = state.a
+    n_factors = a.shape[1]
+    dtype = a.dtype
+    lam_d = 1.0 / prior.intercept_sd**2
+    if state.d.ndim == 1:
+        counts = jnp.ones(a.shape[0], dtype=dtype)
+        deviation = state.d - prior.intercept_mean
+        threshold_mask = None
+    else:
+        assert data.threshold_mask is not None
+        threshold_mask = data.threshold_mask
+        if not count_thresholds:
+            threshold_mask = threshold_mask * (jnp.arange(threshold_mask.shape[1]) == 0)[None, :]
+        counts = jnp.sum(threshold_mask, axis=1)
+        deviation = jnp.sum(threshold_mask * (state.d - prior.intercept_mean), axis=1)
+    precision = lam_d * (a.T * counts[None, :]) @ a
+    linear = -lam_d * (a.T @ deviation)
+    grouped = state.group_mean is not None and data.group is not None
+    if grouped:
+        assert state.group_mean is not None and data.group is not None
+        assert data.group_size is not None
+        assert prior.group_mean_mean is not None and prior.group_mean_sd is not None
+        n_groups = state.group_mean.shape[0]
+        focal = (jnp.arange(n_groups) > 0)[:, None]
+        lam_mu = 1.0 / prior.group_mean_sd**2
+        reference = (data.group == 0)[:, None]
+        n_reference = data.group_size[0]
+        theta_sum = jnp.sum(jnp.where(reference, state.theta, 0.0), axis=0)
+        precision = precision + (n_groups - 1) * lam_mu * jnp.eye(n_factors, dtype=dtype)
+        linear = linear + lam_mu * jnp.sum(
+            jnp.where(focal, state.group_mean - prior.group_mean_mean, 0.0), axis=0
+        )
+    else:
+        n_reference = jnp.asarray(state.theta.shape[0], dtype=dtype)
+        theta_sum = jnp.sum(state.theta, axis=0)
+    if state.correlation is not None:
+        inverse = jnp.linalg.inv(state.correlation)
+        precision = precision + n_reference * inverse
+        linear = linear + inverse @ theta_sum
+    else:
+        precision = precision + n_reference * jnp.eye(n_factors, dtype=dtype)
+        linear = linear + theta_sum
+    chol = jnp.linalg.cholesky(precision)
+    mean = jax.scipy.linalg.cho_solve((chol, True), linear)
+    noise = jax.random.normal(key, (n_factors,), dtype=dtype)
+    mu = mean + jax.scipy.linalg.solve_triangular(chol.T, noise, lower=False)
+    shift = a @ mu
+    d = state.d + shift if threshold_mask is None else state.d + threshold_mask * shift[:, None]
+    new = state._replace(theta=state.theta - mu[None, :], d=d)
+    if grouped:
+        assert state.group_mean is not None
+        focal = (jnp.arange(state.group_mean.shape[0]) > 0)[:, None]
+        new = new._replace(group_mean=jnp.where(focal, state.group_mean - mu[None, :], 0.0))
+    return new
+
+
+def _scale_move_factor(
+    key: Array,
+    state: State,
+    data: Data,
+    prior: Prior,
+    factor: int,
+    shape_offset: float,
+    cross_term: bool,
+) -> tuple[State, Array]:
+    r"""Scale move of one factor with :math:`\boldsymbol\Phi` fixed (DESIGN.md §43.16).
+
+    :math:`\theta_{ik}\mapsto\theta_{ik}/s`, :math:`a_{jk}\mapsto a_{jk}s`.
+
+    In :math:`v=-\log s`, :math:`\log\pi(v)=(N-J_k)v-\tfrac12A_ke^{2v}-B_ke^v+\sum_j\log
+    \pi_a(a_{jk}e^{-v})`. Orthogonal factors (and one factor): :math:`B_k=0` and the exact
+    proposal :math:`s^{-2}\sim\mathrm{Gamma}((N-J_k)/2,A_k/2)` of :func:`_scale_move` (with groups
+    the reference persons pin the scale and the focal groups' :math:`\mu_{gk}`,
+    :math:`\sigma_{gk}` move along). Correlated factors: the Laplace proposal in :math:`v` of the
+    first three terms. ``cross_term=False`` (test only) uses the orthogonal move for correlated
+    factors. Independence Metropolis from the identity in both cases.
+    """
+    assert data.slope_mask is not None
+    k = factor
+    dtype = state.theta.dtype
+    free = data.slope_mask[:, k]
+    n_free = jnp.sum(free)
+    theta_k = state.theta[:, k]
+    a_k = state.a[:, k]
+    key_g, key_u = jax.random.split(key)
+
+    def log_slope_prior(slopes: Array) -> Array:
+        return -0.5 * jnp.sum(free * ((slopes - prior.slope_mean) / prior.slope_sd) ** 2)
+
+    grouped = state.group_mean is not None and data.group is not None
+    correlated = state.correlation is not None and cross_term
+    if correlated:
+        assert state.correlation is not None
+        inverse = jnp.linalg.inv(state.correlation)
+        quad = inverse[k, k] * jnp.sum(theta_k**2)
+        others = state.theta @ inverse[:, k] - inverse[k, k] * theta_k
+        cross = jnp.sum(theta_k * others)
+        count = state.theta.shape[0] - n_free + 2.0 * shape_offset
+        root = jnp.sqrt(cross**2 + 4.0 * quad * count)
+        mode = jnp.log((root - cross) / (2.0 * quad))
+        sd = 1.0 / jnp.sqrt(jnp.exp(mode) * root)
+        v = mode + sd * jax.random.normal(key_g, dtype=dtype)
+
+        def log_target(v: Array) -> Array:
+            value: Array = count * v - 0.5 * quad * jnp.exp(2.0 * v) - cross * jnp.exp(v)
+            return value
+
+        def log_q(v: Array) -> Array:
+            return -0.5 * ((v - mode) / sd) ** 2
+
+        zero = jnp.zeros((), dtype=dtype)
+        s = jnp.exp(-v)
+        log_ratio = (
+            (log_target(v) - log_target(zero) - log_q(v) + log_q(zero))
+            + log_slope_prior(a_k * s)
+            - log_slope_prior(a_k)
+        )
+    else:
+        shape: Array
+        if grouped:
+            assert data.group is not None and data.group_size is not None
+            assert state.group_mean is not None
+            n_groups = state.group_mean.shape[0]
+            reference = data.group == 0
+            shape = 0.5 * (data.group_size[0] + 2.0 * (n_groups - 1) - n_free) + shape_offset
+            rate = 0.5 * jnp.sum(jnp.where(reference, theta_k**2, 0.0))
+        else:
+            shape = 0.5 * (state.theta.shape[0] - n_free) + shape_offset
+            rate = 0.5 * jnp.sum(theta_k**2)
+        precision_ratio = jax.random.gamma(key_g, shape, dtype=dtype) / rate
+        s = 1.0 / jnp.sqrt(precision_ratio)
+        log_ratio = log_slope_prior(a_k * s) - log_slope_prior(a_k)
+    moved = state._replace(
+        theta=state.theta.at[:, k].set(theta_k / s), a=state.a.at[:, k].set(a_k * s)
+    )
+    if grouped:
+        assert state.group_mean is not None and state.group_sd is not None
+        assert prior.group_mean_mean is not None and prior.group_mean_sd is not None
+        assert prior.group_sd_mean is not None and prior.group_sd_sd is not None
+        focal = jnp.arange(state.group_mean.shape[0]) > 0
+        mean_k, sd_k = state.group_mean[:, k], state.group_sd[:, k]
+        mean_mean, mean_sd = prior.group_mean_mean, prior.group_mean_sd
+        sd_mean, sd_sd = prior.group_sd_mean, prior.group_sd_sd
+
+        def log_population_prior(mean: Array, sd: Array) -> Array:
+            z_mean = (mean - mean_mean) / mean_sd
+            z_sd = (sd - sd_mean) / sd_sd
+            return -0.5 * jnp.sum(jnp.where(focal, z_mean**2 + z_sd**2, 0.0))
+
+        log_ratio = (
+            log_ratio
+            + log_population_prior(mean_k / s, sd_k / s)
+            - log_population_prior(mean_k, sd_k)
+        )
+        moved = moved._replace(
+            group_mean=state.group_mean.at[:, k].set(jnp.where(focal, mean_k / s, 0.0)),
+            group_sd=state.group_sd.at[:, k].set(jnp.where(focal, sd_k / s, 1.0)),
+        )
+    accept = jnp.log(jax.random.uniform(key_u, dtype=log_ratio.dtype)) < log_ratio
+    new = jax.tree.map(lambda m, c: jnp.where(accept, m, c), moved, state)
+    return new, accept.astype(dtype)
+
+
+def _sweep_factors(
+    key: Array, state: State, data: Data, prior: Prior, moves: Moves
+) -> tuple[State, Array]:
+    r"""One sweep with several factors (DESIGN.md §43.16).
+
+    The augmentation (Albert's :math:`Z`, Pólya–Gamma :math:`\omega`, or the graded model's
+    two-sided :math:`Z`), the persons from their multivariate normal, the items (collapsed or
+    augmented), the correlation matrix (correlated factors), the population step per factor
+    (orthogonal factors with groups), then the location move and one scale move per factor. The
+    random streams follow :func:`sweep`, so with one factor the draws are those of the one-factor
+    sweep. Returns the new state and the acceptance ``[scale moves (mean over factors), item
+    step, group SD step, correlation step]``.
+    """
+    if data.slope_mask is None or state.theta.ndim != 2 or state.a.ndim != 2:
+        raise SpecificationError("several factors need data.slope_mask and 2-D theta and slopes")
+    if moves.interweave or moves.common_slope:
+        raise SpecificationError(
+            "several factors are not available with interweave or common_slope"
+        )
+    grouped = state.group_mean is not None
+    if grouped and state.correlation is not None:
+        raise SpecificationError("several groups need orthogonal factors (correlation None)")
+    if state.correlation is not None and prior.correlation_concentration is None:
+        raise SpecificationError("correlated factors need prior.correlation_concentration")
+    if moves.graded:
+        if data.threshold_mask is None or state.d.ndim != 2:
+            raise SpecificationError(
+                "the graded model needs data.threshold_mask and 2-D thresholds"
+            )
+        if moves.logistic:
+            raise SpecificationError("the graded model is probit only")
+    key_z, key_t, key_i, key_l, key_s = jax.random.split(key, 5)
+    zero = jnp.zeros((), dtype=state.theta.dtype)
+    if moves.graded:
+        upper_d, lower_d = _category_bounds(state.d, data, jnp.inf)
+        mean = state.theta @ state.a.T
+        z = mean + std_normal_between(key_z, -upper_d - mean, -lower_d - mean)
+        theta = _draw_theta_factors(key_t, jnp.ones_like(z), z, state, data, intercept=False)
+        moved = state._replace(theta=theta)
+        if moves.collapsed_items:
+            state, item_accept = _collapsed_graded_items_factors(
+                key_i, moved, data, prior, moves.newton_steps, moves.threshold_proposal_ratio
+            )
+        else:
+            key_a, key_d = jax.random.split(key_i)
+            a = _draw_slopes_graded_factors(key_a, z, theta, state.a, data, prior)
+            d = _draw_thresholds_graded(key_d, z, state.d, data, prior)
+            state, item_accept = moved._replace(a=a, d=d), zero
+    else:
+        eta = _linear_predictor_factors(state)
+        if moves.logistic:
+            w = polya_gamma(key_z, eta)
+            wu = data.y - 0.5
+        else:
+            sign = 2.0 * data.y - 1.0
+            z = eta + sign * std_normal_above(key_z, -sign * eta)
+            w, wu = jnp.ones_like(z), z
+        theta = _draw_theta_factors(key_t, w, wu, state, data)
+        moved = state._replace(theta=theta)
+        if moves.collapsed_items:
+            state, item_accept = _collapsed_items_factors(
+                key_i, moved, data, prior, moves.newton_steps, moves.logistic
+            )
+        else:
+            a, d = _draw_items_factors(key_i, w, wu, theta, state.a, data, prior)
+            state, item_accept = moved._replace(a=a, d=d), zero
+    correlation_accept = zero
+    if state.correlation is not None:
+        state, correlation_accept = _draw_correlation(
+            jax.random.fold_in(key_t, 2),
+            state,
+            prior,
+            moves.newton_steps,
+            moves.correlation_jacobian,
+        )
+    population_accept = zero
+    if grouped:
+        state, population_accept = _population_factors(
+            jax.random.fold_in(key_t, 1), state, data, prior
+        )
+    if moves.location:
+        if grouped and not moves.move_group_means:
+            raise SpecificationError("move_group_means=False is not available with factors")
+        state = _location_move_factors(key_l, state, data, prior, moves.count_thresholds)
+    scale_accept = zero
+    if moves.scale:
+        rates = []
+        for k in range(state.theta.shape[1]):
+            state, rate = _scale_move_factor(
+                _key_for(key_s, k),
+                state,
+                data,
+                prior,
+                k,
+                moves.scale_shape_offset,
+                moves.scale_cross_term,
+            )
+            rates.append(rate)
+        scale_accept = jnp.mean(jnp.stack(rates))
+    return state, jnp.stack([scale_accept, item_accept, population_accept, correlation_accept])
+
+
 class ChainOutput(NamedTuple):
     """Output of :func:`run_chains`, each with a leading chain axis.
 
     ``acceptance`` has the three rates of :func:`sweep`; ``group_mean`` and ``group_sd`` are the
     population draws with several groups, ``None`` with one; ``g`` the 3PL's lower asymptotes,
-    ``None`` without guessing.
+    ``None`` without guessing; ``correlation`` holds the draws of the factor correlation matrix
+    (``None`` without correlated factors).
     """
 
     a: Array
@@ -1373,6 +2177,7 @@ class ChainOutput(NamedTuple):
     group_mean: Array | None = None
     group_sd: Array | None = None
     g: Array | None = None
+    correlation: Array | None = None
 
 
 def _run_one_chain(
@@ -1393,14 +2198,14 @@ def _run_one_chain(
         return sweep(k, state, data, prior, moves)[0], None
 
     state, _ = jax.lax.scan(warmup_step, init, jax.random.split(key_warmup, n_warmup))
-    n_persons = init.theta.shape[0]
-    zeros = jnp.zeros(n_persons, dtype=init.theta.dtype)
+    zeros = jnp.zeros(init.theta.shape, dtype=init.theta.dtype)
+    n_rates = jax.eval_shape(lambda: sweep(key_draws, init, data, prior, moves)[1]).shape
 
     def draw_step(
         carry: tuple[State, Array, Array, Array, Array], k: Array
     ) -> tuple[
         tuple[State, Array, Array, Array, Array],
-        tuple[Array, Array, Array | None, Array | None, Array | None, Array | None],
+        tuple[Array, Array, Array | None, Array | None, Array | None, Array | None, Array | None],
     ]:
         state, accepted_total, mean, m2, count = carry
 
@@ -1425,18 +2230,19 @@ def _run_one_chain(
             state.group_mean,
             state.group_sd,
             state.g,
+            state.correlation,
         )
         return (state, accepted_total, mean, m2, count), out
 
     carry0 = (
         state,
-        jnp.zeros(3, dtype=zeros.dtype),
+        jnp.zeros(n_rates, dtype=zeros.dtype),
         zeros,
         zeros,
         jnp.zeros((), dtype=zeros.dtype),
     )
-    (_, accepted_total, mean, m2, _), (a, d, theta, group_mean, group_sd, g) = jax.lax.scan(
-        draw_step, carry0, jax.random.split(key_draws, n_draws)
+    (_, accepted_total, mean, m2, _), (a, d, theta, group_mean, group_sd, g, correlation) = (
+        jax.lax.scan(draw_step, carry0, jax.random.split(key_draws, n_draws))
     )
     return ChainOutput(
         a=a,
@@ -1448,6 +2254,7 @@ def _run_one_chain(
         group_mean=group_mean,
         group_sd=group_sd,
         g=g,
+        correlation=correlation,
     )
 
 
