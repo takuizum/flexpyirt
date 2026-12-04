@@ -6769,7 +6769,9 @@ existing quadrature grid.
 
       Measured 2026-12-04 with $J=10$, 4 chains × 2,000 draws after 1,000 warm-up sweeps, timed on
       a compiled run, on the CPU of a Linux host (Intel Xeon 2.80 GHz, 16 vCPUs), not the machine
-      of the probit table, so the seconds compare only within this table. Smallest bulk ESS of the
+      of the probit table, so the seconds compare only within this table. The host is a shared VM:
+      repeated runs of the same variant varied by about ±20% in seconds (ESS and $\hat R$ are fixed
+      by the seed). Smallest bulk ESS of the
       slopes / intercepts, largest $\hat R$, smallest ESS per second; $N=2000$:
 
       | item step | location | scale | ESS $a$ | ESS $d$ | $\hat R$ | s | ESS/s |
