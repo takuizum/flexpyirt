@@ -7998,7 +7998,12 @@ existing quadrature grid.
       `validation/numpyro/v95p_rasch_groups_reference.py` writes
       `tests/reference/gibbs/v95p_rasch_groups_numpyro.json`, compared as in V95g: the
       posterior means and SDs of $\tau$, every $d_j$, $\mu_g$ and $\sigma_g$ ($\theta$ scale)
-      within 4 MCSE of the difference, every person within 4.5.
+      within 4 MCSE of the difference, every person within 4.5. Case: 250/150/100 persons, 8
+      items, $\tau=1.3$, 5% missing; NUTS 4 × 20,000 draws thinned by 2 (no divergences, largest
+      $\hat R$ 1.0004) against 4 × 5,000 Gibbs draws (2026-12-04: largest 1.2 for $\tau$, 2.5 for
+      the intercepts, 1.8 for $\mu_g$ and $\sigma_g$, 3.6 for the persons, mean $z^2$ 1.12). The
+      joint-distribution test: largest 1.9 for the correct sweeps, 26 and 69 MCSE for the broken
+      location and scale moves.
 
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.

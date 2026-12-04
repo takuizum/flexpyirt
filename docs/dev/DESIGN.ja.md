@@ -6041,7 +6041,10 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       スクリプト `validation/numpyro/v95p_rasch_groups_reference.py` が
       `tests/reference/gibbs/v95p_rasch_groups_numpyro.json` を書き出し、V95g と同じく比べる: $\tau$、すべての
       $d_j$、$\mu_g$、$\sigma_g$（$\theta$ の尺度）の事後平均と SD が差の MCSE の 4 倍以内、受検者はすべて 4.5 倍
-      以内。
+      以内。ケース: 250/150/100 人、8 項目、$\tau=1.3$、欠測 5%。NUTS 4 × 20,000 抽出を 2 で間引き（発散なし、最大の
+      $\hat R$ 1.0004）、ギブス 4 × 5,000 抽出（2026-12-04: $\tau$ は最大 1.2、切片は 2.5、$\mu_g$ と $\sigma_g$ は 1.8、
+      受検者は 3.6、$z^2$ の平均 1.12）。同時分布の検定: 正しい掃引では最大 1.9、壊した位置と尺度の移動では MCSE の
+      26 倍と 69 倍。
 
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
