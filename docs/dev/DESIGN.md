@@ -7413,7 +7413,7 @@ existing quadrature grid.
       echelon zeros, $\boldsymbol\Phi=\mathbf I$). There the positivity of all slopes would be a
       real restriction (a rotated solution has negative loadings), so slopes of either sign with
       only the anchors' diagonal positive, and an alignment of the draws by rotation and sign
-      afterwards, would be needed; that is a separate piece of work.
+      afterwards, would be needed: item 17.
     - **Priors.** Each free slope $a_{jk}\sim N(\mu_a,\sigma_a^2)$ truncated to $a_{jk}>0$, $d_j$
       (or each threshold) as in items 3 and 14, all independent; $\boldsymbol\Phi\sim\mathrm{LKJ}
       (\eta)$ (Lewandowski, Kurowicka & Joe, 2009), $p(\boldsymbol\Phi)\propto|\boldsymbol\Phi|
@@ -7511,16 +7511,10 @@ existing quadrature grid.
       model (probit), the location move and the scale moves. **Not offered:** ASIS (its gain is for
       small $N$ only, item 5, and its feasible set becomes a $(K+1)$-dimensional polytope), the
       Rasch (common-slope) form (a multidimensional Rasch model has free factor variances with
-      fixed slopes, another parameterization), exploratory models, and **factors with guessing** (the 3PL of item 15). Given the
-      guessing indicators $W$ the multidimensional 2PL step would apply to the responses with
-      $W_{ij}=0$ unchanged, but the step that mixes the 3PL well, the joint step on
-      $(a_j,d_j,\operatorname{logit}g_j)$ with $W$ integrated out, would become a
-      $(|\mathbf q_j|+2)$-dimensional step with masked slopes. The location and scale moves would
-      carry over (they leave every $\eta_{ij}$ unchanged), but that step's masked gradient and
-      Hessian and the weaker identification of $g_j$ against several slopes would need their own
-      joint-distribution tests and a reference, so the combination is not cheap. `_run` raises `SpecificationError` when
-      guessing is combined with `factors=` (the public 3PL functions take no `factors=`), and
-      `sweep` raises it for `Moves(factors=True)` with a `State.g`.
+      fixed slopes, another parameterization) and exploratory models (item 17). **Factors with
+      guessing** (the 3PL of item 15) were refused at first, because the joint step on
+      $(a_j,d_j,\operatorname{logit}g_j)$ that mixes the 3PL well becomes a step with masked slopes
+      that needed its own joint-distribution tests and reference; item 18 adds them.
     - **Kernel.** `Moves(factors=True)` selects `_sweep_factors` inside `_gibbs.sweep`; `State.theta`
       is $(N,K)$, `State.a` is $(J,K)$, `State.correlation` is the $K\times K$ matrix
       (`None` for orthogonal factors), `Data.slope_mask` holds $\mathbf Q$, and
@@ -7556,11 +7550,239 @@ existing quadrature grid.
       free slopes `TruncatedNormal`): `validation/numpyro/v95l_factors_reference.py` →
       `tests/reference/gibbs/v95l_factors_numpyro.json` (item summaries, the correlation and a
       subset of persons), compared as in V95g.
+17. **Stage C: exploratory models (decision and implementation, 2026-12-04).** It completes item 16,
+    which left them out. `gibbs_probit_2pl`, `gibbs_logistic_2pl` and `gibbs_probit_graded` take
+    `factors=K`, an integer $K\ge2$: every item loads on every factor and the draws are rotated
+    afterwards (`rotation=`, `rotation_options=`).
+    - **API (decision).** An integer for `factors=` mirrors BA-EM, where
+      `Model.with_exploratory_factors(n_factors)` takes a count and `with_factors` a mapping: a
+      mapping names a pattern, a count only a dimension, so the two cannot be confused and no new
+      argument is needed for the model. The factors are named `F1`, …, `FK` as in BA-EM. As there,
+      $K\ge2$ and at least $K+1$ items (§41.3). `correlated=False` with an integer raises
+      `SpecificationError`: the sampling is always orthogonal, and whether the reported solution is
+      oblique is decided by the rotation, as for `FitResult.loadings()`. `rotation=` takes the
+      methods of `flexpyirt.rotate()` (`"varimax"`, `"quartimax"`, `"oblimin"`, `"quartimin"`,
+      `"geomin"`, `"promax"`, `"target"`) or `"none"`, default `"oblimin"` (the default of
+      `FitResult.loadings()` and `summary()`, and of mirt's `summary()`); `rotation_options` is
+      passed to `rotate()` (for example `{"gamma": 0.5}`, `{"target": B}`) and raises with a
+      confirmatory pattern or `factors=None`.
+    - **Model and prior.** $\boldsymbol\theta_i\sim N(\mathbf 0,\mathbf I_K)$, $\eta_{ij}=
+      \mathbf a_j^\top\boldsymbol\theta_i+d_j$ (graded: $+d_{jk}$), with
+      $\mathbf a_j\sim N(\mathbf 0,\sigma_a^2\mathbf I_K)$ for every item (no truncation, mean 0;
+      $\sigma_a$ is `GibbsPriors.slope_sd`, and `slope_mean` is not used), intercepts and
+      thresholds as before. This prior and the likelihood are invariant under
+      $\mathbf A\mapsto\mathbf A\mathbf R$, $\boldsymbol\theta_i\mapsto\mathbf R^\top
+      \boldsymbol\theta_i$ for every orthogonal $\mathbf R$, so the posterior is too.
+    - **Identification during sampling (decision): no constraint; rotate and align each draw
+      afterwards** (option (b) of the task; Aßmann, Boysen-Hogrefe & Pape, 2016; Erosheva &
+      Curtis, 2017; Papastamoulis & Ntzoufras, 2022). The alternative (a), a lower-triangular
+      loading matrix with a positive diagonal (Geweke & Zhou, 1996; Lopes & West, 2004), is what
+      the echelon zeros of BA-EM look like, but it is not equivalent here. In BA-EM the zeros are
+      a parameterization: the maximum of the likelihood, and so the rotated solution, do not depend
+      on which items are the anchors (§41.2; a unit test refits with other anchors). Under a prior
+      they are not. The prior on the constrained loadings is not the image of a rotation-invariant
+      prior, so the posterior of the rotated loadings depends on the anchors. When an anchor's
+      own loading is near 0 the posterior is multimodal across the positivity boundary and mixes
+      badly (Carvalho et al., 2008; the "choice of leaders"). Option (b) keeps the posterior
+      invariant, so every rotated summary has a posterior that depends on the data and the
+      criterion only, as the BA-EM rotation does. The sampler needs no constraint: the augmented
+      slope step is an exact multivariate normal draw (simpler than the truncated scan of item 16),
+      and the collapsed step drops its positivity rejection. The draws wander along the rotation
+      orbit, which does not matter for the rotated summaries, because each is a function of the
+      orbit.
+    - **Rotation and alignment of the draws (decision).** Per draw $s$, the standardized loadings
+      $\boldsymbol\lambda_{js}=(\mathbf a_{js}/c)/\sqrt{1+\lVert\mathbf a_{js}/c\rVert^2}$, with
+      $c=1.702$ for the logit (§41.6, mirt's `summary()`) and $c=1$ for the probit and the graded
+      model (the normal-ogive metric exactly); then:
+      1. **Reference orientation.** $\bar{\mathbf M}=S^{-1}\sum_s\boldsymbol\Lambda_s
+         \boldsymbol\Lambda_s^\top$ is invariant; its $K$ leading eigenvectors and eigenvalues give
+         $\mathbf L_0=\mathbf V_K\mathbf E_K^{1/2}$ (principal axes).
+      2. **Procrustes.** $\boldsymbol\Lambda_s\mathbf R_s$ with $\mathbf R_s=\mathbf U\mathbf V^\top$
+         from the SVD $\boldsymbol\Lambda_s^\top\mathbf L_0=\mathbf U\mathbf D\mathbf V^\top$
+         (Schönemann, 1966), which removes the drift along the orbit, so that every draw starts the
+         rotation in the same basin. Without it, a criterion with several local minima (geomin)
+         would land in different minima for different draws.
+      3. **Rotation.** `flexpyirt.rotate(Λ_s R_s, method=rotation, **rotation_options)` from the
+         identity start: the same code, criteria, defaults, Newton finish and reflection of
+         columns as `FitResult.loadings()` (§41.6). This gives $\boldsymbol\Lambda_s^*$,
+         $\boldsymbol\Phi_s$ and $\mathbf T_s$. One call per draw costs about 10 ms for oblimin
+         and 40 ms for geomin (8 items, 2 factors; measured 2026-12-04). Vectorizing GPA over draws
+         with `jax.vmap` was slower (a vectorized `while_loop` runs until the slowest draw stops)
+         and, without the Newton finish, left some geomin draws unconverged, so it is not used.
+      4. **Signs and order.** A rotation criterion is invariant under signed permutations of the
+         columns, so each draw is matched to a reference by the column permutation $\mathbf P_s$
+         and signs $\mathbf S_s$ maximizing $\operatorname{tr}(\mathbf S_s\mathbf P_s^\top
+         \boldsymbol\Lambda_s^{*\top}\boldsymbol\Lambda_{\text{ref}})$. This is a linear
+         assignment on $|\boldsymbol\Lambda_s^{*\top}\boldsymbol\Lambda_{\text{ref}}|$ (Kuhn, 1955;
+         `scipy.optimize.linear_sum_assignment`) with the signs of the matched entries. The first
+         reference is the rotation of $\mathbf L_0$; then the reference is the mean of the aligned
+         draws, repeated until no draw changes (at most 20 passes). This is the
+         sign-and-permutation step of Papastamoulis & Ntzoufras' (2022) rotation–sign–permutation
+         algorithm.
+      With $\mathbf G_s=\mathbf R_s\mathbf T_s^{-\top}\mathbf P_s\mathbf S_s$ (oblique;
+      $\mathbf T_s$ for an orthogonal rotation), the reported slopes are $\mathbf A_s\mathbf G_s$
+      (BA-EM's $\mathbf A^*$ of §41.7) and the persons are
+      $\mathbf S_s\mathbf P_s^\top\mathbf T_s^\top\mathbf R_s^\top\boldsymbol\theta_{is}$, which
+      keeps every $\eta_{ij}$. $\boldsymbol\Phi_s$ is permuted and reflected the same way.
+      `rotation="none"` stops after step 2 and step 4 (principal-axis orientation). Unlike BA-EM's
+      `"none"`, this does not depend on anchor items.
+    - **Summaries.** $\hat R$, bulk and tail ESS, MCSE and quantiles are those of `summary()`
+      computed on the aligned draws. The alignment uses all draws through the reference, as every
+      relabelling method does (Papastamoulis & Ntzoufras, 2022). Communalities
+      $h_{js}^2=\lVert\boldsymbol\lambda_{js}\rVert^2$, intercepts and thresholds are invariant
+      and need no alignment (with $\boldsymbol\theta\sim N(\mathbf 0,\mathbf I)$, $d_j$ is unchanged
+      by $\mathbf R$). `GibbsResult.loadings` holds $\boldsymbol\Lambda^*_s$ (chains, draws, items,
+      $K$), `communality` $h^2_s$, `a` the rotated slopes $\mathbf A_s\mathbf G_s$, and
+      `factor_correlation` $\boldsymbol\Phi_s$ (`None` for an orthogonal rotation). `summary()` has
+      rows `("F1", item)`, … for the loadings, `("h2", item)`, `("a1", item)`, … and
+      `("cor", "F1~F2")`. The running person moments of the kernel are in the sampling orientation,
+      so `theta_mean`/`theta_sd` come from the rotated person draws and need `store_theta=True`
+      (NaN otherwise).
+    - **Moves.** Kept: both links, both item steps, the graded model, the location move (exact; the
+      prior mean of $\mathbf a_j$ does not enter) and the per-factor scale moves of item 16 with
+      $\boldsymbol\Phi=\mathbf I$. A scale move multiplies a column of $\mathbf A$ by $s>0$ and keeps
+      every sign, so its Gamma proposal and slope-prior ratio are those of item 16 with $\mu_a=0$
+      and no truncation. A uniformly random rotation of $(\mathbf A,\boldsymbol\theta)$ would be
+      accepted with probability 1 and changes no rotated summary, so it is not added.
+      **Not offered:** several groups (refused, as BA-EM refuses them for exploratory models,
+      §41.3: focal-group means and SDs per factor are not invariant under rotation, so the
+      posterior would lose the invariance that the post-processing needs), guessing (as in item 16),
+      the Rasch form (no free slopes to rotate) and ASIS (as in item 16).
+    - **Kernel.** One static flag, `Moves(unconstrained_slopes=True)`, used only with
+      `factors=True`. In the augmented step (binary and graded) it draws $\mathbf a_j$ jointly from
+      $N(\mathbf Q_j^{-1}\mathbf t_j,\mathbf Q_j^{-1})$ (Cholesky), and in both collapsed steps it
+      drops the positivity rejection. The data carry an all-ones `slope_mask` and the prior
+      $\mu_a=0$. Confirmatory and one-factor draws do not pass through the flag, so they are
+      unchanged bit for bit. The rotation and alignment are NumPy and SciPy in the Python shell
+      (`_gibbs_exploratory.py`), outside jit.
+    - **Validation.** The joint-distribution test (item 9) with $K=2$ on rotation-invariant
+      statistics: the entries of $\mathbf A\mathbf A^\top$, $\lVert\boldsymbol\theta_i\rVert^2$,
+      $\mathbf a_j^\top\boldsymbol\theta_i$ and the intercepts or thresholds, for the plain sweep,
+      each move, all moves, the logistic link and graded items, with a broken variant failing it
+      (> 8 MCSE). Recovery of the loading matrix up to rotation: Tucker congruence above 0.95 per
+      factor after Procrustes to the truth. Agreement of the posterior means of the rotated
+      loadings with `fit()` of `with_exploratory_factors` and `loadings()` (logistic 2PL, moderate
+      $N$). The alignment on synthetic draws with known permutations and sign flips. Determinism and
+      specification errors.
+    - **External reference (V95m).** NUTS in NumPyro with the same model and priors (unconstrained
+      $\mathbf a_j\sim N(\mathbf 0,\sigma_a^2\mathbf I)$, $\boldsymbol\theta_i\sim N(\mathbf 0,
+      \mathbf I)$): `validation/numpyro/v95m_exploratory_reference.py` →
+      `tests/reference/gibbs/v95m_exploratory_numpyro.json`. Compared on rotation-invariant
+      quantities: communalities, intercepts, the off-diagonal entries of
+      $\boldsymbol\Lambda\boldsymbol\Lambda^\top$ and $\lVert\boldsymbol\theta_i\rVert^2$ for a
+      subset of persons, as in V95g. The rotated loadings of both samplers, each aligned by the
+      procedure above, are compared too.
+18. **Stage C: several factors with guessing (decision and implementation, 2026-12-04).** Item 16
+    refused the 3PL with `factors=`; this item adds it. `gibbs_probit_3pl` and `gibbs_logistic_3pl`
+    take `factors=` and `correlated=` as the 2PL samplers of item 16 do.
+    - **Model.** $P(y_{ij}=1\mid\boldsymbol\theta_i)=g_j+(1-g_j)F(\mathbf a_j^\top\boldsymbol\theta_i+
+      d_j)$ with $F=\Phi$ or the logistic function, the pattern $\mathbf Q$, $\boldsymbol\theta_i\sim
+      N(\mathbf 0,\boldsymbol\Phi)$ and the priors of item 16, and $g_j\sim\mathrm{Beta}(\alpha_g,
+      \beta_g)$ of item 15. This is the compensatory multidimensional 3PL that Béguin & Glas (2001)
+      sample with the same two augmentations ($W$ and Albert's $Z$, normal ogive).
+    - **Given $W$ (decision).** $W_{ij}$ is drawn as in item 15 with the full predictor
+      $\eta_{ij}=\mathbf a_j^\top\boldsymbol\theta_i+d_j$. Given $W$,
+      $P(W\mid\boldsymbol\theta,\mathbf a,\mathbf d)=\prod F(\eta_{ij})^{W_{ij}}(1-F(\eta_{ij}))^{1-W_{ij}}$
+      is the multidimensional 2PL of item 16 with $W$ as the responses, and $g$ enters only through
+      its Beta conditional. So every step of item 16 applies unchanged with $W$ in place of $y$: the
+      augmentation ($Z$ or $\omega$), the persons' multivariate normal, both item steps (the
+      augmented step with its coordinatewise truncated slopes, and the collapsed step with $Z$ or
+      $\omega$ integrated out and $W$ kept), and the correlation step, which depends on
+      $\boldsymbol\theta$ only. Both links.
+    - **Joint step with masked slopes (decision).** As in item 15, the draws given $W$ are followed
+      by an independence Metropolis step on $p(\mathbf a_j,d_j,g_j\mid\boldsymbol\theta,\mathbf y)$
+      with $W$ and the augmentation integrated out (van Dyk & Park, 2008), now in
+      $\mathbf b_j=(\mathbf a_j,d_j,\lambda_j)$, $\lambda_j=\operatorname{logit}g_j$, $K+2$
+      coordinates. The target is
+      $\sum_im_{ij}\{y_{ij}\log(g_j+(1-g_j)F(\eta_{ij}))+(1-y_{ij})\log((1-g_j)F(-\eta_{ij}))\}$ with
+      $\eta_{ij}=(\mathbf q_j\odot\mathbf a_j)^\top\boldsymbol\theta_i+d_j$, plus the normal priors of
+      the free slopes and $d_j$, plus $\alpha_g\log g_j+\beta_g\log(1-g_j)$ (the Beta prior times the
+      logit's Jacobian $g_j(1-g_j)$). The fixed slopes are padded coordinates, as in the collapsed
+      step of item 16: $\eta$ sees $\mathbf q_j\odot\mathbf a_j$, so their gradient and Hessian
+      entries are 0, and the Hessian gets $-1$ on their diagonal with no coupling. The eigenvalue
+      floor ($10^{-2}$ on the negative Hessian of all $K+2$ coordinates) then leaves them alone
+      (eigenvalue 1, an invariant subspace) and acts on the free block only, which is item 15's
+      floor restricted to the free coordinates. The start (every free slope at $\mu_a$, $d_j$ from
+      the proportion correct with the prior-mean guessing removed, $\sqrt2\,\Phi^{-1}(p_j)$ as in
+      item 15, $\lambda_j$ at the prior mean), the Newton steps and the proposal noise are masked,
+      so the fixed slopes are 0 at the start, the mode and the proposal and cancel in the ratio.
+      Because the floored precision is block diagonal, the proposal on the free coordinates is
+      the normal with the free block of the precision. There is **no Jacobian besides the logit's**:
+      the mask selects a coordinate subspace, and the free coordinates are the parameters
+      themselves. A proposal with any free slope $\le0$ is rejected (each free slope has a prior
+      truncated to be positive). With $K=1$ and every item on the factor this is item 15's step.
+    - **Moves (decision: unchanged).** The location move ($\boldsymbol\theta_i\mapsto
+      \boldsymbol\theta_i-\boldsymbol\mu$, $d_j\mapsto d_j+\mathbf a_j^\top\boldsymbol\mu$) and each
+      scale move ($\theta_{ik}\mapsto\theta_{ik}/s$, $a_{jk}\mapsto a_{jk}s$ with $\boldsymbol\Phi$
+      fixed) leave every $\eta_{ij}$ unchanged. The cross term $B_k$ of the scale moves comes from the
+      persons' prior $N(\mathbf 0,\boldsymbol\Phi)$, not from the likelihood. The correlation step
+      changes only $\boldsymbol\Phi$, which is not in the likelihood. None of them moves $g$. So
+      $P(\mathbf y\mid\boldsymbol\eta,\mathbf g)$ is invariant under each, and each targets
+      $p(\boldsymbol\theta,\mathbf a,\mathbf d,\boldsymbol\Phi\mid\mathbf g,\mathbf y)$ with the
+      ratios of item 16; the Beta prior does not enter. $W$ is stale after them and is redrawn at
+      the next sweep, as in item 15.
+    - **Sweep.** $W$; the augmentation; the persons; the items given $W$; $g\mid W$; the joint step
+      (`guessing_step="joint"`, the default); the correlation step; the population step
+      (orthogonal factors with groups); the location move; the scale moves. $W$, $g$ and the joint
+      step take their random numbers from `fold_in` of the augmentation's key, as in item 15, so
+      **with $K=1$ the factor sweep gives the 3PL draws of item 15** (largest relative difference
+      $1.3\times10^{-11}$ over 2 chains × 60 sweeps, both links, both `guessing_step` values, both item
+      steps, with groups).
+    - **Identification (decision).** The conditions of item 16 still hold and are still checked:
+      location and scale by the prior, rotation by the zeros of $\mathbf Q$, reflection by the
+      positive slopes. Guessing adds no rotational freedom, since $g_j$ belongs to one item and the
+      likelihood depends on $\boldsymbol\theta$ only through $\eta$. But $g_j$ is learned from the
+      low end of item $j$'s curve along $\mathbf a_j^\top\boldsymbol\theta$, that is, from persons
+      who are low on the factors the item loads on, and how well those persons are located depends
+      on how many items measure each factor. With two items on a factor, both with lower
+      asymptotes, $g_j$, $d_j$ and that factor's slopes trade off, and the factor is mostly
+      located through $\boldsymbol\Phi$. **Decision:** with guessing and $K\ge2$, every factor
+      needs at least three items with a free slope on it (the three-indicator rule; Bollen, 1989),
+      otherwise `IdentificationError`. This is a conservative rule, not a necessary condition (the
+      Beta prior keeps the posterior proper). It is not applied with $K=1$, which is item 15 and
+      has no such check.
+    - **Still refused.** Graded items with guessing and the Rasch form with guessing (item 15);
+      correlated factors with several groups, ASIS and the HMC item step with factors (item 16);
+      exploratory factors with guessing (item 17, developed in parallel; whichever of the two
+      merges second refuses `Moves(unconstrained_slopes=True)` with a `State.g` in `sweep`); the
+      4PL.
+    - **Kernel.** No new fields. `_sweep_factors` with a `State.g` draws $W$ by
+      `_draw_indicators` with the multi-factor predictor, runs the steps of item 16 on $W$, then
+      `_draw_guessing` and the new `_joint_guessing_items_factors`. `sweep` no longer refuses
+      `Moves(factors=True)` with a `State.g`, and still refuses graded items or `common_slope`
+      with it. Two new test-only flags break the sweep on purpose:
+      `guessing_all_factors=False` draws $W$ with the first factor's predictor
+      $\theta_{i1}a_{j1}+d_j$ only, and `joint_guessing_all_slopes=False` checks only the first
+      slope's sign in the joint step, as the one-factor step does.
+    - **Result.** As item 16, plus `g` and the rows `("g", item)` of item 15;
+      `settings["model"]` is `"3pl"` and `settings["n_factors"]` is $K$.
+    - **Validation.** The joint-distribution test (item 9) with the two-factor pattern of item 16
+      (two items per factor and a cross-loading item, so three items on each factor) and $g_j$
+      from a Beta(2, 5) prior: the sweep given $W$ alone (`guessing_step="conditional"`), each move,
+      the collapsed step, the joint step and everything together, probit and logit, correlated and
+      orthogonal, and orthogonal factors with three groups. Means and variances of slopes
+      (including the cross-loading), an intercept, two guessing parameters, both coordinates of a
+      $\theta$ and the correlation within 4 MCSE. Both broken flags must fail it (> 8 MCSE). $K=1$
+      against the 3PL kernel of item 15 draw for draw; recovery of loadings, the correlation and
+      $g$; determinism and specification errors.
+    - **External reference (V95n).** No R package samples this model with these priors (MCMCpack
+      has no 3PL; sirt's `mcmc.3pno.testlet` is a probit testlet model with its own priors).
+      NUTS in NumPyro with the same model and priors (logistic, two correlated factors with
+      cross-loadings): `validation/numpyro/v95n_factors_3pl_reference.py` →
+      `tests/reference/gibbs/v95n_factors_3pl_numpyro.json`, compared as in V95g. The ESS and
+      $\hat R$ of $g$ and of the correlation are reported for both samplers.
+    - **Mixing (measured on V95n).** 600 persons, 10 items, logistic, joint step, 4 chains × 5,000
+      draws after 1,000 warm-up (292 s): bulk ESS of $g_j$ 2,393 to 4,322 (median 3,225), largest
+      $\hat R$ 1.0020; the correlation 1,057, $\hat R$ 1.0025; slopes and intercepts 1,906 to 3,963.
+      Acceptance: joint step 0.78, correlation step 0.98, scale moves 0.88. The correlation has the
+      smallest ESS (not compared with the 2PL here); on simulated probit data
+      with 4 × 500 draws $\hat R$ reached 1.11, so short probit runs need more draws.
 19. **Stage C: correlated factors with several groups (decision and implementation, 2026-12-04).**
     Item 16 refused `factors=` with `correlated=True` together with `group=`. This item lifts that
     refusal for `gibbs_probit_2pl`, `gibbs_logistic_2pl` and `gibbs_probit_graded`. (Items 17 and
-    18 are the exploratory models and the factors with guessing, in their own pull requests; this
-    item does not depend on them.)
+    18 are the exploratory models and the factors with guessing; this item does not depend on
+    them. The three together, guessing with correlated factors and several groups, are refused
+    for now (`SpecificationError` in `_run`): each pair is tested, not the triple.)
     - **What BA-EM does (§15.43, `Model.with_groups`).** Each group's `Normal` applies to every
       factor, the `cor_ij` follow `with_factors(correlated=...)` **in every group, the reference
       group included**, and `Normal.free()` frees a focal group's factor means and variances
@@ -7702,6 +7924,7 @@ existing quadrature grid.
 - Albert, J. H. (1992). Bayesian estimation of normal ogive item response curves using Gibbs sampling. *Journal of Educational Statistics*, 17(3), 251–269.
 - Albert, J. H., & Chib, S. (1993). Bayesian analysis of binary and polychotomous response data. *Journal of the American Statistical Association*, 88(422), 669–679.
 - Asparouhov, T. (2005). Sampling weights in latent variable modeling. *Structural Equation Modeling*, 12(3), 411–434.
+- Aßmann, C., Boysen-Hogrefe, J., & Pape, M. (2016). Bayesian analysis of static and dynamic factor models: An ex-post approach towards the rotation problem. *Journal of Econometrics*, 192(1), 190–206.
 - Auerswald, M., & Moshagen, M. (2019). How to determine the number of factors to retain in exploratory factor analysis: A comparison of extraction methods under realistic conditions. *Psychological Methods*, 24(4), 468–491.
 - Barnard, J., & Rubin, D. B. (1999). Small-sample degrees of freedom with multiple imputation. *Biometrika*, 86(4), 948–955.
 - Barton, M. A., & Lord, F. M. (1981). An upper asymptote for the three-parameter logistic item-response model. *ETS Research Report Series*, RR-81-20.
@@ -7730,6 +7953,7 @@ existing quadrature grid.
 - Cai, L. (2010). High-dimensional exploratory item factor analysis by a Metropolis–Hastings Robbins–Monro algorithm. *Psychometrika*, 75(1), 33–57.
 - Cai, L. (2010). Metropolis–Hastings Robbins–Monro algorithm for confirmatory item factor analysis. *Journal of Educational and Behavioral Statistics*, 35(3), 307–335.
 - Candell, G. L., & Drasgow, F. (1988). An iterative procedure for linking metrics and assessing item bias in item response theory. *Applied Psychological Measurement*, 12(3), 253–260.
+- Carvalho, C. M., Chang, J., Lucas, J. E., Nevins, J. R., Wang, Q., & West, M. (2008). High-dimensional sparse factor modeling: Applications in gene expression genomics. *Journal of the American Statistical Association*, 103(484), 1438–1456.
 - Casella, G., & Berger, R. L. (2002). *Statistical Inference* (2nd ed.). Duxbury.
 - Chalmers, R. P. (2012). mirt: A multidimensional item response theory package for the R environment. *Journal of Statistical Software*, 48(6).
 - Chalmers, R. P. (2018). Model-based measures for detecting and quantifying response bias. *Psychometrika*, 83(3), 696–732.
@@ -7741,12 +7965,17 @@ existing quadrature grid.
 - Cook, R. D., & Johnson, M. E. (1981). A family of distributions for modelling non-elliptically symmetric multivariate data. *JRSS B*, 43(2), 210–218.
 - Cowles, M. K. (1996). Accelerating Monte Carlo Markov chain convergence for cumulative-link generalized linear models. *Statistics and Computing*, 6(2), 101–111.
 - Edwards, M. C. (2010). A Markov chain Monte Carlo approach to confirmatory item factor analysis. *Psychometrika*, 75(3), 474–497.
+- Erosheva, E. A., & Curtis, S. M. (2017). Dealing with reflection invariance in Bayesian factor analysis. *Psychometrika*, 82(2), 295–307.
 - Fox, J.-P., & Glas, C. A. W. (2001). Bayesian estimation of a multilevel IRT model using Gibbs sampling. *Psychometrika*, 66(2), 271–288.
 - Barnard, J., McCulloch, R., & Meng, X.-L. (2000). Modeling covariance matrices in terms of standard deviations and correlations, with application to shrinkage. *Statistica Sinica*, 10(4), 1281–1311.
+- Geweke, J., & Zhou, G. (1996). Measuring the pricing error of the arbitrage pricing theory. *Review of Financial Studies*, 9(2), 557–587.
 - Imai, K., & van Dyk, D. A. (2005). A Bayesian analysis of the multinomial probit model using marginal data augmentation. *Journal of Econometrics*, 124(2), 311–334.
 - Joe, H. (2006). Generating random correlation matrices based on partial correlations. *Journal of Multivariate Analysis*, 97(10), 2177–2189.
+- Kuhn, H. W. (1955). The Hungarian method for the assignment problem. *Naval Research Logistics Quarterly*, 2(1–2), 83–97.
 - Liu, X., & Daniels, M. J. (2006). A new algorithm for simulating a correlation matrix based on parameter expansion and reparameterization. *Journal of Computational and Graphical Statistics*, 15(4), 897–914.
 - Lewandowski, D., Kurowicka, D., & Joe, H. (2009). Generating random correlation matrices based on vines and extended onion method. *Journal of Multivariate Analysis*, 100(9), 1989–2001.
+- Lopes, H. F., & West, M. (2004). Bayesian model assessment in factor analysis. *Statistica Sinica*, 14(1), 41–67.
+- Papastamoulis, P., & Ntzoufras, I. (2022). On the identifiability of Bayesian factor analytic models. *Statistics and Computing*, 32, 23.
 - Sahu, S. K. (2002). Bayesian estimation and model choice in item response models. *Journal of Statistical Computation and Simulation*, 72(3), 217–232.
 - Gelman, A. (2006). Prior distributions for variance parameters in hierarchical models. *Bayesian Analysis*, 1(3), 515–534.
 - Geweke, J. (2004). Getting it right: Joint distribution tests of posterior simulators. *Journal of the American Statistical Association*, 99(467), 799–804.
@@ -7768,6 +7997,7 @@ existing quadrature grid.
 - Polson, N. G., Scott, J. G., & Windle, J. (2013). Bayesian inference for logistic models using Pólya–Gamma latent variables. *Journal of the American Statistical Association*, 108(504), 1339–1349.
 - Pratt, J. W. (1981). Concavity of the log likelihood. *Journal of the American Statistical Association*, 76(373), 103–106.
 - Rubin, D. B. (1987). *Multiple imputation for nonresponse in surveys*. Wiley.
+- Schönemann, P. H. (1966). A generalized solution of the orthogonal Procrustes problem. *Psychometrika*, 31(1), 1–10.
 - van Dyk, D. A., & Meng, X.-L. (2001). The art of data augmentation. *Journal of Computational and Graphical Statistics*, 10(1), 1–50.
 - van Dyk, D. A., & Park, T. (2008). Partially collapsed Gibbs samplers: Theory and methods. *Journal of the American Statistical Association*, 103(482), 790–796.
 - Vehtari, A., Gelman, A., Simpson, D., Carpenter, B., & Bürkner, P.-C. (2021). Rank-normalization, folding, and localization: An improved $\widehat{R}$ for assessing convergence of MCMC. *Bayesian Analysis*, 16(2), 667–718.

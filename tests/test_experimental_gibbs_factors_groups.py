@@ -33,6 +33,7 @@ from flexpyirt.experimental import (
     _gibbs,
     gibbs_logistic_2pl,
     gibbs_probit_2pl,
+    gibbs_probit_3pl,
     gibbs_probit_graded,
     mcse_mean,
     mcse_sd,
@@ -493,6 +494,13 @@ def test_same_key_same_draws_and_summary_rows() -> None:
     summary = first.summary()
     assert list(summary.loc["group_sd"].index) == ["ref:F1", "ref:F2", "f2:F1", "f2:F2"]
     assert list(summary.loc["cor"].index) == ["f1:F1~F2", "ref:F1~F2", "f2:F1~F2"]
+
+
+def test_guessing_with_correlated_factors_and_groups_is_refused() -> None:
+    # Items 18 and 19 of DESIGN.md §43 are each tested with the other features, not all three.
+    y, labels = _simulate(66, scale=0.1)
+    with pytest.raises(SpecificationError, match="and several groups is not available"):
+        _quiet(gibbs_probit_3pl, y, key=jax.random.key(0), factors=FACTORS, group=labels)
 
 
 def test_scale_move_needs_enough_reference_persons() -> None:

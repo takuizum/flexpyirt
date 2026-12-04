@@ -1,7 +1,7 @@
 r"""Bayesian 2PL, 3PL, Rasch and graded models by Gibbs sampling (experimental; DESIGN.md §43).
 
-The 2PL and graded samplers also take a confirmatory pattern of several factors (``factors=``;
-DESIGN.md §43.16).
+The 2PL, graded and 3PL samplers also take a confirmatory pattern of several factors
+(``factors=``; DESIGN.md §43.16, §43.18).
 
 .. warning::
    Experimental: the API may change without a deprecation period. Calling
@@ -15,7 +15,7 @@ from __future__ import annotations
 import warnings
 from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Any, Literal
 
 import jax
 import jax.numpy as jnp
@@ -25,10 +25,22 @@ from numpy.typing import ArrayLike, NDArray
 from scipy.special import logit, ndtri
 
 from flexpyirt._precision import check_x64
-from flexpyirt.errors import IdentificationError, SpecificationError
-from flexpyirt.experimental import _gibbs, _gibbs_hmc
+from flexpyirt.errors import ConvergenceWarning, IdentificationError, SpecificationError
+from flexpyirt.experimental import _gibbs, _gibbs_exploratory, _gibbs_hmc
 from flexpyirt.experimental._warnings import ExperimentalWarning
 from flexpyirt.experimental.diagnostics import ess_bulk, ess_tail, mcse_mean, rhat
+from flexpyirt.rotation import RotationMethod, rotate
+
+_ROTATIONS = (
+    "varimax",
+    "quartimax",
+    "oblimin",
+    "quartimin",
+    "geomin",
+    "promax",
+    "target",
+    "none",
+)
 
 __all__ = [
     "GibbsPriors",
@@ -183,6 +195,14 @@ class GibbsResult:
         n_factors, n_factors), the reference group first (DESIGN.md §43.19).
     correlation_acceptance : numpy.ndarray or None, shape (n_chains,)
         Acceptance rate of the correlation step per chain (averaged over the groups).
+    loadings : numpy.ndarray or None, shape (n_chains, n_draws, n_items, n_factors)
+        Exploratory model (``factors=K``; DESIGN.md §43.17): the rotated standardized loadings
+        of each draw, aligned across draws (column order and signs). Then ``a`` holds the rotated
+        slopes, ``factor_correlation`` the factor correlations of an oblique rotation, and
+        ``theta`` the rotated persons. ``None`` otherwise.
+    communality : numpy.ndarray or None, shape (n_chains, n_draws, n_items)
+        Exploratory model: the communality :math:`h_j^2=\lVert\boldsymbol\lambda_j\rVert^2` of
+        each draw (rotation invariant). ``None`` otherwise.
     """
 
     item_names: tuple[str, ...]
@@ -206,6 +226,8 @@ class GibbsResult:
     slope_mask: NDArray[np.bool_] | None = None
     factor_correlation: NDArray[np.float64] | None = None
     correlation_acceptance: NDArray[np.float64] | None = None
+    loadings: NDArray[np.float64] | None = None
+    communality: NDArray[np.float64] | None = None
 
     @property
     def n_chains(self) -> int:
@@ -232,9 +254,12 @@ class GibbsResult:
             ``("a1", item)``, ``("a2", item)``, ... for the free ones (mirt's names) and each
             factor correlation is ``("cor", "F1~F2")``; with groups the population rows are
             ``("group_mean", "g:F1")`` per focal group and factor, and correlated factors have
-            ``("cor", "g:F1~F2")`` per group, the reference group included. Columns ``mean``,
-            ``sd``, ``q2.5``, ``q50``, ``q97.5``, ``mcse_mean``, ``rhat`` (rank-normalized
-            split), ``ess_bulk`` and ``ess_tail`` (Vehtari et al., 2021).
+            ``("cor", "g:F1~F2")`` per group, the reference group included. With ``factors=K``
+            (exploratory) the rotated slopes are ``("a1", item)``, ... for every item, the
+            rotated standardized loadings ``("F1", item)``, ..., the communalities
+            ``("h2", item)``, and for an oblique rotation ``("cor", "F1~F2")``. Columns
+            ``mean``, ``sd``, ``q2.5``, ``q50``, ``q97.5``, ``mcse_mean``, ``rhat``
+            (rank-normalized split), ``ess_bulk`` and ``ess_tail`` (Vehtari et al., 2021).
         """
         entries: list[tuple[str, str, NDArray[np.float64]]] = []
         if self.factor_names is not None:
@@ -260,6 +285,16 @@ class GibbsResult:
             entries += [("g", item, self.g[:, :, j]) for j, item in enumerate(self.item_names)]
         if self.latent_sd is not None:
             entries.append(("latent_sd", "theta", self.latent_sd))
+        if self.loadings is not None and self.communality is not None:
+            assert self.factor_names is not None
+            for k, factor in enumerate(self.factor_names):
+                entries += [
+                    (factor, item, self.loadings[:, :, j, k])
+                    for j, item in enumerate(self.item_names)
+                ]
+            entries += [
+                ("h2", item, self.communality[:, :, j]) for j, item in enumerate(self.item_names)
+            ]
         if self.factor_names is not None and self.factor_correlation is not None:
             names = self.factor_names
             if self.factor_correlation.ndim == 5:
@@ -480,6 +515,62 @@ def _graded_initial_thresholds(
     return jnp.where(jnp.asarray(mask)[None], jnp.asarray(d0)[None] + jitter, 0.0)
 
 
+def _prepare_exploratory(
+    n_factors: int,
+    n_items: int,
+    *,
+    correlated: bool,
+    group: object,
+    guessing: bool,
+    item_step: str,
+    rotation: str,
+    rotation_options: Mapping[str, Any] | None,
+) -> tuple[NDArray[np.bool_], tuple[str, ...]]:
+    """Check an exploratory specification and return the all-ones pattern and ``F1``, ... (§43.17).
+
+    As BA-EM's ``with_exploratory_factors`` (§41.3): two or more factors and at least one more
+    item than factors. The rotation and its options are tried on a small matrix so that a bad
+    option fails before sampling.
+    """
+    if n_factors < 2:
+        raise SpecificationError(
+            f"an exploratory model needs at least two factors (factors=K, K >= 2); got {n_factors}"
+        )
+    if n_items < n_factors + 1:
+        raise SpecificationError(
+            f"an exploratory model with {n_factors} factors needs at least {n_factors + 1} items; "
+            f"got {n_items}"
+        )
+    if not correlated:
+        raise SpecificationError(
+            "correlated=False is for a confirmatory pattern; an exploratory model is sampled with "
+            "orthogonal factors and the rotation decides obliqueness"
+        )
+    if group is not None:
+        raise SpecificationError("several groups are not available with an exploratory model")
+    if guessing:
+        raise SpecificationError("guessing (the 3PL) is not available with factors")
+    if item_step == "asis":
+        raise SpecificationError("item_step='asis' is not available with factors")
+    if rotation not in _ROTATIONS:
+        raise SpecificationError(f"rotation must be one of {_ROTATIONS}; got {rotation!r}")
+    if rotation == "none":
+        if rotation_options:
+            raise SpecificationError("rotation_options need a rotation other than 'none'")
+    else:
+        trial = np.linspace(0.2, 0.8, n_items * n_factors).reshape(n_items, n_factors)
+        trial[: n_factors - 1] *= np.tri(n_factors - 1, n_factors, dtype=float)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", ConvergenceWarning)
+            try:
+                rotate(trial, method=rotation, **dict(rotation_options or {}))  # type: ignore[arg-type]
+            except TypeError as error:
+                raise SpecificationError(
+                    f"rotation_options not accepted by rotate(): {error}"
+                ) from None
+    return np.ones((n_items, n_factors), dtype=bool), tuple(f"F{k + 1}" for k in range(n_factors))
+
+
 def _initial_states(
     key: jax.Array,
     values: NDArray[np.float64],
@@ -561,8 +652,10 @@ def gibbs_probit_2pl(
     store_theta: bool = False,
     group: ArrayLike | pd.Series | None = None,
     reference_group: Hashable | None = None,
-    factors: Mapping[str, Iterable[str] | Callable[[str], bool]] | None = None,
+    factors: Mapping[str, Iterable[str] | Callable[[str], bool]] | int | None = None,
     correlated: bool = True,
+    rotation: RotationMethod | Literal["none"] = "oblimin",
+    rotation_options: Mapping[str, Any] | None = None,
 ) -> GibbsResult:
     r"""Draw from the posterior of a probit 2PL by data-augmentation Gibbs sampling.
 
@@ -614,7 +707,7 @@ def gibbs_probit_2pl(
         group.
     reference_group : hashable, optional
         Label of the reference group; defaults to the first label in order of appearance.
-    factors : mapping of str to iterable of item names or callable, optional
+    factors : mapping of str to iterable of item names or callable, or int, optional
         Several factors (DESIGN.md §43.16): factor names, in order, mapped to the items that load
         on each (names, or a predicate on the name), as ``Model.with_factors``; slopes on the
         other factors are fixed at 0. :math:`\boldsymbol\theta_i\sim N(\mathbf 0,
@@ -628,6 +721,19 @@ def gibbs_probit_2pl(
     correlated : bool
         With ``factors=``, whether the factor correlations are free (default) or fixed at 0
         (orthogonal factors), as ``Model.with_factors(correlated=)``.
+        With ``factors=K`` (an integer), passing ``False`` raises.
+    rotation : str, default "oblimin"
+        Exploratory model (``factors=K``, an integer :math:`K\ge2`; DESIGN.md §43.17): every item
+        loads on every factor, the slopes :math:`\mathbf a_j\sim N(\mathbf 0,\sigma_a^2
+        \mathbf I)` are sampled without constraint (``slope_mean`` is not used) with orthogonal
+        factors, and each draw's standardized loadings are rotated by this criterion of
+        :func:`flexpyirt.rotate` (the default of ``FitResult.loadings()``), after an orthogonal
+        Procrustes turn to the principal axes (Schönemann, 1966), and aligned across draws by
+        column order and sign (Papastamoulis & Ntzoufras, 2022). ``"none"`` keeps the
+        principal-axis orientation. Only with an integer ``factors``.
+    rotation_options : mapping, optional
+        Keyword arguments of :func:`flexpyirt.rotate` (for example ``{"gamma": 0.5}`` or
+        ``{"target": B}``).
 
     Returns
     -------
@@ -643,6 +749,9 @@ def gibbs_probit_2pl(
         with a focal group of one person; an unknown ``reference_group``; ``factors=`` with
         unknown items, an empty factor, an item on no factor, ``item_step="asis"``, or
         ``correlated=False`` without ``factors=``;
+        ``factors=K`` with ``K < 2``, fewer than ``K + 1`` items, ``group=``,
+        ``correlated=False`` or ``item_step="asis"``; ``rotation`` or ``rotation_options``
+        without an integer ``factors`` or not accepted by :func:`flexpyirt.rotate`;
         ``item_step="hmc"`` with ``n_warmup < 20``, ``group=`` or ``factors=``.
     IdentificationError
         A confirmatory pattern that is not identified: with correlated factors, a factor with
@@ -681,6 +790,8 @@ def gibbs_probit_2pl(
         reference_group=reference_group,
         factors=factors,
         correlated=correlated,
+        rotation=rotation,
+        rotation_options=rotation_options,
     )
 
 
@@ -699,8 +810,10 @@ def gibbs_logistic_2pl(
     store_theta: bool = False,
     group: ArrayLike | pd.Series | None = None,
     reference_group: Hashable | None = None,
-    factors: Mapping[str, Iterable[str] | Callable[[str], bool]] | None = None,
+    factors: Mapping[str, Iterable[str] | Callable[[str], bool]] | int | None = None,
     correlated: bool = True,
+    rotation: RotationMethod | Literal["none"] = "oblimin",
+    rotation_options: Mapping[str, Any] | None = None,
 ) -> GibbsResult:
     r"""Draw from the posterior of a logistic 2PL by Pólya–Gamma Gibbs sampling.
 
@@ -749,7 +862,7 @@ def gibbs_logistic_2pl(
         group.
     reference_group : hashable, optional
         Label of the reference group; defaults to the first label in order of appearance.
-    factors : mapping of str to iterable of item names or callable, optional
+    factors : mapping of str to iterable of item names or callable, or int, optional
         Several factors (DESIGN.md §43.16): factor names, in order, mapped to the items that load
         on each (names, or a predicate on the name), as ``Model.with_factors``; slopes on the
         other factors are fixed at 0. :math:`\boldsymbol\theta_i\sim N(\mathbf 0,
@@ -763,6 +876,19 @@ def gibbs_logistic_2pl(
     correlated : bool
         With ``factors=``, whether the factor correlations are free (default) or fixed at 0
         (orthogonal factors), as ``Model.with_factors(correlated=)``.
+        With ``factors=K`` (an integer), passing ``False`` raises.
+    rotation : str, default "oblimin"
+        Exploratory model (``factors=K``, an integer :math:`K\ge2`; DESIGN.md §43.17): every item
+        loads on every factor, the slopes :math:`\mathbf a_j\sim N(\mathbf 0,\sigma_a^2
+        \mathbf I)` are sampled without constraint (``slope_mean`` is not used) with orthogonal
+        factors, and each draw's standardized loadings are rotated by this criterion of
+        :func:`flexpyirt.rotate` (the default of ``FitResult.loadings()``), after an orthogonal
+        Procrustes turn to the principal axes (Schönemann, 1966), and aligned across draws by
+        column order and sign (Papastamoulis & Ntzoufras, 2022). ``"none"`` keeps the
+        principal-axis orientation. Only with an integer ``factors``.
+    rotation_options : mapping, optional
+        Keyword arguments of :func:`flexpyirt.rotate` (for example ``{"gamma": 0.5}`` or
+        ``{"target": B}``).
 
     Returns
     -------
@@ -778,6 +904,9 @@ def gibbs_logistic_2pl(
         with a focal group of one person; an unknown ``reference_group``; ``factors=`` with
         unknown items, an empty factor, an item on no factor, ``item_step="asis"``, or
         ``correlated=False`` without ``factors=``;
+        ``factors=K`` with ``K < 2``, fewer than ``K + 1`` items, ``group=``,
+        ``correlated=False`` or ``item_step="asis"``; ``rotation`` or ``rotation_options``
+        without an integer ``factors`` or not accepted by :func:`flexpyirt.rotate`;
         ``item_step="hmc"`` with ``n_warmup < 20``, ``group=`` or ``factors=``.
     IdentificationError
         A confirmatory pattern that is not identified: with correlated factors, a factor with
@@ -816,6 +945,8 @@ def gibbs_logistic_2pl(
         reference_group=reference_group,
         factors=factors,
         correlated=correlated,
+        rotation=rotation,
+        rotation_options=rotation_options,
     )
 
 
@@ -939,8 +1070,10 @@ def gibbs_probit_graded(
     store_theta: bool = False,
     group: ArrayLike | pd.Series | None = None,
     reference_group: Hashable | None = None,
-    factors: Mapping[str, Iterable[str] | Callable[[str], bool]] | None = None,
+    factors: Mapping[str, Iterable[str] | Callable[[str], bool]] | int | None = None,
     correlated: bool = True,
+    rotation: RotationMethod | Literal["none"] = "oblimin",
+    rotation_options: Mapping[str, Any] | None = None,
 ) -> GibbsResult:
     r"""Draw from the posterior of a probit graded response model by Gibbs sampling.
 
@@ -995,7 +1128,7 @@ def gibbs_probit_graded(
         :func:`gibbs_probit_2pl` (DESIGN.md §43.13).
     reference_group : hashable, optional
         Label of the reference group; defaults to the first label in order of appearance.
-    factors : mapping of str to iterable of item names or callable, optional
+    factors : mapping of str to iterable of item names or callable, or int, optional
         Several factors (DESIGN.md §43.16): factor names, in order, mapped to the items that load
         on each (names, or a predicate on the name), as ``Model.with_factors``; slopes on the
         other factors are fixed at 0. :math:`\boldsymbol\theta_i\sim N(\mathbf 0,
@@ -1009,6 +1142,19 @@ def gibbs_probit_graded(
     correlated : bool
         With ``factors=``, whether the factor correlations are free (default) or fixed at 0
         (orthogonal factors), as ``Model.with_factors(correlated=)``.
+        With ``factors=K`` (an integer), passing ``False`` raises.
+    rotation : str, default "oblimin"
+        Exploratory model (``factors=K``, an integer :math:`K\ge2`; DESIGN.md §43.17): every item
+        loads on every factor, the slopes :math:`\mathbf a_j\sim N(\mathbf 0,\sigma_a^2
+        \mathbf I)` are sampled without constraint (``slope_mean`` is not used) with orthogonal
+        factors, and each draw's standardized loadings are rotated by this criterion of
+        :func:`flexpyirt.rotate` (the default of ``FitResult.loadings()``), after an orthogonal
+        Procrustes turn to the principal axes (Schönemann, 1966), and aligned across draws by
+        column order and sign (Papastamoulis & Ntzoufras, 2022). ``"none"`` keeps the
+        principal-axis orientation. Only with an integer ``factors``.
+    rotation_options : mapping, optional
+        Keyword arguments of :func:`flexpyirt.rotate` (for example ``{"gamma": 0.5}`` or
+        ``{"target": B}``).
 
     Returns
     -------
@@ -1023,7 +1169,8 @@ def gibbs_probit_graded(
         Responses that are not non-negative integers or NaN; ``n_categories`` below 2, of the
         wrong length, or below an observed code; non-positive counts; the scale move with
         ``n_persons <= n_items`` (with groups as in :func:`gibbs_probit_2pl`); invalid groups;
-        invalid ``factors=`` as in :func:`gibbs_probit_2pl`.
+        invalid ``factors=``, ``rotation`` or ``rotation_options`` as in
+        :func:`gibbs_probit_2pl`.
     IdentificationError
         A confirmatory pattern that is not identified, as in :func:`gibbs_probit_2pl`.
     PrecisionError
@@ -1060,6 +1207,8 @@ def gibbs_probit_graded(
         reference_group=reference_group,
         factors=factors,
         correlated=correlated,
+        rotation=rotation,
+        rotation_options=rotation_options,
     )
 
 
@@ -1079,6 +1228,8 @@ def gibbs_probit_3pl(
     store_theta: bool = False,
     group: ArrayLike | pd.Series | None = None,
     reference_group: Hashable | None = None,
+    factors: Mapping[str, Iterable[str] | Callable[[str], bool]] | None = None,
+    correlated: bool = True,
 ) -> GibbsResult:
     r"""Draw from the posterior of a probit 3PL by data-augmentation Gibbs sampling.
 
@@ -1135,6 +1286,18 @@ def gibbs_probit_3pl(
         :func:`gibbs_probit_2pl` (DESIGN.md §43.13).
     reference_group : hashable, optional
         Label of the reference group; defaults to the first label in order of appearance.
+    factors : mapping of str to iterable of item names or callable, optional
+        Several factors (DESIGN.md §43.16, §43.18), as in :func:`gibbs_probit_2pl`:
+        :math:`P(y_{ij}=1)=g_j+(1-g_j)F(\mathbf a_j^\top\boldsymbol\theta_i+d_j)` with a
+        confirmatory pattern of positive free slopes and
+        :math:`\boldsymbol\theta_i\sim N(\mathbf 0,\boldsymbol\Phi)`. The indicators
+        :math:`W` use every factor; given :math:`W` the several-factor 2PL sweep runs on
+        :math:`W`, and the joint step works on the free slopes, :math:`d_j` and
+        :math:`\mathrm{logit}\,g_j`. With two or more factors every factor needs at least three
+        items. Not with ``group=`` unless ``correlated=False``, nor with ``item_step="asis"``.
+    correlated : bool
+        With ``factors=``, whether the factor correlations are free (default) or fixed at 0
+        (orthogonal factors), as ``Model.with_factors(correlated=)``.
 
     Returns
     -------
@@ -1146,7 +1309,12 @@ def gibbs_probit_3pl(
     ------
     SpecificationError
         Responses other than 0, 1 or NaN; non-positive counts; the scale move with
-        ``n_persons <= n_items`` (with groups as in :func:`gibbs_probit_2pl`); invalid groups.
+        ``n_persons <= n_items`` (with groups as in :func:`gibbs_probit_2pl`); invalid groups;
+        invalid ``factors=`` as in :func:`gibbs_probit_2pl`; ``group=`` with correlated factors
+        (pass ``correlated=False``).
+    IdentificationError
+        A confirmatory pattern that is not identified, as in :func:`gibbs_probit_2pl`; with two or
+        more factors, a factor with fewer than three items (DESIGN.md §43.18).
     PrecisionError
         64-bit floating point is not enabled in JAX.
 
@@ -1188,6 +1356,8 @@ def gibbs_probit_3pl(
         store_theta=store_theta,
         group=group,
         reference_group=reference_group,
+        factors=factors,
+        correlated=correlated,
     )
 
 
@@ -1207,6 +1377,8 @@ def gibbs_logistic_3pl(
     store_theta: bool = False,
     group: ArrayLike | pd.Series | None = None,
     reference_group: Hashable | None = None,
+    factors: Mapping[str, Iterable[str] | Callable[[str], bool]] | None = None,
+    correlated: bool = True,
 ) -> GibbsResult:
     r"""Draw from the posterior of a logistic 3PL by Pólya–Gamma Gibbs sampling.
 
@@ -1260,6 +1432,18 @@ def gibbs_logistic_3pl(
         :func:`gibbs_probit_2pl` (DESIGN.md §43.13).
     reference_group : hashable, optional
         Label of the reference group; defaults to the first label in order of appearance.
+    factors : mapping of str to iterable of item names or callable, optional
+        Several factors (DESIGN.md §43.16, §43.18), as in :func:`gibbs_probit_2pl`:
+        :math:`P(y_{ij}=1)=g_j+(1-g_j)F(\mathbf a_j^\top\boldsymbol\theta_i+d_j)` with a
+        confirmatory pattern of positive free slopes and
+        :math:`\boldsymbol\theta_i\sim N(\mathbf 0,\boldsymbol\Phi)`. The indicators
+        :math:`W` use every factor; given :math:`W` the several-factor 2PL sweep runs on
+        :math:`W`, and the joint step works on the free slopes, :math:`d_j` and
+        :math:`\mathrm{logit}\,g_j`. With two or more factors every factor needs at least three
+        items. Not with ``group=`` unless ``correlated=False``, nor with ``item_step="asis"``.
+    correlated : bool
+        With ``factors=``, whether the factor correlations are free (default) or fixed at 0
+        (orthogonal factors), as ``Model.with_factors(correlated=)``.
 
     Returns
     -------
@@ -1271,7 +1455,12 @@ def gibbs_logistic_3pl(
     ------
     SpecificationError
         Responses other than 0, 1 or NaN; non-positive counts; the scale move with
-        ``n_persons <= n_items`` (with groups as in :func:`gibbs_probit_2pl`); invalid groups.
+        ``n_persons <= n_items`` (with groups as in :func:`gibbs_probit_2pl`); invalid groups;
+        invalid ``factors=`` as in :func:`gibbs_probit_2pl`; ``group=`` with correlated factors
+        (pass ``correlated=False``).
+    IdentificationError
+        A confirmatory pattern that is not identified, as in :func:`gibbs_probit_2pl`; with two or
+        more factors, a factor with fewer than three items (DESIGN.md §43.18).
     PrecisionError
         64-bit floating point is not enabled in JAX.
 
@@ -1312,6 +1501,8 @@ def gibbs_logistic_3pl(
         store_theta=store_theta,
         group=group,
         reference_group=reference_group,
+        factors=factors,
+        correlated=correlated,
     )
 
 
@@ -1336,8 +1527,10 @@ def _run(
     store_theta: bool,
     group: ArrayLike | pd.Series | None = None,
     reference_group: Hashable | None = None,
-    factors: Mapping[str, Iterable[str] | Callable[[str], bool]] | None = None,
+    factors: Mapping[str, Iterable[str] | Callable[[str], bool]] | int | None = None,
     correlated: bool = True,
+    rotation: str = "oblimin",
+    rotation_options: Mapping[str, Any] | None = None,
 ) -> GibbsResult:
     check_x64()
     for name, value in (("n_chains", n_chains), ("n_draws", n_draws), ("thin", thin)):
@@ -1359,17 +1552,48 @@ def _run(
     categories = _prepare_categories(values, n_categories) if graded else None
     slope_mask: NDArray[np.bool_] | None = None
     factor_names: tuple[str, ...] | None = None
+    exploratory = isinstance(factors, int) and not isinstance(factors, bool)
+    if not exploratory and (rotation != "oblimin" or rotation_options is not None):
+        raise SpecificationError(
+            "rotation and rotation_options need an exploratory model (factors=K, an integer)"
+        )
     if factors is None:
         if not correlated:
             raise SpecificationError("correlated=False needs factors")
+    elif exploratory:
+        assert isinstance(factors, int)
+        slope_mask, factor_names = _prepare_exploratory(
+            factors,
+            n_items,
+            correlated=correlated,
+            group=group,
+            guessing=guessing,
+            item_step=item_step,
+            rotation=rotation,
+            rotation_options=rotation_options,
+        )
     else:
+        assert not isinstance(factors, int)
         if item_step == "asis":
             raise SpecificationError("item_step='asis' is not available with factors")
-        if guessing:
-            # DESIGN.md §43.16: the 3PL with several factors is not offered.
-            raise SpecificationError("guessing (the 3PL) is not available with factors")
         slope_mask, factor_names = _prepare_factors(factors, names, correlated)
-    correlated_factors = factor_names is not None and correlated and len(factor_names) > 1
+        if guessing and len(factor_names) > 1:
+            # DESIGN.md §43.18: the three-indicator rule (Bollen, 1989), a conservative check.
+            for factor, count in zip(factor_names, slope_mask.sum(axis=0), strict=True):
+                if count < 3:
+                    raise IdentificationError(
+                        f"factor {factor!r} has {int(count)} item(s); with guessing (the 3PL) "
+                        "and several factors every factor needs at least three items"
+                    )
+    correlated_factors = (
+        factor_names is not None and correlated and len(factor_names) > 1 and not exploratory
+    )
+    if guessing and correlated_factors and group is not None:
+        # Each piece is tested on its own (DESIGN.md §43.18, §43.19), not the three together.
+        raise SpecificationError(
+            "guessing (the 3PL) with correlated factors and several groups is not available yet; "
+            "pass correlated=False (orthogonal factors)"
+        )
     # The scale moves need more persons (reference persons with groups) than free slopes on
     # each factor (DESIGN.md §43.5, §43.13, §43.16).
     n_slopes = n_items if slope_mask is None else int(slope_mask.sum(axis=0).max())
@@ -1415,7 +1639,8 @@ def _run(
     if slope_mask is not None:
         data = data._replace(slope_mask=jnp.asarray(slope_mask.astype(np.float64)))
     prior = _gibbs.Prior(
-        slope_mean=jnp.asarray(priors.slope_mean, dtype=jnp.float64),
+        # The exploratory prior is rotation invariant: mean 0, no truncation (DESIGN.md §43.17).
+        slope_mean=jnp.asarray(0.0 if exploratory else priors.slope_mean, dtype=jnp.float64),
         slope_sd=jnp.asarray(priors.slope_sd, dtype=jnp.float64),
         intercept_mean=jnp.asarray(priors.intercept_mean, dtype=jnp.float64),
         intercept_sd=jnp.asarray(priors.intercept_sd, dtype=jnp.float64),
@@ -1469,6 +1694,7 @@ def _run(
         graded=graded,
         joint_guessing=joint_guessing,
         factors=slope_mask is not None,
+        unconstrained_slopes=exploratory,
     )
     hmc_settings: dict[str, object] = {}
     if item_step == "hmc":
@@ -1519,13 +1745,42 @@ def _run(
     d_draws = np.asarray(out.d)
     if threshold_mask is not None:
         d_draws = np.where(threshold_mask[None, None], d_draws, np.nan)
+    theta_draws = None if out.theta is None else np.asarray(out.theta)
+    factor_correlation = None if out.correlation is None else np.asarray(out.correlation)
+    loadings: NDArray[np.float64] | None = None
+    communality: NDArray[np.float64] | None = None
+    if exploratory:
+        aligned = _gibbs_exploratory.rotate_and_align(
+            a_draws,
+            scale=_gibbs_exploratory.LOGISTIC_SCALE if logistic else 1.0,
+            rotation=rotation,
+            rotation_options=rotation_options,
+        )
+        if aligned.n_unconverged:
+            warnings.warn(
+                f"the rotation did not converge for {aligned.n_unconverged} of "
+                f"{n_chains * n_draws} draws",
+                ConvergenceWarning,
+                stacklevel=3,
+            )
+        a_draws, loadings, communality = aligned.slopes, aligned.loadings, aligned.communality
+        factor_correlation = aligned.phi if aligned.oblique else None
+        # The kernel's running person moments are in the sampling orientation (§43.17).
+        if theta_draws is None:
+            grand = np.full((n_persons, slope_mask.shape[1]), np.nan)  # type: ignore[union-attr]
+            theta_sd = grand.copy()
+        else:
+            theta_draws = np.einsum("cdnk,cdkm->cdnm", theta_draws, aligned.person_transform)
+            flat = theta_draws.reshape(-1, n_persons, theta_draws.shape[-1])
+            grand = flat.mean(axis=0)
+            theta_sd = flat.std(axis=0, ddof=1) if flat.shape[0] > 1 else np.zeros_like(grand)
     return GibbsResult(
         item_names=names,
         a=a_draws,
         d=d_draws,
         theta_mean=grand,
         theta_sd=theta_sd,
-        theta=None if out.theta is None else np.asarray(out.theta),
+        theta=theta_draws,
         scale_acceptance=np.asarray(out.acceptance[:, 0]),
         item_acceptance=np.asarray(out.acceptance[:, 1]),
         priors=priors,
@@ -1538,7 +1793,9 @@ def _run(
         g=None if out.g is None else np.asarray(out.g),
         factor_names=factor_names,
         slope_mask=slope_mask,
-        factor_correlation=None if out.correlation is None else np.asarray(out.correlation),
+        factor_correlation=factor_correlation,
+        loadings=loadings,
+        communality=communality,
         correlation_acceptance=np.asarray(out.acceptance[:, 3]) if correlated_factors else None,
         settings={
             "model": (
@@ -1555,6 +1812,7 @@ def _run(
             **({"guessing_step": "joint" if joint_guessing else "conditional"} if guessing else {}),
             "n_factors": 1 if factor_names is None else len(factor_names),
             "correlated": correlated_factors,
+            **({"exploratory": True, "rotation": rotation} if exploratory else {}),
             **hmc_settings,
         },
     )

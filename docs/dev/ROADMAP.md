@@ -410,13 +410,28 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
     groups with orthogonal factors): joint-distribution test for each move with two broken steps
     detected, recovery, one factor equal to the one-factor sampler draw for draw, and V95l against
     NUTS in NumPyro pass locally (checked when they pass in the nightly CI). Exploratory models
-    and factors with guessing (the 3PL) are not offered yet.
+    (next item), factors with guessing and correlated factors with groups are added below.
+  - [ ] Exploratory models (`factors=K` with `rotation=` / `rotation_options=` on the 2PL and graded
+    samplers, DESIGN §43.17: unconstrained slopes with a rotation-invariant prior, each draw rotated
+    by `flexpyirt.rotate()` after a Procrustes turn to the principal axes and aligned by column order
+    and sign): joint-distribution test on rotation-invariant statistics with a broken step detected,
+    alignment of known rotations, sign flips and permutations, recovery up to rotation, agreement
+    with BA-EM's `loadings()`, and V95m against NUTS in NumPyro pass locally (checked when they pass
+    in the nightly CI). Groups, guessing, the Rasch form and ASIS are not offered.
+  - [ ] Several factors with guessing (`factors=` / `correlated=` on the 3PL samplers, DESIGN
+    §43.18: the indicators $W$ from every factor, the several-factor sweep on $W$, and the joint
+    step on $(\mathbf a_j, d_j, \mathrm{logit}\,g_j)$ with masked slopes; at least three items
+    per factor): joint-distribution test for each move, both links, correlated and orthogonal
+    factors and groups, with two broken steps detected, recovery, one factor equal to the 3PL
+    sampler draw for draw, and V95n against NUTS in NumPyro pass locally (checked when they pass
+    in the nightly CI). Exploratory factors with guessing are not offered yet.
   - [ ] Correlated factors with several groups (`factors=` with `group=`, DESIGN §43.19: each focal
     group with its own factor means, SDs and LKJ correlation matrix, the reference group with means
     0, SDs 1 and its own correlation matrix, as BA-EM; defensive mixture proposals for the focal SD
     and correlation steps): joint-distribution test for each move with two broken steps detected,
     recovery, one group equal to the correlated sampler draw for draw, and V95o against NUTS in
-    NumPyro pass locally (checked when they pass in the nightly CI).
+    NumPyro pass locally (checked when they pass in the nightly CI). Guessing with correlated factors
+    and groups together is refused for now.
 
 ## Ongoing
 - [ ] Validate against the latest R mirt on GitHub, with a scheduled reference check (#74).

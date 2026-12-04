@@ -41,7 +41,6 @@ from flexpyirt.experimental import (
     mcse_mean,
     mcse_sd,
 )
-from flexpyirt.experimental import gibbs as gibbs_module
 
 PRIOR = _gibbs.Prior(
     slope_mean=jnp.asarray(1.0),
@@ -484,32 +483,6 @@ def test_factor_sweep_refusals() -> None:
             data._replace(group=jnp.zeros(4, dtype=jnp.int32), group_size=jnp.asarray([4.0, 0.0])),
             PRIOR,
             _moves(),
-        )
-    guessing_prior = PRIOR._replace(
-        guessing_alpha=jnp.asarray(5.0), guessing_beta=jnp.asarray(17.0)
-    )
-    with pytest.raises(SpecificationError, match="several factors"):
-        _gibbs.sweep(key, state._replace(g=jnp.full(5, 0.2)), data, guessing_prior, _moves())
-
-
-def test_factors_with_guessing_are_refused() -> None:
-    responses = np.random.default_rng(0).integers(0, 2, size=(30, 5)).astype(float)
-    with pytest.raises(SpecificationError, match="guessing"):
-        gibbs_module._run(
-            responses,
-            key=jax.random.key(0),
-            logistic=True,
-            guessing=True,
-            n_chains=1,
-            n_warmup=1,
-            n_draws=1,
-            thin=1,
-            priors=None,
-            item_step="collapsed",
-            location_move=True,
-            scale_move=True,
-            store_theta=False,
-            factors={"F1": ["item1", "item2", "item3", "item4", "item5"]},
         )
 
 
