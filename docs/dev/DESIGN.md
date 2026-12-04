@@ -7515,16 +7515,10 @@ existing quadrature grid.
       small $N$ only, item 5, and its feasible set becomes a $(K+1)$-dimensional polytope), the
       Rasch (common-slope) form (a multidimensional Rasch model has free factor variances with
       fixed slopes, another parameterization), exploratory models and correlated factors with
-      several groups (above), and **factors with guessing** (the 3PL of item 15). Given the
-      guessing indicators $W$ the multidimensional 2PL step would apply to the responses with
-      $W_{ij}=0$ unchanged, but the step that mixes the 3PL well, the joint step on
-      $(a_j,d_j,\operatorname{logit}g_j)$ with $W$ integrated out, would become a
-      $(|\mathbf q_j|+2)$-dimensional step with masked slopes. The location and scale moves would
-      carry over (they leave every $\eta_{ij}$ unchanged), but that step's masked gradient and
-      Hessian and the weaker identification of $g_j$ against several slopes would need their own
-      joint-distribution tests and a reference, so the combination is not cheap. `_run` raises `SpecificationError` when
-      guessing is combined with `factors=` (the public 3PL functions take no `factors=`), and
-      `sweep` raises it for `Moves(factors=True)` with a `State.g`.
+      several groups (above). **Factors with guessing** (the 3PL of item 15) were refused at first,
+      because the joint step on $(a_j,d_j,\operatorname{logit}g_j)$ that mixes the 3PL well becomes a
+      step with masked slopes that needed its own joint-distribution tests and reference; item 18
+      adds them.
     - **Kernel.** `Moves(factors=True)` selects `_sweep_factors` inside `_gibbs.sweep`; `State.theta`
       is $(N,K)$, `State.a` is $(J,K)$, `State.correlation` is the $K\times K$ matrix
       (`None` for orthogonal factors), `Data.slope_mask` holds $\mathbf Q$, and
@@ -7560,6 +7554,103 @@ existing quadrature grid.
       free slopes `TruncatedNormal`): `validation/numpyro/v95l_factors_reference.py` →
       `tests/reference/gibbs/v95l_factors_numpyro.json` (item summaries, the correlation and a
       subset of persons), compared as in V95g.
+18. **Stage C: several factors with guessing (decision and implementation, 2026-12-04).** Item 16
+    refused the 3PL with `factors=`; this item adds it. `gibbs_probit_3pl` and `gibbs_logistic_3pl`
+    take `factors=` and `correlated=` as the 2PL samplers of item 16 do.
+    - **Model.** $P(y_{ij}=1\mid\boldsymbol\theta_i)=g_j+(1-g_j)F(\mathbf a_j^\top\boldsymbol\theta_i+
+      d_j)$ with $F=\Phi$ or the logistic function, the pattern $\mathbf Q$, $\boldsymbol\theta_i\sim
+      N(\mathbf 0,\boldsymbol\Phi)$ and the priors of item 16, and $g_j\sim\mathrm{Beta}(\alpha_g,
+      \beta_g)$ of item 15. This is the compensatory multidimensional 3PL that Béguin & Glas (2001)
+      sample with the same two augmentations ($W$ and Albert's $Z$, normal ogive).
+    - **Given $W$ (decision).** $W_{ij}$ is drawn as in item 15 with the full predictor
+      $\eta_{ij}=\mathbf a_j^\top\boldsymbol\theta_i+d_j$. Given $W$,
+      $P(W\mid\boldsymbol\theta,\mathbf a,\mathbf d)=\prod F(\eta_{ij})^{W_{ij}}(1-F(\eta_{ij}))^{1-W_{ij}}$
+      is the multidimensional 2PL of item 16 with $W$ as the responses, and $g$ enters only through
+      its Beta conditional. So every step of item 16 applies unchanged with $W$ in place of $y$: the
+      augmentation ($Z$ or $\omega$), the persons' multivariate normal, both item steps (the
+      augmented step with its coordinatewise truncated slopes, and the collapsed step with $Z$ or
+      $\omega$ integrated out and $W$ kept), and the correlation step, which depends on
+      $\boldsymbol\theta$ only. Both links.
+    - **Joint step with masked slopes (decision).** As in item 15, the draws given $W$ are followed
+      by an independence Metropolis step on $p(\mathbf a_j,d_j,g_j\mid\boldsymbol\theta,\mathbf y)$
+      with $W$ and the augmentation integrated out (van Dyk & Park, 2008), now in
+      $\mathbf b_j=(\mathbf a_j,d_j,\lambda_j)$, $\lambda_j=\operatorname{logit}g_j$, $K+2$
+      coordinates. The target is
+      $\sum_im_{ij}\{y_{ij}\log(g_j+(1-g_j)F(\eta_{ij}))+(1-y_{ij})\log((1-g_j)F(-\eta_{ij}))\}$ with
+      $\eta_{ij}=(\mathbf q_j\odot\mathbf a_j)^\top\boldsymbol\theta_i+d_j$, plus the normal priors of
+      the free slopes and $d_j$, plus $\alpha_g\log g_j+\beta_g\log(1-g_j)$ (the Beta prior times the
+      logit's Jacobian $g_j(1-g_j)$). The fixed slopes are padded coordinates, as in the collapsed
+      step of item 16: $\eta$ sees $\mathbf q_j\odot\mathbf a_j$, so their gradient and Hessian
+      entries are 0, and the Hessian gets $-1$ on their diagonal with no coupling. The eigenvalue
+      floor ($10^{-2}$ on the negative Hessian of all $K+2$ coordinates) then leaves them alone
+      (eigenvalue 1, an invariant subspace) and acts on the free block only, which is item 15's
+      floor restricted to the free coordinates. The start (every free slope at $\mu_a$, $d_j$ from
+      the proportion correct with the prior-mean guessing removed, $\sqrt2\,\Phi^{-1}(p_j)$ as in
+      item 15, $\lambda_j$ at the prior mean), the Newton steps and the proposal noise are masked,
+      so the fixed slopes are 0 at the start, the mode and the proposal and cancel in the ratio.
+      Because the floored precision is block diagonal, the proposal on the free coordinates is
+      the normal with the free block of the precision. There is **no Jacobian besides the logit's**:
+      the mask selects a coordinate subspace, and the free coordinates are the parameters
+      themselves. A proposal with any free slope $\le0$ is rejected (each free slope has a prior
+      truncated to be positive). With $K=1$ and every item on the factor this is item 15's step.
+    - **Moves (decision: unchanged).** The location move ($\boldsymbol\theta_i\mapsto
+      \boldsymbol\theta_i-\boldsymbol\mu$, $d_j\mapsto d_j+\mathbf a_j^\top\boldsymbol\mu$) and each
+      scale move ($\theta_{ik}\mapsto\theta_{ik}/s$, $a_{jk}\mapsto a_{jk}s$ with $\boldsymbol\Phi$
+      fixed) leave every $\eta_{ij}$ unchanged. The cross term $B_k$ of the scale moves comes from the
+      persons' prior $N(\mathbf 0,\boldsymbol\Phi)$, not from the likelihood. The correlation step
+      changes only $\boldsymbol\Phi$, which is not in the likelihood. None of them moves $g$. So
+      $P(\mathbf y\mid\boldsymbol\eta,\mathbf g)$ is invariant under each, and each targets
+      $p(\boldsymbol\theta,\mathbf a,\mathbf d,\boldsymbol\Phi\mid\mathbf g,\mathbf y)$ with the
+      ratios of item 16; the Beta prior does not enter. $W$ is stale after them and is redrawn at
+      the next sweep, as in item 15.
+    - **Sweep.** $W$; the augmentation; the persons; the items given $W$; $g\mid W$; the joint step
+      (`guessing_step="joint"`, the default); the correlation step; the population step
+      (orthogonal factors with groups); the location move; the scale moves. $W$, $g$ and the joint
+      step take their random numbers from `fold_in` of the augmentation's key, as in item 15, so
+      **with $K=1$ the factor sweep gives the 3PL draws of item 15** (measured below).
+    - **Identification (decision).** The conditions of item 16 still hold and are still checked:
+      location and scale by the prior, rotation by the zeros of $\mathbf Q$, reflection by the
+      positive slopes. Guessing adds no rotational freedom, since $g_j$ belongs to one item and the
+      likelihood depends on $\boldsymbol\theta$ only through $\eta$. But $g_j$ is learned from the
+      low end of item $j$'s curve along $\mathbf a_j^\top\boldsymbol\theta$, that is, from persons
+      who are low on the factors the item loads on, and how well those persons are located depends
+      on how many items measure each factor. With two items on a factor, both with lower
+      asymptotes, $g_j$, $d_j$ and that factor's slopes trade off, and the factor is mostly
+      located through $\boldsymbol\Phi$. **Decision:** with guessing and $K\ge2$, every factor
+      needs at least three items with a free slope on it (the three-indicator rule; Bollen, 1989),
+      otherwise `IdentificationError`. This is a conservative rule, not a necessary condition (the
+      Beta prior keeps the posterior proper). It is not applied with $K=1$, which is item 15 and
+      has no such check.
+    - **Still refused.** Graded items with guessing and the Rasch form with guessing (item 15);
+      correlated factors with several groups, ASIS and the HMC item step with factors (item 16);
+      exploratory factors with guessing (item 17, developed in parallel; whichever of the two
+      merges second refuses `Moves(unconstrained_slopes=True)` with a `State.g` in `sweep`); the
+      4PL.
+    - **Kernel.** No new fields. `_sweep_factors` with a `State.g` draws $W$ by
+      `_draw_indicators` with the multi-factor predictor, runs the steps of item 16 on $W$, then
+      `_draw_guessing` and the new `_joint_guessing_items_factors`. `sweep` no longer refuses
+      `Moves(factors=True)` with a `State.g`, and still refuses graded items or `common_slope`
+      with it. Two new test-only flags break the sweep on purpose:
+      `guessing_all_factors=False` draws $W$ with the first factor's predictor
+      $\theta_{i1}a_{j1}+d_j$ only, and `joint_guessing_all_slopes=False` checks only the first
+      slope's sign in the joint step, as the one-factor step does.
+    - **Result.** As item 16, plus `g` and the rows `("g", item)` of item 15;
+      `settings["model"]` is `"3pl"` and `settings["n_factors"]` is $K$.
+    - **Validation.** The joint-distribution test (item 9) with the two-factor pattern of item 16
+      (two items per factor and a cross-loading item, so three items on each factor) and $g_j$
+      from a Beta(2, 5) prior: the sweep given $W$ alone (`guessing_step="conditional"`), each move,
+      the collapsed step, the joint step and everything together, probit and logit, correlated and
+      orthogonal, and orthogonal factors with three groups. Means and variances of slopes
+      (including the cross-loading), an intercept, two guessing parameters, both coordinates of a
+      $\theta$ and the correlation within 4 MCSE. Both broken flags must fail it (> 8 MCSE). $K=1$
+      against the 3PL kernel of item 15 draw for draw; recovery of loadings, the correlation and
+      $g$; determinism and specification errors.
+    - **External reference (V95n).** No R package samples this model with these priors (MCMCpack
+      has no 3PL; sirt's `mcmc.3pno.testlet` is a probit testlet model with its own priors).
+      NUTS in NumPyro with the same model and priors (logistic, two correlated factors with
+      cross-loadings): `validation/numpyro/v95n_factors_3pl_reference.py` →
+      `tests/reference/gibbs/v95n_factors_3pl_numpyro.json`, compared as in V95g. The ESS and
+      $\hat R$ of $g$ and of the correlation are reported for both samplers.
 
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.

@@ -5667,14 +5667,9 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       周辺化した更新はロジスティックの対数尤度を使う。他は変わらないので新しいコードはいらない）、両方の項目の
       更新、段階反応モデル（プロビット）、位置の移動と尺度の移動。**扱わないもの:** ASIS（効果は小さい $N$ だけ
       （項目 5）で、実行可能集合が $(K+1)$ 次元の多面体になる）、Rasch（共通傾き）の形（多次元 Rasch は傾きを固定して
-      因子の分散を自由にする別のパラメータ化）、探索的モデルと相関のある因子の多群（上記）、**当て推量と多因子の組み合わせ**（項目 15 の 3PL）。
-      当て推量の指示変数 $W$ を与えれば、多次元 2PL の更新は $W_{ij}=0$ の応答にそのまま使える。しかし 3PL の混合を
-      よくする更新、すなわち $W$ を周辺化した $(a_j,d_j,\operatorname{logit}g_j)$ の同時の更新は、傾きをマスクした
-      $(|\mathbf q_j|+2)$ 次元の更新になる。位置と尺度の移動は（すべての $\eta_{ij}$ を変えないので）そのまま使えるが、
-      その更新のマスクした勾配とヘッセ行列と、複数の傾きに対して弱くなる $g_j$ の識別には、同時分布の検定と参照値が
-      要るので、安くはない。`_run` は
-      当て推量と `factors=` の組み合わせで `SpecificationError` を投げ（公開の 3PL 関数は `factors=` を取らない）、
-      `sweep` は `State.g` のある `Moves(factors=True)` で投げる。
+      因子の分散を自由にする別のパラメータ化）、探索的モデルと相関のある因子の多群（上記）。**当て推量と多因子の組み合わせ**（項目 15 の 3PL）は
+      最初は拒否した。3PL の混合をよくする $(a_j,d_j,\operatorname{logit}g_j)$ の同時の更新が傾きをマスクした更新になり、
+      それ自身の同時分布の検定と参照値が要ったため。項目 18 で加える。
     - **カーネル。** `Moves(factors=True)` が `_gibbs.sweep` の中で `_sweep_factors` を選ぶ。`State.theta` は
       $(N,K)$、`State.a` は $(J,K)$、`State.correlation` は $K\times K$ の行列（直交因子では `None`）、
       `Data.slope_mask` が $\mathbf Q$、`Prior.correlation_concentration` が $\eta$。乱数の流れは 1 因子の掃引に従う
@@ -5702,6 +5697,82 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       $\boldsymbol\theta_i=\mathbf L\mathbf z_i$、自由な傾きは `TruncatedNormal`）:
       `validation/numpyro/v95l_factors_reference.py` → `tests/reference/gibbs/v95l_factors_numpyro.json`
       （項目の要約、相関、受検者の一部）。V95g と同じく比べる。
+18. **段階 C: 多因子と当て推量（決定と実装、2026-12-04）。** 項目 16 は `factors=` つきの 3PL を拒否した。この
+    項目でそれを加える。`gibbs_probit_3pl` と `gibbs_logistic_3pl` は、項目 16 の 2PL のサンプラーと同じく
+    `factors=` と `correlated=` を取る。
+    - **モデル。** $P(y_{ij}=1\mid\boldsymbol\theta_i)=g_j+(1-g_j)F(\mathbf a_j^\top\boldsymbol\theta_i+d_j)$
+      （$F=\Phi$ またはロジスティック関数）。パターン $\mathbf Q$、$\boldsymbol\theta_i\sim N(\mathbf 0,\boldsymbol\Phi)$
+      と事前分布は項目 16、$g_j\sim\mathrm{Beta}(\alpha_g,\beta_g)$ は項目 15 のもの。Béguin & Glas (2001) が同じ
+      2 つの拡大（$W$ と Albert の $Z$、正規累積）で抽出した補償型の多次元 3PL である。
+    - **$W$ を与えたとき（決定）。** $W_{ij}$ は項目 15 と同じく、すべての因子を使う線形予測子
+      $\eta_{ij}=\mathbf a_j^\top\boldsymbol\theta_i+d_j$ で抽出する。$W$ を与えると
+      $P(W\mid\boldsymbol\theta,\mathbf a,\mathbf d)=\prod F(\eta_{ij})^{W_{ij}}(1-F(\eta_{ij}))^{1-W_{ij}}$ は $W$ を応答と
+      する項目 16 の多次元 2PL で、$g$ はそのベータの条件付き分布にしか入らない。したがって項目 16 のすべての更新が、
+      $y$ の代わりに $W$ を使ってそのまま使える: 拡大（$Z$ または $\omega$）、受検者の多変量正規、両方の項目の更新
+      （座標ごとに切断した傾きを持つ拡大した更新と、$Z$ または $\omega$ を周辺化して $W$ を残す周辺化した更新）、
+      そして $\boldsymbol\theta$ だけに依存する相関の更新。両方のリンク。
+    - **傾きをマスクした同時の更新（決定）。** 項目 15 と同じく、$W$ を与えた抽出のあとに、$W$ と拡大を周辺化した
+      $p(\mathbf a_j,d_j,g_j\mid\boldsymbol\theta,\mathbf y)$ の独立 Metropolis を行う（van Dyk & Park, 2008）。座標は
+      $\mathbf b_j=(\mathbf a_j,d_j,\lambda_j)$、$\lambda_j=\operatorname{logit}g_j$ の $K+2$ 個。目標は
+      $\sum_im_{ij}\{y_{ij}\log(g_j+(1-g_j)F(\eta_{ij}))+(1-y_{ij})\log((1-g_j)F(-\eta_{ij}))\}$
+      （$\eta_{ij}=(\mathbf q_j\odot\mathbf a_j)^\top\boldsymbol\theta_i+d_j$）に、自由な傾きと $d_j$ の正規の事前分布と、
+      $\alpha_g\log g_j+\beta_g\log(1-g_j)$（ベータ事前分布とロジットのヤコビアン $g_j(1-g_j)$ の積）を足したもの。
+      固定した傾きは項目 16 の周辺化した更新と同じく詰め物の座標: $\eta$ は $\mathbf q_j\odot\mathbf a_j$ を見るので
+      その勾配とヘッセ行列の成分は 0 で、ヘッセ行列の対角に $-1$ を置き、結合はない。固有値の下限
+      （$K+2$ 座標すべての負のヘッセ行列に $10^{-2}$）はそれらに触れず（固有値 1、不変部分空間）、自由なブロック
+      だけに働く。これは項目 15 の下限を自由な座標に制限したものである。開始点（自由な傾きはすべて $\mu_a$、
+      $d_j$ は事前分布の平均の当て推量を除いた正答率から項目 15 と同じく $\sqrt2\,\Phi^{-1}(p_j)$、$\lambda_j$ は
+      事前分布の平均）、ニュートン法の歩み、提案の雑音はマスクするので、固定した傾きは開始点、モード、提案で
+      0 のままで、比では打ち消し合う。下限を付けた精度はブロック対角なので、自由な座標の提案は精度の自由な
+      ブロックを持つ正規分布になる。**ロジットのもの以外にヤコビアンはない**: マスクは座標の部分空間を選ぶだけで、
+      自由な座標がそのままパラメータである。自由な傾きのどれかが $\le0$ の提案は棄却する（自由な傾きはそれぞれ
+      正に切断した事前分布を持つ）。$K=1$ ですべての項目がその因子に負荷するとき、これは項目 15 の更新になる。
+    - **移動（決定: 変えない）。** 位置の移動（$\boldsymbol\theta_i\mapsto\boldsymbol\theta_i-\boldsymbol\mu$、
+      $d_j\mapsto d_j+\mathbf a_j^\top\boldsymbol\mu$）と各尺度の移動（$\boldsymbol\Phi$ を固定して
+      $\theta_{ik}\mapsto\theta_{ik}/s$、$a_{jk}\mapsto a_{jk}s$）はすべての $\eta_{ij}$ を変えない。尺度の移動の交差項
+      $B_k$ は受検者の事前分布 $N(\mathbf 0,\boldsymbol\Phi)$ から来るもので、尤度から来るものではない。相関の更新は
+      尤度に入らない $\boldsymbol\Phi$ だけを変える。どれも $g$ を動かさない。したがって
+      $P(\mathbf y\mid\boldsymbol\eta,\mathbf g)$ はどの移動でも不変で、どれも項目 16 の比で
+      $p(\boldsymbol\theta,\mathbf a,\mathbf d,\boldsymbol\Phi\mid\mathbf g,\mathbf y)$ を目標にする。ベータ事前分布は
+      入らない。$W$ はそのあと古くなり、項目 15 と同じく次の掃引で抽出し直す。
+    - **掃引。** $W$、拡大、受検者、$W$ を与えた項目、$g\mid W$、同時の更新（`guessing_step="joint"`、既定）、
+      相関の更新、母集団の更新（多群の直交因子）、位置の移動、尺度の移動。$W$、$g$、同時の更新は項目 15 と同じく
+      拡大の鍵の `fold_in` から乱数を取るので、**$K=1$ の因子の掃引は項目 15 の 3PL の抽出を返す**（下で測った）。
+    - **識別（決定）。** 項目 16 の条件はそのまま成り立ち、そのまま検査する: 位置と尺度は事前分布、回転は
+      $\mathbf Q$ のゼロ、反転は正の傾き。$g_j$ は 1 つの項目のもので、尤度は $\eta$ を通してしか
+      $\boldsymbol\theta$ に依存しないので、当て推量は回転の自由度を増やさない。しかし $g_j$ は
+      $\mathbf a_j^\top\boldsymbol\theta$ に沿った項目 $j$ の曲線の下端、つまりその項目が負荷する因子で低い受検者から
+      学ばれ、その受検者の位置がどれだけよく決まるかは、各因子を測る項目の数による。ある因子の項目が 2 つで、
+      どちらにも下側漸近線があると、$g_j$、$d_j$ とその因子の傾きが互いに置き換わり、因子の位置は主に
+      $\boldsymbol\Phi$ を通して決まる。**決定:** 当て推量があり $K\ge2$ のとき、どの因子にも自由な傾きを持つ項目が
+      3 つ以上要る（3 指標の規則。Bollen, 1989）。満たさなければ `IdentificationError`。これは保守的な規則で、
+      必要条件ではない（ベータ事前分布が事後分布を正則に保つ）。$K=1$ には適用しない。それは項目 15 で、
+      このような検査はない。
+    - **引き続き拒否するもの。** 当て推量つきの段階反応の項目と当て推量つきの Rasch の形（項目 15）。相関のある
+      因子の多群、因子つきの ASIS と HMC の項目の更新（項目 16）。当て推量つきの探索的因子（項目 17、並行して
+      開発中。2 つのうち後にマージされる方が、`sweep` で `State.g` のある `Moves(unconstrained_slopes=True)` を
+      拒否する）。4PL。
+    - **カーネル。** 新しいフィールドはない。`State.g` のある `_sweep_factors` は、多因子の線形予測子で
+      `_draw_indicators` により $W$ を抽出し、$W$ に項目 16 の更新を行い、続いて `_draw_guessing` と新しい
+      `_joint_guessing_items_factors` を行う。`sweep` は `State.g` のある `Moves(factors=True)` をもう拒否せず、
+      段階反応の項目や `common_slope` との組み合わせは引き続き拒否する。テスト専用の新しい 2 つのフラグで
+      わざと壊す: `guessing_all_factors=False` は 1 つ目の因子の線形予測子 $\theta_{i1}a_{j1}+d_j$ だけで $W$ を
+      抽出し、`joint_guessing_all_slopes=False` は 1 因子の更新と同じく、同時の更新で 1 つ目の傾きの符号だけを
+      検査する。
+    - **結果。** 項目 16 と同じで、`g` と項目 15 の行 `("g", 項目)` が加わる。`settings["model"]` は `"3pl"`、
+      `settings["n_factors"]` は $K$。
+    - **照合。** 項目 16 の 2 因子のパターン（因子ごとに 2 項目と交差負荷の項目 1 つ、したがってどの因子にも
+      3 項目）で、$g_j$ を Beta(2, 5) 事前分布から抽出した同時分布の検定（項目 9）: $W$ を与えた更新だけ
+      （`guessing_step="conditional"`）、各移動、周辺化した更新、同時の更新、すべてを合わせたもの。プロビットと
+      ロジット、相関のある因子と直交因子、3 群の直交因子。傾き（交差負荷を含む）、切片、2 つの当て推量、
+      $\theta$ の両方の座標、相関の平均と分散が MCSE の 4 倍以内。壊した 2 つのフラグはどちらもこの検定に
+      落ちなければならない（MCSE の 8 倍超）。$K=1$ で項目 15 の 3PL のカーネルと抽出ごとに一致。負荷、相関、
+      $g$ の回収。決定性と指定の誤り。
+    - **外部の参照（V95n）。** この事前分布でこのモデルを抽出する R のパッケージはない（MCMCpack には 3PL が
+      なく、sirt の `mcmc.3pno.testlet` は独自の事前分布を持つプロビットのテストレットモデル）。同じモデルと
+      事前分布の NumPyro の NUTS（ロジスティック、交差負荷のある相関した 2 因子）:
+      `validation/numpyro/v95n_factors_3pl_reference.py` → `tests/reference/gibbs/v95n_factors_3pl_numpyro.json`。
+      V95g と同じく比べる。$g$ と相関の ESS と $\hat R$ を両方のサンプラーについて報告する。
 
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
