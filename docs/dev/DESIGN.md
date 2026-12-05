@@ -7055,9 +7055,9 @@ existing quadrature grid.
        conjugate structure for the population parameters of a multilevel IRT model). **Carries
        over:** the augmentation (both links), the three item steps (augmented, collapsed, ASIS;
        the items' conditional given $\boldsymbol\theta$ does not involve the groups) and both group
-       moves, extended to move $\mu_g$ and $\sigma_g$ with the persons (item 13). Not with the
-       common slope (Rasch) for now: there $\theta=\tau z$ and the groups' parameters would live
-       on the $z$ scale; it needs its own parameterization decision.
+       moves, extended to move $\mu_g$ and $\sigma_g$ with the persons (item 13). With the
+       common slope (Rasch) $\theta=\tau z$ and the groups' parameters live on the $z$ scale;
+       that parameterization is decided in item 21.
     2. **Graded model** (probit; Albert & Chib, 1993). In the slope–intercept form of `GRM`,
        $P(y_{ij}\ge k\mid\theta_i)=\Phi(a_j\theta_i+d_{jk})$, $d_{j1}>\dots>d_{j,K_j-1}$: with
        $Z_{ij}\sim N(a_j\theta_i,1)$, $y_{ij}=k$ iff $-d_{jk}<Z_{ij}\le-d_{j,k+1}$
@@ -7167,8 +7167,8 @@ existing quadrature grid.
       `group_size`; `State` gains `group_mean` and `group_sd` of shape $(G,)$ with entry 0 fixed
       at $(0,1)$; `Prior` gains the four population prior parameters. All default to `None`, and
       `None` selects the one-group code at trace time, so the Rasch sampler and every existing
-      caller are unchanged. `Moves(common_slope=True)` with groups is refused
-      (`SpecificationError`). `run_chains` emits the draws of `group_mean` and `group_sd`.
+      caller are unchanged. `Moves(common_slope=True)` with groups was refused
+      here and is allowed since item 21 (Rasch). `run_chains` emits the draws of `group_mean` and `group_sd`.
     - **Result.** `GibbsResult` gains `group_names` (reference first), `group_mean` and
       `group_sd` (draws, shape (chains, draws, $G$), reference column fixed at 0 and 1) and
       `group_sd_acceptance`; `summary()` adds rows `("group_mean", g)` and `("group_sd", g)` for
@@ -7916,6 +7916,94 @@ existing quadrature grid.
     - **Still not offered** with groups: everything item 16 does not offer (ASIS, the Rasch form,
       guessing), and per-group latent specifications (a focal group fixed at $N(\mathbf 0,
       \boldsymbol\Phi)$, or equal correlations across groups).
+21. **Stage C: several groups for Rasch (decision and implementation, 2026-12-04).**
+    `gibbs_logistic_rasch` takes `group=` and `reference_group=` as the 2PL samplers do (item 13).
+    This settles the open point of item 12, piece 1.
+    - **Model (that of `fit()`).** The multiple-group Rasch model of the BA-EM path (§4.5):
+      slopes fixed at 1, $\theta_i\sim N(\mu_{g(i)},\sigma_{g(i)}^2)$, the reference group with
+      mean $\mu_1=0$ and **SD $\sigma_1=\tau$ free** (the slopes set the scale, as in item 11),
+      every focal group's mean and SD free. In `fit()` this is
+      `Model.uniform(Rasch()).with_groups(ref=Normal(free_var=True), focal=Normal.free())` with
+      every item equal across groups (`equal_across_groups(items=None)`; the Gibbs samplers have no
+      group-specific items). `fit()` has no priors, so for large $N$ the posterior means approach
+      its estimates of $\tau^2$ (the reference group's `var`), $\mu_g$ and $\sigma_g^2$.
+    - **Parameterization (decision): the groups' parameters on the $z$ scale.** Item 11 runs
+      the Rasch model as a 2PL with one common slope, $\theta_i=\tau z_i$. With groups the persons
+      are $z_i\sim N(m_{g(i)},s_{g(i)}^2)$ with $m_1=0$, $s_1=1$, so that $m_g=\mu_g/\tau$ (the
+      focal group's mean difference in units of the reference SD, a standardized mean difference)
+      and $s_g=\sigma_g/\tau$ (the ratio of the SDs). The priors are put on these:
+      $m_g\sim N(m_\mu,s_\mu^2)$ and $s_g\sim N(m_\sigma,s_\sigma^2)$ truncated to $s_g>0$ (the
+      `group_*` fields of `GibbsPriors`, defaults $N(0,2^2)$ and $N^+(1,1)$ as in item 13), and
+      $\tau\sim N^+(\mu_a,\sigma_a^2)$ as in item 11, all independent. The alternative was to
+      put the priors on the $\theta$ scale ($\mu_g$, $\sigma_g$ in logits, independent of
+      $\tau$). It is rejected for three reasons. (1) In the sampler's coordinates $(m_g,s_g)$ a
+      $\theta$-scale prior has density $\pi_\mu(\tau m_g)\,\pi_\sigma(\tau s_g)\,\tau^2$, so
+      $\tau$ would enter the conditional of the item block. The exact block of item 11 would
+      become a Metropolis step, and the collapsed slope step would gain $2(G-1)$ terms. With
+      the $z$-scale priors the item block does not see the groups at all. (2) With the $z$-scale
+      priors, every step is a step of item 13 with $a_j=\tau$ and $K=1$ free slope (below), so the
+      joint-distribution tests of items 11 and 13 keep covering the shared code. (3) The scale of
+      the Rasch model is itself a parameter ($\tau$). A prior relative to the reference group's
+      SD is invariant to that scale, which is the usual way of writing a prior for a group
+      difference (a standardized effect size). The cost is that the implied prior of $\mu_g$ in
+      logits scales with $\tau$ (its SD is $s_\mu\tau$), which the docstring states.
+    - **Full conditionals.** These are the steps of item 13 on the $z$ scale with the common
+      slope of item 11:
+      $z_i\mid\cdot$ is item 13.1 with $a_j=\tau$ and the prior $N(m_g,s_g^2)$, and the items are
+      item 11 unchanged (augmented or collapsed; they condition on $\mathbf z$ only). $m_g$ and
+      $s_g$ are drawn as $\mu_g$ and $\sigma_g$ in items 13.3–4 with $z$ in place of $\theta$:
+      an exact normal draw, and an independence Metropolis step with the Gamma proposal, whose
+      acceptance ratio is $\pi_\sigma(s_g')/\pi_\sigma(s_g)$.
+    - **Group moves.** Both carry the $z$-scale population parameters along, as in item 13.
+      *Location* $T_\mu$: $z_i\mapsto z_i-\mu$, $d_j\mapsto d_j+\tau\mu$, $m_g\mapsto m_g-\mu$.
+      $\pi(\mu)$ is normal with precision $n_1+J\tau^2/\sigma_d^2+(G-1)/s_\mu^2$, an exact draw.
+      *Scale* $T_s$: $z_i\mapsto z_i/s$, $\tau\mapsto\tau s$, $m_g\mapsto m_g/s$,
+      $s_g\mapsto s_g/s$. With one slope, $|J_s|=s^{1-N-2(G-1)}$, and the focal persons'
+      normalizing constants give $s^{\sum_{g\ge2}n_g}$, so
+      $$\pi(s)\propto s^{-n_1-2(G-1)}\exp\!\big(-\tfrac{S_1}{2s^2}\big)\,\pi_a(\tau s)
+      \prod_{g\ge2}\pi_\mu(m_g/s)\,\pi_\sigma(s_g/s),\qquad S_1=\sum_{i\in1}z_i^2.$$
+      The proposal is $s^{-2}\sim\mathrm{Gamma}\big((n_1+2(G-1)-1)/2,\ S_1/2\big)$, and the
+      acceptance ratio collects the priors of $\tau$, $m_g$ and $s_g$. This is item 13 with
+      $K=1$, and item 11 for $G=1$. The move needs $n_1+2(G-1)>1$, which always holds with two
+      groups. Along $T_s$ the quantities $\theta_i=\tau z_i$, $\mu_g=\tau m_g$ and
+      $\sigma_g=\tau s_g$ do not change, so the move draws $\tau$ given the $\theta$-scale
+      quantities, the centered half of item 11, reason (2). The item block draws $\tau$ given
+      $\mathbf z$ and carries $\mu_g$ and $\sigma_g$ along with $\tau$.
+    - **Reported quantities.** Every draw is mapped to the $\theta$ scale, as $\theta_i=\tau z_i$
+      in item 11: `latent_sd` holds $\tau$ (the reference group's SD), and `group_mean` and
+      `group_sd` hold $\mu_g=\tau m_g$ and $\sigma_g=\tau s_g$. The reference column is $0$ and
+      $\tau$, so `group_sd[..., 0]` equals `latent_sd`, unlike the 2PL's fixed 1. These are
+      exact draws of the $\theta$-scale posterior and correspond row for row to `fit()`'s latent
+      parameters (`var` $=\tau^2$, $\sigma_g^2$). The $z$-scale ratios are `group_mean /
+      latent_sd` and `group_sd / latent_sd`. `summary()` lists `d`, `latent_sd`, and `group_mean`
+      and `group_sd` per focal group.
+    - **Kernel.** `sweep` no longer refuses `Moves(common_slope=True)` with groups; the steps
+      above are the existing functions with the common slope. `run_chains` multiplies
+      `group_mean` and `group_sd` by $\tau$ when `common_slope` is set and groups are present, as
+      it does for $\theta$. Both are trace-time branches on flags that no existing configuration
+      sets together, so every existing configuration gives the same draws, bit for bit (checked
+      against develop on fixed keys).
+    - **Validation.** The joint-distribution test of item 9 with three groups (common slope,
+      logistic), for the plain sweep, each move, the collapsed step and all together. It checks
+      the means and variances of $\tau$, $d_1$, the $z$ of a reference and of a focal person,
+      $m_2$ and $s_2$ against the prior within 4 MCSE. A scale move with the one-group shape
+      (offset $-(G-1)$) and a location move that leaves the $m_g$ in place must both fail it
+      (> 8 MCSE). Recovery of $\tau$, $\mu_g$ and $\sigma_g$ on simulated data with both item
+      steps. One-group runs match draw for draw, and determinism and missing responses are
+      checked as in item 13.
+    - **External reference (V95p).** As for items 11 and 13, no R package samples this model
+      with matching priors, so the reference is NUTS in NumPyro with the same model and priors:
+      $\tau\sim N^+(1,1)$, $d_j\sim N(0,2^2)$, $m_g\sim N(0,2^2)$, $s_g\sim N^+(1,1)$,
+      $z_i=m_g+s_ge_i$, $e_i\sim N(0,1)$, and Bernoulli-logit$(\tau z_i+d_j)$. The script
+      `validation/numpyro/v95p_rasch_groups_reference.py` writes
+      `tests/reference/gibbs/v95p_rasch_groups_numpyro.json`, compared as in V95g: the
+      posterior means and SDs of $\tau$, every $d_j$, $\mu_g$ and $\sigma_g$ ($\theta$ scale)
+      within 4 MCSE of the difference, every person within 4.5. Case: 250/150/100 persons, 8
+      items, $\tau=1.3$, 5% missing; NUTS 4 × 20,000 draws thinned by 2 (no divergences, largest
+      $\hat R$ 1.0004) against 4 × 5,000 Gibbs draws (2026-12-04: largest 1.2 for $\tau$, 2.5 for
+      the intercepts, 1.8 for $\mu_g$ and $\sigma_g$, 3.6 for the persons, mean $z^2$ 1.12). The
+      joint-distribution test: largest 1.9 for the correct sweeps, 26 and 69 MCSE for the broken
+      location and scale moves.
 
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.

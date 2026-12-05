@@ -14,8 +14,11 @@ DESIGN.md §43.11): :math:`\theta_i=\tau z_i`, :math:`z_i\sim N(0,1)`, :math:`a_
 state's ``theta`` holds :math:`z` and its ``a`` holds :math:`J` equal entries. With several groups
 (DESIGN.md §43.13) :math:`\theta_i\sim N(\mu_{g(i)},\sigma_{g(i)}^2)`, the reference group (index
 0) at :math:`N(0,1)`; the population parameters are drawn after the items and the group moves
-carry them along. The probit graded model (DESIGN.md §43.14; ``Moves(graded=True)``) keeps the
-intercepts in the cut points: :math:`Z_{ij}\sim N(a_j\theta_i,1)` and :math:`y_{ij}=k` iff
+carry them along. With a common slope and several groups (Rasch; DESIGN.md §43.21) they live on
+the :math:`z` scale, :math:`z_i\sim N(m_{g(i)},s_{g(i)}^2)`, and are reported as
+:math:`\mu_g=\tau m_g`, :math:`\sigma_g=\tau s_g`. The probit graded model (DESIGN.md §43.14;
+``Moves(graded=True)``) keeps the intercepts in the cut points:
+:math:`Z_{ij}\sim N(a_j\theta_i,1)` and :math:`y_{ij}=k` iff
 :math:`-d_{jk}<Z_{ij}\le-d_{j,k+1}` (Albert & Chib, 1993), with ``State.d`` of shape
 :math:`(J,K_{\max}-1)` and the padding masked by ``Data.threshold_mask``. Everything here is a
 pure function of arrays; names, validation and results live in
@@ -1241,8 +1244,6 @@ def sweep(key: Array, state: State, data: Data, prior: Prior, moves: Moves) -> t
     grouped = state.group_mean is not None
     if grouped and (data.group is None or prior.group_mean_mean is None):
         raise SpecificationError("several groups need data.group and the population priors")
-    if grouped and moves.common_slope:
-        raise SpecificationError("several groups are not available with common_slope")
     guessing = state.g is not None
     if guessing and (prior.guessing_alpha is None or prior.guessing_beta is None):
         raise SpecificationError("the 3PL needs the guessing prior")
@@ -2711,12 +2712,13 @@ def _sweep_factors(
 
 
 class ChainOutput(NamedTuple):
-    """Output of :func:`run_chains`, each with a leading chain axis.
+    r"""Output of :func:`run_chains`, each with a leading chain axis.
 
     ``acceptance`` has the three rates of :func:`sweep`; ``group_mean`` and ``group_sd`` are the
-    population draws with several groups, ``None`` with one; ``g`` the 3PL's lower asymptotes,
-    ``None`` without guessing; ``correlation`` holds the draws of the factor correlation matrix
-    (``None`` without correlated factors).
+    population draws with several groups, ``None`` with one (with ``common_slope`` on the
+    :math:`\theta` scale, :math:`\tau m_g` and :math:`\tau s_g`; DESIGN.md §43.21); ``g`` the
+    3PL's lower asymptotes, ``None`` without guessing; ``correlation`` holds the draws of the
+    factor correlation matrix (``None`` without correlated factors).
     """
 
     a: Array
@@ -2769,8 +2771,12 @@ def _run_one_chain(
             thin_step, (state, accepted_total), jax.random.split(k, thin)
         )
         count = count + 1.0
-        # With a common slope the state holds z; the Rasch person parameter is a z (§43.11).
+        # With a common slope the state holds z; the Rasch person parameter is a z (§43.11), and
+        # with several groups the population parameters are reported on that scale too (§43.21).
         theta = state.theta * state.a[0] if moves.common_slope else state.theta
+        group_mean, group_sd = state.group_mean, state.group_sd
+        if moves.common_slope and group_mean is not None and group_sd is not None:
+            group_mean, group_sd = group_mean * state.a[0], group_sd * state.a[0]
         delta = theta - mean
         mean = mean + delta / count
         m2 = m2 + delta * (theta - mean)
@@ -2778,8 +2784,8 @@ def _run_one_chain(
             state.a,
             state.d,
             theta if store_theta else None,
-            state.group_mean,
-            state.group_sd,
+            group_mean,
+            group_sd,
             state.g,
             state.correlation,
         )

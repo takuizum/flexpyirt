@@ -68,6 +68,9 @@ class GibbsPriors:
     §43.13) the reference group is :math:`N(0,1)` and each focal group's mean and SD have the
     priors :math:`\mu_g\sim N(m_\mu,s_\mu^2)` and :math:`\sigma_g\sim N(m_\sigma,s_\sigma^2)`
     truncated to :math:`\sigma_g>0` (a half-normal-type prior on an SD; Gelman, 2006). For
+    :func:`gibbs_logistic_rasch` with groups (DESIGN.md §43.21) the same priors are on the
+    :math:`z` scale, relative to the reference group's SD :math:`\tau`: on the standardized mean
+    difference :math:`\mu_g/\tau` and the SD ratio :math:`\sigma_g/\tau`. For
     :func:`gibbs_probit_graded` the intercept prior is that of each threshold, the thresholds of an
     item restricted to be ordered (DESIGN.md §43.14). For the 3PL samplers the lower asymptotes
     have :math:`g_j\sim\mathrm{Beta}(\alpha_g,\beta_g)` on the natural scale (as
@@ -174,7 +177,8 @@ class GibbsResult:
         Group labels with several groups, the reference group first; ``None`` with one group.
     group_mean, group_sd : numpy.ndarray or None, shape (n_chains, n_draws, n_groups)
         Draws of the groups' latent means and SDs (the reference group's column is fixed at 0
-        and 1); ``None`` with one group. With ``factors=`` a last axis per factor.
+        and 1; for the Rasch model 0 and :math:`\tau`, so ``group_sd[..., 0]`` equals
+        ``latent_sd``); ``None`` with one group. With ``factors=`` a last axis per factor.
     group_sd_acceptance : numpy.ndarray or None, shape (n_chains,)
         Acceptance rate of the groups' SD step per chain, averaged over the focal groups (and
         factors).
@@ -963,6 +967,8 @@ def gibbs_logistic_rasch(
     location_move: bool = True,
     scale_move: bool = True,
     store_theta: bool = False,
+    group: ArrayLike | pd.Series | None = None,
+    reference_group: Hashable | None = None,
 ) -> GibbsResult:
     r"""Draw from the posterior of a logistic Rasch model by Pólya–Gamma Gibbs sampling.
 
@@ -1010,18 +1016,33 @@ def gibbs_logistic_rasch(
     store_theta : bool
         Keep every draw of the person parameters :math:`\theta_i=\tau z_i`; otherwise only their
         posterior means and SDs.
+    group : array_like or pandas.Series, optional, shape (n_persons,)
+        Group label of each person for a multiple-group model, as in ``fit(..., group=)`` with
+        every item equal across groups: :math:`\theta_i\sim N(\mu_g,\sigma_g^2)` with the
+        reference group at :math:`N(0,\tau^2)` (``latent_sd`` is its SD) and the focal groups'
+        means and SDs free (DESIGN.md §43.21). The sampler keeps them on the :math:`z` scale,
+        :math:`z_i\sim N(m_g,s_g^2)` with :math:`m_g=\mu_g/\tau` and :math:`s_g=\sigma_g/\tau`, and
+        the group priors of :class:`GibbsPriors` apply to :math:`m_g` (a standardized mean
+        difference) and :math:`s_g` (an SD ratio); the prior of :math:`\mu_g` in logits thus
+        scales with :math:`\tau`. ``group_mean`` and ``group_sd`` are reported on the
+        :math:`\theta` scale, :math:`\mu_g=\tau m_g` and :math:`\sigma_g=\tau s_g`. At least two
+        labels, two persons per focal group.
+    reference_group : hashable, optional
+        Label of the reference group; defaults to the first label in order of appearance.
 
     Returns
     -------
     GibbsResult
         Draws with ``latent_sd`` (:math:`\tau`), ``d``, ``a`` fixed at 1, and a
         :meth:`~GibbsResult.summary` with :math:`\hat R` and ESS; ``settings["model"]`` is
-        ``"rasch"``.
+        ``"rasch"``. With ``group=`` also ``group_mean`` and ``group_sd``.
 
     Raises
     ------
     SpecificationError
-        Responses other than 0, 1 or NaN; non-positive counts; the scale move with one person.
+        Responses other than 0, 1 or NaN; non-positive counts; the scale move with one person;
+        groups of the wrong length, with missing labels, with one label, or with a focal group of
+        one person; an unknown ``reference_group``.
     PrecisionError
         64-bit floating point is not enabled in JAX.
 
@@ -1051,6 +1072,8 @@ def gibbs_logistic_rasch(
         location_move=location_move,
         scale_move=scale_move,
         store_theta=store_theta,
+        group=group,
+        reference_group=reference_group,
     )
 
 
@@ -1596,7 +1619,12 @@ def _run(
         )
     # The scale moves need more persons (reference persons with groups) than free slopes on
     # each factor (DESIGN.md §43.5, §43.13, §43.16).
-    n_slopes = n_items if slope_mask is None else int(slope_mask.sum(axis=0).max())
+    if common_slope:
+        n_slopes = 1
+    elif slope_mask is None:
+        n_slopes = n_items
+    else:
+        n_slopes = int(slope_mask.sum(axis=0).max())
     slopes_text = "items" if slope_mask is None else "free slopes on a factor"
     codes: NDArray[np.int32] | None = None
     group_names: tuple[Hashable, ...] | None = None
@@ -1604,8 +1632,6 @@ def _run(
         if reference_group is not None:
             raise SpecificationError("reference_group needs group")
     else:
-        if common_slope:
-            raise SpecificationError("several groups are not available for the Rasch sampler")
         codes, group_names = _prepare_groups(group, n_persons, reference_group)
     if codes is not None and group_names is not None:
         n_reference = int(np.sum(codes == 0))
