@@ -559,6 +559,12 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
    同じなので、選ばれるステップも同じ）。値・勾配・Hessian は 1 回の forward-over-reverse（`value_and_grad` の
    `jacfwd`、値と勾配は補助出力）で得る。局所パラメタ $n\le4$ で `jnp.linalg.solve` の代わりに展開した $LDL^\top$ を
    使う案は計測して採らなかった（2PL/3PL/GRM で warm の改善がなく、コンパイルが約 0.3 秒延びる）。
+   「減らない」は丸め誤差を許す: 現在の値 $f_0$ より $64\,\varepsilon\max(|f_0|,1)$ 以内だけ小さい試行値は同値とみなして
+   受理する（#256）。最大点の近くでは Newton ステップによる真の増加（$\approx\tfrac12\delta^\top H\delta$、ステップ
+   $10^{-7}$ で約 $10^{-12}$）が $Q$ の丸め誤差と同じ大きさになり、厳密な判定 $f\ge f_0$ では丸め誤差だけでステップが
+   半減され、続けて 4 回半減されることもあった。すると EM の変化量が 1 反復だけ厳しい `tol` を下回り、反復値が
+   最大点からまだ約 $10^{-6}$ 離れているのに止まった（2 群の 2PL を `tol=1e-9` で推定したときに起きた）。既定の
+   `tol=1e-4` はこの水準よりずっと大きい。
 2. **FreeMap**: family ごとに `free_index (J_f, P_f)`（固定は -1）と `fixed_values`。
    $\xi=\text{where}(\text{free\_index}\ge0,\ \eta[\text{free\_index}],\ \text{fixed})$。
    M-step 後は `eta.at[free_index].set(xi, mode="drop")` で戻す。M1 では `free_id` を異なる項目間で共有すると
