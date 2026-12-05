@@ -1,0 +1,44 @@
+# Tutorials
+
+English | [日本語](tutorials.ja.md)
+
+Notebooks organised by the kind of analysis, each starting from public data and explaining every step
+and every result. They run on Google Colab without installing anything locally: the first cell
+installs flexpyirt. On GitHub the notebooks show their results without running them.
+
+| Tutorial | What it covers | Data | Open |
+|---|---|---|---|
+| [0. Quickstart](../examples/00_quickstart.ipynb) | Reading data, fitting a 2PL model, item parameters, item curves and test information, scores, saving the fit | LSAT Section 6: 1000 examinees, 5 items (Bock & Lieberman, 1970) | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/00_quickstart.ipynb) |
+| [1. Before building a scale](../examples/01_test_development.ipynb) | Scoring the chosen options with a key, classical item analysis, alpha and omega, option (distractor) analysis, tetrachoric correlations, parallel analysis, the dimensionality report and DETECT | ICAR: 1525 people, 16 multiple-choice items (`iqitems` from psychTools) | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/01_test_development.ipynb) |
+| [2. Choosing a model for right/wrong items](../examples/02_dichotomous_models.ipynb) | Rasch, 2PL and 3PL with a prior on guessing; $M_2$; S-X2 and infit / outfit; observed proportions on the item curves; Q3, LD $X^2$ and the jackknife slope index; how local dependence inflates 3PL slopes | ICAR scored right/wrong (`ability` from psychTools) | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/02_dichotomous_models.ipynb) |
+| [4. Scoring and reporting](../examples/04_scoring_and_reporting.ipynb) | EAP, MAP, ML and WLE with missing answers; plausible values; summed-score conversion tables to a reporting scale; reliability and conditional standard errors; the accuracy and consistency of level decisions; person fit | ICAR scored right/wrong, all 1525 people | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/04_scoring_and_reporting.ipynb) |
+| [5. Differential item functioning](../examples/05_dif.ipynb) | Mantel–Haenszel and logistic regression; multiple-group IRT screening with anchor purification; effect sizes and DTF; item curves by group; score tests of the anchors; how DIF changes the comparison of group means | Verbal aggression: 316 people, 24 items, by gender (`VerbAgg` from lme4) | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/05_dif.ipynb) |
+
+The tutorials are also available in Japanese:
+[0](../examples/00_quickstart.ja.ipynb),
+[1](../examples/01_test_development.ja.ipynb),
+[2](../examples/02_dichotomous_models.ja.ipynb),
+[4](../examples/04_scoring_and_reporting.ja.ipynb),
+[5](../examples/05_dif.ja.ipynb).
+
+- The data are downloaded when the notebooks run: LSAT6 and `VerbAgg` from
+  [Rdatasets](https://vincentarelbundock.github.io/Rdatasets/), and the ICAR data from the CRAN
+  mirror of the psychTools package (read with [pyreadr](https://pypi.org/project/pyreadr/), which the
+  first cell installs). They are not distributed with flexpyirt.
+- Tutorials 1, 2 and 4 follow one test from the raw answers to the reported scores, but each notebook
+  runs on its own.
+- Each notebook takes a minute or a few on Colab's CPU, most of it compiling the models the first
+  time they are fitted.
+- The [case studies](case-studies.md) analyse two more data sets from start to finish, and the
+  [user guide](guide.md) explains each function in more detail.
+
+## References
+
+- Bock, R. D., & Lieberman, M. (1970). Fitting a response model for *n* dichotomously scored
+  items. *Psychometrika*, 35(2), 179–197.
+- Condon, D. M., & Revelle, W. (2014). The International Cognitive Ability Resource: Development and
+  initial validation of a public-domain measure. *Intelligence*, 43, 52–64.
+- De Boeck, P., & Wilson, M. (Eds.). (2004). *Explanatory item response models: A generalized linear
+  and nonlinear approach*. Springer.
+- Revelle, W. (2024). *psychTools: Tools to accompany the 'psych' package for psychological research*
+  [R package]. <https://CRAN.R-project.org/package=psychTools>

@@ -40,6 +40,7 @@ exclude_docs: |
 nav:
   - Home: index.md
   - User guide: guide.md
+  - Tutorials: tutorials.md
   - Case studies: case-studies.md
   - Features: features.md
   - Comparison with other libraries: comparison.md
@@ -70,6 +71,7 @@ plugins:
           nav_translations:
             Home: ホーム
             User guide: ユーザーガイド
+            Tutorials: チュートリアル
             Case studies: ケーススタディ
             Features: 機能一覧
             Comparison with other libraries: ほかのライブラリとの比較
