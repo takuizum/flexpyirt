@@ -10,6 +10,7 @@ from collections.abc import Callable
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 from jax import Array
 
 __all__ = ["newton_ascent"]
@@ -58,7 +59,7 @@ def _line_search(
     the step on round-off alone, sometimes several times, which makes the EM change dip below a
     tight ``tol`` long before the iterates have converged (#256).
     """
-    slack = _TIE_ULPS * jnp.finfo(x.dtype).eps * jnp.maximum(jnp.abs(f0), 1.0)
+    slack = _TIE_ULPS * np.finfo(x.dtype).eps * jnp.maximum(jnp.abs(f0), 1.0)
 
     def cond(state: tuple[Array, Array, Array, Array]) -> Array:
         k, _, found, _ = state
