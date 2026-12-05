@@ -46,7 +46,6 @@ def main() -> None:
     for stem, name in FIGURES.items():
         obj = namespace[name]
         figure = getattr(obj, "figure", obj)
-        figure.tight_layout()
         path = OUT / f"{stem}.png"
         figure.savefig(path, dpi=80)
         print("wrote", path.relative_to(ROOT))

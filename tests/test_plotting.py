@@ -342,6 +342,33 @@ def test_plot_item_curves_dif_one_line_per_group() -> None:
     plt.close("all")
 
 
+def test_new_figures_use_constrained_layout_and_panels_do_not_overlap() -> None:
+    """Issue #259: in a 2×3 grid the lower titles overlapped the upper row's θ labels."""
+    res, data = _single()
+    fig = plotting.plot_item_curves(res, data=data, n_bins=5)  # 5 items: 2 rows
+    assert fig.get_layout_engine() is not None
+    assert type(fig.get_layout_engine()).__name__ == "ConstrainedLayoutEngine"
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()  # type: ignore[attr-defined]
+    boxes = [a.get_tightbbox(renderer) for a in fig.axes if a.get_visible()]
+    assert len(boxes) == 5
+    assert all(box is not None for box in boxes)
+    for i, first in enumerate(boxes):
+        for second in boxes[i + 1 :]:
+            assert not first.overlaps(second)  # type: ignore[union-attr,arg-type]
+    for figure in [
+        plotting.plot_wright_map(res, data),
+        plotting.plot_information(res).figure,
+        plotting.plot_expected_score(res).figure,
+    ]:
+        assert type(figure.get_layout_engine()).__name__ == "ConstrainedLayoutEngine"
+    given_figure, given = plt.subplots()
+    plotting.plot_item_curves(res, "i1", ax=given)
+    plotting.plot_information(res, ax=given)
+    assert given_figure.get_layout_engine() is None  # the caller's figure is left alone
+    plt.close("all")
+
+
 def test_plot_information_and_expected_score() -> None:
     res, _ = _single()
     theta = np.linspace(-3, 3, 21)

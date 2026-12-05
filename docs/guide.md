@@ -580,6 +580,9 @@ fig_wright = plot_wright_map(res, df)  # persons beside item locations
 - For a multiple-group model the curves of every group are drawn (see
   [DIF](#differential-item-functioning-dif)); with `data`, pass `group=labels` as for
   `score()`.
+- A figure that a plot function creates uses matplotlib's constrained layout, so panel titles and
+  axis labels never overlap (no `tight_layout()` needed; calling it switches the figure to tight
+  layout with a warning). A figure whose axes you pass with `ax=` keeps your layout.
 
 ### Limited-information fit (M2)
 
