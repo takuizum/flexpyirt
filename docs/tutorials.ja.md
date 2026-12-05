@@ -1,0 +1,42 @@
+# チュートリアル
+
+[English](tutorials.md) | 日本語
+
+分析の目的ごとにまとめたノートブックである。どれも公開データから始めて、手順と結果を 1 つずつ説明している。手元に何も
+インストールせずに Google Colab で動く（最初のセルが flexpyirt をインストールする）。GitHub 上では、実行しなくても結果が
+表示される。
+
+| チュートリアル | 内容 | データ | 開く |
+|---|---|---|---|
+| [0. クイックスタート](../examples/00_quickstart.ja.ipynb) | データの読み込み、2PL モデルの推定、項目パラメータ、項目特性曲線とテスト情報量、得点、推定結果の保存 | LSAT 第 6 セクション: 1000 人、5 項目（Bock & Lieberman, 1970） | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/00_quickstart.ja.ipynb) |
+| [1. テスト開発の事前分析](../examples/01_test_development.ja.ipynb) | 正答キーによる選択肢の採点、古典的項目分析、α と ω、選択肢（誤答選択肢）の分析、テトラコリック相関、平行分析、次元性のレポートと DETECT | ICAR: 1525 人、多肢選択式 16 項目（psychTools の `iqitems`） | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/01_test_development.ja.ipynb) |
+| [2. 2 値項目のモデル選択](../examples/02_dichotomous_models.ja.ipynb) | Rasch、2PL、当て推量に事前分布を置いた 3PL、$M_2$、S-X2 と infit / outfit、項目特性曲線と観測比率、Q3・LD $X^2$・ジャックナイフ傾き指標、局所依存が 3PL の傾きを大きくすること | 正誤で採点した ICAR（psychTools の `ability`） | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/02_dichotomous_models.ja.ipynb) |
+| [4. 得点化と結果の報告](../examples/04_scoring_and_reporting.ja.ipynb) | 欠測のあるデータでの EAP・MAP・ML・WLE、推算値、合計得点から報告用の尺度への換算表、信頼性と条件付き標準誤差、水準判定の正確さと一貫性、受検者適合度 | 正誤で採点した ICAR、1525 人全員 | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/04_scoring_and_reporting.ja.ipynb) |
+| [5. 特異項目機能（DIF）の分析](../examples/05_dif.ja.ipynb) | Mantel–Haenszel 法とロジスティック回帰、アンカーを純化する多母集団 IRT のスクリーニング、効果量と DTF、群ごとの項目特性曲線、アンカーのスコア検定、DIF が群の平均の比較をどう変えるか | 言語的攻撃性: 316 人、24 項目、性別で比較（lme4 の `VerbAgg`） | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/05_dif.ja.ipynb) |
+
+英語版のノートブックもある:
+[0](../examples/00_quickstart.ipynb)、
+[1](../examples/01_test_development.ipynb)、
+[2](../examples/02_dichotomous_models.ipynb)、
+[4](../examples/04_scoring_and_reporting.ipynb)、
+[5](../examples/05_dif.ipynb)。
+
+- データはノートブックの実行時にダウンロードする。LSAT6 と `VerbAgg` は
+  [Rdatasets](https://vincentarelbundock.github.io/Rdatasets/) から、ICAR のデータは psychTools パッケージの CRAN の
+  ミラーから取得する（[pyreadr](https://pypi.org/project/pyreadr/) で読む。最初のセルがインストールする）。
+  flexpyirt には同梱していない。
+- チュートリアル 1、2、4 は 1 つのテストを、生の回答から報告する得点までたどる。ただし、どのノートブックも単独で動く。
+- Colab の CPU で、それぞれ 1 分から数分で終わる。大半は、初めて推定するときにモデルをコンパイルする時間である。
+- [ケーススタディ](case-studies.ja.md)ではほかに 2 つのデータを最初から最後まで分析している。関数ごとの詳しい説明は
+  [ユーザーガイド](guide.ja.md)にある。
+
+## 文献
+
+- Bock, R. D., & Lieberman, M. (1970). Fitting a response model for *n* dichotomously scored
+  items. *Psychometrika*, 35(2), 179–197.
+- Condon, D. M., & Revelle, W. (2014). The International Cognitive Ability Resource: Development and
+  initial validation of a public-domain measure. *Intelligence*, 43, 52–64.
+- De Boeck, P., & Wilson, M. (Eds.). (2004). *Explanatory item response models: A generalized linear
+  and nonlinear approach*. Springer.
+- Revelle, W. (2024). *psychTools: Tools to accompany the 'psych' package for psychological research*
+  [R package]. <https://CRAN.R-project.org/package=psychTools>

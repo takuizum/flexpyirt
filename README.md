@@ -165,6 +165,8 @@ distributions (linear, equipercentile and kernel equating); it is not installed 
 
 - [User guide](https://takuizum.github.io/flexpyirt/guide/) — specifying models, multiple groups, FIPC, scoring, fit, DIF,
   linking and estimation options
+- [Tutorials](https://takuizum.github.io/flexpyirt/tutorials/) — notebooks by kind of analysis (test
+  development, model choice, scoring and reporting, DIF), ready to run on Google Colab
 - [Case studies](https://takuizum.github.io/flexpyirt/case-studies/) — notebooks that analyse public
   data sets from start to finish, ready to run on Google Colab
 - [Features](https://takuizum.github.io/flexpyirt/features/) — everything flexpyirt can do, by topic
