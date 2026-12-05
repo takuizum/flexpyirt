@@ -487,9 +487,11 @@ matplotlib のオブジェクトを返し（`fig.savefig(...)` で保存でき�
 
 - `item_probabilities(res, theta)`: カテゴリ確率 $P_{jk}(\theta)$（mirt の `probtrace()`）。項目・
   カテゴリ・`theta` ごとに 1 行。
-- `empirical_item_curve(res, data)`: 回答者を EAP の $\theta$ で並べて `n_bins` 個の等人数区間に分け
-  （mirt の `itemfit()` と同じ）、区間・カテゴリごとに `theta` の平均、人数 `n`、観測比率 `observed`、
-  その平均でのモデルの確率 `expected` を返す。
+- `empirical_item_curve(res, data)`: 回答者を EAP の $\theta$ で並べて `n_bins` 個（既定は 5）の
+  等人数区間に分け、区間・カテゴリごとに `theta` の平均、人数 `n`、観測比率 `observed`、その平均での
+  モデルの確率 `expected` を返す。各項目は、ほかの項目から求めた EAP で区間に分ける。その項目自身の
+  回答が得点に入っていると、正答した人ほど上の区間に移り、モデルが当てはまっていても点が曲線より急に
+  見えるためである。`leave_item_out=False` にすると、mirt の `itemfit()` と同じく全項目の EAP で分ける。
 - `wright_map_table(res, data)`: `persons`（EAP 推定値）と `items`（項目とカテゴリ $k\ge1$ ごとに、
   $P(Y\ge k\mid\theta)=1/2$ となる `location`。サーストン閾値で、2PL 項目では $b$）。
 
@@ -498,7 +500,7 @@ from flexpyirt import empirical_item_curve, item_probabilities, wright_map_table
 
 trace = item_probabilities(res, np.linspace(-3.0, 3.0, 7), items="q01")
 print(trace.head(3).round(3))  # item, category, theta, probability
-observed = empirical_item_curve(res, df, items=["q01"], n_bins=10)
+observed = empirical_item_curve(res, df, items=["q01"])
 print(observed.head(4).round(3))  # item, bin, theta, n, category, observed, expected
 wright = wright_map_table(res, df)
 print(wright.items.head(3).round(3))  # item, category, location
