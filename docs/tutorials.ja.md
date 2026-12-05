@@ -11,20 +11,25 @@
 | [0. クイックスタート](../examples/00_quickstart.ja.ipynb) | データの読み込み、2PL モデルの推定、項目パラメータ、項目特性曲線とテスト情報量、得点、推定結果の保存 | LSAT 第 6 セクション: 1000 人、5 項目（Bock & Lieberman, 1970） | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/00_quickstart.ja.ipynb) |
 | [1. テスト開発の事前分析](../examples/01_test_development.ja.ipynb) | 正答キーによる選択肢の採点、古典的項目分析、α と ω、選択肢（誤答選択肢）の分析、テトラコリック相関、平行分析、次元性のレポートと DETECT | ICAR: 1525 人、多肢選択式 16 項目（psychTools の `iqitems`） | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/01_test_development.ja.ipynb) |
 | [2. 2 値項目のモデル選択](../examples/02_dichotomous_models.ja.ipynb) | Rasch、2PL、当て推量に事前分布を置いた 3PL、$M_2$、S-X2 と infit / outfit、項目特性曲線と観測比率、Q3・LD $X^2$・ジャックナイフ傾き指標、局所依存が 3PL の傾きを大きくすること | 正誤で採点した ICAR（psychTools の `ability`） | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/02_dichotomous_models.ja.ipynb) |
+| [3. 多値項目のモデル](../examples/03_polytomous.ja.ipynb) | PCM・GPCM・GRM・名義反応モデル、入れ子のモデルと入れ子でないモデルの比較、GPCM の閾値の逆転の読み方、名義反応モデルのカテゴリ得点によるカテゴリの順序の確認、カテゴリ反応曲線・情報量・信頼性、回答の少ないカテゴリをまとめる影響、S-X2 | `bfi` の誠実性尺度: 2800 人、6 段階の 5 項目（psych） | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/03_polytomous.ja.ipynb) |
 | [4. 得点化と結果の報告](../examples/04_scoring_and_reporting.ja.ipynb) | 欠測のあるデータでの EAP・MAP・ML・WLE、推算値、合計得点から報告用の尺度への換算表、信頼性と条件付き標準誤差、水準判定の正確さと一貫性、受検者適合度 | 正誤で採点した ICAR、1525 人全員 | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/04_scoring_and_reporting.ja.ipynb) |
 | [5. 特異項目機能（DIF）の分析](../examples/05_dif.ja.ipynb) | Mantel–Haenszel 法とロジスティック回帰、アンカーを純化する多母集団 IRT のスクリーニング、効果量と DTF、群ごとの項目特性曲線、アンカーのスコア検定、DIF が群の平均の比較をどう変えるか | 言語的攻撃性: 316 人、24 項目、性別で比較（lme4 の `VerbAgg`） | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/05_dif.ja.ipynb) |
+| [6. 調査データの分析](../examples/06_survey_data.ja.ipynb) | 学校から抽出した生徒のクラスタロバストな標準誤差、大問の中の局所依存、背景変数による潜在回帰、背景変数を条件にした推算値としない推算値、推算値による回帰分析と Rubin の規則による統合 | PISA 2009 の数学（オーストリア）: 51 校の 565 人、11 項目（sirt の `data.pisaMath`） | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/06_survey_data.ja.ipynb) |
 
 英語版のノートブックもある:
 [0](../examples/00_quickstart.ipynb)、
 [1](../examples/01_test_development.ipynb)、
 [2](../examples/02_dichotomous_models.ipynb)、
+[3](../examples/03_polytomous.ipynb)、
 [4](../examples/04_scoring_and_reporting.ipynb)、
-[5](../examples/05_dif.ipynb)。
+[5](../examples/05_dif.ipynb)、
+[6](../examples/06_survey_data.ipynb)。
 
-- データはノートブックの実行時にダウンロードする。LSAT6 と `VerbAgg` は
+- データはノートブックの実行時にダウンロードする。LSAT6、`bfi`、`VerbAgg` は
   [Rdatasets](https://vincentarelbundock.github.io/Rdatasets/) から、ICAR のデータは psychTools パッケージの CRAN の
-  ミラーから取得する（[pyreadr](https://pypi.org/project/pyreadr/) で読む。最初のセルがインストールする）。
-  flexpyirt には同梱していない。
+  ミラーから（[pyreadr](https://pypi.org/project/pyreadr/) で読む）、PISA のデータは sirt パッケージの CRAN の
+  ミラーから（[rdata](https://pypi.org/project/rdata/) で読む）取得する。読むためのパッケージは最初のセルが
+  インストールする。flexpyirt には同梱していない。
 - チュートリアル 1、2、4 は 1 つのテストを、生の回答から報告する得点までたどる。ただし、どのノートブックも単独で動く。
 - Colab の CPU で、それぞれ 1 分から数分で終わる。大半は、初めて推定するときにモデルをコンパイルする時間である。
 - [ケーススタディ](case-studies.ja.md)ではほかに 2 つのデータを最初から最後まで分析している。関数ごとの詳しい説明は
@@ -38,5 +43,11 @@
   initial validation of a public-domain measure. *Intelligence*, 43, 52–64.
 - De Boeck, P., & Wilson, M. (Eds.). (2004). *Explanatory item response models: A generalized linear
   and nonlinear approach*. Springer.
+- Goldberg, L. R. (1999). A broad-bandwidth, public domain, personality inventory measuring the
+  lower-level facets of several five-factor models. In I. Mervielde, I. Deary, F. De Fruyt, &
+  F. Ostendorf (Eds.), *Personality psychology in Europe* (Vol. 7, pp. 7–28). Tilburg University Press.
+- OECD. (2012). *PISA 2009 technical report*. OECD Publishing.
+- Revelle, W. (2024). *psych: Procedures for psychological, psychometric, and personality research*
+  [R package]. <https://CRAN.R-project.org/package=psych>
 - Revelle, W. (2024). *psychTools: Tools to accompany the 'psych' package for psychological research*
   [R package]. <https://CRAN.R-project.org/package=psychTools>

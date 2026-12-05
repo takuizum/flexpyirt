@@ -11,20 +11,25 @@ installs flexpyirt. On GitHub the notebooks show their results without running t
 | [0. Quickstart](../examples/00_quickstart.ipynb) | Reading data, fitting a 2PL model, item parameters, item curves and test information, scores, saving the fit | LSAT Section 6: 1000 examinees, 5 items (Bock & Lieberman, 1970) | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/00_quickstart.ipynb) |
 | [1. Before building a scale](../examples/01_test_development.ipynb) | Scoring the chosen options with a key, classical item analysis, alpha and omega, option (distractor) analysis, tetrachoric correlations, parallel analysis, the dimensionality report and DETECT | ICAR: 1525 people, 16 multiple-choice items (`iqitems` from psychTools) | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/01_test_development.ipynb) |
 | [2. Choosing a model for right/wrong items](../examples/02_dichotomous_models.ipynb) | Rasch, 2PL and 3PL with a prior on guessing; $M_2$; S-X2 and infit / outfit; observed proportions on the item curves; Q3, LD $X^2$ and the jackknife slope index; how local dependence inflates 3PL slopes | ICAR scored right/wrong (`ability` from psychTools) | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/02_dichotomous_models.ipynb) |
+| [3. Models for polytomous items](../examples/03_polytomous.ipynb) | PCM, GPCM, GRM and the nominal response model; nested and non-nested comparisons; reading reversed GPCM thresholds; checking the category order with the nominal model's category scores; category curves, information and reliability; merging sparse categories; S-X2 | Conscientiousness scale of `bfi`: 2800 people, 5 six-point items (psych) | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/03_polytomous.ipynb) |
 | [4. Scoring and reporting](../examples/04_scoring_and_reporting.ipynb) | EAP, MAP, ML and WLE with missing answers; plausible values; summed-score conversion tables to a reporting scale; reliability and conditional standard errors; the accuracy and consistency of level decisions; person fit | ICAR scored right/wrong, all 1525 people | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/04_scoring_and_reporting.ipynb) |
 | [5. Differential item functioning](../examples/05_dif.ipynb) | Mantel–Haenszel and logistic regression; multiple-group IRT screening with anchor purification; effect sizes and DTF; item curves by group; score tests of the anchors; how DIF changes the comparison of group means | Verbal aggression: 316 people, 24 items, by gender (`VerbAgg` from lme4) | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/05_dif.ipynb) |
+| [6. Survey data](../examples/06_survey_data.ipynb) | Cluster-robust standard errors for students sampled within schools; local dependence within item units; latent regression on background variables; plausible values with and without the background model; regression on plausible values combined with Rubin's rules | PISA 2009 mathematics, Austria: 565 students in 51 schools, 11 items (`data.pisaMath` from sirt) | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/06_survey_data.ipynb) |
 
 The tutorials are also available in Japanese:
 [0](../examples/00_quickstart.ja.ipynb),
 [1](../examples/01_test_development.ja.ipynb),
 [2](../examples/02_dichotomous_models.ja.ipynb),
+[3](../examples/03_polytomous.ja.ipynb),
 [4](../examples/04_scoring_and_reporting.ja.ipynb),
-[5](../examples/05_dif.ja.ipynb).
+[5](../examples/05_dif.ja.ipynb),
+[6](../examples/06_survey_data.ja.ipynb).
 
-- The data are downloaded when the notebooks run: LSAT6 and `VerbAgg` from
-  [Rdatasets](https://vincentarelbundock.github.io/Rdatasets/), and the ICAR data from the CRAN
-  mirror of the psychTools package (read with [pyreadr](https://pypi.org/project/pyreadr/), which the
-  first cell installs). They are not distributed with flexpyirt.
+- The data are downloaded when the notebooks run: LSAT6, `bfi` and `VerbAgg` from
+  [Rdatasets](https://vincentarelbundock.github.io/Rdatasets/), the ICAR data from the CRAN mirror of
+  the psychTools package (read with [pyreadr](https://pypi.org/project/pyreadr/)) and the PISA data
+  from the CRAN mirror of the sirt package (read with [rdata](https://pypi.org/project/rdata/)); the
+  first cell installs the reader. They are not distributed with flexpyirt.
 - Tutorials 1, 2 and 4 follow one test from the raw answers to the reported scores, but each notebook
   runs on its own.
 - Each notebook takes a minute or a few on Colab's CPU, most of it compiling the models the first
@@ -40,5 +45,11 @@ The tutorials are also available in Japanese:
   initial validation of a public-domain measure. *Intelligence*, 43, 52–64.
 - De Boeck, P., & Wilson, M. (Eds.). (2004). *Explanatory item response models: A generalized linear
   and nonlinear approach*. Springer.
+- Goldberg, L. R. (1999). A broad-bandwidth, public domain, personality inventory measuring the
+  lower-level facets of several five-factor models. In I. Mervielde, I. Deary, F. De Fruyt, &
+  F. Ostendorf (Eds.), *Personality psychology in Europe* (Vol. 7, pp. 7–28). Tilburg University Press.
+- OECD. (2012). *PISA 2009 technical report*. OECD Publishing.
+- Revelle, W. (2024). *psych: Procedures for psychological, psychometric, and personality research*
+  [R package]. <https://CRAN.R-project.org/package=psych>
 - Revelle, W. (2024). *psychTools: Tools to accompany the 'psych' package for psychological research*
   [R package]. <https://CRAN.R-project.org/package=psychTools>
