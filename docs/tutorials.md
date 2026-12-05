@@ -20,6 +20,7 @@ installs flexpyirt. On GitHub the notebooks show their results without running t
 | [9. Multidimensional and bifactor models](../examples/09_multidimensional.ipynb) | Local dependence by item type; a confirmatory three-factor model; bifactor models, including one whose specific factor cannot be estimated; standardized loadings and explained common variance; standard errors of scores with and without the local dependence; projective IRT | ICAR, 16 items of four types (as in tutorials 2 and 4) | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/09_multidimensional.ipynb) |
 | [10. Latent distributions that are not normal](../examples/10_nonnormal_latent.ipynb) | A scale with a strong floor; empirical histograms, Davidian curves (degree chosen by AIC/BIC) and normal mixtures with several starting values; the shape of the estimated distributions from plausible values; effects on item parameters and on scores at the ends | Negative-affect words of the Motivational State Questionnaire: 2975 people, 10 items rated 0–3 (`msqR` from psychTools) | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/10_nonnormal_latent.ipynb) |
 | [11. Constraints, LLTM and user-defined models](../examples/11_constraints_lltm_custom.ipynb) | Item difficulties from item features (LLTM) and their interactions; a common slope and its equivalence to the Rasch model; constraints written in the parameter table; likelihood-ratio tests of constraints; a normal-ogive item model written in Python | Verbal aggression questionnaire (as in tutorial 5) | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/11_constraints_lltm_custom.ipynb) |
+| [12. Inference and simulation](../examples/12_inference_simulation.ipynb) | Oakes, sandwich and cross-product standard errors; Wald tests of linear and nonlinear hypotheses against likelihood-ratio tests; profile-likelihood intervals; parametric and nonparametric bootstrap, and a bootstrap test of $M_2$; a simulation of sample size, failed fits and coverage | LSAT6 (as in tutorial 0) | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/12_inference_simulation.ipynb) |
 
 The tutorials are also available in Japanese:
 [0](../examples/00_quickstart.ja.ipynb),
@@ -33,7 +34,8 @@ The tutorials are also available in Japanese:
 [8](../examples/08_item_bank_fipc.ja.ipynb),
 [9](../examples/09_multidimensional.ja.ipynb),
 [10](../examples/10_nonnormal_latent.ja.ipynb),
-[11](../examples/11_constraints_lltm_custom.ja.ipynb).
+[11](../examples/11_constraints_lltm_custom.ja.ipynb),
+[12](../examples/12_inference_simulation.ja.ipynb).
 
 - The data are downloaded when the notebooks run: LSAT6, `bfi` and `VerbAgg` from
   [Rdatasets](https://vincentarelbundock.github.io/Rdatasets/), the ICAR and `msqR` data from the CRAN mirror of
@@ -55,6 +57,7 @@ The tutorials are also available in Japanese:
   initial validation of a public-domain measure. *Intelligence*, 43, 52–64.
 - De Boeck, P., & Wilson, M. (Eds.). (2004). *Explanatory item response models: A generalized linear
   and nonlinear approach*. Springer.
+- Efron, B., & Tibshirani, R. J. (1993). *An introduction to the bootstrap*. Chapman & Hall.
 - Fischer, G. H. (1973). The linear logistic test model as an instrument in educational research. *Acta
   Psychologica*, 37(6), 359–374.
 - Gibbons, R. D., & Hedeker, D. R. (1992). Full-information item bi-factor analysis. *Psychometrika*, 57(3),

@@ -20,6 +20,7 @@
 | [9. 多次元モデルと双因子モデル](../examples/09_multidimensional.ja.ipynb) | 項目の種類ごとの局所依存、確認的な 3 因子モデル、双因子モデル（特殊因子が推定できない例を含む）、標準化負荷量と説明共通分散、局所依存を考えたときと考えないときの得点の標準誤差、射影 IRT | ICAR の 4 種類 16 項目（チュートリアル 2、4 と同じ） | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/09_multidimensional.ja.ipynb) |
 | [10. 正規分布でない潜在分布](../examples/10_nonnormal_latent.ja.ipynb) | 床効果の強い尺度、経験的ヒストグラム、Davidian 曲線（次数を AIC・BIC で選ぶ）、複数の初期値による正規混合分布、推算値で見る潜在分布の形、項目パラメータと分布の端の得点への影響 | Motivational State Questionnaire の否定的感情の 10 語（0〜3）に答えた 2975 人（psychTools の `msqR`） | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/10_nonnormal_latent.ja.ipynb) |
 | [11. 制約、LLTM、自作のモデル](../examples/11_constraints_lltm_custom.ja.ipynb) | 項目の特徴とその交互作用で困難度を表す LLTM、共通の傾きと Rasch モデルの同等性、パラメータ表で書く制約、制約の尤度比検定、Python で書いた正規オージャイブモデル | 言語的攻撃性の質問紙（チュートリアル 5 と同じ） | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/11_constraints_lltm_custom.ja.ipynb) |
+| [12. 統計的推測とシミュレーション](../examples/12_inference_simulation.ja.ipynb) | Oakes・サンドイッチ・外積の標準誤差、線形・非線形の仮説の Wald 検定と尤度比検定、プロファイル尤度の信頼区間、パラメトリック・ノンパラメトリックなブートストラップと $M_2$ のブートストラップ検定、標本の大きさ・推定の失敗・被覆率のシミュレーション | LSAT6（チュートリアル 0 と同じ） | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/12_inference_simulation.ja.ipynb) |
 
 英語版のノートブックもある:
 [0](../examples/00_quickstart.ipynb)、
@@ -33,7 +34,8 @@
 [8](../examples/08_item_bank_fipc.ipynb)、
 [9](../examples/09_multidimensional.ipynb)、
 [10](../examples/10_nonnormal_latent.ipynb)、
-[11](../examples/11_constraints_lltm_custom.ipynb)。
+[11](../examples/11_constraints_lltm_custom.ipynb)、
+[12](../examples/12_inference_simulation.ipynb)。
 
 - データはノートブックの実行時にダウンロードする。LSAT6、`bfi`、`VerbAgg` は
   [Rdatasets](https://vincentarelbundock.github.io/Rdatasets/) から、ICAR と `msqR` のデータは psychTools パッケージの CRAN の
@@ -53,6 +55,7 @@
   initial validation of a public-domain measure. *Intelligence*, 43, 52–64.
 - De Boeck, P., & Wilson, M. (Eds.). (2004). *Explanatory item response models: A generalized linear
   and nonlinear approach*. Springer.
+- Efron, B., & Tibshirani, R. J. (1993). *An introduction to the bootstrap*. Chapman & Hall.
 - Fischer, G. H. (1973). The linear logistic test model as an instrument in educational research. *Acta
   Psychologica*, 37(6), 359–374.
 - Gibbons, R. D., & Hedeker, D. R. (1992). Full-information item bi-factor analysis. *Psychometrika*, 57(3),
