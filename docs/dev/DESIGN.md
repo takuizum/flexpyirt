@@ -705,6 +705,13 @@ data-independent shapes (§15.21).
    pass (`jacfwd` of `value_and_grad`, with the value and gradient as auxiliary outputs). An
    unrolled $LDL^\top$ solve for $n\le4$ local parameters in place of `jnp.linalg.solve` was
    measured and not adopted: no warm gain on 2PL/3PL/GRM and about 0.3 s more compile time.
+   "Does not decrease" allows round-off: a trial value at most $64\,\varepsilon\max(|f_0|,1)$
+   below the current value $f_0$ is a tie and is accepted (#256). Near the maximum the true
+   increase of a Newton step ($\approx\tfrac12\delta^\top H\delta$, about $10^{-12}$ for steps of
+   $10^{-7}$) is the size of the round-off of $Q$, so the strict test $f\ge f_0$ halved the step on
+   round-off alone, sometimes four times in a row. The EM change then dipped below a tight `tol`
+   for one iteration while the iterates were still about $10^{-6}$ from the maximum (seen with
+   `tol=1e-9` on a two-group 2PL). The default `tol=1e-4` is far above this level.
 2. **FreeMap**: per family, `free_index (J_f, P_f)` (-1 if fixed) and `fixed_values`.
    $\xi=\text{where}(\text{free\_index}\ge0,\ \eta[\text{free\_index}],\ \text{fixed})$.
    After the M-step, write back with `eta.at[free_index].set(xi, mode="drop")`. In M1, sharing a
