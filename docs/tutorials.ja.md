@@ -15,6 +15,8 @@
 | [4. 得点化と結果の報告](../examples/04_scoring_and_reporting.ja.ipynb) | 欠測のあるデータでの EAP・MAP・ML・WLE、推算値、合計得点から報告用の尺度への換算表、信頼性と条件付き標準誤差、水準判定の正確さと一貫性、受検者適合度 | 正誤で採点した ICAR、1525 人全員 | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/04_scoring_and_reporting.ja.ipynb) |
 | [5. 特異項目機能（DIF）の分析](../examples/05_dif.ja.ipynb) | Mantel–Haenszel 法とロジスティック回帰、アンカーを純化する多母集団 IRT のスクリーニング、効果量と DTF、群ごとの項目特性曲線、アンカーのスコア検定、DIF が群の平均の比較をどう変えるか | 言語的攻撃性: 316 人、24 項目、性別で比較（lme4 の `VerbAgg`） | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/05_dif.ja.ipynb) |
 | [6. 調査データの分析](../examples/06_survey_data.ja.ipynb) | 学校から抽出した生徒のクラスタロバストな標準誤差、大問の中の局所依存、背景変数による潜在回帰、背景変数を条件にした推算値としない推算値、推算値による回帰分析と Rubin の規則による統合 | PISA 2009 の数学（オーストリア）: 51 校の 565 人、11 項目（sirt の `data.pisaMath`） | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/06_survey_data.ja.ipynb) |
+| [7. リンキングと等化](../examples/07_linking_equating.ja.ipynb) | 別々に推定した 2 つのフォームの Stocking–Lord 法と Haebara 法によるリンキング、共通項目のドリフトの点検、2 群の同時推定、標準誤差つきの IRT 真値等化と IRT 観測得点等化、14 のフォームの一括リンキングと連鎖リンキング | TIMSS 2007 の数学（ロシア）: ランダムに割り当てた 14 冊子に答えた中学 2 年生 4472 人（sirt の `data.timss07.G8.RUS`） | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/07_linking_equating.ja.ipynb) |
+| [8. 項目バンクと FIPC](../examples/08_item_bank_fipc.ja.ipynb) | 項目バンクの作成と CSV での保存、新しいフォームの固定項目パラメータ較正、単独の推定とリンキングとの比較、固定した項目の点検、項目ごとの点検では見つからないブロック全体のずれ、新しい項目のバンクへの追加 | TIMSS 2007 の数学（ロシア、チュートリアル 7 と同じ） | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/08_item_bank_fipc.ja.ipynb) |
 
 英語版のノートブックもある:
 [0](../examples/00_quickstart.ipynb)、
@@ -23,11 +25,13 @@
 [3](../examples/03_polytomous.ipynb)、
 [4](../examples/04_scoring_and_reporting.ipynb)、
 [5](../examples/05_dif.ipynb)、
-[6](../examples/06_survey_data.ipynb)。
+[6](../examples/06_survey_data.ipynb)、
+[7](../examples/07_linking_equating.ipynb)、
+[8](../examples/08_item_bank_fipc.ipynb)。
 
 - データはノートブックの実行時にダウンロードする。LSAT6、`bfi`、`VerbAgg` は
   [Rdatasets](https://vincentarelbundock.github.io/Rdatasets/) から、ICAR のデータは psychTools パッケージの CRAN の
-  ミラーから（[pyreadr](https://pypi.org/project/pyreadr/) で読む）、PISA のデータは sirt パッケージの CRAN の
+  ミラーから（[pyreadr](https://pypi.org/project/pyreadr/) で読む）、PISA と TIMSS のデータは sirt パッケージの CRAN の
   ミラーから（[rdata](https://pypi.org/project/rdata/) で読む）取得する。読むためのパッケージは最初のセルが
   インストールする。flexpyirt には同梱していない。
 - チュートリアル 1、2、4 は 1 つのテストを、生の回答から報告する得点までたどる。ただし、どのノートブックも単独で動く。
@@ -46,8 +50,13 @@
 - Goldberg, L. R. (1999). A broad-bandwidth, public domain, personality inventory measuring the
   lower-level facets of several five-factor models. In I. Mervielde, I. Deary, F. De Fruyt, &
   F. Ostendorf (Eds.), *Personality psychology in Europe* (Vol. 7, pp. 7–28). Tilburg University Press.
+- Kim, S. (2006). A comparative study of IRT fixed parameter calibration methods. *Journal of Educational
+  Measurement*, 43(4), 355–381.
+- Kolen, M. J., & Brennan, R. L. (2014). *Test equating, scaling, and linking* (3rd ed.). Springer.
 - OECD. (2012). *PISA 2009 technical report*. OECD Publishing.
 - Revelle, W. (2024). *psych: Procedures for psychological, psychometric, and personality research*
   [R package]. <https://CRAN.R-project.org/package=psych>
 - Revelle, W. (2024). *psychTools: Tools to accompany the 'psych' package for psychological research*
   [R package]. <https://CRAN.R-project.org/package=psychTools>
+- Robitzsch, A. (2024). *sirt: Supplementary item response theory models* [R package].
+  <https://CRAN.R-project.org/package=sirt>
