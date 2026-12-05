@@ -5660,14 +5660,13 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
     - **多群。** 直交因子（$\boldsymbol\Phi=\mathbf I$、したがって $K=1$ も）では引き継ぐ:
       $\boldsymbol\theta_i\sim N(\boldsymbol\mu_g,\operatorname{diag}\boldsymbol\sigma_g^2)$、基準群は
       $N(\mathbf 0,\mathbf I)$。母集団パラメータを与えると因子は独立なので、項目 13 の母集団の更新を因子ごとに行う。
-      BA-EM の `correlated=False` の多群モデル（§15.43）と同じ。**相関のある因子では扱わない:** 焦点群ごとに
-      共分散（BA-EM が自由にするように相関と SD）が要り、その SD は項目 13 のガンマの条件付き分布を持たず、相関には
-      群ごとに上と同じような更新が要る。当面は拒否する（`SpecificationError`）。
+      BA-EM の `correlated=False` の多群モデル（§15.43）と同じ。相関のある因子の多群は項目 19（焦点群ごとに
+      自分の平均、SD、相関行列を持つ）。
     - **引き継ぐもの:** 両方のリンク（ロジットでは Pólya–Gamma: 受検者の精度と項目の回帰が重み $\omega_{ij}$ を取り、
       周辺化した更新はロジスティックの対数尤度を使う。他は変わらないので新しいコードはいらない）、両方の項目の
       更新、段階反応モデル（プロビット）、位置の移動と尺度の移動。**扱わないもの:** ASIS（効果は小さい $N$ だけ
       （項目 5）で、実行可能集合が $(K+1)$ 次元の多面体になる）、Rasch（共通傾き）の形（多次元 Rasch は傾きを固定して
-      因子の分散を自由にする別のパラメータ化）、探索的モデル（項目 17）と相関のある因子の多群（上記）。**当て推量と多因子の組み合わせ**（項目 15 の 3PL）は
+      因子の分散を自由にする別のパラメータ化）と探索的モデル（項目 17）。**当て推量と多因子の組み合わせ**（項目 15 の 3PL）は
       最初は拒否した。3PL の混合をよくする $(a_j,d_j,\operatorname{logit}g_j)$ の同時の更新が傾きをマスクした更新になり、
       それ自身の同時分布の検定と参照値が要ったため。項目 18 で加える。
     - **カーネル。** `Moves(factors=True)` が `_gibbs.sweep` の中で `_sweep_factors` を選ぶ。`State.theta` は
@@ -5868,6 +5867,116 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       $\hat R$ 1.0020。相関は 1,057、$\hat R$ 1.0025。傾きと切片は 1,906 から 3,963。受理率: 同時の更新 0.78、
       相関の更新 0.98、尺度の移動 0.88。ESS がもっとも小さいのは相関（ここでは 2PL と比べていない）。
       プロビットの模擬データで 4 × 500 抽出では $\hat R$ が 1.11 になったので、短いプロビットの実行にはもっと抽出が要る。
+19. **段階 C: 相関のある因子の多群（決定と実装、2026-12-04）。** 項目 16 は `factors=` の `correlated=True` と
+    `group=` の組み合わせを拒否していた。この項目は `gibbs_probit_2pl`、`gibbs_logistic_2pl`、`gibbs_probit_graded`
+    でその拒否をなくす。（項目 17 と 18 は探索的モデルと当て推量のある多因子で、
+    この項目はそれらに依存しない。当て推量と相関のある因子と多群の 3 つの組み合わせは、当面拒否する（`_run` の
+    `SpecificationError`）。検定したのは 2 つずつの組み合わせで、3 つ同時ではない。）
+    - **BA-EM がすること（§15.43、`Model.with_groups`）。** 各群の `Normal` はすべての因子に当てはまり、`cor_ij` は
+      **基準群を含むすべての群で** `with_factors(correlated=...)` に従い、`Normal.free()` は焦点群の因子の平均と分散を
+      自由にする（mirt の `multipleGroup(..., invariance = c(anchors, "free_means", "free_var"))` と `COV = F1*F2`）。
+      基準群の平均は 0、分散は 1 で、各因子の位置と尺度を固定する。相関は自由のまま。
+    - **モデルと識別（決定）。** 同じものをベイズモデルとして: 基準群（$g=1$）は
+      $\boldsymbol\theta_i\sim N(\mathbf 0,\boldsymbol\Phi_1)$、各焦点群 $g\ge2$ は
+      $\boldsymbol\theta_i\sim N(\boldsymbol\mu_g,\boldsymbol\Sigma_g)$、$\boldsymbol\Sigma_g=\mathbf D_g
+      \boldsymbol\Phi_g\mathbf D_g$、$\mathbf D_g=\operatorname{diag}(\sigma_{g1},\dots,\sigma_{gK})$: 自分の平均ベクトル、
+      因子ごとの自分の SD、自分の相関行列を持つ。各因子の位置と尺度は基準群（平均 0、SD 1。§4.5、Mislevy, 1984）、
+      回転は $\mathbf Q$ のゼロ、反転は正の傾きで固定する（項目 16 と同じ）。項目パラメータはすべて群に共通
+      （すべての項目がアンカー）で、これが焦点群の尺度をつなぐ。BA-EM との違いと理由: (a) 焦点群の平均と SD は
+      項目 13 と同じくすべて自由（BA-EM は焦点群を `Normal.standard()` にできる。Gibbs のサンプラーにはまだ群ごとの
+      潜在分布の指定がない）。(b) 分散ではなく SD。事前分布を項目 13 の SD への半正規型の事前分布にするため
+      （Gelman, 2006）。(c) そもそも事前分布がある。共分散は逆ウィシャートの事前分布を置かずに SD と相関行列に
+      分ける（Barnard, McCulloch & Meng, 2000）。そうすればどの群の相関にも項目 16 の LKJ 事前分布を置いて同じ
+      偏相関の更新で抽出でき、SD は項目 13 の事前分布のままで、NumPyro でも同じ事前分布を書ける（V95o）。
+    - **事前分布。** $\mu_{gk}\sim N(m_\mu,s_\mu^2)$、$\sigma_{gk}\sim N(m_\sigma,s_\sigma^2)$ を $\sigma_{gk}>0$ に
+      切断（項目 13 の `GibbsPriors` のフィールドで、どの因子も同じ）、基準群を含むすべての群で
+      $\boldsymbol\Phi_g\sim\mathrm{LKJ}(\eta)$（`correlation_concentration`）、項目は項目 16 のとおり。すべて独立。
+    - **完全条件付き分布。** 群 $g$ の受検者数を $n_g$、$\mathbf r_i=\boldsymbol\theta_i-\boldsymbol\mu_g$、
+      $\mathbf u_i=\mathbf D_g^{-1}\mathbf r_i$、$\boldsymbol\Psi_g=\boldsymbol\Phi_g^{-1}$ として:
+      1. 受検者: 受検者自身の事前分布を使う項目 16。$\mathbf P_i=\boldsymbol\Sigma_g^{-1}+
+         \sum_jm_{ij}w_{ij}\mathbf a_j\mathbf a_j^\top$ とし、項目 16 の $\mathbf r_i$ に
+         $\boldsymbol\Sigma_g^{-1}\boldsymbol\mu_g$ を足す（$g=g(i)$）。
+      2. 項目: 変わらない（$\boldsymbol\theta$ にしか依存しない）。
+      3. 各焦点群で $\boldsymbol\mu_g\mid\boldsymbol\Sigma_g,\boldsymbol\theta\sim
+         N(\mathbf P^{-1}\mathbf t,\mathbf P^{-1})$、$\mathbf P=n_g\boldsymbol\Sigma_g^{-1}+\mathbf I/s_\mu^2$、
+         $\mathbf t=\boldsymbol\Sigma_g^{-1}\sum_{i\in g}\boldsymbol\theta_i+m_\mu\mathbf 1/s_\mu^2$: 厳密な抽出。
+      4. 各焦点群で $k=1,\dots,K$ の順に、残りを与えた $\sigma_{gk}$。$x=-\log\sigma_{gk}$ で（$\sigma$ の密度は
+         $\sigma^{-n_g}e^{-\frac12\sum_i\mathbf u_i^\top\boldsymbol\Psi_g\mathbf u_i}\pi_\sigma(\sigma)$、
+         $d\sigma=\sigma\,dx$）
+         $$\log\pi(x)=(n_g-1)x-\tfrac12A_{gk}e^{2x}-B_{gk}e^{x}+\log\pi_\sigma(e^{-x}),\quad
+         A_{gk}=\Psi_{g,kk}\sum_{i\in g}r_{ik}^2,\ B_{gk}=\sum_{i\in g}r_{ik}\sum_{l\ne k}\Psi_{g,kl}u_{il}.$$
+         項目 16 の相関のある尺度の移動と同じ形で、$N-J_k$ の代わりに $n_g-1$。提案の中心と尺度は最初の 3 項の
+         $x$ でのラプラス近似（モード $e^{\hat x}=(-B+\sqrt{B^2+4A(n_g-1)})/(2A)$、曲率
+         $-e^{\hat x}\sqrt{B^2+4A(n_g-1)}$）で、独立 Metropolis の比に SD の事前分布と提案密度を加える。
+         **提案はラプラスの正規分布だけではなく防御的混合**（Hesterberg, 1995）
+         $0.9\,N(\hat x,s^2)+0.1\,t_4(\hat x,s^2)$ にする: モードより下では目標が $e^{(n_g-1)x}$ と指数的に
+         減衰し、これは正規分布の裾より重いので、モードより遠く下にある現在値（事後分布が 0.7 付近なのに
+         $\sigma=1$ から始めたチェーン）からの独立な更新では $q(x)$ が $\pi(x)$ より数十ナット小さく、すべての提案を
+         棄却する。シミュレーションのデータで見つけた（4 チェーンすべてが数百掃引のあいだ止まった）。$t$ の成分が
+         その裾での重要度比を抑える。モードの近くでは受理率は約 0.98。
+         $\boldsymbol\Phi_g=\mathbf I$ では最初の 3 項は項目 13 のガンマの目標
+         （$e^{2x}=\sigma^{-2}\sim\mathrm{Gamma}((n_g-1)/2,A/2)$）で、ここではそのラプラスの提案で近似する。
+         直交因子では項目 13 のコードをそのまま使う。
+      5. 基準群を含むすべての群で $\boldsymbol\Phi_g\mid\boldsymbol\mu_g,\mathbf D_g,\boldsymbol\theta$:
+         $p(\boldsymbol\theta_{g}\mid\cdot)\propto|\mathbf D_g|^{-n_g}|\boldsymbol\Phi_g|^{-n_g/2}
+         \exp(-\frac12\operatorname{tr}\boldsymbol\Phi_g^{-1}\mathbf S_g)$、
+         $\mathbf S_g=\sum_{i\in g}\mathbf u_i\mathbf u_i^\top$（基準群では $\mathbf u_i=\boldsymbol\theta_i$）。
+         これは $N$ を $n_g$ に置き換えた項目 16 と同じ $\boldsymbol\Phi_g$ の関数なので、項目 16 の偏相関の更新を
+         群ごとに $(\mathbf S_g,n_g)$ で行い、群について `vmap` する。$n_g<K$ では散布行列が特異になるが、事後分布は
+         （LKJ 事前分布が正則なので）正則。更新の開始点にはすでにリッジがある。焦点群は同じ防御的混合
+         （ラプラスの位置と尺度の多変量 $t_4$ を 0.1 の成分とする）から提案する: その相関は焦点群の SD に従い、SD が
+         大きくずれているあいだは $\operatorname{atanh}z$ での目標が凹でさえないので、ラプラスの正規分布だけでは
+         ここでも止まった。基準群は項目 16 の更新をそのまま使う（SD は 1 に固定）。これで $G=1$ が項目 16 と一致する。
+      手順 3–5 は項目の後に行い、項目 16 の相関の更新と母集団の更新に代わる。$n_g\ge2$ が要る（項目 13 と同じ）。
+    - **位置の移動。** 項目 16 の $T_{\boldsymbol\mu}$（$\boldsymbol\theta_i-\boldsymbol\mu$、切片または閾値に
+      $+\mathbf a_j^\top\boldsymbol\mu$、$\boldsymbol\mu_g-\boldsymbol\mu$）。焦点群の受検者の事前分布は
+      $\boldsymbol\theta_i-\boldsymbol\mu_g$ にしか依存せず $\boldsymbol\Sigma_g$ は動かないので、$\pi(\boldsymbol\mu)$ は
+      $\boldsymbol\Phi=\boldsymbol\Phi_1$ とした項目 16 の正規分布: 精度 $n_1\boldsymbol\Phi_1^{-1}+\sum_jn_j\mathbf a_j
+      \mathbf a_j^\top/\sigma_d^2+(G-1)\mathbf I/s_\mu^2$ の厳密な抽出。
+    - **尺度の移動**、因子ごとに 1 つ: $\theta_{ik}/s$（すべての受検者）、$a_{jk}s$、焦点群の $\mu_{gk}/s$ と
+      $\sigma_{gk}/s$。**どの $\boldsymbol\Phi_g$ も固定する。** すると焦点群の受検者の $\mathbf u_i$ は変わらず、
+      その事前密度は $1/\sigma_{gk}$ からの因子 $s$ だけ変わり、$s^{\sum_{g\ge2}n_g}$ になる。$|J|=s^{J_k-N-2(G-1)}$、
+      $v=-\log s$ として
+      $$\log\pi(v)=(n_1+2(G-1)-J_k)v-\tfrac12A_ke^{2v}-B_ke^{v}+\sum_j\log\pi_a(a_{jk}e^{-v})+
+      \sum_{g\ge2}\big(\log\pi_\mu(\mu_{gk}e^{v})+\log\pi_\sigma(\sigma_{gk}e^{v})\big)$$
+      で、$A_k$、$B_k$ は基準群の受検者と $\boldsymbol\Psi_1$ による項目 16 のもの。提案は $N-J_k$ の代わりに
+      $n_1+2(G-1)-J_k$ とした項目 16 の最初の 3 項のラプラス近似で、比に傾きと母集団の事前分布を加える。$G=1$ では
+      項目 16、$\boldsymbol\Phi_g=\mathbf I$ では項目 16 の多群の直交の移動になる。移動には $n_1+2(G-1)>J_k$ が要り、
+      これまでと同じく確かめる。
+    - **カーネル。** 新しいフィールドはない: 多群では `State.correlation` の形が $(G,K,K)$（0 番が基準群）で、
+      `State.group_mean` と `State.correlation` の両方がある `_sweep_factors` が手順 3–5
+      （`_population_correlated`）を選び、移動に $\boldsymbol\Phi_1$ を渡す。この組み合わせは以前は
+      `SpecificationError` を投げたので、**既存のどの設定も新しいコードに届かず**、その抽出はビット単位で同じ。
+      乱数の流れ: 母集団の更新は受検者の鍵の `fold_in(key, 1)`、相関の更新は項目 16 と同じく `fold_in(key, 2)` を
+      使い、基準群の抽出はその鍵そのもの、焦点群 $g$ はその `fold_in(·, g)` を使う。したがって
+      **新しいコードの 1 群のカーネル実行**（$G=1$、`State.correlation` の形 $(1,K,K)$）は項目 16 の相関のある
+      サンプラーと抽出ごとに（丸め誤差まで）一致する。テスト専用のフラグ 1 つで壊す:
+      `population_cross_term=False` は手順 4 から $B_{gk}$ を落とす（そこで $\boldsymbol\Phi_g$ を $\mathbf I$ として
+      扱う）。尺度の移動は既存の `scale_cross_term=False` と `scale_shape_offset` で壊す。
+    - **結果。** 相関のある因子の多群では `GibbsResult.factor_correlation` の形が
+      (チェーン, 抽出, $G$, $K$, $K$)（基準群が先）。`group_mean`/`group_sd` は直交の場合と同じく因子の軸を持つ。
+      `correlation_acceptance` は群の平均、`group_sd_acceptance` は焦点群と因子の平均。`summary()` は直交の場合の
+      `("group_mean", "g:F1")` と `("group_sd", "g:F1")` に加え、群（基準群を含む）と組ごとに
+      `("cor", "g:F1~F2")` を持つ。
+    - **照合。** 項目 16 の 2 因子のパターンと 3 群（基準群 8 人、焦点群 4 人ずつ）で、すべての
+      $\boldsymbol\Phi_g$ を LKJ 事前分布から、焦点群の $\boldsymbol\mu_g$、$\boldsymbol\sigma_g$ をその事前分布から
+      抽出した同時分布の検定（項目 9）: 素朴な掃引、各移動、周辺化した更新、すべてを合わせたもの、ロジスティックの
+      リンク、段階反応の項目。2 つの傾き、基準群と焦点群の $\theta$ の 1 座標、焦点群の平均、焦点群の SD、基準群と
+      焦点群の相関の平均と分散が MCSE の 4 倍以内。`population_cross_term=False` と 1 群の形の尺度の移動はこの検定に
+      落ちなければならない（MCSE の 8 倍超）。シミュレーションのデータで焦点群の平均、SD、相関を回収する。$G=1$ の
+      カーネルと項目 16 の一致、決定性、要約の行。**測定（2026-12-04）:** すべて通る。素朴な掃引の最大の $|z|$ は 1.5。
+      $B$ を落とした SD の更新は MCSE の 17.2 倍（焦点群の SD、LKJ(0.5)、80,000 掃引）、1 群の形の尺度の移動は 26.0 倍
+      （焦点群の平均の分散）で落ちる。既存の設定は変更前のコードとビット単位で一致する。
+    - **外部の参照（V95o）。** このモデルを抽出する R のパッケージはない（項目 16）。同じモデルと事前分布の
+      NumPyro の NUTS（群ごとの `LKJCholesky(K, η)`、焦点群の平均は `Normal`、SD は `TruncatedNormal`、
+      $\boldsymbol\theta_i=\boldsymbol\mu_g+\boldsymbol\sigma_g\circ\mathbf L_g\mathbf z_i$）:
+      `validation/numpyro/v95o_factors_groups_reference.py` →
+      `tests/reference/gibbs/v95o_factors_groups_numpyro.json`。V95g と同じく比べる（自由な傾き、切片、焦点群の
+      平均と SD、各群の相関の平均と SD が差の MCSE の 4 倍以内、受検者の一部は 4.5 倍以内）。2026-12-04: 300/150/150 人、
+      10 項目、相関 0.4/0.7/0.0。NUTS 4 × 25,000、発散なし、最大の $\hat R$ 1.0003。最大の $|z|$ は 2.8（相関）、受検者は
+      2.9、受検者の $z^2$ の平均 1.09 / 1.02。焦点群の SD と相関の更新の受理率 0.97、尺度の移動 0.94。
+    - **多群でまだ扱わないもの:** 項目 16 が扱わないものすべて（ASIS、Rasch の形、当て推量）と、群ごとの潜在分布の
+      指定（$N(\mathbf 0,\boldsymbol\Phi)$ に固定した焦点群や、群に共通の相関）。
 
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
@@ -5988,6 +6097,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Hanson, B. A., & Brennan, R. L. (1990). An investigation of classification consistency indexes estimated under alternative strong true score models. *Journal of Educational Measurement*, 27(4), 345–359.
 - Harman, H. H., & Jones, W. H. (1966). Factor analysis by minimizing residuals (minres). *Psychometrika*, 31(3), 351–368.
 - Heiss, F., & Winschel, V. (2008). Likelihood approximation by numerical integration on sparse grids. *Journal of Econometrics*, 144(1), 62–80.
+- Hesterberg, T. (1995). Weighted average importance sampling and defensive mixture distributions. *Technometrics*, 37(2), 185–194.
 - Hoffman, M. D., & Gelman, A. (2014). The No-U-Turn sampler: Adaptively setting path lengths in Hamiltonian Monte Carlo. *Journal of Machine Learning Research*, 15, 1593–1623.
 - Holland, P. W., & Thayer, D. T. (1988). Differential item performance and the Mantel–Haenszel procedure. In H. Wainer & H. I. Braun (Eds.), *Test Validity* (pp. 129–145). Erlbaum.
 - Holm, S. (1979). A simple sequentially rejective multiple test procedure. *Scandinavian Journal of Statistics*, 6(2), 65–70.
