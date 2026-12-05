@@ -352,9 +352,10 @@ def test_new_figures_use_constrained_layout_and_panels_do_not_overlap() -> None:
     renderer = fig.canvas.get_renderer()  # type: ignore[attr-defined]
     boxes = [a.get_tightbbox(renderer) for a in fig.axes if a.get_visible()]
     assert len(boxes) == 5
+    assert all(box is not None for box in boxes)
     for i, first in enumerate(boxes):
         for second in boxes[i + 1 :]:
-            assert not first.overlaps(second)
+            assert not first.overlaps(second)  # type: ignore[union-attr,arg-type]
     for figure in [
         plotting.plot_wright_map(res, data),
         plotting.plot_information(res).figure,
