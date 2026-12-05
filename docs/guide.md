@@ -535,9 +535,12 @@ redrawn with any other library:
 - `item_probabilities(res, theta)`: the category probabilities $P_{jk}(\theta)$ (mirt's
   `probtrace()`), one row per item, category and `theta`.
 - `empirical_item_curve(res, data)`: respondents sorted by EAP $\theta$ and cut into `n_bins`
-  bins of equal size (as mirt's `itemfit()`); per bin and category the mean `theta`, the number
-  of respondents `n`, the `observed` proportion and the model's `expected` probability at that
-  mean.
+  bins of equal size (5 by default); per bin and category the mean `theta`, the number of
+  respondents `n`, the `observed` proportion and the model's `expected` probability at that mean.
+  Each item is binned by the EAP score from the other items: with the item's own answer in the
+  score, those who got it right move up the bins and the points look steeper than the curve even
+  when the model fits. `leave_item_out=False` bins by the EAP score from all items, as mirt's
+  `itemfit()` does.
 - `wright_map_table(res, data)`: `persons` (EAP scores) and `items` (for each item and category
   $k\ge1$ the `location` where $P(Y\ge k\mid\theta)=1/2$, the Thurstonian threshold; $b$ for
   2PL items).
@@ -547,7 +550,7 @@ from flexpyirt import empirical_item_curve, item_probabilities, wright_map_table
 
 trace = item_probabilities(res, np.linspace(-3.0, 3.0, 7), items="q01")
 print(trace.head(3).round(3))  # item, category, theta, probability
-observed = empirical_item_curve(res, df, items=["q01"], n_bins=10)
+observed = empirical_item_curve(res, df, items=["q01"])
 print(observed.head(4).round(3))  # item, bin, theta, n, category, observed, expected
 wright = wright_map_table(res, df)
 print(wright.items.head(3).round(3))  # item, category, location
