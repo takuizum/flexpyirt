@@ -5160,14 +5160,16 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
      `az.from_dict` は 2 つの版でシグネチャが違うので使わない。名前は 1.x も使っている ArviZ の「InferenceData schema」に従う。
    - *`posterior`*。どの変数も先頭の次元は `("chain", "draw")`（座標 `0..`）。`a` は `("item",)`、因子があれば
      `("item", "factor")`（Rasch モデルでは傾きが 1 に固定なので入れない）。`d` は `("item",)`、段階反応モデルでは
-     `("item", "threshold")`。3PL の `g` は `("item",)`。Rasch モデルの `latent_sd` は `()`。`group_mean`・`group_sd` は
-     `("group",)`、直交因子では `("group", "factor")`。`factor_correlation` は `("factor", "factor_other")`。`theta` は
+     `("item", "threshold")`。3PL の `g` は `("item",)`（因子つきでも同じ。§43.18）。Rasch モデルの `latent_sd` は `()`。`group_mean`・`group_sd` は
+     `("group",)`、因子があれば `("group", "factor")`。`factor_correlation` は `("factor", "factor_other")`、相関のある因子と
+     多群では `("group", "factor", "factor_other")`（§43.19）。探索的モデルの `loadings` は `("item", "factor")`、
+     `communality` は `("item",)`（§43.17）。`theta` は
      `("person",)` か `("person", "factor")` で、保存したとき（`store_theta=True`）だけ（$\theta$ のプールした平均と SD は
      抽出ではないので結果に残す）。座標: `item` は項目名、`factor` と `factor_other` は因子名、`group` は群のラベルを文字列にした
      もの（`summary()` と同じく基準群が先頭）、`threshold` は `1..max K - 1`（mirt の `d1`、`d2`、...）、`person` は
-     `0..N-1`（回答行列の行）。変換はフィールド名から後ろの次元への 1 つの表で決まるので、`GibbsResult` の新しいフィールド
-     （§43.17 の探索的モデルの `loadings` `("item", "factor")` と `communality` `("item",)`。因子つき 3PL は `g`
-     `("item",)` のまま）は 1 行で足せる。
+     `0..N-1`（回答行列の行）。変換はフィールド名から、軸の数ごとに 1 つずつある後ろの次元の候補（合うものを使う）への 1 つの表で決まるので、
+     `GibbsResult` の新しいフィールドは 1 行で足せる。この決定の後に入った探索的モデル、当て推量つきの因子、相関のある因子の
+     多群に要ったのは、`loadings`・`communality` と群つきの `factor_correlation` の項目だけだった。
    - *パディングと固定値。* 項目の最後の閾値より先の閾値は結果と同じく NaN にする。存在しない値であり、NaN なら長方形の
      `("item", "threshold")` 変数のままにできる（長さの揃わない別々の変数 `d1`、`d2`、... では項目ごとに引けない）。
      ArviZ の要約ではその行が NaN になり、利用者は `dropna()` で落とせる。モデルが固定した値は NaN にせず値のまま残す:

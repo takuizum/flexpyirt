@@ -1,7 +1,8 @@
 r"""Conversion of the experimental Gibbs results to ArviZ (DESIGN.md §43.7).
 
 Round trip of every ``GibbsResult`` variant (2PL with groups and stored :math:`\theta`, Rasch,
-graded, 3PL, HMC item step, correlated factors, orthogonal factors with groups) against the
+graded, 3PL, HMC item step, correlated factors, orthogonal factors with groups, correlated factors
+with groups, factors with guessing, an exploratory model with an oblique rotation) against the
 result's own arrays, and ArviZ's :math:`\hat R`, ESS and summary against the result's own
 diagnostics (DESIGN.md §43.8). Skipped without ArviZ, except the error when it is missing.
 """
@@ -81,6 +82,13 @@ VARIANTS: dict[str, Callable[[], GibbsResult]] = {
     "factors_orthogonal_groups": lambda: _run(
         gibbs_probit_graded, _ordinal(6), factors=FACTORS, correlated=False, group=LABELS
     ),
+    "factors_correlated_groups": lambda: _run(
+        gibbs_probit_2pl, _binary(9), factors=FACTORS, group=LABELS, reference_group="r"
+    ),
+    "factors_guessing": lambda: _run(gibbs_probit_3pl, _binary(10), factors=FACTORS),
+    "exploratory_oblique": lambda: _run(
+        gibbs_probit_2pl, _binary(11), factors=2, rotation="oblimin", store_theta=True
+    ),
 }
 
 FAST_VARIANTS = ("2pl_groups_theta", "rasch")
@@ -135,6 +143,8 @@ def test_round_trip(az: ModuleType, name: str) -> None:
         "group_sd": res.group_sd,
         "factor_correlation": res.factor_correlation,
         "theta": res.theta,
+        "loadings": res.loadings,
+        "communality": res.communality,
     }
     assert set(post.data_vars) == {k for k, v in expected.items() if v is not None}
     for var, values in expected.items():
@@ -147,7 +157,14 @@ def test_round_trip(az: ModuleType, name: str) -> None:
         assert post["a"].dims == ("chain", "draw", "item", "factor")
         np.testing.assert_array_equal(groups["constant_data"]["slope_mask"].values, res.slope_mask)
     if res.factor_correlation is not None:
-        assert post["factor_correlation"].dims[2:] == ("factor", "factor_other")
+        expected_dims: tuple[str, ...] = ("factor", "factor_other")
+        if res.factor_correlation.ndim == 5:
+            expected_dims = ("group", *expected_dims)
+        assert post["factor_correlation"].dims[2:] == expected_dims
+    if res.loadings is not None:
+        assert post["loadings"].dims == ("chain", "draw", "item", "factor")
+        assert post["communality"].dims == ("chain", "draw", "item")
+        assert post.attrs["rotation"] == res.settings["rotation"]
     if res.group_names is not None:
         assert list(post["group"].values) == [str(g) for g in res.group_names]
         assert post["group_mean"].dims[2] == "group"

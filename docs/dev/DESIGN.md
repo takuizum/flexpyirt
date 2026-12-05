@@ -6865,16 +6865,20 @@ existing quadrature grid.
    - *`posterior`*, every variable with leading dims `("chain", "draw")` (coords `0..`):
      `a` `("item",)`, or `("item", "factor")` with factors (omitted for the Rasch model, whose
      slopes are fixed at 1); `d` `("item",)`, or `("item", "threshold")` for the graded model;
-     `g` `("item",)` for the 3PL; `latent_sd` `()` for the Rasch model; `group_mean`, `group_sd`
-     `("group",)`, or `("group", "factor")` with orthogonal factors; `factor_correlation`
-     `("factor", "factor_other")`; `theta` `("person",)` or `("person", "factor")`, only when it
+     `g` `("item",)` for the 3PL (also with factors, §43.18); `latent_sd` `()` for the Rasch
+     model; `group_mean`, `group_sd` `("group",)`, or `("group", "factor")` with factors;
+     `factor_correlation` `("factor", "factor_other")`, or `("group", "factor", "factor_other")`
+     with correlated factors and groups (§43.19); the exploratory model's `loadings`
+     `("item", "factor")` and `communality` `("item",)` (§43.17); `theta` `("person",)` or `("person", "factor")`, only when it
      was stored (`store_theta=True`; $\theta$'s pooled means and SDs stay on the result, they are
      not draws). Coords: `item` the item names, `factor` and `factor_other` the factor names,
      `group` the group labels as strings (reference first, as in `summary()`), `threshold`
      `1..max K - 1` (mirt's `d1`, `d2`, ...), `person` `0..N-1` (rows of the response matrix).
-     The conversion is driven by one table from field name to trailing dims, so a new field of
-     `GibbsResult` (the exploratory `loadings` `("item", "factor")` and `communality` `("item",)`
-     of §43.17; the 3PL with factors keeps `g` `("item",)`) is one line.
+     The conversion is driven by one table from field name to its possible trailing dims, one per
+     number of axes (the matching one is used), so a new field of `GibbsResult` is one line; the
+     exploratory model, factors with guessing and correlated factors with groups, which landed
+     after this decision, needed only the `loadings`, `communality` and grouped
+     `factor_correlation` entries.
    - *Padding and fixed values.* Thresholds beyond an item's last one are NaN, as in the result:
      they do not exist, and NaN keeps the rectangular `("item", "threshold")` variable (separate
      ragged variables `d1`, `d2`, ... would break per-item indexing), while ArviZ's summaries give

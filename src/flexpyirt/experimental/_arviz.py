@@ -21,18 +21,19 @@ if TYPE_CHECKING:
 
 _SAMPLE_DIMS = ("chain", "draw")
 
-_POSTERIOR_DIMS: dict[str, tuple[str, ...]] = {
-    # Field of GibbsResult -> dims after (chain, draw) with one factor; with factors ``factor``
-    # is appended where the array has one more axis. A new draw field is one line here
-    # (exploratory: "loadings": ("item", "factor"), "communality": ("item",)).
-    "a": ("item",),
-    "d": ("item",),
-    "g": ("item",),
-    "latent_sd": (),
-    "group_mean": ("group",),
-    "group_sd": ("group",),
-    "factor_correlation": ("factor", "factor_other"),
-    "theta": ("person",),
+_POSTERIOR_DIMS: dict[str, tuple[tuple[str, ...], ...]] = {
+    # Field of GibbsResult -> the possible dims after (chain, draw), one per number of axes; the
+    # one whose length matches the array is used. A new draw field is one line here.
+    "a": (("item",), ("item", "factor")),
+    "d": (("item",), ("item", "threshold")),
+    "g": (("item",),),
+    "latent_sd": ((),),
+    "group_mean": (("group",), ("group", "factor")),
+    "group_sd": (("group",), ("group", "factor")),
+    "factor_correlation": (("factor", "factor_other"), ("group", "factor", "factor_other")),
+    "theta": (("person",), ("person", "factor")),
+    "loadings": (("item", "factor"),),
+    "communality": (("item",),),
 }
 """Posterior variables and their trailing dims."""
 
@@ -60,17 +61,12 @@ def _import_arviz() -> Any:
     return arviz
 
 
-def _trailing_dims(name: str, values: np.ndarray, base: tuple[str, ...]) -> tuple[str, ...]:
-    """Return the dims after (chain, draw).
-
-    ``base``, plus a ``factor`` axis when the array has one more axis (the graded model's
-    ``threshold`` axis for ``d``).
-    """
-    extra = values.ndim - 2 - len(base)
-    assert extra in (0, 1), f"{name} has unexpected shape {values.shape}"
-    if extra == 0:
-        return base
-    return (*base, "threshold" if name == "d" else "factor")
+def _trailing_dims(name: str, values: np.ndarray) -> tuple[str, ...]:
+    """Return the dims after (chain, draw): the candidate of ``name`` with one name per axis."""
+    for dims in _POSTERIOR_DIMS[name]:
+        if len(dims) == values.ndim - 2:
+            return dims
+    raise AssertionError(f"{name} has unexpected shape {values.shape}")
 
 
 def _attrs(result: GibbsResult) -> dict[str, Any]:
@@ -114,13 +110,13 @@ def to_inference_data(result: GibbsResult) -> Any:
         coords["person"] = np.arange(result.theta.shape[2])
 
     posterior: dict[str, tuple[tuple[str, ...], np.ndarray]] = {}
-    for name, base in _POSTERIOR_DIMS.items():
+    for name in _POSTERIOR_DIMS:
         values = getattr(result, name)
         if values is None or (name == "a" and result.latent_sd is not None):
             # The Rasch model's slopes are fixed at 1 and not a parameter.
             continue
         values = np.asarray(values)
-        posterior[name] = (_SAMPLE_DIMS + _trailing_dims(name, values, base), values)
+        posterior[name] = (_SAMPLE_DIMS + _trailing_dims(name, values), values)
 
     sample_stats: dict[str, tuple[tuple[str, ...], np.ndarray]] = {}
     for name in _ACCEPTANCE:

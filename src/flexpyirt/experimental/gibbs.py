@@ -256,10 +256,11 @@ class GibbsResult:
                 (``item``, plus ``threshold`` 1, 2, ... for the graded model; NaN beyond an
                 item's last threshold), ``g`` (``item``; 3PL), ``latent_sd`` (Rasch),
                 ``group_mean`` and ``group_sd`` (``group``, the reference group first with its
-                fixed 0 and 1, plus ``factor`` for orthogonal factors), ``factor_correlation``
-                (``factor``, ``factor_other``) and ``theta`` (``person``, plus ``factor``) when
-                it was stored with ``store_theta=True``. Slopes fixed at 0 by the confirmatory
-                pattern stay 0.
+                fixed 0 and 1, plus ``factor`` with factors), ``factor_correlation``
+                (``factor``, ``factor_other``; with groups ``group`` first), ``theta``
+                (``person``, plus ``factor``) when it was stored with ``store_theta=True``, and
+                for an exploratory model ``loadings`` (``item``, ``factor``) and ``communality``
+                (``item``). Slopes fixed at 0 by the confirmatory pattern stay 0.
             ``sample_stats``
                 Per-chain values, dims ``("chain",)``: ``scale_acceptance``,
                 ``item_acceptance`` and, when present, ``group_sd_acceptance`` and
