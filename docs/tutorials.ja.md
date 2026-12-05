@@ -18,6 +18,7 @@
 | [7. リンキングと等化](../examples/07_linking_equating.ja.ipynb) | 別々に推定した 2 つのフォームの Stocking–Lord 法と Haebara 法によるリンキング、共通項目のドリフトの点検、2 群の同時推定、標準誤差つきの IRT 真値等化と IRT 観測得点等化、14 のフォームの一括リンキングと連鎖リンキング | TIMSS 2007 の数学（ロシア）: ランダムに割り当てた 14 冊子に答えた中学 2 年生 4472 人（sirt の `data.timss07.G8.RUS`） | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/07_linking_equating.ja.ipynb) |
 | [8. 項目バンクと FIPC](../examples/08_item_bank_fipc.ja.ipynb) | 項目バンクの作成と CSV での保存、新しいフォームの固定項目パラメータ較正、単独の推定とリンキングとの比較、固定した項目の点検、項目ごとの点検では見つからないブロック全体のずれ、新しい項目のバンクへの追加 | TIMSS 2007 の数学（ロシア、チュートリアル 7 と同じ） | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/08_item_bank_fipc.ja.ipynb) |
 | [9. 多次元モデルと双因子モデル](../examples/09_multidimensional.ja.ipynb) | 項目の種類ごとの局所依存、確認的な 3 因子モデル、双因子モデル（特殊因子が推定できない例を含む）、標準化負荷量と説明共通分散、局所依存を考えたときと考えないときの得点の標準誤差、射影 IRT | ICAR の 4 種類 16 項目（チュートリアル 2、4 と同じ） | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/09_multidimensional.ja.ipynb) |
+| [10. 正規分布でない潜在分布](../examples/10_nonnormal_latent.ja.ipynb) | 床効果の強い尺度、経験的ヒストグラム、Davidian 曲線（次数を AIC・BIC で選ぶ）、複数の初期値による正規混合分布、推算値で見る潜在分布の形、項目パラメータと分布の端の得点への影響 | Motivational State Questionnaire の否定的感情の 10 語（0〜3）に答えた 2975 人（psychTools の `msqR`） | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/10_nonnormal_latent.ja.ipynb) |
 
 英語版のノートブックもある:
 [0](../examples/00_quickstart.ipynb)、
@@ -29,10 +30,11 @@
 [6](../examples/06_survey_data.ipynb)、
 [7](../examples/07_linking_equating.ipynb)、
 [8](../examples/08_item_bank_fipc.ipynb)、
-[9](../examples/09_multidimensional.ipynb)。
+[9](../examples/09_multidimensional.ipynb)、
+[10](../examples/10_nonnormal_latent.ipynb)。
 
 - データはノートブックの実行時にダウンロードする。LSAT6、`bfi`、`VerbAgg` は
-  [Rdatasets](https://vincentarelbundock.github.io/Rdatasets/) から、ICAR のデータは psychTools パッケージの CRAN の
+  [Rdatasets](https://vincentarelbundock.github.io/Rdatasets/) から、ICAR と `msqR` のデータは psychTools パッケージの CRAN の
   ミラーから（[pyreadr](https://pypi.org/project/pyreadr/) で読む）、PISA と TIMSS のデータは sirt パッケージの CRAN の
   ミラーから（[rdata](https://pypi.org/project/rdata/) で読む）取得する。読むためのパッケージは最初のセルが
   インストールする。flexpyirt には同梱していない。
@@ -59,6 +61,7 @@
 - Kim, S. (2006). A comparative study of IRT fixed parameter calibration methods. *Journal of Educational
   Measurement*, 43(4), 355–381.
 - Kolen, M. J., & Brennan, R. L. (2014). *Test equating, scaling, and linking* (3rd ed.). Springer.
+- Mislevy, R. J. (1984). Estimating latent distributions. *Psychometrika*, 49(3), 359–381.
 - OECD. (2012). *PISA 2009 technical report*. OECD Publishing.
 - Reise, S. P. (2012). The rediscovery of bifactor measurement models. *Multivariate Behavioral Research*, 47(5),
   667–696.
@@ -66,5 +69,13 @@
   [R package]. <https://CRAN.R-project.org/package=psych>
 - Revelle, W. (2024). *psychTools: Tools to accompany the 'psych' package for psychological research*
   [R package]. <https://CRAN.R-project.org/package=psychTools>
+- Revelle, W., & Anderson, K. J. (1998). *Personality, motivation and cognitive performance* (Final report to the
+  Army Research Institute on contract MDA 903-93-K-0008). Northwestern University.
 - Robitzsch, A. (2024). *sirt: Supplementary item response theory models* [R package].
   <https://CRAN.R-project.org/package=sirt>
+- Watson, D., Clark, L. A., & Tellegen, A. (1988). Development and validation of brief measures of positive and
+  negative affect: The PANAS scales. *Journal of Personality and Social Psychology*, 54(6), 1063–1070.
+- Woods, C. M. (2007). Empirical histograms in item response theory with ordinal data. *Educational and
+  Psychological Measurement*, 67(1), 73–87.
+- Woods, C. M., & Lin, N. (2009). Item response theory with estimation of the latent density using Davidian curves.
+  *Applied Psychological Measurement*, 33(2), 102–117.
