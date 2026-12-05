@@ -17,6 +17,7 @@ installs flexpyirt. On GitHub the notebooks show their results without running t
 | [6. Survey data](../examples/06_survey_data.ipynb) | Cluster-robust standard errors for students sampled within schools; local dependence within item units; latent regression on background variables; plausible values with and without the background model; regression on plausible values combined with Rubin's rules | PISA 2009 mathematics, Austria: 565 students in 51 schools, 11 items (`data.pisaMath` from sirt) | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/06_survey_data.ipynb) |
 | [7. Linking and equating](../examples/07_linking_equating.ipynb) | Linking two separately fitted forms by the Stocking–Lord and Haebara methods; screening common items for drift; concurrent calibration of two groups; IRT true-score and observed-score equating with standard errors; linking 14 forms at once and in a chain | TIMSS 2007 mathematics, Russia: 4472 eighth-graders in 14 randomly assigned booklets (`data.timss07.G8.RUS` from sirt) | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/07_linking_equating.ipynb) |
 | [8. Item banks and FIPC](../examples/08_item_bank_fipc.ipynb) | Building an item bank and saving it as CSV; fixed item parameter calibration of a new form; comparison with separate calibration and linking; checking the fixed items; a shift of a whole block that item checks miss; adding new items to the bank | TIMSS 2007 mathematics, Russia (as in tutorial 7) | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/08_item_bank_fipc.ipynb) |
+| [9. Multidimensional and bifactor models](../examples/09_multidimensional.ipynb) | Local dependence by item type; a confirmatory three-factor model; bifactor models, including one whose specific factor cannot be estimated; standardized loadings and explained common variance; standard errors of scores with and without the local dependence; projective IRT | ICAR, 16 items of four types (as in tutorials 2 and 4) | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/09_multidimensional.ipynb) |
 
 The tutorials are also available in Japanese:
 [0](../examples/00_quickstart.ja.ipynb),
@@ -27,7 +28,8 @@ The tutorials are also available in Japanese:
 [5](../examples/05_dif.ja.ipynb),
 [6](../examples/06_survey_data.ja.ipynb),
 [7](../examples/07_linking_equating.ja.ipynb),
-[8](../examples/08_item_bank_fipc.ja.ipynb).
+[8](../examples/08_item_bank_fipc.ja.ipynb),
+[9](../examples/09_multidimensional.ja.ipynb).
 
 - The data are downloaded when the notebooks run: LSAT6, `bfi` and `VerbAgg` from
   [Rdatasets](https://vincentarelbundock.github.io/Rdatasets/), the ICAR data from the CRAN mirror of
@@ -49,13 +51,19 @@ The tutorials are also available in Japanese:
   initial validation of a public-domain measure. *Intelligence*, 43, 52–64.
 - De Boeck, P., & Wilson, M. (Eds.). (2004). *Explanatory item response models: A generalized linear
   and nonlinear approach*. Springer.
+- Gibbons, R. D., & Hedeker, D. R. (1992). Full-information item bi-factor analysis. *Psychometrika*, 57(3),
+  423–436.
 - Goldberg, L. R. (1999). A broad-bandwidth, public domain, personality inventory measuring the
   lower-level facets of several five-factor models. In I. Mervielde, I. Deary, F. De Fruyt, &
   F. Ostendorf (Eds.), *Personality psychology in Europe* (Vol. 7, pp. 7–28). Tilburg University Press.
+- Ip, E. H. (2010). Empirically indistinguishable multidimensional IRT and locally dependent unidimensional item
+  response models. *British Journal of Mathematical and Statistical Psychology*, 63(2), 395–416.
 - Kim, S. (2006). A comparative study of IRT fixed parameter calibration methods. *Journal of Educational
   Measurement*, 43(4), 355–381.
 - Kolen, M. J., & Brennan, R. L. (2014). *Test equating, scaling, and linking* (3rd ed.). Springer.
 - OECD. (2012). *PISA 2009 technical report*. OECD Publishing.
+- Reise, S. P. (2012). The rediscovery of bifactor measurement models. *Multivariate Behavioral Research*, 47(5),
+  667–696.
 - Revelle, W. (2024). *psych: Procedures for psychological, psychometric, and personality research*
   [R package]. <https://CRAN.R-project.org/package=psych>
 - Revelle, W. (2024). *psychTools: Tools to accompany the 'psych' package for psychological research*
