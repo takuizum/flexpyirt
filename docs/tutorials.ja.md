@@ -21,6 +21,9 @@
 | [10. 正規分布でない潜在分布](../examples/10_nonnormal_latent.ja.ipynb) | 床効果の強い尺度、経験的ヒストグラム、Davidian 曲線（次数を AIC・BIC で選ぶ）、複数の初期値による正規混合分布、推算値で見る潜在分布の形、項目パラメータと分布の端の得点への影響 | Motivational State Questionnaire の否定的感情の 10 語（0〜3）に答えた 2975 人（psychTools の `msqR`） | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/10_nonnormal_latent.ja.ipynb) |
 | [11. 制約、LLTM、自作のモデル](../examples/11_constraints_lltm_custom.ja.ipynb) | 項目の特徴とその交互作用で困難度を表す LLTM、共通の傾きと Rasch モデルの同等性、パラメータ表で書く制約、制約の尤度比検定、Python で書いた正規オージャイブモデル | 言語的攻撃性の質問紙（チュートリアル 5 と同じ） | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/11_constraints_lltm_custom.ja.ipynb) |
 | [12. 統計的推測とシミュレーション](../examples/12_inference_simulation.ja.ipynb) | Oakes・サンドイッチ・外積の標準誤差、線形・非線形の仮説の Wald 検定と尤度比検定、プロファイル尤度の信頼区間、パラメトリック・ノンパラメトリックなブートストラップと $M_2$ のブートストラップ検定、標本の大きさ・推定の失敗・被覆率のシミュレーション | LSAT6（チュートリアル 0 と同じ） | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/12_inference_simulation.ja.ipynb) |
+| [13. テストレット](../examples/13_testlets.ja.ipynb) | 大問の中と大問の間の残差相関、3 項目では特殊因子の傾きが推定できない双因子モデル、特殊因子の傾きを等しくしたテストレットモデル、得点・標準誤差・信頼性への影響、テストレットを多値項目として扱う方法、1 次元モデルが信頼性をどれだけ高く見積もるかのシミュレーション | PISA 2009 の読解、オーストリア: 623 人、4 つの大問の 12 項目（sirt の `data.pisaRead`） | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/13_testlets.ja.ipynb) |
+| [14. 当て推量と事前分布](../examples/14_priors_guessing.ja.ipynb) | 混合形式のモデル（多肢選択は 3PL、記述式は 2PL）、最尤推定での下側漸近線の境界解、選択肢の数に応じたベータ事前分布とその強さ、最尤推定で曲線がゆがむ項目、低い得点の標準誤差、回復のシミュレーション、事前分布つきの 4PL | TIMSS 2007 の数学、ロシア（チュートリアル 7 と同じ） | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/14_priors_guessing.ja.ipynb) |
+| [15. テストの組み立てと判定の精度](../examples/15_test_assembly.ja.ipynb) | 基準点での項目情報量、内容領域の配分を守った 20 項目のテスト（基準点に集める・無作為・maximin）、Rudner と Lee の方法による判定の精度と一致性とシミュレーションによる確認、テストの長さと精度、並行テスト | TIMSS 2007 の数学、ロシアから作った項目バンク（チュートリアル 7 と同じ） | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/15_test_assembly.ja.ipynb) |
 
 英語版のノートブックもある:
 [0](../examples/00_quickstart.ipynb)、
@@ -35,7 +38,10 @@
 [9](../examples/09_multidimensional.ipynb)、
 [10](../examples/10_nonnormal_latent.ipynb)、
 [11](../examples/11_constraints_lltm_custom.ipynb)、
-[12](../examples/12_inference_simulation.ipynb)。
+[12](../examples/12_inference_simulation.ipynb)、
+[13](../examples/13_testlets.ipynb)、
+[14](../examples/14_priors_guessing.ipynb)、
+[15](../examples/15_test_assembly.ipynb)。
 
 - データはノートブックの実行時にダウンロードする。LSAT6、`bfi`、`VerbAgg` は
   [Rdatasets](https://vincentarelbundock.github.io/Rdatasets/) から、ICAR と `msqR` のデータは psychTools パッケージの CRAN の
@@ -51,6 +57,8 @@
 
 - Bock, R. D., & Lieberman, M. (1970). Fitting a response model for *n* dichotomously scored
   items. *Psychometrika*, 35(2), 179–197.
+- Bradlow, E. T., Wainer, H., & Wang, X. (1999). A Bayesian random effects model for testlets. *Psychometrika*,
+  64(2), 153–168.
 - Condon, D. M., & Revelle, W. (2014). The International Cognitive Ability Resource: Development and
   initial validation of a public-domain measure. *Intelligence*, 43, 52–64.
 - De Boeck, P., & Wilson, M. (Eds.). (2004). *Explanatory item response models: A generalized linear
@@ -70,6 +78,7 @@
 - Kolen, M. J., & Brennan, R. L. (2014). *Test equating, scaling, and linking* (3rd ed.). Springer.
 - Lord, F. M. (1952). *A theory of test scores* (Psychometric Monograph No. 7). Psychometric Society.
 - Mislevy, R. J. (1984). Estimating latent distributions. *Psychometrika*, 49(3), 359–381.
+- Mislevy, R. J. (1986). Bayes modal estimation in item response models. *Psychometrika*, 51(2), 177–195.
 - OECD. (2012). *PISA 2009 technical report*. OECD Publishing.
 - Reise, S. P. (2012). The rediscovery of bifactor measurement models. *Multivariate Behavioral Research*, 47(5),
   667–696.
@@ -81,6 +90,7 @@
   Army Research Institute on contract MDA 903-93-K-0008). Northwestern University.
 - Robitzsch, A. (2024). *sirt: Supplementary item response theory models* [R package].
   <https://CRAN.R-project.org/package=sirt>
+- van der Linden, W. J. (2005). *Linear models for optimal test design*. Springer.
 - Watson, D., Clark, L. A., & Tellegen, A. (1988). Development and validation of brief measures of positive and
   negative affect: The PANAS scales. *Journal of Personality and Social Psychology*, 54(6), 1063–1070.
 - Woods, C. M. (2007). Empirical histograms in item response theory with ordinal data. *Educational and

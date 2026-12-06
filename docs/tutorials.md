@@ -21,6 +21,9 @@ installs flexpyirt. On GitHub the notebooks show their results without running t
 | [10. Latent distributions that are not normal](../examples/10_nonnormal_latent.ipynb) | A scale with a strong floor; empirical histograms, Davidian curves (degree chosen by AIC/BIC) and normal mixtures with several starting values; the shape of the estimated distributions from plausible values; effects on item parameters and on scores at the ends | Negative-affect words of the Motivational State Questionnaire: 2975 people, 10 items rated 0–3 (`msqR` from psychTools) | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/10_nonnormal_latent.ipynb) |
 | [11. Constraints, LLTM and user-defined models](../examples/11_constraints_lltm_custom.ipynb) | Item difficulties from item features (LLTM) and their interactions; a common slope and its equivalence to the Rasch model; constraints written in the parameter table; likelihood-ratio tests of constraints; a normal-ogive item model written in Python | Verbal aggression questionnaire (as in tutorial 5) | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/11_constraints_lltm_custom.ipynb) |
 | [12. Inference and simulation](../examples/12_inference_simulation.ipynb) | Oakes, sandwich and cross-product standard errors; Wald tests of linear and nonlinear hypotheses against likelihood-ratio tests; profile-likelihood intervals; parametric and nonparametric bootstrap, and a bootstrap test of $M_2$; a simulation of sample size, failed fits and coverage | LSAT6 (as in tutorial 0) | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/12_inference_simulation.ipynb) |
+| [13. Testlets](../examples/13_testlets.ipynb) | Residual correlations within and across item units; a bifactor model whose specific slopes cannot be estimated from three items; a testlet model with equal specific slopes; effects on scores, standard errors and reliability; testlets scored as polytomous items; a simulation of how far a unidimensional model overstates reliability | PISA 2009 reading, Austria: 623 students, 12 items in 4 units (`data.pisaRead` from sirt) | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/13_testlets.ipynb) |
+| [14. Guessing and priors](../examples/14_priors_guessing.ipynb) | A mixed-format model (3PL for multiple-choice, 2PL for constructed-response items); boundary estimates of the lower asymptote by maximum likelihood; beta priors by the number of options and their strength; an item whose curve maximum likelihood distorts; standard errors of low scores; a recovery simulation; the 4PL with priors | TIMSS 2007 mathematics, Russia (as in tutorial 7) | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/14_priors_guessing.ipynb) |
+| [15. Test assembly and classification accuracy](../examples/15_test_assembly.ipynb) | Item information at a cut score; 20-item tests under content quotas, peaked at the cut, random and maximin; classification accuracy and consistency by Rudner's and Lee's methods checked by simulation; accuracy by test length; parallel tests | Item bank from TIMSS 2007 mathematics, Russia (as in tutorial 7) | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/takuizum/flexpyirt/blob/main/examples/15_test_assembly.ipynb) |
 
 The tutorials are also available in Japanese:
 [0](../examples/00_quickstart.ja.ipynb),
@@ -35,7 +38,10 @@ The tutorials are also available in Japanese:
 [9](../examples/09_multidimensional.ja.ipynb),
 [10](../examples/10_nonnormal_latent.ja.ipynb),
 [11](../examples/11_constraints_lltm_custom.ja.ipynb),
-[12](../examples/12_inference_simulation.ja.ipynb).
+[12](../examples/12_inference_simulation.ja.ipynb),
+[13](../examples/13_testlets.ja.ipynb),
+[14](../examples/14_priors_guessing.ja.ipynb),
+[15](../examples/15_test_assembly.ja.ipynb).
 
 - The data are downloaded when the notebooks run: LSAT6, `bfi` and `VerbAgg` from
   [Rdatasets](https://vincentarelbundock.github.io/Rdatasets/), the ICAR and `msqR` data from the CRAN mirror of
@@ -53,6 +59,8 @@ The tutorials are also available in Japanese:
 
 - Bock, R. D., & Lieberman, M. (1970). Fitting a response model for *n* dichotomously scored
   items. *Psychometrika*, 35(2), 179–197.
+- Bradlow, E. T., Wainer, H., & Wang, X. (1999). A Bayesian random effects model for testlets. *Psychometrika*,
+  64(2), 153–168.
 - Condon, D. M., & Revelle, W. (2014). The International Cognitive Ability Resource: Development and
   initial validation of a public-domain measure. *Intelligence*, 43, 52–64.
 - De Boeck, P., & Wilson, M. (Eds.). (2004). *Explanatory item response models: A generalized linear
@@ -72,6 +80,7 @@ The tutorials are also available in Japanese:
 - Kolen, M. J., & Brennan, R. L. (2014). *Test equating, scaling, and linking* (3rd ed.). Springer.
 - Lord, F. M. (1952). *A theory of test scores* (Psychometric Monograph No. 7). Psychometric Society.
 - Mislevy, R. J. (1984). Estimating latent distributions. *Psychometrika*, 49(3), 359–381.
+- Mislevy, R. J. (1986). Bayes modal estimation in item response models. *Psychometrika*, 51(2), 177–195.
 - OECD. (2012). *PISA 2009 technical report*. OECD Publishing.
 - Reise, S. P. (2012). The rediscovery of bifactor measurement models. *Multivariate Behavioral Research*, 47(5),
   667–696.
@@ -83,6 +92,7 @@ The tutorials are also available in Japanese:
   Army Research Institute on contract MDA 903-93-K-0008). Northwestern University.
 - Robitzsch, A. (2024). *sirt: Supplementary item response theory models* [R package].
   <https://CRAN.R-project.org/package=sirt>
+- van der Linden, W. J. (2005). *Linear models for optimal test design*. Springer.
 - Watson, D., Clark, L. A., & Tellegen, A. (1988). Development and validation of brief measures of positive and
   negative affect: The PANAS scales. *Journal of Personality and Social Psychology*, 54(6), 1063–1070.
 - Woods, C. M. (2007). Empirical histograms in item response theory with ordinal data. *Educational and
