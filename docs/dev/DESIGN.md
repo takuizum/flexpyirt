@@ -288,7 +288,8 @@ $$Q_j(\xi_j)=\sum_g\sum_q\sum_k \bar r_{gjkq}\log P_{jk}(\theta_q;\xi_j^{(g)})\;
 - **Anderson acceleration** via `BAEM(anderson=True)` (#155, §15.50; default `False`, exclusive
   with `squarem`): memory 5 on the unconstrained scale of §15.47, one EM map evaluation per
   iteration, a restart from the plain EM step when a candidate leaves the bounds or lowers the log
-  posterior, and a stopping rule that needs two accelerated iterates below `tol`.
+  posterior, and a stopping rule that needs two accelerated iterates below `tol`, or ten
+  accepted iterates of any kind below `tol` in a row (#265).
 - Plain EM, SQUAREM and Anderson acceleration run entirely on device in `lax.while_loop` (no Python iteration loop or
   host callbacks). `fit(..., progress=True)` adds one `jax.debug.callback` per loop pass (§33).
 - `BAEM(warmup_dtype="float32")` (#156) runs EM first on a `float32` copy of the problem to
@@ -1563,6 +1564,31 @@ data-independent shapes (§15.21).
         (plain steps after a restart neither count nor reset); the estimate returned is
         $F(\eta_k)$. With one Anderson iterate instead of two (prototype, memory 3), $G=10$ stopped at
         $|\Delta\ell|=2.4\times10^{-4}$.
+      - *Stopping when every candidate is rejected (#265).* The fit also stops when the same
+        quantity is below `tol` on 10 accepted iterates of any kind in a row
+        (`_ANDERSON_PLAIN_STOP_RUN`). Case: 3PL, $N=3000$, 8 items, `asymptote_m_step="mixture"`
+        (§15.49), `tol = 1e-8`, where the estimate of one $g$ is at its lower bound 0. The mixture
+        M-step moves that $g$ towards 0 ever more slowly ($10^{-5}$ after 1000 iterations,
+        $10^{-7}$ after 4000) and never holds it at the bound, so its logit goes to $-\infty$
+        and the map has no fixed point on $z$. The candidate built from the one secant pair after
+        a restart then lowers the log posterior (by $10^{-5}$ at iteration 950, by more than
+        $10^{3}$ from iteration 1200 on) and is rejected every time: the loop repeats
+        "rejection, two plain EM steps, candidate", no Anderson iterate is accepted, and the
+        rule above is never met although every accepted change is below `tol` (8391 such
+        iterates; the fit stopped by chance after 12018 iterations on macOS and not within 20000
+        on the CI runner). Before #257 the round-off dips of the M-step line search (#256) had
+        stopped this fit after 4155 iterations. With the added rule it stops after 3296
+        iterations, $4.3\times10^{-6}$ below the maximum of the log posterior and
+        $1.1\times10^{-5}$ from the estimates of a SQUAREM fit at `tol = 1e-10` (SQUAREM with
+        the mixture M-step at `tol = 1e-8`: 732 iterations, $1.9\times10^{-6}$ and
+        $4.8\times10^{-6}$). This is the plain-EM rule, applied only where Anderson has become
+        plain EM: between two accepted Anderson iterates there are at most two plain steps, so
+        a run of 10 needs five rejections in a row with every step below `tol`. A run of 4
+        stopped the same case at `tol = 1e-4` after 86 iterations instead of 198 ($0.11$ from
+        the estimates instead of $0.034$); 10 gives 162 ($0.041$; SQUAREM: 155, $0.057$). The
+        benchmark cases (2PL 1000×20, GRM, $G=10,50,200$) take the same iterations and EM
+        evaluations with and without the added rule. Not done: holding a coordinate at its
+        bound inside the Anderson step, which would remove the rejections themselves.
       - *Memory.* $m=3$ needed fewer evaluations on $G=50$ but ended further from ref
         ($9\times10^{-4}$ vs $1.2\times10^{-4}$ in the estimates); $m=5$ was better or equal on
         the other cases. $m$ is a constant (`ANDERSON_MEMORY`), not an option.
