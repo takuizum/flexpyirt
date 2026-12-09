@@ -2718,8 +2718,8 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
    縦長形式で列は `item`, `category`, `theta`, `probability`（項目・カテゴリ・$\theta$ の順に 1 行）。
    `group` は `item_information()` と同じく群の名前で、多群モデルでは必須。mirt: `probtrace()`。
 
-3. **経験的項目曲線: `empirical_item_curve(res, data, *, items=None, n_bins=10, group=None,
-   item_names=None)`。** 項目 $j$ に回答した $n_j$ 人を EAP 推定値 $\hat\theta_i$（推定に使った格子での
+3. **経験的項目曲線: `empirical_item_curve(res, data, *, items=None, n_bins=5,
+   leave_item_out=True, group=None, item_names=None)`。** 項目 $j$ に回答した $n_j$ 人を EAP 推定値 $\hat\theta_i$（推定に使った格子での
    `score(method="EAP")`。同順位は行の順、安定ソート）で並べ、連続する $B$ 個の区間に分ける。
    各区間に $\lfloor n_j/B\rfloor$ 人を入れ、余り $c=n_j\bmod B$ のうち $\lfloor c/2\rfloor$ 人を最初の
    区間に、$c-\lfloor c/2\rfloor$ 人を最後の区間に入れる。これは mirt の `itemfit()` の規則
@@ -2736,6 +2736,16 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
    `SpecificationError`（mirt なら空の区間ができる）。意図して mirt と変えた点: セル併合と $X^2$ は
    しない（適合度統計量は別 issue）、`empirical.CI` の Clopper–Pearson 区間は出さない、`method` は EAP
    だけ（mirt の `method=`）。
+   **項目を除く（決定、オーナー 2026-12-05）。** 既定では、項目 $j$ を $\hat\theta_{i(-j)}$
+   （項目 $j$ を欠測として求めた EAP 推定値。選んだ項目ごとに `score()` を 1 回呼ぶ）で区間に分け、
+   $\bar\theta_b$ は区間内の $\hat\theta_{i(-j)}$ の平均とする。$\hat\theta_i$ にその項目自身の回答が
+   入っていると、正答した回答者ほど上の区間に移るので、モデルが正しくても点は $P_{j1}(\theta)$ より
+   急になる。推定した 2PL から作った模擬データ（$J=16$、$N=1248$）では、外側へのずれの平均
+   $(O_{b1}-E_{b1})\operatorname{sign}(\bar\theta_b)$ は 5 区間で $+0.022$、10 区間で $+0.026$、項目を
+   除くと $-0.008$ / $-0.002$ だった。代表値は区間の平均のままにする（中央値にすると点はさらにずれた。
+   EAP は事後平均なので、区間の平均が対応する要約である）。区間の数の既定値は 5 にした（mirt は 10）。
+   区間の人数が 2 倍になるので、各点の標本標準偏差はおよそ $1/\sqrt2$ になる。`leave_item_out=False` が mirt の
+   規則で、V48 はこちらを照合する。
 
 4. **Wright マップの項目位置: `wright_map_table(res, data, *, group=None, item_names=None,
    method="EAP")`。** 2 つの DataFrame の名前付きタプル `WrightMapTable(persons, items)` を返す。

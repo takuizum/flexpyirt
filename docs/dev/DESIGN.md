@@ -3571,8 +3571,8 @@ data-independent shapes (§15.21).
    name, as in `item_information()`; it is required for a multiple-group model. mirt:
    `probtrace()`.
 
-3. **Empirical item curves: `empirical_item_curve(res, data, *, items=None, n_bins=10,
-   group=None, item_names=None)`.** For item $j$, the $n_j$ respondents who answered it are
+3. **Empirical item curves: `empirical_item_curve(res, data, *, items=None, n_bins=5,
+   leave_item_out=True, group=None, item_names=None)`.** For item $j$, the $n_j$ respondents who answered it are
    sorted by their EAP score $\hat\theta_i$ (`score(method="EAP")` on the fitted grid; ties in
    row order, a stable sort) and cut into $B$ consecutive bins: every bin gets
    $\lfloor n_j/B\rfloor$ respondents and, of the remainder $c=n_j\bmod B$,
@@ -3592,6 +3592,18 @@ data-independent shapes (§15.21).
    responses raises `SpecificationError` (mirt would form empty bins). Differences from mirt
    left out on purpose: no cell collapsing and no $X^2$ (a fit statistic is a separate issue),
    no Clopper–Pearson interval of `empirical.CI`, and `method` is EAP only (mirt's `method=`).
+   **Leave the item out (Decision, owner 2026-12-05).** By default item $j$ is binned by
+   $\hat\theta_{i(-j)}$, the EAP score with item $j$ treated as missing (one `score()` per chosen
+   item), and $\bar\theta_b$ is the bin mean of $\hat\theta_{i(-j)}$. With the item's own answer
+   in $\hat\theta_i$, respondents who got it right move up the bins, so the points are steeper
+   than $P_{j1}(\theta)$ even when the model holds: on data simulated from a fitted 2PL
+   ($J=16$, $N=1248$) the mean outward deviation $(O_{b1}-E_{b1})\operatorname{sign}(\bar\theta_b)$
+   was $+0.022$ with 5 bins and $+0.026$ with 10, and $-0.008$ / $-0.002$ without the item. The
+   bin mean stays (the median moved the points further off: EAP is a posterior mean, so the mean
+   of the bin is the matching summary). The default number of bins became 5 (mirt: 10): wider
+   bins put twice the respondents in each point, so its sampling standard deviation falls by
+   about $\sqrt2$.
+   `leave_item_out=False` is mirt's rule and is what V48 compares.
 
 4. **Item locations of the Wright map: `wright_map_table(res, data, *, group=None,
    item_names=None, method="EAP")`.** Returns `WrightMapTable(persons, items)`, a named tuple of
