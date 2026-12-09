@@ -2751,6 +2751,8 @@ ANDERSON_MEMORY = 5
 """Number of secant pairs :math:`m` kept by :func:`anderson` (DESIGN.md §15.50)."""
 _ANDERSON_STOP_RUN = 2
 """Anderson iterates below ``tol``, with no larger change in between, needed to stop (§15.50)."""
+_ANDERSON_PLAIN_STOP_RUN = 10
+"""Accepted iterates of any kind below ``tol`` in a row that also stop :func:`anderson` (§15.50)."""
 _ANDERSON_LP_SLACK = 1e-13
 """Relative rounding slack of the log-posterior comparison in :func:`anderson` (§15.50)."""
 
@@ -2789,8 +2791,11 @@ def anderson(
     Convergence: the largest absolute change of the accepted iterate and of the EM step from it,
     :math:`\max(\lVert\eta_k-\eta_{k-1}\rVert_\infty,\lVert F(\eta_k)-\eta_k\rVert_\infty)<`
     ``tol``, on ``_ANDERSON_STOP_RUN`` accepted Anderson iterates with no accepted iterate
-    above ``tol`` in between (plain EM steps after a restart neither count nor reset); the
-    estimate returned is :math:`F(\eta_k)`.
+    above ``tol`` in between (plain EM steps after a restart neither count nor reset), or on
+    ``_ANDERSON_PLAIN_STOP_RUN`` accepted iterates of any kind in a row. The second rule is the
+    plain-EM rule for fits where every candidate is rejected, as happens when a bounded
+    parameter runs to its bound and :math:`z` has no fixed point (#265); the estimate returned
+    is :math:`F(\eta_k)`.
     ``n_em_evaluations`` counts every E-step, rejected candidates included; ``n_safeguards``
     counts accepted iterations preceded by a rejection or an infeasible candidate.
     ``on_iteration`` is as in :func:`em`.
@@ -2860,6 +2865,7 @@ def anderson(
         prev_g: Array
         has_prev: Array
         n_ok: Array
+        n_run: Array
         pending: Array
         it: Array
         n_evals: Array
@@ -2909,6 +2915,9 @@ def anderson(
             # Only Anderson iterates count towards the stopping run, and only a large change resets
             # it: plain EM steps right after a restart are often tiny far from the optimum.
             n_ok = jnp.where(stat < tol, st.n_ok + st.is_aa.astype(jnp.int32), zero)
+            # A run of accepted iterates of any kind below ``tol`` also stops: when every candidate
+            # is rejected the accepted iterates are plain EM steps, and the plain-EM rule applies.
+            n_run = jnp.where(stat < tol, st.n_run + one, zero)
             z = pack(st.eta, st.w)
             g = pack(f_eta, f_w) - z
             push = st.has_prev
@@ -2944,11 +2953,12 @@ def anderson(
                 prev_g=g,
                 has_prev=~reset,
                 n_ok=n_ok,
+                n_run=n_run,
                 pending=reset,
                 it=it + one,
                 n_evals=n_evals,
                 n_safe=st.n_safe + st.pending.astype(jnp.int32),
-                converged=n_ok >= _ANDERSON_STOP_RUN,
+                converged=(n_ok >= _ANDERSON_STOP_RUN) | (n_run >= _ANDERSON_PLAIN_STOP_RUN),
                 ll_hist=st.ll_hist.at[it].set(ll),
                 lp_hist=st.lp_hist.at[it].set(lp),
                 ch_hist=st.ch_hist.at[it].set(stat),
@@ -2986,6 +2996,7 @@ def anderson(
         prev_g=jnp.zeros((n_z,), dtype=dtype),
         has_prev=false,
         n_ok=zero,
+        n_run=zero,
         pending=false,
         it=zero,
         n_evals=zero,
