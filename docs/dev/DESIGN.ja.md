@@ -559,6 +559,12 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
    同じなので、選ばれるステップも同じ）。値・勾配・Hessian は 1 回の forward-over-reverse（`value_and_grad` の
    `jacfwd`、値と勾配は補助出力）で得る。局所パラメタ $n\le4$ で `jnp.linalg.solve` の代わりに展開した $LDL^\top$ を
    使う案は計測して採らなかった（2PL/3PL/GRM で warm の改善がなく、コンパイルが約 0.3 秒延びる）。
+   「減らない」は丸め誤差を許す: 現在の値 $f_0$ より $64\,\varepsilon\max(|f_0|,1)$ 以内だけ小さい試行値は同値とみなして
+   受理する（#256）。最大点の近くでは Newton ステップによる真の増加（$\approx\tfrac12\delta^\top H\delta$、ステップ
+   $10^{-7}$ で約 $10^{-12}$）が $Q$ の丸め誤差と同じ大きさになり、厳密な判定 $f\ge f_0$ では丸め誤差だけでステップが
+   半減され、続けて 4 回半減されることもあった。すると EM の変化量が 1 反復だけ厳しい `tol` を下回り、反復値が
+   最大点からまだ約 $10^{-6}$ 離れているのに止まった（2 群の 2PL を `tol=1e-9` で推定したときに起きた）。既定の
+   `tol=1e-4` はこの水準よりずっと大きい。
 2. **FreeMap**: family ごとに `free_index (J_f, P_f)`（固定は -1）と `fixed_values`。
    $\xi=\text{where}(\text{free\_index}\ge0,\ \eta[\text{free\_index}],\ \text{fixed})$。
    M-step 後は `eta.at[free_index].set(xi, mode="drop")` で戻す。M1 では `free_id` を異なる項目間で共有すると
@@ -2712,8 +2718,8 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
    縦長形式で列は `item`, `category`, `theta`, `probability`（項目・カテゴリ・$\theta$ の順に 1 行）。
    `group` は `item_information()` と同じく群の名前で、多群モデルでは必須。mirt: `probtrace()`。
 
-3. **経験的項目曲線: `empirical_item_curve(res, data, *, items=None, n_bins=10, group=None,
-   item_names=None)`。** 項目 $j$ に回答した $n_j$ 人を EAP 推定値 $\hat\theta_i$（推定に使った格子での
+3. **経験的項目曲線: `empirical_item_curve(res, data, *, items=None, n_bins=5,
+   leave_item_out=True, group=None, item_names=None)`。** 項目 $j$ に回答した $n_j$ 人を EAP 推定値 $\hat\theta_i$（推定に使った格子での
    `score(method="EAP")`。同順位は行の順、安定ソート）で並べ、連続する $B$ 個の区間に分ける。
    各区間に $\lfloor n_j/B\rfloor$ 人を入れ、余り $c=n_j\bmod B$ のうち $\lfloor c/2\rfloor$ 人を最初の
    区間に、$c-\lfloor c/2\rfloor$ 人を最後の区間に入れる。これは mirt の `itemfit()` の規則
@@ -2730,6 +2736,16 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
    `SpecificationError`（mirt なら空の区間ができる）。意図して mirt と変えた点: セル併合と $X^2$ は
    しない（適合度統計量は別 issue）、`empirical.CI` の Clopper–Pearson 区間は出さない、`method` は EAP
    だけ（mirt の `method=`）。
+   **項目を除く（決定、オーナー 2026-12-05）。** 既定では、項目 $j$ を $\hat\theta_{i(-j)}$
+   （項目 $j$ を欠測として求めた EAP 推定値。選んだ項目ごとに `score()` を 1 回呼ぶ）で区間に分け、
+   $\bar\theta_b$ は区間内の $\hat\theta_{i(-j)}$ の平均とする。$\hat\theta_i$ にその項目自身の回答が
+   入っていると、正答した回答者ほど上の区間に移るので、モデルが正しくても点は $P_{j1}(\theta)$ より
+   急になる。推定した 2PL から作った模擬データ（$J=16$、$N=1248$）では、外側へのずれの平均
+   $(O_{b1}-E_{b1})\operatorname{sign}(\bar\theta_b)$ は 5 区間で $+0.022$、10 区間で $+0.026$、項目を
+   除くと $-0.008$ / $-0.002$ だった。代表値は区間の平均のままにする（中央値にすると点はさらにずれた。
+   EAP は事後平均なので、区間の平均が対応する要約である）。区間の数の既定値は 5 にした（mirt は 10）。
+   区間の人数が 2 倍になるので、各点の標本標準偏差はおよそ $1/\sqrt2$ になる。`leave_item_out=False` が mirt の
+   規則で、V48 はこちらを照合する。
 
 4. **Wright マップの項目位置: `wright_map_table(res, data, *, group=None, item_names=None,
    method="EAP")`。** 2 つの DataFrame の名前付きタプル `WrightMapTable(persons, items)` を返す。
@@ -5308,8 +5324,8 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
        $\sigma_g$ の事前分布がなければ厳密（項目 5 の尺度の移動と同じ。Fox & Glas, 2001 も多水準 IRT モデルの母集団
        パラメタに同じ共役の構造を使う）。**引き継ぐもの:** データ拡大（両方のリンク）、3 つの項目の更新（augmented、
        collapsed、ASIS。$\boldsymbol\theta$ を与えた項目の条件付き分布に群は現れない）、両方の群移動（$\mu_g$ と
-       $\sigma_g$ を受検者と一緒に動かすよう拡張する。項目 13）。共通の傾き（Rasch）とは当面組み合わせない。そこでは
-       $\theta=\tau z$ で、群のパラメタは $z$ の尺度に置かれることになり、パラメタ化を別に決める必要がある。
+       $\sigma_g$ を受検者と一緒に動かすよう拡張する。項目 13）。共通の傾き（Rasch）では
+       $\theta=\tau z$ で、群のパラメタは $z$ の尺度に置かれる。そのパラメタ化は項目 21 で決める。
     2. **段階反応モデル**（プロビット。Albert & Chib, 1993）。`GRM` の傾き・切片の形
        $P(y_{ij}\ge k\mid\theta_i)=\Phi(a_j\theta_i+d_{jk})$、$d_{j1}>\dots>d_{j,K_j-1}$ では、
        $Z_{ij}\sim N(a_j\theta_i,1)$ とし、$-d_{jk}<Z_{ij}\le-d_{j,k+1}$ のとき $y_{ij}=k$
@@ -5391,7 +5407,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
     - **カーネル。** `Data` に `group`（受検者 → 群の番号。基準群が先頭）と `group_size` を、`State` に形 $(G,)$ の
       `group_mean` と `group_sd`（要素 0 は $(0,1)$ に固定）を、`Prior` に母集団の事前分布の 4 つのパラメタを加える。
       どれも既定は `None` で、`None` ならトレース時に 1 群のコードを選ぶので、Rasch のサンプラーと既存の呼び出しは
-      変わらない。`Moves(common_slope=True)` と多群の組み合わせは拒否する（`SpecificationError`）。`run_chains` は
+      変わらない。`Moves(common_slope=True)` と多群の組み合わせはここでは拒否していたが、項目 21（Rasch）からは許す。`run_chains` は
       `group_mean` と `group_sd` の抽出を返す。
     - **結果。** `GibbsResult` に `group_names`（基準群が先頭）、`group_mean` と `group_sd`（抽出。形
       (chains, draws, $G$)、基準群の列は 0 と 1 に固定）、`group_sd_acceptance` を加える。`summary()` は焦点群について
@@ -5977,6 +5993,74 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       2.9、受検者の $z^2$ の平均 1.09 / 1.02。焦点群の SD と相関の更新の受理率 0.97、尺度の移動 0.94。
     - **多群でまだ扱わないもの:** 項目 16 が扱わないものすべて（ASIS、Rasch の形、当て推量）と、群ごとの潜在分布の
       指定（$N(\mathbf 0,\boldsymbol\Phi)$ に固定した焦点群や、群に共通の相関）。
+21. **段階 C: Rasch の多群（決定と実装、2026-12-04）。** `gibbs_logistic_rasch` は 2PL のサンプラーと同じく
+    `group=` と `reference_group=` を取る（項目 13）。これで項目 12 の部分 1 に残した点が決まる。
+    - **モデル（`fit()` と同じもの）。** BA-EM の経路の多群 Rasch モデル（§4.5）: 傾きは 1 に固定、
+      $\theta_i\sim N(\mu_{g(i)},\sigma_{g(i)}^2)$。基準群は平均 $\mu_1=0$ で **SD $\sigma_1=\tau$ は自由**（項目 11
+      と同じく、傾きが尺度を決める）、焦点群の平均と SD はどれも自由。`fit()` では
+      `Model.uniform(Rasch()).with_groups(ref=Normal(free_var=True), focal=Normal.free())` で、どの項目も群の間で
+      等しい（`equal_across_groups(items=None)`。ギブスのサンプラーには群ごとの項目はない）。`fit()` には事前分布が
+      ないので、$N$ が大きければ事後平均は $\tau^2$（基準群の `var`）、$\mu_g$、$\sigma_g^2$ の推定値に近づく。
+    - **パラメタ化（決定）: 群のパラメタは $z$ の尺度に置く。** 項目 11 は Rasch モデルを共通の傾きを 1 つ持つ
+      2PL として回す（$\theta_i=\tau z_i$）。多群では受検者を $z_i\sim N(m_{g(i)},s_{g(i)}^2)$、$m_1=0$、$s_1=1$
+      とする。こうすると $m_g=\mu_g/\tau$（焦点群の平均の差を基準群の SD を単位として測ったもの。標準化した
+      平均の差）、$s_g=\sigma_g/\tau$（SD の比）になる。事前分布はこれらに置く: $m_g\sim N(m_\mu,s_\mu^2)$、
+      $s_g\sim N(m_\sigma,s_\sigma^2)$ を $s_g>0$ に切断したもの（`GibbsPriors` の `group_*`。既定は項目 13 と同じ
+      $N(0,2^2)$ と $N^+(1,1)$）。$\tau\sim N^+(\mu_a,\sigma_a^2)$ は項目 11 と同じで、どれも独立。代わりの案は
+      事前分布を $\theta$ の尺度に置くこと（ロジットで測った $\mu_g$、$\sigma_g$ を $\tau$ と独立にする）。これは 3 つの
+      理由で採らない。(1) サンプラーの座標 $(m_g,s_g)$ では、$\theta$ の尺度の事前分布の密度は
+      $\pi_\mu(\tau m_g)\,\pi_\sigma(\tau s_g)\,\tau^2$ になり、$\tau$ が項目のブロックの条件付き分布に入ってくる。
+      項目 11 の厳密なブロックはメトロポリスの更新になり、周辺化した傾きの更新には $2(G-1)$ 個の項が加わる。
+      $z$ の尺度の事前分布なら、項目のブロックには群がまったく現れない。(2) $z$ の尺度の事前分布なら、どの更新も
+      $a_j=\tau$、自由な傾き $K=1$ とした項目 13 の更新になる（下記）。項目 11 と 13 の同時分布の検定がそのまま
+      共通のコードを覆う。(3) Rasch モデルの尺度はそれ自体がパラメタ（$\tau$）である。基準群の SD に対する
+      事前分布はその尺度によらず、群の差の事前分布のふつうの書き方（標準化した効果量）にあたる。代わりに、
+      ロジットで測った $\mu_g$ の事前分布は $\tau$ とともに伸び縮みする（SD は $s_\mu\tau$）。このことは docstring に
+      書く。
+    - **完全条件付き分布。** $z$ の尺度に置いた項目 13 の更新を、項目 11 の共通の傾きで行う。
+      $z_i\mid\cdot$ は項目 13.1 で $a_j=\tau$、事前分布を $N(m_g,s_g^2)$ としたもの。項目は項目 11 のまま
+      （augmented または collapsed。$\mathbf z$ だけを条件とする）。$m_g$ と $s_g$ は、項目 13.3–4 の $\mu_g$ と
+      $\sigma_g$ と同じく、$\theta$ の代わりに $z$ を使って抽出する: 正規分布からの厳密な抽出と、ガンマ分布の提案を
+      使う独立メトロポリスの更新で、受理比は $\pi_\sigma(s_g')/\pi_\sigma(s_g)$。
+    - **群移動。** どちらも、項目 13 と同じく $z$ の尺度の母集団パラメタを一緒に動かす。
+      *位置* $T_\mu$: $z_i\mapsto z_i-\mu$、$d_j\mapsto d_j+\tau\mu$、$m_g\mapsto m_g-\mu$。$\pi(\mu)$ は精度
+      $n_1+J\tau^2/\sigma_d^2+(G-1)/s_\mu^2$ の正規分布で、厳密に抽出する。
+      *尺度* $T_s$: $z_i\mapsto z_i/s$、$\tau\mapsto\tau s$、$m_g\mapsto m_g/s$、$s_g\mapsto s_g/s$。傾きが 1 つなので
+      $|J_s|=s^{1-N-2(G-1)}$。焦点群の受検者の正規化定数から $s^{\sum_{g\ge2}n_g}$ が出るので
+      $$\pi(s)\propto s^{-n_1-2(G-1)}\exp\!\big(-\tfrac{S_1}{2s^2}\big)\,\pi_a(\tau s)
+      \prod_{g\ge2}\pi_\mu(m_g/s)\,\pi_\sigma(s_g/s),\qquad S_1=\sum_{i\in1}z_i^2.$$
+      提案は $s^{-2}\sim\mathrm{Gamma}\big((n_1+2(G-1)-1)/2,\ S_1/2\big)$ で、受理比には $\tau$、$m_g$、$s_g$ の
+      事前分布が集まる。これは $K=1$ の項目 13 で、$G=1$ なら項目 11 になる。この移動には $n_1+2(G-1)>1$ が
+      要るが、2 群以上なら常に成り立つ。$T_s$ に沿って $\theta_i=\tau z_i$、$\mu_g=\tau m_g$、$\sigma_g=\tau s_g$ は
+      変わらないので、この移動は $\theta$ の尺度の量を与えて $\tau$ を抽出する（項目 11 の理由 (2) の中心化した側）。
+      項目のブロックは $\mathbf z$ を与えて $\tau$ を抽出し、$\mu_g$ と $\sigma_g$ を $\tau$ と一緒に動かす。
+    - **返す量。** 項目 11 の $\theta_i=\tau z_i$ と同じく、どの抽出も $\theta$ の尺度に写す: `latent_sd` は $\tau$
+      （基準群の SD）、`group_mean` と `group_sd` は $\mu_g=\tau m_g$ と $\sigma_g=\tau s_g$。基準群の列は $0$ と
+      $\tau$ なので、2PL の固定値 1 とは違い、`group_sd[..., 0]` は `latent_sd` に等しい。これらは $\theta$ の尺度の
+      事後分布からの厳密な抽出で、`fit()` の潜在パラメタ（`var` $=\tau^2$、$\sigma_g^2$）と行ごとに対応する。
+      $z$ の尺度の比は `group_mean / latent_sd` と `group_sd / latent_sd`。`summary()` は `d`、`latent_sd`、
+      焦点群ごとの `group_mean` と `group_sd` を並べる。
+    - **カーネル。** `sweep` は `Moves(common_slope=True)` と多群の組み合わせを拒否しなくなる。上の更新は、
+      既存の関数を共通の傾きで使ったものである。`run_chains` は、`common_slope` で多群のとき、$\theta$ と
+      同じく `group_mean` と `group_sd` に $\tau$ を掛ける。どちらもトレース時の分岐で、既存のどの設定もこの 2 つの
+      フラグを同時には立てないので、既存の設定はすべてビット単位で同じ抽出を返す（固定した鍵で develop と比べて
+      確かめた）。
+    - **照合。** 項目 9 の同時分布の検定を 3 群（共通の傾き、ロジスティック）で、素朴な掃引、各移動、周辺化した
+      更新、すべてを合わせたものについて行う。$\tau$、$d_1$、基準群と焦点群の受検者 1 人ずつの $z$、$m_2$、
+      $s_2$ の平均と分散が、事前分布の値と MCSE の 4 倍以内で一致することを確かめる。1 群の形
+      （オフセット $-(G-1)$）の尺度の移動と、$m_g$ を動かさない位置の移動は、どちらもこの検定に落ちなければ
+      ならない（MCSE の 8 倍超）。シミュレーションしたデータで、両方の項目の更新について $\tau$、$\mu_g$、
+      $\sigma_g$ を回収する。1 群の実行は抽出ごとに一致し、決定性と欠測は項目 13 と同じく確かめる。
+    - **外部の参照（V95p）。** 項目 11 と 13 と同じく、この事前分布でこのモデルを抽出する R のパッケージはないので、
+      参照は同じモデルと事前分布の NumPyro の NUTS にする: $\tau\sim N^+(1,1)$、$d_j\sim N(0,2^2)$、
+      $m_g\sim N(0,2^2)$、$s_g\sim N^+(1,1)$、$z_i=m_g+s_ge_i$、$e_i\sim N(0,1)$、Bernoulli-logit$(\tau z_i+d_j)$。
+      スクリプト `validation/numpyro/v95p_rasch_groups_reference.py` が
+      `tests/reference/gibbs/v95p_rasch_groups_numpyro.json` を書き出し、V95g と同じく比べる: $\tau$、すべての
+      $d_j$、$\mu_g$、$\sigma_g$（$\theta$ の尺度）の事後平均と SD が差の MCSE の 4 倍以内、受検者はすべて 4.5 倍
+      以内。ケース: 250/150/100 人、8 項目、$\tau=1.3$、欠測 5%。NUTS 4 × 20,000 抽出を 2 で間引き（発散なし、最大の
+      $\hat R$ 1.0004）、ギブス 4 × 5,000 抽出（2026-12-04: $\tau$ は最大 1.2、切片は 2.5、$\mu_g$ と $\sigma_g$ は 1.8、
+      受検者は 3.6、$z^2$ の平均 1.12）。同時分布の検定: 正しい掃引では最大 1.9、壊した位置と尺度の移動では MCSE の
+      26 倍と 69 倍。
 
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.

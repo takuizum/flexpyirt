@@ -2455,15 +2455,17 @@ $k=0,\dots,K_j-1$（mirt の `probtrace()`）。
 ### `empirical_item_curve`
 
 ```text
-empirical_item_curve(res, data, *, items=None, n_bins=10, group=None, item_names=None) -> DataFrame
+empirical_item_curve(res, data, *, items=None, n_bins=5, leave_item_out=True, group=None, item_names=None) -> DataFrame
 ```
 
 EAP の $\theta$ の区間ごとの観測カテゴリ比率と、モデルの確率（Bock, 1972; Yen, 1981）。項目ごとに、その
 項目に回答した回答者を EAP 推定値で並べ（同順位は行の順）、$\lfloor n/B\rfloor$ 人ずつの連続する
 `n_bins` 個の区間に分ける。余り $c=n\bmod B$ のうち $\lfloor c/2\rfloor$ 人は最初の区間に、残りは
-最後の区間に入れる（mirt の `itemfit()` と同じ）。区間 $b$ とカテゴリ $k$ ごとに、EAP の平均
+最後の区間に入れる（mirt の `itemfit()` と同じ）。既定では、各項目を、その項目を欠測として
+ほかの項目から求めた EAP 推定値で並べる。その項目自身の回答が得点に入っていると、モデルが正しくても
+点が曲線より急になるためである。区間 $b$ とカテゴリ $k$ ごとに、EAP の平均
 $\bar\theta_b$、区間の回答者のうちカテゴリ $k$ の割合 $O_{bk}$、モデルの確率
-$E_{bk}=P_{jk}(\bar\theta_b)$ を返す。$n_bO_{bk}$ と $n_bE_{bk}$ は mirt の
+$E_{bk}=P_{jk}(\bar\theta_b)$ を返す。`leave_item_out=False` のとき、$n_bO_{bk}$ と $n_bE_{bk}$ は mirt の
 `itemfit(fit_stats = "X2", return.tables = TRUE)` の表（セル併合なし）に当たる。
 
 | 引数 | 型 | 説明 |
@@ -2471,7 +2473,8 @@ $E_{bk}=P_{jk}(\bar\theta_b)$ を返す。$n_bO_{bk}$ と $n_bE_{bk}$ は mirt �
 | `res` | `FitResult` | 推定済みの 1 次元モデル |
 | `data` | DataFrame / 2 次元配列 | 推定した項目への回答（NaN は欠測。回答者は回答した項目の区間にだけ入る） |
 | `items` | str / list[str]（任意） | 含める項目（既定: すべて） |
-| `n_bins` | int | 区間の数（mirt の `group.bins`）。既定 10 |
+| `n_bins` | int | 区間の数（mirt の `group.bins`。mirt の既定は 10）。既定 5 |
+| `leave_item_out` | bool | 各項目を、ほかの項目から求めた EAP で並べる（既定 `True`）。`False` で mirt と同じく全項目の EAP を使う |
 | `group` | 配列（任意） | `data` の各行の群ラベル（多母集団モデルでは必須。区間は群ごとに作る） |
 | `item_names` | list[str]（任意） | `data` が配列のときの列名 |
 
@@ -2539,7 +2542,7 @@ item_parameter_covariance(res, x="d", y="a", *, items=None, group=None) -> DataF
 ### `flexpyirt.plotting`
 
 ```text
-plot_item_curves(res, items=None, *, data=None, group=None, n_bins=10, theta=None, item_names=None, ax=None) -> Figure
+plot_item_curves(res, items=None, *, data=None, group=None, n_bins=5, leave_item_out=True, theta=None, item_names=None, ax=None) -> Figure
 plot_information(res, items=None, *, standard_error=False, group=None, theta=None, ax=None) -> Axes
 plot_expected_score(res, *, group=None, theta=None, ax=None) -> Axes
 plot_wright_map(res, data, *, group=None, item_names=None, method="EAP", n_bins=30) -> Figure

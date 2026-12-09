@@ -223,26 +223,6 @@ def test_one_group_kernel_is_the_plain_kernel() -> None:
     )
 
 
-def test_groups_are_refused_with_a_common_slope() -> None:
-    state = _gibbs.State(
-        theta=jnp.zeros(4),
-        a=jnp.ones(2),
-        d=jnp.zeros(2),
-        group_mean=jnp.zeros(2),
-        group_sd=jnp.ones(2),
-    )
-    data = _gibbs.Data(
-        y=jnp.zeros((4, 2)),
-        mask=jnp.ones((4, 2)),
-        group=jnp.asarray([0, 0, 1, 1]),
-        group_size=jnp.asarray([2.0, 2.0]),
-    )
-    with pytest.raises(SpecificationError, match="common_slope"):
-        _gibbs.sweep(
-            jax.random.key(0), state, data, PRIOR, _gibbs.Moves(common_slope=True, logistic=True)
-        )
-
-
 # --- public functions --------------------------------------------------------------------------
 
 

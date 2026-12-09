@@ -2726,24 +2726,27 @@ of every item model (mirt's `probtrace()`).
 ### `empirical_item_curve`
 
 ```text
-empirical_item_curve(res, data, *, items=None, n_bins=10, group=None, item_names=None) -> DataFrame
+empirical_item_curve(res, data, *, items=None, n_bins=5, leave_item_out=True, group=None, item_names=None) -> DataFrame
 ```
 
 Observed category proportions in bins of EAP $\theta$, beside the model (Bock, 1972; Yen, 1981).
 For each item, the respondents who answered it are sorted by EAP score (ties in row order) and
 cut into `n_bins` consecutive bins of $\lfloor n/B\rfloor$ respondents; of the remainder
 $c=n\bmod B$, $\lfloor c/2\rfloor$ go to the first bin and the rest to the last, as in mirt's
-`itemfit()`. Per bin $b$ and category $k$: the mean EAP $\bar\theta_b$, the proportion
+`itemfit()`. By default each item is sorted by the EAP score from the other items (the item
+treated as missing): with the item's own answer in the score, the points are steeper than the
+curve even when the model holds. Per bin $b$ and category $k$: the mean EAP $\bar\theta_b$, the proportion
 $O_{bk}$ of the bin's respondents in category $k$ and the model probability
-$E_{bk}=P_{jk}(\bar\theta_b)$. $n_bO_{bk}$ and $n_bE_{bk}$ are the tables of mirt's
-`itemfit(fit_stats = "X2", return.tables = TRUE)` without cell collapsing.
+$E_{bk}=P_{jk}(\bar\theta_b)$. With `leave_item_out=False`, $n_bO_{bk}$ and $n_bE_{bk}$ are the
+tables of mirt's `itemfit(fit_stats = "X2", return.tables = TRUE)` without cell collapsing.
 
 | Argument | Type | Description |
 |---|---|---|
 | `res` | `FitResult` | A fitted unidimensional model |
 | `data` | DataFrame / 2-D array | Responses on the fitted items (NaN is missing; a respondent enters the bins of the items they answered) |
 | `items` | str / list[str], optional | Items to include (default: all) |
-| `n_bins` | int | Number of bins (mirt's `group.bins`), default 10 |
+| `n_bins` | int | Number of bins (mirt's `group.bins`, whose default is 10), default 5 |
+| `leave_item_out` | bool | Sort each item by the EAP score from the other items (default `True`); `False` uses all items, as mirt does |
 | `group` | array, optional | Group label of each row of `data` (required for a multiple-group model; bins are formed within each group) |
 | `item_names` | list[str], optional | Column names when `data` is an array |
 
@@ -2816,7 +2819,7 @@ item without parameter `x` or `y`.
 ### `flexpyirt.plotting`
 
 ```text
-plot_item_curves(res, items=None, *, data=None, group=None, n_bins=10, theta=None, item_names=None, ax=None) -> Figure
+plot_item_curves(res, items=None, *, data=None, group=None, n_bins=5, leave_item_out=True, theta=None, item_names=None, ax=None) -> Figure
 plot_information(res, items=None, *, standard_error=False, group=None, theta=None, ax=None) -> Axes
 plot_expected_score(res, *, group=None, theta=None, ax=None) -> Axes
 plot_wright_map(res, data, *, group=None, item_names=None, method="EAP", n_bins=30) -> Figure

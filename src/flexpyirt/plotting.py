@@ -101,7 +101,8 @@ def plot_item_curves(
     *,
     data: Any = None,
     group: Any = None,
-    n_bins: int = 10,
+    n_bins: int = 5,
+    leave_item_out: bool = True,
     theta: Any = None,
     item_names: list[str] | None = None,
     ax: Axes | None = None,
@@ -125,8 +126,11 @@ def plot_item_curves(
     group : array-like, optional
         Group label of each row of ``data`` (required with ``data`` for a multiple-group
         model).
-    n_bins : int, default 10
+    n_bins : int, default 5
         Number of :math:`\theta` bins of the observed proportions.
+    leave_item_out : bool, default True
+        Bin each item by the EAP score from the other items (see
+        :func:`~flexpyirt.empirical_item_curve`); ``False`` uses all items, as mirt does.
     theta : array-like, optional
         :math:`\theta` grid of the curves (default: 161 points on :math:`[-4, 4]`).
     item_names : list of str, optional
@@ -160,7 +164,13 @@ def plot_item_curves(
         None
         if data is None
         else empirical_item_curve(
-            res, data, items=chosen, n_bins=n_bins, group=group, item_names=item_names
+            res,
+            data,
+            items=chosen,
+            n_bins=n_bins,
+            leave_item_out=leave_item_out,
+            group=group,
+            item_names=item_names,
         )
     )
     if ax is not None:
