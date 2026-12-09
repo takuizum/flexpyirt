@@ -195,8 +195,9 @@ uv run --group docs mkdocs build --strict  # CI と同じ検査（リンク切�
   [API スケッチ](docs/dev/API.ja.md)、[検証計画](docs/dev/VALIDATION.ja.md)、
   [ロードマップ](docs/dev/ROADMAP.ja.md)）。これらはサイトから除外されるので、サイトのページから相対リンクで
   指さない（必要なら GitHub の URL）。マイルストーン、設計書の節番号、照合ケース ID は利用者向けページに書かない。
-- チュートリアルとケーススタディのノートブック（`docs/tutorials.ja.md` と `docs/case-studies.ja.md` からリンク）は、別の
-  リポジトリ [flexpyirt-tutorials](https://github.com/takuizum/flexpyirt-tutorials) に置き、検査もそちらで行う。ノートブックは
+- チュートリアルとケーススタディのノートブックと、その説明は、別のリポジトリ
+  [flexpyirt-tutorials](https://github.com/takuizum/flexpyirt-tutorials) に置き、検査もそちらで行う。ここからは README と
+  サイトのナビゲーションがリンクするだけにする。ノートブックは
   PyPI から flexpyirt を入れるので、リリース済みの機能だけを使う。新しい機能のノートブックは、その機能が入ったリリースの
   あとにそちらへマージする。ここでの変更がノートブックの表示を変えるとき（引数、既定値、列名）は、そのリリースに合わせて
   ノートブックを直す。そちらのリポジトリの週次の実行が、`develop` に対してノートブックを確かめる。

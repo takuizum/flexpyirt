@@ -172,11 +172,9 @@ distributions (linear, equipercentile and kernel equating); it is not installed 
 
 - [User guide](https://takuizum.github.io/flexpyirt/guide/) — specifying models, multiple groups, FIPC, scoring, fit, DIF,
   linking and estimation options
-- [Tutorials](https://takuizum.github.io/flexpyirt/tutorials/) — notebooks by kind of analysis, from
+- [Tutorials and case studies](https://github.com/takuizum/flexpyirt-tutorials) — notebooks by kind of analysis, from
   test development and model choice to scoring, DIF, linking and test assembly, ready to run on
   Google Colab
-- [Case studies](https://takuizum.github.io/flexpyirt/case-studies/) — notebooks that analyse public
-  data sets from start to finish, ready to run on Google Colab
 - [Features](https://takuizum.github.io/flexpyirt/features/) — everything flexpyirt can do, by topic
 - [Comparison with other libraries](https://takuizum.github.io/flexpyirt/comparison/) — features and speed
 - [Theory](https://takuizum.github.io/flexpyirt/theory/) — the models, the estimation algorithm, standard errors, scoring, fit

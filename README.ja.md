@@ -167,9 +167,8 @@ R mirt やほかの Python ライブラリとの機能の比較表と、mirt と
 
 - [ユーザーガイド](https://takuizum.github.io/flexpyirt/ja/guide/) — モデルの指定、多母集団、FIPC、スコアリング、適合度、DIF、リンキング、
   推定オプション
-- [チュートリアル](https://takuizum.github.io/flexpyirt/ja/tutorials/) — 分析の目的ごとのノートブック（テスト開発、モデル選択から、
+- [チュートリアルとケーススタディ](https://github.com/takuizum/flexpyirt-tutorials) — 分析の目的ごとのノートブック（テスト開発、モデル選択から、
   得点化、DIF、リンキング、テストの組み立てまで）。Google Colab ですぐに動かせる
-- [ケーススタディ](https://takuizum.github.io/flexpyirt/ja/case-studies/) — 公開データを最初から最後まで分析したノートブック。Google Colab ですぐに動かせる
 - [機能一覧](https://takuizum.github.io/flexpyirt/ja/features/) — flexpyirt でできることを分野ごとに
 - [ほかのライブラリとの比較](https://takuizum.github.io/flexpyirt/ja/comparison/) — 機能と速度
 - [理論](https://takuizum.github.io/flexpyirt/ja/theory/) — モデル、推定アルゴリズム、標準誤差、スコアリング、適合度、リンキングの要点

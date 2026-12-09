@@ -227,9 +227,9 @@ uv run --group docs mkdocs build --strict  # the CI check (fails on broken links
   [validation plan](docs/dev/VALIDATION.md), [roadmap](docs/dev/ROADMAP.md)); they are excluded from
   the site, so site pages must not link to them with relative links (use a GitHub URL if needed).
   Keep milestones, design-section numbers and validation case IDs out of user pages.
-- The tutorial and case-study notebooks (linked from `docs/tutorials.md` and
-  `docs/case-studies.md`) live in their own repository,
-  [flexpyirt-tutorials](https://github.com/takuizum/flexpyirt-tutorials), with their own checks. They install
+- The tutorial and case-study notebooks, and the pages that describe them, live in their own
+  repository, [flexpyirt-tutorials](https://github.com/takuizum/flexpyirt-tutorials), with their
+  own checks; here only the README and the site navigation link to it. They install
   flexpyirt from PyPI, so they may use only released features: a notebook for a new feature is
   merged there after the release that ships it. When a change here alters what a notebook shows
   (an argument, a default, a column name), update the notebook for that release; a weekly run in
