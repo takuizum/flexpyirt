@@ -59,7 +59,8 @@ class BAEM:
         that leaves the bounds or lowers the log posterior is discarded and EM restarts from the
         last EM step, so the log posterior never decreases. Convergence needs the change of the
         accepted iterate and of the EM step from it below ``tol`` on two consecutive iterations,
-        or on 20 in a row when candidates keep being discarded (DESIGN.md §15.50). Cannot be combined with ``squarem``. Defaults to ``False``.
+        or on 20 in a row when candidates keep being discarded (DESIGN.md §15.50). Cannot be
+        combined with ``squarem``. Defaults to ``False``.
     warmup_dtype : {"float32"} or None
         If ``"float32"``, first run EM (or SQUAREM or Anderson EM) on a ``float32`` copy of the
         problem until the largest change is below :attr:`warmup_tol`, then continue in ``float64``
