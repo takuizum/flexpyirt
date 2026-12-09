@@ -195,13 +195,9 @@ uv run --group docs mkdocs build --strict  # CI と同じ検査（リンク切�
   [API スケッチ](docs/dev/API.ja.md)、[検証計画](docs/dev/VALIDATION.ja.md)、
   [ロードマップ](docs/dev/ROADMAP.ja.md)）。これらはサイトから除外されるので、サイトのページから相対リンクで
   指さない（必要なら GitHub の URL）。マイルストーン、設計書の節番号、照合ケース ID は利用者向けページに書かない。
-- `examples/` のケーススタディのノートブック（`docs/case-studies.ja.md` からリンク）は `X.ipynb` と `X.ja.ipynb` の
-  組で、コードは同じ。最初のセルは `main` の Colab を指し、インストールのセルは PyPI から flexpyirt を入れるので、
-  リリース済みの機能だけを使う。出力ごとコミットするので、変えたら両言語とも実行し直す:
-
-  ```bash
-  uv run --with nbconvert --with ipykernel jupyter nbconvert --to notebook --execute --inplace examples/*.ipynb
-  ```
-
-  `tests/test_examples.py` が組と保存された出力を確かめ（fast）、コードを実行する（slow。`bfi` はデータを
-  ダウンロードする）。
+- チュートリアルとケーススタディのノートブックと、その説明は、別のリポジトリ
+  [flexpyirt-tutorials](https://github.com/takuizum/flexpyirt-tutorials) に置き、検査もそちらで行う。ここからは README と
+  サイトのナビゲーションがリンクするだけにする。ノートブックは
+  PyPI から flexpyirt を入れるので、リリース済みの機能だけを使う。新しい機能のノートブックは、その機能が入ったリリースの
+  あとにそちらへマージする。ここでの変更がノートブックの表示を変えるとき（引数、既定値、列名）は、そのリリースに合わせて
+  ノートブックを直す。そちらのリポジトリの週次の実行が、`develop` に対してノートブックを確かめる。
