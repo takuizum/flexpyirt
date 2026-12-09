@@ -8,11 +8,14 @@ plain EM with far fewer EM map evaluations, and agreement with the R mirt refere
 from __future__ import annotations
 
 import dataclasses
+import importlib
 import json
 import warnings
 from functools import cache
 from pathlib import Path
+from typing import Any
 
+import jax
 import numpy as np
 import pytest
 from hypothesis import HealthCheck, assume, example, given, settings
@@ -28,6 +31,7 @@ from flexpyirt import (
     Rasch,
     ThreePL,
     TwoPL,
+    _core,
     fit,
 )
 from flexpyirt._json import SCHEMA_VERSION
@@ -37,6 +41,8 @@ from flexpyirt.items import ItemModel
 from tests import test_mirt_m1, test_mirt_m2, test_mirt_m3, test_mirt_m3_gpcm, test_mirt_v6_eh
 from tests._reference import load as load_m1
 from tests.test_m3_squarem import _simulate_2pl, _simulate_gpcm, _simulate_grm
+
+fit_module = importlib.import_module("flexpyirt.fit")
 
 
 def test_baem_anderson_option_default_and_validation() -> None:
@@ -116,6 +122,35 @@ def test_history_counters_and_converged_estimate() -> None:
     assert aa.n_em_evaluations >= aa.n_iter
     assert aa.n_em_evaluations < plain.n_em_evaluations
     np.testing.assert_allclose(aa._eta, plain._eta, rtol=0, atol=1e-4)
+
+
+def test_run_of_accepted_iterates_below_tol_stops(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The second stopping rule of §15.50 (#265), reached by switching off the first one."""
+    monkeypatch.setattr(_core, "_ANDERSON_STOP_RUN", 10**9)
+
+    # A new function: jit keeps traces per function, and one made with the usual constant may exist.
+    def anderson(*args: Any, **kwargs: Any) -> Any:
+        return _core.anderson(*args, **kwargs)
+
+    monkeypatch.setattr(
+        fit_module, "_anderson", jax.jit(anderson, static_argnames=fit_module._STATIC_EM_ARGS)
+    )
+    df = _simulate_2pl(np.linspace(0.8, 1.6, 6), np.linspace(-1.0, 1.0, 6), 300, seed=3)
+    tol = 1e-6
+    res = fit(
+        Model.uniform(TwoPL(), items=df.columns),
+        df,
+        method=BAEM(tol=tol, anderson=True),
+        se=None,
+    )
+    usual = _small_fit(True)
+    run = _core._ANDERSON_PLAIN_STOP_RUN
+    assert res.converged
+    change = res.history["max_change"].to_numpy()
+    assert np.all(change[-run:] < tol)
+    assert change[-run - 1] >= tol
+    assert res.n_iter > usual.n_iter
+    np.testing.assert_allclose(res._eta, usual._eta, rtol=0, atol=1e-5)
 
 
 def test_zero_free_parameters_falls_back_to_plain_em() -> None:

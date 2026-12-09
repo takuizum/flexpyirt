@@ -286,9 +286,11 @@ $$Q_j(\xi_j)=\sum_g\sum_q\sum_k \bar r_{gjkq}\log P_{jk}(\theta_q;\xi_j^{(g)})\;
   stabilizing EM step reuses (#155, §15.50).
   SQUAREM always works on the natural scale, whatever `m_step_scale` is (§15.47).
 - **Anderson acceleration** via `BAEM(anderson=True)` (#155, §15.50; default `False`, exclusive
-  with `squarem`): memory 5 on the unconstrained scale of §15.47, one EM map evaluation per
+  with `squarem`): memory 5 on the log scale of §15.47 for parameters with one bound and the
+  natural scale for the others (#265), one EM map evaluation per
   iteration, a restart from the plain EM step when a candidate leaves the bounds or lowers the log
-  posterior, and a stopping rule that needs two accelerated iterates below `tol`.
+  posterior, and a stopping rule that needs two accelerated iterates below `tol`, or 20
+  accepted iterates of any kind below `tol` in a row (#265).
 - Plain EM, SQUAREM and Anderson acceleration run entirely on device in `lax.while_loop` (no Python iteration loop or
   host callbacks). `fit(..., progress=True)` adds one `jax.debug.callback` per loop pass (§33).
 - `BAEM(warmup_dtype="float32")` (#156) runs EM first on a `float32` copy of the problem to
@@ -1541,11 +1543,13 @@ data-independent shapes (§15.21).
     - **Adopted (opt-in): Anderson acceleration.** Anderson (1965) mixing, type II (Fang & Saad,
       2009), of the EM map with memory $m=5$, as used for EM by Henderson & Varadhan (2019).
       `_core.anderson`, inside one `lax.while_loop`; the formula is in its docstring.
-      - *Scale.* Residuals and differences are taken on $z=T(\eta)$ of §15.47 (logit/log for
-        bounded coordinates), so a candidate is inside the box unless $T^{-1}$ saturates; EH
-        weights enter as $\sqrt w$ and go back through the EH projection (§15.36). On the natural
-        scale the prototype (memory 3) needed 97 instead of 39 evaluations on $G=50$, where the
-        latent variances move multiplicatively.
+      - *Scale.* Residuals and differences are taken on $z=T(\eta)$: the log transform of §15.47
+        for a coordinate with one bound, the identity for the others. EH weights enter as
+        $\sqrt w$ and go back through the EH projection (§15.36). On the natural scale the
+        prototype (memory 3) needed 97 instead of 39 evaluations on $G=50$, where the latent
+        variances move multiplicatively. Coordinates with two bounds (the asymptotes $g$, $u$)
+        were on the logit scale until #265 and are on the natural scale since (next but one
+        item); a candidate that leaves their box is replaced by $F(\eta_k)$.
       - *Safeguards.* One E-step per iteration evaluates the candidate's log posterior. A
         candidate below the last accepted log posterior (less a $10^{-13}$ relative rounding
         slack, without which rounding-level rejections near convergence prevented stopping) is
@@ -1563,6 +1567,57 @@ data-independent shapes (§15.21).
         (plain steps after a restart neither count nor reset); the estimate returned is
         $F(\eta_k)$. With one Anderson iterate instead of two (prototype, memory 3), $G=10$ stopped at
         $|\Delta\ell|=2.4\times10^{-4}$.
+      - *Two-sided bounds on the natural scale, and a second stopping rule (#265).* Case: 3PL,
+        $N=3000$, 8 items, `asymptote_m_step="mixture"` (§15.49), where the estimate of one $g$
+        is at its lower bound 0. The mixture M-step moves that $g$ towards 0 ever more slowly
+        ($10^{-5}$ after 1000 iterations, $10^{-7}$ after 4000) and never holds it at the bound.
+        On the logit scale that coordinate goes to $-\infty$ and the map has no fixed point: the
+        candidate built from the one secant pair after a restart lowers the log posterior (by
+        $10^{-5}$ at iteration 950, by more than $10^{3}$ from iteration 1200 on) and is
+        rejected every time, the loop repeats "rejection, two plain EM steps, candidate", no
+        Anderson iterate is accepted, and the stopping rule is never met although every accepted
+        change is below `tol`. At `tol = 1e-8` the fit stopped by chance after 12018 iterations
+        on macOS and not within 20000 on the CI runner (before #257 the round-off dips of the
+        M-step line search, #256, had stopped it after 4155). The joint M-step does not show
+        this: its Newton step holds a coordinate within $10^{-8}$ of a bound (§15.2), and the
+        same data take 52 iterations.
+        Two alternatives were run on this case, without the second stopping rule below
+        ("distance" is the largest difference from the estimates of a SQUAREM fit at
+        `tol = 1e-10`):
+
+        | Anderson step | `tol` | iterations | EM evaluations | distance |
+        |---|---|---:|---:|---:|
+        | logit (before) | 1e-4 | 198 | 245 | 3.4e-2 |
+        | | 1e-6 | 749 | 1015 | 4.3e-4 |
+        | | 1e-8 | 12018 | 13481 | 9.1e-9 |
+        | natural scale for two-sided bounds (adopted) | 1e-4 | 380 | 522 | 3.6e-2 |
+        | | 1e-6 | 702 | 947 | 8.5e-4 |
+        | | 1e-8 | 919 | 1226 | 1.4e-6 |
+        | coordinate within $10^{-3}$ of a bound left to plain EM | 1e-8 | 15327 | 15552 | 6.0e-5 |
+        | the same, within $10^{-4}$ | 1e-8 | 1083 | 1350 | 4.3e-5 |
+        | the same, within $10^{-6}$ | 1e-8 | 3606 | 4854 | 5.6e-7 |
+
+        Leaving the coordinate near the bound out of the extrapolation (it takes the plain EM
+        step, the others are extrapolated) depends strongly on the threshold (within $10^{-2}$:
+        not converged in 20000 iterations), because the others then wait for a coordinate that
+        moves at the speed of plain EM; rejected. The natural scale is adopted for coordinates
+        with two bounds only; one-sided bounds keep the log scale (the $G=50$ result above). On
+        the same data with the joint M-step the natural scale takes 42 iterations instead of 52
+        at `tol = 1e-8` (28 instead of 35 at `1e-4`); benchmark 3PL 5000×30 takes 16 evaluations
+        at `tol = 1e-4` on both scales and 24 instead of 26 at `1e-8`; the many-group 2PL cases
+        have no such coordinate and are unchanged (22 / 55 / 94 evaluations for
+        $G=10,50,200$). The cost is the mixture case at `tol = 1e-4` (380 instead of 198
+        iterations, same distance).
+        *Second stopping rule.* The fit also stops when the stopping quantity is below `tol` on
+        20 accepted iterates of any kind in a row (`_ANDERSON_PLAIN_STOP_RUN`). This is the
+        plain-EM rule, for fits in which candidate after candidate is rejected; a log-scale
+        coordinate that runs to its bound would repeat the loop above. On the mixture case with
+        the natural scale the longest run below `tol` before the first rule stops the fit is
+        10 or 11 at every `tol` from `1e-4` to `1e-8`, so a run of 10 stops it early (`1e-4`:
+        271 iterations, distance $7.6\times10^{-2}$ instead of $3.6\times10^{-2}$; `1e-8`: 831,
+        $4.1\times10^{-5}$ instead of $1.4\times10^{-6}$), and 20 or 30 change nothing. No case
+        is known where the second rule is the one that stops the fit; the test reaches it by
+        raising `_ANDERSON_STOP_RUN`.
       - *Memory.* $m=3$ needed fewer evaluations on $G=50$ but ended further from ref
         ($9\times10^{-4}$ vs $1.2\times10^{-4}$ in the estimates); $m=5$ was better or equal on
         the other cases. $m$ is a constant (`ANDERSON_MEMORY`), not an option.

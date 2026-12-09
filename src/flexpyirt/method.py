@@ -48,8 +48,9 @@ class BAEM:
         iterations differs. Other item models, and items linked across items, are unaffected.
     anderson : bool
         If ``True``, accelerate the EM map :math:`F` with Anderson acceleration (Anderson, 1965;
-        Henderson & Varadhan, 2019) on the unconstrained coordinates :math:`z=T(\eta)` of
-        ``m_step_scale="unconstrained"`` (logit/log of the bounded parameters). With residual
+        Henderson & Varadhan, 2019) on the coordinates :math:`z=T(\eta)`: the log transform of
+        ``m_step_scale="unconstrained"`` for a parameter with one bound, the identity for the
+        others (parameters with two bounds, such as the asymptotes, included). With residual
         :math:`g_k=T(F(\eta_k))-z_k` and the last :math:`m=5` differences
         :math:`\Delta Z, \Delta G` of :math:`z` and :math:`g`,
         :math:`z_{k+1}=z_k+g_k-(\Delta Z+\Delta G)\gamma_k` with
@@ -57,8 +58,9 @@ class BAEM:
         costs one EM map evaluation (SQUAREM costs three plus the candidate checks). A candidate
         that leaves the bounds or lowers the log posterior is discarded and EM restarts from the
         last EM step, so the log posterior never decreases. Convergence needs the change of the
-        accepted iterate and of the EM step from it below ``tol`` on two consecutive iterations
-        (DESIGN.md §15.50). Cannot be combined with ``squarem``. Defaults to ``False``.
+        accepted iterate and of the EM step from it below ``tol`` on two consecutive iterations,
+        or on 20 in a row when candidates keep being discarded (DESIGN.md §15.50). Cannot be
+        combined with ``squarem``. Defaults to ``False``.
     warmup_dtype : {"float32"} or None
         If ``"float32"``, first run EM (or SQUAREM or Anderson EM) on a ``float32`` copy of the
         problem until the largest change is below :attr:`warmup_tol`, then continue in ``float64``

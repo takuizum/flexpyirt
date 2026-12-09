@@ -231,7 +231,12 @@ def test_json_round_trip_and_default_key_absent() -> None:
 
 @pytest.mark.slow
 def test_mixture_under_anderson_same_maximum() -> None:
-    """The mixture M-step inside Anderson-accelerated EM (DESIGN.md §15.50) keeps the maximum."""
+    """The mixture M-step inside Anderson-accelerated EM (DESIGN.md §15.50) keeps the maximum.
+
+    One ``g`` is estimated at its lower bound. With that coordinate on the logit scale every
+    Anderson candidate was rejected and the fit did not stop (#265); on the natural scale it
+    stops long before ``max_iter``.
+    """
     df = _data_3pl()
     spec = Model.uniform(ThreePL(), items=df.columns)
     joint, _ = _both(spec, df)
@@ -240,3 +245,5 @@ def test_mixture_under_anderson_same_maximum() -> None:
         warnings.simplefilter("ignore", FlexpyirtWarning)
         mix = fit(spec, df, method=method, se=None)
     _assert_same(joint, mix)
+    assert joint.items["g"].min() < 1e-6
+    assert mix.n_iter < 5000
