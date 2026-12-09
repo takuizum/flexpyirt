@@ -2751,7 +2751,7 @@ ANDERSON_MEMORY = 5
 """Number of secant pairs :math:`m` kept by :func:`anderson` (DESIGN.md §15.50)."""
 _ANDERSON_STOP_RUN = 2
 """Anderson iterates below ``tol``, with no larger change in between, needed to stop (§15.50)."""
-_ANDERSON_PLAIN_STOP_RUN = 10
+_ANDERSON_PLAIN_STOP_RUN = 20
 """Accepted iterates of any kind below ``tol`` in a row that also stop :func:`anderson` (§15.50)."""
 _ANDERSON_LP_SLACK = 1e-13
 """Relative rounding slack of the log-posterior comparison in :func:`anderson` (§15.50)."""
@@ -2771,9 +2771,11 @@ def anderson(
     r"""Anderson-accelerated Bock–Aitkin EM with a monotone restart safeguard (DESIGN.md §15.50).
 
     Anderson acceleration (Anderson, 1965; type II in the notation of Fang & Saad, 2009; for EM,
-    Henderson & Varadhan, 2019) of the EM map :math:`F`, on the unconstrained coordinates
-    :math:`z=T(\eta)` of DESIGN.md §15.47 (logit/log for bounded parameters, identity
-    otherwise; for ``EmpiricalHistogram`` the weights enter as :math:`\sqrt w`, §15.36). With
+    Henderson & Varadhan, 2019) of the EM map :math:`F`, on the coordinates :math:`z=T(\eta)`:
+    the log transform of DESIGN.md §15.47 for a parameter with one bound, and the identity for
+    the others, including parameters with two bounds such as the asymptotes :math:`g` and
+    :math:`u` (§15.50; for ``EmpiricalHistogram`` the weights enter as :math:`\sqrt w`,
+    §15.36). With
     residual :math:`g_k=T(F(\eta_k))-z_k` and the last :math:`m_k\le m` differences
     :math:`\Delta Z=[z_{i+1}-z_i]`, :math:`\Delta G=[g_{i+1}-g_i]`,
 
@@ -2793,9 +2795,8 @@ def anderson(
     ``tol``, on ``_ANDERSON_STOP_RUN`` accepted Anderson iterates with no accepted iterate
     above ``tol`` in between (plain EM steps after a restart neither count nor reset), or on
     ``_ANDERSON_PLAIN_STOP_RUN`` accepted iterates of any kind in a row. The second rule is the
-    plain-EM rule for fits where every candidate is rejected, as happens when a bounded
-    parameter runs to its bound and :math:`z` has no fixed point (#265); the estimate returned
-    is :math:`F(\eta_k)`.
+    plain-EM rule for fits where candidate after candidate is rejected, so that no Anderson
+    iterate is accepted (#265); the estimate returned is :math:`F(\eta_k)`.
     ``n_em_evaluations`` counts every E-step, rejected candidates included; ``n_safeguards``
     counts accepted iterations preceded by a rejection or an infeasible candidate.
     ``on_iteration`` is as in :func:`em`.
@@ -2815,6 +2816,9 @@ def anderson(
         )
     lower, upper = _eta_bounds(prob, eta0)
     kind = _transform_kind(jnp.ones_like(eta0, dtype=jnp.bool_), lower, upper)
+    # Two-sided bounds (code 1, the asymptotes g and u): natural scale. On the logit scale an
+    # estimate on a bound is at infinity and the map has no fixed point (#265).
+    kind = jnp.where(kind == 1, 0, kind)
     n_groups = prob.n_groups
     n_nodes = prob.nodes.shape[0]
     w0 = prob.latent.eh_weights
