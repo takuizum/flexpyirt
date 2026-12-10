@@ -23,24 +23,29 @@ The model is written against the public extension contract (:class:`~flexpyirt.i
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import ClassVar, Literal, get_args
+from functools import partial
+from typing import Any, ClassVar, Literal, NamedTuple, get_args
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 from jax import Array
-from jax.scipy.special import log_ndtr, ndtr
-from scipy.special import ndtri
+from jax.scipy.special import betainc, gammaln, log_ndtr, ndtri
+from scipy.special import ndtr as ndtr_np
+from scipy.special import ndtri as ndtri_np
+from scipy.special import stdtrit
 
 from flexpyirt.errors import SpecificationError
 from flexpyirt.items import _log1mexp, register_item_model
 
 __all__ = ["FactorCopula", "FactorCopulaKernel", "LinkCopula"]
 
-LinkCopula = Literal["normal", "frank", "gumbel", "survival_gumbel"]
+LinkCopula = Literal["normal", "t", "frank", "gumbel", "survival_gumbel"]
 _LINKS: tuple[str, ...] = get_args(LinkCopula)
 
 _BOUNDS: dict[str, tuple[float, float]] = {
     "normal": (-0.999, 0.999),
+    "t": (-0.999, 0.999),
     "frank": (1e-4, 50.0),
     "gumbel": (1.0, 50.0),
     "survival_gumbel": (1.0, 50.0),
@@ -48,13 +53,106 @@ _BOUNDS: dict[str, tuple[float, float]] = {
 _TINY = 1e-300
 
 
-def _normal_conditional(tau: Array, theta: Array, rho: Array) -> tuple[Array, Array]:
-    r""":math:`C_{1|2}(\Phi(\tau)\mid\Phi(\theta))=\Phi\big((\tau-\rho\theta)/\sqrt{1-\rho^2}\big)`."""
-    z = (tau[None, :] - rho * theta[:, None]) / jnp.sqrt(1.0 - rho * rho)
+class _Prob(NamedTuple):
+    r"""A probability ``u`` as its log lower part, log upper part and normal quantile.
+
+    ``z`` is :math:`\Phi^{-1}(u)`; ``None`` means "not known exactly" and is computed from the
+    smaller tail on demand (:func:`_normal_quantile`). In the first stage of a model ``z`` is the
+    threshold (or the node) itself, so nothing is lost to a round trip.
+    """
+
+    log_lower: Array
+    log_upper: Array
+    z: Array | None = None
+
+
+def _normal_quantile(p: _Prob) -> Array:
+    r""":math:`\Phi^{-1}(u)` from the smaller of the two tails (accurate near 0 and 1)."""
+    if p.z is not None:
+        return p.z
+    lower = ndtri(jnp.exp(p.log_lower))
+    upper = -ndtri(jnp.exp(p.log_upper))
+    out: Array = jnp.where(p.log_lower < jnp.log(0.5), lower, upper)
+    return out
+
+
+def _from_normal_quantile(z: Array) -> _Prob:
+    return _Prob(log_ndtr(z), log_ndtr(-z), z)
+
+
+def _normal_conditional(u: _Prob, v: _Prob, rho: Array, nu: float) -> tuple[Array, Array]:
+    r""":math:`C_{1|2}(u\mid v)=\Phi\big((\Phi^{-1}(u)-\rho\Phi^{-1}(v))/\sqrt{1-\rho^2}\big)`."""
+    z = (_normal_quantile(u) - rho * _normal_quantile(v)) / jnp.sqrt(1.0 - rho * rho)
     return log_ndtr(z), log_ndtr(-z)
 
 
-def _frank_conditional(tau: Array, theta: Array, delta: Array) -> tuple[Array, Array]:
+@partial(jax.custom_jvp, nondiff_argnums=(1,))
+def _t_quantile_of_normal(z: Array, nu: float) -> Array:
+    r""":math:`t_\nu^{-1}(\Phi(z))` by SciPy ``stdtrit`` from the smaller tail (host callback)."""
+
+    def host(values: np.ndarray) -> np.ndarray:
+        lower = np.asarray(stdtrit(nu, ndtr_np(-np.abs(values))))
+        return np.where(values > 0, -lower, lower).astype(values.dtype)
+
+    shape = jax.ShapeDtypeStruct(z.shape, z.dtype)  # type: ignore[no-untyped-call]
+    out: Array = jax.pure_callback(host, shape, z, vmap_method="broadcast_all")
+    return out
+
+
+def _log_t_density(y: Array, nu: float) -> Array:
+    r""":math:`\log f_\nu(y)`, without overflow of :math:`y^2` for very large :math:`|y|`."""
+    log_term = jnp.logaddexp(0.0, 2.0 * jnp.log(jnp.maximum(jnp.abs(y), _TINY)) - np.log(nu))
+    const = gammaln((nu + 1.0) / 2.0) - gammaln(nu / 2.0) - 0.5 * np.log(nu * np.pi)
+    out: Array = const - (nu + 1.0) / 2.0 * log_term
+    return out
+
+
+@_t_quantile_of_normal.defjvp
+def _t_quantile_of_normal_jvp(nu: float, primals: tuple[Array], tangents: tuple[Array]) -> Any:
+    (z,) = primals
+    (z_dot,) = tangents
+    y = _t_quantile_of_normal(z, nu)
+    log_slope = -0.5 * z * z - 0.5 * np.log(2.0 * np.pi) - _log_t_density(y, nu)
+    return y, jnp.exp(log_slope) * z_dot
+
+
+@partial(jax.custom_jvp, nondiff_argnums=(1,))
+def _log_t_cdf(z: Array, df: float) -> Array:
+    r""":math:`\log T_{\mathrm{df}}(z)` from the incomplete beta function of the smaller tail."""
+    tail = 0.5 * betainc(df / 2.0, 0.5, df / (df + z * z))
+    out: Array = jnp.where(
+        z < 0.0, jnp.log(jnp.maximum(tail, _TINY)), jnp.log1p(-jnp.minimum(tail, 1.0 - 1e-16))
+    )
+    return out
+
+
+@_log_t_cdf.defjvp
+def _log_t_cdf_jvp(df: float, primals: tuple[Array], tangents: tuple[Array]) -> Any:
+    (z,) = primals
+    (z_dot,) = tangents
+    out = _log_t_cdf(z, df)
+    # d log T / dz = f / T (the density is the t density with df degrees of freedom).
+    return out, jnp.exp(_log_t_density(z, df) - out) * z_dot
+
+
+def _t_conditional(u: _Prob, v: _Prob, rho: Array, nu: float) -> tuple[Array, Array]:
+    r"""Conditional distribution of the bivariate :math:`t_\nu` copula (Joe, 2014, §4.12).
+
+    With :math:`x=t_\nu^{-1}(v)`, :math:`y=t_\nu^{-1}(u)`,
+
+    .. math::
+        C_{1|2}(u\mid v;\rho)=T_{\nu+1}\!\left(\frac{y-\rho x}
+        {\sqrt{(\nu+x^2)(1-\rho^2)/(\nu+1)}}\right),
+
+    and the upper part is :math:`T_{\nu+1}(-\cdot)`.
+    """
+    x = _t_quantile_of_normal(_normal_quantile(v), nu)
+    y = _t_quantile_of_normal(_normal_quantile(u), nu)
+    z = (y - rho * x) / jnp.sqrt((nu + x * x) * (1.0 - rho * rho) / (nu + 1.0))
+    return _log_t_cdf(z, nu + 1.0), _log_t_cdf(-z, nu + 1.0)
+
+
+def _frank_conditional(u: _Prob, v: _Prob, delta: Array, nu: float) -> tuple[Array, Array]:
     r"""Conditional distribution of the Frank copula (Frank, 1979), :math:`\delta>0`.
 
     With :math:`e_x=e^{-\delta x}-1` and :math:`g_x=e^{-\delta x}-e^{-\delta}`,
@@ -67,15 +165,15 @@ def _frank_conditional(tau: Array, theta: Array, delta: Array) -> tuple[Array, A
     where every term of :math:`D` is negative, so nothing cancels (the textbook denominator
     :math:`e_1+e_ue_v` does for arguments near 1).
     """
-    u, u_bar = ndtr(tau)[None, :], ndtr(-tau)[None, :]
-    v, v_bar = ndtr(theta)[:, None], ndtr(-theta)[:, None]
+    u_, u_bar = jnp.exp(u.log_lower), jnp.exp(u.log_upper)
+    v_, v_bar = jnp.exp(v.log_lower), jnp.exp(v.log_upper)
     e_1 = jnp.expm1(-delta)
-    e_u = jnp.expm1(-delta * u)
-    e_v = jnp.expm1(-delta * v)
+    e_u = jnp.expm1(-delta * u_)
+    e_v = jnp.expm1(-delta * v_)
     g_u = jnp.exp(-delta) * jnp.expm1(delta * u_bar)
     g_v = jnp.exp(-delta) * jnp.expm1(delta * v_bar)
     log_den = jnp.log(-(e_1 * jnp.exp(-delta) + e_1 * g_v + g_u * e_v))
-    log_lower = -delta * v + jnp.log(jnp.maximum(-e_u, _TINY)) - log_den
+    log_lower = -delta * v_ + jnp.log(jnp.maximum(-e_u, _TINY)) - log_den
     log_upper = jnp.log(jnp.maximum(g_u, _TINY)) - log_den
     return log_lower, log_upper
 
@@ -103,82 +201,105 @@ def _gumbel_log_conditional(log_u: Array, log_v: Array, delta: Array) -> Array:
     return jnp.minimum(out, -_TINY)
 
 
-def _gumbel_conditional(tau: Array, theta: Array, delta: Array) -> tuple[Array, Array]:
+def _gumbel_conditional(u: _Prob, v: _Prob, delta: Array, nu: float) -> tuple[Array, Array]:
     """Gumbel copula: the lower part directly, the upper part as its complement."""
-    log_lower = _gumbel_log_conditional(log_ndtr(tau)[None, :], log_ndtr(theta)[:, None], delta)
+    log_lower = _gumbel_log_conditional(u.log_lower, v.log_lower, delta)
     return log_lower, _log1mexp(log_lower)
 
 
-def _survival_gumbel_conditional(tau: Array, theta: Array, delta: Array) -> tuple[Array, Array]:
+def _survival_gumbel_conditional(
+    u: _Prob, v: _Prob, delta: Array, nu: float
+) -> tuple[Array, Array]:
     r"""Survival Gumbel copula: :math:`C_{1|2}(u\mid v)=1-C^{G}_{1|2}(1-u\mid1-v)`."""
-    log_upper = _gumbel_log_conditional(log_ndtr(-tau)[None, :], log_ndtr(-theta)[:, None], delta)
+    log_upper = _gumbel_log_conditional(u.log_upper, v.log_upper, delta)
     return _log1mexp(log_upper), log_upper
 
 
 _CONDITIONALS = {
     "normal": _normal_conditional,
+    "t": _t_conditional,
     "frank": _frank_conditional,
     "gumbel": _gumbel_conditional,
     "survival_gumbel": _survival_gumbel_conditional,
 }
 
 
-def _check(n_categories: int, link: str) -> None:
+def _check(n_categories: int, link: str, nu: float) -> None:
     if n_categories < 2:
         raise SpecificationError(f"FactorCopula needs at least 2 categories, got {n_categories}.")
     if link not in _LINKS:
         raise SpecificationError(f"Unknown link {link!r}; use one of {list(_LINKS)}.")
+    if not (np.isfinite(nu) and nu > 0):
+        raise SpecificationError(f"nu must be a positive finite number, got {nu!r}.")
 
 
 @dataclass(frozen=True)
 class FactorCopulaKernel:
-    r"""Category probabilities of an item linked to the latent variable by a copula.
+    r"""Category probabilities of an item linked to the latent variables by copulas.
 
-    Parameters ``("delta", "tau1", ..., "tau{K-1}")`` with :math:`\tau_1<\dots<\tau_{K-1}`:
+    Parameters ``("delta", "tau1", ..., "tau{K-1}")`` with :math:`\tau_1<\dots<\tau_{K-1}` for one
+    factor, ``("delta1", "delta2", "tau1", ...)`` for two:
 
     .. math::
         P(Y\le k\mid\theta)=C_{1|2}\big(\Phi(\tau_{k+1})\mid\Phi(\theta);\delta\big),
         \qquad k=0,\dots,K-2
 
-    (Nikoloulopoulos & Joe, 2015), and :math:`P(Y=k\mid\theta)` by differences. Disordered
-    thresholds give NaN, which the M-step line search rejects. ``delta`` takes the place of the
-    slope in the kernel contract (DESIGN.md §20).
+    (Nikoloulopoulos & Joe, 2015) and, with two factors (Krupskii & Joe, 2013),
+
+    .. math::
+        P(Y\le k\mid\theta_1,\theta_2)=C_{1|2}\Big(C_{1|2}\big(\Phi(\tau_{k+1})\mid
+        \Phi(\theta_1);\delta_1\big)\Big|\,\Phi(\theta_2);\delta_2\Big),
+
+    and :math:`P(Y=k\mid\theta)` by differences. Disordered thresholds give NaN, which the M-step
+    line search rejects. The ``delta`` parameters take the place of the slopes in the kernel
+    contract (DESIGN.md §20). ``nu`` is the degrees of freedom of the ``"t"`` link (fixed).
     """
 
     n_categories: int
     link: LinkCopula = "normal"
     n_factors: int = 1
+    nu: float = 5.0
 
     def __post_init__(self) -> None:
-        """Validate the number of categories, the link and the number of factors."""
-        _check(self.n_categories, self.link)
-        if self.n_factors != 1:
+        """Validate the number of categories, the link, ``nu`` and the number of factors."""
+        _check(self.n_categories, self.link, self.nu)
+        if self.n_factors not in (1, 2):
             raise SpecificationError(
-                f"FactorCopula items support one factor, got {self.n_factors} (DESIGN.md §40.8)."
+                f"FactorCopula items support one or two factors, got {self.n_factors} "
+                "(DESIGN.md §40.8)."
             )
 
     def with_factors(self, n_factors: int) -> FactorCopulaKernel:
-        """Return the kernel for ``n_factors`` dimensions (only 1 is supported)."""
-        return FactorCopulaKernel(self.n_categories, self.link, n_factors)
+        """Return the kernel for ``n_factors`` dimensions (1 or 2)."""
+        return FactorCopulaKernel(self.n_categories, self.link, n_factors, self.nu)
 
     @property
     def param_names(self) -> tuple[str, ...]:
-        """``("delta", "tau1", ..., "tau{K-1}")``."""
-        return ("delta", *(f"tau{k}" for k in range(1, self.n_categories)))
+        """``("delta", "tau1", ...)``, or ``("delta1", "delta2", "tau1", ...)`` with two factors."""
+        deltas = ("delta",) if self.n_factors == 1 else ("delta1", "delta2")
+        return (*deltas, *(f"tau{k}" for k in range(1, self.n_categories)))
 
     @property
     def slope_params(self) -> tuple[str, ...]:
-        """``("delta",)``: the dependence parameter is the item's link to the factor."""
-        return ("delta",)
+        """The dependence parameters: the item's links to the factors."""
+        return self.param_names[: self.n_factors]
 
     @property
     def intercept_params(self) -> tuple[str, ...]:
         """``("tau1", ..., "tau{K-1}")``."""
-        return self.param_names[1:]
+        return self.param_names[self.n_factors :]
 
     def log_prob(self, theta: Array, params: Array) -> Array:
         """Return ``(Q, n_categories)`` category log-probabilities."""
-        log_lower, log_upper = _CONDITIONALS[self.link](params[1:], theta[:, 0], params[0])
+        d = self.n_factors
+        tau = params[d:]
+        conditional = _CONDITIONALS[self.link]
+        current = _Prob(log_ndtr(tau)[None, :], log_ndtr(-tau)[None, :], tau[None, :])
+        for factor in range(d):
+            node = _from_normal_quantile(theta[:, factor][:, None])
+            log_lower, log_upper = conditional(current, node, params[factor], self.nu)
+            current = _Prob(log_lower, log_upper)
+        log_lower, log_upper = current.log_lower, current.log_upper
         # Middle categories: the difference of the smaller pair of tails. With ordered
         # thresholds two neighbouring tails can still round to the same value at an extreme
         # node (the category is then practically impossible): the gap is floored.
@@ -188,7 +309,7 @@ class FactorCopulaKernel:
         from_upper = log_upper[:, :-1] + _log1mexp(gap_upper)
         middle = jnp.where(log_lower[:, 1:] < jnp.log(0.5), from_lower, from_upper)
         out = jnp.concatenate([log_lower[:, :1], middle, log_upper[:, -1:]], axis=1)
-        ordered = jnp.all(params[2:] > params[1:-1])
+        ordered = jnp.all(tau[1:] > tau[:-1])
         return jnp.where(ordered, out, jnp.nan)
 
 
@@ -204,38 +325,48 @@ class FactorCopula:
 
     - ``"normal"``: ``delta`` is a correlation in (-1, 1); symmetric dependence (the normal-ogive
       graded model).
+    - ``"t"``: ``delta`` is the correlation of a bivariate :math:`t_\nu` copula, in (-1, 1);
+      symmetric, with dependence in both tails. ``nu`` is fixed.
     - ``"frank"``: ``delta`` in (0, 50]; symmetric, no tail dependence.
     - ``"gumbel"``: ``delta`` in [1, 50], 1 is independence; dependence in the upper tail.
     - ``"survival_gumbel"``: ``delta`` in [1, 50], 1 is independence; dependence in the lower tail.
 
-    All links but ``"normal"`` model positive dependence only: recode reverse-keyed items
-    (an item that goes against the factor ends at the lower bound of ``delta``, which is
-    independence). ``delta`` takes the slope's place in the library, so the boundary warning of
-    ``fit()`` for slopes beyond 20 also fires for a Frank ``delta`` above 20 (Kendall's tau
-    about 0.82), which is a strong but valid dependence.
-    The R package FactorCopula (``mle1factor``) fits the same model with the thresholds fixed at
-    the sample proportions; fix the ``tau`` rows in the parameter table to reproduce it.
+    For two factors (``Model.with_factors({"f1": items, "f2": items}, correlated=False)`` with
+    every item loading on both) the second copula acts on the first stage's conditional distribution
+    (Krupskii & Joe, 2013) and the item has ``delta1`` and ``delta2``, both of this ``link``.
+
+    The links other than ``"normal"`` and ``"t"`` model positive dependence only: recode
+    reverse-keyed items (an item that goes against the factor ends at the lower bound of
+    ``delta``, which is independence). ``delta`` takes the slope's place in the library, so the
+    boundary warning of ``fit()`` for slopes beyond 20 also fires for a Frank ``delta`` above 20
+    (Kendall's tau about 0.82), which is a strong but valid dependence.
+    The R package FactorCopula (``mle1factor``, ``mle2factor``) fits the same models with the
+    thresholds fixed at the sample proportions; fix the ``tau`` rows in the parameter table to
+    reproduce it.
 
     Parameters
     ----------
     n_categories : int
         Number of ordered response categories (at least 2).
-    link : {"normal", "frank", "gumbel", "survival_gumbel"}, default "normal"
-        Bivariate copula linking the item to the latent variable.
+    link : {"normal", "t", "frank", "gumbel", "survival_gumbel"}, default "normal"
+        Bivariate copula linking the item to the latent variables.
+    nu : float, default 5.0
+        Degrees of freedom of the ``"t"`` link (positive, not estimated); FactorCopula has 1 to 9.
     """
 
     n_categories: int
     link: LinkCopula = "normal"
+    nu: float = 5.0
     name: ClassVar[str] = "FactorCopula"
 
     def __post_init__(self) -> None:
-        """Validate the number of categories and the link."""
-        _check(self.n_categories, self.link)
+        """Validate the number of categories, the link and ``nu``."""
+        _check(self.n_categories, self.link, self.nu)
 
     @property
     def kernel(self) -> FactorCopulaKernel:
         """Kernel with this number of categories and link."""
-        return FactorCopulaKernel(self.n_categories, self.link)
+        return FactorCopulaKernel(self.n_categories, self.link, 1, self.nu)
 
     def default_free(self) -> tuple[bool, ...]:
         """All parameters are free."""
@@ -253,12 +384,13 @@ class FactorCopula:
         positive = max(r, 0.1)
         delta = {
             "normal": r if abs(r) >= 0.1 else 0.1,
+            "t": r if abs(r) >= 0.1 else 0.1,
             "frank": float(np.clip(8.0 * positive, 0.5, 20.0)),
             "gumbel": float(np.clip(1.0 / (1.0 - positive), 1.1, 10.0)),
             "survival_gumbel": float(np.clip(1.0 / (1.0 - positive), 1.1, 10.0)),
         }[self.link]
         cumulative = [float((item < k).mean()) for k in range(1, self.n_categories)]
-        tau = [float(ndtri(np.clip(p, 0.005, 0.995))) for p in cumulative]
+        tau = [float(ndtri_np(np.clip(p, 0.005, 0.995))) for p in cumulative]
         for k in range(1, len(tau)):
             tau[k] = max(tau[k], tau[k - 1] + 0.05)
         return np.array([delta, *tau])
@@ -270,13 +402,15 @@ class FactorCopula:
         return (lower, *(-np.inf,) * n), (upper, *(np.inf,) * n)
 
 
-def conditional_cdf(link: LinkCopula, u: Array, v: Array, delta: Array) -> Array:
+def conditional_cdf(link: LinkCopula, u: Array, v: Array, delta: Array, nu: float = 5.0) -> Array:
     r""":math:`C_{1|2}(u\mid v;\delta)` on the probability scale, for checks and plots.
 
-    ``u`` and ``v`` are one-dimensional; returns ``(len(v), len(u))``.
+    ``u`` and ``v`` are one-dimensional; returns ``(len(v), len(u))``. ``nu`` is used by ``"t"``.
     """
+    z_u = jnp.asarray(ndtri_np(np.asarray(u)))[None, :]
+    z_v = jnp.asarray(ndtri_np(np.asarray(v)))[:, None]
     log_lower, _ = _CONDITIONALS[link](
-        jnp.asarray(ndtri(np.asarray(u))), jnp.asarray(ndtri(np.asarray(v))), delta
+        _from_normal_quantile(z_u), _from_normal_quantile(z_v), delta, nu
     )
     out: Array = jnp.exp(log_lower)
     return out

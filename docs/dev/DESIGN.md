@@ -5966,7 +5966,8 @@ existing quadrature grid.
   ($0<\delta\le50$), `"gumbel"` and `"survival_gumbel"` ($1\le\delta\le50$). The bivariate normal
   gives $\Phi\big((\tau_k-\rho\theta)/\sqrt{1-\rho^2}\big)$, the normal-ogive GRM (checked in a
   unit test). Gumbel puts the dependence in the upper tail (high categories and high $\theta$),
-  survival Gumbel in the lower tail. $t_\nu$ and the BB families later.
+  survival Gumbel in the lower tail. `"t"` (bivariate $t_\nu$, $\delta=\rho\in(-1,1)$, $\nu$ fixed by the
+  user in `nu`) is below. The BB families later.
 - **Numerics.** Both the lower part $\log C_{1|2}$ and the upper part $\log(1-C_{1|2})$ are
   returned, and a middle category is the difference of the smaller pair of tails. For Frank the
   denominator is rewritten as a sum of three terms of one sign, which avoids cancellation
@@ -5991,10 +5992,46 @@ existing quadrature grid.
   `BUILTIN_ITEM_MODELS` and the core is unchanged. Whether it is re-exported from the top level
   (`flexpyirt.`) and documented for users is the owner's decision once V72 passes in the nightly
   CI.
-- **Not supported.** Two factors ($C_{j|V_2;V_1}$ on top of the value of $C_{j|V_1}$), $t_\nu$,
-  `link()` (it accepts built-in item models only, §20), validation with multiple groups, and
-  validation of information functions and other downstream features (they run under the contract
-  but are not checked for this model).
+- **Two factors (stage 3 of #216).** Krupskii & Joe (2013): $V_1,V_2\sim U(0,1)$ independent, the items
+  independent given $(V_1,V_2)$, and
+  $$P(Y_j\le k\mid v_1,v_2)=C_{j|2;1}\big(C_{j|1}(a_{jk}\mid v_1;\delta_{j1})\mid v_2;\delta_{j2}\big),$$
+  the conditional of the second copula applied to the value of the first. $V_1$ is the factor every item is
+  linked to first and $V_2$ the second stage: the roles are not exchangeable, so for the non-normal links
+  the model has no rotational indeterminacy (only the sign of a normal $\rho$, as in one factor). Decisions:
+  (1) The kernel has `n_factors` $\in\{1,2\}$; `FactorCopulaKernel.with_factors(2)` is the contract's
+  entry, so the model is built as `Model.with_factors({"f1": items, "f2": items}, correlated=False)` and the
+  core's product grid and independent $N(0,1)$ factors are exactly $V_m=\Phi(\theta_m)$. The slopes are
+  `delta1`, `delta2` (slope positions of the contract; `param_names = (delta1, delta2, tau1, ...)`).
+  (2) One `link` per item for both factors. The contract applies one bound pair to every slope, and the
+  dependence parameters of different families have different ranges; FactorCopula's per-factor copulas
+  (`copF1`, `copF2`) can differ and are not covered (an option for later: per-slope bounds in the contract).
+  (3) Every item must load on both factors. A slope of an unloaded factor is fixed at 0 by `with_factors`,
+  which is the independence of the *normal* link but outside the range of the others.
+  (4) `log_prob` evaluates the first stage on $(Q,K-1)$ and feeds the result, on the log scale (lower and
+  upper part), to the second stage, whose arguments are element-wise rather than a threshold grid. Each
+  link's conditional is therefore written as an element-wise function of
+  $(\log u,\log\bar u,\log v,\log\bar v)$ and a normal quantile $z_u=\Phi^{-1}(u)$ that is exact in the
+  first stage (the threshold itself) and computed from the smaller tail in the second. The bivariate normal
+  gives the ordered-probit model $\tau_k=\rho_1\theta_1+\sqrt{1-\rho_1^2}\big(\rho_2\theta_2+
+  \sqrt{1-\rho_2^2}\,\varepsilon\big)$ (unit test). FactorCopula's `mle2factor()` has the same likelihood
+  (`dfcopula_f2`: $V_1$ innermost, the same node set for both) and is the reference of V96.
+- **The $t_\nu$ link (stage 3 of #216).** For $x=t_\nu^{-1}(v)$, $y=t_\nu^{-1}(u)$ and $\rho\in(-1,1)$,
+  $$C_{1|2}(u\mid v;\rho)=T_{\nu+1}\!\left(\frac{y-\rho x}{\sqrt{(\nu+x^2)(1-\rho^2)/(\nu+1)}}\right)$$
+  (Joe, 2014, §4.12; the same as `pcond.t<nu>` in FactorCopula). Decisions: (1) $\nu>0$ is a fixed attribute of the item
+  model (`nu`, default 5), not estimated: FactorCopula offers $\nu=1,\dots,9$ only and $\nu$ is weakly
+  identified; $\nu\to\infty$ is the normal link. (2) JAX has no $t$ quantile function. $t_\nu^{-1}(\Phi(z))$ is
+  computed with SciPy `stdtrit` through `jax.pure_callback` (CPU, element-wise, from the smaller tail so no
+  precision is lost) wrapped in `jax.custom_jvp` with the exact derivative
+  $\phi(z)/f_\nu(y)$, which keeps second derivatives (Hessian SEs, Oakes) working. (3) The $t_{\nu+1}$
+  distribution function is the incomplete beta function of `jax.scipy.special.betainc`, again with its own
+  `custom_jvp` ($d\log T/dz=f/T$): the autodiff of `betainc` has an infinite derivative at $z=0$ times a zero
+  chain-rule factor, which gives NaN. Both parts of the probability ($\log T(z)$ and $\log T(-z)$) come from
+  the smaller tail. (4) $\rho$ has the bounds of the normal link, with the same sign convention. The
+  $t_\nu$ copula has symmetric tail dependence (both tails), which the two Gumbel links split.
+- **Not supported.** Different families for the two factors of one item, estimated $\nu$, three or more
+  factors, `link()` (it accepts built-in item models only, §20), validation with multiple groups, and
+  validation of information functions and other downstream features (they run under the contract but are
+  not checked for this model).
 - **Warnings.** `delta` is in the slope position, so the Heywood warning for slopes beyond 20 also
   fires for a Frank `delta` above 20 (Kendall's $\tau\approx0.82$), and a reverse-keyed item under
   Frank or Gumbel ends at the lower bound of `delta` with the generic boundary warning; the class

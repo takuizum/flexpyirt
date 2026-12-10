@@ -21,6 +21,7 @@ from tests._reference import REFERENCE_DIR, check_reference_meta
 
 LINKS: list[tuple[LinkCopula, list[float]]] = [
     ("normal", [-0.999, -0.4, 0.1, 0.7, 0.999]),
+    ("t", [-0.999, -0.4, 0.1, 0.7, 0.999]),
     ("frank", [1e-4, 0.5, 5.0, 50.0]),
     ("gumbel", [1.0, 1.5, 4.0, 50.0]),
     ("survival_gumbel", [1.0, 1.5, 4.0, 50.0]),
@@ -74,6 +75,60 @@ def test_probabilities_sum_to_one_and_keep_the_margins(link: LinkCopula, delta: 
     np.testing.assert_allclose(np.exp(log_prob).T @ weights, margins, atol=1e-10)
     jacobian = jax.jacfwd(lambda p: kernel.log_prob(jnp.asarray(theta)[::100, None], p))(params)
     assert np.all(np.isfinite(jacobian))
+
+
+@pytest.mark.parametrize("nu", [1.0, 2.0, 3.5, 9.0])
+@pytest.mark.parametrize("rho", [-0.8, 0.0, 0.5])
+def test_t_conditional_is_the_textbook_formula(nu: float, rho: float) -> None:
+    """:math:`T_{\\nu+1}((y-\\rho x)/\\sqrt{(\\nu+x^2)(1-\\rho^2)/(\\nu+1)})` in SciPy's terms."""
+    u = np.array([1e-6, 0.05, 0.3, 0.5, 0.7, 0.95, 1 - 1e-6])
+    v = np.array([1e-6, 0.02, 0.4, 0.5, 0.9, 1 - 1e-6])
+    y = stats.t.ppf(u, nu)[None, :]
+    x = stats.t.ppf(v, nu)[:, None]
+    want = stats.t.cdf((y - rho * x) / np.sqrt((nu + x**2) * (1 - rho**2) / (nu + 1)), nu + 1)
+    got = conditional_cdf("t", jnp.asarray(u), jnp.asarray(v), jnp.asarray(rho), nu)
+    np.testing.assert_allclose(got, want, rtol=1e-10, atol=1e-14)
+
+
+def test_t_conditional_integrates_to_the_copula_density() -> None:
+    """:math:`\\partial C_{1|2}(u\\mid v)/\\partial u` is the density of the bivariate t copula."""
+    nu, rho, step = 4.0, 0.6, 1e-4
+    u = np.array([0.1, 0.5, 0.9])
+    v = np.array([0.2, 0.7])
+    dist = stats.multivariate_t([0.0, 0.0], [[1.0, rho], [rho, 1.0]], df=nu)
+    uu, vv = np.meshgrid(u, v)
+    x, y = stats.t.ppf(vv, nu), stats.t.ppf(uu, nu)
+    density = dist.pdf(np.stack([y, x], axis=-1)) / (stats.t.pdf(x, nu) * stats.t.pdf(y, nu))
+    upper = conditional_cdf("t", jnp.asarray(u + step), jnp.asarray(v), jnp.asarray(rho), nu)
+    lower = conditional_cdf("t", jnp.asarray(u - step), jnp.asarray(v), jnp.asarray(rho), nu)
+    np.testing.assert_allclose((upper - lower) / (2 * step), density, rtol=1e-6)
+
+
+def test_t_link_tends_to_the_normal_link_for_large_nu() -> None:
+    theta = jnp.linspace(-4.0, 4.0, 9)[:, None]
+    params = jnp.asarray([0.6, -1.0, 0.2, 1.5])
+    normal = FactorCopulaKernel(4, "normal").log_prob(theta, params)
+    heavy = FactorCopulaKernel(4, "t", nu=1e8).log_prob(theta, params)
+    np.testing.assert_allclose(heavy, normal, atol=1e-5)
+
+
+@pytest.mark.parametrize("n_factors", [1, 2])
+def test_t_link_derivatives_are_finite_at_the_symmetric_point(n_factors: int) -> None:
+    """:math:`z=0` (a threshold at 0 and a node at 0) is where ``betainc`` alone gives NaN."""
+    kernel = FactorCopulaKernel(3, "t", n_factors, 3.0)
+    theta = jnp.asarray([[0.0] * n_factors, [0.5] * n_factors, [-2.0] * n_factors])
+    params = jnp.asarray([*[0.4] * n_factors, 0.0, 1.0])
+
+    def total(p: jnp.ndarray) -> jnp.ndarray:
+        return jnp.sum(kernel.log_prob(theta, p)[:, :2])
+
+    assert np.all(np.isfinite(jax.grad(total)(params)))
+    assert np.all(np.isfinite(jax.hessian(total)(params)))
+    step = 1e-4
+    for i in range(len(params)):
+        shift = jnp.zeros_like(params).at[i].set(step)
+        numeric = (total(params + shift) - total(params - shift)) / (2 * step)
+        np.testing.assert_allclose(jax.grad(total)(params)[i], numeric, rtol=1e-6, atol=1e-7)
 
 
 def test_normal_link_is_the_normal_ogive_graded_model() -> None:
@@ -181,8 +236,14 @@ def test_contract_and_specification_errors() -> None:
         FactorCopula(1)
     with pytest.raises(SpecificationError, match="Unknown link"):
         FactorCopula(3, "clayton")  # type: ignore[arg-type]
-    with pytest.raises(SpecificationError, match="one factor"):
-        FactorCopula(2).kernel.with_factors(2)
+    with pytest.raises(SpecificationError, match="one or two factors"):
+        FactorCopula(2).kernel.with_factors(3)
+    with pytest.raises(SpecificationError, match="nu must be"):
+        FactorCopula(3, "t", nu=0.0)
+    two = FactorCopula(4, "frank").kernel.with_factors(2)
+    assert two.param_names == ("delta1", "delta2", "tau1", "tau2", "tau3")
+    assert two.slope_params == ("delta1", "delta2")
+    assert two.intercept_params == ("tau1", "tau2", "tau3")
 
 
 @cache
@@ -274,3 +335,76 @@ def test_joint_fit_standard_errors_scores_and_json() -> None:
     loaded = FitResult.from_json(res.to_json())
     pd.testing.assert_frame_equal(loaded.parameters, res.parameters)
     np.testing.assert_allclose(loaded.loglik, res.loglik)
+
+
+# ---- two factors (Krupskii & Joe, 2013) --------------------------------------------------------
+
+_NODES = np.linspace(-6.0, 6.0, 41)
+_WEIGHTS = stats.norm.pdf(_NODES) / stats.norm.pdf(_NODES).sum()
+_GRID = np.array([(a, b) for a in _NODES for b in _NODES])
+_GRID_WEIGHTS = np.array([wa * wb for wa in _WEIGHTS for wb in _WEIGHTS])
+TWO_FACTOR_CASES = [
+    ("normal", (0.6, 0.5)),
+    ("normal", (-0.4, 0.7)),
+    ("t", (0.5, -0.6)),
+    ("frank", (3.0, 2.0)),
+    ("gumbel", (1.8, 1.4)),
+    ("survival_gumbel", (2.2, 1.6)),
+]
+
+
+@pytest.mark.parametrize(("link", "deltas"), TWO_FACTOR_CASES)
+def test_two_factor_probabilities_sum_to_one_and_keep_the_margins(
+    link: LinkCopula, deltas: tuple[float, float]
+) -> None:
+    kernel = FactorCopulaKernel(4, link, 2, 4.0)
+    log_prob = np.asarray(kernel.log_prob(jnp.asarray(_GRID), jnp.asarray([*deltas, *TAU])))
+    assert np.all(np.isfinite(log_prob))
+    np.testing.assert_allclose(np.exp(log_prob).sum(axis=1), 1.0, atol=1e-11)
+    margins = np.diff(stats.norm.cdf([-np.inf, *TAU, np.inf]))
+    np.testing.assert_allclose(np.exp(log_prob).T @ _GRID_WEIGHTS, margins, atol=1e-6)
+
+
+def test_two_factor_normal_link_is_an_ordered_probit_model() -> None:
+    """:math:`\\tau=\\rho_1\\theta_1+\\sqrt{1-\\rho_1^2}(\\rho_2\\theta_2+\\sqrt{1-\\rho_2^2}\\varepsilon)`."""
+    rho1, rho2 = 0.6, -0.5
+    kernel = FactorCopulaKernel(4, "normal", 2)
+    got = np.exp(np.asarray(kernel.log_prob(jnp.asarray(_GRID), jnp.asarray([rho1, rho2, *TAU]))))
+    load1 = rho1
+    load2 = np.sqrt(1 - rho1**2) * rho2
+    scale = np.sqrt(1 - load1**2 - load2**2)
+    mean = load1 * _GRID[:, 0] + load2 * _GRID[:, 1]
+    cumulative = stats.norm.cdf((np.array(TAU) - mean[:, None]) / scale)
+    want = np.diff(np.column_stack([np.zeros(len(mean)), cumulative, np.ones(len(mean))]), axis=1)
+    np.testing.assert_allclose(got, want, atol=1e-12)
+
+
+@pytest.mark.parametrize("link", ["normal", "frank", "gumbel", "survival_gumbel"])
+def test_two_factors_with_an_independent_second_stage_are_one_factor(link: LinkCopula) -> None:
+    delta2 = 1e-4 if link == "frank" else (1.0 if "gumbel" in link else 0.0)
+    delta1 = {"normal": 0.6, "t": 0.6, "frank": 3.0, "gumbel": 2.0, "survival_gumbel": 2.0}[link]
+    one = FactorCopulaKernel(3, link, 1, 4.0)
+    two = FactorCopulaKernel(3, link, 2, 4.0)
+    nodes = jnp.asarray(_NODES[::4])
+    got = two.log_prob(
+        jnp.stack([nodes, nodes[::-1]], axis=1), jnp.asarray([delta1, delta2, -0.5, 0.8])
+    )
+    want = one.log_prob(nodes[:, None], jnp.asarray([delta1, -0.5, 0.8]))
+    np.testing.assert_allclose(got, want, atol=1e-3 if link == "frank" else 1e-12)
+
+
+@pytest.mark.parametrize("link", ["normal", "t", "gumbel"])
+def test_two_factor_gradient_matches_finite_differences(link: LinkCopula) -> None:
+    kernel = FactorCopulaKernel(3, link, 2, 3.0)
+    deltas = {"normal": (0.5, 0.4), "t": (0.5, 0.4), "gumbel": (1.7, 1.3)}[link]
+    theta = jnp.asarray(_GRID[::97])
+    params = jnp.asarray([*deltas, -0.4, 0.9])
+
+    def total(p: jnp.ndarray) -> jnp.ndarray:
+        return jnp.sum(kernel.log_prob(theta, p) * jnp.arange(1, 4))
+
+    grad = jax.grad(total)(params)
+    for i in range(4):
+        shift = jnp.zeros(4).at[i].set(1e-6)
+        numeric = (total(params + shift) - total(params - shift)) / 2e-6
+        np.testing.assert_allclose(grad[i], numeric, rtol=1e-5, atol=1e-7)
