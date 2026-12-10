@@ -80,10 +80,10 @@ def _from_normal_quantile(z: Array) -> _Prob:
     return _Prob(log_ndtr(z), log_ndtr(-z), z)
 
 
-def _normal_conditional(u: _Prob, v: _Prob, rho: Array, nu: float) -> tuple[Array, Array]:
+def _normal_conditional(u: _Prob, v: _Prob, rho: Array, nu: float) -> _Prob:
     r""":math:`C_{1|2}(u\mid v)=\Phi\big((\Phi^{-1}(u)-\rho\Phi^{-1}(v))/\sqrt{1-\rho^2}\big)`."""
     z = (_normal_quantile(u) - rho * _normal_quantile(v)) / jnp.sqrt(1.0 - rho * rho)
-    return log_ndtr(z), log_ndtr(-z)
+    return _from_normal_quantile(z)
 
 
 @partial(jax.custom_jvp, nondiff_argnums=(1,))
@@ -135,7 +135,7 @@ def _log_t_cdf_jvp(df: float, primals: tuple[Array], tangents: tuple[Array]) -> 
     return out, jnp.exp(_log_t_density(z, df) - out) * z_dot
 
 
-def _t_conditional(u: _Prob, v: _Prob, rho: Array, nu: float) -> tuple[Array, Array]:
+def _t_conditional(u: _Prob, v: _Prob, rho: Array, nu: float) -> _Prob:
     r"""Conditional distribution of the bivariate :math:`t_\nu` copula (Joe, 2014, §4.12).
 
     With :math:`x=t_\nu^{-1}(v)`, :math:`y=t_\nu^{-1}(u)`,
@@ -149,10 +149,10 @@ def _t_conditional(u: _Prob, v: _Prob, rho: Array, nu: float) -> tuple[Array, Ar
     x = _t_quantile_of_normal(_normal_quantile(v), nu)
     y = _t_quantile_of_normal(_normal_quantile(u), nu)
     z = (y - rho * x) / jnp.sqrt((nu + x * x) * (1.0 - rho * rho) / (nu + 1.0))
-    return _log_t_cdf(z, nu + 1.0), _log_t_cdf(-z, nu + 1.0)
+    return _Prob(_log_t_cdf(z, nu + 1.0), _log_t_cdf(-z, nu + 1.0))
 
 
-def _frank_conditional(u: _Prob, v: _Prob, delta: Array, nu: float) -> tuple[Array, Array]:
+def _frank_conditional(u: _Prob, v: _Prob, delta: Array, nu: float) -> _Prob:
     r"""Conditional distribution of the Frank copula (Frank, 1979), :math:`\delta>0`.
 
     With :math:`e_x=e^{-\delta x}-1` and :math:`g_x=e^{-\delta x}-e^{-\delta}`,
@@ -175,7 +175,7 @@ def _frank_conditional(u: _Prob, v: _Prob, delta: Array, nu: float) -> tuple[Arr
     log_den = jnp.log(-(e_1 * jnp.exp(-delta) + e_1 * g_v + g_u * e_v))
     log_lower = -delta * v_ + jnp.log(jnp.maximum(-e_u, _TINY)) - log_den
     log_upper = jnp.log(jnp.maximum(g_u, _TINY)) - log_den
-    return log_lower, log_upper
+    return _Prob(log_lower, log_upper)
 
 
 def _gumbel_log_conditional(log_u: Array, log_v: Array, delta: Array) -> Array:
@@ -201,18 +201,16 @@ def _gumbel_log_conditional(log_u: Array, log_v: Array, delta: Array) -> Array:
     return jnp.minimum(out, -_TINY)
 
 
-def _gumbel_conditional(u: _Prob, v: _Prob, delta: Array, nu: float) -> tuple[Array, Array]:
+def _gumbel_conditional(u: _Prob, v: _Prob, delta: Array, nu: float) -> _Prob:
     """Gumbel copula: the lower part directly, the upper part as its complement."""
     log_lower = _gumbel_log_conditional(u.log_lower, v.log_lower, delta)
-    return log_lower, _log1mexp(log_lower)
+    return _Prob(log_lower, _log1mexp(log_lower))
 
 
-def _survival_gumbel_conditional(
-    u: _Prob, v: _Prob, delta: Array, nu: float
-) -> tuple[Array, Array]:
+def _survival_gumbel_conditional(u: _Prob, v: _Prob, delta: Array, nu: float) -> _Prob:
     r"""Survival Gumbel copula: :math:`C_{1|2}(u\mid v)=1-C^{G}_{1|2}(1-u\mid1-v)`."""
     log_upper = _gumbel_log_conditional(u.log_upper, v.log_upper, delta)
-    return _log1mexp(log_upper), log_upper
+    return _Prob(_log1mexp(log_upper), log_upper)
 
 
 _CONDITIONALS = {
@@ -238,7 +236,8 @@ class FactorCopulaKernel:
     r"""Category probabilities of an item linked to the latent variables by copulas.
 
     Parameters ``("delta", "tau1", ..., "tau{K-1}")`` with :math:`\tau_1<\dots<\tau_{K-1}` for one
-    factor, ``("delta1", "delta2", "tau1", ...)`` for two:
+    factor, ``("a1", "a2", "tau1", ...)`` for two (the multidimensional layout of the core;
+    ``a1`` and ``a2`` are the dependence parameters :math:`\\delta_1,\\delta_2`):
 
     .. math::
         P(Y\le k\mid\theta)=C_{1|2}\big(\Phi(\tau_{k+1})\mid\Phi(\theta);\delta\big),
@@ -275,9 +274,14 @@ class FactorCopulaKernel:
 
     @property
     def param_names(self) -> tuple[str, ...]:
-        """``("delta", "tau1", ...)``, or ``("delta1", "delta2", "tau1", ...)`` with two factors."""
-        deltas = ("delta",) if self.n_factors == 1 else ("delta1", "delta2")
+        """``("delta", "tau1", ...)``, or ``("a1", "a2", "tau1", ...)`` with two factors."""
+        deltas = ("delta",) if self.n_factors == 1 else ("a1", "a2")
         return (*deltas, *(f"tau{k}" for k in range(1, self.n_categories)))
+
+    @property
+    def rotational_indeterminacy(self) -> bool:
+        """``False``: no rotation of the factors leaves the probabilities unchanged (§40.8)."""
+        return False
 
     @property
     def slope_params(self) -> tuple[str, ...]:
@@ -297,8 +301,7 @@ class FactorCopulaKernel:
         current = _Prob(log_ndtr(tau)[None, :], log_ndtr(-tau)[None, :], tau[None, :])
         for factor in range(d):
             node = _from_normal_quantile(theta[:, factor][:, None])
-            log_lower, log_upper = conditional(current, node, params[factor], self.nu)
-            current = _Prob(log_lower, log_upper)
+            current = conditional(current, node, params[factor], self.nu)
         log_lower, log_upper = current.log_lower, current.log_upper
         # Middle categories: the difference of the smaller pair of tails. With ordered
         # thresholds two neighbouring tails can still round to the same value at an extreme
@@ -332,8 +335,9 @@ class FactorCopula:
     - ``"survival_gumbel"``: ``delta`` in [1, 50], 1 is independence; dependence in the lower tail.
 
     For two factors (``Model.with_factors({"f1": items, "f2": items}, correlated=False)`` with
-    every item loading on both) the second copula acts on the first stage's conditional distribution
-    (Krupskii & Joe, 2013) and the item has ``delta1`` and ``delta2``, both of this ``link``.
+    every item loading on both) the second copula acts on the first stage's conditional
+    distribution (Krupskii & Joe, 2013) and the item has dependence parameters ``a1`` and ``a2``,
+    both of this ``link``.
 
     The links other than ``"normal"`` and ``"t"`` model positive dependence only: recode
     reverse-keyed items (an item that goes against the factor ends at the lower bound of
@@ -409,8 +413,6 @@ def conditional_cdf(link: LinkCopula, u: Array, v: Array, delta: Array, nu: floa
     """
     z_u = jnp.asarray(ndtri_np(np.asarray(u)))[None, :]
     z_v = jnp.asarray(ndtri_np(np.asarray(v)))[:, None]
-    log_lower, _ = _CONDITIONALS[link](
-        _from_normal_quantile(z_u), _from_normal_quantile(z_v), delta, nu
-    )
-    out: Array = jnp.exp(log_lower)
+    result = _CONDITIONALS[link](_from_normal_quantile(z_u), _from_normal_quantile(z_v), delta, nu)
+    out: Array = jnp.exp(result.log_lower)
     return out

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from functools import cache
+from typing import Any
 
 import jax
 import jax.numpy as jnp
@@ -17,7 +18,7 @@ from flexpyirt import BAEM, FitResult, Model, TwoPL, fit
 from flexpyirt.errors import SpecificationError
 from flexpyirt.factor_copula import FactorCopula, FactorCopulaKernel, LinkCopula, conditional_cdf
 from flexpyirt.items import check_item_model
-from tests._reference import REFERENCE_DIR, check_reference_meta
+from tests._reference import FACTORCOPULA_REFERENCE_DIR, REFERENCE_DIR, check_reference_meta
 
 LINKS: list[tuple[LinkCopula, list[float]]] = [
     ("normal", [-0.999, -0.4, 0.1, 0.7, 0.999]),
@@ -241,8 +242,8 @@ def test_contract_and_specification_errors() -> None:
     with pytest.raises(SpecificationError, match="nu must be"):
         FactorCopula(3, "t", nu=0.0)
     two = FactorCopula(4, "frank").kernel.with_factors(2)
-    assert two.param_names == ("delta1", "delta2", "tau1", "tau2", "tau3")
-    assert two.slope_params == ("delta1", "delta2")
+    assert two.param_names == ("a1", "a2", "tau1", "tau2", "tau3")
+    assert two.slope_params == ("a1", "a2")
     assert two.intercept_params == ("tau1", "tau2", "tau3")
 
 
@@ -379,6 +380,19 @@ def test_two_factor_normal_link_is_an_ordered_probit_model() -> None:
     np.testing.assert_allclose(got, want, atol=1e-12)
 
 
+def test_two_factor_normal_link_is_finite_for_strong_dependence() -> None:
+    """A first-stage probability below 1e-308: the normal quantile is carried, not recomputed."""
+    kernel = FactorCopulaKernel(4, "normal", 2)
+    params = jnp.asarray([0.987, -0.876, *TAU])
+    log_prob = kernel.log_prob(jnp.asarray(_GRID), params)
+    assert np.all(np.isfinite(np.asarray(log_prob)))
+    assert np.all(
+        np.isfinite(
+            np.asarray(jax.jacfwd(lambda p: kernel.log_prob(jnp.asarray(_GRID), p))(params))
+        )
+    )
+
+
 @pytest.mark.parametrize("link", ["normal", "frank", "gumbel", "survival_gumbel"])
 def test_two_factors_with_an_independent_second_stage_are_one_factor(link: LinkCopula) -> None:
     delta2 = 1e-4 if link == "frank" else (1.0 if "gumbel" in link else 0.0)
@@ -408,3 +422,120 @@ def test_two_factor_gradient_matches_finite_differences(link: LinkCopula) -> Non
         shift = jnp.zeros(4).at[i].set(1e-6)
         numeric = (total(params + shift) - total(params - shift)) / 2e-6
         np.testing.assert_allclose(grad[i], numeric, rtol=1e-5, atol=1e-7)
+
+
+# ---- V96: two factors and the t link against FactorCopula --------------------------------------
+
+
+@cache
+def _reference_v96() -> dict[str, Any]:
+    path = FACTORCOPULA_REFERENCE_DIR / "v96_factor_copula_two_factors.json"
+    ref: dict[str, Any] = json.loads(path.read_text())
+    return ref
+
+
+def _v96_link(copula: str) -> tuple[LinkCopula, float]:
+    if copula.startswith("bvt"):
+        return "t", float(copula[3:])
+    return R_LINKS[copula], 5.0
+
+
+def _v96_case(name: str) -> tuple[Model, pd.DataFrame, dict[str, Any]]:
+    ref = _reference_v96()
+    case = ref["cases"][name]
+    y = np.asarray(ref["responses"][case["data"]], dtype=float)
+    items = [f"i{j}" for j in range(y.shape[1])]
+    n_categories = int(y.max()) + 1
+    spec = Model.from_items(
+        {
+            item: FactorCopula(n_categories, *(_v96_link(copula)[:1]), nu=_v96_link(copula)[1])
+            for item, copula in zip(items, case["copulas"], strict=True)
+        }
+    )
+    if case["n_factors"] == 2:
+        spec = spec.with_factors({"f1": items, "f2": items}, correlated=False)
+    return spec, pd.DataFrame(y, columns=items), case
+
+
+V96_CASES = [
+    "f1_k4_bvt1",
+    "f1_k4_bvt3",
+    "f1_k4_bvt5",
+    "f1_k4_bvt9",
+    "f1_k2_bvt3",
+    "f1_k2_bvt9",
+    "f2_k4_bvn",
+    "f2_k4_bvt3",
+    "f2_k4_frk",
+    "f2_k4_gum",
+    "f2_k4_rgum",
+    "f2_k2_bvn",
+    "f2_k2_gum",
+]
+# "f2_k2_bvt3" is left out: FactorCopula's optimum has a correlation of exactly 1 (a boundary the
+# logistic link of ``nlm()`` reaches and the bound of 0.999 here does not).
+V96_MAX_ITER = 3000
+V96_TOL = 1e-10
+# Measured (VALIDATION.md V96); the survival Gumbel likelihood is flat towards delta = 1.
+V96_LOGLIK_ABOVE = {"f2_k4_rgum": 2e-3}
+V96_DELTA_ATOL = {"f2_k4_rgum": 2e-2}
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("name", V96_CASES)
+def test_two_factors_and_t_link_match_factorcopula(name: str) -> None:
+    """V96: ``mle1factor()`` / ``mle2factor()``, cutpoints fixed at the sample proportions."""
+    meta = _reference_v96()["meta"]
+    check_reference_meta(meta)
+    spec, data, case = _v96_case(name)
+    cutpoints = np.asarray(case["cutpoints"], dtype=float).reshape(-1, data.shape[1])
+    table = spec.parameter_table(data)
+    for j, item in enumerate(data.columns):
+        for k in range(cutpoints.shape[0]):
+            row = (table["item"] == item) & (table["param"] == f"tau{k + 1}")
+            table.loc[row, ["value", "free", "free_id"]] = [
+                float(ndtri(cutpoints[k, j])),
+                False,
+                -1,
+            ]
+    # Start at FactorCopula's estimates. The two-factor likelihood has several maxima for data of
+    # this size (the stages are not exchangeable, a weak second factor is weakly identified), so
+    # a start of our own may end elsewhere; the check is that the two programs have the same
+    # likelihood and the same stationary point.
+    names = ("delta",) if case["n_factors"] == 1 else ("a1", "a2")
+    for param, key in zip(names, ("cpar1", "cpar2"), strict=False):
+        for j, item in enumerate(data.columns):
+            row = (table["item"] == item) & (table["param"] == param)
+            lower, upper = table.loc[row, ["lower", "upper"]].iloc[0]
+            table.loc[row, "value"] = float(np.clip(case[key][j], lower + 1e-6, upper - 1e-6))
+    free = table["free"].to_numpy()
+    table.loc[free, "free_id"] = np.arange(int(free.sum()))
+    res = fit(spec, data, table=table, method=BAEM(tol=V96_TOL, max_iter=V96_MAX_ITER))
+    assert res.converged
+    # nlm() stops a little before the maximum: flexpyirt is never below it.
+    diff = res.loglik - float(case["loglik"])
+    assert -1e-6 < diff < V96_LOGLIK_ABOVE.get(name, 1e-5)
+    for param, key in zip(names, ("cpar1", "cpar2"), strict=False):
+        got = res.parameters.loc[res.parameters["param"] == param, "estimate"]
+        np.testing.assert_allclose(
+            got, np.asarray(case[key], dtype=float), atol=V96_DELTA_ATOL.get(name, 1e-3)
+        )
+
+
+@pytest.mark.slow
+def test_two_factor_fit_scores_and_json() -> None:
+    """A two-factor ``t`` fit scores people on both factors and survives a JSON round trip."""
+    spec, data, _ = _v96_case("f2_k2_gum")
+    items = list(data.columns)
+    spec = Model.from_items({item: FactorCopula(2, "t", nu=4.0) for item in items}).with_factors(
+        {"f1": items, "f2": items}, correlated=False
+    )
+    res = fit(spec, data, method=BAEM(tol=1e-6, max_iter=400))
+    scores = res.score(data, method="EAP")
+    assert np.all(np.isfinite(scores.select_dtypes("number").to_numpy()))
+    loaded = FitResult.from_json(res.to_json())
+    pd.testing.assert_frame_equal(loaded.parameters, res.parameters)
+    # The scores use the stored nu: a different one would give different probabilities.
+    np.testing.assert_allclose(
+        loaded.score(data, method="EAP").select_dtypes("number"), scores.select_dtypes("number")
+    )
