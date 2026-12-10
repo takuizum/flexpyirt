@@ -6460,8 +6460,8 @@ existing quadrature grid.
       (`tests/test_adaptive_qmc.py`). (b) A two-factor exploratory fit against a 41-point
       Gauss–Hermite product grid (log-likelihood, intercepts, oblimin loadings, EAP). (c) A
       six-factor exploratory 2PL against mirt `method = "MHRM"` with three seeds on
-      rotation-invariant quantities: intercepts within 0.037 and communalities within 0.032 of
-      the seed means (seed SDs 0.02), aligned oblimin loadings within 0.053; it is this case
+      rotation-invariant quantities: intercepts within 0.049 and communalities within 0.035 of
+      the seed means (seed SDs 0.02 and 0.01), aligned oblimin loadings within 0.056; it is this case
       that showed the need for short stages. (d) Parameter recovery is covered by (a), whose data are
       simulated.
     - **MH-RM** is not needed for accuracy here; it was added later as a separate estimator (§42),

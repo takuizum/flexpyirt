@@ -8,11 +8,12 @@
 # accelerate = "none", TOL = 1e-6, SE.type = "Oakes". flexpyirt's fixed-node QMC is compared with
 # it within the QMC error of tests/test_mirt_v60_qmc.py.
 #
-# mirt's method = "QMCEM" is NOT the reference: on this case it drifts to slopes about 1.6 times
-# too large and factor correlations of 0.91-0.97 (the data were simulated with 0.3-0.5), with its
-# own log-likelihood decreasing over the last cycles, at both its default 5,000 points and at
-# 20,000, while mirt's EM on product grids (9^4 and 13^4) and flexpyirt agree with the truth. Its
-# default-point result is stored under `mirt_qmcem` to document the finding (VALIDATION.md V60).
+# mirt's method = "QMCEM" at its default points is stored under `mirt_qmcem` as a second
+# comparison. Up to mirt 1.48.5 (2b342bb) it drifted on this case to slopes about 1.6 times too
+# large and factor correlations of 0.91-0.97 (the data were simulated with 0.3-0.5), with its own
+# log-likelihood decreasing over the last cycles; philchalmers/mirt 5e02e1d fixed the double
+# weighting of the latent density, and from 1.48.7 (c917f79) QMCEM agrees with mirt's EM on
+# product grids (9^4 and 13^4) and with flexpyirt (VALIDATION.md V60).
 #
 # Parameter mapping as in m4_mirt_reference.R: a1..aD, d; MEAN_i fixed 0, COV_ii fixed 1,
 # COV_ji (i < j) -> cor_ij (free; equals the correlation since the variances are 1).
