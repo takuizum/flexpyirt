@@ -31,6 +31,7 @@ from flexpyirt._compile import (
 )
 from flexpyirt._precision import check_x64
 from flexpyirt.errors import FlexpyirtWarning, SpecificationError
+from flexpyirt.method import MHRM
 from flexpyirt.result import _HTML_STYLE, FitResult, _frame_to_html_table, _is_prng_key
 
 __all__ = ["BootstrapKind", "BootstrapResult", "bootstrap"]
@@ -224,14 +225,17 @@ def _run_all(
     """Estimate every replicate: together when they stack, else one by one (DESIGN.md §36.4)."""
     from flexpyirt.fit import _run_em, _run_options
 
-    method = res._method
+    method = res._baem
     if not problems:
         return []
     n_rows = max(int(p.y.shape[0]) for p in problems)
     padded = [_pad_problem(p, n_rows) for p in problems]
     stack = (
         _batch.stack_problems(padded, [eta0] * len(padded))
-        if method.warmup_dtype is None and all(p.blocks is None for p in padded)
+        if method.warmup_dtype is None
+        and all(p.blocks is None for p in padded)
+        # Testlets with a copula have per-replicate sub-pattern tables: one by one (§40.6).
+        and not padded[0].copulas
         else None
     )
     if stack is not None:
@@ -260,6 +264,59 @@ def _observed_data(
     return y, codes
 
 
+def _design_strata(group: np.ndarray, psu: np.ndarray) -> np.ndarray:
+    """Return the strata of the design-based bootstrap (DESIGN.md §36.8).
+
+    The model's groups when every primary sampling unit lies in one group, else one stratum.
+    """
+    keyed = np.unique(np.column_stack([psu, group]), axis=0)
+    if np.unique(keyed[:, 0]).size == keyed.shape[0]:
+        return np.asarray(group, dtype=np.int64)
+    return np.zeros(group.shape[0], dtype=np.int64)
+
+
+def _design_draws(
+    key: jax.Array, strata: np.ndarray, psu: np.ndarray, n_replicates: int
+) -> tuple[np.ndarray, np.ndarray]:
+    r"""Draw the rescaling-bootstrap counts of every row (Rao, Wu & Yue, 1992; DESIGN.md §36.8).
+
+    In each stratum :math:`h` with :math:`n_h` primary sampling units (PSUs), :math:`n_h-1` PSUs
+    are drawn with replacement; :math:`r_{hc}` is the number of times PSU :math:`c` is drawn.
+
+    Returns
+    -------
+    counts : ndarray of int, shape (n_replicates, N)
+        :math:`r_{hc}` of each row's PSU.
+    factor : ndarray, shape (N,)
+        :math:`n_h/(n_h-1)` of each row's stratum, so that the replicate weight of row
+        :math:`i` in PSU :math:`c` of stratum :math:`h` is
+        :math:`w_i^{(b)}=w_i\,\frac{n_h}{n_h-1}\,r_{hc}^{(b)}`.
+    """
+    n_rows = psu.shape[0]
+    counts = np.zeros((n_replicates, n_rows), dtype=np.int64)
+    factor = np.ones(n_rows)
+    stratum_ids = np.unique(strata)
+    units = []
+    for h in stratum_ids:
+        members = strata == h
+        u, local = np.unique(psu[members], return_inverse=True)
+        if u.size < 2:
+            raise SpecificationError(
+                "The design-based bootstrap needs at least two primary sampling units (clusters, "
+                "or rows without cluster=) in every stratum (group)."
+            )
+        factor[members] = u.size / (u.size - 1.0)
+        units.append((members, local.reshape(-1), u.size))
+    keys = jax.random.split(key, n_replicates)
+    for b in range(n_replicates):
+        sub = jax.random.split(keys[b], len(units))
+        for k, (members, local, n_h) in enumerate(units):
+            draw = np.asarray(jax.random.randint(sub[k], (n_h - 1,), 0, n_h))
+            r = np.bincount(draw, minlength=n_h)
+            counts[b, members] = r[local]
+    return counts, factor
+
+
 def bootstrap(
     res: FitResult,
     data: Any,
@@ -272,6 +329,8 @@ def bootstrap(
     statistic: Callable[[FitResult, pd.DataFrame], Any] | None = None,
     level: float = 0.95,
     batch_size: int | None = None,
+    weights: Any = None,
+    cluster: Any = None,
 ) -> BootstrapResult:
     r"""Bootstrap a fitted model: replicate estimates, standard errors and statistic distributions.
 
@@ -281,7 +340,14 @@ def bootstrap(
       latent traits from each group's fitted distribution), with each group's number of
       respondents and each respondent's missing responses as in ``data``;
     - ``"nonparametric"``: respondents resampled with replacement within each group (Efron &
-      Tibshirani, 1993, ch. 6).
+      Tibshirani, 1993, ch. 6). With sampling weights or clusters it is the design-based
+      rescaling bootstrap (Rao & Wu, 1988; Rao, Wu & Yue, 1992): in every stratum (the groups,
+      or one stratum when clusters span groups) :math:`n_h-1` of the :math:`n_h` primary
+      sampling units (clusters, else respondents) are drawn with replacement, and the model is
+      refitted with the replicate weights :math:`w_i^{(b)}=w_i\,\frac{n_h}{n_h-1}\,r_{hc}^{(b)}`,
+      :math:`r_{hc}^{(b)}` the number of times unit :math:`c` was drawn (DESIGN.md §36.8). The
+      replicate standard deviation then estimates the design-based variance of the weighted
+      estimator, like ``fit(..., se="sandwich")``.
 
     The model is re-estimated on every replicate with the fit's parameter table (fixed values,
     equalities, priors and bounds), starting from the estimates, with the fit's EM settings.
@@ -323,6 +389,13 @@ def bootstrap(
         Level of the percentile intervals in ``BootstrapResult.parameters``.
     batch_size : int, optional
         Models estimated together per chunk on GPU / TPU (default: from the memory budget).
+    weights : array-like, optional
+        The sampling weights of the fit (required for a fit with ``weights=``, and an error
+        otherwise); ``kind="nonparametric"`` only. Rows of weight 0 are ignored, as in
+        :func:`fit`.
+    cluster : array-like, optional
+        Cluster (primary sampling unit) of each row, as in :func:`fit`; clusters are resampled
+        instead of respondents. ``kind="nonparametric"`` only.
 
     Returns
     -------
@@ -331,10 +404,10 @@ def bootstrap(
     Raises
     ------
     SpecificationError
-        Invalid arguments, data that are not the fitting data, a fit with sampling weights, or a
+        Invalid arguments, data or weights that are not the fitting data's, a parametric bootstrap
+        of a weighted or clustered design, fewer than two sampling units in a stratum, or a
         bifactor / two-tier model (whose replicates cannot be stacked).
     """
-    from flexpyirt.fit import _finish
     from flexpyirt.simulate import simulate_responses
 
     check_x64()
@@ -349,15 +422,56 @@ def bootstrap(
     if statistic is not None and not callable(statistic):
         raise SpecificationError("statistic must be a callable statistic(fit, data).")
     _percentile_interval(np.zeros((1, 1)), level)  # validates level
-    if res._sum_weights is not None:
+    if res._sum_weights is not None and weights is None:
         raise SpecificationError(
-            "bootstrap() is not available for fits with sampling weights (weights=); the "
-            "replicates would need the sampling design."
+            "The fit used sampling weights; pass the same weights= to bootstrap()."
+        )
+    if res._sum_weights is None and weights is not None:
+        raise SpecificationError(
+            "weights= is only for a fit with sampling weights; this fit has none."
+        )
+    design = weights is not None or cluster is not None
+    if design and kind != "nonparametric":
+        raise SpecificationError(
+            "With sampling weights or clusters only kind='nonparametric' (the design-based "
+            "bootstrap) is available; a parametric bootstrap ignores the sampling design."
+        )
+    if kind == "nonparametric" and cluster is None and res._n_clusters is not None:
+        warnings.warn(
+            "The fit used cluster=; without cluster= the bootstrap resamples respondents and "
+            "ignores the clustering. Pass the same cluster= to resample clusters.",
+            FlexpyirtWarning,
+            stacklevel=3,
         )
     if res._model.is_reduced:
         raise SpecificationError("bootstrap() does not support bifactor and two-tier models yet.")
 
     spec = res._model
+    if isinstance(res._method, MHRM):
+        return _mhrm_bootstrap(
+            res,
+            data,
+            n_replicates=n_replicates,
+            key=key,
+            kind=kind,
+            item_names=item_names,
+            statistic=statistic,
+            level=level,
+        )
+    if design:
+        return _design_bootstrap(
+            res,
+            data,
+            n_replicates=n_replicates,
+            key=key,
+            group=group,
+            item_names=item_names,
+            statistic=statistic,
+            level=level,
+            batch_size=batch_size,
+            weights=weights,
+            cluster=cluster,
+        )
     y, codes = _observed_data(res, data, group, item_names)
     group_names = [g for g, _ in spec.resolved_groups()]
     table = res.parameters.copy()
@@ -416,6 +530,43 @@ def bootstrap(
             preps.append(prep_b)
             replicate_data.append(y_b if statistic is not None else None)
 
+    return _collect(
+        res,
+        kind,
+        problems,
+        preps,
+        replicate_data,
+        y_data,
+        eta0,
+        statistic=statistic,
+        level=level,
+        batch_size=batch_size,
+    )
+
+
+def _collect(
+    res: FitResult,
+    kind: BootstrapKind,
+    problems: list[_core.CompiledProblem],
+    preps: list[Prepared | None],
+    replicate_data: list[np.ndarray | None],
+    y_data: np.ndarray,
+    eta0: np.ndarray,
+    *,
+    statistic: Callable[[FitResult, pd.DataFrame], Any] | None,
+    level: float,
+    batch_size: int | None,
+) -> BootstrapResult:
+    """Estimate the replicates and summarize them (DESIGN.md §36.4–36.6).
+
+    ``preps[b]`` is ``None`` for a replicate that could not be compiled; ``problems`` holds the
+    others in order.
+    """
+    from flexpyirt.fit import _finish
+
+    spec = res._model
+    quad = res._quadrature
+    n_replicates = len(preps)
     runs = iter(_run_all(problems, eta0, res, batch_size))
     problem_iter = iter(problems)
     n_free = eta0.shape[0]
@@ -449,7 +600,7 @@ def bootstrap(
                     prep_r,
                     prob,
                     run,
-                    method=res._method,
+                    method=res._baem,
                     quadrature=quad,
                     se=None,
                     stacklevel=3,
@@ -461,8 +612,24 @@ def bootstrap(
             f"{n_replicates - int(converged.sum())} of {n_replicates} bootstrap replicates did "
             "not converge or could not be fitted; they are left out.",
             FlexpyirtWarning,
-            stacklevel=2,
+            stacklevel=4,
         )
+    return _summarize(res, kind, estimates, converged, eta0, level, stats, observed)
+
+
+def _summarize(
+    res: FitResult,
+    kind: BootstrapKind,
+    estimates: np.ndarray,
+    converged: np.ndarray,
+    eta0: np.ndarray,
+    level: float,
+    stats: np.ndarray | None,
+    observed: np.ndarray | None,
+) -> BootstrapResult:
+    """Build the :class:`BootstrapResult` from the replicate estimates (DESIGN.md §36.6)."""
+    n_free = eta0.shape[0]
+    spec = res._model
     labels = _labels(res.parameters, n_free, spec.is_multigroup)
     replicates = pd.DataFrame(estimates, columns=labels)
     used = estimates[converged]
@@ -493,3 +660,184 @@ def bootstrap(
         statistics=stats,
         observed=observed,
     )
+
+
+def _design_bootstrap(
+    res: FitResult,
+    data: Any,
+    *,
+    n_replicates: int,
+    key: jax.Array,
+    group: Any,
+    item_names: list[str] | None,
+    statistic: Callable[[FitResult, pd.DataFrame], Any] | None,
+    level: float,
+    batch_size: int | None,
+    weights: Any,
+    cluster: Any,
+) -> BootstrapResult:
+    r"""Design-based rescaling bootstrap with sampling weights and/or clusters (DESIGN.md §36.8).
+
+    The data are compiled once with the fit's weights; replicate :math:`b` changes only the
+    pattern counts, :math:`c_p^{(b)}=\sum_{i:\,y_i=p}w_i\frac{n_h}{n_h-1}r_{hc(i)}^{(b)}`
+    (Rao, Wu & Yue, 1992).
+    """
+    spec = res._model
+    y_raw = coerce_responses(data, spec, item_names=item_names)
+    codes_raw, group_names = coerce_groups(group, spec, y_raw.shape[0])
+    labels = np.asarray(group_names, dtype=object)[codes_raw] if spec.is_multigroup else None
+    table = res.parameters.copy()
+    table["value"] = table["estimate"]
+    table = table[list(TABLE_COLUMNS)]
+    y_in = np.where(y_raw < 0, np.nan, y_raw.astype(np.float64))
+    base = prepare(
+        spec,
+        y_in,
+        group=labels,
+        item_names=list(spec.item_names),
+        table=table,
+        weights=weights,
+        cluster=cluster,
+    )
+    n_rows = base.y.shape[0]
+    if n_rows != res.n_obs:
+        raise SpecificationError(
+            f"data has {n_rows} rows (with a positive weight) but the fit used {res.n_obs}; pass "
+            "the fitting data and weights."
+        )
+    if res._sum_weights is not None:
+        assert base.weights is not None
+        total = float(base.weights.sum())
+        if not np.isclose(total, res._sum_weights, rtol=1e-10, atol=0.0):
+            raise SpecificationError(
+                f"The weights sum to {total:.10g} but the fit's sum to {res._sum_weights:.10g}; "
+                "pass the fit's weights."
+            )
+    if (
+        res._n_clusters is not None
+        and base.n_clusters is not None
+        and base.n_clusters != res._n_clusters
+    ):
+        raise SpecificationError(
+            f"cluster= has {base.n_clusters} clusters but the fit had {res._n_clusters}; "
+            "pass the fit's clusters."
+        )
+    w = np.ones(n_rows) if base.weights is None else np.asarray(base.weights, dtype=np.float64)
+    psu = np.arange(n_rows) if base.cluster is None else np.asarray(base.cluster, dtype=np.int64)
+    strata = _design_strata(np.asarray(base.group, dtype=np.int64), psu)
+    draws, factor = _design_draws(key, strata, psu, n_replicates)
+    compiled = compile_problem(
+        spec, base.y, base.group, base.table, res._quadrature, weights=base.weights
+    )
+    n_pat = int(compiled.problem.counts.shape[0])
+    y_data = np.where(base.y < 0, np.nan, base.y.astype(np.float64))
+    eta0 = np.asarray(res._eta, dtype=np.float64)
+    problems: list[_core.CompiledProblem] = []
+    preps: list[Prepared | None] = []
+    replicate_data: list[np.ndarray | None] = []
+    for b in range(n_replicates):
+        w_b = w * factor * draws[b]
+        counts = np.bincount(compiled.inverse, weights=w_b, minlength=n_pat)
+        problems.append(replace(compiled.problem, counts=jnp.asarray(counts, dtype=jnp.float64)))
+        preps.append(replace(base, weights=w_b))
+        replicate_data.append(
+            np.repeat(y_data, draws[b], axis=0) if statistic is not None else None
+        )
+    return _collect(
+        res,
+        "nonparametric",
+        problems,
+        preps,
+        replicate_data,
+        y_data,
+        eta0,
+        statistic=statistic,
+        level=level,
+        batch_size=batch_size,
+    )
+
+
+def _mhrm_bootstrap(
+    res: FitResult,
+    data: Any,
+    *,
+    n_replicates: int,
+    key: jax.Array,
+    kind: BootstrapKind,
+    item_names: list[str] | None,
+    statistic: Callable[[FitResult, pd.DataFrame], Any] | None,
+    level: float,
+) -> BootstrapResult:
+    r"""Bootstrap an MH-RM fit by MH-RM refits, one replicate at a time (DESIGN.md §42.9).
+
+    Replicate :math:`b` is drawn as for a BA-EM fit (one group: rows resampled, or responses
+    simulated with the data's missing cells) with ``split(key)[b]``'s first half, and refitted by
+    :func:`flexpyirt._mhrm.fit_mhrm` with the fit's ``MHRM`` settings, the estimates as starting
+    values, no standard errors and the second half as its key. The replicate estimates therefore
+    include MH-RM's own Monte Carlo error, as the original estimate does.
+    """
+    from flexpyirt import _mhrm
+    from flexpyirt.simulate import simulate_responses
+
+    spec = res._model
+    method = res._method
+    assert isinstance(method, MHRM)
+    y, _ = _observed_data(res, data, None, item_names)
+    table = res.parameters.copy()
+    table["value"] = table["estimate"]
+    table = table[list(TABLE_COLUMNS)]
+    eta0 = np.asarray(res._eta, dtype=np.float64)
+    y_data = np.where(y < 0, np.nan, y.astype(np.float64))
+    columns = list(spec.item_names)
+    n_free = eta0.shape[0]
+    estimates = np.full((n_replicates, n_free), np.nan)
+    converged = np.zeros(n_replicates, dtype=bool)
+    observed = (
+        None
+        if statistic is None
+        else np.asarray(statistic(res, pd.DataFrame(y_data, columns=columns)), dtype=np.float64)
+    )
+    stats = None if observed is None else np.full((n_replicates, *observed.shape), np.nan)
+    keys = jax.random.split(key, n_replicates)
+    for b in range(n_replicates):
+        k_draw, k_fit = jax.random.split(keys[b])
+        if kind == "nonparametric":
+            rows = np.asarray(jax.random.randint(k_draw, (y.shape[0],), 0, y.shape[0]))
+            y_b = y_data[rows]
+        else:
+            sim = simulate_responses(res, n_obs=y.shape[0], key=k_draw)
+            y_b = np.array(sim.responses.to_numpy(dtype=np.float64), copy=True)
+            y_b[y < 0] = np.nan
+        try:
+            prep_b = prepare(spec, y_b, group=None, item_names=columns, table=table)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                fit_b = _mhrm.fit_mhrm(
+                    spec,
+                    prep_b,
+                    method=method,
+                    quadrature=res._quadrature,
+                    se=None,
+                    eta0=eta0,
+                    key=k_fit,
+                )
+        except SpecificationError:
+            continue
+        eta_b = np.asarray(fit_b._eta, dtype=np.float64)
+        ok = bool(fit_b.converged) and bool(np.all(np.isfinite(eta_b)))
+        converged[b] = ok
+        if not ok:
+            continue
+        estimates[b] = eta_b
+        if statistic is not None and stats is not None:
+            stats[b] = np.asarray(
+                statistic(fit_b, pd.DataFrame(y_b, columns=columns)), dtype=np.float64
+            )
+    if converged.sum() < n_replicates:
+        warnings.warn(
+            f"{n_replicates - int(converged.sum())} of {n_replicates} bootstrap replicates did "
+            "not converge or could not be fitted; they are left out.",
+            FlexpyirtWarning,
+            stacklevel=3,
+        )
+    return _summarize(res, kind, estimates, converged, eta0, level, stats, observed)

@@ -487,9 +487,11 @@ matplotlib のオブジェクトを返し（`fig.savefig(...)` で保存でき�
 
 - `item_probabilities(res, theta)`: カテゴリ確率 $P_{jk}(\theta)$（mirt の `probtrace()`）。項目・
   カテゴリ・`theta` ごとに 1 行。
-- `empirical_item_curve(res, data)`: 回答者を EAP の $\theta$ で並べて `n_bins` 個の等人数区間に分け
-  （mirt の `itemfit()` と同じ）、区間・カテゴリごとに `theta` の平均、人数 `n`、観測比率 `observed`、
-  その平均でのモデルの確率 `expected` を返す。
+- `empirical_item_curve(res, data)`: 回答者を EAP の $\theta$ で並べて `n_bins` 個（既定は 5）の
+  等人数区間に分け、区間・カテゴリごとに `theta` の平均、人数 `n`、観測比率 `observed`、その平均での
+  モデルの確率 `expected` を返す。各項目は、ほかの項目から求めた EAP で区間に分ける。その項目自身の
+  回答が得点に入っていると、正答した人ほど上の区間に移り、モデルが当てはまっていても点が曲線より急に
+  見えるためである。`leave_item_out=False` にすると、mirt の `itemfit()` と同じく全項目の EAP で分ける。
 - `wright_map_table(res, data)`: `persons`（EAP 推定値）と `items`（項目とカテゴリ $k\ge1$ ごとに、
   $P(Y\ge k\mid\theta)=1/2$ となる `location`。サーストン閾値で、2PL 項目では $b$）。
 
@@ -498,7 +500,7 @@ from flexpyirt import empirical_item_curve, item_probabilities, wright_map_table
 
 trace = item_probabilities(res, np.linspace(-3.0, 3.0, 7), items="q01")
 print(trace.head(3).round(3))  # item, category, theta, probability
-observed = empirical_item_curve(res, df, items=["q01"], n_bins=10)
+observed = empirical_item_curve(res, df, items=["q01"])
 print(observed.head(4).round(3))  # item, bin, theta, n, category, observed, expected
 wright = wright_map_table(res, df)
 print(wright.items.head(3).round(3))  # item, category, location
@@ -656,6 +658,33 @@ print((res_sw.parameters["se"] / res.parameters["se"]).describe())  # モデル�
 `vcov` から計算し、固定パラメタは分散に寄与しない（`a = 1` 固定の Rasch / PCM では `b_se = d_se` /
 `b1_se = d1_se`）。`se=None` のとき、または閾値に入るパラメタがすべて固定のときは NaN になる。
 
+**2 つのパラメタの同時楕円。** 同じ項目のパラメタの推定値は互いに相関しており、その共分散も `vcov` に
+入っている。`item_parameter_covariance(res, x, y)` は項目ごとに 2 つのパラメタの推定値と、`vcov` の
+$2\times2$ のブロック（`x_var`、`y_var`、`covariance`、`correlation`）を返す。`plot_parameter_ellipses()`
+はそれを推定値を中心とする入れ子の楕円として描く（既定では x 軸が $d$、y 軸が $a$）。
+
+```python
+from flexpyirt import item_parameter_covariance
+from flexpyirt.plotting import plot_parameter_ellipses
+
+ellipses = item_parameter_covariance(res)  # x = d, y = a
+print(ellipses.head(3).round(3))  # item, x, y, x_var, y_var, covariance, correlation
+ax_ellipses = plot_parameter_ellipses(res)  # 項目ごとの 1σ と 2σ の楕円
+```
+
+![d と a の同時楕円](images/plots/parameter_ellipses.png)
+
+- `radii=(1.0, 2.0)` はマハラノビス半径で、「1σ」と「2σ」にあたる。パラメタが 2 つのとき、この領域が
+  真値を含む確率は $1-e^{-r^2/2}$ で約 39% と 86% になり、1 つのパラメタの 68%・95% とは違う。
+  `radii=(2.4477,)` で 95% の領域を描く。凡例にこの確率を示す。内側の楕円ほど濃く塗る。
+- 傾きが相関を表す。$d<0$ の項目と $d>0$ の項目はたいてい逆向きに傾く。ほとんどの回答が 1 つの
+  カテゴリに偏ると、傾きと切片の効果を区別しにくくなるため。
+- `res.parameters["param"]` の任意の 2 つを組み合わせられる（3PL 項目の `"g"`、GRM 項目の `"d1"` と
+  `"d2"`、2 因子モデルの `"a1"` と `"a2"`）。固定パラメタがあると楕円は線分になる。多群モデルは群ごとに
+  色を変えて描く。
+- 楕円は推定に使った `se` の方法の共分散で描く（`se="sandwich"` ならロバストな楕円）。楕円は項目ごとで、
+  項目をまたぐ共分散は描かない。
+
 ### ブートストラップ
 
 `FitResult.bootstrap(data, key=...)` は推定に使ったデータと同じ形のデータを `n_replicates` 組作り、それらすべてで
@@ -680,8 +709,28 @@ print(m2_boot.p_value())  # (1 + #{M2* >= M2}) / (1 + B)
 
 標準誤差には数百、$p$ 値や区間にはもっと多く（999 程度）の反復を使う。各反復は推定結果のパラメタ表と EM の設定で、
 推定値から始める。収束しなかった反復（パラメトリックでは、あるカテゴリがまったく出なかった反復も）は警告を出して除く。
-標本ウェイトのある推定結果と、双因子・two-tier モデルでは使えない。mirt の `boot.mirt()` と、ブートストラップによる
-M2 検定の第 1 種の誤りのシミュレーションで照合済み。
+双因子・two-tier モデルでは使えない。mirt の `boot.mirt()` と、ブートストラップによる M2 検定の第 1 種の誤りの
+シミュレーションで照合済み。
+
+**標本ウェイトとクラスタ。** `weights=`（と `cluster=`）で推定した結果では、同じ `weights=` と `cluster=` を
+`kind="nonparametric"` と一緒に渡す。反復は標本設計に従う（Rao, Wu & Yue, 1992 のリスケーリング・ブートストラップ。
+R の survey パッケージと同じ）。各群（クラスタが群をまたぐときは 1 つの層）で $n$ 個のクラスタ（`cluster=` がなければ
+回答者）から $n-1$ 個を復元抽出し、ウェイトに $\frac{n}{n-1}$ と選ばれた回数を掛けて推定し直す。ブートストラップ SE は
+`se="sandwich"` と同じデザインベースの分散を推定する:
+
+```python
+boot_w = res_cl.bootstrap(
+    df,
+    n_replicates=20,
+    key=jax.random.key(3),
+    kind="nonparametric",
+    weights=sampling_weights,
+    cluster=schools,
+)
+```
+
+ウェイトやクラスタがあるとき、パラメトリック・ブートストラップは使えない（標本設計を無視するため）。R での再計算
+（survey パッケージの反復ウェイトと mirt による再推定）と、情報のある 2 段抽出の繰り返し標本のシミュレーションで照合済み。
 
 ### Wald 検定とプロファイル尤度区間
 
@@ -707,6 +756,11 @@ print(res.profile_ci(df, params=["q01.a", "q01.d"]))
 
 1 パラメタに数十回の推定し直しがかかるので、大きなモデルでは `params` を選ぶ。パラメタを固定した推定し直しが推定結果より
 はっきり高い尤度に達したら（ほかの局所最大）、その端点は警告とともに NaN になる。mirt の `wald()` と `PLCI.mirt()` と照合済み。
+
+標本ウェイトがあるときは、推定に使った `weights=`（と `cluster=`）を渡す。ウェイト付きの擬似尤度をプロファイルし、閾値に
+各パラメタのデザイン効果（`se="sandwich"` の分散をウェイト付き情報量の逆で割ったもの。`design_effect` の列。Rao &
+Scott, 1984）を掛けるので、区間は尤度の形を保ったまま、サンドイッチ SE と同じデザインベースの被覆を持つ。R での再計算
+（mirt の `survey.weights` による再推定）と照合済み。
 
 ## 7. スコアリング
 
@@ -976,11 +1030,82 @@ pv = lr.score(responses, covariates=background, method="PV", key=jax.random.key(
 ```
 
 この推算値は共変量で条件付けられている。これは二次分析で効く。推算値から計算した群平均や回帰係数は、共変量なしで
-引いた推算値のように 0 の方向へ縮まない（Mislevy, 1991）。推算値ごとに分析し、Rubin の規則で結果をまとめる。
+引いた推算値のように 0 の方向へ縮まない（Mislevy, 1991）。推算値ごとに分析し、Rubin の規則で結果をまとめる
+（Rubin, 1987）。`pool_plausible_values()` は各分析の推定値とその標本分散（または共分散行列）を受け取り、統合した推定値、
+全分散（推算値内と推算値間の和）、$t$ 分布による区間を返す。たとえば推算値を共変量に回帰する場合:
 
-潜在回帰は、単一群・1 次元・`Normal` の潜在分布のモデルで、`se="oakes"` か `"hessian"`、スコアリングは EAP・MAP・
-ML・WLE・PV で使える。適合度、情報量と信頼性、合計得点の表、等化は母集団の分布を 1 つ必要とするので、これらの
-モデルでは `SpecificationError` を出す。受験者ごとに共変量があるため、行がまとまるのは共変量も等しいときだけで、
+```python
+from flexpyirt import pool_plausible_values
+
+X = np.column_stack([np.ones(n), background[["ses", "girl"]].to_numpy()])
+estimates, covariances = [], []
+for m in range(pv.shape[1]):
+    y_m = np.asarray(pv)[:, m]
+    coef, *_ = np.linalg.lstsq(X, y_m, rcond=None)
+    resid = y_m - X @ coef
+    estimates.append(coef)
+    covariances.append(resid @ resid / (n - 3) * np.linalg.inv(X.T @ X))
+pooled = pool_plausible_values(
+    np.array(estimates),
+    np.array(covariances),
+    names=["intercept", "ses", "girl"],
+    df_complete=n - 3,
+)
+print(pooled.summary().round(3))
+```
+
+`df_complete` は完全なデータでの分析の自由度（ここでは $n-3$）。渡すと区間は Barnard と Rubin (1999) の小標本の自由度を
+使う。省くと大標本の規則になり、分析の自由度が数百以上なら十分に正確。`pooled.fraction_missing` は、潜在特性の
+測定誤差で失われた情報の割合。
+
+群が複数のとき（`with_groups()`）は、群ごとに切片と残差分散を持ち、共変量がないときと同じく群の `Normal` で決まる
+（参照群は 0 と 1 に固定）。係数は群で共有する:
+
+```python
+track = np.where(rng.random(n) < 0.5, "general", "vocational")
+lr_groups = (
+    Model.uniform(TwoPL(), items=lr_items)
+    .with_groups(general=Normal.standard(), vocational=Normal.free())
+    .equal_across_groups(items=None)
+    .with_latent_regression(["ses", "girl"])
+)
+lr_mg = fit(lr_groups, responses, group=track, covariates=background)
+print(lr_mg.latent[["group", "mean", "var", "beta_ses", "beta_girl"]])
+```
+
+群ごとに別の係数にするには、パラメタ表でその群の `beta_*` 行に別の `free_id` を入れ（`-1` なら新しい番号）、表を渡す:
+
+```python
+table = lr_groups.parameter_table(responses, group=track)
+own = (table["group"] == "vocational") & table["param"].str.startswith("beta_")
+table.loc[own, "free_id"] = -1
+lr_own = fit(lr_groups, responses, group=track, covariates=background, table=table)
+```
+
+どの群の中でも定数の共変量（群の指示変数など）は、自由な群平均と重なるので `IdentificationError` になる。
+
+確認的な 2〜3 因子（`with_factors()`）では、共変量ごとに因子ごとの係数 `beta_<名前>_<m>`（因子 `m`）があり、
+因子の平均・分散・相関が切片と残差の共分散になる: $\boldsymbol\theta_i\sim N(\boldsymbol\mu+B^\top\mathbf x_i,\Sigma)$。
+ある因子の回帰から共変量を外すには、パラメタ表でその `beta_<名前>_<m>` の行を 0 に固定する。
+
+```python
+lr2 = (
+    Model.uniform(TwoPL(), items=lr_items)
+    .with_factors({"reading": lr_items[:5], "math": lr_items[5:]}, correlated=True)
+    .with_latent_regression(["ses", "girl"])
+)
+res2 = fit(lr2, responses, covariates=background)
+res2.latent[["beta_ses_1", "beta_ses_2", "cor_12"]]
+```
+
+潜在回帰は、すべての群が `Normal` の潜在分布の、1 次元モデルと確認的な 2〜3 因子のモデル（bifactor・two-tier・
+探索的モデルは除く。格子は直積で、`Quadrature.qmc()` は使えない）で、`se` はどれでも（調査データ向けの標本ウェイトとクラスタつきのサンドイッチも）、スコアリングは EAP・
+MAP・ML・WLE・PV で使える。推定後、受験者の事前分布が要る統計量には共変量をもう一度渡す。`item_fit()`、`person_fit()`、`local_dependence()`、
+`m2()`（欠測なしのデータ）、`jsi()`、`score(method="EAPsum")` は `covariates=` を取り、
+`simulate_responses(res, covariates=, key=)` は行ごとに 1 人をシミュレートする。S-X2・LD・M2 の期待値は受験者それぞれの
+事前分布についての和で、EAPsum も本人の事前分布を使う。情報量の曲線と真値等化は項目パラメタだけを使うので、いつもどおり
+使える。周辺信頼性、`summed_score_table()`、観測得点等化、`score_distribution()`、`scale_table()`、`project()`、`dif()` は、
+潜在特性の母集団分布が 1 つ必要だが潜在回帰にはそれがないので、`SpecificationError` を出す。受験者ごとに共変量があるため、行がまとまるのは共変量も等しいときだけで、
 連続の共変量があると推定に時間がかかる。
 
 ### 複数の初期値
@@ -1160,7 +1285,9 @@ joint = mg.lagrange(mg_df, [["focal.q01.a", "focal.q01.d"]], group=group)  # df 
 
 統計量は、制約したモデルの推定値での、解放したモデルのスコアと観測情報量による $\mathbf s^\top\mathbf I^{-1}\mathbf s$ で、
 尤度比検定と漸近的に同等。mirt から組み立て直した値と照合済み（mirt 自身の `lagrange()` は誤った違う値を返す。
-[精度と検証](accuracy.ja.md) を参照）。
+[精度と検証](accuracy.ja.md) を参照）。標本ウェイトがあるときは、推定に使った `weights=`（と `cluster=`）を渡す。
+統計量はウェイト付きスコアのデザインベースの分散を使う（Boos, 1992 と Rao, Scott & Skinner, 1998 の一般化スコア検定）。
+R での再計算と照合済み。
 
 ### 観測得点による DIF（Mantel–Haenszel、ロジスティック回帰）
 
@@ -1348,8 +1475,34 @@ print(lltm.parameters.query("param == 'd'")[["item", "estimate", "se"]].head(3))
 - `param="a"` なら切片の代わりに 2PL 項目の傾きを構造化する。`design` にない項目は自分のパラメタを持つ。
 - デザインは列について最大階数であること。構造化した項目パラメタは `parameters` に派生値（`free` は偽）として、デルタ法の
   標準誤差つきで現れる。スコアリング、適合度、その他のメソッドはそれを与えられた値として使う。
-- 単一群・1 次元のモデル。EM はそのままの形。`se="oakes"`、`"hessian"`、`None`。結果の JSON 保存はまだできない。
-- TAM（`tam.mml(A = )`、`tam.mml.2pl(A = )`）と照合済み。係数の標準誤差は TAM と違う（[精度と検証](accuracy.ja.md)）。
+- 多母集団では係数は群に共通。構造化したパラメタは群の間で等しく、アンカー項目と同じく群の尺度をつなぐ。多因子・
+  bifactor・two-tier のモデルも同じように使える。
+- EM はそのままの形か SQUAREM（`BAEM(squarem=True)`）、複数の初期値（`n_starts=`）。`se` はすべて使え、標本ウェイト（`weights=`。`se="sandwich"` と `cluster=` も）に対応する。結果はほかと同じく JSON に保存して
+  読み戻せる。
+- TAM（`tam.mml(A = )`、`tam.mml.2pl(A = )`。PCM / GPCM のデザインと、傾きと切片を同時に構造化したデザイン、2 群、2 因子も）と照合済み。
+  係数の標準誤差は TAM と違う（[精度と検証](accuracy.ja.md)）。
+
+**多値項目（LPCM）。** `design` の索引を `(item, param)` にすると、PCM・GPCM・GRM 項目のカテゴリ切片
+$d_{jk}$ に 1 行ずつ与えられる。これが線形部分得点モデル（Fischer & Ponocny, 1994）。次の例では項目の位置が
+特徴で決まり、ステップは全項目に共通（$d_{jk}=k\,(\beta_0+\beta_1 f_j)+\sum_{h=2}^{k}\tau_h$）:
+
+```python
+rows = [(item, f"d{k}") for item in grm_df.columns for k in (1, 2, 3)]
+lpcm_design = pd.DataFrame(
+    {
+        "location": [float(k[1:]) for _, k in rows],  # k * location
+        "late_item": [float(k[1:]) * (item in ("s4", "s5")) for item, k in rows],
+        "step2": [float(k in ("d2", "d3")) for _, k in rows],
+        "step3": [float(k == "d3") for _, k in rows],
+    },
+    index=pd.MultiIndex.from_tuples(rows),
+)
+lpcm_spec = Model.uniform(PCM(n_categories=4), items=grm_df.columns)
+lpcm = fit(lpcm_spec.with_item_design(lpcm_design), grm_df)
+print(lpcm.item_design)
+```
+
+同じ索引で複数のパラメタも同時に構造化できる（2PL 項目の行 `("q01", "a")` と `("q01", "d")` など）。
 
 ## 13. 求積格子の選び方
 
@@ -1592,10 +1745,15 @@ print(proj_lka.items[["item", "a", "d"]].round(3))
   （Chalmers et al., 2026）。
 - `factor=` で別の因子を選べる。2 層モデルの主因子、または確認的モデル（`with_factors()`）の任意の因子。
   その因子の平均は 0、分散は 1 でなければならない。
-- どの方法も 2PL と GRM の項目だけを受け付ける。射影はこれらのロジスティック核について導かれ、確かめられている。
-  それ以外の項目モデル（3PL、4PL、GPCM、名義）は `SpecificationError`。
+- 項目モデル。どの方法も 2PL、GRM、3PL、4PL の項目を受け付ける。3PL・4PL の項目はロジスティックの部分だけを射影する。
+  周辺曲線の下側・上側の漸近線は双因子モデルの `g`・`u` そのものなので、その値のままにする（`"MML"` でも同じで、傾きと
+  切片だけを推定する。mirt の `pirt()` は `pars=` で固定しない限り `g` を推定し直す）。GPCM、名義、ユーザー定義の項目は
+  `"MML"` だけで射影する。閉じた式は上のようなロジスティック曲線にだけ成り立つため。傾きが固定の項目（Rasch、PCM）は
+  `SpecificationError`。射影後の傾きは双因子モデルの傾きより小さくなるので、射影するには 2PL・GPCM の項目として推定する。
 - 射影モデルの `loglik` は最大化した値ではないので、双因子モデルとの尤度比検定には使わない。
-  多群、標本ウェイト、`Normal` 以外の潜在分布には対応していない。
+  多群、`Normal` 以外の潜在分布には対応していない。
+- `weights=` で推定したモデルは同じウェイトで射影する: `project(result, data, weights=w)`（ウェイトの和が同じか確かめる）。
+  射影も推定と同じく重み付きになり、`fit(..., weights=)` と同じく `"MML"` の標準誤差はウェイトを度数として扱い、警告が出る。
 
 ## 15. 尺度リンキング
 
@@ -1746,6 +1904,24 @@ irt_equate(form1, form3, link=chain, se=True)
 
 標準誤差では母集団の求積の重みを固定する（equateIRT や `link()` の標準誤差と同じ）。equateIRT（`direc()`、
 `chainec()`、`score(se = TRUE)`）と照合済み。
+
+**複数フォームの同時リンキング.** `link_multiple()` は、2 つずつではなく、すべての共通項目から 1 回の推定で全フォームを
+基準フォームの尺度にリンクする（多重等化係数; Haberman, 2009; Battauz, 2017）。共通項目でつながっていればどんな計画でも
+よく、最後のフォームが最初のフォームと項目を共有する循環も扱える。方法は `"haebara"`（既定）、`"stocking_lord"`、
+`"mean_mean"`、`"mean_geometric_mean"` で、共通項目は 2 値に限る。各フォームから基準へのリンクは全フォームのパラメタに
+ついての標準誤差を持つ `LinkResult` で、`between()` は任意の 2 つのフォームを、リンク間の相関を保ってリンクする。
+`scale_table(..., link=, se=True)` はフォームの得点を基準の尺度で、変換そのものの標準誤差（`theta_conversion_se`、
+`scale_score_conversion_se`）つきで出す。測定誤差 `theta_se` / `scale_score_se` とは別に出す。
+
+```text
+multi = link_multiple({"y2024": f24, "y2025": f25, "y2026": f26}, base="y2024")
+print(multi.constants)                       # form, A, A_se, B, B_se
+irt_equate(f26, f24, link=multi.links["y2026"], se=True)
+lk = multi.between("y2025", "y2026")         # y2025 -> y2026
+scale_table(f26, slope=10.0, intercept=50.0, link=multi.links["y2026"], se=True)
+```
+
+equateMultiple（`multiec()`、`score(se = TRUE)`）と照合済み。
 
 ### 多次元モデル
 
@@ -2099,6 +2275,7 @@ except SpecificationError as e:
 
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
 - Anderson, D. G. (1965). Iterative procedures for nonlinear integral equations. *Journal of the ACM*, 12(4), 547–560.
+- Barnard, J., & Rubin, D. B. (1999). Small-sample degrees of freedom with multiple imputation. *Biometrika*, 86(4), 948–955.
 - Binder, D. A. (1983). On the variances of asymptotically normal estimators from complex surveys. *International Statistical Review*, 51(3), 279–292.
 - Bock, R. D. (1972). Estimating item parameters and latent ability when responses are scored in two or more nominal categories. *Psychometrika*, 37(1), 29–51.
 - Bock, R. D., & Aitkin, M. (1981). Marginal maximum likelihood estimation of item parameters: Application of an EM algorithm. *Psychometrika*, 46, 443–459.
@@ -2150,6 +2327,7 @@ except SpecificationError as e:
 - Rao, C. R. (1948). Large sample tests of statistical hypotheses concerning several parameters with applications to problems of estimation. *Mathematical Proceedings of the Cambridge Philosophical Society*, 44(1), 50–57.
 - Reckase, M. D. (2009). *Multidimensional Item Response Theory*. Springer.
 - Reckase, M. D., & McKinley, R. L. (1991). The discriminating power of items that measure more than one dimension. *Applied Psychological Measurement*, 15(4), 361–373.
+- Rubin, D. B. (1987). *Multiple imputation for nonresponse in surveys*. Wiley.
 - Rudner, L. M. (2001). Computing the expected proportions of misclassified examinees. *Practical Assessment, Research, and Evaluation*, 7, Article 14.
 - Rudner, L. M. (2005). Expected classification accuracy. *Practical Assessment, Research, and Evaluation*, 10, Article 13.
 - Ruscio, J., & Roche, B. (2012). Determining the number of factors to retain in an exploratory factor analysis using comparison data of known factorial structure. *Psychological Assessment*, 24(2), 282–292.

@@ -280,7 +280,7 @@ def dif_tests(
             tables=tables,
             group=group,
             item_names=item_names,
-            method=result._method,
+            method=result._baem,
             quadrature=result._quadrature,
             se=None,
         )

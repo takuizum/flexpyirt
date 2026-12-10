@@ -209,17 +209,21 @@ def test_json_round_trip_and_default_key_absent() -> None:
         mix = fit(spec, df, method=BAEM(tol=1e-3, asymptote_m_step="mixture"), se=None)
         joint = fit(spec, df, method=BAEM(tol=1e-3), se=None)
     raw = json.loads(mix.to_json())
-    assert raw["schema_version"] == SCHEMA_VERSION == 13
+    assert raw["schema_version"] == SCHEMA_VERSION == 17
     assert raw["method"]["asymptote_m_step"] == "mixture"
-    assert FitResult.from_json(mix.to_json())._method.asymptote_m_step == "mixture"
+    assert FitResult.from_json(mix.to_json())._baem.asymptote_m_step == "mixture"
     assert "asymptote_m_step" not in json.loads(joint.to_json())["method"]
-    assert FitResult.from_json(joint.to_json())._method.asymptote_m_step == "joint"
+    assert FitResult.from_json(joint.to_json())._baem.asymptote_m_step == "joint"
     # A version-10 file (before ``anderson``) carries the key; a version-9 file cannot.
     del raw["method"]["anderson"]
     del raw["method"]["warmup_dtype"]  # added in version 12
     del raw["model"]["latent_regression"]  # added in version 13
+    del raw["model"]["item_design"]  # added in version 14
+    del raw["model"]["design_features"]  # added in version 14
+    del raw["model"]["copulas"]  # added in version 15
+    del raw["model"]["exploratory"]  # added in version 16
     raw["schema_version"] = 10
-    assert FitResult.from_json(json.dumps(raw))._method.asymptote_m_step == "mixture"
+    assert FitResult.from_json(json.dumps(raw))._baem.asymptote_m_step == "mixture"
     raw["schema_version"] = 9
     with pytest.raises(SpecificationError, match="asymptote_m_step"):
         FitResult.from_json(json.dumps(raw))
@@ -227,7 +231,12 @@ def test_json_round_trip_and_default_key_absent() -> None:
 
 @pytest.mark.slow
 def test_mixture_under_anderson_same_maximum() -> None:
-    """The mixture M-step inside Anderson-accelerated EM (DESIGN.md §15.50) keeps the maximum."""
+    """The mixture M-step inside Anderson-accelerated EM (DESIGN.md §15.50) keeps the maximum.
+
+    One ``g`` is estimated at its lower bound. With that coordinate on the logit scale every
+    Anderson candidate was rejected and the fit did not stop (#265); on the natural scale it
+    stops long before ``max_iter``.
+    """
     df = _data_3pl()
     spec = Model.uniform(ThreePL(), items=df.columns)
     joint, _ = _both(spec, df)
@@ -236,3 +245,5 @@ def test_mixture_under_anderson_same_maximum() -> None:
         warnings.simplefilter("ignore", FlexpyirtWarning)
         mix = fit(spec, df, method=method, se=None)
     _assert_same(joint, mix)
+    assert joint.items["g"].min() < 1e-6
+    assert mix.n_iter < 5000

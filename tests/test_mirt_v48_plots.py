@@ -165,7 +165,9 @@ def test_empirical_item_curve_matches_mirt_itemfit_tables(name: str) -> None:
     ref = _ref(name)
     data, groups = _data(name)
     n_bins = int(_bundle()["meta"]["n_bins"])
-    out = empirical_item_curve(_at_mirt(name), data, n_bins=n_bins, group=groups)
+    out = empirical_item_curve(
+        _at_mirt(name), data, n_bins=n_bins, leave_item_out=False, group=groups
+    )
     expected_columns = ["item", "bin", "theta", "n", "category", "observed", "expected"]
     if name == "twogroup":
         expected_columns = ["group", *expected_columns]

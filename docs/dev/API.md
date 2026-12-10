@@ -164,6 +164,37 @@ res_ms = fit(spec, df, n_starts=8, key=jax.random.key(0))  # res_ms.starts lists
   posterior information in both `se="oakes"` and `se="hessian"`. Priors on latent-distribution
   parameters raise `SpecificationError`.
 
+## 6.4 Copula IRT (DESIGN §40; not in the user documentation yet)
+
+```python
+from flexpyirt import Model, TwoPL, fit
+from flexpyirt.copulas import Frank, BoundaryMixture
+from flexpyirt.factor_copula import FactorCopula
+
+# A. Residual dependence inside testlets: the item response functions stay as they are.
+spec = Model.uniform(TwoPL(), items=df.columns).with_copula(
+    testlets={"passage1": ["q01", "q02", "q03"], "passage2": ["q07", "q08"]},
+    copula={"passage1": Frank(), "passage2": BoundaryMixture()},
+)
+res = fit(spec, df)
+res.copulas  # testlet, copula, items, delta, delta_se, kendall_tau, kendall_tau_se
+res.local_dependence(df).pairs  # what the copulas leave unexplained
+res.m2(df)
+
+# B. Items linked to the latent variable by a copula instead of a logistic curve.
+spec = Model.from_items({name: FactorCopula(4, link="gumbel") for name in df.columns})
+res = fit(spec, df)
+```
+
+- The copulas of A are `Frank`, `CookJohnson`, `BoundaryMixture` and `GumbelHougaard`
+  (`flexpyirt.copulas`). One or several groups, one factor, `Normal` latent distributions. With
+  several groups each group has its own `delta_<testlet>` row; the same `free_id` in the parameter
+  table makes them equal across groups.
+- DESIGN §40.6 lists what works with A and how each feature is defined under testlet dependence.
+  `simulate_responses(spec, parameters=bank, dependence={"passage1": 2.0, ...})` simulates from a
+  `Model`; `item_information()` of a testlet item is the information of its response alone.
+- The links of B are `"normal"`, `"frank"`, `"gumbel"` and `"survival_gumbel"`. One factor only.
+
 ## 7. Main classes and functions
 
 The tools that need no fitted model (`polychoric` to `logistic_dif` in the table below, except
@@ -186,13 +217,15 @@ one (DESIGN.md §16.18).
 | `dif_screen`, `dif_effect_sizes` | function | DIF workflow for unidimensional multiple-group models: screening every item with anchor purification (`strategy="all_others"` / `"sequential_free"` / `"sequential_constrain"`, likelihood-ratio or Wald tests; returns a `DIFScreenResult` with `table`, `history`, `flagged_items`, `anchor_items` and the final `fit`) and effect sizes (signed / unsigned expected-score differences, ESSD, RMSD, a test row). `FitResult.dif(..., test="wald")` adds Wald tests (DESIGN §16.22) |
 | `project` | function | Projective IRT: a unidimensional `FitResult` on one factor of a bifactor, two-tier or confirmatory fit (`method="MML"`, `"logistic_kernel"`, `"normal_ogive"`; DESIGN.md §32) |
 | `link` | function | Differentiable IRT scale linking (Haebara / Stocking–Lord, non-symmetric & symmetric; `transformation=` for a diagonal, orthogonal or oblique $\mathbf A$ in multidimensional models); returns a `LinkResult` |
-| `LinkResult` | class | Scale-linking result (`A`, `B`, `A_se`, `B_se`, `vcov`, `criterion`, `transformation`, `items`, `transform_theta`, `summary`) |
+| `LinkResult` | class | Scale-linking result (`A`, `B`, `A_se`, `B_se`, `vcov`, `criterion`, `transformation`, `items`, `transform_theta`, `inverse`, `summary`) |
+| `link_chain` | function | Composes consecutive links into one, with standard errors over every form |
+| `link_multiple` | function | Simultaneous linking of several forms (multiple equating coefficients: Haebara, Stocking–Lord, mean–mean, mean–geometric mean); returns a `MultipleLinkResult` (`links`, `constants`, `vcov`, `between`, `summary`) |
 | `screen_common_items` | function | Common-item screening for linking and item parameter drift (robust z, displacement, expected-score RMSD; iterative purification with `link()`); returns a `CommonItemScreeningResult` |
 | `CommonItemScreeningResult` | class | Screening result (`table`, `link`, `initial_link`, `kept_items`, `removed_items`, `history`, `flagged_items`, `summary`) |
 | `stack_screening_tables` | function | Stacks the screening tables of several administrations with an `administration` column |
 | `irt_equate` | function | IRT true-score / observed-score equating of the summed scores of a new form to an old form on one scale (or through a `LinkResult`); returns an `IRTEquatingResult` (`table`, `new_distribution`, `old_distribution`, `summary`) |
 | `score_distribution` | function | Model-implied summed-score distribution of a form (items, group) in its fitted population |
-| `scale_table` | function | Raw-to-scale table: $\theta$ per summed score (true score or EAPsum), its SE, and a clipped, rounded linear scale score |
+| `scale_table` | function | Raw-to-scale table: $\theta$ per summed score (true score or EAPsum), its SE, and a clipped, rounded linear scale score; on a link's target scale with `link=`, and the conversion's own SEs with `se=True` |
 | `polychoric` | function | Polychoric / tetrachoric correlation matrix (two-step ML, smoothing); returns a `PolychoricResult` |
 | `parallel_analysis`, `velicer_map`, `empirical_kaiser` | function | Number-of-dimensions diagnostics; return `ParallelAnalysisResult`, `MAPResult`, `EmpiricalKaiserResult` (frozen dataclasses with `n_factors`) |
 | `comparison_data` | function | Comparison-data method (Ruscio & Roche, 2012); returns `ComparisonDataResult` |
@@ -204,8 +237,8 @@ one (DESIGN.md §16.18).
 | `model_parallel_analysis`, `dimensionality` | function | Model-based parallel analysis of a `FitResult`; the ensemble report. Return `ModelParallelAnalysisResult`, `DimensionalityResult` |
 | `item_information`, `test_information`, `expected_score` | function | Item / test information (with the conditional SE) and expected scores of a `FitResult` at given `theta`; return DataFrames indexed by `theta` (DESIGN §18.2) |
 | `information_matrix` | function | Test (or one item's) Fisher information matrix at given `theta`, a `(T, D, D)` array; for multidimensional models `item_information` / `test_information` take `direction=` (directional information and the composite SE) and `theta` of shape `(T, D)`, indexed by a factor-name `MultiIndex` (DESIGN §18.3) |
-| `item_probabilities`, `empirical_item_curve`, `wright_map_table` | function | The numbers behind the plots: trace lines (long DataFrame), observed category proportions in equal-count bins of EAP $\theta$ beside the model, and the person scores and Thurstonian item thresholds of a Wright map (`WrightMapTable(persons, items)`) (DESIGN §21) |
-| `flexpyirt.plotting` | module | `plot_item_curves` (with observed proportions; one curve per group = DIF plot), `plot_information`, `plot_expected_score`, `plot_wright_map`; matplotlib from the optional extra `flexpyirt[plot]`, imported lazily (`MissingDependencyError` without it) (DESIGN §21) |
+| `item_probabilities`, `empirical_item_curve`, `wright_map_table`, `item_parameter_covariance` | function | The numbers behind the plots: trace lines (long DataFrame), observed category proportions in equal-count bins of EAP $\theta$ beside the model, the person scores and Thurstonian item thresholds of a Wright map (`WrightMapTable(persons, items)`), and each item's estimates of two parameters with their $2\times2$ block of `vcov` (DESIGN §21) |
+| `flexpyirt.plotting` | module | `plot_item_curves` (with observed proportions; one curve per group = DIF plot), `plot_information`, `plot_expected_score`, `plot_wright_map`, `plot_parameter_ellipses` (1σ / 2σ ellipses of two item parameters); matplotlib from the optional extra `flexpyirt[plot]`, imported lazily (`MissingDependencyError` without it) (DESIGN §21) |
 | `reliability`, `summed_score_table` | function | Marginal and empirical reliability; the summed-score EAP table (also `FitResult.score(method="EAPsum")`). Return DataFrames |
 | `summed_score_distribution` | function | Lord–Wingersky / Poisson-binomial kernel on category probabilities (DESIGN §18.1) |
 | `compare_fits` | function | Model-comparison table over fits of the same data: `n_params`, `loglik`, AIC, SABIC, HQ, BIC and likelihood-ratio tests against the previous row (mirt's `anova()`; DESIGN §24.1) |

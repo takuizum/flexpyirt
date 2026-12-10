@@ -73,9 +73,12 @@ The largest differences allowed by the tests. In practice most cases agree far m
 | DIF screening, Wald tests and effect sizes | `DIF()` with `scheme = "drop"`, `"drop_sequential"` and `"add_sequential"`, `DIF(Wald = TRUE)`, the computation behind `DRF()`, `empirical_ES()` and `RMSD_DIF()` |
 | Common-item screening | separate `mirt()` calibrations with a base-R recomputation of the robust z, displacement and RMSD, of the removal order and of the linking constants at every step; equateIRT's `dif.test` as a cross-check of the drifted items |
 | IRT equating and raw-to-scale tables | equateIRT's true-score and observed-score equating, SNSequate's `irt.eq()`, and a recomputation from mirt's `expected.test()`, `probtrace()`, `testinfo()` and `fscores(method = "EAPsum")` with equate's equipercentile equating |
+| Equated-score SEs, chains and simultaneous linking of several forms | equateIRT's `direc()`, `chainec()` and `score(se = TRUE)`; equateMultiple's `multiec()` (Haebara, Stocking–Lord, mean–mean and mean–geometric-mean multiple equating coefficients and their SEs) and its `score(se = TRUE)`; the SEs of `scale_table(se=True)` against central differences |
 | Classification accuracy and consistency | cacIRT's `class.Lee()`, `Lee.poly.D()` / `Lee.poly.P()` and `Rud.D()` / `Rud.P()`, and a recomputation from mirt's `probtrace()`, `expected.test()` and `testinfo()` |
 | The numbers behind the plots | `itemfit(..., return.tables = TRUE)` for the empirical item curves, `probtrace()` for the trace lines, and `uniroot()` on `probtrace()` and TAM's `tam.threshold()` for the Thurstonian thresholds |
 | Projective IRT | mirt's `pirt()` on `bfactor()` fits: the MML estimates with Oakes, complete-data and Hessian SEs, and the logistic-kernel and normal-ogive closed forms with delta-method SEs |
+| Latent regression | `mirt(..., covdata =, formula =)` for 2PL, GRM and Rasch models and for a 2PL with two correlated factors (`formula = list(F1 = ..., F2 = ...)`): estimates, log-likelihood, EAP and MAP scores; the standard errors through the log-likelihood (see below). With several groups, mirt's `multipleGroup()` has no latent regression, so the equivalent single-group models with a group indicator (and its products with the covariates) are compared with mirt, and a free focal variance with an independent R implementation of the marginal likelihood that agrees with mirt's. The cross-product and sandwich standard errors (also with sampling weights and clusters) are compared with an independent R implementation of the marginal likelihood and its per-person scores, since mirt has no weights or clusters with covariates. After the fit, infit / outfit, person fit and test information are compared with mirt; S-X2, summed-score EAPs, LD statistics, M2 and JSI with each person's prior are compared with an R recomputation, because mirt's S-X2 and EAPsum ignore the covariates and its M2 and LD do not support latent regression |
+| Pooling plausible values (`pool_plausible_values`) | mitools' `MIcombine()` (pooled estimates, total covariance, degrees of freedom, fraction of missing information) and mice's `pool.scalar()`, also with the small-sample degrees of freedom, to about $10^{-14}$ |
 | Model comparison (`compare_fits`) | `anova(mod1, mod2, ...)` for Rasch / 2PL / 3PL, PCM / GPCM and nested two-group models: the whole table to $10^{-10}$ |
 | Simulation (`simulate_responses`) | Random numbers cannot match R's, so: the same parameters, $\theta$ and uniform numbers give `probtrace()`'s probabilities and the same responses as in R; simulated category and summed-score distributions agree with the model within Monte Carlo error, and refitting recovers the parameters |
 | Robust standard errors | `mirt(..., SE.type = "crossprod")` and `SE.type = "sandwich"`: whole covariance matrices at mirt's estimates, and standard errors from a full fit |
@@ -173,7 +176,8 @@ parts.
 | V57 | Weighted and cluster-robust sandwich SEs | 2PL with 40 schools and unequal weights; two groups with 30 schools | mirt's weighted Oakes covariance + per-person scores by `numDeriv` |
 | V58 | Mixture M-step for 3PL / 4PL | the V11 cases, with SQUAREM | the V11 references |
 | V59 | `float32` warmup | the V11 and V14 cases; 2PL, GRM, two groups, EH, MAP | the references of those cases; fits without warmup |
-| V61 | Projective IRT | bifactor 2PL (Ip, 2010, Table 3) and bifactor GRM | `pirt()` on `bfactor()` fits |
+| V61 | Projective IRT | bifactor 2PL (Ip, 2010, Table 3), GRM, 3PL, GPCM and nominal models; a weighted fit | `pirt()` on `bfactor()` fits |
+| V70 | Simultaneous linking of several forms | five 2PL forms and five 3PL forms with a cycle of common items; all four methods, two base forms; equated scores with SEs | equateMultiple `multiec()`, `score()` |
 
 Tolerances of the cases that are not plain comparisons of fitted models with mirt:
 
@@ -274,7 +278,7 @@ The complete validation plan, with every case, mirt call and measured difference
 
 - **Standard errors of design coefficients in TAM.** For a design matrix (`tam.mml(A = )`), TAM's
   `se.xsi` are smaller than the inverse observed information (0.017 against 0.040 in a tested
-  LLTM), so flexpyirt's standard errors of item design coefficients differ from TAM's while the
+  LLTM, 0.009 against 0.038 in a tested LPCM), so flexpyirt's standard errors of item design coefficients differ from TAM's while the
   estimates agree; flexpyirt's equal those from a numerical Hessian of the log-likelihood.
 - **Fourth-power MAP in EFA.dimensions.** EFA.dimensions (0.1.9.3) computes its "4th power" MAP statistic with a matrix power, $(\operatorname{tr}(R^{*4})-p)/(p(p-1))$, not by raising each partial correlation to the fourth power as Velicer, Eaton & Fava (2000) do (its values can exceed 1). flexpyirt uses the elementwise power; the squared version agrees with EFA.dimensions and psych.
 - **Sum-score DETECT in sirt's `conf.detect()`.** With `use_sum_score = TRUE` and the default

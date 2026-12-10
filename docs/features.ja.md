@@ -46,7 +46,7 @@ flexpyirt でできることを、分野ごとにまとめる。最後の列の�
 | スコアリング | EAP・MAP・ML・WLE（1–3 因子、標準誤差つき）および plausible values（`PV`、1–3 因子、明示的な JAX PRNG `key`）。ベイズ手法は群ごとの潜在分布を事前分布に使う | ✓ |
 | 合計得点 | 項目のカテゴリ確率を与えたときの合計得点の分布（`summed_score_distribution()`）。Lord–Wingersky 再帰（2 値項目では Poisson 二項分布）、その対数空間版、FFT による方法、正規・精密化正規・Poisson 近似。`jit`・`vmap`・自動微分に対応 | ✓ |
 | 情報関数と信頼性 | 自動微分によるすべての項目モデルの項目・テスト情報量（`item_information()`、条件付き標準誤差つきの `test_information()`）、期待得点とテスト特性曲線（`expected_score()`）、周辺信頼性・経験的信頼性（`reliability()`）、合計得点 EAP の表（`summed_score_table()`）と `score(method="EAPsum")`。これらは 1 次元モデル（単一群・多母集団）。確認的・双因子・two-tier モデルでは情報行列（`information_matrix()`）、方向別の情報量（`direction=` を渡した `item_information()` / `test_information()`）と期待得点 | ✓ |
-| 図 | EAP の $\theta$ の区間ごとの観測比率つき項目特性曲線（群ごとにも描け、DIF の図になる）、標準誤差つきの項目・テスト情報量、テスト特性曲線、Wright マップ（`flexpyirt.plotting`。matplotlib は `flexpyirt[plot]`）。数値は `item_probabilities()`、`empirical_item_curve()`、`wright_map_table()` が返し、mirt の `itemfit()` の表・`probtrace()`、TAM の `tam.threshold()` と照合済み。1 次元モデル | ✓ |
+| 図 | EAP の $\theta$ の区間ごとの観測比率つき項目特性曲線（群ごとにも描け、DIF の図になる）、標準誤差つきの項目・テスト情報量、テスト特性曲線、Wright マップ、共分散から描く 2 つの項目パラメタの 1σ・2σ の同時楕円（`flexpyirt.plotting`。matplotlib は `flexpyirt[plot]`）。数値は `item_probabilities()`、`empirical_item_curve()`、`wright_map_table()` が返し、mirt の `itemfit()` の表・`probtrace()`、TAM の `tam.threshold()` と照合済み。1 次元モデル | ✓ |
 | 分類の正確さ | カット得点による分類の正確さと一貫性、一貫性の Cohen の κ、カットごとの偽陽性・偽陰性率、カテゴリごとの指標（`classification_accuracy()`: 合計得点上のカットの Lee, 2010 と $\theta$ 上のカットの Rudner, 2001, 2005。推定された潜在分布で積分、または受検者の推定値で平均）。1 次元モデル（単一群・多母集団） | ✓ |
 
 ## 適合度と DIF
@@ -63,7 +63,7 @@ flexpyirt でできることを、分野ごとにまとめる。最後の列の�
 
 | 機能 | 内容 | 照合 |
 |---|---|---|
-| 尺度リンキング | 微分可能な特性曲線法リンキング（`link()`, `LinkResult`: Haebara・Stocking–Lord の非対称・対称版、Ogasawara デルタ法 SE、項目・$\theta$ の変換。2PL・3PL・4PL・GRM・GPCM・名義反応モデルと混在形式の共通項目、および確認的 2・3 因子モデルの対角・直交・斜交変換 $\boldsymbol\theta^* = \mathbf A\boldsymbol\theta + \boldsymbol\beta$ について R の独立な実装と照合済み） | ✓ |
+| 尺度リンキング | 微分可能な特性曲線法リンキング（`link()`, `LinkResult`: Haebara・Stocking–Lord の非対称・対称版、Ogasawara デルタ法 SE、項目・$\theta$ の変換。2PL・3PL・4PL・GRM・GPCM・名義反応モデルと混在形式の共通項目、および確認的 2・3 因子モデルの対角・直交・斜交変換 $\boldsymbol\theta^* = \mathbf A\boldsymbol\theta + \boldsymbol\beta$ について R の独立な実装と照合済み）。リンクの連鎖（`link_chain()`、equateIRT と照合済み）。複数フォームの同時リンキング（`link_multiple()`: 2 値の共通項目についての Haebara・Stocking–Lord・平均-平均・平均-幾何平均の多重等化係数と SE。equateMultiple と照合済み） | ✓ |
 | 共通項目のスクリーニング | 1 次元のリンキングの共通項目について、項目パラメタのドリフトを調べる（`screen_common_items()`: ロバスト z、ずれの大きさ、項目の期待得点の RMSD。フラグのついた項目を除いてリンキングし直す）。`stack_screening_tables()` は複数の実施回をまとめる。mirt の推定結果に対する R での再計算と照合済み | ✓ |
 | IRT 等化 | 同じ尺度上のフォーム間の合計得点の真値等化・観測得点等化（`irt_equate()`。テスト特性曲線の値域外の得点に Kolen & Brennan の規則、合成母集団）、モデル上の合計得点分布（`score_distribution()`）、素点-尺度得点変換表（`scale_table()`: 真値または EAPsum、切り捨て・丸めつき）。2 値項目は equateIRT・SNSequate、多値・混合形式は mirt と equate パッケージから組み立てた参照と照合済み | ✓ |
 

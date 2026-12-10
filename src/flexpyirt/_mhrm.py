@@ -1,0 +1,765 @@
+r"""Metropolis–Hastings Robbins–Monro estimation (Cai, 2010; DESIGN.md §42).
+
+The latent traits :math:`\boldsymbol\Theta` are imputed by random-walk Metropolis, one chain per
+person, and the parameters move by stochastic Newton steps on the complete-data log-likelihood
+
+.. math::
+    \ell(\boldsymbol\eta;\mathbf Y,\boldsymbol\Theta)=\sum_i\Big[\sum_j\log P_j(y_{ij}\mid
+    \boldsymbol\theta_i;\boldsymbol\eta)+\log\phi(\boldsymbol\theta_i;\boldsymbol\mu,
+    \boldsymbol\Sigma)\Big].
+
+Its gradient and negative Hessian are taken per item (``vmap`` over the items of a kernel) and
+scatter-added onto the free parameters, so parameters shared across items get the sums. The
+kernels here are pure functions of arrays; :func:`fit_mhrm` drives the three stages from Python.
+"""
+
+from __future__ import annotations
+
+import warnings
+from dataclasses import dataclass
+from functools import partial
+from typing import TYPE_CHECKING, Any
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pandas as pd
+from jax import Array
+
+from flexpyirt import _progress
+from flexpyirt._adaptive import _families
+from flexpyirt._compile import Prepared
+from flexpyirt.errors import ConvergenceWarning, FlexpyirtWarning, SpecificationError
+
+if TYPE_CHECKING:
+    from flexpyirt.method import MHRM
+    from flexpyirt.model import Model
+    from flexpyirt.quadrature import Quadrature
+    from flexpyirt.result import FitResult
+
+__all__ = ["check_mhrm", "fit_mhrm"]
+
+# Item models of the first stage (DESIGN.md §42.1).
+_ITEM_MODELS = ("2PL", "GRM", "GPCM")
+# Metropolis steps at the starting values before stage I, with proposal tuning.
+_WARMUP_STEPS = 50
+# Largest number of step halvings of an infeasible update.
+_MAX_HALVINGS = 10
+# Consecutive stage-III cycles below tol for convergence (mirt).
+_N_CONVERGED = 3
+
+
+def _selection(free_index: np.ndarray, n_free: int) -> np.ndarray:
+    """One-hot map ``(..., P, n_free)`` from parameter slots to free parameters (0 if fixed)."""
+    sel = np.zeros((*free_index.shape, n_free))
+    slots = np.nonzero(free_index >= 0)
+    sel[(*slots, free_index[slots])] = 1.0
+    return sel
+
+
+@partial(
+    jax.tree_util.register_dataclass,
+    data_fields=["columns", "free", "safe_index", "fixed", "select"],
+    meta_fields=["kernel"],
+)
+@dataclass(frozen=True)
+class _Block:
+    """Items sharing one kernel: columns of ``y`` and the map of their parameters to ``eta``."""
+
+    kernel: Any
+    columns: Array  # (J_f,) int
+    free: Array  # (G, J_f, P_f) bool
+    safe_index: Array  # (G, J_f, P_f) int, 0 where fixed
+    fixed: Array  # (G, J_f, P_f)
+    select: Array  # (G, J_f, P_f, n_free) one-hot
+
+
+@partial(
+    jax.tree_util.register_dataclass,
+    data_fields=[
+        "free",
+        "safe_index",
+        "fixed",
+        "select",
+        "mean_idx",
+        "var_idx",
+        "cor_idx",
+        "cor_mask",
+    ],
+    meta_fields=["any_free"],
+)
+@dataclass(frozen=True)
+class _Latent:
+    """The latent means, variances and correlations per group and their map to ``eta``."""
+
+    any_free: bool
+    free: Array  # (G, L) bool
+    safe_index: Array  # (G, L) int
+    fixed: Array  # (G, L)
+    select: Array  # (G, L, n_free)
+    mean_idx: Array  # (D,)
+    var_idx: Array  # (D,)
+    cor_idx: Array  # (D, D), 0 on the diagonal
+    cor_mask: Array  # (D, D) bool, off-diagonal
+
+
+@partial(
+    jax.tree_util.register_dataclass,
+    data_fields=["blocks", "latent", "y", "group", "lower", "upper"],
+    meta_fields=["n_free", "n_mh_steps"],
+)
+@dataclass(frozen=True)
+class _Static:
+    """The problem: data, item blocks, latent map and bounds (a pytree; shapes are static)."""
+
+    blocks: tuple[_Block, ...]
+    latent: _Latent
+    y: Array  # (N, J) int, -1 missing
+    group: Array  # (N, G) one-hot group membership
+    lower: Array  # (n_free,)
+    upper: Array  # (n_free,)
+    n_free: int
+    n_mh_steps: int
+
+
+def _build(model: Model, prep: Prepared, n_free: int, n_mh_steps: int) -> _Static:
+    """Collect the arrays of :class:`_Static` from the parameter table."""
+    table = prep.table
+    blocks = []
+    for fam in _families(model, table):
+        fi = fam.free_index  # (G, J_f, P_f)
+        blocks.append(
+            _Block(
+                kernel=fam.kernel,
+                columns=jnp.asarray(fam.columns),
+                free=jnp.asarray(fi >= 0),
+                safe_index=jnp.asarray(np.where(fi >= 0, fi, 0)),
+                fixed=jnp.asarray(fam.fixed),
+                select=jnp.asarray(_selection(fi, n_free)),
+            )
+        )
+    from flexpyirt._adaptive import _latent as latent_map
+    from flexpyirt.latent import latent_param_names
+
+    lm = latent_map(model, table)
+    names = latent_param_names(model.n_factors)
+    pos = {p: k for k, p in enumerate(names)}
+    d = model.n_factors
+    cor = np.zeros((d, d), dtype=int)
+    for i in range(d):
+        for k in range(i + 1, d):
+            cor[i, k] = cor[k, i] = pos[f"cor_{i + 1}{k + 1}"]
+    lfi = lm.free_index
+    free = lfi >= 0
+    latent = _Latent(
+        any_free=bool(free.any()),
+        free=jnp.asarray(free),
+        safe_index=jnp.asarray(np.where(free, lfi, 0)),
+        fixed=jnp.asarray(lm.fixed),
+        select=jnp.asarray(_selection(lfi, n_free)),
+        mean_idx=jnp.asarray([pos[f"mean_{m}"] for m in range(1, d + 1)]),
+        var_idx=jnp.asarray([pos[f"var_{m}"] for m in range(1, d + 1)]),
+        cor_idx=jnp.asarray(cor),
+        cor_mask=jnp.asarray(~np.eye(d, dtype=bool)),
+    )
+    n_groups = lfi.shape[0]
+    lower, upper = _bounds(table, n_free)
+    return _Static(
+        blocks=tuple(blocks),
+        latent=latent,
+        y=jnp.asarray(prep.y.astype(int)),
+        group=jax.nn.one_hot(jnp.asarray(prep.group.astype(int)), n_groups, dtype=jnp.float64),
+        lower=jnp.asarray(lower),
+        upper=jnp.asarray(upper),
+        n_free=n_free,
+        n_mh_steps=n_mh_steps,
+    )
+
+
+def _item_params(st: _Static, eta: Array) -> list[Array]:
+    return [jnp.where(b.free, eta[b.safe_index], b.fixed) for b in st.blocks]
+
+
+def _latent_values(lat: _Latent, eta: Array) -> Array:
+    return jnp.where(lat.free, eta[lat.safe_index], lat.fixed)
+
+
+def _moments(lat: _Latent, values: Array) -> tuple[Array, Array]:
+    """Latent mean and Cholesky factor (NaN when the covariance is not positive definite)."""
+    mean = values[lat.mean_idx]
+    sd = jnp.sqrt(values[lat.var_idx])
+    d = lat.mean_idx.shape[0]
+    cor = jnp.where(lat.cor_mask, values[lat.cor_idx], 0.0) + jnp.eye(d, dtype=values.dtype)
+    chol = jnp.linalg.cholesky(cor * jnp.outer(sd, sd))
+    return mean, chol
+
+
+def _group_moments(lat: _Latent, values: Array) -> tuple[Array, Array]:
+    """Means ``(G, D)`` and Cholesky factors ``(G, D, D)`` of every group's latent distribution."""
+    out: tuple[Array, Array] = jax.vmap(partial(_moments, lat))(values)
+    return out
+
+
+def _person_log_mvn(lat: _Latent, values: Array, theta: Array, group: Array) -> Array:
+    r"""Return each person's latent log density under its group's distribution, ``(N,)``.
+
+    :math:`\log\phi(\boldsymbol\theta_i;\boldsymbol\mu_{g(i)},\boldsymbol\Sigma_{g(i)})`.
+
+    Every group's density is evaluated at every person and the person's own is kept (``group``
+    one-hot), which costs ``G`` evaluations of a ``D``-variate density per person.
+    """
+    means, chols = _group_moments(lat, values)
+    dens = jax.vmap(lambda m, c: _log_mvn(theta, m, c))(means, chols)  # (G, N)
+    return jnp.sum(jnp.where(group.T > 0, dens, 0.0), axis=0)
+
+
+def _log_mvn(theta: Array, mean: Array, chol: Array) -> Array:
+    """Log density of ``N(mean, chol chol^T)`` at the rows of ``theta`` ``(N, D)``.
+
+    The ``D x D`` inverse factor is formed once and applied by a product (a triangular solve
+    against ``N`` right-hand sides is slow on CPU).
+    """
+    d = theta.shape[-1]
+    inv = jax.scipy.linalg.solve_triangular(chol, jnp.eye(d, dtype=chol.dtype), lower=True)
+    z = (theta - mean) @ inv.T
+    log_det = jnp.sum(jnp.log(jnp.diag(chol)))
+    return -0.5 * jnp.sum(z**2, axis=-1) - log_det - 0.5 * d * jnp.log(2.0 * jnp.pi)
+
+
+def _person_logjoint(st: _Static, theta: Array, eta: Array) -> Array:
+    r"""Return the per-person complete-data log-likelihood, ``(N,)``.
+
+    :math:`\sum_j\log P_j(y_{ij}\mid\boldsymbol\theta_i)+\log\phi(\boldsymbol\theta_i;
+    \boldsymbol\mu,\boldsymbol\Sigma)`; a missing response contributes nothing.
+    """
+    total = _person_log_mvn(st.latent, _latent_values(st.latent, eta), theta, st.group)
+    for block, par in zip(st.blocks, _item_params(st, eta), strict=True):
+        # Every group's parameters at every person (G, J_f, N, K); the person's group is kept.
+        logp = jax.vmap(jax.vmap(block.kernel.log_prob, in_axes=(None, 0)), in_axes=(None, 0))(
+            theta, par
+        )
+        logp = jnp.einsum("gjnk,ng->jnk", logp, st.group)
+        # One-hot selection (a missing response, -1, selects nothing); faster than a gather.
+        pick = jax.nn.one_hot(st.y[:, block.columns].T, logp.shape[-1], dtype=logp.dtype)
+        total = total + jnp.sum(jnp.where(pick > 0, logp, 0.0), axis=(0, 2))
+    return total
+
+
+def _metropolis(
+    st: _Static,
+    key: Array,
+    theta: Array,
+    eta: Array,
+    scale: Array,
+    tune: Array,
+    target: float,
+    n_steps: int,
+) -> tuple[Array, Array, Array]:
+    r"""Random-walk Metropolis, one chain per person (Metropolis et al., 1953).
+
+    :math:`\boldsymbol\theta^*=\boldsymbol\theta+c\,\boldsymbol\varepsilon`,
+    :math:`\boldsymbol\varepsilon\sim N(\mathbf 0,\mathbf I)`, accepted with probability
+    :math:`\min\{1,\exp(\ell_i(\boldsymbol\theta^*)-\ell_i(\boldsymbol\theta))\}`. With ``tune``,
+    the scale is updated after every step by :math:`c\leftarrow c\exp(a-a^*)`. Returns
+    ``(theta, acceptance of the last step, scale)``.
+    """
+    logp = _person_logjoint(st, theta, eta)
+
+    def step(k: int, carry: tuple[Array, Array, Array, Array]) -> tuple[Array, Array, Array, Array]:
+        th, lp, c, _ = carry
+        k_prop, k_acc = jax.random.split(jax.random.fold_in(key, k))
+        cand = th + c * jax.random.normal(k_prop, th.shape, dtype=th.dtype)
+        lp_cand = _person_logjoint(st, cand, eta)
+        log_u = jnp.log(jax.random.uniform(k_acc, lp.shape, dtype=lp.dtype))
+        accept = jnp.isfinite(lp_cand) & (log_u < lp_cand - lp)
+        rate = jnp.mean(accept.astype(th.dtype))
+        th = jnp.where(accept[:, None], cand, th)
+        lp = jnp.where(accept, lp_cand, lp)
+        c = jnp.where(tune, c * jnp.exp(rate - target), c)
+        return th, lp, c, rate
+
+    theta, _, scale, rate = jax.lax.fori_loop(
+        0, n_steps, step, (theta, logp, scale, jnp.asarray(0.0, dtype=theta.dtype))
+    )
+    return theta, rate, scale
+
+
+def _item_loglik(kernel: Any, params: Array, y: Array, theta: Array, member: Array) -> Array:
+    r"""Return :math:`\sum_{i\in g}\log P(y_i\mid\boldsymbol\theta_i)` of one item in one group.
+
+    ``y`` is ``(N,)`` and ``member`` ``(N,)`` marks the group's persons.
+    """
+    logp = kernel.log_prob(theta, params)  # (N, K)
+    pick = jax.nn.one_hot(y, logp.shape[-1], dtype=logp.dtype) * member[:, None]
+    return jnp.sum(jnp.where(pick > 0, logp, 0.0))
+
+
+def _latent_loglik(lat: _Latent, values: Array, theta: Array, group: Array) -> Array:
+    return jnp.sum(_person_log_mvn(lat, values, theta, group))
+
+
+def complete_derivatives(st: _Static, theta: Array, eta: Array) -> tuple[Array, Array, Array]:
+    r"""Return :math:`(\ell, \nabla\ell, -\nabla^2\ell)` of the complete-data log-likelihood.
+
+    Per item, ``jax.grad`` / ``jax.hessian`` with respect to its parameter row (``vmap`` over the
+    items of a block), mapped onto ``eta`` by the one-hot selection
+    :math:`\nabla_{\boldsymbol\eta}\ell=\sum_j\mathbf S_j^\top\nabla_j\ell`,
+    :math:`\nabla^2_{\boldsymbol\eta}\ell=\sum_j\mathbf S_j^\top\nabla^2_j\ell\,\mathbf S_j`
+    (a product instead of a scatter, which is slow on CPU).
+    """
+    total = jnp.zeros((), dtype=eta.dtype)
+    grad = jnp.zeros((st.n_free,), dtype=eta.dtype)
+    hess = jnp.zeros((st.n_free, st.n_free), dtype=eta.dtype)
+    members = st.group.T  # (G, N)
+    for block, par in zip(st.blocks, _item_params(st, eta), strict=True):
+        y_f = st.y[:, block.columns].T  # (J_f, N)
+        one = partial(_item_loglik, block.kernel)
+
+        def per_group(fn: Any, par_g: Array, member: Array, y_f: Array = y_f) -> Array:
+            out: Array = jax.vmap(fn, in_axes=(0, 0, None, None))(par_g, y_f, theta, member)
+            return out
+
+        val = jax.vmap(partial(per_group, one))(par, members)  # (G, J_f)
+        g = jax.vmap(partial(per_group, jax.grad(one)))(par, members)  # (G, J_f, P)
+        h = jax.vmap(partial(per_group, jax.hessian(one)))(par, members)  # (G, J_f, P, P)
+        total = total + jnp.sum(val)
+        grad = grad + jnp.einsum("gja,gjaf->f", g, block.select)
+        half = jnp.einsum("gjab,gjbh->gjah", h, block.select)
+        hess = hess + jnp.einsum("gjaf,gjah->fh", block.select, half)
+    lat = st.latent
+    values = _latent_values(lat, eta)
+    total = total + _latent_loglik(lat, values, theta, st.group)
+    if lat.any_free:
+        g_lat = jax.grad(_latent_loglik, argnums=1)(lat, values, theta, st.group)  # (G, L)
+        h_lat = jax.hessian(_latent_loglik, argnums=1)(lat, values, theta, st.group)
+        grad = grad + jnp.einsum("gl,glf->f", g_lat, lat.select)
+        hess = hess + jnp.einsum("glf,glkm,kmh->fh", lat.select, h_lat, lat.select)
+    return total, grad, -0.5 * (hess + hess.T)
+
+
+def person_scores(st: _Static, theta: Array, eta: Array) -> Array:
+    r"""Per-person complete-data scores :math:`\nabla_{\boldsymbol\eta}\ell_i`, ``(N, n_free)``."""
+    out = jnp.zeros((st.y.shape[0], st.n_free), dtype=eta.dtype)
+
+    def item_terms(kernel: Any, par: Array, yj: Array) -> Array:
+        logp = kernel.log_prob(theta, par)  # (N, K)
+        pick = jax.nn.one_hot(yj, logp.shape[-1], dtype=logp.dtype)
+        return jnp.sum(jnp.where(pick > 0, logp, 0.0), axis=1)
+
+    for block, par in zip(st.blocks, _item_params(st, eta), strict=True):
+        y_f = st.y[:, block.columns].T  # (J_f, N)
+        # Forward mode: P_f passes over the item's N terms instead of N reverse passes; each
+        # person's score is taken with respect to its own group's parameters.
+        jac = jax.vmap(jax.jacfwd(partial(item_terms, block.kernel)))
+        g = jax.vmap(lambda par_g, jac=jac, y_f=y_f: jac(par_g, y_f))(par)  # (G, J_f, N, P_f)
+        out = out + jnp.einsum("gjna,ng,gjaf->nf", g, st.group, block.select)
+    lat = st.latent
+    if lat.any_free:
+        values = _latent_values(lat, eta)
+
+        def per_person(v: Array) -> Array:
+            return _person_log_mvn(lat, v, theta, st.group)
+
+        jac_lat = jax.jacfwd(per_person)(values)  # (N, G, L) forward mode
+        out = out + jnp.einsum("ngl,glf->nf", jac_lat, lat.select)
+    return out
+
+
+def _feasible(st: _Static, theta: Array, eta: Array) -> Array:
+    _, chol = _group_moments(st.latent, _latent_values(st.latent, eta))
+    inside = jnp.all((eta >= st.lower) & (eta <= st.upper))
+    ll = jnp.sum(_person_logjoint(st, theta, eta))
+    return inside & jnp.all(jnp.isfinite(chol)) & jnp.isfinite(ll)
+
+
+def _take_step(st: _Static, theta: Array, eta: Array, step: Array) -> tuple[Array, Array]:
+    """Return ``(eta + 2^-h step, h)`` for the first feasible ``h <= 10``; ``eta`` otherwise."""
+
+    def cond(h: Array) -> Array:
+        cand = eta + 2.0 ** (-h.astype(eta.dtype)) * step
+        return (h <= _MAX_HALVINGS) & ~_feasible(st, theta, cand)
+
+    h = jax.lax.while_loop(cond, lambda h: h + 1, jnp.asarray(0))
+    cand = eta + 2.0 ** (-h.astype(eta.dtype)) * step
+    return jnp.where(h <= _MAX_HALVINGS, cand, eta), h
+
+
+def _solve(mat: Array, vec: Array) -> Array:
+    sol = jnp.linalg.solve(mat, vec)
+    return jnp.where(jnp.all(jnp.isfinite(sol)), sol, jnp.linalg.pinv(mat) @ vec)
+
+
+@partial(jax.jit, static_argnames=("target",))
+def _cycle(
+    st: _Static,
+    key: Array,
+    theta: Array,
+    eta: Array,
+    scale: Array,
+    gamma_mat: Array,
+    gain: Array,
+    robbins_monro: Array,
+    tune: Array,
+    target: float,
+) -> tuple[Array, Array, Array, Array, Array, Array, Array]:
+    r"""Run one MH-RM cycle: draw, then update the parameters (one kernel for all stages).
+
+    Stages I and II (``robbins_monro`` false) take the clipped Newton step
+    :math:`\boldsymbol\eta\leftarrow\boldsymbol\eta+\gamma\operatorname{clip}(\mathbf H^{-1}
+    \mathbf s,\pm1)` and return :math:`\mathbf H` in place of :math:`\boldsymbol\Gamma`;
+    stage III (Cai, 2010) takes the Robbins–Monro step
+    :math:`\boldsymbol\Gamma\leftarrow\boldsymbol\Gamma+\gamma(\mathbf H-\boldsymbol\Gamma)`,
+    :math:`\boldsymbol\eta\leftarrow\boldsymbol\eta+\gamma\boldsymbol\Gamma^{-1}\mathbf s`.
+    Returns ``(eta, theta, scale, Gamma, acceptance, complete loglik, halvings)``.
+    """
+    theta, rate, scale = _metropolis(st, key, theta, eta, scale, tune, target, st.n_mh_steps)
+    cll, grad, hess = complete_derivatives(st, theta, eta)
+    gamma_rm = gamma_mat + gain * (hess - gamma_mat)
+    step = jnp.where(
+        robbins_monro,
+        gain * _solve(gamma_rm, grad),
+        gain * jnp.clip(_solve(hess, grad), -1.0, 1.0),
+    )
+    new, h = _take_step(st, theta, eta, step)
+    return new, theta, scale, jnp.where(robbins_monro, gamma_rm, hess), rate, cll, h
+
+
+_warmup = jax.jit(_metropolis, static_argnames=("target", "n_steps"))
+_feasible_jit = jax.jit(_feasible)
+
+
+@partial(jax.jit, static_argnames=("n_cycles",))
+def _louis(
+    st: _Static, key: Array, theta: Array, eta: Array, scale: Array, n_cycles: int
+) -> tuple[Array, Array]:
+    r"""Louis (1982) information at a fixed ``eta`` from ``n_cycles`` further cycles.
+
+    .. math::
+        \hat{\mathbf I}=\frac1K\sum_k\mathbf H_k-\sum_i\Big[\frac1K\sum_k\mathbf s_{ik}
+        \mathbf s_{ik}^\top-\bar{\mathbf s}_i\bar{\mathbf s}_i^\top\Big].
+
+    Persons are independent given the responses, so the covariance of the total score is the sum
+    of the per-person covariances. Returns ``(information, mean acceptance)``.
+    """
+    n, p = st.y.shape[0], st.n_free
+    no = jnp.asarray(False)
+
+    def body(
+        k: int, carry: tuple[Array, Array, Array, Array, Array]
+    ) -> tuple[Array, Array, Array, Array, Array]:
+        th, h_sum, s_sum, ss_sum, acc = carry
+        th, rate, _ = _metropolis(
+            st, jax.random.fold_in(key, k), th, eta, scale, no, 0.0, st.n_mh_steps
+        )
+        _, _, hess = complete_derivatives(st, th, eta)
+        s = person_scores(st, th, eta)
+        return th, h_sum + hess, s_sum + s, ss_sum + s.T @ s, acc + rate
+
+    zero = jnp.zeros((p, p), dtype=eta.dtype)
+    init = (theta, zero, jnp.zeros((n, p), dtype=eta.dtype), zero, jnp.zeros((), eta.dtype))
+    _, h_sum, s_sum, ss_sum, acc = jax.lax.fori_loop(0, n_cycles, body, init)
+    s_bar = s_sum / n_cycles
+    info = h_sum / n_cycles - (ss_sum / n_cycles - s_bar.T @ s_bar)
+    return 0.5 * (info + info.T), acc / n_cycles
+
+
+def check_mhrm(model: Model, prep: Prepared, *, n_starts: int, se: str | None, key: Any) -> None:
+    """Raise for options MH-RM does not support (DESIGN.md §42.1)."""
+    from flexpyirt.result import _is_prng_key
+
+    if not model.is_multidimensional or model.is_reduced:
+        raise SpecificationError(
+            "MHRM is for exploratory and confirmatory multidimensional models (not "
+            "unidimensional, bifactor or two-tier models; DESIGN.md §42)."
+        )
+    if model.is_davidian or model.is_mixture or model.is_empirical_histogram:
+        raise SpecificationError("MHRM supports a normal latent distribution only.")
+    if model.has_item_design or model.has_latent_regression:
+        raise SpecificationError("MHRM does not support item designs or latent regressions.")
+    bad = sorted({m.name for _, m in model.items if m.name not in _ITEM_MODELS})
+    if bad:
+        raise SpecificationError(
+            f"MHRM supports the item models {', '.join(_ITEM_MODELS)}; got {', '.join(bad)}."
+        )
+    if prep.weights is not None or prep.cluster is not None:
+        raise SpecificationError("MHRM does not support weights or clusters.")
+    if prep.covariates is not None:
+        raise SpecificationError("MHRM does not support covariates.")
+    if n_starts != 1:
+        raise SpecificationError("MHRM does not support n_starts > 1.")
+    if se not in (None, "louis"):
+        raise SpecificationError(
+            f"MHRM supports se='louis' (the Louis information from the sampler) or None, "
+            f"got se={se!r}."
+        )
+    if any(p is not None for p in prep.table.loc[prep.table["free"], "prior"]):
+        raise SpecificationError("MHRM does not support priors yet.")
+    if not _is_prng_key(key):
+        raise SpecificationError(
+            "fit(method=MHRM()) needs a JAX PRNG key for the Metropolis sampler "
+            "(e.g. key=jax.random.key(0))."
+        )
+
+
+def default_quadrature(model: Model) -> Quadrature:
+    """Quadrature of an MH-RM result (DESIGN.md §42.5)."""
+    from flexpyirt.quadrature import MAX_FACTORS, Quadrature
+
+    d = model.n_factors
+    if d <= MAX_FACTORS:
+        return Quadrature.default(d)
+    if d <= 5:
+        return Quadrature.qmc()
+    return Quadrature.adaptive_qmc()
+
+
+def _bounds(table: pd.DataFrame, n_free: int) -> tuple[np.ndarray, np.ndarray]:
+    rows = table[table["free"]].drop_duplicates("free_id")
+    lower = np.full(n_free, -np.inf)
+    upper = np.full(n_free, np.inf)
+    fid = rows["free_id"].to_numpy(dtype=int)
+    lower[fid] = rows["lower"].to_numpy(dtype=float)
+    upper[fid] = rows["upper"].to_numpy(dtype=float)
+    return lower, upper
+
+
+def fit_mhrm(
+    model: Model,
+    prep: Prepared,
+    *,
+    method: MHRM,
+    quadrature: Quadrature | None,
+    se: str | None,
+    eta0: np.ndarray,
+    key: Array,
+    progress: bool = False,
+) -> FitResult:
+    """Fit ``model`` by MH-RM (DESIGN.md §42) and return a :class:`FitResult`."""
+    from flexpyirt.result import FitResult
+
+    table = prep.table
+    n_free = int(eta0.shape[0])
+    st = _build(model, prep, n_free, method.n_mh_steps)
+    target = float(method.target_acceptance)
+    gain0 = float(method.initial_gain)
+
+    k_warm, k_fit, k_se = jax.random.split(key, 3)
+    eta = jnp.asarray(np.asarray(eta0, dtype=float))
+    theta = jnp.zeros((st.y.shape[0], model.n_factors), dtype=eta.dtype)
+    scale = jnp.asarray(1.0, dtype=eta.dtype)
+    if not bool(_feasible_jit(st, theta, eta)):
+        raise SpecificationError("The starting values give a non-finite complete-data likelihood.")
+    theta, _, scale = _warmup(
+        st, k_warm, theta, eta, scale, jnp.asarray(True), target=target, n_steps=_WARMUP_STEPS
+    )
+
+    history: list[tuple[int, int, float, float, float, float, float, bool]] = []
+    n_stage12 = method.n_burn_in + method.n_sem_cycles
+    sem_eta = []
+    sem_hess = jnp.zeros((n_free, n_free), dtype=eta.dtype)
+    dummy = sem_hess
+    line_label = "MH-RM"
+    with _progress.progress_line(line_label, enabled=progress) as line:
+        for cycle in range(1, n_stage12 + 1):
+            stage = 1 if cycle <= method.n_burn_in else 2
+            new, theta, scale, hess, rate, cll, h = _cycle(
+                st,
+                jax.random.fold_in(k_fit, cycle),
+                theta,
+                eta,
+                scale,
+                dummy,
+                jnp.asarray(gain0, dtype=eta.dtype),
+                jnp.asarray(False),
+                jnp.asarray(stage == 1),
+                target=target,
+            )
+            change = float(jnp.max(jnp.abs(new - eta))) if n_free else 0.0
+            eta = new
+            if stage == 2:
+                sem_eta.append(eta)
+                sem_hess = sem_hess + hess
+            history.append(
+                (
+                    cycle,
+                    stage,
+                    method.initial_gain,
+                    float(rate),
+                    float(scale),
+                    float(cll),
+                    change,
+                    int(h) > 0,
+                )
+            )
+            line.update(f"stage {stage}, cycle {cycle}, acceptance {float(rate):.2f}")
+        eta = jnp.mean(jnp.stack(sem_eta), axis=0)
+        gamma_mat = sem_hess / method.n_sem_cycles
+        n_small = 0
+        converged = False
+        g1, g2 = method.gain
+        for k in range(1, method.max_cycles + 1):
+            gain = (g1 / k) ** g2
+            cycle = n_stage12 + k
+            new, theta, _, gamma_mat, rate, cll, h = _cycle(
+                st,
+                jax.random.fold_in(k_fit, cycle),
+                theta,
+                eta,
+                scale,
+                gamma_mat,
+                jnp.asarray(gain, dtype=eta.dtype),
+                jnp.asarray(True),
+                jnp.asarray(False),
+                target=target,
+            )
+            change = float(jnp.max(jnp.abs(new - eta))) if n_free else 0.0
+            eta = new
+            history.append(
+                (cycle, 3, gain, float(rate), float(scale), float(cll), change, int(h) > 0)
+            )
+            line.update(f"stage 3, cycle {k}, max change {change:.2e}")
+            n_small = n_small + 1 if change < method.tol else 0
+            if n_small >= _N_CONVERGED:
+                converged = True
+                break
+        line.close(f"{'converged' if converged else 'NOT converged'} after {len(history)} cycles")
+    if not converged:
+        warnings.warn(
+            f"MH-RM did not converge in {method.max_cycles} stage-III cycles (tol={method.tol}).",
+            ConvergenceWarning,
+            stacklevel=3,
+        )
+    eta_np = np.asarray(eta)
+    if model.exploratory:
+        from flexpyirt._adaptive import _slope_signs
+        from flexpyirt.fit import _reflect_exploratory, _warn_weak_anchors
+
+        reflected = _reflect_exploratory(eta_np, table, model)
+        _warn_weak_anchors(reflected, table, model, stacklevel=4)
+        flip = np.where(
+            _slope_signs(eta_np, table, model) * _slope_signs(reflected, table, model) < 0,
+            -1.0,
+            1.0,
+        )
+        theta = theta * jnp.asarray(flip)
+        eta_np = reflected
+        eta = jnp.asarray(eta_np)
+
+    vcov = None
+    se_values = np.full(n_free, np.nan)
+    if se == "louis" and n_free > 0:
+        with _progress.progress_line("Standard errors (louis)", enabled=progress) as se_line:
+            se_line.update(f"{method.n_se_cycles} cycles", force=True)
+            info, _ = _louis(st, k_se, theta, eta, scale, n_cycles=method.n_se_cycles)
+            info_np = np.asarray(info)
+            try:
+                vcov = np.linalg.inv(info_np)
+                vcov = 0.5 * (vcov + vcov.T)
+                diag = np.diag(vcov)
+                if np.any(diag <= 0) or not np.all(np.isfinite(diag)):
+                    raise np.linalg.LinAlgError
+                se_values = np.sqrt(diag)
+            except np.linalg.LinAlgError:
+                warnings.warn(
+                    "The Louis information is not positive definite; standard errors are NaN.",
+                    FlexpyirtWarning,
+                    stacklevel=3,
+                )
+                vcov = None
+            se_line.close("done")
+
+    params = table.copy()
+    free = params["free"].to_numpy(dtype=bool)
+    fid = params["free_id"].to_numpy()
+    est = params["value"].to_numpy(dtype=float).copy()
+    se_col = np.full(len(params), np.nan)
+    est[free] = eta_np[fid[free]]
+    se_col[free] = se_values[fid[free]]
+    params["estimate"] = est
+    params["se"] = se_col
+
+    quad = default_quadrature(model) if quadrature is None else quadrature
+    quad, loglik = result_loglik(model, prep, params, eta_np, quad)
+    from flexpyirt.fit import _warn_heywood
+
+    _warn_heywood(params, model)
+
+    hist = pd.DataFrame(
+        history,
+        columns=[
+            "iter",
+            "stage",
+            "gain",
+            "acceptance",
+            "proposal_scale",
+            "complete_loglik",
+            "max_change",
+            "safeguard",
+        ],
+    )
+    hist["loglik"] = np.nan
+    hist["log_posterior"] = np.nan
+    hist["em_evaluations"] = hist["iter"]
+    hist = hist[
+        [
+            "iter",
+            "loglik",
+            "log_posterior",
+            "max_change",
+            "em_evaluations",
+            "safeguard",
+            "stage",
+            "gain",
+            "acceptance",
+            "proposal_scale",
+            "complete_loglik",
+        ]
+    ]
+    n_iter = len(hist)
+    return FitResult(
+        parameters=params,
+        loglik=loglik,
+        log_posterior=loglik,
+        converged=converged,
+        n_iter=n_iter,
+        n_em_evaluations=n_iter,
+        n_safeguards=int(hist["safeguard"].sum()),
+        history=hist,
+        vcov=vcov,
+        se_method=se if vcov is not None else None,
+        n_obs=int(prep.y.shape[0]),
+        _model=model,
+        _eta=eta_np,
+        _quadrature=quad,
+        _method=method,
+    )
+
+
+def result_loglik(
+    model: Model, prep: Prepared, params: pd.DataFrame, eta: np.ndarray, quad: Quadrature
+) -> tuple[Quadrature, float]:
+    """Marginal log-likelihood at ``eta`` on the result's quadrature (DESIGN.md §42.5).
+
+    Returns the quadrature the result carries (QMC nodes moved to the estimated latent
+    distribution for confirmatory models) and the log-likelihood.
+    """
+    from flexpyirt import _core
+    from flexpyirt._compile import compile_problem
+
+    table = params.copy()
+    table["value"] = table["estimate"]
+    if quad.kind == "adaptive_qmc":
+        from flexpyirt._adaptive import adaptive_loglik, resolve_quadrature
+
+        quad = resolve_quadrature(quad, model, table)
+        return quad, adaptive_loglik(model, table, eta, quad, prep.y, prep.group)
+    if quad.kind == "qmc" and quad.proposal_mean is None and not model.exploratory:
+        # As the second QMC stage of BA-EM: the nodes follow the estimated latent distribution,
+        # averaged over groups (DESIGN.md §31).
+        from flexpyirt.fit import _qmc_proposal
+
+        standard = compile_problem(model, prep.y, prep.group, table, quad).problem
+        mean, cov = _qmc_proposal(standard, jnp.asarray(eta))
+        quad = quad.with_proposal(mean, cov)
+    compiled = compile_problem(model, prep.y, prep.group, table, quad)
+    return quad, float(_core.marginal_loglik(compiled.problem, jnp.asarray(eta)))

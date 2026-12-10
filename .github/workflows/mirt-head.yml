@@ -41,7 +41,7 @@ jobs:
       scripts: ${{ steps.run.outputs.status }}
       mirt: ${{ steps.mirt.outputs.mirt }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.event_name == 'schedule' && 'develop' || '' }}
           fetch-depth: 0
@@ -58,7 +58,7 @@ jobs:
             # mirt from CRAN first: its dependencies come as binaries; install_mirt.R then
             # replaces mirt itself with the GitHub version.
             pkgs <- c("mirt", "remotes", "jsonlite", "cacIRT", "dcurver", "equate", "equateIRT", "ltm",
-                      "poibin", "polycor", "sirt", "SNSequate", "TAM")
+                      "poibin", "polycor", "sirt", "SNSequate", "survey", "TAM")
             install.packages(pkgs, lib = lib)
             stopifnot(all(vapply(pkgs, requireNamespace, logical(1), quietly = TRUE)))'
       - name: Install mirt from GitHub (${{ env.MIRT_REF }})
@@ -74,13 +74,13 @@ jobs:
         id: run
         env:
           JOBS: "4"
-          LOG_DIR: ${{ runner.temp }}/logs
+          LOG_DIR: ${{ github.workspace }}/mirt-head-logs
           OMP_NUM_THREADS: "1"
           OPENBLAS_NUM_THREADS: "1"
         run: |
           if validation/r/run_references.sh; then status=ok; else status=failed; fi
           echo "status=$status" >> "$GITHUB_OUTPUT"
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
       - name: Compare with the committed references
@@ -93,15 +93,18 @@ jobs:
             echo "drift=true" >> "$GITHUB_OUTPUT"
           fi
           cat drift.md >> "$GITHUB_STEP_SUMMARY"
+      # Every path is inside the workspace so the artifact root is the workspace root
+      # (tests/reference/, drift.md, mirt-head-logs/); upload-artifact@v4 stores files relative to the
+      # common ancestor of all paths, and the test and report jobs read that layout.
       - name: Upload the regenerated references, logs and report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: mirt-head-references
           path: |
             tests/reference/
             drift.md
-            ${{ runner.temp }}/logs/
+            mirt-head-logs/
           if-no-files-found: warn
 
   test:
@@ -113,18 +116,18 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.event_name == 'schedule' && 'develop' || '' }}
           fetch-depth: 0  # hatch-vcs derives the version from tags
       - name: Download the regenerated references
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: mirt-head-references
           path: ${{ runner.temp }}/regenerated
       - name: Use them in place of the committed ones
         run: cp "$RUNNER_TEMP"/regenerated/tests/reference/*.json tests/reference/
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
           enable-cache: true
@@ -144,7 +147,7 @@ jobs:
       issues: write
     steps:
       - name: Download the drift report
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         continue-on-error: true
         with:
           name: mirt-head-references

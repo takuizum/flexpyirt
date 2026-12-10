@@ -6,11 +6,12 @@ group / item / parameter.
 
 from __future__ import annotations
 
+import functools
 import math
 import warnings
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import jax.numpy as jnp
 import numpy as np
@@ -19,6 +20,7 @@ import pandas as pd
 from flexpyirt._core import (
     BifactorBlock,
     CompiledProblem,
+    CopulaBlock,
     CoupledBlock,
     CoupledMember,
     FamilyBlock,
@@ -31,8 +33,10 @@ from flexpyirt.items import (
     GPCM,
     GRM,
     PCM,
+    DichotomousKernel,
     FourPL,
     FourPLKernel,
+    GPCMKernel,
     GradedKernel,
     ItemKernel,
     ItemModel,
@@ -308,6 +312,74 @@ def check_covariates_vary(x: np.ndarray, names: Sequence[str]) -> None:
             f"Latent-regression covariates {constant} are constant over the persons; their "
             "coefficients are not identified next to the intercept (the latent mean)."
         )
+
+
+def check_regression_identified(
+    table: pd.DataFrame,
+    x: np.ndarray,
+    group: np.ndarray,
+    group_names: Sequence[str],
+    covariate_names: Sequence[str],
+    n_factors: int = 1,
+) -> None:
+    r"""Raise when the free intercepts and coefficients of a latent regression are collinear.
+
+    Each free ``mean`` or ``beta_<name>`` row (merged by ``free_id``) contributes the column
+    :math:`\partial(\mu_{g(i)}+\mathbf x_i^\top\boldsymbol\beta_{g(i)})/\partial\eta_s` of the
+    persons' prior means: the indicator of its groups, or the covariate within its groups. The
+    parameters are identified only if these columns have full rank (DESIGN.md §34.11); for
+    example a covariate that is constant within every group duplicates the free group means.
+
+    With several factors the check is made factor by factor (the ``mean_m`` and
+    ``beta_<name>_<m>`` rows of factor ``m``; §34.12): a slot shared by two factors would make
+    the stacked design block-diagonal per factor, so the per-factor ranks are what matters.
+    """
+    lat_all = table[(table["item"] == LATENT_ITEM) & table["free"]]
+    names = [str(g) for g in group_names]
+    for factor in range(1, n_factors + 1):
+        roles: dict[str, int | None] = {}
+        if n_factors == 1:
+            roles["mean"] = None
+            roles.update({f"beta_{c}": k for k, c in enumerate(covariate_names)})
+        else:
+            roles[f"mean_{factor}"] = None
+            roles.update({f"beta_{c}_{factor}": k for k, c in enumerate(covariate_names)})
+        lat = lat_all[lat_all["param"].astype(str).isin(roles).to_numpy()]
+        if lat.empty:
+            continue
+        fids = sorted(set(lat["free_id"].astype(int).tolist()))
+        col_of = {fid: k for k, fid in enumerate(fids)}
+        design = np.zeros((x.shape[0], len(fids)))
+        for g_name, param, fid in zip(lat["group"], lat["param"], lat["free_id"], strict=True):
+            in_group = group == names.index(str(g_name))
+            column = roles[str(param)]
+            values = 1.0 if column is None else x[:, column]
+            design[:, col_of[int(fid)]] += np.where(in_group, values, 0.0)
+        rank = int(np.linalg.matrix_rank(design))
+        if rank < len(fids):
+            labels = sorted({f"{g}.{p}" for g, p in zip(lat["group"], lat["param"], strict=True)})
+            raise IdentificationError(
+                f"The free latent-regression intercepts and coefficients {labels} are not "
+                f"identified: their design has rank {rank} < {len(fids)} (for example a "
+                "covariate that is constant within every group duplicates free group means; "
+                "DESIGN.md §34.11)."
+            )
+
+
+def item_side(model: Model, table: pd.DataFrame) -> tuple[Model, pd.DataFrame]:
+    r"""Return ``model`` and ``table`` without the latent regression, for item-only computations.
+
+    Item information, expected scores, true-score equating and the category probabilities of a
+    simulation use the item parameters only (DESIGN.md §34.14). They compile this view, whose
+    latent distribution is the residual :math:`N(\boldsymbol\mu,\Sigma)` of the intercepts,
+    not the population; it must not be used for anything that integrates over the latent
+    distribution. ``free_id`` values are kept, so the fit's ``eta`` indexes the view.
+    """
+    if not model.has_latent_regression:
+        return model, table
+    betas = set(model.regression_parameter_names())
+    keep = ~((table["item"] == LATENT_ITEM) & table["param"].astype(str).isin(betas))
+    return replace(model, latent_regression=()), table[keep.to_numpy()].reset_index(drop=True)
 
 
 def coerce_clusters(cluster: Any, n: int) -> tuple[np.ndarray, int] | None:
@@ -653,7 +725,85 @@ def _start_values(model: Model, y: np.ndarray) -> dict[str, np.ndarray]:
                 )
         a_eff = max(float(np.linalg.norm(slopes)), 0.25)
         out[name] = np.array([*slopes, *_non_slope_starts(item_model, item, rest, a_eff)])
+    if model.exploratory:
+        _apply_exploratory_starts(model, y, out)
     return out
+
+
+# Communalities of the EFA starting loadings are capped here so that the slopes
+# a = 1.702 lambda / sqrt(1 - h^2) stay finite (Heywood cases; DESIGN.md §41.4).
+_EXPLORATORY_MAX_COMMUNALITY = 0.95
+
+
+def exploratory_slope_starts(model: Model, y: np.ndarray) -> np.ndarray | None:
+    r"""Return echelon-form starting slopes ``(J, D)`` of an exploratory model, or ``None``.
+
+    Polychoric correlations (flexpyctt's NumPy :func:`flexpyctt.polychoric`, which needs no
+    compilation, unlike the JAX :func:`flexpyirt.polychoric`) are factored by unrotated ULS EFA
+    (:func:`flexpyctt.efa`), giving loadings :math:`\mathbf L`. The full QR factorization
+    :math:`\mathbf L_{\text{anchors}}^\top=\mathbf Q\mathbf R` of the :math:`D-1` anchor rows
+    makes :math:`\mathbf L_{\text{anchors}}\mathbf Q=\mathbf R^\top` lower triangular, so
+    :math:`\mathbf L\mathbf Q` is in echelon form; columns are reflected for a positive
+    diagonal (and, for the last column, a positive sum). The slopes are the normal-ogive to
+    logistic conversion
+
+    .. math::
+        a_{jm}=1.702\,\lambda_{jm}/\sqrt{1-h_j^2},\qquad h_j^2=\min\big(\textstyle\sum_m
+        \lambda_{jm}^2,\ 0.95\big)
+
+    (DESIGN.md §41.4; Bock, Gibbons & Muraki, 1988). ``None`` when the correlations or the EFA
+    fail (e.g. a matrix that is not positive definite, or too many factors for the items).
+    """
+    from flexpyctt import efa, polychoric
+
+    data = np.where(y >= 0, y, np.nan).astype(float)
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            loadings = efa(polychoric(data), n_factors=model.n_factors, method="uls").loadings
+    except (SpecificationError, np.linalg.LinAlgError, ValueError, FloatingPointError):
+        return None
+    lam = np.asarray(loadings, dtype=float)
+    if not np.all(np.isfinite(lam)):
+        return None
+    col_of = {name: j for j, name in enumerate(model.item_names)}
+    anchor_rows = [col_of[name] for name in model.anchor_items]
+    q, _ = np.linalg.qr(lam[anchor_rows].T, mode="complete")
+    lam = lam @ q
+    for m, row in enumerate(anchor_rows):
+        if lam[row, m] < 0.0:
+            lam[:, m] = -lam[:, m]
+    if lam[:, -1].sum() < 0.0:
+        lam[:, -1] = -lam[:, -1]
+    for m, row in enumerate(anchor_rows):
+        lam[row, m + 1 :] = 0.0
+    h2 = np.minimum((lam**2).sum(axis=1), _EXPLORATORY_MAX_COMMUNALITY)
+    slopes: np.ndarray = 1.702 * lam / np.sqrt(1.0 - h2)[:, None]
+    return slopes
+
+
+def _apply_exploratory_starts(model: Model, y: np.ndarray, out: dict[str, np.ndarray]) -> None:
+    """Replace the confirmatory starts in ``out`` by EFA-based starts (DESIGN.md §41.4)."""
+    slopes = exploratory_slope_starts(model, y)
+    if slopes is None:
+        warnings.warn(
+            "Starting values of the exploratory model could not be computed from polychoric "
+            "correlations and EFA; using the confirmatory default starts.",
+            FlexpyirtWarning,
+            stacklevel=4,
+        )
+        return
+    obs = y >= 0
+    scores = np.where(obs, y, 0)
+    total = scores.sum(axis=1)
+    for j, (name, item_model) in enumerate(model.items):
+        rows = obs[:, j]
+        if rows.sum() < 2:
+            continue
+        item = y[rows, j].astype(float)
+        rest = (total - scores[:, j])[rows].astype(float)
+        a_eff = max(float(np.linalg.norm(slopes[j])), 0.25)
+        out[name] = np.array([*slopes[j], *_non_slope_starts(item_model, item, rest, a_eff)])
 
 
 def _prior_center(pri: Prior) -> float | None:
@@ -857,11 +1007,14 @@ def build_table(model: Model, y: np.ndarray) -> pd.DataFrame:
         columns["group"].extend([group_name] * n_item_rows)
         for name, column_values in item_columns.items():
             columns[name].extend(column_values)
+        latent_rows: list[tuple[str, float, bool, float, float]]
         if isinstance(latent, EmpiricalHistogram):
-            continue
-        if isinstance(latent, DavidianCurve):
+            # The histogram weights are not table rows; a testlet's dependence parameter is.
+            latent_rows = []
+            lat_model = "EH"
+        elif isinstance(latent, DavidianCurve):
             phi_starts = _davidian_phi_starts(latent.degree, y)
-            latent_rows: list[tuple[str, float, bool, float, float]] = [
+            latent_rows = [
                 ("mean", latent.mean, latent.free_mean, -np.inf, np.inf),
                 ("var", latent.var, latent.free_var, 0.0, np.inf),
                 *(
@@ -907,6 +1060,11 @@ def build_table(model: Model, y: np.ndarray) -> pd.DataFrame:
                     for j in range(i + 1, n_factors + 1)
                     if not model.is_reduced or j <= model.n_primary
                 ),
+                # Latent-regression coefficients of each factor start at 0 (DESIGN.md §34.12).
+                *(
+                    (beta, 0.0, True, -np.inf, np.inf)
+                    for beta in model.regression_parameter_names()
+                ),
             ]
             lat_model = "MVN"
         for param, value, free, lat_lower, lat_upper in latent_rows:
@@ -918,6 +1076,19 @@ def build_table(model: Model, y: np.ndarray) -> pd.DataFrame:
             columns["free"].append(bool(free))
             columns["lower"].append(lat_lower)
             columns["upper"].append(lat_upper)
+            columns["prior"].append(None)
+        # Residual-dependence copulas: one dependence parameter per testlet (DESIGN.md §40.3).
+        for param, (_, _, family) in zip(
+            model.copula_parameter_names(), model.copulas, strict=True
+        ):
+            columns["group"].append(group_name)
+            columns["item"].append(LATENT_ITEM)
+            columns["model"].append(family.name)
+            columns["param"].append(param)
+            columns["value"].append(float(family.start))
+            columns["free"].append(True)
+            columns["lower"].append(float(family.lower))
+            columns["upper"].append(float(family.upper))
             columns["prior"].append(None)
     table = pd.DataFrame(columns)
     table["prior"] = table["prior"].astype(object)
@@ -951,6 +1122,12 @@ def build_table(model: Model, y: np.ndarray) -> pd.DataFrame:
                 mask &= np.isin(param_col, list(params))
             for param in set(param_col[mask].tolist()):
                 union(np.flatnonzero(mask & (param_col == param)))
+    # Latent-regression coefficients are shared across groups by default (DESIGN.md §34.11).
+    for beta in model.regression_parameter_names():
+        union(np.flatnonzero((item_col == LATENT_ITEM) & (param_col == beta) & free_mask))
+    # An item design gives a parameter the same value in every group (one beta, §39.9).
+    for item, param, _ in model.item_design:
+        union(np.flatnonzero((item_col == item) & (param_col == param) & free_mask))
     for items, params in model.equal_items:
         in_items = np.isin(item_col, list(items)) & free_mask
         for group_name in dict.fromkeys(group_col.tolist()):
@@ -989,33 +1166,36 @@ def model_parameter_schema(model: Model) -> pd.DataFrame:
             for param, lo, hi in zip(names, lower, upper, strict=True):
                 rows.append((group_name, name, param, item_model.name, float(lo), float(hi)))
         if isinstance(latent, EmpiricalHistogram):
-            continue
-        if isinstance(latent, DavidianCurve):
+            pass
+        elif isinstance(latent, DavidianCurve):
             rows.append((group_name, LATENT_ITEM, "mean", "Davidian", -np.inf, np.inf))
             rows.append((group_name, LATENT_ITEM, "var", "Davidian", 0.0, np.inf))
             for j in range(1, latent.degree + 1):
                 rows.append((group_name, LATENT_ITEM, f"phi_{j}", "Davidian", -np.inf, np.inf))
-            continue
-        if isinstance(latent, NormalMixture):
+        elif isinstance(latent, NormalMixture):
             for lat_param in mixture_param_names(latent.n_components):
                 positive = lat_param == "var" or lat_param.startswith("rvar_")
                 lo_hi = (0.0, np.inf) if positive else (-np.inf, np.inf)
                 rows.append((group_name, LATENT_ITEM, lat_param, "Mixture", *lo_hi))
-            continue
-        if not model.is_multidimensional:
+        elif not model.is_multidimensional:
             rows.append((group_name, LATENT_ITEM, "mean", "Normal", -np.inf, np.inf))
             rows.append((group_name, LATENT_ITEM, "var", "Normal", 0.0, np.inf))
             for beta in model.regression_parameter_names():
                 rows.append((group_name, LATENT_ITEM, beta, "Normal", -np.inf, np.inf))
-            continue
-        for lat_param in model.latent_parameter_names():
-            if lat_param.startswith("var_"):
-                lo_hi = (0.0, np.inf)
-            elif lat_param.startswith("cor_"):
-                lo_hi = (-1.0, 1.0)
-            else:
-                lo_hi = (-np.inf, np.inf)
-            rows.append((group_name, LATENT_ITEM, lat_param, "MVN", *lo_hi))
+        else:
+            for lat_param in model.latent_parameter_names():
+                if lat_param.startswith("var_"):
+                    lo_hi = (0.0, np.inf)
+                elif lat_param.startswith("cor_"):
+                    lo_hi = (-1.0, 1.0)
+                else:
+                    lo_hi = (-np.inf, np.inf)
+                rows.append((group_name, LATENT_ITEM, lat_param, "MVN", *lo_hi))
+        # Dependence parameters of testlets, with every latent distribution (DESIGN.md §40.3).
+        for delta, (_, _, family) in zip(
+            model.copula_parameter_names(), model.copulas, strict=True
+        ):
+            rows.append((group_name, LATENT_ITEM, delta, family.name, family.lower, family.upper))
     return pd.DataFrame(rows, columns=["group", "item", "param", "model", "lower", "upper"])
 
 
@@ -1108,10 +1288,15 @@ def _validate_shared_free_ids(t: pd.DataFrame) -> None:
 
     A ``free_id`` may be shared across groups and across items (also of different item models),
     but within one item it maps to a single parameter. Latent-distribution parameters cannot share
-    a ``free_id`` with item parameters.
+    a ``free_id`` with item parameters. The dependence parameters ``delta_<testlet>`` of
+    different testlets may share a ``free_id`` with each other (DESIGN.md §40.3), not with a
+    parameter of the latent distribution.
     """
     free_rows = t[t["free"]]
-    within = free_rows.groupby(["free_id", "item"])["param"].nunique()
+    is_dependence = (free_rows["item"] == LATENT_ITEM) & free_rows["param"].astype(
+        str
+    ).str.startswith("delta_")
+    within = free_rows[~is_dependence].groupby(["free_id", "item"])["param"].nunique()
     if (within > 1).any():
         fid, item = within[within > 1].index[0]
         raise SpecificationError(
@@ -1123,6 +1308,15 @@ def _validate_shared_free_ids(t: pd.DataFrame) -> None:
     if both.size:
         raise SpecificationError(
             f"free_id {int(both[0])} is shared by item and latent-distribution parameters."
+        )
+    # A testlet's dependence parameter is solved with its items (DESIGN.md §40.5): it can be
+    # equal to other dependence parameters, not to a parameter of the latent distribution.
+    is_delta = is_dependence.to_numpy(dtype=bool)
+    mixed = np.intersect1d(fid_col[is_delta], fid_col[is_latent & ~is_delta])
+    if mixed.size:
+        raise SpecificationError(
+            f"free_id {int(mixed[0])} is shared by a testlet's dependence parameter and a "
+            "latent-distribution parameter."
         )
     for fid_val, rows_f in free_rows.groupby("free_id"):
         priors_f = list(rows_f["prior"])
@@ -1359,6 +1553,48 @@ def eh_param_count(t: pd.DataFrame, model: Model, quad: Quadrature) -> int:
     return ref_params + focal_params
 
 
+def _design_fixes_location(t: pd.DataFrame, model: Model, factor: int) -> bool:
+    r"""Whether the item design fixes the location of factor ``factor`` (0-based; DESIGN.md §39.9).
+
+    Shifting the factor by :math:`c` shifts each structured intercept row by :math:`-v_rc`,
+    :math:`v_r=m_r a_j` with :math:`a_j` the item's slope on the factor (a free slope counts as 1)
+    and :math:`m_r` the category multiplier (:math:`k` for the :math:`d_k` of PCM / GPCM items, 1
+    otherwise). The common coefficients :math:`\boldsymbol\beta` absorb the shift only if
+    :math:`\mathbf v` lies in the column space of the rows' :math:`\mathbf Q`; otherwise the design
+    anchors the location like a fixed intercept. Items of other kernels (nominal, custom) make the
+    answer ``False`` (conservative).
+    """
+    if not model.item_design:
+        return False
+    lookup = {name: model.item_kernel(m) for name, m in model.items}
+    first = t["group"].iloc[0]
+    rows = t[(t["group"] == first) & (t["item"] != LATENT_ITEM)]
+    slopes = {
+        (i, p): (float(v), bool(f))
+        for i, p, v, f in zip(rows["item"], rows["param"], rows["value"], rows["free"], strict=True)
+    }
+    q_rows: list[tuple[float, ...]] = []
+    shift: list[float] = []
+    for item, param, values in model.item_design:
+        kernel = lookup[item]
+        if param not in kernel.intercept_params:
+            continue
+        if isinstance(kernel, GPCMKernel):
+            multiplier = float(param[1:])
+        elif isinstance(kernel, (DichotomousKernel, FourPLKernel, GradedKernel)):
+            multiplier = 1.0
+        else:
+            return False
+        value, free = slopes[(item, kernel.slope_params[factor])]
+        q_rows.append(values)
+        shift.append(multiplier * (1.0 if free else value))
+    v = np.asarray(shift)
+    if not np.any(v != 0.0):
+        return False
+    q = np.asarray(q_rows, dtype=float)
+    return bool(np.linalg.matrix_rank(np.column_stack([q, v])) > np.linalg.matrix_rank(q))
+
+
 def _check_identification(t: pd.DataFrame, model: Model) -> None:
     """Scale identification rules of DESIGN.md §4.5, §14.5, and §15.31 (necessary conditions)."""
     if model.is_reduced:
@@ -1428,6 +1664,9 @@ def _check_identification(t: pd.DataFrame, model: Model) -> None:
             fixed_rows &= item_value != 0
         anchored = {find(k) for k in np.unique(item_group[fixed_rows]).tolist()}
         anchored |= {find(k) for k, g in enumerate(groups) if not lat_free[(g, latent_param)]}
+        if latent_param == "mean" and _design_fixes_location(t, model, 0):
+            # The design's coefficients are common to the groups, so it anchors every group.
+            anchored |= {find(k) for k in range(len(groups))}
         for k, g in enumerate(groups):
             if lat_free[(g, latent_param)] and find(k) not in anchored:
                 where = "" if not model.is_multigroup else f" of group {g!r}"
@@ -1570,7 +1809,7 @@ def _check_identification_mirt_group(t: pd.DataFrame, model: Model, *, check_sca
                 if (~itm_ints["free"]).any():
                     has_fixed_int = True
                     break
-            if not has_fixed_int:
+            if not has_fixed_int and not _design_fixes_location(t, model, m - 1):
                 raise IdentificationError(
                     f"The latent mean of factor {fname!r} (mean_{m}) is free, but no item "
                     "loading on it has a fixed intercept."
@@ -1625,18 +1864,33 @@ def _check_identification_mirt_group(t: pd.DataFrame, model: Model, *, check_sca
 # --------------------------------------------------------------------------------------------
 
 
+class _TestletSlots(NamedTuple):
+    """Where a testlet's parameters are: its items and its dependence parameters (§40.5)."""
+
+    items: tuple[tuple[int, int], ...]  # (family, position within the family) of each item
+    delta_free_ids: tuple[int, ...]  # free_id of each group's dependence parameter, -1 if fixed
+
+
 def _coupled_blocks(
     free_index: Sequence[np.ndarray],
     slot_bounds: dict[int, tuple[float, float]],
+    testlets: Sequence[_TestletSlots] = (),
 ) -> tuple[CoupledBlock, ...]:
     """Components of items connected by ``free_id``s shared across items (DESIGN.md §16.1).
 
     ``free_index[f]`` is family ``f``'s ``(G, J_f, P_f)`` free-index array and ``slot_bounds``
     maps each ``free_id`` to its bounds (intersected with its prior's support). Components with a
     single item are left to the item-wise M-step.
+
+    A testlet with a copula is one unit: its items and its dependence parameters are always
+    solved together (DESIGN.md §40.5). A testlet that shares no ``free_id`` with anything else
+    is left to the per-testlet M-step; otherwise its component lists it in
+    ``CoupledBlock.testlets`` and its items are not among the component's members.
     """
     item_keys = [(f, jj) for f, fi in enumerate(free_index) for jj in range(fi.shape[1])]
-    parent = list(range(len(item_keys)))
+    n_items = len(item_keys)
+    node_of = {key: idx for idx, key in enumerate(item_keys)}
+    parent = list(range(n_items + len(testlets)))
 
     def find(i: int) -> int:
         while parent[i] != i:
@@ -1644,31 +1898,55 @@ def _coupled_blocks(
             i = parent[i]
         return i
 
+    def union(i: int, j: int) -> None:
+        a, b = find(i), find(j)
+        if a != b:
+            parent[max(a, b)] = min(a, b)
+
     owner: dict[int, int] = {}
+
+    def claim(fid: int, node: int) -> None:
+        if fid < 0:
+            return
+        if fid in owner:
+            union(owner[fid], node)
+        else:
+            owner[fid] = node
+
     for idx, (f, jj) in enumerate(item_keys):
         for fid in np.unique(free_index[f][:, jj, :]).tolist():
-            if fid < 0:
-                continue
-            if fid in owner:
-                a, b = find(owner[fid]), find(idx)
-                if a != b:
-                    parent[max(a, b)] = min(a, b)
-            else:
-                owner[fid] = idx
+            claim(fid, idx)
+    testlet_of: dict[int, int] = {}
+    for c, testlet in enumerate(testlets):
+        for key in testlet.items:
+            testlet_of[node_of[key]] = c
+            union(node_of[key], n_items + c)
+        for fid in testlet.delta_free_ids:
+            claim(fid, n_items + c)
     components: dict[int, list[int]] = {}
-    for idx in range(len(item_keys)):
+    for idx in range(len(parent)):
         components.setdefault(find(idx), []).append(idx)
 
     blocks: list[CoupledBlock] = []
-    for members_idx in components.values():
-        if len(members_idx) < 2:
+    for nodes in components.values():
+        in_component = [idx - n_items for idx in nodes if idx >= n_items]
+        item_nodes = [idx for idx in nodes if idx < n_items]
+        outside = [idx for idx in item_nodes if idx not in testlet_of]
+        if not in_component and len(outside) < 2:
+            continue
+        if len(in_component) == 1 and not outside:
             continue
         slot_of: dict[int, int] = {}
         by_family: dict[int, list[int]] = {}
-        for idx in members_idx:
+        for idx in item_nodes:
             f, jj = item_keys[idx]
-            by_family.setdefault(f, []).append(jj)
+            if idx not in testlet_of:
+                by_family.setdefault(f, []).append(jj)
             for fid in free_index[f][:, jj, :].ravel().tolist():
+                if fid >= 0 and fid not in slot_of:
+                    slot_of[fid] = len(slot_of)
+        for c in in_component:
+            for fid in testlets[c].delta_free_ids:
                 if fid >= 0 and fid not in slot_of:
                     slot_of[fid] = len(slot_of)
         members = []
@@ -1690,6 +1968,7 @@ def _coupled_blocks(
                 slot_lower=jnp.asarray([slot_bounds[v][0] for v in fids], dtype=jnp.float64),
                 slot_upper=jnp.asarray([slot_bounds[v][1] for v in fids], dtype=jnp.float64),
                 members=tuple(members),
+                testlets=tuple(in_component),
             )
         )
     return tuple(blocks)
@@ -1761,6 +2040,10 @@ def prepare(
         check_covariates_vary(x, model.latent_regression)
     default = build_table(model, y)
     final = validate_table(default if table is None else table, default, model, y, codes)
+    if x is not None:
+        check_regression_identified(
+            final, x, codes, names, model.latent_regression, model.n_factors
+        )
     return Prepared(
         y=y,
         group=codes,
@@ -1841,6 +2124,140 @@ def _bifactor_block(
     )
 
 
+class _FamilySlots(NamedTuple):
+    """Local Newton slots of one family's items (the arrays of its :class:`FamilyBlock`)."""
+
+    free_index: np.ndarray  # (J_f, S) index into eta, -1 for unused slots
+    lower: np.ndarray  # (J_f, S)
+    upper: np.ndarray  # (J_f, S)
+    local_index: np.ndarray  # (G, J_f, P_f) slot of each parameter, -1 if fixed
+
+
+def _testlet_slots(
+    model: Model,
+    lookup: Mapping[tuple[str, str, str], tuple[float, int, float, float, Prior | None]],
+    family_columns: Sequence[Sequence[int]],
+    slot_bounds: dict[int, tuple[float, float]],
+) -> tuple[_TestletSlots, ...]:
+    """Locate every testlet's items and dependence parameters (DESIGN.md §40.5).
+
+    The bounds of the free dependence parameters are added to ``slot_bounds``.
+    """
+    group_names = [g for g, _ in model.resolved_groups()]
+    place = {col: (f, pos) for f, cols in enumerate(family_columns) for pos, col in enumerate(cols)}
+    out = []
+    for (_, items_c, _), param in zip(model.copulas, model.copula_parameter_names(), strict=True):
+        fids = []
+        for group_name in group_names:
+            _, fid, lo, hi, _ = lookup[(group_name, LATENT_ITEM, param)]
+            fids.append(fid)
+            if fid >= 0:
+                slot_bounds.setdefault(fid, (lo, hi))
+        out.append(
+            _TestletSlots(
+                items=tuple(place[model.item_names.index(i)] for i in items_c),
+                delta_free_ids=tuple(fids),
+            )
+        )
+    return tuple(out)
+
+
+def _testlet_grid_block(model: Model, name: str, items: Sequence[str]) -> int:
+    """Block of the bifactor / two-tier reduction a testlet lives on (DESIGN.md §40.3).
+
+    The specific factor its items load on, or the block of items without a specific factor; 0
+    for a model without a reduction.
+    """
+    if not model.is_reduced:
+        return 0
+    assert model.factors is not None
+    n_primary = model.n_primary
+    n_specific = model.n_factors - n_primary
+    specific = {
+        s_idx
+        for s_idx, (_, assigned) in enumerate(model.factors[n_primary:])
+        if set(assigned) & set(items)
+    }
+    # Model._check_copulas rejects a testlet with items on two specific factors.
+    assert len(specific) <= 1, name
+    return specific.pop() if specific else n_specific
+
+
+def _copula_blocks(
+    model: Model,
+    patterns: np.ndarray,
+    lookup: Mapping[tuple[str, str, str], tuple[float, int, float, float, Prior | None]],
+    family_slots: Sequence[_FamilySlots],
+    testlet_slots: Sequence[_TestletSlots],
+    slot_bounds: Mapping[int, tuple[float, float]],
+) -> tuple[CopulaBlock, ...]:
+    """Build the :class:`CopulaBlock` of every testlet (DESIGN.md §40.4, §40.5).
+
+    ``patterns`` are the full (padded) response patterns. A testlet's vector for the joint
+    M-step is the distinct free parameters of its items followed by its dependence parameters.
+    """
+    if not model.has_copulas:
+        return ()
+    group_names = [g for g, _ in model.resolved_groups()]
+    n_categories = [m.kernel.n_categories for _, m in model.items]
+    blocks = []
+    for (name, items_c, family), param, located in zip(
+        model.copulas, model.copula_parameter_names(), testlet_slots, strict=True
+    ):
+        cols = [model.item_names.index(i) for i in items_c]
+        slot_fid: list[int] = []
+        for f, pos in located.items:
+            slots = family_slots[f]
+            for fid in slots.free_index[pos][slots.free_index[pos] >= 0].tolist():
+                if fid not in slot_fid:
+                    slot_fid.append(fid)
+        for fid in located.delta_free_ids:
+            # A dependence parameter equal across groups (a shared free_id) is one slot.
+            if fid >= 0 and fid not in slot_fid:
+                slot_fid.append(fid)
+        delta_values = [lookup[(g, LATENT_ITEM, param)][0] for g in group_names]
+        sizes = [n_categories[col] for col in cols]
+        sub = patterns[:, cols]
+        if bool((sub >= 0).all()):
+            # No missing response: every cell is a sub-pattern (a shape that depends on the
+            # model only).
+            pattern_index = np.ravel_multi_index(tuple(sub.T), sizes)
+            incidence = np.eye(math.prod(sizes))
+            unique = np.stack(np.unravel_index(np.arange(math.prod(sizes)), sizes), axis=1)
+        else:
+            unique, pattern_index = np.unique(sub, axis=0, return_inverse=True)
+            incidence = np.stack(
+                [
+                    functools.reduce(
+                        np.multiply.outer,
+                        [
+                            np.ones(k) if y < 0 else np.eye(k)[y]
+                            for y, k in zip(row, sizes, strict=True)
+                        ],
+                    ).ravel()
+                    for row in unique
+                ]
+            )
+        blocks.append(
+            CopulaBlock(
+                incidence=jnp.asarray(incidence, dtype=jnp.float64),
+                pattern_index=jnp.asarray(np.ravel(pattern_index), dtype=jnp.int32),
+                sub_patterns=jnp.asarray(unique, dtype=jnp.int32),
+                member_columns=jnp.asarray(cols, dtype=jnp.int32),
+                fixed_delta=jnp.asarray(delta_values, dtype=jnp.float64),
+                delta_free_index=jnp.asarray(located.delta_free_ids, dtype=jnp.int32),
+                slot_free_index=jnp.asarray(slot_fid, dtype=jnp.int32),
+                slot_lower=jnp.asarray([slot_bounds[v][0] for v in slot_fid], dtype=jnp.float64),
+                slot_upper=jnp.asarray([slot_bounds[v][1] for v in slot_fid], dtype=jnp.float64),
+                member_family=tuple(f for f, _ in located.items),
+                member_position=tuple(pos for _, pos in located.items),
+                copula=family,
+                grid_block=_testlet_grid_block(model, name, items_c),
+            )
+        )
+    return tuple(blocks)
+
+
 def _family_complete(real_patterns: np.ndarray, columns: Sequence[int]) -> bool:
     """Whether no real pattern row has a missing response to ``columns`` (DESIGN.md §4.2)."""
     return bool(np.all(real_patterns[:, list(columns)] >= 0))
@@ -1917,8 +2334,19 @@ def compile_problem(
             members[k] = []
         members[k].append(j)
 
+    # Items of a testlet with a copula are missing in the responses the families see: the
+    # testlet's CopulaBlock holds them (DESIGN.md §40.4).
+    family_patterns = patterns
+    if model.has_copulas:
+        testlet_columns = [
+            model.item_names.index(i) for _, names_c, _ in model.copulas for i in names_c
+        ]
+        family_patterns = patterns.copy()
+        family_patterns[:, testlet_columns] = -1
+
     families = []
     family_free_index: list[np.ndarray] = []
+    family_slots: list[_FamilySlots] = []
     slot_bounds: dict[int, tuple[float, float]] = {}
     for k in kernels:
         cols = members[k]
@@ -1956,6 +2384,7 @@ def compile_problem(
             for ss, (fid, lo, hi) in enumerate(item_slots):
                 slot_free[jj, ss], slot_lo[jj, ss], slot_hi[jj, ss] = fid, lo, hi
         family_free_index.append(free_index)
+        family_slots.append(_FamilySlots(slot_free, slot_lo, slot_hi, local_index))
         families.append(
             FamilyBlock(
                 columns=jnp.asarray(cols, dtype=jnp.int32),
@@ -1968,7 +2397,7 @@ def compile_problem(
                 kernel=k,
                 invariant=invariant_items(local_index, fixed),
                 # Real pattern rows only: padding rows are category 0 with count 0.
-                complete=_family_complete(patterns[:n_patterns], cols),
+                complete=_family_complete(family_patterns[:n_patterns], cols),
             )
         )
 
@@ -2090,6 +2519,23 @@ def compile_problem(
         lat_vals = np.array(
             [[lookup[(g, LATENT_ITEM, p)][:4] for p in lat_params] for g in groups], dtype=float
         )
+        regression: dict[str, Any] = {}
+        if model.has_latent_regression:
+            # Distinct free latent slots, solved jointly by the M-step (DESIGN.md §34.11).
+            flat = lat_vals.reshape(-1, 4)
+            first_row: dict[int, int] = {}
+            for row, slot in enumerate(flat[:, 1].astype(int).tolist()):
+                if slot >= 0:
+                    first_row.setdefault(slot, row)
+            reg_slots = sorted(first_row)
+            reg_rows = [first_row[slot] for slot in reg_slots]
+            lat_lower = flat[reg_rows, 2]
+            lat_upper = flat[reg_rows, 3]
+            regression = {
+                "regression_slots": jnp.asarray(reg_slots, dtype=jnp.int32),
+                "regression_lower": jnp.asarray(lat_lower, dtype=jnp.float64),
+                "regression_upper": jnp.asarray(lat_upper, dtype=jnp.float64),
+            }
         latent = LatentBlock(
             fixed_values=jnp.asarray(lat_vals[:, :, 0], dtype=jnp.float64),
             free_index=jnp.asarray(lat_vals[:, :, 1].astype(np.int32)),
@@ -2102,6 +2548,7 @@ def compile_problem(
             standardize_var=False,
             davidian_degree=0,
             n_covariates=len(model.latent_regression),
+            **regression,
         )
     priors_block = PriorBlock(
         kind=jnp.asarray(prior_kind, dtype=jnp.int32),
@@ -2110,11 +2557,18 @@ def compile_problem(
     )
     blocks = (
         build_group_blocks(pat_groups[:n_patterns], n_groups, patterns.shape[0])
-        if n_groups >= GROUP_BLOCK_MIN_GROUPS and reduction is None and pat_covariates is None
+        if n_groups >= GROUP_BLOCK_MIN_GROUPS
+        and reduction is None
+        and pat_covariates is None
+        # Testlets with a copula take the flat multiple-group path (DESIGN.md §40.4).
+        and not model.has_copulas
         else None
     )
+    testlet_slots = _testlet_slots(model, lookup, [members[k] for k in kernels], slot_bounds)
+    coupled = _coupled_blocks(family_free_index, slot_bounds, testlet_slots)
+    copulas = _copula_blocks(model, patterns, lookup, family_slots, testlet_slots, slot_bounds)
     problem = CompiledProblem(
-        y=jnp.asarray(patterns, dtype=jnp.int32),
+        y=jnp.asarray(family_patterns, dtype=jnp.int32),
         counts=jnp.asarray(counts, dtype=jnp.float64),
         group=jnp.asarray(pat_groups, dtype=jnp.int32),
         nodes=nodes,
@@ -2123,10 +2577,11 @@ def compile_problem(
         latent=latent,
         priors=priors_block,
         n_groups=n_groups,
-        coupled=_coupled_blocks(family_free_index, slot_bounds),
+        coupled=coupled,
         reduction=reduction,
         blocks=blocks,
         covariates=pat_covariates,
+        copulas=copulas,
     )
     if model.is_reduced and bool(
         np.any(np.asarray(latent.free_index)[:, : 2 * model.n_factors] >= 0)

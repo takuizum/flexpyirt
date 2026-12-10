@@ -28,6 +28,7 @@ from flexpyirt import (
     empirical_item_curve,
     expected_score,
     fit,
+    item_parameter_covariance,
     item_probabilities,
     test_information,
     wright_map_table,
@@ -92,7 +93,7 @@ def _values() -> dict[tuple[str | None, str, str], float]:
     return values
 
 
-ITEMS = {**{f"i{j}": TwoPL() for j in range(1, 5)}, "g1": GRM(n_categories=4)}
+ITEMS: dict[str, Any] = {**{f"i{j}": TwoPL() for j in range(1, 5)}, "g1": GRM(n_categories=4)}
 
 
 @cache
@@ -110,6 +111,28 @@ def _two_groups() -> tuple[FitResult, pd.DataFrame, np.ndarray]:
     values[("focal", "i1", "d")] = -0.5  # DIF in item i1
     latent = {"ref": Normal(mean=0.0, var=1.0), "focal": Normal(mean=0.5, var=1.2)}
     return _fixed(data, ITEMS, values, groups, latent), data, groups
+
+
+@cache
+def _estimated() -> FitResult:
+    """Free 2PL / GRM estimates with ``vcov``; ``a`` of ``i4`` fixed at 1."""
+    data = _simulate(503, 4)
+    spec = Model.from_items(ITEMS)
+    table = spec.parameter_table(data)
+    fixed = (table["item"] == "i4") & (table["param"] == "a")
+    table.loc[fixed, "value"] = 1.0
+    table.loc[fixed, "free"] = False
+    return fit(spec, data, table=table)
+
+
+@cache
+def _estimated_two_groups() -> FitResult:
+    data = pd.concat([_simulate(300, 5), _simulate(300, 6, shift=0.5)], ignore_index=True)
+    groups = np.repeat(["ref", "focal"], 300)
+    spec = Model.from_items(ITEMS).with_groups(
+        ref=Normal(mean=0.0, var=1.0), focal=Normal(mean=0.0, var=1.0)
+    )
+    return fit(spec, data, group=groups)
 
 
 # --- numbers ---------------------------------------------------------------------------------
@@ -135,11 +158,15 @@ def test_item_probabilities_closed_form_and_sum() -> None:
     assert one["category"].tolist() == [0, 1, 2, 3]
 
 
-def test_empirical_item_curve_brute_force() -> None:
+@pytest.mark.parametrize("leave_item_out", [True, False])
+def test_empirical_item_curve_brute_force(leave_item_out: bool) -> None:
     res, data = _single()
-    out = empirical_item_curve(res, data, n_bins=5)
-    eap = res.score(data)["theta"].to_numpy()
+    out = empirical_item_curve(res, data, n_bins=5, leave_item_out=leave_item_out)
     for item, k_j in [("i1", 2), ("g1", 4)]:
+        if leave_item_out:
+            eap = res.score(data.assign(**{item: np.nan}))["theta"].to_numpy()
+        else:
+            eap = res.score(data)["theta"].to_numpy()
         answered = data[item].notna().to_numpy()
         n_j = int(answered.sum())
         order = np.argsort(eap[answered], kind="stable")
@@ -159,6 +186,39 @@ def test_empirical_item_curve_brute_force() -> None:
             model = item_probabilities(res, mean, items=item)["probability"].to_numpy()
             np.testing.assert_allclose(rows["expected"], model, atol=1e-14)
     assert out[out["item"] == "i1"]["n"].drop_duplicates().sum() <= len(data)
+
+
+def test_empirical_item_curve_default_is_five_bins_without_the_item() -> None:
+    res, data = _single()
+    default = empirical_item_curve(res, data, items=["i1"])
+    explicit = empirical_item_curve(res, data, items=["i1"], n_bins=5, leave_item_out=True)
+    pd.testing.assert_frame_equal(default, explicit)
+    assert default["bin"].max() == 5
+
+
+@pytest.mark.slow
+def test_empirical_item_curve_leave_item_out_removes_the_part_whole_steepening() -> None:
+    """Under the true model, bins of the EAP from all items make the points steeper than the curve.
+
+    Simulated 2PL data, 8 items, N = 3000: with the item's own answer in the EAP, the observed
+    proportion is above the model in the top bin and below it in the bottom bin for every item;
+    without it the mean outward deviation is near zero.
+    """
+    rng = np.random.default_rng(20261205)
+    n, slopes, difficulties = 3000, np.full(8, 1.6), np.linspace(-1.2, 1.2, 8)
+    theta = rng.standard_normal(n)
+    prob = 1.0 / (1.0 + np.exp(-slopes * (theta[:, None] - difficulties)))
+    names = [f"s{j}" for j in range(8)]
+    sim = pd.DataFrame((rng.random(prob.shape) < prob).astype(float), columns=names)
+    fit_sim = fit(Model.uniform(TwoPL(), items=names), sim)
+
+    def outward(leave_item_out: bool) -> float:
+        out = empirical_item_curve(fit_sim, sim, leave_item_out=leave_item_out)
+        ones = out[out["category"] == 1]
+        return float(np.mean((ones["observed"] - ones["expected"]) * np.sign(ones["theta"])))
+
+    assert outward(False) > 0.015
+    assert abs(outward(True)) < 0.01
 
 
 def test_empirical_item_curve_two_groups_has_group_column() -> None:
@@ -219,6 +279,60 @@ def test_wright_map_two_groups_and_method() -> None:
     assert loc[("focal", "i1")] == pytest.approx(0.5 / A[0], abs=1e-12)
     with pytest.raises(SpecificationError, match="scores persons"):
         wright_map_table(res, data, group=groups, method="ML")  # type: ignore[arg-type]
+
+
+def test_item_parameter_covariance_is_the_vcov_block() -> None:
+    res = _estimated()
+    assert res.vcov is not None
+    table = item_parameter_covariance(res).set_index("item")
+    assert list(table.index) == ["i1", "i2", "i3", "i4"]  # g1 has no "d"
+    params = res.parameters.set_index(["item", "param"])
+    free_id: dict[tuple[str, str], int] = {
+        (str(i), str(p)): int(f)
+        for i, p, f in zip(
+            res.parameters["item"], res.parameters["param"], res.parameters["free_id"], strict=True
+        )
+    }
+    for item in ["i1", "i2", "i3"]:
+        fx, fy = free_id[(item, "d")], free_id[(item, "a")]
+        row = table.loc[item]
+        assert row["x"] == params.loc[(item, "d"), "estimate"]
+        assert row["y"] == params.loc[(item, "a"), "estimate"]
+        assert row["x_var"] == res.vcov[fx, fx]
+        assert row["y_var"] == res.vcov[fy, fy]
+        assert row["covariance"] == res.vcov[fx, fy]
+        assert row["correlation"] == pytest.approx(
+            res.vcov[fx, fy] / np.sqrt(res.vcov[fx, fx] * res.vcov[fy, fy]), rel=1e-12
+        )
+    fixed = table.loc["i4"]
+    assert fixed["y"] == 1.0 and fixed["y_var"] == 0.0 and fixed["covariance"] == 0.0
+    assert fixed["x_var"] > 0.0 and np.isnan(fixed["correlation"])
+    grm = item_parameter_covariance(res, "d1", "d2", items="g1")
+    assert list(grm["item"]) == ["g1"] and grm["covariance"].iloc[0] != 0.0
+
+
+def test_item_parameter_covariance_groups_and_errors() -> None:
+    res = _estimated_two_groups()
+    table = item_parameter_covariance(res)
+    assert list(table.columns)[:2] == ["group", "item"]
+    assert list(table["group"]) == ["ref"] * 4 + ["focal"] * 4
+    focal = item_parameter_covariance(res, group="focal")
+    assert list(focal["group"]) == ["focal"] * 4
+    np.testing.assert_array_equal(
+        focal["x_var"].to_numpy(), table[table["group"] == "focal"]["x_var"].to_numpy()
+    )
+    with pytest.raises(SpecificationError, match="nope"):
+        item_parameter_covariance(res, group="nope")
+    est = _estimated()
+    with pytest.raises(SpecificationError, match="different parameters"):
+        item_parameter_covariance(est, "a", "a")
+    with pytest.raises(SpecificationError, match=r"\['g1'\] do not have"):
+        item_parameter_covariance(est, items=["i1", "g1"])
+    with pytest.raises(SpecificationError, match="No item has both"):
+        item_parameter_covariance(est, "d", "g")
+    fixed_only, _ = _single()
+    with pytest.raises(SpecificationError, match="se=None"):
+        item_parameter_covariance(fixed_only)
 
 
 # --- figures (Agg) --------------------------------------------------------------------------
@@ -299,6 +413,38 @@ def test_plot_wright_map() -> None:
     res2, data2, groups = _two_groups()
     fig = plotting.plot_wright_map(res2, data2, group=groups)
     assert len(fig.axes[1].collections) == 2
+    plt.close("all")
+
+
+def test_plot_parameter_ellipses_draws_the_covariances() -> None:
+    from matplotlib.patches import Ellipse
+
+    res = _estimated()
+    ax = plotting.plot_parameter_ellipses(res, radii=(2.0, 1.0))
+    table = item_parameter_covariance(res)
+    ellipses = [p for p in ax.patches if isinstance(p, Ellipse)]
+    assert len(ellipses) == 2 * len(table)
+    np.testing.assert_array_equal(
+        np.asarray(ax.collections[0].get_offsets()), table[["x", "y"]].to_numpy()
+    )
+    assert [t.get_text() for t in ax.texts] == list(table["item"])
+    assert (ax.get_xlabel(), ax.get_ylabel()) == ("d", "a")
+    for pos, row in enumerate(table.itertuples(index=False)):
+        outer, inner = ellipses[2 * pos], ellipses[2 * pos + 1]
+        assert (outer.get_alpha() or 0.0) < (inner.get_alpha() or 0.0)
+        cov = np.array([[row.x_var, row.covariance], [row.covariance, row.y_var]])
+        lam = np.clip(np.linalg.eigvalsh(cov), 0.0, None)
+        for patch, r in ((outer, 2.0), (inner, 1.0)):
+            assert patch.center == pytest.approx((row.x, row.y))
+            assert patch.width == pytest.approx(2.0 * r * np.sqrt(lam[1]), rel=1e-12)
+            assert patch.height == pytest.approx(2.0 * r * np.sqrt(lam[0]), abs=1e-15)
+    for bad in [(), (1.0, -1.0), (float("nan"),)]:
+        with pytest.raises(SpecificationError, match="radii"):
+            plotting.plot_parameter_ellipses(res, radii=bad)
+    res2 = _estimated_two_groups()
+    ax = plotting.plot_parameter_ellipses(res2, radii=(1.0,), labels=False)
+    assert [c.get_label() for c in ax.collections] == ["ref", "focal"]
+    assert len(ax.patches) == 8 and not ax.texts
     plt.close("all")
 
 

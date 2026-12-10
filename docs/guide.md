@@ -535,9 +535,12 @@ redrawn with any other library:
 - `item_probabilities(res, theta)`: the category probabilities $P_{jk}(\theta)$ (mirt's
   `probtrace()`), one row per item, category and `theta`.
 - `empirical_item_curve(res, data)`: respondents sorted by EAP $\theta$ and cut into `n_bins`
-  bins of equal size (as mirt's `itemfit()`); per bin and category the mean `theta`, the number
-  of respondents `n`, the `observed` proportion and the model's `expected` probability at that
-  mean.
+  bins of equal size (5 by default); per bin and category the mean `theta`, the number of
+  respondents `n`, the `observed` proportion and the model's `expected` probability at that mean.
+  Each item is binned by the EAP score from the other items: with the item's own answer in the
+  score, those who got it right move up the bins and the points look steeper than the curve even
+  when the model fits. `leave_item_out=False` bins by the EAP score from all items, as mirt's
+  `itemfit()` does.
 - `wright_map_table(res, data)`: `persons` (EAP scores) and `items` (for each item and category
   $k\ge1$ the `location` where $P(Y\ge k\mid\theta)=1/2$, the Thurstonian threshold; $b$ for
   2PL items).
@@ -547,7 +550,7 @@ from flexpyirt import empirical_item_curve, item_probabilities, wright_map_table
 
 trace = item_probabilities(res, np.linspace(-3.0, 3.0, 7), items="q01")
 print(trace.head(3).round(3))  # item, category, theta, probability
-observed = empirical_item_curve(res, df, items=["q01"], n_bins=10)
+observed = empirical_item_curve(res, df, items=["q01"])
 print(observed.head(4).round(3))  # item, bin, theta, n, category, observed, expected
 wright = wright_map_table(res, df)
 print(wright.items.head(3).round(3))  # item, category, location
@@ -733,6 +736,36 @@ Jacobians; fixed parameters contribute no variance (so Rasch/PCM with `a = 1` fi
 `b_se = d_se` / `b1_se = d1_se`), and the columns are NaN when `se=None` or every parameter
 entering a threshold is fixed.
 
+**Joint ellipses of two parameters.** The estimates of an item's parameters are correlated, and
+`vcov` holds those covariances too. `item_parameter_covariance(res, x, y)` returns, per item, the
+estimates of two parameters and their $2\times2$ block of `vcov` (`x_var`, `y_var`, `covariance`,
+`correlation`); `plot_parameter_ellipses()` draws each block as nested ellipses around the
+estimate (by default $d$ on the x axis and $a$ on the y axis).
+
+```python
+from flexpyirt import item_parameter_covariance
+from flexpyirt.plotting import plot_parameter_ellipses
+
+ellipses = item_parameter_covariance(res)  # x = d, y = a
+print(ellipses.head(3).round(3))  # item, x, y, x_var, y_var, covariance, correlation
+ax_ellipses = plot_parameter_ellipses(res)  # 1σ and 2σ ellipses per item
+```
+
+![Joint ellipses of d and a](images/plots/parameter_ellipses.png)
+
+- `radii=(1.0, 2.0)` are Mahalanobis radii, "1σ" and "2σ". For two parameters these regions
+  contain the true value with probability $1-e^{-r^2/2}$, about 39% and 86%, not the 68% and
+  95% of a single parameter; `radii=(2.4477,)` draws a 95% region. The legend shows the
+  probability. The inner ellipse is filled darker than the outer one.
+- The tilt shows the correlation: items with $d<0$ usually tilt one way and items with $d>0$ the
+  other, because a slope and an intercept are hard to tell apart when most answers fall in one
+  category.
+- Any two parameters of `res.parameters["param"]` can be paired (`"g"` of a 3PL item, `"d1"` and
+  `"d2"` of a GRM item, `"a1"` and `"a2"` of a two-factor model). A fixed parameter flattens the
+  ellipse to a segment. A multiple-group model draws each group in its own colour.
+- The ellipses use the covariance of the `se` method of the fit (`se="sandwich"` gives the robust
+  ones). They are per item: the covariance between items is not shown.
+
 ### Bootstrap
 
 `FitResult.bootstrap(data, key=...)` draws `n_replicates` data sets like the fitting data and
@@ -760,9 +793,32 @@ print(m2_boot.p_value())  # (1 + #{M2* >= M2}) / (1 + B)
 Use a few hundred replicates for standard errors and more (999 or so) for $p$-values and
 intervals. Each replicate starts from the estimates with the fit's parameter table and EM
 settings; replicates that do not converge (or, in the parametric bootstrap, in which a category
-is never observed) are left out with a warning. Not available for fits with sampling weights and
-for bifactor and two-tier models. Validated against mirt's `boot.mirt()` and by a simulation of
-the type I error of the bootstrap M2 test.
+is never observed) are left out with a warning. Not available for bifactor and two-tier models.
+Validated against mirt's `boot.mirt()` and by a simulation of the type I error of the bootstrap
+M2 test.
+
+**Sampling weights and clusters.** For a fit with `weights=` (and `cluster=`), pass the same
+`weights=` and `cluster=` with `kind="nonparametric"`. The replicates then follow the sampling
+design (the rescaling bootstrap of Rao, Wu & Yue, 1992, as in R's survey package): in each group
+(one stratum when clusters span groups), $n-1$ of the $n$ clusters, or of the respondents without
+`cluster=`, are drawn with replacement, and the model is refitted with the weights multiplied by
+$\frac{n}{n-1}$ times the number of draws. The bootstrap SEs estimate the same design-based
+variance as `se="sandwich"`:
+
+```python
+boot_w = res_cl.bootstrap(
+    df,
+    n_replicates=20,
+    key=jax.random.key(3),
+    kind="nonparametric",
+    weights=sampling_weights,
+    cluster=schools,
+)
+```
+
+The parametric bootstrap is not available under weights or clusters (it ignores the design).
+Validated against an R recomputation (the survey package's replicate weights and mirt refits)
+and by a repeated-sampling simulation of an informative two-stage design.
 
 ### Wald tests and profile-likelihood intervals
 
@@ -792,6 +848,12 @@ print(res.profile_ci(df, params=["q01.a", "q01.d"]))
 Each parameter costs a few dozen refits, so choose `params` for large models. If a refit with
 the parameter fixed reaches a clearly higher likelihood than the fit (another local maximum),
 that end is NaN with a warning. Validated against mirt's `wald()` and `PLCI.mirt()`.
+
+With sampling weights, pass the fit's `weights=` (and `cluster=`). The weighted pseudo-likelihood
+is profiled, and each cut-off is scaled by the parameter's design effect (the `se="sandwich"`
+variance over the inverse weighted information, column `design_effect`; Rao & Scott, 1984), so
+the interval has the design-based coverage of the sandwich SE while keeping the shape of the
+likelihood. Validated against an R recomputation (mirt refits with `survey.weights`).
 
 ## 7. Scoring
 
@@ -1098,12 +1160,95 @@ pv = lr.score(responses, covariates=background, method="PV", key=jax.random.key(
 These plausible values are conditioned on the covariates. That matters for secondary analyses:
 group means and regression coefficients computed from them are not attenuated, as they are
 with plausible values drawn without the covariates (Mislevy, 1991). Analyze each plausible
-value separately and combine the results with Rubin's rules.
+value separately and combine the results with Rubin's rules (Rubin, 1987):
+`pool_plausible_values()` takes each analysis's estimates and their sampling variances (or
+covariance matrices) and returns the pooled estimates, their total variance (within plus
+between plausible values) and $t$-based intervals. For example, a regression of the plausible
+values on the covariates:
 
-Latent regression is available for single-group unidimensional models with a `Normal` latent
-distribution, with `se="oakes"` or `"hessian"`, and with EAP, MAP, ML, WLE and PV scoring.
-Fit statistics, information and reliability, summed-score tables and equating raise
-`SpecificationError` for these models, because they need one population distribution. A row
+```python
+from flexpyirt import pool_plausible_values
+
+X = np.column_stack([np.ones(n), background[["ses", "girl"]].to_numpy()])
+estimates, covariances = [], []
+for m in range(pv.shape[1]):
+    y_m = np.asarray(pv)[:, m]
+    coef, *_ = np.linalg.lstsq(X, y_m, rcond=None)
+    resid = y_m - X @ coef
+    estimates.append(coef)
+    covariances.append(resid @ resid / (n - 3) * np.linalg.inv(X.T @ X))
+pooled = pool_plausible_values(
+    np.array(estimates),
+    np.array(covariances),
+    names=["intercept", "ses", "girl"],
+    df_complete=n - 3,
+)
+print(pooled.summary().round(3))
+```
+
+`df_complete` is the degrees of freedom of the analysis on complete data (here $n-3$); with it the
+intervals use the small-sample degrees of freedom of Barnard and Rubin (1999). Leave it out for
+the large-sample rule, which is accurate when the analysis has hundreds of degrees of freedom or
+more. `pooled.fraction_missing` is the fraction of information lost to the measurement error of
+the latent trait.
+
+With several groups (`with_groups()`), each group has its own intercept and residual variance,
+set by the group's `Normal` as without covariates (the reference group's are fixed at 0 and 1),
+and the coefficients are shared by the groups:
+
+```python
+track = np.where(rng.random(n) < 0.5, "general", "vocational")
+lr_groups = (
+    Model.uniform(TwoPL(), items=lr_items)
+    .with_groups(general=Normal.standard(), vocational=Normal.free())
+    .equal_across_groups(items=None)
+    .with_latent_regression(["ses", "girl"])
+)
+lr_mg = fit(lr_groups, responses, group=track, covariates=background)
+print(lr_mg.latent[["group", "mean", "var", "beta_ses", "beta_girl"]])
+```
+
+To give a group its own coefficients, give its `beta_*` rows their own `free_id` in the parameter
+table (`-1` asks for a fresh one) and pass the table:
+
+```python
+table = lr_groups.parameter_table(responses, group=track)
+own = (table["group"] == "vocational") & table["param"].str.startswith("beta_")
+table.loc[own, "free_id"] = -1
+lr_own = fit(lr_groups, responses, group=track, covariates=background, table=table)
+```
+
+A covariate that is constant within every group (a group indicator, say) duplicates the free
+group means and raises `IdentificationError`.
+
+With two or three confirmatory factors (`with_factors()`), each covariate has one coefficient per
+factor, `beta_<name>_<m>` for factor `m`, and the factor means, variances and correlations become
+the intercepts and the residual covariance:
+$\boldsymbol\theta_i\sim N(\boldsymbol\mu+B^\top\mathbf x_i,\Sigma)$. To leave a covariate out
+of one factor's regression, fix its `beta_<name>_<m>` row at 0 in the parameter table.
+
+```python
+lr2 = (
+    Model.uniform(TwoPL(), items=lr_items)
+    .with_factors({"reading": lr_items[:5], "math": lr_items[5:]}, correlated=True)
+    .with_latent_regression(["ses", "girl"])
+)
+res2 = fit(lr2, responses, covariates=background)
+res2.latent[["beta_ses_1", "beta_ses_2", "cor_12"]]
+```
+
+Latent regression is available for unidimensional models and confirmatory models with two or
+three factors (not bifactor, two-tier or exploratory models, and on product grids, not
+`Quadrature.qmc()`), with a `Normal` latent distribution in every group, with every `se` (including the sandwich with sampling weights and clusters for survey data), and with EAP, MAP, ML, WLE and PV scoring.
+After the fit, pass the covariates again wherever the statistic needs the respondents' priors:
+`item_fit()`, `person_fit()`, `local_dependence()`, `m2()` (complete data), `jsi()` and
+`score(method="EAPsum")` take `covariates=`, and `simulate_responses(res, covariates=, key=)`
+simulates one respondent per row. The expected tables of S-X2, LD and M2 are sums over the
+respondents' own priors, and the EAPsum of each respondent uses their own prior. Information
+curves and true-score equating use the item parameters only and work as usual. Marginal
+reliability, `summed_score_table()`, observed-score equating, `score_distribution()`,
+`scale_table()`, `project()` and `dif()` raise `SpecificationError`: they need one population
+distribution of the latent trait, which a latent regression does not have. A row
 of covariates per respondent also means that rows are only merged when the covariates are
 equal too, so with continuous covariates estimation takes longer than without them.
 
@@ -1304,6 +1449,9 @@ The statistic is $\mathbf s^\top\mathbf I^{-1}\mathbf s$ with the score and the 
 information of the released model at the restricted estimates; it is asymptotically equivalent
 to the likelihood-ratio test. Validated against a recomputation from mirt (mirt's own
 `lagrange()` gives different, incorrect values; see [Accuracy and validation](accuracy.md)).
+With sampling weights, pass the fit's `weights=` (and `cluster=`): the statistic then uses the
+design-based variance of the weighted score (the generalized score test of Boos, 1992, and Rao,
+Scott & Skinner, 1998), validated against an R recomputation.
 
 ### Observed-score DIF (Mantel–Haenszel, logistic regression)
 
@@ -1508,10 +1656,38 @@ print(lltm.parameters.query("param == 'd'")[["item", "estimate", "se"]].head(3))
 - The design must have full column rank. The structured item parameters appear in `parameters` as
   derived values (`free` false) with delta-method standard errors; scoring, fit statistics and
   the other methods use them as given.
-- Single-group unidimensional models; plain EM; `se="oakes"`, `"hessian"` or `None`. Saving the
-  result as JSON is not available yet.
-- Validated against TAM (`tam.mml(A = )`, `tam.mml.2pl(A = )`). TAM's standard errors of the
-  coefficients differ ([Accuracy and validation](accuracy.md)).
+- With several groups the coefficients are common to the groups: the structured parameters are
+  equal across groups and link the groups' scales like anchor items. Models with several factors,
+  bifactor and two-tier models work the same way.
+- Plain EM or SQUAREM (`BAEM(squarem=True)`), several starts (`n_starts=`); every `se`, sampling weights (`weights=`, with `se="sandwich"` and `cluster=`). The result
+  saves to JSON and loads back like any other.
+- Validated against TAM (`tam.mml(A = )`, `tam.mml.2pl(A = )`, including PCM / GPCM designs and a
+  design on slopes and intercepts together, two groups and two factors). TAM's standard errors of the coefficients differ
+  ([Accuracy and validation](accuracy.md)).
+
+**Polytomous items (LPCM).** Index `design` by `(item, param)` to give each category
+intercept $d_{jk}$ of PCM, GPCM or GRM items its own row: the linear partial credit model
+(Fischer & Ponocny, 1994). Here each item's location depends on a feature, and the steps are
+common to all items ($d_{jk}=k\,(\beta_0+\beta_1 f_j)+\sum_{h=2}^{k}\tau_h$):
+
+```python
+rows = [(item, f"d{k}") for item in grm_df.columns for k in (1, 2, 3)]
+lpcm_design = pd.DataFrame(
+    {
+        "location": [float(k[1:]) for _, k in rows],  # k * location
+        "late_item": [float(k[1:]) * (item in ("s4", "s5")) for item, k in rows],
+        "step2": [float(k in ("d2", "d3")) for _, k in rows],
+        "step3": [float(k == "d3") for _, k in rows],
+    },
+    index=pd.MultiIndex.from_tuples(rows),
+)
+lpcm_spec = Model.uniform(PCM(n_categories=4), items=grm_df.columns)
+lpcm = fit(lpcm_spec.with_item_design(lpcm_design), grm_df)
+print(lpcm.item_design)
+```
+
+The same index structures several parameters at once, such as the rows `("q01", "a")`
+and `("q01", "d")` of a 2PL item.
 
 ## 13. Choosing the quadrature grid
 
@@ -1783,11 +1959,20 @@ print(proj_lka.items[["item", "a", "d"]].round(3))
   large samples (Chalmers et al., 2026).
 - `factor=` chooses another factor: a primary factor of a two-tier model or any factor of a
   confirmatory model (`with_factors()`). Its mean must be 0 and its variance 1.
-- Every method takes 2PL and GRM items only: the projection was derived and checked for these
-  logistic kernels. Other item models (3PL, 4PL, GPCM, nominal) raise `SpecificationError`.
+- Item models. Every method takes 2PL, GRM, 3PL and 4PL items. For a 3PL / 4PL item, only the
+  logistic part is projected: the lower and upper asymptotes of the marginal curve are exactly
+  the bifactor model's `g` and `u`, so they are kept at those values (also by `"MML"`, which then
+  estimates the slope and intercept only; mirt's `pirt()` re-estimates `g` unless it is fixed
+  through `pars=`). GPCM, nominal and user-defined items are projected by `"MML"` only, because
+  the closed forms hold only for logistic curves of the kind above. Items with a fixed slope
+  (Rasch, PCM) raise `SpecificationError`: the projected slope is smaller than the bifactor
+  one, so fit them as 2PL or GPCM items to project them.
 - The projected model's `loglik` is not maximized, so do not compare it with the bifactor model in
-  a likelihood-ratio test. Not supported: multiple groups, sampling weights and non-`Normal` latent
-  distributions.
+  a likelihood-ratio test. Not supported: multiple groups and non-`Normal` latent distributions.
+- A model fitted with `weights=` is projected with the same weights, `project(result, data,
+  weights=w)` (the projection checks that they sum to the same total). The projection is then
+  weighted like the fit, and, as for `fit(..., weights=)`, the `"MML"` standard errors treat the
+  weights as frequencies and come with a warning.
 
 ## 15. Scale linking
 
@@ -1959,6 +2144,27 @@ irt_equate(form1, form3, link=chain, se=True)
 The populations' quadrature weights are held fixed in the standard errors, as in equateIRT and in
 the standard errors of `link()`. Validated against equateIRT (`direc()`, `chainec()`,
 `score(se = TRUE)`).
+
+**Several forms at once.** `link_multiple()` links every form onto a base form's scale in one
+estimation from all common items (multiple equating coefficients; Haberman, 2009; Battauz, 2017),
+instead of one pair at a time. Any connected plan of common items works, including a cycle in which
+the last form shares items with the first. The methods are `"haebara"` (default),
+`"stocking_lord"`, `"mean_mean"` and `"mean_geometric_mean"`; common items must be dichotomous.
+Each form's link onto the base is a `LinkResult` with standard errors over every form's
+parameters, and `between()` links any two forms keeping the correlation between their links.
+`scale_table(..., link=, se=True)` reports a form's scores on the base scale with the standard
+errors of the conversion itself (`theta_conversion_se`, `scale_score_conversion_se`), separate from
+the measurement errors `theta_se` / `scale_score_se`.
+
+```text
+multi = link_multiple({"y2024": f24, "y2025": f25, "y2026": f26}, base="y2024")
+print(multi.constants)                       # form, A, A_se, B, B_se
+irt_equate(f26, f24, link=multi.links["y2026"], se=True)
+lk = multi.between("y2025", "y2026")         # y2025 -> y2026
+scale_table(f26, slope=10.0, intercept=50.0, link=multi.links["y2026"], se=True)
+```
+
+Validated against equateMultiple (`multiec()`, `score(se = TRUE)`).
 
 ### Multidimensional models
 
@@ -2353,6 +2559,7 @@ except SpecificationError as e:
 
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
 - Anderson, D. G. (1965). Iterative procedures for nonlinear integral equations. *Journal of the ACM*, 12(4), 547–560.
+- Barnard, J., & Rubin, D. B. (1999). Small-sample degrees of freedom with multiple imputation. *Biometrika*, 86(4), 948–955.
 - Binder, D. A. (1983). On the variances of asymptotically normal estimators from complex surveys. *International Statistical Review*, 51(3), 279–292.
 - Bock, R. D. (1972). Estimating item parameters and latent ability when responses are scored in two or more nominal categories. *Psychometrika*, 37(1), 29–51.
 - Bock, R. D., & Aitkin, M. (1981). Marginal maximum likelihood estimation of item parameters: Application of an EM algorithm. *Psychometrika*, 46, 443–459.
@@ -2404,6 +2611,7 @@ except SpecificationError as e:
 - Rao, C. R. (1948). Large sample tests of statistical hypotheses concerning several parameters with applications to problems of estimation. *Mathematical Proceedings of the Cambridge Philosophical Society*, 44(1), 50–57.
 - Reckase, M. D. (2009). *Multidimensional Item Response Theory*. Springer.
 - Reckase, M. D., & McKinley, R. L. (1991). The discriminating power of items that measure more than one dimension. *Applied Psychological Measurement*, 15(4), 361–373.
+- Rubin, D. B. (1987). *Multiple imputation for nonresponse in surveys*. Wiley.
 - Rudner, L. M. (2001). Computing the expected proportions of misclassified examinees. *Practical Assessment, Research, and Evaluation*, 7, Article 14.
 - Rudner, L. M. (2005). Expected classification accuracy. *Practical Assessment, Research, and Evaluation*, 10, Article 13.
 - Ruscio, J., & Roche, B. (2012). Determining the number of factors to retain in an exploratory factor analysis using comparison data of known factorial structure. *Psychological Assessment*, 24(2), 282–292.

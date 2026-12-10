@@ -62,7 +62,13 @@ A milestone is complete when all of its acceptance criteria are met. Milestones 
   groups; validated in V51 against equateIRT, SNSequate and references built from mirt and the
   equate package). Standard errors of equated scores (`irt_equate(..., se=True)`), chain links
   (`link_chain()`) and exact inverse links (`LinkResult.inverse()`) in #180 (DESIGN §35; V63
-  against equateIRT). Simultaneous linking of several forms is a follow-up (#180).
+  against equateIRT). Simultaneous linking of several forms (`link_multiple()`: Haebara,
+  Stocking–Lord, mean–mean and mean–geometric-mean multiple equating coefficients) and
+  conversion SEs in `scale_table(..., link=, se=True)` in #180 (DESIGN §35; V70 against
+  equateMultiple). Multidimensional links in `link_chain()` and `inverse()` with delta-method
+  SEs in #206 (DESIGN §35.15; checked by central differences, no R reference); multidimensional
+  `link_multiple()` (diagonal, orthogonal, oblique; Haebara and Stocking–Lord) in #206 (DESIGN
+  §35.16; V94). Multidimensional observed-score `irt_equate()` is designed (§35.17) and open.
 - [x] Item fit: S-X2 (`FitResult.item_fit()`, unidimensional, per group for multiple groups; validated in V15).
 - [x] DIF: multiple-group likelihood-ratio tests (`FitResult.dif()`, schemes `add` / `drop`,
   Holm / BH adjustment; validated in V17).
@@ -72,7 +78,8 @@ A milestone is complete when all of its acceptance criteria are met. Milestones 
   mirt's `itemtype = "nominal"`; validated in V23 for one and two factors, three factors
   unit-tested only).
 - [x] Dimensionality diagnostics (DESIGN.md §16.8; question A "how many dimensions" kept apart
-  from question B "is essential unidimensionality tenable"; no exploratory MIRT):
+  from question B "is essential unidimensionality tenable"; they do not feed a fit; exploratory
+  MIRT is planned separately, DESIGN §41):
   - [x] D1 polychoric / tetrachoric correlations with smoothing (`polychoric()`, `PolychoricResult`;
     validated in V24 against `lavaan::lavCor` and `psych::polychoric` / `cor.smooth`).
   - [x] D2 eigenvalues, parallel analysis, revised MAP, EKC (`parallel_analysis()`, `velicer_map()`,
@@ -216,7 +223,23 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
   conditional EAP / MAP / PV with `FitResult.score(..., covariates=)`. Single group, one factor,
   `Normal` latent distribution, Oakes / Hessian SEs. V62 against mirt `covdata =` / `formula =`
   (estimates, log-likelihood, EAP / MAP; SEs through the log-likelihood). Check when V62 passes
-  in the nightly CI. Next: multiple groups, factors, sandwich SEs with weights, Rubin pooling.
+  in the nightly CI. Stage 2: multiple groups (per-group intercept and residual variance,
+  coefficients shared by default or per group through the table; identification rank check) and
+  `pool_plausible_values()` / `PooledEstimate` (Rubin's rules, Barnard–Rubin df). V69: mitools /
+  mice for the pooling, and for the groups mirt single-group fits with a group dummy plus an R
+  marginal likelihood for a free focal variance (mirt's `multipleGroup()` has no latent
+  regression). Check when V69 passes in the nightly CI. Stage 3a: 2–3 confirmatory factors
+  ($\boldsymbol\theta_i\sim N(\boldsymbol\mu+B^\top\mathbf x_i,\Sigma)$, rows `beta_<name>_<m>`;
+  DESIGN §34.12), V85 against mirt `formula = list(F1 = ..., F2 = ...)`. Check when V85 passes in
+  the nightly CI. Stage 3b: `se="crossprod"` / `"sandwich"` (with weights and clusters) for
+  latent regressions (DESIGN §34.13), V86 against an R marginal likelihood with numDeriv person
+  scores. Check when V86 passes in the nightly CI. Stage 3c: statistics after the fit with the
+  persons' priors (`covariates=` in `item_fit`, `person_fit`, `local_dependence`, `m2`, `jsi`,
+  per-person EAPsum, `simulate_responses`; item-only information and true-score equating; DESIGN
+  §34.14), V87 against mirt (infit / outfit, person fit, test information) and an R
+  recomputation (S-X2, EAPsum, LD, M2, JSI). Check when V87 passes in the nightly CI. Still
+  raising by design: marginal reliability, summed-score tables, observed-score equating,
+  `project()`, `dif()`.
 - [ ] Parametric and nonparametric bootstrap on the batched estimator (#181, DESIGN §36):
   `FitResult.bootstrap()`, `BootstrapResult` (replicate estimates, bootstrap SEs, percentile
   intervals, `statistic(fit, data)` and its bootstrap p-value). V64: mirt `boot.mirt()` within
@@ -228,13 +251,192 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
 - [ ] Lagrange multiplier (score) tests (#183, DESIGN §38): `FitResult.lagrange()` for releasing
   fixed parameters and equalities (full score; Holm / BH). V66 against a recomputation from mirt's
   pieces (mirt's `lagrange()` is wrong). Check when V66 passes in the nightly CI.
+- [ ] Design-based bootstrap under sampling weights and clusters (#217, DESIGN §36.8):
+  `bootstrap(..., kind="nonparametric", weights=, cluster=)`, the Rao–Wu–Yue rescaling bootstrap.
+  V91: every replicate against mirt refits with survey's `subbootweights()` multipliers, and a
+  repeated-sampling study of an informative two-stage design. Check when V91 passes in the
+- [ ] Profile intervals and score tests under sampling weights and clusters (#217, DESIGN §37.8,
+  §38.8): `profile_ci()` with the Rao–Scott design effect on each cut-off, `lagrange()` as the
+  generalized score test with the design-based variance. V92 against an R recomputation (mirt
+  refits with `survey.weights`, numDeriv scores and Hessian). Check when V92 passes in the
+  nightly CI.
 - [ ] Item designs (#184, DESIGN §39): `Model.with_item_design()` (LLTM for Rasch intercepts, 2PL
   intercepts or slopes), `FitResult.item_design`. Single group, one factor; JSON later. V67 against
   TAM (SEs through a numerical Hessian; TAM's differ). Check when V67 passes in the nightly CI.
+- [ ] Item designs, stage 2 (#184, DESIGN §39): designs indexed by `(item, param)`, so the category
+  intercepts of PCM / GPCM / GRM items (the LPCM) and several parameters at once can be structured;
+  JSON save / load (schema 14). V68 against TAM (PCM, GPCM, slopes and intercepts together; GRM
+  through equalities). Check when V68 passes in the nightly CI. Still open: multiple groups and
+  factors, weights, several starts, accelerated EM.
+- [ ] Item designs, stage 3 (#184, DESIGN §39.9): multiple groups (the coefficients are common to
+  the groups and link them), several factors, bifactor and two-tier models; the identification
+  check knows when a design fixes the location. V79 against TAM (two groups, Rasch and 2PL; two
+  dimensions). Check when V79 passes in the nightly CI. Still open: weights, several starts,
+  accelerated EM.
+- [ ] Item designs, stage 4 (#184, DESIGN §39.10): sampling weights, `se="sandwich"` (also with
+  `cluster=`) and `se="crossprod"`. V80 against TAM `pweights`. Check when V80 passes in the
+  nightly CI. Still open: several starts, accelerated EM.
+- [ ] Item designs, stage 5 (#184, DESIGN §39.11): `fit(n_starts > 1)` and `BAEM(squarem=True)`
+  (checked against plain EM in unit tests). Anderson acceleration and the `float32` warmup stay
+  unsupported. Check with V79 / V80.
+- [ ] Residual-dependence copulas (DESIGN §40.1–40.7): `Model.with_copula()`, `flexpyirt.copulas`
+  (`Frank`, `CookJohnson`, `BoundaryMixture`), `FitResult.copulas`. Starts with a single group, one
+  factor, a `Normal` latent distribution and binary items. Hessian / Oakes SEs, EAP / MAP. Downstream
+  features that assume local independence raise. V71 against sirt's `rasch.copula2()` (the
+  comparison with the R `copula` package is not done; DESIGN §40.9). Polytomous items, `GumbelHougaard`, multiple groups, JSON and simulation from a
+  fit are covered as well (R references exist for binary items in one group only). Check when V71
+  passes in the nightly CI. Scores (MAP / ML / WLE / PV / EAPsum), the summed-score table, test
+  information and reliability and the bootstrap are covered too (checked against an enumeration of
+  all patterns), and so are fit statistics (S-X2, person fit, M2, local dependence), equating and
+  classification from score distributions, profile-likelihood intervals, Lagrange multiplier tests
+  and robust SEs. Item information, JSI, standard errors of equated scores and simulation from a
+  `Model` (`dependence=`) are covered too (V82: item information against mirt's `iteminfo()`, test
+  information against an independent R computation; DESIGN §40.9). Combinations (DESIGN §40.3;
+  V83, #216): every latent distribution
+  (`EmpiricalHistogram`, `DavidianCurve`, `NormalMixture`), parameters shared across items and
+  testlets (`equal_across_items()`, a `free_id` shared between testlets, a common `delta`), and
+  multidimensional models (`with_factors`; `with_bifactor` / `with_two_tier` with every testlet
+  inside one specific factor), with EAP / MAP / ML / WLE / PV scores and the test information
+  for `with_factors`. V83 compares pattern log-likelihoods with an independent R implementation;
+  estimation is checked against direct computations. Check when V83 passes in the nightly CI.
+  Next stages: priors on $\delta$, latent regression, item designs, and S-X2 / M2 / local
+  dependence for multidimensional models with testlets.
+- [ ] Factor-copula item model (DESIGN §40.8): `flexpyirt.factor_copula.FactorCopula(n_categories,
+  link=)`, linked to the latent variable by a bivariate normal, Frank, Gumbel or survival Gumbel
+  copula. One factor. Implemented with the public extension contract only (no change to the core).
+  The top-level re-export and user documentation are the owner's decision. V72 against
+  FactorCopula's `mle1factor()`. Check when V72 passes in the nightly CI. Next stages: two factors,
+  $t_\nu$.
 - [ ] Projective IRT (`project()`): a unidimensional model on one factor of a bifactor, two-tier or
   confirmatory fit by MML-PIRT (Chalmers, Falk & Reise, 2026; 2PL and GRM items; Oakes, complete and
   Hessian SEs) or the closed forms of Ip (2010) and Stucky et al. (2013) with delta-method SEs.
   Validated in V61 against mirt `pirt()`; checked once the comparison passes the nightly CI.
+- [ ] Projective IRT for more item models (#173, DESIGN §32.1): 3PL / 4PL by every method with
+  `g` / `u` kept at the parent's estimates; GPCM, nominal and user-defined items by MML only;
+  Rasch and PCM rejected. V61c-e against mirt `pirt()` (3PL with `g` fixed through `pars`, GPCM,
+  nominal); checked once the comparison passes the nightly CI.
+- [ ] Projection of weighted fits (#173, DESIGN §32.2): `project(..., weights=)` with the parent's
+  weights (checked by their sum); weighted E-table, objective and log-likelihood; MML SEs warn as
+  for `fit(..., weights=)`. V61f against mirt `pirt(survey.weights = )`; checked once the
+  comparison passes the nightly CI.
+
+## Exploratory MIRT and rotation (DESIGN §41)
+Implemented on 2026-12-01; each item is checked when its comparison passes the nightly CI.
+- [ ] Exploratory model specification: `Model.with_exploratory_factors(n_factors, *, anchors=None)`
+  (mirt's echelon identification on the last items, $N(\mathbf 0,\mathbf I)$ latent), starting
+  values from polychoric correlations and ULS EFA, 2PL / GRM / GPCM items, reflection to positive
+  slope sums and a warning for weak anchors; JSON schema 15.
+- [ ] Unrotated exploratory fits with $D=2,3$ on product grids. V75 against mirt `mirt(data, D)`
+  (estimates, log-likelihood, Oakes SEs, EAP).
+- [ ] Analytic rotation in JAX: `flexpyirt.rotate()` (GPA with a Newton finish; varimax,
+  quartimax, oblimin / quartimin, geomin, promax, target with partial targets; random starts).
+  V76a against GPArotation on fixed loading matrices.
+- [ ] Rotated results: `FitResult.loadings(rotation=)`, `FitResult.rotate()` (the equivalent
+  rotated model, for scores and the other methods) and `summary(rotation=)`. V76b against mirt
+  `summary(rotate = )`, `coef(rotate = )`, `fscores(rotate = )`.
+- [ ] $D=4,5$ with one-stage QMC (no first stage, since the latent distribution is fixed). V75's
+  four-factor case against mirt EM on an $11^4$ grid.
+- [ ] Standard errors of rotated loadings, factor correlations and slopes (implicit
+  differentiation and the delta method). V77 against an R numerical delta method; unit test
+  against finite differences of the whole rotation.
+- [ ] Adaptive QMC for six to nine factors (`Quadrature.adaptive_qmc()`; Laplace-centered
+  per-pattern Sobol points, L-BFGS per stage; study in `benchmarks/adaptive_qmc_study.py`). V78:
+  exact factorization with six factors, two factors against Gauss–Hermite, six-factor
+  exploratory fit against mirt MH-RM.
+- [ ] Adaptive QMC beyond one group (#215): multiple groups with free latent means, variances and
+  correlations, priors and bounds, parameters shared across items, several starts, weights and
+  clusters (`se="sandwich"` / `"crossprod"`), and MAP / ML / WLE / PV scores. V89 against mirt EM
+  on a fine grid and BA-EM on a Gauss–Hermite grid.
+- [ ] Exploratory models with 3PL, 4PL and nominal items (#215; nominal loadings with mirt's
+  scoring-function rescaling). V88 against mirt `mirt(data, 2, itemtype = )` (estimates,
+  log-likelihood, Oakes SEs, rotated loadings, rotated slopes and EAPs for 3PL; the 4PL on the
+  log posterior, since mirt's EM stops short of the maximum).
+- [ ] `compare_fits()` warns that the likelihood-ratio test between exploratory models with
+  different numbers of factors is not chi-square (§41.8).
+
+## MH-RM estimation (DESIGN §42)
+Each item is checked when its comparison passes the nightly CI.
+- [ ] `fit(..., method=MHRM(), key=)`: Metropolis–Hastings Robbins–Monro (Cai, 2010) with mirt's
+  three stages and defaults, for single-group multidimensional Normal models (exploratory and
+  confirmatory, free latent correlations allowed) with 2PL, GRM and GPCM items; Louis
+  standard errors from the sampler at the estimate; the result's log-likelihood, scores and other
+  methods on a deterministic quadrature (product grid, QMC, or adaptive QMC for $D\ge6$). V74
+  (agreement with BA-EM for $D=2$, exact factorization for $D=6$, mirt MH-RM on the six-factor
+  exploratory 2PL of V78c and a three-factor confirmatory GRM).
+- [ ] `bootstrap()` and `profile_ci()` on MH-RM fits (#217, DESIGN §42.9): replicates refitted by
+  MH-RM with threaded keys; profiles by BA-EM on the result's quadrature. V93 (profile equal to
+  the BA-EM fit's; MH-RM bootstrap against BA-EM refits of the same replicates).
+
+- [ ] MH-RM with multiple groups (#215; group-wise item parameters and latent distributions).
+  V90 against mirt `multipleGroup(method = "MHRM")` and EM. Non-normal latent distributions stay
+  out: mirt's MH-RM refuses them, so there is no reference.
+
+## Gibbs sampling (experimental; DESIGN §43)
+In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
+- [ ] Stage A: probit 2PL Gibbs sampler (Albert, 1992) with group moves along the location/scale
+  ridge (Liu & Sabatti, 2000) and a partially collapsed item step (van Dyk & Park, 2008),
+  split-$\hat R$ and bulk/tail ESS, joint-distribution test (Geweke, 2004) for the plain sweep and
+  each move. V95a against `MCMCpack::MCMCirt1d`, V95b diagnostics against R `posterior` (both
+  pass locally; checked when they pass in the nightly CI).
+- [ ] Mixing: interweaving (ASIS) for the item block (`item_step="asis"`, implemented; helps for small
+  $N$ only, DESIGN §43.5); HMC for the item block as a comparison (`item_step="hmc"`, implemented;
+  with the moves the same ESS per draw as `"collapsed"`, faster per second for the probit only,
+  DESIGN §43.5); `benchmarks/gibbs_mixing.py`
+  (ESS per second with and without each move).
+- [ ] Stage B: logistic 2PL / Rasch by Pólya–Gamma augmentation. The 2PL is implemented
+  (`gibbs_logistic_2pl`, DESIGN §43.10; PG draws checked against BayesLogit in V95d, joint-distribution
+  test, recovery and V95i against NUTS in NumPyro pass locally), and so is Rasch (`gibbs_logistic_rasch`, DESIGN §43.11: the
+  non-centered common-slope form on the same sweep; joint-distribution test for each move, recovery,
+  agreement with the 2PL and V95g against NUTS in NumPyro pass locally).
+- [ ] Stage C: several factors, several groups, 3PL, graded model, in the order several groups →
+  graded model → 3PL → several factors (DESIGN §43.12).
+  - [ ] Several groups (`group=` / `reference_group=` on the 2PL samplers, DESIGN §43.13): the
+    population step and the location / scale moves that carry the focal groups' means and SDs;
+    joint-distribution test for each move with two broken moves detected, recovery with both
+    links, and V95h against NUTS in NumPyro pass locally (checked when they pass in the nightly CI).
+  - [ ] Several groups for Rasch (`group=` / `reference_group=` on `gibbs_logistic_rasch`, DESIGN
+    §43.21: the reference group's SD $\tau$ free as in `fit()`, the groups' means and SDs on the
+    $z$ scale with their priors there, reported on the $\theta$ scale): joint-distribution test for
+    each move with two broken moves detected, recovery with both item steps, and V95p against NUTS
+    in NumPyro pass locally (checked when they pass in the nightly CI).
+  - [ ] Graded model (`gibbs_probit_graded`, DESIGN §43.14; probit, Albert & Chib, 1993; the
+    thresholds jointly with the slope by the collapsed step, Cowles, 1996; mixed binary and
+    graded items): joint-distribution test for each move with two broken steps detected,
+    recovery, agreement with the 2PL sampler on binary items, and V95j against NUTS in NumPyro
+    pass locally (checked when they pass in the nightly CI).
+  - [ ] 3PL (`gibbs_probit_3pl`, `gibbs_logistic_3pl`, DESIGN §43.15; latent guessing
+    indicators, Béguin & Glas, 2001; Sahu, 2002; Beta prior on $g_j$ and a joint step on
+    $(a_j, d_j, \mathrm{logit}\,g_j)$): joint-distribution test for each move with two broken
+    steps detected, recovery with both links, agreement with the 2PL when $g_j$ is held near 0,
+    and V95k against NUTS in NumPyro pass locally (checked when they pass in the nightly CI).
+  - [ ] Several factors (`factors=` / `correlated=` on the 2PL and graded samplers, DESIGN §43.16:
+    confirmatory pattern, LKJ prior on the correlation matrix drawn by an independence Metropolis
+    step in partial correlations, one scale move per factor with the correlation held fixed;
+    groups with orthogonal factors): joint-distribution test for each move with two broken steps
+    detected, recovery, one factor equal to the one-factor sampler draw for draw, and V95l against
+    NUTS in NumPyro pass locally (checked when they pass in the nightly CI). Exploratory models
+    (next item), factors with guessing and correlated factors with groups are added below.
+  - [ ] Exploratory models (`factors=K` with `rotation=` / `rotation_options=` on the 2PL and graded
+    samplers, DESIGN §43.17: unconstrained slopes with a rotation-invariant prior, each draw rotated
+    by `flexpyirt.rotate()` after a Procrustes turn to the principal axes and aligned by column order
+    and sign): joint-distribution test on rotation-invariant statistics with a broken step detected,
+    alignment of known rotations, sign flips and permutations, recovery up to rotation, agreement
+    with BA-EM's `loadings()`, and V95m against NUTS in NumPyro pass locally (checked when they pass
+    in the nightly CI). Groups, guessing, the Rasch form and ASIS are not offered.
+  - [ ] Several factors with guessing (`factors=` / `correlated=` on the 3PL samplers, DESIGN
+    §43.18: the indicators $W$ from every factor, the several-factor sweep on $W$, and the joint
+    step on $(\mathbf a_j, d_j, \mathrm{logit}\,g_j)$ with masked slopes; at least three items
+    per factor): joint-distribution test for each move, both links, correlated and orthogonal
+    factors and groups, with two broken steps detected, recovery, one factor equal to the 3PL
+    sampler draw for draw, and V95n against NUTS in NumPyro pass locally (checked when they pass
+    in the nightly CI). Exploratory factors with guessing are not offered yet.
+  - [ ] Correlated factors with several groups (`factors=` with `group=`, DESIGN §43.19: each focal
+    group with its own factor means, SDs and LKJ correlation matrix, the reference group with means
+    0, SDs 1 and its own correlation matrix, as BA-EM; defensive mixture proposals for the focal SD
+    and correlation steps): joint-distribution test for each move with two broken steps detected,
+    recovery, one group equal to the correlated sampler draw for draw, and V95o against NUTS in
+    NumPyro pass locally (checked when they pass in the nightly CI). Guessing with correlated factors
+    and groups together is refused for now.
 
 ## Ongoing
 - [ ] Validate against the latest R mirt on GitHub, with a scheduled reference check (#74).

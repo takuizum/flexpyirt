@@ -18,10 +18,13 @@ from jax import Array
 
 from flexpyirt._core import (
     CompiledProblem,
+    _copula_parts,
+    _expand,
     _item_log_probs,
     _latent_log_weights,
     _one_hots,
     log_prior,
+    pattern_regression_log_weights,
 )
 
 __all__ = [
@@ -69,24 +72,52 @@ def _fold_pattern_scores[Carry](
     tables by reverse mode (``vmap`` of ``jax.grad`` over the patterns) and pulls the result back
     to :math:`\eta`, so neither ``(P, n_free)`` nor ``(P, G, J, Q, K)`` is materialized. Chunks
     that contain only zero-count padding rows are skipped.
-    """
 
-    def node_tables(e: Array) -> tuple[tuple[Array, ...], Array]:
-        return tuple(_item_log_probs(prob, e)), _latent_log_weights(prob, e)
+    Under a latent regression (DESIGN.md §34.13) every pattern has its own prior, so the latent
+    table is the ``(G, L)`` matrix of the groups' latent vectors
+    :math:`(\boldsymbol\mu,\Sigma,B)` instead of the ``(G, Q)`` log weights, and each pattern
+    computes its weights :math:`\log w_{pq}` from its group's row and its covariates
+    (:func:`~flexpyirt._core.pattern_regression_log_weights`) inside the differentiated
+    function.
+    """
+    regression = prob.covariates is not None
+    n_cov = prob.latent.n_covariates
+
+    def node_tables(e: Array) -> tuple[tuple[Array, ...], Array, tuple[Array, ...]]:
+        log_probs = _item_log_probs(prob, e)
+        # Testlets with a copula: the (G, U, Q) log-probabilities of their sub-patterns (§40.4).
+        testlets = tuple(_copula_parts(prob, e, log_probs)) if prob.copulas else ()
+        latent = (
+            _expand(e, prob.latent.fixed_values, prob.latent.free_index)
+            if regression
+            else _latent_log_weights(prob, e)
+        )
+        return tuple(log_probs), latent, testlets
 
     tables, pullback = jax.vjp(node_tables, eta)
 
     def pattern_loglik(
-        tabs: tuple[tuple[Array, ...], Array], one_hots: tuple[Array, ...], group: Array
+        tabs: tuple[tuple[Array, ...], Array, tuple[Array, ...]],
+        one_hots: tuple[Array, ...],
+        group: Array,
+        sub_patterns: tuple[Array, ...],
+        x: Array,
     ) -> Array:
         """Return one pattern's log-likelihood; ``one_hots`` is ``(J_f, K_f)`` per family."""
-        log_probs, log_weights = tabs
-        ell = log_weights[group]
+        log_probs, latent, testlets = tabs
+        if regression:
+            ell = pattern_regression_log_weights(
+                prob.nodes, prob.node_log_base, latent[group], x, n_cov
+            )
+        else:
+            ell = latent[group]
         for one_hot, log_prob in zip(one_hots, log_probs, strict=True):
             ell = ell + jnp.einsum("jk,jqk->q", one_hot, log_prob[group])
+        for index, part in zip(sub_patterns, testlets, strict=True):
+            ell = ell + part[group, index]
         return jax.scipy.special.logsumexp(ell)
 
-    table_scores = jax.vmap(jax.grad(pattern_loglik), in_axes=(None, 0, 0))
+    table_scores = jax.vmap(jax.grad(pattern_loglik), in_axes=(None, 0, 0, 0, 0))
 
     n_patterns = prob.y.shape[0]
     chunk = min(_chunk_size(prob), n_patterns)
@@ -99,18 +130,30 @@ def _fold_pattern_scores[Carry](
 
     if labels is None:
         labels = jnp.zeros(n_patterns, dtype=jnp.int32)
+    covariates = (
+        prob.covariates
+        if prob.covariates is not None
+        else jnp.zeros((n_patterns, 0), dtype=prob.nodes.dtype)
+    )
     chunks = (
         tuple(chunked(one_hot) for one_hot in _one_hots(prob)),
         chunked(prob.group),
         chunked(prob.counts),
         chunked(labels),
+        tuple(chunked(block.pattern_index) for block in prob.copulas),
+        chunked(covariates),
     )
 
-    def step(carry: Carry, x: tuple[tuple[Array, ...], Array, Array, Array]) -> tuple[Carry, None]:
-        one_hots, group, counts, chunk_labels = x
+    def step(
+        carry: Carry,
+        x: tuple[tuple[Array, ...], Array, Array, Array, tuple[Array, ...], Array],
+    ) -> tuple[Carry, None]:
+        one_hots, group, counts, chunk_labels, sub_patterns, chunk_x = x
 
         def with_scores(c: Carry) -> Carry:
-            (scores,) = jax.vmap(pullback)(table_scores(tables, one_hots, group))
+            (scores,) = jax.vmap(pullback)(
+                table_scores(tables, one_hots, group, sub_patterns, chunk_x)
+            )
             return accumulate(c, scores, counts, chunk_labels)
 
         return jax.lax.cond(jnp.any(counts > 0), with_scores, lambda c: c, carry), None

@@ -16,7 +16,7 @@ Random numbers come from an explicit JAX PRNG key, so a draw is reproducible fro
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -26,7 +26,15 @@ import numpy as np
 import pandas as pd
 
 from flexpyirt import _core
-from flexpyirt._compile import LATENT_ITEM, build_table, compile_problem
+from flexpyirt._compile import (
+    LATENT_ITEM,
+    build_table,
+    coerce_covariates,
+    coerce_groups,
+    compile_problem,
+    item_side,
+)
+from flexpyirt._copula import cell_probabilities
 from flexpyirt._precision import check_x64
 from flexpyirt.errors import SpecificationError
 from flexpyirt.latent import (
@@ -100,8 +108,54 @@ def _dummy_responses(model: Model) -> np.ndarray:
     return np.asarray(rows * 2, dtype=np.int32)
 
 
-def _source_from_model(spec: Model, parameters: pd.DataFrame) -> _Source:
-    """Fix every item parameter from ``parameters`` (as ``Model.fix_from``) and check the latent."""
+def _dependence_values(spec: Model, dependence: Mapping[str, float] | None) -> dict[str, float]:
+    """Validate ``dependence`` against the model's testlets; return ``delta_<testlet>`` values."""
+    if not spec.has_copulas:
+        if dependence is not None:
+            raise SpecificationError(
+                "dependence= is for models with testlet copulas (with_copula()); this model has "
+                "none."
+            )
+        return {}
+    names = [name for name, _, _ in spec.copulas]
+    if dependence is None:
+        raise SpecificationError(
+            f"The model has testlets {names}: pass dependence= with the dependence parameter of "
+            "each (an item bank has none; DESIGN.md §40.6)."
+        )
+    if not isinstance(dependence, Mapping):
+        raise SpecificationError(
+            f"dependence must be a mapping of testlet names to values, got "
+            f"{type(dependence).__name__}."
+        )
+    given = {str(k): v for k, v in dependence.items()}
+    if set(given) != set(names):
+        raise SpecificationError(
+            f"dependence must name every testlet exactly; got {sorted(given)} for testlets "
+            f"{sorted(names)}."
+        )
+    out = {}
+    for name, _, family in spec.copulas:
+        value = given[name]
+        if isinstance(value, bool) or not isinstance(value, (int, float, np.integer, np.floating)):
+            raise SpecificationError(f"dependence[{name!r}] must be a number, got {value!r}.")
+        value = float(value)
+        if not (family.lower <= value <= family.upper):
+            raise SpecificationError(
+                f"dependence[{name!r}] = {value} is outside the bounds [{family.lower}, "
+                f"{family.upper}] of the {family.name} copula."
+            )
+        out[f"delta_{name}"] = value
+    return out
+
+
+def _source_from_model(
+    spec: Model, parameters: pd.DataFrame, dependence: Mapping[str, float] | None = None
+) -> _Source:
+    """Fix every item parameter from ``parameters`` (as ``Model.fix_from``) and check the latent.
+
+    The dependence parameters of testlet copulas come from ``dependence`` (DESIGN.md §40.6).
+    """
     if not isinstance(parameters, pd.DataFrame):
         raise SpecificationError(
             "parameters must be a DataFrame (an item bank as in Model.fix_from()), got "
@@ -115,8 +169,12 @@ def _source_from_model(spec: Model, parameters: pd.DataFrame) -> _Source:
                 f"a {name} has its shape only after fitting. Simulate from a FitResult, or "
                 "pass theta=."
             )
+    deltas = _dependence_values(spec, dependence)
     model = spec.fix_from(parameters)
     table = build_table(model, _dummy_responses(model))
+    if deltas:
+        rows = (table["item"] == LATENT_ITEM) & table["param"].isin(list(deltas))
+        table.loc[rows, "value"] = table.loc[rows, "param"].map(deltas).to_numpy(dtype=float)
     free_items = table[(table["item"] != LATENT_ITEM) & table["free"]]
     if not free_items.empty:
         missing = sorted(
@@ -146,9 +204,10 @@ def _source_from_model(spec: Model, parameters: pd.DataFrame) -> _Source:
 
 def _category_probabilities(src: _Source, theta: np.ndarray) -> list[np.ndarray]:
     """Per item, ``(G, N, K_j)`` category probabilities of every group at ``theta`` ``(N, D)``."""
-    model = src.model
+    # Item probabilities only: a latent regression is compiled without its covariates (§34.14).
+    model, table = item_side(src.model, src.table)
     y = np.zeros((1, len(model.items)), dtype=np.int32)
-    prob = compile_problem(model, y, np.zeros(1, dtype=np.int32), src.table, src.quadrature).problem
+    prob = compile_problem(model, y, np.zeros(1, dtype=np.int32), table, src.quadrature).problem
     # Without the reduction the kernels read ``nodes`` for bifactor / two-tier models too.
     prob = replace(prob, nodes=jnp.asarray(theta, dtype=jnp.float64), reduction=None)
     log_probs = _item_log_probs(prob, jnp.asarray(src.eta))
@@ -182,6 +241,43 @@ def responses_from_uniforms(probs: np.ndarray, uniforms: np.ndarray) -> np.ndarr
     """
     cum = np.cumsum(probs, axis=1)[:, :-1]
     return np.asarray((uniforms[:, None] > cum).sum(axis=1), dtype=np.int64)
+
+
+def _testlet_responses(
+    src: _Source, probs: Sequence[np.ndarray], uniforms: np.ndarray, codes: np.ndarray
+) -> dict[str, np.ndarray]:
+    r"""Responses of the items in testlets with a copula (DESIGN.md §40.6).
+
+    The joint response of a testlet is one draw from its cell table
+    :math:`P(\mathbf Y_c=\mathbf y\mid\theta_i)` (Braeken, Tuerlinckx & De Boeck, 2007), by
+    inversion of the uniform number of the testlet's first item; the cells are ordered with the
+    first item as the major axis. ``codes`` is each respondent's group.
+    """
+    model = src.model
+    out: dict[str, np.ndarray] = {}
+    for (_, members, family), param in zip(
+        model.copulas, model.copula_parameter_names(), strict=True
+    ):
+        columns = [model.item_names.index(name) for name in members]
+        responses = np.zeros((len(codes), len(members)), dtype=np.int64)
+        for g, (group, _) in enumerate(model.resolved_groups()):
+            rows = np.flatnonzero(codes == g)
+            if rows.size == 0:
+                continue
+            table = np.asarray(
+                cell_probabilities(
+                    family,
+                    [jnp.asarray(probs[col][g][rows]) for col in columns],
+                    jnp.asarray(_latent_values(src, group)[param], dtype=jnp.float64),
+                )
+            )
+            cells = responses_from_uniforms(
+                table.reshape(table.shape[0], -1), uniforms[rows, columns[0]]
+            )
+            responses[rows] = np.stack(np.unravel_index(cells, table.shape[1:]), axis=-1)
+        for k, name in enumerate(members):
+            out[name] = responses[:, k]
+    return out
 
 
 def _latent_values(src: _Source, group: str) -> dict[str, float]:
@@ -275,6 +371,40 @@ def _draw_theta(src: _Source, g_index: int, group: str, key: Any, n: int) -> np.
     return _normal_draws(values, model.n_factors, key, n)
 
 
+def _regression_draws(
+    src: _Source, covariates: Any, group: Any, key: Any
+) -> tuple[np.ndarray, np.ndarray]:
+    r"""Draw :math:`\boldsymbol\theta_i=\boldsymbol\mu_g+B_g^\top\mathbf x_i+L_g\mathbf z_i`.
+
+    One draw per row of ``covariates`` (DESIGN.md §34.14); group ``g`` uses the ``g``-th key
+    of ``jax.random.split(key, G)``, as the draws without covariates.
+    """
+    model = src.model
+    if covariates is None:
+        raise SpecificationError(
+            f"The model regresses the latent trait on {list(model.latent_regression)}; pass "
+            "covariates= (one row per respondent to simulate)."
+        )
+    n_rows = len(covariates) if hasattr(covariates, "__len__") else 0
+    x = coerce_covariates(covariates, model, n_rows)
+    assert x is not None
+    codes, _ = coerce_groups(group, model, x.shape[0], require_all=False)
+    groups = [g for g, _ in model.resolved_groups()]
+    keys = jax.random.split(key, len(groups))
+    theta = np.zeros((x.shape[0], model.n_factors))
+    names = model.regression_parameter_names()
+    for g_idx, g_name in enumerate(groups):
+        rows = np.flatnonzero(codes == g_idx)
+        if rows.size == 0:
+            continue
+        values = _latent_values(src, g_name)
+        beta_t = np.array([values[b] for b in names]).reshape(model.n_factors, -1)
+        theta[rows] = _normal_draws(values, model.n_factors, keys[g_idx], rows.size) + (
+            x[rows] @ beta_t.T
+        )
+    return theta, codes.astype(np.int32)
+
+
 def _positive_int(value: Any, what: str) -> int:
     if isinstance(value, bool) or not isinstance(value, (int, np.integer)) or int(value) < 1:
         raise SpecificationError(f"{what} must be a positive integer, got {value!r}.")
@@ -352,6 +482,8 @@ def simulate_responses(
     parameters: pd.DataFrame | None = None,
     theta: Any = None,
     group: Any = None,
+    dependence: Mapping[str, float] | None = None,
+    covariates: Any = None,
 ) -> SimulatedData:
     r"""Simulate item responses from a fitted model or from a model with given parameters.
 
@@ -399,7 +531,19 @@ def simulate_responses(
         Latent traits to use instead of draws, shape ``(N,)`` (or ``(N, 1)``) for one factor
         and ``(N, D)`` otherwise; ``n_obs`` is then omitted.
     group : array-like, optional
-        With ``theta`` for a multiple-group model: the group label of each row of ``theta``.
+        With ``theta`` for a multiple-group model: the group label of each row of ``theta``;
+        with ``covariates``, the group label of each row of ``covariates``.
+    dependence : mapping of str to float, optional
+        With a ``Model`` that has testlet copulas (:meth:`Model.with_copula`), and then
+        required: the dependence parameter :math:`\delta_c` of each testlet by name, the same in
+        every group and inside the copula family's bounds. The joint response of a testlet is
+        drawn from its cell table, as from a fit with these values (DESIGN.md §40.6).
+    covariates : DataFrame or array-like, optional
+        For a latent-regression fit (required then, unless ``theta`` is given): the covariates
+        of the respondents to simulate, as in :func:`fit`. Respondent :math:`i` (one per row,
+        ``n_obs`` omitted) gets
+        :math:`\boldsymbol\theta_i\sim N(\boldsymbol\mu_g+B_g^\top\mathbf x_i,\Sigma_g)`
+        of their group (DESIGN.md §34.14); the rows keep the order of ``covariates``.
 
     Returns
     -------
@@ -434,6 +578,10 @@ def simulate_responses(
             "key must be a JAX PRNG key from jax.random.key() or jax.random.PRNGKey()."
         )
     if isinstance(source, FitResult):
+        if dependence is not None:
+            raise SpecificationError(
+                "dependence= is used with a Model only; a FitResult has its own estimates."
+            )
         if parameters is not None:
             raise SpecificationError(
                 "parameters= is used with a Model only; a FitResult has its own estimates."
@@ -446,9 +594,9 @@ def simulate_responses(
                 "Model.fix_from()) for the item parameters."
             )
         if theta is None:
-            src = _source_from_model(source, parameters)
+            src = _source_from_model(source, parameters, dependence)
         else:
-            src = _source_from_model(_without_latent_shape(source), parameters)
+            src = _source_from_model(_without_latent_shape(source), parameters, dependence)
     else:
         raise SpecificationError(
             f"source must be a FitResult or a Model, got {type(source).__name__}."
@@ -456,8 +604,24 @@ def simulate_responses(
     model = src.model
     groups = [g for g, _ in model.resolved_groups()]
     k_theta, k_unif = jax.random.split(key)
+    if model.has_latent_regression and isinstance(source, Model) and theta is None:
+        raise SpecificationError(
+            "Simulation from a latent-regression Model needs theta=; simulate from a FitResult "
+            "with covariates= to draw from the fitted regression."
+        )
+    if covariates is not None and (theta is not None or not model.has_latent_regression):
+        raise SpecificationError(
+            "covariates= is used with a latent-regression FitResult and without theta= only."
+        )
 
-    if theta is None:
+    if theta is None and model.has_latent_regression:
+        if n_obs is not None:
+            raise SpecificationError(
+                "A latent-regression fit simulates one respondent per row of covariates=; omit "
+                "n_obs."
+            )
+        theta_arr, codes = _regression_draws(src, covariates, group, k_theta)
+    elif theta is None:
         if group is not None:
             raise SpecificationError("group= is used with theta= only; use n_obs per group.")
         if n_obs is None:
@@ -482,6 +646,8 @@ def simulate_responses(
         name: responses_from_uniforms(p[codes, rows], uniforms[:, j])
         for j, ((name, _), p) in enumerate(zip(model.items, probs, strict=True))
     }
+    if model.has_copulas:
+        columns.update(_testlet_responses(src, probs, uniforms, codes))
     return SimulatedData(
         responses=pd.DataFrame(columns),
         theta=theta_arr[:, 0].copy() if model.n_factors == 1 else theta_arr,

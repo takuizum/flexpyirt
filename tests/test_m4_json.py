@@ -583,7 +583,7 @@ def test_malformed_registry_types(sample_payload: dict[str, Any]) -> None:
 
     # Unknown method
     bad_meth = _clone(sample_payload)
-    bad_meth["method"] = {"type": "MHRM"}
+    bad_meth["method"] = {"type": "MCEM"}
     with pytest.raises(SpecificationError, match="Unknown estimation method type"):
         FitResult.from_json(json.dumps(bad_meth))
 
@@ -1077,6 +1077,10 @@ def test_schema_version_1_payload_still_loads(sample_payload: dict[str, Any]) ->
     del old["method"]["anderson"]  # added in version 11
     del old["method"]["warmup_dtype"]  # added in version 12
     del old["model"]["latent_regression"]  # added in version 13
+    del old["model"]["item_design"]  # added in version 14
+    del old["model"]["design_features"]  # added in version 14
+    del old["model"]["copulas"]  # added in version 15
+    del old["model"]["exploratory"]  # added in version 16
     loaded = FitResult.from_json(json.dumps(old))
     assert not loaded._model.is_multidimensional
     expected = FitResult.from_json(json.dumps(sample_payload))
@@ -1089,6 +1093,10 @@ def test_schema_version_1_payload_still_loads(sample_payload: dict[str, Any]) ->
     del with_keys["model"]["n_primary_factors"]  # added in version 6
     del with_keys["method"]["m_step_scale"]  # added in version 8
     del with_keys["model"]["latent_regression"]  # added in version 13
+    del with_keys["model"]["item_design"]  # added in version 14
+    del with_keys["model"]["design_features"]  # added in version 14
+    del with_keys["model"]["copulas"]  # added in version 15
+    del with_keys["model"]["exploratory"]  # added in version 16
     del with_keys["method"]["anderson"]  # added in version 11
     del with_keys["method"]["warmup_dtype"]  # added in version 12
     with pytest.raises(SpecificationError, match="factors"):
@@ -1111,7 +1119,7 @@ def mirt_payload() -> dict[str, Any]:
     [
         (lambda m: m["factors"][0].update(items=["nope"]), "unknown items"),
         (lambda m: m["factors"][1].update(name=m["factors"][0]["name"]), "Duplicated factor"),
-        (lambda m: m["factors"].pop(), "2 to 5 factors"),
+        (lambda m: m["factors"].pop(), "2 to 9 factors"),
         (lambda m: m["factors"][1]["items"].pop(), "not assigned to any factor"),
         (lambda m: m.update(factors=m["factors"] * 2), "Duplicated factor"),
         (lambda m: m.update(correlated_factors="yes"), "correlated_factors"),
@@ -1167,6 +1175,10 @@ def test_schema_version_3_names_still_load() -> None:
     del old_obj["method"]["anderson"]  # added in version 11
     del old_obj["method"]["warmup_dtype"]  # added in version 12
     del old_obj["model"]["latent_regression"]  # added in version 13
+    del old_obj["model"]["item_design"]  # added in version 14
+    del old_obj["model"]["design_features"]  # added in version 14
+    del old_obj["model"]["copulas"]  # added in version 15
+    del old_obj["model"]["exploratory"]  # added in version 16
     old = json.dumps(old_obj)
     for new_name, old_name in [
         ('"n_categories"', '"n_cat"'),

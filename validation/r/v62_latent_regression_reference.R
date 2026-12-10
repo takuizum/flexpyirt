@@ -12,12 +12,13 @@
 # As in m2_reference.R: optimizer = "NR", accelerate = "none", TOL = 1e-10, 81 points on [-8, 8].
 #
 # Standard errors: mirt's SE.type = "Oakes" (and "complete") understate the standard errors of a
-# latent regression, and its numerical "Richardson" / "forward" SEs differ from the Hessian of its
-# own log-likelihood (VALIDATION.md V62). The SEs are therefore checked through the
+# latent regression (VALIDATION.md V62). The SEs are therefore checked through the
 # log-likelihood itself: `perturbed` holds mirt's log-likelihood at 6 parameter vectors around
 # the estimates (every estimated parameter moved by N(0, 0.03^2), all fixed with est = FALSE).
 # flexpyirt must reproduce these values, and its SEs must equal those from a finite-difference
-# Hessian of the same function. mirt's Oakes and Richardson SEs are recorded for the record only.
+# Hessian of the same function. mirt's numerical "Richardson" SEs of the coefficients differed
+# from that Hessian up to mirt 1.48.5; since philchalmers/mirt 6aa02d9 (1.48.6) they equal it
+# and flexpyirt's SEs are compared with them. mirt's Oakes SEs are recorded for the record only.
 source(file.path("validation", "r", "setup.R"))  # mirt from GitHub; mirt_version / mirt_sha
 suppressMessages({
   library(mirt)

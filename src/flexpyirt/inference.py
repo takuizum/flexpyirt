@@ -18,9 +18,11 @@ import pandas as pd
 import scipy.optimize
 import scipy.stats
 
-from flexpyirt._compile import LATENT_ITEM, TABLE_COLUMNS, compile_problem, prepare
+from flexpyirt import _core
+from flexpyirt._compile import LATENT_ITEM, TABLE_COLUMNS, Prepared, compile_problem, prepare
 from flexpyirt._precision import check_x64
-from flexpyirt.errors import ConvergenceWarning, SpecificationError
+from flexpyirt.errors import ConvergenceWarning, FlexpyirtWarning, SpecificationError
+from flexpyirt.method import BAEM, MHRM
 from flexpyirt.result import FitResult
 
 __all__ = ["free_parameter_labels", "profile_ci", "wald"]
@@ -38,6 +40,96 @@ _ABOVE_MAX_TOL = 1e-6
 _REANCHOR_TOL = 1e-2
 """Excess up to which the maximum is moved to the refit and the search restarted (DESIGN §37)."""
 _MAX_REANCHOR = 5
+
+
+_information_oakes = jax.jit(_core.information_oakes)
+
+
+def prepare_design(
+    res: FitResult,
+    what: str,
+    data: Any,
+    *,
+    group: Any,
+    item_names: list[str] | None,
+    table: pd.DataFrame,
+    weights: Any,
+    cluster: Any,
+) -> Prepared:
+    """Prepare the fitting data with the fit's sampling design (DESIGN.md §37.8, §38.8).
+
+    Checks that ``weights`` are given exactly for a weighted fit and are the fit's (same total and
+    number of rows with a positive weight), and that ``cluster`` has the fit's number of clusters;
+    warns when a clustered fit is analysed without ``cluster``.
+    """
+    if res._sum_weights is not None and weights is None:
+        raise SpecificationError(
+            f"The fit used sampling weights; pass the same weights= to {what}."
+        )
+    if res._sum_weights is None and weights is not None:
+        raise SpecificationError(
+            "weights= is only for a fit with sampling weights; this fit has none."
+        )
+    if cluster is None and res._n_clusters is not None:
+        warnings.warn(
+            f"The fit used cluster=; without cluster= {what} treats respondents as independent. "
+            "Pass the same cluster= for the cluster-robust correction.",
+            FlexpyirtWarning,
+            stacklevel=4,
+        )
+    prep = prepare(
+        res._model,
+        data,
+        group=group,
+        item_names=item_names,
+        table=table,
+        weights=weights,
+        cluster=cluster,
+    )
+    if prep.y.shape[0] != res.n_obs:
+        raise SpecificationError(
+            f"data has {prep.y.shape[0]} rows (with a positive weight) but the fit used "
+            f"{res.n_obs}; pass the fitting data."
+        )
+    if res._sum_weights is not None:
+        assert prep.weights is not None
+        total = float(prep.weights.sum())
+        if not np.isclose(total, res._sum_weights, rtol=1e-10, atol=0.0):
+            raise SpecificationError(
+                f"The weights sum to {total:.10g} but the fit's sum to {res._sum_weights:.10g}; "
+                "pass the fit's weights."
+            )
+    if (
+        res._n_clusters is not None
+        and prep.n_clusters is not None
+        and prep.n_clusters != res._n_clusters
+    ):
+        raise SpecificationError(
+            f"cluster= has {prep.n_clusters} clusters but the fit had {res._n_clusters}; "
+            "pass the fit's clusters."
+        )
+    return prep
+
+
+def design_matrices(
+    problem: _core.CompiledProblem, eta: np.ndarray, prep: Prepared
+) -> tuple[np.ndarray, np.ndarray]:
+    r"""Return the inverse weighted information and the design-based covariance at ``eta``.
+
+    :math:`\mathbf H_w^{-1}` and :math:`\mathbf V=\mathbf H_w^{-1}\mathbf B_w\mathbf H_w^{-1}`
+    (DESIGN.md §17.6, §37.8): :math:`\mathbf H_w` is the Oakes information of the weighted log
+    posterior and :math:`\mathbf B_w` the middle matrix of ``fit(se="sandwich")`` with the same
+    weights and clusters (Binder, 1983).
+    """
+    from flexpyirt.fit import _sandwich_meat
+
+    eta_j = jnp.asarray(eta)
+    info = np.asarray(_information_oakes(problem, eta_j), dtype=np.float64)
+    info = 0.5 * (info + info.T)
+    meat = np.asarray(_sandwich_meat(problem, eta_j, prep), dtype=np.float64)
+    inverse = np.linalg.inv(info)
+    vcov = inverse @ meat @ inverse
+    return inverse, 0.5 * (vcov + vcov.T)
 
 
 class _AboveMaximumError(Exception):
@@ -204,8 +296,16 @@ def profile_ci(
     level: float = 0.95,
     group: Any = None,
     item_names: list[str] | None = None,
+    weights: Any = None,
+    cluster: Any = None,
 ) -> pd.DataFrame:
-    r"""Profile-likelihood confidence intervals (see :meth:`FitResult.profile_ci`)."""
+    r"""Profile-likelihood confidence intervals (see :meth:`FitResult.profile_ci`).
+
+    With ``weights`` or ``cluster`` the profiled function is the weighted log pseudo-likelihood
+    and the cut-off of parameter :math:`k` is :math:`\delta_k\chi^2_{1,\text{level}}`,
+    :math:`\delta_k=[\mathbf H_w^{-1}\mathbf B_w\mathbf H_w^{-1}]_{kk}/[\mathbf H_w^{-1}]_{kk}`
+    (Rao & Scott, 1984; DESIGN.md §37.8).
+    """
     from flexpyirt.fit import _run_em
 
     check_x64()
@@ -214,10 +314,6 @@ def profile_ci(
     if res._model.is_empirical_histogram:
         raise SpecificationError(
             "profile_ci() is not available with an EmpiricalHistogram latent distribution."
-        )
-    if res._sum_weights is not None:
-        raise SpecificationError(
-            "profile_ci() is not available for fits with sampling weights (weights=)."
         )
     names, lookup = free_parameter_labels(res)
     chosen = list(names) if params is None else list(params)
@@ -230,16 +326,33 @@ def profile_ci(
     labels_group = group
     table = res.parameters[list(TABLE_COLUMNS)].copy()
     table["value"] = res.parameters["estimate"].to_numpy()
-    prep = prepare(spec, data, group=labels_group, item_names=item_names, table=table)
-    if prep.y.shape[0] != res.n_obs:
-        raise SpecificationError(
-            f"data has {prep.y.shape[0]} rows but the fit used {res.n_obs}; pass the fitting data."
-        )
-    method = replace(res._method, tol=min(res._method.tol, _PROFILE_TOL), warmup_dtype=None)
+    prep = prepare_design(
+        res,
+        "profile_ci()",
+        data,
+        group=labels_group,
+        item_names=item_names,
+        table=table,
+        weights=weights,
+        cluster=cluster,
+    )
+    design = weights is not None or cluster is not None
+    if isinstance(res._method, MHRM):
+        # The profile of the marginal likelihood on the result's quadrature (the one its loglik
+        # uses), maximized by BA-EM: deterministic, unlike MH-RM refits (DESIGN.md §42.9).
+        if res._quadrature.kind == "adaptive_qmc":
+            raise SpecificationError(
+                "profile_ci() of an MH-RM fit refits by BA-EM on the result's quadrature, which "
+                "is adaptive here (6 or more factors); it needs fixed nodes."
+            )
+        base = BAEM()
+    else:
+        base = res._baem
+    method = replace(base, tol=min(base.tol, _PROFILE_TOL), warmup_dtype=None)
     quad = res._quadrature
 
     # The maximum itself, refitted tightly from the estimates.
-    full = compile_problem(spec, prep.y, prep.group, prep.table, quad)
+    full = compile_problem(spec, prep.y, prep.group, prep.table, quad, weights=prep.weights)
     best, _ = _run_em(full.problem, np.asarray(res._eta, dtype=np.float64), method)
     eta_hat = np.asarray(best.eta, dtype=np.float64)
     top_ref = [float(best.log_posterior)]  # moved up when a refit finds a higher maximum
@@ -247,6 +360,12 @@ def profile_ci(
     se = np.full(eta_hat.shape[0], np.nan)
     free = res.parameters[res.parameters["free"]].drop_duplicates("free_id")
     se[free["free_id"].to_numpy(dtype=int)] = free["se"].to_numpy(dtype=float)
+    scale = np.ones(eta_hat.shape[0])
+    if design:
+        # Rao-Scott scaling of each profile (DESIGN.md §37.8); the step uses sqrt([H_w^-1]_kk).
+        inverse, vcov = design_matrices(full.problem, eta_hat, prep)
+        scale = np.diag(vcov) / np.diag(inverse)
+        se = np.sqrt(np.diag(inverse))
     bounds = res.parameters[res.parameters["free"]].drop_duplicates("free_id")
     lower_bound = np.full(eta_hat.shape[0], -np.inf)
     upper_bound = np.full(eta_hat.shape[0], np.inf)
@@ -257,15 +376,18 @@ def profile_ci(
     for label in chosen:
         fid = lookup[label]
         start = np.delete(eta_hat, fid)
+        cut = critical * float(scale[fid])
 
-        def deviance(value: float, fid: int = fid, start: np.ndarray = start) -> float:
+        def deviance(
+            value: float, fid: int = fid, start: np.ndarray = start, cut: float = cut
+        ) -> float:
             t = _fixed_table(prep.table, fid, value)
-            prob = compile_problem(spec, prep.y, prep.group, t, quad).problem
+            prob = compile_problem(spec, prep.y, prep.group, t, quad, weights=prep.weights).problem
             run, _ = _run_em(prob, start, method)
             dev = 2.0 * (top_ref[0] - float(run.log_posterior))
             if dev < -_ABOVE_MAX_TOL:
                 raise _AboveMaximumError(float(run.log_posterior))
-            return dev - critical
+            return dev - cut
 
         step = se[fid] if np.isfinite(se[fid]) and se[fid] > 0 else 0.1 * (1.0 + abs(eta_hat[fid]))
         ends = []
@@ -273,9 +395,7 @@ def profile_ci(
             try:
                 for attempt in range(_MAX_REANCHOR + 1):
                     try:
-                        ends.append(
-                            _end_point(deviance, eta_hat[fid], direction, bound, step, critical)
-                        )
+                        ends.append(_end_point(deviance, eta_hat[fid], direction, bound, step, cut))
                         break
                     except _AboveMaximumError as above:
                         # EM stopped short of a maximum on a bound (slow creep): a little
@@ -294,14 +414,15 @@ def profile_ci(
                 )
                 ends.append((math.nan, False))
         (lower, lower_hit), (upper, upper_hit) = ends
-        rows.append(
-            {
-                "parameter": label,
-                "estimate": float(eta_hat[fid]),
-                "lower": lower,
-                "upper": upper,
-                "lower_at_bound": lower_hit,
-                "upper_at_bound": upper_hit,
-            }
-        )
+        row = {
+            "parameter": label,
+            "estimate": float(eta_hat[fid]),
+            "lower": lower,
+            "upper": upper,
+            "lower_at_bound": lower_hit,
+            "upper_at_bound": upper_hit,
+        }
+        if design:
+            row["design_effect"] = float(scale[fid])
+        rows.append(row)
     return pd.DataFrame(rows)

@@ -157,6 +157,57 @@ def ld_pairs(y: np.ndarray, traces: list[np.ndarray], weights: np.ndarray) -> di
     return ld_pairs_from_tables(y, on_shared_grid)
 
 
+def testlet_pair_probabilities(
+    traces: list[np.ndarray],
+    weights: np.ndarray,
+    testlets: list[tuple[np.ndarray, np.ndarray]],
+) -> Callable[[int, int], np.ndarray]:
+    r"""Joint probabilities of item pairs in a model with testlet copulas (DESIGN.md §40.6).
+
+    For two items of the same testlet :math:`c`, the joint probabilities are a two-way margin
+    of its cell table (Braeken, Tuerlinckx & De Boeck, 2007),
+
+    .. math::
+        \pi_{ab}=\sum_qw_q\sum_{\mathbf y:\,y_i=a,\,y_j=b}\pi_{c\mathbf y}(\theta_q),
+
+    and for any other pair :math:`\sum_qP_{ia}(\theta_q)P_{jb}(\theta_q)w_q`.
+
+    Parameters
+    ----------
+    traces : list of numpy.ndarray
+        Per item, ``(Q, K_j)`` category probabilities on the quadrature nodes.
+    weights : numpy.ndarray
+        ``(Q,)`` latent weights summing to 1.
+    testlets : list of (columns, table)
+        Per testlet, the ``(m,)`` columns of its items and its ``(Q, K_1, ..., K_m)`` cell
+        probabilities.
+
+    Returns
+    -------
+    callable
+        ``(i, j) -> (K_i, K_j)`` joint probabilities.
+    """
+    place: dict[int, tuple[int, int]] = {}
+    for c, (columns, _) in enumerate(testlets):
+        for axis, column in enumerate(columns.tolist()):
+            place[int(column)] = (c, axis)
+
+    def pair(i: int, j: int) -> np.ndarray:
+        if i in place and j in place and place[i][0] == place[j][0]:
+            table = testlets[place[i][0]][1]
+            axis_i, axis_j = place[i][1] + 1, place[j][1] + 1
+            others = tuple(a for a in range(1, table.ndim) if a not in (axis_i, axis_j))
+            margin = table.sum(axis=others)  # (Q, K_first, K_second), member order
+            if axis_i > axis_j:
+                margin = np.swapaxes(margin, 1, 2)
+            joint = np.asarray(np.einsum("q,qab->ab", weights, margin))
+            return np.asarray(joint / joint.sum())
+        product: np.ndarray = (traces[i] * weights[:, None]).T @ traces[j]
+        return product
+
+    return pair
+
+
 def reduced_pair_probabilities(
     traces: list[np.ndarray],
     item_block: np.ndarray,

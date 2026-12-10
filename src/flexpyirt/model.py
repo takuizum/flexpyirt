@@ -9,14 +9,21 @@ from typing import Any, Literal
 
 import pandas as pd
 
-from flexpyirt.errors import SpecificationError
+from flexpyirt.copulas import Copula, Frank
+from flexpyirt.errors import IdentificationError, SpecificationError
 from flexpyirt.items import (
+    GPCM,
+    GRM,
     PCM,
+    FourPL,
     GPCMKernel,
     ItemKernel,
     ItemModel,
+    Nominal,
     NominalKernel,
     Rasch,
+    ThreePL,
+    TwoPL,
     check_item_model,
     is_builtin_item_model,
 )
@@ -29,7 +36,12 @@ from flexpyirt.latent import (
     latent_param_names,
 )
 from flexpyirt.priors import PRIOR_TYPES, Prior
-from flexpyirt.quadrature import MAX_FACTORS, MAX_KERNEL_FACTORS, MAX_QMC_FACTORS
+from flexpyirt.quadrature import (
+    MAX_ADAPTIVE_FACTORS,
+    MAX_FACTORS,
+    MAX_KERNEL_FACTORS,
+    MAX_QMC_FACTORS,
+)
 
 __all__ = ["LATENT_ITEM", "SINGLE_GROUP", "Model"]
 
@@ -37,6 +49,10 @@ LATENT_ITEM = "__latent__"
 SINGLE_GROUP = "all"
 
 ItemSelector = Iterable[Any] | Callable[[str], bool] | None
+
+# Item models supported by exploratory models (DESIGN.md §41.3): those with the linear predictor
+# a'theta + d and one slope per factor.
+_EXPLORATORY_ITEM_MODELS: tuple[type, ...] = (TwoPL, ThreePL, FourPL, GRM, GPCM, Nominal)
 
 
 @dataclass(frozen=True)
@@ -82,13 +98,17 @@ class Model:
     latent_regression : tuple of str
         Covariate names of a latent regression from :meth:`with_latent_regression`
         (DESIGN.md §34); empty without one.
-    item_design : tuple of (item, tuple of float)
-        Rows of the item design matrix :math:`\mathbf Q` from :meth:`with_item_design`
-        (DESIGN.md §39); empty without one.
+    item_design : tuple of (item, param, tuple of float)
+        Rows of the item design matrix :math:`\mathbf Q` from :meth:`with_item_design`, one per
+        structured item parameter (DESIGN.md §39); empty without one.
     design_features : tuple of str
         Column names of :math:`\mathbf Q`.
-    design_param : str
-        The item parameter given by the design (``"d"`` by default).
+    copulas : tuple of (testlet, tuple of item names, Copula)
+        Testlets with residual dependence from :meth:`with_copula` (DESIGN.md §40); empty
+        without one.
+    exploratory : bool
+        Whether ``factors`` is the echelon pattern of an exploratory model from
+        :meth:`with_exploratory_factors` (DESIGN.md §41).
     """
 
     items: tuple[tuple[str, ItemModel], ...]
@@ -103,9 +123,10 @@ class Model:
     bifactor: bool = False
     n_primary_factors: int = 0
     latent_regression: tuple[str, ...] = ()
-    item_design: tuple[tuple[str, tuple[float, ...]], ...] = ()
+    item_design: tuple[tuple[str, str, tuple[float, ...]], ...] = ()
     design_features: tuple[str, ...] = ()
-    design_param: str = "d"
+    copulas: tuple[tuple[str, tuple[str, ...], Copula], ...] = ()
+    exploratory: bool = False
 
     def __post_init__(self) -> None:
         """Validate item names and group latent-distribution consistency."""
@@ -142,6 +163,10 @@ class Model:
             self._check_latent_regression()
         if self.item_design:
             self._check_item_design()
+        if self.copulas:
+            self._check_copulas()
+        if self.exploratory:
+            self._check_exploratory()
 
     # ---- constructors ------------------------------------------------------------------------
 
@@ -210,6 +235,21 @@ class Model:
         return () if self.factors is None else tuple(name for name, _ in self.factors)
 
     @property
+    def anchor_items(self) -> tuple[str, ...]:
+        r"""Anchor items of an exploratory model, in order (empty tuple otherwise).
+
+        Anchor :math:`i=1,\dots,D-1` has its slopes on factors :math:`m>i` fixed at 0
+        (DESIGN.md §41.2).
+        """
+        if not self.exploratory or self.factors is None:
+            return ()
+        sets = [set(assigned) for _, assigned in self.factors]
+        return tuple(
+            next(item for item in self.item_names if item in sets[m] and item not in sets[m + 1])
+            for m in range(len(sets) - 1)
+        )
+
+    @property
     def has_latent_regression(self) -> bool:
         """Whether covariates were declared with :meth:`with_latent_regression`."""
         return bool(self.latent_regression)
@@ -261,8 +301,18 @@ class Model:
         return (*latent_param_names(self.n_factors), *self.regression_parameter_names())
 
     def regression_parameter_names(self) -> tuple[str, ...]:
-        """Return the latent-regression coefficient names ``beta_<covariate>`` (DESIGN.md §34)."""
-        return tuple(f"beta_{name}" for name in self.latent_regression)
+        r"""Return the latent-regression coefficient names (DESIGN.md §34).
+
+        ``beta_<covariate>`` for one factor; ``beta_<covariate>_<m>`` for factor ``m`` of a
+        multidimensional model, factor by factor (the rows of :math:`B^\top`, §34.12).
+        """
+        if self.factors is None:
+            return tuple(f"beta_{name}" for name in self.latent_regression)
+        return tuple(
+            f"beta_{name}_{m}"
+            for m in range(1, self.n_factors + 1)
+            for name in self.latent_regression
+        )
 
     def item_kernel(self, item_model: ItemModel) -> ItemKernel:
         """Return ``item_model``'s kernel adapted to this model's dimensionality."""
@@ -492,6 +542,11 @@ class Model:
                 "This model is a bifactor or two-tier model; with_factors() cannot be combined "
                 "with with_bifactor() or with_two_tier()."
             )
+        if self.exploratory:
+            raise SpecificationError(
+                "This model is exploratory; with_factors() cannot be combined with "
+                "with_exploratory_factors()."
+            )
         if self.groups is not None and any(
             isinstance(dist, EmpiricalHistogram) for _, dist in self.groups
         ):
@@ -506,10 +561,11 @@ class Model:
         if not isinstance(factors, Mapping):
             raise SpecificationError("with_factors() requires a mapping of factor name -> items.")
         n_factors = len(factors)
-        if not (2 <= n_factors <= MAX_QMC_FACTORS):
+        if not (2 <= n_factors <= MAX_ADAPTIVE_FACTORS):
             raise SpecificationError(
-                f"with_factors() supports 2 to {MAX_QMC_FACTORS} factors, got {n_factors} "
-                f"(product grids up to {MAX_FACTORS}; more need Quadrature.qmc())."
+                f"with_factors() supports 2 to {MAX_ADAPTIVE_FACTORS} factors, got {n_factors} "
+                f"(product grids up to {MAX_FACTORS}, Quadrature.qmc() up to {MAX_QMC_FACTORS}, "
+                "Quadrature.adaptive_qmc() beyond)."
             )
         resolved: list[tuple[str, tuple[str, ...]]] = []
         seen_factors: set[str] = set()
@@ -542,6 +598,170 @@ class Model:
         candidate = replace(self, factors=tuple(resolved), correlated_factors=bool(correlated))
         self._check_parameter_names(candidate, "with_factors")
         return candidate
+
+    def with_exploratory_factors(
+        self,
+        n_factors: int,
+        *,
+        anchors: Iterable[Any] | None = None,
+    ) -> Model:
+        r"""Return an exploratory multidimensional model with ``n_factors`` factors (DESIGN.md §41).
+
+        Every item loads on every factor and the latent distribution is
+        :math:`N(\mathbf 0,\mathbf I_D)` with nothing estimated. The likelihood is invariant
+        under :math:`\mathbf A\mapsto\mathbf A\mathbf R` for orthogonal :math:`\mathbf R`, so
+        :math:`D(D-1)/2` slopes are fixed at 0 in echelon form: anchor item
+        :math:`i=1,\dots,D-1` has
+
+        .. math::
+            a_{im}=0\quad\text{for } m>i
+
+        (Bock, Gibbons & Muraki, 1988; the identification of mirt's ``mirt(data, D)``,
+        Chalmers, 2012). The zeros are a parameterization, not a restriction: the
+        log-likelihood and any rotated solution do not depend on which items are the anchors.
+        Factors are named ``F1``, ..., ``FD`` and item parameters are ``a1``..``aD`` and ``d``
+        (or ``d1``..), as in :meth:`with_factors`.
+
+        Parameters
+        ----------
+        n_factors : int
+            Number of factors, 2 to 9 (product grids up to 3; 4 and 5 need
+            :meth:`Quadrature.qmc`, more :meth:`Quadrature.adaptive_qmc`).
+        anchors : iterable of item names, optional
+            The :math:`D-1` anchor items, in order. Default: the last item, then the one
+            before it, and so on (mirt's ``mirt(data, D)`` fixes :math:`a_{J,m}=0` for
+            :math:`m\ge2`, :math:`a_{J-1,m}=0` for :math:`m\ge3`, ...). An anchor whose own
+            slope is near 0 identifies the orientation weakly.
+
+        Returns
+        -------
+        Model
+
+        Raises
+        ------
+        SpecificationError
+            If ``n_factors`` is not an integer in 2..9, the anchors are not :math:`D-1`
+            distinct model items, a factor structure, groups, a latent distribution, a latent
+            regression or an item design is already set, an item model is not 2PL, 3PL, 4PL,
+            GRM, GPCM or nominal, or a slope is fixed or constrained equal across items.
+        """
+        if isinstance(n_factors, bool) or not isinstance(n_factors, int):
+            raise SpecificationError(f"n_factors must be an integer, got {n_factors!r}.")
+        if not (2 <= n_factors <= MAX_ADAPTIVE_FACTORS):
+            raise SpecificationError(
+                f"with_exploratory_factors() supports 2 to {MAX_ADAPTIVE_FACTORS} factors, got "
+                f"{n_factors} (product grids up to {MAX_FACTORS}, Quadrature.qmc() up to "
+                f"{MAX_QMC_FACTORS}, Quadrature.adaptive_qmc() beyond)."
+            )
+        if self.factors is not None:
+            raise SpecificationError(
+                "This model already has a factor structure; with_exploratory_factors() cannot be "
+                "combined with with_factors(), with_bifactor() or with_two_tier()."
+            )
+        if len(self.items) < n_factors + 1:
+            raise SpecificationError(
+                f"An exploratory model with {n_factors} factors needs at least {n_factors + 1} "
+                f"items, got {len(self.items)}."
+            )
+        if anchors is None:
+            chosen = tuple(reversed(self.item_names))[: n_factors - 1]
+        else:
+            if isinstance(anchors, str):
+                raise SpecificationError(
+                    f"anchors must be an iterable of item names, not a single string {anchors!r}."
+                )
+            chosen = self._select(anchors)
+            if len(chosen) != n_factors - 1 or len(set(chosen)) != len(chosen):
+                raise SpecificationError(
+                    f"anchors must list {n_factors - 1} distinct items for {n_factors} factors, "
+                    f"got {list(chosen)}."
+                )
+        pattern = tuple(
+            (f"F{m + 1}", tuple(i for i in self.item_names if i not in chosen[:m]))
+            for m in range(n_factors)
+        )
+        candidate = replace(self, factors=pattern, correlated_factors=False, exploratory=True)
+        self._check_parameter_names(candidate, "with_exploratory_factors")
+        return candidate
+
+    def _check_exploratory(self) -> None:
+        """Validate an exploratory model (DESIGN.md §41.2–§41.3)."""
+        if self.factors is None or self.is_reduced:
+            raise SpecificationError(
+                "An exploratory model needs the echelon factor pattern of "
+                "with_exploratory_factors()."
+            )
+        n_factors = len(self.factors)
+        if not (2 <= n_factors <= MAX_ADAPTIVE_FACTORS) or self.correlated_factors:
+            raise SpecificationError(
+                f"An exploratory model has 2 to {MAX_ADAPTIVE_FACTORS} uncorrelated factors."
+            )
+        expected_names = tuple(f"F{m + 1}" for m in range(n_factors))
+        if self.factor_names != expected_names:
+            raise SpecificationError(
+                f"Exploratory factors are named {list(expected_names)}, got "
+                f"{list(self.factor_names)}."
+            )
+        names = self.item_names
+        dropped: list[str] = []
+        for m, (_, assigned) in enumerate(self.factors):
+            if m > 0:
+                prev = set(self.factors[m - 1][1])
+                gone = [i for i in names if i in prev and i not in assigned]
+                if len(gone) != 1:
+                    raise SpecificationError(
+                        "The factor pattern of an exploratory model must drop exactly one anchor "
+                        "item per factor (echelon form)."
+                    )
+                dropped.extend(gone)
+            if assigned != tuple(i for i in names if i not in dropped):
+                raise SpecificationError(
+                    "The factor pattern of an exploratory model must be in echelon form."
+                )
+        bad = [name for name, m in self.items if type(m) not in _EXPLORATORY_ITEM_MODELS]
+        if bad:
+            raise SpecificationError(
+                "Exploratory models support 2PL, 3PL, 4PL, GRM, GPCM and nominal items (DESIGN.md "
+                f"§41.3); other item models: {bad}."
+            )
+        if self.groups is not None:
+            raise SpecificationError(
+                "Exploratory models do not support multiple groups (DESIGN.md §41.3)."
+            )
+        if self.latent is not None:
+            raise SpecificationError(
+                "The latent distribution of an exploratory model is fixed at N(0, I); "
+                "with_latent() is not supported."
+            )
+        if self.latent_regression:
+            raise SpecificationError(
+                "Exploratory models do not support a latent regression (DESIGN.md §41.3)."
+            )
+        if self.item_design:
+            raise SpecificationError(
+                "Exploratory models do not support item designs (DESIGN.md §41.3)."
+            )
+        if self.copulas:
+            raise SpecificationError(
+                "Exploratory models do not support testlet copulas (DESIGN.md §41.3)."
+            )
+        lookup = dict(self.items)
+        fixed_slopes = sorted(
+            f"{item}.{param}"
+            for item, param, _ in self.fixed
+            if param in self.item_kernel(lookup[item]).slope_params
+        )
+        if fixed_slopes:
+            raise SpecificationError(
+                "Slopes of an exploratory model cannot be fixed (the echelon zeros are its "
+                f"only fixed slopes); fixed: {fixed_slopes}."
+            )
+        for eq_items, eq_params in self.equal_items:
+            slopes = self.item_kernel(lookup[eq_items[0]]).slope_params
+            if any(p in slopes for p in eq_params):
+                raise SpecificationError(
+                    "Slopes of an exploratory model cannot be constrained equal across items."
+                )
 
     def _check_parameter_names(self, candidate: Model, builder: str) -> None:
         """Check that fixed values, priors and equalities name parameters of ``candidate``."""
@@ -826,7 +1046,23 @@ class Model:
         values with ``fit(..., covariates=)``; they are used as given (not centered). Factors and
         interactions are not expanded: give dummy and product columns explicitly.
 
-        Supported for single-group unidimensional models with a ``Normal`` latent distribution.
+        With :meth:`with_groups`, each group has its own intercept (``mean``) and residual
+        variance (``var``), set by its ``Normal`` as without covariates, and the coefficients are
+        shared by the groups: each ``beta_<name>`` row has one ``free_id`` in every group. Give a
+        group its own coefficients by editing the parameter table (a distinct ``free_id``, or
+        ``-1`` for a fresh one, on that group's ``beta_<name>`` rows) and passing it as
+        ``fit(..., table=)``. DESIGN.md §34.11.
+
+        With 2 or 3 confirmatory factors (:meth:`with_factors`),
+        :math:`\boldsymbol\theta_i\sim N(\boldsymbol\mu+B^\top\mathbf x_i,\ \Sigma)`: the
+        ``mean_m`` rows are the intercepts, ``var_m`` and ``cor_ij`` the residual covariance
+        :math:`\Sigma`, and each covariate adds one row ``beta_<name>_<m>`` per factor ``m``. Fix a
+        row at 0 in the parameter table to leave a covariate out of a factor's regression
+        (mirt's per-factor ``formula`` list). DESIGN.md §34.12.
+
+        Supported for unidimensional models and confirmatory models with 2 or 3 factors (not
+        bifactor, two-tier or exploratory), with a ``Normal`` latent distribution in every group
+        and a product quadrature grid (not ``Quadrature.qmc()`` or ``adaptive_qmc()``).
 
         Parameters
         ----------
@@ -845,12 +1081,19 @@ class Model:
         if dup:
             raise SpecificationError(f"Duplicated latent-regression covariates: {dup}.")
         if self.groups is not None:
+            other = sorted({type(d).__name__ for _, d in self.groups if not isinstance(d, Normal)})
+            if other:
+                raise SpecificationError(
+                    f"Latent regression needs a Normal latent distribution in every group, not "
+                    f"{other} (DESIGN.md §34)."
+                )
+        if self.factors is not None and (
+            self.is_reduced or self.exploratory or not 2 <= self.n_factors <= 3
+        ):
             raise SpecificationError(
-                "Latent regression is not supported for multiple-group models yet (DESIGN.md §34)."
-            )
-        if self.factors is not None:
-            raise SpecificationError(
-                "Latent regression is only supported for unidimensional models (DESIGN.md §34)."
+                "Latent regression is supported for unidimensional models and confirmatory "
+                "models with 2 or 3 factors (not bifactor, two-tier or exploratory models; "
+                "DESIGN.md §34.12)."
             )
         if self.latent is not None and not isinstance(self.latent, Normal):
             raise SpecificationError(
@@ -859,76 +1102,284 @@ class Model:
             )
 
     @property
+    def has_copulas(self) -> bool:
+        """Whether testlets were declared with :meth:`with_copula`."""
+        return bool(self.copulas)
+
+    def require_no_copulas(self, what: str) -> None:
+        """Raise for a model with testlet copulas (``what`` assumes local independence; §40.6)."""
+        if self.copulas:
+            raise SpecificationError(
+                f"{what} is not available for models with testlet copulas (with_copula()) yet: "
+                "it assumes local independence (DESIGN.md §40.6)."
+            )
+
+    def require_unidimensional_copulas(self, what: str) -> None:
+        """Raise for a multidimensional model with testlet copulas (DESIGN.md §40.6)."""
+        if self.copulas and self.is_multidimensional:
+            raise SpecificationError(
+                f"{what} is not available for multidimensional models with testlet copulas "
+                "(with_copula() with with_factors(), with_bifactor() or with_two_tier()) yet "
+                "(DESIGN.md §40.6)."
+            )
+
+    def copula_parameter_names(self) -> tuple[str, ...]:
+        """Return the dependence parameter names ``delta_<testlet>`` (DESIGN.md §40.3)."""
+        return tuple(f"delta_{name}" for name, _, _ in self.copulas)
+
+    def with_copula(
+        self,
+        *,
+        testlets: Mapping[str, ItemSelector],
+        copula: Copula | Mapping[str, Copula] | None = None,
+    ) -> Model:
+        r"""Return a model with residual dependence inside testlets (DESIGN.md §40).
+
+        Conditional on :math:`\theta`, the items of a testlet are no longer independent: their
+        joint distribution is a copula of the cumulative category probabilities
+        :math:`F_j(k\mid\theta)` (Braeken, Tuerlinckx & De Boeck, 2007),
+
+        .. math::
+            P(\mathbf Y_c\le\mathbf y\mid\theta)
+            =C_c\big(F_1(y_1\mid\theta),\dots,F_m(y_m\mid\theta);\delta_c\big).
+
+        The marginal item response functions, and so the meaning of the item parameters, are
+        unchanged. Each testlet adds one row ``delta_<testlet>`` to the latent rows of the
+        parameter table. sirt's ``rasch.copula2(itemcluster = , copula.type = )`` fits the same
+        model for binary items.
+
+        Each group has its own ``delta_<testlet>`` row; give the rows of two groups, or of two
+        testlets, the same ``free_id`` in the parameter table to make the dependence equal.
+
+        Can be combined with every latent distribution, with several groups, with
+        :meth:`equal_across_items` (also across testlets, and between testlet items and other
+        items) and with multidimensional models, where the copula is conditional on the whole
+        vector :math:`\boldsymbol\theta`. With :meth:`with_bifactor` or :meth:`with_two_tier`
+        the items of a testlet may load on at most one specific factor between them: the
+        dimension reduction needs the likelihood given the primary factors to be a product over
+        the specific factors, which a testlet across two of them breaks (:meth:`with_factors`
+        has no such restriction). A specific factor and a copula on the same items compete for
+        the same residual dependence, so the dependence parameter of a testlet that covers most
+        of a specific factor is poorly determined. Not supported: latent regression, item
+        designs and exploratory models.
+
+        Parameters
+        ----------
+        testlets : mapping of str to iterable of item names or callable
+            Testlet names mapped to their items; each needs at least two items and an item may
+            be in at most one testlet. Items in no testlet stay locally independent.
+        copula : Copula or mapping of str to Copula, optional
+            Copula family of every testlet, or of each testlet by name
+            (:class:`~flexpyirt.copulas.Frank` by default).
+
+        Raises
+        ------
+        SpecificationError
+            If the model already has testlets, a name is empty or duplicated, a testlet has
+            fewer than two items, unknown or repeated items, a nominal item with more than two
+            categories or too many joint response cells, an item is in two testlets, a testlet
+            has items on two specific factors of a bifactor or two-tier model, or the model
+            structure is not supported.
+        IdentificationError
+            If one testlet holds every item.
+        """
+        if self.copulas:
+            raise SpecificationError(
+                "This model already has testlets; declare all of them in one with_copula() call."
+            )
+        if not testlets:
+            raise SpecificationError("with_copula() needs at least one testlet.")
+        names = [str(name) for name in testlets]
+        if isinstance(copula, Mapping):
+            families = {str(name): family for name, family in copula.items()}
+            if set(families) != set(names):
+                raise SpecificationError(
+                    f"copula must name every testlet exactly; got {sorted(families)} for "
+                    f"testlets {sorted(names)}."
+                )
+        else:
+            families = dict.fromkeys(names, Frank() if copula is None else copula)
+        resolved: list[tuple[str, tuple[str, ...], Copula]] = []
+        for raw_name, selector in testlets.items():
+            name = str(raw_name)
+            if isinstance(selector, str):
+                raise SpecificationError(
+                    f"Testlet {name!r} items must be an iterable of item names or a callable, "
+                    f"not a single string {selector!r}."
+                )
+            resolved.append((name, self._select(selector), families[name]))
+        return replace(self, copulas=tuple(resolved))
+
+    def _check_copulas(self) -> None:
+        """Raise unless the testlets are valid and supported for this model (DESIGN.md §40.3)."""
+        from flexpyirt._copula import MAX_CELLS
+
+        owner: dict[str, str] = {}
+        n_categories = {name: m.kernel.n_categories for name, m in self.items}
+        seen: set[str] = set()
+        for name, members, family in self.copulas:
+            if not name.strip():
+                raise SpecificationError("Testlet names must be non-empty strings.")
+            if name in seen:
+                raise SpecificationError(f"Duplicated testlet name: {name!r}.")
+            seen.add(name)
+            if not isinstance(family, Copula):
+                raise SpecificationError(
+                    f"Testlet {name!r} needs a copula from flexpyirt.copulas, got {family!r}."
+                )
+            unknown = [i for i in members if i not in n_categories]
+            if unknown:
+                raise SpecificationError(f"Testlet {name!r} lists unknown items: {unknown}.")
+            if len(set(members)) != len(members):
+                dup = sorted({i for i in members if members.count(i) > 1})
+                raise SpecificationError(f"Testlet {name!r} lists duplicated items: {dup}.")
+            if len(members) < 2:
+                raise SpecificationError(
+                    f"Testlet {name!r} needs at least two items, got {len(members)}."
+                )
+            for item in members:
+                if item in owner:
+                    raise SpecificationError(
+                        f"Item {item!r} is in testlets {owner[item]!r} and {name!r}; an item "
+                        "belongs to at most one testlet."
+                    )
+                owner[item] = name
+            kernels = dict(self.items)
+            unordered = [
+                i
+                for i in members
+                if isinstance(kernels[i].kernel, NominalKernel) and n_categories[i] > 2
+            ]
+            if unordered:
+                raise SpecificationError(
+                    f"Testlet {name!r} has nominal items {unordered}: the copula is applied to "
+                    "cumulative category probabilities, which need ordered categories "
+                    "(DESIGN.md §40.1)."
+                )
+            n_cells = math.prod(n_categories[i] for i in members)
+            if n_cells > MAX_CELLS:
+                raise SpecificationError(
+                    f"Testlet {name!r} has {n_cells} joint response cells; the limit is "
+                    f"{MAX_CELLS} (DESIGN.md §40.4)."
+                )
+            if self.is_reduced:
+                assert self.factors is not None
+                specific = [
+                    factor
+                    for factor, assigned in self.factors[self.n_primary :]
+                    if set(assigned) & set(members)
+                ]
+                if len(specific) > 1:
+                    raise SpecificationError(
+                        f"Testlet {name!r} has items on the specific factors {specific}: with "
+                        "a bifactor or two-tier dimension reduction a testlet must lie within "
+                        "one specific factor (its joint probability would not factor over the "
+                        "specific factors; DESIGN.md §40.3). Use with_factors() for such a "
+                        "model."
+                    )
+            if len(members) == len(self.items):
+                raise IdentificationError(
+                    f"Testlet {name!r} holds every item: residual dependence and the latent "
+                    "trait cannot be separated (DESIGN.md §40.5)."
+                )
+        unsupported = [
+            (self.has_latent_regression, "latent regression"),
+            (self.has_item_design, "item designs"),
+        ]
+        for present, what in unsupported:
+            if present:
+                raise SpecificationError(
+                    f"with_copula() does not support {what} yet (DESIGN.md §40.3)."
+                )
+
+    @property
     def has_item_design(self) -> bool:
         """Whether an item design was declared with :meth:`with_item_design`."""
         return bool(self.item_design)
 
-    def with_item_design(self, design: pd.DataFrame, *, param: str = "d") -> Model:
-        r"""Return a model whose item parameter ``param`` is a linear function of item features.
+    @property
+    def design_params(self) -> tuple[str, ...]:
+        """The item parameters given by the item design, in order of first appearance."""
+        return tuple(dict.fromkeys(param for _, param, _ in self.item_design))
 
-        .. math:: \xi_{j,\text{param}}=\sum_k q_{jk}\beta_k
+    def with_item_design(self, design: pd.DataFrame, *, param: str | None = None) -> Model:
+        r"""Return a model whose item parameters are linear functions of item features.
 
-        for every item :math:`j` in ``design`` (the linear logistic test model for Rasch
-        intercepts; Fischer, 1973; and its 2PL form, Embretson, 1999). The coefficients
-        :math:`\boldsymbol\beta` are estimated; items not in ``design`` keep their own
-        ``param``. Add a column of ones for an intercept. With the default latent distribution
-        (mean 0; variance free for Rasch / PCM items, else 1) the coefficients are identified when
-        :math:`\mathbf Q` has full column rank. DESIGN.md §39.
+        .. math:: \xi_{j,p}=\sum_k q_{(j,p),k}\beta_k
 
-        Supported for single-group unidimensional models; ``param`` is a single parameter of the
-        listed items (``"d"`` of Rasch / 2PL / 3PL / 4PL items, or ``"a"`` of 2PL items).
+        for every structured item parameter :math:`(j, p)` in ``design``: the linear logistic
+        test model for Rasch intercepts (Fischer, 1973), its 2PL form (Embretson, 1999), and the
+        linear partial credit model for the category intercepts of PCM / GPCM / GRM items
+        (Fischer & Ponocny, 1994). The coefficients :math:`\boldsymbol\beta` are estimated;
+        parameters not in ``design`` keep their own value. Add a column of ones for an
+        intercept. With the default latent distribution (mean 0; variance free for Rasch / PCM
+        items, else 1) the coefficients are identified when :math:`\mathbf Q` has full column
+        rank. DESIGN.md §39.
+
+        Supported for single-group unidimensional models.
 
         Parameters
         ----------
         design : DataFrame
-            One row per structured item (index: item names) and one column per feature
-            (:math:`\mathbf Q`), finite numbers.
-        param : str, default "d"
-            The item parameter given by the design.
+            :math:`\mathbf Q`: one column per feature, finite numbers, and one row per structured
+            parameter. With a plain index (item names) every row gives the parameter ``param`` of
+            that item. With a two-level index ``(item, param)`` each row names its parameter, so
+            one design can structure several parameters of an item (the thresholds ``d1``,
+            ``d2``, ... of a polytomous item, or a slope and an intercept).
+        param : str, optional
+            The item parameter for a plain index (``"d"`` when omitted). Must be omitted for a
+            two-level index.
         """
         if not isinstance(design, pd.DataFrame):
             raise SpecificationError(
-                "design must be a DataFrame (index: items; columns: features)."
+                "design must be a DataFrame (index: items or (item, param); columns: features)."
             )
         if design.empty:
             raise SpecificationError("design needs at least one item and one feature.")
+        values = design.to_numpy(dtype=float)
+        if isinstance(design.index, pd.MultiIndex):
+            if design.index.nlevels != 2:
+                raise SpecificationError(
+                    "A design with a MultiIndex needs exactly two levels: (item, param)."
+                )
+            if param is not None:
+                raise SpecificationError(
+                    "param= is only for a design indexed by item; a (item, param) index names "
+                    "the parameter of each row."
+                )
+            keys = [(str(item), str(p)) for item, p in design.index]
+        else:
+            name = "d" if param is None else str(param)
+            keys = [(str(item), name) for item in design.index]
         rows = tuple(
-            (str(item), tuple(float(v) for v in values))
-            for item, values in zip(design.index, design.to_numpy(dtype=float), strict=True)
+            (item, p, tuple(float(v) for v in row))
+            for (item, p), row in zip(keys, values, strict=True)
         )
         return replace(
-            self,
-            item_design=rows,
-            design_features=tuple(str(c) for c in design.columns),
-            design_param=str(param),
+            self, item_design=rows, design_features=tuple(str(c) for c in design.columns)
         )
 
     def _check_item_design(self) -> None:
         """Raise unless the item design is valid for this model (DESIGN.md §39)."""
-        items = [item for item, _ in self.item_design]
-        dup = sorted({i for i in items if items.count(i) > 1})
+        keys = [(item, param) for item, param, _ in self.item_design]
+        dup = sorted({k for k in keys if keys.count(k) > 1})
         if dup:
-            raise SpecificationError(f"Items listed twice in the item design: {dup}.")
+            raise SpecificationError(f"Parameters listed twice in the item design: {dup}.")
         lookup = dict(self.items)
-        unknown = [i for i in items if i not in lookup]
+        unknown = sorted({item for item, _ in keys if item not in lookup})
         if unknown:
             raise SpecificationError(f"The item design lists unknown items {unknown}.")
         width = len(self.design_features)
-        if width == 0 or any(len(v) != width for _, v in self.item_design):
+        if width == 0 or any(len(v) != width for _, _, v in self.item_design):
             raise SpecificationError("Every row of the item design needs one value per feature.")
-        if any(not math.isfinite(x) for _, v in self.item_design for x in v):
+        if any(not math.isfinite(x) for _, _, v in self.item_design for x in v):
             raise SpecificationError("The item design must be finite.")
-        for item in items:
+        for item, param in keys:
             names = self.item_kernel(lookup[item]).param_names
-            if self.design_param not in names:
+            if param not in names:
                 raise SpecificationError(
-                    f"Item {item!r} has no parameter {self.design_param!r} (it has {list(names)})."
+                    f"Item {item!r} has no parameter {param!r} (it has {list(names)})."
                 )
-        if self.groups is not None or self.factors is not None:
-            raise SpecificationError(
-                "An item design is supported for single-group unidimensional models only "
-                "(DESIGN.md §39)."
-            )
         if self.latent_regression:
             raise SpecificationError(
                 "An item design cannot be combined with a latent regression yet (DESIGN.md §39)."

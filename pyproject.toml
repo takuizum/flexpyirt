@@ -67,6 +67,11 @@ docs = [
     "mkdocs-material>=9.5",
     "mkdocs-static-i18n>=1.2",
 ]
+validation = [
+    # Reference posteriors by NUTS (validation/numpyro/, DESIGN.md §43.11). The tests read the
+    # committed JSON, so CI does not install this group: uv sync --group validation.
+    "numpyro>=0.18",
+]
 
 [build-system]
 requires = ["hatchling", "hatch-vcs"]
@@ -89,7 +94,6 @@ exclude = [
     "/.github",
     "/.python-version",
     "/CLAUDE.md",
-    "/examples",
     "/uv.lock",
     "/site",
 ]

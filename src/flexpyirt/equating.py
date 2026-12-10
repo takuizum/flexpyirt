@@ -22,7 +22,8 @@ import numpy as np
 import pandas as pd
 
 from flexpyirt import _equating
-from flexpyirt._equating import Form, FormFamily
+from flexpyirt._compile import LATENT_ITEM
+from flexpyirt._equating import Form, FormFamily, FormTestlet
 from flexpyirt._precision import check_x64
 from flexpyirt.errors import ConvergenceWarning, SpecificationError
 from flexpyirt.items import ItemKernel
@@ -80,7 +81,7 @@ class _FormSpec:
     weights: np.ndarray
 
 
-def _require_fit(res: Any, role: str) -> FitResult:
+def _require_fit(res: Any, role: str, *, allow_regression: bool = False) -> FitResult:
     if not isinstance(res, FitResult):
         raise SpecificationError(f"{role} must be a FitResult, got {type(res).__name__}.")
     if res._model.n_factors != 1:
@@ -88,10 +89,12 @@ def _require_fit(res: Any, role: str) -> FitResult:
             f"{role} has {res._model.n_factors} factors; IRT equating supports unidimensional "
             "models only."
         )
-    if res._model.has_latent_regression:
+    if res._model.has_latent_regression and not allow_regression:
         raise SpecificationError(
-            f"{role} is a latent-regression model; IRT equating needs one population latent "
-            "distribution, which a latent regression does not have (DESIGN.md §34)."
+            f"{role} is a latent-regression model; observed-score equating and summed-score "
+            "distributions need one population latent distribution, which a latent regression "
+            "does not have (one prior per person). True-score equating uses the item parameters "
+            "only and is available (DESIGN.md §34.14)."
         )
     return res
 
@@ -163,6 +166,7 @@ def _build_form(
         max_categories=max(k.n_categories for k in kernels),
         slope=jnp.asarray(slope, dtype=jnp.float64),
         intercept=jnp.asarray(intercept, dtype=jnp.float64),
+        testlets=_form_testlets(res, items, group),
     )
     group_index = [g for g, _ in res._model.resolved_groups()].index(group)
     nodes, weights = _fitted_grid(res, group, group_index)
@@ -175,14 +179,43 @@ def _build_form(
     )
 
 
+def _form_testlets(res: FitResult, items: list[str], group: str) -> tuple[FormTestlet, ...]:
+    """Testlets of ``res`` restricted to ``items`` (DESIGN.md §40.6).
+
+    The items of a testlet that are in the form keep its copula and dependence parameter (a
+    margin of these copulas is the same family with the same parameter); a testlet with fewer
+    than two items in the form drops out.
+    """
+    copulas = res.copulas
+    if copulas is None:
+        return ()
+    if "group" in copulas:
+        copulas = copulas[copulas["group"] == group]
+    deltas = dict(zip(copulas["testlet"], copulas["delta"].to_numpy(dtype=float), strict=True))
+    out = []
+    for name, members, family in res._model.copulas:
+        columns = tuple(items.index(m) for m in members if m in items)
+        if len(columns) >= 2:
+            out.append(
+                FormTestlet(
+                    columns=columns,
+                    copula=family,
+                    delta=jnp.asarray(deltas[name], dtype=jnp.float64),
+                )
+            )
+    return tuple(out)
+
+
 def _form_maker(res: FitResult, items: tuple[str, ...], group: str) -> Any:
     r"""Return ``make(eta, slope, intercept) -> Form``: the form as a function of ``res._eta``.
 
     Free item parameters are read from ``eta`` (by their ``free_id``), fixed ones keep their
     values, so derivatives of the equated scores with respect to the fit's free parameters can be
-    taken by autodiff (DESIGN.md §35).
+    taken by autodiff (DESIGN.md §35). The dependence parameters of the form's testlets are read
+    the same way (DESIGN.md §40.6).
     """
     estimates, free_ids = _extract_item_table(res, group)
+    testlet_parts = _testlet_parts(res, items, group)
     lookup = dict(res._model.items)
     by_kernel: dict[ItemKernel, list[int]] = {}
     for position, name in enumerate(items):
@@ -207,15 +240,47 @@ def _form_maker(res: FitResult, items: tuple[str, ...], group: str) -> Any:
             )
             for kernel, cols, fixed, fids in parts
         )
+        testlets = tuple(
+            FormTestlet(
+                columns=columns,
+                copula=family,
+                delta=eta[fid] if fid >= 0 else jnp.asarray(value, dtype=jnp.float64),
+            )
+            for columns, family, value, fid in testlet_parts
+        )
         return Form(
             families=families,
             n_items=len(items),
             max_categories=max_categories,
             slope=slope,
             intercept=intercept,
+            testlets=testlets,
         )
 
     return make
+
+
+def _testlet_parts(
+    res: FitResult, items: tuple[str, ...], group: str
+) -> list[tuple[tuple[int, ...], Any, float, int]]:
+    """Per testlet with two or more items in the form: columns, copula, estimate and free id."""
+    if not res._model.has_copulas:
+        return []
+    table = res.parameters
+    rows = table[(table["group"] == group) & (table["item"] == LATENT_ITEM)]
+    by_param = {
+        str(param): (float(est), int(fid) if bool(free) else -1)
+        for param, est, fid, free in zip(
+            rows["param"], rows["estimate"], rows["free_id"], rows["free"], strict=True
+        )
+    }
+    out = []
+    for name, members, family in res._model.copulas:
+        columns = tuple(items.index(m) for m in members if m in items)
+        if len(columns) >= 2:
+            value, fid = by_param[f"delta_{name}"]
+            out.append((columns, family, value, fid))
+    return out
 
 
 def _equated_se(
@@ -469,6 +534,30 @@ class IRTEquatingResult:
 # --------------------------------------------------------------------------------------------
 
 
+def _link_constants(
+    link: LinkResult | None, group: str, items: list[str], role: str, group_argument: str
+) -> tuple[float, float]:
+    """Validate a link whose source is ``group`` of the form ``role`` and return ``(A, B)``."""
+    if link is None:
+        return 1.0, 0.0
+    if not isinstance(link, LinkResult):
+        raise SpecificationError(f"link must be a LinkResult, got {type(link).__name__}.")
+    if link._factor_names:
+        raise SpecificationError("link must be a unidimensional LinkResult.")
+    if link._source_group != group:
+        raise SpecificationError(
+            f"link maps group {link._source_group!r}, but {role} is in {group_argument} "
+            f"{group!r}; pass a link with {role} as its source."
+        )
+    missing = [i for i in items if i not in set(link.items["item"])]
+    if missing:
+        raise SpecificationError(
+            f"link does not contain the {role} form's items {missing}; pass a link with {role} "
+            "as its source."
+        )
+    return float(link.A), float(link.B)
+
+
 def _true_score_equate(new: _FormSpec, old: _FormSpec) -> tuple[pd.DataFrame, tuple[float, ...]]:
     """Conversion table of true-score equating with the Kolen–Brennan boundary rules."""
     new_lo, new_hi = _asymptotes(new)
@@ -691,8 +780,9 @@ def irt_equate(
         method) a test characteristic curve that decreases.
     """
     check_x64()
-    new = _require_fit(new, "new")
-    old = _require_fit(old, "old")
+    # True-score equating uses the item parameters only (DESIGN.md §34.14).
+    new = _require_fit(new, "new", allow_regression=method == "true_score")
+    old = _require_fit(old, "old", allow_regression=method == "true_score")
     if not isinstance(se, bool):
         raise SpecificationError(f"se must be a bool, got {se!r}.")
     if method not in get_args(EquatingMethod):
@@ -707,25 +797,13 @@ def irt_equate(
     old_group_name = _resolve_group(old, old_group, "old_group")
     new_names = _resolve_items(new, new_items, "new_items")
     old_names = _resolve_items(old, old_items, "old_items")
-    slope, intercept = 1.0, 0.0
-    if link is not None:
-        if not isinstance(link, LinkResult):
-            raise SpecificationError(f"link must be a LinkResult, got {type(link).__name__}.")
-        if link._factor_names:
-            raise SpecificationError("link must be a unidimensional LinkResult.")
-        if (link._source_group, link._target_group) != (new_group_name, old_group_name):
-            raise SpecificationError(
-                f"link maps group {link._source_group!r} onto {link._target_group!r}, but the "
-                f"forms are in groups {new_group_name!r} (new) and {old_group_name!r} (old); "
-                "pass the result of link(new, old)."
-            )
-        missing = [i for i in new_names if i not in set(link.items["item"])]
-        if missing:
-            raise SpecificationError(
-                f"link does not contain the new form's items {missing}; pass the result of "
-                "link(new, old)."
-            )
-        slope, intercept = float(link.A), float(link.B)
+    slope, intercept = _link_constants(link, new_group_name, new_names, "new", "new_group")
+    if link is not None and link._target_group != old_group_name:
+        raise SpecificationError(
+            f"link maps group {link._source_group!r} onto {link._target_group!r}, but the "
+            f"forms are in groups {new_group_name!r} (new) and {old_group_name!r} (old); "
+            "pass the result of link(new, old)."
+        )
     if method == "observed_score":
         if population == "synthetic":
             if synthetic_weight is None:
@@ -866,6 +944,71 @@ def _check_number(value: Any, name: str, *, positive: bool = False) -> float:
     return float(value)
 
 
+def _conversion_se(
+    res: FitResult,
+    spec: _FormSpec,
+    group: str,
+    link: LinkResult | None,
+    method: ScaleMethod,
+    theta: np.ndarray,
+) -> np.ndarray:
+    r"""Delta-method standard errors of :math:`\theta(x)` from item-parameter estimation.
+
+    :math:`\theta(x)` is rebuilt as a JAX function of the fit's free parameters and the link
+    constants (DESIGN.md §35): for ``"true_score"`` one Newton correction
+    :math:`\theta_x=\hat\theta_x-(\tau(\hat\theta_x)-x)/\tau'(\hat\theta_x)` from the solution
+    (the derivative of the implicit solution of :math:`\tau(\theta_x)=x`; Ogasawara, 2001), for
+    ``"EAPsum"`` the summed-score EAP with the population's nodes moving with the link and its
+    weights held fixed. The derivatives are combined with ``res.vcov`` and the link's derivatives
+    by :func:`~flexpyirt.linking.delta_vcov`. Scores with an infinite :math:`\theta` get NaN.
+    """
+    make = _form_maker(res, spec.items, group)
+    eta = jnp.asarray(res._eta, dtype=jnp.float64)
+    a0, b0 = float(spec.form.slope), float(spec.form.intercept)
+    ab = jnp.asarray([a0, b0], dtype=jnp.float64)
+    finite = np.isfinite(theta)
+    scores = jnp.asarray(np.arange(theta.size, dtype=np.float64))
+    theta0 = jnp.asarray(np.where(finite, theta, 0.0))
+    own_nodes = jnp.asarray((spec.nodes - b0) / a0)
+    weights = jnp.asarray(spec.weights)
+
+    def conversion(e: jax.Array, c: jax.Array) -> jax.Array:
+        form = make(e, c[0], c[1])
+        if method == "true_score":
+            value, slope = jax.jvp(
+                lambda t: _equating.test_characteristic(form, t),
+                (theta0,),
+                (jnp.ones_like(theta0),),
+            )
+            slope = jnp.where(slope > 0.0, slope, 1.0)
+            corrected: jax.Array = theta0 - (value - scores) / slope
+            return corrected
+        _, eap, _ = _equating.summed_score_eap(form, c[0] * own_nodes + c[1], weights)
+        return eap[: theta.size]
+
+    jac_eta, jac_ab = (
+        np.asarray(j, dtype=np.float64) for j in jax.jacrev(conversion, argnums=(0, 1))(eta, ab)
+    )
+    jac_eta = np.where(finite[:, None], jac_eta, 0.0)
+    jac_ab = np.where(finite[:, None], jac_ab, 0.0)
+    contributions: list[Sensitivity] = [(res, np.arange(eta.shape[0]), jac_eta)]
+    if link is not None:
+        if not link._sensitivity:
+            raise SpecificationError(
+                "se=True with a link needs the link's derivatives: pass a result of link(), "
+                "link_chain() or link_multiple() computed from fits with standard errors."
+            )
+        contributions += [(f, fids, jac_ab @ jac) for f, fids, jac in link._sensitivity]
+    vcov = delta_vcov(contributions, theta.size)
+    if vcov is None:
+        raise SpecificationError(
+            "se=True needs the covariance matrices of the fits (fit with se='oakes', "
+            "'hessian', 'sandwich' or 'crossprod', not se=None)."
+        )
+    out = np.sqrt(np.clip(np.diag(vcov), 0.0, None))
+    return np.where(finite, out, np.nan)
+
+
 def _scale_theta(spec: _FormSpec, method: ScaleMethod) -> tuple[np.ndarray, np.ndarray]:
     r"""Return :math:`\theta(x)` and its standard error for every summed score of the form."""
     if method == "true_score":
@@ -897,6 +1040,8 @@ def scale_table(
     lowest: float | None = None,
     highest: float | None = None,
     n_digits: int = 0,
+    link: LinkResult | None = None,
+    se: bool = False,
 ) -> pd.DataFrame:
     r"""Return a raw-to-scale conversion table for the summed scores of a form.
 
@@ -914,6 +1059,22 @@ def scale_table(
     - ``method="EAPsum"``: :math:`\theta(x)` is the summed-score EAP and :math:`\mathrm{SE}_\theta`
       the posterior SD under the group's fitted latent distribution (Thissen, Pommerich,
       Billeaud & Williams, 1995), as in :func:`summed_score_table`.
+
+    With a ``link`` (from :func:`~flexpyirt.link`, :func:`~flexpyirt.link_chain` or
+    :func:`~flexpyirt.link_multiple`, with ``res`` as its source), :math:`\theta` is on the link's
+    target scale, :math:`A\theta+B`: the form's items are evaluated at :math:`(\theta-B)/A` and,
+    for ``"EAPsum"``, the population's nodes are moved to :math:`A\theta_q+B`. So the scale of a
+    base form can be used for the scores of a new form.
+
+    ``theta_se`` and ``scale_score_se`` are measurement errors (of a person's :math:`\theta`
+    given the score). ``se=True`` adds the other source of error, the estimation of the
+    conversion itself: ``theta_conversion_se`` and ``scale_score_conversion_se``
+    (:math:`=\text{slope}\cdot` ``theta_conversion_se``), the delta-method standard errors of
+    :math:`\theta(x)` from the item parameters of ``res`` and, with a link, of every fit the link
+    was computed from (Ogasawara, 2001; DESIGN.md §35). With a link and true-score conversion
+    these are the standard errors of the score's true-score equating onto the base scale,
+    taken to :math:`\theta`. The population's weights are held fixed, as in
+    :func:`irt_equate`.
 
     Parameters
     ----------
@@ -935,12 +1096,20 @@ def scale_table(
         infinite :math:`\theta` gives an infinite scale score).
     n_digits : int, default 0
         Decimal places of ``scale_score_rounded`` (NumPy ``round``, half to even).
+    link : LinkResult, optional
+        Unidimensional link with ``res`` (and ``group``) as its source; :math:`\theta` is then on
+        its target scale.
+    se : bool, default False
+        Add ``theta_conversion_se`` and ``scale_score_conversion_se``. Needs ``res.vcov`` and,
+        with a ``link``, a link with derivatives (computed from fits with standard errors).
 
     Returns
     -------
     DataFrame
         Columns ``score``, ``theta``, ``theta_se`` (NaN where :math:`\theta` is infinite),
-        ``scale_score``, ``scale_score_se`` (not clipped) and ``scale_score_rounded``.
+        ``scale_score``, ``scale_score_se`` (not clipped) and ``scale_score_rounded``; with
+        ``se=True`` also ``theta_conversion_se`` and ``scale_score_conversion_se`` (NaN where
+        :math:`\theta` is infinite).
 
     Raises
     ------
@@ -948,8 +1117,9 @@ def scale_table(
         If JAX is not configured for 64-bit floating point.
     SpecificationError
         For a multidimensional model, unknown or duplicated items, a missing or unknown
-        ``group``, a non-positive ``slope``, ``lowest >= highest``, a negative ``n_digits``, or
-        (``"true_score"``) a test characteristic curve that decreases.
+        ``group``, a non-positive ``slope``, ``lowest >= highest``, a negative ``n_digits``, a
+        ``link`` that does not start from this form's group or items, ``se=True`` without the
+        covariances it needs, or (``"true_score"``) a test characteristic curve that decreases.
     """
     check_x64()
     res = _require_fit(res, "res")
@@ -965,13 +1135,16 @@ def scale_table(
         raise SpecificationError(f"lowest ({lowest}) must be below highest ({highest}).")
     if isinstance(n_digits, bool) or not isinstance(n_digits, int) or n_digits < 0:
         raise SpecificationError(f"n_digits must be a non-negative integer, got {n_digits!r}.")
-    spec = _build_form(
-        res, _resolve_items(res, items, "items"), _resolve_group(res, group, "group")
-    )
+    if not isinstance(se, bool):
+        raise SpecificationError(f"se must be a bool, got {se!r}.")
+    group_name = _resolve_group(res, group, "group")
+    names = _resolve_items(res, items, "items")
+    link_slope, link_intercept = _link_constants(link, group_name, names, "res", "group")
+    spec = _build_form(res, names, group_name, slope=link_slope, intercept=link_intercept)
     scores = np.arange(spec.max_score + 1)
     theta, theta_se = _scale_theta(spec, method)
     scale = np.clip(slope_value * theta + intercept_value, low, high)
-    return pd.DataFrame(
+    table = pd.DataFrame(
         {
             "score": scores,
             "theta": theta,
@@ -981,3 +1154,8 @@ def scale_table(
             "scale_score_rounded": np.round(scale, n_digits),
         }
     )
+    if se:
+        conversion_se = _conversion_se(res, spec, group_name, link, method, theta)
+        table["theta_conversion_se"] = conversion_se
+        table["scale_score_conversion_se"] = slope_value * conversion_se
+    return table

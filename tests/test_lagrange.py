@@ -5,6 +5,7 @@ The mirt comparison is ``tests/test_mirt_v66_lagrange.py`` (V66).
 
 from __future__ import annotations
 
+import warnings
 from functools import cache
 
 import jax
@@ -15,8 +16,9 @@ import pytest
 
 from flexpyirt import BAEM, FitResult, Model, Normal, Quadrature, Rasch, TwoPL, fit
 from flexpyirt._compile import TABLE_COLUMNS, compile_problem, prepare
-from flexpyirt._core import marginal_loglik
-from flexpyirt.errors import SpecificationError
+from flexpyirt._core import log_posterior, marginal_loglik
+from flexpyirt.errors import FlexpyirtWarning, SpecificationError
+from flexpyirt.inference import design_matrices
 from flexpyirt.lagrange import _release, parameter_row_labels
 
 ITEMS = [f"i{j}" for j in range(6)]
@@ -71,7 +73,7 @@ def test_score_test_is_close_to_the_likelihood_ratio() -> None:
     lm = float(res.lagrange(data, ["B.i2.d"], group=group)["X2"].iloc[0])
     table = res.parameters[list(TABLE_COLUMNS)].copy()
     table["value"] = res.parameters["estimate"].to_numpy()
-    released = _release(table, [parameter_row_labels(res)["B.i2.d"]], ["B.i2.d"])
+    released, _ = _release(table, [parameter_row_labels(res)["B.i2.d"]], ["B.i2.d"])
     refit = fit(_spec(), data, group=group, table=released, quadrature=QUAD, method=BAEM(tol=1e-9))
     lr = 2 * (refit.loglik - res.loglik)
     assert lm == pytest.approx(lr, rel=0.25)
@@ -86,7 +88,7 @@ def test_statistic_from_finite_differences() -> None:
     res = _fit()
     table = res.parameters[list(TABLE_COLUMNS)].copy()
     table["value"] = res.parameters["estimate"].to_numpy()
-    released = _release(table, [parameter_row_labels(res)["B.i0.a"]], ["B.i0.a"])
+    released, _ = _release(table, [parameter_row_labels(res)["B.i0.a"]], ["B.i0.a"])
     prep = prepare(_spec(), data, group=group, item_names=None, table=released)
     comp = compile_problem(_spec(), prep.y, prep.group, prep.table, QUAD)
     eta = np.asarray(comp.eta0)
@@ -141,3 +143,70 @@ def test_errors() -> None:
         res.lagrange(data, [], group=group)
     with pytest.raises(SpecificationError, match="rows"):
         res.lagrange(data.iloc[700:900], ["B.i0.d"], group=group[700:900])
+
+
+# ---- sampling weights and clusters: the generalized score test (DESIGN.md §38.8) ----------
+
+
+@cache
+def _design() -> tuple[np.ndarray, np.ndarray]:
+    """Weights and 40 clusters that span the groups."""
+    data, _ = _two_groups()
+    rng = np.random.default_rng(38)
+    return rng.uniform(0.4, 2.0, len(data)), rng.integers(0, 40, len(data))
+
+
+def _weighted_fit(scale: float) -> FitResult:
+    data, group = _two_groups()
+    weights, _ = _design()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", FlexpyirtWarning)
+        return fit(
+            _spec(), data, group=group, weights=scale * weights, quadrature=QUAD,
+            method=BAEM(tol=1e-9),
+        )  # fmt: skip
+
+
+@pytest.mark.slow
+def test_weighted_lagrange_by_hand_and_scale_free() -> None:
+    """X^2 = g' (C V C')^-1 g, g = C H^-1 s; unchanged when all weights are multiplied."""
+    data, group = _two_groups()
+    weights, cluster = _design()
+    res = _weighted_fit(1.0)
+    tests = ["B.i2.d", ["B.i0.a", "B.i0.d"]]
+    out = res.lagrange(data, tests, group=group, weights=weights, cluster=cluster)
+    assert out["X2"].iloc[0] > 10  # the DIF item (p < 0.002)
+    assert out["df"].tolist() == [1, 2]
+    scaled = _weighted_fit(3.0).lagrange(
+        data, tests, group=group, weights=3.0 * weights, cluster=cluster
+    )
+    np.testing.assert_allclose(scaled["X2"], out["X2"], rtol=1e-5)
+    # By hand for the single release.
+    table = res.parameters[list(TABLE_COLUMNS)].copy()
+    table["value"] = res.parameters["estimate"].to_numpy()
+    released, constraint = _release(table, [parameter_row_labels(res)["B.i2.d"]], ["B.i2.d"])
+    prep = prepare(
+        _spec(), data, group=group, item_names=None, table=released, weights=weights,
+        cluster=cluster,
+    )  # fmt: skip
+    comp = compile_problem(_spec(), prep.y, prep.group, prep.table, QUAD, weights=prep.weights)
+    eta = np.asarray(comp.eta0)
+    score = np.asarray(jax.grad(log_posterior, argnums=1)(comp.problem, jnp.asarray(eta)))
+    inverse, vcov = design_matrices(comp.problem, eta, prep)
+    g = constraint @ inverse @ score
+    expected = float(g @ np.linalg.solve(constraint @ vcov @ constraint.T, g))
+    assert out["X2"].iloc[0] == pytest.approx(expected, rel=1e-10)
+    assert constraint.shape == (1, eta.size) and sorted(constraint[0][constraint[0] != 0]) == [
+        -1,
+        1,
+    ]
+
+
+def test_weighted_lagrange_errors() -> None:
+    data, group = _two_groups()
+    weights, _ = _design()
+    res = _weighted_fit(1.0)
+    with pytest.raises(SpecificationError, match="pass the same weights"):
+        res.lagrange(data, ["B.i2.d"], group=group)
+    with pytest.raises(SpecificationError, match="has none"):
+        _fit().lagrange(data, ["B.i2.d"], group=group, weights=weights)

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import warnings
-
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -15,6 +13,7 @@ from hypothesis import strategies as st
 from flexpyirt import BAEM, GRM, Model, Normal, TwoPL, fit
 from flexpyirt.errors import FlexpyirtWarning, IdentificationError, SpecificationError
 from flexpyirt.items import GradedKernel
+from tests._warnings import warnings_as_errors
 
 
 def _sim(n: int, seed: int, a: np.ndarray, d: np.ndarray, mu: float = 0.0) -> pd.DataFrame:
@@ -220,8 +219,7 @@ def test_unanswered_rows_get_the_prior() -> None:
     df = _sim(500, 6, A, D)
     res = fit(Model.uniform(TwoPL(), items=df.columns), df, se=None)
     empty = pd.DataFrame(np.full((1, len(A)), np.nan), columns=df.columns)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
+    with warnings_as_errors():
         s = res.score(empty)
     assert s["theta"].iloc[0] == pytest.approx(0.0, abs=1e-10)
     assert s["se"].iloc[0] == pytest.approx(1.0, abs=1e-6)

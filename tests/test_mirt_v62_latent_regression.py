@@ -5,11 +5,12 @@ continuous and a binary covariate and 5% missing responses, a 4-category GRM wit
 covariates, and a Rasch model with a free residual variance, all with 81 points on [-8, 8]
 (DESIGN.md §34).
 
-mirt's latent-regression standard errors are not used: its ``SE.type = "Oakes"`` understates
-them, and its numerical SEs differ from the Hessian of its own log-likelihood. The standard
-errors are checked instead through the log-likelihood function: flexpyirt reproduces mirt's
-log-likelihood at parameter vectors around the estimates, and its SEs equal those from a
-finite-difference Hessian of that function.
+mirt's ``SE.type = "Oakes"`` understates latent-regression standard errors, so they are checked
+through the log-likelihood function: flexpyirt reproduces mirt's log-likelihood at parameter
+vectors around the estimates, and its SEs equal those from a finite-difference Hessian of that
+function. mirt's numerical ``SE.type = "Richardson"`` SEs of the coefficients differed from that
+Hessian by up to 17% up to mirt 1.48.5; since philchalmers/mirt ``6aa02d9`` (1.48.6) they equal
+flexpyirt's and are compared too.
 """
 
 from __future__ import annotations
@@ -41,6 +42,7 @@ TOL_LOGLIK_REL = 1e-8
 TOL_PARAM = 1e-4
 TOL_LOGLIK_PERTURBED = 1e-6
 TOL_SE_FD_REL = 1e-4
+TOL_SE_RICHARDSON_REL = 1e-6  # measured 3.4e-8
 TOL_EAP = 1e-5
 TOL_MAP = 1e-4
 _ITEM_MODELS: dict[str, ItemModel] = {
@@ -168,6 +170,18 @@ def test_standard_errors_equal_finite_difference_hessian(name: str) -> None:
     se = np.empty(eta.shape[0])
     se[free["free_id"].to_numpy()] = free["se"].to_numpy()
     np.testing.assert_allclose(se, se_fd, rtol=TOL_SE_FD_REL)
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_coefficient_standard_errors_match_mirt_richardson(name: str) -> None:
+    case = _case(name)
+    res = _fit(name)
+    ref = case["mirt_beta_se_richardson"]
+    values = list(ref.values()) if isinstance(ref, dict) else list(np.atleast_1d(ref))
+    assert len(values) == len(case["covariates"])
+    for covariate, value in zip(case["covariates"], values, strict=True):
+        got = float(res.latent[f"beta_{covariate}_se"].iloc[0])
+        assert got == pytest.approx(value, rel=TOL_SE_RICHARDSON_REL), covariate
 
 
 @pytest.mark.parametrize("name", CASES)

@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 
 from flexpyirt import _core, _information
-from flexpyirt._compile import coerce_groups, compile_problem
+from flexpyirt._compile import coerce_groups, compile_problem, item_side
 from flexpyirt._precision import check_x64
 from flexpyirt.errors import SpecificationError
 from flexpyirt.result import FitResult
@@ -78,6 +78,18 @@ def _resolve_group(res: FitResult, group: str | None, what: str) -> int:
 def _require_fit(res: FitResult, what: str) -> None:
     if not isinstance(res, FitResult):
         raise SpecificationError(f"{what} needs a FitResult, got {type(res).__name__}.")
+
+
+def _require_population(res: FitResult, what: str) -> None:
+    """Raise for a latent-regression fit, whose population is not one distribution (§34.14)."""
+    if res._model.has_latent_regression:
+        raise SpecificationError(
+            f"{what} integrates over one population distribution of theta; a latent regression "
+            "has one prior per person instead (its mixture over a covariate sample is not a "
+            "property of the fitted model). Use FitResult.score(method='EAPsum', covariates=) "
+            "for summed-score EAPs and the empirical reliability of those scores "
+            "(DESIGN.md §34.14)."
+        )
 
 
 def _coerce_theta(theta: Any) -> np.ndarray:
@@ -165,14 +177,17 @@ def _coerce_direction(res: FitResult, direction: Any, what: str) -> np.ndarray |
 
 
 def _problem(res: FitResult) -> tuple[_core.CompiledProblem, jax.Array]:
-    """Compile ``res`` on one placeholder response pattern per group."""
-    model = res._model
+    """Compile ``res`` on one placeholder response pattern per group.
+
+    A latent-regression fit is compiled without its regression (:func:`item_side`): the item
+    functions here use the item parameters only, and the population functions
+    (:func:`reliability`, :func:`summed_score_table`) refuse such fits (DESIGN.md §34.14).
+    """
+    model, table = item_side(res._model, res.parameters)
     n_groups = len(model.resolved_groups())
     y = np.zeros((n_groups, len(model.items)), dtype=np.int64)
     codes = np.arange(n_groups)
-    compiled = compile_problem(
-        model, y, codes, res.parameters, res._quadrature, eh_weights=res._eh_weights
-    )
+    compiled = compile_problem(model, y, codes, table, res._quadrature, eh_weights=res._eh_weights)
     return compiled.problem, jnp.asarray(res._eta)
 
 
@@ -187,6 +202,52 @@ def _curves(res: FitResult, theta: np.ndarray, group_index: int) -> tuple[np.nda
     """``(T, J)`` item information and expected item scores of a unidimensional model."""
     information, expected = _matrices(res, theta[:, None], group_index)
     return information[:, :, 0, 0], expected
+
+
+def _with_testlets(
+    res: FitResult, theta: np.ndarray, group_index: int, item_information: np.ndarray
+) -> np.ndarray:
+    r"""``(T,)`` test information from the ``(T, J)`` item informations of a unidimensional model.
+
+    The sum over the items, except that the items of a testlet with a copula are replaced by
+    the information of the testlet's joint response (DESIGN.md §40.6):
+
+    .. math::
+        I(\theta)=\sum_{j\notin\text{testlets}}I_j(\theta)+\sum_cI_c(\theta).
+    """
+    model = res._model
+    if not model.has_copulas:
+        return np.asarray(item_information.sum(axis=1))
+    members = [model.item_names.index(name) for _, names, _ in model.copulas for name in names]
+    outside = np.delete(item_information, members, axis=1).sum(axis=1)
+    prob, eta = _problem(res)
+    testlets = _information.testlet_information_curve(prob, eta, jnp.asarray(theta))
+    return np.asarray(outside + np.asarray(testlets[group_index]))
+
+
+def _test_matrices(
+    res: FitResult, theta: np.ndarray, group_index: int, matrices: np.ndarray
+) -> np.ndarray:
+    r"""``(T, D, D)`` test information matrices from the ``(T, J, D, D)`` item matrices.
+
+    The sum over the items, except that the items of a testlet with a copula are replaced by
+    the information matrix of the testlet's joint response (DESIGN.md §40.6):
+
+    .. math::
+        \mathbf I(\boldsymbol\theta)=\sum_{j\notin\text{testlets}}\mathbf I_j(\boldsymbol\theta)
+            +\sum_c\mathbf I_c(\boldsymbol\theta).
+    """
+    model = res._model
+    if not model.has_copulas:
+        return np.asarray(matrices.sum(axis=1))
+    if theta.shape[1] == 1:
+        return _with_testlets(res, theta[:, 0], group_index, matrices[:, :, 0, 0])[:, None, None]
+    members = [model.item_names.index(name) for _, names, _ in model.copulas for name in names]
+    prob, eta = _problem(res)
+    testlets = _information.testlet_information_curve(prob, eta, jnp.asarray(theta))
+    return np.asarray(
+        np.delete(matrices, members, axis=1).sum(axis=1) + np.asarray(testlets[group_index])
+    )
 
 
 def _directional(matrices: np.ndarray, direction: np.ndarray | None) -> np.ndarray:
@@ -233,6 +294,12 @@ def item_information(
     information matrix :math:`\mathbf I_j` of :func:`information_matrix` (Reckase & McKinley,
     1991). mirt's ``iteminfo(..., degrees = )`` is ``direction = cos(degrees)`` when the angles
     satisfy :math:`\sum_m\cos^2\alpha_m=1` (mirt does not normalize the direction).
+
+    For an item inside a testlet with a copula (:meth:`Model.with_copula`) it is the
+    information of the item's response taken alone: the copula leaves the margin
+    :math:`P_{jk}(\theta)` unchanged (Braeken, Tuerlinckx & De Boeck, 2007). The items of a
+    testlet are not independent given :math:`\theta`, so their informations do not add up and
+    the sum of the columns is not :func:`test_information` (DESIGN.md §40.6).
 
     Parameters
     ----------
@@ -330,7 +397,7 @@ def test_information(
     values, index = _coerce_theta_points(res, theta)
     direction_u = _coerce_direction(res, direction, "test_information()")
     matrices, _ = _matrices(res, values, group_index)
-    total_matrix = matrices.sum(axis=1)
+    total_matrix = _test_matrices(res, values, group_index, matrices)
     total = _directional(total_matrix, direction_u)
     if direction_u is None:
         with np.errstate(divide="ignore"):
@@ -357,6 +424,10 @@ def information_matrix(
 
     (Reckase, 2009, ch. 5), by automatic differentiation of the category log-probabilities.
     It is mirt's ``iteminfo(..., multidim_matrix = TRUE)``, summed over items for the test.
+
+    With testlet copulas (:meth:`Model.with_copula`) the test matrix replaces the items of each
+    testlet by the information of its joint response, as :func:`test_information` does, and an
+    item's matrix is the information of its response taken alone (DESIGN.md §40.6).
 
     Parameters
     ----------
@@ -391,7 +462,7 @@ def information_matrix(
         raise SpecificationError(f"Unknown item={item!r}; available items: {names}.")
     matrices, _ = _matrices(res, values, group_index)
     if item is None:
-        return matrices.sum(axis=1)
+        return _test_matrices(res, values, group_index, matrices)
     return matrices[:, names.index(item)].copy()
 
 
@@ -453,8 +524,9 @@ def _marginal_reliability(res: FitResult) -> list[float]:
     out = []
     for g in range(len(_group_names(res))):
         mean, var = float(means[g]), float(variances[g])
-        information, _ = _curves(res, mean + np.sqrt(var) * z, g)
-        scaled = var * information.sum(axis=1)
+        points = mean + np.sqrt(var) * z
+        information, _ = _curves(res, points, g)
+        scaled = var * _with_testlets(res, points, g, information)
         out.append(float(np.sum(weights * scaled / (scaled + 1.0))))
     return out
 
@@ -522,6 +594,7 @@ def reliability(
     check_x64()
     _require_unidimensional(res, "reliability()")
     _require_normal(res, "reliability()")
+    _require_population(res, "reliability()")
     if data is None and (group is not None or item_names is not None):
         raise SpecificationError("group= and item_names= are only used together with data.")
     names = _group_names(res)
@@ -586,6 +659,7 @@ def summed_score_table(res: FitResult) -> pd.DataFrame:
     check_x64()
     _require_unidimensional(res, "summed_score_table()")
     _require_normal(res, "summed_score_table()")
+    _require_population(res, "summed_score_table()")
     prob, eta = _problem(res)
     max_score = sum(m.kernel.n_categories - 1 for _, m in res._model.items)
     p_score, theta, se = (np.asarray(a)[:, : max_score + 1] for a in _summed_score_eap(prob, eta))

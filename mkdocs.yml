@@ -40,7 +40,7 @@ exclude_docs: |
 nav:
   - Home: index.md
   - User guide: guide.md
-  - Case studies: case-studies.md
+  - Tutorials: https://github.com/takuizum/flexpyirt-tutorials
   - Features: features.md
   - Comparison with other libraries: comparison.md
   - Theory: theory.md
@@ -70,7 +70,7 @@ plugins:
           nav_translations:
             Home: ホーム
             User guide: ユーザーガイド
-            Case studies: ケーススタディ
+            Tutorials: チュートリアル
             Features: 機能一覧
             Comparison with other libraries: ほかのライブラリとの比較
             Theory: 理論

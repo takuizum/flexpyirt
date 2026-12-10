@@ -14,6 +14,7 @@ from __future__ import annotations
 import warnings
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
 
 import jax
 import jax.numpy as jnp
@@ -102,11 +103,106 @@ def model_margins(prob: CompiledProblem, eta: Array, group: int = 0) -> Array:
     :math:`E[y_iy_j]` for :math:`i < j` in column-major order.
     """
     m1, _ = conditional_moments(prob, eta, group)
-    w = jnp.exp(_core._latent_log_weights(prob, eta)[group])  # (Q,)
-    ii, jj = _pairs(int(m1.shape[0]))
+    # The persons' prior mixture under a latent regression (DESIGN.md §34.14).
+    w = jnp.exp(_core.population_log_weights(prob, eta)[group])  # (Q,)
+    n_items = int(m1.shape[0])
+    ii, jj = _pairs(n_items)
     e1 = m1 @ w
     e2 = (m1[ii, :] * m1[jj, :]) @ w
+    if prob.copulas:
+        # Two items of one testlet are not independent given theta: their cross-product comes
+        # from the testlet's cell table (DESIGN.md §40.6).
+        position = {(int(i), int(j)): k for k, (i, j) in enumerate(zip(ii, jj, strict=True))}
+        tables = _core._copula_cell_tables(prob, eta, _core._item_log_probs(prob, eta))
+        for block, table in zip(prob.copulas, tables, strict=True):
+            columns = [int(c) for c in np.asarray(block.member_columns)]
+            for a in range(len(columns)):
+                for b in range(a + 1, len(columns)):
+                    powers = [0] * len(columns)
+                    powers[a] = powers[b] = 1
+                    moment = _testlet_moment(table[group], tuple(powers)) @ w
+                    pair = (min(columns[a], columns[b]), max(columns[a], columns[b]))
+                    e2 = e2.at[position[pair]].set(moment)
     return jnp.concatenate([e1, e2])
+
+
+def _testlet_moment(table: Any, powers: tuple[int, ...]) -> Any:
+    r"""``(Q,)`` conditional moment :math:`E[\prod_jY_j^{p_j}\mid\theta_q]` of a testlet.
+
+    ``table`` is its ``(Q, K_1, ..., K_m)`` cell table (a JAX or NumPy array); the items are
+    scored :math:`0,\dots,K_j-1`.
+    """
+    out = table
+    for axis, power in reversed(list(enumerate(powers))):
+        scores = np.arange(table.shape[axis + 1], dtype=float) ** power
+        out = out @ scores if axis == len(powers) - 1 else (out * scores).sum(axis=axis + 1)
+    return out
+
+
+def _xi_with_testlets(
+    xi: np.ndarray,
+    m1: np.ndarray,
+    m2: np.ndarray,
+    w: np.ndarray,
+    e: np.ndarray,
+    testlets: Sequence[tuple[np.ndarray, np.ndarray]],
+) -> np.ndarray:
+    r"""Correct :math:`\Xi_2` for testlets whose items depend on each other given :math:`\theta`.
+
+    :math:`\Xi_{ab}=E[t_at_b]-E[t_a]E[t_b]` for margins :math:`t` that are an item score or a
+    product of two (Maydeu-Olivares & Joe, 2005, 2006). Given :math:`\theta`, the testlets and
+    the items outside them are independent, so
+
+    .. math::
+        E[t_at_b\mid\theta]=\prod_{j\notin\text{testlets}}E[Y_j^{p_j}\mid\theta]
+        \prod_cE\Big[\prod_{j\in c}Y_j^{p_j}\,\Big|\,\theta\Big],
+
+    with :math:`p_j` the power of item :math:`j` in :math:`t_at_b`. ``xi`` is the matrix under
+    local independence (:func:`_xi`); only the entries whose product has two or more items of
+    one testlet are recomputed. ``testlets`` holds each testlet's columns and its
+    ``(Q, K_1, ..., K_m)`` cell table.
+    """
+    n_items = m1.shape[0]
+    ii, jj = _pairs(n_items)
+    margins: list[tuple[int, ...]] = [(j,) for j in range(n_items)]
+    margins += [(int(i), int(j)) for i, j in zip(ii, jj, strict=True)]
+    place: dict[int, tuple[int, int]] = {}
+    for c, (columns, _) in enumerate(testlets):
+        for axis, column in enumerate(columns.tolist()):
+            place[int(column)] = (c, axis)
+    touched = [frozenset(place[j][0] for j in items if j in place) for items in margins]
+    with_testlet = [a for a, cs in enumerate(touched) if cs]
+    cache: dict[tuple[int, tuple[int, ...]], np.ndarray] = {}
+    done: dict[int, set[int]] = {a: set() for a in with_testlet}
+    out = xi.copy()
+    for a in with_testlet:
+        for b in range(len(margins)):
+            if b in done[a]:
+                continue
+            done.setdefault(b, set()).add(a)
+            powers: dict[int, int] = {}
+            for j in (*margins[a], *margins[b]):
+                powers[j] = powers.get(j, 0) + 1
+            per_testlet: dict[int, list[int]] = {}
+            for j in powers:
+                if j in place:
+                    per_testlet.setdefault(place[j][0], []).append(j)
+            if all(len(items) < 2 for items in per_testlet.values()):
+                continue
+            value = np.ones_like(w)
+            for j, power in powers.items():
+                if j not in place:
+                    value = value * (m1[j] if power == 1 else m2[j])
+            for c, items in per_testlet.items():
+                exponents = [0] * len(testlets[c][0])
+                for j in items:
+                    exponents[place[j][1]] = powers[j]
+                key = (c, tuple(exponents))
+                if key not in cache:
+                    cache[key] = np.asarray(_testlet_moment(testlets[c][1], key[1]), dtype=float)
+                value = value * cache[key]
+            out[a, b] = out[b, a] = float(value @ w) - e[a] * e[b]
+    return out
 
 
 def _xi(m1: np.ndarray, m2: np.ndarray, w: np.ndarray, e: np.ndarray) -> np.ndarray:
@@ -150,6 +246,29 @@ def _xi(m1: np.ndarray, m2: np.ndarray, w: np.ndarray, e: np.ndarray) -> np.ndar
 
     xi = np.block([[xi11, xi12], [xi12.T, xi22]])
     return np.asarray(0.5 * (xi + xi.T), dtype=float)
+
+
+def _between_person_covariance(
+    prob: CompiledProblem, eta: Array, m1: np.ndarray, group: int, margins: np.ndarray
+) -> np.ndarray:
+    r"""Covariance over the persons of their model-implied margins (latent regression, §34.14).
+
+    Under a latent regression the persons are independent but not identically distributed:
+    person :math:`i` has margins :math:`\pi_i` (its own prior), the sample margins estimate
+    :math:`\bar\pi=N^{-1}\sum_i\pi_i`, and the covariance of
+    :math:`\sqrt N(\hat p-\bar\pi)` given the covariates is
+    :math:`N^{-1}\sum_i\Xi_{2,i}=\Xi_2(\bar w)-N^{-1}\sum_i(\pi_i-\bar\pi)(\pi_i-\bar\pi)^\top`,
+    where :math:`\Xi_2(\bar w)` is :func:`_xi` under the mixture of the priors. This returns the
+    second term, computed per pattern with the pattern counts.
+    """
+    in_group = (np.asarray(prob.group) == group) & (np.asarray(prob.counts) > 0)
+    counts = np.asarray(prob.counts)[in_group]
+    weights = np.exp(np.asarray(_core._regression_log_weights(prob, eta), dtype=float))[in_group]
+    ii, jj = _pairs(m1.shape[0])
+    per_person = np.concatenate([weights @ m1.T, weights @ (m1[ii] * m1[jj]).T], axis=1)
+    dev = per_person - margins[None, :]
+    out = (dev * counts[:, None]).T @ dev / counts.sum()
+    return np.asarray(0.5 * (out + out.T), dtype=float)
 
 
 def _svd_complement(delta: np.ndarray) -> tuple[np.ndarray | None, int]:
@@ -474,14 +593,33 @@ def m2_statistic(
             keep = [c for c in range(jac.shape[1]) if c not in lat_fids]
             jac = jac[:, keep]
     s = margins_all.size // n_groups
-    log_w = np.asarray(_core._latent_log_weights(prob, eta), dtype=float)
+    log_w = np.asarray(_core.population_log_weights(prob, eta), dtype=float)
 
+    testlet_tables = (
+        _core._copula_cell_tables(prob, eta, _core._item_log_probs(prob, eta))
+        if prob.copulas
+        else []
+    )
     resids, gammas, srmsr = [], [], []
     for g, smp in enumerate(samples):
         margins = margins_all[g * s : (g + 1) * s]
         m1, m2 = (np.asarray(a, dtype=float) for a in conditional_moments(prob, eta, g))
         w = np.exp(log_w[g])
         xi = _xi(m1, m2, w, margins)
+        if prob.covariates is not None:
+            xi = xi - _between_person_covariance(prob, eta, m1, g, margins)
+        if prob.copulas:
+            xi = _xi_with_testlets(
+                xi,
+                m1,
+                m2,
+                w,
+                margins,
+                [
+                    (np.asarray(block.member_columns), np.asarray(table[g], dtype=float))
+                    for block, table in zip(prob.copulas, testlet_tables, strict=True)
+                ],
+            )
         r, gam = _residual_and_gamma(smp, margins, xi, _mirt_convention)
         resids.append(r)
         gammas.append(gam)

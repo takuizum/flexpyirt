@@ -548,11 +548,13 @@ def test_mirt_specification_errors() -> None:
     items = [f"q{i}" for i in range(1, 7)]
     base = Model.uniform(TwoPL(), items=items)
 
-    with pytest.raises(SpecificationError, match="2 to 5"):
+    with pytest.raises(SpecificationError, match="2 to 9"):
         base.with_factors({"F1": items})
-    # 4-5 factors are accepted (they need Quadrature.qmc(), DESIGN.md §31); 6 are not.
-    with pytest.raises(SpecificationError, match="2 to 5"):
-        base.with_factors({f"F{i}": [item] for i, item in enumerate(items, start=1)})
+    # 4-5 factors need Quadrature.qmc() (DESIGN.md §31), 6-9 Quadrature.adaptive_qmc() (§41.11);
+    # 10 are not accepted.
+    ten = Model.uniform(TwoPL(), items=[f"q{i}" for i in range(1, 11)])
+    with pytest.raises(SpecificationError, match="2 to 9"):
+        ten.with_factors({f"F{i}": [f"q{i}"] for i in range(1, 11)})
     with pytest.raises(SpecificationError, match="non-empty"):
         base.with_factors({"": items[:3], "F2": items[3:]})
     with pytest.raises(SpecificationError, match="single string"):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import warnings
+from dataclasses import replace
 from typing import Any, Literal
 
 import jax
@@ -11,7 +12,15 @@ import numpy as np
 import pandas as pd
 
 from flexpyirt import _batch, _core, _progress, _robust_se
-from flexpyirt._compile import LATENT_ITEM, Prepared, compile_problem, meat_patterns, prepare
+from flexpyirt._compile import (
+    LATENT_ITEM,
+    Prepared,
+    compile_problem,
+    compress_patterns,
+    meat_patterns,
+    pattern_bucket,
+    prepare,
+)
 from flexpyirt._core import _expand
 from flexpyirt._precision import check_x64
 from flexpyirt.errors import (
@@ -22,14 +31,14 @@ from flexpyirt.errors import (
 )
 from flexpyirt.items import ItemKernel, NominalKernel
 from flexpyirt.latent import mixture_components, mixture_param_names
-from flexpyirt.method import BAEM
+from flexpyirt.method import BAEM, MHRM
 from flexpyirt.model import Model
 from flexpyirt.quadrature import Quadrature
 from flexpyirt.result import FitResult, _is_prng_key
 
 __all__ = ["fit"]
 
-SEMethod = Literal["oakes", "hessian", "sandwich", "crossprod"]
+SEMethod = Literal["oakes", "hessian", "sandwich", "crossprod", "louis"]
 _SE_METHODS: tuple[str, ...] = ("oakes", "hessian", "sandwich", "crossprod")
 
 HEYWOOD_BOUND_TOL = 1e-4
@@ -78,7 +87,7 @@ def fit(
     group: Any = None,
     table: pd.DataFrame | None = None,
     item_names: list[str] | None = None,
-    method: BAEM | None = None,
+    method: BAEM | MHRM | None = None,
     quadrature: Quadrature | None = None,
     se: SEMethod | None = "oakes",
     weights: Any = None,
@@ -114,24 +123,30 @@ def fit(
         ``spec``.
     item_names : list of str, optional
         Column names when ``data`` is an array.
-    method : BAEM, optional
-        EM settings (default ``BAEM()``).
+    method : BAEM or MHRM, optional
+        Estimation method: Bock–Aitkin EM settings (default ``BAEM()``), or :class:`MHRM` for
+        Metropolis–Hastings Robbins–Monro estimation (Cai, 2010; DESIGN.md §42), which needs
+        ``key`` and supports multidimensional normal models (one or more groups) with 2PL, GRM
+        and GPCM items. With MH-RM, ``quadrature`` is the quadrature of the result (its ``loglik``,
+        scores and other methods; default: the product grid for up to 3 factors,
+        :meth:`Quadrature.qmc` for 4–5 and :meth:`Quadrature.adaptive_qmc` beyond) and
+        ``se`` is ``"louis"`` (the default ``"oakes"`` is read as ``"louis"``) or ``None``.
     quadrature : Quadrature, optional
         Quadrature grid (default: 61 points on [-6, 6] for 1 factor, 31 per dimension for 2
         factors, and 15 per dimension for 3 factors, matching mirt's defaults).
-    se : {"oakes", "hessian", "sandwich", "crossprod"} or None
-        Standard-error method, or ``None`` to skip. ``"oakes"`` (Oakes, 1999) and ``"hessian"``
-        invert the observed information :math:`H`. ``"crossprod"`` inverts the cross-product of
-        the per-pattern scores :math:`B=\sum_p c_p s_p s_p^\top` (mirt
-        ``SE.type = "crossprod"``), and ``"sandwich"`` is the robust covariance
-        :math:`H^{-1}BH^{-1}` (Huber, 1967; White, 1982; mirt ``SE.type = "sandwich"``), which
-        stays valid when the model is misspecified. With priors, the prior curvature is added
-        to :math:`B` as it is to :math:`H`. Both are unavailable for ``DavidianCurve`` and
-        ``NormalMixture`` latent distributions and for bifactor and two-tier models. With
-        ``weights``, ``"sandwich"`` uses :math:`B=\sum_i w_i^2 s_i s_i^\top`, the design-based
-        variance of a weighted estimator (Binder, 1983), whereas ``"crossprod"`` (like mirt)
-        uses :math:`\sum_i w_i s_i s_i^\top`; with ``cluster``, the scores are summed within
-        clusters (see ``cluster``).
+    se : {"oakes", "hessian", "sandwich", "crossprod", "louis"} or None
+        Standard-error method, or ``None`` to skip. ``"louis"`` is only for ``method=MHRM()``:
+        Louis' (1982) identity with Monte Carlo averages from the sampler at the estimate.
+        ``"oakes"`` (Oakes, 1999) and ``"hessian"`` invert the observed information :math:`H`.
+        ``"crossprod"`` inverts the cross-product of the per-pattern scores :math:`B=\sum_p c_p s_p
+        s_p^\top` (mirt ``SE.type = "crossprod"``), and ``"sandwich"`` is the robust covariance
+        :math:`H^{-1}BH^{-1}` (Huber, 1967; White, 1982; mirt ``SE.type = "sandwich"``), which stays
+        valid when the model is misspecified. With priors, the prior curvature is added to :math:`B`
+        as it is to :math:`H`. Both are unavailable for ``DavidianCurve`` and ``NormalMixture``
+        latent distributions and for bifactor and two-tier models. With ``weights``, ``"sandwich"``
+        uses :math:`B=\sum_i w_i^2 s_i s_i^\top`, the design-based variance of a weighted estimator
+        (Binder, 1983), whereas ``"crossprod"`` (like mirt) uses :math:`\sum_i w_i s_i s_i^\top`;
+        with ``cluster``, the scores are summed within clusters (see ``cluster``).
     weights : array-like, optional
         Sampling (survey) weights, one finite non-negative number per row (mirt
         ``survey.weights``). The estimates maximize the weighted marginal log-likelihood
@@ -173,7 +188,8 @@ def fit(
         Standard deviation :math:`s` of the start perturbations (unconstrained scale).
     key : jax.Array, optional
         JAX PRNG key (e.g. ``jax.random.key(0)``) for the start perturbations; required when
-        ``n_starts > 1``. The perturbations are deterministic given ``key``.
+        ``n_starts > 1``, and for the Metropolis sampler of ``method=MHRM()``. The perturbations
+        and the MH-RM fit are deterministic given ``key``.
     progress : bool, default False
         If ``True``, show the EM iteration, log-likelihood and largest parameter change on
         ``sys.stderr`` while fitting (one line, rewritten in place), then a summary line, and a
@@ -192,9 +208,29 @@ def fit(
     """
     check_x64()
     _progress.check_progress(progress)
+    if isinstance(method, MHRM):
+        return _fit_mhrm(
+            spec,
+            data,
+            method=method,
+            group=group,
+            table=table,
+            item_names=item_names,
+            quadrature=quadrature,
+            se=se,
+            weights=weights,
+            cluster=cluster,
+            covariates=covariates,
+            n_starts=n_starts,
+            key=key,
+            progress=progress,
+        )
+    if se == "louis":
+        raise SpecificationError("se='louis' is the MH-RM information; use it with method=MHRM().")
     if se is not None and se not in _SE_METHODS:
         raise SpecificationError(
-            f"Unknown se={se!r}; use 'oakes', 'hessian', 'sandwich', 'crossprod' or None."
+            f"Unknown se={se!r}; use 'oakes', 'hessian', 'sandwich', 'crossprod' or None "
+            "('louis' with method=MHRM())."
         )
     if se in ("sandwich", "crossprod") and (spec.is_davidian or spec.is_mixture):
         latent_name = "DavidianCurve" if spec.is_davidian else "NormalMixture"
@@ -207,22 +243,19 @@ def fit(
             f"se={se!r} is not available for bifactor and two-tier models; "
             "use se='oakes' or se='hessian'."
         )
-    if spec.has_latent_regression and se in ("sandwich", "crossprod"):
+    if spec.has_latent_regression and quadrature is not None and quadrature.kind == "qmc":
         raise SpecificationError(
-            f"se={se!r} is not available for latent-regression models yet; use se='oakes' or "
-            "se='hessian' (DESIGN.md §34)."
+            "Latent regression needs a product quadrature grid; Quadrature.qmc() is not "
+            "supported with it (DESIGN.md §34.12)."
         )
     _check_starts(n_starts, start_scale, key)
     if spec.has_item_design and (
-        se in ("sandwich", "crossprod")
-        or weights is not None
-        or n_starts > 1
-        or spec.is_empirical_histogram
-        or (method is not None and (method.squarem or method.anderson or method.warmup_dtype))
+        spec.is_empirical_histogram
+        or (method is not None and (method.anderson or method.warmup_dtype))
     ):
         raise SpecificationError(
-            "A model with an item design supports se='oakes', 'hessian' or None, plain EM, no "
-            "weights, one start and Normal, Davidian or mixture latent distributions "
+            "A model with an item design supports plain EM and SQUAREM (no Anderson acceleration "
+            "or float32 warmup) and Normal, Davidian or mixture latent distributions "
             "(DESIGN.md §39)."
         )
     method = BAEM() if method is None else method
@@ -258,6 +291,24 @@ def fit(
             FlexpyirtWarning,
             stacklevel=2,
         )
+    if quadrature.kind == "adaptive_qmc":
+        from flexpyirt import _adaptive
+
+        _adaptive.check_adaptive(spec, prep, n_starts=n_starts, se=se)
+        free_rows = final_table[final_table["free"]].drop_duplicates("free_id")
+        eta0 = np.zeros(int(free_rows["free_id"].max()) + 1 if len(free_rows) else 0)
+        eta0[free_rows["free_id"].to_numpy(dtype=int)] = free_rows["value"].to_numpy(dtype=float)
+        return _adaptive.fit_adaptive(
+            spec,
+            prep,
+            method=method,
+            quadrature=quadrature,
+            se=se,
+            eta0=eta0,
+            n_starts=n_starts,
+            start_scale=start_scale,
+            key=key,
+        )
     compiled = compile_problem(
         spec,
         prep.y,
@@ -271,7 +322,17 @@ def fit(
     if spec.has_item_design:
         from flexpyirt.item_design import fit_design
 
-        return fit_design(spec, prep, compiled, method=method, quadrature=quadrature, se=se)
+        return fit_design(
+            spec,
+            prep,
+            compiled,
+            method=method,
+            quadrature=quadrature,
+            se=se,
+            n_starts=n_starts,
+            start_scale=start_scale,
+            key=key,
+        )
 
     starts = None
     n_warmup_iter = 0
@@ -289,7 +350,9 @@ def fit(
                 f"{int(starts.loc[starts['best'], 'start'].iloc[0])}, "
                 f"log-lik {float(out.loglik):.4f}"
             )
-    if quadrature.kind == "qmc" and quadrature.proposal_mean is None:
+    # An exploratory model fixes the latent distribution at N(0, I), the standard QMC proposal,
+    # so the importance ratio is already 1 and one stage is exact for its nodes (§41.5).
+    if quadrature.kind == "qmc" and quadrature.proposal_mean is None and not spec.exploratory:
         # Second stage (DESIGN.md §31): move the fixed nodes to the first stage's latent
         # distribution so the reweighting stays close to 1, and refit from its estimates (the
         # best start's, with n_starts > 1). The reported fit is the second stage.
@@ -317,6 +380,54 @@ def fit(
         stacklevel=3,
         starts=starts,
         n_warmup_iter=n_warmup_iter,
+        progress=progress,
+    )
+
+
+def _fit_mhrm(
+    spec: Model,
+    data: Any,
+    *,
+    method: MHRM,
+    group: Any,
+    table: pd.DataFrame | None,
+    item_names: list[str] | None,
+    quadrature: Quadrature | None,
+    se: str | None,
+    weights: Any,
+    cluster: Any,
+    covariates: Any,
+    n_starts: int,
+    key: Any,
+    progress: bool,
+) -> FitResult:
+    """Fit by MH-RM (DESIGN.md §42); ``se="oakes"`` (the default of fit) means ``"louis"``."""
+    from flexpyirt import _mhrm
+
+    if se == "oakes":
+        se = "louis"
+    prep = prepare(
+        spec,
+        data,
+        group=group,
+        item_names=item_names,
+        table=table,
+        weights=weights,
+        cluster=cluster,
+        covariates=covariates,
+    )
+    _mhrm.check_mhrm(spec, prep, n_starts=n_starts, se=se, key=key)
+    free_rows = prep.table[prep.table["free"]].drop_duplicates("free_id")
+    eta0 = np.zeros(int(free_rows["free_id"].max()) + 1 if len(free_rows) else 0)
+    eta0[free_rows["free_id"].to_numpy(dtype=int)] = free_rows["value"].to_numpy(dtype=float)
+    return _mhrm.fit_mhrm(
+        spec,
+        prep,
+        method=method,
+        quadrature=quadrature,
+        se=se,
+        eta0=eta0,
+        key=key,
         progress=progress,
     )
 
@@ -427,7 +538,9 @@ def _fit_tables(
     problems = [c.problem for c in compiled]
     # The float32 warmup (DESIGN.md §29) is a per-model two-stage run: fit those one by one.
     # So is QMC without a fixed proposal, whose second stage moves the nodes per model (§31).
-    two_stage_qmc = quadrature.kind == "qmc" and quadrature.proposal_mean is None
+    two_stage_qmc = (
+        quadrature.kind == "qmc" and quadrature.proposal_mean is None and not spec.exploratory
+    )
     batchable = len(tables) > 1 and method.warmup_dtype is None and not two_stage_qmc
     stack = _batch.stack_problems(problems, [c.eta0 for c in compiled]) if batchable else None
     if stack is None:
@@ -474,6 +587,9 @@ def _finish(
     """Turn one EM run into a :class:`FitResult`: warnings, standard errors and the tables."""
     final_table = prep.table
     eta = np.asarray(out.eta)
+    if spec.exploratory:
+        eta = _reflect_exploratory(eta, final_table, spec)
+        _warn_weak_anchors(eta, final_table, spec, stacklevel=stacklevel + 1)
     converged = bool(out.converged)
     n_iter = int(out.n_iter)
     n_em_evaluations = int(out.n_em_evaluations)
@@ -552,6 +668,7 @@ def _finish(
     params["estimate"] = estimate
     params["se"] = se_column
     _warn_heywood(params, spec)
+    _warn_copula_bounds(params, spec)
     if spec.is_mixture:
         _warn_mixture_degenerate(params, spec, quadrature)
 
@@ -587,6 +704,65 @@ def _finish(
         _starts=starts,
         _n_warmup_iter=n_warmup_iter,
     )
+
+
+# An anchor whose own slope is below this (in absolute value) identifies the orientation of the
+# exploratory solution weakly (DESIGN.md §41.2).
+_WEAK_ANCHOR_SLOPE = 0.1
+
+
+def _slope_matrix(eta: np.ndarray, table: pd.DataFrame, spec: Model) -> np.ndarray:
+    """Return the ``(J, D)`` slope matrix of a single-group multidimensional fit at ``eta``."""
+    rows = table[table["item"] != LATENT_ITEM]
+    value = rows["value"].to_numpy(dtype=float).copy()
+    free = rows["free"].to_numpy(dtype=bool)
+    value[free] = eta[rows["free_id"].to_numpy()[free]]
+    col_of = {name: j for j, name in enumerate(spec.item_names)}
+    slopes = np.zeros((len(spec.item_names), spec.n_factors))
+    for item, param, val in zip(rows["item"], rows["param"], value, strict=True):
+        if param.startswith("a") and param[1:].isdigit():
+            slopes[col_of[item], int(param[1:]) - 1] = val
+    return slopes
+
+
+def _reflect_exploratory(eta: np.ndarray, table: pd.DataFrame, spec: Model) -> np.ndarray:
+    r"""Reflect the factors of an exploratory fit to positive slope column sums (DESIGN.md §41.2).
+
+    With :math:`\boldsymbol\theta\sim N(\mathbf 0,\mathbf I)` fixed, :math:`\theta_m\mapsto
+    -\theta_m` with :math:`a_{jm}\mapsto-a_{jm}` for every item leaves the likelihood unchanged,
+    so the reflected estimates are the same maximum.
+    """
+    slopes = _slope_matrix(eta, table, spec)
+    flip = [m for m in range(spec.n_factors) if slopes[:, m].sum() < 0.0]
+    if not flip:
+        return eta
+    out = eta.copy()
+    names = {f"a{m + 1}" for m in flip}
+    rows = table[table["param"].isin(names) & table["free"].astype(bool)]
+    ids = np.unique(rows["free_id"].to_numpy())
+    out[ids] = -out[ids]
+    return out
+
+
+def _warn_weak_anchors(
+    eta: np.ndarray, table: pd.DataFrame, spec: Model, *, stacklevel: int
+) -> None:
+    """Warn when an anchor's own slope is near 0 (weak orientation; DESIGN.md §41.2)."""
+    slopes = _slope_matrix(eta, table, spec)
+    col_of = {name: j for j, name in enumerate(spec.item_names)}
+    weak = [
+        f"{item} (a{m + 1} = {slopes[col_of[item], m]:.3g})"
+        for m, item in enumerate(spec.anchor_items)
+        if abs(slopes[col_of[item], m]) < _WEAK_ANCHOR_SLOPE
+    ]
+    if weak:
+        warnings.warn(
+            "Anchor items with a slope near 0 on their own factor identify the orientation of "
+            f"the exploratory solution weakly: {', '.join(weak)}. Consider other anchors "
+            "(with_exploratory_factors(..., anchors=...)).",
+            FlexpyirtWarning,
+            stacklevel=stacklevel,
+        )
 
 
 def _run_em(
@@ -699,6 +875,10 @@ def _sandwich_meat(problem: _core.CompiledProblem, eta: jax.Array, prep: Prepare
     """
     if prep.weights is None and prep.cluster is None:
         return np.asarray(_information["crossprod"](problem, eta))
+    if problem.copulas or problem.covariates is not None:
+        # Patterns tied to sub-patterns (copulas) or to covariates (latent regression, §34.13)
+        # are mapped rather than compiled again.
+        return _sandwich_meat_by_pattern(problem, eta, prep)
     rows = meat_patterns(prep.y, prep.group, prep.weights, prep.cluster, prep.n_clusters)
     meat_problem = _core.with_responses(
         problem,
@@ -717,6 +897,84 @@ def _sandwich_meat(problem: _core.CompiledProblem, eta: jax.Array, prep: Prepare
             )
         )
     return scores + np.asarray(_prior_curvature(problem, eta))
+
+
+def _sandwich_meat_by_pattern(
+    problem: _core.CompiledProblem, eta: jax.Array, prep: Prepared
+) -> np.ndarray:
+    r"""Middle matrix of the weighted / cluster sandwich from the compiled patterns (§17.6, §40.5).
+
+    The same matrix as :func:`_sandwich_meat`, but the rows are mapped to the patterns of
+    ``problem`` instead of being compiled again, so that structures tied to the patterns (the
+    sub-patterns of testlets with a copula, the covariates of a latent regression) are kept:
+    with weights the counts are
+    :math:`\sum_iw_i^2` per pattern; with clusters each (pattern, cluster) pair is one row with
+    count :math:`\sum_iw_i`.
+    """
+    _, _, _, pattern = compress_patterns(prep.y, prep.group, prep.weights, prep.covariates)
+    n_rows = int(problem.counts.shape[0])
+    w = np.ones(prep.y.shape[0]) if prep.weights is None else np.asarray(prep.weights, float)
+    if prep.cluster is None or prep.n_clusters is None:
+        counts = np.bincount(pattern, weights=w**2, minlength=n_rows).astype(float)
+        meat_problem = replace(problem, counts=jnp.asarray(counts, dtype=jnp.float64))
+        scores = np.asarray(_score_cross_product(meat_problem, eta))
+    else:
+        keyed, inverse = np.unique(
+            np.column_stack([pattern, prep.cluster]), axis=0, return_inverse=True
+        )
+        counts = np.bincount(inverse.reshape(-1), weights=w, minlength=keyed.shape[0])
+        pad = pattern_bucket(keyed.shape[0]) - keyed.shape[0]
+        index = np.concatenate([keyed[:, 0], np.zeros(pad, dtype=keyed.dtype)])
+        cluster = np.concatenate([keyed[:, 1], np.zeros(pad, dtype=keyed.dtype)])
+        meat_problem = _core.take_patterns(
+            problem,
+            jnp.asarray(index, dtype=jnp.int32),
+            jnp.asarray(np.concatenate([counts, np.zeros(pad)]), dtype=jnp.float64),
+        )
+        n_clusters = prep.n_clusters
+        scores = (n_clusters / (n_clusters - 1)) * np.asarray(
+            _score_cluster_cross_product(
+                meat_problem, eta, jnp.asarray(cluster, dtype=jnp.int32), n_clusters=n_clusters
+            )
+        )
+    return scores + np.asarray(_prior_curvature(problem, eta))
+
+
+def _warn_copula_bounds(params: pd.DataFrame, spec: Model) -> None:
+    """Warn about free dependence parameters of testlet copulas at a bound (DESIGN.md §40.5).
+
+    At its lower bound a copula is independence (the testlet adds nothing; a negative
+    dependence cannot be represented), at its upper bound it is close to perfect dependence.
+    In both cases the standard errors of ``delta`` and Kendall's tau in ``FitResult.copulas``
+    are not those of an interior estimate.
+    """
+    if not spec.has_copulas:
+        return
+    rows = params[
+        (params["item"] == LATENT_ITEM)
+        & params["param"].isin(spec.copula_parameter_names())
+        & params["free"]
+    ]
+    estimate = rows["estimate"].to_numpy(dtype=float)
+    lower = rows["lower"].to_numpy(dtype=float)
+    upper = rows["upper"].to_numpy(dtype=float)
+    at_bound = (estimate - lower < HEYWOOD_BOUND_TOL) | (upper - estimate < HEYWOOD_BOUND_TOL)
+    if not at_bound.any():
+        return
+    labels = [
+        f"{param}={value:.4g}" + (f" (group {group!r})" if spec.is_multigroup else "")
+        for group, param, value in zip(
+            rows["group"][at_bound], rows["param"][at_bound], estimate[at_bound], strict=True
+        )
+    ]
+    warnings.warn(
+        f"Dependence parameters at a bound: {', '.join(labels)}. At the lower bound the testlet "
+        "is locally independent (or its dependence is negative, which these copulas cannot "
+        "represent); the standard errors of delta and Kendall's tau are then not valid. "
+        "Consider dropping the testlet from with_copula().",
+        HeywoodWarning,
+        stacklevel=3,
+    )
 
 
 def _warn_heywood(params: pd.DataFrame, spec: Model) -> None:

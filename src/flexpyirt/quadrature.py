@@ -11,13 +11,26 @@ from scipy.special import ndtri
 
 from flexpyirt.errors import SpecificationError
 
-__all__ = ["DEFAULT_N_POINTS", "MAX_FACTORS", "MAX_KERNEL_FACTORS", "MAX_QMC_FACTORS", "Quadrature"]
+__all__ = [
+    "DEFAULT_N_POINTS",
+    "MAX_ADAPTIVE_FACTORS",
+    "MAX_FACTORS",
+    "MAX_KERNEL_FACTORS",
+    "MAX_QMC_FACTORS",
+    "Quadrature",
+]
 
 MAX_FACTORS = 3
 """Maximum number of latent dimensions supported with product quadrature (DESIGN.md §4.9)."""
 
 MAX_QMC_FACTORS = 5
 """Maximum number of latent dimensions supported with quasi-Monte Carlo quadrature (§31)."""
+
+MAX_ADAPTIVE_FACTORS = 9
+"""Maximum number of latent dimensions with adaptive QMC quadrature (§41.11); latent correlation
+names ``cor_ij`` use one digit per factor."""
+
+_ADAPTIVE_SEQUENCES = ("sobol", "halton")
 
 _QMC_MIN_POINTS = 64
 _QMC_MAX_POINTS = 200_000
@@ -48,12 +61,44 @@ class Quadrature:
     kind: str = "equispaced"
     proposal_mean: tuple[float, ...] | None = None
     proposal_cov: tuple[tuple[float, ...], ...] | None = None
+    sequence: str = "sobol"
+    max_stages: int = 100
+    stage_tol: float = 1e-2
+    stage_iterations: int = 10
+    proposal_scale: float | None = None
 
     def __post_init__(self) -> None:
         """Validate the grid."""
+        if self.kind == "adaptive_qmc":
+            if not _QMC_MIN_POINTS <= self.n_points <= _QMC_MAX_POINTS:
+                raise SpecificationError(
+                    f"Adaptive QMC quadrature needs {_QMC_MIN_POINTS} to {_QMC_MAX_POINTS} "
+                    f"points, got {self.n_points}."
+                )
+            if self.sequence not in _ADAPTIVE_SEQUENCES:
+                raise SpecificationError(
+                    f"sequence must be one of {_ADAPTIVE_SEQUENCES}, got {self.sequence!r}."
+                )
+            if isinstance(self.max_stages, bool) or not 2 <= int(self.max_stages) <= 1000:
+                raise SpecificationError(f"max_stages must be 2 to 1000, got {self.max_stages!r}.")
+            if isinstance(self.stage_iterations, bool) or int(self.stage_iterations) < 1:
+                raise SpecificationError(
+                    f"stage_iterations must be a positive integer, got {self.stage_iterations!r}."
+                )
+            if self.proposal_scale is not None and not (
+                math.isfinite(self.proposal_scale) and 1.0 <= self.proposal_scale <= 4.0
+            ):
+                raise SpecificationError(
+                    f"proposal_scale must be in [1, 4], got {self.proposal_scale!r}."
+                )
+            if not (math.isfinite(self.stage_tol) and self.stage_tol > 0.0):
+                raise SpecificationError(f"stage_tol must be positive, got {self.stage_tol!r}.")
+            if self.proposal_mean is not None or self.proposal_cov is not None:
+                raise SpecificationError("Adaptive QMC quadrature takes no proposal.")
+            return
         if self.kind != "qmc" and (self.proposal_mean is not None or self.proposal_cov is not None):
             raise SpecificationError("A proposal mean/covariance is only used by qmc quadrature.")
-        if self.kind not in ("equispaced", "gauss_hermite", "qmc"):
+        if self.kind not in ("equispaced", "gauss_hermite", "qmc", "adaptive_qmc"):
             raise SpecificationError(f"Unknown quadrature kind {self.kind!r}.")
         if self.kind == "qmc":
             if not _QMC_MIN_POINTS <= self.n_points <= _QMC_MAX_POINTS:
@@ -149,6 +194,53 @@ class Quadrature:
         cov_t = tuple(tuple(float(c) for c in row) for row in np.asarray(cov, dtype=float))
         return cls(n_points=int(n_points), kind="qmc", proposal_mean=mean_t, proposal_cov=cov_t)
 
+    @classmethod
+    def adaptive_qmc(
+        cls,
+        n_points: int = 2048,
+        *,
+        sequence: str = "sobol",
+        max_stages: int = 100,
+        stage_tol: float = 1e-2,
+        stage_iterations: int = 10,
+        proposal_scale: float | None = None,
+    ) -> Quadrature:
+        r"""Return adaptive quasi-Monte Carlo quadrature: per-pattern nodes (DESIGN.md §41.11).
+
+        Each response pattern :math:`p` gets the nodes :math:`\boldsymbol\theta_{pq}=
+        \hat{\boldsymbol\mu}_p+\hat{\mathbf L}_p\mathbf z_q`, centered at its posterior mean
+        with the Cholesky factor of its posterior covariance, and importance weights
+        :math:`\propto\phi(\boldsymbol\theta_{pq})/\phi(\mathbf z_q)\,|\hat{\mathbf L}_p|`
+        (Schilling & Bock, 2005, with ``n_points`` scrambled Sobol or Halton points and a fixed
+        seed). Because each posterior is concentrated and close to normal, a few hundred points
+        per pattern suffice for many factors, where nodes shared by all patterns fail. The nodes
+        are fixed within a stage, which takes at most ``stage_iterations`` L-BFGS iterations, and
+        are recentered at the current estimate between stages (at most ``max_stages``) until a
+        stage gains less than ``stage_tol``; Newton steps then finish. Letting the parameters move
+        far on fixed nodes lets the optimizer fit each pattern at a few nodes.
+        For 2 to 9 factors, one or more groups, Normal latent distributions with fixed or free
+        means, variances and correlations.
+
+        ``proposal_scale`` widens the proposal (:math:`\hat{\mathbf L}_p` times the scale): a
+        proposal as narrow as the normal approximation of the posterior has lighter tails than
+        the logistic posterior, which biases the log-likelihood downward. ``None`` (the default)
+        is 1.2, or 1.5 when a latent variance or correlation is free: their scores weight the
+        posterior tails by :math:`(\theta-\mu)^2`, and with 1.2 the fixed-node score of a free
+        variance was biased (DESIGN.md §41.11). The defaults (2048 scrambled Sobol points, scale
+        1.2) come from the study of DESIGN.md §41.11: with six factors of four items each, 2048
+        points reproduce the exact (factorized) estimates within 0.01, while 512 points are off
+        by up to 0.07.
+        """
+        return cls(
+            n_points=int(n_points),
+            kind="adaptive_qmc",
+            sequence=sequence,
+            max_stages=int(max_stages),
+            stage_tol=float(stage_tol),
+            stage_iterations=int(stage_iterations),
+            proposal_scale=None if proposal_scale is None else float(proposal_scale),
+        )
+
     def with_proposal(
         self, mean: Sequence[float] | np.ndarray, cov: Sequence[Sequence[float]] | np.ndarray
     ) -> Quadrature:
@@ -173,8 +265,16 @@ class Quadrature:
             )
         return cls.equispaced(DEFAULT_N_POINTS[n_factors], bounds=bounds)
 
+    def _require_shared_nodes(self) -> None:
+        if self.kind == "adaptive_qmc":
+            raise SpecificationError(
+                "Adaptive QMC quadrature has per-pattern nodes; this feature needs nodes shared "
+                "by all patterns and is not available for such a fit (DESIGN.md §41.11)."
+            )
+
     def nodes(self) -> np.ndarray:
         """Return the 1-D nodes along each dimension, shape ``(n_points,)``."""
+        self._require_shared_nodes()
         if self.kind == "qmc":
             raise SpecificationError(
                 "Quasi-Monte Carlo quadrature has no per-dimension axis; use grid(n_factors)."
@@ -193,6 +293,7 @@ class Quadrature:
         the Gauss–Hermite weight to the standard normal density (up to a constant), which the
         latent density on the node is added to before normalizing (DESIGN.md §15.44).
         """
+        self._require_shared_nodes()
         if self.kind == "equispaced":
             return np.zeros(self.n_points**n_factors)
         if self.kind == "qmc":
@@ -216,6 +317,7 @@ class Quadrature:
         Product grids for ``"equispaced"`` and ``"gauss_hermite"``; the ``n_points`` Halton nodes
         :math:`\Phi^{-1}(\mathbf u_q)` for ``"qmc"`` (:meth:`qmc`).
         """
+        self._require_shared_nodes()
         if self.kind == "qmc":
             z = _halton_normal(self.n_points, n_factors)
             if self.proposal_mean is None:
