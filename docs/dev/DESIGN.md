@@ -8079,6 +8079,51 @@ existing quadrature grid.
       joint-distribution test: largest 1.9 for the correct sweeps, 26 and 69 MCSE for the broken
       location and scale moves.
 
+22. **Mixing of the easy 3PL items: a marginal person step (decision and implementation, 2026-12-10; #263).**
+    - **Problem (measured).** At the design of #263 (3,000 persons, 12 items, $g_j=0.2$, probit,
+      4 chains × 1,500 draws after 1,500 warm-up, defaults) the worst item (item 4, $a=0.99$,
+      $d=0.70$) has bulk ESS 28 for $d$ and $g$ and 57 for $a$ (largest $\hat R$ 1.10); hard items
+      are fine. The joint step of item 15 is not the cause: given $\boldsymbol\theta$ it is an
+      almost exact draw of $(a_j,d_j,g_j)$ (acceptance 0.87), so the chain is slow only through
+      $\boldsymbol\theta$. The persons are drawn given $W$ (and $Z$), and $W$ given $\theta$ and the
+      items. For an easy item most correct responses could be guesses or knowledge, and $W$ is
+      what separates $d_j$ from $g_j$: a $W$ that is stale for several sweeps pins $\theta_i$ and
+      so $(a_j,d_j,g_j)$, the augmentation coupling of item 5 for the third time. Acceptance rates
+      cannot show it.
+    - **Options.** (a) Reparameterise $(d_j,g_j)$: the ridge is not the slow direction, since the
+      joint step already moves along it. (b) More joint steps per sweep: given the same
+      $\boldsymbol\theta$ they only repeat the same near-independent draw. (c) **Draw $\theta_i$ with
+      $W$ integrated out**, after the items. Chosen: it targets the cause, adds one vectorised
+      step over persons and no new tuning parameter.
+    - **Step.** For each person independently, with $(a,d,g)$ at their new values and
+      $\pi_{ij}=g_j+(1-g_j)F(a_j\theta_i+d_j)$,
+      $$p(\theta_i\mid\mathbf y_i,\cdot)\propto N(\theta_i;\mu_{g(i)},\sigma_{g(i)}^2)
+      \prod_j\pi_{ij}^{m_{ij}y_{ij}}(1-\pi_{ij})^{m_{ij}(1-y_{ij})}.$$
+      Independence Metropolis with a normal (Laplace) proposal: damped Newton steps (step length
+      at most 1, `newton_steps` of them) from the prior mean to the mode, the negative curvature
+      floored at the prior precision, the proposal $N(\text{mode},1/\text{curvature})$. The start
+      depends on neither the current $\theta_i$ nor $W$, so the proposal is independent of the
+      state and the step leaves the posterior invariant. With several groups the prior of the
+      person's own group is used. It follows the joint step (so it uses the final $a,d,g$), and
+      $W$, already stale, is redrawn at the next sweep. It runs on the one-factor 3PL, both links.
+      The several-factor 3PL (items 16 and 18) is unchanged.
+    - **Kernel.** `Moves(marginal_theta=True)` (default); `theta_proposal_ratio=False` is a
+      test-only flag that drops the proposal density from the ratio. The step takes its random
+      numbers from `fold_in(key_z, 4)`, so draws of models without guessing are bit-identical.
+    - **Result (measured).** Same design and key: minimum bulk ESS over all parameters 28 → 165,
+      largest $\hat R$ 1.10 → 1.02; item 4: $d$ 29 → 185, $g$ 28 → 165, $a$ 57 → over 300. Time
+      170 s → 290 s (+70%). Posterior means of item 4: $d$ 0.618 → 0.637, $g$ 0.228 → 0.216,
+      within the old chain's uncertainty (the old chain's own MCSE is about 0.02).
+    - **Validation.** The joint-distribution test of item 9 with the new step alone, with all
+      moves, logistic and with three groups (means and variances within 4 MCSE); the step without
+      its proposal density fails it (> 8 MCSE). A slow test on the design of #263 requires the
+      minimum bulk ESS to be at least 3 times that without the step, the posterior means of $a$ and
+      $d$ to agree with those of the old sampler within 4 combined MCSE, and the true values to lie
+      in the 99% intervals.
+    - **Not done.** The several-factor 3PL, whose ESS is checked in item 18 (> 200 on $g$ and the
+      correlation) and has no measured problem. The step is experimental like the rest, not in the
+      README.
+
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
