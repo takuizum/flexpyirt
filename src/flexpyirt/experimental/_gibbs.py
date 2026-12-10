@@ -158,6 +158,9 @@ class Moves(NamedTuple):
     positivity of the slopes for the exploratory model of DESIGN.md §43.17: the augmented slope
     step draws each :math:`\mathbf a_j` jointly from its normal conditional and the collapsed steps
     keep proposals of either sign.
+    ``marginal_theta`` (3PL, one factor) follows the item steps by :func:`_marginal_theta_step`
+    (DESIGN.md §43.22); ``theta_proposal_ratio=False`` (test only) drops its proposal density from
+    the Metropolis ratio.
     ``population_cross_term`` is ``True`` for the correct SD step of correlated factors with
     several groups (DESIGN.md §43.19); tests clear it (treating each group's correlation matrix as
     the identity in that step).
@@ -185,6 +188,8 @@ class Moves(NamedTuple):
     guessing_all_factors: bool = True
     joint_guessing_all_slopes: bool = True
     unconstrained_slopes: bool = False
+    marginal_theta: bool = True
+    theta_proposal_ratio: bool = True
 
 
 def std_normal_above(key: Array, lower: Array) -> Array:
@@ -1230,6 +1235,78 @@ def _joint_guessing_items(
     )
 
 
+def _marginal_theta_step(
+    key: Array,
+    state: State,
+    data: Data,
+    newton_steps: int,
+    logistic: bool,
+    proposal_ratio: bool = True,
+) -> tuple[State, Array]:
+    r"""Redraw the persons with :math:`W` integrated out (3PL, one factor; DESIGN.md §43.22).
+
+    Independence Metropolis per person on
+    :math:`p(\theta_i\mid\mathbf y_i,\mathbf a,\mathbf d,\mathbf g)\propto
+    N(\theta_i;\mu_g,\sigma_g^2)\prod_jP(y_{ij}\mid\theta_i)^{m_{ij}}`, the 3PL response
+    probabilities, with a Laplace proposal: damped Newton steps from the prior mean to the mode
+    (negative curvature floored at the prior precision), a normal proposal there. The proposal
+    does not depend on the current :math:`\theta_i`, so the step leaves the posterior invariant.
+    Returns the state and the mean acceptance.
+    """
+    assert state.g is not None
+    a, d, g = state.a[None, :], state.d[None, :], state.g[None, :]
+    observed = data.mask > 0.0
+    if state.group_mean is None or state.group_sd is None or data.group is None:
+        mu = jnp.zeros_like(state.theta)
+        prior_precision = jnp.ones_like(state.theta)
+    else:
+        mu = state.group_mean[data.group]
+        prior_precision = 1.0 / state.group_sd[data.group] ** 2
+
+    def log_post(theta: Array) -> Array:
+        eta = theta[:, None] * a + d
+        log_f = jax.nn.log_sigmoid(eta) if logistic else log_ndtr(eta)
+        log_not_f = jax.nn.log_sigmoid(-eta) if logistic else log_ndtr(-eta)
+        right = jnp.logaddexp(jnp.log(g), jnp.log1p(-g) + log_f)
+        wrong = jnp.log1p(-g) + log_not_f
+        ll = jnp.sum(jnp.where(observed, jnp.where(data.y > 0.5, right, wrong), 0.0), axis=1)
+        return ll - 0.5 * prior_precision * (theta - mu) ** 2
+
+    grad = jax.grad(lambda t: jnp.sum(log_post(t)))
+
+    def hess_diag(theta: Array) -> Array:
+        # persons are independent, so d/dtheta_i of grad_i is the diagonal of the Hessian
+        _, tangent = jax.jvp(grad, (theta,), (jnp.ones_like(theta),))
+        out: Array = tangent
+        return out
+
+    def newton(_s: Array, t: Array) -> Array:
+        precision = jnp.maximum(-hess_diag(t), prior_precision)
+        step = grad(t) / precision
+        moved: Array = t + jnp.clip(step, -1.0, 1.0)
+        return moved
+
+    mode = jax.lax.fori_loop(0, newton_steps, newton, mu)
+    precision = jnp.maximum(-hess_diag(mode), prior_precision)
+    sd = 1.0 / jnp.sqrt(precision)
+    key_p, key_u = jax.random.split(key)
+    proposal = mode + sd * jax.random.normal(key_p, mode.shape, dtype=mode.dtype)
+
+    def log_q(t: Array) -> Array:
+        density: Array = -0.5 * precision * (t - mode) ** 2
+        return density
+
+    current = state.theta
+    log_ratio = log_post(proposal) - log_post(current)
+    if proposal_ratio:
+        log_ratio = log_ratio - log_q(proposal) + log_q(current)
+    log_ratio = jnp.where(jnp.isnan(log_ratio), -jnp.inf, log_ratio)
+    accept = jnp.log(jax.random.uniform(key_u, current.shape, dtype=current.dtype)) < log_ratio
+    return state._replace(theta=jnp.where(accept, proposal, current)), jnp.mean(
+        accept.astype(current.dtype)
+    )
+
+
 def sweep(key: Array, state: State, data: Data, prior: Prior, moves: Moves) -> tuple[State, Array]:
     """One Gibbs sweep followed by the group moves (DESIGN.md §43.4).
 
@@ -1320,6 +1397,15 @@ def sweep(key: Array, state: State, data: Data, prior: Prior, moves: Moves) -> t
                 moves.newton_steps,
                 moves.logistic,
                 moves.guessing_jacobian,
+            )
+        if moves.marginal_theta:
+            state, _ = _marginal_theta_step(
+                jax.random.fold_in(key_z, 4),
+                state,
+                full_data,
+                moves.newton_steps,
+                moves.logistic,
+                moves.theta_proposal_ratio,
             )
     return _population_and_moves(key_t, key_l, key_s, state, full_data, prior, moves, item_accept)
 
