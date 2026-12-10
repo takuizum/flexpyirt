@@ -6001,7 +6001,11 @@ existing quadrature grid.
   (1) The kernel has `n_factors` $\in\{1,2\}$; `FactorCopulaKernel.with_factors(2)` is the contract's
   entry, so the model is built as `Model.with_factors({"f1": items, "f2": items}, correlated=False)` and the
   core's product grid and independent $N(0,1)$ factors are exactly $V_m=\Phi(\theta_m)$. The slopes are
-  `delta1`, `delta2` (slope positions of the contract; `param_names = (delta1, delta2, tau1, ...)`).
+  `a1`, `a2` (the names the core's multidimensional layout requires; `param_names = (a1, a2, tau1, ...)`;
+  they are the dependence parameters $\delta_1,\delta_2$). The one change to the core: an optional kernel
+  member `rotational_indeterminacy` (default `True`; here `False`), because `fit()`'s rotational
+  identification checks (§15.31: two factors with identical free-loading patterns are rejected) assume a linear
+  loading matrix; a model whose items all declare `False` skips them. The scale and location checks stay.
   (2) One `link` per item for both factors. The contract applies one bound pair to every slope, and the
   dependence parameters of different families have different ranges; FactorCopula's per-factor copulas
   (`copF1`, `copF2`) can differ and are not covered (an option for later: per-slope bounds in the contract).
@@ -6054,6 +6058,30 @@ existing quadrature grid.
   quadrature nodes and weights in its argument `gl`, so flexpyirt's default grid is passed on the
   uniform scale (nodes $\Phi(\theta_q)$, weights the normalized $\phi(\theta_q)$). The two programs
   evaluate the same sum and no quadrature error enters the comparison.
+- **V96 (B, stage 3 of #216).** FactorCopula 0.9.3 `mle1factor()` with `"bvt1"`, `"bvt3"`, `"bvt5"`,
+  `"bvt9"` ($t_\nu$ for $\nu=1,3,5,9$) and `mle2factor()` with the same copula for both factors of every
+  item (`"bvn"`, `"bvt3"`, `"frk"`, `"gum"`, `"rgum"`). `gl` is flexpyirt's default grid (61 points on $[-6,6]$ for
+  one factor, 31 for two), the same node set for both factors, so no quadrature error enters. The reference
+  JSON is in `tests/reference/factorcopula/` (no mirt: `meta` has no `mirt_version`, so the
+  mirt-reference checks of `test_reference_meta.py` do not apply), written by
+  `validation/r/v96_factor_copula_two_factors_reference.R` with R 4.5.2 (GitHub mirt could not be built on
+  the machine this stage was developed on: no gfortran).
+- **Result of V96 (2026-12-10).** $N=800$, 6 items, data from a two-factor normal model with all loadings
+  positive. One factor, $t_\nu$: log-likelihood within $4\times10^{-8}$ and $\delta$ within $6\times10^{-6}$ of
+  FactorCopula, both from flexpyirt's own start (41 to 62 EM iterations) and from FactorCopula's (11 to 18). Two
+  factors: the likelihood of two factors has several maxima and boundary solutions for data of this size (a
+  weak second factor; the stages are not exchangeable; FactorCopula's optima include a correlation of exactly 1
+  and a Frank $\delta$ below 0, outside flexpyirt's bounds), and the EM started from the default values ended
+  at a likelihood 23 below FactorCopula's in the first attempt. The test therefore starts at FactorCopula's
+  estimates and requires the same likelihood and the same stationary point: the log-likelihood is
+  within $10^{-6}$ below and $10^{-5}$ above FactorCopula's ($3\times10^{-8}$ to $1.4\times10^{-7}$ for
+  normal, Frank, Gumbel and $t_3$; $2\times10^{-3}$ for survival Gumbel, whose likelihood is flat towards
+  $\delta=1$), $\delta$ within $10^{-3}$ ($2\times10^{-2}$ for survival Gumbel). One case is left out: the $K=2$
+  $t_3$ optimum has a correlation of exactly 1, which the bound of 0.999 clips (log-likelihood 0.075 lower).
+  The first attempt also found that the normal link's two-stage form needs the first stage's normal quantile
+  carried to the second (a probability below $10^{-308}$ cannot be turned back into a quantile): fixed and
+  covered by a unit test. Cost: a two-factor EM iteration is about 0.4 s for $N=800$ on the 31×31 grid; the $t_3$
+  case needs 1100 iterations (85 s).
 - **Result of stage 1 (2026-12-01).** `flexpyirt.copulas` (`Frank`, `CookJohnson`,
   `BoundaryMixture`) and `_copula.cell_probabilities`. Part (b) was done first, at fixed
   parameters: the likelihoods of all $2^9$ patterns of 9 binary items (testlets of 3, 2 and 3

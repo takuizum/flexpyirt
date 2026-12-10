@@ -215,7 +215,9 @@
 - [ ] 因子コピュラの項目モデル（DESIGN §40.8）: `flexpyirt.factor_copula.FactorCopula(n_categories, link=)`。2 変量正規・
   Frank・Gumbel・生存 Gumbel のコピュラで潜在変数と結ぶ。1 因子。公開の拡張の契約だけで実装（コアは変えない）。
   トップレベルからの再公開と利用者向け文書はオーナーが決める。V72 で FactorCopula の `mle1factor()` と照合。夜間の CI で
-  V72 が通ったらチェックを付ける。次の段階: 2 因子、$t_\nu$。
+  V72 が通ったらチェックを付ける。#216 の段階 3（`Model.with_factors(..., correlated=False)` による 2 因子と、$\nu$ を固定した
+  `"t"` リンク）は実装済みで、V96 で FactorCopula の `mle1factor()` / `mle2factor()` と照合した。夜間の CI で V96 が通ったら
+  チェックを付ける。
 - [ ] 射影 IRT（`project()`）: 双因子・2 層・確認的モデルの 1 つの因子への 1 次元モデル。MML-PIRT（Chalmers, Falk &
   Reise, 2026。2PL と GRM の項目。Oakes・complete・Hessian の SE）または Ip (2010) と Stucky et al. (2013) の閉じた式
   （デルタ法の SE）。V61 で mirt `pirt()` と照合。照合が夜間 CI で通ったらチェックを付ける。

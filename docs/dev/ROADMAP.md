@@ -305,8 +305,10 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
   link=)`, linked to the latent variable by a bivariate normal, Frank, Gumbel or survival Gumbel
   copula. One factor. Implemented with the public extension contract only (no change to the core).
   The top-level re-export and user documentation are the owner's decision. V72 against
-  FactorCopula's `mle1factor()`. Check when V72 passes in the nightly CI. Next stages: two factors,
-  $t_\nu$.
+  FactorCopula's `mle1factor()`. Check when V72 passes in the nightly CI. Stage 3 of #216 (two
+  factors through `Model.with_factors(..., correlated=False)`, and the `"t"` link with fixed
+  $\nu$) is implemented and compared with FactorCopula's `mle1factor()` / `mle2factor()` in V96;
+  check it when V96 passes in the nightly CI.
 - [ ] Projective IRT (`project()`): a unidimensional model on one factor of a bifactor, two-tier or
   confirmatory fit by MML-PIRT (Chalmers, Falk & Reise, 2026; 2PL and GRM items; Oakes, complete and
   Hessian SEs) or the closed forms of Ip (2010) and Stucky et al. (2013) with delta-method SEs.
