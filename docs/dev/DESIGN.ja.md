@@ -4514,7 +4514,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - **リンク（`link`）。** `"normal"`（2 変量正規、$\delta=\rho\in(-1,1)$）、`"frank"`（$0<\delta\le50$）、`"gumbel"` と
   `"survival_gumbel"`（$1\le\delta\le50$）。2 変量正規は $\Phi\big((\tau_k-\rho\theta)/\sqrt{1-\rho^2}\big)$ で、正規
   オージャイブの GRM と同じ（単体テストで確かめる）。Gumbel は上側（高いカテゴリと高い $\theta$）、生存 Gumbel は下側の
-  裾に依存が集まる。$t_\nu$ と BB 族は後。
+  裾に依存が集まる。`"t"`（2 変量 $t_\nu$、$\delta=\rho\in(-1,1)$、$\nu$ は利用者が `nu` で固定）は下に書く。BB 族は後。
 - **数値計算。** 下側 $\log C_{1|2}$ と上側 $\log(1-C_{1|2})$ を両方返し、中間のカテゴリは小さい方の裾の差で計算する。
   Frank は分母を同符号の 3 項の和に書き直して桁落ちを避ける（$D=e_1e^{-\delta}+e_1g_v+g_ue_v$、
   $e_x=e^{-\delta x}-1$、$g_x=e^{-\delta x}-e^{-\delta}$）。Gumbel は対数で $-y\,\mathrm{expm1}(t/\delta)-(1-1/\delta)t$（$t=\log(1+(x/y)^\delta)$、$x=-\log u$、$y=-\log v$）と
@@ -4530,7 +4530,37 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - **置き場所。** 本体のモジュール（`flexpyirt.factor_copula`）だが、公開の拡張の契約（§20）だけで書き、
   `register_item_model` で登録する。`BUILTIN_ITEM_MODELS` には入れず、コアも変えない。トップレベル（`flexpyirt.`）から
   再公開するか、利用者向けの文書に載せるかは、夜間 CI で V72 が通ってからオーナーが決める。
-- **未対応。** 2 因子（$C_{j|V_1}$ の値に $C_{j|V_2;V_1}$ を重ねる）、$t_\nu$、`link()`（組み込みの項目モデルだけを
+- **2 因子（#216 の段階 3）。** Krupskii & Joe（2013）。$V_1,V_2\sim U(0,1)$ は独立で、項目は $(V_1,V_2)$ を与えて独立。
+  $$P(Y_j\le k\mid v_1,v_2)=C_{j|2;1}\big(C_{j|1}(a_{jk}\mid v_1;\delta_{j1})\mid v_2;\delta_{j2}\big),$$
+  1 つ目のコピュラの条件付き分布の値に 2 つ目のコピュラの条件付き分布を重ねる。$V_1$ はすべての項目が最初に結ばれる
+  因子、$V_2$ は 2 段目で、役割は入れ替えられない。したがって正規以外のリンクには回転の不定性がない（正規の $\rho$ の
+  符号だけは 1 因子と同じ）。決めたこと:
+  (1) カーネルの `n_factors` は 1 か 2。契約の入口は `FactorCopulaKernel.with_factors(2)` なので、モデルは
+  `Model.with_factors({"f1": items, "f2": items}, correlated=False)` で作る。コアの積の求積格子と独立な $N(0,1)$ の因子が
+  そのまま $V_m=\Phi(\theta_m)$ になる。傾きは `a1`、`a2`（コアの多次元のレイアウトが要求する名前。`param_names = (a1, a2, tau1, ...)`。依存パラメタ $\delta_1,\delta_2$ のこと）。
+  コアの変更は 1 つだけ: カーネルの任意のメンバー `rotational_indeterminacy`（既定 `True`、ここでは `False`）。`fit()` の回転の識別性の検査
+  （§15.31。自由な傾きのパターンが同じ 2 因子を退ける）は線形の負荷行列を前提にしているためで、全項目が `False` を宣言したモデルはこの検査を
+  飛ばす。尺度と位置の検査は残る。
+  (2) 1 項目の 2 因子に同じ `link` を使う。契約は全部の傾きに同じ上下限を適用し、族ごとに依存パラメタの範囲が違う。
+  FactorCopula は因子ごとにコピュラ（`copF1`、`copF2`）を変えられるが、それは扱わない（将来の選択肢: 契約に傾きごとの上下限を足す）。
+  (3) すべての項目が両方の因子に載る。`with_factors` は載らない因子の傾きを 0 に固定する。これは*正規*リンクでは独立を
+  意味するが、他のリンクでは範囲の外になる。
+  (4) `log_prob` は 1 段目を $(Q,K-1)$ で計算し、その結果（下側と上側）を対数のまま 2 段目に渡す。2 段目の引数は閾値の
+  格子ではなく要素ごとの組なので、各リンクの条件付き分布は $(\log u,\log\bar u,\log v,\log\bar v)$ と正規分位点
+  $z_u=\Phi^{-1}(u)$ の要素ごとの関数として書く。$z_u$ は 1 段目では閾値そのもので厳密、2 段目では小さい方の裾から計算する。
+  2 変量正規は順序プロビット $\tau_k=\rho_1\theta_1+\sqrt{1-\rho_1^2}\big(\rho_2\theta_2+\sqrt{1-\rho_2^2}\,\varepsilon\big)$ になる
+  （単体テスト）。FactorCopula の `mle2factor()` は同じ尤度（`dfcopula_f2`: $V_1$ が内側、両因子に同じ節点）で、V96 の参照になる。
+- **$t_\nu$ リンク（#216 の段階 3）。** $x=t_\nu^{-1}(v)$、$y=t_\nu^{-1}(u)$、$\rho\in(-1,1)$ に対して
+  $$C_{1|2}(u\mid v;\rho)=T_{\nu+1}\!\left(\frac{y-\rho x}{\sqrt{(\nu+x^2)(1-\rho^2)/(\nu+1)}}\right)$$
+  （Joe, 2014, §4.12。FactorCopula の `pcond.t<nu>` と同じ）。決めたこと: (1) $\nu>0$ は項目モデルの固定の属性（`nu`、
+  既定 5）で、推定しない。FactorCopula も $\nu=1,\dots,9$ だけで、$\nu$ は識別されにくい。$\nu\to\infty$ が正規リンク。
+  (2) JAX には $t$ の分位関数がない。$t_\nu^{-1}(\Phi(z))$ は SciPy の `stdtrit` を `jax.pure_callback`（CPU、要素ごと、
+  小さい方の裾から計算して精度を落とさない）で呼び、`jax.custom_jvp` で厳密な導関数 $\phi(z)/f_\nu(y)$ を与える。
+  2 階微分（Hessian の SE、Oakes）もこれで動く。(3) $t_{\nu+1}$ の分布関数は `jax.scipy.special.betainc` の不完全ベータ
+  関数で、これにも `custom_jvp`（$d\log T/dz=f/T$）を付ける。`betainc` の自動微分は $z=0$ で導関数が無限大、連鎖律の因子が 0 で
+  NaN になる。確率の両側（$\log T(z)$ と $\log T(-z)$）は小さい方の裾から計算する。(4) $\rho$ の上下限と符号の扱いは
+  正規リンクと同じ。$t_\nu$ コピュラは両側の裾に依存があり、2 つの Gumbel リンクはそれを片側ずつに分ける。
+- **未対応。** 1 項目の 2 因子で族を変えること、$\nu$ の推定、3 因子以上、`link()`（組み込みの項目モデルだけを
   受け付ける。§20）、多母集団での照合、情報関数などの下流の機能の照合（契約どおりには動くが、このモデルでは
   確かめていない）。
 - **警告。** `delta` は傾きの位置にあるので、傾きが 20 を超えたときの Heywood 警告は Frank の `delta` が 20 を超えた
@@ -4549,6 +4579,23 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
   `"gum"`、`"rgum"`）、$K=2$ と $K=4$。閾値を標本比率に固定して $\delta_j$ と対数尤度を比べる。`mle1factor()` は求積の
   節点と重みを引数 `gl` で受け取るので、flexpyirt の既定の格子を一様尺度に移して渡す（節点 $\Phi(\theta_q)$、重みは
   正規化した $\phi(\theta_q)$）。両者は同じ和を計算し、求積誤差は比較に入らない。
+- **V96（B、#216 の段階 3）。** FactorCopula 0.9.3 の `mle1factor()`（`"bvt1"`、`"bvt3"`、`"bvt5"`、`"bvt9"` で $\nu=1,3,5,9$ の
+  $t_\nu$）と、全項目の 2 因子に同じコピュラを当てた `mle2factor()`（`"bvn"`、`"bvt3"`、`"frk"`、`"gum"`、`"rgum"`）。
+  `gl` は flexpyirt の既定の格子（1 因子は $[-6,6]$ に 61 点、2 因子は 31 点）で、2 因子に同じ節点を使うので求積誤差は入らない。
+  参照の JSON は `tests/reference/factorcopula/` に置く（mirt を使わないので `meta` に `mirt_version` がなく、
+  `test_reference_meta.py` の mirt 参照の検査は対象外）。`validation/r/v96_factor_copula_two_factors_reference.R` が R 4.5.2 で作った
+  （この段階を開発した機械には gfortran がなく、GitHub 版の mirt をビルドできなかった）。
+- **V96 の結果（2026-12-10）。** $N=800$、6 項目、すべての負荷が正の 2 因子の正規モデルから作ったデータ。1 因子の $t_\nu$: 対数尤度は
+  FactorCopula と $4\times10^{-8}$ 以内、$\delta$ は $6\times10^{-6}$ 以内（flexpyirt 自前の初期値から 41〜62 回、FactorCopula の値から 11〜18 回の
+  EM）。2 因子: このサイズのデータでは 2 因子の尤度は複数の極大と境界解を持つ（第 2 因子が弱い、2 段は入れ替えられない。
+  FactorCopula の最適解には相関がちょうど 1 のものや 0 未満の Frank の $\delta$ があり、flexpyirt の範囲の外）。既定の初期値からの
+  EM は、最初の試行で FactorCopula より対数尤度が 23 低いところに着いた。そこでテストは FactorCopula の推定値から始め、同じ尤度と
+  同じ停留点を要求する: 対数尤度は FactorCopula より下に $10^{-6}$・上に $10^{-5}$ 以内（正規・Frank・Gumbel・$t_3$ は $3\times10^{-8}$〜
+  $1.4\times10^{-7}$、$\delta=1$ に向けて尤度が平らな生存 Gumbel は $2\times10^{-3}$）、$\delta$ は $10^{-3}$ 以内（生存 Gumbel は
+  $2\times10^{-2}$）。1 ケースは除いた: $K=2$ の $t_3$ の最適解は相関がちょうど 1 で、上限 0.999 に切られる（対数尤度が 0.075 低い）。
+  最初の試行で、正規リンクの 2 段の計算では 1 段目の正規分位点をそのまま 2 段目に渡す必要があることも分かった（$10^{-308}$ 未満の
+  確率は分位点に戻せない）。直して単体テストで確かめた。費用: $N=800$、31×31 の格子で 2 因子の EM は 1 回約 0.4 秒。$t_3$ は
+  1100 回（85 秒）かかる。
 - **段階 1 の結果（2026-12-01）。** `flexpyirt.copulas`（`Frank`、`CookJohnson`、`BoundaryMixture`）と
   `_copula.cell_probabilities`。(b) を固定パラメタで先に行った: 2 値 9 項目（テストレット 3・2・3 項目と単独の 1 項目）の
   全 $2^9$ パターンの尤度を `rasch.copula2(mmliter = 1, est.b = est.a = est.delta = 0)` の `IRT.likelihood()` と比べ、

@@ -47,6 +47,7 @@ from flexpyirt.items import (
     _gpcm_intercept_starts,
     _intercept_start,
     _slope_start,
+    has_rotational_indeterminacy,
     is_builtin_item_model,
 )
 from flexpyirt.latent import (
@@ -1820,6 +1821,8 @@ def _check_identification_mirt_group(t: pd.DataFrame, model: Model, *, check_sca
         fixed_vals = dict(zip(s_rows["item"], s_rows["value"].astype(float), strict=True))
         fixed_vectors.append(np.array([fixed_vals.get(it, 0.0) for it in all_items]))
 
+    if not any(has_rotational_indeterminacy(kernel) for kernel in lookup.values()):
+        return
     # Necessary confirmatory rotational identification (Bollen, 1989; Reckase, 2009):
     # each factor involved in c_m free correlations needs at least c_m fixed slopes (typically 0s),
     # and no two factors may share an identical free-loading set with no fixed nonzero slopes.
