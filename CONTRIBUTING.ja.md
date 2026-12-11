@@ -108,7 +108,7 @@ uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pyt
 | 層 | 内容 | 実行するタイミング |
 |---|---|---|
 | fast | `-m "not slow"`：単体テスト、ドキュメント、M1 の mirt スモークテスト。Python ごとに 3 シャードに分割（CI で数分） | すべての PR、`develop`/`main` へのすべての push |
-| full | mirt 参照値との照合をすべて含む全テスト。Python ごとに 4 シャードに分割 | `develop` の夜間実行、リリース PR（`develop` → `main`）、手動実行（*Run workflow*） |
+| full | mirt 参照値との照合をすべて含む全テスト。Python ごとに 6 シャードに分割 | `develop` の夜間実行、リリース PR（`develop` → `main`）、手動実行（*Run workflow*） |
 
 mirt 参照値との照合は、full 層（夜間実行またはリリース PR）が通って初めて完了とする。ROADMAP の項目にチェックを付ける前に夜間実行の結果を確認する。
 
@@ -118,10 +118,11 @@ mirt 参照値との照合は、full 層（夜間実行またはリリース PR�
 - 1 モジュールは 1 ワーカーで走るので、数分かかるフィッティングは専用のモジュールに分ける（`tests/_mirt_multigroup.py` と `tests/test_mirt_m4_multigroup_*.py` を参照）。
 - CI は JAX の永続コンパイルキャッシュ（`JAX_COMPILATION_CACHE_DIR`）を実行間で引き継ぐ。
 - full 層のシャードは `tests/durations.json`、fast 層のシャードは `tests/durations-fast.json`（`--durations-file`）に記録したモジュールごとの秒数で均等に分ける。重いモジュールを足したり分けたりしたら更新する：
-  `uv run pytest --write-durations tests/durations.json` と `uv run pytest -m "not slow" -n 4 --write-durations tests/durations-fast.json`（または CI 実行が残す `durations-*` アーティファクトをまとめる）。ファイルにないモジュールは 1 テスト 1 秒として扱う。
+  `uv run pytest --write-durations tests/durations.json` と `uv run pytest -m "not slow" -n 4 --write-durations tests/durations-fast.json`（または CI 実行が残す `durations-*` アーティファクトをまとめる）。すべてのテストモジュールが `tests/durations.json` に載っている必要がある（`tests/test_shards.py` が検査）。新しいモジュールには、CI が測るまで見積もりを書いておく。ファイルにないモジュールは、テストの数 × 1 テストあたりの平均秒数として扱う。
+- CI は 1 つのテストを 1 時間で（pytest-timeout、`.github/workflows/ci.yml` の `TEST_TIMEOUT`）、ジョブを 2 時間（fast）または 4 時間（full）で止める。GitHub の 6 時間の上限よりずっと前に失敗させるため。full 層は `-v` で走るので、ログにテスト名が出る。
 - CI の required check `test (3.12)` と `test (3.13)` は、`checks` ジョブ（ruff・mypy）と `fast` の全シャードが通ったときに通る。
 
-手元で素早く確かめるなら `uv run pytest -m "not slow"`。CI と同じ full 層の 1 シャードだけ走らせるなら `uv run pytest --shard 2/4`（fast 層なら `uv run pytest -m "not slow" --shard 2/3 --durations-file tests/durations-fast.json`）。
+手元で素早く確かめるなら `uv run pytest -m "not slow"`。CI と同じ full 層の 1 シャードだけ走らせるなら `uv run pytest --shard 2/6`（fast 層なら `uv run pytest -m "not slow" --shard 2/3 --durations-file tests/durations-fast.json`）。
 
 mirt の参照値を作り直すとき（R 4.4+ が必要。mirt は GitHub の `philchalmers/mirt` からユーザーライブラリか
 `FLEXPYIRT_R_LIB` に入れる。[VALIDATION.ja.md](docs/dev/VALIDATION.ja.md)「R と mirt の版」）:

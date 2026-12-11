@@ -4,6 +4,8 @@ name: CI
 # - fast (`-m "not slow"`): every PR and every push to develop/main.
 # - full (everything, including the mirt reference comparisons), split into shards: nightly on
 #   develop, on release PRs (develop -> main), and on manual runs.
+# Each job stops well before GitHub's 6 h limit (timeout-minutes), and each test after
+# TEST_TIMEOUT seconds (pytest-timeout): a test that hangs fails with its name and stack in the log.
 on:
   push:
     branches: [main, develop]
@@ -34,6 +36,10 @@ env:
   JAX_PERSISTENT_CACHE_MIN_ENTRY_SIZE_BYTES: "0"
   # Keeps the cache from growing without bound across runs (least recently used entries go).
   JAX_COMPILATION_CACHE_MAX_SIZE: "1500000000"
+  # Per-test cap (pytest --timeout). The slowest tests take about 35 minutes on the full tier.
+  # The thread method also stops a test stuck in compiled code: it dumps the stacks and ends the
+  # xdist worker, which pytest-xdist reports with the test's name.
+  TEST_TIMEOUT: "3600"
 
 jobs:
   plan:
@@ -100,6 +106,7 @@ jobs:
     needs: plan
     name: fast (${{ matrix.python-version }}, ${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -129,6 +136,7 @@ jobs:
       - name: Pytest (fast tier, shard ${{ matrix.shard }}/3)
         run: |
           uv run pytest --durations=15 -m "not slow" --shard "${{ matrix.shard }}/3" \
+            --timeout "$TEST_TIMEOUT" --timeout-method thread \
             --durations-file tests/durations-fast.json \
             --write-durations "durations-fast-${{ matrix.shard }}.json"
       - name: Save JAX compilation cache
@@ -165,17 +173,19 @@ jobs:
           echo "checks: $CHECKS, fast: $FAST"
           test "$CHECKS" = success && test "$FAST" = success
 
-  # The whole suite, split into shards of about equal duration (tests/durations.json).
+  # The whole suite, split into shards of about equal duration (tests/durations.json; about
+  # 1.5 h each with the durations measured in December 2026, #272).
   test-full:
     needs: plan
     if: needs.plan.outputs.full == 'true'
-    name: test-full (${{ matrix.python-version }}, ${{ matrix.shard }}/4)
+    name: test-full (${{ matrix.python-version }}, ${{ matrix.shard }}/6)
     runs-on: ubuntu-latest
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.12", "3.13"]
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -195,9 +205,11 @@ jobs:
           restore-keys: |
             jax-full${{ matrix.shard }}-py${{ matrix.python-version }}-${{ hashFiles('uv.lock') }}-
             jax-full${{ matrix.shard }}-py${{ matrix.python-version }}-
-      - name: Pytest (full tier, shard ${{ matrix.shard }}/4)
+      # -v names each test as it finishes, so a cancelled job shows where it stopped.
+      - name: Pytest (full tier, shard ${{ matrix.shard }}/6)
         run: |
-          uv run pytest --durations=15 --shard "${{ matrix.shard }}/4" \
+          uv run pytest -v --durations=15 --shard "${{ matrix.shard }}/6" \
+            --timeout "$TEST_TIMEOUT" --timeout-method thread \
             --write-durations "durations-${{ matrix.shard }}.json"
       - name: Save JAX compilation cache
         if: always() && github.event_name != 'pull_request'
