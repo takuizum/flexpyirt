@@ -1,15 +1,17 @@
-"""Benchmark flexpyirt wall time on CPU (cold and warm) across models, SQUAREM, and SE options.
+"""Benchmark flexpyirt wall time (cold and warm) across models, SQUAREM, and SE options.
 
 Each ``(case, squarem, se)`` combination is executed in a fresh Python subprocess with
-``JAX_PLATFORMS=cpu`` so that the **cold** call genuinely includes first-time JAX/XLA compilation
-and cannot reuse another configuration's in-process JIT cache. Subsequent calls in the same
-subprocess measure **warm** wall time (median of ``--repeats``, default 3).
+``JAX_PLATFORMS`` set to ``--platform`` (default ``cpu``; ``cuda`` or ``tpu`` on an accelerator,
+see ``benchmarks/GPU.md``) so that the **cold** call genuinely includes first-time JAX/XLA
+compilation and cannot reuse another configuration's in-process JIT cache. Subsequent calls in
+the same subprocess measure **warm** wall time (median of ``--repeats``, default 3).
 
 Run from the repository root::
 
     uv run python benchmarks/run_flexpyirt.py
     uv run python benchmarks/run_flexpyirt.py --quick
     uv run python benchmarks/run_flexpyirt.py --warmup-dtype float32  # BAEM(warmup_dtype=...)
+    uv run python benchmarks/run_flexpyirt.py --platform cuda  # on a CUDA GPU
 """
 
 from __future__ import annotations
@@ -141,6 +143,24 @@ def _peak_rss_mb() -> float:
     return float(peak) / (1024.0**2 if sys.platform == "darwin" else 1024.0)
 
 
+PLATFORMS = ("cpu", "cuda", "tpu")
+"""Values of ``--platform`` (passed to JAX as ``JAX_PLATFORMS``)."""
+
+
+def _device_peak_mb() -> float | None:
+    """Return the peak bytes in use on the first JAX device in MiB, if the backend reports it.
+
+    GPU and TPU backends report ``peak_bytes_in_use`` through ``Device.memory_stats()``; the CPU
+    backend returns ``None`` (its memory is in ``peak_rss_mb``).
+    """
+    import jax
+
+    stats = jax.devices()[0].memory_stats()
+    if not stats or "peak_bytes_in_use" not in stats:
+        return None
+    return float(stats["peak_bytes_in_use"]) / 1024.0**2
+
+
 def _run_worker(
     case_name: str,
     *,
@@ -154,9 +174,10 @@ def _run_worker(
     quadpts: int,
     theta_lim: tuple[float, float],
     warmup_dtype: str | None = None,
+    jax_platform: str = "cpu",
 ) -> dict[str, Any]:
     """Execute one cold + ``warm_repeats`` warm fits inside the current (fresh) process."""
-    os.environ["JAX_PLATFORMS"] = "cpu"
+    os.environ["JAX_PLATFORMS"] = jax_platform
     import jax
 
     jax.config.update("jax_enable_x64", True)  # type: ignore[no-untyped-call]
@@ -225,6 +246,7 @@ def _run_worker(
         "warm_runs_s": warm_runs_s,
         "compile_s": cold_s - statistics.median(warm_runs_s),
         "peak_rss_mb": _peak_rss_mb(),
+        "device_peak_mb": _device_peak_mb(),
         "n_iter": int(cold_res.n_iter),
         "warmup_dtype": warmup_dtype,
         "n_warmup_iter": int(getattr(cold_res, "n_warmup_iter", 0)),
@@ -249,8 +271,9 @@ def _collect_meta(
     quick: bool,
     jax_devices: list[str],
     warmup_dtype: str | None = None,
+    jax_platform: str = "cpu",
 ) -> dict[str, Any]:
-    os.environ["JAX_PLATFORMS"] = "cpu"
+    os.environ["JAX_PLATFORMS"] = jax_platform
     import jax
     import numpy as np
     import pandas as pd
@@ -272,8 +295,9 @@ def _collect_meta(
         "numpy_version": np.__version__,
         "scipy_version": scipy.__version__,
         "pandas_version": pd.__version__,
-        "jax_platforms": "cpu",
+        "jax_platforms": jax_platform,
         "jax_devices": jax_devices or [repr(d) for d in jax.devices()],
+        "device_kind": jax.devices()[0].device_kind,
         "settings": {
             "tol": tol,
             "max_iter": max_iter,
@@ -301,6 +325,7 @@ def run_benchmark(
     modes: Sequence[str] = ("plain", "squarem"),
     se_list: Sequence[SEArg] = ("none", "oakes"),
     warmup_dtype: str | None = None,
+    jax_platform: str = "cpu",
 ) -> dict[str, Any]:
     """Run all flexpyirt benchmark configurations and write raw JSON output."""
     manifest_path = data_dir / "manifest.json"
@@ -311,7 +336,7 @@ def run_benchmark(
     manifest_by_name = {entry["name"]: entry for entry in manifest["cases"]}
 
     script_path = Path(__file__).resolve()
-    env = {**os.environ, "JAX_PLATFORMS": "cpu"}
+    env = {**os.environ, "JAX_PLATFORMS": jax_platform}
     records: list[dict[str, Any]] = []
     jax_devices: list[str] = []
 
@@ -343,6 +368,8 @@ def run_benchmark(
                     "--theta-lim",
                     str(theta_lim[0]),
                     str(theta_lim[1]),
+                    "--platform",
+                    jax_platform,
                 ]
                 if warmup_dtype is not None:
                     cmd += ["--warmup-dtype", warmup_dtype]
@@ -361,6 +388,8 @@ def run_benchmark(
                 records.append(rec)
                 if verbose:
                     warn_tag = f" [warnings={len(rec['warnings'])}]" if rec["warnings"] else ""
+                    if rec.get("device_peak_mb") is not None:
+                        warn_tag = f" dev={rec['device_peak_mb']:.0f}MB" + warn_tag
                     print(
                         f"{case.name:24s} se={se_arg:5s} {mode:8s} "
                         f"cold={rec['cold_s']:6.3f}s warm={rec['warm_s']:6.3f}s "
@@ -380,6 +409,7 @@ def run_benchmark(
             quick=quick,
             jax_devices=jax_devices,
             warmup_dtype=warmup_dtype,
+            jax_platform=jax_platform,
         ),
         "cases": [manifest_by_name[c.name] for c in cases if c.name in manifest_by_name],
         "runs": records,
@@ -445,6 +475,12 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default=None,
         help="Run every fit with BAEM(warmup_dtype=...) (float32 warmup, then float64).",
     )
+    parser.add_argument(
+        "--platform",
+        choices=PLATFORMS,
+        default="cpu",
+        help="JAX backend (JAX_PLATFORMS) of every worker (default: cpu).",
+    )
     # Internal worker flags
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--case", type=str, default=None, help=argparse.SUPPRESS)
@@ -475,6 +511,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             quadpts=args.quadpts,
             theta_lim=theta_lim,
             warmup_dtype=args.warmup_dtype,
+            jax_platform=args.platform,
         )
         print(json.dumps(rec))
         return
@@ -496,6 +533,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         modes=args.modes,
         se_list=args.se_list,
         warmup_dtype=args.warmup_dtype,
+        jax_platform=args.platform,
     )
 
 

@@ -161,7 +161,8 @@ def render_markdown(merged: dict[str, Any]) -> str:
         + ")",
         f"- **Python / flexpyirt**: Python {fmeta['python_version']}, "
         f"flexpyirt `{fmeta['flexpyirt_version']}`, JAX `{fmeta['jax_version']}` "
-        f"(`JAX_PLATFORMS=cpu`, devices: `{', '.join(fmeta['jax_devices'])}`), "
+        f"(`JAX_PLATFORMS={fmeta.get('jax_platforms', 'cpu')}`, "
+        f"devices: `{', '.join(fmeta['jax_devices'])}`), "
         f"NumPy `{fmeta['numpy_version']}`, SciPy `{fmeta['scipy_version']}`, "
         f"pandas `{fmeta['pandas_version']}`",
     ]
