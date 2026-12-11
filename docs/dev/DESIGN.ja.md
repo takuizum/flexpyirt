@@ -4604,7 +4604,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
   項目、特殊因子を持たない項目どうしのテストレット）、2 層（$7^4$ 節点）。どれも 3 カテゴリの段階反応項目がテストレットに
   入る。flexpyirt（後の 2 つは次元縮約を使う）は相対 $5\times10^{-15}$ で一致（許容誤差 $10^{-10}$）。R 側では、欠測のない
   パターンの確率の和が $10^{-15}$ 以内で 1。
-  (2) **自前の計算との比較**（`tests/test_copula_combinations.py`）。直接計算（`tests/_copula_direct.py`）は、Frank の式と
+  (2) **自前の計算との比較**（`tests/test_copula_combinations.py`・`tests/test_copula_combinations_factors.py`・`tests/test_copula_combinations_bifactor.py`）。直接計算（`tests/_copula_direct.py`）は、Frank の式と
   包除和を NumPy で 1 行ずつ、`flexpyirt._copula` を使わず、格子全体で評価する。潜在分布（2 値 8 項目、3 項目と 2 項目の
   テストレット、$N=1500$、2 成分の特性値、6% の MCAR。`EmpiricalHistogram`、`DavidianCurve(2)`、`NormalMixture(2)`）:
   対数尤度は初期値で相対 $10^{-11}$、推定値で $10^{-10}$ で一致、Fisher の恒等式は $10^{-8}$、SE は勾配の中心差分と

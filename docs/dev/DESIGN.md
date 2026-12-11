@@ -6105,7 +6105,7 @@ existing quadrature grid.
   ($7^4$ nodes), each with a 3-category graded item in a testlet. flexpyirt, with the dimension
   reduction for the last two, agrees to $5\times10^{-15}$ relative (tolerance $10^{-10}$), and
   the probabilities of the complete patterns sum to 1 within $10^{-15}$ in R.
-  (2) **Own computations** (`tests/test_copula_combinations.py`). The direct computation
+  (2) **Own computations** (`tests/test_copula_combinations.py`, `tests/test_copula_combinations_factors.py`, `tests/test_copula_combinations_bifactor.py`). The direct computation
   (`tests/_copula_direct.py`) evaluates the Frank formula and the inclusion–exclusion sum row
   by row in NumPy, without `flexpyirt._copula` and on the full grid. Latent distributions
   (8 binary items, testlets of 3 and 2 items, $N=1500$, a two-component trait, 6% MCAR;
