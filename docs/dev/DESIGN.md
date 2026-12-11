@@ -8124,6 +8124,52 @@ existing quadrature grid.
       correlation) and has no measured problem. The step is experimental like the rest, not in the
       README.
 
+## 44. Translating the user documentation: PO files and machine drafts
+
+1. **Goal.** `docs/` holds one language, English. The Japanese site is built from the English
+   page and a translation memory, so no `X.ja.md` is committed for a translated page. A change to
+   the English text re-translates only the paragraphs that changed, and a correction made by hand
+   stays.
+2. **Translation memory** (`locale/ja/<page>.po`, one per page, GNU gettext format). One entry
+   per block of the page (a heading, a paragraph, a list item or a quoted paragraph) and per
+   table cell. `msgid` is
+   the English block with its line breaks folded to spaces (re-wrapping the English costs
+   nothing), `msgstr` is the Japanese text exactly as it is rendered. Code fences, display math,
+   HTML comments and blank lines are copied unchanged, and so are the cells that have no
+   words (numbers, `✓`, code). Admonitions and front matter are not handled yet; the extractor
+   raises (`UnsupportedConstructError`) rather than leave English text in the Japanese page.
+   Limits of the format:
+   - Comments inside code fences are copied unchanged, so they stay English.
+   - A `msgid` has one translation per page. The same English text translated two ways in the
+     existing Japanese pages (for example `optional`) becomes one: `import-ja` keeps the first
+     and prints a warning for each.
+   - A cell or display formula that is only math and punctuation is copied as written, so the
+     Japanese comma between two formulas stays `, `.
+   - A table cell is translated on its own, one line and without an unescaped `|`; a draft that
+     breaks this is rejected like one that loses a placeholder.
+   - Blank lines follow the English page.
+3. **Protected spans.** Before a block goes to the translator, inline code, `$...$` math, link
+   targets `](...)`, escaped pipes and bare URLs are replaced by placeholders `<xN/>` and restored afterwards.
+   A translation whose placeholders differ from the source's is rejected and the entry stays
+   untranslated. Links to another page of the site (for example to `theory.md`) are rewritten to the Japanese
+   page (`theory.ja.md`) when the page is built.
+4. **Machine drafts** (`scripts/docs_i18n.py translate`). Entries without a translation are sent
+   to the Gemini API (free tier) in batches, with the glossary (`locale/glossary.ja.toml`: fixed
+   terms and words to keep in English), the neighbouring blocks for context and, when a similar
+   old entry exists, its previous translation so that a small English edit gives a small
+   Japanese edit. The result is written with the `fuzzy` flag. The command runs on the
+   author's machine with `GEMINI_API_KEY` set; CI never translates and holds no key.
+5. **Review.** A person reads the fuzzy entries in the PR and removes the flag. The site is
+   built from fuzzy entries too, so a draft is never worse than English only; `check` lists them
+   and `tests/test_docs.py` fails on entries that have no translation at all.
+6. **Build.** `scripts/mkdocs_hooks.py` adds a generated `X.ja.md` to the file set for every page
+   that has a PO file and no committed `X.ja.md`, so a page moves to this scheme by adding its
+   PO file and deleting its `.ja.md` (`import-ja` makes the PO from the existing Japanese page
+   when the blocks line up one to one).
+7. **Out of scope for now.** README, CONTRIBUTING and `docs/dev/` stay as hand-written pairs
+   (their Japanese versions are read on GitHub, where the build does not run). The language
+   switcher line of the English pages still links to `X.ja.md`.
+
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.

@@ -90,7 +90,10 @@ def test_documents_come_in_pairs(stem: str) -> None:
     if not en.exists() and not ja.exists():
         pytest.skip(f"{stem} is not on this branch")
     assert en.exists(), f"{en.name} is missing (counterpart of {ja.name})"
-    assert ja.exists(), f"{ja.name} is missing (counterpart of {en.name})"
+    # A page of the site may have its Japanese version built from locale/ja/X.po (DESIGN.md §44).
+    memory = ROOT / "locale" / "ja" / f"{stem.removeprefix('docs/')}.po"
+    built = stem.startswith("docs/") and not stem.startswith("docs/dev/") and memory.exists()
+    assert ja.exists() or built, f"{ja.name} is missing (counterpart of {en.name})"
 
 
 @pytest.mark.parametrize("stem", sorted({p.removesuffix(".ja") for p in PAIRED}))
