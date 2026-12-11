@@ -7,7 +7,13 @@ from pathlib import Path
 
 import pytest
 
-from tests.conftest import DURATIONS, DURATIONS_FAST, _parse_shard, assign_shards
+from tests.conftest import (
+    DURATIONS,
+    DURATIONS_FAST,
+    _parse_shard,
+    assign_shards,
+    module_seconds,
+)
 
 
 def test_longest_first_into_least_loaded_shard() -> None:
@@ -21,8 +27,8 @@ def test_assignment_is_deterministic_under_ties() -> None:
     assert assign_shards(seconds, 2) == {"a": 0, "b": 1, "c": 0, "d": 1, "e": 0}
 
 
-# The full tier runs in 4 shards per Python, the fast tier in 3 (.github/workflows/ci.yml).
-@pytest.mark.parametrize(("path", "n_shards"), [(DURATIONS, 4), (DURATIONS_FAST, 3)])
+# The full tier runs in 6 shards per Python, the fast tier in 3 (.github/workflows/ci.yml).
+@pytest.mark.parametrize(("path", "n_shards"), [(DURATIONS, 6), (DURATIONS_FAST, 3)])
 def test_committed_durations_split_into_balanced_shards(path: Path, n_shards: int) -> None:
     seconds = json.loads(path.read_text(encoding="utf-8"))
     shard_of = assign_shards(seconds, n_shards)
@@ -30,6 +36,22 @@ def test_committed_durations_split_into_balanced_shards(path: Path, n_shards: in
     load = [sum(s for g, s in seconds.items() if shard_of[g] == k) for k in range(n_shards)]
     # Greedy packing is within the largest module of the ideal split.
     assert max(load) - sum(load) / n_shards <= max(seconds.values())
+
+
+def test_unmeasured_module_weighs_its_tests_at_the_mean_per_test() -> None:
+    known = {"a": 100.0, "b": 20.0, "gone": 5000.0}
+    counts = {"a": 10, "b": 2, "new": 3}
+    # (100 + 20) / (10 + 2) = 10 s per test; a module no longer collected does not count.
+    assert module_seconds(known, counts) == {"a": 100.0, "b": 20.0, "new": 30.0}
+    assert module_seconds({}, {"x": 4}) == {"x": 4.0}
+
+
+def test_durations_cover_every_test_module() -> None:
+    """A module missing from tests/durations.json is placed by a guess; add it (CONTRIBUTING.md)."""
+    seconds = json.loads(DURATIONS.read_text(encoding="utf-8"))
+    modules = {path.stem for path in DURATIONS.parent.glob("test_*.py")}
+    assert sorted(modules - set(seconds)) == []
+    assert sorted(set(seconds) - modules) == []
 
 
 @pytest.mark.parametrize("value", ["3", "0/4", "5/4", "a/b"])

@@ -10,7 +10,8 @@ Scheduling (CONTRIBUTING.md, "Tests"):
 - ``--shard K/N`` runs only the modules of shard K (1-based) of N. Modules are packed into shards
   by the seconds per module in a durations file (longest first, each into the least loaded shard):
   ``tests/durations.json`` (the whole suite) by default, ``tests/durations-fast.json`` (the fast
-  tier) with ``--durations-file``.
+  tier) with ``--durations-file``. A module missing from the file counts as its number of tests
+  times the mean seconds per test of the modules it has.
 - ``--write-durations PATH`` writes the measured seconds per module, the input for those files.
 - The terminal summary lists tests that are not marked ``slow`` but took longer than
   ``SLOW_SECONDS``.
@@ -96,6 +97,19 @@ def assign_shards(seconds: dict[str, float], n_shards: int) -> dict[str, int]:
     return shard_of
 
 
+def module_seconds(known: dict[str, float], counts: dict[str, int]) -> dict[str, float]:
+    """Seconds of each collected module: from ``known``, else its tests at the mean per test.
+
+    The mean is taken over the collected modules that ``known`` has (1 s if it has none), so a
+    module missing from the durations file weighs like an average one rather than next to
+    nothing (#272).
+    """
+    measured = [g for g in counts if g in known]
+    n_tests = sum(counts[g] for g in measured)
+    per_test = sum(float(known[g]) for g in measured) / n_tests if n_tests else 1.0
+    return {g: float(known[g]) if g in known else c * per_test for g, c in counts.items()}
+
+
 class _ShardPlugin:
     """Deselects the modules of other shards (after ``-m``/``-k`` selection)."""
 
@@ -111,8 +125,7 @@ class _ShardPlugin:
         counts: defaultdict[str, int] = defaultdict(int)
         for item in items:
             counts[_module(item)] += 1
-        # A module missing from the durations file is weighted as 1 s per test.
-        seconds = {g: float(known.get(g, c)) for g, c in counts.items()}
+        seconds = module_seconds(known, counts)
         shard_of = assign_shards(seconds, self.n)
         keep = [item for item in items if shard_of[_module(item)] == self.k - 1]
         drop = [item for item in items if shard_of[_module(item)] != self.k - 1]

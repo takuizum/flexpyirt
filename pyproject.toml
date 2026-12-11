@@ -64,6 +64,8 @@ dev = [
     "flexpyequate>=0.1,<0.2",
     "types-polib>=1.2.0.20261202",
     "polib>=1.2.0",
+    # CI caps each test (--timeout) so a hanging test fails by name (.github/workflows/ci.yml).
+    "pytest-timeout>=2.3",
 ]
 docs = [
     "mkdocs-material>=9.5",
