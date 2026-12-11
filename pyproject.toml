@@ -62,6 +62,8 @@ dev = [
     # For development only: tests/test_equating.py checks the equipercentile kernel against it.
     # flexpyirt itself does not depend on it.
     "flexpyequate>=0.1,<0.2",
+    # CI caps each test (--timeout) so a hanging test fails by name (.github/workflows/ci.yml).
+    "pytest-timeout>=2.3",
 ]
 docs = [
     "mkdocs-material>=9.5",

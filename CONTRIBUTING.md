@@ -121,7 +121,7 @@ serially. They come in two tiers:
 | Tier | What | Where it runs |
 |---|---|---|
 | fast | `-m "not slow"`: unit tests, docs, the M1 mirt smoke test, split into 3 shards per Python (a few minutes on CI) | every PR, every push to `develop`/`main` |
-| full | everything, including all mirt reference comparisons, split into 4 shards per Python | nightly on `develop`, release PRs (`develop` → `main`), manual runs (*Run workflow*) |
+| full | everything, including all mirt reference comparisons, split into 6 shards per Python | nightly on `develop`, release PRs (`develop` → `main`), manual runs (*Run workflow*) |
 
 A mirt reference comparison is complete only when the full tier passes (nightly or on the
 release PR); check the nightly run before ticking a ROADMAP item.
@@ -138,11 +138,17 @@ release PR); check the nightly run before ticking a ROADMAP item.
   shards by those in `tests/durations-fast.json` (`--durations-file`). After adding or splitting
   heavy modules, refresh them: `uv run pytest --write-durations tests/durations.json` and
   `uv run pytest -m "not slow" -n 4 --write-durations tests/durations-fast.json` (or merge the
-  `durations-*` artifacts of a CI run). A module missing from a file counts as 1 s per test.
+  `durations-*` artifacts of a CI run). Every test module needs an entry in
+  `tests/durations.json` (`tests/test_shards.py` checks it): give a new module an estimate until
+  a CI run measures it. A module missing from a file counts as its number of tests times the mean
+  seconds per test.
+- CI stops a test after an hour (pytest-timeout, `TEST_TIMEOUT` in `.github/workflows/ci.yml`)
+  and a job after 2 h (fast) or 4 h (full), well before GitHub's 6 h limit. The full tier runs
+  with `-v`, so its log names each test.
 - On CI the required checks `test (3.12)` and `test (3.13)` pass when the `checks` job (ruff,
   mypy) and every `fast` shard passed.
 
-Run `uv run pytest -m "not slow"` locally for a quick check, and `uv run pytest --shard 2/4` to
+Run `uv run pytest -m "not slow"` locally for a quick check, and `uv run pytest --shard 2/6` to
 run one full-tier shard as CI does
 (`uv run pytest -m "not slow" --shard 2/3 --durations-file tests/durations-fast.json` for a fast-tier
 one).
