@@ -77,3 +77,6 @@ flexpyirt compiles the model with JAX/XLA on the first call of each model shape,
 1 second. R `mirt` is faster for a single such fit without standard errors; once compiled,
 flexpyirt is faster in every tested case, also with standard errors
 ([comparison with R mirt on an Apple M5](https://github.com/takuizum/flexpyirt/blob/main/benchmarks/results/2026-11-21-apple-m5.md); `0.12×–0.60×` of `mirt` time).
+
+Times on a CPU, a GPU and with larger and multidimensional models are on the
+[performance](performance.md) page.

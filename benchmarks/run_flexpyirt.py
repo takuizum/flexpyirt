@@ -1,15 +1,17 @@
-"""Benchmark flexpyirt wall time on CPU (cold and warm) across models, SQUAREM, and SE options.
+"""Benchmark flexpyirt wall time (cold and warm) across models, SQUAREM, and SE options.
 
 Each ``(case, squarem, se)`` combination is executed in a fresh Python subprocess with
-``JAX_PLATFORMS=cpu`` so that the **cold** call genuinely includes first-time JAX/XLA compilation
-and cannot reuse another configuration's in-process JIT cache. Subsequent calls in the same
-subprocess measure **warm** wall time (median of ``--repeats``, default 3).
+``JAX_PLATFORMS`` set to ``--platform`` (default ``cpu``; ``cuda`` or ``tpu`` on an accelerator,
+see ``benchmarks/GPU.md``) so that the **cold** call genuinely includes first-time JAX/XLA
+compilation and cannot reuse another configuration's in-process JIT cache. Subsequent calls in
+the same subprocess measure **warm** wall time (median of ``--repeats``, default 3).
 
 Run from the repository root::
 
     uv run python benchmarks/run_flexpyirt.py
     uv run python benchmarks/run_flexpyirt.py --quick
     uv run python benchmarks/run_flexpyirt.py --warmup-dtype float32  # BAEM(warmup_dtype=...)
+    uv run python benchmarks/run_flexpyirt.py --platform cuda  # on a CUDA GPU
 """
 
 from __future__ import annotations
@@ -38,6 +40,7 @@ from benchmarks.data import (  # noqa: E402
     DEFAULT_DATA_DIR,
     BenchmarkCase,
     generate_datasets,
+    mirt_blocks,
     resolve_cases,
 )
 
@@ -129,6 +132,8 @@ def _build_spec(case: BenchmarkCase) -> Any:
             .with_groups(latents)
             .equal_across_groups(items=case.anchors)
         )
+    if case.model == "mirt_2pl":
+        return Model.uniform(TwoPL(), items=items).with_factors(mirt_blocks(case))
     raise ValueError(f"Unknown model kind: {case.model}")
 
 
@@ -139,6 +144,24 @@ def _peak_rss_mb() -> float:
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     # ru_maxrss is in bytes on macOS and in KiB on Linux.
     return float(peak) / (1024.0**2 if sys.platform == "darwin" else 1024.0)
+
+
+PLATFORMS = ("cpu", "cuda", "tpu")
+"""Values of ``--platform`` (passed to JAX as ``JAX_PLATFORMS``)."""
+
+
+def _device_peak_mb() -> float | None:
+    """Return the peak bytes in use on the first JAX device in MiB, if the backend reports it.
+
+    GPU and TPU backends report ``peak_bytes_in_use`` through ``Device.memory_stats()``; the CPU
+    backend returns ``None`` (its memory is in ``peak_rss_mb``).
+    """
+    import jax
+
+    stats = jax.devices()[0].memory_stats()
+    if not stats or "peak_bytes_in_use" not in stats:
+        return None
+    return float(stats["peak_bytes_in_use"]) / 1024.0**2
 
 
 def _run_worker(
@@ -154,9 +177,10 @@ def _run_worker(
     quadpts: int,
     theta_lim: tuple[float, float],
     warmup_dtype: str | None = None,
+    jax_platform: str = "cpu",
 ) -> dict[str, Any]:
     """Execute one cold + ``warm_repeats`` warm fits inside the current (fresh) process."""
-    os.environ["JAX_PLATFORMS"] = "cpu"
+    os.environ["JAX_PLATFORMS"] = jax_platform
     import jax
 
     jax.config.update("jax_enable_x64", True)  # type: ignore[no-untyped-call]
@@ -183,7 +207,9 @@ def _run_worker(
         anderson=anderson,
         warmup_dtype=warmup_dtype,  # type: ignore[arg-type]
     )
-    quad = Quadrature.equispaced(quadpts, bounds=theta_lim)
+    # Multidimensional cases keep the default product grid (31 points per dimension for 2 factors,
+    # 15 for 3 on [-6, 6], as mirt's select_quadpts); 61 points per dimension would be 61^D nodes.
+    quad = Quadrature.equispaced(quadpts, bounds=theta_lim) if case.n_factors == 1 else None
     se_opt: Literal["oakes"] | None = None if se_arg == "none" else "oakes"
 
     def _one_call() -> tuple[float, Any, list[str]]:
@@ -205,10 +231,16 @@ def _run_worker(
 
     cold_s, cold_res, cold_warnings = _one_call()
     warm_runs_s: list[float] = []
+    loglik_spread = 0.0
+    # CPU runs repeat bit for bit; GPU reductions are not deterministic, so repeated fits there can
+    # differ in the last digits (and a float32 warmup can then switch to float64 one iteration
+    # earlier or later). The spread is recorded, and only a difference no rounding explains fails.
+    tolerance = (1e-10 if jax_platform == "cpu" else 1e-6) * max(1.0, abs(cold_res.loglik))
     for _ in range(warm_repeats):
         dt, warm_res, _ = _one_call()
         warm_runs_s.append(dt)
-        if abs(warm_res.loglik - cold_res.loglik) > 1e-10 * max(1.0, abs(cold_res.loglik)):
+        loglik_spread = max(loglik_spread, abs(warm_res.loglik - cold_res.loglik))
+        if loglik_spread > tolerance:
             raise RuntimeError(
                 f"Cold/warm loglik mismatch for {case_name}: {cold_res.loglik} vs {warm_res.loglik}"
             )
@@ -225,6 +257,7 @@ def _run_worker(
         "warm_runs_s": warm_runs_s,
         "compile_s": cold_s - statistics.median(warm_runs_s),
         "peak_rss_mb": _peak_rss_mb(),
+        "device_peak_mb": _device_peak_mb(),
         "n_iter": int(cold_res.n_iter),
         "warmup_dtype": warmup_dtype,
         "n_warmup_iter": int(getattr(cold_res, "n_warmup_iter", 0)),
@@ -232,6 +265,7 @@ def _run_worker(
         "n_safeguards": int(cold_res.n_safeguards),
         "converged": bool(cold_res.converged),
         "loglik": float(cold_res.loglik),
+        "loglik_spread": loglik_spread,
         "n_params": int(cold_res.n_params),
         "n_obs": int(cold_res.n_obs),
         "warnings": cold_warnings,
@@ -249,8 +283,9 @@ def _collect_meta(
     quick: bool,
     jax_devices: list[str],
     warmup_dtype: str | None = None,
+    jax_platform: str = "cpu",
 ) -> dict[str, Any]:
-    os.environ["JAX_PLATFORMS"] = "cpu"
+    os.environ["JAX_PLATFORMS"] = jax_platform
     import jax
     import numpy as np
     import pandas as pd
@@ -272,8 +307,9 @@ def _collect_meta(
         "numpy_version": np.__version__,
         "scipy_version": scipy.__version__,
         "pandas_version": pd.__version__,
-        "jax_platforms": "cpu",
+        "jax_platforms": jax_platform,
         "jax_devices": jax_devices or [repr(d) for d in jax.devices()],
+        "device_kind": jax.devices()[0].device_kind,
         "settings": {
             "tol": tol,
             "max_iter": max_iter,
@@ -301,6 +337,7 @@ def run_benchmark(
     modes: Sequence[str] = ("plain", "squarem"),
     se_list: Sequence[SEArg] = ("none", "oakes"),
     warmup_dtype: str | None = None,
+    jax_platform: str = "cpu",
 ) -> dict[str, Any]:
     """Run all flexpyirt benchmark configurations and write raw JSON output."""
     manifest_path = data_dir / "manifest.json"
@@ -311,8 +348,9 @@ def run_benchmark(
     manifest_by_name = {entry["name"]: entry for entry in manifest["cases"]}
 
     script_path = Path(__file__).resolve()
-    env = {**os.environ, "JAX_PLATFORMS": "cpu"}
+    env = {**os.environ, "JAX_PLATFORMS": jax_platform}
     records: list[dict[str, Any]] = []
+    failures: list[dict[str, Any]] = []
     jax_devices: list[str] = []
 
     for case in cases:
@@ -343,16 +381,21 @@ def run_benchmark(
                     "--theta-lim",
                     str(theta_lim[0]),
                     str(theta_lim[1]),
+                    "--platform",
+                    jax_platform,
                 ]
                 if warmup_dtype is not None:
                     cmd += ["--warmup-dtype", warmup_dtype]
-                proc = subprocess.run(
-                    cmd,
-                    check=True,
-                    capture_output=True,
-                    text=True,
-                    env=env,
-                )
+                proc = subprocess.run(cmd, capture_output=True, text=True, env=env)
+                if proc.returncode != 0:
+                    # Keep the other configurations: record the failure and its error, go on.
+                    tail = proc.stderr.strip().splitlines()[-20:]
+                    print(f"{case.name:24s} se={se_arg:5s} {mode:8s} FAILED", flush=True)
+                    print("\n".join(tail), file=sys.stderr, flush=True)
+                    failures.append(
+                        {"case": case.name, "mode": mode, "se": se_arg, "error": "\n".join(tail)}
+                    )
+                    continue
                 # Take the last non-empty line in case JAX prints startup notes to stdout.
                 lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
                 rec = json.loads(lines[-1])
@@ -361,6 +404,8 @@ def run_benchmark(
                 records.append(rec)
                 if verbose:
                     warn_tag = f" [warnings={len(rec['warnings'])}]" if rec["warnings"] else ""
+                    if rec.get("device_peak_mb") is not None:
+                        warn_tag = f" dev={rec['device_peak_mb']:.0f}MB" + warn_tag
                     print(
                         f"{case.name:24s} se={se_arg:5s} {mode:8s} "
                         f"cold={rec['cold_s']:6.3f}s warm={rec['warm_s']:6.3f}s "
@@ -380,9 +425,11 @@ def run_benchmark(
             quick=quick,
             jax_devices=jax_devices,
             warmup_dtype=warmup_dtype,
+            jax_platform=jax_platform,
         ),
         "cases": [manifest_by_name[c.name] for c in cases if c.name in manifest_by_name],
         "runs": records,
+        "failures": failures,
     }
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
@@ -408,6 +455,11 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--many-groups",
         action="store_true",
         help="Run only the many-group cases (G = 10, 50, 200; DESIGN.md §26).",
+    )
+    parser.add_argument(
+        "--scaling",
+        action="store_true",
+        help="Run only the larger and multidimensional cases (benchmarks/GPU.md).",
     )
     parser.add_argument(
         "--repeats",
@@ -445,6 +497,12 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default=None,
         help="Run every fit with BAEM(warmup_dtype=...) (float32 warmup, then float64).",
     )
+    parser.add_argument(
+        "--platform",
+        choices=PLATFORMS,
+        default="cpu",
+        help="JAX backend (JAX_PLATFORMS) of every worker (default: cpu).",
+    )
     # Internal worker flags
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--case", type=str, default=None, help=argparse.SUPPRESS)
@@ -475,6 +533,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             quadpts=args.quadpts,
             theta_lim=theta_lim,
             warmup_dtype=args.warmup_dtype,
+            jax_platform=args.platform,
         )
         print(json.dumps(rec))
         return
@@ -482,8 +541,10 @@ def main(argv: Sequence[str] | None = None) -> None:
     repeats = (1 if args.quick else DEFAULT_WARM_REPEATS) if args.repeats is None else args.repeats
     if not args.quick and repeats < 3:
         raise SystemExit("Full benchmark requires --repeats >= 3 (use --quick for 1 repeat).")
-    cases = resolve_cases(args.cases, quick=args.quick, many_groups=args.many_groups)
-    run_benchmark(
+    cases = resolve_cases(
+        args.cases, quick=args.quick, many_groups=args.many_groups, scaling=args.scaling
+    )
+    payload = run_benchmark(
         cases,
         data_dir=args.data_dir,
         out_path=args.out,
@@ -496,7 +557,10 @@ def main(argv: Sequence[str] | None = None) -> None:
         modes=args.modes,
         se_list=args.se_list,
         warmup_dtype=args.warmup_dtype,
+        jax_platform=args.platform,
     )
+    if payload["failures"]:
+        raise SystemExit(f"{len(payload['failures'])} configuration(s) failed; see 'failures'.")
 
 
 if __name__ == "__main__":
