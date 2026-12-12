@@ -40,6 +40,7 @@ from benchmarks.data import (  # noqa: E402
     DEFAULT_DATA_DIR,
     BenchmarkCase,
     generate_datasets,
+    mirt_blocks,
     resolve_cases,
 )
 
@@ -131,6 +132,8 @@ def _build_spec(case: BenchmarkCase) -> Any:
             .with_groups(latents)
             .equal_across_groups(items=case.anchors)
         )
+    if case.model == "mirt_2pl":
+        return Model.uniform(TwoPL(), items=items).with_factors(mirt_blocks(case))
     raise ValueError(f"Unknown model kind: {case.model}")
 
 
@@ -204,7 +207,9 @@ def _run_worker(
         anderson=anderson,
         warmup_dtype=warmup_dtype,  # type: ignore[arg-type]
     )
-    quad = Quadrature.equispaced(quadpts, bounds=theta_lim)
+    # Multidimensional cases keep the default product grid (31 points per dimension for 2 factors,
+    # 15 for 3 on [-6, 6], as mirt's select_quadpts); 61 points per dimension would be 61^D nodes.
+    quad = Quadrature.equispaced(quadpts, bounds=theta_lim) if case.n_factors == 1 else None
     se_opt: Literal["oakes"] | None = None if se_arg == "none" else "oakes"
 
     def _one_call() -> tuple[float, Any, list[str]]:
@@ -440,6 +445,11 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="Run only the many-group cases (G = 10, 50, 200; DESIGN.md §26).",
     )
     parser.add_argument(
+        "--scaling",
+        action="store_true",
+        help="Run only the larger and multidimensional cases (benchmarks/GPU.md).",
+    )
+    parser.add_argument(
         "--repeats",
         type=int,
         default=None,
@@ -519,7 +529,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     repeats = (1 if args.quick else DEFAULT_WARM_REPEATS) if args.repeats is None else args.repeats
     if not args.quick and repeats < 3:
         raise SystemExit("Full benchmark requires --repeats >= 3 (use --quick for 1 repeat).")
-    cases = resolve_cases(args.cases, quick=args.quick, many_groups=args.many_groups)
+    cases = resolve_cases(
+        args.cases, quick=args.quick, many_groups=args.many_groups, scaling=args.scaling
+    )
     run_benchmark(
         cases,
         data_dir=args.data_dir,
