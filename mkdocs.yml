@@ -43,6 +43,7 @@ nav:
   - Tutorials: https://github.com/takuizum/flexpyirt-tutorials
   - Features: features.md
   - Comparison with other libraries: comparison.md
+  - Performance: performance.md
   - Theory: theory.md
   - API reference: reference.md
   - Accuracy and validation: accuracy.md
@@ -73,6 +74,7 @@ plugins:
             Tutorials: チュートリアル
             Features: 機能一覧
             Comparison with other libraries: ほかのライブラリとの比較
+            Performance: 計算速度
             Theory: 理論
             API reference: API リファレンス
             Accuracy and validation: 精度と検証
