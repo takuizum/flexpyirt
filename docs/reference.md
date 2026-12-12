@@ -1798,9 +1798,7 @@ for 3PL/4PL asymptotes `g` and `u`.
 **Example**
 
 ```python
-beta_prior = fp.Model.uniform(fp.ThreePL(), items=items).prior(
-    param="g", dist=fp.BetaPrior(5, 17)
-)
+beta_prior = fp.Model.uniform(fp.ThreePL(), items=items).prior(param="g", dist=fp.BetaPrior(5, 17))
 ```
 
 ### `LogitNormalPrior`
@@ -4218,9 +4216,7 @@ more groups and `Normal` latent distributions. The nodes are fixed within a stag
 
 ```python
 res_gh = fp.fit(spec, data, quadrature=fp.Quadrature.gauss_hermite(21), se=None)
-res_wide = fp.fit(
-    spec, data, quadrature=fp.Quadrature.equispaced(101, bounds=(-8.0, 8.0)), se=None
-)
+res_wide = fp.fit(spec, data, quadrature=fp.Quadrature.equispaced(101, bounds=(-8.0, 8.0)), se=None)
 print(res.loglik, res_gh.loglik, res_wide.loglik)
 ```
 

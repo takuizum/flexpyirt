@@ -1668,9 +1668,7 @@ logit ヤコビアンなし）。正の有限な `a`, `b` が必要。3PL / 4PL 
 **例**
 
 ```python
-beta_prior = fp.Model.uniform(fp.ThreePL(), items=items).prior(
-    param="g", dist=fp.BetaPrior(5, 17)
-)
+beta_prior = fp.Model.uniform(fp.ThreePL(), items=items).prior(param="g", dist=fp.BetaPrior(5, 17))
 ```
 
 ### `LogitNormalPrior`
@@ -3903,9 +3901,7 @@ mirt の既定と同じく、1 因子で 61 点、2 因子で各軸 31 点（$31
 
 ```python
 res_gh = fp.fit(spec, data, quadrature=fp.Quadrature.gauss_hermite(21), se=None)
-res_wide = fp.fit(
-    spec, data, quadrature=fp.Quadrature.equispaced(101, bounds=(-8.0, 8.0)), se=None
-)
+res_wide = fp.fit(spec, data, quadrature=fp.Quadrature.equispaced(101, bounds=(-8.0, 8.0)), se=None)
 print(res.loglik, res_gh.loglik, res_wide.loglik)
 ```
 
