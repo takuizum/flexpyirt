@@ -213,7 +213,7 @@ $0,\dots,K_j-1$ の残差、$W_{ij}$ はその条件付き分散（[`FitResult.p
 
 ```text
 person_fit(data, *, method="EAP", group=None, item_names=None,
-           statistics=("lz", "infit", "outfit"), covariates=None) -> DataFrame
+           statistics=("lz", "infit", "outfit"), covariates=None, progress=False) -> DataFrame
 ```
 
 各受験者の能力推定値での受験者適合度（[ガイド 5 節](guide.ja.md#受験者適合度と-infit--outfit)）。
@@ -235,6 +235,7 @@ person_fit(data, *, method="EAP", group=None, item_names=None,
 | `item_names` | `data` が配列のときの列名 |
 | `statistics` | `"lz"`・`"lz_star"`・`"infit"`・`"outfit"` のいずれか（既定 `("lz", "infit", "outfit")`） |
 | `covariates` | 潜在回帰の推定では必須: `data` の各行の共変量。EAP と MAP は各受験者の事前分布を使う |
+| `progress` | 実行中の段階（推定、統計量）を標準エラー出力に表示し、終わると要約行を表示する（既定 `False`）。表は変わらない |
 
 **戻り値**: 受験者 1 人 1 行の `DataFrame`（`data` が DataFrame ならインデックスを引き継ぐ）。`theta` に続けて、要求した
 統計量の `lz`・`lz_star`・`infit`・`z_infit`・`outfit`・`z_outfit` と `n_items`（回答した項目数）。推定値が有限でない行

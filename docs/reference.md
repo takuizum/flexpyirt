@@ -239,7 +239,7 @@ non-positive `min_cell`; for infit / outfit: multidimensional models or another 
 
 ```text
 person_fit(data, *, method="EAP", group=None, item_names=None,
-           statistics=("lz", "infit", "outfit"), covariates=None) -> DataFrame
+           statistics=("lz", "infit", "outfit"), covariates=None, progress=False) -> DataFrame
 ```
 
 Person fit at each respondent's ability estimate ([guide section 5](guide.md#person-fit-and-infit--outfit)).
@@ -262,6 +262,7 @@ With $A$ the answered items and $P_{jk}=P_{jk}(\hat\theta)$:
 | `item_names` | Column names when `data` is an array |
 | `statistics` | Any of `"lz"`, `"lz_star"`, `"infit"`, `"outfit"` (default `("lz", "infit", "outfit")`) |
 | `covariates` | For a latent-regression fit (required then): the covariates of the rows of `data`; EAP and MAP use each respondent's prior |
+| `progress` | Show the stage (scoring, statistics) on standard error, then a summary line (default `False`); the table is unchanged |
 
 **Returns**: `DataFrame`, one row per respondent (index follows `data` when it is a DataFrame):
 `theta`, then `lz`, `lz_star`, `infit`, `z_infit`, `outfit`, `z_outfit` for the requested

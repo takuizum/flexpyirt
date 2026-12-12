@@ -3627,7 +3627,7 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 1. **問題。** EM、DIF の再推定、モデルに基づく平行分析の反復は数分かかることがあり、終わるまで何も表示されなかった。
    EM は全体が `lax.while_loop` の中で走る（§4.6）ので、Python のループから反復を報告できない。
 2. **決定: キーワード引数 `progress: bool = False`** を `fit()`、`dif()`、`dif_screen()`、
-   `model_parallel_analysis()`、`dimensionality()`、`m2()`、`item_fit()` に足す。`BAEM` のフィールドにはしない。表示だけを変えて推定値は変えず、
+   `model_parallel_analysis()`、`dimensionality()`、`m2()`、`item_fit()`、`person_fit()` に足す。`BAEM` のフィールドにはしない。表示だけを変えて推定値は変えず、
    `BAEM` は結果と JSON に保存されるため。出力先は `sys.stderr`（書き込むたびに参照するので、pytest の `capsys` や
    Jupyter のストリーム捕捉でも見える）。処理ごとに 1 行の状態表示を `\r` で上書きし、最後に要約行で終える。
    更新は 0.1 秒に 1 回に間引き、最後の状態は必ず書く。依存は増やさない（tqdm は使わない）。
@@ -3645,9 +3645,9 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
    ラウンドと、まとめてまたは 1 つずつ推定する推定の番号（と項目）を表示する。`model_parallel_analysis()` は反復の回数、
    `dimensionality()` は実行中の診断名を表示し、`progress` を `model_parallel_analysis()` に渡す。
    内側の `fit()` は `progress=False` で呼ぶので、同時に 1 つの処理だけが行を使う。
-5. **1 回で終わる計算。** `m2()` と `item_fit()` には数えるループがないので、行には段階を表示する。`m2()` は周辺とヤコビ行列、
+5. **1 回で終わる計算。** `m2()`、`item_fit()`、`person_fit()` には数えるループがないので、行には段階を表示する。`m2()` は周辺とヤコビ行列、
    群ごとの周辺の共分散、2 次形式、帰無モデル。`item_fit()` は期待表、続いて S-X2 を項目（と群）ごとに、最後に infit / outfit の
-   ための推定。`_m2.m2_statistic` は表示行を受け取る（`None` なら何も表示しない）。
+   ための推定。`person_fit()` は推定、続いて統計量。`_m2.m2_statistic` は表示行を受け取る（`None` なら何も表示しない）。
 6. **テスト。** `tests/test_progress.py`: 進捗の有無で推定値が同じこと、状態行と要約行が出ること（通常の EM、SQUAREM、
    EH の SQUAREM、DIF、平行分析）、表示器なしのコールバックが何もしないこと。
 

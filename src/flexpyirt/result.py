@@ -1320,6 +1320,7 @@ class FitResult:
         item_names: list[str] | None = None,
         statistics: PersonFitStatistic | Sequence[PersonFitStatistic] = ("lz", "infit", "outfit"),
         covariates: Any = None,
+        progress: bool = False,
     ) -> pd.DataFrame:
         r"""Person fit: :math:`l_z`, :math:`l_z^*` and person infit / outfit (DESIGN.md §25).
 
@@ -1381,6 +1382,10 @@ class FitResult:
             Latent-regression covariates of each respondent (required for a model from
             :meth:`Model.with_latent_regression`, as in :func:`fit`); every respondent's own
             prior is used.
+        progress : bool, default False
+            If ``True``, show on ``sys.stderr`` whether the respondents are being scored or the
+            statistics computed (one line rewritten in place), then a summary line. The table is
+            unchanged.
 
         Returns
         -------
@@ -1401,15 +1406,23 @@ class FitResult:
             ``"lz_star"`` with ``method="EAP"``.
         """
         check_x64()
+        check_progress(progress)
         stats = _check_statistics(statistics, _PERSON_FIT_STATISTICS, "person_fit()")
         if "lz_star" in stats and method not in _LZ_STAR_CORRECTION:
             raise SpecificationError(
                 f"'lz_star' corrects for an ML, MAP or WLE ability estimate; method={method!r} "
                 "has no estimating equation (use method='ML', 'MAP' or 'WLE')."
             )
-        theta, per_row, _, _ = self._residual_rows(
-            data, method=method, group=group, item_names=item_names, covariates=covariates
-        )
+        with progress_line("Person fit", enabled=progress) as line:
+            theta, per_row, _, _ = self._residual_rows(
+                data,
+                method=method,
+                group=group,
+                item_names=item_names,
+                covariates=covariates,
+                line=line,
+            )
+            line.close("done")
         out: dict[str, np.ndarray] = {"theta": theta}
         if "lz" in stats:
             out["lz"] = per_row["lz"]
@@ -1436,6 +1449,7 @@ class FitResult:
         item_names: list[str] | None,
         theta: np.ndarray | None = None,
         covariates: Any = None,
+        line: ProgressLine | None = None,
     ) -> tuple[np.ndarray, dict[str, np.ndarray], np.ndarray, list[Any]]:
         """Ability estimates and per-row person-fit quantities (DESIGN.md §25).
 
@@ -1457,10 +1471,14 @@ class FitResult:
         y = coerce_responses(data, model, item_names=item_names)
         x = coerce_covariates(covariates, model, y.shape[0])
         if theta is None:
+            if line is not None:
+                line.update(f"scoring respondents ({method})", force=True)
             theta = self.score(
                 data, method=method, group=group, item_names=item_names, covariates=x
             )["theta"].to_numpy()
         theta = np.asarray(theta, dtype=np.float64)
+        if line is not None:
+            line.update("person statistics", force=True)
         codes, group_names = coerce_groups(group, model, y.shape[0], require_all=False)
         # With covariates, rows merge only with equal covariates, so that each pattern has one
         # estimate (DESIGN.md §34.14).

@@ -211,3 +211,19 @@ def test_item_fit_progress(capsys: pytest.CaptureFixture[str]) -> None:
     assert _lines(err)[-1].startswith("Item fit: done")
     with pytest.raises(SpecificationError, match="progress must be a bool"):
         res.item_fit(df, progress=1)  # type: ignore[arg-type]
+
+
+@pytest.mark.slow
+def test_person_fit_progress(capsys: pytest.CaptureFixture[str]) -> None:
+    df, _ = _data()
+    res = fit(Model.uniform(TwoPL(), items=ITEMS), df, se=None)
+    quiet = res.person_fit(df)
+    capsys.readouterr()
+    loud = res.person_fit(df, progress=True)
+    err = capsys.readouterr().err
+    pd.testing.assert_frame_equal(loud, quiet)
+    assert "Person fit: scoring respondents (EAP)" in err
+    assert "Person fit: person statistics" in err
+    assert _lines(err)[-1].startswith("Person fit: done")
+    with pytest.raises(SpecificationError, match="progress must be a bool"):
+        res.person_fit(df, progress=1)  # type: ignore[arg-type]

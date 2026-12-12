@@ -274,7 +274,7 @@ EM: converged after 21 iterations, log-lik -5321.0412 (2.4 s)
 
 `FitResult.dif()`、`dif_screen()`、`model_parallel_analysis()`、`dimensionality()` も `progress=True` を受け付け、
 実行中の再推定・ラウンド・反復を表示する（内側の推定は何も表示しない）。`FitResult.m2()`（ヤコビ行列・周辺の共分散・帰無モデルなどの段階）と
-`FitResult.item_fit()`（統計量と項目）も同じ。
+`FitResult.item_fit()`（統計量と項目）、`FitResult.person_fit()`（推定か統計量か）も同じ。
 
 ### 標本ウェイト
 

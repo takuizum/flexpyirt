@@ -4769,7 +4769,7 @@ two groups.
    for minutes, and nothing was printed until they returned. EM runs entirely inside
    `lax.while_loop` (§4.6), so a Python loop cannot report its iterations.
 2. **Decision: a keyword `progress: bool = False`** on `fit()`, `dif()`, `dif_screen()`,
-   `model_parallel_analysis()`, `dimensionality()`, `m2()` and `item_fit()`. It is not a `BAEM` field: it changes
+   `model_parallel_analysis()`, `dimensionality()`, `m2()`, `item_fit()` and `person_fit()`. It is not a `BAEM` field: it changes
    only what is printed, not the estimate, and `BAEM` is stored in the result and its JSON.
    Output goes to `sys.stderr` (looked up at write time, so pytest's `capsys` and Jupyter's
    stream capture see it), one status line per task rewritten in place with `\r`, and ended by
@@ -4794,11 +4794,11 @@ two groups.
    `model_parallel_analysis()` reports the replication count; `dimensionality()` reports
    which diagnostic is running and passes `progress` on to `model_parallel_analysis()`.
    Inner `fit()` calls run with `progress=False`, so one task owns the line at a time.
-5. **One-shot computations.** `m2()` and `item_fit()` have no loop to count, so the line names the
+5. **One-shot computations.** `m2()`, `item_fit()` and `person_fit()` have no loop to count, so the line names the
    stage: for `m2()` the margins and Jacobian, the covariance of the margins per group, the
    quadratic form and the null model; for `item_fit()` the expected tables, then S-X2 item by
-   item (and group), then the scoring for infit / outfit. `_m2.m2_statistic` takes the line
-   (`None` prints nothing).
+   item (and group), then the scoring for infit / outfit; for `person_fit()` the scoring, then the statistics.
+   `_m2.m2_statistic` takes the line (`None` prints nothing).
 6. **Tests.** `tests/test_progress.py`: estimates are identical with and without progress, the
    status and summary lines are printed (plain EM, SQUAREM, EH SQUAREM, DIF, parallel analysis),
    and a callback without a reporter is a no-op.
