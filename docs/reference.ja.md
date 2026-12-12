@@ -326,7 +326,8 @@ mirt の既定との違いが 2 つある。`dentype = "EH"` / `"Davidian-k"` �
 
 ```text
 bootstrap(data, *, n_replicates=200, key, kind="parametric", group=None, item_names=None,
-          statistic=None, level=0.95, batch_size=None, weights=None, cluster=None) -> BootstrapResult
+          statistic=None, level=0.95, batch_size=None, weights=None, cluster=None,
+          progress=False) -> BootstrapResult
 ```
 
 推定に使ったデータと同じようにして作った `n_replicates` 組のデータで、バッチ推定によりまとめてモデルを推定し直す
@@ -346,6 +347,7 @@ EM の設定を使い、推定値から始める。
 | `batch_size` | int, 任意 | GPU / TPU で 1 チャンクにまとめて推定するモデルの数 |
 | `weights` | 配列, 任意 | 推定に使った標本ウェイト（ウェイト付きの推定結果では必須）。`"nonparametric"` のみ。反復はデザインベースのリスケーリング・ブートストラップ：各群（クラスタが群をまたぐときは 1 層）で $n$ 個のクラスタ（または回答者）から $n-1$ 個を復元抽出し、ウェイトに $\frac{n}{n-1}$ と選ばれた回数を掛ける（Rao, Wu & Yue, 1992） |
 | `cluster` | 配列, 任意 | 各行のクラスタ（`fit()` と同じ）。回答者の代わりにクラスタを再標本化する。`"nonparametric"` のみ |
+| `progress` | 実行中の段階（データの作成、推定、`statistic`）と反復の数を標準エラー出力に表示し、終わると要約行を表示する（既定 `False`）。結果は変わらない |
 
 **戻り値**: [`BootstrapResult`](#bootstrapresult)
 
@@ -431,7 +433,7 @@ Skinner, 1998）。
 
 ```text
 jsi(data, *, item_names=None, method="refit", newton_steps=1, tol=1e-8, max_iter=100,
-    covariates=None) -> JSIResult
+    covariates=None, progress=False) -> JSIResult
 ```
 
 単一群・1 次元・`Normal` 潜在分布で項目が 3 つ以上のモデルについて、Edwards, Houts & Cai (2018) のジャックナイフ
@@ -449,6 +451,7 @@ $$\mathrm{JSI}_{ji} = \frac{\hat a_i - \hat a_i^{(-j)}}{\mathrm{SE}(\hat a_i^{(-
 | `newton_steps` | `"newton"` のステップ数 |
 | `tol`, `max_iter` | `"refit"` の収束条件 |
 | `covariates` | 潜在回帰の推定では必須: `data` の各行の共変量。再推定も回帰を保つ |
+| `progress` | 除く項目を標準エラー出力に表示し、終わると要約行を表示する（既定 `False`）。結果は変わらない |
 
 近似は 15 項目程度から推定し直した値と 0.02 程度で一致する。10 項目未満では 1 項目を除いたときの推定値の変化が
 大きすぎるので、警告（`FlexpyirtWarning`）を出す。
@@ -1432,7 +1435,7 @@ $\mathbf A_t^{-\top}\mathbf a_{jt}$ の平均、位置は各項目の超平面 $
 screen_common_items(source, target, *, items=None, method="stocking_lord", symmetric=False,
                     statistic="robust_z", threshold=None, purify=True, removal="largest",
                     min_items=2, max_iter=10, source_group=None,
-                    target_group=None) -> CommonItemScreeningResult
+                    target_group=None, progress=False) -> CommonItemScreeningResult
 ```
 
 1 次元リンキングの共通項目に項目パラメータドリフトがないかを点検し、動いた項目を外してリンクし直す
@@ -1455,6 +1458,7 @@ $-d_{K-1}/((K-1)a)$。統計量が `threshold` を超える項目にフラグを
 | `min_items` | int | 除外の後に残すアンカー集合の最小の大きさ（既定 2） |
 | `max_iter` | int | 除外の段階数の上限（既定 10） |
 | `source_group`, `target_group` | str、省略可 | 多群の推定結果のときの群名 |
+| `progress` | bool | 除外の段階と残った項目数を標準エラー出力に表示し、終わると要約行を表示する（既定 `False`）。結果は変わらない |
 
 **戻り値**: [`CommonItemScreeningResult`](#commonitemscreeningresult)
 

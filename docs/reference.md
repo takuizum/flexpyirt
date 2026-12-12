@@ -370,7 +370,8 @@ flexpyirt on the fitted grid.
 
 ```text
 bootstrap(data, *, n_replicates=200, key, kind="parametric", group=None, item_names=None,
-          statistic=None, level=0.95, batch_size=None, weights=None, cluster=None) -> BootstrapResult
+          statistic=None, level=0.95, batch_size=None, weights=None, cluster=None,
+          progress=False) -> BootstrapResult
 ```
 
 Re-estimate the model on `n_replicates` data sets drawn like the fitting data, all together with
@@ -391,6 +392,7 @@ replicate uses the fit's parameter table and EM settings and starts from the est
 | `batch_size` | int, optional | Models estimated together per chunk on GPU / TPU |
 | `weights` | array, optional | The fit's sampling weights (required for a weighted fit); `"nonparametric"` only. The replicates are the design-based rescaling bootstrap: in each group (one stratum when clusters span groups) $n-1$ of the $n$ clusters, or respondents, are drawn with replacement and the weights multiplied by $\frac{n}{n-1}$ times the number of draws (Rao, Wu & Yue, 1992) |
 | `cluster` | array, optional | Cluster of each row, as in `fit()`; clusters are resampled instead of respondents. `"nonparametric"` only |
+| `progress` | Show the stage (drawing, estimating, `statistic`) and the replicate count on standard error, then a summary line (default `False`); the result is unchanged |
 
 **Returns**: [`BootstrapResult`](#bootstrapresult)
 
@@ -489,7 +491,7 @@ $\mathbf C$ the released restrictions (Boos, 1992; Rao, Scott & Skinner, 1998).
 
 ```text
 jsi(data, *, item_names=None, method="refit", newton_steps=1, tol=1e-8, max_iter=100,
-    covariates=None) -> JSIResult
+    covariates=None, progress=False) -> JSIResult
 ```
 
 Edwards, Houts & Cai's (2018) jackknife slope index for a single-group unidimensional model with
@@ -508,6 +510,7 @@ Items without a free slope give NaN. `data` is the fitting data.
 | `newton_steps` | Steps for `"newton"` |
 | `tol`, `max_iter` | Convergence of `"refit"` |
 | `covariates` | For a latent-regression fit (required then): the covariates of the rows of `data`; the refits keep the regression |
+| `progress` | Show which item is being left out on standard error, then a summary line (default `False`); the result is unchanged |
 
 The approximations agree with the refit to about 0.02 from 15 items on; with fewer than 10 items
 they warn (`FlexpyirtWarning`), because removing one item changes the estimates too much.
@@ -1601,7 +1604,7 @@ Returned by `link_multiple()`. Immutable.
 screen_common_items(source, target, *, items=None, method="stocking_lord", symmetric=False,
                     statistic="robust_z", threshold=None, purify=True, removal="largest",
                     min_items=2, max_iter=10, source_group=None,
-                    target_group=None) -> CommonItemScreeningResult
+                    target_group=None, progress=False) -> CommonItemScreeningResult
 ```
 
 Screen the common items of a unidimensional linking for item parameter drift and link again
@@ -1628,6 +1631,7 @@ a base-R recomputation on mirt calibrations (2PL; mixed 2PL + GRM + GPCM).
 | `min_items` | int | Smallest anchor set a removal may leave (default 2) |
 | `max_iter` | int | Maximum number of removal steps (default 10) |
 | `source_group`, `target_group` | str, optional | Group names for multiple-group fits |
+| `progress` | bool | Show the removal step and the number of items kept on standard error, then a summary line (default `False`); the result is unchanged |
 
 **Returns**: [`CommonItemScreeningResult`](#commonitemscreeningresult)
 

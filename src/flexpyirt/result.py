@@ -1819,6 +1819,7 @@ class FitResult:
         batch_size: int | None = None,
         weights: Any = None,
         cluster: Any = None,
+        progress: bool = False,
     ) -> BootstrapResult:
         r"""Bootstrap the fit; see :func:`flexpyirt.bootstrap.bootstrap` (DESIGN.md §36).
 
@@ -1829,7 +1830,8 @@ class FitResult:
         distribution and :math:`p`-value (Efron & Tibshirani, 1993; Tollenaar & Mooijaart,
         2003). ``statistic(fit, data)`` gets each replicate's fit and responses. With sampling
         weights or clusters (``weights=``, ``cluster=``, the fit's own), the nonparametric
-        bootstrap is the design-based rescaling bootstrap (Rao, Wu & Yue, 1992).
+        bootstrap is the design-based rescaling bootstrap (Rao, Wu & Yue, 1992). With
+        ``progress=True`` the stage and replicate count are shown on ``sys.stderr``.
         """
         self._require_unrotated("bootstrap()")
         from flexpyirt.bootstrap import bootstrap
@@ -1847,6 +1849,7 @@ class FitResult:
             batch_size=batch_size,
             weights=weights,
             cluster=cluster,
+            progress=progress,
         )
 
     @property
@@ -2055,6 +2058,7 @@ class FitResult:
         tol: float = 1e-8,
         max_iter: int = 100,
         covariates: Any = None,
+        progress: bool = False,
     ) -> JSIResult:
         r"""Jackknife slope index (Edwards, Houts & Cai, 2018; DESIGN.md §16.17).
 
@@ -2115,6 +2119,9 @@ class FitResult:
             Latent-regression covariates of each respondent (required for a model from
             :meth:`Model.with_latent_regression`, as in :func:`fit`); every respondent's own
             prior is used.
+        progress : bool, default False
+            If ``True``, show on ``sys.stderr`` which item is being left out (one line rewritten
+            in place), then a summary line. The result is unchanged.
 
         Returns
         -------
@@ -2139,6 +2146,7 @@ class FitResult:
         from flexpyirt.errors import ConvergenceWarning
 
         check_x64()
+        check_progress(progress)
         self._require_unweighted("jsi()")
         model = self._model
         if (
@@ -2218,32 +2226,35 @@ class FitResult:
                 rows = (item_col == LATENT_ITEM) & (param_col == f"delta_{testlet}")
                 for member in members:
                     dissolved[member] = rows
-        for j, name in removed:
-            dropped = dissolved.get(name, np.zeros(free.shape, dtype=bool))
-            keep = np.unique(fid[free & (item_col != name) & ~dropped])
-            if method == "one_step":
-                grad = np.zeros_like(eta)
-                grad[keep] = grads[j, keep]
-                eta_j = eta + vcov_full @ grad
-                se_j = se_full
-            else:
-                outcome = _jsi.newton_without(
-                    prob,
-                    eta,
-                    j,
-                    keep,
-                    max_steps=int(max_iter if method == "refit" else newton_steps),
-                    tol=tol if method == "refit" else None,
-                )
-                converged[j] = outcome.converged
-                eta_j = outcome.eta
-                se_j = np.full(eta.size, np.nan)
-                se_j[keep] = np.sqrt(np.clip(np.diag(outcome.vcov), 0.0, None))
-            for i in range(n_items):
-                sid = slope_id[i]
-                if i == j or sid < 0 or sid not in keep:
-                    continue
-                out[j, i] = (a_full[i] - eta_j[sid]) / se_j[sid]
+        with progress_line("JSI", enabled=progress) as line:
+            for j, name in removed:
+                line.update(f"item {j + 1}/{n_items} removed")
+                dropped = dissolved.get(name, np.zeros(free.shape, dtype=bool))
+                keep = np.unique(fid[free & (item_col != name) & ~dropped])
+                if method == "one_step":
+                    grad = np.zeros_like(eta)
+                    grad[keep] = grads[j, keep]
+                    eta_j = eta + vcov_full @ grad
+                    se_j = se_full
+                else:
+                    outcome = _jsi.newton_without(
+                        prob,
+                        eta,
+                        j,
+                        keep,
+                        max_steps=int(max_iter if method == "refit" else newton_steps),
+                        tol=tol if method == "refit" else None,
+                    )
+                    converged[j] = outcome.converged
+                    eta_j = outcome.eta
+                    se_j = np.full(eta.size, np.nan)
+                    se_j[keep] = np.sqrt(np.clip(np.diag(outcome.vcov), 0.0, None))
+                for i in range(n_items):
+                    sid = slope_id[i]
+                    if i == j or sid < 0 or sid not in keep:
+                        continue
+                    out[j, i] = (a_full[i] - eta_j[sid]) / se_j[sid]
+            line.close(f"{len(removed)} items removed")
         if not converged.all():
             bad = [names[k] for k in np.flatnonzero(~converged)]
             warnings.warn(
