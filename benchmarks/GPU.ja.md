@@ -85,7 +85,7 @@ colab stop -s fpb-l4
   数十分かかる見込み。
 - `run_remote.sh` は VM 上で次のことをする。
   1. uv を入れる（無ければ）。
-  2. `uv sync --frozen` でロックどおりの環境を作る。
+  2. `uv sync --frozen --no-dev` でロックどおりの環境を作る（開発用の依存は入れない）。
   3. ロックされた JAX と同じ版の `jax[cuda12]`（`JAX_CUDA_EXTRA=cuda13` で変えられる）か `jax[tpu]` を足す。
   4. `jax.devices()` でアクセラレータが見えることを確かめてから測る。見えなければその場で止まる。
 - **使い終わったら必ず `colab stop`。** 止めないとユニットを消費し続ける。
@@ -138,9 +138,14 @@ done
   `benchmarks/results/` にある手元の結果と別に比べる。
 - **GPU のメモリ確保。** JAX は既定で GPU メモリの 75% を最初に確保するので、`nvidia-smi` の使用量は実際の使用量ではない。
   `device_peak_mb` のほうを見る。
-- **Colab CLI で未確認の点。** 次の 3 つは CLI の文書から確かめられなかった。最初に `colab exec --help` で確かめる。
-  - `colab exec --timeout`：`colab run` では「出力のない時間の上限」で既定 30 秒、`0` で無制限。`exec` も同じと変更履歴にある。
-  - `colab upload` がディレクトリを扱えるか。扱えない前提で tarball にしている。
-  - カーネルの作業ディレクトリ。`/content` を絶対パスで書いている。
+- **Colab CLI の挙動（0.8.1 で確認）。**
+  - `colab exec --timeout` は出力のない時間の上限で、既定は 30 秒。`0` で無制限になる。計測中は長く出力が止まるので `0` にする。
+  - `colab upload` は 1 ファイルずつしか送れない。そのためソースは tarball にしている。
+  - カーネルの作業ディレクトリは文書に書かれていないので、`/content` を絶対パスで書いている。
+- **Colab の Python 環境。** Colab はシステム Python（`/usr`、3.13）を使うように uv を設定している。そのため `uv pip install` は、
+  何も指定しないと `.venv` ではなくシステム Python に入る。`run_remote.sh` は `--python .venv/bin/python` でインストール先を明示している。
+  プロジェクトの環境は `.python-version` に従い、VM の Python 3.12 で作られる。
+- **最初の実行（2026-12-11、T4、quick）。** VM は vCPU 2 個（Xeon 2.0 GHz）、ドライバは CUDA 13.0 対応で、`jax[cuda12]` で動いた。
+  CUDA 関連のライブラリ（`nvidia-nvshmem-cu12` だけで 650 MB）を毎回ダウンロードするので、計測の前に数分かかる。
 - **結果をコミットするとき。** 展開した `compare*.md` と `raw-*.json` を `benchmarks/results/<日付>-colab-<device>/` に置き、
   `README.ja.md` / `README.md` に 1 行の要約とリンクを足す。tarball とソースの tarball（`benchmarks/data/`）はコミットしない。

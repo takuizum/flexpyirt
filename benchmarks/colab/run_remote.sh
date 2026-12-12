@@ -30,11 +30,14 @@ export PATH="$HOME/.local/bin:$PATH"
 if ! command -v uv >/dev/null 2>&1; then
     curl -LsSf https://astral.sh/uv/install.sh | sh
 fi
-uv sync --frozen
+uv sync --frozen --no-dev
+# Name the project venv explicitly: Colab sets UV_SYSTEM_PYTHON, so a bare `uv pip` would install
+# into the system Python (/usr) instead of .venv.
+venv_python="$root/.venv/bin/python"
 jax_version="$(uv run --no-sync python -c 'import jax; print(jax.__version__)')"
 case "$platform" in
-    cuda) uv pip install "jax[${JAX_CUDA_EXTRA:-cuda12}]==${jax_version}" ;;
-    tpu) uv pip install "jax[tpu]==${jax_version}" ;;
+    cuda) uv pip install --python "$venv_python" "jax[${JAX_CUDA_EXTRA:-cuda12}]==${jax_version}" ;;
+    tpu) uv pip install --python "$venv_python" "jax[tpu]==${jax_version}" ;;
 esac
 
 # Fail now (not after the first suite) if the accelerator is not visible to JAX.
@@ -55,7 +58,7 @@ echo "platform=$platform device_kind=$kind mode=$mode -> $out"
     echo "mode: $mode"
     echo "date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
     echo "jax: $jax_version"
-    uv pip list 2>/dev/null | grep -Ei '^(jax|jaxlib|libtpu|nvidia-|numpy|scipy|pandas|flexpy)' || true
+    uv pip list --python "$venv_python" 2>/dev/null | grep -Ei '^(jax|jaxlib|libtpu|nvidia-|numpy|scipy|pandas|flexpy)' || true
 } >"$out/environment.txt"
 command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi >"$out/nvidia-smi.txt" 2>&1 || true
 command -v lscpu >/dev/null 2>&1 && lscpu >"$out/lscpu.txt" 2>&1 || true
@@ -104,17 +107,23 @@ if [ "$mode" = full ]; then
             --many-groups --se-list none --platform "$p" --out "$out/raw-manygroups-$p.json"
         uv run --no-sync python benchmarks/report.py --flex "$out/raw-manygroups-$p.json" --no-mirt \
             --results-dir "$out" --stem "manygroups-$p"
+        # 5. Larger and multidimensional fits (2PL 100000 x 50; 2- and 3-factor 2PL).
+        run "scaling-$p" uv run --no-sync python benchmarks/run_flexpyirt.py --scaling \
+            --data-dir benchmarks/data/scaling --platform "$p" --out "$out/raw-scaling-$p.json"
+        uv run --no-sync python benchmarks/report.py --flex "$out/raw-scaling-$p.json" --no-mirt \
+            --results-dir "$out" --stem "scaling-$p"
     done
 fi
 
 if [ "$platform" != cpu ]; then
-    # 5. Accelerator against the same-VM CPU: speedup, iterations and |dlogL| per fit.
+    # 6. Accelerator against the same-VM CPU: speedup, iterations and |dlogL| per fit.
     compare() { uv run --no-sync python benchmarks/colab/compare.py "$out/raw-$1.json" "$out/raw-$2.json" \
         --out "$out/$3.md"; }
     compare flex-cpu "flex-$platform" compare
     compare flex-cpu "flex-$platform-warmup" compare-warmup
     if [ "$mode" = full ]; then
         compare manygroups-cpu "manygroups-$platform" compare-manygroups
+        compare scaling-cpu "scaling-$platform" compare-scaling
     fi
 fi
 

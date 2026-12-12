@@ -95,7 +95,7 @@ colab stop -s fpb-l4
   tens of minutes.
 - On the VM, `run_remote.sh` does the following:
   1. Installs uv if it is missing.
-  2. Builds the locked environment with `uv sync --frozen`.
+  2. Builds the locked environment with `uv sync --frozen --no-dev` (no development dependencies).
   3. Adds `jax[cuda12]` (change it with `JAX_CUDA_EXTRA=cuda13`) or `jax[tpu]` at the locked JAX
      version.
   4. Checks with `jax.devices()` that the accelerator is visible before measuring, and stops at
@@ -156,12 +156,18 @@ What to look for:
   my Mac?" is a separate comparison against the local results in `benchmarks/results/`.
 - **GPU memory preallocation.** By default JAX reserves 75% of GPU memory up front, so the usage shown
   by `nvidia-smi` is not what is actually used. Read `device_peak_mb` instead.
-- **Colab CLI points not confirmed.** The CLI docs did not settle the three points below; check them
-  first with `colab exec --help`.
-  - `colab exec --timeout`: for `colab run` it is a limit on time without output, default 30 s, with
-    `0` for no limit. The changelog says `exec` works the same way.
-  - Whether `colab upload` handles directories. The steps assume it does not and use a tarball.
-  - The kernel's working directory. The steps use absolute `/content` paths.
+- **Colab CLI behaviour (checked with 0.8.1).**
+  - `colab exec --timeout` limits the time without output, default 30 s, with `0` for no limit. The
+    benchmarks go quiet for long stretches, so use `0`.
+  - `colab upload` sends one file at a time, which is why the source goes as a tarball.
+  - The kernel's working directory is not documented, so the steps use absolute `/content` paths.
+- **Colab's Python environment.** Colab configures uv to use the system Python (`/usr`, 3.13), so a
+  bare `uv pip install` installs there instead of into `.venv`. `run_remote.sh` names the target with
+  `--python .venv/bin/python`. The project environment follows `.python-version` and is built on the
+  VM's Python 3.12.
+- **First run (2026-12-11, T4, quick).** The VM had 2 vCPUs (Xeon 2.0 GHz) and a driver for CUDA
+  13.0; `jax[cuda12]` worked. The CUDA libraries (`nvidia-nvshmem-cu12` alone is 650 MB) are
+  downloaded on every run, so setup takes a few minutes before measuring starts.
 - **Committing results.** Put the unpacked `compare*.md` and `raw-*.json` in
   `benchmarks/results/<date>-colab-<device>/` and add a one-line summary with a link to `README.md` /
   `README.ja.md`. Do not commit the tarballs or the source tarball (`benchmarks/data/`).
