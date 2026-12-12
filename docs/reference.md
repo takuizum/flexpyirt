@@ -189,7 +189,7 @@ multidimensional model or a latent distribution other than `Normal`.
 
 ```text
 item_fit(data, *, statistics=("s_x2",), method="EAP", min_cell=1.0, group=None,
-         item_names=None, covariates=None) -> DataFrame
+         item_names=None, covariates=None, progress=False) -> DataFrame
 ```
 
 Item fit: Orlando–Thissen S-X2 (the default) and infit / outfit
@@ -224,6 +224,7 @@ as in mirt (descriptive outside the Rasch family).
 | `group` | Group labels (required for a multiple-group model; statistics are computed within each group) |
 | `item_names` | Column names when `data` is an array |
 | `covariates` | For a latent-regression fit (required then): the covariates of the rows of `data`, as in `fit()`. The model-implied tables are sums over these persons' priors |
+| `progress` | Show the statistic and item being computed on standard error, then a summary line (default `False`); the table is unchanged |
 
 **Returns**: `DataFrame` with column `item`, then `s_x2`, `df`, `rmsea`
 ($\sqrt{\max(0, X^2/df-1)/(N-1)}$) and `p` for S-X2, `infit`, `z_infit` for infit and `outfit`,
@@ -238,7 +239,7 @@ non-positive `min_cell`; for infit / outfit: multidimensional models or another 
 
 ```text
 person_fit(data, *, method="EAP", group=None, item_names=None,
-           statistics=("lz", "infit", "outfit"), covariates=None) -> DataFrame
+           statistics=("lz", "infit", "outfit"), covariates=None, progress=False) -> DataFrame
 ```
 
 Person fit at each respondent's ability estimate ([guide section 5](guide.md#person-fit-and-infit--outfit)).
@@ -261,6 +262,7 @@ With $A$ the answered items and $P_{jk}=P_{jk}(\hat\theta)$:
 | `item_names` | Column names when `data` is an array |
 | `statistics` | Any of `"lz"`, `"lz_star"`, `"infit"`, `"outfit"` (default `("lz", "infit", "outfit")`) |
 | `covariates` | For a latent-regression fit (required then): the covariates of the rows of `data`; EAP and MAP use each respondent's prior |
+| `progress` | Show the stage (scoring, statistics) on standard error, then a summary line (default `False`); the table is unchanged |
 
 **Returns**: `DataFrame`, one row per respondent (index follows `data` when it is a DataFrame):
 `theta`, then `lz`, `lz_star`, `infit`, `z_infit`, `outfit`, `z_outfit` for the requested
@@ -274,7 +276,7 @@ with `method="EAP"`.
 #### `FitResult.m2`
 
 ```text
-m2(data, *, group=None, item_names=None, ci=0.90, covariates=None) -> DataFrame
+m2(data, *, group=None, item_names=None, ci=0.90, covariates=None, progress=False) -> DataFrame
 ```
 
 Limited-information goodness-of-fit statistic $M_2$ / $M_2^*$ of Maydeu-Olivares & Joe (2005, 2006)
@@ -298,6 +300,7 @@ at the MAP estimates with every free parameter counted in $k$, as in mirt
 | `group` | Group labels, one per row (required for a multiple-group model) |
 | `item_names` | Column names when `data` is an array |
 | `ci` | Confidence level strictly in `(0, 1)` for the RMSEA confidence interval (default `0.90`) |
+| `progress` | Show the stage that is running on standard error, then a summary line (default `False`); the result is unchanged |
 | `covariates` | For a latent-regression fit (required then, with complete data): the covariates of the rows of `data`. The model-implied margins average the persons' priors, $\Delta$ includes the coefficients, and $\Gamma$ is the average of the persons' own covariances |
 
 **Returns**: One-row `DataFrame` with columns `m2`, `df` ($J + \binom{J}{2} - k$), `p`, `rmsea`,

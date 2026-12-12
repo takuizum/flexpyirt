@@ -24,6 +24,7 @@ from scipy import optimize, stats
 
 from flexpyirt import _core
 from flexpyirt._core import CompiledProblem
+from flexpyirt._progress import ProgressLine
 from flexpyirt.errors import FlexpyirtWarning, SpecificationError
 
 __all__ = [
@@ -552,6 +553,7 @@ def m2_statistic(
     groups: np.ndarray | None = None,
     item_names: Sequence[str] | None = None,
     level: float = 0.90,
+    line: ProgressLine | None = None,
     _latent_in_delta: bool = True,
     _mirt_convention: bool = False,
 ) -> M2Result:
@@ -570,7 +572,9 @@ def m2_statistic(
     once), :math:`s = J + \binom{J}{2}`, and :math:`q = \text{n\_params}`. For one group with
     complete data this is :math:`N\,e^\top\Delta_c(\Delta_c^\top\Xi_2\Delta_c)^{-1}\Delta_c^\top e`.
 
-    ``groups`` holds each row's group code (default: all rows in group 0). By default
+    ``groups`` holds each row's group code (default: all rows in group 0). ``line`` is the
+    status line that reports the stage being computed (DESIGN.md §33); ``None`` prints nothing.
+    By default
     ``_latent_in_delta=True`` includes free latent parameters in :math:`\Delta`
     (Maydeu-Olivares & Joe, 2005, 2006); ``_latent_in_delta=False`` drops them while keeping
     them in ``df``, and ``_mirt_convention=True`` leaves the group rows of :math:`\Delta`
@@ -585,6 +589,11 @@ def m2_statistic(
     def all_margins(e: Array) -> Array:
         return jnp.concatenate([model_margins(prob, e, g) for g in range(n_groups)])
 
+    def stage(text: str) -> None:
+        if line is not None:
+            line.update(text, force=True)
+
+    stage("model margins and Jacobian")
     margins_all = np.asarray(all_margins(eta), dtype=float)
     jac = np.array(jax.jacfwd(all_margins)(eta), dtype=float)
     if not _latent_in_delta:
@@ -602,6 +611,7 @@ def m2_statistic(
     )
     resids, gammas, srmsr = [], [], []
     for g, smp in enumerate(samples):
+        stage(f"covariance of the margins, group {g + 1}/{n_groups}")
         margins = margins_all[g * s : (g + 1) * s]
         m1, m2 = (np.asarray(a, dtype=float) for a in conditional_moments(prob, eta, g))
         w = np.exp(log_w[g])
@@ -638,6 +648,7 @@ def m2_statistic(
         )
         stat = float("nan")
     else:
+        stage("quadratic form")
         comp, rank = _svd_complement(jac)
         if comp is None:
             warnings.warn(
@@ -663,6 +674,7 @@ def m2_statistic(
     tli_val = float("nan")
     cfi_val = float("nan")
     if df > 0 and np.isfinite(stat) and all(k == 2 for k in n_categories):
+        stage("null model")
         x2_null, df_null = _null_m2(samples, n_items, _mirt_convention)
         if np.isfinite(x2_null) and df_null > 0:
             if x2_null > stat:
