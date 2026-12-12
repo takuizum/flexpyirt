@@ -1119,6 +1119,10 @@ class FitResult:
             fits.
         item_names : list of str, optional
             Column names when ``data`` is an array.
+        covariates : DataFrame or array-like, optional
+            Latent-regression covariates of each respondent (required for a model from
+            :meth:`Model.with_latent_regression`, as in :func:`fit`); every respondent's own
+            prior is used.
 
         Returns
         -------
@@ -1328,6 +1332,10 @@ class FitResult:
         statistics : str or sequence of {"lz", "lz_star", "infit", "outfit"}
             Statistics to compute (default ``("lz", "infit", "outfit")``; a single name counts
             as one).
+        covariates : DataFrame or array-like, optional
+            Latent-regression covariates of each respondent (required for a model from
+            :meth:`Model.with_latent_regression`, as in :func:`fit`); every respondent's own
+            prior is used.
 
         Returns
         -------
@@ -1598,6 +1606,10 @@ class FitResult:
             Group labels (required for a multiple-group model).
         item_names : list of str, optional
             Column names when ``data`` is an array.
+        covariates : DataFrame or array-like, optional
+            Latent-regression covariates of each respondent (required for a model from
+            :meth:`Model.with_latent_regression`, as in :func:`fit`); every respondent's own
+            prior is used.
 
         Returns
         -------
@@ -2036,6 +2048,10 @@ class FitResult:
             Convergence tolerance on the largest step for ``method="refit"``.
         max_iter : int
             Maximum Newton steps for ``method="refit"``.
+        covariates : DataFrame or array-like, optional
+            Latent-regression covariates of each respondent (required for a model from
+            :meth:`Model.with_latent_regression`, as in :func:`fit`); every respondent's own
+            prior is used.
 
         Returns
         -------
@@ -2260,6 +2276,10 @@ class FitResult:
         ci : float, default 0.90
             Confidence level strictly in ``(0, 1)`` for the RMSEA confidence interval. The
             output columns follow ``ci`` (e.g. ``rmsea_5`` and ``rmsea_95`` for ``ci=0.90``).
+        covariates : DataFrame or array-like, optional
+            Latent-regression covariates of each respondent (required for a model from
+            :meth:`Model.with_latent_regression`, as in :func:`fit`); every respondent's own
+            prior is used.
 
         Returns
         -------

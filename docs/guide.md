@@ -205,12 +205,14 @@ res = fit(
   default.
 - **`anderson=True`**: enables Anderson acceleration of EM (Anderson, 1965; Henderson & Varadhan,
   2019), an alternative to `squarem=True` (set at most one). It combines the last five EM steps
-  into the next iterate, on the $\operatorname{logit}$ / $\log$ scales of the bounded parameters,
-  and costs one EM evaluation per iteration. A proposed iterate that leaves the bounds or lowers
-  the log-likelihood (log posterior with priors) is discarded and EM restarts from the last plain
-  EM step, so `history["loglik"]` never decreases (`n_safeguards` counts the restarts). It stops
-  when the change of the iterate and of the EM step from it are both below `tol` on two
-  accelerated iterations. On slowly converging models (many groups, 3PL, tight `tol`) it needs
+  into the next iterate, on the $\log$ scale for a parameter with one bound (such as a latent
+  variance) and on the natural scale for the others (parameters with two bounds, such as the
+  asymptotes, included), and costs one EM evaluation per iteration. A proposed iterate that
+  leaves the bounds or lowers the log-likelihood (log posterior with priors) is discarded and EM
+  restarts from the last plain EM step, so `history["loglik"]` never decreases (`n_safeguards`
+  counts the restarts). It stops when the change of the iterate and of the EM step from it are
+  both below `tol` on two accelerated iterations, or on 20 accepted iterations in a row when
+  proposals keep being discarded. On slowly converging models (many groups, 3PL, tight `tol`) it needs
   fewer EM evaluations than SQUAREM. Like every `tol`-based rule, it bounds the change per
   iteration, not the distance to the maximum; lower `tol` if you need the estimates closer.
 - **`m_step_scale="unconstrained"`** (default `"natural"`): runs the M-step's Newton steps on
@@ -243,10 +245,16 @@ res = fit(
   second program, so leave it off there. If the `float32` stage returns non-finite values, it is
   discarded with a `FlexpyirtWarning`. With a likelihood that has several maxima (`NormalMixture`,
   3PL) the warm start may end at a different maximum.
+- **`method=MHRM(...)`**: Metropolis–Hastings Robbins–Monro estimation (Cai, 2010) in place of EM,
+  for confirmatory and exploratory multidimensional models (not unidimensional, bifactor or
+  two-tier models). It needs `key=`, takes `se="louis"` (the default `"oakes"` is read as
+  `"louis"`) or `None`, and `quadrature` then only serves the result's `loglik`, scores and other
+  methods. See the [API reference](reference.md) for the settings.
 - **`quadrature`**: the latent-variable grid. The default is 61 equally spaced points on
   $[-6, 6]$ (mirt's default). See [section 13](#13-choosing-the-quadrature-grid) for when to
   widen it.
-- **`se`**: `"oakes"` (default), `"hessian"`, `"sandwich"`, `"crossprod"`, or `None` (skip); see
+- **`se`**: `"oakes"` (default), `"hessian"`, `"sandwich"`, `"crossprod"` (`"louis"` is for
+  `MHRM` only), or `None` (skip); see
   [section 6](#6-standard-errors).
 - **`n_starts`**, **`start_scale`**, **`key`**: estimate from several starting values at once and
   keep the best solution; see [Several starting values](#several-starting-values).
@@ -866,7 +874,6 @@ likelihood. Validated against an R recomputation (mirt refits with `survey.weigh
 | `"ML"` | Maximum likelihood & observed-information SE | $-\infty$ / $+\infty$, SE NaN | NaN, SE NaN | Prior-free score when reporting individual performance without shrinkage |
 | `"WLE"` | Weighted likelihood $\partial\log L/\partial\theta + I'(\theta)/(2I(\theta))=0$ & observed curvature SE (Warm, 1989; Firth, 1993) | Finite | NaN, SE NaN | Prior-free score with reduced finite-test bias and finite extreme scores |
 | `"PV"` | `n_draws` independent draws per respondent from the posterior (Mislevy, 1991), columns `pv1..pvM` | Finite | Drawn from the prior | Downstream population / regression analyses that must propagate measurement error |
-
 | `"EAPsum"` | Posterior mean & SD given the summed score instead of the response pattern (Thissen et al., 1995) | Finite | NaN, SE NaN | Scores that depend on the summed score only (score conversion tables) |
 
 - Bayesian methods (`"EAP"`, `"MAP"`, `"PV"`, `"EAPsum"`) use the respondent's group's estimated latent
@@ -1719,7 +1726,7 @@ print(round(res_gh.loglik - res.loglik, 6))  # differs from the 61-point equispa
 
 ## 14. Confirmatory multidimensional models
 
-Fit confirmatory 2- or 3-dimensional models with `.with_factors({...})`. Each entry maps a factor
+Fit confirmatory models with two to nine factors with `.with_factors({...})`. Each entry maps a factor
 name to the items loading on it; an item may load on several factors (cross-loading), and slopes on
 unloaded factors are fixed at `0`. Item parameters become `a1`…`aD` and `d` (`d1`… for GRM / GPCM /
 PCM), matching mirt's slope–intercept form $z = \mathbf a^\top\boldsymbol\theta + d$.
@@ -1728,7 +1735,10 @@ The latent distribution is multivariate normal with means fixed at `0`, variance
 variances free when all items are `Rasch` or `PCM`), and correlations free by default (matching
 mirt's `COV = F1*F2`; pass `correlated=False` for orthogonal factors). Product quadrature defaults
 to mirt's `select_quadpts` (31 points per dimension for 2 factors, 15 per dimension for 3 factors
-on $[-6, 6]$).
+on $[-6, 6]$). Four or more factors have no product grid: pass `quadrature=Quadrature.qmc()` (four
+or five factors) or `Quadrature.adaptive_qmc()` (up to nine). The examples below use two factors;
+scoring, standard errors and the other methods of this section are described for two and three
+factors.
 
 ```python
 a_mirt = np.array(
@@ -2540,6 +2550,8 @@ print(options[options["item"] == items[0]].round(3))
 | `ConvergenceWarning` | EM did not converge within `max_iter`, or SQUAREM fell back to plain EM on > 50% of iterations (at least 5 times) |
 | `HeywoodWarning` | A free item parameter ended within `1e-4` of a finite bound (e.g. `g` near 0 or `u` near 1 in 3PL/4PL) or a free slope has $\lvert a\rvert > 20$; or a `NormalMixture` component is degenerate; or a polychoric pair is at $\lvert\rho\rvert \to 1$ |
 | `NotPositiveDefiniteWarning` | A polychoric matrix was not positive definite and was smoothed |
+| `ScreeningWarning` | `screen_common_items()` stopped at `min_items` or `max_iter` with items still flagged |
+| `MissingDependencyError` | An optional dependency is missing (matplotlib for `flexpyirt.plotting`) |
 | `FlexpyirtWarning` | The information matrix is not positive definite (SEs are NaN), an anchor is a single parameter, `aic` / `bic` is accessed under MAP, or parallel-analysis replications (or model-based simulations) were skipped |
 
 Every exception derives from `flexpyirt.errors.FlexpyirtError` and every warning from

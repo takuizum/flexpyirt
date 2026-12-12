@@ -9,10 +9,12 @@ type: software
 title: "flexpyirt: Item response theory estimation in Python, built on JAX"
 abstract: >-
   flexpyirt estimates item response theory (IRT) models by marginal maximum likelihood with the
-  Bock–Aitkin EM algorithm, built on JAX. It supports dichotomous and polytomous item models,
-  multiple-group calibration, fixed item parameter calibration, multidimensional models, flexible
-  latent densities, item and model fit, DIF, scale linking and IRT equating. Every supported
-  feature is checked numerically against the R package mirt.
+  Bock–Aitkin EM algorithm (and, for multidimensional models, Metropolis–Hastings Robbins–Monro
+  estimation), built on JAX. It supports dichotomous and polytomous item models, multiple-group
+  calibration, fixed item parameter calibration, multidimensional (confirmatory, exploratory,
+  bifactor and two-tier) models, latent regression, flexible latent densities, item and model fit,
+  DIF, scale linking and IRT equating. Every supported feature is checked numerically against the
+  R package mirt or another independent R implementation.
 authors:
   - given-names: Takumi
     family-names: Itamiya

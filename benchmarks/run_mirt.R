@@ -129,7 +129,7 @@ fit_once <- function(case_info, dat, grp, algo, se_flag) {
   warns <- character(0)
   m <- NULL
   invisible(gc(reset = TRUE))
-  elapsed <- system.time({
+  timing <- system.time({
     m <- withCallingHandlers(
       {
         if (model_kind == "2pl") {
@@ -162,7 +162,9 @@ fit_once <- function(case_info, dat, grp, algo, se_flag) {
         invokeRestart("muffleWarning")
       }
     )
-  })[["elapsed"]]
+  })
+  elapsed <- timing[["elapsed"]]
+  cpu_s <- timing[["user.self"]] + timing[["sys.self"]]  # all threads of the R process
 
   mem <- gc()
   peak_mb <- sum(mem[, ncol(mem)])  # "max used" (Mb) of Ncells + Vcells since gc(reset = TRUE)
@@ -175,6 +177,7 @@ fit_once <- function(case_info, dat, grp, algo, se_flag) {
 
   list(
     elapsed_s = unname(as.numeric(elapsed)),
+    cpu_s = unname(as.numeric(cpu_s)),
     peak_mb = unname(as.numeric(peak_mb)),
     iterations = as.integer(extract.mirt(m, "iterations")),
     converged = isTRUE(extract.mirt(m, "converged")),
@@ -205,16 +208,19 @@ for (case_info in selected) {
     se_flag <- (se_name == "oakes")
     for (algo in cfg$algos) {
       elapsed_vec <- numeric(cfg$repeats)
+      cpu_vec <- numeric(cfg$repeats)
       last <- NULL
       for (r in seq_len(cfg$repeats)) {
         last <- fit_once(case_info, dat, grp, algo, se_flag)
         elapsed_vec[r] <- last$elapsed_s
+        cpu_vec[r] <- last$cpu_s
       }
       rec <- list(
         case = case_info$name,
         algo = algo,
         se = se_name,
         elapsed_s = unname(median(elapsed_vec)),
+        cpu_s = unname(median(cpu_vec)),
         peak_mb = last$peak_mb,
         min_s = unname(min(elapsed_vec)),
         max_s = unname(max(elapsed_vec)),

@@ -14,7 +14,8 @@ mirt (Chalmers, 2012) serves as an independent reference:
   compares against them on every change, so a feature is listed as supported only after it agrees
   with mirt (or, where mirt has no equivalent, with an independent R implementation).
 - The reference is the development version of mirt on GitHub, not the CRAN release. The stored
-  values currently come from R 4.6.2 and mirt 1.48.5.
+  values currently come from R 4.6.2 and mirt 1.48.5; four references
+  (the quasi-Monte Carlo, latent regression, exploratory and MH-RM cases) come from the later mirt 1.48.7.
 - Both programs are run under **the same conditions**: the same quadrature grid, a much stricter
   convergence criterion on the mirt side, no acceleration, and the same priors.
 - Data are public data sets bundled with mirt (`LSAT7`, `Science`) and simulated data with fixed
@@ -78,6 +79,14 @@ The largest differences allowed by the tests. In practice most cases agree far m
 | The numbers behind the plots | `itemfit(..., return.tables = TRUE)` for the empirical item curves, `probtrace()` for the trace lines, and `uniroot()` on `probtrace()` and TAM's `tam.threshold()` for the Thurstonian thresholds |
 | Projective IRT | mirt's `pirt()` on `bfactor()` fits: the MML estimates with Oakes, complete-data and Hessian SEs, and the logistic-kernel and normal-ogive closed forms with delta-method SEs |
 | Latent regression | `mirt(..., covdata =, formula =)` for 2PL, GRM and Rasch models and for a 2PL with two correlated factors (`formula = list(F1 = ..., F2 = ...)`): estimates, log-likelihood, EAP and MAP scores; the standard errors through the log-likelihood (see below). With several groups, mirt's `multipleGroup()` has no latent regression, so the equivalent single-group models with a group indicator (and its products with the covariates) are compared with mirt, and a free focal variance with an independent R implementation of the marginal likelihood that agrees with mirt's. The cross-product and sandwich standard errors (also with sampling weights and clusters) are compared with an independent R implementation of the marginal likelihood and its per-person scores, since mirt has no weights or clusters with covariates. After the fit, infit / outfit, person fit and test information are compared with mirt; S-X2, summed-score EAPs, LD statistics, M2 and JSI with each person's prior are compared with an R recomputation, because mirt's S-X2 and EAPsum ignore the covariates and its M2 and LD do not support latent regression |
+| Quasi-Monte Carlo quadrature | mirt's ordinary EM on a fine product grid for a four-factor confirmatory model, within the quasi-Monte Carlo error |
+| Exploratory models | `mirt(data, D, itemtype = )` for 2PL with two to four factors and for GRM, GPCM, 3PL, 4PL and nominal items with two factors: estimates, log-likelihood and Oakes SEs; six factors with adaptive quasi-Monte Carlo against the spread of several MH-RM fits |
+| Rotation | GPArotation's varimax, quartimax, oblimin, quartimin, geomin and target rotations and mirt's promax on fixed loading matrices; mirt's rotated loadings and factor correlations of the exploratory fits; the SEs of rotated loadings against a numerical delta method in R |
+| MH-RM estimation | `mirt(..., method = "MHRM")` with several seeds, within their Monte Carlo spread (estimates and the Louis SEs), and mirt's EM maximum likelihood estimate |
+| Bootstrap | mirt's `boot.mirt()` standard errors (2PL with missing responses, GRM), within Monte Carlo error; design-based bootstrap against an R recomputation with the survey package's replicate weights |
+| Wald tests and profile-likelihood intervals | mirt's `wald()` and `PLCI.mirt()`; with sampling weights and clusters, an R recomputation from mirt refits |
+| Score (Lagrange multiplier) tests | the same statistic built in R from mirt's own log-likelihood and information (mirt's `lagrange()` is wrong for these models, see below) |
+| Item designs (LLTM) | TAM's `tam.mml(A = )` and `tam.mml.2pl()` for Rasch, 2PL, PCM and GPCM designs, with multiple groups and sampling weights: estimates and log-likelihood (the SEs differ, see below) |
 | Pooling plausible values (`pool_plausible_values`) | mitools' `MIcombine()` (pooled estimates, total covariance, degrees of freedom, fraction of missing information) and mice's `pool.scalar()`, also with the small-sample degrees of freedom, to about $10^{-14}$ |
 | Model comparison (`compare_fits`) | `anova(mod1, mod2, ...)` for Rasch / 2PL / 3PL, PCM / GPCM and nested two-group models: the whole table to $10^{-10}$ |
 | Simulation (`simulate_responses`) | Random numbers cannot match R's, so: the same parameters, $\theta$ and uniform numbers give `probtrace()`'s probabilities and the same responses as in R; simulated category and summed-score distributions agree with the model within Monte Carlo error, and refitting recovers the parameters |

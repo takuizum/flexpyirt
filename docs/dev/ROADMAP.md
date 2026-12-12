@@ -303,7 +303,7 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
   dependence for multidimensional models with testlets.
 - [ ] Factor-copula item model (DESIGN §40.8): `flexpyirt.factor_copula.FactorCopula(n_categories,
   link=)`, linked to the latent variable by a bivariate normal, Frank, Gumbel or survival Gumbel
-  copula. One factor. Implemented with the public extension contract only (no change to the core).
+  copula. One factor in stage 1 (two factors and the `"t"` link: stage 3 below). Implemented with the public extension contract only (no change to the core).
   The top-level re-export and user documentation are the owner's decision. V72 against
   FactorCopula's `mle1factor()`. Check when V72 passes in the nightly CI. Stage 3 of #216 (two
   factors through `Model.with_factors(..., correlated=False)`, and the `"t"` link with fixed
@@ -411,6 +411,10 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
     $(a_j, d_j, \mathrm{logit}\,g_j)$): joint-distribution test for each move with two broken
     steps detected, recovery with both links, agreement with the 2PL when $g_j$ is held near 0,
     and V95k against NUTS in NumPyro pass locally (checked when they pass in the nightly CI).
+    The one-factor 3PL also draws each $\theta_i$ once more per sweep with the guessing indicators
+    integrated out (a marginal person step, DESIGN §43.22, #263; `Moves(marginal_theta=True)`):
+    minimum bulk ESS 28 → 165 on the design of #263; the joint-distribution test with the step
+    detects a step without its proposal density, and a slow ESS test passes locally.
   - [ ] Several factors (`factors=` / `correlated=` on the 2PL and graded samplers, DESIGN §43.16:
     confirmatory pattern, LKJ prior on the correlation matrix drawn by an independence Metropolis
     step in partial correlations, one scale move per factor with the correlation held fixed;
@@ -445,6 +449,10 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
 - [x] Public extension API for user-defined item models, with docs examples (#86): the
   `ItemModel` / `ItemKernel` contract, `register_item_model` for JSON, and a 2PL worked example
   in the guide (DESIGN §20); custom 2PL / GRM reproduce the built-ins to machine precision.
+- [x] CI full tier in 6 shards of about equal duration (`tests/durations.json`), with a job timeout
+  (240 min) and a per-test timeout (`pytest-timeout`), nightly on `develop` and on release PRs
+  (#272; `.github/workflows/ci.yml`). The boxes above that wait for "the nightly CI" are checked
+  when the full tier passes.
 - [ ] Validated examples of models that are not built in (e.g. GGUM against mirt
   `itemtype = "ggum"`, V44). New item models are added this way rather than as built-ins.
 - [x] flexpyctt: classical item analysis (keyed scoring, item statistics, alpha / omega, option
