@@ -296,7 +296,8 @@ EM: converged after 21 iterations, log-lik -5321.0412 (2.4 s)
 
 `FitResult.dif()`, `dif_screen()`, `model_parallel_analysis()` and `dimensionality()` take
 `progress=True` too; they show which refit, round or replication is running (their inner fits
-stay silent).
+stay silent). So do `FitResult.m2()` (the stage: Jacobian, covariance of the margins, null model)
+and `FitResult.item_fit()` (the statistic and the item).
 
 ### Sampling weights
 

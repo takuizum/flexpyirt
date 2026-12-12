@@ -170,7 +170,7 @@ score(data, *, method="EAP", group=None, item_names=None, key=None, n_draws=5,
 
 ```text
 item_fit(data, *, statistics=("s_x2",), method="EAP", min_cell=1.0, group=None,
-         item_names=None, covariates=None) -> DataFrame
+         item_names=None, covariates=None, progress=False) -> DataFrame
 ```
 
 項目適合度。Orlando–Thissen の S-X2（既定）と infit / outfit（[ガイド 5 節](guide.ja.md#項目適合度s-x2)）。
@@ -199,6 +199,7 @@ $0,\dots,K_j-1$ の残差、$W_{ij}$ はその条件付き分散（[`FitResult.p
 | `group` | 群ラベル（多母集団モデルでは必須。群ごとに計算する） |
 | `item_names` | `data` が配列のときの列名 |
 | `covariates` | 潜在回帰の推定では必須: `data` の各行の共変量（`fit()` と同じ）。モデルが含意する表はこの受験者たちの事前分布についての和 |
+| `progress` | 計算中の統計量と項目を標準エラー出力に表示し、終わると要約行を表示する（既定 `False`）。表は変わらない |
 
 **戻り値**: `item` 列に続けて、S-X2 なら `s_x2`, `df`, `rmsea`（$\sqrt{\max(0, X^2/df-1)/(N-1)}$）, `p`、infit なら
 `infit`, `z_infit`、outfit なら `outfit`, `z_outfit` 列の `DataFrame`。S-X2 の表をまとめた結果 `df <= 0` になる項目は
@@ -245,7 +246,7 @@ person_fit(data, *, method="EAP", group=None, item_names=None,
 #### `FitResult.m2`
 
 ```text
-m2(data, *, group=None, item_names=None, ci=0.90, covariates=None) -> DataFrame
+m2(data, *, group=None, item_names=None, ci=0.90, covariates=None, progress=False) -> DataFrame
 ```
 
 Maydeu-Olivares & Joe (2005, 2006) による限定情報の適合度統計量 $M_2$ / $M_2^*$
@@ -265,6 +266,7 @@ $G$ 群の周辺を並べ（共分散はブロック対角、$\Delta_2$ の群 $
 | `group` | 行ごとの群ラベル（多母集団モデルでは必須） |
 | `item_names` | `data` が配列のときの列名 |
 | `ci` | RMSEA 信頼区間の信頼水準（`(0, 1)` の開区間、既定 `0.90`） |
+| `progress` | 実行中の段階を標準エラー出力に表示し、終わると要約行を表示する（既定 `False`）。結果は変わらない |
 | `covariates` | 潜在回帰の推定では必須（欠測なしのデータのみ）: `data` の各行の共変量。モデルの周辺は受験者の事前分布の平均、$\Delta$ は係数も含み、$\Gamma$ は受験者それぞれの共分散の平均 |
 
 **戻り値**: 1 行の `DataFrame`。列は `m2`, `df`（$J + \binom{J}{2} - k$）, `p`, `rmsea`,

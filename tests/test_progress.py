@@ -179,3 +179,35 @@ def test_parallel_analysis_progress(capsys: pytest.CaptureFixture[str]) -> None:
     lines = _lines(capsys.readouterr().err)
     assert lines[0].startswith("Model-based parallel analysis: 5 replications done")
     assert lines[-1].startswith("Dimensionality: done")
+
+
+@pytest.mark.slow
+def test_m2_progress(capsys: pytest.CaptureFixture[str]) -> None:
+    df, _ = _data()
+    res = fit(Model.uniform(TwoPL(), items=ITEMS), df, se=None)
+    quiet = res.m2(df)
+    capsys.readouterr()
+    loud = res.m2(df, progress=True)
+    err = capsys.readouterr().err
+    pd.testing.assert_frame_equal(loud, quiet)
+    assert "M2: covariance of the margins, group 1/1" in err
+    assert _lines(err)[-1].startswith("M2: done")
+    with pytest.raises(SpecificationError, match="progress must be a bool"):
+        res.m2(df, progress="yes")  # type: ignore[arg-type]
+
+
+@pytest.mark.slow
+def test_item_fit_progress(capsys: pytest.CaptureFixture[str]) -> None:
+    df, _ = _data()
+    res = fit(Model.uniform(TwoPL(), items=ITEMS), df, se=None)
+    stats = ("s_x2", "infit", "outfit")
+    quiet = res.item_fit(df, statistics=stats)
+    capsys.readouterr()
+    loud = res.item_fit(df, statistics=stats, progress=True)
+    err = capsys.readouterr().err
+    pd.testing.assert_frame_equal(loud, quiet)
+    assert "Item fit: S-X2, expected tables" in err
+    assert "Item fit: infit / outfit, scoring respondents (EAP)" in err
+    assert _lines(err)[-1].startswith("Item fit: done")
+    with pytest.raises(SpecificationError, match="progress must be a bool"):
+        res.item_fit(df, progress=1)  # type: ignore[arg-type]

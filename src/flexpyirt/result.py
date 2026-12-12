@@ -35,6 +35,7 @@ from flexpyirt._compile import (
 )
 from flexpyirt._json import dump_fit_result, load_fit_result
 from flexpyirt._precision import check_x64
+from flexpyirt._progress import ProgressLine, check_progress, progress_line
 from flexpyirt.errors import FlexpyirtWarning, SpecificationError
 from flexpyirt.items import ItemKernel, irt_dependency_indices, irt_names, irt_thresholds
 from flexpyirt.latent import (
@@ -1055,6 +1056,7 @@ class FitResult:
         group: Any = None,
         item_names: list[str] | None = None,
         covariates: Any = None,
+        progress: bool = False,
     ) -> pd.DataFrame:
         r"""Item fit statistics: Orlando–Thissen S-X2 and infit / outfit (DESIGN.md §15.40, §25).
 
@@ -1123,6 +1125,9 @@ class FitResult:
             Latent-regression covariates of each respondent (required for a model from
             :meth:`Model.with_latent_regression`, as in :func:`fit`); every respondent's own
             prior is used.
+        progress : bool, default False
+            If ``True``, show on ``sys.stderr`` which statistic and item is being computed
+            (one line rewritten in place), then a summary line. The table is unchanged.
 
         Returns
         -------
@@ -1144,14 +1149,48 @@ class FitResult:
             multidimensional models or a ``method`` other than EAP, MAP, ML or WLE.
         """
         check_x64()
+        check_progress(progress)
         self._require_unweighted("item_fit()")
         stats = _check_statistics(statistics, _ITEM_FIT_STATISTICS, "item_fit()")
+        with progress_line("Item fit", enabled=progress) as line:
+            table = self._item_fit_table(
+                data,
+                stats=stats,
+                method=method,
+                min_cell=min_cell,
+                group=group,
+                item_names=item_names,
+                covariates=covariates,
+                line=line,
+            )
+            line.close("done")
+        return table
+
+    def _item_fit_table(
+        self,
+        data: Any,
+        *,
+        stats: tuple[str, ...],
+        method: ScoreMethod,
+        min_cell: float,
+        group: Any,
+        item_names: list[str] | None,
+        covariates: Any,
+        line: ProgressLine,
+    ) -> pd.DataFrame:
+        """Build the table of :meth:`item_fit`; ``line`` reports the statistic and item (§33)."""
         table = None
         if "s_x2" in stats:
             table = self._s_x2(
-                data, min_cell=min_cell, group=group, item_names=item_names, covariates=covariates
+                data,
+                min_cell=min_cell,
+                group=group,
+                item_names=item_names,
+                covariates=covariates,
+                line=line,
             )
         if "infit" in stats or "outfit" in stats:
+            line.update(f"infit / outfit, scoring respondents ({method})", force=True)
             residual = self._residual_item_fit(
                 data, method=method, group=group, item_names=item_names, covariates=covariates
             )
@@ -1172,6 +1211,7 @@ class FitResult:
         group: Any,
         item_names: list[str] | None,
         covariates: Any = None,
+        line: ProgressLine | None = None,
     ) -> pd.DataFrame:
         """S-X2 table of :meth:`item_fit` (DESIGN.md §15.40; latent regression §34.14)."""
         model = self._model
@@ -1196,6 +1236,8 @@ class FitResult:
         codes, group_names = coerce_groups(group, model, y.shape[0], require_all=False)
         n_categories = [m.kernel.n_categories for _, m in model.items]
         x = coerce_covariates(covariates, model, y.shape[0])
+        if line is not None:
+            line.update("S-X2, expected tables", force=True)
         compiled = compile_problem(model, y, codes, self.parameters, self._quadrature, covariates=x)
         prob = compiled.problem
         eta = jnp.asarray(self._eta)
@@ -1256,6 +1298,9 @@ class FitResult:
                 for item in members
             }
             for j, (name, _) in enumerate(model.items):
+                if line is not None:
+                    where = f", group {g_name!r}" if model.is_multigroup else ""
+                    line.update(f"S-X2, item {j + 1}/{len(model.items)}{where}")
                 o, e = _itemfit.collapse_cells(observed[j], expected[j] * n_s[:, None], min_cell)
                 n_free_item = int(params.loc[in_group & (params["item"] == name), "free"].sum())
                 n_free_item += own_delta.get(name, 0)
@@ -2213,6 +2258,7 @@ class FitResult:
         item_names: list[str] | None = None,
         ci: float = 0.90,
         covariates: Any = None,
+        progress: bool = False,
     ) -> pd.DataFrame:
         r"""Compute the :math:`M_2` / :math:`M_2^*` limited-information fit statistic (§16.3).
 
@@ -2280,6 +2326,10 @@ class FitResult:
             Latent-regression covariates of each respondent (required for a model from
             :meth:`Model.with_latent_regression`, as in :func:`fit`); every respondent's own
             prior is used.
+        progress : bool, default False
+            If ``True``, show on ``sys.stderr`` which stage is running (Jacobian, covariance of
+            the margins per group, quadratic form, null model), then a summary line. The result
+            is unchanged.
 
         Returns
         -------
@@ -2303,6 +2353,7 @@ class FitResult:
             that nobody answered (in some group).
         """
         check_x64()
+        check_progress(progress)
         self._require_unweighted("m2()")
         model = self._model
         model.require_unidimensional_copulas("m2()")
@@ -2340,18 +2391,24 @@ class FitResult:
                 "are, which the MCAR rescaling of Gamma does not cover (DESIGN.md §34.14)."
             )
 
-        compiled = compile_problem(model, y, codes, self.parameters, self._quadrature, covariates=x)
-        n_categories = [m.kernel.n_categories for _, m in model.items]
-        res = _m2.m2_statistic(
-            compiled.problem,
-            jnp.asarray(self._eta),
-            y,
-            n_params=self.n_params,
-            n_categories=n_categories,
-            groups=codes,
-            item_names=[name for name, _ in model.items],
-            level=ci_f,
-        )
+        with progress_line("M2", enabled=progress) as line:
+            line.update("compiling", force=True)
+            compiled = compile_problem(
+                model, y, codes, self.parameters, self._quadrature, covariates=x
+            )
+            n_categories = [m.kernel.n_categories for _, m in model.items]
+            res = _m2.m2_statistic(
+                compiled.problem,
+                jnp.asarray(self._eta),
+                y,
+                n_params=self.n_params,
+                n_categories=n_categories,
+                groups=codes,
+                item_names=[name for name, _ in model.items],
+                level=ci_f,
+                line=line,
+            )
+            line.close("done")
         lo_col, hi_col = _m2.ci_column_names(ci_f)
         srmsr_cols = (
             {f"srmsr_{g}": v for g, v in zip(group_names, res.srmsr_by_group, strict=True)}
