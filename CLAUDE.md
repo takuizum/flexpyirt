@@ -1,7 +1,7 @@
 # CLAUDE.md — flexpyirt 実装の引き継ぎ
 
 このリポジトリは、JAX ベースの Bock–Aitkin EM (BA-EM) による IRT 推定ライブラリ **flexpyirt**の
-リポジトリです（M2 まで実装済み）。推定済みのモデルを使わない道具（**flexpyctt**）と得点分布の等化（**flexpyequate**）は、JAX に依存しない別のパッケージとして、それぞれ自分のリポジトリから公開します（下の「関連パッケージ」）。以下のドキュメントを読んでから作業を始めてください（各文書は英語版 `*.md` と日本語版 `*.ja.md` があり、内容は同じ。更新するときは両方を直す）。
+リポジトリです（ROADMAP の M0〜M7 と、その後の機能群（探索的 MIRT・MH-RM など）まで実装済み。実験的な Gibbs サンプラーは `flexpyirt.experimental`）。推定済みのモデルを使わない道具（**flexpyctt**）と得点分布の等化（**flexpyequate**）は、JAX に依存しない別のパッケージとして、それぞれ自分のリポジトリから公開します（下の「関連パッケージ」）。以下のドキュメントを読んでから作業を始めてください（各文書は英語版 `*.md` と日本語版 `*.ja.md` があり、内容は同じ。更新するときは両方を直す）。
 
 | ファイル | 内容 |
 |---|---|
@@ -47,8 +47,9 @@
 ## 開発環境
 
 - Python >= 3.12, パッケージ管理は `uv`。
-- 依存: `jax`, `numpy`, `scipy`（初期値・検証用）, `pandas`（任意依存で polars も）。
-- 開発依存: `pytest`, `hypothesis`, `ruff`, `mypy`。
+- 依存: `jax`, `numpy`, `scipy`, `pandas`, `flexpyctt`（任意依存は `polars`（入力）と `matplotlib`（`plot` extra））。
+- 開発依存: `pytest`（`pytest-xdist`, `pytest-timeout`）, `hypothesis`, `ruff`, `mypy`, `pandas-stubs`, `flexpyequate`。
+  参照値の NUTS 事後分布用に `validation` グループ（`numpyro`）がある。
 - R 参照値の生成: `validation/r/*.R`（R 4.4+, mirt）。生成した参照値は `tests/reference/*.json` に
   コミットし、CI では R を走らせない（R がない環境でもテストが通るように）。
 - mirt は CRAN 版ではなく **GitHub の最新版**（`philchalmers/mirt` の既定ブランチ）で照合する
@@ -56,7 +57,8 @@
   `validation/r/run_references.sh` で全参照値を作り直す。mirt を使うスクリプトは必ず
   `validation/r/setup.R` を `library(mirt)` の前に `source` し、`meta` に `mirt_version` と
   `mirt_sha` を書く（`tests/test_reference_meta.py` が検査）。現在の参照値: R 4.6.2、mirt 1.48.5
-  （`2b342bb`）。
+  （`2b342bb`）。ただし準モンテカルロ・潜在回帰・探索的 MIRT・MH-RM の 4 つ（`v60`・`v62`・`v75`・`v78`）は mirt 1.48.7
+  （`c917f79`）。
 - 週次の `mirt-head.yml` ワークフローが mirt HEAD で参照値を作り直して比較し、ずれたら issue を立てる。
   参照値は自動では更新しない。ずれを読み、mirt の退行か修正かを判断してから手元で作り直して PR にする。
   ずれと許容誤差の変更（理由を書いたものだけ）は VALIDATION.md に記録する。
@@ -90,5 +92,5 @@
 
 ## 作業開始時にやること
 
-1. `docs/dev/ROADMAP.md` の M0（足場）から着手する。
+1. `docs/dev/ROADMAP.md` で、未完了（`[ ]`）の項目と進行中の節（Ongoing）を確認してから着手する。
 2. 迷ったら DESIGN.md の「未決事項」節を確認し、決めた内容は DESIGN.md に追記してからコードを書く。

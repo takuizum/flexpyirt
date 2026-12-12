@@ -197,10 +197,12 @@ res = fit(
   EM の評価回数が大きく減る。既定は通常の EM（`squarem=False`）。
 - **`anderson=True`**: EM の Anderson 加速（Anderson, 1965; Henderson & Varadhan, 2019）を有効にする。
   `squarem=True` の代わりに使う（同時には指定できない）。直近 5 回の EM ステップを組み合わせて次の反復点を作り
-  （範囲のあるパラメタは $\operatorname{logit}$ / $\log$ 尺度で）、1 反復あたり EM 評価は 1 回。範囲を出るか
+  （下限か上限の片方だけがあるパラメタ（潜在分散など）は $\log$ 尺度、それ以外は自然尺度。漸近線のように
+  両側に範囲のあるパラメタも自然尺度）、1 反復あたり EM 評価は 1 回。範囲を出るか
   対数尤度（事前分布があれば対数事後確率）を下げる提案は捨て、直前の通常の EM ステップからやり直すので、
   `history["loglik"]` は減らない（やり直しの回数は `n_safeguards`）。加速した反復 2 回で、反復点の変化と
-  そこからの EM ステップの両方が `tol` 未満になったら止まる。収束の遅いモデル（多母集団、3PL、厳しい `tol`）では
+  そこからの EM ステップの両方が `tol` 未満になるか、提案が捨てられ続けるときは採択された反復が 20 回続けて
+  `tol` 未満になったら止まる。収束の遅いモデル（多母集団、3PL、厳しい `tol`）では
   SQUAREM より EM の評価回数が少ない。`tol` による停止規則はどれもそうだが、抑えるのは 1 反復の変化量で、
   最大値までの距離ではない。推定値をより近づけたいときは `tol` を小さくする。
 - **`m_step_scale="unconstrained"`**（既定は `"natural"`）: 範囲のあるパラメタについて、M-step の Newton 法を
@@ -226,9 +228,13 @@ res = fit(
   プログラムをもう 1 つコンパイルするので、CPU では使わない方がよい。`float32` の段階が有限でない値を
   返したときは、それを捨てて `FlexpyirtWarning` を出す。極大が複数ある尤度（`NormalMixture`、3PL）では、
   初期値が変わるので別の極大に着くことがある。
+- **`method=MHRM(...)`**: EM の代わりに Metropolis–Hastings Robbins–Monro 法（Cai, 2010）で推定する。
+  確認的・探索的な多次元モデルが対象（1 次元・bifactor・two-tier は不可）。`key=` が必要で、`se` は
+  `"louis"`（既定の `"oakes"` は `"louis"` として扱う）か `None`。このとき `quadrature` は、結果の `loglik`・
+  得点・そのほかのメソッドにだけ使う。設定は [API リファレンス](reference.ja.md)を参照。
 - **`quadrature`**: 潜在変数の求積格子。既定は等間隔 61 点・$[-6, 6]$（mirt の既定と同じ）。
   広げるべき場合は [13 節](#13-求積格子の選び方)。
-- **`se`**: `"oakes"`（既定）、`"hessian"`、`"sandwich"`、`"crossprod"`、`None`（計算しない）。
+- **`se`**: `"oakes"`（既定）、`"hessian"`、`"sandwich"`、`"crossprod"`（`"louis"` は `MHRM` 専用）、`None`（計算しない）。
   [6 節](#6-標準誤差)を参照。
 - **`n_starts`**、**`start_scale`**、**`key`**: 複数の初期値から一度に推定し、最もよい解を採る。
   [複数の初期値](#複数の初期値)を参照。
@@ -773,7 +779,6 @@ Scott, 1984）を掛けるので、区間は尤度の形を保ったまま、サ
 | `"ML"` | 最尤推定と観測情報量 SE | $-\infty$ / $+\infty$、SE は NaN | NaN、SE は NaN | 事前分布による縮小を避けて個人の反応のみで評価したいとき |
 | `"WLE"` | 重み付き最尤推定 $\partial\log L/\partial\theta + I'(\theta)/(2I(\theta))=0$ と観測曲率 SE（Warm, 1989; Firth, 1993） | 有限 | NaN、SE は NaN | 事前分布なしで有限テストのバイアスを抑え、極端パターンも有限にしたいとき |
 | `"PV"` | 事後分布から回答者ごとに独立に `n_draws` 個を抽出（Mislevy, 1991）、列 `pv1..pvM` | 有限 | 事前分布から抽出 | 測定誤差を伝播させる母集団統計・回帰などの二次解析 |
-
 | `"EAPsum"` | 反応パターンではなく合計得点を与えたときの事後平均と事後 SD（Thissen et al., 1995） | 有限 | NaN、SE は NaN | 合計得点だけで決まる得点がほしいとき（得点換算表） |
 
 - ベイズ手法（`"EAP"`, `"MAP"`, `"PV"`, `"EAPsum"`）は回答者の群の推定済み潜在分布を事前分布に使い、`"ML"` と
@@ -1531,7 +1536,7 @@ print(round(res_gh.loglik - res.loglik, 6))  # differs from the 61-point equispa
 
 ## 14. 確認的多次元モデル
 
-`.with_factors({...})` で 2 または 3 次元の確認的モデルを指定できる。辞書の各項目で因子名と負荷する項目を指定する。
+`.with_factors({...})` で 2〜9 因子の確認的モデルを指定できる。辞書の各項目で因子名と負荷する項目を指定する。
 1 項目が複数因子に負荷すること（交差負荷）もでき、負荷しない因子の傾きは `0` に固定される。項目パラメタ名は
 mirt と同じ傾き・切片形式 $z = \mathbf a^\top\boldsymbol\theta + d$ の `a1`…`aD`, `d`（GRM / GPCM / PCM は `d1`…）
 になる。
@@ -1539,6 +1544,8 @@ mirt と同じ傾き・切片形式 $z = \mathbf a^\top\boldsymbol\theta + d$ �
 潜在分布は多変量正規分布で、平均は `0` 固定、分散は `1` 固定（全項目が `Rasch` / `PCM` のときは分散も自由）、
 因子間相関は既定で自由推定（mirt の `COV = F1*F2` 相当。直交因子にするには `correlated=False`）となる。
 直積求積の既定は mirt の `select_quadpts` に合わせた 2 因子で各軸 31 点、3 因子で各軸 15 点（区間 $[-6, 6]$）。
+4 因子以上には直積格子がないので、`quadrature=Quadrature.qmc()`（4〜5 因子）か `Quadrature.adaptive_qmc()`
+（9 因子まで）を渡す。以下の例は 2 因子で、この節のほかの説明（得点・標準誤差など）も 2〜3 因子を想定している。
 
 ```python
 a_mirt = np.array(
@@ -2257,6 +2264,8 @@ print(options[options["item"] == items[0]].round(3))
 | `ConvergenceWarning` | `max_iter` までに収束しなかった、または SQUAREM が反復の 50% 超（5 回以上）で通常の EM に戻った |
 | `HeywoodWarning` | 自由な項目パラメタが有限の境界から `1e-4` 以内（3PL / 4PL で `g` が 0 付近、`u` が 1 付近など）、または自由な傾きが $\lvert a\rvert > 20$。`NormalMixture` の成分の退化。ポリコリック相関のペアが $\lvert\rho\rvert \to 1$ |
 | `NotPositiveDefiniteWarning` | ポリコリック相関行列が正定値でなく、平滑化した |
+| `ScreeningWarning` | `screen_common_items()` が、フラグの立った項目が残ったまま `min_items` か `max_iter` で止まった |
+| `MissingDependencyError` | 任意の依存パッケージがない（`flexpyirt.plotting` の matplotlib） |
 | `FlexpyirtWarning` | 情報行列が正定値でない（SE が NaN）、アンカーが 1 パラメタだけ、MAP 推定で `aic` / `bic` を参照した、または平行分析の反復（またはモデルに基づくシミュレーション）を飛ばした |
 
 すべての例外は `flexpyirt.errors.FlexpyirtError`、警告は `flexpyirt.errors.FlexpyirtWarning` を継承する。

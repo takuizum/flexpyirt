@@ -63,6 +63,7 @@ res.m2(data, group=group)
 | 多値項目に `itemtype = "Rasch"` | `PCM(n_categories=K)` |
 | `itemtype` のベクトル | `Model.from_items({"x1": TwoPL(), "s1": GRM(n_categories=4)})` |
 | `mirt.model("F1 = 1-6\nF2 = 6-10\nCOV = F1*F2")` | `.with_factors({"F1": [...], "F2": [...]})`（既定で相関あり。直交なら `correlated=False`） |
+| `mirt(data, 2)`（探索的、`D` 因子） | `.with_exploratory_factors(2)`（2〜9 因子） |
 | `bfactor(data, specific)` | `.with_bifactor(specific={"s1": [...], ...})` |
 | `bfactor(data, specific, model2 = ...)`（2 層モデル） | `.with_two_tier(primary={...}, specific={...})` |
 | `multipleGroup(..., group = g)` | `.with_groups(ref=Normal.standard(), focal=Normal.free())` と `fit(..., group=g)` |
@@ -76,6 +77,8 @@ res.m2(data, group=group)
 | `dentype = "Davidian-k"` | `.with_latent(DavidianCurve(k))` |
 | `dentype = "mixture-k"` | `.with_latent(NormalMixture(k))`（項目パラメータは 1 組。下を参照） |
 | `survey.weights = w` | `fit(..., weights=w)`（`se="sandwich"` を使う。必要なら `cluster=` も） |
+| `covdata = x, formula = ~ ses`（潜在回帰） | `.with_latent_regression(["ses"])` と `fit(..., covariates=x)` |
+| `itemdesign =`、`item.formula =`（LLTM） | `.with_item_design(design)` |
 
 ## 推定の設定
 
@@ -89,6 +92,8 @@ res.m2(data, group=group)
 | `SE.type = "sandwich"` / `"crossprod"` | `se="sandwich"` / `se="crossprod"`。ほかに `se="hessian"` |
 | `SE = FALSE`（mirt の既定） | `se=None` |
 | `verbose = TRUE` | `progress=True` |
+| `method = "MHRM"`（`SE.type = "MHRM"`） | `method=MHRM()` と `key=jax.random.key(0)`（`se="louis"`）。多次元モデルのみ |
+| `method = "QMCEM"` | `quadrature=Quadrature.qmc()`（節点が固定なので、結果は準モンテカルロ誤差の範囲で一致する）または `Quadrature.adaptive_qmc()` |
 
 ## 結果
 
@@ -99,6 +104,8 @@ res.m2(data, group=group)
 | `coef(mod)$GroupPars` | `res.latent`（`mean`、`var` や因子の `cor_12`、標準誤差つき） |
 | `logLik(mod)`、`extract.mirt(mod, "AIC")` | `res.loglik`、`res.aic`、`res.bic`、`res.n_params` |
 | `summary(mod)`、`mod` の表示 | `res.summary()`、`print(res)` |
+| `summary(mod, rotate = "oblimin")` | `res.loadings(rotation="oblimin")` |
+| `coef(mod, rotate = "oblimin")`、`fscores(mod, rotate = )` | `res.rotate("oblimin")` のあと `.score(data)` |
 | `vcov(mod)` | `res.vcov`（行は `res.parameters` の `free_id` の順） |
 | `saveRDS(mod)` で保存 | `res.to_json(path)` / `FitResult.from_json(path)` |
 
@@ -121,6 +128,11 @@ res.m2(data, group=group)
 | `itemfit(mod, fit_stats = c("infit"))` | `res.item_fit(data, statistics=("infit", "outfit"))` |
 | `M2(mod)` | `res.m2(data)` |
 | `anova(mod1, mod2)` | `compare_fits(res1, res2)` |
+| `boot.mirt(mod, R = 500)` | `res.bootstrap(data, n_replicates=500, key=jax.random.key(0), kind="nonparametric")` |
+| `wald(mod)` | `res.wald(...)` |
+| `PLCI.mirt(mod)` | `res.profile_ci(data)` |
+| `lagrange(mod, parnum)` | `res.lagrange(data, free=[...])` |
+| `pirt(bfactor の推定結果)`（射影 IRT） | `project(res, data)` |
 | `residuals(mod, type = "LD")` / `"Q3"` | `res.local_dependence(data)`（両方とも `.pairs` に入る） |
 | `residuals(mod, type = "JSI")` | `res.jsi(data)` |
 | `DIF(mod, which.par = c("a1", "d"), scheme = "add")` / `"drop"` | `res.dif(data, group=group, items=[...])` / `scheme="drop"` |
@@ -158,5 +170,5 @@ res.m2(data, group=group)
 
 ## flexpyirt にないもの
 
-探索的な多次元モデルと回転、MH-RM と MCEM による推定、`mixedmirt()`（説明的 IRT）、認知診断モデル、上に挙げた以外の項目
+MCEM と QMCEM による推定、`mixedmirt()`（変量効果を含む説明的 IRT）、認知診断モデル、上に挙げた以外の項目
 モデル（5PL、nested logit、理想点モデルなど）。独自の項目モデルは Python で書ける（[ユーザーガイド](guide.ja.md#20-ユーザー定義の項目モデル)）。

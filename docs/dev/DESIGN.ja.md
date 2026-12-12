@@ -303,7 +303,7 @@ mirt の `pars='values'` に相当する長形式の表。**全ての制約は�
 
 - ユーザーは `spec.parameter_table(data)` で表を取り出し、値・固定・範囲・事前分布・`free_id` を pandas で編集して
   `fit(..., table=edited)` に渡せる（mirt の pars 編集ワークフローを残す）。同じ `free_id` を共有する行は事前分布が一致している必要がある。
-- `FreeMap` は `free_id` から「全パラメタ配列（群 × family × 項目 × パラメタ、パディング付き）」へのギャザー添字を持つ。$\eta\mapsto\xi$ は `xi = fixed_values.at[idx].set(eta[free_id])` の 1 行。
+- `FreeMap`（コードでは `FamilyBlock` と `LatentBlock` の `free_index` 配列で、この名前のクラスはない）は `free_id` から「全パラメタ配列（群 × family × 項目 × パラメタ、パディング付き）」へのギャザー添字を持つ。$\eta\mapsto\xi$ は `xi = fixed_values.at[idx].set(eta[free_id])` の 1 行。
 
 ### 5.2 Core に渡す pytree
 ```python
@@ -317,7 +317,14 @@ class CompiledProblem:
     families: tuple[FamilyBlock, ...]  # 項目カーネルごとの塊（静的）
     latent: LatentBlock  # (G, L_D): L_1=2 (mean, var), L_2=5, L_3=9 (平均・分散・相関)
     priors: PriorBlock  # free_id ごとの事前分布パラメタ
+    node_log_base: Array  # (Q,) 各ノードの固定の対数基底重み（等間隔格子では 0。§15.44）
     n_groups: int  # 静的
+    # 任意。使わないときは空または None:
+    coupled: tuple[CoupledBlock, ...] = ()  # 項目間の等値制約で結ばれた項目（§16.1）
+    reduction: BifactorBlock | None = None  # 双因子・two-tier の次元縮約（§17）
+    blocks: GroupBlocks | None = None  # 群ごとのパターン添字（§26）
+    covariates: Array | None = None  # パターンごとの潜在回帰の共変量（§34）
+    copulas: tuple[CopulaBlock, ...] = ()  # 残差依存のあるテストレット（§40）
 ```
 `families`（各カーネルの `n_factors`・`n_categories` を含む）と `n_groups` は静的（jit の static）、パラメタ値と配列は動的。
 

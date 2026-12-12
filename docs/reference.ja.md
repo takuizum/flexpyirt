@@ -15,7 +15,7 @@ JAX なしでインストールでき（`pip install flexpyctt`）、64 ビッ�
 
 公開関数の引数は、最初の 1〜2 個を除いてキーワード専用（`*` の後ろ）。
 
-- 推定: [`fit`](#fit), [`FitResult`](#fitresult)
+- 推定: [`fit`](#fit), [`FitResult`](#fitresult), [`enable_compilation_cache`](#enable_compilation_cache)
 - 推算値: [`pool_plausible_values`](#pool_plausible_values), [`PooledEstimate`](#pooledestimate)
 - DIF: [`dif_screen`](#dif_screen), [`DIFScreenResult`](#difscreenresult), [`dif_effect_sizes`](#dif_effect_sizes)（と [`FitResult.dif`](#fitresultdif)）
 - 尺度リンキング: [`link`](#link), [`LinkResult`](#linkresult), [`link_chain`](#link_chain), [`link_multiple`](#link_multiple), [`MultipleLinkResult`](#multiplelinkresult), [`screen_common_items`](#screen_common_items), [`CommonItemScreeningResult`](#commonitemscreeningresult), [`stack_screening_tables`](#stack_screening_tables)
@@ -33,7 +33,7 @@ JAX なしでインストールでき（`pip install flexpyctt`）、64 ビッ�
 - モデル: [`Model`](#model)
 - 項目モデル: [`TwoPL`](#twopl), [`Rasch`](#rasch), [`ThreePL`](#threepl), [`FourPL`](#fourpl), [`GRM`](#grm), [`GPCM`](#gpcm), [`PCM`](#pcm), [`Nominal`](#nominal)、[ユーザー定義の項目モデル](#ユーザー定義の項目モデル)
 - 事前分布: [`NormalPrior`](#normalprior), [`LogNormalPrior`](#lognormalprior), [`BetaPrior`](#betaprior), [`LogitNormalPrior`](#logitnormalprior)
-- 潜在分布: [`Normal`](#normal)
+- 潜在分布: [`Normal`](#normal), [`EmpiricalHistogram`](#empiricalhistogram), [`DavidianCurve`](#davidiancurve), [`NormalMixture`](#normalmixture)
 - 設定: [`BAEM`](#baem), [`MHRM`](#mhrm), [`Quadrature`](#quadrature)
 - 例外と警告: [`flexpyirt.errors`](#flexpyirterrors)
 
@@ -64,7 +64,7 @@ Bock–Aitkin EM による周辺最尤推定（事前分布を付けた場合は
 | `weights` | 配列（長さ = 行数）, 任意 | 標本ウェイト。有限で非負の数（mirt の `survey.weights`）。推定値は $\sum_i w_i\log L_i$ を最大化する。ウェイトは与えられたまま使う（再スケールしない）。ウェイト 0 の行は無視する。整数ウェイトは行の繰り返しと同じ。このとき `se="oakes"` / `"hessian"` / `"crossprod"` は重み付き情報行列の逆行列を推定し、度数ウェイトでのみ正しく、標本ウェイトでは正しくない（`FlexpyirtWarning` で知らせる）。`se="sandwich"` を使う |
 | `cluster` | 配列（長さ = 行数）, 任意 | 各行のクラスタのラベル（学校など）。ハッシュ可能な値なら何でもよい。クラスタロバストなサンドイッチに使う（`se="sandwich"` のときだけ。それ以外は `SpecificationError`）。重み付きスコアをクラスタ内で合計し、中央の行列を $\frac{G}{G-1}\sum_c u_c u_c^\top$ とする。クラスタは 2 つ以上必要 |
 | `covariates` | DataFrame / 2 次元配列, 任意 | [`Model.with_latent_regression`](#modelwith_latent_regression) で宣言した潜在回帰の、受験者の共変量。宣言した列を持つ DataFrame か、その順に列を並べた `(N, C)` 配列。数値で有限。潜在回帰のモデルでは必須で、それ以外ではエラー。`se` はどれも使える（`weights`・`cluster` つきの `"sandwich"` も） |
-| `n_starts` | int, 既定 1 | 初期値の数。初期値 1 は通常の初期値で、初期値 $2..M$ は各自由パラメタに制約のない尺度（境界がなければそのまま、境界が 1 つならその距離の $\log$、2 つの境界の間なら $\operatorname{logit}$）で $N(0, s^2)$ のノイズを加える。すべての初期値をまとめて推定し、収束した初期値のうち対数事後が最も高いものを結果とする（丸め誤差の範囲の同点は番号の小さい初期値）。`FitResult.starts` に一覧がある |
+| `n_starts` | int, 既定 1 | 初期値の数。初期値 1 は通常の初期値で、初期値 $2..M$ は各自由パラメタに制約のない尺度（境界がなければそのまま、境界が 1 つならその距離の $\log$、2 つの境界の間なら $\operatorname{logit}$）で $N(0, s^2)$ のノイズを加える。すべての初期値をまとめて推定し、収束した初期値のうち（どれも収束しなければ全初期値のうち）対数事後が最も高いものを結果とする（丸め誤差の範囲の同点は番号の小さい初期値）。`FitResult.starts` に一覧がある |
 | `start_scale` | float, 既定 0.5 | 初期値の摂動の標準偏差 $s$ |
 | `key` | JAX の PRNG キー, 任意 | 初期値の摂動のキー（例: `jax.random.key(0)`）。`n_starts > 1` のとき、および `method=MHRM()` のサンプラーに必須（推定はキーを与えれば決定的） |
 | `progress` | bool, 既定 `False` | 推定中に EM の反復回数、対数尤度、パラメータの最大変化量を標準エラー出力の 1 行に上書きしながら表示し、終わると要約行を、標準誤差の計算中はその旨を表示する（`n_starts > 1` のときはすべての初期値をまとめて 1 行）。推定値は変わらない。`FitResult.dif()`、`dif_screen()`、`model_parallel_analysis()`、`dimensionality()` も同じ引数を取り、実行中の再推定・ラウンド・反復を表示する |
@@ -100,6 +100,7 @@ Bock–Aitkin EM による周辺最尤推定（事前分布を付けた場合は
 | `starts` | DataFrame / None | 複数の初期値の推定（`fit(n_starts > 1)`）: `start`, `loglik`, `log_posterior`, `converged`, `n_iter`, `best`（この結果の初期値）。初期値が 1 つなら `None`。`to_json` には保存しない |
 | `vcov` | ndarray / None | 自由パラメタの共分散行列（`free_id` 順）。`se=None` なら None |
 | `se_method` | str / None | `"oakes"` / `"hessian"` / `"sandwich"` / `"crossprod"` / None |
+| `copulas` | DataFrame / None | テストレットの copula をもつモデル（`Model.with_copula`）: テストレットごと（多母集団では群ごと、`group` 列つき）に 1 行。`testlet`, `copula`, `items`、依存パラメタ `delta` と `delta_se`、`kendall_tau` と `kendall_tau_se`（デルタ法。連続な周辺分布をもつ 2 変量 copula の Kendall の $\tau$ であり、離散的な回答のものではない）。それ以外は `None` |
 
 `weights` を付けて推定した結果は、`summary()` にウェイトの和を表示する。その `item_fit()`、`m2()`、
 `local_dependence()`、`jsi()`、`dif()` は `SpecificationError` を出す（これらの統計量はウェイトなしのデータに
@@ -123,14 +124,16 @@ res.log_posterior -> float
 #### `FitResult.summary`
 
 ```text
-summary(*, digits=4) -> str
+summary(*, digits=4, rotation=None) -> str
 ```
 
 モデルと推定種別（`MMLE` / `MAP`）、回答者数・項目数・自由パラメタ数、群情報、収束状況と反復回数・EM 写像評価回数
 （SQUAREM の安全装置が働いた場合や Anderson 加速がやり直した場合はその回数）、SE 計算方法、求積格子、周辺対数尤度・対数事後確率・AIC・BIC
 （事前分布が有効な場合は実行時警告を出さずに本文に注意文を記載）、潜在分布表、および標準誤差つきの項目パラメタ表
-（デルタ法 `b_se` / `bk_se` を含む）を読みやすいテキスト形式で返す。`digits` が非負整数でない場合は
-`SpecificationError` を送出する。
+（デルタ法 `b_se` / `bk_se` を含む）を読みやすいテキスト形式で返す。探索的因子分析の fit では、末尾に
+回転後の標準化負荷量・共通性・因子相関を載せる。`rotation`（既定は mirt の `summary()` と同じ `"oblimin"`、
+`"none"` で回転なしの負荷量）で回転を選ぶ（回転前の探索的 fit にだけ指定できる）。`digits` が非負整数でない場合、
+または探索的でない fit に `rotation` を指定した場合は `SpecificationError` を送出する。
 
 Jupyter ノートブックでは `FitResult._repr_html_()` が同じ内容を外部リソースなしの素の HTML/CSS
 （項目名・群名は HTML エスケープ済み）で描画する。`repr(res)` は短い 1 行要約のまま保つ。
@@ -310,6 +313,7 @@ mirt の既定との違いが 2 つある。`dentype = "EH"` / `"Davidian-k"` �
 | `data` | DataFrame または配列 | | 推定した項目への回答。欠測は NaN |
 | `group` | 配列 | `None` | 群のラベル（多母集団モデルでは必須） |
 | `item_names` | list of str | `None` | `data` が配列のときの列名 |
+| `covariates` | DataFrame または配列 | `None` | 潜在回帰の fit では必須: `data` の各行の共変量 |
 
 **戻り値**: [`LocalDependenceResult`](#localdependenceresult)
 
@@ -501,7 +505,7 @@ to_json(path=None, *, indent=2) -> str
 
 推定結果を厳格な RFC 8259 JSON 文字列に直列化し、`path`（`str` または `os.PathLike`）が指定されたときは
 UTF-8 ファイルにも書き出す。`pickle` を使わないバージョン付き JSON 形式で、最上位に
-`"format": "flexpyirt.FitResult"`、`"schema_version": 15`（version 1–14 のファイルも読める）、`"flexpyirt_version"` を記録する。多次元の結果は因子構造を、項目デザインのある結果はデザインも保存する。有限な
+`"format": "flexpyirt.FitResult"`、`"schema_version": 17`（version 1–16 のファイルも読める）、`"flexpyirt_version"` を記録する。多次元の結果は因子構造を、項目デザインのある結果はデザインも保存する。有限な
 float64 値は `repr` 厳密な JSON 数値として、非有限値（`NaN`, `+inf`, `-inf`）は浮動小数点型フィールドに
 `"NaN"`, `"Infinity"`, `"-Infinity"` として明示的に符号化するため、すべての属性がビット単位で正確に往復する。
 
@@ -772,13 +776,20 @@ model.parameter_table(data, *, group=None, item_names=None) -> DataFrame
 | `is_multidimensional` | `with_factors()`・`with_bifactor()`・`with_two_tier()` のいずれかで因子を宣言したか |
 | `n_factors` | 潜在因子数（`1`, `2`, または `3`。双因子モデルでは `1 + S`、two-tier モデルでは `P + S`） |
 | `bifactor` | `with_bifactor()` で宣言したか |
-| `n_primary_factors` | `with_two_tier()` で宣言したモデルの主因子数（それ以外は `0`） |
+| `n_primary_factors` | `with_two_tier()` で宣言したモデルの先頭の主因子数（それ以外は `0`） |
 | `quadrature_dimension` | E ステップが積分する格子の次元（双因子モデルでは `2`、two-tier モデルでは `P + 1`） |
 | `latent_parameter_names()` | 各群の Normal 潜在パラメタ名 |
 | `factor_names` | 因子名のタプル（1 次元モデルでは空タプル） |
 | `resolved_latent()` | 単一群モデルの潜在分布（既定則を適用したもの） |
-| `resolved_groups()` | `(群名, Normal)` のタプル。単一群なら `(("all", ...),)` |
-| `items`, `fixed`, `latent`, `groups`, `equal`, `priors`, `factors`, `correlated_factors` | 指定の中身（通常は直接使わない） |
+| `resolved_groups()` | `(群名, 潜在分布)` のタプル。単一群なら `(("all", ...),)` |
+| `n_primary` | 双因子（1）または two-tier モデルの主因子数。それ以外は `0` |
+| `is_reduced` | E ステップが次元縮約を使うか（双因子または two-tier モデル） |
+| `is_empirical_histogram`, `is_davidian`, `is_mixture` | 潜在分布が `EmpiricalHistogram`・`DavidianCurve`・`NormalMixture` か。`davidian_degree` と `mixture_components` は次数・成分数（それ以外は `0`） |
+| `has_latent_regression`, `has_item_design`, `has_copulas` | 潜在回帰・項目デザイン・テストレットのコピュラがあるか |
+| `regression_parameter_names()` | 潜在回帰の係数名（`beta_<name>`、因子ごとなら `beta_<name>_<m>`） |
+| `design_params` | 項目デザインが与える項目パラメタ（初出順） |
+| `anchor_items` | 探索的モデルのアンカー項目（それ以外は空） |
+| `items`, `fixed`, `latent`, `groups`, `equal`, `equal_items`, `priors`, `factors`, `correlated_factors`, `bifactor`, `n_primary_factors`, `latent_regression`, `item_design`, `design_features`, `copulas`, `exploratory` | 指定の中身（dataclass のフィールド。通常は直接使わない） |
 
 ---
 
@@ -889,6 +900,7 @@ mirt の `itemtype = "nominal"` と同じ。$\mathrm{ak}_k=k$ に固定すると
 | `intercept_params` | はい | 位置を担うパラメタ（識別チェックが使う。空でもよい） |
 | `log_prob(theta, params)` | はい | 形 `(Q, D)` の節点 `theta` とパラメタベクトル `params` での `(Q, K)` の対数確率。`jax.numpy` で書き、2 回微分できること。パラメタの定義域外では NaN |
 | `irt_names`、`irt_dependency_indices`、`irt_thresholds(params)` | いいえ | `FitResult.items` にデルタ法 SE 付きで加える表示用閾値。その名前、それぞれが依存するパラメタの添字、値 |
+| `rotational_indeterminacy` | いいえ | 既定は `True`。傾きが線形の負荷行列の要素でないときは `False` にする。すべての項目がそうである多次元モデルでは、`fit()` は回転の識別性の検査を省く |
 
 **`flexpyirt.items.ItemModel`**（仕様。frozen dataclass にする）
 
@@ -1239,30 +1251,32 @@ DTF（`DRF(DIF = FALSE)`）と期待テスト得点の標準化差（`ETSSD`。R
 ### `project`
 
 ```text
-project(result, data, *, method="MML", factor=None, item_names=None, se="oakes") -> FitResult
+project(result, data, *, method="MML", factor=None, item_names=None, weights=None,
+        se="oakes") -> FitResult
 ```
 
 多次元モデルを 1 つの因子に射影する（[ガイド](guide.ja.md#射影-irt)）。各項目の反応関数から他の因子を積分で消し、
 $\bar P_j(y\mid\theta_f)=\int P_j(y\mid\theta_f,\boldsymbol\theta_{-f})\,g(\boldsymbol\theta_{-f}\mid\theta_f)\,d\boldsymbol\theta_{-f}$
-（Ip, 2010）、それを同じ型の 1 次元の項目で近似する。双因子 2PL と GRM で mirt の `pirt()` と照合済み（すべての方法の推定値と標準誤差）。
+（Ip, 2010）、それを同じ型の 1 次元の項目で近似する。双因子 2PL と GRM で mirt の `pirt()` と照合済み（すべての方法の推定値と標準誤差）。3PL・4PL 項目の漸近線 `g`・`u` は親モデルの値に固定して引き継ぐ。
 
 | 引数 | 型 | 説明 |
 |---|---|---|
-| `result` | `FitResult` | 2PL と GRM の項目、`Normal` 潜在分布の 1 群の多次元モデル。双因子、2 層、確認的（`with_factors()`） |
+| `result` | `FitResult` | 傾きが自由な項目（Rasch・PCM 以外）と `Normal` 潜在分布をもつ 1 群の多次元モデル。双因子、2 層、確認的（`with_factors()`）。閉じた式は 2PL・3PL・4PL・GRM のみ、`"MML"` は GPCM・名義・ユーザー定義項目も可 |
 | `data` | DataFrame / array-like | `result` を推定したときの反応 |
 | `method` | `"MML"` / `"logistic_kernel"` / `"normal_ogive"` | `"MML"`（既定。Chalmers, Falk & Reise, 2026。mirt `estimator = "MML"`）: 親モデルの期待度数表を他の因子について合計し、各項目をその表に 1 回当てはめる。`"logistic_kernel"`（Ip, 2010。mirt `"LKA"`）と `"normal_ogive"`（Stucky, Thissen & Edelen, 2013。mirt `"FA"`）: 閉じた式 $a^*=s\,\mathbf a^\top\boldsymbol\Phi_{\cdot f}$、$d^*_k=s\,d_k$、$s=(1+c^2v)^{-1/2}$（$c=16\sqrt3/(15\pi)$ または $1/1.702$、$v$ は $\theta_f$ を与えたときの他の因子の部分の分散） |
 | `factor` | str, 任意 | 射影先の因子（mirt `project`）。既定は最初の因子（双因子モデルの一般因子）。双因子・2 層モデルでは主因子、確認的モデルでは任意の因子。平均 0、分散 1 であること |
 | `item_names` | list[str], 任意 | `data` が配列のときの列名 |
+| `weights` | array-like, 任意 | 親モデルの推定に使った標本ウェイト（ウェイト付きの親では必須、そうでなければ指定不可。親のものと一致すること）。ウェイト付き E ステップから周辺表を作るので、`"MML"` は重み付き目的関数を最大化し（標準誤差は度数ウェイトで有効。`fit()` と同じく `FlexpyirtWarning` で知らせる）、`loglik` も重み付きになる |
 | `se` | `"oakes"` / `"complete"` / `"hessian"` / `None` | `"MML"`: Oakes の恒等式（交差項は射影モデルから。既定、mirt の `pirt()` の既定）、期待度数表を固定した情報量（`"complete"`）、射影モデルの観測情報量（`"hessian"`、mirt `"Richardson"`）の逆行列。閉じた式: `None` 以外は親モデルの共分散からのデルタ法（親に共分散がなければなし）。`None` で計算しない |
 
 **戻り値**: 親モデルの 1 次元グリッド上で $N(0,1)$ の 1 次元 [`FitResult`](#fitresult)。得点推定、情報量、図、JSON に使える。
 すべてのパラメタは（親で固定されていても）既定の 1 次元モデルと同じ自由・固定になる。
 `loglik` は射影モデルでの `data` の周辺対数尤度（最大化した値ではない）。`se_method` は `"projection_oakes"`、
 `"projection_complete"`、`"projection_hessian"`、`"projection_delta"` のいずれかで、標準誤差を計算しないとき
-（`se=None`、または親モデルに共分散行列がない閉じた式）は `None`。`n_iter` は 0。
+（`se=None`、または親モデルに共分散行列がない閉じた式）は `None`。`n_iter` は 0、`history` は空。事前分布は捨てる。
 
-**例外**: `PrecisionError`（JAX の 64 ビットが無効）、`SpecificationError`（1 次元、多群、ウェイト付き、`Normal` 以外の親モデル。
-特殊因子や存在しない因子。平均 0・分散 1 でない射影先。2PL と GRM 以外の項目モデル。不明な `method` や `se`）。
+**例外**: `PrecisionError`（JAX の 64 ビットが無効）、`SpecificationError`（1 次元、多群、`Normal` 以外の親モデル。親のものと一致しない `weights`。
+特殊因子や存在しない因子。平均 0・分散 1 でない射影先。傾きが固定の項目。閉じた式での 2PL・3PL・4PL・GRM 以外の項目モデル。不明な `method` や `se`）。
 
 **警告**: `"MML"` のニュートン反復が収束しなければ `ConvergenceWarning`。
 
@@ -2093,7 +2107,9 @@ $\Delta R^2$ だけによる Zumbo & Thomas（区切り 0.13、0.26）と Jodoin
 
 推定済みのモデルに対する関数（[ガイド 5 節](guide.ja.md#情報関数期待得点信頼性)）。情報関数と `expected_score` は
 1 次元・確認的多次元・双因子・two-tier モデルに使える（[ガイド 14 節](guide.ja.md#多次元モデルの情報量)）。
-`reliability` と合計得点の関数は、多次元モデルでは `SpecificationError`。
+`reliability` と合計得点の関数は、多次元モデル・潜在回帰・`Normal` 以外の潜在分布では `SpecificationError`。
+テストレットのコピュラ（`Model.with_copula`）があるモデルでは、検査情報量はテストレットの各項目を同時反応の情報量で置き換えるので、
+項目の情報量はその項目の反応だけの情報量になり、項目の列の和は検査情報量に一致しない。
 
 因子が $D$ 個のモデルでは、`theta` は形 `(T, D)` の配列、列がちょうど因子名である DataFrame（順序は任意）、
 または 1 点を表す長さ $D$ の 1 次元配列。結果は、水準名が因子名の `MultiIndex` をインデックスにする。1 次元
@@ -2198,7 +2214,7 @@ reliability(res, data=None, *, group=None, item_names=None) -> DataFrame
 **戻り値**: 群ごとに 1 行の `DataFrame`（多母集団モデルでは先頭に `group` 列）。列は `marginal` と、`data` を
 渡した場合は `empirical`（`data` の中の受検者が 2 人未満の群は NaN）。
 
-**例外**: 多次元モデル、潜在分布が `EmpiricalHistogram`・`DavidianCurve`・`NormalMixture` の場合、`data` なしで
+**例外**: 多次元モデル、潜在回帰、潜在分布が `EmpiricalHistogram`・`DavidianCurve`・`NormalMixture` の場合、`data` なしで
 `group` / `item_names` を渡した場合は `SpecificationError`。
 
 ---
@@ -2220,7 +2236,7 @@ mirt の `fscores(method = "EAPsum", full.scores = FALSE)` の表と同じで、
 **戻り値**: 合計得点 $0,\dots,\sum_j(K_j-1)$ ごとに 1 行の `DataFrame`（多母集団モデルでは群と得点ごとに 1 行で、
 先頭に `group` 列）。列は `score`、`theta`、`se`、`probability`。
 
-**例外**: 多次元モデル、潜在分布が `EmpiricalHistogram`・`DavidianCurve`・`NormalMixture` の場合は
+**例外**: 多次元モデル、潜在回帰、潜在分布が `EmpiricalHistogram`・`DavidianCurve`・`NormalMixture` の場合は
 `SpecificationError`。
 
 ### `summed_score_distribution`
@@ -2384,7 +2400,7 @@ $X^2=2(\ell_m-\ell_{m-1})$、自由度 $\mathit{df}=k_m-k_{m-1}$ で検定する
 
 ```text
 simulate_responses(source, *, n_obs=None, key, parameters=None, theta=None, group=None,
-                   covariates=None) -> SimulatedData
+                   dependence=None, covariates=None) -> SimulatedData
 ```
 
 推定済みのモデル、または項目パラメタを与えた `Model` から項目反応を生成する
@@ -2401,8 +2417,9 @@ $X_{ij}=\min\{k: u_{ij}\le\sum_{c\le k}P_{jc}(\boldsymbol\theta_i)\}$ で引く�
 | `n_obs` | int / dict[str, int]、省略可 | 回答者数。多母集団モデルでは群ごとの人数、または群 → 人数の対応。`theta` を与えないときは必須 |
 | `key` | `jax.Array` | JAX の PRNG キー（`jax.random.key(0)`）。同じキーからは同じデータ |
 | `parameters` | DataFrame、省略可 | `Model` のとき（必須）: `Model.fix_from()` と同じ傾き・切片表現の項目バンクで、すべての項目パラメタを含む |
-| `theta` | 配列、省略可 | 生成の代わりに使う潜在特性: 1 因子は `(N,)`、それ以外は `(N, D)` |
+| `theta` | 配列、省略可 | 生成の代わりに使う潜在特性: 1 因子は `(N,)`（または `(N, 1)`）、それ以外は `(N, D)`。`n_obs` は省く |
 | `group` | 配列、省略可 | 多母集団モデルで `theta`（または `covariates`）を与えるとき: 各行の群ラベル |
+| `dependence` | dict[str, float]、省略可 | テストレットのコピュラ（`Model.with_copula`）がある `Model` のとき（必須）: テストレットごとの依存パラメタ。コピュラ族の範囲内で、全群共通。`FitResult` とは併用不可 |
 | `covariates` | DataFrame / 配列、省略可 | 潜在回帰の推定では必須（`theta` を与えるときを除く）: 行ごとに 1 人、$\boldsymbol\theta_i\sim N(\boldsymbol\mu_g+B_g^\top\mathbf x_i,\Sigma_g)$。`n_obs` は省く |
 
 `Model` から生成するときの潜在分布は仕様のもの: `Normal` の `mean` と `var`（因子間相関 0）、または
@@ -2411,8 +2428,8 @@ $X_{ij}=\min\{k: u_{ij}\le\sum_{c\le k}P_{jc}(\boldsymbol\theta_i)\}$ で引く�
 
 **戻り値**: [`SimulatedData`](#simulateddata)。
 
-**例外**: 64 ビットの JAX でないと `PrecisionError`。`key`・`n_obs`・`theta`・`group`・`parameters` が不正
-（たとえばバンクに項目パラメタが足りない）だと `SpecificationError`。
+**例外**: 64 ビットの JAX でないと `PrecisionError`。`key`・`n_obs`・`theta`・`group`・`dependence`・`parameters` が不正
+（たとえばバンクに項目パラメタが足りない）、または `FitResult` に `parameters` / `dependence` を渡すと `SpecificationError`。
 
 欠測は生成しない。テストデザインや欠測の機構には `responses` の要素を NaN にする。
 
@@ -2656,7 +2673,7 @@ Metropolis–Hastings Robbins–Monro 推定（Cai, 2010）。`fit(spec, data, m
 反復の平均から始めて Robbins–Monro の更新 $\boldsymbol\Gamma_k=\boldsymbol\Gamma_{k-1}+\gamma_k(\mathbf H_k-
 \boldsymbol\Gamma_{k-1})$、$\boldsymbol\eta_k=\boldsymbol\eta_{k-1}+\gamma_k\boldsymbol\Gamma_k^{-1}\mathbf s_k$
 （$\gamma_k=(g_1/k)^{g_2}$）を使う。既定値は mirt のもの。多次元モデル（1 群でも多母集団でもよい）で潜在分布が正規のもの（探索的・確認的。潜在相関は
-自由でも固定でもよい）と 2PL・GRM・GPCM 項目が対象で、それ以外は `SpecificationError`。結果の `loglik` は、その求積（既定は
+自由でも固定でもよい）と 2PL・GRM・GPCM 項目が対象で、それ以外は `SpecificationError`（事前分布、`weights` / `cluster`、`covariates`、`n_starts > 1`、項目デザイン、潜在回帰、1 次元・双因子・two-tier モデルも同様）。結果の `loglik` は、その求積（既定は
 3 因子までは直積格子、4〜5 因子は `Quadrature.qmc()`、それ以上は `Quadrature.adaptive_qmc()`）上の推定値での周辺対数尤度で、
 採点やその他の機能もその求積で動く。`bootstrap()` は各反復を `key` から分けたキーで 1 つずつ MH-RM で推定し直す
 （ブートストラップ SE には推定値と同じく MH-RM のモンテカルロ誤差が入る）。`profile_ci()` は結果の求積上の尤度を BA-EM で
@@ -2682,6 +2699,10 @@ Metropolis–Hastings Robbins–Monro 推定（Cai, 2010）。`fit(spec, data, m
 Quadrature.equispaced(n_points=61, *, bounds=(-6.0, 6.0))
 Quadrature.default(n_factors=1, *, bounds=(-6.0, 6.0))
 Quadrature.gauss_hermite(n_points=21)
+Quadrature.qmc(n_points=5000, *, mean=None, cov=None)
+Quadrature.adaptive_qmc(n_points=2048, *, sequence="sobol", max_stages=100, stage_tol=0.01,
+                        stage_iterations=10, proposal_scale=None)
+quadrature.with_proposal(mean, cov)
 ```
 
 等間隔の求積格子（両端を含む）。2・3 次元では直積格子として使う。`Quadrature.default(n_factors)` は
@@ -2692,6 +2713,19 @@ mirt の既定と同じく、1 因子で 61 点、2 因子で各軸 31 点（$31
 `Quadrature.gauss_hermite(n_points)` は `Normal` 潜在分布用に Gauss–Hermite 節点 $\sqrt2\,x_q$（次元あたり 3–200 点、
 2・3 次元では直積則）を使い、推定した平均・共分散に合わせて重みを付け直す。`base_log_weights(n_factors)` は
 節点ごとの固定の対数重み（等間隔格子では 0）を返す。`NormalMixture` でも使える（各成分はその平均・分散の `Normal` と同じ重みを受け取る）。`EmpiricalHistogram`・`DavidianCurve` とは併用できない。
+
+`Quadrature.qmc(n_points)` は直積格子の代わりに固定の準モンテカルロ節点 `n_points` 個（Halton 点を $\Phi^{-1}$ で写したもの）を使う。
+5 因子までの多次元 `Normal` モデル用（`MHRM` の既定は 4〜5 因子。1 次元・双因子・two-tier モデルでは使えない）。
+`grid(n_factors)` が節点を返す。`mean` と `cov`（両方か、どちらもなしか）を与えると節点を $N(\mathbf m, \mathbf C)$ に
+移し、潜在密度とその提案分布の比で重みを付ける。`with_proposal(mean, cov)` は同じ格子に提案分布を付けたものを返す。
+与えないときの `fit()` は $N(\mathbf 0, \mathbf I)$ の節点で 1 回推定してから、推定した潜在平均・共分散に節点を移して推定し直す。
+
+`Quadrature.adaptive_qmc(n_points)` は回答パターンごとに `n_points` 個の節点（スクランブルした `"sobol"` または `"halton"` の
+`sequence`）を持ち、パターンの事後平均を中心に事後共分散の Cholesky 因子で広げる（Schilling & Bock, 2005）。2〜9 因子、
+1 群以上、`Normal` 潜在分布が対象。節点は高々 `stage_iterations` 反復の段の間は固定し、段の間に現在の推定値へ
+中心を移す（高々 `max_stages` 段）。1 段の改善が `stage_tol` 未満になれば終わる。`proposal_scale` は提案分布の幅を広げる倍率
+（既定 1.2、潜在分散または相関が自由なら 1.5。5 因子を超える `MHRM` の既定）。全パターンで共有する節点がないので、
+`nodes()`・`grid()`・`base_log_weights()` は `SpecificationError`。
 
 ---
 

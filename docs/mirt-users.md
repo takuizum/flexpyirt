@@ -66,6 +66,7 @@ Three things to know before you start:
 | `itemtype = "Rasch"` on polytomous items | `PCM(n_categories=K)` |
 | a vector of `itemtype`s | `Model.from_items({"x1": TwoPL(), "s1": GRM(n_categories=4)})` |
 | `mirt.model("F1 = 1-6\nF2 = 6-10\nCOV = F1*F2")` | `.with_factors({"F1": [...], "F2": [...]})` (correlated by default; `correlated=False` for orthogonal) |
+| `mirt(data, 2)` (exploratory, `D` factors) | `.with_exploratory_factors(2)` (2 to 9 factors) |
 | `bfactor(data, specific)` | `.with_bifactor(specific={"s1": [...], ...})` |
 | `bfactor(data, specific, model2 = ...)` (two-tier) | `.with_two_tier(primary={...}, specific={...})` |
 | `multipleGroup(..., group = g)` | `.with_groups(ref=Normal.standard(), focal=Normal.free())` and `fit(..., group=g)` |
@@ -79,6 +80,8 @@ Three things to know before you start:
 | `dentype = "Davidian-k"` | `.with_latent(DavidianCurve(k))` |
 | `dentype = "mixture-k"` | `.with_latent(NormalMixture(k))` (one common set of items; see below) |
 | `survey.weights = w` | `fit(..., weights=w)` (use `se="sandwich"`, optionally with `cluster=`) |
+| `covdata = x, formula = ~ ses` (latent regression) | `.with_latent_regression(["ses"])` and `fit(..., covariates=x)` |
+| `itemdesign =`, `item.formula =` (LLTM) | `.with_item_design(design)` |
 
 ## Estimation settings
 
@@ -92,6 +95,8 @@ Three things to know before you start:
 | `SE.type = "sandwich"` / `"crossprod"` | `se="sandwich"` / `se="crossprod"`; also `se="hessian"` |
 | `SE = FALSE` (mirt's default) | `se=None` |
 | `verbose = TRUE` | `progress=True` |
+| `method = "MHRM"` (`SE.type = "MHRM"`) | `method=MHRM()` with `key=jax.random.key(0)` (`se="louis"`); multidimensional models only |
+| `method = "QMCEM"` | `quadrature=Quadrature.qmc()` (fixed nodes, so the results agree up to quasi-Monte Carlo error) or `Quadrature.adaptive_qmc()` |
 
 ## Results
 
@@ -102,6 +107,8 @@ Three things to know before you start:
 | `coef(mod)$GroupPars` | `res.latent` (`mean`, `var` or factor `cor_12`, with SEs) |
 | `logLik(mod)`, `extract.mirt(mod, "AIC")` | `res.loglik`, `res.aic`, `res.bic`, `res.n_params` |
 | `summary(mod)`, printing `mod` | `res.summary()`, `print(res)` |
+| `summary(mod, rotate = "oblimin")` | `res.loadings(rotation="oblimin")` |
+| `coef(mod, rotate = "oblimin")`, `fscores(mod, rotate = )` | `res.rotate("oblimin")`, then `.score(data)` |
 | `vcov(mod)` | `res.vcov` (rows in `free_id` order of `res.parameters`) |
 | saving with `saveRDS(mod)` | `res.to_json(path)` / `FitResult.from_json(path)` |
 
@@ -124,6 +131,11 @@ Three things to know before you start:
 | `itemfit(mod, fit_stats = c("infit"))` | `res.item_fit(data, statistics=("infit", "outfit"))` |
 | `M2(mod)` | `res.m2(data)` |
 | `anova(mod1, mod2)` | `compare_fits(res1, res2)` |
+| `boot.mirt(mod, R = 500)` | `res.bootstrap(data, n_replicates=500, key=jax.random.key(0), kind="nonparametric")` |
+| `wald(mod)` | `res.wald(...)` |
+| `PLCI.mirt(mod)` | `res.profile_ci(data)` |
+| `lagrange(mod, parnum)` | `res.lagrange(data, free=[...])` |
+| `pirt(bfactor_fit)` (projective IRT) | `project(res, data)` |
 | `residuals(mod, type = "LD")` / `"Q3"` | `res.local_dependence(data)` (both, in `.pairs`) |
 | `residuals(mod, type = "JSI")` | `res.jsi(data)` |
 | `DIF(mod, which.par = c("a1", "d"), scheme = "add")` / `"drop"` | `res.dif(data, group=group, items=[...])` / `scheme="drop"` |
@@ -165,7 +177,7 @@ each case. The ones you are most likely to meet:
 
 ## Not available in flexpyirt
 
-Exploratory multidimensional models and rotation, MH-RM and MCEM estimation, `mixedmirt()`
-(explanatory IRT), cognitive diagnosis models, and item types beyond those listed above (for
-example 5PL, nested logit, ideal-point models). Item models of your own can be written in Python
+MCEM and QMCEM estimation, `mixedmirt()` (explanatory IRT with random effects), cognitive
+diagnosis models, and item types beyond those listed above (for example 5PL, nested logit,
+ideal-point models). Item models of your own can be written in Python
 ([user guide](guide.md#20-user-defined-item-models)).

@@ -388,7 +388,8 @@ A long table like mirt's `pars='values'`. **Every constraint is expressed in its
 - Users take the table out with `spec.parameter_table(data)`, edit values, fixed flags, bounds,
   priors or `free_id` with pandas and pass it to `fit(..., table=edited)` (keeping mirt's
   pars-editing workflow). Rows sharing a `free_id` must agree on their prior.
-- The `FreeMap` holds gather indices from `free_id` into "all parameters (group × family × item ×
+- The `FreeMap` (in the code, the `free_index` arrays of `FamilyBlock` and `LatentBlock`; there is no
+  class of that name) holds gather indices from `free_id` into "all parameters (group × family × item ×
   parameter, padded)". $\eta\mapsto\xi$ is one line:
   `xi = fixed_values.at[idx].set(eta[free_id])`.
 
@@ -404,7 +405,14 @@ class CompiledProblem:
     families: tuple[FamilyBlock, ...]  # one block per item kernel (static)
     latent: LatentBlock  # (G, L_D): L_1=2 (mean, var), L_2=5, L_3=9 (means, vars, cors)
     priors: PriorBlock  # per free_id prior parameters
+    node_log_base: Array  # (Q,) fixed log base weight of each node (0 on equispaced grids; §15.44)
     n_groups: int  # static
+    # optional, empty or None when unused:
+    coupled: tuple[CoupledBlock, ...] = ()  # items tied by equalities across items (§16.1)
+    reduction: BifactorBlock | None = None  # bifactor / two-tier reduction (§17)
+    blocks: GroupBlocks | None = None  # group-blocked pattern index (§26)
+    covariates: Array | None = None  # latent-regression covariates per pattern (§34)
+    copulas: tuple[CopulaBlock, ...] = ()  # testlets with residual dependence (§40)
 ```
 `families` (including each kernel's `n_factors` and `n_categories`) and `n_groups` are static (jit
 static); parameter values and arrays are dynamic.
