@@ -119,6 +119,29 @@ uv run python benchmarks/emm_3pl.py report
 uv run python benchmarks/run_batched.py --out batched.json
 ```
 
+## ほかの IRT ライブラリ
+
+`benchmarks/libraries/` は、同じ CSV で flexpyirt と R の `mirt`・TAM・ltm、Python の mirt・IRTorch の推定時間を、標準誤差なしで
+測る。パッケージによって使うコアの数が違うので、実行時間のほかに全スレッドの CPU 時間の合計も記録する。最新の結果：
+[results/2026-12-12-apple-m3-libraries.md](results/2026-12-12-apple-m3-libraries.md)。
+
+```bash
+uv run python benchmarks/data.py
+uv run python benchmarks/libraries/run_flexpyirt.py benchmarks/data/libraries_flexpyirt.json
+Rscript benchmarks/run_mirt.R --algos default --se none --out benchmarks/data/libraries_mirt_r.json
+Rscript benchmarks/libraries/run_r.R benchmarks/data benchmarks/data/libraries_r.json 3
+```
+
+Python のパッケージは flexpyirt の依存に入っていない。別の環境に入れて `benchmarks/libraries/run_python.py` を実行し
+（コマンドは docstring にある）、最後にまとめる。
+
+```bash
+uv run python benchmarks/libraries/report.py --stem <date>-<host>-libraries --machine "<machine>" \
+    --flexpyirt benchmarks/data/libraries_flexpyirt.json \
+    --mirt benchmarks/data/libraries_mirt_r.json --r benchmarks/data/libraries_r.json \
+    --mirt-py benchmarks/data/libraries_mirt_py.json --irtorch benchmarks/data/libraries_irtorch.json
+```
+
 ## 注意点
 
 - **コンパイル時間と warm 時間の差**: JAX は `(項目 family, パディング後のパターンバケット, se)` ごとに
