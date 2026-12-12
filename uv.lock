@@ -423,14 +423,17 @@ dev = [
     { name = "matplotlib" },
     { name = "mypy" },
     { name = "pandas-stubs" },
+    { name = "polib" },
     { name = "pytest" },
     { name = "pytest-timeout" },
     { name = "pytest-xdist" },
     { name = "ruff" },
+    { name = "types-polib" },
 ]
 docs = [
     { name = "mkdocs-material" },
     { name = "mkdocs-static-i18n" },
+    { name = "polib" },
 ]
 validation = [
     { name = "numpyro" },
@@ -456,14 +459,17 @@ dev = [
     { name = "matplotlib", specifier = ">=3.8" },
     { name = "mypy", specifier = ">=1.11" },
     { name = "pandas-stubs", specifier = ">=2.1" },
+    { name = "polib", specifier = ">=1.2.0" },
     { name = "pytest", specifier = ">=8.0" },
     { name = "pytest-timeout", specifier = ">=2.3" },
     { name = "pytest-xdist", specifier = ">=3.8.0" },
     { name = "ruff", specifier = ">=0.6" },
+    { name = "types-polib", specifier = ">=1.2.0.20261202" },
 ]
 docs = [
     { name = "mkdocs-material", specifier = ">=9.5" },
     { name = "mkdocs-static-i18n", specifier = ">=1.2" },
+    { name = "polib", specifier = ">=1.2.0" },
 ]
 validation = [{ name = "numpyro", specifier = ">=0.18" }]
 
@@ -1625,6 +1631,15 @@ wheels = [
 ]
 
 [[package]]
+name = "polib"
+version = "1.2.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/10/9a/79b1067d27e38ddf84fe7da6ec516f1743f31f752c6122193e7bce38bdbf/polib-1.2.0.tar.gz", hash = "sha256:f3ef94aefed6e183e342a8a269ae1fc4742ba193186ad76f175938621dbfc26b", size = 161658, upload-time = "2023-02-23T17:53:56.873Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/6b/99/45bb1f9926efe370c6dbe324741c749658e44cb060124f28dad201202274/polib-1.2.0-py2.py3-none-any.whl", hash = "sha256:1c77ee1b81feb31df9bca258cbc58db1bbb32d10214b173882452c73af06d62d", size = 20634, upload-time = "2023-02-23T17:53:59.919Z" },
+]
+
+[[package]]
 name = "pygments"
 version = "2.21.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1914,6 +1929,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/0d/ea/b2a5bd54b28a324dae8211928b2d730b6547500342c7e6c6dea08bd0a485/tqdm-4.70.1.tar.gz", hash = "sha256:cefd0eca11b2a37a3aee776544d4f4ae913f02688135b5556b8788dfa474afc4", size = 171846, upload-time = "2026-09-11T07:25:16.601Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/a7/03/921a3d3c75785aca9ebfbfcabfbc3a1be12e2ab5265deb026d55a5a3f83e/tqdm-4.70.1-py3-none-any.whl", hash = "sha256:c293e525e6fef9c20e8728fd4612df02a0aa31bb5fe91ecd93e123b1b7bffa73", size = 80199, upload-time = "2026-09-11T07:25:14.599Z" },
+]
+
+[[package]]
+name = "types-polib"
+version = "1.2.0.20261202"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/cd/a0/4c24907cbe0a709a5c4f9f2dbf555ce75580d194aed2c3660ffbef8352f3/types_polib-1.2.0.20261202.tar.gz", hash = "sha256:d10cae3359b3e08c262f5ea16511a8521074529d388d2812ebca262b2851473a", size = 9769, upload-time = "2026-12-02T23:28:51.563Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/cd/1f/afe14650f3e2c1625728139a0bcf90e1e414db8783408bf9cbefaabf9396/types_polib-1.2.0.20261202-py3-none-any.whl", hash = "sha256:701497059e081bab409d7453e6ee3fa65c1fde59c7bd1564761656739e8ccca9", size = 8787, upload-time = "2026-12-02T23:28:50.788Z" },
 ]
 
 [[package]]

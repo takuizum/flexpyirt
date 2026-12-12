@@ -1,0 +1,29 @@
+# Glossary for the machine drafts of the Japanese documentation (scripts/docs_i18n.py, DESIGN.md §44).
+# [terms]: the Japanese term to use for an English term, as in the existing Japanese pages.
+# [keep]: words that stay in English.
+
+[terms]
+"item response theory" = "項目反応理論"
+"item parameter" = "項目パラメタ"
+"latent trait" = "潜在特性"
+"discrimination" = "識別力"
+"slope" = "傾き"
+"intercept" = "切片"
+"difficulty" = "困難度"
+"item characteristic curve" = "項目特性曲線"
+"quadrature point" = "求積点"
+"marginal maximum likelihood" = "周辺最尤"
+"likelihood" = "尤度"
+"posterior" = "事後"
+"standard error" = "標準誤差"
+"confidence interval" = "信頼区間"
+"goodness of fit" = "適合度"
+"fit statistic" = "適合度指標"
+"equating" = "等化"
+"linking" = "リンキング"
+"factor" = "因子"
+"examinee" = "受検者"
+"response" = "反応"
+
+[keep]
+words = ["flexpyirt", "flexpyctt", "flexpyequate", "JAX", "mirt", "jit", "pytree", "EM", "EAP", "MAP", "BA-EM", "DataFrame", "NumPy", "SciPy", "float64"]

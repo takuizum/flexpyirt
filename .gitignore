@@ -17,3 +17,6 @@ site/
 
 # Persistent JAX compilation cache (CI)
 .jax-cache/
+
+# direnv: holds API keys (GEMINI_API_KEY for scripts/docs_i18n.py); never committed
+.envrc

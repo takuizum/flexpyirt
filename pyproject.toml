@@ -62,12 +62,15 @@ dev = [
     # For development only: tests/test_equating.py checks the equipercentile kernel against it.
     # flexpyirt itself does not depend on it.
     "flexpyequate>=0.1,<0.2",
+    "types-polib>=1.2.0.20261202",
+    "polib>=1.2.0",
     # CI caps each test (--timeout) so a hanging test fails by name (.github/workflows/ci.yml).
     "pytest-timeout>=2.3",
 ]
 docs = [
     "mkdocs-material>=9.5",
     "mkdocs-static-i18n>=1.2",
+    "polib>=1.2.0",
 ]
 validation = [
     # Reference posteriors by NUTS (validation/numpyro/, DESIGN.md §43.11). The tests read the

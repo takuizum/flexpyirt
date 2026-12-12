@@ -1,0 +1,66 @@
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: flexpyirt docs\n"
+"Language: ja\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "Citing flexpyirt"
+msgstr "flexpyirt の引用"
+
+msgid "If you use flexpyirt in a paper, report or thesis, please cite the software and state the version you used. Results can change between versions before 1.0.0, so the version is what makes an analysis reproducible:"
+msgstr ""
+"論文・報告書・学位論文で flexpyirt を使ったときは、ソフトウェアを引用し、使った版を書いてほしい。\n"
+"1.0.0 より前は版によって結果が変わることがあるので、版を書くことで解析を再現できるようになる。"
+
+msgid "The citation metadata is kept in [`CITATION.cff`](../CITATION.cff) in the repository. On GitHub, \"Cite this repository\" in the sidebar exports it as APA or BibTeX."
+msgstr ""
+"引用情報はリポジトリの [`CITATION.cff`](../CITATION.cff) にある。GitHub ではサイドバーの\n"
+"「Cite this repository」から APA 形式や BibTeX で書き出せる。"
+
+msgid "Suggested citation"
+msgstr "引用の例"
+
+msgid "APA style, with the version you used in place of `X.Y.Z`:"
+msgstr "APA 形式（`X.Y.Z` は使った版に置き換える）:"
+
+msgid "Itamiya, T. (2026). *flexpyirt: Item response theory estimation in Python, built on JAX* (Version X.Y.Z) [Computer software]. https://github.com/takuizum/flexpyirt"
+msgstr ""
+"Itamiya, T. (2026). *flexpyirt: Item response theory estimation in Python, built on JAX*\n"
+"(Version X.Y.Z) [Computer software]. https://github.com/takuizum/flexpyirt"
+
+msgid "BibTeX:"
+msgstr "BibTeX:"
+
+msgid "Methods and related software"
+msgstr "手法と関連ソフトウェア"
+
+msgid "The software citation says which program computed the results. Please also cite the methods your analysis relies on, for example:"
+msgstr "ソフトウェアの引用は、どのプログラムで計算したかを示すものである。解析で使った手法の文献も引用してほしい。例:"
+
+msgid "Bock, R. D., & Aitkin, M. (1981). Marginal maximum likelihood estimation of item parameters: Application of an EM algorithm. *Psychometrika*, 46(4), 443–459."
+msgstr ""
+"Bock, R. D., & Aitkin, M. (1981). Marginal maximum likelihood estimation of item parameters:\n"
+"Application of an EM algorithm. *Psychometrika*, 46(4), 443–459."
+
+msgid "The papers named in the [theory](theory.md) and [API reference](reference.md) pages for the model, standard error, fit statistic or linking method you used."
+msgstr ""
+"使ったモデル・標準誤差・適合度指標・リンキング法について、[理論](theory.md)と\n"
+"[API リファレンス](reference.md)に挙げている文献。"
+
+msgid "flexpyirt is checked numerically against the R package mirt (see [accuracy and validation](accuracy.md)). If you report that agreement, or compare results between the two, cite mirt as well:"
+msgstr ""
+"flexpyirt は R の mirt パッケージと数値照合している（[精度と検証](accuracy.md)）。その一致に触れるときや、\n"
+"両者の結果を比べるときは mirt も引用してほしい。"
+
+msgid "Chalmers, R. P. (2012). mirt: A multidimensional item response theory package for the R environment. *Journal of Statistical Software*, 48(6), 1–29."
+msgstr ""
+"Chalmers, R. P. (2012). mirt: A multidimensional item response theory package for the R\n"
+"environment. *Journal of Statistical Software*, 48(6), 1–29."
+
+msgid "Analyses that use the polychoric correlations, dimensionality checks or classical item analysis re-exported from [flexpyctt](https://pypi.org/project/flexpyctt/) can cite flexpyctt in the same way, with its own version."
+msgstr ""
+"[flexpyctt](https://pypi.org/project/flexpyctt/) から再公開しているポリコリック相関、次元性の診断、古典的項目分析を\n"
+"使ったときは、flexpyctt も同じように、その版とともに引用できる。"
