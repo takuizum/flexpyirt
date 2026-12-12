@@ -70,19 +70,27 @@ platforms=("$platform")
 quick=()
 [ "$mode" = quick ] && quick=(--quick)
 
-run() { # name, command...: run, tee the log
+failed=()
+run() { # name, command...: run, tee the log; a failed suite is logged and the others still run
     local name="$1"
     shift
     echo "== $name: $*"
-    "$@" 2>&1 | tee "$out/$name.log"
+    if ! "$@" 2>&1 | tee "$out/$name.log"; then
+        echo "!! $name failed (see $name.log)"
+        failed+=("$name")
+    fi
+}
+report() { # stem: Markdown report of raw-<stem>.json, if the suite produced it
+    [ -f "$out/raw-$1.json" ] || return 0
+    uv run --no-sync python benchmarks/report.py --flex "$out/raw-$1.json" --no-mirt \
+        --results-dir "$out" --stem "$1"
 }
 
 for p in "${platforms[@]}"; do
     # 1. Single fits: 2PL / GRM / 3PL / two-group, plain EM and SQUAREM, se none and Oakes.
     run "flex-$p" uv run --no-sync python benchmarks/run_flexpyirt.py ${quick[@]+"${quick[@]}"} \
         --platform "$p" --out "$out/raw-flex-$p.json"
-    uv run --no-sync python benchmarks/report.py --flex "$out/raw-flex-$p.json" --no-mirt \
-        --results-dir "$out" --stem "flex-$p"
+    report "flex-$p"
 done
 
 if [ "$platform" != cpu ]; then
@@ -90,8 +98,7 @@ if [ "$platform" != cpu ]; then
     #    hardware, never measured on one.
     run "flex-$platform-warmup" uv run --no-sync python benchmarks/run_flexpyirt.py ${quick[@]+"${quick[@]}"} \
         --platform "$platform" --warmup-dtype float32 --out "$out/raw-flex-$platform-warmup.json"
-    uv run --no-sync python benchmarks/report.py --flex "$out/raw-flex-$platform-warmup.json" \
-        --no-mirt --results-dir "$out" --stem "flex-$platform-warmup"
+    report "flex-$platform-warmup"
 fi
 
 for p in "${platforms[@]}"; do
@@ -105,20 +112,21 @@ if [ "$mode" = full ]; then
         # 4. Many groups (group-blocked E-step, DESIGN.md §26), estimates only.
         run "manygroups-$p" uv run --no-sync python benchmarks/run_flexpyirt.py --quick \
             --many-groups --se-list none --platform "$p" --out "$out/raw-manygroups-$p.json"
-        uv run --no-sync python benchmarks/report.py --flex "$out/raw-manygroups-$p.json" --no-mirt \
-            --results-dir "$out" --stem "manygroups-$p"
+        report "manygroups-$p"
         # 5. Larger and multidimensional fits (2PL 100000 x 50; 2- and 3-factor 2PL).
         run "scaling-$p" uv run --no-sync python benchmarks/run_flexpyirt.py --scaling \
             --data-dir benchmarks/data/scaling --platform "$p" --out "$out/raw-scaling-$p.json"
-        uv run --no-sync python benchmarks/report.py --flex "$out/raw-scaling-$p.json" --no-mirt \
-            --results-dir "$out" --stem "scaling-$p"
+        report "scaling-$p"
     done
 fi
 
 if [ "$platform" != cpu ]; then
     # 6. Accelerator against the same-VM CPU: speedup, iterations and |dlogL| per fit.
-    compare() { uv run --no-sync python benchmarks/colab/compare.py "$out/raw-$1.json" "$out/raw-$2.json" \
-        --out "$out/$3.md"; }
+    compare() { # baseline, candidate, output stem: only when both suites wrote their JSON
+        [ -f "$out/raw-$1.json" ] && [ -f "$out/raw-$2.json" ] || return 0
+        uv run --no-sync python benchmarks/colab/compare.py "$out/raw-$1.json" "$out/raw-$2.json" \
+            --out "$out/$3.md" || failed+=("$3")
+    }
     compare flex-cpu "flex-$platform" compare
     compare flex-cpu "flex-$platform-warmup" compare-warmup
     if [ "$mode" = full ]; then
@@ -131,3 +139,7 @@ archive="${BENCH_ARCHIVE_DIR:-/content}/flexpyirt-bench-${platform}.tgz"
 mkdir -p "$(dirname "$archive")"
 tar -czf "$archive" -C "$results" "$label"
 echo "wrote $archive"
+if [ "${#failed[@]}" -gt 0 ]; then
+    echo "failed: ${failed[*]}" >&2
+    exit 1
+fi

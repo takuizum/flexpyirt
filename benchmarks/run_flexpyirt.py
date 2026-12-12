@@ -231,10 +231,16 @@ def _run_worker(
 
     cold_s, cold_res, cold_warnings = _one_call()
     warm_runs_s: list[float] = []
+    loglik_spread = 0.0
+    # CPU runs repeat bit for bit; GPU reductions are not deterministic, so repeated fits there can
+    # differ in the last digits (and a float32 warmup can then switch to float64 one iteration
+    # earlier or later). The spread is recorded, and only a difference no rounding explains fails.
+    tolerance = (1e-10 if jax_platform == "cpu" else 1e-6) * max(1.0, abs(cold_res.loglik))
     for _ in range(warm_repeats):
         dt, warm_res, _ = _one_call()
         warm_runs_s.append(dt)
-        if abs(warm_res.loglik - cold_res.loglik) > 1e-10 * max(1.0, abs(cold_res.loglik)):
+        loglik_spread = max(loglik_spread, abs(warm_res.loglik - cold_res.loglik))
+        if loglik_spread > tolerance:
             raise RuntimeError(
                 f"Cold/warm loglik mismatch for {case_name}: {cold_res.loglik} vs {warm_res.loglik}"
             )
@@ -259,6 +265,7 @@ def _run_worker(
         "n_safeguards": int(cold_res.n_safeguards),
         "converged": bool(cold_res.converged),
         "loglik": float(cold_res.loglik),
+        "loglik_spread": loglik_spread,
         "n_params": int(cold_res.n_params),
         "n_obs": int(cold_res.n_obs),
         "warnings": cold_warnings,
@@ -343,6 +350,7 @@ def run_benchmark(
     script_path = Path(__file__).resolve()
     env = {**os.environ, "JAX_PLATFORMS": jax_platform}
     records: list[dict[str, Any]] = []
+    failures: list[dict[str, Any]] = []
     jax_devices: list[str] = []
 
     for case in cases:
@@ -378,13 +386,16 @@ def run_benchmark(
                 ]
                 if warmup_dtype is not None:
                     cmd += ["--warmup-dtype", warmup_dtype]
-                proc = subprocess.run(
-                    cmd,
-                    check=True,
-                    capture_output=True,
-                    text=True,
-                    env=env,
-                )
+                proc = subprocess.run(cmd, capture_output=True, text=True, env=env)
+                if proc.returncode != 0:
+                    # Keep the other configurations: record the failure and its error, go on.
+                    tail = proc.stderr.strip().splitlines()[-20:]
+                    print(f"{case.name:24s} se={se_arg:5s} {mode:8s} FAILED", flush=True)
+                    print("\n".join(tail), file=sys.stderr, flush=True)
+                    failures.append(
+                        {"case": case.name, "mode": mode, "se": se_arg, "error": "\n".join(tail)}
+                    )
+                    continue
                 # Take the last non-empty line in case JAX prints startup notes to stdout.
                 lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
                 rec = json.loads(lines[-1])
@@ -418,6 +429,7 @@ def run_benchmark(
         ),
         "cases": [manifest_by_name[c.name] for c in cases if c.name in manifest_by_name],
         "runs": records,
+        "failures": failures,
     }
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
@@ -532,7 +544,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     cases = resolve_cases(
         args.cases, quick=args.quick, many_groups=args.many_groups, scaling=args.scaling
     )
-    run_benchmark(
+    payload = run_benchmark(
         cases,
         data_dir=args.data_dir,
         out_path=args.out,
@@ -547,6 +559,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         warmup_dtype=args.warmup_dtype,
         jax_platform=args.platform,
     )
+    if payload["failures"]:
+        raise SystemExit(f"{len(payload['failures'])} configuration(s) failed; see 'failures'.")
 
 
 if __name__ == "__main__":
