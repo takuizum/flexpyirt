@@ -1503,6 +1503,207 @@ that a higher category means a higher $\theta$ for a positive slope. Not availab
 latent variance that a model of only `Rasch` / `PCM` items gets by default (use
 `Model.with_latent(Normal(free_var=True))`).
 
+**Example: logistic positive exponent model.** Samejima's (2000) model raises the 2PL curve to a
+power, $P(y=1\mid\theta)=\sigma(a\theta+d)^{\xi}$ with $\xi>0$, which makes the curve asymmetric
+($\xi=1$ is the 2PL). The mixin `ThreeParameterKernel` holds what the three kernels of this
+section share. $\xi$ is weakly identified item by item, so the example estimates one $\xi$ for
+all items with `equal_across_items()`.
+
+```python
+from dataclasses import dataclass, replace
+from typing import ClassVar
+
+import jax.numpy as jnp
+
+
+class ThreeParameterKernel:
+    """Shared by the kernels below: the slopes, the intercept ``d`` and one more parameter."""
+
+    extra: ClassVar[str]
+
+    def with_factors(self, n_factors):
+        return replace(self, n_factors=n_factors)
+
+    @property
+    def param_names(self):
+        if self.n_factors == 1:
+            return ("a", "d", self.extra)
+        return (*(f"a{m}" for m in range(1, self.n_factors + 1)), "d", self.extra)
+
+    @property
+    def slope_params(self):
+        return self.param_names[: self.n_factors]
+
+    @property
+    def intercept_params(self):
+        return ("d",)
+
+    def linear_predictor(self, theta, params):
+        return theta @ params[: self.n_factors] + params[self.n_factors]
+
+
+@dataclass(frozen=True)
+class PositiveExponentKernel(ThreeParameterKernel):
+    n_factors: int = 1
+    n_categories: ClassVar[int] = 2
+    extra: ClassVar[str] = "xi"
+
+    def log_prob(self, theta, params):
+        log_p = params[-1] * jax.nn.log_sigmoid(self.linear_predictor(theta, params))
+        return jnp.stack([jnp.log(-jnp.expm1(log_p)), log_p], axis=-1)
+
+
+@dataclass(frozen=True)
+class PositiveExponent:
+    name: ClassVar[str] = "LPE"
+
+    @property
+    def kernel(self):
+        return PositiveExponentKernel()
+
+    def default_free(self):
+        return (True, True, True)
+
+    def start_values(self, item, rest):
+        p = np.clip(item.mean(), 0.01, 0.99)
+        return np.array([1.0, np.log(p / (1.0 - p)), 1.0])
+
+    def bounds(self):
+        return (-np.inf, -np.inf, 0.05), (np.inf, np.inf, 20.0)
+
+
+lpe_spec = fp.Model.uniform(PositiveExponent(), items=items)
+lpe_bank = bank.assign(xi=0.4)
+data_lpe = fp.simulate_responses(
+    lpe_spec, parameters=lpe_bank, n_obs=3000, key=jax.random.key(18)
+).responses
+
+res_lpe = fp.fit(lpe_spec.equal_across_items(items=items, params=["xi"]), data_lpe)
+print(res_lpe.items[["item", "a", "d", "xi", "xi_se"]].round(3))
+res_2pl = fp.fit(fp.Model.uniform(fp.TwoPL(), items=items), data_lpe)
+print(fp.compare_fits(res_2pl, res_lpe, names=["2PL", "LPE"]))
+print(res_lpe.score(data_lpe).head().round(3))
+```
+
+**Example: continuous response models.** A kernel returns the probabilities of $K$ categories, so
+a continuous score $x\in(0,1)$ (a proportion, or a slider position) is fitted after recording it
+in $K$ intervals: category $k$ is $k/K\le x<(k+1)/K$. The two models below then need three
+parameters per item whatever $K$ is.
+
+Samejima's (1973) continuous response model, in the parameterization of Wang & Zeng (1998), has
+$P(X\ge x\mid\theta)=\Phi\bigl(a(\theta-b)-\tfrac a\alpha\operatorname{logit}x\bigr)$. The
+probability of an interval is the difference of this function at its two ends, so the likelihood
+of the recorded intervals is exact. The kernel's parameters are $a$, $d=-ab$ and $s=a/\alpha$.
+
+```python
+from jax.scipy.stats import norm
+
+
+@dataclass(frozen=True)
+class ContinuousResponseKernel(ThreeParameterKernel):
+    n_categories: int
+    n_factors: int = 1
+    extra: ClassVar[str] = "s"
+
+    def log_prob(self, theta, params):
+        z = self.linear_predictor(theta, params)[:, None]
+        cuts = jnp.arange(1, self.n_categories) / self.n_categories
+        at_least = norm.cdf(z - params[-1] * jnp.log(cuts / (1 - cuts)))
+        upper = jnp.concatenate([jnp.ones_like(z), at_least], axis=1)
+        lower = jnp.concatenate([at_least, jnp.zeros_like(z)], axis=1)
+        return jnp.log(jnp.clip(upper - lower, 1e-300))
+
+
+@dataclass(frozen=True)
+class ContinuousResponse:
+    n_categories: int
+    name: ClassVar[str] = "CRM"
+
+    @property
+    def kernel(self):
+        return ContinuousResponseKernel(self.n_categories)
+
+    def default_free(self):
+        return (True, True, True)
+
+    def start_values(self, item, rest):
+        z = np.log((item + 0.5) / (self.n_categories - item - 0.5))
+        s = np.sqrt(2.0) / max(np.std(z), 0.1)
+        return np.array([1.0, s * np.mean(z), s])
+
+    def bounds(self):
+        return (-np.inf, -np.inf, 1e-3), (np.inf, np.inf, np.inf)
+
+
+rng = np.random.default_rng(2)
+n_intervals = 20
+sliders = [f"v{j}" for j in range(1, 7)]
+ability = rng.normal(size=1000)
+a_true, b_true, alpha_true = np.linspace(1.0, 2.0, 6), np.linspace(-1.0, 1.0, 6), 1.2
+z = alpha_true * (ability[:, None] - b_true + rng.normal(size=(1000, 6)) / a_true)
+proportions = pd.DataFrame(1 / (1 + np.exp(-z)), columns=sliders)
+intervals = np.floor(proportions * n_intervals).clip(upper=n_intervals - 1)
+
+res_crm = fp.fit(fp.Model.uniform(ContinuousResponse(n_intervals), items=sliders), intervals)
+crm = res_crm.items
+crm_irt = pd.DataFrame({"a": crm["a"], "b": -crm["d"] / crm["a"], "alpha": crm["a"] / crm["s"]})
+print(crm_irt.round(3))
+print(np.corrcoef(res_crm.score(intervals)["theta"], ability)[0, 1])
+```
+
+The beta response model (Noel & Dauvier, 2007) takes $X\mid\theta\sim\mathrm{Beta}(m,n)$ with
+$m=\exp\{(a\theta+d+\tau)/2\}$ and $n=\exp\{(-(a\theta+d)+\tau)/2\}$ ($a=1$ in the original
+model; $\delta=-d/a$ is the location and $\tau$ the dispersion). The kernel below takes the
+probability of an interval proportional to the beta density at its midpoint, an approximation
+that improves as $K$ grows.
+
+```python
+@dataclass(frozen=True)
+class BetaResponseKernel(ThreeParameterKernel):
+    n_categories: int
+    n_factors: int = 1
+    extra: ClassVar[str] = "tau"
+
+    def log_prob(self, theta, params):
+        z = self.linear_predictor(theta, params)[:, None]
+        m, n = jnp.exp((z + params[-1]) / 2), jnp.exp((-z + params[-1]) / 2)
+        x = (jnp.arange(self.n_categories) + 0.5) / self.n_categories
+        return jax.nn.log_softmax((m - 1) * jnp.log(x) + (n - 1) * jnp.log1p(-x), axis=1)
+
+
+@dataclass(frozen=True)
+class BetaResponse:
+    n_categories: int
+    name: ClassVar[str] = "BRM"
+
+    @property
+    def kernel(self):
+        return BetaResponseKernel(self.n_categories)
+
+    def default_free(self):
+        return (True, True, True)
+
+    def start_values(self, item, rest):
+        x = (item + 0.5) / self.n_categories
+        return np.array([1.0, np.mean(np.log(x / (1 - x))), 1.0])
+
+    def bounds(self):
+        return (-np.inf, -np.inf, -np.inf), (np.inf, np.inf, np.inf)
+
+
+delta_true, tau_true = np.linspace(-1.0, 1.0, 6), np.linspace(0.5, 2.0, 6)
+eta = ability[:, None] - delta_true
+beta_scores = pd.DataFrame(
+    rng.beta(np.exp((eta + tau_true) / 2), np.exp((-eta + tau_true) / 2)), columns=sliders
+)
+beta_intervals = np.floor(beta_scores * n_intervals).clip(upper=n_intervals - 1)
+
+res_brm = fp.fit(fp.Model.uniform(BetaResponse(n_intervals), items=sliders), beta_intervals)
+brm = res_brm.items
+print(pd.DataFrame({"a": brm["a"], "delta": -brm["d"] / brm["a"], "tau": brm["tau"]}).round(3))
+print(fp.test_information(res_brm, theta).round(3))
+```
+
 #### `flexpyirt.items.register_item_model`
 
 ```text
@@ -1528,6 +1729,16 @@ class decorator.
 under the same name, only one of `to_dict` / `from_dict` is given, or the default encoding is used
 for a class that is not a dataclass. Without registration, `to_json()` raises
 `SpecificationError`.
+
+**Example**
+
+```python
+from flexpyirt.items import register_item_model
+
+register_item_model(BetaResponse)
+restored = fp.FitResult.from_json(res_brm.to_json())
+print(restored.items.equals(res_brm.items))
+```
 
 ---
 
