@@ -20,6 +20,9 @@ random numbers; flexpyirt's take a JAX PRNG `key`.
 
 Apart from the first one or two, arguments of public functions are keyword-only (after `*`).
 
+Most entries end with an **Example** that runs as written, after the code in
+[Data for the examples](#data-for-the-examples).
+
 - Fitting: [`fit`](#fit), [`FitResult`](#fitresult), [`enable_compilation_cache`](#enable_compilation_cache)
 - Plausible values: [`pool_plausible_values`](#pool_plausible_values), [`PooledEstimate`](#pooledestimate)
 - DIF: [`dif_screen`](#dif_screen), [`DIFScreenResult`](#difscreenresult), [`dif_effect_sizes`](#dif_effect_sizes) (and [`FitResult.dif`](#fitresultdif))
@@ -41,6 +44,91 @@ Apart from the first one or two, arguments of public functions are keyword-only 
 - Latent distribution: [`Normal`](#normal), [`EmpiricalHistogram`](#empiricalhistogram), [`DavidianCurve`](#davidiancurve), [`NormalMixture`](#normalmixture)
 - Settings: [`BAEM`](#baem), [`MHRM`](#mhrm), [`Quadrature`](#quadrature)
 - Exceptions and warnings: [`flexpyirt.errors`](#flexpyirterrors)
+
+---
+
+## Data for the examples
+
+The examples on this page use `import flexpyirt as fp` and the data and fits made here. Run this
+block first; every example then runs as written. Output is not shown: the examples print what
+they compute.
+
+| Name | Contents |
+|---|---|
+| `data`, `res` | 1000 respondents on 10 dichotomous items (`q1`…`q10`), and their 2PL fit (`spec`); `bank` holds the generating parameters |
+| `ratings`, `res_grm` | 1000 respondents on 6 items with 4 categories (`r1`…`r6`), and their graded response fit |
+| `data_mg`, `group`, `res_mg` | Two groups of 600 (`"ref"`, `"focal"`) on the 10 items, where `q3` is harder for the focal group, and the fit with every item equal across groups (`mg_spec` is the specification without equalities) |
+| `data_2d`, `res_2d` | 1000 respondents on the 10 items with two factors (`q1`…`q5` and `q6`…`q10`), and the confirmatory fit (`two_factor`) |
+| `theta` | Seven points from $-3$ to $3$ |
+
+A few examples also use a name made by an earlier example of the same section (for example the
+link `linked` in [IRT equating](#irt-equating)).
+
+```python
+import jax
+
+jax.config.update("jax_enable_x64", True)
+
+import numpy as np
+import pandas as pd
+
+import flexpyirt as fp
+
+items = [f"q{j}" for j in range(1, 11)]
+bank = pd.DataFrame(
+    {"item": items, "a": np.linspace(0.8, 1.7, 10), "d": np.linspace(-1.5, 1.5, 10)}
+)
+spec = fp.Model.uniform(fp.TwoPL(), items=items)
+data = fp.simulate_responses(spec, parameters=bank, n_obs=1000, key=jax.random.key(0)).responses
+res = fp.fit(spec, data)
+
+rating_items = [f"r{j}" for j in range(1, 7)]
+rating_bank = pd.DataFrame(
+    {
+        "item": rating_items,
+        "a": np.linspace(1.0, 1.8, 6),
+        "d1": np.linspace(1.0, 2.0, 6),
+        "d2": np.linspace(-0.5, 0.5, 6),
+        "d3": np.linspace(-2.0, -1.0, 6),
+    }
+)
+rating_spec = fp.Model.uniform(fp.GRM(n_categories=4), items=rating_items)
+ratings = fp.simulate_responses(
+    rating_spec, parameters=rating_bank, n_obs=1000, key=jax.random.key(1)
+).responses
+res_grm = fp.fit(rating_spec, ratings)
+
+focal_bank = bank.assign(d=bank["d"] - 0.8 * (bank["item"] == "q3"))
+focal_spec = spec.with_latent(fp.Normal(mean=-0.4, var=1.2))
+data_mg = pd.concat(
+    [
+        fp.simulate_responses(spec, parameters=bank, n_obs=600, key=jax.random.key(2)).responses,
+        fp.simulate_responses(
+            focal_spec, parameters=focal_bank, n_obs=600, key=jax.random.key(3)
+        ).responses,
+    ],
+    ignore_index=True,
+)
+group = np.repeat(["ref", "focal"], 600)
+mg_spec = spec.with_groups(ref=fp.Normal.standard(), focal=fp.Normal.free())
+res_mg = fp.fit(mg_spec.equal_across_groups(items=None), data_mg, group=group)
+
+two_factor = spec.with_factors({"verbal": items[:5], "math": items[5:]})
+two_factor_bank = pd.DataFrame(
+    {
+        "item": items,
+        "a1": [1.2] * 5 + [0.0] * 5,
+        "a2": [0.0] * 5 + [1.2] * 5,
+        "d": bank["d"],
+    }
+)
+data_2d = fp.simulate_responses(
+    two_factor, parameters=two_factor_bank, n_obs=1000, key=jax.random.key(4)
+).responses
+res_2d = fp.fit(two_factor, data_2d)
+
+theta = np.linspace(-3, 3, 7)
+```
 
 ---
 
@@ -86,6 +174,16 @@ degenerate `NormalMixture` component),
 `FlexpyirtWarning` (information matrix not positive definite, an anchor that is a single
 parameter, or `weights` together with `se="oakes"` / `"hessian"`).
 
+**Example**
+
+```python
+res_sandwich = fp.fit(spec, data, method=fp.BAEM(tol=1e-5), se="sandwich")
+print(res_sandwich.converged, res_sandwich.n_iter, round(res_sandwich.loglik, 2))
+print(res_sandwich.items[["item", "a", "a_se", "d", "d_se", "b"]].round(3))
+
+res_array = fp.fit(spec, data.to_numpy(), item_names=items, se=None)
+```
+
 ### `FitResult`
 
 Returned by `fit()`. Immutable.
@@ -119,6 +217,18 @@ defined for unweighted data), as does `model_parallel_analysis()`; `score()` wor
 `wright_map_table()` summarise the rows of `data` as they are, one respondent each: the sampling
 weights of the fit are not applied to them.
 
+**Example**
+
+```python
+print(res)
+print(res.items.round(3).head())
+print(res.latent)
+print(res.parameters.head())
+print(res.loglik, res.aic, res.bic, res.n_params, res.n_obs)
+print(res.history.tail(3))
+print(res.vcov.shape, res.se_method)
+```
+
 #### `FitResult.log_posterior`
 
 ```text
@@ -128,6 +238,14 @@ res.log_posterior -> float
 The log posterior $\ell(\hat\eta) + \sum_i \log\pi_i(\hat\eta_i)$ evaluated on the natural scale
 over all free parameters (counted once per `free_id`; fixed parameters ignore their prior). Equal
 to `res.loglik` when no priors are active.
+
+**Example**
+
+```python
+res_map = fp.fit(spec.prior(param="a", dist=fp.LogNormalPrior(0.0, 0.5)), data, se=None)
+print(res_map.loglik, res_map.log_posterior)
+print(res.loglik == res.log_posterior)
+```
 
 #### `FitResult.item_design`
 
@@ -154,6 +272,12 @@ non-negative integer, or if `rotation` is given for another fit.
 In Jupyter notebooks, `FitResult._repr_html_()` renders the same information in plain,
 self-contained HTML/CSS (no external assets, HTML-escaped names), while `repr(res)` remains a
 concise one-line summary.
+
+**Example**
+
+```python
+print(res.summary(digits=3))
+```
 
 #### `FitResult.score`
 
@@ -184,6 +308,17 @@ order (`"PV"`: `pv<m>_<factor>`).
 `DavidianCurve` or `NormalMixture` latent distribution, `key` is missing or invalid for `"PV"`, `key` is supplied for
 a deterministic method, `n_draws` is not a positive integer, or `method="EAPsum"` with a
 multidimensional model or a latent distribution other than `Normal`.
+
+**Example**
+
+```python
+print(res.score(data).head())
+print(res.score(data, method="WLE").head())
+print(res.score(data, method="PV", key=jax.random.key(3), n_draws=3).head())
+
+new_respondents = pd.DataFrame([[1, 1, 1, 0, 1, 0, 0, np.nan, 0, 0]], columns=items)
+print(res.score(new_respondents, method="MAP"))
+```
 
 #### `FitResult.item_fit`
 
@@ -234,6 +369,13 @@ statistics. A multiple-group model adds a leading `group` column (one row per gr
 multiple-group multidimensional or `EmpiricalHistogram` models, missing responses, an item with an unobserved category (within a group), or a
 non-positive `min_cell`; for infit / outfit: multidimensional models or another `method`.
 
+**Example**
+
+```python
+print(res.item_fit(data).round(3))
+print(res.item_fit(data, statistics=("infit", "outfit"), method="WLE").round(3))
+```
+
 #### `FitResult.person_fit`
 
 ```text
@@ -270,6 +412,13 @@ all-lowest or all-highest pattern) get NaN statistics.
 **Raises**: `SpecificationError` for unknown or empty `statistics`, a multidimensional model, a
 `method` other than EAP, MAP, ML or WLE (or one `score()` rejects for the model), or `"lz_star"`
 with `method="EAP"`.
+
+**Example**
+
+```python
+print(res.person_fit(data).head().round(3))
+print(res.person_fit(data, method="WLE", statistics=("lz_star",)).head().round(3))
+```
 
 #### `FitResult.m2`
 
@@ -312,6 +461,12 @@ a `FlexpyirtWarning` is emitted and `tli`/`cfi` are `NaN`.
 `EmpiricalHistogram` or `NormalMixture` models, a multiple-group `DavidianCurve` model, weighted
 fits, invalid `ci` or group labels, fewer than 2 items or than 2 respondents in a group, or an
 item or pair of items that nobody answered (in some group).
+
+**Example**
+
+```python
+print(res.m2(data).round(4))
+```
 
 #### `FitResult.local_dependence`
 
@@ -363,6 +518,15 @@ flexpyirt on the fitted grid.
 
 **Raises**: `PrecisionError`; `SpecificationError` for invalid data or group labels.
 
+**Example**
+
+```python
+dependence = res.local_dependence(data)
+print(dependence.pairs.sort_values("q3", ascending=False).head().round(3))
+print(dependence.q3.round(2))
+print(dependence.max_q3_star)
+```
+
 #### `FitResult.bootstrap`
 
 ```text
@@ -397,6 +561,15 @@ two-tier model). **Warns**: `FlexpyirtWarning` when
 replicates did not converge or could not be fitted (a category never observed); they are left
 out.
 
+**Example**
+
+```python
+boot = res.bootstrap(data, n_replicates=20, key=jax.random.key(4))
+print(boot.n_converged, boot.kind)
+print(boot.parameters.head().round(3))
+print(boot.interval(level=0.90).head().round(3))
+```
+
 #### `BootstrapResult`
 
 | Attribute / method | Description |
@@ -419,6 +592,12 @@ Labels of the free parameters in estimation order (the rows of `vcov`): `item.pa
 multiple-group model. A parameter shared by several rows is named by its first row; every row's
 label is accepted by `wald()` and `profile_ci()`.
 
+**Example**
+
+```python
+print(res.free_parameter_names[:4])
+```
+
 #### `FitResult.wald`
 
 ```text
@@ -433,6 +612,14 @@ combination), a list of them (rows tested jointly), an `(r, n_free)` matrix $\ma
 (nonlinear; $\mathbf G$ by automatic differentiation, the delta method). `rhs` is $\mathbf c$
 (default 0). Returns one row: `W`, `df`, `p`. Raises `SpecificationError` without `vcov`, for
 unknown names, a malformed hypothesis, linearly dependent rows or non-finite values.
+
+**Example**
+
+```python
+print(res.wald({"q1.a": 1, "q2.a": -1}))
+print(res.wald([{"q1.a": 1, "q2.a": -1}, {"q1.a": 1, "q3.a": -1}]))
+print(res.wald(lambda p: p["q1.a"] / p["q2.a"], rhs=1.0))
+```
 
 #### `FitResult.profile_ci`
 
@@ -456,6 +643,12 @@ cut-off is multiplied by the parameter's design effect
 $\delta_k=[\mathbf H_w^{-1}\mathbf B_w\mathbf H_w^{-1}]_{kk}/[\mathbf H_w^{-1}]_{kk}$ (the
 `se="sandwich"` variance over the inverse weighted information; Rao & Scott, 1984), returned as
 the column `design_effect`.
+
+**Example**
+
+```python
+print(res.profile_ci(data, params=["q1.a", "q1.d"]).round(3))
+```
 
 #### `FitResult.lagrange`
 
@@ -481,6 +674,13 @@ the generalized score statistic
 $\mathbf s^\top\mathbf I^{-1}\mathbf C^\top(\mathbf C\mathbf V\mathbf C^\top)^{-1}\mathbf C
 \mathbf I^{-1}\mathbf s$, with $\mathbf V$ the design-based (`se="sandwich"`) covariance and
 $\mathbf C$ the released restrictions (Boos, 1992; Rao, Scott & Skinner, 1998).
+
+**Example**
+
+```python
+print(res_mg.lagrange(data_mg, ["focal.q1.d", "focal.q3.d"], group=group, p_adjust="holm"))
+print(res_mg.lagrange(data_mg, [["focal.q3.a", "focal.q3.d"]], group=group))
+```
 
 #### `FitResult.jsi`
 
@@ -519,6 +719,14 @@ not available for other models.
 (including bifactor and two-tier) or non-`Normal` latent models, fewer than three items, invalid options, or `"one_step"` on a fit without `se="oakes"` or `se="hessian"`.
 
 **Warns**: `ConvergenceWarning` if a refit does not converge.
+
+**Example**
+
+```python
+jackknife = res.jsi(data)
+print(jackknife.matrix.round(2))
+print(jackknife.pairs.head().round(2))
+```
 
 #### `FitResult.dif`
 
@@ -562,6 +770,15 @@ only anchors).
 To screen every item with anchor purification, use [`dif_screen`](#dif_screen); for effect sizes,
 [`dif_effect_sizes`](#dif_effect_sizes).
 
+**Example**
+
+```python
+print(res_mg.dif(data_mg, group=group, items=["q1", "q3"], scheme="drop").round(3))
+
+res_partial = fp.fit(mg_spec.equal_across_groups(items=items[3:]), data_mg, group=group)
+print(res_partial.dif(items=["q1", "q3"], test="wald").round(3))
+```
+
 #### `FitResult.to_json`
 
 ```text
@@ -588,6 +805,18 @@ fields so every attribute round-trips bit-for-bit.
 model/prior type (register a user-defined item model with
 [`register_item_model`](#flexpyirtitemsregister_item_model) first).
 
+**Example**
+
+```python
+import tempfile
+from pathlib import Path
+
+path = Path(tempfile.mkdtemp()) / "fit.json"
+text = res.to_json(path)
+print(text[:80])
+print(path.read_text(encoding="utf-8") == text)
+```
+
 #### `FitResult.from_json`
 
 ```text
@@ -611,6 +840,14 @@ JSON is malformed or non-strict (e.g. bare `NaN`/`Infinity` literals), the forma
 version, or a registered type name is unknown (including a user-defined item model that has not
 been registered in this session), or internal consistency checks fail;
 `FileNotFoundError` if `source` points to a nonexistent file.
+
+**Example**
+
+```python
+loaded = fp.FitResult.from_json(res.to_json())
+print(loaded.loglik == res.loglik)
+print(loaded.score(data).equals(res.score(data)))
+```
 
 ---
 
@@ -655,6 +892,12 @@ Model.uniform(item_model, *, items) -> Model
 Use the same item model for every name in `items`. Example:
 `Model.uniform(TwoPL(), items=df.columns)`.
 
+**Example**
+
+```python
+print(fp.Model.uniform(fp.TwoPL(), items=data.columns).item_names)
+```
+
 #### `Model.from_items`
 
 ```text
@@ -663,6 +906,13 @@ Model.from_items(items) -> Model
 
 Build from a `{item name: item model}` mapping (order is kept). Different item models can be
 mixed.
+
+**Example**
+
+```python
+mixed = fp.Model.from_items({"x1": fp.TwoPL(), "x2": fp.Rasch(), "s1": fp.GRM(n_categories=4)})
+print(mixed.item_names)
+```
 
 #### `Model.fix`
 
@@ -673,6 +923,14 @@ model.fix(*, item, **values) -> Model
 Fix parameters of `item` at values of the internal (slope–intercept) parameters, in every group
 with multiple groups. Example: `model.fix(item="q01", a=1.2, d=0.3)`. Unknown items or parameters
 raise `SpecificationError`.
+
+**Example**
+
+```python
+res_fixed = fp.fit(spec.fix(item="q1", a=1.0, d=-1.5), data, se=None)
+print(res_fixed.items[["item", "a", "d"]].head(3))
+print(res_fixed.n_params)
+```
 
 #### `Model.fix_from`
 
@@ -690,6 +948,17 @@ estimate the latent distribution. The bank has one row per item: several rows fo
 | `bank` | A DataFrame with an `item` column and parameter columns: `a`, `d` (GRM/GPCM/PCM: `d1`, `d2`, …) for `"slope_intercept"`; `a`, `b` (GRM/GPCM/PCM: `b1`, …) for `"irt"`. Rasch and PCM items may omit `a`. Asymptotes `g` (3PL/4PL) and `u` (4PL) are passed unchanged in both parameterizations; `u` may be omitted for 3PL items |
 | `items` | Items to fix (a list of names or a `str -> bool` function). Default: every bank item that is also in the model |
 | `parameterization` | `"slope_intercept"` or `"irt"` (converted with $d = -ab$, or $d_k = -a\sum_{c=1}^{k} b_c$ for GPCM/PCM) |
+
+**Example**
+
+```python
+fipc = spec.fix_from(bank, items=items[:5]).with_latent(fp.Normal.free())
+res_fipc = fp.fit(fipc, data)
+print(res_fipc.latent.round(3))
+
+bank_irt = pd.DataFrame({"item": items, "a": bank["a"], "b": -bank["d"] / bank["a"]})
+print(spec.fix_from(bank_irt, parameterization="irt").parameter_table(data).head())
+```
 
 #### `Model.with_factors`
 
@@ -709,6 +978,16 @@ group's `Normal` applies to every factor ([guide section 14](guide.md#14-confirm
 `with_latent()` and `EmpiricalHistogram` are not supported for multidimensional models
 (`SpecificationError`).
 
+**Example**
+
+```python
+two_factor = spec.with_factors({"verbal": items[:5], "math": items[5:]})
+res_2d = fp.fit(two_factor, data_2d)
+print(res_2d.items[["item", "a1", "a2", "d"]].round(3))
+print(res_2d.latent.round(3))
+print(res_2d.score(data_2d).head().round(3))
+```
+
 #### `Model.with_bifactor`
 
 ```text
@@ -725,6 +1004,37 @@ the general factor only, and each specific factor needs at least two items. Item
 (one two-dimensional grid per specific factor; default 31 points on $[-6, 6]$). Raises
 `SpecificationError` for groups, `with_latent()`, combining with `with_factors()`, Rasch / PCM
 items, or free latent parameters in an edited table. Scoring supports `"EAP"` only.
+
+**Example**
+
+```python
+bifactor_items = [f"b{j}" for j in range(1, 10)]
+bifactor = fp.Model.uniform(fp.TwoPL(), items=bifactor_items).with_bifactor(
+    specific={"s1": bifactor_items[:3], "s2": bifactor_items[3:6], "s3": bifactor_items[6:]}
+)
+bifactor_bank = pd.DataFrame(
+    {
+        "item": bifactor_items,
+        "a1": [1.4, 1.2, 1.5, 1.1, 1.3, 1.6, 1.0, 1.2, 1.4],
+        "a2": [0.9, 1.0, 0.8, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        "a3": [0.0, 0.0, 0.0, 1.1, 0.7, 0.9, 0.0, 0.0, 0.0],
+        "a4": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.8, 1.0, 0.9],
+        "d": np.linspace(-1.0, 1.0, 9),
+    }
+)
+data_bf = fp.simulate_responses(
+    bifactor, parameters=bifactor_bank, n_obs=1500, key=jax.random.key(6)
+).responses
+res_bf = fp.fit(
+    bifactor,
+    data_bf,
+    method=fp.BAEM(squarem=True),
+    quadrature=fp.Quadrature.equispaced(21),
+    se=None,
+)
+print(res_bf.items[["item", "a1", "a2", "a3", "a4", "d"]].round(3))
+print(res_bf.score(data_bf.iloc[:3]).round(3))
+```
 
 #### `Model.with_two_tier`
 
@@ -746,6 +1056,16 @@ points per dimension on $[-6, 6]$ for two primary factors, 31 for one). Raises
 `with_latent()`, combining with `with_factors()` or `with_bifactor()`, Rasch / PCM items, or free
 latent means or variances in an edited table. Scoring supports `"EAP"` only.
 
+**Example**
+
+```python
+two_tier = spec.with_two_tier(
+    primary={"verbal": items[:6], "math": items[4:]},
+    specific={"passage_1": items[:2], "passage_2": items[8:]},
+)
+print(two_tier.factor_names, two_tier.n_factors, two_tier.quadrature_dimension)
+```
+
 #### `Model.with_latent`
 
 ```text
@@ -755,6 +1075,13 @@ model.with_latent(dist) -> Model
 Set the latent distribution of a single-group model to a `Normal`, `EmpiricalHistogram`,
 `DavidianCurve`, or `NormalMixture` (unidimensional models only). Not available with groups
 (set them with `with_groups()`).
+
+**Example**
+
+```python
+res_free = fp.fit(spec.fix_from(bank).with_latent(fp.Normal.free()), data)
+print(res_free.latent.round(3))
+```
 
 #### `Model.with_latent_regression`
 
@@ -785,6 +1112,23 @@ other than `Normal`); `fit()` raises `IdentificationError` for a constant covari
 free intercepts and coefficients are collinear (for example a covariate that is constant within
 every group next to free group means).
 
+**Example**
+
+```python
+rng = np.random.default_rng(0)
+covariates = pd.DataFrame({"ses": rng.normal(size=1000), "girl": rng.integers(0, 2, 1000)})
+regression = spec.with_latent_regression(["ses", "girl"])
+data_lr = fp.simulate_responses(
+    spec,
+    parameters=bank,
+    theta=0.5 * covariates["ses"] + 0.2 * covariates["girl"] + rng.normal(size=1000),
+    key=jax.random.key(7),
+).responses
+res_lr = fp.fit(regression, data_lr, covariates=covariates)
+print(res_lr.latent.round(3))
+print(res_lr.score(data_lr, covariates=covariates).head().round(3))
+```
+
 #### `Model.with_item_design`
 
 ```text
@@ -808,6 +1152,17 @@ sandwich) and `n_starts`; `to_json()` stores the design and its coefficients. **
 column rank, or a structured parameter that is fixed, shared, different across groups or has a
 prior).
 
+**Example**
+
+```python
+design = pd.DataFrame(
+    {"intercept": 1.0, "steps": np.arange(10.0), "negation": [0.0, 1.0] * 5}, index=items
+)
+lltm = fp.Model.uniform(fp.Rasch(), items=items).with_item_design(design)
+res_lltm = fp.fit(lltm, data)
+print(res_lltm.item_design.round(3))
+```
+
 #### `Model.with_groups`
 
 ```text
@@ -825,6 +1180,20 @@ same latent family: `Normal`, `EmpiricalHistogram`, `DavidianCurve` (same `degre
 blocks of each group's patterns, so its cost grows with the number of respondents, not with
 respondents × groups.
 
+**Example**
+
+```python
+two_groups = spec.with_groups(ref=fp.Normal.standard(), focal=fp.Normal.free())
+print(two_groups.is_multigroup, two_groups.resolved_groups())
+res_groups = fp.fit(two_groups.equal_across_groups(items=None), data_mg, group=group)
+print(res_groups.latent.round(3))
+
+schools = ["school_1", "school_2", "school_3"]
+many_groups = spec.with_groups(
+    {"reference": fp.Normal.standard()} | {s: fp.Normal.free() for s in schools}
+)
+```
+
 #### `Model.equal_across_groups`
 
 ```text
@@ -834,6 +1203,15 @@ model.equal_across_groups(*, items, params=None) -> Model
 Make the parameters of `items` equal across groups (anchor items). Without `params`, all
 parameters; with e.g. `params=["a"]`, only those. `items` is a list of names, a `str -> bool`
 function, or `None` for every item. Can be called repeatedly.
+
+**Example**
+
+```python
+anchored = mg_spec.equal_across_groups(items=items[5:])
+slopes_equal = mg_spec.equal_across_groups(items=None, params=["a"])
+res_anchored = fp.fit(anchored, data_mg, group=group, se=None)
+print(res_anchored.latent.round(3))
+```
 
 #### `Model.equal_across_items`
 
@@ -846,6 +1224,15 @@ parameter for the selected `items` (at least two), within each group (as mirt's 
 Combine with `equal_across_groups` to share across groups as well; overlapping equalities are
 merged. Fixed parameters are not affected. The parameter's default starting value is the mean of
 the items' starting values. Equivalent to giving the rows one `free_id` in an edited table.
+
+**Example**
+
+```python
+common_slope = spec.equal_across_items(items=items, params=["a"])
+res_common = fp.fit(common_slope, data, se=None)
+print(res_common.items[["item", "a", "d"]].round(3).head(3))
+print(res_common.n_params)
+```
 
 #### `Model.prior`
 
@@ -866,6 +1253,15 @@ latent-distribution parameters (`"mean"`, `"var"`, `"phi_*"`, `"rmean_*"`, `"rva
 | `dist` | `NormalPrior`, `LogNormalPrior`, `BetaPrior`, or `LogitNormalPrior` |
 | `items` | List of item names, a `str -> bool` function, or `None` for every item |
 
+**Example**
+
+```python
+with_priors = spec.prior(param="a", dist=fp.LogNormalPrior(0.0, 0.5)).prior(
+    param="d", dist=fp.NormalPrior(0.0, 2.0), items=["q1", "q10"]
+)
+print(with_priors.parameter_table(data)[["item", "param", "prior"]].head(4))
+```
+
 #### `Model.parameter_table`
 
 ```text
@@ -875,6 +1271,18 @@ model.parameter_table(data, *, group=None, item_names=None) -> DataFrame
 The default ParameterTable for `data`, with columns `group`, `item`, `model`, `param`, `value`,
 `free`, `lower`, `upper`, `prior`, `free_id`. Edit it and pass it to `fit(..., table=...)`
 ([guide section 12](guide.md#12-editing-the-parametertable)).
+
+**Example**
+
+```python
+table = spec.parameter_table(data)
+print(table.head())
+
+rows = (table["item"] == "q1") & (table["param"] == "a")
+table.loc[rows, ["value", "free"]] = [1.0, False]
+res_table = fp.fit(spec, data, table=table, se=None)
+print(res_table.items[["item", "a"]].head(2))
+```
 
 #### Other attributes
 
@@ -913,6 +1321,12 @@ TwoPL()
 Two-parameter logistic model $P(y=1\mid\theta)=\sigma(a\theta+d)$ (Birnbaum, 1968). Internal
 parameters `a`, `d`; display $b=-d/a$. Same as mirt's `itemtype = "2PL"`.
 
+**Example**
+
+```python
+print(fp.fit(fp.Model.uniform(fp.TwoPL(), items=items), data).items.round(3).head(3))
+```
+
 ### `Rasch`
 
 ```text
@@ -922,6 +1336,14 @@ Rasch()
 Rasch model $P(y=1\mid\theta)=\sigma(\theta+d)$ (Rasch, 1960). `a` is fixed at 1 and `d` is
 estimated. In a single-group model where every item is Rasch, the latent variance is estimated by
 default (same as mirt's `itemtype = "Rasch"`).
+
+**Example**
+
+```python
+res_rasch = fp.fit(fp.Model.uniform(fp.Rasch(), items=items), data)
+print(res_rasch.items[["item", "a", "d", "d_se", "b"]].round(3).head(3))
+print(res_rasch.latent.round(3))
+```
 
 ### `ThreePL`
 
@@ -935,6 +1357,14 @@ display $b=-d/a$. Same model and parameter names as mirt's `itemtype = "3PL"` (m
 `g` on the logit scale; flexpyirt works on the natural scale). Shares `FourPLKernel` with
 `FourPL`. Fixing `g = 0` reproduces `TwoPL` exactly.
 
+**Example**
+
+```python
+three_pl = fp.Model.uniform(fp.ThreePL(), items=items).prior(param="g", dist=fp.BetaPrior(5, 17))
+res_3pl = fp.fit(three_pl, data, se=None)
+print(res_3pl.items[["item", "a", "d", "g", "b"]].round(3).head(3))
+```
+
 ### `FourPL`
 
 ```text
@@ -946,6 +1376,13 @@ Internal parameters `a`, `d`, `g`, `u` (all free, $0 < g < u < 1$ on the natural
 $b=-d/a$. Same model and parameter names as mirt's `itemtype = "4PL"`. Shares `FourPLKernel`
 with `ThreePL`.
 
+**Example**
+
+```python
+four_pl = fp.Model.uniform(fp.FourPL(), items=items)
+print(four_pl.parameter_table(data).head(4))
+```
+
 ### `GRM`
 
 ```text
@@ -956,6 +1393,12 @@ Graded response model (Samejima, 1969) with categories `0..n_categories-1`:
 $P(y\ge k\mid\theta)=\sigma(a\theta+d_k)$, $d_1>\dots>d_{K-1}$. Internal parameters `a`,
 `d1`…`d{K-1}`; display $b_k=-d_k/a$. Same as mirt's `itemtype = "graded"`. GRM items with the same
 `n_categories` are estimated together.
+
+**Example**
+
+```python
+print(res_grm.items[["item", "a", "d1", "d2", "d3", "b1", "b2", "b3"]].round(3))
+```
 
 ### `GPCM`
 
@@ -969,6 +1412,13 @@ Internal parameters `a`, `d1`…`d{K-1}` (no ordering constraint); display step 
 $b_k=-(d_k-d_{k-1})/a$ with $d_0=0$. Same as mirt's `itemtype = "gpcm"`. With `n_categories = 2` this
 equals `TwoPL`. Shares `GPCMKernel` with `PCM` of the same `n_categories`.
 
+**Example**
+
+```python
+res_gpcm = fp.fit(fp.Model.uniform(fp.GPCM(n_categories=4), items=rating_items), ratings)
+print(res_gpcm.items[["item", "a", "d1", "d2", "d3", "b1", "b2", "b3"]].round(3))
+```
+
 ### `PCM`
 
 ```text
@@ -981,6 +1431,14 @@ Display step difficulties $b_k=-(d_k-d_{k-1})$. In a single-group model whose it
 or `PCM`, the latent variance is estimated by default (same as mirt's `itemtype = "Rasch"` on
 polytomous data). With `n_categories = 2` this equals `Rasch`. Shares `GPCMKernel` with `GPCM` of the same
 `n_categories`.
+
+**Example**
+
+```python
+res_pcm = fp.fit(fp.Model.uniform(fp.PCM(n_categories=4), items=rating_items), ratings)
+print(res_pcm.items[["item", "d1", "d2", "d3", "b1", "b2", "b3"]].round(3))
+print(res_pcm.latent.round(3))
+```
 
 ### `Nominal`
 
@@ -996,6 +1454,13 @@ with $\mathrm{ak}_0=0$, $\mathrm{ak}_{K-1}=K-1$, and $d_0=0$ fixed. Internal par
 constraint; no display `b` / `bk` columns). Same as mirt's `itemtype = "nominal"`. Fixing
 $\mathrm{ak}_k=k$ reproduces `GPCM(n_categories)` identically (and with `n_categories = 2` there are no free `ak`
 parameters, so `Nominal(2)` equals `GPCM(2)` / `TwoPL`). Uses `NominalKernel(n_categories)`.
+
+**Example**
+
+```python
+res_nominal = fp.fit(fp.Model.uniform(fp.Nominal(n_categories=4), items=rating_items), ratings)
+print(res_nominal.items[["item", "a", "ak1", "ak2", "d1", "d2", "d3"]].round(3))
+```
 
 ### User-defined item models
 
@@ -1083,6 +1548,12 @@ $\log\pi(x) = -\tfrac{1}{2}\log(2\pi) - \log\sigma - \frac{(x-\mu)^2}{2\sigma^2}
 (Mislevy, 1986; mirt `norm`). Requires finite `mean` and positive finite `sd`. Named `NormalPrior`
 to avoid clashing with the latent distribution `Normal`.
 
+**Example**
+
+```python
+normal_prior = spec.prior(param="d", dist=fp.NormalPrior(0.0, 2.0))
+```
+
 ### `LogNormalPrior`
 
 ```text
@@ -1093,6 +1564,13 @@ Log-normal prior on $(0, \infty)$ ($\log X \sim N(\mu, s^2)$):
 $\log\pi(x) = -\log x - \log s - \tfrac{1}{2}\log(2\pi) - \frac{(\log x - \mu)^2}{2s^2}$
 ($-\infty$ for $x \le 0$; Mislevy, 1986; mirt `lnorm`). Requires finite `mean_log` and positive
 finite `sd_log`. Commonly used for item slopes `a`.
+
+**Example**
+
+```python
+res_lognormal = fp.fit(spec.prior(param="a", dist=fp.LogNormalPrior(0.0, 0.5)), data, se=None)
+print(res_lognormal.items[["item", "a"]].round(3).head(3))
+```
 
 ### `BetaPrior`
 
@@ -1105,6 +1583,14 @@ $\log\pi(x) = (a - 1)\log x + (b - 1)\log(1 - x) - \log B(a, b)$
 ($-\infty$ outside $(0, 1)$; Swaminathan & Gifford, 1986; mirt `expbeta` log-prior objective on
 the natural scale without a logit Jacobian). Requires positive finite `a` and `b`. Commonly used
 for 3PL/4PL asymptotes `g` and `u`.
+
+**Example**
+
+```python
+beta_prior = fp.Model.uniform(fp.ThreePL(), items=items).prior(
+    param="g", dist=fp.BetaPrior(5, 17)
+)
+```
 
 ### `LogitNormalPrior`
 
@@ -1125,6 +1611,14 @@ their estimates differ slightly ([guide section 11](guide.md#11-priors-and-map-e
 |---|---|
 | `mean_logit`, `sd_logit` | Mean and standard deviation of $\operatorname{logit} X$ |
 | `mode_scale` | `"natural"` (default): the density above, natural-scale posterior mode. `"logit"`: the term $\log\phi(\operatorname{logit} x; \mu, s)$ without the Jacobian, giving flexMIRT's and mirt's logit-metric posterior mode, log posterior and (delta-method) SEs |
+
+**Example**
+
+```python
+logit_prior = fp.Model.uniform(fp.ThreePL(), items=items).prior(
+    param="g", dist=fp.LogitNormalPrior(-1.4, 0.5)
+)
+```
 
 ---
 
@@ -1151,6 +1645,14 @@ grid. `mean` and `var` are fixed values, or starting values when estimated.
 the parameter of the normal distribution before the grid cuts it off
 ([guide section 13](guide.md#13-choosing-the-quadrature-grid)).
 
+**Example**
+
+```python
+print(fp.Normal.standard())
+print(fp.Normal.free())
+print(fp.Normal(mean=0.0, var=1.0, free_var=True))
+```
+
 ### `EmpiricalHistogram`
 
 ```text
@@ -1172,6 +1674,14 @@ fitted histogram. Unidimensional models only.
 **Raises**: `SpecificationError` for an invalid `min_weight`, for mixing `EmpiricalHistogram` and
 `Normal` across groups, or for a multidimensional model; `IdentificationError` when intercepts are
 fixed but no nonzero slope is (a variance-only constraint is not supported).
+
+**Example**
+
+```python
+res_eh = fp.fit(spec.with_latent(fp.EmpiricalHistogram()), data, se=None)
+print(res_eh.latent.round(3))
+print(res_eh.latent_weights.head())
+```
 
 ### `DavidianCurve`
 
@@ -1204,6 +1714,13 @@ against `Normal` (use AIC / BIC), and possibly several local maxima
 **Raises**: `SpecificationError` for an invalid `degree`, `mean`, `var`, or flags, when used with
 `Model.with_factors()`, or when `Model.with_groups()` mixes it with another family or degree;
 `IdentificationError` when `free_mean` or `free_var` lacks fixed intercepts or slopes.
+
+**Example**
+
+```python
+res_dc = fp.fit(spec.with_latent(fp.DavidianCurve(2)), data, se=None)
+print(res_dc.latent.round(3))
+```
 
 ### `NormalMixture`
 
@@ -1239,6 +1756,17 @@ shape, when used with `Model.with_factors()`, or when `Model.with_groups()` mixe
 family or number of components; `IdentificationError` when `free_mean` or `free_var` lacks fixed
 intercepts or slopes.
 
+**Example**
+
+```python
+mixture = fp.NormalMixture(2, means=[-1.0, 1.0], variances=[0.5, 0.5], weights=[0.4, 0.6])
+data_mix = fp.simulate_responses(
+    spec.with_latent(mixture), parameters=bank, n_obs=2000, key=jax.random.key(8)
+).responses
+res_mix = fp.fit(spec.with_latent(fp.NormalMixture(2)), data_mix, se=None)
+print(res_mix.latent.filter(regex="^(pi|mean|var)_").round(3))
+```
+
 ---
 
 ## Plausible values
@@ -1267,6 +1795,18 @@ Barnard and Rubin (1999). Same results as R `mitools::MIcombine()` and `mice::po
 
 **Raises**: `SpecificationError` (fewer than two data sets, mismatched shapes, non-finite values,
 negative variances, non-symmetric covariance matrices, `df_complete <= 0`).
+
+**Example**
+
+```python
+draws = res_lr.score(data_lr, method="PV", key=jax.random.key(9), n_draws=5, covariates=covariates)
+girls = (covariates["girl"] == 1).to_numpy()
+means = [draws.loc[girls, column].mean() for column in draws]
+sampling_variances = [draws.loc[girls, column].var() / girls.sum() for column in draws]
+pooled = fp.pool_plausible_values(means, sampling_variances, names=["mean_girls"])
+print(pooled.summary())
+print(pooled.estimate, pooled.se)
+```
 
 ### `PooledEstimate`
 
@@ -1339,6 +1879,14 @@ any of `params`, no anchor item with `"sequential_constrain"`, or invalid option
 **Warns**: `ConvergenceWarning` if a sequential strategy has not repeated its flags after
 `max_iter` rounds.
 
+**Example**
+
+```python
+screen = fp.dif_screen(mg_spec, data_mg, group=group, strategy="sequential_free")
+print(screen.table.round(3))
+print(screen.flagged_items, screen.anchor_items)
+```
+
 ### `DIFScreenResult`
 
 Frozen dataclass returned by `dif_screen()`.
@@ -1394,6 +1942,12 @@ RMSD is NaN).
 `data`) weighted fit, unknown groups or items, the reference group as focal, or `data` without
 `group`.
 
+**Example**
+
+```python
+print(fp.dif_effect_sizes(screen, data=data_mg, group=group).round(3))
+```
+
 ## Projective IRT
 
 ### `project`
@@ -1433,6 +1987,14 @@ or unknown factor; a target factor without mean 0 and variance 1; an item with a
 item models other than 2PL, 3PL, 4PL and GRM for the closed forms; unknown `method` or `se`).
 
 **Warns**: `ConvergenceWarning` if the `"MML"` Newton iterations do not converge.
+
+**Example**
+
+```python
+projected = fp.project(res_bf, data_bf)
+print(projected.items[["item", "a", "d"]].round(3))
+print(projected.score(data_bf).head().round(3))
+```
 
 ## Scale linking
 
@@ -1479,6 +2041,19 @@ mismatched item kernels/categories on common items, invalid options/nodes/weight
 
 **Warns**: `ConvergenceWarning` if `max_iter` is reached before `grad_norm <= tol`.
 
+**Example**
+
+```python
+form_x = fp.fit(spec, data_mg[group == "ref"])
+form_y = fp.fit(spec, data_mg[group == "focal"])
+
+linked = fp.link(form_y, form_x)
+print(linked.summary())
+print(linked.A, linked.B, linked.A_se, linked.B_se)
+print(linked.items.round(3).head())
+print(linked.transform_theta(np.array([-1.0, 0.0, 1.0])))
+```
+
 ### `LinkResult`
 
 Returned by `link()`, `link_chain()`, `LinkResult.inverse()` and (in `MultipleLinkResult.links`) `link_multiple()`. Immutable.
@@ -1524,6 +2099,13 @@ with).
 
 **Raises**: `SpecificationError` (fewer than two links, a link that is not a result of `link()`,
 links with different numbers of factors, or links that do not connect).
+
+**Example**
+
+```python
+chain = fp.link_chain([fp.link(form_y, form_x), fp.link(form_x, res)])
+print(chain.A, chain.B)
+```
 
 ### `link_multiple`
 
@@ -1574,6 +2156,14 @@ base, method, transformation or group, a common item that is not dichotomous or 
 item models in two forms, forms not connected through common items).
 
 **Warns**: `ConvergenceWarning` if a criterion method does not converge.
+
+**Example**
+
+```python
+multiple = fp.link_multiple({"x": form_x, "y": form_y, "pooled": res}, base="x")
+print(multiple.constants.round(3))
+print(multiple.between("y", "pooled").A)
+```
 
 ### `MultipleLinkResult`
 
@@ -1634,6 +2224,15 @@ invalid options, or anything `link()` rejects).
 **Warns**: `ScreeningWarning` when the loop stops with kept items still flagged (`max_iter` used
 up, or a removal would leave fewer than `min_items`); `ConvergenceWarning` from `link()`.
 
+**Example**
+
+```python
+screened = fp.screen_common_items(form_y, form_x)
+print(screened.table.round(3))
+print(screened.kept_items, screened.removed_items)
+print(screened.link.A, screened.link.B)
+```
+
 ### `CommonItemScreeningResult`
 
 Returned by `screen_common_items()`. Immutable.
@@ -1660,6 +2259,13 @@ Stack the `table`s of several administrations screened against one base form, fr
 constants `A`, `B` after `model`. Raises `SpecificationError` for an empty mapping or a value that
 is not a screening result.
 
+**Example**
+
+```python
+reverse = fp.screen_common_items(form_x, form_y)
+print(fp.stack_screening_tables({"y_to_x": screened, "x_to_y": reverse}))
+```
+
 ## Exploratory factor analysis and rotation
 
 Exploratory multidimensional models are fitted with [`Model.with_exploratory_factors`](#modelwith_exploratory_factors)
@@ -1680,6 +2286,14 @@ After the fit, each factor is reflected so that its slopes sum to a positive num
 factors use product grids, four or five `Quadrature.qmc()`, six to nine
 `Quadrature.adaptive_qmc()` (per-pattern quasi-Monte Carlo points).
 
+**Example**
+
+```python
+exploratory = spec.with_exploratory_factors(2)
+res_efa = fp.fit(exploratory, data_2d, se=None)
+print(res_efa.items[["item", "a1", "a2"]].round(3))
+```
+
 #### `FitResult.loadings`
 
 ```text
@@ -1693,6 +2307,15 @@ $K>2$ categories are first multiplied by $\sqrt{(K-1)\,1.702}$, and for nominal 
 $\max_k\mathrm{ak}_k/(K-1)$ (the largest scoring coefficient). `se=True` adds delta-method standard errors of the pattern
 loadings and factor correlations. `options` are passed to `rotate`.
 
+**Example**
+
+```python
+oblimin = res_efa.loadings()
+print(oblimin.pattern.round(2))
+print(oblimin.phi.round(2))
+print(res_efa.loadings(rotation="varimax").pattern.round(2))
+```
+
 #### `FitResult.rotate`
 
 ```text
@@ -1703,6 +2326,14 @@ The same model with rotated slopes $\mathbf A^*$ and factor correlations $\bolds
 (fixed in its table, with delta-method SEs); scores and the other methods then refer to the rotated
 factors (mirt `coef(fit, rotate = )`, `fscores(fit, rotate = )`). `bootstrap()`, `profile_ci()`,
 `lagrange()` and `to_json()` raise on it.
+
+**Example**
+
+```python
+res_rotated = res_efa.rotate("oblimin", se=False)
+print(res_rotated.items[["item", "a1", "a2"]].round(3))
+print(res_rotated.latent.round(3))
+```
 
 ### `Loadings`
 
@@ -1722,6 +2353,15 @@ GPArotation: `"varimax"`, `"quartimax"` (orthogonal), `"oblimin"` (`gamma`), `"q
 of `target` are unspecified) and `"promax"` (`kappa`). `normalize=True` applies Kaiser row
 normalization. With `n_starts > 1`, random orthogonal starts from `key` are tried and the lowest
 criterion is kept. Each column is reflected so that its largest absolute loading is positive.
+
+**Example**
+
+```python
+unrotated = res_efa.loadings(rotation="none").pattern
+rotation = fp.rotate(unrotated, method="geomin", n_starts=10, key=jax.random.key(11))
+print(rotation.loadings.round(2))
+print(rotation.phi.round(2), rotation.converged)
+```
 
 ### `Rotation`
 
@@ -1771,6 +2411,14 @@ one item constant among those who did).
 **Warns**: `HeywoodWarning` (a pair's likelihood is largest at $|\rho| \to 1$),
 `ConvergenceWarning` (a pair did not converge), `NotPositiveDefiniteWarning` (the matrix was
 smoothed).
+
+**Example**
+
+```python
+correlations = fp.polychoric(ratings)
+print(correlations.correlation.round(2))
+print(correlations.thresholds)
+```
 
 ### `PolychoricResult`
 
@@ -1826,6 +2474,14 @@ are counted.
 **Warns**: `FlexpyirtWarning` when permutation replications had to be skipped (missing data
 leaving a permuted pair without usable responses).
 
+**Example**
+
+```python
+parallel = fp.parallel_analysis(data_2d, rng=0, n_replications=20)
+print(parallel.n_factors)
+print(parallel.observed[:3].round(2), parallel.reference[:3].round(2))
+```
+
 ### `ParallelAnalysisResult`
 
 | Attribute | Type | Description |
@@ -1849,6 +2505,12 @@ over $m = 0, \dots, p - 1$. `power=2` is the original test (Velicer, 1976), `pow
 one (Velicer, Eaton & Fava, 2000). `correlation` is a matrix (DataFrame / array) or a
 `PolychoricResult`.
 
+**Example**
+
+```python
+print(fp.velicer_map(fp.polychoric(data_2d).correlation).n_factors)
+```
+
 ### `MAPResult`
 
 | Attribute | Type | Description |
@@ -1866,6 +2528,12 @@ empirical_kaiser(correlation, *, n_obs=None) -> EmpiricalKaiserResult
 Empirical Kaiser criterion (Braeken & van Assen, 2017): the $j$-th eigenvalue is compared with
 $\max\{(1+\sqrt{p/n})^2 (p-\sum_{i<j}\lambda_i)/(p-j+1),\ 1\}$. `n_obs` is required unless
 `correlation` is a `PolychoricResult` (whose smallest pairwise $n$ is used).
+
+**Example**
+
+```python
+print(fp.empirical_kaiser(fp.polychoric(data_2d).correlation, n_obs=1000).n_factors)
+```
 
 ### `EmpiricalKaiserResult`
 
@@ -1888,6 +2556,14 @@ the uniquenesses from $1 - \mathrm{SMC}$ within $[0.005, \max(1, \mathrm{SMC})]$
 `PolychoricResult`: its smallest pairwise $n$) the fit includes the Bartlett-corrected $\chi^2$, its
 $p$-value, CFI and RMSEA; CAF and $df$ are always reported. Warns `HeywoodWarning` when a
 uniqueness reaches its bound and `ConvergenceWarning` when the optimizer stops early.
+
+**Example**
+
+```python
+factors = fp.efa(fp.polychoric(data_2d).correlation, n_factors=2)
+print(factors.loadings.round(2))
+print(factors.uniquenesses.round(2))
+```
 
 ### `EFAResult`
 
@@ -1912,6 +2588,14 @@ $st_k = \frac{(f_k - f_{k-1})/(df_k - df_{k-1})}{(f_{k+1} - f_k)/(df_{k+1} - df_
 $J$ is one more than parallel analysis (needs `rng` and `n_obs`), capped for positive degrees of
 freedom. At least 6 variables.
 
+**Example**
+
+```python
+hull_result = fp.hull(fp.polychoric(data_2d).correlation, n_obs=1000, rng=0, fit_index="cfi")
+print(hull_result.n_factors)
+print(hull_result.table.round(3))
+```
+
 ### `HullResult`
 
 | Attribute | Type | Description |
@@ -1932,6 +2616,13 @@ population with $k$ common factors that reproduces the observed Pearson correlat
 variable's distribution is generated (Ruscio & Kaczetow, 2008); samples of the data's size are
 drawn and the RMSE between their eigenvalues and the observed ones is recorded. A factor is added
 while a one-sided Mann–Whitney test at `alpha` says it lowers the RMSE. Complete numeric data.
+
+**Example**
+
+```python
+comparison = fp.comparison_data(data_2d, rng=0, max_factors=3, n_population=2000, n_samples=50)
+print(comparison.n_factors, comparison.p_values)
+```
 
 ### `ComparisonDataResult`
 
@@ -1957,6 +2648,13 @@ polychoric (tetrachoric) matrix is compared with its distribution in data simula
 $p = (1 + \#\{T_b \ge T\})/(B + 1)$. `eigen_type="max"` puts the largest off-diagonal correlation
 on the diagonal, as ltm's `unidimTest`; `"smc"` and `"pca"` are also available. `fit` must be a
 single-group unidimensional model with a `Normal` latent distribution.
+
+**Example**
+
+```python
+model_parallel = fp.model_parallel_analysis(res, data, key=jax.random.key(12), n_replications=20)
+print(model_parallel.statistic, model_parallel.p_value)
+```
 
 ### `ModelParallelAnalysisResult`
 
@@ -2005,6 +2703,14 @@ reading (Jang & Roussos, 2007; Zhang, 2007): DETECT $< 0.2$ essentially unidimen
 $0.2$–$0.4$ weak, $0.4$–$1$ moderate, $> 1$ strong; ASSI $> 0.25$ or RATIO $> 0.36$ an essential
 deviation for the partition.
 
+**Example**
+
+```python
+clusters = {item: "verbal" if item in items[:5] else "math" for item in items}
+confirmatory = fp.detect(data_2d, clusters)
+print(confirmatory.indices.round(3))
+```
+
 ### `DetectResult`
 
 | Attribute | Type | Description |
@@ -2026,6 +2732,14 @@ Splits the rows into an estimation half and a validation half (`rng` for a rando
 `estimation_rows`), clusters the items on the estimation half by Ward's method on
 $\max(\mathrm{ccov}) - \mathrm{ccov}$, and reports DETECT, ASSI and RATIO of every partition
 into $2, \dots,$ `max_clusters` clusters on both halves.
+
+**Example**
+
+```python
+explored = fp.exploratory_detect(data_2d, max_clusters=3, rng=0)
+print(explored.n_clusters, explored.clusters)
+print(explored.table.round(3))
+```
 
 ### `ExploratoryDetectResult`
 
@@ -2052,6 +2766,14 @@ $p = 1 - \Phi(T)$. Without `assessment_items` the AT is chosen by conditional co
 (DETECT) on a random `training_fraction` of the respondents and the test uses the rest. The test
 is conservative (type I error below the nominal level in simulations): a small $p$ is strong
 evidence of a second dimension, a large $p$ only weak evidence for unidimensionality.
+
+**Example**
+
+```python
+unidimensionality = fp.dimtest(data_2d, rng=0)
+print(unidimensionality.statistic, unidimensionality.p_value)
+print(unidimensionality.assessment_items)
+```
 
 ### `DimtestResult`
 
@@ -2087,6 +2809,14 @@ Runs several diagnostics and reports them side by side, with two separate consen
   values depend on the test and sample) and the RMSEA of `FitResult.m2()` $\le$ `rmsea_threshold`
   (close fit; unavailable for a multiple-group `fit`, then reported as such). Consensus = number of
   available methods supporting it. Methods are not weighted.
+
+**Example**
+
+```python
+report = fp.dimensionality(data, key=jax.random.key(13), fit=res, n_replications=20)
+print(report.summary())
+print(report.number_of_dimensions)
+```
 
 ### `DimensionalityResult`
 
@@ -2126,6 +2856,23 @@ Score raw responses with an answer key: 1 if the respondent chose the item's key
 is missing). **Warns**: `FlexpycttWarning` (nobody chose some item's keyed option, often a key in
 the wrong codes).
 
+**Example**
+
+```python
+rng = np.random.default_rng(1)
+answer_key = {"m1": "A", "m2": "C", "m3": "B", "m4": "D"}
+ability = rng.normal(size=300)
+chosen = {
+    item: np.where(
+        rng.random(300) < 1 / (1 + np.exp(-ability)), correct, rng.choice(list("ABCD"), 300)
+    )
+    for item, correct in answer_key.items()
+}
+raw = pd.DataFrame(chosen)
+scored = fp.score_responses(raw, key=answer_key)
+print(scored.head())
+```
+
 ### `item_analysis`
 
 ```text
@@ -2154,6 +2901,12 @@ observed scores.
 with fewer than two joint observations). **Warns**: `HeywoodWarning` (a polyserial estimate
 outside $[-1, 1]$, set to $\pm1$).
 
+**Example**
+
+```python
+print(fp.item_analysis(data).round(3))
+```
+
 ### `coefficient_alpha`
 
 ```text
@@ -2167,6 +2920,14 @@ $\bigl[1-(1-\alpha)F_{1-\gamma/2},\,1-(1-\alpha)F_{\gamma/2}\bigr]$ with $F$ qua
 $(n-1,(n-1)(k-1))$ degrees of freedom (Feldt, Woodruff & Salih, 1987). Agrees with psych's
 `alpha()`. `missing` as in `item_analysis()`; under `"pairwise"` the Feldt $n$ is the number of
 respondents with at least one response.
+
+**Example**
+
+```python
+alpha = fp.coefficient_alpha(data)
+print(alpha.alpha, alpha.confidence_interval)
+print(alpha.if_deleted.round(3))
+```
 
 ### `AlphaResult`
 
@@ -2193,6 +2954,14 @@ them first to get the omega of the total as scored. `correlation` is
 a matrix that is not positive definite is smoothed with a `NotPositiveDefiniteWarning`. At least
 three items. Hierarchical omega is not provided.
 
+**Example**
+
+```python
+omega = fp.coefficient_omega(ratings, correlation="polychoric")
+print(omega.omega)
+print(omega.loadings.round(3))
+```
+
 ### `OmegaResult`
 
 | Attribute | Type | Description |
@@ -2216,6 +2985,12 @@ it) and `proportion_group_1` ... `proportion_group_<n_groups>`: the proportion c
 total-score groups from low to high, cut at the quantiles of $T$ as R's
 `cut(T, quantile(T, 0:G / G), include.lowest = TRUE)` (ties stay in one group). Raises
 `SpecificationError` when the quantiles are not distinct (use fewer groups).
+
+**Example**
+
+```python
+print(fp.distractor_analysis(raw, key=answer_key).round(3))
+```
 ## Differential item functioning (observed scores)
 
 Package: flexpyctt (`from flexpyctt import mantel_haenszel, ...`). DIF screening without an IRT
@@ -2266,6 +3041,14 @@ $\lvert\Delta_{MH}\rvert\ge1.5$ and significantly greater than 1 by a one-sided 
 `table` columns: `item`, `chi2`, `odds_ratio`, `log_odds_ratio`, `log_odds_ratio_se`, `delta`,
 `delta_se`, `ets_class`, `p`, `adj_p`, `flagged`.
 
+**Example**
+
+```python
+mh = fp.mantel_haenszel(data_mg, group=group, focal="focal", purify=True)
+print(mh.table.round(3))
+print(mh.flagged_items)
+```
+
 ### `mantel`
 
 ```text
@@ -2284,6 +3067,13 @@ matching usually gives).
 `table` columns: `item`, `chi2`, `df`, `cumulative_odds_ratio`, `log_cumulative_odds_ratio`,
 `log_cumulative_odds_ratio_se`, `p`, `adj_p`, `flagged`.
 
+**Example**
+
+```python
+ratings_group = np.repeat(["ref", "focal"], 500)
+print(fp.mantel(ratings, group=ratings_group, focal="focal").table.round(3))
+```
+
 ### `generalized_mantel_haenszel`
 
 ```text
@@ -2299,6 +3089,16 @@ observed categories. With one focal group and 0 / 1 items it is $\chi^2_{MH}$ wi
 correction.
 
 `table` columns: `item`, `chi2`, `df`, `p`, `adj_p`, `flagged`.
+
+**Example**
+
+```python
+three_groups = np.repeat(["ref", "focal_1", "focal_2"], [400, 300, 300])
+generalized = fp.generalized_mantel_haenszel(
+    ratings, group=three_groups, focal=["focal_1", "focal_2"]
+)
+print(generalized.table.round(3))
+```
 
 ### `logistic_dif`
 
@@ -2323,6 +3123,13 @@ external `matching` may be continuous.
 `interaction_coefficient_se` (of $G$ and $SG$ in the larger model; NaN without such a term), `p`,
 `adj_p`, `flagged`. A `ConvergenceWarning` is issued when a regression does not converge (for
 example under separation).
+
+**Example**
+
+```python
+logistic = fp.logistic_dif(data_mg, group=group, focal="focal", kind="uniform")
+print(logistic.table.round(3))
+```
 
 ### `DIFResult`
 
@@ -2379,6 +3186,12 @@ $\sum_m\cos^2\alpha_m=1$ (mirt does not normalize the direction).
 
 **Returns**: `DataFrame` with one row per point of `theta` and one column per item.
 
+**Example**
+
+```python
+print(fp.item_information(res, theta).round(3))
+```
+
 ### `test_information`
 
 ```text
@@ -2396,6 +3209,13 @@ in one dimension. This is not mirt's `plot(type = "SE")`, which draws $1/\sqrt{\
 **Returns**: `DataFrame` indexed like [`item_information`](#item_information) with the columns
 `information` and `se` (infinite where the information is 0 or the information matrix is
 singular).
+
+**Example**
+
+```python
+print(fp.test_information(res, theta).round(3))
+print(fp.test_information(res_mg, theta, group="focal").round(3))
+```
 
 ### `information_matrix`
 
@@ -2419,6 +3239,14 @@ of one item, or the test information matrix $\sum_j\mathbf I_j$, at each point o
 **Returns**: array of shape `(T, D, D)`, one symmetric positive semi-definite matrix per point,
 rows and columns in the order of the model's factors (`(T, 1, 1)` for a unidimensional model).
 
+**Example**
+
+```python
+grid = np.array([[-1.0, 0.0], [0.0, 0.0], [1.0, 1.0]])
+print(fp.information_matrix(res_2d, grid).shape)
+print(fp.information_matrix(res_2d, grid, item="q1")[0].round(3))
+```
+
 ### `expected_score`
 
 ```text
@@ -2432,6 +3260,12 @@ Arguments `res`, `theta` and `group` as for [`item_information`](#item_informati
 
 **Returns**: `DataFrame` indexed like [`item_information`](#item_information) with one column per
 item and the column `total`. An item named `total` raises `SpecificationError`.
+
+**Example**
+
+```python
+print(fp.expected_score(res, theta).round(3))
+```
 
 ### `reliability`
 
@@ -2466,6 +3300,13 @@ two respondents in `data`).
 `EmpiricalHistogram`, `DavidianCurve` or `NormalMixture` latent distribution, or `group` /
 `item_names` without `data`.
 
+**Example**
+
+```python
+print(fp.reliability(res).round(3))
+print(fp.reliability(res, data).round(3))
+```
+
 ---
 
 ## Summed scores
@@ -2490,6 +3331,12 @@ score, with a leading `group` column, for a multiple-group model): `score`, `the
 
 **Raises**: `SpecificationError` for a multidimensional model, a latent regression or an
 `EmpiricalHistogram`, `DavidianCurve` or `NormalMixture` latent distribution.
+
+**Example**
+
+```python
+print(fp.summed_score_table(res).round(3))
+```
 
 ### `summed_score_distribution`
 
@@ -2517,6 +3364,16 @@ function works inside `jax.jit` and `jax.vmap` and can be differentiated; values
 tail probabilities that would underflow to 0 (it is slower); for the other methods the logarithm
 of the result is taken. Raises `SpecificationError` for a wrong shape, an unknown `method`, or an
 approximation with `K != 2`.
+
+**Example**
+
+```python
+p_correct = 1 / (1 + np.exp(-(np.outer(theta, bank["a"]) + bank["d"].to_numpy())))
+probs = np.stack([1 - p_correct, p_correct], axis=-1)
+distribution = fp.summed_score_distribution(probs)
+print(probs.shape, distribution.shape)
+print(np.asarray(distribution).round(3))
+```
 
 ## IRT equating
 
@@ -2574,6 +3431,15 @@ unknown or duplicated items, missing or unknown group, a `link` that is not a un
 `synthetic_weight`, or, for the true-score method, a test characteristic curve that decreases),
 `ConvergenceWarning` (the true-score solver did not converge).
 
+**Example**
+
+```python
+equated = fp.irt_equate(form_y, form_x, link=linked)
+print(equated.table.round(3))
+observed = fp.irt_equate(form_y, form_x, link=linked, method="observed_score")
+print(observed.table.round(3).head())
+```
+
 ### `IRTEquatingResult`
 
 | Attribute | Description |
@@ -2598,6 +3464,12 @@ Lord–Wingersky likelihood of its items over the group's fitted latent distribu
 family). For all items of a `Normal` fit it is the `probability` column of
 [`summed_score_table`](#summed_score_table). Columns `score`, `probability`. `group` is required
 for a multiple-group fit.
+
+**Example**
+
+```python
+print(fp.score_distribution(res).round(4))
+```
 
 ### `scale_table`
 
@@ -2629,6 +3501,12 @@ link, of every fit the link was computed from. They are a different error from `
 `scale_score_se` (a person's measurement error), so the two are reported separately. NaN where
 $\theta$ is infinite. Needs `res.vcov` and, with a link, a link computed from fits with standard
 errors.
+
+**Example**
+
+```python
+print(fp.scale_table(res, slope=10.0, intercept=50.0, lowest=20.0, highest=80.0))
+```
 
 ---
 
@@ -2667,6 +3545,13 @@ log-likelihood decreases while parameters are added, or when a fit has priors.
 
 Nesting cannot be checked and is the caller's responsibility; no boundary correction is made
 (a variance fixed at 0, fewer mixture components, `DavidianCurve` against `Normal`).
+
+**Example**
+
+```python
+rasch_fit = fp.fit(fp.Model.uniform(fp.Rasch(), items=items), data)
+print(fp.compare_fits(rasch_fit, res, names=["Rasch", "2PL"]))
+```
 
 ### `simulate_responses`
 
@@ -2709,6 +3594,24 @@ the bank), or `parameters` / `dependence` given with a `FitResult`.
 Missing responses are not simulated: set entries of `responses` to NaN for a test design or a
 missing-data mechanism.
 
+**Example**
+
+```python
+simulated_fit = fp.simulate_responses(res, n_obs=500, key=jax.random.key(14))
+print(simulated_fit.responses.head())
+print(simulated_fit.theta[:5])
+
+simulated_bank = fp.simulate_responses(
+    spec, parameters=bank, theta=np.linspace(-2, 2, 5), key=jax.random.key(15)
+)
+print(simulated_bank.responses)
+
+simulated_groups = fp.simulate_responses(
+    res_mg, n_obs={"ref": 300, "focal": 200}, key=jax.random.key(16)
+)
+print(pd.Series(simulated_groups.group).value_counts())
+```
+
 ### `SimulatedData`
 
 Frozen dataclass returned by [`simulate_responses`](#simulate_responses).
@@ -2746,6 +3649,13 @@ of every item model (mirt's `probtrace()`).
 **Returns**: `DataFrame` in long format, one row per item, category and `theta`: `item`,
 `category`, `theta`, `probability`.
 
+**Example**
+
+```python
+print(fp.item_probabilities(res, theta, items=["q1"]))
+print(fp.item_probabilities(res_grm, theta, items=["r1"]).head(8))
+```
+
 ### `empirical_item_curve`
 
 ```text
@@ -2780,6 +3690,12 @@ multiple-group model).
 **Raises**: `SpecificationError` also for `n_bins` that is not a positive integer or an item (in a
 group) answered by fewer than `n_bins` respondents.
 
+**Example**
+
+```python
+print(fp.empirical_item_curve(res, data, items=["q1"], n_bins=5))
+```
+
 ### `wright_map_table`
 
 ```text
@@ -2804,6 +3720,14 @@ in the data's order.
 | `method` | `"EAP"` / `"MAP"` / `"WLE"` | Scoring method of the persons, default `"EAP"` |
 
 **Returns**: [`WrightMapTable`](#wrightmaptable).
+
+**Example**
+
+```python
+wright = fp.wright_map_table(res, data)
+print(wright.persons.head())
+print(wright.items)
+```
 
 ### `WrightMapTable`
 
@@ -2839,6 +3763,12 @@ multiple-group model.
 **Raises**: `SpecificationError` without `vcov`, for `x == y`, an unknown item or group, or an
 item without parameter `x` or `y`.
 
+**Example**
+
+```python
+print(fp.item_parameter_covariance(res, x="d", y="a", items=["q1", "q2"]))
+```
+
 ### `flexpyirt.plotting`
 
 ```text
@@ -2861,6 +3791,18 @@ Import with `from flexpyirt.plotting import ...`. Needs matplotlib (`pip install
 | `plot_expected_score` | Test characteristic curve, one line per group by default | [`expected_score`](#expected_score) (`total`) |
 | `plot_wright_map` | Horizontal histogram of the person scores (`n_bins` bins) beside the item thresholds, sharing the $\theta$ axis | [`wright_map_table`](#wright_map_table) |
 | `plot_parameter_ellipses` | Each item's estimates of `x` and `y` with nested ellipses $\{\xi:(\xi-\hat\xi)^\top\hat\Sigma^{-1}(\xi-\hat\xi)\le r^2\}$ for $r$ in `radii` (Mahalanobis radii; coverage $1-e^{-r^2/2}$, 39% and 86% for 1 and 2, shown in the legend), the inner one filled darker; one colour per group; `labels=` writes the item names. Any model with `vcov` | [`item_parameter_covariance`](#item_parameter_covariance) |
+
+**Example**
+
+```python
+from flexpyirt import plotting
+
+figure = plotting.plot_item_curves(res, ["q1", "q5"], data=data)
+axes = plotting.plot_information(res, standard_error=True)
+axes = plotting.plot_expected_score(res)
+figure = plotting.plot_wright_map(res, data)
+axes = plotting.plot_parameter_ellipses(res, items=items[:5])
+```
 
 ---
 
@@ -2909,6 +3851,17 @@ $\sum_hB_{hh}$ and Cohen's kappa of consistency. These are cacIRT's `class.Lee()
 curve (Rudner), `group` / `item_names` / `score_method` without `data`, or a non-finite estimate
 in the P approach (ML on an extreme pattern).
 
+**Example**
+
+```python
+classification = fp.classification_accuracy(res, cut_scores=[4, 7])
+print(classification.summary)
+print(classification.by_category.round(3))
+
+rudner = fp.classification_accuracy(res, cut_scores=[0.0], method="rudner", data=data)
+print(rudner.accuracy, rudner.consistency)
+```
+
 ### `ClassificationResult`
 
 Frozen dataclass returned by [`classification_accuracy`](#classification_accuracy). In a
@@ -2948,6 +3901,13 @@ BAEM(tol=1e-4, max_iter=2000, m_step_newton_steps=3, squarem=False, m_step_scale
 | `asymptote_m_step` | M-step of 3PL / 4PL items. `"joint"` (default): Newton on $(a, d, g, u)$ jointly. `"mixture"`: the mixture reformulation (EMM; Zheng, Meng, Guo & Liu, 2018), with closed-form asymptotes and a weighted 2PL fit of $(a, d)$. Same maximum, priors and SEs, but many more iterations ([guide section 4](guide.md#4-fitting)) |
 | `anderson` | Enable Anderson acceleration of EM (Anderson, 1965; Henderson & Varadhan, 2019): the last five EM steps, on the $\log$ scale for parameters with one bound and the natural scale for the others, one EM evaluation per iteration, restarting from the EM step whenever a proposal leaves the bounds or lowers the log posterior. Cannot be combined with `squarem` (default `False`; [guide section 4](guide.md#4-fitting)) |
 | `warmup_dtype` | `None` (default) or `"float32"`: run EM in `float32` until the largest change is below `warmup_tol` $=\max(10\,\mathtt{tol},10^{-3})$, then in `float64` on the original problem until it is below `tol`. Estimates, log-likelihood and SEs come from the `float64` stage and agree with a fit without warmup to about `tol`; `FitResult.n_warmup_iter` counts the `float32` iterations. Pays off on hardware with slow `float64` (GPUs), not on a CPU ([guide section 4](guide.md#4-fitting)) |
+
+**Example**
+
+```python
+res_squarem = fp.fit(spec, data, method=fp.BAEM(tol=1e-6, squarem=True), se=None)
+print(res_squarem.n_iter, res_squarem.n_em_evaluations, res.n_iter)
+```
 
 ### `MHRM`
 
@@ -2990,6 +3950,14 @@ it at the cost of more cycles.
 | `n_mh_steps` | Metropolis steps per respondent and cycle (mirt `MHDRAWS`) |
 | `target_acceptance` | Acceptance rate the proposal scale is tuned towards in stage I |
 | `n_se_cycles` | Cycles at the estimate for the Louis information of `se="louis"`: $\hat{\mathbf I}=\overline{\mathbf H}-\sum_i\widehat{\operatorname{Cov}}(\mathbf s_i)$, the mean complete-data information minus the sum of the per-respondent score covariances (Louis, 1982) |
+
+**Example**
+
+```python
+res_mhrm = fp.fit(two_factor, data_2d, method=fp.MHRM(), key=jax.random.key(17), se=None)
+print(res_mhrm.items[["item", "a1", "a2", "d"]].round(2))
+print(res_2d.items[["item", "a1", "a2", "d"]].round(2))
+```
 
 ### `Quadrature`
 
@@ -3035,6 +4003,16 @@ more groups and `Normal` latent distributions. The nodes are fixed within a stag
 (default 1.2, or 1.5 when a latent variance or correlation is free; the default of `MHRM` beyond 5 factors). It has no shared nodes, so
 `nodes()`, `grid()` and `base_log_weights()` raise `SpecificationError`.
 
+**Example**
+
+```python
+res_gh = fp.fit(spec, data, quadrature=fp.Quadrature.gauss_hermite(21), se=None)
+res_wide = fp.fit(
+    spec, data, quadrature=fp.Quadrature.equispaced(101, bounds=(-8.0, 8.0)), se=None
+)
+print(res.loglik, res_gh.loglik, res_wide.loglik)
+```
+
 ---
 
 ## Exceptions and warnings
@@ -3042,6 +4020,15 @@ more groups and `Normal` latent distributions. The nodes are fixed within a stag
 ### `flexpyirt.errors`
 
 Import with `from flexpyirt.errors import ...`.
+
+**Example**
+
+```python
+try:
+    fp.fit(spec, data.drop(columns="q1"))
+except fp.errors.SpecificationError as error:
+    print(error)
+```
 
 #### `FlexpyirtError`
 
