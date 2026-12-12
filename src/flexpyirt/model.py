@@ -84,7 +84,7 @@ class Model:
         Prior distributions on item parameters from :meth:`prior` (applied across all groups;
         shared parameters are counted once and fixed parameters ignore their prior).
     factors : tuple of (factor, tuple of item names) or None
-        Confirmatory loading pattern from :meth:`with_factors` for 2–3 dimensional models.
+        Confirmatory loading pattern from :meth:`with_factors` for 2–9 dimensional models.
         ``None`` means unidimensional.
     correlated_factors : bool
         Whether factor correlations are free by default when ``factors`` is set.
@@ -226,7 +226,7 @@ class Model:
 
     @property
     def n_factors(self) -> int:
-        """Number of latent factors (1 for unidimensional, 2 or 3 with :meth:`with_factors`)."""
+        """Number of latent factors (1 for unidimensional, 2 to 9 with :meth:`with_factors`)."""
         return 1 if self.factors is None else len(self.factors)
 
     @property
@@ -281,8 +281,8 @@ class Model:
     def latent_parameter_names(self) -> tuple[str, ...]:
         """Return the names of the Normal latent parameters of each group (DESIGN.md §15.30).
 
-        ``("mean", "var")`` for one factor, ``(mean_1..D, var_1..D, cor_ij...)`` for 2–3 factors,
-        ``(mean_1..D, var_1..D)`` for bifactor models, whose factors are orthogonal
+        ``("mean", "var")`` for one factor, ``(mean_1..D, var_1..D, cor_ij...)`` for 2 or more
+        factors, ``(mean_1..D, var_1..D)`` for bifactor models, whose factors are orthogonal
         (DESIGN.md §17.1), and ``(mean_1..D, var_1..D, cor_ij...)`` with correlations among the
         primary factors only (``i < j <= P``) for two-tier models (DESIGN.md §17.2).
         """
@@ -509,7 +509,7 @@ class Model:
         *,
         correlated: bool = True,
     ) -> Model:
-        r"""Return a confirmatory multidimensional model with 2 or 3 latent factors (DESIGN §4.9).
+        r"""Return a confirmatory multidimensional model with 2 to 9 latent factors (DESIGN §4.9).
 
         Each entry ``factor_name: items`` declares which items load on that factor; an item may
         load on multiple factors (cross-loading), and slopes on factors an item does not load on
@@ -524,16 +524,22 @@ class Model:
         Parameters
         ----------
         factors : mapping of str to iterable of item names or callable
-            Factor names (in order, 2 or 3 factors) mapped to the items loading on each factor.
+            Factor names (in order, 2 to 9 factors) mapped to the items loading on each factor.
             Every factor must have at least one item, and every model item must load on at least
             one factor.
         correlated : bool, default True
             Whether off-diagonal factor correlations are estimated by default.
 
+        Notes
+        -----
+        The default quadrature is a product grid for 2 or 3 factors; with 4 or more factors
+        :func:`~flexpyirt.fit` needs ``quadrature=Quadrature.qmc()`` (up to 5 factors) or
+        ``Quadrature.adaptive_qmc()`` (up to 9).
+
         Raises
         ------
         SpecificationError
-            If the number of factors is outside ``{2, 3}``, factor names are empty or duplicated,
+            If the number of factors is outside ``2..9``, factor names are empty or duplicated,
             any factor is empty or lists unknown/duplicated items, any model item loads on no
             factor, or ``with_groups()`` / ``with_latent()`` is already set.
         """

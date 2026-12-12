@@ -182,7 +182,22 @@ res = fit(spec, df)
 - A で使える機能と、テストレット内の依存のもとでのそれぞれの定義は DESIGN §40.6 にまとめてある。
   `simulate_responses(spec, parameters=bank, dependence={"passage1": 2.0, ...})` で `Model` からシミュレーションする。
   テストレットの項目の `item_information()` は、その項目の反応だけの情報量。
-- B のリンクは `"normal"`、`"frank"`、`"gumbel"`、`"survival_gumbel"`。1 因子のみ。
+- B のリンクは `"normal"`、`"t"`（自由度 `nu` は固定、既定 5）、`"frank"`、`"gumbel"`、`"survival_gumbel"`。1 因子、または
+  `Model.with_factors(...)` で直交する 2 因子（`FactorCopula(n_categories, link=, n_factors=, nu=)`。DESIGN §40.8）。
+
+## 6.5 M3 のあとに加わったもの（名前のみ。実装済みのシグネチャは API リファレンス）
+- 推定: `BAEM(squarem=, anderson=, warmup_dtype=, m_step_scale=, asymptote_m_step=)`、`MHRM(...)`
+  （`fit(..., method=MHRM(), key=)`、DESIGN §42）、`fit(..., weights=, cluster=, covariates=, n_starts=,
+  start_scale=, key=)`、`Quadrature.qmc()` / `Quadrature.adaptive_qmc()`。
+- モデルの構造: `Model.with_factors()`、`.with_bifactor()`、`.with_two_tier()`、`.with_exploratory_factors()`、
+  `.with_latent_regression()`、`.with_item_design()`、`.with_copula()`。
+- 探索的モデル: `rotate()`、`Rotation`、`Loadings`、`FitResult.loadings()`、`FitResult.rotate()`。
+- 推測: `FitResult.bootstrap()`（`BootstrapResult`）、`.wald()`、`.profile_ci()`、`.lagrange()`。
+- `pool_plausible_values()`（Rubin の規則。`PooledEstimate`）。
+- `flexpyirt.experimental`（トップレベルには再公開しない。呼ぶたびに `ExperimentalWarning`）: ギブスサンプリングによる
+  ベイズ推定（DESIGN §43）。`gibbs_probit_2pl`、`gibbs_logistic_2pl`、`gibbs_logistic_rasch`、`gibbs_probit_graded`、
+  `gibbs_probit_3pl`、`gibbs_logistic_3pl`、`GibbsPriors`、`GibbsResult`、収束診断（`rhat`、`ess_bulk`、`ess_tail`、
+  `mcse_mean` など）。`group=`、`factors=`（探索的も）、1 因子の 3PL の周辺化した受験者の更新を含む。
 
 ## 7. 主なクラス・関数の一覧
 

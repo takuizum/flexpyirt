@@ -15,21 +15,21 @@ flexpyirt とほかの IRT ライブラリを、機能と速度で比べる。
 
 | | flexpyirt | R mirt | mirt（Python） | IRTorch | py-irt | girth |
 |---|---|---|---|---|---|---|
-| 推定法 | MML、Bock–Aitkin EM（SQUAREM） | EM、MH-RM、MCEM / QMCEM、SEM | EM（SQUAREM）、MH-RM、MCEM / QMCEM、Gibbs、GVEM（Rust コア） | 勾配法による MML・JML、（変分）オートエンコーダ | 変分推論（Pyro） | MML、JML、条件付き最尤 |
+| 推定法 | MML、Bock–Aitkin EM（SQUAREM、Anderson 加速）、多次元モデルの MH-RM | EM、MH-RM、MCEM / QMCEM、SEM | EM（SQUAREM）、MH-RM、MCEM / QMCEM、Gibbs、GVEM（Rust コア） | 勾配法による MML・JML、（変分）オートエンコーダ | 変分推論（Pyro） | MML、JML、条件付き最尤 |
 | 項目モデル | Rasch、2PL、3PL、4PL、GRM、GPCM、PCM、名義 | これらとほか多数 | これらとほか（5PL、評定尺度、nested logit、GGUM、CDM） | 1〜3PL、GRM、GPCM、名義、nested logit、スプライン・ニューラルネットのモデル | 1PL、2PL、4PL | Rasch、1〜3PL、GRM、PCM、GGUM |
 | 多母集団、DIF | ✓ | ✓ | ✓ | — | — | — |
 | 固定項目パラメタ推定（FIPC） | ✓ | ✓ | ✓ | — | — | — |
 | 特性曲線法リンキング | ✓ Haebara・Stocking–Lord、SE つき、多次元も | —（別パッケージ） | Stocking–Lord | アンカー項目によるリンキング（スプライン、ニューラルネット） | — | — |
 | 潜在分布: ヒストグラム / Davidian / 混合正規 | ✓ / ✓ / ✓ | ✓ / ✓ / ✓ | — | — | — | — |
-| 多次元 | 確認的 2〜3 因子、双因子、two-tier | 探索的・確認的、双因子、two-tier | 探索的・確認的、双因子 | 複数の潜在変数 | — | 多次元 2PL・GRM |
+| 多次元 | 探索的・確認的（準モンテカルロ求積で 9 因子まで）、双因子、two-tier | 探索的・確認的、双因子、two-tier | 探索的・確認的、双因子 | 複数の潜在変数 | — | 多次元 2PL・GRM |
 | 適合度: $M_2$ / S-X2 / 局所依存 | ✓ / ✓ / ✓ | ✓ / ✓ / ✓ | ✓ / ✓ / ✓ | — / — / Q3 | — | — |
-| 項目パラメタの標準誤差 | Oakes、Hessian（自動微分で厳密）、サンドイッチ、クロス積 | Oakes・Louis・サンドイッチなど多数 | Louis / Oakes、サンドイッチ、クロス積、ブートストラップ | — | — | ブートストラップ |
+| 項目パラメタの標準誤差 | Oakes、Hessian（自動微分で厳密）、サンドイッチ、クロス積、Louis（MH-RM）、ブートストラップ | Oakes・Louis・サンドイッチなど多数 | Louis / Oakes、サンドイッチ、クロス積、ブートストラップ | — | — | ブートストラップ |
 | スコアリング | EAP、MAP、ML、WLE、plausible values、合計得点 EAP | 同じものとさらに多数 | EAP、MAP、ML、WLE、plausible values | ML、EAP、MAP、ニューラルネット | — | ML、MAP、EAP |
 | GPU | ✓（JAX） | — | ✓（PyTorch、任意） | ✓（PyTorch） | — | — |
 | R mirt との数値照合 | ✓（[精度と検証](accuracy.ja.md)） | （参照元） | — | — | — | — |
 | ライセンス | MIT | GPL (≥ 3) | MIT | MIT | MIT | MIT |
 
-探索的な高次元モデル、MH-RM / MCEM による推定、認知診断モデルは、flexpyirt では当面の対象外である。
+MCEM による推定と認知診断モデルは、flexpyirt では当面の対象外である。
 flexpyirt が対応している機能の詳細と、まだ対応していないものは[機能一覧](features.ja.md)にある。
 
 ## 性能
