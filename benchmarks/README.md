@@ -126,6 +126,30 @@ checkout:
 uv run python benchmarks/run_batched.py --out batched.json
 ```
 
+## Other IRT libraries
+
+`benchmarks/libraries/` times flexpyirt against R `mirt`, TAM and ltm, and the Python packages mirt
+and IRTorch, without standard errors, on the same CSV files. It records CPU time summed over all
+threads besides wall time, since the packages use different numbers of cores. Latest results:
+[results/2026-12-12-apple-m3-libraries.md](results/2026-12-12-apple-m3-libraries.md).
+
+```bash
+uv run python benchmarks/data.py
+uv run python benchmarks/libraries/run_flexpyirt.py benchmarks/data/libraries_flexpyirt.json
+Rscript benchmarks/run_mirt.R --algos default --se none --out benchmarks/data/libraries_mirt_r.json
+Rscript benchmarks/libraries/run_r.R benchmarks/data benchmarks/data/libraries_r.json 3
+```
+
+The Python packages are not dependencies of flexpyirt; install them in a separate environment and
+run `benchmarks/libraries/run_python.py` there (its docstring has the commands), then merge:
+
+```bash
+uv run python benchmarks/libraries/report.py --stem <date>-<host>-libraries --machine "<machine>" \
+    --flexpyirt benchmarks/data/libraries_flexpyirt.json \
+    --mirt benchmarks/data/libraries_mirt_r.json --r benchmarks/data/libraries_r.json \
+    --mirt-py benchmarks/data/libraries_mirt_py.json --irtorch benchmarks/data/libraries_irtorch.json
+```
+
 ## Caveats
 
 - **Compile time vs. warm time**: JAX compiles each `(model family, padded pattern bucket, se)`
