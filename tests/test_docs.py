@@ -1,7 +1,8 @@
 """Keep the documentation honest, in both languages.
 
-- Every ```python block in README / docs/index / docs/guide (English and Japanese) runs, top to
-  bottom, in one namespace per file (later blocks may use names from earlier ones).
+- Every ```python block in README / docs/index / docs/guide / docs/reference (English and
+  Japanese) runs, top to bottom, in one namespace per file (later blocks may use names from
+  earlier ones).
 - English and Japanese versions have the same code (comments and docstrings aside).
 - Every document has its counterpart (``X.md`` <-> ``X.ja.md``).
 - Every public name in ``flexpyirt.__all__`` and ``flexpyirt.errors.__all__`` is documented in
@@ -34,6 +35,8 @@ RUNNABLE = [
     "docs/index.ja.md",
     "docs/guide.md",
     "docs/guide.ja.md",
+    "docs/reference.md",
+    "docs/reference.ja.md",
 ]
 GITHUB_BLOB = "https://github.com/takuizum/flexpyirt/blob/main/"
 DOCS_SITE = "https://takuizum.github.io/flexpyirt/"
@@ -63,8 +66,12 @@ def _code_only(block: str) -> list[str]:
 
 @pytest.mark.parametrize(
     "doc",
-    # The user guide fits many models (minutes on CI): slow. README and docs/index stay on PR CI.
-    [pytest.param(d, marks=pytest.mark.slow) if "guide" in d else d for d in RUNNABLE],
+    # The user guide and the API reference fit many models (minutes on CI): slow. README and
+    # docs/index stay on PR CI.
+    [
+        pytest.param(d, marks=pytest.mark.slow) if "guide" in d or "reference" in d else d
+        for d in RUNNABLE
+    ],
 )
 def test_code_blocks_run(doc: str, capsys: pytest.CaptureFixture[str]) -> None:
     blocks = _blocks(ROOT / doc)
