@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from functools import cache
+from typing import Literal
 
 import jax
 import numpy as np
@@ -201,7 +202,7 @@ def test_m2_progress(capsys: pytest.CaptureFixture[str]) -> None:
 def test_item_fit_progress(capsys: pytest.CaptureFixture[str]) -> None:
     df, _ = _data()
     res = fit(Model.uniform(TwoPL(), items=ITEMS), df, se=None)
-    stats = ("s_x2", "infit", "outfit")
+    stats: tuple[Literal["s_x2", "infit", "outfit"], ...] = ("s_x2", "infit", "outfit")
     quiet = res.item_fit(df, statistics=stats)
     capsys.readouterr()
     loud = res.item_fit(df, statistics=stats, progress=True)
