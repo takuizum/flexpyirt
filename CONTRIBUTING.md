@@ -168,15 +168,17 @@ validation/r/run_references.sh
 The reference scripts of flexpyctt and flexpyequate are in `validation/r/` of their own
 repositories.
 
-To rerun the wall-time benchmarks against R `mirt` (see [benchmarks/README.md](benchmarks/README.md)
-for details and `--quick` mode):
+The benchmarks (wall time against R `mirt` and other libraries, on a CPU and a GPU) are notebooks
+in [flexpyirt-tutorials](https://github.com/takuizum/flexpyirt-tutorials), next to the results recorded so far (DESIGN.md §16.25). To measure
+a change that is not released yet, run a notebook there against your branch:
 
 ```bash
-uv run python benchmarks/data.py
-uv run python benchmarks/run_flexpyirt.py
-Rscript benchmarks/run_mirt.R
-uv run python benchmarks/report.py
+uv run --with "flexpyirt[plot] @ git+https://github.com/takuizum/flexpyirt@<branch>" pytest -m slow -k perf_cpu
 ```
+
+`studies/` holds the scripts behind decisions in DESIGN.md (sparse grids, the mixture M-step,
+adaptive QMC, mixing of the Gibbs samplers). They use private modules and are not part of the
+package; each script's docstring says how to run it.
 
 ## Naming
 
