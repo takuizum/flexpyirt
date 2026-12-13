@@ -63,9 +63,9 @@ ScoreMethod = Literal["EAP", "MAP", "ML", "WLE", "PV", "EAPsum"]
 _SCORE_METHODS: tuple[str, ...] = ("EAP", "MAP", "ML", "WLE", "PV", "EAPsum")
 
 _eap = jax.jit(_core.eap)
-_map = jax.jit(_scoring.map_scores, static_argnames=("n_grid",))
-_ml = jax.jit(_scoring.ml_scores, static_argnames=("n_grid",))
-_wle = jax.jit(_scoring.wle_scores, static_argnames=("n_grid",))
+_map = jax.jit(_scoring.map_scores, static_argnames=("n_grid", "n_steep_items"))
+_ml = jax.jit(_scoring.ml_scores, static_argnames=("n_grid", "n_steep_items"))
+_wle = jax.jit(_scoring.wle_scores, static_argnames=("n_grid", "n_steep_items"))
 _pv = jax.jit(_scoring.plausible_values, static_argnames=("n_draws",))
 _summed_score_eap = jax.jit(_information.summed_score_eap)
 _summed_score_eap_by_pattern = jax.jit(_information.summed_score_eap_by_pattern)
@@ -807,7 +807,9 @@ class FitResult:
           For unidimensional models, ``"MAP"``, ``"ML"`` and ``"WLE"`` search from EAP and,
           when the objective can have several local maxima (3PL / 4PL items, testlets, custom
           items; always for ``"WLE"``), also from the highest point of a grid on
-          :math:`[-20, 20]`, and return the higher maximum (DESIGN.md §15.51).
+          :math:`[-20, 20]`, and return the higher maximum (DESIGN.md §15.51). The grid's
+          spacing follows the largest slope down to 0.03125; a 2PL / 3PL / 4PL item with a slope
+          above 16 adds start points across its own transition.
         - ``"WLE"``: weighted likelihood estimate (Warm, 1989; Firth, 1993) solving
           :math:`\partial\log L/\partial\theta + J(\theta)/(2I(\theta)) = 0` with observed-item
           Fisher test information :math:`I(\theta)` and :math:`J(\theta)=\partial I/\partial\theta`
@@ -1011,7 +1013,12 @@ class FitResult:
                 if self._model.is_multidimensional
                 else _scoring.start_grid_size(compiled.problem, eta)
             )
-            theta, se = scorer(compiled.problem, eta, n_grid=n_grid)
+            n_steep = (
+                0
+                if self._model.is_multidimensional
+                else _scoring.steep_item_count(compiled.problem, eta)
+            )
+            theta, se = scorer(compiled.problem, eta, n_grid=n_grid, n_steep_items=n_steep)
         if self._model.is_multidimensional:
             theta_obs = np.asarray(theta)[:n][inverse]
             se_obs = np.asarray(se)[:n][inverse]
