@@ -1751,6 +1751,18 @@ data-independent shapes (§15.21).
       its host-side interval search (branch and bound with analytic bounds, ML with dichotomous
       items only) was not taken: on 3PL, 20 items, 5000 respondents it returned the same scores
       in 26.1 s against 3.4 s, outside `jit` and for one of the three objectives.
+    - **Effect on scores** (3PL, 20 items of which 5 have slopes 40–900, simulated
+      respondents; scores with and without the extra starts). Of 5000 rows, ML changed in 5 and
+      MAP in 6. On a sample of 1500, every changed row has a higher objective (ML 2, MAP 1, WLE
+      631; none lower). WLE changes in many rows, and every new WLE score is within 0.02 of a
+      steep item's location: $\tfrac12\log I(\theta)$ has a peak of height about
+      $\log(|a_j|/2)$ and width $1/|a_j|$ there, which the grid stepped over. That is the
+      maximum of the WLE objective as defined, and it shows that WLE is not a useful estimator
+      next to such items. Models without a slope above 16 give the same scores as before.
+      Time, warm, 5000 respondents: one steep item ML 3.2 → 2.4 s, MAP 0.89 → 0.85 s, WLE 3.9 →
+      2.6 s; five steep items ML 1.8 → 2.0 s, MAP 0.96 → 0.94 s, WLE 2.7 → 2.9 s (differences
+      within the noise of single runs). Memory is dominated by the 1281-point grid, about 5 GB
+      for that case.
     - **Limits of the steep-item starts.** Only dichotomous kernels get them: a polytomous
       item with a slope above 16 still relies on the grid. A maximum narrower than the grid
       that lies farther than 20 logits from every steep item is not looked for, and neither is
