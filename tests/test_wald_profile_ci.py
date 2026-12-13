@@ -6,9 +6,12 @@ The mirt comparison is ``tests/test_mirt_v65_wald_plci.py`` (V65).
 from __future__ import annotations
 
 import math
+import sys
 import warnings
 from functools import cache
+from typing import Any, NamedTuple
 
+import jax.numpy as jnp
 import numpy as np
 import pandas as pd
 import pytest
@@ -27,6 +30,7 @@ from flexpyirt import (
     fit,
     inference,
 )
+from flexpyirt._compile import TABLE_COLUMNS, compile_problem
 from flexpyirt.errors import ConvergenceWarning, FlexpyirtWarning, SpecificationError
 
 ITEMS = [f"i{j}" for j in range(6)]
@@ -349,3 +353,126 @@ def test_profile_is_nan_when_the_maximum_does_not_converge(
         ci = res.profile_ci(data, params=["i0.a", "i3.d"])
     assert list(ci["parameter"]) == ["i0.a", "i3.d"]
     assert ci[["lower", "upper"]].isna().all().all()
+
+
+# --- which refits are accepted (#296) -----------------------------------------------------------
+
+
+class _FakeRun(NamedTuple):
+    """The fields of an EM result that ``_converged_em`` reads."""
+
+    eta: np.ndarray
+    log_posterior: float
+    converged: bool
+    log_posterior_history: np.ndarray
+    n_iter: int
+
+
+def _fake_runs(
+    monkeypatch: pytest.MonkeyPatch, log_posteriors: list[float], scores: list[float], **fields: Any
+) -> list[int]:
+    """Make ``_converged_em`` see these runs in turn, with these projected scores."""
+    calls: list[int] = []
+
+    def run_em(problem: Any, start: Any, method: Any) -> tuple[_FakeRun, int]:
+        value = log_posteriors[len(calls)]
+        calls.append(len(calls))
+        run = _FakeRun(
+            eta=fields.get("eta", np.zeros(2)),
+            log_posterior=value,
+            converged=fields.get("converged", False),
+            log_posterior_history=fields.get("history", np.array([value - 1.0, value])),
+            n_iter=2,
+        )
+        return run, 0
+
+    # ``flexpyirt.fit`` the attribute is the function; the module is in ``sys.modules``.
+    monkeypatch.setattr(sys.modules["flexpyirt.fit"], "_run_em", run_em)
+    monkeypatch.setattr(inference, "_projected_score", lambda problem, eta: scores[len(calls) - 1])
+    return calls
+
+
+class _FakeProblem:
+    counts = np.ones(3)
+
+
+def _accept(monkeypatch: pytest.MonkeyPatch, *args: Any, **fields: Any) -> tuple[bool, int]:
+    calls = _fake_runs(monkeypatch, *args, **fields)
+    try:
+        inference._converged_em(_FakeProblem(), np.zeros(2), BAEM())  # type: ignore[arg-type]
+    except inference._UnconvergedError:
+        return False, len(calls)
+    return True, len(calls)
+
+
+def test_refit_with_a_stationary_converged_run_is_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _accept(monkeypatch, [10.0], [0.0], converged=True) == (True, 1)
+
+
+def test_refit_that_only_stopped_rising_is_not_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A log posterior that stays at 10 with a score that is not 0 is not a maximum."""
+    assert _accept(monkeypatch, [10.0] * 5, [1e-3] * 5) == (False, 5)
+    # Meeting ``tol`` is not enough either: the run is continued, then refused.
+    assert _accept(monkeypatch, [10.0] * 5, [1e-3] * 5, converged=True) == (False, 5)
+
+
+def test_refit_is_accepted_once_a_continuation_is_stationary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """EM creeping to a bound never meets ``tol``; a continuation at a stationary point does."""
+    assert _accept(monkeypatch, [10.0, 10.5, 10.6], [1e-3, 1e-3, 1e-7]) == (True, 3)
+    # A first run that did not meet ``tol`` is continued even if its score is small.
+    assert _accept(monkeypatch, [10.0, 10.0], [0.0, 0.0]) == (True, 2)
+
+
+def test_refit_whose_log_posterior_falls_is_not_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _accept(monkeypatch, [10.0, 9.0], [1e-3, 0.0]) == (False, 2)
+    falling = np.array([10.0, 9.0])
+    assert _accept(monkeypatch, [9.0], [0.0], converged=True, history=falling) == (False, 1)
+    # Rounding alone is allowed.
+    wobble = np.array([10.0, 10.0 - 1e-14])
+    assert _accept(monkeypatch, [10.0], [0.0], converged=True, history=wobble) == (True, 1)
+
+
+def test_refit_with_non_finite_values_is_not_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _accept(monkeypatch, [np.nan], [0.0], converged=True) == (False, 1)
+    bad_eta = np.array([0.0, np.inf])
+    assert _accept(monkeypatch, [10.0], [0.0], converged=True, eta=bad_eta) == (False, 1)
+    assert _accept(monkeypatch, [10.0] * 5, [np.inf] * 5, converged=True)[0] is False
+
+
+def test_projected_score_is_zero_at_a_maximum_on_a_bound() -> None:
+    """Interior parameters need a zero score; one on a bound needs the score to point outside."""
+    rng = np.random.default_rng(7)
+    theta = rng.normal(0, 0.05, 150)
+    p = 1 / (1 + np.exp(-(theta[:, None] + np.linspace(-1, 1, 5))))
+    data = pd.DataFrame(
+        (rng.random(p.shape) < p).astype(float), columns=[f"r{j}" for j in range(5)]
+    )
+    model = Model.uniform(Rasch(), items=data.columns).with_latent(Normal(free_var=True))
+    res = fit(model, data, method=BAEM(tol=1e-9, max_iter=20000), se=None)
+    table = res.parameters[list(TABLE_COLUMNS)].copy()
+    table["value"] = res.parameters["estimate"].to_numpy()
+    prep = inference.prepare_design(
+        res, "test", data, group=None, item_names=None, table=table, weights=None, cluster=None
+    )
+    problem = compile_problem(model, prep.y, prep.group, prep.table, res._quadrature).problem
+    eta = np.asarray(res._eta, dtype=float)
+    variance = list(res.free_parameter_names).index("latent.var")
+    assert eta[variance] < 0.01  # the maximum is at variance 0
+    at_bound = eta.copy()
+    at_bound[variance] = 1e-9  # next to the bound: the score is not finite at exactly 0
+    # At the estimates the intercepts are stationary; moving one of them is not.
+    moved = at_bound.copy()
+    moved[(variance + 1) % eta.shape[0]] += 0.05
+    assert inference._projected_score(problem, jnp.asarray(moved)) > 1e-3
+    # The variance's score is negative (the likelihood rises towards 0), which a point on
+    # the bound is allowed to have and a point inside is not.
+    inside = at_bound.copy()
+    inside[variance] = 0.05
+    assert inference._projected_score(problem, jnp.asarray(inside)) > 1e-5
+    assert inference._projected_score(problem, jnp.asarray(at_bound)) < 1e-5
+    exactly = at_bound.copy()
+    exactly[variance] = 0.0
+    assert inference._projected_score(problem, jnp.asarray(exactly)) == math.inf
+    assert inference._projected_score(problem, jnp.asarray(at_bound - 1.0)) == math.inf
