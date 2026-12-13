@@ -205,9 +205,10 @@ A Colab GPU is the quickest way to try flexpyirt on a GPU without owning one.
 
 1. Choose a GPU runtime (Runtime → Change runtime type). The T4 is the GPU of the free plan; the
    L4 and the A100 use compute units of a paid plan.
-2. Install flexpyirt, then check the device as above. If `jax.default_backend()` prints `"cpu"`
-   on a GPU runtime, the installed JAX is the CPU build. Install the CUDA build at the same
-   version and restart the runtime:
+2. Install flexpyirt, then check the device as above. The JAX that Colab ships uses the GPU, so
+   usually nothing else is needed. If `jax.default_backend()` prints `"cpu"` on a GPU runtime
+   (for example after an installation replaced JAX with a newer version), install the CUDA build
+   at the same version and restart the runtime:
 
 ```python
 import jax
