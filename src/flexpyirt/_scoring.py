@@ -263,7 +263,7 @@ def _newton_1d(f: Callable[[Array], Array], x0: Array, lo: Array, hi: Array) -> 
 
 
 def start_grid_size(prob: CompiledProblem, eta: Array) -> int:
-    r"""Return the number of start-grid points for this problem's 1-D mode searches (§15.51).
+    r"""Return the number of start-grid points for this problem's 1-D mode searches (§15.52).
 
     The log-likelihood of an item changes over a range of :math:`\theta` of the order
     :math:`1/|a_j|`, so the grid on :math:`[-20, 20]` has a spacing of at most
@@ -282,7 +282,7 @@ def start_grid_size(prob: CompiledProblem, eta: Array) -> int:
 
 
 def _concave_in_theta(prob: CompiledProblem) -> bool:
-    r"""Whether :math:`\log L(\theta\mid y)` is concave for every pattern (DESIGN.md §15.51).
+    r"""Whether :math:`\log L(\theta\mid y)` is concave for every pattern (DESIGN.md §15.52).
 
     True when every item is a 2PL / Rasch, graded, (generalized) partial credit or nominal item
     and there are no testlets: each :math:`\log P_{jk}(\theta)` is then concave. 3PL / 4PL items,
@@ -296,7 +296,7 @@ def _concave_in_theta(prob: CompiledProblem) -> bool:
 def _global_newton_1d(
     f: Callable[[Array], Array], x0: Array, lo: Array, hi: Array, n_grid: int
 ) -> Array:
-    r"""Maximize scalar ``f`` over ``(lo, hi)`` from ``x0`` and from a grid (DESIGN.md §15.51).
+    r"""Maximize scalar ``f`` over ``(lo, hi)`` from ``x0`` and from a grid (DESIGN.md §15.52).
 
     ``f`` need not be concave (3PL / 4PL asymptotes, testlets, custom items), and
     :func:`_newton_1d` from one start finds the local maximum of that start's basin only. After

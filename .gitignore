@@ -12,7 +12,7 @@ validation/r/logs/
 # Local R library for the GitHub mirt (FLEXPYIRT_R_LIB=validation/r/lib); never committed
 validation/r/lib/
 .hypothesis/
-benchmarks/data/
+studies/data/
 site/
 
 # Persistent JAX compilation cache (CI)

@@ -90,7 +90,7 @@ fallback_version = "0.0.0"
 packages = ["src/flexpyirt"]
 
 # The sdist carries the sources, tests (with the mirt reference values), R validation scripts,
-# benchmarks and documentation; repository tooling stays out.
+# design studies and documentation; repository tooling stays out.
 [tool.hatch.build.targets.sdist]
 exclude = [
     "/.github",

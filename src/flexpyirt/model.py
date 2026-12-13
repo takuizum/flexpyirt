@@ -9,6 +9,7 @@ from typing import Any, Literal
 
 import pandas as pd
 
+from flexpyirt._names import require_str_names
 from flexpyirt.copulas import Copula, Frank
 from flexpyirt.errors import IdentificationError, SpecificationError
 from flexpyirt.items import (
@@ -47,6 +48,7 @@ __all__ = ["LATENT_ITEM", "SINGLE_GROUP", "Model"]
 
 LATENT_ITEM = "__latent__"
 SINGLE_GROUP = "all"
+_ITEM_NAME_HINT = "Model.uniform(..., items=[str(c) for c in df.columns])"
 
 ItemSelector = Iterable[Any] | Callable[[str], bool] | None
 
@@ -149,7 +151,9 @@ class Model:
                 "Bifactor and two-tier models do not support multiple groups yet (DESIGN.md "
                 "§17.1, §17.2)."
             )
-        names = [name for name, _ in self.items]
+        names = require_str_names(
+            (name for name, _ in self.items), what="Item names", hint=_ITEM_NAME_HINT
+        )
         if LATENT_ITEM in names:
             raise SpecificationError(f"Item name {LATENT_ITEM!r} is reserved.")
         dup = sorted({n for n in names if names.count(n) > 1})
@@ -171,14 +175,23 @@ class Model:
     # ---- constructors ------------------------------------------------------------------------
 
     @classmethod
-    def uniform(cls, item_model: ItemModel, *, items: Iterable[Any]) -> Model:
-        """Return a model where every item in ``items`` uses ``item_model``."""
-        return cls(items=tuple((str(name), item_model) for name in items))
+    def uniform(cls, item_model: ItemModel, *, items: Iterable[str]) -> Model:
+        """Return a model where every item in ``items`` uses ``item_model``.
+
+        Item names must be ``str``; convert numeric labels first (e.g.
+        ``items=[str(c) for c in df.columns]``). Raises :class:`SpecificationError` otherwise.
+        """
+        names = require_str_names(items, what="Item names", hint=_ITEM_NAME_HINT)
+        return cls(items=tuple((name, item_model) for name in names))
 
     @classmethod
     def from_items(cls, items: Mapping[str, ItemModel]) -> Model:
-        """Return a model from a mapping ``item name -> item model`` (order is kept)."""
-        return cls(items=tuple((str(name), m) for name, m in items.items()))
+        """Return a model from a mapping ``item name -> item model`` (order is kept).
+
+        Item names (the keys) must be ``str``. Raises :class:`SpecificationError` otherwise.
+        """
+        names = require_str_names(items.keys(), what="Item names", hint=_ITEM_NAME_HINT)
+        return cls(items=tuple(zip(names, items.values(), strict=True)))
 
     # ---- queries -----------------------------------------------------------------------------
 
@@ -418,11 +431,16 @@ class Model:
             )
         if "item" not in bank.columns:
             raise SpecificationError("The item bank needs an 'item' column.")
-        rows = {str(r["item"]): r for r in bank.to_dict("records")}
+        require_str_names(
+            bank["item"].dropna().unique(),
+            what="Item labels in the bank's 'item' column",
+            hint='bank.astype({"item": str})',
+        )
+        rows = {r["item"]: r for r in bank.to_dict("records")}
         chosen = (
             tuple(i for i in self.item_names if i in rows) if items is None else self._select(items)
         )
-        counts = bank["item"].astype(str).value_counts()
+        counts = bank["item"].value_counts()
         duplicated = [i for i in chosen if counts.get(i, 0) > 1]
         if duplicated:
             raise SpecificationError(
