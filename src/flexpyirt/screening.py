@@ -22,6 +22,7 @@ import pandas as pd
 
 from flexpyirt._linking import LinkMethod, transform_kernel_params
 from flexpyirt._precision import check_precision, full_precision
+from flexpyirt._progress import check_progress, progress_line
 from flexpyirt._screening import expected_score_rmsd_jit, item_location_jit, robust_z
 from flexpyirt.errors import ScreeningWarning, SpecificationError
 from flexpyirt.items import ItemKernel
@@ -292,6 +293,7 @@ def screen_common_items(
     max_iter: int = 10,
     source_group: str | None = None,
     target_group: str | None = None,
+    progress: bool = False,
 ) -> CommonItemScreeningResult:
     r"""Screen the common items of a linking for drift and relink without the items that moved.
 
@@ -348,6 +350,9 @@ def screen_common_items(
         Maximum number of removal steps.
     source_group, target_group : str, optional
         Group names when ``source`` / ``target`` are multiple-group fits.
+    progress : bool, default False
+        If ``True``, show on ``sys.stderr`` the removal step and the number of items kept (one
+        line rewritten in place), then a summary line. The result is unchanged.
 
     Returns
     -------
@@ -368,6 +373,7 @@ def screen_common_items(
         ``min_items`` would be undercut).
     """
     check_precision()
+    check_progress(progress)
     for role, res in (("source", source), ("target", target)):
         if not isinstance(res, FitResult):
             raise SpecificationError(f"{role} must be a FitResult, got {type(res).__name__}.")
@@ -425,67 +431,74 @@ def screen_common_items(
             target_group=target_group,
         )
 
-    kept = np.ones(len(pairs), dtype=bool)
-    removed_at: list[int | None] = [None] * len(pairs)
-    removed_order: list[str] = []
-    initial = _link(kept)
-    current = initial
-    history: list[dict[str, object]] = []
-    iteration = 0
-    while True:
-        table = _screening_table(
-            pairs,
-            kept,
-            float(current.A),
-            float(current.B),
-            nodes,
-            weights,
-            statistic,
-            float(threshold),
-            removed_at,
-        )
-        step = {
-            "iteration": iteration,
-            "n_items": int(kept.sum()),
-            "A": float(current.A),
-            "B": float(current.B),
-            "criterion": current.criterion,
-            "converged": current.converged,
-            "removed": (),
-        }
-        history.append(step)
-        flagged_kept = np.flatnonzero(table["flagged"].to_numpy() & kept)
-        if not purify or flagged_kept.size == 0:
-            break
-        if iteration >= max_iter:
-            warnings.warn(
-                f"screen_common_items() stopped after max_iter={max_iter} removal steps with "
-                f"{flagged_kept.size} kept item(s) still flagged.",
-                ScreeningWarning,
-                stacklevel=2,
+    with progress_line("Screening", enabled=progress) as line:
+        kept = np.ones(len(pairs), dtype=bool)
+        removed_at: list[int | None] = [None] * len(pairs)
+        removed_order: list[str] = []
+        line.update(f"linking on {len(pairs)} common items", force=True)
+        initial = _link(kept)
+        current = initial
+        history: list[dict[str, object]] = []
+        iteration = 0
+        while True:
+            table = _screening_table(
+                pairs,
+                kept,
+                float(current.A),
+                float(current.B),
+                nodes,
+                weights,
+                statistic,
+                float(threshold),
+                removed_at,
             )
-            break
-        stat = table["statistic"].to_numpy(dtype=float)
-        # Decreasing statistic; the stable sort keeps item order among ties.
-        order = flagged_kept[np.argsort(-stat[flagged_kept], kind="stable")]
-        candidates = order[:1] if removal == "largest" else order
-        n_removable = int(kept.sum()) - min_items
-        if n_removable <= 0:
-            warnings.warn(
-                f"screen_common_items() stopped with {flagged_kept.size} kept item(s) flagged: "
-                f"removing more would leave fewer than min_items={min_items} anchor items.",
-                ScreeningWarning,
-                stacklevel=2,
+            step = {
+                "iteration": iteration,
+                "n_items": int(kept.sum()),
+                "A": float(current.A),
+                "B": float(current.B),
+                "criterion": current.criterion,
+                "converged": current.converged,
+                "removed": (),
+            }
+            history.append(step)
+            line.update(
+                f"step {iteration}, {int(kept.sum())} of {len(pairs)} items kept", force=True
             )
-            break
-        to_remove = candidates[:n_removable]
-        iteration += 1
-        for idx in to_remove:
-            kept[idx] = False
-            removed_at[idx] = iteration
-            removed_order.append(pairs[idx].source)
-        step["removed"] = tuple(pairs[idx].source for idx in to_remove)
-        current = _link(kept)
+            flagged_kept = np.flatnonzero(table["flagged"].to_numpy() & kept)
+            if not purify or flagged_kept.size == 0:
+                break
+            if iteration >= max_iter:
+                warnings.warn(
+                    f"screen_common_items() stopped after max_iter={max_iter} removal steps with "
+                    f"{flagged_kept.size} kept item(s) still flagged.",
+                    ScreeningWarning,
+                    stacklevel=2,
+                )
+                break
+            stat = table["statistic"].to_numpy(dtype=float)
+            # Decreasing statistic; the stable sort keeps item order among ties.
+            order = flagged_kept[np.argsort(-stat[flagged_kept], kind="stable")]
+            candidates = order[:1] if removal == "largest" else order
+            n_removable = int(kept.sum()) - min_items
+            if n_removable <= 0:
+                warnings.warn(
+                    f"screen_common_items() stopped with {flagged_kept.size} kept item(s) flagged: "
+                    f"removing more would leave fewer than min_items={min_items} anchor items.",
+                    ScreeningWarning,
+                    stacklevel=2,
+                )
+                break
+            to_remove = candidates[:n_removable]
+            iteration += 1
+            for idx in to_remove:
+                kept[idx] = False
+                removed_at[idx] = iteration
+                removed_order.append(pairs[idx].source)
+            step["removed"] = tuple(pairs[idx].source for idx in to_remove)
+            line.update(f"step {iteration}, relinking without {len(to_remove)} item(s)", force=True)
+            current = _link(kept)
+        line.close(f"{int((~kept).sum())} of {len(pairs)} items removed")
 
     history_df = pd.DataFrame(
         history, columns=["iteration", "n_items", "A", "B", "criterion", "converged", "removed"]

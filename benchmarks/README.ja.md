@@ -142,6 +142,28 @@ uv run python benchmarks/libraries/report.py --stem <date>-<host>-libraries --ma
     --mirt-py benchmarks/data/libraries_mirt_py.json --irtorch benchmarks/data/libraries_irtorch.json
 ```
 
+## MH-RM
+
+`benchmarks/mhrm.py` と `benchmarks/mhrm_mirt.R` は、`fit(method=MHRM())` と mirt の `method = "MHRM"` を、シミュレーションした
+多次元の 5 ケース（相関のある 3 因子の 2PL・GRM で 2,000〜50,000 人、探索的な 6 因子の 2PL）で比べる。どちらも既定の設定で
+（同じ値: burn-in 150、SEM 100、第 III 段階は最大 2000 サイクル、`tol = 1e-3`、Metropolis 5 ステップ）、標準誤差なし、1 ケース
+につき 3 つのキー / シードで推定する。レポートには総時間と、その 2 つの内訳を載せる: サイクルと、推定結果の周辺対数尤度
+（flexpyirt は求積、mirt は 5000 draws のモンテカルロ推定で、mirt の総時間の大半を占める）。
+
+```bash
+uv run python benchmarks/mhrm.py data
+uv run python benchmarks/mhrm.py run
+Rscript benchmarks/mhrm_mirt.R
+uv run python benchmarks/mhrm.py report
+```
+
+`--cases <name>...` で `run` と `mhrm_mirt.R` のケースを絞れる（50,000 人のケースは mirt で 1 回の推定に約 6 分かかる）。
+flexpyirt は 1 ケースごとに新しいプロセスで実行する: 最初の推定が cold（コンパイルを含む）、続く推定が warm。
+
+結果: [results/2026-12-13-mhrm.md](results/2026-12-13-mhrm.md)（Apple M3、CRAN の mirt 1.46.1）。flexpyirt の warm の
+推定は mirt の総時間の 1/3.4〜1/13、cold は 1/2.6〜1/12。サイクルだけでは 1.3 倍（GRM）〜5.7 倍（6 因子）速く、サイクル数は
+ほぼ同じ。残りの差は mirt のモンテカルロ対数尤度の時間。
+
 ## 注意点
 
 - **コンパイル時間と warm 時間の差**: JAX は `(項目 family, パディング後のパターンバケット, se)` ごとに
@@ -151,7 +173,7 @@ uv run python benchmarks/libraries/report.py --stem <date>-<host>-libraries --ma
   ノートブックやシミュレーションのように繰り返し推定するセッションでは、2 回目以降は warm 時間のみとなる。
 - **CPU 専用とスレッド数**: `run_flexpyirt.py` は `JAX_PLATFORMS=cpu` を固定する。XLA CPU は内部で
   複数スレッドを使うことがある一方、R `mirt` は `mirtCluster()` を設定しない限り既定で単一スレッドで
-  動く。GPU 実行はここでは測っていない（[DESIGN §9](../docs/dev/DESIGN.ja.md#9-性能方針)）。
+  動く。GPU 実行はここでは測っていない（[DESIGN §9](../docs/dev/DESIGN.ja.md#9-性能方針)）。GPU / TPU（Google Colab）で測る手順は [GPU.ja.md](GPU.ja.md)（`--platform cuda|tpu`）。
 - **環境依存性**: 絶対時間や比率は CPU アーキテクチャ、メモリ帯域、OS、BLAS/XLA、各ライブラリの
   バージョンに強く依存する。コミット済みの表は 1 環境の計測例として扱い、性能判断には手元の環境で
   再実行すること。
