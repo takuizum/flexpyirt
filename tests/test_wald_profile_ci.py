@@ -253,7 +253,8 @@ def test_profile_includes_the_prior_of_the_profiled_parameter() -> None:
     assert ci["lower"] == pytest.approx(-0.679053, abs=2e-6)
     assert ci["upper"] == pytest.approx(0.679053, abs=2e-6)
     # The Wald interval from the SE (the inverse negative posterior Hessian) is close to it.
-    se = float(res.parameters.set_index(["item", "param"]).loc[("i", "d"), "se"])
+    rows = res.parameters
+    se = float(rows.loc[(rows["item"] == "i") & (rows["param"] == "d"), "se"].iloc[0])
     assert ci["upper"] == pytest.approx(1.959964 * se, rel=2e-2)
     # The posterior deviance at an end point is the cut-off.
     critical = scipy.stats.chi2.ppf(0.95, 1)
@@ -274,7 +275,7 @@ def test_profile_counts_a_prior_once_in_the_parameters_own_scale(profiled: str) 
     data = pd.DataFrame((rng.random(p.shape) < p).astype(float), columns=items)
     base = Model.uniform(TwoPL(), items=items)
     if profiled == "shared_intercept":
-        prior = NormalPrior(-0.5, 0.2)
+        prior: NormalPrior | LogNormalPrior = NormalPrior(-0.5, 0.2)
         model = base.equal_across_items(items=["i", "j"], params=["d"]).prior(
             param="d", dist=prior, items=["i", "j"]
         )

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import warnings
 from functools import cache
+from typing import Literal
 
 import numpy as np
 import pandas as pd
@@ -228,7 +229,7 @@ def _linked_case() -> tuple[Model, pd.DataFrame, np.ndarray, pd.DataFrame]:
     return model, data, group, table
 
 
-def _linked_fit(table: pd.DataFrame, se: str | None = None) -> FitResult:
+def _linked_fit(table: pd.DataFrame, se: Literal["oakes"] | None = None) -> FitResult:
     model, data, group, _ = _linked_case()
     return fit(model, data, group=group, table=table, method=BAEM(tol=1e-10), se=se)
 
