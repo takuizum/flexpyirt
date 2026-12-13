@@ -347,3 +347,10 @@ def test_every_page_of_the_site_can_be_read_and_written_back(path: Path) -> None
     text = path.read_text(encoding="utf-8")
     items = i18n.parse(text)
     assert i18n.render(items, lambda u: None, page=path.stem, language="en") == text
+
+
+def test_numbered_item_after_an_indented_continuation_is_a_new_item() -> None:
+    text = "1. First\n   continues.\n2. Second\n   continues.\n"
+    items = i18n.parse(text)
+    assert [it.first for it in items if isinstance(it, i18n.Block)] == ["1. ", "2. "]
+    assert i18n.render(items, lambda b: None, page="page", language="en") == text

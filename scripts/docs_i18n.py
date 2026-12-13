@@ -138,10 +138,14 @@ def _interrupts_paragraph(line: str) -> bool:
     return not (number.isdigit() and number != "1")
 
 
-def _starts_block(line: str) -> bool:
-    """Return whether ``line`` cannot continue a paragraph."""
+def _starts_block(line: str, *, in_list: bool = False) -> bool:
+    """Return whether ``line`` cannot continue a paragraph (or, with ``in_list``, a list item).
+
+    Inside a list item any list marker starts the next item, whatever its number.
+    """
     return bool(
         not line.strip()
+        or (in_list and _LIST.match(line))
         or _FENCE.match(line)
         or _HEADING.match(line)
         or _interrupts_paragraph(line)
@@ -230,7 +234,7 @@ def parse(text: str) -> list[Item]:
             first = m.group(1)
             body = [m.group(2)]
             j = i + 1
-            while j < n and not _starts_block(lines[j]):
+            while j < n and not _starts_block(lines[j], in_list=True):
                 body.append(lines[j].strip())
                 j += 1
             # Later lines may be indented or not (lazy continuation): keep them as written.
