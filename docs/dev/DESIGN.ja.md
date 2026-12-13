@@ -380,9 +380,9 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
 - `float64` が遅いハードウェア向けの任意の `float32` ウォームアップ。パターン軸のシャーディングは試作して不採用（§29）。
 - 既定は CPU で十分速いことを目標。GPU は大規模（N ≥ 10^5, J ≥ 100）で効けばよい。
 - ベンチマーク: R mirt（`TOL=1e-4`、既定設定および検証設定）との wall time 比較を
-  [benchmarks/](../../benchmarks/README.ja.md) に置き、Apple M5 CPU での計測結果を
-  [benchmarks/results/2026-11-21-apple-m5.md](../../benchmarks/results/2026-11-21-apple-m5.md) に
-  コミットしている。この 1 環境の計測（$[-6, 6]$ 上の 61 点求積、CPU 専用。XLA CPU は複数スレッドを
+  [flexpyirt-tutorials](https://github.com/takuizum/flexpyirt-tutorials) のベンチマークのノートブックで行い（§16.25）、Apple M5 CPU での計測結果は
+  [benchmarks/results/2026-11-21-apple-m5.md](https://github.com/takuizum/flexpyirt-tutorials/blob/main/benchmarks/results/2026-11-21-apple-m5.md) に
+  ある。この 1 環境の計測（$[-6, 6]$ 上の 61 点求積、CPU 専用。XLA CPU は複数スレッドを
   使う場合がある一方、mirt は既定で単一スレッド）の要約:
   - **warm 実行**: 全 6 ケースで mirt 既定より速い（通常 EM で `0.16×–0.60×`、`squarem=True` で
     `0.12×–0.46×`）。`TOL = 1e-4` で $|\Delta \log L| \le 1.5 \times 10^{-3}$。
@@ -423,8 +423,8 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
    候補は、重要度の再重み付けをする固定節点の準モンテカルロ（mirt の `QMCEM` と照合）で、次が適応的求積。**その後（#164）、
    この QMC を 2〜5 因子向けに実装した（§31）。照合の参照は、検証ケースで `QMCEM` が失敗するため、mirt の細かい
    直積格子の EM に変えた（§31.8、V60）。直積格子は $D\le3$ のまま。
-   検討用のコードはパッケージに入れない。生成器は `benchmarks/sparse_grid.py`（R `SparseGrid` との照合は
-   `tests/test_sparse_grid.py`）、以下の表は `benchmarks/sparse_grid_study.py`、KPN 則は
+   検討用のコードはパッケージに入れない。生成器は `studies/sparse_grid.py`（R `SparseGrid` との照合は
+   `tests/test_sparse_grid.py`）、以下の表は `studies/sparse_grid_study.py`、KPN 則は
    `validation/r/sparse_grid_reference.R` から作る。
 
    **構成。** $N(0,1)$ に対する 1 次元則の列 $U^i$（水準 $i\ge1$）から、$D$ 次元・水準 $L$ の Smolyak 則を
@@ -1085,7 +1085,7 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
     - **適用範囲。** `FourPLKernel` の項目の、項目ごとの M-step だけ。項目間で結ばれた項目（§16.1）とほかの
       項目モデルは通常の目的関数のまま。2 つの補完は 1 つの完全データモデルにまとまるので、混在しても EM は
       単調。`m_step_scale` と `squarem` はこれまでどおり使える。
-    - **速さ（benchmarks/results/2026-11-28-emm-3pl.md）。** 欠測変数が増えるので、EM の収束率が 1 に近づく。
+    - **速さ（studies/results/2026-11-28-emm-3pl.md）。** 欠測変数が増えるので、EM の収束率が 1 に近づく。
       `"joint"` と比べて、SQUAREM の有無にかかわらず反復回数は 4〜60 倍、実行時間は 3〜40 倍になった。同じ `tol`
       では最大値から遠い点で止まる。小標本の 3PL の複製シミュレーション（$N\in\{500,1000\}$、$J\in\{10,20\}$）でも、
       `"joint"` より多く収束することはなかった。Zheng et al. (2018) が報告する安定性は MMLE/EM のソフトウェアと
@@ -2062,6 +2062,33 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
     それぞれのリポジトリに移した。flexpyequate は開発用の依存（`dev` グループ、`flexpyequate>=0.1,<0.2`、
     PyPI から）に残す。`tests/test_equating.py` が等パーセンタイルのカーネルをそれと照合するためである。
     実行時の依存ではない。
+
+25. **ベンチマークは flexpyirt-tutorials に、設計の検討用スクリプトは `studies/` に置く（2026-12-13 決定）**:
+    ほかのソフトウェアやデバイス間の速さの比較を、このリポジトリから
+    [flexpyirt-tutorials](https://github.com/takuizum/flexpyirt-tutorials) に移す。
+
+    **移したもの。** ベンチマークのスクリプト（`benchmarks/data.py`、`run_flexpyirt.py`、`run_mirt.R`、
+    `report.py`、`run_batched.py`、`libraries/`、`mhrm.py`、`mhrm_mirt.R`、`colab/`）は、Google Colab で
+    動く 4 つのノートブック（英語と日本語）に置き換える。`perf_cpu`（CPU での R mirt との比較、多数の群、
+    まとめての推定）、`perf_gpu`（同じマシンの CPU と GPU）、`perf_libraries`（ほかの IRT ライブラリ）、
+    `perf_mhrm`（MH-RM の mirt との比較）。記録済みの結果（`benchmarks/results/`）はそのまま移し、
+    ドキュメントサイトの性能と比較のページはそちらにリンクする。
+
+    **理由。** ベンチマークは内部に触れる必要がなく、開発者だけでなく利用者も走らせる（借りた GPU で
+    走らせるのがいちばん役に立つ）。また、R のパッケージやほかの Python の IRT ライブラリの手順を
+    このリポジトリに持ち込んでいた。ノートブックはチュートリアルと同じく PyPI の flexpyirt を入れるので、
+    利用者が実際に使うものを測ることになる。代わりに、未リリースの変更のベンチマークは、開発版を
+    入れて（`uv run --with "flexpyirt @ git+...@<branch>"`）そちらで走らせる。
+
+    **残すもの。** この文書に記録した決定の根拠で、非公開モジュールやテスト用のデータを使うスクリプト:
+    `studies/sparse_grid.py`、`sparse_grid_study.py`、`sparse_grid_mirt.R`（§12）、`studies/emm_3pl.py`
+    （§15.49。結果は `studies/results/`）、`studies/adaptive_qmc_study.py`（§41.11）、
+    `studies/gibbs_mixing.py`（§43）。パッケージには含めない。`tests/test_sparse_grid.py` が疎格子の
+    生成器を R `SparseGrid` と照合する。GPU での実行方法はサイトの性能のページに書く。
+
+    **これより前の項目。** この文書で `benchmarks/run_flexpyirt.py` や `benchmarks/run_batched.py` を
+    挙げている計測は、その時点のスクリプトで行った。これらを含む最後のコミットは `develop` の
+    `bc3862e`。
 
 ## 17. 実装上の決定（M7）
 
@@ -3174,7 +3201,7 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
    数個を超えることはまれ。
 8. **照合.** 回帰: 小さな $G$ でブロック化した経路と平坦な経路が $10^{-10}$ で一致すること（推定値、対数尤度、
    Oakes と Hessian の SE、EAP）。V55: 不変なアンカー項目を持つ $G=10$ 群の 2PL を mirt `multipleGroup`
-   と照合（VALIDATION.md）。`benchmarks/` で $G=10,50,200$ のベンチマーク（コンパイル時間、ウォーム時間、
+   と照合（VALIDATION.md）。$G=10,50,200$ のベンチマーク（flexpyirt-tutorials、§16.25）で（コンパイル時間、ウォーム時間、
    ピークメモリ）を mirt と比べる。
 9. **不変な項目は 1 回だけ評価する（#153）.** パラメタが全群で同じ項目（各パラメタを全群が同じ局所スロットに
    対応させ、固定パラメタは同じ値。アンカー項目と完全に不変な項目）は `FamilyBlock.invariant` で印を付ける
@@ -4894,7 +4921,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       `cor_ij` が因子ごとに 1 桁なので、`with_factors()` と `with_exploratory_factors()` は 9 因子まで受け付け、
       `Quadrature.qmc()` は 5 因子のまま）。全パターン共通の節点が要る機能（項目適合度、$M_2$、格子上の情報量）は `Quadrature.grid()` を通して `SpecificationError`。負荷量・回転・回転後の SE は動く（パラメタと
       共分散だけを使うため）。JSON は求積を保存する（スキーマ 15）。
-    - **検討**（`benchmarks/adaptive_qmc_study.py`、2026-12-01）。生成パラメタでの対数尤度の、32,768 点に対する誤差
+    - **検討**（`studies/adaptive_qmc_study.py`、2026-12-01）。生成パラメタでの対数尤度の、32,768 点に対する誤差
       （2PL、因子あたり 4 項目、$N=1500$）:
       | $D$ | 規則 | 256 | 512 | 1024 | 2048 |
       |---|---|---|---|---|---|
@@ -5120,7 +5147,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
      プロビット回帰）で、微分は対数尺度で計算した $\lambda=s\phi(\eta)/\Phi(s\eta)$ を使う: $\partial_\eta=\lambda$、
      $\partial^2_\eta=-\lambda(\lambda+\eta)$。$a_j\le0$ の提案は棄却する。`item_step="augmented"` は項目 4.3 の厳密な抽出を使う。
 
-     **測定（2026-12-03。`benchmarks/gibbs_mixing.py` の既定: $N=2000$、$J=10$、傾き 0.6〜1.8、4 チェーン × ウォーム
+     **測定（2026-12-03。`studies/gibbs_mixing.py` の既定: $N=2000$、$J=10$、傾き 0.6〜1.8、4 チェーン × ウォーム
      アップ 1,000 回の後 2,000 抽出、CPU、コンパイル済みの実行で計測）。** 傾き / 切片の bulk ESS の最小、$\hat R$ の最大、
      秒あたり ESS の最小:
 
@@ -5150,7 +5177,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
      $\varepsilon$ を固定した $(a_j,d_j)$ の更新は同時事後分布を不変に保つ。同時分布の検定は移動の有無どちらでも通る。
      **予想した限界を確認:** 多角形の幅は観測のある $N$ 人の余白 $|a_j\theta_i+d_j+\varepsilon_{ij}|$ の最小で決まり
      $O(1/N)$、事後分布の幅は $O(1/\sqrt N)$ なので、$N$ が大きいほど補助的な更新は動かない。
-     `benchmarks/gibbs_mixing.py` での測定（傾きの ESS の最小。両方の移動つき）:
+     `studies/gibbs_mixing.py` での測定（傾きの ESS の最小。両方の移動つき）:
 
      | $N$ | augmented | asis | collapsed | ESS/秒 augmented / asis / collapsed |
      |---|---|---|---|---|
@@ -5212,7 +5239,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
        周辺化した更新と差の 4 MCSE 以内で一致する。既存の項目の更新は、どのリンク・項目の更新・移動の組でもビット単位で
        同じ抽出を与える（HMC の掃引は `_gibbs_hmc.py` の別の関数）。
 
-     **測定（2026-12-04、`benchmarks/gibbs_mixing.py --item-steps collapsed,hmc`、ほかは既定値: $J=10$、1,000 回の
+     **測定（2026-12-04、`studies/gibbs_mixing.py --item-steps collapsed,hmc`、ほかは既定値: $J=10$、1,000 回の
      ウォームアップの後 4 チェーン × 2,000 抽出、CPU）。** この共有 VM での時間は実行ごとに約 ±20% ばらつき、さらにこれらは
      ほかのセッションの処理でロードアベレージが約 8（プロビット $N=2000$）、17–23（ロジット $N=2000$）、9–17（$N=200$）の
      ときに走った。掃引あたりの ESS は負荷によらないが、秒は負荷による。ロジット $N=2000$ の秒は行どうしで比べられない
@@ -5254,7 +5281,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
      `"hmc"` は、ラプラス近似を必要としない（条件付き分布が正規から遠い項目モデルにも広げられる）ことと、移動なしでより
      頑健であることから、試験的な選択肢として残す。移動なしの周辺化したプロビットの更新が $N=2000$ で止まる理由は未解決とする。
 
-   効果は仮定せずに測る。`benchmarks/gibbs_mixing.py` が、傾き・切片・$\theta$ の bulk / tail ESS を秒あたりと掃引あたりで、
+   効果は仮定せずに測る。`studies/gibbs_mixing.py` が、傾き・切片・$\theta$ の bulk / tail ESS を秒あたりと掃引あたりで、
    各移動の有無について報告する。どの変種も、ベンチマークに数える前に項目 9 の同時分布の検定を通すこと。
 6. **JAX での実装。** 1 回の掃引は純粋関数 `(key, state, data, prior) -> state`、`state = (theta, a, d)`（$Z$ は各掃引の
    最初に引き、持ち越さない）。ウォームアップと抽出は 2 つの `lax.scan`。チェーンは分割したキーと散らした初期値
@@ -5319,7 +5346,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       （発散なし、$\hat R$ の最大 1.0002、bulk ESS の最小 52,000。傾きの抽出の最小は 0.04 で、両方のサンプラーが 0 での
       切断に届く）、ギブスは 4 × 5,000 抽出（周辺化した更新、両方の移動）。すべての $a_j$ と $d_j$ の平均と SD が差の
       MCSE の 4 倍以内（最大 2.4）、すべての受検者が 4.5 倍以内（最大 3.5）、受検者の $z$ の二乗平均は 1.09。
-    - **実測**（`benchmarks/gibbs_mixing.py --link logit`。項目 5 のプロビットの設定で、生成した傾きと切片を 1.7 倍）:
+    - **実測**（`studies/gibbs_mixing.py --link logit`。項目 5 のプロビットの設定で、生成した傾きと切片を 1.7 倍）:
 
       2026-12-04 に測定。$J=10$、4 チェーン × ウォームアップ 1,000 回の後 2,000 抽出、コンパイル済みの実行で計測。CPU は
       Linux ホスト（Intel Xeon 2.80 GHz、16 vCPU）で、プロビットの表とは別の機械なので、秒はこの表の中でだけ比べられる。
