@@ -18,7 +18,7 @@ import pandas as pd
 
 from flexpyirt import _information
 from flexpyirt._compile import coerce_groups, coerce_responses
-from flexpyirt._precision import check_x64
+from flexpyirt._precision import check_precision
 from flexpyirt.errors import SpecificationError
 from flexpyirt.information import (
     _coerce_theta,
@@ -125,13 +125,11 @@ def item_probabilities(
 
     Raises
     ------
-    PrecisionError
-        If JAX is not configured for 64-bit floating point.
     SpecificationError
         For a multidimensional model, an unknown item, a missing or unknown ``group``, or a
         ``theta`` that is not a finite number or 1-D array.
     """
-    check_x64()
+    check_precision()
     _require_unidimensional(res, "item_probabilities()")
     chosen = _select_items(res, items)
     group_index = _resolve_group(res, group, "item_probabilities()")
@@ -233,13 +231,11 @@ def empirical_item_curve(
 
     Raises
     ------
-    PrecisionError
-        If JAX is not configured for 64-bit floating point.
     SpecificationError
         For a multidimensional model, an unknown item, ``n_bins`` that is not a positive
         integer, or an item (in a group) answered by fewer than ``n_bins`` respondents.
     """
-    check_x64()
+    check_precision()
     _require_unidimensional(res, "empirical_item_curve()")
     if isinstance(n_bins, bool) or not isinstance(n_bins, (int, np.integer)) or n_bins < 1:
         raise SpecificationError(f"n_bins must be a positive integer, got {n_bins!r}.")
@@ -424,12 +420,10 @@ def wright_map_table(
 
     Raises
     ------
-    PrecisionError
-        If JAX is not configured for 64-bit floating point.
     SpecificationError
         For a multidimensional model or an unsupported ``method``.
     """
-    check_x64()
+    check_precision()
     _require_unidimensional(res, "wright_map_table()")
     if method not in _PERSON_METHODS:
         raise SpecificationError(

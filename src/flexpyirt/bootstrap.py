@@ -29,7 +29,7 @@ from flexpyirt._compile import (
     compile_problem,
     prepare,
 )
-from flexpyirt._precision import check_x64
+from flexpyirt._precision import check_precision
 from flexpyirt.errors import FlexpyirtWarning, SpecificationError
 from flexpyirt.method import MHRM
 from flexpyirt.result import _HTML_STYLE, FitResult, _frame_to_html_table, _is_prng_key
@@ -233,6 +233,7 @@ def _run_all(
     stack = (
         _batch.stack_problems(padded, [eta0] * len(padded))
         if method.warmup_dtype is None
+        and method.e_step_dtype is None
         and all(p.blocks is None for p in padded)
         # Testlets with a copula have per-replicate sub-pattern tables: one by one (§40.6).
         and not padded[0].copulas
@@ -410,7 +411,7 @@ def bootstrap(
     """
     from flexpyirt.simulate import simulate_responses
 
-    check_x64()
+    check_precision()
     if kind not in get_args(BootstrapKind):
         raise SpecificationError(
             f"Unknown kind={kind!r}; use one of {list(get_args(BootstrapKind))}."
@@ -738,7 +739,7 @@ def _design_bootstrap(
     for b in range(n_replicates):
         w_b = w * factor * draws[b]
         counts = np.bincount(compiled.inverse, weights=w_b, minlength=n_pat)
-        problems.append(replace(compiled.problem, counts=jnp.asarray(counts, dtype=jnp.float64)))
+        problems.append(replace(compiled.problem, counts=jnp.asarray(counts, dtype=float)))
         preps.append(replace(base, weights=w_b))
         replicate_data.append(
             np.repeat(y_data, draws[b], axis=0) if statistic is not None else None

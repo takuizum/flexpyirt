@@ -168,7 +168,7 @@ def _build(model: Model, prep: Prepared, n_free: int, n_mh_steps: int) -> _Stati
         blocks=tuple(blocks),
         latent=latent,
         y=jnp.asarray(prep.y.astype(int)),
-        group=jax.nn.one_hot(jnp.asarray(prep.group.astype(int)), n_groups, dtype=jnp.float64),
+        group=jax.nn.one_hot(jnp.asarray(prep.group.astype(int)), n_groups, dtype=float),
         lower=jnp.asarray(lower),
         upper=jnp.asarray(upper),
         n_free=n_free,

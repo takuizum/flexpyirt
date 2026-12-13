@@ -17,7 +17,7 @@ import pandas as pd
 
 from flexpyirt import _classification, _core, _information
 from flexpyirt._compile import coerce_groups
-from flexpyirt._precision import check_x64
+from flexpyirt._precision import check_precision
 from flexpyirt.errors import SpecificationError
 from flexpyirt.information import (
     _group_names,
@@ -357,14 +357,12 @@ def classification_accuracy(
 
     Raises
     ------
-    PrecisionError
-        If JAX is not configured for 64-bit floating point.
     SpecificationError
         For a multidimensional model, an unknown ``method`` / ``scale`` / ``score_method``,
         invalid cut scores, ``group`` / ``item_names`` / ``score_method`` without ``data``, or a
         non-finite estimate in the P approach.
     """
-    check_x64()
+    check_precision()
     _require_unidimensional(res, "classification_accuracy()")
     if method not in get_args(ClassificationMethod):
         raise SpecificationError(

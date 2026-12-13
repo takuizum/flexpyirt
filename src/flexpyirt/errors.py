@@ -29,6 +29,7 @@ __all__ = [
     "MissingDependencyError",
     "NotPositiveDefiniteWarning",
     "PrecisionError",
+    "PrecisionWarning",
     "ScreeningWarning",
     "SpecificationError",
 ]
@@ -60,8 +61,18 @@ class MissingDependencyError(FlexpyirtError, ImportError):
 class PrecisionError(FlexpyirtError, RuntimeError):
     """64-bit floating point is not enabled in JAX.
 
-    flexpyirt requires ``jax_enable_x64``. It never changes this global setting
-    on the user's behalf.
+    No longer raised: since flexpyirt computes in ``float32`` when ``jax_enable_x64`` is off
+    (DESIGN.md §44), this class is kept only so that existing ``except PrecisionError`` clauses
+    still import.
+    """
+
+
+class PrecisionWarning(FlexpyirtWarning):
+    """The precision of the computation may not be the one you want (DESIGN.md §44).
+
+    Emitted once per process: when JAX runs in 32-bit mode (``jax_enable_x64`` off), so
+    flexpyirt computes in ``float32``; and when it computes in ``float64`` on a GPU or TPU,
+    where ``float32`` is usually much faster. flexpyirt never changes ``jax_enable_x64`` itself.
     """
 
 

@@ -21,7 +21,7 @@ import numpy as np
 import pandas as pd
 
 from flexpyirt._linking import LinkMethod, transform_kernel_params
-from flexpyirt._precision import check_x64
+from flexpyirt._precision import check_precision
 from flexpyirt._screening import expected_score_rmsd_jit, item_location_jit, robust_z
 from flexpyirt.errors import ScreeningWarning, SpecificationError
 from flexpyirt.items import ItemKernel
@@ -96,14 +96,14 @@ def _screening_table(
     iteration_removed: list[int | None],
 ) -> pd.DataFrame:
     """Per-item screening quantities under the linking ``(a_const, b_const)`` (DESIGN.md §22)."""
-    a_j = jnp.asarray(a_const, dtype=jnp.float64)
-    b_j = jnp.asarray(b_const, dtype=jnp.float64)
-    nodes_j = jnp.asarray(nodes, dtype=jnp.float64)
-    weights_j = jnp.asarray(weights, dtype=jnp.float64)
+    a_j = jnp.asarray(a_const, dtype=float)
+    b_j = jnp.asarray(b_const, dtype=float)
+    nodes_j = jnp.asarray(nodes, dtype=float)
+    weights_j = jnp.asarray(weights, dtype=float)
     rows: list[dict[str, object]] = []
     for pair in pairs:
-        src = jnp.asarray(pair.src_params, dtype=jnp.float64)
-        tgt = jnp.asarray(pair.tgt_params, dtype=jnp.float64)
+        src = jnp.asarray(pair.src_params, dtype=float)
+        tgt = jnp.asarray(pair.tgt_params, dtype=float)
         src_star = transform_kernel_params(pair.kernel, src, a_j, b_j)
         a_src = float(src_star[0])
         a_tgt = float(tgt[0])
@@ -356,8 +356,6 @@ def screen_common_items(
 
     Raises
     ------
-    PrecisionError
-        If JAX is not configured for 64-bit floating point.
     SpecificationError
         If an input is not a unidimensional :class:`FitResult`, an option is invalid, or
         :func:`link` rejects the common items.
@@ -368,7 +366,7 @@ def screen_common_items(
         If purification stops while kept items are still flagged (``max_iter`` reached or
         ``min_items`` would be undercut).
     """
-    check_x64()
+    check_precision()
     for role, res in (("source", source), ("target", target)):
         if not isinstance(res, FitResult):
             raise SpecificationError(f"{role} must be a FitResult, got {type(res).__name__}.")

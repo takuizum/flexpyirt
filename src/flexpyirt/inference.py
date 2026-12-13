@@ -20,7 +20,7 @@ import scipy.stats
 
 from flexpyirt import _core
 from flexpyirt._compile import LATENT_ITEM, TABLE_COLUMNS, Prepared, compile_problem, prepare
-from flexpyirt._precision import check_x64
+from flexpyirt._precision import check_precision
 from flexpyirt.errors import ConvergenceWarning, FlexpyirtWarning, SpecificationError
 from flexpyirt.method import BAEM, MHRM
 from flexpyirt.result import FitResult
@@ -181,7 +181,7 @@ def wald(
     rhs: Any = None,
 ) -> pd.DataFrame:
     r"""Wald test of :math:`H_0:\ g(\boldsymbol\eta)=\mathbf c` (see :meth:`FitResult.wald`)."""
-    check_x64()
+    check_precision()
     if res.vcov is None:
         raise SpecificationError(
             "wald() needs the covariance matrix of the estimates; fit with se= (not None)."
@@ -195,7 +195,7 @@ def wald(
         def g(e: jax.Array) -> jax.Array:
             params = {name: e[k] for k, name in enumerate(names)}
             params.update({label: e[k] for label, k in lookup.items()})
-            return jnp.atleast_1d(jnp.asarray(hypothesis(params), dtype=jnp.float64))
+            return jnp.atleast_1d(jnp.asarray(hypothesis(params), dtype=float))
 
         e_j = jnp.asarray(eta)
         value = np.asarray(g(e_j), dtype=np.float64)
@@ -308,7 +308,7 @@ def profile_ci(
     """
     from flexpyirt.fit import _run_em
 
-    check_x64()
+    check_precision()
     if isinstance(level, bool) or not isinstance(level, (int, float)) or not 0.0 < level < 1.0:
         raise SpecificationError(f"level must be a number in (0, 1), got {level!r}.")
     if res._model.is_empirical_histogram:
@@ -348,7 +348,7 @@ def profile_ci(
         base = BAEM()
     else:
         base = res._baem
-    method = replace(base, tol=min(base.tol, _PROFILE_TOL), warmup_dtype=None)
+    method = replace(base, tol=min(base.tol, _PROFILE_TOL), warmup_dtype=None, e_step_dtype=None)
     quad = res._quadrature
 
     # The maximum itself, refitted tightly from the estimates.
