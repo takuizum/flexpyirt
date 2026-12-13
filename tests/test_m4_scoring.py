@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import os
 import subprocess
 import sys
@@ -12,6 +13,7 @@ import jax.numpy as jnp
 import numpy as np
 import pandas as pd
 import pytest
+import scipy.optimize
 
 from flexpyirt import (
     BAEM,
@@ -26,6 +28,7 @@ from flexpyirt import (
     Rasch,
     ThreePL,
     TwoPL,
+    _scoring,
     fit,
 )
 from flexpyirt.errors import SpecificationError
@@ -577,3 +580,102 @@ def test_all_methods_with_groups_missing_and_permutation_invariance() -> None:
         sample.iloc[:2], method="PV", group=["ref", "focal"], key=jax.random.key(9), n_draws=2000
     )
     assert pv_big.iloc[1].mean() > pv_big.iloc[0].mean()
+
+
+# --- likelihoods with more than one local maximum (#287) ---------------------------------------
+
+
+def test_ml_finds_the_finite_maximum_beyond_a_guessing_plateau() -> None:
+    """A pattern whose likelihood has a plateau at -inf and a higher finite maximum (#287).
+
+    With slopes (3, 1), intercepts (-6, -2), guessing 0.2 and the pattern (1, 0),
+    ``L = 0.8 (0.2 + x^3) / ((1 + x^3)(1 + x))`` with ``x = exp(theta - 2)``. Its limit at -inf
+    is 0.16; its maximum 0.262127 is at theta = 2.346365 with SE 0.837843 (the audit's mirt
+    trace maximization). The search from EAP alone ended on the plateau and returned -inf.
+    """
+    res = _fixed_3pl([3.0, 1.0], [-6.0, -2.0], [0.2, 0.2])
+    patterns = pd.DataFrame([[1.0, 0.0], [0.0, 0.0], [1.0, 1.0]], columns=["c1", "c2"])
+    ml = res.score(patterns, method="ML")
+    assert ml["theta"].iloc[0] == pytest.approx(2.346365, abs=1e-6)
+    assert ml["se"].iloc[0] == pytest.approx(0.837843, abs=1e-6)
+    # Patterns without a finite maximum keep their conventions.
+    assert ml["theta"].iloc[1] == -np.inf and ml["theta"].iloc[2] == np.inf
+    assert ml["se"].iloc[1:].isna().all()
+
+    def log_likelihood(theta: float) -> float:
+        x = np.exp(theta - 2.0)
+        return float(np.log(0.8 * (0.2 + x**3) / ((1.0 + x**3) * (1.0 + x))))
+
+    best = scipy.optimize.minimize_scalar(
+        lambda t: -log_likelihood(t), bounds=(0.0, 6.0), method="bounded", options={"xatol": 1e-10}
+    )
+    assert ml["theta"].iloc[0] == pytest.approx(best.x, abs=1e-6)
+    assert np.exp(log_likelihood(best.x)) == pytest.approx(0.262127, abs=1e-6)
+    assert np.exp(log_likelihood(-20.0)) == pytest.approx(0.16, abs=1e-9)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    ("a", "d", "g"),
+    [
+        # The search from EAP alone gave a local maximum of the WLE objective for (1, 0, 0).
+        (
+            [1.80175066, 0.97466215, 0.51434047],
+            [-1.3570614, 1.36866272, 0.6254556],
+            [0.1273456, 0.18967829, 0.29548618],
+        ),
+        # A steep item: its maxima are narrow (the start grid is finer for large slopes).
+        ([12.0, 1.0, 0.8], [-18.0, -1.0, 0.5], [0.25, 0.2, 0.2]),
+    ],
+)
+def test_mode_scores_are_global_maxima_for_3pl(
+    a: list[float], d: list[float], g: list[float]
+) -> None:
+    """ML, MAP and WLE reach the largest value of their objective on a dense grid (#287)."""
+    res = _fixed_3pl(a, d, g)
+    items = [f"c{j}" for j in range(1, len(a) + 1)]
+    patterns = np.array(list(itertools.product([0.0, 1.0], repeat=len(a))))
+    data = pd.DataFrame(patterns, columns=items)
+    theta = np.linspace(-20.0, 20.0, 400001)
+    g_j = np.asarray(g)
+    logit = np.outer(theta, a) + np.asarray(d)
+    log_p = np.logaddexp(np.log(g_j), np.log1p(-g_j) - np.logaddexp(0.0, -logit))  # log P
+    log_q = np.log1p(-g_j) - np.logaddexp(0.0, logit)  # log (1 - P)
+    log_slope = np.log1p(-g_j) + np.log(a) - np.logaddexp(0.0, -logit) - np.logaddexp(0.0, logit)
+    information = np.exp(2.0 * log_slope - log_p - log_q).sum(axis=1)
+    scores = {m: res.score(data, method=m)["theta"].to_numpy() for m in ("ML", "MAP", "WLE")}
+    for row, y in enumerate(patterns):
+        loglik = np.where(y == 1.0, log_p, log_q).sum(axis=1)
+        objectives = {
+            "ML": loglik,
+            "MAP": loglik - 0.5 * theta**2,
+            "WLE": loglik + 0.5 * np.log(information),
+        }
+        for method, values in objectives.items():
+            got = scores[method][row]
+            if got == -np.inf:
+                reached = values[0]
+            elif got == np.inf:
+                reached = values[-1]
+            else:
+                reached = np.interp(got, theta, values)
+            # 1e-3: an ML maximum flatter than SE 30 is reported as infinite (mirt's rule).
+            assert reached >= values.max() - 1e-3, (method, y, got, theta[values.argmax()])
+
+
+def test_start_grid_is_finer_for_larger_slopes(monkeypatch: pytest.MonkeyPatch) -> None:
+    def size_for(largest: float) -> int:
+        slopes = np.array([[[0.5, 0.0], [-largest, 1.0]]])
+        monkeypatch.setattr(_scoring, "_expand_items", lambda prob, eta: (slopes,))
+        return _scoring.start_grid_size(None, None)  # type: ignore[arg-type]
+
+    assert [size_for(v) for v in (1.0, 2.0, 2.5, 4.0, 7.0, 8.5, 100.0)] == [
+        161,
+        161,
+        321,
+        321,
+        641,
+        1281,
+        1281,
+    ]
+    assert size_for(np.inf) == 1281

@@ -63,9 +63,9 @@ ScoreMethod = Literal["EAP", "MAP", "ML", "WLE", "PV", "EAPsum"]
 _SCORE_METHODS: tuple[str, ...] = ("EAP", "MAP", "ML", "WLE", "PV", "EAPsum")
 
 _eap = jax.jit(_core.eap)
-_map = jax.jit(_scoring.map_scores)
-_ml = jax.jit(_scoring.ml_scores)
-_wle = jax.jit(_scoring.wle_scores)
+_map = jax.jit(_scoring.map_scores, static_argnames=("n_grid",))
+_ml = jax.jit(_scoring.ml_scores, static_argnames=("n_grid",))
+_wle = jax.jit(_scoring.wle_scores, static_argnames=("n_grid",))
 _pv = jax.jit(_scoring.plausible_values, static_argnames=("n_draws",))
 _summed_score_eap = jax.jit(_information.summed_score_eap)
 _summed_score_eap_by_pattern = jax.jit(_information.summed_score_eap_by_pattern)
@@ -789,6 +789,11 @@ class FitResult:
           with no finite maximum (all lowest / all highest observed categories, or diverging
           3PL/4PL tails) return ``-inf`` / ``+inf`` with SE ``NaN``; all-missing rows return
           ``NaN`` with SE ``NaN``.
+
+          For unidimensional models, ``"MAP"``, ``"ML"`` and ``"WLE"`` search from EAP and,
+          when the objective can have several local maxima (3PL / 4PL items, testlets, custom
+          items; always for ``"WLE"``), also from the highest point of a grid on
+          :math:`[-20, 20]`, and return the higher maximum (DESIGN.md §15.51).
         - ``"WLE"``: weighted likelihood estimate (Warm, 1989; Firth, 1993) solving
           :math:`\partial\log L/\partial\theta + J(\theta)/(2I(\theta)) = 0` with observed-item
           Fisher test information :math:`I(\theta)` and :math:`J(\theta)=\partial I/\partial\theta`
@@ -984,8 +989,17 @@ class FitResult:
                 index=index,
             )
 
-        scorer = {"EAP": _eap, "MAP": _map, "ML": _ml, "WLE": _wle}[method]
-        theta, se = scorer(compiled.problem, eta)
+        if method == "EAP":
+            theta, se = _eap(compiled.problem, eta)
+        else:
+            # The 1-D mode searches start from a grid as well as from EAP (DESIGN.md §15.51).
+            scorer = {"MAP": _map, "ML": _ml, "WLE": _wle}[method]
+            n_grid = (
+                _scoring._START_GRID_SIZES[0]
+                if self._model.is_multidimensional
+                else _scoring.start_grid_size(compiled.problem, eta)
+            )
+            theta, se = scorer(compiled.problem, eta, n_grid=n_grid)
         if self._model.is_multidimensional:
             theta_obs = np.asarray(theta)[:n][inverse]
             se_obs = np.asarray(se)[:n][inverse]
@@ -1921,9 +1935,12 @@ class FitResult:
         :math:`\{v:\ 2[\ell(\hat{\boldsymbol\eta})-\ell_p(v)]\le\chi^2_{1,\text{level}}\}`
         with the profile log-likelihood :math:`\ell_p(v)=\max_{\eta_{-k}}\ell(\eta_k=v,
         \eta_{-k})` (Venzon & Moolgavkar, 1988; Chalmers, Pek & Liu, 2017; mirt ``PLCI.mirt``).
-        With priors the log posterior is profiled. Each end point is found by Brent's method on
+        With priors the log posterior is profiled, including the prior of :math:`\eta_k`
+        itself. Each end point is found by Brent's method on
         refits with :math:`\eta_k` fixed, starting from the estimates, with EM tolerance
-        ``1e-9``; the maximum itself is refitted to that tolerance first. Unlike the Wald
+        ``1e-9`` and at least 2000 iterations; the maximum itself is refitted to that tolerance
+        first. A refit that does not converge is not used: that end is NaN with a
+        :class:`~flexpyirt.errors.ConvergenceWarning` (DESIGN.md §37.9). Unlike the Wald
         interval :math:`\hat\eta_k\pm z\,\mathrm{SE}`, it need not be symmetric and respects
         the parameter's bounds: an end point that reaches a bound (a variance at 0, a guessing
         parameter at 0) is reported as the bound with ``lower_at_bound`` / ``upper_at_bound``.
@@ -2479,7 +2496,10 @@ class FitResult:
         its ``params`` made equal across groups (``scheme="add"``, from this fit as the
         baseline) or freed in every group (``scheme="drop"``), with the same estimation settings
         and quadrature, and compares the marginal log-likelihoods (Thissen, Steinberg & Wainer,
-        1993):
+        1993). The change is made to whole equality classes, so the two models are nested
+        whatever other equalities the model has: ``"add"`` also makes equal the parameters that
+        are tied to the tested ones, and ``"drop"`` keeps the equalities inside each group
+        (DESIGN.md §16.25):
 
         .. math::
             X^2 = 2\,(\ell_{\text{free}} - \ell_{\text{constrained}}),\qquad
