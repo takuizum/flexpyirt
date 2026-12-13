@@ -1,4 +1,4 @@
-"""Global search of multidimensional ML, MAP and WLE scoring (#294, DESIGN.md §15.52)."""
+"""Global search of multidimensional ML, MAP and WLE scoring (#294, DESIGN.md §15.53)."""
 
 from __future__ import annotations
 

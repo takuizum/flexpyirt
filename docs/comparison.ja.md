@@ -37,7 +37,7 @@ flexpyirt が対応している機能の詳細と、まだ対応していない�
 ### ほかのライブラリとの推定時間の比較
 
 すべてのパッケージで同じ模擬データを `TOL = 1e-4`、61 点の求積で推定し、標準誤差は計算しない。時間は初回の呼び出しの後に
-繰り返し測った中央値である（[結果と設定](https://github.com/takuizum/flexpyirt/blob/main/benchmarks/results/2026-12-12-apple-m3-libraries.md)、Apple M3、8 コア）。実行時間と、全スレッドの CPU 時間の合計の 2 つを示す。
+繰り返し測った中央値である（[結果と設定](https://github.com/takuizum/flexpyirt-tutorials/blob/main/benchmarks/results/2026-12-12-apple-m3-libraries.md)、Apple M3、8 コア）。実行時間と、全スレッドの CPU 時間の合計の 2 つを示す。
 CPU 時間で比べると、複数のコアを使うパッケージの有利がなくなる。
 
 ![flexpyirt、R mirt、TAM、ltm、Python の mirt、IRTorch の推定時間](images/benchmarks/libraries.png)
@@ -70,6 +70,6 @@ IRTorch は GRM と 3PL では Gauss–Hermite の点で発散するため、準
 
 flexpyirt はモデルの形ごとに、最初の呼び出しで JAX/XLA によるコンパイルをする。これに約 1 秒かかる。標準誤差を求めない 1 回限りの
 推定では R `mirt` のほうが速い。コンパイルの後は、標準誤差を求める場合も含めて、テストしたすべてのケースで flexpyirt のほうが速い
-（[Apple M5 での R mirt との比較](https://github.com/takuizum/flexpyirt/blob/main/benchmarks/results/2026-11-21-apple-m5.md)、`mirt` の `0.12×–0.60×` の時間）。
+（[Apple M5 での R mirt との比較](https://github.com/takuizum/flexpyirt-tutorials/blob/main/benchmarks/results/2026-11-21-apple-m5.md)、`mirt` の `0.12×–0.60×` の時間）。
 
 CPU と GPU での実行時間や、大きいモデル・多次元モデルの実行時間は[計算速度](performance.ja.md)にある。

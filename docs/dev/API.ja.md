@@ -257,6 +257,7 @@ NumPy / SciPy 版（DESIGN.md §16.18）。
 ## 8. 設計上の約束
 - 公開関数は keyword-only を基本にする（`fit(spec, data, *, group=None, ...)`）。
 - 文字列で選ぶ選択肢は `Literal` で型付け（`se: Literal["oakes", ...]`）。
-- 入力は pandas / polars / numpy を受け付ける。列名を項目名に、NaN を欠測に。numpy の場合は `item_names=` で指定。
+- 入力は pandas / polars / numpy を受け付ける。列名を項目名に、NaN を欠測に。numpy の場合は `item_names=` で指定。項目名と列名は `str` に限る
+  （`str` 以外は `SpecificationError`、#285）。
 - 仕様の誤りは fit の**前**に、どの項目・どのパラメタが悪いかを含むメッセージで `SpecificationError` を投げる。
 - 乱数を使う処理（plausible values など）は `key: jax.Array` を明示的に受け取る（グローバル乱数状態を持たない）。

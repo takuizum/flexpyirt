@@ -269,7 +269,7 @@ def _newton_1d(f: Callable[[Array], Array], x0: Array, lo: Array, hi: Array) -> 
 
 
 def start_grid_size(prob: CompiledProblem, eta: Array) -> int:
-    r"""Return the number of start-grid points for this problem's 1-D mode searches (§15.51).
+    r"""Return the number of start-grid points for this problem's 1-D mode searches (§15.52).
 
     The log-likelihood of an item changes over a range of :math:`\theta` of the order
     :math:`1/|a_j|`, so the grid on :math:`[-20, 20]` has a spacing of at most
@@ -301,11 +301,11 @@ def concave_kernels(kernels: Iterable[ItemKernel]) -> bool:
 
 
 def _concave_in_theta(prob: CompiledProblem) -> bool:
-    r"""Whether :math:`\log L(\theta\mid y)` is concave for every pattern (DESIGN.md §15.51).
+    r"""Whether :math:`\log L(\theta\mid y)` is concave for every pattern (DESIGN.md §15.52).
 
     True when every item is a 2PL / Rasch, graded, (generalized) partial credit or nominal item
     and there are no testlets: each :math:`\log P_{jk}(\theta)` is then concave
-    (:func:`concave_kernels`), for one factor or several (§15.52). 3PL / 4PL items, testlets
+    (:func:`concave_kernels`), for one factor or several (§15.52, §15.53). 3PL / 4PL items, testlets
     and custom item models are not covered. Decided from the problem's structure, so it is a
     Python value inside ``jit``.
     """
@@ -315,7 +315,7 @@ def _concave_in_theta(prob: CompiledProblem) -> bool:
 def _global_newton_1d(
     f: Callable[[Array], Array], x0: Array, lo: Array, hi: Array, n_grid: int
 ) -> Array:
-    r"""Maximize scalar ``f`` over ``(lo, hi)`` from ``x0`` and from a grid (DESIGN.md §15.51).
+    r"""Maximize scalar ``f`` over ``(lo, hi)`` from ``x0`` and from a grid (DESIGN.md §15.52).
 
     ``f`` need not be concave (3PL / 4PL asymptotes, testlets, custom items), and
     :func:`_newton_1d` from one start finds the local maximum of that start's basin only. After
@@ -428,7 +428,7 @@ def _newton_nd(f: Callable[[Array], Array], x0: Array, bound: float | None = Non
 
 
 def start_nodes(nodes: Array, bound: float | None = None) -> Array:
-    r"""``(S, D)`` second starts of the D-dimensional mode searches (DESIGN.md §15.52).
+    r"""``(S, D)`` second starts of the D-dimensional mode searches (DESIGN.md §15.53).
 
     The quadrature nodes themselves, or :data:`_MAX_START_NODES` of them evenly spaced in node
     order when there are more. The ML and WLE objectives have no prior and are searched over
@@ -451,7 +451,7 @@ def start_nodes(nodes: Array, bound: float | None = None) -> Array:
 def _global_newton_nd(
     f: Callable[[Array], Array], x0: Array, starts: Array, bound: float | None = None
 ) -> Array:
-    r"""Maximize scalar ``f`` from ``x0`` and from the best of ``starts`` (DESIGN.md §15.52).
+    r"""Maximize scalar ``f`` from ``x0`` and from the best of ``starts`` (DESIGN.md §15.53).
 
     The D-dimensional analogue of :func:`_global_newton_1d`. After the search from ``x0``,
     ``f`` is evaluated at the ``(S, D)`` points ``starts``. If its largest value there exceeds
@@ -497,7 +497,7 @@ def _map_scores_multidim(prob: CompiledProblem, eta: Array) -> tuple[Array, Arra
         \qquad \mathrm{SE}_m = \big[(-\nabla^2 f(\hat{\boldsymbol\theta}))^{-1}\big]_{mm}^{1/2}.
 
     Starts from EAP, and from the best quadrature node as well unless the objective is concave
-    (DESIGN.md §15.52). All-missing patterns return the prior mean and
+    (DESIGN.md §15.53). All-missing patterns return the prior mean and
     :math:`\sqrt{\Sigma_{mm}}`. Under a latent regression the prior mean is each pattern's
     :math:`\boldsymbol\mu+B^\top\mathbf x_p` (DESIGN.md §34.12). Testlets with a copula add
     their sub-pattern terms :math:`\log P_c(u\mid\boldsymbol\theta)` to :math:`\log L`
@@ -662,7 +662,7 @@ def _ml_scores_multidim(prob: CompiledProblem, eta: Array) -> tuple[Array, Array
     r"""ML scores for :math:`D\in\{2,3\}` (DESIGN.md §15.41).
 
     Maximizes :math:`\log L(\boldsymbol\theta\mid y_p)` over :math:`|\theta_m|<20` from EAP,
-    and from the best start node as well unless the log-likelihood is concave (§15.52).
+    and from the best start node as well unless the log-likelihood is concave (§15.53).
     Patterns whose observed responses are all in the lowest (highest) category return
     ``-inf`` (``+inf``) on every dimension; a dimension that reaches the bound or has
     :math:`\mathrm{SE}>30` diverges and returns :math:`\pm\infty` with SE ``NaN``, and the
@@ -721,7 +721,7 @@ def _wle_scores_multidim(prob: CompiledProblem, eta: Array) -> tuple[Array, Arra
     Maximizes the Jeffreys/Firth penalized log-likelihood
     :math:`\log L(\boldsymbol\theta\mid y_p)+\tfrac12\log\det\mathbf I(\boldsymbol\theta)`
     (``mirt:::WLE.mirt``) over :math:`|\theta_m|<20` from EAP and from the best start node
-    (§15.52); SEs are the square roots of the diagonal of the inverse negative Hessian of that
+    (§15.53); SEs are the square roots of the diagonal of the inverse negative Hessian of that
     objective. All-missing patterns return ``NaN``.
     """
     theta0_raw, _ = eap(prob, eta)

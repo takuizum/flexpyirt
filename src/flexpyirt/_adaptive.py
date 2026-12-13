@@ -1120,7 +1120,7 @@ def _point_scores(
     the objective can have several local maxima, a second search starts from the best of the
     points :math:`\boldsymbol\mu_g+\mathbf L_g\mathbf z_q` (the standard points ``z`` under
     the row's group's latent distribution), as the fixed-node scorers do from their nodes
-    (DESIGN.md §15.52).
+    (DESIGN.md §15.53).
     """
     from flexpyirt._scoring import (
         _MAX_THETA,
@@ -1209,7 +1209,7 @@ def adaptive_point_scores(
     These need no quadrature: each row's objective is maximized by the Newton iterations of the
     fixed-node scorers, started at its adaptive EAP (as those start at the EAP) and, when the
     objective can have several local maxima, at the best of the quadrature's standard points
-    under the row's group's latent distribution (DESIGN.md §15.52).
+    under the row's group's latent distribution (DESIGN.md §15.53).
     """
     eap, _ = adaptive_eap(fit, y, group)
     model = fit._model

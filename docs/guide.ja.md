@@ -96,7 +96,8 @@ df = pd.DataFrame(simulate_2pl(a_true, d_true, rng.normal(0, 1, 1500), rng), col
 
 ## 2. データの形式
 
-- **行が回答者、列が項目**。列名が項目名になる。
+- **行が回答者、列が項目**。列名が項目名になる。列名は文字列でなければならず、整数の列名（`pd.DataFrame(array)` の
+  既定など）はエラーになるので、先に `df.rename(columns=str)` で変換する。`Model` に渡す項目名も同様。
 - pandas の DataFrame、polars の DataFrame、2 次元の numpy 配列を受け付ける。numpy 配列の場合は
   `item_names=` で列名を渡す（省略するとモデルの項目順とみなす）。
 - 値はカテゴリ番号 `0, 1, ..., K-1`。2 値項目は 0/1。**欠測は NaN**（MAR を仮定して尤度から除く）。
@@ -1226,8 +1227,8 @@ print(len(many_spec.resolved_groups()))
 ```
 
 群が 2 つ以上のとき E-step は各群の反応パターンのブロック上で回るので、計算量は受験者数 × 群数ではなく
-受験者数に比例し、コンパイル時間は群の数によらない（10・50・200 群のベンチマークは
-`benchmarks/`）。`mg.latent` は群ごとに 1 行。多数の群で群ごとに異なる項目パラメタ（`equal_across_groups()`
+受験者数に比例し、コンパイル時間は群の数によらない（10・50・200 群での時間は
+[性能のページ](performance.ja.md)にある）。`mg.latent` は群ごとに 1 行。多数の群で群ごとに異なる項目パラメタ（`equal_across_groups()`
 なし）と `se="crossprod"` / `"sandwich"` は、今も群の数に応じて重くなる。
 
 ### 特異項目機能（DIF）

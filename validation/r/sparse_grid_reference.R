@@ -4,9 +4,9 @@
 #   Rscript validation/r/sparse_grid_reference.R            # tests/reference/sparse_grid/gqn.json
 #   Rscript validation/r/sparse_grid_reference.R <kpn_dir>  # also KPN rules as CSV for the study
 #
-# gqn.json holds the "GQN" (Gauss-Hermite, non-nested) rules that benchmarks/sparse_grid.py must
+# gqn.json holds the "GQN" (Gauss-Hermite, non-nested) rules that studies/sparse_grid.py must
 # reproduce (tests/test_sparse_grid.py). The KPN (nested Genz-Keister) CSVs are read by
-# benchmarks/sparse_grid_study.py --kpn-dir and are not committed.
+# studies/sparse_grid_study.py --kpn-dir and are not committed.
 suppressMessages(library(SparseGrid))
 library(jsonlite)
 
