@@ -22,7 +22,7 @@ import pandas as pd
 
 DEFAULT_DATA_DIR = Path(__file__).resolve().parent / "data"
 
-ModelKind = Literal["2pl", "grm", "3pl", "twogroup_2pl", "manygroups_2pl"]
+ModelKind = Literal["2pl", "grm", "3pl", "twogroup_2pl", "manygroups_2pl", "mirt_2pl"]
 
 
 @dataclass(frozen=True)
@@ -35,9 +35,11 @@ class BenchmarkCase:
         Machine-readable case identifier (used for CSV filenames and JSON keys).
     label : str
         Human-readable label for Markdown tables.
-    model : {"2pl", "grm", "3pl", "twogroup_2pl", "manygroups_2pl"}
+    model : {"2pl", "grm", "3pl", "twogroup_2pl", "manygroups_2pl", "mirt_2pl"}
         Model family. ``manygroups_2pl`` has ``n_groups`` groups with every item invariant
-        across groups and free focal means and variances (DESIGN.md §26).
+        across groups and free focal means and variances (DESIGN.md §26). ``mirt_2pl`` is a
+        confirmatory ``n_factors``-dimensional 2PL with correlated factors (see
+        :func:`mirt_blocks`).
     n_persons : int
         Total number of respondents, split equally across the groups.
     n_items : int
@@ -50,6 +52,8 @@ class BenchmarkCase:
         Number of groups (1 for single-group, 2 for ``twogroup_2pl``).
     n_anchors : int
         Number of anchor items shared across groups (0 for single-group).
+    n_factors : int
+        Number of latent dimensions (1 except for ``mirt_2pl``).
     """
 
     name: str
@@ -61,6 +65,7 @@ class BenchmarkCase:
     seed: int
     n_groups: int = 1
     n_anchors: int = 0
+    n_factors: int = 1
 
     @property
     def item_names(self) -> list[str]:
@@ -157,12 +162,66 @@ MANY_GROUP_CASES: tuple[BenchmarkCase, ...] = tuple(
 )
 """Many-group cases (#79, DESIGN.md §26); not in the default suite (``--many-groups``)."""
 
-CASES_BY_NAME: dict[str, BenchmarkCase] = {c.name: c for c in (*CASES, *MANY_GROUP_CASES)}
+SCALING_CASES: tuple[BenchmarkCase, ...] = (
+    BenchmarkCase(
+        name="2pl_n100000_j50",
+        label="2PL (100000 × 50)",
+        model="2pl",
+        n_persons=100_000,
+        n_items=50,
+        n_categories=2,
+        seed=202621,
+    ),
+    BenchmarkCase(
+        name="mirt2_2pl_n10000_j30",
+        label="2-factor 2PL (10000 × 30)",
+        model="mirt_2pl",
+        n_persons=10_000,
+        n_items=30,
+        n_categories=2,
+        seed=202622,
+        n_factors=2,
+    ),
+    BenchmarkCase(
+        name="mirt3_2pl_n10000_j30",
+        label="3-factor 2PL (10000 × 30)",
+        model="mirt_2pl",
+        n_persons=10_000,
+        n_items=30,
+        n_categories=2,
+        seed=202623,
+        n_factors=3,
+    ),
+)
+"""Larger and multidimensional cases for accelerator comparisons (``benchmarks/GPU.md``); not in
+the default suite (``--scaling``) and fitted by flexpyirt only (no ``mirt`` counterpart)."""
+
+CASES_BY_NAME: dict[str, BenchmarkCase] = {
+    c.name: c for c in (*CASES, *MANY_GROUP_CASES, *SCALING_CASES)
+}
 QUICK_CASE_NAMES: tuple[str, ...] = ("2pl_n1000_j20", "grm4_n2000_j20")
 
 
 def _sigmoid(x: np.ndarray) -> np.ndarray:
     return np.asarray(1.0 / (1.0 + np.exp(-x)), dtype=np.float64)
+
+
+def mirt_blocks(case: BenchmarkCase) -> dict[str, list[str]]:
+    """Return the confirmatory loading structure of a ``mirt_2pl`` case.
+
+    Items are split into ``n_factors`` consecutive blocks of (nearly) equal size, factor ``F<k>``
+    loading on block ``k``; the first item of every block after the first also loads on the
+    previous factor (one cross-loading per adjacent pair).
+    """
+    items = case.item_names
+    bounds = np.linspace(0, len(items), case.n_factors + 1).round().astype(int)
+    blocks: dict[str, list[str]] = {}
+    for k in range(case.n_factors):
+        start, stop = int(bounds[k]), int(bounds[k + 1])
+        blocks[f"F{k + 1}"] = items[start:stop]
+        if k + 1 < case.n_factors:
+            blocks[f"F{k + 1}"] = items[start : stop + 1]
+    return blocks
 
 
 def simulate_case(case: BenchmarkCase) -> pd.DataFrame:
@@ -232,6 +291,19 @@ def simulate_case(case: BenchmarkCase) -> pd.DataFrame:
         y = (rng.random(p.shape) < p).astype(np.int64)
         df = pd.DataFrame(y, columns=cols)
         df.insert(0, "group", np.repeat(case.group_names, n_per))
+    elif case.model == "mirt_2pl":
+        n_fac = case.n_factors
+        loads = np.zeros((j, n_fac))
+        for k, block in enumerate(mirt_blocks(case).values()):
+            idx = [cols.index(item) for item in block]
+            loads[idx, k] = rng.lognormal(0.0, 0.25, len(idx))
+        d = rng.normal(0.0, 1.0, j)
+        cor = np.full((n_fac, n_fac), 0.4)
+        np.fill_diagonal(cor, 1.0)
+        theta = rng.multivariate_normal(np.zeros(n_fac), cor, size=n)
+        p = _sigmoid(theta @ loads.T + d[None, :])
+        y = (rng.random(p.shape) < p).astype(np.int64)
+        df = pd.DataFrame(y, columns=cols)
     else:  # pragma: no cover - exhaustive Literal guard
         raise ValueError(f"Unknown model kind: {case.model}")
 
@@ -265,11 +337,17 @@ def _count_unique_patterns(df: pd.DataFrame) -> int:
 
 
 def resolve_cases(
-    case_names: Sequence[str] | None, *, quick: bool = False, many_groups: bool = False
+    case_names: Sequence[str] | None,
+    *,
+    quick: bool = False,
+    many_groups: bool = False,
+    scaling: bool = False,
 ) -> list[BenchmarkCase]:
     """Select benchmark cases from CLI arguments."""
     if many_groups and not case_names:
         return list(MANY_GROUP_CASES)
+    if scaling and not case_names:
+        return list(SCALING_CASES)
     if case_names:
         unknown = [name for name in case_names if name not in CASES_BY_NAME]
         if unknown:
@@ -336,13 +414,20 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Generate only the many-group cases (G = 10, 50, 200).",
     )
+    parser.add_argument(
+        "--scaling",
+        action="store_true",
+        help="Generate only the larger and multidimensional cases (benchmarks/GPU.md).",
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: Sequence[str] | None = None) -> None:
     """CLI entry point."""
     args = _parse_args(argv)
-    cases = resolve_cases(args.cases, quick=args.quick, many_groups=args.many_groups)
+    cases = resolve_cases(
+        args.cases, quick=args.quick, many_groups=args.many_groups, scaling=args.scaling
+    )
     manifest = generate_datasets(cases, data_dir=args.data_dir)
     for entry in manifest["cases"]:  # type: ignore[attr-defined]
         print(
