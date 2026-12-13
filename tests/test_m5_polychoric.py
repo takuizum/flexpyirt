@@ -322,4 +322,7 @@ def test_float32_agrees_with_float64() -> None:
             got = polychoric(data).correlation.to_numpy()
     finally:
         jax.config.update("jax_enable_x64", True)  # type: ignore[no-untyped-call]
-    np.testing.assert_allclose(got, ref, rtol=0, atol=1e-4)
+    # float32 resolves the pair log-likelihood (about -600 here) to about 6e-5, which at the
+    # curvature of 500 respondents moves the maximizing rho by up to about 4e-4; the exact value
+    # depends on the platform's rounding (9e-5 on macOS arm64, 2.8e-4 on Linux x86-64).
+    np.testing.assert_allclose(got, ref, rtol=0, atol=1e-3)
