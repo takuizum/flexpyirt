@@ -128,8 +128,9 @@ def test_reference_covers_public_api(doc: str) -> None:
     sorted(
         str(p.relative_to(ROOT))
         for p in ROOT.rglob("*.ja.md")
-        # Skip hidden directories (.venv, local worktrees under .claude/, ...): not the repo's docs.
-        if not any(part.startswith(".") for part in p.relative_to(ROOT).parts)
+        # Skip hidden directories (.venv, local worktrees under .claude/, ...) and the build
+        # output (build/docs_site holds generated copies): not the repo's docs.
+        if not any(part.startswith(".") or part == "build" for part in p.relative_to(ROOT).parts)
     ),
 )
 def test_japanese_docs_link_to_japanese_docs(doc: str) -> None:
