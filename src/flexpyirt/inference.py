@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import math
 import warnings
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any
 
@@ -23,6 +23,7 @@ from flexpyirt._compile import LATENT_ITEM, TABLE_COLUMNS, Prepared, compile_pro
 from flexpyirt._precision import check_x64
 from flexpyirt.errors import ConvergenceWarning, FlexpyirtWarning, SpecificationError
 from flexpyirt.method import BAEM, MHRM
+from flexpyirt.priors import eval_log_prior
 from flexpyirt.result import FitResult
 
 __all__ = ["free_parameter_labels", "profile_ci", "wald"]
@@ -40,6 +41,12 @@ _ABOVE_MAX_TOL = 1e-6
 _REANCHOR_TOL = 1e-2
 """Excess up to which the maximum is moved to the refit and the search restarted (DESIGN §37)."""
 _MAX_REANCHOR = 5
+_PROFILE_MAX_ITER = 2000
+"""Smallest iteration budget of one EM run behind a profile likelihood (the fit's, if larger)."""
+_PROFILE_RESTARTS = 4
+"""Times an EM run that used up its budget is continued from where it stopped."""
+_STALL_TOL = 1e-4
+"""A continued run that raised the deviance by less than this has stopped rising (DESIGN §37.9)."""
 
 
 _information_oakes = jax.jit(_core.information_oakes)
@@ -138,6 +145,10 @@ class _AboveMaximumError(Exception):
     def __init__(self, log_posterior: float) -> None:
         super().__init__(log_posterior)
         self.log_posterior = log_posterior
+
+
+class _UnconvergedError(Exception):
+    """A refit behind a profile likelihood did not converge within its iteration budget."""
 
 
 def free_parameter_labels(res: FitResult) -> tuple[list[str], dict[str, int]]:
@@ -256,6 +267,33 @@ def _fixed_table(table: pd.DataFrame, fid: int, value: float) -> pd.DataFrame:
     return out
 
 
+def _converged_em(
+    problem: _core.CompiledProblem, start: np.ndarray, method: BAEM
+) -> _core.EMResult:
+    """Run EM until its log posterior can be used in a profile likelihood (DESIGN.md §37.9).
+
+    A profile likelihood needs the maximum over the other parameters; a run that stopped short
+    of it gives a log posterior that is too low. A run that used up its iteration budget is
+    continued from where it stopped, at most :data:`_PROFILE_RESTARTS` times. It is accepted
+    when it meets ``method.tol``, or when a whole continuation raised the deviance by less than
+    :data:`_STALL_TOL` (EM creeping to a maximum on a bound never meets ``tol``, but its log
+    posterior has stopped rising). Otherwise :class:`_UnconvergedError` is raised.
+    """
+    from flexpyirt.fit import _run_em
+
+    run, _ = _run_em(problem, start, method)
+    for _ in range(_PROFILE_RESTARTS):
+        if bool(run.converged):
+            return run
+        before = float(run.log_posterior)
+        run, _ = _run_em(problem, np.asarray(run.eta, dtype=np.float64), method)
+        if 2.0 * (float(run.log_posterior) - before) < _STALL_TOL:
+            return run
+    if bool(run.converged):
+        return run
+    raise _UnconvergedError
+
+
 def _end_point(
     deviance: Any, estimate: float, direction: float, bound: float, step: float, critical: float
 ) -> tuple[float, bool]:
@@ -306,8 +344,6 @@ def profile_ci(
     :math:`\delta_k=[\mathbf H_w^{-1}\mathbf B_w\mathbf H_w^{-1}]_{kk}/[\mathbf H_w^{-1}]_{kk}`
     (Rao & Scott, 1984; DESIGN.md §37.8).
     """
-    from flexpyirt.fit import _run_em
-
     check_x64()
     if isinstance(level, bool) or not isinstance(level, (int, float)) or not 0.0 < level < 1.0:
         raise SpecificationError(f"level must be a number in (0, 1), got {level!r}.")
@@ -348,12 +384,39 @@ def profile_ci(
         base = BAEM()
     else:
         base = res._baem
-    method = replace(base, tol=min(base.tol, _PROFILE_TOL), warmup_dtype=None)
+    method = replace(
+        base,
+        tol=min(base.tol, _PROFILE_TOL),
+        max_iter=max(base.max_iter, _PROFILE_MAX_ITER),
+        warmup_dtype=None,
+    )
     quad = res._quadrature
 
     # The maximum itself, refitted tightly from the estimates.
     full = compile_problem(spec, prep.y, prep.group, prep.table, quad, weights=prep.weights)
-    best, _ = _run_em(full.problem, np.asarray(res._eta, dtype=np.float64), method)
+    try:
+        best = _converged_em(full.problem, np.asarray(res._eta, dtype=np.float64), method)
+    except _UnconvergedError:
+        warnings.warn(
+            "profile_ci(): the refit of the maximum from the estimates did not converge to "
+            f"tol={method.tol:g} within {(_PROFILE_RESTARTS + 1) * method.max_iter} EM "
+            "iterations, so there is no maximum to profile from; every interval is NaN.",
+            ConvergenceWarning,
+            stacklevel=3,
+        )
+        frame = pd.DataFrame(
+            {
+                "parameter": chosen,
+                "estimate": [float(res._eta[lookup[label]]) for label in chosen],
+                "lower": math.nan,
+                "upper": math.nan,
+                "lower_at_bound": False,
+                "upper_at_bound": False,
+            }
+        )
+        if design:
+            frame["design_effect"] = math.nan
+        return frame
     eta_hat = np.asarray(best.eta, dtype=np.float64)
     top_ref = [float(best.log_posterior)]  # moved up when a refit finds a higher maximum
     critical = float(scipy.stats.chi2.ppf(level, 1))
@@ -372,21 +435,40 @@ def profile_ci(
     lower_bound[bounds["free_id"].to_numpy(dtype=int)] = bounds["lower"].to_numpy(dtype=float)
     upper_bound[bounds["free_id"].to_numpy(dtype=int)] = bounds["upper"].to_numpy(dtype=float)
 
+    priors = full.problem.priors
     rows = []
     for label in chosen:
         fid = lookup[label]
         start = np.delete(eta_hat, fid)
         cut = critical * float(scale[fid])
 
+        def own_log_prior(value: float, fid: int = fid) -> float:
+            # Fixing the parameter takes it, and its prior, out of the restricted problem; the
+            # log posterior at the trial value still has that term (once per free_id, in the
+            # coordinate of eta).
+            return float(
+                eval_log_prior(
+                    jnp.asarray(value, dtype=jnp.float64),
+                    priors.kind[fid],
+                    priors.param1[fid],
+                    priors.param2[fid],
+                )
+            )
+
         def deviance(
-            value: float, fid: int = fid, start: np.ndarray = start, cut: float = cut
+            value: float,
+            fid: int = fid,
+            start: np.ndarray = start,
+            cut: float = cut,
+            own_log_prior: Callable[[float], float] = own_log_prior,
         ) -> float:
             t = _fixed_table(prep.table, fid, value)
             prob = compile_problem(spec, prep.y, prep.group, t, quad, weights=prep.weights).problem
-            run, _ = _run_em(prob, start, method)
-            dev = 2.0 * (top_ref[0] - float(run.log_posterior))
+            run = _converged_em(prob, start, method)
+            log_posterior = float(run.log_posterior) + own_log_prior(value)
+            dev = 2.0 * (top_ref[0] - log_posterior)
             if dev < -_ABOVE_MAX_TOL:
-                raise _AboveMaximumError(float(run.log_posterior))
+                raise _AboveMaximumError(log_posterior)
             return dev - cut
 
         step = se[fid] if np.isfinite(se[fid]) and se[fid] > 0 else 0.1 * (1.0 + abs(eta_hat[fid]))
@@ -409,6 +491,17 @@ def profile_ci(
                     f"profile_ci(): a refit with {label} fixed reached a higher log-likelihood "
                     "than the maximum (another local maximum, or numerical trouble at extreme "
                     "parameter values); that end of the interval is NaN.",
+                    ConvergenceWarning,
+                    stacklevel=3,
+                )
+                ends.append((math.nan, False))
+            except _UnconvergedError:
+                side = "lower" if direction < 0 else "upper"
+                warnings.warn(
+                    f"profile_ci(): a refit with {label} fixed did not converge to "
+                    f"tol={method.tol:g} within {(_PROFILE_RESTARTS + 1) * method.max_iter} EM "
+                    f"iterations while searching for the {side} end; that end of the interval "
+                    "is NaN.",
                     ConvergenceWarning,
                     stacklevel=3,
                 )

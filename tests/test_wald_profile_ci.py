@@ -5,6 +5,7 @@ The mirt comparison is ``tests/test_mirt_v65_wald_plci.py`` (V65).
 
 from __future__ import annotations
 
+import math
 import warnings
 from functools import cache
 
@@ -13,8 +14,20 @@ import pandas as pd
 import pytest
 import scipy.stats
 
-from flexpyirt import BAEM, FitResult, Model, Normal, Quadrature, Rasch, TwoPL, fit
-from flexpyirt.errors import FlexpyirtWarning, SpecificationError
+from flexpyirt import (
+    BAEM,
+    FitResult,
+    LogNormalPrior,
+    Model,
+    Normal,
+    NormalPrior,
+    Quadrature,
+    Rasch,
+    TwoPL,
+    fit,
+    inference,
+)
+from flexpyirt.errors import ConvergenceWarning, FlexpyirtWarning, SpecificationError
 
 ITEMS = [f"i{j}" for j in range(6)]
 QUAD = Quadrature.equispaced(41, bounds=(-6, 6))
@@ -206,3 +219,132 @@ def test_weighted_profile_errors() -> None:
         res.profile_ci(_data(), params=["i0.a"], weights=2 * _weights())
     with pytest.raises(SpecificationError, match="has none"):
         _fit().profile_ci(_data(), params=["i0.a"], weights=_weights())
+
+
+# --- priors and convergence of the refits (#286, #289) -----------------------------------------
+
+_PATTERNS = ((0.0, 0.0), (0.0, 1.0), (1.0, 0.0), (1.0, 1.0))
+_PRIOR_SD = 1.0 / math.sqrt(2.0 * math.pi)
+"""A normal prior with this SD has the log density ``-pi * v**2`` (its constant is 0)."""
+
+
+def _two_items(slope: float = 1.0) -> tuple[Model, pd.DataFrame]:
+    """Two items with fixed slopes and free intercepts; each response pattern three times."""
+    data = pd.DataFrame(np.repeat(np.array(_PATTERNS), 3, axis=0), columns=["i", "j"])
+    model = Model.uniform(TwoPL(), items=["i", "j"]).fix(item="i", a=slope).fix(item="j", a=slope)
+    return model, data
+
+
+def test_profile_includes_the_prior_of_the_profiled_parameter() -> None:
+    """The interval of a parameter with a prior is the posterior's, not the likelihood's (#286).
+
+    End points ``+-0.679053`` and ``+-1.384804`` are the audit's R calculations (mirt and TAM
+    probability kernels) for the prior and the no-prior control.
+    """
+    model, data = _two_items()
+    method = BAEM(tol=1e-10)
+    plain = fit(model, data, method=method).profile_ci(data, params=["i.d"]).iloc[0]
+    assert plain["lower"] == pytest.approx(-1.384804, abs=2e-6)
+    assert plain["upper"] == pytest.approx(1.384804, abs=2e-6)
+
+    with_prior = model.prior(param="d", dist=NormalPrior(0.0, _PRIOR_SD), items=["i"])
+    res = fit(with_prior, data, method=method)
+    ci = res.profile_ci(data, params=["i.d"]).iloc[0]
+    assert ci["lower"] == pytest.approx(-0.679053, abs=2e-6)
+    assert ci["upper"] == pytest.approx(0.679053, abs=2e-6)
+    # The Wald interval from the SE (the inverse negative posterior Hessian) is close to it.
+    se = float(res.parameters.set_index(["item", "param"]).loc[("i", "d"), "se"])
+    assert ci["upper"] == pytest.approx(1.959964 * se, rel=2e-2)
+    # The posterior deviance at an end point is the cut-off.
+    critical = scipy.stats.chi2.ppf(0.95, 1)
+    for end in ("lower", "upper"):
+        value = float(ci[end])
+        refit = fit(model.fix(item="i", d=value), data, method=method, se=None)
+        log_posterior = refit.loglik - math.pi * value**2
+        assert 2 * (res.log_posterior - log_posterior) == pytest.approx(critical, abs=1e-5)
+
+
+@pytest.mark.parametrize("profiled", ["shared_intercept", "slope"])
+def test_profile_counts_a_prior_once_in_the_parameters_own_scale(profiled: str) -> None:
+    """A prior on a shared parameter is added once; a log-normal prior is on the slope itself."""
+    rng = np.random.default_rng(286)
+    items = ["i", "j", "k"]
+    theta = rng.normal(size=300)
+    p = 1 / (1 + np.exp(-(1.2 * theta[:, None] + np.array([0.3, 0.3, -0.5]))))
+    data = pd.DataFrame((rng.random(p.shape) < p).astype(float), columns=items)
+    base = Model.uniform(TwoPL(), items=items)
+    if profiled == "shared_intercept":
+        prior = NormalPrior(-0.5, 0.2)
+        model = base.equal_across_items(items=["i", "j"], params=["d"]).prior(
+            param="d", dist=prior, items=["i", "j"]
+        )
+        label = "i.d"
+
+        def restricted(value: float) -> Model:
+            return base.fix(item="i", d=value).fix(item="j", d=value)
+    else:
+        prior = LogNormalPrior(0.0, 0.3)
+        model = base.prior(param="a", dist=prior, items=["k"])
+        label = "k.a"
+
+        def restricted(value: float) -> Model:
+            return base.fix(item="k", a=value)
+
+    method = BAEM(tol=1e-9, max_iter=20000)
+    res = fit(model, data, quadrature=QUAD, method=method)
+    ci = res.profile_ci(data, params=[label]).iloc[0]
+    assert ci["lower"] < ci["estimate"] < ci["upper"]
+    critical = scipy.stats.chi2.ppf(0.95, 1)
+    for end in ("lower", "upper"):
+        value = float(ci[end])
+        refit = fit(restricted(value), data, quadrature=QUAD, method=method, se=None)
+        log_posterior = refit.loglik + float(prior.log_pdf(value))
+        assert 2 * (res.log_posterior - log_posterior) == pytest.approx(critical, abs=2e-5)
+
+
+def test_profile_refits_run_to_convergence() -> None:
+    """A fit stopped by a small ``max_iter`` still gets converged refits (#289).
+
+    With slopes 3, zero starts and ``max_iter=1`` the fit is at its maximum by symmetry, but a
+    refit with ``i.d`` fixed needs many iterations. ``+-2.350978`` is the audit's R value.
+    """
+    model, data = _two_items(slope=3.0)
+    res = fit(model, data, method=BAEM(tol=1e-10, max_iter=1))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ci = res.profile_ci(data, params=["i.d"]).iloc[0]
+    assert ci["lower"] == pytest.approx(-2.350978, abs=2e-6)
+    assert ci["upper"] == pytest.approx(2.350978, abs=2e-6)
+
+
+def test_profile_end_is_nan_when_a_refit_does_not_converge(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A refit that is still short of its maximum gives a NaN end and a warning (#289)."""
+    monkeypatch.setattr(inference, "_PROFILE_MAX_ITER", 1)
+    monkeypatch.setattr(inference, "_PROFILE_RESTARTS", 1)
+    model, data = _two_items(slope=3.0)
+    res = fit(model, data, method=BAEM(tol=1e-10, max_iter=1))
+    with pytest.warns(ConvergenceWarning) as caught:
+        ci = res.profile_ci(data, params=["i.d"]).iloc[0]
+    assert np.isnan(ci["lower"]) and np.isnan(ci["upper"])
+    assert not ci["lower_at_bound"] and not ci["upper_at_bound"]
+    messages = [str(w.message) for w in caught]
+    assert any("i.d fixed did not converge" in m and "lower end" in m for m in messages)
+    assert any("i.d fixed did not converge" in m and "upper end" in m for m in messages)
+
+
+def test_profile_is_nan_when_the_maximum_does_not_converge(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without a converged maximum there is nothing to profile from (#289)."""
+    monkeypatch.setattr(inference, "_PROFILE_MAX_ITER", 1)
+    monkeypatch.setattr(inference, "_PROFILE_RESTARTS", 1)
+    data = _data()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        res = fit(
+            Model.uniform(TwoPL(), items=ITEMS), data, quadrature=QUAD, method=BAEM(max_iter=1)
+        )
+    with pytest.warns(ConvergenceWarning, match="refit of the maximum"):
+        ci = res.profile_ci(data, params=["i0.a", "i3.d"])
+    assert list(ci["parameter"]) == ["i0.a", "i3.d"]
+    assert ci[["lower", "upper"]].isna().all().all()
