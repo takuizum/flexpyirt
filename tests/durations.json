@@ -37,6 +37,7 @@
   "test_extreme_parameters": 75.8,
   "test_factor_copula": 366.4,
   "test_item_design": 230.5,
+  "test_item_names": 30.0,
   "test_lagrange": 1795.0,
   "test_latent_regression": 286.4,
   "test_link_multidim_chain": 1098.7,

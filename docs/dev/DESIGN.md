@@ -1698,6 +1698,19 @@ data-independent shapes (§15.21).
     3PL, GRM, two groups, $G=10$, $G=50$ against SQUAREM's 0.060 / 0.083 / 0.055 / 0.074 / 0.102
     / 0.519 s.
 
+51. **Item names must be `str` (#285)**: item names are compared by exact string equality
+    everywhere (data columns, `fix`/`equal_across_groups` selectors, the parameter table, JSON),
+    so a non-`str` label is an error rather than being converted with `str()`. Before #285,
+    `Model.uniform(items=df.columns)` turned integer columns into `"33"`, `"4"`, … while `fit`
+    looked up those strings in the original frame and failed with a bare `KeyError`; converting
+    the data columns as well would make `1` and `"1"` the same item. `_names.require_str_names`
+    raises `SpecificationError` (listing the offending labels and their types, with a conversion
+    hint such as `df.rename(columns=str)`) in `Model.__post_init__`, `Model.uniform`,
+    `Model.from_items`, the `item` column of `Model.fix_from`'s bank, and for the column labels
+    of a response DataFrame and `item_names=` in `fit` and the other entry points that share
+    `coerce_responses`. `numpy.str_` subclasses `str` and is accepted. Saved results always
+    stored `str` names, so the JSON schema is unchanged.
+
 ## 16. Implementation decisions (M5)
 1. **Equality constraints across items (`Model.equal_across_items`, shared `free_id`s)**:
    `Model.equal_across_items(*, items, params)` makes each parameter in `params` of the selected

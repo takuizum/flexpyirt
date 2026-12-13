@@ -96,7 +96,8 @@ df = pd.DataFrame(simulate_2pl(a_true, d_true, rng.normal(0, 1, 1500), rng), col
 
 ## 2. データの形式
 
-- **行が回答者、列が項目**。列名が項目名になる。
+- **行が回答者、列が項目**。列名が項目名になる。列名は文字列でなければならず、整数の列名（`pd.DataFrame(array)` の
+  既定など）はエラーになるので、先に `df.rename(columns=str)` で変換する。`Model` に渡す項目名も同様。
 - pandas の DataFrame、polars の DataFrame、2 次元の numpy 配列を受け付ける。numpy 配列の場合は
   `item_names=` で列名を渡す（省略するとモデルの項目順とみなす）。
 - 値はカテゴリ番号 `0, 1, ..., K-1`。2 値項目は 0/1。**欠測は NaN**（MAR を仮定して尤度から除く）。
