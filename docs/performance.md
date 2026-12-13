@@ -2,7 +2,7 @@
 
 English | [日本語](performance.ja.md)
 
-Measured wall times of `fit()` on a CPU and on a GPU, and what to set to run on a GPU or a TPU.
+Measured wall times of `fit()` on a CPU, GPUs and a TPU, and what to set to run on a GPU or a TPU.
 The comparison with R `mirt` and other IRT libraries is on the
 [comparison](comparison.md#performance) page.
 
@@ -12,10 +12,10 @@ The comparison with R `mirt` and other IRT libraries is on the
   0.02–0.3 s once compiled. Compilation adds about 1–2.5 s to the first call in a Python process.
 - On the CPU, SQUAREM (`BAEM(squarem=True)`) was as fast as or faster than plain EM in every case,
   up to 6.7 times faster with 200 groups.
-- A GPU pays off when one EM iteration does a lot of work. Against the CPU of the same machine, an
-  NVIDIA L4 or T4 fitted large samples, multidimensional models and many groups 2.5–12 times
-  faster, and unidimensional models of 1,000–20,000 respondents 0.6–2.2 times as fast. The first
-  call, which compiles, is slower on a GPU.
+- A GPU pays off when one EM iteration does a lot of work. Against the CPU of the same machine,
+  NVIDIA T4, L4 and A100 GPUs fitted large samples, multidimensional models and many groups
+  2.5–17 times faster, and unidimensional models of 1,000–20,000 respondents 0.6–2.2 times as fast.
+  The first call, which compiles, is slower on a GPU, and very slow on a TPU (6.5–12 minutes).
 - CPU and GPU give the same estimates up to rounding (log-likelihoods within $10^{-7}$ but in one
   case; see [GPU](#gpu)).
 
@@ -84,62 +84,90 @@ compiled computation
 
 ## GPU
 
-Two Google Colab machines, measured on 2026-12-12 with `jax[cuda12]` 0.12.1, each against the CPU
-of the same machine:
+Three Google Colab machines, measured on 2026-12-12 and 2026-12-13 with `jax[cuda12]` 0.12.1,
+each against the CPU of the same machine:
 
 - **NVIDIA T4** (16 GB), with 2 vCPUs (Intel Xeon 2.0 GHz)
   ([comparison tables](https://github.com/takuizum/flexpyirt/tree/main/benchmarks/results/colab/2026-12-12-tesla-t4)).
 - **NVIDIA L4** (24 GB), with 12 vCPUs (Intel Xeon 2.2 GHz)
   ([comparison tables](https://github.com/takuizum/flexpyirt/tree/main/benchmarks/results/colab/2026-12-12-nvidia-l4)).
+- **NVIDIA A100** (40 GB), with the same CPU as the L4 machine
+  ([comparison tables](https://github.com/takuizum/flexpyirt/tree/main/benchmarks/results/colab/2026-12-13-nvidia-a100)).
 
-The table shows SQUAREM without standard errors. Speed-up is the CPU time divided by the GPU time:
-above 1 means the GPU is faster. Plain EM and fits with Oakes standard errors give similar
-speed-ups.
+The T4 and L4 run float64 at a small fraction of their float32 speed; the A100 runs it at half
+speed. The table shows SQUAREM without standard errors: the warm time on each GPU, and the
+speed-up, which is the time on the same machine's CPU divided by the time on the GPU (above 1 means
+the GPU is faster; the CPU times are in the comparison tables). Plain EM and fits with Oakes
+standard errors give similar speed-ups.
 
-| Model (respondents × items) | T4 machine CPU, warm (s) | T4, warm (s) | Speed-up | L4 machine CPU, warm (s) | L4, warm (s) | Speed-up |
+| Model (respondents × items) | T4 (s) | Speed-up | L4 (s) | Speed-up | A100 (s) | Speed-up |
 |---|---:|---:|---:|---:|---:|---:|
-| 2PL (1,000 × 20) | 0.058 | 0.091 | 0.64 | 0.061 | 0.065 | 0.93 |
-| 2PL (5,000 × 40) | 0.202 | 0.182 | 1.11 | 0.172 | 0.120 | 1.43 |
-| 2PL (20,000 × 40) | 0.580 | 0.266 | 2.18 | 0.402 | 0.216 | 1.86 |
-| GRM, 4 categories (2,000 × 20) | 0.158 | 0.132 | 1.20 | 0.142 | 0.092 | 1.55 |
-| 3PL (5,000 × 30) | 0.367 | 0.197 | 1.86 | 0.210 | 0.135 | 1.56 |
-| Two-group 2PL (2 × 3,000 × 30) | 0.300 | 0.224 | 1.34 | 0.226 | 0.164 | 1.38 |
-| 2PL (100,000 × 50) | 4.72 | 1.22 | 3.86 | 2.80 | 1.02 | 2.74 |
-| Two-factor 2PL (10,000 × 30) | 2.24 | 0.29 | 7.66 | 0.91 | 0.23 | 4.01 |
-| Three-factor 2PL (10,000 × 30) | 7.77 | 0.63 | 12.33 | 3.33 | 0.42 | 7.93 |
-| 10 groups (10 × 200 × 20) | 0.218 | 0.195 | 1.12 | 0.182 | 0.139 | 1.32 |
-| 50 groups (50 × 200 × 20) | 2.24 | 0.71 | 3.17 | 1.17 | 0.46 | 2.51 |
-| 200 groups (200 × 200 × 20) | 24.64 | 4.22 | 5.84 | 10.21 | 1.88 | 5.44 |
+| 2PL (1,000 × 20) | 0.091 | 0.64 | 0.065 | 0.93 | 0.070 | 0.87 |
+| 2PL (5,000 × 40) | 0.182 | 1.11 | 0.120 | 1.43 | 0.122 | 1.46 |
+| 2PL (20,000 × 40) | 0.266 | 2.18 | 0.216 | 1.86 | 0.213 | 1.94 |
+| GRM, 4 categories (2,000 × 20) | 0.132 | 1.20 | 0.092 | 1.55 | 0.099 | 1.46 |
+| 3PL (5,000 × 30) | 0.197 | 1.86 | 0.135 | 1.56 | 0.137 | 1.55 |
+| Two-group 2PL (2 × 3,000 × 30) | 0.224 | 1.34 | 0.164 | 1.38 | 0.174 | 1.36 |
+| 2PL (100,000 × 50) | 1.22 | 3.86 | 1.02 | 2.74 | 0.96 | 2.97 |
+| Two-factor 2PL (10,000 × 30) | 0.29 | 7.66 | 0.23 | 4.01 | 0.15 | 6.01 |
+| Three-factor 2PL (10,000 × 30) | 0.63 | 12.33 | 0.42 | 7.93 | 0.20 | 17.18 |
+| 10 groups (10 × 200 × 20) | 0.195 | 1.12 | 0.139 | 1.32 | 0.152 | 1.21 |
+| 50 groups (50 × 200 × 20) | 0.71 | 3.17 | 0.46 | 2.51 | 0.37 | 3.20 |
+| 200 groups (200 × 200 × 20) | 4.22 | 5.84 | 1.88 | 5.44 | 1.14 | 9.25 |
 
-Fitting many models at once (the same tasks as on the CPU above):
+Fitting many models at once (the same tasks as on the CPU above), warm times in seconds:
 
-| Task | T4 machine CPU, warm (s) | T4, warm (s) | L4 machine CPU, warm (s) | L4, warm (s) |
-|---|---:|---:|---:|---:|
-| DIF likelihood-ratio tests of all 30 items: 30 refits | 5.05 | 4.05 | 4.01 | 3.06 |
-| 16 starts, one by one | 3.07 | 2.78 | 2.26 | 2.37 |
-| 16 starts, together (default) | 2.48 | 1.74 | 2.28 | 1.32 |
+| Task | T4 machine CPU | T4 | L4 machine CPU | L4 | A100 machine CPU | A100 |
+|---|---:|---:|---:|---:|---:|---:|
+| DIF likelihood-ratio tests of all 30 items: 30 refits | 5.05 | 4.05 | 4.01 | 3.06 | 4.13 | 2.93 |
+| 16 starts, one by one | 3.07 | 2.78 | 2.26 | 2.37 | 2.29 | 2.40 |
+| 16 starts, together (default) | 2.48 | 1.74 | 2.28 | 1.32 | 2.30 | 1.32 |
 
 - **Where a GPU helps**: the more work one EM iteration does, the larger the gain. Small
   unidimensional models run at about the CPU's speed or slower; large samples, multidimensional
-  models and many groups run 2.5–12 times faster. Fitting many models together gains more on a GPU
+  models and many groups run 2.5–17 times faster. Fitting many models together gains more on a GPU
   than on a CPU.
+- **Fast float64 matters for the heaviest fits**: the L4 and A100 machines have the same CPU, and
+  the two GPUs are about equally fast up to 20,000 respondents. On the three-factor model and with
+  200 groups the A100 is 1.6–2.1 times as fast as the L4 (17 and 9 times the CPU's speed).
 - **The first call is slower on a GPU**: compiling for the GPU takes longer. On the L4, cold fits
   of the unidimensional and multidimensional models took 6–13 s without standard errors and
-  14–28 s with Oakes standard errors, against 2.4–9 s and 3.7–11 s on its CPU. On the T4 the cold
-  times were close to, or below, those of its slower CPU.
+  14–28 s with Oakes standard errors, against 2.4–9 s and 3.7–11 s on its CPU; the A100 took
+  5.7–11 s and 11–20 s. On the T4 the cold times were close to, or below, those of its slower CPU.
 - **Same estimates**: every fit took the same number of iterations on the CPU and the GPU, and the
   log-likelihoods differ by at most $10^{-7}$, with one exception. The 200-group SQUAREM fit
-  stopped after 118 iterations on the CPU and after 113 (T4) or 108 (L4) on the GPU, and the
-  log-likelihoods differ by up to $1.3 \times 10^{-3}$ (relative $3 \times 10^{-9}$). Both
-  converged; on a GPU the sums are rounded in a different order, so the SQUAREM steps differ
-  slightly and the stopping rule fires at another iteration. For the same reason, repeating a fit
-  on a GPU can change the last digits of the result.
+  stopped after 118 iterations on the CPU and after 108–113 on the GPUs, and the log-likelihoods
+  differ by up to $1.3 \times 10^{-3}$ (relative $3 \times 10^{-9}$). All of them converged; on a
+  GPU the sums are rounded in a different order, so the SQUAREM steps differ slightly and the
+  stopping rule fires at another iteration. For the same reason, repeating a fit on a GPU can
+  change the last digits of the result.
 - **Memory**: GPU memory in use peaked at about 100–730 MiB.
 - **float32 warmup**: `BAEM(warmup_dtype="float32")` did not make these fits consistently faster on
-  either GPU (some ran faster, others slower), and it about doubled the cold time (the model is
-  compiled in both precisions).
+  any of the GPUs (some ran faster, others slower), and it about doubled the cold time (the model
+  is compiled in both precisions).
 
-A100, H100 and TPUs have not been measured yet.
+## TPU
+
+A TPU v5e on Google Colab (2026-12-12), `jax[tpu]` 0.12.1, single fits without standard errors.
+TPUs have no native float64 arithmetic. The run was cut short, so there is no CPU of the
+same machine to compare with and no larger models
+([log](https://github.com/takuizum/flexpyirt/tree/main/benchmarks/results/colab/2026-12-12-tpu-v5e-partial)).
+
+| Model (respondents × items) | Plain EM, warm (s) | SQUAREM, warm (s) | SQUAREM, cold (s) |
+|---|---:|---:|---:|
+| 2PL (1,000 × 20) | 0.099 | 0.073 | 579 |
+| 2PL (5,000 × 40) | 0.247 | 0.175 | 536 |
+| 2PL (20,000 × 40) | 0.459 | 0.303 | 538 |
+| GRM, 4 categories (2,000 × 20) | 0.152 | 0.113 | 628 |
+| 3PL (5,000 × 30) | 0.336 | 0.204 | 714 |
+
+- Once compiled, the TPU fits about as fast as the GPUs above or somewhat slower, with the same
+  iterations and log-likelihoods as the CPU.
+- Compiling takes 6.5–12 minutes per fit (plain EM 6.5–8.5 minutes), and the Python process used
+  18–24 GB of host memory while compiling. In float64 the compilation outweighs the fit itself
+  unless the same compiled model is reused many times in one process.
+
+H100 has not been measured.
 
 ## Running on a GPU or a TPU
 
