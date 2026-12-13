@@ -1,14 +1,16 @@
 """Benchmark batched multi-model estimation against fitting the models one by one (#157).
 
-Two workloads, each in a fresh subprocess (``JAX_PLATFORMS=cpu``) so the cold call includes
+Two workloads, each in a fresh subprocess (``JAX_PLATFORMS`` from ``--platform``, default ``cpu``;
+``cuda`` / ``tpu`` on an accelerator, see ``benchmarks/GPU.md``) so the cold call includes
 compilation; warm times are the median of ``--repeats`` further calls in the same process:
 
 - ``dif30``: ``FitResult.dif(scheme="drop")`` likelihood-ratio tests of all 30 items of a
   two-group 2PL (2000 respondents per group, focal mean and variance free): 30 refits.
 - ``mix16``: 16 starts of a 2PL with a two-component ``NormalMixture`` latent density
   (2000 respondents, 20 items): ``fit(table=...)`` once per start (``loop``) vs. the same 16
-  starts in one batch (``batched``: the default, a sequential ``lax.map`` on CPU;
-  ``batched_vmap``: ``vmap``), via the parameter tables, so all variants use identical starts.
+  starts in one batch (``batched``: the default, a sequential ``lax.map`` on CPU and ``vmap`` on
+  GPU / TPU; ``batched_vmap``: ``vmap``; ``batched_map``: ``lax.map``), via the parameter tables,
+  so all variants use identical starts.
 
 Works on revisions without the batched code (then only the ``loop`` variants run), so the same
 script measures a base checkout. Run from the repository root::
@@ -67,6 +69,14 @@ def _mix_data() -> Any:
     d = np.linspace(-1.5, 2.0, n_items)
     y = (rng.random((n_obs, n_items)) < 1 / (1 + np.exp(-(theta[:, None] * a + d)))) * 1.0
     return pd.DataFrame(y, columns=[f"q{k:02d}" for k in range(n_items)])
+
+
+_PARALLEL: dict[str, dict[str, bool]] = {
+    "batched": {},
+    "batched_vmap": {"parallel": True},
+    "batched_map": {"parallel": False},
+}
+"""``parallel`` argument of ``_fit_tables`` per batched variant (``{}``: the backend default)."""
 
 
 def _time(fn: Any, repeats: int) -> dict[str, float]:
@@ -144,13 +154,14 @@ def _child(workload: str, variant: str, repeats: int) -> dict[str, Any]:
                     method=method,
                     quadrature=quad,
                     se=None,
-                    **({"parallel": True} if variant == "batched_vmap" else {}),
+                    **_PARALLEL[variant],
                 )
                 extra["loglik"] = [f.loglik for f in fits]
                 extra["n_iter"] = [f.n_iter for f in fits]
 
         timing = _time(run, repeats)
-    return {"workload": workload, "variant": variant, **timing, **extra}
+    devices = [repr(d) for d in jax.devices()]
+    return {"workload": workload, "variant": variant, "jax_devices": devices, **timing, **extra}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -159,6 +170,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, required=False)
     parser.add_argument("--repeats", type=int, default=2)
     parser.add_argument("--child", nargs=2, metavar=("WORKLOAD", "VARIANT"))
+    parser.add_argument(
+        "--platform",
+        choices=("cpu", "cuda", "tpu"),
+        default="cpu",
+        help="JAX backend (JAX_PLATFORMS) of every workload (default: cpu).",
+    )
     args = parser.parse_args(argv)
     if args.child:
         print(json.dumps(_child(args.child[0], args.child[1], args.repeats)))
@@ -171,9 +188,9 @@ def main(argv: list[str] | None = None) -> int:
         has_batch = False
     jobs = [("dif30", "dif"), ("mix16", "loop")]
     if has_batch:
-        jobs += [("mix16", "batched"), ("mix16", "batched_vmap")]
+        jobs += [("mix16", "batched"), ("mix16", "batched_vmap"), ("mix16", "batched_map")]
     results = []
-    env = {**os.environ, "JAX_PLATFORMS": "cpu"}
+    env = {**os.environ, "JAX_PLATFORMS": args.platform}
     for workload, variant in jobs:
         cmd = [sys.executable, __file__, "--child", workload, variant]
         out = subprocess.check_output(
@@ -188,7 +205,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         results.append(row)
     if args.out:
-        args.out.write_text(json.dumps({"has_batch": has_batch, "results": results}, indent=2))
+        payload = {"platform": args.platform, "has_batch": has_batch, "results": results}
+        args.out.write_text(json.dumps(payload, indent=2))
     return 0
 
 

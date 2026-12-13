@@ -3,7 +3,7 @@
 - Drop the in-page language switcher line (``English | [日本語](X.ja.md)``); the site has its own.
 - Point links that leave ``docs/`` (``../benchmarks/...``) to the file on GitHub.
 - Add the Japanese page ``X.ja.md`` built from ``X.md`` and ``locale/ja/X.po`` for every page that
-  has a PO file and no committed ``X.ja.md`` (DESIGN.md §44, scripts/docs_i18n.py).
+  has a PO file and no committed ``X.ja.md`` (DESIGN.md §45, scripts/docs_i18n.py).
 """
 
 from __future__ import annotations

@@ -22,7 +22,7 @@ from flexpyirt._compile import (
     prepare,
 )
 from flexpyirt._core import _expand
-from flexpyirt._precision import check_x64
+from flexpyirt._precision import check_precision, full_precision, x64_enabled
 from flexpyirt.errors import (
     ConvergenceWarning,
     FlexpyirtWarning,
@@ -80,6 +80,7 @@ _score_cluster_cross_product = jax.jit(
 _prior_curvature = jax.jit(lambda prob, eta: -jax.hessian(lambda e: _core.log_prior(prob, e))(eta))
 
 
+@full_precision
 def fit(
     spec: Model,
     data: Any,
@@ -203,12 +204,24 @@ def fit(
 
     Raises
     ------
-    PrecisionError
-        If JAX is not configured for 64-bit floating point.
     SpecificationError, IdentificationError
         If the specification is invalid, before estimation starts.
+
+    Warns
+    -----
+    PrecisionWarning
+        Once per process: when JAX runs in 32-bit mode (``jax_enable_x64`` off), so the fit
+        computes in ``float32``; or when it computes in ``float64`` on a GPU or TPU, where
+        ``float32`` is usually much faster (DESIGN.md §44).
+
+    Notes
+    -----
+    The fit computes in JAX's default float dtype: ``float64`` when ``jax_enable_x64`` is on,
+    ``float32`` otherwise (JAX's default). flexpyirt never changes this setting. The R mirt
+    comparisons hold for ``float64``; a ``float32`` fit agrees with it to about ``tol`` on typical
+    models (:attr:`FitResult.dtype` records which was used).
     """
-    check_x64()
+    check_precision()
     _progress.check_progress(progress)
     if isinstance(method, MHRM):
         return _fit_mhrm(
@@ -266,6 +279,7 @@ def fit(
             "fit(n_starts > 1) does not support BAEM(warmup_dtype=...); the starts are estimated "
             "together in float64. Use warmup_dtype=None or n_starts=1."
         )
+    _check_reduced_precision(spec, method, n_starts=n_starts, quadrature=quadrature)
     if quadrature is None:
         quadrature = Quadrature.default(spec.quadrature_dimension)
 
@@ -434,6 +448,26 @@ def _fit_mhrm(
     )
 
 
+def _check_reduced_precision(
+    spec: Model, method: BAEM, *, n_starts: int, quadrature: Quadrature | None
+) -> None:
+    """Validate ``warmup_dtype`` and ``e_step_dtype`` against the fit (DESIGN.md §29, §44)."""
+    if method.warmup_dtype is not None and not x64_enabled():
+        raise SpecificationError(
+            "BAEM(warmup_dtype='float32') needs jax_enable_x64: JAX is in 32-bit mode, so the "
+            "whole fit already runs in float32. Use warmup_dtype=None."
+        )
+    if method.e_step_dtype is None:
+        return
+    adaptive = quadrature is not None and quadrature.kind == "adaptive_qmc"
+    if n_starts > 1 or spec.has_item_design or spec.is_reduced or adaptive:
+        raise SpecificationError(
+            f"BAEM(e_step_dtype={method.e_step_dtype!r}) does not support fit(n_starts > 1), "
+            "item designs, bifactor or two-tier models, or Quadrature.adaptive_qmc() "
+            "(DESIGN.md §44)."
+        )
+
+
 def _check_starts(n_starts: Any, start_scale: Any, key: Any) -> None:
     """Validate the multi-start arguments of :func:`fit`."""
     if isinstance(n_starts, bool) or not isinstance(n_starts, (int, np.integer)) or n_starts < 1:
@@ -506,6 +540,7 @@ def _multi_start(
     return runs[best], table
 
 
+@full_precision
 def _fit_tables(
     spec: Model,
     data: Any,
@@ -527,7 +562,7 @@ def _fit_tables(
     :class:`FitResult` (standard errors per model) by the same code as :func:`fit`. Problems
     that cannot be stacked, and fits with a ``float32`` warmup, are fitted one by one.
     """
-    check_x64()
+    check_precision()
     if not tables:
         return []
     if se is not None and se not in ("oakes", "hessian"):
@@ -543,7 +578,12 @@ def _fit_tables(
     two_stage_qmc = (
         quadrature.kind == "qmc" and quadrature.proposal_mean is None and not spec.exploratory
     )
-    batchable = len(tables) > 1 and method.warmup_dtype is None and not two_stage_qmc
+    batchable = (
+        len(tables) > 1
+        and method.warmup_dtype is None
+        and method.e_step_dtype is None
+        and not two_stage_qmc
+    )
     stack = _batch.stack_problems(problems, [c.eta0 for c in compiled]) if batchable else None
     if stack is None:
         return [
@@ -778,8 +818,12 @@ def _run_em(
     the original problem, which stops at ``method.tol`` as usual. A warmup with a non-finite
     log-likelihood or estimates is discarded with a warning. Returns the ``float64`` run and the
     number of warmup iterations (0 without warmup). With ``progress``, each run shows its
-    iterations on one status line (DESIGN.md §33).
+    iterations on one status line (DESIGN.md §33). With ``method.e_step_dtype`` the iterations
+    run on a copy of ``problem`` whose E-step contractions use that 16-bit dtype, and the
+    log-likelihood and log posterior are recomputed on ``problem`` at the result (DESIGN.md §44).
     """
+    if method.e_step_dtype is not None:
+        return _run_em_reduced_e_step(problem, eta0, method, progress=progress), 0
     runner = _squarem if method.squarem else (_anderson if method.anderson else _em)
     label = "SQUAREM" if method.squarem else ("Anderson EM" if method.anderson else "EM")
     options: dict[str, Any] = {
@@ -834,6 +878,56 @@ def _run_em(
     return out, n_warmup_iter
 
 
+def _run_em_reduced_e_step(
+    problem: _core.CompiledProblem, eta0: np.ndarray, method: BAEM, *, progress: bool
+) -> _core.EMResult:
+    """EM with 16-bit E-step contractions (``BAEM(e_step_dtype=...)``, DESIGN.md §44).
+
+    The returned ``loglik`` and ``log_posterior`` are those of ``problem`` (full precision) at
+    the estimates and EH weights of the reduced run; its history is that of the reduced run.
+    """
+    from flexpyirt.experimental._warnings import ExperimentalWarning
+
+    assert method.e_step_dtype is not None
+    warnings.warn(
+        f"BAEM(e_step_dtype={method.e_step_dtype!r}) is experimental: the E-step keeps about 3 "
+        "significant digits, so the estimates differ from a full-precision fit by about "
+        f"{'1e-3' if method.e_step_dtype == 'float16' else '1e-2'} (DESIGN.md §44).",
+        ExperimentalWarning,
+        stacklevel=4,
+    )
+    runner = _squarem if method.squarem else (_anderson if method.anderson else _em)
+    label = "SQUAREM" if method.squarem else ("Anderson EM" if method.anderson else "EM")
+    reduced = replace(problem, e_step_dtype=method.e_step_dtype)
+    out = _run_reported(
+        runner,
+        reduced,
+        jnp.asarray(eta0),
+        label=f"{label} ({method.e_step_dtype} E-step)",
+        method=method,
+        tol=method.tol,
+        progress=progress,
+        options={
+            "max_iter": method.max_iter,
+            "n_newton": method.m_step_newton_steps,
+            "unconstrained": method.m_step_scale == "unconstrained",
+            "mixture": method.asymptote_m_step == "mixture",
+        },
+    )
+    full = _core._with_eh_weights(problem, out.eh_weights) if problem.latent.is_eh else problem
+    loglik, log_post = _full_precision_objective(full, out.eta)
+    return out._replace(loglik=loglik, log_posterior=log_post)
+
+
+@jax.jit
+def _full_precision_objective(
+    problem: _core.CompiledProblem, eta: jax.Array
+) -> tuple[jax.Array, jax.Array]:
+    """Return the marginal log-likelihood and log posterior of ``problem`` at ``eta``."""
+    loglik = _core.marginal_loglik(problem, eta)
+    return loglik, loglik + _core.log_prior(problem, eta)
+
+
 def _run_reported(
     runner: Any,
     problem: _core.CompiledProblem,
@@ -886,7 +980,7 @@ def _sandwich_meat(problem: _core.CompiledProblem, eta: jax.Array, prep: Prepare
         problem,
         y=jnp.asarray(rows.y, dtype=jnp.int32),
         group=jnp.asarray(rows.group, dtype=jnp.int32),
-        counts=jnp.asarray(rows.counts, dtype=jnp.float64),
+        counts=jnp.asarray(rows.counts, dtype=float),
         blocks=None,
     )
     if rows.cluster is None or rows.n_clusters is None:
@@ -918,7 +1012,7 @@ def _sandwich_meat_by_pattern(
     w = np.ones(prep.y.shape[0]) if prep.weights is None else np.asarray(prep.weights, float)
     if prep.cluster is None or prep.n_clusters is None:
         counts = np.bincount(pattern, weights=w**2, minlength=n_rows).astype(float)
-        meat_problem = replace(problem, counts=jnp.asarray(counts, dtype=jnp.float64))
+        meat_problem = replace(problem, counts=jnp.asarray(counts, dtype=float))
         scores = np.asarray(_score_cross_product(meat_problem, eta))
     else:
         keyed, inverse = np.unique(
@@ -931,7 +1025,7 @@ def _sandwich_meat_by_pattern(
         meat_problem = _core.take_patterns(
             problem,
             jnp.asarray(index, dtype=jnp.int32),
-            jnp.asarray(np.concatenate([counts, np.zeros(pad)]), dtype=jnp.float64),
+            jnp.asarray(np.concatenate([counts, np.zeros(pad)]), dtype=float),
         )
         n_clusters = prep.n_clusters
         scores = (n_clusters / (n_clusters - 1)) * np.asarray(
@@ -1156,7 +1250,9 @@ def _invert_information(info: np.ndarray) -> np.ndarray:
 
 
 EH_MOMENT_TOL = 1e-8
-"""Tolerance on the standardized reference EH moments checked after fitting (DESIGN §15.34)."""
+"""Tolerance on the standardized reference EH moments checked after fitting (DESIGN §15.34).
+
+Below float64 it is raised to 1000 machine epsilons of the dtype (DESIGN.md §44)."""
 
 
 def _check_eh_reference_moments(problem: _core.CompiledProblem, w_ref: np.ndarray) -> None:
@@ -1164,12 +1260,13 @@ def _check_eh_reference_moments(problem: _core.CompiledProblem, w_ref: np.ndarra
     lat = problem.latent
     if not (lat.standardize_mean or lat.standardize_var):
         return
+    tol = max(EH_MOMENT_TOL, 1e3 * float(np.finfo(np.dtype(problem.nodes.dtype)).eps))
     nodes = np.asarray(problem.nodes, dtype=np.float64).reshape(-1)
     mean = float(np.sum(w_ref * nodes))
     second = float(np.sum(w_ref * nodes**2))
-    bad = abs(float(np.sum(w_ref)) - 1.0) > EH_MOMENT_TOL or abs(mean) > EH_MOMENT_TOL
+    bad = abs(float(np.sum(w_ref)) - 1.0) > tol or abs(mean) > tol
     if lat.standardize_var:
-        bad = bad or abs(second - 1.0) > EH_MOMENT_TOL
+        bad = bad or abs(second - 1.0) > tol
     if bad:
         warnings.warn(
             "The reference group's empirical histogram does not meet its identification "

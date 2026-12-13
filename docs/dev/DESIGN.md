@@ -1112,8 +1112,8 @@ data-independent shapes (§15.21).
     `"format": "flexpyirt.FitResult"`, `"schema_version"` (4 since the naming refactor of §15.46, 5 since bifactor models, §17.1, 6 since two-tier models, §17.2, 7 since sampling weights, §17.4; older versions are still read), and
     `"flexpyirt_version": flexpyirt.__version__`. `FitResult` stores `_method: BAEM` alongside
     `_model` and `_quadrature` so estimation settings round-trip as well. `from_json` calls
-    `check_x64()` at entry (raising `PrecisionError` when 64-bit floating point is disabled, since
-    scoring requires float64).
+    `check_precision()` at entry (since §44 it computes in the dtype of JAX's flag and no longer
+    raises `PrecisionError`).
 27. **Strict JSON and exact float64 round-tripping (M4)**:
     Serialization uses `json.dumps(..., allow_nan=False)` so output is always strict RFC 8259 JSON,
     and deserialization passes a rejecting `parse_constant` to `json.loads` so bare `NaN`/`Infinity`
@@ -4323,7 +4323,7 @@ two groups.
    `FlexpyirtWarning` and the `float64` run starts from `eta0` (then bit for bit the default).
    `FitResult.n_warmup_iter` counts the `float32` iterations; JSON schema 10 stores
    `method.warmup_dtype` and, when positive, `n_warmup_iter`. The `fit()` x64 check is unchanged
-   and no global config is touched; with `warmup_dtype=None` no `float32` code runs, so the
+   (since §44 the option needs the flag) and no global config is touched; with `warmup_dtype=None` no `float32` code runs, so the
    default is bit for bit unchanged.
 3. **Why the core needed no change.** The Core creates its arrays with the dtypes of its inputs
    (`dtype=prob.nodes.dtype`, `eta0.dtype`, Python scalars are weakly typed), so the whole EM
@@ -4769,7 +4769,7 @@ two groups.
    for minutes, and nothing was printed until they returned. EM runs entirely inside
    `lax.while_loop` (§4.6), so a Python loop cannot report its iterations.
 2. **Decision: a keyword `progress: bool = False`** on `fit()`, `dif()`, `dif_screen()`,
-   `model_parallel_analysis()` and `dimensionality()`. It is not a `BAEM` field: it changes
+   `model_parallel_analysis()`, `dimensionality()`, `m2()`, `item_fit()`, `person_fit()`, `bootstrap()`, `jsi()` and `screen_common_items()`. It is not a `BAEM` field: it changes
    only what is printed, not the estimate, and `BAEM` is stored in the result and its JSON.
    Output goes to `sys.stderr` (looked up at write time, so pytest's `capsys` and Jupyter's
    stream capture see it), one status line per task rewritten in place with `\r`, and ended by
@@ -4794,7 +4794,16 @@ two groups.
    `model_parallel_analysis()` reports the replication count; `dimensionality()` reports
    which diagnostic is running and passes `progress` on to `model_parallel_analysis()`.
    Inner `fit()` calls run with `progress=False`, so one task owns the line at a time.
-5. **Tests.** `tests/test_progress.py`: estimates are identical with and without progress, the
+5. **One-shot computations.** `m2()`, `item_fit()` and `person_fit()` have no loop to count, so the line names the
+   stage: for `m2()` the margins and Jacobian, the covariance of the margins per group, the
+   quadratic form and the null model; for `item_fit()` the expected tables, then S-X2 item by
+   item (and group), then the scoring for infit / outfit; for `person_fit()` the scoring, then the statistics. `bootstrap()` names the stage (drawing or
+   simulating each replicate, estimating them together or one by one, evaluating `statistic`)
+   with its replicate count, `jsi()` the item left out, and `screen_common_items()` the removal
+   step and the items kept. `bootstrap()` runs its body in `_bootstrap_impl` inside the status
+   line, so the warnings it raises name one more stack level.
+   `_m2.m2_statistic` takes the line (`None` prints nothing).
+6. **Tests.** `tests/test_progress.py`: estimates are identical with and without progress, the
    status and summary lines are printed (plain EM, SQUAREM, EH SQUAREM, DIF, parallel analysis),
    and a callback without a reporter is a no-op.
 
@@ -8197,7 +8206,100 @@ existing quadrature grid.
       correlation) and has no measured problem. The step is experimental like the rest, not in the
       README.
 
-## 44. Translating the user documentation: PO files and machine drafts
+## 44. Precision: float32 by the JAX flag, experimental 16-bit E-step, accelerator warning
+
+1. **Decision (owner, 2026-12-13).** `float64` is no longer required. GPU benchmarks (T4, L4,
+   `docs/performance.md` on its own branch) showed `float64` 2.5–12 times faster than the CPU on
+   large problems, while consumer GPUs and TPUs run `float32` far faster than `float64`; the owner
+   judged `float32` accurate enough in practice, with `float64` needed for the R mirt validation.
+   Choices made with the owner:
+   - **The precision follows JAX's flag.** flexpyirt computes in JAX's default float dtype:
+     `float64` with `jax_enable_x64`, `float32` without (JAX's own default). There is no `dtype`
+     argument; the library still never changes the flag (CLAUDE.md principle 4, reworded). So a
+     user who never sets the flag now gets `float32` where `fit()` raised `PrecisionError` before.
+     `PrecisionError` is no longer raised; the class stays importable.
+   - **Everything in the chosen precision.** EM, the log-likelihood, the standard errors and every
+     later tool (`score`, `m2`, `item_fit`, information, linking, simulation, bootstrap, JSON load)
+     run in the dtype of the flag *at the time of the call*. `FitResult.dtype` records the dtype of
+     the fit (JSON schema 18: top-level `dtype`, written only for `"float32"`, absent meaning
+     `"float64"`, so `float64` files are unchanged).
+   - **`PrecisionWarning`** (a `FlexpyirtWarning`) is emitted by `check_precision()`, which
+     replaces `check_x64()` at every public entry, **once per process**: (a) in 32-bit mode, saying
+     that the fit runs in `float32` and that the mirt validation applies to `float64`; (b) in
+     64-bit mode on any backend other than the CPU (`jax.default_backend() != "cpu"`, so GPUs
+     including A100/H100 and TPUs), recommending `float32`. Not filtered by device: the owner chose
+     one warning for every accelerator.
+   - **16-bit as an experimental option**, `BAEM(e_step_dtype="bfloat16" | "float16")` (item 4).
+2. **What changed to make `float32` work.** The Core already takes its dtypes from its inputs
+   (§29.3). The shell passed `dtype=jnp.float64` in 116 places (mostly `_compile.py`, `linking.py`);
+   these are now `dtype=float` (JAX's default float dtype: `float64` with the flag, so `float64`
+   results are bit for bit unchanged; `float32` without it, without JAX's truncation warning).
+   Constants below the `float32` range or resolution are dtype-aware: the `1e-300` log guards
+   (factor copulas, polychoric) use `_precision.tiny_floor(dtype)` (`1e-300` in `float64`, the
+   smallest normal number otherwise), `1 - 1e-16` is `1 - epsneg`, and the EH dual Newton
+   tolerance (`1e-13`, §15.34) and the post-fit EH moment check (`1e-8`) are raised to 100 and 1000
+   machine epsilons of the dtype when that is larger (never in `float64`). The SQUAREM EH moment
+   check (`< 1e-10`) still falls back to the EM step in `float32` (§29.3); other absolute
+   tolerances inside jitted loops only cost iterations. `BAEM(warmup_dtype="float32")` needs the
+   flag (in 32-bit mode both stages would be `float32`): `SpecificationError` otherwise.
+3. **Agreement of `float32` with `float64`** (CPU, `tol=1e-4`, 1200–2000 respondents, scratch
+   sweep): 2PL, 3PL with a prior, GRM, GPCM, two groups, EH, Davidian, SQUAREM and the sandwich
+   stopped at the same iteration as `float64` and agreed within $2\times10^{-6}$ (estimates),
+   $5\times10^{-6}$ relative (SEs) and $2\times10^{-7}$ relative (log-likelihood); a 2-factor
+   model stopped one iteration apart (170 vs 169) and agreed within $10^{-4}$ and $3\times10^{-3}$
+   relative SEs. `tests/test_precision.py` asserts estimates within $10^{-3}$, SEs within 1%
+   relative and log-likelihood within $10^{-6}$ relative on six models, and the scores, JSI and
+   polychoric correlations of the former `PrecisionError` tests within $10^{-4}$–$10^{-3}$.
+   Log-likelihood totals keep about 7 significant digits ($\pm0.03$ at $-4.5\times10^5$, §29.1),
+   enough for LR tests between models whose log-likelihoods differ by more than about 0.1; for
+   smaller differences and for reproducing mirt to many digits use `float64`.
+4. **16-bit E-step (experimental).** A whole-problem cast to `bfloat16` / `float16` fails: the
+   Newton M-step's `jnp.linalg.solve` (LU) accepts only `float32`/`float64`, and `float16` sums
+   overflow above 65504 (log-likelihoods are about $-10^5$). So only the pattern × item × node
+   products, the bulk of the work, are reduced: `CompiledProblem.e_step_dtype` (static) makes
+   `_core._contract` round the operands of the item part of the log joint (`_item_part`, both the
+   general and the rank-$D$ path) and of the expected counts (`_e_step_details`, the blocked
+   E-step) to the 16-bit dtype and accumulate in the problem's dtype
+   (`preferred_element_type`). For `float16` an operand with largest magnitude $m>2^{10}$ (a
+   pattern count) is divided by $m/2^{10}$ first and the result multiplied back. The M-step, the
+   latent distribution, the softmax and every other part stay in the dtype of the fit. After EM,
+   `loglik` and `log_posterior` are recomputed on the full-precision problem at the estimates
+   (and EH weights); the standard errors are computed on it as usual (the owner's sketch said "no
+   SEs", but they are full precision here, so they are kept). Measured on a 2PL, 5000 × 20, at
+   `tol=1e-4`: `float16` 28 iterations (24 in `float64`), estimates within $1.3\times10^{-3}$, SEs
+   within $5\times10^{-4}$ relative; `bfloat16` 77 iterations, within $1.7\times10^{-3}$ (with a
+   `float32` base, 435 iterations and $6\times10^{-3}$). So no floor on `tol` (the sketch's
+   $10^{-2}$) is imposed: EM converges at the default; the docstring states accuracy about
+   $10^{-3}$ (`float16`) and $10^{-2}$ (`bfloat16`) whatever `tol` is, and a non-converged run gets
+   the usual `ConvergenceWarning`. Emits `ExperimentalWarning`. Not with `warmup_dtype`,
+   `n_starts > 1`, item designs, bifactor / two-tier models (their E-step has its own
+   contractions) or adaptive QMC (`SpecificationError`); batched paths (`_fit_tables`, bootstrap
+   stacks) fit such methods one by one, and profile likelihoods drop the option. JSON schema 18:
+   method key `e_step_dtype`, written only when set. On a CPU it is slower; its value on
+   GPUs/TPUs is unmeasured.
+5. **Validation.** The mirt reference tests run in `float64` (the suite enables the flag in
+   `conftest.py`) and are unchanged. The `float32` tests switch the flag off around a fit.
+6. **Full-precision contractions (2026-12-13).** On Colab, `float32` fits were wrong on an NVIDIA
+   L4 and a TPU v5e but right on a T4. Examples: a 2PL with 20,000 × 40 respondents ended 14–18
+   (L4) and 38 (TPU) log-likelihood units from `float64`, against 0.03 on the T4. A 2PL fit took
+   35–39 iterations instead of 6. 2- and 3-factor models hit `max_iter`. Repeated fits differed.
+   The cause is JAX's default precision of `float32` `dot` / `matmul` / `einsum`. On Ampere and
+   later GPUs it uses TF32, which has a 10-bit mantissa, and on TPUs it uses bfloat16 passes. That
+   is an error of about $10^{-3}$ relative, far above the EM tolerance. The T4 (Turing) has no
+   TF32, and the CPU always computes in full precision. The fix is
+   `_precision.full_precision`, a decorator on every function that calls `check_precision()`. It
+   runs the function under `jax.default_matmul_precision("highest")` (`MATMUL_PRECISION`). The
+   setting is part of the jit cache key, so every kernel the call compiles or reuses uses
+   `HIGHEST`, and the user's global setting is restored on return. It has no effect on `float64`
+   or on the CPU, so the `float64` results are unchanged. With the 16-bit E-step the operands are
+   already 16-bit, and `HIGHEST` only keeps the accumulation in the problem's dtype. One
+   decorator is used, not `precision=` on each contraction, so that a new kernel cannot be
+   missed. `tests/test_precision.py` checks three things, because CPU CI cannot reproduce TF32:
+   every entry point carries the decorator; a `float32` kernel lowered under it has
+   `precision = [HIGHEST, HIGHEST]`; and `fit()` runs its EM under it. A later re-run of the
+   Colab benchmarks (L4, A100, TPU) confirms the fix on the hardware.
+
+## 45. Translating the user documentation: PO files and machine drafts
 
 1. **Goal.** `docs/` holds one language, English. The Japanese site is built from the English
    page and a translation memory, so no `X.ja.md` is committed for a translated page. A change to

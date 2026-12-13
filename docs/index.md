@@ -42,7 +42,7 @@ import pandas as pd
 
 from flexpyirt import Model, TwoPL, fit
 
-jax.config.update("jax_enable_x64", True)  # flexpyirt computes in 64-bit floating point
+jax.config.update("jax_enable_x64", True)  # 64-bit floating point (32-bit without this line)
 
 # Simulated 2PL responses: 1000 respondents, 10 items
 rng = np.random.default_rng(1)
@@ -65,9 +65,10 @@ print(res)
 FitResult(loglik=-6268.2427, n_params=20, n_obs=1000, converged in 16 iterations, se=oakes)
 ```
 
-flexpyirt computes in 64-bit floating point. The JAX setting belongs to you, so the library does not
-change it: enable it once before fitting, as in the first lines above (otherwise `fit()` raises
-`PrecisionError`).
+flexpyirt computes in the precision JAX runs in: 64-bit floating point when `jax_enable_x64` is on,
+as in the first lines above, and 32-bit otherwise (JAX's default). The JAX setting belongs to you, so
+the library does not change it. The comparisons with R mirt are made in 64-bit; 32-bit agrees with
+it to about the convergence tolerance on typical models and is much faster on most GPUs and TPUs.
 
 **Item parameters** are in `res.items`, with standard errors:
 

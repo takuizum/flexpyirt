@@ -24,7 +24,7 @@ import pandas as pd
 from flexpyirt import _equating
 from flexpyirt._compile import LATENT_ITEM
 from flexpyirt._equating import Form, FormFamily, FormTestlet
-from flexpyirt._precision import check_x64
+from flexpyirt._precision import check_precision, full_precision
 from flexpyirt.errors import ConvergenceWarning, SpecificationError
 from flexpyirt.items import ItemKernel
 from flexpyirt.linking import LinkResult, Sensitivity, _extract_item_table, _fitted_grid, delta_vcov
@@ -155,7 +155,7 @@ def _build_form(
     families = tuple(
         FormFamily(
             kernel=kernel,
-            params=jnp.asarray(np.stack([estimates[items[c]] for c in cols]), dtype=jnp.float64),
+            params=jnp.asarray(np.stack([estimates[items[c]] for c in cols]), dtype=float),
             columns=tuple(cols),
         )
         for kernel, cols in by_kernel.items()
@@ -164,8 +164,8 @@ def _build_form(
         families=families,
         n_items=len(items),
         max_categories=max(k.n_categories for k in kernels),
-        slope=jnp.asarray(slope, dtype=jnp.float64),
-        intercept=jnp.asarray(intercept, dtype=jnp.float64),
+        slope=jnp.asarray(slope, dtype=float),
+        intercept=jnp.asarray(intercept, dtype=float),
         testlets=_form_testlets(res, items, group),
     )
     group_index = [g for g, _ in res._model.resolved_groups()].index(group)
@@ -200,7 +200,7 @@ def _form_testlets(res: FitResult, items: list[str], group: str) -> tuple[FormTe
                 FormTestlet(
                     columns=columns,
                     copula=family,
-                    delta=jnp.asarray(deltas[name], dtype=jnp.float64),
+                    delta=jnp.asarray(deltas[name], dtype=float),
                 )
             )
     return tuple(out)
@@ -244,7 +244,7 @@ def _form_maker(res: FitResult, items: tuple[str, ...], group: str) -> Any:
             FormTestlet(
                 columns=columns,
                 copula=family,
-                delta=eta[fid] if fid >= 0 else jnp.asarray(value, dtype=jnp.float64),
+                delta=eta[fid] if fid >= 0 else jnp.asarray(value, dtype=float),
             )
             for columns, family, value, fid in testlet_parts
         )
@@ -303,11 +303,9 @@ def _equated_se(
     """
     make_new = _form_maker(new, new_spec.items, groups[0])
     make_old = _form_maker(old, old_spec.items, groups[1])
-    eta_new = jnp.asarray(new._eta, dtype=jnp.float64)
-    eta_old = jnp.asarray(old._eta, dtype=jnp.float64)
-    ab = jnp.asarray(
-        [float(new_spec.form.slope), float(new_spec.form.intercept)], dtype=jnp.float64
-    )
+    eta_new = jnp.asarray(new._eta, dtype=float)
+    eta_old = jnp.asarray(old._eta, dtype=float)
+    ab = jnp.asarray([float(new_spec.form.slope), float(new_spec.form.intercept)], dtype=float)
 
     def fn(e_new: jax.Array, e_old: jax.Array, c: jax.Array) -> jax.Array:
         out: jax.Array = equated_fn(make_new, make_old, e_new, e_old, c)
@@ -406,8 +404,8 @@ def _true_score_theta(spec: _FormSpec, scores: np.ndarray, role: str) -> np.ndar
     solution, residual, _ = _solve(
         form,
         jnp.asarray(targets),
-        jnp.full((n,), centre - half, dtype=jnp.float64),
-        jnp.full((n,), centre + half, dtype=jnp.float64),
+        jnp.full((n,), centre - half, dtype=float),
+        jnp.full((n,), centre + half, dtype=float),
         score_tol=_SCORE_TOL * (1.0 + spec.max_score),
         max_iter=_MAX_ITER,
     )
@@ -682,6 +680,7 @@ def _observed_score_equate(
     return _equating.equipercentile(f_new, g_old), f_new, g_old
 
 
+@full_precision
 def irt_equate(
     new: FitResult,
     old: FitResult,
@@ -771,15 +770,13 @@ def irt_equate(
 
     Raises
     ------
-    PrecisionError
-        If JAX is not configured for 64-bit floating point.
     SpecificationError
         For a multidimensional fit, unknown or duplicated items, a missing or unknown group, a
         ``link`` that is not a unidimensional ``LinkResult`` between these groups or that does not
         cover the new form's items, invalid ``population`` / ``synthetic_weight``, or (true-score
         method) a test characteristic curve that decreases.
     """
-    check_x64()
+    check_precision()
     # True-score equating uses the item parameters only (DESIGN.md §34.14).
     new = _require_fit(new, "new", allow_regression=method == "true_score")
     old = _require_fit(old, "old", allow_regression=method == "true_score")
@@ -886,6 +883,7 @@ def irt_equate(
     )
 
 
+@full_precision
 def score_distribution(
     res: FitResult, *, items: Iterable[str] | None = None, group: str | None = None
 ) -> pd.DataFrame:
@@ -916,13 +914,11 @@ def score_distribution(
 
     Raises
     ------
-    PrecisionError
-        If JAX is not configured for 64-bit floating point.
     SpecificationError
         For a multidimensional model, unknown or duplicated items, or a missing or unknown
         ``group``.
     """
-    check_x64()
+    check_precision()
     res = _require_fit(res, "res")
     spec = _build_form(
         res, _resolve_items(res, items, "items"), _resolve_group(res, group, "group")
@@ -963,9 +959,9 @@ def _conversion_se(
     by :func:`~flexpyirt.linking.delta_vcov`. Scores with an infinite :math:`\theta` get NaN.
     """
     make = _form_maker(res, spec.items, group)
-    eta = jnp.asarray(res._eta, dtype=jnp.float64)
+    eta = jnp.asarray(res._eta, dtype=float)
     a0, b0 = float(spec.form.slope), float(spec.form.intercept)
-    ab = jnp.asarray([a0, b0], dtype=jnp.float64)
+    ab = jnp.asarray([a0, b0], dtype=float)
     finite = np.isfinite(theta)
     scores = jnp.asarray(np.arange(theta.size, dtype=np.float64))
     theta0 = jnp.asarray(np.where(finite, theta, 0.0))
@@ -1029,6 +1025,7 @@ def _scale_theta(spec: _FormSpec, method: ScaleMethod) -> tuple[np.ndarray, np.n
     )
 
 
+@full_precision
 def scale_table(
     res: FitResult,
     *,
@@ -1113,15 +1110,13 @@ def scale_table(
 
     Raises
     ------
-    PrecisionError
-        If JAX is not configured for 64-bit floating point.
     SpecificationError
         For a multidimensional model, unknown or duplicated items, a missing or unknown
         ``group``, a non-positive ``slope``, ``lowest >= highest``, a negative ``n_digits``, a
         ``link`` that does not start from this form's group or items, ``se=True`` without the
         covariances it needs, or (``"true_score"``) a test characteristic curve that decreases.
     """
-    check_x64()
+    check_precision()
     res = _require_fit(res, "res")
     if method not in get_args(ScaleMethod):
         raise SpecificationError(

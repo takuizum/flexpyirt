@@ -107,15 +107,14 @@ def test_score_validation_errors(fitted_2pl: tuple[FitResult, pd.DataFrame]) -> 
 
 
 @pytest.mark.slow
-def test_score_raises_precision_error_without_x64() -> None:
-    """FitResult.score() checks float64 at entry and raises PrecisionError when x64 is off."""
+def test_score_runs_in_float32_without_x64() -> None:
+    """FitResult.score() runs in float32 when x64 is off (DESIGN.md §44) and agrees with float64."""
     code = textwrap.dedent(
         """
         import jax
         import numpy as np
         import pandas as pd
         import flexpyirt
-        from flexpyirt.errors import PrecisionError
 
         jax.config.update("jax_enable_x64", True)
         items = ["i1", "i2"]
@@ -129,16 +128,16 @@ def test_score_raises_precision_error_without_x64() -> None:
         table["free"] = False
         res = flexpyirt.fit(spec, df, table=table, se=None)
 
+        methods = ("EAP", "MAP", "ML", "WLE")
+        ref = {m: res.score(df.iloc[2:], method=m)["theta"].to_numpy() for m in methods}
+
         jax.config.update("jax_enable_x64", False)
         assert not jax.config.jax_enable_x64
-        for method in ("EAP", "MAP", "ML", "WLE", "PV"):
-            kwargs = {"key": jax.random.key(0)} if method == "PV" else {}
-            try:
-                res.score(df, method=method, **kwargs)
-            except PrecisionError as exc:
-                assert "jax_enable_x64" in str(exc)
-            else:
-                raise SystemExit(f"PrecisionError not raised for method={method!r}")
+        for method in methods:
+            got = res.score(df.iloc[2:], method=method)["theta"].to_numpy()
+            assert np.allclose(got, ref[method], rtol=0, atol=1e-4), (method, got, ref[method])
+        pv = res.score(df, method="PV", key=jax.random.key(0))
+        assert np.isfinite(pv.select_dtypes("number").to_numpy()).all()
         """
     )
     env = {**os.environ, "JAX_ENABLE_X64": "0", "JAX_PLATFORMS": "cpu"}

@@ -1,4 +1,4 @@
-"""Translate the user documentation with PO files (DESIGN.md §44).
+"""Translate the user documentation with PO files (DESIGN.md §45).
 
 ``docs/X.md`` is the English original. ``locale/ja/X.po`` is its translation memory: one entry per
 block (heading, paragraph, list item, quoted paragraph). The Japanese page is built from the two,

@@ -71,3 +71,5 @@ IRTorch は GRM と 3PL では Gauss–Hermite の点で発散するため、準
 flexpyirt はモデルの形ごとに、最初の呼び出しで JAX/XLA によるコンパイルをする。これに約 1 秒かかる。標準誤差を求めない 1 回限りの
 推定では R `mirt` のほうが速い。コンパイルの後は、標準誤差を求める場合も含めて、テストしたすべてのケースで flexpyirt のほうが速い
 （[Apple M5 での R mirt との比較](https://github.com/takuizum/flexpyirt/blob/main/benchmarks/results/2026-11-21-apple-m5.md)、`mirt` の `0.12×–0.60×` の時間）。
+
+CPU と GPU での実行時間や、大きいモデル・多次元モデルの実行時間は[計算速度](performance.ja.md)にある。

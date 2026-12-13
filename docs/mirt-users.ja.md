@@ -46,8 +46,8 @@ res.m2(data, group=group)
 
 始める前に知っておくこと:
 
-- **64 ビット浮動小数点を有効にする。** 最初の推定の前に `jax.config.update("jax_enable_x64", True)`。これがないと
-  `fit()` は `PrecisionError` を出す。
+- **mirt と合わせるなら 64 ビット浮動小数点を有効にする。** 最初の推定の前に `jax.config.update("jax_enable_x64", True)`。
+  これがないと flexpyirt は 32 ビット浮動小数点で計算し、mirt とは収束の許容誤差程度までしか一致しない（警告が 1 回出る）。
 - **カテゴリは 0 から始まる。** mirt はどんな整数の符号でも受け付けるが、flexpyirt は `0, 1, ..., K-1` を前提とする
   （1 から始まるデータは 1 を引く）。欠測は `NaN`。
 - **標準誤差は既定で計算する。** mirt は `SE = TRUE` としない限り計算しないが、flexpyirt は `se=None` としない限り Oakes の

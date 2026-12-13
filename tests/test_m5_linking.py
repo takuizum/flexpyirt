@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import os
 import subprocess
 import sys
 
@@ -1010,18 +1011,22 @@ def test_same_multigroup_fit_uses_joint_vcov(multigroup_anchor_fit: FitResult) -
 
 
 @pytest.mark.slow
-def test_link_requires_x64() -> None:
+def test_link_without_x64_checks_its_arguments() -> None:
+    # Without x64 link() runs in float32 (DESIGN.md §44): it gets as far as the argument checks.
     code = (
         "import flexpyirt\n"
-        "from flexpyirt.errors import PrecisionError\n"
+        "from flexpyirt.errors import SpecificationError\n"
         "try:\n"
         "    flexpyirt.link(None, None)\n"
-        "except PrecisionError:\n"
+        "except SpecificationError:\n"
         "    pass\n"
         "else:\n"
-        "    raise SystemExit('PrecisionError was not raised')\n"
+        "    raise SystemExit('SpecificationError was not raised')\n"
     )
-    proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+    env = {**os.environ, "JAX_ENABLE_X64": "0", "JAX_PLATFORMS": "cpu"}
+    proc = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=False, env=env
+    )
     assert proc.returncode == 0, proc.stderr + proc.stdout
 
 

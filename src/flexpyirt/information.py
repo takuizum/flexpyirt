@@ -17,7 +17,7 @@ import pandas as pd
 
 from flexpyirt import _core, _information
 from flexpyirt._compile import coerce_groups, compile_problem, item_side
-from flexpyirt._precision import check_x64
+from flexpyirt._precision import check_precision, full_precision
 from flexpyirt.errors import SpecificationError
 from flexpyirt.result import FitResult
 
@@ -272,6 +272,7 @@ def _composite_se(matrices: np.ndarray, direction: np.ndarray) -> np.ndarray:
     return out
 
 
+@full_precision
 def item_information(
     res: FitResult, theta: Any, *, direction: Any = None, group: str | None = None
 ) -> pd.DataFrame:
@@ -325,13 +326,11 @@ def item_information(
 
     Raises
     ------
-    PrecisionError
-        If JAX is not configured for 64-bit floating point.
     SpecificationError
         For a missing or unknown ``group``, an invalid ``theta``, or a ``direction`` that is
         missing (multidimensional), given (unidimensional), of the wrong length or zero.
     """
-    check_x64()
+    check_precision()
     _require_fit(res, "item_information()")
     group_index = _resolve_group(res, group, "item_information()")
     values, index = _coerce_theta_points(res, theta)
@@ -342,6 +341,7 @@ def item_information(
     )
 
 
+@full_precision
 def test_information(
     res: FitResult, theta: Any, *, direction: Any = None, group: str | None = None
 ) -> pd.DataFrame:
@@ -386,12 +386,10 @@ def test_information(
 
     Raises
     ------
-    PrecisionError
-        If JAX is not configured for 64-bit floating point.
     SpecificationError
         As :func:`item_information`.
     """
-    check_x64()
+    check_precision()
     _require_fit(res, "test_information()")
     group_index = _resolve_group(res, group, "test_information()")
     values, index = _coerce_theta_points(res, theta)
@@ -411,6 +409,7 @@ def test_information(
 test_information.__test__ = False  # type: ignore[attr-defined]
 
 
+@full_precision
 def information_matrix(
     res: FitResult, theta: Any, *, item: str | None = None, group: str | None = None
 ) -> np.ndarray:
@@ -448,12 +447,10 @@ def information_matrix(
 
     Raises
     ------
-    PrecisionError
-        If JAX is not configured for 64-bit floating point.
     SpecificationError
         For a missing or unknown ``group``, an invalid ``theta`` or an unknown ``item``.
     """
-    check_x64()
+    check_precision()
     _require_fit(res, "information_matrix()")
     group_index = _resolve_group(res, group, "information_matrix()")
     values, _ = _coerce_theta_points(res, theta)
@@ -466,6 +463,7 @@ def information_matrix(
     return matrices[:, names.index(item)].copy()
 
 
+@full_precision
 def expected_score(res: FitResult, theta: Any, *, group: str | None = None) -> pd.DataFrame:
     r"""Return the expected item scores and the test characteristic curve.
 
@@ -493,12 +491,10 @@ def expected_score(res: FitResult, theta: Any, *, group: str | None = None) -> p
 
     Raises
     ------
-    PrecisionError
-        If JAX is not configured for 64-bit floating point.
     SpecificationError
         For a missing or unknown ``group``, an invalid ``theta``, or an item named ``total``.
     """
-    check_x64()
+    check_precision()
     _require_fit(res, "expected_score()")
     names = list(res._model.item_names)
     if "total" in names:
@@ -531,6 +527,7 @@ def _marginal_reliability(res: FitResult) -> list[float]:
     return out
 
 
+@full_precision
 def reliability(
     res: FitResult,
     data: Any = None,
@@ -585,13 +582,11 @@ def reliability(
 
     Raises
     ------
-    PrecisionError
-        If JAX is not configured for 64-bit floating point.
     SpecificationError
         For a multidimensional model, a latent distribution other than ``Normal``, or
         ``group`` / ``item_names`` without ``data``.
     """
-    check_x64()
+    check_precision()
     _require_unidimensional(res, "reliability()")
     _require_normal(res, "reliability()")
     _require_population(res, "reliability()")
@@ -621,6 +616,7 @@ def reliability(
     return pd.DataFrame(columns)
 
 
+@full_precision
 def summed_score_table(res: FitResult) -> pd.DataFrame:
     r"""Return the summed-score EAP table and the model-implied summed-score distribution.
 
@@ -651,12 +647,10 @@ def summed_score_table(res: FitResult) -> pd.DataFrame:
 
     Raises
     ------
-    PrecisionError
-        If JAX is not configured for 64-bit floating point.
     SpecificationError
         For a multidimensional model or a latent distribution other than ``Normal``.
     """
-    check_x64()
+    check_precision()
     _require_unidimensional(res, "summed_score_table()")
     _require_normal(res, "summed_score_table()")
     _require_population(res, "summed_score_table()")

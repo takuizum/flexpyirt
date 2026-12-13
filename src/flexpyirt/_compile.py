@@ -1968,8 +1968,8 @@ def _coupled_blocks(
         blocks.append(
             CoupledBlock(
                 slot_free_index=jnp.asarray(fids, dtype=jnp.int32),
-                slot_lower=jnp.asarray([slot_bounds[v][0] for v in fids], dtype=jnp.float64),
-                slot_upper=jnp.asarray([slot_bounds[v][1] for v in fids], dtype=jnp.float64),
+                slot_lower=jnp.asarray([slot_bounds[v][0] for v in fids], dtype=float),
+                slot_upper=jnp.asarray([slot_bounds[v][1] for v in fids], dtype=float),
                 members=tuple(members),
                 testlets=tuple(in_component),
             )
@@ -2111,19 +2111,19 @@ def _bifactor_block(
     embedded = np.zeros((n_prim, n_factors))
     embedded[:, :n_primary] = primary
     block = BifactorBlock(
-        block_nodes=jnp.asarray(block_nodes, dtype=jnp.float64),
-        primary_nodes=jnp.asarray(primary, dtype=jnp.float64),
-        primary_base=jnp.asarray(primary_base, dtype=jnp.float64),
-        nodes_1d=jnp.asarray(axis, dtype=jnp.float64),
-        base_1d=jnp.asarray(quad.base_log_weights(1), dtype=jnp.float64),
+        block_nodes=jnp.asarray(block_nodes, dtype=float),
+        primary_nodes=jnp.asarray(primary, dtype=float),
+        primary_base=jnp.asarray(primary_base, dtype=float),
+        nodes_1d=jnp.asarray(axis, dtype=float),
+        base_1d=jnp.asarray(quad.base_log_weights(1), dtype=float),
         family_block=family_block,
         n_specific=n_specific,
         n_primary=n_primary,
     )
     return (
         block,
-        jnp.asarray(embedded, dtype=jnp.float64),
-        jnp.asarray(primary_base, dtype=jnp.float64),
+        jnp.asarray(embedded, dtype=float),
+        jnp.asarray(primary_base, dtype=float),
     )
 
 
@@ -2243,15 +2243,15 @@ def _copula_blocks(
             )
         blocks.append(
             CopulaBlock(
-                incidence=jnp.asarray(incidence, dtype=jnp.float64),
+                incidence=jnp.asarray(incidence, dtype=float),
                 pattern_index=jnp.asarray(np.ravel(pattern_index), dtype=jnp.int32),
                 sub_patterns=jnp.asarray(unique, dtype=jnp.int32),
                 member_columns=jnp.asarray(cols, dtype=jnp.int32),
-                fixed_delta=jnp.asarray(delta_values, dtype=jnp.float64),
+                fixed_delta=jnp.asarray(delta_values, dtype=float),
                 delta_free_index=jnp.asarray(located.delta_free_ids, dtype=jnp.int32),
                 slot_free_index=jnp.asarray(slot_fid, dtype=jnp.int32),
-                slot_lower=jnp.asarray([slot_bounds[v][0] for v in slot_fid], dtype=jnp.float64),
-                slot_upper=jnp.asarray([slot_bounds[v][1] for v in slot_fid], dtype=jnp.float64),
+                slot_lower=jnp.asarray([slot_bounds[v][0] for v in slot_fid], dtype=float),
+                slot_upper=jnp.asarray([slot_bounds[v][1] for v in slot_fid], dtype=float),
                 member_family=tuple(f for f, _ in located.items),
                 member_position=tuple(pos for _, pos in located.items),
                 copula=family,
@@ -2293,9 +2293,7 @@ def compile_problem(
     pat_covariates = (
         None
         if covariates is None
-        else jnp.asarray(
-            pattern_covariates(covariates, inverse, patterns.shape[0]), dtype=jnp.float64
-        )
+        else jnp.asarray(pattern_covariates(covariates, inverse, patterns.shape[0]), dtype=float)
     )
     n_free = int(table["free_id"].max()) + 1 if table["free"].any() else 0
     eta0 = np.zeros(n_free)
@@ -2391,12 +2389,12 @@ def compile_problem(
         families.append(
             FamilyBlock(
                 columns=jnp.asarray(cols, dtype=jnp.int32),
-                fixed_values=jnp.asarray(fixed, dtype=jnp.float64),
+                fixed_values=jnp.asarray(fixed, dtype=float),
                 free_index=jnp.asarray(free_index),
                 local_index=jnp.asarray(local_index),
                 slot_free_index=jnp.asarray(slot_free),
-                slot_lower=jnp.asarray(slot_lo, dtype=jnp.float64),
-                slot_upper=jnp.asarray(slot_hi, dtype=jnp.float64),
+                slot_lower=jnp.asarray(slot_lo, dtype=float),
+                slot_upper=jnp.asarray(slot_hi, dtype=float),
                 kernel=k,
                 invariant=invariant_items(local_index, fixed),
                 # Real pattern rows only: padding rows are category 0 with count 0.
@@ -2425,8 +2423,8 @@ def compile_problem(
         reduction, nodes, node_log_base = _bifactor_block(model, quad, families)
     else:
         reduction = None
-        nodes = jnp.asarray(quad.grid(model.n_factors), dtype=jnp.float64)
-        node_log_base = jnp.asarray(quad.base_log_weights(model.n_factors), dtype=jnp.float64)
+        nodes = jnp.asarray(quad.grid(model.n_factors), dtype=float)
+        node_log_base = jnp.asarray(quad.base_log_weights(model.n_factors), dtype=float)
     resolved = model.resolved_groups()
     if model.is_empirical_histogram and quad.kind != "equispaced":
         raise SpecificationError(
@@ -2449,14 +2447,14 @@ def compile_problem(
                     f"min_weight * n_points < 1 (n_points={quad.n_points})."
                 )
             min_w_list.append(mw)
-        min_w_arr = jnp.asarray(min_w_list, dtype=jnp.float64)
+        min_w_arr = jnp.asarray(min_w_list, dtype=float)
         if eh_weights is not None:
             w_arr = np.asarray(eh_weights, dtype=np.float64)
             if w_arr.shape != (n_groups, quad.n_points):
                 raise SpecificationError(
                     f"eh_weights must have shape ({n_groups}, {quad.n_points}), got {w_arr.shape}."
                 )
-            eh_w = jnp.asarray(w_arr, dtype=jnp.float64)
+            eh_w = jnp.asarray(w_arr, dtype=float)
         else:
             base = jnp.exp(-0.5 * nodes[:, 0] ** 2)
             eh_w = jnp.stack([eh_project_floor(base, min_w_arr[g]) for g in range(n_groups)])
@@ -2469,10 +2467,10 @@ def compile_problem(
                 "use a Normal latent distribution."
             )
         latent = LatentBlock(
-            fixed_values=jnp.zeros((n_groups, 2), dtype=jnp.float64),
+            fixed_values=jnp.zeros((n_groups, 2), dtype=float),
             free_index=jnp.full((n_groups, 2), -1, dtype=jnp.int32),
-            lower=jnp.full((n_groups, 2), -jnp.inf, dtype=jnp.float64),
-            upper=jnp.full((n_groups, 2), jnp.inf, dtype=jnp.float64),
+            lower=jnp.full((n_groups, 2), -jnp.inf, dtype=float),
+            upper=jnp.full((n_groups, 2), jnp.inf, dtype=float),
             eh_weights=eh_w,
             eh_min_weight=min_w_arr,
             is_eh=True,
@@ -2487,12 +2485,12 @@ def compile_problem(
             [[lookup[(g, LATENT_ITEM, p)][:4] for p in lat_params] for g in groups], dtype=float
         )
         latent = LatentBlock(
-            fixed_values=jnp.asarray(lat_vals[:, :, 0], dtype=jnp.float64),
+            fixed_values=jnp.asarray(lat_vals[:, :, 0], dtype=float),
             free_index=jnp.asarray(lat_vals[:, :, 1].astype(np.int32)),
-            lower=jnp.asarray(lat_vals[:, :, 2], dtype=jnp.float64),
-            upper=jnp.asarray(lat_vals[:, :, 3], dtype=jnp.float64),
-            eh_weights=jnp.ones((n_groups, 1), dtype=jnp.float64),
-            eh_min_weight=jnp.zeros((n_groups,), dtype=jnp.float64),
+            lower=jnp.asarray(lat_vals[:, :, 2], dtype=float),
+            upper=jnp.asarray(lat_vals[:, :, 3], dtype=float),
+            eh_weights=jnp.ones((n_groups, 1), dtype=float),
+            eh_min_weight=jnp.zeros((n_groups,), dtype=float),
             is_eh=False,
             standardize_mean=False,
             standardize_var=False,
@@ -2506,12 +2504,12 @@ def compile_problem(
             [[lookup[(g, LATENT_ITEM, p)][:4] for p in lat_params] for g in groups], dtype=float
         )
         latent = LatentBlock(
-            fixed_values=jnp.asarray(lat_vals[:, :, 0], dtype=jnp.float64),
+            fixed_values=jnp.asarray(lat_vals[:, :, 0], dtype=float),
             free_index=jnp.asarray(lat_vals[:, :, 1].astype(np.int32)),
-            lower=jnp.asarray(lat_vals[:, :, 2], dtype=jnp.float64),
-            upper=jnp.asarray(lat_vals[:, :, 3], dtype=jnp.float64),
-            eh_weights=jnp.ones((n_groups, 1), dtype=jnp.float64),
-            eh_min_weight=jnp.zeros((n_groups,), dtype=jnp.float64),
+            lower=jnp.asarray(lat_vals[:, :, 2], dtype=float),
+            upper=jnp.asarray(lat_vals[:, :, 3], dtype=float),
+            eh_weights=jnp.ones((n_groups, 1), dtype=float),
+            eh_min_weight=jnp.zeros((n_groups,), dtype=float),
             is_eh=False,
             standardize_mean=False,
             standardize_var=False,
@@ -2536,16 +2534,16 @@ def compile_problem(
             lat_upper = flat[reg_rows, 3]
             regression = {
                 "regression_slots": jnp.asarray(reg_slots, dtype=jnp.int32),
-                "regression_lower": jnp.asarray(lat_lower, dtype=jnp.float64),
-                "regression_upper": jnp.asarray(lat_upper, dtype=jnp.float64),
+                "regression_lower": jnp.asarray(lat_lower, dtype=float),
+                "regression_upper": jnp.asarray(lat_upper, dtype=float),
             }
         latent = LatentBlock(
-            fixed_values=jnp.asarray(lat_vals[:, :, 0], dtype=jnp.float64),
+            fixed_values=jnp.asarray(lat_vals[:, :, 0], dtype=float),
             free_index=jnp.asarray(lat_vals[:, :, 1].astype(np.int32)),
-            lower=jnp.asarray(lat_vals[:, :, 2], dtype=jnp.float64),
-            upper=jnp.asarray(lat_vals[:, :, 3], dtype=jnp.float64),
-            eh_weights=jnp.ones((n_groups, 1), dtype=jnp.float64),
-            eh_min_weight=jnp.zeros((n_groups,), dtype=jnp.float64),
+            lower=jnp.asarray(lat_vals[:, :, 2], dtype=float),
+            upper=jnp.asarray(lat_vals[:, :, 3], dtype=float),
+            eh_weights=jnp.ones((n_groups, 1), dtype=float),
+            eh_min_weight=jnp.zeros((n_groups,), dtype=float),
             is_eh=False,
             standardize_mean=False,
             standardize_var=False,
@@ -2555,8 +2553,8 @@ def compile_problem(
         )
     priors_block = PriorBlock(
         kind=jnp.asarray(prior_kind, dtype=jnp.int32),
-        param1=jnp.asarray(prior_p1, dtype=jnp.float64),
-        param2=jnp.asarray(prior_p2, dtype=jnp.float64),
+        param1=jnp.asarray(prior_p1, dtype=float),
+        param2=jnp.asarray(prior_p2, dtype=float),
     )
     blocks = (
         build_group_blocks(pat_groups[:n_patterns], n_groups, patterns.shape[0])
@@ -2572,7 +2570,7 @@ def compile_problem(
     copulas = _copula_blocks(model, patterns, lookup, family_slots, testlet_slots, slot_bounds)
     problem = CompiledProblem(
         y=jnp.asarray(family_patterns, dtype=jnp.int32),
-        counts=jnp.asarray(counts, dtype=jnp.float64),
+        counts=jnp.asarray(counts, dtype=float),
         group=jnp.asarray(pat_groups, dtype=jnp.int32),
         nodes=nodes,
         node_log_base=node_log_base,

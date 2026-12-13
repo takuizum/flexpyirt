@@ -34,7 +34,8 @@ from flexpyirt._compile import (
     eh_param_count,
 )
 from flexpyirt._json import dump_fit_result, load_fit_result
-from flexpyirt._precision import check_x64
+from flexpyirt._precision import check_precision, float_dtype, full_precision
+from flexpyirt._progress import ProgressLine, check_progress, progress_line
 from flexpyirt.errors import FlexpyirtWarning, SpecificationError
 from flexpyirt.items import ItemKernel, irt_dependency_indices, irt_names, irt_thresholds
 from flexpyirt.latent import (
@@ -111,7 +112,7 @@ def _mixture_derived(
     autodiff; Oehlert, 1992). SEs are NaN without ``vcov``.
     """
     k = (len(names) + 1) // 3
-    vals, jac = _mixture_val_and_jac(jnp.asarray(est, dtype=jnp.float64))
+    vals, jac = _mixture_val_and_jac(jnp.asarray(est, dtype=float))
     vals_np = np.asarray(vals, dtype=float)
     jac_np = np.asarray(jac, dtype=float)
     free = fids >= 0
@@ -163,7 +164,7 @@ def _delta_irt_thresholds(
     variance; if no parameter entering :math:`g_m` is free, or ``vcov`` is ``None``, the SE is
     NaN). Casella & Berger (2002); Oehlert (1992).
     """
-    vals_j, jac_j = _irt_val_and_jac(kernel)(jnp.asarray(xi, dtype=jnp.float64))
+    vals_j, jac_j = _irt_val_and_jac(kernel)(jnp.asarray(xi, dtype=float))
     b_vals = np.asarray(vals_j, dtype=float)
     jac = np.asarray(jac_j, dtype=float)
     b_ses = np.full(b_vals.shape, np.nan, dtype=float)
@@ -339,6 +340,9 @@ class FitResult:
         Number of iterations of the ``float32`` warmup of ``BAEM(warmup_dtype="float32")``
         (0 without warmup). They are not counted in ``n_iter``, ``n_em_evaluations`` or
         ``history``, which describe the ``float64`` stage that produced the estimates.
+    dtype : {"float64", "float32"}
+        Floating-point precision of the fit: ``"float64"`` when JAX ran with
+        ``jax_enable_x64``, else ``"float32"`` (DESIGN.md §44).
 
     Notes
     -----
@@ -373,6 +377,7 @@ class FitResult:
     _item_design: pd.DataFrame | None = field(default=None, repr=False)
     _design_vcov: np.ndarray | None = field(default=None, repr=False)
     _rotation: Any = field(default=None, repr=False)
+    _dtype: str = field(default_factory=float_dtype, repr=False)
 
     @property
     def starts(self) -> pd.DataFrame | None:
@@ -393,6 +398,15 @@ class FitResult:
         if self._n_clusters is not None:
             return f"{self.se_method} (cluster-robust, {self._n_clusters} clusters)"
         return self.se_method
+
+    @property
+    def dtype(self) -> str:
+        """Floating-point precision of the fit, ``"float64"`` or ``"float32"`` (DESIGN.md §44).
+
+        It is the precision JAX ran in (``jax_enable_x64`` on or off). Methods called later
+        compute in the precision JAX runs in at that time.
+        """
+        return self._dtype
 
     @property
     def n_warmup_iter(self) -> int:
@@ -757,6 +771,7 @@ class FitResult:
 
     # ---- scoring -----------------------------------------------------------------------------
 
+    @full_precision
     def score(
         self,
         data: Any,
@@ -841,15 +856,13 @@ class FitResult:
 
         Raises
         ------
-        PrecisionError
-            If JAX is not configured for 64-bit floating point.
         SpecificationError
             If ``method`` is unknown, ``key`` is missing or invalid for ``"PV"``, ``key`` is
             supplied for a non-PV method, ``n_draws`` is not a positive integer, or
             ``method="EAPsum"`` is used with a multidimensional model or a latent distribution
             other than ``Normal``.
         """
-        check_x64()
+        check_precision()
         if method not in _SCORE_METHODS:
             raise SpecificationError(
                 f"Unsupported scoring method {method!r}; use one of {_SCORE_METHODS}."
@@ -1045,6 +1058,7 @@ class FitResult:
             cols[f"se_{f}"] = se[:, i]
         return pd.DataFrame(cols, index=index)
 
+    @full_precision
     def item_fit(
         self,
         data: Any,
@@ -1055,6 +1069,7 @@ class FitResult:
         group: Any = None,
         item_names: list[str] | None = None,
         covariates: Any = None,
+        progress: bool = False,
     ) -> pd.DataFrame:
         r"""Item fit statistics: Orlando–Thissen S-X2 and infit / outfit (DESIGN.md §15.40, §25).
 
@@ -1123,6 +1138,9 @@ class FitResult:
             Latent-regression covariates of each respondent (required for a model from
             :meth:`Model.with_latent_regression`, as in :func:`fit`); every respondent's own
             prior is used.
+        progress : bool, default False
+            If ``True``, show on ``sys.stderr`` which statistic and item is being computed
+            (one line rewritten in place), then a summary line. The table is unchanged.
 
         Returns
         -------
@@ -1134,8 +1152,6 @@ class FitResult:
 
         Raises
         ------
-        PrecisionError
-            If JAX is not configured for 64-bit floating point.
         SpecificationError
             For an unknown or empty ``statistics``; for S-X2: bifactor, two-tier,
             multiple-group multidimensional, ``EmpiricalHistogram``, ``DavidianCurve`` or
@@ -1143,15 +1159,49 @@ class FitResult:
             item with an unobserved category (within a group); for infit / outfit:
             multidimensional models or a ``method`` other than EAP, MAP, ML or WLE.
         """
-        check_x64()
+        check_precision()
+        check_progress(progress)
         self._require_unweighted("item_fit()")
         stats = _check_statistics(statistics, _ITEM_FIT_STATISTICS, "item_fit()")
+        with progress_line("Item fit", enabled=progress) as line:
+            table = self._item_fit_table(
+                data,
+                stats=stats,
+                method=method,
+                min_cell=min_cell,
+                group=group,
+                item_names=item_names,
+                covariates=covariates,
+                line=line,
+            )
+            line.close("done")
+        return table
+
+    def _item_fit_table(
+        self,
+        data: Any,
+        *,
+        stats: tuple[str, ...],
+        method: ScoreMethod,
+        min_cell: float,
+        group: Any,
+        item_names: list[str] | None,
+        covariates: Any,
+        line: ProgressLine,
+    ) -> pd.DataFrame:
+        """Build the table of :meth:`item_fit`; ``line`` reports the statistic and item (§33)."""
         table = None
         if "s_x2" in stats:
             table = self._s_x2(
-                data, min_cell=min_cell, group=group, item_names=item_names, covariates=covariates
+                data,
+                min_cell=min_cell,
+                group=group,
+                item_names=item_names,
+                covariates=covariates,
+                line=line,
             )
         if "infit" in stats or "outfit" in stats:
+            line.update(f"infit / outfit, scoring respondents ({method})", force=True)
             residual = self._residual_item_fit(
                 data, method=method, group=group, item_names=item_names, covariates=covariates
             )
@@ -1172,6 +1222,7 @@ class FitResult:
         group: Any,
         item_names: list[str] | None,
         covariates: Any = None,
+        line: ProgressLine | None = None,
     ) -> pd.DataFrame:
         """S-X2 table of :meth:`item_fit` (DESIGN.md §15.40; latent regression §34.14)."""
         model = self._model
@@ -1196,6 +1247,8 @@ class FitResult:
         codes, group_names = coerce_groups(group, model, y.shape[0], require_all=False)
         n_categories = [m.kernel.n_categories for _, m in model.items]
         x = coerce_covariates(covariates, model, y.shape[0])
+        if line is not None:
+            line.update("S-X2, expected tables", force=True)
         compiled = compile_problem(model, y, codes, self.parameters, self._quadrature, covariates=x)
         prob = compiled.problem
         eta = jnp.asarray(self._eta)
@@ -1256,6 +1309,9 @@ class FitResult:
                 for item in members
             }
             for j, (name, _) in enumerate(model.items):
+                if line is not None:
+                    where = f", group {g_name!r}" if model.is_multigroup else ""
+                    line.update(f"S-X2, item {j + 1}/{len(model.items)}{where}")
                 o, e = _itemfit.collapse_cells(observed[j], expected[j] * n_s[:, None], min_cell)
                 n_free_item = int(params.loc[in_group & (params["item"] == name), "free"].sum())
                 n_free_item += own_delta.get(name, 0)
@@ -1266,6 +1322,7 @@ class FitResult:
                 rows.append({"group": g_name, **row} if model.is_multigroup else row)
         return pd.DataFrame(rows)
 
+    @full_precision
     def person_fit(
         self,
         data: Any,
@@ -1275,6 +1332,7 @@ class FitResult:
         item_names: list[str] | None = None,
         statistics: PersonFitStatistic | Sequence[PersonFitStatistic] = ("lz", "infit", "outfit"),
         covariates: Any = None,
+        progress: bool = False,
     ) -> pd.DataFrame:
         r"""Person fit: :math:`l_z`, :math:`l_z^*` and person infit / outfit (DESIGN.md §25).
 
@@ -1336,6 +1394,10 @@ class FitResult:
             Latent-regression covariates of each respondent (required for a model from
             :meth:`Model.with_latent_regression`, as in :func:`fit`); every respondent's own
             prior is used.
+        progress : bool, default False
+            If ``True``, show on ``sys.stderr`` whether the respondents are being scored or the
+            statistics computed (one line rewritten in place), then a summary line. The table is
+            unchanged.
 
         Returns
         -------
@@ -1348,23 +1410,29 @@ class FitResult:
 
         Raises
         ------
-        PrecisionError
-            If JAX is not configured for 64-bit floating point.
         SpecificationError
             For an unknown or empty ``statistics``, a multidimensional model, a ``method``
             other than EAP, MAP, ML or WLE (or one :meth:`score` rejects for this model), or
             ``"lz_star"`` with ``method="EAP"``.
         """
-        check_x64()
+        check_precision()
+        check_progress(progress)
         stats = _check_statistics(statistics, _PERSON_FIT_STATISTICS, "person_fit()")
         if "lz_star" in stats and method not in _LZ_STAR_CORRECTION:
             raise SpecificationError(
                 f"'lz_star' corrects for an ML, MAP or WLE ability estimate; method={method!r} "
                 "has no estimating equation (use method='ML', 'MAP' or 'WLE')."
             )
-        theta, per_row, _, _ = self._residual_rows(
-            data, method=method, group=group, item_names=item_names, covariates=covariates
-        )
+        with progress_line("Person fit", enabled=progress) as line:
+            theta, per_row, _, _ = self._residual_rows(
+                data,
+                method=method,
+                group=group,
+                item_names=item_names,
+                covariates=covariates,
+                line=line,
+            )
+            line.close("done")
         out: dict[str, np.ndarray] = {"theta": theta}
         if "lz" in stats:
             out["lz"] = per_row["lz"]
@@ -1391,6 +1459,7 @@ class FitResult:
         item_names: list[str] | None,
         theta: np.ndarray | None = None,
         covariates: Any = None,
+        line: ProgressLine | None = None,
     ) -> tuple[np.ndarray, dict[str, np.ndarray], np.ndarray, list[Any]]:
         """Ability estimates and per-row person-fit quantities (DESIGN.md §25).
 
@@ -1412,10 +1481,14 @@ class FitResult:
         y = coerce_responses(data, model, item_names=item_names)
         x = coerce_covariates(covariates, model, y.shape[0])
         if theta is None:
+            if line is not None:
+                line.update(f"scoring respondents ({method})", force=True)
             theta = self.score(
                 data, method=method, group=group, item_names=item_names, covariates=x
             )["theta"].to_numpy()
         theta = np.asarray(theta, dtype=np.float64)
+        if line is not None:
+            line.update("person statistics", force=True)
         codes, group_names = coerce_groups(group, model, y.shape[0], require_all=False)
         # With covariates, rows merge only with equal covariates, so that each pattern has one
         # estimate (DESIGN.md §34.14).
@@ -1504,7 +1577,7 @@ class FitResult:
             # too (``_family_nodes``; DESIGN.md §17.3).
             prob = replace(
                 prob,
-                nodes=jnp.asarray(nodes, dtype=jnp.float64).reshape(-1, n_factors),
+                nodes=jnp.asarray(nodes, dtype=float).reshape(-1, n_factors),
                 reduction=None,
             )
         log_probs = _core._item_log_probs(prob, jnp.asarray(self._eta))
@@ -1547,9 +1620,9 @@ class FitResult:
         latent = self.latent.iloc[0]
         k_theta, k_unif = jax.random.split(key)
         theta = float(latent["mean"]) + np.sqrt(float(latent["var"])) * np.asarray(
-            jax.random.normal(k_theta, (n,), dtype=jnp.float64)
+            jax.random.normal(k_theta, (n,), dtype=float)
         )
-        unif = np.asarray(jax.random.uniform(k_unif, (n, n_items), dtype=jnp.float64))
+        unif = np.asarray(jax.random.uniform(k_unif, (n, n_items), dtype=float))
         prob = self._compiled_for(np.zeros((1, n_items), dtype=np.int64))
         traces = self._traces(prob, theta)
         out = np.empty((n, n_items), dtype=np.float64)
@@ -1559,6 +1632,7 @@ class FitResult:
         out[missing] = np.nan
         return out
 
+    @full_precision
     def local_dependence(
         self,
         data: Any,
@@ -1619,14 +1693,12 @@ class FitResult:
 
         Raises
         ------
-        PrecisionError
-            If JAX is not configured for 64-bit floating point.
         SpecificationError
             For invalid data or group labels.
         """
         from flexpyirt.dimensionality import LocalDependenceResult
 
-        check_x64()
+        check_precision()
         self._require_unweighted("local_dependence()")
         model = self._model
         model.require_unidimensional_copulas("local_dependence()")
@@ -1756,6 +1828,7 @@ class FitResult:
         batch_size: int | None = None,
         weights: Any = None,
         cluster: Any = None,
+        progress: bool = False,
     ) -> BootstrapResult:
         r"""Bootstrap the fit; see :func:`flexpyirt.bootstrap.bootstrap` (DESIGN.md §36).
 
@@ -1766,7 +1839,8 @@ class FitResult:
         distribution and :math:`p`-value (Efron & Tibshirani, 1993; Tollenaar & Mooijaart,
         2003). ``statistic(fit, data)`` gets each replicate's fit and responses. With sampling
         weights or clusters (``weights=``, ``cluster=``, the fit's own), the nonparametric
-        bootstrap is the design-based rescaling bootstrap (Rao, Wu & Yue, 1992).
+        bootstrap is the design-based rescaling bootstrap (Rao, Wu & Yue, 1992). With
+        ``progress=True`` the stage and replicate count are shown on ``sys.stderr``.
         """
         self._require_unrotated("bootstrap()")
         from flexpyirt.bootstrap import bootstrap
@@ -1784,6 +1858,7 @@ class FitResult:
             batch_size=batch_size,
             weights=weights,
             cluster=cluster,
+            progress=progress,
         )
 
     @property
@@ -1982,6 +2057,7 @@ class FitResult:
             cluster=cluster,
         )
 
+    @full_precision
     def jsi(
         self,
         data: Any,
@@ -1992,6 +2068,7 @@ class FitResult:
         tol: float = 1e-8,
         max_iter: int = 100,
         covariates: Any = None,
+        progress: bool = False,
     ) -> JSIResult:
         r"""Jackknife slope index (Edwards, Houts & Cai, 2018; DESIGN.md §16.17).
 
@@ -2052,6 +2129,9 @@ class FitResult:
             Latent-regression covariates of each respondent (required for a model from
             :meth:`Model.with_latent_regression`, as in :func:`fit`); every respondent's own
             prior is used.
+        progress : bool, default False
+            If ``True``, show on ``sys.stderr`` which item is being left out (one line rewritten
+            in place), then a summary line. The result is unchanged.
 
         Returns
         -------
@@ -2059,8 +2139,6 @@ class FitResult:
 
         Raises
         ------
-        PrecisionError
-            If JAX is not configured for 64-bit floating point.
         SpecificationError
             For multiple-group, multidimensional or non-``Normal`` latent models, fewer than
             three items, invalid options, or ``method="one_step"`` on a fit without
@@ -2075,7 +2153,8 @@ class FitResult:
         from flexpyirt.dimensionality import JSIResult
         from flexpyirt.errors import ConvergenceWarning
 
-        check_x64()
+        check_precision()
+        check_progress(progress)
         self._require_unweighted("jsi()")
         model = self._model
         if (
@@ -2155,32 +2234,35 @@ class FitResult:
                 rows = (item_col == LATENT_ITEM) & (param_col == f"delta_{testlet}")
                 for member in members:
                     dissolved[member] = rows
-        for j, name in removed:
-            dropped = dissolved.get(name, np.zeros(free.shape, dtype=bool))
-            keep = np.unique(fid[free & (item_col != name) & ~dropped])
-            if method == "one_step":
-                grad = np.zeros_like(eta)
-                grad[keep] = grads[j, keep]
-                eta_j = eta + vcov_full @ grad
-                se_j = se_full
-            else:
-                outcome = _jsi.newton_without(
-                    prob,
-                    eta,
-                    j,
-                    keep,
-                    max_steps=int(max_iter if method == "refit" else newton_steps),
-                    tol=tol if method == "refit" else None,
-                )
-                converged[j] = outcome.converged
-                eta_j = outcome.eta
-                se_j = np.full(eta.size, np.nan)
-                se_j[keep] = np.sqrt(np.clip(np.diag(outcome.vcov), 0.0, None))
-            for i in range(n_items):
-                sid = slope_id[i]
-                if i == j or sid < 0 or sid not in keep:
-                    continue
-                out[j, i] = (a_full[i] - eta_j[sid]) / se_j[sid]
+        with progress_line("JSI", enabled=progress) as line:
+            for j, name in removed:
+                line.update(f"item {j + 1}/{n_items} removed")
+                dropped = dissolved.get(name, np.zeros(free.shape, dtype=bool))
+                keep = np.unique(fid[free & (item_col != name) & ~dropped])
+                if method == "one_step":
+                    grad = np.zeros_like(eta)
+                    grad[keep] = grads[j, keep]
+                    eta_j = eta + vcov_full @ grad
+                    se_j = se_full
+                else:
+                    outcome = _jsi.newton_without(
+                        prob,
+                        eta,
+                        j,
+                        keep,
+                        max_steps=int(max_iter if method == "refit" else newton_steps),
+                        tol=tol if method == "refit" else None,
+                    )
+                    converged[j] = outcome.converged
+                    eta_j = outcome.eta
+                    se_j = np.full(eta.size, np.nan)
+                    se_j[keep] = np.sqrt(np.clip(np.diag(outcome.vcov), 0.0, None))
+                for i in range(n_items):
+                    sid = slope_id[i]
+                    if i == j or sid < 0 or sid not in keep:
+                        continue
+                    out[j, i] = (a_full[i] - eta_j[sid]) / se_j[sid]
+            line.close(f"{len(removed)} items removed")
         if not converged.all():
             bad = [names[k] for k in np.flatnonzero(~converged)]
             warnings.warn(
@@ -2205,6 +2287,7 @@ class FitResult:
             converged=pd.Series(converged, index=names, name="converged"),
         )
 
+    @full_precision
     def m2(
         self,
         data: Any,
@@ -2213,6 +2296,7 @@ class FitResult:
         item_names: list[str] | None = None,
         ci: float = 0.90,
         covariates: Any = None,
+        progress: bool = False,
     ) -> pd.DataFrame:
         r"""Compute the :math:`M_2` / :math:`M_2^*` limited-information fit statistic (§16.3).
 
@@ -2280,6 +2364,10 @@ class FitResult:
             Latent-regression covariates of each respondent (required for a model from
             :meth:`Model.with_latent_regression`, as in :func:`fit`); every respondent's own
             prior is used.
+        progress : bool, default False
+            If ``True``, show on ``sys.stderr`` which stage is running (Jacobian, covariance of
+            the margins per group, quadratic form, null model), then a summary line. The result
+            is unchanged.
 
         Returns
         -------
@@ -2294,15 +2382,14 @@ class FitResult:
 
         Raises
         ------
-        PrecisionError
-            If JAX is not configured for 64-bit floating point.
         SpecificationError
             For bifactor, two-tier, ``EmpiricalHistogram`` or ``NormalMixture`` models, a
             multiple-group ``DavidianCurve`` model, weighted fits, invalid ``ci`` or group
             labels, fewer than 2 items or than 2 respondents in a group, or an item or item pair
             that nobody answered (in some group).
         """
-        check_x64()
+        check_precision()
+        check_progress(progress)
         self._require_unweighted("m2()")
         model = self._model
         model.require_unidimensional_copulas("m2()")
@@ -2340,18 +2427,24 @@ class FitResult:
                 "are, which the MCAR rescaling of Gamma does not cover (DESIGN.md §34.14)."
             )
 
-        compiled = compile_problem(model, y, codes, self.parameters, self._quadrature, covariates=x)
-        n_categories = [m.kernel.n_categories for _, m in model.items]
-        res = _m2.m2_statistic(
-            compiled.problem,
-            jnp.asarray(self._eta),
-            y,
-            n_params=self.n_params,
-            n_categories=n_categories,
-            groups=codes,
-            item_names=[name for name, _ in model.items],
-            level=ci_f,
-        )
+        with progress_line("M2", enabled=progress) as line:
+            line.update("compiling", force=True)
+            compiled = compile_problem(
+                model, y, codes, self.parameters, self._quadrature, covariates=x
+            )
+            n_categories = [m.kernel.n_categories for _, m in model.items]
+            res = _m2.m2_statistic(
+                compiled.problem,
+                jnp.asarray(self._eta),
+                y,
+                n_params=self.n_params,
+                n_categories=n_categories,
+                groups=codes,
+                item_names=[name for name, _ in model.items],
+                level=ci_f,
+                line=line,
+            )
+            line.close("done")
         lo_col, hi_col = _m2.ci_column_names(ci_f)
         srmsr_cols = (
             {f"srmsr_{g}": v for g, v in zip(group_names, res.srmsr_by_group, strict=True)}
@@ -2509,6 +2602,10 @@ class FitResult:
             evals += f", {self.n_safeguards} {what}"
         if self._n_warmup_iter > 0:
             evals += f", after {self._n_warmup_iter} float32 warmup iterations"
+        if isinstance(self._method, BAEM) and self._method.e_step_dtype is not None:
+            evals += f", {self._method.e_step_dtype} E-step"
+        if self._dtype != "float64":
+            evals += f", {self._dtype}"
         return f"{status} ({self.n_iter} iterations, {evals})"
 
     def _quadrature_label(self) -> str:
@@ -2817,8 +2914,8 @@ class FitResult:
         Reconstructs the model specification, validated parameter table (including estimates, SEs,
         and priors), covariance matrix, convergence history, quadrature grid, and estimation
         settings through explicit name registries (never ``eval`` or ``pickle``; DESIGN.md
-        §15.26–§15.28). Calls :func:`~flexpyirt._precision.check_x64` at entry because scoring
-        requires 64-bit floating point.
+        §15.26–§15.28). Computes in the precision JAX runs in when it is loaded (``float64`` with
+        ``jax_enable_x64``, else ``float32``; DESIGN.md §44).
 
         Parameters
         ----------
@@ -2832,8 +2929,6 @@ class FitResult:
 
         Raises
         ------
-        PrecisionError
-            If JAX is not configured for 64-bit floating point.
         SpecificationError
             If ``source`` is not valid strict JSON, has an unknown format tag, schema version,
             or registered type name, or fails internal consistency validation.

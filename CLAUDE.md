@@ -1,7 +1,7 @@
 # CLAUDE.md — flexpyirt 実装の引き継ぎ
 
 このリポジトリは、JAX ベースの Bock–Aitkin EM (BA-EM) による IRT 推定ライブラリ **flexpyirt**の
-リポジトリです（ROADMAP の M0〜M7 と、その後の機能群（探索的 MIRT・MH-RM など）まで実装済み。実験的な Gibbs サンプラーは `flexpyirt.experimental`）。推定済みのモデルを使わない道具（**flexpyctt**）と得点分布の等化（**flexpyequate**）は、JAX に依存しない別のパッケージとして、それぞれ自分のリポジトリから公開します（下の「関連パッケージ」）。以下のドキュメントを読んでから作業を始めてください（各文書は英語版 `*.md` と日本語版 `*.ja.md` があり、内容は同じ。更新するときは両方を直す。ただし `locale/ja/X.po` がある `docs/` のページは、英語だけを直し、PO を更新する。DESIGN.md §44）。
+リポジトリです（ROADMAP の M0〜M7 と、その後の機能群（探索的 MIRT・MH-RM など）まで実装済み。実験的な Gibbs サンプラーは `flexpyirt.experimental`）。推定済みのモデルを使わない道具（**flexpyctt**）と得点分布の等化（**flexpyequate**）は、JAX に依存しない別のパッケージとして、それぞれ自分のリポジトリから公開します（下の「関連パッケージ」）。以下のドキュメントを読んでから作業を始めてください（各文書は英語版 `*.md` と日本語版 `*.ja.md` があり、内容は同じ。更新するときは両方を直す。ただし `locale/ja/X.po` がある `docs/` のページは、英語だけを直し、PO を更新する。DESIGN.md §45）。
 
 | ファイル | 内容 |
 |---|---|
@@ -18,8 +18,10 @@
    TODO にチェックを付けるのは照合テストが CI で通ってから。
 3. **関数型コア + オブジェクト指向シェル。** jit される内部は純粋関数と pytree のみ。
    名前・DataFrame・検証・エラーメッセージは外側の Python 層で扱う（DESIGN.md §2）。
-4. **float64 必須。** `jax.config.update("jax_enable_x64", True)` をパッケージ import 時ではなく
-   `fit()` 入口でチェックし、無効なら明確なエラーを出す（ユーザーのグローバル設定を勝手に変えない）。
+4. **精度は JAX のフラグに従い、照合の基準は float64。** `jax_enable_x64` が有効なら float64、無効なら
+   float32。R mirt との照合と参照値のテストは float64 で行う（テストは `conftest.py` で有効にする）。ライブラリは
+   ユーザーのグローバル設定を変えず、公開関数の入口の `check_precision()` が `PrecisionWarning` を出すだけ
+   （DESIGN.md §44）。新しいコードは `jnp.float64` を直書きせず、`dtype=float` や型に合わせた定数を使う。
 5. **小さくコミット。** 1 マイルストーン内でも「数式 → カーネル → 単体テスト → mirt 照合」の単位でコミットする。
 
 ## 関連パッケージ（DESIGN.md §16.18、§16.24）

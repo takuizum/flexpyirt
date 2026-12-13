@@ -1,4 +1,4 @@
-"""Translation of the user documentation with PO files (scripts/docs_i18n.py, DESIGN.md §44)."""
+"""Translation of the user documentation with PO files (scripts/docs_i18n.py, DESIGN.md §45)."""
 
 from __future__ import annotations
 

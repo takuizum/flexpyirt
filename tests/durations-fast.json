@@ -88,6 +88,7 @@
   "test_person_fit": 358.8,
   "test_plotting": 276.7,
   "test_pool_plausible_values": 0.3,
+  "test_precision": 6.6,
   "test_progress": 0.2,
   "test_projection": 5.8,
   "test_quadrature_gh": 45.9,
