@@ -1726,14 +1726,75 @@ data-independent shapes (§15.21).
       Python value inside `jit`). WLE always uses the grid: $\tfrac12\log I(\theta)$ is not
       concave even for 2PL items (two groups of items far apart give two humps), and a search
       from EAP did stop at a lower local maximum for a three-item 3PL pattern.
-    - **Not covered.** Multidimensional ML / MAP / WLE (`_newton_nd`) still search from EAP
-      only.
+    - **Multidimensional scoring.** Item 52.
     - **Cost** (warm, CPU, one run each): 3PL, 20 items, 5000 respondents: ML 5.8 → 7.0 s, MAP
       0.49 → 0.63 s, WLE 2.0 → 2.5 s. 2PL, 40 items, 20000 respondents: ML and MAP unchanged
       (no grid), WLE 5.6 → 13.7 s.
     - **Tests** (`tests/test_m4_scoring.py`): the audit's case against its mirt trace values and
       a closed-form maximization; every pattern of two three-item 3PL models (one with a slope
       of 12) against the maximum of each objective on 400001 grid points.
+
+52. **Global search in multidimensional ML, MAP and WLE scoring (#294)**: item 51 for `_newton_nd`
+    (items 39 and 41). A search from EAP did stop at a lower local maximum: four 3PL items on
+    two factors (slopes (0.5, 0), (0, 0.48), (1.64, 1.13), (0, 0.68), intercepts −2.87, 1.65,
+    −0.49, −1.32, guessing 0.24, 0.29, 0.23, 0.13), pattern (1, 0, 0, 1). The WLE objective is
+    −7.1925 at the point found from EAP, (−0.488, 0.572), and −5.9264 at its maximum,
+    (7.782, −11.493).
+    - **Concave objectives.** For a 2PL / Rasch, graded, (generalized) partial credit or nominal
+      item, every $\log P_{jk}$ is a concave function of linear predictors
+      $\mathbf a_j^\top\boldsymbol\theta+d$ (log-sigmoid, the log of a difference of two
+      sigmoids with ordered intercepts, log-softmax), so it is concave in the vector
+      $\boldsymbol\theta$ for any $D$. Without testlets the log-likelihood is then concave, and
+      so is the MAP objective (the multivariate normal log density is concave). ML and MAP of
+      such models keep the single search from EAP and return the same bits as before
+      (`_concave_in_theta`, now built on `concave_kernels`, which only looks at kernel types).
+    - **Search** (`_global_newton_nd`). Otherwise, after the search from EAP the objective is
+      evaluated at a set of start points; if its largest value there is more than $10^{-9}$
+      above the maximum found, a second `_newton_nd` starts from that point and the higher of
+      the two results is kept (as in item 51). WLE always does this:
+      $\tfrac12\log\det\mathbf I(\boldsymbol\theta)$ is not concave.
+    - **Start points** (`start_nodes`). A lattice as fine as item 51's grid is not affordable in
+      $D$ dimensions ($161^D$ points per pattern), so the starts are the fit's quadrature nodes:
+      $31^2$ or $15^3$ product nodes on $[-6,6]^D$ by default, or the QMC nodes. More than 4096
+      nodes are thinned to 4096, evenly spaced in node order. MAP uses the nodes as they are
+      (its maximum is where the prior has mass). ML and WLE have no prior and are searched over
+      $|\theta_m|<20$, which the nodes do not fill, so they also use the same nodes scaled
+      about the origin until the largest coordinate is 19.5 (spacing 1.3 for $31^2$ nodes, 2.8
+      for $15^3$): twice as many starts. The maximum of the example above lies outside
+      $[-6,6]^2$. The objective is evaluated directly at the starts (the same function the
+      search maximizes, so testlets and latent regression need nothing extra); patterns are
+      processed 64 at a time (`lax.map`) to bound the $(S, J, K)$ array per pattern.
+    - **Diverging dimensions.** The rules of item 41 (bound, SE > 30) are applied to the result
+      as before. What changes is which point they are applied to: with 3PL / 4PL items the
+      likelihood of some patterns is higher on a guessing plateau towards the bound than at
+      every finite local maximum, the wide starts find it, and ML then reports $\pm\infty$ on
+      the dimensions that diverge where it used to report the finite local maximum next to EAP.
+      This is the convention item 51 and item 23 already have for $D=1$ (an end point that beats
+      the maximum gives $\pm\infty$). On simulated data (3PL, standard normal traits,
+      correlation 0.3): $D=2$, 20 items, 2000 respondents: 34 ML scores change (5 to a higher
+      finite maximum, 27 from finite to infinite on a dimension, 2 infinite on other
+      dimensions), 1 WLE score and no MAP score; $D=3$, 18 items, 1000 respondents: 53 ML
+      scores (2, 49, 2), 3 WLE scores, no MAP score. No objective value went down. The finite
+      coordinates of a pattern with a diverging dimension are still where the search stopped
+      near the bound, not the maximum along that edge.
+    - **Adaptive QMC fits** (`_adaptive._point_scores`). Each row's adaptive nodes surround one
+      mode, so they are not used. The starts are the standard points of the fit's quadrature
+      under the row's group's latent distribution,
+      $\boldsymbol\mu_g+\mathbf L_g\mathbf z_q$ (what fixed QMC nodes would be), with the
+      same rules.
+    - **Not covered.** The starts are coarse, and sparse for $D\ge4$ (QMC): a maximum whose
+      basin contains no start is still missed. Bifactor and two-tier models have no MAP / ML /
+      WLE scoring (§17.1), so nothing changes there.
+    - **Cost** (warm, CPU, one run each; before → after). 3PL, $D=2$, 20 items, 2000
+      respondents: MAP 0.21 → 0.45 s, ML 1.96 → 2.71 s, WLE 3.63 → 3.08 s (compile: 3.4 → 6.5,
+      4.0 → 6.8, 10.0 → 13.1 s). 2PL, same size: MAP and ML unchanged, WLE 0.85 → 1.71 s. 3PL,
+      $D=3$, 18 items, 1000 respondents: MAP 0.12 → 0.50 s, ML 1.23 → 2.66 s, WLE 1.13 →
+      6.18 s.
+    - **Tests** (`tests/test_m4_scoring_multidim.py`): every pattern of three four-item 2-D 3PL
+      models against the maximum of each objective on a $401\times401$ lattice of
+      $[-20,20]^2$; the example above with and without the second start; the helper on a
+      two-bump function; 2PL / graded models never call the second start for ML and MAP; the
+      adaptive point scorer on the example.
 
 ## 16. Implementation decisions (M5)
 1. **Equality constraints across items (`Model.equal_across_items`, shared `free_id`s)**:

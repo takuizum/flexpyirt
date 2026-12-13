@@ -1819,7 +1819,9 @@ print(res_mirt.score(mirt_df.iloc[:3], method="EAP").round(3))  # theta_F1, thet
   slopes derived from factor-specific item–rest correlations.
 - **Scoring**: `"EAP"`, `"MAP"` (with the estimated multivariate normal as the prior), `"ML"`
   and `"WLE"` return `theta_<factor>` and `se_<factor>` per declared factor; ML gives $\pm\infty$
-  on a dimension whose estimate diverges. `"PV"` returns `pv<m>_<factor>` columns.
+  on a dimension whose estimate diverges, including, with 3PL / 4PL items, a pattern whose
+  likelihood is higher on a guessing plateau towards the bound than at every finite maximum.
+  `"PV"` returns `pv<m>_<factor>` columns.
 - **Multiple groups**: combine `with_factors()` with `with_groups()` (in either order) and anchor
   items. Each group's `Normal` applies to every factor (`Normal.free()` frees all of that group's
   factor means and variances), and correlations follow `with_factors(correlated=...)` in every
