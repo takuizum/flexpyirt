@@ -13,6 +13,8 @@ import jax
 import jax.numpy as jnp
 from jax.scipy.special import ndtr
 
+from flexpyirt._precision import tiny_floor
+
 __all__ = ["PairFit", "bivariate_normal_cdf", "fit_pairs", "pair_log_likelihood"]
 
 _TWO_PI = 2.0 * jnp.pi
@@ -49,8 +51,8 @@ _GL_W = (
 
 def _nodes_weights() -> tuple[jax.Array, jax.Array]:
     """Return the 20-point rule mapped to [0, 2] (``1 -+ x``) as in Genz's ``BVNU``."""
-    x = jnp.asarray(_GL_X, dtype=jnp.float64)
-    w = jnp.asarray(_GL_W, dtype=jnp.float64)
+    x = jnp.asarray(_GL_X, dtype=float)
+    w = jnp.asarray(_GL_W, dtype=float)
     return jnp.concatenate([1.0 - x, 1.0 + x]), jnp.concatenate([w, w])
 
 
@@ -229,7 +231,7 @@ def pair_log_likelihood(
     """
     probs = cell_probabilities(bounds_row, bounds_col, jnp.tanh(z))
     observed = counts > 0.0
-    safe = jnp.where(observed, jnp.maximum(probs, 1e-300), 1.0)
+    safe = jnp.where(observed, jnp.maximum(probs, tiny_floor(probs.dtype)), 1.0)
     return jnp.sum(jnp.where(observed, counts * jnp.log(safe), 0.0))
 
 

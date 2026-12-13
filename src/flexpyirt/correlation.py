@@ -21,7 +21,7 @@ from flexpyctt.correlation import PolychoricResult
 from scipy.special import ndtri
 
 from flexpyirt._polychoric import fit_pairs
-from flexpyirt._precision import check_x64
+from flexpyirt._precision import check_precision, full_precision
 from flexpyirt.errors import (
     ConvergenceWarning,
     HeywoodWarning,
@@ -108,6 +108,7 @@ def _coerce_ordinal(data: pd.DataFrame | np.ndarray) -> tuple[list[str], np.ndar
     return names, values
 
 
+@full_precision
 def polychoric(
     data: pd.DataFrame | np.ndarray,
     *,
@@ -165,8 +166,6 @@ def polychoric(
         If the data are not numeric, an item has fewer than two observed categories, or a pair of
         items has no respondent with both responses observed (or, among those, one item is
         constant).
-    PrecisionError
-        If JAX is not running in 64-bit mode.
 
     Warns
     -----
@@ -185,7 +184,7 @@ def polychoric(
     MCAR. Two-step estimation fixes the thresholds of a pair at their marginal estimates, so they
     are shared by every pair involving the item.
     """
-    check_x64()
+    check_precision()
     if not (np.isfinite(zero_cell_correction) and zero_cell_correction >= 0.0):
         raise SpecificationError(
             f"zero_cell_correction must be a non-negative number, got {zero_cell_correction!r}."

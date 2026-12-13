@@ -165,8 +165,14 @@ Bock–Aitkin EM algorithm (Bock & Aitkin, 1981).
 
 **Returns**: [`FitResult`](#fitresult)
 
-**Raises**: `PrecisionError` (JAX 64-bit disabled), `SpecificationError` (invalid specification
-or data), `IdentificationError` (not identified). All are raised before estimation starts.
+**Raises**: `SpecificationError` (invalid specification or data), `IdentificationError` (not
+identified). All are raised before estimation starts.
+
+**Precision**: the fit computes in `float64` when JAX's `jax_enable_x64` is on and in `float32`
+otherwise (JAX's default); flexpyirt never changes the setting. The comparisons with R mirt are in
+`float64`; a `float32` fit agrees with it to about `tol` on typical models. A
+[`PrecisionWarning`](#precisionwarning) is emitted once per process in 32-bit mode, and once for a
+`float64` fit on a GPU or TPU. Every other function computes in the same way.
 
 **Warns**: `ConvergenceWarning` (`max_iter` reached, or SQUAREM fell back to plain EM frequently),
 `HeywoodWarning` (free asymptote within `1e-4` of its bound or free slope $|a| > 20$, or a
@@ -203,6 +209,7 @@ Returned by `fit()`. Immutable.
 | `n_iter` | int | Number of accepted EM (or SQUAREM / Anderson) iterations |
 | `n_em_evaluations` | int | Total number of EM map evaluations (E-step + M-step); equals `n_iter` for plain EM, 2 or 3 per accepted iterate for SQUAREM, and one per iteration for Anderson acceleration |
 | `n_safeguards` | int | Number of SQUAREM iterations on which the monotonicity/feasibility safeguard intervened, or of restarts of Anderson acceleration (0 for plain EM) |
+| `dtype` | str | Floating-point precision of the fit: `"float64"` (JAX's `jax_enable_x64` on) or `"float32"` |
 | `n_warmup_iter` | int | Iterations of the `float32` warmup of `BAEM(warmup_dtype="float32")` (0 without warmup); not counted in `n_iter`, `n_em_evaluations` or `history` |
 | `history` | DataFrame | `iter`, `loglik`, `log_posterior` (at the parameters entering the iteration; non-decreasing across iterations), `max_change`, `em_evaluations` (cumulative EM map evaluations), `safeguard` (whether the SQUAREM safeguard fired or Anderson acceleration restarted) |
 | `starts` | DataFrame / None | Multi-start fits (`fit(n_starts > 1)`): `start`, `loglik`, `log_posterior`, `converged`, `n_iter`, `best` (the start reported); `None` for one start. Not saved by `to_json` |
@@ -460,7 +467,7 @@ CI, `tli` and `cfi` are `NaN` (`df` and `srmsr` remain finite). Polytomous model
 `tli` and `cfi` (the independence null model is dichotomous only); if the dichotomous null $M_2$ is not greater than the fitted $M_2$,
 a `FlexpyirtWarning` is emitted and `tli`/`cfi` are `NaN`.
 
-**Raises**: `PrecisionError` if JAX 64-bit is disabled; `SpecificationError` for bifactor, two-tier,
+**Raises**: `SpecificationError` for bifactor, two-tier,
 `EmpiricalHistogram` or `NormalMixture` models, a multiple-group `DavidianCurve` model, weighted
 fits, invalid `ci` or group labels, fewer than 2 items or than 2 respondents in a group, or an
 item or pair of items that nobody answered (in some group).
@@ -519,7 +526,7 @@ flexpyirt on the fitted grid.
 
 **Returns**: [`LocalDependenceResult`](#localdependenceresult)
 
-**Raises**: `PrecisionError`; `SpecificationError` for invalid data or group labels.
+**Raises**: `SpecificationError` for invalid data or group labels.
 
 **Example**
 
@@ -721,7 +728,7 @@ JSI is defined only for single-group unidimensional models; its multidimensional
 multiple-group extension has not been studied and there is no reference implementation, so it is
 not available for other models.
 
-**Raises**: `PrecisionError`; `SpecificationError` for multiple-group, multidimensional
+**Raises**: `SpecificationError` for multiple-group, multidimensional
 (including bifactor and two-tier) or non-`Normal` latent models, fewer than three items, invalid options, or `"one_step"` on a fit without `se="oakes"` or `se="hessian"`.
 
 **Warns**: `ConvergenceWarning` if a refit does not converge.
@@ -833,7 +840,8 @@ Load a `FitResult` from a file path (`str` or `os.PathLike`) or a JSON string wi
 Item models, latent distributions, priors, quadrature grids, and estimation settings are
 reconstructed through explicit name registries (never `eval` or `pickle`). The loaded result
 reproduces every attribute, `items`, `latent`, `summary()`, `_repr_html_()`, `aic`/`bic`, and
-`score()` identically. Calls `check_x64()` at entry because scoring requires 64-bit floating point.
+`score()` identically. It computes in the precision JAX runs in when it is used; `dtype` still
+records the precision of the fit.
 
 | Argument | Type | Description |
 |---|---|---|
@@ -841,7 +849,7 @@ reproduces every attribute, `items`, `latent`, `summary()`, `_repr_html_()`, `ai
 
 **Returns**: `FitResult`
 
-**Raises**: `PrecisionError` if JAX 64-bit floating point is disabled; `SpecificationError` if the
+**Raises**: `SpecificationError` if the
 JSON is malformed or non-strict (e.g. bare `NaN`/`Infinity` literals), the format tag, schema
 version, or a registered type name is unknown (including a user-defined item model that has not
 been registered in this session), or internal consistency checks fail;
@@ -2086,7 +2094,7 @@ round adjusts the latest $p$ of every tested item and flags adjusted $p<$ `alpha
 
 **Returns**: [`DIFScreenResult`](#difscreenresult).
 
-**Raises**: `PrecisionError`; `SpecificationError` for a single-group or multidimensional
+**Raises**: `SpecificationError` for a single-group or multidimensional
 model, priors, equality constraints across items, unknown or overlapping items, an item without
 any of `params`, no anchor item with `"sequential_constrain"`, or invalid options;
 `IdentificationError` if a model of the procedure is not identified (e.g. every item flagged).
@@ -2153,7 +2161,7 @@ RMSD is NaN).
 `signed_difference`, `unsigned_difference` and, with `data`,
 `expected_score_standardized_difference`, `rmsd_reference`, `rmsd_focal`.
 
-**Raises**: `PrecisionError`; `SpecificationError` for a single-group, multidimensional or (with
+**Raises**: `SpecificationError` for a single-group, multidimensional or (with
 `data`) weighted fit, unknown groups or items, the reference group as focal, or `data` without
 `group`.
 
@@ -2196,7 +2204,7 @@ log-likelihood of `data` (not maximized). `se_method` is `"projection_oakes"`,
 `"projection_complete"`, `"projection_hessian"` or `"projection_delta"`, or `None` when no standard errors
 are computed (`se=None`, or a closed form whose parent has no covariance matrix); `n_iter` is 0 and `history` is empty. Priors are dropped.
 
-**Raises**: `PrecisionError` (JAX 64-bit disabled), `SpecificationError` (unidimensional,
+**Raises**: `SpecificationError` (unidimensional,
 multiple-group or non-`Normal` parent; weights that do not match the parent's; a specific factor
 or unknown factor; a target factor without mean 0 and variance 1; an item with a fixed slope;
 item models other than 2PL, 3PL, 4PL and GRM for the closed forms; unknown `method` or `se`).
@@ -2250,7 +2258,7 @@ calibrations (the joint covariance is used when one multiple-group fit is both `
 
 **Returns**: [`LinkResult`](#linkresult)
 
-**Raises**: `PrecisionError` (JAX 64-bit disabled), `SpecificationError` (non-`FitResult` input,
+**Raises**: `SpecificationError` (non-`FitResult` input,
 different numbers of factors, bifactor or two-tier input, multiple-group input without selecting a group, no common items,
 mismatched item kernels/categories on common items, invalid options/nodes/weights).
 
@@ -2365,7 +2373,7 @@ method above. There is no reference implementation to compare with: the method i
 reduction to one factor (equateMultiple's results), exact recovery of known transformations,
 invariance to the choice of base form and numerical derivatives of its standard errors.
 
-**Raises**: `PrecisionError`, `SpecificationError` (fewer than two forms, forms with different
+**Raises**: `SpecificationError` (fewer than two forms, forms with different
 numbers of factors, a bifactor or two-tier model, a moment method for $D>1$ factors, an unknown
 base, method, transformation or group, a common item that is not dichotomous or has different
 item models in two forms, forms not connected through common items).
@@ -2434,7 +2442,7 @@ a base-R recomputation on mirt calibrations (2PL; mixed 2PL + GRM + GPCM).
 
 **Returns**: [`CommonItemScreeningResult`](#commonitemscreeningresult)
 
-**Raises**: `PrecisionError`, `SpecificationError` (non-`FitResult` or multidimensional input,
+**Raises**: `SpecificationError` (non-`FitResult` or multidimensional input,
 invalid options, or anything `link()` rejects).
 
 **Warns**: `ScreeningWarning` when the loop stops with kept items still flagged (`max_iter` used
@@ -2604,8 +2612,8 @@ bivariate normal probabilities use Owen's (1956) $T$ function. Agrees with lavaa
 ordered variables.
 
 `flexpyirt.polychoric` has the same arguments and result and computes the same estimator with JAX
-(bivariate normal probabilities by Genz's, 2004, algorithm); it also raises `PrecisionError` when
-JAX's 64-bit mode is disabled. The two agree to about $10^{-9}$.
+(bivariate normal probabilities by Genz's, 2004, algorithm), in `float32` when JAX's 64-bit mode
+is disabled. In `float64` the two agree to about $10^{-9}$.
 
 | Argument | Type | Description |
 |---|---|---|
@@ -3641,7 +3649,7 @@ against equateIRT `score(se = TRUE)` (true-score and observed-score, direct and 
 
 **Returns**: [`IRTEquatingResult`](#irtequatingresult)
 
-**Raises**: `PrecisionError` (JAX 64-bit disabled), `SpecificationError` (multidimensional fit,
+**Raises**: `SpecificationError` (multidimensional fit,
 unknown or duplicated items, missing or unknown group, a `link` that is not a unidimensional
 `LinkResult` between these groups or lacks the new form's items, invalid `population` /
 `synthetic_weight`, or, for the true-score method, a test characteristic curve that decreases),
@@ -3803,7 +3811,7 @@ From a `Model`, the latent distribution is the specification's: a `Normal`'s `me
 
 **Returns**: [`SimulatedData`](#simulateddata).
 
-**Raises**: `PrecisionError` without 64-bit JAX; `SpecificationError` for an invalid `key`,
+**Raises**: `SpecificationError` for an invalid `key`,
 `n_obs`, `theta`, `group`, `dependence` or `parameters` (for example an item parameter missing from
 the bank), or `parameters` / `dependence` given with a `FitResult`.
 
@@ -4104,7 +4112,7 @@ multiple-group result every DataFrame has a leading `group` column (the two tabl
 ```text
 BAEM(tol=1e-4, max_iter=2000, m_step_newton_steps=3, squarem=False, m_step_scale="natural",
      asymptote_m_step="joint", anderson=False,
-     warmup_dtype=None)
+     warmup_dtype=None, e_step_dtype=None)
 ```
 
 | Argument | Description |
@@ -4116,7 +4124,8 @@ BAEM(tol=1e-4, max_iter=2000, m_step_newton_steps=3, squarem=False, m_step_scale
 | `m_step_scale` | `"natural"` (default): M-step Newton on the natural scale with bounds, reaching boundary solutions exactly. `"unconstrained"`: Newton on $\operatorname{logit}$ / $\log$ scales of the parameters with a bound ($g$, $u$, latent variances, factor correlations, slopes bounded by a prior or an edited bound); unbounded parameters are not transformed. Same objective and interior solution; estimates, table, priors and SEs stay on the natural scale; a boundary solution is only approached ([guide section 4](guide.md#4-fitting)) |
 | `asymptote_m_step` | M-step of 3PL / 4PL items. `"joint"` (default): Newton on $(a, d, g, u)$ jointly. `"mixture"`: the mixture reformulation (EMM; Zheng, Meng, Guo & Liu, 2018), with closed-form asymptotes and a weighted 2PL fit of $(a, d)$. Same maximum, priors and SEs, but many more iterations ([guide section 4](guide.md#4-fitting)) |
 | `anderson` | Enable Anderson acceleration of EM (Anderson, 1965; Henderson & Varadhan, 2019): the last five EM steps, on the $\log$ scale for parameters with one bound and the natural scale for the others, one EM evaluation per iteration, restarting from the EM step whenever a proposal leaves the bounds or lowers the log posterior. Cannot be combined with `squarem` (default `False`; [guide section 4](guide.md#4-fitting)) |
-| `warmup_dtype` | `None` (default) or `"float32"`: run EM in `float32` until the largest change is below `warmup_tol` $=\max(10\,\mathtt{tol},10^{-3})$, then in `float64` on the original problem until it is below `tol`. Estimates, log-likelihood and SEs come from the `float64` stage and agree with a fit without warmup to about `tol`; `FitResult.n_warmup_iter` counts the `float32` iterations. Pays off on hardware with slow `float64` (GPUs), not on a CPU ([guide section 4](guide.md#4-fitting)) |
+| `warmup_dtype` | `None` (default) or `"float32"`: run EM in `float32` until the largest change is below `warmup_tol` $=\max(10\,\mathtt{tol},10^{-3})$, then in `float64` on the original problem until it is below `tol`. Estimates, log-likelihood and SEs come from the `float64` stage and agree with a fit without warmup to about `tol`; `FitResult.n_warmup_iter` counts the `float32` iterations. Pays off on hardware with slow `float64` (GPUs), not on a CPU. Needs `jax_enable_x64` ([guide section 4](guide.md#4-fitting)) |
+| `e_step_dtype` | **Experimental.** `None` (default), `"float16"` or `"bfloat16"`: compute the E-step products over response patterns, items and quadrature points with operands rounded to this 16-bit type, summed in the precision of the fit. The M-step, the latent distribution, the reported log-likelihood (recomputed at the estimates) and the SEs stay in that precision. Estimates differ from a full-precision fit by about $10^{-3}$ (`float16`) or $10^{-2}$ (`bfloat16`) whatever `tol` is. Emits `ExperimentalWarning`; not with `warmup_dtype`, `n_starts > 1`, item designs, bifactor / two-tier models or `Quadrature.adaptive_qmc()` ([guide section 4](guide.md#4-fitting)) |
 
 **Example**
 
@@ -4272,8 +4281,16 @@ An optional dependency is not installed, e.g. matplotlib for `flexpyirt.plotting
 
 #### `PrecisionError`
 
-JAX's 64-bit floating point is disabled. Enable it with
-`jax.config.update("jax_enable_x64", True)`. Subclass of `RuntimeError`.
+No longer raised: flexpyirt computes in `float32` when JAX's 64-bit floating point is disabled (see
+[`PrecisionWarning`](#precisionwarning)). Kept so that `except PrecisionError` still imports.
+Subclass of `RuntimeError`.
+
+#### `PrecisionWarning`
+
+Emitted once per Python process: when JAX runs in 32-bit mode (`jax_enable_x64` off), so flexpyirt
+computes in `float32`; and when it computes in `float64` on a GPU or TPU, where `float32` is usually
+much faster. To compute in `float64`, call `jax.config.update("jax_enable_x64", True)` before any
+JAX array is created; to compute in `float32`, leave it off. Subclass of `FlexpyirtWarning`.
 
 #### `FlexpyirtWarning`
 

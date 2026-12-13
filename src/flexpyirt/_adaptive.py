@@ -767,11 +767,11 @@ def _start_points(
     assert key is not None
     from flexpyirt._newton import _to_natural, _to_unconstrained, _transform_kind
 
-    e0 = jnp.asarray(eta0, dtype=jnp.float64)
+    e0 = jnp.asarray(eta0, dtype=float)
     lo_j, hi_j = jnp.asarray(lo), jnp.asarray(hi)
     kind = _transform_kind(jnp.ones(e0.shape, dtype=jnp.bool_), lo_j, hi_j)
     z0 = _to_unconstrained(e0, kind, lo_j, hi_j)
-    noise = jax.random.normal(key, (n_starts - 1, e0.shape[0]), dtype=jnp.float64)
+    noise = jax.random.normal(key, (n_starts - 1, e0.shape[0]), dtype=float)
     eta = jax.vmap(lambda v: _to_natural(v, kind, lo_j, hi_j))(z0[None, :] + scale * noise)
     ok = np.isfinite(np.asarray(z0))[None, :] & np.isfinite(np.asarray(eta))
     out[1:] = np.where(ok, np.asarray(eta), out[1:])

@@ -18,8 +18,10 @@
    TODO にチェックを付けるのは照合テストが CI で通ってから。
 3. **関数型コア + オブジェクト指向シェル。** jit される内部は純粋関数と pytree のみ。
    名前・DataFrame・検証・エラーメッセージは外側の Python 層で扱う（DESIGN.md §2）。
-4. **float64 必須。** `jax.config.update("jax_enable_x64", True)` をパッケージ import 時ではなく
-   `fit()` 入口でチェックし、無効なら明確なエラーを出す（ユーザーのグローバル設定を勝手に変えない）。
+4. **精度は JAX のフラグに従い、照合の基準は float64。** `jax_enable_x64` が有効なら float64、無効なら
+   float32。R mirt との照合と参照値のテストは float64 で行う（テストは `conftest.py` で有効にする）。ライブラリは
+   ユーザーのグローバル設定を変えず、公開関数の入口の `check_precision()` が `PrecisionWarning` を出すだけ
+   （DESIGN.md §44）。新しいコードは `jnp.float64` を直書きせず、`dtype=float` や型に合わせた定数を使う。
 5. **小さくコミット。** 1 マイルストーン内でも「数式 → カーネル → 単体テスト → mirt 照合」の単位でコミットする。
 
 ## 関連パッケージ（DESIGN.md §16.18、§16.24）

@@ -75,7 +75,23 @@ class BAEM:
         problems, nothing with ``squarem=True``, costs time on small problems, and adds a
         second compilation. With a likelihood that has
         several maxima (``NormalMixture``, 3PL) the warm start may lead to a different maximum
-        than the classical starting values would.
+        than the classical starting values would. Needs ``jax_enable_x64`` (in ``float32`` mode
+        both stages would run in ``float32``).
+    e_step_dtype : {"bfloat16", "float16"} or None
+        **Experimental.** If set, the E-step products over patterns, items and quadrature nodes
+        (the item part of the log joint and the expected counts) round their operands to this
+        16-bit dtype and accumulate in the dtype of the fit (``float64``, or ``float32`` when
+        ``jax_enable_x64`` is off); the M-step, the latent distribution, the log-likelihood and
+        the standard errors stay in the dtype of the fit, and ``loglik`` is recomputed in it at
+        the estimates (DESIGN.md §44). A 16-bit dtype keeps about 3 significant digits, so the
+        estimates differ from a full-precision fit by about :math:`10^{-3}` (``float16``) or
+        :math:`10^{-2}` (``bfloat16``) whatever ``tol`` is, and EM may need many more
+        iterations or stop with a ``ConvergenceWarning``. Meant for accelerators with fast 16-bit
+        arithmetic; on a CPU it is slower. Emits
+        :class:`~flexpyirt.experimental.ExperimentalWarning`. Not combined with
+        ``warmup_dtype``, ``fit(n_starts > 1)``, an item design, a bifactor or two-tier model or
+        ``Quadrature.adaptive_qmc``.
+        ``None`` (default) computes the E-step in the dtype of the fit.
     """
 
     tol: float = 1e-4
@@ -86,6 +102,7 @@ class BAEM:
     asymptote_m_step: Literal["joint", "mixture"] = "joint"
     anderson: bool = False
     warmup_dtype: Literal["float32"] | None = None
+    e_step_dtype: Literal["bfloat16", "float16"] | None = None
 
     def __post_init__(self) -> None:
         """Validate settings."""
@@ -118,6 +135,15 @@ class BAEM:
         if self.warmup_dtype not in (None, "float32"):
             raise SpecificationError(
                 f"warmup_dtype must be 'float32' or None, got {self.warmup_dtype!r}."
+            )
+        if self.e_step_dtype not in (None, "bfloat16", "float16"):
+            raise SpecificationError(
+                f"e_step_dtype must be 'bfloat16', 'float16' or None, got {self.e_step_dtype!r}."
+            )
+        if self.e_step_dtype is not None and self.warmup_dtype is not None:
+            raise SpecificationError(
+                "e_step_dtype and warmup_dtype are alternative reduced-precision options; "
+                "set at most one."
             )
 
     @property

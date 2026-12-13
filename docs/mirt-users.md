@@ -49,8 +49,9 @@ res.m2(data, group=group)
 
 Three things to know before you start:
 
-- **Enable 64-bit floats.** `jax.config.update("jax_enable_x64", True)` before the first fit;
-  without it `fit()` raises `PrecisionError`.
+- **Enable 64-bit floats to match mirt.** `jax.config.update("jax_enable_x64", True)` before the
+  first fit. Without it flexpyirt computes in 32-bit floating point, which agrees with mirt only to
+  about the convergence tolerance (and warns once).
 - **Categories start at 0.** mirt accepts any integer codes; flexpyirt expects `0, 1, ..., K-1`
   (subtract 1 from data coded from 1). Missing responses are `NaN`.
 - **Standard errors are on by default.** mirt computes none unless `SE = TRUE`; flexpyirt uses

@@ -453,30 +453,38 @@ def test_roundtrip_special_item_and_group_names(tmp_path: Path) -> None:
 
 
 # --------------------------------------------------------------------------------------------
-# Precision check on from_json (check_x64)
+# Loading without x64: the result is used in float32 (DESIGN.md §44)
 # --------------------------------------------------------------------------------------------
 
 
 @pytest.mark.slow
-def test_from_json_raises_precision_error_without_x64(tmp_path: Path) -> None:
+def test_from_json_without_x64_computes_in_float32(tmp_path: Path) -> None:
     case = load("v1_lsat7_2pl")
     res = fit(Model.uniform(TwoPL(), items=case.items), case.data, se=None)
     path = tmp_path / "fit.json"
     res.to_json(path)
+    data_path = tmp_path / "data.csv"
+    case.data.to_csv(data_path, index=False)
+    expected = float(res.score(case.data)["theta"].iloc[0])
 
     code = textwrap.dedent(
         f"""
+        import warnings
         import jax
+        import numpy as np
+        import pandas as pd
         from flexpyirt import FitResult
-        from flexpyirt.errors import PrecisionError
+        from flexpyirt.errors import PrecisionWarning
 
         assert not jax.config.jax_enable_x64
-        try:
-            FitResult.from_json({str(path)!r})
-        except PrecisionError as exc:
-            assert "jax_enable_x64" in str(exc)
-        else:
-            raise SystemExit("PrecisionError not raised by FitResult.from_json")
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            loaded = FitResult.from_json({str(path)!r})
+        assert any(issubclass(w.category, PrecisionWarning) for w in caught)
+        assert loaded.dtype == "float64"  # the precision of the saved fit
+        scores = loaded.score(pd.read_csv({str(data_path)!r}))
+        assert np.isfinite(scores["theta"].to_numpy()).all()
+        assert abs(float(scores["theta"].iloc[0]) - {expected!r}) < 1e-4
         """
     )
     env = {**os.environ, "JAX_ENABLE_X64": "0", "JAX_PLATFORMS": "cpu"}

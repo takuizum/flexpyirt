@@ -29,7 +29,7 @@ from flexpyirt._compile import (
     compile_problem,
     prepare,
 )
-from flexpyirt._precision import check_x64
+from flexpyirt._precision import check_precision, full_precision
 from flexpyirt._progress import ProgressLine, check_progress, progress_line
 from flexpyirt.errors import FlexpyirtWarning, SpecificationError
 from flexpyirt.method import MHRM
@@ -235,6 +235,7 @@ def _run_all(
     stack = (
         _batch.stack_problems(padded, [eta0] * len(padded))
         if method.warmup_dtype is None
+        and method.e_step_dtype is None
         and all(p.blocks is None for p in padded)
         # Testlets with a copula have per-replicate sub-pattern tables: one by one (§40.6).
         and not padded[0].copulas
@@ -321,6 +322,7 @@ def _design_draws(
     return counts, factor
 
 
+@full_precision
 def bootstrap(
     res: FitResult,
     data: Any,
@@ -417,7 +419,7 @@ def bootstrap(
         of a weighted or clustered design, fewer than two sampling units in a stratum, or a
         bifactor / two-tier model (whose replicates cannot be stacked).
     """
-    check_x64()
+    check_precision()
     check_progress(progress)
     if kind not in get_args(BootstrapKind):
         raise SpecificationError(
@@ -803,7 +805,7 @@ def _design_bootstrap(
         _note(line, f"preparing replicate {b + 1}/{n_replicates}")
         w_b = w * factor * draws[b]
         counts = np.bincount(compiled.inverse, weights=w_b, minlength=n_pat)
-        problems.append(replace(compiled.problem, counts=jnp.asarray(counts, dtype=jnp.float64)))
+        problems.append(replace(compiled.problem, counts=jnp.asarray(counts, dtype=float)))
         preps.append(replace(base, weights=w_b))
         replicate_data.append(
             np.repeat(y_data, draws[b], axis=0) if statistic is not None else None

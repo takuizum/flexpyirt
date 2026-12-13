@@ -177,7 +177,8 @@ is a GPU or a TPU when the matching JAX is installed.
 1. Install a JAX build for the accelerator, at the version you already have, for example
    `jax[cuda12]` for an NVIDIA GPU (it also works with a CUDA 13 driver) or `jax[tpu]` for a TPU.
    See the [JAX installation guide](https://docs.jax.dev/en/latest/installation.html).
-2. Enable float64, as on a CPU, and check which device JAX uses:
+2. Choose the precision (float64 below; leave `jax_enable_x64` off for float32) and check which
+   device JAX uses:
 
 ```python
 import jax
@@ -191,7 +192,11 @@ print(jax.default_backend())  # "gpu" or "tpu" when the accelerator is used, "cp
   a run on the CPU.
 - JAX reserves 75% of the GPU memory when it starts. When other processes share the GPU, set
   `XLA_PYTHON_CLIENT_PREALLOCATE=false`.
-- flexpyirt computes in float64. Most consumer and workstation GPUs run float64 at 1/32 to 1/64 of
-  their float32 speed, while data-centre GPUs such as the A100 and H100 run it at half speed. TPUs
-  have no native float64 arithmetic, so expect float64 to be slow there.
+- flexpyirt computes in float64 when `jax_enable_x64` is on and in float32 otherwise
+  ([setup](guide.md#1-setup)); the timings on this page are float64. Most consumer and workstation
+  GPUs run float64 at 1/32 to 1/64 of their float32 speed, while data-centre GPUs such as the A100
+  and H100 run it at half speed. TPUs have no native float64 arithmetic, so expect float64 to be
+  slow there; the first fit in float64 on a GPU or TPU emits a `PrecisionWarning` that recommends
+  float32. In float32, flexpyirt computes its matrix products in full float32 precision, not in
+  the TF32 or bfloat16 that JAX uses by default on some GPUs and on TPUs.
 - Only one device is used: a machine with several GPUs fits on the first.
