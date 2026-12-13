@@ -324,7 +324,7 @@ print(res.score(new_respondents, method="MAP"))
 
 ```text
 item_fit(data, *, statistics=("s_x2",), method="EAP", min_cell=1.0, group=None,
-         item_names=None, covariates=None) -> DataFrame
+         item_names=None, covariates=None, progress=False) -> DataFrame
 ```
 
 Item fit: Orlando–Thissen S-X2 (the default) and infit / outfit
@@ -359,6 +359,7 @@ as in mirt (descriptive outside the Rasch family).
 | `group` | Group labels (required for a multiple-group model; statistics are computed within each group) |
 | `item_names` | Column names when `data` is an array |
 | `covariates` | For a latent-regression fit (required then): the covariates of the rows of `data`, as in `fit()`. The model-implied tables are sums over these persons' priors |
+| `progress` | Show the statistic and item being computed on standard error, then a summary line (default `False`); the table is unchanged |
 
 **Returns**: `DataFrame` with column `item`, then `s_x2`, `df`, `rmsea`
 ($\sqrt{\max(0, X^2/df-1)/(N-1)}$) and `p` for S-X2, `infit`, `z_infit` for infit and `outfit`,
@@ -380,7 +381,7 @@ print(res.item_fit(data, statistics=("infit", "outfit"), method="WLE").round(3))
 
 ```text
 person_fit(data, *, method="EAP", group=None, item_names=None,
-           statistics=("lz", "infit", "outfit"), covariates=None) -> DataFrame
+           statistics=("lz", "infit", "outfit"), covariates=None, progress=False) -> DataFrame
 ```
 
 Person fit at each respondent's ability estimate ([guide section 5](guide.md#person-fit-and-infit--outfit)).
@@ -403,6 +404,7 @@ With $A$ the answered items and $P_{jk}=P_{jk}(\hat\theta)$:
 | `item_names` | Column names when `data` is an array |
 | `statistics` | Any of `"lz"`, `"lz_star"`, `"infit"`, `"outfit"` (default `("lz", "infit", "outfit")`) |
 | `covariates` | For a latent-regression fit (required then): the covariates of the rows of `data`; EAP and MAP use each respondent's prior |
+| `progress` | Show the stage (scoring, statistics) on standard error, then a summary line (default `False`); the table is unchanged |
 
 **Returns**: `DataFrame`, one row per respondent (index follows `data` when it is a DataFrame):
 `theta`, then `lz`, `lz_star`, `infit`, `z_infit`, `outfit`, `z_outfit` for the requested
@@ -423,7 +425,7 @@ print(res.person_fit(data, method="WLE", statistics=("lz_star",)).head().round(3
 #### `FitResult.m2`
 
 ```text
-m2(data, *, group=None, item_names=None, ci=0.90, covariates=None) -> DataFrame
+m2(data, *, group=None, item_names=None, ci=0.90, covariates=None, progress=False) -> DataFrame
 ```
 
 Limited-information goodness-of-fit statistic $M_2$ / $M_2^*$ of Maydeu-Olivares & Joe (2005, 2006)
@@ -447,6 +449,7 @@ at the MAP estimates with every free parameter counted in $k$, as in mirt
 | `group` | Group labels, one per row (required for a multiple-group model) |
 | `item_names` | Column names when `data` is an array |
 | `ci` | Confidence level strictly in `(0, 1)` for the RMSEA confidence interval (default `0.90`) |
+| `progress` | Show the stage that is running on standard error, then a summary line (default `False`); the result is unchanged |
 | `covariates` | For a latent-regression fit (required then, with complete data): the covariates of the rows of `data`. The model-implied margins average the persons' priors, $\Delta$ includes the coefficients, and $\Gamma$ is the average of the persons' own covariances |
 
 **Returns**: One-row `DataFrame` with columns `m2`, `df` ($J + \binom{J}{2} - k$), `p`, `rmsea`,
@@ -531,7 +534,8 @@ print(dependence.max_q3_star)
 
 ```text
 bootstrap(data, *, n_replicates=200, key, kind="parametric", group=None, item_names=None,
-          statistic=None, level=0.95, batch_size=None, weights=None, cluster=None) -> BootstrapResult
+          statistic=None, level=0.95, batch_size=None, weights=None, cluster=None,
+          progress=False) -> BootstrapResult
 ```
 
 Re-estimate the model on `n_replicates` data sets drawn like the fitting data, all together with
@@ -552,6 +556,7 @@ replicate uses the fit's parameter table and EM settings and starts from the est
 | `batch_size` | int, optional | Models estimated together per chunk on GPU / TPU |
 | `weights` | array, optional | The fit's sampling weights (required for a weighted fit); `"nonparametric"` only. The replicates are the design-based rescaling bootstrap: in each group (one stratum when clusters span groups) $n-1$ of the $n$ clusters, or respondents, are drawn with replacement and the weights multiplied by $\frac{n}{n-1}$ times the number of draws (Rao, Wu & Yue, 1992) |
 | `cluster` | array, optional | Cluster of each row, as in `fit()`; clusters are resampled instead of respondents. `"nonparametric"` only |
+| `progress` | Show the stage (drawing, estimating, `statistic`) and the replicate count on standard error, then a summary line (default `False`); the result is unchanged |
 
 **Returns**: [`BootstrapResult`](#bootstrapresult)
 
@@ -686,7 +691,7 @@ print(res_mg.lagrange(data_mg, [["focal.q3.a", "focal.q3.d"]], group=group))
 
 ```text
 jsi(data, *, item_names=None, method="refit", newton_steps=1, tol=1e-8, max_iter=100,
-    covariates=None) -> JSIResult
+    covariates=None, progress=False) -> JSIResult
 ```
 
 Edwards, Houts & Cai's (2018) jackknife slope index for a single-group unidimensional model with
@@ -705,6 +710,7 @@ Items without a free slope give NaN. `data` is the fitting data.
 | `newton_steps` | Steps for `"newton"` |
 | `tol`, `max_iter` | Convergence of `"refit"` |
 | `covariates` | For a latent-regression fit (required then): the covariates of the rows of `data`; the refits keep the regression |
+| `progress` | Show which item is being left out on standard error, then a summary line (default `False`); the result is unchanged |
 
 The approximations agree with the refit to about 0.02 from 15 items on; with fewer than 10 items
 they warn (`FlexpyirtWarning`), because removing one item changes the estimates too much.
@@ -2397,7 +2403,7 @@ Returned by `link_multiple()`. Immutable.
 screen_common_items(source, target, *, items=None, method="stocking_lord", symmetric=False,
                     statistic="robust_z", threshold=None, purify=True, removal="largest",
                     min_items=2, max_iter=10, source_group=None,
-                    target_group=None) -> CommonItemScreeningResult
+                    target_group=None, progress=False) -> CommonItemScreeningResult
 ```
 
 Screen the common items of a unidimensional linking for item parameter drift and link again
@@ -2424,6 +2430,7 @@ a base-R recomputation on mirt calibrations (2PL; mixed 2PL + GRM + GPCM).
 | `min_items` | int | Smallest anchor set a removal may leave (default 2) |
 | `max_iter` | int | Maximum number of removal steps (default 10) |
 | `source_group`, `target_group` | str, optional | Group names for multiple-group fits |
+| `progress` | bool | Show the removal step and the number of items kept on standard error, then a summary line (default `False`); the result is unchanged |
 
 **Returns**: [`CommonItemScreeningResult`](#commonitemscreeningresult)
 

@@ -35,6 +35,7 @@ from flexpyirt._compile import (
 )
 from flexpyirt._json import dump_fit_result, load_fit_result
 from flexpyirt._precision import check_x64
+from flexpyirt._progress import ProgressLine, check_progress, progress_line
 from flexpyirt.errors import FlexpyirtWarning, SpecificationError
 from flexpyirt.items import ItemKernel, irt_dependency_indices, irt_names, irt_thresholds
 from flexpyirt.latent import (
@@ -1055,6 +1056,7 @@ class FitResult:
         group: Any = None,
         item_names: list[str] | None = None,
         covariates: Any = None,
+        progress: bool = False,
     ) -> pd.DataFrame:
         r"""Item fit statistics: Orlando–Thissen S-X2 and infit / outfit (DESIGN.md §15.40, §25).
 
@@ -1123,6 +1125,9 @@ class FitResult:
             Latent-regression covariates of each respondent (required for a model from
             :meth:`Model.with_latent_regression`, as in :func:`fit`); every respondent's own
             prior is used.
+        progress : bool, default False
+            If ``True``, show on ``sys.stderr`` which statistic and item is being computed
+            (one line rewritten in place), then a summary line. The table is unchanged.
 
         Returns
         -------
@@ -1144,14 +1149,48 @@ class FitResult:
             multidimensional models or a ``method`` other than EAP, MAP, ML or WLE.
         """
         check_x64()
+        check_progress(progress)
         self._require_unweighted("item_fit()")
         stats = _check_statistics(statistics, _ITEM_FIT_STATISTICS, "item_fit()")
+        with progress_line("Item fit", enabled=progress) as line:
+            table = self._item_fit_table(
+                data,
+                stats=stats,
+                method=method,
+                min_cell=min_cell,
+                group=group,
+                item_names=item_names,
+                covariates=covariates,
+                line=line,
+            )
+            line.close("done")
+        return table
+
+    def _item_fit_table(
+        self,
+        data: Any,
+        *,
+        stats: tuple[str, ...],
+        method: ScoreMethod,
+        min_cell: float,
+        group: Any,
+        item_names: list[str] | None,
+        covariates: Any,
+        line: ProgressLine,
+    ) -> pd.DataFrame:
+        """Build the table of :meth:`item_fit`; ``line`` reports the statistic and item (§33)."""
         table = None
         if "s_x2" in stats:
             table = self._s_x2(
-                data, min_cell=min_cell, group=group, item_names=item_names, covariates=covariates
+                data,
+                min_cell=min_cell,
+                group=group,
+                item_names=item_names,
+                covariates=covariates,
+                line=line,
             )
         if "infit" in stats or "outfit" in stats:
+            line.update(f"infit / outfit, scoring respondents ({method})", force=True)
             residual = self._residual_item_fit(
                 data, method=method, group=group, item_names=item_names, covariates=covariates
             )
@@ -1172,6 +1211,7 @@ class FitResult:
         group: Any,
         item_names: list[str] | None,
         covariates: Any = None,
+        line: ProgressLine | None = None,
     ) -> pd.DataFrame:
         """S-X2 table of :meth:`item_fit` (DESIGN.md §15.40; latent regression §34.14)."""
         model = self._model
@@ -1196,6 +1236,8 @@ class FitResult:
         codes, group_names = coerce_groups(group, model, y.shape[0], require_all=False)
         n_categories = [m.kernel.n_categories for _, m in model.items]
         x = coerce_covariates(covariates, model, y.shape[0])
+        if line is not None:
+            line.update("S-X2, expected tables", force=True)
         compiled = compile_problem(model, y, codes, self.parameters, self._quadrature, covariates=x)
         prob = compiled.problem
         eta = jnp.asarray(self._eta)
@@ -1256,6 +1298,9 @@ class FitResult:
                 for item in members
             }
             for j, (name, _) in enumerate(model.items):
+                if line is not None:
+                    where = f", group {g_name!r}" if model.is_multigroup else ""
+                    line.update(f"S-X2, item {j + 1}/{len(model.items)}{where}")
                 o, e = _itemfit.collapse_cells(observed[j], expected[j] * n_s[:, None], min_cell)
                 n_free_item = int(params.loc[in_group & (params["item"] == name), "free"].sum())
                 n_free_item += own_delta.get(name, 0)
@@ -1275,6 +1320,7 @@ class FitResult:
         item_names: list[str] | None = None,
         statistics: PersonFitStatistic | Sequence[PersonFitStatistic] = ("lz", "infit", "outfit"),
         covariates: Any = None,
+        progress: bool = False,
     ) -> pd.DataFrame:
         r"""Person fit: :math:`l_z`, :math:`l_z^*` and person infit / outfit (DESIGN.md §25).
 
@@ -1336,6 +1382,10 @@ class FitResult:
             Latent-regression covariates of each respondent (required for a model from
             :meth:`Model.with_latent_regression`, as in :func:`fit`); every respondent's own
             prior is used.
+        progress : bool, default False
+            If ``True``, show on ``sys.stderr`` whether the respondents are being scored or the
+            statistics computed (one line rewritten in place), then a summary line. The table is
+            unchanged.
 
         Returns
         -------
@@ -1356,15 +1406,23 @@ class FitResult:
             ``"lz_star"`` with ``method="EAP"``.
         """
         check_x64()
+        check_progress(progress)
         stats = _check_statistics(statistics, _PERSON_FIT_STATISTICS, "person_fit()")
         if "lz_star" in stats and method not in _LZ_STAR_CORRECTION:
             raise SpecificationError(
                 f"'lz_star' corrects for an ML, MAP or WLE ability estimate; method={method!r} "
                 "has no estimating equation (use method='ML', 'MAP' or 'WLE')."
             )
-        theta, per_row, _, _ = self._residual_rows(
-            data, method=method, group=group, item_names=item_names, covariates=covariates
-        )
+        with progress_line("Person fit", enabled=progress) as line:
+            theta, per_row, _, _ = self._residual_rows(
+                data,
+                method=method,
+                group=group,
+                item_names=item_names,
+                covariates=covariates,
+                line=line,
+            )
+            line.close("done")
         out: dict[str, np.ndarray] = {"theta": theta}
         if "lz" in stats:
             out["lz"] = per_row["lz"]
@@ -1391,6 +1449,7 @@ class FitResult:
         item_names: list[str] | None,
         theta: np.ndarray | None = None,
         covariates: Any = None,
+        line: ProgressLine | None = None,
     ) -> tuple[np.ndarray, dict[str, np.ndarray], np.ndarray, list[Any]]:
         """Ability estimates and per-row person-fit quantities (DESIGN.md §25).
 
@@ -1412,10 +1471,14 @@ class FitResult:
         y = coerce_responses(data, model, item_names=item_names)
         x = coerce_covariates(covariates, model, y.shape[0])
         if theta is None:
+            if line is not None:
+                line.update(f"scoring respondents ({method})", force=True)
             theta = self.score(
                 data, method=method, group=group, item_names=item_names, covariates=x
             )["theta"].to_numpy()
         theta = np.asarray(theta, dtype=np.float64)
+        if line is not None:
+            line.update("person statistics", force=True)
         codes, group_names = coerce_groups(group, model, y.shape[0], require_all=False)
         # With covariates, rows merge only with equal covariates, so that each pattern has one
         # estimate (DESIGN.md §34.14).
@@ -1756,6 +1819,7 @@ class FitResult:
         batch_size: int | None = None,
         weights: Any = None,
         cluster: Any = None,
+        progress: bool = False,
     ) -> BootstrapResult:
         r"""Bootstrap the fit; see :func:`flexpyirt.bootstrap.bootstrap` (DESIGN.md §36).
 
@@ -1766,7 +1830,8 @@ class FitResult:
         distribution and :math:`p`-value (Efron & Tibshirani, 1993; Tollenaar & Mooijaart,
         2003). ``statistic(fit, data)`` gets each replicate's fit and responses. With sampling
         weights or clusters (``weights=``, ``cluster=``, the fit's own), the nonparametric
-        bootstrap is the design-based rescaling bootstrap (Rao, Wu & Yue, 1992).
+        bootstrap is the design-based rescaling bootstrap (Rao, Wu & Yue, 1992). With
+        ``progress=True`` the stage and replicate count are shown on ``sys.stderr``.
         """
         self._require_unrotated("bootstrap()")
         from flexpyirt.bootstrap import bootstrap
@@ -1784,6 +1849,7 @@ class FitResult:
             batch_size=batch_size,
             weights=weights,
             cluster=cluster,
+            progress=progress,
         )
 
     @property
@@ -1992,6 +2058,7 @@ class FitResult:
         tol: float = 1e-8,
         max_iter: int = 100,
         covariates: Any = None,
+        progress: bool = False,
     ) -> JSIResult:
         r"""Jackknife slope index (Edwards, Houts & Cai, 2018; DESIGN.md §16.17).
 
@@ -2052,6 +2119,9 @@ class FitResult:
             Latent-regression covariates of each respondent (required for a model from
             :meth:`Model.with_latent_regression`, as in :func:`fit`); every respondent's own
             prior is used.
+        progress : bool, default False
+            If ``True``, show on ``sys.stderr`` which item is being left out (one line rewritten
+            in place), then a summary line. The result is unchanged.
 
         Returns
         -------
@@ -2076,6 +2146,7 @@ class FitResult:
         from flexpyirt.errors import ConvergenceWarning
 
         check_x64()
+        check_progress(progress)
         self._require_unweighted("jsi()")
         model = self._model
         if (
@@ -2155,32 +2226,35 @@ class FitResult:
                 rows = (item_col == LATENT_ITEM) & (param_col == f"delta_{testlet}")
                 for member in members:
                     dissolved[member] = rows
-        for j, name in removed:
-            dropped = dissolved.get(name, np.zeros(free.shape, dtype=bool))
-            keep = np.unique(fid[free & (item_col != name) & ~dropped])
-            if method == "one_step":
-                grad = np.zeros_like(eta)
-                grad[keep] = grads[j, keep]
-                eta_j = eta + vcov_full @ grad
-                se_j = se_full
-            else:
-                outcome = _jsi.newton_without(
-                    prob,
-                    eta,
-                    j,
-                    keep,
-                    max_steps=int(max_iter if method == "refit" else newton_steps),
-                    tol=tol if method == "refit" else None,
-                )
-                converged[j] = outcome.converged
-                eta_j = outcome.eta
-                se_j = np.full(eta.size, np.nan)
-                se_j[keep] = np.sqrt(np.clip(np.diag(outcome.vcov), 0.0, None))
-            for i in range(n_items):
-                sid = slope_id[i]
-                if i == j or sid < 0 or sid not in keep:
-                    continue
-                out[j, i] = (a_full[i] - eta_j[sid]) / se_j[sid]
+        with progress_line("JSI", enabled=progress) as line:
+            for j, name in removed:
+                line.update(f"item {j + 1}/{n_items} removed")
+                dropped = dissolved.get(name, np.zeros(free.shape, dtype=bool))
+                keep = np.unique(fid[free & (item_col != name) & ~dropped])
+                if method == "one_step":
+                    grad = np.zeros_like(eta)
+                    grad[keep] = grads[j, keep]
+                    eta_j = eta + vcov_full @ grad
+                    se_j = se_full
+                else:
+                    outcome = _jsi.newton_without(
+                        prob,
+                        eta,
+                        j,
+                        keep,
+                        max_steps=int(max_iter if method == "refit" else newton_steps),
+                        tol=tol if method == "refit" else None,
+                    )
+                    converged[j] = outcome.converged
+                    eta_j = outcome.eta
+                    se_j = np.full(eta.size, np.nan)
+                    se_j[keep] = np.sqrt(np.clip(np.diag(outcome.vcov), 0.0, None))
+                for i in range(n_items):
+                    sid = slope_id[i]
+                    if i == j or sid < 0 or sid not in keep:
+                        continue
+                    out[j, i] = (a_full[i] - eta_j[sid]) / se_j[sid]
+            line.close(f"{len(removed)} items removed")
         if not converged.all():
             bad = [names[k] for k in np.flatnonzero(~converged)]
             warnings.warn(
@@ -2213,6 +2287,7 @@ class FitResult:
         item_names: list[str] | None = None,
         ci: float = 0.90,
         covariates: Any = None,
+        progress: bool = False,
     ) -> pd.DataFrame:
         r"""Compute the :math:`M_2` / :math:`M_2^*` limited-information fit statistic (§16.3).
 
@@ -2280,6 +2355,10 @@ class FitResult:
             Latent-regression covariates of each respondent (required for a model from
             :meth:`Model.with_latent_regression`, as in :func:`fit`); every respondent's own
             prior is used.
+        progress : bool, default False
+            If ``True``, show on ``sys.stderr`` which stage is running (Jacobian, covariance of
+            the margins per group, quadratic form, null model), then a summary line. The result
+            is unchanged.
 
         Returns
         -------
@@ -2303,6 +2382,7 @@ class FitResult:
             that nobody answered (in some group).
         """
         check_x64()
+        check_progress(progress)
         self._require_unweighted("m2()")
         model = self._model
         model.require_unidimensional_copulas("m2()")
@@ -2340,18 +2420,24 @@ class FitResult:
                 "are, which the MCAR rescaling of Gamma does not cover (DESIGN.md §34.14)."
             )
 
-        compiled = compile_problem(model, y, codes, self.parameters, self._quadrature, covariates=x)
-        n_categories = [m.kernel.n_categories for _, m in model.items]
-        res = _m2.m2_statistic(
-            compiled.problem,
-            jnp.asarray(self._eta),
-            y,
-            n_params=self.n_params,
-            n_categories=n_categories,
-            groups=codes,
-            item_names=[name for name, _ in model.items],
-            level=ci_f,
-        )
+        with progress_line("M2", enabled=progress) as line:
+            line.update("compiling", force=True)
+            compiled = compile_problem(
+                model, y, codes, self.parameters, self._quadrature, covariates=x
+            )
+            n_categories = [m.kernel.n_categories for _, m in model.items]
+            res = _m2.m2_statistic(
+                compiled.problem,
+                jnp.asarray(self._eta),
+                y,
+                n_params=self.n_params,
+                n_categories=n_categories,
+                groups=codes,
+                item_names=[name for name, _ in model.items],
+                level=ci_f,
+                line=line,
+            )
+            line.close("done")
         lo_col, hi_col = _m2.ci_column_names(ci_f)
         srmsr_cols = (
             {f"srmsr_{g}": v for g, v in zip(group_names, res.srmsr_by_group, strict=True)}
