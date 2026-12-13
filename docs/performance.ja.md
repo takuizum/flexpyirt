@@ -24,13 +24,15 @@ R `mirt` やほかの IRT ライブラリとの比較は[ほかのライブラ�
 - **cold**：新しい Python プロセスで最初の `fit()`。JAX/XLA のコンパイルを含む。
 - **warm**：同じプロセスでさらに 3 回呼んだ `fit()` の中央値。どの時間も、結果を NumPy に戻し終えた
   ところで止める。
-- 計測スクリプト、データの生成、すべての計測結果はリポジトリの
-  [`benchmarks`](https://github.com/takuizum/flexpyirt/tree/main/benchmarks) フォルダにある。
+- ベンチマークは [flexpyirt-tutorials](https://github.com/takuizum/flexpyirt-tutorials/blob/main/README.ja.md#ベンチマーク) リポジトリのノートブックに
+  ある。Google Colab で開けばそのマシンで測れ、手元でも走らせられる。このページのもとになった計測結果は、
+  同じリポジトリの [`benchmarks/results`](https://github.com/takuizum/flexpyirt-tutorials/tree/main/benchmarks/results) フォルダにある（ノートブックに
+  置き換える前のスクリプトで測った）。
 
 ## CPU
 
 Apple M3（8 コア、16 GiB）、macOS、Python 3.12、JAX 0.12.1、2026-12-12 に計測
-（[レポート全体](https://github.com/takuizum/flexpyirt/blob/main/benchmarks/results/2026-12-12-apple-m3.md)）。
+（[レポート全体](https://github.com/takuizum/flexpyirt-tutorials/blob/main/benchmarks/results/2026-12-12-apple-m3.md)）。
 
 ### 一次元モデル
 
@@ -47,7 +49,7 @@ Apple M3（8 コア、16 GiB）、macOS、Python 3.12、JAX 0.12.1、2026-12-12 
 
 多次元モデルは既定の直積の求積を使う。2 因子では 1 次元あたり 31 点（961 点）、3 因子では 15 点
 （3,375 点）である
-（[レポート全体](https://github.com/takuizum/flexpyirt/blob/main/benchmarks/results/2026-12-12-apple-m3-scaling.md)）。
+（[レポート全体](https://github.com/takuizum/flexpyirt-tutorials/blob/main/benchmarks/results/2026-12-12-apple-m3-scaling.md)）。
 
 | モデル（回答者 × 項目） | 通常の EM、warm（秒） | SQUAREM、warm（秒） | SQUAREM と Oakes の標準誤差、warm（秒） | SQUAREM、cold（秒） |
 |---|---:|---:|---:|---:|
@@ -58,7 +60,7 @@ Apple M3（8 コア、16 GiB）、macOS、Python 3.12、JAX 0.12.1、2026-12-12 
 ### 多群
 
 20 項目すべてが群間で等しい 2PL。1 群 200 人で、最初の群以外は平均と分散を自由にする。推定値のみ
-（[レポート全体](https://github.com/takuizum/flexpyirt/blob/main/benchmarks/results/2026-12-12-apple-m3-many-groups.md)）。
+（[レポート全体](https://github.com/takuizum/flexpyirt-tutorials/blob/main/benchmarks/results/2026-12-12-apple-m3-many-groups.md)）。
 
 | 群の数 | 通常の EM、warm（秒） | SQUAREM、warm（秒） | SQUAREM、cold（秒） |
 |---:|---:|---:|---:|
@@ -71,7 +73,7 @@ Apple M3（8 コア、16 GiB）、macOS、Python 3.12、JAX 0.12.1、2026-12-12 
 同じ形のモデルを何度も推定する処理がある。尤度比による DIF の検定は項目ごとにモデルを推定し直し、
 `fit(n_starts=...)` は初期値ごとにモデルを推定する。flexpyirt はこれらを 1 つのコンパイル済みの計算で
 まとめて推定する
-（[計測結果](https://github.com/takuizum/flexpyirt/blob/main/benchmarks/results/2026-12-12-apple-m3-batched.json)）。
+（[計測結果](https://github.com/takuizum/flexpyirt-tutorials/blob/main/benchmarks/results/2026-12-12-apple-m3-batched.json)）。
 
 | 処理 | warm（秒） | cold（秒） |
 |---|---:|---:|
@@ -85,11 +87,11 @@ Google Colab の 3 台のマシンで 2026-12-12 と 2026-12-13 に `jax[cuda12]
 同じマシンの CPU と比べた。
 
 - **NVIDIA T4**（16 GB）、vCPU 2 個（Intel Xeon 2.0 GHz）
-  （[比較表](https://github.com/takuizum/flexpyirt/tree/main/benchmarks/results/colab/2026-12-12-tesla-t4)）。
+  （[比較表](https://github.com/takuizum/flexpyirt-tutorials/tree/main/benchmarks/results/colab/2026-12-12-tesla-t4)）。
 - **NVIDIA L4**（24 GB）、vCPU 12 個（Intel Xeon 2.2 GHz）
-  （[比較表](https://github.com/takuizum/flexpyirt/tree/main/benchmarks/results/colab/2026-12-12-nvidia-l4)）。
+  （[比較表](https://github.com/takuizum/flexpyirt-tutorials/tree/main/benchmarks/results/colab/2026-12-12-nvidia-l4)）。
 - **NVIDIA A100**（40 GB）、CPU は L4 のマシンと同じ
-  （[比較表](https://github.com/takuizum/flexpyirt/tree/main/benchmarks/results/colab/2026-12-13-nvidia-a100)）。
+  （[比較表](https://github.com/takuizum/flexpyirt-tutorials/tree/main/benchmarks/results/colab/2026-12-13-nvidia-a100)）。
 
 T4 と L4 の float64 の速さは float32 のごく一部しかなく、A100 は float32 の半分の速さで float64 を計算する。
 表は標準誤差なしの SQUAREM で、各 GPU での warm の時間と速さの比を示す。速さの比は同じマシンの CPU の時間を
@@ -142,7 +144,7 @@ GPU の時間で割ったもので、1 より大きければ GPU のほうが速
 
 Google Colab の TPU v5e（2026-12-12）、`jax[tpu]` 0.12.1、標準誤差なしの単発の推定。TPU は float64 の
 演算を持たない。計測が途中で切れたため、同じマシンの CPU との比較と大きいモデルはない
-（[ログ](https://github.com/takuizum/flexpyirt/tree/main/benchmarks/results/colab/2026-12-12-tpu-v5e-partial)）。
+（[ログ](https://github.com/takuizum/flexpyirt-tutorials/tree/main/benchmarks/results/colab/2026-12-12-tpu-v5e-partial)）。
 
 | モデル（回答者 × 項目） | 通常の EM、warm（秒） | SQUAREM、warm（秒） | SQUAREM、cold（秒） |
 |---|---:|---:|---:|
@@ -187,3 +189,52 @@ print(jax.default_backend())  # "gpu" or "tpu" when the accelerator is used, "cp
   float32 を勧める `PrecisionWarning` が出る。float32 のとき、flexpyirt は行列の積を float32 の最高精度で計算し、
   一部の GPU と TPU で JAX が既定で使う TF32 や bfloat16 は使わない。
 - 使うデバイスは 1 つだけである。GPU が複数あるマシンでは、最初の GPU で推定する。
+
+### Google Colab で動かす
+
+GPU を持っていなくても、Colab の GPU なら flexpyirt をすぐに GPU で試せる。
+
+1. GPU のランタイムを選ぶ（「ランタイム」→「ランタイムのタイプを変更」）。無料プランの GPU は T4 で、
+   L4 と A100 は有料プランのコンピューティングユニットを使う。
+2. flexpyirt をインストールし、上の方法でデバイスを確かめる。GPU のランタイムで
+   `jax.default_backend()` が `"cpu"` を表示するなら、入っている JAX は CPU 版である。同じバージョンの
+   CUDA 版を入れて、ランタイムを再起動する。
+
+```python
+import jax
+
+%pip install -q "jax[cuda12]=={jax.__version__}"
+```
+
+CUDA のライブラリは数百 MB あるので、インストールに数分かかる。
+
+同じランタイムは、[Colab CLI](https://pypi.org/project/google-colab-cli/) を使ってターミナルからも借りられる。
+ノートブックをランタイムで実行し、実行済みのノートブックを受け取れる。
+
+```bash
+uv tool install google-colab-cli
+colab new -s gpu-run --gpu L4          # signs in with a Google account the first time
+colab exec -s gpu-run -f notebook.ipynb --timeout 0
+colab stop -s gpu-run
+```
+
+- `--timeout` は出力がないまま待つ時間の上限である（既定は 30 秒）。`0` にすると上限がなくなる。時間の
+  かかる推定ではこの指定が要る。
+- 終わったらセッションを止める。動いているセッションはコンピューティングユニットを使い続ける。残りは
+  `colab usage` で確かめられる。
+
+Colab で GPU と CPU を比べるときの注意:
+
+- 最初の推定にはコンパイルが含まれ、GPU ではコンパイルに時間がかかる。デバイスの速さを見るには 2 回目
+  以降の推定を比べ、対話的に 1 回だけ推定するときの時間を見るには最初の推定を比べる。
+- Colab の VM の CPU は小さい（T4 の VM は 2 vCPU）。その CPU に対する速度比は、自分のマシンに対する
+  速度比ではない。
+- Colab の VM は共有されていて、時間のばらつきが手元のマシンより大きい。差から結論を出す前に、同じ
+  セッションでもう一度測る。
+- JAX は起動時に GPU メモリの大半を確保するので、`nvidia-smi` の表示は推定に必要なメモリを表さない。
+  推定のあとに `jax.devices()[0].memory_stats()["peak_bytes_in_use"]` を読む。
+
+ノートブック
+[GPU と同じマシンの CPU の比較](https://colab.research.google.com/github/takuizum/flexpyirt-tutorials/blob/main/notebooks/perf_gpu.ja.ipynb)
+はこの手順をまとめたものである。GPU のランタイムで開くと、必要なものをインストールし、同じモデルを両方の
+デバイスで推定して、時間と速度比を表示する。

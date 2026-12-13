@@ -28,7 +28,7 @@
 - [x] 3PL / 4PL（`ThreePL`, `FourPL`, `HeywoodWarning`、V11 で照合済み）。
 - [x] GPCM / PCM（`GPCM`, `PCM`、V8 で照合済み）。
 - [x] SQUAREM（`BAEM(squarem=True)`、スキーム S3 と単調性・実行可能性の安全装置。全 mirt 照合スイートが SQUAREM あり・なしで通過）。
-- [x] ベンチマーク（mirt との wall time。`benchmarks/` を参照）。
+- [x] ベンチマーク（mirt との wall time。いまは flexpyirt-tutorials のノートブック、DESIGN §16.25）。
 - **受け入れ基準**: V6, V7, V8, V11 が許容誤差内。SQUAREM ありでも照合が通る。
 
 ## M4 結果まわり・多次元の入口
@@ -74,7 +74,7 @@
 - [x] 4PL・名義反応モデル・多次元モデルのリンキング（#78。確認的 2・3 因子モデルでは `link(..., transformation=)` で対角・直交・斜交の $\mathbf A$ を選ぶ。V40 で照合済み）。
 - [x] 群の数が多い場合（#79、DESIGN §12 の未決事項 2、§26）: E-step と Oakes の交差項を固定長の単一群パターンブロック上で
   回し（計算量は受験者数に比例、コンパイル時間は群の数によらない）、潜在分布の M-step は積み重ねた群パラメタ上で `vmap`、
-  `with_groups()` はマッピングも受け付ける。10 群で mirt `multipleGroup` と照合（V55）。10・50・200 群のベンチマークは `benchmarks/`。
+  `with_groups()` はマッピングも受け付ける。10 群で mirt `multipleGroup` と照合（V55）。10・50・200 群のベンチマークは flexpyirt-tutorials。
 - [ ] 固定節点の準モンテカルロ求積による 4〜5 因子の確認的モデル（#164、`Quadrature.qmc()`、DESIGN §31）。実装し、細かい
   直積格子（3 次元）と厳密に分解した尤度（4 次元）で確認し、V60 で $13^4$ 格子の mirt の EM と照合した（mirt 自身の
   `QMCEM` はこのケースで失敗する）。V60 が夜間の CI で通ったらチェックを付ける。
@@ -246,7 +246,7 @@
 - [ ] 回転後の負荷量・因子間相関・傾きの標準誤差（陰関数微分とデルタ法）。V77 で R の数値的なデルタ法と照合。回転
   全体の差分との単体テスト。
 - [ ] 6〜9 因子の適応型 QMC（`Quadrature.adaptive_qmc()`。Laplace で中心を置いたパターンごとの Sobol 点、段ごとに
-  L-BFGS。検討は `benchmarks/adaptive_qmc_study.py`）。V78: 6 因子の厳密な分解、2 因子の Gauss–Hermite との照合、
+  L-BFGS。検討は `studies/adaptive_qmc_study.py`）。V78: 6 因子の厳密な分解、2 因子の Gauss–Hermite との照合、
   6 因子の探索的モデルの mirt MH-RM との照合。
 - [ ] 1 群を超える適応型 QMC（#215）: 平均・分散・相関が自由な多母集団、事前分布と境界、項目間で共有するパラメタ、
   複数の初期値、ウェイトとクラスター（`se="sandwich"` / `"crossprod"`）、MAP / ML / WLE / PV の得点。V89 で mirt の細かい
@@ -275,7 +275,7 @@
 - [ ] 段階 A: プロビット 2PL のギブスサンプラー（Albert, 1992）と、位置・尺度の尾根に沿った群移動（Liu & Sabatti,
   2000）と部分的に周辺化した項目の更新（van Dyk & Park, 2008）、分割 $\hat R$ と bulk / tail ESS、素朴な掃引と各移動の同時分布の検定（Geweke, 2004）。V95a で
   `MCMCpack::MCMCirt1d`、V95b で診断を R の `posterior` と照合（どちらも手元で通過。夜間の CI で通ったらチェック）。
-- [ ] 混合: 項目ブロックの織り込み（ASIS。`item_step="asis"` を実装済み、効くのは小さな $N$ だけ。DESIGN §43.5）、比較用の項目ブロックの HMC（`item_step="hmc"` を実装済み。移動つきでは掃引あたりの ESS が `"collapsed"` と同じで、秒あたりで速いのはプロビットだけ。DESIGN §43.5）、`benchmarks/gibbs_mixing.py`（各移動の有無での
+- [ ] 混合: 項目ブロックの織り込み（ASIS。`item_step="asis"` を実装済み、効くのは小さな $N$ だけ。DESIGN §43.5）、比較用の項目ブロックの HMC（`item_step="hmc"` を実装済み。移動つきでは掃引あたりの ESS が `"collapsed"` と同じで、秒あたりで速いのはプロビットだけ。DESIGN §43.5）、`studies/gibbs_mixing.py`（各移動の有無での
   秒あたり ESS）。
 - [ ] 段階 B: Pólya–Gamma のデータ拡大によるロジスティック 2PL / Rasch。2PL は実装済み（`gibbs_logistic_2pl`、
   DESIGN §43.10。PG の抽出は V95d で BayesLogit と照合し、同時分布の検定、回収、V95i での NumPyro の NUTS との照合は手元で通過）。Rasch も実装済み

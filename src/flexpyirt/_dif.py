@@ -108,7 +108,7 @@ def set_shared(table: pd.DataFrame, rows: np.ndarray, *, shared: bool) -> pd.Dat
 
     A ``free_id`` is an equality class: every row that carries it has the same value. The change
     is made to whole classes, so the changed model and ``table``'s are nested whatever other
-    equalities ``table`` holds (DESIGN.md §16.25).
+    equalities ``table`` holds (DESIGN.md §16.26).
 
     - ``shared=True``: for each ``param``, the classes of the tested rows become one class.
       Equality is transitive: a row outside ``rows`` that is tied to a tested row is tied to all

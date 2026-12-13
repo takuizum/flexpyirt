@@ -64,7 +64,7 @@ _START_GRID_SPACING = 0.5
 _START_GRID_SIZES = (161, 321, 641, 1281)
 """Allowed sizes of the start grid on ``[-20, 20]`` (spacings 0.25, 0.125, 0.0625, 0.03125)."""
 _STEEP_STARTS = 81
-"""Start points across the transition of an item too steep for the start grid (§15.51)."""
+"""Start points across the transition of an item too steep for the start grid (§15.52)."""
 _STEEP_LOGIT = 20.0
 """Half-width, in logits, of the range around a steep item's location covered by those starts."""
 _START_GAIN = 1e-9
@@ -269,7 +269,7 @@ def _newton_1d(f: Callable[[Array], Array], x0: Array, lo: Array, hi: Array) -> 
 
 
 def start_grid_size(prob: CompiledProblem, eta: Array) -> int:
-    r"""Return the number of start-grid points for this problem's 1-D mode searches (§15.51).
+    r"""Return the number of start-grid points for this problem's 1-D mode searches (§15.52).
 
     The log-likelihood of an item changes over a range of :math:`\theta` of the order
     :math:`1/|a_j|`, so the grid on :math:`[-20, 20]` has a spacing of at most
@@ -288,13 +288,13 @@ def start_grid_size(prob: CompiledProblem, eta: Array) -> int:
 
 
 def _steep(slope: Any) -> Any:
-    """Whether the finest start grid is coarser than ``0.5 / |slope|`` (DESIGN.md §15.51)."""
+    """Whether the finest start grid is coarser than ``0.5 / |slope|`` (DESIGN.md §15.52)."""
     finest = 2.0 * _MAX_THETA / (_START_GRID_SIZES[-1] - 1)
     return finest * abs(slope) > _START_GRID_SPACING
 
 
 def steep_item_count(prob: CompiledProblem, eta: Array) -> int:
-    r"""Return the largest number of steep dichotomous items in a family (DESIGN.md §15.51).
+    r"""Return the largest number of steep dichotomous items in a family (DESIGN.md §15.52).
 
     The start grid keeps a spacing of :math:`0.5/|a_j|` up to :math:`|a_j|=16`. For a steeper
     2PL / 3PL / 4PL item the same spacing is kept around its location only (see
@@ -318,7 +318,7 @@ def _steep_item_starts(
     n_steep_items: int,
     fill: Array,
 ) -> Array:
-    r"""Start points around the locations of one pattern's steep items (DESIGN.md §15.51).
+    r"""Start points around the locations of one pattern's steep items (DESIGN.md §15.52).
 
     The response probability of a 2PL / 3PL / 4PL item depends on :math:`\theta` through
     :math:`z_j=a_j\theta+d_j`, and its logarithm is within :math:`e^{-|z_j|}` (times a factor
@@ -359,7 +359,7 @@ def _steep_item_starts(
 
 
 def _concave_in_theta(prob: CompiledProblem) -> bool:
-    r"""Whether :math:`\log L(\theta\mid y)` is concave for every pattern (DESIGN.md §15.51).
+    r"""Whether :math:`\log L(\theta\mid y)` is concave for every pattern (DESIGN.md §15.52).
 
     True when every item is a 2PL / Rasch, graded, (generalized) partial credit or nominal item
     and there are no testlets: each :math:`\log P_{jk}(\theta)` is then concave. 3PL / 4PL items,
@@ -378,7 +378,7 @@ def _global_newton_1d(
     n_grid: int,
     extra_starts: Array | None = None,
 ) -> Array:
-    r"""Maximize scalar ``f`` over ``(lo, hi)`` from ``x0`` and from a grid (DESIGN.md §15.51).
+    r"""Maximize scalar ``f`` over ``(lo, hi)`` from ``x0`` and from a grid (DESIGN.md §15.52).
 
     ``f`` need not be concave (3PL / 4PL asymptotes, testlets, custom items), and
     :func:`_newton_1d` from one start finds the local maximum of that start's basin only. After

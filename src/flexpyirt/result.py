@@ -807,7 +807,7 @@ class FitResult:
           For unidimensional models, ``"MAP"``, ``"ML"`` and ``"WLE"`` search from EAP and,
           when the objective can have several local maxima (3PL / 4PL items, testlets, custom
           items; always for ``"WLE"``), also from the highest point of a grid on
-          :math:`[-20, 20]`, and return the higher maximum (DESIGN.md §15.51). The grid's
+          :math:`[-20, 20]`, and return the higher maximum (DESIGN.md §15.52). The grid's
           spacing follows the largest slope down to 0.03125; a 2PL / 3PL / 4PL item with a slope
           above 16 adds start points across its own transition.
         - ``"WLE"``: weighted likelihood estimate (Warm, 1989; Firth, 1993) solving
@@ -1006,7 +1006,7 @@ class FitResult:
         if method == "EAP":
             theta, se = _eap(compiled.problem, eta)
         else:
-            # The 1-D mode searches start from a grid as well as from EAP (DESIGN.md §15.51).
+            # The 1-D mode searches start from a grid as well as from EAP (DESIGN.md §15.52).
             scorer = {"MAP": _map, "ML": _ml, "WLE": _wle}[method]
             n_grid = (
                 _scoring._START_GRID_SIZES[0]
@@ -2513,7 +2513,7 @@ class FitResult:
         1993). The change is made to whole equality classes, so the two models are nested
         whatever other equalities the model has: ``"add"`` also makes equal the parameters that
         are tied to the tested ones, and ``"drop"`` keeps the equalities inside each group
-        (DESIGN.md §16.25):
+        (DESIGN.md §16.26):
 
         .. math::
             X^2 = 2\,(\ell_{\text{free}} - \ell_{\text{constrained}}),\qquad

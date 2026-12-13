@@ -274,7 +274,8 @@ one (DESIGN.md §16.18).
 - Public functions are keyword-only by default (`fit(spec, data, *, group=None, ...)`).
 - String options are typed with `Literal` (`se: Literal["oakes", ...]`).
 - Inputs accept pandas / polars / numpy. Column names become item names and NaN means missing; for
-  numpy, pass `item_names=`.
+  numpy, pass `item_names=`. Item names and column labels must be `str` (non-`str` labels raise
+  `SpecificationError`, #285).
 - Specification errors raise `SpecificationError` **before** fitting, with a message naming the
   offending item and parameter.
 - Anything random (plausible values, ...) takes an explicit `key: jax.Array` (no global random

@@ -26,13 +26,16 @@ The comparison with R `mirt` and other IRT libraries is on the
 - **Cold**: the first `fit()` in a new Python process, so it includes JAX/XLA compilation.
 - **Warm**: the median of three further `fit()` calls in the same process. Each time stops after
   the results have been copied back to NumPy.
-- The scripts, the data generator and every raw result are in the repository's
-  [`benchmarks`](https://github.com/takuizum/flexpyirt/tree/main/benchmarks) folder.
+- The benchmarks are notebooks in the
+  [flexpyirt-tutorials](https://github.com/takuizum/flexpyirt-tutorials#benchmarks) repository: open one on Google Colab to
+  measure on that machine, or run it on your own. The raw results behind this page are in its
+  [`benchmarks/results`](https://github.com/takuizum/flexpyirt-tutorials/tree/main/benchmarks/results) folder; they were measured with the
+  scripts that the notebooks replace.
 
 ## CPU
 
 Apple M3 (8 cores, 16 GiB), macOS, Python 3.12, JAX 0.12.1, measured on 2026-12-12
-([full report](https://github.com/takuizum/flexpyirt/blob/main/benchmarks/results/2026-12-12-apple-m3.md)).
+([full report](https://github.com/takuizum/flexpyirt-tutorials/blob/main/benchmarks/results/2026-12-12-apple-m3.md)).
 
 ### Unidimensional models
 
@@ -49,7 +52,7 @@ Apple M3 (8 cores, 16 GiB), macOS, Python 3.12, JAX 0.12.1, measured on 2026-12-
 
 The multidimensional models use the default product grid: 31 points per dimension for two factors
 (961 nodes) and 15 for three factors (3,375 nodes)
-([full report](https://github.com/takuizum/flexpyirt/blob/main/benchmarks/results/2026-12-12-apple-m3-scaling.md)).
+([full report](https://github.com/takuizum/flexpyirt-tutorials/blob/main/benchmarks/results/2026-12-12-apple-m3-scaling.md)).
 
 | Model (respondents × items) | Plain EM, warm (s) | SQUAREM, warm (s) | SQUAREM with Oakes SE, warm (s) | SQUAREM, cold (s) |
 |---|---:|---:|---:|---:|
@@ -61,7 +64,7 @@ The multidimensional models use the default product grid: 31 points per dimensio
 
 2PL with 20 items invariant across groups, 200 respondents per group, and a free mean and variance
 in every group but the first; estimates only
-([full report](https://github.com/takuizum/flexpyirt/blob/main/benchmarks/results/2026-12-12-apple-m3-many-groups.md)).
+([full report](https://github.com/takuizum/flexpyirt-tutorials/blob/main/benchmarks/results/2026-12-12-apple-m3-many-groups.md)).
 
 | Groups | Plain EM, warm (s) | SQUAREM, warm (s) | SQUAREM, cold (s) |
 |---:|---:|---:|---:|
@@ -74,7 +77,7 @@ in every group but the first; estimates only
 Some tasks fit many models of the same shape: likelihood-ratio DIF tests refit the model once per
 item, and `fit(n_starts=...)` fits one model per start. flexpyirt fits them together in one
 compiled computation
-([raw results](https://github.com/takuizum/flexpyirt/blob/main/benchmarks/results/2026-12-12-apple-m3-batched.json)).
+([raw results](https://github.com/takuizum/flexpyirt-tutorials/blob/main/benchmarks/results/2026-12-12-apple-m3-batched.json)).
 
 | Task | Warm (s) | Cold (s) |
 |---|---:|---:|
@@ -88,11 +91,11 @@ Three Google Colab machines, measured on 2026-12-12 and 2026-12-13 with `jax[cud
 each against the CPU of the same machine:
 
 - **NVIDIA T4** (16 GB), with 2 vCPUs (Intel Xeon 2.0 GHz)
-  ([comparison tables](https://github.com/takuizum/flexpyirt/tree/main/benchmarks/results/colab/2026-12-12-tesla-t4)).
+  ([comparison tables](https://github.com/takuizum/flexpyirt-tutorials/tree/main/benchmarks/results/colab/2026-12-12-tesla-t4)).
 - **NVIDIA L4** (24 GB), with 12 vCPUs (Intel Xeon 2.2 GHz)
-  ([comparison tables](https://github.com/takuizum/flexpyirt/tree/main/benchmarks/results/colab/2026-12-12-nvidia-l4)).
+  ([comparison tables](https://github.com/takuizum/flexpyirt-tutorials/tree/main/benchmarks/results/colab/2026-12-12-nvidia-l4)).
 - **NVIDIA A100** (40 GB), with the same CPU as the L4 machine
-  ([comparison tables](https://github.com/takuizum/flexpyirt/tree/main/benchmarks/results/colab/2026-12-13-nvidia-a100)).
+  ([comparison tables](https://github.com/takuizum/flexpyirt-tutorials/tree/main/benchmarks/results/colab/2026-12-13-nvidia-a100)).
 
 The T4 and L4 run float64 at a small fraction of their float32 speed; the A100 runs it at half
 speed. The table shows SQUAREM without standard errors: the warm time on each GPU, and the
@@ -151,7 +154,7 @@ Fitting many models at once (the same tasks as on the CPU above), warm times in 
 A TPU v5e on Google Colab (2026-12-12), `jax[tpu]` 0.12.1, single fits without standard errors.
 TPUs have no native float64 arithmetic. The run was cut short, so there is no CPU of the
 same machine to compare with and no larger models
-([log](https://github.com/takuizum/flexpyirt/tree/main/benchmarks/results/colab/2026-12-12-tpu-v5e-partial)).
+([log](https://github.com/takuizum/flexpyirt-tutorials/tree/main/benchmarks/results/colab/2026-12-12-tpu-v5e-partial)).
 
 | Model (respondents × items) | Plain EM, warm (s) | SQUAREM, warm (s) | SQUAREM, cold (s) |
 |---|---:|---:|---:|
@@ -200,3 +203,53 @@ print(jax.default_backend())  # "gpu" or "tpu" when the accelerator is used, "cp
   float32. In float32, flexpyirt computes its matrix products in full float32 precision, not in
   the TF32 or bfloat16 that JAX uses by default on some GPUs and on TPUs.
 - Only one device is used: a machine with several GPUs fits on the first.
+
+### On Google Colab
+
+A Colab GPU is the quickest way to try flexpyirt on a GPU without owning one.
+
+1. Choose a GPU runtime (Runtime → Change runtime type). The T4 is the GPU of the free plan; the
+   L4 and the A100 use compute units of a paid plan.
+2. Install flexpyirt, then check the device as above. If `jax.default_backend()` prints `"cpu"`
+   on a GPU runtime, the installed JAX is the CPU build. Install the CUDA build at the same
+   version and restart the runtime:
+
+```python
+import jax
+
+%pip install -q "jax[cuda12]=={jax.__version__}"
+```
+
+The CUDA libraries are a download of several hundred megabytes, so this takes a few minutes.
+
+The same runtime can be rented from a terminal with the
+[Colab CLI](https://pypi.org/project/google-colab-cli/), which runs a notebook on it and returns
+the executed copy:
+
+```bash
+uv tool install google-colab-cli
+colab new -s gpu-run --gpu L4          # signs in with a Google account the first time
+colab exec -s gpu-run -f notebook.ipynb --timeout 0
+colab stop -s gpu-run
+```
+
+- `--timeout` is the time allowed without output (30 seconds by default); `0` removes the limit,
+  which long fits need.
+- Stop the session when you are done. A running session keeps using compute units; `colab usage`
+  shows what is left.
+
+When you compare a GPU with a CPU there:
+
+- The first fit includes compilation, which takes longer on a GPU. Compare the later fits to see
+  the speed of the device, and the first fit to see what a single interactive fit costs.
+- The CPU of a Colab VM is small (2 vCPUs with the T4), so a speed-up measured against it is not
+  the speed-up against your own machine.
+- Colab VMs are shared and their times vary more than a local machine's. Repeat a measurement in
+  the same session before drawing a conclusion from a difference.
+- Because JAX reserves most of the GPU memory when it starts, `nvidia-smi` does not show what a
+  fit needs. Read `jax.devices()[0].memory_stats()["peak_bytes_in_use"]` after the fit instead.
+
+The notebook
+[GPU against the CPU of the same machine](https://colab.research.google.com/github/takuizum/flexpyirt-tutorials/blob/main/notebooks/perf_gpu.ipynb)
+does all of this: opened on a GPU runtime, it installs what is needed, fits the same models on
+both devices and shows the times and the speed-up.
