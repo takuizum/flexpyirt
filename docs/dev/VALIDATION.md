@@ -1866,7 +1866,7 @@ English | [日本語](VALIDATION.ja.md)
   fixed $g$) and two-group 3PL fits with a `BetaPrior` on $g$ reach the maximum of `"joint"`
   (log posterior 5e-5, parameters 2e-3: the mixture M-step converges slowly, so at `tol=1e-8`
   it stops farther from the maximum), and the JSON round trip.
-  `benchmarks/results/2026-11-28-emm-3pl.md` has the speed and small-sample comparison.
+  `studies/results/2026-11-28-emm-3pl.md` has the speed and small-sample comparison.
 - **EM monotonicity**: in every validation case, the log-likelihood (posterior with MAP) is
   non-decreasing across iterations.
 - **Internal SE consistency**: Oakes SEs agree with SEs from the direct `jax.hessian` of the

@@ -34,7 +34,7 @@ A milestone is complete when all of its acceptance criteria are met. Milestones 
 - [x] 3PL / 4PL (`ThreePL`, `FourPL`, `HeywoodWarning`, validated in V11).
 - [x] GPCM / PCM (`GPCM`, `PCM`, validated in V8).
 - [x] SQUAREM (`BAEM(squarem=True)`, scheme S3 with monotonicity/feasibility safeguard; all mirt agreement suites pass with and without SQUAREM).
-- [x] Benchmarks (wall time against mirt; see `benchmarks/`).
+- [x] Benchmarks (wall time against mirt; now notebooks in flexpyirt-tutorials, DESIGN §16.25).
 - **Acceptance**: V6, V7, V8, V11 within tolerance. Agreement also holds with SQUAREM.
 
 ## M4 Results and first multidimensional models
@@ -125,7 +125,7 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
   over fixed-size single-group blocks of patterns (cost linear in respondents, compile time
   independent of the number of groups), the latent M-step is `vmap`ped over the stacked group
   parameters, and `with_groups()` takes a mapping. Validated against mirt `multipleGroup` with 10
-  groups (V55); benchmarks for 10, 50 and 200 groups in `benchmarks/`.
+  groups (V55); benchmarks for 10, 50 and 200 groups (flexpyirt-tutorials).
 - [ ] Confirmatory models with 4–5 factors through fixed-node quasi-Monte Carlo quadrature (#164;
   `Quadrature.qmc()`, DESIGN §31). Validated in V60 against mirt EM on a $13^4$ grid (mirt's own
   `QMCEM` fails on that case); to be checked once V60 passes in the nightly CI.
@@ -342,7 +342,7 @@ Implemented on 2026-12-01; each item is checked when its comparison passes the n
   differentiation and the delta method). V77 against an R numerical delta method; unit test
   against finite differences of the whole rotation.
 - [ ] Adaptive QMC for six to nine factors (`Quadrature.adaptive_qmc()`; Laplace-centered
-  per-pattern Sobol points, L-BFGS per stage; study in `benchmarks/adaptive_qmc_study.py`). V78:
+  per-pattern Sobol points, L-BFGS per stage; study in `studies/adaptive_qmc_study.py`). V78:
   exact factorization with six factors, two factors against Gauss–Hermite, six-factor
   exploratory fit against mirt MH-RM.
 - [ ] Adaptive QMC beyond one group (#215): multiple groups with free latent means, variances and
@@ -383,7 +383,7 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
 - [ ] Mixing: interweaving (ASIS) for the item block (`item_step="asis"`, implemented; helps for small
   $N$ only, DESIGN §43.5); HMC for the item block as a comparison (`item_step="hmc"`, implemented;
   with the moves the same ESS per draw as `"collapsed"`, faster per second for the probit only,
-  DESIGN §43.5); `benchmarks/gibbs_mixing.py`
+  DESIGN §43.5); `studies/gibbs_mixing.py`
   (ESS per second with and without each move).
 - [ ] Stage B: logistic 2PL / Rasch by Pólya–Gamma augmentation. The 2PL is implemented
   (`gibbs_logistic_2pl`, DESIGN §43.10; PG draws checked against BayesLogit in V95d, joint-distribution

@@ -1,6 +1,6 @@
 """Smolyak sparse-grid generator of the design study (DESIGN.md §12, open question 6).
 
-The generator lives in ``benchmarks/`` (study code, not shipped). These tests keep the study's
+The generator lives in ``studies/`` (study code, not shipped). These tests keep the study's
 numbers reproducible: exactness up to the rule's degree and agreement with R ``SparseGrid``.
 """
 
@@ -12,7 +12,7 @@ import math
 
 import numpy as np
 import pytest
-from benchmarks.sparse_grid import smolyak_normal, total_degree_exact
+from studies.sparse_grid import smolyak_normal, total_degree_exact
 
 from tests._reference import REFERENCE_DIR
 

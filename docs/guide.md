@@ -100,7 +100,9 @@ df = pd.DataFrame(simulate_2pl(a_true, d_true, rng.normal(0, 1, 1500), rng), col
 
 ## 2. Data format
 
-- **One row per respondent, one column per item.** Column names are the item names.
+- **One row per respondent, one column per item.** Column names are the item names and must be
+  strings: integer column labels (e.g. from `pd.DataFrame(array)`) are an error, so convert them
+  first with `df.rename(columns=str)`. The same holds for item names given to `Model`.
 - A pandas DataFrame, a polars DataFrame or a 2-D numpy array. For an array, pass the column names
   with `item_names=` (without it, columns are taken in the model's item order).
 - Values are category numbers `0, 1, ..., K-1`; dichotomous items are 0/1. **Missing is NaN**
@@ -1383,8 +1385,8 @@ print(len(many_spec.resolved_groups()))
 
 With two or more groups the E-step runs over blocks of each group's response patterns, so its cost
 grows with the number of respondents rather than with respondents × groups, and the compile time
-does not grow with the number of groups (benchmarks for 10, 50 and 200 groups in
-`benchmarks/`). `mg.latent` has one row per group. Items whose parameters differ across many
+does not grow with the number of groups (times for 10, 50 and 200 groups are on the
+[performance page](performance.md)). `mg.latent` has one row per group. Items whose parameters differ across many
 groups (no `equal_across_groups()`) and `se="crossprod"` / `"sandwich"` still scale with the number
 of groups.
 

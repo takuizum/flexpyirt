@@ -38,7 +38,7 @@ detail and what it does not support yet.
 
 All packages fit the same simulated data with `TOL = 1e-4` and 61 quadrature points, without
 standard errors, and each time is the median of repeated runs after a first call
-([results and settings](https://github.com/takuizum/flexpyirt/blob/main/benchmarks/results/2026-12-12-apple-m3-libraries.md); Apple M3, 8 cores). Two times are shown: wall time, and CPU time summed
+([results and settings](https://github.com/takuizum/flexpyirt-tutorials/blob/main/benchmarks/results/2026-12-12-apple-m3-libraries.md); Apple M3, 8 cores). Two times are shown: wall time, and CPU time summed
 over all threads, which takes away the advantage of a package that uses several cores.
 
 ![Estimation time of flexpyirt, R mirt, TAM, ltm, Python mirt and IRTorch](images/benchmarks/libraries.png)
@@ -76,7 +76,7 @@ lists the settings of each package.
 flexpyirt compiles the model with JAX/XLA on the first call of each model shape, which takes about
 1 second. R `mirt` is faster for a single such fit without standard errors; once compiled,
 flexpyirt is faster in every tested case, also with standard errors
-([comparison with R mirt on an Apple M5](https://github.com/takuizum/flexpyirt/blob/main/benchmarks/results/2026-11-21-apple-m5.md); `0.12×–0.60×` of `mirt` time).
+([comparison with R mirt on an Apple M5](https://github.com/takuizum/flexpyirt-tutorials/blob/main/benchmarks/results/2026-11-21-apple-m5.md); `0.12×–0.60×` of `mirt` time).
 
 Times on a CPU, a GPU and with larger and multidimensional models are on the
 [performance](performance.md) page.
