@@ -11,6 +11,7 @@ its own suite, and the two are required to agree here (DESIGN.md §16.18).
 from __future__ import annotations
 
 import json
+import warnings
 from functools import cache
 from typing import Any
 
@@ -29,7 +30,7 @@ from flexpyirt.correlation import smooth_correlation
 from flexpyirt.errors import (
     HeywoodWarning,
     NotPositiveDefiniteWarning,
-    PrecisionError,
+    PrecisionWarning,
     SpecificationError,
 )
 from tests._reference import CTT_REFERENCE_DIR, check_reference_meta
@@ -308,11 +309,17 @@ def test_invalid_options(kwargs: dict[str, Any], match: str) -> None:
         polychoric(data, **kwargs)
 
 
-def test_requires_x64() -> None:
-    data = pd.DataFrame({"a": [0, 1, 0, 1, 1], "b": [0, 1, 1, 1, 0]})
+def test_float32_agrees_with_float64() -> None:
+    # Without x64 polychoric() runs in float32 (DESIGN.md §44).
+    rng = np.random.default_rng(5)
+    z = rng.multivariate_normal([0.0, 0.0], [[1.0, 0.5], [0.5, 1.0]], size=500)
+    data = pd.DataFrame({"a": np.digitize(z[:, 0], [-0.5, 0.7]), "b": np.digitize(z[:, 1], [0.2])})
+    ref = polychoric(data).correlation.to_numpy()
     jax.config.update("jax_enable_x64", False)  # type: ignore[no-untyped-call]
     try:
-        with pytest.raises(PrecisionError):
-            polychoric(data)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", PrecisionWarning)
+            got = polychoric(data).correlation.to_numpy()
     finally:
         jax.config.update("jax_enable_x64", True)  # type: ignore[no-untyped-call]
+    np.testing.assert_allclose(got, ref, rtol=0, atol=1e-4)
