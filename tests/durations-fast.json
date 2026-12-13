@@ -49,6 +49,7 @@
   "test_m4_mirt": 25.1,
   "test_m4_result": 9.0,
   "test_m4_scoring": 50.1,
+  "test_m4_scoring_multidim": 4.3,
   "test_m5_davidian": 815.8,
   "test_m5_dif": 32.2,
   "test_m5_dif_screen": 129.0,
