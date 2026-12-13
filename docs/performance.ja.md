@@ -167,7 +167,7 @@ H100 はまだ測っていない。
 1. 今のバージョンのまま、アクセラレータ用の JAX を入れる。NVIDIA の GPU なら `jax[cuda12]`（CUDA 13
    のドライバでも動く）、TPU なら `jax[tpu]` である。
    [JAX のインストール手順](https://docs.jax.dev/en/latest/installation.html)を参照。
-2. CPU のときと同じく float64 を有効にし、JAX が使うデバイスを確かめる。
+2. 精度を選び（下の例は float64。float32 にするなら `jax_enable_x64` を有効にしない）、JAX が使うデバイスを確かめる。
 
 ```python
 import jax
@@ -180,7 +180,10 @@ print(jax.default_backend())  # "gpu" or "tpu" when the accelerator is used, "cp
   見つからないときに CPU に切り替わらずエラーになる。`JAX_PLATFORMS=cpu` なら CPU で計算する。
 - JAX は起動時に GPU メモリの 75% を確保する。ほかのプロセスと GPU を共有するときは
   `XLA_PYTHON_CLIENT_PREALLOCATE=false` を設定する。
-- flexpyirt は float64 で計算する。一般向けやワークステーション向けの GPU の多くは、float64 を float32
+- flexpyirt は `jax_enable_x64` が有効なら float64、無効なら float32 で計算する（[準備](guide.ja.md#1-準備)）。
+  このページの時間は float64 のものである。一般向けやワークステーション向けの GPU の多くは、float64 を float32
   の 1/32 から 1/64 の速さで計算する。A100 や H100 などデータセンター向けの GPU は半分の速さである。
-  TPU は float64 の演算を持たないので、float64 は遅くなると考えてよい。
+  TPU は float64 の演算を持たないので、float64 は遅くなると考えてよい。GPU や TPU で float64 のまま最初に推定すると、
+  float32 を勧める `PrecisionWarning` が出る。float32 のとき、flexpyirt は行列の積を float32 の最高精度で計算し、
+  一部の GPU と TPU で JAX が既定で使う TF32 や bfloat16 は使わない。
 - 使うデバイスは 1 つだけである。GPU が複数あるマシンでは、最初の GPU で推定する。

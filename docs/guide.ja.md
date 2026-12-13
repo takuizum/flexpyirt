@@ -31,8 +31,20 @@ flexpyirt で IRT モデルを指定・推定・解釈する手順をまとめ�
 
 ## 1. 準備
 
-flexpyirt は 64 ビット浮動小数点で計算する。JAX の設定はユーザーのものなので、ライブラリは import 時に
-変更しない。推定の前に有効にする（無効のまま `fit()` を呼ぶと `PrecisionError`）。
+flexpyirt は JAX が動いている精度の浮動小数点で計算する。`jax_enable_x64` が有効なら 64 ビット（`float64`）、
+無効なら 32 ビット（`float32`）で、無効が JAX の既定である。JAX の設定はユーザーのものなので、ライブラリは
+変更しない。このガイドの例は、下の行のように、JAX の配列を作る前に有効にしている。
+
+- **`float64`** は R mirt との照合を行っている精度。mirt を多くの桁まで再現するときや、対数尤度の差が約 0.1
+  より小さいモデル間の尤度比検定に使う。
+- **`float32`** は、よくあるモデルでは `float64` と EM の許容誤差 `tol` 程度で一致し（推定値は約 $10^{-3}$ 以内、
+  標準誤差は 1% 以内）、多くの GPU と TPU でずっと速い。32 ビットモードで最初に推定すると、そのことを伝える
+  `PrecisionWarning` が出る。どちらの精度で推定したかは `res.dtype` に残る。
+  flexpyirt は行列の積を `float32` の最高精度で計算する。そうしないと、一部の GPU（NVIDIA の Ampere 以降）と TPU は
+  既定で TF32 や bfloat16 を使い、EM には粗すぎる。ユーザーの `jax_default_matmul_precision` の設定は変えない。
+
+GPU や TPU で `float64` のまま最初に推定すると、`float32` を勧める `PrecisionWarning` が出る。どちらの警告も
+Python のプロセスごとに 1 回だけ出る。
 
 ```python
 import jax
@@ -227,7 +239,14 @@ res = fit(
   `float64` の段階を表す。倍精度が遅いハードウェア（多くの GPU）で効果がある。CPU ではほとんど速くならず、
   プログラムをもう 1 つコンパイルするので、CPU では使わない方がよい。`float32` の段階が有限でない値を
   返したときは、それを捨てて `FlexpyirtWarning` を出す。極大が複数ある尤度（`NormalMixture`、3PL）では、
-  初期値が変わるので別の極大に着くことがある。
+  初期値が変わるので別の極大に着くことがある。`jax_enable_x64` が必要（32 ビットモードでは推定全体がすでに
+  `float32` で動く）。
+- **`e_step_dtype="float16"` または `"bfloat16"`**（試験的、既定は `None`）: E ステップでもっとも大きい積
+  （反応パターン × 項目 × 求積点）を 16 ビット浮動小数点で計算し、推定の精度で足し合わせる。報告する対数尤度と
+  標準誤差を含め、ほかはすべてその精度のまま。16 ビットの数は有効数字が約 3 桁なので、推定値は全精度の推定と
+  `tol` によらず約 $10^{-3}$（`float16`）・$10^{-2}$（`bfloat16`）ずれ、EM の反復が増えることがある。16 ビットの
+  演算が速いアクセラレータ向けで、CPU では遅くなる。`ExperimentalWarning` を出す。`warmup_dtype`、
+  `n_starts > 1`、項目デザイン、bifactor・two-tier モデル、`Quadrature.adaptive_qmc()` とは使えない。
 - **`method=MHRM(...)`**: EM の代わりに Metropolis–Hastings Robbins–Monro 法（Cai, 2010）で推定する。
   確認的・探索的な多次元モデルが対象（1 次元・bifactor・two-tier は不可）。`key=` が必要で、`se` は
   `"louis"`（既定の `"oakes"` は `"louis"` として扱う）か `None`。このとき `quadrature` は、結果の `loglik`・
@@ -355,8 +374,8 @@ assert (res.history["loglik"].diff().dropna() >= -1e-8).all()
 `to_json()` で推定結果をバージョン付きの素の JSON として保存し、`FitResult.from_json()` で再推定なしに
 復元できる。`pickle` や `eval` は使わず、有限な float64 値は `repr` 厳密な JSON 数値、非有限値
 （`NaN`, `±inf`）は明示的な文字列として符号化するため、出力は厳格な JSON でありビット単位で正確に往復する。
-復元後の結果はすべての属性・`summary()`・`_repr_html_()`・`score()` で完全に一致する。`from_json()` を
-呼ぶ前に JAX の 64 ビット浮動小数点を有効にしておく必要がある（無効なら `PrecisionError`）。
+復元後の結果はすべての属性・`summary()`・`_repr_html_()`・`score()` で完全に一致する。復元した結果は、
+使う時点で JAX が動いている精度で計算する。どちらの精度で推定したかは `res.dtype` に残る。
 
 ```python
 import tempfile
@@ -2268,7 +2287,8 @@ print(options[options["item"] == items[0]].round(3))
 
 | 種類 | いつ出るか |
 |---|---|
-| `PrecisionError` | JAX の 64 ビット浮動小数点が無効なまま `fit()`（または推定を行う他の関数）を呼んだ |
+| `PrecisionWarning` | プロセスごとに 1 回: `float32` で計算している（JAX の 64 ビット浮動小数点が無効）、または GPU・TPU 上で `float64` で計算している（多くの場合 `float32` の方がずっと速い。[1 節](#1-準備)） |
+| `flexpyirt.experimental.ExperimentalWarning` | 試験的な機能を使った（`BAEM(e_step_dtype=...)`、`flexpyirt.experimental` のギブスサンプラー） |
 | `SpecificationError` | 仕様とデータの矛盾（列の過不足、範囲外の値、観測されないカテゴリ、存在しない項目の固定、表や事前分布の不正な編集、群ラベルの不一致） |
 | `IdentificationError` | 尺度が識別できない（[8 節](#8-潜在分布と識別性)） |
 | `ConvergenceWarning` | `max_iter` までに収束しなかった、または SQUAREM が反復の 50% 超（5 回以上）で通常の EM に戻った |

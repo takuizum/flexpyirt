@@ -832,7 +832,7 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
 23. **ML スコアリング（`method="ML"`、M4, §8）**: 同じ `vmap` 済み安全装置つき 1 次元 Newton（初期値 EAP。凹でないモデルでは格子からも探索する: 項目 51）で $[-20, 20]$ 上（mirt の既定 `max_theta = 20` に対応）において $f_{\mathrm{ML}}(\theta)=\log L(\theta\mid y)$ を最大化し、観測情報量から $\mathrm{SE}=(-f''_{\mathrm{ML}}(\hat\theta))^{-1/2}$ を求める（mirt 既定の `expected.info = FALSE` に一致）。極端パターンの規約: 全欠測は `(NaN, NaN)`、全観測項目が低 $\theta$ 側の端カテゴリ（$a_j>0$ なら `0`、$a_j<0$ なら `K_j-1`）のときは `(-inf, NaN)`、高 $\theta$ 側の端カテゴリのときは `(+inf, NaN)`。非凹モデル（3PL / 4PL）で全端カテゴリ以外でも有限の内部最大値を持たないパターン（当て推量により低得点パターンで $\log L(\theta)$ が $\theta\to -\infty$ へ単調増加する場合など）も検出し、$|\hat\theta|$ が `±20` の上限に達した・$f''(\hat\theta)\ge 0$・$\mathrm{SE}>30$（`mirt:::ML` の閾値）・$f(\pm 20) > f(\hat\theta)$ のいずれかで `±inf` と SE NaN を返す。`±inf` の符号は、$f(\pm 20) > f(\hat\theta)$ が成り立つときにのみ優越する端点から決め、それ以外は $\operatorname{sign}(\hat\theta)$ に従う（`mirt:::ML` の `Inf * sign(est)` に一致）。特に、3PL の二峰性対数尤度で $-\infty$ の下側漸近線が厳密に凹な内部の局所最頻値を上回る場合、flexpyirt は真の大域上限である `(-inf, NaN)`（本来の最尤推定）を意図的に返すのに対し、mirt 1.46.1 の EAP 出発の局所 `nlm` 探索は内部の局所最頻値で停止するため両者は異なる（`v11_3pl` の 3,790 ユニークパターン中 25 件。この判定により、`nlm` 有限差分 Hessian が `SEest > 30` 判定をすり抜ける境界ケースもあわせて正しく扱える。VALIDATION.ja.md V13 参照）。
 24. **WLE スコアリング（`method="WLE"`、M4, §8）**: Warm (1989) の重み付き最尤推定を、Jeffreys / Firth (1993) の罰則付き対数尤度 $f_{\mathrm{WLE}}(\theta)=\log L(\theta\mid y)+\tfrac{1}{2}\log I(\theta)$ の $[-20, 20]$ 上での最大化として同じ `vmap` 済み安全装置つき 1 次元 Newton（初期値 EAP）で解く。ここで $I(\theta)=\sum_{j:\,y_j\ge 0}\sum_k P_{jk}(\theta)\,(\partial\log P_{jk}/\partial\theta)^2$ は観測項目にわたる Fisher テスト情報量であり、各カーネルの `log_prob` に対する `jax.jacfwd` のみで計算する（手書き微分なし、全項目ファミリーで動作）。停留条件は $\partial\log L/\partial\theta + J(\theta)/(2I(\theta)) = 0$（$J(\theta)=\partial I/\partial\theta$）と恒等的に一致し、2PL・Rasch・GRM・GPCM・PCM・3PL・4PL のすべてで `mirt:::WLE.mirt` と一致する（指数型分布族では $J=\partial I/\partial\theta$ が Warm の $\sum P'P''/P$ と恒等的に一致し、3PL / 4PL / GRM では Firth の Jeffreys 事前分布バイアス補正および mirt と一致する）。極端パターン（全最低・全最高）でも有限の推定値を与え、全欠測パターンは $I(\theta)=0$ のため `(NaN, NaN)` を返す。SE は JAX 自動微分による $(-f''_{\mathrm{WLE}}(\hat\theta))^{-1/2}$ であり、mirt の既定 `fscores(..., method="WLE", full.scores.SE=TRUE)` と一致する（Warm の漸近式 $I(\hat\theta)^{-1/2}$ は mirt の `expected.info=TRUE` に対応し、短いテストや極端パターンで差が出る。VALIDATION.ja.md V13 参照）。
 25. **Plausible values（`method="PV"`、M4, §8）**: 回答者ごとに事後分布 $p(\theta\mid y_i;\mu_{g(i)},\sigma_{g(i)}^2)$ から独立な `n_draws` 個（既定 `5`）の標本を抽出し、`pv1..pvM` 列の DataFrame を返す。求積格子による離散化を避けて連続な標本を得つつ `jit` 内で静的形状・高速動作を保つため、圧縮・バケットへパディングしたユニークパターンごとに推定済みモデルの求積区間 `[quad.lower, quad.upper]` 上の細かい等間隔格子（`501` 点）で事後密度を評価し、台形則で $[0, 1]$ 上の区分線形 CDF を構成したうえで、`jax.random.uniform(key, (N_pad, n_draws))`（回答者数 `N` も 2 のべき乗 `N_pad` へパディングして `N` にスライス）に対し分岐なしの `searchsorted(..., side="right")` 線形補間で逆 CDF 抽出を行う。同じ反応パターンの回答者は事後 CDF を共有しつつ独立な一様乱数を用いるため独立な標本となり、全欠測行は群の事前分布から抽出される。明示的な JAX PRNG の `key`（`jax.random.key` または `jax.random.PRNGKey`、未指定・不正は `SpecificationError`）が必須で、`key` に対して完全に決定的。
-26. **`FitResult` の JSON 入出力 API とバージョン付き形式（M4, API §7）**: `FitResult.to_json(path=None, *, indent=2) -> str` は推定結果を厳格な JSON 文字列に直列化し、`path`（`str` または `os.PathLike`）が指定された場合は UTF-8 ファイルにも書き出す。`FitResult.from_json(source) -> FitResult` はファイルパスまたは JSON 文字列から再推定なしで復元する。素の JSON のみを使い、`pickle` や `eval` は一切使わない。最上位オブジェクトには `"format": "flexpyirt.FitResult"`、`"schema_version"`（§15.46 の命名リファクタから 4、双因子モデル（§17.1）から 5、two-tier モデル（§17.2）から 6、標本ウェイト（§17.4）から 7。それより前の version のファイルも読める）、および書き出した版を記録する `"flexpyirt_version": flexpyirt.__version__` を持たせる。`FitResult` は `_model`・`_quadrature` とあわせて推定設定 `_method: BAEM` も保持し、メタデータ全体が往復保存できるようにする。`from_json` は入口で `check_x64()` を呼ぶ（スコアリングに float64 が必要なため、無効なら `PrecisionError`）。
+26. **`FitResult` の JSON 入出力 API とバージョン付き形式（M4, API §7）**: `FitResult.to_json(path=None, *, indent=2) -> str` は推定結果を厳格な JSON 文字列に直列化し、`path`（`str` または `os.PathLike`）が指定された場合は UTF-8 ファイルにも書き出す。`FitResult.from_json(source) -> FitResult` はファイルパスまたは JSON 文字列から再推定なしで復元する。素の JSON のみを使い、`pickle` や `eval` は一切使わない。最上位オブジェクトには `"format": "flexpyirt.FitResult"`、`"schema_version"`（§15.46 の命名リファクタから 4、双因子モデル（§17.1）から 5、two-tier モデル（§17.2）から 6、標本ウェイト（§17.4）から 7。それより前の version のファイルも読める）、および書き出した版を記録する `"flexpyirt_version": flexpyirt.__version__` を持たせる。`FitResult` は `_model`・`_quadrature` とあわせて推定設定 `_method: BAEM` も保持し、メタデータ全体が往復保存できるようにする。`from_json` は入口で `check_precision()` を呼ぶ（§44 以降はフラグの型で計算し、`PrecisionError` は出さない）。
 27. **厳格な JSON と正確な float64 往復保存（M4）**: 書き出しは `json.dumps(..., allow_nan=False)` で厳格な RFC 8259 JSON のみを出力し、読み込みは `json.loads` に `parse_constant` を渡して生の `NaN`/`Infinity` リテラルを `SpecificationError` で拒否する。有限な IEEE-754 float64 値は通常の JSON 数値（Python の `repr` 厳密な最短 10 進表現）として書き出し、`-0.0` を含むすべての有限 float64 をビット単位で正確に往復保存する。浮動小数点型のフィールド（無制約の `lower`/`upper`、固定または未計算の `se`、非正定値の `vcov` など）に現れる非有限値（`NaN`, `+Inf`, `-Inf`）は明示的に文字列 `"NaN"`, `"Infinity"`, `"-Infinity"` として符号化する。これらを浮動小数点へ復号するのはスキーマ上 float 型のスロットのみであるため、項目名や群名などの文字列フィールドとは衝突しない。
 28. **明示的レジストリと完全な状態保存（M4）**: 項目モデル（`"2PL"`, `"Rasch"`, `"3PL"`, `"4PL"`, `"GRM"`, `"GPCM"`, `"PCM"`、多値モデルでは `n_categories` を含む）、潜在分布（`"Normal"`）、事前分布（`"NormalPrior"`, `"LogNormalPrior"`, `"BetaPrior"`）、求積（`"equispaced"`）、推定手法（`"BAEM"`）は `_json.py` の明示的な名前レジストリで（逆）直列化する。未知の `format` タグ・スキーマ版・レジストリ名・不正な JSON・整合しない表や行列形状は明確なメッセージつきで `SpecificationError` を送出する。完全な `Model` 仕様（項目名と順序、項目モデル、`fixed`, `latent`, `groups`, `equal`, `priors`）と、`estimate`・`se` を含む検証済み `ParameterTable`（ユーザーによる `table=` 編集もそのまま保持）、`vcov`、`loglik`/`log_posterior`、収束情報と `history`、`quadrature`、`method`、`se_method`、`n_obs` をすべて保存する。`_eta` は `parameters` の検証済み自由行から直接復元し（`free_id` が `0..n_free-1` に連続であること、共有 `free_id` の `estimate` が一致すること、`vcov` 形状が整合することを検証）、推定値の重複を持たせない。復元後の `FitResult` はすべての公開属性・`items`・`latent`・`summary()`・`_repr_html_()`・`aic`/`bic`・全 5 手法の `score()` で完全に同一の結果を返す。
 29. **確認的 2–3 次元 MIRT の仕様とカーネル（M4, §4.9, §6）**:
@@ -6267,6 +6267,79 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       真値が 99% 区間に入ることを要求する。
     - **しないこと。** 多因子の 3PL。ESS は項目 18 で確かめてあり（$g$ と相関で > 200）、測った
       問題はない。このステップも他と同じく試験的で、README には載せない。
+
+## 44. 精度: JAX のフラグに従う float32、試験的な 16 ビット E ステップ、アクセラレータの警告
+
+1. **決定（オーナー、2026-12-13）。** `float64` を必須でなくする。GPU のベンチマーク（T4・L4。`docs/performance.md`
+   は別ブランチ）では、大きな問題で `float64` が CPU の 2.5〜12 倍速かったが、民生用 GPU と TPU は `float32` の方が
+   `float64` よりはるかに速い。オーナーは実用上 `float32` で十分な精度があり、`float64` が要るのは R mirt との照合と判断した。
+   オーナーと決めたこと:
+   - **精度は JAX のフラグに従う。** flexpyirt は JAX の既定の浮動小数点型で計算する。`jax_enable_x64` が有効なら
+     `float64`、無効（JAX 自体の既定）なら `float32`。`dtype` 引数は設けない。フラグをライブラリが変えないことは
+     変わらない（CLAUDE.md 原則 4 を書き換えた）。したがってフラグを設定しない利用者は、これまで `fit()` が
+     `PrecisionError` を出していたところで `float32` の推定を得る。`PrecisionError` はもう送出しないが、クラスは
+     import できるよう残す。
+   - **すべてを選んだ精度で計算する。** EM、対数尤度、標準誤差、あとで呼ぶ道具（`score`、`m2`、`item_fit`、情報量、
+     リンキング、シミュレーション、ブートストラップ、JSON の読み込み）は、*呼んだ時点の*フラグの型で計算する。
+     `FitResult.dtype` に推定の型を記録する（JSON schema 18: 最上位キー `dtype`。`"float32"` のときだけ書き、
+     ないときは `"float64"`。`float64` のファイルは変わらない）。
+   - **`PrecisionWarning`**（`FlexpyirtWarning` の派生）を、すべての公開関数の入口で `check_x64()` に代わる
+     `check_precision()` が**プロセスごとに 1 回**出す。(a) 32 ビットモードのとき、`float32` で計算すること、mirt との
+     照合は `float64` のものであることを伝える。(b) 64 ビットモードで CPU 以外のバックエンド
+     （`jax.default_backend() != "cpu"`。A100/H100 を含む GPU と TPU）のとき、`float32` を勧める。デバイスでは
+     絞らない（オーナーがすべてのアクセラレータで 1 回出すことを選んだ）。
+   - **16 ビットは試験的な選択肢**として `BAEM(e_step_dtype="bfloat16" | "float16")`（項目 4）。
+2. **`float32` で動かすために変えたこと。** コアはもともと入力の型で配列を作る（§29.3）。外側の層は 116 か所で
+   `dtype=jnp.float64` を渡していた（主に `_compile.py`、`linking.py`）。これを `dtype=float`（JAX の既定の浮動小数点型。
+   フラグが有効なら `float64` なので `float64` の結果はビット単位で変わらない。無効なら `float32` で、JAX の切り詰め警告も
+   出ない）にした。`float32` の範囲や分解能を下回る定数は型に合わせる。`1e-300` の log の下限（因子コピュラ、
+   ポリコリック）は `_precision.tiny_floor(dtype)`（`float64` では `1e-300`、それ以外は最小の正規化数）、`1 - 1e-16` は
+   `1 - epsneg`、EH の双対ニュートン法の許容誤差（`1e-13`、§15.34）と推定後の EH モーメントの検査（`1e-8`）は、
+   型の機械イプシロンの 100 倍・1000 倍の方が大きいときはそれに上げる（`float64` では起きない）。SQUAREM の EH
+   モーメント検査（`< 1e-10`）は `float32` では従来どおり EM ステップに戻る（§29.3）。jit されたループ内のほかの絶対
+   許容誤差は反復が増えるだけ。`BAEM(warmup_dtype="float32")` はフラグが必要（32 ビットモードでは両段とも `float32`
+   になる）。無効なら `SpecificationError`。
+3. **`float32` と `float64` の一致**（CPU、`tol=1e-4`、1200〜2000 人、手元の試行）。2PL、事前分布つき 3PL、GRM、
+   GPCM、2 群、EH、Davidian、SQUAREM、サンドイッチは `float64` と同じ反復で止まり、推定値が $2\times10^{-6}$ 以内、
+   SE が相対 $5\times10^{-6}$ 以内、対数尤度が相対 $2\times10^{-7}$ 以内で一致した。2 因子モデルは 1 反復ずれて
+   （170 と 169）止まり、$10^{-4}$ 以内、SE は相対 $3\times10^{-3}$ 以内。`tests/test_precision.py` は 6 つのモデルで推定値
+   $10^{-3}$ 以内、SE 相対 1% 以内、対数尤度相対 $10^{-6}$ 以内を確かめ、もとの `PrecisionError` のテストだった
+   スコア・JSI・ポリコリック相関は $10^{-4}$〜$10^{-3}$ 以内を確かめる。対数尤度の合計は有効数字約 7 桁
+   （$-4.5\times10^5$ で $\pm0.03$、§29.1）で、対数尤度の差が約 0.1 より大きいモデル間の尤度比検定には足りる。
+   それより小さい差や、mirt を多くの桁まで再現するときは `float64` を使う。
+4. **16 ビットの E ステップ（試験的）。** 問題全体を `bfloat16` / `float16` に変換すると失敗する。ニュートン法の
+   M ステップの `jnp.linalg.solve`（LU）は `float32`/`float64` しか受け付けず、`float16` の和は 65504 を超えると
+   あふれる（対数尤度は約 $-10^5$）。そこで計算の大部分を占める「パターン × 項目 × 節点」の積だけを下げる。
+   `CompiledProblem.e_step_dtype`（静的）があると、`_core._contract` が対数同時確率の項目部分（`_item_part`。一般の
+   経路と階数 $D$ の経路）と期待度数（`_e_step_details`、ブロック化した E ステップ）の被演算子を 16 ビットに丸め、
+   問題の型で累積する（`preferred_element_type`）。`float16` では、最大の絶対値 $m$ が $2^{10}$ を超える被演算子
+   （パターンの度数）を先に $m/2^{10}$ で割り、結果に掛け戻す。M ステップ、潜在分布、softmax ほかはすべて推定の型の
+   まま。EM のあと、`loglik` と `log_posterior` を推定値（と EH の重み）で全精度の問題について計算し直す。標準誤差も
+   全精度の問題で通常どおり計算する（オーナーへの案では「SE なし」としたが、ここでは全精度なので残した）。2PL、
+   5000 × 20、`tol=1e-4` での測定: `float16` は 28 反復（`float64` は 24）で推定値 $1.3\times10^{-3}$ 以内、SE 相対
+   $5\times10^{-4}$ 以内。`bfloat16` は 77 反復で $1.7\times10^{-3}$ 以内（`float32` の上では 435 反復、
+   $6\times10^{-3}$）。既定の `tol` で EM が収束するので、案の `tol` の下限（$10^{-2}$）は設けない。docstring には
+   `tol` によらず精度は約 $10^{-3}$（`float16`）・$10^{-2}$（`bfloat16`）と書き、収束しなければ通常の
+   `ConvergenceWarning` が出る。`ExperimentalWarning` を出す。`warmup_dtype`、`n_starts > 1`、項目デザイン、
+   双因子・two-tier モデル（E ステップの積が別）、適応 QMC とは組み合わせない（`SpecificationError`）。まとめて推定する
+   経路（`_fit_tables`、ブートストラップのスタック）はこの設定を 1 つずつ推定し、プロファイル尤度はこの設定を外す。
+   JSON schema 18: 推定法のキー `e_step_dtype`（設定したときだけ書く）。CPU では遅くなる。GPU/TPU での効果は未測定。
+5. **検証。** mirt の参照値のテストは `float64` で走り（テストは `conftest.py` でフラグを有効にする）、変わらない。
+   `float32` のテストは推定の前後でフラグを切り替える。
+6. **積和を最高精度で（2026-12-13）。** Colab で、`float32` の推定が NVIDIA L4 と TPU v5e では誤り、T4 では正しかった。
+   例を挙げる。2PL（20,000 × 40）の対数尤度が `float64` から L4 で 14〜18、TPU で 38 ずれた（T4 では 0.03）。
+   2PL の反復が 6 回から 35〜39 回に増えた。2 因子と 3 因子のモデルが `max_iter` に達した。同じ推定を繰り返すと結果が違った。
+   原因は、JAX の `float32` の `dot`・`matmul`・`einsum` の既定の精度である。Ampere 以降の GPU では仮数 10 ビットの TF32、
+   TPU では bfloat16 の積を使う。相対誤差は約 $10^{-3}$ で、EM の許容誤差よりずっと大きい。T4（Turing）には TF32 がなく、
+   CPU は常に最高精度で計算する。直し方は、`check_precision()` を呼ぶすべての関数に付けたデコレータ
+   `_precision.full_precision` である。これは関数を `jax.default_matmul_precision("highest")`（`MATMUL_PRECISION`）の
+   中で実行する。この設定は jit のキャッシュキーに入るので、呼び出しの中でコンパイルまたは再利用されるカーネルはすべて
+   `HIGHEST` になる。戻るときにユーザーのグローバル設定は元に戻る。`float64` と CPU には効かないので、`float64` の結果は
+   変わらない。16 ビット E ステップでは被演算子がもともと 16 ビットで、`HIGHEST` は累積を問題の dtype に保つだけである。
+   積和ごとに `precision=` を渡すのではなくデコレータを 1 つにしたのは、新しいカーネルで付け忘れないためである。CPU の
+   CI では TF32 を再現できないので、`tests/test_precision.py` は 3 つのことを確かめる。すべての入口にデコレータがあること、
+   その中で lower した `float32` のカーネルが `precision = [HIGHEST, HIGHEST]` になること、`fit()` の EM がその中で走る
+   ことである。ハードウェアでの確認は、このあと Colab のベンチマーク（L4、A100、TPU）を走らせ直して行う。
 
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.

@@ -110,6 +110,9 @@ res = fit(
 res_cl = fit(spec, df, weights=w, cluster=school, se="sandwich")
 # float32 でウォームアップしてから float64 で tol まで（GPU 向け。DESIGN §29）。res_w.n_warmup_iter が反復回数。
 res_w = fit(spec, df, method=BAEM(warmup_dtype="float32"))
+# 精度は JAX のフラグに従う: jax_enable_x64 なしでは float32（res.dtype。DESIGN §44）。
+# 試験的: E ステップの積を 16 ビットで計算し、推定の精度で足し合わせる。
+res_h = fit(spec, df, method=BAEM(e_step_dtype="bfloat16"))
 
 # 複数の初期値をまとめて推定し（1 つのバッチ計算）、最もよい解を採る。
 res_ms = fit(spec, df, n_starts=8, key=jax.random.key(0))  # res_ms.starts に一覧

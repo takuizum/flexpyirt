@@ -34,7 +34,7 @@ from flexpyirt._compile import (
     eh_param_count,
 )
 from flexpyirt._json import dump_fit_result, load_fit_result
-from flexpyirt._precision import check_x64
+from flexpyirt._precision import check_precision, float_dtype, full_precision
 from flexpyirt._progress import ProgressLine, check_progress, progress_line
 from flexpyirt.errors import FlexpyirtWarning, SpecificationError
 from flexpyirt.items import ItemKernel, irt_dependency_indices, irt_names, irt_thresholds
@@ -112,7 +112,7 @@ def _mixture_derived(
     autodiff; Oehlert, 1992). SEs are NaN without ``vcov``.
     """
     k = (len(names) + 1) // 3
-    vals, jac = _mixture_val_and_jac(jnp.asarray(est, dtype=jnp.float64))
+    vals, jac = _mixture_val_and_jac(jnp.asarray(est, dtype=float))
     vals_np = np.asarray(vals, dtype=float)
     jac_np = np.asarray(jac, dtype=float)
     free = fids >= 0
@@ -164,7 +164,7 @@ def _delta_irt_thresholds(
     variance; if no parameter entering :math:`g_m` is free, or ``vcov`` is ``None``, the SE is
     NaN). Casella & Berger (2002); Oehlert (1992).
     """
-    vals_j, jac_j = _irt_val_and_jac(kernel)(jnp.asarray(xi, dtype=jnp.float64))
+    vals_j, jac_j = _irt_val_and_jac(kernel)(jnp.asarray(xi, dtype=float))
     b_vals = np.asarray(vals_j, dtype=float)
     jac = np.asarray(jac_j, dtype=float)
     b_ses = np.full(b_vals.shape, np.nan, dtype=float)
@@ -340,6 +340,9 @@ class FitResult:
         Number of iterations of the ``float32`` warmup of ``BAEM(warmup_dtype="float32")``
         (0 without warmup). They are not counted in ``n_iter``, ``n_em_evaluations`` or
         ``history``, which describe the ``float64`` stage that produced the estimates.
+    dtype : {"float64", "float32"}
+        Floating-point precision of the fit: ``"float64"`` when JAX ran with
+        ``jax_enable_x64``, else ``"float32"`` (DESIGN.md §44).
 
     Notes
     -----
@@ -374,6 +377,7 @@ class FitResult:
     _item_design: pd.DataFrame | None = field(default=None, repr=False)
     _design_vcov: np.ndarray | None = field(default=None, repr=False)
     _rotation: Any = field(default=None, repr=False)
+    _dtype: str = field(default_factory=float_dtype, repr=False)
 
     @property
     def starts(self) -> pd.DataFrame | None:
@@ -394,6 +398,15 @@ class FitResult:
         if self._n_clusters is not None:
             return f"{self.se_method} (cluster-robust, {self._n_clusters} clusters)"
         return self.se_method
+
+    @property
+    def dtype(self) -> str:
+        """Floating-point precision of the fit, ``"float64"`` or ``"float32"`` (DESIGN.md §44).
+
+        It is the precision JAX ran in (``jax_enable_x64`` on or off). Methods called later
+        compute in the precision JAX runs in at that time.
+        """
+        return self._dtype
 
     @property
     def n_warmup_iter(self) -> int:
@@ -758,6 +771,7 @@ class FitResult:
 
     # ---- scoring -----------------------------------------------------------------------------
 
+    @full_precision
     def score(
         self,
         data: Any,
@@ -847,15 +861,13 @@ class FitResult:
 
         Raises
         ------
-        PrecisionError
-            If JAX is not configured for 64-bit floating point.
         SpecificationError
             If ``method`` is unknown, ``key`` is missing or invalid for ``"PV"``, ``key`` is
             supplied for a non-PV method, ``n_draws`` is not a positive integer, or
             ``method="EAPsum"`` is used with a multidimensional model or a latent distribution
             other than ``Normal``.
         """
-        check_x64()
+        check_precision()
         if method not in _SCORE_METHODS:
             raise SpecificationError(
                 f"Unsupported scoring method {method!r}; use one of {_SCORE_METHODS}."
@@ -1060,6 +1072,7 @@ class FitResult:
             cols[f"se_{f}"] = se[:, i]
         return pd.DataFrame(cols, index=index)
 
+    @full_precision
     def item_fit(
         self,
         data: Any,
@@ -1153,8 +1166,6 @@ class FitResult:
 
         Raises
         ------
-        PrecisionError
-            If JAX is not configured for 64-bit floating point.
         SpecificationError
             For an unknown or empty ``statistics``; for S-X2: bifactor, two-tier,
             multiple-group multidimensional, ``EmpiricalHistogram``, ``DavidianCurve`` or
@@ -1162,7 +1173,7 @@ class FitResult:
             item with an unobserved category (within a group); for infit / outfit:
             multidimensional models or a ``method`` other than EAP, MAP, ML or WLE.
         """
-        check_x64()
+        check_precision()
         check_progress(progress)
         self._require_unweighted("item_fit()")
         stats = _check_statistics(statistics, _ITEM_FIT_STATISTICS, "item_fit()")
@@ -1325,6 +1336,7 @@ class FitResult:
                 rows.append({"group": g_name, **row} if model.is_multigroup else row)
         return pd.DataFrame(rows)
 
+    @full_precision
     def person_fit(
         self,
         data: Any,
@@ -1412,14 +1424,12 @@ class FitResult:
 
         Raises
         ------
-        PrecisionError
-            If JAX is not configured for 64-bit floating point.
         SpecificationError
             For an unknown or empty ``statistics``, a multidimensional model, a ``method``
             other than EAP, MAP, ML or WLE (or one :meth:`score` rejects for this model), or
             ``"lz_star"`` with ``method="EAP"``.
         """
-        check_x64()
+        check_precision()
         check_progress(progress)
         stats = _check_statistics(statistics, _PERSON_FIT_STATISTICS, "person_fit()")
         if "lz_star" in stats and method not in _LZ_STAR_CORRECTION:
@@ -1581,7 +1591,7 @@ class FitResult:
             # too (``_family_nodes``; DESIGN.md §17.3).
             prob = replace(
                 prob,
-                nodes=jnp.asarray(nodes, dtype=jnp.float64).reshape(-1, n_factors),
+                nodes=jnp.asarray(nodes, dtype=float).reshape(-1, n_factors),
                 reduction=None,
             )
         log_probs = _core._item_log_probs(prob, jnp.asarray(self._eta))
@@ -1624,9 +1634,9 @@ class FitResult:
         latent = self.latent.iloc[0]
         k_theta, k_unif = jax.random.split(key)
         theta = float(latent["mean"]) + np.sqrt(float(latent["var"])) * np.asarray(
-            jax.random.normal(k_theta, (n,), dtype=jnp.float64)
+            jax.random.normal(k_theta, (n,), dtype=float)
         )
-        unif = np.asarray(jax.random.uniform(k_unif, (n, n_items), dtype=jnp.float64))
+        unif = np.asarray(jax.random.uniform(k_unif, (n, n_items), dtype=float))
         prob = self._compiled_for(np.zeros((1, n_items), dtype=np.int64))
         traces = self._traces(prob, theta)
         out = np.empty((n, n_items), dtype=np.float64)
@@ -1636,6 +1646,7 @@ class FitResult:
         out[missing] = np.nan
         return out
 
+    @full_precision
     def local_dependence(
         self,
         data: Any,
@@ -1696,14 +1707,12 @@ class FitResult:
 
         Raises
         ------
-        PrecisionError
-            If JAX is not configured for 64-bit floating point.
         SpecificationError
             For invalid data or group labels.
         """
         from flexpyirt.dimensionality import LocalDependenceResult
 
-        check_x64()
+        check_precision()
         self._require_unweighted("local_dependence()")
         model = self._model
         model.require_unidimensional_copulas("local_dependence()")
@@ -2065,6 +2074,7 @@ class FitResult:
             cluster=cluster,
         )
 
+    @full_precision
     def jsi(
         self,
         data: Any,
@@ -2146,8 +2156,6 @@ class FitResult:
 
         Raises
         ------
-        PrecisionError
-            If JAX is not configured for 64-bit floating point.
         SpecificationError
             For multiple-group, multidimensional or non-``Normal`` latent models, fewer than
             three items, invalid options, or ``method="one_step"`` on a fit without
@@ -2162,7 +2170,7 @@ class FitResult:
         from flexpyirt.dimensionality import JSIResult
         from flexpyirt.errors import ConvergenceWarning
 
-        check_x64()
+        check_precision()
         check_progress(progress)
         self._require_unweighted("jsi()")
         model = self._model
@@ -2296,6 +2304,7 @@ class FitResult:
             converged=pd.Series(converged, index=names, name="converged"),
         )
 
+    @full_precision
     def m2(
         self,
         data: Any,
@@ -2390,15 +2399,13 @@ class FitResult:
 
         Raises
         ------
-        PrecisionError
-            If JAX is not configured for 64-bit floating point.
         SpecificationError
             For bifactor, two-tier, ``EmpiricalHistogram`` or ``NormalMixture`` models, a
             multiple-group ``DavidianCurve`` model, weighted fits, invalid ``ci`` or group
             labels, fewer than 2 items or than 2 respondents in a group, or an item or item pair
             that nobody answered (in some group).
         """
-        check_x64()
+        check_precision()
         check_progress(progress)
         self._require_unweighted("m2()")
         model = self._model
@@ -2615,6 +2622,10 @@ class FitResult:
             evals += f", {self.n_safeguards} {what}"
         if self._n_warmup_iter > 0:
             evals += f", after {self._n_warmup_iter} float32 warmup iterations"
+        if isinstance(self._method, BAEM) and self._method.e_step_dtype is not None:
+            evals += f", {self._method.e_step_dtype} E-step"
+        if self._dtype != "float64":
+            evals += f", {self._dtype}"
         return f"{status} ({self.n_iter} iterations, {evals})"
 
     def _quadrature_label(self) -> str:
@@ -2923,8 +2934,8 @@ class FitResult:
         Reconstructs the model specification, validated parameter table (including estimates, SEs,
         and priors), covariance matrix, convergence history, quadrature grid, and estimation
         settings through explicit name registries (never ``eval`` or ``pickle``; DESIGN.md
-        §15.26–§15.28). Calls :func:`~flexpyirt._precision.check_x64` at entry because scoring
-        requires 64-bit floating point.
+        §15.26–§15.28). Computes in the precision JAX runs in when it is loaded (``float64`` with
+        ``jax_enable_x64``, else ``float32``; DESIGN.md §44).
 
         Parameters
         ----------
@@ -2938,8 +2949,6 @@ class FitResult:
 
         Raises
         ------
-        PrecisionError
-            If JAX is not configured for 64-bit floating point.
         SpecificationError
             If ``source`` is not valid strict JSON, has an unknown format tag, schema version,
             or registered type name, or fails internal consistency validation.

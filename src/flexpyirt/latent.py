@@ -721,7 +721,9 @@ def eh_project_floor(counts: Array, min_weight: Array | float) -> Array:
 _EH_DUAL_MAX_ITER = 200
 """Maximum dual Newton iterations in :func:`eh_constrained_weights`."""
 _EH_DUAL_GRAD_TOL = 1e-13
-"""Convergence tolerance on the moment residuals in :func:`eh_constrained_weights`."""
+"""Convergence tolerance on the moment residuals in :func:`eh_constrained_weights` (float64).
+
+Below float64 it is raised to 100 machine epsilons of the dtype (DESIGN.md §44)."""
 
 
 def eh_constrained_weights(
@@ -774,6 +776,7 @@ def eh_constrained_weights(
     if n_moments == 0:
         return eh_project_floor(counts, min_weight)
     dtype = counts.dtype
+    grad_tol = max(_EH_DUAL_GRAD_TOL, 100.0 * float(np.finfo(np.dtype(dtype)).eps))
     total = jnp.sum(counts)
     p = counts / total
     k = n_moments + 1
@@ -802,7 +805,7 @@ def eh_constrained_weights(
 
     def cond(state: tuple[Array, Array, Array, Array]) -> Array:
         _, g, it, stalled = state
-        return (jnp.max(jnp.abs(g)) > _EH_DUAL_GRAD_TOL) & (it < _EH_DUAL_MAX_ITER) & ~stalled
+        return (jnp.max(jnp.abs(g)) > grad_tol) & (it < _EH_DUAL_MAX_ITER) & ~stalled
 
     def body(state: tuple[Array, Array, Array, Array]) -> tuple[Array, Array, Array, Array]:
         lam, g, it, _ = state

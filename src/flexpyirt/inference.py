@@ -20,7 +20,7 @@ import scipy.stats
 
 from flexpyirt import _core
 from flexpyirt._compile import LATENT_ITEM, TABLE_COLUMNS, Prepared, compile_problem, prepare
-from flexpyirt._precision import check_x64
+from flexpyirt._precision import check_precision, full_precision
 from flexpyirt.errors import ConvergenceWarning, FlexpyirtWarning, SpecificationError
 from flexpyirt.method import BAEM, MHRM
 from flexpyirt.priors import eval_log_prior
@@ -185,6 +185,7 @@ def _row(spec: Mapping[str, float], lookup: Mapping[str, int], n_free: int) -> n
     return row
 
 
+@full_precision
 def wald(
     res: FitResult,
     hypothesis: Any,
@@ -192,7 +193,7 @@ def wald(
     rhs: Any = None,
 ) -> pd.DataFrame:
     r"""Wald test of :math:`H_0:\ g(\boldsymbol\eta)=\mathbf c` (see :meth:`FitResult.wald`)."""
-    check_x64()
+    check_precision()
     if res.vcov is None:
         raise SpecificationError(
             "wald() needs the covariance matrix of the estimates; fit with se= (not None)."
@@ -206,7 +207,7 @@ def wald(
         def g(e: jax.Array) -> jax.Array:
             params = {name: e[k] for k, name in enumerate(names)}
             params.update({label: e[k] for label, k in lookup.items()})
-            return jnp.atleast_1d(jnp.asarray(hypothesis(params), dtype=jnp.float64))
+            return jnp.atleast_1d(jnp.asarray(hypothesis(params), dtype=float))
 
         e_j = jnp.asarray(eta)
         value = np.asarray(g(e_j), dtype=np.float64)
@@ -326,6 +327,7 @@ def _end_point(
     return math.nan, False
 
 
+@full_precision
 def profile_ci(
     res: FitResult,
     data: Any,
@@ -344,7 +346,7 @@ def profile_ci(
     :math:`\delta_k=[\mathbf H_w^{-1}\mathbf B_w\mathbf H_w^{-1}]_{kk}/[\mathbf H_w^{-1}]_{kk}`
     (Rao & Scott, 1984; DESIGN.md §37.8).
     """
-    check_x64()
+    check_precision()
     if isinstance(level, bool) or not isinstance(level, (int, float)) or not 0.0 < level < 1.0:
         raise SpecificationError(f"level must be a number in (0, 1), got {level!r}.")
     if res._model.is_empirical_histogram:
@@ -389,6 +391,7 @@ def profile_ci(
         tol=min(base.tol, _PROFILE_TOL),
         max_iter=max(base.max_iter, _PROFILE_MAX_ITER),
         warmup_dtype=None,
+        e_step_dtype=None,
     )
     quad = res._quadrature
 
@@ -448,7 +451,7 @@ def profile_ci(
             # coordinate of eta).
             return float(
                 eval_log_prior(
-                    jnp.asarray(value, dtype=jnp.float64),
+                    jnp.asarray(value, dtype=priors.param1.dtype),
                     priors.kind[fid],
                     priors.param1[fid],
                     priors.param2[fid],

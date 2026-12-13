@@ -35,6 +35,7 @@ from scipy.special import ndtr as ndtr_np
 from scipy.special import ndtri as ndtri_np
 from scipy.special import stdtrit
 
+from flexpyirt._precision import tiny_floor
 from flexpyirt.errors import SpecificationError
 from flexpyirt.items import _log1mexp, register_item_model
 
@@ -50,7 +51,14 @@ _BOUNDS: dict[str, tuple[float, float]] = {
     "gumbel": (1.0, 50.0),
     "survival_gumbel": (1.0, 50.0),
 }
-_TINY = 1e-300
+
+
+def _tiny(x: Array) -> Array:
+    """Floor of ``x``'s dtype guarding a ``log``: ``1e-300`` in float64, else its smallest normal.
+
+    A literal ``1e-300`` rounds to 0 in ``float32`` and would no longer guard (DESIGN.md §44).
+    """
+    return jnp.asarray(tiny_floor(jnp.result_type(x)), dtype=jnp.result_type(x))
 
 
 class _Prob(NamedTuple):
@@ -101,7 +109,7 @@ def _t_quantile_of_normal(z: Array, nu: float) -> Array:
 
 def _log_t_density(y: Array, nu: float) -> Array:
     r""":math:`\log f_\nu(y)`, without overflow of :math:`y^2` for very large :math:`|y|`."""
-    log_term = jnp.logaddexp(0.0, 2.0 * jnp.log(jnp.maximum(jnp.abs(y), _TINY)) - np.log(nu))
+    log_term = jnp.logaddexp(0.0, 2.0 * jnp.log(jnp.maximum(jnp.abs(y), _tiny(y))) - np.log(nu))
     const = gammaln((nu + 1.0) / 2.0) - gammaln(nu / 2.0) - 0.5 * np.log(nu * np.pi)
     out: Array = const - (nu + 1.0) / 2.0 * log_term
     return out
@@ -121,7 +129,9 @@ def _log_t_cdf(z: Array, df: float) -> Array:
     r""":math:`\log T_{\mathrm{df}}(z)` from the incomplete beta function of the smaller tail."""
     tail = 0.5 * betainc(df / 2.0, 0.5, df / (df + z * z))
     out: Array = jnp.where(
-        z < 0.0, jnp.log(jnp.maximum(tail, _TINY)), jnp.log1p(-jnp.minimum(tail, 1.0 - 1e-16))
+        z < 0.0,
+        jnp.log(jnp.maximum(tail, _tiny(tail))),
+        jnp.log1p(-jnp.minimum(tail, 1.0 - np.finfo(np.dtype(jnp.result_type(tail))).epsneg)),
     )
     return out
 
@@ -173,8 +183,8 @@ def _frank_conditional(u: _Prob, v: _Prob, delta: Array, nu: float) -> _Prob:
     g_u = jnp.exp(-delta) * jnp.expm1(delta * u_bar)
     g_v = jnp.exp(-delta) * jnp.expm1(delta * v_bar)
     log_den = jnp.log(-(e_1 * jnp.exp(-delta) + e_1 * g_v + g_u * e_v))
-    log_lower = -delta * v_ + jnp.log(jnp.maximum(-e_u, _TINY)) - log_den
-    log_upper = jnp.log(jnp.maximum(g_u, _TINY)) - log_den
+    log_lower = -delta * v_ + jnp.log(jnp.maximum(-e_u, _tiny(e_u))) - log_den
+    log_upper = jnp.log(jnp.maximum(g_u, _tiny(g_u))) - log_den
     return _Prob(log_lower, log_upper)
 
 
@@ -193,12 +203,12 @@ def _gumbel_log_conditional(log_u: Array, log_v: Array, delta: Array) -> Array:
     +(\delta-1)\log y+y` is the same number but loses every probability below about
     :math:`10^{-10}` to rounding.
     """
-    log_x = jnp.log(jnp.maximum(-log_u, _TINY))
-    y = jnp.maximum(-log_v, _TINY)
+    log_x = jnp.log(jnp.maximum(-log_u, _tiny(log_u)))
+    y = jnp.maximum(-log_v, _tiny(log_v))
     t = jnp.logaddexp(0.0, delta * (log_x - jnp.log(y)))
     out: Array = -y * jnp.expm1(t / delta) - (1.0 - 1.0 / delta) * t
-    # The conditional probability rounds to 1 only when it is within about 1e-300 of it.
-    return jnp.minimum(out, -_TINY)
+    # The conditional probability rounds to 1 only within the smallest normal number of it.
+    return jnp.minimum(out, -_tiny(out))
 
 
 def _gumbel_conditional(u: _Prob, v: _Prob, delta: Array, nu: float) -> _Prob:
@@ -306,8 +316,8 @@ class FactorCopulaKernel:
         # Middle categories: the difference of the smaller pair of tails. With ordered
         # thresholds two neighbouring tails can still round to the same value at an extreme
         # node (the category is then practically impossible): the gap is floored.
-        gap_lower = jnp.minimum(log_lower[:, :-1] - log_lower[:, 1:], -_TINY)
-        gap_upper = jnp.minimum(log_upper[:, 1:] - log_upper[:, :-1], -_TINY)
+        gap_lower = jnp.minimum(log_lower[:, :-1] - log_lower[:, 1:], -_tiny(log_lower))
+        gap_upper = jnp.minimum(log_upper[:, 1:] - log_upper[:, :-1], -_tiny(log_upper))
         from_lower = log_lower[:, 1:] + _log1mexp(gap_lower)
         from_upper = log_upper[:, :-1] + _log1mexp(gap_upper)
         middle = jnp.where(log_lower[:, 1:] < jnp.log(0.5), from_lower, from_upper)

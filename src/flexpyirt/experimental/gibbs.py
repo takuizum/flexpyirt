@@ -24,7 +24,7 @@ import pandas as pd
 from numpy.typing import ArrayLike, NDArray
 from scipy.special import logit, ndtri
 
-from flexpyirt._precision import check_x64
+from flexpyirt._precision import check_precision, full_precision
 from flexpyirt.errors import ConvergenceWarning, IdentificationError, SpecificationError
 from flexpyirt.experimental import _gibbs, _gibbs_exploratory, _gibbs_hmc
 from flexpyirt.experimental._warnings import ExperimentalWarning
@@ -760,8 +760,6 @@ def gibbs_probit_2pl(
     IdentificationError
         A confirmatory pattern that is not identified: with correlated factors, a factor with
         fewer than ``n_factors - 1`` fixed slopes, or two factors with the same items.
-    PrecisionError
-        64-bit floating point is not enabled in JAX.
 
     Warns
     -----
@@ -915,8 +913,6 @@ def gibbs_logistic_2pl(
     IdentificationError
         A confirmatory pattern that is not identified: with correlated factors, a factor with
         fewer than ``n_factors - 1`` fixed slopes, or two factors with the same items.
-    PrecisionError
-        64-bit floating point is not enabled in JAX.
 
     Warns
     -----
@@ -1043,8 +1039,6 @@ def gibbs_logistic_rasch(
         Responses other than 0, 1 or NaN; non-positive counts; the scale move with one person;
         groups of the wrong length, with missing labels, with one label, or with a focal group of
         one person; an unknown ``reference_group``.
-    PrecisionError
-        64-bit floating point is not enabled in JAX.
 
     Warns
     -----
@@ -1196,8 +1190,6 @@ def gibbs_probit_graded(
         :func:`gibbs_probit_2pl`.
     IdentificationError
         A confirmatory pattern that is not identified, as in :func:`gibbs_probit_2pl`.
-    PrecisionError
-        64-bit floating point is not enabled in JAX.
 
     Warns
     -----
@@ -1338,8 +1330,6 @@ def gibbs_probit_3pl(
     IdentificationError
         A confirmatory pattern that is not identified, as in :func:`gibbs_probit_2pl`; with two or
         more factors, a factor with fewer than three items (DESIGN.md §43.18).
-    PrecisionError
-        64-bit floating point is not enabled in JAX.
 
     Warns
     -----
@@ -1484,8 +1474,6 @@ def gibbs_logistic_3pl(
     IdentificationError
         A confirmatory pattern that is not identified, as in :func:`gibbs_probit_2pl`; with two or
         more factors, a factor with fewer than three items (DESIGN.md §43.18).
-    PrecisionError
-        64-bit floating point is not enabled in JAX.
 
     Warns
     -----
@@ -1529,6 +1517,7 @@ def gibbs_logistic_3pl(
     )
 
 
+@full_precision
 def _run(
     responses: ArrayLike | pd.DataFrame,
     *,
@@ -1555,7 +1544,7 @@ def _run(
     rotation: str = "oblimin",
     rotation_options: Mapping[str, Any] | None = None,
 ) -> GibbsResult:
-    check_x64()
+    check_precision()
     for name, value in (("n_chains", n_chains), ("n_draws", n_draws), ("thin", thin)):
         if not isinstance(value, int) or value < 1:
             raise SpecificationError(f"{name} must be a positive integer; got {value!r}")
@@ -1666,35 +1655,33 @@ def _run(
         data = data._replace(slope_mask=jnp.asarray(slope_mask.astype(np.float64)))
     prior = _gibbs.Prior(
         # The exploratory prior is rotation invariant: mean 0, no truncation (DESIGN.md §43.17).
-        slope_mean=jnp.asarray(0.0 if exploratory else priors.slope_mean, dtype=jnp.float64),
-        slope_sd=jnp.asarray(priors.slope_sd, dtype=jnp.float64),
-        intercept_mean=jnp.asarray(priors.intercept_mean, dtype=jnp.float64),
-        intercept_sd=jnp.asarray(priors.intercept_sd, dtype=jnp.float64),
+        slope_mean=jnp.asarray(0.0 if exploratory else priors.slope_mean, dtype=float),
+        slope_sd=jnp.asarray(priors.slope_sd, dtype=float),
+        intercept_mean=jnp.asarray(priors.intercept_mean, dtype=float),
+        intercept_sd=jnp.asarray(priors.intercept_sd, dtype=float),
     )
     if correlated_factors:
         prior = prior._replace(
-            correlation_concentration=jnp.asarray(
-                priors.correlation_concentration, dtype=jnp.float64
-            )
+            correlation_concentration=jnp.asarray(priors.correlation_concentration, dtype=float)
         )
     n_groups = 1
     if codes is not None and group_names is not None:
         n_groups = len(group_names)
         data = data._replace(
             group=jnp.asarray(codes),
-            group_size=jnp.asarray(np.bincount(codes, minlength=n_groups), dtype=jnp.float64),
+            group_size=jnp.asarray(np.bincount(codes, minlength=n_groups), dtype=float),
         )
         prior = prior._replace(
-            group_mean_mean=jnp.asarray(priors.group_mean_mean, dtype=jnp.float64),
-            group_mean_sd=jnp.asarray(priors.group_mean_sd, dtype=jnp.float64),
-            group_sd_mean=jnp.asarray(priors.group_sd_mean, dtype=jnp.float64),
-            group_sd_sd=jnp.asarray(priors.group_sd_sd, dtype=jnp.float64),
+            group_mean_mean=jnp.asarray(priors.group_mean_mean, dtype=float),
+            group_mean_sd=jnp.asarray(priors.group_mean_sd, dtype=float),
+            group_sd_mean=jnp.asarray(priors.group_sd_mean, dtype=float),
+            group_sd_sd=jnp.asarray(priors.group_sd_sd, dtype=float),
         )
     guessing_mean: float | None = None
     if guessing:
         prior = prior._replace(
-            guessing_alpha=jnp.asarray(priors.guessing_alpha, dtype=jnp.float64),
-            guessing_beta=jnp.asarray(priors.guessing_beta, dtype=jnp.float64),
+            guessing_alpha=jnp.asarray(priors.guessing_alpha, dtype=float),
+            guessing_beta=jnp.asarray(priors.guessing_beta, dtype=float),
         )
         guessing_mean = priors.guessing_alpha / (priors.guessing_alpha + priors.guessing_beta)
     key_init, key_run = jax.random.split(key)

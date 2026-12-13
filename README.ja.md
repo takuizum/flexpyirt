@@ -48,7 +48,7 @@ import pandas as pd
 
 from flexpyirt import Model, TwoPL, fit
 
-jax.config.update("jax_enable_x64", True)  # flexpyirt は 64 ビット浮動小数点で計算する
+jax.config.update("jax_enable_x64", True)  # 64 ビット浮動小数点（この行がなければ 32 ビット）
 
 # 2PL の反応データをシミュレーションする（回答者 1000 人、10 項目）
 rng = np.random.default_rng(1)
@@ -71,8 +71,10 @@ print(res)
 FitResult(loglik=-6268.2427, n_params=20, n_obs=1000, converged in 16 iterations, se=oakes)
 ```
 
-flexpyirt は 64 ビット浮動小数点で計算する。JAX の設定はユーザーのものなので、ライブラリからは変えない。
-上の例のはじめのように、推定の前に一度有効にしておく（無効なら `fit()` が `PrecisionError` を出す）。
+flexpyirt は JAX が動いている精度で計算する。上の例のはじめのように `jax_enable_x64` を有効にすれば 64 ビット
+浮動小数点、無効（JAX の既定）なら 32 ビット。JAX の設定はユーザーのものなので、ライブラリからは変えない。
+R mirt との照合は 64 ビットで行っている。32 ビットはよくあるモデルで収束の許容誤差程度まで一致し、多くの GPU や
+TPU でずっと速い。
 
 **項目パラメタ**は `res.items` に標準誤差つきで入っている。
 

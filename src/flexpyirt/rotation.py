@@ -17,7 +17,7 @@ import numpy as np
 import pandas as pd
 
 from flexpyirt import _rotation
-from flexpyirt._precision import check_x64
+from flexpyirt._precision import check_precision, full_precision
 from flexpyirt.errors import ConvergenceWarning, SpecificationError
 
 __all__ = ["Rotation", "RotationMethod", "rotate"]
@@ -134,7 +134,7 @@ def _criterion_args(
 
 def _haar_orthogonal(key: jax.Array, n: int, d: int) -> np.ndarray:
     """``n`` Haar-distributed orthogonal ``d x d`` matrices (QR of Gaussian matrices)."""
-    z = np.asarray(jax.random.normal(key, (n, d, d), dtype=jnp.float64))
+    z = np.asarray(jax.random.normal(key, (n, d, d), dtype=float))
     out = np.empty_like(z)
     for i in range(n):
         q, r = np.linalg.qr(z[i])
@@ -215,6 +215,7 @@ def _promax(a: np.ndarray, kappa: float, tol: float, max_iter: int) -> tuple[np.
     return np.linalg.inv(u_total).T, conv, n_iter
 
 
+@full_precision
 def rotate(
     loadings: pd.DataFrame | np.ndarray,
     *,
@@ -306,7 +307,7 @@ def rotate(
     ConvergenceWarning
         If no start converged.
     """
-    check_x64()
+    check_precision()
     if isinstance(loadings, pd.DataFrame):
         index, columns = loadings.index, loadings.columns
         a = loadings.to_numpy(dtype=float)

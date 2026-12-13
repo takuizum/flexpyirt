@@ -394,6 +394,12 @@ class CompiledProblem:
         Testlets with residual dependence (DESIGN.md §40.4); empty without one. Their items'
         columns of ``y`` are all missing (``-1``), so the families contribute nothing for them;
         the responses are in each block's ``pattern_index``.
+    e_step_dtype : str or None
+        Static dtype name (``"bfloat16"`` or ``"float16"``) of the pattern × item × node
+        products of the E-step (:func:`_item_part` and the expected counts of
+        :func:`_e_step_details`), accumulated in the problem's own float dtype
+        (``BAEM(e_step_dtype=...)``, DESIGN.md §44); ``None`` (default) computes them in that
+        dtype.
     """
 
     y: Array
@@ -410,6 +416,34 @@ class CompiledProblem:
     blocks: GroupBlocks | None = None
     covariates: Array | None = None
     copulas: tuple[CopulaBlock, ...] = ()
+    e_step_dtype: str | None = field(default=None, metadata={"static": True})
+
+
+def _contract(subscripts: str, prob: CompiledProblem, *operands: Array) -> Array:
+    r"""``jnp.einsum`` of E-step operands, in ``prob.e_step_dtype`` when it is set (§44).
+
+    The operands are rounded to the 16-bit dtype and the products are accumulated in the dtype of
+    the operands (``preferred_element_type``), so the sums over items or patterns keep the
+    precision of the fit. ``float16`` overflows above 65504: an operand whose largest magnitude
+    :math:`m` exceeds :math:`2^{10}` (for example a pattern count) is divided by
+    :math:`s=m/2^{10}` before the rounding and the result multiplied by :math:`s` (``bfloat16``
+    has the range of ``float32``). Without ``e_step_dtype`` this is a plain ``einsum``.
+    """
+    if prob.e_step_dtype is None:
+        return jnp.einsum(subscripts, *operands)
+    out_dtype = jnp.result_type(*operands)
+    low = jnp.dtype(prob.e_step_dtype)
+    scale = jnp.ones((), dtype=out_dtype)
+    rounded = []
+    for op in operands:
+        if low == jnp.float16:
+            peak = jax.lax.stop_gradient(jnp.max(jnp.abs(op), initial=0.0))
+            factor = jnp.maximum(peak / 1024.0, 1.0).astype(out_dtype)
+            op = op / factor
+            scale = scale * factor
+        rounded.append(op.astype(low))
+    out: Array = jnp.einsum(subscripts, *rounded, preferred_element_type=out_dtype) * scale
+    return out
 
 
 def cast_floats(prob: CompiledProblem, dtype: Any) -> CompiledProblem:
@@ -646,14 +680,14 @@ def _item_part(
 
         def general(enc: Array = enc, lp: Array = lp, complete: bool = fam.complete) -> Array:
             table = lp[..., 1:] - lp[..., :1] if complete else lp
-            return jnp.einsum(f"pjk,{grp}jqk->p{grp}q", enc, table)
+            return _contract(f"pjk,{grp}jqk->p{grp}q", prob, enc, table)
 
         if coef is not None:
             assert ok is not None
             coef_g = at_group(coef)
 
             def rank_d(enc: Array = enc, coef: Array = coef_g) -> Array:
-                linear = jnp.einsum(f"pjk,{grp}jkd->p{grp}d", enc, coef)
+                linear = _contract(f"pjk,{grp}jkd->p{grp}d", prob, enc, coef)
                 return jnp.einsum(f"p{grp}d,qd->p{grp}q", linear, design)
 
             out = out + jax.lax.cond(ok, rank_d, general)
@@ -1313,11 +1347,13 @@ def _e_step_details(prob: CompiledProblem, eta: Array) -> tuple[ExpectedCounts, 
     if prob.n_groups == 1:
         # One group: a plain (J_f K_f, P) x (P, Q) product, without the group one-hot.
         n_bar = jnp.sum(weighted, axis=0)[None]
-        r_enc = [jnp.einsum("pjk,pq->jkq", enc, weighted)[None] for enc in encodings]
+        r_enc = [_contract("pjk,pq->jkq", prob, enc, weighted)[None] for enc in encodings]
     else:
         group_one_hot = jax.nn.one_hot(prob.group, prob.n_groups, dtype=dtype)
         n_bar = jnp.einsum("pg,pq->gq", group_one_hot, weighted)
-        r_enc = [jnp.einsum("pg,pjk,pq->gjkq", group_one_hot, enc, weighted) for enc in encodings]
+        r_enc = [
+            _contract("pg,pjk,pq->gjkq", prob, group_one_hot, enc, weighted) for enc in encodings
+        ]
     r_bar = tuple(
         _with_reference(fam, r, n_bar) for fam, r in zip(prob.families, r_enc, strict=True)
     )
@@ -1389,7 +1425,7 @@ def _blocked_e_step(prob: CompiledProblem, eta: Array) -> tuple[ExpectedCounts, 
         weighted = c_b[:, None] * h
         n_b = jnp.sum(weighted, axis=0)
         r_parts = tuple(
-            _with_reference(fam, jnp.einsum("pjk,pq->jkq", enc, weighted), n_b)
+            _with_reference(fam, _contract("pjk,pq->jkq", prob, enc, weighted), n_b)
             for fam, enc in zip(prob.families, encodings, strict=True)
         )
         return n_b, r_parts, jnp.sum(c_b * lse), h

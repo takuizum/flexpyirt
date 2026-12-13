@@ -45,7 +45,7 @@ from flexpyctt.dimensionality import (
 )
 
 from flexpyirt._compile import coerce_responses
-from flexpyirt._precision import check_x64
+from flexpyirt._precision import check_precision, full_precision
 from flexpyirt._progress import ProgressLine, check_progress, progress_line
 from flexpyirt.errors import FlexpyirtWarning, SpecificationError
 
@@ -194,6 +194,7 @@ class ModelParallelAnalysisResult:
     n_skipped: int
 
 
+@full_precision
 def model_parallel_analysis(
     fit: FitResult,
     data: pd.DataFrame | np.ndarray,
@@ -252,15 +253,13 @@ def model_parallel_analysis(
     ------
     SpecificationError
         Unsupported model, invalid options or data.
-    PrecisionError
-        If JAX is not running in 64-bit mode.
 
     Warns
     -----
     FlexpyirtWarning
         If some simulated data sets had to be skipped.
     """
-    check_x64()
+    check_precision()
     check_progress(progress)
     fit._require_unweighted("model_parallel_analysis()")
     fit._require_unidimensional_normal("model_parallel_analysis()")
@@ -383,6 +382,7 @@ class DimensionalityResult:
         return self.summary()
 
 
+@full_precision
 def dimensionality(
     data: pd.DataFrame | np.ndarray,
     *,
@@ -471,10 +471,8 @@ def dimensionality(
     ------
     SpecificationError
         Invalid options or data, or a ``fit`` that question (B) does not support.
-    PrecisionError
-        If JAX is not running in 64-bit mode.
     """
-    check_x64()
+    check_precision()
     check_progress(progress)
     for name, value, lo, hi in (
         ("alpha", alpha, 0.0, 1.0),
