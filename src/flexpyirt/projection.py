@@ -32,7 +32,7 @@ import pandas as pd
 
 from flexpyirt import _core, _projection
 from flexpyirt._compile import TABLE_COLUMNS, compile_problem, prepare
-from flexpyirt._precision import check_precision
+from flexpyirt._precision import check_precision, full_precision
 from flexpyirt.errors import ConvergenceWarning, FlexpyirtWarning, SpecificationError
 from flexpyirt.items import ItemKernel
 from flexpyirt.latent import Normal
@@ -79,6 +79,7 @@ _marginal_item_counts = jax.jit(_projection.marginal_item_counts, static_argname
 _marginal_loglik = jax.jit(_core.marginal_loglik)
 
 
+@full_precision
 def project(
     result: FitResult,
     data: Any,

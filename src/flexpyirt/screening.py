@@ -21,7 +21,7 @@ import numpy as np
 import pandas as pd
 
 from flexpyirt._linking import LinkMethod, transform_kernel_params
-from flexpyirt._precision import check_precision
+from flexpyirt._precision import check_precision, full_precision
 from flexpyirt._screening import expected_score_rmsd_jit, item_location_jit, robust_z
 from flexpyirt.errors import ScreeningWarning, SpecificationError
 from flexpyirt.items import ItemKernel
@@ -276,6 +276,7 @@ class CommonItemScreeningResult:
         )
 
 
+@full_precision
 def screen_common_items(
     source: FitResult,
     target: FitResult,

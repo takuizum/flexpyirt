@@ -11,13 +11,17 @@ The mirt comparisons are all in ``float64`` (the test suite enables x64 in ``con
 
 from __future__ import annotations
 
+import ast
+import importlib
 import warnings
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from functools import cache
+from pathlib import Path
 from typing import Any
 
 import jax
+import jax.numpy as jnp
 import numpy as np
 import pandas as pd
 import pytest
@@ -37,6 +41,8 @@ from flexpyirt import (
 )
 from flexpyirt.errors import FlexpyirtWarning, PrecisionWarning, SpecificationError
 from flexpyirt.experimental import ExperimentalWarning
+
+fit_module = importlib.import_module("flexpyirt.fit")
 
 TOL = 1e-4
 """EM tolerance of every fit here (the default)."""
@@ -232,6 +238,70 @@ def test_tiny_floor() -> None:
     assert _precision.tiny_floor(np.float64) == 1e-300
     assert _precision.tiny_floor(np.float32) == pytest.approx(np.finfo(np.float32).tiny)
     assert np.float32(_precision.tiny_floor(np.float32)) > 0.0
+
+
+# ---- full-precision contractions -----------------------------------------------------------
+# JAX's default float32 dot/einsum precision is TF32 on Ampere and later GPUs and bfloat16 passes on
+# TPUs; float32 fits on an L4 and a TPU v5e stalled or stopped early with it. The CPU always
+# computes in full precision, so these tests check the precision the kernels are compiled with.
+
+
+def _public_functions_calling_check_precision() -> list[tuple[str, ast.FunctionDef]]:
+    root = Path(_precision.__file__).parent
+    found = []
+    for path in sorted(root.rglob("*.py")):
+        if path.name == "_precision.py":
+            continue
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.FunctionDef) and any(
+                isinstance(call, ast.Call) and getattr(call.func, "id", None) == "check_precision"
+                for call in ast.walk(node)
+            ):
+                found.append((f"{path.relative_to(root)}:{node.name}", node))
+    return found
+
+
+def test_every_entry_point_has_full_precision() -> None:
+    functions = _public_functions_calling_check_precision()
+    assert len(functions) > 30
+    missing = [
+        name
+        for name, node in functions
+        if not any(getattr(d, "id", None) == "full_precision" for d in node.decorator_list)
+    ]
+    assert missing == []
+
+
+def test_full_precision_compiles_float32_contractions_at_highest() -> None:
+    a = jnp.ones((4, 3), dtype=jnp.float32)
+    kernel = jax.jit(lambda x: jnp.einsum("ij,ik->jk", x, x) + x.T @ x)
+
+    @_precision.full_precision
+    def lowered() -> str:
+        return str(kernel.lower(a).as_text())
+
+    before = jax.config.jax_default_matmul_precision
+    text = lowered()
+    dots = [line for line in text.splitlines() if "dot_general" in line]
+    assert len(dots) == 2
+    assert all("precision = [HIGHEST, HIGHEST]" in line for line in dots)
+    assert jax.config.jax_default_matmul_precision == before  # the global setting is restored
+    assert "HIGHEST" not in str(kernel.lower(a).as_text())
+
+
+def test_fit_runs_its_kernels_at_highest_precision(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[object] = []
+    run_em = fit_module._run_em
+
+    def recording_run_em(*args: Any, **kwargs: Any) -> Any:
+        seen.append(jax.config.jax_default_matmul_precision)
+        return run_em(*args, **kwargs)
+
+    monkeypatch.setattr(fit_module, "_run_em", recording_run_em)
+    spec, data, group = _cases()["2pl"]()
+    with _float32():
+        fit(spec, data, group=group, method=BAEM(tol=TOL))
+    assert seen and set(seen) == {_precision.MATMUL_PRECISION}
 
 
 # ---- BAEM(e_step_dtype=...) ------------------------------------------------------------------

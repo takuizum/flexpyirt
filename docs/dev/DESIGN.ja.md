@@ -6255,6 +6255,20 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
    JSON schema 18: 推定法のキー `e_step_dtype`（設定したときだけ書く）。CPU では遅くなる。GPU/TPU での効果は未測定。
 5. **検証。** mirt の参照値のテストは `float64` で走り（テストは `conftest.py` でフラグを有効にする）、変わらない。
    `float32` のテストは推定の前後でフラグを切り替える。
+6. **積和を最高精度で（2026-12-13）。** Colab で、`float32` の推定が NVIDIA L4 と TPU v5e では誤り、T4 では正しかった。
+   例を挙げる。2PL（20,000 × 40）の対数尤度が `float64` から L4 で 14〜18、TPU で 38 ずれた（T4 では 0.03）。
+   2PL の反復が 6 回から 35〜39 回に増えた。2 因子と 3 因子のモデルが `max_iter` に達した。同じ推定を繰り返すと結果が違った。
+   原因は、JAX の `float32` の `dot`・`matmul`・`einsum` の既定の精度である。Ampere 以降の GPU では仮数 10 ビットの TF32、
+   TPU では bfloat16 の積を使う。相対誤差は約 $10^{-3}$ で、EM の許容誤差よりずっと大きい。T4（Turing）には TF32 がなく、
+   CPU は常に最高精度で計算する。直し方は、`check_precision()` を呼ぶすべての関数に付けたデコレータ
+   `_precision.full_precision` である。これは関数を `jax.default_matmul_precision("highest")`（`MATMUL_PRECISION`）の
+   中で実行する。この設定は jit のキャッシュキーに入るので、呼び出しの中でコンパイルまたは再利用されるカーネルはすべて
+   `HIGHEST` になる。戻るときにユーザーのグローバル設定は元に戻る。`float64` と CPU には効かないので、`float64` の結果は
+   変わらない。16 ビット E ステップでは被演算子がもともと 16 ビットで、`HIGHEST` は累積を問題の dtype に保つだけである。
+   積和ごとに `precision=` を渡すのではなくデコレータを 1 つにしたのは、新しいカーネルで付け忘れないためである。CPU の
+   CI では TF32 を再現できないので、`tests/test_precision.py` は 3 つのことを確かめる。すべての入口にデコレータがあること、
+   その中で lower した `float32` のカーネルが `precision = [HIGHEST, HIGHEST]` になること、`fit()` の EM がその中で走る
+   ことである。ハードウェアでの確認は、このあと Colab のベンチマーク（L4、A100、TPU）を走らせ直して行う。
 
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.

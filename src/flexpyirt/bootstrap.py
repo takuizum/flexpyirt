@@ -29,7 +29,7 @@ from flexpyirt._compile import (
     compile_problem,
     prepare,
 )
-from flexpyirt._precision import check_precision
+from flexpyirt._precision import check_precision, full_precision
 from flexpyirt.errors import FlexpyirtWarning, SpecificationError
 from flexpyirt.method import MHRM
 from flexpyirt.result import _HTML_STYLE, FitResult, _frame_to_html_table, _is_prng_key
@@ -318,6 +318,7 @@ def _design_draws(
     return counts, factor
 
 
+@full_precision
 def bootstrap(
     res: FitResult,
     data: Any,

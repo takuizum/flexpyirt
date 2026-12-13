@@ -34,7 +34,7 @@ from flexpyirt._compile import (
     eh_param_count,
 )
 from flexpyirt._json import dump_fit_result, load_fit_result
-from flexpyirt._precision import check_precision, float_dtype
+from flexpyirt._precision import check_precision, float_dtype, full_precision
 from flexpyirt.errors import FlexpyirtWarning, SpecificationError
 from flexpyirt.items import ItemKernel, irt_dependency_indices, irt_names, irt_thresholds
 from flexpyirt.latent import (
@@ -770,6 +770,7 @@ class FitResult:
 
     # ---- scoring -----------------------------------------------------------------------------
 
+    @full_precision
     def score(
         self,
         data: Any,
@@ -1056,6 +1057,7 @@ class FitResult:
             cols[f"se_{f}"] = se[:, i]
         return pd.DataFrame(cols, index=index)
 
+    @full_precision
     def item_fit(
         self,
         data: Any,
@@ -1275,6 +1277,7 @@ class FitResult:
                 rows.append({"group": g_name, **row} if model.is_multigroup else row)
         return pd.DataFrame(rows)
 
+    @full_precision
     def person_fit(
         self,
         data: Any,
@@ -1566,6 +1569,7 @@ class FitResult:
         out[missing] = np.nan
         return out
 
+    @full_precision
     def local_dependence(
         self,
         data: Any,
@@ -1987,6 +1991,7 @@ class FitResult:
             cluster=cluster,
         )
 
+    @full_precision
     def jsi(
         self,
         data: Any,
@@ -2208,6 +2213,7 @@ class FitResult:
             converged=pd.Series(converged, index=names, name="converged"),
         )
 
+    @full_precision
     def m2(
         self,
         data: Any,

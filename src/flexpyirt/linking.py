@@ -55,7 +55,7 @@ from flexpyirt._linking import (
     transform_multidim_kernel_params,
     unpack_transformation,
 )
-from flexpyirt._precision import check_precision
+from flexpyirt._precision import check_precision, full_precision
 from flexpyirt.errors import ConvergenceWarning, SpecificationError
 from flexpyirt.items import (
     DichotomousKernel,
@@ -925,6 +925,7 @@ class LinkResult:
         )
 
 
+@full_precision
 def link(
     source: FitResult,
     target: FitResult,
@@ -1887,6 +1888,7 @@ def _link_multiple_multidim(
     )
 
 
+@full_precision
 def link_multiple(
     results: Sequence[FitResult] | Mapping[str, FitResult],
     *,

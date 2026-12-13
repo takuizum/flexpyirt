@@ -21,7 +21,7 @@ from scipy import stats
 from flexpyirt import _core
 from flexpyirt._compile import TABLE_COLUMNS, coerce_groups, coerce_responses, compile_problem
 from flexpyirt._dif import DIFTest, PAdjust, adjust_p, item_rows, set_shared, wald_statistic
-from flexpyirt._precision import check_precision
+from flexpyirt._precision import check_precision, full_precision
 from flexpyirt._progress import ProgressLine, check_progress, progress_line
 from flexpyirt.errors import ConvergenceWarning, SpecificationError
 from flexpyirt.fit import SEMethod, _fit_tables, fit
@@ -229,6 +229,7 @@ class _Screen:
     base_params: dict[str, tuple[str, ...]]
 
 
+@full_precision
 def dif_screen(
     spec: Model,
     data: Any,
@@ -558,6 +559,7 @@ def _rmsd(
     return out
 
 
+@full_precision
 def dif_effect_sizes(
     result: FitResult | DIFScreenResult,
     *,

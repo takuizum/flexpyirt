@@ -40,7 +40,7 @@ from flexpyirt._compile import (
     model_parameter_schema,
     validate_table_constraints,
 )
-from flexpyirt._precision import check_precision
+from flexpyirt._precision import check_precision, full_precision
 from flexpyirt.copulas import COPULA_FAMILIES, Copula
 from flexpyirt.errors import SpecificationError
 from flexpyirt.items import (
@@ -1968,6 +1968,7 @@ def _read_source(source: str | os.PathLike[str]) -> str:
     return source
 
 
+@full_precision
 def load_fit_result(source: str | os.PathLike[str]) -> FitResult:
     """Load a :class:`~flexpyirt.FitResult` from a JSON file path or JSON string."""
     check_precision()

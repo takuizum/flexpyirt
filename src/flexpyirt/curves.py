@@ -18,7 +18,7 @@ import pandas as pd
 
 from flexpyirt import _information
 from flexpyirt._compile import coerce_groups, coerce_responses
-from flexpyirt._precision import check_precision
+from flexpyirt._precision import check_precision, full_precision
 from flexpyirt.errors import SpecificationError
 from flexpyirt.information import (
     _coerce_theta,
@@ -92,6 +92,7 @@ def _n_categories(res: FitResult) -> list[int]:
     return [int(m.kernel.n_categories) for _, m in res._model.items]
 
 
+@full_precision
 def item_probabilities(
     res: FitResult,
     theta: Any,
@@ -167,6 +168,7 @@ def _bin_sizes(n: int, n_bins: int) -> np.ndarray:
     return sizes
 
 
+@full_precision
 def empirical_item_curve(
     res: FitResult,
     data: Any,
@@ -369,6 +371,7 @@ def _thurstonian_thresholds(res: FitResult, group_index: int) -> list[np.ndarray
     return out
 
 
+@full_precision
 def wright_map_table(
     res: FitResult,
     data: Any,

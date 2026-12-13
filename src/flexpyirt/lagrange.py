@@ -20,7 +20,7 @@ import scipy.stats
 from flexpyirt import _core
 from flexpyirt._compile import LATENT_ITEM, TABLE_COLUMNS, compile_problem
 from flexpyirt._dif import PAdjust, adjust_p
-from flexpyirt._precision import check_precision
+from flexpyirt._precision import check_precision, full_precision
 from flexpyirt.errors import FlexpyirtWarning, SpecificationError
 from flexpyirt.result import FitResult
 
@@ -82,6 +82,7 @@ def _release(
     return out, constraint
 
 
+@full_precision
 def lagrange(
     res: FitResult,
     data: Any,

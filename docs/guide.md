@@ -43,6 +43,9 @@ does, before any JAX array is created:
   within about $10^{-3}$, standard errors within 1%), and runs much faster on most GPUs and on TPUs.
   The first fit in 32-bit mode emits a `PrecisionWarning` that says so. `res.dtype` records which
   precision a fit used.
+  flexpyirt computes its matrix products in full `float32` precision. Some GPUs (NVIDIA Ampere and
+  later) and TPUs would otherwise use TF32 or bfloat16 by default, which is too coarse for EM.
+  Your own `jax_default_matmul_precision` setting is not changed.
 
 On a GPU or TPU in `float64`, the first fit emits a `PrecisionWarning` that recommends `float32`.
 Each warning is shown once per Python process.

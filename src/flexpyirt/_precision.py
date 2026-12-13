@@ -6,11 +6,16 @@ this global setting (CLAUDE.md, principle 4). :func:`check_precision` runs at th
 :func:`flexpyirt.fit` and the other public functions that compute with JAX; it emits a
 :class:`~flexpyirt.errors.PrecisionWarning` once per process when the computation runs in
 ``float32``, and once when it runs in ``float64`` on a GPU or TPU, where ``float64`` is slow.
+The same functions are wrapped in :func:`full_precision`, which runs them under
+``jax.default_matmul_precision("highest")``: JAX's default ``float32`` contraction precision on a
+GPU (TF32 on Ampere and later) or a TPU (bfloat16 passes) is too coarse for the EM to converge.
 """
 
 from __future__ import annotations
 
+import functools
 import warnings
+from collections.abc import Callable
 from typing import Any, Literal
 
 import jax
@@ -18,7 +23,17 @@ import numpy as np
 
 from flexpyirt.errors import PrecisionWarning
 
-__all__ = ["check_precision", "float_dtype", "tiny_floor", "x64_enabled"]
+__all__ = [
+    "MATMUL_PRECISION",
+    "check_precision",
+    "float_dtype",
+    "full_precision",
+    "tiny_floor",
+    "x64_enabled",
+]
+
+MATMUL_PRECISION = "highest"
+"""Contraction precision of every public function (``jax_default_matmul_precision``)."""
 
 _FLOAT32_MESSAGE = (
     "JAX is running in 32-bit mode (jax_enable_x64 is off), so flexpyirt computes in float32. "
@@ -115,3 +130,32 @@ def check_precision(*, stacklevel: int = 3) -> Literal["float64", "float32"]:
             stacklevel=stacklevel,
         )
     return dtype
+
+
+def full_precision[**P, R](func: Callable[P, R]) -> Callable[P, R]:
+    """Run ``func`` with full-precision matrix products (DESIGN.md §44).
+
+    JAX's default precision of ``float32`` ``dot``, ``matmul`` and ``einsum`` lets the backend use
+    fewer bits: TF32 (10-bit mantissa) on NVIDIA Ampere and later GPUs and bfloat16 passes on TPUs.
+    That error, about ``1e-3`` relative, is far above the EM tolerance, so the EM stalls or stops
+    early. Every public function that computes with JAX is wrapped in
+    ``jax.default_matmul_precision("highest")``. It has no effect on ``float64`` (always full
+    precision) or on the CPU, and it does not change the user's global setting.
+
+    Parameters
+    ----------
+    func : callable
+        A public function.
+
+    Returns
+    -------
+    callable
+        ``func`` run under ``jax.default_matmul_precision(MATMUL_PRECISION)``.
+    """
+
+    @functools.wraps(func)
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+        with jax.default_matmul_precision(MATMUL_PRECISION):
+            return func(*args, **kwargs)
+
+    return wrapper

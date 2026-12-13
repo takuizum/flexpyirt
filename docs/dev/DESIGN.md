@@ -8270,6 +8270,25 @@ existing quadrature grid.
    GPUs/TPUs is unmeasured.
 5. **Validation.** The mirt reference tests run in `float64` (the suite enables the flag in
    `conftest.py`) and are unchanged. The `float32` tests switch the flag off around a fit.
+6. **Full-precision contractions (2026-12-13).** On Colab, `float32` fits were wrong on an NVIDIA
+   L4 and a TPU v5e but right on a T4. Examples: a 2PL with 20,000 × 40 respondents ended 14–18
+   (L4) and 38 (TPU) log-likelihood units from `float64`, against 0.03 on the T4. A 2PL fit took
+   35–39 iterations instead of 6. 2- and 3-factor models hit `max_iter`. Repeated fits differed.
+   The cause is JAX's default precision of `float32` `dot` / `matmul` / `einsum`. On Ampere and
+   later GPUs it uses TF32, which has a 10-bit mantissa, and on TPUs it uses bfloat16 passes. That
+   is an error of about $10^{-3}$ relative, far above the EM tolerance. The T4 (Turing) has no
+   TF32, and the CPU always computes in full precision. The fix is
+   `_precision.full_precision`, a decorator on every function that calls `check_precision()`. It
+   runs the function under `jax.default_matmul_precision("highest")` (`MATMUL_PRECISION`). The
+   setting is part of the jit cache key, so every kernel the call compiles or reuses uses
+   `HIGHEST`, and the user's global setting is restored on return. It has no effect on `float64`
+   or on the CPU, so the `float64` results are unchanged. With the 16-bit E-step the operands are
+   already 16-bit, and `HIGHEST` only keeps the accumulation in the problem's dtype. One
+   decorator is used, not `precision=` on each contraction, so that a new kernel cannot be
+   missed. `tests/test_precision.py` checks three things, because CPU CI cannot reproduce TF32:
+   every entry point carries the decorator; a `float32` kernel lowered under it has
+   `precision = [HIGHEST, HIGHEST]`; and `fit()` runs its EM under it. A later re-run of the
+   Colab benchmarks (L4, A100, TPU) confirms the fix on the hardware.
 
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.

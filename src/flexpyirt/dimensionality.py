@@ -45,7 +45,7 @@ from flexpyctt.dimensionality import (
 )
 
 from flexpyirt._compile import coerce_responses
-from flexpyirt._precision import check_precision
+from flexpyirt._precision import check_precision, full_precision
 from flexpyirt._progress import ProgressLine, check_progress, progress_line
 from flexpyirt.errors import FlexpyirtWarning, SpecificationError
 
@@ -194,6 +194,7 @@ class ModelParallelAnalysisResult:
     n_skipped: int
 
 
+@full_precision
 def model_parallel_analysis(
     fit: FitResult,
     data: pd.DataFrame | np.ndarray,
@@ -381,6 +382,7 @@ class DimensionalityResult:
         return self.summary()
 
 
+@full_precision
 def dimensionality(
     data: pd.DataFrame | np.ndarray,
     *,

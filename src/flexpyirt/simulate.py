@@ -35,7 +35,7 @@ from flexpyirt._compile import (
     item_side,
 )
 from flexpyirt._copula import cell_probabilities
-from flexpyirt._precision import check_precision
+from flexpyirt._precision import check_precision, full_precision
 from flexpyirt.errors import SpecificationError
 from flexpyirt.latent import (
     davidian_hermite_coeffs,
@@ -474,6 +474,7 @@ def _given_theta(model: Model, theta: Any, group: Any, n_obs: Any) -> tuple[np.n
     return arr, np.array([lookup[v] for v in labels], dtype=np.int32)
 
 
+@full_precision
 def simulate_responses(
     source: FitResult | Model,
     *,

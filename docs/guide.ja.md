@@ -40,6 +40,8 @@ flexpyirt は JAX が動いている精度の浮動小数点で計算する。`j
 - **`float32`** は、よくあるモデルでは `float64` と EM の許容誤差 `tol` 程度で一致し（推定値は約 $10^{-3}$ 以内、
   標準誤差は 1% 以内）、多くの GPU と TPU でずっと速い。32 ビットモードで最初に推定すると、そのことを伝える
   `PrecisionWarning` が出る。どちらの精度で推定したかは `res.dtype` に残る。
+  flexpyirt は行列の積を `float32` の最高精度で計算する。そうしないと、一部の GPU（NVIDIA の Ampere 以降）と TPU は
+  既定で TF32 や bfloat16 を使い、EM には粗すぎる。ユーザーの `jax_default_matmul_precision` の設定は変えない。
 
 GPU や TPU で `float64` のまま最初に推定すると、`float32` を勧める `PrecisionWarning` が出る。どちらの警告も
 Python のプロセスごとに 1 回だけ出る。

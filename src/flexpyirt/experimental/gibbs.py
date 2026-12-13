@@ -24,7 +24,7 @@ import pandas as pd
 from numpy.typing import ArrayLike, NDArray
 from scipy.special import logit, ndtri
 
-from flexpyirt._precision import check_precision
+from flexpyirt._precision import check_precision, full_precision
 from flexpyirt.errors import ConvergenceWarning, IdentificationError, SpecificationError
 from flexpyirt.experimental import _gibbs, _gibbs_exploratory, _gibbs_hmc
 from flexpyirt.experimental._warnings import ExperimentalWarning
@@ -1517,6 +1517,7 @@ def gibbs_logistic_3pl(
     )
 
 
+@full_precision
 def _run(
     responses: ArrayLike | pd.DataFrame,
     *,

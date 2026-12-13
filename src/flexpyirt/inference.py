@@ -20,7 +20,7 @@ import scipy.stats
 
 from flexpyirt import _core
 from flexpyirt._compile import LATENT_ITEM, TABLE_COLUMNS, Prepared, compile_problem, prepare
-from flexpyirt._precision import check_precision
+from flexpyirt._precision import check_precision, full_precision
 from flexpyirt.errors import ConvergenceWarning, FlexpyirtWarning, SpecificationError
 from flexpyirt.method import BAEM, MHRM
 from flexpyirt.result import FitResult
@@ -174,6 +174,7 @@ def _row(spec: Mapping[str, float], lookup: Mapping[str, int], n_free: int) -> n
     return row
 
 
+@full_precision
 def wald(
     res: FitResult,
     hypothesis: Any,
@@ -288,6 +289,7 @@ def _end_point(
     return math.nan, False
 
 
+@full_precision
 def profile_ci(
     res: FitResult,
     data: Any,

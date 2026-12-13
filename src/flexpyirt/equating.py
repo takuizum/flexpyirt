@@ -24,7 +24,7 @@ import pandas as pd
 from flexpyirt import _equating
 from flexpyirt._compile import LATENT_ITEM
 from flexpyirt._equating import Form, FormFamily, FormTestlet
-from flexpyirt._precision import check_precision
+from flexpyirt._precision import check_precision, full_precision
 from flexpyirt.errors import ConvergenceWarning, SpecificationError
 from flexpyirt.items import ItemKernel
 from flexpyirt.linking import LinkResult, Sensitivity, _extract_item_table, _fitted_grid, delta_vcov
@@ -680,6 +680,7 @@ def _observed_score_equate(
     return _equating.equipercentile(f_new, g_old), f_new, g_old
 
 
+@full_precision
 def irt_equate(
     new: FitResult,
     old: FitResult,
@@ -882,6 +883,7 @@ def irt_equate(
     )
 
 
+@full_precision
 def score_distribution(
     res: FitResult, *, items: Iterable[str] | None = None, group: str | None = None
 ) -> pd.DataFrame:
@@ -1023,6 +1025,7 @@ def _scale_theta(spec: _FormSpec, method: ScaleMethod) -> tuple[np.ndarray, np.n
     )
 
 
+@full_precision
 def scale_table(
     res: FitResult,
     *,

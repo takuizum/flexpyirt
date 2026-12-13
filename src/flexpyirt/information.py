@@ -17,7 +17,7 @@ import pandas as pd
 
 from flexpyirt import _core, _information
 from flexpyirt._compile import coerce_groups, compile_problem, item_side
-from flexpyirt._precision import check_precision
+from flexpyirt._precision import check_precision, full_precision
 from flexpyirt.errors import SpecificationError
 from flexpyirt.result import FitResult
 
@@ -272,6 +272,7 @@ def _composite_se(matrices: np.ndarray, direction: np.ndarray) -> np.ndarray:
     return out
 
 
+@full_precision
 def item_information(
     res: FitResult, theta: Any, *, direction: Any = None, group: str | None = None
 ) -> pd.DataFrame:
@@ -340,6 +341,7 @@ def item_information(
     )
 
 
+@full_precision
 def test_information(
     res: FitResult, theta: Any, *, direction: Any = None, group: str | None = None
 ) -> pd.DataFrame:
@@ -407,6 +409,7 @@ def test_information(
 test_information.__test__ = False  # type: ignore[attr-defined]
 
 
+@full_precision
 def information_matrix(
     res: FitResult, theta: Any, *, item: str | None = None, group: str | None = None
 ) -> np.ndarray:
@@ -460,6 +463,7 @@ def information_matrix(
     return matrices[:, names.index(item)].copy()
 
 
+@full_precision
 def expected_score(res: FitResult, theta: Any, *, group: str | None = None) -> pd.DataFrame:
     r"""Return the expected item scores and the test characteristic curve.
 
@@ -523,6 +527,7 @@ def _marginal_reliability(res: FitResult) -> list[float]:
     return out
 
 
+@full_precision
 def reliability(
     res: FitResult,
     data: Any = None,
@@ -611,6 +616,7 @@ def reliability(
     return pd.DataFrame(columns)
 
 
+@full_precision
 def summed_score_table(res: FitResult) -> pd.DataFrame:
     r"""Return the summed-score EAP table and the model-implied summed-score distribution.
 

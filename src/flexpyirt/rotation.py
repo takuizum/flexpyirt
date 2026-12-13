@@ -17,7 +17,7 @@ import numpy as np
 import pandas as pd
 
 from flexpyirt import _rotation
-from flexpyirt._precision import check_precision
+from flexpyirt._precision import check_precision, full_precision
 from flexpyirt.errors import ConvergenceWarning, SpecificationError
 
 __all__ = ["Rotation", "RotationMethod", "rotate"]
@@ -215,6 +215,7 @@ def _promax(a: np.ndarray, kappa: float, tol: float, max_iter: int) -> tuple[np.
     return np.linalg.inv(u_total).T, conv, n_iter
 
 
+@full_precision
 def rotate(
     loadings: pd.DataFrame | np.ndarray,
     *,

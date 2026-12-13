@@ -21,7 +21,7 @@ from flexpyctt.correlation import PolychoricResult
 from scipy.special import ndtri
 
 from flexpyirt._polychoric import fit_pairs
-from flexpyirt._precision import check_precision
+from flexpyirt._precision import check_precision, full_precision
 from flexpyirt.errors import (
     ConvergenceWarning,
     HeywoodWarning,
@@ -108,6 +108,7 @@ def _coerce_ordinal(data: pd.DataFrame | np.ndarray) -> tuple[list[str], np.ndar
     return names, values
 
 
+@full_precision
 def polychoric(
     data: pd.DataFrame | np.ndarray,
     *,

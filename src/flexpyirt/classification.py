@@ -17,7 +17,7 @@ import pandas as pd
 
 from flexpyirt import _classification, _core, _information
 from flexpyirt._compile import coerce_groups
-from flexpyirt._precision import check_precision
+from flexpyirt._precision import check_precision, full_precision
 from flexpyirt.errors import SpecificationError
 from flexpyirt.information import (
     _group_names,
@@ -281,6 +281,7 @@ def _points(
     return out
 
 
+@full_precision
 def classification_accuracy(
     res: FitResult,
     *,

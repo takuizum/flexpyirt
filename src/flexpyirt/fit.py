@@ -22,7 +22,7 @@ from flexpyirt._compile import (
     prepare,
 )
 from flexpyirt._core import _expand
-from flexpyirt._precision import check_precision, x64_enabled
+from flexpyirt._precision import check_precision, full_precision, x64_enabled
 from flexpyirt.errors import (
     ConvergenceWarning,
     FlexpyirtWarning,
@@ -80,6 +80,7 @@ _score_cluster_cross_product = jax.jit(
 _prior_curvature = jax.jit(lambda prob, eta: -jax.hessian(lambda e: _core.log_prior(prob, e))(eta))
 
 
+@full_precision
 def fit(
     spec: Model,
     data: Any,
@@ -539,6 +540,7 @@ def _multi_start(
     return runs[best], table
 
 
+@full_precision
 def _fit_tables(
     spec: Model,
     data: Any,
