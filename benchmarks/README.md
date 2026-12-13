@@ -150,6 +150,33 @@ uv run python benchmarks/libraries/report.py --stem <date>-<host>-libraries --ma
     --mirt-py benchmarks/data/libraries_mirt_py.json --irtorch benchmarks/data/libraries_irtorch.json
 ```
 
+## MH-RM
+
+`benchmarks/mhrm.py` and `benchmarks/mhrm_mirt.R` compare `fit(method=MHRM())` with mirt's
+`method = "MHRM"` on five simulated multidimensional cases (three correlated factors with 2PL or
+GRM items for 2,000 to 50,000 persons, and an exploratory six-factor 2PL). Both run their defaults,
+which are the same (150 burn-in, 100 SEM and at most 2000 stage-III cycles, `tol = 1e-3`, 5
+Metropolis steps), without standard errors, with three keys / seeds per case. The report gives the
+total wall time and its two parts: the cycles, and the marginal log-likelihood of the result
+(quadrature in flexpyirt; a Monte Carlo estimate with 5000 draws in mirt, which is most of mirt's
+total time).
+
+```bash
+uv run python benchmarks/mhrm.py data
+uv run python benchmarks/mhrm.py run
+Rscript benchmarks/mhrm_mirt.R
+uv run python benchmarks/mhrm.py report
+```
+
+`--cases <name>...` restricts `run` and `mhrm_mirt.R` to some cases (the 50,000-person case takes
+mirt about 6 minutes per fit). Each flexpyirt case runs in a fresh process: the first fit is cold
+(with compilation), the following ones warm.
+
+Results: [results/2026-12-13-mhrm.md](results/2026-12-13-mhrm.md) (Apple M3, mirt 1.46.1 from
+CRAN). A warm flexpyirt fit takes 1/3.4 to 1/13 of mirt's total time and a cold one 1/2.6 to 1/12.
+The cycles alone are 1.3× (GRM) to 5.7× (six factors) faster, with about the same number of cycles; the
+rest of the difference is mirt's Monte Carlo log-likelihood.
+
 ## Caveats
 
 - **Compile time vs. warm time**: JAX compiles each `(model family, padded pattern bucket, se)`
