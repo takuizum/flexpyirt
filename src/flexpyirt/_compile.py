@@ -28,6 +28,7 @@ from flexpyirt._core import (
     LatentBlock,
     PriorBlock,
 )
+from flexpyirt._names import require_str_names
 from flexpyirt.errors import FlexpyirtWarning, IdentificationError, SpecificationError
 from flexpyirt.items import (
     GPCM,
@@ -129,13 +130,16 @@ def coerce_responses(
     Raises
     ------
     SpecificationError
-        Missing or extra item columns, or out-of-range / non-integer values.
+        Non-``str`` column labels or ``item_names``, missing or extra item columns, or
+        out-of-range / non-integer values.
     """
     items = model.item_names
     if hasattr(data, "to_pandas") and not isinstance(data, pd.DataFrame):
         data = data.to_pandas()
     if isinstance(data, pd.DataFrame):
-        columns = [str(c) for c in data.columns]
+        columns = require_str_names(
+            data.columns, what="Response data column labels", hint="df.rename(columns=str)"
+        )
         frame = data
     else:
         arr = np.asarray(data, dtype=float)
@@ -152,7 +156,9 @@ def coerce_responses(
             raise SpecificationError(
                 f"item_names has {len(item_names)} entries but the data has {arr.shape[1]} columns."
             )
-        columns = [str(c) for c in item_names]
+        columns = require_str_names(
+            item_names, what="item_names", hint="item_names=[str(c) for c in item_names]"
+        )
         frame = pd.DataFrame(arr, columns=columns)
 
     if len(set(columns)) != len(columns):

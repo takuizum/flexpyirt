@@ -1223,6 +1223,15 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
     ループも M-step を 1 つトレースする）。Anderson（新しい側のみ）の warm は 2PL 5000×40、3PL、GRM、2 群、$G=10$、
     $G=50$ で 0.043 / 0.058 / 0.040 / 0.048 / 0.066 / 0.183 s、SQUAREM は 0.060 / 0.083 / 0.055 / 0.074 / 0.102 / 0.519 s。
 
+51. **項目名は `str` に限る（#285）**: 項目名はデータの列、`fix`・`equal_across_groups` の選択、パラメタ表、JSON の
+    すべてで文字列として完全一致で照合するので、`str` 以外のラベルは `str()` で変換せずエラーにする。#285 までは
+    `Model.uniform(items=df.columns)` が整数の列を `"33"`、`"4"`、… に変換する一方、`fit` は元の DataFrame をその文字列で
+    参照して素の `KeyError` で落ちていた。データ側の列名も変換すると `1` と `"1"` が同じ項目になってしまう。
+    `_names.require_str_names` が `Model.__post_init__`、`Model.uniform`、`Model.from_items`、`Model.fix_from` の
+    バンクの `item` 列、および `fit` ほか `coerce_responses` を共有する入口での応答 DataFrame の列名と `item_names=` で
+    `SpecificationError` を投げる（該当するラベルと型、`df.rename(columns=str)` などの変換方法を示す）。`numpy.str_` は
+    `str` のサブクラスなので通る。保存済みの結果は常に `str` の名前を持っていたので、JSON スキーマは変わらない。
+
 ## 16. 実装上の決定（M5）
 1. **項目をまたぐ等値制約（`Model.equal_across_items`、`free_id` の共有）**:
    `Model.equal_across_items(*, items, params)` は、選んだ項目（2 つ以上）の `params` の各パラメタを各群の中で等値にする。
