@@ -380,9 +380,9 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
 - `float64` が遅いハードウェア向けの任意の `float32` ウォームアップ。パターン軸のシャーディングは試作して不採用（§29）。
 - 既定は CPU で十分速いことを目標。GPU は大規模（N ≥ 10^5, J ≥ 100）で効けばよい。
 - ベンチマーク: R mirt（`TOL=1e-4`、既定設定および検証設定）との wall time 比較を
-  [benchmarks/](../../benchmarks/README.ja.md) に置き、Apple M5 CPU での計測結果を
-  [benchmarks/results/2026-11-21-apple-m5.md](../../benchmarks/results/2026-11-21-apple-m5.md) に
-  コミットしている。この 1 環境の計測（$[-6, 6]$ 上の 61 点求積、CPU 専用。XLA CPU は複数スレッドを
+  [flexpyirt-tutorials](https://github.com/takuizum/flexpyirt-tutorials) のベンチマークのノートブックで行い（§16.25）、Apple M5 CPU での計測結果は
+  [benchmarks/results/2026-11-21-apple-m5.md](https://github.com/takuizum/flexpyirt-tutorials/blob/main/benchmarks/results/2026-11-21-apple-m5.md) に
+  ある。この 1 環境の計測（$[-6, 6]$ 上の 61 点求積、CPU 専用。XLA CPU は複数スレッドを
   使う場合がある一方、mirt は既定で単一スレッド）の要約:
   - **warm 実行**: 全 6 ケースで mirt 既定より速い（通常 EM で `0.16×–0.60×`、`squarem=True` で
     `0.12×–0.46×`）。`TOL = 1e-4` で $|\Delta \log L| \le 1.5 \times 10^{-3}$。
@@ -423,8 +423,8 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
    候補は、重要度の再重み付けをする固定節点の準モンテカルロ（mirt の `QMCEM` と照合）で、次が適応的求積。**その後（#164）、
    この QMC を 2〜5 因子向けに実装した（§31）。照合の参照は、検証ケースで `QMCEM` が失敗するため、mirt の細かい
    直積格子の EM に変えた（§31.8、V60）。直積格子は $D\le3$ のまま。
-   検討用のコードはパッケージに入れない。生成器は `benchmarks/sparse_grid.py`（R `SparseGrid` との照合は
-   `tests/test_sparse_grid.py`）、以下の表は `benchmarks/sparse_grid_study.py`、KPN 則は
+   検討用のコードはパッケージに入れない。生成器は `studies/sparse_grid.py`（R `SparseGrid` との照合は
+   `tests/test_sparse_grid.py`）、以下の表は `studies/sparse_grid_study.py`、KPN 則は
    `validation/r/sparse_grid_reference.R` から作る。
 
    **構成。** $N(0,1)$ に対する 1 次元則の列 $U^i$（水準 $i\ge1$）から、$D$ 次元・水準 $L$ の Smolyak 則を
@@ -829,7 +829,7 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
 21. **スコアリング API と共通の Core 構成（M4, §8）**: `FitResult.score(data, *, method="EAP", group=None, item_names=None, key=None, n_draws=5)` は `Literal["EAP", "MAP", "ML", "WLE", "PV"]` に対応する。
     EAP（`_core.eap`）の挙動と結果は変更しない。新規スコアリングカーネルは純粋 JAX の Core モジュール `_scoring.py` に置き、EAP と同じくユニークな `(group, pattern)` 圧縮とバケットへのパディング（§4.1）を行い、欠測反応（`y == -1`）をマスクで除外し、データ値に依存しない静的形状で `jit` 実行する。PV 以外に `key` を渡した場合、PV で `key` が未指定または不正な場合、不正な `method` や `n_draws` の場合は `SpecificationError` を送出する。
 22. **MAP スコアリング（`method="MAP"`、M4, §8）**: 回答者の群の推定済み正規潜在分布 $(\mu_g, \sigma_g^2)$ を（求積格子ではなく）**連続**事前分布として $f_{\mathrm{MAP}}(\theta)=\log L(\theta\mid y) - (\theta-\mu_g)^2/(2\sigma_g^2)$ を最大化し、最頻値で $\mathrm{SE}=(-f''_{\mathrm{MAP}}(\hat\theta))^{-1/2}$ を計算する。最適化はユニークパターンに `vmap` した安全装置つき 1 次元 Newton 上昇法（`_newton_1d`、初期値は EAP）で行う: 微分 $f', f''$ はすべて JAX 自動微分から求め、$f''\ge -10^{-12}$（3PL / 4PL の非凹領域など）では勾配上昇方向へフォールバックし、ステップ幅 $2^{-k}\delta$（$k=0..29$、ステップ長上限 `10.0`）を `vmap` で一括評価して目的関数が減少することを防ぐ。全項目欠測の行は $\log L\equiv 0$ となるため連続事前分布の最頻値 $\mu_g$ と標準偏差 $\sigma_g$ を返す（全欠測で事前分布の平均・SD を返す既存の EAP と整合。mirt は全手法で全欠測行を `NA` に落とす点が異なる）。
-23. **ML スコアリング（`method="ML"`、M4, §8）**: 同じ `vmap` 済み安全装置つき 1 次元 Newton（初期値 EAP。凹でないモデルでは格子からも探索する: 項目 51）で $[-20, 20]$ 上（mirt の既定 `max_theta = 20` に対応）において $f_{\mathrm{ML}}(\theta)=\log L(\theta\mid y)$ を最大化し、観測情報量から $\mathrm{SE}=(-f''_{\mathrm{ML}}(\hat\theta))^{-1/2}$ を求める（mirt 既定の `expected.info = FALSE` に一致）。極端パターンの規約: 全欠測は `(NaN, NaN)`、全観測項目が低 $\theta$ 側の端カテゴリ（$a_j>0$ なら `0`、$a_j<0$ なら `K_j-1`）のときは `(-inf, NaN)`、高 $\theta$ 側の端カテゴリのときは `(+inf, NaN)`。非凹モデル（3PL / 4PL）で全端カテゴリ以外でも有限の内部最大値を持たないパターン（当て推量により低得点パターンで $\log L(\theta)$ が $\theta\to -\infty$ へ単調増加する場合など）も検出し、$|\hat\theta|$ が `±20` の上限に達した・$f''(\hat\theta)\ge 0$・$\mathrm{SE}>30$（`mirt:::ML` の閾値）・$f(\pm 20) > f(\hat\theta)$ のいずれかで `±inf` と SE NaN を返す。`±inf` の符号は、$f(\pm 20) > f(\hat\theta)$ が成り立つときにのみ優越する端点から決め、それ以外は $\operatorname{sign}(\hat\theta)$ に従う（`mirt:::ML` の `Inf * sign(est)` に一致）。特に、3PL の二峰性対数尤度で $-\infty$ の下側漸近線が厳密に凹な内部の局所最頻値を上回る場合、flexpyirt は真の大域上限である `(-inf, NaN)`（本来の最尤推定）を意図的に返すのに対し、mirt 1.46.1 の EAP 出発の局所 `nlm` 探索は内部の局所最頻値で停止するため両者は異なる（`v11_3pl` の 3,790 ユニークパターン中 25 件。この判定により、`nlm` 有限差分 Hessian が `SEest > 30` 判定をすり抜ける境界ケースもあわせて正しく扱える。VALIDATION.ja.md V13 参照）。
+23. **ML スコアリング（`method="ML"`、M4, §8）**: 同じ `vmap` 済み安全装置つき 1 次元 Newton（初期値 EAP。凹でないモデルでは格子からも探索する: 項目 52）で $[-20, 20]$ 上（mirt の既定 `max_theta = 20` に対応）において $f_{\mathrm{ML}}(\theta)=\log L(\theta\mid y)$ を最大化し、観測情報量から $\mathrm{SE}=(-f''_{\mathrm{ML}}(\hat\theta))^{-1/2}$ を求める（mirt 既定の `expected.info = FALSE` に一致）。極端パターンの規約: 全欠測は `(NaN, NaN)`、全観測項目が低 $\theta$ 側の端カテゴリ（$a_j>0$ なら `0`、$a_j<0$ なら `K_j-1`）のときは `(-inf, NaN)`、高 $\theta$ 側の端カテゴリのときは `(+inf, NaN)`。非凹モデル（3PL / 4PL）で全端カテゴリ以外でも有限の内部最大値を持たないパターン（当て推量により低得点パターンで $\log L(\theta)$ が $\theta\to -\infty$ へ単調増加する場合など）も検出し、$|\hat\theta|$ が `±20` の上限に達した・$f''(\hat\theta)\ge 0$・$\mathrm{SE}>30$（`mirt:::ML` の閾値）・$f(\pm 20) > f(\hat\theta)$ のいずれかで `±inf` と SE NaN を返す。`±inf` の符号は、$f(\pm 20) > f(\hat\theta)$ が成り立つときにのみ優越する端点から決め、それ以外は $\operatorname{sign}(\hat\theta)$ に従う（`mirt:::ML` の `Inf * sign(est)` に一致）。特に、3PL の二峰性対数尤度で $-\infty$ の下側漸近線が厳密に凹な内部の局所最頻値を上回る場合、flexpyirt は真の大域上限である `(-inf, NaN)`（本来の最尤推定）を意図的に返すのに対し、mirt 1.46.1 の EAP 出発の局所 `nlm` 探索は内部の局所最頻値で停止するため両者は異なる（`v11_3pl` の 3,790 ユニークパターン中 25 件。この判定により、`nlm` 有限差分 Hessian が `SEest > 30` 判定をすり抜ける境界ケースもあわせて正しく扱える。VALIDATION.ja.md V13 参照）。
 24. **WLE スコアリング（`method="WLE"`、M4, §8）**: Warm (1989) の重み付き最尤推定を、Jeffreys / Firth (1993) の罰則付き対数尤度 $f_{\mathrm{WLE}}(\theta)=\log L(\theta\mid y)+\tfrac{1}{2}\log I(\theta)$ の $[-20, 20]$ 上での最大化として同じ `vmap` 済み安全装置つき 1 次元 Newton（初期値 EAP）で解く。ここで $I(\theta)=\sum_{j:\,y_j\ge 0}\sum_k P_{jk}(\theta)\,(\partial\log P_{jk}/\partial\theta)^2$ は観測項目にわたる Fisher テスト情報量であり、各カーネルの `log_prob` に対する `jax.jacfwd` のみで計算する（手書き微分なし、全項目ファミリーで動作）。停留条件は $\partial\log L/\partial\theta + J(\theta)/(2I(\theta)) = 0$（$J(\theta)=\partial I/\partial\theta$）と恒等的に一致し、2PL・Rasch・GRM・GPCM・PCM・3PL・4PL のすべてで `mirt:::WLE.mirt` と一致する（指数型分布族では $J=\partial I/\partial\theta$ が Warm の $\sum P'P''/P$ と恒等的に一致し、3PL / 4PL / GRM では Firth の Jeffreys 事前分布バイアス補正および mirt と一致する）。極端パターン（全最低・全最高）でも有限の推定値を与え、全欠測パターンは $I(\theta)=0$ のため `(NaN, NaN)` を返す。SE は JAX 自動微分による $(-f''_{\mathrm{WLE}}(\hat\theta))^{-1/2}$ であり、mirt の既定 `fscores(..., method="WLE", full.scores.SE=TRUE)` と一致する（Warm の漸近式 $I(\hat\theta)^{-1/2}$ は mirt の `expected.info=TRUE` に対応し、短いテストや極端パターンで差が出る。VALIDATION.ja.md V13 参照）。
 25. **Plausible values（`method="PV"`、M4, §8）**: 回答者ごとに事後分布 $p(\theta\mid y_i;\mu_{g(i)},\sigma_{g(i)}^2)$ から独立な `n_draws` 個（既定 `5`）の標本を抽出し、`pv1..pvM` 列の DataFrame を返す。求積格子による離散化を避けて連続な標本を得つつ `jit` 内で静的形状・高速動作を保つため、圧縮・バケットへパディングしたユニークパターンごとに推定済みモデルの求積区間 `[quad.lower, quad.upper]` 上の細かい等間隔格子（`501` 点）で事後密度を評価し、台形則で $[0, 1]$ 上の区分線形 CDF を構成したうえで、`jax.random.uniform(key, (N_pad, n_draws))`（回答者数 `N` も 2 のべき乗 `N_pad` へパディングして `N` にスライス）に対し分岐なしの `searchsorted(..., side="right")` 線形補間で逆 CDF 抽出を行う。同じ反応パターンの回答者は事後 CDF を共有しつつ独立な一様乱数を用いるため独立な標本となり、全欠測行は群の事前分布から抽出される。明示的な JAX PRNG の `key`（`jax.random.key` または `jax.random.PRNGKey`、未指定・不正は `SpecificationError`）が必須で、`key` に対して完全に決定的。
 26. **`FitResult` の JSON 入出力 API とバージョン付き形式（M4, API §7）**: `FitResult.to_json(path=None, *, indent=2) -> str` は推定結果を厳格な JSON 文字列に直列化し、`path`（`str` または `os.PathLike`）が指定された場合は UTF-8 ファイルにも書き出す。`FitResult.from_json(source) -> FitResult` はファイルパスまたは JSON 文字列から再推定なしで復元する。素の JSON のみを使い、`pickle` や `eval` は一切使わない。最上位オブジェクトには `"format": "flexpyirt.FitResult"`、`"schema_version"`（§15.46 の命名リファクタから 4、双因子モデル（§17.1）から 5、two-tier モデル（§17.2）から 6、標本ウェイト（§17.4）から 7。それより前の version のファイルも読める）、および書き出した版を記録する `"flexpyirt_version": flexpyirt.__version__` を持たせる。`FitResult` は `_model`・`_quadrature` とあわせて推定設定 `_method: BAEM` も保持し、メタデータ全体が往復保存できるようにする。`from_json` は入口で `check_precision()` を呼ぶ（§44 以降はフラグの型で計算し、`PrecisionError` は出さない）。
@@ -1085,7 +1085,7 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
     - **適用範囲。** `FourPLKernel` の項目の、項目ごとの M-step だけ。項目間で結ばれた項目（§16.1）とほかの
       項目モデルは通常の目的関数のまま。2 つの補完は 1 つの完全データモデルにまとまるので、混在しても EM は
       単調。`m_step_scale` と `squarem` はこれまでどおり使える。
-    - **速さ（benchmarks/results/2026-11-28-emm-3pl.md）。** 欠測変数が増えるので、EM の収束率が 1 に近づく。
+    - **速さ（studies/results/2026-11-28-emm-3pl.md）。** 欠測変数が増えるので、EM の収束率が 1 に近づく。
       `"joint"` と比べて、SQUAREM の有無にかかわらず反復回数は 4〜60 倍、実行時間は 3〜40 倍になった。同じ `tol`
       では最大値から遠い点で止まる。小標本の 3PL の複製シミュレーション（$N\in\{500,1000\}$、$J\in\{10,20\}$）でも、
       `"joint"` より多く収束することはなかった。Zheng et al. (2018) が報告する安定性は MMLE/EM のソフトウェアと
@@ -1223,7 +1223,15 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
     ループも M-step を 1 つトレースする）。Anderson（新しい側のみ）の warm は 2PL 5000×40、3PL、GRM、2 群、$G=10$、
     $G=50$ で 0.043 / 0.058 / 0.040 / 0.048 / 0.066 / 0.183 s、SQUAREM は 0.060 / 0.083 / 0.055 / 0.074 / 0.102 / 0.519 s。
 
-51. **1 次元の ML・MAP・WLE スコアリングの大域探索（#287）**: EAP から始める `_newton_1d` は、EAP のある谷（吸引域）の
+51. **項目名は `str` に限る（#285）**: 項目名はデータの列、`fix`・`equal_across_groups` の選択、パラメタ表、JSON の
+    すべてで文字列として完全一致で照合するので、`str` 以外のラベルは `str()` で変換せずエラーにする。#285 までは
+    `Model.uniform(items=df.columns)` が整数の列を `"33"`、`"4"`、… に変換する一方、`fit` は元の DataFrame をその文字列で
+    参照して素の `KeyError` で落ちていた。データ側の列名も変換すると `1` と `"1"` が同じ項目になってしまう。
+    `_names.require_str_names` が `Model.__post_init__`、`Model.uniform`、`Model.from_items`、`Model.fix_from` の
+    バンクの `item` 列、および `fit` ほか `coerce_responses` を共有する入口での応答 DataFrame の列名と `item_names=` で
+    `SpecificationError` を投げる（該当するラベルと型、`df.rename(columns=str)` などの変換方法を示す）。`numpy.str_` は
+    `str` のサブクラスなので通る。保存済みの結果は常に `str` の名前を持っていたので、JSON スキーマは変わらない。
+52. **1 次元の ML・MAP・WLE スコアリングの大域探索（#287）**: EAP から始める `_newton_1d` は、EAP のある谷（吸引域）の
     局所最大しか見つけない。3PL / 4PL の項目、テストレット、カスタム項目では目的関数に局所最大が複数あり得て、
     見つけたものが最も高いとは限らない。監査の例: 傾き (3, 1)、切片 (−6, −2)、当て推量 0.2、パターン (1, 0)。
     $L=0.8(0.2+x^3)/((1+x^3)(1+x))$、$x=e^{\theta-2}$ は $-\infty$ で 0.16 に近づき、最大値 0.262127 を
@@ -1276,7 +1284,7 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
    `FitResult.dif(data, *, group, items, params=None, scheme="add", p_adjust="holm", item_names=None)` は、推定済みの多母集団モデルの
    群間で `items` の各項目の特異項目機能（DIF）を検定する（Thissen, Steinberg & Wainer, 1993。mirt の `DIF()` に相当）。
    `scheme="add"` では推定済みモデルを基準とし、各項目の `params`（既定: その項目の全パラメタ）を群間で等値にする。
-   `scheme="drop"` では逆に群ごとに自由にする（群ごとに別の `free_id`。これらのパラメタにほかの等値制約があるときは項目 25）。変更したモデルを同じ `BAEM` 設定・求積で
+   `scheme="drop"` では逆に群ごとに自由にする（群ごとに別の `free_id`。これらのパラメタにほかの等値制約があるときは項目 26）。変更したモデルを同じ `BAEM` 設定・求積で
    基準の推定値から推定し直し、$X^2=2(\ell_{\text{free}}-\ell_{\text{constrained}})$、$df=|k_{\text{base}}-k_{\text{new}}|$
    から $p=P(\chi^2_{df}>X^2)$ を求める。結果は項目ごとに 1 行で、`item`、`converged`、AIC・SABIC
    （$-2\ell+k\log((N+2)/24)$）・HQ（$-2\ell+2k\log\log N$）・BIC の差（項目を自由にしたモデル − 制約したモデル。mirt と同じ符号で、負なら DIF を支持）、`x2`、`df`、
@@ -2088,7 +2096,33 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
     PyPI から）に残す。`tests/test_equating.py` が等パーセンタイルのカーネルをそれと照合するためである。
     実行時の依存ではない。
 
-25. **DIF 検定は同値類をまるごと変える（#288）**: `free_id` は同値類で、`_dif.set_shared` は検定する行だけを
+25. **ベンチマークは flexpyirt-tutorials に、設計の検討用スクリプトは `studies/` に置く（2026-12-13 決定）**:
+    ほかのソフトウェアやデバイス間の速さの比較を、このリポジトリから
+    [flexpyirt-tutorials](https://github.com/takuizum/flexpyirt-tutorials) に移す。
+
+    **移したもの。** ベンチマークのスクリプト（`benchmarks/data.py`、`run_flexpyirt.py`、`run_mirt.R`、
+    `report.py`、`run_batched.py`、`libraries/`、`mhrm.py`、`mhrm_mirt.R`、`colab/`）は、Google Colab で
+    動く 4 つのノートブック（英語と日本語）に置き換える。`perf_cpu`（CPU での R mirt との比較、多数の群、
+    まとめての推定）、`perf_gpu`（同じマシンの CPU と GPU）、`perf_libraries`（ほかの IRT ライブラリ）、
+    `perf_mhrm`（MH-RM の mirt との比較）。記録済みの結果（`benchmarks/results/`）はそのまま移し、
+    ドキュメントサイトの性能と比較のページはそちらにリンクする。
+
+    **理由。** ベンチマークは内部に触れる必要がなく、開発者だけでなく利用者も走らせる（借りた GPU で
+    走らせるのがいちばん役に立つ）。また、R のパッケージやほかの Python の IRT ライブラリの手順を
+    このリポジトリに持ち込んでいた。ノートブックはチュートリアルと同じく PyPI の flexpyirt を入れるので、
+    利用者が実際に使うものを測ることになる。代わりに、未リリースの変更のベンチマークは、開発版を
+    入れて（`uv run --with "flexpyirt @ git+...@<branch>"`）そちらで走らせる。
+
+    **残すもの。** この文書に記録した決定の根拠で、非公開モジュールやテスト用のデータを使うスクリプト:
+    `studies/sparse_grid.py`、`sparse_grid_study.py`、`sparse_grid_mirt.R`（§12）、`studies/emm_3pl.py`
+    （§15.49。結果は `studies/results/`）、`studies/adaptive_qmc_study.py`（§41.11）、
+    `studies/gibbs_mixing.py`（§43）。パッケージには含めない。`tests/test_sparse_grid.py` が疎格子の
+    生成器を R `SparseGrid` と照合する。GPU での実行方法はサイトの性能のページに書く。
+
+    **これより前の項目。** この文書で `benchmarks/run_flexpyirt.py` や `benchmarks/run_batched.py` を
+    挙げている計測は、その時点のスクリプトで行った。これらを含む最後のコミットは `develop` の
+    `bc3862e`。
+26. **DIF 検定は同値類をまるごと変える（#288）**: `free_id` は同値類で、`_dif.set_shared` は検定する行だけを
     付け替えていた。モデルが検定する行をそれ以外の行と等値にしていると（`equal_across_items`、または手で編集した表）、
     その付け替えが等値を外し、尤度比検定の 2 つのモデルが入れ子でなくなった。監査の例: 群 A、B、C の Rasch 項目
     $i,j$ で、$j$ は A と B で固定、$j_C$ は $i_C$ と等値。$i$ の `scheme="add"` は $j_C$ が自由な 2 パラメタの
@@ -3218,7 +3252,7 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
    数個を超えることはまれ。
 8. **照合.** 回帰: 小さな $G$ でブロック化した経路と平坦な経路が $10^{-10}$ で一致すること（推定値、対数尤度、
    Oakes と Hessian の SE、EAP）。V55: 不変なアンカー項目を持つ $G=10$ 群の 2PL を mirt `multipleGroup`
-   と照合（VALIDATION.md）。`benchmarks/` で $G=10,50,200$ のベンチマーク（コンパイル時間、ウォーム時間、
+   と照合（VALIDATION.md）。$G=10,50,200$ のベンチマーク（flexpyirt-tutorials、§16.25）で（コンパイル時間、ウォーム時間、
    ピークメモリ）を mirt と比べる。
 9. **不変な項目は 1 回だけ評価する（#153）.** パラメタが全群で同じ項目（各パラメタを全群が同じ局所スロットに
    対応させ、固定パラメタは同じ値。アンカー項目と完全に不変な項目）は `FamilyBlock.invariant` で印を付ける
@@ -4974,7 +5008,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       `cor_ij` が因子ごとに 1 桁なので、`with_factors()` と `with_exploratory_factors()` は 9 因子まで受け付け、
       `Quadrature.qmc()` は 5 因子のまま）。全パターン共通の節点が要る機能（項目適合度、$M_2$、格子上の情報量）は `Quadrature.grid()` を通して `SpecificationError`。負荷量・回転・回転後の SE は動く（パラメタと
       共分散だけを使うため）。JSON は求積を保存する（スキーマ 15）。
-    - **検討**（`benchmarks/adaptive_qmc_study.py`、2026-12-01）。生成パラメタでの対数尤度の、32,768 点に対する誤差
+    - **検討**（`studies/adaptive_qmc_study.py`、2026-12-01）。生成パラメタでの対数尤度の、32,768 点に対する誤差
       （2PL、因子あたり 4 項目、$N=1500$）:
       | $D$ | 規則 | 256 | 512 | 1024 | 2048 |
       |---|---|---|---|---|---|
@@ -5200,7 +5234,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
      プロビット回帰）で、微分は対数尺度で計算した $\lambda=s\phi(\eta)/\Phi(s\eta)$ を使う: $\partial_\eta=\lambda$、
      $\partial^2_\eta=-\lambda(\lambda+\eta)$。$a_j\le0$ の提案は棄却する。`item_step="augmented"` は項目 4.3 の厳密な抽出を使う。
 
-     **測定（2026-12-03。`benchmarks/gibbs_mixing.py` の既定: $N=2000$、$J=10$、傾き 0.6〜1.8、4 チェーン × ウォーム
+     **測定（2026-12-03。`studies/gibbs_mixing.py` の既定: $N=2000$、$J=10$、傾き 0.6〜1.8、4 チェーン × ウォーム
      アップ 1,000 回の後 2,000 抽出、CPU、コンパイル済みの実行で計測）。** 傾き / 切片の bulk ESS の最小、$\hat R$ の最大、
      秒あたり ESS の最小:
 
@@ -5230,7 +5264,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
      $\varepsilon$ を固定した $(a_j,d_j)$ の更新は同時事後分布を不変に保つ。同時分布の検定は移動の有無どちらでも通る。
      **予想した限界を確認:** 多角形の幅は観測のある $N$ 人の余白 $|a_j\theta_i+d_j+\varepsilon_{ij}|$ の最小で決まり
      $O(1/N)$、事後分布の幅は $O(1/\sqrt N)$ なので、$N$ が大きいほど補助的な更新は動かない。
-     `benchmarks/gibbs_mixing.py` での測定（傾きの ESS の最小。両方の移動つき）:
+     `studies/gibbs_mixing.py` での測定（傾きの ESS の最小。両方の移動つき）:
 
      | $N$ | augmented | asis | collapsed | ESS/秒 augmented / asis / collapsed |
      |---|---|---|---|---|
@@ -5292,7 +5326,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
        周辺化した更新と差の 4 MCSE 以内で一致する。既存の項目の更新は、どのリンク・項目の更新・移動の組でもビット単位で
        同じ抽出を与える（HMC の掃引は `_gibbs_hmc.py` の別の関数）。
 
-     **測定（2026-12-04、`benchmarks/gibbs_mixing.py --item-steps collapsed,hmc`、ほかは既定値: $J=10$、1,000 回の
+     **測定（2026-12-04、`studies/gibbs_mixing.py --item-steps collapsed,hmc`、ほかは既定値: $J=10$、1,000 回の
      ウォームアップの後 4 チェーン × 2,000 抽出、CPU）。** この共有 VM での時間は実行ごとに約 ±20% ばらつき、さらにこれらは
      ほかのセッションの処理でロードアベレージが約 8（プロビット $N=2000$）、17–23（ロジット $N=2000$）、9–17（$N=200$）の
      ときに走った。掃引あたりの ESS は負荷によらないが、秒は負荷による。ロジット $N=2000$ の秒は行どうしで比べられない
@@ -5334,7 +5368,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
      `"hmc"` は、ラプラス近似を必要としない（条件付き分布が正規から遠い項目モデルにも広げられる）ことと、移動なしでより
      頑健であることから、試験的な選択肢として残す。移動なしの周辺化したプロビットの更新が $N=2000$ で止まる理由は未解決とする。
 
-   効果は仮定せずに測る。`benchmarks/gibbs_mixing.py` が、傾き・切片・$\theta$ の bulk / tail ESS を秒あたりと掃引あたりで、
+   効果は仮定せずに測る。`studies/gibbs_mixing.py` が、傾き・切片・$\theta$ の bulk / tail ESS を秒あたりと掃引あたりで、
    各移動の有無について報告する。どの変種も、ベンチマークに数える前に項目 9 の同時分布の検定を通すこと。
 6. **JAX での実装。** 1 回の掃引は純粋関数 `(key, state, data, prior) -> state`、`state = (theta, a, d)`（$Z$ は各掃引の
    最初に引き、持ち越さない）。ウォームアップと抽出は 2 つの `lax.scan`。チェーンは分割したキーと散らした初期値
@@ -5399,7 +5433,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       （発散なし、$\hat R$ の最大 1.0002、bulk ESS の最小 52,000。傾きの抽出の最小は 0.04 で、両方のサンプラーが 0 での
       切断に届く）、ギブスは 4 × 5,000 抽出（周辺化した更新、両方の移動）。すべての $a_j$ と $d_j$ の平均と SD が差の
       MCSE の 4 倍以内（最大 2.4）、すべての受検者が 4.5 倍以内（最大 3.5）、受検者の $z$ の二乗平均は 1.09。
-    - **実測**（`benchmarks/gibbs_mixing.py --link logit`。項目 5 のプロビットの設定で、生成した傾きと切片を 1.7 倍）:
+    - **実測**（`studies/gibbs_mixing.py --link logit`。項目 5 のプロビットの設定で、生成した傾きと切片を 1.7 倍）:
 
       2026-12-04 に測定。$J=10$、4 チェーン × ウォームアップ 1,000 回の後 2,000 抽出、コンパイル済みの実行で計測。CPU は
       Linux ホスト（Intel Xeon 2.80 GHz、16 vCPU）で、プロビットの表とは別の機械なので、秒はこの表の中でだけ比べられる。

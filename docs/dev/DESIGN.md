@@ -489,8 +489,8 @@ data-independent shapes (§15.21).
 - The default target is "fast enough on CPU". GPU should help for large problems
   (N ≥ 10^5, J ≥ 100).
 - Benchmarks: wall time against R mirt (`TOL=1e-4`, default settings and validation settings) in
-  [benchmarks/](../../benchmarks/README.md); committed Apple M5 CPU results are in
-  [benchmarks/results/2026-11-21-apple-m5.md](../../benchmarks/results/2026-11-21-apple-m5.md).
+  the benchmark notebooks of [flexpyirt-tutorials](https://github.com/takuizum/flexpyirt-tutorials) (§16.25); the Apple M5 CPU results are in
+  [benchmarks/results/2026-11-21-apple-m5.md](https://github.com/takuizum/flexpyirt-tutorials/blob/main/benchmarks/results/2026-11-21-apple-m5.md).
   Summary of that single-machine measurement (61 quadrature points on $[-6, 6]$, CPU only; XLA CPU
   may use multiple threads while mirt is single-threaded by default):
   - **Warm fits**: faster than mirt default across all six tested cases (`0.16×–0.60×` with plain
@@ -540,9 +540,9 @@ data-independent shapes (§15.21).
    reweighting, validated against mirt's `QMCEM`, with adaptive quadrature second.** Follow-up (#164): that QMC route is implemented for 2–5 factors (§31) and validated against mirt's
    EM on a fine product grid instead, because `QMCEM` fails on the validation case (§31.8, V60); product
    grids stay at $D\le3$. The study
-   code is not part of the package: the generator is `benchmarks/sparse_grid.py` (tested against
+   code is not part of the package: the generator is `studies/sparse_grid.py` (tested against
    R `SparseGrid` in `tests/test_sparse_grid.py`), the tables below come from
-   `benchmarks/sparse_grid_study.py`, and the KPN rules from `validation/r/sparse_grid_reference.R`.
+   `studies/sparse_grid_study.py`, and the KPN rules from `validation/r/sparse_grid_reference.R`.
 
    **Construction.** With a sequence of 1-D rules $U^i$ for $N(0,1)$ (level $i\ge1$), the Smolyak
    rule of level $L$ in $D$ dimensions is the combination
@@ -1056,7 +1056,7 @@ data-independent shapes (§15.21).
     prior mean and SD; note mirt strips completely empty rows to `NA` for all methods).
 23. **ML scoring (`method="ML"`, M4, §8)**: maximizes $f_{\mathrm{ML}}(\theta)=\log L(\theta\mid y)$
     over $[-20, 20]$ (matching mirt's default `max_theta = 20`) via the same `vmap`-ed safeguarded
-    1-D Newton starting from EAP (and, for models that are not concave, from a grid: item 51),
+    1-D Newton starting from EAP (and, for models that are not concave, from a grid: item 52),
     with observed-information SE
     $(-f''_{\mathrm{ML}}(\hat\theta))^{-1/2}$ (matching mirt's default `expected.info = FALSE`).
     Extreme-pattern conventions: all-missing returns `(NaN, NaN)`; all observed items in their
@@ -1521,7 +1521,7 @@ data-independent shapes (§15.21).
       (§16.1) keep the usual objective, and so do other item models. The two augmentations combine
       into one complete-data model, so mixing them keeps EM monotone. `m_step_scale` and
       `squarem` work as before.
-    - **Speed (benchmarks/results/2026-11-28-emm-3pl.md).** The extra missing variable makes the EM
+    - **Speed (studies/results/2026-11-28-emm-3pl.md).** The extra missing variable makes the EM
       rate closer to 1: 4–60× more iterations and 3–40× the wall time of `"joint"`, with or without
       SQUAREM. At the same `tol` the fit stops farther from the maximum. In replicated small-sample
       3PL simulations ($N\in\{500,1000\}$, $J\in\{10,20\}$) it did not converge more often than
@@ -1699,7 +1699,19 @@ data-independent shapes (§15.21).
     3PL, GRM, two groups, $G=10$, $G=50$ against SQUAREM's 0.060 / 0.083 / 0.055 / 0.074 / 0.102
     / 0.519 s.
 
-51. **Global search in 1-D ML, MAP and WLE scoring (#287)**: `_newton_1d` from EAP finds the
+51. **Item names must be `str` (#285)**: item names are compared by exact string equality
+    everywhere (data columns, `fix`/`equal_across_groups` selectors, the parameter table, JSON),
+    so a non-`str` label is an error rather than being converted with `str()`. Before #285,
+    `Model.uniform(items=df.columns)` turned integer columns into `"33"`, `"4"`, … while `fit`
+    looked up those strings in the original frame and failed with a bare `KeyError`; converting
+    the data columns as well would make `1` and `"1"` the same item. `_names.require_str_names`
+    raises `SpecificationError` (listing the offending labels and their types, with a conversion
+    hint such as `df.rename(columns=str)`) in `Model.__post_init__`, `Model.uniform`,
+    `Model.from_items`, the `item` column of `Model.fix_from`'s bank, and for the column labels
+    of a response DataFrame and `item_names=` in `fit` and the other entry points that share
+    `coerce_responses`. `numpy.str_` subclasses `str` and is accepted. Saved results always
+    stored `str` names, so the JSON schema is unchanged.
+52. **Global search in 1-D ML, MAP and WLE scoring (#287)**: `_newton_1d` from EAP finds the
     local maximum of the basin EAP lies in. With 3PL / 4PL items, testlets or custom items the
     objective can have several local maxima, and the one found need not be the highest. The
     audit's case: slopes (3, 1), intercepts (−6, −2), guessing 0.2, pattern (1, 0), where
@@ -1778,7 +1790,7 @@ data-independent shapes (§15.21).
    multiple-group model (Thissen, Steinberg & Wainer, 1993), as mirt's `DIF()`. For
    `scheme="add"` the fitted model is the baseline and each item's `params` (default: all of
    its parameters) are made equal across groups; for `scheme="drop"` they are freed (one
-   `free_id` per group; with other equality constraints on these parameters, see item 25). Each modified model is refitted with the same `BAEM` settings and
+   `free_id` per group; with other equality constraints on these parameters, see item 26). Each modified model is refitted with the same `BAEM` settings and
    quadrature, starting from the baseline estimates, and
    $X^2=2(\ell_{\text{free}}-\ell_{\text{constrained}})$ with
    $df=|k_{\text{base}}-k_{\text{new}}|$ gives $p=P(\chi^2_{df}>X^2)$. The result has one row per
@@ -2822,7 +2834,36 @@ data-independent shapes (§15.21).
     from PyPI), because `tests/test_equating.py` compares the equipercentile kernel with it;
     it is not a runtime dependency.
 
-25. **DIF tests change whole equality classes (#288)**: a `free_id` is an equality class, and
+25. **Benchmarks live in flexpyirt-tutorials; design studies in `studies/` (decided 2026-12-13)**:
+    the comparisons of speed with other software and across devices move out of this repository
+    into [flexpyirt-tutorials](https://github.com/takuizum/flexpyirt-tutorials).
+
+    **What moved.** The benchmark scripts (`benchmarks/data.py`, `run_flexpyirt.py`,
+    `run_mirt.R`, `report.py`, `run_batched.py`, `libraries/`, `mhrm.py`, `mhrm_mirt.R`,
+    `colab/`) are replaced there by four notebooks, in English and Japanese, that run on Google
+    Colab: `perf_cpu` (CPU, against R mirt, with many groups and batched fits), `perf_gpu` (a GPU
+    against the CPU of the same machine), `perf_libraries` (other IRT libraries) and `perf_mhrm`
+    (MH-RM against mirt). The recorded results (`benchmarks/results/`) moved unchanged; the
+    performance and comparison pages of the documentation site link to them there.
+
+    **Why.** The benchmarks need no access to the internals, are run by users as well as by
+    developers (most usefully on a rented GPU), and brought R packages and other Python IRT
+    libraries into this repository's instructions. As notebooks they install flexpyirt from PyPI
+    like the tutorials, so they measure what users get; the cost is that a benchmark of an
+    unreleased change runs there against a development install
+    (`uv run --with "flexpyirt @ git+...@<branch>"`).
+
+    **What stays.** Scripts that support a decision recorded in this document and reach into
+    private modules or the test fixtures: `studies/sparse_grid.py`, `sparse_grid_study.py` and
+    `sparse_grid_mirt.R` (§12), `studies/emm_3pl.py` (§15.49, results in `studies/results/`),
+    `studies/adaptive_qmc_study.py` (§41.11) and `studies/gibbs_mixing.py` (§43). They are not
+    part of the package; `tests/test_sparse_grid.py` keeps the sparse-grid generator in line with
+    R `SparseGrid`. How to run on a GPU is documented on the performance page of the site.
+
+    **Older items.** Measurements in this document that name `benchmarks/run_flexpyirt.py` or
+    `benchmarks/run_batched.py` were made with the scripts as they were at the time; the last
+    commit that has them is `bc3862e` on `develop`.
+26. **DIF tests change whole equality classes (#288)**: a `free_id` is an equality class, and
     `_dif.set_shared` used to relabel only the tested rows. If the model ties a tested row to a
     row outside them (`equal_across_items`, or a table edited by hand), that relabelling removed
     the tie, and the two models of the likelihood-ratio test were not nested. The audit's case:
@@ -4206,7 +4247,7 @@ data-independent shapes (§15.21).
 8. **Validation.** Regression: the blocked and flat paths agree on small $G$ (estimates,
    log-likelihood, Oakes and Hessian SEs, EAP) to $10^{-10}$. V55: a 2PL with $G=10$ groups and
    anchored invariant items against mirt `multipleGroup` (VALIDATION.md). Benchmarks for
-   $G=10,50,200$ in `benchmarks/` (compile time, warm time, peak memory) against mirt.
+   $G=10,50,200$ (flexpyirt-tutorials, §16.25; compile time, warm time, peak memory) against mirt.
 9. **Invariant items are evaluated once (#153).** An item whose parameters are the same in every
    group (every group maps each parameter to the same local slot, and fixed parameters have the
    same value; anchors and fully invariant items) is flagged in `FamilyBlock.invariant` (a
@@ -6630,7 +6671,7 @@ existing quadrature grid.
       (item fit, $M_2$, information on the grid) raise `SpecificationError`
       through `Quadrature.grid()`. Loadings, rotation and rotated SEs work (they need only the
       parameters and their covariance), and JSON saves the quadrature (schema 15).
-    - **Study** (`benchmarks/adaptive_qmc_study.py`, 2026-12-01). Error of the log-likelihood at
+    - **Study** (`studies/adaptive_qmc_study.py`, 2026-12-01). Error of the log-likelihood at
       the generating parameters (2PL, four items per factor, $N=1500$) against 32,768 points:
       | $D$ | rule | 256 | 512 | 1024 | 2048 |
       |---|---|---|---|---|---|
@@ -6928,7 +6969,7 @@ existing quadrature grid.
      $\partial^2_\eta=-\lambda(\lambda+\eta)$. Proposals with $a_j\le0$ are rejected.
      `item_step="augmented"` keeps the exact draw of item 4.3.
 
-     **Measured (2026-12-03, `benchmarks/gibbs_mixing.py` with its defaults: $N=2000$, $J=10$,
+     **Measured (2026-12-03, `studies/gibbs_mixing.py` with its defaults: $N=2000$, $J=10$,
      slopes 0.6–1.8, 4 chains × 2,000 draws after 1,000 warm-up sweeps, CPU, timed on a compiled
      run).** Smallest bulk ESS of the slopes / intercepts, largest $\hat R$, smallest ESS per
      second:
@@ -6966,7 +7007,7 @@ existing quadrature grid.
      **Expected limit, confirmed:** the polygon's width is set by the smallest margins
      $|a_j\theta_i+d_j+\varepsilon_{ij}|$ over the $N$ observed persons, $O(1/N)$, while the
      posterior's width is $O(1/\sqrt N)$, so the ancillary step moves less as $N$ grows. Measured
-     with `benchmarks/gibbs_mixing.py` (smallest ESS of the slopes; with both moves):
+     with `studies/gibbs_mixing.py` (smallest ESS of the slopes; with both moves):
 
      | $N$ | augmented | asis | collapsed | ESS/s augmented / asis / collapsed |
      |---|---|---|---|---|
@@ -7049,7 +7090,7 @@ existing quadrature grid.
        bit-identical draws for every link, item step and move set (the HMC sweep is a separate
        function in `_gibbs_hmc.py`).
 
-     **Measured (2026-12-04, `benchmarks/gibbs_mixing.py --item-steps collapsed,hmc`, defaults
+     **Measured (2026-12-04, `studies/gibbs_mixing.py --item-steps collapsed,hmc`, defaults
      otherwise: $J=10$, 4 chains × 2,000 draws after 1,000 warm-up sweeps, CPU).** Timings on
      this shared VM vary by about ±20% from run to run, and these ran while other sessions'
      jobs held the load average at about 8 (probit $N=2000$), 17–23 (logit $N=2000$) and 9–17
@@ -7101,7 +7142,7 @@ existing quadrature grid.
      because it is more robust without the moves. Why the collapsed probit step without the
      moves is stuck at $N=2000$ is left open.
 
-   The gain is measured, not assumed: `benchmarks/gibbs_mixing.py` reports bulk and tail ESS per
+   The gain is measured, not assumed: `studies/gibbs_mixing.py` reports bulk and tail ESS per
    second and per sweep of the slopes, intercepts and $\theta$ with and without each move. Every
    variant must pass the joint-distribution test of item 9 before its benchmark counts.
 6. **JAX implementation.** One sweep is a pure function `(key, state, data, prior) -> state` with
@@ -7188,7 +7229,7 @@ existing quadrature grid.
       0.04, so both samplers meet the truncation at 0) against 4 × 5,000 Gibbs draws (collapsed,
       both moves). Means and SDs of every $a_j$ and $d_j$ within 4 MCSE of the difference (largest
       2.4), every person within 4.5 (largest 3.5), mean squared $z$ of the persons 1.09.
-    - **Measured** (`benchmarks/gibbs_mixing.py --link logit`, the probit settings of item 5 with
+    - **Measured** (`studies/gibbs_mixing.py --link logit`, the probit settings of item 5 with
       the generating slopes and intercepts times 1.7):
 
       Measured 2026-12-04 with $J=10$, 4 chains × 2,000 draws after 1,000 warm-up sweeps, timed on

@@ -137,15 +137,17 @@ validation/r/run_references.sh
 
 flexpyctt と flexpyequate の参照値のスクリプトは、それぞれのリポジトリの `validation/r/` にある。
 
-R `mirt` との wall time ベンチマークを再実行するとき（詳細と `--quick` モードは
-[benchmarks/README.ja.md](benchmarks/README.ja.md) を参照）:
+ベンチマーク（R `mirt` やほかのライブラリとの wall time の比較、CPU と GPU）は
+[flexpyirt-tutorials](https://github.com/takuizum/flexpyirt-tutorials) のノートブックにあり、これまでに記録した結果もそこにある（DESIGN.md §16.25）。
+未リリースの変更を測るときは、そちらでノートブックを自分のブランチに対して走らせる:
 
 ```bash
-uv run python benchmarks/data.py
-uv run python benchmarks/run_flexpyirt.py
-Rscript benchmarks/run_mirt.R
-uv run python benchmarks/report.py
+uv run --with "flexpyirt[plot] @ git+https://github.com/takuizum/flexpyirt@<branch>" pytest -m slow -k perf_cpu
 ```
+
+`studies/` には DESIGN.md の決定の根拠になったスクリプト（疎格子、混合 M ステップ、適応 QMC、Gibbs
+サンプラーの混合）を置く。非公開モジュールを使い、パッケージには含めない。実行方法は各スクリプトの
+docstring にある。
 
 ## 命名
 
