@@ -71,8 +71,12 @@ Bock–Aitkin EM による周辺最尤推定（事前分布を付けた場合は
 
 **戻り値**: [`FitResult`](#fitresult)
 
-**例外**: `PrecisionError`（JAX の 64 ビットが無効）、`SpecificationError`（仕様やデータの誤り）、
-`IdentificationError`（識別不能）。いずれも推定を始める前に出る。
+**例外**: `SpecificationError`（仕様やデータの誤り）、`IdentificationError`（識別不能）。いずれも推定を始める前に出る。
+
+**精度**: JAX の `jax_enable_x64` が有効なら `float64`、無効（JAX の既定）なら `float32` で計算する。flexpyirt は
+この設定を変えない。R mirt との照合は `float64` で行っており、`float32` の推定はよくあるモデルで `tol` 程度で一致する。
+32 ビットモードではプロセスごとに 1 回、GPU・TPU 上の `float64` の推定でも 1 回、
+[`PrecisionWarning`](#precisionwarning) が出る。ほかの関数も同じように計算する。
 
 **警告**: `ConvergenceWarning`（`max_iter` に到達、または SQUAREM が通常 EM へ頻繁に退避）、`HeywoodWarning`（自由な漸近線が境界から `1e-4` 以内、自由な傾きが $|a| > 20$、または `NormalMixture` の成分の退化）、`FlexpyirtWarning`（情報行列が正定値でない、アンカーが 1 パラメタだけ、`weights` と `se="oakes"` / `"hessian"` の併用）。
 
@@ -95,6 +99,7 @@ Bock–Aitkin EM による周辺最尤推定（事前分布を付けた場合は
 | `n_iter` | int | 採択された EM（または SQUAREM・Anderson 加速）の反復回数 |
 | `n_em_evaluations` | int | EM 写像（E-step + M-step）の総評価回数。通常 EM では `n_iter` と同値、SQUAREM では採択 1 回あたり 2 または 3、Anderson 加速では反復 1 回あたり 1 |
 | `n_safeguards` | int | SQUAREM の単調性・実行可能性の安全装置が介入した反復数、または Anderson 加速がやり直した回数（通常 EM では 0） |
+| `dtype` | str | 推定の浮動小数点の精度: `"float64"`（JAX の `jax_enable_x64` が有効）または `"float32"` |
 | `n_warmup_iter` | int | `BAEM(warmup_dtype="float32")` の `float32` ウォームアップの反復回数（ウォームアップなしでは 0）。`n_iter`・`n_em_evaluations`・`history` には数えない |
 | `history` | DataFrame | `iter`, `loglik`, `log_posterior`（その反復に入るときの値。反復ごとに単調非減少）, `max_change`, `em_evaluations`（累積 EM 写像評価回数）, `safeguard`（SQUAREM の安全装置が発動したか、Anderson 加速がやり直したか） |
 | `starts` | DataFrame / None | 複数の初期値の推定（`fit(n_starts > 1)`）: `start`, `loglik`, `log_posterior`, `converged`, `n_iter`, `best`（この結果の初期値）。初期値が 1 つなら `None`。`to_json` には保存しない |
@@ -274,7 +279,7 @@ $G$ 群の周辺を並べ（共分散はブロック対角、$\Delta_2$ の群 $
 多値モデルでは `tli` と `cfi` を `NaN` とする（独立帰無モデルは 2 値項目でのみ定義されるため）。2 値モデルで帰無モデルの $M_2$ が当てはめモデルの $M_2$
 以下のときは `FlexpyirtWarning` を出し `tli`・`cfi` を `NaN` とする。
 
-**例外**: JAX 64 ビットが無効なとき `PrecisionError`。双因子・two-tier・`EmpiricalHistogram`・`NormalMixture` のモデル、
+**例外**: 双因子・two-tier・`EmpiricalHistogram`・`NormalMixture` のモデル、
 多母集団の `DavidianCurve` モデル、ウェイト付きの推定、不正な `ci` や群ラベル、項目数が 2 未満または群の回答者数が 2 未満、
 （ある群で）誰も答えていない項目または項目のペアがあるとき `SpecificationError`。
 
@@ -317,7 +322,7 @@ mirt の既定との違いが 2 つある。`dentype = "EH"` / `"Davidian-k"` �
 
 **戻り値**: [`LocalDependenceResult`](#localdependenceresult)
 
-**例外**: `PrecisionError`。不正なデータや群のラベルは `SpecificationError`。
+**例外**: 不正なデータや群のラベルは `SpecificationError`。
 
 #### `FitResult.bootstrap`
 
@@ -455,7 +460,7 @@ $$\mathrm{JSI}_{ji} = \frac{\hat a_i - \hat a_i^{(-j)}}{\mathrm{SE}(\hat a_i^{(-
 JSI は単一群・1 次元のモデルについてのみ定義されている。多次元・多母集団への拡張は研究されておらず、参照となる実装も
 ないので、ほかのモデルには使えない。
 
-**例外**: `PrecisionError`。多母集団・多次元（双因子・two-tier を含む）・`Normal` 以外の潜在分布のモデル、項目が 3 つ未満、不正な指定、`se="oakes"` / `se="hessian"` 以外の推定結果での `"one_step"` は
+**例外**: 多母集団・多次元（双因子・two-tier を含む）・`Normal` 以外の潜在分布のモデル、項目が 3 つ未満、不正な指定、`se="oakes"` / `se="hessian"` 以外の推定結果での `"one_step"` は
 `SpecificationError`。
 
 **警告**: 推定し直しが収束しなければ `ConvergenceWarning`。
@@ -527,7 +532,7 @@ FitResult.from_json(source) -> FitResult
 ファイルパス（`str` または `os.PathLike`）または JSON 文字列から再推定なしで `FitResult` を復元する。項目モデル・
 潜在分布・事前分布・求積格子・推定設定は明示的な名前レジストリで復元する（`eval` や `pickle` は一切使わない）。
 復元した結果はすべての属性・`items`・`latent`・`summary()`・`_repr_html_()`・`aic`/`bic`・`score()` で完全に
-同一の結果を返す。スコアリングに 64 ビット浮動小数点が必要なため入口で `check_x64()` を呼ぶ。
+同一の結果を返す。使う時点で JAX が動いている精度で計算する。推定の精度は `dtype` に残る。
 
 | 引数 | 型 | 説明 |
 |---|---|---|
@@ -535,7 +540,7 @@ FitResult.from_json(source) -> FitResult
 
 **戻り値**: `FitResult`
 
-**例外**: JAX の 64 ビット浮動小数点が無効なら `PrecisionError`。不正・非厳格な JSON（生の `NaN`/`Infinity`
+**例外**: 不正・非厳格な JSON（生の `NaN`/`Infinity`
 リテラルなど）、未知の `format` タグ・スキーマ版・登録名（このセッションで登録していないユーザー定義の項目モデルを含む）、
 または内部整合性違反なら `SpecificationError`。存在しない
 ファイルパスなら `FileNotFoundError`。
@@ -1190,7 +1195,7 @@ $F\cup\{i\}$ の推定の Wald 統計量）で検定する。各ラウンドで�
 
 **戻り値**: [`DIFScreenResult`](#difscreenresult)。
 
-**例外**: `PrecisionError`。単一群や多次元のモデル、事前分布、項目間の等値制約、未知の項目や重なる項目、`params` を
+**例外**: 単一群や多次元のモデル、事前分布、項目間の等値制約、未知の項目や重なる項目、`params` を
 1 つも持たない項目、`"sequential_constrain"` でアンカーがない、不正なオプションでは `SpecificationError`。手順の途中の
 モデルが識別できない（例: 全項目が検出された）と `IdentificationError`。
 
@@ -1243,7 +1248,7 @@ DTF（`DRF(DIF = FALSE)`）と期待テスト得点の標準化差（`ETSSD`。R
 **戻り値**: `group`（焦点群）, `level`（`"item"` / `"test"`）, `item`, `signed_difference`, `unsigned_difference`、
 `data` を渡すと `expected_score_standardized_difference`, `rmsd_reference`, `rmsd_focal` 列の `DataFrame`。
 
-**例外**: `PrecisionError`。単一群や多次元の推定、（`data` を渡したときの）ウェイトつき推定、未知の群や項目、参照群を
+**例外**: 単一群や多次元の推定、（`data` を渡したときの）ウェイトつき推定、未知の群や項目、参照群を
 焦点群に指定、`group` のない `data` では `SpecificationError`。
 
 ## 射影 IRT
@@ -1275,7 +1280,7 @@ $\bar P_j(y\mid\theta_f)=\int P_j(y\mid\theta_f,\boldsymbol\theta_{-f})\,g(\bold
 `"projection_complete"`、`"projection_hessian"`、`"projection_delta"` のいずれかで、標準誤差を計算しないとき
 （`se=None`、または親モデルに共分散行列がない閉じた式）は `None`。`n_iter` は 0、`history` は空。事前分布は捨てる。
 
-**例外**: `PrecisionError`（JAX の 64 ビットが無効）、`SpecificationError`（1 次元、多群、`Normal` 以外の親モデル。親のものと一致しない `weights`。
+**例外**: `SpecificationError`（1 次元、多群、`Normal` 以外の親モデル。親のものと一致しない `weights`。
 特殊因子や存在しない因子。平均 0・分散 1 でない射影先。傾きが固定の項目。閉じた式での 2PL・3PL・4PL・GRM 以外の項目モデル。不明な `method` や `se`）。
 
 **警告**: `"MML"` のニュートン反復が収束しなければ `ConvergenceWarning`。
@@ -1316,7 +1321,7 @@ $\boldsymbol\theta^* = \mathbf A\boldsymbol\theta + \boldsymbol\beta$ で結び�
 
 **戻り値**: [`LinkResult`](#linkresult)
 
-**例外**: `PrecisionError`（JAX 64 ビット無効）、`SpecificationError`（`FitResult` 以外、因子数の不一致、双因子・two-tier の結果、群指定のない
+**例外**: `SpecificationError`（`FitResult` 以外、因子数の不一致、双因子・two-tier の結果、群指定のない
 多母集団結果、共通項目なし、共通項目でのカーネル・カテゴリ数不一致、不正な引数・格子・重み）。
 
 **警告**: `grad_norm <= tol` に達する前に `max_iter` に到達したとき `ConvergenceWarning`。
@@ -1400,7 +1405,7 @@ $\mathbf A_t^{-\top}\mathbf a_{jt}$ の平均、位置は各項目の超平面 $
 いちばん近い点を基準尺度に移した平均で、1 因子では上の方法になる。比べられる参照実装はない: 1 因子への帰着
 （equateMultiple の結果）、既知の変換の正確な復元、基準フォームの選び方についての不変性、標準誤差の数値微分で確かめてある。
 
-**例外**: `PrecisionError`、`SpecificationError`（フォームが 2 つ未満、因子数の違うフォーム、双因子・二層モデル、$D>1$ 因子での
+**例外**: `SpecificationError`（フォームが 2 つ未満、因子数の違うフォーム、双因子・二層モデル、$D>1$ 因子での
 積率の方法、未知の基準・方法・変換・群、2 値でない
 共通項目や 2 つのフォームで項目モデルの違う共通項目、共通項目でつながっていないフォーム）。
 
@@ -1455,7 +1460,7 @@ $-d_{K-1}/((K-1)a)$。統計量が `threshold` を超える項目にフラグを
 
 **戻り値**: [`CommonItemScreeningResult`](#commonitemscreeningresult)
 
-**例外**: `PrecisionError`、`SpecificationError`（`FitResult` でない・多次元の入力、不正なオプション、`link()` が拒否するもの）。
+**例外**: `SpecificationError`（`FitResult` でない・多次元の入力、不正なオプション、`link()` が拒否するもの）。
 
 **警告**: フラグの立った項目を残したままループが止まったとき（`max_iter` を使い切った、または除外すると `min_items` を下回る）に
 `ScreeningWarning`。`link()` からの `ConvergenceWarning`。
@@ -1563,7 +1568,7 @@ polychoric(data, *, smooth=True, zero_cell_correction=0.5, tol=1e-10,
 $T$ 関数で計算する。順序変数に対する lavaan の `lavCor` と一致する。
 
 `flexpyirt.polychoric` は引数と結果が同じで、同じ推定量を JAX で計算する（2 変量正規分布の確率は Genz, 2004 の方法）。
-JAX の 64 ビットが無効なときは `PrecisionError` を出す。2 つは $10^{-9}$ 程度で一致する。
+JAX の 64 ビットが無効なときは `float32` で計算する。`float64` では 2 つは $10^{-9}$ 程度で一致する。
 
 | 引数 | 型 | 説明 |
 |---|---|---|
@@ -2307,7 +2312,7 @@ equateIRT・SNSequate（2 値の 3PL / 2PL）と、mirt と equate パッケー�
 
 **戻り値**: [`IRTEquatingResult`](#irtequatingresult)
 
-**例外**: `PrecisionError`（JAX の 64 ビットが無効）、`SpecificationError`（多次元の推定結果、未知・重複した項目、
+**例外**: `SpecificationError`（多次元の推定結果、未知・重複した項目、
 群の指定漏れ・未知の群、これらの群の間の 1 次元 `LinkResult` でないか新フォームの項目を含まない `link`、不正な
 `population` / `synthetic_weight`、真値の方法で減少するテスト特性曲線）、`ConvergenceWarning`（真値の解法が収束しない）。
 
@@ -2428,7 +2433,7 @@ $X_{ij}=\min\{k: u_{ij}\le\sum_{c\le k}P_{jc}(\boldsymbol\theta_i)\}$ で引く�
 
 **戻り値**: [`SimulatedData`](#simulateddata)。
 
-**例外**: 64 ビットの JAX でないと `PrecisionError`。`key`・`n_obs`・`theta`・`group`・`dependence`・`parameters` が不正
+**例外**: `key`・`n_obs`・`theta`・`group`・`dependence`・`parameters` が不正
 （たとえばバンクに項目パラメタが足りない）、または `FitResult` に `parameters` / `dependence` を渡すと `SpecificationError`。
 
 欠測は生成しない。テストデザインや欠測の機構には `responses` の要素を NaN にする。
@@ -2646,7 +2651,7 @@ DataFrame にも先頭に `group` 列がつく（2 つの表は `(group, categor
 ```text
 BAEM(tol=1e-4, max_iter=2000, m_step_newton_steps=3, squarem=False, m_step_scale="natural",
      asymptote_m_step="joint", anderson=False,
-     warmup_dtype=None)
+     warmup_dtype=None, e_step_dtype=None)
 ```
 
 | 引数 | 説明 |
@@ -2658,7 +2663,8 @@ BAEM(tol=1e-4, max_iter=2000, m_step_newton_steps=3, squarem=False, m_step_scale
 | `m_step_scale` | `"natural"`（既定）: M-step の Newton 法を範囲つきの自然尺度で行い、境界解にちょうど到達する。`"unconstrained"`: 範囲のあるパラメタ（$g$、$u$、潜在分散、因子間相関、事前分布や編集した範囲で制限された傾き）を $\operatorname{logit}$ / $\log$ 尺度で動かす。範囲のないパラメタは変換しない。目的関数と内点解は同じで、推定値・表・事前分布・SE は自然尺度のまま。境界解には近づくだけ（[ガイド 4 節](guide.ja.md#4-推定する)） |
 | `asymptote_m_step` | 3PL / 4PL 項目の M-step。`"joint"`（既定）: $(a, d, g, u)$ をまとめて Newton 法で更新する。`"mixture"`: 混合モデルによる書き直し（EMM。Zheng, Meng, Guo & Liu, 2018）で、漸近線を閉形式で、$(a, d)$ を重み付き 2PL で更新する。最大値・事前分布・SE は同じだが、反復回数がずっと多い（[ガイド 4 節](guide.ja.md#4-推定する)） |
 | `anderson` | EM の Anderson 加速（Anderson, 1965; Henderson & Varadhan, 2019）を有効にする。下限か上限の片方だけがあるパラメタは $\log$ 尺度、それ以外は自然尺度で、直近 5 回の EM ステップを組み合わせ、1 反復あたり EM 評価 1 回。提案が範囲を出るか対数事後確率を下げたら EM ステップからやり直す。`squarem` とは同時に指定できない（既定 `False`、[ガイド 4 節](guide.ja.md#4-推定する)） |
-| `warmup_dtype` | `None`（既定）または `"float32"`: 最大変化が `warmup_tol` $=\max(10\,\mathtt{tol},10^{-3})$ 未満になるまで `float32` で EM を回し、そこから元の問題で `float64` により `tol` 未満まで回す。推定値・対数尤度・SE は `float64` の段階から得られ、ウォームアップなしの推定と `tol` 程度で一致する。`FitResult.n_warmup_iter` は `float32` の反復回数。`float64` が遅いハードウェア（GPU）向けで、CPU では効果が小さい（[ガイド 4 節](guide.ja.md#4-推定する)） |
+| `warmup_dtype` | `None`（既定）または `"float32"`: 最大変化が `warmup_tol` $=\max(10\,\mathtt{tol},10^{-3})$ 未満になるまで `float32` で EM を回し、そこから元の問題で `float64` により `tol` 未満まで回す。推定値・対数尤度・SE は `float64` の段階から得られ、ウォームアップなしの推定と `tol` 程度で一致する。`FitResult.n_warmup_iter` は `float32` の反復回数。`float64` が遅いハードウェア（GPU）向けで、CPU では効果が小さい。`jax_enable_x64` が必要（[ガイド 4 節](guide.ja.md#4-推定する)） |
+| `e_step_dtype` | **試験的。** `None`（既定）、`"float16"`、`"bfloat16"`: E ステップの「反応パターン × 項目 × 求積点」の積を、被演算子をこの 16 ビットの型に丸めて計算し、推定の精度で足し合わせる。M ステップ、潜在分布、報告する対数尤度（推定値で計算し直す）、SE はその精度のまま。推定値は全精度の推定と `tol` によらず約 $10^{-3}$（`float16`）・$10^{-2}$（`bfloat16`）ずれる。`ExperimentalWarning` を出す。`warmup_dtype`、`n_starts > 1`、項目デザイン、双因子・two-tier モデル、`Quadrature.adaptive_qmc()` とは使えない（[ガイド 4 節](guide.ja.md#4-推定する)） |
 
 ### `MHRM`
 
@@ -2760,8 +2766,16 @@ ParameterTable の不正な編集、群ラベルの不一致など。推定の�
 
 #### `PrecisionError`
 
-JAX の 64 ビット浮動小数点が無効。`jax.config.update("jax_enable_x64", True)` で有効にする。
+もう送出しない。JAX の 64 ビット浮動小数点が無効なとき flexpyirt は `float32` で計算する
+（[`PrecisionWarning`](#precisionwarning) を参照）。`except PrecisionError` が import できるよう残している。
 `RuntimeError` を継承。
+
+#### `PrecisionWarning`
+
+Python のプロセスごとに 1 回出る。JAX が 32 ビットモード（`jax_enable_x64` が無効）で flexpyirt が `float32` で
+計算するとき、および GPU・TPU 上で `float64` で計算するとき（多くの場合 `float32` の方がずっと速い）。`float64` で
+計算するには JAX の配列を作る前に `jax.config.update("jax_enable_x64", True)` を呼び、`float32` で計算するには
+無効のままにする。`FlexpyirtWarning` を継承。
 
 #### `FlexpyirtWarning`
 

@@ -113,6 +113,9 @@ res = fit(
 res_cl = fit(spec, df, weights=w, cluster=school, se="sandwich")
 # float32 warmup, then float64 to tol (GPUs; DESIGN §29). res_w.n_warmup_iter counts the warmup.
 res_w = fit(spec, df, method=BAEM(warmup_dtype="float32"))
+# Precision follows JAX's flag: float32 without jax_enable_x64 (res.dtype; DESIGN §44).
+# Experimental: 16-bit E-step products, accumulated in the fit's precision.
+res_h = fit(spec, df, method=BAEM(e_step_dtype="bfloat16"))
 
 # Several starting values estimated together (one batched computation); the best is kept.
 res_ms = fit(spec, df, n_starts=8, key=jax.random.key(0))  # res_ms.starts lists them

@@ -31,9 +31,21 @@ for the models and algorithms behind them, see [Theory](theory.md).
 
 ## 1. Setup
 
-flexpyirt computes in 64-bit floating point. The JAX setting belongs to you, so the library does
-not change it at import. Enable it before fitting (calling `fit()` without it raises
-`PrecisionError`).
+flexpyirt computes in the floating-point precision JAX runs in: 64-bit (`float64`) when
+`jax_enable_x64` is on, 32-bit (`float32`) otherwise, which is JAX's default. The JAX setting
+belongs to you, so the library never changes it. The examples here enable it, as the line below
+does, before any JAX array is created:
+
+- **`float64`** is what the comparisons with R mirt are made in. Use it to reproduce mirt to many
+  digits, and for likelihood-ratio tests between models whose log-likelihoods differ by less than
+  about 0.1.
+- **`float32`** agrees with `float64` to about the EM tolerance `tol` on typical models (estimates
+  within about $10^{-3}$, standard errors within 1%), and runs much faster on most GPUs and on TPUs.
+  The first fit in 32-bit mode emits a `PrecisionWarning` that says so. `res.dtype` records which
+  precision a fit used.
+
+On a GPU or TPU in `float64`, the first fit emits a `PrecisionWarning` that recommends `float32`.
+Each warning is shown once per Python process.
 
 ```python
 import jax
@@ -244,7 +256,17 @@ res = fit(
   slow double precision (most GPUs). On a CPU it saves little and compiles a
   second program, so leave it off there. If the `float32` stage returns non-finite values, it is
   discarded with a `FlexpyirtWarning`. With a likelihood that has several maxima (`NormalMixture`,
-  3PL) the warm start may end at a different maximum.
+  3PL) the warm start may end at a different maximum. It needs `jax_enable_x64`: in 32-bit mode
+  the whole fit already runs in `float32`.
+- **`e_step_dtype="float16"` or `"bfloat16"`** (experimental, default `None`): computes the
+  largest products of the E-step, over response patterns, items and quadrature points, in 16-bit
+  floating point and adds them up in the precision of the fit. Everything else, including the
+  reported log-likelihood and the standard errors, stays in that precision. 16-bit numbers keep
+  about 3 significant digits, so the estimates differ from a full-precision fit by about
+  $10^{-3}$ (`float16`) or $10^{-2}$ (`bfloat16`), whatever `tol` is, and EM may need more
+  iterations. It is meant for accelerators with fast 16-bit arithmetic and is slower on a CPU.
+  It emits an `ExperimentalWarning`, and is not available with `warmup_dtype`, `n_starts > 1`,
+  item designs, bifactor or two-tier models, or `Quadrature.adaptive_qmc()`.
 - **`method=MHRM(...)`**: Metropolis–Hastings Robbins–Monro estimation (Cai, 2010) in place of EM,
   for confirmatory and exploratory multidimensional models (not unidimensional, bifactor or
   two-tier models). It needs `key=`, takes `se="louis"` (the default `"oakes"` is read as
@@ -385,8 +407,8 @@ Save a `FitResult` to plain, versioned JSON with `to_json()` and reload it later
 `FitResult.from_json()` without refitting. No `pickle` or `eval` is used: finite float64 values are
 stored as `repr`-exact JSON numbers and non-finite values (`NaN`, `±inf`) are encoded explicitly so
 the output is valid strict JSON and round-trips bit-for-bit. A loaded result reproduces every
-attribute, `summary()`, `_repr_html_()`, and `score()` identically. Enable JAX 64-bit floating
-point before calling `from_json()` (`PrecisionError` otherwise).
+attribute, `summary()`, `_repr_html_()`, and `score()` identically. A loaded result computes in the
+precision JAX runs in when you use it; `res.dtype` still says which precision the fit used.
 
 ```python
 import tempfile
@@ -2544,7 +2566,8 @@ print(options[options["item"] == items[0]].round(3))
 
 | Type | When |
 |---|---|
-| `PrecisionError` | `fit()` (or another estimating function) was called with JAX's 64-bit floating point disabled |
+| `PrecisionWarning` | Once per process: the computation runs in `float32` (JAX's 64-bit floating point is disabled), or in `float64` on a GPU or TPU, where `float32` is usually much faster ([section 1](#1-setup)) |
+| `flexpyirt.experimental.ExperimentalWarning` | An experimental feature was used (`BAEM(e_step_dtype=...)`, the Gibbs samplers of `flexpyirt.experimental`) |
 | `SpecificationError` | The specification and data disagree (missing or extra columns, out-of-range values, unobserved categories, fixing an unknown item, invalid table or prior edits, unknown group labels) |
 | `IdentificationError` | The scale is not identified ([section 8](#8-latent-distributions-and-identification)) |
 | `ConvergenceWarning` | EM did not converge within `max_iter`, or SQUAREM fell back to plain EM on > 50% of iterations (at least 5 times) |
