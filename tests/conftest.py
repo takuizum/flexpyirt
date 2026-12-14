@@ -19,10 +19,13 @@ Scheduling (CONTRIBUTING.md, "Tests"):
 
 from __future__ import annotations
 
+import contextlib
+import ctypes
 import gc
 import json
+import os
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from pathlib import Path
 
 import jax
@@ -59,6 +62,26 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         metavar="PATH",
         help="Write the measured seconds per test module to PATH (JSON).",
     )
+
+
+WORKER_MEMORY = 3 * 2**30
+"""Memory to allow per xdist worker (bytes): a worker holds 1.5-2 GB inside a module, and single
+modules reach 5-10 GB (measured 2026-12-14 on the whole suite)."""
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_xdist_auto_num_workers(config: pytest.Config) -> Generator[None, int, int]:
+    """Cap ``-n auto`` by the machine's memory: one worker per ``WORKER_MEMORY``.
+
+    One worker per core ran the whole suite out of memory on 16 cores with 31 GB (16 workers
+    passed 26 GB after 13 minutes). An explicit ``-n N`` is not capped.
+    """
+    n_workers: int = yield
+    try:
+        total = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    except (AttributeError, OSError, ValueError):
+        return n_workers
+    return max(1, min(n_workers, total // WORKER_MEMORY))
 
 
 def _module(item: pytest.Item) -> str:
@@ -165,6 +188,47 @@ def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
         terminalreporter.write_line(f"{seconds:8.1f}s  {nodeid}")
 
 
+RELEASE_ABOVE = 2 * 2**30
+"""Resident memory of a process (bytes) above which compilations are dropped after a test."""
+
+_release_above = float(RELEASE_ABOVE)
+
+
+def _resident_memory() -> int | None:
+    """Resident memory of this process in bytes (Linux; ``None`` elsewhere)."""
+    try:
+        with open("/proc/self/statm", encoding="ascii") as handle:
+            return int(handle.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def _release() -> None:
+    jax.clear_caches()  # type: ignore[no-untyped-call]
+    gc.collect()
+    _trim_heap()
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_teardown(item: pytest.Item) -> Generator[None, None, None]:
+    """Drop compiled JAX executables inside a long module once the process holds too much.
+
+    A module with many compilations otherwise grows until it ends: single workers reached
+    5-9 GB in the whole suite (2026-12-14), and ten of them passed 27 GB. What a module keeps
+    on purpose (cached fits and data) is not freed by this, so the threshold moves up to 1 GB
+    above what is left when the release does not bring the process under it.
+    """
+    global _release_above
+    yield
+    used = _resident_memory()
+    if used is None or used <= _release_above:
+        return
+    _release()
+    left = _resident_memory()
+    if left is not None and left > 0.8 * _release_above:
+        _release_above = left + 2**30
+
+
 @pytest.fixture(autouse=True, scope="module")
 def _release_jax_compilations() -> Iterator[None]:
     """Drop compiled JAX executables after each test module.
@@ -173,7 +237,19 @@ def _release_jax_compilations() -> Iterator[None]:
     past the memory of the GitHub-hosted runner (the Python 3.11 job was killed with a runner
     shutdown signal in ``tests/test_mirt_m4_scoring.py``). Later modules recompile what they use
     (from the persistent compilation cache when ``JAX_COMPILATION_CACHE_DIR`` is set, as in CI).
+
+    The freed memory is then handed back to the system (:func:`_trim_heap`): glibc keeps it in
+    its arenas otherwise, and the resident memory of a worker keeps its high-water mark. Measured
+    on 16 modules in one process (2026-12-14): 1.87 GB at the end without the trim, 0.95 GB with
+    it; with 8 workers the whole suite passed 24 GB at 40% without it.
     """
+    global _release_above
     yield
-    jax.clear_caches()  # type: ignore[no-untyped-call]
-    gc.collect()
+    _release()
+    _release_above = float(RELEASE_ABOVE)
+
+
+def _trim_heap() -> None:
+    """Return freed heap memory to the system (glibc ``malloc_trim``; a no-op elsewhere)."""
+    with contextlib.suppress(OSError, AttributeError):
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
