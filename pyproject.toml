@@ -47,6 +47,8 @@ Releases = "https://github.com/takuizum/flexpyirt/releases"
 polars = ["polars>=1.0"]
 # flexpyirt.plotting (imported lazily; DESIGN.md §21).
 plot = ["matplotlib>=3.8"]
+# GibbsResult.to_inference_data() (imported lazily; DESIGN.md §43.7).
+arviz = ["arviz>=0.20"]
 
 [dependency-groups]
 dev = [
@@ -62,6 +64,10 @@ dev = [
     # For development only: tests/test_equating.py checks the equipercentile kernel against it.
     # flexpyirt itself does not depend on it.
     "flexpyequate>=0.1,<0.2",
+    # CI caps each test (--timeout) so a hanging test fails by name (.github/workflows/ci.yml).
+    "pytest-timeout>=2.3",
+    # Runs the tests of GibbsResult.to_inference_data() (optional extra flexpyirt[arviz]).
+    "arviz>=0.20",
 ]
 docs = [
     "mkdocs-material>=9.5",
@@ -88,7 +94,7 @@ fallback_version = "0.0.0"
 packages = ["src/flexpyirt"]
 
 # The sdist carries the sources, tests (with the mirt reference values), R validation scripts,
-# benchmarks and documentation; repository tooling stays out.
+# design studies and documentation; repository tooling stays out.
 [tool.hatch.build.targets.sdist]
 exclude = [
     "/.github",
@@ -122,7 +128,7 @@ strict = true
 files = ["src/flexpyirt", "tests", "scripts"]
 
 [[tool.mypy.overrides]]
-module = ["scipy.*"]
+module = ["scipy.*", "arviz", "arviz.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

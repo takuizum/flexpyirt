@@ -20,7 +20,7 @@ import scipy.stats
 from flexpyirt import _core
 from flexpyirt._compile import LATENT_ITEM, TABLE_COLUMNS, compile_problem
 from flexpyirt._dif import PAdjust, adjust_p
-from flexpyirt._precision import check_x64
+from flexpyirt._precision import check_precision, full_precision
 from flexpyirt.errors import FlexpyirtWarning, SpecificationError
 from flexpyirt.result import FitResult
 
@@ -82,6 +82,7 @@ def _release(
     return out, constraint
 
 
+@full_precision
 def lagrange(
     res: FitResult,
     data: Any,
@@ -109,7 +110,7 @@ def lagrange(
     """
     from flexpyirt.inference import design_matrices, prepare_design
 
-    check_x64()
+    check_precision()
     if res._model.is_empirical_histogram:
         raise SpecificationError(
             "lagrange() is not available with an EmpiricalHistogram latent distribution."

@@ -40,7 +40,7 @@ from flexpyirt._compile import (
     model_parameter_schema,
     validate_table_constraints,
 )
-from flexpyirt._precision import check_x64
+from flexpyirt._precision import check_precision, full_precision
 from flexpyirt.copulas import COPULA_FAMILIES, Copula
 from flexpyirt.errors import SpecificationError
 from flexpyirt.items import (
@@ -82,7 +82,7 @@ __all__ = [
 ]
 
 FORMAT_TAG = "flexpyirt.FitResult"
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 19
 """Schema version written by :func:`dump_fit_result`.
 
 2 adds the confirmatory factor structure, 3 across-item equalities, 4 renames the item-model
@@ -113,14 +113,17 @@ model; older files read as ``false``, DESIGN.md §41) and the quadrature type ``
 (``sequence``, ``n_points``, ``max_stages``, ``stage_tol``, ``stage_iterations``,
 ``proposal_scale``; §41.11), and 17 the method type ``MHRM`` (``n_burn_in``, ``n_sem_cycles``,
 ``max_cycles``, ``tol``, ``gain``, ``initial_gain``, ``n_mh_steps``, ``target_acceptance``,
-``n_se_cycles``) and the ``se_method`` ``"louis"`` (DESIGN.md §42), and 18 the ``MHRM`` key
-``sampler`` (``"random_walk"`` or ``"mala"``; older files read as ``"random_walk"``) and the
-method type ``SOMALA`` (``batch_size`` and ``step_size`` may be ``null``; ``batch_sampling``,
-``n_burn_in``,
+``n_se_cycles``) and the ``se_method`` ``"louis"`` (DESIGN.md §42), and 18 the optional method
+key ``e_step_dtype`` (written only when set; absent meaning ``null``) and the optional top-level
+key ``dtype`` (written only when it is ``"float32"``; absent meaning ``"float64"``, DESIGN.md §44),
+and 19 the ``MHRM`` keys
+``sampler`` (``"random_walk"`` or ``"mala"``; older files read as ``"random_walk"``), ``loglik``
+and ``n_loglik_points`` (older files read as ``"quadrature"`` and 1000) and the method type
+``SOMALA`` (``batch_size`` and ``step_size`` may be ``null``; ``batch_sampling``, ``n_burn_in``,
 ``max_epochs``, ``tol``, ``window``, ``n_consecutive``, ``n_average``, ``gain``, ``n_steps``,
-``target_acceptance``, ``n_se_cycles``; DESIGN.md §44).
+``target_acceptance``, ``n_se_cycles``, ``loglik``, ``n_loglik_points``; DESIGN.md §45).
 """
-SUPPORTED_SCHEMA_VERSIONS: frozenset[int] = frozenset(range(1, 19))
+SUPPORTED_SCHEMA_VERSIONS: frozenset[int] = frozenset(range(1, 20))
 """Schema versions accepted by :func:`load_fit_result`; version 1 has no factor keys."""
 
 _LEGACY_PRIOR_TYPES = {"LogNormal": "LogNormalPrior", "Beta": "BetaPrior"}
@@ -910,6 +913,8 @@ def _serialize_baem(method: BAEM) -> dict[str, Any]:
     }
     if method.asymptote_m_step != "joint":
         out["asymptote_m_step"] = method.asymptote_m_step
+    if method.e_step_dtype is not None:
+        out["e_step_dtype"] = method.e_step_dtype
     return out
 
 
@@ -929,6 +934,10 @@ def _deserialize_baem(
         required = required | {"anderson"}
     if schema_version >= 12:
         required = required | {"warmup_dtype"}
+    e_step_dtype = None
+    if schema_version >= 18 and "e_step_dtype" in obj:
+        required = required | {"e_step_dtype"}
+        e_step_dtype = _require_str(obj["e_step_dtype"], field_name=f"{field_name}.e_step_dtype")
     _check_keys(obj, required=required, field_name=field_name)
     scale = "natural"
     if schema_version >= 8:
@@ -955,6 +964,7 @@ def _deserialize_baem(
             else False
         ),
         warmup_dtype=warmup_dtype,  # type: ignore[arg-type]  # validated by BAEM
+        e_step_dtype=e_step_dtype,  # type: ignore[arg-type]  # validated by BAEM
     )
 
 
@@ -965,7 +975,7 @@ _MHRM_FLOAT_KEYS = ("tol", "initial_gain", "target_acceptance")
 def _loglik_settings(
     obj: dict[str, Any], field_name: str, *, default: str | None
 ) -> dict[str, Any]:
-    """Read ``loglik`` and ``n_loglik_points`` of a stochastic method (absent before schema 18)."""
+    """Read ``loglik`` and ``n_loglik_points`` of a stochastic method (absent before schema 19)."""
     if "loglik" not in obj:
         return {"loglik": default}
     loglik = obj["loglik"]
@@ -996,7 +1006,7 @@ def _deserialize_mhrm(
     if schema_version < 17:
         raise SpecificationError(f"{field_name}: method type 'MHRM' needs schema version >= 17.")
     required = {"type", "gain", *_MHRM_INT_KEYS, *_MHRM_FLOAT_KEYS}
-    if schema_version >= 18:
+    if schema_version >= 19:
         required |= {"sampler", "loglik", "n_loglik_points"}
     _check_keys(obj, required=required, field_name=field_name)
     sampler = "random_walk"
@@ -1060,8 +1070,8 @@ def _serialize_somala(method: SOMALA) -> dict[str, Any]:
 def _deserialize_somala(
     obj: dict[str, Any], field_name: str, schema_version: int = SCHEMA_VERSION
 ) -> SOMALA:
-    if schema_version < 18:
-        raise SpecificationError(f"{field_name}: method type 'SOMALA' needs schema version >= 18.")
+    if schema_version < 19:
+        raise SpecificationError(f"{field_name}: method type 'SOMALA' needs schema version >= 19.")
     _check_keys(
         obj,
         required={
@@ -2014,6 +2024,8 @@ def dump_fit_result(
         payload["n_clusters"] = int(result._n_clusters)
     if result._n_warmup_iter > 0:
         payload["n_warmup_iter"] = int(result._n_warmup_iter)
+    if result._dtype != "float64":
+        payload["dtype"] = result._dtype
     if result._item_design is not None:
         payload["item_design"] = {
             "estimate": [_encode_float(v) for v in result._item_design["estimate"]],
@@ -2064,9 +2076,10 @@ def _read_source(source: str | os.PathLike[str]) -> str:
     return source
 
 
+@full_precision
 def load_fit_result(source: str | os.PathLike[str]) -> FitResult:
     """Load a :class:`~flexpyirt.FitResult` from a JSON file path or JSON string."""
-    check_x64()
+    check_precision()
     text = _read_source(source)
     try:
         raw = json.loads(
@@ -2100,6 +2113,8 @@ def load_fit_result(source: str | os.PathLike[str]) -> FitResult:
         allowed_keys = allowed_keys | {"n_warmup_iter"}
     if schema_version >= 14:
         allowed_keys = allowed_keys | {"item_design"}
+    if schema_version >= 18:
+        allowed_keys = allowed_keys | {"dtype"}
     keys = set(obj.keys())
     missing_top = sorted(_TOP_LEVEL_KEYS - keys)
     if missing_top:
@@ -2158,6 +2173,11 @@ def load_fit_result(source: str | os.PathLike[str]) -> FitResult:
         )
         if not isinstance(method, BAEM) or method.warmup_dtype is None:
             raise SpecificationError("n_warmup_iter is only valid with a method warmup_dtype.")
+    dtype = "float64"
+    if "dtype" in obj:
+        dtype = _require_str(obj["dtype"], field_name="dtype")
+        if dtype != "float32":
+            raise SpecificationError(f"dtype must be 'float32' when present, got {dtype!r}.")
     loglik = _decode_float(obj["loglik"], field_name="loglik")
     log_posterior = _decode_float(obj["log_posterior"], field_name="log_posterior")
     converged = _require_bool(obj["converged"], field_name="converged")
@@ -2218,4 +2238,5 @@ def load_fit_result(source: str | os.PathLike[str]) -> FitResult:
         _n_warmup_iter=n_warmup_iter,
         _item_design=item_design,
         _design_vcov=design_vcov,
+        _dtype=dtype,
     )

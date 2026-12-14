@@ -21,7 +21,7 @@ from scipy import stats
 from flexpyirt import _core
 from flexpyirt._compile import TABLE_COLUMNS, coerce_groups, coerce_responses, compile_problem
 from flexpyirt._dif import DIFTest, PAdjust, adjust_p, item_rows, set_shared, wald_statistic
-from flexpyirt._precision import check_x64
+from flexpyirt._precision import check_precision, full_precision
 from flexpyirt._progress import ProgressLine, check_progress, progress_line
 from flexpyirt.errors import ConvergenceWarning, SpecificationError
 from flexpyirt.fit import SEMethod, _fit_tables, fit
@@ -229,6 +229,7 @@ class _Screen:
     base_params: dict[str, tuple[str, ...]]
 
 
+@full_precision
 def dif_screen(
     spec: Model,
     data: Any,
@@ -322,8 +323,6 @@ def dif_screen(
 
     Raises
     ------
-    PrecisionError
-        If JAX is not configured for 64-bit floating point.
     SpecificationError
         For a single-group or multidimensional model, priors, equality constraints across
         items, unknown or overlapping items, an item without any of ``params``, no anchor item
@@ -341,7 +340,7 @@ def dif_screen(
     FitResult.dif : tests of chosen items against a model you build.
     dif_effect_sizes : effect sizes of the final fit (``DIFScreenResult.fit``).
     """
-    check_x64()
+    check_precision()
     check_progress(progress)
     if not isinstance(spec, Model):
         raise SpecificationError(f"dif_screen() needs a Model, got {type(spec).__name__}.")
@@ -560,6 +559,7 @@ def _rmsd(
     return out
 
 
+@full_precision
 def dif_effect_sizes(
     result: FitResult | DIFScreenResult,
     *,
@@ -629,13 +629,11 @@ def dif_effect_sizes(
 
     Raises
     ------
-    PrecisionError
-        If JAX is not configured for 64-bit floating point.
     SpecificationError
         For a single-group, multidimensional or weighted fit, unknown groups or items, the
         reference group as focal, or ``data`` without ``group``.
     """
-    check_x64()
+    check_precision()
     res = result.fit if isinstance(result, DIFScreenResult) else result
     if not isinstance(res, FitResult):
         raise SpecificationError(

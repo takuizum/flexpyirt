@@ -87,19 +87,24 @@ applies, with the M-step over $\boldsymbol\beta$.
 
 **Local independence.** Given $\theta$, responses to different items are independent, so the
 likelihood of respondent $i$'s response pattern $\mathbf y_i$ is
+
 $$L(\mathbf y_i\mid\theta)=\prod_j P_j(y_{ij}\mid\theta;\xi_j).$$
 
 **Marginal maximum likelihood (MML).** The person parameters $\theta_i$ are not estimated
 together with the items (that would give inconsistent item estimates as $N$ grows). Instead
 $\theta$ is treated as a random draw from a population distribution $f(\theta)$ and integrated out
 (Bock & Lieberman, 1970; Bock & Aitkin, 1981):
+
 $$\ell(\eta)=\sum_{i=1}^N\log\int L(\mathbf y_i\mid\theta)\,f(\theta)\,d\theta .$$
+
 The item parameters and the parameters of $f$ (its mean and variance, or its shape) are estimated
 by maximizing $\ell$.
 
 **Quadrature.** The integral is replaced by a sum over nodes $\theta_1,\dots,\theta_Q$ with weights
 $w_q$:
+
 $$\ell(\eta)\approx\sum_i\log\sum_{q=1}^Q L(\mathbf y_i\mid\theta_q)\,w_q .$$
+
 The default grid is 61 equally spaced nodes on $[-6,6]$, with $w_q$ proportional to the density
 $f(\theta_q)$ and normalized to sum to 1 on the grid. **This discretized likelihood is the
 quantity flexpyirt maximizes exactly** and reports as `loglik`. Respondents with the same
@@ -143,13 +148,18 @@ each respondent "sits" as missing data and alternates two steps.
 
 **E-step.** With the current parameters $\eta'$, compute each pattern's posterior weights over the
 nodes,
+
 $$h_{iq}=\frac{L(\mathbf y_i\mid\theta_q)\,w_q}{\sum_{q'}L(\mathbf y_i\mid\theta_{q'})\,w_{q'}},$$
+
 and from them the **expected counts** ("artificial data"): the expected number of respondents at
 node $q$ and the expected number of them choosing category $k$ of item $j$,
+
 $$\bar n_q=\sum_i h_{iq},\qquad \bar r_{jkq}=\sum_i h_{iq}\,\mathbf 1[y_{ij}=k].$$
 
 **M-step.** Maximize the expected complete-data log-likelihood
+
 $$Q(\eta\mid\eta')=\sum_j\sum_q\sum_k\bar r_{jkq}\log P_{jk}(\theta_q;\xi_j)+\sum_q\bar n_q\log w_q .$$
+
 It separates into one small problem per item (the first term) and one for the latent
 distribution (the second term). flexpyirt solves each item's problem with a few Newton steps,
 using gradients and Hessians from automatic differentiation, and a line search that never lets
@@ -263,7 +273,9 @@ Guide: [section 9](guide.md#9-multiple-groups), [section 10](guide.md#10-fixed-i
 Small samples, or items whose responses barely constrain a parameter (e.g. the 3PL lower
 asymptote), can give unstable or boundary estimates. Bayes modal estimation (Mislevy, 1986)
 adds log prior densities to the objective and maximizes the log posterior
+
 $$\ell(\eta)+\log\pi(\eta).$$
+
 In EM, the prior simply enters the M-step: each item maximizes $Q_j(\xi_j)+\log\pi(\xi_j)$, and
 EM is monotone in the log posterior. Priors are defined on the natural parameter scale (e.g. a
 Beta prior on $g$ itself, a log-normal prior on $a$), without a Jacobian term, as in mirt. The
@@ -292,10 +304,12 @@ $-\partial^2\log\pi/\partial\eta\,\partial\eta^\top$ under MAP).
   directly by automatic differentiation.
 - **Oakes' identity** (Oakes, 1999; `se="oakes"`, the default): the same matrix computed from the
   EM objective,
-  $$I(\hat\eta)=-\left[\frac{\partial^2Q(\eta\mid\eta')}{\partial\eta\,\partial\eta^\top}+\frac{\partial^2Q(\eta\mid\eta')}{\partial\eta\,\partial\eta'^\top}\right]_{\eta=\eta'=\hat\eta}.$$
-  The first term is the complete-data information, the second corrects for the information lost
-  because $\theta$ is unobserved (Louis, 1982, gives an equivalent form). With automatic
-  differentiation both terms are exact, so the two methods agree up to rounding.
+
+    $$I(\hat\eta)=-\left[\frac{\partial^2Q(\eta\mid\eta')}{\partial\eta\,\partial\eta^\top}+\frac{\partial^2Q(\eta\mid\eta')}{\partial\eta\,\partial\eta'^\top}\right]_{\eta=\eta'=\hat\eta}.$$
+
+    The first term is the complete-data information, the second corrects for the information lost
+    because $\theta$ is unobserved (Louis, 1982, gives an equivalent form). With automatic
+    differentiation both terms are exact, so the two methods agree up to rounding.
 
 Both are only meaningful at a converged interior solution. If the matrix is not positive definite
 (an estimate on a boundary, weak identification), flexpyirt reports NaN.
@@ -306,7 +320,9 @@ correct, $B$ and $I$ estimate the same matrix (the information equality), so $B^
 covariance estimate (`se="crossprod"`). When the model is not correct the two differ, the
 estimator converges to the parameter that best approximates the truth, and its covariance is the
 **sandwich** (Huber, 1967; White, 1982; `se="sandwich"`)
+
 $$\operatorname{Var}(\hat\eta)\approx I(\hat\eta)^{-1}\,B\,I(\hat\eta)^{-1},$$
+
 which reduces to $I^{-1}$ under the information equality. Under MAP the prior's curvature
 $-\partial^2\log\pi/\partial\eta\,\partial\eta^\top$ is added to $B$ as it is to $I$, so the three
 estimates still coincide for a correct model. The scores are exact (automatic differentiation of
@@ -388,7 +404,9 @@ respondents' scores (Meade, 2010).
 **Item fit: S-X2** (Orlando & Thissen, 2000). Respondents are grouped by summed score $s$. For each
 score and category, the observed proportion choosing category $k$ of item $j$ is compared with
 the model-implied proportion
+
 $$E_{jk}(s)=\frac{\sum_qP_{jk}(\theta_q)\,L_{-j}(s-k\mid\theta_q)\,w_q}{\sum_qL(s\mid\theta_q)\,w_q},$$
+
 where $L(s\mid\theta)$ is the probability of summed score $s$ (from the Lord–Wingersky recursion)
 and $L_{-j}$ the same without item $j$. Grouping by the observed summed score, instead of by
 estimated $\theta$, makes the statistic approximately $\chi^2$ after sparse cells are collapsed.
@@ -398,7 +416,9 @@ goodness-of-fit tests over all $\prod_jK_j$ response patterns break down because
 never observed. $M_2$ uses only the first- and second-order margins (item means and pairwise
 cross-products). With $\mathbf e_2$ the residuals of those margins, $\Xi_2$ their asymptotic
 covariance and $\Delta_2$ their derivatives with respect to the parameters,
+
 $$M_2=N\,\mathbf e_2^\top C_2\,\mathbf e_2,\qquad C_2=\Xi_2^{-1}-\Xi_2^{-1}\Delta_2(\Delta_2^\top\Xi_2^{-1}\Delta_2)^{-1}\Delta_2^\top\Xi_2^{-1},$$
+
 which is approximately $\chi^2$ with (number of margins − number of parameters) degrees of freedom.
 The RMSEA derived from it measures approximate fit on a sample-size-free scale.
 The reference distribution only needs the parameter estimates to be consistent, so $M_2$ applies
@@ -469,7 +489,9 @@ Guide: [section 15](guide.md#15-scale-linking).
 reading passage, or items sharing a scenario. Responses within a bundle are then more alike than
 the main trait explains. The **bifactor model** gives every item a slope on one general factor
 $\theta_0$ and, if it belongs to a bundle, on one specific factor $\theta_s$:
+
 $$z_j=a_{j0}\theta_0+a_{js}\theta_{s(j)}+d_j ,$$
+
 with all factors independent $N(0,1)$. Items in no bundle load on $\theta_0$ only, and each
 specific factor needs at least two items. The **two-tier model** (Cai, 2010) replaces the
 general factor by $P$ primary factors $\boldsymbol\theta_0$ (flexpyirt allows $P=1$ or $2$) that
@@ -481,7 +503,9 @@ quadrature grid with $n$ points per dimension has $n^{1+S}$ nodes, which is out 
 than two or three bundles. Because each item depends on $\theta_0$ and at most one $\theta_s$, and
 the specific factors are independent, the marginal likelihood factorizes given the general factor
 (Gibbons & Hedeker, 1992):
+
 $$L(\mathbf y_i)=\sum_g w^{(0)}_g\prod_{s=1}^{S}\Big[\sum_t w^{(s)}_t\prod_{j\in s}P_j(y_{ij}\mid\theta_g,\theta_t)\Big]\prod_{j\in s_\varnothing}P_j(y_{ij}\mid\theta_g),$$
+
 where $\{\theta_g\}$ and $\{\theta_t\}$ are one-dimensional grids with normalized weights
 $w^{(0)}$ and $w^{(s)}$, and $s_\varnothing$ is the set of general-only items. The cost per
 response pattern is $O(S\,n^2)$ instead of $O(n^{1+S})$. For a two-tier model the general node is
@@ -510,7 +534,9 @@ Guide: [bifactor models](guide.md#bifactor-models), [two-tier models](guide.md#t
 In a survey, respondents may be sampled with unequal probabilities, and each carries a weight
 $w_i$ (roughly the number of population members it represents). flexpyirt then maximizes the
 **weighted marginal log-likelihood**, a pseudo-likelihood (Skinner, 1989):
+
 $$\ell_w(\eta)=\sum_iw_i\log L(\mathbf y_i;\eta)=\sum_pc_p\log L_p(\eta),\qquad c_p=\sum_{i:\,\mathbf y_i=p}w_i .$$
+
 Respondents with the same pattern are combined by summing their weights instead of counting them,
 so EM, multiple groups, FIPC and every latent distribution work unchanged. Weights are used as
 given (not rescaled): with integer weights the fit is exactly the fit to the data with row $i$
@@ -520,7 +546,9 @@ BIC uses $\log\sum_iw_i$ in place of $\log N$, as mirt does.
 **Standard errors.** The inverse of the information matrix $-\nabla^2\ell_w$ is the right
 covariance for frequency weights, but not for sampling weights. Under a sampling design the
 estimator's variance is the sandwich
+
 $$\operatorname{Var}(\hat\eta)\approx H^{-1}\Big(\sum_iw_i^2s_is_i^\top\Big)H^{-1},\qquad H=-\nabla^2\ell_w(\hat\eta),$$
+
 with $s_i$ the score of respondent $i$ (Binder, 1983; Skinner, 1989; Asparouhov, 2005); this is
 `se="sandwich"`. Multiplying every weight by the same constant scales $H$ by $k$ and the middle
 matrix by $k^2$, so the covariance does not depend on the scale of the weights. (R mirt's
@@ -532,8 +560,10 @@ weights.
 **Clustered samples.** When respondents are sampled in clusters (students within schools),
 their scores are correlated within a cluster. The cluster-robust sandwich sums the weighted
 scores within each of the $G$ clusters before forming the outer products,
+
 $$u_c=\sum_{i\in c}w_is_i,\qquad
   \operatorname{Var}(\hat\eta)\approx H^{-1}\Big(\frac{G}{G-1}\sum_{c=1}^{G}u_cu_c^\top\Big)H^{-1}$$
+
 (Binder, 1983; Williams, 2000). The factor $G/(G-1)$ is the usual small-sample correction of the
 with-replacement estimator of the variance of a total over primary sampling units; it matters when
 there are only a few dozen clusters. The approximation needs the number of clusters, not only the
@@ -545,7 +575,9 @@ Guide: [sampling weights](guide.md#sampling-weights).
 ## 15. Summed scores, information and reliability
 
 **Information.** For any item model the Fisher information about $\theta$ is
+
 $$I_j(\theta)=\sum_{k=0}^{K_j-1}P_{jk}(\theta)\Big(\frac{\partial\log P_{jk}(\theta)}{\partial\theta}\Big)^2$$
+
 (Birnbaum, 1968; Samejima, 1969), which is $a_j^2P_j(1-P_j)$ for the 2PL. flexpyirt computes the
 derivative by automatic differentiation of each item model's category probabilities, so the same
 code serves every model. The test information $I(\theta)=\sum_jI_j(\theta)$ gives the
@@ -558,7 +590,9 @@ $T(\theta)=\sum_jE_j(\theta)$ map $\theta$ to the scale of summed scores.
 distribution of the summed score $S=\sum_jX_j$ is a convolution, computed by the
 **Lord–Wingersky recursion** (Lord & Wingersky, 1984; Thissen, Pommerich, Billeaud & Williams,
 1995, for polytomous items):
+
 $$L_0(0)=1,\qquad L_j(s)=\sum_kL_{j-1}(s-k)\,P_{jk}(\theta),\qquad s=0,\dots,\textstyle\sum_j(K_j-1).$$
+
 For dichotomous items this is the **Poisson-binomial distribution**, the distribution of a sum of
 independent Bernoulli variables with different success probabilities (González, Wiberg & von
 Davier, 2016). Every term of the recursion is non-negative, so it is accurate in relative terms
@@ -571,7 +605,9 @@ probabilities, and, for dichotomous items, the normal, refined normal (Volkova, 
 **Marginal reliability.** With error variance $1/I(\theta)$ at $\theta$, the conditional
 reliability of a score is $\sigma^2I(\theta)/\{\sigma^2I(\theta)+1\}$, and its expectation over the
 population is
+
 $$\bar\rho=\int\frac{\sigma^2I(\theta)}{\sigma^2I(\theta)+1}\,\phi(\theta;\mu,\sigma^2)\,d\theta$$
+
 (Green, Bock, Humphreys, Linn & Reckase, 1984; Thissen & Wainer, 2001). This form does not change
 under a linear change of the latent scale; with $\mu=0$, $\sigma^2=1$ it equals mirt's
 `marginal_rxx()`. The **empirical reliability** of a sample is
@@ -582,7 +618,9 @@ variance the error variance.
 **Summed-score EAP** (Thissen et al., 1995). When respondents should get the same score for the
 same summed score (score tables, reporting), the posterior given the summed score replaces the
 posterior given the pattern. With the latent weights $w_q$ of the fit,
+
 $$P(s)=\sum_qL(s\mid\theta_q)\,w_q,\qquad \hat\theta(s)=\frac{\sum_q\theta_q\,L(s\mid\theta_q)\,w_q}{P(s)},$$
+
 and the posterior SD likewise. $P(s)$ is the model-implied distribution of summed scores. A
 respondent with a missing response has no summed score on this scale and gets no score.
 

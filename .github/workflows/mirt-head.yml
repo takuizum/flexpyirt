@@ -109,12 +109,14 @@ jobs:
 
   test:
     needs: regenerate
-    name: test (${{ matrix.shard }}/4)
+    name: test (${{ matrix.shard }}/6)
     runs-on: ubuntu-latest
+    # The shards of ci.yml's full tier (tests/durations.json), without its JAX compilation cache.
+    timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -133,8 +135,11 @@ jobs:
           enable-cache: true
       - name: Install
         run: uv sync --locked --all-extras --dev
-      - name: Pytest (full tier, shard ${{ matrix.shard }}/4, regenerated references)
-        run: uv run pytest --durations=15 --shard "${{ matrix.shard }}/4"
+      # -v and the per-test cap as in ci.yml: a test that hangs fails with its name in the log.
+      - name: Pytest (full tier, shard ${{ matrix.shard }}/6, regenerated references)
+        run: |
+          uv run pytest -v --durations=15 --shard "${{ matrix.shard }}/6" \
+            --timeout 3600 --timeout-method thread
 
   report:
     needs: [regenerate, test]

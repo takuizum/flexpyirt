@@ -339,7 +339,7 @@ def test_specification_errors() -> None:
             testlets={"big": [f"i{j}" for j in range(13)]}
         )
     # Other latent distributions, shared parameters and multidimensional models are supported
-    # (tests/test_copula_combinations.py).
+    # (tests/test_copula_combinations*.py).
     base.with_copula(testlets=TESTLETS).with_groups(a=EmpiricalHistogram(), b=EmpiricalHistogram())
     base.with_copula(testlets=TESTLETS).equal_across_items(items=["q0", "q3"], params=["a"])
 

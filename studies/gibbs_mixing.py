@@ -9,7 +9,7 @@ the wall time (of a second, already compiled run) and the smallest bulk ESS per 
 
 Usage::
 
-    uv run python -m benchmarks.gibbs_mixing [--persons 2000] [--items 10] [--link probit]
+    uv run python -m studies.gibbs_mixing [--persons 2000] [--items 10] [--link probit]
         [--model 2pl|rasch] [--item-steps collapsed,hmc]
 """
 

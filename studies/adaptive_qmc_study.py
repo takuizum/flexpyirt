@@ -12,7 +12,7 @@ also loading on factor 1, N = 1500), against the same estimate with 32,768 point
 
 Usage::
 
-    uv run python benchmarks/adaptive_qmc_study.py --factors 2 6
+    uv run python studies/adaptive_qmc_study.py --factors 2 6
 
 Takes about 15 minutes for both dimensions on 16 cores.
 """

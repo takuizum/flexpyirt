@@ -77,16 +77,21 @@ $\mathbf q_j^\top\boldsymbol\beta$ を代入したものなので、同じ EM �
 
 **局所独立.** $\theta$ を与えたとき異なる項目への反応は独立なので、受検者 $i$ の反応パターン
 $\mathbf y_i$ の尤度は
+
 $$L(\mathbf y_i\mid\theta)=\prod_j P_j(y_{ij}\mid\theta;\xi_j).$$
 
 **周辺最尤推定（MML）.** 受検者パラメタ $\theta_i$ を項目と同時に推定することはしない（$N$ を大きくしても
 項目パラメタの推定値が一致性を持たない）。代わりに $\theta$ を母集団分布 $f(\theta)$ からの無作為抽出とみなし、
 積分で消去する（Bock & Lieberman, 1970; Bock & Aitkin, 1981）:
+
 $$\ell(\eta)=\sum_{i=1}^N\log\int L(\mathbf y_i\mid\theta)\,f(\theta)\,d\theta .$$
+
 項目パラメタと $f$ のパラメタ（平均と分散、または形）を、$\ell$ を最大化して推定する。
 
 **求積.** 積分を、節点 $\theta_1,\dots,\theta_Q$ と重み $w_q$ による和で置き換える:
+
 $$\ell(\eta)\approx\sum_i\log\sum_{q=1}^Q L(\mathbf y_i\mid\theta_q)\,w_q .$$
+
 既定の格子は $[-6,6]$ の等間隔 61 点で、$w_q$ は密度 $f(\theta_q)$ に比例し、格子上で和が 1 になるよう正規化する。
 **flexpyirt が厳密に最大化し `loglik` として報告するのは、この離散化した尤度である。** 同じ反応パターンの
 受検者は同じ項を寄与するので、パターンを度数つきで 1 回だけ数える。正規の $f$ には Gauss–Hermite 求積も
@@ -119,13 +124,18 @@ $\ell(\eta)$ は和の対数を含むので直接の最大化は扱いにくい�
 （Dempster, Laird & Rubin, 1977）は、各受検者がどの節点に「いる」かを欠測データとみなし、2 つのステップを交互に行う。
 
 **E ステップ.** 現在のパラメタ $\eta'$ で、各パターンの節点上の事後重み
+
 $$h_{iq}=\frac{L(\mathbf y_i\mid\theta_q)\,w_q}{\sum_{q'}L(\mathbf y_i\mid\theta_{q'})\,w_{q'}}$$
+
 を求め、そこから**期待度数**（「人工データ」）を作る: 節点 $q$ にいる受検者の期待人数と、そのうち項目 $j$ で
 カテゴリ $k$ を選ぶ期待人数
+
 $$\bar n_q=\sum_i h_{iq},\qquad \bar r_{jkq}=\sum_i h_{iq}\,\mathbf 1[y_{ij}=k].$$
 
 **M ステップ.** 期待完全データ対数尤度
+
 $$Q(\eta\mid\eta')=\sum_j\sum_q\sum_k\bar r_{jkq}\log P_{jk}(\theta_q;\xi_j)+\sum_q\bar n_q\log w_q$$
+
 を最大化する。これは項目ごとの小さな問題（第 1 項）と潜在分布の問題（第 2 項）に分かれる。flexpyirt は各項目の問題を、
 自動微分による勾配・Hessian を使った数回の Newton 法と、$Q$ を決して減らさない直線探索で解く。
 
@@ -212,7 +222,9 @@ $N(0,1)$ のままにすると固定項目と矛盾するので、潜在分布�
 
 小さな標本や、反応がパラメタをほとんど制約しない項目（3PL の下側漸近線など）では、推定値が不安定になったり
 境界に張り付いたりする。ベイズモーダル推定（Mislevy, 1986）は対数事前密度を目的関数に加え、対数事後
+
 $$\ell(\eta)+\log\pi(\eta)$$
+
 を最大化する。EM では事前分布は M ステップに入るだけで、各項目は $Q_j(\xi_j)+\log\pi(\xi_j)$ を最大化し、EM は
 対数事後について単調になる。事前分布は（mirt と同じく）自然なパラメタ尺度で、ヤコビアン項なしで定義する
 （例: $g$ そのものへのベータ事前分布、$a$ への対数正規事前分布）。結果は事後モードなので、その点の対数尤度は
@@ -235,9 +247,11 @@ $$\ell(\eta)+\log\pi(\eta)$$
 
 - **Hessian**（`se="hessian"`）: 周辺対数尤度の 2 階微分を自動微分で直接計算する。
 - **Oakes の恒等式**（Oakes, 1999; `se="oakes"`、既定）: 同じ行列を EM の目的関数から計算する:
-  $$I(\hat\eta)=-\left[\frac{\partial^2Q(\eta\mid\eta')}{\partial\eta\,\partial\eta^\top}+\frac{\partial^2Q(\eta\mid\eta')}{\partial\eta\,\partial\eta'^\top}\right]_{\eta=\eta'=\hat\eta}.$$
-  第 1 項は完全データの情報量、第 2 項は $\theta$ が観測されないことで失われる情報の補正である（Louis, 1982 に
-  同値な形がある）。自動微分ではどちらの項も厳密なので、2 つの方法は丸め誤差の範囲で一致する。
+
+    $$I(\hat\eta)=-\left[\frac{\partial^2Q(\eta\mid\eta')}{\partial\eta\,\partial\eta^\top}+\frac{\partial^2Q(\eta\mid\eta')}{\partial\eta\,\partial\eta'^\top}\right]_{\eta=\eta'=\hat\eta}.$$
+
+    第 1 項は完全データの情報量、第 2 項は $\theta$ が観測されないことで失われる情報の補正である（Louis, 1982 に
+    同値な形がある）。自動微分ではどちらの項も厳密なので、2 つの方法は丸め誤差の範囲で一致する。
 
 どちらも、収束した内点解でのみ意味がある。行列が正定値でない場合（推定値が境界上にある、識別が弱い）、flexpyirt は
 NaN を報告する。
@@ -246,7 +260,9 @@ NaN を報告する。
 クロス積を $B=\sum_i s_is_i^\top$ とする。モデルが正しければ $B$ と $I$ は同じ行列を推定する（情報等式）ので、
 $B^{-1}$ も共分散の推定になる（`se="crossprod"`）。モデルが正しくないと両者は一致せず、推定量は真の分布を
 最もよく近似するパラメタに収束し、その共分散は**サンドイッチ**（Huber, 1967; White, 1982; `se="sandwich"`）
+
 $$\operatorname{Var}(\hat\eta)\approx I(\hat\eta)^{-1}\,B\,I(\hat\eta)^{-1}$$
+
 になる。情報等式のもとでは $I^{-1}$ に一致する。MAP では、事前分布の曲率
 $-\partial^2\log\pi/\partial\eta\,\partial\eta^\top$ を $I$ と同じように $B$ にも加えるので、モデルが正しければ
 3 つの推定はやはり一致する。スコアは厳密である（各応答パターンの周辺尤度の自動微分）。受検者は互いに独立と
@@ -314,7 +330,9 @@ Drasgow, 1988; Kopf, Zeileis & Strobl, 2015）。差の大きさは 2 群の期�
 
 **項目適合: S-X2**（Orlando & Thissen, 2000）. 受検者を合計得点 $s$ でまとめる。各得点・カテゴリについて、
 項目 $j$ でカテゴリ $k$ を選んだ観測割合を、モデルが示す割合
+
 $$E_{jk}(s)=\frac{\sum_qP_{jk}(\theta_q)\,L_{-j}(s-k\mid\theta_q)\,w_q}{\sum_qL(s\mid\theta_q)\,w_q}$$
+
 と比べる。$L(s\mid\theta)$ は合計得点 $s$ の確率（Lord–Wingersky の漸化式で求める）、$L_{-j}$ は項目 $j$ を除いた
 もの。推定した $\theta$ ではなく観測された合計得点でまとめるので、疎なセルをまとめたあとの統計量が近似的に
 $\chi^2$ に従う。
@@ -323,7 +341,9 @@ $\chi^2$ に従う。
 完全情報の適合度検定は、ほとんどのパターンが観測されないため破綻する。$M_2$ は 1 次・2 次の周辺（項目平均と
 ペアごとの交差積）だけを使う。それらの残差を $\mathbf e_2$、漸近共分散を $\Xi_2$、パラメタについての微分を $\Delta_2$
 として
+
 $$M_2=N\,\mathbf e_2^\top C_2\,\mathbf e_2,\qquad C_2=\Xi_2^{-1}-\Xi_2^{-1}\Delta_2(\Delta_2^\top\Xi_2^{-1}\Delta_2)^{-1}\Delta_2^\top\Xi_2^{-1}$$
+
 で、（周辺の数 − パラメタ数）を自由度とする $\chi^2$ に近似的に従う。そこから導く RMSEA は、標本サイズに
 よらない尺度で近似的な適合を表す。
 参照分布にはパラメタ推定値の一致性しか要らないので、$M_2$ は MAP 推定値にもそのまま使える。多母集団ではすべての群の
@@ -383,7 +403,9 @@ $B=A_K(\cdots(A_2B_1+B_2)\cdots)+B_K$ は途中のフォームにそれぞれ 2 
 共通の場面設定を持つ項目などである。このときまとまりの中の反応は、主な特性で説明される以上に似通う。
 **双因子モデル**は、すべての項目に 1 つの一般因子 $\theta_0$ への傾きを持たせ、まとまりに属する項目にはさらに
 1 つの特殊因子 $\theta_s$ への傾きを持たせる:
+
 $$z_j=a_{j0}\theta_0+a_{js}\theta_{s(j)}+d_j .$$
+
 因子はすべて互いに独立な $N(0,1)$ である。どのまとまりにも属さない項目は $\theta_0$ にだけ負荷し、
 特殊因子にはそれぞれ 2 項目以上が必要である。**two-tier モデル**（Cai, 2010）は、一般因子を互いに相関してよい
 $P$ 個の主因子 $\boldsymbol\theta_0$ に置き換える（flexpyirt では $P=1$ または $2$）。特殊因子はほかのすべての因子と
@@ -393,7 +415,9 @@ $P$ 個の主因子 $\boldsymbol\theta_0$ に置き換える（flexpyirt では 
 $n^{1+S}$ 個の節点を持つ。まとまりが 2〜3 個を超えると計算できない。各項目が依存するのは $\theta_0$ と高々 1 つの
 $\theta_s$ だけで、特殊因子は互いに独立なので、周辺尤度は一般因子を与えたもとで分解できる
 （Gibbons & Hedeker, 1992）:
+
 $$L(\mathbf y_i)=\sum_g w^{(0)}_g\prod_{s=1}^{S}\Big[\sum_t w^{(s)}_t\prod_{j\in s}P_j(y_{ij}\mid\theta_g,\theta_t)\Big]\prod_{j\in s_\varnothing}P_j(y_{ij}\mid\theta_g).$$
+
 ここで $\{\theta_g\}$ と $\{\theta_t\}$ は正規化した重み $w^{(0)}$・$w^{(s)}$ を持つ 1 次元の格子、$s_\varnothing$ は
 一般因子にだけ負荷する項目の集合である。応答パターンあたりの計算量は $O(n^{1+S})$ から $O(S\,n^2)$ に下がる。
 two-tier モデルでは一般因子の節点が $P$ 次元の主因子格子の節点に置き換わり、その重みは主因子間の相関に依存する
@@ -417,7 +441,9 @@ Oakes の恒等式から求める。どちらも自動微分で厳密である�
 
 調査では受検者が等しくない確率で抽出され、各受検者がウェイト $w_i$（おおよそ、その受検者が代表する母集団の
 人数）を持つことがある。このとき flexpyirt は**重み付き周辺対数尤度**（擬似尤度; Skinner, 1989）を最大化する:
+
 $$\ell_w(\eta)=\sum_iw_i\log L(\mathbf y_i;\eta)=\sum_pc_p\log L_p(\eta),\qquad c_p=\sum_{i:\,\mathbf y_i=p}w_i .$$
+
 同じ応答パターンの受検者は、人数を数える代わりにウェイトを合計してまとめるので、EM・多母集団・FIPC・
 すべての潜在分布がそのまま動く。ウェイトは与えられたまま使う（尺度を変えない）。ウェイトが整数なら、
 推定結果は行 $i$ を $w_i$ 回繰り返したデータへの推定と完全に一致する（*度数ウェイト*）。対数尤度はウェイトの
@@ -425,7 +451,9 @@ $$\ell_w(\eta)=\sum_iw_i\log L(\mathbf y_i;\eta)=\sum_pc_p\log L_p(\eta),\qquad 
 
 **標準誤差.** 情報行列 $-\nabla^2\ell_w$ の逆行列は、度数ウェイトでは正しい共分散だが、抽出ウェイトでは
 正しくない。抽出デザインのもとでの推定量の分散はサンドイッチ
+
 $$\operatorname{Var}(\hat\eta)\approx H^{-1}\Big(\sum_iw_i^2s_is_i^\top\Big)H^{-1},\qquad H=-\nabla^2\ell_w(\hat\eta)$$
+
 である（$s_i$ は受検者 $i$ のスコア; Binder, 1983; Skinner, 1989; Asparouhov, 2005）。これが
 `se="sandwich"` である。すべてのウェイトを同じ定数 $k$ 倍すると $H$ は $k$ 倍、中央の行列は $k^2$ 倍になるので、
 共分散はウェイトの尺度によらない（R mirt の `survey.weights` つき `SE.type = "sandwich"` は中央に
@@ -435,8 +463,10 @@ $$\operatorname{Var}(\hat\eta)\approx H^{-1}\Big(\sum_iw_i^2s_is_i^\top\Big)H^{-
 **クラスター抽出.** 受検者がクラスター単位（学校の中の生徒など）で抽出されると、同じクラスター内の
 スコアは相関する。クラスターロバストなサンドイッチは、$G$ 個のクラスターそれぞれで重み付きスコアを
 合計してから外積を取る:
+
 $$u_c=\sum_{i\in c}w_is_i,\qquad
   \operatorname{Var}(\hat\eta)\approx H^{-1}\Big(\frac{G}{G-1}\sum_{c=1}^{G}u_cu_c^\top\Big)H^{-1}$$
+
 （Binder, 1983; Williams, 2000）。係数 $G/(G-1)$ は、第一次抽出単位の合計の分散を復元抽出として推定する
 ときの通常の小標本補正で、クラスターが数十しかないときに効く。この近似には受検者数だけでなくクラスター数も
 大きいことが必要である。項目適合度・$M_2$・局所依存・DIF は重みのない度数を前提とするので、ウェイト付きの
@@ -447,7 +477,9 @@ $$u_c=\sum_{i\in c}w_is_i,\qquad
 ## 15. 合計得点・情報量・信頼性
 
 **情報量.** どの項目モデルでも、$\theta$ についての Fisher 情報量は
+
 $$I_j(\theta)=\sum_{k=0}^{K_j-1}P_{jk}(\theta)\Big(\frac{\partial\log P_{jk}(\theta)}{\partial\theta}\Big)^2$$
+
 である（Birnbaum, 1968; Samejima, 1969）。2PL では $a_j^2P_j(1-P_j)$ になる。flexpyirt は各項目モデルの
 カテゴリ確率を自動微分してこの微分を求めるので、同じコードがすべてのモデルに使える。テスト情報量
 $I(\theta)=\sum_jI_j(\theta)$ から、$\theta$ の効率的な推定量の条件付き標準誤差 $\mathrm{SE}(\theta)=I(\theta)^{-1/2}$
@@ -457,7 +489,9 @@ $I(\theta)=\sum_jI_j(\theta)$ から、$\theta$ の効率的な推定量の条�
 **合計得点の分布.** $\theta$ を与えると項目得点は独立なので、合計得点 $S=\sum_jX_j$ の分布は畳み込みであり、
 **Lord–Wingersky 再帰**（Lord & Wingersky, 1984。多値項目は Thissen, Pommerich, Billeaud & Williams, 1995）で
 計算する:
+
 $$L_0(0)=1,\qquad L_j(s)=\sum_kL_{j-1}(s-k)\,P_{jk}(\theta),\qquad s=0,\dots,\textstyle\sum_j(K_j-1).$$
+
 2 値項目ではこれは**Poisson 二項分布**、すなわち成功確率の異なる独立な Bernoulli 変数の和の分布である
 （González, Wiberg & von Davier, 2016）。再帰の各項は非負なので、裾でも相対誤差が小さい。対数空間版は
 倍精度の最小値より小さい確率も保つ。ほかの方法として、特性関数の離散 Fourier 変換（Hong, 2013）は
@@ -466,7 +500,9 @@ $$L_0(0)=1,\qquad L_j(s)=\sum_kL_{j-1}(s-k)\,P_{jk}(\theta),\qquad s=0,\dots,\te
 
 **周辺信頼性.** $\theta$ での誤差分散を $1/I(\theta)$ とすると、得点の条件付き信頼性は
 $\sigma^2I(\theta)/\{\sigma^2I(\theta)+1\}$ で、その母集団での期待値は
+
 $$\bar\rho=\int\frac{\sigma^2I(\theta)}{\sigma^2I(\theta)+1}\,\phi(\theta;\mu,\sigma^2)\,d\theta$$
+
 である（Green, Bock, Humphreys, Linn & Reckase, 1984; Thissen & Wainer, 2001）。この形は潜在尺度の線形変換で
 変わらず、$\mu=0$・$\sigma^2=1$ では mirt の `marginal_rxx()` と一致する。標本の**経験的信頼性**は、EAP スコアと
 その事後標準偏差から $s^2_{\hat\theta}/(s^2_{\hat\theta}+\overline{\mathrm{SE}^2})$ とする。スコアの分散が真の得点の
@@ -475,7 +511,9 @@ $$\bar\rho=\int\frac{\sigma^2I(\theta)}{\sigma^2I(\theta)+1}\,\phi(\theta;\mu,\s
 **合計得点による EAP**（Thissen et al., 1995）. 同じ合計得点の受検者に同じスコアを与えたいとき（換算表や
 報告）は、応答パターンを与えた事後分布の代わりに合計得点を与えた事後分布を使う。推定結果の潜在分布の重み
 $w_q$ を使って
+
 $$P(s)=\sum_qL(s\mid\theta_q)\,w_q,\qquad \hat\theta(s)=\frac{\sum_q\theta_q\,L(s\mid\theta_q)\,w_q}{P(s)}$$
+
 とし、事後標準偏差も同様に求める。$P(s)$ はモデルが示す合計得点の分布である。欠測反応のある受検者は
 この尺度の合計得点を持たないので、スコアは与えない。
 

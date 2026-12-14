@@ -32,7 +32,7 @@ import pandas as pd
 
 from flexpyirt import _core, _projection
 from flexpyirt._compile import TABLE_COLUMNS, compile_problem, prepare
-from flexpyirt._precision import check_x64
+from flexpyirt._precision import check_precision, full_precision
 from flexpyirt.errors import ConvergenceWarning, FlexpyirtWarning, SpecificationError
 from flexpyirt.items import ItemKernel
 from flexpyirt.latent import Normal
@@ -79,6 +79,7 @@ _marginal_item_counts = jax.jit(_projection.marginal_item_counts, static_argname
 _marginal_loglik = jax.jit(_core.marginal_loglik)
 
 
+@full_precision
 def project(
     result: FitResult,
     data: Any,
@@ -207,7 +208,7 @@ def project(
     marginal trace lines to develop short assessments. *Applied Psychological Measurement*,
     37(1), 41–57.
     """
-    check_x64()
+    check_precision()
     if se is not None and se not in _SE_METHODS:
         raise SpecificationError(f"Unknown se={se!r}; use 'oakes', 'complete', 'hessian' or None.")
     if method not in _METHODS:
@@ -244,7 +245,7 @@ def project(
             result._quadrature,
             weights=prep.weights,
         ).problem
-        nodes_1d = jnp.asarray(result._quadrature.nodes(), dtype=jnp.float64)
+        nodes_1d = jnp.asarray(result._quadrature.nodes(), dtype=float)
         r_marg, n_marg = _marginal_item_counts(parent_problem, eta_parent, target, nodes_1d)
         counts = _align_counts(parent_problem, problem, r_marg, n_marg)
         eta, converged = _maximize(problem, jnp.asarray(compiled.eta0), counts)

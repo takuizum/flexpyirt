@@ -154,7 +154,11 @@ def _prior_z_scores(
 
 def _moves(**kwargs: Any) -> _gibbs.Moves:
     settings: dict[str, Any] = dict(
-        location=False, scale=False, collapsed_items=False, joint_guessing=False
+        location=False,
+        scale=False,
+        collapsed_items=False,
+        joint_guessing=False,
+        marginal_theta=False,
     )
     settings.update(kwargs)
     return _gibbs.Moves(**settings)
@@ -172,6 +176,41 @@ def _moves(**kwargs: Any) -> _gibbs.Moves:
         pytest.param(
             _moves(location=True, scale=True, collapsed_items=True, joint_guessing=True),
             False,
+            marks=pytest.mark.slow,
+        ),
+        pytest.param(_moves(marginal_theta=True), False, marks=pytest.mark.slow),
+        pytest.param(
+            _moves(
+                location=True,
+                scale=True,
+                collapsed_items=True,
+                joint_guessing=True,
+                marginal_theta=True,
+            ),
+            False,
+            marks=pytest.mark.slow,
+        ),
+        pytest.param(
+            _moves(
+                location=True,
+                scale=True,
+                collapsed_items=True,
+                joint_guessing=True,
+                marginal_theta=True,
+                logistic=True,
+            ),
+            False,
+            marks=pytest.mark.slow,
+        ),
+        pytest.param(
+            _moves(
+                location=True,
+                scale=True,
+                collapsed_items=True,
+                joint_guessing=True,
+                marginal_theta=True,
+            ),
+            True,
             marks=pytest.mark.slow,
         ),
         pytest.param(_moves(logistic=True), False, marks=pytest.mark.slow),
@@ -195,6 +234,10 @@ def _moves(**kwargs: Any) -> _gibbs.Moves:
         "collapsed",
         "asis",
         "joint",
+        "marginal_theta",
+        "all_marginal_theta",
+        "logistic_all_marginal_theta",
+        "groups_all_marginal_theta",
         "all",
         "logistic_plain",
         "logistic_all",
@@ -217,6 +260,12 @@ def test_joint_distribution_detects_indicators_without_the_complement() -> None:
 def test_joint_distribution_detects_a_joint_step_without_the_logit_jacobian() -> None:
     # Without the Jacobian the joint step targets Beta(alpha - 1, beta - 1) on g.
     z = _prior_z_scores(_moves(joint_guessing=True, guessing_jacobian=False), seed=43)
+    assert max(abs(v) for v in z.values()) > 8.0, z
+
+
+@pytest.mark.slow
+def test_joint_distribution_detects_a_marginal_theta_step_without_the_proposal_ratio() -> None:
+    z = _prior_z_scores(_moves(marginal_theta=True, theta_proposal_ratio=False), seed=43)
     assert max(abs(v) for v in z.values()) > 8.0, z
 
 
@@ -437,3 +486,45 @@ def test_person_posterior_matches_nuts() -> None:
     assert np.max(np.abs(z_sd)) < 4.5
     assert 0.6 < np.mean(z_mean**2) < 1.5
     assert 0.6 < np.mean(z_sd**2) < 1.5
+
+
+# --- mixing on easy items (#263; DESIGN.md §43.22) ----------------------------------------------
+
+
+@pytest.mark.slow
+def test_marginal_theta_step_improves_mixing_and_keeps_the_posterior(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The design of #263 (N = 3000, 12 items, g = 0.2): the easy items are where d and g trade
+    # off and the indicators W mix slowly (minimum bulk ESS 28 before the step, about 165 after).
+    rng = np.random.default_rng(7)
+    n_persons, n_items = 3000, 12
+    a = rng.uniform(0.7, 2.0, n_items)
+    d = rng.normal(0.0, 1.0, n_items)
+    theta = rng.normal(size=n_persons)
+    y = rng.random((n_persons, n_items)) < 0.2 + 0.8 * stats.norm.cdf(theta[:, None] * a + d)
+    y = y.astype(np.float64)
+
+    def fit() -> GibbsResult:
+        return gibbs_probit_3pl(y, key=jax.random.key(70), n_warmup=1500, n_draws=1500, n_chains=4)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ExperimentalWarning)
+        new = fit()
+        monkeypatch.setattr(
+            "flexpyirt.experimental.gibbs._gibbs.Moves",
+            partial(_gibbs.Moves, marginal_theta=False),
+        )
+        old = fit()
+
+    ess_new = new.summary()["ess_bulk"].min()
+    ess_old = old.summary()["ess_bulk"].min()
+    assert ess_new > 3.0 * ess_old, (ess_new, ess_old)
+    # The posterior is the same: means agree within 4 combined MCSE, true values inside 99% bands.
+    for name, truth in (("a", a), ("d", d)):
+        x, z = getattr(new, name), getattr(old, name)
+        for j in range(n_items):
+            se = np.hypot(mcse_mean(x[:, :, j]), mcse_mean(z[:, :, j]))
+            assert abs(x[:, :, j].mean() - z[:, :, j].mean()) < 4.0 * se, (name, j)
+            lo, hi = np.quantile(x[:, :, j], [0.005, 0.995])
+            assert lo < truth[j] < hi, (name, j, lo, truth[j], hi)

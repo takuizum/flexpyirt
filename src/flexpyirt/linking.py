@@ -55,7 +55,7 @@ from flexpyirt._linking import (
     transform_multidim_kernel_params,
     unpack_transformation,
 )
-from flexpyirt._precision import check_x64
+from flexpyirt._precision import check_precision, full_precision
 from flexpyirt.errors import ConvergenceWarning, SpecificationError
 from flexpyirt.items import (
     DichotomousKernel,
@@ -254,8 +254,8 @@ def _fitted_grid(res: FitResult, group_name: str, group_idx: int) -> tuple[np.nd
         ].set_index("param")["estimate"]
         names_md = list(model.latent_parameter_names())
         logw_md = _latent_log_weights_group(
-            jnp.asarray(grid, dtype=jnp.float64),
-            jnp.asarray(res._quadrature.base_log_weights(n_factors), dtype=jnp.float64),
+            jnp.asarray(grid, dtype=float),
+            jnp.asarray(res._quadrature.base_log_weights(n_factors), dtype=float),
             jnp.asarray(lat_md.loc[names_md].to_numpy(dtype=np.float64)),
             (0, 0),
         )
@@ -277,9 +277,9 @@ def _fitted_grid(res: FitResult, group_name: str, group_idx: int) -> tuple[np.nd
         else:
             names = latent_param_names(1)
         params = jnp.asarray(lat.loc[list(names)].to_numpy(dtype=np.float64))
-        base = jnp.asarray(res._quadrature.base_log_weights(1), dtype=jnp.float64)
+        base = jnp.asarray(res._quadrature.base_log_weights(1), dtype=float)
         logw = _latent_log_weights_group(
-            jnp.asarray(nodes, dtype=jnp.float64)[:, None], base, params, kind
+            jnp.asarray(nodes, dtype=float)[:, None], base, params, kind
         )
         w = np.exp(np.asarray(logw, dtype=np.float64))
     return nodes, w / float(np.sum(w))
@@ -509,8 +509,8 @@ def _transformed_items_table(
     b_const: float | np.ndarray,
 ) -> pd.DataFrame:
     """Transform all source items to the target scale, adding display IRT thresholds."""
-    a_arr = jnp.asarray(a_const, dtype=jnp.float64)
-    b_arr = jnp.asarray(b_const, dtype=jnp.float64)
+    a_arr = jnp.asarray(a_const, dtype=float)
+    b_arr = jnp.asarray(b_const, dtype=float)
     transform = transform_kernel_params if a_arr.ndim == 0 else transform_multidim_kernel_params
 
     param_cols = list(
@@ -526,7 +526,7 @@ def _transformed_items_table(
     rows: list[dict[str, Any]] = []
     for name, item_model in source._model.items:
         kernel = source._model.item_kernel(item_model)
-        xi_star = transform(kernel, jnp.asarray(src_est[name], dtype=jnp.float64), a_arr, b_arr)
+        xi_star = transform(kernel, jnp.asarray(src_est[name], dtype=float), a_arr, b_arr)
         b_star = irt_thresholds(kernel, xi_star)
         row: dict[str, Any] = {
             "item": name,
@@ -788,7 +788,7 @@ class LinkResult:
         if self._fits is None:
             raise SpecificationError("inverse() needs a LinkResult made by link() or link_chain().")
         d = self._dimension
-        kappa = jnp.asarray(self._kappa(), dtype=jnp.float64)
+        kappa = jnp.asarray(self._kappa(), dtype=float)
         inv = np.asarray(inverse_constants(kappa, d), dtype=np.float64)
         deriv = np.asarray(jax.jacobian(lambda k: inverse_constants(k, d))(kappa), dtype=float)
         sensitivity = tuple((f, fids, deriv @ jac) for f, fids, jac in self._sensitivity)
@@ -925,6 +925,7 @@ class LinkResult:
         )
 
 
+@full_precision
 def link(
     source: FitResult,
     target: FitResult,
@@ -1043,8 +1044,6 @@ def link(
 
     Raises
     ------
-    PrecisionError
-        If JAX is not configured for 64-bit floating point.
     SpecificationError
         If either input is not a :class:`FitResult`, the two models have different numbers of
         factors or use dimension reduction (bifactor, two-tier), a multiple-group fit is passed
@@ -1052,7 +1051,7 @@ def link(
         kernels/categories, an item uses a user-defined item model (DESIGN.md §20), or
         options/nodes/weights are invalid.
     """
-    check_x64()
+    check_precision()
     if not isinstance(source, FitResult):
         raise SpecificationError(f"source must be a FitResult, got {type(source).__name__}.")
     if not isinstance(target, FitResult):
@@ -1155,8 +1154,8 @@ def link(
         families.append(
             LinkingFamily(
                 kernel=kernel,
-                src_params=jnp.asarray(s_params, dtype=jnp.float64),
-                tgt_params=jnp.asarray(t_params, dtype=jnp.float64),
+                src_params=jnp.asarray(s_params, dtype=float),
+                tgt_params=jnp.asarray(t_params, dtype=float),
                 src_free_index=jnp.asarray(s_idx, dtype=jnp.int32),
                 tgt_free_index=jnp.asarray(t_idx, dtype=jnp.int32),
             )
@@ -1164,19 +1163,17 @@ def link(
 
     prob = LinkingProblem(
         families=tuple(families),
-        tgt_nodes=jnp.asarray(tgt_nodes, dtype=jnp.float64),
-        tgt_weights=jnp.asarray(tgt_weights, dtype=jnp.float64),
-        src_nodes=jnp.asarray(src_nodes, dtype=jnp.float64),
-        src_weights=jnp.asarray(src_weights, dtype=jnp.float64),
+        tgt_nodes=jnp.asarray(tgt_nodes, dtype=float),
+        tgt_weights=jnp.asarray(tgt_weights, dtype=float),
+        src_nodes=jnp.asarray(src_nodes, dtype=float),
+        src_weights=jnp.asarray(src_weights, dtype=float),
     )
-    eta_s_j = jnp.asarray(eta_s, dtype=jnp.float64)
-    eta_t_j = jnp.asarray(eta_t, dtype=jnp.float64)
+    eta_s_j = jnp.asarray(eta_s, dtype=float)
+    eta_t_j = jnp.asarray(eta_t, dtype=float)
     a_const: Any
     b_const: Any
     if n_factors == 1:
-        ab0 = jnp.asarray(
-            _mean_mean_start(pairs, common_kernels, src_est, tgt_est), dtype=jnp.float64
-        )
+        ab0 = jnp.asarray(_mean_mean_start(pairs, common_kernels, src_est, tgt_est), dtype=float)
         ab_hat_j, crit_j, grad_norm_j, n_iter_j, conv_j = _solve_linking(
             prob,
             eta_s_j,
@@ -1192,7 +1189,7 @@ def link(
     else:
         c0 = jnp.asarray(
             _multidim_start(pairs, common_kernels, src_est, tgt_est, n_factors, transformation),
-            dtype=jnp.float64,
+            dtype=float,
         )
         ab_hat_j, crit_j, grad_norm_j, n_iter_j, conv_j = _solve_multidim_linking(
             prob,
@@ -1246,7 +1243,7 @@ def link(
         # estimates are correlated (shared free_ids, common latent/anchor parameters), so the
         # joint covariance's cross block enters; independent fits have zero cross-covariance.
         vcov_st = (
-            jnp.asarray(source.vcov[np.ix_(src_fids, tgt_fids)], dtype=jnp.float64)
+            jnp.asarray(source.vcov[np.ix_(src_fids, tgt_fids)], dtype=float)
             if same_fit and src_fids and tgt_fids and source.vcov is not None
             else None
         )
@@ -1255,8 +1252,8 @@ def link(
                 ab_hat_j,
                 eta_s_j,
                 eta_t_j,
-                jnp.asarray(vcov_s, dtype=jnp.float64),
-                jnp.asarray(vcov_t, dtype=jnp.float64),
+                jnp.asarray(vcov_s, dtype=float),
+                jnp.asarray(vcov_t, dtype=float),
                 prob,
                 method=method,
                 symmetric=symmetric,
@@ -1278,8 +1275,8 @@ def link(
                 ab_hat_j,
                 eta_s_j,
                 eta_t_j,
-                jnp.asarray(vcov_s, dtype=jnp.float64),
-                jnp.asarray(vcov_t, dtype=jnp.float64),
+                jnp.asarray(vcov_s, dtype=float),
+                jnp.asarray(vcov_t, dtype=float),
                 prob,
                 method=method,
                 symmetric=symmetric,
@@ -1396,7 +1393,7 @@ def link_chain(links: Iterable[LinkResult]) -> LinkResult:
                 f"links[{k}] and links[{k + 1}] do not connect: the target of a link must be the "
                 "source of the next (the same FitResult and group)."
             )
-    kappas = jnp.asarray(np.stack([lk._kappa() for lk in chain]), dtype=jnp.float64)
+    kappas = jnp.asarray(np.stack([lk._kappa() for lk in chain]), dtype=float)
     composed = np.asarray(compose_constants(kappas, d), dtype=float)
     deriv = np.asarray(jax.jacobian(lambda k: compose_constants(k, d))(kappas), dtype=float)
     n_rows = composed.shape[0]
@@ -1809,7 +1806,7 @@ def _link_multiple_multidim(
     # ``fixed`` holds every estimate (free ones included), so it is the starting point's data.
     c0 = _multidim_multiple_start(fixed, present, base_idx, d, transformation)
     c_j, crit_j, grad_j, iter_j, conv_j = _solve_multidim_multiple_linking(
-        prob, eta, jnp.asarray(c0, dtype=jnp.float64), method=method, tol=tol, max_iter=max_iter
+        prob, eta, jnp.asarray(c0, dtype=float), method=method, tol=tol, max_iter=max_iter
     )
     criterion, grad_norm = float(crit_j), float(grad_j)
     n_iter, converged = int(iter_j), bool(conv_j)
@@ -1891,6 +1888,7 @@ def _link_multiple_multidim(
     )
 
 
+@full_precision
 def link_multiple(
     results: Sequence[FitResult] | Mapping[str, FitResult],
     *,
@@ -1979,15 +1977,13 @@ def link_multiple(
 
     Raises
     ------
-    PrecisionError
-        If JAX is not configured for 64-bit floating point.
     SpecificationError
         Fewer than two forms, forms with different numbers of factors, a bifactor or two-tier
         model, a moment method for :math:`D>1` factors, an unknown base, method, transformation or
         group, a common item that is not dichotomous or has different item models in two forms, or
         forms not connected through common items.
     """
-    check_x64()
+    check_precision()
     forms = _resolve_forms(results, groups)
     names = [f[0] for f in forms]
     n_forms = len(forms)
@@ -2103,7 +2099,7 @@ def link_multiple(
         fids_per_form.append(np.asarray(fids, dtype=np.int64))
         eta_parts.append(np.asarray(res._eta, dtype=np.float64)[fids])
         offset += len(fids)
-    eta = jnp.asarray(np.concatenate(eta_parts), dtype=jnp.float64)
+    eta = jnp.asarray(np.concatenate(eta_parts), dtype=float)
 
     if nodes is None:
         if weights is not None:

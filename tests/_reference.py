@@ -22,6 +22,13 @@ and ``m5_detect_reference.R``, written to its ``tests/reference/``) and copied h
 the checks that every file in ``tests/reference/`` records mirt's commit do not apply to them.
 """
 
+FACTORCOPULA_REFERENCE_DIR = REFERENCE_DIR / "factorcopula"
+"""Reference values from the R package FactorCopula (V96), written by ``validation/r/v96_*.R``.
+
+They are in a directory of their own because mirt is not involved (no ``mirt_version``): the
+checks that every file in ``tests/reference/`` records mirt's commit do not apply to them.
+"""
+
 MIRT_SHA = re.compile(r"[0-9a-f]{40}")
 """Commit SHA of the GitHub mirt a reference was made with (VALIDATION.md, mirt versions)."""
 

@@ -31,7 +31,7 @@ from flexpyirt import (
     fit,
 )
 from flexpyirt._jsi import gradient_without, gradients_without
-from flexpyirt.errors import FlexpyirtWarning, PrecisionError, SpecificationError
+from flexpyirt.errors import FlexpyirtWarning, SpecificationError
 from tests._reference import REFERENCE_DIR, check_reference_meta
 
 TIGHT = BAEM(tol=1e-10, max_iter=20000)
@@ -204,11 +204,17 @@ def test_jsi_is_not_defined_beyond_single_group_unidimensional_normal() -> None:
             res.jsi(df)
 
 
-def test_jsi_requires_x64() -> None:
+def test_jsi_in_float32_agrees_with_float64() -> None:
+    # Without x64 the JSI is computed in float32 (DESIGN.md §44).
     res, df = _sim_fit()
+    ref = res.jsi(df)
     jax.config.update("jax_enable_x64", False)  # type: ignore[no-untyped-call]
     try:
-        with pytest.raises(PrecisionError):
-            res.jsi(df)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", FlexpyirtWarning)  # the one-time PrecisionWarning
+            got = res.jsi(df)
     finally:
         jax.config.update("jax_enable_x64", True)  # type: ignore[no-untyped-call]
+    np.testing.assert_allclose(
+        got.matrix.to_numpy(dtype=float), ref.matrix.to_numpy(dtype=float), rtol=1e-3, atol=1e-3
+    )

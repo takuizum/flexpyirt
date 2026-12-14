@@ -75,7 +75,23 @@ class BAEM:
         problems, nothing with ``squarem=True``, costs time on small problems, and adds a
         second compilation. With a likelihood that has
         several maxima (``NormalMixture``, 3PL) the warm start may lead to a different maximum
-        than the classical starting values would.
+        than the classical starting values would. Needs ``jax_enable_x64`` (in ``float32`` mode
+        both stages would run in ``float32``).
+    e_step_dtype : {"bfloat16", "float16"} or None
+        **Experimental.** If set, the E-step products over patterns, items and quadrature nodes
+        (the item part of the log joint and the expected counts) round their operands to this
+        16-bit dtype and accumulate in the dtype of the fit (``float64``, or ``float32`` when
+        ``jax_enable_x64`` is off); the M-step, the latent distribution, the log-likelihood and
+        the standard errors stay in the dtype of the fit, and ``loglik`` is recomputed in it at
+        the estimates (DESIGN.md §44). A 16-bit dtype keeps about 3 significant digits, so the
+        estimates differ from a full-precision fit by about :math:`10^{-3}` (``float16``) or
+        :math:`10^{-2}` (``bfloat16``) whatever ``tol`` is, and EM may need many more
+        iterations or stop with a ``ConvergenceWarning``. Meant for accelerators with fast 16-bit
+        arithmetic; on a CPU it is slower. Emits
+        :class:`~flexpyirt.experimental.ExperimentalWarning`. Not combined with
+        ``warmup_dtype``, ``fit(n_starts > 1)``, an item design, a bifactor or two-tier model or
+        ``Quadrature.adaptive_qmc``.
+        ``None`` (default) computes the E-step in the dtype of the fit.
     """
 
     tol: float = 1e-4
@@ -86,6 +102,7 @@ class BAEM:
     asymptote_m_step: Literal["joint", "mixture"] = "joint"
     anderson: bool = False
     warmup_dtype: Literal["float32"] | None = None
+    e_step_dtype: Literal["bfloat16", "float16"] | None = None
 
     def __post_init__(self) -> None:
         """Validate settings."""
@@ -118,6 +135,15 @@ class BAEM:
         if self.warmup_dtype not in (None, "float32"):
             raise SpecificationError(
                 f"warmup_dtype must be 'float32' or None, got {self.warmup_dtype!r}."
+            )
+        if self.e_step_dtype not in (None, "bfloat16", "float16"):
+            raise SpecificationError(
+                f"e_step_dtype must be 'bfloat16', 'float16' or None, got {self.e_step_dtype!r}."
+            )
+        if self.e_step_dtype is not None and self.warmup_dtype is not None:
+            raise SpecificationError(
+                "e_step_dtype and warmup_dtype are alternative reduced-precision options; "
+                "set at most one."
             )
 
     @property
@@ -179,12 +205,12 @@ class MHRM:
         Cycles at the fixed estimate for the Louis (1982) information of ``se="louis"``.
     sampler : {"random_walk", "mala"}
         Sampler of the latent traits. ``"mala"`` is the Metropolis-adjusted Langevin algorithm
-        (Roberts & Tweedie, 1996; Oka, Chen & Moustaki, 2025; DESIGN.md §44): the proposal
+        (Roberts & Tweedie, 1996; Oka, Chen & Moustaki, 2025; DESIGN.md §45): the proposal
         :math:`\boldsymbol\theta^*=\boldsymbol\theta+h\nabla\ell_i(\boldsymbol\theta)+\sqrt{2h}\,
         \mathbf z` follows the gradient of the person's complete-data log-likelihood, and the
         tuned scale is the step size :math:`h`. The parameter updates are the same.
     loglik : {"quadrature", "importance"} or None
-        How the result's log-likelihood is obtained (DESIGN.md §44.13): on the result's
+        How the result's log-likelihood is obtained (DESIGN.md §45.13): on the result's
         quadrature; by importance sampling with ``n_loglik_points`` draws per person from a
         normal proposal at the mean of the person's chain (Geweke, 1989), bias-corrected; or
         not at all (``None``: ``loglik`` is NaN). Default ``"quadrature"``.
@@ -227,7 +253,7 @@ class MHRM:
 
 @dataclass(frozen=True)
 class SOMALA:
-    r"""Settings of stochastic optimisation by MALA with minibatches (DESIGN.md §44).
+    r"""Settings of stochastic optimisation by MALA with minibatches (DESIGN.md §45).
 
     The algorithm of Oka, Chen & Moustaki (2025): the latent traits are drawn by the
     Metropolis-adjusted Langevin algorithm (Roberts & Tweedie, 1996) and the parameters move
@@ -246,7 +272,7 @@ class SOMALA:
     person is in the batch (the paper's SOMALA); an integer gives its doubly stochastic variant
     (D-SOMALA). A fit needs a JAX PRNG key and is deterministic given it. The scaling of the
     step (the batch mean, the diagonal :math:`\mathbf c` and the division by :math:`B`) differs
-    from the paper's (DESIGN.md §44.4).
+    from the paper's (DESIGN.md §45.4).
 
     Parameters
     ----------
@@ -286,7 +312,7 @@ class SOMALA:
     n_se_cycles : int
         Cycles at the fixed estimate for the Louis (1982) information of ``se="louis"``.
     loglik : {"quadrature", "importance"} or None
-        How the result's log-likelihood is obtained (DESIGN.md §44.13): on the result's
+        How the result's log-likelihood is obtained (DESIGN.md §45.13): on the result's
         quadrature; by importance sampling with ``n_loglik_points`` draws per person from a
         normal proposal at the mean of the person's chain (Geweke, 1989), bias-corrected; or
         not at all (``None``: ``loglik`` is NaN). Default ``None``: the quadrature is slow or

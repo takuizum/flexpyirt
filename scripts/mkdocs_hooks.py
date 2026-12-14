@@ -1,7 +1,7 @@
 """MkDocs hook: build the site from the same Markdown files that GitHub renders.
 
 - Drop the in-page language switcher line (``English | [日本語](X.ja.md)``); the site has its own.
-- Point links that leave ``docs/`` (``../benchmarks/...``) to the file on GitHub.
+- Point links that leave ``docs/`` (``../CONTRIBUTING.md``) to the file on GitHub.
 """
 
 from __future__ import annotations

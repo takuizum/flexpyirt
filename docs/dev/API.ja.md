@@ -110,6 +110,9 @@ res = fit(
 res_cl = fit(spec, df, weights=w, cluster=school, se="sandwich")
 # float32 でウォームアップしてから float64 で tol まで（GPU 向け。DESIGN §29）。res_w.n_warmup_iter が反復回数。
 res_w = fit(spec, df, method=BAEM(warmup_dtype="float32"))
+# 精度は JAX のフラグに従う: jax_enable_x64 なしでは float32（res.dtype。DESIGN §44）。
+# 試験的: E ステップの積を 16 ビットで計算し、推定の精度で足し合わせる。
+res_h = fit(spec, df, method=BAEM(e_step_dtype="bfloat16"))
 
 # 複数の初期値をまとめて推定し（1 つのバッチ計算）、最もよい解を採る。
 res_ms = fit(spec, df, n_starts=8, key=jax.random.key(0))  # res_ms.starts に一覧
@@ -182,7 +185,22 @@ res = fit(spec, df)
 - A で使える機能と、テストレット内の依存のもとでのそれぞれの定義は DESIGN §40.6 にまとめてある。
   `simulate_responses(spec, parameters=bank, dependence={"passage1": 2.0, ...})` で `Model` からシミュレーションする。
   テストレットの項目の `item_information()` は、その項目の反応だけの情報量。
-- B のリンクは `"normal"`、`"frank"`、`"gumbel"`、`"survival_gumbel"`。1 因子のみ。
+- B のリンクは `"normal"`、`"t"`（自由度 `nu` は固定、既定 5）、`"frank"`、`"gumbel"`、`"survival_gumbel"`。1 因子、または
+  `Model.with_factors(...)` で直交する 2 因子（`FactorCopula(n_categories, link=, n_factors=, nu=)`。DESIGN §40.8）。
+
+## 6.5 M3 のあとに加わったもの（名前のみ。実装済みのシグネチャは API リファレンス）
+- 推定: `BAEM(squarem=, anderson=, warmup_dtype=, m_step_scale=, asymptote_m_step=)`、`MHRM(...)`
+  （`fit(..., method=MHRM(), key=)`、DESIGN §42）、`fit(..., weights=, cluster=, covariates=, n_starts=,
+  start_scale=, key=)`、`Quadrature.qmc()` / `Quadrature.adaptive_qmc()`。
+- モデルの構造: `Model.with_factors()`、`.with_bifactor()`、`.with_two_tier()`、`.with_exploratory_factors()`、
+  `.with_latent_regression()`、`.with_item_design()`、`.with_copula()`。
+- 探索的モデル: `rotate()`、`Rotation`、`Loadings`、`FitResult.loadings()`、`FitResult.rotate()`。
+- 推測: `FitResult.bootstrap()`（`BootstrapResult`）、`.wald()`、`.profile_ci()`、`.lagrange()`。
+- `pool_plausible_values()`（Rubin の規則。`PooledEstimate`）。
+- `flexpyirt.experimental`（トップレベルには再公開しない。呼ぶたびに `ExperimentalWarning`）: ギブスサンプリングによる
+  ベイズ推定（DESIGN §43）。`gibbs_probit_2pl`、`gibbs_logistic_2pl`、`gibbs_logistic_rasch`、`gibbs_probit_graded`、
+  `gibbs_probit_3pl`、`gibbs_logistic_3pl`、`GibbsPriors`、`GibbsResult`、収束診断（`rhat`、`ess_bulk`、`ess_tail`、
+  `mcse_mean` など）。`group=`、`factors=`（探索的も）、1 因子の 3PL の周辺化した受験者の更新を含む。
 
 ## 7. 主なクラス・関数の一覧
 
@@ -239,6 +257,7 @@ NumPy / SciPy 版（DESIGN.md §16.18）。
 ## 8. 設計上の約束
 - 公開関数は keyword-only を基本にする（`fit(spec, data, *, group=None, ...)`）。
 - 文字列で選ぶ選択肢は `Literal` で型付け（`se: Literal["oakes", ...]`）。
-- 入力は pandas / polars / numpy を受け付ける。列名を項目名に、NaN を欠測に。numpy の場合は `item_names=` で指定。
+- 入力は pandas / polars / numpy を受け付ける。列名を項目名に、NaN を欠測に。numpy の場合は `item_names=` で指定。項目名と列名は `str` に限る
+  （`str` 以外は `SpecificationError`、#285）。
 - 仕様の誤りは fit の**前**に、どの項目・どのパラメタが悪いかを含むメッセージで `SpecificationError` を投げる。
 - 乱数を使う処理（plausible values など）は `key: jax.Array` を明示的に受け取る（グローバル乱数状態を持たない）。

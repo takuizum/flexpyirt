@@ -113,6 +113,9 @@ res = fit(
 res_cl = fit(spec, df, weights=w, cluster=school, se="sandwich")
 # float32 warmup, then float64 to tol (GPUs; DESIGN §29). res_w.n_warmup_iter counts the warmup.
 res_w = fit(spec, df, method=BAEM(warmup_dtype="float32"))
+# Precision follows JAX's flag: float32 without jax_enable_x64 (res.dtype; DESIGN §44).
+# Experimental: 16-bit E-step products, accumulated in the fit's precision.
+res_h = fit(spec, df, method=BAEM(e_step_dtype="bfloat16"))
 
 # Several starting values estimated together (one batched computation); the best is kept.
 res_ms = fit(spec, df, n_starts=8, key=jax.random.key(0))  # res_ms.starts lists them
@@ -193,7 +196,26 @@ res = fit(spec, df)
 - DESIGN §40.6 lists what works with A and how each feature is defined under testlet dependence.
   `simulate_responses(spec, parameters=bank, dependence={"passage1": 2.0, ...})` simulates from a
   `Model`; `item_information()` of a testlet item is the information of its response alone.
-- The links of B are `"normal"`, `"frank"`, `"gumbel"` and `"survival_gumbel"`. One factor only.
+- The links of B are `"normal"`, `"t"` (degrees of freedom `nu`, fixed; default 5), `"frank"`, `"gumbel"` and
+  `"survival_gumbel"`. One factor, or two with `Model.with_factors(...)` and orthogonal factors
+  (`FactorCopula(n_categories, link=, n_factors=, nu=)`; DESIGN §40.8).
+
+## 6.5 Added after M3 (names only; the implemented signatures are in the API reference)
+- Estimation: `BAEM(squarem=, anderson=, warmup_dtype=, m_step_scale=, asymptote_m_step=)`,
+  `MHRM(...)` (`fit(..., method=MHRM(), key=)`, DESIGN §42), `fit(..., weights=, cluster=,
+  covariates=, n_starts=, start_scale=, key=)`, `Quadrature.qmc()` / `Quadrature.adaptive_qmc()`.
+- Model structure: `Model.with_factors()`, `.with_bifactor()`, `.with_two_tier()`,
+  `.with_exploratory_factors()`, `.with_latent_regression()`, `.with_item_design()`,
+  `.with_copula()`.
+- Exploratory models: `rotate()`, `Rotation`, `Loadings`, `FitResult.loadings()`, `FitResult.rotate()`.
+- Inference: `FitResult.bootstrap()` (`BootstrapResult`), `.wald()`, `.profile_ci()`, `.lagrange()`.
+- `pool_plausible_values()` (Rubin's rules; `PooledEstimate`).
+- `flexpyirt.experimental` (not re-exported at the top level; every call warns with
+  `ExperimentalWarning`): Bayesian estimation by Gibbs sampling (DESIGN §43), `gibbs_probit_2pl`,
+  `gibbs_logistic_2pl`, `gibbs_logistic_rasch`, `gibbs_probit_graded`, `gibbs_probit_3pl`,
+  `gibbs_logistic_3pl`, with `GibbsPriors`, `GibbsResult` and the convergence diagnostics
+  (`rhat`, `ess_bulk`, `ess_tail`, `mcse_mean`, ...). `group=`, `factors=` (also exploratory) and
+  a marginal person step for the one-factor 3PL are included.
 
 ## 7. Main classes and functions
 
@@ -252,7 +274,8 @@ one (DESIGN.md §16.18).
 - Public functions are keyword-only by default (`fit(spec, data, *, group=None, ...)`).
 - String options are typed with `Literal` (`se: Literal["oakes", ...]`).
 - Inputs accept pandas / polars / numpy. Column names become item names and NaN means missing; for
-  numpy, pass `item_names=`.
+  numpy, pass `item_names=`. Item names and column labels must be `str` (non-`str` labels raise
+  `SpecificationError`, #285).
 - Specification errors raise `SpecificationError` **before** fitting, with a message naming the
   offending item and parameter.
 - Anything random (plausible values, ...) takes an explicit `key: jax.Array` (no global random

@@ -1,11 +1,11 @@
 # mirt EM and QMCEM on the 3-D data of the Smolyak design study (DESIGN.md §12, item 6).
 # Exploratory comparison, not a reference for tests:
 #
-#   uv run python -m benchmarks.sparse_grid_study --write-3d-data /tmp/d3.csv
-#   Rscript benchmarks/sparse_grid_mirt.R /tmp/d3.csv
+#   uv run python -m studies.sparse_grid_study --write-3d-data /tmp/d3.csv
+#   Rscript studies/sparse_grid_mirt.R /tmp/d3.csv
 #
 # Prints the estimates (slopes, intercepts, correlations) and logLik of each run, to be compared with
-# the product Gauss-Hermite reference fit of benchmarks/sparse_grid_study.py.
+# the product Gauss-Hermite reference fit of studies/sparse_grid_study.py.
 suppressMessages(library(mirt))
 args <- commandArgs(trailingOnly = TRUE)
 y <- as.matrix(read.csv(args[1], header = FALSE))
