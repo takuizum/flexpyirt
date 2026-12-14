@@ -171,6 +171,7 @@
   "test_scaffold": 5.9,
   "test_screening": 144.7,
   "test_shards": 0.2,
+  "test_somala": 1500.0,
   "test_sparse_grid": 0.4,
   "test_v54_simulate": 149.7,
   "test_wald_profile_ci": 31.8,
