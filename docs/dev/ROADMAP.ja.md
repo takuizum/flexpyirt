@@ -332,6 +332,9 @@
   相関のある因子、プロビットの段階反応モデル。$N$ = 5,000〜10,000（`slow`。手元で通過。夜間の CI で通ったらチェック）。
   3PL での発見: 項目ブロックは大きな $N$ で混合が遅く（ESS は抽出の 3〜15%。§43.22 の周辺化した受検者ステップの前は 3〜12%）、事後平均は MAP から最大 0.25 SE
   ずれる（歪度）ので、照合は最も弱い。
+- [ ] ArviZ: 任意依存 `flexpyirt[arviz]` による `GibbsResult.to_inference_data()`（DESIGN §43.7。ArviZ 0.x では
+  `az.InferenceData`、1.x では `xarray.DataTree`）。上のすべての変種で、往復と、`az.summary` / `az.rhat` / `az.ess` と
+  DESIGN §43.8 の診断の一致が手元で通る（ArviZ 1.x の tail ESS は `stats.ci_prob` を 0.95 にする）。
 
 ## 継続的な作業
 - [ ] GitHub 上の最新の R mirt で照合し、参照値を定期的に確認する（#74）。

@@ -22,6 +22,7 @@
   "test_estep_fastpaths": 133.1,
   "test_experimental_gibbs": 563.2,
   "test_experimental_gibbs_3pl": 1821.2,
+  "test_experimental_gibbs_arviz": 139.2,
   "test_experimental_gibbs_exploratory": 1020.5,
   "test_experimental_gibbs_factors": 1806.5,
   "test_experimental_gibbs_factors_3pl": 2272.5,

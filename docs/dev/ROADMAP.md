@@ -458,6 +458,10 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
   graded model, $N$ = 5,000–10,000 (`slow`; pass locally, checked when they pass in the nightly CI).
   Findings for the 3PL: its item block mixes slowly at large $N$ (ESS 3–15% of the draws; 3–12% before the marginal person step of §43.22) and its
   posterior means sit up to 0.25 SE from the MAP (skewness), so its check is the weakest.
+- [ ] ArviZ: `GibbsResult.to_inference_data()` with the optional extra `flexpyirt[arviz]`
+  (DESIGN §43.7; `az.InferenceData` under ArviZ 0.x, `xarray.DataTree` under 1.x) for every
+  variant above; round trip and agreement of `az.summary` / `az.rhat` / `az.ess` with the
+  diagnostics of DESIGN §43.8 pass locally (ArviZ 1.x's tail ESS needs `stats.ci_prob` 0.95).
 
 ## Ongoing
 - [ ] Validate against the latest R mirt on GitHub, with a scheduled reference check (#74).
