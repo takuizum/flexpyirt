@@ -31,7 +31,7 @@ from flexpyirt.errors import (
 )
 from flexpyirt.items import ItemKernel, NominalKernel
 from flexpyirt.latent import mixture_components, mixture_param_names
-from flexpyirt.method import BAEM, MHRM
+from flexpyirt.method import BAEM, MHRM, SOMALA
 from flexpyirt.model import Model
 from flexpyirt.quadrature import Quadrature
 from flexpyirt.result import FitResult, _is_prng_key
@@ -87,7 +87,7 @@ def fit(
     group: Any = None,
     table: pd.DataFrame | None = None,
     item_names: list[str] | None = None,
-    method: BAEM | MHRM | None = None,
+    method: BAEM | MHRM | SOMALA | None = None,
     quadrature: Quadrature | None = None,
     se: SEMethod | None = "oakes",
     weights: Any = None,
@@ -123,11 +123,13 @@ def fit(
         ``spec``.
     item_names : list of str, optional
         Column names when ``data`` is an array.
-    method : BAEM or MHRM, optional
+    method : BAEM, MHRM or SOMALA, optional
         Estimation method: Bock–Aitkin EM settings (default ``BAEM()``), or :class:`MHRM` for
         Metropolis–Hastings Robbins–Monro estimation (Cai, 2010; DESIGN.md §42), which needs
         ``key`` and supports multidimensional normal models (one or more groups) with 2PL, GRM
-        and GPCM items. With MH-RM, ``quadrature`` is the quadrature of the result (its ``loglik``,
+        and GPCM items, or :class:`SOMALA` for stochastic optimisation by MALA with minibatches
+        (Oka, Chen & Moustaki, 2025; DESIGN.md §44) under the same conditions. With MH-RM and
+        SOMALA, ``quadrature`` is the quadrature of the result (its ``loglik``,
         scores and other methods; default: the product grid for up to 3 factors,
         :meth:`Quadrature.qmc` for 4–5 and :meth:`Quadrature.adaptive_qmc` beyond) and
         ``se`` is ``"louis"`` (the default ``"oakes"`` is read as ``"louis"``) or ``None``.
@@ -135,7 +137,8 @@ def fit(
         Quadrature grid (default: 61 points on [-6, 6] for 1 factor, 31 per dimension for 2
         factors, and 15 per dimension for 3 factors, matching mirt's defaults).
     se : {"oakes", "hessian", "sandwich", "crossprod", "louis"} or None
-        Standard-error method, or ``None`` to skip. ``"louis"`` is only for ``method=MHRM()``:
+        Standard-error method, or ``None`` to skip. ``"louis"`` is only for ``method=MHRM()``
+        and ``method=SOMALA()``:
         Louis' (1982) identity with Monte Carlo averages from the sampler at the estimate.
         ``"oakes"`` (Oakes, 1999) and ``"hessian"`` invert the observed information :math:`H`.
         ``"crossprod"`` inverts the cross-product of the per-pattern scores :math:`B=\sum_p c_p s_p
@@ -188,8 +191,8 @@ def fit(
         Standard deviation :math:`s` of the start perturbations (unconstrained scale).
     key : jax.Array, optional
         JAX PRNG key (e.g. ``jax.random.key(0)``) for the start perturbations; required when
-        ``n_starts > 1``, and for the Metropolis sampler of ``method=MHRM()``. The perturbations
-        and the MH-RM fit are deterministic given ``key``.
+        ``n_starts > 1``, and for the sampler of ``method=MHRM()`` and ``method=SOMALA()``. The
+        perturbations and the stochastic fits are deterministic given ``key``.
     progress : bool, default False
         If ``True``, show the EM iteration, log-likelihood and largest parameter change on
         ``sys.stderr`` while fitting (one line, rewritten in place), then a summary line, and a
@@ -208,7 +211,7 @@ def fit(
     """
     check_x64()
     _progress.check_progress(progress)
-    if isinstance(method, MHRM):
+    if isinstance(method, (MHRM, SOMALA)):
         return _fit_mhrm(
             spec,
             data,
@@ -226,7 +229,10 @@ def fit(
             progress=progress,
         )
     if se == "louis":
-        raise SpecificationError("se='louis' is the MH-RM information; use it with method=MHRM().")
+        raise SpecificationError(
+            "se='louis' is the information of the stochastic methods; use it with method=MHRM() "
+            "or method=SOMALA()."
+        )
     if se is not None and se not in _SE_METHODS:
         raise SpecificationError(
             f"Unknown se={se!r}; use 'oakes', 'hessian', 'sandwich', 'crossprod' or None "
@@ -388,7 +394,7 @@ def _fit_mhrm(
     spec: Model,
     data: Any,
     *,
-    method: MHRM,
+    method: MHRM | SOMALA,
     group: Any,
     table: pd.DataFrame | None,
     item_names: list[str] | None,
@@ -401,8 +407,11 @@ def _fit_mhrm(
     key: Any,
     progress: bool,
 ) -> FitResult:
-    """Fit by MH-RM (DESIGN.md §42); ``se="oakes"`` (the default of fit) means ``"louis"``."""
-    from flexpyirt import _mhrm
+    """Fit by MH-RM (DESIGN.md §42) or SOMALA (§44).
+
+    ``se="oakes"`` (the default of fit) means ``"louis"``.
+    """
+    from flexpyirt import _mhrm, _somala
 
     if se == "oakes":
         se = "louis"
@@ -416,10 +425,21 @@ def _fit_mhrm(
         cluster=cluster,
         covariates=covariates,
     )
-    _mhrm.check_mhrm(spec, prep, n_starts=n_starts, se=se, key=key)
+    _mhrm.check_mhrm(spec, prep, n_starts=n_starts, se=se, key=key, name=type(method).__name__)
     free_rows = prep.table[prep.table["free"]].drop_duplicates("free_id")
     eta0 = np.zeros(int(free_rows["free_id"].max()) + 1 if len(free_rows) else 0)
     eta0[free_rows["free_id"].to_numpy(dtype=int)] = free_rows["value"].to_numpy(dtype=float)
+    if isinstance(method, SOMALA):
+        return _somala.fit_somala(
+            spec,
+            prep,
+            method=method,
+            quadrature=quadrature,
+            se=se,
+            eta0=eta0,
+            key=key,
+            progress=progress,
+        )
     return _mhrm.fit_mhrm(
         spec,
         prep,

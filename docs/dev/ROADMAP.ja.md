@@ -268,6 +268,17 @@
 - [ ] 多母集団の MH-RM（#215。群ごとの項目パラメタと潜在分布）。V90 で mirt `multipleGroup(method = "MHRM")` と EM と
   照合。正規でない潜在分布は対象外のまま（mirt の MH-RM が受け付けず、参照がない）。
 
+## MALA とミニバッチによる確率的最適化（DESIGN §44）
+各項目は、照合が夜間の CI で通ってからチェックする。
+- [ ] `MHRM(sampler="mala")`: 受検者の特性の Metropolis-adjusted Langevin サンプラーを MH-RM の選択肢として加える
+  （Oka, Chen & Moustaki, 2025）。V96a（カーネルを式と格子上の事後分布と照合）と V96b（BA-EM との一致）。
+- [ ] `fit(..., method=SOMALA(batch_size=...), key=)`: MALA の抽出、全受検者またはミニバッチでの対角の前処理つきの
+  確率的勾配の更新、Polyak–Ruppert 平均、Louis の SE。対象のモデルは MH-RM と同じ。V96c〜f（$D=2$ で BA-EM、
+  $D=6$ で厳密な分解、V74c と V78c の mirt の参照値）。
+- [ ] 因子数と $N$ を増やしたときの MH-RM との速さの比較（DESIGN §44.9 (g)）と、§44.10 の未決事項（論文の
+  スケール、SE に対する相対的な停止規則、ミニバッチに利点が残るか）。
+- [ ] SOMALA の推定結果での `bootstrap()` と `profile_ci()`（§42.9 と同じ形）。
+
 ## ギブスサンプリング（試験的。DESIGN §43）
 §43 の項目 9 と V95 が CI で通るまで `flexpyirt.experimental` に置く。
 - [ ] 段階 A: プロビット 2PL のギブスサンプラー（Albert, 1992）と、位置・尺度の尾根に沿った群移動（Liu & Sabatti,

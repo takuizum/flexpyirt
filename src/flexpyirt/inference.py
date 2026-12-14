@@ -22,7 +22,7 @@ from flexpyirt import _core
 from flexpyirt._compile import LATENT_ITEM, TABLE_COLUMNS, Prepared, compile_problem, prepare
 from flexpyirt._precision import check_x64
 from flexpyirt.errors import ConvergenceWarning, FlexpyirtWarning, SpecificationError
-from flexpyirt.method import BAEM, MHRM
+from flexpyirt.method import BAEM, MHRM, SOMALA
 from flexpyirt.result import FitResult
 
 __all__ = ["free_parameter_labels", "profile_ci", "wald"]
@@ -337,6 +337,11 @@ def profile_ci(
         cluster=cluster,
     )
     design = weights is not None or cluster is not None
+    if isinstance(res._method, SOMALA):
+        raise SpecificationError(
+            "profile_ci() is not available for a SOMALA fit yet; refit with method=MHRM() or "
+            "method=BAEM() first."
+        )
     if isinstance(res._method, MHRM):
         # The profile of the marginal likelihood on the result's quadrature (the one its loglik
         # uses), maximized by BA-EM: deterministic, unlike MH-RM refits (DESIGN.md §42.9).

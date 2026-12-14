@@ -31,7 +31,7 @@ from flexpyirt._compile import (
 )
 from flexpyirt._precision import check_x64
 from flexpyirt.errors import FlexpyirtWarning, SpecificationError
-from flexpyirt.method import MHRM
+from flexpyirt.method import MHRM, SOMALA
 from flexpyirt.result import _HTML_STYLE, FitResult, _frame_to_html_table, _is_prng_key
 
 __all__ = ["BootstrapKind", "BootstrapResult", "bootstrap"]
@@ -447,6 +447,11 @@ def bootstrap(
         raise SpecificationError("bootstrap() does not support bifactor and two-tier models yet.")
 
     spec = res._model
+    if isinstance(res._method, SOMALA):
+        raise SpecificationError(
+            "bootstrap() is not available for a SOMALA fit yet; refit with method=MHRM() or "
+            "method=BAEM() first."
+        )
     if isinstance(res._method, MHRM):
         return _mhrm_bootstrap(
             res,

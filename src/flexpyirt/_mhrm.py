@@ -1,7 +1,8 @@
 r"""Metropolis–Hastings Robbins–Monro estimation (Cai, 2010; DESIGN.md §42).
 
-The latent traits :math:`\boldsymbol\Theta` are imputed by random-walk Metropolis, one chain per
-person, and the parameters move by stochastic Newton steps on the complete-data log-likelihood
+The latent traits :math:`\boldsymbol\Theta` are imputed by random-walk Metropolis (or MALA,
+DESIGN.md §44), one chain per person, and the parameters move by stochastic Newton steps on the
+complete-data log-likelihood
 
 .. math::
     \ell(\boldsymbol\eta;\mathbf Y,\boldsymbol\Theta)=\sum_i\Big[\sum_j\log P_j(y_{ij}\mid
@@ -32,7 +33,7 @@ from flexpyirt._compile import Prepared
 from flexpyirt.errors import ConvergenceWarning, FlexpyirtWarning, SpecificationError
 
 if TYPE_CHECKING:
-    from flexpyirt.method import MHRM
+    from flexpyirt.method import MHRM, SOMALA
     from flexpyirt.model import Model
     from flexpyirt.quadrature import Quadrature
     from flexpyirt.result import FitResult
@@ -43,6 +44,8 @@ __all__ = ["check_mhrm", "fit_mhrm"]
 _ITEM_MODELS = ("2PL", "GRM", "GPCM")
 # Metropolis steps at the starting values before stage I, with proposal tuning.
 _WARMUP_STEPS = 50
+# Starting proposal scale of the random walk and step size of MALA, before tuning.
+_INITIAL_SCALE = {"random_walk": 1.0, "mala": 0.1}
 # Largest number of step halvings of an infeasible update.
 _MAX_HALVINGS = 10
 # Consecutive stage-III cycles below tol for convergence (mirt).
@@ -106,7 +109,7 @@ class _Latent:
 @partial(
     jax.tree_util.register_dataclass,
     data_fields=["blocks", "latent", "y", "group", "lower", "upper"],
-    meta_fields=["n_free", "n_mh_steps"],
+    meta_fields=["n_free", "n_mh_steps", "sampler"],
 )
 @dataclass(frozen=True)
 class _Static:
@@ -120,9 +123,12 @@ class _Static:
     upper: Array  # (n_free,)
     n_free: int
     n_mh_steps: int
+    sampler: str = "random_walk"
 
 
-def _build(model: Model, prep: Prepared, n_free: int, n_mh_steps: int) -> _Static:
+def _build(
+    model: Model, prep: Prepared, n_free: int, n_mh_steps: int, sampler: str = "random_walk"
+) -> _Static:
     """Collect the arrays of :class:`_Static` from the parameter table."""
     table = prep.table
     blocks = []
@@ -173,6 +179,7 @@ def _build(model: Model, prep: Prepared, n_free: int, n_mh_steps: int) -> _Stati
         upper=jnp.asarray(upper),
         n_free=n_free,
         n_mh_steps=n_mh_steps,
+        sampler=sampler,
     )
 
 
@@ -282,6 +289,92 @@ def _metropolis(
         0, n_steps, step, (theta, logp, scale, jnp.asarray(0.0, dtype=theta.dtype))
     )
     return theta, rate, scale
+
+
+def _mala(
+    st: _Static,
+    key: Array,
+    theta: Array,
+    eta: Array,
+    scale: Array,
+    tune: Array,
+    target: float,
+    n_steps: int,
+) -> tuple[Array, Array, Array]:
+    r"""Metropolis-adjusted Langevin algorithm, one chain per person (DESIGN.md §44.2).
+
+    With :math:`\ell_i` the person's complete-data log-likelihood and step size :math:`h`
+    (``scale``), the proposal is the Euler–Maruyama step of the Langevin diffusion (Roberts &
+    Tweedie, 1996; Oka, Chen & Moustaki, 2025, equations 14–17)
+
+    .. math::
+        \boldsymbol\theta^*=\boldsymbol\theta+h\nabla\ell_i(\boldsymbol\theta)
+        +\sqrt{2h}\,\mathbf z,\qquad \mathbf z\sim N(\mathbf 0,\mathbf I),
+
+    accepted with probability :math:`\min(1,\alpha)`,
+
+    .. math::
+        \log\alpha=\ell_i(\boldsymbol\theta^*)-\ell_i(\boldsymbol\theta)
+        -\frac{\lVert\boldsymbol\theta-\boldsymbol\theta^*-h\nabla\ell_i(\boldsymbol\theta^*)
+        \rVert^2}{4h}+\frac{\lVert\boldsymbol\theta^*-\boldsymbol\theta-h\nabla\ell_i(
+        \boldsymbol\theta)\rVert^2}{4h}.
+
+    Persons are independent given ``eta``, so the gradient of :math:`\sum_i\ell_i` in
+    ``theta`` holds every person's gradient. With ``tune``, the step size is updated after
+    every step by :math:`h\leftarrow h\exp(a-a^*)`. Returns ``(theta, acceptance of the last
+    step, step size)``, as :func:`_metropolis`.
+    """
+
+    def value_and_grad(th: Array) -> tuple[Array, Array]:
+        def total(x: Array) -> tuple[Array, Array]:
+            lp = _person_logjoint(st, x, eta)
+            return jnp.sum(lp), lp
+
+        (_, lp), grad = jax.value_and_grad(total, has_aux=True)(th)
+        return lp, grad
+
+    logp, grad = value_and_grad(theta)
+
+    def step(
+        k: int, carry: tuple[Array, Array, Array, Array, Array]
+    ) -> tuple[Array, Array, Array, Array, Array]:
+        th, lp, g, h, _ = carry
+        k_prop, k_acc = jax.random.split(jax.random.fold_in(key, k))
+        noise = jnp.sqrt(2.0 * h) * jax.random.normal(k_prop, th.shape, dtype=th.dtype)
+        cand = th + h * g + noise
+        lp_cand, g_cand = value_and_grad(cand)
+        forward = -jnp.sum(noise**2, axis=-1) / (4.0 * h)
+        backward = -jnp.sum((th - cand - h * g_cand) ** 2, axis=-1) / (4.0 * h)
+        log_alpha = lp_cand - lp + backward - forward
+        log_u = jnp.log(jax.random.uniform(k_acc, lp.shape, dtype=lp.dtype))
+        finite = jnp.isfinite(lp_cand) & jnp.all(jnp.isfinite(g_cand), axis=-1)
+        accept = finite & (log_u < log_alpha)
+        rate = jnp.mean(accept.astype(th.dtype))
+        th = jnp.where(accept[:, None], cand, th)
+        lp = jnp.where(accept, lp_cand, lp)
+        g = jnp.where(accept[:, None], g_cand, g)
+        h = jnp.where(tune, h * jnp.exp(rate - target), h)
+        return th, lp, g, h, rate
+
+    theta, _, _, scale, rate = jax.lax.fori_loop(
+        0, n_steps, step, (theta, logp, grad, scale, jnp.asarray(0.0, dtype=theta.dtype))
+    )
+    return theta, rate, scale
+
+
+def _draw(
+    st: _Static,
+    key: Array,
+    theta: Array,
+    eta: Array,
+    scale: Array,
+    tune: Array,
+    target: float,
+    n_steps: int,
+) -> tuple[Array, Array, Array]:
+    """Advance the person chains with the sampler of ``st`` (random walk or MALA)."""
+    sampler = _mala if st.sampler == "mala" else _metropolis
+    return sampler(st, key, theta, eta, scale, tune, target, n_steps)
 
 
 def _item_loglik(kernel: Any, params: Array, y: Array, theta: Array, member: Array) -> Array:
@@ -412,7 +505,7 @@ def _cycle(
     :math:`\boldsymbol\eta\leftarrow\boldsymbol\eta+\gamma\boldsymbol\Gamma^{-1}\mathbf s`.
     Returns ``(eta, theta, scale, Gamma, acceptance, complete loglik, halvings)``.
     """
-    theta, rate, scale = _metropolis(st, key, theta, eta, scale, tune, target, st.n_mh_steps)
+    theta, rate, scale = _draw(st, key, theta, eta, scale, tune, target, st.n_mh_steps)
     cll, grad, hess = complete_derivatives(st, theta, eta)
     gamma_rm = gamma_mat + gain * (hess - gamma_mat)
     step = jnp.where(
@@ -424,7 +517,7 @@ def _cycle(
     return new, theta, scale, jnp.where(robbins_monro, gamma_rm, hess), rate, cll, h
 
 
-_warmup = jax.jit(_metropolis, static_argnames=("target", "n_steps"))
+_warmup = jax.jit(_draw, static_argnames=("target", "n_steps"))
 _feasible_jit = jax.jit(_feasible)
 
 
@@ -448,9 +541,7 @@ def _louis(
         k: int, carry: tuple[Array, Array, Array, Array, Array]
     ) -> tuple[Array, Array, Array, Array, Array]:
         th, h_sum, s_sum, ss_sum, acc = carry
-        th, rate, _ = _metropolis(
-            st, jax.random.fold_in(key, k), th, eta, scale, no, 0.0, st.n_mh_steps
-        )
+        th, rate, _ = _draw(st, jax.random.fold_in(key, k), th, eta, scale, no, 0.0, st.n_mh_steps)
         _, _, hess = complete_derivatives(st, th, eta)
         s = person_scores(st, th, eta)
         return th, h_sum + hess, s_sum + s, ss_sum + s.T @ s, acc + rate
@@ -463,40 +554,48 @@ def _louis(
     return 0.5 * (info + info.T), acc / n_cycles
 
 
-def check_mhrm(model: Model, prep: Prepared, *, n_starts: int, se: str | None, key: Any) -> None:
-    """Raise for options MH-RM does not support (DESIGN.md §42.1)."""
+def check_mhrm(
+    model: Model,
+    prep: Prepared,
+    *,
+    n_starts: int,
+    se: str | None,
+    key: Any,
+    name: str = "MHRM",
+) -> None:
+    """Raise for options MH-RM (and SOMALA, ``name``) does not support (DESIGN.md §42.1)."""
     from flexpyirt.result import _is_prng_key
 
     if not model.is_multidimensional or model.is_reduced:
         raise SpecificationError(
-            "MHRM is for exploratory and confirmatory multidimensional models (not "
+            f"{name} is for exploratory and confirmatory multidimensional models (not "
             "unidimensional, bifactor or two-tier models; DESIGN.md §42)."
         )
     if model.is_davidian or model.is_mixture or model.is_empirical_histogram:
-        raise SpecificationError("MHRM supports a normal latent distribution only.")
+        raise SpecificationError(f"{name} supports a normal latent distribution only.")
     if model.has_item_design or model.has_latent_regression:
-        raise SpecificationError("MHRM does not support item designs or latent regressions.")
+        raise SpecificationError(f"{name} does not support item designs or latent regressions.")
     bad = sorted({m.name for _, m in model.items if m.name not in _ITEM_MODELS})
     if bad:
         raise SpecificationError(
-            f"MHRM supports the item models {', '.join(_ITEM_MODELS)}; got {', '.join(bad)}."
+            f"{name} supports the item models {', '.join(_ITEM_MODELS)}; got {', '.join(bad)}."
         )
     if prep.weights is not None or prep.cluster is not None:
-        raise SpecificationError("MHRM does not support weights or clusters.")
+        raise SpecificationError(f"{name} does not support weights or clusters.")
     if prep.covariates is not None:
-        raise SpecificationError("MHRM does not support covariates.")
+        raise SpecificationError(f"{name} does not support covariates.")
     if n_starts != 1:
-        raise SpecificationError("MHRM does not support n_starts > 1.")
+        raise SpecificationError(f"{name} does not support n_starts > 1.")
     if se not in (None, "louis"):
         raise SpecificationError(
-            f"MHRM supports se='louis' (the Louis information from the sampler) or None, "
+            f"{name} supports se='louis' (the Louis information from the sampler) or None, "
             f"got se={se!r}."
         )
     if any(p is not None for p in prep.table.loc[prep.table["free"], "prior"]):
-        raise SpecificationError("MHRM does not support priors yet.")
+        raise SpecificationError(f"{name} does not support priors yet.")
     if not _is_prng_key(key):
         raise SpecificationError(
-            "fit(method=MHRM()) needs a JAX PRNG key for the Metropolis sampler "
+            f"fit(method={name}()) needs a JAX PRNG key for the sampler "
             "(e.g. key=jax.random.key(0))."
         )
 
@@ -535,18 +634,16 @@ def fit_mhrm(
     progress: bool = False,
 ) -> FitResult:
     """Fit ``model`` by MH-RM (DESIGN.md §42) and return a :class:`FitResult`."""
-    from flexpyirt.result import FitResult
-
-    table = prep.table
     n_free = int(eta0.shape[0])
-    st = _build(model, prep, n_free, method.n_mh_steps)
+    st = _build(model, prep, n_free, method.n_mh_steps, method.sampler)
+    assert method.target_acceptance is not None  # filled by MHRM.__post_init__
     target = float(method.target_acceptance)
     gain0 = float(method.initial_gain)
 
     k_warm, k_fit, k_se = jax.random.split(key, 3)
     eta = jnp.asarray(np.asarray(eta0, dtype=float))
     theta = jnp.zeros((st.y.shape[0], model.n_factors), dtype=eta.dtype)
-    scale = jnp.asarray(1.0, dtype=eta.dtype)
+    scale = jnp.asarray(_INITIAL_SCALE[method.sampler], dtype=eta.dtype)
     if not bool(_feasible_jit(st, theta, eta)):
         raise SpecificationError("The starting values give a non-finite complete-data likelihood.")
     theta, _, scale = _warmup(
@@ -629,13 +726,72 @@ def fit_mhrm(
             ConvergenceWarning,
             stacklevel=3,
         )
+    hist = pd.DataFrame(
+        history,
+        columns=[
+            "iter",
+            "stage",
+            "gain",
+            "acceptance",
+            "proposal_scale",
+            "complete_loglik",
+            "max_change",
+            "safeguard",
+        ],
+    )
+    return finish(
+        model,
+        prep,
+        st,
+        eta=eta,
+        theta=theta,
+        scale=scale,
+        se=se,
+        key=k_se,
+        n_se_cycles=method.n_se_cycles,
+        quadrature=quadrature,
+        history=hist,
+        converged=converged,
+        method=method,
+        progress=progress,
+    )
+
+
+def finish(
+    model: Model,
+    prep: Prepared,
+    st: _Static,
+    *,
+    eta: Array,
+    theta: Array,
+    scale: Array,
+    se: str | None,
+    key: Array,
+    n_se_cycles: int,
+    quadrature: Quadrature | None,
+    history: pd.DataFrame,
+    converged: bool,
+    method: MHRM | SOMALA,
+    progress: bool,
+) -> FitResult:
+    """Build the result of a stochastic fit from its estimate (DESIGN.md §42.4–42.6).
+
+    Reflects an exploratory solution (the chains with it), computes the Louis standard errors
+    with the sampler of ``st`` at the fixed estimate, evaluates the log-likelihood on the
+    result's quadrature and fills the common columns of ``history`` (which holds ``iter``,
+    ``max_change``, ``safeguard`` and the method's own columns). Shared by MH-RM and SOMALA.
+    """
+    from flexpyirt.result import FitResult
+
+    table = prep.table
+    n_free = st.n_free
     eta_np = np.asarray(eta)
     if model.exploratory:
         from flexpyirt._adaptive import _slope_signs
         from flexpyirt.fit import _reflect_exploratory, _warn_weak_anchors
 
         reflected = _reflect_exploratory(eta_np, table, model)
-        _warn_weak_anchors(reflected, table, model, stacklevel=4)
+        _warn_weak_anchors(reflected, table, model, stacklevel=5)
         flip = np.where(
             _slope_signs(eta_np, table, model) * _slope_signs(reflected, table, model) < 0,
             -1.0,
@@ -649,8 +805,8 @@ def fit_mhrm(
     se_values = np.full(n_free, np.nan)
     if se == "louis" and n_free > 0:
         with _progress.progress_line("Standard errors (louis)", enabled=progress) as se_line:
-            se_line.update(f"{method.n_se_cycles} cycles", force=True)
-            info, _ = _louis(st, k_se, theta, eta, scale, n_cycles=method.n_se_cycles)
+            se_line.update(f"{n_se_cycles} cycles", force=True)
+            info, _ = _louis(st, key, theta, eta, scale, n_cycles=n_se_cycles)
             info_np = np.asarray(info)
             try:
                 vcov = np.linalg.inv(info_np)
@@ -663,7 +819,7 @@ def fit_mhrm(
                 warnings.warn(
                     "The Louis information is not positive definite; standard errors are NaN.",
                     FlexpyirtWarning,
-                    stacklevel=3,
+                    stacklevel=4,
                 )
                 vcov = None
             se_line.close("done")
@@ -684,37 +840,12 @@ def fit_mhrm(
 
     _warn_heywood(params, model)
 
-    hist = pd.DataFrame(
-        history,
-        columns=[
-            "iter",
-            "stage",
-            "gain",
-            "acceptance",
-            "proposal_scale",
-            "complete_loglik",
-            "max_change",
-            "safeguard",
-        ],
-    )
+    hist = history.copy()
     hist["loglik"] = np.nan
     hist["log_posterior"] = np.nan
     hist["em_evaluations"] = hist["iter"]
-    hist = hist[
-        [
-            "iter",
-            "loglik",
-            "log_posterior",
-            "max_change",
-            "em_evaluations",
-            "safeguard",
-            "stage",
-            "gain",
-            "acceptance",
-            "proposal_scale",
-            "complete_loglik",
-        ]
-    ]
+    common = ["iter", "loglik", "log_posterior", "max_change", "em_evaluations", "safeguard"]
+    hist = hist[common + [c for c in history.columns if c not in common]]
     n_iter = len(hist)
     return FitResult(
         parameters=params,

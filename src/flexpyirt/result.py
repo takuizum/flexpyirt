@@ -43,7 +43,7 @@ from flexpyirt.latent import (
     mixture_components,
     mixture_param_names,
 )
-from flexpyirt.method import BAEM, MHRM
+from flexpyirt.method import BAEM, MHRM, SOMALA
 from flexpyirt.quadrature import MAX_FACTORS, Quadrature
 
 if TYPE_CHECKING:
@@ -364,7 +364,7 @@ class FitResult:
     _model: Model = field(repr=False)
     _eta: np.ndarray = field(repr=False)
     _quadrature: Quadrature = field(repr=False)
-    _method: BAEM | MHRM = field(default_factory=BAEM, repr=False)
+    _method: BAEM | MHRM | SOMALA = field(default_factory=BAEM, repr=False)
     _eh_weights: np.ndarray | None = field(default=None, repr=False)
     _sum_weights: float | None = field(default=None, repr=False)
     _n_clusters: int | None = field(default=None, repr=False)
@@ -462,10 +462,11 @@ class FitResult:
         return self._method
 
     def _require_em(self, what: str) -> None:
-        """Raise for methods that refit, on an MH-RM result (DESIGN.md §42.6)."""
-        if isinstance(self._method, MHRM):
+        """Raise for methods that refit, on an MH-RM or SOMALA result (DESIGN.md §42.6)."""
+        if isinstance(self._method, (MHRM, SOMALA)):
+            name = "an MH-RM" if isinstance(self._method, MHRM) else "a SOMALA"
             raise SpecificationError(
-                f"{what} refits the model and is not available for an MH-RM fit yet; refit with "
+                f"{what} refits the model and is not available for {name} fit yet; refit with "
                 "method=BAEM() first."
             )
 
@@ -2481,6 +2482,8 @@ class FitResult:
                 counts = sorted(self.history["stage"].value_counts().items())
                 detail = " (" + ", ".join(f"stage {k}: {v}" for k, v in counts) + ")"
             return f"MH-RM {status.lower()} after {self.n_iter} cycles{detail}"
+        if isinstance(self._method, SOMALA):
+            return f"SOMALA {status.lower()} after {self.n_iter} epochs"
         evals = f"{self.n_em_evaluations} EM evaluations"
         if self.n_safeguards > 0:
             # n_safeguards counts restarts under Anderson acceleration (DESIGN.md §15.50).

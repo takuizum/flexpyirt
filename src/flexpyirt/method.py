@@ -7,7 +7,7 @@ from typing import Literal
 
 from flexpyirt.errors import SpecificationError
 
-__all__ = ["BAEM", "MHRM"]
+__all__ = ["BAEM", "MHRM", "SOMALA"]
 
 
 @dataclass(frozen=True)
@@ -171,11 +171,18 @@ class MHRM:
         Gain :math:`\gamma_0` of stages I and II.
     n_mh_steps : int
         Metropolis steps per person and cycle (mirt ``MHDRAWS``).
-    target_acceptance : float
+    target_acceptance : float, optional
         Acceptance rate the proposal scale :math:`c` is tuned towards in stage I, by
-        :math:`c\leftarrow c\exp(a-a^*)`; :math:`c` is fixed from stage II on.
+        :math:`c\leftarrow c\exp(a-a^*)`; :math:`c` is fixed from stage II on. The default is
+        0.3 for the random walk and 0.574 for MALA (Roberts & Rosenthal, 1998).
     n_se_cycles : int
         Cycles at the fixed estimate for the Louis (1982) information of ``se="louis"``.
+    sampler : {"random_walk", "mala"}
+        Sampler of the latent traits. ``"mala"`` is the Metropolis-adjusted Langevin algorithm
+        (Roberts & Tweedie, 1996; Oka, Chen & Moustaki, 2025; DESIGN.md §44): the proposal
+        :math:`\boldsymbol\theta^*=\boldsymbol\theta+h\nabla\ell_i(\boldsymbol\theta)+\sqrt{2h}\,
+        \mathbf z` follows the gradient of the person's complete-data log-likelihood, and the
+        tuned scale is the step size :math:`h`. The parameter updates are the same.
     """
 
     n_burn_in: int = 150
@@ -185,8 +192,9 @@ class MHRM:
     gain: tuple[float, float] = (0.1, 0.75)
     initial_gain: float = 0.2
     n_mh_steps: int = 5
-    target_acceptance: float = 0.3
+    target_acceptance: float | None = None
     n_se_cycles: int = 1000
+    sampler: Literal["random_walk", "mala"] = "random_walk"
 
     def __post_init__(self) -> None:
         """Validate settings."""
@@ -204,7 +212,115 @@ class MHRM:
         object.__setattr__(self, "gain", (float(gain[0]), float(gain[1])))
         if not 0 < self.initial_gain <= 1:
             raise SpecificationError(f"initial_gain must be in (0, 1], got {self.initial_gain}.")
-        if not 0 < self.target_acceptance < 1:
+        _resolve_sampler(self)
+
+
+@dataclass(frozen=True)
+class SOMALA:
+    r"""Settings of stochastic optimisation by MALA with minibatches (DESIGN.md §44).
+
+    The algorithm of Oka, Chen & Moustaki (2025): the latent traits are drawn by the
+    Metropolis-adjusted Langevin algorithm (Roberts & Tweedie, 1996) and the parameters move
+    along a first-order stochastic gradient of the complete-data log-likelihood. For a batch
+    :math:`S` of ``batch_size`` persons, only those persons' traits are redrawn and
+
+    .. math::
+        \boldsymbol\eta\leftarrow\boldsymbol\eta+\frac{\gamma_t}{B}\operatorname{clip}\Big(
+        \mathbf c^{-1}\odot\frac1n\sum_{i\in S}\nabla_{\boldsymbol\eta}\ell_i(
+        \boldsymbol\theta_i;\boldsymbol\eta),\pm1\Big),\qquad\gamma_t=g_1\,t^{-g_2},
+
+    where :math:`t` counts epochs (passes over the persons), :math:`B` is the number of batches
+    of an epoch and :math:`\mathbf c` is a running diagonal of the complete-data information
+    per person. The estimate is the Polyak–Ruppert average (Polyak & Juditsky, 1992; Ruppert,
+    1988) of the iterates of the last ``n_average`` epochs. With ``batch_size=None`` every
+    person is in the batch (the paper's SOMALA); an integer gives its doubly stochastic variant
+    (D-SOMALA). A fit needs a JAX PRNG key and is deterministic given it. The scaling of the
+    step (the batch mean, the diagonal :math:`\mathbf c` and the division by :math:`B`) differs
+    from the paper's (DESIGN.md §44.4).
+
+    Parameters
+    ----------
+    batch_size : int, optional
+        Persons per parameter update; ``None`` uses all of them.
+    n_burn_in : int
+        Epochs at the start during which the MALA step size is tuned; they are not averaged.
+    max_epochs : int
+        Maximum epochs after the burn-in.
+    tol : float
+        The fit stops when the largest absolute difference between the parameter means of
+        adjacent windows of ``window`` epochs is below ``tol`` ``n_consecutive`` times in a row.
+    window : int
+        Epochs per window of the stopping rule.
+    n_consecutive : int
+        Consecutive windows below ``tol`` for convergence.
+    n_average : int, optional
+        Epochs averaged into the estimate; the default is two windows.
+    gain : tuple of float
+        :math:`(g_1, g_2)` of the gain :math:`\gamma_t=g_1t^{-g_2}` of an epoch;
+        :math:`g_2\in(1/2, 1]` (0.51 after Zhang & Chen, 2022).
+    n_steps : int
+        MALA steps per person in a batch.
+    step_size : float, optional
+        MALA step size :math:`h`. By default it starts at 0.1 and is tuned towards
+        ``target_acceptance`` during the warm-up and burn-in by
+        :math:`h\leftarrow h\exp(a-a^*)`, and is fixed afterwards.
+    target_acceptance : float, optional
+        Acceptance rate :math:`a^*`; 0.574 by default (Roberts & Rosenthal, 1998).
+    n_se_cycles : int
+        Cycles at the fixed estimate for the Louis (1982) information of ``se="louis"``.
+    """
+
+    batch_size: int | None = None
+    n_burn_in: int = 50
+    max_epochs: int = 2000
+    tol: float = 0.05
+    window: int = 50
+    n_consecutive: int = 3
+    n_average: int | None = None
+    gain: tuple[float, float] = (1.0, 0.51)
+    n_steps: int = 1
+    step_size: float | None = None
+    target_acceptance: float | None = None
+    n_se_cycles: int = 1000
+
+    def __post_init__(self) -> None:
+        """Validate settings."""
+        if self.n_average is None:
+            object.__setattr__(self, "n_average", 2 * self.window)
+        names = ["n_burn_in", "max_epochs", "window", "n_consecutive", "n_average", "n_steps"]
+        names.append("n_se_cycles")
+        if self.batch_size is not None:
+            names.append("batch_size")
+        for name in names:
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise SpecificationError(f"{name} must be a positive integer, got {value!r}.")
+        if not self.tol > 0:
+            raise SpecificationError(f"tol must be positive, got {self.tol}.")
+        gain = tuple(self.gain)
+        if len(gain) != 2 or not gain[0] > 0 or not 0.5 < gain[1] <= 1.0:
             raise SpecificationError(
-                f"target_acceptance must be in (0, 1), got {self.target_acceptance}."
+                f"gain must be (g1, g2) with g1 > 0 and 0.5 < g2 <= 1, got {self.gain!r}."
             )
+        object.__setattr__(self, "gain", (float(gain[0]), float(gain[1])))
+        if self.step_size is not None and not self.step_size > 0:
+            raise SpecificationError(f"step_size must be positive, got {self.step_size}.")
+        _resolve_sampler(self)
+
+
+#: Default acceptance rates: the random walk (mirt keeps 0.3–0.4) and MALA (Roberts &
+#: Rosenthal, 1998).
+_TARGET_ACCEPTANCE = {"random_walk": 0.3, "mala": 0.574}
+
+
+def _resolve_sampler(method: MHRM | SOMALA) -> None:
+    """Validate ``sampler`` and fill the sampler's default ``target_acceptance``."""
+    sampler = getattr(method, "sampler", "mala")
+    if sampler not in _TARGET_ACCEPTANCE:
+        raise SpecificationError(f"sampler must be 'random_walk' or 'mala', got {sampler!r}.")
+    target = method.target_acceptance
+    if target is None:
+        target = _TARGET_ACCEPTANCE[sampler]
+    if not 0 < target < 1:
+        raise SpecificationError(f"target_acceptance must be in (0, 1), got {target}.")
+    object.__setattr__(method, "target_acceptance", float(target))
