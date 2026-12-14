@@ -331,7 +331,7 @@ def test_independent_batches_fit() -> None:
     assert float(np.max(np.abs(difference))) < 0.1
     assert abs(fresh.loglik - cut.loglik) < 1.0
     loaded = FitResult.from_json(fresh.to_json())
-    assert loaded._method.batch_sampling == "independent"
+    assert loaded._method == replace(settings, batch_sampling="independent")
     assert json.loads(fresh.to_json())["method"]["batch_sampling"] == "independent"
 
 
