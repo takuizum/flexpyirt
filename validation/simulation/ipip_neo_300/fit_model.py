@@ -4,10 +4,10 @@
     python fit_model.py ipip300_30k.npz out/full --method somala --batch 0
     python fit_model.py ipip300_30k.npz out/mhrm --method mhrm
 
-An experiment for DESIGN.md §45.9 (g), not a supported use: ``with_factors()`` is capped at 9
+An experiment for DESIGN.md §46.9 (g), not a supported use: ``with_factors()`` is capped at 9
 factors, and the cap is lifted here. The estimates and the history are written to
 ``<out>.params.csv`` and ``<out>.history.csv``. The log-likelihood is not evaluated unless
-``--loglik importance`` is given (DESIGN.md §45.13; the adaptive-QMC evaluation in 30 dimensions
+``--loglik importance`` is given (DESIGN.md §46.13; the adaptive-QMC evaluation in 30 dimensions
 did not finish in 10 minutes for 30,000 persons on 8 cores).
 """
 

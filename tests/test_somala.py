@@ -1,4 +1,4 @@
-"""V97: stochastic optimisation by MALA with minibatches (DESIGN.md §45).
+"""V97: stochastic optimisation by MALA with minibatches (DESIGN.md §46).
 
 mirt has neither MALA nor minibatches, so the estimates are compared, not the algorithm: with
 BA-EM on product grids, with an exact factorization into unidimensional fits, and with the
@@ -262,7 +262,7 @@ def test_an_epoch_is_its_updates_in_turn() -> None:
 
 
 def test_an_infeasible_step_is_halved() -> None:
-    """A step that would leave the bounds is halved on the batch (DESIGN.md §45.6)."""
+    """A step that would leave the bounds is halved on the batch (DESIGN.md §46.6)."""
     data = _two_factor_data().iloc[:100]
     model = _confirmatory(list(data.columns))
     st, eta0 = _mala_static(model, data)
@@ -291,7 +291,7 @@ def test_an_infeasible_step_is_halved() -> None:
 
 
 def test_batches_of_an_epoch() -> None:
-    """The two ways of drawing the batches (DESIGN.md §45.5)."""
+    """The two ways of drawing the batches (DESIGN.md §46.5)."""
     key = jax.random.key(3)
     cut = np.asarray(_somala.draw_batches(key, 130, 60, "permutation"))
     np.testing.assert_array_equal(
@@ -336,7 +336,7 @@ def test_independent_batches_fit() -> None:
 
 
 def test_correlations_move_along_cholesky_rows() -> None:
-    """The update of a free correlation matrix (DESIGN.md §45.6)."""
+    """The update of a free correlation matrix (DESIGN.md §46.6)."""
     rng = np.random.default_rng(0)
     items = [f"i{j}" for j in range(12)]
     data = pd.DataFrame(rng.integers(0, 2, (50, 12)), columns=items)
@@ -607,7 +607,7 @@ def test_six_factor_exploratory_against_mirt_mhrm() -> None:
         np.testing.assert_allclose(_align(ob_ref, lo.pattern.to_numpy()), ob_ref, atol=0.08)
 
 
-# ---- the log-likelihood of a stochastic fit (DESIGN §45.13, V96h) ------------------------------
+# ---- the log-likelihood of a stochastic fit (DESIGN §46.13, V96h) ------------------------------
 
 
 def test_loglik_is_not_evaluated_by_default() -> None:

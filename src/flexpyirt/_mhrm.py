@@ -1,7 +1,7 @@
 r"""Metropolis–Hastings Robbins–Monro estimation (Cai, 2010; DESIGN.md §42).
 
 The latent traits :math:`\boldsymbol\Theta` are imputed by random-walk Metropolis (or MALA,
-DESIGN.md §45), one chain per person, and the parameters move by stochastic Newton steps on the
+DESIGN.md §46), one chain per person, and the parameters move by stochastic Newton steps on the
 complete-data log-likelihood
 
 .. math::
@@ -50,7 +50,7 @@ _INITIAL_SCALE = {"random_walk": 1.0, "mala": 0.1}
 _MAX_HALVINGS = 10
 # Consecutive stage-III cycles below tol for convergence (mirt).
 _N_CONVERGED = 3
-# Importance-sampling log-likelihood (DESIGN.md §45.13): cycles for the centers, and the factor
+# Importance-sampling log-likelihood (DESIGN.md §46.13): cycles for the centers, and the factor
 # by which the Laplace scale of the proposal is widened.
 _IMPORTANCE_CYCLES = 100
 _IMPORTANCE_SCALE = 1.1
@@ -307,7 +307,7 @@ def _mala(
     target: float,
     n_steps: int,
 ) -> tuple[Array, Array, Array]:
-    r"""Metropolis-adjusted Langevin algorithm, one chain per person (DESIGN.md §45.2).
+    r"""Metropolis-adjusted Langevin algorithm, one chain per person (DESIGN.md §46.2).
 
     With :math:`\ell_i` the person's complete-data log-likelihood and step size :math:`h`
     (``scale``), the proposal is the Euler–Maruyama step of the Langevin diffusion (Roberts &
@@ -359,7 +359,7 @@ def _mala(
         th = jnp.where(accept[:, None], cand, th)
         lp = jnp.where(accept, lp_cand, lp)
         g = jnp.where(accept[:, None], g_cand, g)
-        # ``tune`` is a flag or a weight in [0, 1] (a diminishing adaptation; DESIGN.md §45.3).
+        # ``tune`` is a flag or a weight in [0, 1] (a diminishing adaptation; DESIGN.md §46.3).
         h = h * jnp.exp(jnp.asarray(tune, dtype=h.dtype) * (rate - target))
         return th, lp, g, h, rate
 
@@ -616,7 +616,7 @@ def importance_loglik(
     n_cycles: int = _IMPORTANCE_CYCLES,
     proposal_scale: float = _IMPORTANCE_SCALE,
 ) -> tuple[Array, Array, Array]:
-    r"""Estimate the marginal log-likelihood at ``eta`` by importance sampling (DESIGN.md §45.13).
+    r"""Estimate the marginal log-likelihood at ``eta`` by importance sampling (DESIGN.md §46.13).
 
     The proposal of person :math:`i` is :math:`q_i=N(\mathbf m_i,s^2\mathbf S_i)`:
     :math:`\mathbf m_i` is the mean of the person's chain over ``n_cycles`` further cycles at
@@ -1007,7 +1007,7 @@ def result_loglik(
 
     Returns the quadrature the result carries (QMC nodes moved to the estimated latent
     distribution for confirmatory models) and the log-likelihood, NaN when ``evaluate`` is
-    false (the quadrature is still resolved; DESIGN.md §45.13).
+    false (the quadrature is still resolved; DESIGN.md §46.13).
     """
     from flexpyirt import _core
     from flexpyirt._compile import compile_problem

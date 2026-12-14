@@ -205,12 +205,12 @@ class MHRM:
         Cycles at the fixed estimate for the Louis (1982) information of ``se="louis"``.
     sampler : {"random_walk", "mala"}
         Sampler of the latent traits. ``"mala"`` is the Metropolis-adjusted Langevin algorithm
-        (Roberts & Tweedie, 1996; Oka, Chen & Moustaki, 2025; DESIGN.md §45): the proposal
+        (Roberts & Tweedie, 1996; Oka, Chen & Moustaki, 2025; DESIGN.md §46): the proposal
         :math:`\boldsymbol\theta^*=\boldsymbol\theta+h\nabla\ell_i(\boldsymbol\theta)+\sqrt{2h}\,
         \mathbf z` follows the gradient of the person's complete-data log-likelihood, and the
         tuned scale is the step size :math:`h`. The parameter updates are the same.
     loglik : {"quadrature", "importance"} or None
-        How the result's log-likelihood is obtained (DESIGN.md §45.13): on the result's
+        How the result's log-likelihood is obtained (DESIGN.md §46.13): on the result's
         quadrature; by importance sampling with ``n_loglik_points`` draws per person from a
         normal proposal at the mean of the person's chain (Geweke, 1989), bias-corrected; or
         not at all (``None``: ``loglik`` is NaN). Default ``"quadrature"``.
@@ -253,7 +253,7 @@ class MHRM:
 
 @dataclass(frozen=True)
 class SOMALA:
-    r"""Settings of stochastic optimisation by MALA with minibatches (DESIGN.md §45).
+    r"""Settings of stochastic optimisation by MALA with minibatches (DESIGN.md §46).
 
     The algorithm of Oka, Chen & Moustaki (2025): the latent traits are drawn by the
     Metropolis-adjusted Langevin algorithm (Roberts & Tweedie, 1996) and the parameters move
@@ -272,7 +272,7 @@ class SOMALA:
     person is in the batch (the paper's SOMALA); an integer gives its doubly stochastic variant
     (D-SOMALA). A fit needs a JAX PRNG key and is deterministic given it. The scaling of the
     step (the batch mean, the diagonal :math:`\mathbf c` and the division by :math:`B`) differs
-    from the paper's (DESIGN.md §45.4).
+    from the paper's (DESIGN.md §46.4).
 
     Parameters
     ----------
@@ -312,7 +312,7 @@ class SOMALA:
     n_se_cycles : int
         Cycles at the fixed estimate for the Louis (1982) information of ``se="louis"``.
     loglik : {"quadrature", "importance"} or None
-        How the result's log-likelihood is obtained (DESIGN.md §45.13): on the result's
+        How the result's log-likelihood is obtained (DESIGN.md §46.13): on the result's
         quadrature; by importance sampling with ``n_loglik_points`` draws per person from a
         normal proposal at the mean of the person's chain (Geweke, 1989), bias-corrected; or
         not at all (``None``: ``loglik`` is NaN). Default ``None``: the quadrature is slow or

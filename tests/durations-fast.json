@@ -16,6 +16,7 @@
   "test_core": 237.0,
   "test_custom_items": 40.4,
   "test_docs": 21.7,
+  "test_docs_i18n": 0.2,
   "test_equating": 191.0,
   "test_equating_se": 991.1,
   "test_estep_fastpaths": 171.8,

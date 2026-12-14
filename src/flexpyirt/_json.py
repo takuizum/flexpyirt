@@ -121,7 +121,7 @@ and 19 the ``MHRM`` keys
 and ``n_loglik_points`` (older files read as ``"quadrature"`` and 1000) and the method type
 ``SOMALA`` (``batch_size`` and ``step_size`` may be ``null``; ``batch_sampling``, ``n_burn_in``,
 ``max_epochs``, ``tol``, ``window``, ``n_consecutive``, ``n_average``, ``gain``, ``n_steps``,
-``target_acceptance``, ``n_se_cycles``, ``loglik``, ``n_loglik_points``; DESIGN.md §45).
+``target_acceptance``, ``n_se_cycles``, ``loglik``, ``n_loglik_points``; DESIGN.md §46).
 """
 SUPPORTED_SCHEMA_VERSIONS: frozenset[int] = frozenset(range(1, 20))
 """Schema versions accepted by :func:`load_fit_result`; version 1 has no factor keys."""

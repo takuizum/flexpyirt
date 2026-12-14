@@ -1307,6 +1307,26 @@ def _marginal_theta_step(
     )
 
 
+def _marginal_theta_one_factor(key: Array, state: State, data: Data, moves: Moves) -> State:
+    """:func:`_marginal_theta_step` for a factor state with one factor (DESIGN.md §43.22).
+
+    Drops the factor axis of ``theta``, ``a`` and the population parameters, runs the step and
+    puts the new ``theta`` back; the other fields of ``state`` are kept.
+    """
+    flat = State(
+        theta=state.theta[..., 0],
+        a=state.a[..., 0],
+        d=state.d,
+        g=state.g,
+        group_mean=None if state.group_mean is None else state.group_mean[..., 0],
+        group_sd=None if state.group_sd is None else state.group_sd[..., 0],
+    )
+    moved, _ = _marginal_theta_step(
+        key, flat, data, moves.newton_steps, moves.logistic, moves.theta_proposal_ratio
+    )
+    return state._replace(theta=moved.theta[..., None])
+
+
 def sweep(key: Array, state: State, data: Data, prior: Prior, moves: Moves) -> tuple[State, Array]:
     """One Gibbs sweep followed by the group moves (DESIGN.md §43.4).
 
@@ -2740,6 +2760,12 @@ def _sweep_factors(
                 moves.logistic,
                 moves.guessing_jacobian,
                 moves.joint_guessing_all_slopes,
+            )
+        if moves.marginal_theta and state.theta.shape[-1] == 1:
+            # One factor: the marginal person step of the one-factor 3PL (§43.22), with the same
+            # key, so the draws equal those of the sweep without factors.
+            state = _marginal_theta_one_factor(
+                jax.random.fold_in(key_z, 4), state, full_data, moves
             )
         data = full_data
     correlation_accept = zero

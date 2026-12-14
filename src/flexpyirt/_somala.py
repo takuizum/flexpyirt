@@ -1,4 +1,4 @@
-r"""Stochastic optimisation by MALA with minibatches (Oka, Chen & Moustaki, 2025; DESIGN.md §45).
+r"""Stochastic optimisation by MALA with minibatches (Oka, Chen & Moustaki, 2025; DESIGN.md §46).
 
 The latent traits are drawn by the Metropolis-adjusted Langevin algorithm of
 :mod:`flexpyirt._mhrm`, and the parameters move along the first-order stochastic gradient of the
@@ -247,7 +247,7 @@ def fit_somala(
     key: Array,
     progress: bool = False,
 ) -> FitResult:
-    """Fit ``model`` by SOMALA / D-SOMALA (DESIGN.md §45) and return a :class:`FitResult`."""
+    """Fit ``model`` by SOMALA / D-SOMALA (DESIGN.md §46) and return a :class:`FitResult`."""
     n_free = int(eta0.shape[0])
     n_persons = int(prep.y.shape[0])
     batch_size = n_persons if method.batch_size is None else method.batch_size

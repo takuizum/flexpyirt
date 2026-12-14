@@ -373,7 +373,7 @@ Each item is checked when its comparison passes the nightly CI.
   V90 against mirt `multipleGroup(method = "MHRM")` and EM. Non-normal latent distributions stay
   out: mirt's MH-RM refuses them, so there is no reference.
 
-## Stochastic optimisation with MALA and minibatches (DESIGN §45)
+## Stochastic optimisation with MALA and minibatches (DESIGN §46)
 Each item is checked when its comparison passes the nightly CI.
 - [ ] `MHRM(sampler="mala")`: the Metropolis-adjusted Langevin sampler of the person traits as an
   option of MH-RM (Oka, Chen & Moustaki, 2025). V96a (the kernel against its formulas and the
@@ -382,8 +382,8 @@ Each item is checked when its comparison passes the nightly CI.
   with a diagonal preconditioner on all persons or on minibatches, Polyak–Ruppert averaging,
   Louis standard errors; the models of MH-RM. V96c–f (BA-EM for $D=2$, exact factorization for
   $D=6$, the mirt references of V74c and V78c).
-- [ ] Speed against MH-RM as the number of factors and $N$ grow (DESIGN §45.9 (g)), and the open
-  decisions of §45.10 (the paper's scaling, a stopping rule relative to the standard errors,
+- [ ] Speed against MH-RM as the number of factors and $N$ grow (DESIGN §46.9 (g)), and the open
+  decisions of §46.10 (the paper's scaling, a stopping rule relative to the standard errors,
   whether minibatches keep an advantage).
 - [ ] `bootstrap()` and `profile_ci()` on SOMALA fits (the form of §42.9).
 
