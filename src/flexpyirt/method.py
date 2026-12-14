@@ -183,6 +183,13 @@ class MHRM:
         :math:`\boldsymbol\theta^*=\boldsymbol\theta+h\nabla\ell_i(\boldsymbol\theta)+\sqrt{2h}\,
         \mathbf z` follows the gradient of the person's complete-data log-likelihood, and the
         tuned scale is the step size :math:`h`. The parameter updates are the same.
+    loglik : {"quadrature", "importance"} or None
+        How the result's log-likelihood is obtained (DESIGN.md §44.13): on the result's
+        quadrature; by importance sampling with ``n_loglik_points`` draws per person from a
+        normal proposal at the mean of the person's chain (Geweke, 1989), bias-corrected; or
+        not at all (``None``: ``loglik`` is NaN). Default ``"quadrature"``.
+    n_loglik_points : int
+        Draws per person for ``loglik="importance"``.
     """
 
     n_burn_in: int = 150
@@ -195,10 +202,13 @@ class MHRM:
     target_acceptance: float | None = None
     n_se_cycles: int = 1000
     sampler: Literal["random_walk", "mala"] = "random_walk"
+    loglik: Literal["quadrature", "importance"] | None = "quadrature"
+    n_loglik_points: int = 1000
 
     def __post_init__(self) -> None:
         """Validate settings."""
-        for name in ("n_burn_in", "n_sem_cycles", "max_cycles", "n_mh_steps", "n_se_cycles"):
+        names = ("n_burn_in", "n_sem_cycles", "max_cycles", "n_mh_steps", "n_se_cycles")
+        for name in (*names, "n_loglik_points"):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise SpecificationError(f"{name} must be a positive integer, got {value!r}.")
@@ -268,6 +278,14 @@ class SOMALA:
         Acceptance rate :math:`a^*`; 0.574 by default (Roberts & Rosenthal, 1998).
     n_se_cycles : int
         Cycles at the fixed estimate for the Louis (1982) information of ``se="louis"``.
+    loglik : {"quadrature", "importance"} or None
+        How the result's log-likelihood is obtained (DESIGN.md §44.13): on the result's
+        quadrature; by importance sampling with ``n_loglik_points`` draws per person from a
+        normal proposal at the mean of the person's chain (Geweke, 1989), bias-corrected; or
+        not at all (``None``: ``loglik`` is NaN). Default ``None``: the quadrature is slow or
+        infeasible for the large problems SOMALA is for.
+    n_loglik_points : int
+        Draws per person for ``loglik="importance"``.
     """
 
     batch_size: int | None = None
@@ -282,13 +300,15 @@ class SOMALA:
     step_size: float | None = None
     target_acceptance: float | None = None
     n_se_cycles: int = 1000
+    loglik: Literal["quadrature", "importance"] | None = None
+    n_loglik_points: int = 1000
 
     def __post_init__(self) -> None:
         """Validate settings."""
         if self.n_average is None:
             object.__setattr__(self, "n_average", 2 * self.window)
         names = ["n_burn_in", "max_epochs", "window", "n_consecutive", "n_average", "n_steps"]
-        names.append("n_se_cycles")
+        names += ["n_se_cycles", "n_loglik_points"]
         if self.batch_size is not None:
             names.append("batch_size")
         for name in names:
@@ -315,6 +335,10 @@ _TARGET_ACCEPTANCE = {"random_walk": 0.3, "mala": 0.574}
 
 def _resolve_sampler(method: MHRM | SOMALA) -> None:
     """Validate ``sampler`` and fill the sampler's default ``target_acceptance``."""
+    if method.loglik not in ("quadrature", "importance", None):
+        raise SpecificationError(
+            f"loglik must be 'quadrature', 'importance' or None, got {method.loglik!r}."
+        )
     sampler = getattr(method, "sampler", "mala")
     if sampler not in _TARGET_ACCEPTANCE:
         raise SpecificationError(f"sampler must be 'random_walk' or 'mala', got {sampler!r}.")

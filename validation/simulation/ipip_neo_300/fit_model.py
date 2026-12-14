@@ -6,13 +6,12 @@
 
 An experiment for DESIGN.md §44.9 (g), not a supported use: ``with_factors()`` is capped at 9
 factors, and the cap is lifted here. The estimates and the history are written to
-``<out>.params.csv`` and ``<out>.history.csv`` when the optimisation ends. The result's
-log-likelihood (adaptive QMC in 30 dimensions for 30,000 persons) is skipped: it did not finish
-in 10 minutes on 8 cores.
+``<out>.params.csv`` and ``<out>.history.csv``. The log-likelihood is not evaluated unless
+``--loglik importance`` is given (DESIGN.md §44.13; the adaptive-QMC evaluation in 30 dimensions
+did not finish in 10 minutes for 30,000 persons on 8 cores).
 """
 
 import argparse
-import contextlib
 import json
 import time
 from typing import Any
@@ -21,8 +20,6 @@ import jax
 import numpy as np
 import pandas as pd
 
-import flexpyirt._mhrm as mhrm_module
-import flexpyirt._somala as somala_module
 import flexpyirt.latent
 import flexpyirt.model
 import flexpyirt.quadrature
@@ -31,10 +28,6 @@ from flexpyirt import MHRM, SOMALA, Model, TwoPL, fit
 DOMAINS = "NEOAC"  # item j (from 0) measures facet j mod 30; the facets cycle through the domains
 N_FACETS = 30
 N_ITEMS = 300
-
-
-class _StopError(Exception):
-    """Raised in place of the log-likelihood evaluation."""
 
 
 def main() -> None:
@@ -48,6 +41,8 @@ def main() -> None:
     parser.add_argument("--max-iter", type=int, default=2000)
     parser.add_argument("--tol", type=float, default=None)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--loglik", choices=["none", "importance"], default="none")
+    parser.add_argument("--loglik-points", type=int, default=1000)
     args = parser.parse_args()
 
     jax.config.update("jax_enable_x64", True)
@@ -61,7 +56,9 @@ def main() -> None:
         for f in range(N_FACETS)
     }
     model = Model.uniform(TwoPL(), items=items).with_factors(facets)
-    options = {} if args.tol is None else {"tol": args.tol}
+    options: dict[str, Any] = {} if args.tol is None else {"tol": args.tol}
+    options["loglik"] = None if args.loglik == "none" else args.loglik
+    options["n_loglik_points"] = args.loglik_points
     method: SOMALA | MHRM
     if args.method == "somala":
         method = SOMALA(batch_size=args.batch or None, max_epochs=args.max_iter, **options)
@@ -70,31 +67,25 @@ def main() -> None:
         method = MHRM(sampler=sampler, max_cycles=args.max_iter, **options)  # type: ignore[arg-type]
 
     start = time.time()
-    summary: dict[str, Any] = {"args": vars(args)}
-    original_finish = mhrm_module.finish
-
-    def finish(model: Any, prep: Any, st: Any, **kwargs: Any) -> Any:
-        summary["seconds"] = time.time() - start
-        summary["converged"] = bool(kwargs["converged"])
-        pd.DataFrame(kwargs["history"]).to_csv(args.out + ".history.csv", index=False)
-        return original_finish(model, prep, st, **kwargs)
-
-    def skip_loglik(model: Any, prep: Any, params: pd.DataFrame, *rest: Any) -> Any:
-        params.to_csv(args.out + ".params.csv", index=False)
-        raise _StopError
-
-    mhrm_module.finish = somala_module.finish = finish  # type: ignore[assignment]
-    mhrm_module.result_loglik = skip_loglik  # type: ignore[assignment]
-    with contextlib.suppress(_StopError):
-        fit(
-            model,
-            pd.DataFrame(responses, columns=items),
-            method=method,
-            key=jax.random.key(args.seed),
-            se=None,
-            progress=True,
-        )
-    print(f"\noptimisation {summary['seconds']:.1f} s, converged {summary['converged']}")
+    result = fit(
+        model,
+        pd.DataFrame(responses, columns=items),
+        method=method,
+        key=jax.random.key(args.seed),
+        se=None,
+        progress=True,
+    )
+    summary = {
+        "args": vars(args),
+        "seconds": time.time() - start,
+        "converged": bool(result.converged),
+        "loglik": float(result.loglik),
+    }
+    result.parameters.to_csv(args.out + ".params.csv", index=False)
+    result.history.to_csv(args.out + ".history.csv", index=False)
+    print(
+        f"\n{summary['seconds']:.1f} s, converged {summary['converged']}, loglik {summary['loglik']}"
+    )
     with open(args.out + ".json", "w") as handle:
         json.dump(summary, handle)
 

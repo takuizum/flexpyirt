@@ -50,6 +50,12 @@ _INITIAL_SCALE = {"random_walk": 1.0, "mala": 0.1}
 _MAX_HALVINGS = 10
 # Consecutive stage-III cycles below tol for convergence (mirt).
 _N_CONVERGED = 3
+# Importance-sampling log-likelihood (DESIGN.md §44.13): cycles for the centers, and the factor
+# by which the Laplace scale of the proposal is widened.
+_IMPORTANCE_CYCLES = 100
+_IMPORTANCE_SCALE = 1.1
+# A larger Monte Carlo standard error of the importance-sampling log-likelihood is warned about.
+_MAX_LOGLIK_SE = 1.0
 
 
 def _selection(free_index: np.ndarray, n_free: int) -> np.ndarray:
@@ -554,6 +560,109 @@ def _louis(
     return 0.5 * (info + info.T), acc / n_cycles
 
 
+def _posterior_means(
+    st: _Static, key: Array, theta: Array, eta: Array, scale: Array, n_cycles: int
+) -> tuple[Array, Array]:
+    """Return the chains after ``n_cycles`` further cycles at ``eta`` and their means ``(N, D)``."""
+    no = jnp.asarray(False)
+
+    def body(k: int, carry: tuple[Array, Array]) -> tuple[Array, Array]:
+        th, total = carry
+        th, _, _ = _draw(st, jax.random.fold_in(key, k), th, eta, scale, no, 0.0, st.n_mh_steps)
+        return th, total + th
+
+    theta, total = jax.lax.fori_loop(0, n_cycles, body, (theta, jnp.zeros_like(theta)))
+    return theta, total / n_cycles
+
+
+def _proposal_factors(st: _Static, center: Array, eta: Array) -> Array:
+    r"""Return the Cholesky factors ``(N, D, D)`` of the Laplace covariances at ``center``.
+
+    :math:`\mathbf S_i=\big[-\nabla^2_{\boldsymbol\theta}\ell_i(\mathbf m_i)\big]^{-1}`, the
+    inverse curvature of the person's complete-data log-likelihood at the center
+    (forward-over-reverse differentiation, one direction of :math:`\boldsymbol\theta` at a
+    time). Where it is not positive definite the latent covariance is used.
+    """
+    n, d = center.shape
+
+    def total(theta: Array) -> Array:
+        return jnp.sum(_person_logjoint(st, theta, eta))
+
+    def column(direction: Array) -> Array:
+        tangent = jnp.broadcast_to(direction, (n, d))
+        out: Array = jax.jvp(jax.grad(total), (center,), (tangent,))[1]
+        return out
+
+    neg_hess = -jnp.moveaxis(jax.lax.map(column, jnp.eye(d, dtype=center.dtype)), 0, 2)
+    neg_hess = 0.5 * (neg_hess + jnp.swapaxes(neg_hess, 1, 2))
+    chol = jnp.linalg.cholesky(neg_hess)  # H = C C^T, so S = C^{-T} C^{-1}
+    eye = jnp.broadcast_to(jnp.eye(d, dtype=center.dtype), (n, d, d))
+    factor = jnp.swapaxes(jax.scipy.linalg.solve_triangular(chol, eye, lower=True), 1, 2)
+    _, chols = _group_moments(st.latent, _latent_values(st.latent, eta))
+    fallback = jnp.einsum("ng,gde->nde", st.group, chols)
+    ok = jnp.all(jnp.isfinite(factor), axis=(1, 2), keepdims=True)
+    return jnp.where(ok, factor, fallback)
+
+
+def importance_loglik(
+    st: _Static,
+    key: Array,
+    theta: Array,
+    eta: Array,
+    scale: Array,
+    *,
+    n_points: int,
+    n_cycles: int = _IMPORTANCE_CYCLES,
+    proposal_scale: float = _IMPORTANCE_SCALE,
+) -> tuple[Array, Array, Array]:
+    r"""Estimate the marginal log-likelihood at ``eta`` by importance sampling (DESIGN.md §44.13).
+
+    The proposal of person :math:`i` is :math:`q_i=N(\mathbf m_i,s^2\mathbf S_i)`:
+    :math:`\mathbf m_i` is the mean of the person's chain over ``n_cycles`` further cycles at
+    ``eta`` and :math:`\mathbf S_i` the Laplace covariance there (:func:`_proposal_factors`).
+    With :math:`Q` independent draws per person and weights
+    :math:`w_{iq}=\exp\ell_i(\boldsymbol\theta_{iq})/q_i(\boldsymbol\theta_{iq})`,
+
+    .. math::
+        \log\hat L=\sum_i\Big[\log\bar w_i+\frac{\widehat{cv}_i^2}{2Q}\Big],\qquad
+        \widehat{se}^2=\sum_i\frac{\widehat{cv}_i^2}{Q},\qquad
+        \widehat{cv}_i^2=\frac{\overline{w_i^2}}{\bar w_i^2}-1 .
+
+    :math:`\bar w_i` is unbiased for :math:`L_i` whatever the proposal (Geweke, 1989); the second
+    term removes the leading bias of its logarithm, :math:`-cv_i^2/(2Q)`. The chain only
+    places the proposal, so its Monte Carlo error changes the efficiency, not the target.
+    Returns ``(log-likelihood, its standard error, the smallest effective sample size)``,
+    the effective sample size of a person being :math:`Q/(1+\widehat{cv}_i^2)` (Kong, 1992).
+    """
+    k_chain, k_points = jax.random.split(key)
+    _, center = _posterior_means(st, k_chain, theta, eta, scale, n_cycles)
+    factor = proposal_scale * _proposal_factors(st, center, eta)
+    n, d = center.shape
+    log_det = jnp.sum(jnp.log(jnp.abs(jnp.diagonal(factor, axis1=1, axis2=2))), axis=1)
+    const = 0.5 * d * jnp.log(2.0 * jnp.pi)
+
+    def body(q: int, carry: tuple[Array, Array]) -> tuple[Array, Array]:
+        log_sum, log_sum_sq = carry
+        z = jax.random.normal(jax.random.fold_in(k_points, q), (n, d), dtype=center.dtype)
+        point = center + jnp.einsum("nde,ne->nd", factor, z)
+        log_w = _person_logjoint(st, point, eta) + 0.5 * jnp.sum(z**2, axis=1) + log_det + const
+        log_w = jnp.where(jnp.isfinite(log_w), log_w, -jnp.inf)
+        return jnp.logaddexp(log_sum, log_w), jnp.logaddexp(log_sum_sq, 2.0 * log_w)
+
+    start = jnp.full((n,), -jnp.inf, dtype=center.dtype)
+    log_sum, log_sum_sq = jax.lax.fori_loop(0, n_points, body, (start, start))
+    log_q = jnp.log(float(n_points))
+    log_mean = log_sum - log_q
+    cv2 = jnp.maximum(jnp.exp(log_sum_sq - log_q - 2.0 * log_mean) - 1.0, 0.0)
+    loglik = jnp.sum(log_mean + cv2 / (2.0 * n_points))
+    return loglik, jnp.sqrt(jnp.sum(cv2) / n_points), jnp.min(n_points / (1.0 + cv2))
+
+
+_importance_loglik = jax.jit(
+    importance_loglik, static_argnames=("n_points", "n_cycles", "proposal_scale")
+)
+
+
 def check_mhrm(
     model: Model,
     prep: Prepared,
@@ -835,7 +944,25 @@ def finish(
     params["se"] = se_col
 
     quad = default_quadrature(model) if quadrature is None else quadrature
-    quad, loglik = result_loglik(model, prep, params, eta_np, quad)
+    quad, loglik = result_loglik(
+        model, prep, params, eta_np, quad, evaluate=method.loglik == "quadrature"
+    )
+    if method.loglik == "importance":
+        with _progress.progress_line("Log-likelihood (importance)", enabled=progress) as ll_line:
+            ll_line.update(f"{method.n_loglik_points} points", force=True)
+            value, ll_se, min_ess = _importance_loglik(
+                st, jax.random.fold_in(key, 1), theta, eta, scale, n_points=method.n_loglik_points
+            )
+            loglik = float(value)
+            ll_line.close(f"standard error {float(ll_se):.3f}")
+        if not float(ll_se) <= _MAX_LOGLIK_SE:
+            warnings.warn(
+                f"The importance-sampling log-likelihood has a Monte Carlo standard error of "
+                f"{float(ll_se):.2f} (smallest effective sample size {float(min_ess):.0f} of "
+                f"{method.n_loglik_points}); increase n_loglik_points.",
+                FlexpyirtWarning,
+                stacklevel=4,
+            )
     from flexpyirt.fit import _warn_heywood
 
     _warn_heywood(params, model)
@@ -867,12 +994,19 @@ def finish(
 
 
 def result_loglik(
-    model: Model, prep: Prepared, params: pd.DataFrame, eta: np.ndarray, quad: Quadrature
+    model: Model,
+    prep: Prepared,
+    params: pd.DataFrame,
+    eta: np.ndarray,
+    quad: Quadrature,
+    *,
+    evaluate: bool = True,
 ) -> tuple[Quadrature, float]:
     """Marginal log-likelihood at ``eta`` on the result's quadrature (DESIGN.md §42.5).
 
     Returns the quadrature the result carries (QMC nodes moved to the estimated latent
-    distribution for confirmatory models) and the log-likelihood.
+    distribution for confirmatory models) and the log-likelihood, NaN when ``evaluate`` is
+    false (the quadrature is still resolved; DESIGN.md §44.13).
     """
     from flexpyirt import _core
     from flexpyirt._compile import compile_problem
@@ -883,6 +1017,8 @@ def result_loglik(
         from flexpyirt._adaptive import adaptive_loglik, resolve_quadrature
 
         quad = resolve_quadrature(quad, model, table)
+        if not evaluate:
+            return quad, float("nan")
         return quad, adaptive_loglik(model, table, eta, quad, prep.y, prep.group)
     if quad.kind == "qmc" and quad.proposal_mean is None and not model.exploratory:
         # As the second QMC stage of BA-EM: the nodes follow the estimated latent distribution,
@@ -892,5 +1028,7 @@ def result_loglik(
         standard = compile_problem(model, prep.y, prep.group, table, quad).problem
         mean, cov = _qmc_proposal(standard, jnp.asarray(eta))
         quad = quad.with_proposal(mean, cov)
+    if not evaluate:
+        return quad, float("nan")
     compiled = compile_problem(model, prep.y, prep.group, table, quad)
     return quad, float(_core.marginal_loglik(compiled.problem, jnp.asarray(eta)))

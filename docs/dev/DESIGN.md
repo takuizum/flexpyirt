@@ -8219,8 +8219,8 @@ existing quadrature grid.
      averages the outer product of a single draw's score, $\nabla\log f_i\,\nabla\log f_i^\top$, in
      place of $E[\nabla\log f_i]E[\nabla\log f_i]^\top$. That is too large by the posterior
      covariance of the score (standard errors come out too small), so it is not used.
-   - `loglik` is one deterministic evaluation on the result's quadrature (§42.5). The paper's
-     importance-sampling estimator is not added.
+   - `loglik` is chosen by a setting (item 13): not evaluated (the default of `SOMALA`), one
+     deterministic evaluation on the result's quadrature (§42.5), or importance sampling.
    - `_method` is the `SOMALA` object (JSON type `"SOMALA"`, schema 18; older files are still
      read). `MHRM` gains `sampler` (a schema-17 file reads as `"random_walk"`). `history` is per
      epoch, with `stage` (1 burn-in, 2 main), `gain`, `acceptance`, `step_size`, `complete_loglik`
@@ -8272,6 +8272,50 @@ existing quadrature grid.
 12. **Order of work.** (1) The MALA kernel and (a); (2) `MHRM(sampler="mala")` and (b); (3) the
     epoch kernel and (f); (4) the estimation loop and (c); (5) Louis standard errors and the
     result; (6) (d), (e), (g).
+13. **The log-likelihood of the result (decided 2026-12-14).** The evaluation on the quadrature
+    of §42.5 is far heavier than the fit itself when the factors and the persons are many. On
+    IPIP-NEO-300 (30 factors, 30,000 persons; an experiment with the cap lifted) the optimisation
+    took 320 seconds and the adaptive-QMC evaluation had not finished after 10 more minutes (a
+    Newton search per person, and nodes $N\times Q\times D$ of about 15 GB with 2048 points). The
+    setting `loglik` (of both `MHRM` and `SOMALA`) chooses.
+    - `None`: not evaluated. `loglik`, `aic` and `bic` are NaN, `summary()` says "not evaluated"
+      and `compare_fits()` raises `SpecificationError`. The result's quadrature is still resolved,
+      so scoring and the like work. **The default of `SOMALA`** (it is for large problems).
+    - `"quadrature"`: §42.5 as it is. **The default of `MHRM`** (it reports a log-likelihood as
+      mirt does; V74 compares this value).
+    - `"importance"`: importance sampling with `n_loglik_points` draws (default 1000). The
+      proposal of person $i$ is $q_i=N(\mathbf m_i,s^2\mathbf S_i)$: $\mathbf m_i$ is the mean of
+      the person's chain over 100 further cycles at the estimate,
+      $\mathbf S_i=[-\nabla^2_{\boldsymbol\theta}\ell_i(\mathbf m_i)]^{-1}$ the Laplace covariance
+      there (Hessian-vector products in the $D$ directions; the latent covariance where it is not
+      positive definite) and $s=1.1$. From the weights
+      $w_{iq}=\exp\ell_i(\boldsymbol\theta_{iq})/q_i(\boldsymbol\theta_{iq})$ of $Q$ independent
+      draws per person,
+      $$\log\hat L=\sum_i\Big[\log\bar w_i+\frac{\widehat{cv}_i^2}{2Q}\Big],\qquad
+      \widehat{se}^2=\sum_i\frac{\widehat{cv}_i^2}{Q},\qquad
+      \widehat{cv}_i^2=\frac{\overline{w_i^2}}{\bar w_i^2}-1 .$$
+      $\bar w_i$ is unbiased for $L_i$ whatever the proposal (Geweke, 1989); the second term
+      removes the leading bias of its logarithm, $-cv_i^2/(2Q)$ (it is summed over the persons, so
+      without the correction the estimate is low in proportion to $N/Q$). The chain only places
+      the proposal, so its Monte Carlo error changes the efficiency and not the target. The
+      draws are evaluated one at a time for all persons, so memory is $N\times D$. When
+      $\widehat{se}>1$ a `FlexpyirtWarning` reports it with the smallest effective sample size
+      ($Q/(1+\widehat{cv}_i^2)$; Kong, 1992).
+    - **Difference from the first proposal:** the proposal covariance is the Laplace covariance,
+      not the sample covariance of the chain. A covariance in 30 dimensions estimated from 100
+      autocorrelated draws has its small eigenvalues too small, which makes the weights
+      heavy-tailed. The mean comes from the chain, so no Newton search per person is needed.
+    - **Measured (2026-12-14):** two factors ($N=2000$, difference from BA-EM on the product
+      grid, $Q=1000$): 2PL $-0.55$ to $+0.07$ ($\widehat{se}$ 0.37), GRM $-0.55$ to $-0.01$
+      (0.32), smallest effective sample size 545–801. Thirty factors (3,000 persons of
+      IPIP-NEO-300, $Q=1000$): $\widehat{se}$ 2.7, smallest effective sample size 75, about 13
+      seconds with the chain (8 cores). With $s$ = 1.0, 1.05, 1.1, 1.2: $\widehat{se}$ 2.6, 2.4,
+      2.7, 4.4 and smallest effective sample size 10, 30, 75, 32. With 400 cycles of the chain
+      $\widehat{se}$ is 1.9. There is no reference to check 30 dimensions against (no quadrature
+      runs), so the 30-factor numbers are the estimator's own reported error, not its accuracy.
+    - Lazy evaluation (on first access) is not adopted: `FitResult` is a frozen dataclass without
+      the data, and `"importance"` needs the chains. Skipping the inner product for items of a
+      simple structure is not added either (the owner's decision).
 
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
@@ -8324,6 +8368,7 @@ existing quadrature grid.
 - Erosheva, E. A., & Curtis, S. M. (2017). Dealing with reflection invariance in Bayesian factor analysis. *Psychometrika*, 82(2), 295–307.
 - Fox, J.-P., & Glas, C. A. W. (2001). Bayesian estimation of a multilevel IRT model using Gibbs sampling. *Psychometrika*, 66(2), 271–288.
 - Barnard, J., McCulloch, R., & Meng, X.-L. (2000). Modeling covariance matrices in terms of standard deviations and correlations, with application to shrinkage. *Statistica Sinica*, 10(4), 1281–1311.
+- Geweke, J. (1989). Bayesian inference in econometric models using Monte Carlo integration. *Econometrica*, 57(6), 1317–1339.
 - Geweke, J., & Zhou, G. (1996). Measuring the pricing error of the arbitrage pricing theory. *Review of Financial Studies*, 9(2), 557–587.
 - Imai, K., & van Dyk, D. A. (2005). A Bayesian analysis of the multinomial probit model using marginal data augmentation. *Journal of Econometrics*, 124(2), 311–334.
 - Joe, H. (2006). Generating random correlation matrices based on partial correlations. *Journal of Multivariate Analysis*, 97(10), 2177–2189.
@@ -8411,6 +8456,7 @@ existing quadrature grid.
 - Kim, S. (2006). A comparative study of IRT fixed parameter calibration methods. *Journal of Educational Measurement*, 43, 355–381.
 - Kim, S., & Lee, W.-C. (2006). An extension of four IRT linking methods for mixed-format tests. *Journal of Educational Measurement*, 43(3), 193–213.
 - Köhler, C., Robitzsch, A., & Hartig, J. (2020). A bias-corrected RMSD item fit statistic: An evaluation and comparison to alternatives. *Journal of Educational and Behavioral Statistics*, 45(3), 251–273.
+- Kong, A. (1992). *A note on importance sampling using standardized weights* (Technical Report 348). Department of Statistics, University of Chicago.
 - Kolen, M. J., & Brennan, R. L. (2014). *Test Equating, Scaling, and Linking: Methods and Practices* (3rd ed.). Springer.
 - Kopf, J., Zeileis, A., & Strobl, C. (2015). Anchor selection strategies for DIF analysis: Review, assessment, and new approaches. *Educational and Psychological Measurement*, 75(1), 22–56.
 - Landis, J. R., Heyman, E. R., & Koch, G. G. (1978). Average partial association in three-way contingency tables: A review and discussion of alternative tests. *International Statistical Review*, 46(3), 237–254.

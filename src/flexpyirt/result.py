@@ -300,6 +300,11 @@ def _frame_to_html_table(df: pd.DataFrame, *, digits: int = 4) -> str:
     )
 
 
+def _format_fit_value(value: float, digits: int) -> str:
+    """Format a log-likelihood; a stochastic fit with ``loglik=None`` leaves it unevaluated."""
+    return "not evaluated" if np.isnan(value) else f"{value:.{digits}f}"
+
+
 @dataclass(frozen=True)
 class FitResult:
     r"""Result of :func:`flexpyirt.fit`.
@@ -2598,8 +2603,8 @@ class FitResult:
             "",
             "Fit statistics",
             "--------------",
-            f"Log-likelihood: {self.loglik:.{digits}f}",
-            f"Log-posterior:  {self.log_posterior:.{digits}f}",
+            f"Log-likelihood: {_format_fit_value(self.loglik, digits)}",
+            f"Log-posterior:  {_format_fit_value(self.log_posterior, digits)}",
             f"AIC:            {aic_val:.{digits}f}",
             f"BIC:            {bic_val:.{digits}f}",
         ]
@@ -2692,8 +2697,8 @@ class FitResult:
             ("Convergence", self._convergence_label()),
             ("SE method", se_label),
             ("Quadrature", quad_label),
-            ("Log-likelihood", f"{self.loglik:.{digits}f}"),
-            ("Log-posterior", f"{self.log_posterior:.{digits}f}"),
+            ("Log-likelihood", _format_fit_value(self.loglik, digits)),
+            ("Log-posterior", _format_fit_value(self.log_posterior, digits)),
             ("AIC", f"{self._aic_value():.{digits}f}"),
             ("BIC", f"{self._bic_value():.{digits}f}"),
         ]

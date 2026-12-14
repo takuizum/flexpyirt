@@ -961,6 +961,21 @@ _MHRM_INT_KEYS = ("n_burn_in", "n_sem_cycles", "max_cycles", "n_mh_steps", "n_se
 _MHRM_FLOAT_KEYS = ("tol", "initial_gain", "target_acceptance")
 
 
+def _loglik_settings(
+    obj: dict[str, Any], field_name: str, *, default: str | None
+) -> dict[str, Any]:
+    """Read ``loglik`` and ``n_loglik_points`` of a stochastic method (absent before schema 18)."""
+    if "loglik" not in obj:
+        return {"loglik": default}
+    loglik = obj["loglik"]
+    if loglik is not None:
+        loglik = _require_str(loglik, field_name=f"{field_name}.loglik")
+    points = _require_int(
+        obj["n_loglik_points"], field_name=f"{field_name}.n_loglik_points", max_value=_INT32_MAX
+    )
+    return {"loglik": loglik, "n_loglik_points": points}
+
+
 def _serialize_mhrm(method: MHRM) -> dict[str, Any]:
     out: dict[str, Any] = {"type": "MHRM"}
     for key in _MHRM_INT_KEYS:
@@ -969,6 +984,8 @@ def _serialize_mhrm(method: MHRM) -> dict[str, Any]:
         out[key] = _encode_float(float(getattr(method, key)))
     out["gain"] = [_encode_float(float(g)) for g in method.gain]
     out["sampler"] = method.sampler
+    out["loglik"] = method.loglik
+    out["n_loglik_points"] = int(method.n_loglik_points)
     return out
 
 
@@ -979,7 +996,7 @@ def _deserialize_mhrm(
         raise SpecificationError(f"{field_name}: method type 'MHRM' needs schema version >= 17.")
     required = {"type", "gain", *_MHRM_INT_KEYS, *_MHRM_FLOAT_KEYS}
     if schema_version >= 18:
-        required.add("sampler")
+        required |= {"sampler", "loglik", "n_loglik_points"}
     _check_keys(obj, required=required, field_name=field_name)
     sampler = "random_walk"
     if "sampler" in obj:
@@ -1008,6 +1025,7 @@ def _deserialize_mhrm(
             _decode_float(gain[1], field_name=f"{field_name}.gain[1]", finite=True),
         ),
         sampler=sampler,  # type: ignore[arg-type]  # validated by MHRM
+        **_loglik_settings(obj, field_name, default="quadrature"),
     )
 
 
@@ -1032,6 +1050,8 @@ def _serialize_somala(method: SOMALA) -> dict[str, Any]:
         out[key] = _encode_float(float(getattr(method, key)))
     out["step_size"] = None if method.step_size is None else _encode_float(float(method.step_size))
     out["gain"] = [_encode_float(float(g)) for g in method.gain]
+    out["loglik"] = method.loglik
+    out["n_loglik_points"] = int(method.n_loglik_points)
     return out
 
 
@@ -1047,6 +1067,8 @@ def _deserialize_somala(
             "gain",
             "batch_size",
             "step_size",
+            "loglik",
+            "n_loglik_points",
             *_SOMALA_INT_KEYS,
             *_SOMALA_FLOAT_KEYS,
         },
@@ -1076,6 +1098,7 @@ def _deserialize_somala(
         ),
         n_steps=as_int("n_steps"),
         step_size=None if obj["step_size"] is None else as_float("step_size"),
+        **_loglik_settings(obj, field_name, default=None),
         target_acceptance=as_float("target_acceptance"),
         n_se_cycles=as_int("n_se_cycles"),
     )

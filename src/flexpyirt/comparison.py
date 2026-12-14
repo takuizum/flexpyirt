@@ -186,6 +186,14 @@ def compare_fits(*results: FitResult, names: Sequence[str] | None = None) -> pd.
             stacklevel=2,
         )
 
+    unevaluated = [
+        label for label, res in zip(labels, results, strict=True) if np.isnan(float(res.loglik))
+    ]
+    if unevaluated:
+        raise SpecificationError(
+            f"The log-likelihood of {', '.join(unevaluated)} was not evaluated; refit with "
+            "loglik='quadrature' or loglik='importance' in the method's settings."
+        )
     n = sizes[0]
     rows: list[dict[str, object]] = []
     not_increasing: list[str] = []

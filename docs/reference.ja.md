@@ -2648,7 +2648,7 @@ BAEM(tol=1e-4, max_iter=2000, m_step_newton_steps=3, squarem=False, m_step_scale
 ```text
 MHRM(n_burn_in=150, n_sem_cycles=100, max_cycles=2000, tol=1e-3, gain=(0.1, 0.75),
      initial_gain=0.2, n_mh_steps=5, target_acceptance=None, n_se_cycles=1000,
-     sampler="random_walk")
+     sampler="random_walk", loglik="quadrature", n_loglik_points=1000)
 ```
 
 Metropolis–Hastings Robbins–Monro 推定（Cai, 2010）。`fit(spec, data, method=MHRM(), key=jax.random.key(0))` のように渡す。
@@ -2677,13 +2677,15 @@ Metropolis–Hastings Robbins–Monro 推定（Cai, 2010）。`fit(spec, data, m
 | `target_acceptance` | 第 I 段で提案の幅を合わせる受理率。既定はランダムウォークで 0.3、MALA で 0.574（Roberts & Rosenthal, 1998） |
 | `n_se_cycles` | `se="louis"` の Louis の情報量のために推定値で回すサイクル数: $\hat{\mathbf I}=\overline{\mathbf H}-\sum_i\widehat{\operatorname{Cov}}(\mathbf s_i)$（完全データの情報量の平均から受検者ごとのスコアの共分散の和を引く。Louis, 1982） |
 | `sampler` | `"random_walk"`（既定）か `"mala"`。`"mala"` は潜在特性を Metropolis-adjusted Langevin algorithm（Roberts & Tweedie, 1996; Oka, Chen & Moustaki, 2025）で引く。提案 $\boldsymbol\theta^*=\boldsymbol\theta+h\nabla\ell_i(\boldsymbol\theta)+\sqrt{2h}\,\mathbf z$ は受検者の完全データ対数尤度 $\ell_i$ の勾配に沿い、この非対称な提案の Metropolis–Hastings 比で受理する。このとき調整するのはステップ幅 $h$（`proposal_scale` に出る）で、パラメタの更新は同じ |
+| `loglik` | 結果の `loglik` の求め方。`"quadrature"` は結果の求積上で評価する。`"importance"` は重点サンプリングで推定する（受検者ごとに `n_loglik_points` 個を、その受検者の連鎖の平均を中心とし、そこでの完全データ対数尤度の曲率を精度とする正規分布から引き、対数の 1 次の偏りを補正する。モンテカルロ標準誤差が 1 を超えると `FlexpyirtWarning` で知らせる）。`None` は計算せず、`loglik`・`aic`・`bic` は NaN になり、`compare_fits()` はエラーになる。求積上の評価は、因子数と受検者数が多いと遅いか実行できない。既定: `"quadrature"` |
+| `n_loglik_points` | `loglik="importance"` の受検者あたりの抽出数。モンテカルロ標準誤差はその平方根に反比例して小さくなる |
 
 ### `SOMALA`
 
 ```text
 SOMALA(batch_size=None, n_burn_in=50, max_epochs=2000, tol=0.05, window=50, n_consecutive=3,
        n_average=None, gain=(1.0, 0.51), n_steps=1, step_size=None, target_acceptance=None,
-       n_se_cycles=1000)
+       n_se_cycles=1000, loglik=None, n_loglik_points=1000)
 ```
 
 MALA とミニバッチによる確率的最適化（Oka, Chen & Moustaki, 2025 に基づく）。
@@ -2716,6 +2718,8 @@ $$\boldsymbol\eta\leftarrow\boldsymbol\eta+\frac{\gamma_t}{B}\operatorname{clip}
 | `step_size` | MALA のステップ幅 $h$。既定では 0.1 から始め、ウォームアップとバーンインの間 `target_acceptance` に合わせて調整し、その後は固定する |
 | `target_acceptance` | ステップ幅を合わせる受理率。既定は 0.574（Roberts & Rosenthal, 1998） |
 | `n_se_cycles` | `se="louis"` の Louis の情報量のために推定値で回すサイクル数 |
+| `loglik` | 結果の `loglik` の求め方。`"quadrature"` は結果の求積上で評価する。`"importance"` は重点サンプリングで推定する（受検者ごとに `n_loglik_points` 個を、その受検者の連鎖の平均を中心とし、そこでの完全データ対数尤度の曲率を精度とする正規分布から引き、対数の 1 次の偏りを補正する。モンテカルロ標準誤差が 1 を超えると `FlexpyirtWarning` で知らせる）。`None` は計算せず、`loglik`・`aic`・`bic` は NaN になり、`compare_fits()` はエラーになる。求積上の評価は、因子数と受検者数が多いと遅いか実行できない。既定: `None` |
+| `n_loglik_points` | `loglik="importance"` の受検者あたりの抽出数。モンテカルロ標準誤差はその平方根に反比例して小さくなる |
 
 ### `Quadrature`
 

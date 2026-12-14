@@ -9,6 +9,7 @@ formulas and against the posterior on a grid) and as the sampler of MH-RM.
 from __future__ import annotations
 
 import json
+import warnings
 from dataclasses import replace
 from typing import Any
 
@@ -19,8 +20,20 @@ import pandas as pd
 import pytest
 from scipy.stats import multivariate_normal
 
-from flexpyirt import BAEM, GRM, MHRM, SOMALA, FitResult, Model, TwoPL, _mhrm, _somala, fit
-from flexpyirt.errors import SpecificationError
+from flexpyirt import (
+    BAEM,
+    GRM,
+    MHRM,
+    SOMALA,
+    FitResult,
+    Model,
+    TwoPL,
+    _mhrm,
+    _somala,
+    compare_fits,
+    fit,
+)
+from flexpyirt.errors import ConvergenceWarning, SpecificationError
 from tests.test_mhrm import (
     REFERENCE,
     _align,
@@ -35,7 +48,7 @@ from tests.test_mhrm import (
 )
 
 # Short runs for the quick tests: they check the plumbing, not the accuracy.
-QUICK = SOMALA(n_burn_in=5, max_epochs=20, window=5, n_se_cycles=10, tol=10.0)
+QUICK = SOMALA(n_burn_in=5, max_epochs=20, window=5, n_se_cycles=10, tol=10.0, loglik="quadrature")
 
 
 def _mala_static(model: Model, data: pd.DataFrame, n_steps: int = 1) -> tuple[Any, np.ndarray]:
@@ -321,9 +334,10 @@ def test_mhrm_sampler_round_trip_and_older_files() -> None:
     assert payload["method"]["sampler"] == "mala"
     assert FitResult.from_json(res.to_json())._method == method
     assert res.history["acceptance"].iloc[-1] > 0.4
-    # A schema-17 file has no sampler key and reads as the random walk.
+    # A schema-17 file has no sampler or loglik keys: the random walk, loglik on the quadrature.
     payload["schema_version"] = 17
-    del payload["method"]["sampler"]
+    for key in ("sampler", "loglik", "n_loglik_points"):
+        del payload["method"][key]
     old = FitResult.from_json(json.dumps(payload))
     assert old._method == replace(method, sampler="random_walk", target_acceptance=0.574)
     payload["method"] = json.loads(fit(model, data, method=QUICK, key=jax.random.key(1)).to_json())[
@@ -363,7 +377,12 @@ def test_confirmatory_2pl_agrees_with_baem(batch_size: int | None) -> None:
     data = _two_factor_data()
     model = _confirmatory(list(data.columns))
     em = fit(model, data, method=BAEM(tol=1e-7))
-    res = fit(model, data, method=SOMALA(batch_size=batch_size), key=jax.random.key(0))
+    res = fit(
+        model,
+        data,
+        method=SOMALA(batch_size=batch_size, loglik="quadrature"),
+        key=jax.random.key(0),
+    )
     assert res.converged
     a = em.parameters[em.parameters["free"]]
     b = res.parameters[res.parameters["free"]]
@@ -388,7 +407,12 @@ def test_confirmatory_grm_agrees_with_baem(batch_size: int | None) -> None:
     items = list(data.columns)
     model = Model.uniform(GRM(4), items=items).with_factors({"F1": items[:5], "F2": items[3:]})
     em = fit(model, data, method=BAEM(tol=1e-7))
-    res = fit(model, data, method=SOMALA(batch_size=batch_size), key=jax.random.key(0))
+    res = fit(
+        model,
+        data,
+        method=SOMALA(batch_size=batch_size, loglik="quadrature"),
+        key=jax.random.key(0),
+    )
     assert res.converged
     a = em.parameters[em.parameters["free"]]
     b = res.parameters[res.parameters["free"]]
@@ -412,7 +436,8 @@ def test_six_independent_clusters_reproduce_separate_fits() -> None:
     model = Model.uniform(TwoPL(), items=list(data.columns)).with_factors(
         {f"F{m + 1}": b for m, b in enumerate(blocks)}, correlated=False
     )
-    res = fit(model, data, method=SOMALA(batch_size=500), key=jax.random.key(2))
+    method = SOMALA(batch_size=500, loglik="quadrature")
+    res = fit(model, data, method=method, key=jax.random.key(2))
     assert res.converged
     params = res.parameters.set_index(["item", "param"])
     z, ratio = [], []
@@ -445,7 +470,8 @@ def test_confirmatory_grm_against_mirt_em() -> None:
     ref = _v74()
     check_reference_meta(ref["meta"])
     data = _reference_data(ref)
-    res = fit(_v74_model(ref["items"]), data, method=SOMALA(batch_size=500), key=jax.random.key(4))
+    method = SOMALA(batch_size=500, loglik="quadrature")
+    res = fit(_v74_model(ref["items"]), data, method=method, key=jax.random.key(4))
     assert res.converged
     em = ref["em"]
     ours = _mirt_order(res, em["labels"])
@@ -479,3 +505,81 @@ def test_six_factor_exploratory_against_mirt_mhrm() -> None:
     for f in fits:
         ob_ref = np.asarray(f["oblimin"])
         np.testing.assert_allclose(_align(ob_ref, lo.pattern.to_numpy()), ob_ref, atol=0.08)
+
+
+# ---- the log-likelihood of a stochastic fit (DESIGN §44.13, V96h) ------------------------------
+
+
+def test_loglik_is_not_evaluated_by_default() -> None:
+    data = _two_factor_data().iloc[:300]
+    model = _confirmatory(list(data.columns))
+    assert SOMALA().loglik is None and MHRM().loglik == "quadrature"
+    with pytest.raises(SpecificationError, match="loglik"):
+        SOMALA(loglik="laplace")  # type: ignore[arg-type]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        res = fit(model, data, method=replace(QUICK, loglik=None), key=jax.random.key(7), se=None)
+        ref = fit(model, data, method=QUICK, key=jax.random.key(7), se=None)
+    assert np.isnan(res.loglik) and np.isnan(res.aic) and np.isfinite(ref.loglik)
+    np.testing.assert_array_equal(res._eta, ref._eta)
+    assert "Log-likelihood: not evaluated" in res.summary()
+    # The result still carries its quadrature: scoring works.
+    np.testing.assert_allclose(
+        res.score(data.iloc[:5]).to_numpy(float), ref.score(data.iloc[:5]).to_numpy(float)
+    )
+    loaded = FitResult.from_json(res.to_json())
+    assert np.isnan(loaded.loglik) and loaded._method == res._method
+    with pytest.raises(SpecificationError, match="not evaluated"):
+        compare_fits(res, ref)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("kind", ["2pl", "grm"])
+def test_importance_loglik_agrees_with_the_grid(kind: str) -> None:
+    """At the BA-EM estimate, against the log-likelihood on the product grid."""
+    if kind == "2pl":
+        data = _two_factor_data()
+        model = _confirmatory(list(data.columns))
+    else:
+        data = _polytomous_data("GRM")
+        items = list(data.columns)
+        model = Model.uniform(GRM(4), items=items).with_factors({"F1": items[:5], "F2": items[3:]})
+    em = fit(model, data, method=BAEM(tol=1e-7), se=None)
+    st, _ = _mala_static(model, data)
+    eta = jnp.asarray(em._eta)
+    theta, _, h = _mhrm._warmup(
+        st,
+        jax.random.key(0),
+        jnp.zeros((len(data), 2)),
+        eta,
+        jnp.asarray(0.1),
+        jnp.asarray(True),
+        target=0.574,
+        n_steps=200,
+    )
+    diffs, errors = [], []
+    for seed in range(8):
+        value, se, min_ess = _mhrm._importance_loglik(
+            st, jax.random.key(seed), theta, eta, h, n_points=1000
+        )
+        diffs.append(float(value) - em.loglik)
+        errors.append(float(se))
+        assert float(min_ess) > 300
+    # Measured 2026-12-14: see VALIDATION.md, V96h.
+    assert max(errors) < 0.5
+    assert max(abs(d) for d in diffs) < 4 * max(errors)
+    assert abs(np.mean(diffs)) < 3 * max(errors) / np.sqrt(8)
+
+
+@pytest.mark.slow
+def test_fit_with_importance_loglik() -> None:
+    data = _two_factor_data()
+    model = _confirmatory(list(data.columns))
+    grid = fit(model, data, method=SOMALA(loglik="quadrature"), key=jax.random.key(0), se=None)
+    res = fit(model, data, method=SOMALA(loglik="importance"), key=jax.random.key(0), se=None)
+    np.testing.assert_array_equal(res._eta, grid._eta)
+    assert res.loglik == pytest.approx(grid.loglik, abs=1.5)
+    assert np.isfinite(res.aic)
+    mh = fit(model, data, method=MHRM(loglik="importance"), key=jax.random.key(0), se=None)
+    ref = fit(model, data, method=MHRM(), key=jax.random.key(0), se=None)
+    assert mh.loglik == pytest.approx(ref.loglik, abs=1.5)

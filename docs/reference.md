@@ -2931,7 +2931,7 @@ BAEM(tol=1e-4, max_iter=2000, m_step_newton_steps=3, squarem=False, m_step_scale
 ```text
 MHRM(n_burn_in=150, n_sem_cycles=100, max_cycles=2000, tol=1e-3, gain=(0.1, 0.75),
      initial_gain=0.2, n_mh_steps=5, target_acceptance=None, n_se_cycles=1000,
-     sampler="random_walk")
+     sampler="random_walk", loglik="quadrature", n_loglik_points=1000)
 ```
 
 Metropolis–Hastings Robbins–Monro estimation (Cai, 2010), passed as
@@ -2967,13 +2967,15 @@ it at the cost of more cycles.
 | `target_acceptance` | Acceptance rate the proposal scale is tuned towards in stage I; by default 0.3 for the random walk and 0.574 for MALA (Roberts & Rosenthal, 1998) |
 | `n_se_cycles` | Cycles at the estimate for the Louis information of `se="louis"`: $\hat{\mathbf I}=\overline{\mathbf H}-\sum_i\widehat{\operatorname{Cov}}(\mathbf s_i)$, the mean complete-data information minus the sum of the per-respondent score covariances (Louis, 1982) |
 | `sampler` | `"random_walk"` (default) or `"mala"`. `"mala"` draws the latent traits by the Metropolis-adjusted Langevin algorithm (Roberts & Tweedie, 1996; Oka, Chen & Moustaki, 2025): the proposal $\boldsymbol\theta^*=\boldsymbol\theta+h\nabla\ell_i(\boldsymbol\theta)+\sqrt{2h}\,\mathbf z$ follows the gradient of the respondent's complete-data log-likelihood $\ell_i$ and is accepted with the Metropolis–Hastings ratio of this non-symmetric proposal. The tuned scale is then the step size $h$ (reported as `proposal_scale`); the parameter updates are the same |
+| `loglik` | How the result's `loglik` is obtained: `"quadrature"` evaluates it on the result's quadrature; `"importance"` estimates it by importance sampling with `n_loglik_points` draws per respondent from a normal proposal centred at the mean of the respondent's chain, with the curvature of the complete-data log-likelihood there as its precision, and corrects the first-order bias of the logarithm (a `FlexpyirtWarning` reports a Monte Carlo standard error above 1); `None` skips it, and then `loglik`, `aic` and `bic` are NaN and `compare_fits()` raises. The quadrature evaluation is slow or infeasible with many factors and respondents. Default: `"quadrature"` |
+| `n_loglik_points` | Draws per respondent for `loglik="importance"`; the Monte Carlo standard error falls as its inverse square root |
 
 ### `SOMALA`
 
 ```text
 SOMALA(batch_size=None, n_burn_in=50, max_epochs=2000, tol=0.05, window=50, n_consecutive=3,
        n_average=None, gain=(1.0, 0.51), n_steps=1, step_size=None, target_acceptance=None,
-       n_se_cycles=1000)
+       n_se_cycles=1000, loglik=None, n_loglik_points=1000)
 ```
 
 Stochastic optimisation by MALA with minibatches, after Oka, Chen & Moustaki (2025), passed as
@@ -3010,6 +3012,8 @@ reduces.
 | `step_size` | MALA step size $h$. By default it starts at 0.1, is tuned towards `target_acceptance` during the warm-up and the burn-in, and is fixed afterwards |
 | `target_acceptance` | Acceptance rate the step size is tuned towards; 0.574 by default (Roberts & Rosenthal, 1998) |
 | `n_se_cycles` | Cycles at the estimate for the Louis information of `se="louis"` |
+| `loglik` | How the result's `loglik` is obtained: `"quadrature"` evaluates it on the result's quadrature; `"importance"` estimates it by importance sampling with `n_loglik_points` draws per respondent from a normal proposal centred at the mean of the respondent's chain, with the curvature of the complete-data log-likelihood there as its precision, and corrects the first-order bias of the logarithm (a `FlexpyirtWarning` reports a Monte Carlo standard error above 1); `None` skips it, and then `loglik`, `aic` and `bic` are NaN and `compare_fits()` raises. The quadrature evaluation is slow or infeasible with many factors and respondents. Default: `None` |
+| `n_loglik_points` | Draws per respondent for `loglik="importance"`; the Monte Carlo standard error falls as its inverse square root |
 
 ### `Quadrature`
 

@@ -6205,7 +6205,8 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
      なので、先に推定値のもとで全員を 50 歩進める。**論文との違い:** 論文の式 (31) は 1 回の抽出のスコアの外積
      $\nabla\log f_i\,\nabla\log f_i^\top$ を $E[\nabla\log f_i]E[\nabla\log f_i]^\top$ の代わりに平均する。
      これは事後分布のもとでのスコアの共分散の分だけ大きく偏る（SE が小さく出る）ので採らない。
-   - `loglik` は結果の求積上の決定的な 1 回の評価（§42.5）。論文の重点サンプリングの推定量は入れない。
+   - `loglik` は設定で選ぶ（項目 13）: 評価しない（`SOMALA` の既定）、結果の求積上の決定的な 1 回の評価（§42.5）、
+     重点サンプリング。
    - `_method` は `SOMALA` オブジェクト（JSON の型 `"SOMALA"`、スキーマ 18。旧ファイルも読める）。`MHRM` には
      `sampler` が加わる（スキーマ 17 のファイルは `"random_walk"` として読む）。`history` はエポック単位で、
      `stage`（1 バーンイン、2 本段）、`gain`、`acceptance`、`step_size`、`complete_loglik`（受検者あたり、バッチの
@@ -6242,6 +6243,38 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
     得になる。
 12. **作業順。** (1) MALA のカーネルと (a)、(2) `MHRM(sampler="mala")` と (b)、(3) エポックのカーネルと (f)、
     (4) 推定のループと (c)、(5) Louis の SE と結果、(6) (d)、(e)、(g)。
+13. **結果の対数尤度（決定、2026-12-14）。** §42.5 の求積上の評価は、因子数と受検者数が大きいと推定そのものより
+    ずっと重い。IPIP-NEO-300（30 因子、30,000 人。上限を外した実験）では最適化が 320 秒で終わったあと、適応型
+    QMC の評価が 10 分待っても終わらなかった（受検者ごとの Newton 法に加えて、ノード $N\times Q\times D$ が
+    2048 点で約 15 GB になる）。そこで設定 `loglik`（`MHRM` と `SOMALA` の両方）で選ぶ。
+    - `None`: 評価しない。`loglik`・`aic`・`bic` は NaN、`summary()` は「not evaluated」、`compare_fits()` は
+      `SpecificationError`。結果の求積は解決して持つので、採点などは動く。**`SOMALA` の既定**（大きな問題が
+      対象なので）。
+    - `"quadrature"`: §42.5 のまま。**`MHRM` の既定**（mirt と同じく対数尤度を報告する。V74 の照合はこの値）。
+    - `"importance"`: 重点サンプリング（`n_loglik_points` 点、既定 1000）。受検者 $i$ の提案分布は
+      $q_i=N(\mathbf m_i,s^2\mathbf S_i)$。$\mathbf m_i$ は推定値に固定した連鎖をさらに 100 サイクル回した平均、
+      $\mathbf S_i=[-\nabla^2_{\boldsymbol\theta}\ell_i(\mathbf m_i)]^{-1}$ はそこでの Laplace の共分散（$D$ 方向の
+      ヘッセ行列ベクトル積。正定値でなければ潜在分布の共分散）、$s=1.1$。受検者ごとに独立な $Q$ 個の抽出の重み
+      $w_{iq}=\exp\ell_i(\boldsymbol\theta_{iq})/q_i(\boldsymbol\theta_{iq})$ から
+      $$\log\hat L=\sum_i\Big[\log\bar w_i+\frac{\widehat{cv}_i^2}{2Q}\Big],\qquad
+      \widehat{se}^2=\sum_i\frac{\widehat{cv}_i^2}{Q},\qquad
+      \widehat{cv}_i^2=\frac{\overline{w_i^2}}{\bar w_i^2}-1 .$$
+      $\bar w_i$ は提案分布によらず $L_i$ の不偏推定量（Geweke, 1989）で、第 2 項は対数の 1 次の偏り
+      $-cv_i^2/(2Q)$ を消す（受検者の数だけ足すので、補正しないと $N/Q$ に比例して下に偏る）。連鎖は提案分布の
+      位置を決めるだけなので、そのモンテカルロ誤差は効率を変えても目標は変えない。点は 1 つずつ全受検者で評価する
+      ので、メモリは $N\times D$ で済む。$\widehat{se}>1$ なら有効標本サイズの最小値（$Q/(1+\widehat{cv}_i^2)$、
+      Kong, 1992）とともに `FlexpyirtWarning` を出す。
+    - **はじめの案との違い:** 提案分布の共分散は連鎖の標本共分散ではなく Laplace の共分散にした。30 次元の
+      共分散を 100 個の自己相関のある標本から推定すると小さい固有値が過小になり、重みの裾が重くなる。平均は
+      連鎖から取るので、受検者ごとの Newton 法は要らない。
+    - **測定（2026-12-14）:** 2 因子（$N=2000$、直積格子の BA-EM との差、$Q=1000$）: 2PL で $-0.55$〜$+0.07$
+      （$\widehat{se}$ 0.37）、GRM で $-0.55$〜$-0.01$（0.32）、有効標本サイズの最小値 545〜801。30 因子
+      （IPIP-NEO-300 の 3,000 人、$Q=1000$）: $\widehat{se}$ 2.7、有効標本サイズの最小値 75、連鎖を含めて約 13 秒
+      （8 コア）。$s$ は 1.0・1.05・1.1・1.2 で $\widehat{se}$ が 2.6・2.4・2.7・4.4、有効標本サイズの最小値が
+      10・30・75・32。連鎖を 400 サイクルにすると $\widehat{se}$ は 1.9。30 次元での正しさを確かめる参照値は
+      ない（求積が動かない）ので、30 因子の数値は精度ではなく推定量自身の報告する誤差である。
+    - 遅延評価（結果に最初に触れたときに計算）は採らない。`FitResult` は凍結されたデータクラスでデータを持たず、
+      `"importance"` には連鎖が要る。単純構造の項目だけ内積を省く最適化も入れない（オーナーの決定）。
 
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
@@ -6294,6 +6327,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Erosheva, E. A., & Curtis, S. M. (2017). Dealing with reflection invariance in Bayesian factor analysis. *Psychometrika*, 82(2), 295–307.
 - Fox, J.-P., & Glas, C. A. W. (2001). Bayesian estimation of a multilevel IRT model using Gibbs sampling. *Psychometrika*, 66(2), 271–288.
 - Barnard, J., McCulloch, R., & Meng, X.-L. (2000). Modeling covariance matrices in terms of standard deviations and correlations, with application to shrinkage. *Statistica Sinica*, 10(4), 1281–1311.
+- Geweke, J. (1989). Bayesian inference in econometric models using Monte Carlo integration. *Econometrica*, 57(6), 1317–1339.
 - Geweke, J., & Zhou, G. (1996). Measuring the pricing error of the arbitrage pricing theory. *Review of Financial Studies*, 9(2), 557–587.
 - Imai, K., & van Dyk, D. A. (2005). A Bayesian analysis of the multinomial probit model using marginal data augmentation. *Journal of Econometrics*, 124(2), 311–334.
 - Joe, H. (2006). Generating random correlation matrices based on partial correlations. *Journal of Multivariate Analysis*, 97(10), 2177–2189.
@@ -6381,6 +6415,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Kim, S. (2006). A comparative study of IRT fixed parameter calibration methods. *Journal of Educational Measurement*, 43, 355–381.
 - Kim, S., & Lee, W.-C. (2006). An extension of four IRT linking methods for mixed-format tests. *Journal of Educational Measurement*, 43(3), 193–213.
 - Köhler, C., Robitzsch, A., & Hartig, J. (2020). A bias-corrected RMSD item fit statistic: An evaluation and comparison to alternatives. *Journal of Educational and Behavioral Statistics*, 45(3), 251–273.
+- Kong, A. (1992). *A note on importance sampling using standardized weights* (Technical Report 348). Department of Statistics, University of Chicago.
 - Kolen, M. J., & Brennan, R. L. (2014). *Test Equating, Scaling, and Linking: Methods and Practices* (3rd ed.). Springer.
 - Kopf, J., Zeileis, A., & Strobl, C. (2015). Anchor selection strategies for DIF analysis: Review, assessment, and new approaches. *Educational and Psychological Measurement*, 75(1), 22–56.
 - Landis, J. R., Heyman, E. R., & Koch, G. G. (1978). Average partial association in three-way contingency tables: A review and discussion of alternative tests. *International Statistical Review*, 46(3), 237–254.
