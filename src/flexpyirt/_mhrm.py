@@ -359,7 +359,8 @@ def _mala(
         th = jnp.where(accept[:, None], cand, th)
         lp = jnp.where(accept, lp_cand, lp)
         g = jnp.where(accept[:, None], g_cand, g)
-        h = jnp.where(tune, h * jnp.exp(rate - target), h)
+        # ``tune`` is a flag or a weight in [0, 1] (a diminishing adaptation; DESIGN.md §44.3).
+        h = h * jnp.exp(jnp.asarray(tune, dtype=h.dtype) * (rate - target))
         return th, lp, g, h, rate
 
     theta, _, _, scale, rate = jax.lax.fori_loop(

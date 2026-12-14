@@ -264,7 +264,8 @@ class SOMALA:
     n_consecutive : int
         Consecutive windows below ``tol`` for convergence.
     n_average : int, optional
-        Epochs averaged into the estimate; the default is two windows.
+        Epochs averaged into the estimate; by default the windows the stopping rule needs,
+        ``window * n_consecutive``.
     gain : tuple of float
         :math:`(g_1, g_2)` of the gain :math:`\gamma_t=g_1t^{-g_2}` of an epoch;
         :math:`g_2\in(1/2, 1]` (0.51 after Zhang & Chen, 2022).
@@ -273,7 +274,8 @@ class SOMALA:
     step_size : float, optional
         MALA step size :math:`h`. By default it starts at 0.1 and is tuned towards
         ``target_acceptance`` during the warm-up and burn-in by
-        :math:`h\leftarrow h\exp(a-a^*)`, and is fixed afterwards.
+        :math:`h\leftarrow h\exp(a-a^*)`, and afterwards with the decaying gain,
+        :math:`h\leftarrow h\exp\{\gamma_t(a-a^*)\}`. A given value is kept fixed.
     target_acceptance : float, optional
         Acceptance rate :math:`a^*`; 0.574 by default (Roberts & Rosenthal, 1998).
     n_se_cycles : int
@@ -293,7 +295,7 @@ class SOMALA:
     max_epochs: int = 2000
     tol: float = 0.05
     window: int = 50
-    n_consecutive: int = 3
+    n_consecutive: int = 10
     n_average: int | None = None
     gain: tuple[float, float] = (1.0, 0.51)
     n_steps: int = 1
@@ -306,7 +308,7 @@ class SOMALA:
     def __post_init__(self) -> None:
         """Validate settings."""
         if self.n_average is None:
-            object.__setattr__(self, "n_average", 2 * self.window)
+            object.__setattr__(self, "n_average", self.window * self.n_consecutive)
         names = ["n_burn_in", "max_epochs", "window", "n_consecutive", "n_average", "n_steps"]
         names += ["n_se_cycles", "n_loglik_points"]
         if self.batch_size is not None:

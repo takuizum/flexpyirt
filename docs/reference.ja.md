@@ -2683,7 +2683,7 @@ Metropolis–Hastings Robbins–Monro 推定（Cai, 2010）。`fit(spec, data, m
 ### `SOMALA`
 
 ```text
-SOMALA(batch_size=None, n_burn_in=50, max_epochs=2000, tol=0.05, window=50, n_consecutive=3,
+SOMALA(batch_size=None, n_burn_in=50, max_epochs=2000, tol=0.05, window=50, n_consecutive=10,
        n_average=None, gain=(1.0, 0.51), n_steps=1, step_size=None, target_acceptance=None,
        n_se_cycles=1000, loglik=None, n_loglik_points=1000)
 ```
@@ -2700,7 +2700,8 @@ $$\boldsymbol\eta\leftarrow\boldsymbol\eta+\frac{\gamma_t}{B}\operatorname{clip}
 
 と更新する。$t$ はエポックの番号、$\mathbf c$ は受検者あたりの完全データ情報量の対角の移動平均。推定値は、直近 `n_average`
 エポックのすべての更新についてのパラメタの Polyak–Ruppert 平均（Polyak & Juditsky, 1992; Ruppert, 1988）。ステップの
-スケール（バッチの平均、対角の $\mathbf c$、$B$ で割ること）は論文と異なる（論文の更新は和の勾配を前処理なしで使う）。
+スケール（対角の $\mathbf c$、$B$ で割ること）は論文と異なる（論文の更新には前処理がない）。すべて自由な相関行列は、
+コレスキー因子の行を単位ノルムに正規化し直す形で更新するので、常に相関行列のままになる。
 対象のモデル、結果の `loglik` と求積、`se="louis"` は [`MHRM`](#mhrm) と同じ。SOMALA の推定結果では `bootstrap()` と
 `profile_ci()` はまだ使えない。`history` はエポックごとに 1 行で、列 `stage`（1 はバーンイン、2 はその後）・`gain`・
 `acceptance`・`step_size`・`complete_loglik`（受検者あたり）を持つ。推定値にはモンテカルロ誤差があり、平均を長くする
@@ -2712,10 +2713,10 @@ $$\boldsymbol\eta\leftarrow\boldsymbol\eta+\frac{\gamma_t}{B}\operatorname{clip}
 | `n_burn_in` | 最初のエポック数。この間に MALA のステップ幅を調整する。平均には入れない |
 | `max_epochs` | バーンインの後の最大エポック数。達すると `ConvergenceWarning` |
 | `tol`、`window`、`n_consecutive` | `window` エポックの隣り合う窓のパラメタの平均の差の絶対値の最大が、`n_consecutive` 回続けて `tol` 未満なら収束。`tol` は絶対的な差なので、標本が小さく反復の雑音が大きいと届きにくい |
-| `n_average` | 推定値に平均するエポック数。既定は窓 2 つ分 |
+| `n_average` | 推定値に平均するエポック数。既定は `window * n_consecutive` |
 | `gain` | エポックのゲイン $\gamma_t=g_1t^{-g_2}$ の $(g_1, g_2)$。$0.5<g_2\le1$ |
 | `n_steps` | バッチの受検者あたりの MALA の歩数 |
-| `step_size` | MALA のステップ幅 $h$。既定では 0.1 から始め、ウォームアップとバーンインの間 `target_acceptance` に合わせて調整し、その後は固定する |
+| `step_size` | MALA のステップ幅 $h$。既定では 0.1 から始め、ウォームアップとバーンインの間 `target_acceptance` に合わせて調整し、その後は減衰するゲインで調整を続ける。値を渡すとその値で固定する |
 | `target_acceptance` | ステップ幅を合わせる受理率。既定は 0.574（Roberts & Rosenthal, 1998） |
 | `n_se_cycles` | `se="louis"` の Louis の情報量のために推定値で回すサイクル数 |
 | `loglik` | 結果の `loglik` の求め方。`"quadrature"` は結果の求積上で評価する。`"importance"` は重点サンプリングで推定する（受検者ごとに `n_loglik_points` 個を、その受検者の連鎖の平均を中心とし、そこでの完全データ対数尤度の曲率を精度とする正規分布から引き、対数の 1 次の偏りを補正する。モンテカルロ標準誤差が 1 を超えると `FlexpyirtWarning` で知らせる）。`None` は計算せず、`loglik`・`aic`・`bic` は NaN になり、`compare_fits()` はエラーになる。求積上の評価は、因子数と受検者数が多いと遅いか実行できない。既定: `None` |

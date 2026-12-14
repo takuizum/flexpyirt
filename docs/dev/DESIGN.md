@@ -8124,13 +8124,17 @@ existing quadrature grid.
    of §42.
 3. **The step size $h$.** One value for all persons. It starts at 0.1 and is tuned by
    $h\leftarrow h\exp(a-a^*)$ during the warm-up (50 steps under the starting values) and the
-   burn-in, and is fixed afterwards (the rule of the proposal scale in §42.3; the Markov kernel is
-   constant once fixed). $a^*$ is `target_acceptance`, 0.574 by default for MALA (the asymptotically
-   optimal acceptance rate of Roberts & Rosenthal, 1998). `step_size=` fixes the value without
-   tuning. **Difference from the paper:** the paper runs a trial fit for each of
-   $\{0.01,0.05,0.1,0.2\}$ and picks by the complete-data log-likelihood of the last 50 epochs. That
-   costs four fits and the criterion is not tied directly to the accuracy of the estimate, so it is
-   not used.
+   burn-in (the rule of the proposal scale in §42.3), and in the main stage it keeps being tuned
+   with the decaying gain, $h\leftarrow h\exp\{\gamma_t(a-a^*)\}$ (a diminishing adaptation).
+   $a^*$ is `target_acceptance`, 0.574 by default for MALA (the asymptotically optimal acceptance
+   rate of Roberts & Rosenthal, 1998). `step_size=` fixes the value without tuning. The main
+   stage is tuned because the posteriors narrow as the loadings grow after the burn-in, and with
+   a fixed $h$ the acceptance kept falling (30 factors and 30,000 persons of IPIP-NEO-300: 0.574,
+   then 0.32 at epoch 300 and 0.24 at epoch 650). **Difference from the paper:** the paper runs
+   500 epochs for each of $\{0.01,0.05,0.1,0.2\}$, picks by the complete-data log-likelihood of
+   the last 50 epochs and keeps the value fixed (0.01 for IPIP; a rejection rate below 0.8 is
+   required). That costs four fits and the criterion is not tied directly to the accuracy of the
+   estimate, so it is not used.
 4. **Minibatch stochastic gradient and update (stage 2).** For a batch $S$ of size $n$, only the
    persons in $S$ take `n_steps` MALA steps (default 1, as in the paper); the other persons'
    $\boldsymbol\theta_i$ stay. By Fisher's identity (§42.2), under exact posterior draws
@@ -8150,8 +8154,8 @@ existing quadrature grid.
    is that of stage I in §42.3. No matrix Hessian is used. **Differences from the paper (three,
    each decided from measurements on 2026-12-14; the two-factor 2PL of V74a, $N=2000$):**
    - *The mean, not the sum.* The paper's pseudocode multiplies $\gamma_t$ into the summed gradient
-     $\frac Nn\sum_{i\in S}$, which makes the step proportional to $N$. The scale actually used in
-     the paper's Julia code (OSF) has not been checked (item 10).
+     $\frac Nn\sum_{i\in S}$, which makes the step proportional to $N$. The paper's Julia code
+     (OSF) uses the mean, at least in the covariance update (item 14).
    - *A diagonal preconditioner.* The paper's D-SOMALA has $\mathbf D=\mathbf I$. The mean gradient
      without a preconditioner was too slow: with all persons ($B=1$) the largest error was still
      0.19 after 1000 epochs, and $n=500$ needed about 400 epochs to come within 0.025. Dividing by
@@ -8179,31 +8183,46 @@ existing quadrature grid.
    item 7). `batch_size=None` means $n=N$, one update per epoch. The Python loop runs over epochs
    and decides convergence (the form of the implementation in §42.3).
 6. **Constraints.** $\boldsymbol\eta$ is that of §42 (means, variances and correlations, with the
-   bounds of the table). An infeasible step is halved up to 10 times and otherwise skipped, as in
-   §42.3; feasibility is judged on the batch (bounds, positive definiteness of $\boldsymbol\Sigma$,
-   a finite $\sum_{i\in S}\ell_i$). No step was halved in the cases of V96. **Difference from the paper:** the paper writes
-   $\boldsymbol\Sigma=\mathbf L\mathbf L^\top$ and projects the rows of $\mathbf L$ onto unit norm
-   (the proximal update of Zhang & Chen, 2022). Halving is used so that the parametrisation of
-   $\boldsymbol\eta$ and the Louis standard errors are shared with §42. If halving turns out to be
-   frequent with tens of factors, the latent block is transformed to its Cholesky factor internally
-   (item 10).
+   bounds of the table).
+   - **Correlations (decided 2026-12-14, following the paper's method).** In a group whose
+     correlations are all free, the proposed change
+     $\boldsymbol\Delta=\mathbf R^{\text{target}}-\mathbf R$ is moved to the Cholesky factor
+     ($\mathbf R=\mathbf B\mathbf B^\top$, $\mathbf B$ lower triangular with unit rows) and the
+     rows are normalised again:
+     $$\mathbf B^*=\mathbf B+\mathbf B\,\Phi(\mathbf B^{-1}\boldsymbol\Delta\mathbf B^{-\top}),\qquad
+     \mathbf R^{\text{new}}=\tilde{\mathbf B}\tilde{\mathbf B}^\top .$$
+     $\Phi$ keeps the strictly lower triangle and half the diagonal ($\mathbf B\Phi(\cdot)$ is the
+     lower-triangular solution of $\mathrm d\mathbf B\,\mathbf B^\top+\mathbf B\,\mathrm d\mathbf
+     B^\top=\boldsymbol\Delta$), and $\tilde{\mathbf B}$ is $\mathbf B^*$ with its rows scaled to
+     unit length. $\mathbf R^{\text{new}}$ is a correlation matrix whatever the step and equals
+     $\mathbf R+\boldsymbol\Delta$ to first order (the error is quadratic in the step). The
+     paper and its code (`DSOMALA_CONFM2PL.jl` on OSF) update $\mathbf B$ by its own gradient and
+     normalise the rows. Here the step is decided in the space of the correlations and then moved
+     to $\mathbf B$, so that the parametrisation of $\boldsymbol\eta$, the preconditioner and the
+     Louis standard errors are shared with §42. A group with a fixed correlation (exploratory
+     models, `correlated=False`, single fixed correlations) is left out: its step is unchanged.
+   - **The rest.** Bounds, positive variances and a finite $\sum_{i\in S}\ell_i$ are judged on
+     the batch; a step that fails is halved up to 10 times and otherwise skipped, as in §42.3.
+     No step was halved in the cases of V96.
 7. **Stages and the final estimate.**
    - **Warm-up:** from $\boldsymbol\theta_i=\mathbf 0$, 50 steps for every person under the
      starting values (as in §42.3).
    - **Burn-in** (`n_burn_in` epochs, default 50): updates while $h$ is tuned; not averaged.
-   - **Main stage** (at most `max_epochs`, default 2000): $h$ fixed. The $t$ of $\gamma_t$ counts
+   - **Main stage** (at most `max_epochs`, default 2000): $h$ tuned with the decaying gain
+     (item 3). The $t$ of $\gamma_t$ counts
      on from the burn-in.
    - **The final estimate** is the Polyak–Ruppert average (Polyak & Juditsky, 1992; Ruppert,
      1988): the mean of $\boldsymbol\eta$ after **every update** of the last `n_average` epochs
-     (two windows = 100 by default; the mean of the epoch means). The slow decay of the exponent
+     (by default the windows the stopping rule needs, `window * n_consecutive` = 500 as in the
+     paper; the mean of the epoch means). The slow decay of the exponent
      0.51 goes together with averaging (the last iterate alone is noisy). The feasible set of
      $\boldsymbol\eta$ (bounds, correlation matrices, ordered GRM thresholds) is convex, so the
      average is feasible.
    - **Convergence** (the rule of the paper's supplement A.4): $\boldsymbol\eta$ is averaged over
      non-overlapping windows of `window` epochs (default 50), and the fit stops when the largest
      absolute difference between the means of adjacent windows has been below `tol` (default
-     0.05, the value of the paper's application) `n_consecutive` times in a row (default 3; the
-     paper uses 10). Otherwise a `ConvergenceWarning`. `tol` is of the size of the Monte Carlo
+     0.05, the value of the paper's application) `n_consecutive` times in a row (default 10, as in
+     the paper; 3 until 2026-12-14). Otherwise a `ConvergenceWarning`. `tol` is of the size of the Monte Carlo
      noise of the iterates; the accuracy of the estimate comes from the length of the average.
      Measured (2026-12-14, $N=2000$): differences of window means 0.02–0.08, 250–700 epochs to
      convergence (V96c). An absolute `tol` is hard to reach when $N$ is small and the noise large
@@ -8251,12 +8270,11 @@ existing quadrature grid.
      faster in higher dimensions; minibatches slightly less accurate at the end in the
      low-dimensional M2PL). User-facing documents say nothing about speed before this measurement.
 10. **To be decided after measurement (open).**
-    - The scale of the gradient and $\mathbf D$ in the paper's code on OSF (item 4).
+    - How batches are drawn (a cut permutation or a fresh draw per update) and starting values
+      from sum scores (item 14).
     - Speed, (g); in particular whether a minibatch keeps an advantage at large $N$ in this
       implementation, which divides the gain by $B$. If not, drop `batch_size`, or divide by $B$
       only after the burn-in.
-    - The handling of constraints (item 6): how often halving occurs with tens of factors (never
-      in the cases of V96).
     - A stopping rule relative to the standard errors (differences of window means divided by
       $1/\sqrt{N c_k}$); an absolute `tol` depends on $N$.
     - The defaults of `n_steps` and of `n_mh_steps` for `MHRM(sampler="mala")` (5 for the random
@@ -8316,6 +8334,32 @@ existing quadrature grid.
     - Lazy evaluation (on first access) is not adopted: `FitResult` is a frozen dataclass without
       the data, and `"importance"` needs the chains. Skipping the inner product for items of a
       simple structure is not added either (the owner's decision).
+14. **Comparison with the paper's code (`DSOMALA_CONFM2PL.jl` and `real data analysis.jl` on OSF,
+    read 2026-12-14).** `M2PL_functions.jl`, which defines the gradients and the gain, is not on
+    OSF.
+    - *The scale of the gradient.* The covariance update uses the batch mean
+      $n^{-1}\sum_{i\in S}\boldsymbol\theta_i\boldsymbol\theta_i^\top$, so the factor $N/n$ of the
+      pseudocode does not seem to be there (not checked for the item side). The same direction as
+      the mean of item 4.
+    - *Preconditioner and gain.* None; the step of the correlations alone is scaled by 0.1, and
+      $\gamma_t$ is used as it is at every batch of an epoch. With 30,000 persons and $n=1000$
+      that is 30 updates per epoch and 45,000 over 500 tuning and 1000 estimation epochs. With few
+      persons the updates are too few (the measurements of item 4), so this is not adopted.
+    - *Batches.* Each update draws $n$ of all persons afresh (about $e^{-1}$ of the persons are
+      never drawn in an epoch). The noise is then a martingale difference and Robbins–Monro
+      theory applies as it is. Here a permutation is cut (item 5: every person advances once per
+      epoch; convergence rests on results for random reshuffling). Which to use is open (item 10).
+    - *$h$.* Chosen from four candidates and fixed (item 3).
+    - *Starting values.* $\boldsymbol\theta_i$ standardised sum scores per factor, loadings 1,
+      intercepts 0, correlations those of $\boldsymbol\theta$. Here $\boldsymbol\theta_i=\mathbf 0$
+      and 50 steps under the library's starting values (open, item 10).
+    - *Convergence.* Windows of 50, differences at most 0.05 ten times in a row (ten here too
+      since 2026-12-14, with an average over 500 epochs; item 7). The real-data script on OSF,
+      however, runs a fixed 1500 epochs without the rule and writes the last iterate, and its
+      argument names do not match the function (it does not seem to be the version of the text).
+    - *Log-likelihood.* Self-normalised importance sampling with a normal proposal fitted to the
+      last 50 draws, 20,000 points (item 13 differs in the proposal covariance and the bias
+      correction).
 
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.

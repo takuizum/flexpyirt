@@ -48,7 +48,15 @@ from tests.test_mhrm import (
 )
 
 # Short runs for the quick tests: they check the plumbing, not the accuracy.
-QUICK = SOMALA(n_burn_in=5, max_epochs=20, window=5, n_se_cycles=10, tol=10.0, loglik="quadrature")
+QUICK = SOMALA(
+    n_burn_in=5,
+    max_epochs=20,
+    window=5,
+    n_consecutive=3,
+    n_se_cycles=10,
+    tol=10.0,
+    loglik="quadrature",
+)
 
 
 def _mala_static(model: Model, data: pd.DataFrame, n_steps: int = 1) -> tuple[Any, np.ndarray]:
@@ -61,9 +69,10 @@ def _mala_static(model: Model, data: pd.DataFrame, n_steps: int = 1) -> tuple[An
 
 def test_settings_are_validated() -> None:
     s = SOMALA()
-    assert (s.batch_size, s.window, s.n_average, s.gain) == (None, 50, 100, (1.0, 0.51))
+    assert (s.batch_size, s.window, s.n_average, s.gain) == (None, 50, 500, (1.0, 0.51))
     assert s.target_acceptance == 0.574
-    assert SOMALA(window=20).n_average == 40
+    assert s.n_consecutive == 10
+    assert SOMALA(window=20, n_consecutive=3).n_average == 60
     with pytest.raises(SpecificationError, match="batch_size"):
         SOMALA(batch_size=0)
     with pytest.raises(SpecificationError, match="gain"):
@@ -231,7 +240,8 @@ def test_an_epoch_is_its_updates_in_turn() -> None:
         batch = replace(st, y=st.y[rows], group=st.group[rows])
         drawn, _, _ = _mhrm._mala(batch, k, th[rows], par, h, no, 0.574, 1)
         _, grad = _somala.batch_gradient(batch, drawn, par)
-        par = par + (gain / 2) * jnp.clip(grad / curv, -1.0, 1.0)
+        target = par + (gain / 2) * jnp.clip(grad / curv, -1.0, 1.0)
+        par = _somala.retract_correlations(st.latent, par, target)
         th = th.at[rows].set(drawn)
         iterates.append(par)
     np.testing.assert_allclose(new, par, atol=1e-12)
@@ -280,6 +290,51 @@ def test_an_infeasible_step_is_halved() -> None:
     assert float(out[0][-1]) <= upper[-1]
 
 
+def test_correlations_move_along_cholesky_rows() -> None:
+    """The update of a free correlation matrix (DESIGN.md §44.6)."""
+    rng = np.random.default_rng(0)
+    items = [f"i{j}" for j in range(12)]
+    data = pd.DataFrame(rng.integers(0, 2, (50, 12)), columns=items)
+    blocks = {"A": items[:4], "B": items[4:8], "C": items[8:]}
+    model = Model.uniform(TwoPL(), items=items).with_factors(blocks)
+    st, eta0 = _static(model, data)
+    lat = st.latent
+    upper = np.triu_indices(3, 1)
+    idx = np.asarray(lat.safe_index[0, lat.cor_idx[upper]])
+    eta = jnp.asarray(eta0).at[idx].set(jnp.asarray([0.3, -0.2, 0.5]))
+    direction = jnp.asarray([1.0, -2.0, 0.7])
+
+    def matrix(values: Any) -> np.ndarray:
+        out = np.eye(3)
+        out[upper] = np.asarray(values)
+        return out + out.T - np.eye(3)
+
+    errors = []
+    for scale in (1e-3, 1e-2, 3.0):
+        target = eta.at[idx].add(scale * direction).at[0].add(0.1)
+        moved = _somala.retract_correlations(lat, eta, target)
+        # Only the correlations change, and the result is a correlation matrix whatever the step.
+        np.testing.assert_array_equal(np.delete(moved, idx), np.delete(target, idx))
+        assert np.linalg.eigvalsh(matrix(moved[idx])).min() > 0
+        errors.append(float(jnp.max(jnp.abs(moved[idx] - target[idx]))))
+    # First-order agreement with the plain step: the error is quadratic in the step.
+    assert errors[0] < 1e-5 and errors[1] / errors[0] == pytest.approx(100.0, rel=0.1)
+    # The formula, written out for the largest step.
+    old, new = matrix(eta[idx]), matrix(eta[idx] + 3.0 * direction)
+    chol = np.linalg.cholesky(old)
+    inner = np.linalg.solve(chol, np.linalg.solve(chol, new - old).T).T
+    star = chol + chol @ (np.tril(inner, -1) + 0.5 * np.diag(np.diag(inner)))
+    star /= np.linalg.norm(star, axis=1, keepdims=True)
+    np.testing.assert_allclose(moved[idx], (star @ star.T)[upper], atol=1e-12)
+    # A group with a fixed correlation keeps the plain step.
+    fixed = Model.uniform(TwoPL(), items=items).with_factors(blocks, correlated=False)
+    st_fixed, eta_fixed = _static(fixed, data)
+    target = jnp.asarray(eta_fixed) + 0.3
+    np.testing.assert_array_equal(
+        _somala.retract_correlations(st_fixed.latent, jnp.asarray(eta_fixed), target), target
+    )
+
+
 # ---- fits: plumbing ---------------------------------------------------------------------------
 
 
@@ -299,8 +354,8 @@ def test_same_key_same_fit_and_round_trip() -> None:
     assert a.n_iter == len(a.history) == 5 + 20
     assert list(a.history["stage"]) == [1] * 5 + [2] * 20
     assert a.history["gain"].iloc[1] == pytest.approx(2.0**-0.51)
-    # The step size is tuned in the burn-in and fixed afterwards.
-    assert a.history["step_size"].iloc[4:].nunique() == 1
+    # The step size keeps being tuned after the burn-in, with the decaying gain.
+    assert a.history["step_size"].iloc[4:].nunique() > 1
     assert a.history["step_size"].iloc[:5].nunique() > 1
     assert "SOMALA converged after 25 epochs" in a.summary()
     loaded = FitResult.from_json(a.to_json())

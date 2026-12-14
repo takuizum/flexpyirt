@@ -37,6 +37,8 @@ from flexpyirt._mhrm import (
     _WARMUP_STEPS,
     _build,
     _feasible_jit,
+    _Latent,
+    _latent_values,
     _mala,
     _person_logjoint,
     _Static,
@@ -90,6 +92,55 @@ def curvature(st: _Static, theta: Array, eta: Array) -> Array:
 _curvature = jax.jit(curvature)
 
 
+def retract_correlations(lat: _Latent, eta: Array, target: Array) -> Array:
+    r"""Return ``target`` with each group's correlations moved along Cholesky rows.
+
+    For a group whose correlations are all free, with :math:`\mathbf R=\mathbf B\mathbf B^\top`
+    at ``eta`` (:math:`\mathbf B` lower triangular with unit rows) and the proposed change
+    :math:`\boldsymbol\Delta=\mathbf R^{\text{target}}-\mathbf R`,
+
+    .. math::
+        \mathbf B^*=\mathbf B+\mathbf B\,\Phi(\mathbf B^{-1}\boldsymbol\Delta\mathbf B^{-\top}),
+        \qquad \mathbf R^{\text{new}}=\tilde{\mathbf B}\tilde{\mathbf B}^\top ,
+
+    where :math:`\Phi` keeps the strictly lower triangle and half the diagonal, and
+    :math:`\tilde{\mathbf B}` is :math:`\mathbf B^*` with its rows scaled to unit length (the
+    projection of Oka, Chen & Moustaki, 2025, section 3.3). :math:`\mathbf R^{\text{new}}` is a
+    correlation matrix whatever the step and equals :math:`\mathbf R+\boldsymbol\Delta` to
+    first order. The other entries of ``target``, and the correlations of a group with a fixed
+    correlation, are returned unchanged.
+    """
+    d = int(lat.mean_idx.shape[0])
+    rows, cols = np.triu_indices(d, 1)
+    if not lat.any_free or rows.size == 0:
+        return target
+    position = lat.cor_idx[rows, cols]  # (P,) columns of the latent values
+    index = lat.safe_index[:, position]  # (G, P) positions in eta
+    whole = jnp.all(lat.free[:, position], axis=1)  # (G,) every correlation of the group is free
+
+    def matrix(values: Array) -> Array:
+        cor = jnp.where(lat.cor_mask, values[lat.cor_idx], 0.0)
+        return cor + jnp.eye(d, dtype=values.dtype)
+
+    def one(old: Array, new: Array) -> Array:
+        chol = jnp.linalg.cholesky(old)
+        inner = jax.scipy.linalg.solve_triangular(chol, new - old, lower=True)
+        inner = jax.scipy.linalg.solve_triangular(chol, inner.T, lower=True).T
+        moved = chol + chol @ (jnp.tril(inner, -1) + 0.5 * jnp.diag(jnp.diag(inner)))
+        moved = moved / jnp.linalg.norm(moved, axis=1, keepdims=True)
+        out: Array = (moved @ moved.T)[rows, cols]
+        return out
+
+    old = jax.vmap(matrix)(_latent_values(lat, eta))
+    new = jax.vmap(matrix)(_latent_values(lat, target))
+    retracted = jax.vmap(one)(old, new)  # (G, P)
+    use = whole[:, None] & jnp.all(jnp.isfinite(retracted), axis=1, keepdims=True)
+    use = jnp.broadcast_to(use, index.shape)
+    total = jnp.zeros_like(target).at[index].add(jnp.where(use, retracted, 0.0))
+    count = jnp.zeros_like(target).at[index].add(use.astype(target.dtype))
+    return jnp.where(count > 0, total / jnp.maximum(count, 1.0), target)
+
+
 def _epoch_core(
     st: _Static,
     key: Array,
@@ -132,7 +183,8 @@ def _epoch_core(
         drawn, rate, h = _mala(batch, k, th[rows], par, h, tune, target, st.n_mh_steps)
         value, grad = batch_gradient(batch, drawn, par)
         direction = jnp.clip(grad / curv, -1.0, 1.0)
-        new, halvings = _take_step(batch, drawn, par, batch_gain * direction)
+        moved = retract_correlations(st.latent, par, par + batch_gain * direction)
+        new, halvings = _take_step(batch, drawn, par, moved - par)
         return (th.at[rows].set(drawn), new, h), (new, rate, value, halvings)
 
     (theta, eta, step_size), (iterates, rates, values, halvings) = jax.lax.scan(
@@ -215,7 +267,8 @@ def fit_somala(
                 step_size,
                 jnp.asarray(gain, dtype=eta.dtype),
                 precond,
-                jnp.asarray(tuned and stage == 1),
+                # Tuned at full weight in the burn-in and with the decaying gain afterwards.
+                jnp.asarray((1.0 if stage == 1 else min(gain, 1.0)) if tuned else 0.0),
                 batch_size=batch_size,
                 target=target,
             )
