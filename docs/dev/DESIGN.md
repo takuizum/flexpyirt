@@ -8375,7 +8375,10 @@ existing quadrature grid.
    to the Gemini API (free tier) in batches, with the glossary (`locale/glossary.ja.toml`: fixed
    terms and words to keep in English), the neighbouring blocks for context and, when a similar
    old entry exists, its previous translation so that a small English edit gives a small
-   Japanese edit. The result is written with the `fuzzy` flag. The command runs on the
+   Japanese edit. An entry whose English text left the page is kept in the PO file as an
+   obsolete entry (`#~`) for this purpose, until every entry of the page has a translation; a
+   draft that is rejected, or a request that fails, therefore gets the same hint in the next run.
+   The page is not built from obsolete entries. The result is written with the `fuzzy` flag. The command runs on the
    author's machine with `GEMINI_API_KEY` set; CI never translates and holds no key.
 5. **Review.** A person reads the fuzzy entries in the PR and removes the flag. The site is
    built from fuzzy entries too, so a draft is never worse than English only; `check` lists them

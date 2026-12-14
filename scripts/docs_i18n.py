@@ -472,27 +472,43 @@ def save_po(page: str, po: polib.POFile) -> None:
 def sync(po: polib.POFile, page_blocks: Sequence[Unit]) -> dict[str, str]:
     """Make the PO entries match the page's blocks, in page order.
 
+    An entry whose text is no longer in the page is kept as an obsolete entry (``#~`` in the
+    file) when it has a translation, so that its translation can be offered as a hint in this run
+    and in later ones; ``translate_page`` removes the obsolete entries once every entry of the
+    page has a translation. An obsolete entry whose text is in the page again becomes a normal
+    entry, with its translation.
+
     Returns
     -------
     dict
-        The translations of the entries that were dropped (msgid -> msgstr), to offer as hints
-        for similar new entries.
+        The translations of the obsolete entries (msgid -> msgstr), to offer as hints for similar
+        new entries.
     """
     old = {e.msgid: e for e in po}
     wanted: list[str] = []
     for b in page_blocks:
         if b.msgid not in wanted:
             wanted.append(b.msgid)
-    stale = {m: e.msgstr for m, e in old.items() if m not in wanted and e.msgstr}
-    entries = [old[m] if m in old else polib.POEntry(msgid=m, msgstr="") for m in wanted]
+    current = [old[m] if m in old else polib.POEntry(msgid=m, msgstr="") for m in wanted]
+    for entry in current:
+        entry.obsolete = False
+    kept = set(wanted)
+    obsolete = [e for m, e in old.items() if m not in kept and e.msgstr]
+    for entry in obsolete:
+        entry.obsolete = True
     del po[:]
-    po.extend(entries)
-    return stale
+    po.extend(current + obsolete)
+    return {e.msgid: e.msgstr for e in obsolete}
+
+
+def _drop_obsolete(po: polib.POFile) -> None:
+    """Remove the obsolete entries (the hints) from a PO file."""
+    po[:] = [e for e in po if not e.obsolete]
 
 
 def entries(po: polib.POFile) -> dict[str, polib.POEntry]:
-    """Return the entries of a PO file by msgid."""
-    return {e.msgid: e for e in po}
+    """Return the entries of a PO file by msgid (without the obsolete ones)."""
+    return {e.msgid: e for e in po if not e.obsolete}
 
 
 def page_items(page: str) -> list[Item]:
@@ -541,7 +557,7 @@ def check_page(page: str) -> dict[str, list[str]]:
     -------
     dict
         ``missing`` (no translation), ``fuzzy`` (machine draft not yet reviewed) and ``stale``
-        (in the PO file but not in the page) msgids.
+        (in the PO file but not in the page, and not marked obsolete) msgids.
     """
     page_blocks = units(page_items(page))
     table = entries(load_po(page))
@@ -817,6 +833,12 @@ def translate_page(
     dict
         ``todo`` (blocks without translation), ``translated`` (drafts written), ``rejected``
         (drafts whose placeholders did not match; left untranslated).
+
+    Notes
+    -----
+    The translation of a block that left the page stays in the PO file as an obsolete entry until
+    every block of the page has a translation (see ``sync``). A draft that is rejected, or a
+    request that fails, therefore gets the same hint in the next run.
     """
     page_blocks = units(page_items(page))
     po = load_po(page)
@@ -832,9 +854,11 @@ def translate_page(
     cells = {u.msgid for u in page_blocks if isinstance(u, Cell)}
     todo = [m for m, e in table.items() if not e.msgstr]
     result = {"todo": len(todo), "translated": 0, "rejected": 0}
-    if dry_run or not todo:
-        if not dry_run:
-            save_po(page, po)
+    if dry_run:
+        return result
+    if not todo:
+        _drop_obsolete(po)
+        save_po(page, po)
         return result
 
     requests: list[Request] = []
@@ -882,6 +906,10 @@ def translate_page(
             entry.flags = [*(f for f in entry.flags if f != "fuzzy"), "fuzzy"]
             result["translated"] += 1
         save_po(page, po)  # keep what is done if a later batch fails
+    if all(e.msgstr for e in table.values()):
+        # Nothing is left to translate, so the old translations are no longer needed as hints.
+        _drop_obsolete(po)
+        save_po(page, po)
     return result
 
 

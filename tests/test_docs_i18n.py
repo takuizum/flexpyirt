@@ -177,6 +177,66 @@ def test_a_second_run_translates_only_what_changed_and_keeps_hand_made_edits(
     assert "Second paragraph here." not in table  # the old entry is gone
 
 
+def test_the_hint_survives_a_rejected_draft_and_goes_once_the_page_is_complete(
+    workspace: Path,
+) -> None:
+    page = workspace / "docs" / "page.md"
+    page.write_text("Call `fit()` on the data now.\n", encoding="utf-8")
+    i18n.translate_page(
+        "page", lambda batch: {r.id: "<x1/> を呼ぶ（人が直した訳）。" for r in batch}
+    )
+    page.write_text("Call `fit()` on the data right now.\n", encoding="utf-8")
+    seen: list[object] = []
+
+    def reject(batch: Sequence[object]) -> dict[int, str]:
+        seen.extend(batch)
+        return {}
+
+    for _ in range(2):  # the second run stands for a retry after a rejected draft
+        seen.clear()
+        assert i18n.translate_page("page", reject)["rejected"] == 1
+        assert seen[0].previous == "<x1/> を呼ぶ（人が直した訳）。"  # type: ignore[attr-defined]
+    po = i18n.load_po("page")
+    assert [e.msgid for e in po.obsolete_entries()] == ["Call `fit()` on the data now."]
+    # The old entry is only a hint: the page does not use it and the check does not report it.
+    assert i18n.check_page("page") == {
+        "missing": ["Call `fit()` on the data right now."],
+        "fuzzy": [],
+        "stale": [],
+    }
+    assert i18n.render_ja("page")[0] == "Call `fit()` on the data right now.\n"
+
+    i18n.translate_page("page", _fake)
+    assert i18n.load_po("page").obsolete_entries() == []
+
+
+def test_a_request_that_fails_leaves_the_file_as_it_was(workspace: Path) -> None:
+    page = workspace / "docs" / "page.md"
+    page.write_text("First paragraph here.\n", encoding="utf-8")
+    i18n.translate_page("page", _fake)
+    before = i18n.po_path("page").read_text(encoding="utf-8")
+    page.write_text("First paragraph changed here.\n", encoding="utf-8")
+
+    def fail(batch: Sequence[object]) -> dict[int, str]:
+        raise RuntimeError("no network")
+
+    with pytest.raises(RuntimeError):
+        i18n.translate_page("page", fail)
+    assert i18n.po_path("page").read_text(encoding="utf-8") == before
+
+
+def test_a_paragraph_that_comes_back_gets_its_translation_back(workspace: Path) -> None:
+    page = workspace / "docs" / "page.md"
+    page.write_text("First paragraph here.\n", encoding="utf-8")
+    i18n.translate_page("page", _fake)
+    page.write_text("First paragraph changed here.\n", encoding="utf-8")
+    i18n.translate_page("page", lambda batch: {})  # no draft: the old entry is kept as a hint
+    page.write_text("First paragraph here.\n", encoding="utf-8")
+    assert i18n.translate_page("page", lambda batch: {})["todo"] == 0
+    assert i18n.render_ja("page") == ("JA[First paragraph here.]\n", [])
+    assert i18n.load_po("page").obsolete_entries() == []
+
+
 def test_a_translation_that_loses_a_placeholder_is_rejected(workspace: Path) -> None:
     (workspace / "docs" / "page.md").write_text("Call `fit()` now.\n", encoding="utf-8")
     result = i18n.translate_page("page", lambda batch: {r.id: "今すぐ呼ぶ。" for r in batch})
