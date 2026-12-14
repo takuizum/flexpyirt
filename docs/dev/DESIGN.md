@@ -8465,6 +8465,16 @@ existing quadrature grid.
       makes them meet as $N$ grows (the 8,000-person run's max of 0.37 at ESS ~50 does not resolve
       it). The tolerance is not changed; the short test passes within its Monte Carlo allowance,
       and the long-run values are recorded here.
+    - **Re-measured after item 22 (2026-12-14).** The results and findings above were measured
+      before the marginal person step of item 22 (#263), which changed the one-factor 3PL sweep.
+      The same logistic 3PL case with the current sampler (same data, key and settings; 4.2 minutes
+      on 16 cores with another job running): mean $z$ 0.160, max $z$ 0.44 (limit 0.65), SD ratios
+      0.86–1.13, max $\lvert$ratio $-1\rvert$ 0.141 (limit 0.34), ESS 30–147 per 1,000 draws
+      (25–120 before). Every parameter is within its limits. Finding (1) still holds at this $N$:
+      the ESS is 3–15% of the draws, so the floor of 10 and the weaker check stay. The 8,000-person
+      runs, the probit run and the long run of finding (2) were not repeated; finding (2) is a
+      property of the posterior and does not depend on the sweep. The other five cases do not use
+      the 3PL sweep.
 21. **Stage C: several groups for Rasch (decision and implementation, 2026-12-04).**
     `gibbs_logistic_rasch` takes `group=` and `reference_group=` as the 2PL samplers do (item 13).
     This settles the open point of item 12, piece 1.

@@ -67,7 +67,7 @@ SD_BIAS = 0.1  # systematic budget for |posterior SD / SE - 1|
 MC_FACTOR = 4.0  # Monte Carlo standard errors allowed on top
 # ESS (``ess_basic``, as in the MCSEs) below which the MCSEs, and so the Monte Carlo allowance,
 # are not trusted: at 50 the allowance is at most 4 / sqrt(50) = 0.57 SE. The 3PL item block mixes
-# slowly at large N (ESS 10-120 per 1,000 draws for both links; DESIGN.md §43.20), so its floor is
+# slowly at large N (ESS 10-150 per 1,000 draws for both links; DESIGN.md §43.20), so its floor is
 # lower and its check weaker: a finding, recorded in DESIGN, not a tolerance.
 MIN_ESS_DEFAULT = 50.0
 MIN_ESS = {"logistic_3pl": 10.0}

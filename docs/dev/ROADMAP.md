@@ -448,7 +448,7 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
   for the logistic 2PL, Rasch, 3PL (MAP with the sampler's priors) and, against a test-only
   normal-ogive item model, the probit 2PL with several groups, correlated factors and the probit
   graded model, $N$ = 5,000–10,000 (`slow`; pass locally, checked when they pass in the nightly CI).
-  Findings for the 3PL: its item block mixes slowly at large $N$ (ESS 3–12% of the draws) and its
+  Findings for the 3PL: its item block mixes slowly at large $N$ (ESS 3–15% of the draws; 3–12% before the marginal person step of §43.22) and its
   posterior means sit up to 0.25 SE from the MAP (skewness), so its check is the weakest.
 
 ## Ongoing
