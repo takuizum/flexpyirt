@@ -83,6 +83,8 @@ def main() -> None:
     }
     result.parameters.to_csv(args.out + ".params.csv", index=False)
     result.history.to_csv(args.out + ".history.csv", index=False)
+    print(f"\n{summary['seconds']:.1f} s, converged {summary['converged']}")
+    print(f"loglik {summary['loglik']}")
     print(
         f"\n{summary['seconds']:.1f} s, converged {summary['converged']}, loglik {summary['loglik']}"
     )
