@@ -17,7 +17,7 @@ kernels here are pure functions of arrays; :func:`fit_mhrm` drives the three sta
 from __future__ import annotations
 
 import warnings
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
@@ -398,35 +398,6 @@ def _latent_loglik(lat: _Latent, values: Array, theta: Array, group: Array) -> A
     return jnp.sum(_person_log_mvn(lat, values, theta, group))
 
 
-_CHUNK_ELEMENTS = 2**26
-"""Derivative values per pass over persons: :func:`_person_chunks` keeps (persons) x (the model's
-derivative values per person) below this. The derivatives hold a few arrays of that size, so a
-pass stays near 2 GB in float64 whatever the number of persons."""
-
-
-def _person_chunks(st: _Static, theta: Array) -> tuple[_Static, Array] | None:
-    """Split the persons into equal chunks, or return ``None`` when one pass is small enough.
-
-    Returns ``(st, theta)`` with a leading chunk axis on ``st.y``, ``st.group`` and ``theta``.
-    The last chunk is padded with persons that contribute nothing: every response missing and
-    no group.
-    """
-    n = st.y.shape[0]
-    per_person = sum(int(np.prod(b.free.shape)) for b in st.blocks)
-    per_person += int(np.prod(st.latent.free.shape)) * theta.shape[1]
-    size = max(1, _CHUNK_ELEMENTS // max(per_person, 1))
-    if n <= size:
-        return None
-    n_chunks = -(-n // size)
-    size = -(-n // n_chunks)
-    pad = ((0, n_chunks * size - n), (0, 0))
-
-    def split(values: Array, fill: int) -> Array:
-        return jnp.pad(values, pad, constant_values=fill).reshape(n_chunks, size, -1)
-
-    return replace(st, y=split(st.y, -1), group=split(st.group, 0)), split(theta, 0)
-
-
 def complete_derivatives(st: _Static, theta: Array, eta: Array) -> tuple[Array, Array, Array]:
     r"""Return :math:`(\ell, \nabla\ell, -\nabla^2\ell)` of the complete-data log-likelihood.
 
@@ -435,34 +406,7 @@ def complete_derivatives(st: _Static, theta: Array, eta: Array) -> tuple[Array, 
     :math:`\nabla_{\boldsymbol\eta}\ell=\sum_j\mathbf S_j^\top\nabla_j\ell`,
     :math:`\nabla^2_{\boldsymbol\eta}\ell=\sum_j\mathbf S_j^\top\nabla^2_j\ell\,\mathbf S_j`
     (a product instead of a scatter, which is slow on CPU).
-
-    The three are sums over persons. A large problem is summed over chunks of persons
-    (:func:`_person_chunks`), because the derivatives of all persons at once need memory in
-    proportion to (persons) x (parameters per item and of the latent distribution).
     """
-    chunks = _person_chunks(st, theta)
-    if chunks is None:
-        return _complete_derivatives(st, theta, eta)
-    st_chunks, theta_chunks = chunks
-
-    def add(
-        total: tuple[Array, Array, Array], chunk: tuple[Array, Array, Array]
-    ) -> tuple[tuple[Array, Array, Array], None]:
-        y, group, theta_c = chunk
-        part = _complete_derivatives(replace(st, y=y, group=group), theta_c, eta)
-        return (total[0] + part[0], total[1] + part[1], total[2] + part[2]), None
-
-    zero = (
-        jnp.zeros((), dtype=eta.dtype),
-        jnp.zeros((st.n_free,), dtype=eta.dtype),
-        jnp.zeros((st.n_free, st.n_free), dtype=eta.dtype),
-    )
-    out, _ = jax.lax.scan(add, zero, (st_chunks.y, st_chunks.group, theta_chunks))
-    return out
-
-
-def _complete_derivatives(st: _Static, theta: Array, eta: Array) -> tuple[Array, Array, Array]:
-    """:func:`complete_derivatives` of all persons of ``st`` in one pass."""
     total = jnp.zeros((), dtype=eta.dtype)
     grad = jnp.zeros((st.n_free,), dtype=eta.dtype)
     hess = jnp.zeros((st.n_free, st.n_free), dtype=eta.dtype)
@@ -494,25 +438,7 @@ def _complete_derivatives(st: _Static, theta: Array, eta: Array) -> tuple[Array,
 
 
 def person_scores(st: _Static, theta: Array, eta: Array) -> Array:
-    r"""Per-person complete-data scores :math:`\nabla_{\boldsymbol\eta}\ell_i`, ``(N, n_free)``.
-
-    A large problem is evaluated in chunks of persons (:func:`_person_chunks`).
-    """
-    chunks = _person_chunks(st, theta)
-    if chunks is None:
-        return _person_scores(st, theta, eta)
-    st_chunks, theta_chunks = chunks
-
-    def one(chunk: tuple[Array, Array, Array]) -> Array:
-        y, group, theta_c = chunk
-        return _person_scores(replace(st, y=y, group=group), theta_c, eta)
-
-    out: Array = jax.lax.map(one, (st_chunks.y, st_chunks.group, theta_chunks))
-    return out.reshape(-1, st.n_free)[: st.y.shape[0]]
-
-
-def _person_scores(st: _Static, theta: Array, eta: Array) -> Array:
-    """:func:`person_scores` of all persons of ``st`` in one pass."""
+    r"""Per-person complete-data scores :math:`\nabla_{\boldsymbol\eta}\ell_i`, ``(N, n_free)``."""
     out = jnp.zeros((st.y.shape[0], st.n_free), dtype=eta.dtype)
 
     def item_terms(kernel: Any, par: Array, yj: Array) -> Array:
