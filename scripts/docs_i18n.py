@@ -42,7 +42,7 @@ SIMILARITY = 0.6  # an old entry this similar to a new one is offered as its pre
 
 
 class UnsupportedConstructError(ValueError):
-    """The page uses Markdown the extractor does not handle yet (tables, admonitions, ...)."""
+    """The page uses Markdown the extractor does not handle yet (admonitions, front matter)."""
 
 
 @dataclass(frozen=True)
@@ -116,7 +116,7 @@ _QUOTE = re.compile(r"^(\s*>\s?)(.*)$")
 _SWITCHER_EN = re.compile(r"^English \| \[日本語\]\(([^)]*)\)\s*$")
 _SWITCHER_JA = re.compile(r"^\[English\]\(([^)]*)\) \| 日本語\s*$")
 _COMMENT_OPEN = re.compile(r"^\s*<!--")
-_ADMONITION = re.compile(r"^(!!!|\?\?\?)")
+_ADMONITION = re.compile(r"^\s*(!!!|\?\?\?)")
 
 
 def _one_line_math(line: str) -> bool:
@@ -172,10 +172,12 @@ def parse(text: str) -> list[Item]:
     Raises
     ------
     UnsupportedConstructError
-        For a table, an admonition or an unclosed fence, so that no English text is left in the
-        Japanese page unnoticed.
+        For front matter, an admonition or an unclosed fence, code block or comment, so that no
+        English text is left in the Japanese page unnoticed.
     """
     lines = text.split("\n")
+    if lines[0].rstrip() == "---":
+        raise UnsupportedConstructError("line 1: front matter is not supported yet")
     items: list[Item] = []
     i = 0
     n = len(lines)

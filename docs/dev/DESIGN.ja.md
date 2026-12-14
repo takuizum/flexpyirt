@@ -6338,11 +6338,13 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
    一緒に渡す。結果は `fuzzy` を付けて書き込む。実行は書く人の手元で、`GEMINI_API_KEY` を環境変数に置く。
    CI は翻訳せず、キーも持たない。
 5. **レビュー。** fuzzy のエントリは PR で人が読み、直して印を外す。サイトは fuzzy のエントリも使って
-   作る（下訳が英語だけの状態より悪くなることはない）。`check` が fuzzy を列挙し、`tests/test_docs.py` は
+   作る（下訳が英語だけの状態より悪くなることはない）。`check` が fuzzy を列挙し、`tests/test_docs_i18n.py` は
    訳が全くないエントリがあると失敗する。
 6. **ビルド。** `scripts/mkdocs_hooks.py` が、PO ファイルがあり、`X.ja.md` がコミットされていない
    ページごとに、生成した `X.ja.md` をファイル一覧へ足す。ページの移行は、PO ファイルを足して `.ja.md` を消す
    だけ（既存の日本語ページとブロックが 1 対 1 で対応するなら、`import-ja` が PO を作る）。
+   ビルドは、生成したページも入れた `docs/` の写し（`build/docs_site`）を読む。写しはビルドのたびに
+   書き直すので、`mkdocs serve` が監視するのは写しではなく `docs/` と `locale/ja/`。
 7. **今は対象外。** README、CONTRIBUTING、`docs/dev/` は手書きの対のまま（日本語版は、ビルドが走らない
    GitHub で読む）。英語ページの言語切り替えの行は、まだ `X.ja.md` へリンクしている。
 

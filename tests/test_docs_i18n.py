@@ -69,7 +69,16 @@ def test_blocks_are_the_paragraphs_headings_items_and_quotes() -> None:
     ]
 
 
-@pytest.mark.parametrize("text", ["!!! note\n    text\n", "```python\nunclosed\n"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "!!! note\n    text\n",
+        "- item\n\n    !!! note\n        text\n",
+        "Text\n    ??? tip\n",
+        "---\ntitle: Page\n---\n\n# Title\n",
+        "```python\nunclosed\n",
+    ],
+)
 def test_unsupported_markdown_is_not_skipped_silently(text: str) -> None:
     with pytest.raises(i18n.UnsupportedConstructError):
         i18n.parse(text)

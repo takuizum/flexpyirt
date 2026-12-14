@@ -8379,11 +8379,13 @@ existing quadrature grid.
    author's machine with `GEMINI_API_KEY` set; CI never translates and holds no key.
 5. **Review.** A person reads the fuzzy entries in the PR and removes the flag. The site is
    built from fuzzy entries too, so a draft is never worse than English only; `check` lists them
-   and `tests/test_docs.py` fails on entries that have no translation at all.
+   and `tests/test_docs_i18n.py` fails on entries that have no translation at all.
 6. **Build.** `scripts/mkdocs_hooks.py` adds a generated `X.ja.md` to the file set for every page
    that has a PO file and no committed `X.ja.md`, so a page moves to this scheme by adding its
    PO file and deleting its `.ja.md` (`import-ja` makes the PO from the existing Japanese page
-   when the blocks line up one to one).
+   when the blocks line up one to one). The build reads a staged copy of `docs/`
+   (`build/docs_site`) that also holds the generated pages; `mkdocs serve` watches `docs/` and
+   `locale/ja/`, not the copy, which every build rewrites.
 7. **Out of scope for now.** README, CONTRIBUTING and `docs/dev/` stay as hand-written pairs
    (their Japanese versions are read on GitHub, where the build does not run). The language
    switcher line of the English pages still links to `X.ja.md`.
