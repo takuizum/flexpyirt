@@ -8649,8 +8649,11 @@ existing quadrature grid.
       depends on neither the current $\theta_i$ nor $W$, so the proposal is independent of the
       state and the step leaves the posterior invariant. With several groups the prior of the
       person's own group is used. It follows the joint step (so it uses the final $a,d,g$), and
-      $W$, already stale, is redrawn at the next sweep. It runs on the one-factor 3PL, both links.
-      The several-factor 3PL (items 16 and 18) is unchanged.
+      $W$, already stale, is redrawn at the next sweep. It runs on the one-factor 3PL, both links,
+      and also in the factor sweep when there is exactly one factor (`factors=` with one factor),
+      with the same key, so that sampler still gives the draws of the one without factors
+      (fixed 2026-12-14; the step had been left out of the factor sweep). The several-factor 3PL
+      (items 16 and 18) is unchanged.
     - **Kernel.** `Moves(marginal_theta=True)` (default); `theta_proposal_ratio=False` is a
       test-only flag that drops the proposal density from the ratio. The step takes its random
       numbers from `fold_in(key_z, 4)`, so draws of models without guessing are bit-identical.
