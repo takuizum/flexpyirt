@@ -7283,7 +7283,8 @@ existing quadrature grid.
      logistic 2PL against NUTS in NumPyro (V95i, item 10). The diagnostics of
      item 8 equal R `posterior` on fixed arrays (V95b).
    - **Recovery and sanity**: simulated data recover the generating parameters, and for large $N$
-     the posterior means of the logistic model approach the MML estimates of `fit()`.
+     the posterior means of the logistic model approach the MML estimates of `fit()` (item 20:
+     means and SDs against the estimates and SEs of `fit()` for each model `fit()` has).
 10. **Stage B: logistic 2PL (implemented 2026-12-03).** `gibbs_logistic_2pl(responses, *, key,
     ..., item_step="collapsed" | "augmented")` takes the arguments of `gibbs_probit_2pl` (no
     `"asis"`, see below) and returns a `GibbsResult` with `settings["link"] == "logit"`; the priors
@@ -8327,6 +8328,143 @@ existing quadrature grid.
     - **Still not offered** with groups: everything item 16 does not offer (ASIS, the Rasch form,
       guessing), and per-group latent specifications (a focal group fixed at $N(\mathbf 0,
       \boldsymbol\Phi)$, or equal correlations across groups).
+20. **Large-$N$ agreement with BA-EM `fit()` (decision, 2026-12-04).** The step still missing
+    before the samplers leave `experimental` (item 1): items 9's joint-distribution tests and the
+    NUTS references check each sampler against its own posterior at small $N$, but never against
+    the MML estimator the rest of the library is validated by. By the Bernstein–von Mises theorem,
+    with many persons and priors that are fixed as $N$ grows, the posterior of the item and
+    population parameters is close to $N(\hat{\boldsymbol\xi},\hat{\mathbf V})$ around the MML
+    estimate $\hat{\boldsymbol\xi}$ with the inverse observed information $\hat{\mathbf V}$; so the
+    posterior mean of each parameter must be within a small fraction of an SE of `fit()`'s
+    estimate and its posterior SD close to the SE. This adds tests and documentation only (no
+    sampler code): `tests/test_experimental_gibbs_vs_fit.py`, one `slow` test per case.
+    - **Cases.** Each simulates its own data (fixed NumPy seed) and runs one Gibbs fit with
+      2 chains of 200 warm-up and 500 kept draws (default item step and moves, default priors
+      of item 3 / 11 / 13 / 15 / 16 unless stated), and one `fit()` (BA-EM, default quadrature,
+      Oakes SEs).
+
+      | Case | Sampler | `fit()` model | $N$ | Items | Compared |
+      |---|---|---|---|---|---|
+      | logistic 2PL | `gibbs_logistic_2pl` | `TwoPL`, MLE | 5,000 | 10 | $a_j$, $d_j$ |
+      | Rasch | `gibbs_logistic_rasch` | `Rasch` (latent variance free), MLE | 5,000 | 10, $\tau=1.3$ | $d_j$, $\tau$ |
+      | logistic 3PL | `gibbs_logistic_3pl` | `ThreePL` with the sampler's priors, MAP | 5,000 | 10 | $a_j$, $d_j$, $g_j$ |
+      | several groups | `gibbs_probit_2pl(group=)` | normal-ogive 2PL, 3 groups, items equal across groups, MLE | 4,000 + 3,000 + 3,000 | 10 | $a_j$, $d_j$, focal $\mu_g$, $\sigma_g$ |
+      | correlated factors | `gibbs_probit_2pl(factors=)` | normal-ogive 2PL, `with_factors` (correlated), MLE | 5,000 | 6 + 6, one cross-loading | free $a_{jk}$, $d_j$, $\rho_{12}$ |
+      | graded | `gibbs_probit_graded` | normal-ogive graded, MLE | 5,000 | 6 four-category, 2 binary | $a_j$, $d_{jk}$ |
+
+      $N$ is 5,000–10,000 rather than the 20,000 the agreement would sharpen with, because the
+      Pólya–Gamma sampler costs about 2–4 µs per response and sweep on this CPU (the probit about
+      0.5 µs): 10,000 × 20 items × 6,000 chain-sweeps took over 15 minutes. Several groups have
+      $10{,}000$ persons since the focal parameters are informed by their own groups only.
+    - **Probit against logit (decision).** `fit()` has no normal-ogive model, and comparing a
+      probit posterior with a logistic MLE through $D=1.702$ is no test: the two ogives differ by
+      up to 0.01 in probability, which at these $N$ moves the estimates by several SEs. Instead the
+      test file defines `NormalOgiveGraded`, a normal-ogive graded item model written against the
+      public item-model contract (§20): its kernel is the built-in graded kernel with `log_ndtr` in
+      place of `log_sigmoid`, and with two categories it is the probit 2PL ($d=d_1$). `fit()`'s
+      EM, SEs, groups and factors are generic in the kernel (§20; the re-implemented 2PL and GRM of
+      `test_custom_items.py` reproduce the built-ins to machine precision), and a unit test checks
+      the kernel's category probabilities against $\Phi$ directly. So the several-groups,
+      correlated-factor and graded cases run on the probit samplers, which are also 5–8 times
+      cheaper; the logit link is covered by the 2PL, Rasch and 3PL cases. The logistic graded model
+      has no sampler (item 14).
+    - **Priors (decision).** MLE for all cases but the 3PL; the samplers keep their default priors
+      ($a_j\sim N^+(1,1)$, $d_j\sim N(0,2^2)$, $\tau\sim N^+(1,1)$, $\mu_g\sim N(0,2^2)$,
+      $\sigma_g\sim N^+(1,1)$, LKJ(1)). These are fixed as $N$ grows, so they move the posterior
+      mean by $O(1/N)$, i.e. $O(N^{-1/2})$ SEs: to first order the shift is
+      $\hat V\,\partial\log\pi(\hat\xi)$, which is $\mathrm{SE}\cdot|\partial\log\pi|$ in SE
+      units. With SEs below 0.06 here, slopes in $(0.5,2.2)$ ($|\partial\log\pi|=|a-1|\le1.2$) and
+      intercepts in $(-3,3)$ ($|d|/4\le0.75$), the shift is at most about 0.07 SE (0.03 for a
+      typical item); for $\mu_g$, $\sigma_g$ and $\tau$ below 0.02 SE; LKJ(1) is flat. The 3PL is
+      different: $g_j$ is weakly identified at any practical $N$ (its MLE often sits on the
+      boundary or far off), so its prior is not weak, and `fit()` is given the sampler's priors
+      (`NormalPrior(1, 1)` on $a$ — the truncation at 0 is a constant where $a>0$ —,
+      `NormalPrior(0, 2)` on $d$, `BetaPrior(5, 17)` on $g$; `fit()` takes them on the natural
+      scale without a Jacobian, §4.7, as the sampler's posterior). Then `fit()` is the posterior
+      mode and its SEs come from the curvature of the log posterior, and BvM compares the
+      posterior mean with the mode of the same posterior. No prior on latent parameters can be
+      given to `fit()`, which is why the other cases are MLE: their latent priors could not be
+      matched anyway.
+    - **Tolerances (decision).** For each parameter $x$ with $\hat x$ and $\widehat{\mathrm{SE}}$
+      from `fit()`, posterior mean $\bar x$ and SD $s_x$ over all draws:
+      $$z=\frac{|\bar x-\hat x|}{\widehat{\mathrm{SE}}}<0.2+4\,
+      \frac{\mathrm{MCSE}(\bar x)}{\widehat{\mathrm{SE}}},\qquad
+      \Big|\frac{s_x}{\widehat{\mathrm{SE}}}-1\Big|<0.1+4\,\frac{\mathrm{MCSE}(s_x)}{s_x},$$
+      MCSEs from the bulk ESS (item 8). The systematic budgets: the mean differs from the MLE by
+      the prior shift above ($\le0.07$ SE) plus the mean–mode difference of a posterior whose
+      skewness is $O(N^{-1/2})$ (about $\gamma/2$ SDs; $\le0.05$ SE at these $N$ for the 2PL-type
+      parameters), plus quadrature error (61 nodes on $[-6,6]$, $31^2$ for two factors: negligible),
+      so 0.2 is about twice their sum. For the SD, the posterior SD and the inverse observed
+      information agree to $O(N^{-1/2})$ relative, a few percent here, and the prior curvature
+      adds $O(1/N)$; 0.1 allows for it. The Monte Carlo term: with 2 × 500 draws and bulk ESS of
+      roughly 300–1,000, $\mathrm{MCSE}/s\approx0.03$–$0.06$, so 4 MCSE stays above the largest of
+      the 30–40 standardized errors per case (and covers the error of the MCSE itself), as in
+      item 9. These are fixed before the results; a parameter outside them is reported as a
+      finding, not absorbed by loosening.
+    - **Not covered.** The probit 2PL and probit 3PL without groups or factors (the probit link is
+      covered through the groups, factors and graded cases; the 3PL guessing step is covered by the
+      logistic 3PL), `item_step="hmc"` and ASIS (other item steps of the same posterior), orthogonal
+      factors with groups, and the open PRs' exploratory models (item 17), factors with guessing
+      (item 18) and correlated factors with groups (item 19), which can add a case here when they
+      land. The persons' posteriors are not compared: their posteriors stay wide at any $N$ (fixed
+      test length), so BvM does not apply.
+    - **ESS floor (decision after the first runs, 2026-12-04).** The Monte Carlo allowance is only as
+      good as the MCSE, which needs a reasonable ESS. The first 3PL run (8,000 persons) had ESS
+      11–112 per 1,000 draws, so its allowance reached 1.2 SE and the check was nearly empty. The
+      test therefore also requires `ess_basic` (the ESS of `mcse_mean`) of at least 50 for every
+      compared parameter (the allowance is then at most $4/\sqrt{50}=0.57$ SE); the other cases have
+      89 or more. The 3PL cannot meet it at a test's cost (a 10-fold longer run), so its floor is 10
+      and its check is weaker; this is reported as a finding below, not a tolerance. The 3PL case
+      moved from 8,000 to 5,000 persons: the ESS was no better at 8,000 and the run cost 1.6 times as
+      much.
+    - **Results (2026-12-04).** 2 chains × 500 draws, on 4 cores of a shared, heavily loaded VM
+      (times are wall clock there; the Gibbs run is nearly all of it, `fit()` takes 10–35 s). $z$ and
+      the SD ratio as defined above; "limit" is the parameter's own allowance at the largest value;
+      ESS is `ess_basic`. Every parameter is within its limits.
+
+      | Case | Parameters | mean $z$ | max $z$ (limit) | SD ratio range | max $\lvert$ratio $-1\rvert$ (limit) | min ESS | Time |
+      |---|---|---|---|---|---|---|---|
+      | logistic 2PL | 20 | 0.035 | 0.10 (0.42) | 0.95–1.05 | 0.054 (0.21) | 246 | 6.5 min |
+      | Rasch | 11 | 0.039 | 0.10 (0.32) | 0.97–1.02 | 0.027 (0.20) | 527 | 5.4 min |
+      | logistic 3PL | 30 | 0.223 | 0.63 (0.84) | 0.92–1.17 | 0.171 (0.34) | 25 | 7.0 min |
+      | several groups | 24 | 0.064 | 0.15 (0.42) | 0.95–1.07 | 0.065 (0.27) | 114 | 4.5–17 min |
+      | correlated factors | 26 | 0.059 | 0.21 (0.52) | 0.90–1.06 | 0.096 (0.21) | 89 | 1.8 min |
+      | probit graded | 28 | 0.049 | 0.17 (0.45) | 0.94–1.05 | 0.062 (0.19) | 281 | 3.4 min |
+
+      The focal groups (several groups): $\mu_{\text{high}}$ 0.477 against 0.477 ($z=0.01$),
+      $\sigma_{\text{high}}$ 1.191 against 1.193 (0.06), $\mu_{\text{low}}$ −0.330 against −0.333
+      (0.09), $\sigma_{\text{low}}$ 0.799 against 0.801 (0.11); the factor correlation 0.398
+      against 0.397 (0.07); Rasch's $\tau$ 1.318 against 1.317 (0.06). For the five 2PL-type cases
+      the mean $z$ of 0.035–0.064 is what Monte Carlo error alone gives (MCSE 0.03–0.06 SE), so
+      the systematic difference is far below the 0.2 budget, and the SD ratios scatter around 1
+      within their MCSEs. The several-groups time varied fourfold with the load of the VM. On the
+      same VM when it was quiet (all 16 cores), `pytest -n 0` runs the module in 8.5 minutes: 40–130 s
+      per case (the logistic cases are the slowest), peak memory 1.8 GB.
+    - **Findings (3PL).** (1) **The 3PL item block mixes slowly at large $N$**: ESS 25–120 per
+      1,000 draws at 5,000 persons and 11–112 at 8,000 for the logistic link, 9–124 at 8,000 for the
+      probit (`gibbs_probit_3pl`, same settings), and 256–811 per 8,000 draws in the long run below,
+      that is 3–12% of the draws, against 9–90% for the other models. The cause is not investigated
+      here (no sampler code in this item; the item steps are those of item 15); it makes the 3PL
+      case the costliest and its test the weakest (allowance up to 0.97 SE).
+      (2) **The 3PL posterior means sit systematically off the MAP, by up to a quarter of an SE.**
+      The short test run gave $z$ up to 0.63 (item 9), within the limits only through the Monte
+      Carlo allowance, so the same case was rerun offline with 2 chains × 4,000 draws after 500
+      warm-up (ESS 256–811; 28 minutes on 8 cores): mean $z$ 0.14, max 0.25 (item 9's $a$, limit
+      0.39), SD ratios 0.92–1.07, so the 0.63 was Monte Carlo error. What remains is not noise: for
+      all 10 items the posterior mean of $a_j$ is above the MAP (by 0.12–0.26 SE) and that of $d_j$
+      below (0.10–0.23 SE), while $g_j$ agrees (0.00–0.12 SE). Sign and size match the mean–mode
+      shift of a skewed posterior, $\gamma s/2$ in SE units from the draws' marginal skewness
+      $\gamma$: 0.15–0.31 for $a_j$ ($\gamma\approx0.3$–$0.6$) and −0.07 to −0.19 for $d_j$. (The
+      heuristic does not fit $g_j$, whose marginal skewness of about −0.4 would predict a shift
+      below the MAP; $g_j$ is bounded and enters with a Beta prior, and the joint mode is what
+      `fit()` finds, so marginal skewness need not locate it.) The 3PL posterior at 5,000 persons
+      is visibly non-normal, more than the 2PL-type models' (whose mean $z$ of 0.04–0.06 leaves no
+      room for a systematic shift beyond Monte Carlo error), so its systematic difference slightly
+      exceeds the 0.2 SE budget of the tolerance (0.25 for the worst parameter). That is a property of the posterior, not of the
+      sampler: the posterior mean and the posterior mode are different estimates, and BvM only
+      makes them meet as $N$ grows (the 8,000-person run's max of 0.37 at ESS ~50 does not resolve
+      it). The tolerance is not changed; the short test passes within its Monte Carlo allowance,
+      and the long-run values are recorded here.
 21. **Stage C: several groups for Rasch (decision and implementation, 2026-12-04).**
     `gibbs_logistic_rasch` takes `group=` and `reference_group=` as the 2PL samplers do (item 13).
     This settles the open point of item 12, piece 1.

@@ -443,6 +443,13 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
     recovery, one group equal to the correlated sampler draw for draw, and V95o against NUTS in
     NumPyro pass locally (checked when they pass in the nightly CI). Guessing with correlated factors
     and groups together is refused for now.
+- [ ] Large-$N$ agreement with BA-EM `fit()` (DESIGN §43.20; Bernstein–von Mises): posterior means
+  within 0.2 SE (plus 4 MCSE) of the estimates and posterior SDs within 10% (plus 4 MCSE) of the SEs
+  for the logistic 2PL, Rasch, 3PL (MAP with the sampler's priors) and, against a test-only
+  normal-ogive item model, the probit 2PL with several groups, correlated factors and the probit
+  graded model, $N$ = 5,000–10,000 (`slow`; pass locally, checked when they pass in the nightly CI).
+  Findings for the 3PL: its item block mixes slowly at large $N$ (ESS 3–12% of the draws) and its
+  posterior means sit up to 0.25 SE from the MAP (skewness), so its check is the weakest.
 
 ## Ongoing
 - [ ] Validate against the latest R mirt on GitHub, with a scheduled reference check (#74).
