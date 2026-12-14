@@ -85,9 +85,6 @@ def main() -> None:
     result.history.to_csv(args.out + ".history.csv", index=False)
     print(f"\n{summary['seconds']:.1f} s, converged {summary['converged']}")
     print(f"loglik {summary['loglik']}")
-    print(
-        f"\n{summary['seconds']:.1f} s, converged {summary['converged']}, loglik {summary['loglik']}"
-    )
     with open(args.out + ".json", "w") as handle:
         json.dump(summary, handle)
 
