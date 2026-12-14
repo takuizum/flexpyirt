@@ -1006,7 +1006,8 @@ class FitResult:
         if method == "EAP":
             theta, se = _eap(compiled.problem, eta)
         else:
-            # The 1-D mode searches start from a grid as well as from EAP (DESIGN.md §15.52).
+            # The 1-D mode searches start from a grid as well as from EAP (DESIGN.md §15.52);
+            # the multidimensional ones take their second start from the nodes (§15.53).
             scorer = {"MAP": _map, "ML": _ml, "WLE": _wle}[method]
             n_grid = (
                 _scoring._START_GRID_SIZES[0]
