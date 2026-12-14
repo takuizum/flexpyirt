@@ -66,5 +66,16 @@ def on_config(config: Any) -> Any:
         text, _ = docs_i18n.render_ja(page)
         (stage / f"{page}.ja.md").write_text(text, encoding="utf-8")
     config.docs_dir = str(stage)
-    config.watch.append(str(source))
+    config.watch.extend([str(source), str(docs_i18n.LOCALE)])
     return config
+
+
+def on_serve(server: Any, config: Any, **kwargs: Any) -> Any:
+    """Stop ``mkdocs serve`` from watching the staged copy of ``docs/``.
+
+    ``on_config`` rewrites that copy in every build, so watching it would start the next build as
+    soon as one ends. The source ``docs/`` and the PO files are watched instead (``config.watch``).
+    """
+    if Path(config.docs_dir).resolve() != _docs_i18n().DOCS.resolve():
+        server.unwatch(config.docs_dir)
+    return server
