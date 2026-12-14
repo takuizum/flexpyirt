@@ -34,7 +34,7 @@ JAX なしでインストールでき（`pip install flexpyctt`）、64 ビッ�
 - 項目モデル: [`TwoPL`](#twopl), [`Rasch`](#rasch), [`ThreePL`](#threepl), [`FourPL`](#fourpl), [`GRM`](#grm), [`GPCM`](#gpcm), [`PCM`](#pcm), [`Nominal`](#nominal)、[ユーザー定義の項目モデル](#ユーザー定義の項目モデル)
 - 事前分布: [`NormalPrior`](#normalprior), [`LogNormalPrior`](#lognormalprior), [`BetaPrior`](#betaprior), [`LogitNormalPrior`](#logitnormalprior)
 - 潜在分布: [`Normal`](#normal)
-- 設定: [`BAEM`](#baem), [`MHRM`](#mhrm), [`Quadrature`](#quadrature)
+- 設定: [`BAEM`](#baem), [`MHRM`](#mhrm), [`SOMALA`](#somala), [`Quadrature`](#quadrature)
 - 例外と警告: [`flexpyirt.errors`](#flexpyirterrors)
 
 ---
@@ -58,7 +58,7 @@ Bock–Aitkin EM による周辺最尤推定（事前分布を付けた場合は
 | `group` | 配列（長さ = 行数）, 任意 | 多母集団モデルの群ラベル。`Model.with_groups()` で宣言した群名 |
 | `table` | DataFrame, 任意 | `Model.parameter_table()` を編集した表。指定すると `spec` の固定・等値・事前分布・初期値より優先 |
 | `item_names` | list[str], 任意 | `data` が配列のときの列名 |
-| `method` | `BAEM` / `MHRM`, 任意 | EM の設定（既定 `BAEM()`）、または Metropolis–Hastings Robbins–Monro 推定の [`MHRM`](#mhrm)（`key` が必要。このとき `quadrature` は結果の求積で、その `loglik`・採点・その他の機能に使う。`se` は `"louis"` か `None` で、既定の `"oakes"` は `"louis"` と読む） |
+| `method` | `BAEM` / `MHRM` / `SOMALA`, 任意 | EM の設定（既定 `BAEM()`）、または Metropolis–Hastings Robbins–Monro 推定の [`MHRM`](#mhrm)、MALA とミニバッチによる確率的最適化の [`SOMALA`](#somala)（どちらも `key` が必要。このとき `quadrature` は結果の求積で、その `loglik`・採点・その他の機能に使う。`se` は `"louis"` か `None` で、既定の `"oakes"` は `"louis"` と読む） |
 | `quadrature` | `Quadrature`, 任意 | 求積格子（既定: 1 因子は 61 点、2 因子は各軸 31 点、3 因子は各軸 15 点、いずれも $[-6, 6]$） |
 | `se` | `"oakes"` / `"hessian"` / `"sandwich"` / `"crossprod"` / `"louis"` / `None` | 標準誤差の計算方法（`"louis"` は `method=MHRM()` のときだけ。推定値でのサンプラーのモンテカルロ平均による Louis の恒等式）: 観測情報行列の逆行列（`"oakes"`・`"hessian"`）、パターンごとのスコアのクロス積の逆行列（`"crossprod"`。mirt の `SE.type = "crossprod"`）、ロバストなサンドイッチ共分散（`"sandwich"`。mirt の `SE.type = "sandwich"`）。どれも MAP 時は事前分布の Hessian を含む。`weights` があるとき、`"sandwich"` は標本設計に基づく共分散 $H^{-1}(\sum_i w_i^2 s_i s_i^\top)H^{-1}$、`"crossprod"` は（mirt と同じく）$\sum_i w_i s_i s_i^\top$ を使う。`"sandwich"`・`"crossprod"` は `DavidianCurve`・`NormalMixture`、双因子・two-tier モデルでは `SpecificationError`。`None` なら計算しない |
 | `weights` | 配列（長さ = 行数）, 任意 | 標本ウェイト。有限で非負の数（mirt の `survey.weights`）。推定値は $\sum_i w_i\log L_i$ を最大化する。ウェイトは与えられたまま使う（再スケールしない）。ウェイト 0 の行は無視する。整数ウェイトは行の繰り返しと同じ。このとき `se="oakes"` / `"hessian"` / `"crossprod"` は重み付き情報行列の逆行列を推定し、度数ウェイトでのみ正しく、標本ウェイトでは正しくない（`FlexpyirtWarning` で知らせる）。`se="sandwich"` を使う |
@@ -2647,7 +2647,8 @@ BAEM(tol=1e-4, max_iter=2000, m_step_newton_steps=3, squarem=False, m_step_scale
 
 ```text
 MHRM(n_burn_in=150, n_sem_cycles=100, max_cycles=2000, tol=1e-3, gain=(0.1, 0.75),
-     initial_gain=0.2, n_mh_steps=5, target_acceptance=0.3, n_se_cycles=1000)
+     initial_gain=0.2, n_mh_steps=5, target_acceptance=None, n_se_cycles=1000,
+     sampler="random_walk")
 ```
 
 Metropolis–Hastings Robbins–Monro 推定（Cai, 2010）。`fit(spec, data, method=MHRM(), key=jax.random.key(0))` のように渡す。
@@ -2673,8 +2674,48 @@ Metropolis–Hastings Robbins–Monro 推定（Cai, 2010）。`fit(spec, data, m
 | `gain` | 第 III 段のゲイン $(g_1/k)^{g_2}$ の $(g_1, g_2)$。$0.5<g_2\le1$（mirt `gain`） |
 | `initial_gain` | 第 I・II 段のゲイン $\gamma_0$ |
 | `n_mh_steps` | 受検者・サイクルあたりの Metropolis の歩数（mirt `MHDRAWS`） |
-| `target_acceptance` | 第 I 段で提案の幅を合わせる受理率 |
+| `target_acceptance` | 第 I 段で提案の幅を合わせる受理率。既定はランダムウォークで 0.3、MALA で 0.574（Roberts & Rosenthal, 1998） |
 | `n_se_cycles` | `se="louis"` の Louis の情報量のために推定値で回すサイクル数: $\hat{\mathbf I}=\overline{\mathbf H}-\sum_i\widehat{\operatorname{Cov}}(\mathbf s_i)$（完全データの情報量の平均から受検者ごとのスコアの共分散の和を引く。Louis, 1982） |
+| `sampler` | `"random_walk"`（既定）か `"mala"`。`"mala"` は潜在特性を Metropolis-adjusted Langevin algorithm（Roberts & Tweedie, 1996; Oka, Chen & Moustaki, 2025）で引く。提案 $\boldsymbol\theta^*=\boldsymbol\theta+h\nabla\ell_i(\boldsymbol\theta)+\sqrt{2h}\,\mathbf z$ は受検者の完全データ対数尤度 $\ell_i$ の勾配に沿い、この非対称な提案の Metropolis–Hastings 比で受理する。このとき調整するのはステップ幅 $h$（`proposal_scale` に出る）で、パラメタの更新は同じ |
+
+### `SOMALA`
+
+```text
+SOMALA(batch_size=None, n_burn_in=50, max_epochs=2000, tol=0.05, window=50, n_consecutive=3,
+       n_average=None, gain=(1.0, 0.51), n_steps=1, step_size=None, target_acceptance=None,
+       n_se_cycles=1000)
+```
+
+MALA とミニバッチによる確率的最適化（Oka, Chen & Moustaki, 2025 に基づく）。
+`fit(spec, data, method=SOMALA(batch_size=500), key=jax.random.key(0))` のように渡す。潜在特性を Metropolis-adjusted
+Langevin algorithm（[`MHRM`](#mhrm) の `sampler="mala"` を参照）で引き、パラメタを完全データ対数尤度の確率的勾配に沿って
+動かす。1 エポックは、受検者の無作為な置換を `batch_size` 人ずつ $B$ 個のバッチに切ったものの 1 巡で、バッチ $S$ ごとに
+その受検者だけを引き直して
+
+$$\boldsymbol\eta\leftarrow\boldsymbol\eta+\frac{\gamma_t}{B}\operatorname{clip}\Big(
+\mathbf c^{-1}\odot\frac1n\sum_{i\in S}\nabla_{\boldsymbol\eta}\ell_i(\boldsymbol\theta_i;
+\boldsymbol\eta),\pm1\Big),\qquad\gamma_t=g_1t^{-g_2}$$
+
+と更新する。$t$ はエポックの番号、$\mathbf c$ は受検者あたりの完全データ情報量の対角の移動平均。推定値は、直近 `n_average`
+エポックのすべての更新についてのパラメタの Polyak–Ruppert 平均（Polyak & Juditsky, 1992; Ruppert, 1988）。ステップの
+スケール（バッチの平均、対角の $\mathbf c$、$B$ で割ること）は論文と異なる（論文の更新は和の勾配を前処理なしで使う）。
+対象のモデル、結果の `loglik` と求積、`se="louis"` は [`MHRM`](#mhrm) と同じ。SOMALA の推定結果では `bootstrap()` と
+`profile_ci()` はまだ使えない。`history` はエポックごとに 1 行で、列 `stage`（1 はバーンイン、2 はその後）・`gain`・
+`acceptance`・`step_size`・`complete_loglik`（受検者あたり）を持つ。推定値にはモンテカルロ誤差があり、平均を長くする
+（`n_average`）と小さくなる。
+
+| 引数 | 説明 |
+|---|---|
+| `batch_size` | パラメタの 1 回の更新に使う受検者数。`None` は全員（1 エポックに 1 回の更新） |
+| `n_burn_in` | 最初のエポック数。この間に MALA のステップ幅を調整する。平均には入れない |
+| `max_epochs` | バーンインの後の最大エポック数。達すると `ConvergenceWarning` |
+| `tol`、`window`、`n_consecutive` | `window` エポックの隣り合う窓のパラメタの平均の差の絶対値の最大が、`n_consecutive` 回続けて `tol` 未満なら収束。`tol` は絶対的な差なので、標本が小さく反復の雑音が大きいと届きにくい |
+| `n_average` | 推定値に平均するエポック数。既定は窓 2 つ分 |
+| `gain` | エポックのゲイン $\gamma_t=g_1t^{-g_2}$ の $(g_1, g_2)$。$0.5<g_2\le1$ |
+| `n_steps` | バッチの受検者あたりの MALA の歩数 |
+| `step_size` | MALA のステップ幅 $h$。既定では 0.1 から始め、ウォームアップとバーンインの間 `target_acceptance` に合わせて調整し、その後は固定する |
+| `target_acceptance` | ステップ幅を合わせる受理率。既定は 0.574（Roberts & Rosenthal, 1998） |
+| `n_se_cycles` | `se="louis"` の Louis の情報量のために推定値で回すサイクル数 |
 
 ### `Quadrature`
 
