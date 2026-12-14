@@ -7260,8 +7260,67 @@ existing quadrature grid.
    and SDs of $\theta$, optional $\theta$ draws, acceptance rates of the scale move and the
    collapsed item step, the settings
    and the key. `summary()` gives a DataFrame per parameter with the mean, SD, 2.5/50/97.5%
-   quantiles, MCSE of the mean, rank-normalized split-$\hat R$ and bulk/tail ESS. Conversion to
-   ArviZ `InferenceData` is an optional dependency later.
+   quantiles, MCSE of the mean, rank-normalized split-$\hat R$ and bulk/tail ESS.
+   **ArviZ (decision, 2026-12-04).** `GibbsResult.to_inference_data()` converts the draws to ArviZ.
+   - *Dependency.* ArviZ is the optional extra `flexpyirt[arviz]` (`arviz>=0.20`), next to
+     `polars` and `plot`, and is in the `dev` group so that CI runs the tests; with uv,
+     `uv add "flexpyirt[arviz]"`. It is imported inside the method only, so `import flexpyirt`
+     never needs it; without it the method raises `MissingDependencyError` (the pattern of
+     `flexpyirt.plotting`), naming the extra.
+   - *Container.* ArviZ 1.0 replaced `az.InferenceData` by `xarray.DataTree` with the same groups.
+     The method builds one `xarray.Dataset` per group itself (xarray comes with every ArviZ) and
+     returns `az.InferenceData(...)` under ArviZ 0.x and `xarray.DataTree.from_dict(...)` under 1.x,
+     so the only version-dependent line is the wrapping; `az.from_dict` is not used because its
+     signature changed between the two. The name follows ArviZ's "InferenceData schema", which 1.x
+     keeps.
+   - *`posterior`*, every variable with leading dims `("chain", "draw")` (coords `0..`):
+     `a` `("item",)`, or `("item", "factor")` with factors (omitted for the Rasch model, whose
+     slopes are fixed at 1); `d` `("item",)`, or `("item", "threshold")` for the graded model;
+     `g` `("item",)` for the 3PL (also with factors, §43.18); `latent_sd` `()` for the Rasch
+     model; `group_mean`, `group_sd` `("group",)`, or `("group", "factor")` with factors;
+     `factor_correlation` `("factor", "factor_other")`, or `("group", "factor", "factor_other")`
+     with correlated factors and groups (§43.19); the exploratory model's `loadings`
+     `("item", "factor")` and `communality` `("item",)` (§43.17); `theta` `("person",)` or `("person", "factor")`, only when it
+     was stored (`store_theta=True`; $\theta$'s pooled means and SDs stay on the result, they are
+     not draws). Coords: `item` the item names, `factor` and `factor_other` the factor names,
+     `group` the group labels as strings (reference first, as in `summary()`), `threshold`
+     `1..max K - 1` (mirt's `d1`, `d2`, ...), `person` `0..N-1` (rows of the response matrix).
+     The conversion is driven by one table from field name to its possible trailing dims, one per
+     number of axes (the matching one is used), so a new field of `GibbsResult` is one line; the
+     exploratory model, factors with guessing and correlated factors with groups, which landed
+     after this decision, needed only the `loadings`, `communality` and grouped
+     `factor_correlation` entries.
+   - *Padding and fixed values.* Thresholds beyond an item's last one are NaN, as in the result:
+     they do not exist, and NaN keeps the rectangular `("item", "threshold")` variable (separate
+     ragged variables `d1`, `d2`, ... would break per-item indexing), while ArviZ's summaries give
+     NaN rows for them that a user drops with `dropna()`. Values fixed by the model are kept as
+     their value, not NaN: slopes fixed at 0 by the confirmatory pattern and the reference group's
+     mean 0 and SD 1, so that `a`·`theta` and the group parameters can be used as arrays; their
+     $\hat R$ in ArviZ is NaN. The pattern and the categories are in `constant_data`:
+     `slope_mask` `("item", "factor")` (bool) and `n_categories` `("item",)`.
+   - *`sample_stats`.* Only per-chain values are stored (no per-draw statistic exists), so its
+     variables have dims `("chain",)`, not `("chain", "draw")`: `scale_acceptance`,
+     `item_acceptance`, and when present `group_sd_acceptance` and `correlation_acceptance`;
+     with `item_step="hmc"` also `hmc_step_size` and `hmc_leapfrog_steps` `("chain", "item")`.
+     ArviZ only reads named per-draw variables (`diverging`, `energy`) from this group, so the
+     others do no harm.
+   - *`attrs`* (of every group): `created_at` (UTC, ISO 8601), `inference_library`
+     `"flexpyirt"`, `inference_library_version`, the scalar settings (`model`, `link`,
+     `n_warmup`, `n_draws`, `thin`, `item_step`, `location_move`, `scale_move`, `n_groups`,
+     `n_factors`, `correlated`, `guessing_step` when present; booleans as 0/1, as netCDF has no
+     boolean attributes) and the priors as `prior_<field>` (`prior_slope_mean`, ...). The key is
+     not stored (the result does not keep it).
+   - *Checks.* The tests compare the round trip with the result's arrays for each variant and
+     `az.rhat`, `az.ess` and `az.summary` with the diagnostics of item 8 (relative 1e-6); they are
+     skipped without ArviZ (`pytest.importorskip`). Two differences in ArviZ's tail ESS, found
+     here, are not bugs of either side: (a) ArviZ 1.x takes the tail quantiles from
+     `rcParams["stats.ci_prob"]` (default 0.89, so the 11% and 89% quantiles), where Vehtari et al.
+     (2021), R `posterior` 1.8, ArviZ 0.x and `summary()` use 5% and 95%; with `stats.ci_prob`
+     0.95 (or `az.ess(..., method="tail", prob=(0.05, 0.95))`) they agree. (b) For the upper
+     quantile ArviZ counts $x\le q$ and `posterior` (and item 8) $x\ge q$, which differ when
+     draws repeat, i.e. after a rejected Metropolis step (the collapsed and HMC item steps, the
+     scale move); the agreement test therefore uses a run without Metropolis steps on the items.
+     Item 8 keeps `posterior`'s convention, the external reference.
 8. **Diagnostics.** Rank-normalized split-$\hat R$ (the larger of the bulk and folded values) and
    bulk / tail ESS of Vehtari, Gelman, Simpson, Carpenter & Bürkner (2021), the ESS from
    autocorrelations by FFT with Geyer's (1992) initial monotone sequence, in NumPy outside jit.
