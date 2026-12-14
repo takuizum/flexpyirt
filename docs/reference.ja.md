@@ -2683,7 +2683,7 @@ Metropolis–Hastings Robbins–Monro 推定（Cai, 2010）。`fit(spec, data, m
 ### `SOMALA`
 
 ```text
-SOMALA(batch_size=None, n_burn_in=50, max_epochs=2000, tol=0.05, window=50, n_consecutive=10,
+SOMALA(batch_size=None, batch_sampling="permutation", n_burn_in=50, max_epochs=2000, tol=0.05, window=50, n_consecutive=10,
        n_average=None, gain=(1.0, 0.51), n_steps=1, step_size=None, target_acceptance=None,
        n_se_cycles=1000, loglik=None, n_loglik_points=1000)
 ```
@@ -2710,6 +2710,7 @@ $$\boldsymbol\eta\leftarrow\boldsymbol\eta+\frac{\gamma_t}{B}\operatorname{clip}
 | 引数 | 説明 |
 |---|---|
 | `batch_size` | パラメタの 1 回の更新に使う受検者数。`None` は全員（1 エポックに 1 回の更新） |
+| `batch_sampling` | 1 エポックのバッチの作り方。`"permutation"`（既定）は受検者の無作為な置換を切り分けるので、同じ受検者が 1 エポックの 2 つのバッチに入ることはない。`"independent"` は論文のコードと同じく、バッチごとに全受検者から非復元で引き直す。1 エポックの中で複数のバッチに入る受検者も、一度も入らない受検者もいる |
 | `n_burn_in` | 最初のエポック数。この間に MALA のステップ幅を調整する。平均には入れない |
 | `max_epochs` | バーンインの後の最大エポック数。達すると `ConvergenceWarning` |
 | `tol`、`window`、`n_consecutive` | `window` エポックの隣り合う窓のパラメタの平均の差の絶対値の最大が、`n_consecutive` 回続けて `tol` 未満なら収束。`tol` は絶対的な差なので、標本が小さく反復の雑音が大きいと届きにくい |

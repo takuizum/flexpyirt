@@ -8182,6 +8182,19 @@ existing quadrature grid.
    kernel returns the mean of the values after the $B$ updates of the epoch (for the average of
    item 7). `batch_size=None` means $n=N$, one update per epoch. The Python loop runs over epochs
    and decides convergence (the form of the implementation in §42.3).
+   - **How the batches are drawn (decided 2026-12-14).** The indices $(B,n)$ come from a
+     function of their own, `draw_batches`, chosen by the setting `batch_sampling`.
+     `"permutation"` (the default) is the cut permutation above. `"independent"` draws, as the
+     paper's code does, each batch afresh: $n$ of all $N$ persons without replacement (no
+     duplicates within a batch; within an epoch a person may be in several batches or in none;
+     $B=\lfloor N/n\rfloor$ and the gain $\gamma_t/B$ are the same). With `"independent"` the
+     gradient of every update is unbiased given the history (the noise is a martingale
+     difference), so Robbins–Monro theory applies as it is. A cut permutation is not unbiased
+     within an epoch (convergence rests on results for random reshuffling), but every person's
+     chain advances once per epoch. The default stays the permutation because all comparisons
+     so far (V96) were measured with it. Measured (two-factor 2PL, $N=2000$, $n=250$, the same
+     key): the two estimates differ by at most 0.015 and the log-likelihoods by 0.04. No
+     comparison in high dimensions yet (item 10). The JSON key is `batch_sampling` (schema 18).
 6. **Constraints.** $\boldsymbol\eta$ is that of §42 (means, variances and correlations, with the
    bounds of the table).
    - **Correlations (decided 2026-12-14, following the paper's method).** In a group whose
@@ -8270,8 +8283,8 @@ existing quadrature grid.
      faster in higher dimensions; minibatches slightly less accurate at the end in the
      low-dimensional M2PL). User-facing documents say nothing about speed before this measurement.
 10. **To be decided after measurement (open).**
-    - How batches are drawn (a cut permutation or a fresh draw per update) and starting values
-      from sum scores (item 14).
+    - The default of `batch_sampling` (a cut permutation or a fresh draw per update; not yet
+      compared with 30 factors) and starting values from sum scores (item 14).
     - Speed, (g); in particular whether a minibatch keeps an advantage at large $N$ in this
       implementation, which divides the gain by $B$. If not, drop `batch_size`, or divide by $B$
       only after the burn-in.
@@ -8348,7 +8361,7 @@ existing quadrature grid.
     - *Batches.* Each update draws $n$ of all persons afresh (about $e^{-1}$ of the persons are
       never drawn in an epoch). The noise is then a martingale difference and Robbins–Monro
       theory applies as it is. Here a permutation is cut (item 5: every person advances once per
-      epoch; convergence rests on results for random reshuffling). Which to use is open (item 10).
+      epoch; convergence rests on results for random reshuffling). `batch_sampling` chooses (item 5).
     - *$h$.* Chosen from four candidates and fixed (item 3).
     - *Starting values.* $\boldsymbol\theta_i$ standardised sum scores per factor, loadings 1,
       intercepts 0, correlations those of $\boldsymbol\theta$. Here $\boldsymbol\theta_i=\mathbf 0$

@@ -2973,7 +2973,7 @@ it at the cost of more cycles.
 ### `SOMALA`
 
 ```text
-SOMALA(batch_size=None, n_burn_in=50, max_epochs=2000, tol=0.05, window=50, n_consecutive=10,
+SOMALA(batch_size=None, batch_sampling="permutation", n_burn_in=50, max_epochs=2000, tol=0.05, window=50, n_consecutive=10,
        n_average=None, gain=(1.0, 0.51), n_steps=1, step_size=None, target_acceptance=None,
        n_se_cycles=1000, loglik=None, n_loglik_points=1000)
 ```
@@ -3004,6 +3004,7 @@ reduces.
 | Argument | Description |
 |---|---|
 | `batch_size` | Respondents per parameter update; `None` uses all of them (one update per epoch) |
+| `batch_sampling` | How the batches of an epoch are drawn. `"permutation"` (default) cuts one random permutation of the respondents, so nobody is in two batches of an epoch. `"independent"` draws each batch afresh from all respondents without replacement, as the paper's code does; a respondent may then be in several batches of an epoch or in none |
 | `n_burn_in` | Epochs at the start during which the MALA step size is tuned; they are not averaged |
 | `max_epochs` | Maximum epochs after the burn-in; reaching it gives a `ConvergenceWarning` |
 | `tol`, `window`, `n_consecutive` | Converged when the largest absolute difference between the parameter means of adjacent windows of `window` epochs has been below `tol` `n_consecutive` times in a row. `tol` is an absolute difference, so it is harder to reach when the sample is small and the iterates noisy |

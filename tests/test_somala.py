@@ -290,6 +290,51 @@ def test_an_infeasible_step_is_halved() -> None:
     assert float(out[0][-1]) <= upper[-1]
 
 
+def test_batches_of_an_epoch() -> None:
+    """The two ways of drawing the batches (DESIGN.md §44.5)."""
+    key = jax.random.key(3)
+    cut = np.asarray(_somala.draw_batches(key, 130, 60, "permutation"))
+    np.testing.assert_array_equal(
+        cut, np.asarray(jax.random.permutation(key, 130))[:120].reshape(2, 60)
+    )
+    assert np.unique(cut).size == 120  # nobody twice in an epoch
+    fresh = np.asarray(_somala.draw_batches(key, 130, 60, "independent"))
+    assert fresh.shape == (2, 60)
+    for row, k in zip(fresh, jax.random.split(key, 2), strict=True):
+        np.testing.assert_array_equal(row, np.asarray(jax.random.permutation(k, 130))[:60])
+        assert np.unique(row).size == 60  # without replacement within a batch
+    assert np.unique(fresh).size < 120  # persons shared between the batches
+    # Every person is equally likely to be in a batch: n / N.
+    counts = np.zeros(20)
+    for seed in range(500):
+        drawn = np.asarray(_somala.draw_batches(jax.random.key(seed), 20, 5, "independent"))
+        assert drawn.shape == (4, 5)
+        np.add.at(counts, drawn.ravel(), 1)
+    np.testing.assert_allclose(counts / (500 * 4), 0.25, atol=0.03)
+    with pytest.raises(SpecificationError, match="batch_sampling"):
+        SOMALA(batch_sampling="bootstrap")  # type: ignore[arg-type]
+    assert SOMALA().batch_sampling == "permutation"
+
+
+@pytest.mark.slow
+def test_independent_batches_fit() -> None:
+    """A fit with batches drawn afresh: same estimates within Monte Carlo error; round trip."""
+    data = _two_factor_data()
+    model = _confirmatory(list(data.columns))
+    settings = SOMALA(batch_size=250, loglik="quadrature")
+    cut = fit(model, data, method=settings, key=jax.random.key(1))
+    fresh = fit(
+        model, data, method=replace(settings, batch_sampling="independent"), key=jax.random.key(1)
+    )
+    assert cut.converged and fresh.converged
+    difference = fresh.parameters["estimate"] - cut.parameters["estimate"]
+    assert float(np.max(np.abs(difference))) < 0.1
+    assert abs(fresh.loglik - cut.loglik) < 1.0
+    loaded = FitResult.from_json(fresh.to_json())
+    assert loaded._method.batch_sampling == "independent"
+    assert json.loads(fresh.to_json())["method"]["batch_sampling"] == "independent"
+
+
 def test_correlations_move_along_cholesky_rows() -> None:
     """The update of a free correlation matrix (DESIGN.md §44.6)."""
     rng = np.random.default_rng(0)

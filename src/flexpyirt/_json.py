@@ -115,7 +115,8 @@ model; older files read as ``false``, DESIGN.md §41) and the quadrature type ``
 ``max_cycles``, ``tol``, ``gain``, ``initial_gain``, ``n_mh_steps``, ``target_acceptance``,
 ``n_se_cycles``) and the ``se_method`` ``"louis"`` (DESIGN.md §42), and 18 the ``MHRM`` key
 ``sampler`` (``"random_walk"`` or ``"mala"``; older files read as ``"random_walk"``) and the
-method type ``SOMALA`` (``batch_size`` and ``step_size`` may be ``null``; ``n_burn_in``,
+method type ``SOMALA`` (``batch_size`` and ``step_size`` may be ``null``; ``batch_sampling``,
+``n_burn_in``,
 ``max_epochs``, ``tol``, ``window``, ``n_consecutive``, ``n_average``, ``gain``, ``n_steps``,
 ``target_acceptance``, ``n_se_cycles``; DESIGN.md §44).
 """
@@ -1044,6 +1045,7 @@ _SOMALA_FLOAT_KEYS = ("tol", "target_acceptance")
 def _serialize_somala(method: SOMALA) -> dict[str, Any]:
     out: dict[str, Any] = {"type": "SOMALA"}
     out["batch_size"] = None if method.batch_size is None else int(method.batch_size)
+    out["batch_sampling"] = method.batch_sampling
     for key in _SOMALA_INT_KEYS:
         out[key] = int(getattr(method, key))
     for key in _SOMALA_FLOAT_KEYS:
@@ -1066,6 +1068,7 @@ def _deserialize_somala(
             "type",
             "gain",
             "batch_size",
+            "batch_sampling",
             "step_size",
             "loglik",
             "n_loglik_points",
@@ -1087,6 +1090,7 @@ def _deserialize_somala(
     return SOMALA(
         batch_size=None if obj["batch_size"] is None else as_int("batch_size"),
         n_burn_in=as_int("n_burn_in"),
+        batch_sampling=obj["batch_sampling"],
         max_epochs=as_int("max_epochs"),
         tol=as_float("tol"),
         window=as_int("window"),

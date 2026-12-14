@@ -37,6 +37,9 @@ def main() -> None:
     parser.add_argument("out")
     parser.add_argument("--method", choices=["somala", "mhrm", "mhrm_mala"], default="somala")
     parser.add_argument("--batch", type=int, default=250, help="0 uses all persons")
+    parser.add_argument(
+        "--batch-sampling", choices=["permutation", "independent"], default="permutation"
+    )
     parser.add_argument("--n", type=int, default=30000)
     parser.add_argument("--max-iter", type=int, default=2000)
     parser.add_argument("--tol", type=float, default=None)
@@ -61,7 +64,12 @@ def main() -> None:
     options["n_loglik_points"] = args.loglik_points
     method: SOMALA | MHRM
     if args.method == "somala":
-        method = SOMALA(batch_size=args.batch or None, max_epochs=args.max_iter, **options)
+        method = SOMALA(
+            batch_size=args.batch or None,
+            batch_sampling=args.batch_sampling,
+            max_epochs=args.max_iter,
+            **options,
+        )
     else:
         sampler = "mala" if args.method == "mhrm_mala" else "random_walk"
         method = MHRM(sampler=sampler, max_cycles=args.max_iter, **options)  # type: ignore[arg-type]

@@ -252,6 +252,11 @@ class SOMALA:
     ----------
     batch_size : int, optional
         Persons per parameter update; ``None`` uses all of them.
+    batch_sampling : {"permutation", "independent"}
+        How the batches of an epoch are drawn. ``"permutation"`` cuts one random permutation
+        of the persons, so nobody is in two batches of an epoch. ``"independent"`` draws each
+        batch afresh from all persons without replacement, as the code of Oka, Chen &
+        Moustaki (2025) does; a person may then be in several batches of an epoch or in none.
     n_burn_in : int
         Epochs at the start during which the MALA step size is tuned; they are not averaged.
     max_epochs : int
@@ -291,6 +296,7 @@ class SOMALA:
     """
 
     batch_size: int | None = None
+    batch_sampling: Literal["permutation", "independent"] = "permutation"
     n_burn_in: int = 50
     max_epochs: int = 2000
     tol: float = 0.05
@@ -317,6 +323,11 @@ class SOMALA:
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise SpecificationError(f"{name} must be a positive integer, got {value!r}.")
+        if self.batch_sampling not in ("permutation", "independent"):
+            raise SpecificationError(
+                "batch_sampling must be 'permutation' or 'independent', "
+                f"got {self.batch_sampling!r}."
+            )
         if not self.tol > 0:
             raise SpecificationError(f"tol must be positive, got {self.tol}.")
         gain = tuple(self.gain)

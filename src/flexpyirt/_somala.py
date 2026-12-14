@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import warnings
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import jax
 import jax.numpy as jnp
@@ -141,6 +141,29 @@ def retract_correlations(lat: _Latent, eta: Array, target: Array) -> Array:
     return jnp.where(count > 0, total / jnp.maximum(count, 1.0), target)
 
 
+def draw_batches(
+    key: Array,
+    n_persons: int,
+    batch_size: int,
+    sampling: Literal["permutation", "independent"],
+) -> Array:
+    r"""Return the persons of each batch of an epoch, ``(B, batch_size)`` with ``B = N // n``.
+
+    ``"permutation"`` cuts one random permutation of the persons into :math:`B` batches (the
+    :math:`N-Bn` remaining persons are left out of the epoch), so nobody is drawn twice in an
+    epoch. ``"independent"`` draws every batch afresh, :math:`n` of all :math:`N` persons without
+    replacement (Oka, Chen & Moustaki, 2025, whose code draws the batch of every update this
+    way); a person may then be in several batches of an epoch or in none.
+    """
+    n_batches = n_persons // batch_size
+    if sampling == "permutation":
+        order = jax.random.permutation(key, n_persons)[: n_batches * batch_size]
+        return order.reshape(n_batches, batch_size)
+    keys = jax.random.split(key, n_batches)
+    out: Array = jax.vmap(lambda k: jax.random.permutation(k, n_persons)[:batch_size])(keys)
+    return out
+
+
 def _epoch_core(
     st: _Static,
     key: Array,
@@ -152,11 +175,12 @@ def _epoch_core(
     tune: Array,
     batch_size: int,
     target: float,
+    sampling: Literal["permutation", "independent"] = "permutation",
 ) -> tuple[Array, Array, Array, Array, Array, Array, Array, Array]:
-    r"""Run one epoch: MALA draws and a gradient step for every batch of a random permutation.
+    r"""Run one epoch: MALA draws and a gradient step for every batch.
 
-    The persons are permuted and cut into :math:`\lfloor N/n\rfloor` batches of ``batch_size``
-    (the remaining persons are left out of this epoch). For each batch its persons take
+    The :math:`\lfloor N/n\rfloor` batches of ``batch_size`` persons come from
+    :func:`draw_batches`. For each batch its persons take
     ``st.n_mh_steps`` MALA steps and :math:`\boldsymbol\eta` moves by
     :math:`(\gamma/B)\operatorname{clip}(\mathbf g_S/\mathbf c,\pm1)`, halved while infeasible on
     the batch, so the gains of the :math:`B` updates of an epoch add up to :math:`\gamma`.
@@ -169,8 +193,7 @@ def _epoch_core(
     n_persons = st.y.shape[0]
     n_batches = n_persons // batch_size
     k_order, k_draw = jax.random.split(key)
-    order = jax.random.permutation(k_order, n_persons)[: n_batches * batch_size]
-    batches = order.reshape(n_batches, batch_size)
+    batches = draw_batches(k_order, n_persons, batch_size, sampling)
     curv = jnp.maximum(precond, _MIN_CURVATURE)
     batch_gain = gain / n_batches
 
@@ -206,7 +229,7 @@ def _epoch_core(
     )
 
 
-_epoch = jax.jit(_epoch_core, static_argnames=("batch_size", "target"))
+_epoch = jax.jit(_epoch_core, static_argnames=("batch_size", "target", "sampling"))
 
 
 def _max_abs(values: np.ndarray) -> float:
@@ -270,6 +293,7 @@ def fit_somala(
                 # Tuned at full weight in the burn-in and with the decaying gain afterwards.
                 jnp.asarray((1.0 if stage == 1 else min(gain, 1.0)) if tuned else 0.0),
                 batch_size=batch_size,
+                sampling=method.batch_sampling,
                 target=target,
             )
             change = _max_abs(np.asarray(new - eta))
