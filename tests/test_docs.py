@@ -96,7 +96,10 @@ def test_documents_come_in_pairs(stem: str) -> None:
     if not en.exists() and not ja.exists():
         pytest.skip(f"{stem} is not on this branch")
     assert en.exists(), f"{en.name} is missing (counterpart of {ja.name})"
-    assert ja.exists(), f"{ja.name} is missing (counterpart of {en.name})"
+    # A page of the site may have its Japanese version built from locale/ja/X.po (DESIGN.md §45).
+    memory = ROOT / "locale" / "ja" / f"{stem.removeprefix('docs/')}.po"
+    built = stem.startswith("docs/") and not stem.startswith("docs/dev/") and memory.exists()
+    assert ja.exists() or built, f"{ja.name} is missing (counterpart of {en.name})"
 
 
 @pytest.mark.parametrize("stem", sorted({p.removesuffix(".ja") for p in PAIRED}))
@@ -125,8 +128,9 @@ def test_reference_covers_public_api(doc: str) -> None:
     sorted(
         str(p.relative_to(ROOT))
         for p in ROOT.rglob("*.ja.md")
-        # Skip hidden directories (.venv, local worktrees under .claude/, ...): not the repo's docs.
-        if not any(part.startswith(".") for part in p.relative_to(ROOT).parts)
+        # Skip hidden directories (.venv, local worktrees under .claude/, ...) and the build
+        # output (build/docs_site holds generated copies): not the repo's docs.
+        if not any(part.startswith(".") or part == "build" for part in p.relative_to(ROOT).parts)
     ),
 )
 def test_japanese_docs_link_to_japanese_docs(doc: str) -> None:
