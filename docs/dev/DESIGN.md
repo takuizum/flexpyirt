@@ -8734,6 +8734,36 @@ existing quadrature grid.
         V95k: posterior means and SDs of the items and persons against NUTS within 4 MCSE (as for
         `"joint"`); determinism; specification errors.
 
+    - **Re-measured against the marginal person step (2026-12-14).** The tables above were
+      measured on 2026-12-04, before item 22 (#263) added the marginal person step to the default
+      sweep. That step is point 2 of the diagnosis ($W$ integrated out of the person step), so the
+      `"joint"` rows above describe the sweep before it. The comparison with the current default,
+      `studies/gibbs_3pl_mixing.py` (the design of item 20; 4 chains × 1,000 draws after 500
+      warm-up sweeps; bulk ESS per draw, smallest / median over the 10 items; seconds of a second,
+      compiled run; ESS per second over all item parameters, smallest / median):
+
+      | link | $N$ | step | ESS $a$ | ESS $d$ | ESS $g$ | s | ESS/s smallest / median |
+      |---|---|---|---|---|---|---|---|
+      | probit | 1,000 | joint | 0.053 / 0.092 | 0.050 / 0.085 | 0.050 / 0.089 | 65 | 3.1 / 5.4 |
+      | probit | 1,000 | hmc | 0.148 / 0.261 | 0.128 / 0.259 | 0.141 / 0.341 | 100 | 5.1 / 10.5 |
+      | logit | 1,000 | joint | 0.105 / 0.164 | 0.098 / 0.132 | 0.096 / 0.144 | 104 | 3.7 / 5.7 |
+      | logit | 1,000 | hmc | 0.334 / 0.411 | 0.276 / 0.387 | 0.279 / 0.407 | 76 | 14.5 / 21.2 |
+      | probit | 3,000 | joint | 0.068 / 0.085 | 0.055 / 0.079 | 0.055 / 0.077 | 160 | 1.4 / 2.1 |
+      | probit | 3,000 | hmc | 0.218 / 0.274 | 0.182 / 0.256 | 0.177 / 0.259 | 250 | 2.8 / 4.3 |
+      | logit | 5,000 | joint | 0.065 / 0.098 | 0.055 / 0.080 | 0.053 / 0.083 | 485 | 0.44 / 0.72 |
+      | logit | 5,000 | hmc | 0.189 / 0.286 | 0.175 / 0.262 | 0.180 / 0.280 | 216 | 3.2 / 5.1 |
+      | probit | 8,000 | joint | 0.037 / 0.072 | 0.029 / 0.065 | 0.028 / 0.068 | 303 | 0.37 / 0.90 |
+      | probit | 8,000 | hmc | 0.165 / 0.244 | 0.145 / 0.240 | 0.147 / 0.257 | 606 | 0.96 / 1.6 |
+
+      The default now reaches what point 2 predicted (0.05–0.10 per draw for the probit at
+      $N=1000$, against 0.03–0.04 before). HMC still has 2.5–5 times its ESS per draw (smallest
+      over the items), as the cause above implies: the persons and the items move together. Per
+      second the gain is 1.7–2.6 times for the probit, where an HMC sweep costs 1.5–2 times a
+      default sweep, and 4–7 times for the logit, where it costs less than one. The largest
+      $\hat R$ is 1.006–1.011 with HMC and 1.013–1.034 with the default. The VM was shared (load
+      average 5–12 on 16 cores), so the seconds are indicative. `"joint"` stays the default for
+      the reasons under *Default*.
+
 ## 44. Precision: float32 by the JAX flag, experimental 16-bit E-step, accelerator warning
 
 1. **Decision (owner, 2026-12-13).** `float64` is no longer required. GPU benchmarks (T4, L4,

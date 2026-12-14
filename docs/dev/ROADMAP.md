@@ -443,6 +443,14 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
     recovery, one group equal to the correlated sampler draw for draw, and V95o against NUTS in
     NumPyro pass locally (checked when they pass in the nightly CI). Guessing with correlated factors
     and groups together is refused for now.
+  - [ ] Joint person–item HMC for the 3PL (`guessing_step="hmc"`, DESIGN §43.23: one static HMC
+    transition on $(\boldsymbol\theta, \log\mathbf a, \mathbf d, \mathrm{logit}\,\mathbf g)$ with the
+    guessing indicators integrated out, random trajectory length, then the group moves; one group,
+    one factor; opt-in): joint-distribution test for both links with and without the moves, with
+    two broken Jacobians detected, recovery with both links, and V95k items and persons against
+    NUTS in NumPyro pass locally (checked when they pass in the nightly CI). Against the default
+    `"joint"` step with the marginal person step of §43.22, on the 3PL design of §43.20: 2.5–5
+    times the ESS per draw; per second 1.7–2.6 times for the probit and 4–7 times for the logit.
 - [ ] Large-$N$ agreement with BA-EM `fit()` (DESIGN §43.20; Bernstein–von Mises): posterior means
   within 0.2 SE (plus 4 MCSE) of the estimates and posterior SDs within 10% (plus 4 MCSE) of the SEs
   for the logistic 2PL, Rasch, 3PL (MAP with the sampler's priors) and, against a test-only
