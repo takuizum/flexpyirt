@@ -209,7 +209,8 @@ Names follow PEP 8 and read as Python, not as R (DESIGN.md §15.46). `ruff` chec
 ## Documentation
 
 Every document exists in English (`*.md`) and Japanese (`*.ja.md`) with the same content. Update
-both when you change one. The PR and issue templates under `.github/` are single bilingual files
+both when you change one (for a page of `docs/` that has a PO file, see
+"Pages translated from a PO file" below). The PR and issue templates under `.github/` are single bilingual files
 (English and Japanese side by side), because GitHub uses one default template.
 
 The files in `docs/` also make up the bilingual documentation site
@@ -242,3 +243,44 @@ uv run --group docs mkdocs build --strict  # the CI check (fails on broken links
   merged there after the release that ships it. When a change here alters what a notebook shows
   (an argument, a default, a column name), update the notebook for that release; a weekly run in
   that repository tests the notebooks against `develop`.
+
+### Pages translated from a PO file
+
+A page of `docs/` that has `locale/ja/X.po` has no `X.ja.md`: the Japanese page is built from the
+English page and the PO file ([DESIGN.md](docs/dev/DESIGN.md) §45). Edit the English page only,
+then bring the PO file up to date:
+
+```bash
+uv run --group docs python scripts/docs_i18n.py translate citation  # draft what is missing (needs GEMINI_API_KEY)
+uv run --group docs python scripts/docs_i18n.py check               # count missing / fuzzy / stale entries
+uv run --group docs python scripts/docs_i18n.py build citation      # print the Japanese page
+```
+
+`translate` sends only the paragraphs that have no translation and marks each draft `#, fuzzy`.
+Read the drafts, correct them and delete the `#, fuzzy` line. `mkdocs serve` shows the result and
+rebuilds when a PO file is saved.
+
+To change how something is translated:
+
+- **One paragraph, heading or table cell.** Edit its `msgstr` in `locale/ja/X.po` (by hand or with
+  a PO editor) and delete the `#, fuzzy` line above it if there is one. `msgstr` is written to the
+  page as it is, line breaks included. Keep the inline code, math and link targets of `msgid`; a
+  test compares them. Write a link to another page of the site with `.md` (`theory.md`); the build
+  turns it into `theory.ja.md`. `translate` never overwrites an entry that has a translation.
+- **A term, everywhere.** Add it to `[terms]` in `locale/glossary.ja.toml` (or to `[keep]` if it
+  stays in English). The glossary only guides later drafts, so also correct the existing entries
+  in the PO files.
+- **The style of all drafts** (plain form, what is left untranslated). Change `system_prompt()` in
+  `scripts/docs_i18n.py`. This also applies to later drafts only.
+
+What to expect:
+
+- A translation belongs to the exact English text. Any change to the English paragraph, even a
+  typo, makes it a new entry that needs a new draft; re-wrapping the lines does not. The old
+  translation is given to the translator as a hint, so the new draft stays close to it, but read
+  it again.
+- The old translation stays in the PO file as an obsolete entry (`#~`) until every entry of the
+  page is translated, then `translate` removes it. To correct a paragraph by hand instead of
+  drafting it again, copy the text from the `#~` entry into the new `msgstr`.
+- The same English text has one translation per page. To translate it two ways, word the English
+  differently.
