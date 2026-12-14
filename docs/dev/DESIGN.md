@@ -1056,7 +1056,8 @@ data-independent shapes (§15.21).
     prior mean and SD; note mirt strips completely empty rows to `NA` for all methods).
 23. **ML scoring (`method="ML"`, M4, §8)**: maximizes $f_{\mathrm{ML}}(\theta)=\log L(\theta\mid y)$
     over $[-20, 20]$ (matching mirt's default `max_theta = 20`) via the same `vmap`-ed safeguarded
-    1-D Newton starting from EAP, with observed-information SE
+    1-D Newton starting from EAP (and, for models that are not concave, from a grid: item 52),
+    with observed-information SE
     $(-f''_{\mathrm{ML}}(\hat\theta))^{-1/2}$ (matching mirt's default `expected.info = FALSE`).
     Extreme-pattern conventions: all-missing returns `(NaN, NaN)`; all observed items in their
     lowest-$\theta$ category (category `0` for $a_j>0$, `K_j-1` for $a_j<0$) return `(-inf, NaN)`;
@@ -1710,6 +1711,41 @@ data-independent shapes (§15.21).
     of a response DataFrame and `item_names=` in `fit` and the other entry points that share
     `coerce_responses`. `numpy.str_` subclasses `str` and is accepted. Saved results always
     stored `str` names, so the JSON schema is unchanged.
+52. **Global search in 1-D ML, MAP and WLE scoring (#287)**: `_newton_1d` from EAP finds the
+    local maximum of the basin EAP lies in. With 3PL / 4PL items, testlets or custom items the
+    objective can have several local maxima, and the one found need not be the highest. The
+    audit's case: slopes (3, 1), intercepts (−6, −2), guessing 0.2, pattern (1, 0), where
+    $L=0.8(0.2+x^3)/((1+x^3)(1+x))$, $x=e^{\theta-2}$, tends to 0.16 at $-\infty$ and has its
+    maximum 0.262127 at $\hat\theta=2.346365$ (SE 0.837843); the search from EAP ended on the
+    plateau and ML returned $-\infty$.
+    - **Search** (`_global_newton_1d`). After the search from EAP, the objective is evaluated on
+      an equispaced grid of $[-20,20]$ (end points excluded). If its largest value there is more
+      than $10^{-9}$ above the maximum found, a second search starts from that grid point and
+      the higher of the two results is kept. Otherwise the second search starts at the maximum
+      already found and stops after one iteration, so under `vmap` the usual cost is the grid
+      plus one iteration. The rules of item 23 (rails, SE > 30, end points) then apply to the
+      result as before, so a plateau that is higher than every finite maximum still gives
+      $\pm\infty$.
+    - **Grid size** (`start_grid_size`). An item's log-likelihood changes over a range of
+      $\theta$ of the order $1/|a_j|$, so the spacing is at most $0.5/\max_j|a_j|$: the smallest
+      of 161, 321, 641, 1281 points that gives it (1281 for slopes above 16). The size is
+      computed outside `jit` from the estimates and passed as a static argument (at most four
+      compiled variants). A maximum narrower than the spacing can still be missed; the search
+      from EAP is always kept.
+    - **Which objectives.** ML and MAP skip the grid when every item is a 2PL / Rasch, graded,
+      (generalized) partial credit or nominal item and there are no testlets: every
+      $\log P_{jk}(\theta)$ is then concave, and so is the objective (`_concave_in_theta`, a
+      Python value inside `jit`). WLE always uses the grid: $\tfrac12\log I(\theta)$ is not
+      concave even for 2PL items (two groups of items far apart give two humps), and a search
+      from EAP did stop at a lower local maximum for a three-item 3PL pattern.
+    - **Not covered.** Multidimensional ML / MAP / WLE (`_newton_nd`) still search from EAP
+      only.
+    - **Cost** (warm, CPU, one run each): 3PL, 20 items, 5000 respondents: ML 5.8 → 7.0 s, MAP
+      0.49 → 0.63 s, WLE 2.0 → 2.5 s. 2PL, 40 items, 20000 respondents: ML and MAP unchanged
+      (no grid), WLE 5.6 → 13.7 s.
+    - **Tests** (`tests/test_m4_scoring.py`): the audit's case against its mirt trace values and
+      a closed-form maximization; every pattern of two three-item 3PL models (one with a slope
+      of 12) against the maximum of each objective on 400001 grid points.
 
 ## 16. Implementation decisions (M5)
 1. **Equality constraints across items (`Model.equal_across_items`, shared `free_id`s)**:
@@ -1754,7 +1790,7 @@ data-independent shapes (§15.21).
    multiple-group model (Thissen, Steinberg & Wainer, 1993), as mirt's `DIF()`. For
    `scheme="add"` the fitted model is the baseline and each item's `params` (default: all of
    its parameters) are made equal across groups; for `scheme="drop"` they are freed (one
-   `free_id` per group). Each modified model is refitted with the same `BAEM` settings and
+   `free_id` per group; with other equality constraints on these parameters, see item 26). Each modified model is refitted with the same `BAEM` settings and
    quadrature, starting from the baseline estimates, and
    $X^2=2(\ell_{\text{free}}-\ell_{\text{constrained}})$ with
    $df=|k_{\text{base}}-k_{\text{new}}|$ gives $p=P(\chi^2_{df}>X^2)$. The result has one row per
@@ -2827,6 +2863,30 @@ data-independent shapes (§15.21).
     **Older items.** Measurements in this document that name `benchmarks/run_flexpyirt.py` or
     `benchmarks/run_batched.py` were made with the scripts as they were at the time; the last
     commit that has them is `bc3862e` on `develop`.
+26. **DIF tests change whole equality classes (#288)**: a `free_id` is an equality class, and
+    `_dif.set_shared` used to relabel only the tested rows. If the model ties a tested row to a
+    row outside them (`equal_across_items`, or a table edited by hand), that relabelling removed
+    the tie, and the two models of the likelihood-ratio test were not nested. The audit's case:
+    Rasch items $i,j$ in groups A, B, C, $j$ fixed in A and B and $j_C$ tied to $i_C$;
+    `scheme="add"` on $i$ gave a two-parameter "null" with $j_C$ free (LR 10.43617, 1 df).
+    - **`add`.** For each parameter, the classes of the tested rows are merged. Equality is
+      transitive, so the null of the example is $i_A=i_B=i_C=j_C$: one parameter, LR 14.429285
+      on 2 df ($p=0.000736$; log-likelihoods −33.71966636 and −40.93430897, as in the audit's R
+      calculations and an explicit fit of the null).
+    - **`drop`.** Each class of a tested row is split by group: the rows of one group stay tied
+      (an equality between items inside a group is kept), and no equality across groups is
+      left in the class. This is the mirror of `add`: from the one-parameter model of the
+      example it gives back the three-parameter model. Its consequence: if items are tied to
+      each other inside every group, freeing one of them across groups frees all of them.
+    - **Bounds.** Rows that `add` merges must have the same bounds; otherwise
+      `SpecificationError` (no silent intersection: the compile step refuses a class with
+      different bounds anyway, §16.1). Priors do not arise (`dif()` refuses MAP fits).
+    - **df and criteria** come from the parameter counts of the two fits, so they follow.
+    - **Wald.** `wald_statistic` builds contrasts between the distinct classes of the tested
+      rows, which is the same hypothesis (2 df in the example); unchanged.
+    - **`dif_screen()`** builds its own fully invariant table without cross-item equalities, so
+      its results are unchanged. Ordinary anchor designs (an item tied to itself across groups
+      only) are unchanged too.
 
 ## 17. Implementation decisions (M7)
 
@@ -5448,9 +5508,10 @@ two groups.
    - **Profile.** $\{v:2[\ell(\hat\eta)-\ell_p(v)]\le\chi^2_{1,\text{level}}\}$, the log posterior
      with priors. $\ell_p(v)$ refits with the parameter fixed at $v$: its `free_id` rows
      become fixed and the later ids are renumbered (`_fixed_table`, so equality constraints
-     fix every shared row).
+     fix every shared row). The fixed parameter's own log prior at $v$ is added back (item 9).
    - **Refits.** Each refit starts from the estimates with the fit's `BAEM` at `tol = 1e-9` (no
-     `float32` warmup). The maximum is first refitted to that tolerance from the estimates.
+     `float32` warmup) and at least 2000 iterations. The maximum is first refitted to that
+     tolerance from the estimates. A refit must converge (item 9).
    - **Search** (`_end_point`). Walk away from the estimate in steps of half the Wald half-width
      $\tfrac12\sqrt{\chi^2}\,\mathrm{SE}$, doubling after 8 steps, to the first point whose
      deviance reaches the cut-off. Then solve within that last step by Brent's method
@@ -5510,6 +5571,34 @@ two groups.
      the weighted log-likelihood written in R, and `uniroot` on the scaled deviance: design
      effects (1.54–6.40) within $1.6\times10^{-7}$ relative, end points within
      $4.3\times10^{-8}$; the score statistics of item §38.8 within $1.1\times10^{-7}$.
+
+9. **The profiled parameter's prior, and refits that do not converge (#286, #289).**
+   - **Prior.** Fixing a parameter takes its coordinate, and with it its prior, out of the
+     restricted problem, so the restricted log posterior lacked $\log\pi_k(v)$ and a prior on
+     the profiled parameter had no effect on its interval. It is added back once per `free_id`
+     (a shared parameter has one prior), evaluated by `eval_log_prior` with the unrestricted
+     problem's prior codes, that is, in the coordinate of $\boldsymbol\eta$ in which the
+     unrestricted log posterior has it. The comparison with the maximum (item 5) uses the same
+     sum. With weights the term is not scaled: it is part of the profiled function
+     $\ell_w+\log\pi$, and only the cut-off carries $\delta_k$ (item 8).
+   - **Check.** Two items with unit slopes, three copies of each pattern, a normal prior with
+     SD $1/\sqrt{2\pi}$ on one intercept (log density $-\pi v^2$): end points ±0.679053 (the
+     audit's R calculations), against ±1.384804 without the prior, which is what was returned.
+   - **Convergence** (`_converged_em`). A refit that stops short of its maximum gives a log
+     posterior that is too low: a restricted refit then inflates the deviance and narrows the
+     interval. Refits run with `max_iter = max(the fit's, 2000)`. A run that used up its budget
+     is continued from where it stopped, up to 4 times. It is accepted when it meets `tol`, or
+     when a whole continuation raised the deviance by less than $10^{-4}$: EM creeping to a
+     maximum on a bound (item 5) never meets `tol`, but its log posterior has stopped rising
+     (the Rasch variance of item 5: 0.0077, then $1.2\times10^{-4}$, $1.8\times10^{-6}$ per
+     2000 iterations).
+   - **Failure.** If a restricted refit is still not accepted, that end is NaN with a
+     `ConvergenceWarning` that names the parameter and the end (as for a refit above the
+     maximum). If the refit of the maximum is not accepted, every interval is NaN with one
+     warning. No exception: the other parameters' intervals are still returned.
+   - **Check.** The same two items with slopes 3, `tol = 1e-10`, `max_iter = 1`: the fit is at
+     its maximum by symmetry, the refits are not. Returned ±2.275757 (deviance 3.60 there);
+     now ±2.350978, the audit's R value.
 
 ## 38. Lagrange multiplier (score) tests (#183)
 

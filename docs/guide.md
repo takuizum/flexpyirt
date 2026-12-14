@@ -886,6 +886,11 @@ Each parameter costs a few dozen refits, so choose `params` for large models. If
 the parameter fixed reaches a clearly higher likelihood than the fit (another local maximum),
 that end is NaN with a warning. Validated against mirt's `wald()` and `PLCI.mirt()`.
 
+For a fit with priors the log posterior is profiled, including the prior of the profiled
+parameter itself. The refits run to a tighter tolerance than the fit (`1e-9`) with at least 2000
+iterations, whatever `max_iter` the fit used. A refit that still does not converge is not used:
+that end is NaN with a `ConvergenceWarning` that names the parameter and the end.
+
 With sampling weights, pass the fit's `weights=` (and `cluster=`). The weighted pseudo-likelihood
 is profiled, and each cut-off is scaled by the parameter's design effect (the `se="sandwich"`
 variance over the inverse weighted information, column `design_effect`; Rao & Scott, 1984), so
@@ -1401,6 +1406,12 @@ the item free minus the constrained one (negative values favour DIF), as in mirt
 `adj_p` is Holm-adjusted over the tested items by default (`p_adjust="BH"` or `"none"`).
 The refits of all tested items are estimated together in one compiled computation, so testing many
 items does not compile the model once per item.
+
+If the model has other equality constraints on the tested parameters (for example
+`equal_across_items()`), the two models stay nested: `"add"` also makes equal every parameter that
+is tied to the tested ones (equality is transitive, and `df` counts it), and `"drop"` keeps the
+equalities inside each group while removing the ones across groups. Parameters that `"add"` makes
+equal must have the same bounds.
 
 ```python
 # Likelihood-ratio DIF tests: constrain each non-anchor item's parameters to be equal across

@@ -13,6 +13,7 @@ from dataclasses import replace
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 from jax import Array
 
 from flexpyirt._core import (
@@ -27,7 +28,13 @@ from flexpyirt._core import (
     testlet_observed,
     testlet_pattern_loglik,
 )
-from flexpyirt.items import ItemKernel, NominalKernel
+from flexpyirt.items import (
+    DichotomousKernel,
+    GPCMKernel,
+    GradedKernel,
+    ItemKernel,
+    NominalKernel,
+)
 
 __all__ = [
     "map_scores",
@@ -50,6 +57,12 @@ _MAX_THETA = 20.0
 """Absolute bound for ML and WLE optimization (matches mirt's default ``max_theta = 20``)."""
 _ML_MAX_SE = 30.0
 """SE threshold above which a flat-tail ML solution is treated as diverging (mirt convention)."""
+_START_GRID_SPACING = 0.5
+"""Spacing of the start grid of the 1-D mode searches times the largest absolute slope."""
+_START_GRID_SIZES = (161, 321, 641, 1281)
+"""Allowed sizes of the start grid on ``[-20, 20]`` (spacings 0.25, 0.125, 0.0625, 0.03125)."""
+_START_GAIN = 1e-9
+"""Excess of a grid value over the maximum found from EAP that starts a second search."""
 _PV_GRID_POINTS = 501
 """Number of equispaced nodes for continuous piecewise-linear inverse-CDF PV sampling."""
 _PV_LATTICE_POINTS = {2: 61, 3: 25}
@@ -249,6 +262,63 @@ def _newton_1d(f: Callable[[Array], Array], x0: Array, lo: Array, hi: Array) -> 
     return x_fin
 
 
+def start_grid_size(prob: CompiledProblem, eta: Array) -> int:
+    r"""Return the number of start-grid points for this problem's 1-D mode searches (§15.52).
+
+    The log-likelihood of an item changes over a range of :math:`\theta` of the order
+    :math:`1/|a_j|`, so the grid on :math:`[-20, 20]` has a spacing of at most
+    :math:`0.5/\max_j|a_j|`: the smallest of 161, 321, 641 and 1281 points that gives it (1281,
+    a spacing of 0.03125, for slopes above 16). Called outside ``jit``: the size is a static
+    argument of the scoring kernels.
+    """
+    slopes = [np.abs(np.asarray(xi[..., 0])) for xi in _expand_items(prob, eta)]
+    largest = max((float(a.max()) for a in slopes if a.size), default=1.0)
+    if not np.isfinite(largest):
+        return _START_GRID_SIZES[-1]
+    for size in _START_GRID_SIZES:
+        if 2.0 * _MAX_THETA / (size - 1) * largest <= _START_GRID_SPACING:
+            return size
+    return _START_GRID_SIZES[-1]
+
+
+def _concave_in_theta(prob: CompiledProblem) -> bool:
+    r"""Whether :math:`\log L(\theta\mid y)` is concave for every pattern (DESIGN.md §15.52).
+
+    True when every item is a 2PL / Rasch, graded, (generalized) partial credit or nominal item
+    and there are no testlets: each :math:`\log P_{jk}(\theta)` is then concave. 3PL / 4PL items,
+    testlets and custom item models are not covered. Decided from the problem's structure, so
+    it is a Python value inside ``jit``.
+    """
+    concave = (DichotomousKernel, GradedKernel, GPCMKernel, NominalKernel)
+    return not prob.copulas and all(type(fam.kernel) in concave for fam in prob.families)
+
+
+def _global_newton_1d(
+    f: Callable[[Array], Array], x0: Array, lo: Array, hi: Array, n_grid: int
+) -> Array:
+    r"""Maximize scalar ``f`` over ``(lo, hi)`` from ``x0`` and from a grid (DESIGN.md §15.52).
+
+    ``f`` need not be concave (3PL / 4PL asymptotes, testlets, custom items), and
+    :func:`_newton_1d` from one start finds the local maximum of that start's basin only. After
+    the search from ``x0``, ``f`` is evaluated on ``n_grid`` equispaced points of
+    :math:`[-20, 20]`. If its largest value there exceeds the maximum found by more than
+    :data:`_START_GAIN`, a second search starts from that grid point, and the higher of the two
+    results is returned. Otherwise (always, when ``f`` is concave) the second search starts at
+    the maximum found and stops at once, so it costs one iteration under ``vmap``.
+    """
+    from_x0 = _newton_1d(f, x0, lo, hi)
+    f_x0 = f(from_x0)
+    f_x0 = jnp.where(jnp.isfinite(f_x0), f_x0, -jnp.inf)
+    grid = jnp.linspace(-_MAX_THETA, _MAX_THETA, n_grid, dtype=x0.dtype)[1:-1]
+    values = jax.vmap(f)(grid)
+    values = jnp.where(jnp.isfinite(values), values, -jnp.inf)
+    best = jnp.argmax(values)
+    higher = values[best] > f_x0 + _START_GAIN
+    from_grid = _newton_1d(f, jnp.where(higher, grid[best], from_x0), lo, hi)
+    f_grid = f(from_grid)
+    return jnp.where(higher & jnp.isfinite(f_grid) & (f_grid > f_x0), from_grid, from_x0)
+
+
 def _mvn_mean_cov(params: Array, n_factors: int) -> tuple[Array, Array]:
     r"""Mean vector and covariance :math:`\Sigma_{ij}=\rho_{ij}\sqrt{v_iv_j}` from latent params.
 
@@ -381,7 +451,9 @@ def _map_scores_multidim(prob: CompiledProblem, eta: Array) -> tuple[Array, Arra
     return jax.vmap(solve_one)(prob.y, prob.group, theta0, pattern_means, _pattern_numbers(prob))
 
 
-def map_scores(prob: CompiledProblem, eta: Array) -> tuple[Array, Array]:
+def map_scores(
+    prob: CompiledProblem, eta: Array, n_grid: int = _START_GRID_SIZES[0]
+) -> tuple[Array, Array]:
     r"""Bayes modal (MAP) ability estimates and SEs per unique pattern (DESIGN.md §8, §15.22).
 
     Maximizes
@@ -406,6 +478,7 @@ def map_scores(prob: CompiledProblem, eta: Array) -> tuple[Array, Array]:
     means = latent_means(prob, eta)
     neg_inf = jnp.asarray(-jnp.inf, dtype=theta0.dtype)
     pos_inf = jnp.asarray(jnp.inf, dtype=theta0.dtype)
+    concave = _concave_in_theta(prob)  # with the normal prior, the objective is concave too
 
     def solve_one(y_p: Array, g_p: Array, t0: Array, mu: Array, p: Array) -> tuple[Array, Array]:
         var = lat[g_p, 1]
@@ -415,7 +488,10 @@ def map_scores(prob: CompiledProblem, eta: Array) -> tuple[Array, Array]:
             testlets = testlet_pattern_loglik(prob, eta, t, p, g_p)
             return item_part + testlets - 0.5 * (t - mu) ** 2 / var
 
-        theta_hat = _newton_1d(objective, t0, neg_inf, pos_inf)
+        if concave:
+            theta_hat = _newton_1d(objective, t0, neg_inf, pos_inf)
+        else:
+            theta_hat = _global_newton_1d(objective, t0, neg_inf, pos_inf, n_grid)
         h = jax.grad(jax.grad(objective))(theta_hat)
         ok_h = jnp.isfinite(h) & (h < 0.0)
         se = jnp.where(ok_h, 1.0 / jnp.sqrt(jnp.where(ok_h, -h, 1.0)), jnp.nan)
@@ -576,7 +652,9 @@ def _wle_scores_multidim(prob: CompiledProblem, eta: Array) -> tuple[Array, Arra
     )
 
 
-def ml_scores(prob: CompiledProblem, eta: Array) -> tuple[Array, Array]:
+def ml_scores(
+    prob: CompiledProblem, eta: Array, n_grid: int = _START_GRID_SIZES[0]
+) -> tuple[Array, Array]:
     r"""Maximum likelihood (ML) ability estimates and SEs per unique pattern (DESIGN.md §8, §15.23).
 
     Maximizes :math:`\log L(\theta\mid y_p)` over :math:`(-\theta_{\max}, \theta_{\max})` with
@@ -594,6 +672,7 @@ def ml_scores(prob: CompiledProblem, eta: Array) -> tuple[Array, Array]:
     xi_list = _expand_items(prob, eta)
     lo = jnp.asarray(-_MAX_THETA, dtype=theta0.dtype)
     hi = jnp.asarray(_MAX_THETA, dtype=theta0.dtype)
+    concave = _concave_in_theta(prob)
 
     def solve_one(
         y_p: Array, g_p: Array, t0: Array, p: Array, full_p: Array
@@ -604,7 +683,10 @@ def ml_scores(prob: CompiledProblem, eta: Array) -> tuple[Array, Array]:
             item_part = _pattern_loglik(t, y_p, g_p, prob.families, xi_list)
             return item_part + testlet_pattern_loglik(prob, eta, t, p, g_p)
 
-        theta_hat = _newton_1d(objective, t0, lo, hi)
+        if concave:
+            theta_hat = _newton_1d(objective, t0, lo, hi)
+        else:
+            theta_hat = _global_newton_1d(objective, t0, lo, hi, n_grid)
         h = jax.grad(jax.grad(objective))(theta_hat)
         ok_h = jnp.isfinite(h) & (h < 0.0)
         se_raw = jnp.where(ok_h, 1.0 / jnp.sqrt(jnp.where(ok_h, -h, 1.0)), jnp.inf)
@@ -644,7 +726,9 @@ def ml_scores(prob: CompiledProblem, eta: Array) -> tuple[Array, Array]:
     )
 
 
-def wle_scores(prob: CompiledProblem, eta: Array) -> tuple[Array, Array]:
+def wle_scores(
+    prob: CompiledProblem, eta: Array, n_grid: int = _START_GRID_SIZES[0]
+) -> tuple[Array, Array]:
     r"""Weighted likelihood (WLE) ability estimates and SEs per unique pattern (Warm, 1989).
 
     Solves
@@ -688,7 +772,7 @@ def wle_scores(prob: CompiledProblem, eta: Array) -> tuple[Array, Array]:
             item_part = _pattern_loglik(t, y_p, g_p, prob.families, xi_list)
             return item_part + testlet_pattern_loglik(prob, eta, t, p, g_p) + 0.5 * log_info
 
-        theta_hat = _newton_1d(objective, t0, lo, hi)
+        theta_hat = _global_newton_1d(objective, t0, lo, hi, n_grid)
         h = jax.grad(jax.grad(objective))(theta_hat)
         ok = (~all_missing) & jnp.isfinite(theta_hat) & jnp.isfinite(h) & (h < 0.0)
         theta_out = jnp.where(all_missing, jnp.nan, theta_hat)
