@@ -5626,14 +5626,34 @@ two groups.
    - **Check.** Two items with unit slopes, three copies of each pattern, a normal prior with
      SD $1/\sqrt{2\pi}$ on one intercept (log density $-\pi v^2$): end points ±0.679053 (the
      audit's R calculations), against ±1.384804 without the prior, which is what was returned.
-   - **Convergence** (`_converged_em`). A refit that stops short of its maximum gives a log
-     posterior that is too low: a restricted refit then inflates the deviance and narrows the
-     interval. Refits run with `max_iter = max(the fit's, 2000)`. A run that used up its budget
-     is continued from where it stopped, up to 4 times. It is accepted when it meets `tol`, or
-     when a whole continuation raised the deviance by less than $10^{-4}$: EM creeping to a
-     maximum on a bound (item 5) never meets `tol`, but its log posterior has stopped rising
-     (the Rasch variance of item 5: 0.0077, then $1.2\times10^{-4}$, $1.8\times10^{-6}$ per
-     2000 iterations).
+   - **Convergence** (`_converged_em`, #296). A refit that stops short of its maximum gives a
+     log posterior that is too low: a restricted refit then inflates the deviance and narrows
+     the interval. Refits run with `max_iter = max(the fit's, 2000)`, and a run that is not
+     accepted is continued from where it stopped, up to 4 times. A run is accepted when all of
+     these hold:
+     - **Finite and not falling.** Its log posterior and parameters are finite, and the log
+       posterior did not fall, inside the run or from the run it continues, by more than
+       $64\,\varepsilon(1+|f|)$ (rounding). Otherwise the refit fails at once.
+     - **Projected score.** At a maximum of $f=\ell+\log\pi$ over the box $l\le\eta\le u$,
+       the score $g=\nabla f$ is 0 for a parameter inside its bounds, $\le0$ at a lower bound
+       and $\ge0$ at an upper bound (Karush–Kuhn–Tucker; Bertsekas, 1982). With
+       $s_i=1+|\eta_i|$, $x_i=\eta_i/s_i$, $v_i=s_ig_i/N$ and $N$ the total (weighted) count,
+       the residual $r_i=\operatorname{clip}(x_i+v_i,\,l_i/s_i,\,u_i/s_i)-x_i$ is 0 exactly
+       under those conditions; $\max_i|r_i|\le10^{-6}$ is required (`_projected_score`; $g$ by
+       `jax.grad`). Dividing by $N$ gives the score per observation, so the condition does not
+       depend on the scale of the weights. The tolerance is a numerical policy, separate from
+       the EM tolerance.
+     - **`tol` or a continuation.** The run met `tol`, or it continues an earlier run. EM
+       creeping to a maximum on a bound (item 5) never meets `tol`, but a continuation reaches
+       a point where the projected score vanishes (the Rasch variance of item 5: accepted, same
+       end points to six decimals).
+   - **What this replaced.** #292 accepted a continuation that raised the deviance by less
+     than $10^{-4}$. That also accepted a log posterior that fell, did not look at non-finite
+     values, and took an objective that had stopped rising as evidence of a maximum (review of
+     #292 by M. T. Eser, whose patch this follows).
+   - **Limits.** The projected score is a necessary first-order condition: it does not rule
+     out a saddle point, a very flat point that is not a maximum, or another local maximum
+     over the other parameters. The scale $s_i$ depends on the parameterization.
    - **Failure.** If a restricted refit is still not accepted, that end is NaN with a
      `ConvergenceWarning` that names the parameter and the end (as for a refit above the
      maximum). If the refit of the maximum is not accepted, every interval is NaN with one

@@ -17,6 +17,7 @@ import numpy as np
 import pandas as pd
 import scipy.optimize
 import scipy.stats
+from jax import Array
 
 from flexpyirt import _core
 from flexpyirt._compile import LATENT_ITEM, TABLE_COLUMNS, Prepared, compile_problem, prepare
@@ -45,11 +46,14 @@ _PROFILE_MAX_ITER = 2000
 """Smallest iteration budget of one EM run behind a profile likelihood (the fit's, if larger)."""
 _PROFILE_RESTARTS = 4
 """Times an EM run that used up its budget is continued from where it stopped."""
-_STALL_TOL = 1e-4
-"""A continued run that raised the deviance by less than this has stopped rising (DESIGN §37.9)."""
+_SCORE_TOL = 1e-6
+"""Largest scaled, box-projected score of a refit that is accepted (DESIGN.md §37.9)."""
+_ROUND_OFF = 64.0
+"""Multiples of the machine epsilon by which a log posterior may fall from rounding alone."""
 
 
 _information_oakes = jax.jit(_core.information_oakes)
+_score = jax.jit(jax.grad(_core.log_posterior, argnums=1))
 
 
 def prepare_design(
@@ -268,30 +272,84 @@ def _fixed_table(table: pd.DataFrame, fid: int, value: float) -> pd.DataFrame:
     return out
 
 
+def _projected_score(problem: _core.CompiledProblem, eta: Array) -> float:
+    r"""Largest scaled, box-projected score of the log posterior at ``eta`` (DESIGN.md §37.9).
+
+    At a maximum of :math:`f=\ell+\log\pi` over the box :math:`l\le\eta\le u`, the score
+    :math:`g=\nabla f` is 0 for a parameter inside its bounds, :math:`\le0` at a lower bound and
+    :math:`\ge0` at an upper bound (the Karush–Kuhn–Tucker conditions; Bertsekas, 1982). With
+    :math:`s_i=1+|\eta_i|`, :math:`x_i=\eta_i/s_i` and :math:`v_i=s_ig_i/N` (:math:`N` the
+    total count, at least 1), the projected-gradient residual
+
+    .. math::
+        r_i=\operatorname{clip}(x_i+v_i,\ l_i/s_i,\ u_i/s_i)-x_i
+
+    is 0 exactly under those conditions. Returns :math:`\max_i|r_i|`, or ``inf`` when the score
+    is not finite or ``eta`` is outside its bounds. Dividing by :math:`N` makes it the score
+    per observation, so it does not depend on the scale of the weights.
+    """
+    if eta.shape[0] == 0:
+        return 0.0
+    lower, upper = (np.asarray(b, dtype=float) for b in _core._eta_bounds(problem, eta))
+    score = np.asarray(_score(problem, eta), dtype=float)
+    value = np.asarray(eta, dtype=float)
+    if not np.isfinite(score).all() or np.any(value < lower) or np.any(value > upper):
+        return math.inf
+    scale = 1.0 + np.abs(value)
+    total = max(1.0, float(np.sum(np.asarray(problem.counts))))
+    scaled = value / scale
+    residual = np.clip(scaled + scale * score / total, lower / scale, upper / scale) - scaled
+    return float(np.max(np.abs(residual)))
+
+
 def _converged_em(
     problem: _core.CompiledProblem, start: np.ndarray, method: BAEM
 ) -> _core.EMResult:
     """Run EM until its log posterior can be used in a profile likelihood (DESIGN.md §37.9).
 
     A profile likelihood needs the maximum over the other parameters; a run that stopped short
-    of it gives a log posterior that is too low. A run that used up its iteration budget is
-    continued from where it stopped, at most :data:`_PROFILE_RESTARTS` times. It is accepted
-    when it meets ``method.tol``, or when a whole continuation raised the deviance by less than
-    :data:`_STALL_TOL` (EM creeping to a maximum on a bound never meets ``tol``, but its log
-    posterior has stopped rising). Otherwise :class:`_UnconvergedError` is raised.
+    of it gives a log posterior that is too low. A run is accepted when
+
+    - its log posterior and parameters are finite, and the log posterior did not fall, within
+      the run or from the run it continues (beyond :data:`_ROUND_OFF` machine epsilons);
+    - its projected score (:func:`_projected_score`) is at most :data:`_SCORE_TOL`; and
+    - it met ``method.tol``, or it continues an earlier run. EM creeping to a maximum on a
+      bound never meets ``tol``, but it reaches a point where the projected score vanishes.
+
+    A run that is not accepted is continued from where it stopped, at most
+    :data:`_PROFILE_RESTARTS` times; then, or as soon as the first condition fails,
+    :class:`_UnconvergedError` is raised. A log posterior that has merely stopped rising is not
+    accepted. The projected score is a necessary first-order condition, not a proof of a
+    global maximum over the other parameters.
     """
     from flexpyirt.fit import _run_em
 
+    def allowance(reference: np.ndarray | float) -> np.ndarray:
+        eps = float(np.finfo(np.asarray(problem.counts).dtype).eps)
+        return np.asarray(_ROUND_OFF * eps * (1.0 + np.abs(reference)))
+
+    def sound(run: _core.EMResult) -> bool:
+        history = np.asarray(run.log_posterior_history, dtype=float)[: int(run.n_iter)]
+        finite = (
+            np.isfinite(float(run.log_posterior))
+            and np.isfinite(np.asarray(run.eta)).all()
+            and np.isfinite(history).all()
+        )
+        return bool(finite and not np.any(np.diff(history) < -allowance(history[:-1])))
+
     run, _ = _run_em(problem, start, method)
-    for _ in range(_PROFILE_RESTARTS):
-        if bool(run.converged):
+    for attempt in range(_PROFILE_RESTARTS + 1):
+        if not sound(run):
+            break
+        met = bool(run.converged) or attempt > 0
+        if met and _projected_score(problem, jnp.asarray(run.eta)) <= _SCORE_TOL:
             return run
+        if attempt == _PROFILE_RESTARTS:
+            break
         before = float(run.log_posterior)
-        run, _ = _run_em(problem, np.asarray(run.eta, dtype=np.float64), method)
-        if 2.0 * (float(run.log_posterior) - before) < _STALL_TOL:
-            return run
-    if bool(run.converged):
-        return run
+        run, _ = _run_em(problem, np.asarray(run.eta, dtype=float), method)
+        if not float(run.log_posterior) >= before - float(allowance(before)):
+            break
     raise _UnconvergedError
 
 
