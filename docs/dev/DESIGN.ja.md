@@ -6506,6 +6506,107 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       真値が 99% 区間に入ることを要求する。
     - **しないこと。** 多因子の 3PL。ESS は項目 18 で確かめてあり（$g$ と相関で > 200）、測った
       問題はない。このステップも他と同じく試験的で、README には載せない。
+23. **3PL の混合: 診断と受検者・項目の同時 HMC 更新（決定、2026-12-04）。** 項目 20 の大きな $N$ での照合で、
+    3PL の項目パラメータの ESS は抽出の 3–12% しかなく、ほかのモデルの 9–90% より低かった。この項目でその原因を
+    突き止め、原因の大部分を取り除く、明示的に選ぶ更新を加える。
+    - **測定（診断）。** 項目 20 の 3PL の事例のデータ（10 項目、ロジスティックの尺度で $a\in[1.2,2.2]$、プロビットでは
+      1.702 で割る、$b\in[-0.5,1.5]$、$g\in[0.15,0.25]$、$\theta\sim N(0,1)$）に、既定（周辺化した項目の更新、
+      当て推量の同時の更新、両方の移動）の `gibbs_probit_3pl` を使い、500 回の準備掃引のあと 2 チェーン × 1,000 抽出、
+      `store_theta`。抽出あたりのバルク ESS（10 項目での最小 / 中央値）、$a_j$ のラグ 1 の自己相関の中央値、同時の
+      更新の受容率、$d_j$ と $a_j$ の $\mathrm{logit}\,g_j$ との事後相関の項目での中央値:
+
+      | $N$ | `guessing_step` | ESS $a$ | ESS $d$ | ESS $g$ | ラグ 1 $a$ | 受容率 | $r(d,g)$ | $r(a,g)$ |
+      |---|---|---|---|---|---|---|---|---|
+      | 1,000 | joint | 0.030 / 0.044 | 0.023 / 0.043 | 0.024 / 0.053 | 0.77 | 0.79 | −0.83 | 0.69 |
+      | 3,000 | joint | 0.029 / 0.038 | 0.018 / 0.029 | 0.017 / 0.034 | 0.74 | 0.85 | −0.90 | 0.77 |
+      | 8,000 | joint | 0.010 / 0.029 | 0.006 / 0.024 | 0.006 / 0.022 | 0.78 | 0.90 | −0.94 | 0.84 |
+      | 1,000 | conditional | 0.005 / 0.013 | 0.004 / 0.011 | 0.005 / 0.013 | 0.91 | – | −0.84 | 0.67 |
+      | 8,000 | conditional | 0.003 / 0.007 | 0.003 / 0.007 | 0.003 / 0.007 | 0.93 | – | −0.95 | 0.85 |
+
+      抽出あたりの ESS は $N=1000$ ですでに低く、$N$ とともにゆっくりとしか下がらない。自己相関は大きくならない。
+      $\boldsymbol\theta$ の位置と尺度は自由に混合する（$\bar\theta$ と $\mathrm{sd}(\theta)$ の ESS はどの $N$ でも抽出
+      あたり 0.8–1.0）ので、項目 5 (i) の稜線は原因ではない。受検者ごとの混合は遅い: 1 人の $\theta_i$ の ESS は抽出
+      あたり 0.06–0.17。原因の候補を 4 つの切り分けの実行（同じデータと設定での試作。断りがなければ $N=1000$）で分ける:
+      1. *項目の更新だけ。* $\boldsymbol\theta$ を真値に固定すると、同時の更新は
+         $p(a_j,d_j,g_j\mid\boldsymbol\theta,\mathbf y)$ からのほぼ独立な抽出になる: $a_j$ の ESS の中央値は抽出あたり
+         $N=1000$ で 0.26、$N=8000$ で 0.69、受容率は 0.77 と 0.89（$N=1000$ では難しい項目がいくつか低いまま:
+         最小の ESS 0.04）。ラプラスの提案は $N$ とともに良くなる（ベルンシュタイン–フォン・ミーゼス）ので、提案の
+         悪さ（候補 ii）は大きな $N$ でチェーンが遅い理由ではない。
+      2. *受検者の更新から $W$ を積分で消す。* 各 $\theta_i$ を $\theta_i\mid W$ の代わりに
+         $p(\theta_i\mid\mathbf y_i,\mathbf a,\mathbf d,\mathbf g)$（細かい格子）から抽出し、そのあと同時の更新と移動を
+         行う: 1 人の $\theta_i$ の ESS は抽出あたり約 0.1 から 0.75–1.0 に、項目の ESS は 0.027 / 0.042 から
+         0.062 / 0.113 に上がるが、$a_j$ のラグ 1 の自己相関は 0.78 のまま。指標（候補 i）は受検者を通して約 2.5 倍の
+         損失を生むが、混合の速さそのものは決めていない。
+      3. *長いテスト。* 同じ設計の 30 項目、$N=1000$、既定の掃引: $a_j$ の ESS は抽出あたり 0.074 / 0.108、ラグ 1 の
+         自己相関は 0.51（10 項目では 0.77）。
+      4. *受検者と項目を同時に抽出。* $(\boldsymbol\theta,\mathbf a,\mathbf d,\mathrm{logit}\,\mathbf g)$ の NUTS
+         （V95k: 600 人、10 項目）は、どの項目パラメータでも抽出あたり ESS 0.28–0.62 に達する。
+
+      **原因。** 項目の更新が $\boldsymbol\theta$ のもとでほぼ正確になり、$W$ を積分で消すと、残るのは
+      $\boldsymbol\theta\mid\text{項目}$、続いて $\text{項目}\mid\boldsymbol\theta$ という 2 ブロックのギブスサンプラーである。
+      そのラグ 1 の自己相関は、$\boldsymbol\theta$ が潜在的であるために項目パラメータの情報のうち欠けている割合に
+      等しい（Liu, Wong & Kong, 1994）。この割合は受検者の反応がどれだけ $\theta_i$ を決めるか、つまり項目数で決まり、
+      $N$ にはよらない: 3PL の 10 項目で約 0.77、30 項目で 0.51。3PL が 2PL より悪いのは、当て推量のために反応 1 つが
+      $\theta_i$ について持つ情報が少ないからである。欠けている情報は $(a_j,d_j,g_j)$ の稜線に沿っている（候補 iii。
+      $r(d,g)$ は $N=8000$ で −0.94 に達する）: 低い得点を当て推量で説明された受検者の補完値は低い側の曲線を固め、
+      それが $g_j$ を固める。この稜線は $\boldsymbol\theta$ の変換の軌道ではないので、アフィンな群の移動では進めない。
+      潜在指標は受検者の側に 2 つ目の、さらに遅い層を加える（点 2）。$\boldsymbol\theta$ のもとで項目を更新する
+      どんな更新も、提案が何であれ（$t$ 混合、項目の HMC、$\boldsymbol\theta$ のもとでの $(d_j,g_j)$ に沿った移動）
+      点 2 の値を超えられない。超えるには受検者と項目を一緒に動かす必要がある。
+    - **決定: `guessing_step="hmc"`。** 受検者と項目を同時に動かす静的な HMC の遷移（Neal, 2011）を、$W$ と $Z$
+      （または $\omega$）を積分で消して行い、そのあと位置と尺度の移動を行う。1 群・1 因子の 3PL で、両方のリンクで
+      明示的に選ぶ。
+      - *目標。* $x=(\boldsymbol\theta,\mathbf u,\mathbf d,\boldsymbol\lambda)$、$u_j=\log a_j$、
+        $\lambda_j=\mathrm{logit}\,g_j$ で、対数密度は
+        $\sum_{ij}m_{ij}\log P(y_{ij}\mid\eta_{ij},g_j)-\tfrac12\sum_i\theta_i^2$ に項目の事前分布とヤコビアン
+        $\log\pi_a(e^{u_j})+u_j$、$d_j$ の正規事前分布、$\alpha_g\log g_j+\beta_g\log(1-g_j)$ を加えたもの（項目 15 の
+        同時の更新の目標を項目で足し、受検者を加えたもの）。勾配は自動微分で求め、1 回の逆伝播で $N+3J$ 個の座標の
+        すべてを得る。
+      - *計量。* ブロック対角: 受検者ごとに 1 つの分散、項目ごとに密な $3\times3$ の共分散で、白色化
+        （$\theta_i=s_iz_i$、$x_j=\mathbf L_jz_j$）として使う。項目 5 の項目だけの HMC と違い、この更新は同時の事後分布
+        そのものを目標にするので、準備期間の抽出の標本共分散が正しい推定である（Stan の選択。Betancourt, 2017）。
+        Stan と同じく $\tfrac{n}{n+5}\hat{\boldsymbol\Sigma}+10^{-3}\tfrac{5}{n+5}\mathbf I$ で正則化する。最初の推定
+        までは、現在の曲率の逆（受検者: ヘッセ行列の対角、項目: その $3\times3$ ブロック。どちらも同時の更新と同じく
+        固有値に下限を置く）を毎掃引計算し直して使う。平均した曲率から作る計量も測ったが良くならない（ステップ幅
+        0.20 対 0.16）。ステップ幅を決めるのは 3PL の条件付き分布の局所的な非正規性である: ある抽出で、白色化した
+        座標で最も硬い方向は、共分散の計量では 1 つの項目のブロック、曲率の計量では $\theta_i$ の条件付き分布に鋭い
+        縁がある低得点の受検者 1 人だった。
+      - *軌道。* リープフロッグの回数を掃引ごとに $\{1,\dots,2\bar L\}$ から一様に抽出する。
+        $\bar L=\mathrm{clip}(\mathrm{round}(\pi/\epsilon),1,64)$ で、状態とは独立なので、積分時間はほぼ $(0,2\pi)$ 上の
+        一様になる。回数を固定した各遷移は目標を不変にする可逆な核であり、その無作為な混合も目標を不変にする
+        （Neal, 2011; Bou-Rabee & Sanz-Serna, 2017）。ここで積分時間を固定するのは誤り: 白色化した尺度が 1 のほぼ
+        正規な $\theta_i$ は $2\pi$ で出発点に戻る。$N=1000$ で $T=6.4$ に固定すると、追跡した 5 人のうち 4 人の
+        $\theta_i$ の ESS が抽出あたり 0.09–0.25 で、回数を無作為にすると 0.5–0.8 だった。
+      - *適応は準備期間だけ*（項目 5 の HMC と同じ）。チェーンごとに 1 つのステップ幅の双対平均化（Hoffman & Gelman,
+        2014。目標 0.8、$\epsilon_0=0.1$）。掃引 $[0.15W,0.75W)$ で $\theta_i$ と $(u_j,d_j,\lambda_j)$ の標本積率を
+        累積する（Welford）。$0.75W$ で計量を固定し、双対平均化をやり直す。$W$ でステップ幅を平均した反復値に固定する。
+        保存する抽出は固定した調整で得るので、保存するチェーンは正しい MCMC である。`n_warmup >= 20` が必要。
+      - *群の移動。* 項目 5 の位置と尺度の移動を各遷移のあとに行う。どちらもすべての $\eta_{ij}$、したがって 3PL の
+        尤度を変えず、単独で正しい。
+      - *試作（同じデータと設定。`ESS` は抽出あたりの $a_j$ の最小 / 中央値、秒はこの共有 VM でのコンパイル済みの
+        実行）。*
+
+        | リンク | $N$ | 更新 | ESS $a$ | ESS $d$ | ESS $g$ | 秒 | ESS/秒 $a$ 最小 / 中央値 |
+        |---|---|---|---|---|---|---|---|
+        | probit | 1,000 | joint | 0.027 / 0.042 | 0.024 / 0.035 | 0.024 / 0.045 | 65.5 | 0.8 / 1.3 |
+        | probit | 1,000 | hmc | 0.223 / 0.283 | 0.175 / 0.257 | 0.171 / 0.281 | 58.5 | 7.6 / 9.7 |
+        | probit | 3,000 | joint | 0.008 / 0.035 | 0.010 / 0.031 | 0.018 / 0.032 | 46.5 | 0.34 / 1.5 |
+        | probit | 3,000 | hmc | 0.188 / 0.258 | 0.142 / 0.239 | 0.142 / 0.260 | 152.4 | 2.5 / 3.4 |
+        | probit | 8,000 | joint | 0.007 / 0.025 | 0.006 / 0.023 | 0.005 / 0.022 | 124.1 | 0.11 / 0.40 |
+        | probit | 8,000 | hmc | 0.077 / 0.195 | 0.095 / 0.181 | 0.096 / 0.185 | 415.5 | 0.37 / 0.94 |
+        | logit | 1,000 | joint | 0.084 / 0.128 | 0.062 / 0.102 | 0.061 / 0.109 | 54.0 | 3.1 / 4.7 |
+        | logit | 1,000 | hmc | 0.265 / 0.380 | 0.233 / 0.333 | 0.217 / 0.354 | 49.7 | 10.7 / 15.3 |
+
+        ステップ幅はどの $N$ でも約 0.155、リープフロッグは平均 20 回、受容率 0.86–0.89。HMC は抽出あたりの ESS を
+        3–20 倍、秒あたりの ESS を 2–9 倍にする。掃引の費用はどちらの更新でも $N$ に比例して増える。時間は負荷のある
+        VM で測った（これらの実行の間の負荷平均は 3–30）ので、下の実装のベンチマークを基準とする。
+      - *既定。* 既定は `"joint"` のまま。`"hmc"` は 1 群・1 因子だけ（`group=` と `factors=` は
+        `SpecificationError`）で、`group=` によって変わる既定は、同じ呼び出しの混合の仕方を変えてしまう。既存の設定は
+        ビット単位で変わらない: この更新は別のモジュール `_gibbs_joint_hmc.py` にある。
+      - *検証。* ステップ幅と計量を固定した HMC の掃引の同時分布の検定（項目 9）を、両方のリンク、移動ありとなしで
+        行う。$u_j$ または $\lambda_j$ の対数ヤコビアンを落とすと失敗しなければならない（MCSE の 8 倍超）。両方の
+        リンクと欠測での回収。V95k: 項目と受検者の事後平均と SD が NUTS と MCSE の 4 倍以内（`"joint"` と同じ）。
+        決定性。指定の誤り。
 
 ## 44. 精度: JAX のフラグに従う float32、試験的な 16 ビット E ステップ、アクセラレータの警告
 
@@ -6607,6 +6708,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Bock, R. D., Gibbons, R., & Muraki, E. (1988). Full-information item factor analysis. *Applied Psychological Measurement*, 12(3), 261–280.
 - Bollen, K. A. (1989). *Structural Equations with Latent Variables*. Wiley.
 - Bolt, D. M., Cohen, A. S., & Wollack, J. A. (2001). A mixture item response model for multiple-choice data. *Journal of Educational and Behavioral Statistics*, 26(4), 381–409.
+- Bou-Rabee, N., & Sanz-Serna, J. M. (2017). Randomized Hamiltonian Monte Carlo. *Annals of Applied Probability*, 27(4), 2159–2194.
 - Braeken, J. (2011). A boundary mixture approach to violations of conditional independence. *Psychometrika*, 76(1), 57–76.
 - Braeken, J., Tuerlinckx, F., & De Boeck, P. (2007). Copula functions for residual dependency. *Psychometrika*, 72(3), 393–411.
 - Braeken, J., & van Assen, M. A. L. M. (2017). An empirical Kaiser criterion. *Psychological Methods*, 22(3), 450–466.
@@ -6655,6 +6757,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Kaiser, H. F. (1958). The varimax criterion for analytic rotation in factor analysis. *Psychometrika*, 23(3), 187–200.
 - Liu, J. S., & Sabatti, C. (2000). Generalised Gibbs sampler and multigrid Monte Carlo for Bayesian computation. *Biometrika*, 87(2), 353–369.
 - Liu, J. S., & Wu, Y. N. (1999). Parameter expansion for data augmentation. *Journal of the American Statistical Association*, 94(448), 1264–1274.
+- Liu, J. S., Wong, W. H., & Kong, A. (1994). Covariance structure of the Gibbs sampler with applications to the comparisons of estimators and augmentation schemes. *Biometrika*, 81(1), 27–40.
 - Phan, D., Pradhan, N., & Jankowiak, M. (2019). Composable effects for flexible and accelerated probabilistic programming in NumPyro. *arXiv:1912.11554*.
 - Papaspiliopoulos, O., Roberts, G. O., & Sköld, M. (2007). A general framework for the parametrization of hierarchical models. *Statistical Science*, 22(1), 59–73.
 - Polson, N. G., Scott, J. G., & Windle, J. (2013). Bayesian inference for logistic models using Pólya–Gamma latent variables. *Journal of the American Statistical Association*, 108(504), 1339–1349.
