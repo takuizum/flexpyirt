@@ -91,7 +91,7 @@ VARIANTS: dict[str, Callable[[], GibbsResult]] = {
     ),
 }
 
-FAST_VARIANTS = ("2pl_groups_theta", "rasch")
+FAST_VARIANTS = ("rasch",)
 """Variants run on every push; the others are marked slow (one compilation each, ~10 s)."""
 
 
@@ -218,6 +218,7 @@ def _arviz_1(az: ModuleType) -> bool:
     return int(str(az.__version__).split(".")[0]) >= 1
 
 
+@pytest.mark.slow
 def test_diagnostics_match_arviz(az: ModuleType) -> None:
     # Ties (repeated values after a rejected Metropolis step) make ArviZ's tail ESS differ from
     # ours and R posterior's: for the upper quantile ArviZ counts x <= q, posterior x >= q.
@@ -262,7 +263,7 @@ def test_diagnostics_match_arviz(az: ModuleType) -> None:
 
 
 def test_missing_arviz_raises(monkeypatch: pytest.MonkeyPatch) -> None:
-    res = _run(gibbs_probit_2pl, _binary(7))
+    res = _result("rasch")
     monkeypatch.setitem(sys.modules, "arviz", None)
     with pytest.raises(MissingDependencyError, match=r"flexpyirt\[arviz\]"):
         res.to_inference_data()
