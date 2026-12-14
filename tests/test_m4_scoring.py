@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import textwrap
+from typing import Any
 
 import jax
 import jax.numpy as jnp
@@ -625,6 +626,9 @@ def test_ml_finds_the_finite_maximum_beyond_a_guessing_plateau() -> None:
         ),
         # A steep item: its maxima are narrow (the start grid is finer for large slopes).
         ([12.0, 1.0, 0.8], [-18.0, -1.0, 0.5], [0.25, 0.2, 0.2]),
+        # Items too steep for the finest start grid (#297): without the starts across their
+        # transitions, MAP for (0, 0, 1) and (1, 0, 1) stopped 0.126 below the maximum.
+        ([148.0, 28.5, 613.0], [-211.64, -15.96, -351.862], [0.17, 0.16, 0.27]),
     ],
 )
 def test_mode_scores_are_global_maxima_for_3pl(
@@ -641,17 +645,24 @@ def test_mode_scores_are_global_maxima_for_3pl(
     log_p = np.logaddexp(np.log(g_j), np.log1p(-g_j) - np.logaddexp(0.0, -logit))  # log P
     log_q = np.log1p(-g_j) - np.logaddexp(0.0, logit)  # log (1 - P)
     log_slope = np.log1p(-g_j) + np.log(a) - np.logaddexp(0.0, -logit) - np.logaddexp(0.0, logit)
-    information = np.exp(2.0 * log_slope - log_p - log_q).sum(axis=1)
+    # Summed in logs: far from a steep item the information underflows to 0.
+    log_information = np.logaddexp.reduce(2.0 * log_slope - log_p - log_q, axis=1)
     scores = {m: res.score(data, method=m)["theta"].to_numpy() for m in ("ML", "MAP", "WLE")}
     for row, y in enumerate(patterns):
         loglik = np.where(y == 1.0, log_p, log_q).sum(axis=1)
         objectives = {
             "ML": loglik,
             "MAP": loglik - 0.5 * theta**2,
-            "WLE": loglik + 0.5 * np.log(information),
+            "WLE": loglik + 0.5 * log_information,
         }
         for method, values in objectives.items():
             got = scores[method][row]
+            peak = int(values.argmax())
+            if method == "ML" and not np.isfinite(got) and 0 < peak < theta.shape[0] - 1:
+                step = theta[1] - theta[0]
+                curvature = (values[peak + 1] - 2.0 * values[peak] + values[peak - 1]) / step**2
+                if -curvature < 1.0 / 30.0**2:
+                    continue  # flat to more than SE 30: reported as infinite (mirt's rule)
             if got == -np.inf:
                 reached = values[0]
             elif got == np.inf:
@@ -678,3 +689,59 @@ def test_start_grid_is_finer_for_larger_slopes(monkeypatch: pytest.MonkeyPatch) 
         1281,
     ]
     assert size_for(np.inf) == 1281
+
+
+# --- maxima narrower than the start grid (#297) ------------------------------------------------
+
+
+@pytest.mark.parametrize("compression", [1.0, 10.0, 100.0, 1000.0])
+def test_ml_finds_a_maximum_narrower_than_the_start_grid(compression: float) -> None:
+    """The case of #287 compressed in theta is the same likelihood, with slopes (3k, k).
+
+    With ``theta_new = 2.015625 + (theta_old - 2) / k`` the maximum moves to
+    ``2.015625 + 0.346364764 / k`` and the SE is divided by ``k``. From ``k = 100`` the finest
+    start grid (0.03125) is wider than the maximum; the starts across the steep items'
+    transitions find it. (The centre is exact in binary, so the intercepts are too.)
+    """
+    centre = 2.015625
+    slopes = [3.0 * compression, 1.0 * compression]
+    res = _fixed_3pl(slopes, [-a * centre for a in slopes], [0.2, 0.2])
+    patterns = pd.DataFrame([[1.0, 0.0], [0.0, 0.0], [1.0, 1.0]], columns=["c1", "c2"])
+    ml = res.score(patterns, method="ML")
+    assert ml["theta"].iloc[0] == pytest.approx(centre + 0.346364764 / compression, abs=1e-8)
+    assert ml["se"].iloc[0] == pytest.approx(0.837843232 / compression, rel=1e-6)
+    assert ml["theta"].iloc[1] == -np.inf and ml["theta"].iloc[2] == np.inf
+
+
+def test_steep_item_starts_cover_the_steep_items_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    res = _fixed_3pl([40.0, 2.0, -64.0, 30.0], [-20.0, 1.0, 32.0, 0.0], [0.2, 0.2, 0.2, 0.2])
+    data = pd.DataFrame([[1.0, 0.0, 1.0, 1.0]], columns=["c1", "c2", "c3", "c4"])
+    seen: dict[str, Any] = {}
+    real = _scoring.steep_item_count
+
+    def spy(prob: Any, eta: Any) -> int:
+        seen["n"] = real(prob, eta)
+        xi = _scoring._expand_items(prob, eta)
+        y = jnp.asarray([1, 0, 0, -1])  # the last (steep) item is missing in this pattern
+        fill = jnp.asarray(0.25)
+        points = _scoring._steep_item_starts(y, jnp.asarray(0), prob.families, xi, seen["n"], fill)
+        seen["points"] = np.asarray(points).reshape(seen["n"], -1) if seen["n"] else None
+        return int(seen["n"])
+
+    monkeypatch.setattr(_scoring, "steep_item_count", spy)
+    res.score(data, method="ML")
+    # Three items are steeper than 16; one slot each, in decreasing order of |slope|.
+    assert seen["n"] == 3
+    points = seen["points"]
+    assert points.shape == (3, 81)
+    logits = np.linspace(-20.0, 20.0, 81)
+    # c3 (slope -64, location 0.5): 0.5 / 64 apart across z = -20 ... 20, traversed downwards.
+    np.testing.assert_allclose(points[0], 0.5 - logits / 64.0, atol=1e-12)
+    # c1 (slope 40, location 0.5).
+    np.testing.assert_allclose(points[1], 0.5 + logits / 40.0, atol=1e-12)
+    # c4 is steep but not observed in this pattern: the fill value.
+    np.testing.assert_array_equal(points[2], 0.25)
+    # Ordinary slopes: no extra starts, so the kernels are the ones used before.
+    ordinary = _fixed_3pl([3.0, 1.0], [-6.0, -2.0], [0.2, 0.2])
+    ordinary.score(pd.DataFrame([[1.0, 0.0]], columns=["c1", "c2"]), method="ML")
+    assert seen["n"] == 0 and seen["points"] is None

@@ -1730,8 +1730,46 @@ data-independent shapes (§15.21).
       $\theta$ of the order $1/|a_j|$, so the spacing is at most $0.5/\max_j|a_j|$: the smallest
       of 161, 321, 641, 1281 points that gives it (1281 for slopes above 16). The size is
       computed outside `jit` from the estimates and passed as a static argument (at most four
-      compiled variants). A maximum narrower than the spacing can still be missed; the search
-      from EAP is always kept.
+      compiled variants). The search from EAP is always kept.
+    - **Steep items** (`steep_item_count`, #297). For slopes above 16 the finest grid (0.03125)
+      is wider than $0.5/|a_j|$, and a maximum next to such an item was missed: the case above
+      compressed by $\theta'=2.015625+(\theta-2)/k$ (slopes $(3k,k)$, the same likelihood) gave
+      $-\infty$ from $k=100$. A 2PL / 3PL / 4PL item depends on $\theta$ through
+      $z_j=a_j\theta+d_j$, so the same spacing is kept around its location only: for each
+      observed item with $|a_j|>16$, 81 extra start points $\theta=(z-d_j)/a_j$,
+      $z=-20,-19.5,\dots,20$, clipped to $[-20,20]$, are evaluated with the grid. They shrink
+      with $1/|a_j|$, so no slope is too large for them. The range is wider than the transition
+      ($|z_j|\lesssim8$) on purpose: a maximum can sit on the flat side of a steep item, where
+      the item's $e^{-|z_j|}$ balances a small slope from the other items (measured: a maximum 17
+      logits from the location of an item with slope 631, $7\times10^{-6}$ above the tail, was
+      missed with $|z|\le8$). The number of steep items (the largest over families and
+      groups) is a static argument: each pattern gets that many blocks of 81 points, for the
+      steepest items of its group, and 0 when no item is that steep, so the kernels of ordinary
+      models are the same as before. (Sizing the blocks by all items instead took 2.4 GB for 20
+      items and 5000 patterns.)
+      The idea of seeding at the items' transition points is from M. T. Eser's review of #292;
+      its host-side interval search (branch and bound with analytic bounds, ML with dichotomous
+      items only) was not taken: on 3PL, 20 items, 5000 respondents it returned the same scores
+      in 26.1 s against 3.4 s, outside `jit` and for one of the three objectives.
+    - **Effect on scores** (3PL, 20 items of which 5 have slopes 40–900, simulated
+      respondents; scores with and without the extra starts). Of 5000 rows, ML changed in 5 and
+      MAP in 6. On a sample of 1500, every changed row has a higher objective (ML 2, MAP 1, WLE
+      631; none lower). WLE changes in many rows, and every new WLE score is within 0.02 of a
+      steep item's location: $\tfrac12\log I(\theta)$ has a peak of height about
+      $\log(|a_j|/2)$ and width $1/|a_j|$ there, which the grid stepped over. That is the
+      maximum of the WLE objective as defined, and it shows that WLE is not a useful estimator
+      next to such items. Models without a slope above 16 give the same scores as before.
+      Time, warm, 5000 respondents: one steep item ML 3.2 → 2.4 s, MAP 0.89 → 0.85 s, WLE 3.9 →
+      2.6 s; five steep items ML 1.8 → 2.0 s, MAP 0.96 → 0.94 s, WLE 2.7 → 2.9 s (differences
+      within the noise of single runs). Memory is dominated by the 1281-point grid, about 5 GB
+      for that case.
+    - **Limits of the steep-item starts.** Only dichotomous kernels get them: a polytomous
+      item with a slope above 16 still relies on the grid. A maximum narrower than the grid
+      that lies farther than 20 logits from every steep item is not looked for, and neither is
+      one that exceeds the value already found by less than $10^{-9}$. A likelihood that is
+      flat to machine precision between two steep items has no usable curvature, and item
+      23's rule (SE > 30) reports it as $\pm\infty$; that is a convention, not a missed
+      maximum.
     - **Which objectives.** ML and MAP skip the grid when every item is a 2PL / Rasch, graded,
       (generalized) partial credit or nominal item and there are no testlets: every
       $\log P_{jk}(\theta)$ is then concave, and so is the objective (`_concave_in_theta`, a
@@ -1744,8 +1782,12 @@ data-independent shapes (§15.21).
       0.49 → 0.63 s, WLE 2.0 → 2.5 s. 2PL, 40 items, 20000 respondents: ML and MAP unchanged
       (no grid), WLE 5.6 → 13.7 s.
     - **Tests** (`tests/test_m4_scoring.py`): the audit's case against its mirt trace values and
-      a closed-form maximization; every pattern of two three-item 3PL models (one with a slope
-      of 12) against the maximum of each objective on 400001 grid points.
+      a closed-form maximization; every pattern of three three-item 3PL models (one with a
+      slope of 12, one with slopes 148, 28.5 and 613) against the maximum of each objective on
+      400001 grid points; the compressed case for $k=1,10,100,1000$ against its closed form.
+      Outside the suite: 600 patterns of 100 random three-item 3PL models with slopes up to
+      3900, ML and MAP against a reference refined around every item: 0 misses (7 without the
+      steep-item starts); 75 ML patterns are flat to SE > 30 and reported as infinite.
 
 ## 16. Implementation decisions (M5)
 1. **Equality constraints across items (`Model.equal_across_items`, shared `free_id`s)**:
