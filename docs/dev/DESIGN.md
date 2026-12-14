@@ -8667,6 +8667,161 @@ existing quadrature grid.
     - **Not done.** The several-factor 3PL, whose ESS is checked in item 18 (> 200 on $g$ and the
       correlation) and has no measured problem. The step is experimental like the rest, not in the
       README.
+23. **3PL mixing: diagnosis and a joint person–item HMC step (decision, 2026-12-04).** The
+    large-$N$ check of item 20 found ESS of 3–12% of the draws for the 3PL item parameters, against
+    9–90% for the other models. This item finds the cause and adds an opt-in step that removes most
+    of it.
+    - **Measured (diagnosis).** The data of item 20's 3PL case (10 items, $a\in[1.2,2.2]$ on the
+      logistic scale, divided by 1.702 for the probit, $b\in[-0.5,1.5]$, $g\in[0.15,0.25]$,
+      $\theta\sim N(0,1)$), `gibbs_probit_3pl` with its defaults (collapsed item step, joint
+      guessing step, both moves), 2 chains × 1,000 draws after 500 warm-up sweeps, `store_theta`.
+      Bulk ESS per draw (smallest / median over the 10 items), the median lag-1 autocorrelation of
+      $a_j$, the joint step's acceptance, and the median over items of the posterior correlations
+      of $d_j$ and $a_j$ with $\mathrm{logit}\,g_j$:
+
+      | $N$ | `guessing_step` | ESS $a$ | ESS $d$ | ESS $g$ | lag-1 $a$ | acceptance | $r(d,g)$ | $r(a,g)$ |
+      |---|---|---|---|---|---|---|---|---|
+      | 1,000 | joint | 0.030 / 0.044 | 0.023 / 0.043 | 0.024 / 0.053 | 0.77 | 0.79 | −0.83 | 0.69 |
+      | 3,000 | joint | 0.029 / 0.038 | 0.018 / 0.029 | 0.017 / 0.034 | 0.74 | 0.85 | −0.90 | 0.77 |
+      | 8,000 | joint | 0.010 / 0.029 | 0.006 / 0.024 | 0.006 / 0.022 | 0.78 | 0.90 | −0.94 | 0.84 |
+      | 1,000 | conditional | 0.005 / 0.013 | 0.004 / 0.011 | 0.005 / 0.013 | 0.91 | – | −0.84 | 0.67 |
+      | 8,000 | conditional | 0.003 / 0.007 | 0.003 / 0.007 | 0.003 / 0.007 | 0.93 | – | −0.95 | 0.85 |
+
+      The ESS per draw is already low at $N=1000$ and falls only slowly with $N$; the
+      autocorrelation does not grow. The location and scale of $\boldsymbol\theta$ mix freely
+      (ESS of $\bar\theta$ and $\mathrm{sd}(\theta)$ 0.8–1.0 per draw at every $N$), so the
+      ridge of item 5 (i) is not the cause. Each person mixes slowly: ESS of single $\theta_i$
+      0.06–0.17 per draw. Four isolating runs (prototypes on the same data and settings, $N=1000$
+      unless stated) separate the candidate causes:
+      1. *The item step alone.* With $\boldsymbol\theta$ fixed at its true value, the joint step
+         is near-independent draws from $p(a_j,d_j,g_j\mid\boldsymbol\theta,\mathbf y)$: median
+         ESS of $a_j$ 0.26 per draw at $N=1000$ and 0.69 at $N=8000$, acceptance 0.77 and 0.89
+         (a few hard items stay lower at $N=1000$: smallest ESS 0.04). The Laplace proposal
+         improves with $N$ (Bernstein–von Mises), so a poor proposal (candidate ii) is not what
+         makes the large-$N$ chains slow.
+      2. *$W$ integrated out of the person step.* Drawing each $\theta_i$ from
+         $p(\theta_i\mid\mathbf y_i,\mathbf a,\mathbf d,\mathbf g)$ (a fine grid) in place of
+         $\theta_i\mid W$, then the joint step and the moves: ESS of single $\theta_i$ rises from
+         about 0.1 to 0.75–1.0 per draw, and that of the items from 0.027 / 0.042 to
+         0.062 / 0.113, but the lag-1 autocorrelation of $a_j$ stays at 0.78. The indicators
+         (candidate i) cost a factor of about 2.5 through the persons, not the rate.
+      3. *Longer test.* 30 items of the same design, $N=1000$, default sweep: ESS of $a_j$
+         0.074 / 0.108 per draw and lag-1 autocorrelation 0.51 (against 0.77 with 10 items).
+      4. *Joint sampling of persons and items.* NUTS on $(\boldsymbol\theta,\mathbf a,\mathbf d,
+         \mathrm{logit}\,\mathbf g)$ (V95k: 600 persons, 10 items) reaches ESS 0.28–0.62 per draw
+         for every item parameter.
+
+      **Cause.** Once the item step is near-exact given $\boldsymbol\theta$ and $W$ is integrated
+      out, what is left is a two-block Gibbs sampler, $\boldsymbol\theta\mid\text{items}$ then
+      $\text{items}\mid\boldsymbol\theta$. Its lag-1 autocorrelation is the fraction of the item
+      parameters' information that is missing because $\boldsymbol\theta$ is latent (Liu, Wong &
+      Kong, 1994). That fraction depends on how well a person's responses fix $\theta_i$, so on
+      the number of items, not on $N$: it is about 0.77 with 10 3PL items and 0.51 with 30. The
+      3PL is worse than the 2PL because guessing makes each response carry less information about
+      $\theta_i$. The missing information lies along the $(a_j,d_j,g_j)$ ridge (candidate iii;
+      $r(d,g)$ reaches −0.94 at $N=8000$): imputed persons whose low scores are explained by
+      guessing fix a lower curve, and that fixes $g_j$. The affine group moves cannot travel this
+      ridge because it is not an orbit of a transformation of $\boldsymbol\theta$. The latent
+      indicators add a second, slower layer on the person side (point 2). No step that updates
+      the items given $\boldsymbol\theta$ can beat point 2's numbers, whatever its proposal (a
+      $t$ mixture, HMC on the items, a move along $(d_j,g_j)$ given $\boldsymbol\theta$). To beat
+      them, the persons and the items have to move together.
+    - **Decision: `guessing_step="hmc"`.** A static HMC transition (Neal, 2011) on the persons
+      and the items jointly, with $W$ and $Z$ (or $\omega$) integrated out, followed by the
+      location and scale moves. Opt-in for the one-group, one-factor 3PL, both links.
+      - *Target.* $x=(\boldsymbol\theta,\mathbf u,\mathbf d,\boldsymbol\lambda)$, $u_j=\log a_j$,
+        $\lambda_j=\mathrm{logit}\,g_j$, with log density
+        $\sum_{ij}m_{ij}\log P(y_{ij}\mid\eta_{ij},g_j)-\tfrac12\sum_i\theta_i^2$ plus the item
+        priors and Jacobians: $\log\pi_a(e^{u_j})+u_j$, the normal prior of $d_j$, and
+        $\alpha_g\log g_j+\beta_g\log(1-g_j)$ (item 15's joint-step target, summed over items,
+        plus the persons). Gradients come from autodiff, one backward pass for all $N+3J$
+        coordinates.
+      - *Metric.* Block-diagonal: one variance per person and a dense $3\times3$ covariance per
+        item, applied by whitening ($\theta_i=s_iz_i$, $x_j=\mathbf L_jz_j$). Unlike the item-only
+        HMC of item 5, this step targets the joint posterior itself, so the warm-up sample
+        covariance is the right estimate (Stan's choice; Betancourt, 2017). It is regularized as
+        in Stan, $\tfrac{n}{n+5}\hat{\boldsymbol\Sigma}+10^{-3}\tfrac{5}{n+5}\mathbf I$. Before the
+        first estimate, it is the inverse of the current curvature (person: the diagonal of the
+        Hessian; item: its $3\times3$ block; both with eigenvalues floored as in the joint step),
+        recomputed every sweep. A metric from the averaged curvature instead was measured and does
+        no better (step size 0.20 against 0.16). The step size is set by the local non-Gaussian
+        shape of the 3PL conditionals: at a draw, the stiffest whitened direction was one item
+        block with the covariance metric, and with the curvature metric one low-scoring person
+        whose conditional of $\theta_i$ has a sharp edge.
+      - *Trajectory.* The number of leapfrog steps is drawn each sweep uniformly from
+        $\{1,\dots,2\bar L\}$, $\bar L=\mathrm{clip}(\mathrm{round}(\pi/\epsilon),1,64)$,
+        independently of the state, so the integration time is uniform on about $(0,2\pi)$.
+        Each fixed number of steps gives a reversible kernel that leaves the target invariant,
+        so the random mixture of them does too (Neal, 2011; Bou-Rabee & Sanz-Serna, 2017). A
+        fixed integration time is wrong here: nearly Gaussian $\theta_i$ of unit whitened scale
+        return to their start after $2\pi$. Measured at $N=1000$ with a fixed $T=6.4$, single
+        $\theta_i$ had ESS 0.09–0.25 per draw for four of the five persons tracked, against
+        0.5–0.8 with the random number of steps.
+      - *Adaptation, warm-up only* (as item 5's HMC). Dual averaging of one step size per chain
+        (Hoffman & Gelman, 2014; target 0.8, $\epsilon_0=0.1$). Sweeps $[0.15W,0.75W)$ accumulate
+        the sample moments of $\theta_i$ and $(u_j,d_j,\lambda_j)$ (Welford). At $0.75W$ the
+        metric is fixed and dual averaging restarts. At $W$ the step size is fixed to the averaged
+        iterate. Kept draws use fixed tuning, so the kept chain is a valid MCMC. Requires
+        `n_warmup >= 20`.
+      - *Group moves.* The location and scale moves of item 5 follow each transition. They leave
+        every $\eta_{ij}$, hence the 3PL likelihood, unchanged and are valid on their own.
+      - *Prototype (same data and settings, `ESS` smallest / median of $a_j$ per draw, seconds of
+        a compiled run on this shared VM).*
+
+        | link | $N$ | step | ESS $a$ | ESS $d$ | ESS $g$ | s | ESS/s $a$ smallest / median |
+        |---|---|---|---|---|---|---|---|
+        | probit | 1,000 | joint | 0.027 / 0.042 | 0.024 / 0.035 | 0.024 / 0.045 | 65.5 | 0.8 / 1.3 |
+        | probit | 1,000 | hmc | 0.223 / 0.283 | 0.175 / 0.257 | 0.171 / 0.281 | 58.5 | 7.6 / 9.7 |
+        | probit | 3,000 | joint | 0.008 / 0.035 | 0.010 / 0.031 | 0.018 / 0.032 | 46.5 | 0.34 / 1.5 |
+        | probit | 3,000 | hmc | 0.188 / 0.258 | 0.142 / 0.239 | 0.142 / 0.260 | 152.4 | 2.5 / 3.4 |
+        | probit | 8,000 | joint | 0.007 / 0.025 | 0.006 / 0.023 | 0.005 / 0.022 | 124.1 | 0.11 / 0.40 |
+        | probit | 8,000 | hmc | 0.077 / 0.195 | 0.095 / 0.181 | 0.096 / 0.185 | 415.5 | 0.37 / 0.94 |
+        | logit | 1,000 | joint | 0.084 / 0.128 | 0.062 / 0.102 | 0.061 / 0.109 | 54.0 | 3.1 / 4.7 |
+        | logit | 1,000 | hmc | 0.265 / 0.380 | 0.233 / 0.333 | 0.217 / 0.354 | 49.7 | 10.7 / 15.3 |
+
+        Step size about 0.155 at every $N$, 20 leapfrog steps on average, acceptance 0.86–0.89.
+        HMC multiplies the ESS per draw by 3–20 and the ESS per second by 2–9. The cost of a sweep
+        grows linearly in $N$ for both steps. The timings come from a loaded VM (load average
+        3–30 during these runs), so the implementation's benchmark below is the reference.
+      - *Default.* `"joint"` stays the default. `"hmc"` covers only one group and one factor
+        (`group=` and `factors=` raise `SpecificationError`), and a default that changed with
+        `group=` would make the same call mix differently. Existing settings are unchanged bit for
+        bit: the step is a separate module, `_gibbs_joint_hmc.py`.
+      - *Validation.* Joint-distribution test (item 9) of the HMC sweep with fixed step size and
+        metric, both links, with and without the moves; dropping the log-Jacobian of $u_j$ or
+        $\lambda_j$ must fail it (> 8 MCSE). Recovery with both links and missing responses;
+        V95k: posterior means and SDs of the items and persons against NUTS within 4 MCSE (as for
+        `"joint"`); determinism; specification errors.
+
+    - **Re-measured against the marginal person step (2026-12-14).** The tables above were
+      measured on 2026-12-04, before item 22 (#263) added the marginal person step to the default
+      sweep. That step is point 2 of the diagnosis ($W$ integrated out of the person step), so the
+      `"joint"` rows above describe the sweep before it. The comparison with the current default,
+      `studies/gibbs_3pl_mixing.py` (the design of item 20; 4 chains × 1,000 draws after 500
+      warm-up sweeps; bulk ESS per draw, smallest / median over the 10 items; seconds of a second,
+      compiled run; ESS per second over all item parameters, smallest / median):
+
+      | link | $N$ | step | ESS $a$ | ESS $d$ | ESS $g$ | s | ESS/s smallest / median |
+      |---|---|---|---|---|---|---|---|
+      | probit | 1,000 | joint | 0.053 / 0.092 | 0.050 / 0.085 | 0.050 / 0.089 | 65 | 3.1 / 5.4 |
+      | probit | 1,000 | hmc | 0.148 / 0.261 | 0.128 / 0.259 | 0.141 / 0.341 | 100 | 5.1 / 10.5 |
+      | logit | 1,000 | joint | 0.105 / 0.164 | 0.098 / 0.132 | 0.096 / 0.144 | 104 | 3.7 / 5.7 |
+      | logit | 1,000 | hmc | 0.334 / 0.411 | 0.276 / 0.387 | 0.279 / 0.407 | 76 | 14.5 / 21.2 |
+      | probit | 3,000 | joint | 0.068 / 0.085 | 0.055 / 0.079 | 0.055 / 0.077 | 160 | 1.4 / 2.1 |
+      | probit | 3,000 | hmc | 0.218 / 0.274 | 0.182 / 0.256 | 0.177 / 0.259 | 250 | 2.8 / 4.3 |
+      | logit | 5,000 | joint | 0.065 / 0.098 | 0.055 / 0.080 | 0.053 / 0.083 | 485 | 0.44 / 0.72 |
+      | logit | 5,000 | hmc | 0.189 / 0.286 | 0.175 / 0.262 | 0.180 / 0.280 | 216 | 3.2 / 5.1 |
+      | probit | 8,000 | joint | 0.037 / 0.072 | 0.029 / 0.065 | 0.028 / 0.068 | 303 | 0.37 / 0.90 |
+      | probit | 8,000 | hmc | 0.165 / 0.244 | 0.145 / 0.240 | 0.147 / 0.257 | 606 | 0.96 / 1.6 |
+
+      The default now reaches what point 2 predicted (0.05–0.10 per draw for the probit at
+      $N=1000$, against 0.03–0.04 before). HMC still has 2.5–5 times its ESS per draw (smallest
+      over the items), as the cause above implies: the persons and the items move together. Per
+      second the gain is 1.7–2.6 times for the probit, where an HMC sweep costs 1.5–2 times a
+      default sweep, and 4–7 times for the logit, where it costs less than one. The largest
+      $\hat R$ is 1.006–1.011 with HMC and 1.013–1.034 with the default. The VM was shared (load
+      average 5–12 on 16 cores), so the seconds are indicative. `"joint"` stays the default for
+      the reasons under *Default*.
 
 ## 44. Precision: float32 by the JAX flag, experimental 16-bit E-step, accelerator warning
 
@@ -8788,6 +8943,7 @@ existing quadrature grid.
 - Bock, R. D., Gibbons, R., & Muraki, E. (1988). Full-information item factor analysis. *Applied Psychological Measurement*, 12(3), 261–280.
 - Bollen, K. A. (1989). *Structural Equations with Latent Variables*. Wiley.
 - Bolt, D. M., Cohen, A. S., & Wollack, J. A. (2001). A mixture item response model for multiple-choice data. *Journal of Educational and Behavioral Statistics*, 26(4), 381–409.
+- Bou-Rabee, N., & Sanz-Serna, J. M. (2017). Randomized Hamiltonian Monte Carlo. *Annals of Applied Probability*, 27(4), 2159–2194.
 - Braeken, J. (2011). A boundary mixture approach to violations of conditional independence. *Psychometrika*, 76(1), 57–76.
 - Braeken, J., Tuerlinckx, F., & De Boeck, P. (2007). Copula functions for residual dependency. *Psychometrika*, 72(3), 393–411.
 - Braeken, J., & van Assen, M. A. L. M. (2017). An empirical Kaiser criterion. *Psychological Methods*, 22(3), 450–466.
@@ -8836,6 +8992,7 @@ existing quadrature grid.
 - Kaiser, H. F. (1958). The varimax criterion for analytic rotation in factor analysis. *Psychometrika*, 23(3), 187–200.
 - Liu, J. S., & Sabatti, C. (2000). Generalised Gibbs sampler and multigrid Monte Carlo for Bayesian computation. *Biometrika*, 87(2), 353–369.
 - Liu, J. S., & Wu, Y. N. (1999). Parameter expansion for data augmentation. *Journal of the American Statistical Association*, 94(448), 1264–1274.
+- Liu, J. S., Wong, W. H., & Kong, A. (1994). Covariance structure of the Gibbs sampler with applications to the comparisons of estimators and augmentation schemes. *Biometrika*, 81(1), 27–40.
 - Phan, D., Pradhan, N., & Jankowiak, M. (2019). Composable effects for flexible and accelerated probabilistic programming in NumPyro. *arXiv:1912.11554*.
 - Papaspiliopoulos, O., Roberts, G. O., & Sköld, M. (2007). A general framework for the parametrization of hierarchical models. *Statistical Science*, 22(1), 59–73.
 - Polson, N. G., Scott, J. G., & Windle, J. (2013). Bayesian inference for logistic models using Pólya–Gamma latent variables. *Journal of the American Statistical Association*, 108(504), 1339–1349.

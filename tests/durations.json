@@ -30,6 +30,7 @@
   "test_experimental_gibbs_graded": 589.6,
   "test_experimental_gibbs_groups": 525.2,
   "test_experimental_gibbs_hmc": 975.6,
+  "test_experimental_gibbs_joint_hmc": 424.0,
   "test_experimental_gibbs_rasch": 596.9,
   "test_experimental_gibbs_rasch_groups": 559.1,
   "test_experimental_gibbs_reference": 734.9,
