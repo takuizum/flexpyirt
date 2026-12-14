@@ -44,7 +44,7 @@ from flexpyirt.latent import (
     mixture_components,
     mixture_param_names,
 )
-from flexpyirt.method import BAEM, MHRM
+from flexpyirt.method import BAEM, MHRM, SOMALA
 from flexpyirt.quadrature import MAX_FACTORS, Quadrature
 
 if TYPE_CHECKING:
@@ -301,6 +301,11 @@ def _frame_to_html_table(df: pd.DataFrame, *, digits: int = 4) -> str:
     )
 
 
+def _format_fit_value(value: float, digits: int) -> str:
+    """Format a log-likelihood; a stochastic fit with ``loglik=None`` leaves it unevaluated."""
+    return "not evaluated" if np.isnan(value) else f"{value:.{digits}f}"
+
+
 @dataclass(frozen=True)
 class FitResult:
     r"""Result of :func:`flexpyirt.fit`.
@@ -368,7 +373,7 @@ class FitResult:
     _model: Model = field(repr=False)
     _eta: np.ndarray = field(repr=False)
     _quadrature: Quadrature = field(repr=False)
-    _method: BAEM | MHRM = field(default_factory=BAEM, repr=False)
+    _method: BAEM | MHRM | SOMALA = field(default_factory=BAEM, repr=False)
     _eh_weights: np.ndarray | None = field(default=None, repr=False)
     _sum_weights: float | None = field(default=None, repr=False)
     _n_clusters: int | None = field(default=None, repr=False)
@@ -476,10 +481,11 @@ class FitResult:
         return self._method
 
     def _require_em(self, what: str) -> None:
-        """Raise for methods that refit, on an MH-RM result (DESIGN.md §42.6)."""
-        if isinstance(self._method, MHRM):
+        """Raise for methods that refit, on an MH-RM or SOMALA result (DESIGN.md §42.6)."""
+        if isinstance(self._method, (MHRM, SOMALA)):
+            name = "an MH-RM" if isinstance(self._method, MHRM) else "a SOMALA"
             raise SpecificationError(
-                f"{what} refits the model and is not available for an MH-RM fit yet; refit with "
+                f"{what} refits the model and is not available for {name} fit yet; refit with "
                 "method=BAEM() first."
             )
 
@@ -2622,6 +2628,8 @@ class FitResult:
                 counts = sorted(self.history["stage"].value_counts().items())
                 detail = " (" + ", ".join(f"stage {k}: {v}" for k, v in counts) + ")"
             return f"MH-RM {status.lower()} after {self.n_iter} cycles{detail}"
+        if isinstance(self._method, SOMALA):
+            return f"SOMALA {status.lower()} after {self.n_iter} epochs"
         evals = f"{self.n_em_evaluations} EM evaluations"
         if self.n_safeguards > 0:
             # n_safeguards counts restarts under Anderson acceleration (DESIGN.md §15.50).
@@ -2740,8 +2748,8 @@ class FitResult:
             "",
             "Fit statistics",
             "--------------",
-            f"Log-likelihood: {self.loglik:.{digits}f}",
-            f"Log-posterior:  {self.log_posterior:.{digits}f}",
+            f"Log-likelihood: {_format_fit_value(self.loglik, digits)}",
+            f"Log-posterior:  {_format_fit_value(self.log_posterior, digits)}",
             f"AIC:            {aic_val:.{digits}f}",
             f"BIC:            {bic_val:.{digits}f}",
         ]
@@ -2834,8 +2842,8 @@ class FitResult:
             ("Convergence", self._convergence_label()),
             ("SE method", se_label),
             ("Quadrature", quad_label),
-            ("Log-likelihood", f"{self.loglik:.{digits}f}"),
-            ("Log-posterior", f"{self.log_posterior:.{digits}f}"),
+            ("Log-likelihood", _format_fit_value(self.loglik, digits)),
+            ("Log-posterior", _format_fit_value(self.log_posterior, digits)),
             ("AIC", f"{self._aic_value():.{digits}f}"),
             ("BIC", f"{self._bic_value():.{digits}f}"),
         ]

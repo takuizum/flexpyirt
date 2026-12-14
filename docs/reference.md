@@ -42,7 +42,7 @@ Most entries end with an **Example** that runs as written, after the code in
 - Item models: [`TwoPL`](#twopl), [`Rasch`](#rasch), [`ThreePL`](#threepl), [`FourPL`](#fourpl), [`GRM`](#grm), [`GPCM`](#gpcm), [`PCM`](#pcm), [`Nominal`](#nominal), [user-defined item models](#user-defined-item-models)
 - Priors: [`NormalPrior`](#normalprior), [`LogNormalPrior`](#lognormalprior), [`BetaPrior`](#betaprior), [`LogitNormalPrior`](#logitnormalprior)
 - Latent distribution: [`Normal`](#normal), [`EmpiricalHistogram`](#empiricalhistogram), [`DavidianCurve`](#davidiancurve), [`NormalMixture`](#normalmixture)
-- Settings: [`BAEM`](#baem), [`MHRM`](#mhrm), [`Quadrature`](#quadrature)
+- Settings: [`BAEM`](#baem), [`MHRM`](#mhrm), [`SOMALA`](#somala), [`Quadrature`](#quadrature)
 - Exceptions and warnings: [`flexpyirt.errors`](#flexpyirterrors)
 
 ---
@@ -152,7 +152,7 @@ Bock–Aitkin EM algorithm (Bock & Aitkin, 1981).
 | `group` | array (one label per row), optional | Group labels for a multiple-group model; the group names declared in `Model.with_groups()` |
 | `table` | DataFrame, optional | An edited `Model.parameter_table()`. Overrides the fixed values, equalities, priors and starting values of `spec` |
 | `item_names` | list[str], optional | Column names when `data` is an array |
-| `method` | `BAEM` / `MHRM`, optional | EM settings (default `BAEM()`), or [`MHRM`](#mhrm) for Metropolis–Hastings Robbins–Monro estimation (needs `key`; then `quadrature` is the quadrature of the result, used for its `loglik`, scores and other methods, and `se` is `"louis"` or `None`, the default `"oakes"` being read as `"louis"`) |
+| `method` | `BAEM` / `MHRM` / `SOMALA`, optional | EM settings (default `BAEM()`), or [`MHRM`](#mhrm) for Metropolis–Hastings Robbins–Monro estimation or [`SOMALA`](#somala) for stochastic optimisation by MALA with minibatches (both need `key`; then `quadrature` is the quadrature of the result, used for its `loglik`, scores and other methods, and `se` is `"louis"` or `None`, the default `"oakes"` being read as `"louis"`) |
 | `quadrature` | `Quadrature`, optional | Quadrature grid (default: 61 points on $[-6, 6]$ for 1 factor, 31 per dimension for 2 factors, 15 per dimension for 3 factors) |
 | `se` | `"oakes"` / `"hessian"` / `"sandwich"` / `"crossprod"` / `"louis"` / `None` | Standard-error method (`"louis"` only with `method=MHRM()`: Louis' identity with Monte Carlo averages from the sampler at the estimate): the inverse observed information (`"oakes"`, `"hessian"`), the inverse cross-product of the per-pattern scores (`"crossprod"`, mirt `SE.type = "crossprod"`) or the robust sandwich covariance (`"sandwich"`, mirt `SE.type = "sandwich"`). All include the prior Hessian under MAP. With `weights`, `"sandwich"` is the design-based covariance $H^{-1}(\sum_i w_i^2 s_i s_i^\top)H^{-1}$ and `"crossprod"` uses $\sum_i w_i s_i s_i^\top$ (as mirt). `"sandwich"` and `"crossprod"` raise `SpecificationError` with `DavidianCurve` or `NormalMixture` and for bifactor and two-tier models. `None` skips it |
 | `weights` | array (one number per row), optional | Sampling (survey) weights, finite and non-negative (mirt's `survey.weights`). The estimates maximize $\sum_i w_i\log L_i$. Weights are used as given (not rescaled); rows with weight 0 are ignored; integer weights are the same as repeating rows. `se="oakes"` / `"hessian"` / `"crossprod"` then estimate the inverse weighted information, which is valid for frequency weights only, not for sampling weights (a `FlexpyirtWarning` says so); use `se="sandwich"` |
@@ -4138,7 +4138,8 @@ print(res_squarem.n_iter, res_squarem.n_em_evaluations, res.n_iter)
 
 ```text
 MHRM(n_burn_in=150, n_sem_cycles=100, max_cycles=2000, tol=1e-3, gain=(0.1, 0.75),
-     initial_gain=0.2, n_mh_steps=5, target_acceptance=0.3, n_se_cycles=1000)
+     initial_gain=0.2, n_mh_steps=5, target_acceptance=None, n_se_cycles=1000,
+     sampler="random_walk", loglik="quadrature", n_loglik_points=1000)
 ```
 
 Metropolis–Hastings Robbins–Monro estimation (Cai, 2010), passed as
@@ -4173,8 +4174,58 @@ it at the cost of more cycles.
 | `gain` | $(g_1, g_2)$ of the stage-III gain $(g_1/k)^{g_2}$, $0.5<g_2\le1$ (mirt `gain`) |
 | `initial_gain` | Gain $\gamma_0$ of stages I and II |
 | `n_mh_steps` | Metropolis steps per respondent and cycle (mirt `MHDRAWS`) |
-| `target_acceptance` | Acceptance rate the proposal scale is tuned towards in stage I |
+| `target_acceptance` | Acceptance rate the proposal scale is tuned towards in stage I; by default 0.3 for the random walk and 0.574 for MALA (Roberts & Rosenthal, 1998) |
 | `n_se_cycles` | Cycles at the estimate for the Louis information of `se="louis"`: $\hat{\mathbf I}=\overline{\mathbf H}-\sum_i\widehat{\operatorname{Cov}}(\mathbf s_i)$, the mean complete-data information minus the sum of the per-respondent score covariances (Louis, 1982) |
+| `sampler` | `"random_walk"` (default) or `"mala"`. `"mala"` draws the latent traits by the Metropolis-adjusted Langevin algorithm (Roberts & Tweedie, 1996; Oka, Chen & Moustaki, 2025): the proposal $\boldsymbol\theta^*=\boldsymbol\theta+h\nabla\ell_i(\boldsymbol\theta)+\sqrt{2h}\,\mathbf z$ follows the gradient of the respondent's complete-data log-likelihood $\ell_i$ and is accepted with the Metropolis–Hastings ratio of this non-symmetric proposal. The tuned scale is then the step size $h$ (reported as `proposal_scale`); the parameter updates are the same |
+| `loglik` | How the result's `loglik` is obtained: `"quadrature"` evaluates it on the result's quadrature; `"importance"` estimates it by importance sampling with `n_loglik_points` draws per respondent from a normal proposal centred at the mean of the respondent's chain, with the curvature of the complete-data log-likelihood there as its precision, and corrects the first-order bias of the logarithm (a `FlexpyirtWarning` reports a Monte Carlo standard error above 1); `None` skips it, and then `loglik`, `aic` and `bic` are NaN and `compare_fits()` raises. The quadrature evaluation is slow or infeasible with many factors and respondents. Default: `"quadrature"` |
+| `n_loglik_points` | Draws per respondent for `loglik="importance"`; the Monte Carlo standard error falls as its inverse square root |
+
+### `SOMALA`
+
+```text
+SOMALA(batch_size=None, batch_sampling="permutation", n_burn_in=50, max_epochs=2000, tol=0.05, window=50, n_consecutive=10,
+       n_average=None, gain=(1.0, 0.51), n_steps=1, step_size=None, target_acceptance=None,
+       n_se_cycles=1000, loglik=None, n_loglik_points=1000)
+```
+
+Stochastic optimisation by MALA with minibatches, after Oka, Chen & Moustaki (2025), passed as
+`fit(spec, data, method=SOMALA(batch_size=500), key=jax.random.key(0))`. The latent traits are
+drawn by the Metropolis-adjusted Langevin algorithm (see `sampler="mala"` of [`MHRM`](#mhrm)),
+and the parameters move along a stochastic gradient of the complete-data log-likelihood. An
+epoch is a pass over a random permutation of the respondents cut into $B$ batches of
+`batch_size`; for each batch $S$ only its respondents are redrawn and
+
+$$\boldsymbol\eta\leftarrow\boldsymbol\eta+\frac{\gamma_t}{B}\operatorname{clip}\Big(
+\mathbf c^{-1}\odot\frac1n\sum_{i\in S}\nabla_{\boldsymbol\eta}\ell_i(\boldsymbol\theta_i;
+\boldsymbol\eta),\pm1\Big),\qquad\gamma_t=g_1t^{-g_2},$$
+
+where $t$ is the epoch and $\mathbf c$ a running diagonal of the complete-data information per
+respondent. The estimate is the Polyak–Ruppert average (Polyak & Juditsky, 1992; Ruppert, 1988)
+of the parameters over every update of the last `n_average` epochs. The scaling of the step (the
+diagonal $\mathbf c$ and the division by $B$) differs from the paper's, whose updates have no
+preconditioner. A fully free correlation matrix is updated through the rows of its Cholesky
+factor, renormalised to unit length, so that it stays a correlation matrix. The models, the result's `loglik` and
+quadrature, and `se="louis"` are those of [`MHRM`](#mhrm); `bootstrap()` and `profile_ci()` are
+not available for a SOMALA fit yet. `history` has one row per epoch, with the columns `stage`
+(1 burn-in, 2 afterwards), `gain`, `acceptance`, `step_size` and `complete_loglik` (per
+respondent). The estimates carry Monte Carlo error, which a longer average (`n_average`)
+reduces.
+
+| Argument | Description |
+|---|---|
+| `batch_size` | Respondents per parameter update; `None` uses all of them (one update per epoch) |
+| `batch_sampling` | How the batches of an epoch are drawn. `"permutation"` (default) cuts one random permutation of the respondents, so nobody is in two batches of an epoch. `"independent"` draws each batch afresh from all respondents without replacement, as the paper's code does; a respondent may then be in several batches of an epoch or in none |
+| `n_burn_in` | Epochs at the start during which the MALA step size is tuned; they are not averaged |
+| `max_epochs` | Maximum epochs after the burn-in; reaching it gives a `ConvergenceWarning` |
+| `tol`, `window`, `n_consecutive` | Converged when the largest absolute difference between the parameter means of adjacent windows of `window` epochs has been below `tol` `n_consecutive` times in a row. `tol` is an absolute difference, so it is harder to reach when the sample is small and the iterates noisy |
+| `n_average` | Epochs averaged into the estimate; by default `window * n_consecutive` |
+| `gain` | $(g_1, g_2)$ of the gain $\gamma_t=g_1t^{-g_2}$ of an epoch, $0.5<g_2\le1$ |
+| `n_steps` | MALA steps per respondent in a batch |
+| `step_size` | MALA step size $h$. By default it starts at 0.1, is tuned towards `target_acceptance` during the warm-up and the burn-in, and afterwards with the decaying gain; a given value is kept fixed |
+| `target_acceptance` | Acceptance rate the step size is tuned towards; 0.574 by default (Roberts & Rosenthal, 1998) |
+| `n_se_cycles` | Cycles at the estimate for the Louis information of `se="louis"` |
+| `loglik` | How the result's `loglik` is obtained: `"quadrature"` evaluates it on the result's quadrature; `"importance"` estimates it by importance sampling with `n_loglik_points` draws per respondent from a normal proposal centred at the mean of the respondent's chain, with the curvature of the complete-data log-likelihood there as its precision, and corrects the first-order bias of the logarithm (a `FlexpyirtWarning` reports a Monte Carlo standard error above 1); `None` skips it, and then `loglik`, `aic` and `bic` are NaN and `compare_fits()` raises. The quadrature evaluation is slow or infeasible with many factors and respondents. Default: `None` |
+| `n_loglik_points` | Draws per respondent for `loglik="importance"`; the Monte Carlo standard error falls as its inverse square root |
 
 **Example**
 

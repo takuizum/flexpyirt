@@ -17,7 +17,7 @@
 - JAX による jit・vmap・GPU 対応、自動微分による拡張容易性（新しい項目モデルやリンキング基準を微分を手書きせず追加できる）。
 
 ### 非目的（少なくとも v1 では）
-- R `mirt` の全機能の網羅。MCEM, CDM, CAT は対象外（探索的 MIRT は §41。6 因子以上も適応型 QMC で扱う。MH-RM は 2 つ目の確率的な推定法として §42。ギブスサンプリングによるベイズ推定は試験的に §43）。
+- R `mirt` の全機能の網羅。MCEM, CDM, CAT は対象外（探索的 MIRT は §41。6 因子以上も適応型 QMC で扱う。MH-RM は 2 つ目の確率的な推定法として §42。ギブスサンプリングによるベイズ推定は試験的に §43。MALA とミニバッチによる確率的最適化は §46）。
 - R の `mirt.model` 文字列構文の再現。
 - 速度で mirt（C++）に勝つこと自体。小規模問題では jit のコンパイル時間で負けてよい。売りは「正しさの検証済み」＋「微分可能・拡張可能」。
 
@@ -6791,6 +6791,220 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 7. **今は対象外。** README、CONTRIBUTING、`docs/dev/` は手書きの対のまま（日本語版は、ビルドが走らない
    GitHub で読む）。英語ページの言語切り替えの行は、まだ `X.ja.md` へリンクしている。
 
+## 46. MALA とミニバッチによる確率的最適化（SOMALA / D-SOMALA）
+
+1. **範囲（決定、2026-12-14）。** Oka, Chen & Moustaki（2025, arXiv:2406.09311v3）の 2 つの工夫を、MH-RM（§42）と同じ
+   周辺最尤推定値に達する確率的な推定法として加える。(a) 受検者の特性のサンプラーを、ランダムウォーク Metropolis から
+   Metropolis-adjusted Langevin algorithm（MALA。Roberts & Tweedie, 1996）に替える。(b) パラメタの更新に受検者の
+   ミニバッチの確率的勾配を使う（論文の D-SOMALA。doubly stochastic）。加える理由は、(i) MALA は提案に事後分布の
+   勾配を使うので、因子数が多いほどランダムウォークより混合がよい（Roberts & Rosenthal, 1998）、(ii) ミニバッチでは
+   1 回の更新のコストが $N$ ではなく $n$ に比例し、$N$ が大きいときに同じ計算量で多く更新できる、の 2 つ。対象は
+   MH-RM が既に扱う、節点を使わない多因子のモデル（§42.1 の (b)）で、BA-EM と §41.11 の決定論的な経路は変えない
+   （BA-EM にミニバッチは入れない。項目 11）。段階は 3 つ。
+   - **段階 1:** MH-RM のサンプラーの選択肢 `MHRM(sampler="mala")`。更新則は §42.3 のままなので不動点も照合も
+     §42 と同じで、サンプラーだけを切り分けて確かめられる。
+   - **段階 2:** 新しい推定法 `fit(..., method=SOMALA(...), key=)`。対角の前処理つきの確率的勾配の更新、
+     ミニバッチ、Polyak–Ruppert 平均。`batch_size=None` は全受検者（論文の SOMALA）、整数は D-SOMALA。
+   - **段階 3:** Louis の SE、結果（求積上の対数尤度、鏡映、JSON、summary）、照合（V97）。
+   モデルの範囲は §42.1 と同じ（正規の潜在分布、2PL・GRM・GPCM、確認的・探索的、多母集団）で、同じ設定を
+   `SpecificationError` にする（`check_mhrm` を共用）。SOMALA の推定結果の `bootstrap()` と `profile_ci()` は
+   第 1 版では `SpecificationError`（§42.9 と同じ形で後から足す）。
+2. **MALA のカーネル。** 受検者 $i$ の完全データ対数尤度を $\ell_i(\boldsymbol\theta)=\sum_j\log P_j(y_{ij}\mid
+   \boldsymbol\theta;\boldsymbol\eta)+\log\phi(\boldsymbol\theta;\boldsymbol\mu,\boldsymbol\Sigma)$（§42.2 の和の 1 項）と
+   する。Langevin 拡散 $d\boldsymbol\theta=\nabla\ell_i\,ds+\sqrt2\,d\mathbf B$ の Euler–Maruyama 離散化を提案に使う:
+   $$\boldsymbol\theta^*=\boldsymbol\theta+h\,\nabla\ell_i(\boldsymbol\theta)+\sqrt{2h}\,\mathbf z,\qquad
+   \mathbf z\sim N(\mathbf 0,\mathbf I_D),$$
+   $$\log\alpha=\ell_i(\boldsymbol\theta^*)-\ell_i(\boldsymbol\theta)
+   -\frac{\lVert\boldsymbol\theta-\boldsymbol\theta^*-h\nabla\ell_i(\boldsymbol\theta^*)\rVert^2}{4h}
+   +\frac{\lVert\boldsymbol\theta^*-\boldsymbol\theta-h\nabla\ell_i(\boldsymbol\theta)\rVert^2}{4h},$$
+   確率 $\min(1,\alpha)$ で受理する（論文の式 14〜17。$U_i=-\ell_i$）。提案が非対称なので、提案密度の比が要る。
+   受検者は $\boldsymbol\eta$ のもとで独立なので、$\nabla_{\boldsymbol\theta}\sum_i\ell_i$ の行 $i$ が
+   $\nabla\ell_i(\boldsymbol\theta_i)$ で、`jax.value_and_grad` 1 回で全員分が得られる。1 歩あたり提案点で 1 回
+   評価する（現在点の値と勾配は持ち越す）。$\ell_i(\boldsymbol\theta^*)$ か勾配が有限でない提案は棄却する。
+   `_metropolis` と同じ引数と返り値にするので、§42 のサイクルと Louis の段にそのまま入る。
+3. **ステップ幅 $h$。** 全受検者で共通の 1 つの値。初期値 0.1 から、ウォームアップ（初期値のもとでの 50 歩）と
+   バーンインの間 $h\leftarrow h\exp(a-a^*)$ で調整し（§42.3 の提案幅と同じ規則）、本段では減衰するゲインで
+   $h\leftarrow h\exp\{\gamma_t(a-a^*)\}$ と調整を続ける（適応が消えていく形）。$a^*$ は `target_acceptance` で、
+   MALA の既定は 0.574（Roberts & Rosenthal, 1998 の漸近的に最適な受理率）。`step_size=` を渡せば調整せずその値で
+   固定する。本段でも調整するのは、バーンインの後に負荷量が育つと事後分布が狭くなり、固定した $h$ では受理率が
+   落ち続けたため（IPIP-NEO-300 の 30 因子、30,000 人: 0.574 → エポック 300 で 0.32 → 650 で 0.24）。
+   **論文との違い:** 論文は候補 $\{0.01,0.05,0.1,0.2\}$ のそれぞれで 500 エポック試走し、最後の 50 エポックの
+   完全データ対数尤度で選んで固定する（IPIP では 0.01。棄却率 0.8 未満が条件）。これは推定 4 回分の計算で、選択の
+   基準も推定値の精度と直接は結びつかないので採らない。
+4. **ミニバッチの確率的勾配と更新（段階 2）。** サイズ $n$ のバッチ $S$ について、$S$ の受検者だけを MALA で
+   `n_steps` 歩（既定 1。論文と同じ）進め、ほかの受検者の $\boldsymbol\theta_i$ は据え置く。Fisher の恒等式
+   （§42.2）により、厳密な事後標本のもとで
+   $$\mathbf g_S=\frac1n\sum_{i\in S}\nabla_{\boldsymbol\eta}\ell_i(\boldsymbol\theta_i;\boldsymbol\eta)$$
+   は受検者あたりの周辺スコア $N^{-1}\nabla\ell(\boldsymbol\eta)$ の不偏推定量になる。1 エポックのバッチ数を
+   $B=\lfloor N/n\rfloor$ として、更新は
+   $$\boldsymbol\eta\leftarrow\boldsymbol\eta+\frac{\gamma_t}{B}\operatorname{clip}\big(\mathbf g_S\oslash
+   \mathbf c,\pm1\big),\qquad\gamma_t=g_1\,t^{-g_2},$$
+   $(g_1,g_2)=$ `gain` $=(1,0.51)$（Zhang & Chen, 2022 に従う論文の値。指数が $(\tfrac12,1]$ にあるので
+   Robbins–Monro の条件を満たす）。$t$ は**エポック**の番号で、1 エポックの間 $\gamma_t$ は一定（論文と同じ）。
+   $\mathbf c$ は受検者あたりの完全データ情報量の対角（$c_k=-n^{-1}\sum_i\partial^2\ell_i/\partial\eta_k^2$。
+   §42.2 の `complete_derivatives` の対角）の移動平均で、下限は $10^{-2}$。ウォームアップの後に全受検者で 1 回
+   求め、各エポックの終わりにその最後のバッチの値 $\mathbf c_S$ へ
+   $\mathbf c\leftarrow\mathbf c+\gamma_t(\mathbf c_S-\mathbf c)$ で寄せる（エポックの間は一定。追加の計算は
+   1 エポックに 1 バッチ分のヘッセ行列だけ）。要素ごとの切り詰めは §42.3 の第 I 段と同じ。行列のヘッセ行列は
+   使わない。**論文との違い（3 つ。どれも 2026-12-14 の測定で決めた。V74a の 2 因子 2PL、$N=2000$）:**
+   - *和ではなく平均。* 論文の擬似コードは和の勾配 $\frac Nn\sum_{i\in S}$ に $\gamma_t$ を掛けるので、ステップが $N$ に
+     比例する。論文の Julia コード（OSF）は、少なくとも共分散の更新では平均を使っている（項目 14）。
+   - *対角の前処理。* 論文の D-SOMALA は $\mathbf D=\mathbf I$。前処理なしの平均勾配では遅すぎた: 全受検者
+     （$B=1$）では 1000 エポック後も最尤推定値から最大 0.19、$n=500$ でも 0.025 に入るのに約 400 エポック。
+     $\mathbf c$ で割ると、$\gamma_t=1$ が完全データ尤度の対角ニュートン法の 1 歩になり、最初の窓（50 エポック）で
+     0.03〜0.05 に入る。論文が不安定とした準ニュートン（Zhang & Chen の周辺ヘッセ行列の対角近似をバッチごとに
+     更新）とは違い、$\mathbf c$ は完全データの情報量（2PL・GRM・GPCM では正）で、エポックに 1 回しか動かない。
+   - *ゲインを $B$ で割る。* 前処理つきで各更新に $\gamma_t$ をそのまま使うと、1 エポックの移動がニュートン法の
+     $B\gamma_t$ 歩分になるのに、各受検者の $\boldsymbol\theta_i$ はエポックに 1 歩しか進まず、反復が現在の標本を
+     追いかけて雑音が増える（$n=100$ で 50 エポックの窓平均の誤差が最大 0.04〜0.13）。$B$ で割ると 1 エポックの
+     ゲインの合計が $\gamma_t$ になり、100 エポックの平均の誤差は $n$ によらず SE の 0.1〜0.2 倍（RMS）になった。
+     したがってこの実装では、ミニバッチは 1 エポックあたりの収束を速めない（各更新が新しい標本を使うだけ）。
+     論文の「同じ計算量で $N/n$ 回更新できる」利点は前処理なしの 1 次更新についてのもので、大きな $N$ での
+     速さは (g) で測る。
+5. **エポックのカーネル。** 1 エポック = 受検者の無作為な置換を $B=\lfloor N/n\rfloor$ 個のバッチに切ったもの
+   （余りの $N\bmod n$ 人はそのエポックでは使わない。置換は毎エポック引き直す）。置換を $(B,n)$ の配列にして
+   `lax.scan` で回すので形は静的で、jit 済みのカーネル 1 つが 1 エポックを進める。バッチは `_Static` の `y` と
+   `group` を行で取り出して差し替えたもの（`dataclasses.replace`）で、§42 の `_person_logjoint` をそのまま使う。
+   $\mathbf g_S$ はバッチの平均の $\boldsymbol\eta$ についての `jax.grad` 1 回。更新した $\boldsymbol\theta_S$ は
+   全体の配列に書き戻す。カーネルは最後の $\boldsymbol\eta$ に加えて、エポック内の $B$ 個の更新後の値の平均を返す
+   （項目 7 の平均に使う）。`batch_size=None` は $n=N$ で、1 エポック 1 更新になる。Python のループはエポック
+   単位で、収束を判定する（§42.3 の実装と同じ形）。
+   - **バッチの取り方（決定、2026-12-14）。** $(B,n)$ の添字を作る部分は関数 `draw_batches` に分け、設定
+     `batch_sampling` で選ぶ。`"permutation"`（既定）は上の置換の分割。`"independent"` は論文のコードと同じく、
+     バッチごとに全 $N$ 人から $n$ 人を非復元で引き直す（バッチ内に重複はない。1 エポックの中で複数のバッチに
+     入る受検者も、一度も入らない受検者もいる。$B=\lfloor N/n\rfloor$ とゲイン $\gamma_t/B$ は同じ）。
+     `"independent"` では各更新の勾配がそれまでの履歴を条件として不偏（雑音がマルチンゲール差分）で、
+     Robbins–Monro 型の理論にそのまま乗る。置換の分割はエポックの中では不偏でない（収束は random reshuffling の
+     結果による）が、全員の鎖が毎エポック 1 歩進む。既定を置換のままにするのは、これまでの照合（V97）がすべて
+     置換で測ってあるため。測定（2 因子 2PL、$N=2000$、$n=250$、同じ鍵）: 2 つの推定値の差は最大 0.015、
+     対数尤度の差は 0.04。高次元での比較はまだ（項目 10）。JSON のキーは `batch_sampling`（スキーマ 19）。
+6. **制約。** $\boldsymbol\eta$ は §42 と同じ（平均・分散・相関。表の上下限つき）。
+   - **相関（決定、2026-12-14。論文の方法に合わせる）。** 相関がすべて自由な群では、提案された変化
+     $\boldsymbol\Delta=\mathbf R^{\text{target}}-\mathbf R$ をコレスキー因子（$\mathbf R=\mathbf B\mathbf B^\top$、
+     $\mathbf B$ は下三角で各行が単位ノルム）に移し、行を正規化し直す:
+     $$\mathbf B^*=\mathbf B+\mathbf B\,\Phi(\mathbf B^{-1}\boldsymbol\Delta\mathbf B^{-\top}),\qquad
+     \mathbf R^{\text{new}}=\tilde{\mathbf B}\tilde{\mathbf B}^\top .$$
+     $\Phi$ は厳密な下三角と対角の半分を残す写像（$\mathbf B\Phi(\cdot)$ は $\mathrm d\mathbf B\,\mathbf B^\top+
+     \mathbf B\,\mathrm d\mathbf B^\top=\boldsymbol\Delta$ の下三角の解）、$\tilde{\mathbf B}$ は $\mathbf B^*$ の各行を
+     単位ノルムにしたもの。$\mathbf R^{\text{new}}$ はステップの大きさによらず相関行列で、1 次では
+     $\mathbf R+\boldsymbol\Delta$ に一致する（誤差はステップの 2 乗）。論文とそのコード（OSF の
+     `DSOMALA_CONFM2PL.jl`）は $\mathbf B$ の勾配で直接更新して行を正規化する。ここでは $\boldsymbol\eta$ の
+     パラメタ化・前処理・Louis の SE を §42 と共有するために、相関の空間で決めたステップを $\mathbf B$ に移す。
+     固定された相関がある群（探索的モデル、`correlated=False`、個別に固定した相関）は対象外で、ステップは
+     そのまま。
+   - **それ以外。** 上下限、分散の正値性、バッチの $\sum_{i\in S}\ell_i$ が有限であることはバッチの上で判定し、
+     満たさないステップは §42.3 と同じく最大 10 回半分にして、だめなら据え置く。V97 のケースでは半減は 1 回も
+     起きていない。
+7. **段と最終推定値。**
+   - **ウォームアップ:** $\boldsymbol\theta_i=\mathbf 0$ から、初期値のもとで全受検者を 50 歩（§42.3 と同じ）。
+   - **バーンイン**（`n_burn_in` エポック、既定 50）: $h$ を調整しながら更新する。平均には入れない。
+   - **本段**（最大 `max_epochs`、既定 2000）: $h$ は減衰するゲインで調整（項目 3）。$\gamma_t$ の $t$ はバーンインから通しで数える。
+   - **最終推定値**は Polyak–Ruppert 平均（Polyak & Juditsky, 1992; Ruppert, 1988）: 直近 `n_average` エポック
+     （既定は判定に要る窓の分 `window * n_consecutive` = 500。論文と同じ）の**すべての更新**の後の $\boldsymbol\eta$ の平均（エポックごとの平均の平均）。
+     指数 0.51 の遅い減衰は平均と組にして使う（最後の反復だけでは雑音が大きい）。$\boldsymbol\eta$ の実行可能な
+     集合（上下限、相関行列、GRM の閾値の順序）は凸なので、平均も実行可能。
+   - **収束**（論文の補遺 A.4 の規則）: 幅 `window`（既定 50）エポックの重ならない窓ごとに $\boldsymbol\eta$ の平均を
+     とり、隣り合う窓の平均の差の絶対値の最大が `tol`（既定 0.05。論文の実データの値）未満になることが
+     `n_consecutive`（既定 10。論文と同じ。2026-12-14 までは 3）回続いたら止める。届かなければ `ConvergenceWarning`。`tol` は反復の
+     モンテカルロの雑音の大きさで、推定値の精度は平均の長さで決まる。測定（2026-12-14、$N=2000$）: 窓平均の差は
+     0.02〜0.08、収束まで 250〜700 エポック（V96c）。絶対値の `tol` は $N$ が小さく雑音が大きいと届きにくい
+     （SE に対する相対的な規則は項目 10）。
+   - **決定性**は §42.3 と同じ（`key=` が必須。置換、提案、受理の乱数はすべてその分割から作る）。
+8. **標準誤差、対数尤度、結果（段階 3）。** §42.4〜42.6 をそのまま使う（`_mhrm.finish` を共用）。
+   - `se="louis"`: 推定値に固定し、全受検者を MALA で進めて §42.4 の式で求める（1 サイクル 5 歩）。平均した
+     推定値は最後の反復と異なり、バッチに入らなかった受検者の $\boldsymbol\theta_i$ は古いパラメタのもとの標本
+     なので、先に推定値のもとで全員を 50 歩進める。**論文との違い:** 論文の式 (31) は 1 回の抽出のスコアの外積
+     $\nabla\log f_i\,\nabla\log f_i^\top$ を $E[\nabla\log f_i]E[\nabla\log f_i]^\top$ の代わりに平均する。
+     これは事後分布のもとでのスコアの共分散の分だけ大きく偏る（SE が小さく出る）ので採らない。
+   - `loglik` は設定で選ぶ（項目 13）: 評価しない（`SOMALA` の既定）、結果の求積上の決定的な 1 回の評価（§42.5）、
+     重点サンプリング。
+   - `_method` は `SOMALA` オブジェクト（JSON の型 `"SOMALA"`、スキーマ 19。旧ファイルも読める）。`MHRM` には
+     `sampler` が加わる（スキーマ 18 までのファイルは `"random_walk"` として読む）。`history` はエポック単位で、
+     `stage`（1 バーンイン、2 本段）、`gain`、`acceptance`、`step_size`、`complete_loglik`（受検者あたり、バッチの
+     平均）、`safeguard` を持つ。探索的モデルの鏡映は §42.6 と同じ。`summary()` は収束の行に SOMALA と書く。
+9. **照合（V97）。** mirt に MALA もミニバッチもないので、アルゴリズムではなく**推定値**を照合する（最尤推定値は
+   同じ。§42.7 と同じ組み立て）。数値は VALIDATION.md の V97（2026-12-14 測定）。
+   - (a) カーネル: 1 歩が式どおりであること（提案と、scipy の正規密度で書いた $\log\alpha$。$h\to0$ で必ず受理）。
+     $\boldsymbol\eta$ を固定した MALA の $\boldsymbol\theta_i$ の事後平均と事後 SD が、直積格子上の EAP とその SE に
+     モンテカルロ誤差の範囲で一致する（2 因子の 2PL と GRM）。
+   - (b) 段階 1: V74a のモデルで `MHRM(sampler="mala")` が直積格子上の BA-EM と V74a の許容誤差で一致する。Louis の
+     SE を Oakes の SE と比べる。
+   - (c) 段階 2: 2 因子の確認的 2PL と GRM で `SOMALA()` と `SOMALA(batch_size=500)` が BA-EM と一致する。
+   - (d) 厳密な分解: V78a の 6 因子の独立クラスター 2PL を 1 次元の個別の推定と比べる（V74b の許容誤差）。
+   - (e) mirt: V74c（相関のある 3 因子の確認的 GRM、mirt EM と Oakes の SE）と V78c（6 因子の探索的 2PL）の既存の
+     参照値と、その許容誤差。新しい R のスクリプトは要らない。
+   - (f) 単体テスト: バッチの勾配が受検者ごとのスコアの平均と一致、1 エポックが手で組んだ更新の列と一致、
+     実行可能でないステップの半減、同じキーなら同じ推定、JSON の往復と旧スキーマ、設定の誤りの検出。
+   - (g) 速さ（`validation/simulation/`。照合ではなく測定。**未実施**）: 因子数と $N$ を変え、経過時間あたりの誤差を
+     MH-RM、`MHRM(sampler="mala")`、SOMALA、D-SOMALA で比べる。論文の主張（高次元ほど MALA が速い、低次元の
+     M2PL ではミニバッチの最終精度がやや悪い）が再現するかを見る。利用者向けの文書に速さを書くのはこの測定の
+     あと。
+10. **測ってから決めること（未決）。**
+    - `batch_sampling` の既定（置換の分割か、更新ごとの無作為抽出か。30 因子での比較がまだ）と、和得点からの
+      初期値（項目 14）。
+    - 速さ (g)。特に、ゲインを $B$ で割るこの実装で大きな $N$ のミニバッチに利点が残るか。残らなければ
+      `batch_size` を外すか、バーンインだけ $B$ で割らない形にする。
+    - SE に対する相対的な停止規則（窓平均の差を $1/\sqrt{N c_k}$ で割る）。絶対値の `tol` は $N$ に依存する。
+    - `n_steps` と、`MHRM(sampler="mala")` の `n_mh_steps` の既定（ランダムウォークは 5。MALA は 1 歩のコストが
+      約 2 倍。V74a では 2 歩でも 5 歩と同程度の精度）。`batch_size` に既定の整数は置かない。
+    - $\mathbf c$ が正にならないパラメタ（最適値から遠い分散・相関）での下限 $10^{-2}$ の妥当性。
+11. **BA-EM にミニバッチを入れない（決定、2026-12-14）。** BA-EM で $N$ に比例するのは E ステップだけで、
+    ボトルネックは節点数である。確率的なミニバッチ EM は尤度の単調増加、厳密な収束判定、SQUAREM / Anderson 加速、
+    Oakes の SE、mirt との桁の多い照合を失う。SOMALA では推定値にもともとモンテカルロ誤差があるので、同じ交換が
+    得になる。
+12. **作業順。** (1) MALA のカーネルと (a)、(2) `MHRM(sampler="mala")` と (b)、(3) エポックのカーネルと (f)、
+    (4) 推定のループと (c)、(5) Louis の SE と結果、(6) (d)、(e)、(g)。
+13. **結果の対数尤度（決定、2026-12-14）。** §42.5 の求積上の評価は、因子数と受検者数が大きいと推定そのものより
+    ずっと重い。IPIP-NEO-300（30 因子、30,000 人。上限を外した実験）では最適化が 320 秒で終わったあと、適応型
+    QMC の評価が 10 分待っても終わらなかった（受検者ごとの Newton 法に加えて、ノード $N\times Q\times D$ が
+    2048 点で約 15 GB になる）。そこで設定 `loglik`（`MHRM` と `SOMALA` の両方）で選ぶ。
+    - `None`: 評価しない。`loglik`・`aic`・`bic` は NaN、`summary()` は「not evaluated」、`compare_fits()` は
+      `SpecificationError`。結果の求積は解決して持つので、採点などは動く。**`SOMALA` の既定**（大きな問題が
+      対象なので）。
+    - `"quadrature"`: §42.5 のまま。**`MHRM` の既定**（mirt と同じく対数尤度を報告する。V74 の照合はこの値）。
+    - `"importance"`: 重点サンプリング（`n_loglik_points` 点、既定 1000）。受検者 $i$ の提案分布は
+      $q_i=N(\mathbf m_i,s^2\mathbf S_i)$。$\mathbf m_i$ は推定値に固定した連鎖をさらに 100 サイクル回した平均、
+      $\mathbf S_i=[-\nabla^2_{\boldsymbol\theta}\ell_i(\mathbf m_i)]^{-1}$ はそこでの Laplace の共分散（$D$ 方向の
+      ヘッセ行列ベクトル積。正定値でなければ潜在分布の共分散）、$s=1.1$。受検者ごとに独立な $Q$ 個の抽出の重み
+      $w_{iq}=\exp\ell_i(\boldsymbol\theta_{iq})/q_i(\boldsymbol\theta_{iq})$ から
+      $$\log\hat L=\sum_i\Big[\log\bar w_i+\frac{\widehat{cv}_i^2}{2Q}\Big],\qquad
+      \widehat{se}^2=\sum_i\frac{\widehat{cv}_i^2}{Q},\qquad
+      \widehat{cv}_i^2=\frac{\overline{w_i^2}}{\bar w_i^2}-1 .$$
+      $\bar w_i$ は提案分布によらず $L_i$ の不偏推定量（Geweke, 1989）で、第 2 項は対数の 1 次の偏り
+      $-cv_i^2/(2Q)$ を消す（受検者の数だけ足すので、補正しないと $N/Q$ に比例して下に偏る）。連鎖は提案分布の
+      位置を決めるだけなので、そのモンテカルロ誤差は効率を変えても目標は変えない。点は 1 つずつ全受検者で評価する
+      ので、メモリは $N\times D$ で済む。$\widehat{se}>1$ なら有効標本サイズの最小値（$Q/(1+\widehat{cv}_i^2)$、
+      Kong, 1992）とともに `FlexpyirtWarning` を出す。
+    - **はじめの案との違い:** 提案分布の共分散は連鎖の標本共分散ではなく Laplace の共分散にした。30 次元の
+      共分散を 100 個の自己相関のある標本から推定すると小さい固有値が過小になり、重みの裾が重くなる。平均は
+      連鎖から取るので、受検者ごとの Newton 法は要らない。
+    - **測定（2026-12-14）:** 2 因子（$N=2000$、直積格子の BA-EM との差、$Q=1000$）: 2PL で $-0.55$〜$+0.07$
+      （$\widehat{se}$ 0.37）、GRM で $-0.55$〜$-0.01$（0.32）、有効標本サイズの最小値 545〜801。30 因子
+      （IPIP-NEO-300 の 3,000 人、$Q=1000$）: $\widehat{se}$ 2.7、有効標本サイズの最小値 75、連鎖を含めて約 13 秒
+      （8 コア）。$s$ は 1.0・1.05・1.1・1.2 で $\widehat{se}$ が 2.6・2.4・2.7・4.4、有効標本サイズの最小値が
+      10・30・75・32。連鎖を 400 サイクルにすると $\widehat{se}$ は 1.9。30 次元での正しさを確かめる参照値は
+      ない（求積が動かない）ので、30 因子の数値は精度ではなく推定量自身の報告する誤差である。
+    - 遅延評価（結果に最初に触れたときに計算）は採らない。`FitResult` は凍結されたデータクラスでデータを持たず、
+      `"importance"` には連鎖が要る。単純構造の項目だけ内積を省く最適化も入れない（オーナーの決定）。
+14. **論文のコードとの比較（2026-12-14 に OSF の `DSOMALA_CONFM2PL.jl` と `real data analysis.jl` を読んだ）。**
+    勾配やゲインを定義する `M2PL_functions.jl` は OSF にない。
+    - *勾配のスケール。* 共分散の更新はバッチの平均 $n^{-1}\sum_{i\in S}\boldsymbol\theta_i\boldsymbol\theta_i^\top$ を
+      使うので、擬似コードの $N/n$ 倍は入っていないと読める（項目側は未確認）。項目 4 の「平均」と同じ向き。
+    - *前処理とゲイン。* 前処理なし、相関だけステップを 0.1 倍、エポック内の全バッチで $\gamma_t$ をそのまま使う。
+      30,000 人・$n=1000$ で 1 エポック 30 回、調整 500 + 推定 1000 エポックで 45,000 回の更新。受検者が少ないと
+      更新回数が足りない（項目 4 の測定）ので、ここでは採らない。
+    - *バッチ。* 更新ごとに全受検者から $n$ 人を引き直す（1 エポックに一度も選ばれない受検者が約 $e^{-1}$）。
+      雑音がマルチンゲール差分になり、Robbins–Monro 型の理論にそのまま乗る。ここでは置換を分割する（項目 5。
+      全員が毎エポック 1 歩進む。収束は random reshuffling の結果による）。`batch_sampling` で選べる（項目 5）。
+    - *$h$。* 4 つの候補から選んで固定（項目 3）。
+    - *初期値。* $\boldsymbol\theta_i$ は因子ごとの和得点の標準化、負荷量 1、切片 0、相関は $\boldsymbol\theta$ の相関。
+      ここでは $\boldsymbol\theta_i=\mathbf 0$ からライブラリの初期値のもとで 50 歩（未決、項目 10）。
+    - *収束。* 窓 50、差 0.05 以下が 10 回連続（ここも 2026-12-14 から 10 回、平均は 500 エポック。項目 7）。
+      ただし OSF の実データのスクリプトは判定を使わず 1500 エポックを固定で回して最後の反復を書き出しており、
+      引数名も関数の定義と合わない（論文の本文と同じ版ではなさそう）。
+    - *対数尤度。* 直近 50 個の標本に当てはめた正規分布を提案分布とする自己正規化の重点サンプリング、20,000 点
+      （項目 13 との違いは提案分布の共分散と偏りの補正）。
+
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
@@ -6843,6 +7057,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Erosheva, E. A., & Curtis, S. M. (2017). Dealing with reflection invariance in Bayesian factor analysis. *Psychometrika*, 82(2), 295–307.
 - Fox, J.-P., & Glas, C. A. W. (2001). Bayesian estimation of a multilevel IRT model using Gibbs sampling. *Psychometrika*, 66(2), 271–288.
 - Barnard, J., McCulloch, R., & Meng, X.-L. (2000). Modeling covariance matrices in terms of standard deviations and correlations, with application to shrinkage. *Statistica Sinica*, 10(4), 1281–1311.
+- Geweke, J. (1989). Bayesian inference in econometric models using Monte Carlo integration. *Econometrica*, 57(6), 1317–1339.
 - Geweke, J., & Zhou, G. (1996). Measuring the pricing error of the arbitrage pricing theory. *Review of Financial Studies*, 9(2), 557–587.
 - Imai, K., & van Dyk, D. A. (2005). A Bayesian analysis of the multinomial probit model using marginal data augmentation. *Journal of Econometrics*, 124(2), 311–334.
 - Joe, H. (2006). Generating random correlation matrices based on partial correlations. *Journal of Multivariate Analysis*, 97(10), 2177–2189.
@@ -6881,6 +7096,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - von Davier, M., Gonzalez, E., & Mislevy, R. J. (2009). What are plausible values and why are they useful? *IERI Monograph Series*, 2, 9–36.
 - Davison, A. C., & Hinkley, D. V. (1997). *Bootstrap Methods and Their Application*. Cambridge University Press.
 - De Boeck, P., & Wilson, M. (Eds.). (2004). *Explanatory Item Response Models: A Generalized Linear and Nonlinear Approach*. Springer.
+- De Bortoli, V., Durmus, A., Pereyra, M., & Vidal, A. F. (2021). Efficient stochastic optimisation by unadjusted Langevin Monte Carlo: Application to maximum marginal likelihood and empirical Bayesian estimation. *Statistics and Computing*, 31(3).
 - Devroye, L. (1986). *Non-Uniform Random Variate Generation*. Springer.
 - Drasgow, F., & Lissak, R. I. (1983). Modified parallel analysis: A procedure for examining the latent dimensionality of dichotomously scored item responses. *Journal of Applied Psychology*, 68(3), 363–373.
 - Drasgow, F., Levine, M. V., & Williams, E. A. (1985). Appropriateness measurement with polychotomous item response models and standardized indices. *British Journal of Mathematical and Statistical Psychology*, 38(1), 67–86.
@@ -6930,6 +7146,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Kim, S. (2006). A comparative study of IRT fixed parameter calibration methods. *Journal of Educational Measurement*, 43, 355–381.
 - Kim, S., & Lee, W.-C. (2006). An extension of four IRT linking methods for mixed-format tests. *Journal of Educational Measurement*, 43(3), 193–213.
 - Köhler, C., Robitzsch, A., & Hartig, J. (2020). A bias-corrected RMSD item fit statistic: An evaluation and comparison to alternatives. *Journal of Educational and Behavioral Statistics*, 45(3), 251–273.
+- Kong, A. (1992). *A note on importance sampling using standardized weights* (Technical Report 348). Department of Statistics, University of Chicago.
 - Kolen, M. J., & Brennan, R. L. (2014). *Test Equating, Scaling, and Linking: Methods and Practices* (3rd ed.). Springer.
 - Kopf, J., Zeileis, A., & Strobl, C. (2015). Anchor selection strategies for DIF analysis: Review, assessment, and new approaches. *Educational and Psychological Measurement*, 75(1), 22–56.
 - Landis, J. R., Heyman, E. R., & Koch, G. G. (1978). Average partial association in three-way contingency tables: A review and discussion of alternative tests. *International Statistical Review*, 46(3), 237–254.
@@ -6970,6 +7187,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Oehlert, G. W. (1992). A note on the delta method. *The American Statistician*, 46(1), 27–29.
 - Ogasawara, H. (2001). Standard errors of item response theory equating/linking by response function methods. *Applied Psychological Measurement*, 25(1), 53–67.
 - Ogasawara, H. (2003). Asymptotic standard errors of IRT observed-score equating methods. *Psychometrika*, 68(2), 193–211.
+- Oka, M., Chen, Y., & Moustaki, I. (2025). Boosting stochastic optimisation for high-dimensional latent variable models. arXiv:2406.09311v3.
 - Olsson, U. (1979). Maximum likelihood estimation of the polychoric correlation coefficient. *Psychometrika*, 44(4), 443–460.
 - Orlando, M., & Thissen, D. (2000). Likelihood-based item-fit indices for dichotomous item response theory models. *Applied Psychological Measurement*, 24(1), 50–64.
 - Orlando, M., & Thissen, D. (2003). Further investigation of the performance of S-X2: An item fit index for use with dichotomous item response theory models. *Applied Psychological Measurement*, 27(4), 289–298.
@@ -6979,6 +7197,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Penfield, R. D., & Algina, J. (2003). Applying the Liu–Agresti estimator of the cumulative common odds ratio to DIF detection in polytomous items. *Journal of Educational Measurement*, 40(4), 353–370.
 - Phillips, A., & Holland, P. W. (1987). Estimators of the variance of the Mantel–Haenszel log-odds-ratio estimate. *Biometrics*, 43(2), 425–431.
 - Plackett, R. L. (1954). A reduction formula for normal multivariate integrals. *Biometrika*, 41(3–4), 351–360.
+- Polyak, B. T., & Juditsky, A. B. (1992). Acceleration of stochastic approximation by averaging. *SIAM Journal on Control and Optimization*, 30(4), 838–855.
 - Press, W. H., Teukolsky, S. A., Vetterling, W. T., & Flannery, B. P. (2007). *Numerical Recipes: The Art of Scientific Computing* (3rd ed.). Cambridge University Press.
 - Ramsay, J. O. (1991). Kernel smoothing approaches to nonparametric item characteristic curve estimation. *Psychometrika*, 56(4), 611–630.
 - Rao, C. R. (1948). Large sample tests of statistical hypotheses concerning several parameters with applications to problems of estimation. *Mathematical Proceedings of the Cambridge Philosophical Society*, 44(1), 50–57.
@@ -6987,11 +7206,14 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Revelle, W. (2024). *psych: Procedures for psychological, psychometric, and personality research* (R package). Northwestern University.
 - Roberts, J. S., Donoghue, J. R., & Laughlin, J. E. (2000). A general item response theory model for unfolding unidimensional polytomous responses. *Applied Psychological Measurement*, 24(1), 3–32.
 - Robbins, H., & Monro, S. (1951). A stochastic approximation method. *Annals of Mathematical Statistics*, 22(3), 400–407.
+- Roberts, G. O., & Rosenthal, J. S. (1998). Optimal scaling of discrete approximations to Langevin diffusions. *JRSS B*, 60(1), 255–268.
+- Roberts, G. O., & Tweedie, R. L. (1996). Exponential convergence of Langevin distributions and their discrete approximations. *Bernoulli*, 2(4), 341–363.
 - Robins, J., Breslow, N., & Greenland, S. (1986). Estimators of the Mantel–Haenszel variance consistent in both sparse data and large-strata limiting models. *Biometrics*, 42(2), 311–323.
 - Rodriguez, A., Reise, S. P., & Haviland, M. G. (2016). Evaluating bifactor models: Calculating and interpreting statistical indices. *Psychological Methods*, 21(2), 137–150.
 - Rost, J. (1990). Rasch models in latent classes: An integration of two approaches to item analysis. *Applied Psychological Measurement*, 14(3), 271–282.
 - Rudner, L. M. (2001). Computing the expected proportions of misclassified examinees. *Practical Assessment, Research, and Evaluation*, 7, Article 14.
 - Rudner, L. M. (2005). Expected classification accuracy. *Practical Assessment, Research, and Evaluation*, 10, Article 13.
+- Ruppert, D. (1988). Efficient estimations from a slowly convergent Robbins–Monro process (Technical Report No. 781). School of Operations Research and Industrial Engineering, Cornell University.
 - Ruscio, J., & Kaczetow, W. (2008). Simulating multivariate nonnormal data using an iterative algorithm. *Multivariate Behavioral Research*, 43(3), 355–381.
 - Ruscio, J., & Roche, B. (2012). Determining the number of factors to retain in an exploratory factor analysis using comparison data of known factorial structure. *Psychological Assessment*, 24(2), 282–292.
 - Samejima, F. (1969). Estimation of latent ability using a response pattern of graded scores. *Psychometrika Monograph*, 17.
@@ -7040,6 +7262,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Zhang, D., & Davidian, M. (2001). Linear mixed models with flexible distributions of random effects for longitudinal data. *Biometrics*, 57, 795–802.
 - Zhang, J. (2007). Conditional covariance theory and DETECT for polytomous items. *Psychometrika*, 72(1), 69–91.
 - Zhang, J., & Stout, W. (1999). The theoretical DETECT index of dimensionality and its application to approximate simple structure. *Psychometrika*, 64(2), 213–249.
+- Zhang, S., & Chen, Y. (2022). Computation for latent variable model estimation: A unified stochastic proximal framework. *Psychometrika*, 87(4), 1473–1502.
 - Zheng, C., Meng, X., Guo, S., & Liu, Z. (2018). Expectation-maximization-maximization: A feasible MLE algorithm for the three-parameter logistic model based on a mixture modeling reformulation. *Frontiers in Psychology*, 8, 2302. https://doi.org/10.3389/fpsyg.2017.02302
 - Zieky, M. (1993). Practical questions in the use of DIF statistics in test development. In P. W. Holland & H. Wainer (Eds.), *Differential Item Functioning* (pp. 337–347). Erlbaum.
 - Zumbo, B. D. (1999). *A Handbook on the Theory and Methods of Differential Item Functioning (DIF): Logistic Regression Modeling as a Unitary Framework for Binary and Likert-Type (Ordinal) Item Scores*. Directorate of Human Resources Research and Evaluation, Department of National Defense (Canada).

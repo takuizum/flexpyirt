@@ -1,0 +1,376 @@
+r"""Stochastic optimisation by MALA with minibatches (Oka, Chen & Moustaki, 2025; DESIGN.md §46).
+
+The latent traits are drawn by the Metropolis-adjusted Langevin algorithm of
+:mod:`flexpyirt._mhrm`, and the parameters move along the first-order stochastic gradient of the
+complete-data log-likelihood of a batch :math:`S` of persons,
+
+.. math::
+    \boldsymbol\eta\leftarrow\boldsymbol\eta+\frac{\gamma_t}{B}\operatorname{clip}\Big(
+    \mathbf c^{-1}\odot\frac1n\sum_{i\in S}\nabla_{\boldsymbol\eta}\ell_i(\boldsymbol\theta_i;
+    \boldsymbol\eta),\pm1\Big),
+
+with :math:`\mathbf c` a running diagonal of the complete-data information per person and
+:math:`B` the number of batches of an epoch.
+
+One jit-compiled kernel advances one epoch (a pass over a random permutation of the persons cut
+into batches); :func:`fit_somala` runs the epochs from Python, averages the iterates and decides
+convergence. The problem pytree, the feasibility safeguard, the Louis standard errors and the
+result are those of MH-RM (DESIGN.md §42).
+"""
+
+from __future__ import annotations
+
+import warnings
+from dataclasses import replace
+from typing import TYPE_CHECKING, Literal
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pandas as pd
+from jax import Array
+
+from flexpyirt import _progress
+from flexpyirt._compile import Prepared
+from flexpyirt._mhrm import (
+    _INITIAL_SCALE,
+    _WARMUP_STEPS,
+    _build,
+    _feasible_jit,
+    _Latent,
+    _latent_values,
+    _mala,
+    _person_logjoint,
+    _Static,
+    _take_step,
+    _warmup,
+    complete_derivatives,
+    finish,
+)
+from flexpyirt.errors import ConvergenceWarning, SpecificationError
+
+if TYPE_CHECKING:
+    from flexpyirt.method import SOMALA
+    from flexpyirt.model import Model
+    from flexpyirt.quadrature import Quadrature
+    from flexpyirt.result import FitResult
+
+__all__ = ["fit_somala"]
+
+# Smallest per-person curvature used to scale a step (a parameter with almost no information).
+_MIN_CURVATURE = 1e-2
+# MALA steps per cycle of the Louis stage (the fit itself takes ``n_steps`` per batch).
+_SE_STEPS = 5
+
+
+def batch_gradient(st: _Static, theta: Array, eta: Array) -> tuple[Array, Array]:
+    r"""Return the mean complete-data log-likelihood of the persons of ``st`` and its gradient.
+
+    :math:`\bar\ell=n^{-1}\sum_{i\in S}\ell_i(\boldsymbol\theta_i;\boldsymbol\eta)` and
+    :math:`\mathbf g_S=\nabla_{\boldsymbol\eta}\bar\ell`. Under exact posterior draws
+    :math:`\mathbf g_S` is unbiased for the per-person marginal score by Fisher's identity
+    (the minibatch gradient of Oka, Chen & Moustaki, 2025, equation 18, divided by :math:`N`).
+    """
+
+    def mean_loglik(x: Array) -> Array:
+        return jnp.mean(_person_logjoint(st, theta, x))
+
+    value, grad = jax.value_and_grad(mean_loglik)(eta)
+    return value, grad
+
+
+def curvature(st: _Static, theta: Array, eta: Array) -> Array:
+    r"""Return the per-person diagonal of the complete-data information of the persons of ``st``.
+
+    :math:`c_k=-n^{-1}\sum_{i\in S}\partial^2\ell_i/\partial\eta_k^2`, from
+    :func:`flexpyirt._mhrm.complete_derivatives`.
+    """
+    _, _, neg_hess = complete_derivatives(st, theta, eta)
+    return jnp.diag(neg_hess) / st.y.shape[0]
+
+
+_curvature = jax.jit(curvature)
+
+
+def retract_correlations(lat: _Latent, eta: Array, target: Array) -> Array:
+    r"""Return ``target`` with each group's correlations moved along Cholesky rows.
+
+    For a group whose correlations are all free, with :math:`\mathbf R=\mathbf B\mathbf B^\top`
+    at ``eta`` (:math:`\mathbf B` lower triangular with unit rows) and the proposed change
+    :math:`\boldsymbol\Delta=\mathbf R^{\text{target}}-\mathbf R`,
+
+    .. math::
+        \mathbf B^*=\mathbf B+\mathbf B\,\Phi(\mathbf B^{-1}\boldsymbol\Delta\mathbf B^{-\top}),
+        \qquad \mathbf R^{\text{new}}=\tilde{\mathbf B}\tilde{\mathbf B}^\top ,
+
+    where :math:`\Phi` keeps the strictly lower triangle and half the diagonal, and
+    :math:`\tilde{\mathbf B}` is :math:`\mathbf B^*` with its rows scaled to unit length (the
+    projection of Oka, Chen & Moustaki, 2025, section 3.3). :math:`\mathbf R^{\text{new}}` is a
+    correlation matrix whatever the step and equals :math:`\mathbf R+\boldsymbol\Delta` to
+    first order. The other entries of ``target``, and the correlations of a group with a fixed
+    correlation, are returned unchanged.
+    """
+    d = int(lat.mean_idx.shape[0])
+    rows, cols = np.triu_indices(d, 1)
+    if not lat.any_free or rows.size == 0:
+        return target
+    position = lat.cor_idx[rows, cols]  # (P,) columns of the latent values
+    index = lat.safe_index[:, position]  # (G, P) positions in eta
+    whole = jnp.all(lat.free[:, position], axis=1)  # (G,) every correlation of the group is free
+
+    def matrix(values: Array) -> Array:
+        cor = jnp.where(lat.cor_mask, values[lat.cor_idx], 0.0)
+        return cor + jnp.eye(d, dtype=values.dtype)
+
+    def one(old: Array, new: Array) -> Array:
+        chol = jnp.linalg.cholesky(old)
+        inner = jax.scipy.linalg.solve_triangular(chol, new - old, lower=True)
+        inner = jax.scipy.linalg.solve_triangular(chol, inner.T, lower=True).T
+        moved = chol + chol @ (jnp.tril(inner, -1) + 0.5 * jnp.diag(jnp.diag(inner)))
+        moved = moved / jnp.linalg.norm(moved, axis=1, keepdims=True)
+        out: Array = (moved @ moved.T)[rows, cols]
+        return out
+
+    old = jax.vmap(matrix)(_latent_values(lat, eta))
+    new = jax.vmap(matrix)(_latent_values(lat, target))
+    retracted = jax.vmap(one)(old, new)  # (G, P)
+    use = whole[:, None] & jnp.all(jnp.isfinite(retracted), axis=1, keepdims=True)
+    use = jnp.broadcast_to(use, index.shape)
+    total = jnp.zeros_like(target).at[index].add(jnp.where(use, retracted, 0.0))
+    count = jnp.zeros_like(target).at[index].add(use.astype(target.dtype))
+    return jnp.where(count > 0, total / jnp.maximum(count, 1.0), target)
+
+
+def draw_batches(
+    key: Array,
+    n_persons: int,
+    batch_size: int,
+    sampling: Literal["permutation", "independent"],
+) -> Array:
+    r"""Return the persons of each batch of an epoch, ``(B, batch_size)`` with ``B = N // n``.
+
+    ``"permutation"`` cuts one random permutation of the persons into :math:`B` batches (the
+    :math:`N-Bn` remaining persons are left out of the epoch), so nobody is drawn twice in an
+    epoch. ``"independent"`` draws every batch afresh, :math:`n` of all :math:`N` persons without
+    replacement (Oka, Chen & Moustaki, 2025, whose code draws the batch of every update this
+    way); a person may then be in several batches of an epoch or in none.
+    """
+    n_batches = n_persons // batch_size
+    if sampling == "permutation":
+        order = jax.random.permutation(key, n_persons)[: n_batches * batch_size]
+        return order.reshape(n_batches, batch_size)
+    keys = jax.random.split(key, n_batches)
+    out: Array = jax.vmap(lambda k: jax.random.permutation(k, n_persons)[:batch_size])(keys)
+    return out
+
+
+def _epoch_core(
+    st: _Static,
+    key: Array,
+    theta: Array,
+    eta: Array,
+    step_size: Array,
+    gain: Array,
+    precond: Array,
+    tune: Array,
+    batch_size: int,
+    target: float,
+    sampling: Literal["permutation", "independent"] = "permutation",
+) -> tuple[Array, Array, Array, Array, Array, Array, Array, Array]:
+    r"""Run one epoch: MALA draws and a gradient step for every batch.
+
+    The :math:`\lfloor N/n\rfloor` batches of ``batch_size`` persons come from
+    :func:`draw_batches`. For each batch its persons take
+    ``st.n_mh_steps`` MALA steps and :math:`\boldsymbol\eta` moves by
+    :math:`(\gamma/B)\operatorname{clip}(\mathbf g_S/\mathbf c,\pm1)`, halved while infeasible on
+    the batch, so the gains of the :math:`B` updates of an epoch add up to :math:`\gamma`.
+    :math:`\mathbf c` (``precond``) is the running diagonal of the complete-data information per
+    person, constant within the epoch and then moved towards the diagonal of the last batch by
+    :math:`\mathbf c\leftarrow\mathbf c+\gamma(\mathbf c_S-\mathbf c)`. Returns ``(eta, mean of eta
+    over the updates, theta, step size, precond, mean acceptance, mean complete loglik per
+    person, batches with a halved step)``.
+    """
+    n_persons = st.y.shape[0]
+    n_batches = n_persons // batch_size
+    k_order, k_draw = jax.random.split(key)
+    batches = draw_batches(k_order, n_persons, batch_size, sampling)
+    curv = jnp.maximum(precond, _MIN_CURVATURE)
+    batch_gain = gain / n_batches
+
+    def update(
+        carry: tuple[Array, Array, Array], inputs: tuple[Array, Array]
+    ) -> tuple[tuple[Array, Array, Array], tuple[Array, Array, Array, Array]]:
+        th, par, h = carry
+        rows, k = inputs
+        batch = replace(st, y=st.y[rows], group=st.group[rows])
+        drawn, rate, h = _mala(batch, k, th[rows], par, h, tune, target, st.n_mh_steps)
+        value, grad = batch_gradient(batch, drawn, par)
+        direction = jnp.clip(grad / curv, -1.0, 1.0)
+        moved = retract_correlations(st.latent, par, par + batch_gain * direction)
+        new, halvings = _take_step(batch, drawn, par, moved - par)
+        return (th.at[rows].set(drawn), new, h), (new, rate, value, halvings)
+
+    (theta, eta, step_size), (iterates, rates, values, halvings) = jax.lax.scan(
+        update, (theta, eta, step_size), (batches, jax.random.split(k_draw, n_batches))
+    )
+    last = batches[-1]
+    batch = replace(st, y=st.y[last], group=st.group[last])
+    weight = jnp.minimum(gain, 1.0)  # a convex combination also when g1 > 1
+    precond = precond + weight * (curvature(batch, theta[last], eta) - precond)
+    return (
+        eta,
+        jnp.mean(iterates, axis=0),
+        theta,
+        step_size,
+        precond,
+        jnp.mean(rates),
+        jnp.mean(values),
+        jnp.sum(halvings > 0),
+    )
+
+
+_epoch = jax.jit(_epoch_core, static_argnames=("batch_size", "target", "sampling"))
+
+
+def _max_abs(values: np.ndarray) -> float:
+    return float(np.max(np.abs(values))) if values.size else 0.0
+
+
+def fit_somala(
+    model: Model,
+    prep: Prepared,
+    *,
+    method: SOMALA,
+    quadrature: Quadrature | None,
+    se: str | None,
+    eta0: np.ndarray,
+    key: Array,
+    progress: bool = False,
+) -> FitResult:
+    """Fit ``model`` by SOMALA / D-SOMALA (DESIGN.md §46) and return a :class:`FitResult`."""
+    n_free = int(eta0.shape[0])
+    n_persons = int(prep.y.shape[0])
+    batch_size = n_persons if method.batch_size is None else method.batch_size
+    if batch_size > n_persons:
+        raise SpecificationError(
+            f"batch_size={batch_size} exceeds the number of persons ({n_persons})."
+        )
+    st = _build(model, prep, n_free, method.n_steps, "mala")
+    assert method.target_acceptance is not None  # filled by SOMALA.__post_init__
+    assert method.n_average is not None
+    target = float(method.target_acceptance)
+    tuned = method.step_size is None
+
+    k_warm, k_fit, k_settle, k_se = jax.random.split(key, 4)
+    eta = jnp.asarray(np.asarray(eta0, dtype=float))
+    theta = jnp.zeros((n_persons, model.n_factors), dtype=eta.dtype)
+    step_size = jnp.asarray(_INITIAL_SCALE["mala"] if tuned else method.step_size, dtype=eta.dtype)
+    if not bool(_feasible_jit(st, theta, eta)):
+        raise SpecificationError("The starting values give a non-finite complete-data likelihood.")
+    theta, _, step_size = _warmup(
+        st, k_warm, theta, eta, step_size, jnp.asarray(tuned), target=target, n_steps=_WARMUP_STEPS
+    )
+
+    precond = _curvature(st, theta, eta)
+    g1, g2 = method.gain
+    history: list[tuple[int, int, float, float, float, float, float, bool]] = []
+    iterates: list[np.ndarray] = []
+    previous: np.ndarray | None = None
+    n_small = 0
+    converged = False
+    with _progress.progress_line("SOMALA", enabled=progress) as line:
+        for epoch in range(1, method.n_burn_in + method.max_epochs + 1):
+            stage = 1 if epoch <= method.n_burn_in else 2
+            gain = g1 * epoch ** (-g2)
+            new, mean_eta, theta, step_size, precond, rate, value, n_halved = _epoch(
+                st,
+                jax.random.fold_in(k_fit, epoch),
+                theta,
+                eta,
+                step_size,
+                jnp.asarray(gain, dtype=eta.dtype),
+                precond,
+                # Tuned at full weight in the burn-in and with the decaying gain afterwards.
+                jnp.asarray((1.0 if stage == 1 else min(gain, 1.0)) if tuned else 0.0),
+                batch_size=batch_size,
+                sampling=method.batch_sampling,
+                target=target,
+            )
+            change = _max_abs(np.asarray(new - eta))
+            eta = new
+            history.append(
+                (
+                    epoch,
+                    stage,
+                    gain,
+                    float(rate),
+                    float(step_size),
+                    float(value),
+                    change,
+                    int(n_halved) > 0,
+                )
+            )
+            line.update(f"stage {stage}, epoch {epoch}, acceptance {float(rate):.2f}")
+            if stage == 1:
+                continue
+            iterates.append(np.asarray(mean_eta))
+            if len(iterates) % method.window:
+                continue
+            mean = np.mean(iterates[-method.window :], axis=0)
+            if previous is not None:
+                n_small = n_small + 1 if _max_abs(mean - previous) < method.tol else 0
+            previous = mean
+            if n_small >= method.n_consecutive:
+                converged = True
+                break
+        line.close(f"{'converged' if converged else 'NOT converged'} after {len(history)} epochs")
+    if not converged:
+        warnings.warn(
+            f"SOMALA did not converge in {method.max_epochs} epochs (tol={method.tol}).",
+            ConvergenceWarning,
+            stacklevel=3,
+        )
+    # Polyak–Ruppert average of every update of the last epochs; the feasible set is convex.
+    eta = jnp.asarray(np.mean(iterates[-method.n_average :], axis=0))
+    # The chains of persons outside the last batches were drawn under earlier parameters, and
+    # the average is not the last iterate: settle every chain at the estimate.
+    st_se = replace(st, n_mh_steps=_SE_STEPS)
+    theta, _, _ = _warmup(
+        st_se,
+        k_settle,
+        theta,
+        eta,
+        step_size,
+        jnp.asarray(False),
+        target=target,
+        n_steps=_WARMUP_STEPS,
+    )
+    hist = pd.DataFrame(
+        history,
+        columns=[
+            "iter",
+            "stage",
+            "gain",
+            "acceptance",
+            "step_size",
+            "complete_loglik",
+            "max_change",
+            "safeguard",
+        ],
+    )
+    return finish(
+        model,
+        prep,
+        st_se,
+        eta=eta,
+        theta=theta,
+        scale=step_size,
+        se=se,
+        key=k_se,
+        n_se_cycles=method.n_se_cycles,
+        quadrature=quadrature,
+        history=hist,
+        converged=converged,
+        method=method,
+        progress=progress,
+    )

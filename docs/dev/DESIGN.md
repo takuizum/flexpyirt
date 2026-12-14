@@ -23,7 +23,8 @@ English | [日本語](DESIGN.ja.md)
 ### Non-goals (at least for v1)
 - Covering every feature of R `mirt`. MCEM, CDM and CAT are out of scope (exploratory MIRT,
   including six or more factors through adaptive QMC: §41; MH-RM as a second, stochastic
-  estimator: §42; Bayesian estimation by Gibbs sampling, experimental: §43).
+  estimator: §42; Bayesian estimation by Gibbs sampling, experimental: §43; stochastic
+  optimisation with MALA and minibatches: §46).
 - Reproducing R's `mirt.model` string syntax.
 - Beating mirt (C++) on speed for its own sake. Small problems may lose to jit compilation time.
   The selling points are "verified correctness" and "differentiable, extensible".
@@ -8970,6 +8971,300 @@ existing quadrature grid.
    (their Japanese versions are read on GitHub, where the build does not run). The language
    switcher line of the English pages still links to `X.ja.md`.
 
+## 46. Stochastic optimisation with MALA and minibatches (SOMALA / D-SOMALA)
+
+1. **Scope (decision, 2026-12-14).** The two strategies of Oka, Chen & Moustaki (2025,
+   arXiv:2406.09311v3) are added as a stochastic estimator that reaches the same marginal maximum
+   likelihood estimate as MH-RM (§42). (a) The sampler of the person traits changes from random-walk
+   Metropolis to the Metropolis-adjusted Langevin algorithm (MALA; Roberts & Tweedie, 1996).
+   (b) The parameter update uses the stochastic gradient of a minibatch of persons (the paper's
+   D-SOMALA, "doubly stochastic"). The reasons: (i) MALA proposes along the gradient of the
+   posterior, so it mixes better than a random walk as the number of factors grows (Roberts &
+   Rosenthal, 1998); (ii) with a minibatch one update costs in proportion to $n$ instead of $N$, so
+   a large $N$ buys more updates for the same work. The target is what MH-RM already covers,
+   many-factor models without nodes (§42.1 (b)); BA-EM and the deterministic paths of §41.11 do not
+   change (no minibatch in BA-EM, item 11). Three stages:
+   - **Stage 1:** a sampler option of MH-RM, `MHRM(sampler="mala")`. The update rule stays that of
+     §42.3, so the fixed point and the validation are those of §42 and the sampler is checked on its
+     own.
+   - **Stage 2:** a new estimator, `fit(..., method=SOMALA(...), key=)`: stochastic gradient
+     updates with a diagonal preconditioner, minibatches and Polyak–Ruppert averaging. `batch_size=None` uses every person
+     (the paper's SOMALA); an integer gives D-SOMALA.
+   - **Stage 3:** Louis standard errors, the result (log-likelihood on a quadrature, reflection,
+     JSON, summary) and validation (V97).
+   The models are those of §42.1 (normal latent distribution; 2PL, GRM, GPCM; confirmatory and
+   exploratory; multiple groups), and the same settings raise `SpecificationError` (`check_mhrm` is
+   shared). `bootstrap()` and `profile_ci()` of a SOMALA fit raise `SpecificationError` in the first
+   version (to be added later in the form of §42.9).
+2. **The MALA kernel.** Let $\ell_i(\boldsymbol\theta)=\sum_j\log P_j(y_{ij}\mid\boldsymbol\theta;
+   \boldsymbol\eta)+\log\phi(\boldsymbol\theta;\boldsymbol\mu,\boldsymbol\Sigma)$ be person $i$'s
+   complete-data log-likelihood (one term of the sum in §42.2). The proposal is the Euler–Maruyama
+   discretisation of the Langevin diffusion $d\boldsymbol\theta=\nabla\ell_i\,ds+\sqrt2\,d\mathbf B$:
+   $$\boldsymbol\theta^*=\boldsymbol\theta+h\,\nabla\ell_i(\boldsymbol\theta)+\sqrt{2h}\,\mathbf z,\qquad
+   \mathbf z\sim N(\mathbf 0,\mathbf I_D),$$
+   $$\log\alpha=\ell_i(\boldsymbol\theta^*)-\ell_i(\boldsymbol\theta)
+   -\frac{\lVert\boldsymbol\theta-\boldsymbol\theta^*-h\nabla\ell_i(\boldsymbol\theta^*)\rVert^2}{4h}
+   +\frac{\lVert\boldsymbol\theta^*-\boldsymbol\theta-h\nabla\ell_i(\boldsymbol\theta)\rVert^2}{4h},$$
+   accepted with probability $\min(1,\alpha)$ (equations 14–17 of the paper, with $U_i=-\ell_i$). The
+   proposal is not symmetric, so the ratio of the proposal densities is needed. Persons are
+   independent given $\boldsymbol\eta$, so row $i$ of $\nabla_{\boldsymbol\theta}\sum_i\ell_i$ is
+   $\nabla\ell_i(\boldsymbol\theta_i)$ and one `jax.value_and_grad` gives every person's. A step
+   costs one evaluation at the proposal (the value and gradient at the current point are carried). A
+   proposal with a non-finite $\ell_i(\boldsymbol\theta^*)$ or gradient is rejected. The function has
+   the arguments and return values of `_metropolis`, so it drops into the cycle and the Louis stage
+   of §42.
+3. **The step size $h$.** One value for all persons. It starts at 0.1 and is tuned by
+   $h\leftarrow h\exp(a-a^*)$ during the warm-up (50 steps under the starting values) and the
+   burn-in (the rule of the proposal scale in §42.3), and in the main stage it keeps being tuned
+   with the decaying gain, $h\leftarrow h\exp\{\gamma_t(a-a^*)\}$ (a diminishing adaptation).
+   $a^*$ is `target_acceptance`, 0.574 by default for MALA (the asymptotically optimal acceptance
+   rate of Roberts & Rosenthal, 1998). `step_size=` fixes the value without tuning. The main
+   stage is tuned because the posteriors narrow as the loadings grow after the burn-in, and with
+   a fixed $h$ the acceptance kept falling (30 factors and 30,000 persons of IPIP-NEO-300: 0.574,
+   then 0.32 at epoch 300 and 0.24 at epoch 650). **Difference from the paper:** the paper runs
+   500 epochs for each of $\{0.01,0.05,0.1,0.2\}$, picks by the complete-data log-likelihood of
+   the last 50 epochs and keeps the value fixed (0.01 for IPIP; a rejection rate below 0.8 is
+   required). That costs four fits and the criterion is not tied directly to the accuracy of the
+   estimate, so it is not used.
+4. **Minibatch stochastic gradient and update (stage 2).** For a batch $S$ of size $n$, only the
+   persons in $S$ take `n_steps` MALA steps (default 1, as in the paper); the other persons'
+   $\boldsymbol\theta_i$ stay. By Fisher's identity (§42.2), under exact posterior draws
+   $$\mathbf g_S=\frac1n\sum_{i\in S}\nabla_{\boldsymbol\eta}\ell_i(\boldsymbol\theta_i;\boldsymbol\eta)$$
+   is an unbiased estimator of the per-person marginal score $N^{-1}\nabla\ell(\boldsymbol\eta)$. With
+   $B=\lfloor N/n\rfloor$ batches per epoch, the update is
+   $$\boldsymbol\eta\leftarrow\boldsymbol\eta+\frac{\gamma_t}{B}\operatorname{clip}\big(\mathbf g_S\oslash
+   \mathbf c,\pm1\big),\qquad\gamma_t=g_1\,t^{-g_2},$$
+   with $(g_1,g_2)=$ `gain` $=(1,0.51)$ (the paper's value, after Zhang & Chen, 2022; an exponent in
+   $(\tfrac12,1]$ meets the Robbins–Monro conditions). $t$ counts **epochs** and $\gamma_t$ is
+   constant within an epoch (as in the paper). $\mathbf c$ is a running diagonal of the
+   complete-data information per person ($c_k=-n^{-1}\sum_i\partial^2\ell_i/\partial\eta_k^2$, the
+   diagonal of `complete_derivatives` of §42.2), floored at $10^{-2}$. It is computed once on all
+   persons after the warm-up and moved at the end of each epoch towards the value $\mathbf c_S$ of
+   that epoch's last batch by $\mathbf c\leftarrow\mathbf c+\gamma_t(\mathbf c_S-\mathbf c)$ (constant
+   within an epoch; the extra cost is the Hessian of one batch per epoch). The elementwise clipping
+   is that of stage I in §42.3. No matrix Hessian is used. **Differences from the paper (three,
+   each decided from measurements on 2026-12-14; the two-factor 2PL of V74a, $N=2000$):**
+   - *The mean, not the sum.* The paper's pseudocode multiplies $\gamma_t$ into the summed gradient
+     $\frac Nn\sum_{i\in S}$, which makes the step proportional to $N$. The paper's Julia code
+     (OSF) uses the mean, at least in the covariance update (item 14).
+   - *A diagonal preconditioner.* The paper's D-SOMALA has $\mathbf D=\mathbf I$. The mean gradient
+     without a preconditioner was too slow: with all persons ($B=1$) the largest error was still
+     0.19 after 1000 epochs, and $n=500$ needed about 400 epochs to come within 0.025. Dividing by
+     $\mathbf c$ makes $\gamma_t=1$ one diagonal Newton step on the complete-data likelihood, and
+     the first window (50 epochs) is within 0.03–0.05. Unlike the quasi-Newton update the paper
+     found unstable (Zhang & Chen's diagonal approximation of the marginal Hessian, updated at
+     every batch), $\mathbf c$ is the complete-data information (positive for 2PL, GRM and GPCM)
+     and moves once per epoch.
+   - *The gain divided by $B$.* With the preconditioner and $\gamma_t$ on every update, an epoch
+     moves $B\gamma_t$ Newton steps while each person's $\boldsymbol\theta_i$ advances one step, so
+     the iterates chase the current draws and the noise grows ($n=100$: errors of the 50-epoch
+     window means up to 0.04–0.13). Dividing by $B$ makes the gains of an epoch add up to
+     $\gamma_t$, and the error of 100-epoch means became 0.1–0.2 SE (RMS) whatever $n$. In this
+     implementation a minibatch therefore does not speed up convergence per epoch (each update
+     only uses fresh draws). The paper's advantage, "$N/n$ updates for the same work", is about
+     first-order updates without a preconditioner; the speed at large $N$ is measured in (g).
+5. **The epoch kernel.** One epoch is a random permutation of the persons cut into
+   $B=\lfloor N/n\rfloor$ batches (the remaining $N\bmod n$ persons are not used in that epoch; the
+   permutation is redrawn every epoch). The permutation is an array $(B,n)$ run by `lax.scan`, so
+   shapes are static and one jit-compiled kernel advances one epoch. A batch is the `_Static` with
+   the rows of `y` and `group` taken out (`dataclasses.replace`), so `_person_logjoint` of §42 is
+   used as is. $\mathbf g_S$ is one `jax.grad` of the batch mean in $\boldsymbol\eta$. The updated
+   $\boldsymbol\theta_S$ is written back into the full array. Besides the last $\boldsymbol\eta$ the
+   kernel returns the mean of the values after the $B$ updates of the epoch (for the average of
+   item 7). `batch_size=None` means $n=N$, one update per epoch. The Python loop runs over epochs
+   and decides convergence (the form of the implementation in §42.3).
+   - **How the batches are drawn (decided 2026-12-14).** The indices $(B,n)$ come from a
+     function of their own, `draw_batches`, chosen by the setting `batch_sampling`.
+     `"permutation"` (the default) is the cut permutation above. `"independent"` draws, as the
+     paper's code does, each batch afresh: $n$ of all $N$ persons without replacement (no
+     duplicates within a batch; within an epoch a person may be in several batches or in none;
+     $B=\lfloor N/n\rfloor$ and the gain $\gamma_t/B$ are the same). With `"independent"` the
+     gradient of every update is unbiased given the history (the noise is a martingale
+     difference), so Robbins–Monro theory applies as it is. A cut permutation is not unbiased
+     within an epoch (convergence rests on results for random reshuffling), but every person's
+     chain advances once per epoch. The default stays the permutation because all comparisons
+     so far (V97) were measured with it. Measured (two-factor 2PL, $N=2000$, $n=250$, the same
+     key): the two estimates differ by at most 0.015 and the log-likelihoods by 0.04. No
+     comparison in high dimensions yet (item 10). The JSON key is `batch_sampling` (schema 19).
+6. **Constraints.** $\boldsymbol\eta$ is that of §42 (means, variances and correlations, with the
+   bounds of the table).
+   - **Correlations (decided 2026-12-14, following the paper's method).** In a group whose
+     correlations are all free, the proposed change
+     $\boldsymbol\Delta=\mathbf R^{\text{target}}-\mathbf R$ is moved to the Cholesky factor
+     ($\mathbf R=\mathbf B\mathbf B^\top$, $\mathbf B$ lower triangular with unit rows) and the
+     rows are normalised again:
+     $$\mathbf B^*=\mathbf B+\mathbf B\,\Phi(\mathbf B^{-1}\boldsymbol\Delta\mathbf B^{-\top}),\qquad
+     \mathbf R^{\text{new}}=\tilde{\mathbf B}\tilde{\mathbf B}^\top .$$
+     $\Phi$ keeps the strictly lower triangle and half the diagonal ($\mathbf B\Phi(\cdot)$ is the
+     lower-triangular solution of $\mathrm d\mathbf B\,\mathbf B^\top+\mathbf B\,\mathrm d\mathbf
+     B^\top=\boldsymbol\Delta$), and $\tilde{\mathbf B}$ is $\mathbf B^*$ with its rows scaled to
+     unit length. $\mathbf R^{\text{new}}$ is a correlation matrix whatever the step and equals
+     $\mathbf R+\boldsymbol\Delta$ to first order (the error is quadratic in the step). The
+     paper and its code (`DSOMALA_CONFM2PL.jl` on OSF) update $\mathbf B$ by its own gradient and
+     normalise the rows. Here the step is decided in the space of the correlations and then moved
+     to $\mathbf B$, so that the parametrisation of $\boldsymbol\eta$, the preconditioner and the
+     Louis standard errors are shared with §42. A group with a fixed correlation (exploratory
+     models, `correlated=False`, single fixed correlations) is left out: its step is unchanged.
+   - **The rest.** Bounds, positive variances and a finite $\sum_{i\in S}\ell_i$ are judged on
+     the batch; a step that fails is halved up to 10 times and otherwise skipped, as in §42.3.
+     No step was halved in the cases of V97.
+7. **Stages and the final estimate.**
+   - **Warm-up:** from $\boldsymbol\theta_i=\mathbf 0$, 50 steps for every person under the
+     starting values (as in §42.3).
+   - **Burn-in** (`n_burn_in` epochs, default 50): updates while $h$ is tuned; not averaged.
+   - **Main stage** (at most `max_epochs`, default 2000): $h$ tuned with the decaying gain
+     (item 3). The $t$ of $\gamma_t$ counts
+     on from the burn-in.
+   - **The final estimate** is the Polyak–Ruppert average (Polyak & Juditsky, 1992; Ruppert,
+     1988): the mean of $\boldsymbol\eta$ after **every update** of the last `n_average` epochs
+     (by default the windows the stopping rule needs, `window * n_consecutive` = 500 as in the
+     paper; the mean of the epoch means). The slow decay of the exponent
+     0.51 goes together with averaging (the last iterate alone is noisy). The feasible set of
+     $\boldsymbol\eta$ (bounds, correlation matrices, ordered GRM thresholds) is convex, so the
+     average is feasible.
+   - **Convergence** (the rule of the paper's supplement A.4): $\boldsymbol\eta$ is averaged over
+     non-overlapping windows of `window` epochs (default 50), and the fit stops when the largest
+     absolute difference between the means of adjacent windows has been below `tol` (default
+     0.05, the value of the paper's application) `n_consecutive` times in a row (default 10, as in
+     the paper; 3 until 2026-12-14). Otherwise a `ConvergenceWarning`. `tol` is of the size of the Monte Carlo
+     noise of the iterates; the accuracy of the estimate comes from the length of the average.
+     Measured (2026-12-14, $N=2000$): differences of window means 0.02–0.08, 250–700 epochs to
+     convergence (V96c). An absolute `tol` is hard to reach when $N$ is small and the noise large
+     (a rule relative to the standard errors: item 10).
+   - **Determinism** is that of §42.3 (`key=` is required; the permutations, proposals and
+     acceptances all come from its splits).
+8. **Standard errors, log-likelihood and the result (stage 3).** §42.4–42.6 apply as they are
+   (`_mhrm.finish` is shared).
+   - `se="louis"`: with the estimate fixed, every person is advanced by MALA and the formula of
+     §42.4 is used (5 steps per cycle). The averaged estimate differs from the last iterate, and
+     persons outside the recent batches hold draws under older parameters, so every person first
+     takes 50 steps under the estimate. **Difference from the paper:** equation (31) of the paper
+     averages the outer product of a single draw's score, $\nabla\log f_i\,\nabla\log f_i^\top$, in
+     place of $E[\nabla\log f_i]E[\nabla\log f_i]^\top$. That is too large by the posterior
+     covariance of the score (standard errors come out too small), so it is not used.
+   - `loglik` is chosen by a setting (item 13): not evaluated (the default of `SOMALA`), one
+     deterministic evaluation on the result's quadrature (§42.5), or importance sampling.
+   - `_method` is the `SOMALA` object (JSON type `"SOMALA"`, schema 19; older files are still
+     read). `MHRM` gains `sampler` (a file up to schema 18 reads as `"random_walk"`). `history` is per
+     epoch, with `stage` (1 burn-in, 2 main), `gain`, `acceptance`, `step_size`, `complete_loglik`
+     (per person, the mean over batches) and `safeguard`. The reflection of exploratory models is
+     that of §42.6. `summary()` names SOMALA in its convergence line.
+9. **Validation (V97).** mirt has neither MALA nor minibatches, so the **estimates** are compared,
+   not the algorithm (the maximum likelihood estimate is the same; the structure follows §42.7).
+   The numbers are in VALIDATION.md under V97 (measured 2026-12-14).
+   - (a) Kernel: one step follows the formulas (the proposal, and $\log\alpha$ written with
+     scipy's normal densities; a vanishing $h$ is always accepted). With $\boldsymbol\eta$ fixed,
+     the posterior mean and SD of $\boldsymbol\theta_i$ under MALA agree with the EAP and its SE on
+     a tensor grid within Monte Carlo error (two-factor 2PL and GRM).
+   - (b) Stage 1: on the model of V74a, `MHRM(sampler="mala")` agrees with BA-EM on the tensor
+     grid within the tolerances of V74a; Louis standard errors against Oakes.
+   - (c) Stage 2: for a two-factor confirmatory 2PL and GRM, `SOMALA()` and
+     `SOMALA(batch_size=500)` agree with BA-EM.
+   - (d) Exact decomposition: the six-factor independent-cluster 2PL of V78a against the
+     separate unidimensional fits (the tolerances of V74b).
+   - (e) mirt: the existing references of V74c (three correlated factors, confirmatory GRM; mirt
+     EM and its Oakes standard errors) and V78c (six-factor exploratory 2PL), with their
+     tolerances. No new R script is needed.
+   - (f) Unit tests: the batch gradient equals the mean of the per-person scores; an epoch equals
+     its updates composed by hand; an infeasible step is halved; the same key gives the same fit;
+     the JSON round trip and the older schema; specification errors.
+   - (g) Speed (`validation/simulation/`; a measurement, not a reference check; **not done
+     yet**): error against elapsed time for MH-RM, `MHRM(sampler="mala")`, SOMALA and D-SOMALA
+     while the number of factors and $N$ vary, to see whether the paper's claims reproduce (MALA
+     faster in higher dimensions; minibatches slightly less accurate at the end in the
+     low-dimensional M2PL). User-facing documents say nothing about speed before this measurement.
+10. **To be decided after measurement (open).**
+    - The default of `batch_sampling` (a cut permutation or a fresh draw per update; not yet
+      compared with 30 factors) and starting values from sum scores (item 14).
+    - Speed, (g); in particular whether a minibatch keeps an advantage at large $N$ in this
+      implementation, which divides the gain by $B$. If not, drop `batch_size`, or divide by $B$
+      only after the burn-in.
+    - A stopping rule relative to the standard errors (differences of window means divided by
+      $1/\sqrt{N c_k}$); an absolute `tol` depends on $N$.
+    - The defaults of `n_steps` and of `n_mh_steps` for `MHRM(sampler="mala")` (5 for the random
+      walk; a MALA step costs about twice as much; on V74a two steps were as accurate as five).
+      `batch_size` gets no integer default.
+    - Whether the floor $10^{-2}$ is right for parameters whose $\mathbf c$ is not positive
+      (variances and correlations far from the optimum).
+11. **No minibatch in BA-EM (decision, 2026-12-14).** In BA-EM only the E-step scales with $N$,
+    and the bottleneck is the number of nodes. A stochastic minibatch EM loses the monotone
+    likelihood, the strict convergence test, SQUAREM / Anderson acceleration, the Oakes standard
+    errors and the many-digit agreement with mirt. SOMALA estimates carry Monte Carlo error anyway,
+    so the same trade pays there.
+12. **Order of work.** (1) The MALA kernel and (a); (2) `MHRM(sampler="mala")` and (b); (3) the
+    epoch kernel and (f); (4) the estimation loop and (c); (5) Louis standard errors and the
+    result; (6) (d), (e), (g).
+13. **The log-likelihood of the result (decided 2026-12-14).** The evaluation on the quadrature
+    of §42.5 is far heavier than the fit itself when the factors and the persons are many. On
+    IPIP-NEO-300 (30 factors, 30,000 persons; an experiment with the cap lifted) the optimisation
+    took 320 seconds and the adaptive-QMC evaluation had not finished after 10 more minutes (a
+    Newton search per person, and nodes $N\times Q\times D$ of about 15 GB with 2048 points). The
+    setting `loglik` (of both `MHRM` and `SOMALA`) chooses.
+    - `None`: not evaluated. `loglik`, `aic` and `bic` are NaN, `summary()` says "not evaluated"
+      and `compare_fits()` raises `SpecificationError`. The result's quadrature is still resolved,
+      so scoring and the like work. **The default of `SOMALA`** (it is for large problems).
+    - `"quadrature"`: §42.5 as it is. **The default of `MHRM`** (it reports a log-likelihood as
+      mirt does; V74 compares this value).
+    - `"importance"`: importance sampling with `n_loglik_points` draws (default 1000). The
+      proposal of person $i$ is $q_i=N(\mathbf m_i,s^2\mathbf S_i)$: $\mathbf m_i$ is the mean of
+      the person's chain over 100 further cycles at the estimate,
+      $\mathbf S_i=[-\nabla^2_{\boldsymbol\theta}\ell_i(\mathbf m_i)]^{-1}$ the Laplace covariance
+      there (Hessian-vector products in the $D$ directions; the latent covariance where it is not
+      positive definite) and $s=1.1$. From the weights
+      $w_{iq}=\exp\ell_i(\boldsymbol\theta_{iq})/q_i(\boldsymbol\theta_{iq})$ of $Q$ independent
+      draws per person,
+      $$\log\hat L=\sum_i\Big[\log\bar w_i+\frac{\widehat{cv}_i^2}{2Q}\Big],\qquad
+      \widehat{se}^2=\sum_i\frac{\widehat{cv}_i^2}{Q},\qquad
+      \widehat{cv}_i^2=\frac{\overline{w_i^2}}{\bar w_i^2}-1 .$$
+      $\bar w_i$ is unbiased for $L_i$ whatever the proposal (Geweke, 1989); the second term
+      removes the leading bias of its logarithm, $-cv_i^2/(2Q)$ (it is summed over the persons, so
+      without the correction the estimate is low in proportion to $N/Q$). The chain only places
+      the proposal, so its Monte Carlo error changes the efficiency and not the target. The
+      draws are evaluated one at a time for all persons, so memory is $N\times D$. When
+      $\widehat{se}>1$ a `FlexpyirtWarning` reports it with the smallest effective sample size
+      ($Q/(1+\widehat{cv}_i^2)$; Kong, 1992).
+    - **Difference from the first proposal:** the proposal covariance is the Laplace covariance,
+      not the sample covariance of the chain. A covariance in 30 dimensions estimated from 100
+      autocorrelated draws has its small eigenvalues too small, which makes the weights
+      heavy-tailed. The mean comes from the chain, so no Newton search per person is needed.
+    - **Measured (2026-12-14):** two factors ($N=2000$, difference from BA-EM on the product
+      grid, $Q=1000$): 2PL $-0.55$ to $+0.07$ ($\widehat{se}$ 0.37), GRM $-0.55$ to $-0.01$
+      (0.32), smallest effective sample size 545–801. Thirty factors (3,000 persons of
+      IPIP-NEO-300, $Q=1000$): $\widehat{se}$ 2.7, smallest effective sample size 75, about 13
+      seconds with the chain (8 cores). With $s$ = 1.0, 1.05, 1.1, 1.2: $\widehat{se}$ 2.6, 2.4,
+      2.7, 4.4 and smallest effective sample size 10, 30, 75, 32. With 400 cycles of the chain
+      $\widehat{se}$ is 1.9. There is no reference to check 30 dimensions against (no quadrature
+      runs), so the 30-factor numbers are the estimator's own reported error, not its accuracy.
+    - Lazy evaluation (on first access) is not adopted: `FitResult` is a frozen dataclass without
+      the data, and `"importance"` needs the chains. Skipping the inner product for items of a
+      simple structure is not added either (the owner's decision).
+14. **Comparison with the paper's code (`DSOMALA_CONFM2PL.jl` and `real data analysis.jl` on OSF,
+    read 2026-12-14).** `M2PL_functions.jl`, which defines the gradients and the gain, is not on
+    OSF.
+    - *The scale of the gradient.* The covariance update uses the batch mean
+      $n^{-1}\sum_{i\in S}\boldsymbol\theta_i\boldsymbol\theta_i^\top$, so the factor $N/n$ of the
+      pseudocode does not seem to be there (not checked for the item side). The same direction as
+      the mean of item 4.
+    - *Preconditioner and gain.* None; the step of the correlations alone is scaled by 0.1, and
+      $\gamma_t$ is used as it is at every batch of an epoch. With 30,000 persons and $n=1000$
+      that is 30 updates per epoch and 45,000 over 500 tuning and 1000 estimation epochs. With few
+      persons the updates are too few (the measurements of item 4), so this is not adopted.
+    - *Batches.* Each update draws $n$ of all persons afresh (about $e^{-1}$ of the persons are
+      never drawn in an epoch). The noise is then a martingale difference and Robbins–Monro
+      theory applies as it is. Here a permutation is cut (item 5: every person advances once per
+      epoch; convergence rests on results for random reshuffling). `batch_sampling` chooses (item 5).
+    - *$h$.* Chosen from four candidates and fixed (item 3).
+    - *Starting values.* $\boldsymbol\theta_i$ standardised sum scores per factor, loadings 1,
+      intercepts 0, correlations those of $\boldsymbol\theta$. Here $\boldsymbol\theta_i=\mathbf 0$
+      and 50 steps under the library's starting values (open, item 10).
+    - *Convergence.* Windows of 50, differences at most 0.05 ten times in a row (ten here too
+      since 2026-12-14, with an average over 500 epochs; item 7). The real-data script on OSF,
+      however, runs a fixed 1500 epochs without the rule and writes the last iterate, and its
+      argument names do not match the function (it does not seem to be the version of the text).
+    - *Log-likelihood.* Self-normalised importance sampling with a normal proposal fitted to the
+      last 50 draws, 20,000 points (item 13 differs in the proposal covariance and the bias
+      correction).
+
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
@@ -9022,6 +9317,7 @@ existing quadrature grid.
 - Erosheva, E. A., & Curtis, S. M. (2017). Dealing with reflection invariance in Bayesian factor analysis. *Psychometrika*, 82(2), 295–307.
 - Fox, J.-P., & Glas, C. A. W. (2001). Bayesian estimation of a multilevel IRT model using Gibbs sampling. *Psychometrika*, 66(2), 271–288.
 - Barnard, J., McCulloch, R., & Meng, X.-L. (2000). Modeling covariance matrices in terms of standard deviations and correlations, with application to shrinkage. *Statistica Sinica*, 10(4), 1281–1311.
+- Geweke, J. (1989). Bayesian inference in econometric models using Monte Carlo integration. *Econometrica*, 57(6), 1317–1339.
 - Geweke, J., & Zhou, G. (1996). Measuring the pricing error of the arbitrage pricing theory. *Review of Financial Studies*, 9(2), 557–587.
 - Imai, K., & van Dyk, D. A. (2005). A Bayesian analysis of the multinomial probit model using marginal data augmentation. *Journal of Econometrics*, 124(2), 311–334.
 - Joe, H. (2006). Generating random correlation matrices based on partial correlations. *Journal of Multivariate Analysis*, 97(10), 2177–2189.
@@ -9060,6 +9356,7 @@ existing quadrature grid.
 - von Davier, M., Gonzalez, E., & Mislevy, R. J. (2009). What are plausible values and why are they useful? *IERI Monograph Series*, 2, 9–36.
 - Davison, A. C., & Hinkley, D. V. (1997). *Bootstrap Methods and Their Application*. Cambridge University Press.
 - De Boeck, P., & Wilson, M. (Eds.). (2004). *Explanatory Item Response Models: A Generalized Linear and Nonlinear Approach*. Springer.
+- De Bortoli, V., Durmus, A., Pereyra, M., & Vidal, A. F. (2021). Efficient stochastic optimisation by unadjusted Langevin Monte Carlo: Application to maximum marginal likelihood and empirical Bayesian estimation. *Statistics and Computing*, 31(3).
 - Devroye, L. (1986). *Non-Uniform Random Variate Generation*. Springer.
 - Drasgow, F., & Lissak, R. I. (1983). Modified parallel analysis: A procedure for examining the latent dimensionality of dichotomously scored item responses. *Journal of Applied Psychology*, 68(3), 363–373.
 - Drasgow, F., Levine, M. V., & Williams, E. A. (1985). Appropriateness measurement with polychotomous item response models and standardized indices. *British Journal of Mathematical and Statistical Psychology*, 38(1), 67–86.
@@ -9109,6 +9406,7 @@ existing quadrature grid.
 - Kim, S. (2006). A comparative study of IRT fixed parameter calibration methods. *Journal of Educational Measurement*, 43, 355–381.
 - Kim, S., & Lee, W.-C. (2006). An extension of four IRT linking methods for mixed-format tests. *Journal of Educational Measurement*, 43(3), 193–213.
 - Köhler, C., Robitzsch, A., & Hartig, J. (2020). A bias-corrected RMSD item fit statistic: An evaluation and comparison to alternatives. *Journal of Educational and Behavioral Statistics*, 45(3), 251–273.
+- Kong, A. (1992). *A note on importance sampling using standardized weights* (Technical Report 348). Department of Statistics, University of Chicago.
 - Kolen, M. J., & Brennan, R. L. (2014). *Test Equating, Scaling, and Linking: Methods and Practices* (3rd ed.). Springer.
 - Kopf, J., Zeileis, A., & Strobl, C. (2015). Anchor selection strategies for DIF analysis: Review, assessment, and new approaches. *Educational and Psychological Measurement*, 75(1), 22–56.
 - Landis, J. R., Heyman, E. R., & Koch, G. G. (1978). Average partial association in three-way contingency tables: A review and discussion of alternative tests. *International Statistical Review*, 46(3), 237–254.
@@ -9149,6 +9447,7 @@ existing quadrature grid.
 - Oehlert, G. W. (1992). A note on the delta method. *The American Statistician*, 46(1), 27–29.
 - Ogasawara, H. (2001). Standard errors of item response theory equating/linking by response function methods. *Applied Psychological Measurement*, 25(1), 53–67.
 - Ogasawara, H. (2003). Asymptotic standard errors of IRT observed-score equating methods. *Psychometrika*, 68(2), 193–211.
+- Oka, M., Chen, Y., & Moustaki, I. (2025). Boosting stochastic optimisation for high-dimensional latent variable models. arXiv:2406.09311v3.
 - Olsson, U. (1979). Maximum likelihood estimation of the polychoric correlation coefficient. *Psychometrika*, 44(4), 443–460.
 - Orlando, M., & Thissen, D. (2000). Likelihood-based item-fit indices for dichotomous item response theory models. *Applied Psychological Measurement*, 24(1), 50–64.
 - Orlando, M., & Thissen, D. (2003). Further investigation of the performance of S-X2: An item fit index for use with dichotomous item response theory models. *Applied Psychological Measurement*, 27(4), 289–298.
@@ -9158,6 +9457,7 @@ existing quadrature grid.
 - Penfield, R. D., & Algina, J. (2003). Applying the Liu–Agresti estimator of the cumulative common odds ratio to DIF detection in polytomous items. *Journal of Educational Measurement*, 40(4), 353–370.
 - Phillips, A., & Holland, P. W. (1987). Estimators of the variance of the Mantel–Haenszel log-odds-ratio estimate. *Biometrics*, 43(2), 425–431.
 - Plackett, R. L. (1954). A reduction formula for normal multivariate integrals. *Biometrika*, 41(3–4), 351–360.
+- Polyak, B. T., & Juditsky, A. B. (1992). Acceleration of stochastic approximation by averaging. *SIAM Journal on Control and Optimization*, 30(4), 838–855.
 - Press, W. H., Teukolsky, S. A., Vetterling, W. T., & Flannery, B. P. (2007). *Numerical Recipes: The Art of Scientific Computing* (3rd ed.). Cambridge University Press.
 - Ramsay, J. O. (1991). Kernel smoothing approaches to nonparametric item characteristic curve estimation. *Psychometrika*, 56(4), 611–630.
 - Rao, C. R. (1948). Large sample tests of statistical hypotheses concerning several parameters with applications to problems of estimation. *Mathematical Proceedings of the Cambridge Philosophical Society*, 44(1), 50–57.
@@ -9166,11 +9466,14 @@ existing quadrature grid.
 - Revelle, W. (2024). *psych: Procedures for psychological, psychometric, and personality research* (R package). Northwestern University.
 - Roberts, J. S., Donoghue, J. R., & Laughlin, J. E. (2000). A general item response theory model for unfolding unidimensional polytomous responses. *Applied Psychological Measurement*, 24(1), 3–32.
 - Robbins, H., & Monro, S. (1951). A stochastic approximation method. *Annals of Mathematical Statistics*, 22(3), 400–407.
+- Roberts, G. O., & Rosenthal, J. S. (1998). Optimal scaling of discrete approximations to Langevin diffusions. *JRSS B*, 60(1), 255–268.
+- Roberts, G. O., & Tweedie, R. L. (1996). Exponential convergence of Langevin distributions and their discrete approximations. *Bernoulli*, 2(4), 341–363.
 - Robins, J., Breslow, N., & Greenland, S. (1986). Estimators of the Mantel–Haenszel variance consistent in both sparse data and large-strata limiting models. *Biometrics*, 42(2), 311–323.
 - Rodriguez, A., Reise, S. P., & Haviland, M. G. (2016). Evaluating bifactor models: Calculating and interpreting statistical indices. *Psychological Methods*, 21(2), 137–150.
 - Rost, J. (1990). Rasch models in latent classes: An integration of two approaches to item analysis. *Applied Psychological Measurement*, 14(3), 271–282.
 - Rudner, L. M. (2001). Computing the expected proportions of misclassified examinees. *Practical Assessment, Research, and Evaluation*, 7, Article 14.
 - Rudner, L. M. (2005). Expected classification accuracy. *Practical Assessment, Research, and Evaluation*, 10, Article 13.
+- Ruppert, D. (1988). Efficient estimations from a slowly convergent Robbins–Monro process (Technical Report No. 781). School of Operations Research and Industrial Engineering, Cornell University.
 - Ruscio, J., & Kaczetow, W. (2008). Simulating multivariate nonnormal data using an iterative algorithm. *Multivariate Behavioral Research*, 43(3), 355–381.
 - Ruscio, J., & Roche, B. (2012). Determining the number of factors to retain in an exploratory factor analysis using comparison data of known factorial structure. *Psychological Assessment*, 24(2), 282–292.
 - Samejima, F. (1969). Estimation of latent ability using a response pattern of graded scores. *Psychometrika Monograph*, 17.
@@ -9219,6 +9522,7 @@ existing quadrature grid.
 - Zhang, D., & Davidian, M. (2001). Linear mixed models with flexible distributions of random effects for longitudinal data. *Biometrics*, 57, 795–802.
 - Zhang, J. (2007). Conditional covariance theory and DETECT for polytomous items. *Psychometrika*, 72(1), 69–91.
 - Zhang, J., & Stout, W. (1999). The theoretical DETECT index of dimensionality and its application to approximate simple structure. *Psychometrika*, 64(2), 213–249.
+- Zhang, S., & Chen, Y. (2022). Computation for latent variable model estimation: A unified stochastic proximal framework. *Psychometrika*, 87(4), 1473–1502.
 - Zheng, C., Meng, X., Guo, S., & Liu, Z. (2018). Expectation-maximization-maximization: A feasible MLE algorithm for the three-parameter logistic model based on a mixture modeling reformulation. *Frontiers in Psychology*, 8, 2302. https://doi.org/10.3389/fpsyg.2017.02302
 - Zieky, M. (1993). Practical questions in the use of DIF statistics in test development. In P. W. Holland & H. Wainer (Eds.), *Differential Item Functioning* (pp. 337–347). Erlbaum.
 - Zumbo, B. D. (1999). *A Handbook on the Theory and Methods of Differential Item Functioning (DIF): Logistic Regression Modeling as a Unitary Framework for Binary and Likert-Type (Ordinal) Item Scores*. Directorate of Human Resources Research and Evaluation, Department of National Defense (Canada).
