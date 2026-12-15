@@ -9206,8 +9206,10 @@ existing quadrature grid.
         $\boldsymbol\eta\leftarrow\boldsymbol\eta+\operatorname{clip}(\mathbf C^{-1}\mathbf g,\pm1)$
         on all persons, with $\mathbf g$, $\mathbf C$, the retraction and the halving of items 4
         and 6: the complete-data maximum-likelihood estimate given the scores, for the item
-        parameters and the latent distribution alike (the correlations end near those of the
-        scores).
+        parameters and the latent distribution alike (the correlations end at those of the
+        scores). Twenty-five steps are not run to convergence: on eight factors and 500 persons
+        the next step is 0.005 at most (items with intercepts beyond 3), and halves every 5
+        steps. A start needs no more.
      3. The chains start at the scores. If a score has no variance, or the result is not finite
         or not feasible, the library's starting values and $\boldsymbol\theta_i=\mathbf 0$ are
         used.

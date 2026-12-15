@@ -6972,7 +6972,8 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
      2. *パラメータ。* $\boldsymbol\theta_i$ を得点に固定して、全受検者で
         $\boldsymbol\eta\leftarrow\boldsymbol\eta+\operatorname{clip}(\mathbf C^{-1}\mathbf g,\pm1)$ を 25 歩。
         $\mathbf g$、$\mathbf C$、引き戻し、半減は項目 4 と 6 のもの。得点を所与とした完全データの最尤推定値で、
-        項目パラメータも潜在分布も同じ扱い（相関は得点の相関の近くになる）。
+        項目パラメータも潜在分布も同じ扱い（相関は得点の相関になる）。25 歩は収束までは回さない。8 因子・500 人で
+        次のステップは最大 0.005（切片が 3 を超える項目）で、5 歩ごとに半分になる。初期値としてはこれで足りる。
      3. 連鎖は得点から始める。得点の分散が 0 のとき、または結果が有限でないか実行可能でないときは、ライブラリの初期値と
         $\boldsymbol\theta_i=\mathbf 0$ を使う。
 
