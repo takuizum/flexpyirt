@@ -210,9 +210,12 @@ def test_batch_gradient_is_the_mean_of_the_person_scores() -> None:
     scores = _mhrm.person_scores(st, theta, eta)
     np.testing.assert_allclose(grad, scores.mean(axis=0), atol=1e-10)
     assert float(value) == pytest.approx(float(jnp.mean(_mhrm._person_logjoint(st, theta, eta))))
-    # The curvature is the diagonal of the complete-data information per person.
+    # The curvature is the complete-data information per person: its diagonal, and the whole
+    # block of the latent distribution (here one correlation, so the block is its diagonal).
     _, _, neg_hess = _mhrm.complete_derivatives(st, theta, eta)
-    np.testing.assert_allclose(_somala.curvature(st, theta, eta), np.diag(neg_hess) / 120)
+    np.testing.assert_allclose(
+        _somala.curvature(st, theta, eta), np.diag(np.diag(neg_hess)) / 120, atol=1e-14
+    )
 
 
 @pytest.mark.slow
@@ -235,12 +238,12 @@ def test_an_epoch_is_its_updates_in_turn() -> None:
     order = np.asarray(jax.random.permutation(k_order, 130))[:120].reshape(2, 60)
     keys = jax.random.split(k_draw, 2)
     par, th, iterates = eta, theta, []
-    curv = jnp.maximum(precond, 1e-2)
+    scale = _somala.scaled_direction(st, precond)
     for rows, k in zip(order, keys, strict=True):
         batch = replace(st, y=st.y[rows], group=st.group[rows])
         drawn, _, _ = _mhrm._mala(batch, k, th[rows], par, h, no, 0.574, 1)
         _, grad = _somala.batch_gradient(batch, drawn, par)
-        target = par + (gain / 2) * jnp.clip(grad / curv, -1.0, 1.0)
+        target = par + (gain / 2) * jnp.clip(scale(grad), -1.0, 1.0)
         par = _somala.retract_correlations(st.latent, par, target)
         th = th.at[rows].set(drawn)
         iterates.append(par)
@@ -273,7 +276,7 @@ def test_an_infeasible_step_is_halved() -> None:
     tight = replace(st, upper=jnp.asarray(upper))
     theta = jnp.asarray(np.random.default_rng(3).standard_normal((100, 2)))
     theta = theta.at[:, 1].set(theta[:, 0])  # perfectly correlated draws push the correlation up
-    precond = jnp.full(eta.shape, 1e-2)
+    precond = 1e-2 * jnp.eye(eta.shape[0])
     out = _somala._epoch(
         tight,
         jax.random.key(0),
@@ -523,6 +526,79 @@ def test_confirmatory_grm_agrees_with_baem(batch_size: int | None) -> None:
     assert float(np.sqrt(np.mean(z**2))) < 0.3
     np.testing.assert_allclose(b["se"], a["se"], rtol=0.07)
     assert res.loglik == pytest.approx(em.loglik, abs=0.5)
+
+
+# ---- V97l: the block of the latent distribution in the preconditioner (#313) -------------------
+
+
+def _correlated_factors(n_persons: int) -> tuple[pd.DataFrame, Model]:
+    """Eight factors with every correlation 0.6, six 2PL items each (simple structure)."""
+    n_factors, per_factor, rho = 8, 6, 0.6
+    rng = np.random.default_rng(97)
+    sigma = np.full((n_factors, n_factors), rho) + (1 - rho) * np.eye(n_factors)
+    theta = rng.multivariate_normal(np.zeros(n_factors), sigma, size=n_persons)
+    slope = rng.uniform(1.0, 2.0, n_factors * per_factor)
+    intercept = rng.normal(0.0, 1.0, n_factors * per_factor)
+    factor = np.repeat(np.arange(n_factors), per_factor)
+    prob = 1 / (1 + np.exp(-(slope * theta[:, factor] + intercept)))
+    items = [f"i{j + 1}" for j in range(n_factors * per_factor)]
+    data = pd.DataFrame((rng.random(prob.shape) < prob).astype(int), columns=items)
+    model = Model.uniform(TwoPL(), items=items).with_factors(
+        {f"F{k + 1}": [items[j] for j in np.flatnonzero(factor == k)] for k in range(n_factors)}
+    )
+    return data, model
+
+
+def test_the_latent_block_scales_a_step_as_a_whole() -> None:
+    """The preconditioner keeps the block of the correlations; a step solves with it."""
+    data, model = _correlated_factors(150)
+    st, eta0 = _mala_static(model, data)
+    rng = np.random.default_rng(4)
+    eta = jnp.asarray(eta0)
+    theta = jnp.asarray(rng.standard_normal((150, 8)))
+    _, _, neg_hess = _mhrm.complete_derivatives(st, theta, eta)
+    latent = np.asarray(_somala._latent_parameters(st))
+    assert latent.sum() == 28  # the correlations of eight factors
+    expected = np.diag(np.diag(neg_hess))
+    expected[np.ix_(latent, latent)] = np.asarray(neg_hess)[np.ix_(latent, latent)]
+    precond = _somala.curvature(st, theta, eta)
+    np.testing.assert_allclose(precond, expected / 150, atol=1e-14)
+    assert np.abs(expected[np.ix_(latent, latent)] - np.diag(np.diag(expected)[latent])).max() > 0
+
+    grad = jnp.asarray(rng.standard_normal(eta.shape))
+    floored = np.asarray(precond).copy()
+    items = np.flatnonzero(~latent)
+    floored[items, items] = np.maximum(floored[items, items], 1e-2)
+    np.testing.assert_allclose(
+        _somala.scaled_direction(st, precond)(grad), np.linalg.solve(floored, grad), rtol=1e-9
+    )
+    # A block that is not positive definite: every parameter is divided by its floored diagonal.
+    first = np.flatnonzero(latent)[0]
+    indefinite = precond.at[first, first].set(-1.0)
+    np.testing.assert_allclose(
+        _somala.scaled_direction(st, indefinite)(grad),
+        grad / jnp.maximum(jnp.diag(indefinite), 1e-2),
+        rtol=1e-12,
+    )
+
+
+@pytest.mark.slow
+def test_correlations_of_many_factors_are_recovered() -> None:
+    """Eight factors with correlation 0.6: the correlations reach their values in 300 epochs.
+
+    With the diagonal of the correlations alone as the preconditioner they stayed short (#313).
+    """
+    data, model = _correlated_factors(2000)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        res = fit(model, data, method=SOMALA(max_epochs=300), key=jax.random.key(1), se=None)
+    table = res.parameters
+    cor = table[table["param"].str.startswith("cor_")]["estimate"].to_numpy()
+    assert cor.shape == (28,)
+    # 2026-12-15, seed 1: mean 0.581, 0.520 to 0.659; with the diagonal alone mean 0.489,
+    # 0.426 to 0.570.
+    assert abs(float(cor.mean()) - 0.6) < 0.04
+    assert float(cor.min()) > 0.48
 
 
 # ---- V96d: exact factorization ----------------------------------------------------------------

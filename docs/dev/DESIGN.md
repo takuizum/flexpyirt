@@ -9042,7 +9042,8 @@ existing quadrature grid.
    persons after the warm-up and moved at the end of each epoch towards the value $\mathbf c_S$ of
    that epoch's last batch by $\mathbf c\leftarrow\mathbf c+\gamma_t(\mathbf c_S-\mathbf c)$ (constant
    within an epoch; the extra cost is the Hessian of one batch per epoch). The elementwise clipping
-   is that of stage I in §42.3. No matrix Hessian is used. **Differences from the paper (three,
+   is that of stage I in §42.3. No matrix Hessian is used for the item parameters; the parameters of
+   the latent distribution are scaled by their whole block (the last bullet below). **Differences from the paper (three,
    each decided from measurements on 2026-12-14; the two-factor 2PL of V74a, $N=2000$):**
    - *The mean, not the sum.* The paper's pseudocode multiplies $\gamma_t$ into the summed gradient
      $\frac Nn\sum_{i\in S}$, which makes the step proportional to $N$. The paper's Julia code
@@ -9063,6 +9064,40 @@ existing quadrature grid.
      implementation a minibatch therefore does not speed up convergence per epoch (each update
      only uses fresh draws). The paper's advantage, "$N/n$ updates for the same work", is about
      first-order updates without a preconditioner; the speed at large $N$ is measured in (g).
+   - *The whole block of the latent distribution (decided 2026-12-15, #313).* The preconditioner
+     is a matrix $\mathbf C$: the diagonal for the item parameters and the whole block
+     $-n^{-1}\sum_i\nabla^2\ell_i$ of the free parameters of the latent distribution (means,
+     variances, correlations of every group), zero elsewhere; the step is
+     $\operatorname{clip}(\mathbf C^{-1}\mathbf g_S,\pm1)$ (one Cholesky factorisation per epoch;
+     the running average and the floor of the item diagonals are as above). When the block is not
+     positive definite, every parameter is divided by its floored diagonal for that epoch. The
+     fixed point does not change. Reason: the correlations of many factors are tied to each
+     other in $\ell_i$ through $\boldsymbol\Sigma^{-1}$, and their diagonal alone understates the
+     step along their common directions by orders of magnitude. With the diagonal, on the
+     30-factor IPIP-NEO-300 model the correlations stayed shrunk towards their start (zero) and
+     the loadings settled at the best values for those correlations, about 7% below Table 6 of
+     the paper, while the fit reported convergence. Measured on the first 3,000 persons of the
+     authors' data ($n=250$), against an independent NumPy version of the authors' algorithm
+     (which reproduces Table 6 on their 30,000 persons: ratio 1.000, correlation 0.9996, with
+     $h=0.01$ and $0.05$, and whose estimate has a zero marginal score along the scale of the
+     loadings by long chains: $+0.03$ per person, against $+0.80$ at 0.95 times the loadings):
+
+     | Preconditioner of the correlations | Epochs | Loadings, median ratio | Correlations, slope | Mean of $\theta^2$ under the posterior (1 at a maximum) |
+     |---|---|---|---|---|
+     | diagonal | 650 | 0.924 | 0.685 | 1.21 |
+     | diagonal | 2050 | 0.942 | | |
+     | diagonal, `n_steps=10` | 650 | 0.926 | | |
+     | diagonal, `gain=(3, 0.51)` | 1050 | 0.948 | | |
+     | block | 650 | 0.972 | 0.956 | 1.07 |
+     | block | 2050 | 1.002 | 0.999 | 1.01 |
+     | block, `gain=(3, 0.51)` | 1050 | 0.994 | 1.009 | 1.02 |
+
+     The sampler was ruled out first: `_mala` and a NumPy MALA at the same parameters and step
+     size agree (acceptance 0.676 both, the same moments), and the data are the paper's (the
+     authors' file; our own sample of the same source has the same item associations within
+     0.2%). Still open: with the block the fit is right but slow in epochs (0.97 after 650), and
+     none of these runs met the stopping rule at $N=3000$ (item 10); the 30,000-person fit has
+     to be repeated with the block.
 5. **The epoch kernel.** One epoch is a random permutation of the persons cut into
    $B=\lfloor N/n\rfloor$ batches (the remaining $N\bmod n$ persons are not used in that epoch; the
    permutation is redrawn every epoch). The permutation is an array $(B,n)$ run by `lax.scan`, so

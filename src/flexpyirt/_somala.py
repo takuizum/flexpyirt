@@ -6,11 +6,12 @@ complete-data log-likelihood of a batch :math:`S` of persons,
 
 .. math::
     \boldsymbol\eta\leftarrow\boldsymbol\eta+\frac{\gamma_t}{B}\operatorname{clip}\Big(
-    \mathbf c^{-1}\odot\frac1n\sum_{i\in S}\nabla_{\boldsymbol\eta}\ell_i(\boldsymbol\theta_i;
+    \mathbf C^{-1}\frac1n\sum_{i\in S}\nabla_{\boldsymbol\eta}\ell_i(\boldsymbol\theta_i;
     \boldsymbol\eta),\pm1\Big),
 
-with :math:`\mathbf c` a running diagonal of the complete-data information per person and
-:math:`B` the number of batches of an epoch.
+with :math:`\mathbf C` a running complete-data information per person (the diagonal for the item
+parameters, the whole block for the latent distribution) and :math:`B` the number of batches of
+an epoch.
 
 One jit-compiled kernel advances one epoch (a pass over a random permutation of the persons cut
 into batches); :func:`fit_somala` runs the epochs from Python, averages the iterates and decides
@@ -21,6 +22,7 @@ result are those of MH-RM (DESIGN.md §42).
 from __future__ import annotations
 
 import warnings
+from collections.abc import Callable
 from dataclasses import replace
 from typing import TYPE_CHECKING, Literal
 
@@ -79,14 +81,50 @@ def batch_gradient(st: _Static, theta: Array, eta: Array) -> tuple[Array, Array]
     return value, grad
 
 
-def curvature(st: _Static, theta: Array, eta: Array) -> Array:
-    r"""Return the per-person diagonal of the complete-data information of the persons of ``st``.
+def _latent_parameters(st: _Static) -> Array:
+    """Return ``(n_free,)`` bool: the free parameters of the latent distribution."""
+    lat = st.latent
+    count = jnp.zeros((st.n_free,)).at[lat.safe_index].add(jnp.where(lat.free, 1.0, 0.0))
+    return count > 0
 
-    :math:`c_k=-n^{-1}\sum_{i\in S}\partial^2\ell_i/\partial\eta_k^2`, from
-    :func:`flexpyirt._mhrm.complete_derivatives`.
+
+def curvature(st: _Static, theta: Array, eta: Array) -> Array:
+    r"""Return the per-person complete-data information used to scale a step, ``(n_free, n_free)``.
+
+    :math:`\mathbf C=-n^{-1}\sum_{i\in S}\nabla^2_{\boldsymbol\eta}\ell_i` from
+    :func:`flexpyirt._mhrm.complete_derivatives`, keeping the diagonal and the whole block of
+    the parameters of the latent distribution; the other entries are zero. The correlations of
+    many factors are strongly tied to each other in :math:`\ell_i` (through
+    :math:`\boldsymbol\Sigma^{-1}`), so their diagonal alone understates the step along their
+    common directions by orders of magnitude (DESIGN.md §46.4).
     """
     _, _, neg_hess = complete_derivatives(st, theta, eta)
-    return jnp.diag(neg_hess) / st.y.shape[0]
+    latent = _latent_parameters(st)
+    keep = (latent[:, None] & latent[None, :]) | jnp.eye(st.n_free, dtype=bool)
+    return jnp.where(keep, neg_hess, 0.0) / st.y.shape[0]
+
+
+def scaled_direction(st: _Static, precond: Array) -> Callable[[Array], Array]:
+    r"""Return :math:`\mathbf g\mapsto\mathbf C^{-1}\mathbf g` for the preconditioner ``precond``.
+
+    The diagonal entries of the item parameters are floored at ``_MIN_CURVATURE``. When the
+    block of the latent distribution is not positive definite (possible far from the
+    estimate), every parameter is divided by its floored diagonal instead.
+    """
+    latent = _latent_parameters(st)
+    diagonal = jnp.diag(precond)
+    floored = jnp.maximum(diagonal, _MIN_CURVATURE)
+    matrix = precond + jnp.diag(jnp.where(latent, 0.0, floored - diagonal))
+    chol = jnp.linalg.cholesky(matrix)
+    definite = jnp.all(jnp.isfinite(chol))
+    chol = jnp.where(definite, chol, jnp.eye(st.n_free, dtype=precond.dtype))
+
+    def solve(grad: Array) -> Array:
+        full = jax.scipy.linalg.cho_solve((chol, True), grad)
+        out: Array = jnp.where(definite, full, grad / floored)
+        return out
+
+    return solve
 
 
 _curvature = jax.jit(curvature)
@@ -182,11 +220,11 @@ def _epoch_core(
     The :math:`\lfloor N/n\rfloor` batches of ``batch_size`` persons come from
     :func:`draw_batches`. For each batch its persons take
     ``st.n_mh_steps`` MALA steps and :math:`\boldsymbol\eta` moves by
-    :math:`(\gamma/B)\operatorname{clip}(\mathbf g_S/\mathbf c,\pm1)`, halved while infeasible on
-    the batch, so the gains of the :math:`B` updates of an epoch add up to :math:`\gamma`.
-    :math:`\mathbf c` (``precond``) is the running diagonal of the complete-data information per
-    person, constant within the epoch and then moved towards the diagonal of the last batch by
-    :math:`\mathbf c\leftarrow\mathbf c+\gamma(\mathbf c_S-\mathbf c)`. Returns ``(eta, mean of eta
+    :math:`(\gamma/B)\operatorname{clip}(\mathbf C^{-1}\mathbf g_S,\pm1)`, halved while infeasible
+    on the batch, so the gains of the :math:`B` updates of an epoch add up to :math:`\gamma`.
+    :math:`\mathbf C` (``precond``, :func:`curvature`) is the running complete-data information
+    per person, constant within the epoch and then moved towards that of the last batch by
+    :math:`\mathbf C\leftarrow\mathbf C+\gamma(\mathbf C_S-\mathbf C)`. Returns ``(eta, mean of eta
     over the updates, theta, step size, precond, mean acceptance, mean complete loglik per
     person, batches with a halved step)``.
     """
@@ -194,7 +232,7 @@ def _epoch_core(
     n_batches = n_persons // batch_size
     k_order, k_draw = jax.random.split(key)
     batches = draw_batches(k_order, n_persons, batch_size, sampling)
-    curv = jnp.maximum(precond, _MIN_CURVATURE)
+    scale = scaled_direction(st, precond)
     batch_gain = gain / n_batches
 
     def update(
@@ -205,7 +243,7 @@ def _epoch_core(
         batch = replace(st, y=st.y[rows], group=st.group[rows])
         drawn, rate, h = _mala(batch, k, th[rows], par, h, tune, target, st.n_mh_steps)
         value, grad = batch_gradient(batch, drawn, par)
-        direction = jnp.clip(grad / curv, -1.0, 1.0)
+        direction = jnp.clip(scale(grad), -1.0, 1.0)
         moved = retract_correlations(st.latent, par, par + batch_gain * direction)
         new, halvings = _take_step(batch, drawn, par, moved - par)
         return (th.at[rows].set(drawn), new, h), (new, rate, value, halvings)
