@@ -9665,7 +9665,10 @@ existing quadrature grid.
    draws, is `link_items` in $(\log a,b)$.
 8. **Combination of the population parameters across periods (c).** Periods $m=1,\dots,M$, each
    fitted with its own data and the prior of item 2 (the same covariate definitions), each linked
-   to the reference scale by item 7.
+   to the reference scale by item 7. This item is the paper's combination
+   (`population="periods"`). It counts an item calibrated in several periods once per period
+   (item 13), so the default is the items-once population of item 13; $\boldsymbol\Sigma^*$ and
+   the item step (item 9) are shared.
    - *Coefficients.* Per period the Gaussian summary $(\mathbf b_m,\mathbf V_m)$ of the linked
      draws of $\operatorname{vec}\mathbf B$ (sample mean and covariance; item 10). Each period's
      posterior is its likelihood times *its own prior transformed to the reference scale*: the
@@ -9722,8 +9725,9 @@ existing quadrature grid.
    $\mathbf m_{mj}=\mathbf B_m^\top\mathbf x_j$ (period $m$'s population on the reference scale)
    and $\boldsymbol\Omega_*=\boldsymbol\Omega^*$, $\mathbf m_{*j}=\mathbf m^*_j$. The coefficient
    combination of item 8 is the same function with $J=1$, $k=2p$. `consensus_population(periods,
-   ...)` chains items 7–9 from per-period draws (item and population draws and link constants) to
-   $(\boldsymbol\beta^*,\boldsymbol\Sigma^*)$ and the item consensus. The item coordinates must
+   *, scales=None, shifts=None, coefficient_sd=None, population="items", n_iter=4000, seed=0)`
+   chains items 7–9 and 13 from per-period draws (item and population draws and link constants)
+   to $(\boldsymbol\beta^*,\boldsymbol\Sigma^*)$ and the item consensus. The item coordinates must
    be those in which the period prior is Gaussian: $(\log a,b)$ here. Stage 2's fixed independent
    priors are Gaussian in $(a,d)$ only up to the truncation of $a$; that choice is stage 2's.
 10. **Choices the paper leaves open (decisions).**
@@ -9739,6 +9743,8 @@ existing quadrature grid.
     - *Weights of the Fréchet mean:* the number of items each period calibrated, as the paper.
     - *Coordinate order:* $(\log a,b)$ for items and for the columns of $\mathbf B$;
       $\operatorname{vec}$ stacks the columns ($\log a$ coefficients first).
+    - *Anchor items shared by periods:* each item once in the population (item 13), not the
+      paper's per-period combination; the paper's stays available as `population="periods"`.
 11. **Validation of (b)–(d) (V100 d–g).**
     - (d) NumPy algebra: `link_population` equals the regression of linked item parameters
       (least squares of $\boldsymbol\Xi^*$ on $\mathbf X$ equals the linked least-squares
@@ -9752,14 +9758,59 @@ existing quadrature grid.
       variance equals the pooled posterior, to $10^{-12}$), and the fixed-prior case.
     - (g) *Simulation:* one bank, $M=3$ periods that share anchor items, each fitted separately
       with the hierarchical sampler, combined by `consensus_population`, and compared with one
-      pooled hierarchical fit of all responses (periods on one scale, identity links; the pooled
-      fit is the target the consensus approximates). Recorded: the differences of
-      $\boldsymbol\beta^*$, $\boldsymbol\Sigma^*$ and the item means in units of the pooled
-      posterior SDs.
+      pooled hierarchical fit of all responses (the pooled fit is the target the consensus
+      approximates). The periods are linked to the pooled scale from their persons' posterior
+      means (item 13). Recorded: the differences of $\boldsymbol\beta^*$,
+      $\boldsymbol\Sigma^*$ and the item means in units of the pooled posterior SDs, and the
+      ratios of the posterior SDs; `population="items"` must match the pooled fit, and the
+      paper's combination must show its overconfidence with anchors (item 13).
 12. **Open.** HMC and augmented item steps with `item_covariates=`; several groups and factors;
     separate designs per coordinate; the extended group moves of item 4.5; the uncertainty of the
     links and of the plug-in population in the consensus; the polytomous and 3PL models; wiring
-    `consensus_population` to stage 2's per-draw links (§47).
+    `consensus_population` to stage 2's per-draw links (§47); the item step of item 9 subtracts
+    the plug-in period population, so its uncertainty and the shrinkage of a shared item towards
+    each period's population are not propagated (item 13).
+13. **Each item once in the population (found with the simulation of item 11 g).**
+    - *The double counting.* Period $m$'s posterior of $\mathbf B$ is informed by the items it
+      calibrated. An anchor item calibrated in all $M$ periods informs all $M$ posteriors, and the
+      combination of item 8 multiplies them, so the anchor's information about $\mathbf B$ is
+      counted $M$ times. The "periods independent given the population" assumption that makes the
+      product right holds for disjoint item sets only. Measured (item 11 g; 40 items, 10 anchors
+      plus 10 unique per period, 800 persons each, probit): the posterior SDs of the coefficients
+      were 0.83–0.94 of the pooled fit's (overconfident), their means up to 0.71 pooled SDs away.
+      With disjoint item sets (no anchors, otherwise the same) the combination is right: ratios
+      1.02–1.08, means within 0.30 SDs.
+    - *The method (`population="items"`, default).* For each item, the prior-free likelihood
+      summary in canonical form, accumulated over the periods that calibrated it,
+      $\mathbf K_j=\sum_{m\ni j}(\boldsymbol\Lambda_{mj}-\boldsymbol\Omega_m)$,
+      $\mathbf h_j=\sum_{m\ni j}(\boldsymbol\Lambda_{mj}\boldsymbol\mu_{mj}-
+      \boldsymbol\Omega_m\mathbf m_{mj})$ (the per-period terms of item 9 with the plug-in
+      period population), enters the normal–normal hierarchical model
+      $\exp(\mathbf h_j^\top\boldsymbol\xi_j-\tfrac12\boldsymbol\xi_j^\top\mathbf K_j
+      \boldsymbol\xi_j)$, $\boldsymbol\xi_j\sim N(\mathbf B^\top\mathbf x_j,\boldsymbol\Sigma)$
+      with the hyperpriors of item 2 once. `population_from_items` draws $(\boldsymbol\xi,
+      \mathbf B,\boldsymbol\Sigma)$ by Gibbs in NumPy (Gaussian $\boldsymbol\xi_j$; $\mathbf B$
+      and $\boldsymbol\Sigma$ as in item 4; 4,000 kept draws, a quarter more discarded; seed
+      0). $\boldsymbol\beta^*$ and its precision are the mean and the inverse sample covariance
+      of the $\operatorname{vec}\mathbf B$ draws, $\boldsymbol\Sigma^*$ the log-Cholesky mean of
+      the $\boldsymbol\Sigma$ draws; no weights are needed, since each item enters once.
+      The hyperpriors are those of the first period; `coefficient_sd=` overrides $\tau^{-1/2}$.
+      It is a second level of the same approximation as item 9 (Gaussian per-item likelihoods),
+      and a `SpecificationError` if some $\mathbf K_j$ is not positive definite.
+    - *Measured* (same simulation): coefficients within 0.03 pooled SDs, SD ratios 0.96–1.01;
+      $\boldsymbol\Sigma^*$'s SDs 0.996 and 1.001 of the pooled; items within 0.19 SDs
+      ($\log a$) and 0.10 ($b$), SD ratios 0.95–1.18. Disjoint sets: coefficients within 0.03,
+      SD ratios 0.95–1.01; items within 0.13.
+    - *Plug-in versus predictive period priors.* Subtracting the predictive prior of each period
+      (the period population with the uncertainty of $\mathbf B_m$ added) instead of the plug-in
+      one was tried and was slightly worse in both designs; dropped.
+    - *Linking in the comparison.* Each fit fixes its scale by its own persons
+      ($\theta\sim N(0,1)$), so the period scales differ from the pooled scale by sampling error
+      (here $A_m$ 0.98–1.02, $B_m$ up to 0.045), which identity links ignore and which was
+      larger than the effect measured. Mean–sigma links from the 10 anchors were noisier still.
+      The test therefore links each period to the pooled scale from the posterior means of its
+      persons in both fits (the same persons), which isolates the combination; in use the links
+      come from stage 2 and their uncertainty is open (item 12).
 
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.

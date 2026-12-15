@@ -7318,7 +7318,9 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
    `scale` と `shift` はスカラー（リンク 1 つ）か、ドローごとに 1 つの値の配列（段階 2 のドローごとのリンク）。
    同じ写像を $(\log a,b)$ の項目のドローに適用するのが `link_items`。
 8. **時期をまたぐ母集団パラメータの結合 (c)。** 時期 $m=1,\dots,M$ は、それぞれ自分のデータと項目 2 の事前分布
-   （同じ共変量の定義）で推定され、項目 7 で基準の尺度にリンクされる。
+   （同じ共変量の定義）で推定され、項目 7 で基準の尺度にリンクされる。この項目は論文の結合（`population="periods"`）。
+   複数の時期で較正した項目を時期ごとに 1 回ずつ数える（項目 13）ので、既定は項目 13 の「各項目 1 回」の母集団。
+   $\boldsymbol\Sigma^*$ と項目のステップ（項目 9）は共通。
    - *係数。* 時期ごとに、リンクした $\operatorname{vec}\mathbf B$ のドローのガウス要約 $(\mathbf b_m,\mathbf V_m)$
      （標本平均と標本共分散。項目 10）。各時期の事後分布は、尤度と*基準の尺度に変換した自分の事前分布*の積である。
      事前分布 $N(\mathbf 0,\tau^{-1}\mathbf I)$ は項目 7 のアフィン写像
@@ -7361,8 +7363,9 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
    $\mathbf m_{mj}=\mathbf m_{*j}=\mathbf m$ の場合で、$\boldsymbol\Lambda_c=\sum\boldsymbol\Lambda_m-(M-1)\boldsymbol\Omega$。
    段階 3 は $\boldsymbol\Omega_{mj}=\boldsymbol\Sigma_m^{-1}$、$\mathbf m_{mj}=\mathbf B_m^\top\mathbf x_j$（基準の尺度での時期 $m$ の
    母集団）と $\boldsymbol\Omega_*=\boldsymbol\Omega^*$、$\mathbf m_{*j}=\mathbf m^*_j$ を渡す。項目 8 の係数の結合は同じ関数で
-   $J=1$、$k=2p$。`consensus_population(periods, ...)` が、時期ごとのドロー（項目と母集団のドロー、リンクの定数）から
-   $(\boldsymbol\beta^*,\boldsymbol\Sigma^*)$ と項目の合意まで、項目 7–9 をつなぐ。項目の座標は、時期の事前分布が
+   $J=1$、$k=2p$。`consensus_population(periods, *, scales=None, shifts=None, coefficient_sd=None,
+   population="items", n_iter=4000, seed=0)` が、時期ごとのドロー（項目と母集団のドロー、リンクの定数）から
+   $(\boldsymbol\beta^*,\boldsymbol\Sigma^*)$ と項目の合意まで、項目 7–9 と 13 をつなぐ。項目の座標は、時期の事前分布が
    ガウスになる座標でなければならない（ここでは $(\log a,b)$）。段階 2 の独立な固定の事前分布は、$a$ の切断を除けば
    $(a,d)$ でガウスで、その選択は段階 2 のもの。
 10. **論文が決めていない選択（決定）。**
@@ -7375,6 +7378,8 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       リンクした $\boldsymbol\Sigma$ の対数 Cholesky 平均から。その不確かさは論文と同じく無視する。
     - *Fréchet 平均の重み:* 論文どおり、各時期が較正した項目数。
     - *座標の順序:* 項目も $\mathbf B$ の列も $(\log a,b)$。$\operatorname{vec}$ は列を積む（$\log a$ の係数が先）。
+    - *時期が共有する共通項目:* 母集団では各項目を 1 回（項目 13）。論文の時期ごとの結合ではない。論文のものは
+      `population="periods"` で使える。
 11. **(b)–(d) の検証（V100 d–g）。**
     - (d) NumPy での代数: `link_population` は、リンクした項目パラメータの回帰に等しい（$\boldsymbol\Xi^*$ を $\mathbf X$ に
       最小二乗で回帰したものが、リンクした最小二乗の $\mathbf B$ に等しく、リンクした標本共分散が $\mathbf D\mathbf S\mathbf D$
@@ -7384,12 +7389,43 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
     - (f) `combine_gaussian` を、ガウス密度の積の直接計算と比べる（厳密なガウス: 分散既知の共役正規モデルの厳密な
       事後分布を結合すると、プールした事後分布に $10^{-12}$ で一致する）。固定の事前分布の場合。
     - (g) *シミュレーション:* 1 つのバンク、共通項目を共有する $M=3$ 時期。それぞれ階層サンプラーで別々に推定し、
-      `consensus_population` で結合し、全回答をまとめた階層モデル 1 回の推定と比べる（時期は同じ尺度、恒等リンク。
-      プールした推定が、合意が近似する目標）。$\boldsymbol\beta^*$、$\boldsymbol\Sigma^*$、項目の平均の差を、プールした
-      事後 SD の単位で記録する。
+      `consensus_population` で結合し、全回答をまとめた階層モデル 1 回の推定と比べる（プールした推定が、合意が近似する
+      目標）。時期は、受検者の事後平均からプールした尺度にリンクする（項目 13）。$\boldsymbol\beta^*$、
+      $\boldsymbol\Sigma^*$、項目の平均の差をプールした事後 SD の単位で、事後 SD の比とともに記録する。
+      `population="items"` はプールした推定に一致し、論文の結合は共通項目があると過信を示すこと（項目 13）。
 12. **未決。** `item_covariates=` での HMC と拡大の項目ステップ。複数群と複数因子。座標ごとに別のデザイン。項目 4.5 の
     拡張した群移動。合意でのリンクとプラグインした母集団の不確かさ。多値と 3PL のモデル。`consensus_population` を
-    段階 2 のドローごとのリンクにつなぐこと（§47）。
+    段階 2 のドローごとのリンクにつなぐこと（§47）。項目 9 の項目のステップはプラグインした時期の母集団を引くので、
+    その不確かさと、共有する項目が各時期の母集団へ縮むことは伝わらない（項目 13）。
+13. **母集団では各項目を 1 回（項目 11 g のシミュレーションで見つけた）。**
+    - *二重計上。* 時期 $m$ の $\mathbf B$ の事後分布は、その時期が較正した項目から情報を得る。$M$ 時期すべてで較正した
+      共通項目は $M$ 個の事後分布すべてに情報を与え、項目 8 の結合はそれらを掛けるので、その共通項目の $\mathbf B$ に
+      ついての情報が $M$ 回数えられる。積を正しくする「母集団のもとで時期は独立」という仮定は、項目の集合が重ならない
+      ときだけ成り立つ。測った値（項目 11 g。40 項目、共通 10 と時期ごとに固有の 10、各 800 人、プロビット）: 係数の
+      事後 SD はプールした推定の 0.83–0.94（過信）、平均はプールした SD で最大 0.71 離れた。項目の集合が重ならない
+      とき（共通項目なし、ほかは同じ）は結合は正しい: 比 1.02–1.08、平均は 0.30 SD 以内。
+    - *方法（`population="items"`、既定）。* 項目ごとに、それを較正した時期について足し合わせた、事前分布を除いた尤度の
+      正準形の要約 $\mathbf K_j=\sum_{m\ni j}(\boldsymbol\Lambda_{mj}-\boldsymbol\Omega_m)$、
+      $\mathbf h_j=\sum_{m\ni j}(\boldsymbol\Lambda_{mj}\boldsymbol\mu_{mj}-\boldsymbol\Omega_m\mathbf m_{mj})$（プラグインした
+      時期の母集団での項目 9 の時期ごとの項）を、正規–正規の階層モデル
+      $\exp(\mathbf h_j^\top\boldsymbol\xi_j-\tfrac12\boldsymbol\xi_j^\top\mathbf K_j\boldsymbol\xi_j)$、
+      $\boldsymbol\xi_j\sim N(\mathbf B^\top\mathbf x_j,\boldsymbol\Sigma)$ に、項目 2 の超事前分布を 1 回だけつけて入れる。
+      `population_from_items` が $(\boldsymbol\xi,\mathbf B,\boldsymbol\Sigma)$ を NumPy のギブスで引く（$\boldsymbol\xi_j$ は
+      ガウス、$\mathbf B$ と $\boldsymbol\Sigma$ は項目 4 と同じ。保存 4,000、その 4 分の 1 を捨てる。シード 0）。
+      $\boldsymbol\beta^*$ とその精度は $\operatorname{vec}\mathbf B$ のドローの平均と標本共分散の逆、$\boldsymbol\Sigma^*$ は
+      $\boldsymbol\Sigma$ のドローの対数 Cholesky 平均。各項目は 1 回しか入らないので重みは要らない。超事前分布は最初の
+      時期のもの（`coefficient_sd=` で $\tau^{-1/2}$ を上書き）。項目 9 と同じ近似（項目ごとのガウス尤度）の 2 段目で、
+      $\mathbf K_j$ が正定値でなければ `SpecificationError`。
+    - *測った値*（同じシミュレーション）: 係数はプールした SD で 0.03 以内、SD の比 0.96–1.01。$\boldsymbol\Sigma^*$ の
+      SD はプールしたものの 0.996 と 1.001。項目は 0.19 SD（$\log a$）と 0.10（$b$）以内、SD の比 0.95–1.18。重ならない
+      集合: 係数 0.03 以内、SD の比 0.95–1.01、項目 0.13 以内。
+    - *プラグインと予測の時期の事前分布。* プラグインのかわりに各時期の予測事前分布（$\mathbf B_m$ の不確かさを加えた
+      時期の母集団）を引くことも試したが、両方のデザインでわずかに悪かったので採らない。
+    - *比較でのリンク。* 各推定は自分の受検者で尺度を固定する（$\theta\sim N(0,1)$）ので、時期の尺度はプールした尺度と
+      標本誤差だけずれる（ここでは $A_m$ 0.98–1.02、$B_m$ 最大 0.045）。恒等リンクはこれを無視し、そのずれは測りたい
+      効果より大きかった。10 個の共通項目からの平均–標準偏差リンクはさらにノイズが大きかった。そこでテストは、両方の
+      推定での受検者（同じ人）の事後平均から各時期をプールした尺度にリンクし、結合だけを取り出す。実際にはリンクは
+      段階 2 から来て、その不確かさは未決（項目 12）。
 
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
