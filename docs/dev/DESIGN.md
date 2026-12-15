@@ -9096,8 +9096,22 @@ existing quadrature grid.
      size agree (acceptance 0.676 both, the same moments), and the data are the paper's (the
      authors' file; our own sample of the same source has the same item associations within
      0.2%). Still open: with the block the fit is right but slow in epochs (0.97 after 650), and
-     none of these runs met the stopping rule at $N=3000$ (item 10); the 30,000-person fit has
-     to be repeated with the block.
+     none of these runs met the stopping rule at $N=3000$ (item 10).
+
+     The 30,000 persons (2026-12-15, 16 cores; the ratio is to Table 6, loadings, median):
+
+     | Run | Data | Epochs | Seconds | Stopped by the rule | Ratio | Correlation with Table 6 | Correlations |
+     |---|---|---|---|---|---|---|---|
+     | diagonal, $n=250$ | our sample | 1000 | 1247 | yes | 0.931 | 0.991 | −0.65 to 0.81 |
+     | block, $n=250$ | our sample | 1000 | 1272 | yes | 0.986 | 0.997 | −0.76 to 0.87 |
+     | block, $n=250$ | authors' | 1100 | 1390 | yes | 0.989 | 0.999 | −0.77 to 0.87 |
+     | block, $n=250$, `tol=0.01` | authors' | 2050 | 2525 | no (limit) | 0.998 | 0.999 | −0.78 to 0.88 |
+     | block, $n=1000$, `"independent"` | authors' | 1000 | 1110 | yes | 0.988 | 0.999 | −0.77 to 0.87 |
+
+     (The independent version: correlations −0.78 to 0.89.) Acceptance 0.57 and no halved step
+     in every run with the block. So the block removes the 7%; what is left is the stopping
+     rule: the default `tol=0.05` stops about 1% short, and `tol=0.01` does not stop within the
+     limit although the estimate is there (item 10).
 5. **The epoch kernel.** One epoch is a random permutation of the persons cut into
    $B=\lfloor N/n\rfloor$ batches (the remaining $N\bmod n$ persons are not used in that epoch; the
    permutation is redrawn every epoch). The permutation is an array $(B,n)$ run by `lax.scan`, so
