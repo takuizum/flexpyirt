@@ -108,6 +108,7 @@ The largest differences allowed by the tests. In practice most cases agree far m
 | DETECT (confirmatory, exploratory) | sirt's `conf.detect(use_sum_score = TRUE, smooth = FALSE)` and `expl.detect(use_sum_score = TRUE)` with the same split: conditional covariances, indices, partitions, to $10^{-12}$ |
 | Observed-score DIF (Mantel–Haenszel, Mantel, generalized MH, logistic regression) | difR's `difMH()`, `difGMH()` and `difLogistic()` (statistics, odds ratios and their variances, $\Delta R^2$, coefficients, purification paths and flags) and R's `mantelhaen.test()`: to $10^{-10}$, logistic regression to $10^{-8}$ (standard errors and Wald statistics $10^{-6}$); Mantel's statistic and the cumulative odds ratio against `difMantel.poly()` / `liu_agresti_ccor()` and a direct R implementation |
 | Scale linking (Haebara, Stocking–Lord; unidimensional and confirmatory multidimensional models) | independent R implementations of the criteria using mirt's response functions (mirt itself has no characteristic-curve linking) |
+| Precision-weighted linking | the published example of van der Linden & Barrett (2016, Tables 1–4), within the rounding of its tables; an independent R implementation with hand-derived gradients on mirt's estimates and covariance matrices |
 | Classical item analysis (scoring with a key, alpha, item–total and item–rest correlations, point-biserial / biserial / polyserial, omega total, option statistics) | psych's `alpha()`, `score.multiple.choice()`, `polyserial()`, `biserial()` and `omega()`, ltm's `cronbach.alpha()` and `biserial.cor()`, polycor's `polyserial()` and base R: closed forms to $10^{-12}$, omega to $10^{-6}$ |
 
 Polychoric correlations, parallel analysis, MAP, the empirical Kaiser criterion, factor analysis,
@@ -195,6 +196,7 @@ Tolerances of the cases that are not plain comparisons of fitted models with mir
 | Scale linking $(A,B)$ / criterion, on identical item estimates | $10^{-9}$ / $10^{-9}$ (relative) |
 | Scale linking SEs, on identical estimates and covariance | $10^{-5}$ (relative) |
 | Scale linking end to end (calibration + linking): $(A,B)$ / criterion / SE | $10^{-6}$ / $10^{-5}$ (relative) / $10^{-3}$ (relative) |
+| Precision-weighted linking on identical estimates and covariance: item constants, SEs, $(A,B)$ covariance; end to end: $(A,B)$ / SEs | $10^{-10}$ (relative); $10^{-7}$ / $10^{-6}$ (relative) |
 | Polychoric correlations vs lavaan / psych; thresholds; smoothing | $10^{-6}$ / $10^{-3}$; $10^{-12}$; $10^{-12}$ |
 | EKC, MAP, observed eigenvalues; normal reference mean / 95th percentile | $10^{-11}$; $\lvert z\rvert\le4.5$ / $6\times10^{-3}$ |
 | LD $X^2$ / $G^2$; signed $V$, Q3; model-based PA observed / simulated mean / 95th percentile | $10^{-5}$ (relative); $10^{-6}$; $2\times10^{-4}$ / $\lvert z\rvert\le4.5$ / 0.02 |

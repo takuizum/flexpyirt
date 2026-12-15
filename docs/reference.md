@@ -2247,7 +2247,7 @@ calibrations (the joint covariance is used when one multiple-group fit is both `
 | `source` | `FitResult` | Fitted model on the source (new) scale |
 | `target` | `FitResult` | Fitted model on the target (base) scale, with the same number of factors |
 | `items` | iterable[str] / Mapping[str, str], optional | Common items (default `None`: all items sharing the same name). Pass `{source_item: target_item}` when names differ. Common pairs must share the same kernel and category count |
-| `method` | `"stocking_lord"` / `"haebara"` | Criterion: Stocking & Lord (1983) squared TCC difference (default) or Haebara (1980) squared category-curve differences (polytomous forms: Kim & Lee, 2006) |
+| `method` | `"stocking_lord"` / `"haebara"` / `"precision_weighted"` | Criterion: Stocking & Lord (1983) squared TCC difference (default) or Haebara (1980) squared category-curve differences (polytomous forms: Kim & Lee, 2006). `"precision_weighted"` (van der Linden & Barrett, 2016; Barrett & van der Linden, 2019) compares no curves. Each common item gives $u_j=a_j^{\text{src}}/a_j^{\text{tgt}}$ and $v_j=b_j^{\text{tgt}}-u_jb_j^{\text{src}}$, and $(A, B)$ are their means weighted by $1/\mathrm{SE}^2$ (delta method on the fits' `vcov`). It needs dichotomous common items, one factor and fits with standard errors; `symmetric`, `nodes`, `weights`, `tol` and `max_iter` do not apply. Its SEs use the full covariance of the common-item estimates with the weights held fixed |
 | `symmetric` | bool | If `True`, add the reverse-direction squared difference (Kim & Lee, 2006); default `False` |
 | `transformation` | `"diagonal"` / `"orthogonal"` / `"oblique"` | Family of $\mathbf A$ for $D > 1$ factors (no effect for one factor): `"diagonal"` (default) $\operatorname{diag}(A_m)$, $A_m > 0$, the transformation between two calibrations of the same confirmatory structure; `"orthogonal"` a dilation times a rotation, $k\,\mathbf R$ (Li & Lissitz, 2000); `"oblique"` any matrix with $\det\mathbf A > 0$ (Oshima, Davey & Lee, 2000). Reflections are excluded |
 | `nodes` | array-like, optional | Quadrature nodes $\theta_q$, 1-D, or of shape `(Q, D)` for $D > 1$ factors (default: target group's fitted grid, and source group's grid for the reverse direction when `symmetric=True`) |
@@ -2260,7 +2260,9 @@ calibrations (the joint covariance is used when one multiple-group fit is both `
 
 **Raises**: `SpecificationError` (non-`FitResult` input,
 different numbers of factors, bifactor or two-tier input, multiple-group input without selecting a group, no common items,
-mismatched item kernels/categories on common items, invalid options/nodes/weights).
+mismatched item kernels/categories on common items, invalid options/nodes/weights; for
+`"precision_weighted"` also a common item that is not dichotomous, a fit without `vcov`, a mix of
+common items whose slopes are fixed in both fits with ones that are estimated, or $A\le0$).
 
 **Warns**: `ConvergenceWarning` if `max_iter` is reached before `grad_norm <= tol`.
 
@@ -2286,14 +2288,15 @@ Returned by `link()`, `link_chain()`, `LinkResult.inverse()` and (in `MultipleLi
 | `A`, `B` | float / ndarray | Linear linking constants ($\theta^* = A\theta + B$, $A > 0$). For $D > 1$ factors, the `(D, D)` matrix $\mathbf A$ and the `(D,)` vector $\boldsymbol\beta$ |
 | `A_se`, `B_se` | float / ndarray | Delta-method standard errors from the implicit function theorem (Ogasawara, 2001), or NaN when unavailable; same shapes as `A`, `B` (0 for the structural zeros of a diagonal $\mathbf A$) |
 | `vcov` | ndarray / None | Asymptotic covariance matrix of `(A, B)`, `(2, 2)`; for $D > 1$ factors the `(D*D + D, D*D + D)` covariance of `(A.ravel(), B)`, of rank at most the number of free transformation parameters. `None` when `se=None` on a side with free common-item parameters, all common parameters are fixed, or $H_{cc}$ is not positive definite |
-| `criterion` | float | Minimized criterion value at `(A, B)` |
-| `method` | `"stocking_lord"` / `"haebara"` / `"mean_mean"` / `"mean_geometric_mean"` | Method used (the last two only from `link_multiple()`) |
+| `criterion` | float | Minimized criterion value at `(A, B)` (NaN for `"precision_weighted"` and the moment methods of `link_multiple()`) |
+| `method` | `"stocking_lord"` / `"haebara"` / `"precision_weighted"` / `"mean_mean"` / `"mean_geometric_mean"` | Method used (the last two only from `link_multiple()`) |
 | `symmetric` | bool | Whether the symmetric criterion was minimized |
 | `transformation` | `"diagonal"` / `"orthogonal"` / `"oblique"` | Family of $\mathbf A$ (always `"diagonal"` for one factor) |
 | `converged` | bool | Whether `grad_norm <= tol` was met |
 | `n_iter` | int | Number of Newton iterations taken |
 | `grad_norm` | float | $\|\nabla F(A, B)\|_\infty$ at `(A, B)` |
 | `common_items` | tuple[str, ...] | Source item names used as common items |
+| `item_constants` | DataFrame / None | For `method="precision_weighted"` only: one row per common item with its own constants `u` and `v`, their standard errors `u_se` and `v_se`, and the shares `u_weight` and `v_weight` of the precision weights (each sums to 1). `None` for the other methods and after `inverse()` |
 | `items` | DataFrame | All source items transformed onto the target scale (`item`, `model`, `common`, internal slope–intercept parameters and display IRT thresholds `b` / `bk`); directly usable with `Model.fix_from()` |
 | `transform_theta(theta)` | scalar / ndarray / Series / DataFrame | Transform source-scale ability scores via $\theta^* = A\theta + B$ (`theta` and all `pv1..` columns of a scoring DataFrame; `se` $\mapsto A\,\mathrm{se}$, excluding linking error). For $D > 1$ factors: the `theta_<factor>` / `pv<m>_<factor>` columns or an array whose last axis has length $D$; `se_<factor>` is rescaled under a diagonal $\mathbf A$ and NaN otherwise |
 | `inverse()` | `LinkResult` | The exact inverse link, target scale to source scale: $(1/A,\,-B/A)$ with delta-method SEs from the same derivatives; `items` are the target's items on the source scale. For $D > 1$ factors, $(\mathbf A^{-1},\,-\mathbf A^{-1}\boldsymbol\beta)$. Unlike `link(target, source)`, no new criterion is minimized |

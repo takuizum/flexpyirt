@@ -150,7 +150,7 @@ correlate (see [standard errors](guide.md#6-standard-errors)).
 | Scoring | EAP, MAP, ML, WLE, plausible values, summed-score EAP |
 | Fit | S-X2, infit / outfit, person fit, $M_2$, local dependence |
 | DIF | likelihood-ratio and Wald tests with anchor purification and effect sizes; Mantel–Haenszel and logistic regression |
-| Linking and equating | Haebara and Stocking–Lord linking with standard errors, common-item screening, IRT true-score and observed-score equating, raw-to-scale tables |
+| Linking and equating | Haebara, Stocking–Lord and precision-weighted linking with standard errors, common-item screening, IRT true-score and observed-score equating, raw-to-scale tables |
 | Information and plots | item and test information, reliability, classification accuracy; item curves, information curves, Wright maps, parameter ellipses |
 | Without a fitted model | polychoric correlations, number of dimensions, DETECT, DIMTEST, classical item analysis (from the companion package [flexpyctt](https://pypi.org/project/flexpyctt/), installed with flexpyirt) |
 
