@@ -83,7 +83,8 @@ def _link_constants(scale: ArrayLike, shift: ArrayLike) -> tuple[NDArray[np.floa
 def link_items(xi: ArrayLike, *, scale: ArrayLike, shift: ArrayLike) -> NDArray[np.float64]:
     r"""Move item coordinates :math:`(\log a,b)` to the scale :math:`\theta^*=A\theta+B`.
 
-    :math:`\log a^*=\log a-\log A` and :math:`b^*=Ab+B` (DESIGN.md §48.7).
+    :math:`\log a^*=\log a-\log A` and :math:`b^*=Ab+B` (DESIGN.md §48.7), the linear
+    transformation of item parameters (Kolen & Brennan, 2014, §6.2) in log-slope coordinates.
 
     Parameters
     ----------
@@ -138,7 +139,8 @@ def link_population(
        \mathbf B^*_{\cdot2}=A\mathbf B_{\cdot2}+B\mathbf c,\quad
        \boldsymbol\Sigma^*=\mathbf D\boldsymbol\Sigma\mathbf D,\ \mathbf D=\operatorname{diag}(1,A),
 
-    exactly the population of the items linked by :func:`link_items`.
+    exactly the population of the items linked by :func:`link_items` (the population link of
+    Jewsbury, Nydick, Liao & Chen, 2026).
 
     Parameters
     ----------
@@ -198,7 +200,8 @@ def coefficient_prior(
     :math:`\operatorname{vec}\mathbf B^*=\mathbf T\operatorname{vec}\mathbf B+\mathbf t` with
     :math:`\mathbf T=\operatorname{diag}(\mathbf I_p,A\mathbf I_p)` and
     :math:`\mathbf t=(-(\log A)\mathbf c,\,B\mathbf c)`, so the prior becomes
-    :math:`N(\mathbf t,\tau^{-1}\mathbf T\mathbf T^\top)` (DESIGN.md §48.8). ``vec`` stacks the
+    :math:`N(\mathbf t,\tau^{-1}\mathbf T\mathbf T^\top)` (DESIGN.md §48.8): the prior a period was
+    fitted with, on the common scale, as Jewsbury et al. (2026) remove it. ``vec`` stacks the
     columns, the :math:`\log a` coefficients first.
 
     Returns
@@ -446,8 +449,9 @@ def population_from_items(
     A Gibbs sampler in NumPy: :math:`\boldsymbol\xi_j\mid\cdot\sim N((\mathbf K_j+
     \boldsymbol\Omega)^{-1}(\mathbf h_j+\boldsymbol\Omega\mathbf B^\top\mathbf x_j),
     (\mathbf K_j+\boldsymbol\Omega)^{-1})`, then :math:`\mathbf B` and :math:`\boldsymbol\Sigma`
-    from the conditionals of DESIGN.md §48.4. Each item enters once, however many periods
-    calibrated it.
+    from the conditionals of DESIGN.md §48.4 (the conjugate Gibbs sampler of the hierarchical
+    multivariate regression; Gelman et al., 2013, ch. 15). Each item enters once,
+    however many periods calibrated it.
 
     Parameters
     ----------
@@ -457,7 +461,8 @@ def population_from_items(
     coefficient_sd, covariance_df, covariance_scale
         :math:`\tau^{-1/2}`, :math:`\nu_0` and :math:`\boldsymbol\Psi_0` (2, 2).
     n_iter, n_burn : int
-        Kept iterations and the discarded ones before them (default ``n_iter // 4``).
+        Kept iterations (at least 1) and the discarded ones before them (non-negative; default
+        ``n_iter // 4``).
     seed : int
         Seed of NumPy's generator.
 
@@ -478,6 +483,12 @@ def population_from_items(
             f"the likelihood precision of item(s) {bad.tolist()} is not positive definite (a "
             "period's posterior is no more precise than its prior); use population='periods'"
         )
+    if isinstance(n_iter, bool) or not isinstance(n_iter, int) or n_iter < 1:
+        raise SpecificationError(f"n_iter must be a positive integer; got {n_iter!r}")
+    if n_burn is not None and (
+        isinstance(n_burn, bool) or not isinstance(n_burn, int) or n_burn < 0
+    ):
+        raise SpecificationError(f"n_burn must be a non-negative integer; got {n_burn!r}")
     psi = np.asarray(covariance_scale, dtype=float)
     tau = 1.0 / coefficient_sd**2
     burn = n_iter // 4 if n_burn is None else n_burn
@@ -579,11 +590,16 @@ def consensus_population(
     r"""Combine hierarchical calibrations of several periods into one consensus (experimental).
 
     DESIGN.md §48.7–§48.10. Each period is a result of ``gibbs_logistic_2pl`` or
-    ``gibbs_probit_2pl`` with ``item_covariates=`` (the same covariate columns and, for an item
-    calibrated in several periods, the same covariate values). Steps:
+    ``gibbs_probit_2pl`` with ``item_covariates=`` (all from the same sampler, with the same
+    covariate columns and, for an item calibrated in several periods, the same covariate values).
+    Steps:
 
     1. Link each period's draws to the reference scale (:func:`link_items`,
-       :func:`link_population`) with :math:`\theta^*=A_m\theta+B_m`.
+       :func:`link_population`) with :math:`\theta^*=A_m\theta+B_m`. The population moves through
+       :math:`\mathbf c` with :math:`\mathbf X\mathbf c=\mathbf 1`, solved from the covariates of
+       all items, so the intercept may be any column; without a constant in the span of
+       :math:`\mathbf X` (``intercept=False`` and no column of ones) only identity links are
+       accepted.
     2. Population (``population="items"``, the default): each item's prior-free likelihood
        summary :math:`\sum_{m\ni j}(\boldsymbol\Lambda_{mj}-\boldsymbol\Omega_m)` enters the
        normal–normal hierarchical model of :func:`population_from_items` once, so an anchor
@@ -636,6 +652,8 @@ def consensus_population(
         ExperimentalWarning,
         stacklevel=2,
     )
+    if population not in ("items", "periods"):
+        raise SpecificationError(f"population must be 'items' or 'periods'; got {population!r}")
     periods = list(periods)
     n_periods = len(periods)
     if n_periods < 2:
@@ -647,6 +665,12 @@ def consensus_population(
             or result.covariates is None
         ):
             raise SpecificationError(f"period {m} was not fitted with item_covariates=")
+    links = [r.settings.get("link") for r in periods]
+    if any(link != links[0] for link in links):
+        # Logit and probit item parameters are on different scales (a by about 1.7).
+        raise SpecificationError(
+            f"every period must come from the same sampler (logit or probit); got {links}"
+        )
     names = periods[0].covariate_names
     assert names is not None
     if any(r.covariate_names != names for r in periods):
@@ -672,6 +696,12 @@ def consensus_population(
     index = {item: j for j, item in enumerate(item_names)}
     n_items, n_features = len(item_names), len(names)
     covariates = np.stack([covariate_rows[item] for item in item_names])
+    # c with X c = 1 (DESIGN.md §48.7): the coefficients that carry a change of level.
+    ones = np.ones(n_items)
+    constant = np.linalg.lstsq(covariates, ones, rcond=None)[0]
+    has_constant = bool(np.allclose(covariates @ constant, ones, rtol=0, atol=1e-10))
+    if not has_constant:
+        constant = np.zeros(n_features)
     k_coef = 2 * n_features
     coef_mean = np.empty((n_periods, 1, k_coef))
     coef_prec = np.empty((n_periods, 1, k_coef, k_coef))
@@ -688,8 +718,17 @@ def consensus_population(
         draw_shape = result.coefficients.shape[:2]
         a_link = _per_draw(scales_list[m], draw_shape, "scales[m]")
         b_link = _per_draw(shifts_list[m], draw_shape, "shifts[m]")
+        if not has_constant and (np.any(a_link != 1.0) or np.any(b_link != 0.0)):
+            raise SpecificationError(
+                "a link other than the identity needs a constant in the span of the item "
+                "covariates (fit with intercept=True or include a column of ones)"
+            )
         coef, cov = link_population(
-            result.coefficients, result.item_covariance, scale=a_link, shift=b_link
+            result.coefficients,
+            result.item_covariance,
+            scale=a_link,
+            shift=b_link,
+            constant=constant,
         )
         flat_coef = coef.reshape(-1, n_features, 2)
         vec = np.concatenate([flat_coef[..., 0], flat_coef[..., 1]], axis=-1)
@@ -699,6 +738,7 @@ def consensus_population(
             coefficient_sd=result.priors.coefficient_sd,
             scale=float(a_link.mean()),
             shift=float(b_link.mean()),
+            constant=constant,
         )
         period_coef[m] = flat_coef.mean(axis=0)
         period_cov[m] = log_cholesky_mean(cov.reshape(-1, 2, 2))
@@ -728,8 +768,9 @@ def consensus_population(
         beta = beta_vec[0].reshape(2, n_features).T
         coefficient_precision = beta_prec[0]
         sigma = log_cholesky_mean(period_cov, counts)
-    elif population == "items":
-        # Each item once (DESIGN.md §48.13): its prior-free likelihood summary.
+    else:
+        # population == "items" (checked on entry). Each item once (DESIGN.md §48.13): its
+        # prior-free likelihood summary.
         here = present[..., None, None]
         lik_prec = np.sum(here * (item_prec - period_prior_prec), axis=0)
         lik_shift = np.sum(
@@ -757,8 +798,6 @@ def consensus_population(
         vec = np.concatenate([coef_draws[..., 0], coef_draws[..., 1]], axis=-1)
         coefficient_precision = gaussian_summary(vec)[1]
         sigma = log_cholesky_mean(cov_draws)
-    else:
-        raise SpecificationError(f"population must be 'items' or 'periods'; got {population!r}")
     mean, precision = _combine_gaussian(
         item_mean,
         item_prec,

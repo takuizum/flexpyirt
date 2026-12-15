@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import warnings
 from functools import cache
-from typing import Any
+from typing import Any, Literal
 
 import jax
 import numpy as np
@@ -30,7 +30,7 @@ from flexpyirt.experimental.population import (
 )
 
 N_ITEMS, N_ANCHORS, N_UNIQUE, N_PERSONS = 40, 10, 10, 800
-SETTINGS = {"n_warmup": 500, "n_draws": 1500}
+N_WARMUP, N_DRAWS = 500, 1500
 
 
 @cache
@@ -63,14 +63,16 @@ def _fits() -> tuple[list[Any], Any, list[str]]:
                     frame,
                     key=jax.random.key(10 + m),
                     item_covariates=covariates.loc[frame.columns],
-                    **SETTINGS,
+                    n_warmup=N_WARMUP,
+                    n_draws=N_DRAWS,
                 )
             )
         pooled = gibbs_probit_2pl(
             pd.DataFrame(pooled_y, columns=names),
             key=jax.random.key(99),
             item_covariates=covariates,
-            **SETTINGS,
+            n_warmup=N_WARMUP,
+            n_draws=N_DRAWS,
         )
     return periods, pooled, names
 
@@ -86,7 +88,7 @@ def _person_links(periods: list[Any], pooled: Any) -> tuple[list[float], list[fl
     return scales, shifts
 
 
-def _compare(population: str) -> dict[str, np.ndarray]:
+def _compare(population: Literal["items", "periods"]) -> dict[str, np.ndarray]:
     periods, pooled, names = _fits()
     scales, shifts = _person_links(periods, pooled)
     with warnings.catch_warnings():

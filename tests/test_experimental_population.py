@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+import dataclasses
+import warnings
+
 import numpy as np
 import pytest
 from scipy import optimize, stats
 
 from flexpyirt.errors import SpecificationError
+from flexpyirt.experimental import ExperimentalWarning
+from flexpyirt.experimental.gibbs import GibbsPriors, GibbsResult
 from flexpyirt.experimental.population import (
     _combine_gaussian,
     coefficient_prior,
+    consensus_population,
     gaussian_summary,
     item_coordinates,
     link_items,
@@ -116,7 +122,9 @@ def test_log_cholesky_mean_minimises_the_frechet_functional(k: int) -> None:
 
     def functional(params: np.ndarray) -> float:
         cand = from_params(params)
-        return sum(wm * _log_cholesky_distance2(cand, m) for wm, m in zip(w, mats, strict=True))
+        return float(
+            sum(wm * _log_cholesky_distance2(cand, m) for wm, m in zip(w, mats, strict=True))
+        )
 
     found = optimize.minimize(
         functional, np.zeros(k * (k + 1) // 2), method="BFGS", options={"gtol": 1e-12}
@@ -273,3 +281,135 @@ def test_population_from_items_with_exactly_known_items() -> None:
             covariance_df=4.0,
             covariance_scale=np.diag([0.25, 1.0]),
         )
+
+
+def test_population_from_items_rejects_bad_iteration_counts() -> None:
+    x, xi = _bank(11, n_items=20)
+    precision = np.broadcast_to(1e4 * np.eye(2), (20, 2, 2))
+    shift = np.einsum("jkl,jl->jk", precision, xi)
+    scale = np.eye(2)
+    with pytest.raises(SpecificationError, match="n_burn"):
+        population_from_items(
+            shift,
+            precision,
+            x,
+            coefficient_sd=10.0,
+            covariance_df=4.0,
+            covariance_scale=scale,
+            n_iter=100,
+            n_burn=-5,
+        )
+    with pytest.raises(SpecificationError, match="n_iter"):
+        population_from_items(
+            shift,
+            precision,
+            x,
+            coefficient_sd=10.0,
+            covariance_df=4.0,
+            covariance_scale=scale,
+            n_iter=0,
+        )
+
+
+# --- consensus_population: argument checks on synthetic periods ---------------------------------
+
+
+def _synthetic_period(
+    seed: int,
+    item_names: list[str],
+    x: np.ndarray,
+    covariate_names: tuple[str, ...],
+    *,
+    link: str = "probit",
+    n_chains: int = 2,
+    n_draws: int = 100,
+) -> GibbsResult:
+    """A hierarchical ``GibbsResult`` with draws scattered around a fixed bank (no sampling)."""
+    rng = np.random.default_rng(seed)
+    n_items, n_features = x.shape
+    coef = np.zeros((n_features, 2))
+    coef[:, 0] = np.linspace(0.1, -0.1, n_features)
+    coef[:, 1] = np.linspace(-0.2, 0.3, n_features)
+    xi_true = x @ coef + rng.normal(scale=[0.3, 0.6], size=(n_items, 2))
+    xi = xi_true + 0.05 * rng.normal(size=(n_chains, n_draws, n_items, 2))
+    a = np.exp(xi[..., 0])
+    coefficients = coef + 0.02 * rng.normal(size=(n_chains, n_draws, n_features, 2))
+    base = np.array([[0.09, 0.02], [0.02, 0.36]])
+    item_covariance = base * np.exp(0.05 * rng.normal(size=(n_chains, n_draws, 1, 1)))
+    return GibbsResult(
+        item_names=tuple(item_names),
+        a=a,
+        d=-a * xi[..., 1],
+        theta_mean=np.zeros(10),
+        theta_sd=np.ones(10),
+        theta=None,
+        scale_acceptance=np.ones(n_chains),
+        item_acceptance=np.ones(n_chains),
+        priors=GibbsPriors(),
+        settings={"link": "logit" if link == "logistic" else link},
+        covariate_names=covariate_names,
+        covariates=x,
+        coefficients=coefficients,
+        item_covariance=item_covariance,
+    )
+
+
+def _two_periods(order: list[int] | None = None, *, intercept: bool = True) -> list[GibbsResult]:
+    rng = np.random.default_rng(5)
+    x_all = np.column_stack([np.ones(12), rng.normal(size=12)])
+    names: tuple[str, ...] = ("(intercept)", "x1")
+    if not intercept:
+        x_all, names = x_all[:, 1:], ("x1",)
+    if order is not None:
+        x_all, names = x_all[:, order], tuple(names[k] for k in order)
+    items = [f"i{j}" for j in range(12)]
+    periods = []
+    for m, rows in enumerate([range(0, 8), range(4, 12)]):
+        period = _synthetic_period(10 + m, [items[j] for j in rows], x_all[list(rows)], names)
+        if order is not None:
+            # The same draws as with the natural order, with the covariate columns permuted.
+            natural = _synthetic_period(
+                10 + m, [items[j] for j in rows], x_all[list(rows)][:, np.argsort(order)], names
+            )
+            assert natural.coefficients is not None
+            period = dataclasses.replace(
+                natural,
+                covariate_names=names,
+                covariates=x_all[list(rows)],
+                coefficients=natural.coefficients[..., order, :],
+            )
+        periods.append(period)
+    return periods
+
+
+def test_consensus_population_intercept_in_any_column() -> None:
+    """The link moves the level through X c = 1, wherever the column of ones sits."""
+    scales, shifts = [1.0, 1.3], [0.0, -0.4]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ExperimentalWarning)
+        first = consensus_population(
+            _two_periods(), scales=scales, shifts=shifts, population="periods"
+        )
+        last = consensus_population(
+            _two_periods([1, 0]), scales=scales, shifts=shifts, population="periods"
+        )
+    np.testing.assert_allclose(last.coefficients, first.coefficients[[1, 0]], rtol=1e-10)
+    np.testing.assert_allclose(last.item_mean, first.item_mean, rtol=1e-10)
+    np.testing.assert_allclose(last.item_precision, first.item_precision, rtol=1e-10)
+
+
+def test_consensus_population_argument_checks() -> None:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ExperimentalWarning)
+        # The choice of population is checked before any period is processed.
+        with pytest.raises(SpecificationError, match="population"):
+            consensus_population([], population="pooled")  # type: ignore[arg-type]
+        periods = _two_periods()
+        mixed = [periods[0], dataclasses.replace(periods[1], settings={"link": "logit"})]
+        with pytest.raises(SpecificationError, match="same sampler"):
+            consensus_population(mixed, population="periods")
+        no_constant = _two_periods(intercept=False)
+        with pytest.raises(SpecificationError, match="constant"):
+            consensus_population(no_constant, scales=[1.0, 1.3], population="periods")
+        # Identity links need no constant.
+        consensus_population(no_constant, population="periods")

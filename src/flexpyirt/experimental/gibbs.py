@@ -2134,6 +2134,7 @@ def _prepare_covariates(
     return matrix, columns
 
 
+@full_precision
 def _run_hierarchical(
     responses: ArrayLike | pd.DataFrame,
     item_covariates: ArrayLike | pd.DataFrame,
