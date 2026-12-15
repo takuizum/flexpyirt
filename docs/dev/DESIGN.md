@@ -9462,9 +9462,10 @@ asymptotic standard errors and compares them with those of the other methods. It
      Item $j$ then contributes $\mathbf 1^\top\hat\Sigma_j^{-1}\mathbf 1$, the precision of
      its own best linear estimate of $B$, whatever its number of categories. For $K_j=2$,
      $\mathbf w_j=\hat\sigma^{-2}_{v_j}$ and the estimator is the paper's. Within an item a
-     weight can be negative when the thresholds are strongly correlated (V20f, GPCM items:
-     down to $-0.27$ of the item's weight); the item's total weight is positive because
-     $\hat\Sigma_j$ is positive definite. The block structure, not the full covariance over
+     weight can be negative when the locations are strongly correlated; the item's total weight
+     is positive because $\hat\Sigma_j$ is positive definite. In V98 no weight is negative: the
+     GPCM step estimates are nearly uncorrelated ($-0.33$ to $0.20$ in V20c), the GRM
+     boundaries moderately ($0.2$ to $0.7$ in V20b). The block structure, not the full covariance over
      items, matches the paper's choice: items are weighted as if independent, and the full
      covariance enters only the standard errors (item 3).
    - **Standard errors.** Item 3 unchanged: $J$ is the weighted mean of the gradients with the

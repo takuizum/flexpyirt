@@ -5,11 +5,13 @@ Three kinds of checks:
 - the paper's own example (van der Linden & Barrett, 2016, Tables 1-4), within the rounding of
   the printed tables;
 - ``tests/reference/v98_pw_linking.json`` from ``validation/r/v98_pw_linking_reference.R``: base-R
-  precision-weighted linking with hand-derived gradients on the mirt calibrations of V20a (2PL)
-  and V20d (3PL), compared on identical inputs (mirt's estimates and Oakes covariance blocks) and,
-  in the slow tests, end to end (both forms calibrated in flexpyirt);
+  precision-weighted linking with hand-derived gradients on the mirt calibrations of V20a (2PL),
+  V20d (3PL), V20b (GRM), V20c (GPCM) and V20f (2PL + GPCM), compared on identical inputs
+  (mirt's estimates and Oakes covariance blocks) and, in the slow tests, end to end (both forms
+  calibrated in flexpyirt);
 - unit tests of the shell: exact recovery, the zero-variance rules, one multiple-group fit on both
-  sides, the derived links (inverse, chain, equating), summaries and errors.
+  sides, the derived links (inverse, chain, equating), summaries and errors, and for polytomous
+  anchors (DESIGN.md §47, item 8) a NumPy delta method with per-item GLS weights.
 """
 
 from __future__ import annotations
@@ -28,11 +30,12 @@ import pytest
 
 from flexpyirt import (
     BAEM,
+    GPCM,
     GRM,
     FitResult,
     Model,
+    Nominal,
     Normal,
-    ThreePL,
     TwoPL,
     fit,
     irt_equate,
@@ -44,9 +47,12 @@ from flexpyirt._linking import (
     LinkingProblem,
     precision_weighted_constants,
     precision_weighted_item_covariances,
+    precision_weighted_mask,
+    transform_kernel_params,
 )
 from flexpyirt.errors import SpecificationError
-from flexpyirt.items import ItemKernel
+from flexpyirt.items import ItemKernel, ItemModel
+from flexpyirt.linking import _precision_weights
 from tests._reference import check_reference_meta
 from tests.test_m5_linking import _make_fixed_fit, _simulate
 
@@ -241,7 +247,13 @@ def test_item_jacobians_match_finite_differences() -> None:
 
 
 # ---- V98: base-R precision-weighted linking on the V20 mirt calibrations ---------------------
-V98_CASES = {"v98a_2pl": "v20a_2pl", "v98b_3pl": "v20d_3pl"}
+V98_CASES = {
+    "v98a_2pl": "v20a_2pl",
+    "v98b_3pl": "v20d_3pl",
+    "v98c_grm": "v20b_grm",
+    "v98d_gpcm": "v20c_gpcm",
+    "v98e_mixed": "v20f_mixed",
+}
 # Identical inputs: both sides evaluate closed-form expressions in float64.
 TOL_V98_DIRECT_REL = 1e-10
 # End to end: both forms calibrated in flexpyirt (tight BA-EM, Oakes SEs). Measured 2026-12-15:
@@ -266,71 +278,94 @@ def _v20() -> dict[str, Any]:
     return dict(json.loads((REFERENCE_DIR / "v20_linking.json").read_text()))
 
 
-def _v20_kernel(itemtype: str) -> ItemKernel:
-    return TwoPL().kernel if itemtype == "2PL" else ThreePL().kernel
-
-
 def _v98_direct(
     v20_name: str,
 ) -> tuple[LinkingProblem, jax.Array, jax.Array, jax.Array, jax.Array]:
     """mirt's common-item estimates and Oakes covariance blocks as a linking problem."""
+    from tests.test_mirt_m5_linking import _form_model
+
     case = _v20()["cases"][v20_name]
-    kernel = _v20_kernel(str(case["meta"]["itemtype"]))
-    items = list(case["common_items"])
-    arrays = {}
+    spec = _form_model(case["target"])
+    by_kernel: dict[ItemKernel, list[str]] = {}
+    for item in case["common_items"]:
+        by_kernel.setdefault(spec.item_kernel(dict(spec.items)[item]), []).append(item)
+    sides = {}
     for side in ("source", "target"):
         cv = case["common_vcov"][side]
         pos = {(str(i), str(p)): k for k, (i, p) in enumerate(cv["labels"])}
-        params = np.array(
-            [
-                [float(case[side]["params"][i].get(p, 1.0)) for p in kernel.param_names]
-                for i in items
-            ]
-        )
-        index = np.array(
-            [[pos.get((i, p), -1) for p in kernel.param_names] for i in items], dtype=np.int32
-        )
         vcov = np.asarray(cv["vcov"], dtype=float).reshape(len(pos), len(pos))
-        arrays[side] = (params, index, jnp.asarray(cv["values"], dtype=float), jnp.asarray(vcov))
-    family = LinkingFamily(
-        kernel=kernel,
-        src_params=jnp.asarray(arrays["source"][0]),
-        tgt_params=jnp.asarray(arrays["target"][0]),
-        src_free_index=jnp.asarray(arrays["source"][1]),
-        tgt_free_index=jnp.asarray(arrays["target"][1]),
-    )
+        sides[side] = (pos, jnp.asarray(cv["values"], dtype=float), jnp.asarray(vcov))
+    families = []
+    for kernel, items in by_kernel.items():
+        arrays = {}
+        for side in ("source", "target"):
+            pos = sides[side][0]
+            params = np.array(
+                [
+                    [float(case[side]["params"][i].get(p, 1.0)) for p in kernel.param_names]
+                    for i in items
+                ]
+            )
+            index = np.array(
+                [[pos.get((i, p), -1) for p in kernel.param_names] for i in items], dtype=np.int32
+            )
+            arrays[side] = (jnp.asarray(params), jnp.asarray(index))
+        families.append(
+            LinkingFamily(
+                kernel=kernel,
+                src_params=arrays["source"][0],
+                tgt_params=arrays["target"][0],
+                src_free_index=arrays["source"][1],
+                tgt_free_index=arrays["target"][1],
+            )
+        )
     prob = LinkingProblem(
-        families=(family,),
+        families=tuple(families),
         tgt_nodes=jnp.zeros((1,)),
         tgt_weights=jnp.ones((1,)),
         src_nodes=jnp.zeros((1,)),
         src_weights=jnp.ones((1,)),
     )
-    return prob, arrays["source"][2], arrays["target"][2], arrays["source"][3], arrays["target"][3]
+    return prob, sides["source"][1], sides["target"][1], sides["source"][2], sides["target"][2]
 
 
 @pytest.mark.parametrize("name", sorted(V98_CASES))
 def test_v98_on_mirt_estimates_matches_base_r(name: str) -> None:
+    """Item constants, within-item weights and (A, B) on mirt's inputs, one row per location."""
     ref = _v98()["cases"][name]
     prob, eta_s, eta_t, vcov_s, vcov_t = _v98_direct(V98_CASES[name])
-    values, cov, jac_s, jac_t, _ = precision_weighted_item_covariances(
+    values_j, cov_j, jac_s, jac_t, scale_j = precision_weighted_item_covariances(
         eta_s, eta_t, vcov_s, vcov_t, prob
     )
     item_ref = ref["item_constants"]
-    cov_np = np.asarray(cov)
-    np.testing.assert_allclose(np.asarray(values)[:, 0], item_ref["u"], rtol=TOL_V98_DIRECT_REL)
-    np.testing.assert_allclose(np.asarray(values)[:, 1], item_ref["v"], rtol=TOL_V98_DIRECT_REL)
-    np.testing.assert_allclose(np.sqrt(cov_np[:, 0, 0]), item_ref["u_se"], rtol=TOL_V98_DIRECT_REL)
-    np.testing.assert_allclose(np.sqrt(cov_np[:, 1, 1]), item_ref["v_se"], rtol=TOL_V98_DIRECT_REL)
-    np.testing.assert_allclose(cov_np[:, 0, 1], item_ref["cov_uv"], rtol=1e-8, atol=1e-15)
-    variances = np.diagonal(cov_np, axis1=1, axis2=2)
-    weights = jnp.asarray(1.0 / variances)
-    constants, j_s, j_t = precision_weighted_constants(values, weights, jac_s, jac_t)
+    values = np.asarray(values_j)
+    cov = np.asarray(cov_j)
+    mask = precision_weighted_mask(prob)
+    rows, cols = np.nonzero(mask[:, 1:])
+    cols = cols + 1
+    names = list(ref["common_items"])
+    assert [names[r] for r in rows] == list(item_ref["item"])
+    np.testing.assert_array_equal(cols, item_ref["location"])
+    np.testing.assert_allclose(values[rows, 0], item_ref["u"], rtol=TOL_V98_DIRECT_REL)
+    np.testing.assert_allclose(values[rows, cols], item_ref["v"], rtol=TOL_V98_DIRECT_REL)
+    np.testing.assert_allclose(np.sqrt(cov[rows, 0, 0]), item_ref["u_se"], rtol=TOL_V98_DIRECT_REL)
+    np.testing.assert_allclose(
+        np.sqrt(cov[rows, cols, cols]), item_ref["v_se"], rtol=TOL_V98_DIRECT_REL
+    )
+    np.testing.assert_allclose(cov[rows, 0, cols], item_ref["cov_uv"], rtol=1e-8, atol=1e-15)
+    weights = _precision_weights(values, cov, np.asarray(scale_j), mask, names)
+    np.testing.assert_allclose(
+        (weights[:, 0] / weights[:, 0].sum())[rows], item_ref["u_weight"], rtol=TOL_V98_DIRECT_REL
+    )
+    np.testing.assert_allclose(
+        weights[rows, cols] / weights[:, 1:].sum(), item_ref["v_weight"], rtol=TOL_V98_DIRECT_REL
+    )
+    constants, j_s, j_t = precision_weighted_constants(values_j, jnp.asarray(weights), jac_s, jac_t)
     vcov = np.asarray(j_s @ vcov_s @ j_s.T + j_t @ vcov_t @ j_t.T)
     np.testing.assert_allclose(np.asarray(constants), [ref["A"], ref["B"]], rtol=1e-12)
     np.testing.assert_allclose(vcov, np.asarray(ref["vcov"]), rtol=TOL_V98_DIRECT_REL)
     np.testing.assert_allclose(
-        (1.0 / variances).sum(axis=0) ** -0.5,
+        [weights[:, 0].sum() ** -0.5, weights[:, 1:].sum() ** -0.5],
         [ref["A_se_independent"], ref["B_se_independent"]],
         rtol=TOL_V98_DIRECT_REL,
     )
@@ -585,12 +620,13 @@ def test_specification_errors(two_forms: tuple[FitResult, FitResult]) -> None:
     with pytest.raises(SpecificationError, match="covariance matrix"):
         link(no_se, target, method="precision_weighted")
 
-    grm = Model.from_items({"p0": GRM(n_categories=3), "p1": GRM(n_categories=3)})
-    rng = np.random.default_rng(0)
-    poly = pd.DataFrame({"p0": rng.integers(0, 3, 400), "p1": rng.integers(0, 3, 400)})
-    poly_fit = fit(grm, poly, method=BAEM(tol=1e-5))
-    with pytest.raises(SpecificationError, match="dichotomous"):
-        link(poly_fit, poly_fit, method="precision_weighted")
+    nominal = Model.from_items({"p0": Nominal(n_categories=3), "p1": TwoPL()})
+    n_nominal = len(nominal.item_kernel(Nominal(n_categories=3)).param_names)
+    nominal_fit = _make_fixed_fit(
+        nominal, {"p0": np.linspace(1.0, -0.5, n_nominal), "p1": np.array([1.0, 0.0])}
+    )
+    with pytest.raises(SpecificationError, match=r"generalized partial credit.*\['p0'\]"):
+        link(nominal_fit, nominal_fit, method="precision_weighted")
 
 
 def test_reflected_scale_raises() -> None:
@@ -600,3 +636,198 @@ def test_reflected_scale_raises() -> None:
     source = _make_fixed_fit(m, {n: true[n] * np.array([-1.0, 1.0]) for n in _ANCHORS})
     with pytest.raises(SpecificationError, match="opposite signs"):
         link(source, target, method="precision_weighted")
+
+
+# ---- Polytomous common items (DESIGN.md §47, item 8) -----------------------------------------
+_POLY_ANCHORS: dict[str, ItemModel] = {
+    "d0": TwoPL(),
+    "d1": TwoPL(),
+    "d2": TwoPL(),
+    "g0": GRM(n_categories=4),
+    "g1": GRM(n_categories=4),
+    "g2": GRM(n_categories=4),
+    "p0": GPCM(n_categories=4),
+    "p1": GPCM(n_categories=4),
+    "p2": GPCM(n_categories=4),
+}
+_POLY_TRUE = {
+    "d0": np.array([1.2, 0.3]),
+    "d1": np.array([0.9, -0.5]),
+    "d2": np.array([1.6, 0.1]),
+    "g0": np.array([1.4, 1.8, 0.4, -0.9]),
+    "g1": np.array([1.0, 1.2, -0.1, -1.5]),
+    "g2": np.array([1.7, 2.0, 0.8, -0.3]),
+    "p0": np.array([1.1, 0.8, 1.0, 0.2]),
+    "p1": np.array([0.8, 0.5, 0.4, -0.6]),
+    "p2": np.array([1.3, 1.2, 1.6, 1.1]),
+    "x0": np.array([1.1, -0.2]),
+    "x1": np.array([1.3, 1.0, 0.0, -1.0]),
+}
+
+
+def _poly_model(names: list[str]) -> Model:
+    extra: dict[str, ItemModel] = {"x0": TwoPL(), "x1": GRM(n_categories=4)}
+    return Model.from_items({n: {**_POLY_ANCHORS, **extra}[n] for n in names})
+
+
+def test_polytomous_exact_recovery_on_fixed_items() -> None:
+    """Fixed 2PL, GRM and GPCM anchors at an exact transformation: every u_j, v_jk is (A, B)."""
+    a_const, b_const = 1.3, -0.4
+    names = list(_POLY_ANCHORS)
+    m = _poly_model(names)
+    target = _make_fixed_fit(m, {n: _POLY_TRUE[n] for n in names})
+    source = _make_fixed_fit(
+        m,
+        {
+            n: np.asarray(
+                transform_kernel_params(
+                    m.item_kernel(_POLY_ANCHORS[n]),
+                    jnp.asarray(_POLY_TRUE[n]),
+                    jnp.asarray(1.0 / a_const),
+                    jnp.asarray(-b_const / a_const),
+                )
+            )
+            for n in names
+        },
+    )
+    res = link(source, target, method="precision_weighted")
+    assert pytest.approx(a_const, abs=1e-12) == res.A
+    assert pytest.approx(b_const, abs=1e-12) == res.B
+    assert res.A_se == 0.0 and res.B_se == 0.0
+    table = res.item_constants
+    assert table is not None
+    assert len(table) == 3 * 1 + 6 * 3
+    assert table.groupby("item")["location"].max().to_dict() == {
+        n: 1 if n.startswith("d") else 3 for n in names
+    }
+    np.testing.assert_allclose(table["u"], a_const, rtol=1e-12)
+    np.testing.assert_allclose(table["v"], b_const, atol=1e-12)
+    np.testing.assert_allclose(table["v_weight"], 1.0 / len(table))
+
+
+@pytest.fixture(scope="module")
+def poly_forms() -> tuple[FitResult, FitResult]:
+    """2PL, GRM and GPCM anchors; source theta ~ N(0.5, 1.2^2); Oakes SEs."""
+    anchors = list(_POLY_ANCHORS)
+    m_t = _poly_model([*anchors, "x0"])
+    m_s = _poly_model([*anchors, "x1"])
+    d_t = _simulate(m_t, {n: _POLY_TRUE[n] for n in [*anchors, "x0"]}, n_obs=2500, seed=11)
+    d_s = _simulate(
+        m_s, {n: _POLY_TRUE[n] for n in [*anchors, "x1"]}, n_obs=2500, seed=12, mean=0.5, sd=1.2
+    )
+    method = BAEM(tol=1e-8, squarem=True)
+    return fit(m_s, d_s, method=method, se="oakes"), fit(m_t, d_t, method=method, se="oakes")
+
+
+def test_polytomous_matches_independent_numpy_delta_method(
+    poly_forms: tuple[FitResult, FitResult],
+) -> None:
+    """Analytic gradients, GLS weights per item and the full vcov, written out in NumPy."""
+    source, target = poly_forms
+    res = link(source, target, method="precision_weighted")
+    assert source.vcov is not None and target.vcov is not None
+    anchors = list(_POLY_ANCHORS)
+
+    def side(fit_res: FitResult) -> dict[tuple[str, str], tuple[float, int]]:
+        p = fit_res.parameters
+        p = p[p["item"].isin(anchors)]
+        return {
+            (str(i), str(q)): (float(e), int(f))
+            for i, q, e, f in zip(p["item"], p["param"], p["estimate"], p["free_id"], strict=True)
+        }
+
+    src, tgt = side(source), side(target)
+    v_s, v_t = np.asarray(source.vcov), np.asarray(target.vcov)
+    u_rows, v_rows, v_item = [], [], []
+    for name in anchors:
+        a_s, ia_s = src[(name, "a")]
+        a_t, ia_t = tgt[(name, "a")]
+        g_s = np.zeros(v_s.shape[0])
+        g_t = np.zeros(v_t.shape[0])
+        g_s[ia_s] = 1.0 / a_t
+        g_t[ia_t] = -a_s / a_t**2
+        u_rows.append((a_s / a_t, g_s, g_t))
+        locs = ["d"] if name.startswith("d") else ["d1", "d2", "d3"]
+        for k, loc in enumerate(locs):
+            c_s, ic_s = src[(name, loc)]
+            c_t, ic_t = tgt[(name, loc)]
+            g_s = np.zeros(v_s.shape[0])
+            g_t = np.zeros(v_t.shape[0])
+            g_s[ic_s] += 1.0 / a_t
+            g_t[ic_t] -= 1.0 / a_t
+            if name.startswith("p") and k > 0:
+                prev_s, ip_s = src[(name, locs[k - 1])]
+                prev_t, ip_t = tgt[(name, locs[k - 1])]
+                c_s, c_t = c_s - prev_s, c_t - prev_t
+                g_s[ip_s] -= 1.0 / a_t
+                g_t[ip_t] += 1.0 / a_t
+            g_t[ia_t] -= (c_s - c_t) / a_t**2
+            v_rows.append(((c_s - c_t) / a_t, g_s, g_t))
+            v_item.append(name)
+
+    def stack(rows: list[tuple[float, np.ndarray, np.ndarray]]) -> tuple[np.ndarray, ...]:
+        return (
+            np.array([r[0] for r in rows]),
+            np.vstack([r[1] for r in rows]),
+            np.vstack([r[2] for r in rows]),
+        )
+
+    u, gu_s, gu_t = stack(u_rows)
+    v, gv_s, gv_t = stack(v_rows)
+    cov_u = np.diag(gu_s @ v_s @ gu_s.T + gu_t @ v_t @ gu_t.T)
+    cov_v = gv_s @ v_s @ gv_s.T + gv_t @ v_t @ gv_t.T
+    w_u = (1.0 / cov_u) / (1.0 / cov_u).sum()
+    w_v = np.zeros(len(v))
+    items_v = np.array(v_item)
+    for name in anchors:
+        idx = np.flatnonzero(items_v == name)
+        w_v[idx] = np.linalg.solve(cov_v[np.ix_(idx, idx)], np.ones(idx.size))
+    w_v = w_v / w_v.sum()
+    jac_s = np.vstack([w_u @ gu_s, w_v @ gv_s])
+    jac_t = np.vstack([w_u @ gu_t, w_v @ gv_t])
+    vcov = jac_s @ v_s @ jac_s.T + jac_t @ v_t @ jac_t.T
+    np.testing.assert_allclose([res.A, res.B], [w_u @ u, w_v @ v], rtol=1e-12)
+    assert res.vcov is not None
+    np.testing.assert_allclose(res.vcov, vcov, rtol=1e-10)
+    table = res.item_constants
+    assert table is not None
+    assert list(table["item"]) == v_item
+    np.testing.assert_allclose(table["v"], v, rtol=1e-12)
+    np.testing.assert_allclose(table["v_se"], np.sqrt(np.diag(cov_v)), rtol=1e-10)
+    np.testing.assert_allclose(table["v_weight"], w_v, rtol=1e-10, atol=1e-14)
+    first = table.drop_duplicates("item")
+    np.testing.assert_allclose(first["u_weight"], w_u, rtol=1e-10)
+    assert pytest.approx(1.0, abs=1e-12) == first["u_weight"].sum()
+    assert pytest.approx(1.0, abs=1e-12) == table["v_weight"].sum()
+    # The constants recover the simulated transformation (theta_tgt = 1.2 theta_src + 0.5).
+    assert abs(res.A - 1.2) < 4 * res.A_se and abs(res.B - 0.5) < 4 * res.B_se
+
+
+def test_mixed_anchors_reduce_to_dichotomous_on_dichotomous_subset(
+    poly_forms: tuple[FitResult, FitResult],
+) -> None:
+    """With only the 2PL anchors, the polytomous code path is the paper's estimator."""
+    source, target = poly_forms
+    res = link(source, target, method="precision_weighted", items=["d0", "d1", "d2"])
+    table = res.item_constants
+    assert table is not None
+    assert list(table["location"]) == [1, 1, 1]
+    w = 1.0 / table["v_se"].to_numpy() ** 2
+    assert pytest.approx(float(w @ table["v"] / w.sum()), rel=1e-12) == res.B
+
+
+def test_within_item_weights_are_gls_and_can_be_negative() -> None:
+    """Two strongly correlated locations with unequal variances: Sigma^-1 1 has a negative entry."""
+    values = np.array([[1.1, 0.4, 0.6]])
+    block = np.array([[0.01, 0.019], [0.019, 0.04]])
+    cov = np.zeros((1, 3, 3))
+    cov[0, 0, 0] = 0.02
+    cov[0, 1:, 1:] = block
+    mask = np.ones((1, 3), dtype=bool)
+    scale = np.ones((1, 3))
+    weights = _precision_weights(values, cov, scale, mask, ["i"])
+    np.testing.assert_allclose(weights[0, 1:], np.linalg.solve(block, np.ones(2)))
+    assert weights[0, 2] < 0.0 < weights[0, 1:].sum()
+    cov[0, 1:, 1:] = [[0.01, 0.01], [0.01, 0.01]]
+    with pytest.raises(SpecificationError, match="not positive definite"):
+        _precision_weights(values, cov, scale, mask, ["i"])
