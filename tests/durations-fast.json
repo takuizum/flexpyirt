@@ -101,6 +101,7 @@
   "test_reference_meta": 1.4,
   "test_reference_provenance": 0.9,
   "test_release_version": 0.7,
+  "test_robust_linking": 25.0,
   "test_rotation": 77.1,
   "test_scaffold": 0.2,
   "test_screening": 388.6,
