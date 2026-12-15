@@ -7070,7 +7070,8 @@ existing quadrature grid.
      value, so the proposal depends on $(\boldsymbol\theta,\mathbf y)$ only, as an independence
      proposal must. $\ell_j$ is concave (probit regression with a normal prior), and derivatives
      use $\lambda=s\phi(\eta)/\Phi(s\eta)$ on the log scale: $\partial_\eta=\lambda$,
-     $\partial^2_\eta=-\lambda(\lambda+\eta)$. Proposals with $a_j\le0$ are rejected.
+     $\partial^2_\eta=-\lambda(\lambda+\eta)$. Proposals with $a_j\le0$ are rejected. Since
+     2026-12-15 the proposal is a defensive mixture of this normal with a $t_4$ (item 24).
      `item_step="augmented"` keeps the exact draw of item 4.3.
 
      **Measured (2026-12-03, `studies/gibbs_mixing.py` with its defaults: $N=2000$, $J=10$,
@@ -8826,6 +8827,97 @@ existing quadrature grid.
       $\hat R$ is 1.006–1.011 with HMC and 1.013–1.034 with the default. The VM was shared (load
       average 5–12 on 16 cores), so the seconds are indicative. `"joint"` stays the default for
       the reasons under *Default*.
+
+24. **Frozen items in the collapsed item step: diagnosis and a defensive proposal (decision and
+    implementation, 2026-12-15).**
+    - **Symptom.** In the consensus calibration study (§47.20, PR #321), the pooled multiple-group fit
+      (`gibbs_logistic_2pl`, 3 groups of 1,000 persons, 30 items of which 12 anchors, each
+      period's 6 unique items missing in the other groups; `studies/consensus_calibration.py`,
+      seed 1, key 7, 4 chains) had one chain that disagreed with the other three, with the
+      largest $\hat R$ 1.55 after 1,000 and after 3,000 warm-up sweeps (anchor A9: $a=1.135$
+      against 0.82; period 3's group mean $-0.14$ against $-0.24$). Per-period fits with 300
+      warm-up sweeps were reported to do the same; with the study's own keys this was not
+      reproduced (the 12 period fits of seeds 1 and 101–103 at 300 warm-up sweeps all had the
+      largest $\hat R$ at most 1.015).
+    - **Not a posterior mode.** Reproduced with the same data and keys (1,000 warm-up sweeps,
+      500 draws: largest $\hat R$ 1.554). At the last draw of the odd chain, given its own
+      $\boldsymbol\theta$, the three worst items (A9, U2_2, U2_4) sit 137, 86 and 404 nats below
+      the mode of their conditional $p(a_j,d_j\mid\boldsymbol\theta,\mathbf y)$. That conditional
+      is log-concave (Newton from the prior mean reaches the mode in 2–4 steps), so there is no
+      second mode for them to be in; the other chains agree with each other (largest $\hat R$
+      1.011 without the odd chain).
+    - **Mechanism.** Those items never accepted an item step: 0 of 1,000 warm-up sweeps (traced
+      with the run's own keys) and 0 of 500 draws. Their draws take 392 distinct values out of
+      500, which is the number of accepted scale moves (acceptance 0.784); the moves are the only
+      thing that changes them. The collapsed step (item 5) is an independence Metropolis step
+      with acceptance $\min(1,w(\mathbf b')/w(\mathbf b))$, $w=p/q$, and $q$ the Laplace normal.
+      At the frozen values $w$ exceeded its value at the mode by $e^{13}$, $e^{13}$ and $e^{67}$,
+      so a proposal near the mode is accepted with probability below $e^{-13}$. The cause is the
+      logistic tail: the curvature per response, $\sigma(\eta)(1-\sigma(\eta))$, shrinks as
+      $\eta$ moves toward extreme probabilities, so in that direction $\log p$ falls off more
+      slowly than the quadratic of the normal and $w$ grows without bound. Toward probability 0.5
+      the curvature grows and the tail is lighter than the normal's, so an item started there is
+      not trapped (the unit test checks both directions). For the probit the curvature tends to
+      1 in the tails, above its value near the mode, so the probit target is lighter-tailed than
+      its Laplace normal and should not freeze this way.
+    - **Start, not drift.** Chains start as in item 6: $a_j=e^{0.2z}$, $d_j=d_j^{(0)}+0.5z$
+      ($d_j^{(0)}$ from the observed proportion), $\theta_i=0$, focal means $0.3z$ and SDs
+      $e^{0.2z}$, with $z\sim N(0,1)$ per chain. The three items were frozen from the first sweep.
+      Their jittered intercepts moved away from 0 (U2_2: $-1.87$ and U2_4: $-1.88$ against
+      conditional modes near $-1.2$ and $-0.1$; A9: $1.21$ against $0.14$), and a jitter of 0.5
+      logits is 5–10 posterior SDs at 1,000 responses per item. The trap is absorbing: the
+      persons adapt a little to the frozen items, and the group moves change every item together,
+      so they do not move a frozen item toward its own conditional.
+    - **Fixes considered.**
+      - *More warm-up*: no. The state is absorbing ($\hat R$ 1.55 after 1,000 and after 3,000
+        sweeps); the reported success of 1,000 sweeps for the period fits was luck of the keys.
+      - *The location and scale moves* (parameter expansion; already on): no. They act on all
+        items at once along the ridge, and the frozen items moved only through them.
+      - *Interweaving (ASIS)*: not available for the logit (item 10).
+      - *Starting values from an EM fit, or without jitter*: would avoid this particular start,
+        but dispersed starts are what make $\hat R$ meaningful, and an item can be left in the
+        tail during warm-up while $\boldsymbol\theta$ settles. Not chosen.
+      - *A warning*: `summary()` already reports $\hat R$ and `consensus_calibration()` the
+        $\hat R$ of every item; a warning does not make the run usable.
+      - **A defensive proposal (chosen).** The mixture $0.9\,N(\hat{\mathbf b}_j,\mathbf C_j)+
+        0.1\,t_4(\hat{\mathbf b}_j,\mathbf C_j)$ with the Laplace location and scale (Hesterberg,
+        1995), as for the focal SDs and correlations of item 19. The $t_4$ density decays
+        polynomially and a log-concave $p$ at least exponentially, so $w$ is bounded and the
+        acceptance from any current value is bounded away from 0. It applies to the collapsed
+        binary item steps: the 2PL with one factor (with or without groups), with several factors
+        (the $t$ in each item's own dimension), and the 1-D steps of the common-slope (Rasch)
+        sampler; both links, so that one kernel serves both (the probit does not need it).
+        The $t$ component reuses the normal draw, scaled by $\sqrt{\nu/\chi^2_\nu}$; the choice
+        and $\chi^2_\nu$ come from a `fold_in` of the proposal key. `Moves.defensive_items=False`
+        keeps the Laplace normal alone, for the tests and studies.
+    - **Measured (2026-12-15).** The pooled fit above (same data, keys and settings): largest
+      $\hat R$ 1.554 → 1.009, all 4 chains agree (period 3's group mean $-0.241$ to $-0.243$).
+      The odd chain's items leave their starts in the first sweep. Item acceptance per chain
+      0.973–0.975 (0.874 in the odd chain) → 0.965–0.971. Cost per sweep unchanged (300 sweeps
+      of one chain of the pooled fit: 26 s → 27 s on a shared VM). Mixing where nothing froze,
+      `studies/gibbs_mixing.py --link logit --item-steps collapsed` (the settings of item 10;
+      smallest bulk ESS of the slopes / intercepts with both moves, largest $\hat R$, item
+      acceptance):
+
+      | $N$ | proposal | ESS $a$ | ESS $d$ | $\hat R$ | item acceptance | s |
+      |---|---|---|---|---|---|---|
+      | 200 | normal | 2,262 | 4,453 | 1.002 | 0.928 | 30.5 |
+      | 200 | mixture | 2,563 | 4,931 | 1.003 | 0.926 | 30.9 |
+      | 2,000 | normal | 1,618 | 2,246 | 1.002 | 0.973 | 225.4 |
+      | 2,000 | mixture | 1,622 | 2,236 | 1.002 | 0.968 | 221.6 |
+
+      The "normal" rows equal those of item 10 (the run is a deterministic function of the seed).
+      The mixture costs a little acceptance and nothing in ESS or time.
+    - **Validation.** The joint-distribution tests of item 9 (both links, every item step and
+      move set, the factor and Rasch samplers) pass with the defensive proposal, and so do the
+      V95 posterior comparisons against NUTS. New tests: from an intercept 1.5 logits farther
+      from 0 than its conditional mode, each of the three steps never moves in 100 draws with the
+      normal alone and moves in over 75 with the mixture; and end to end, a chain started with
+      three intercepts 2.5 logits off freezes two items with the normal alone (largest $\hat R$
+      1.86) and agrees with the other chain with the mixture (slow).
+    - **Open.** The 3PL joint item step (items 15 and 18) and the marginal person step (item 22)
+      also propose from a Laplace normal; with the logit they could freeze in the same way. No
+      case has been seen and they are unchanged here. The probit graded step is light-tailed.
 
 ## 44. Precision: float32 by the JAX flag, experimental 16-bit E-step, accelerator warning
 
