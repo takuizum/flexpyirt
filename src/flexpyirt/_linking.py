@@ -61,6 +61,8 @@ __all__ = [
     "precision_weighted_constants",
     "precision_weighted_item_constants",
     "precision_weighted_item_covariances",
+    "precision_weighted_mask",
+    "precision_weighted_n_locations",
     "proportional_fit",
     "solve_linking",
     "solve_multidim_linking",
@@ -1070,20 +1072,56 @@ def multidim_linking_jacobians(
 # ---- Precision-weighted linking (van der Linden & Barrett, 2016; DESIGN.md §47) ---------------
 
 
-def precision_weighted_item_constants(eta_s: Array, eta_t: Array, prob: LinkingProblem) -> Array:
-    r"""Per-item linking constants :math:`(\hat u_j, \hat v_j)` of dichotomous common items.
+def precision_weighted_n_locations(kernel: ItemKernel) -> int:
+    r"""Return the number of location estimates :math:`\hat v_{jk}` of one item (DESIGN.md §47).
 
-    Under :math:`\theta^*=A\theta+B` a common item identifies both constants (van der Linden &
-    Barrett, 2016, Eqs. 44–45; DESIGN.md §47):
+    One for a dichotomous item (:class:`~flexpyirt.items.DichotomousKernel`,
+    :class:`~flexpyirt.items.FourPLKernel`), :math:`K-1` for a graded
+    (:class:`~flexpyirt.items.GradedKernel`) or generalized partial credit
+    (:class:`~flexpyirt.items.GPCMKernel`) item. Other kernels, and multidimensional ones, raise
+    :class:`~flexpyirt.errors.SpecificationError`.
+    """
+    if kernel.n_factors != 1:
+        raise SpecificationError("Precision-weighted linking needs unidimensional item kernels.")
+    if isinstance(kernel, (DichotomousKernel, FourPLKernel)):
+        return 1
+    if isinstance(kernel, (GradedKernel, GPCMKernel)):
+        return int(kernel.n_categories) - 1
+    raise SpecificationError(
+        f"Precision-weighted linking is not defined for kernel {type(kernel).__name__}."
+    )
+
+
+def precision_weighted_mask(prob: LinkingProblem) -> np.ndarray:
+    r"""Return the ``(J, 1 + L)`` mask of the item constants that exist (DESIGN.md §47, item 8).
+
+    Column 0 (:math:`\hat u_j`) is always present; columns ``1..L`` hold the location estimates,
+    ``L`` being the largest :func:`precision_weighted_n_locations` over the families.
+    """
+    counts = [
+        (int(fam.src_params.shape[0]), precision_weighted_n_locations(fam.kernel))
+        for fam in prob.families
+    ]
+    width = max(n for _, n in counts)
+    rows = [np.broadcast_to(np.arange(width + 1) <= n, (j, width + 1)) for j, n in counts]
+    return np.concatenate(rows, axis=0)
+
+
+def precision_weighted_item_constants(eta_s: Array, eta_t: Array, prob: LinkingProblem) -> Array:
+    r"""Per-item linking constants :math:`(\hat u_j, \hat v_{j1},\dots,\hat v_{jL})`.
+
+    Under :math:`\theta^*=A\theta+B` a common item identifies :math:`A` by its slope and
+    :math:`B` by each location parameter, which transforms as :math:`b^*=Ab+B` (van der Linden &
+    Barrett, 2016, Eqs. 44–45, for dichotomous items; DESIGN.md §47, item 8, for polytomous ones):
 
     .. math::
         \hat u_j=\frac{\hat a^{\mathrm{src}}_j}{\hat a^{\mathrm{tgt}}_j},\qquad
-        \hat v_j=\hat b^{\mathrm{tgt}}_j-\hat u_j\hat b^{\mathrm{src}}_j
-        =\frac{\hat d^{\mathrm{src}}_j-\hat d^{\mathrm{tgt}}_j}{\hat a^{\mathrm{tgt}}_j},
+        \hat v_{jk}=\hat b^{\mathrm{tgt}}_{jk}-\hat u_j\hat b^{\mathrm{src}}_{jk}
+        =\frac{\hat c^{\mathrm{src}}_{jk}-\hat c^{\mathrm{tgt}}_{jk}}{\hat a^{\mathrm{tgt}}_j},
 
-    with :math:`b=-d/a`. Every family's kernel must be a unidimensional
-    :class:`~flexpyirt.items.DichotomousKernel` or :class:`~flexpyirt.items.FourPLKernel`, whose
-    first two parameters are the slope :math:`a` and the intercept :math:`d`.
+    with :math:`b_{jk}=-c_{jk}/a_j` and :math:`c_{jk}` the intercept :math:`d` of a dichotomous
+    item, the boundary intercept :math:`d_k` of a graded item, or the step
+    :math:`d_k-d_{k-1}` (:math:`d_0=0`) of a generalized partial credit item.
 
     Parameters
     ----------
@@ -1094,15 +1132,24 @@ def precision_weighted_item_constants(eta_s: Array, eta_t: Array, prob: LinkingP
 
     Returns
     -------
-    Array, shape (J, 2)
-        Columns :math:`\hat u_j` and :math:`\hat v_j`, items in family order.
+    Array, shape (J, 1 + L)
+        Column 0 is :math:`\hat u_j`, columns ``1..K_j-1`` are :math:`\hat v_{jk}` and the rest
+        are 0 (:func:`precision_weighted_mask`); items in family order.
     """
+    width = max(precision_weighted_n_locations(fam.kernel) for fam in prob.families)
     rows = []
     for fam in prob.families:
         xi_s = _expand(eta_s, fam.src_params, fam.src_free_index)
         xi_t = _expand(eta_t, fam.tgt_params, fam.tgt_free_index)
-        slope_t = xi_t[:, 0]
-        rows.append(jnp.stack([xi_s[:, 0] / slope_t, (xi_s[:, 1] - xi_t[:, 1]) / slope_t], axis=1))
+        n_loc = precision_weighted_n_locations(fam.kernel)
+        loc_s = xi_s[:, 1 : 1 + n_loc]
+        loc_t = xi_t[:, 1 : 1 + n_loc]
+        if isinstance(fam.kernel, GPCMKernel):
+            loc_s = jnp.diff(loc_s, axis=1, prepend=jnp.zeros_like(loc_s[:, :1]))
+            loc_t = jnp.diff(loc_t, axis=1, prepend=jnp.zeros_like(loc_t[:, :1]))
+        slope_t = xi_t[:, :1]
+        v = jnp.pad((loc_s - loc_t) / slope_t, ((0, 0), (0, width - n_loc)))
+        rows.append(jnp.concatenate([xi_s[:, :1] / slope_t, v], axis=1))
     return jnp.concatenate(rows, axis=0)
 
 
@@ -1116,26 +1163,26 @@ def precision_weighted_item_covariances(
 ) -> tuple[Array, Array, Array, Array, Array]:
     r"""Per-item constants, their delta-method covariances and Jacobians (DESIGN.md §47).
 
-    With :math:`g_j=\partial(\hat u_j,\hat v_j)/\partial(\eta_s,\eta_t)` (automatic
+    With :math:`g_j=\partial(\hat u_j,\hat{\mathbf v}_j)/\partial(\eta_s,\eta_t)` (automatic
     differentiation) and the common-item covariances :math:`\Sigma_s`, :math:`\Sigma_t`,
     :math:`\Sigma_{st}`,
 
     .. math::
-        \operatorname{Cov}(\hat u_j,\hat v_j)=G_{sj}\Sigma_sG_{sj}^\top+G_{tj}\Sigma_tG_{tj}^\top
-        +G_{sj}\Sigma_{st}G_{tj}^\top+G_{tj}\Sigma_{st}^\top G_{sj}^\top
+        \operatorname{Cov}(\hat u_j,\hat{\mathbf v}_j)=G_{sj}\Sigma_sG_{sj}^\top
+        +G_{tj}\Sigma_tG_{tj}^\top+G_{sj}\Sigma_{st}G_{tj}^\top+G_{tj}\Sigma_{st}^\top G_{sj}^\top
 
     (first-order multivariate delta method; van der Linden & Barrett, 2016). ``vcov_st`` is
     ``None`` for independent calibrations.
 
     Returns
     -------
-    constants : Array, shape (J, 2)
+    constants : Array, shape (J, 1 + L)
         :func:`precision_weighted_item_constants`.
-    cov : Array, shape (J, 2, 2)
-        Covariance of :math:`(\hat u_j,\hat v_j)` for each item.
-    jac_s, jac_t : Array, shapes (J, 2, m_s), (J, 2, m_t)
+    cov : Array, shape (J, 1 + L, 1 + L)
+        Covariance of :math:`(\hat u_j,\hat v_{j1},\dots)` for each item (0 in the padding).
+    jac_s, jac_t : Array, shapes (J, 1 + L, m_s), (J, 1 + L, m_t)
         Derivatives of the constants with respect to ``eta_s`` and ``eta_t``.
-    scale : Array, shape (J, 2)
+    scale : Array, shape (J, 1 + L)
         :math:`\sum_m G_{jkm}^2\Sigma_{mm}` over both sides: the variances without the
         covariance terms, against which a variance that cancels to rounding error (the same
         constrained parameter on both sides) is recognised as zero.
@@ -1162,19 +1209,22 @@ def precision_weighted_constants(
 
     .. math::
         \hat A=\frac{\sum_jw^u_j\hat u_j}{\sum_jw^u_j},\qquad
-        \hat B=\frac{\sum_jw^v_j\hat v_j}{\sum_jw^v_j}
+        \hat B=\frac{\sum_j\mathbf w_j^\top\hat{\mathbf v}_j}{\sum_j\mathbf 1^\top\mathbf w_j}
 
-    (van der Linden & Barrett, 2016, Eq. 61), with the weights held fixed in the derivatives,
-    which is exact to first order: :math:`\partial\hat A/\partial w^u_j=(\hat u_j-\hat A)/
-    \sum_kw^u_k` vanishes in probability.
+    (van der Linden & Barrett, 2016, Eq. 61; for an item with several locations
+    :math:`\mathbf w_j=\hat\Sigma_j^{-1}\mathbf 1`, DESIGN.md §47, item 8), with the weights held
+    fixed in the derivatives, which is exact to first order: :math:`\partial\hat A/\partial
+    w^u_j=(\hat u_j-\hat A)/\sum_kw^u_k` vanishes in probability.
 
     Parameters
     ----------
-    item_constants : Array, shape (J, 2)
-        :math:`(\hat u_j,\hat v_j)`.
-    weights : Array, shape (J, 2)
-        Non-negative weights :math:`(w^u_j,w^v_j)`, each column with a positive sum.
-    jac_s, jac_t : Array, shapes (J, 2, m_s), (J, 2, m_t)
+    item_constants : Array, shape (J, 1 + L)
+        :math:`(\hat u_j,\hat v_{j1},\dots,\hat v_{jL})`
+        (:func:`precision_weighted_item_constants`).
+    weights : Array, shape (J, 1 + L)
+        Weights :math:`(w^u_j,\mathbf w_j)`, 0 in the padding; column 0 non-negative, and each
+        of the two groups of columns with a positive sum. Location weights may be negative.
+    jac_s, jac_t : Array, shapes (J, 1 + L, m_s), (J, 1 + L, m_t)
         Derivatives of the item constants (:func:`precision_weighted_item_covariances`).
 
     Returns
@@ -1184,11 +1234,21 @@ def precision_weighted_constants(
     j_s, j_t : Array, shapes (2, m_s), (2, m_t)
         Derivatives of :math:`(\hat A,\hat B)` with respect to ``eta_s`` and ``eta_t``.
     """
-    shares = weights / jnp.sum(weights, axis=0)
-    constants = jnp.sum(shares * item_constants, axis=0)
-    j_s = jnp.einsum("jk,jkm->km", shares, jac_s)
-    j_t = jnp.einsum("jk,jkm->km", shares, jac_t)
-    return constants, j_s, j_t
+    share_u = weights[:, 0] / jnp.sum(weights[:, 0])
+    share_v = weights[:, 1:] / jnp.sum(weights[:, 1:])
+    constants = jnp.stack(
+        [jnp.sum(share_u * item_constants[:, 0]), jnp.sum(share_v * item_constants[:, 1:])]
+    )
+
+    def project(jac: Array) -> Array:
+        return jnp.stack(
+            [
+                jnp.einsum("j,jm->m", share_u, jac[:, 0]),
+                jnp.einsum("jk,jkm->m", share_v, jac[:, 1:]),
+            ]
+        )
+
+    return constants, project(jac_s), project(jac_t)
 
 
 def compose_constants(kappas: Array, n_factors: int) -> Array:

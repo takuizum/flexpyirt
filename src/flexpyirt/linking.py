@@ -49,6 +49,8 @@ from flexpyirt._linking import (
     multiple_linking_jacobian,
     precision_weighted_constants,
     precision_weighted_item_covariances,
+    precision_weighted_mask,
+    precision_weighted_n_locations,
     proportional_fit,
     solve_linking,
     solve_multidim_linking,
@@ -670,10 +672,15 @@ class LinkResult:
     common_items : tuple of str
         Common item names (on the source scale) used in the linking criterion.
     item_constants : DataFrame or None
-        For ``method="precision_weighted"`` only (``None`` otherwise): one row per common item
-        with its own linking constants ``u`` (slope ratio) and ``v`` (intercept), their
-        delta-method standard errors ``u_se`` and ``v_se``, and their shares ``u_weight`` and
-        ``v_weight`` of the precision weights (each column sums to 1).
+        For ``method="precision_weighted"`` only (``None`` otherwise): one row per location
+        estimate of a common item (one row for a dichotomous item, :math:`K-1` for a graded or
+        generalized partial credit item), with ``item``, ``location`` (the boundary or step
+        :math:`k`, 1 for a dichotomous item), the item's slope ratio ``u`` and the location's
+        ``v``, their delta-method standard errors ``u_se`` and ``v_se``, and their shares
+        ``u_weight`` and ``v_weight`` of the precision weights. ``u``, ``u_se`` and
+        ``u_weight`` describe the item and repeat on each of its rows; ``v_weight`` sums to 1
+        over the rows and ``u_weight`` over the items. A location weight can be negative when
+        an item's locations are strongly correlated (DESIGN.md §47, item 8).
     items : DataFrame
         All source items transformed onto the target scale (columns ``item``, ``model``,
         ``common``, internal slope–intercept parameters ``a``, ``d``/``d1..``, ``g``, ``u``, and
@@ -1024,22 +1031,23 @@ _ZERO_VARIANCE_RTOL = 1e-10
 """A variance at most this times its scale without covariance terms counts as zero."""
 
 
-def _precision_weights(
-    values: np.ndarray, variances: np.ndarray, scale: np.ndarray, label: str, items: list[str]
-) -> np.ndarray:
-    r"""Weights :math:`w_j=\hat\sigma_j^{-2}` of one constant (DESIGN.md §47, item 4).
+def _all_variances_zero(
+    values: np.ndarray, variances: np.ndarray, scale: np.ndarray, label: str, names: list[str]
+) -> bool:
+    r"""Apply the zero-variance rule of DESIGN.md §47 (items 4 and 8) to one constant.
 
     A variance is zero when it is at most ``_ZERO_VARIANCE_RTOL`` times ``scale``, its value
     without the covariance terms (parameters fixed in both fits, or one constrained parameter on
-    both sides of a multiple-group fit). When every variance is zero and the values agree, the
-    items get equal weights; a mix of zero and positive variances, or disagreeing values, is an
-    error (a zero variance would be an infinite weight).
+    both sides of a multiple-group fit). Returns ``True`` when every variance is zero and the
+    values agree (the estimates then get equal weights) and ``False`` when none is zero; a mix
+    of zero and positive variances, disagreeing fixed values, or a negative or non-finite
+    variance raise :class:`SpecificationError` (a zero variance would be an infinite weight).
     """
     zero = variances <= _ZERO_VARIANCE_RTOL * scale
     if not np.all(np.isfinite(variances)) or np.any((variances < 0.0) & ~zero):
         bad = [
-            item
-            for item, var, is_zero in zip(items, variances, zero, strict=True)
+            name
+            for name, var, is_zero in zip(names, variances, zero, strict=True)
             if not (var >= 0.0 or is_zero)
         ]
         raise SpecificationError(
@@ -1047,21 +1055,68 @@ def _precision_weights(
             f"{bad}; check the fits' covariance matrices (vcov)."
         )
     if not np.any(zero):
-        return np.asarray(1.0 / variances, dtype=np.float64)
+        return False
     if np.all(zero):
         if np.allclose(values, values[0], rtol=1e-10, atol=1e-12):
-            return np.ones_like(values)
+            return True
         raise SpecificationError(
             f"Every common item's {label} is fixed (zero variance), but the fixed values differ "
             f"({np.unique(np.round(values, 10)).tolist()}); precision-weighted linking cannot "
             "weight them."
         )
     raise SpecificationError(
-        f"The {label} of common items {[i for i, z in zip(items, zero, strict=True) if z]} is "
-        "fixed in both fits (zero variance) while other common items have a free one; "
-        "precision-weighted linking would give the fixed ones infinite weight. Link on items "
-        "of one kind."
+        f"The {label} of common items "
+        f"{list(dict.fromkeys(n for n, z in zip(names, zero, strict=True) if z))} is fixed in "
+        "both fits (zero variance) while other common items have a free one; precision-weighted "
+        "linking would give the fixed ones infinite weight. Link on items of one kind."
     )
+
+
+def _precision_weights(
+    item_values: np.ndarray,
+    item_cov: np.ndarray,
+    scale: np.ndarray,
+    mask: np.ndarray,
+    names: list[str],
+) -> np.ndarray:
+    r"""Return the ``(J, 1 + L)`` weights :math:`(w^u_j,\mathbf w_j)` (DESIGN.md §47, items 4, 8).
+
+    :math:`w^u_j=\hat\sigma_{u_j}^{-2}` and :math:`\mathbf w_j=\hat\Sigma_j^{-1}\mathbf 1`
+    with :math:`\hat\Sigma_j` the covariance of the item's location estimates (for one
+    location, :math:`\hat\sigma_{v_j}^{-2}`); 0 in the padding.
+    """
+    weights = np.zeros_like(item_values)
+    u_var = item_cov[:, 0, 0]
+    if _all_variances_zero(item_values[:, 0], u_var, scale[:, 0], "slope ratio u", names):
+        weights[:, 0] = 1.0
+    else:
+        weights[:, 0] = 1.0 / u_var
+    loc = mask[:, 1:]
+    rows, cols = np.nonzero(loc)
+    v_var = item_cov[rows, cols + 1, cols + 1]
+    if _all_variances_zero(
+        item_values[rows, cols + 1],
+        v_var,
+        scale[rows, cols + 1],
+        "location v",
+        [names[r] for r in rows],
+    ):
+        weights[:, 1:] = loc
+        return weights
+    for j, name in enumerate(names):
+        idx = 1 + np.flatnonzero(loc[j])
+        block = item_cov[j][np.ix_(idx, idx)]
+        try:
+            factor = np.linalg.cholesky(block)
+        except np.linalg.LinAlgError:
+            raise SpecificationError(
+                f"The covariance of common item {name!r}'s location estimates v is not positive "
+                "definite (are its intercepts constrained equal?); precision-weighted linking "
+                "cannot weight them."
+            ) from None
+        ones = np.ones(idx.size)
+        weights[j, idx] = np.linalg.solve(factor.T, np.linalg.solve(factor, ones))
+    return weights
 
 
 def _link_precision_weighted(
@@ -1073,13 +1128,17 @@ def _link_precision_weighted(
     tgt_gname: str,
 ) -> LinkResult:
     """Precision-weighted linking (van der Linden & Barrett, 2016; DESIGN.md §47)."""
-    not_dichotomous = [
-        s for s, _ in pairs if not isinstance(common_kernels[s], (DichotomousKernel, FourPLKernel))
-    ]
-    if not_dichotomous:
+    unsupported = []
+    for s, _ in pairs:
+        try:
+            precision_weighted_n_locations(common_kernels[s])
+        except SpecificationError:
+            unsupported.append(s)
+    if unsupported:
         raise SpecificationError(
-            "method='precision_weighted' is defined for dichotomous common items (2PL, 3PL, 4PL, "
-            f"Rasch); common items {not_dichotomous} are not dichotomous."
+            "method='precision_weighted' is defined for dichotomous (2PL, 3PL, 4PL, Rasch), "
+            f"graded (GRM) and generalized partial credit (GPCM, PCM) common items; common items "
+            f"{unsupported} are of another kind."
         )
     src_est, src_fid = _extract_item_table(source, src_gname)
     tgt_est, tgt_fid = _extract_item_table(target, tgt_gname)
@@ -1126,18 +1185,9 @@ def _link_precision_weighted(
     item_values = np.asarray(constants_j, dtype=np.float64)
     item_cov = np.asarray(cov_j, dtype=np.float64)
     scale = np.asarray(scale_j, dtype=np.float64)
+    mask = precision_weighted_mask(prob)
     names = [s for s, _ in ordered]
-    weights = np.stack(
-        [
-            _precision_weights(
-                item_values[:, 0], item_cov[:, 0, 0], scale[:, 0], "slope ratio u", names
-            ),
-            _precision_weights(
-                item_values[:, 1], item_cov[:, 1, 1], scale[:, 1], "intercept v", names
-            ),
-        ],
-        axis=1,
-    )
+    weights = _precision_weights(item_values, item_cov, scale, mask, names)
     kappa_j, j_s_j, j_t_j = precision_weighted_constants(
         jnp.asarray(item_values, dtype=float),
         jnp.asarray(weights, dtype=float),
@@ -1162,24 +1212,26 @@ def _link_precision_weighted(
         (source, np.asarray(src_fids, dtype=np.int64), j_s),
         (target, np.asarray(tgt_fids, dtype=np.int64), j_t),
     )
-    shares = weights / weights.sum(axis=0)
-    by_name = {
-        s: (item_values[k], np.sqrt(np.clip(np.diagonal(item_cov[k]), 0.0, None)), shares[k])
-        for k, s in enumerate(names)
-    }
+    u_share = weights[:, 0] / weights[:, 0].sum()
+    v_share = weights[:, 1:] / weights[:, 1:].sum()
+    item_se = np.sqrt(np.clip(np.diagonal(item_cov, axis1=1, axis2=2), 0.0, None))
+    position = {s: k for k, s in enumerate(names)}
     common_src_names = tuple(s for s, _ in pairs)
     item_constants = pd.DataFrame(
         [
             {
                 "item": s,
-                "u": by_name[s][0][0],
-                "u_se": by_name[s][1][0],
-                "v": by_name[s][0][1],
-                "v_se": by_name[s][1][1],
-                "u_weight": by_name[s][2][0],
-                "v_weight": by_name[s][2][1],
+                "location": loc,
+                "u": item_values[j, 0],
+                "u_se": item_se[j, 0],
+                "v": item_values[j, loc],
+                "v_se": item_se[j, loc],
+                "u_weight": u_share[j],
+                "v_weight": v_share[j, loc - 1],
             }
             for s in common_src_names
+            for j in (position[s],)
+            for loc in range(1, int(mask[j].sum()))
         ]
     )
     return LinkResult(
@@ -1241,13 +1293,17 @@ def link(
       :math:`\hat u_j=\hat a^{\mathrm{src}}_j/\hat a^{\mathrm{tgt}}_j` and
       :math:`\hat v_j=\hat b^{\mathrm{tgt}}_j-\hat u_j\hat b^{\mathrm{src}}_j`, and
       :math:`(A, B)` are their means weighted by the precisions :math:`\hat\sigma_{u_j}^{-2}`
-      and :math:`\hat\sigma_{v_j}^{-2}` (first-order delta method on the fits' ``vcov``). It
-      needs dichotomous common items (2PL, 3PL, 4PL, Rasch), a unidimensional model and the
-      fits' covariance matrices; it compares no curves, so ``symmetric``, ``nodes`` and
-      ``weights`` do not apply. The standard errors of :math:`(A, B)` use the full covariance of
-      the common-item estimates with the weights held fixed (exact to first order); when the item
-      estimates are uncorrelated they equal :math:`(\sum_j\hat\sigma_{u_j}^{-2})^{-1/2}`, the
-      paper's Eq. 62. The per-item constants are in :attr:`LinkResult.item_constants`.
+      and :math:`\hat\sigma_{v_j}^{-2}` (first-order delta method on the fits' ``vcov``). A
+      graded or generalized partial credit item gives one :math:`\hat v_{jk}` per category
+      boundary or step, weighted within the item by :math:`\hat\Sigma_j^{-1}\mathbf 1`
+      (generalized least squares over the item's correlated locations; DESIGN.md §47, item 8).
+      It needs dichotomous (2PL, 3PL, 4PL, Rasch), graded (GRM) or generalized partial credit
+      (GPCM, PCM) common items, a unidimensional model and the fits' covariance matrices; it
+      compares no curves, so ``symmetric``, ``nodes`` and ``weights`` do not apply. The
+      standard errors of :math:`(A, B)` use the full covariance of the common-item estimates
+      with the weights held fixed (exact to first order); when the item estimates are
+      uncorrelated they equal :math:`(\sum_j\hat\sigma_{u_j}^{-2})^{-1/2}`, the paper's
+      Eq. 62. The per-item constants are in :attr:`LinkResult.item_constants`.
 
     Haebara sums over all :math:`K_j` categories, including both categories of a dichotomous
     item (the Kim & Lee, 2006 convention). For a dichotomous item this is
