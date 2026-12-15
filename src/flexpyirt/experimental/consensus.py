@@ -93,6 +93,9 @@ class ConsensusResult:
         of the period's and the reference's), ``residual`` (of the last mean–sigma purification
         step; NaN if dropped for :math:`\hat R`), ``used`` and ``reason`` (``""``, ``"rhat"`` or
         ``"purification"``).
+    rhat : numpy.ndarray, shape (n_periods, n_items, 2)
+        Rank-normalised split :math:`\hat R` of :math:`a_j` and :math:`d_j` in each period
+        (NaN where absent); items above ``rhat_threshold`` raise a ``ConvergenceWarning``.
     settings : dict
         The arguments of :func:`consensus_calibration`.
     """
@@ -115,6 +118,7 @@ class ConsensusResult:
     period_items: dict[Hashable, tuple[str, ...]]
     anchors: dict[Hashable, tuple[str, ...]]
     screening: pd.DataFrame
+    rhat: NDArray[np.float64]
     settings: dict[str, object] = field(default_factory=dict)
 
     def summary(self) -> pd.DataFrame:
@@ -378,7 +382,8 @@ def consensus_calibration(
     ExperimentalWarning
         Always.
     ConvergenceWarning
-        When some per-draw links did not converge (they are kept).
+        When some per-draw links did not converge (they are kept), or some items have
+        :math:`\hat R` above ``rhat_threshold`` in their period (they are still combined).
     NotPositiveDefiniteWarning
         When some items fell back to the prior.
     """
@@ -463,9 +468,13 @@ def consensus_calibration(
     period_items: dict[Hashable, tuple[str, ...]] = {}
     used_anchors: dict[Hashable, tuple[str, ...]] = {}
     screening_rows: list[dict[str, object]] = []
-    ref_rhat = {
-        name: (rhat(ref.a[:, :, j]), rhat(ref.d[:, :, j])) for j, name in enumerate(ref_items)
-    }
+    # Rank-normalised split R-hat of every item's a and d in every period (DESIGN.md §47.15).
+    item_rhat = np.full((n_periods, n_items, 2), np.nan)
+    for m, label in enumerate(period_names):
+        res = results[label]
+        for j, name in enumerate(res.item_names):
+            item_rhat[m, item_index[name]] = rhat(res.a[:, :, j]), rhat(res.d[:, :, j])
+    ref_row = period_names.index(reference)
     stages = [None] if loss == "squared" else [None, *_continuation_stages(loss, loss_parameters)]
     nodes_j = jnp.asarray(grid, dtype=float)
     weights_j = jnp.asarray(grid_weights, dtype=float)
@@ -489,9 +498,8 @@ def consensus_calibration(
             ]
             own = {name: j for j, name in enumerate(names)}
             rhats = {
-                name: (
-                    max(rhat(res.a[:, :, own[name]]), ref_rhat[name][0]),
-                    max(rhat(res.d[:, :, own[name]]), ref_rhat[name][1]),
+                name: tuple(
+                    np.fmax(item_rhat[m, item_index[name]], item_rhat[ref_row, item_index[name]])
                 )
                 for name in candidates
             }
@@ -575,6 +583,23 @@ def consensus_calibration(
         period_mean[m, cols] = mean
         period_cov[m, cols] = cov
 
+    unconverged = {
+        label: [
+            n
+            for n in results[label].item_names
+            if item_rhat[m, item_index[n]].max() > rhat_threshold
+        ]
+        for m, label in enumerate(period_names)
+    }
+    unconverged = {label: names for label, names in unconverged.items() if names}
+    if unconverged:
+        warnings.warn(
+            f"Items with R-hat above {rhat_threshold} (their posterior summaries are unreliable; "
+            "as anchors they are not used for links): "
+            + "; ".join(f"{label!r}: {', '.join(names)}" for label, names in unconverged.items()),
+            ConvergenceWarning,
+            stacklevel=2,
+        )
     bad = {label: n for label, n in n_not_converged.items() if n > 0}
     if bad:
         warnings.warn(
@@ -630,6 +655,7 @@ def consensus_calibration(
         period_items=period_items,
         anchors=used_anchors,
         screening=screening,
+        rhat=item_rhat,
         settings={
             "reference": reference,
             "anchors": None if anchor_filter is None else sorted(anchor_filter),

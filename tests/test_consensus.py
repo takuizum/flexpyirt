@@ -400,10 +400,13 @@ def test_screening_drops_unconverged_and_drifted_anchors() -> None:
     shifted[5, 1] += 1.5  # item5 drifted in period 2
     other = _gaussian_draws(rng, shifted, 0.05, (4, 100))
     other[0, :, 2, 1] += 1.0  # item2: one chain apart, R-hat far above 1.05
-    result = _quiet(
-        results={"p1": _fake_result(names, ref), "p2": _fake_result(names, other)},
-        n_link_draws=20,
-    )
+    with pytest.warns(ConvergenceWarning, match="R-hat above 1.05.*'p2': item2$"):
+        result = _quiet(
+            results={"p1": _fake_result(names, ref), "p2": _fake_result(names, other)},
+            n_link_draws=20,
+        )
+    assert result.rhat[1, names.index("item2")].max() > 1.05
+    assert np.nanmax(np.delete(result.rhat, names.index("item2"), axis=1)) < 1.05
     table = result.screening.set_index("item")
     assert table.loc["item2", "reason"] == "rhat"
     assert table.loc["item5", "reason"] == "purification"
