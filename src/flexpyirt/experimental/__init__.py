@@ -3,13 +3,16 @@
 Everything here may change without a deprecation period and is not yet validated to the standard of
 the rest of flexpyirt; calling an estimator emits :class:`ExperimentalWarning` (a
 :class:`~flexpyirt.errors.FlexpyirtWarning`).
-Import it explicitly: ``from flexpyirt.experimental import gibbs_logistic_2pl``.
+Import it explicitly: ``from flexpyirt.experimental import gibbs_logistic_2pl``. Consensus
+calibration of separately calibrated periods (DESIGN.md §47.11–§47.19) is
+:func:`consensus_calibration`.
 """
 
 from __future__ import annotations
 
 from flexpyirt.experimental import diagnostics
 from flexpyirt.experimental._warnings import ExperimentalWarning
+from flexpyirt.experimental.consensus import ConsensusResult, consensus_calibration
 from flexpyirt.experimental.diagnostics import (
     ess_basic,
     ess_bulk,
@@ -31,9 +34,11 @@ from flexpyirt.experimental.gibbs import (
 )
 
 __all__ = [
+    "ConsensusResult",
     "ExperimentalWarning",
     "GibbsPriors",
     "GibbsResult",
+    "consensus_calibration",
     "diagnostics",
     "ess_basic",
     "ess_bulk",
