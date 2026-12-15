@@ -37,6 +37,7 @@ __all__ = [
     "MultidimMultipleLinkingProblem",
     "MultipleLinkMethod",
     "MultipleLinkingProblem",
+    "PairLinkMethod",
     "compose_constants",
     "inverse_constants",
     "linking_constants",
@@ -57,6 +58,9 @@ __all__ = [
     "multiple_linking_jacobian",
     "n_transformation_params",
     "newton_minimize",
+    "precision_weighted_constants",
+    "precision_weighted_item_constants",
+    "precision_weighted_item_covariances",
     "proportional_fit",
     "solve_linking",
     "solve_multidim_linking",
@@ -68,6 +72,7 @@ __all__ = [
 ]
 
 LinkMethod = Literal["haebara", "stocking_lord"]
+PairLinkMethod = Literal["haebara", "stocking_lord", "precision_weighted"]
 LinkTransformation = Literal["diagonal", "orthogonal", "oblique"]
 MultipleLinkMethod = Literal["haebara", "stocking_lord", "mean_mean", "mean_geometric_mean"]
 
@@ -1060,6 +1065,130 @@ def multidim_linking_jacobians(
     )
     jac = jax.jacfwd(lambda x: linking_constants(x, n_factors, transformation))(c_hat)
     return jac @ j_s, jac @ j_t, is_pd
+
+
+# ---- Precision-weighted linking (van der Linden & Barrett, 2016; DESIGN.md §47) ---------------
+
+
+def precision_weighted_item_constants(eta_s: Array, eta_t: Array, prob: LinkingProblem) -> Array:
+    r"""Per-item linking constants :math:`(\hat u_j, \hat v_j)` of dichotomous common items.
+
+    Under :math:`\theta^*=A\theta+B` a common item identifies both constants (van der Linden &
+    Barrett, 2016, Eqs. 44–45; DESIGN.md §47):
+
+    .. math::
+        \hat u_j=\frac{\hat a^{\mathrm{src}}_j}{\hat a^{\mathrm{tgt}}_j},\qquad
+        \hat v_j=\hat b^{\mathrm{tgt}}_j-\hat u_j\hat b^{\mathrm{src}}_j
+        =\frac{\hat d^{\mathrm{src}}_j-\hat d^{\mathrm{tgt}}_j}{\hat a^{\mathrm{tgt}}_j},
+
+    with :math:`b=-d/a`. Every family's kernel must be a unidimensional
+    :class:`~flexpyirt.items.DichotomousKernel` or :class:`~flexpyirt.items.FourPLKernel`, whose
+    first two parameters are the slope :math:`a` and the intercept :math:`d`.
+
+    Parameters
+    ----------
+    eta_s, eta_t : Array, shapes (m_s,), (m_t,)
+        Common-item free parameters of source and target.
+    prob : LinkingProblem
+        Common items grouped by kernel (the quadrature fields are not used).
+
+    Returns
+    -------
+    Array, shape (J, 2)
+        Columns :math:`\hat u_j` and :math:`\hat v_j`, items in family order.
+    """
+    rows = []
+    for fam in prob.families:
+        xi_s = _expand(eta_s, fam.src_params, fam.src_free_index)
+        xi_t = _expand(eta_t, fam.tgt_params, fam.tgt_free_index)
+        slope_t = xi_t[:, 0]
+        rows.append(jnp.stack([xi_s[:, 0] / slope_t, (xi_s[:, 1] - xi_t[:, 1]) / slope_t], axis=1))
+    return jnp.concatenate(rows, axis=0)
+
+
+def precision_weighted_item_covariances(
+    eta_s: Array,
+    eta_t: Array,
+    vcov_s: Array,
+    vcov_t: Array,
+    prob: LinkingProblem,
+    vcov_st: Array | None = None,
+) -> tuple[Array, Array, Array, Array, Array]:
+    r"""Per-item constants, their delta-method covariances and Jacobians (DESIGN.md §47).
+
+    With :math:`g_j=\partial(\hat u_j,\hat v_j)/\partial(\eta_s,\eta_t)` (automatic
+    differentiation) and the common-item covariances :math:`\Sigma_s`, :math:`\Sigma_t`,
+    :math:`\Sigma_{st}`,
+
+    .. math::
+        \operatorname{Cov}(\hat u_j,\hat v_j)=G_{sj}\Sigma_sG_{sj}^\top+G_{tj}\Sigma_tG_{tj}^\top
+        +G_{sj}\Sigma_{st}G_{tj}^\top+G_{tj}\Sigma_{st}^\top G_{sj}^\top
+
+    (first-order multivariate delta method; van der Linden & Barrett, 2016). ``vcov_st`` is
+    ``None`` for independent calibrations.
+
+    Returns
+    -------
+    constants : Array, shape (J, 2)
+        :func:`precision_weighted_item_constants`.
+    cov : Array, shape (J, 2, 2)
+        Covariance of :math:`(\hat u_j,\hat v_j)` for each item.
+    jac_s, jac_t : Array, shapes (J, 2, m_s), (J, 2, m_t)
+        Derivatives of the constants with respect to ``eta_s`` and ``eta_t``.
+    scale : Array, shape (J, 2)
+        :math:`\sum_m G_{jkm}^2\Sigma_{mm}` over both sides: the variances without the
+        covariance terms, against which a variance that cancels to rounding error (the same
+        constrained parameter on both sides) is recognised as zero.
+    """
+    constants = precision_weighted_item_constants(eta_s, eta_t, prob)
+    jac_s = jax.jacrev(precision_weighted_item_constants, argnums=0)(eta_s, eta_t, prob)
+    jac_t = jax.jacrev(precision_weighted_item_constants, argnums=1)(eta_s, eta_t, prob)
+    cov = jnp.einsum("jkm,mn,jln->jkl", jac_s, vcov_s, jac_s) + jnp.einsum(
+        "jkm,mn,jln->jkl", jac_t, vcov_t, jac_t
+    )
+    if vcov_st is not None:
+        cross = jnp.einsum("jkm,mn,jln->jkl", jac_s, vcov_st, jac_t)
+        cov = cov + cross + jnp.swapaxes(cross, 1, 2)
+    scale = jnp.einsum("jkm,m->jk", jac_s**2, jnp.diagonal(vcov_s)) + jnp.einsum(
+        "jkm,m->jk", jac_t**2, jnp.diagonal(vcov_t)
+    )
+    return constants, 0.5 * (cov + jnp.swapaxes(cov, 1, 2)), jac_s, jac_t, scale
+
+
+def precision_weighted_constants(
+    item_constants: Array, weights: Array, jac_s: Array, jac_t: Array
+) -> tuple[Array, Array, Array]:
+    r"""Precision-weighted means :math:`(\hat A,\hat B)` and their Jacobians (DESIGN.md §47).
+
+    .. math::
+        \hat A=\frac{\sum_jw^u_j\hat u_j}{\sum_jw^u_j},\qquad
+        \hat B=\frac{\sum_jw^v_j\hat v_j}{\sum_jw^v_j}
+
+    (van der Linden & Barrett, 2016, Eq. 61), with the weights held fixed in the derivatives,
+    which is exact to first order: :math:`\partial\hat A/\partial w^u_j=(\hat u_j-\hat A)/
+    \sum_kw^u_k` vanishes in probability.
+
+    Parameters
+    ----------
+    item_constants : Array, shape (J, 2)
+        :math:`(\hat u_j,\hat v_j)`.
+    weights : Array, shape (J, 2)
+        Non-negative weights :math:`(w^u_j,w^v_j)`, each column with a positive sum.
+    jac_s, jac_t : Array, shapes (J, 2, m_s), (J, 2, m_t)
+        Derivatives of the item constants (:func:`precision_weighted_item_covariances`).
+
+    Returns
+    -------
+    constants : Array, shape (2,)
+        :math:`(\hat A,\hat B)`.
+    j_s, j_t : Array, shapes (2, m_s), (2, m_t)
+        Derivatives of :math:`(\hat A,\hat B)` with respect to ``eta_s`` and ``eta_t``.
+    """
+    shares = weights / jnp.sum(weights, axis=0)
+    constants = jnp.sum(shares * item_constants, axis=0)
+    j_s = jnp.einsum("jk,jkm->km", shares, jac_s)
+    j_t = jnp.einsum("jk,jkm->km", shares, jac_t)
+    return constants, j_s, j_t
 
 
 def compose_constants(kappas: Array, n_factors: int) -> Array:
