@@ -9190,8 +9190,48 @@ existing quadrature grid.
      the batch; a step that fails is halved up to 10 times and otherwise skipped, as in §42.3.
      No step was halved in the cases of V97.
 7. **Stages and the final estimate.**
-   - **Warm-up:** from $\boldsymbol\theta_i=\mathbf 0$, 50 steps for every person under the
-     starting values (as in §42.3).
+   - **Starting values from sum scores (decided 2026-12-15).** With the library's starting values
+     (§4.10; correlations 0) the first epochs are spent on the scale of the loadings and on the
+     correlations, which move together and slowly. When the loadings have a simple structure
+     (every item has exactly one slope that is free or fixed at a non-zero value, the same factor
+     in every group) and no table was passed to `fit`, the fit starts as follows.
+     1. *Scores.* For factor $k$ with items $J_k$, the responses are standardised per item over
+        the observed persons, $z_{ij}$. The sign $s_j=\pm1$ of an item is that of its entry in the
+        first eigenvector of the correlation matrix of $(z_{ij})_{j\in J_k}$ (pairwise over the
+        observed responses), oriented so that the entries sum to a non-negative number; a
+        reverse-keyed item then counts negatively, and the orientation is the positive one of
+        §15.31. The score is the mean of $s_jz_{ij}$ over the observed items of the person (0 with
+        none), standardised over all persons to mean 0 and variance 1.
+     2. *Parameters.* With $\boldsymbol\theta_i$ fixed at the scores, 25 steps
+        $\boldsymbol\eta\leftarrow\boldsymbol\eta+\operatorname{clip}(\mathbf C^{-1}\mathbf g,\pm1)$
+        on all persons, with $\mathbf g$, $\mathbf C$, the retraction and the halving of items 4
+        and 6: the complete-data maximum-likelihood estimate given the scores, for the item
+        parameters and the latent distribution alike (the correlations end near those of the
+        scores).
+     3. The chains start at the scores. If a score has no variance, or the result is not finite
+        or not feasible, the library's starting values and $\boldsymbol\theta_i=\mathbf 0$ are
+        used.
+
+     The paper's code starts from the sum scores and their correlations but leaves the loadings
+     at 1 and the intercepts at 0 (item 14); that alone did not help here. Measured on the
+     authors' IPIP-NEO-300 data (30,000 persons, 30 factors, $n=1000$; an experiment patched from
+     outside, with raw sum scores; median ratio of the loadings to the paper's Table 6, for the
+     average over the 500 epochs ending at the epoch):
+
+     | start | 500 | 750 | 1000 |
+     |---|---|---|---|
+     | the library's | 0.958 | 0.981 | 0.989 |
+     | scores and their correlations only | – | – | 0.993 (last 50 epochs; the library's: 0.993) |
+     | scores, then the parameters fitted to them | 0.988 | 0.993 | 0.996 |
+
+     The first 50 epochs after the burn-in are at 0.981 instead of 0.902. Raising the gain of the
+     item parameters alone (3 and 6 times, the latent distribution at 1) added 0.002 to 0.003 and
+     is not adopted; raising the gain of all parameters (3 times and more) broke the
+     correlations on 3,000 persons, from either start. Other loading patterns (an item on several
+     factors, a general factor) keep the library's starting values: the scores of such factors
+     are nearly collinear, and nothing was measured.
+   - **Warm-up:** 50 steps for every person under the starting values (as in §42.3), from the
+     scores, or from $\boldsymbol\theta_i=\mathbf 0$ without them.
    - **Burn-in** (`n_burn_in` epochs, default 50): updates while $h$ is tuned; not averaged.
    - **Main stage** (at most `max_epochs`, default 2000): $h$ tuned with the decaying gain
      (item 3). The $t$ of $\gamma_t$ counts
@@ -9256,7 +9296,8 @@ existing quadrature grid.
      low-dimensional M2PL). User-facing documents say nothing about speed before this measurement.
 10. **To be decided after measurement (open).**
     - The default of `batch_sampling` (a cut permutation or a fresh draw per update; not yet
-      compared with 30 factors) and starting values from sum scores (item 14).
+      compared with 30 factors). Starting values from sum scores for loading patterns that are
+      not a simple structure (item 7).
     - Speed, (g); in particular whether a minibatch keeps an advantage at large $N$ in this
       implementation, which divides the gain by $B$. If not, drop `batch_size`, or divide by $B$
       only after the burn-in.
@@ -9337,7 +9378,8 @@ existing quadrature grid.
     - *$h$.* Chosen from four candidates and fixed (item 3).
     - *Starting values.* $\boldsymbol\theta_i$ standardised sum scores per factor, loadings 1,
       intercepts 0, correlations those of $\boldsymbol\theta$. Here $\boldsymbol\theta_i=\mathbf 0$
-      and 50 steps under the library's starting values (open, item 10).
+      and 50 steps under the library's starting values; since 2026-12-15 the scores, and the
+      parameters fitted to them (item 7).
     - *Convergence.* Windows of 50, differences at most 0.05 ten times in a row (ten here too
       since 2026-12-14, with an average over 500 epochs; item 7). The real-data script on OSF,
       however, runs a fixed 1500 epochs without the rule and writes the last iterate, and its
