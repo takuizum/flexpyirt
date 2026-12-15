@@ -65,6 +65,7 @@ class Moves(NamedTuple):
     logistic: bool = False
     newton_steps: int = 8
     scale_shape_offset: float = 0.0
+    defensive_items: bool = True
 
 
 def _two_pl(state: State) -> _gibbs.State:
@@ -115,14 +116,22 @@ def _item_log_posterior(
 
 
 def _collapsed_items(
-    key: Array, state: State, data: _gibbs.Data, prior: Prior, newton_steps: int, logistic: bool
+    key: Array,
+    state: State,
+    data: _gibbs.Data,
+    prior: Prior,
+    newton_steps: int,
+    logistic: bool,
+    defensive: bool = True,
 ) -> tuple[State, Array]:
     r"""Independence Metropolis on :math:`p(u_j,b_j\mid\theta,\mathbf B,\boldsymbol\Sigma,y)`.
 
     Laplace proposal :math:`N(\hat{\boldsymbol\xi}_j,(-\mathbf H_j)^{-1})` from ``newton_steps``
     Gauss–Newton steps (length at most 1) started at the prior mean
     :math:`\mathbf B^\top\mathbf x_j`, so the proposal does not depend on the current item
-    (DESIGN.md §48.4.2). Returns the new state and the mean acceptance.
+    (DESIGN.md §48.4.2). With ``defensive`` (the default) the proposal is the mixture
+    :math:`0.9\,N+0.1\,t_4` of :func:`flexpyirt.experimental._gibbs._defensive_draw` with the
+    same centre and scale (Hesterberg, 1995). Returns the new state and the mean acceptance.
     """
     theta = state.theta
     prior_mean = prior.covariates @ state.coefficients
@@ -144,12 +153,22 @@ def _collapsed_items(
     proposal_precision = -hess
     chol = jnp.linalg.cholesky(jnp.linalg.inv(proposal_precision))
     key_p, key_u = jax.random.split(key)
-    noise = jax.random.normal(key_p, (n_items, 2), dtype=theta.dtype)
-    proposal = mode + jnp.einsum("jkl,jl->jk", chol, noise)
+    normal = jax.random.normal(key_p, (n_items, 2), dtype=theta.dtype)
+    if defensive:
+        # The conditional is not Gaussian in (log a, b) far from the mode, and a Gaussian
+        # independence proposal strands a chain at a point where the target's tail is heavier
+        # than the proposal's (DESIGN.md §48.4.2): propose from the defensive mixture.
+        keys = jax.random.split(jax.random.fold_in(key_p, 1), n_items)
+        proposal = jax.vmap(_gibbs._defensive_draw)(keys, mode, chol, normal)
+    else:
+        proposal = mode + jnp.einsum("jkl,jl->jk", chol, normal)
 
     def log_q(xi: Array) -> Array:
         r = xi - mode
-        return -0.5 * jnp.einsum("jk,jkl,jl->j", r, proposal_precision, r)
+        quadratic = jnp.einsum("jk,jkl,jl->j", r, proposal_precision, r)
+        if defensive:
+            return _gibbs._defensive_log_q(quadratic, 2)
+        return -0.5 * quadratic
 
     current = jnp.stack([state.u, state.b], axis=-1)
     log_ratio = log_post(proposal)[0] - log_post(current)[0] - log_q(proposal) + log_q(current)
@@ -261,7 +280,13 @@ def sweep(
         w, wu = jnp.ones_like(z), z
     theta = _gibbs._draw_theta(key_t, w, wu, two_pl, data)
     state, item_accept = _collapsed_items(
-        key_i, state._replace(theta=theta), data, prior, moves.newton_steps, moves.logistic
+        key_i,
+        state._replace(theta=theta),
+        data,
+        prior,
+        moves.newton_steps,
+        moves.logistic,
+        moves.defensive_items,
     )
     xi = jnp.stack([state.u, state.b], axis=-1)
     coefficients = draw_coefficients(

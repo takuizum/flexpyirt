@@ -7254,8 +7254,15 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       $\mathbf g_{ij}=\partial\eta_{ij}/\partial(u,b)=(a_j(\theta_i-b_j),\,-a_j)$、$c_{ij}\le0$ は $\eta$ についての $\log F$ の
       2 階導関数（§43.10）で、$\mathbf H_j$ は負定値。事前平均 $\mathbf B^\top\mathbf x_j$ から長さ 1 以下のステップを
       8 回（現在値からは始めないので、提案は $\boldsymbol\theta,\mathbf y,\mathbf B,\boldsymbol\Sigma$ だけに依存する）。
-      提案は $N(\hat{\boldsymbol\xi}_j,(-\mathbf H_j)^{-1})$。$\mathbf H_j$ が厳密なヘッセ行列かどうかは正しさに関係せず、
-      受理率だけに効く。
+      $\mathbf H_j$ が厳密なヘッセ行列かどうかは正しさに関係せず、受理率だけに効く。**提案は防御的混合**
+      $0.9\,N(\hat{\boldsymbol\xi}_j,\mathbf C_j)+0.1\,t_4(\hat{\boldsymbol\xi}_j,\mathbf C_j)$、$\mathbf C_j=(-\mathbf H_j)^{-1}$
+      （Hesterberg, 1995。§43.19 の提案）。*検証中にわかったこと（2026-12-15）:* ガウスの提案だけでは、プロビットの推定
+      （$N=2000$、$J=40$）の 4 チェーンのうち 1 つが、3 項目を最後まで他のチェーンから事後 SD の約 10 倍離れた点に
+      置いたままだった（最大の $\hat R$ 1.55、最小のバルク ESS 7）。独立サンプラーは、目標の質量が提案の裾より大きい
+      点で動けなくなる。$(\log a,b)$ では条件つき分布がモードから離れるとガウスから遠く（データが決めるのは $(a,d)$
+      で、$b=-d/a$ は曲がる）、ウォームアップ中に入った点がそのような罠になった。混合にすると同じ実行で
+      $\hat R\le1.02$、バルク ESS は 1,600 ドロー中 306 以上、受理率 0.95（動けなくならなかったチェーンでは混合なしでも
+      0.95）なので、混合は常に使う（`Moves.defensive_items` はテスト用のスイッチ）。
    3. *係数*: $\boldsymbol\Xi$ を $\boldsymbol\xi_j$ を並べた $J\times2$ 行列として
       $\operatorname{vec}\mathbf B\mid\cdot\sim N(\mathbf P^{-1}\operatorname{vec}(\mathbf X^\top\boldsymbol\Xi\boldsymbol\Omega),
       \ \mathbf P^{-1})$、$\mathbf P=\boldsymbol\Omega\otimes\mathbf X^\top\mathbf X+\tau\mathbf I_{2p}$（正規事前分布つきの

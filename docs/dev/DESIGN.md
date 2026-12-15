@@ -9582,8 +9582,18 @@ existing quadrature grid.
       the second derivative of $\log F$ in $\eta$ (§43.10), which is negative definite. 8 steps
       of length at most 1 from the prior mean $\mathbf B^\top\mathbf x_j$ (never from the current
       value, so the proposal depends on $\boldsymbol\theta,\mathbf y,\mathbf B,\boldsymbol\Sigma$
-      only); proposal $N(\hat{\boldsymbol\xi}_j,(-\mathbf H_j)^{-1})$. Whether $\mathbf H_j$ is
-      the exact Hessian does not affect validity, only the acceptance rate.
+      only). Whether $\mathbf H_j$ is the exact Hessian does not affect validity, only the
+      acceptance rate. **The proposal is the defensive mixture** $0.9\,N(\hat{\boldsymbol\xi}_j,
+      \mathbf C_j)+0.1\,t_4(\hat{\boldsymbol\xi}_j,\mathbf C_j)$, $\mathbf C_j=(-\mathbf H_j)^{-1}$
+      (Hesterberg, 1995; the proposal of §43.19). *Found while validating (2026-12-15):* with the
+      Gaussian proposal alone, one of four chains of a probit fit ($N=2000$, $J=40$) kept three
+      items for the whole run at points about 10 posterior SDs from the other chains (largest
+      $\hat R$ 1.55, smallest bulk ESS 7). An independence sampler is stuck wherever the target
+      has more mass than the proposal's tail; in $(\log a,b)$ the conditional is far from
+      Gaussian away from the mode (the data fix $(a,d)$, and $b=-d/a$ bends), and a point reached
+      during warm-up became such a trap. With the mixture the same run has $\hat R\le1.02$ and
+      bulk ESS $\ge306$ of 1,600 draws, acceptance 0.95 (0.95 without it on the chains that were
+      not stuck), so the mixture is always on (`Moves.defensive_items`, a test switch).
    3. *Coefficients*: with $\boldsymbol\Xi$ the $J\times2$ matrix of the $\boldsymbol\xi_j$,
       $\operatorname{vec}\mathbf B\mid\cdot\sim N(\mathbf P^{-1}\operatorname{vec}(\mathbf X^\top
       \boldsymbol\Xi\boldsymbol\Omega),\ \mathbf P^{-1})$,
