@@ -2202,6 +2202,11 @@ estimation from all common items (multiple equating coefficients; Haberman, 2009
 instead of one pair at a time. Any connected plan of common items works, including a cycle in which
 the last form shares items with the first. The methods are `"haebara"` (default),
 `"stocking_lord"`, `"mean_mean"` and `"mean_geometric_mean"`; common items must be dichotomous.
+These four give every common item the same weight. `"likelihood"` and `"independent_likelihood"`
+(Battauz, 2017) weight each item's estimates by their precision instead, using the covariance
+matrices of the fits (`"likelihood"` the whole matrix of each form, `"independent_likelihood"` the
+variances only), so that poorly estimated items move the constants less; they need standard
+errors in every fit and common items with a free slope and intercept.
 Each form's link onto the base is a `LinkResult` with standard errors over every form's
 parameters, and `between()` links any two forms keeping the correlation between their links.
 `scale_table(..., link=, se=True)` reports a form's scores on the base scale with the standard

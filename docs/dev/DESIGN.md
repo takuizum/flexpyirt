@@ -5322,7 +5322,7 @@ two groups.
     estimated together from every item in at least two forms (matched by name; any connected
     linkage plan, cycles included; a union–find check rejects disconnected forms). The methods
     are the four of `equateMultiple::multiec()` that fit separate calibrations with covariance
-    matrices; its likelihood-based `lik` / `indlik` are left out.
+    matrices; its likelihood-based `lik` / `indlik` are item 18.
     - **Criterion methods** `"haebara"` / `"stocking_lord"` (equateMultiple `irf` / `trf`). The
       common-item parameters of each form, in the IRT form $a_{jt}$, $b_{jt}=-d_{jt}/a_{jt}$, go to
       the base scale and are averaged into synthetic parameters
@@ -5482,6 +5482,77 @@ two groups.
       $D=2$ form whose items load on one factor only, with independent factors, against the
       unidimensional computation on that factor; (d) SEs against central differences of the whole
       pipeline.
+18. **Likelihood-based simultaneous linking: weighting by the covariance of the estimates**
+    (`link_multiple(method="likelihood" | "independent_likelihood")`; Battauz, 2017;
+    equateMultiple `lik` / `indlik`).
+    - **Problem.** The criterion and moment methods of item 12 give every common item the same
+      weight, however precisely its parameters are estimated, and use the covariance matrices
+      only afterwards, for the standard errors. An item with a large standard error (a
+      difficulty far from the population, a slope near its bound, a form with few examinees)
+      then moves the constants as much as a well-estimated one.
+    - **Model.** For the common items of form $t$, in the IRT parameterization
+      $\gamma_{jt}=(a_{jt},\,b_{jt}=-d_{jt}/a_{jt})$, the estimates are taken as normal around the
+      values implied by item parameters $(\alpha_j,\beta_j)$ on the base scale,
+      $$a_{jt}=A_t\alpha_j,\qquad b_{jt}=\frac{\beta_j-B_t}{A_t},\qquad
+      \hat\gamma\sim N\big(\gamma(\alpha,\beta,c),\mathbf V\big),$$
+      with $\mathbf V$ the estimates' covariance matrix, held fixed. Given
+      $c=(A_{-\text{base}},B_{-\text{base}})$ the mean is linear in $(\alpha,\beta)$,
+      $\gamma=\mathbf X(c)(\alpha,\beta)+\mathbf o(c)$ (rows of $a$: $A_t$ in column $\alpha_j$;
+      rows of $b$: $1/A_t$ in column $\beta_j$ and offset $-B_t/A_t$), so they are profiled out by
+      generalized least squares and the constants minimize
+      $$F(c)=\mathbf r^\top\mathbf W\mathbf r,\qquad\mathbf r=\hat\gamma-\mathbf o-\mathbf X
+      (\mathbf X^\top\mathbf W\mathbf X)^{-1}\mathbf X^\top\mathbf W(\hat\gamma-\mathbf o)$$
+      (`_linking.likelihood_linking_criterion`). `"likelihood"`: $\mathbf W=\mathbf V^{-1}$, so
+      $F$ is $-2$ times the profile log-likelihood up to a constant; correlated estimates of one
+      form are not counted twice. `"independent_likelihood"`: $\mathbf W=
+      \operatorname{diag}(\mathbf V)^{-1}$, the variances only (usable when $\mathbf V$ is
+      singular). `criterion` is $F$ at the solution (equateMultiple's `indlik` objective; twice
+      its `lik` objective up to the constant with $\log\det\mathbf V$).
+    - **Weight matrix** (`linking._likelihood_precision`). $\mathbf V=\mathbf G\mathbf V_\eta
+      \mathbf G^\top$ with $\mathbf G=\partial\gamma/\partial\eta^\top$ (`jax.jacfwd`) and
+      $\mathbf V_\eta$ each fit's `vcov` over the free parameters of its common items. The
+      asymptotes $g,u$ are free parameters with zero rows in $\mathbf G$, so they are integrated
+      out, which is what equateMultiple does by deleting their rows. Items in one form only need
+      no term: each has its own $(\alpha_j,\beta_j)$, and profiling them out of a normal
+      likelihood leaves the marginal covariance of the common items (equateMultiple carries them
+      in the design matrix; V98 confirms the two agree). $\mathbf V_\eta$ is zero between distinct
+      fits (item 7's rule) and keeps the cross block of two groups of one fit.
+    - **Requirements.** One factor; dichotomous common items (as item 12) with a free slope and a
+      free intercept in every form, and a `vcov` for every form: `SpecificationError` otherwise
+      (Rasch items with a fixed slope have no variance for $a$; equateMultiple fixes $A=1$ for
+      such forms, which is not the link between two Rasch fits with free latent variances, so the
+      case is refused rather than guessed). `"likelihood"` also needs $\mathbf V$ positive
+      definite (Cholesky), which fails with equality constraints between common items.
+    - **Optimization.** `newton_minimize` from the mean–geometric-mean constants, on
+      $F/\max_i W_{ii}$ so that `tol` is on the scale of the other criteria (`grad_norm` is that
+      of the scaled criterion). Quadrature is not used; `nodes` and `weights` are ignored.
+    - **Standard errors.** $\partial c/\partial\eta=-H_{cc}^{-1}H_{c\eta}$ with $\mathbf W$ held
+      fixed (`_linking.likelihood_linking_jacobian`), then `delta_vcov` and `_sensitivity` as for
+      the other methods, so `between()`, `inverse()`, `link_chain()` and `irt_equate(se=True)`
+      work unchanged. This is equateMultiple's `obsinf = FALSE`. $\mathbf W$ depends on
+      $\hat\eta$ (through $\mathbf G$) and on the estimated $\mathbf V_\eta$; both effects are
+      proportional to the residuals $\mathbf r$, which vanish in probability under the model, so
+      holding $\mathbf W$ fixed is exact to first order, like the fixed quadrature weights of
+      §16.5. In small samples it is not negligible: on the three 800-person forms of
+      `tests/test_equating_se.py`, central differences that also move $\mathbf G$ differ from the
+      reported SEs by up to 14%. equateMultiple's default (`obsinf = TRUE`), the inverse Hessian
+      of the profile log-likelihood, is not offered: it is valid only for `"likelihood"` and does
+      not give the derivatives the downstream SEs need; on V98's forms its SEs are 0.89–1.00
+      times the delta method's.
+    - **Not done.** Polytomous common items and $D>1$ (the restrictions of items 12 and 16); a
+      `link(method="likelihood")` for two forms (use `link_multiple()` with two forms); the test
+      of $F$ against $\chi^2$ as a check of the invariance of the common items; equateMultiple's
+      penalized DIF effects (`multiDIF`).
+    - **Validation (V98).** `multiec(method = "lik")` on base forms 1 and 3 and `"indlik"` on
+      base form 1, on V70's forms. `multiec()` stops its BFGS at a relative change of $10^{-8}$ of
+      the objective, so the reference also holds the minimum of the package's own objective
+      functions found by `nlminb()` from its solution: constants within $3.2\times10^{-8}$ of
+      that minimum and $5.9\times10^{-5}$ of `multiec()` itself; covariance within
+      $3.6\times10^{-4}$ of its largest entry (equateMultiple differentiates by forward
+      differences at its own solution); the `indlik` objective equals `criterion` to
+      $10^{-9}$ relative. Internally: exact recovery, the same criterion and `between()` for every
+      base, and SEs equal to central differences of the whole pipeline with $\mathbf W$ fixed to
+      $10^{-4}$ (`tests/test_link_multiple.py`).
 
 ## 36. Parametric and nonparametric bootstrap (#181)
 
@@ -9358,6 +9429,7 @@ existing quadrature grid.
 - Barnard, J., & Rubin, D. B. (1999). Small-sample degrees of freedom with multiple imputation. *Biometrika*, 86(4), 948–955.
 - Barton, M. A., & Lord, F. M. (1981). An upper asymptote for the three-parameter logistic item-response model. *ETS Research Report Series*, RR-81-20.
 - Battauz, M. (2013). IRT test equating in complex linkage plans. *Psychometrika*, 78(3), 464–480.
+- Battauz, M. (2017). Multiple equating of separate IRT calibrations. *Psychometrika*, 82(3), 610–636.
 - Béguin, A. A., & Glas, C. A. W. (2001). MCMC estimation and some model-fit analysis of multidimensional IRT models. *Psychometrika*, 66(4), 541–561.
 - Benjamini, Y., & Hochberg, Y. (1995). Controlling the false discovery rate: A practical and powerful approach to multiple testing. *JRSS B*, 57(1), 289–300.
 - Bernaards, C. A., & Jennrich, R. I. (2005). Gradient projection algorithms and software for arbitrary rotation criteria in factor analysis. *Educational and Psychological Measurement*, 65(5), 676–696.

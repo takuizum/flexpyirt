@@ -2119,7 +2119,7 @@ print(linked.transform_theta(np.array([-1.0, 0.0, 1.0])))
 | `A_se`, `B_se` | float / ndarray | 陰関数定理によるデルタ法標準誤差（Ogasawara, 2001）。計算できない場合は NaN。形は `A`・`B` と同じ（対角の $\mathbf A$ の構造的な 0 では 0） |
 | `vcov` | ndarray / None | `(A, B)` の漸近共分散行列 `(2, 2)`。因子数 $D > 1$ では `(A.ravel(), B)` の `(D*D + D, D*D + D)` 共分散行列で、階数は高々変換の自由パラメタ数。自由な共通項目がある側で `se=None`、全共通パラメタが固定、または $H_{cc}$ が正定値でない場合は `None` |
 | `criterion` | float | `(A, B)` での最小化された目的関数値 |
-| `method` | `"stocking_lord"` / `"haebara"` / `"mean_mean"` / `"mean_geometric_mean"` | 使用した方法（後の 2 つは `link_multiple()` だけ） |
+| `method` | `"stocking_lord"` / `"haebara"` / `"mean_mean"` / `"mean_geometric_mean"` / `"likelihood"` / `"independent_likelihood"` | 使用した方法（後の 4 つは `link_multiple()` だけ） |
 | `symmetric` | bool | 対称版かどうか |
 | `transformation` | `"diagonal"` / `"orthogonal"` / `"oblique"` | $\mathbf A$ の族（1 因子では常に `"diagonal"`） |
 | `converged` | bool | `grad_norm <= tol` を満たしたか |
@@ -2174,6 +2174,7 @@ link_multiple(results, *, base=0, method="haebara", transformation="diagonal", i
 | `"haebara"`（既定）、`"stocking_lord"` | 各フォームの共通項目パラメタを基準尺度に移して平均した合成パラメタ $a_j^*=\operatorname{mean}_t(a_{jt}/A_t)$、$b_j^*=\operatorname{mean}_t(A_tb_{jt}+B_t)$ を作り、各フォームの項目反応曲線（Haebara）または共通項目のテスト特性曲線（Stocking–Lord）を、そのフォームの尺度上で合成パラメタのものと比べ、フォームについての和を最小化する |
 | `"mean_geometric_mean"` | $\log a_{jt}=\log\alpha_j+\log A_t$ の最小二乗（Haberman, 2009）、続いて $A_tb_{jt}=b_j-B_t$ の最小二乗 |
 | `"mean_mean"` | 各項目と各フォームについての和が合うように $a_{jt}=\alpha_jA_t$ を当てはめ（Battauz, 2017）、$B_t$ は上と同じ |
+| `"likelihood"`、`"independent_likelihood"` | 推定値を精度で重み付けする（Battauz, 2017）。共通項目の推定値 $\hat\gamma=(\hat a_{jt},\hat b_{jt})$（$b_{jt}=-d_{jt}/a_{jt}$）が、$a_{jt}=A_t\alpha_j$、$b_{jt}=(\beta_j-B_t)/A_t$ のまわりに、推定値の共分散行列 $\mathbf V$（各推定結果の `vcov` から求める）で正規分布すると考える。基準尺度上の項目パラメタ $(\alpha_j,\beta_j)$ は一般化最小二乗で消去し、残差の $\mathbf r^\top\mathbf W\mathbf r$ を最小にする係数を求める。`"likelihood"` は $\mathbf W=\mathbf V^{-1}$（プロファイル尤度。同じフォームの推定値どうしの相関も考慮する）。`"independent_likelihood"` は分散だけを使う（$\mathbf W=\operatorname{diag}(\mathbf V)^{-1}$） |
 
 | 引数 | 型 | 説明 |
 |---|---|---|
@@ -2183,11 +2184,21 @@ link_multiple(results, *, base=0, method="haebara", transformation="diagonal", i
 | `items` | str のリスト | 使う共通項目（それぞれ 2 つ以上のフォームにある）。既定は 2 つ以上のフォームにある全項目 |
 | `groups` | str / None のリスト | 多母集団の推定結果での各フォームの群 |
 | `nodes`, `weights` | 配列 | 目的関数の方法での、各フォーム自身の尺度上の求積（全フォームで共通。$D>1$ 因子では形 `(Q, D)`。重みの既定は一様）。既定は各フォームの推定した潜在分布 |
-| `tol`, `max_iter` | float, int | $\|\nabla F\|_\infty$ についての Newton の許容値と反復の上限 |
+| `tol`, `max_iter` | float, int | $\|\nabla F\|_\infty$ についての Newton の許容値と反復の上限（尤度に基づく方法では、目的関数をいちばん大きい重みで割ったものについての許容値） |
 
 共通項目は 2 値（2PL、Rasch、3PL、4PL。漸近線はフォームごとのものを使う）。ほかの項目はどの組み込みモデルでもよい。
 標準誤差は全フォームの項目パラメタについてのデルタ法（Ogasawara, 2001）で、各推定結果の `vcov` と組み合わせる。
 `equateMultiple::multiec()` と照合済み。
+
+**尤度に基づく方法。** はじめの 4 つの方法は、どの共通項目にも同じ重みを与え、共分散行列は標準誤差にしか使わない。
+`"likelihood"` と `"independent_likelihood"` は係数の推定にも共分散行列を使うので、パラメタの推定精度が低い項目ほど
+係数への影響が小さくなる。どのフォームにも `vcov` が要り（標準誤差つきで推定する）、どの共通項目も傾きと切片が自由で
+なければならない。したがって傾きを固定した Rasch 項目は受け付けない。`"likelihood"` はさらに、共通項目パラメタの共分散行列が
+正定値であることが要る（共通項目の間に等値制約があると満たさない。そのときは `"independent_likelihood"` を使う）。
+3PL・4PL の漸近線は積分して消す。`nodes` / `weights` は使わない。`criterion` は最小化した重み付き残差平方和。
+標準誤差は重み行列を固定して求める。共通項目のパラメタがどのフォームでも同じなら 1 次まで正しい
+（`equateMultiple::multiec()` の `obsinf = FALSE` と同じで、どちらの方法もこれと照合済み）。小標本では、equateMultiple の
+既定（観測情報量の逆行列）と数 % 違うことがある。
 
 **多次元のフォーム。** $D>1$ 因子の確認的モデル（因子は位置で対応づける）は、`"haebara"` または `"stocking_lord"` で
 $\boldsymbol\theta_{\text{base}}=\mathbf A_t\boldsymbol\theta_t+\boldsymbol\beta_t$ とリンクする。合成パラメタの傾きは
@@ -2197,9 +2208,10 @@ $\mathbf A_t^{-\top}\mathbf a_{jt}$ の平均、位置は各項目の超平面 $
 
 **例外**: `SpecificationError`（フォームが 2 つ未満、因子数の違うフォーム、双因子・二層モデル、$D>1$ 因子での
 積率の方法、未知の基準・方法・変換・群、2 値でない
-共通項目や 2 つのフォームで項目モデルの違う共通項目、共通項目でつながっていないフォーム）。
+共通項目や 2 つのフォームで項目モデルの違う共通項目、共通項目でつながっていないフォーム。尤度に基づく方法では、
+`vcov` のないフォーム、傾きか切片を固定した共通項目、正定値でない共分散行列）。
 
-**警告**: 目的関数の方法が収束しないと `ConvergenceWarning`。
+**警告**: 目的関数の方法か尤度に基づく方法が収束しないと `ConvergenceWarning`。
 
 **例**
 

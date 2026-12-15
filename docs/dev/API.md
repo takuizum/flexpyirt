@@ -241,7 +241,7 @@ one (DESIGN.md §16.18).
 | `link` | function | Differentiable IRT scale linking (Haebara / Stocking–Lord, non-symmetric & symmetric; `transformation=` for a diagonal, orthogonal or oblique $\mathbf A$ in multidimensional models); returns a `LinkResult` |
 | `LinkResult` | class | Scale-linking result (`A`, `B`, `A_se`, `B_se`, `vcov`, `criterion`, `transformation`, `items`, `transform_theta`, `inverse`, `summary`) |
 | `link_chain` | function | Composes consecutive links into one, with standard errors over every form |
-| `link_multiple` | function | Simultaneous linking of several forms (multiple equating coefficients: Haebara, Stocking–Lord, mean–mean, mean–geometric mean); returns a `MultipleLinkResult` (`links`, `constants`, `vcov`, `between`, `summary`) |
+| `link_multiple` | function | Simultaneous linking of several forms (multiple equating coefficients: Haebara, Stocking–Lord, mean–mean, mean–geometric mean, and the likelihood-based `"likelihood"` / `"independent_likelihood"` that weight the estimates by their covariance); returns a `MultipleLinkResult` (`links`, `constants`, `vcov`, `between`, `summary`) |
 | `screen_common_items` | function | Common-item screening for linking and item parameter drift (robust z, displacement, expected-score RMSD; iterative purification with `link()`); returns a `CommonItemScreeningResult` |
 | `CommonItemScreeningResult` | class | Screening result (`table`, `link`, `initial_link`, `kept_items`, `removed_items`, `history`, `flagged_items`, `summary`) |
 | `stack_screening_tables` | function | Stacks the screening tables of several administrations with an `administration` column |

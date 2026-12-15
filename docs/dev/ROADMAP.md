@@ -69,6 +69,9 @@ A milestone is complete when all of its acceptance criteria are met. Milestones 
   SEs in #206 (DESIGN §35.15; checked by central differences, no R reference); multidimensional
   `link_multiple()` (diagonal, orthogonal, oblique; Haebara and Stocking–Lord) in #206 (DESIGN
   §35.16; V94). Multidimensional observed-score `irt_equate()` is designed (§35.17) and open.
+  Likelihood-based simultaneous linking, which weights the item parameter estimates by their
+  covariance matrices (`link_multiple(method="likelihood" | "independent_likelihood")`; Battauz,
+  2017; DESIGN §35.18; V98 against equateMultiple).
 - [x] Item fit: S-X2 (`FitResult.item_fit()`, unidimensional, per group for multiple groups; validated in V15).
 - [x] DIF: multiple-group likelihood-ratio tests (`FitResult.dif()`, schemes `add` / `drop`,
   Holm / BH adjustment; validated in V17).
