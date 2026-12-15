@@ -7194,7 +7194,111 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
     - 共通項目の重み $\omega_j$（Jewsbury et al. は回答数で重みづける。sirt には重みの列がある）と、項目 3 の期待得点の形。
     - ロバストなリンクのあとの `screen_common_items()`: 項目のずれを、その項目に動かされていないリンクから測れる。
     - 項目 1 の (b) と (c)。全時期で同じ固定の事前分布なら、(c) は $\Lambda_c=\sum_m\Lambda_m-(M-1)\Omega$ に簡約され、
-      今の Gibbs の事前分布で扱える。論文の母集団層には、項目共変量つきの階層モデルが要り、flexpyirt にはない。
+      今の Gibbs の事前分布で扱える。論文の母集団層には、項目共変量つきの階層モデルが要り、flexpyirt にはない。固定した事前分布での (b) と (c) は第 2 段階（項目 11〜19）、母集団層は §48。
+
+**第 2 段階: 事後ドローごとのリンクとガウス合意（実験的）。** 項目 11〜19 は、項目 1 の (b) と (c) を、時期ごとに固定した
+事前分布で設計する。論文の母集団層は第 3 段階（§48）。
+
+11. **範囲（決定、2026-12-15）。** `flexpyirt.experimental.consensus_calibration()` は、別々に較正した複数の時期の事後
+    ドローを受け取り、基準でない時期の残したドローそれぞれを項目 2〜5 のロバストな Haebara リンクで基準の時期に
+    リンクし、リンク後の項目事後分布のガウス要約を、各事前分布を 1 回だけ数えて結合する（Jewsbury et al., 2026）。
+    入力がそこにあるので `flexpyirt.experimental` に置き、`ExperimentalWarning` を出す。出られるのは早くても
+    Gibbs サンプラーと同時。参照実装はないので、代数、1 ドローでの `link()`、全時期を 1 つにまとめた Gibbs 推定
+    （論文自身の確認）と照合する（項目 19）。
+12. **入力。** `results`: 時期のラベルから `GibbsResult` への対応（時間順）。どれも `gibbs_logistic_2pl` か
+    `gibbs_probit_2pl` による 1 因子・1 群の 2PL（`settings["model"] == "2pl"`、`factor_names` も `group_names` も
+    なし）で、リンク関数が同じこと。それ以外は `SpecificationError`（項目 18）。`reference=` が基準の時期
+    （既定は最初）。項目は名前（`item_names`）で対応づける。時期 $m$ のアンカーは基準と共有する項目、または
+    `anchors=`（全時期に共通の名前の集合）との共通部分。基準にはないが基準でない 2 つの時期が共有する項目は、
+    それぞれの時期のリンクでつないで、ほかと同じく結合する。スクリーニング（項目 15）のあとにアンカーが 2 個未満の
+    時期は `IdentificationError`。途中の時期を経由するリンクは未決（項目 18）。
+13. **どのドローを何にリンクするか（決定）。**
+    - *目標は基準の事後平均で、対にしたドローではない。* 時期 $m$ の各ドローのリンクの目標は、基準の時期での
+      アンカーの事後平均 $(\bar a_j,\bar d_j)$（全チェーン・全ドロー）。基準の尺度はどのドローでも
+      $\theta\sim N(0,1)$ で固定されているので、基準の*ドロー*を目標にしても、基準のアンカー推定の雑音を各リンクに
+      足すだけになる。しかも時期 $m$ のリンク後のドローが基準のデータに依存し、項目 16 がそれを
+      $\Lambda_{\mathrm{ref}}$ でもう一度数える。平均にする代わりに、リンクは基準のアンカー推定の不確かさを無視する
+      （アンカー 1 個の事後分散をアンカー数で割った程度）。対にしたドローは未決（項目 18）。
+    - *間引き。* `n_link_draws=200`（論文の数）個のドローを、$C$ 本のチェーン（各 $T$ ドロー）を順につないだ列の
+      等間隔の位置 $\mathrm{round}(\mathrm{linspace}(0,CT-1,S))$ から取る。`None` なら全部。決定的なので鍵は
+      要らない。基準の時期はリンクせず、そのモーメントは全ドローから計算する。
+14. **ドローごとのリンク。** 時期 $m$ のドロー $s$ について、$(A_s,B_s)$ は基準の平均のアンカー曲線とそのドローの
+    アンカー曲線の間の項目 2 の Haebara 基準を最小にする。一方向（基準の尺度上で曲線を比べる）で、損失は
+    `loss=`（既定は論文の `"pseudo_huber"`。`huber_scale=0.03`、`power=`、`smoothing=` は `link()` と同じ既定値と
+    検査）。第 1 段階のカーネル `solve_linking` をそのまま $S$ 個のドローに `jax.vmap` する（各ドローのアンカーの
+    パラメータがその `eta_s`、目標は固定）。項目 5 の継続法も同じ（各段が vmap した 1 回の呼び出し。問題の形
+    ごとに 1 回のコンパイル）。各ドローの初期値はその平均–平均の定数（`link()` と同じ式を JAX で計算）。ノードと
+    重み（論文にない。**決定**）: 潜在分布が $N(0,1)$ の推定に対する `link()` の既定の格子、つまり $[-6,6]$ の
+    等間隔の 61 点を標準正規密度で重みづけて正規化したもの。基準の母集団はサンプラーの識別により $N(0,1)$ だから。
+    `nodes=` と `weights=` は `link()` と同じ。プロビット 2PL の曲線は $\Phi(a\theta+d)$（§16.5 のパラメータ変換が
+    受け付ける非公開のカーネル）。各ドローのリンク後のパラメータは $a^*=a/A_s$、$d^*=d-aB_s/A_s$
+    （`transform_kernel_params`）で、アンカーも固有の項目も、その時期の全項目に適用する。リンクが収束しなかった
+    ドローも残し、その数を時期ごとに `ConvergenceWarning` で知らせる。
+15. **アンカーのスクリーニング（リンクの前、基準でない時期ごと）。**
+    - *R-hat。* $a_j$ か $d_j$ の順位正規化 split $\hat R$（§43.7）が時期 $m$ か基準で `rhat_threshold=1.05` を超える
+      アンカーは、時期 $m$ のリンクに使わない（論文の規則）。結合（項目 16）には使い、結果にその $\hat R$ を残す。
+    - *平均–シグマ法による純化（Marco, 1977。Candell & Drasgow, 1988 の意味で反復）。* 残った $n$ 個のアンカーの
+      困難度の事後平均 $b_j=-\bar d_j/\bar a_j$ について、全アンカーから始め、残す集合 $K$ の平均–シグマ定数
+      $A=\mathrm{sd}(b^{\mathrm{ref}}_K)/\mathrm{sd}(b^{(m)}_K)$、
+      $B=\overline{b^{\mathrm{ref}}_K}-A\,\overline{b^{(m)}_K}$ から $n$ 個全部の残差
+      $r_j=|A b^{(m)}_j+B-b^{\mathrm{ref}}_j|$ を求め、次の $K$ を残差の小さい $n-\lfloor fn\rfloor$ 個とする
+      （$f$ は `purification_fraction=0.1`、論文の上位 10%）。$K$ が変わらなくなるか、`purification_iterations=5`
+      回で止める。**解釈（決定）:** 「上位 10% を落とす」は、$\lfloor fn\rfloor$ 個を除く大きさ一定の不動点と読み、
+      反復ごとにさらに 10% を落とすとは読まない（そう読むと、ドリフトの有無によらず 5 回で 41% が落ちる）。
+      アンカーが 10 個未満なら何も落とさない。`purification_fraction=0` で無効。落としたアンカーも結合には使う。
+16. **ガウス要約（決定: $(a,d)$ の同時）。** 時期 $m$ の項目 $j$ について、リンク後のドローから平均 $\mu_{mj}$ と
+    標本共分散 $\Sigma_{mj}$（分母 $S-1$）、$\Lambda_{mj}=\Sigma_{mj}^{-1}$ を、傾き–切片の組 $(a_j,d_j)$ の
+    $2\times2$ ブロックとして同時に求める。このパラメータ化の理由: (i) サンプラーの項目事前分布は $(a,d)$ で
+    ガウス（$a>0$ への切断を除く）なので、それを割り戻す（項目 17）のがここでは正確で、$(\log a,d)$ や $(a,b)$ では
+    そうならない。(ii) $(A,B)$ を与えればリンクは $(a,d)$ について線形なので、ガウスの事後分布はリンク後もガウス。
+    (iii) 組で要る。母集団の平均から遠い項目では $a_j$ と $d_j$ の事後相関が大きく、リンクがそれに加わる
+    （$d^*=d-aB/A$）。代償は、小標本での $a_j$ の事後分布の歪みを $(a,d)$ のガウスが表せないこと。それに合わせた
+    事前分布の近似を伴う $(\log a,d)$ は未決（項目 18）。
+17. **事前分布を 1 回だけ数える結合。** 時期 $m$ の事前分布は、その時期の尺度で $N(\mathbf m_m,\Omega_m^{-1})$、
+    $\mathbf m_m=(\mu_a,\mu_d)$、$\Omega_m=\mathrm{diag}(\sigma_a^{-2},\sigma_d^{-2})$（その `GibbsPriors`）。
+    リンク後は $(a,d)\mapsto T_m(a,d)$、
+    $T_m=\begin{pmatrix}1/\bar A_m&0\\-\bar B_m/\bar A_m&1\end{pmatrix}$（$(\bar A_m,\bar B_m)$ はドローごとのリンクの
+    平均）による像 $\tilde{\mathbf m}_m=T_m\mathbf m_m$、$\tilde\Omega_m=T_m^{-\top}\Omega_mT_m^{-1}$ になる（基準の
+    事前分布は変換しない）。合意の事前分布 $N(\mathbf m^*,\Omega^{*-1})$ は基準の時期の事前分布。項目 $j$ を含む
+    時期の集合を $P_j$ として
+    $$\Lambda_{cj}=\sum_{m\in P_j}\Lambda_{mj}-\sum_{m\in P_j}\tilde\Omega_m+\Omega^*,\quad
+    \mathbf b_{cj}=\sum_{m\in P_j}\Lambda_{mj}\mu_{mj}-\sum_{m\in P_j}\tilde\Omega_m
+    \tilde{\mathbf m}_m+\Omega^*\mathbf m^*,\quad\mu_{cj}=\Lambda_{cj}^{-1}\mathbf b_{cj}$$
+    （Jewsbury et al., 2026。Tresp, 2000 のベイズ委員会マシン）。$A=1$、$B=0$ で全時期の事前分布が同じ $\Omega$ なら
+    $\Lambda_c=\sum_m\Lambda_m-(|P_j|-1)\Omega$。**決定: 各時期の事前分布をそのリンクで変換する。** リンク後の
+    事後分布が持っている事前分布は、その時期の事前分布を基準の尺度で見たもの。変換しない事前分布で割ると、
+    $|A-1|$ と $|B|$ に応じて誤る。変換に平均のリンクを使うのは、事前分布の精度が事後分布の精度より小さく、
+    $(A_s,B_s)$ のドロー間のばらつきが $\tilde\Omega_m$ を 2 次の量しか変えないから。$a>0$ の切断は共通の指示関数
+    なので積から消える。1 つの時期にしかない項目は、その時期の事後分布の事前分布を合意の事前分布に置き換えた
+    ものになる（基準にしかない項目はその事後分布そのもの）。**$\Lambda_{cj}$ が正定値でない**とき（最小固有値が
+    $\le0$ か有限でない。情報の少ない時期の $\Lambda_{mj}$ がモンテカルロ誤差で事前分布より小さくなると起こる）:
+    その項目に印をつけ、論文と同じく合意の事前分布に戻す。中核は純粋関数
+    `flexpyirt.experimental._consensus.combine_gaussian(means, precisions, prior_means, prior_precisions,
+    consensus_mean, consensus_precision, present)` で、$P$ 次元のパラメータと時期・項目ごとの事前分布を扱う。
+    第 3 段階はこれを階層的な $\Omega^*$ で使う。
+18. **結果と対象。** `ConsensusResult`（凍結した dataclass）: `item_names`、`period_names`、`reference`。$(a,d)$ の
+    `mean` $(J,2)$、`cov` と `precision` $(J,2,2)$。`fallback` $(J,)$。`present` $(M,J)$。`period_mean` $(M,J,2)$ と
+    `period_cov` $(M,J,2,2)$（ない所は NaN）。`links`（時期 → $(A_s,B_s)$ の $(S,2)$ 配列。基準にはない）、
+    `link_converged`（時期 → $(S,)$）、`linked_draws`（時期 → $(S,J_m,2)$）、`anchors`（時期 → リンクに使った名前）、
+    `screening`（時期と候補アンカーごとの DataFrame: $a$ と $d$ の $\hat R$、純化の残差、落とした理由）、`settings`。
+    `summary()` は（`parameter` $\in\{a,d\}$、`item`）ごとに `mean`、`sd`、`q2.5`、`q97.5`（ガウス）、`n_periods`、
+    `fallback`。JSON には書かない。**対象:** ロジスティックとプロビットの 2PL、1 因子、1 群。**未決:** Rasch
+    （傾きが 1 に固定されているので、$A\ne1$ のリンクはモデルの外に出る）、3PL（$g$ の Beta 事前分布がガウスでない）と
+    段階反応モデル（順序のある閾値）、多因子、多群の結果、途中の時期を経由するリンク、対にしたドローのリンク、
+    $(\log a,d)$ のモーメント、アンカーの重み、事前分布の変換でのリンクの不確かさ、母集団層（第 3 段階、§48）。
+19. **照合（V99）。** `tests/test_consensus.py`。シミュレーションは slow。
+    - (a) *代数。* `combine_gaussian` を、項目と時期についての NumPy のループ（ない時期、項目ごとの事前分布、
+      $P=1,2,3$）、$\sum\Lambda_m-(M-1)\Omega$ への簡約、事前分布への退避、そして時期ごとの事後分布の積を事前分布で
+      割ると全データの事後分布になる共役な線形ガウスモデルでの一致と比べる。
+    - (b) *ドローごとのリンク。* 1 ドローの vmap したリンクを、パラメータをそのドローに固定した推定
+      （`_make_fixed_fit`）に対する `link(..., method="haebara", loss=...)` と、二乗と擬似 Huber の損失で
+      $10^{-8}$ まで比べる。プロビットの基準は NumPy と比べる。スクリーニングは作った事後平均で確かめる。
+    - (c) *まとめた推定。* 共通の尺度の 1 つの 2PL 項目バンクから 3 時期をシミュレートし（全時期に 15 個のアンカー、
+      時期ごとに固有の項目 10 個、時期ごとに 1,500 人、母集団 $N(0,1)$、$N(0.4,1.2^2)$、$N(-0.3,0.8^2)$）、それぞれを
+      `gibbs_logistic_2pl` で推定する。合意を、積み重ねたデータ（実施していない項目は欠測、基準の時期が基準群）の
+      多群 `gibbs_logistic_2pl` 1 回と比べる。結果は項目 20。
+    - (d) *ドリフト。* 同じ設計で、時期 2 のアンカー 15 個のうち 3 個の困難度をずらす。時期 2 の固有の項目の合意の
+      生成値からの誤差を、スクリーニングつきの擬似 Huber と、スクリーニングなしの二乗損失とで比べる。結果は項目 20。
 
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
@@ -7261,6 +7365,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Liu, X., & Daniels, M. J. (2006). A new algorithm for simulating a correlation matrix based on parameter expansion and reparameterization. *Journal of Computational and Graphical Statistics*, 15(4), 897–914.
 - Lewandowski, D., Kurowicka, D., & Joe, H. (2009). Generating random correlation matrices based on vines and extended onion method. *Journal of Multivariate Analysis*, 100(9), 1989–2001.
 - Lopes, H. F., & West, M. (2004). Bayesian model assessment in factor analysis. *Statistica Sinica*, 14(1), 41–67.
+- Marco, G. L. (1977). Item characteristic curve solutions to three intractable testing problems. *Journal of Educational Measurement*, 14(2), 139–160.
 - Papastamoulis, P., & Ntzoufras, I. (2022). On the identifiability of Bayesian factor analytic models. *Statistics and Computing*, 32, 23.
 - Robitzsch, A. (2020). Robust Haebara linking for many groups: Performance in the case of uniform DIF. *Psych*, 2(3), 155–173.
 - Sahu, S. K. (2002). Bayesian estimation and model choice in item response models. *Journal of Statistical Computation and Simulation*, 72(3), 217–232.
@@ -7286,6 +7391,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Pratt, J. W. (1981). Concavity of the log likelihood. *Journal of the American Statistical Association*, 76(373), 103–106.
 - Rubin, D. B. (1987). *Multiple imputation for nonresponse in surveys*. Wiley.
 - Schönemann, P. H. (1966). A generalized solution of the orthogonal Procrustes problem. *Psychometrika*, 31(1), 1–10.
+- Tresp, V. (2000). A Bayesian committee machine. *Neural Computation*, 12(11), 2719–2741.
 - van Dyk, D. A., & Meng, X.-L. (2001). The art of data augmentation. *Journal of Computational and Graphical Statistics*, 10(1), 1–50.
 - van Dyk, D. A., & Park, T. (2008). Partially collapsed Gibbs samplers: Theory and methods. *Journal of the American Statistical Association*, 103(482), 790–796.
 - Vehtari, A., Gelman, A., Simpson, D., Carpenter, B., & Bürkner, P.-C. (2021). Rank-normalization, folding, and localization: An improved $\widehat{R}$ for assessing convergence of MCMC. *Bayesian Analysis*, 16(2), 667–718.

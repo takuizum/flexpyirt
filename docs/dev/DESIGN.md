@@ -9505,7 +9505,149 @@ existing quadrature grid.
     - Parts (b) and (c) of item 1. With a fixed prior common to all periods, (c) reduces to
       $\Lambda_c=\sum_m\Lambda_m-(M-1)\Omega$, which the present Gibbs priors allow; the paper's
       population layer needs a hierarchical model with item covariates that flexpyirt does not
-      have.
+      have. (b) and (c) with fixed priors are stage 2, items 11–19; the population layer is §48.
+
+**Stage 2: per-draw links and the Gaussian consensus (experimental).** Items 11–19 design parts (b)
+and (c) of item 1 with one fixed prior per period. The population layer of the paper is stage 3
+(§48).
+
+11. **Scope (decision, 2026-12-15).** `flexpyirt.experimental.consensus_calibration()` takes the
+    posterior draws of several separately calibrated periods, links every kept draw of each
+    non-reference period onto the reference period with the robust Haebara link of items 2–5, and
+    combines Gaussian summaries of the linked item posteriors with each prior counted once
+    (Jewsbury et al., 2026). It lives in `flexpyirt.experimental` because its input does, emits
+    `ExperimentalWarning`, and leaves with the Gibbs samplers at the earliest. No reference
+    implementation exists, so it is validated by its algebra, by `link()` on single draws and
+    against one pooled Gibbs fit of all periods (item 19), the check the paper itself uses.
+12. **Input.** `results`: a mapping from period label to `GibbsResult`, in time order. Every
+    result is a one-factor, one-group 2PL of `gibbs_logistic_2pl` or `gibbs_probit_2pl`
+    (`settings["model"] == "2pl"`, no `factor_names`, no `group_names`), all with the same link
+    function; anything else raises `SpecificationError` (item 18). `reference=` names the reference
+    period (default: the first). Items are matched by name (`item_names`). The anchors of period
+    $m$ are the items it shares with the reference, or the intersection with `anchors=` (one set
+    of names for all periods). An item that two non-reference periods share but the reference does
+    not is linked through each period's own link and combined like any other. A period with fewer
+    than 2 anchors left after screening (item 15) raises `IdentificationError`; linking through an
+    intermediate period is open (item 18).
+13. **Which draws are linked, onto what (decision).**
+    - *Target: the reference's posterior means, not paired draws.* The link of each draw of period
+      $m$ has as its target the posterior means $(\bar a_j,\bar d_j)$ of the anchors in the
+      reference period (over all its chains and draws). The reference's scale is fixed by
+      $\theta\sim N(0,1)$ in every draw, so a reference *draw* as the target would only add the
+      noise of the reference's anchor estimates to each link; and it would make period $m$'s
+      linked draws depend on the reference data, which item 16 counts again through
+      $\Lambda_{\mathrm{ref}}$. The cost of the mean: the link ignores the uncertainty of the
+      reference's anchor estimates (of the order of an anchor's posterior variance divided by the
+      number of anchors). Paired draws are open (item 18).
+    - *Thinning.* `n_link_draws=200` (the paper's number) draws are taken at evenly spaced
+      positions $\mathrm{round}(\mathrm{linspace}(0,CT-1,S))$ of the $C$ chains of $T$ draws
+      concatenated in order; `None` takes all. Deterministic, so no key. The reference period is not
+      linked and its moments use all its draws.
+14. **The per-draw link.** For draw $s$ of period $m$, $(A_s,B_s)$ minimises the Haebara criterion
+    of item 2 between the reference's mean anchor curves and the draw's anchor curves, one
+    direction (curves compared on the reference scale), with the loss of `loss=` (default
+    `"pseudo_huber"`, the paper's; `huber_scale=0.03`, `power=`, `smoothing=` as in `link()`, same
+    defaults and checks). The stage 1 kernel `solve_linking` is used unchanged, `jax.vmap`ped over
+    the $S$ draws (each draw's anchor parameters are its `eta_s`; the target is fixed), with the
+    continuation of item 5 (each stage one vmapped call; one compilation per problem shape). The
+    start of each draw is its mean–mean constants (as `link()`, computed in JAX). Nodes and weights
+    (not given by the paper; **decision**): the default grid of `link()` for a fit with a
+    $N(0,1)$ latent distribution, 61 equally spaced nodes on $[-6,6]$ weighted by the standard
+    normal density and normalised, because the reference population is $N(0,1)$ by the samplers'
+    identification; `nodes=` and `weights=` as in `link()`. For the probit 2PL the curves are
+    $\Phi(a\theta+d)$ (a private kernel that the parameter transform of §16.5 accepts). Each draw's
+    linked parameters are $a^*=a/A_s$, $d^*=d-aB_s/A_s$ (`transform_kernel_params`), for every
+    item of the period, anchors and unique items. Draws whose link did not converge are kept; their
+    number is reported per period with a `ConvergenceWarning`.
+15. **Anchor screening (before the link, per non-reference period).**
+    - *R-hat.* An anchor is not used for period $m$'s link when the rank-normalised split
+      $\hat R$ (§43.7) of its $a_j$ or $d_j$ exceeds `rhat_threshold=1.05` in period $m$ or in the
+      reference (the paper's rule). It is still combined (item 16); the result reports its
+      $\hat R$.
+    - *Purification by mean–sigma (Marco, 1977; iterative in the sense of Candell & Drasgow,
+      1988).* On the posterior means of the difficulties $b_j=-\bar d_j/\bar a_j$ of the $n$
+      anchors left: starting from all of them, the mean–sigma constants of the kept set $K$,
+      $A=\mathrm{sd}(b^{\mathrm{ref}}_K)/\mathrm{sd}(b^{(m)}_K)$,
+      $B=\overline{b^{\mathrm{ref}}_K}-A\,\overline{b^{(m)}_K}$, give residuals
+      $r_j=|A b^{(m)}_j+B-b^{\mathrm{ref}}_j|$ for all $n$; the next $K$ is the $n-\lfloor fn\rfloor$
+      anchors with the smallest residuals ($f$ = `purification_fraction=0.1`, the paper's top
+      decile), until $K$ does not change or after `purification_iterations=5` iterations.
+      **Interpretation (decision):** "drop the top decile" is read as a fixed point of constant size
+      $\lfloor fn\rfloor$ excluded, not as a further decile removed in every iteration (which would
+      remove 41% of the anchors after 5 iterations whether or not any drifted). With fewer than 10
+      anchors nothing is purged. `purification_fraction=0` turns it off. Purged anchors are still
+      combined.
+16. **Gaussian summaries (decision: $(a,d)$ jointly).** For item $j$ in period $m$ the linked
+    draws give $\mu_{mj}$ (their mean) and $\Sigma_{mj}$ (their sample covariance, $S-1$
+    denominator), $\Lambda_{mj}=\Sigma_{mj}^{-1}$, in the slope–intercept pair $(a_j,d_j)$, the
+    $2\times2$ block jointly. Why this parameterisation: (i) the samplers' item prior is Gaussian in
+    $(a,d)$ (truncation to $a>0$ aside), so dividing it out (item 17) is exact here and not in
+    $(\log a,d)$ or $(a,b)$; (ii) for given $(A,B)$ the link is linear in $(a,d)$, so a Gaussian
+    posterior stays Gaussian after the link; (iii) the pair is jointly needed because the posterior
+    correlation of $a_j$ and $d_j$ is large for items far from the population mean, and the link
+    adds to it ($d^*=d-aB/A$). The cost is the skewness of $a_j$'s posterior in small samples,
+    which a Gaussian in $(a,d)$ does not describe; $(\log a,d)$ with a matching prior
+    approximation is open (item 18).
+17. **Combination with each prior counted once.** Period $m$'s prior is
+    $N(\mathbf m_m,\Omega_m^{-1})$ with $\mathbf m_m=(\mu_a,\mu_d)$,
+    $\Omega_m=\mathrm{diag}(\sigma_a^{-2},\sigma_d^{-2})$ (its `GibbsPriors`), on period $m$'s
+    scale. After the link it is the image under $(a,d)\mapsto T_m(a,d)$,
+    $T_m=\begin{pmatrix}1/\bar A_m&0\\-\bar B_m/\bar A_m&1\end{pmatrix}$, with $(\bar A_m,\bar B_m)$
+    the mean of the per-draw links: $\tilde{\mathbf m}_m=T_m\mathbf m_m$,
+    $\tilde\Omega_m=T_m^{-\top}\Omega_mT_m^{-1}$ (the reference's prior is untransformed). The
+    consensus prior $N(\mathbf m^*,\Omega^{*-1})$ is the reference period's prior. For item $j$
+    with the set $P_j$ of periods that have it:
+    $$\Lambda_{cj}=\sum_{m\in P_j}\Lambda_{mj}-\sum_{m\in P_j}\tilde\Omega_m+\Omega^*,\quad
+    \mathbf b_{cj}=\sum_{m\in P_j}\Lambda_{mj}\mu_{mj}-\sum_{m\in P_j}\tilde\Omega_m
+    \tilde{\mathbf m}_m+\Omega^*\mathbf m^*,\quad\mu_{cj}=\Lambda_{cj}^{-1}\mathbf b_{cj}$$
+    (Jewsbury et al., 2026; the Bayesian committee machine of Tresp, 2000). With $A=1$, $B=0$ and
+    one prior $\Omega$ for all periods this is $\Lambda_c=\sum_m\Lambda_m-(|P_j|-1)\Omega$.
+    **Decision: transform each period's prior by its link.** The prior a linked posterior carries
+    is its period's prior seen on the reference scale; dividing out the untransformed prior would
+    be wrong by an amount that grows with $|A-1|$ and $|B|$. The mean link is used for the
+    transform because the prior's precision is small next to the posterior's, so the variation of
+    $(A_s,B_s)$ over draws changes $\tilde\Omega_m$ by a second-order amount; the truncation
+    $a>0$ is a common indicator and drops out of the product. An item of one period only gets that
+    period's posterior with its prior replaced by the consensus prior (for a reference-only item
+    exactly its own posterior). **Non-positive-definite $\Lambda_{cj}$** (smallest eigenvalue
+    $\le0$ or not finite; it happens when Monte Carlo error makes a weakly informed period's
+    $\Lambda_{mj}$ smaller than its prior): the item is flagged and falls back to the consensus
+    prior, as in the paper. The core is the pure function
+    `flexpyirt.experimental._consensus.combine_gaussian(means, precisions, prior_means,
+    prior_precisions, consensus_mean, consensus_precision, present)` over $P$-dimensional
+    parameters with per-period, per-item priors, which stage 3 reuses with a hierarchical
+    $\Omega^*$.
+18. **Result and coverage.** `ConsensusResult` (frozen dataclass): `item_names`, `period_names`,
+    `reference`; `mean` $(J,2)$, `cov` and `precision` $(J,2,2)$ in $(a,d)$; `fallback` $(J,)$;
+    `present` $(M,J)$; `period_mean` $(M,J,2)$ and `period_cov` $(M,J,2,2)$ (NaN where absent);
+    `links` (period → $(S,2)$ array of $(A_s,B_s)$; not for the reference), `link_converged`
+    (period → $(S,)$), `linked_draws` (period → $(S,J_m,2)$), `anchors` (period → names used in the
+    link), `screening` (a DataFrame per period and candidate anchor: $\hat R$ of $a$ and $d$, the
+    purification residual and the reason an anchor was dropped), `settings`. `summary()` gives
+    `mean`, `sd`, `q2.5`, `q97.5` (Gaussian) per (`parameter` $\in\{a,d\}$, `item`), `n_periods`
+    and `fallback`. Not written to JSON. **Covered:** the logistic and probit 2PL, one factor, one
+    group. **Open:** Rasch (its slopes are fixed at 1, so a link with $A\ne1$ leaves the model),
+    3PL (the Beta prior of $g$ is not Gaussian) and the graded model (ordered thresholds), several
+    factors, multiple-group results, linking through an intermediate period, paired-draw links,
+    $(\log a,d)$ moments, anchor weights, the uncertainty of the link in the prior transform, and
+    the population layer (stage 3, §48).
+19. **Validation (V99).** `tests/test_consensus.py`; the simulations are marked slow.
+    - (a) *Algebra.* `combine_gaussian` against a NumPy loop over items and periods (absent
+      periods, per-item priors, $P=1,2,3$), the reduction to $\sum\Lambda_m-(M-1)\Omega$, the
+      fallback, and exactness on a conjugate linear–Gaussian model where the product of the
+      per-period posteriors divided by the prior is the full-data posterior.
+    - (b) *Per-draw link.* The vmapped links of single draws against `link(..., method="haebara",
+      loss=...)` on fits whose parameters are fixed at those draws (`_make_fixed_fit`), for the
+      squared and the pseudo-Huber loss, to $10^{-8}$; the probit criterion against NumPy; the
+      screening on constructed posterior means.
+    - (c) *Pooled fit.* Three periods simulated from one 2PL bank on a common scale (15 anchors in
+      every period, 10 unique items per period, 1,500 persons per period, populations $N(0,1)$,
+      $N(0.4,1.2^2)$, $N(-0.3,0.8^2)$), each fitted with `gibbs_logistic_2pl`; the consensus
+      against one multiple-group `gibbs_logistic_2pl` of the stacked data (unadministered items
+      missing, the reference period the reference group). Result: item 20.
+    - (d) *Drift.* The same design with 3 of the 15 anchors of period 2 shifted in difficulty:
+      the error of the consensus for period 2's unique items against the generating values,
+      pseudo-Huber with screening against the squared loss without it. Result: item 20.
 
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
@@ -9572,6 +9714,7 @@ existing quadrature grid.
 - Liu, X., & Daniels, M. J. (2006). A new algorithm for simulating a correlation matrix based on parameter expansion and reparameterization. *Journal of Computational and Graphical Statistics*, 15(4), 897–914.
 - Lewandowski, D., Kurowicka, D., & Joe, H. (2009). Generating random correlation matrices based on vines and extended onion method. *Journal of Multivariate Analysis*, 100(9), 1989–2001.
 - Lopes, H. F., & West, M. (2004). Bayesian model assessment in factor analysis. *Statistica Sinica*, 14(1), 41–67.
+- Marco, G. L. (1977). Item characteristic curve solutions to three intractable testing problems. *Journal of Educational Measurement*, 14(2), 139–160.
 - Papastamoulis, P., & Ntzoufras, I. (2022). On the identifiability of Bayesian factor analytic models. *Statistics and Computing*, 32, 23.
 - Robitzsch, A. (2020). Robust Haebara linking for many groups: Performance in the case of uniform DIF. *Psych*, 2(3), 155–173.
 - Sahu, S. K. (2002). Bayesian estimation and model choice in item response models. *Journal of Statistical Computation and Simulation*, 72(3), 217–232.
@@ -9597,6 +9740,7 @@ existing quadrature grid.
 - Pratt, J. W. (1981). Concavity of the log likelihood. *Journal of the American Statistical Association*, 76(373), 103–106.
 - Rubin, D. B. (1987). *Multiple imputation for nonresponse in surveys*. Wiley.
 - Schönemann, P. H. (1966). A generalized solution of the orthogonal Procrustes problem. *Psychometrika*, 31(1), 1–10.
+- Tresp, V. (2000). A Bayesian committee machine. *Neural Computation*, 12(11), 2719–2741.
 - van Dyk, D. A., & Meng, X.-L. (2001). The art of data augmentation. *Journal of Computational and Graphical Statistics*, 10(1), 1–50.
 - van Dyk, D. A., & Park, T. (2008). Partially collapsed Gibbs samplers: Theory and methods. *Journal of the American Statistical Association*, 103(482), 790–796.
 - Vehtari, A., Gelman, A., Simpson, D., Carpenter, B., & Bürkner, P.-C. (2021). Rank-normalization, folding, and localization: An improved $\widehat{R}$ for assessing convergence of MCMC. *Bayesian Analysis*, 16(2), 667–718.
