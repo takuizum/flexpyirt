@@ -4221,7 +4221,14 @@ respondent. The estimate is the Polyak–Ruppert average (Polyak & Juditsky, 199
 of the parameters over every update of the last `n_average` epochs. The scaling of the step (the
 diagonal $\mathbf c$ and the division by $B$) differs from the paper's, whose updates have no
 preconditioner. A fully free correlation matrix is updated through the rows of its Cholesky
-factor, renormalised to unit length, so that it stays a correlation matrix. The models, the result's `loglik` and
+factor, renormalised to unit length, so that it stays a correlation matrix.
+
+When every item loads on exactly one factor and no `table` is passed, the fit starts from sum
+scores: each respondent's trait on a factor starts at the standardised mean of the factor's
+standardised items (an item that correlates negatively with the others counts negatively), and
+the parameters start at the values that fit those scores best. This shortens the first epochs
+considerably when the factors are many. With a `table`, its `value` column is the start, and
+other loading patterns start from the usual starting values. The models, the result's `loglik` and
 quadrature, and `se="louis"` are those of [`MHRM`](#mhrm); `bootstrap()` and `profile_ci()` are
 not available for a SOMALA fit yet. `history` has one row per epoch, with the columns `stage`
 (1 burn-in, 2 afterwards), `gain`, `acceptance`, `step_size` and `complete_loglik` (per

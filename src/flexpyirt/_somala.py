@@ -63,6 +63,8 @@ __all__ = ["fit_somala"]
 _MIN_CURVATURE = 1e-2
 # MALA steps per cycle of the Louis stage (the fit itself takes ``n_steps`` per batch).
 _SE_STEPS = 5
+# Newton steps of the complete-data fit to the sum scores (the starting values, DESIGN.md §46.7).
+_START_STEPS = 25
 
 
 def batch_gradient(st: _Static, theta: Array, eta: Array) -> tuple[Array, Array]:
@@ -274,6 +276,142 @@ def _max_abs(values: np.ndarray) -> float:
     return float(np.max(np.abs(values))) if values.size else 0.0
 
 
+def factor_items(model: Model, table: pd.DataFrame) -> list[np.ndarray] | None:
+    """Return the item columns of every factor, or ``None`` without a simple structure.
+
+    A simple structure: every item has exactly one slope that is free or fixed at a non-zero
+    value, on the same factor in every group, and every factor has an item.
+    """
+    column = {name: j for j, (name, _) in enumerate(model.items)}
+    slopes = table[table["param"].astype(str).str.fullmatch(r"a\d+")]
+    active = slopes[
+        slopes["free"].to_numpy(dtype=bool) | (slopes["value"].to_numpy(dtype=float) != 0.0)
+    ]
+    loads = {
+        (column[str(item)], int(str(param)[1:]) - 1)
+        for item, param in zip(active["item"], active["param"], strict=True)
+    }
+    if len(loads) != len(column) or len({j for j, _ in loads}) != len(column):
+        return None
+    items = [np.array(sorted(j for j, k in loads if k == f)) for f in range(model.n_factors)]
+    return None if any(cols.size == 0 for cols in items) else items
+
+
+def sum_scores(y: np.ndarray, items: list[np.ndarray]) -> np.ndarray | None:
+    r"""Return the standardised sum scores of the factors, ``(N, D)``, or ``None``.
+
+    With :math:`z_{ij}` the responses standardised per item over the observed persons and
+    :math:`s_j=\pm1` the sign of item :math:`j` in the first eigenvector of the correlation matrix
+    of the items of factor :math:`k` (oriented to a non-negative sum), the score of a person is
+    the mean of :math:`s_jz_{ij}` over the observed items of the factor, standardised over the
+    persons (DESIGN.md §46.7). ``y`` holds ``-1`` for a missing response. ``None`` when a score
+    has no variance.
+    """
+    observed = y >= 0
+    count = np.maximum(observed.sum(axis=0), 1)
+    mean = np.where(observed, y, 0).sum(axis=0) / count
+    centred = np.where(observed, y - mean, 0.0)
+    spread = np.sqrt((centred**2).sum(axis=0) / count)
+    z = centred / np.where(spread > 0, spread, 1.0)
+    scores = np.zeros((y.shape[0], len(items)))
+    for k, cols in enumerate(items):
+        seen = observed[:, cols].astype(float)
+        cross = (z[:, cols].T @ z[:, cols]) / np.maximum(seen.T @ seen, 1.0)
+        leading = np.linalg.eigh(cross)[1][:, -1]
+        sign = np.where(leading * (1.0 if leading.sum() >= 0 else -1.0) < 0, -1.0, 1.0)
+        raw = (z[:, cols] * sign).sum(axis=1) / np.maximum(seen.sum(axis=1), 1.0)
+        centre, scale = raw.mean(), raw.std()
+        if not np.isfinite(scale) or scale <= 0:
+            return None
+        scores[:, k] = (raw - centre) / scale
+    return scores
+
+
+def score_moments(st: _Static, scores: np.ndarray, eta: Array) -> Array:
+    r"""Return ``eta`` with the free latent parameters at the moments of ``scores``.
+
+    For group :math:`g`, the mean :math:`\bar{\mathbf s}_g`, the variances
+    :math:`\operatorname{diag}\mathbf S_g` and the correlations of
+    :math:`\mathbf S_g=n_g^{-1}\sum_{i\in g}(\mathbf s_i-\bar{\mathbf s}_g)
+    (\mathbf s_i-\bar{\mathbf s}_g)^\top`: the complete-data maximum-likelihood estimate of a
+    group whose latent parameters are all free, and of a group with means 0 and variances 1
+    whose scores are standardised. A parameter shared by several groups takes the mean of
+    their values; the result is kept within the bounds. The other entries are unchanged.
+    """
+    lat = st.latent
+    free, index = np.asarray(lat.free), np.asarray(lat.safe_index)
+    mean_idx, var_idx, cor_idx = (np.asarray(a) for a in (lat.mean_idx, lat.var_idx, lat.cor_idx))
+    rows, cols = np.triu_indices(scores.shape[1], 1)
+    membership = np.asarray(st.group) > 0  # (N, G)
+    total, count = np.zeros(st.n_free), np.zeros(st.n_free)
+    for g in range(free.shape[0]):
+        member = scores[membership[:, g]]
+        if member.shape[0] < 2:
+            continue
+        centre = member.mean(axis=0)
+        cov = (member - centre).T @ (member - centre) / member.shape[0]
+        spread = np.sqrt(np.diag(cov))
+        values = np.full(free.shape[1], np.nan)
+        values[mean_idx] = centre
+        values[var_idx] = np.diag(cov)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            values[cor_idx[rows, cols]] = (cov / np.outer(spread, spread))[rows, cols]
+        use = free[g] & np.isfinite(values)
+        np.add.at(total, index[g][use], values[use])
+        np.add.at(count, index[g][use], 1.0)
+    current = np.asarray(eta)
+    moved = np.where(count > 0, total / np.maximum(count, 1.0), current)
+    moved = np.clip(moved, np.asarray(st.lower), np.asarray(st.upper))
+    return jnp.asarray(moved, dtype=eta.dtype)
+
+
+def _complete_data_step_core(st: _Static, theta: Array, eta: Array) -> Array:
+    r"""Take one complete-data Newton step on all persons, with the traits fixed.
+
+    :math:`\boldsymbol\eta+\operatorname{clip}(\mathbf C^{-1}\mathbf g,\pm1)`, retracted and halved
+    as an update of an epoch.
+    """
+    _, grad = batch_gradient(st, theta, eta)
+    direction = jnp.clip(scaled_direction(st, curvature(st, theta, eta))(grad), -1.0, 1.0)
+    moved = retract_correlations(st.latent, eta, eta + direction)
+    return _take_step(st, theta, eta, moved - eta)[0]
+
+
+_complete_data_step = jax.jit(_complete_data_step_core)
+
+
+def sum_score_start(
+    model: Model, prep: Prepared, st: _Static, eta: Array
+) -> tuple[Array, Array] | None:
+    """Return ``(theta, eta)`` to start from, or ``None`` to keep the table's values.
+
+    ``theta`` are the sum scores of :func:`sum_scores` and ``eta`` the complete-data
+    maximum-likelihood estimate given them (the latent parameters from :func:`score_moments`,
+    then ``_START_STEPS`` steps on every parameter). ``None``
+    without a simple structure, when a score has no variance, or when the result is not finite
+    or not feasible (DESIGN.md §46.7).
+    """
+    items = factor_items(model, prep.table)
+    if items is None:
+        return None
+    scores = sum_scores(np.asarray(prep.y), items)
+    if scores is None:
+        return None
+    theta = jnp.asarray(scores, dtype=eta.dtype)
+    if not bool(_feasible_jit(st, theta, eta)):
+        return None
+    # The Newton steps alone do not reach the correlations of many factors (30 factors, 435
+    # correlations: off by up to 0.33 after 25 steps), so the latent block starts at its
+    # closed form and the steps refine what the closed form does not cover.
+    moments = score_moments(st, scores, eta)
+    start = moments if bool(_feasible_jit(st, theta, moments)) else eta
+    for _ in range(_START_STEPS):
+        start = _complete_data_step(st, theta, start)
+    if not bool(jnp.all(jnp.isfinite(start))) or not bool(_feasible_jit(st, theta, start)):
+        return None
+    return theta, start
+
+
 def fit_somala(
     model: Model,
     prep: Prepared,
@@ -284,8 +422,14 @@ def fit_somala(
     eta0: np.ndarray,
     key: Array,
     progress: bool = False,
+    data_start: bool = True,
 ) -> FitResult:
-    """Fit ``model`` by SOMALA / D-SOMALA (DESIGN.md §46) and return a :class:`FitResult`."""
+    """Fit ``model`` by SOMALA / D-SOMALA (DESIGN.md §46) and return a :class:`FitResult`.
+
+    ``data_start=False`` (the caller was given a parameter table) starts from ``eta0`` as it is;
+    otherwise from the sum scores when the loadings have a simple structure
+    (:func:`sum_score_start`).
+    """
     n_free = int(eta0.shape[0])
     n_persons = int(prep.y.shape[0])
     batch_size = n_persons if method.batch_size is None else method.batch_size
@@ -305,6 +449,9 @@ def fit_somala(
     step_size = jnp.asarray(_INITIAL_SCALE["mala"] if tuned else method.step_size, dtype=eta.dtype)
     if not bool(_feasible_jit(st, theta, eta)):
         raise SpecificationError("The starting values give a non-finite complete-data likelihood.")
+    scored = sum_score_start(model, prep, st, eta) if data_start else None
+    if scored is not None:
+        theta, eta = scored
     theta, _, step_size = _warmup(
         st, k_warm, theta, eta, step_size, jnp.asarray(tuned), target=target, n_steps=_WARMUP_STEPS
     )
