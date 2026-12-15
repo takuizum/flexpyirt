@@ -9202,7 +9202,16 @@ existing quadrature grid.
         reverse-keyed item then counts negatively, and the orientation is the positive one of
         §15.31. The score is the mean of $s_jz_{ij}$ over the observed items of the person (0 with
         none), standardised over all persons to mean 0 and variance 1.
-     2. *Parameters.* With $\boldsymbol\theta_i$ fixed at the scores, 25 steps
+     2. *Parameters.* With $\boldsymbol\theta_i$ fixed at the scores, the free parameters of the
+        latent distribution are first set to the moments of the scores per group (mean,
+        variances and correlations of the covariance with divisor $n_g$; a parameter shared by
+        groups takes the mean of their values, within the bounds; skipped if the result is not
+        feasible). For one group with means 0 and variances 1 that is the complete-data
+        estimate. The steps below alone did not reach it with many factors: on the authors'
+        data (30 factors, 435 correlations) the correlations were off by up to 0.33 after 25
+        steps, the fit then ran with loadings of whole factors off by factors 0.9 to 1.7, and
+        stopped as converged at 1,300 epochs with a correlation of 0.909 with the paper's
+        Table 6 (the eight-factor test had agreed to $10^{-15}$). Then 25 steps
         $\boldsymbol\eta\leftarrow\boldsymbol\eta+\operatorname{clip}(\mathbf C^{-1}\mathbf g,\pm1)$
         on all persons, with $\mathbf g$, $\mathbf C$, the retraction and the halving of items 4
         and 6: the complete-data maximum-likelihood estimate given the scores, for the item

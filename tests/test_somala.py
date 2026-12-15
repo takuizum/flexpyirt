@@ -636,6 +636,7 @@ def test_sum_scores_follow_the_keying() -> None:
     assert _somala.sum_scores(constant, items) is None
 
 
+@pytest.mark.slow
 def test_the_sum_score_start_needs_a_simple_structure_and_no_table(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -692,8 +693,57 @@ def test_the_start_is_the_complete_data_fit_to_the_sum_scores() -> None:
     # With unit variances and scores of variance 1, the correlations are those of the scores.
     latent = np.asarray(_somala._latent_parameters(st))
     expected = np.corrcoef(scores.T)[np.triu_indices(scores.shape[1], 1)]
-    np.testing.assert_allclose(np.sort(np.asarray(eta)[latent]), np.sort(expected), atol=1e-3)
+    np.testing.assert_allclose(np.sort(np.asarray(eta)[latent]), np.sort(expected), atol=1e-8)
     assert not np.allclose(np.asarray(eta), eta0)
+
+
+def test_the_latent_start_is_the_moments_of_the_scores() -> None:
+    data, model = _correlated_factors(150)
+    prep = prepare(model, data, group=None, item_names=None, table=None)
+    st, eta0 = _mala_static(model, data)
+    items = _somala.factor_items(model, prep.table)
+    assert items is not None
+    scores = _somala.sum_scores(np.asarray(prep.y), items)
+    assert scores is not None
+    moved = np.asarray(_somala.score_moments(st, scores, jnp.asarray(eta0)))
+    latent = np.asarray(_somala._latent_parameters(st))
+    expected = np.corrcoef(scores.T)[np.triu_indices(scores.shape[1], 1)]
+    np.testing.assert_allclose(np.sort(moved[latent]), np.sort(expected), atol=1e-12)
+    np.testing.assert_array_equal(moved[~latent], np.asarray(eta0)[~latent])
+    # The gradient of the latent parameters is zero there (the complete-data estimate).
+    _, grad = _somala.batch_gradient(st, jnp.asarray(scores), jnp.asarray(moved))
+    assert float(np.max(np.abs(np.asarray(grad)[latent]))) < 1e-10
+
+
+@pytest.mark.slow
+def test_the_start_reaches_the_score_correlations_of_many_factors() -> None:
+    """Newton steps alone left the 435 correlations of 30 factors off by up to 0.33."""
+    n_factors, per_factor, n_persons = 20, 3, 400
+    rng = np.random.default_rng(11)
+    mix = rng.standard_normal((n_factors, 4))
+    sigma = mix @ mix.T + np.eye(n_factors)
+    scale = np.sqrt(np.diag(sigma))
+    theta = rng.multivariate_normal(np.zeros(n_factors), sigma / np.outer(scale, scale), n_persons)
+    factor = np.repeat(np.arange(n_factors), per_factor)
+    slope = rng.uniform(1.0, 2.0, factor.size)
+    prob = 1 / (1 + np.exp(-(slope * theta[:, factor] + rng.normal(0.0, 0.7, factor.size))))
+    names = [f"i{j + 1}" for j in range(factor.size)]
+    data = pd.DataFrame((rng.random(prob.shape) < prob).astype(int), columns=names)
+    model = Model.uniform(TwoPL(), items=names).with_factors(
+        {f"F{k + 1}": [names[j] for j in np.flatnonzero(factor == k)] for k in range(n_factors)}
+    )
+    prep = prepare(model, data, group=None, item_names=None, table=None)
+    st, eta0 = _mala_static(model, data)
+    start = _somala.sum_score_start(model, prep, st, jnp.asarray(eta0))
+    assert start is not None
+    theta_start, eta = start
+    scores = np.asarray(theta_start)
+    cor = np.corrcoef(scores.T)
+    assert np.abs(cor[np.triu_indices(n_factors, 1)]).max() > 0.5
+    latent = np.asarray(_somala._latent_parameters(st))
+    assert latent.sum() == n_factors * (n_factors - 1) // 2
+    expected = cor[np.triu_indices(n_factors, 1)]
+    np.testing.assert_allclose(np.sort(np.asarray(eta)[latent]), np.sort(expected), atol=1e-8)
 
 
 @pytest.mark.slow

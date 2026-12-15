@@ -327,6 +327,44 @@ def sum_scores(y: np.ndarray, items: list[np.ndarray]) -> np.ndarray | None:
     return scores
 
 
+def score_moments(st: _Static, scores: np.ndarray, eta: Array) -> Array:
+    r"""Return ``eta`` with the free latent parameters at the moments of ``scores``.
+
+    For group :math:`g`, the mean :math:`\bar{\mathbf s}_g`, the variances
+    :math:`\operatorname{diag}\mathbf S_g` and the correlations of
+    :math:`\mathbf S_g=n_g^{-1}\sum_{i\in g}(\mathbf s_i-\bar{\mathbf s}_g)
+    (\mathbf s_i-\bar{\mathbf s}_g)^\top`: the complete-data maximum-likelihood estimate of a
+    group whose latent parameters are all free, and of a group with means 0 and variances 1
+    whose scores are standardised. A parameter shared by several groups takes the mean of
+    their values; the result is kept within the bounds. The other entries are unchanged.
+    """
+    lat = st.latent
+    free, index = np.asarray(lat.free), np.asarray(lat.safe_index)
+    mean_idx, var_idx, cor_idx = (np.asarray(a) for a in (lat.mean_idx, lat.var_idx, lat.cor_idx))
+    rows, cols = np.triu_indices(scores.shape[1], 1)
+    membership = np.asarray(st.group) > 0  # (N, G)
+    total, count = np.zeros(st.n_free), np.zeros(st.n_free)
+    for g in range(free.shape[0]):
+        member = scores[membership[:, g]]
+        if member.shape[0] < 2:
+            continue
+        centre = member.mean(axis=0)
+        cov = (member - centre).T @ (member - centre) / member.shape[0]
+        spread = np.sqrt(np.diag(cov))
+        values = np.full(free.shape[1], np.nan)
+        values[mean_idx] = centre
+        values[var_idx] = np.diag(cov)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            values[cor_idx[rows, cols]] = (cov / np.outer(spread, spread))[rows, cols]
+        use = free[g] & np.isfinite(values)
+        np.add.at(total, index[g][use], values[use])
+        np.add.at(count, index[g][use], 1.0)
+    current = np.asarray(eta)
+    moved = np.where(count > 0, total / np.maximum(count, 1.0), current)
+    moved = np.clip(moved, np.asarray(st.lower), np.asarray(st.upper))
+    return jnp.asarray(moved, dtype=eta.dtype)
+
+
 def _complete_data_step_core(st: _Static, theta: Array, eta: Array) -> Array:
     r"""Take one complete-data Newton step on all persons, with the traits fixed.
 
@@ -348,7 +386,8 @@ def sum_score_start(
     """Return ``(theta, eta)`` to start from, or ``None`` to keep the table's values.
 
     ``theta`` are the sum scores of :func:`sum_scores` and ``eta`` the complete-data
-    maximum-likelihood estimate given them (``_START_STEPS`` steps from ``eta``). ``None``
+    maximum-likelihood estimate given them (the latent parameters from :func:`score_moments`,
+    then ``_START_STEPS`` steps on every parameter). ``None``
     without a simple structure, when a score has no variance, or when the result is not finite
     or not feasible (DESIGN.md §46.7).
     """
@@ -361,7 +400,11 @@ def sum_score_start(
     theta = jnp.asarray(scores, dtype=eta.dtype)
     if not bool(_feasible_jit(st, theta, eta)):
         return None
-    start = eta
+    # The Newton steps alone do not reach the correlations of many factors (30 factors, 435
+    # correlations: off by up to 0.33 after 25 steps), so the latent block starts at its
+    # closed form and the steps refine what the closed form does not cover.
+    moments = score_moments(st, scores, eta)
+    start = moments if bool(_feasible_jit(st, theta, moments)) else eta
     for _ in range(_START_STEPS):
         start = _complete_data_step(st, theta, start)
     if not bool(jnp.all(jnp.isfinite(start))) or not bool(_feasible_jit(st, theta, start)):
