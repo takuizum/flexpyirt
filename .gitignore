@@ -20,3 +20,8 @@ site/
 
 # direnv: holds API keys (GEMINI_API_KEY for scripts/docs_i18n.py); never committed
 .envrc
+
+# Backups left by in-place editors (sed -i -E on macOS, patch, merge tools)
+*-E
+*.orig
+*.rej
