@@ -9618,7 +9618,8 @@ existing quadrature grid.
    location, scale. Starting values: $b_j=-d_j^{(0)}$ from the proportions (§43.6), $u_j$
    jittered around 0, $\mathbf B$ by least squares of $\boldsymbol\Xi^{(0)}$ on $\mathbf X$,
    $\boldsymbol\Sigma=\boldsymbol\Psi_0/\max(\nu_0-3,1)$.
-5. **Result.** `GibbsResult` gains `covariate_names` (tuple), `coefficients` (chains, draws,
+5. **Result.** `GibbsResult` gains `covariate_names` (tuple), `covariates` (the $\mathbf X$
+   used, items × covariates), `coefficients` (chains, draws,
    $p$, 2; the last axis `("log_a", "b")`) and `item_covariance` (chains, draws, 2, 2), all
    `None` without `item_covariates=`; `settings["item_covariates"]` is `True`. `summary()` adds
    `("coef_log_a", feature)`, `("coef_b", feature)`, `("item_sd", "log_a")`,
@@ -9627,7 +9628,7 @@ existing quadrature grid.
    `item_parameter_other`).
 6. **Validation of (a) (V100 a–c).**
    - (a) *Joint-distribution test* (Geweke, 2004; §43.9) of the sweep, probit and logit, with and
-     without the moves: the first and second moments of $a_1$, $b_1$, $\theta_1$, $B_{11}$,
+     without the moves: the first and second moments of $u_1=\log a_1$, $b_1$, $\theta_1$, $B_{11}$,
      $B_{12}$, $\Sigma_{11}$, $\Sigma_{22}$ and $\Sigma_{12}$ against the prior within 4 MCSE
      ($\nu_0=10$ in the test, so that the second moments of $\boldsymbol\Sigma$ exist). A broken
      scale move (shape offset) must fail it.
