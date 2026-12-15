@@ -9121,6 +9121,38 @@ existing quadrature grid.
      so far (V97) were measured with it. Measured (two-factor 2PL, $N=2000$, $n=250$, the same
      key): the two estimates differ by at most 0.015 and the log-likelihoods by 0.04. No
      comparison in high dimensions yet (item 10). The JSON key is `batch_sampling` (schema 19).
+   - **Derivatives in chunks of persons (2026-12-15).** The complete-data derivatives
+     (`complete_derivatives`, `person_scores` of §42) are sums, or rows, over persons. When
+     (persons) × (derivative values per person: the parameter slots of all items plus the
+     latent values times $D$) exceeds $2^{26}$, they are taken over equal chunks of persons and
+     added (`_person_chunks`; the last chunk is padded with persons that contribute nothing:
+     every response missing and no group). Reason: differentiating all persons at once needs
+     memory in proportion to the number of persons, and the preconditioner of item 4 is taken
+     on all persons at the start, so even a minibatch fit paid for it. With 30 factors, 300
+     2PL items and 30,000 persons that was about 21 GB (0.7 MB per person), whatever the batch
+     size. A smaller problem is still one pass, with the same result bit for bit; in chunks the
+     sums differ at rounding level (about $10^{-16}$ relative). MH-RM (§42) uses the same
+     functions, so its cycles and its Louis information are bounded in the same way.
+     Measured on 30 factors, 300 items, 30,000 persons (16 cores, 31 GB, CPU), peak resident
+     memory of one stage per process:
+
+     | Stage | Before | After |
+     |---|---|---|
+     | Preconditioner (`_curvature`) | about 21 GB (2.1 GB at 3,000 persons) | 3.1 GB |
+     | One MH-RM cycle (either sampler) | about 29 GB (2.9 GB at 3,000) | 3.3 GB |
+     | Louis information, 2 cycles | about 40 GB (4.0 GB at 3,000) | 4.3 GB |
+     | Person scores | about 17 GB (1.7 GB at 3,000) | 2.6 GB |
+     | One SOMALA epoch, $n=250$ | | 1.1 GB |
+     | Importance-sampling log-likelihood (10 points) | | 1.9 GB |
+
+     ("Before" at 30,000 persons is 10 times the measured increase at 3,000 persons; only the
+     preconditioner was observed directly, as the 21.8 GB of a whole fit.) Whole fits on
+     30,000 persons under a 24 GB limit: SOMALA $n=250$ to convergence (1000 epochs, with the
+     importance-sampling log-likelihood) 1159 s and 3.3 GB, against 1247 s and 21.8 GB before,
+     with the same estimates (largest difference 0 in the saved values) and the same
+     log-likelihood; SOMALA $n=N$, 70 epochs, 470 s and 3.4 GB; MH-RM with the random-walk
+     sampler, 255 cycles, 2053 s and 3.7 GB; MH-RM with MALA, 255 cycles, 2092 s and 3.7 GB
+     (the last three were stopped at their minimum number of iterations, not converged).
 6. **Constraints.** $\boldsymbol\eta$ is that of §42 (means, variances and correlations, with the
    bounds of the table).
    - **Correlations (decided 2026-12-14, following the paper's method).** In a group whose
