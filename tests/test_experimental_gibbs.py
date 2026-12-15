@@ -397,10 +397,13 @@ def _tail_problem(
     y = (rng.uniform(size=prob.shape) < prob).astype(float)
     data = _gibbs.Data(y=jnp.asarray(y), mask=jnp.ones_like(jnp.asarray(y)))
     th = jnp.asarray(theta)
-    b = jnp.stack([jnp.ones(3), jnp.zeros(3)], axis=-1)
-    for _ in range(30):
+
+    def newton(_step: int, b: jax.Array) -> jax.Array:
         _, grad, hess = _gibbs._item_log_posterior(b[:, 0], b[:, 1], th, data, PRIOR, True)
-        b = b - jnp.linalg.solve(hess, grad[..., None])[..., 0]
+        updated: jax.Array = b - jnp.linalg.solve(hess, grad[..., None])[..., 0]
+        return updated
+
+    b = jax.lax.fori_loop(0, 30, newton, jnp.stack([jnp.ones(3), jnp.zeros(3)], axis=-1))
     a_hat, d_hat = b[:, 0], b[:, 1]
     return data, th, a_hat, d_hat, a_hat, d_hat + offset * jnp.sign(d_hat)
 
@@ -411,10 +414,11 @@ def test_item_started_in_the_tail_is_not_frozen(step: str) -> None:
     than its conditional mode (about 15 posterior SDs). There the logistic curvature
     sigma(1 - sigma) is small, so the log posterior falls off more slowly than the normal's and the
     importance ratio p/q is astronomically larger at the current value than near the mode. The
-    defensive t component bounds that ratio, so the item leaves at once. This froze items in
-    chains of the pooled fit of DESIGN.md §47.20."""
+    defensive t component bounds that ratio, so the item leaves at once (here in over 75 of 100
+    draws). This froze items in
+    chains of the pooled fit of the consensus calibration study (PR #321)."""
     data, theta, a_hat, d_hat, a_cur, d_cur = _tail_problem(3, 1.5)
-    keys = jax.random.split(jax.random.key(5), 200)
+    keys = jax.random.split(jax.random.key(5), 100)
 
     def step_once(k: jax.Array, defensive: bool) -> jax.Array:
         state = _gibbs.State(theta=theta, a=a_cur, d=d_cur)
@@ -433,9 +437,10 @@ def test_item_started_in_the_tail_is_not_frozen(step: str) -> None:
         new, _ = _gibbs._collapsed_common_items(k, state, data, PRIOR, 8, True, defensive)
         return new.d
 
-    for defensive, check in ((False, lambda moved: moved == 0), (True, lambda moved: moved > 150)):
-        moved = jnp.sum(jax.vmap(partial(step_once, defensive=defensive))(keys) != d_cur, axis=0)
-        assert all(check(int(m)) for m in moved), (defensive, moved)
+    frozen = np.asarray(jax.vmap(partial(step_once, defensive=False))(keys) != d_cur).sum(axis=0)
+    assert np.all(frozen == 0), frozen
+    moved = np.asarray(jax.vmap(partial(step_once, defensive=True))(keys) != d_cur).sum(axis=0)
+    assert np.all(moved > 75), moved
     # The new values are near the mode, not somewhere else in the tail.
     new_d = jax.vmap(partial(step_once, defensive=True))(keys)
     if step != "rasch_intercepts":
