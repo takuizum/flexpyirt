@@ -2034,9 +2034,8 @@ When two forms are calibrated separately on different samples and share common i
 characteristic-curve methods (Stocking & Lord, 1983, default; or Haebara, 1980, via
 `method="haebara"`, plus symmetric versions via `symmetric=True`, Kim & Lee, 2006). Derivatives
 for Newton optimization and Ogasawara (2001) delta-method standard errors come from JAX automatic
-differentiation. For dichotomous common items, `method="precision_weighted"` (van der Linden &
-Barrett, 2016; Barrett & van der Linden, 2019) estimates $(A, B)$ without comparing curves: see
-the bullet below.
+differentiation. `method="precision_weighted"` (van der Linden & Barrett, 2016; Barrett & van
+der Linden, 2019) estimates $(A, B)$ without comparing curves: see the bullet below.
 
 ```python
 from flexpyirt import link
@@ -2081,10 +2080,17 @@ print(linked_sl.transform_theta(src_res.score(src_df.iloc[:3])).round(3))
   covariance matrices.
   - Precise items count more, and an imprecise item cannot pull the constants far.
   - The items' precisions add up, so adding a common item never makes the standard errors larger.
-  - `linked.item_constants` lists each item's $u_j$ and $v_j$ with their standard errors and
-    shares of the weights, which shows what each anchor contributes.
-  - It needs dichotomous common items (2PL, 3PL, 4PL, Rasch) in a unidimensional model, and fits
-    with standard errors.
+  - Graded (GRM) and generalized partial credit (GPCM, PCM) items give one $u_j$ from the slope
+    and one $v_{jk}$ per category boundary (GRM) or step (GPCM). Within an item the $v_{jk}$ are
+    correlated, so they are combined by generalized least squares: the item counts with the
+    precision of its own best estimate of $B$, however many categories it has. Weights within an
+    item can therefore be negative, although the item's total weight is positive.
+  - `linked.item_constants` lists each item's $u_j$ and $v_{jk}$ (one row per boundary or step,
+    `location` $k$) with their standard errors and shares of the weights, which shows what each
+    anchor contributes. The `u` columns repeat on the rows of one item.
+  - It needs dichotomous (2PL, 3PL, 4PL, Rasch), graded or generalized partial credit common
+    items in a unidimensional model, and fits with standard errors. Nominal items are not
+    supported.
   - `symmetric=`, `nodes=` and `weights=` do not apply.
   - The reported standard errors use the full covariance of the common-item estimates. They can be
     larger than the paper's formula $(\sum_j 1/\mathrm{SE}(u_j)^2)^{-1/2}$, which treats the items

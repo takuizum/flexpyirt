@@ -482,6 +482,20 @@ covariance matrices.
   errors from the full covariance matrix and holds the weights fixed. This is exact to first
   order.
 
+The papers derive the method for dichotomous items. flexpyirt extends it to graded and
+generalized partial credit items by the same principle: every parameter that carries the scale
+gives one estimate. The slope gives $u_j$; each location $b_{jk}$ (a category boundary of the
+graded model, a step difficulty of the GPCM) transforms as $b^*=Ab+B$ and gives
+$v_{jk}=b_{jk}^{\text{tgt}}-u_jb_{jk}^{\text{src}}$. The $v_{jk}$ of one item are correlated, so
+they are combined by generalized least squares within the item,
+$$\hat B=\frac{\sum_j\mathbf w_j^\top\hat{\mathbf v}_j}{\sum_j\mathbf 1^\top\mathbf w_j},\qquad
+\mathbf w_j=\hat\Sigma_j^{-1}\mathbf 1,$$
+with $\hat\Sigma_j$ the delta-method covariance of the item's $\hat{\mathbf v}_j$. An item then
+counts with $\mathbf 1^\top\hat\Sigma_j^{-1}\mathbf 1$, the precision of its own best linear
+estimate of $B$, whatever its number of categories, and a dichotomous item gives the paper's
+weight $1/\hat\sigma_{v_j}^2$. Weighting each $v_{jk}$ by its own variance would instead count
+an item with many correlated thresholds as several independent anchors.
+
 **Multidimensional models.** With $D$ factors the scales differ by
 $\boldsymbol\theta^*=\mathbf A\boldsymbol\theta+\boldsymbol\beta$, under which
 $\mathbf a^*=\mathbf A^{-\top}\mathbf a$ and $d^*=d-\mathbf a^{*\top}\boldsymbol\beta$ (Oshima, Davey &

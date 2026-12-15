@@ -394,6 +394,17 @@ $\hat\sigma_{u_j}$ と $\hat\sigma_{v_j}$ は、2 つの推定の共分散行列
 - 1 回の推定の中では項目の推定値どうしに相関があるので、flexpyirt は重みを固定し、共分散行列全体から標準誤差を
   求める。これは 1 次の近似として正確である。
 
+論文は 2 値項目についてこの方法を導いている。flexpyirt は同じ原理で、段階反応と一般化部分採点の項目に広げる。尺度を
+担うパラメータ 1 つが推定値を 1 つ与える。傾きは $u_j$ を与え、位置 $b_{jk}$（段階反応モデルのカテゴリ境界、GPCM の
+ステップ困難度）は $b^*=Ab+B$ と変換されるので $v_{jk}=b_{jk}^{\text{tgt}}-u_jb_{jk}^{\text{src}}$ を与える。1 つの
+項目の $v_{jk}$ には相関があるので、項目の中では一般化最小 2 乗で合わせる。
+$$\hat B=\frac{\sum_j\mathbf w_j^\top\hat{\mathbf v}_j}{\sum_j\mathbf 1^\top\mathbf w_j},\qquad
+\mathbf w_j=\hat\Sigma_j^{-1}\mathbf 1$$
+$\hat\Sigma_j$ は項目の $\hat{\mathbf v}_j$ のデルタ法による共分散である。こうすると項目は、カテゴリ数によらず
+$\mathbf 1^\top\hat\Sigma_j^{-1}\mathbf 1$、つまりその項目自身による $B$ の最良線形推定の精度で数えられ、2 値の
+項目では論文の重み $1/\hat\sigma_{v_j}^2$ になる。$v_{jk}$ をそれぞれ自身の分散で重み付けると、相関した閾値を多く
+持つ項目を、独立なアンカーいくつか分として数えてしまう。
+
 **多次元モデル。** 因子が $D$ 個あるとき、尺度の違いは
 $\boldsymbol\theta^*=\mathbf A\boldsymbol\theta+\boldsymbol\beta$ で、$\mathbf a^*=\mathbf A^{-\top}\mathbf a$、
 $d^*=d-\mathbf a^{*\top}\boldsymbol\beta$ になる（Oshima, Davey & Lee, 2000）。同じ 2 つの規準を $D$ 次元の格子の上で
