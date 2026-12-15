@@ -7349,8 +7349,10 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
      （決定。論文は $\boldsymbol\Sigma_m$ の推定法を述べていない）。対数 Cholesky 平均は座標の順序に依存する（Cholesky は
      置換について同変でない）。順序は $(\log a,b)$ に固定する。
    - $\boldsymbol\Omega^*=\boldsymbol\Sigma^{*-1}$、$\mathbf m^*_j=\mathbf B^{*\top}\mathbf x_j$。
-9. **段階 2 とのインターフェース (d)。** 座標に依存しない 1 つの関数
-   `combine_gaussian(means, precisions, prior_means, prior_precisions, *, prior_mean, prior_precision, present=None)`。
+9. **段階 2 とのインターフェース (d)。** 座標に依存しない 1 つの関数。段階 2 はこれを非公開で jit した
+   `experimental._consensus.combine_gaussian` として持つ（§47。代数は同じだが、結合した精度が正定値でない項目は残す
+   事前分布に戻し、フラグを返す）。両方がマージされるまで、このブランチは NumPy の非公開の代用を持ち、段階 2 のものに置き換える:
+   `_combine_gaussian(means, precisions, prior_means, prior_precisions, *, prior_mean, prior_precision, present=None)`。
    形は $(M,J,k)$、$(M,J,k,k)$（または項目で共通の $(M,k,k)$）、残す事前分布は $(J,k)$ / $(k,k)$。`present` $(M,J)$ は
    各時期がどの項目を較正したかを示す。返すのは
 

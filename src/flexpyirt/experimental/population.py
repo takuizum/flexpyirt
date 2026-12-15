@@ -6,7 +6,7 @@ DESIGN.md §48.7–§48.10. Periods of an item bank, each calibrated with the hi
 and combined as Jewsbury, Nydick, Liao & Chen (2026) propose: the coefficients by a product of
 Gaussian summaries with each period's prior removed and one prior kept, the covariance by a
 weighted Fréchet mean in log-Cholesky coordinates (Lin, 2019), and then the items by
-:func:`combine_gaussian` with the period populations as the priors to remove and the consensus
+a Gaussian combination with the period populations as the priors to remove and the consensus
 population as the prior to keep.
 
 .. warning::
@@ -32,7 +32,6 @@ from flexpyirt.experimental.gibbs import GibbsResult
 __all__ = [
     "ConsensusPopulation",
     "coefficient_prior",
-    "combine_gaussian",
     "consensus_population",
     "gaussian_summary",
     "item_coordinates",
@@ -309,7 +308,7 @@ def log_cholesky_mean(matrices: ArrayLike, weights: ArrayLike | None = None) -> 
     return result
 
 
-def combine_gaussian(
+def _combine_gaussian(
     means: ArrayLike,
     precisions: ArrayLike,
     prior_means: ArrayLike,
@@ -320,6 +319,10 @@ def combine_gaussian(
     present: ArrayLike | None = None,
 ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
     r"""Combine Gaussian posterior summaries of periods, each period's prior removed, one kept.
+
+    Private stand-in for ``flexpyirt.experimental._consensus.combine_gaussian`` of stage 2
+    (DESIGN.md §47), which has the same algebra; to be replaced by it once both are merged
+    (DESIGN.md §48.9). Unlike stage 2's, it raises where the result is not positive definite.
 
     For each item :math:`j` (DESIGN.md §48.9),
 
@@ -589,7 +592,7 @@ def consensus_population(
        is their log-Cholesky mean.
     3. Population (``population="periods"``, the paper's combination): the Gaussian summary of
        the linked :math:`\operatorname{vec}\mathbf B` draws per period, combined by
-       :func:`combine_gaussian` with each period's own prior :math:`N(\mathbf 0,\tau_m^{-1}
+       :func:`_combine_gaussian` with each period's own prior :math:`N(\mathbf 0,\tau_m^{-1}
        \mathbf I)` mapped by its link (:func:`coefficient_prior`, with the mean
        :math:`(A_m,B_m)` when they vary by draw) removed and :math:`N(\mathbf 0,\tau^{-1}
        \mathbf I)` kept; with identity links :math:`\boldsymbol\beta^*=(\sum\mathbf V_m^{-1}-
@@ -714,7 +717,7 @@ def consensus_population(
     if population == "periods":
         # The paper's combination (DESIGN.md §48.8): a shared item enters every period's B.
         kept_mean, kept_prec = coefficient_prior(n_features, coefficient_sd=kept_sd)
-        beta_vec, beta_prec = combine_gaussian(
+        beta_vec, beta_prec = _combine_gaussian(
             coef_mean,
             coef_prec,
             coef_prior_mean,
@@ -756,7 +759,7 @@ def consensus_population(
         sigma = log_cholesky_mean(cov_draws)
     else:
         raise SpecificationError(f"population must be 'items' or 'periods'; got {population!r}")
-    mean, precision = combine_gaussian(
+    mean, precision = _combine_gaussian(
         item_mean,
         item_prec,
         period_prior_mean,

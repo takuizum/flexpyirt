@@ -8,8 +8,8 @@ from scipy import optimize, stats
 
 from flexpyirt.errors import SpecificationError
 from flexpyirt.experimental.population import (
+    _combine_gaussian,
     coefficient_prior,
-    combine_gaussian,
     gaussian_summary,
     item_coordinates,
     link_items,
@@ -157,7 +157,7 @@ def test_combine_gaussian_recovers_the_pooled_conjugate_posterior() -> None:
         prec = pp + len(y) * noise_inv
         precs.append(prec)
         means.append(np.linalg.solve(prec, pp @ pm + noise_inv @ y.sum(axis=0)))
-    mean, prec = combine_gaussian(
+    mean, prec = _combine_gaussian(
         np.array(means)[:, None],
         np.array(precs)[:, None],
         period_prior_means,
@@ -182,7 +182,7 @@ def test_combine_gaussian_fixed_prior_and_absent_items() -> None:
     omega = np.diag([0.5, 0.25])
     m = np.array([0.0, 0.3])
     present = np.array([[1, 1, 0, 1], [1, 0, 1, 1], [1, 1, 1, 0]], dtype=bool)
-    mean, prec = combine_gaussian(
+    mean, prec = _combine_gaussian(
         means,
         precs,
         np.broadcast_to(m, (n_periods, k)),
@@ -206,7 +206,7 @@ def test_combine_gaussian_fixed_prior_and_absent_items() -> None:
 def test_combine_gaussian_rejects_an_indefinite_result() -> None:
     eye = np.eye(2)
     with pytest.raises(SpecificationError, match="positive definite"):
-        combine_gaussian(
+        _combine_gaussian(
             np.zeros((2, 1, 2)),
             np.broadcast_to(eye, (2, 1, 2, 2)),
             np.zeros((2, 2)),

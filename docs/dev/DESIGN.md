@@ -9705,8 +9705,11 @@ existing quadrature grid.
      coordinates (Cholesky is not permutation equivariant); the order is fixed as
      $(\log a,b)$.
    - $\boldsymbol\Omega^*=\boldsymbol\Sigma^{*-1}$ and $\mathbf m^*_j=\mathbf B^{*\top}\mathbf x_j$.
-9. **Interface with stage 2 (d).** One function, coordinate-agnostic:
-   `combine_gaussian(means, precisions, prior_means, prior_precisions, *, prior_mean,
+9. **Interface with stage 2 (d).** One function, coordinate-agnostic. Stage 2 has it as the
+   private, jitted `experimental._consensus.combine_gaussian` (§47; same algebra, but an item
+   whose combined precision is not positive definite falls back to the kept prior, with a flag);
+   until both are merged this branch carries a private NumPy stand-in, to be replaced by stage 2's:
+   `_combine_gaussian(means, precisions, prior_means, prior_precisions, *, prior_mean,
    prior_precision, present=None)` with shapes $(M,J,k)$, $(M,J,k,k)$ (or $(M,k,k)$ shared by the
    items), and the kept prior $(J,k)$ / $(k,k)$; `present` $(M,J)$ marks which items each period
    calibrated. It returns
