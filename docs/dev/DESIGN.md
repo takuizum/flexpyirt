@@ -9629,8 +9629,8 @@ and (c) of item 1 with one fixed prior per period. The population layer of the p
     group. **Open:** Rasch (its slopes are fixed at 1, so a link with $A\ne1$ leaves the model),
     3PL (the Beta prior of $g$ is not Gaussian) and the graded model (ordered thresholds), several
     factors, multiple-group results, linking through an intermediate period, paired-draw links,
-    $(\log a,d)$ moments, anchor weights, the uncertainty of the link in the prior transform, and
-    the population layer (stage 3, §48).
+    $(\log a,d)$ moments, anchor weights, the uncertainty of the link in the prior transform, the
+    understated posterior SDs of the anchors (item 20), and the population layer (stage 3, §48).
 19. **Validation (V99).** `tests/test_consensus.py`; the simulations are marked slow.
     - (a) *Algebra.* `combine_gaussian` against a NumPy loop over items and periods (absent
       periods, per-item priors, $P=1,2,3$), the reduction to $\sum\Lambda_m-(M-1)\Omega$, the
@@ -9640,14 +9640,64 @@ and (c) of item 1 with one fixed prior per period. The population layer of the p
       loss=...)` on fits whose parameters are fixed at those draws (`_make_fixed_fit`), for the
       squared and the pseudo-Huber loss, to $10^{-8}$; the probit criterion against NumPy; the
       screening on constructed posterior means.
-    - (c) *Pooled fit.* Three periods simulated from one 2PL bank on a common scale (15 anchors in
-      every period, 10 unique items per period, 1,500 persons per period, populations $N(0,1)$,
-      $N(0.4,1.2^2)$, $N(-0.3,0.8^2)$), each fitted with `gibbs_logistic_2pl`; the consensus
+    - (c) *Pooled fit.* Three periods simulated from one 2PL bank on a common scale (12 anchors in
+      every period, 6 unique items per period, 1,000 persons per period, populations $N(0,1)$,
+      $N(0.4,1.2^2)$, $N(-0.3,0.8^2)$, so the true links are $(1.2,0.4)$ and $(0.8,-0.3)$), each
+      fitted with `gibbs_logistic_2pl` (4 chains, 1,000 warm-up sweeps, 500 draws); the consensus
       against one multiple-group `gibbs_logistic_2pl` of the stacked data (unadministered items
-      missing, the reference period the reference group). Result: item 20.
-    - (d) *Drift.* The same design with 3 of the 15 anchors of period 2 shifted in difficulty:
-      the error of the consensus for period 2's unique items against the generating values,
-      pseudo-Huber with screening against the squared loss without it. Result: item 20.
+      missing, the reference period the reference group). `studies/consensus_calibration.py`.
+      Result: item 20.
+    - (d) *Drift.* The same design with 3 of the 12 anchors of period 2 shifted by $+1,-1,+1$ in
+      difficulty: the links of period 2 and the error of the consensus for its unique items
+      against the generating values, pseudo-Huber with screening against the squared loss without
+      purification. Result: item 20.
+20. **Results (2026-12-15).** Every per-period fit converged (largest $\hat R$ 1.015).
+    - (c) The pooled multiple-group fit did **not** converge with 1,000 or 3,000 warm-up sweeps
+      (largest $\hat R$ 1.55): one of its 4 chains stayed in a second mode (anchor `A9`:
+      $a=1.135$ against 0.82 in the other chains, with period 3's group mean $-0.14$ against
+      $-0.24$). A per-period fit with 300 warm-up sweeps showed the same thing (two items of one
+      chain at $a\approx2$ against 1.1). This is a property of the Gibbs samplers (§43), not of
+      the consensus; it is why `consensus_calibration()` reports the $\hat R$ of every item. The
+      comparison uses the other 3 chains of the 3,000-sweep run (largest $\hat R$ 1.011; group
+      means $0.467$, $-0.242$, SDs $1.26$, $0.766$). With the pseudo-Huber loss:
+
+      | | $|\Delta\text{mean}|/\text{SD}_{\text{pooled}}$, median (max) | $\text{SD}/\text{SD}_{\text{pooled}}$, median (range) |
+      |---|---|---|
+      | $a$, anchors | 0.14 (0.29) | 0.85 (0.81–0.93) |
+      | $a$, unique | 0.08 (0.38) | 0.98 (0.88–1.16) |
+      | $d$, anchors | 0.04 (0.19) | 0.74 (0.64–0.86) |
+      | $d$, unique | 0.04 (0.27) | 0.92 (0.81–1.04) |
+
+      Mean links $(1.222,0.454)$ and $(0.772,-0.243)$; no fallback. RMSE against the generating
+      values: consensus $0.095$ ($a$) and $0.101$ ($d$), pooled $0.096$ and $0.096$. The squared
+      loss gives the same within 0.1 SD (anchors' $a$: median 0.25, max 0.39). So the consensus
+      means agree with the pooled fit to well within a posterior SD and recover the items as well
+      as it does, and the SDs of the unique items agree. **The anchors' SDs are 15–25% too
+      small.** Two causes, both of the method as specified: each draw's link is fitted to that
+      draw's anchors, so it absorbs their common shift and scale and the linked anchor draws vary
+      less than the anchors' posterior on the reference scale; and the link's target is the
+      reference's mean (item 13), so the reference's anchor uncertainty does not enter the link.
+      The pooled fit instead carries the uncertainty of the focal groups' means and SDs into
+      every anchor. A correction (for instance adding the spread of the links to the anchors'
+      covariance, or paired-draw links) is open (item 18). Not a nightly test: the pooled
+      sampler's mode makes it fragile and it takes about 25 minutes.
+    - (d) 3 replications (seeds 101–103):
+
+      | variant | mean link of period 2 (true $(1.2,0.4)$) | RMSE of the unique items $a$ / $d$ | RMSE of the stable anchors $a$ / $d$ |
+      |---|---|---|---|
+      | pseudo-Huber, screened | $(1.147,0.439)$ | 0.145 / 0.160 | 0.079 / 0.092 |
+      | pseudo-Huber, no purification | $(1.129,0.426)$ | 0.160 / 0.147 | 0.082 / 0.093 |
+      | squared, no purification | $(1.034,0.339)$ | 0.265 / 0.113 | 0.120 / 0.080 |
+
+      The robust link removes most of the scale error that the drifting anchors put into $A$
+      (error 0.05 against 0.17), which halves the error of the unique items' slopes. The
+      intercepts do not improve: $d^*=d-aB/A$ depends on $B/A$, and the squared link's errors in
+      $A$ and $B$ happen to cancel there ($B/A=0.328$ against the true 0.333; pseudo-Huber 0.383).
+      The mean–sigma purification of 12 anchors excludes $\lfloor1.2\rfloor=1$ anchor, so with 3
+      drifted ones it cannot remove them all and adds little here; with these sizes the robust
+      loss does the work. The nightly test is
+      replication 1: the error of $A$ below 0.1 and below the squared loss's, and the unique
+      items' slope RMSE below the squared loss's.
 
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.

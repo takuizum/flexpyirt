@@ -402,8 +402,9 @@ Each item is checked when its comparison passes the nightly CI.
   period with the robust Haebara link (anchors screened by R-hat and mean–sigma purification),
   summarised as Gaussians in $(a, d)$ and combined with each period's prior counted once
   (Jewsbury et al., 2026). V99a–b (the combination against NumPy and a conjugate Gaussian model,
-  the per-draw links against `link()` on fixed fits) and V99c–d (agreement with a pooled
-  multiple-group Gibbs fit, recovery under anchor drift; slow).
+  the per-draw links against `link()` on fixed fits), V99d (recovery under anchor drift; slow) and
+  V99c (agreement with a pooled multiple-group Gibbs fit; a study, not in CI: means agree, the
+  anchors' SDs are 15–25% too small, DESIGN §47.20).
 - [ ] Open (DESIGN §47.10, §47.18): robust `link_multiple()` with free common item parameters
   (sirt's form), several factors, anchor weights; for consensus calibration Rasch, 3PL and graded
   periods, multiple-group results, links through an intermediate period, paired-draw links and
