@@ -156,6 +156,7 @@
   "test_precision": 26.4,
   "test_progress": 386.6,
   "test_projection": 2521.8,
+  "test_pw_linking": 400.0,
   "test_quadrature_gh": 213.0,
   "test_quadrature_qmc": 162.6,
   "test_r_classification": 323.3,
