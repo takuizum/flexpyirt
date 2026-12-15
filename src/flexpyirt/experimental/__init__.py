@@ -8,7 +8,7 @@ Import it explicitly: ``from flexpyirt.experimental import gibbs_logistic_2pl``.
 
 from __future__ import annotations
 
-from flexpyirt.experimental import diagnostics
+from flexpyirt.experimental import diagnostics, population
 from flexpyirt.experimental._warnings import ExperimentalWarning
 from flexpyirt.experimental.diagnostics import (
     ess_basic,
@@ -46,6 +46,7 @@ __all__ = [
     "gibbs_probit_graded",
     "mcse_mean",
     "mcse_sd",
+    "population",
     "rhat",
     "rhat_basic",
 ]
