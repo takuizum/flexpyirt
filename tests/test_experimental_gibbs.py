@@ -380,3 +380,100 @@ def test_specification_errors() -> None:
     with pytest.raises(SpecificationError, match="item_step"):
         _run(y, key=jax.random.key(0), item_step="asis", logistic=True)
     _run(y[:4], key=jax.random.key(0), scale_move=False, n_warmup=2, n_draws=2)
+
+
+# --- items started in the tail of their conditional (DESIGN.md §43.24) -------------------------
+
+
+def _tail_problem(
+    seed: int, offset: float
+) -> tuple[_gibbs.Data, jax.Array, jax.Array, jax.Array, jax.Array, jax.Array]:
+    """1,000 persons and 3 logistic items; the conditional modes and a start ``offset`` farther
+    from 0 in every intercept (toward extreme probabilities, where the logistic tail is heavy)."""
+    rng = np.random.default_rng(seed)
+    theta = rng.normal(size=1000)
+    a, d = np.array([1.2, 0.9, 1.6]), np.array([0.3, -1.0, 0.8])
+    prob = stats.logistic.cdf(theta[:, None] * a + d)
+    y = (rng.uniform(size=prob.shape) < prob).astype(float)
+    data = _gibbs.Data(y=jnp.asarray(y), mask=jnp.ones_like(jnp.asarray(y)))
+    th = jnp.asarray(theta)
+    b = jnp.stack([jnp.ones(3), jnp.zeros(3)], axis=-1)
+    for _ in range(30):
+        _, grad, hess = _gibbs._item_log_posterior(b[:, 0], b[:, 1], th, data, PRIOR, True)
+        b = b - jnp.linalg.solve(hess, grad[..., None])[..., 0]
+    a_hat, d_hat = b[:, 0], b[:, 1]
+    return data, th, a_hat, d_hat, a_hat, d_hat + offset * jnp.sign(d_hat)
+
+
+@pytest.mark.parametrize("step", ["two_pl", "factors", "rasch_intercepts"])
+def test_item_started_in_the_tail_is_not_frozen(step: str) -> None:
+    """The Laplace normal alone rejects every proposal from an intercept 1.5 logits farther from 0
+    than its conditional mode (about 15 posterior SDs). There the logistic curvature
+    sigma(1 - sigma) is small, so the log posterior falls off more slowly than the normal's and the
+    importance ratio p/q is astronomically larger at the current value than near the mode. The
+    defensive t component bounds that ratio, so the item leaves at once. This froze items in
+    chains of the pooled fit of DESIGN.md §47.20."""
+    data, theta, a_hat, d_hat, a_cur, d_cur = _tail_problem(3, 1.5)
+    keys = jax.random.split(jax.random.key(5), 200)
+
+    def step_once(k: jax.Array, defensive: bool) -> jax.Array:
+        state = _gibbs.State(theta=theta, a=a_cur, d=d_cur)
+        if step == "two_pl":
+            new, _ = _gibbs._collapsed_items(k, state, data, PRIOR, 8, True, defensive)
+            return new.d
+        if step == "factors":
+            one = data._replace(slope_mask=jnp.ones((3, 1)))
+            state = _gibbs.State(theta=theta[:, None], a=a_cur[:, None], d=d_cur)
+            new, _ = _gibbs._collapsed_items_factors(
+                k, state, one, PRIOR, 8, True, False, defensive
+            )
+            return new.d
+        # The 1-D intercept steps of the common-slope sampler, with the slope held at item 0's.
+        state = _gibbs.State(theta=theta, a=jnp.full(3, a_hat[0]), d=d_cur)
+        new, _ = _gibbs._collapsed_common_items(k, state, data, PRIOR, 8, True, defensive)
+        return new.d
+
+    for defensive, check in ((False, lambda moved: moved == 0), (True, lambda moved: moved > 150)):
+        moved = jnp.sum(jax.vmap(partial(step_once, defensive=defensive))(keys) != d_cur, axis=0)
+        assert all(check(int(m)) for m in moved), (defensive, moved)
+    # The new values are near the mode, not somewhere else in the tail.
+    new_d = jax.vmap(partial(step_once, defensive=True))(keys)
+    if step != "rasch_intercepts":
+        assert float(jnp.max(jnp.abs(jnp.median(new_d, axis=0) - d_hat))) < 0.2
+
+
+@pytest.mark.slow
+def test_chain_started_in_the_tail_converges() -> None:
+    """End to end: chain 0 starts with three intercepts 2.5 logits farther from 0. With the
+    Laplace normal alone two of them never move (R-hat 1.86, the chain's item acceptance 0.68
+    against 0.96); with the defensive proposal (the default) the chains agree."""
+    y, *_ = _simulate(21, 1000, 10, logistic=True)
+    data = _gibbs.Data(y=jnp.asarray(y), mask=jnp.ones_like(jnp.asarray(y)))
+    from flexpyirt.experimental.gibbs import _initial_states
+
+    inits = _initial_states(jax.random.key(0), y, 2, True)
+    inits = inits._replace(d=inits.d.at[0, :3].add(2.5 * jnp.sign(inits.d[0, :3])))
+    keys = jax.random.split(jax.random.key(1), 2)
+    results = {}
+    for defensive in (False, True):
+        moves = _gibbs.Moves(logistic=True, defensive_items=defensive)
+        out = _gibbs.run_chains(
+            keys,
+            inits,
+            data,
+            PRIOR,
+            n_warmup=100,
+            n_draws=300,
+            thin=1,
+            moves=moves,
+            store_theta=False,
+        )
+        draws = np.asarray(out.d)
+        results[defensive] = (
+            max(rhat(draws[:, :, j]) for j in range(10)),
+            np.asarray(out.acceptance)[:, 1],
+        )
+    worst, acceptance = results[False]
+    assert worst > 1.5 and acceptance[0] < 0.8, results[False]
+    worst, acceptance = results[True]
+    assert worst < 1.05 and acceptance.min() > 0.9, results[True]
