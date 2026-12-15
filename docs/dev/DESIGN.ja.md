@@ -7071,6 +7071,94 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
     - *対数尤度。* 直近 50 個の標本に当てはめた正規分布を提案分布とする自己正規化の重点サンプリング、20,000 点
       （項目 13 との違いは提案分布の共分散と偏りの補正）。
 
+## 47. ロバストな特性曲線リンキング（`link(..., loss=)`）
+
+1. **範囲（決定、2026-12-15）。** Jewsbury, Nydick, Liao & Chen（2026, arXiv:2609.13590）は、時期ごとに別々に較正した
+   項目バンクを 3 つの部品でまとめる。(a) ロバストな損失の Haebara 型リンキング（少数の共通項目がドリフトしても
+   リンクが動かない）。(b) そのリンキングを事後分布のドローごとに行う。(c) 項目の事後分布の正規近似を掛け合わせ、
+   事前分布を 1 回だけ数える。ここで設計するのは (a) だけで、今の `link()` の選択肢にする。理由: 単独で役に立つ
+   （He, Cui & Osterlind, 2015; Robitzsch, 2020）。微分可能なリンキングのカーネルにそのまま乗る。R と照合できる。
+   (b) と (c) は事後分布のドローが要り（出せるのは `flexpyirt.experimental` だけ）、参照実装もない（論文はコードを
+   公開しておらず、損失の尺度、節点の重み、ハイパー事前分布の値を書いていない）。これらは未決（項目 10）。
+2. **基準。** リンク $\theta^*=A\theta+B$ と、§16.5 のカテゴリ曲線の差
+   $d_{jkq}(A,B)=P^{\mathrm{tgt}}_{jk}(\theta_q)-P^{\mathrm{src}}_{jk}\big((\theta_q-B)/A\big)$ について
+
+   $$H_\rho(A,B)=\sum_{q}w_q\sum_{j\in\mathcal C}\sum_{k=0}^{K_j-1}\rho\big(d_{jkq}(A,B)\big)$$
+
+   とする。`symmetric=True` は同じ $\rho$ で逆方向を足す。損失は 3 つ:
+   - `"squared"`（既定）: $\rho(d)=d^2$。今の Haebara 基準そのもの。
+   - `"power"`: $\rho(d)=(d^2+\varepsilon)^{p/2}$、$0<p\le2$、$\varepsilon>0$。$|d|^p$ を滑らかにした形で、sirt の
+     `linking.haebara` と同じ（$p=1$ は He et al., 2015 の最小絶対値法、$p<1$ は Robitzsch, 2020）。
+   - `"pseudo_huber"`: $\rho(d)=2\delta^2\big(\sqrt{1+(d/\delta)^2}-1\big)$（Huber, 1964 の損失を滑らかにした形。
+     Charbonnier et al., 1997）。Jewsbury et al. の損失。係数 2 により $\delta\to\infty$ で $\rho(d)\to d^2$、
+     $|d|\gg\delta$ で $\rho(d)\approx2\delta|d|$ となるので、`"squared"` はその極限であり、別の尺度ではない。
+
+   どちらのロバストな損失も $d$ について 2 回連続微分可能なので、ニュートン法と §35 のデルタ法がそのまま使える
+   （項目 5、6）。
+3. **損失はカテゴリ曲線に、項目ごとに掛ける。** $\rho$ は各項目のカテゴリ曲線の差に節点ごとに掛ける。Kim & Lee（2006）の
+   二乗の Haebara 基準がすでにこの単位で足しているのと同じ。Jewsbury et al. は項目の期待得点の差に $\rho$ を掛ける。
+   2 値項目では両者は係数 2 を除いて同じ基準（2 つのカテゴリの $|d|$ が等しい。sirt の値も flexpyirt の半分）。
+   多値項目では異なり、期待得点の形は加えない（項目 10）。
+4. **Haebara だけ。** ロバストな損失が守るのは「和の中の外れた項」である。Haebara では項が項目なので、ドリフトした
+   共通項目の重みが下がる。Stocking–Lord では損失の前に項目をテスト特性曲線に足し込むので、ロバストな損失が下げるのは
+   項目ではなく $\theta$ の領域の重みになる。`method="stocking_lord"`（既定の方法）で `loss != "squared"` を指定すると、
+   `method="haebara"` を示す `SpecificationError` を出す。
+5. **解法: 二乗の解からの継続法。** $p\le1$ で $\varepsilon$ が小さいと基準は $d=0$ の近くで曲率が鋭く、$p<1$ では $d$ に
+   ついて凸でない。段数を固定して解く（形は静的。`solve_linking` を `lax.scan` で回す）。まず既存の mean–mean の
+   初期値から `"squared"` を解き、次にロバストな損失を、平滑化を緩めたところから指定値まで等比で締めながら解く。
+   各段は前の段の解から始める（`"power"` は $\varepsilon_s$ を $\max(\varepsilon,10^{-1})$ から $\varepsilon$ へ、
+   `"pseudo_huber"` は $\delta_s$ を $\max(\delta,1)$ から $\delta$ へ。5 段）。`converged`・`n_iter`・`grad_norm` は
+   最後の段のもの。$p<1$ の結果は二乗の解から到達した局所最小であり、docstring にそう書く。
+6. **標準誤差。** $(\hat A,\hat B)$ は 2 回微分可能な基準の停留点のままなので、§16.5 のヤコビアン
+   $-H_{cc}^{-1}H_{c\eta}$ と、それを使うもの（`vcov`、`LinkResult.inverse()`、`link_chain()`、
+   `irt_equate(..., se=True)`、`scale_table(..., link=, se=True)`）に新しい式は要らない。カーネルが損失を同じ自動微分に
+   渡すだけである。これは**平滑化した**推定量の標準誤差である。$p\le1$ で $\varepsilon\to0$ とすると、推定量は項目
+   パラメータについて微分できないものに近づき、デルタ法はその推定量を表さなくなる。公開関数が受け付ける
+   $\varepsilon$ と $\delta$ の下限は、項目 8 (d) の検査で決める。
+7. **API。** `link(..., loss="squared", power=1.0, smoothing=1e-3, huber_scale=0.1)`。
+   - `loss: Literal["squared", "power", "pseudo_huber"]`。
+   - `power` は $p$（sirt の `pow`）、`smoothing` は $\varepsilon$（sirt の `eps`。確率の差の 2 乗の単位なので、
+     $\sqrt\varepsilon\approx0.03$ より小さい差はほぼ二乗で扱われる）、`huber_scale` は $\delta$（確率の差）。
+     それぞれ自分の損失だけが読む。別の損失で既定値以外を渡すと `SpecificationError`。
+   - `LinkResult` に `loss` と `loss_parameters`（dict）を加え、`summary()` に出す。`LinkResult` は JSON に保存
+     しないので、スキーマのバージョンは変わらない。
+   - 段階 1 の対象は 1 因子（`transformation="diagonal"`、$D=1$）と、`link()` がすでに扱うすべての項目の族。
+     $D>1$、`link_multiple()`、`screen_common_items()` は、設計するまでロバストな損失ではエラーにする（項目 10）。
+   - 既定値: $p=1$ は He et al. の最小絶対値法、$\varepsilon=10^{-3}$ は sirt の既定値。$\delta$ の既定値を示す
+     文献はない（論文は値を書いていない）。0.1 は仮の値で、関数を文書に載せる前に項目 8 (e) のシミュレーションで決める。
+8. **検証（V98）。**
+   - (a) *退化。* `loss="power", power=2` と `loss="pseudo_huber", huber_scale=1e3` は `loss="squared"` の定数を
+     返す（$10^{-8}$ まで）。固定した $(A,B)$ での基準の値は、項目 2 を NumPy で計算した値に等しい。
+   - (b) *R で作る参照値。* `validation/r/v98_robust_haebara.R` が項目 2 の基準を式から書き、`nlminb` で最小化する。
+     2PL、共通項目 20 個のうち 3 個がドリフト、$p\in\{1,0.5\}$、$\varepsilon\in\{10^{-3},10^{-4}\}$、
+     $\delta\in\{0.05,0.1\}$、`symmetric` あり・なし。3PL と段階反応の項目でも同じ。比べるのは、参照側の定数での
+     基準の値（$10^{-10}$ まで。どちらの最適化にもよらない）と、定数（$10^{-6}$ まで）。
+   - (c) *sirt。* `sirt::linking.haebara` は、共通の項目パラメータを各研究の平均・SD と同時に推定する。対のリンキング
+     とは別の推定量である。ソース側の研究に重み $W$ を掛けると、共通パラメータはソースのものに近づき、基準は
+     $A=1/\sigma$、$B=-\mu/\sigma$ で flexpyirt のものに近づく。試作のデータ（2PL、共通項目 20 個、うち 3 個が
+     ドリフト）と sirt 4.2.133 で試した結果: $W=10^4$ で定数の差は $5\times10^{-6}$（$p=2$）、$9\times10^{-6}$
+     （$p=1$、$\varepsilon=10^{-3}$）、$8\times10^{-6}$（$p=1$、$\varepsilon=10^{-4}$）、$4\times10^{-5}$
+     （$p=0.5$）。$W=10^6$ では $p<2$ のとき sirt の最適化が初期値の近くで止まる。したがって sirt は方向と
+     パラメータ化を $10^{-4}$ で確かめる検査で、精密な照合は (b)。sirt に pseudo-Huber の損失はない。
+   - (d) *標準誤差。* ヤコビアンをソルバーの中心差分と比べる。`vcov` を、$N(\hat\eta,\hat V)$ から引いた項目
+     パラメータ 2,000 組でリンクを計算し直したときの共分散と比べる。$\varepsilon$ と $\delta$ の格子の上で行う。
+   - (e) *照合以外。* 共通項目の 0%・10%・20% がドリフトするときの $(A,B)$ の偏りと RMSE を、`"squared"`、および
+     `screen_common_items()` のあとの `"squared"` と比べる。(c) の試作（生成に使った定数 1.2 と 0.4、20 個中 3 個の
+     困難度を 0.7〜0.9 ずらした 1 つのデータ）では、`"squared"` が (1.158, 0.379)、$p=1$ が (1.188, 0.399) だった。
+9. **カーネルの変更。** `_haebara_direction` が、損失（静的な引数）とそのパラメータの pytree（トレースされるので、
+   継続法で再コンパイルしない）を受け取る。`linking_criterion`、`solve_linking`、`linking_jacobians`、`linking_vcov` は
+   それを渡すだけ。`"squared"` は今のコードの経路のままなので、既存の結果は最後の桁まで変わらない。
+10. **未決。**
+    - $\delta$ の既定値と、$\varepsilon$・$\delta$ の下限（項目 7、8）。
+    - ロバストな `link_multiple()`。その Haebara 基準は、各フォームを変換後のパラメータの**平均**と比べる
+      （Battauz, 2017）。平均そのものがドリフトした項目に動かされる。sirt は共通の項目パラメータを自由にする。
+      その形なら項目 8 (c) の重みなしで sirt と直接照合でき、加えるならおそらくこちら。
+    - $D>1$（§19、§35.16）: 基準はそのまま一般化できる。参照実装はない。
+    - 共通項目の重み $\omega_j$（Jewsbury et al. は回答数で重みづける。sirt には重みの列がある）と、項目 3 の期待得点の形。
+    - ロバストなリンクのあとの `screen_common_items()`: 項目のずれを、その項目に動かされていないリンクから測れる。
+    - 項目 1 の (b) と (c)。全時期で同じ固定の事前分布なら、(c) は $\Lambda_c=\sum_m\Lambda_m-(M-1)\Omega$ に簡約され、
+      今の Gibbs の事前分布で扱える。論文の母集団層には、項目共変量つきの階層モデルが要り、flexpyirt にはない。
+
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
@@ -7083,6 +7171,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Barnard, J., & Rubin, D. B. (1999). Small-sample degrees of freedom with multiple imputation. *Biometrika*, 86(4), 948–955.
 - Barton, M. A., & Lord, F. M. (1981). An upper asymptote for the three-parameter logistic item-response model. *ETS Research Report Series*, RR-81-20.
 - Battauz, M. (2013). IRT test equating in complex linkage plans. *Psychometrika*, 78(3), 464–480.
+- Battauz, M. (2017). Multiple equating of separate IRT calibrations. *Psychometrika*, 82(3), 610–636.
 - Béguin, A. A., & Glas, C. A. W. (2001). MCMC estimation and some model-fit analysis of multidimensional IRT models. *Psychometrika*, 66(4), 541–561.
 - Benjamini, Y., & Hochberg, Y. (1995). Controlling the false discovery rate: A practical and powerful approach to multiple testing. *JRSS B*, 57(1), 289–300.
 - Bernaards, C. A., & Jennrich, R. I. (2005). Gradient projection algorithms and software for arbitrary rotation criteria in factor analysis. *Educational and Psychological Measurement*, 65(5), 676–696.
@@ -7114,6 +7203,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Chalmers, R. P. (2018). Model-based measures for detecting and quantifying response bias. *Psychometrika*, 83(3), 696–732.
 - Chalmers, R. P., Falk, C. F., & Reise, S. P. (2026). A general approach for estimating projective IRT models. *Applied Psychological Measurement*. https://doi.org/10.1177/01466216261474955
 - Chalmers, R. P., Pek, J., & Liu, Y. (2017). Profile-likelihood confidence intervals in item response theory models. *Multivariate Behavioral Research*, 52(5), 533–550.
+- Charbonnier, P., Blanc-Féraud, L., Aubert, G., & Barlaud, M. (1997). Deterministic edge-preserving regularization in computed imaging. *IEEE Transactions on Image Processing*, 6(2), 298–311.
 - Chen, W.-H., & Thissen, D. (1997). Local dependence indexes for item pairs using item response theory. *Journal of Educational and Behavioral Statistics*, 22(3), 265–289.
 - Christensen, K. B., Makransky, G., & Horton, M. (2017). Critical values for Yen's Q3: Identification of local dependence in the Rasch model using residual correlations. *Applied Psychological Measurement*, 41(3), 178–194.
 - Cohen, J. (1960). A coefficient of agreement for nominal scales. *Educational and Psychological Measurement*, 20(1), 37–46.
@@ -7125,13 +7215,17 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Barnard, J., McCulloch, R., & Meng, X.-L. (2000). Modeling covariance matrices in terms of standard deviations and correlations, with application to shrinkage. *Statistica Sinica*, 10(4), 1281–1311.
 - Geweke, J. (1989). Bayesian inference in econometric models using Monte Carlo integration. *Econometrica*, 57(6), 1317–1339.
 - Geweke, J., & Zhou, G. (1996). Measuring the pricing error of the arbitrage pricing theory. *Review of Financial Studies*, 9(2), 557–587.
+- He, Y., Cui, Z., & Osterlind, S. J. (2015). New robust scale transformation methods in the presence of outlying common items. *Applied Psychological Measurement*, 39(8), 613–626.
+- Huber, P. J. (1964). Robust estimation of a location parameter. *The Annals of Mathematical Statistics*, 35(1), 73–101.
 - Imai, K., & van Dyk, D. A. (2005). A Bayesian analysis of the multinomial probit model using marginal data augmentation. *Journal of Econometrics*, 124(2), 311–334.
+- Jewsbury, P. A., Nydick, S. W., Liao, M., & Chen, S. (2026). Bayesian consensus calibration of continuously evolving IRT item banks. arXiv:2609.13590.
 - Joe, H. (2006). Generating random correlation matrices based on partial correlations. *Journal of Multivariate Analysis*, 97(10), 2177–2189.
 - Kuhn, H. W. (1955). The Hungarian method for the assignment problem. *Naval Research Logistics Quarterly*, 2(1–2), 83–97.
 - Liu, X., & Daniels, M. J. (2006). A new algorithm for simulating a correlation matrix based on parameter expansion and reparameterization. *Journal of Computational and Graphical Statistics*, 15(4), 897–914.
 - Lewandowski, D., Kurowicka, D., & Joe, H. (2009). Generating random correlation matrices based on vines and extended onion method. *Journal of Multivariate Analysis*, 100(9), 1989–2001.
 - Lopes, H. F., & West, M. (2004). Bayesian model assessment in factor analysis. *Statistica Sinica*, 14(1), 41–67.
 - Papastamoulis, P., & Ntzoufras, I. (2022). On the identifiability of Bayesian factor analytic models. *Statistics and Computing*, 32, 23.
+- Robitzsch, A. (2020). Robust Haebara linking for many groups: Performance in the case of uniform DIF. *Psych*, 2(3), 155–173.
 - Sahu, S. K. (2002). Bayesian estimation and model choice in item response models. *Journal of Statistical Computation and Simulation*, 72(3), 217–232.
 - Gelman, A. (2006). Prior distributions for variance parameters in hierarchical models. *Bayesian Analysis*, 1(3), 515–534.
 - Geweke, J. (2004). Getting it right: Joint distribution tests of posterior simulators. *Journal of the American Statistical Association*, 99(467), 799–804.

@@ -9346,6 +9346,127 @@ existing quadrature grid.
       last 50 draws, 20,000 points (item 13 differs in the proposal covariance and the bias
       correction).
 
+## 47. Robust characteristic-curve linking (`link(..., loss=)`)
+
+1. **Scope (decision, 2026-12-15).** Jewsbury, Nydick, Liao & Chen (2026, arXiv:2609.13590)
+   combine separately calibrated periods of an item bank in three parts: (a) a Haebara-type link
+   with a robust loss, so that a few drifting anchors do not move the link; (b) that link applied to
+   each posterior draw; (c) a product of Gaussian summaries of the item posteriors with the priors
+   counted once. Only (a) is designed here, as an option of the existing `link()`. It is useful on
+   its own (He, Cui & Osterlind, 2015; Robitzsch, 2020), it fits the differentiable linking kernel
+   unchanged, and it can be checked against R. (b) and (c) need posterior draws, which only
+   `flexpyirt.experimental` produces, and have no reference implementation (the paper publishes no
+   code and does not give its loss scale, node weights or hyperprior); they are not decided
+   (item 10).
+2. **Criterion.** With the link $\theta^*=A\theta+B$ and the category-curve difference
+   $d_{jkq}(A,B)=P^{\mathrm{tgt}}_{jk}(\theta_q)-P^{\mathrm{src}}_{jk}\big((\theta_q-B)/A\big)$ of
+   §16.5,
+
+   $$H_\rho(A,B)=\sum_{q}w_q\sum_{j\in\mathcal C}\sum_{k=0}^{K_j-1}\rho\big(d_{jkq}(A,B)\big),$$
+
+   and `symmetric=True` adds the reverse direction with the same $\rho$. Three losses:
+   - `"squared"` (default): $\rho(d)=d^2$, the Haebara criterion as it is now.
+   - `"power"`: $\rho(d)=(d^2+\varepsilon)^{p/2}$ with $0<p\le2$ and $\varepsilon>0$, the smooth
+     form of $|d|^p$ that sirt's `linking.haebara` uses ($p=1$ is the least absolute values method
+     of He et al., 2015; $p<1$ follows Robitzsch, 2020).
+   - `"pseudo_huber"`: $\rho(d)=2\delta^2\big(\sqrt{1+(d/\delta)^2}-1\big)$ (the smooth form of
+     Huber's, 1964, loss; Charbonnier et al., 1997), the loss of Jewsbury et al. The factor 2 makes
+     $\rho(d)\to d^2$ as $\delta\to\infty$ and $\rho(d)\approx2\delta|d|$ for $|d|\gg\delta$, so
+     `"squared"` is its limit, not a separate scale.
+
+   Both robust losses are twice continuously differentiable in $d$, so the Newton solver and the
+   delta method of §35 apply (items 5 and 6).
+3. **The loss is on category curves, per item.** $\rho$ is applied to each item's category-curve
+   difference at each node, as the squared Haebara criterion of Kim & Lee (2006) already sums
+   them. Jewsbury et al. apply $\rho$ to the difference of expected item scores. For dichotomous
+   items the two are the same criterion up to the factor 2 (both categories have the same $|d|$;
+   sirt's value is also half of ours); for polytomous items they differ, and the expected-score
+   form is not added (item 10).
+4. **Haebara only.** A robust loss protects against outlying *terms of the sum*. In Haebara the
+   terms are items, so an anchor that drifted is downweighted. In Stocking–Lord the items are
+   summed into the test characteristic curve before the loss, so a robust loss would downweight
+   regions of $\theta$, not items. `loss != "squared"` with `method="stocking_lord"` (the default
+   method) raises `SpecificationError` that names `method="haebara"`.
+5. **Solver: continuation from the squared solution.** For $p\le1$ and small $\varepsilon$ the
+   criterion has a sharp curvature near $d=0$, and for $p<1$ it is not convex in $d$. The link is
+   solved in a fixed number of stages (static shapes, `lax.scan` over `solve_linking`): first
+   `"squared"` from the existing mean–mean start, then the robust loss with the smoothing relaxed
+   and tightened geometrically to the requested value, each stage started at the previous
+   solution ($\varepsilon_s$ from $\max(\varepsilon,10^{-1})$ down to $\varepsilon$ for `"power"`;
+   $\delta_s$ from $\max(\delta,1)$ down to $\delta$ for `"pseudo_huber"`; 5 stages). `converged`,
+   `n_iter` and `grad_norm` describe the last stage. For $p<1$ the result is a local minimum
+   reached from the squared solution; the docstring says so.
+6. **Standard errors.** $(\hat A,\hat B)$ is still a stationary point of a twice differentiable
+   criterion, so the Jacobians $-H_{cc}^{-1}H_{c\eta}$ of §16.5 and everything built on them
+   (`vcov`, `LinkResult.inverse()`, `link_chain()`, `irt_equate(..., se=True)`,
+   `scale_table(..., link=, se=True)`) need no new formulas: the kernel passes the loss through
+   to the same autodiff. They are the standard errors of the *smoothed* estimator. As
+   $\varepsilon\to0$ with $p\le1$ the estimator approaches one that is not differentiable in the
+   item parameters and the delta method is no longer a description of it; the check of item 8 (d)
+   decides the smallest $\varepsilon$ and $\delta$ that the public function accepts.
+7. **API.** `link(..., loss="squared", power=1.0, smoothing=1e-3, huber_scale=0.1)`.
+   - `loss: Literal["squared", "power", "pseudo_huber"]`.
+   - `power` is $p$ (sirt `pow`), `smoothing` is $\varepsilon$ (sirt `eps`; in units of a squared
+     probability difference, so differences below $\sqrt\varepsilon\approx0.03$ are treated
+     almost quadratically), `huber_scale` is $\delta$ (a probability difference). Each is read
+     only by its own loss; a non-default value with another loss raises `SpecificationError`.
+   - `LinkResult` gains `loss` and `loss_parameters` (a dict), shown in `summary()`.
+     `LinkResult` is not written to JSON, so no schema version changes.
+   - Stage 1 covers one factor (`transformation="diagonal"`, $D=1$) and every item family that
+     `link()` already links. $D>1$, `link_multiple()` and `screen_common_items()` raise for a
+     robust loss until they are designed (item 10).
+   - Defaults: $p=1$ is the least absolute values method of He et al., and $\varepsilon=10^{-3}$
+     is sirt's default. No source gives a default for $\delta$ (the paper does not state its
+     value); 0.1 is provisional and is fixed by the
+     simulation of item 8 (e) before the function is documented.
+8. **Validation (V98).**
+   - (a) *Reductions.* `loss="power", power=2` and `loss="pseudo_huber", huber_scale=1e3` return
+     the constants of `loss="squared"` (to $10^{-8}$), and the criterion at fixed $(A,B)$ equals a
+     NumPy evaluation of item 2.
+   - (b) *Reference built in R.* `validation/r/v98_robust_haebara.R` writes the criterion of
+     item 2 from its formula and minimises it with `nlminb`: 2PL, 20 anchors of which 3 have
+     drifted, $p\in\{1,0.5\}$, $\varepsilon\in\{10^{-3},10^{-4}\}$, $\delta\in\{0.05,0.1\}$, with
+     `symmetric` on and off; the same for 3PL and for graded items. Compared: the criterion at
+     the reference's constants (to $10^{-10}$, which does not depend on either optimiser) and the
+     constants (to $10^{-6}$).
+   - (c) *sirt.* `sirt::linking.haebara` estimates common item parameters jointly with each
+     study's mean and SD, which is a different estimator from a pairwise link. With a weight $W$
+     on the source study its common parameters tend to the source's, and its criterion to ours
+     with $A=1/\sigma$, $B=-\mu/\sigma$. Tried on prototype data (2PL, 20 anchors of which 3
+     drifted) with sirt 4.2.133: at $W=10^4$
+     the constants agree to $5\times10^{-6}$ ($p=2$), $9\times10^{-6}$ ($p=1$,
+     $\varepsilon=10^{-3}$), $8\times10^{-6}$ ($p=1$, $\varepsilon=10^{-4}$) and
+     $4\times10^{-5}$ ($p=0.5$); at $W=10^6$ sirt's optimiser stops near its start for $p<2$. So
+     sirt is a check at $10^{-4}$ of the direction and the parameterisation, and (b) is the
+     precise one. sirt has no pseudo-Huber loss.
+   - (d) *Standard errors.* The Jacobians against central differences of the solver, and `vcov`
+     against the covariance of links recomputed on 2,000 draws of the item parameters from
+     $N(\hat\eta,\hat V)$, over a grid of $\varepsilon$ and $\delta$.
+   - (e) *Beyond agreement.* Bias and RMSE of $(A,B)$ with 0%, 10% and 20% of the anchors
+     drifting, against `"squared"` and against `screen_common_items()` followed by `"squared"`.
+     In the prototype of (c) (one data set generated with the constants 1.2 and 0.4, 3 of 20
+     anchors shifted by 0.7–0.9 in difficulty) `"squared"` gave (1.158, 0.379) and $p=1$ gave
+     (1.188, 0.399).
+9. **Kernel changes.** `_haebara_direction` takes the loss as a static argument and a pytree of
+   its parameters (traced, so the continuation does not recompile); `linking_criterion`,
+   `solve_linking`, `linking_jacobians` and `linking_vcov` pass them through. `"squared"` keeps
+   its present code path, so existing results do not change in the last digit.
+10. **Open.**
+    - The default $\delta$ and the lower bounds of $\varepsilon$ and $\delta$ (items 7 and 8).
+    - Robust `link_multiple()`. Its Haebara criterion compares each form with the *average* of
+      the transformed parameters (Battauz, 2017), and an average is itself moved by a drifting
+      item. sirt instead frees the common item parameters; that form would be validated by sirt
+      directly, without the weight of item 8 (c), and is probably the one to add.
+    - $D>1$ (§19, §35.16): the criterion generalises as it is; no reference exists.
+    - Anchor weights $\omega_j$ (Jewsbury et al. weight by response counts; sirt has a weight
+      column) and the expected-score form of item 3.
+    - `screen_common_items()` after a robust link: the displacement of an item is then measured
+      from a link that the item did not move.
+    - Parts (b) and (c) of item 1. With a fixed prior common to all periods, (c) reduces to
+      $\Lambda_c=\sum_m\Lambda_m-(M-1)\Omega$, which the present Gibbs priors allow; the paper's
+      population layer needs a hierarchical model with item covariates that flexpyirt does not
+      have.
+
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
@@ -9358,6 +9479,7 @@ existing quadrature grid.
 - Barnard, J., & Rubin, D. B. (1999). Small-sample degrees of freedom with multiple imputation. *Biometrika*, 86(4), 948–955.
 - Barton, M. A., & Lord, F. M. (1981). An upper asymptote for the three-parameter logistic item-response model. *ETS Research Report Series*, RR-81-20.
 - Battauz, M. (2013). IRT test equating in complex linkage plans. *Psychometrika*, 78(3), 464–480.
+- Battauz, M. (2017). Multiple equating of separate IRT calibrations. *Psychometrika*, 82(3), 610–636.
 - Béguin, A. A., & Glas, C. A. W. (2001). MCMC estimation and some model-fit analysis of multidimensional IRT models. *Psychometrika*, 66(4), 541–561.
 - Benjamini, Y., & Hochberg, Y. (1995). Controlling the false discovery rate: A practical and powerful approach to multiple testing. *JRSS B*, 57(1), 289–300.
 - Bernaards, C. A., & Jennrich, R. I. (2005). Gradient projection algorithms and software for arbitrary rotation criteria in factor analysis. *Educational and Psychological Measurement*, 65(5), 676–696.
@@ -9389,6 +9511,7 @@ existing quadrature grid.
 - Chalmers, R. P. (2018). Model-based measures for detecting and quantifying response bias. *Psychometrika*, 83(3), 696–732.
 - Chalmers, R. P., Falk, C. F., & Reise, S. P. (2026). A general approach for estimating projective IRT models. *Applied Psychological Measurement*. https://doi.org/10.1177/01466216261474955
 - Chalmers, R. P., Pek, J., & Liu, Y. (2017). Profile-likelihood confidence intervals in item response theory models. *Multivariate Behavioral Research*, 52(5), 533–550.
+- Charbonnier, P., Blanc-Féraud, L., Aubert, G., & Barlaud, M. (1997). Deterministic edge-preserving regularization in computed imaging. *IEEE Transactions on Image Processing*, 6(2), 298–311.
 - Chen, W.-H., & Thissen, D. (1997). Local dependence indexes for item pairs using item response theory. *Journal of Educational and Behavioral Statistics*, 22(3), 265–289.
 - Christensen, K. B., Makransky, G., & Horton, M. (2017). Critical values for Yen's Q3: Identification of local dependence in the Rasch model using residual correlations. *Applied Psychological Measurement*, 41(3), 178–194.
 - Cohen, J. (1960). A coefficient of agreement for nominal scales. *Educational and Psychological Measurement*, 20(1), 37–46.
@@ -9400,13 +9523,17 @@ existing quadrature grid.
 - Barnard, J., McCulloch, R., & Meng, X.-L. (2000). Modeling covariance matrices in terms of standard deviations and correlations, with application to shrinkage. *Statistica Sinica*, 10(4), 1281–1311.
 - Geweke, J. (1989). Bayesian inference in econometric models using Monte Carlo integration. *Econometrica*, 57(6), 1317–1339.
 - Geweke, J., & Zhou, G. (1996). Measuring the pricing error of the arbitrage pricing theory. *Review of Financial Studies*, 9(2), 557–587.
+- He, Y., Cui, Z., & Osterlind, S. J. (2015). New robust scale transformation methods in the presence of outlying common items. *Applied Psychological Measurement*, 39(8), 613–626.
+- Huber, P. J. (1964). Robust estimation of a location parameter. *The Annals of Mathematical Statistics*, 35(1), 73–101.
 - Imai, K., & van Dyk, D. A. (2005). A Bayesian analysis of the multinomial probit model using marginal data augmentation. *Journal of Econometrics*, 124(2), 311–334.
+- Jewsbury, P. A., Nydick, S. W., Liao, M., & Chen, S. (2026). Bayesian consensus calibration of continuously evolving IRT item banks. arXiv:2609.13590.
 - Joe, H. (2006). Generating random correlation matrices based on partial correlations. *Journal of Multivariate Analysis*, 97(10), 2177–2189.
 - Kuhn, H. W. (1955). The Hungarian method for the assignment problem. *Naval Research Logistics Quarterly*, 2(1–2), 83–97.
 - Liu, X., & Daniels, M. J. (2006). A new algorithm for simulating a correlation matrix based on parameter expansion and reparameterization. *Journal of Computational and Graphical Statistics*, 15(4), 897–914.
 - Lewandowski, D., Kurowicka, D., & Joe, H. (2009). Generating random correlation matrices based on vines and extended onion method. *Journal of Multivariate Analysis*, 100(9), 1989–2001.
 - Lopes, H. F., & West, M. (2004). Bayesian model assessment in factor analysis. *Statistica Sinica*, 14(1), 41–67.
 - Papastamoulis, P., & Ntzoufras, I. (2022). On the identifiability of Bayesian factor analytic models. *Statistics and Computing*, 32, 23.
+- Robitzsch, A. (2020). Robust Haebara linking for many groups: Performance in the case of uniform DIF. *Psych*, 2(3), 155–173.
 - Sahu, S. K. (2002). Bayesian estimation and model choice in item response models. *Journal of Statistical Computation and Simulation*, 72(3), 217–232.
 - Gelman, A. (2006). Prior distributions for variance parameters in hierarchical models. *Bayesian Analysis*, 1(3), 515–534.
 - Geweke, J. (2004). Getting it right: Joint distribution tests of posterior simulators. *Journal of the American Statistical Association*, 99(467), 799–804.
