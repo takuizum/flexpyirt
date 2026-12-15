@@ -1,4 +1,4 @@
-"""2PL Gibbs samplers with a hierarchical item prior and item covariates (DESIGN.md §48; V100 a, c).
+"""2PL Gibbs samplers with a hierarchical item prior and item covariates (DESIGN.md §48; V100a–c).
 
 The joint-distribution test (Geweke, 2004) alternates a draw of the responses given the parameters
 with one sweep; the persons, items, coefficients and item covariance must then follow the prior.
@@ -8,8 +8,10 @@ which shares no code with the sampler's Bartlett draw.
 
 from __future__ import annotations
 
+import json
 import warnings
 from functools import cache, partial
+from pathlib import Path
 from typing import Any
 
 import jax
@@ -28,6 +30,7 @@ from flexpyirt.experimental import (
     gibbs_logistic_2pl,
     gibbs_probit_2pl,
     mcse_mean,
+    mcse_sd,
 )
 from flexpyirt.experimental import _gibbs_hierarchical as hier
 
@@ -294,3 +297,78 @@ def test_recovery_of_coefficients_and_covariance(logistic: bool) -> None:
     summary = result.summary()
     assert summary["rhat"].max() < 1.02
     assert result.item_acceptance.min() > 0.8
+
+
+# --- V100b: posterior against NUTS (NumPyro) ---------------------------------------------------
+
+REFERENCE = Path(__file__).parent / "reference" / "gibbs" / "v100_hierarchical_numpyro.json"
+
+
+@cache
+def _nuts_comparison() -> tuple[dict[str, Any], Any]:
+    ref: dict[str, Any] = json.loads(REFERENCE.read_text())
+    y = np.array(
+        [[np.nan if v is None else v for v in row] for row in ref["responses"]], dtype=np.float64
+    )
+    result = _run(
+        y,
+        key=jax.random.key(100),
+        item_covariates=np.asarray(ref["covariates"]),
+        n_warmup=1000,
+        n_draws=5000,
+        store_theta=True,
+    )
+    return ref, result
+
+
+def _z_scores(draws: np.ndarray, ref: dict[str, list[float]]) -> tuple[np.ndarray, np.ndarray]:
+    """Differences of posterior means and SDs in units of the MCSE of the difference."""
+    k = draws.shape[2]
+    z_mean, z_sd = np.empty(k), np.empty(k)
+    for j in range(k):
+        x = draws[:, :, j]
+        z_mean[j] = (x.mean() - ref["mean"][j]) / np.hypot(mcse_mean(x), ref["mcse_mean"][j])
+        z_sd[j] = (x.std(ddof=1) - ref["sd"][j]) / np.hypot(mcse_sd(x), ref["mcse_sd"][j])
+    return z_mean, z_sd
+
+
+@pytest.mark.slow
+def test_nuts_reference_run_converged() -> None:
+    ref, _ = _nuts_comparison()
+    blocks = ("a", "d", "coefficients", "item_covariance", "theta")
+    assert max(max(ref[b]["rhat"]) for b in blocks) < 1.01
+    assert ref["meta"]["divergences"] <= 5
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("parameter", ["a", "d", "coefficients", "item_covariance"])
+def test_posterior_matches_nuts(parameter: str) -> None:
+    ref, result = _nuts_comparison()
+    if parameter == "coefficients":
+        draws = result.coefficients.reshape(*result.coefficients.shape[:2], -1)
+    elif parameter == "item_covariance":
+        cov = result.item_covariance
+        draws = np.stack([cov[..., 0, 0], cov[..., 1, 1], cov[..., 0, 1]], axis=-1)
+    else:
+        draws = getattr(result, parameter)
+    z_mean, z_sd = _z_scores(draws, ref[parameter])
+    print(parameter, np.abs(z_mean).max().round(2), np.abs(z_sd).max().round(2))
+    assert np.max(np.abs(z_mean)) < 4.0, z_mean
+    assert np.max(np.abs(z_sd)) < 4.0, z_sd
+
+
+@pytest.mark.slow
+def test_person_posterior_matches_nuts() -> None:
+    ref, result = _nuts_comparison()
+    z_mean, z_sd = _z_scores(result.theta, ref["theta"])
+    print(
+        "theta",
+        np.abs(z_mean).max().round(2),
+        np.abs(z_sd).max().round(2),
+        np.mean(z_mean**2).round(2),
+        np.mean(z_sd**2).round(2),
+    )
+    assert np.max(np.abs(z_mean)) < 4.5
+    assert np.max(np.abs(z_sd)) < 4.5
+    assert 0.75 < np.mean(z_mean**2) < 1.3
+    assert 0.75 < np.mean(z_sd**2) < 1.3
