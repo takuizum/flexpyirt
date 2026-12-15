@@ -314,15 +314,19 @@ class GibbsResult:
                 (``factor``, ``factor_other``; with groups ``group`` first), ``theta``
                 (``person``, plus ``factor``) when it was stored with ``store_theta=True``, and
                 for an exploratory model ``loadings`` (``item``, ``factor``) and ``communality``
-                (``item``). Slopes fixed at 0 by the confirmatory pattern stay 0.
+                (``item``), and with ``item_covariates=`` ``coefficients`` (``covariate``,
+                ``item_parameter``) and ``item_covariance`` (``item_parameter``,
+                ``item_parameter_other``), the item parameters being ``log_a`` and ``b``.
+                Slopes fixed at 0 by the confirmatory pattern stay 0.
             ``sample_stats``
                 Per-chain values, dims ``("chain",)``: ``scale_acceptance``,
                 ``item_acceptance`` and, when present, ``group_sd_acceptance`` and
                 ``correlation_acceptance``; with ``item_step="hmc"`` also ``hmc_step_size``
                 and ``hmc_leapfrog_steps`` (``chain``, ``item``).
             ``constant_data``
-                ``slope_mask`` (``item``, ``factor``) with ``factors=`` and ``n_categories``
-                (``item``) for the graded model; absent otherwise.
+                ``slope_mask`` (``item``, ``factor``) with ``factors=``, ``n_categories``
+                (``item``) for the graded model and ``covariates`` (``item``, ``covariate``)
+                with ``item_covariates=``; absent otherwise.
 
             Every group's ``attrs`` hold ``created_at``, ``inference_library``,
             ``inference_library_version``, the scalar ``settings`` (booleans as 0/1) and the

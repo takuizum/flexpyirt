@@ -244,6 +244,15 @@ def test_result_fields_summary_and_names() -> None:
         n_draws=30,
     )
     np.testing.assert_array_equal(again.coefficients, result.coefficients)
+    pytest.importorskip("arviz")
+    data = result.to_inference_data()
+    posterior = data["posterior"]
+    assert posterior["coefficients"].dims == ("chain", "draw", "covariate", "item_parameter")
+    assert list(posterior["coefficients"].coords["covariate"].values) == list(
+        result.covariate_names
+    )
+    assert posterior["item_covariance"].shape == (2, 30, 2, 2)
+    assert data["constant_data"]["covariates"].shape == (8, 3)
 
 
 def test_specification_errors() -> None:
