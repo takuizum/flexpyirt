@@ -9777,7 +9777,7 @@ existing quadrature grid.
       counted $M$ times. The "periods independent given the population" assumption that makes the
       product right holds for disjoint item sets only. Measured (item 11 g; 40 items, 10 anchors
       plus 10 unique per period, 800 persons each, probit): the posterior SDs of the coefficients
-      were 0.83–0.94 of the pooled fit's (overconfident), their means up to 0.71 pooled SDs away.
+      were 0.83–0.95 of the pooled fit's (overconfident), their means up to 0.71 pooled SDs away.
       With disjoint item sets (no anchors, otherwise the same) the combination is right: ratios
       1.02–1.08, means within 0.30 SDs.
     - *The method (`population="items"`, default).* For each item, the prior-free likelihood
