@@ -9392,10 +9392,9 @@ asymptotic standard errors and compares them with those of the other methods. It
    `inverse()`, `link_chain()` and the standard errors of `irt_equate()` work unchanged.
 4. **Scope.**
    - Unidimensional fits.
-   - Every common item must be dichotomous (`TwoPL`, `ThreePL`, `FourPL`, `Rasch`), because the
-     estimator is defined for one slope and one location per item. Polytomous items raise
-     `SpecificationError`. A natural extension averages every threshold of an item, but its
-     thresholds are correlated and the paper does not treat it.
+   - Every common item must be dichotomous (`TwoPL`, `ThreePL`, `FourPL`, `Rasch`), graded
+     (`GRM`) or generalized partial credit (`GPCM`, `PCM`); see item 8. Nominal items and other
+     kernels raise `SpecificationError`.
    - Both fits need `vcov` whenever a common item has a free parameter, because the weights
      depend on it. Otherwise the call raises `SpecificationError`.
    - Items whose $\hat u_j$ has zero variance (slopes fixed in both fits, as in a Rasch model with
@@ -9412,8 +9411,11 @@ asymptotic standard errors and compares them with those of the other methods. It
 5. **Result.**
    - `LinkResult.method == "precision_weighted"`, `criterion` and `grad_norm` are NaN, `n_iter`
      is 0 and `converged` is `True` (as for the moment methods of `link_multiple`).
-   - New field `item_constants`, for this method only (`None` otherwise): one row per common item
-     with `u`, `u_se`, `v`, `v_se` and the normalised weights `u_weight` and `v_weight`. The
+   - New field `item_constants`, for this method only (`None` otherwise): one row per location
+     estimate $\hat v_{jk}$ (item 8), with `item`, `location` ($k$, 1 for a dichotomous item),
+     `u`, `u_se`, `v`, `v_se` and the normalised weights `u_weight` and `v_weight`. A
+     dichotomous item has one row. The `u` columns describe the item and repeat on each of its
+     rows; `v_weight` sums to 1 over all rows, `u_weight` over the items (one row per item). The
      item precisions add up, so the table shows how much each anchor contributes. This was the
      point of the 2019 paper for linking design.
    - `inverse()` sets `item_constants` to `None`, because the table belongs to the original
@@ -9424,12 +9426,60 @@ asymptotic standard errors and compares them with those of the other methods. It
    - (b) `validation/r/v98_pw_linking_reference.R` computes $\hat u_j$, $\hat v_j$, their
      analytic delta-method SEs, $(\hat A,\hat B)$ and both standard errors in base R: the full
      $JVJ^\top$ and the independent Eq. 62. The inputs are mirt's estimates and Oakes covariance
-     blocks of V20a (2PL) and V20d (3PL). flexpyirt's JAX core is compared on the same inputs.
+     blocks of V20a (2PL), V20d (3PL), V20b (GRM), V20c (GPCM) and V20f (2PL + GPCM).
+     flexpyirt's JAX core is compared on the same inputs. For the polytomous cases the script
+     also forms the within-item weights $\hat\Sigma_j^{-1}\mathbf 1$ of item 8 by `solve()`.
    - (c) End to end: both forms calibrated in flexpyirt.
    - mirt has no linking. The R script calls no mirt function; it reads `v20_linking.json` and
      copies that file's `mirt_version` and `mirt_sha`.
-7. **Not done.** Polytomous and multidimensional items, `link_multiple()` and
+7. **Not done.** Nominal and multidimensional items, `link_multiple()` and
    `screen_common_items()`: `screen_common_items()` still takes the two criterion methods only.
+8. **Polytomous items (graded and generalized partial credit).** Neither paper treats them: the
+   2016 paper and the 2019 paper (by its abstract) derive the estimator for the dichotomous
+   logistic models. The extension keeps their principle, one estimate of each constant per
+   parameter that carries the scale, combined by inverse covariance.
+   - **Item constants.** An item has one slope, so one $\hat u_j=\hat a^{\mathrm{src}}_j/
+     \hat a^{\mathrm{tgt}}_j$ as before. Each of its $K_j-1$ location parameters transforms as
+     $b^*=Ab+B$ and gives one estimate of $B$:
+     - GRM, category boundaries $b_{jk}=-d_{jk}/a_j$ (the transformation $d^*_k=d_k-a^*B$ of
+       §16.5): $\hat v_{jk}=(\hat d^{\mathrm{src}}_{jk}-\hat d^{\mathrm{tgt}}_{jk})/
+       \hat a^{\mathrm{tgt}}_j$.
+     - GPCM, step difficulties $b_{jk}=-(d_{jk}-d_{j,k-1})/a_j$ with $d_{j0}=0$ (the cumulative
+       intercepts transform as $d^*_k=d_k-k\,a^*B$): $\hat v_{jk}=(\Delta\hat d^{\mathrm{src}}_{jk}
+       -\Delta\hat d^{\mathrm{tgt}}_{jk})/\hat a^{\mathrm{tgt}}_j$, $\Delta d_k=d_k-d_{k-1}$.
+       The cumulative form $(\hat d^{\mathrm{src}}_{jk}-\hat d^{\mathrm{tgt}}_{jk})/
+       (k\hat a^{\mathrm{tgt}}_j)$ is the mean of the first $k$ step estimates, so it would
+       count the early steps several times; the step form uses each parameter once.
+     - A dichotomous item is the case $K_j=2$, with the formulas of item 1.
+   - **Weights within an item.** The $\hat v_{jk}$ of one item share $\hat a^{\mathrm{tgt}}_j$
+     and, in the GRM, are positively correlated (0.2–0.7 in V20b). Weighting each by its own
+     $\hat\sigma^{-2}_{v_{jk}}$ would count an item with many correlated thresholds as several
+     independent anchors. The library uses the generalized least squares mean with a
+     block-diagonal covariance, one block $\hat\Sigma_j=\operatorname{Cov}(\hat{\mathbf v}_j)$
+     per item:
+     $$\hat B=\frac{\sum_j\mathbf w_j^\top\hat{\mathbf v}_j}{\sum_j\mathbf 1^\top\mathbf w_j},
+     \qquad \mathbf w_j=\hat\Sigma_j^{-1}\mathbf 1.$$
+     Item $j$ then contributes $\mathbf 1^\top\hat\Sigma_j^{-1}\mathbf 1$, the precision of
+     its own best linear estimate of $B$, whatever its number of categories. For $K_j=2$,
+     $\mathbf w_j=\hat\sigma^{-2}_{v_j}$ and the estimator is the paper's. Within an item a
+     weight can be negative when the thresholds are strongly correlated (V20f, GPCM items:
+     down to $-0.27$ of the item's weight); the item's total weight is positive because
+     $\hat\Sigma_j$ is positive definite. The block structure, not the full covariance over
+     items, matches the paper's choice: items are weighted as if independent, and the full
+     covariance enters only the standard errors (item 3).
+   - **Standard errors.** Item 3 unchanged: $J$ is the weighted mean of the gradients with the
+     weights $\mathbf w_j$ held fixed, $\operatorname{Cov}(\hat A,\hat B)=JVJ^\top$. Holding
+     them fixed is still exact to first order, because $\partial\hat B/\partial\mathbf w_j=
+     (\hat{\mathbf v}_j-\hat B\mathbf 1)/\sum_k\mathbf 1^\top\mathbf w_k=O_p(N^{-1/2})$.
+   - **Zero variances.** The rule of item 4 applies to each $\hat v_{jk}$: all zero and equal
+     gives equal weights; a mix of zero and positive, or zero ones that differ, raises
+     `SpecificationError`. A block $\hat\Sigma_j$ that is not positive definite though its
+     diagonal is positive (an equality constraint across an item's intercepts) also raises
+     `SpecificationError`.
+   - **JAX core.** Items with different $K_j$ are padded to $L=\max_jK_j-1$ location columns
+     and masked (§5): the item constants are $(J,1+L)$, $u$ in column 0, padding 0 with zero
+     derivatives and zero weight. The weights come from the shell, as before, because they
+     involve the checks above.
 
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.

@@ -7108,9 +7108,8 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
    感度はほかの方法と同じく保存するので、`inverse()`・`link_chain()`・`irt_equate()` の標準誤差はそのまま使える。
 4. **範囲。**
    - 1 次元の推定結果。
-   - 共通項目はすべて 2 値（`TwoPL`・`ThreePL`・`FourPL`・`Rasch`）。推定量は、項目ごとに傾きと位置が 1 つずつある
-     ことを前提に定義されている。多値項目は `SpecificationError`。項目のすべての閾値を平均するのが自然な拡張だが、
-     閾値どうしに相関があり、論文も扱っていない。
+   - 共通項目はすべて 2 値（`TwoPL`・`ThreePL`・`FourPL`・`Rasch`）、段階反応（`GRM`）、一般化部分採点
+     （`GPCM`・`PCM`）のどれか（8 を参照）。名義反応の項目とそのほかのカーネルは `SpecificationError`。
    - 共通項目に自由なパラメータがあるときは、重みがそれに依存するので、両方の推定に `vcov` が要る。なければ
      `SpecificationError`。
    - $\hat u_j$ の分散が 0 の項目（Rasch で傾きを 1 に固定した場合のように、両方の推定で傾きを固定した項目）:
@@ -7125,22 +7124,59 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 5. **結果。**
    - `LinkResult.method == "precision_weighted"`。`criterion` と `grad_norm` は NaN、`n_iter` は 0、`converged` は
      `True`（`link_multiple` のモーメント法と同じ）。
-   - 新しいフィールド `item_constants` は、この方法のときだけ（ほかは `None`）。共通項目ごとに 1 行で、`u`・`u_se`・
-     `v`・`v_se` と、正規化した重み `u_weight`・`v_weight` を持つ。項目の精度は足し合わさるので、この表で各アンカーの
-     寄与がわかる。これが、リンキングの計画に使えるという 2019 年の論文の要点だった。
+   - 新しいフィールド `item_constants` は、この方法のときだけ（ほかは `None`）。位置の推定値 $\hat v_{jk}$（8）ごとに
+     1 行で、`item`・`location`（$k$。2 値の項目は 1）・`u`・`u_se`・`v`・`v_se` と、正規化した重み `u_weight`・
+     `v_weight` を持つ。2 値の項目は 1 行。`u` の列は項目についての値で、その項目の行すべてに同じ値が入る。`v_weight`
+     はすべての行で、`u_weight` は項目ごとに（1 項目 1 行として）足すと 1 になる。項目の精度は足し合わさるので、この表で
+     各アンカーの寄与がわかる。これが、リンキングの計画に使えるという 2019 年の論文の要点だった。
    - `inverse()` は、表が元の向きのものなので `item_constants` を `None` にする。
    - `LinkResult` は JSON に書かないので、`schema_version` は変わらない。
 6. **照合（V98）。**
    - (a) 論文の数値例（表 1〜4）を単体テストにする。許容は表の丸めの範囲。
    - (b) `validation/r/v98_pw_linking_reference.R` が、$\hat u_j$、$\hat v_j$、その解析的なデルタ法の SE、
      $(\hat A,\hat B)$ と 2 つの標準誤差（共分散をすべて使う $JVJ^\top$ と、独立とみなす式 62）を base R で計算する。
-     入力は V20a（2PL）と V20d（3PL）の mirt の推定値と Oakes の共分散ブロックである。flexpyirt の JAX のコアを
-     同じ入力で比べる。
+     入力は V20a（2PL）・V20d（3PL）・V20b（GRM）・V20c（GPCM）・V20f（2PL + GPCM）の mirt の推定値と Oakes の
+     共分散ブロックである。flexpyirt の JAX のコアを同じ入力で比べる。多値のケースでは、8 の項目内の重み
+     $\hat\Sigma_j^{-1}\mathbf 1$ もスクリプトが `solve()` で作る。
    - (c) 両フォームを flexpyirt で推定して通す。
    - mirt にはリンキングがない。R スクリプトは mirt の関数を呼ばず、`v20_linking.json` を読んで、そのファイルの
      `mirt_version` と `mirt_sha` を写す。
-7. **未了。** 多値・多次元の項目、`link_multiple()`、`screen_common_items()`。`screen_common_items()` は今も 2 つの
-   規準の方法しか受け付けない。
+7. **未了。** 名義反応・多次元の項目、`link_multiple()`、`screen_common_items()`。`screen_common_items()` は今も
+   2 つの規準の方法しか受け付けない。
+8. **多値項目（段階反応と一般化部分採点）。** どちらの論文も扱っていない。2016 年の論文と、2019 年の論文（抄録に
+   よる）は、2 値のロジスティックモデルについて推定量を導いている。拡張では、尺度を担うパラメータ 1 つにつき定数の
+   推定値を 1 つ作り、共分散の逆行列で合わせる、という原理を保つ。
+   - **項目の定数。** 項目の傾きは 1 つなので、$\hat u_j=\hat a^{\mathrm{src}}_j/\hat a^{\mathrm{tgt}}_j$ も
+     これまでどおり 1 つ。$K_j-1$ 個の位置パラメータはそれぞれ $b^*=Ab+B$ と変換され、$B$ の推定値を 1 つずつ与える:
+     - GRM。カテゴリ境界 $b_{jk}=-d_{jk}/a_j$（§16.5 の変換 $d^*_k=d_k-a^*B$）:
+       $\hat v_{jk}=(\hat d^{\mathrm{src}}_{jk}-\hat d^{\mathrm{tgt}}_{jk})/\hat a^{\mathrm{tgt}}_j$。
+     - GPCM。ステップ困難度 $b_{jk}=-(d_{jk}-d_{j,k-1})/a_j$、$d_{j0}=0$（累積の切片は $d^*_k=d_k-k\,a^*B$ と
+       変換される）: $\hat v_{jk}=(\Delta\hat d^{\mathrm{src}}_{jk}-\Delta\hat d^{\mathrm{tgt}}_{jk})/
+       \hat a^{\mathrm{tgt}}_j$、$\Delta d_k=d_k-d_{k-1}$。累積の形 $(\hat d^{\mathrm{src}}_{jk}-
+       \hat d^{\mathrm{tgt}}_{jk})/(k\hat a^{\mathrm{tgt}}_j)$ は最初の $k$ 個のステップの推定値の平均なので、
+       前のほうのステップを何度も数えることになる。ステップの形なら、各パラメータを 1 回ずつ使う。
+     - 2 値の項目は $K_j=2$ の場合で、式は 1 のとおり。
+   - **項目内の重み。** 1 つの項目の $\hat v_{jk}$ は $\hat a^{\mathrm{tgt}}_j$ を共有し、GRM では正の相関を持つ
+     （V20b で 0.2〜0.7）。それぞれを自身の $\hat\sigma^{-2}_{v_{jk}}$ で重み付けると、相関した閾値を多く持つ項目を、
+     独立なアンカーいくつか分として数えてしまう。ライブラリは、項目ごとのブロック
+     $\hat\Sigma_j=\operatorname{Cov}(\hat{\mathbf v}_j)$ からなるブロック対角の共分散で一般化最小 2 乗の平均を取る:
+     $$\hat B=\frac{\sum_j\mathbf w_j^\top\hat{\mathbf v}_j}{\sum_j\mathbf 1^\top\mathbf w_j},
+     \qquad \mathbf w_j=\hat\Sigma_j^{-1}\mathbf 1$$
+     こうすると、項目 $j$ の寄与はカテゴリ数によらず $\mathbf 1^\top\hat\Sigma_j^{-1}\mathbf 1$、つまりその項目
+     自身による $B$ の最良線形推定の精度になる。$K_j=2$ なら $\mathbf w_j=\hat\sigma^{-2}_{v_j}$ で、論文の推定量に
+     一致する。閾値の相関が強いと、項目内の重みが負になりうる（V20f の GPCM 項目で、項目の重みの $-0.27$ 倍まで）。
+     $\hat\Sigma_j$ が正定値なので、項目全体の重みは正である。項目をまたぐ共分散まで使わずにブロック構造に留めるのは、
+     論文の選択に合わせたもの: 重み付けでは項目を独立とみなし、共分散全体は標準誤差（3）にだけ入れる。
+   - **標準誤差。** 3 のとおり。$J$ は重み $\mathbf w_j$ を固定した勾配の加重平均で、
+     $\operatorname{Cov}(\hat A,\hat B)=JVJ^\top$。$\partial\hat B/\partial\mathbf w_j=
+     (\hat{\mathbf v}_j-\hat B\mathbf 1)/\sum_k\mathbf 1^\top\mathbf w_k=O_p(N^{-1/2})$ なので、固定しても
+     1 次の近似として正確なままである。
+   - **分散 0。** 4 の規則を $\hat v_{jk}$ 1 つずつに当てはめる。すべて 0 で値が等しければ重みを等しくする。0 と正が
+     混ざる場合と、0 のものの値が違う場合は `SpecificationError`。対角は正なのにブロック $\hat\Sigma_j$ が正定値でない
+     場合（項目内の切片に等値制約がある場合）も `SpecificationError`。
+   - **JAX のコア。** $K_j$ の違う項目は、位置の列を $L=\max_jK_j-1$ 個に埋めてマスクする（§5）。項目の定数は
+     $(J,1+L)$ で、0 列目が $u$。埋めた要素は 0 で、微分も重みも 0。重みは上の検査を伴うので、これまでどおり外側の
+     層で作る。
 
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
