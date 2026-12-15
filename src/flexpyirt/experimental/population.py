@@ -19,9 +19,11 @@ from __future__ import annotations
 import warnings
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Literal
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
+from scipy import stats
 
 from flexpyirt.errors import SpecificationError
 from flexpyirt.experimental._warnings import ExperimentalWarning
@@ -37,6 +39,7 @@ __all__ = [
     "link_items",
     "link_population",
     "log_cholesky_mean",
+    "population_from_items",
 ]
 
 _MIN_DRAWS_PER_DIMENSION = 10
@@ -417,6 +420,94 @@ def combine_gaussian(
     return mean, precision
 
 
+def population_from_items(
+    likelihood_shift: ArrayLike,
+    likelihood_precision: ArrayLike,
+    covariates: ArrayLike,
+    *,
+    coefficient_sd: float,
+    covariance_df: float,
+    covariance_scale: ArrayLike,
+    n_iter: int = 4000,
+    n_burn: int | None = None,
+    seed: int = 0,
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    r"""Posterior draws of :math:`(\mathbf B,\boldsymbol\Sigma)` from Gaussian item likelihoods.
+
+    The normal–normal hierarchical model (DESIGN.md §48.13) with each item's likelihood summarised
+    by a Gaussian in canonical form, :math:`\exp(\mathbf h_j^\top\boldsymbol\xi_j-\tfrac12
+    \boldsymbol\xi_j^\top\mathbf K_j\boldsymbol\xi_j)`, and the prior of
+    ``gibbs_*_2pl(..., item_covariates=)``: :math:`\boldsymbol\xi_j\sim N(\mathbf B^\top
+    \mathbf x_j,\boldsymbol\Sigma)`, :math:`\operatorname{vec}\mathbf B\sim N(\mathbf 0,
+    \tau^{-1}\mathbf I)`, :math:`\boldsymbol\Sigma\sim\mathcal{IW}(\nu_0,\boldsymbol\Psi_0)`.
+    A Gibbs sampler in NumPy: :math:`\boldsymbol\xi_j\mid\cdot\sim N((\mathbf K_j+
+    \boldsymbol\Omega)^{-1}(\mathbf h_j+\boldsymbol\Omega\mathbf B^\top\mathbf x_j),
+    (\mathbf K_j+\boldsymbol\Omega)^{-1})`, then :math:`\mathbf B` and :math:`\boldsymbol\Sigma`
+    from the conditionals of DESIGN.md §48.4. Each item enters once, however many periods
+    calibrated it.
+
+    Parameters
+    ----------
+    likelihood_shift, likelihood_precision : array_like, shapes (J, 2) and (J, 2, 2)
+        :math:`\mathbf h_j` and :math:`\mathbf K_j` (positive definite).
+    covariates : array_like, shape (J, p)
+    coefficient_sd, covariance_df, covariance_scale
+        :math:`\tau^{-1/2}`, :math:`\nu_0` and :math:`\boldsymbol\Psi_0` (2, 2).
+    n_iter, n_burn : int
+        Kept iterations and the discarded ones before them (default ``n_iter // 4``).
+    seed : int
+        Seed of NumPy's generator.
+
+    Returns
+    -------
+    coefficients : numpy.ndarray, shape (n_iter, p, 2)
+    item_covariance : numpy.ndarray, shape (n_iter, 2, 2)
+    """
+    h = np.asarray(likelihood_shift, dtype=float)
+    k_lik = np.asarray(likelihood_precision, dtype=float)
+    x = np.asarray(covariates, dtype=float)
+    n_items, n_features = x.shape
+    if h.shape != (n_items, 2) or k_lik.shape != (n_items, 2, 2):
+        raise SpecificationError("the item likelihood summaries must have shapes (J, 2), (J, 2, 2)")
+    bad = np.flatnonzero(np.min(np.linalg.eigvalsh(k_lik), axis=-1) <= 0)
+    if bad.size:
+        raise SpecificationError(
+            f"the likelihood precision of item(s) {bad.tolist()} is not positive definite (a "
+            "period's posterior is no more precise than its prior); use population='periods'"
+        )
+    psi = np.asarray(covariance_scale, dtype=float)
+    tau = 1.0 / coefficient_sd**2
+    burn = n_iter // 4 if n_burn is None else n_burn
+    rng = np.random.default_rng(seed)
+    gram = x.T @ x
+    xi = np.linalg.solve(k_lik, h[..., None])[..., 0]
+    coef = np.linalg.lstsq(x, xi, rcond=None)[0]
+    cov = np.cov((xi - x @ coef).T) + 0.1 * psi
+    coef_out = np.empty((n_iter, n_features, 2))
+    cov_out = np.empty((n_iter, 2, 2))
+    for it in range(burn + n_iter):
+        omega = np.linalg.inv(cov)
+        prec = k_lik + omega
+        mean = np.linalg.solve(prec, (h + (x @ coef) @ omega)[..., None])[..., 0]
+        chol = np.linalg.cholesky(np.linalg.inv(prec))
+        xi = mean + np.einsum("jkl,jl->jk", chol, rng.standard_normal((n_items, 2)))
+        full = np.kron(omega, gram) + tau * np.eye(2 * n_features)
+        rhs = (x.T @ xi @ omega).T.reshape(-1)
+        full_chol = np.linalg.cholesky(full)
+        vec = np.linalg.solve(full, rhs) + np.linalg.solve(
+            full_chol.T, rng.standard_normal(2 * n_features)
+        )
+        coef = vec.reshape(2, n_features).T
+        resid = xi - x @ coef
+        cov = stats.invwishart(df=covariance_df + n_items, scale=psi + resid.T @ resid).rvs(
+            random_state=rng
+        )
+        if it >= burn:
+            coef_out[it - burn] = coef
+            cov_out[it - burn] = cov
+    return coef_out, cov_out
+
+
 @dataclass(frozen=True)
 class ConsensusPopulation:
     r"""Result of :func:`consensus_population` (DESIGN.md §48.8–§48.9), on the reference scale.
@@ -478,6 +569,9 @@ def consensus_population(
     scales: Sequence[ArrayLike] | None = None,
     shifts: Sequence[ArrayLike] | None = None,
     coefficient_sd: float | None = None,
+    population: Literal["items", "periods"] = "items",
+    n_iter: int = 4000,
+    seed: int = 0,
 ) -> ConsensusPopulation:
     r"""Combine hierarchical calibrations of several periods into one consensus (experimental).
 
@@ -487,15 +581,20 @@ def consensus_population(
 
     1. Link each period's draws to the reference scale (:func:`link_items`,
        :func:`link_population`) with :math:`\theta^*=A_m\theta+B_m`.
-    2. Coefficients: the Gaussian summary of the linked :math:`\operatorname{vec}\mathbf B` draws
-       per period, combined by :func:`combine_gaussian` with each period's own prior
-       :math:`N(\mathbf 0,\tau_m^{-1}\mathbf I)` mapped by its link (:func:`coefficient_prior`,
-       with the mean :math:`(A_m,B_m)` when they vary by draw) removed and
-       :math:`N(\mathbf 0,\tau^{-1}\mathbf I)` kept. With identity links this is
-       :math:`\boldsymbol\beta^*=(\sum\mathbf V_m^{-1}-(M-1)\tau\mathbf I)^{-1}\sum\mathbf V_m^{-1}
-       \mathbf b_m`.
-    3. Covariance: the log-Cholesky mean of each period's linked draws, then the mean of those
-       weighted by the number of items each period calibrated (:func:`log_cholesky_mean`).
+    2. Population (``population="items"``, the default): each item's prior-free likelihood
+       summary :math:`\sum_{m\ni j}(\boldsymbol\Lambda_{mj}-\boldsymbol\Omega_m)` enters the
+       normal–normal hierarchical model of :func:`population_from_items` once, so an anchor
+       item shared by several periods counts once (DESIGN.md §48.13); :math:`\boldsymbol\beta^*`
+       and its precision come from the draws of :math:`\mathbf B`, :math:`\boldsymbol\Sigma^*`
+       is their log-Cholesky mean.
+    3. Population (``population="periods"``, the paper's combination): the Gaussian summary of
+       the linked :math:`\operatorname{vec}\mathbf B` draws per period, combined by
+       :func:`combine_gaussian` with each period's own prior :math:`N(\mathbf 0,\tau_m^{-1}
+       \mathbf I)` mapped by its link (:func:`coefficient_prior`, with the mean
+       :math:`(A_m,B_m)` when they vary by draw) removed and :math:`N(\mathbf 0,\tau^{-1}
+       \mathbf I)` kept; with identity links :math:`\boldsymbol\beta^*=(\sum\mathbf V_m^{-1}-
+       (M-1)\tau\mathbf I)^{-1}\sum\mathbf V_m^{-1}\mathbf b_m`. :math:`\boldsymbol\Sigma^*` is
+       the log-Cholesky mean of the periods' log-Cholesky means, weighted by their item counts.
     4. Items: the Gaussian summaries of the linked :math:`(\log a_j,b_j)` draws, combined with
        each period's population (posterior mean of :math:`\mathbf B_m`, log-Cholesky mean
        :math:`\boldsymbol\Sigma_m`) removed and the consensus population
@@ -512,6 +611,13 @@ def consensus_population(
     coefficient_sd : float, optional
         SD of the coefficient prior kept once; defaults to the first period's
         ``priors.coefficient_sd``.
+    population : {"items", "periods"}
+        How :math:`(\boldsymbol\beta^*,\boldsymbol\Sigma^*)` are found: ``"items"`` (default)
+        from the item likelihood summaries, each item once (with the first period's covariance
+        prior); ``"periods"`` by the paper's combination of the periods' population posteriors,
+        which counts an item shared by :math:`k` periods :math:`k` times and is then overconfident.
+    n_iter, seed : int
+        Iterations and seed of the sampler of :func:`population_from_items` (``"items"`` only).
 
     Returns
     -------
@@ -601,19 +707,55 @@ def consensus_population(
         present[m, columns] = True
         counts[m] = len(columns)
     kept_sd = periods[0].priors.coefficient_sd if coefficient_sd is None else coefficient_sd
-    kept_mean, kept_prec = coefficient_prior(n_features, coefficient_sd=kept_sd)
-    beta_vec, beta_prec = combine_gaussian(
-        coef_mean,
-        coef_prec,
-        coef_prior_mean,
-        coef_prior_prec,
-        prior_mean=kept_mean,
-        prior_precision=kept_prec,
-    )
-    beta = beta_vec[0].reshape(2, n_features).T
-    sigma = log_cholesky_mean(period_cov, counts)
     period_prior_mean = np.einsum("jp,mpc->mjc", covariates, period_coef)
-    period_prior_prec = np.linalg.inv(period_cov)
+    period_prior_prec = np.broadcast_to(
+        np.linalg.inv(period_cov)[:, None], (n_periods, n_items, 2, 2)
+    )
+    if population == "periods":
+        # The paper's combination (DESIGN.md §48.8): a shared item enters every period's B.
+        kept_mean, kept_prec = coefficient_prior(n_features, coefficient_sd=kept_sd)
+        beta_vec, beta_prec = combine_gaussian(
+            coef_mean,
+            coef_prec,
+            coef_prior_mean,
+            coef_prior_prec,
+            prior_mean=kept_mean,
+            prior_precision=kept_prec,
+        )
+        beta = beta_vec[0].reshape(2, n_features).T
+        coefficient_precision = beta_prec[0]
+        sigma = log_cholesky_mean(period_cov, counts)
+    elif population == "items":
+        # Each item once (DESIGN.md §48.13): its prior-free likelihood summary.
+        here = present[..., None, None]
+        lik_prec = np.sum(here * (item_prec - period_prior_prec), axis=0)
+        lik_shift = np.sum(
+            present[..., None]
+            * (
+                np.einsum("mjkl,mjl->mjk", item_prec, item_mean)
+                - np.einsum("mjkl,mjl->mjk", period_prior_prec, period_prior_mean)
+            ),
+            axis=0,
+        )
+        priors0 = periods[0].priors
+        coef_draws, cov_draws = population_from_items(
+            lik_shift,
+            lik_prec,
+            covariates,
+            coefficient_sd=kept_sd,
+            covariance_df=priors0.covariance_df,
+            covariance_scale=np.diag(
+                [priors0.covariance_scale_log_slope, priors0.covariance_scale_difficulty]
+            ),
+            n_iter=n_iter,
+            seed=seed,
+        )
+        beta = coef_draws.mean(axis=0)
+        vec = np.concatenate([coef_draws[..., 0], coef_draws[..., 1]], axis=-1)
+        coefficient_precision = gaussian_summary(vec)[1]
+        sigma = log_cholesky_mean(cov_draws)
+    else:
+        raise SpecificationError(f"population must be 'items' or 'periods'; got {population!r}")
     mean, precision = combine_gaussian(
         item_mean,
         item_prec,
@@ -626,7 +768,7 @@ def consensus_population(
     return ConsensusPopulation(
         covariate_names=names,
         coefficients=beta,
-        coefficient_precision=beta_prec[0],
+        coefficient_precision=coefficient_precision,
         item_covariance=sigma,
         item_names=tuple(item_names),
         item_mean=mean,

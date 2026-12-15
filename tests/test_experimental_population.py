@@ -15,6 +15,7 @@ from flexpyirt.experimental.population import (
     link_items,
     link_population,
     log_cholesky_mean,
+    population_from_items,
 )
 
 
@@ -225,3 +226,50 @@ def test_gaussian_summary() -> None:
     np.testing.assert_allclose(precision, np.broadcast_to(np.linalg.inv(cov), (3, 2, 2)), rtol=0.02)
     with pytest.raises(SpecificationError, match="at least"):
         gaussian_summary(draws[:19])
+
+
+def test_population_from_items_with_exactly_known_items() -> None:
+    """Very precise item likelihoods: B and Sigma follow the conjugate model given the items."""
+    x, xi = _bank(11, n_items=200)
+    precision = np.broadcast_to(1e8 * np.eye(2), (200, 2, 2))
+    shift = np.einsum("jkl,jl->jk", precision, xi)
+    coef, cov = population_from_items(
+        shift,
+        precision,
+        x,
+        coefficient_sd=10.0,
+        covariance_df=4.0,
+        covariance_scale=np.diag([0.25, 1.0]),
+        n_iter=3000,
+        seed=1,
+    )
+    ols, *_ = np.linalg.lstsq(x, xi, rcond=None)
+    resid = xi - x @ ols
+    se = (
+        np.sqrt(np.diag(np.cov(resid.T)))[None, :]
+        * np.sqrt(np.diag(np.linalg.inv(x.T @ x)))[:, None]
+    )
+    np.testing.assert_array_less(np.abs(coef.mean(axis=0) - ols), 0.1 * se + 1e-3)
+    np.testing.assert_allclose(coef.std(axis=0), se, rtol=0.1)
+    expected = (resid.T @ resid + np.diag([0.25, 1.0])) / (200 + 4.0 - 3.0)
+    np.testing.assert_allclose(cov.mean(axis=0), expected, rtol=0.1, atol=0.01)
+    again, _ = population_from_items(
+        shift,
+        precision,
+        x,
+        coefficient_sd=10.0,
+        covariance_df=4.0,
+        covariance_scale=np.diag([0.25, 1.0]),
+        n_iter=3000,
+        seed=1,
+    )
+    np.testing.assert_array_equal(again, coef)
+    with pytest.raises(SpecificationError, match="positive definite"):
+        population_from_items(
+            shift,
+            -precision,
+            x,
+            coefficient_sd=10.0,
+            covariance_df=4.0,
+            covariance_scale=np.diag([0.25, 1.0]),
+        )
