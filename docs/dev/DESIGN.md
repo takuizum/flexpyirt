@@ -9234,6 +9234,13 @@ existing quadrature grid.
      | the library's | 0.958 | 0.981 | 0.989 |
      | scores and their correlations only | – | – | 0.993 (last 50 epochs; the library's: 0.993) |
      | scores, then the parameters fitted to them | 0.988 | 0.993 | 0.996 |
+     | this start as implemented (latent moments, then 25 steps) | 0.988 | 0.993 | 0.996 |
+
+     The implemented start follows the patched experiment window by window (median ratio within
+     0.0006, correlations of the parameters within 0.001). With the default settings
+     (`SOMALA(batch_size=1000)`) the fit stopped as converged at 1,050 epochs (the library's start
+     with $n=250$: 1,100) with a median ratio of 0.996 and a correlation of 0.9993 with Table 6
+     (0.989 and 0.999).
 
      The first 50 epochs after the burn-in are at 0.981 instead of 0.902. Raising the gain of the
      item parameters alone (3 and 6 times, the latent distribution at 1) added 0.002 to 0.003 and

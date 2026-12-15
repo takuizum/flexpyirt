@@ -719,17 +719,17 @@ def test_the_latent_start_is_the_moments_of_the_scores() -> None:
 def test_the_start_reaches_the_score_correlations_of_many_factors(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Newton steps alone left the 435 correlations of 30 factors off by up to 0.33."""
+    """Newton steps alone left the 435 correlations of 30 factors off (0.55 on these data)."""
     import flexpyirt.latent
     import flexpyirt.model
     import flexpyirt.quadrature
 
     # Above the supported number of factors, as the experiment of DESIGN.md §46.9 (g).
     for module in (flexpyirt.latent, flexpyirt.model, flexpyirt.quadrature):
-        monkeypatch.setattr(module, "MAX_ADAPTIVE_FACTORS", 20)
-    n_factors, per_factor, n_persons = 20, 3, 400
+        monkeypatch.setattr(module, "MAX_ADAPTIVE_FACTORS", 30)
+    n_factors, per_factor, n_persons = 30, 3, 400
     rng = np.random.default_rng(11)
-    mix = rng.standard_normal((n_factors, 4))
+    mix = rng.standard_normal((n_factors, 1))  # one common factor; four left the old start right
     sigma = mix @ mix.T + np.eye(n_factors)
     scale = np.sqrt(np.diag(sigma))
     theta = rng.multivariate_normal(np.zeros(n_factors), sigma / np.outer(scale, scale), n_persons)
@@ -748,7 +748,7 @@ def test_the_start_reaches_the_score_correlations_of_many_factors(
     theta_start, eta = start
     scores = np.asarray(theta_start)
     cor = np.corrcoef(scores.T)
-    assert np.abs(cor[np.triu_indices(n_factors, 1)]).max() > 0.3  # measured 0.42
+    assert np.abs(cor[np.triu_indices(n_factors, 1)]).max() > 0.3  # measured 0.45
     latent = np.asarray(_somala._latent_parameters(st))
     assert latent.sum() == n_factors * (n_factors - 1) // 2
     expected = cor[np.triu_indices(n_factors, 1)]
