@@ -394,8 +394,9 @@ Each item is checked when its comparison passes the nightly CI.
   Jewsbury et al., 2026), one factor, with delta-method standard errors. V98a–d (reductions to
   the squared loss, a reference built in R, sirt's `linking.haebara` with a weight on the source
   study, standard errors against recomputed links).
-- [ ] Recovery of the constants when anchors drift, against the squared loss and against
-  `screen_common_items()`, and the default `huber_scale` (V98e; DESIGN §47.7).
+- [ ] Recovery of the constants when anchors drift, against the squared loss, and the default
+  `huber_scale` = 0.03 (V98e; DESIGN §47.7, §47.8). The comparison with `screen_common_items()` is
+  not run yet.
 - [ ] Open (DESIGN §47.10): robust `link_multiple()` with free common item parameters (sirt's
   form), several factors, anchor weights, and the per-draw link and consensus combination of
   Jewsbury et al. (2026).

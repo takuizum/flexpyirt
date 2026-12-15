@@ -287,8 +287,8 @@
   Haebara リンキング（He, Cui & Osterlind, 2015; Robitzsch, 2020。Jewsbury et al., 2026 のリンク）。1 因子、
   デルタ法の SE つき。V98a〜d（二乗損失への退化、R で作る参照値、ソース側に重みを掛けた sirt の
   `linking.haebara`、計算し直したリンクとの SE の比較）。
-- [ ] 共通項目がドリフトするときの定数の回復を、二乗損失および `screen_common_items()` と比べる。`huber_scale` の
-  既定値を決める（V98e。DESIGN §47.7）。
+- [ ] 共通項目がドリフトするときの定数の回復を二乗損失と比べ、`huber_scale` の既定値を 0.03 に決めた（V98e。
+  DESIGN §47.7、§47.8）。`screen_common_items()` との比較は未実施。
 - [ ] 未決（DESIGN §47.10）: 共通の項目パラメータを自由にするロバストな `link_multiple()`（sirt の形）、複数因子、
   共通項目の重み、Jewsbury et al.（2026）のドローごとのリンクと合意合成。
 

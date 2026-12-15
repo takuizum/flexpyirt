@@ -9375,7 +9375,11 @@ existing quadrature grid.
      `"squared"` is its limit, not a separate scale.
 
    Both robust losses are twice continuously differentiable in $d$, so the Newton solver and the
-   delta method of §35 apply (items 5 and 6).
+   delta method of §35 apply (items 5 and 6). The two are one family:
+   $\rho_{\mathrm{PH}}(d;\delta)=2\delta\,\rho_{\mathrm{power}}(d;p=1,\varepsilon=\delta^2)-2\delta^2$,
+   so `"pseudo_huber"` with $\delta$ gives the same link and the same standard errors as `"power"`
+   with $p=1$, $\varepsilon=\delta^2$ (found while implementing; tested). `"pseudo_huber"` is kept
+   because it is the loss of the paper and its scale reads as a probability difference.
 3. **The loss is on category curves, per item.** $\rho$ is applied to each item's category-curve
    difference at each node, as the squared Haebara criterion of Kim & Lee (2006) already sums
    them. Jewsbury et al. apply $\rho$ to the difference of expected item scores. For dichotomous
@@ -9389,8 +9393,9 @@ existing quadrature grid.
    method) raises `SpecificationError` that names `method="haebara"`.
 5. **Solver: continuation from the squared solution.** For $p\le1$ and small $\varepsilon$ the
    criterion has a sharp curvature near $d=0$, and for $p<1$ it is not convex in $d$. The link is
-   solved in a fixed number of stages (static shapes, `lax.scan` over `solve_linking`): first
-   `"squared"` from the existing mean–mean start, then the robust loss with the smoothing relaxed
+   solved in a fixed number of stages (a Python loop over the jitted `solve_linking`, whose loss
+   parameters are traced, so it compiles once): first `"squared"` from the existing mean–mean
+   start, then the robust loss with the smoothing relaxed
    and tightened geometrically to the requested value, each stage started at the previous
    solution ($\varepsilon_s$ from $\max(\varepsilon,10^{-1})$ down to $\varepsilon$ for `"power"`;
    $\delta_s$ from $\max(\delta,1)$ down to $\delta$ for `"pseudo_huber"`; 5 stages). `converged`,
@@ -9402,9 +9407,16 @@ existing quadrature grid.
    `scale_table(..., link=, se=True)`) need no new formulas: the kernel passes the loss through
    to the same autodiff. They are the standard errors of the *smoothed* estimator. As
    $\varepsilon\to0$ with $p\le1$ the estimator approaches one that is not differentiable in the
-   item parameters and the delta method is no longer a description of it; the check of item 8 (d)
-   decides the smallest $\varepsilon$ and $\delta$ that the public function accepts.
-7. **API.** `link(..., loss="squared", power=1.0, smoothing=1e-3, huber_scale=0.1)`.
+   item parameters and the delta method is no longer a description of it. **Decision
+   (2026-12-15): no lower bound.** In the check of item 8 (d) (2PL, 20 anchors, item parameter
+   SD 0.03) the ratios of the SD of 2,000 recomputed links to the delta-method SE of $(A,B)$
+   were: $\varepsilon=10^{-2}$: 0.97, 1.00; $10^{-3}$: 0.96, 0.99; $10^{-4}$: 0.92, 0.95;
+   $10^{-5}$: 0.77, 0.89; $10^{-6}$: 0.62, 0.73 ($p=1$; the same for $\delta=\sqrt\varepsilon$).
+   The delta method overstates the spread as the smoothing goes to 0, but where it breaks down
+   depends on the size of the item parameters' errors, which `link()` does not choose, so a
+   fixed bound would be arbitrary. The docstring gives the numbers and suggests a bootstrap below
+   $\varepsilon=10^{-4}$ ($\delta=0.01$).
+7. **API.** `link(..., loss="squared", power=1.0, smoothing=1e-3, huber_scale=0.03)`.
    - `loss: Literal["squared", "power", "pseudo_huber"]`.
    - `power` is $p$ (sirt `pow`), `smoothing` is $\varepsilon$ (sirt `eps`; in units of a squared
      probability difference, so differences below $\sqrt\varepsilon\approx0.03$ are treated
@@ -9413,12 +9425,16 @@ existing quadrature grid.
    - `LinkResult` gains `loss` and `loss_parameters` (a dict), shown in `summary()`.
      `LinkResult` is not written to JSON, so no schema version changes.
    - Stage 1 covers one factor (`transformation="diagonal"`, $D=1$) and every item family that
-     `link()` already links. $D>1$, `link_multiple()` and `screen_common_items()` raise for a
-     robust loss until they are designed (item 10).
+     `link()` already links. $D>1$ raises for a robust loss; `link_multiple()` and
+     `screen_common_items()` have no `loss` argument until they are designed (item 10).
+     `link_chain()` reports the loss of its first link, as it does the method.
    - Defaults: $p=1$ is the least absolute values method of He et al., and $\varepsilon=10^{-3}$
      is sirt's default. No source gives a default for $\delta$ (the paper does not state its
-     value); 0.1 is provisional and is fixed by the
-     simulation of item 8 (e) before the function is documented.
+     value). **Decision (2026-12-15): $\delta=0.03\approx\sqrt{10^{-3}}$**, so that the two
+     defaults give almost the same link (item 2). In the simulation of item 8 (e), $\delta=0.1$
+     (equivalently $\varepsilon=10^{-2}$) removed only about half of the error that 10–20%
+     drifting anchors put into the squared link, while $\varepsilon=10^{-3}$ removed most of it
+     and lost nothing without drift.
 8. **Validation (V98).**
    - (a) *Reductions.* `loss="power", power=2` and `loss="pseudo_huber", huber_scale=1e3` return
      the constants of `loss="squared"` (to $10^{-8}$), and the criterion at fixed $(A,B)$ equals a
@@ -9427,8 +9443,12 @@ existing quadrature grid.
      item 2 from its formula and minimises it with `nlminb`: 2PL, 20 anchors of which 3 have
      drifted, $p\in\{1,0.5\}$, $\varepsilon\in\{10^{-3},10^{-4}\}$, $\delta\in\{0.05,0.1\}$, with
      `symmetric` on and off; the same for 3PL and for graded items. Compared: the criterion at
-     the reference's constants (to $10^{-10}$, which does not depend on either optimiser) and the
-     constants (to $10^{-6}$).
+     the reference's constants (to $10^{-12}$ relative, which does not depend on either
+     optimiser), the constants (to $10^{-8}$) and the minimised criterion (to $10^{-10}$
+     relative). **Result:** all 42 links (3 models × 7 losses × 2 directions) agree to
+     $4\times10^{-11}$ in the constants and $6\times10^{-15}$ relative in the criterion, $p=0.5$
+     included, so the continuation and the R optimiser started from the squared solution reach
+     the same minimum.
    - (c) *sirt.* `sirt::linking.haebara` estimates common item parameters jointly with each
      study's mean and SD, which is a different estimator from a pairwise link. With a weight $W$
      on the source study its common parameters tend to the source's, and its criterion to ours
@@ -9438,21 +9458,41 @@ existing quadrature grid.
      $\varepsilon=10^{-3}$), $8\times10^{-6}$ ($p=1$, $\varepsilon=10^{-4}$) and
      $4\times10^{-5}$ ($p=0.5$); at $W=10^6$ sirt's optimiser stops near its start for $p<2$. So
      sirt is a check at $10^{-4}$ of the direction and the parameterisation, and (b) is the
-     precise one. sirt has no pseudo-Huber loss.
+     precise one. sirt has no pseudo-Huber loss. **Result** (the 2PL data of (b)):
+     $6\times10^{-6}$ to $3\times10^{-5}$ for L2 and $p\in\{1,0.5\}$.
    - (d) *Standard errors.* The Jacobians against central differences of the solver, and `vcov`
      against the covariance of links recomputed on 2,000 draws of the item parameters from
-     $N(\hat\eta,\hat V)$, over a grid of $\varepsilon$ and $\delta$.
+     $N(\hat\eta,\hat V)$, over a grid of $\varepsilon$ and $\delta$. **Result:** Jacobians to
+     $10^{-8}$ relative for every loss; the SEs as in item 6. The test keeps the losses whose
+     ratio is within 6% ($\varepsilon\ge10^{-3}$, $\delta\ge0.03$).
    - (e) *Beyond agreement.* Bias and RMSE of $(A,B)$ with 0%, 10% and 20% of the anchors
      drifting, against `"squared"` and against `screen_common_items()` followed by `"squared"`.
-     In the prototype of (c) (one data set generated with the constants 1.2 and 0.4, 3 of 20
-     anchors shifted by 0.7–0.9 in difficulty) `"squared"` gave (1.158, 0.379) and $p=1$ gave
-     (1.188, 0.399).
+     **Result** (400 replications, 20 2PL anchors, $A=1.2$, $B=0.4$, parameter noise SD 0.05 or
+     0.15 on both forms, drifting anchors shifted by $\pm U(0.5,1)$ in difficulty; RMSE of
+     $A$ / $B$):
+
+     | noise, drift | squared | $p=1$, $\varepsilon=10^{-2}$ | $p=1$, $\varepsilon=10^{-3}$ | $p=1$, $\varepsilon=10^{-4}$ | $p=0.5$, $\varepsilon=10^{-3}$ |
+     |---|---|---|---|---|---|
+     | 0.05, 0% | .019 / .021 | .019 / .021 | .019 / .021 | .020 / .022 | .019 / .021 |
+     | 0.05, 10% | .056 / .069 | .031 / .039 | .022 / .027 | .021 / .025 | .020 / .024 |
+     | 0.05, 20% | .089 / .099 | .050 / .058 | .031 / .036 | .026 / .031 | .024 / .028 |
+     | 0.15, 0% | .056 / .059 | .054 / .059 | .055 / .063 | .057 / .067 | .058 / .069 |
+     | 0.15, 10% | .076 / .096 | .064 / .080 | .063 / .077 | .065 / .077 | .066 / .077 |
+     | 0.15, 20% | .108 / .116 | .084 / .093 | .077 / .088 | .078 / .088 | .075 / .087 |
+
+     The comparison with `screen_common_items()` followed by `"squared"` is not run yet (it needs
+     fitted forms; item 10). The test keeps the case with noise 0.05 and 4 of 20 anchors drifting
+     at 200 replications and requires the RMSE of $p=1$, $\varepsilon=10^{-3}$ to be below 0.6 of
+     the squared one.
 9. **Kernel changes.** `_haebara_direction` takes the loss as a static argument and a pytree of
    its parameters (traced, so the continuation does not recompile); `linking_criterion`,
    `solve_linking`, `linking_jacobians` and `linking_vcov` pass them through. `"squared"` keeps
-   its present code path, so existing results do not change in the last digit.
+   its present code path, so existing results do not change in the last digit. Tests:
+   `tests/test_robust_linking.py`. Reference: `validation/r/v98_robust_haebara_reference.R` →
+   `tests/reference/sirt/v98_robust_haebara.json` (no mirt, so outside the mirt metadata checks,
+   like `factorcopula/`).
 10. **Open.**
-    - The default $\delta$ and the lower bounds of $\varepsilon$ and $\delta$ (items 7 and 8).
+    - The comparison with `screen_common_items()` of item 8 (e).
     - Robust `link_multiple()`. Its Haebara criterion compares each form with the *average* of
       the transformed parameters (Battauz, 2017), and an average is itself moved by a drifting
       item. sirt instead frees the common item parameters; that form would be validated by sirt
