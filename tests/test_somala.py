@@ -33,6 +33,7 @@ from flexpyirt import (
     compare_fits,
     fit,
 )
+from flexpyirt._compile import prepare
 from flexpyirt.errors import ConvergenceWarning, SpecificationError
 from tests.test_mhrm import (
     REFERENCE,
@@ -602,6 +603,95 @@ def test_correlations_of_many_factors_are_recovered() -> None:
 
 
 # ---- V96d: exact factorization ----------------------------------------------------------------
+
+
+def test_sum_scores_follow_the_keying() -> None:
+    """Standardised means of standardised items; a reversed item counts negatively."""
+    rng = np.random.default_rng(3)
+    trait = rng.normal(size=(400, 2))
+    prob = 1 / (1 + np.exp(-1.5 * trait[:, np.repeat([0, 1], 4)]))
+    y = (rng.random((400, 8)) < prob).astype(int)
+    y[:, 2] = 1 - y[:, 2]  # reverse-keyed
+    y[:5, 0] = -1  # missing
+    items = [np.arange(4), np.arange(4, 8)]
+    scores = _somala.sum_scores(y, items)
+    assert scores is not None
+    np.testing.assert_allclose(scores.mean(axis=0), 0.0, atol=1e-12)
+    np.testing.assert_allclose(scores.std(axis=0), 1.0, atol=1e-12)
+    for k in range(2):
+        assert np.corrcoef(scores[:, k], trait[:, k])[0, 1] > 0.6
+    # By hand for the second factor (complete, every item keyed positively).
+    z = (y[:, 4:] - y[:, 4:].mean(axis=0)) / y[:, 4:].std(axis=0)
+    raw = z.mean(axis=1)
+    np.testing.assert_allclose(scores[:, 1], (raw - raw.mean()) / raw.std(), atol=1e-12)
+    # Keying the reversed item back changes nothing.
+    keyed = y.copy()
+    keyed[:, 2] = np.where(y[:, 2] >= 0, 1 - y[:, 2], -1)
+    rekeyed = _somala.sum_scores(keyed, items)
+    assert rekeyed is not None
+    np.testing.assert_allclose(rekeyed, scores, atol=1e-12)
+    # Items without variance give no score.
+    constant = y.copy()
+    constant[:, 4:] = 1
+    assert _somala.sum_scores(constant, items) is None
+
+
+def test_the_sum_score_start_needs_a_simple_structure_and_no_table(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data = _two_factor_data().iloc[:300]
+    model = _confirmatory(list(data.columns))
+    table = prepare(model, data, group=None, item_names=None, table=None).table
+    items = _somala.factor_items(model, table)
+    assert items is not None and len(items) == model.n_factors
+    assert sorted(np.concatenate(items).tolist()) == list(range(data.shape[1]))
+    # An item on two factors: no simple structure.
+    crossed = table.copy()
+    fixed = crossed.index[
+        crossed["param"].astype(str).str.fullmatch(r"a\d+") & ~crossed["free"].astype(bool)
+    ]
+    crossed.loc[fixed[0], "value"] = 0.5
+    assert _somala.factor_items(model, crossed) is None
+
+    calls: list[int] = []
+    original = _somala.sum_score_start
+
+    def counted(*args: Any) -> Any:
+        calls.append(1)
+        return original(*args)
+
+    monkeypatch.setattr(_somala, "sum_score_start", counted)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        fit(model, data, method=QUICK, key=jax.random.key(7), se=None)
+        assert len(calls) == 1
+        # A table carries the user's starting values: they are used as they are.
+        fit(model, data, table=table, method=QUICK, key=jax.random.key(7), se=None)
+    assert len(calls) == 1
+
+
+@pytest.mark.slow
+def test_the_start_is_the_complete_data_fit_to_the_sum_scores() -> None:
+    data, model = _correlated_factors(500)
+    prep = prepare(model, data, group=None, item_names=None, table=None)
+    st, eta0 = _mala_static(model, data)
+    start = _somala.sum_score_start(model, prep, st, jnp.asarray(eta0))
+    assert start is not None
+    theta, eta = start
+    items = _somala.factor_items(model, prep.table)
+    assert items is not None
+    scores = _somala.sum_scores(np.asarray(prep.y), items)
+    assert scores is not None
+    np.testing.assert_allclose(np.asarray(theta), scores)
+    # A stationary point of the complete-data log-likelihood given the scores.
+    _, grad = _somala.batch_gradient(st, theta, eta)
+    step = _somala.scaled_direction(st, _somala.curvature(st, theta, eta))(grad)
+    assert float(jnp.max(jnp.abs(step))) < 1e-3
+    # With unit variances and scores of variance 1, the correlations are those of the scores.
+    latent = np.asarray(_somala._latent_parameters(st))
+    expected = np.corrcoef(scores.T)[np.triu_indices(scores.shape[1], 1)]
+    np.testing.assert_allclose(np.sort(np.asarray(eta)[latent]), np.sort(expected), atol=1e-3)
+    assert not np.allclose(np.asarray(eta), eta0)
 
 
 @pytest.mark.slow
