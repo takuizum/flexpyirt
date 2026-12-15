@@ -37,6 +37,9 @@ from flexpyirt._linking import (
     MultipleLinkMethod,
     compose_constants,
     inverse_constants,
+    likelihood_linking_criterion,
+    likelihood_linking_jacobian,
+    likelihood_linking_parameters,
     linking_jacobians,
     linking_vcov,
     moment_constants,
@@ -47,6 +50,7 @@ from flexpyirt._linking import (
     multiple_item_params,
     multiple_linking_jacobian,
     proportional_fit,
+    solve_likelihood_linking,
     solve_linking,
     solve_multidim_linking,
     solve_multidim_multiple_linking,
@@ -1449,9 +1453,16 @@ _MULTIPLE_LINK_METHODS: tuple[str, ...] = (
     "stocking_lord",
     "mean_mean",
     "mean_geometric_mean",
+    "likelihood",
+    "independent_likelihood",
 )
+_LIKELIHOOD_LINK_METHODS: tuple[str, ...] = ("likelihood", "independent_likelihood")
 
 _solve_multiple_linking = jax.jit(solve_multiple_linking, static_argnames=("method",))
+_solve_likelihood_linking = jax.jit(solve_likelihood_linking)
+_likelihood_linking_criterion = jax.jit(likelihood_linking_criterion)
+_likelihood_linking_jacobian = jax.jit(likelihood_linking_jacobian)
+_likelihood_parameters_jacobian = jax.jit(jax.jacfwd(likelihood_linking_parameters))
 _multiple_linking_jacobian = jax.jit(multiple_linking_jacobian, static_argnames=("method",))
 _solve_multidim_multiple_linking = jax.jit(
     solve_multidim_multiple_linking, static_argnames=("method",)
@@ -1888,6 +1899,76 @@ def _link_multiple_multidim(
     )
 
 
+def _likelihood_precision(
+    forms: Sequence[tuple[str, FitResult, str, int]],
+    fids_per_form: Sequence[np.ndarray],
+    eta: jax.Array,
+    prob: MultipleLinkingProblem,
+    present: np.ndarray,
+    free_index: np.ndarray,
+    *,
+    independent: bool,
+) -> np.ndarray:
+    r"""Weight matrix :math:`\mathbf W` of the likelihood-based methods (DESIGN.md §35.18).
+
+    The covariance of the common-item parameters :math:`\gamma=(a_{jt},b_{jt})` of every form is
+    :math:`\mathbf V=\mathbf G\mathbf V_\eta\mathbf G^\top` (delta method, :math:`\mathbf G=
+    \partial\gamma/\partial\eta^\top`), where :math:`\mathbf V_\eta` holds each fit's ``vcov``
+    over its free common-item parameters (asymptotes included, so they are integrated out) and
+    is zero between distinct fits; two forms that are groups of one fit keep their
+    cross-covariance. :math:`\mathbf W=\mathbf V^{-1}`, or :math:`\operatorname{diag}
+    (\mathbf V)^{-1}` when ``independent``.
+    """
+    for t, (name, res, _, _) in enumerate(forms):
+        if res.vcov is None:
+            raise SpecificationError(
+                f"The likelihood-based methods of link_multiple() weight the item parameters "
+                f"by their covariance matrix; form {name!r} has none (fit it with se=...)."
+            )
+        if np.any(free_index[t, present[t] > 0, :2] < 0):
+            raise SpecificationError(
+                f"The likelihood-based methods of link_multiple() need a free slope and a free "
+                f"intercept for every common item; form {name!r} has common items with a fixed "
+                "one (for example Rasch items). Use another method for these forms."
+            )
+    n_eta = int(eta.shape[0])
+    cov_eta = np.zeros((n_eta, n_eta))
+    starts = np.concatenate([[0], np.cumsum([f.size for f in fids_per_form])]).astype(int)
+    for t, (_, res_t, _, _) in enumerate(forms):
+        for s, (_, res_s, _, _) in enumerate(forms):
+            if res_t is not res_s:
+                continue
+            assert res_t.vcov is not None
+            cov_eta[starts[t] : starts[t + 1], starts[s] : starts[s + 1]] = np.asarray(
+                res_t.vcov, dtype=np.float64
+            )[np.ix_(fids_per_form[t], fids_per_form[s])]
+    pairs = jnp.asarray(np.argwhere(present > 0), dtype=jnp.int32)
+    jac = np.asarray(_likelihood_parameters_jacobian(eta, prob, pairs), dtype=np.float64)
+    cov = jac @ cov_eta @ jac.T
+    cov = 0.5 * (cov + cov.T)
+    variances = np.diag(cov)
+    if not (np.all(np.isfinite(cov)) and np.all(variances > 0.0)):
+        raise SpecificationError(
+            "The covariance matrices of the forms give a common-item parameter without a "
+            "positive variance; the likelihood-based methods of link_multiple() cannot weight it."
+        )
+    if independent:
+        return np.diag(1.0 / variances)
+    # Positive definite to rounding: the correlation matrix's smallest eigenvalue, so that the
+    # test does not depend on the units of slopes and difficulties.
+    scale = 1.0 / np.sqrt(variances)
+    eigenvalues = np.linalg.eigvalsh(cov * np.outer(scale, scale))
+    if eigenvalues[0] <= 1e-12 * eigenvalues[-1]:
+        raise SpecificationError(
+            "The covariance matrix of the common-item parameters is not positive definite (for "
+            "example with equality constraints between common items, or a covariance matrix "
+            'that is not of full rank); method="likelihood" needs its inverse. '
+            'method="independent_likelihood" uses the variances only.'
+        )
+    inv_chol = np.linalg.solve(np.linalg.cholesky(cov), np.eye(cov.shape[0]))
+    return np.asarray(inv_chol.T @ inv_chol)
+
+
 @full_precision
 def link_multiple(
     results: Sequence[FitResult] | Mapping[str, FitResult],
@@ -1921,12 +2002,29 @@ def link_multiple(
       :math:`\log a_{jt}=\log\alpha_j+\log A_t`, then of :math:`A_tb_{jt}=b_j-B_t`.
     - ``"mean_mean"`` (Battauz, 2017): :math:`a_{jt}=\alpha_jA_t` fitted so that the sums over
       every item and every form agree, then :math:`B_t` as above.
+    - ``"likelihood"`` and ``"independent_likelihood"`` (Battauz, 2017; equateMultiple ``lik``
+      and ``indlik``): the methods above give every common item the same weight; these weight
+      the estimates by their precision. The common-item estimates :math:`\hat\gamma=(\hat a_{jt},
+      \hat b_{jt})`, :math:`b_{jt}=-d_{jt}/a_{jt}`, are taken as normal around
+      :math:`a_{jt}=A_t\alpha_j`, :math:`b_{jt}=(\beta_j-B_t)/A_t` with their own covariance
+      matrix :math:`\mathbf V` (from each fit's ``vcov`` by the delta method); the item
+      parameters :math:`(\alpha_j,\beta_j)` on the base scale are removed by generalized least
+      squares, and the constants minimize the weighted residual sum of squares
+      :math:`\mathbf r^\top\mathbf W\mathbf r`. ``"likelihood"`` uses
+      :math:`\mathbf W=\mathbf V^{-1}` (the profile likelihood; the correlations between the
+      estimates of one form are taken into account), ``"independent_likelihood"`` the variances
+      only, :math:`\mathbf W=\operatorname{diag}(\mathbf V)^{-1}`. ``criterion`` is the minimized
+      sum. Every form needs a ``vcov``, and every common item a free slope and a free intercept
+      (not Rasch items with a fixed slope); ``"likelihood"`` needs :math:`\mathbf V` positive
+      definite. Quadrature is not used.
 
     Standard errors are by the delta method over the item parameters of every form (Ogasawara,
     2001; Battauz, 2017): the derivatives of all constants (by the implicit function theorem for
     the criterion methods, directly for the moment methods) are combined with each fit's ``vcov``
-    (distinct fits are independent calibrations, DESIGN.md §35). Validated against
-    ``equateMultiple::multiec()`` (VALIDATION.md V70).
+    (distinct fits are independent calibrations, DESIGN.md §35). For the likelihood-based
+    methods the weight matrix is held fixed in these derivatives, which is exact to first order
+    under the model (equateMultiple's ``obsinf = FALSE``; DESIGN.md §35.18). Validated against
+    ``equateMultiple::multiec()`` (VALIDATION.md V70, V98).
 
     Common items must be dichotomous (2PL, Rasch, 3PL or 4PL; their asymptotes are not averaged
     but kept per form, as in equateMultiple). Other items of the forms may be of any built-in
@@ -1952,7 +2050,8 @@ def link_multiple(
         appear more than once with different ``groups``.
     base : int or str, default 0
         Base form: its position in ``results`` or its name.
-    method : {"haebara", "stocking_lord", "mean_mean", "mean_geometric_mean"}, default "haebara"
+    method : {"haebara", "stocking_lord", "mean_mean", "mean_geometric_mean", "likelihood", \
+"independent_likelihood"}, default "haebara"
         Linking method (``"haebara"`` or ``"stocking_lord"`` for :math:`D>1` factors).
     transformation : {"diagonal", "orthogonal", "oblique"}, default "diagonal"
         Family of :math:`\mathbf A_t` for :math:`D>1` factors (see :func:`link`); no effect for
@@ -1967,9 +2066,10 @@ def link_multiple(
         every form; shape ``(Q, D)`` for :math:`D>1` factors; ``weights`` default uniform). Default:
         each form's fitted latent distribution.
     tol : float, default 1e-10
-        Tolerance on :math:`\|\nabla F\|_\infty` for the criterion methods.
+        Tolerance on :math:`\|\nabla F\|_\infty` for the criterion and likelihood-based methods
+        (for the latter, of the criterion divided by its largest weight).
     max_iter : int, default 200
-        Maximum Newton iterations for the criterion methods.
+        Maximum Newton iterations for the criterion and likelihood-based methods.
 
     Returns
     -------
@@ -1980,8 +2080,10 @@ def link_multiple(
     SpecificationError
         Fewer than two forms, forms with different numbers of factors, a bifactor or two-tier
         model, a moment method for :math:`D>1` factors, an unknown base, method, transformation or
-        group, a common item that is not dichotomous or has different item models in two forms, or
-        forms not connected through common items.
+        group, a common item that is not dichotomous or has different item models in two forms,
+        forms not connected through common items, or, for the likelihood-based methods, a form
+        without ``vcov``, a common item with a fixed slope or intercept, or a covariance matrix
+        of the common-item parameters that is not positive definite.
     """
     check_precision()
     forms = _resolve_forms(results, groups)
@@ -2171,15 +2273,40 @@ def link_multiple(
         jac = np.asarray(jax.jacrev(constants_of)(eta), dtype=np.float64)
     else:
         c0 = moment_constants(eta, prob, present, method="mean_geometric_mean")
-        c_j, crit_j, grad_j, iter_j, conv_j = _solve_multiple_linking(
-            prob, eta, c0, method=method, tol=float(tol), max_iter=int(max_iter)
-        )
+        if method in _LIKELIHOOD_LINK_METHODS:
+            precision = _likelihood_precision(
+                forms,
+                fids_per_form,
+                eta,
+                prob,
+                present,
+                free_index,
+                independent=method == "independent_likelihood",
+            )
+            # The criterion is minimized in units of its largest weight, so that ``tol`` is on
+            # the scale of the other criteria (squared differences of order one or less).
+            pairs = jnp.asarray(np.argwhere(present > 0), dtype=jnp.int32)
+            scale = float(np.max(np.diag(precision)))
+            scaled = jnp.asarray(precision / scale, dtype=float)
+            c_j, crit_j, grad_j, iter_j, conv_j = _solve_likelihood_linking(
+                prob, eta, pairs, scaled, c0, tol=float(tol), max_iter=int(max_iter)
+            )
+            crit_j = _likelihood_linking_criterion(
+                c_j, eta, prob, pairs, jnp.asarray(precision, dtype=float)
+            )
+        else:
+            c_j, crit_j, grad_j, iter_j, conv_j = _solve_multiple_linking(
+                prob, eta, c0, method=method, tol=float(tol), max_iter=int(max_iter)
+            )
         c_hat = np.asarray(c_j, dtype=np.float64)
         criterion, grad_norm = float(crit_j), float(grad_j)
         n_iter, converged = int(iter_j), bool(conv_j)
         jac = None
         if converged:
-            jac_j, pd_j = _multiple_linking_jacobian(c_j, eta, prob, method=method)
+            if method in _LIKELIHOOD_LINK_METHODS:
+                jac_j, pd_j = _likelihood_linking_jacobian(c_j, eta, prob, pairs, scaled)
+            else:
+                jac_j, pd_j = _multiple_linking_jacobian(c_j, eta, prob, method=method)
             jac = np.asarray(jac_j, dtype=np.float64) if bool(pd_j) else None
         else:
             warnings.warn(

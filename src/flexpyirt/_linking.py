@@ -39,6 +39,9 @@ __all__ = [
     "MultipleLinkingProblem",
     "compose_constants",
     "inverse_constants",
+    "likelihood_linking_criterion",
+    "likelihood_linking_jacobian",
+    "likelihood_linking_parameters",
     "linking_constants",
     "linking_criterion",
     "linking_jacobians",
@@ -58,6 +61,7 @@ __all__ = [
     "n_transformation_params",
     "newton_minimize",
     "proportional_fit",
+    "solve_likelihood_linking",
     "solve_linking",
     "solve_multidim_linking",
     "solve_multidim_multiple_linking",
@@ -69,7 +73,14 @@ __all__ = [
 
 LinkMethod = Literal["haebara", "stocking_lord"]
 LinkTransformation = Literal["diagonal", "orthogonal", "oblique"]
-MultipleLinkMethod = Literal["haebara", "stocking_lord", "mean_mean", "mean_geometric_mean"]
+MultipleLinkMethod = Literal[
+    "haebara",
+    "stocking_lord",
+    "mean_mean",
+    "mean_geometric_mean",
+    "likelihood",
+    "independent_likelihood",
+]
 
 _N_HALVINGS = 40
 """Number of backtracking step sizes ``2^-k`` evaluated in parallel during 2-D Newton."""
@@ -1424,6 +1435,124 @@ def multiple_linking_jacobian(
 
     def grad_c(c: Array, e: Array) -> Array:
         g: Array = jax.grad(lambda x: multiple_linking_criterion(x, e, prob, method=method))(c)
+        return g
+
+    eye = jnp.eye(c_hat.shape[0], dtype=c_hat.dtype)
+    h_cc = jax.jacfwd(grad_c, argnums=0)(c_hat, eta)
+    h_cc = 0.5 * (h_cc + h_cc.T)
+    h_finite = jnp.all(jnp.isfinite(h_cc))
+    eigs = jnp.linalg.eigvalsh(jnp.where(h_finite, h_cc, eye))
+    is_pd = h_finite & (eigs[0] > 1e-14)
+    safe_h = jnp.where(is_pd, h_cc, eye)
+    jac = -jnp.linalg.solve(safe_h, jax.jacrev(grad_c, argnums=1)(c_hat, eta))
+    return jac, is_pd
+
+
+# ---- Likelihood-based simultaneous linking (DESIGN.md §35.18) -----------------------------------
+
+
+def likelihood_linking_parameters(eta: Array, prob: MultipleLinkingProblem, pairs: Array) -> Array:
+    r"""Common-item parameters :math:`\gamma=(a_{jt},\,b_{jt}=-d_{jt}/a_{jt})` of every form.
+
+    ``pairs`` is the int32 ``(n, 2)`` array of the (form, item) pairs with the item in the form
+    (``np.argwhere(present)``: by form, then item); the result holds the ``n`` slopes followed by
+    the ``n`` difficulties.
+    """
+    forms, items = pairs[:, 0], pairs[:, 1]
+    xi = multiple_item_params(eta, prob)
+    slope = xi[forms, items, 0]
+    return jnp.concatenate([slope, -xi[forms, items, 1] / slope])
+
+
+def likelihood_linking_criterion(
+    c: Array,
+    eta: Array,
+    prob: MultipleLinkingProblem,
+    pairs: Array,
+    precision: Array,
+) -> Array:
+    r"""Profile criterion of likelihood-based simultaneous linking (Battauz, 2017).
+
+    The common-item estimates of form :math:`t` in the IRT parameterization,
+    :math:`\hat\gamma=(\hat a_{jt},\hat b_{jt})`, are taken as normal around the values implied
+    by item parameters :math:`(\alpha_j,\beta_j)` on the base scale and the link
+    :math:`\theta_{\text{base}}=A_t\theta_t+B_t`,
+
+    .. math::
+        a_{jt}=A_t\alpha_j,\qquad b_{jt}=\frac{\beta_j-B_t}{A_t},\qquad
+        \hat\gamma\sim N\big(\gamma(\alpha,\beta,c),\,\mathbf V\big),
+
+    with a fixed covariance :math:`\mathbf V` (the estimates' own). For given constants
+    :math:`c=(A_{-\text{base}},B_{-\text{base}})` the mean is linear in :math:`(\alpha,\beta)`,
+    :math:`\gamma=\mathbf X(c)(\alpha,\beta)+\mathbf o(c)`, so they are profiled out by
+    generalized least squares, and the criterion is the weighted residual sum of squares
+
+    .. math::
+        F(c)=\mathbf r^\top\mathbf W\mathbf r,\qquad
+        \mathbf r=\hat\gamma-\mathbf o-\mathbf X(\mathbf X^\top\mathbf W\mathbf X)^{-1}
+            \mathbf X^\top\mathbf W(\hat\gamma-\mathbf o),
+
+    which is :math:`-2` times the profile log-likelihood up to a constant when
+    :math:`\mathbf W=\mathbf V^{-1}` (equateMultiple ``lik``, whose value is :math:`F/2` plus a
+    constant) and equateMultiple's ``indlik`` criterion when :math:`\mathbf W=
+    \operatorname{diag}(\mathbf V)^{-1}`. ``precision`` is :math:`\mathbf W` in the layout of
+    :func:`likelihood_linking_parameters`, whose ``pairs`` it takes. Returns ``NaN`` if any
+    :math:`A_t\le0`.
+    """
+    n_forms, n_items = prob.present.shape
+    forms, items = pairs[:, 0], pairs[:, 1]
+    n_pairs = pairs.shape[0]
+    a_all, b_all = multiple_constants(c, n_forms, prob.base)
+    valid = jnp.all(a_all > 0.0)
+    a_form = jnp.where(valid, a_all, 1.0)[forms]
+    b_form = b_all[forms]
+    gamma = likelihood_linking_parameters(eta, prob, pairs)
+    rows = jnp.arange(n_pairs)
+    design = jnp.zeros((2 * n_pairs, 2 * n_items), dtype=gamma.dtype)
+    design = design.at[rows, items].set(a_form)
+    design = design.at[n_pairs + rows, n_items + items].set(1.0 / a_form)
+    offset = jnp.concatenate([jnp.zeros((n_pairs,), dtype=gamma.dtype), -b_form / a_form])
+    y = gamma - offset
+    weighted_design = precision @ design
+    coef = jnp.linalg.solve(design.T @ weighted_design, weighted_design.T @ y)
+    resid = y - design @ coef
+    return jnp.where(valid, resid @ (precision @ resid), jnp.nan)
+
+
+def solve_likelihood_linking(
+    prob: MultipleLinkingProblem,
+    eta: Array,
+    pairs: Array,
+    precision: Array,
+    c0: Array,
+    *,
+    tol: float | Array = 1e-10,
+    max_iter: int | Array = 200,
+) -> tuple[Array, Array, Array, Array, Array]:
+    """Minimize :func:`likelihood_linking_criterion` by :func:`newton_minimize`."""
+
+    def criterion_at(c: Array) -> Array:
+        return likelihood_linking_criterion(c, eta, prob, pairs, precision)
+
+    return newton_minimize(criterion_at, c0, tol=tol, max_iter=max_iter)
+
+
+def likelihood_linking_jacobian(
+    c_hat: Array,
+    eta: Array,
+    prob: MultipleLinkingProblem,
+    pairs: Array,
+    precision: Array,
+) -> tuple[Array, Array]:
+    r"""Jacobian of the likelihood-based constants with respect to the item parameters.
+
+    :math:`\partial\hat c/\partial\eta^\top=-H_{cc}^{-1}H_{c\eta}` with the weight matrix held
+    fixed (Battauz, 2017; equateMultiple with ``obsinf = FALSE``); also returns whether
+    :math:`H_{cc}` is positive definite.
+    """
+
+    def grad_c(c: Array, e: Array) -> Array:
+        g: Array = jax.grad(lambda x: likelihood_linking_criterion(x, e, prob, pairs, precision))(c)
         return g
 
     eye = jnp.eye(c_hat.shape[0], dtype=c_hat.dtype)
