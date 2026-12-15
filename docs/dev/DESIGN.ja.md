@@ -17,7 +17,7 @@
 - JAX による jit・vmap・GPU 対応、自動微分による拡張容易性（新しい項目モデルやリンキング基準を微分を手書きせず追加できる）。
 
 ### 非目的（少なくとも v1 では）
-- R `mirt` の全機能の網羅。MCEM, CDM, CAT は対象外（探索的 MIRT は §41。6 因子以上も適応型 QMC で扱う。MH-RM は 2 つ目の確率的な推定法として §42。ギブスサンプリングによるベイズ推定は試験的に §43）。
+- R `mirt` の全機能の網羅。MCEM, CDM, CAT は対象外（探索的 MIRT は §41。6 因子以上も適応型 QMC で扱う。MH-RM は 2 つ目の確率的な推定法として §42。ギブスサンプリングによるベイズ推定は試験的に §43。MALA とミニバッチによる確率的最適化は §46）。
 - R の `mirt.model` 文字列構文の再現。
 - 速度で mirt（C++）に勝つこと自体。小規模問題では jit のコンパイル時間で負けてよい。売りは「正しさの検証済み」＋「微分可能・拡張可能」。
 
@@ -303,7 +303,7 @@ mirt の `pars='values'` に相当する長形式の表。**全ての制約は�
 
 - ユーザーは `spec.parameter_table(data)` で表を取り出し、値・固定・範囲・事前分布・`free_id` を pandas で編集して
   `fit(..., table=edited)` に渡せる（mirt の pars 編集ワークフローを残す）。同じ `free_id` を共有する行は事前分布が一致している必要がある。
-- `FreeMap` は `free_id` から「全パラメタ配列（群 × family × 項目 × パラメタ、パディング付き）」へのギャザー添字を持つ。$\eta\mapsto\xi$ は `xi = fixed_values.at[idx].set(eta[free_id])` の 1 行。
+- `FreeMap`（コードでは `FamilyBlock` と `LatentBlock` の `free_index` 配列で、この名前のクラスはない）は `free_id` から「全パラメタ配列（群 × family × 項目 × パラメタ、パディング付き）」へのギャザー添字を持つ。$\eta\mapsto\xi$ は `xi = fixed_values.at[idx].set(eta[free_id])` の 1 行。
 
 ### 5.2 Core に渡す pytree
 ```python
@@ -317,7 +317,14 @@ class CompiledProblem:
     families: tuple[FamilyBlock, ...]  # 項目カーネルごとの塊（静的）
     latent: LatentBlock  # (G, L_D): L_1=2 (mean, var), L_2=5, L_3=9 (平均・分散・相関)
     priors: PriorBlock  # free_id ごとの事前分布パラメタ
+    node_log_base: Array  # (Q,) 各ノードの固定の対数基底重み（等間隔格子では 0。§15.44）
     n_groups: int  # 静的
+    # 任意。使わないときは空または None:
+    coupled: tuple[CoupledBlock, ...] = ()  # 項目間の等値制約で結ばれた項目（§16.1）
+    reduction: BifactorBlock | None = None  # 双因子・two-tier の次元縮約（§17）
+    blocks: GroupBlocks | None = None  # 群ごとのパターン添字（§26）
+    covariates: Array | None = None  # パターンごとの潜在回帰の共変量（§34）
+    copulas: tuple[CopulaBlock, ...] = ()  # 残差依存のあるテストレット（§40）
 ```
 `families`（各カーネルの `n_factors`・`n_categories` を含む）と `n_groups` は静的（jit の static）、パラメタ値と配列は動的。
 
@@ -373,9 +380,9 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
 - `float64` が遅いハードウェア向けの任意の `float32` ウォームアップ。パターン軸のシャーディングは試作して不採用（§29）。
 - 既定は CPU で十分速いことを目標。GPU は大規模（N ≥ 10^5, J ≥ 100）で効けばよい。
 - ベンチマーク: R mirt（`TOL=1e-4`、既定設定および検証設定）との wall time 比較を
-  [benchmarks/](../../benchmarks/README.ja.md) に置き、Apple M5 CPU での計測結果を
-  [benchmarks/results/2026-11-21-apple-m5.md](../../benchmarks/results/2026-11-21-apple-m5.md) に
-  コミットしている。この 1 環境の計測（$[-6, 6]$ 上の 61 点求積、CPU 専用。XLA CPU は複数スレッドを
+  [flexpyirt-tutorials](https://github.com/takuizum/flexpyirt-tutorials) のベンチマークのノートブックで行い（§16.25）、Apple M5 CPU での計測結果は
+  [benchmarks/results/2026-11-21-apple-m5.md](https://github.com/takuizum/flexpyirt-tutorials/blob/main/benchmarks/results/2026-11-21-apple-m5.md) に
+  ある。この 1 環境の計測（$[-6, 6]$ 上の 61 点求積、CPU 専用。XLA CPU は複数スレッドを
   使う場合がある一方、mirt は既定で単一スレッド）の要約:
   - **warm 実行**: 全 6 ケースで mirt 既定より速い（通常 EM で `0.16×–0.60×`、`squarem=True` で
     `0.12×–0.46×`）。`TOL = 1e-4` で $|\Delta \log L| \le 1.5 \times 10^{-3}$。
@@ -416,8 +423,8 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
    候補は、重要度の再重み付けをする固定節点の準モンテカルロ（mirt の `QMCEM` と照合）で、次が適応的求積。**その後（#164）、
    この QMC を 2〜5 因子向けに実装した（§31）。照合の参照は、検証ケースで `QMCEM` が失敗するため、mirt の細かい
    直積格子の EM に変えた（§31.8、V60）。直積格子は $D\le3$ のまま。
-   検討用のコードはパッケージに入れない。生成器は `benchmarks/sparse_grid.py`（R `SparseGrid` との照合は
-   `tests/test_sparse_grid.py`）、以下の表は `benchmarks/sparse_grid_study.py`、KPN 則は
+   検討用のコードはパッケージに入れない。生成器は `studies/sparse_grid.py`（R `SparseGrid` との照合は
+   `tests/test_sparse_grid.py`）、以下の表は `studies/sparse_grid_study.py`、KPN 則は
    `validation/r/sparse_grid_reference.R` から作る。
 
    **構成。** $N(0,1)$ に対する 1 次元則の列 $U^i$（水準 $i\ge1$）から、$D$ 次元・水準 $L$ の Smolyak 則を
@@ -822,10 +829,10 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
 21. **スコアリング API と共通の Core 構成（M4, §8）**: `FitResult.score(data, *, method="EAP", group=None, item_names=None, key=None, n_draws=5)` は `Literal["EAP", "MAP", "ML", "WLE", "PV"]` に対応する。
     EAP（`_core.eap`）の挙動と結果は変更しない。新規スコアリングカーネルは純粋 JAX の Core モジュール `_scoring.py` に置き、EAP と同じくユニークな `(group, pattern)` 圧縮とバケットへのパディング（§4.1）を行い、欠測反応（`y == -1`）をマスクで除外し、データ値に依存しない静的形状で `jit` 実行する。PV 以外に `key` を渡した場合、PV で `key` が未指定または不正な場合、不正な `method` や `n_draws` の場合は `SpecificationError` を送出する。
 22. **MAP スコアリング（`method="MAP"`、M4, §8）**: 回答者の群の推定済み正規潜在分布 $(\mu_g, \sigma_g^2)$ を（求積格子ではなく）**連続**事前分布として $f_{\mathrm{MAP}}(\theta)=\log L(\theta\mid y) - (\theta-\mu_g)^2/(2\sigma_g^2)$ を最大化し、最頻値で $\mathrm{SE}=(-f''_{\mathrm{MAP}}(\hat\theta))^{-1/2}$ を計算する。最適化はユニークパターンに `vmap` した安全装置つき 1 次元 Newton 上昇法（`_newton_1d`、初期値は EAP）で行う: 微分 $f', f''$ はすべて JAX 自動微分から求め、$f''\ge -10^{-12}$（3PL / 4PL の非凹領域など）では勾配上昇方向へフォールバックし、ステップ幅 $2^{-k}\delta$（$k=0..29$、ステップ長上限 `10.0`）を `vmap` で一括評価して目的関数が減少することを防ぐ。全項目欠測の行は $\log L\equiv 0$ となるため連続事前分布の最頻値 $\mu_g$ と標準偏差 $\sigma_g$ を返す（全欠測で事前分布の平均・SD を返す既存の EAP と整合。mirt は全手法で全欠測行を `NA` に落とす点が異なる）。
-23. **ML スコアリング（`method="ML"`、M4, §8）**: 同じ `vmap` 済み安全装置つき 1 次元 Newton（初期値 EAP）で $[-20, 20]$ 上（mirt の既定 `max_theta = 20` に対応）において $f_{\mathrm{ML}}(\theta)=\log L(\theta\mid y)$ を最大化し、観測情報量から $\mathrm{SE}=(-f''_{\mathrm{ML}}(\hat\theta))^{-1/2}$ を求める（mirt 既定の `expected.info = FALSE` に一致）。極端パターンの規約: 全欠測は `(NaN, NaN)`、全観測項目が低 $\theta$ 側の端カテゴリ（$a_j>0$ なら `0`、$a_j<0$ なら `K_j-1`）のときは `(-inf, NaN)`、高 $\theta$ 側の端カテゴリのときは `(+inf, NaN)`。非凹モデル（3PL / 4PL）で全端カテゴリ以外でも有限の内部最大値を持たないパターン（当て推量により低得点パターンで $\log L(\theta)$ が $\theta\to -\infty$ へ単調増加する場合など）も検出し、$|\hat\theta|$ が `±20` の上限に達した・$f''(\hat\theta)\ge 0$・$\mathrm{SE}>30$（`mirt:::ML` の閾値）・$f(\pm 20) > f(\hat\theta)$ のいずれかで `±inf` と SE NaN を返す。`±inf` の符号は、$f(\pm 20) > f(\hat\theta)$ が成り立つときにのみ優越する端点から決め、それ以外は $\operatorname{sign}(\hat\theta)$ に従う（`mirt:::ML` の `Inf * sign(est)` に一致）。特に、3PL の二峰性対数尤度で $-\infty$ の下側漸近線が厳密に凹な内部の局所最頻値を上回る場合、flexpyirt は真の大域上限である `(-inf, NaN)`（本来の最尤推定）を意図的に返すのに対し、mirt 1.46.1 の EAP 出発の局所 `nlm` 探索は内部の局所最頻値で停止するため両者は異なる（`v11_3pl` の 3,790 ユニークパターン中 25 件。この判定により、`nlm` 有限差分 Hessian が `SEest > 30` 判定をすり抜ける境界ケースもあわせて正しく扱える。VALIDATION.ja.md V13 参照）。
+23. **ML スコアリング（`method="ML"`、M4, §8）**: 同じ `vmap` 済み安全装置つき 1 次元 Newton（初期値 EAP。凹でないモデルでは格子からも探索する: 項目 52）で $[-20, 20]$ 上（mirt の既定 `max_theta = 20` に対応）において $f_{\mathrm{ML}}(\theta)=\log L(\theta\mid y)$ を最大化し、観測情報量から $\mathrm{SE}=(-f''_{\mathrm{ML}}(\hat\theta))^{-1/2}$ を求める（mirt 既定の `expected.info = FALSE` に一致）。極端パターンの規約: 全欠測は `(NaN, NaN)`、全観測項目が低 $\theta$ 側の端カテゴリ（$a_j>0$ なら `0`、$a_j<0$ なら `K_j-1`）のときは `(-inf, NaN)`、高 $\theta$ 側の端カテゴリのときは `(+inf, NaN)`。非凹モデル（3PL / 4PL）で全端カテゴリ以外でも有限の内部最大値を持たないパターン（当て推量により低得点パターンで $\log L(\theta)$ が $\theta\to -\infty$ へ単調増加する場合など）も検出し、$|\hat\theta|$ が `±20` の上限に達した・$f''(\hat\theta)\ge 0$・$\mathrm{SE}>30$（`mirt:::ML` の閾値）・$f(\pm 20) > f(\hat\theta)$ のいずれかで `±inf` と SE NaN を返す。`±inf` の符号は、$f(\pm 20) > f(\hat\theta)$ が成り立つときにのみ優越する端点から決め、それ以外は $\operatorname{sign}(\hat\theta)$ に従う（`mirt:::ML` の `Inf * sign(est)` に一致）。特に、3PL の二峰性対数尤度で $-\infty$ の下側漸近線が厳密に凹な内部の局所最頻値を上回る場合、flexpyirt は真の大域上限である `(-inf, NaN)`（本来の最尤推定）を意図的に返すのに対し、mirt 1.46.1 の EAP 出発の局所 `nlm` 探索は内部の局所最頻値で停止するため両者は異なる（`v11_3pl` の 3,790 ユニークパターン中 25 件。この判定により、`nlm` 有限差分 Hessian が `SEest > 30` 判定をすり抜ける境界ケースもあわせて正しく扱える。VALIDATION.ja.md V13 参照）。
 24. **WLE スコアリング（`method="WLE"`、M4, §8）**: Warm (1989) の重み付き最尤推定を、Jeffreys / Firth (1993) の罰則付き対数尤度 $f_{\mathrm{WLE}}(\theta)=\log L(\theta\mid y)+\tfrac{1}{2}\log I(\theta)$ の $[-20, 20]$ 上での最大化として同じ `vmap` 済み安全装置つき 1 次元 Newton（初期値 EAP）で解く。ここで $I(\theta)=\sum_{j:\,y_j\ge 0}\sum_k P_{jk}(\theta)\,(\partial\log P_{jk}/\partial\theta)^2$ は観測項目にわたる Fisher テスト情報量であり、各カーネルの `log_prob` に対する `jax.jacfwd` のみで計算する（手書き微分なし、全項目ファミリーで動作）。停留条件は $\partial\log L/\partial\theta + J(\theta)/(2I(\theta)) = 0$（$J(\theta)=\partial I/\partial\theta$）と恒等的に一致し、2PL・Rasch・GRM・GPCM・PCM・3PL・4PL のすべてで `mirt:::WLE.mirt` と一致する（指数型分布族では $J=\partial I/\partial\theta$ が Warm の $\sum P'P''/P$ と恒等的に一致し、3PL / 4PL / GRM では Firth の Jeffreys 事前分布バイアス補正および mirt と一致する）。極端パターン（全最低・全最高）でも有限の推定値を与え、全欠測パターンは $I(\theta)=0$ のため `(NaN, NaN)` を返す。SE は JAX 自動微分による $(-f''_{\mathrm{WLE}}(\hat\theta))^{-1/2}$ であり、mirt の既定 `fscores(..., method="WLE", full.scores.SE=TRUE)` と一致する（Warm の漸近式 $I(\hat\theta)^{-1/2}$ は mirt の `expected.info=TRUE` に対応し、短いテストや極端パターンで差が出る。VALIDATION.ja.md V13 参照）。
 25. **Plausible values（`method="PV"`、M4, §8）**: 回答者ごとに事後分布 $p(\theta\mid y_i;\mu_{g(i)},\sigma_{g(i)}^2)$ から独立な `n_draws` 個（既定 `5`）の標本を抽出し、`pv1..pvM` 列の DataFrame を返す。求積格子による離散化を避けて連続な標本を得つつ `jit` 内で静的形状・高速動作を保つため、圧縮・バケットへパディングしたユニークパターンごとに推定済みモデルの求積区間 `[quad.lower, quad.upper]` 上の細かい等間隔格子（`501` 点）で事後密度を評価し、台形則で $[0, 1]$ 上の区分線形 CDF を構成したうえで、`jax.random.uniform(key, (N_pad, n_draws))`（回答者数 `N` も 2 のべき乗 `N_pad` へパディングして `N` にスライス）に対し分岐なしの `searchsorted(..., side="right")` 線形補間で逆 CDF 抽出を行う。同じ反応パターンの回答者は事後 CDF を共有しつつ独立な一様乱数を用いるため独立な標本となり、全欠測行は群の事前分布から抽出される。明示的な JAX PRNG の `key`（`jax.random.key` または `jax.random.PRNGKey`、未指定・不正は `SpecificationError`）が必須で、`key` に対して完全に決定的。
-26. **`FitResult` の JSON 入出力 API とバージョン付き形式（M4, API §7）**: `FitResult.to_json(path=None, *, indent=2) -> str` は推定結果を厳格な JSON 文字列に直列化し、`path`（`str` または `os.PathLike`）が指定された場合は UTF-8 ファイルにも書き出す。`FitResult.from_json(source) -> FitResult` はファイルパスまたは JSON 文字列から再推定なしで復元する。素の JSON のみを使い、`pickle` や `eval` は一切使わない。最上位オブジェクトには `"format": "flexpyirt.FitResult"`、`"schema_version"`（§15.46 の命名リファクタから 4、双因子モデル（§17.1）から 5、two-tier モデル（§17.2）から 6、標本ウェイト（§17.4）から 7。それより前の version のファイルも読める）、および書き出した版を記録する `"flexpyirt_version": flexpyirt.__version__` を持たせる。`FitResult` は `_model`・`_quadrature` とあわせて推定設定 `_method: BAEM` も保持し、メタデータ全体が往復保存できるようにする。`from_json` は入口で `check_x64()` を呼ぶ（スコアリングに float64 が必要なため、無効なら `PrecisionError`）。
+26. **`FitResult` の JSON 入出力 API とバージョン付き形式（M4, API §7）**: `FitResult.to_json(path=None, *, indent=2) -> str` は推定結果を厳格な JSON 文字列に直列化し、`path`（`str` または `os.PathLike`）が指定された場合は UTF-8 ファイルにも書き出す。`FitResult.from_json(source) -> FitResult` はファイルパスまたは JSON 文字列から再推定なしで復元する。素の JSON のみを使い、`pickle` や `eval` は一切使わない。最上位オブジェクトには `"format": "flexpyirt.FitResult"`、`"schema_version"`（§15.46 の命名リファクタから 4、双因子モデル（§17.1）から 5、two-tier モデル（§17.2）から 6、標本ウェイト（§17.4）から 7。それより前の version のファイルも読める）、および書き出した版を記録する `"flexpyirt_version": flexpyirt.__version__` を持たせる。`FitResult` は `_model`・`_quadrature` とあわせて推定設定 `_method: BAEM` も保持し、メタデータ全体が往復保存できるようにする。`from_json` は入口で `check_precision()` を呼ぶ（§44 以降はフラグの型で計算し、`PrecisionError` は出さない）。
 27. **厳格な JSON と正確な float64 往復保存（M4）**: 書き出しは `json.dumps(..., allow_nan=False)` で厳格な RFC 8259 JSON のみを出力し、読み込みは `json.loads` に `parse_constant` を渡して生の `NaN`/`Infinity` リテラルを `SpecificationError` で拒否する。有限な IEEE-754 float64 値は通常の JSON 数値（Python の `repr` 厳密な最短 10 進表現）として書き出し、`-0.0` を含むすべての有限 float64 をビット単位で正確に往復保存する。浮動小数点型のフィールド（無制約の `lower`/`upper`、固定または未計算の `se`、非正定値の `vcov` など）に現れる非有限値（`NaN`, `+Inf`, `-Inf`）は明示的に文字列 `"NaN"`, `"Infinity"`, `"-Infinity"` として符号化する。これらを浮動小数点へ復号するのはスキーマ上 float 型のスロットのみであるため、項目名や群名などの文字列フィールドとは衝突しない。
 28. **明示的レジストリと完全な状態保存（M4）**: 項目モデル（`"2PL"`, `"Rasch"`, `"3PL"`, `"4PL"`, `"GRM"`, `"GPCM"`, `"PCM"`、多値モデルでは `n_categories` を含む）、潜在分布（`"Normal"`）、事前分布（`"NormalPrior"`, `"LogNormalPrior"`, `"BetaPrior"`）、求積（`"equispaced"`）、推定手法（`"BAEM"`）は `_json.py` の明示的な名前レジストリで（逆）直列化する。未知の `format` タグ・スキーマ版・レジストリ名・不正な JSON・整合しない表や行列形状は明確なメッセージつきで `SpecificationError` を送出する。完全な `Model` 仕様（項目名と順序、項目モデル、`fixed`, `latent`, `groups`, `equal`, `priors`）と、`estimate`・`se` を含む検証済み `ParameterTable`（ユーザーによる `table=` 編集もそのまま保持）、`vcov`、`loglik`/`log_posterior`、収束情報と `history`、`quadrature`、`method`、`se_method`、`n_obs` をすべて保存する。`_eta` は `parameters` の検証済み自由行から直接復元し（`free_id` が `0..n_free-1` に連続であること、共有 `free_id` の `estimate` が一致すること、`vcov` 形状が整合することを検証）、推定値の重複を持たせない。復元後の `FitResult` はすべての公開属性・`items`・`latent`・`summary()`・`_repr_html_()`・`aic`/`bic`・全 5 手法の `score()` で完全に同一の結果を返す。
 29. **確認的 2–3 次元 MIRT の仕様とカーネル（M4, §4.9, §6）**:
@@ -1078,7 +1085,7 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
     - **適用範囲。** `FourPLKernel` の項目の、項目ごとの M-step だけ。項目間で結ばれた項目（§16.1）とほかの
       項目モデルは通常の目的関数のまま。2 つの補完は 1 つの完全データモデルにまとまるので、混在しても EM は
       単調。`m_step_scale` と `squarem` はこれまでどおり使える。
-    - **速さ（benchmarks/results/2026-11-28-emm-3pl.md）。** 欠測変数が増えるので、EM の収束率が 1 に近づく。
+    - **速さ（studies/results/2026-11-28-emm-3pl.md）。** 欠測変数が増えるので、EM の収束率が 1 に近づく。
       `"joint"` と比べて、SQUAREM の有無にかかわらず反復回数は 4〜60 倍、実行時間は 3〜40 倍になった。同じ `tol`
       では最大値から遠い点で止まる。小標本の 3PL の複製シミュレーション（$N\in\{500,1000\}$、$J\in\{10,20\}$）でも、
       `"joint"` より多く収束することはなかった。Zheng et al. (2018) が報告する安定性は MMLE/EM のソフトウェアと
@@ -1216,6 +1223,114 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
     ループも M-step を 1 つトレースする）。Anderson（新しい側のみ）の warm は 2PL 5000×40、3PL、GRM、2 群、$G=10$、
     $G=50$ で 0.043 / 0.058 / 0.040 / 0.048 / 0.066 / 0.183 s、SQUAREM は 0.060 / 0.083 / 0.055 / 0.074 / 0.102 / 0.519 s。
 
+51. **項目名は `str` に限る（#285）**: 項目名はデータの列、`fix`・`equal_across_groups` の選択、パラメタ表、JSON の
+    すべてで文字列として完全一致で照合するので、`str` 以外のラベルは `str()` で変換せずエラーにする。#285 までは
+    `Model.uniform(items=df.columns)` が整数の列を `"33"`、`"4"`、… に変換する一方、`fit` は元の DataFrame をその文字列で
+    参照して素の `KeyError` で落ちていた。データ側の列名も変換すると `1` と `"1"` が同じ項目になってしまう。
+    `_names.require_str_names` が `Model.__post_init__`、`Model.uniform`、`Model.from_items`、`Model.fix_from` の
+    バンクの `item` 列、および `fit` ほか `coerce_responses` を共有する入口での応答 DataFrame の列名と `item_names=` で
+    `SpecificationError` を投げる（該当するラベルと型、`df.rename(columns=str)` などの変換方法を示す）。`numpy.str_` は
+    `str` のサブクラスなので通る。保存済みの結果は常に `str` の名前を持っていたので、JSON スキーマは変わらない。
+52. **1 次元の ML・MAP・WLE スコアリングの大域探索（#287）**: EAP から始める `_newton_1d` は、EAP のある谷（吸引域）の
+    局所最大しか見つけない。3PL / 4PL の項目、テストレット、カスタム項目では目的関数に局所最大が複数あり得て、
+    見つけたものが最も高いとは限らない。監査の例: 傾き (3, 1)、切片 (−6, −2)、当て推量 0.2、パターン (1, 0)。
+    $L=0.8(0.2+x^3)/((1+x^3)(1+x))$、$x=e^{\theta-2}$ は $-\infty$ で 0.16 に近づき、最大値 0.262127 を
+    $\hat\theta=2.346365$（SE 0.837843）でとる。EAP からの探索は平坦部で終わり、ML は $-\infty$ を返していた。
+    - **探索**（`_global_newton_1d`）。EAP からの探索のあと、$[-20,20]$ の等間隔の格子（両端を除く）で目的関数を
+      評価する。格子上の最大値が見つけた最大より $10^{-9}$ を超えて高ければ、その格子点から 2 回目の探索をして、
+      高い方の結果を採る。そうでなければ 2 回目の探索は見つけた最大から始まり 1 反復で止まるので、`vmap` のもとでの
+      通常の費用は格子と 1 反復である。そのあと項目 23 の規則（上限、SE > 30、端点）をこれまでどおり結果に当てるので、
+      どの有限の最大よりも高い平坦部は今も $\pm\infty$ になる。
+    - **格子の大きさ**（`start_grid_size`）。項目の対数尤度は $\theta$ の幅 $1/|a_j|$ 程度で変わるので、間隔を
+      $0.5/\max_j|a_j|$ 以下にする: 161、321、641、1281 点のうちそれを満たす最小のもの（傾きが 16 を超えると 1281）。
+      大きさは `jit` の外で推定値から計算し、静的な引数として渡す（コンパイルされる変種は最大 4 つ）。EAP からの
+      探索は必ず残す。
+    - **急な項目**（`steep_item_count`、#297）。傾きが 16 を超えると、最も細かい格子（0.03125）でも $0.5/|a_j|$ より
+      粗く、そのような項目のそばの最大を見逃していた: 上の例を $\theta'=2.015625+(\theta-2)/k$ で圧縮したもの
+      （傾き $(3k,k)$、尤度は同じ）は、$k=100$ から $-\infty$ を返した。2PL / 3PL / 4PL の項目は
+      $z_j=a_j\theta+d_j$ を通してだけ $\theta$ に依存するので、同じ間隔を項目の位置のまわりにだけ保つ:
+      観測された $|a_j|>16$ の項目ごとに、開始点 $\theta=(z-d_j)/a_j$、$z=-20,-19.5,\dots,20$ の 81 点を
+      $[-20,20]$ に切り詰めて、格子と一緒に評価する。開始点の幅は $1/|a_j|$ で縮むので、傾きが大きすぎて届かないことは
+      ない。範囲を遷移の幅（$|z_j|\lesssim8$）より広くとるのは意図したものである: 最大は急な項目の平らな側にも
+      あり得て、そこでは項目の $e^{-|z_j|}$ がほかの項目の小さな傾きと釣り合う（実測: 傾き 631 の項目の位置から
+      17 ロジット離れた、裾より $7\times10^{-6}$ だけ高い最大を、$|z|\le8$ では見逃した）。急な項目の数（族と群に
+      わたる最大）は静的な引数である: 各パターンは、その群で最も急な項目について、その数だけ 81 点のブロックを持つ。
+      そこまで急な項目がなければ 0 なので、通常のモデルのカーネルは以前と同じである（ブロックを全項目の数で確保すると、
+      20 項目・5000 パターンで 2.4 GB を使った）。
+      項目の遷移点を開始点にする考え方は、M. T. Eser による #292 のレビューによる。そのレビューの Python 側の
+      区間探索（解析的な上界による分枝限定、2 値項目の ML のみ）は採らなかった: 3PL・20 項目・5000 人で同じ得点を
+      26.1 s（こちらは 3.4 s）で返し、`jit` の外で動き、3 つの目的関数のうち 1 つにしか使えない。
+    - **得点への影響**（3PL・20 項目のうち 5 項目の傾きが 40–900、シミュレーションした回答者。追加の開始点の
+      有無で得点を比べる）。5000 行のうち、ML は 5 行、MAP は 6 行が変わった。1500 行の標本では、変わった行は
+      すべて目的関数が高くなった（ML 2 行、MAP 1 行、WLE 631 行。低くなった行はない）。WLE は多くの行で変わり、
+      新しい WLE の得点はどれも急な項目の位置から 0.02 以内にある: $\tfrac12\log I(\theta)$ はそこに高さ約
+      $\log(|a_j|/2)$、幅 $1/|a_j|$ の山を持ち、格子はそれをまたいでいた。これは定義どおりの WLE の目的関数の最大で
+      あり、そのような項目のそばでは WLE が役に立つ推定量でないことを示している。傾きが 16 を超える項目のない
+      モデルの得点は以前と同じである。時間（warm、5000 人）: 急な項目 1 つで ML 3.2 → 2.4 s、MAP 0.89 → 0.85 s、
+      WLE 3.9 → 2.6 s。5 つで ML 1.8 → 2.0 s、MAP 0.96 → 0.94 s、WLE 2.7 → 2.9 s（差は 1 回ずつの計測の誤差の範囲）。
+      メモリは 1281 点の格子が大半を占め、この場合で約 5 GB。
+    - **急な項目の開始点の限界。** 開始点を置くのは 2 値のカーネルだけで、傾きが 16 を超える多値項目は今も格子に
+      頼る。どの急な項目からも 20 ロジットより離れた、格子より狭い最大は探さない。すでに見つけた値を $10^{-9}$ 未満しか
+      上回らない最大も探さない。2 つの急な項目の間で機械精度まで平らな尤度には使える曲率がなく、項目 23 の規則
+      （SE > 30）が $\pm\infty$ として報告する。これは規約であって、最大の見逃しではない。
+    - **どの目的関数に使うか。** ML と MAP は、すべての項目が 2PL / Rasch、段階反応、（一般化）部分採点、名義の
+      いずれかで、テストレットがないときは格子を省く: どの $\log P_{jk}(\theta)$ も凹で、目的関数も凹である
+      （`_concave_in_theta`、`jit` の中では Python の値）。WLE は常に格子を使う: $\tfrac12\log I(\theta)$ は 2PL でも
+      凹でなく（離れた 2 つの項目群は 2 つの山を作る）、3 項目の 3PL のあるパターンでは EAP からの探索が実際に
+      低い局所最大で止まった。
+    - **多次元のスコアリング。** 項目 53。
+    - **費用**（warm、CPU、各 1 回）: 3PL・20 項目・5000 人で ML 5.8 → 7.0 s、MAP 0.49 → 0.63 s、WLE 2.0 → 2.5 s。
+      2PL・40 項目・20000 人で ML と MAP は変わらず（格子なし）、WLE 5.6 → 13.7 s。
+    - **テスト**（`tests/test_m4_scoring.py`）: 監査の例を、その mirt の値と閉じた式の最大化と比べる。3 項目の
+      3PL 3 つ（1 つは傾き 12、1 つは傾き 148・28.5・613）のすべてのパターンを、各目的関数の 400001 点の格子上の
+      最大と比べる。圧縮した例を $k=1,10,100,1000$ で閉じた式と比べる。テストの外では、傾きが最大 3900 の
+      3 項目の 3PL 100 個の 600 パターンについて、ML と MAP を各項目のまわりで細かくした参照と比べた: 見逃しは 0 件
+      （急な項目の開始点なしでは 7 件）。ML の 75 パターンは SE > 30 まで平らで、無限大として報告される。
+
+53. **多次元の ML・MAP・WLE スコアリングの大域探索（#294）**: 項目 52 を `_newton_nd`（項目 39、41）に広げる。EAP からの探索は
+    実際に低い局所最大で止まった: 2 因子の 3PL 4 項目（傾き (0.5, 0)、(0, 0.48)、(1.64, 1.13)、(0, 0.68)、切片
+    −2.87、1.65、−0.49、−1.32、当て推量 0.24、0.29、0.23、0.13）、パターン (1, 0, 0, 1)。WLE の目的関数は、EAP から
+    見つけた点 (−0.488, 0.572) で −7.1925、最大の点 (7.782, −11.493) で −5.9264 である。
+    - **凹な目的関数。** 2PL / Rasch、段階反応、（一般化）部分採点、名義の項目では、どの $\log P_{jk}$ も線形予測子
+      $\mathbf a_j^\top\boldsymbol\theta+d$ の凹関数（log-sigmoid、切片が順序づけられた 2 つの sigmoid の差の対数、
+      log-softmax）なので、$D$ がいくつでもベクトル $\boldsymbol\theta$ について凹である。テストレットがなければ
+      対数尤度は凹で、MAP の目的関数も凹である（多変量正規の対数密度は凹）。こうしたモデルの ML と MAP は EAP からの
+      1 回の探索のままで、これまでとビット単位で同じ値を返す（`_concave_in_theta`。カーネルの型だけを見る
+      `concave_kernels` の上に作り直した）。
+    - **探索**（`_global_newton_nd`）。それ以外では、EAP からの探索のあと、開始点の集合で目的関数を評価する。
+      そこでの最大値が見つけた最大より $10^{-9}$ を超えて高ければ、その点から 2 回目の `_newton_nd` を走らせ、
+      高い方の結果を採る（項目 52 と同じ）。WLE は常にこうする: $\tfrac12\log\det\mathbf I(\boldsymbol\theta)$ は
+      凹でない。
+    - **開始点**（`start_nodes`）。項目 52 の格子と同じ細かさは $D$ 次元では払えない（パターンごとに $161^D$ 点）ので、
+      開始点には推定の求積ノードを使う: 既定では $[-6,6]^D$ 上の $31^2$ または $15^3$ の直積ノード、あるいは QMC の
+      ノード。4096 を超えるノードは、ノードの順に等間隔に 4096 個へ間引く。MAP はノードをそのまま使う（最大は
+      事前分布に質量があるところにある）。ML と WLE は事前分布がなく $|\theta_m|<20$ で探索するが、ノードはそこを
+      埋めないので、同じノードを原点のまわりに最大の座標が 19.5 になるまで拡大したものも使う（$31^2$ ノードで間隔
+      1.3、$15^3$ で 2.8）: 開始点は 2 倍になる。上の例の最大は $[-6,6]^2$ の外にある。目的関数は開始点で直接評価する
+      （探索が最大化するのと同じ関数なので、テストレットと潜在回帰に追加の処理は要らない）。パターンごとの
+      $(S, J, K)$ の配列を抑えるため、パターンは 64 個ずつ処理する（`lax.map`）。
+    - **発散する次元。** 項目 41 の規則（上限、SE > 30）は、これまでどおり結果に当てる。変わるのは、どの点に当てるか
+      である: 3PL / 4PL の項目では、一部のパターンの尤度は、どの有限の局所最大よりも、上限へ向かう当て推量の平坦部で
+      高い。拡大した開始点がそれを見つけるので、ML はこれまで EAP のそばの有限の局所最大を返していたところで、発散する
+      次元に $\pm\infty$ を返す。これは項目 52 と項目 23 が $D=1$ ですでに採っている約束（端点が最大を上回れば
+      $\pm\infty$）と同じである。シミュレーションデータ（3PL、標準正規の特性、相関 0.3）では、$D=2$・20 項目・
+      2000 人で ML のスコア 34 個が変わり（5 個はより高い有限の最大へ、27 個は有限からある次元の無限大へ、2 個は
+      無限大になる次元が変わる）、WLE は 1 個、MAP は 0 個。$D=3$・18 項目・1000 人で ML は 53 個（2、49、2）、WLE は
+      3 個、MAP は 0 個。目的関数の値が下がったものはない。発散する次元のあるパターンの有限の座標は、今も探索が
+      上限の近くで止まった点であり、その辺に沿った最大ではない。
+    - **適応 QMC の推定**（`_adaptive._point_scores`）。各行の適応ノードは 1 つのモードを囲むので使わない。開始点は、
+      推定の求積の標準点を行の群の潜在分布のもとに置いたもの $\boldsymbol\mu_g+\mathbf L_g\mathbf z_q$（固定 QMC の
+      ノードに当たる）で、規則は同じである。
+    - **対象外。** 開始点は粗く、$D\ge4$（QMC）ではまばらである: 吸引域に開始点が 1 つもない最大は今も見逃す。
+      bifactor と two-tier のモデルには MAP / ML / WLE のスコアリングがない（§17.1）ので、何も変わらない。
+    - **費用**（warm、CPU、各 1 回。前 → 後）。3PL・$D=2$・20 項目・2000 人: MAP 0.21 → 0.45 s、ML 1.96 → 2.71 s、
+      WLE 3.63 → 3.08 s（コンパイル: 3.4 → 6.5、4.0 → 6.8、10.0 → 13.1 s）。同じ大きさの 2PL: MAP と ML は変わらず、
+      WLE 0.85 → 1.71 s。3PL・$D=3$・18 項目・1000 人: MAP 0.12 → 0.50 s、ML 1.23 → 2.66 s、WLE 1.13 → 6.18 s。
+    - **テスト**（`tests/test_m4_scoring_multidim.py`）: 4 項目の 2 次元 3PL 3 つのすべてのパターンを、$[-20,20]^2$ の
+      $401\times401$ の格子上の各目的関数の最大と比べる。上の例を 2 回目の開始点のあり・なしで比べる。山が 2 つの
+      関数での補助関数。2PL / 段階反応のモデルは ML と MAP で 2 回目の開始点を呼ばない。適応推定の点スコアラーを
+      上の例で確かめる。
+
 ## 16. 実装上の決定（M5）
 1. **項目をまたぐ等値制約（`Model.equal_across_items`、`free_id` の共有）**:
    `Model.equal_across_items(*, items, params)` は、選んだ項目（2 つ以上）の `params` の各パラメタを各群の中で等値にする。
@@ -1244,7 +1359,7 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
    `FitResult.dif(data, *, group, items, params=None, scheme="add", p_adjust="holm", item_names=None)` は、推定済みの多母集団モデルの
    群間で `items` の各項目の特異項目機能（DIF）を検定する（Thissen, Steinberg & Wainer, 1993。mirt の `DIF()` に相当）。
    `scheme="add"` では推定済みモデルを基準とし、各項目の `params`（既定: その項目の全パラメタ）を群間で等値にする。
-   `scheme="drop"` では逆に群ごとに自由にする（群ごとに別の `free_id`）。変更したモデルを同じ `BAEM` 設定・求積で
+   `scheme="drop"` では逆に群ごとに自由にする（群ごとに別の `free_id`。これらのパラメタにほかの等値制約があるときは項目 26）。変更したモデルを同じ `BAEM` 設定・求積で
    基準の推定値から推定し直し、$X^2=2(\ell_{\text{free}}-\ell_{\text{constrained}})$、$df=|k_{\text{base}}-k_{\text{new}}|$
    から $p=P(\chi^2_{df}>X^2)$ を求める。結果は項目ごとに 1 行で、`item`、`converged`、AIC・SABIC
    （$-2\ell+k\log((N+2)/24)$）・HQ（$-2\ell+2k\log\log N$）・BIC の差（項目を自由にしたモデル − 制約したモデル。mirt と同じ符号で、負なら DIF を支持）、`x2`、`df`、
@@ -2055,6 +2170,51 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
     それぞれのリポジトリに移した。flexpyequate は開発用の依存（`dev` グループ、`flexpyequate>=0.1,<0.2`、
     PyPI から）に残す。`tests/test_equating.py` が等パーセンタイルのカーネルをそれと照合するためである。
     実行時の依存ではない。
+
+25. **ベンチマークは flexpyirt-tutorials に、設計の検討用スクリプトは `studies/` に置く（2026-12-13 決定）**:
+    ほかのソフトウェアやデバイス間の速さの比較を、このリポジトリから
+    [flexpyirt-tutorials](https://github.com/takuizum/flexpyirt-tutorials) に移す。
+
+    **移したもの。** ベンチマークのスクリプト（`benchmarks/data.py`、`run_flexpyirt.py`、`run_mirt.R`、
+    `report.py`、`run_batched.py`、`libraries/`、`mhrm.py`、`mhrm_mirt.R`、`colab/`）は、Google Colab で
+    動く 4 つのノートブック（英語と日本語）に置き換える。`perf_cpu`（CPU での R mirt との比較、多数の群、
+    まとめての推定）、`perf_gpu`（同じマシンの CPU と GPU）、`perf_libraries`（ほかの IRT ライブラリ）、
+    `perf_mhrm`（MH-RM の mirt との比較）。記録済みの結果（`benchmarks/results/`）はそのまま移し、
+    ドキュメントサイトの性能と比較のページはそちらにリンクする。
+
+    **理由。** ベンチマークは内部に触れる必要がなく、開発者だけでなく利用者も走らせる（借りた GPU で
+    走らせるのがいちばん役に立つ）。また、R のパッケージやほかの Python の IRT ライブラリの手順を
+    このリポジトリに持ち込んでいた。ノートブックはチュートリアルと同じく PyPI の flexpyirt を入れるので、
+    利用者が実際に使うものを測ることになる。代わりに、未リリースの変更のベンチマークは、開発版を
+    入れて（`uv run --with "flexpyirt @ git+...@<branch>"`）そちらで走らせる。
+
+    **残すもの。** この文書に記録した決定の根拠で、非公開モジュールやテスト用のデータを使うスクリプト:
+    `studies/sparse_grid.py`、`sparse_grid_study.py`、`sparse_grid_mirt.R`（§12）、`studies/emm_3pl.py`
+    （§15.49。結果は `studies/results/`）、`studies/adaptive_qmc_study.py`（§41.11）、
+    `studies/gibbs_mixing.py`（§43）。パッケージには含めない。`tests/test_sparse_grid.py` が疎格子の
+    生成器を R `SparseGrid` と照合する。GPU での実行方法はサイトの性能のページに書く。
+
+    **これより前の項目。** この文書で `benchmarks/run_flexpyirt.py` や `benchmarks/run_batched.py` を
+    挙げている計測は、その時点のスクリプトで行った。これらを含む最後のコミットは `develop` の
+    `bc3862e`。
+26. **DIF 検定は同値類をまるごと変える（#288）**: `free_id` は同値類で、`_dif.set_shared` は検定する行だけを
+    付け替えていた。モデルが検定する行をそれ以外の行と等値にしていると（`equal_across_items`、または手で編集した表）、
+    その付け替えが等値を外し、尤度比検定の 2 つのモデルが入れ子でなくなった。監査の例: 群 A、B、C の Rasch 項目
+    $i,j$ で、$j$ は A と B で固定、$j_C$ は $i_C$ と等値。$i$ の `scheme="add"` は $j_C$ が自由な 2 パラメタの
+    「帰無」モデルを作った（LR 10.43617、自由度 1）。
+    - **`add`。** パラメタごとに、検定する行の同値類を 1 つに併合する。等値は推移的なので、例の帰無仮説は
+      $i_A=i_B=i_C=j_C$: 1 パラメタ、LR 14.429285、自由度 2（$p=0.000736$。対数尤度は −33.71966636 と
+      −40.93430897 で、監査の R の計算と、帰無モデルを直接推定した結果に一致）。
+    - **`drop`。** 検定する行の同値類を、それぞれ群ごとに分ける: 同じ群の行は等値のまま（群の中の項目間の等値は
+      残す）で、その類に群をまたぐ等値は残らない。`add` の鏡像で、例の 1 パラメタのモデルからは 3 パラメタの
+      モデルに戻る。その帰結: どの群でも項目どうしが等値なら、1 つを群間で自由にすると全部が自由になる。
+    - **境界。** `add` が併合する行は同じ境界を持たなければならない。違えば `SpecificationError`（黙って共通部分を
+      取らない。コンパイルも境界の違う類を拒む、§16.1）。事前分布は関係しない（`dif()` は MAP 推定を拒む）。
+    - **自由度と情報量規準**は 2 つの推定のパラメタ数から決まるので、そのまま正しくなる。
+    - **Wald。** `wald_statistic` は検定する行の異なる類のあいだの対比を作る。同じ仮説なので（例では自由度 2）、
+      変更なし。
+    - **`dif_screen()`** は項目間の等値のない完全不変の表を自分で作るので、結果は変わらない。通常のアンカーの
+      設計（項目が群間で自分自身とだけ等値）も変わらない。
 
 ## 17. 実装上の決定（M7）
 
@@ -3167,7 +3327,7 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
    数個を超えることはまれ。
 8. **照合.** 回帰: 小さな $G$ でブロック化した経路と平坦な経路が $10^{-10}$ で一致すること（推定値、対数尤度、
    Oakes と Hessian の SE、EAP）。V55: 不変なアンカー項目を持つ $G=10$ 群の 2PL を mirt `multipleGroup`
-   と照合（VALIDATION.md）。`benchmarks/` で $G=10,50,200$ のベンチマーク（コンパイル時間、ウォーム時間、
+   と照合（VALIDATION.md）。$G=10,50,200$ のベンチマーク（flexpyirt-tutorials、§16.25）で（コンパイル時間、ウォーム時間、
    ピークメモリ）を mirt と比べる。
 9. **不変な項目は 1 回だけ評価する（#153）.** パラメタが全群で同じ項目（各パラメタを全群が同じ局所スロットに
    対応させ、固定パラメタは同じ値。アンカー項目と完全に不変な項目）は `FamilyBlock.invariant` で印を付ける
@@ -3620,7 +3780,7 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 1. **問題。** EM、DIF の再推定、モデルに基づく平行分析の反復は数分かかることがあり、終わるまで何も表示されなかった。
    EM は全体が `lax.while_loop` の中で走る（§4.6）ので、Python のループから反復を報告できない。
 2. **決定: キーワード引数 `progress: bool = False`** を `fit()`、`dif()`、`dif_screen()`、
-   `model_parallel_analysis()`、`dimensionality()` に足す。`BAEM` のフィールドにはしない。表示だけを変えて推定値は変えず、
+   `model_parallel_analysis()`、`dimensionality()`、`m2()`、`item_fit()`、`person_fit()`、`bootstrap()`、`jsi()`、`screen_common_items()` に足す。`BAEM` のフィールドにはしない。表示だけを変えて推定値は変えず、
    `BAEM` は結果と JSON に保存されるため。出力先は `sys.stderr`（書き込むたびに参照するので、pytest の `capsys` や
    Jupyter のストリーム捕捉でも見える）。処理ごとに 1 行の状態表示を `\r` で上書きし、最後に要約行で終える。
    更新は 0.1 秒に 1 回に間引き、最後の状態は必ず書く。依存は増やさない（tqdm は使わない）。
@@ -3638,7 +3798,12 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
    ラウンドと、まとめてまたは 1 つずつ推定する推定の番号（と項目）を表示する。`model_parallel_analysis()` は反復の回数、
    `dimensionality()` は実行中の診断名を表示し、`progress` を `model_parallel_analysis()` に渡す。
    内側の `fit()` は `progress=False` で呼ぶので、同時に 1 つの処理だけが行を使う。
-5. **テスト。** `tests/test_progress.py`: 進捗の有無で推定値が同じこと、状態行と要約行が出ること（通常の EM、SQUAREM、
+5. **1 回で終わる計算。** `m2()`、`item_fit()`、`person_fit()` には数えるループがないので、行には段階を表示する。`m2()` は周辺とヤコビ行列、
+   群ごとの周辺の共分散、2 次形式、帰無モデル。`item_fit()` は期待表、続いて S-X2 を項目（と群）ごとに、最後に infit / outfit の
+   ための推定。`person_fit()` は推定、続いて統計量。`bootstrap()` は段階（各複製の作成かシミュレーション、まとめて・1 つずつの推定、
+   `statistic` の評価）と反復の数、`jsi()` は除く項目、`screen_common_items()` は除外の段階と残った項目数を表示する。
+   `bootstrap()` は表示行の中で本体 `_bootstrap_impl` を呼ぶので、出す警告のスタックレベルが 1 つ深くなる。`_m2.m2_statistic` は表示行を受け取る（`None` なら何も表示しない）。
+6. **テスト。** `tests/test_progress.py`: 進捗の有無で推定値が同じこと、状態行と要約行が出ること（通常の EM、SQUAREM、
    EH の SQUAREM、DIF、平行分析）、表示器なしのコールバックが何もしないこと。
 
 ## 34. 潜在回帰（#179）
@@ -4070,9 +4235,11 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
    Chalmers, Pek & Liu, 2017。mirt の `PLCI.mirt`）。
    - **プロファイル。** $\{v:2[\ell(\hat\eta)-\ell_p(v)]\le\chi^2_{1,\text{level}}\}$。事前分布があれば対数事後。
      $\ell_p(v)$ はパラメタを $v$ に固定して推定し直す。その `free_id` の行を固定にし、後の id を詰め直すので
-     （`_fixed_table`）、等値制約では共有するすべての行が固定される。
-   - **推定し直し。** 推定値から、推定結果の `BAEM` を `tol = 1e-9` にして（`float32` のウォームアップなし）始める。
-     最大値もまず推定値からこの許容誤差で推定し直す。
+     （`_fixed_table`）、等値制約では共有するすべての行が固定される。固定したパラメタ自身の $v$ での対数事前分布は
+     足し戻す（項目 9）。
+   - **推定し直し。** 推定値から、推定結果の `BAEM` を `tol = 1e-9`、反復数を 2000 以上にして（`float32` の
+     ウォームアップなし）始める。最大値もまず推定値からこの許容誤差で推定し直す。推定し直しは収束しなければ
+     ならない（項目 9）。
    - **探索**（`_end_point`）。推定値から Wald の半幅の半分 $\tfrac12\sqrt{\chi^2}\,\mathrm{SE}$ の歩幅で離れていき
      （8 歩のあとは倍々）、逸脱度がはじめて切断点に達した点まで進む。そのうえで最後の 1 歩の中を Brent 法
      （`xtol = 1e-7`）で解く。
@@ -4117,6 +4284,40 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
      R で書いた対数尤度の numDeriv による個人スコアとウェイト付き対数尤度のヘッセ行列、端点は尺度調整した逸脱度の
      `uniroot`。デザイン効果（1.54〜6.40）は相対 $1.6\times10^{-7}$ 以内、端点は $4.3\times10^{-8}$ 以内、§38.8 の
      スコア統計量は $1.1\times10^{-7}$ 以内。
+
+9. **プロファイルするパラメタの事前分布と、収束しない推定し直し（#286、#289）。**
+   - **事前分布。** パラメタを固定すると、その座標が事前分布ごと制約付きの問題から外れる。そのため制約付きの
+     対数事後に $\log\pi_k(v)$ がなく、プロファイルするパラメタの事前分布は区間に効いていなかった。これを
+     `free_id` ごとに 1 回足し戻す（共有パラメタの事前分布は 1 つ）。評価は制約なしの問題の事前分布の符号を使った
+     `eval_log_prior` で、つまり制約なしの対数事後がそれを持つ $\boldsymbol\eta$ の座標で行う。最大値との比較
+     （項目 5）も同じ和を使う。ウェイトがあってもこの項は尺度調整しない: プロファイルする関数 $\ell_w+\log\pi$ の
+     一部で、$\delta_k$ が掛かるのは切断点だけである（項目 8）。
+   - **確認。** 傾き 1 の 2 項目、各パターン 3 件、一方の切片に SD $1/\sqrt{2\pi}$ の正規事前分布（対数密度
+     $-\pi v^2$）: 端点 ±0.679053（監査の R の計算）。事前分布がなければ ±1.384804 で、以前はこちらを返していた。
+   - **収束**（`_converged_em`、#296）。最大の手前で止まった推定し直しは対数事後が低すぎる。制約付きの推定し直しなら
+     逸脱度が大きくなり、区間が狭くなる。推定し直しは `max_iter = max(推定結果の値, 2000)` で走らせ、受け入れられない
+     実行は止まった点から続ける（4 回まで）。次のすべてを満たす実行を受け入れる。
+     - **有限で、下がらない。** 対数事後とパラメタが有限で、対数事後が実行の中でも、続ける前の実行からも、
+       $64\,\varepsilon(1+|f|)$（丸め）を超えて下がらない。満たさなければ、その推定し直しはすぐに失敗とする。
+     - **射影スコア。** 箱 $l\le\eta\le u$ の上で $f=\ell+\log\pi$ が最大になる点では、スコア $g=\nabla f$ は
+       境界の内側のパラメタで 0、下限で $\le0$、上限で $\ge0$ である（Karush–Kuhn–Tucker 条件。Bertsekas, 1982）
+       。$s_i=1+|\eta_i|$、$x_i=\eta_i/s_i$、$v_i=s_ig_i/N$（$N$ は（ウェイト付きの）度数の合計）として、
+       残差 $r_i=\operatorname{clip}(x_i+v_i,\,l_i/s_i,\,u_i/s_i)-x_i$ はこの条件のもとでちょうど 0 になる。
+       $\max_i|r_i|\le10^{-6}$ を求める（`_projected_score`。$g$ は `jax.grad`）。$N$ で割ると 1 観測あたりのスコアに
+       なるので、条件はウェイトの尺度によらない。この許容値は数値上の方針で、EM の許容誤差とは別である。
+     - **`tol` か、続きの実行。** 実行が `tol` を満たすか、前の実行の続きである。境界上の最大へ這い寄る EM
+       （項目 5）は `tol` を満たさないが、続きの実行は射影スコアが消える点に着く（項目 5 の Rasch の分散:
+       受け入れられ、端点は小数 6 桁まで同じ）。
+   - **これが置き換えたもの。** #292 は、続きの 1 回分で逸脱度が $10^{-4}$ 未満しか上がらない実行を受け入れていた。
+     これは対数事後が下がった実行も受け入れ、非有限の値を見ず、目的関数が上がらなくなったことを最大の証拠と
+     していた（M. T. Eser による #292 のレビュー。この修正はそのパッチに従う）。
+   - **限界。** 射影スコアは 1 階の必要条件で、鞍点、最大でないごく平らな点、ほかのパラメタについての別の
+     局所最大を除外しない。尺度 $s_i$ はパラメタ化に依存する。
+   - **失敗。** 制約付きの推定し直しがそれでも受け入れられなければ、その端は NaN で、パラメタと端を名指しした
+     `ConvergenceWarning` を出す（最大値を上回る推定し直しと同じ扱い）。最大値の推定し直しが受け入れられなければ、
+     すべての区間が NaN で、警告は 1 つ。例外は投げない: ほかのパラメタの区間は返す。
+   - **確認。** 同じ 2 項目で傾き 3、`tol = 1e-10`、`max_iter = 1`: 推定は対称性から最大にあるが、推定し直しは
+     そうでない。以前は ±2.275757 を返した（そこでの逸脱度は 3.60）。今は ±2.350978 で、監査の R の値。
 
 ## 38. Lagrange 乗数（スコア）検定（#183）
 
@@ -4514,7 +4715,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - **リンク（`link`）。** `"normal"`（2 変量正規、$\delta=\rho\in(-1,1)$）、`"frank"`（$0<\delta\le50$）、`"gumbel"` と
   `"survival_gumbel"`（$1\le\delta\le50$）。2 変量正規は $\Phi\big((\tau_k-\rho\theta)/\sqrt{1-\rho^2}\big)$ で、正規
   オージャイブの GRM と同じ（単体テストで確かめる）。Gumbel は上側（高いカテゴリと高い $\theta$）、生存 Gumbel は下側の
-  裾に依存が集まる。$t_\nu$ と BB 族は後。
+  裾に依存が集まる。`"t"`（2 変量 $t_\nu$、$\delta=\rho\in(-1,1)$、$\nu$ は利用者が `nu` で固定）は下に書く。BB 族は後。
 - **数値計算。** 下側 $\log C_{1|2}$ と上側 $\log(1-C_{1|2})$ を両方返し、中間のカテゴリは小さい方の裾の差で計算する。
   Frank は分母を同符号の 3 項の和に書き直して桁落ちを避ける（$D=e_1e^{-\delta}+e_1g_v+g_ue_v$、
   $e_x=e^{-\delta x}-1$、$g_x=e^{-\delta x}-e^{-\delta}$）。Gumbel は対数で $-y\,\mathrm{expm1}(t/\delta)-(1-1/\delta)t$（$t=\log(1+(x/y)^\delta)$、$x=-\log u$、$y=-\log v$）と
@@ -4530,7 +4731,37 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - **置き場所。** 本体のモジュール（`flexpyirt.factor_copula`）だが、公開の拡張の契約（§20）だけで書き、
   `register_item_model` で登録する。`BUILTIN_ITEM_MODELS` には入れず、コアも変えない。トップレベル（`flexpyirt.`）から
   再公開するか、利用者向けの文書に載せるかは、夜間 CI で V72 が通ってからオーナーが決める。
-- **未対応。** 2 因子（$C_{j|V_1}$ の値に $C_{j|V_2;V_1}$ を重ねる）、$t_\nu$、`link()`（組み込みの項目モデルだけを
+- **2 因子（#216 の段階 3）。** Krupskii & Joe（2013）。$V_1,V_2\sim U(0,1)$ は独立で、項目は $(V_1,V_2)$ を与えて独立。
+  $$P(Y_j\le k\mid v_1,v_2)=C_{j|2;1}\big(C_{j|1}(a_{jk}\mid v_1;\delta_{j1})\mid v_2;\delta_{j2}\big),$$
+  1 つ目のコピュラの条件付き分布の値に 2 つ目のコピュラの条件付き分布を重ねる。$V_1$ はすべての項目が最初に結ばれる
+  因子、$V_2$ は 2 段目で、役割は入れ替えられない。したがって正規以外のリンクには回転の不定性がない（正規の $\rho$ の
+  符号だけは 1 因子と同じ）。決めたこと:
+  (1) カーネルの `n_factors` は 1 か 2。契約の入口は `FactorCopulaKernel.with_factors(2)` なので、モデルは
+  `Model.with_factors({"f1": items, "f2": items}, correlated=False)` で作る。コアの積の求積格子と独立な $N(0,1)$ の因子が
+  そのまま $V_m=\Phi(\theta_m)$ になる。傾きは `a1`、`a2`（コアの多次元のレイアウトが要求する名前。`param_names = (a1, a2, tau1, ...)`。依存パラメタ $\delta_1,\delta_2$ のこと）。
+  コアの変更は 1 つだけ: カーネルの任意のメンバー `rotational_indeterminacy`（既定 `True`、ここでは `False`）。`fit()` の回転の識別性の検査
+  （§15.31。自由な傾きのパターンが同じ 2 因子を退ける）は線形の負荷行列を前提にしているためで、全項目が `False` を宣言したモデルはこの検査を
+  飛ばす。尺度と位置の検査は残る。
+  (2) 1 項目の 2 因子に同じ `link` を使う。契約は全部の傾きに同じ上下限を適用し、族ごとに依存パラメタの範囲が違う。
+  FactorCopula は因子ごとにコピュラ（`copF1`、`copF2`）を変えられるが、それは扱わない（将来の選択肢: 契約に傾きごとの上下限を足す）。
+  (3) すべての項目が両方の因子に載る。`with_factors` は載らない因子の傾きを 0 に固定する。これは*正規*リンクでは独立を
+  意味するが、他のリンクでは範囲の外になる。
+  (4) `log_prob` は 1 段目を $(Q,K-1)$ で計算し、その結果（下側と上側）を対数のまま 2 段目に渡す。2 段目の引数は閾値の
+  格子ではなく要素ごとの組なので、各リンクの条件付き分布は $(\log u,\log\bar u,\log v,\log\bar v)$ と正規分位点
+  $z_u=\Phi^{-1}(u)$ の要素ごとの関数として書く。$z_u$ は 1 段目では閾値そのもので厳密、2 段目では小さい方の裾から計算する。
+  2 変量正規は順序プロビット $\tau_k=\rho_1\theta_1+\sqrt{1-\rho_1^2}\big(\rho_2\theta_2+\sqrt{1-\rho_2^2}\,\varepsilon\big)$ になる
+  （単体テスト）。FactorCopula の `mle2factor()` は同じ尤度（`dfcopula_f2`: $V_1$ が内側、両因子に同じ節点）で、V96 の参照になる。
+- **$t_\nu$ リンク（#216 の段階 3）。** $x=t_\nu^{-1}(v)$、$y=t_\nu^{-1}(u)$、$\rho\in(-1,1)$ に対して
+  $$C_{1|2}(u\mid v;\rho)=T_{\nu+1}\!\left(\frac{y-\rho x}{\sqrt{(\nu+x^2)(1-\rho^2)/(\nu+1)}}\right)$$
+  （Joe, 2014, §4.12。FactorCopula の `pcond.t<nu>` と同じ）。決めたこと: (1) $\nu>0$ は項目モデルの固定の属性（`nu`、
+  既定 5）で、推定しない。FactorCopula も $\nu=1,\dots,9$ だけで、$\nu$ は識別されにくい。$\nu\to\infty$ が正規リンク。
+  (2) JAX には $t$ の分位関数がない。$t_\nu^{-1}(\Phi(z))$ は SciPy の `stdtrit` を `jax.pure_callback`（CPU、要素ごと、
+  小さい方の裾から計算して精度を落とさない）で呼び、`jax.custom_jvp` で厳密な導関数 $\phi(z)/f_\nu(y)$ を与える。
+  2 階微分（Hessian の SE、Oakes）もこれで動く。(3) $t_{\nu+1}$ の分布関数は `jax.scipy.special.betainc` の不完全ベータ
+  関数で、これにも `custom_jvp`（$d\log T/dz=f/T$）を付ける。`betainc` の自動微分は $z=0$ で導関数が無限大、連鎖律の因子が 0 で
+  NaN になる。確率の両側（$\log T(z)$ と $\log T(-z)$）は小さい方の裾から計算する。(4) $\rho$ の上下限と符号の扱いは
+  正規リンクと同じ。$t_\nu$ コピュラは両側の裾に依存があり、2 つの Gumbel リンクはそれを片側ずつに分ける。
+- **未対応。** 1 項目の 2 因子で族を変えること、$\nu$ の推定、3 因子以上、`link()`（組み込みの項目モデルだけを
   受け付ける。§20）、多母集団での照合、情報関数などの下流の機能の照合（契約どおりには動くが、このモデルでは
   確かめていない）。
 - **警告。** `delta` は傾きの位置にあるので、傾きが 20 を超えたときの Heywood 警告は Frank の `delta` が 20 を超えた
@@ -4549,6 +4780,23 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
   `"gum"`、`"rgum"`）、$K=2$ と $K=4$。閾値を標本比率に固定して $\delta_j$ と対数尤度を比べる。`mle1factor()` は求積の
   節点と重みを引数 `gl` で受け取るので、flexpyirt の既定の格子を一様尺度に移して渡す（節点 $\Phi(\theta_q)$、重みは
   正規化した $\phi(\theta_q)$）。両者は同じ和を計算し、求積誤差は比較に入らない。
+- **V96（B、#216 の段階 3）。** FactorCopula 0.9.3 の `mle1factor()`（`"bvt1"`、`"bvt3"`、`"bvt5"`、`"bvt9"` で $\nu=1,3,5,9$ の
+  $t_\nu$）と、全項目の 2 因子に同じコピュラを当てた `mle2factor()`（`"bvn"`、`"bvt3"`、`"frk"`、`"gum"`、`"rgum"`）。
+  `gl` は flexpyirt の既定の格子（1 因子は $[-6,6]$ に 61 点、2 因子は 31 点）で、2 因子に同じ節点を使うので求積誤差は入らない。
+  参照の JSON は `tests/reference/factorcopula/` に置く（mirt を使わないので `meta` に `mirt_version` がなく、
+  `test_reference_meta.py` の mirt 参照の検査は対象外）。`validation/r/v96_factor_copula_two_factors_reference.R` が R 4.5.2 で作った
+  （この段階を開発した機械には gfortran がなく、GitHub 版の mirt をビルドできなかった）。
+- **V96 の結果（2026-12-10）。** $N=800$、6 項目、すべての負荷が正の 2 因子の正規モデルから作ったデータ。1 因子の $t_\nu$: 対数尤度は
+  FactorCopula と $4\times10^{-8}$ 以内、$\delta$ は $6\times10^{-6}$ 以内（flexpyirt 自前の初期値から 41〜62 回、FactorCopula の値から 11〜18 回の
+  EM）。2 因子: このサイズのデータでは 2 因子の尤度は複数の極大と境界解を持つ（第 2 因子が弱い、2 段は入れ替えられない。
+  FactorCopula の最適解には相関がちょうど 1 のものや 0 未満の Frank の $\delta$ があり、flexpyirt の範囲の外）。既定の初期値からの
+  EM は、最初の試行で FactorCopula より対数尤度が 23 低いところに着いた。そこでテストは FactorCopula の推定値から始め、同じ尤度と
+  同じ停留点を要求する: 対数尤度は FactorCopula より下に $10^{-6}$・上に $10^{-5}$ 以内（正規・Frank・Gumbel・$t_3$ は $3\times10^{-8}$〜
+  $1.4\times10^{-7}$、$\delta=1$ に向けて尤度が平らな生存 Gumbel は $2\times10^{-3}$）、$\delta$ は $10^{-3}$ 以内（生存 Gumbel は
+  $2\times10^{-2}$）。1 ケースは除いた: $K=2$ の $t_3$ の最適解は相関がちょうど 1 で、上限 0.999 に切られる（対数尤度が 0.075 低い）。
+  最初の試行で、正規リンクの 2 段の計算では 1 段目の正規分位点をそのまま 2 段目に渡す必要があることも分かった（$10^{-308}$ 未満の
+  確率は分位点に戻せない）。直して単体テストで確かめた。費用: $N=800$、31×31 の格子で 2 因子の EM は 1 回約 0.4 秒。$t_3$ は
+  1100 回（85 秒）かかる。
 - **段階 1 の結果（2026-12-01）。** `flexpyirt.copulas`（`Frank`、`CookJohnson`、`BoundaryMixture`）と
   `_copula.cell_probabilities`。(b) を固定パラメタで先に行った: 2 値 9 項目（テストレット 3・2・3 項目と単独の 1 項目）の
   全 $2^9$ パターンの尤度を `rasch.copula2(mmliter = 1, est.b = est.a = est.delta = 0)` の `IRT.likelihood()` と比べ、
@@ -4604,7 +4852,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
   項目、特殊因子を持たない項目どうしのテストレット）、2 層（$7^4$ 節点）。どれも 3 カテゴリの段階反応項目がテストレットに
   入る。flexpyirt（後の 2 つは次元縮約を使う）は相対 $5\times10^{-15}$ で一致（許容誤差 $10^{-10}$）。R 側では、欠測のない
   パターンの確率の和が $10^{-15}$ 以内で 1。
-  (2) **自前の計算との比較**（`tests/test_copula_combinations.py`）。直接計算（`tests/_copula_direct.py`）は、Frank の式と
+  (2) **自前の計算との比較**（`tests/test_copula_combinations.py`・`tests/test_copula_combinations_factors.py`・`tests/test_copula_combinations_bifactor.py`）。直接計算（`tests/_copula_direct.py`）は、Frank の式と
   包除和を NumPy で 1 行ずつ、`flexpyirt._copula` を使わず、格子全体で評価する。潜在分布（2 値 8 項目、3 項目と 2 項目の
   テストレット、$N=1500$、2 成分の特性値、6% の MCAR。`EmpiricalHistogram`、`DavidianCurve(2)`、`NormalMixture(2)`）:
   対数尤度は初期値で相対 $10^{-11}$、推定値で $10^{-10}$ で一致、Fisher の恒等式は $10^{-8}$、SE は勾配の中心差分と
@@ -4835,7 +5083,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       `cor_ij` が因子ごとに 1 桁なので、`with_factors()` と `with_exploratory_factors()` は 9 因子まで受け付け、
       `Quadrature.qmc()` は 5 因子のまま）。全パターン共通の節点が要る機能（項目適合度、$M_2$、格子上の情報量）は `Quadrature.grid()` を通して `SpecificationError`。負荷量・回転・回転後の SE は動く（パラメタと
       共分散だけを使うため）。JSON は求積を保存する（スキーマ 15）。
-    - **検討**（`benchmarks/adaptive_qmc_study.py`、2026-12-01）。生成パラメタでの対数尤度の、32,768 点に対する誤差
+    - **検討**（`studies/adaptive_qmc_study.py`、2026-12-01）。生成パラメタでの対数尤度の、32,768 点に対する誤差
       （2PL、因子あたり 4 項目、$N=1500$）:
       | $D$ | 規則 | 256 | 512 | 1024 | 2048 |
       |---|---|---|---|---|---|
@@ -5061,7 +5309,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
      プロビット回帰）で、微分は対数尺度で計算した $\lambda=s\phi(\eta)/\Phi(s\eta)$ を使う: $\partial_\eta=\lambda$、
      $\partial^2_\eta=-\lambda(\lambda+\eta)$。$a_j\le0$ の提案は棄却する。`item_step="augmented"` は項目 4.3 の厳密な抽出を使う。
 
-     **測定（2026-12-03。`benchmarks/gibbs_mixing.py` の既定: $N=2000$、$J=10$、傾き 0.6〜1.8、4 チェーン × ウォーム
+     **測定（2026-12-03。`studies/gibbs_mixing.py` の既定: $N=2000$、$J=10$、傾き 0.6〜1.8、4 チェーン × ウォーム
      アップ 1,000 回の後 2,000 抽出、CPU、コンパイル済みの実行で計測）。** 傾き / 切片の bulk ESS の最小、$\hat R$ の最大、
      秒あたり ESS の最小:
 
@@ -5091,7 +5339,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
      $\varepsilon$ を固定した $(a_j,d_j)$ の更新は同時事後分布を不変に保つ。同時分布の検定は移動の有無どちらでも通る。
      **予想した限界を確認:** 多角形の幅は観測のある $N$ 人の余白 $|a_j\theta_i+d_j+\varepsilon_{ij}|$ の最小で決まり
      $O(1/N)$、事後分布の幅は $O(1/\sqrt N)$ なので、$N$ が大きいほど補助的な更新は動かない。
-     `benchmarks/gibbs_mixing.py` での測定（傾きの ESS の最小。両方の移動つき）:
+     `studies/gibbs_mixing.py` での測定（傾きの ESS の最小。両方の移動つき）:
 
      | $N$ | augmented | asis | collapsed | ESS/秒 augmented / asis / collapsed |
      |---|---|---|---|---|
@@ -5153,7 +5401,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
        周辺化した更新と差の 4 MCSE 以内で一致する。既存の項目の更新は、どのリンク・項目の更新・移動の組でもビット単位で
        同じ抽出を与える（HMC の掃引は `_gibbs_hmc.py` の別の関数）。
 
-     **測定（2026-12-04、`benchmarks/gibbs_mixing.py --item-steps collapsed,hmc`、ほかは既定値: $J=10$、1,000 回の
+     **測定（2026-12-04、`studies/gibbs_mixing.py --item-steps collapsed,hmc`、ほかは既定値: $J=10$、1,000 回の
      ウォームアップの後 4 チェーン × 2,000 抽出、CPU）。** この共有 VM での時間は実行ごとに約 ±20% ばらつき、さらにこれらは
      ほかのセッションの処理でロードアベレージが約 8（プロビット $N=2000$）、17–23（ロジット $N=2000$）、9–17（$N=200$）の
      ときに走った。掃引あたりの ESS は負荷によらないが、秒は負荷による。ロジット $N=2000$ の秒は行どうしで比べられない
@@ -5195,7 +5443,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
      `"hmc"` は、ラプラス近似を必要としない（条件付き分布が正規から遠い項目モデルにも広げられる）ことと、移動なしでより
      頑健であることから、試験的な選択肢として残す。移動なしの周辺化したプロビットの更新が $N=2000$ で止まる理由は未解決とする。
 
-   効果は仮定せずに測る。`benchmarks/gibbs_mixing.py` が、傾き・切片・$\theta$ の bulk / tail ESS を秒あたりと掃引あたりで、
+   効果は仮定せずに測る。`studies/gibbs_mixing.py` が、傾き・切片・$\theta$ の bulk / tail ESS を秒あたりと掃引あたりで、
    各移動の有無について報告する。どの変種も、ベンチマークに数える前に項目 9 の同時分布の検定を通すこと。
 6. **JAX での実装。** 1 回の掃引は純粋関数 `(key, state, data, prior) -> state`、`state = (theta, a, d)`（$Z$ は各掃引の
    最初に引き、持ち越さない）。ウォームアップと抽出は 2 つの `lax.scan`。チェーンは分割したキーと散らした初期値
@@ -5205,8 +5453,50 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
    shape は固定。同じプラットフォームでは、推定はデータ・設定・キーの決定的な関数になる。
 7. **結果（`GibbsResult`）。** 形 (チェーン, 抽出, 項目) の抽出 `a`・`d`、$\theta$ の事後平均と事後 SD、任意で $\theta$ の
    抽出、尺度移動と周辺化した項目の更新の受理率、設定とキー。`summary()` はパラメタごとの DataFrame で、平均、SD、2.5/50/97.5% 分位点、
-   平均の MCSE、順位正規化した分割 $\hat R$、bulk / tail ESS を返す。ArviZ の `InferenceData` への変換は後で任意依存に
-   する。
+   平均の MCSE、順位正規化した分割 $\hat R$、bulk / tail ESS を返す。
+   **ArviZ（決定、2026-12-04）。** `GibbsResult.to_inference_data()` が抽出を ArviZ に変換する。
+   - *依存。* ArviZ は任意依存 `flexpyirt[arviz]`（`arviz>=0.20`）で、`polars`・`plot` と並べる。CI でテストが走るよう
+     `dev` グループにも入れる。uv では `uv add "flexpyirt[arviz]"`。メソッドの中でだけ import するので
+     `import flexpyirt` には要らない。ないときは `MissingDependencyError`（`flexpyirt.plotting` と同じ形）を投げ、
+     任意依存の名前を示す。
+   - *入れ物。* ArviZ 1.0 は `az.InferenceData` を同じグループを持つ `xarray.DataTree` に置き換えた。メソッドは
+     グループごとの `xarray.Dataset` を自分で作り（xarray はどの ArviZ にも付いてくる）、ArviZ 0.x では
+     `az.InferenceData(...)`、1.x では `xarray.DataTree.from_dict(...)` を返す。版で変わるのは包む 1 行だけで、
+     `az.from_dict` は 2 つの版でシグネチャが違うので使わない。名前は 1.x も使っている ArviZ の「InferenceData schema」に従う。
+   - *`posterior`*。どの変数も先頭の次元は `("chain", "draw")`（座標 `0..`）。`a` は `("item",)`、因子があれば
+     `("item", "factor")`（Rasch モデルでは傾きが 1 に固定なので入れない）。`d` は `("item",)`、段階反応モデルでは
+     `("item", "threshold")`。3PL の `g` は `("item",)`（因子つきでも同じ。§43.18）。Rasch モデルの `latent_sd` は `()`。`group_mean`・`group_sd` は
+     `("group",)`、因子があれば `("group", "factor")`。`factor_correlation` は `("factor", "factor_other")`、相関のある因子と
+     多群では `("group", "factor", "factor_other")`（§43.19）。探索的モデルの `loadings` は `("item", "factor")`、
+     `communality` は `("item",)`（§43.17）。`theta` は
+     `("person",)` か `("person", "factor")` で、保存したとき（`store_theta=True`）だけ（$\theta$ のプールした平均と SD は
+     抽出ではないので結果に残す）。座標: `item` は項目名、`factor` と `factor_other` は因子名、`group` は群のラベルを文字列にした
+     もの（`summary()` と同じく基準群が先頭）、`threshold` は `1..max K - 1`（mirt の `d1`、`d2`、...）、`person` は
+     `0..N-1`（回答行列の行）。変換はフィールド名から、軸の数ごとに 1 つずつある後ろの次元の候補（合うものを使う）への 1 つの表で決まるので、
+     `GibbsResult` の新しいフィールドは 1 行で足せる。この決定の後に入った探索的モデル、当て推量つきの因子、相関のある因子の
+     多群に要ったのは、`loadings`・`communality` と群つきの `factor_correlation` の項目だけだった。
+   - *パディングと固定値。* 項目の最後の閾値より先の閾値は結果と同じく NaN にする。存在しない値であり、NaN なら長方形の
+     `("item", "threshold")` 変数のままにできる（長さの揃わない別々の変数 `d1`、`d2`、... では項目ごとに引けない）。
+     ArviZ の要約ではその行が NaN になり、利用者は `dropna()` で落とせる。モデルが固定した値は NaN にせず値のまま残す:
+     確認的パターンで 0 に固定した傾きと、基準群の平均 0・SD 1。`a`・`theta` や群のパラメタを配列として使えるようにするため。
+     ArviZ でのその $\hat R$ は NaN になる。パターンとカテゴリ数は `constant_data` に入れる: `slope_mask`
+     `("item", "factor")`（bool）と `n_categories` `("item",)`。
+   - *`sample_stats`*。チェーンごとの値しかない（抽出ごとの統計量はない）ので、変数の次元は `("chain", "draw")` ではなく
+     `("chain",)`: `scale_acceptance`、`item_acceptance`、あれば `group_sd_acceptance` と `correlation_acceptance`。
+     `item_step="hmc"` ではさらに `hmc_step_size` と `hmc_leapfrog_steps`（`("chain", "item")`）。ArviZ がこのグループから
+     読むのは名前の決まった抽出ごとの変数（`diverging`、`energy`）だけなので、ほかの変数は害にならない。
+   - *`attrs`*（すべてのグループ）: `created_at`（UTC、ISO 8601）、`inference_library` `"flexpyirt"`、
+     `inference_library_version`、スカラーの設定（`model`、`link`、`n_warmup`、`n_draws`、`thin`、`item_step`、
+     `location_move`、`scale_move`、`n_groups`、`n_factors`、`correlated`、あれば `guessing_step`。netCDF には真偽値の
+     属性がないので真偽値は 0/1）、事前分布を `prior_<フィールド>`（`prior_slope_mean`、...）。キーは結果が持たないので入れない。
+   - *確認。* テストは変種ごとに往復した値を結果の配列と比べ、`az.rhat`・`az.ess`・`az.summary` を項目 8 の診断と比べる
+     （相対 1e-6）。ArviZ がなければスキップする（`pytest.importorskip`）。ここで見つけた ArviZ の tail ESS の 2 つの違いは、
+     どちらの側の誤りでもない: (a) ArviZ 1.x は tail の分位点を `rcParams["stats.ci_prob"]`（既定 0.89、つまり 11% と 89%
+     の分位点）から取る。Vehtari et al.（2021）、R `posterior` 1.8、ArviZ 0.x と `summary()` は 5% と 95%。`stats.ci_prob`
+     を 0.95 にする（または `az.ess(..., method="tail", prob=(0.05, 0.95))`）と一致する。(b) 上側の分位点で ArviZ は
+     $x\le q$、`posterior`（と項目 8）は $x\ge q$ を数える。抽出に同じ値が繰り返されるとき、つまりメトロポリスの提案が
+     棄却された後（周辺化した項目の更新・HMC の項目の更新・尺度移動）に違いが出る。そのため一致のテストは項目にメトロポリスの
+     更新を使わない実行で比べる。項目 8 は外部の参照である `posterior` の約束に従ったままにする。
 8. **診断。** Vehtari, Gelman, Simpson, Carpenter & Bürkner（2021）の順位正規化した分割 $\hat R$（bulk と折り返しの
    大きいほう）と bulk / tail ESS。ESS は FFT による自己相関と Geyer（1992）の初期単調列から、jit の外の NumPy で
    計算する。R の参照は `posterior` パッケージ（`rhat`、`ess_bulk`、`ess_tail`）に固定した配列を渡したもの。
@@ -5224,7 +5514,8 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
      ロジスティック 2PL も NumPyro の NUTS と比べる（V95i、項目 10）。
      項目 8 の診断は固定した配列で R の `posterior` と一致する（V95b）。
    - **回収と確認**: シミュレーションデータで生成パラメタを回収すること、$N$ が大きいときロジスティックモデルの事後
-     平均が `fit()` の MML 推定値に近づくこと。
+     平均が `fit()` の MML 推定値に近づくこと（項目 20: `fit()` にあるモデルごとに、平均と SD を `fit()` の推定値と
+     SE と比べる）。
 10. **段階 B: ロジスティック 2PL（2026-12-03 実装）。** `gibbs_logistic_2pl(responses, *, key, ...,
     item_step="collapsed" | "augmented")` は `gibbs_probit_2pl` と同じ引数を取り（`"asis"` はない。下記）、
     `settings["link"] == "logit"` の `GibbsResult` を返す。事前分布と識別はロジットの尺度で項目 3 と同じ。
@@ -5260,7 +5551,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       （発散なし、$\hat R$ の最大 1.0002、bulk ESS の最小 52,000。傾きの抽出の最小は 0.04 で、両方のサンプラーが 0 での
       切断に届く）、ギブスは 4 × 5,000 抽出（周辺化した更新、両方の移動）。すべての $a_j$ と $d_j$ の平均と SD が差の
       MCSE の 4 倍以内（最大 2.4）、すべての受検者が 4.5 倍以内（最大 3.5）、受検者の $z$ の二乗平均は 1.09。
-    - **実測**（`benchmarks/gibbs_mixing.py --link logit`。項目 5 のプロビットの設定で、生成した傾きと切片を 1.7 倍）:
+    - **実測**（`studies/gibbs_mixing.py --link logit`。項目 5 のプロビットの設定で、生成した傾きと切片を 1.7 倍）:
 
       2026-12-04 に測定。$J=10$、4 チェーン × ウォームアップ 1,000 回の後 2,000 抽出、コンパイル済みの実行で計測。CPU は
       Linux ホスト（Intel Xeon 2.80 GHz、16 vCPU）で、プロビットの表とは別の機械なので、秒はこの表の中でだけ比べられる。
@@ -6034,6 +6325,121 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       2.9、受検者の $z^2$ の平均 1.09 / 1.02。焦点群の SD と相関の更新の受理率 0.97、尺度の移動 0.94。
     - **多群でまだ扱わないもの:** 項目 16 が扱わないものすべて（ASIS、Rasch の形、当て推量）と、群ごとの潜在分布の
       指定（$N(\mathbf 0,\boldsymbol\Phi)$ に固定した焦点群や、群に共通の相関）。
+20. **大きな $N$ での BA-EM `fit()` との一致（決定、2026-12-04）。** サンプラーが `experimental` を出る前に
+    残っていた段階（項目 1）。項目 9 の同時分布の検定と NUTS の参照値は、小さな $N$ で各サンプラーを自分の事後分布と
+    照合するが、ライブラリの他の部分の照合の基準である MML 推定量とは一度も比べていない。Bernstein–von Mises の
+    定理により、受検者が多く、事前分布が $N$ とともに変わらなければ、項目と母集団のパラメータの事後分布は MML 推定値
+    $\hat{\boldsymbol\xi}$ のまわりの $N(\hat{\boldsymbol\xi},\hat{\mathbf V})$（$\hat{\mathbf V}$ は観測情報の逆行列）に
+    近い。したがって各パラメータの事後平均は `fit()` の推定値から SE のわずかな割合以内、事後 SD は SE に近くなければ
+    ならない。追加するのはテストと文書だけ（サンプラーのコードは変えない）: `tests/test_experimental_gibbs_vs_fit.py`、
+    ケースごとに `slow` のテスト 1 つ。
+    - **ケース。** それぞれ自分のデータを（NumPy の固定したシードで）生成し、ギブスを 1 回（2 チェーン、ウォームアップ
+      200、保存 500。項目の更新と移動は既定、事前分布は断りのない限り項目 3 / 11 / 13 / 15 / 16 の既定）と `fit()` を
+      1 回（BA-EM、既定の求積、Oakes の SE）走らせる。
+
+      | ケース | サンプラー | `fit()` のモデル | $N$ | 項目 | 比べるもの |
+      |---|---|---|---|---|---|
+      | ロジスティック 2PL | `gibbs_logistic_2pl` | `TwoPL`、MLE | 5,000 | 10 | $a_j$、$d_j$ |
+      | Rasch | `gibbs_logistic_rasch` | `Rasch`（潜在分散は自由）、MLE | 5,000 | 10、$\tau=1.3$ | $d_j$、$\tau$ |
+      | ロジスティック 3PL | `gibbs_logistic_3pl` | サンプラーと同じ事前分布の `ThreePL`、MAP | 5,000 | 10 | $a_j$、$d_j$、$g_j$ |
+      | 多群 | `gibbs_probit_2pl(group=)` | 正規累積 2PL、3 群、項目は群間で等しい、MLE | 4,000 + 3,000 + 3,000 | 10 | $a_j$、$d_j$、焦点群の $\mu_g$、$\sigma_g$ |
+      | 相関のある因子 | `gibbs_probit_2pl(factors=)` | 正規累積 2PL、`with_factors`（相関あり）、MLE | 5,000 | 6 + 6、交差負荷 1 つ | 自由な $a_{jk}$、$d_j$、$\rho_{12}$ |
+      | 段階反応 | `gibbs_probit_graded` | 正規累積の段階反応、MLE | 5,000 | 4 カテゴリ 6 項目、2 値 2 項目 | $a_j$、$d_{jk}$ |
+
+      $N$ を一致がより鋭くなる 20,000 ではなく 5,000〜10,000 にしたのは、Pólya–Gamma のサンプラーがこの CPU で
+      反応 1 つ・掃引 1 回あたり約 2〜4 µs かかる（プロビットは約 0.5 µs）ため: 10,000 人 × 20 項目 × 6,000 チェーン掃引
+      は 15 分を超えた。多群が 10,000 人なのは、焦点群のパラメータが自分の群の情報しか持たないため。
+    - **プロビットとロジット（決定）。** `fit()` に正規累積のモデルはなく、プロビットの事後分布をロジスティックの MLE と
+      $D=1.702$ で比べても検定にならない: 2 つの累積曲線は確率で最大 0.01 違い、この $N$ では推定値を SE の数倍動かす。
+      代わりにテストファイルで `NormalOgiveGraded` を定義する。公開の項目モデルの契約（§20）で書いた正規累積の段階反応の
+      項目モデルで、カーネルは組み込みの段階反応のカーネルの `log_sigmoid` を `log_ndtr` に替えたもの、2 カテゴリでは
+      プロビット 2PL（$d=d_1$）。`fit()` の EM、SE、多群、多因子はカーネルによらない（§20。`test_custom_items.py` で
+      再実装した 2PL と GRM は組み込みと機械精度で一致する）。カーネルのカテゴリ確率は単体テストで $\Phi$ と直接照合する。
+      こうして多群、相関のある因子、段階反応のケースはプロビットのサンプラーで走らせる（5〜8 倍安くもある）。
+      ロジットのリンクは 2PL、Rasch、3PL のケースで扱う。ロジスティックの段階反応モデルにはサンプラーがない（項目 14）。
+    - **事前分布（決定）。** 3PL 以外はすべて MLE。サンプラーは既定の事前分布のまま
+      （$a_j\sim N^+(1,1)$、$d_j\sim N(0,2^2)$、$\tau\sim N^+(1,1)$、$\mu_g\sim N(0,2^2)$、$\sigma_g\sim N^+(1,1)$、
+      LKJ(1)）。これらは $N$ とともに変わらないので、事後平均を $O(1/N)$、つまり SE の $O(N^{-1/2})$ 倍だけ動かす:
+      1 次ではずれは $\hat V\,\partial\log\pi(\hat\xi)$、SE を単位にすると $\mathrm{SE}\cdot|\partial\log\pi|$。ここでは
+      SE が 0.06 未満、傾きが $(0.5,2.2)$（$|\partial\log\pi|=|a-1|\le1.2$）、切片が $(-3,3)$（$|d|/4\le0.75$）なので、
+      ずれは最大でも約 0.07 SE（典型的な項目では 0.03）。$\mu_g$、$\sigma_g$、$\tau$ では 0.02 SE 未満。LKJ(1) は平坦。
+      3PL は違う: $g_j$ は実際的などの $N$ でも識別が弱く（その MLE はしばしば境界にあるか大きく外れる）、事前分布は
+      弱くない。そこで `fit()` にサンプラーと同じ事前分布を与える（$a$ に `NormalPrior(1, 1)`——0 での切断は $a>0$
+      では定数——、$d$ に `NormalPrior(0, 2)`、$g$ に `BetaPrior(5, 17)`。`fit()` はこれらを自然な尺度でヤコビアンなしに
+      扱い（§4.7）、サンプラーの事後分布と同じ）。すると `fit()` は事後最頻値で、SE は対数事後分布の曲率から来るので、
+      BvM は同じ事後分布の平均と最頻値を比べることになる。`fit()` には潜在のパラメータの事前分布を与えられないので、
+      他のケースは MLE にする: どのみちその潜在の事前分布はそろえられない。
+    - **許容誤差（決定）。** 各パラメータ $x$ について、`fit()` の $\hat x$ と $\widehat{\mathrm{SE}}$、全抽出での事後平均
+      $\bar x$ と SD $s_x$ で
+      $$z=\frac{|\bar x-\hat x|}{\widehat{\mathrm{SE}}}<0.2+4\,
+      \frac{\mathrm{MCSE}(\bar x)}{\widehat{\mathrm{SE}}},\qquad
+      \Big|\frac{s_x}{\widehat{\mathrm{SE}}}-1\Big|<0.1+4\,\frac{\mathrm{MCSE}(s_x)}{s_x}.$$
+      MCSE は bulk ESS から（項目 8）。系統的な部分の内訳: 平均は MLE から、上の事前分布によるずれ（0.07 SE 以下）、
+      歪度が $O(N^{-1/2})$ の事後分布の平均と最頻値の差（SD の約 $\gamma/2$ 倍。この $N$ の 2PL 型のパラメータで
+      0.05 SE 以下）、求積の誤差（$[-6,6]$ に 61 点、2 因子では $31^2$。無視できる）だけずれるので、0.2 はその和の約 2 倍。
+      SD では、事後 SD と観測情報の逆行列は相対で $O(N^{-1/2})$（ここでは数パーセント）まで一致し、事前分布の曲率が
+      $O(1/N)$ を加える。0.1 はその分。モンテカルロの部分: 2 × 500 の抽出で bulk ESS がおよそ 300〜1,000 なら
+      $\mathrm{MCSE}/s\approx0.03$〜$0.06$ なので、MCSE の 4 倍はケースあたり 30〜40 個の標準化した誤差の最大より大きく
+      （MCSE 自体の誤差も含む）、項目 9 と同じ。これらは結果を見る前に決めたもので、外れたパラメータは許容誤差を
+      緩めて吸収せず、発見として報告する。
+    - **扱わないもの。** 多群でも多因子でもないプロビット 2PL とプロビット 3PL（プロビットのリンクは多群、多因子、
+      段階反応のケースで、3PL の当て推量の更新はロジスティック 3PL で扱う）、`item_step="hmc"` と ASIS（同じ事後分布の
+      別の項目の更新）、多群の直交因子、未マージの PR の探索的モデル（項目 17）、当て推量つきの多因子（項目 18）、
+      相関のある因子の多群（項目 19）。これらはマージされたらここにケースを足せる。受検者の事後分布は比べない:
+      テストの長さが固定なのでどの $N$ でも広いままで、BvM が当てはまらない。
+    - **ESS の下限（最初の実行のあとの決定、2026-12-04）。** モンテカルロの許容は MCSE の良さに依存し、MCSE には
+      それなりの ESS が要る。最初の 3PL の実行（8,000 人）は 1,000 抽出あたり ESS 11〜112 で、許容が 1.2 SE に達し、
+      照合はほとんど空だった。そこでテストは、比べるすべてのパラメータで `ess_basic`（`mcse_mean` の ESS）が 50 以上で
+      あることも求める（このとき許容は最大 $4/\sqrt{50}=0.57$ SE）。他のケースは 89 以上。3PL はテストの費用（10 倍
+      長い実行）ではこれを満たせないので下限を 10 とし、照合は弱くなる。これは許容誤差ではなく、下に発見として
+      報告する。3PL のケースは 8,000 人から 5,000 人にした: 8,000 人でも ESS は良くならず、費用は 1.6 倍だった。
+    - **結果（2026-12-04）。** 2 チェーン × 500 抽出、共有の高負荷の VM の 4 コアで（時間はそこでの実時間。ほぼすべてが
+      ギブスで、`fit()` は 10〜35 秒）。$z$ と SD の比は上の定義のとおり。「上限」は最大値をとったパラメータ自身の
+      許容。ESS は `ess_basic`。すべてのパラメータが上限の内にある。
+
+      | ケース | パラメータ数 | $z$ の平均 | $z$ の最大（上限） | SD の比の範囲 | $\lvert$比 $-1\rvert$ の最大（上限） | ESS の最小 | 時間 |
+      |---|---|---|---|---|---|---|---|
+      | ロジスティック 2PL | 20 | 0.035 | 0.10 (0.42) | 0.95〜1.05 | 0.054 (0.21) | 246 | 6.5 分 |
+      | Rasch | 11 | 0.039 | 0.10 (0.32) | 0.97〜1.02 | 0.027 (0.20) | 527 | 5.4 分 |
+      | ロジスティック 3PL | 30 | 0.223 | 0.63 (0.84) | 0.92〜1.17 | 0.171 (0.34) | 25 | 7.0 分 |
+      | 多群 | 24 | 0.064 | 0.15 (0.42) | 0.95〜1.07 | 0.065 (0.27) | 114 | 4.5〜17 分 |
+      | 相関のある因子 | 26 | 0.059 | 0.21 (0.52) | 0.90〜1.06 | 0.096 (0.21) | 89 | 1.8 分 |
+      | プロビットの段階反応 | 28 | 0.049 | 0.17 (0.45) | 0.94〜1.05 | 0.062 (0.19) | 281 | 3.4 分 |
+
+      焦点群（多群）: $\mu_{\text{high}}$ 0.477 に対して 0.477（$z=0.01$）、$\sigma_{\text{high}}$ 1.191 に対して 1.193
+      （0.06）、$\mu_{\text{low}}$ −0.330 に対して −0.333（0.09）、$\sigma_{\text{low}}$ 0.799 に対して 0.801（0.11）。
+      因子相関 0.398 に対して 0.397（0.07）。Rasch の $\tau$ 1.318 に対して 1.317（0.06）。2PL 型の 5 つのケースの
+      $z$ の平均 0.035〜0.064 はモンテカルロの誤差だけで生じる大きさ（MCSE 0.03〜0.06 SE）なので、系統的な差は
+      0.2 の予算よりはるかに小さく、SD の比は MCSE の範囲で 1 のまわりに散らばる。多群の時間は VM の負荷で 4 倍
+      変わった。同じ VM が空いていたとき（16 コアすべて）、`pytest -n 0` でモジュールは 8.5 分: ケースあたり 40〜130 秒
+      （ロジスティックのケースが最も遅い）、メモリの最大 1.8 GB。
+    - **発見（3PL）。** (1) **3PL の項目ブロックは大きな $N$ で混合が遅い**: ロジスティックのリンクで 5,000 人のとき
+      1,000 抽出あたり ESS 25〜120、8,000 人で 11〜112、プロビット（`gibbs_probit_3pl`、同じ設定）で 8,000 人のとき
+      9〜124、下の長い実行で 8,000 抽出あたり 256〜811。つまり抽出の 3〜12% で、他のモデルの 9〜90% に対して低い。
+      原因はここでは調べていない（この項目ではサンプラーのコードを変えない。項目の更新は項目 15 のもの）。これにより
+      3PL のケースは最も費用がかかり、照合は最も弱い（許容は最大 0.97 SE）。
+      (2) **3PL の事後平均は MAP から系統的に、最大で SE の 4 分の 1 ずれる。** 短いテストの実行では $z$ が最大 0.63
+      （項目 9）で、上限の内にあるのはモンテカルロの許容のおかげだけだったので、同じケースを手元で 2 チェーン ×
+      4,000 抽出（ウォームアップ 500）で走らせ直した（ESS 256〜811。8 コアで 28 分）: $z$ の平均 0.14、最大 0.25
+      （項目 9 の $a$、上限 0.39）、SD の比 0.92〜1.07。0.63 はモンテカルロの誤差だった。残るものは雑音ではない:
+      10 項目すべてで $a_j$ の事後平均は MAP より上（0.12〜0.26 SE）、$d_j$ は下（0.10〜0.23 SE）で、$g_j$ は一致する
+      （0.00〜0.12 SE）。符号と大きさは、歪んだ事後分布の平均と最頻値のずれ、抽出の周辺の歪度 $\gamma$ から SE を
+      単位にした $\gamma s/2$ と合う: $a_j$ で 0.15〜0.31（$\gamma\approx0.3$〜$0.6$）、$d_j$ で −0.07〜−0.19。
+      （この目安は $g_j$ には合わない。周辺の歪度は約 −0.4 で MAP より下へのずれを予測する。$g_j$ は有界でベータの
+      事前分布を持ち、`fit()` が求めるのは同時の最頻値なので、周辺の歪度でその位置は決まらなくてよい。）5,000 人での
+      3PL の事後分布は目に見えて正規でなく、2PL 型のモデル（$z$ の平均 0.04〜0.06 で、モンテカルロの誤差を超える
+      系統的なずれの余地がない）より強いので、その系統的な差は許容誤差の 0.2 SE の予算をわずかに超える（最悪の
+      パラメータで 0.25）。これはサンプラーではなく事後分布の性質: 事後平均と事後最頻値は別の推定値で、BvM が両者を
+      一致させるのは $N$ が大きくなるにつれてだけ（8,000 人の実行の最大 0.37 は ESS 約 50 なので判断できない）。
+      許容誤差は変えない。短いテストはモンテカルロの許容の内で通り、長い実行の値をここに記録する。
+    - **項目 22 の後の再測定（2026-12-14）。** 上の結果と発見は、項目 22（#263）の周辺化した受検者
+      ステップより前に測った。このステップは 1 因子の 3PL の掃引を変えた。同じロジスティック 3PL の
+      ケースを今のサンプラーで測った（データ、キー、設定は同じ。16 コアで別のジョブと並行して
+      4.2 分）: $z$ の平均 0.160、最大 0.44（限界 0.65）、SD の比 0.86〜1.13、$\lvert$比 $-1\rvert$ の
+      最大 0.141（限界 0.34）、ESS は 1,000 抽出あたり 30〜147（以前は 25〜120）。すべての
+      パラメータが限界内。発見 (1) はこの $N$ で変わらない: ESS は抽出の 3〜15% なので、下限 10 と
+      弱い照合はそのままにする。8,000 人の実行、プロビットの実行、発見 (2) の長い実行は繰り返して
+      いない。発見 (2) は事後分布の性質で、掃引によらない。他の 5 ケースは 3PL の掃引を使わない。
 21. **段階 C: Rasch の多群（決定と実装、2026-12-04）。** `gibbs_logistic_rasch` は 2PL のサンプラーと同じく
     `group=` と `reference_group=` を取る（項目 13）。これで項目 12 の部分 1 に残した点が決まる。
     - **モデル（`fit()` と同じもの）。** BA-EM の経路の多群 Rasch モデル（§4.5）: 傾きは 1 に固定、
@@ -6103,6 +6509,568 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       受検者は 3.6、$z^2$ の平均 1.12）。同時分布の検定: 正しい掃引では最大 1.9、壊した位置と尺度の移動では MCSE の
       26 倍と 69 倍。
 
+22. **易しい 3PL 項目の混合: 周辺化した受検者ステップ（決定と実装、2026-12-10、#263）。**
+    - **問題（実測）。** #263 の設計（3,000 人、12 項目、$g_j=0.2$、プロビット、既定値、
+      ウォームアップ 1,500 のあと 1,500 抽出 × 4 チェーン）で、最も悪い項目（項目 4、$a=0.99$、
+      $d=0.70$）のバルク ESS は $d$ と $g$ が 28、$a$ が 57（最大 $\hat R$ 1.10）。難しい項目は
+      問題ない。項目 15 の同時ステップは原因ではない: $\boldsymbol\theta$ を与えると
+      $(a_j,d_j,g_j)$ のほぼ厳密な抽出（採択率 0.87）なので、遅いのは $\boldsymbol\theta$ を通した
+      動きだけである。受検者は $W$（と $Z$）を与えて抽出し、$W$ は $\theta$ と項目を与えて抽出する。
+      易しい項目では正答の多くが推測か知識か決めにくく、$d_j$ と $g_j$ を分けるのは $W$ である。
+      数スイープ古いままの $W$ が $\theta_i$ を縛り、したがって $(a_j,d_j,g_j)$ を縛る。項目 5 の
+      拡張データによる結合が 3 度目に現れたものである。採択率では見えない。
+    - **選択肢。** (a) $(d_j,g_j)$ の再パラメータ化: 同時ステップがすでに尾根に沿って動くので、
+      遅い方向は尾根ではない。(b) 1 スイープ内の同時ステップを増やす: 同じ $\boldsymbol\theta$ の
+      もとでは、ほぼ独立な同じ抽出を繰り返すだけ。(c) **項目のあとに $W$ を積分消去して
+      $\theta_i$ を抽出する。** これを採る。原因に直接効き、受検者についてベクトル化した 1 ステップが
+      増えるだけで、調整パラメータも増えない。
+    - **ステップ。** 受検者ごとに独立に、$(a,d,g)$ を新しい値として
+      $\pi_{ij}=g_j+(1-g_j)F(a_j\theta_i+d_j)$ とおくと、
+      $$p(\theta_i\mid\mathbf y_i,\cdot)\propto N(\theta_i;\mu_{g(i)},\sigma_{g(i)}^2)
+      \prod_j\pi_{ij}^{m_{ij}y_{ij}}(1-\pi_{ij})^{m_{ij}(1-y_{ij})}.$$
+      正規（ラプラス）提案の独立メトロポリス: 事前平均から最頻値まで減衰ニュートン法
+      （1 歩の長さは 1 以下、`newton_steps` 回）、負の曲率の下限は事前の精度、提案は
+      $N(\text{最頻値},1/\text{曲率})$。出発点は現在の $\theta_i$ にも $W$ にもよらないので、
+      提案は状態に依存せず、ステップは事後分布を不変に保つ。多群では受検者自身の群の事前分布を使う。
+      同時ステップのあと（最終の $a,d,g$ を使う）に置き、すでに古い $W$ は次のスイープで引き直す。
+      1 因子の 3PL に、両方のリンクで働く。因子のスイープでも因子がちょうど 1 つのとき（因子 1 つの `factors=`）に
+      同じ鍵で働き、因子なしの抽出と一致させる（2026-12-14 修正。当初は因子のスイープから漏れていた）。
+      多因子の 3PL（項目 16 と 18）は変えない。
+    - **カーネル。** `Moves(marginal_theta=True)`（既定）。`theta_proposal_ratio=False` は
+      提案密度を比から外す試験専用のフラグ。乱数は `fold_in(key_z, 4)` から取るので、
+      推測のないモデルの抽出はビット単位で変わらない。
+    - **結果（実測）。** 同じ設計と鍵: 全パラメータのバルク ESS の最小値 28 → 165、最大
+      $\hat R$ 1.10 → 1.02。項目 4 は $d$ 29 → 185、$g$ 28 → 165、$a$ 57 → 300 超。時間は
+      170 秒 → 290 秒（+70%）。項目 4 の事後平均は $d$ 0.618 → 0.637、$g$ 0.228 → 0.216 で、
+      古いチェーンの不確かさの範囲内（古いチェーンの MCSE は約 0.02）。
+    - **検証。** 項目 9 の同時分布の検定を、新ステップ単独、すべての移動との組み合わせ、
+      ロジスティック、3 群で行う（平均と分散が 4 MCSE 以内）。提案密度を外したステップは
+      これに落ちる（> 8 MCSE）。#263 の設計での遅い試験は、ステップなしに比べて最小バルク ESS が
+      3 倍以上、$a$ と $d$ の事後平均が古いサンプラーと合成 MCSE の 4 倍以内で一致、
+      真値が 99% 区間に入ることを要求する。
+    - **しないこと。** 多因子の 3PL。ESS は項目 18 で確かめてあり（$g$ と相関で > 200）、測った
+      問題はない。このステップも他と同じく試験的で、README には載せない。
+23. **3PL の混合: 診断と受検者・項目の同時 HMC 更新（決定、2026-12-04）。** 項目 20 の大きな $N$ での照合で、
+    3PL の項目パラメータの ESS は抽出の 3–12% しかなく、ほかのモデルの 9–90% より低かった。この項目でその原因を
+    突き止め、原因の大部分を取り除く、明示的に選ぶ更新を加える。
+    - **測定（診断）。** 項目 20 の 3PL の事例のデータ（10 項目、ロジスティックの尺度で $a\in[1.2,2.2]$、プロビットでは
+      1.702 で割る、$b\in[-0.5,1.5]$、$g\in[0.15,0.25]$、$\theta\sim N(0,1)$）に、既定（周辺化した項目の更新、
+      当て推量の同時の更新、両方の移動）の `gibbs_probit_3pl` を使い、500 回の準備掃引のあと 2 チェーン × 1,000 抽出、
+      `store_theta`。抽出あたりのバルク ESS（10 項目での最小 / 中央値）、$a_j$ のラグ 1 の自己相関の中央値、同時の
+      更新の受容率、$d_j$ と $a_j$ の $\mathrm{logit}\,g_j$ との事後相関の項目での中央値:
+
+      | $N$ | `guessing_step` | ESS $a$ | ESS $d$ | ESS $g$ | ラグ 1 $a$ | 受容率 | $r(d,g)$ | $r(a,g)$ |
+      |---|---|---|---|---|---|---|---|---|
+      | 1,000 | joint | 0.030 / 0.044 | 0.023 / 0.043 | 0.024 / 0.053 | 0.77 | 0.79 | −0.83 | 0.69 |
+      | 3,000 | joint | 0.029 / 0.038 | 0.018 / 0.029 | 0.017 / 0.034 | 0.74 | 0.85 | −0.90 | 0.77 |
+      | 8,000 | joint | 0.010 / 0.029 | 0.006 / 0.024 | 0.006 / 0.022 | 0.78 | 0.90 | −0.94 | 0.84 |
+      | 1,000 | conditional | 0.005 / 0.013 | 0.004 / 0.011 | 0.005 / 0.013 | 0.91 | – | −0.84 | 0.67 |
+      | 8,000 | conditional | 0.003 / 0.007 | 0.003 / 0.007 | 0.003 / 0.007 | 0.93 | – | −0.95 | 0.85 |
+
+      抽出あたりの ESS は $N=1000$ ですでに低く、$N$ とともにゆっくりとしか下がらない。自己相関は大きくならない。
+      $\boldsymbol\theta$ の位置と尺度は自由に混合する（$\bar\theta$ と $\mathrm{sd}(\theta)$ の ESS はどの $N$ でも抽出
+      あたり 0.8–1.0）ので、項目 5 (i) の稜線は原因ではない。受検者ごとの混合は遅い: 1 人の $\theta_i$ の ESS は抽出
+      あたり 0.06–0.17。原因の候補を 4 つの切り分けの実行（同じデータと設定での試作。断りがなければ $N=1000$）で分ける:
+      1. *項目の更新だけ。* $\boldsymbol\theta$ を真値に固定すると、同時の更新は
+         $p(a_j,d_j,g_j\mid\boldsymbol\theta,\mathbf y)$ からのほぼ独立な抽出になる: $a_j$ の ESS の中央値は抽出あたり
+         $N=1000$ で 0.26、$N=8000$ で 0.69、受容率は 0.77 と 0.89（$N=1000$ では難しい項目がいくつか低いまま:
+         最小の ESS 0.04）。ラプラスの提案は $N$ とともに良くなる（ベルンシュタイン–フォン・ミーゼス）ので、提案の
+         悪さ（候補 ii）は大きな $N$ でチェーンが遅い理由ではない。
+      2. *受検者の更新から $W$ を積分で消す。* 各 $\theta_i$ を $\theta_i\mid W$ の代わりに
+         $p(\theta_i\mid\mathbf y_i,\mathbf a,\mathbf d,\mathbf g)$（細かい格子）から抽出し、そのあと同時の更新と移動を
+         行う: 1 人の $\theta_i$ の ESS は抽出あたり約 0.1 から 0.75–1.0 に、項目の ESS は 0.027 / 0.042 から
+         0.062 / 0.113 に上がるが、$a_j$ のラグ 1 の自己相関は 0.78 のまま。指標（候補 i）は受検者を通して約 2.5 倍の
+         損失を生むが、混合の速さそのものは決めていない。
+      3. *長いテスト。* 同じ設計の 30 項目、$N=1000$、既定の掃引: $a_j$ の ESS は抽出あたり 0.074 / 0.108、ラグ 1 の
+         自己相関は 0.51（10 項目では 0.77）。
+      4. *受検者と項目を同時に抽出。* $(\boldsymbol\theta,\mathbf a,\mathbf d,\mathrm{logit}\,\mathbf g)$ の NUTS
+         （V95k: 600 人、10 項目）は、どの項目パラメータでも抽出あたり ESS 0.28–0.62 に達する。
+
+      **原因。** 項目の更新が $\boldsymbol\theta$ のもとでほぼ正確になり、$W$ を積分で消すと、残るのは
+      $\boldsymbol\theta\mid\text{項目}$、続いて $\text{項目}\mid\boldsymbol\theta$ という 2 ブロックのギブスサンプラーである。
+      そのラグ 1 の自己相関は、$\boldsymbol\theta$ が潜在的であるために項目パラメータの情報のうち欠けている割合に
+      等しい（Liu, Wong & Kong, 1994）。この割合は受検者の反応がどれだけ $\theta_i$ を決めるか、つまり項目数で決まり、
+      $N$ にはよらない: 3PL の 10 項目で約 0.77、30 項目で 0.51。3PL が 2PL より悪いのは、当て推量のために反応 1 つが
+      $\theta_i$ について持つ情報が少ないからである。欠けている情報は $(a_j,d_j,g_j)$ の稜線に沿っている（候補 iii。
+      $r(d,g)$ は $N=8000$ で −0.94 に達する）: 低い得点を当て推量で説明された受検者の補完値は低い側の曲線を固め、
+      それが $g_j$ を固める。この稜線は $\boldsymbol\theta$ の変換の軌道ではないので、アフィンな群の移動では進めない。
+      潜在指標は受検者の側に 2 つ目の、さらに遅い層を加える（点 2）。$\boldsymbol\theta$ のもとで項目を更新する
+      どんな更新も、提案が何であれ（$t$ 混合、項目の HMC、$\boldsymbol\theta$ のもとでの $(d_j,g_j)$ に沿った移動）
+      点 2 の値を超えられない。超えるには受検者と項目を一緒に動かす必要がある。
+    - **決定: `guessing_step="hmc"`。** 受検者と項目を同時に動かす静的な HMC の遷移（Neal, 2011）を、$W$ と $Z$
+      （または $\omega$）を積分で消して行い、そのあと位置と尺度の移動を行う。1 群・1 因子の 3PL で、両方のリンクで
+      明示的に選ぶ。
+      - *目標。* $x=(\boldsymbol\theta,\mathbf u,\mathbf d,\boldsymbol\lambda)$、$u_j=\log a_j$、
+        $\lambda_j=\mathrm{logit}\,g_j$ で、対数密度は
+        $\sum_{ij}m_{ij}\log P(y_{ij}\mid\eta_{ij},g_j)-\tfrac12\sum_i\theta_i^2$ に項目の事前分布とヤコビアン
+        $\log\pi_a(e^{u_j})+u_j$、$d_j$ の正規事前分布、$\alpha_g\log g_j+\beta_g\log(1-g_j)$ を加えたもの（項目 15 の
+        同時の更新の目標を項目で足し、受検者を加えたもの）。勾配は自動微分で求め、1 回の逆伝播で $N+3J$ 個の座標の
+        すべてを得る。
+      - *計量。* ブロック対角: 受検者ごとに 1 つの分散、項目ごとに密な $3\times3$ の共分散で、白色化
+        （$\theta_i=s_iz_i$、$x_j=\mathbf L_jz_j$）として使う。項目 5 の項目だけの HMC と違い、この更新は同時の事後分布
+        そのものを目標にするので、準備期間の抽出の標本共分散が正しい推定である（Stan の選択。Betancourt, 2017）。
+        Stan と同じく $\tfrac{n}{n+5}\hat{\boldsymbol\Sigma}+10^{-3}\tfrac{5}{n+5}\mathbf I$ で正則化する。最初の推定
+        までは、現在の曲率の逆（受検者: ヘッセ行列の対角、項目: その $3\times3$ ブロック。どちらも同時の更新と同じく
+        固有値に下限を置く）を毎掃引計算し直して使う。平均した曲率から作る計量も測ったが良くならない（ステップ幅
+        0.20 対 0.16）。ステップ幅を決めるのは 3PL の条件付き分布の局所的な非正規性である: ある抽出で、白色化した
+        座標で最も硬い方向は、共分散の計量では 1 つの項目のブロック、曲率の計量では $\theta_i$ の条件付き分布に鋭い
+        縁がある低得点の受検者 1 人だった。
+      - *軌道。* リープフロッグの回数を掃引ごとに $\{1,\dots,2\bar L\}$ から一様に抽出する。
+        $\bar L=\mathrm{clip}(\mathrm{round}(\pi/\epsilon),1,64)$ で、状態とは独立なので、積分時間はほぼ $(0,2\pi)$ 上の
+        一様になる。回数を固定した各遷移は目標を不変にする可逆な核であり、その無作為な混合も目標を不変にする
+        （Neal, 2011; Bou-Rabee & Sanz-Serna, 2017）。ここで積分時間を固定するのは誤り: 白色化した尺度が 1 のほぼ
+        正規な $\theta_i$ は $2\pi$ で出発点に戻る。$N=1000$ で $T=6.4$ に固定すると、追跡した 5 人のうち 4 人の
+        $\theta_i$ の ESS が抽出あたり 0.09–0.25 で、回数を無作為にすると 0.5–0.8 だった。
+      - *適応は準備期間だけ*（項目 5 の HMC と同じ）。チェーンごとに 1 つのステップ幅の双対平均化（Hoffman & Gelman,
+        2014。目標 0.8、$\epsilon_0=0.1$）。掃引 $[0.15W,0.75W)$ で $\theta_i$ と $(u_j,d_j,\lambda_j)$ の標本積率を
+        累積する（Welford）。$0.75W$ で計量を固定し、双対平均化をやり直す。$W$ でステップ幅を平均した反復値に固定する。
+        保存する抽出は固定した調整で得るので、保存するチェーンは正しい MCMC である。`n_warmup >= 20` が必要。
+      - *群の移動。* 項目 5 の位置と尺度の移動を各遷移のあとに行う。どちらもすべての $\eta_{ij}$、したがって 3PL の
+        尤度を変えず、単独で正しい。
+      - *試作（同じデータと設定。`ESS` は抽出あたりの $a_j$ の最小 / 中央値、秒はこの共有 VM でのコンパイル済みの
+        実行）。*
+
+        | リンク | $N$ | 更新 | ESS $a$ | ESS $d$ | ESS $g$ | 秒 | ESS/秒 $a$ 最小 / 中央値 |
+        |---|---|---|---|---|---|---|---|
+        | probit | 1,000 | joint | 0.027 / 0.042 | 0.024 / 0.035 | 0.024 / 0.045 | 65.5 | 0.8 / 1.3 |
+        | probit | 1,000 | hmc | 0.223 / 0.283 | 0.175 / 0.257 | 0.171 / 0.281 | 58.5 | 7.6 / 9.7 |
+        | probit | 3,000 | joint | 0.008 / 0.035 | 0.010 / 0.031 | 0.018 / 0.032 | 46.5 | 0.34 / 1.5 |
+        | probit | 3,000 | hmc | 0.188 / 0.258 | 0.142 / 0.239 | 0.142 / 0.260 | 152.4 | 2.5 / 3.4 |
+        | probit | 8,000 | joint | 0.007 / 0.025 | 0.006 / 0.023 | 0.005 / 0.022 | 124.1 | 0.11 / 0.40 |
+        | probit | 8,000 | hmc | 0.077 / 0.195 | 0.095 / 0.181 | 0.096 / 0.185 | 415.5 | 0.37 / 0.94 |
+        | logit | 1,000 | joint | 0.084 / 0.128 | 0.062 / 0.102 | 0.061 / 0.109 | 54.0 | 3.1 / 4.7 |
+        | logit | 1,000 | hmc | 0.265 / 0.380 | 0.233 / 0.333 | 0.217 / 0.354 | 49.7 | 10.7 / 15.3 |
+
+        ステップ幅はどの $N$ でも約 0.155、リープフロッグは平均 20 回、受容率 0.86–0.89。HMC は抽出あたりの ESS を
+        3–20 倍、秒あたりの ESS を 2–9 倍にする。掃引の費用はどちらの更新でも $N$ に比例して増える。時間は負荷のある
+        VM で測った（これらの実行の間の負荷平均は 3–30）ので、下の実装のベンチマークを基準とする。
+      - *既定。* 既定は `"joint"` のまま。`"hmc"` は 1 群・1 因子だけ（`group=` と `factors=` は
+        `SpecificationError`）で、`group=` によって変わる既定は、同じ呼び出しの混合の仕方を変えてしまう。既存の設定は
+        ビット単位で変わらない: この更新は別のモジュール `_gibbs_joint_hmc.py` にある。
+      - *検証。* ステップ幅と計量を固定した HMC の掃引の同時分布の検定（項目 9）を、両方のリンク、移動ありとなしで
+        行う。$u_j$ または $\lambda_j$ の対数ヤコビアンを落とすと失敗しなければならない（MCSE の 8 倍超）。両方の
+        リンクと欠測での回収。V95k: 項目と受検者の事後平均と SD が NUTS と MCSE の 4 倍以内（`"joint"` と同じ）。
+        決定性。指定の誤り。
+
+    - **周辺化した受検者ステップとの再測定（2026-12-14）。** 上の表は 2026-12-04 に測った。項目 22
+      （#263）が既定の掃引に周辺化した受検者ステップを加える前である。そのステップは診断の 2 番
+      （受検者の更新から $W$ を積分で消す）にあたるので、上の `"joint"` の行はそれより前の掃引の
+      値である。今の既定との比較を `studies/gibbs_3pl_mixing.py` で測った（項目 20 の設計。500 回の
+      準備のあと 4 連鎖 × 1,000 抽出。バルク ESS は抽出あたりで 10 項目の最小 / 中央値。秒は
+      コンパイル済みの 2 回目の実行。秒あたり ESS はすべての項目パラメータの最小 / 中央値）:
+
+      | リンク | $N$ | 更新 | ESS $a$ | ESS $d$ | ESS $g$ | 秒 | 秒あたり ESS 最小 / 中央値 |
+      |---|---|---|---|---|---|---|---|
+      | プロビット | 1,000 | joint | 0.053 / 0.092 | 0.050 / 0.085 | 0.050 / 0.089 | 65 | 3.1 / 5.4 |
+      | プロビット | 1,000 | hmc | 0.148 / 0.261 | 0.128 / 0.259 | 0.141 / 0.341 | 100 | 5.1 / 10.5 |
+      | ロジット | 1,000 | joint | 0.105 / 0.164 | 0.098 / 0.132 | 0.096 / 0.144 | 104 | 3.7 / 5.7 |
+      | ロジット | 1,000 | hmc | 0.334 / 0.411 | 0.276 / 0.387 | 0.279 / 0.407 | 76 | 14.5 / 21.2 |
+      | プロビット | 3,000 | joint | 0.068 / 0.085 | 0.055 / 0.079 | 0.055 / 0.077 | 160 | 1.4 / 2.1 |
+      | プロビット | 3,000 | hmc | 0.218 / 0.274 | 0.182 / 0.256 | 0.177 / 0.259 | 250 | 2.8 / 4.3 |
+      | ロジット | 5,000 | joint | 0.065 / 0.098 | 0.055 / 0.080 | 0.053 / 0.083 | 485 | 0.44 / 0.72 |
+      | ロジット | 5,000 | hmc | 0.189 / 0.286 | 0.175 / 0.262 | 0.180 / 0.280 | 216 | 3.2 / 5.1 |
+      | プロビット | 8,000 | joint | 0.037 / 0.072 | 0.029 / 0.065 | 0.028 / 0.068 | 303 | 0.37 / 0.90 |
+      | プロビット | 8,000 | hmc | 0.165 / 0.244 | 0.145 / 0.240 | 0.147 / 0.257 | 606 | 0.96 / 1.6 |
+
+      既定は 2 番の予測どおりになった（プロビット、$N=1000$ で抽出あたり 0.05〜0.10。以前は
+      0.03〜0.04）。HMC の抽出あたり ESS は今も既定の 2.5〜5 倍ある（項目の最小値で比べる）。
+      上の原因のとおり、受検者と項目が一緒に動くからである。秒あたりでは、プロビットで
+      1.7〜2.6 倍（HMC の掃引は既定の 1.5〜2 倍の時間がかかる）、ロジットで 4〜7 倍（既定より
+      短い）。最大の $\hat R$ は HMC で 1.006〜1.011、既定で 1.013〜1.034。VM は共有で（16 コアで
+      負荷平均 5〜12）、秒は目安である。*既定* に書いた理由で `"joint"` を既定のままにする。
+
+## 44. 精度: JAX のフラグに従う float32、試験的な 16 ビット E ステップ、アクセラレータの警告
+
+1. **決定（オーナー、2026-12-13）。** `float64` を必須でなくする。GPU のベンチマーク（T4・L4。`docs/performance.md`
+   は別ブランチ）では、大きな問題で `float64` が CPU の 2.5〜12 倍速かったが、民生用 GPU と TPU は `float32` の方が
+   `float64` よりはるかに速い。オーナーは実用上 `float32` で十分な精度があり、`float64` が要るのは R mirt との照合と判断した。
+   オーナーと決めたこと:
+   - **精度は JAX のフラグに従う。** flexpyirt は JAX の既定の浮動小数点型で計算する。`jax_enable_x64` が有効なら
+     `float64`、無効（JAX 自体の既定）なら `float32`。`dtype` 引数は設けない。フラグをライブラリが変えないことは
+     変わらない（CLAUDE.md 原則 4 を書き換えた）。したがってフラグを設定しない利用者は、これまで `fit()` が
+     `PrecisionError` を出していたところで `float32` の推定を得る。`PrecisionError` はもう送出しないが、クラスは
+     import できるよう残す。
+   - **すべてを選んだ精度で計算する。** EM、対数尤度、標準誤差、あとで呼ぶ道具（`score`、`m2`、`item_fit`、情報量、
+     リンキング、シミュレーション、ブートストラップ、JSON の読み込み）は、*呼んだ時点の*フラグの型で計算する。
+     `FitResult.dtype` に推定の型を記録する（JSON schema 18: 最上位キー `dtype`。`"float32"` のときだけ書き、
+     ないときは `"float64"`。`float64` のファイルは変わらない）。
+   - **`PrecisionWarning`**（`FlexpyirtWarning` の派生）を、すべての公開関数の入口で `check_x64()` に代わる
+     `check_precision()` が**プロセスごとに 1 回**出す。(a) 32 ビットモードのとき、`float32` で計算すること、mirt との
+     照合は `float64` のものであることを伝える。(b) 64 ビットモードで CPU 以外のバックエンド
+     （`jax.default_backend() != "cpu"`。A100/H100 を含む GPU と TPU）のとき、`float32` を勧める。デバイスでは
+     絞らない（オーナーがすべてのアクセラレータで 1 回出すことを選んだ）。
+   - **16 ビットは試験的な選択肢**として `BAEM(e_step_dtype="bfloat16" | "float16")`（項目 4）。
+2. **`float32` で動かすために変えたこと。** コアはもともと入力の型で配列を作る（§29.3）。外側の層は 116 か所で
+   `dtype=jnp.float64` を渡していた（主に `_compile.py`、`linking.py`）。これを `dtype=float`（JAX の既定の浮動小数点型。
+   フラグが有効なら `float64` なので `float64` の結果はビット単位で変わらない。無効なら `float32` で、JAX の切り詰め警告も
+   出ない）にした。`float32` の範囲や分解能を下回る定数は型に合わせる。`1e-300` の log の下限（因子コピュラ、
+   ポリコリック）は `_precision.tiny_floor(dtype)`（`float64` では `1e-300`、それ以外は最小の正規化数）、`1 - 1e-16` は
+   `1 - epsneg`、EH の双対ニュートン法の許容誤差（`1e-13`、§15.34）と推定後の EH モーメントの検査（`1e-8`）は、
+   型の機械イプシロンの 100 倍・1000 倍の方が大きいときはそれに上げる（`float64` では起きない）。SQUAREM の EH
+   モーメント検査（`< 1e-10`）は `float32` では従来どおり EM ステップに戻る（§29.3）。jit されたループ内のほかの絶対
+   許容誤差は反復が増えるだけ。`BAEM(warmup_dtype="float32")` はフラグが必要（32 ビットモードでは両段とも `float32`
+   になる）。無効なら `SpecificationError`。
+3. **`float32` と `float64` の一致**（CPU、`tol=1e-4`、1200〜2000 人、手元の試行）。2PL、事前分布つき 3PL、GRM、
+   GPCM、2 群、EH、Davidian、SQUAREM、サンドイッチは `float64` と同じ反復で止まり、推定値が $2\times10^{-6}$ 以内、
+   SE が相対 $5\times10^{-6}$ 以内、対数尤度が相対 $2\times10^{-7}$ 以内で一致した。2 因子モデルは 1 反復ずれて
+   （170 と 169）止まり、$10^{-4}$ 以内、SE は相対 $3\times10^{-3}$ 以内。`tests/test_precision.py` は 6 つのモデルで推定値
+   $10^{-3}$ 以内、SE 相対 1% 以内、対数尤度相対 $10^{-6}$ 以内を確かめ、もとの `PrecisionError` のテストだった
+   スコア・JSI・ポリコリック相関は $10^{-4}$〜$10^{-3}$ 以内を確かめる。対数尤度の合計は有効数字約 7 桁
+   （$-4.5\times10^5$ で $\pm0.03$、§29.1）で、対数尤度の差が約 0.1 より大きいモデル間の尤度比検定には足りる。
+   それより小さい差や、mirt を多くの桁まで再現するときは `float64` を使う。
+4. **16 ビットの E ステップ（試験的）。** 問題全体を `bfloat16` / `float16` に変換すると失敗する。ニュートン法の
+   M ステップの `jnp.linalg.solve`（LU）は `float32`/`float64` しか受け付けず、`float16` の和は 65504 を超えると
+   あふれる（対数尤度は約 $-10^5$）。そこで計算の大部分を占める「パターン × 項目 × 節点」の積だけを下げる。
+   `CompiledProblem.e_step_dtype`（静的）があると、`_core._contract` が対数同時確率の項目部分（`_item_part`。一般の
+   経路と階数 $D$ の経路）と期待度数（`_e_step_details`、ブロック化した E ステップ）の被演算子を 16 ビットに丸め、
+   問題の型で累積する（`preferred_element_type`）。`float16` では、最大の絶対値 $m$ が $2^{10}$ を超える被演算子
+   （パターンの度数）を先に $m/2^{10}$ で割り、結果に掛け戻す。M ステップ、潜在分布、softmax ほかはすべて推定の型の
+   まま。EM のあと、`loglik` と `log_posterior` を推定値（と EH の重み）で全精度の問題について計算し直す。標準誤差も
+   全精度の問題で通常どおり計算する（オーナーへの案では「SE なし」としたが、ここでは全精度なので残した）。2PL、
+   5000 × 20、`tol=1e-4` での測定: `float16` は 28 反復（`float64` は 24）で推定値 $1.3\times10^{-3}$ 以内、SE 相対
+   $5\times10^{-4}$ 以内。`bfloat16` は 77 反復で $1.7\times10^{-3}$ 以内（`float32` の上では 435 反復、
+   $6\times10^{-3}$）。既定の `tol` で EM が収束するので、案の `tol` の下限（$10^{-2}$）は設けない。docstring には
+   `tol` によらず精度は約 $10^{-3}$（`float16`）・$10^{-2}$（`bfloat16`）と書き、収束しなければ通常の
+   `ConvergenceWarning` が出る。`ExperimentalWarning` を出す。`warmup_dtype`、`n_starts > 1`、項目デザイン、
+   双因子・two-tier モデル（E ステップの積が別）、適応 QMC とは組み合わせない（`SpecificationError`）。まとめて推定する
+   経路（`_fit_tables`、ブートストラップのスタック）はこの設定を 1 つずつ推定し、プロファイル尤度はこの設定を外す。
+   JSON schema 18: 推定法のキー `e_step_dtype`（設定したときだけ書く）。CPU では遅くなる。GPU/TPU での効果は未測定。
+5. **検証。** mirt の参照値のテストは `float64` で走り（テストは `conftest.py` でフラグを有効にする）、変わらない。
+   `float32` のテストは推定の前後でフラグを切り替える。
+6. **積和を最高精度で（2026-12-13）。** Colab で、`float32` の推定が NVIDIA L4 と TPU v5e では誤り、T4 では正しかった。
+   例を挙げる。2PL（20,000 × 40）の対数尤度が `float64` から L4 で 14〜18、TPU で 38 ずれた（T4 では 0.03）。
+   2PL の反復が 6 回から 35〜39 回に増えた。2 因子と 3 因子のモデルが `max_iter` に達した。同じ推定を繰り返すと結果が違った。
+   原因は、JAX の `float32` の `dot`・`matmul`・`einsum` の既定の精度である。Ampere 以降の GPU では仮数 10 ビットの TF32、
+   TPU では bfloat16 の積を使う。相対誤差は約 $10^{-3}$ で、EM の許容誤差よりずっと大きい。T4（Turing）には TF32 がなく、
+   CPU は常に最高精度で計算する。直し方は、`check_precision()` を呼ぶすべての関数に付けたデコレータ
+   `_precision.full_precision` である。これは関数を `jax.default_matmul_precision("highest")`（`MATMUL_PRECISION`）の
+   中で実行する。この設定は jit のキャッシュキーに入るので、呼び出しの中でコンパイルまたは再利用されるカーネルはすべて
+   `HIGHEST` になる。戻るときにユーザーのグローバル設定は元に戻る。`float64` と CPU には効かないので、`float64` の結果は
+   変わらない。16 ビット E ステップでは被演算子がもともと 16 ビットで、`HIGHEST` は累積を問題の dtype に保つだけである。
+   積和ごとに `precision=` を渡すのではなくデコレータを 1 つにしたのは、新しいカーネルで付け忘れないためである。CPU の
+   CI では TF32 を再現できないので、`tests/test_precision.py` は 3 つのことを確かめる。すべての入口にデコレータがあること、
+   その中で lower した `float32` のカーネルが `precision = [HIGHEST, HIGHEST]` になること、`fit()` の EM がその中で走る
+   ことである。ハードウェアでの確認は、このあと Colab のベンチマーク（L4、A100、TPU）を走らせ直して行う。
+
+## 45. 利用者向け文書の翻訳: PO ファイルと機械翻訳の下訳
+
+1. **目的。** `docs/` には英語だけを置く。日本語サイトは英語のページと翻訳メモリから作り、翻訳したページの
+   `X.ja.md` はコミットしない。英語を直すと、変わった段落だけが翻訳し直しになり、手で直した訳は残る。
+2. **翻訳メモリ**（`locale/ja/<ページ名>.po`、ページごとに 1 つ、GNU gettext 形式）。ページのブロック
+   （見出し、段落、リスト項目、引用の段落）と表のセルごとに 1 エントリ。`msgid` は英語のブロックで、改行は空白 1 つに
+   畳む（英語を折り返し直しても訳し直しにならない）。`msgstr` は日本語を、そのまま描画される形で持つ。
+   コードブロック、別行立ての数式、HTML コメント、空行、語を含まないセル（数値、`✓`、コード）は
+   そのまま写す。admonition と front matter はまだ扱わない。英語が残った日本語ページを作らないよう、
+   抽出が `UnsupportedConstructError` で止まる。形式の限界は次のとおり。
+   - コードブロック内のコメントはそのまま写すので、英語のままになる。
+   - `msgid` ごとに、ページ内の訳は 1 つである。既存の日本語ページで同じ英文が 2 通りに訳されている箇所
+     （たとえば `optional`）は 1 つに揃う。`import-ja` は最初の訳を残し、そのたびに警告を出す。
+   - 数式と句読点だけのセルや別行立ての数式はそのまま写すので、2 つの式の間の読点は日本語でも `, ` のままである。
+   - 表のセルは 1 つずつ、1 行で、エスケープしていない `|` を含めずに訳す。これを破る下訳は、プレースホルダを
+     落とした下訳と同じように受け付けない。
+   - 空行は英語のページに合わせる。
+3. **保護する部分。** 翻訳器に渡す前に、インラインコード、`$...$` の数式、リンク先 `](...)`、エスケープした
+   パイプ、URL をプレースホルダ `<xN/>` に置き換え、訳したあとで戻す。プレースホルダが原文と合わない訳は
+   受け付けず、そのエントリは未訳のままにする。サイト内の別ページへのリンク（たとえば `theory.md` へのもの）は、
+   ページを作るときに日本語ページ（`theory.ja.md`）へ書き換える。
+4. **機械翻訳の下訳**（`scripts/docs_i18n.py translate`）。訳のないエントリを Gemini API（無料枠）に
+   まとめて送る。訳語集（`locale/glossary.ja.toml`: 固定する訳語と英語のまま残す語）、前後のブロック
+   （文脈）、似た古いエントリがあればその訳（英語の小さな修正が日本語の小さな修正になるように）を
+   一緒に渡す。そのために、英語がページから消えたエントリは、ページの全エントリに訳が付くまで、PO ファイルに
+   obsolete エントリ（`#~`）として残す。下訳が受け付けられなかったときや、API の呼び出しが失敗したときも、
+   次の実行で同じ訳を渡せる。obsolete エントリはページの生成には使わない。結果は `fuzzy` を付けて書き込む。実行は書く人の手元で、`GEMINI_API_KEY` を環境変数に置く。
+   CI は翻訳せず、キーも持たない。
+5. **レビュー。** fuzzy のエントリは PR で人が読み、直して印を外す。サイトは fuzzy のエントリも使って
+   作る（下訳が英語だけの状態より悪くなることはない）。`check` が fuzzy を列挙し、`tests/test_docs_i18n.py` は
+   訳が全くないエントリがあると失敗する。
+6. **ビルド。** `scripts/mkdocs_hooks.py` が、PO ファイルがあり、`X.ja.md` がコミットされていない
+   ページごとに、生成した `X.ja.md` をファイル一覧へ足す。ページの移行は、PO ファイルを足して `.ja.md` を消す
+   だけ（既存の日本語ページとブロックが 1 対 1 で対応するなら、`import-ja` が PO を作る）。
+   ビルドは、生成したページも入れた `docs/` の写し（`build/docs_site`）を読む。写しはビルドのたびに
+   書き直すので、`mkdocs serve` が監視するのは写しではなく `docs/` と `locale/ja/`。
+7. **今は対象外。** README、CONTRIBUTING、`docs/dev/` は手書きの対のまま（日本語版は、ビルドが走らない
+   GitHub で読む）。英語ページの言語切り替えの行は、まだ `X.ja.md` へリンクしている。
+
+## 46. MALA とミニバッチによる確率的最適化（SOMALA / D-SOMALA）
+
+1. **範囲（決定、2026-12-14）。** Oka, Chen & Moustaki（2025, arXiv:2406.09311v3）の 2 つの工夫を、MH-RM（§42）と同じ
+   周辺最尤推定値に達する確率的な推定法として加える。(a) 受検者の特性のサンプラーを、ランダムウォーク Metropolis から
+   Metropolis-adjusted Langevin algorithm（MALA。Roberts & Tweedie, 1996）に替える。(b) パラメタの更新に受検者の
+   ミニバッチの確率的勾配を使う（論文の D-SOMALA。doubly stochastic）。加える理由は、(i) MALA は提案に事後分布の
+   勾配を使うので、因子数が多いほどランダムウォークより混合がよい（Roberts & Rosenthal, 1998）、(ii) ミニバッチでは
+   1 回の更新のコストが $N$ ではなく $n$ に比例し、$N$ が大きいときに同じ計算量で多く更新できる、の 2 つ。対象は
+   MH-RM が既に扱う、節点を使わない多因子のモデル（§42.1 の (b)）で、BA-EM と §41.11 の決定論的な経路は変えない
+   （BA-EM にミニバッチは入れない。項目 11）。段階は 3 つ。
+   - **段階 1:** MH-RM のサンプラーの選択肢 `MHRM(sampler="mala")`。更新則は §42.3 のままなので不動点も照合も
+     §42 と同じで、サンプラーだけを切り分けて確かめられる。
+   - **段階 2:** 新しい推定法 `fit(..., method=SOMALA(...), key=)`。対角の前処理つきの確率的勾配の更新、
+     ミニバッチ、Polyak–Ruppert 平均。`batch_size=None` は全受検者（論文の SOMALA）、整数は D-SOMALA。
+   - **段階 3:** Louis の SE、結果（求積上の対数尤度、鏡映、JSON、summary）、照合（V97）。
+   モデルの範囲は §42.1 と同じ（正規の潜在分布、2PL・GRM・GPCM、確認的・探索的、多母集団）で、同じ設定を
+   `SpecificationError` にする（`check_mhrm` を共用）。SOMALA の推定結果の `bootstrap()` と `profile_ci()` は
+   第 1 版では `SpecificationError`（§42.9 と同じ形で後から足す）。
+2. **MALA のカーネル。** 受検者 $i$ の完全データ対数尤度を $\ell_i(\boldsymbol\theta)=\sum_j\log P_j(y_{ij}\mid
+   \boldsymbol\theta;\boldsymbol\eta)+\log\phi(\boldsymbol\theta;\boldsymbol\mu,\boldsymbol\Sigma)$（§42.2 の和の 1 項）と
+   する。Langevin 拡散 $d\boldsymbol\theta=\nabla\ell_i\,ds+\sqrt2\,d\mathbf B$ の Euler–Maruyama 離散化を提案に使う:
+   $$\boldsymbol\theta^*=\boldsymbol\theta+h\,\nabla\ell_i(\boldsymbol\theta)+\sqrt{2h}\,\mathbf z,\qquad
+   \mathbf z\sim N(\mathbf 0,\mathbf I_D),$$
+   $$\log\alpha=\ell_i(\boldsymbol\theta^*)-\ell_i(\boldsymbol\theta)
+   -\frac{\lVert\boldsymbol\theta-\boldsymbol\theta^*-h\nabla\ell_i(\boldsymbol\theta^*)\rVert^2}{4h}
+   +\frac{\lVert\boldsymbol\theta^*-\boldsymbol\theta-h\nabla\ell_i(\boldsymbol\theta)\rVert^2}{4h},$$
+   確率 $\min(1,\alpha)$ で受理する（論文の式 14〜17。$U_i=-\ell_i$）。提案が非対称なので、提案密度の比が要る。
+   受検者は $\boldsymbol\eta$ のもとで独立なので、$\nabla_{\boldsymbol\theta}\sum_i\ell_i$ の行 $i$ が
+   $\nabla\ell_i(\boldsymbol\theta_i)$ で、`jax.value_and_grad` 1 回で全員分が得られる。1 歩あたり提案点で 1 回
+   評価する（現在点の値と勾配は持ち越す）。$\ell_i(\boldsymbol\theta^*)$ か勾配が有限でない提案は棄却する。
+   `_metropolis` と同じ引数と返り値にするので、§42 のサイクルと Louis の段にそのまま入る。
+3. **ステップ幅 $h$。** 全受検者で共通の 1 つの値。初期値 0.1 から、ウォームアップ（初期値のもとでの 50 歩）と
+   バーンインの間 $h\leftarrow h\exp(a-a^*)$ で調整し（§42.3 の提案幅と同じ規則）、本段では減衰するゲインで
+   $h\leftarrow h\exp\{\gamma_t(a-a^*)\}$ と調整を続ける（適応が消えていく形）。$a^*$ は `target_acceptance` で、
+   MALA の既定は 0.574（Roberts & Rosenthal, 1998 の漸近的に最適な受理率）。`step_size=` を渡せば調整せずその値で
+   固定する。本段でも調整するのは、バーンインの後に負荷量が育つと事後分布が狭くなり、固定した $h$ では受理率が
+   落ち続けたため（IPIP-NEO-300 の 30 因子、30,000 人: 0.574 → エポック 300 で 0.32 → 650 で 0.24）。
+   **論文との違い:** 論文は候補 $\{0.01,0.05,0.1,0.2\}$ のそれぞれで 500 エポック試走し、最後の 50 エポックの
+   完全データ対数尤度で選んで固定する（IPIP では 0.01。棄却率 0.8 未満が条件）。これは推定 4 回分の計算で、選択の
+   基準も推定値の精度と直接は結びつかないので採らない。
+4. **ミニバッチの確率的勾配と更新（段階 2）。** サイズ $n$ のバッチ $S$ について、$S$ の受検者だけを MALA で
+   `n_steps` 歩（既定 1。論文と同じ）進め、ほかの受検者の $\boldsymbol\theta_i$ は据え置く。Fisher の恒等式
+   （§42.2）により、厳密な事後標本のもとで
+   $$\mathbf g_S=\frac1n\sum_{i\in S}\nabla_{\boldsymbol\eta}\ell_i(\boldsymbol\theta_i;\boldsymbol\eta)$$
+   は受検者あたりの周辺スコア $N^{-1}\nabla\ell(\boldsymbol\eta)$ の不偏推定量になる。1 エポックのバッチ数を
+   $B=\lfloor N/n\rfloor$ として、更新は
+   $$\boldsymbol\eta\leftarrow\boldsymbol\eta+\frac{\gamma_t}{B}\operatorname{clip}\big(\mathbf g_S\oslash
+   \mathbf c,\pm1\big),\qquad\gamma_t=g_1\,t^{-g_2},$$
+   $(g_1,g_2)=$ `gain` $=(1,0.51)$（Zhang & Chen, 2022 に従う論文の値。指数が $(\tfrac12,1]$ にあるので
+   Robbins–Monro の条件を満たす）。$t$ は**エポック**の番号で、1 エポックの間 $\gamma_t$ は一定（論文と同じ）。
+   $\mathbf c$ は受検者あたりの完全データ情報量の対角（$c_k=-n^{-1}\sum_i\partial^2\ell_i/\partial\eta_k^2$。
+   §42.2 の `complete_derivatives` の対角）の移動平均で、下限は $10^{-2}$。ウォームアップの後に全受検者で 1 回
+   求め、各エポックの終わりにその最後のバッチの値 $\mathbf c_S$ へ
+   $\mathbf c\leftarrow\mathbf c+\gamma_t(\mathbf c_S-\mathbf c)$ で寄せる（エポックの間は一定。追加の計算は
+   1 エポックに 1 バッチ分のヘッセ行列だけ）。要素ごとの切り詰めは §42.3 の第 I 段と同じ。項目パラメタには行列の
+   ヘッセ行列を使わない。潜在分布のパラメタはブロック全体で割る（下の最後の項）。**論文との違い（3 つ。どれも 2026-12-14 の測定で決めた。V74a の 2 因子 2PL、$N=2000$）:**
+   - *和ではなく平均。* 論文の擬似コードは和の勾配 $\frac Nn\sum_{i\in S}$ に $\gamma_t$ を掛けるので、ステップが $N$ に
+     比例する。論文の Julia コード（OSF）は、少なくとも共分散の更新では平均を使っている（項目 14）。
+   - *対角の前処理。* 論文の D-SOMALA は $\mathbf D=\mathbf I$。前処理なしの平均勾配では遅すぎた: 全受検者
+     （$B=1$）では 1000 エポック後も最尤推定値から最大 0.19、$n=500$ でも 0.025 に入るのに約 400 エポック。
+     $\mathbf c$ で割ると、$\gamma_t=1$ が完全データ尤度の対角ニュートン法の 1 歩になり、最初の窓（50 エポック）で
+     0.03〜0.05 に入る。論文が不安定とした準ニュートン（Zhang & Chen の周辺ヘッセ行列の対角近似をバッチごとに
+     更新）とは違い、$\mathbf c$ は完全データの情報量（2PL・GRM・GPCM では正）で、エポックに 1 回しか動かない。
+   - *ゲインを $B$ で割る。* 前処理つきで各更新に $\gamma_t$ をそのまま使うと、1 エポックの移動がニュートン法の
+     $B\gamma_t$ 歩分になるのに、各受検者の $\boldsymbol\theta_i$ はエポックに 1 歩しか進まず、反復が現在の標本を
+     追いかけて雑音が増える（$n=100$ で 50 エポックの窓平均の誤差が最大 0.04〜0.13）。$B$ で割ると 1 エポックの
+     ゲインの合計が $\gamma_t$ になり、100 エポックの平均の誤差は $n$ によらず SE の 0.1〜0.2 倍（RMS）になった。
+     したがってこの実装では、ミニバッチは 1 エポックあたりの収束を速めない（各更新が新しい標本を使うだけ）。
+     論文の「同じ計算量で $N/n$ 回更新できる」利点は前処理なしの 1 次更新についてのもので、大きな $N$ での
+     速さは (g) で測る。
+   - *潜在分布のブロック全体（決定、2026-12-15、#313）。* 前処理は行列 $\mathbf C$ とする。項目パラメタは対角、
+     潜在分布の自由パラメタ（各群の平均・分散・相関）はブロック全体 $-n^{-1}\sum_i\nabla^2\ell_i$、それ以外は 0。
+     ステップは $\operatorname{clip}(\mathbf C^{-1}\mathbf g_S,\pm1)$（コレスキー分解はエポックに 1 回。移動平均と
+     項目の対角の下限は上と同じ）。ブロックが正定値でないエポックでは、全パラメタを下限つきの対角で割る。
+     不動点は変わらない。理由: 因子が多いと相関は $\boldsymbol\Sigma^{-1}$ を通して $\ell_i$ の中で互いに強く
+     結びつき、対角だけでは、相関がまとまって動く方向のステップを桁違いに小さく見積もる。対角のままだと、
+     30 因子の IPIP-NEO-300 のモデルで相関が初期値（0）の側に縮んだまま残り、負荷量はその相関のもとでの
+     最適値（論文の表 6 より約 7% 小さい）に落ち着き、それでも収束と判定された。著者のデータの最初の 3,000 人
+     （$n=250$）での測定。比べる相手は、著者のアルゴリズムを NumPy で独立に書いたもの（著者の 30,000 人で
+     表 6 を再現する: 比 1.000、相関 0.9996、$h=0.01$ でも $0.05$ でも。長い連鎖で求めた負荷量の尺度方向の
+     周辺スコアは、その推定値で 1 人あたり $+0.03$、負荷量を 0.95 倍した点で $+0.80$）:
+
+     | 相関の前処理 | エポック | 負荷量の比（中央値） | 相関の傾き | 事後分布のもとでの $\theta^2$ の平均（最大点で 1） |
+     |---|---|---|---|---|
+     | 対角 | 650 | 0.924 | 0.685 | 1.21 |
+     | 対角 | 2050 | 0.942 | | |
+     | 対角、`n_steps=10` | 650 | 0.926 | | |
+     | 対角、`gain=(3, 0.51)` | 1050 | 0.948 | | |
+     | ブロック | 650 | 0.972 | 0.956 | 1.07 |
+     | ブロック | 2050 | 1.002 | 0.999 | 1.01 |
+     | ブロック、`gain=(3, 0.51)` | 1050 | 0.994 | 1.009 | 1.02 |
+
+     サンプラーは先に除外した: `_mala` と NumPy の MALA は、同じパラメタとステップ幅で一致する（採択率は
+     どちらも 0.676、モーメントも同じ）。データも論文のもの（著者のファイル。同じ出典から取ったこちらの
+     標本とは、項目間の関連が 0.2% 以内で一致）。残っている点: ブロックにすると推定値は正しいが、エポック数では
+     遅い（650 エポックで 0.97）。$N=3000$ ではどの実行も停止規則を満たさなかった（項目 10）。
+
+     30,000 人（2026-12-15、16 コア。比は表 6 に対する負荷量の比の中央値）:
+
+     | 実行 | データ | エポック | 秒 | 規則で停止 | 比 | 表 6 との相関 | 因子間相関 |
+     |---|---|---|---|---|---|---|---|
+     | 対角、$n=250$ | こちらの標本 | 1000 | 1247 | はい | 0.931 | 0.991 | −0.65〜0.81 |
+     | ブロック、$n=250$ | こちらの標本 | 1000 | 1272 | はい | 0.986 | 0.997 | −0.76〜0.87 |
+     | ブロック、$n=250$ | 著者 | 1100 | 1390 | はい | 0.989 | 0.999 | −0.77〜0.87 |
+     | ブロック、$n=250$、`tol=0.01` | 著者 | 2050 | 2525 | いいえ（上限） | 0.998 | 0.999 | −0.78〜0.88 |
+     | ブロック、$n=1000$、`"independent"` | 著者 | 1000 | 1110 | はい | 0.988 | 0.999 | −0.77〜0.87 |
+
+     （独立実装の因子間相関は −0.78〜0.89。）ブロックの実行はどれも採択率 0.57、半減は 0 回。つまり
+     ブロックで 7% の差はなくなる。残るのは停止規則で、既定の `tol=0.05` は約 1% 手前で止まり、
+     `tol=0.01` は推定値が届いていても上限まで止まらない（項目 10）。
+5. **エポックのカーネル。** 1 エポック = 受検者の無作為な置換を $B=\lfloor N/n\rfloor$ 個のバッチに切ったもの
+   （余りの $N\bmod n$ 人はそのエポックでは使わない。置換は毎エポック引き直す）。置換を $(B,n)$ の配列にして
+   `lax.scan` で回すので形は静的で、jit 済みのカーネル 1 つが 1 エポックを進める。バッチは `_Static` の `y` と
+   `group` を行で取り出して差し替えたもの（`dataclasses.replace`）で、§42 の `_person_logjoint` をそのまま使う。
+   $\mathbf g_S$ はバッチの平均の $\boldsymbol\eta$ についての `jax.grad` 1 回。更新した $\boldsymbol\theta_S$ は
+   全体の配列に書き戻す。カーネルは最後の $\boldsymbol\eta$ に加えて、エポック内の $B$ 個の更新後の値の平均を返す
+   （項目 7 の平均に使う）。`batch_size=None` は $n=N$ で、1 エポック 1 更新になる。Python のループはエポック
+   単位で、収束を判定する（§42.3 の実装と同じ形）。
+   - **バッチの取り方（決定、2026-12-14）。** $(B,n)$ の添字を作る部分は関数 `draw_batches` に分け、設定
+     `batch_sampling` で選ぶ。`"permutation"`（既定）は上の置換の分割。`"independent"` は論文のコードと同じく、
+     バッチごとに全 $N$ 人から $n$ 人を非復元で引き直す（バッチ内に重複はない。1 エポックの中で複数のバッチに
+     入る受検者も、一度も入らない受検者もいる。$B=\lfloor N/n\rfloor$ とゲイン $\gamma_t/B$ は同じ）。
+     `"independent"` では各更新の勾配がそれまでの履歴を条件として不偏（雑音がマルチンゲール差分）で、
+     Robbins–Monro 型の理論にそのまま乗る。置換の分割はエポックの中では不偏でない（収束は random reshuffling の
+     結果による）が、全員の鎖が毎エポック 1 歩進む。既定を置換のままにするのは、これまでの照合（V97）がすべて
+     置換で測ってあるため。測定（2 因子 2PL、$N=2000$、$n=250$、同じ鍵）: 2 つの推定値の差は最大 0.015、
+     対数尤度の差は 0.04。高次元での比較はまだ（項目 10）。JSON のキーは `batch_sampling`（スキーマ 19）。
+   - **受検者をかたまりに分けた微分（2026-12-15）。** 完全データの微分（§42 の `complete_derivatives`、
+     `person_scores`）は受検者についての和（または行）である。(人数) × (1 人あたりの微分値の数: 全項目の
+     パラメータの枠の数 + 潜在分布の値の数 × $D$) が $2^{26}$ を超えるときは、受検者を同じ大きさのかたまりに
+     分けて計算し、足し合わせる（`_person_chunks`。最後のかたまりは、何も寄与しない受検者（全項目が欠測で、
+     どの群にも属さない）で埋める）。理由: 全受検者を一度に微分すると人数に比例したメモリが要り、項目 4 の
+     前処理は開始時に全受検者で計算するので、ミニバッチの推定でもそのメモリが要った。30 因子・2PL 300 項目・
+     30,000 人では、バッチの大きさによらず約 21 GB（1 人あたり 0.7 MB）だった。小さい問題は 1 回で計算する
+     ので結果はビット単位で同じ。分けた場合の和の差は丸めの水準（相対 $10^{-16}$ 程度）。MH-RM（§42）も同じ
+     関数を使うので、サイクルと Louis 情報量のメモリも同じように抑えられる。
+     測定（30 因子、300 項目、30,000 人。16 コア、31 GB、CPU）。1 段階 1 プロセスでの常駐メモリの最大:
+
+     | 段階 | 修正前 | 修正後 |
+     |---|---|---|
+     | 前処理（`_curvature`） | 約 21 GB（3,000 人で 2.1 GB） | 3.1 GB |
+     | MH-RM の 1 サイクル（どちらのサンプラーでも） | 約 29 GB（3,000 人で 2.9 GB） | 3.3 GB |
+     | Louis 情報量、2 サイクル | 約 40 GB（3,000 人で 4.0 GB） | 4.3 GB |
+     | 受検者別スコア | 約 17 GB（3,000 人で 1.7 GB） | 2.6 GB |
+     | SOMALA の 1 エポック、$n=250$ | | 1.1 GB |
+     | 重点サンプリングの対数尤度（10 点） | | 1.9 GB |
+
+     （30,000 人の「修正前」は、3,000 人で測った増分の 10 倍。直接観測したのは前処理だけで、推定全体の
+     21.8 GB として見えていた。）30,000 人の推定全体（上限 24 GB）: SOMALA $n=250$ を収束まで（1000 エポック、
+     重点サンプリングの対数尤度つき）1159 秒・3.3 GB。修正前は 1247 秒・21.8 GB で、推定値は同じ（保存した値
+     での最大の差は 0）、対数尤度も同じ。SOMALA $n=N$ は 70 エポックで 470 秒・3.4 GB。MH-RM（ランダム
+     ウォーク）は 255 サイクルで 2053 秒・3.7 GB。MH-RM（MALA）は 255 サイクルで 2092 秒・3.7 GB（あとの 3 つは
+     反復の下限で止めたもので、収束していない）。
+6. **制約。** $\boldsymbol\eta$ は §42 と同じ（平均・分散・相関。表の上下限つき）。
+   - **相関（決定、2026-12-14。論文の方法に合わせる）。** 相関がすべて自由な群では、提案された変化
+     $\boldsymbol\Delta=\mathbf R^{\text{target}}-\mathbf R$ をコレスキー因子（$\mathbf R=\mathbf B\mathbf B^\top$、
+     $\mathbf B$ は下三角で各行が単位ノルム）に移し、行を正規化し直す:
+     $$\mathbf B^*=\mathbf B+\mathbf B\,\Phi(\mathbf B^{-1}\boldsymbol\Delta\mathbf B^{-\top}),\qquad
+     \mathbf R^{\text{new}}=\tilde{\mathbf B}\tilde{\mathbf B}^\top .$$
+     $\Phi$ は厳密な下三角と対角の半分を残す写像（$\mathbf B\Phi(\cdot)$ は $\mathrm d\mathbf B\,\mathbf B^\top+
+     \mathbf B\,\mathrm d\mathbf B^\top=\boldsymbol\Delta$ の下三角の解）、$\tilde{\mathbf B}$ は $\mathbf B^*$ の各行を
+     単位ノルムにしたもの。$\mathbf R^{\text{new}}$ はステップの大きさによらず相関行列で、1 次では
+     $\mathbf R+\boldsymbol\Delta$ に一致する（誤差はステップの 2 乗）。論文とそのコード（OSF の
+     `DSOMALA_CONFM2PL.jl`）は $\mathbf B$ の勾配で直接更新して行を正規化する。ここでは $\boldsymbol\eta$ の
+     パラメタ化・前処理・Louis の SE を §42 と共有するために、相関の空間で決めたステップを $\mathbf B$ に移す。
+     固定された相関がある群（探索的モデル、`correlated=False`、個別に固定した相関）は対象外で、ステップは
+     そのまま。
+   - **それ以外。** 上下限、分散の正値性、バッチの $\sum_{i\in S}\ell_i$ が有限であることはバッチの上で判定し、
+     満たさないステップは §42.3 と同じく最大 10 回半分にして、だめなら据え置く。V97 のケースでは半減は 1 回も
+     起きていない。
+7. **段と最終推定値。**
+   - **ウォームアップ:** $\boldsymbol\theta_i=\mathbf 0$ から、初期値のもとで全受検者を 50 歩（§42.3 と同じ）。
+   - **バーンイン**（`n_burn_in` エポック、既定 50）: $h$ を調整しながら更新する。平均には入れない。
+   - **本段**（最大 `max_epochs`、既定 2000）: $h$ は減衰するゲインで調整（項目 3）。$\gamma_t$ の $t$ はバーンインから通しで数える。
+   - **最終推定値**は Polyak–Ruppert 平均（Polyak & Juditsky, 1992; Ruppert, 1988）: 直近 `n_average` エポック
+     （既定は判定に要る窓の分 `window * n_consecutive` = 500。論文と同じ）の**すべての更新**の後の $\boldsymbol\eta$ の平均（エポックごとの平均の平均）。
+     指数 0.51 の遅い減衰は平均と組にして使う（最後の反復だけでは雑音が大きい）。$\boldsymbol\eta$ の実行可能な
+     集合（上下限、相関行列、GRM の閾値の順序）は凸なので、平均も実行可能。
+   - **収束**（論文の補遺 A.4 の規則）: 幅 `window`（既定 50）エポックの重ならない窓ごとに $\boldsymbol\eta$ の平均を
+     とり、隣り合う窓の平均の差の絶対値の最大が `tol`（既定 0.05。論文の実データの値）未満になることが
+     `n_consecutive`（既定 10。論文と同じ。2026-12-14 までは 3）回続いたら止める。届かなければ `ConvergenceWarning`。`tol` は反復の
+     モンテカルロの雑音の大きさで、推定値の精度は平均の長さで決まる。測定（2026-12-14、$N=2000$）: 窓平均の差は
+     0.02〜0.08、収束まで 250〜700 エポック（V96c）。絶対値の `tol` は $N$ が小さく雑音が大きいと届きにくい
+     （SE に対する相対的な規則は項目 10）。
+   - **決定性**は §42.3 と同じ（`key=` が必須。置換、提案、受理の乱数はすべてその分割から作る）。
+8. **標準誤差、対数尤度、結果（段階 3）。** §42.4〜42.6 をそのまま使う（`_mhrm.finish` を共用）。
+   - `se="louis"`: 推定値に固定し、全受検者を MALA で進めて §42.4 の式で求める（1 サイクル 5 歩）。平均した
+     推定値は最後の反復と異なり、バッチに入らなかった受検者の $\boldsymbol\theta_i$ は古いパラメタのもとの標本
+     なので、先に推定値のもとで全員を 50 歩進める。**論文との違い:** 論文の式 (31) は 1 回の抽出のスコアの外積
+     $\nabla\log f_i\,\nabla\log f_i^\top$ を $E[\nabla\log f_i]E[\nabla\log f_i]^\top$ の代わりに平均する。
+     これは事後分布のもとでのスコアの共分散の分だけ大きく偏る（SE が小さく出る）ので採らない。
+   - `loglik` は設定で選ぶ（項目 13）: 評価しない（`SOMALA` の既定）、結果の求積上の決定的な 1 回の評価（§42.5）、
+     重点サンプリング。
+   - `_method` は `SOMALA` オブジェクト（JSON の型 `"SOMALA"`、スキーマ 19。旧ファイルも読める）。`MHRM` には
+     `sampler` が加わる（スキーマ 18 までのファイルは `"random_walk"` として読む）。`history` はエポック単位で、
+     `stage`（1 バーンイン、2 本段）、`gain`、`acceptance`、`step_size`、`complete_loglik`（受検者あたり、バッチの
+     平均）、`safeguard` を持つ。探索的モデルの鏡映は §42.6 と同じ。`summary()` は収束の行に SOMALA と書く。
+9. **照合（V97）。** mirt に MALA もミニバッチもないので、アルゴリズムではなく**推定値**を照合する（最尤推定値は
+   同じ。§42.7 と同じ組み立て）。数値は VALIDATION.md の V97（2026-12-14 測定）。
+   - (a) カーネル: 1 歩が式どおりであること（提案と、scipy の正規密度で書いた $\log\alpha$。$h\to0$ で必ず受理）。
+     $\boldsymbol\eta$ を固定した MALA の $\boldsymbol\theta_i$ の事後平均と事後 SD が、直積格子上の EAP とその SE に
+     モンテカルロ誤差の範囲で一致する（2 因子の 2PL と GRM）。
+   - (b) 段階 1: V74a のモデルで `MHRM(sampler="mala")` が直積格子上の BA-EM と V74a の許容誤差で一致する。Louis の
+     SE を Oakes の SE と比べる。
+   - (c) 段階 2: 2 因子の確認的 2PL と GRM で `SOMALA()` と `SOMALA(batch_size=500)` が BA-EM と一致する。
+   - (d) 厳密な分解: V78a の 6 因子の独立クラスター 2PL を 1 次元の個別の推定と比べる（V74b の許容誤差）。
+   - (e) mirt: V74c（相関のある 3 因子の確認的 GRM、mirt EM と Oakes の SE）と V78c（6 因子の探索的 2PL）の既存の
+     参照値と、その許容誤差。新しい R のスクリプトは要らない。
+   - (f) 単体テスト: バッチの勾配が受検者ごとのスコアの平均と一致、1 エポックが手で組んだ更新の列と一致、
+     実行可能でないステップの半減、同じキーなら同じ推定、JSON の往復と旧スキーマ、設定の誤りの検出。
+   - (g) 速さ（`validation/simulation/`。照合ではなく測定。**未実施**）: 因子数と $N$ を変え、経過時間あたりの誤差を
+     MH-RM、`MHRM(sampler="mala")`、SOMALA、D-SOMALA で比べる。論文の主張（高次元ほど MALA が速い、低次元の
+     M2PL ではミニバッチの最終精度がやや悪い）が再現するかを見る。利用者向けの文書に速さを書くのはこの測定の
+     あと。
+10. **測ってから決めること（未決）。**
+    - `batch_sampling` の既定（置換の分割か、更新ごとの無作為抽出か。30 因子での比較がまだ）と、和得点からの
+      初期値（項目 14）。
+    - 速さ (g)。特に、ゲインを $B$ で割るこの実装で大きな $N$ のミニバッチに利点が残るか。残らなければ
+      `batch_size` を外すか、バーンインだけ $B$ で割らない形にする。
+    - SE に対する相対的な停止規則（窓平均の差を $1/\sqrt{N c_k}$ で割る）。絶対値の `tol` は $N$ に依存する。
+    - `n_steps` と、`MHRM(sampler="mala")` の `n_mh_steps` の既定（ランダムウォークは 5。MALA は 1 歩のコストが
+      約 2 倍。V74a では 2 歩でも 5 歩と同程度の精度）。`batch_size` に既定の整数は置かない。
+    - $\mathbf c$ が正にならないパラメタ（最適値から遠い分散・相関）での下限 $10^{-2}$ の妥当性。
+11. **BA-EM にミニバッチを入れない（決定、2026-12-14）。** BA-EM で $N$ に比例するのは E ステップだけで、
+    ボトルネックは節点数である。確率的なミニバッチ EM は尤度の単調増加、厳密な収束判定、SQUAREM / Anderson 加速、
+    Oakes の SE、mirt との桁の多い照合を失う。SOMALA では推定値にもともとモンテカルロ誤差があるので、同じ交換が
+    得になる。
+12. **作業順。** (1) MALA のカーネルと (a)、(2) `MHRM(sampler="mala")` と (b)、(3) エポックのカーネルと (f)、
+    (4) 推定のループと (c)、(5) Louis の SE と結果、(6) (d)、(e)、(g)。
+13. **結果の対数尤度（決定、2026-12-14）。** §42.5 の求積上の評価は、因子数と受検者数が大きいと推定そのものより
+    ずっと重い。IPIP-NEO-300（30 因子、30,000 人。上限を外した実験）では最適化が 320 秒で終わったあと、適応型
+    QMC の評価が 10 分待っても終わらなかった（受検者ごとの Newton 法に加えて、ノード $N\times Q\times D$ が
+    2048 点で約 15 GB になる）。そこで設定 `loglik`（`MHRM` と `SOMALA` の両方）で選ぶ。
+    - `None`: 評価しない。`loglik`・`aic`・`bic` は NaN、`summary()` は「not evaluated」、`compare_fits()` は
+      `SpecificationError`。結果の求積は解決して持つので、採点などは動く。**`SOMALA` の既定**（大きな問題が
+      対象なので）。
+    - `"quadrature"`: §42.5 のまま。**`MHRM` の既定**（mirt と同じく対数尤度を報告する。V74 の照合はこの値）。
+    - `"importance"`: 重点サンプリング（`n_loglik_points` 点、既定 1000）。受検者 $i$ の提案分布は
+      $q_i=N(\mathbf m_i,s^2\mathbf S_i)$。$\mathbf m_i$ は推定値に固定した連鎖をさらに 100 サイクル回した平均、
+      $\mathbf S_i=[-\nabla^2_{\boldsymbol\theta}\ell_i(\mathbf m_i)]^{-1}$ はそこでの Laplace の共分散（$D$ 方向の
+      ヘッセ行列ベクトル積。正定値でなければ潜在分布の共分散）、$s=1.1$。受検者ごとに独立な $Q$ 個の抽出の重み
+      $w_{iq}=\exp\ell_i(\boldsymbol\theta_{iq})/q_i(\boldsymbol\theta_{iq})$ から
+      $$\log\hat L=\sum_i\Big[\log\bar w_i+\frac{\widehat{cv}_i^2}{2Q}\Big],\qquad
+      \widehat{se}^2=\sum_i\frac{\widehat{cv}_i^2}{Q},\qquad
+      \widehat{cv}_i^2=\frac{\overline{w_i^2}}{\bar w_i^2}-1 .$$
+      $\bar w_i$ は提案分布によらず $L_i$ の不偏推定量（Geweke, 1989）で、第 2 項は対数の 1 次の偏り
+      $-cv_i^2/(2Q)$ を消す（受検者の数だけ足すので、補正しないと $N/Q$ に比例して下に偏る）。連鎖は提案分布の
+      位置を決めるだけなので、そのモンテカルロ誤差は効率を変えても目標は変えない。点は 1 つずつ全受検者で評価する
+      ので、メモリは $N\times D$ で済む。$\widehat{se}>1$ なら有効標本サイズの最小値（$Q/(1+\widehat{cv}_i^2)$、
+      Kong, 1992）とともに `FlexpyirtWarning` を出す。
+    - **はじめの案との違い:** 提案分布の共分散は連鎖の標本共分散ではなく Laplace の共分散にした。30 次元の
+      共分散を 100 個の自己相関のある標本から推定すると小さい固有値が過小になり、重みの裾が重くなる。平均は
+      連鎖から取るので、受検者ごとの Newton 法は要らない。
+    - **測定（2026-12-14）:** 2 因子（$N=2000$、直積格子の BA-EM との差、$Q=1000$）: 2PL で $-0.55$〜$+0.07$
+      （$\widehat{se}$ 0.37）、GRM で $-0.55$〜$-0.01$（0.32）、有効標本サイズの最小値 545〜801。30 因子
+      （IPIP-NEO-300 の 3,000 人、$Q=1000$）: $\widehat{se}$ 2.7、有効標本サイズの最小値 75、連鎖を含めて約 13 秒
+      （8 コア）。$s$ は 1.0・1.05・1.1・1.2 で $\widehat{se}$ が 2.6・2.4・2.7・4.4、有効標本サイズの最小値が
+      10・30・75・32。連鎖を 400 サイクルにすると $\widehat{se}$ は 1.9。30 次元での正しさを確かめる参照値は
+      ない（求積が動かない）ので、30 因子の数値は精度ではなく推定量自身の報告する誤差である。
+    - 遅延評価（結果に最初に触れたときに計算）は採らない。`FitResult` は凍結されたデータクラスでデータを持たず、
+      `"importance"` には連鎖が要る。単純構造の項目だけ内積を省く最適化も入れない（オーナーの決定）。
+14. **論文のコードとの比較（2026-12-14 に OSF の `DSOMALA_CONFM2PL.jl` と `real data analysis.jl` を読んだ）。**
+    勾配やゲインを定義する `M2PL_functions.jl` は OSF にない。
+    - *勾配のスケール。* 共分散の更新はバッチの平均 $n^{-1}\sum_{i\in S}\boldsymbol\theta_i\boldsymbol\theta_i^\top$ を
+      使うので、擬似コードの $N/n$ 倍は入っていないと読める（項目側は未確認）。項目 4 の「平均」と同じ向き。
+    - *前処理とゲイン。* 前処理なし、相関だけステップを 0.1 倍、エポック内の全バッチで $\gamma_t$ をそのまま使う。
+      30,000 人・$n=1000$ で 1 エポック 30 回、調整 500 + 推定 1000 エポックで 45,000 回の更新。受検者が少ないと
+      更新回数が足りない（項目 4 の測定）ので、ここでは採らない。
+    - *バッチ。* 更新ごとに全受検者から $n$ 人を引き直す（1 エポックに一度も選ばれない受検者が約 $e^{-1}$）。
+      雑音がマルチンゲール差分になり、Robbins–Monro 型の理論にそのまま乗る。ここでは置換を分割する（項目 5。
+      全員が毎エポック 1 歩進む。収束は random reshuffling の結果による）。`batch_sampling` で選べる（項目 5）。
+    - *$h$。* 4 つの候補から選んで固定（項目 3）。
+    - *初期値。* $\boldsymbol\theta_i$ は因子ごとの和得点の標準化、負荷量 1、切片 0、相関は $\boldsymbol\theta$ の相関。
+      ここでは $\boldsymbol\theta_i=\mathbf 0$ からライブラリの初期値のもとで 50 歩（未決、項目 10）。
+    - *収束。* 窓 50、差 0.05 以下が 10 回連続（ここも 2026-12-14 から 10 回、平均は 500 エポック。項目 7）。
+      ただし OSF の実データのスクリプトは判定を使わず 1500 エポックを固定で回して最後の反復を書き出しており、
+      引数名も関数の定義と合わない（論文の本文と同じ版ではなさそう）。
+    - *対数尤度。* 直近 50 個の標本に当てはめた正規分布を提案分布とする自己正規化の重点サンプリング、20,000 点
+      （項目 13 との違いは提案分布の共分散と偏りの補正）。
+
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
@@ -6130,6 +7098,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Bock, R. D., Gibbons, R., & Muraki, E. (1988). Full-information item factor analysis. *Applied Psychological Measurement*, 12(3), 261–280.
 - Bollen, K. A. (1989). *Structural Equations with Latent Variables*. Wiley.
 - Bolt, D. M., Cohen, A. S., & Wollack, J. A. (2001). A mixture item response model for multiple-choice data. *Journal of Educational and Behavioral Statistics*, 26(4), 381–409.
+- Bou-Rabee, N., & Sanz-Serna, J. M. (2017). Randomized Hamiltonian Monte Carlo. *Annals of Applied Probability*, 27(4), 2159–2194.
 - Braeken, J. (2011). A boundary mixture approach to violations of conditional independence. *Psychometrika*, 76(1), 57–76.
 - Braeken, J., Tuerlinckx, F., & De Boeck, P. (2007). Copula functions for residual dependency. *Psychometrika*, 72(3), 393–411.
 - Braeken, J., & van Assen, M. A. L. M. (2017). An empirical Kaiser criterion. *Psychological Methods*, 22(3), 450–466.
@@ -6154,6 +7123,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Erosheva, E. A., & Curtis, S. M. (2017). Dealing with reflection invariance in Bayesian factor analysis. *Psychometrika*, 82(2), 295–307.
 - Fox, J.-P., & Glas, C. A. W. (2001). Bayesian estimation of a multilevel IRT model using Gibbs sampling. *Psychometrika*, 66(2), 271–288.
 - Barnard, J., McCulloch, R., & Meng, X.-L. (2000). Modeling covariance matrices in terms of standard deviations and correlations, with application to shrinkage. *Statistica Sinica*, 10(4), 1281–1311.
+- Geweke, J. (1989). Bayesian inference in econometric models using Monte Carlo integration. *Econometrica*, 57(6), 1317–1339.
 - Geweke, J., & Zhou, G. (1996). Measuring the pricing error of the arbitrage pricing theory. *Review of Financial Studies*, 9(2), 557–587.
 - Imai, K., & van Dyk, D. A. (2005). A Bayesian analysis of the multinomial probit model using marginal data augmentation. *Journal of Econometrics*, 124(2), 311–334.
 - Joe, H. (2006). Generating random correlation matrices based on partial correlations. *Journal of Multivariate Analysis*, 97(10), 2177–2189.
@@ -6178,6 +7148,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Kaiser, H. F. (1958). The varimax criterion for analytic rotation in factor analysis. *Psychometrika*, 23(3), 187–200.
 - Liu, J. S., & Sabatti, C. (2000). Generalised Gibbs sampler and multigrid Monte Carlo for Bayesian computation. *Biometrika*, 87(2), 353–369.
 - Liu, J. S., & Wu, Y. N. (1999). Parameter expansion for data augmentation. *Journal of the American Statistical Association*, 94(448), 1264–1274.
+- Liu, J. S., Wong, W. H., & Kong, A. (1994). Covariance structure of the Gibbs sampler with applications to the comparisons of estimators and augmentation schemes. *Biometrika*, 81(1), 27–40.
 - Phan, D., Pradhan, N., & Jankowiak, M. (2019). Composable effects for flexible and accelerated probabilistic programming in NumPyro. *arXiv:1912.11554*.
 - Papaspiliopoulos, O., Roberts, G. O., & Sköld, M. (2007). A general framework for the parametrization of hierarchical models. *Statistical Science*, 22(1), 59–73.
 - Polson, N. G., Scott, J. G., & Windle, J. (2013). Bayesian inference for logistic models using Pólya–Gamma latent variables. *Journal of the American Statistical Association*, 108(504), 1339–1349.
@@ -6191,6 +7162,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - von Davier, M., Gonzalez, E., & Mislevy, R. J. (2009). What are plausible values and why are they useful? *IERI Monograph Series*, 2, 9–36.
 - Davison, A. C., & Hinkley, D. V. (1997). *Bootstrap Methods and Their Application*. Cambridge University Press.
 - De Boeck, P., & Wilson, M. (Eds.). (2004). *Explanatory Item Response Models: A Generalized Linear and Nonlinear Approach*. Springer.
+- De Bortoli, V., Durmus, A., Pereyra, M., & Vidal, A. F. (2021). Efficient stochastic optimisation by unadjusted Langevin Monte Carlo: Application to maximum marginal likelihood and empirical Bayesian estimation. *Statistics and Computing*, 31(3).
 - Devroye, L. (1986). *Non-Uniform Random Variate Generation*. Springer.
 - Drasgow, F., & Lissak, R. I. (1983). Modified parallel analysis: A procedure for examining the latent dimensionality of dichotomously scored item responses. *Journal of Applied Psychology*, 68(3), 363–373.
 - Drasgow, F., Levine, M. V., & Williams, E. A. (1985). Appropriateness measurement with polychotomous item response models and standardized indices. *British Journal of Mathematical and Statistical Psychology*, 38(1), 67–86.
@@ -6240,6 +7212,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Kim, S. (2006). A comparative study of IRT fixed parameter calibration methods. *Journal of Educational Measurement*, 43, 355–381.
 - Kim, S., & Lee, W.-C. (2006). An extension of four IRT linking methods for mixed-format tests. *Journal of Educational Measurement*, 43(3), 193–213.
 - Köhler, C., Robitzsch, A., & Hartig, J. (2020). A bias-corrected RMSD item fit statistic: An evaluation and comparison to alternatives. *Journal of Educational and Behavioral Statistics*, 45(3), 251–273.
+- Kong, A. (1992). *A note on importance sampling using standardized weights* (Technical Report 348). Department of Statistics, University of Chicago.
 - Kolen, M. J., & Brennan, R. L. (2014). *Test Equating, Scaling, and Linking: Methods and Practices* (3rd ed.). Springer.
 - Kopf, J., Zeileis, A., & Strobl, C. (2015). Anchor selection strategies for DIF analysis: Review, assessment, and new approaches. *Educational and Psychological Measurement*, 75(1), 22–56.
 - Landis, J. R., Heyman, E. R., & Koch, G. G. (1978). Average partial association in three-way contingency tables: A review and discussion of alternative tests. *International Statistical Review*, 46(3), 237–254.
@@ -6280,6 +7253,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Oehlert, G. W. (1992). A note on the delta method. *The American Statistician*, 46(1), 27–29.
 - Ogasawara, H. (2001). Standard errors of item response theory equating/linking by response function methods. *Applied Psychological Measurement*, 25(1), 53–67.
 - Ogasawara, H. (2003). Asymptotic standard errors of IRT observed-score equating methods. *Psychometrika*, 68(2), 193–211.
+- Oka, M., Chen, Y., & Moustaki, I. (2025). Boosting stochastic optimisation for high-dimensional latent variable models. arXiv:2406.09311v3.
 - Olsson, U. (1979). Maximum likelihood estimation of the polychoric correlation coefficient. *Psychometrika*, 44(4), 443–460.
 - Orlando, M., & Thissen, D. (2000). Likelihood-based item-fit indices for dichotomous item response theory models. *Applied Psychological Measurement*, 24(1), 50–64.
 - Orlando, M., & Thissen, D. (2003). Further investigation of the performance of S-X2: An item fit index for use with dichotomous item response theory models. *Applied Psychological Measurement*, 27(4), 289–298.
@@ -6289,6 +7263,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Penfield, R. D., & Algina, J. (2003). Applying the Liu–Agresti estimator of the cumulative common odds ratio to DIF detection in polytomous items. *Journal of Educational Measurement*, 40(4), 353–370.
 - Phillips, A., & Holland, P. W. (1987). Estimators of the variance of the Mantel–Haenszel log-odds-ratio estimate. *Biometrics*, 43(2), 425–431.
 - Plackett, R. L. (1954). A reduction formula for normal multivariate integrals. *Biometrika*, 41(3–4), 351–360.
+- Polyak, B. T., & Juditsky, A. B. (1992). Acceleration of stochastic approximation by averaging. *SIAM Journal on Control and Optimization*, 30(4), 838–855.
 - Press, W. H., Teukolsky, S. A., Vetterling, W. T., & Flannery, B. P. (2007). *Numerical Recipes: The Art of Scientific Computing* (3rd ed.). Cambridge University Press.
 - Ramsay, J. O. (1991). Kernel smoothing approaches to nonparametric item characteristic curve estimation. *Psychometrika*, 56(4), 611–630.
 - Rao, C. R. (1948). Large sample tests of statistical hypotheses concerning several parameters with applications to problems of estimation. *Mathematical Proceedings of the Cambridge Philosophical Society*, 44(1), 50–57.
@@ -6297,11 +7272,14 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Revelle, W. (2024). *psych: Procedures for psychological, psychometric, and personality research* (R package). Northwestern University.
 - Roberts, J. S., Donoghue, J. R., & Laughlin, J. E. (2000). A general item response theory model for unfolding unidimensional polytomous responses. *Applied Psychological Measurement*, 24(1), 3–32.
 - Robbins, H., & Monro, S. (1951). A stochastic approximation method. *Annals of Mathematical Statistics*, 22(3), 400–407.
+- Roberts, G. O., & Rosenthal, J. S. (1998). Optimal scaling of discrete approximations to Langevin diffusions. *JRSS B*, 60(1), 255–268.
+- Roberts, G. O., & Tweedie, R. L. (1996). Exponential convergence of Langevin distributions and their discrete approximations. *Bernoulli*, 2(4), 341–363.
 - Robins, J., Breslow, N., & Greenland, S. (1986). Estimators of the Mantel–Haenszel variance consistent in both sparse data and large-strata limiting models. *Biometrics*, 42(2), 311–323.
 - Rodriguez, A., Reise, S. P., & Haviland, M. G. (2016). Evaluating bifactor models: Calculating and interpreting statistical indices. *Psychological Methods*, 21(2), 137–150.
 - Rost, J. (1990). Rasch models in latent classes: An integration of two approaches to item analysis. *Applied Psychological Measurement*, 14(3), 271–282.
 - Rudner, L. M. (2001). Computing the expected proportions of misclassified examinees. *Practical Assessment, Research, and Evaluation*, 7, Article 14.
 - Rudner, L. M. (2005). Expected classification accuracy. *Practical Assessment, Research, and Evaluation*, 10, Article 13.
+- Ruppert, D. (1988). Efficient estimations from a slowly convergent Robbins–Monro process (Technical Report No. 781). School of Operations Research and Industrial Engineering, Cornell University.
 - Ruscio, J., & Kaczetow, W. (2008). Simulating multivariate nonnormal data using an iterative algorithm. *Multivariate Behavioral Research*, 43(3), 355–381.
 - Ruscio, J., & Roche, B. (2012). Determining the number of factors to retain in an exploratory factor analysis using comparison data of known factorial structure. *Psychological Assessment*, 24(2), 282–292.
 - Samejima, F. (1969). Estimation of latent ability using a response pattern of graded scores. *Psychometrika Monograph*, 17.
@@ -6350,6 +7328,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Zhang, D., & Davidian, M. (2001). Linear mixed models with flexible distributions of random effects for longitudinal data. *Biometrics*, 57, 795–802.
 - Zhang, J. (2007). Conditional covariance theory and DETECT for polytomous items. *Psychometrika*, 72(1), 69–91.
 - Zhang, J., & Stout, W. (1999). The theoretical DETECT index of dimensionality and its application to approximate simple structure. *Psychometrika*, 64(2), 213–249.
+- Zhang, S., & Chen, Y. (2022). Computation for latent variable model estimation: A unified stochastic proximal framework. *Psychometrika*, 87(4), 1473–1502.
 - Zheng, C., Meng, X., Guo, S., & Liu, Z. (2018). Expectation-maximization-maximization: A feasible MLE algorithm for the three-parameter logistic model based on a mixture modeling reformulation. *Frontiers in Psychology*, 8, 2302. https://doi.org/10.3389/fpsyg.2017.02302
 - Zieky, M. (1993). Practical questions in the use of DIF statistics in test development. In P. W. Holland & H. Wainer (Eds.), *Differential Item Functioning* (pp. 337–347). Erlbaum.
 - Zumbo, B. D. (1999). *A Handbook on the Theory and Methods of Differential Item Functioning (DIF): Logistic Regression Modeling as a Unitary Framework for Binary and Likert-Type (Ordinal) Item Scores*. Directorate of Human Resources Research and Evaluation, Department of National Defense (Canada).

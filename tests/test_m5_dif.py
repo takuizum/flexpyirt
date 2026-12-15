@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import warnings
 from functools import cache
+from typing import Literal
 
 import numpy as np
 import pandas as pd
@@ -18,10 +19,11 @@ from flexpyirt import (
     Model,
     Normal,
     Quadrature,
+    Rasch,
     TwoPL,
     fit,
 )
-from flexpyirt._dif import adjust_p
+from flexpyirt._dif import adjust_p, set_shared
 from flexpyirt.errors import (
     ConvergenceWarning,
     FlexpyirtWarning,
@@ -197,3 +199,97 @@ def test_eh_dif_runs() -> None:
     out = res.dif(df, group=grp, items=["i5"], params=["d"])
     assert int(out["df"].iloc[0]) == 1
     assert out["x2"].iloc[0] >= 0
+
+
+# --- equality constraints that link the tested item to other rows (#288) -----------------------
+
+
+def _linked_case() -> tuple[Model, pd.DataFrame, np.ndarray, pd.DataFrame]:
+    """Two Rasch items in groups A, B, C, with ``j`` tied to ``i`` in C (the audit's case).
+
+    Pattern counts (00, 01, 10, 11) are (4, 4, 1, 1) in A and B and (1, 1, 1, 7) in C; the latent
+    distributions are fixed standard normal. Item ``j`` is fixed at intercept 0 in A and B.
+    """
+    patterns = ((0.0, 0.0), (0.0, 1.0), (1.0, 0.0), (1.0, 1.0))
+    counts = {"A": (4, 4, 1, 1), "B": (4, 4, 1, 1), "C": (1, 1, 1, 7)}
+    rows, labels = [], []
+    for name, group_counts in counts.items():
+        for pattern, n in zip(patterns, group_counts, strict=True):
+            rows += [pattern] * n
+            labels += [name] * n
+    data = pd.DataFrame(np.array(rows), columns=["i", "j"])
+    group = np.array(labels)
+    model = Model.uniform(Rasch(), items=["i", "j"]).with_groups({g: Normal() for g in counts})
+    table = model.parameter_table(data, group=group)
+    intercept = table["param"] == "d"
+    fixed = intercept & (table["item"] == "j") & table["group"].isin(["A", "B"])
+    table.loc[fixed, ["value", "free", "free_id"]] = [0.0, False, -1]
+    for free_id, name in enumerate(counts):
+        table.loc[intercept & table["free"] & (table["group"] == name), "free_id"] = free_id
+    return model, data, group, table
+
+
+def _linked_fit(table: pd.DataFrame, se: Literal["oakes"] | None = None) -> FitResult:
+    model, data, group, _ = _linked_case()
+    return fit(model, data, group=group, table=table, method=BAEM(tol=1e-10), se=se)
+
+
+def test_add_merges_whole_equality_classes() -> None:
+    """Making ``i`` equal across groups also ties ``j`` in C, which is tied to ``i`` there.
+
+    The null is one intercept for ``i`` in A, B, C and ``j`` in C (2 df below the baseline's
+    three). Log-likelihoods and the test are the audit's R values; relabelling only the rows
+    of ``i`` gave a two-parameter model that is not nested in the baseline (LR 10.43617, 1 df).
+    """
+    _, data, group, table = _linked_case()
+    base = _linked_fit(table, se="oakes")
+    assert base.n_params == 3
+    assert base.loglik == pytest.approx(-33.71966636, abs=1e-7)
+    out = base.dif(data, group=group, items=["i"], scheme="add", p_adjust="none").iloc[0]
+    assert out["x2"] == pytest.approx(14.429285, abs=1e-5)
+    assert out["df"] == 2
+    assert out["p"] == pytest.approx(0.00073573, abs=1e-7)
+    # The same null fitted explicitly: one free intercept.
+    null = table.copy()
+    null.loc[null["free"], "free_id"] = 0
+    explicit = _linked_fit(null)
+    assert explicit.n_params == 1
+    assert explicit.loglik == pytest.approx(-40.93430897, abs=1e-7)
+    assert out["x2"] == pytest.approx(2 * (base.loglik - explicit.loglik), abs=1e-6)
+    # The Wald test has the same hypothesis: two contrasts among the three classes.
+    assert base.dif(items=["i"], test="wald", p_adjust="none").iloc[0]["df"] == 2
+
+
+def test_drop_splits_whole_equality_classes_by_group() -> None:
+    """Freeing ``i`` across groups keeps ``j`` tied to it inside C: the mirror of ``add``."""
+    _, data, group, table = _linked_case()
+    null = table.copy()
+    null.loc[null["free"], "free_id"] = 0
+    out = _linked_fit(null).dif(data, group=group, items=["i"], scheme="drop", p_adjust="none")
+    assert out["x2"].iloc[0] == pytest.approx(14.429285, abs=1e-5)
+    assert out["df"].iloc[0] == 2
+
+
+def test_set_shared_works_on_equality_classes() -> None:
+    _, _, _, table = _linked_case()
+    tested = np.flatnonzero(((table["item"] == "i") & (table["param"] == "d")).to_numpy())
+    other = int(np.flatnonzero(((table["item"] == "j") & table["free"]).to_numpy())[0])
+    merged = set_shared(table, tested, shared=True)
+    assert merged.loc[merged["free"], "free_id"].nunique() == 1
+    # Splitting gives one class per group again, with j still tied to i in C.
+    split = set_shared(merged, tested, shared=False)
+    assert split.loc[split["free"], "free_id"].nunique() == 3
+    assert split["free_id"].iloc[other] == split["free_id"].iloc[int(tested[-1])]
+    assert split.loc[~split["free"], "free_id"].eq(-1).all()
+    # Rows of other parameters and the input table are untouched.
+    assert table.loc[table["free"], "free_id"].nunique() == 3
+
+
+def test_add_refuses_a_merged_class_with_different_bounds() -> None:
+    """Rows that become equal must have the same bounds; nothing is intersected silently."""
+    _, data, group, table = _linked_case()
+    in_c = table["free"] & (table["group"] == "C")
+    table.loc[in_c, ["lower", "upper"]] = [-5.0, 5.0]
+    base = _linked_fit(table)
+    with pytest.raises(SpecificationError, match="their bounds differ"):
+        base.dif(data, group=group, items=["i"], scheme="add")

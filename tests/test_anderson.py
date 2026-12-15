@@ -70,7 +70,7 @@ def test_json_round_trip_and_old_schema(tmp_path: Path) -> None:
     path = tmp_path / "fit.json"
     res.to_json(path)
     payload = json.loads(path.read_text())
-    assert payload["schema_version"] == SCHEMA_VERSION == 17
+    assert payload["schema_version"] == SCHEMA_VERSION == 19
     assert payload["method"]["anderson"] is True
     assert FitResult.from_json(path)._method == res._method
 

@@ -28,7 +28,7 @@
 - [x] 3PL / 4PL（`ThreePL`, `FourPL`, `HeywoodWarning`、V11 で照合済み）。
 - [x] GPCM / PCM（`GPCM`, `PCM`、V8 で照合済み）。
 - [x] SQUAREM（`BAEM(squarem=True)`、スキーム S3 と単調性・実行可能性の安全装置。全 mirt 照合スイートが SQUAREM あり・なしで通過）。
-- [x] ベンチマーク（mirt との wall time。`benchmarks/` を参照）。
+- [x] ベンチマーク（mirt との wall time。いまは flexpyirt-tutorials のノートブック、DESIGN §16.25）。
 - **受け入れ基準**: V6, V7, V8, V11 が許容誤差内。SQUAREM ありでも照合が通る。
 
 ## M4 結果まわり・多次元の入口
@@ -74,7 +74,7 @@
 - [x] 4PL・名義反応モデル・多次元モデルのリンキング（#78。確認的 2・3 因子モデルでは `link(..., transformation=)` で対角・直交・斜交の $\mathbf A$ を選ぶ。V40 で照合済み）。
 - [x] 群の数が多い場合（#79、DESIGN §12 の未決事項 2、§26）: E-step と Oakes の交差項を固定長の単一群パターンブロック上で
   回し（計算量は受験者数に比例、コンパイル時間は群の数によらない）、潜在分布の M-step は積み重ねた群パラメタ上で `vmap`、
-  `with_groups()` はマッピングも受け付ける。10 群で mirt `multipleGroup` と照合（V55）。10・50・200 群のベンチマークは `benchmarks/`。
+  `with_groups()` はマッピングも受け付ける。10 群で mirt `multipleGroup` と照合（V55）。10・50・200 群のベンチマークは flexpyirt-tutorials。
 - [ ] 固定節点の準モンテカルロ求積による 4〜5 因子の確認的モデル（#164、`Quadrature.qmc()`、DESIGN §31）。実装し、細かい
   直積格子（3 次元）と厳密に分解した尤度（4 次元）で確認し、V60 で $13^4$ 格子の mirt の EM と照合した（mirt 自身の
   `QMCEM` はこのケースで失敗する）。V60 が夜間の CI で通ったらチェックを付ける。
@@ -213,9 +213,11 @@
   夜間の CI で V71 と V83 が通ったらチェックを付ける。次の段階: $\delta$ への事前分布、潜在回帰、
   項目デザイン、テストレットのある多次元モデルでの S-X2・M2・局所依存。
 - [ ] 因子コピュラの項目モデル（DESIGN §40.8）: `flexpyirt.factor_copula.FactorCopula(n_categories, link=)`。2 変量正規・
-  Frank・Gumbel・生存 Gumbel のコピュラで潜在変数と結ぶ。1 因子。公開の拡張の契約だけで実装（コアは変えない）。
+  Frank・Gumbel・生存 Gumbel のコピュラで潜在変数と結ぶ。段階 1 は 1 因子（2 因子と `"t"` リンクは下の段階 3）。公開の拡張の契約だけで実装（コアは変えない）。
   トップレベルからの再公開と利用者向け文書はオーナーが決める。V72 で FactorCopula の `mle1factor()` と照合。夜間の CI で
-  V72 が通ったらチェックを付ける。次の段階: 2 因子、$t_\nu$。
+  V72 が通ったらチェックを付ける。#216 の段階 3（`Model.with_factors(..., correlated=False)` による 2 因子と、$\nu$ を固定した
+  `"t"` リンク）は実装済みで、V96 で FactorCopula の `mle1factor()` / `mle2factor()` と照合した。夜間の CI で V96 が通ったら
+  チェックを付ける。
 - [ ] 射影 IRT（`project()`）: 双因子・2 層・確認的モデルの 1 つの因子への 1 次元モデル。MML-PIRT（Chalmers, Falk &
   Reise, 2026。2PL と GRM の項目。Oakes・complete・Hessian の SE）または Ip (2010) と Stucky et al. (2013) の閉じた式
   （デルタ法の SE）。V61 で mirt `pirt()` と照合。照合が夜間 CI で通ったらチェックを付ける。
@@ -244,7 +246,7 @@
 - [ ] 回転後の負荷量・因子間相関・傾きの標準誤差（陰関数微分とデルタ法）。V77 で R の数値的なデルタ法と照合。回転
   全体の差分との単体テスト。
 - [ ] 6〜9 因子の適応型 QMC（`Quadrature.adaptive_qmc()`。Laplace で中心を置いたパターンごとの Sobol 点、段ごとに
-  L-BFGS。検討は `benchmarks/adaptive_qmc_study.py`）。V78: 6 因子の厳密な分解、2 因子の Gauss–Hermite との照合、
+  L-BFGS。検討は `studies/adaptive_qmc_study.py`）。V78: 6 因子の厳密な分解、2 因子の Gauss–Hermite との照合、
   6 因子の探索的モデルの mirt MH-RM との照合。
 - [ ] 1 群を超える適応型 QMC（#215）: 平均・分散・相関が自由な多母集団、事前分布と境界、項目間で共有するパラメタ、
   複数の初期値、ウェイトとクラスター（`se="sandwich"` / `"crossprod"`）、MAP / ML / WLE / PV の得点。V89 で mirt の細かい
@@ -268,12 +270,23 @@
 - [ ] 多母集団の MH-RM（#215。群ごとの項目パラメタと潜在分布）。V90 で mirt `multipleGroup(method = "MHRM")` と EM と
   照合。正規でない潜在分布は対象外のまま（mirt の MH-RM が受け付けず、参照がない）。
 
+## MALA とミニバッチによる確率的最適化（DESIGN §46）
+各項目は、照合が夜間の CI で通ってからチェックする。
+- [ ] `MHRM(sampler="mala")`: 受検者の特性の Metropolis-adjusted Langevin サンプラーを MH-RM の選択肢として加える
+  （Oka, Chen & Moustaki, 2025）。V96a（カーネルを式と格子上の事後分布と照合）と V96b（BA-EM との一致）。
+- [ ] `fit(..., method=SOMALA(batch_size=...), key=)`: MALA の抽出、全受検者またはミニバッチでの対角の前処理つきの
+  確率的勾配の更新、Polyak–Ruppert 平均、Louis の SE。対象のモデルは MH-RM と同じ。V96c〜f（$D=2$ で BA-EM、
+  $D=6$ で厳密な分解、V74c と V78c の mirt の参照値）。
+- [ ] 因子数と $N$ を増やしたときの MH-RM との速さの比較（DESIGN §46.9 (g)）と、§46.10 の未決事項（論文の
+  スケール、SE に対する相対的な停止規則、ミニバッチに利点が残るか）。
+- [ ] SOMALA の推定結果での `bootstrap()` と `profile_ci()`（§42.9 と同じ形）。
+
 ## ギブスサンプリング（試験的。DESIGN §43）
 §43 の項目 9 と V95 が CI で通るまで `flexpyirt.experimental` に置く。
 - [ ] 段階 A: プロビット 2PL のギブスサンプラー（Albert, 1992）と、位置・尺度の尾根に沿った群移動（Liu & Sabatti,
   2000）と部分的に周辺化した項目の更新（van Dyk & Park, 2008）、分割 $\hat R$ と bulk / tail ESS、素朴な掃引と各移動の同時分布の検定（Geweke, 2004）。V95a で
   `MCMCpack::MCMCirt1d`、V95b で診断を R の `posterior` と照合（どちらも手元で通過。夜間の CI で通ったらチェック）。
-- [ ] 混合: 項目ブロックの織り込み（ASIS。`item_step="asis"` を実装済み、効くのは小さな $N$ だけ。DESIGN §43.5）、比較用の項目ブロックの HMC（`item_step="hmc"` を実装済み。移動つきでは掃引あたりの ESS が `"collapsed"` と同じで、秒あたりで速いのはプロビットだけ。DESIGN §43.5）、`benchmarks/gibbs_mixing.py`（各移動の有無での
+- [ ] 混合: 項目ブロックの織り込み（ASIS。`item_step="asis"` を実装済み、効くのは小さな $N$ だけ。DESIGN §43.5）、比較用の項目ブロックの HMC（`item_step="hmc"` を実装済み。移動つきでは掃引あたりの ESS が `"collapsed"` と同じで、秒あたりで速いのはプロビットだけ。DESIGN §43.5）、`studies/gibbs_mixing.py`（各移動の有無での
   秒あたり ESS）。
 - [ ] 段階 B: Pólya–Gamma のデータ拡大によるロジスティック 2PL / Rasch。2PL は実装済み（`gibbs_logistic_2pl`、
   DESIGN §43.10。PG の抽出は V95d で BayesLogit と照合し、同時分布の検定、回収、V95i での NumPyro の NUTS との照合は手元で通過）。Rasch も実装済み
@@ -295,6 +308,9 @@
     Sahu, 2002。$g_j$ にベータの事前分布、$(a_j, d_j, \mathrm{logit}\,g_j)$ の同時の更新）: 各移動の同時分布の検定（壊した
     2 つの更新を検出）、両方のリンクでの回収、$g_j$ を 0 の近くに抑えたときの 2PL との一致、NumPyro の NUTS との
     V95k が手元で通る（夜間の CI で通ったらチェックする）。
+    1 因子の 3PL では、各掃引でさらに、当て推量の指示変数を積分消去して $\theta_i$ を引き直す（周辺化した受験者の
+    更新、DESIGN §43.22、#263。`Moves(marginal_theta=True)`）: #263 の設計で最小の bulk ESS が 28 → 165。同時分布の
+    検定で、提案密度を落とした更新を検出し、ESS の遅いテストが手元で通る。
   - [ ] 多因子（2PL と段階反応のサンプラーの `factors=` / `correlated=`、DESIGN §43.16: 確認的なパターン、
     相関行列に LKJ 事前分布を置き偏相関での独立 Metropolis で抽出、相関を固定した因子ごとの尺度の移動。
     直交因子では多群）: 各移動の同時分布の検定と壊した 2 つの更新の検出、回収、1 因子で 1 因子のサンプラーと
@@ -315,11 +331,29 @@
     防御的混合の提案）: 各移動の同時分布の検定と壊した 2 つの更新の検出、回収、1 群で相関のある因子の
     サンプラーと抽出ごとに一致、NumPyro の NUTS との V95o が手元で通る（夜間の CI で通ったらチェック）。
     当て推量と相関のある因子と多群の 3 つの組み合わせは当面拒否する。
+  - [ ] 3PL の受検者・項目の同時 HMC（`guessing_step="hmc"`、DESIGN §43.23: 当て推量の指示変数を積分で消した
+    $(\boldsymbol\theta, \log\mathbf a, \mathbf d, \mathrm{logit}\,\mathbf g)$ の静的な HMC の遷移 1 回、軌道の長さは
+    無作為、そのあと群の移動。1 群・1 因子。明示的に選ぶ）: 両方のリンクで移動ありとなしの同時分布の検定と壊した
+    2 つのヤコビアンの検出、両方のリンクでの回収、項目と受検者についての NumPyro の NUTS との V95k が手元で通る
+    （夜間の CI で通ったらチェック）。§43.20 の 3PL の設計で、§43.22 の周辺化した受検者ステップつきの
+    既定の `"joint"` と比べて、抽出あたり ESS は 2.5〜5 倍、秒あたりではプロビットで 1.7〜2.6 倍、ロジットで 4〜7 倍。
+- [ ] 大きな $N$ での BA-EM `fit()` との一致（DESIGN §43.20。Bernstein–von Mises）: 事後平均が推定値から
+  0.2 SE（と MCSE の 4 倍）以内、事後 SD が SE から 10%（と MCSE の 4 倍）以内。ロジスティック 2PL、Rasch、
+  3PL（サンプラーと同じ事前分布での MAP）と、テスト専用の正規累積の項目モデルに対するプロビット 2PL の多群、
+  相関のある因子、プロビットの段階反応モデル。$N$ = 5,000〜10,000（`slow`。手元で通過。夜間の CI で通ったらチェック）。
+  3PL での発見: 項目ブロックは大きな $N$ で混合が遅く（ESS は抽出の 3〜15%。§43.22 の周辺化した受検者ステップの前は 3〜12%）、事後平均は MAP から最大 0.25 SE
+  ずれる（歪度）ので、照合は最も弱い。
+- [ ] ArviZ: 任意依存 `flexpyirt[arviz]` による `GibbsResult.to_inference_data()`（DESIGN §43.7。ArviZ 0.x では
+  `az.InferenceData`、1.x では `xarray.DataTree`）。上のすべての変種で、往復と、`az.summary` / `az.rhat` / `az.ess` と
+  DESIGN §43.8 の診断の一致が手元で通る（ArviZ 1.x の tail ESS は `stats.ci_prob` を 0.95 にする）。
 
 ## 継続的な作業
 - [ ] GitHub 上の最新の R mirt で照合し、参照値を定期的に確認する（#74）。
 - [x] ユーザー定義の項目モデルの公開拡張 API と docs の例（#86）: `ItemModel` / `ItemKernel` の契約、JSON 用の
   `register_item_model`、ガイドの 2PL の実例（DESIGN §20）。2PL / GRM の再実装は組み込みと機械精度で一致する。
+- [x] CI のフルティアを所要時間のほぼ等しい 6 シャードに分割（`tests/durations.json`）。ジョブのタイムアウト
+  （240 分）とテストごとのタイムアウト（`pytest-timeout`）を設け、`develop` の夜間実行とリリース PR で走らせる
+  （#272、`.github/workflows/ci.yml`）。上で「夜間の CI で通ったら」と待っているチェックは、フルティアが通ったときに付ける。
 - [ ] 組み込みでないモデルの照合済みの例（GGUM を mirt の `itemtype = "ggum"` と照合、V44 など）。新しい項目モデルは
   本体に組み込まず、このように追加する。
 - [x] flexpyctt: 古典的項目分析（キーによる採点、項目統計量、α / ω、選択肢分析。#101）。V46 で psych・ltm・polycor

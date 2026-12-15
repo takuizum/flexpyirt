@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from functools import cache
+from typing import Literal
 
 import jax
 import numpy as np
@@ -21,6 +22,7 @@ from flexpyirt import (
     dimensionality,
     fit,
     model_parallel_analysis,
+    screen_common_items,
 )
 from flexpyirt.errors import ConvergenceWarning, SpecificationError
 
@@ -179,3 +181,102 @@ def test_parallel_analysis_progress(capsys: pytest.CaptureFixture[str]) -> None:
     lines = _lines(capsys.readouterr().err)
     assert lines[0].startswith("Model-based parallel analysis: 5 replications done")
     assert lines[-1].startswith("Dimensionality: done")
+
+
+@pytest.mark.slow
+def test_m2_progress(capsys: pytest.CaptureFixture[str]) -> None:
+    df, _ = _data()
+    res = fit(Model.uniform(TwoPL(), items=ITEMS), df, se=None)
+    quiet = res.m2(df)
+    capsys.readouterr()
+    loud = res.m2(df, progress=True)
+    err = capsys.readouterr().err
+    pd.testing.assert_frame_equal(loud, quiet)
+    assert "M2: covariance of the margins, group 1/1" in err
+    assert _lines(err)[-1].startswith("M2: done")
+    with pytest.raises(SpecificationError, match="progress must be a bool"):
+        res.m2(df, progress="yes")  # type: ignore[arg-type]
+
+
+@pytest.mark.slow
+def test_item_fit_progress(capsys: pytest.CaptureFixture[str]) -> None:
+    df, _ = _data()
+    res = fit(Model.uniform(TwoPL(), items=ITEMS), df, se=None)
+    stats: tuple[Literal["s_x2", "infit", "outfit"], ...] = ("s_x2", "infit", "outfit")
+    quiet = res.item_fit(df, statistics=stats)
+    capsys.readouterr()
+    loud = res.item_fit(df, statistics=stats, progress=True)
+    err = capsys.readouterr().err
+    pd.testing.assert_frame_equal(loud, quiet)
+    assert "Item fit: S-X2, expected tables" in err
+    assert "Item fit: infit / outfit, scoring respondents (EAP)" in err
+    assert _lines(err)[-1].startswith("Item fit: done")
+    with pytest.raises(SpecificationError, match="progress must be a bool"):
+        res.item_fit(df, progress=1)  # type: ignore[arg-type]
+
+
+@pytest.mark.slow
+def test_person_fit_progress(capsys: pytest.CaptureFixture[str]) -> None:
+    df, _ = _data()
+    res = fit(Model.uniform(TwoPL(), items=ITEMS), df, se=None)
+    quiet = res.person_fit(df)
+    capsys.readouterr()
+    loud = res.person_fit(df, progress=True)
+    err = capsys.readouterr().err
+    pd.testing.assert_frame_equal(loud, quiet)
+    assert "Person fit: scoring respondents (EAP)" in err
+    assert "Person fit: person statistics" in err
+    assert _lines(err)[-1].startswith("Person fit: done")
+    with pytest.raises(SpecificationError, match="progress must be a bool"):
+        res.person_fit(df, progress=1)  # type: ignore[arg-type]
+
+
+@pytest.mark.slow
+def test_bootstrap_progress(capsys: pytest.CaptureFixture[str]) -> None:
+    df, _ = _data()
+    res = fit(Model.uniform(TwoPL(), items=ITEMS), df, se=None)
+    key = jax.random.key(5)
+    for kind in ("parametric", "nonparametric"):
+        quiet = res.bootstrap(df, n_replicates=4, key=key, kind=kind)
+        capsys.readouterr()
+        loud = res.bootstrap(df, n_replicates=4, key=key, kind=kind, progress=True)
+        err = capsys.readouterr().err
+        pd.testing.assert_frame_equal(loud.replicates, quiet.replicates)
+        assert "Bootstrap: estimating 4 replicates together" in err
+        assert _lines(err)[-1].startswith("Bootstrap: 4 replicates, ")
+    with pytest.raises(SpecificationError, match="progress must be a bool"):
+        res.bootstrap(df, n_replicates=4, key=key, progress=1)  # type: ignore[arg-type]
+
+
+@pytest.mark.slow
+def test_jsi_progress(capsys: pytest.CaptureFixture[str]) -> None:
+    df, _ = _data()
+    res = fit(Model.uniform(TwoPL(), items=ITEMS), df, se=None)
+    quiet = res.jsi(df)
+    capsys.readouterr()
+    loud = res.jsi(df, progress=True)
+    err = capsys.readouterr().err
+    pd.testing.assert_frame_equal(loud.matrix, quiet.matrix)
+    assert "JSI: item 1/6 removed" in err
+    assert _lines(err)[-1].startswith("JSI: 6 items removed")
+    with pytest.raises(SpecificationError, match="progress must be a bool"):
+        res.jsi(df, progress="no")  # type: ignore[arg-type]
+
+
+@pytest.mark.slow
+def test_screen_common_items_progress(capsys: pytest.CaptureFixture[str]) -> None:
+    df, _ = _data()
+    spec = Model.uniform(TwoPL(), items=ITEMS)
+    source = fit(spec, df.iloc[:400], se=None)
+    target = fit(spec, df.iloc[400:], se=None)
+    quiet = screen_common_items(source, target)
+    capsys.readouterr()
+    loud = screen_common_items(source, target, progress=True)
+    err = capsys.readouterr().err
+    pd.testing.assert_frame_equal(loud.table, quiet.table)
+    assert "Screening: linking on 6 common items" in err
+    assert "Screening: step 0, 6 of 6 items kept" in err
+    assert _lines(err)[-1].startswith("Screening: ")
+    assert "items removed" in _lines(err)[-1]
+    with pytest.raises(SpecificationError, match="progress must be a bool"):
+        screen_common_items(source, target, progress=0)  # type: ignore[arg-type]

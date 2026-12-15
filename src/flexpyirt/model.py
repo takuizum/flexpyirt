@@ -9,6 +9,7 @@ from typing import Any, Literal
 
 import pandas as pd
 
+from flexpyirt._names import require_str_names
 from flexpyirt.copulas import Copula, Frank
 from flexpyirt.errors import IdentificationError, SpecificationError
 from flexpyirt.items import (
@@ -47,6 +48,7 @@ __all__ = ["LATENT_ITEM", "SINGLE_GROUP", "Model"]
 
 LATENT_ITEM = "__latent__"
 SINGLE_GROUP = "all"
+_ITEM_NAME_HINT = "Model.uniform(..., items=[str(c) for c in df.columns])"
 
 ItemSelector = Iterable[Any] | Callable[[str], bool] | None
 
@@ -84,7 +86,7 @@ class Model:
         Prior distributions on item parameters from :meth:`prior` (applied across all groups;
         shared parameters are counted once and fixed parameters ignore their prior).
     factors : tuple of (factor, tuple of item names) or None
-        Confirmatory loading pattern from :meth:`with_factors` for 2–3 dimensional models.
+        Confirmatory loading pattern from :meth:`with_factors` for 2–9 dimensional models.
         ``None`` means unidimensional.
     correlated_factors : bool
         Whether factor correlations are free by default when ``factors`` is set.
@@ -149,7 +151,9 @@ class Model:
                 "Bifactor and two-tier models do not support multiple groups yet (DESIGN.md "
                 "§17.1, §17.2)."
             )
-        names = [name for name, _ in self.items]
+        names = require_str_names(
+            (name for name, _ in self.items), what="Item names", hint=_ITEM_NAME_HINT
+        )
         if LATENT_ITEM in names:
             raise SpecificationError(f"Item name {LATENT_ITEM!r} is reserved.")
         dup = sorted({n for n in names if names.count(n) > 1})
@@ -171,14 +175,23 @@ class Model:
     # ---- constructors ------------------------------------------------------------------------
 
     @classmethod
-    def uniform(cls, item_model: ItemModel, *, items: Iterable[Any]) -> Model:
-        """Return a model where every item in ``items`` uses ``item_model``."""
-        return cls(items=tuple((str(name), item_model) for name in items))
+    def uniform(cls, item_model: ItemModel, *, items: Iterable[str]) -> Model:
+        """Return a model where every item in ``items`` uses ``item_model``.
+
+        Item names must be ``str``; convert numeric labels first (e.g.
+        ``items=[str(c) for c in df.columns]``). Raises :class:`SpecificationError` otherwise.
+        """
+        names = require_str_names(items, what="Item names", hint=_ITEM_NAME_HINT)
+        return cls(items=tuple((name, item_model) for name in names))
 
     @classmethod
     def from_items(cls, items: Mapping[str, ItemModel]) -> Model:
-        """Return a model from a mapping ``item name -> item model`` (order is kept)."""
-        return cls(items=tuple((str(name), m) for name, m in items.items()))
+        """Return a model from a mapping ``item name -> item model`` (order is kept).
+
+        Item names (the keys) must be ``str``. Raises :class:`SpecificationError` otherwise.
+        """
+        names = require_str_names(items.keys(), what="Item names", hint=_ITEM_NAME_HINT)
+        return cls(items=tuple(zip(names, items.values(), strict=True)))
 
     # ---- queries -----------------------------------------------------------------------------
 
@@ -226,7 +239,7 @@ class Model:
 
     @property
     def n_factors(self) -> int:
-        """Number of latent factors (1 for unidimensional, 2 or 3 with :meth:`with_factors`)."""
+        """Number of latent factors (1 for unidimensional, 2 to 9 with :meth:`with_factors`)."""
         return 1 if self.factors is None else len(self.factors)
 
     @property
@@ -281,8 +294,8 @@ class Model:
     def latent_parameter_names(self) -> tuple[str, ...]:
         """Return the names of the Normal latent parameters of each group (DESIGN.md §15.30).
 
-        ``("mean", "var")`` for one factor, ``(mean_1..D, var_1..D, cor_ij...)`` for 2–3 factors,
-        ``(mean_1..D, var_1..D)`` for bifactor models, whose factors are orthogonal
+        ``("mean", "var")`` for one factor, ``(mean_1..D, var_1..D, cor_ij...)`` for 2 or more
+        factors, ``(mean_1..D, var_1..D)`` for bifactor models, whose factors are orthogonal
         (DESIGN.md §17.1), and ``(mean_1..D, var_1..D, cor_ij...)`` with correlations among the
         primary factors only (``i < j <= P``) for two-tier models (DESIGN.md §17.2).
         """
@@ -418,11 +431,16 @@ class Model:
             )
         if "item" not in bank.columns:
             raise SpecificationError("The item bank needs an 'item' column.")
-        rows = {str(r["item"]): r for r in bank.to_dict("records")}
+        require_str_names(
+            bank["item"].dropna().unique(),
+            what="Item labels in the bank's 'item' column",
+            hint='bank.astype({"item": str})',
+        )
+        rows = {r["item"]: r for r in bank.to_dict("records")}
         chosen = (
             tuple(i for i in self.item_names if i in rows) if items is None else self._select(items)
         )
-        counts = bank["item"].astype(str).value_counts()
+        counts = bank["item"].value_counts()
         duplicated = [i for i in chosen if counts.get(i, 0) > 1]
         if duplicated:
             raise SpecificationError(
@@ -509,7 +527,7 @@ class Model:
         *,
         correlated: bool = True,
     ) -> Model:
-        r"""Return a confirmatory multidimensional model with 2 or 3 latent factors (DESIGN §4.9).
+        r"""Return a confirmatory multidimensional model with 2 to 9 latent factors (DESIGN §4.9).
 
         Each entry ``factor_name: items`` declares which items load on that factor; an item may
         load on multiple factors (cross-loading), and slopes on factors an item does not load on
@@ -524,16 +542,22 @@ class Model:
         Parameters
         ----------
         factors : mapping of str to iterable of item names or callable
-            Factor names (in order, 2 or 3 factors) mapped to the items loading on each factor.
+            Factor names (in order, 2 to 9 factors) mapped to the items loading on each factor.
             Every factor must have at least one item, and every model item must load on at least
             one factor.
         correlated : bool, default True
             Whether off-diagonal factor correlations are estimated by default.
 
+        Notes
+        -----
+        The default quadrature is a product grid for 2 or 3 factors; with 4 or more factors
+        :func:`~flexpyirt.fit` needs ``quadrature=Quadrature.qmc()`` (up to 5 factors) or
+        ``Quadrature.adaptive_qmc()`` (up to 9).
+
         Raises
         ------
         SpecificationError
-            If the number of factors is outside ``{2, 3}``, factor names are empty or duplicated,
+            If the number of factors is outside ``2..9``, factor names are empty or duplicated,
             any factor is empty or lists unknown/duplicated items, any model item loads on no
             factor, or ``with_groups()`` / ``with_latent()`` is already set.
         """

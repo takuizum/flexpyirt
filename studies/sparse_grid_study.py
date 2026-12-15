@@ -15,10 +15,10 @@ Not a benchmark of flexpyirt. Reproduces the tables of the study:
 KPN (nested Genz–Keister) rules come from R ``SparseGrid``:
 
     Rscript validation/r/sparse_grid_reference.R /tmp/kpn
-    uv run python benchmarks/sparse_grid_study.py --kpn-dir /tmp/kpn
+    uv run python studies/sparse_grid_study.py --kpn-dir /tmp/kpn
 
 Runs in a few minutes (the 5-D reference fit takes about a minute). The mirt rows of the fit table
-come from ``benchmarks/sparse_grid_mirt.R`` on the data written by ``--write-3d-data``.
+come from ``studies/sparse_grid_mirt.R`` on the data written by ``--write-3d-data``.
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ from scipy.optimize import minimize
 from scipy.special import expit, log_expit, logsumexp
 from scipy.stats import norm, qmc
 
-from benchmarks.sparse_grid import gauss_hermite_rule, smolyak_normal
+from studies.sparse_grid import gauss_hermite_rule, smolyak_normal
 
 jax.config.update("jax_enable_x64", True)
 

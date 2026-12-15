@@ -12,7 +12,8 @@ flexpyirt は mirt を移植したものではなく、数式から実装して�
 - 参照値は R `mirt` で計算してソースコードと一緒に保存し、変更のたびにテストで照合する。機能は mirt と一致して
   はじめて（mirt に相当する機能がない場合は R の独立な実装と一致してはじめて）対応済みとする。
 - 参照に使うのは CRAN 版ではなく GitHub 上の開発版の mirt である。現在保存してある参照値は R 4.6.2 と
-  mirt 1.48.5 で計算した。
+  mirt 1.48.5 で計算した。ただし 4 つの参照値（準モンテカルロ求積、潜在回帰、探索的モデル、MH-RM のケース）は、
+  その後の mirt 1.48.7 で計算した。
 - 両者を**同じ条件**で動かす: 同じ求積格子、mirt 側はずっと厳しい収束判定、加速なし、同じ事前分布。
 - データは mirt に同梱の公開データ（`LSAT7`、`Science`）と、固定シードのシミュレーションデータ（多母集団、欠測、
   固定項目、境界解になりやすいモデルを含む）。
@@ -72,6 +73,14 @@ $10^{-8}$ 程度）。
 | 分類の正確さと一貫性 | cacIRT の `class.Lee()`、`Lee.poly.D()` / `Lee.poly.P()`、`Rud.D()` / `Rud.P()` と、mirt の `probtrace()`・`expected.test()`・`testinfo()` からの再計算 |
 | 図のもとになる数値 | 経験的項目曲線は `itemfit(..., return.tables = TRUE)`、トレースラインは `probtrace()`、サーストン閾値は `probtrace()` に対する `uniroot()` と TAM の `tam.threshold()` |
 | 射影 IRT | `bfactor()` の推定結果に対する mirt の `pirt()`: MML の推定値と Oakes・完全データ・Hessian の SE、ロジスティック核と正規オージャイブの閉じた式とデルタ法の SE |
+| 準モンテカルロ求積 | 4 因子の確認的モデルについて、細かい直積格子での mirt の通常の EM と照合（準モンテカルロ誤差の範囲） |
+| 探索的モデル | `mirt(data, D, itemtype = )`: 2PL の 2〜4 因子と、GRM・GPCM・3PL・4PL・名義反応モデルの 2 因子について、推定値・対数尤度・Oakes SE。適応的な準モンテカルロによる 6 因子は、複数回の MH-RM 推定のばらつきと照合 |
+| 回転 | GPArotation の varimax・quartimax・oblimin・quartimin・geomin・target 回転と mirt の promax（固定した負荷量行列）。探索的モデルの推定結果に対する mirt の回転後の負荷量と因子間相関。回転後の負荷量の SE は R の数値的なデルタ法と照合 |
+| MH-RM 推定 | `mirt(..., method = "MHRM")` を複数のシードで動かし、そのモンテカルロのばらつきの範囲で照合（推定値と Louis の SE）。mirt の EM による最尤推定値とも照合 |
+| ブートストラップ | mirt の `boot.mirt()` による標準誤差（欠測のある 2PL、GRM）とモンテカルロ誤差の範囲で照合。設計に基づくブートストラップは survey パッケージの反復ウェイトを使った R での再計算と照合 |
+| Wald 検定とプロファイル尤度の区間 | mirt の `wald()` と `PLCI.mirt()`。標本ウェイトとクラスタがある場合は、mirt の再推定からの R での再計算と照合 |
+| スコア（Lagrange 乗数）検定 | mirt 自身の対数尤度と情報量から R で正しく組み立てた同じ統計量（mirt の `lagrange()` はこれらのモデルでは正しくない。下を参照） |
+| 項目デザイン（LLTM） | Rasch・2PL・PCM・GPCM のデザインについて、TAM の `tam.mml(A = )` と `tam.mml.2pl()`（多母集団と標本ウェイトを含む）: 推定値と対数尤度（SE は異なる。下を参照） |
 | 潜在回帰 | 2PL・GRM・Rasch と、相関のある 2 因子の 2PL（`formula = list(F1 = ..., F2 = ...)`）の `mirt(..., covdata =, formula =)`: 推定値、対数尤度、EAP と MAP の得点。標準誤差は対数尤度を通じて（下記）。群が複数のときは mirt の `multipleGroup()` が潜在回帰を扱わないので、群の指示変数（とその共変量との積）を加えた同等の単一群モデルで mirt と比べ、焦点群の分散が自由な場合は mirt と一致することを確かめた R の周辺尤度の実装と比べる。クロス積 SE とサンドイッチ SE（標本ウェイト・クラスタつきも）は、mirt が共変量とウェイト・クラスタを組み合わせられないので、周辺尤度と受験者ごとのスコアを R で独立に実装したものと比べる。推定後の infit / outfit、受験者適合度、テスト情報量は mirt と比べ、各受験者の事前分布を使う S-X2・合計得点の EAP・LD・M2・JSI は R の再計算と比べる（mirt の S-X2 と EAPsum は共変量を無視し、M2 と LD は潜在回帰を扱わない） |
 | 推算値の統合（`pool_plausible_values`） | mitools の `MIcombine()`（統合した推定値、全共分散、自由度、欠測情報の割合）と mice の `pool.scalar()`（小標本の自由度も）。約 $10^{-14}$ まで一致 |
 | モデル比較（`compare_fits`） | Rasch / 2PL / 3PL、PCM / GPCM、入れ子の 2 群モデルでの `anova(mod1, mod2, ...)`: 表全体が $10^{-10}$ で一致 |
@@ -79,7 +88,7 @@ $10^{-8}$ 程度）。
 | ロバスト標準誤差 | `mirt(..., SE.type = "crossprod")`・`SE.type = "sandwich"`: mirt の推定値での共分散行列全体と、通しで当てはめたときの標準誤差 |
 | 標本ウェイト・クラスタのもとでのロバスト標準誤差 | mirt には標本設計に基づく重み付きサンドイッチもクラスタロバスト版もないので、mirt の重み付き Oakes 共分散と、数値微分（`numDeriv`。mirt の `estfun()` と照合）で求めた個人ごとのスコアから R で参照値を計算する。クラスタ版は学校ごとに合計する（40 校の単一群 2PL、アンカーつき 2 群で学校が群をまたぐもの）。ウェイトつきの `se="crossprod"` は `mirt(..., survey.weights = w, SE.type = "crossprod")` と照合 |
 | SQUAREM | 上のすべての照合を `BAEM(squarem=True)` でも行う |
-| M-step の非拘束尺度 | 3PL・4PL、事前分布と MAP、欠測、多母集団、項目パラメタ固定の較正、2–3 因子の確認的モデルの照合を `BAEM(m_step_scale="unconstrained")` でも同じ許容誤差で行う |
+| M-step の非拘束尺度 | 3PL・4PL、事前分布と MAP、欠測、多母集団、項目パラメタ固定の尺度調整、2–3 因子の確認的モデルの照合を `BAEM(m_step_scale="unconstrained")` でも同じ許容誤差で行う |
 | 3PL / 4PL の混合 M-step | 3PL・4PL の照合を `BAEM(asymptote_m_step="mixture")`（SQUAREM あり）でも行う。対数尤度・推定値・Oakes SE を同じ許容誤差で比べる |
 | `float32` ウォームアップ | 3PL・4PL と 2–3 因子の確認的モデルの照合を `BAEM(warmup_dtype="float32")` でも同じ許容誤差で行う。2PL、GRM、2 母集団、経験ヒストグラム、MAP の推定はウォームアップなしの推定と一致する（`tol=1e-7` で推定値 $10^{-5}$、対数尤度 相対 $10^{-8}$、Oakes SE 相対 $10^{-4}$） |
 | `LogitNormalPrior` | 既定の `mode_scale="natural"` は mirt に同等のものがないため独立に検証する: 密度を SciPy と照合し（積分が 1、logit $X$ の平均と分散が指定どおり）、MAP 推定値が式から書いた対数事後の停留点であることを $10^{-6}$ で確かめる。`mode_scale="logit"` は mirt の `g` への `norm` 事前分布に一致し（対数尤度と対数事後は相対 $10^{-9}$、$a$・$d$・$g$ は $10^{-6}$、Oakes の SE は相対 $10^{-5}$）、独立に計算した flexMIRT の logit 尺度のモードにも一致する |

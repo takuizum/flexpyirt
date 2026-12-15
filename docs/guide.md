@@ -31,9 +31,24 @@ for the models and algorithms behind them, see [Theory](theory.md).
 
 ## 1. Setup
 
-flexpyirt computes in 64-bit floating point. The JAX setting belongs to you, so the library does
-not change it at import. Enable it before fitting (calling `fit()` without it raises
-`PrecisionError`).
+flexpyirt computes in the floating-point precision JAX runs in: 64-bit (`float64`) when
+`jax_enable_x64` is on, 32-bit (`float32`) otherwise, which is JAX's default. The JAX setting
+belongs to you, so the library never changes it. The examples here enable it, as the line below
+does, before any JAX array is created:
+
+- **`float64`** is what the comparisons with R mirt are made in. Use it to reproduce mirt to many
+  digits, and for likelihood-ratio tests between models whose log-likelihoods differ by less than
+  about 0.1.
+- **`float32`** agrees with `float64` to about the EM tolerance `tol` on typical models (estimates
+  within about $10^{-3}$, standard errors within 1%), and runs much faster on most GPUs and on TPUs.
+  The first fit in 32-bit mode emits a `PrecisionWarning` that says so. `res.dtype` records which
+  precision a fit used.
+  flexpyirt computes its matrix products in full `float32` precision. Some GPUs (NVIDIA Ampere and
+  later) and TPUs would otherwise use TF32 or bfloat16 by default, which is too coarse for EM.
+  Your own `jax_default_matmul_precision` setting is not changed.
+
+On a GPU or TPU in `float64`, the first fit emits a `PrecisionWarning` that recommends `float32`.
+Each warning is shown once per Python process.
 
 ```python
 import jax
@@ -85,7 +100,9 @@ df = pd.DataFrame(simulate_2pl(a_true, d_true, rng.normal(0, 1, 1500), rng), col
 
 ## 2. Data format
 
-- **One row per respondent, one column per item.** Column names are the item names.
+- **One row per respondent, one column per item.** Column names are the item names and must be
+  strings: integer column labels (e.g. from `pd.DataFrame(array)`) are an error, so convert them
+  first with `df.rename(columns=str)`. The same holds for item names given to `Model`.
 - A pandas DataFrame, a polars DataFrame or a 2-D numpy array. For an array, pass the column names
   with `item_names=` (without it, columns are taken in the model's item order).
 - Values are category numbers `0, 1, ..., K-1`; dichotomous items are 0/1. **Missing is NaN**
@@ -205,12 +222,14 @@ res = fit(
   default.
 - **`anderson=True`**: enables Anderson acceleration of EM (Anderson, 1965; Henderson & Varadhan,
   2019), an alternative to `squarem=True` (set at most one). It combines the last five EM steps
-  into the next iterate, on the $\operatorname{logit}$ / $\log$ scales of the bounded parameters,
-  and costs one EM evaluation per iteration. A proposed iterate that leaves the bounds or lowers
-  the log-likelihood (log posterior with priors) is discarded and EM restarts from the last plain
-  EM step, so `history["loglik"]` never decreases (`n_safeguards` counts the restarts). It stops
-  when the change of the iterate and of the EM step from it are both below `tol` on two
-  accelerated iterations. On slowly converging models (many groups, 3PL, tight `tol`) it needs
+  into the next iterate, on the $\log$ scale for a parameter with one bound (such as a latent
+  variance) and on the natural scale for the others (parameters with two bounds, such as the
+  asymptotes, included), and costs one EM evaluation per iteration. A proposed iterate that
+  leaves the bounds or lowers the log-likelihood (log posterior with priors) is discarded and EM
+  restarts from the last plain EM step, so `history["loglik"]` never decreases (`n_safeguards`
+  counts the restarts). It stops when the change of the iterate and of the EM step from it are
+  both below `tol` on two accelerated iterations, or on 20 accepted iterations in a row when
+  proposals keep being discarded. On slowly converging models (many groups, 3PL, tight `tol`) it needs
   fewer EM evaluations than SQUAREM. Like every `tol`-based rule, it bounds the change per
   iteration, not the distance to the maximum; lower `tol` if you need the estimates closer.
 - **`m_step_scale="unconstrained"`** (default `"natural"`): runs the M-step's Newton steps on
@@ -242,11 +261,27 @@ res = fit(
   slow double precision (most GPUs). On a CPU it saves little and compiles a
   second program, so leave it off there. If the `float32` stage returns non-finite values, it is
   discarded with a `FlexpyirtWarning`. With a likelihood that has several maxima (`NormalMixture`,
-  3PL) the warm start may end at a different maximum.
+  3PL) the warm start may end at a different maximum. It needs `jax_enable_x64`: in 32-bit mode
+  the whole fit already runs in `float32`.
+- **`e_step_dtype="float16"` or `"bfloat16"`** (experimental, default `None`): computes the
+  largest products of the E-step, over response patterns, items and quadrature points, in 16-bit
+  floating point and adds them up in the precision of the fit. Everything else, including the
+  reported log-likelihood and the standard errors, stays in that precision. 16-bit numbers keep
+  about 3 significant digits, so the estimates differ from a full-precision fit by about
+  $10^{-3}$ (`float16`) or $10^{-2}$ (`bfloat16`), whatever `tol` is, and EM may need more
+  iterations. It is meant for accelerators with fast 16-bit arithmetic and is slower on a CPU.
+  It emits an `ExperimentalWarning`, and is not available with `warmup_dtype`, `n_starts > 1`,
+  item designs, bifactor or two-tier models, or `Quadrature.adaptive_qmc()`.
+- **`method=MHRM(...)`**: Metropolis–Hastings Robbins–Monro estimation (Cai, 2010) in place of EM,
+  for confirmatory and exploratory multidimensional models (not unidimensional, bifactor or
+  two-tier models). It needs `key=`, takes `se="louis"` (the default `"oakes"` is read as
+  `"louis"`) or `None`, and `quadrature` then only serves the result's `loglik`, scores and other
+  methods. See the [API reference](reference.md) for the settings.
 - **`quadrature`**: the latent-variable grid. The default is 61 equally spaced points on
   $[-6, 6]$ (mirt's default). See [section 13](#13-choosing-the-quadrature-grid) for when to
   widen it.
-- **`se`**: `"oakes"` (default), `"hessian"`, `"sandwich"`, `"crossprod"`, or `None` (skip); see
+- **`se`**: `"oakes"` (default), `"hessian"`, `"sandwich"`, `"crossprod"` (`"louis"` is for
+  `MHRM` only), or `None` (skip); see
   [section 6](#6-standard-errors).
 - **`n_starts`**, **`start_scale`**, **`key`**: estimate from several starting values at once and
   keep the best solution; see [Several starting values](#several-starting-values).
@@ -288,7 +323,9 @@ EM: converged after 21 iterations, log-lik -5321.0412 (2.4 s)
 
 `FitResult.dif()`, `dif_screen()`, `model_parallel_analysis()` and `dimensionality()` take
 `progress=True` too; they show which refit, round or replication is running (their inner fits
-stay silent).
+stay silent). So do `FitResult.m2()` (the stage: Jacobian, covariance of the margins, null model),
+`FitResult.item_fit()` (the statistic and the item) `FitResult.person_fit()` (scoring or statistics), `FitResult.bootstrap()` (the stage and replicate),
+`FitResult.jsi()` (the item left out) and `screen_common_items()` (the removal step).
 
 ### Sampling weights
 
@@ -377,8 +414,8 @@ Save a `FitResult` to plain, versioned JSON with `to_json()` and reload it later
 `FitResult.from_json()` without refitting. No `pickle` or `eval` is used: finite float64 values are
 stored as `repr`-exact JSON numbers and non-finite values (`NaN`, `±inf`) are encoded explicitly so
 the output is valid strict JSON and round-trips bit-for-bit. A loaded result reproduces every
-attribute, `summary()`, `_repr_html_()`, and `score()` identically. Enable JAX 64-bit floating
-point before calling `from_json()` (`PrecisionError` otherwise).
+attribute, `summary()`, `_repr_html_()`, and `score()` identically. A loaded result computes in the
+precision JAX runs in when you use it; `res.dtype` still says which precision the fit used.
 
 ```python
 import tempfile
@@ -849,6 +886,11 @@ Each parameter costs a few dozen refits, so choose `params` for large models. If
 the parameter fixed reaches a clearly higher likelihood than the fit (another local maximum),
 that end is NaN with a warning. Validated against mirt's `wald()` and `PLCI.mirt()`.
 
+For a fit with priors the log posterior is profiled, including the prior of the profiled
+parameter itself. The refits run to a tighter tolerance than the fit (`1e-9`) with at least 2000
+iterations, whatever `max_iter` the fit used. A refit that still does not converge is not used:
+that end is NaN with a `ConvergenceWarning` that names the parameter and the end.
+
 With sampling weights, pass the fit's `weights=` (and `cluster=`). The weighted pseudo-likelihood
 is profiled, and each cut-off is scaled by the parameter's design effect (the `se="sandwich"`
 variance over the inverse weighted information, column `design_effect`; Rao & Scott, 1984), so
@@ -866,7 +908,6 @@ likelihood. Validated against an R recomputation (mirt refits with `survey.weigh
 | `"ML"` | Maximum likelihood & observed-information SE | $-\infty$ / $+\infty$, SE NaN | NaN, SE NaN | Prior-free score when reporting individual performance without shrinkage |
 | `"WLE"` | Weighted likelihood $\partial\log L/\partial\theta + I'(\theta)/(2I(\theta))=0$ & observed curvature SE (Warm, 1989; Firth, 1993) | Finite | NaN, SE NaN | Prior-free score with reduced finite-test bias and finite extreme scores |
 | `"PV"` | `n_draws` independent draws per respondent from the posterior (Mislevy, 1991), columns `pv1..pvM` | Finite | Drawn from the prior | Downstream population / regression analyses that must propagate measurement error |
-
 | `"EAPsum"` | Posterior mean & SD given the summed score instead of the response pattern (Thissen et al., 1995) | Finite | NaN, SE NaN | Scores that depend on the summed score only (score conversion tables) |
 
 - Bayesian methods (`"EAP"`, `"MAP"`, `"PV"`, `"EAPsum"`) use the respondent's group's estimated latent
@@ -1349,8 +1390,8 @@ print(len(many_spec.resolved_groups()))
 
 With two or more groups the E-step runs over blocks of each group's response patterns, so its cost
 grows with the number of respondents rather than with respondents × groups, and the compile time
-does not grow with the number of groups (benchmarks for 10, 50 and 200 groups in
-`benchmarks/`). `mg.latent` has one row per group. Items whose parameters differ across many
+does not grow with the number of groups (times for 10, 50 and 200 groups are on the
+[performance page](performance.md)). `mg.latent` has one row per group. Items whose parameters differ across many
 groups (no `equal_across_groups()`) and `se="crossprod"` / `"sandwich"` still scale with the number
 of groups.
 
@@ -1365,6 +1406,12 @@ the item free minus the constrained one (negative values favour DIF), as in mirt
 `adj_p` is Holm-adjusted over the tested items by default (`p_adjust="BH"` or `"none"`).
 The refits of all tested items are estimated together in one compiled computation, so testing many
 items does not compile the model once per item.
+
+If the model has other equality constraints on the tested parameters (for example
+`equal_across_items()`), the two models stay nested: `"add"` also makes equal every parameter that
+is tied to the tested ones (equality is transitive, and `df` counts it), and `"drop"` keeps the
+equalities inside each group while removing the ones across groups. Parameters that `"add"` makes
+equal must have the same bounds.
 
 ```python
 # Likelihood-ratio DIF tests: constrain each non-anchor item's parameters to be equal across
@@ -1719,7 +1766,7 @@ print(round(res_gh.loglik - res.loglik, 6))  # differs from the 61-point equispa
 
 ## 14. Confirmatory multidimensional models
 
-Fit confirmatory 2- or 3-dimensional models with `.with_factors({...})`. Each entry maps a factor
+Fit confirmatory models with two to nine factors with `.with_factors({...})`. Each entry maps a factor
 name to the items loading on it; an item may load on several factors (cross-loading), and slopes on
 unloaded factors are fixed at `0`. Item parameters become `a1`…`aD` and `d` (`d1`… for GRM / GPCM /
 PCM), matching mirt's slope–intercept form $z = \mathbf a^\top\boldsymbol\theta + d$.
@@ -1728,7 +1775,10 @@ The latent distribution is multivariate normal with means fixed at `0`, variance
 variances free when all items are `Rasch` or `PCM`), and correlations free by default (matching
 mirt's `COV = F1*F2`; pass `correlated=False` for orthogonal factors). Product quadrature defaults
 to mirt's `select_quadpts` (31 points per dimension for 2 factors, 15 per dimension for 3 factors
-on $[-6, 6]$).
+on $[-6, 6]$). Four or more factors have no product grid: pass `quadrature=Quadrature.qmc()` (four
+or five factors) or `Quadrature.adaptive_qmc()` (up to nine). The examples below use two factors;
+scoring, standard errors and the other methods of this section are described for two and three
+factors.
 
 ```python
 a_mirt = np.array(
@@ -1771,7 +1821,9 @@ print(res_mirt.score(mirt_df.iloc[:3], method="EAP").round(3))  # theta_F1, thet
   slopes derived from factor-specific item–rest correlations.
 - **Scoring**: `"EAP"`, `"MAP"` (with the estimated multivariate normal as the prior), `"ML"`
   and `"WLE"` return `theta_<factor>` and `se_<factor>` per declared factor; ML gives $\pm\infty$
-  on a dimension whose estimate diverges. `"PV"` returns `pv<m>_<factor>` columns.
+  on a dimension whose estimate diverges, including, with 3PL / 4PL items, a pattern whose
+  likelihood is higher on a guessing plateau towards the bound than at every finite maximum.
+  `"PV"` returns `pv<m>_<factor>` columns.
 - **Multiple groups**: combine `with_factors()` with `with_groups()` (in either order) and anchor
   items. Each group's `Normal` applies to every factor (`Normal.free()` frees all of that group's
   factor means and variances), and correlations follow `with_factors(correlated=...)` in every
@@ -2242,7 +2294,7 @@ print(pc.n_obs.iloc[:2, :2])
   item, each pair from respondents who answered both.
 - A 2 x 2 table with exactly one empty cell has its maximum at $|\rho| = 1$. By default 0.5 is
   moved into the empty cell's diagonal, keeping the margins, as lavaan does
-  (`zero_cell_correction=0` turns it off). Remaining maxima at $|\rho| \to 1$ give a
+  (`zero_cell_correction=0` turns it off). Remaining maxima at $\lvert\rho\rvert \to 1$ give a
   `HeywoodWarning` and are listed in `pc.at_boundary`.
 - A matrix assembled from pairwise estimates need not be positive definite. It is then smoothed
   (psych's `cor.smooth` rule) with a `NotPositiveDefiniteWarning`; `pc.unsmoothed_correlation`
@@ -2534,12 +2586,15 @@ print(options[options["item"] == items[0]].round(3))
 
 | Type | When |
 |---|---|
-| `PrecisionError` | `fit()` (or another estimating function) was called with JAX's 64-bit floating point disabled |
+| `PrecisionWarning` | Once per process: the computation runs in `float32` (JAX's 64-bit floating point is disabled), or in `float64` on a GPU or TPU, where `float32` is usually much faster ([section 1](#1-setup)) |
+| `flexpyirt.experimental.ExperimentalWarning` | An experimental feature was used (`BAEM(e_step_dtype=...)`, the Gibbs samplers of `flexpyirt.experimental`) |
 | `SpecificationError` | The specification and data disagree (missing or extra columns, out-of-range values, unobserved categories, fixing an unknown item, invalid table or prior edits, unknown group labels) |
 | `IdentificationError` | The scale is not identified ([section 8](#8-latent-distributions-and-identification)) |
 | `ConvergenceWarning` | EM did not converge within `max_iter`, or SQUAREM fell back to plain EM on > 50% of iterations (at least 5 times) |
-| `HeywoodWarning` | A free item parameter ended within `1e-4` of a finite bound (e.g. `g` near 0 or `u` near 1 in 3PL/4PL) or a free slope has $|a| > 20$; or a `NormalMixture` component is degenerate; or a polychoric pair is at $|\rho| \to 1$ |
+| `HeywoodWarning` | A free item parameter ended within `1e-4` of a finite bound (e.g. `g` near 0 or `u` near 1 in 3PL/4PL) or a free slope has $\lvert a\rvert > 20$; or a `NormalMixture` component is degenerate; or a polychoric pair is at $\lvert\rho\rvert \to 1$ |
 | `NotPositiveDefiniteWarning` | A polychoric matrix was not positive definite and was smoothed |
+| `ScreeningWarning` | `screen_common_items()` stopped at `min_items` or `max_iter` with items still flagged |
+| `MissingDependencyError` | An optional dependency is missing (matplotlib for `flexpyirt.plotting`) |
 | `FlexpyirtWarning` | The information matrix is not positive definite (SEs are NaN), an anchor is a single parameter, `aic` / `bic` is accessed under MAP, or parallel-analysis replications (or model-based simulations) were skipped |
 
 Every exception derives from `flexpyirt.errors.FlexpyirtError` and every warning from

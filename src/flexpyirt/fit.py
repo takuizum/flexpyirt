@@ -22,7 +22,7 @@ from flexpyirt._compile import (
     prepare,
 )
 from flexpyirt._core import _expand
-from flexpyirt._precision import check_x64
+from flexpyirt._precision import check_precision, full_precision, x64_enabled
 from flexpyirt.errors import (
     ConvergenceWarning,
     FlexpyirtWarning,
@@ -31,7 +31,7 @@ from flexpyirt.errors import (
 )
 from flexpyirt.items import ItemKernel, NominalKernel
 from flexpyirt.latent import mixture_components, mixture_param_names
-from flexpyirt.method import BAEM, MHRM
+from flexpyirt.method import BAEM, MHRM, SOMALA
 from flexpyirt.model import Model
 from flexpyirt.quadrature import Quadrature
 from flexpyirt.result import FitResult, _is_prng_key
@@ -80,6 +80,7 @@ _score_cluster_cross_product = jax.jit(
 _prior_curvature = jax.jit(lambda prob, eta: -jax.hessian(lambda e: _core.log_prior(prob, e))(eta))
 
 
+@full_precision
 def fit(
     spec: Model,
     data: Any,
@@ -87,7 +88,7 @@ def fit(
     group: Any = None,
     table: pd.DataFrame | None = None,
     item_names: list[str] | None = None,
-    method: BAEM | MHRM | None = None,
+    method: BAEM | MHRM | SOMALA | None = None,
     quadrature: Quadrature | None = None,
     se: SEMethod | None = "oakes",
     weights: Any = None,
@@ -123,19 +124,24 @@ def fit(
         ``spec``.
     item_names : list of str, optional
         Column names when ``data`` is an array.
-    method : BAEM or MHRM, optional
+    method : BAEM, MHRM or SOMALA, optional
         Estimation method: Bock–Aitkin EM settings (default ``BAEM()``), or :class:`MHRM` for
         Metropolis–Hastings Robbins–Monro estimation (Cai, 2010; DESIGN.md §42), which needs
         ``key`` and supports multidimensional normal models (one or more groups) with 2PL, GRM
-        and GPCM items. With MH-RM, ``quadrature`` is the quadrature of the result (its ``loglik``,
+        and GPCM items, or :class:`SOMALA` for stochastic optimisation by MALA with minibatches
+        (Oka, Chen & Moustaki, 2025; DESIGN.md §46) under the same conditions. With MH-RM and
+        SOMALA, ``quadrature`` is the quadrature of the result (its ``loglik``,
         scores and other methods; default: the product grid for up to 3 factors,
         :meth:`Quadrature.qmc` for 4–5 and :meth:`Quadrature.adaptive_qmc` beyond) and
         ``se`` is ``"louis"`` (the default ``"oakes"`` is read as ``"louis"``) or ``None``.
     quadrature : Quadrature, optional
         Quadrature grid (default: 61 points on [-6, 6] for 1 factor, 31 per dimension for 2
-        factors, and 15 per dimension for 3 factors, matching mirt's defaults).
+        factors, and 15 per dimension for 3 factors, matching mirt's defaults). With BA-EM and
+        a model with more factors there is no default: pass :meth:`Quadrature.qmc` (up to 5
+        factors) or :meth:`Quadrature.adaptive_qmc` (up to 9).
     se : {"oakes", "hessian", "sandwich", "crossprod", "louis"} or None
-        Standard-error method, or ``None`` to skip. ``"louis"`` is only for ``method=MHRM()``:
+        Standard-error method, or ``None`` to skip. ``"louis"`` is only for ``method=MHRM()``
+        and ``method=SOMALA()``:
         Louis' (1982) identity with Monte Carlo averages from the sampler at the estimate.
         ``"oakes"`` (Oakes, 1999) and ``"hessian"`` invert the observed information :math:`H`.
         ``"crossprod"`` inverts the cross-product of the per-pattern scores :math:`B=\sum_p c_p s_p
@@ -188,8 +194,8 @@ def fit(
         Standard deviation :math:`s` of the start perturbations (unconstrained scale).
     key : jax.Array, optional
         JAX PRNG key (e.g. ``jax.random.key(0)``) for the start perturbations; required when
-        ``n_starts > 1``, and for the Metropolis sampler of ``method=MHRM()``. The perturbations
-        and the MH-RM fit are deterministic given ``key``.
+        ``n_starts > 1``, and for the sampler of ``method=MHRM()`` and ``method=SOMALA()``. The
+        perturbations and the stochastic fits are deterministic given ``key``.
     progress : bool, default False
         If ``True``, show the EM iteration, log-likelihood and largest parameter change on
         ``sys.stderr`` while fitting (one line, rewritten in place), then a summary line, and a
@@ -201,14 +207,26 @@ def fit(
 
     Raises
     ------
-    PrecisionError
-        If JAX is not configured for 64-bit floating point.
     SpecificationError, IdentificationError
         If the specification is invalid, before estimation starts.
+
+    Warns
+    -----
+    PrecisionWarning
+        Once per process: when JAX runs in 32-bit mode (``jax_enable_x64`` off), so the fit
+        computes in ``float32``; or when it computes in ``float64`` on a GPU or TPU, where
+        ``float32`` is usually much faster (DESIGN.md §44).
+
+    Notes
+    -----
+    The fit computes in JAX's default float dtype: ``float64`` when ``jax_enable_x64`` is on,
+    ``float32`` otherwise (JAX's default). flexpyirt never changes this setting. The R mirt
+    comparisons hold for ``float64``; a ``float32`` fit agrees with it to about ``tol`` on typical
+    models (:attr:`FitResult.dtype` records which was used).
     """
-    check_x64()
+    check_precision()
     _progress.check_progress(progress)
-    if isinstance(method, MHRM):
+    if isinstance(method, (MHRM, SOMALA)):
         return _fit_mhrm(
             spec,
             data,
@@ -226,7 +244,10 @@ def fit(
             progress=progress,
         )
     if se == "louis":
-        raise SpecificationError("se='louis' is the MH-RM information; use it with method=MHRM().")
+        raise SpecificationError(
+            "se='louis' is the information of the stochastic methods; use it with method=MHRM() "
+            "or method=SOMALA()."
+        )
     if se is not None and se not in _SE_METHODS:
         raise SpecificationError(
             f"Unknown se={se!r}; use 'oakes', 'hessian', 'sandwich', 'crossprod' or None "
@@ -264,6 +285,7 @@ def fit(
             "fit(n_starts > 1) does not support BAEM(warmup_dtype=...); the starts are estimated "
             "together in float64. Use warmup_dtype=None or n_starts=1."
         )
+    _check_reduced_precision(spec, method, n_starts=n_starts, quadrature=quadrature)
     if quadrature is None:
         quadrature = Quadrature.default(spec.quadrature_dimension)
 
@@ -388,7 +410,7 @@ def _fit_mhrm(
     spec: Model,
     data: Any,
     *,
-    method: MHRM,
+    method: MHRM | SOMALA,
     group: Any,
     table: pd.DataFrame | None,
     item_names: list[str] | None,
@@ -401,8 +423,11 @@ def _fit_mhrm(
     key: Any,
     progress: bool,
 ) -> FitResult:
-    """Fit by MH-RM (DESIGN.md §42); ``se="oakes"`` (the default of fit) means ``"louis"``."""
-    from flexpyirt import _mhrm
+    """Fit by MH-RM (DESIGN.md §42) or SOMALA (§46).
+
+    ``se="oakes"`` (the default of fit) means ``"louis"``.
+    """
+    from flexpyirt import _mhrm, _somala
 
     if se == "oakes":
         se = "louis"
@@ -416,10 +441,21 @@ def _fit_mhrm(
         cluster=cluster,
         covariates=covariates,
     )
-    _mhrm.check_mhrm(spec, prep, n_starts=n_starts, se=se, key=key)
+    _mhrm.check_mhrm(spec, prep, n_starts=n_starts, se=se, key=key, name=type(method).__name__)
     free_rows = prep.table[prep.table["free"]].drop_duplicates("free_id")
     eta0 = np.zeros(int(free_rows["free_id"].max()) + 1 if len(free_rows) else 0)
     eta0[free_rows["free_id"].to_numpy(dtype=int)] = free_rows["value"].to_numpy(dtype=float)
+    if isinstance(method, SOMALA):
+        return _somala.fit_somala(
+            spec,
+            prep,
+            method=method,
+            quadrature=quadrature,
+            se=se,
+            eta0=eta0,
+            key=key,
+            progress=progress,
+        )
     return _mhrm.fit_mhrm(
         spec,
         prep,
@@ -430,6 +466,26 @@ def _fit_mhrm(
         key=key,
         progress=progress,
     )
+
+
+def _check_reduced_precision(
+    spec: Model, method: BAEM, *, n_starts: int, quadrature: Quadrature | None
+) -> None:
+    """Validate ``warmup_dtype`` and ``e_step_dtype`` against the fit (DESIGN.md §29, §44)."""
+    if method.warmup_dtype is not None and not x64_enabled():
+        raise SpecificationError(
+            "BAEM(warmup_dtype='float32') needs jax_enable_x64: JAX is in 32-bit mode, so the "
+            "whole fit already runs in float32. Use warmup_dtype=None."
+        )
+    if method.e_step_dtype is None:
+        return
+    adaptive = quadrature is not None and quadrature.kind == "adaptive_qmc"
+    if n_starts > 1 or spec.has_item_design or spec.is_reduced or adaptive:
+        raise SpecificationError(
+            f"BAEM(e_step_dtype={method.e_step_dtype!r}) does not support fit(n_starts > 1), "
+            "item designs, bifactor or two-tier models, or Quadrature.adaptive_qmc() "
+            "(DESIGN.md §44)."
+        )
 
 
 def _check_starts(n_starts: Any, start_scale: Any, key: Any) -> None:
@@ -504,6 +560,7 @@ def _multi_start(
     return runs[best], table
 
 
+@full_precision
 def _fit_tables(
     spec: Model,
     data: Any,
@@ -525,7 +582,7 @@ def _fit_tables(
     :class:`FitResult` (standard errors per model) by the same code as :func:`fit`. Problems
     that cannot be stacked, and fits with a ``float32`` warmup, are fitted one by one.
     """
-    check_x64()
+    check_precision()
     if not tables:
         return []
     if se is not None and se not in ("oakes", "hessian"):
@@ -541,7 +598,12 @@ def _fit_tables(
     two_stage_qmc = (
         quadrature.kind == "qmc" and quadrature.proposal_mean is None and not spec.exploratory
     )
-    batchable = len(tables) > 1 and method.warmup_dtype is None and not two_stage_qmc
+    batchable = (
+        len(tables) > 1
+        and method.warmup_dtype is None
+        and method.e_step_dtype is None
+        and not two_stage_qmc
+    )
     stack = _batch.stack_problems(problems, [c.eta0 for c in compiled]) if batchable else None
     if stack is None:
         return [
@@ -776,8 +838,12 @@ def _run_em(
     the original problem, which stops at ``method.tol`` as usual. A warmup with a non-finite
     log-likelihood or estimates is discarded with a warning. Returns the ``float64`` run and the
     number of warmup iterations (0 without warmup). With ``progress``, each run shows its
-    iterations on one status line (DESIGN.md §33).
+    iterations on one status line (DESIGN.md §33). With ``method.e_step_dtype`` the iterations
+    run on a copy of ``problem`` whose E-step contractions use that 16-bit dtype, and the
+    log-likelihood and log posterior are recomputed on ``problem`` at the result (DESIGN.md §44).
     """
+    if method.e_step_dtype is not None:
+        return _run_em_reduced_e_step(problem, eta0, method, progress=progress), 0
     runner = _squarem if method.squarem else (_anderson if method.anderson else _em)
     label = "SQUAREM" if method.squarem else ("Anderson EM" if method.anderson else "EM")
     options: dict[str, Any] = {
@@ -832,6 +898,56 @@ def _run_em(
     return out, n_warmup_iter
 
 
+def _run_em_reduced_e_step(
+    problem: _core.CompiledProblem, eta0: np.ndarray, method: BAEM, *, progress: bool
+) -> _core.EMResult:
+    """EM with 16-bit E-step contractions (``BAEM(e_step_dtype=...)``, DESIGN.md §44).
+
+    The returned ``loglik`` and ``log_posterior`` are those of ``problem`` (full precision) at
+    the estimates and EH weights of the reduced run; its history is that of the reduced run.
+    """
+    from flexpyirt.experimental._warnings import ExperimentalWarning
+
+    assert method.e_step_dtype is not None
+    warnings.warn(
+        f"BAEM(e_step_dtype={method.e_step_dtype!r}) is experimental: the E-step keeps about 3 "
+        "significant digits, so the estimates differ from a full-precision fit by about "
+        f"{'1e-3' if method.e_step_dtype == 'float16' else '1e-2'} (DESIGN.md §44).",
+        ExperimentalWarning,
+        stacklevel=4,
+    )
+    runner = _squarem if method.squarem else (_anderson if method.anderson else _em)
+    label = "SQUAREM" if method.squarem else ("Anderson EM" if method.anderson else "EM")
+    reduced = replace(problem, e_step_dtype=method.e_step_dtype)
+    out = _run_reported(
+        runner,
+        reduced,
+        jnp.asarray(eta0),
+        label=f"{label} ({method.e_step_dtype} E-step)",
+        method=method,
+        tol=method.tol,
+        progress=progress,
+        options={
+            "max_iter": method.max_iter,
+            "n_newton": method.m_step_newton_steps,
+            "unconstrained": method.m_step_scale == "unconstrained",
+            "mixture": method.asymptote_m_step == "mixture",
+        },
+    )
+    full = _core._with_eh_weights(problem, out.eh_weights) if problem.latent.is_eh else problem
+    loglik, log_post = _full_precision_objective(full, out.eta)
+    return out._replace(loglik=loglik, log_posterior=log_post)
+
+
+@jax.jit
+def _full_precision_objective(
+    problem: _core.CompiledProblem, eta: jax.Array
+) -> tuple[jax.Array, jax.Array]:
+    """Return the marginal log-likelihood and log posterior of ``problem`` at ``eta``."""
+    loglik = _core.marginal_loglik(problem, eta)
+    return loglik, loglik + _core.log_prior(problem, eta)
+
+
 def _run_reported(
     runner: Any,
     problem: _core.CompiledProblem,
@@ -884,7 +1000,7 @@ def _sandwich_meat(problem: _core.CompiledProblem, eta: jax.Array, prep: Prepare
         problem,
         y=jnp.asarray(rows.y, dtype=jnp.int32),
         group=jnp.asarray(rows.group, dtype=jnp.int32),
-        counts=jnp.asarray(rows.counts, dtype=jnp.float64),
+        counts=jnp.asarray(rows.counts, dtype=float),
         blocks=None,
     )
     if rows.cluster is None or rows.n_clusters is None:
@@ -916,7 +1032,7 @@ def _sandwich_meat_by_pattern(
     w = np.ones(prep.y.shape[0]) if prep.weights is None else np.asarray(prep.weights, float)
     if prep.cluster is None or prep.n_clusters is None:
         counts = np.bincount(pattern, weights=w**2, minlength=n_rows).astype(float)
-        meat_problem = replace(problem, counts=jnp.asarray(counts, dtype=jnp.float64))
+        meat_problem = replace(problem, counts=jnp.asarray(counts, dtype=float))
         scores = np.asarray(_score_cross_product(meat_problem, eta))
     else:
         keyed, inverse = np.unique(
@@ -929,7 +1045,7 @@ def _sandwich_meat_by_pattern(
         meat_problem = _core.take_patterns(
             problem,
             jnp.asarray(index, dtype=jnp.int32),
-            jnp.asarray(np.concatenate([counts, np.zeros(pad)]), dtype=jnp.float64),
+            jnp.asarray(np.concatenate([counts, np.zeros(pad)]), dtype=float),
         )
         n_clusters = prep.n_clusters
         scores = (n_clusters / (n_clusters - 1)) * np.asarray(
@@ -1154,7 +1270,9 @@ def _invert_information(info: np.ndarray) -> np.ndarray:
 
 
 EH_MOMENT_TOL = 1e-8
-"""Tolerance on the standardized reference EH moments checked after fitting (DESIGN §15.34)."""
+"""Tolerance on the standardized reference EH moments checked after fitting (DESIGN §15.34).
+
+Below float64 it is raised to 1000 machine epsilons of the dtype (DESIGN.md §44)."""
 
 
 def _check_eh_reference_moments(problem: _core.CompiledProblem, w_ref: np.ndarray) -> None:
@@ -1162,12 +1280,13 @@ def _check_eh_reference_moments(problem: _core.CompiledProblem, w_ref: np.ndarra
     lat = problem.latent
     if not (lat.standardize_mean or lat.standardize_var):
         return
+    tol = max(EH_MOMENT_TOL, 1e3 * float(np.finfo(np.dtype(problem.nodes.dtype)).eps))
     nodes = np.asarray(problem.nodes, dtype=np.float64).reshape(-1)
     mean = float(np.sum(w_ref * nodes))
     second = float(np.sum(w_ref * nodes**2))
-    bad = abs(float(np.sum(w_ref)) - 1.0) > EH_MOMENT_TOL or abs(mean) > EH_MOMENT_TOL
+    bad = abs(float(np.sum(w_ref)) - 1.0) > tol or abs(mean) > tol
     if lat.standardize_var:
-        bad = bad or abs(second - 1.0) > EH_MOMENT_TOL
+        bad = bad or abs(second - 1.0) > tol
     if bad:
         warnings.warn(
             "The reference group's empirical histogram does not meet its identification "

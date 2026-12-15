@@ -436,6 +436,33 @@ def _two_group_model(items: list[str]) -> Model:
     )
 
 
+def test_derivatives_in_chunks_of_persons_equal_one_pass(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A large problem is summed over chunks of persons: same values as all persons at once.
+
+    203 persons in chunks of 41 (the last one padded), two groups, some responses missing.
+    """
+    data, groups = _two_group_data()
+    data, groups = data.iloc[1100:1303].reset_index(drop=True), groups[1100:1303]
+    rng = np.random.default_rng(2)
+    data = data.mask(rng.random(data.shape) < 0.1)
+    st, eta0 = _static(_two_group_model(list(data.columns)), data, groups)
+    eta = jnp.asarray(eta0 + 0.05 * rng.standard_normal(eta0.shape))
+    theta = jnp.asarray(rng.standard_normal((st.y.shape[0], 2)))
+    assert _mhrm._person_chunks(st, theta) is None
+    one_pass = _mhrm.complete_derivatives(st, theta, eta)
+    scores = _mhrm.person_scores(st, theta, eta)
+
+    per_person = sum(int(np.prod(block.free.shape)) for block in st.blocks)
+    per_person += int(np.prod(st.latent.free.shape)) * theta.shape[1]
+    monkeypatch.setattr(_mhrm, "_CHUNK_ELEMENTS", 41 * per_person)
+    chunks = _mhrm._person_chunks(st, theta)
+    assert chunks is not None
+    assert chunks[1].shape == (5, 41, 2)
+    for chunked, whole in zip(_mhrm.complete_derivatives(st, theta, eta), one_pass, strict=True):
+        np.testing.assert_allclose(chunked, whole, rtol=1e-12, atol=1e-12)
+    np.testing.assert_allclose(_mhrm.person_scores(st, theta, eta), scores, rtol=0, atol=1e-13)
+
+
 def test_two_group_derivatives_match_autodiff_and_a_direct_likelihood() -> None:
     """Group-wise item parameters and latent moments: mapped derivatives equal ``jax.hessian``."""
     from scipy.stats import multivariate_normal

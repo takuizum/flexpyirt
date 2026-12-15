@@ -40,7 +40,7 @@ from flexpyirt._compile import (
     model_parameter_schema,
     validate_table_constraints,
 )
-from flexpyirt._precision import check_x64
+from flexpyirt._precision import check_precision, full_precision
 from flexpyirt.copulas import COPULA_FAMILIES, Copula
 from flexpyirt.errors import SpecificationError
 from flexpyirt.items import (
@@ -66,7 +66,7 @@ from flexpyirt.latent import (
     Normal,
     NormalMixture,
 )
-from flexpyirt.method import BAEM, MHRM
+from flexpyirt.method import BAEM, MHRM, SOMALA
 from flexpyirt.model import Model
 from flexpyirt.priors import BetaPrior, LogitNormalPrior, LogNormalPrior, NormalPrior, Prior
 from flexpyirt.quadrature import Quadrature
@@ -82,7 +82,7 @@ __all__ = [
 ]
 
 FORMAT_TAG = "flexpyirt.FitResult"
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 19
 """Schema version written by :func:`dump_fit_result`.
 
 2 adds the confirmatory factor structure, 3 across-item equalities, 4 renames the item-model
@@ -113,9 +113,17 @@ model; older files read as ``false``, DESIGN.md §41) and the quadrature type ``
 (``sequence``, ``n_points``, ``max_stages``, ``stage_tol``, ``stage_iterations``,
 ``proposal_scale``; §41.11), and 17 the method type ``MHRM`` (``n_burn_in``, ``n_sem_cycles``,
 ``max_cycles``, ``tol``, ``gain``, ``initial_gain``, ``n_mh_steps``, ``target_acceptance``,
-``n_se_cycles``) and the ``se_method`` ``"louis"`` (DESIGN.md §42).
+``n_se_cycles``) and the ``se_method`` ``"louis"`` (DESIGN.md §42), and 18 the optional method
+key ``e_step_dtype`` (written only when set; absent meaning ``null``) and the optional top-level
+key ``dtype`` (written only when it is ``"float32"``; absent meaning ``"float64"``, DESIGN.md §44),
+and 19 the ``MHRM`` keys
+``sampler`` (``"random_walk"`` or ``"mala"``; older files read as ``"random_walk"``), ``loglik``
+and ``n_loglik_points`` (older files read as ``"quadrature"`` and 1000) and the method type
+``SOMALA`` (``batch_size`` and ``step_size`` may be ``null``; ``batch_sampling``, ``n_burn_in``,
+``max_epochs``, ``tol``, ``window``, ``n_consecutive``, ``n_average``, ``gain``, ``n_steps``,
+``target_acceptance``, ``n_se_cycles``, ``loglik``, ``n_loglik_points``; DESIGN.md §46).
 """
-SUPPORTED_SCHEMA_VERSIONS: frozenset[int] = frozenset(range(1, 18))
+SUPPORTED_SCHEMA_VERSIONS: frozenset[int] = frozenset(range(1, 20))
 """Schema versions accepted by :func:`load_fit_result`; version 1 has no factor keys."""
 
 _LEGACY_PRIOR_TYPES = {"LogNormal": "LogNormalPrior", "Beta": "BetaPrior"}
@@ -905,6 +913,8 @@ def _serialize_baem(method: BAEM) -> dict[str, Any]:
     }
     if method.asymptote_m_step != "joint":
         out["asymptote_m_step"] = method.asymptote_m_step
+    if method.e_step_dtype is not None:
+        out["e_step_dtype"] = method.e_step_dtype
     return out
 
 
@@ -924,6 +934,10 @@ def _deserialize_baem(
         required = required | {"anderson"}
     if schema_version >= 12:
         required = required | {"warmup_dtype"}
+    e_step_dtype = None
+    if schema_version >= 18 and "e_step_dtype" in obj:
+        required = required | {"e_step_dtype"}
+        e_step_dtype = _require_str(obj["e_step_dtype"], field_name=f"{field_name}.e_step_dtype")
     _check_keys(obj, required=required, field_name=field_name)
     scale = "natural"
     if schema_version >= 8:
@@ -950,11 +964,27 @@ def _deserialize_baem(
             else False
         ),
         warmup_dtype=warmup_dtype,  # type: ignore[arg-type]  # validated by BAEM
+        e_step_dtype=e_step_dtype,  # type: ignore[arg-type]  # validated by BAEM
     )
 
 
 _MHRM_INT_KEYS = ("n_burn_in", "n_sem_cycles", "max_cycles", "n_mh_steps", "n_se_cycles")
 _MHRM_FLOAT_KEYS = ("tol", "initial_gain", "target_acceptance")
+
+
+def _loglik_settings(
+    obj: dict[str, Any], field_name: str, *, default: str | None
+) -> dict[str, Any]:
+    """Read ``loglik`` and ``n_loglik_points`` of a stochastic method (absent before schema 19)."""
+    if "loglik" not in obj:
+        return {"loglik": default}
+    loglik = obj["loglik"]
+    if loglik is not None:
+        loglik = _require_str(loglik, field_name=f"{field_name}.loglik")
+    points = _require_int(
+        obj["n_loglik_points"], field_name=f"{field_name}.n_loglik_points", max_value=_INT32_MAX
+    )
+    return {"loglik": loglik, "n_loglik_points": points}
 
 
 def _serialize_mhrm(method: MHRM) -> dict[str, Any]:
@@ -964,6 +994,9 @@ def _serialize_mhrm(method: MHRM) -> dict[str, Any]:
     for key in _MHRM_FLOAT_KEYS:
         out[key] = _encode_float(float(getattr(method, key)))
     out["gain"] = [_encode_float(float(g)) for g in method.gain]
+    out["sampler"] = method.sampler
+    out["loglik"] = method.loglik
+    out["n_loglik_points"] = int(method.n_loglik_points)
     return out
 
 
@@ -972,11 +1005,13 @@ def _deserialize_mhrm(
 ) -> MHRM:
     if schema_version < 17:
         raise SpecificationError(f"{field_name}: method type 'MHRM' needs schema version >= 17.")
-    _check_keys(
-        obj,
-        required={"type", "gain", *_MHRM_INT_KEYS, *_MHRM_FLOAT_KEYS},
-        field_name=field_name,
-    )
+    required = {"type", "gain", *_MHRM_INT_KEYS, *_MHRM_FLOAT_KEYS}
+    if schema_version >= 19:
+        required |= {"sampler", "loglik", "n_loglik_points"}
+    _check_keys(obj, required=required, field_name=field_name)
+    sampler = "random_walk"
+    if "sampler" in obj:
+        sampler = _require_str(obj["sampler"], field_name=f"{field_name}.sampler")
     gain = _require_list(obj["gain"], field_name=f"{field_name}.gain")
     if len(gain) != 2:
         raise SpecificationError(f"{field_name}.gain must have two entries.")
@@ -1000,20 +1035,102 @@ def _deserialize_mhrm(
             _decode_float(gain[0], field_name=f"{field_name}.gain[0]", finite=True),
             _decode_float(gain[1], field_name=f"{field_name}.gain[1]", finite=True),
         ),
+        sampler=sampler,  # type: ignore[arg-type]  # validated by MHRM
+        **_loglik_settings(obj, field_name, default="quadrature"),
+    )
+
+
+_SOMALA_INT_KEYS = (
+    "n_burn_in",
+    "max_epochs",
+    "window",
+    "n_consecutive",
+    "n_average",
+    "n_steps",
+    "n_se_cycles",
+)
+_SOMALA_FLOAT_KEYS = ("tol", "target_acceptance")
+
+
+def _serialize_somala(method: SOMALA) -> dict[str, Any]:
+    out: dict[str, Any] = {"type": "SOMALA"}
+    out["batch_size"] = None if method.batch_size is None else int(method.batch_size)
+    out["batch_sampling"] = method.batch_sampling
+    for key in _SOMALA_INT_KEYS:
+        out[key] = int(getattr(method, key))
+    for key in _SOMALA_FLOAT_KEYS:
+        out[key] = _encode_float(float(getattr(method, key)))
+    out["step_size"] = None if method.step_size is None else _encode_float(float(method.step_size))
+    out["gain"] = [_encode_float(float(g)) for g in method.gain]
+    out["loglik"] = method.loglik
+    out["n_loglik_points"] = int(method.n_loglik_points)
+    return out
+
+
+def _deserialize_somala(
+    obj: dict[str, Any], field_name: str, schema_version: int = SCHEMA_VERSION
+) -> SOMALA:
+    if schema_version < 19:
+        raise SpecificationError(f"{field_name}: method type 'SOMALA' needs schema version >= 19.")
+    _check_keys(
+        obj,
+        required={
+            "type",
+            "gain",
+            "batch_size",
+            "batch_sampling",
+            "step_size",
+            "loglik",
+            "n_loglik_points",
+            *_SOMALA_INT_KEYS,
+            *_SOMALA_FLOAT_KEYS,
+        },
+        field_name=field_name,
+    )
+    gain = _require_list(obj["gain"], field_name=f"{field_name}.gain")
+    if len(gain) != 2:
+        raise SpecificationError(f"{field_name}.gain must have two entries.")
+
+    def as_int(key: str) -> int:
+        return _require_int(obj[key], field_name=f"{field_name}.{key}", max_value=_INT32_MAX)
+
+    def as_float(key: str) -> float:
+        return _decode_float(obj[key], field_name=f"{field_name}.{key}", finite=True)
+
+    return SOMALA(
+        batch_size=None if obj["batch_size"] is None else as_int("batch_size"),
+        n_burn_in=as_int("n_burn_in"),
+        batch_sampling=obj["batch_sampling"],
+        max_epochs=as_int("max_epochs"),
+        tol=as_float("tol"),
+        window=as_int("window"),
+        n_consecutive=as_int("n_consecutive"),
+        n_average=as_int("n_average"),
+        gain=(
+            _decode_float(gain[0], field_name=f"{field_name}.gain[0]", finite=True),
+            _decode_float(gain[1], field_name=f"{field_name}.gain[1]", finite=True),
+        ),
+        n_steps=as_int("n_steps"),
+        step_size=None if obj["step_size"] is None else as_float("step_size"),
+        **_loglik_settings(obj, field_name, default=None),
+        target_acceptance=as_float("target_acceptance"),
+        n_se_cycles=as_int("n_se_cycles"),
     )
 
 
 _METHOD_SERIALIZERS: dict[type[Any], Callable[[Any], dict[str, Any]]] = {
     BAEM: _serialize_baem,
     MHRM: _serialize_mhrm,
+    SOMALA: _serialize_somala,
 }
-_METHOD_DESERIALIZERS: dict[str, Callable[[dict[str, Any], str, int], BAEM | MHRM]] = {
+_METHOD_DESERIALIZERS: dict[str, Callable[[dict[str, Any], str, int], BAEM | MHRM | SOMALA]] = {
     "BAEM": _deserialize_baem,
     "MHRM": _deserialize_mhrm,
+    "SOMALA": _deserialize_somala,
 }
 
 
-def _serialize_method(method: BAEM | MHRM) -> dict[str, Any]:
+def _serialize_method(method: BAEM | MHRM | SOMALA) -> dict[str, Any]:
     """Serialize a registered estimation method."""
     serializer = _METHOD_SERIALIZERS.get(type(method))
     if serializer is None:
@@ -1025,7 +1142,7 @@ def _serialize_method(method: BAEM | MHRM) -> dict[str, Any]:
 
 def _deserialize_method(
     raw: Any, *, field_name: str, schema_version: int = SCHEMA_VERSION
-) -> BAEM | MHRM:
+) -> BAEM | MHRM | SOMALA:
     """Deserialize an estimation method by its registered name."""
     obj = _require_dict(raw, field_name=field_name)
     if "type" not in obj:
@@ -1907,6 +2024,8 @@ def dump_fit_result(
         payload["n_clusters"] = int(result._n_clusters)
     if result._n_warmup_iter > 0:
         payload["n_warmup_iter"] = int(result._n_warmup_iter)
+    if result._dtype != "float64":
+        payload["dtype"] = result._dtype
     if result._item_design is not None:
         payload["item_design"] = {
             "estimate": [_encode_float(v) for v in result._item_design["estimate"]],
@@ -1957,9 +2076,10 @@ def _read_source(source: str | os.PathLike[str]) -> str:
     return source
 
 
+@full_precision
 def load_fit_result(source: str | os.PathLike[str]) -> FitResult:
     """Load a :class:`~flexpyirt.FitResult` from a JSON file path or JSON string."""
-    check_x64()
+    check_precision()
     text = _read_source(source)
     try:
         raw = json.loads(
@@ -1993,6 +2113,8 @@ def load_fit_result(source: str | os.PathLike[str]) -> FitResult:
         allowed_keys = allowed_keys | {"n_warmup_iter"}
     if schema_version >= 14:
         allowed_keys = allowed_keys | {"item_design"}
+    if schema_version >= 18:
+        allowed_keys = allowed_keys | {"dtype"}
     keys = set(obj.keys())
     missing_top = sorted(_TOP_LEVEL_KEYS - keys)
     if missing_top:
@@ -2051,6 +2173,11 @@ def load_fit_result(source: str | os.PathLike[str]) -> FitResult:
         )
         if not isinstance(method, BAEM) or method.warmup_dtype is None:
             raise SpecificationError("n_warmup_iter is only valid with a method warmup_dtype.")
+    dtype = "float64"
+    if "dtype" in obj:
+        dtype = _require_str(obj["dtype"], field_name="dtype")
+        if dtype != "float32":
+            raise SpecificationError(f"dtype must be 'float32' when present, got {dtype!r}.")
     loglik = _decode_float(obj["loglik"], field_name="loglik")
     log_posterior = _decode_float(obj["log_posterior"], field_name="log_posterior")
     converged = _require_bool(obj["converged"], field_name="converged")
@@ -2111,4 +2238,5 @@ def load_fit_result(source: str | os.PathLike[str]) -> FitResult:
         _n_warmup_iter=n_warmup_iter,
         _item_design=item_design,
         _design_vcov=design_vcov,
+        _dtype=dtype,
     )

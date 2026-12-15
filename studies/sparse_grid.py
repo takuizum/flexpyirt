@@ -2,7 +2,7 @@ r"""Smolyak sparse-grid quadrature for the standard multivariate normal (study c
 
 Pure NumPy. Not part of the ``flexpyirt`` package and not wired into ``Quadrature`` or ``fit()``:
 the design study in DESIGN.md §12 (open question 6) rejected Smolyak grids for BA-EM because of
-their signed weights. Kept so that the study (``benchmarks/sparse_grid_study.py``) can be rerun and
+their signed weights. Kept so that the study (``studies/sparse_grid_study.py``) can be rerun and
 the question reopened from tested code. Nodes and weights match R ``SparseGrid``'s ``"GQN"`` rule
 (``tests/test_sparse_grid.py``).
 """

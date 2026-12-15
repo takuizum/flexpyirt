@@ -77,9 +77,12 @@ class ItemKernel(Protocol):
     function (a frozen dataclass does both): kernels are static arguments of jit, and items whose
     kernels are equal are estimated together as one family.
 
-    Required members are listed here. Three members are optional: ``irt_names``,
+    Required members are listed here. Four members are optional: ``irt_names``,
     ``irt_dependency_indices`` and ``irt_thresholds(params)`` add display thresholds (with
     delta-method SEs) to :attr:`FitResult.items`; a kernel without them has no display columns.
+    ``rotational_indeterminacy`` (default ``True``) is ``False`` for a kernel whose slopes are not
+    the entries of a linear loading matrix: ``fit()`` then skips the rotational identification
+    checks of a multidimensional model (see :func:`has_rotational_indeterminacy`).
 
     Parameter layout: ``param_names[:n_factors]`` are the slopes and equal ``slope_params``; the
     remaining parameters follow in a fixed order that does not depend on ``n_factors``.
@@ -121,6 +124,17 @@ class ItemKernel(Protocol):
     def __hash__(self) -> int:
         """Kernels must be hashable (static arguments of jit)."""
         ...
+
+
+def has_rotational_indeterminacy(kernel: ItemKernel) -> bool:
+    """Return ``kernel.rotational_indeterminacy``, or ``True`` for a kernel without it.
+
+    Optional member of the kernel contract. A kernel whose slopes are not the entries of a linear
+    loading matrix (for example the two-factor copula of DESIGN.md §40.8, which has no rotation
+    that leaves its probabilities unchanged) sets it to ``False``; a multidimensional model whose
+    items all do is exempt from the rotational identification checks of ``fit()``.
+    """
+    return bool(getattr(kernel, "rotational_indeterminacy", True))
 
 
 def irt_names(kernel: ItemKernel) -> tuple[str, ...]:

@@ -7,7 +7,7 @@ from typing import Literal
 
 from flexpyirt.errors import SpecificationError
 
-__all__ = ["BAEM", "MHRM"]
+__all__ = ["BAEM", "MHRM", "SOMALA"]
 
 
 @dataclass(frozen=True)
@@ -75,7 +75,23 @@ class BAEM:
         problems, nothing with ``squarem=True``, costs time on small problems, and adds a
         second compilation. With a likelihood that has
         several maxima (``NormalMixture``, 3PL) the warm start may lead to a different maximum
-        than the classical starting values would.
+        than the classical starting values would. Needs ``jax_enable_x64`` (in ``float32`` mode
+        both stages would run in ``float32``).
+    e_step_dtype : {"bfloat16", "float16"} or None
+        **Experimental.** If set, the E-step products over patterns, items and quadrature nodes
+        (the item part of the log joint and the expected counts) round their operands to this
+        16-bit dtype and accumulate in the dtype of the fit (``float64``, or ``float32`` when
+        ``jax_enable_x64`` is off); the M-step, the latent distribution, the log-likelihood and
+        the standard errors stay in the dtype of the fit, and ``loglik`` is recomputed in it at
+        the estimates (DESIGN.md §44). A 16-bit dtype keeps about 3 significant digits, so the
+        estimates differ from a full-precision fit by about :math:`10^{-3}` (``float16``) or
+        :math:`10^{-2}` (``bfloat16``) whatever ``tol`` is, and EM may need many more
+        iterations or stop with a ``ConvergenceWarning``. Meant for accelerators with fast 16-bit
+        arithmetic; on a CPU it is slower. Emits
+        :class:`~flexpyirt.experimental.ExperimentalWarning`. Not combined with
+        ``warmup_dtype``, ``fit(n_starts > 1)``, an item design, a bifactor or two-tier model or
+        ``Quadrature.adaptive_qmc``.
+        ``None`` (default) computes the E-step in the dtype of the fit.
     """
 
     tol: float = 1e-4
@@ -86,6 +102,7 @@ class BAEM:
     asymptote_m_step: Literal["joint", "mixture"] = "joint"
     anderson: bool = False
     warmup_dtype: Literal["float32"] | None = None
+    e_step_dtype: Literal["bfloat16", "float16"] | None = None
 
     def __post_init__(self) -> None:
         """Validate settings."""
@@ -118,6 +135,15 @@ class BAEM:
         if self.warmup_dtype not in (None, "float32"):
             raise SpecificationError(
                 f"warmup_dtype must be 'float32' or None, got {self.warmup_dtype!r}."
+            )
+        if self.e_step_dtype not in (None, "bfloat16", "float16"):
+            raise SpecificationError(
+                f"e_step_dtype must be 'bfloat16', 'float16' or None, got {self.e_step_dtype!r}."
+            )
+        if self.e_step_dtype is not None and self.warmup_dtype is not None:
+            raise SpecificationError(
+                "e_step_dtype and warmup_dtype are alternative reduced-precision options; "
+                "set at most one."
             )
 
     @property
@@ -171,11 +197,25 @@ class MHRM:
         Gain :math:`\gamma_0` of stages I and II.
     n_mh_steps : int
         Metropolis steps per person and cycle (mirt ``MHDRAWS``).
-    target_acceptance : float
+    target_acceptance : float, optional
         Acceptance rate the proposal scale :math:`c` is tuned towards in stage I, by
-        :math:`c\leftarrow c\exp(a-a^*)`; :math:`c` is fixed from stage II on.
+        :math:`c\leftarrow c\exp(a-a^*)`; :math:`c` is fixed from stage II on. The default is
+        0.3 for the random walk and 0.574 for MALA (Roberts & Rosenthal, 1998).
     n_se_cycles : int
         Cycles at the fixed estimate for the Louis (1982) information of ``se="louis"``.
+    sampler : {"random_walk", "mala"}
+        Sampler of the latent traits. ``"mala"`` is the Metropolis-adjusted Langevin algorithm
+        (Roberts & Tweedie, 1996; Oka, Chen & Moustaki, 2025; DESIGN.md §46): the proposal
+        :math:`\boldsymbol\theta^*=\boldsymbol\theta+h\nabla\ell_i(\boldsymbol\theta)+\sqrt{2h}\,
+        \mathbf z` follows the gradient of the person's complete-data log-likelihood, and the
+        tuned scale is the step size :math:`h`. The parameter updates are the same.
+    loglik : {"quadrature", "importance"} or None
+        How the result's log-likelihood is obtained (DESIGN.md §46.13): on the result's
+        quadrature; by importance sampling with ``n_loglik_points`` draws per person from a
+        normal proposal at the mean of the person's chain (Geweke, 1989), bias-corrected; or
+        not at all (``None``: ``loglik`` is NaN). Default ``"quadrature"``.
+    n_loglik_points : int
+        Draws per person for ``loglik="importance"``.
     """
 
     n_burn_in: int = 150
@@ -185,12 +225,16 @@ class MHRM:
     gain: tuple[float, float] = (0.1, 0.75)
     initial_gain: float = 0.2
     n_mh_steps: int = 5
-    target_acceptance: float = 0.3
+    target_acceptance: float | None = None
     n_se_cycles: int = 1000
+    sampler: Literal["random_walk", "mala"] = "random_walk"
+    loglik: Literal["quadrature", "importance"] | None = "quadrature"
+    n_loglik_points: int = 1000
 
     def __post_init__(self) -> None:
         """Validate settings."""
-        for name in ("n_burn_in", "n_sem_cycles", "max_cycles", "n_mh_steps", "n_se_cycles"):
+        names = ("n_burn_in", "n_sem_cycles", "max_cycles", "n_mh_steps", "n_se_cycles")
+        for name in (*names, "n_loglik_points"):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise SpecificationError(f"{name} must be a positive integer, got {value!r}.")
@@ -204,7 +248,142 @@ class MHRM:
         object.__setattr__(self, "gain", (float(gain[0]), float(gain[1])))
         if not 0 < self.initial_gain <= 1:
             raise SpecificationError(f"initial_gain must be in (0, 1], got {self.initial_gain}.")
-        if not 0 < self.target_acceptance < 1:
+        _resolve_sampler(self)
+
+
+@dataclass(frozen=True)
+class SOMALA:
+    r"""Settings of stochastic optimisation by MALA with minibatches (DESIGN.md §46).
+
+    The algorithm of Oka, Chen & Moustaki (2025): the latent traits are drawn by the
+    Metropolis-adjusted Langevin algorithm (Roberts & Tweedie, 1996) and the parameters move
+    along a first-order stochastic gradient of the complete-data log-likelihood. For a batch
+    :math:`S` of ``batch_size`` persons, only those persons' traits are redrawn and
+
+    .. math::
+        \boldsymbol\eta\leftarrow\boldsymbol\eta+\frac{\gamma_t}{B}\operatorname{clip}\Big(
+        \mathbf c^{-1}\odot\frac1n\sum_{i\in S}\nabla_{\boldsymbol\eta}\ell_i(
+        \boldsymbol\theta_i;\boldsymbol\eta),\pm1\Big),\qquad\gamma_t=g_1\,t^{-g_2},
+
+    where :math:`t` counts epochs (passes over the persons), :math:`B` is the number of batches
+    of an epoch and :math:`\mathbf c` is a running diagonal of the complete-data information
+    per person. The estimate is the Polyak–Ruppert average (Polyak & Juditsky, 1992; Ruppert,
+    1988) of the iterates of the last ``n_average`` epochs. With ``batch_size=None`` every
+    person is in the batch (the paper's SOMALA); an integer gives its doubly stochastic variant
+    (D-SOMALA). A fit needs a JAX PRNG key and is deterministic given it. The scaling of the
+    step (the batch mean, the diagonal :math:`\mathbf c` and the division by :math:`B`) differs
+    from the paper's (DESIGN.md §46.4).
+
+    Parameters
+    ----------
+    batch_size : int, optional
+        Persons per parameter update; ``None`` uses all of them.
+    batch_sampling : {"permutation", "independent"}
+        How the batches of an epoch are drawn. ``"permutation"`` cuts one random permutation
+        of the persons, so nobody is in two batches of an epoch. ``"independent"`` draws each
+        batch afresh from all persons without replacement, as the code of Oka, Chen &
+        Moustaki (2025) does; a person may then be in several batches of an epoch or in none.
+    n_burn_in : int
+        Epochs at the start during which the MALA step size is tuned; they are not averaged.
+    max_epochs : int
+        Maximum epochs after the burn-in.
+    tol : float
+        The fit stops when the largest absolute difference between the parameter means of
+        adjacent windows of ``window`` epochs is below ``tol`` ``n_consecutive`` times in a row.
+    window : int
+        Epochs per window of the stopping rule.
+    n_consecutive : int
+        Consecutive windows below ``tol`` for convergence.
+    n_average : int, optional
+        Epochs averaged into the estimate; by default the windows the stopping rule needs,
+        ``window * n_consecutive``.
+    gain : tuple of float
+        :math:`(g_1, g_2)` of the gain :math:`\gamma_t=g_1t^{-g_2}` of an epoch;
+        :math:`g_2\in(1/2, 1]` (0.51 after Zhang & Chen, 2022).
+    n_steps : int
+        MALA steps per person in a batch.
+    step_size : float, optional
+        MALA step size :math:`h`. By default it starts at 0.1 and is tuned towards
+        ``target_acceptance`` during the warm-up and burn-in by
+        :math:`h\leftarrow h\exp(a-a^*)`, and afterwards with the decaying gain,
+        :math:`h\leftarrow h\exp\{\gamma_t(a-a^*)\}`. A given value is kept fixed.
+    target_acceptance : float, optional
+        Acceptance rate :math:`a^*`; 0.574 by default (Roberts & Rosenthal, 1998).
+    n_se_cycles : int
+        Cycles at the fixed estimate for the Louis (1982) information of ``se="louis"``.
+    loglik : {"quadrature", "importance"} or None
+        How the result's log-likelihood is obtained (DESIGN.md §46.13): on the result's
+        quadrature; by importance sampling with ``n_loglik_points`` draws per person from a
+        normal proposal at the mean of the person's chain (Geweke, 1989), bias-corrected; or
+        not at all (``None``: ``loglik`` is NaN). Default ``None``: the quadrature is slow or
+        infeasible for the large problems SOMALA is for.
+    n_loglik_points : int
+        Draws per person for ``loglik="importance"``.
+    """
+
+    batch_size: int | None = None
+    batch_sampling: Literal["permutation", "independent"] = "permutation"
+    n_burn_in: int = 50
+    max_epochs: int = 2000
+    tol: float = 0.05
+    window: int = 50
+    n_consecutive: int = 10
+    n_average: int | None = None
+    gain: tuple[float, float] = (1.0, 0.51)
+    n_steps: int = 1
+    step_size: float | None = None
+    target_acceptance: float | None = None
+    n_se_cycles: int = 1000
+    loglik: Literal["quadrature", "importance"] | None = None
+    n_loglik_points: int = 1000
+
+    def __post_init__(self) -> None:
+        """Validate settings."""
+        if self.n_average is None:
+            object.__setattr__(self, "n_average", self.window * self.n_consecutive)
+        names = ["n_burn_in", "max_epochs", "window", "n_consecutive", "n_average", "n_steps"]
+        names += ["n_se_cycles", "n_loglik_points"]
+        if self.batch_size is not None:
+            names.append("batch_size")
+        for name in names:
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise SpecificationError(f"{name} must be a positive integer, got {value!r}.")
+        if self.batch_sampling not in ("permutation", "independent"):
             raise SpecificationError(
-                f"target_acceptance must be in (0, 1), got {self.target_acceptance}."
+                "batch_sampling must be 'permutation' or 'independent', "
+                f"got {self.batch_sampling!r}."
             )
+        if not self.tol > 0:
+            raise SpecificationError(f"tol must be positive, got {self.tol}.")
+        gain = tuple(self.gain)
+        if len(gain) != 2 or not gain[0] > 0 or not 0.5 < gain[1] <= 1.0:
+            raise SpecificationError(
+                f"gain must be (g1, g2) with g1 > 0 and 0.5 < g2 <= 1, got {self.gain!r}."
+            )
+        object.__setattr__(self, "gain", (float(gain[0]), float(gain[1])))
+        if self.step_size is not None and not self.step_size > 0:
+            raise SpecificationError(f"step_size must be positive, got {self.step_size}.")
+        _resolve_sampler(self)
+
+
+#: Default acceptance rates: the random walk (mirt keeps 0.3–0.4) and MALA (Roberts &
+#: Rosenthal, 1998).
+_TARGET_ACCEPTANCE = {"random_walk": 0.3, "mala": 0.574}
+
+
+def _resolve_sampler(method: MHRM | SOMALA) -> None:
+    """Validate ``sampler`` and fill the sampler's default ``target_acceptance``."""
+    if method.loglik not in ("quadrature", "importance", None):
+        raise SpecificationError(
+            f"loglik must be 'quadrature', 'importance' or None, got {method.loglik!r}."
+        )
+    sampler = getattr(method, "sampler", "mala")
+    if sampler not in _TARGET_ACCEPTANCE:
+        raise SpecificationError(f"sampler must be 'random_walk' or 'mala', got {sampler!r}.")
+    target = method.target_acceptance
+    if target is None:
+        target = _TARGET_ACCEPTANCE[sampler]
+    if not 0 < target < 1:
+        raise SpecificationError(f"target_acceptance must be in (0, 1), got {target}.")
+    object.__setattr__(method, "target_acceptance", float(target))

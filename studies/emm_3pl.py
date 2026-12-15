@@ -11,11 +11,11 @@ Two parts:
 
 Usage::
 
-    uv run python benchmarks/emm_3pl.py speed
-    uv run python benchmarks/emm_3pl.py small --n-persons 500 --n-items 10 --reps 25
-    uv run python benchmarks/emm_3pl.py report  # merges benchmarks/data/emm_*.json into Markdown
+    uv run python studies/emm_3pl.py speed
+    uv run python studies/emm_3pl.py small --n-persons 500 --n-items 10 --reps 25
+    uv run python studies/emm_3pl.py report  # merges studies/data/emm_*.json into Markdown
 
-Raw JSON goes to ``benchmarks/data/`` (git-ignored).
+Raw JSON goes to ``studies/data/`` (git-ignored).
 """
 
 from __future__ import annotations
@@ -42,7 +42,6 @@ from flexpyirt.errors import FlexpyirtWarning  # noqa: E402
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT.parent))
 
-from benchmarks.data import CASES, simulate_case  # noqa: E402
 
 DATA = ROOT / "data"
 MODES = ("joint", "mixture")
@@ -87,16 +86,32 @@ def _speed_case(name: str, spec: Model, df: pd.DataFrame, quadrature: Any, repea
     return rows
 
 
+def _simulate_benchmark_3pl() -> pd.DataFrame:
+    """Simulate the 3PL benchmark case ``3pl_n5000_j30`` (5000 persons, 30 items, seed 202605).
+
+    Moderate-to-high slopes and hard-to-moderate difficulties keep the asymptotes interior
+    (the V11a design of ``validation/r/m3_reference.R``).
+    """
+    n, j = 5000, 30
+    rng = np.random.default_rng(202605)
+    a = rng.lognormal(0.4, 0.2, j)
+    d = rng.uniform(-1.5, 0.5, j)
+    g = rng.uniform(0.12, 0.25, j)
+    theta = rng.normal(0.0, 1.0, (n, 1))
+    p = g[None, :] + (1.0 - g[None, :]) / (1.0 + np.exp(-(theta * a[None, :] + d[None, :])))
+    y = (rng.random(p.shape) < p).astype(np.int64)
+    return pd.DataFrame(y, columns=[f"q{i + 1:02d}" for i in range(j)])
+
+
 def run_speed(repeats: int) -> None:
     """Time both M-steps on the 3PL benchmark case and the V11 4PL data."""
     from tests.test_mirt_m3 import load
 
     from flexpyirt import Quadrature
 
-    case = next(c for c in CASES if c.name == "3pl_n5000_j30")
-    df = simulate_case(case)
+    df = _simulate_benchmark_3pl()
     spec = Model.uniform(ThreePL(), items=df.columns)
-    rows = _speed_case(case.name, spec, df, Quadrature.equispaced(), repeats)
+    rows = _speed_case("3pl_n5000_j30", spec, df, Quadrature.equispaced(), repeats)
     v11 = load("v11_4pl")
     rows += _speed_case("v11_4pl", v11.spec, v11.data, v11.quadrature, repeats)
     DATA.mkdir(exist_ok=True)

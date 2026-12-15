@@ -34,7 +34,7 @@ A milestone is complete when all of its acceptance criteria are met. Milestones 
 - [x] 3PL / 4PL (`ThreePL`, `FourPL`, `HeywoodWarning`, validated in V11).
 - [x] GPCM / PCM (`GPCM`, `PCM`, validated in V8).
 - [x] SQUAREM (`BAEM(squarem=True)`, scheme S3 with monotonicity/feasibility safeguard; all mirt agreement suites pass with and without SQUAREM).
-- [x] Benchmarks (wall time against mirt; see `benchmarks/`).
+- [x] Benchmarks (wall time against mirt; now notebooks in flexpyirt-tutorials, DESIGN §16.25).
 - **Acceptance**: V6, V7, V8, V11 within tolerance. Agreement also holds with SQUAREM.
 
 ## M4 Results and first multidimensional models
@@ -125,7 +125,7 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
   over fixed-size single-group blocks of patterns (cost linear in respondents, compile time
   independent of the number of groups), the latent M-step is `vmap`ped over the stacked group
   parameters, and `with_groups()` takes a mapping. Validated against mirt `multipleGroup` with 10
-  groups (V55); benchmarks for 10, 50 and 200 groups in `benchmarks/`.
+  groups (V55); benchmarks for 10, 50 and 200 groups (flexpyirt-tutorials).
 - [ ] Confirmatory models with 4–5 factors through fixed-node quasi-Monte Carlo quadrature (#164;
   `Quadrature.qmc()`, DESIGN §31). Validated in V60 against mirt EM on a $13^4$ grid (mirt's own
   `QMCEM` fails on that case); to be checked once V60 passes in the nightly CI.
@@ -303,10 +303,12 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
   dependence for multidimensional models with testlets.
 - [ ] Factor-copula item model (DESIGN §40.8): `flexpyirt.factor_copula.FactorCopula(n_categories,
   link=)`, linked to the latent variable by a bivariate normal, Frank, Gumbel or survival Gumbel
-  copula. One factor. Implemented with the public extension contract only (no change to the core).
+  copula. One factor in stage 1 (two factors and the `"t"` link: stage 3 below). Implemented with the public extension contract only (no change to the core).
   The top-level re-export and user documentation are the owner's decision. V72 against
-  FactorCopula's `mle1factor()`. Check when V72 passes in the nightly CI. Next stages: two factors,
-  $t_\nu$.
+  FactorCopula's `mle1factor()`. Check when V72 passes in the nightly CI. Stage 3 of #216 (two
+  factors through `Model.with_factors(..., correlated=False)`, and the `"t"` link with fixed
+  $\nu$) is implemented and compared with FactorCopula's `mle1factor()` / `mle2factor()` in V96;
+  check it when V96 passes in the nightly CI.
 - [ ] Projective IRT (`project()`): a unidimensional model on one factor of a bifactor, two-tier or
   confirmatory fit by MML-PIRT (Chalmers, Falk & Reise, 2026; 2PL and GRM items; Oakes, complete and
   Hessian SEs) or the closed forms of Ip (2010) and Stucky et al. (2013) with delta-method SEs.
@@ -340,7 +342,7 @@ Implemented on 2026-12-01; each item is checked when its comparison passes the n
   differentiation and the delta method). V77 against an R numerical delta method; unit test
   against finite differences of the whole rotation.
 - [ ] Adaptive QMC for six to nine factors (`Quadrature.adaptive_qmc()`; Laplace-centered
-  per-pattern Sobol points, L-BFGS per stage; study in `benchmarks/adaptive_qmc_study.py`). V78:
+  per-pattern Sobol points, L-BFGS per stage; study in `studies/adaptive_qmc_study.py`). V78:
   exact factorization with six factors, two factors against Gauss–Hermite, six-factor
   exploratory fit against mirt MH-RM.
 - [ ] Adaptive QMC beyond one group (#215): multiple groups with free latent means, variances and
@@ -371,6 +373,20 @@ Each item is checked when its comparison passes the nightly CI.
   V90 against mirt `multipleGroup(method = "MHRM")` and EM. Non-normal latent distributions stay
   out: mirt's MH-RM refuses them, so there is no reference.
 
+## Stochastic optimisation with MALA and minibatches (DESIGN §46)
+Each item is checked when its comparison passes the nightly CI.
+- [ ] `MHRM(sampler="mala")`: the Metropolis-adjusted Langevin sampler of the person traits as an
+  option of MH-RM (Oka, Chen & Moustaki, 2025). V96a (the kernel against its formulas and the
+  posterior on a grid) and V96b (agreement with BA-EM).
+- [ ] `fit(..., method=SOMALA(batch_size=...), key=)`: MALA draws, stochastic gradient updates
+  with a diagonal preconditioner on all persons or on minibatches, Polyak–Ruppert averaging,
+  Louis standard errors; the models of MH-RM. V96c–f (BA-EM for $D=2$, exact factorization for
+  $D=6$, the mirt references of V74c and V78c).
+- [ ] Speed against MH-RM as the number of factors and $N$ grow (DESIGN §46.9 (g)), and the open
+  decisions of §46.10 (the paper's scaling, a stopping rule relative to the standard errors,
+  whether minibatches keep an advantage).
+- [ ] `bootstrap()` and `profile_ci()` on SOMALA fits (the form of §42.9).
+
 ## Gibbs sampling (experimental; DESIGN §43)
 In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
 - [ ] Stage A: probit 2PL Gibbs sampler (Albert, 1992) with group moves along the location/scale
@@ -381,7 +397,7 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
 - [ ] Mixing: interweaving (ASIS) for the item block (`item_step="asis"`, implemented; helps for small
   $N$ only, DESIGN §43.5); HMC for the item block as a comparison (`item_step="hmc"`, implemented;
   with the moves the same ESS per draw as `"collapsed"`, faster per second for the probit only,
-  DESIGN §43.5); `benchmarks/gibbs_mixing.py`
+  DESIGN §43.5); `studies/gibbs_mixing.py`
   (ESS per second with and without each move).
 - [ ] Stage B: logistic 2PL / Rasch by Pólya–Gamma augmentation. The 2PL is implemented
   (`gibbs_logistic_2pl`, DESIGN §43.10; PG draws checked against BayesLogit in V95d, joint-distribution
@@ -409,6 +425,10 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
     $(a_j, d_j, \mathrm{logit}\,g_j)$): joint-distribution test for each move with two broken
     steps detected, recovery with both links, agreement with the 2PL when $g_j$ is held near 0,
     and V95k against NUTS in NumPyro pass locally (checked when they pass in the nightly CI).
+    The one-factor 3PL also draws each $\theta_i$ once more per sweep with the guessing indicators
+    integrated out (a marginal person step, DESIGN §43.22, #263; `Moves(marginal_theta=True)`):
+    minimum bulk ESS 28 → 165 on the design of #263; the joint-distribution test with the step
+    detects a step without its proposal density, and a slow ESS test passes locally.
   - [ ] Several factors (`factors=` / `correlated=` on the 2PL and graded samplers, DESIGN §43.16:
     confirmatory pattern, LKJ prior on the correlation matrix drawn by an independence Metropolis
     step in partial correlations, one scale move per factor with the correlation held fixed;
@@ -437,12 +457,35 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
     recovery, one group equal to the correlated sampler draw for draw, and V95o against NUTS in
     NumPyro pass locally (checked when they pass in the nightly CI). Guessing with correlated factors
     and groups together is refused for now.
+  - [ ] Joint person–item HMC for the 3PL (`guessing_step="hmc"`, DESIGN §43.23: one static HMC
+    transition on $(\boldsymbol\theta, \log\mathbf a, \mathbf d, \mathrm{logit}\,\mathbf g)$ with the
+    guessing indicators integrated out, random trajectory length, then the group moves; one group,
+    one factor; opt-in): joint-distribution test for both links with and without the moves, with
+    two broken Jacobians detected, recovery with both links, and V95k items and persons against
+    NUTS in NumPyro pass locally (checked when they pass in the nightly CI). Against the default
+    `"joint"` step with the marginal person step of §43.22, on the 3PL design of §43.20: 2.5–5
+    times the ESS per draw; per second 1.7–2.6 times for the probit and 4–7 times for the logit.
+- [ ] Large-$N$ agreement with BA-EM `fit()` (DESIGN §43.20; Bernstein–von Mises): posterior means
+  within 0.2 SE (plus 4 MCSE) of the estimates and posterior SDs within 10% (plus 4 MCSE) of the SEs
+  for the logistic 2PL, Rasch, 3PL (MAP with the sampler's priors) and, against a test-only
+  normal-ogive item model, the probit 2PL with several groups, correlated factors and the probit
+  graded model, $N$ = 5,000–10,000 (`slow`; pass locally, checked when they pass in the nightly CI).
+  Findings for the 3PL: its item block mixes slowly at large $N$ (ESS 3–15% of the draws; 3–12% before the marginal person step of §43.22) and its
+  posterior means sit up to 0.25 SE from the MAP (skewness), so its check is the weakest.
+- [ ] ArviZ: `GibbsResult.to_inference_data()` with the optional extra `flexpyirt[arviz]`
+  (DESIGN §43.7; `az.InferenceData` under ArviZ 0.x, `xarray.DataTree` under 1.x) for every
+  variant above; round trip and agreement of `az.summary` / `az.rhat` / `az.ess` with the
+  diagnostics of DESIGN §43.8 pass locally (ArviZ 1.x's tail ESS needs `stats.ci_prob` 0.95).
 
 ## Ongoing
 - [ ] Validate against the latest R mirt on GitHub, with a scheduled reference check (#74).
 - [x] Public extension API for user-defined item models, with docs examples (#86): the
   `ItemModel` / `ItemKernel` contract, `register_item_model` for JSON, and a 2PL worked example
   in the guide (DESIGN §20); custom 2PL / GRM reproduce the built-ins to machine precision.
+- [x] CI full tier in 6 shards of about equal duration (`tests/durations.json`), with a job timeout
+  (240 min) and a per-test timeout (`pytest-timeout`), nightly on `develop` and on release PRs
+  (#272; `.github/workflows/ci.yml`). The boxes above that wait for "the nightly CI" are checked
+  when the full tier passes.
 - [ ] Validated examples of models that are not built in (e.g. GGUM against mirt
   `itemtype = "ggum"`, V44). New item models are added this way rather than as built-ins.
 - [x] flexpyctt: classical item analysis (keyed scoring, item statistics, alpha / omega, option
