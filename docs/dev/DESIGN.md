@@ -9346,6 +9346,91 @@ existing quadrature grid.
       last 50 draws, 20,000 points (item 13 differs in the proposal covariance and the bias
       correction).
 
+## 47. Precision-weighted linking (#315)
+
+`link(source, target, method="precision_weighted")` estimates the linking constants from the
+common items one item at a time and averages the item estimates with weights equal to their
+precisions (van der Linden & Barrett, 2016, Eqs. 44, 45, 61, 62; Barrett & van der Linden, 2019).
+The text of the 2019 paper was not available when this was written (2026-12-15). The estimator
+and the example below are from the 2016 paper, which is open access. The 2019 paper derives the
+asymptotic standard errors and compares them with those of the other methods. Its abstract
+(Crossref) describes the same estimator.
+
+1. **Estimator.** With $\theta^*=A\theta+B$ from the source scale to the target scale, a
+   common item $j$ has $a^*_j=a_j/A$ and $b^*_j=Ab_j+B$, so each item identifies both constants:
+   $$\hat u_j=\frac{\hat a^{\mathrm{src}}_j}{\hat a^{\mathrm{tgt}}_j},\qquad
+   \hat v_j=\hat b^{\mathrm{tgt}}_j-\hat u_j\hat b^{\mathrm{src}}_j
+   =\frac{\hat d^{\mathrm{src}}_j-\hat d^{\mathrm{tgt}}_j}{\hat a^{\mathrm{tgt}}_j}$$
+   (the second form is in the slope–intercept parameters, $b=-d/a$). The constants are the
+   precision-weighted means
+   $$\hat A=\frac{\sum_jw^u_j\hat u_j}{\sum_jw^u_j},\quad
+   \hat B=\frac{\sum_jw^v_j\hat v_j}{\sum_jw^v_j},\qquad
+   w^u_j=\hat\sigma_{u_j}^{-2},\ w^v_j=\hat\sigma_{v_j}^{-2}.$$
+   $\hat v_j$ uses the item's own $\hat u_j$, not $\hat A$: this reproduces the paper's Table 3
+   from its Table 1 (largest difference 5e-4, the rounding of Table 1).
+2. **Item standard errors.** $\hat\sigma^2_{u_j}$ and $\hat\sigma^2_{v_j}$ come from the
+   first-order delta method: $g_j^\top V g_j$ with $g_j=\partial(\hat u_j,\hat v_j)/\partial
+   (\boldsymbol\eta_s,\boldsymbol\eta_t)$ by automatic differentiation and $V$ the covariance of
+   the two fits' common-item free parameters. For independent fits $V$ is block-diagonal (as in
+   §16.5). When one multiple-group fit is passed as both `source` and `target`, the cross block
+   enters, and so do shared `free_id`s. With the paper's Table 2 covariances this gives Table 3's
+   $\hat\sigma_{u_j}$ within 3% and $\hat\sigma_{v_j}$ within 11%. The differences come from the
+   three printed decimals of Table 2: a variance of $b$ printed as 0.001 can be anything from
+   0.0005 to 0.0015.
+3. **Standard errors of the constants.** The paper's
+   $\hat\sigma_A=(\sum_jw^u_j)^{-1/2}$ (Eq. 62) treats the item estimates as independent. Within
+   one calibration they are not: the items share the identification of the scale. The library
+   therefore reports the delta method over all common-item parameters:
+   $$J=\frac{\partial(\hat A,\hat B)}{\partial\boldsymbol\eta}
+   =\begin{pmatrix}\sum_jw^u_jg^u_j/\sum_jw^u_j\\ \sum_jw^v_jg^v_j/\sum_jw^v_j\end{pmatrix},
+   \qquad \operatorname{Cov}(\hat A,\hat B)=JVJ^\top,$$
+   with the weights held fixed at their estimates. Holding them fixed is exact to first order.
+   The derivative of $\hat A$ with respect to $w^u_j$ is $(\hat u_j-\hat A)/\sum_kw^u_k$, which is
+   $O_p(N^{-1/2})$ because every $\hat u_j$ estimates the same $A$. The sampling error of the
+   weights therefore enters only at second order. When $V$ is block-diagonal over items, this
+   covariance reduces to Eq. 62. The sensitivities are stored as for the other methods, so
+   `inverse()`, `link_chain()` and the standard errors of `irt_equate()` work unchanged.
+4. **Scope.**
+   - Unidimensional fits.
+   - Every common item must be dichotomous (`TwoPL`, `ThreePL`, `FourPL`, `Rasch`), because the
+     estimator is defined for one slope and one location per item. Polytomous items raise
+     `SpecificationError`. A natural extension averages every threshold of an item, but its
+     thresholds are correlated and the paper does not treat it.
+   - Both fits need `vcov` whenever a common item has a free parameter, because the weights
+     depend on it. Otherwise the call raises `SpecificationError`.
+   - Items whose $\hat u_j$ has zero variance (slopes fixed in both fits, as in a Rasch model with
+     fixed unit slopes):
+     - If every common item is like this and the $\hat u_j$ agree, they get equal weights. Then
+       $\hat A$ is that common value, with a standard error of 0.
+     - If only some items are like this, or the fixed ratios disagree, the call raises
+       `SpecificationError`. A zero variance would be an infinite weight.
+     - The same rule applies to $v$.
+   - $\hat A\le0$ raises `SpecificationError`. Slopes of opposite sign in the two fits mean
+     reflected scales.
+   - `symmetric=True`, `nodes=` and `weights=` are rejected. The estimator compares no curves.
+     It is also not symmetric: the mean of $1/\hat u_j$ is not $1/\hat A$.
+5. **Result.**
+   - `LinkResult.method == "precision_weighted"`, `criterion` and `grad_norm` are NaN, `n_iter`
+     is 0 and `converged` is `True` (as for the moment methods of `link_multiple`).
+   - New field `item_constants`, for this method only (`None` otherwise): one row per common item
+     with `u`, `u_se`, `v`, `v_se` and the normalised weights `u_weight` and `v_weight`. The
+     item precisions add up, so the table shows how much each anchor contributes. This was the
+     point of the 2019 paper for linking design.
+   - `inverse()` sets `item_constants` to `None`, because the table belongs to the original
+     direction.
+   - `LinkResult` is not written to JSON, so no `schema_version` changes.
+6. **Validation (V98).**
+   - (a) The paper's example (Tables 1–4) as unit tests, within the rounding of the tables.
+   - (b) `validation/r/v98_pw_linking_reference.R` computes $\hat u_j$, $\hat v_j$, their
+     analytic delta-method SEs, $(\hat A,\hat B)$ and both standard errors in base R: the full
+     $JVJ^\top$ and the independent Eq. 62. The inputs are mirt's estimates and Oakes covariance
+     blocks of V20a (2PL) and V20d (3PL). flexpyirt's JAX core is compared on the same inputs.
+   - (c) End to end: both forms calibrated in flexpyirt.
+   - mirt has no linking. The R script calls no mirt function; it reads `v20_linking.json` and
+     copies that file's `mirt_version` and `mirt_sha`.
+7. **Not done.** Polytomous and multidimensional items, `link_multiple()` and
+   `screen_common_items()`: `screen_common_items()` still takes the two criterion methods only.
+
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
@@ -9357,6 +9442,7 @@ existing quadrature grid.
 - Auerswald, M., & Moshagen, M. (2019). How to determine the number of factors to retain in exploratory factor analysis: A comparison of extraction methods under realistic conditions. *Psychological Methods*, 24(4), 468–491.
 - Barnard, J., & Rubin, D. B. (1999). Small-sample degrees of freedom with multiple imputation. *Biometrika*, 86(4), 948–955.
 - Barton, M. A., & Lord, F. M. (1981). An upper asymptote for the three-parameter logistic item-response model. *ETS Research Report Series*, RR-81-20.
+- Barrett, M. D., & van der Linden, W. J. (2019). Estimating linking functions for response model parameters. *Journal of Educational and Behavioral Statistics*, 44(2), 180–209.
 - Battauz, M. (2013). IRT test equating in complex linkage plans. *Psychometrika*, 78(3), 464–480.
 - Béguin, A. A., & Glas, C. A. W. (2001). MCMC estimation and some model-fit analysis of multidimensional IRT models. *Psychometrika*, 66(4), 541–561.
 - Benjamini, Y., & Hochberg, Y. (1995). Controlling the false discovery rate: A practical and powerful approach to multiple testing. *JRSS B*, 57(1), 289–300.
@@ -9432,6 +9518,7 @@ existing quadrature grid.
 - Schönemann, P. H. (1966). A generalized solution of the orthogonal Procrustes problem. *Psychometrika*, 31(1), 1–10.
 - van Dyk, D. A., & Meng, X.-L. (2001). The art of data augmentation. *Journal of Computational and Graphical Statistics*, 10(1), 1–50.
 - van Dyk, D. A., & Park, T. (2008). Partially collapsed Gibbs samplers: Theory and methods. *Journal of the American Statistical Association*, 103(482), 790–796.
+- van der Linden, W. J., & Barrett, M. D. (2016). Linking item response model parameters. *Psychometrika*, 81(3), 650–673. Erratum: *Psychometrika*, 82(1), 273 (2017).
 - Vehtari, A., Gelman, A., Simpson, D., Carpenter, B., & Bürkner, P.-C. (2021). Rank-normalization, folding, and localization: An improved $\widehat{R}$ for assessing convergence of MCMC. *Bayesian Analysis*, 16(2), 667–718.
 - von Davier, M. (2005). *A general diagnostic model applied to language testing data* (ETS Research Report RR-05-16). Educational Testing Service.
 - von Davier, M., Gonzalez, E., & Mislevy, R. J. (2009). What are plausible values and why are they useful? *IERI Monograph Series*, 2, 9–36.

@@ -7071,6 +7071,77 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
     - *対数尤度。* 直近 50 個の標本に当てはめた正規分布を提案分布とする自己正規化の重点サンプリング、20,000 点
       （項目 13 との違いは提案分布の共分散と偏りの補正）。
 
+## 47. 精度加重リンキング（#315）
+
+`link(source, target, method="precision_weighted")` は、共通項目 1 つずつからリンキングの定数を推定し、項目ごとの推定値を
+その精度を重みにして平均する（van der Linden & Barrett, 2016, 式 44・45・61・62; Barrett & van der Linden, 2019）。
+2019 年の論文の本文は、これを書いた時点（2026-12-15）では読めていない。推定量と下の数値例は、オープンアクセスの
+2016 年の論文による。2019 年の論文は漸近標準誤差を導いて他の方法と比べたもので、その抄録（Crossref）は同じ推定量を
+述べている。
+
+1. **推定量。** source の尺度から target の尺度への $\theta^*=A\theta+B$ のもとで、共通項目 $j$ は
+   $a^*_j=a_j/A$、$b^*_j=Ab_j+B$ なので、項目 1 つで 2 つの定数が決まる:
+   $$\hat u_j=\frac{\hat a^{\mathrm{src}}_j}{\hat a^{\mathrm{tgt}}_j},\qquad
+   \hat v_j=\hat b^{\mathrm{tgt}}_j-\hat u_j\hat b^{\mathrm{src}}_j
+   =\frac{\hat d^{\mathrm{src}}_j-\hat d^{\mathrm{tgt}}_j}{\hat a^{\mathrm{tgt}}_j}$$
+   （後の形は傾き・切片のパラメータで書いたもの。$b=-d/a$）。定数は精度で重み付けた平均
+   $$\hat A=\frac{\sum_jw^u_j\hat u_j}{\sum_jw^u_j},\quad
+   \hat B=\frac{\sum_jw^v_j\hat v_j}{\sum_jw^v_j},\qquad
+   w^u_j=\hat\sigma_{u_j}^{-2},\ w^v_j=\hat\sigma_{v_j}^{-2}$$
+   である。$\hat v_j$ には $\hat A$ ではなく項目自身の $\hat u_j$ を使う。こうすると論文の表 1 から表 3 が再現できる
+   （最大の差 5e-4。表 1 の丸め）。
+2. **項目の標準誤差。** $\hat\sigma^2_{u_j}$ と $\hat\sigma^2_{v_j}$ は 1 次のデルタ法で $g_j^\top V g_j$ として求める。
+   $g_j=\partial(\hat u_j,\hat v_j)/\partial(\boldsymbol\eta_s,\boldsymbol\eta_t)$ は自動微分で、$V$ は 2 つの推定の
+   共通項目の自由パラメータの共分散である。独立な推定では $V$ はブロック対角（§16.5 と同じ）。1 つの多母集団推定を
+   `source` と `target` の両方に渡すと、交差ブロックと共有された `free_id` も入る。論文の表 2 の共分散からは、表 3 の
+   $\hat\sigma_{u_j}$ を 3% 以内、$\hat\sigma_{v_j}$ を 11% 以内で再現する。差の原因は表 2 が小数 3 桁で印刷されている
+   ことで、0.001 と印刷された $b$ の分散は 0.0005 から 0.0015 までのどれでもありうる。
+3. **定数の標準誤差。** 論文の $\hat\sigma_A=(\sum_jw^u_j)^{-1/2}$（式 62）は、項目の推定値を独立とみなしている。
+   1 回の推定の中では独立ではない（尺度の識別をすべての項目で共有している）。そこでライブラリは、共通項目のパラメータ
+   すべてについてのデルタ法を報告する:
+   $$J=\frac{\partial(\hat A,\hat B)}{\partial\boldsymbol\eta}
+   =\begin{pmatrix}\sum_jw^u_jg^u_j/\sum_jw^u_j\\ \sum_jw^v_jg^v_j/\sum_jw^v_j\end{pmatrix},
+   \qquad \operatorname{Cov}(\hat A,\hat B)=JVJ^\top$$
+   重みは推定値の値に固定する。固定しても 1 次の近似として正確である。$\hat A$ の $w^u_j$ による微分は
+   $(\hat u_j-\hat A)/\sum_kw^u_k$ で、どの $\hat u_j$ も同じ $A$ を推定しているので $O_p(N^{-1/2})$ である。そのため、
+   重みの標本誤差は 2 次の項にしか入らない。$V$ が項目についてブロック対角なら、この共分散は式 62 に一致する。
+   感度はほかの方法と同じく保存するので、`inverse()`・`link_chain()`・`irt_equate()` の標準誤差はそのまま使える。
+4. **範囲。**
+   - 1 次元の推定結果。
+   - 共通項目はすべて 2 値（`TwoPL`・`ThreePL`・`FourPL`・`Rasch`）。推定量は、項目ごとに傾きと位置が 1 つずつある
+     ことを前提に定義されている。多値項目は `SpecificationError`。項目のすべての閾値を平均するのが自然な拡張だが、
+     閾値どうしに相関があり、論文も扱っていない。
+   - 共通項目に自由なパラメータがあるときは、重みがそれに依存するので、両方の推定に `vcov` が要る。なければ
+     `SpecificationError`。
+   - $\hat u_j$ の分散が 0 の項目（Rasch で傾きを 1 に固定した場合のように、両方の推定で傾きを固定した項目）:
+     - 共通項目がすべてそうで、$\hat u_j$ が一致するなら、重みを等しくする。このとき $\hat A$ はその共通の値で、
+       標準誤差は 0。
+     - 一部の項目だけがそうなら、あるいは固定した比が一致しないなら、`SpecificationError`。分散 0 は重みが無限大を
+       意味する。
+     - $v$ にも同じ規則を使う。
+   - $\hat A\le0$ は `SpecificationError`。2 つの推定で傾きの符号が逆なら、尺度が反転している。
+   - `symmetric=True`・`nodes=`・`weights=` は拒否する。この推定量は曲線を比べない。また対称でもない（$1/\hat u_j$
+     の平均は $1/\hat A$ ではない）。
+5. **結果。**
+   - `LinkResult.method == "precision_weighted"`。`criterion` と `grad_norm` は NaN、`n_iter` は 0、`converged` は
+     `True`（`link_multiple` のモーメント法と同じ）。
+   - 新しいフィールド `item_constants` は、この方法のときだけ（ほかは `None`）。共通項目ごとに 1 行で、`u`・`u_se`・
+     `v`・`v_se` と、正規化した重み `u_weight`・`v_weight` を持つ。項目の精度は足し合わさるので、この表で各アンカーの
+     寄与がわかる。これが、リンキングの計画に使えるという 2019 年の論文の要点だった。
+   - `inverse()` は、表が元の向きのものなので `item_constants` を `None` にする。
+   - `LinkResult` は JSON に書かないので、`schema_version` は変わらない。
+6. **照合（V98）。**
+   - (a) 論文の数値例（表 1〜4）を単体テストにする。許容は表の丸めの範囲。
+   - (b) `validation/r/v98_pw_linking_reference.R` が、$\hat u_j$、$\hat v_j$、その解析的なデルタ法の SE、
+     $(\hat A,\hat B)$ と 2 つの標準誤差（共分散をすべて使う $JVJ^\top$ と、独立とみなす式 62）を base R で計算する。
+     入力は V20a（2PL）と V20d（3PL）の mirt の推定値と Oakes の共分散ブロックである。flexpyirt の JAX のコアを
+     同じ入力で比べる。
+   - (c) 両フォームを flexpyirt で推定して通す。
+   - mirt にはリンキングがない。R スクリプトは mirt の関数を呼ばず、`v20_linking.json` を読んで、そのファイルの
+     `mirt_version` と `mirt_sha` を写す。
+7. **未了。** 多値・多次元の項目、`link_multiple()`、`screen_common_items()`。`screen_common_items()` は今も 2 つの
+   規準の方法しか受け付けない。
+
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
@@ -7082,6 +7153,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Auerswald, M., & Moshagen, M. (2019). How to determine the number of factors to retain in exploratory factor analysis: A comparison of extraction methods under realistic conditions. *Psychological Methods*, 24(4), 468–491.
 - Barnard, J., & Rubin, D. B. (1999). Small-sample degrees of freedom with multiple imputation. *Biometrika*, 86(4), 948–955.
 - Barton, M. A., & Lord, F. M. (1981). An upper asymptote for the three-parameter logistic item-response model. *ETS Research Report Series*, RR-81-20.
+- Barrett, M. D., & van der Linden, W. J. (2019). Estimating linking functions for response model parameters. *Journal of Educational and Behavioral Statistics*, 44(2), 180–209.
 - Battauz, M. (2013). IRT test equating in complex linkage plans. *Psychometrika*, 78(3), 464–480.
 - Béguin, A. A., & Glas, C. A. W. (2001). MCMC estimation and some model-fit analysis of multidimensional IRT models. *Psychometrika*, 66(4), 541–561.
 - Benjamini, Y., & Hochberg, Y. (1995). Controlling the false discovery rate: A practical and powerful approach to multiple testing. *JRSS B*, 57(1), 289–300.
@@ -7157,6 +7229,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Schönemann, P. H. (1966). A generalized solution of the orthogonal Procrustes problem. *Psychometrika*, 31(1), 1–10.
 - van Dyk, D. A., & Meng, X.-L. (2001). The art of data augmentation. *Journal of Computational and Graphical Statistics*, 10(1), 1–50.
 - van Dyk, D. A., & Park, T. (2008). Partially collapsed Gibbs samplers: Theory and methods. *Journal of the American Statistical Association*, 103(482), 790–796.
+- van der Linden, W. J., & Barrett, M. D. (2016). Linking item response model parameters. *Psychometrika*, 81(3), 650–673. Erratum: *Psychometrika*, 82(1), 273 (2017).
 - Vehtari, A., Gelman, A., Simpson, D., Carpenter, B., & Bürkner, P.-C. (2021). Rank-normalization, folding, and localization: An improved $\widehat{R}$ for assessing convergence of MCMC. *Bayesian Analysis*, 16(2), 667–718.
 - von Davier, M. (2005). *A general diagnostic model applied to language testing data* (ETS Research Report RR-05-16). Educational Testing Service.
 - von Davier, M., Gonzalez, E., & Mislevy, R. J. (2009). What are plausible values and why are they useful? *IERI Monograph Series*, 2, 9–36.
