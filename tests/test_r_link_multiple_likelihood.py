@@ -1,6 +1,6 @@
-"""V99: likelihood-based simultaneous linking against equateMultiple (VALIDATION.md V99).
+"""V100: likelihood-based simultaneous linking against equateMultiple (VALIDATION.md V100).
 
-Reference values come from ``validation/r/v99_link_multiple_likelihood_reference.R``:
+Reference values come from ``validation/r/v100_link_multiple_likelihood_reference.R``:
 ``equateMultiple::multiec()`` with the methods ``lik`` (the full covariance matrix of each form;
 base forms 1 and 3) and ``indlik`` (the variances only) on the forms of V70 (equateIRT's ``est2pl``
 and ``est3pl``; the fits fixed at those estimates and covariance matrices are V70's,
@@ -30,7 +30,7 @@ from tests.test_r_link_multiple import _fits
 
 pytestmark = pytest.mark.slow
 
-REFERENCE = Path(__file__).parent / "reference" / "v99_link_multiple_likelihood.json"
+REFERENCE = Path(__file__).parent / "reference" / "v100_link_multiple_likelihood.json"
 CASES: dict[str, tuple[MultipleLinkMethod, int]] = {
     "likelihood": ("likelihood", 0),
     "likelihood_base3": ("likelihood", 2),

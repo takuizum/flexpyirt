@@ -146,7 +146,7 @@ Wright マップ、DIF を見るための群ごとの曲線も同じように描
 | スコアリング | EAP、MAP、ML、WLE、plausible values、合計得点 EAP |
 | 適合度 | S-X2、infit / outfit、受検者適合度、$M_2$、局所依存 |
 | DIF | 尤度比検定・Wald 検定（アンカーの純化、効果量つき）。Mantel–Haenszel 法、ロジスティック回帰 |
-| リンキングと等化 | 標準誤差つきの Haebara・Stocking–Lord リンキング、共通項目のスクリーニング、IRT 真値等化・観測得点等化、素点-尺度得点変換表 |
+| リンキングと等化 | 標準誤差つきの Haebara・Stocking–Lord・精度加重リンキング、共通項目のスクリーニング、IRT 真値等化・観測得点等化、素点-尺度得点変換表 |
 | 情報量と図 | 項目・テスト情報量、信頼性、分類の正確さ。項目特性曲線、情報量の曲線、Wright マップ、パラメタの楕円 |
 | モデルを使わない分析 | ポリコリック相関、次元数、DETECT、DIMTEST、古典的項目分析（対になるパッケージ [flexpyctt](https://pypi.org/project/flexpyctt/) が提供する。flexpyirt と一緒に入る） |
 

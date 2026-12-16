@@ -71,7 +71,11 @@ A milestone is complete when all of its acceptance criteria are met. Milestones 
   §35.16; V94). Multidimensional observed-score `irt_equate()` is designed (§35.17) and open.
   Likelihood-based simultaneous linking, which weights the item parameter estimates by their
   covariance matrices (`link_multiple(method="likelihood" | "independent_likelihood")`; Battauz,
-  2017; DESIGN §35.18; V99 against equateMultiple).
+  2017; DESIGN §35.18; V100 against equateMultiple).
+- [ ] Precision-weighted linking (#315; `link(method="precision_weighted")`, dichotomous, graded
+  and GPCM common items, unidimensional; DESIGN §48; V99 against the paper's example and base R
+  on the V20 mirt calibrations, including GRM, GPCM and mixed 2PL + GPCM). Checked when the
+  nightly CI passes. Nominal and multidimensional items and `link_multiple()` are not done.
 - [x] Item fit: S-X2 (`FitResult.item_fit()`, unidimensional, per group for multiple groups; validated in V15).
 - [x] DIF: multiple-group likelihood-ratio tests (`FitResult.dif()`, schemes `add` / `drop`,
   Holm / BH adjustment; validated in V17).

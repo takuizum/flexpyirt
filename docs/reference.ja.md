@@ -2080,7 +2080,7 @@ $\boldsymbol\theta^* = \mathbf A\boldsymbol\theta + \boldsymbol\beta$ で結び�
 | `source` | `FitResult` | 新フォーム側の推定結果 |
 | `target` | `FitResult` | 基準フォーム側の推定結果（因子数は `source` と同じ） |
 | `items` | iterable[str] / Mapping[str, str], 任意 | 共通項目（既定 `None`: 名前が一致する全項目）。項目名が異なるときは `{source_item: target_item}` の辞書。共通ペアは同じ項目カーネル・カテゴリ数でなければならない |
-| `method` | `"stocking_lord"` / `"haebara"` | 目的関数: Stocking & Lord (1983) の TCC 二乗差（既定）または Haebara (1980) のカテゴリ曲線二乗差（多値拡張: Kim & Lee, 2006） |
+| `method` | `"stocking_lord"` / `"haebara"` / `"precision_weighted"` | 目的関数: Stocking & Lord (1983) の TCC 二乗差（既定）または Haebara (1980) のカテゴリ曲線二乗差（多値拡張: Kim & Lee, 2006）。`"precision_weighted"`（van der Linden & Barrett, 2016; Barrett & van der Linden, 2019）は曲線を比べない。共通項目ごとに $u_j=a_j^{\text{src}}/a_j^{\text{tgt}}$ と $v_j=b_j^{\text{tgt}}-u_jb_j^{\text{src}}$ を求め、$1/\mathrm{SE}^2$（推定結果の `vcov` にデルタ法を適用）を重みにして平均する。段階反応・一般化部分採点の項目はカテゴリ境界・ステップごとに $v_{jk}$ を 1 つ与え、項目内では一般化最小 2 乗（$\hat\Sigma_j^{-1}\mathbf 1$）で合わせる。使えるのは 2 値・段階反応（GRM）・一般化部分採点（GPCM・PCM）の共通項目、1 因子、標準誤差のある推定結果で、`symmetric`・`nodes`・`weights`・`tol`・`max_iter` は使わない。SE は重みを固定し、共通項目の推定値の共分散をすべて使って求める |
 | `symmetric` | bool | `True` で逆方向の二乗差を加えた対称版（Kim & Lee, 2006）。既定 `False` |
 | `transformation` | `"diagonal"` / `"orthogonal"` / `"oblique"` | 因子数 $D > 1$ のときの $\mathbf A$ の族（1 因子では効果がない）。`"diagonal"`（既定）は $\operatorname{diag}(A_m)$、$A_m > 0$ で、同じ確認的構造で推定した 2 つの結果のあいだの変換。`"orthogonal"` は拡大と回転の積 $k\,\mathbf R$（Li & Lissitz, 2000）。`"oblique"` は $\det\mathbf A > 0$ の任意の行列（Oshima, Davey & Lee, 2000）。鏡映は含まない |
 | `nodes` | 配列, 任意 | 求積節点 $\theta_q$。1 次元、または因子数 $D > 1$ では形状 `(Q, D)`（既定: `target` 群の推定格子、`symmetric=True` の逆方向は `source` 群の格子） |
@@ -2092,7 +2092,8 @@ $\boldsymbol\theta^* = \mathbf A\boldsymbol\theta + \boldsymbol\beta$ で結び�
 **戻り値**: [`LinkResult`](#linkresult)
 
 **例外**: `SpecificationError`（`FitResult` 以外、因子数の不一致、双因子・two-tier の結果、群指定のない
-多母集団結果、共通項目なし、共通項目でのカーネル・カテゴリ数不一致、不正な引数・格子・重み）。
+多母集団結果、共通項目なし、共通項目でのカーネル・カテゴリ数不一致、不正な引数・格子・重み。`"precision_weighted"` では
+ほかに、名義反応などの対応しない共通項目、`vcov` のない推定結果、両方の推定で傾きを固定した共通項目と推定した共通項目の混在、$A\le0$）。
 
 **警告**: `grad_norm <= tol` に達する前に `max_iter` に到達したとき `ConvergenceWarning`。
 
@@ -2118,14 +2119,15 @@ print(linked.transform_theta(np.array([-1.0, 0.0, 1.0])))
 | `A`, `B` | float / ndarray | 線形リンキング係数（$\theta^* = A\theta + B$, $A > 0$）。因子数 $D > 1$ では `(D, D)` 行列 $\mathbf A$ と `(D,)` ベクトル $\boldsymbol\beta$ |
 | `A_se`, `B_se` | float / ndarray | 陰関数定理によるデルタ法標準誤差（Ogasawara, 2001）。計算できない場合は NaN。形は `A`・`B` と同じ（対角の $\mathbf A$ の構造的な 0 では 0） |
 | `vcov` | ndarray / None | `(A, B)` の漸近共分散行列 `(2, 2)`。因子数 $D > 1$ では `(A.ravel(), B)` の `(D*D + D, D*D + D)` 共分散行列で、階数は高々変換の自由パラメタ数。自由な共通項目がある側で `se=None`、全共通パラメタが固定、または $H_{cc}$ が正定値でない場合は `None` |
-| `criterion` | float | `(A, B)` での最小化された目的関数値 |
-| `method` | `"stocking_lord"` / `"haebara"` / `"mean_mean"` / `"mean_geometric_mean"` / `"likelihood"` / `"independent_likelihood"` | 使用した方法（後の 4 つは `link_multiple()` だけ） |
+| `criterion` | float | `(A, B)` での最小化された目的関数値（`"precision_weighted"` と `link_multiple()` のモーメント法では NaN） |
+| `method` | `"stocking_lord"` / `"haebara"` / `"precision_weighted"` / `"mean_mean"` / `"mean_geometric_mean"` / `"likelihood"` / `"independent_likelihood"` | 使用した方法（後の 4 つは `link_multiple()` だけ） |
 | `symmetric` | bool | 対称版かどうか |
 | `transformation` | `"diagonal"` / `"orthogonal"` / `"oblique"` | $\mathbf A$ の族（1 因子では常に `"diagonal"`） |
 | `converged` | bool | `grad_norm <= tol` を満たしたか |
 | `n_iter` | int | 実行した Newton 反復回数 |
 | `grad_norm` | float | `(A, B)` での $\|\nabla F(A, B)\|_\infty$ |
 | `common_items` | tuple[str, ...] | 共通項目として使用した `source` 側の項目名 |
+| `item_constants` | DataFrame / None | `method="precision_weighted"` のときだけ。位置の推定値ごとに 1 行（2 値の項目は 1 行、段階反応・GPCM の項目はカテゴリ境界・ステップごとに 1 行）で、`item`・`location`（$k$）、項目の定数 `u` と位置の `v`、その標準誤差 `u_se`・`v_se`、精度による重みの割合 `u_weight`・`v_weight`。`v_weight` は行について、`u_weight` は項目について和が 1（`u` の列は項目の行で繰り返される）。相関の強い項目の中では `v_weight` が負になりうる。ほかの方法と `inverse()` のあとは `None` |
 | `items` | DataFrame | `source` の全項目を基準尺度へ変換した表（`item`, `model`, `common`、内部の傾き–切片パラメタと表示用 IRT 閾値 `b` / `bk`）。そのまま `Model.fix_from()` に渡せる |
 | `transform_theta(theta)` | scalar / ndarray / Series / DataFrame | 能力値を $\theta^* = A\theta + B$ で変換（採点 DataFrame の `theta` と全 `pv1..` 列。`se` は $A\,\mathrm{se}$ でリンキング誤差を含まない）。因子数 $D > 1$ では `theta_<因子>`・`pv<m>_<因子>` 列、または最後の軸の長さが $D$ の配列。`se_<因子>` は対角の $\mathbf A$ では定数倍、それ以外では NaN |
 | `inverse()` | `LinkResult` | ちょうど逆のリンク（目標の尺度から元の尺度へ）: $(1/A,\,-B/A)$。標準誤差は同じ微分からデルタ法で求める。`items` は目標の項目を元の尺度に変換したもの。$D > 1$ 因子では $(\mathbf A^{-1},\,-\mathbf A^{-1}\boldsymbol\beta)$。`link(target, source)` と違い、目的関数を最小化し直さない |

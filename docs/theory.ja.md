@@ -387,6 +387,31 @@ $\theta^*=A\theta+B$ だけ異なる尺度に載る（3 節）。共通項目か
 $(A,B)$ の標準誤差は、規準の勾配が 0 という条件にデルタ法を適用して得る（Ogasawara, 2001）。両方の推定の
 標本誤差が反映される。リンキングの質は共通項目で決まるので、まず 2 つのフォーム間で共通項目の DIF を確かめる。
 
+**精度加重リンキング**（van der Linden & Barrett, 2016; Barrett & van der Linden, 2019）は、標本誤差を使う
+モーメント法である。2 値項目では、共通項目の 1 つ 1 つがそれだけで 2 つの定数を決める:
+$u_j=a_j^{\text{src}}/a_j^{\text{tgt}}$、$v_j=b_j^{\text{tgt}}-u_jb_j^{\text{src}}$。推定値は、これらを精度で
+重み付けた平均である。
+$$\hat A=\frac{\sum_j\hat u_j/\hat\sigma_{u_j}^2}{\sum_j1/\hat\sigma_{u_j}^2},\qquad
+\hat B=\frac{\sum_j\hat v_j/\hat\sigma_{v_j}^2}{\sum_j1/\hat\sigma_{v_j}^2}$$
+$\hat\sigma_{u_j}$ と $\hat\sigma_{v_j}$ は、2 つの推定の共分散行列にデルタ法を適用して求める。
+
+- mean/mean は傾きを平均してから比をとる。精度加重では、精度よく推定された項目が結果を主に決める。
+- 項目の推定値が独立なら精度は足し合わさり、$\operatorname{SE}(\hat A)=(\sum_j1/\hat\sigma_{u_j}^2)^{-1/2}$ となる。
+  このとき、共通項目を足せば標準誤差は必ず小さくなり、項目の精度は各アンカーの価値を表す。
+- 1 回の推定の中では項目の推定値どうしに相関があるので、flexpyirt は重みを固定し、共分散行列全体から標準誤差を
+  求める。これは 1 次の近似として正確である。
+
+論文は 2 値項目についてこの方法を導いている。flexpyirt は同じ原理で、段階反応と一般化部分採点の項目に広げる。尺度を
+担うパラメータ 1 つが推定値を 1 つ与える。傾きは $u_j$ を与え、位置 $b_{jk}$（段階反応モデルのカテゴリ境界、GPCM の
+ステップ困難度）は $b^*=Ab+B$ と変換されるので $v_{jk}=b_{jk}^{\text{tgt}}-u_jb_{jk}^{\text{src}}$ を与える。1 つの
+項目の $v_{jk}$ には相関があるので、項目の中では一般化最小 2 乗で合わせる。
+$$\hat B=\frac{\sum_j\mathbf w_j^\top\hat{\mathbf v}_j}{\sum_j\mathbf 1^\top\mathbf w_j},\qquad
+\mathbf w_j=\hat\Sigma_j^{-1}\mathbf 1$$
+$\hat\Sigma_j$ は項目の $\hat{\mathbf v}_j$ のデルタ法による共分散である。こうすると項目は、カテゴリ数によらず
+$\mathbf 1^\top\hat\Sigma_j^{-1}\mathbf 1$、つまりその項目自身による $B$ の最良線形推定の精度で数えられ、2 値の
+項目では論文の重み $1/\hat\sigma_{v_j}^2$ になる。$v_{jk}$ をそれぞれ自身の分散で重み付けると、相関した閾値を多く
+持つ項目を、独立なアンカーいくつか分として数えてしまう。
+
 **多次元モデル。** 因子が $D$ 個あるとき、尺度の違いは
 $\boldsymbol\theta^*=\mathbf A\boldsymbol\theta+\boldsymbol\beta$ で、$\mathbf a^*=\mathbf A^{-\top}\mathbf a$、
 $d^*=d-\mathbf a^{*\top}\boldsymbol\beta$ になる（Oshima, Davey & Lee, 2000）。同じ 2 つの規準を $D$ 次元の格子の上で
@@ -595,6 +620,7 @@ $\sum_{ab}n_{ab}\log\pi_{ab}(\rho)$ を最大化する。$\pi_{ab}$ はセル $(
 - Asparouhov, T. (2005). Sampling weights in latent variable modeling. *Structural Equation Modeling*, 12(3), 411–434.
 - Auerswald, M., & Moshagen, M. (2019). How to determine the number of factors to retain in exploratory factor analysis: A comparison of extraction methods under realistic conditions. *Psychological Methods*, 24(4), 468–491.
 - Baker, F. B., & Kim, S.-H. (2004). *Item Response Theory: Parameter Estimation Techniques* (2nd ed.). Marcel Dekker.
+- Barrett, M. D., & van der Linden, W. J. (2019). Estimating linking functions for response model parameters. *Journal of Educational and Behavioral Statistics*, 44(2), 180–209.
 - Battauz, M. (2013). IRT test equating in complex linkage plans. *Psychometrika*, 78(3), 464–480.
 - Binder, D. A. (1983). On the variances of asymptotically normal estimators from complex surveys. *International Statistical Review*, 51(3), 279–292.
 - Birnbaum, A. (1968). Some latent trait models and their use in inferring an examinee's ability. In F. M. Lord & M. R. Novick, *Statistical Theories of Mental Test Scores*. Addison-Wesley.
@@ -682,6 +708,7 @@ $\sum_{ab}n_{ab}\log\pi_{ab}(\rho)$ を最大化する。$\pi_{ab}$ はセル $(
 - Thissen, D., Cai, L., & Bock, R. D. (2010). The nominal categories item response model. In M. L. Nering & R. Ostini (Eds.), *Handbook of Polytomous Item Response Theory Models* (pp. 43–75). Routledge.
 - Thissen, D., Pommerich, M., Billeaud, K., & Williams, V. S. L. (1995). Item response theory for scores on tests including polytomous items with ordered responses. *Applied Psychological Measurement*, 19(1), 39–49.
 - Tollenaar, N., & Mooijaart, A. (2003). Type I errors and power of the parametric bootstrap goodness-of-fit test: Full and limited information. *British Journal of Mathematical and Statistical Psychology*, 56(2), 271–288.
+- van der Linden, W. J., & Barrett, M. D. (2016). Linking item response model parameters. *Psychometrika*, 81(3), 650–673.
 - Varadhan, R., & Roland, C. (2008). Simple and globally convergent methods for accelerating the convergence of any EM algorithm. *Scandinavian Journal of Statistics*, 35, 335–353.
 - Velicer, W. F. (1976). Determining the number of components from the matrix of partial correlations. *Psychometrika*, 41(3), 321–327.
 - Velicer, W. F., Eaton, C. A., & Fava, J. L. (2000). Construct explication through factor or component analysis: A review and evaluation of alternative procedures for determining the number of factors or components. In R. D. Goffin & E. Helmes (Eds.), *Problems and Solutions in Human Assessment* (pp. 41–71). Kluwer.

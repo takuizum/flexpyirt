@@ -4159,7 +4159,7 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
       $\mathbf G=\partial\gamma/\partial\eta^\top$（`jax.jacfwd`）。$\mathbf V_\eta$ は各推定の `vcov` のうち、共通項目の自由
       パラメタの部分。漸近線 $g,u$ は自由パラメタだが $\mathbf G$ の行は 0 なので、積分して消したことになる（equateMultiple は
       その行を削除する。同じこと）。1 つのフォームにしかない項目の項は要らない: それぞれ自分の $(\alpha_j,\beta_j)$ を持つので、
-      正規尤度から消去すると共通項目の周辺共分散が残る（equateMultiple は計画行列に入れている。両者が一致することは V99 で
+      正規尤度から消去すると共通項目の周辺共分散が残る（equateMultiple は計画行列に入れている。両者が一致することは V100 で
       確かめた）。$\mathbf V_\eta$ は、別々の推定の間では 0（項目 7 の規則）、1 つの推定の 2 つのグループの間では交差ブロックを保つ。
     - **条件。** 1 因子。共通項目は 2 値（項目 12 と同じ）で、どのフォームでも傾きと切片が自由。どのフォームにも `vcov` がある。
       満たさなければ `SpecificationError`（傾きを固定した Rasch 項目は $a$ の分散がない。equateMultiple はそういうフォームで
@@ -4175,11 +4175,11 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
       （§16.5 で求積の重みを固定するのと同じ）。ただし小標本では無視できない: `tests/test_equating_se.py` の 800 人の
       3 フォームでは、$\mathbf G$ も動かした中心差分と報告する SE が最大 14% ずれる。equateMultiple の既定
       （`obsinf = TRUE`。プロファイル対数尤度のヘッセ行列の逆）は入れない: `"likelihood"` でしか成り立たず、下流の SE に要る
-      微分も得られない。V99 のフォームでは、その SE はデルタ法の 0.89〜1.00 倍。
+      微分も得られない。V100 のフォームでは、その SE はデルタ法の 0.89〜1.00 倍。
     - **やっていないこと。** 多値の共通項目と $D>1$（項目 12・16 の制限）。2 フォーム用の `link(method="likelihood")`
       （`link_multiple()` に 2 フォームを渡せばよい）。$F$ を $\chi^2$ と比べて共通項目の不変性を調べる検定。equateMultiple の
       罰則付き DIF 効果（`multiDIF`）。
-    - **照合（V99）。** V70 のフォームで、`multiec(method = "lik")` を基準フォーム 1 と 3、`"indlik"` を基準フォーム 1。
+    - **照合（V100）。** V70 のフォームで、`multiec(method = "lik")` を基準フォーム 1 と 3、`"indlik"` を基準フォーム 1。
       `multiec()` の BFGS は目的関数の相対変化 $10^{-8}$ で止まるので、参照値には、パッケージ自身の目的関数をその解から
       `nlminb()` で最小化した解も入れた。定数はその最小解と $3.2\times10^{-8}$ 以内、`multiec()` そのものとは
       $5.9\times10^{-5}$ 以内。共分散は最大要素の $3.6\times10^{-4}$ 以内（equateMultiple は自分の解で前進差分により微分する）。
@@ -7287,6 +7287,114 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
     - 項目 1 の (b) と (c)。全時期で同じ固定の事前分布なら、(c) は $\Lambda_c=\sum_m\Lambda_m-(M-1)\Omega$ に簡約され、
       今の Gibbs の事前分布で扱える。論文の母集団層には、項目共変量つきの階層モデルが要り、flexpyirt にはない。
 
+## 48. 精度加重リンキング（#315）
+
+`link(source, target, method="precision_weighted")` は、共通項目 1 つずつからリンキングの定数を推定し、項目ごとの推定値を
+その精度を重みにして平均する（van der Linden & Barrett, 2016, 式 44・45・61・62; Barrett & van der Linden, 2019）。
+2019 年の論文の本文は、これを書いた時点（2026-12-15）では読めていない。推定量と下の数値例は、オープンアクセスの
+2016 年の論文による。2019 年の論文は漸近標準誤差を導いて他の方法と比べたもので、その抄録（Crossref）は同じ推定量を
+述べている。
+
+1. **推定量。** source の尺度から target の尺度への $\theta^*=A\theta+B$ のもとで、共通項目 $j$ は
+   $a^*_j=a_j/A$、$b^*_j=Ab_j+B$ なので、項目 1 つで 2 つの定数が決まる:
+   $$\hat u_j=\frac{\hat a^{\mathrm{src}}_j}{\hat a^{\mathrm{tgt}}_j},\qquad
+   \hat v_j=\hat b^{\mathrm{tgt}}_j-\hat u_j\hat b^{\mathrm{src}}_j
+   =\frac{\hat d^{\mathrm{src}}_j-\hat d^{\mathrm{tgt}}_j}{\hat a^{\mathrm{tgt}}_j}$$
+   （後の形は傾き・切片のパラメータで書いたもの。$b=-d/a$）。定数は精度で重み付けた平均
+   $$\hat A=\frac{\sum_jw^u_j\hat u_j}{\sum_jw^u_j},\quad
+   \hat B=\frac{\sum_jw^v_j\hat v_j}{\sum_jw^v_j},\qquad
+   w^u_j=\hat\sigma_{u_j}^{-2},\ w^v_j=\hat\sigma_{v_j}^{-2}$$
+   である。$\hat v_j$ には $\hat A$ ではなく項目自身の $\hat u_j$ を使う。こうすると論文の表 1 から表 3 が再現できる
+   （最大の差 5e-4。表 1 の丸め）。
+2. **項目の標準誤差。** $\hat\sigma^2_{u_j}$ と $\hat\sigma^2_{v_j}$ は 1 次のデルタ法で $g_j^\top V g_j$ として求める。
+   $g_j=\partial(\hat u_j,\hat v_j)/\partial(\boldsymbol\eta_s,\boldsymbol\eta_t)$ は自動微分で、$V$ は 2 つの推定の
+   共通項目の自由パラメータの共分散である。独立な推定では $V$ はブロック対角（§16.5 と同じ）。1 つの多母集団推定を
+   `source` と `target` の両方に渡すと、交差ブロックと共有された `free_id` も入る。論文の表 2 の共分散からは、表 3 の
+   $\hat\sigma_{u_j}$ を 3% 以内、$\hat\sigma_{v_j}$ を 11% 以内で再現する。差の原因は表 2 が小数 3 桁で印刷されている
+   ことで、0.001 と印刷された $b$ の分散は 0.0005 から 0.0015 までのどれでもありうる。
+3. **定数の標準誤差。** 論文の $\hat\sigma_A=(\sum_jw^u_j)^{-1/2}$（式 62）は、項目の推定値を独立とみなしている。
+   1 回の推定の中では独立ではない（尺度の識別をすべての項目で共有している）。そこでライブラリは、共通項目のパラメータ
+   すべてについてのデルタ法を報告する:
+   $$J=\frac{\partial(\hat A,\hat B)}{\partial\boldsymbol\eta}
+   =\begin{pmatrix}\sum_jw^u_jg^u_j/\sum_jw^u_j\\ \sum_jw^v_jg^v_j/\sum_jw^v_j\end{pmatrix},
+   \qquad \operatorname{Cov}(\hat A,\hat B)=JVJ^\top$$
+   重みは推定値の値に固定する。固定しても 1 次の近似として正確である。$\hat A$ の $w^u_j$ による微分は
+   $(\hat u_j-\hat A)/\sum_kw^u_k$ で、どの $\hat u_j$ も同じ $A$ を推定しているので $O_p(N^{-1/2})$ である。そのため、
+   重みの標本誤差は 2 次の項にしか入らない。$V$ が項目についてブロック対角なら、この共分散は式 62 に一致する。
+   感度はほかの方法と同じく保存するので、`inverse()`・`link_chain()`・`irt_equate()` の標準誤差はそのまま使える。
+4. **範囲。**
+   - 1 次元の推定結果。
+   - 共通項目はすべて 2 値（`TwoPL`・`ThreePL`・`FourPL`・`Rasch`）、段階反応（`GRM`）、一般化部分採点
+     （`GPCM`・`PCM`）のどれか（8 を参照）。名義反応の項目とそのほかのカーネルは `SpecificationError`。
+   - 共通項目に自由なパラメータがあるときは、重みがそれに依存するので、両方の推定に `vcov` が要る。なければ
+     `SpecificationError`。
+   - $\hat u_j$ の分散が 0 の項目（Rasch で傾きを 1 に固定した場合のように、両方の推定で傾きを固定した項目）:
+     - 共通項目がすべてそうで、$\hat u_j$ が一致するなら、重みを等しくする。このとき $\hat A$ はその共通の値で、
+       標準誤差は 0。
+     - 一部の項目だけがそうなら、あるいは固定した比が一致しないなら、`SpecificationError`。分散 0 は重みが無限大を
+       意味する。
+     - $v$ にも同じ規則を使う。
+   - $\hat A\le0$ は `SpecificationError`。2 つの推定で傾きの符号が逆なら、尺度が反転している。
+   - `symmetric=True`・`nodes=`・`weights=` は拒否する。この推定量は曲線を比べない。また対称でもない（$1/\hat u_j$
+     の平均は $1/\hat A$ ではない）。
+5. **結果。**
+   - `LinkResult.method == "precision_weighted"`。`criterion` と `grad_norm` は NaN、`n_iter` は 0、`converged` は
+     `True`（`link_multiple` のモーメント法と同じ）。
+   - 新しいフィールド `item_constants` は、この方法のときだけ（ほかは `None`）。位置の推定値 $\hat v_{jk}$（8）ごとに
+     1 行で、`item`・`location`（$k$。2 値の項目は 1）・`u`・`u_se`・`v`・`v_se` と、正規化した重み `u_weight`・
+     `v_weight` を持つ。2 値の項目は 1 行。`u` の列は項目についての値で、その項目の行すべてに同じ値が入る。`v_weight`
+     はすべての行で、`u_weight` は項目ごとに（1 項目 1 行として）足すと 1 になる。項目の精度は足し合わさるので、この表で
+     各アンカーの寄与がわかる。これが、リンキングの計画に使えるという 2019 年の論文の要点だった。
+   - `inverse()` は、表が元の向きのものなので `item_constants` を `None` にする。
+   - `LinkResult` は JSON に書かないので、`schema_version` は変わらない。
+6. **照合（V99）。**
+   - (a) 論文の数値例（表 1〜4）を単体テストにする。許容は表の丸めの範囲。
+   - (b) `validation/r/v99_pw_linking_reference.R` が、$\hat u_j$、$\hat v_j$、その解析的なデルタ法の SE、
+     $(\hat A,\hat B)$ と 2 つの標準誤差（共分散をすべて使う $JVJ^\top$ と、独立とみなす式 62）を base R で計算する。
+     入力は V20a（2PL）・V20d（3PL）・V20b（GRM）・V20c（GPCM）・V20f（2PL + GPCM）の mirt の推定値と Oakes の
+     共分散ブロックである。flexpyirt の JAX のコアを同じ入力で比べる。多値のケースでは、8 の項目内の重み
+     $\hat\Sigma_j^{-1}\mathbf 1$ もスクリプトが `solve()` で作る。
+   - (c) 両フォームを flexpyirt で推定して通す。
+   - mirt にはリンキングがない。R スクリプトは mirt の関数を呼ばず、`v20_linking.json` を読んで、そのファイルの
+     `mirt_version` と `mirt_sha` を写す。
+7. **未了。** 名義反応・多次元の項目、`link_multiple()`、`screen_common_items()`。`screen_common_items()` は今も
+   2 つの規準の方法しか受け付けない。
+8. **多値項目（段階反応と一般化部分採点）。** どちらの論文も扱っていない。2016 年の論文と、2019 年の論文（抄録に
+   よる）は、2 値のロジスティックモデルについて推定量を導いている。拡張では、尺度を担うパラメータ 1 つにつき定数の
+   推定値を 1 つ作り、共分散の逆行列で合わせる、という原理を保つ。
+   - **項目の定数。** 項目の傾きは 1 つなので、$\hat u_j=\hat a^{\mathrm{src}}_j/\hat a^{\mathrm{tgt}}_j$ も
+     これまでどおり 1 つ。$K_j-1$ 個の位置パラメータはそれぞれ $b^*=Ab+B$ と変換され、$B$ の推定値を 1 つずつ与える:
+     - GRM。カテゴリ境界 $b_{jk}=-d_{jk}/a_j$（§16.5 の変換 $d^*_k=d_k-a^*B$）:
+       $\hat v_{jk}=(\hat d^{\mathrm{src}}_{jk}-\hat d^{\mathrm{tgt}}_{jk})/\hat a^{\mathrm{tgt}}_j$。
+     - GPCM。ステップ困難度 $b_{jk}=-(d_{jk}-d_{j,k-1})/a_j$、$d_{j0}=0$（累積の切片は $d^*_k=d_k-k\,a^*B$ と
+       変換される）: $\hat v_{jk}=(\Delta\hat d^{\mathrm{src}}_{jk}-\Delta\hat d^{\mathrm{tgt}}_{jk})/
+       \hat a^{\mathrm{tgt}}_j$、$\Delta d_k=d_k-d_{k-1}$。累積の形 $(\hat d^{\mathrm{src}}_{jk}-
+       \hat d^{\mathrm{tgt}}_{jk})/(k\hat a^{\mathrm{tgt}}_j)$ は最初の $k$ 個のステップの推定値の平均なので、
+       前のほうのステップを何度も数えることになる。ステップの形なら、各パラメータを 1 回ずつ使う。
+     - 2 値の項目は $K_j=2$ の場合で、式は 1 のとおり。
+   - **項目内の重み。** 1 つの項目の $\hat v_{jk}$ は $\hat a^{\mathrm{tgt}}_j$ を共有し、GRM では正の相関を持つ
+     （V20b で 0.2〜0.7）。それぞれを自身の $\hat\sigma^{-2}_{v_{jk}}$ で重み付けると、相関した閾値を多く持つ項目を、
+     独立なアンカーいくつか分として数えてしまう。ライブラリは、項目ごとのブロック
+     $\hat\Sigma_j=\operatorname{Cov}(\hat{\mathbf v}_j)$ からなるブロック対角の共分散で一般化最小 2 乗の平均を取る:
+     $$\hat B=\frac{\sum_j\mathbf w_j^\top\hat{\mathbf v}_j}{\sum_j\mathbf 1^\top\mathbf w_j},
+     \qquad \mathbf w_j=\hat\Sigma_j^{-1}\mathbf 1$$
+     こうすると、項目 $j$ の寄与はカテゴリ数によらず $\mathbf 1^\top\hat\Sigma_j^{-1}\mathbf 1$、つまりその項目
+     自身による $B$ の最良線形推定の精度になる。$K_j=2$ なら $\mathbf w_j=\hat\sigma^{-2}_{v_j}$ で、論文の推定量に
+     一致する。位置どうしの相関が強いと、項目内の重みが負になりうる。$\hat\Sigma_j$ が正定値なので、項目全体の
+     重みは正である。V99 では負の重みはない。GPCM のステップの推定値はほとんど相関せず（V20c で $-0.33$〜$0.20$）、
+     GRM の境界は中程度に相関する（V20b で $0.2$〜$0.7$）。項目をまたぐ共分散まで使わずにブロック構造に留めるのは、
+     論文の選択に合わせたもの: 重み付けでは項目を独立とみなし、共分散全体は標準誤差（3）にだけ入れる。
+   - **標準誤差。** 3 のとおり。$J$ は重み $\mathbf w_j$ を固定した勾配の加重平均で、
+     $\operatorname{Cov}(\hat A,\hat B)=JVJ^\top$。$\partial\hat B/\partial\mathbf w_j=
+     (\hat{\mathbf v}_j-\hat B\mathbf 1)/\sum_k\mathbf 1^\top\mathbf w_k=O_p(N^{-1/2})$ なので、固定しても
+     1 次の近似として正確なままである。
+   - **分散 0。** 4 の規則を $\hat v_{jk}$ 1 つずつに当てはめる。すべて 0 で値が等しければ重みを等しくする。0 と正が
+     混ざる場合と、0 のものの値が違う場合は `SpecificationError`。対角は正なのにブロック $\hat\Sigma_j$ が正定値でない
+     場合（項目内の切片に等値制約がある場合）も `SpecificationError`。
+   - **JAX のコア。** $K_j$ の違う項目は、位置の列を $L=\max_jK_j-1$ 個に埋めてマスクする（§5）。項目の定数は
+     $(J,1+L)$ で、0 列目が $u$。埋めた要素は 0 で、微分も重みも 0。重みは上の検査を伴うので、これまでどおり外側の
+     層で作る。
+
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
@@ -7298,6 +7406,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Auerswald, M., & Moshagen, M. (2019). How to determine the number of factors to retain in exploratory factor analysis: A comparison of extraction methods under realistic conditions. *Psychological Methods*, 24(4), 468–491.
 - Barnard, J., & Rubin, D. B. (1999). Small-sample degrees of freedom with multiple imputation. *Biometrika*, 86(4), 948–955.
 - Barton, M. A., & Lord, F. M. (1981). An upper asymptote for the three-parameter logistic item-response model. *ETS Research Report Series*, RR-81-20.
+- Barrett, M. D., & van der Linden, W. J. (2019). Estimating linking functions for response model parameters. *Journal of Educational and Behavioral Statistics*, 44(2), 180–209.
 - Battauz, M. (2013). IRT test equating in complex linkage plans. *Psychometrika*, 78(3), 464–480.
 - Battauz, M. (2017). Multiple equating of separate IRT calibrations. *Psychometrika*, 82(3), 610–636.
 - Béguin, A. A., & Glas, C. A. W. (2001). MCMC estimation and some model-fit analysis of multidimensional IRT models. *Psychometrika*, 66(4), 541–561.
@@ -7379,6 +7488,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Schönemann, P. H. (1966). A generalized solution of the orthogonal Procrustes problem. *Psychometrika*, 31(1), 1–10.
 - van Dyk, D. A., & Meng, X.-L. (2001). The art of data augmentation. *Journal of Computational and Graphical Statistics*, 10(1), 1–50.
 - van Dyk, D. A., & Park, T. (2008). Partially collapsed Gibbs samplers: Theory and methods. *Journal of the American Statistical Association*, 103(482), 790–796.
+- van der Linden, W. J., & Barrett, M. D. (2016). Linking item response model parameters. *Psychometrika*, 81(3), 650–673. Erratum: *Psychometrika*, 82(1), 273 (2017).
 - Vehtari, A., Gelman, A., Simpson, D., Carpenter, B., & Bürkner, P.-C. (2021). Rank-normalization, folding, and localization: An improved $\widehat{R}$ for assessing convergence of MCMC. *Bayesian Analysis*, 16(2), 667–718.
 - von Davier, M. (2005). *A general diagnostic model applied to language testing data* (ETS Research Report RR-05-16). Educational Testing Service.
 - von Davier, M., Gonzalez, E., & Mislevy, R. J. (2009). What are plausible values and why are they useful? *IERI Monograph Series*, 2, 9–36.
