@@ -2076,6 +2076,39 @@ print(linked_sl.transform_theta(src_res.score(src_df.iloc[:3])).round(3))
   scalars, arrays, Series, or scoring DataFrames (`theta`, `se`, and plausible values `pv1..`),
   treating $(A, B)$ as known (the transformed `se` excludes linking error).
 
+### Robust Haebara linking
+
+A few common items whose parameters drifted pull a squared criterion towards them. With
+`method="haebara"`, `loss=` replaces each squared category-curve difference $d^2$ by a loss that
+grows more slowly for large differences, so that those items move the link less:
+
+- `loss="power"`: $(d^2+\varepsilon)^{p/2}$ with `power=` $p\in(0,2]$ (default 1) and
+  `smoothing=` $\varepsilon$ (default $10^{-3}$), a smooth form of $\lvert d\rvert^p$ (He, Cui &
+  Osterlind, 2015; Robitzsch, 2020; sirt's `linking.haebara(dist="Lp")`).
+- `loss="pseudo_huber"`: $2\delta^2(\sqrt{1+(d/\delta)^2}-1)$ with `huber_scale=` $\delta$
+  (default 0.03), quadratic for differences well below $\delta$ and linear above it (the loss of
+  Jewsbury et al., 2026). It gives the same link as `loss="power"` with $p=1$ and
+  $\varepsilon=\delta^2$.
+
+```python
+robust = link(src_res, res, method="haebara", loss="power")
+print(robust)
+print(f"A={robust.A:.3f} (SE={robust.A_se:.3f}), B={robust.B:.3f} (SE={robust.B_se:.3f})")
+```
+
+- The robust criterion is minimized from the squared solution, with the smoothing relaxed and
+  then tightened in stages. For $p<1$ it is not convex, and the result is the minimum reached in
+  this way.
+- Standard errors, `inverse()`, `link_chain()` and the standard errors of `irt_equate()` work as
+  for the squared criterion; they are those of the smoothed estimator. With very small smoothing
+  ($\varepsilon<10^{-4}$, $\delta<0.01$) the estimator is close to one that is not differentiable
+  and the delta method overstated the spread of the constants by more than 5% in a simulation;
+  a bootstrap of both calibrations is then safer.
+- Stocking–Lord sums the items into one curve before the loss, so a robust loss would not
+  downweight items; `loss=` needs `method="haebara"`. Unidimensional models only.
+- A robust loss and screening the common items (below) answer the same problem in two ways:
+  screening removes items by a threshold, a robust loss downweights them continuously.
+
 ### Screening the common items
 
 Before a linking is trusted, the common items are checked for item parameter drift: an item whose
