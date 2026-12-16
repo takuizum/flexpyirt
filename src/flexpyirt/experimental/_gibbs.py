@@ -167,9 +167,10 @@ class Moves(NamedTuple):
     the identity in that step).
     ``defensive_items`` is ``True`` for the defensive mixture proposal of the collapsed binary item
     steps (:func:`_collapsed_items`, :func:`_collapsed_items_factors` and the 1-D steps of
-    :func:`_collapsed_common_items`; DESIGN.md §43.24); tests and studies clear it to propose from
-    the Laplace normal alone, which can freeze an item started in the tail of its conditional
-    (with either link).
+    :func:`_collapsed_common_items`) and of the collapsed graded steps
+    (:func:`_collapsed_graded_items`, :func:`_collapsed_graded_items_factors`; DESIGN.md §43.24);
+    tests and studies clear it to propose from the Laplace normal alone, which can freeze an item
+    started in the tail of its conditional (with either link).
     """
 
     location: bool = True
@@ -836,16 +837,22 @@ def _collapsed_graded_items(
     prior: Prior,
     newton_steps: int,
     proposal_ratio: bool,
+    defensive: bool = True,
 ) -> tuple[State, Array]:
     r"""Draw :math:`(a_j,\mathbf d_j)` jointly with :math:`Z` integrated out (DESIGN.md §43.14).
 
     Independence Metropolis on :math:`p(a_j,\mathbf d_j\mid\theta,y)` with the Laplace proposal
-    :math:`N(\hat{\mathbf b}_j,(-\nabla^2\ell_j(\hat{\mathbf b}_j))^{-1})` (Cowles, 1996; van Dyk &
-    Park, 2008). The target is concave on the ordered set (Pratt, 1981); ``newton_steps`` Newton
-    steps start at :func:`_graded_start`, each capped at length 1 and cut back to 0.95 of the step
-    to the boundary of the ordered set. Proposals that are not ordered or have :math:`a_j\le0`
-    are rejected. ``proposal_ratio=False`` (test only) drops the proposal density from the ratio.
-    Returns the new state and the mean acceptance over items.
+    :math:`N(\hat{\mathbf b}_j,\mathbf C_j)`, :math:`\mathbf C_j=(-\nabla^2\ell_j(
+    \hat{\mathbf b}_j))^{-1}` (Cowles, 1996; van Dyk & Park, 2008), made defensive as in
+    :func:`_collapsed_items`: :math:`0.9\,N+0.1\,t_4` with the same location and scale
+    (Hesterberg, 1995; DESIGN.md §43.24), or the normal alone without ``defensive``. Toward
+    extreme probabilities the majority categories lose their curvature, so without the :math:`t`
+    component an item started far in the tail stays frozen. The target is concave on the ordered
+    set (Pratt, 1981); ``newton_steps`` Newton steps start at :func:`_graded_start`, each capped
+    at length 1 and cut back to 0.95 of the step to the boundary of the ordered set. Proposals
+    that are not ordered or have :math:`a_j\le0` are rejected. ``proposal_ratio=False`` (test
+    only) drops the proposal density from the ratio. Returns the new state and the mean acceptance
+    over items.
     """
     assert data.threshold_mask is not None
     theta = state.theta
@@ -884,12 +891,17 @@ def _collapsed_graded_items(
     chol = jnp.linalg.cholesky(jnp.linalg.inv(precision))
     key_p, key_u = jax.random.split(key)
     noise = b_mask * jax.random.normal(key_p, mode.shape, dtype=dtype)
-    proposal = mode + jnp.einsum("jkl,jl->jk", chol, noise)
-    proposal = b_mask * proposal
+    step = jnp.einsum("jkl,jl->jk", chol, noise)
+    if defensive:
+        factor = _defensive_factor(jax.random.fold_in(key_p, 1), (m.shape[0],), dtype)
+        step = factor[:, None] * step
+    proposal = b_mask * (mode + step)
+    dimension = jnp.sum(b_mask, axis=1)
 
     def log_q(b: Array) -> Array:
         r = b - mode
-        return -0.5 * jnp.einsum("jk,jkl,jl->j", r, precision, r)
+        quadratic = jnp.einsum("jk,jkl,jl->j", r, precision, r)
+        return _defensive_log_q(quadratic, dimension) if defensive else -0.5 * quadratic
 
     current = jnp.concatenate([state.a[:, None], state.d], axis=1)
     log_ratio = value(proposal, code, observed, m) - value(current, code, observed, m)
@@ -1541,6 +1553,7 @@ def _sweep_graded(
             prior,
             moves.newton_steps,
             moves.threshold_proposal_ratio,
+            moves.defensive_items,
         )
     else:
         key_a, key_d = jax.random.split(key_i)
@@ -1890,6 +1903,7 @@ def _collapsed_graded_items_factors(
     newton_steps: int,
     proposal_ratio: bool,
     unconstrained: bool = False,
+    defensive: bool = True,
 ) -> tuple[State, Array]:
     r"""Collapsed graded item step with several factors (DESIGN.md §43.16).
 
@@ -1898,7 +1912,9 @@ def _collapsed_graded_items_factors(
     steps cut back to stay ordered. Fixed slopes and padding get gradient 0 and Hessian
     :math:`-1` on their diagonal (no coupling with the free coordinates), so Newton and the
     proposal keep them at 0 and the proposal density is that of the free block. With
-    ``unconstrained`` (exploratory model, §43.17) proposals with negative slopes are kept.
+    ``unconstrained`` (exploratory model, §43.17) proposals with negative slopes are kept. The
+    proposal is the defensive mixture of the free block (DESIGN.md §43.24), or the normal alone
+    without ``defensive``.
     """
     assert data.threshold_mask is not None and data.slope_mask is not None
     theta = state.theta
@@ -1946,11 +1962,17 @@ def _collapsed_graded_items_factors(
     chol = jnp.linalg.cholesky(jnp.linalg.inv(precision))
     key_p, key_u = jax.random.split(key)
     noise = b_mask * jax.random.normal(key_p, mode.shape, dtype=dtype)
-    proposal = b_mask * (mode + jnp.einsum("jkl,jl->jk", chol, noise))
+    step = jnp.einsum("jkl,jl->jk", chol, noise)
+    if defensive:
+        factor = _defensive_factor(jax.random.fold_in(key_p, 1), (m.shape[0],), dtype)
+        step = factor[:, None] * step
+    proposal = b_mask * (mode + step)
+    dimension = jnp.sum(b_mask, axis=1)
 
     def log_q(b: Array) -> Array:
         r = b - mode
-        return -0.5 * jnp.einsum("jk,jkl,jl->j", r, precision, r)
+        quadratic = jnp.einsum("jk,jkl,jl->j", r, precision, r)
+        return _defensive_log_q(quadratic, dimension) if defensive else -0.5 * quadratic
 
     current = jnp.concatenate([state.a, state.d], axis=1)
     log_ratio = value(proposal, code, observed, q, m) - value(current, code, observed, q, m)
@@ -2772,6 +2794,7 @@ def _sweep_factors(
                 moves.newton_steps,
                 moves.threshold_proposal_ratio,
                 moves.unconstrained_slopes,
+                moves.defensive_items,
             )
         else:
             key_a, key_d = jax.random.split(key_i)

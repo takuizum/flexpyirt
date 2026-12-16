@@ -8895,7 +8895,10 @@ existing quadrature grid.
         acceptance from any current value is bounded away from 0. It applies to the collapsed
         binary item steps: the 2PL with one factor (with or without groups), with several factors
         (the $t$ in each item's own dimension), and the 1-D steps of the common-slope (Rasch)
-        sampler; both links, since both can freeze.
+        sampler; both links, since both can freeze. It applies also to the collapsed probit
+        graded steps, with one factor and with several (the $t$ in each item's free block of
+        slopes and thresholds; the graded target is log-concave on the ordered set, Pratt,
+        1981), which freeze in the same way (see *Other steps* below).
         The $t$ component reuses the normal draw, scaled by $\sqrt{\nu/\chi^2_\nu}$; the choice
         and $\chi^2_\nu$ come from a `fold_in` of the proposal key. `Moves.defensive_items=False`
         keeps the Laplace normal alone, for the tests and studies.
@@ -8919,16 +8922,39 @@ existing quadrature grid.
       The mixture costs a little acceptance and nothing in ESS or time.
     - **Validation.** The joint-distribution tests of item 9 (both links, every item step and
       move set, the factor and Rasch samplers) pass with the defensive proposal, and so do the
-      V95 posterior comparisons against NUTS. New tests: from an intercept 1.5 logits (1.0
+      V95 posterior comparisons against NUTS, and the graded suites (joint-distribution tests
+      with one factor and several). New tests: from an intercept 1.5 logits (1.0
       probit units) farther from 0 than its conditional mode, each of the three steps, with
       either link, never moves in 100 draws with the normal alone and moves in over 75 with the
       mixture; and end to end, a chain started with
       three intercepts 2.5 logits off freezes two items with the normal alone (largest $\hat R$
-      1.86) and agrees with the other chain with the mixture (slow).
-    - **Open.** The 3PL joint item step (items 15 and 18) and the marginal person step (item 22)
-      also propose from a Laplace normal; with either link they could freeze in the same way. No
-      case has been seen and they are unchanged here. Nor has the probit graded step been
-      checked; the argument above applies to it too.
+      1.86) and agrees with the other chain with the mixture (slow). For the two graded steps,
+      thresholds started 1.0 beyond their modes never move in 100 draws with the normal alone and
+      move in over 75 with the mixture.
+    - **Other steps (investigated 2026-12-16).** Three more steps propose from a Laplace normal.
+      - *Probit graded items* (item 14, with several factors item 16): **freeze**. They are the
+        only update of the items, and the thresholds start with the same jitter $0.5z$. With
+        1,000 persons and 4 categories, all thresholds 0.75–1.0 beyond their modes toward extreme
+        probabilities (17–28 posterior SDs of a common shift) move in 0–26 of 200 draws with the
+        normal alone. From the usual starts (1,000 persons, 20 items, 4 categories, 3 data sets
+        × 3 keys, 4 chains of 300 warm-up sweeps and 300 draws) one run of nine froze: largest
+        $\hat R$ 1.554, the odd chain's item acceptance 0.855 against 0.95, and in its last
+        draw two items 237 and 356 nats below the mode of their conditional (0–7 nats for every
+        other item and chain). Now defensive (above); the unit test below covers both steps.
+        The same nine runs with the mixture: the frozen run's largest $\hat R$ 1.554 → 1.014 and
+        smallest bulk ESS 7 → 434; over the other eight, largest $\hat R$ 1.007–1.016 →
+        1.007–1.017, smallest bulk ESS 316–485 → 396–503, item acceptance 0.95–0.96 →
+        0.94–0.95, time unchanged.
+      - *3PL joint item step* (items 15 and 18): **does not freeze**. Each sweep first draws the
+        items given $W$ with the collapsed binary step (defensive), and the joint step only
+        follows it, so a rejected joint proposal leaves an item where that step put it. With one
+        chain's three intercepts started 2.5 off, both links, the chains agree and their joint
+        step acceptance is the same with the normal alone and with the mixture; from the usual
+        starts (3 data sets × 3 keys per link) every chain has the same acceptance. Unchanged.
+      - *Marginal person step* (item 22): **does not freeze**. Its target has the prior's tail
+        toward low $\theta$ (the likelihood levels off at $g_j$), heavier than its proposal, but
+        $\theta$ is drawn exactly given the augmentation at the start of every sweep, before
+        this step. Unchanged.
 
 ## 44. Precision: float32 by the JAX flag, experimental 16-bit E-step, accelerator warning
 

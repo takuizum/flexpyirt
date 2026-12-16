@@ -466,10 +466,12 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
     `"joint"` step with the marginal person step of §43.22, on the 3PL design of §43.20: 2.5–5
     times the ESS per draw; per second 1.7–2.6 times for the probit and 4–7 times for the logit.
   - [ ] Defensive proposal for the collapsed binary item steps (2PL with one or several factors,
-    Rasch; DESIGN §43.24): an item started in the tail of its conditional (either link) rejected every
+    Rasch) and the collapsed probit graded steps (one or several factors; DESIGN §43.24): an item started in the tail of its conditional (either link) rejected every
     Laplace-normal proposal and stayed frozen (the pooled fit of the consensus study, PR #321:
     largest R-hat 1.55, 1.009 with the mixture); unit tests of the three steps and a slow
-    end-to-end test pass locally (checked when they pass in the nightly CI).
+    end-to-end test pass locally, and the graded steps, which froze one run of nine from the usual
+    starts, have a unit test too (checked when they pass in the nightly CI). The 3PL joint item
+    step and the marginal person step do not freeze (another step moves them every sweep).
 - [ ] Large-$N$ agreement with BA-EM `fit()` (DESIGN §43.20; Bernstein–von Mises): posterior means
   within 0.2 SE (plus 4 MCSE) of the estimates and posterior SDs within 10% (plus 4 MCSE) of the SEs
   for the logistic 2PL, Rasch, 3PL (MAP with the sampler's priors) and, against a test-only
