@@ -1,4 +1,4 @@
-"""Consensus calibration against a pooled fit and under anchor drift (DESIGN §47.19, V99c–d).
+"""Consensus calibration against a pooled fit and under anchor drift (DESIGN §47.19, V101c–d).
 
 Three periods are simulated from one 2PL bank on the reference scale: ``--anchors`` anchors in every
 period and ``--unique`` items of each period's own; populations N(0, 1), N(0.4, 1.2^2) and
@@ -20,7 +20,7 @@ meaningless.
 Usage::
 
     uv run python -m studies.consensus_calibration [--persons 1000] [--anchors 12] [--unique 6]
-        [--chains 4] [--draws 500] [--warmup 1000] [--drift 3] [--reps 3] [--skip-pooled]
+        [--chains 4] [--draws 500] [--warmup 500] [--drift 3] [--reps 3] [--skip-pooled]
         [--skip-drift]
 """
 
@@ -82,7 +82,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--unique", type=int, default=6)
     parser.add_argument("--chains", type=int, default=4)
     parser.add_argument("--draws", type=int, default=500)
-    parser.add_argument("--warmup", type=int, default=1000)
+    parser.add_argument("--warmup", type=int, default=500)
     parser.add_argument("--drift", type=int, default=3)
     parser.add_argument("--reps", type=int, default=3)
     parser.add_argument("--seed", type=int, default=1)
