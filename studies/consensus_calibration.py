@@ -1,4 +1,4 @@
-"""Consensus calibration against a pooled fit and under anchor drift (DESIGN §47.19, V101c–d).
+"""Consensus calibration against a pooled fit and under anchor drift (DESIGN §47.19, V102c–d).
 
 Three periods are simulated from one 2PL bank on the reference scale: ``--anchors`` anchors in every
 period and ``--unique`` items of each period's own; populations N(0, 1), N(0.4, 1.2^2) and

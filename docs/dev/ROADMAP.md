@@ -408,14 +408,14 @@ Each item is checked when its comparison passes the nightly CI.
   DESIGN §47.11–§47.19): each period's 2PL posterior draws linked draw by draw onto a reference
   period with the robust Haebara link (anchors screened by R-hat and mean–sigma purification),
   summarised as Gaussians in $(a, d)$ and combined with each period's prior counted once
-  (Jewsbury et al., 2026). V101a–b (the combination against NumPy and a conjugate Gaussian model,
-  the per-draw links against `link()` on fixed fits), V101d (recovery under anchor drift; slow) and
-  V101c (agreement with a pooled multiple-group Gibbs fit; a study, not in CI: means agree, the
+  (Jewsbury et al., 2026). V102a–b (the combination against NumPy and a conjugate Gaussian model,
+  the per-draw links against `link()` on fixed fits), V102d (recovery under anchor drift; slow) and
+  V102c (agreement with a pooled multiple-group Gibbs fit; a study, not in CI: means agree, the
   anchors' SDs are 15–25% too small, DESIGN §47.20).
 - [ ] Open (DESIGN §47.10, §47.18): robust `link_multiple()` with free common item parameters
   (sirt's form), several factors, anchor weights; for consensus calibration Rasch, 3PL and graded
   periods, multiple-group results, links through an intermediate period, paired-draw links and
-  $(\log a, d)$ moments; the population layer is stage 3 (§48).
+  $(\log a, d)$ moments; the population layer is stage 3 (§49).
 
 ## Gibbs sampling (experimental; DESIGN §43)
 In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
@@ -513,6 +513,19 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
   (DESIGN §43.7; `az.InferenceData` under ArviZ 0.x, `xarray.DataTree` under 1.x) for every
   variant above; round trip and agreement of `az.summary` / `az.rhat` / `az.ess` with the
   diagnostics of DESIGN §43.8 pass locally (ArviZ 1.x's tail ESS needs `stats.ci_prob` 0.95).
+
+## Hierarchical item priors and consensus (experimental; DESIGN §49)
+
+- [ ] Hierarchical item prior $(\log a_j,b_j)\sim N(\mathbf B^\top\mathbf x_j,\boldsymbol\Sigma)$ with item
+  covariates in `gibbs_probit_2pl` / `gibbs_logistic_2pl(..., item_covariates=)` (one group, one factor, collapsed item
+  step): joint-distribution test, recovery and NUTS comparison (V101 a–c; `slow`, pass locally, checked when they pass
+  in the nightly CI).
+- [ ] Link, log-Cholesky mean and Gaussian combination of item populations in
+  `flexpyirt.experimental.population` (V101 d–f; pass locally).
+- [ ] `consensus_population`: three periods with anchors against one pooled fit; each item once in the population
+  (`population="items"`) matches it, the paper's combination is overconfident (V101 g; `slow`, passes locally).
+- [ ] Wire `consensus_population(scales=, shifts=)` to the per-draw links of stage 2 (DESIGN §47) and propagate the
+  uncertainty of the links (DESIGN §49.12).
 
 ## Ongoing
 - [ ] Validate against the latest R mirt on GitHub, with a scheduled reference check (#74).

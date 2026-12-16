@@ -10,7 +10,7 @@ calibration of separately calibrated periods (DESIGN.md §47.11–§47.19) is
 
 from __future__ import annotations
 
-from flexpyirt.experimental import diagnostics
+from flexpyirt.experimental import diagnostics, population
 from flexpyirt.experimental._warnings import ExperimentalWarning
 from flexpyirt.experimental.consensus import ConsensusResult, consensus_calibration
 from flexpyirt.experimental.diagnostics import (
@@ -51,6 +51,7 @@ __all__ = [
     "gibbs_probit_graded",
     "mcse_mean",
     "mcse_sd",
+    "population",
     "rhat",
     "rhat_basic",
 ]

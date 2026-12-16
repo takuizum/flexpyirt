@@ -5,7 +5,7 @@ Two pieces, both free of names, DataFrames and Python-level validation:
 - :func:`link_draws`: the robust Haebara link of DESIGN.md §47.2 solved for many posterior draws at
   once, by ``jax.vmap`` over the stage 1 kernel :func:`flexpyirt._linking.solve_linking`.
 - :func:`combine_gaussian`: the product of Gaussian summaries of item posteriors with each prior
-  counted once (Jewsbury et al., 2026; Tresp, 2000). Stage 3 (DESIGN.md §48) reuses it with a
+  counted once (Jewsbury et al., 2026; Tresp, 2000). Stage 3 (DESIGN.md §49) reuses it with a
   hierarchical consensus prior.
 """
 

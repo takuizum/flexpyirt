@@ -1,4 +1,4 @@
-r"""Consensus calibration, stage 2 (DESIGN.md §47.11–§47.19; VALIDATION.md V101).
+r"""Consensus calibration, stage 2 (DESIGN.md §47.11–§47.19; VALIDATION.md V102).
 
 No reference implementation exists. (a) The combination algebra against NumPy and a conjugate
 linear–Gaussian model; (b) the per-draw links against :func:`flexpyirt.link` on fits fixed at single
@@ -533,7 +533,7 @@ def _fit_periods(frames: list[pd.DataFrame], seed: int) -> dict[str, GibbsResult
 
 @pytest.mark.slow
 def test_robust_screened_link_recovers_scale_under_drift() -> None:
-    """V101d: 3 of 12 anchors of period 2 drift by +-1 in difficulty (study replication 1)."""
+    """V102d: 3 of 12 anchors of period 2 drift by +-1 in difficulty (study replication 1)."""
     from studies.consensus_calibration import simulate
 
     seed = 101
