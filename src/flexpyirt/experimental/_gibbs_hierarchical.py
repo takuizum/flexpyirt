@@ -22,6 +22,7 @@ from typing import NamedTuple
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 from jax import Array
 
 from flexpyirt.experimental import _gibbs
@@ -145,7 +146,7 @@ def _collapsed_items(
         _, grad, hess = log_post(xi)
         step: Array = -jnp.linalg.solve(hess, grad[..., None])[..., 0]
         norm = jnp.linalg.norm(step, axis=-1, keepdims=True)
-        tiny = jnp.finfo(norm.dtype).tiny
+        tiny = np.finfo(norm.dtype).tiny
         damped: Array = xi + step * jnp.minimum(1.0, 1.0 / jnp.maximum(norm, tiny))
         return damped
 

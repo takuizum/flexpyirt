@@ -42,6 +42,8 @@ def _multiple(
 ) -> MultipleLinkResult:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
+        if method in LIKELIHOOD_METHODS:
+            return link_multiple(fits, base=base, method=method, tol=1e-12)
         return link_multiple(
             fits, base=base, method=method, nodes=NODES, weights=WEIGHTS, tol=1e-12
         )
@@ -212,9 +214,9 @@ def test_likelihood_methods(method: MultipleLinkMethod) -> None:
         np.testing.assert_allclose(
             [have.A_se, have.B_se], [want.A_se, want.B_se], rtol=1e-6, atol=0
         )
-    # Quadrature is not used.
-    plain = link_multiple(fits, method=method, tol=1e-12)
-    np.testing.assert_allclose(plain.constants["A"], got.constants["A"], rtol=1e-12)
+    # No quadrature: nodes= and weights= are refused, as for link(method="precision_weighted").
+    with pytest.raises(SpecificationError, match="nodes= and weights= do not apply"):
+        link_multiple(fits, method=method, nodes=NODES)
     # The weights are those of the estimates: a form measured more precisely pulls harder.
     assert fits[1].vcov is not None
     sharper = [fits[0], dataclasses.replace(fits[1], vcov=fits[1].vcov / 100.0), fits[2]]

@@ -672,15 +672,17 @@ class LinkResult:
         when one was used (for a link from :func:`link_multiple`, the criterion over all forms;
         NaN for its moment methods, for ``"precision_weighted"`` and for :func:`link_chain`).
     method : {"haebara", "stocking_lord", "precision_weighted", "mean_mean", \
-"mean_geometric_mean"}
-        Linking method used (the last two only from :func:`link_multiple`).
+"mean_geometric_mean", "likelihood", "independent_likelihood"}
+        Linking method used (the last four only from :func:`link_multiple`; for
+        :func:`link_chain`, the first link's).
     symmetric : bool
         Whether the symmetric (two-direction) criterion was minimized.
     transformation : {"diagonal", "orthogonal", "oblique"}
         Family of :math:`\mathbf A` (always ``"diagonal"`` for unidimensional models, where the
         three coincide).
     loss : {"squared", "power", "pseudo_huber"}
-        Loss of the Haebara criterion (``"squared"`` for every other method; DESIGN.md §47).
+        Loss of the Haebara criterion (``"squared"`` for every other method; DESIGN.md §47). For
+        :func:`link_chain`, the first link's, like ``method`` and ``loss_parameters``.
     loss_parameters : dict
         Parameters of a robust loss: ``{"power": p, "smoothing": eps}`` or
         ``{"huber_scale": delta}`` (empty for ``"squared"``).
@@ -884,8 +886,8 @@ class LinkResult:
         :math:`(\mathbf A',\boldsymbol\beta')=(\mathbf A^{-1},-\mathbf A^{-1}\boldsymbol\beta)`.
         Unlike ``link(target, source)``, which minimizes the criterion in the other direction (a
         different estimate unless ``symmetric=True``), this is the exact inverse of this link.
-        ``items`` are the target fit's items on the source scale. Links from :func:`link` or
-        :func:`link_chain` only.
+        ``items`` are the target fit's items on the source scale. Links from :func:`link`,
+        :func:`link_chain` or :func:`link_multiple` only.
 
         Returns
         -------
@@ -1991,7 +1993,8 @@ class MultipleLinkResult:
     base : str
         Name of the base form (:math:`A=1`, :math:`B=0`; :math:`\mathbf A=\mathbf I`,
         :math:`\boldsymbol\beta=\mathbf 0` for :math:`D>1` factors).
-    method : {"haebara", "stocking_lord", "mean_mean", "mean_geometric_mean"}
+    method : {"haebara", "stocking_lord", "mean_mean", "mean_geometric_mean", "likelihood", \
+"independent_likelihood"}
         Linking method.
     links : dict of str to LinkResult
         For every form other than the base, the link :math:`\theta_{\text{base}}=A_t\theta_t+B_t`
@@ -2017,7 +2020,8 @@ class MultipleLinkResult:
     n_iter : int
         Newton iterations (0 for the moment methods).
     grad_norm : float
-        :math:`\|\nabla F\|_\infty` at the solution (NaN for the moment methods).
+        :math:`\|\nabla F\|_\infty` at the solution (NaN for the moment methods; for the
+        likelihood-based methods, of the criterion divided by its largest weight, as ``tol``).
     common_items : tuple of str
         Items in at least two forms, used for linking.
     """
@@ -2572,7 +2576,8 @@ def link_multiple(
     nodes, weights : array-like, optional
         Quadrature on each form's own scale for ``"haebara"`` and ``"stocking_lord"`` (the same for
         every form; shape ``(Q, D)`` for :math:`D>1` factors; ``weights`` default uniform). Default:
-        each form's fitted latent distribution.
+        each form's fitted latent distribution. Not accepted by ``"likelihood"`` and
+        ``"independent_likelihood"``, which compare no curves.
     tol : float, default 1e-10
         Tolerance on :math:`\|\nabla F\|_\infty` for the criterion and likelihood-based methods
         (for the latter, of the criterion divided by its largest weight).
@@ -2609,6 +2614,10 @@ def link_multiple(
         base_idx = base
     if method not in _MULTIPLE_LINK_METHODS:
         raise SpecificationError(f"Unknown method={method!r}; use one of {_MULTIPLE_LINK_METHODS}.")
+    if method in _LIKELIHOOD_LINK_METHODS and (nodes is not None or weights is not None):
+        raise SpecificationError(
+            f"method={method!r} compares no curves, so nodes= and weights= do not apply."
+        )
     if transformation not in _LINK_TRANSFORMATIONS:
         raise SpecificationError(
             f"Unknown transformation={transformation!r}; use one of {_LINK_TRANSFORMATIONS}."

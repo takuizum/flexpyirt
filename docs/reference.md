@@ -2376,7 +2376,7 @@ standard errors) and a free slope and intercept for every common item, so Rasch 
 slope are refused; `"likelihood"` also needs the covariance matrix of the common-item parameters to
 be positive definite (it is not with equality constraints between common items; use
 `"independent_likelihood"` then). Asymptotes of 3PL and 4PL items are integrated out, and
-`nodes` / `weights` are not used. `criterion` is the minimized weighted residual sum of squares.
+`nodes` / `weights` are refused. `criterion` is the minimized weighted residual sum of squares.
 The standard errors hold the weight matrix fixed, which is exact to first order when the common
 items have the same parameters in every form (the `obsinf = FALSE` option of
 `equateMultiple::multiec()`, against which both methods are validated); in small samples they can

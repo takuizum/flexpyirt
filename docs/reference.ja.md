@@ -2197,7 +2197,7 @@ link_multiple(results, *, base=0, method="haebara", transformation="diagonal", i
 係数への影響が小さくなる。どのフォームにも `vcov` が要り（標準誤差つきで推定する）、どの共通項目も傾きと切片が自由で
 なければならない。したがって傾きを固定した Rasch 項目は受け付けない。`"likelihood"` はさらに、共通項目パラメタの共分散行列が
 正定値であることが要る（共通項目の間に等値制約があると満たさない。そのときは `"independent_likelihood"` を使う）。
-3PL・4PL の漸近線は積分して消す。`nodes` / `weights` は使わない。`criterion` は最小化した重み付き残差平方和。
+3PL・4PL の漸近線は積分して消す。`nodes` / `weights` は受け付けない。`criterion` は最小化した重み付き残差平方和。
 標準誤差は重み行列を固定して求める。共通項目のパラメタがどのフォームでも同じなら 1 次まで正しい
 （`equateMultiple::multiec()` の `obsinf = FALSE` と同じで、どちらの方法もこれと照合済み）。小標本では、equateMultiple の
 既定（観測情報量の逆行列）と数 % 違うことがある。
