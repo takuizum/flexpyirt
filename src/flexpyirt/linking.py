@@ -30,6 +30,7 @@ from flexpyirt._core import _latent_log_weights_group
 from flexpyirt._linking import (
     LinkingFamily,
     LinkingProblem,
+    LinkLoss,
     LinkMethod,
     LinkTransformation,
     MultidimMultipleLinkingProblem,
@@ -76,6 +77,7 @@ from flexpyirt.latent import davidian_param_names, latent_param_names, mixture_p
 from flexpyirt.result import _HTML_STYLE, FitResult, _frame_to_html_table
 
 __all__ = [
+    "LinkLoss",
     "LinkMethod",
     "LinkResult",
     "LinkTransformation",
@@ -89,6 +91,16 @@ __all__ = [
 
 _CRITERION_METHODS: tuple[str, ...] = ("haebara", "stocking_lord")
 _LINK_METHODS: tuple[str, ...] = (*_CRITERION_METHODS, "precision_weighted")
+_LINK_LOSSES: tuple[str, ...] = ("squared", "power", "pseudo_huber")
+_LOSS_DEFAULTS: dict[str, float] = {"power": 1.0, "smoothing": 1e-3, "huber_scale": 0.03}
+"""Defaults of the robust-loss arguments of :func:`link` (DESIGN.md §47.7)."""
+_LOSS_ARGUMENTS: dict[str, tuple[str, ...]] = {
+    "squared": (),
+    "power": ("power", "smoothing"),
+    "pseudo_huber": ("huber_scale",),
+}
+_N_CONTINUATION = 5
+"""Stages of the robust loss after the squared solution, relaxed to tight (DESIGN.md §47.5)."""
 
 Sensitivity = tuple[FitResult, np.ndarray, np.ndarray]
 r"""``(fit, free_ids, J)`` with :math:`J=\partial\hat\kappa/\partial\eta[\text{free\_ids}]`.
@@ -131,9 +143,9 @@ def delta_vcov(contributions: Iterable[Sensitivity], n_rows: int) -> np.ndarray 
 _LINK_TRANSFORMATIONS: tuple[str, ...] = ("diagonal", "orthogonal", "oblique")
 _PV_COL_RE = re.compile(r"^pv\d+$")
 
-_solve_linking = jax.jit(solve_linking, static_argnames=("method", "symmetric"))
-_linking_vcov = jax.jit(linking_vcov, static_argnames=("method", "symmetric"))
-_linking_jacobians = jax.jit(linking_jacobians, static_argnames=("method", "symmetric"))
+_solve_linking = jax.jit(solve_linking, static_argnames=("method", "symmetric", "loss"))
+_linking_vcov = jax.jit(linking_vcov, static_argnames=("method", "symmetric", "loss"))
+_linking_jacobians = jax.jit(linking_jacobians, static_argnames=("method", "symmetric", "loss"))
 _solve_multidim_linking = jax.jit(
     solve_multidim_linking, static_argnames=("method", "symmetric", "transformation")
 )
@@ -652,9 +664,9 @@ class LinkResult:
         converge, ``se=None`` on a side with free common-item parameters, all common parameters
         are fixed, or the criterion Hessian is not positive definite).
     criterion : float
-        Minimized Haebara or Stocking–Lord criterion value at ``(A, B)`` (for a link from
-        :func:`link_multiple`, the criterion over all forms; NaN for its moment methods, for
-        ``"precision_weighted"`` and for :func:`link_chain`).
+        Minimized Haebara or Stocking–Lord criterion value at ``(A, B)``, with the robust loss
+        when one was used (for a link from :func:`link_multiple`, the criterion over all forms;
+        NaN for its moment methods, for ``"precision_weighted"`` and for :func:`link_chain`).
     method : {"haebara", "stocking_lord", "precision_weighted", "mean_mean", \
 "mean_geometric_mean"}
         Linking method used (the last two only from :func:`link_multiple`).
@@ -663,6 +675,11 @@ class LinkResult:
     transformation : {"diagonal", "orthogonal", "oblique"}
         Family of :math:`\mathbf A` (always ``"diagonal"`` for unidimensional models, where the
         three coincide).
+    loss : {"squared", "power", "pseudo_huber"}
+        Loss of the Haebara criterion (``"squared"`` for every other method; DESIGN.md §47).
+    loss_parameters : dict
+        Parameters of a robust loss: ``{"power": p, "smoothing": eps}`` or
+        ``{"huber_scale": delta}`` (empty for ``"squared"``).
     converged : bool
         Whether the Newton optimizer met ``grad_norm <= tol``.
     n_iter : int
@@ -707,6 +724,8 @@ class LinkResult:
     items: pd.DataFrame
     _source_group: str = field(repr=False)
     _target_group: str = field(repr=False)
+    loss: LinkLoss = "squared"
+    loss_parameters: dict[str, float] = field(default_factory=dict)
     item_constants: pd.DataFrame | None = field(default=None, repr=False, compare=False)
     _factor_names: tuple[str, ...] = field(default=(), repr=False)
     _sensitivity: tuple[Sensitivity, ...] = field(default=(), repr=False, compare=False)
@@ -932,6 +951,9 @@ class LinkResult:
     def _labels(self) -> tuple[str, str]:
         """Return ``(variant label, constants text)`` for the summaries."""
         sym = "symmetric" if self.symmetric else "non-symmetric"
+        if self.loss != "squared":
+            params = ", ".join(f"{k}={v:g}" for k, v in self.loss_parameters.items())
+            sym = f"{sym}, {self.loss} loss ({params})"
         if self._n_forms:
             sym = f"simultaneous, {self._n_forms} forms"
         if self._n_links > 1:
@@ -1272,6 +1294,10 @@ def link(
     target_group: str | None = None,
     tol: float = 1e-10,
     max_iter: int = 200,
+    loss: LinkLoss = "squared",
+    power: float = 1.0,
+    smoothing: float = 1e-3,
+    huber_scale: float = 0.03,
 ) -> LinkResult:
     r"""Link a separately calibrated ``source`` scale onto ``target`` via common items.
 
@@ -1288,6 +1314,22 @@ def link(
       :math:`[P_{jk}^{\mathrm{tgt}}(\theta) - P_{jk}^{\mathrm{src}}((\theta-B)/A)]^2`.
     - ``symmetric=True`` (Kim & Lee, 2006): adds the reverse-direction squared difference
       comparing source curves on the source scale against target curves at :math:`A\theta + B`.
+    - ``loss="power"`` or ``"pseudo_huber"`` with ``method="haebara"`` (robust Haebara linking;
+      DESIGN.md §47): each squared category-curve difference :math:`d^2` becomes
+      :math:`\rho(d)`, so that a few common items whose parameters drifted move the link less:
+
+      .. math::
+          \rho_{\mathrm{power}}(d) = (d^2+\varepsilon)^{p/2},\qquad
+          \rho_{\mathrm{pseudo\text{-}Huber}}(d) = 2\delta^2\Big(\sqrt{1+(d/\delta)^2}-1\Big).
+
+      The power loss is the smooth form of :math:`|d|^p` (He, Cui & Osterlind, 2015, for
+      :math:`p=1`; Robitzsch, 2020; sirt's ``linking.haebara`` with ``dist="Lp"``); the
+      pseudo-Huber loss (Huber, 1964; Charbonnier et al., 1997) is the loss of Jewsbury et al.
+      (2026) and tends to the squared loss as :math:`\delta\to\infty`. The robust criterion is
+      minimized from the squared solution with the smoothing (:math:`\varepsilon` or
+      :math:`\delta`) relaxed and tightened in stages; for :math:`p<1` the criterion is not convex
+      and the result is the local minimum reached in this way. Standard errors are those of the
+      smoothed estimator, by the same delta method.
     - ``method="precision_weighted"`` (van der Linden & Barrett, 2016; Barrett & van der Linden,
       2019; DESIGN.md §48): each common item gives its own constants
       :math:`\hat u_j=\hat a^{\mathrm{src}}_j/\hat a^{\mathrm{tgt}}_j` and
@@ -1382,7 +1424,26 @@ def link(
         criterion uses weights summing to 1 and grows with the number of common items, so the
         default suits typical anchor sets and may need loosening for very long ones.
     max_iter : int, default 200
-        Maximum number of Newton iterations.
+        Maximum number of Newton iterations (per stage for a robust loss).
+    loss : {"squared", "power", "pseudo_huber"}, default "squared"
+        Loss of the category-curve differences. A robust loss needs ``method="haebara"`` and a
+        unidimensional model.
+    power : float, default 1.0
+        :math:`p\in(0, 2]` of ``loss="power"`` (sirt ``pow``).
+    smoothing : float, default 1e-3
+        :math:`\varepsilon>0` of ``loss="power"`` (sirt ``eps``), in units of a squared
+        probability difference: differences well below :math:`\sqrt\varepsilon` are treated
+        almost quadratically. The smaller it is, the closer the estimator is to the
+        non-differentiable :math:`|d|^p` one and the less the delta-method standard errors
+        describe it: below :math:`10^{-4}` (or ``huber_scale`` below 0.01) they overstated the
+        spread of the links by more than 5% in a simulation check, and a bootstrap of both
+        calibrations is the safer choice.
+    huber_scale : float, default 0.03
+        :math:`\delta>0` of ``loss="pseudo_huber"``, a probability difference: differences well
+        above it are penalized linearly. The pseudo-Huber loss with :math:`\delta` is
+        :math:`2\delta` times the power loss with :math:`p=1, \varepsilon=\delta^2` plus a
+        constant, so it gives the same link; the default is close to :math:`\sqrt{10^{-3}}`, the
+        default ``smoothing``.
 
     Returns
     -------
@@ -1397,10 +1458,13 @@ def link(
         If either input is not a :class:`FitResult`, the two models have different numbers of
         factors or use dimension reduction (bifactor, two-tier), a multiple-group fit is passed
         without selecting a group, no common items exist, common items have mismatched
-        kernels/categories, an item uses a user-defined item model (DESIGN.md §20), or
-        options/nodes/weights are invalid. For ``method="precision_weighted"`` also if a common
-        item is not dichotomous, a fit with free common-item parameters has no ``vcov``, only some
-        common items have fixed slope ratios (zero variance), or :math:`\hat A\le 0`.
+        kernels/categories, an item uses a user-defined item model (DESIGN.md §20),
+        options/nodes/weights are invalid, or a robust ``loss`` is combined with
+        ``method="stocking_lord"`` or ``"precision_weighted"`` or several factors, or given
+        arguments of another loss. For ``method="precision_weighted"`` also if a common item is
+        not dichotomous, graded or GPCM, a fit with free common-item parameters has no
+        ``vcov``, only some common items have fixed slope ratios (zero variance), or
+        :math:`\hat A\le 0`.
     """
     check_precision()
     if not isinstance(source, FitResult):
@@ -1453,6 +1517,12 @@ def link(
         raise SpecificationError(f"tol must be a positive finite number, got {tol!r}.")
     if isinstance(max_iter, bool) or not isinstance(max_iter, int) or max_iter < 1:
         raise SpecificationError(f"max_iter must be a positive integer, got {max_iter!r}.")
+    loss_parameters = _check_loss(
+        loss,
+        method=method,
+        n_factors=n_factors,
+        values={"power": power, "smoothing": smoothing, "huber_scale": huber_scale},
+    )
 
     src_gname, src_gidx = _resolve_group(source, source_group, "source")
     tgt_gname, tgt_gidx = _resolve_group(target, target_group, "target")
@@ -1496,6 +1566,7 @@ def link(
     eta_t_j = jnp.asarray(eta_t, dtype=float)
     a_const: Any
     b_const: Any
+    loss_params_j = _loss_vector(loss, loss_parameters)
     if n_factors == 1:
         ab0 = jnp.asarray(_mean_mean_start(pairs, common_kernels, src_est, tgt_est), dtype=float)
         ab_hat_j, crit_j, grad_norm_j, n_iter_j, conv_j = _solve_linking(
@@ -1508,6 +1579,23 @@ def link(
             tol=float(tol),
             max_iter=int(max_iter),
         )
+        if loss != "squared":
+            # Continuation (DESIGN.md §47.5): from the squared solution, the robust loss with its
+            # smoothing tightened geometrically to the requested value. The loss parameters are
+            # traced, so every stage reuses one compiled solver.
+            for stage_params in _continuation_stages(loss, loss_parameters):
+                ab_hat_j, crit_j, grad_norm_j, n_iter_j, conv_j = _solve_linking(
+                    prob,
+                    eta_s_j,
+                    eta_t_j,
+                    ab_hat_j,
+                    method=method,
+                    symmetric=symmetric,
+                    tol=float(tol),
+                    max_iter=int(max_iter),
+                    loss=loss,
+                    loss_params=stage_params,
+                )
         ab_hat = np.asarray(ab_hat_j, dtype=float)
         a_const, b_const = float(ab_hat[0]), float(ab_hat[1])
     else:
@@ -1535,8 +1623,10 @@ def link(
     converged = bool(conv_j)
 
     if not converged:
+        loss_text = "" if loss == "squared" else f", loss={loss!r}"
         warnings.warn(
-            f"link({method!r}, symmetric={symmetric}) did not converge in {n_iter} iterations "
+            f"link({method!r}, symmetric={symmetric}{loss_text}) did not converge in {n_iter} "
+            "iterations "
             f"(max|grad| = {grad_norm:.3e} > tol = {tol:.3e}).",
             ConvergenceWarning,
             stacklevel=2,
@@ -1582,13 +1672,22 @@ def link(
                 method=method,
                 symmetric=symmetric,
                 vcov_st=vcov_st,
+                loss=loss,
+                loss_params=loss_params_j,
             )
             if bool(valid_j):
                 vcov_out = np.asarray(cov_j, dtype=float)
                 a_se = math.sqrt(max(float(vcov_out[0, 0]), 0.0))
                 b_se = math.sqrt(max(float(vcov_out[1, 1]), 0.0))
                 j_s, j_t, _ = _linking_jacobians(
-                    ab_hat_j, eta_s_j, eta_t_j, prob, method=method, symmetric=symmetric
+                    ab_hat_j,
+                    eta_s_j,
+                    eta_t_j,
+                    prob,
+                    method=method,
+                    symmetric=symmetric,
+                    loss=loss,
+                    loss_params=loss_params_j,
                 )
                 sensitivity = (
                     (source, np.asarray(src_fids, dtype=np.int64), np.asarray(j_s, dtype=float)),
@@ -1646,10 +1745,93 @@ def link(
         items=items_df,
         _source_group=src_gname,
         _target_group=tgt_gname,
+        loss=loss,
+        loss_parameters=loss_parameters,
         _factor_names=source._model.factor_names if n_factors > 1 else (),
         _sensitivity=sensitivity,
         _fits=(source, target),
     )
+
+
+def _check_loss(
+    loss: Any, *, method: str, n_factors: int, values: dict[str, Any]
+) -> dict[str, float]:
+    """Validate the robust-loss arguments of :func:`link` and return ``loss_parameters``."""
+    if loss not in _LINK_LOSSES:
+        raise SpecificationError(f"Unknown loss={loss!r}; use one of {_LINK_LOSSES}.")
+    own = _LOSS_ARGUMENTS[loss]
+    for name, value in values.items():
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+        ):
+            raise SpecificationError(f"{name} must be a finite number, got {value!r}.")
+        if name not in own and float(value) != _LOSS_DEFAULTS[name]:
+            users = [k for k, v in _LOSS_ARGUMENTS.items() if name in v]
+            raise SpecificationError(
+                f"{name}={value!r} is used only by loss={users[0]!r}, not by loss={loss!r}."
+            )
+    if loss == "squared":
+        return {}
+    if method == "precision_weighted":
+        raise SpecificationError(
+            f"loss={loss!r} needs method='haebara': precision-weighted linking compares no "
+            "curves, so there is no curve difference for a robust loss to act on."
+        )
+    if method != "haebara":
+        raise SpecificationError(
+            f"loss={loss!r} needs method='haebara': Stocking–Lord sums the items into the test "
+            "characteristic curve before the loss, so a robust loss would not downweight "
+            "items (DESIGN.md §47.4)."
+        )
+    if n_factors != 1:
+        raise SpecificationError(
+            f"loss={loss!r} is implemented for unidimensional models only (DESIGN.md §47.10)."
+        )
+    if loss == "power":
+        power, smoothing = float(values["power"]), float(values["smoothing"])
+        if not 0.0 < power <= 2.0:
+            raise SpecificationError(f"power must be in (0, 2], got {power!r}.")
+        if smoothing <= 0.0:
+            raise SpecificationError(f"smoothing must be positive, got {smoothing!r}.")
+        return {"power": power, "smoothing": smoothing}
+    huber_scale = float(values["huber_scale"])
+    if huber_scale <= 0.0:
+        raise SpecificationError(f"huber_scale must be positive, got {huber_scale!r}.")
+    return {"huber_scale": huber_scale}
+
+
+def _loss_vector(loss: str, loss_parameters: dict[str, float]) -> Array | None:
+    """Return the traced ``(2,)`` loss parameters of :func:`flexpyirt._linking.linking_loss`."""
+    if loss == "power":
+        return jnp.asarray([loss_parameters["power"], loss_parameters["smoothing"]], dtype=float)
+    if loss == "pseudo_huber":
+        return jnp.asarray([loss_parameters["huber_scale"], 0.0], dtype=float)
+    return None
+
+
+def _continuation_stages(loss: str, loss_parameters: dict[str, float]) -> list[Array]:
+    r"""Loss parameters of the continuation stages (DESIGN.md §47.5).
+
+    :math:`\varepsilon_s` from :math:`\max(\varepsilon, 10^{-1})` down to :math:`\varepsilon`
+    (``"power"``) or :math:`\delta_s` from :math:`\max(\delta, 1)` down to :math:`\delta`
+    (``"pseudo_huber"``), geometrically in ``_N_CONTINUATION`` stages; repeated values are
+    dropped, so the last stage is always the requested loss.
+    """
+    if loss == "power":
+        target, start = loss_parameters["smoothing"], max(loss_parameters["smoothing"], 1e-1)
+    else:
+        target, start = loss_parameters["huber_scale"], max(loss_parameters["huber_scale"], 1.0)
+    values = np.geomspace(start, target, _N_CONTINUATION) if start > target else [target]
+    stages: list[Array] = []
+    for value in values:
+        params = dict(loss_parameters)
+        params["smoothing" if loss == "power" else "huber_scale"] = float(value)
+        vec = _loss_vector(loss, params)
+        assert vec is not None
+        stages.append(vec)
+    return stages
 
 
 def link_chain(links: Iterable[LinkResult]) -> LinkResult:
@@ -1757,6 +1939,8 @@ def link_chain(links: Iterable[LinkResult]) -> LinkResult:
         items=items_df,
         _source_group=first._source_group,
         _target_group=last._target_group,
+        loss=first.loss,
+        loss_parameters=dict(first.loss_parameters),
         _factor_names=first._factor_names,
         _sensitivity=sensitivity,
         _fits=(source, last._fits[1]),

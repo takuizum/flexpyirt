@@ -391,6 +391,20 @@ Each item is checked when its comparison passes the nightly CI.
   whether minibatches keep an advantage).
 - [ ] `bootstrap()` and `profile_ci()` on SOMALA fits (the form of §42.9).
 
+## Robust linking (DESIGN §47)
+Each item is checked when its comparison passes the nightly CI.
+- [ ] `link(..., method="haebara", loss="power" | "pseudo_huber")`: Haebara linking with a robust
+  loss on the category-curve differences (He, Cui & Osterlind, 2015; Robitzsch, 2020; the link of
+  Jewsbury et al., 2026), one factor, with delta-method standard errors. V98a–d (reductions to
+  the squared loss, a reference built in R, sirt's `linking.haebara` with a weight on the source
+  study, standard errors against recomputed links).
+- [ ] Recovery of the constants when anchors drift, against the squared loss, and the default
+  `huber_scale` = 0.03 (V98e; DESIGN §47.7, §47.8). The comparison with `screen_common_items()` is
+  not run yet.
+- [ ] Open (DESIGN §47.10): robust `link_multiple()` with free common item parameters (sirt's
+  form), several factors, anchor weights, and the per-draw link and consensus combination of
+  Jewsbury et al. (2026).
+
 ## Gibbs sampling (experimental; DESIGN §43)
 In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
 - [ ] Stage A: probit 2PL Gibbs sampler (Albert, 1992) with group moves along the location/scale
