@@ -9764,8 +9764,7 @@ existing quadrature grid.
       from a link that the item did not move.
     - Parts (b) and (c) of item 1. With a fixed prior common to all periods, (c) reduces to
       $\Lambda_c=\sum_m\Lambda_m-(M-1)\Omega$, which the present Gibbs priors allow; the paper's
-      population layer needs a hierarchical model with item covariates that flexpyirt does not
-      have.
+      population layer needs a hierarchical model with item covariates, designed in §49.
 
 ## 48. Precision-weighted linking (#315)
 
@@ -9903,6 +9902,315 @@ asymptotic standard errors and compares them with those of the other methods. It
      derivatives and zero weight. The weights come from the shell, as before, because they
      involve the checks above.
 
+## 49. Hierarchical item priors with item covariates, and their consensus across periods (experimental)
+
+1. **Scope (decision, 2026-12-15).** Stage 3 of the consensus calibration of Jewsbury, Nydick,
+   Liao & Chen (2026, arXiv:2609.13590; §47.1). Their periods are calibrated by SPICE
+   (arXiv:2605.21782), a Bayesian explanatory IRT model in which the item parameters have a
+   population $\boldsymbol\xi_j\sim N(\mathbf X_j\boldsymbol\beta,\boldsymbol\Sigma)$ with item
+   covariates $\mathbf X_j$, and they combine the periods' population parameters before the item
+   summaries. Two parts, both in `flexpyirt.experimental`:
+   - (a) the hierarchical prior in the 2PL Gibbs samplers, `gibbs_probit_2pl(...,
+     item_covariates=)` and `gibbs_logistic_2pl(..., item_covariates=)` (items 2–6);
+   - (b)–(d) NumPy functions on posterior draws: the link of the population parameters, their
+     combination across periods and the Gaussian combination of the items with the period
+     priors counted once (`flexpyirt.experimental.population`, items 7–10).
+   It is the Bayesian counterpart of the item designs of §39 with a residual item effect, which
+   §39.1 leaves out. Unlike §39 it does not extend `fit()`; the design matrix is the same kind of
+   object (one row per item, one column per feature).
+2. **Model (decision).** One factor, one group, binary items:
+   $P(y_{ij}=1\mid\theta_i)=F\big(a_j(\theta_i-b_j)\big)$, $F=\Phi$ or the logistic function,
+   $\theta_i\sim N(0,1)$, and
+
+   $$\boldsymbol\xi_j=(\log a_j,\ b_j)^\top\sim N_2\big(\mathbf B^\top\mathbf x_j,\ \boldsymbol\Sigma\big),\qquad
+   \operatorname{vec}\mathbf B\sim N(\mathbf 0,\tau^{-1}\mathbf I_{2p}),\qquad
+   \boldsymbol\Sigma\sim\mathcal{IW}(\nu_0,\boldsymbol\Psi_0),$$
+
+   with $\mathbf x_j\in\mathbb R^p$ the item's covariates (row $j$ of $\mathbf X$, $J\times p$) and
+   $\mathbf B$ ($p\times2$) the coefficients, column 1 for $\log a$ and column 2 for $b$. The
+   samplers still report $a_j$ and the intercept $d_j=-a_jb_j$, so every downstream use of
+   `GibbsResult.a` and `.d` is unchanged. Why these coordinates:
+   - *$\log a$, not $a$.* A normal prior on $a_j$ needs the truncation $a_j>0$ to remove the
+     reflection (§43.3), and the truncation's normalising constant $P(a_j>0\mid\mathbf B,
+     \boldsymbol\Sigma)$ depends on the hyperparameters, so the updates of $\mathbf B$ and
+     $\boldsymbol\Sigma$ would not be conjugate. On $\log a$ they are exact draws (item 4).
+   - *$b$, not $d$.* Under a link $\theta^*=A\theta+B$ the slope–difficulty coordinates move
+     affinely, $\log a^*=\log a-\log A$, $b^*=Ab+B$, whereas $d^*=d-aB/A$ is not linear in
+     $(\log a,d)$. Only in $(\log a,b)$ does a normal population stay normal under a link, with
+     closed forms for the linked $\mathbf B$ and $\boldsymbol\Sigma$ (item 7). Explanatory item
+     models also put the covariates on difficulty (Fischer, 1973; De Boeck & Wilson, 2004).
+   - *One design for both coordinates.* The same $\mathbf x_j$ enters both columns of
+     $\mathbf B$; a coefficient that should be absent is shrunk by the prior, not fixed. Separate
+     designs per coordinate are left open (item 12).
+   - *Intercept.* `intercept=True` (default) prepends a column of ones named `"(intercept)"`;
+     $\mathbf X$ must have full column rank (`IdentificationError`). The link of item 7 needs a
+     constant in the column space of $\mathbf X$, which the intercept guarantees.
+   - *Priors.* $\tau$ is the same precision for every coefficient, as in the paper, so the user
+     should centre and scale the covariates. Defaults: $\tau=1/4$ (coefficient SD 2),
+     $\nu_0=4$, $\boldsymbol\Psi_0=\operatorname{diag}(0.25,1)$, so that
+     $E\boldsymbol\Sigma=\boldsymbol\Psi_0/(\nu_0-3)=\operatorname{diag}(0.5^2,1^2)$ (population
+     SD of $\log a$ about 0.5, of $b$ about 1) with a uniform prior on the correlation's sign and
+     a heavy right tail on the variances. Inverse-Wishart, not LKJ with separate SDs, because it is
+     conjugate (an exact draw instead of another Metropolis step) and because the consensus
+     subtracts priors in closed form (item 9); its known drawback, the coupling of variances and
+     correlation (Gelman, 2006), matters least for a $2\times2$ matrix with $J$ in the tens or
+     more.
+   - *`GibbsPriors` fields:* `coefficient_sd` ($\tau^{-1/2}$, 2.0), `covariance_df` ($\nu_0$, 4.0,
+     must exceed 1), `covariance_scale_log_slope` and `covariance_scale_difficulty` (the diagonal
+     of $\boldsymbol\Psi_0$, 0.25 and 1.0). The slope and intercept priors are not used with
+     `item_covariates=`.
+3. **Scope limits.** `item_covariates=` with `group=`, `factors=` or `item_step` other than
+   `"collapsed"` raises `SpecificationError`: the augmented item draw is conjugate in $(a,d)$,
+   not in $(\log a,b)$, and the HMC step (§43.5) runs on $(\log a,d)$; both could be adapted
+   (item 12). The covariates are a DataFrame indexed by item (rows matched to the response columns
+   by name; every item needs a row, finite values) or an array with one row per item.
+4. **One sweep** (`_gibbs_hierarchical.sweep`). State $(\boldsymbol\theta,\mathbf u,\mathbf b,
+   \mathbf B,\boldsymbol\Sigma)$ with $u_j=\log a_j$.
+   1. The augmentation and $\boldsymbol\theta$ as in §43.4 / §43.10, with $a_j=e^{u_j}$,
+      $d_j=-a_jb_j$ (the existing kernels).
+   2. *Items, collapsed* (§43.5): an independence Metropolis step per item on
+      $\ell_j(u,b)=\sum_im_{ij}\log F\big(s_{ij}e^u(\theta_i-b)\big)-\tfrac12\mathbf r_j^\top
+      \boldsymbol\Omega\mathbf r_j$, $\mathbf r_j=\boldsymbol\xi_j-\mathbf B^\top\mathbf x_j$,
+      $\boldsymbol\Omega=\boldsymbol\Sigma^{-1}$. $\ell_j$ is not concave in $(u,b)$, so the
+      Newton steps use the Gauss–Newton curvature
+      $\mathbf H_j=\sum_im_{ij}c_{ij}\mathbf g_{ij}\mathbf g_{ij}^\top-\boldsymbol\Omega$,
+      $\mathbf g_{ij}=\partial\eta_{ij}/\partial(u,b)=(a_j(\theta_i-b_j),\,-a_j)$, $c_{ij}\le0$
+      the second derivative of $\log F$ in $\eta$ (§43.10), which is negative definite. 8 steps
+      of length at most 1 from the prior mean $\mathbf B^\top\mathbf x_j$ (never from the current
+      value, so the proposal depends on $\boldsymbol\theta,\mathbf y,\mathbf B,\boldsymbol\Sigma$
+      only). Whether $\mathbf H_j$ is the exact Hessian does not affect validity, only the
+      acceptance rate. **The proposal is the defensive mixture** $0.9\,N(\hat{\boldsymbol\xi}_j,
+      \mathbf C_j)+0.1\,t_4(\hat{\boldsymbol\xi}_j,\mathbf C_j)$, $\mathbf C_j=(-\mathbf H_j)^{-1}$
+      (Hesterberg, 1995; the proposal of §43.19). *Found while validating (2026-12-15):* with the
+      Gaussian proposal alone, one of four chains of a probit fit ($N=2000$, $J=40$) kept three
+      items for the whole run at points about 10 posterior SDs from the other chains (largest
+      $\hat R$ 1.55, smallest bulk ESS 7). An independence sampler is stuck wherever the target
+      has more mass than the proposal's tail; in $(\log a,b)$ the conditional is far from
+      Gaussian away from the mode (the data fix $(a,d)$, and $b=-d/a$ bends), and a point reached
+      during warm-up became such a trap. With the mixture the same run has $\hat R\le1.02$ and
+      bulk ESS $\ge306$ of 1,600 draws, acceptance 0.95 (0.95 without it on the chains that were
+      not stuck), so the mixture is always on (`Moves.defensive_items`, a test switch).
+   3. *Coefficients*: with $\boldsymbol\Xi$ the $J\times2$ matrix of the $\boldsymbol\xi_j$,
+      $\operatorname{vec}\mathbf B\mid\cdot\sim N(\mathbf P^{-1}\operatorname{vec}(\mathbf X^\top
+      \boldsymbol\Xi\boldsymbol\Omega),\ \mathbf P^{-1})$,
+      $\mathbf P=\boldsymbol\Omega\otimes\mathbf X^\top\mathbf X+\tau\mathbf I_{2p}$
+      (multivariate regression with a normal prior).
+   4. *Covariance*: $\boldsymbol\Sigma\mid\cdot\sim\mathcal{IW}\big(\nu_0+J,\ \boldsymbol\Psi_0+
+      \sum_j\mathbf r_j\mathbf r_j^\top\big)$, drawn as the inverse of a Wishart draw of
+      $\boldsymbol\Omega$ by the Bartlett decomposition (diagonal $\sqrt{\chi^2_{\nu-k+1}}$,
+      $k=1,2$, below it standard normals).
+   5. *Group moves* (§43.5), conditional on $(\mathbf B,\boldsymbol\Sigma)$. In $(\log a,b)$ the
+      transformations $T_{\mu,s}:\theta\mapsto(\theta-\mu)/s$, $u\mapsto u+\log s$,
+      $b\mapsto(b-\mu)/s$ are exactly the links of item 7, which keep every $a_j(\theta_i-b_j)$.
+      - *Location* ($s=1$, Jacobian 1): $\pi(\mu)\propto\prod_i\phi(\theta_i-\mu)
+        \prod_jN\big(\boldsymbol\xi_j-\mu\mathbf e_2;\mathbf B^\top\mathbf x_j,\boldsymbol\Sigma
+        \big)$ is normal with precision $N+J\Omega_{22}$ and mean
+        $\big(\sum_i\theta_i+\sum_j\boldsymbol\Omega_{2\cdot}\mathbf r_j\big)/\text{precision}$.
+      - *Scale* ($\mu=0$): in the coordinates $(\boldsymbol\theta,\mathbf u,\mathbf b)$ the
+        Jacobian is $s^{-N-J}$ and the Haar measure $ds/s$, so
+        $\pi(s)\propto s^{-N-J-1}e^{-S/(2s^2)}\prod_jN\big((u_j+\log s,b_j/s);\mathbf B^\top
+        \mathbf x_j,\boldsymbol\Sigma\big)$, $S=\sum_i\theta_i^2$. Proposal
+        $s^{-2}\sim\mathrm{Gamma}\big((N+J)/2,S/2\big)$, accepted with the ratio of the item
+        prior. (In $(\boldsymbol\theta,\mathbf a,\mathbf d)$ this is the move of §43.5: the
+        $1/a_j$ of the log-normal density cancels the $s^J$ there.) No condition $N>J$.
+      - *Why conditional.* Letting $\mathbf B$ and $\boldsymbol\Sigma$ move with the
+        transformation (the intercept column of $\mathbf B$ shifts, $\boldsymbol\Sigma\mapsto
+        \mathbf D\boldsymbol\Sigma\mathbf D$) would make the item prior invariant and free the
+        location move completely, at the price of the hyperpriors' terms in the move. The
+        conditional moves are simpler and their precision $N+J\Omega_{22}$ is dominated by $N$
+        when $N\gg J/\Sigma_{22}$; the measured ESS of $\mathbf B$ (item 6) decides whether the
+        extended moves are needed (item 12).
+   The order is augmentation, $\boldsymbol\theta$, items, $\mathbf B$, $\boldsymbol\Sigma$,
+   location, scale. Starting values: $b_j=-d_j^{(0)}$ from the proportions (§43.6), $u_j$
+   jittered around 0, $\mathbf B$ by least squares of $\boldsymbol\Xi^{(0)}$ on $\mathbf X$,
+   $\boldsymbol\Sigma=\boldsymbol\Psi_0/\max(\nu_0-3,1)$.
+5. **Result.** `GibbsResult` gains `covariate_names` (tuple), `covariates` (the $\mathbf X$
+   used, items × covariates), `coefficients` (chains, draws,
+   $p$, 2; the last axis `("log_a", "b")`) and `item_covariance` (chains, draws, 2, 2), all
+   `None` without `item_covariates=`; `settings["item_covariates"]` is `True`. `summary()` adds
+   `("coef_log_a", feature)`, `("coef_b", feature)`, `("item_sd", "log_a")`,
+   `("item_sd", "b")` and `("item_cor", "log_a~b")`. `to_inference_data()` adds `coefficients`
+   (`covariate`, `item_parameter`) and `item_covariance` (`item_parameter`,
+   `item_parameter_other`).
+6. **Validation of (a) (V101 a–c).**
+   - (a) *Joint-distribution test* (Geweke, 2004; §43.9) of the sweep, probit and logit, with and
+     without the moves: the first and second moments of $u_1=\log a_1$, $b_1$, $\theta_1$, $B_{11}$,
+     $B_{12}$, $\Sigma_{11}$, $\Sigma_{22}$ and $\Sigma_{12}$ against the prior within 4 MCSE
+     ($\nu_0=10$ in the test, so that the second moments of $\boldsymbol\Sigma$ exist). A broken
+     scale move (shape offset) must fail it.
+   - (b) *External posterior*: NUTS in NumPyro (as V95i) on the same model and priors, 400 persons,
+     12 items, two covariates plus the intercept, 5% missing, logistic link; means and SDs of every
+     $a_j$, $d_j$, coefficient and of $\Sigma_{11},\Sigma_{22},\Sigma_{12}$ within 4 MCSE of the
+     difference, persons within 4.5.
+   - (c) *Recovery*: 2,000 persons, 40 items generated from known $\mathbf B$ and
+     $\boldsymbol\Sigma$; every coefficient within 3 posterior SDs of its true value, and the
+     posterior mean of each SD of $\boldsymbol\Sigma$ within 30% of the true one.
+7. **Link of the population parameters (b).** With $\theta^*=A\theta+B$ ($A>0$) and a vector
+   $\mathbf c$ with $\mathbf X\mathbf c=\mathbf 1$ ($\mathbf c=\mathbf e_1$ with the intercept):
+
+   $$\mathbf B^*_{\cdot1}=\mathbf B_{\cdot1}-(\log A)\,\mathbf c,\qquad
+   \mathbf B^*_{\cdot2}=A\,\mathbf B_{\cdot2}+B\,\mathbf c,\qquad
+   \boldsymbol\Sigma^*=\mathbf D\boldsymbol\Sigma\mathbf D,\quad\mathbf D=\operatorname{diag}(1,A),$$
+
+   because $\boldsymbol\xi^*_j=\mathbf D\boldsymbol\xi_j+(-\log A,B)^\top$ and
+   $(-\log A,B)^\top=\mathbf B_\Delta^\top\mathbf x_j$ for every item with
+   $\mathbf B_\Delta=\mathbf c\,(-\log A,B)$. Exact: the population of the linked items is the
+   linked population. `link_population(coefficients, item_covariance, *, scale, shift,
+   constant=None)` applies it to draws; `scale` and `shift` are scalars (one link) or arrays
+   with one value per draw (the per-draw links of stage 2). The same map, applied to the item
+   draws, is `link_items` in $(\log a,b)$.
+8. **Combination of the population parameters across periods (c).** Periods $m=1,\dots,M$, each
+   fitted with its own data and the prior of item 2 (the same covariate definitions), each linked
+   to the reference scale by item 7. This item is the paper's combination
+   (`population="periods"`). It counts an item calibrated in several periods once per period
+   (item 13), so the default is the items-once population of item 13; $\boldsymbol\Sigma^*$ and
+   the item step (item 9) are shared.
+   - *Coefficients.* Per period the Gaussian summary $(\mathbf b_m,\mathbf V_m)$ of the linked
+     draws of $\operatorname{vec}\mathbf B$ (sample mean and covariance; item 10). Each period's
+     posterior is its likelihood times *its own prior transformed to the reference scale*: the
+     prior $N(\mathbf 0,\tau^{-1}\mathbf I)$ maps by the affine map of item 7,
+     $\operatorname{vec}\mathbf B^*=\mathbf T_m\operatorname{vec}\mathbf B+\mathbf t_m$, to
+     $N(\mathbf t_m,\tau^{-1}\mathbf T_m\mathbf T_m^\top)$, precision
+     $\mathbf P_m=\tau\mathbf T_m^{-\top}\mathbf T_m^{-1}$. Counting the prior once,
+
+     $$\boldsymbol\Lambda_\beta^*=\sum_m\mathbf V_m^{-1}-\sum_m\mathbf P_m+\mathbf P_*,\qquad
+     \boldsymbol\beta^*=\boldsymbol\Lambda_\beta^{*-1}\Big(\sum_m\mathbf V_m^{-1}\mathbf b_m-
+     \sum_m\mathbf P_m\mathbf t_m+\mathbf P_*\mathbf t_*\Big),$$
+
+     with the kept prior $(\mathbf t_*,\mathbf P_*)=(\mathbf 0,\tau\mathbf I)$ by default (the
+     hyperprior stated on the reference scale). With identity links ($\mathbf T_m=\mathbf I$,
+     $\mathbf t_m=\mathbf 0$) this is the paper's
+     $\boldsymbol\beta^*=(\sum\mathbf V_m^{-1}-(M-1)\tau\mathbf I)^{-1}\sum\mathbf V_m^{-1}\mathbf b_m$.
+     **Decision:** the general form, because the paper's subtracts the prior on the wrong scale
+     whenever a period is linked with $A\ne1$ or $B\ne0$; the per-draw links of stage 2 vary, and
+     $\mathbf T_m,\mathbf t_m$ use the posterior means of $(A_m,B_m)$ (an approximation, stated).
+     **$\tau$ is not a tuning constant:** it is the hyperprior of the period fits
+     (`GibbsPriors.coefficient_sd`), read from each period's result, so periods may differ.
+   - *Covariance.* $\boldsymbol\Sigma^*$ is the weighted Fréchet mean of the periods'
+     $\boldsymbol\Sigma_m$ under the log-Cholesky metric (Lin, 2019): with
+     $\boldsymbol\Sigma_m=\mathbf L_m\mathbf L_m^\top$ and weights $w_m=n_m/\sum n_m$ ($n_m$ the
+     number of items calibrated in period $m$),
+     $\mathbf L^*=\sum_mw_m\lfloor\mathbf L_m\rfloor+\exp\big(\sum_mw_m\log\mathbb D(\mathbf L_m)
+     \big)$ (strictly lower part averaged, log diagonal averaged), $\boldsymbol\Sigma^*=\mathbf L^*
+     \mathbf L^{*\top}$. It minimises $\sum_mw_md^2(\boldsymbol\Sigma,\boldsymbol\Sigma_m)$ with
+     $d^2=\lVert\lfloor\mathbf L_1\rfloor-\lfloor\mathbf L_2\rfloor\rVert_F^2+\lVert\log\mathbb D
+     (\mathbf L_1)-\log\mathbb D(\mathbf L_2)\rVert_F^2$ (`log_cholesky_mean`). The per-period
+     $\boldsymbol\Sigma_m$ is itself the unweighted log-Cholesky mean of that period's linked
+     draws, so one rule serves both levels (decision; the paper does not say how
+     $\boldsymbol\Sigma_m$ is estimated). The log-Cholesky mean depends on the order of the
+     coordinates (Cholesky is not permutation equivariant); the order is fixed as
+     $(\log a,b)$.
+   - $\boldsymbol\Omega^*=\boldsymbol\Sigma^{*-1}$ and $\mathbf m^*_j=\mathbf B^{*\top}\mathbf x_j$.
+9. **Interface with stage 2 (d).** One function, coordinate-agnostic. Stage 2 has it as the
+   private, jitted `experimental._consensus.combine_gaussian` (§47; same algebra, but an item
+   whose combined precision is not positive definite falls back to the kept prior, with a flag);
+   until both are merged this branch carries a private NumPy stand-in, to be replaced by stage 2's:
+   `_combine_gaussian(means, precisions, prior_means, prior_precisions, *, prior_mean,
+   prior_precision, present=None)` with shapes $(M,J,k)$, $(M,J,k,k)$ (or $(M,k,k)$ shared by the
+   items), and the kept prior $(J,k)$ / $(k,k)$; `present` $(M,J)$ marks which items each period
+   calibrated. It returns
+
+   $$\boldsymbol\Lambda_{c,j}=\sum_{m\ni j}(\boldsymbol\Lambda_{mj}-\boldsymbol\Omega_{mj})+
+   \boldsymbol\Omega_{*j},\qquad
+   \boldsymbol\mu_{c,j}=\boldsymbol\Lambda_{c,j}^{-1}\Big(\sum_{m\ni j}(\boldsymbol\Lambda_{mj}
+   \boldsymbol\mu_{mj}-\boldsymbol\Omega_{mj}\mathbf m_{mj})+\boldsymbol\Omega_{*j}\mathbf m_{*j}
+   \Big),$$
+
+   and raises `SpecificationError` if a $\boldsymbol\Lambda_{c,j}$ is not positive definite
+   (possible with Monte Carlo noise or a non-Gaussian posterior). Stage 2's fixed prior is the
+   case $\boldsymbol\Omega_{mj}=\boldsymbol\Omega_{*j}=\boldsymbol\Omega$,
+   $\mathbf m_{mj}=\mathbf m_{*j}=\mathbf m$: $\boldsymbol\Lambda_c=\sum\boldsymbol\Lambda_m-
+   (M-1)\boldsymbol\Omega$. Stage 3 passes $\boldsymbol\Omega_{mj}=\boldsymbol\Sigma_m^{-1}$,
+   $\mathbf m_{mj}=\mathbf B_m^\top\mathbf x_j$ (period $m$'s population on the reference scale)
+   and $\boldsymbol\Omega_*=\boldsymbol\Omega^*$, $\mathbf m_{*j}=\mathbf m^*_j$. The coefficient
+   combination of item 8 is the same function with $J=1$, $k=2p$. `consensus_population(periods,
+   *, scales=None, shifts=None, coefficient_sd=None, population="items", n_iter=4000, seed=0)`
+   chains items 7–9 and 13 from per-period draws (item and population draws and link constants)
+   to $(\boldsymbol\beta^*,\boldsymbol\Sigma^*)$ and the item consensus. The item coordinates must
+   be those in which the period prior is Gaussian: $(\log a,b)$ here. Stage 2's fixed independent
+   priors are Gaussian in $(a,d)$ only up to the truncation of $a$; that choice is stage 2's.
+10. **Choices the paper leaves open (decisions).**
+    - *Link of $\mathbf B$, $\boldsymbol\Sigma$:* item 7, exact in $(\log a,b)$.
+    - *$\tau$:* the period fits' own hyperprior, transformed by each link (item 8), not tuned.
+    - *Moments from draws:* sample mean and covariance (`ddof=1`) of the linked draws, precision
+      by inverting the covariance; at least $10k$ draws for a $k$-vector (else
+      `SpecificationError`), since an inverse sample covariance from few draws is biased upward
+      by the factor $(n-1)/(n-k-2)$ (Wishart). No shrinkage.
+    - *Plug-in population per period:* $\mathbf m_{mj}$ from the posterior mean of the linked
+      $\mathbf B$ and $\boldsymbol\Omega_m$ from the log-Cholesky mean of the linked
+      $\boldsymbol\Sigma$, ignoring their uncertainty, as the paper does.
+    - *Weights of the Fréchet mean:* the number of items each period calibrated, as the paper.
+    - *Coordinate order:* $(\log a,b)$ for items and for the columns of $\mathbf B$;
+      $\operatorname{vec}$ stacks the columns ($\log a$ coefficients first).
+    - *Anchor items shared by periods:* each item once in the population (item 13), not the
+      paper's per-period combination; the paper's stays available as `population="periods"`.
+11. **Validation of (b)–(d) (V101 d–g).**
+    - (d) NumPy algebra: `link_population` equals the regression of linked item parameters
+      (least squares of $\boldsymbol\Xi^*$ on $\mathbf X$ equals the linked least-squares
+      $\mathbf B$; the linked sample covariance equals $\mathbf D\mathbf S\mathbf D$) to
+      $10^{-12}$; a link followed by its inverse returns the input.
+    - (e) `log_cholesky_mean` against a direct numerical minimisation of the weighted
+      log-Cholesky Fréchet functional (to $10^{-8}$), its invariances (one matrix returns
+      itself; commuting diagonal matrices give the weighted geometric mean of the diagonals).
+    - (f) `combine_gaussian` against the product of Gaussian densities computed directly (exact
+      Gaussians: the combination of exact posteriors of a conjugate normal model with known
+      variance equals the pooled posterior, to $10^{-12}$), and the fixed-prior case.
+    - (g) *Simulation:* one bank, $M=3$ periods that share anchor items, each fitted separately
+      with the hierarchical sampler, combined by `consensus_population`, and compared with one
+      pooled hierarchical fit of all responses (the pooled fit is the target the consensus
+      approximates). The periods are linked to the pooled scale from their persons' posterior
+      means (item 13). Recorded: the differences of $\boldsymbol\beta^*$,
+      $\boldsymbol\Sigma^*$ and the item means in units of the pooled posterior SDs, and the
+      ratios of the posterior SDs; `population="items"` must match the pooled fit, and the
+      paper's combination must show its overconfidence with anchors (item 13).
+12. **Open.** HMC and augmented item steps with `item_covariates=`; several groups and factors;
+    separate designs per coordinate; the extended group moves of item 4.5; the uncertainty of the
+    links and of the plug-in population in the consensus; the polytomous and 3PL models; wiring
+    `consensus_population` to stage 2's per-draw links (§47); the item step of item 9 subtracts
+    the plug-in period population, so its uncertainty and the shrinkage of a shared item towards
+    each period's population are not propagated (item 13).
+13. **Each item once in the population (found with the simulation of item 11 g).**
+    - *The double counting.* Period $m$'s posterior of $\mathbf B$ is informed by the items it
+      calibrated. An anchor item calibrated in all $M$ periods informs all $M$ posteriors, and the
+      combination of item 8 multiplies them, so the anchor's information about $\mathbf B$ is
+      counted $M$ times. The "periods independent given the population" assumption that makes the
+      product right holds for disjoint item sets only. Measured (item 11 g; 40 items, 10 anchors
+      plus 10 unique per period, 800 persons each, probit): the posterior SDs of the coefficients
+      were 0.83–0.95 of the pooled fit's (overconfident), their means up to 0.71 pooled SDs away.
+      With disjoint item sets (no anchors, otherwise the same) the combination is right: ratios
+      1.02–1.08, means within 0.30 SDs.
+    - *The method (`population="items"`, default).* For each item, the prior-free likelihood
+      summary in canonical form, accumulated over the periods that calibrated it,
+      $\mathbf K_j=\sum_{m\ni j}(\boldsymbol\Lambda_{mj}-\boldsymbol\Omega_m)$,
+      $\mathbf h_j=\sum_{m\ni j}(\boldsymbol\Lambda_{mj}\boldsymbol\mu_{mj}-
+      \boldsymbol\Omega_m\mathbf m_{mj})$ (the per-period terms of item 9 with the plug-in
+      period population), enters the normal–normal hierarchical model
+      $\exp(\mathbf h_j^\top\boldsymbol\xi_j-\tfrac12\boldsymbol\xi_j^\top\mathbf K_j
+      \boldsymbol\xi_j)$, $\boldsymbol\xi_j\sim N(\mathbf B^\top\mathbf x_j,\boldsymbol\Sigma)$
+      with the hyperpriors of item 2 once. `population_from_items` draws $(\boldsymbol\xi,
+      \mathbf B,\boldsymbol\Sigma)$ by Gibbs in NumPy (Gaussian $\boldsymbol\xi_j$; $\mathbf B$
+      and $\boldsymbol\Sigma$ as in item 4; 4,000 kept draws, a quarter more discarded; seed
+      0). $\boldsymbol\beta^*$ and its precision are the mean and the inverse sample covariance
+      of the $\operatorname{vec}\mathbf B$ draws, $\boldsymbol\Sigma^*$ the log-Cholesky mean of
+      the $\boldsymbol\Sigma$ draws; no weights are needed, since each item enters once.
+      The hyperpriors are those of the first period; `coefficient_sd=` overrides $\tau^{-1/2}$.
+      It is a second level of the same approximation as item 9 (Gaussian per-item likelihoods),
+      and a `SpecificationError` if some $\mathbf K_j$ is not positive definite.
+    - *Measured* (same simulation): coefficients within 0.03 pooled SDs, SD ratios 0.96–1.01;
+      $\boldsymbol\Sigma^*$'s SDs 0.996 and 1.001 of the pooled; items within 0.19 SDs
+      ($\log a$) and 0.10 ($b$), SD ratios 0.95–1.18. Disjoint sets: coefficients within 0.03,
+      SD ratios 0.95–1.01; items within 0.13.
+    - *Plug-in versus predictive period priors.* Subtracting the predictive prior of each period
+      (the period population with the uncertainty of $\mathbf B_m$ added) instead of the plug-in
+      one was tried and was slightly worse in both designs; dropped.
+    - *Linking in the comparison.* Each fit fixes its scale by its own persons
+      ($\theta\sim N(0,1)$), so the period scales differ from the pooled scale by sampling error
+      (here $A_m$ 0.98–1.02, $B_m$ up to 0.045), which identity links ignore and which was
+      larger than the effect measured. Mean–sigma links from the 10 anchors were noisier still.
+      The test therefore links each period to the pooled scale from the posterior means of its
+      persons in both fits (the same persons), which isolates the combination; in use the links
+      come from stage 2 and their uncertainty is open (item 12).
+
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
@@ -9966,6 +10274,7 @@ asymptotic standard errors and compares them with those of the other methods. It
 - Jewsbury, P. A., Nydick, S. W., Liao, M., & Chen, S. (2026). Bayesian consensus calibration of continuously evolving IRT item banks. arXiv:2609.13590.
 - Joe, H. (2006). Generating random correlation matrices based on partial correlations. *Journal of Multivariate Analysis*, 97(10), 2177–2189.
 - Kuhn, H. W. (1955). The Hungarian method for the assignment problem. *Naval Research Logistics Quarterly*, 2(1–2), 83–97.
+- Lin, Z. (2019). Riemannian geometry of symmetric positive definite matrices via Cholesky decomposition. *SIAM Journal on Matrix Analysis and Applications*, 40(4), 1353–1370.
 - Liu, X., & Daniels, M. J. (2006). A new algorithm for simulating a correlation matrix based on parameter expansion and reparameterization. *Journal of Computational and Graphical Statistics*, 15(4), 897–914.
 - Lewandowski, D., Kurowicka, D., & Joe, H. (2009). Generating random correlation matrices based on vines and extended onion method. *Journal of Multivariate Analysis*, 100(9), 1989–2001.
 - Lopes, H. F., & West, M. (2004). Bayesian model assessment in factor analysis. *Statistica Sinica*, 14(1), 41–67.

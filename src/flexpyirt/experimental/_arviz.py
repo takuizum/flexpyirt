@@ -34,6 +34,8 @@ _POSTERIOR_DIMS: dict[str, tuple[tuple[str, ...], ...]] = {
     "theta": (("person",), ("person", "factor")),
     "loadings": (("item", "factor"),),
     "communality": (("item",),),
+    "coefficients": (("covariate", "item_parameter"),),
+    "item_covariance": (("item_parameter", "item_parameter_other"),),
 }
 """Posterior variables and their trailing dims."""
 
@@ -108,6 +110,11 @@ def to_inference_data(result: GibbsResult) -> Any:
         coords["threshold"] = np.arange(1, max(result.n_categories))
     if result.theta is not None:
         coords["person"] = np.arange(result.theta.shape[2])
+    if result.covariate_names is not None:
+        # Hierarchical item prior (DESIGN.md §49.5).
+        coords["covariate"] = list(result.covariate_names)
+        coords["item_parameter"] = ["log_a", "b"]
+        coords["item_parameter_other"] = ["log_a", "b"]
 
     posterior: dict[str, tuple[tuple[str, ...], np.ndarray]] = {}
     for name in _POSTERIOR_DIMS:
@@ -133,6 +140,8 @@ def to_inference_data(result: GibbsResult) -> Any:
         constant_data["slope_mask"] = (("item", "factor"), np.asarray(result.slope_mask))
     if result.n_categories is not None:
         constant_data["n_categories"] = (("item",), np.asarray(result.n_categories))
+    if result.covariates is not None:
+        constant_data["covariates"] = (("item", "covariate"), np.asarray(result.covariates))
 
     attrs = _attrs(result)
 

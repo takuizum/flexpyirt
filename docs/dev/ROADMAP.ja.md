@@ -364,6 +364,18 @@
   `az.InferenceData`、1.x では `xarray.DataTree`）。上のすべての変種で、往復と、`az.summary` / `az.rhat` / `az.ess` と
   DESIGN §43.8 の診断の一致が手元で通る（ArviZ 1.x の tail ESS は `stats.ci_prob` を 0.95 にする）。
 
+## 階層的な項目事前分布と合意（試験的。DESIGN §49）
+
+- [ ] `gibbs_probit_2pl` / `gibbs_logistic_2pl(..., item_covariates=)` の、項目共変量つきの階層的な項目事前分布
+  $(\log a_j,b_j)\sim N(\mathbf B^\top\mathbf x_j,\boldsymbol\Sigma)$（1 群、1 因子、collapsed の項目ステップ）: 同時分布の
+  検定、回復、NUTS との比較（V101 a–c。`slow`。手元で通過。夜間の CI で通ったらチェック）。
+- [ ] `flexpyirt.experimental.population` の、項目の母集団のリンク、対数 Cholesky 平均、ガウスの結合（V101 d–f。
+  手元で通過）。
+- [ ] `consensus_population`: 共通項目のある 3 時期をプールした推定 1 回と比べる。母集団で各項目を 1 回にする方法
+  （`population="items"`）は一致し、論文の結合は過信（V101 g。`slow`。手元で通過）。
+- [ ] `consensus_population(scales=, shifts=)` を段階 2 のドローごとのリンク（DESIGN §47）につなぎ、リンクの不確かさを
+  伝える（DESIGN §49.12）。
+
 ## 継続的な作業
 - [ ] GitHub 上の最新の R mirt で照合し、参照値を定期的に確認する（#74）。
 - [x] ユーザー定義の項目モデルの公開拡張 API と docs の例（#86）: `ItemModel` / `ItemKernel` の契約、JSON 用の

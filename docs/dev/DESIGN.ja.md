@@ -7400,7 +7400,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
     - 共通項目の重み $\omega_j$（Jewsbury et al. は回答数で重みづける。sirt には重みの列がある）と、項目 3 の期待得点の形。
     - ロバストなリンクのあとの `screen_common_items()`: 項目のずれを、その項目に動かされていないリンクから測れる。
     - 項目 1 の (b) と (c)。全時期で同じ固定の事前分布なら、(c) は $\Lambda_c=\sum_m\Lambda_m-(M-1)\Omega$ に簡約され、
-      今の Gibbs の事前分布で扱える。論文の母集団層には、項目共変量つきの階層モデルが要り、flexpyirt にはない。
+      今の Gibbs の事前分布で扱える。論文の母集団層には、項目共変量つきの階層モデルが要る（§49 で設計）。
 
 ## 48. 精度加重リンキング（#315）
 
@@ -7510,6 +7510,239 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
      $(J,1+L)$ で、0 列目が $u$。埋めた要素は 0 で、微分も重みも 0。重みは上の検査を伴うので、これまでどおり外側の
      層で作る。
 
+## 49. 項目共変量つきの階層的な項目事前分布と、時期をまたぐその合意（試験的）
+
+1. **範囲（決定、2026-12-15）。** Jewsbury, Nydick, Liao & Chen（2026, arXiv:2609.13590。§47.1）の合意較正の段階 3。
+   論文の各時期は SPICE（arXiv:2605.21782）で較正される。SPICE はベイズの説明的 IRT モデルで、項目パラメータが
+   項目共変量 $\mathbf X_j$ をもつ母集団 $\boldsymbol\xi_j\sim N(\mathbf X_j\boldsymbol\beta,\boldsymbol\Sigma)$ に従う。
+   論文は項目の要約より先に、各時期の母集団パラメータをまとめる。部品は 2 つで、どちらも `flexpyirt.experimental` に置く。
+   - (a) 2PL の Gibbs サンプラーの階層的事前分布。`gibbs_probit_2pl(..., item_covariates=)` と
+     `gibbs_logistic_2pl(..., item_covariates=)`（項目 2–6）。
+   - (b)–(d) 事後分布のドローに対する NumPy の関数。母集団パラメータのリンク、時期をまたぐ結合、各時期の事前分布を
+     1 回だけ数える項目のガウス結合（`flexpyirt.experimental.population`、項目 7–10）。
+   §39 の項目デザインに残差の項目効果を加えたもののベイズ版で、§39.1 が対象外にしたもの。§39 と違い `fit()` は
+   拡張しない。デザイン行列は同じ種類のもの（項目ごとに 1 行、特徴ごとに 1 列）。
+2. **モデル（決定）。** 1 因子、1 群、2 値項目。
+   $P(y_{ij}=1\mid\theta_i)=F\big(a_j(\theta_i-b_j)\big)$、$F=\Phi$ またはロジスティック関数、$\theta_i\sim N(0,1)$ で、
+
+   $$\boldsymbol\xi_j=(\log a_j,\ b_j)^\top\sim N_2\big(\mathbf B^\top\mathbf x_j,\ \boldsymbol\Sigma\big),\qquad
+   \operatorname{vec}\mathbf B\sim N(\mathbf 0,\tau^{-1}\mathbf I_{2p}),\qquad
+   \boldsymbol\Sigma\sim\mathcal{IW}(\nu_0,\boldsymbol\Psi_0)$$
+
+   とする。$\mathbf x_j\in\mathbb R^p$ は項目の共変量（$J\times p$ の $\mathbf X$ の第 $j$ 行）、$\mathbf B$（$p\times2$）は係数で、
+   第 1 列が $\log a$、第 2 列が $b$ のもの。サンプラーの出力は従来どおり $a_j$ と切片 $d_j=-a_jb_j$ なので、
+   `GibbsResult.a` と `.d` を使う下流の処理は変わらない。この座標にした理由:
+   - *$a$ ではなく $\log a$。* $a_j$ に正規事前分布を置くと、鏡映を除くために $a_j>0$ の切断が要る（§43.3）。切断の
+     正規化定数 $P(a_j>0\mid\mathbf B,\boldsymbol\Sigma)$ が超パラメータに依存するので、$\mathbf B$ と $\boldsymbol\Sigma$ の
+     更新が共役でなくなる。$\log a$ なら厳密なドローになる（項目 4）。
+   - *$d$ ではなく $b$。* リンク $\theta^*=A\theta+B$ のもとで、傾き–困難度の座標はアフィンに動く
+     （$\log a^*=\log a-\log A$、$b^*=Ab+B$）。一方 $d^*=d-aB/A$ は $(\log a,d)$ について線形でない。正規の母集団が
+     リンクのあとも正規のままで、リンク後の $\mathbf B$ と $\boldsymbol\Sigma$ が閉じた形になるのは $(\log a,b)$ のときだけ
+     （項目 7）。説明的項目モデルも共変量を困難度に置く（Fischer, 1973; De Boeck & Wilson, 2004）。
+   - *両座標で同じデザイン。* 同じ $\mathbf x_j$ が $\mathbf B$ の両列に入る。無いはずの係数は事前分布で縮小され、
+     固定はしない。座標ごとに別のデザインは未決（項目 12）。
+   - *切片。* `intercept=True`（既定）は `"(intercept)"` という名前の 1 の列を先頭に加える。$\mathbf X$ は列フルランクで
+     なければならない（`IdentificationError`）。項目 7 のリンクには $\mathbf X$ の列空間に定数が要り、切片がそれを保証する。
+   - *事前分布。* $\tau$ は論文と同じくすべての係数に共通の精度なので、利用者は共変量を中心化・標準化する。既定値は
+     $\tau=1/4$（係数の SD 2）、$\nu_0=4$、$\boldsymbol\Psi_0=\operatorname{diag}(0.25,1)$ で、
+     $E\boldsymbol\Sigma=\boldsymbol\Psi_0/(\nu_0-3)=\operatorname{diag}(0.5^2,1^2)$（$\log a$ の母集団 SD がおよそ 0.5、
+     $b$ がおよそ 1）、相関の符号には一様、分散には右に裾の重い事前分布になる。LKJ と別々の SD ではなく逆 Wishart に
+     したのは、共役（Metropolis のステップが増えず厳密なドロー）であることと、合意で事前分布を閉じた形で引くため
+     （項目 9）。分散と相関が結びつくという既知の欠点（Gelman, 2006）は、$J$ が数十以上の $2\times2$ 行列では
+     最も小さい。
+   - *`GibbsPriors` のフィールド:* `coefficient_sd`（$\tau^{-1/2}$、2.0）、`covariance_df`（$\nu_0$、4.0、1 より大）、
+     `covariance_scale_log_slope` と `covariance_scale_difficulty`（$\boldsymbol\Psi_0$ の対角、0.25 と 1.0）。
+     `item_covariates=` のとき、傾きと切片の事前分布は使わない。
+3. **範囲の制限。** `item_covariates=` を `group=`、`factors=`、`"collapsed"` 以外の `item_step` と一緒に渡すと
+   `SpecificationError`。拡大した項目のドローは $(a,d)$ で共役だが $(\log a,b)$ ではそうでなく、HMC のステップ（§43.5）は
+   $(\log a,d)$ で動く。どちらも直せる（項目 12）。共変量は項目名を索引にもつ DataFrame（回答の列と名前で対応させる。
+   すべての項目に行が要り、値は有限）か、項目ごとに 1 行の配列。
+4. **1 回のスイープ**（`_gibbs_hierarchical.sweep`）。状態は $(\boldsymbol\theta,\mathbf u,\mathbf b,\mathbf B,\boldsymbol\Sigma)$、
+   $u_j=\log a_j$。
+   1. 拡大と $\boldsymbol\theta$ は §43.4 / §43.10 のとおり。$a_j=e^{u_j}$、$d_j=-a_jb_j$（既存のカーネル）。
+   2. *項目（周辺化）*（§43.5）: 項目ごとに独立 Metropolis のステップで、目標は
+      $\ell_j(u,b)=\sum_im_{ij}\log F\big(s_{ij}e^u(\theta_i-b)\big)-\tfrac12\mathbf r_j^\top\boldsymbol\Omega\mathbf r_j$、
+      $\mathbf r_j=\boldsymbol\xi_j-\mathbf B^\top\mathbf x_j$、$\boldsymbol\Omega=\boldsymbol\Sigma^{-1}$。$\ell_j$ は $(u,b)$ で
+      凹でないので、Newton のステップには Gauss–Newton の曲率
+      $\mathbf H_j=\sum_im_{ij}c_{ij}\mathbf g_{ij}\mathbf g_{ij}^\top-\boldsymbol\Omega$ を使う。
+      $\mathbf g_{ij}=\partial\eta_{ij}/\partial(u,b)=(a_j(\theta_i-b_j),\,-a_j)$、$c_{ij}\le0$ は $\eta$ についての $\log F$ の
+      2 階導関数（§43.10）で、$\mathbf H_j$ は負定値。事前平均 $\mathbf B^\top\mathbf x_j$ から長さ 1 以下のステップを
+      8 回（現在値からは始めないので、提案は $\boldsymbol\theta,\mathbf y,\mathbf B,\boldsymbol\Sigma$ だけに依存する）。
+      $\mathbf H_j$ が厳密なヘッセ行列かどうかは正しさに関係せず、受理率だけに効く。**提案は防御的混合**
+      $0.9\,N(\hat{\boldsymbol\xi}_j,\mathbf C_j)+0.1\,t_4(\hat{\boldsymbol\xi}_j,\mathbf C_j)$、$\mathbf C_j=(-\mathbf H_j)^{-1}$
+      （Hesterberg, 1995。§43.19 の提案）。*検証中にわかったこと（2026-12-15）:* ガウスの提案だけでは、プロビットの推定
+      （$N=2000$、$J=40$）の 4 チェーンのうち 1 つが、3 項目を最後まで他のチェーンから事後 SD の約 10 倍離れた点に
+      置いたままだった（最大の $\hat R$ 1.55、最小のバルク ESS 7）。独立サンプラーは、目標の質量が提案の裾より大きい
+      点で動けなくなる。$(\log a,b)$ では条件つき分布がモードから離れるとガウスから遠く（データが決めるのは $(a,d)$
+      で、$b=-d/a$ は曲がる）、ウォームアップ中に入った点がそのような罠になった。混合にすると同じ実行で
+      $\hat R\le1.02$、バルク ESS は 1,600 ドロー中 306 以上、受理率 0.95（動けなくならなかったチェーンでは混合なしでも
+      0.95）なので、混合は常に使う（`Moves.defensive_items` はテスト用のスイッチ）。
+   3. *係数*: $\boldsymbol\Xi$ を $\boldsymbol\xi_j$ を並べた $J\times2$ 行列として
+      $\operatorname{vec}\mathbf B\mid\cdot\sim N(\mathbf P^{-1}\operatorname{vec}(\mathbf X^\top\boldsymbol\Xi\boldsymbol\Omega),
+      \ \mathbf P^{-1})$、$\mathbf P=\boldsymbol\Omega\otimes\mathbf X^\top\mathbf X+\tau\mathbf I_{2p}$（正規事前分布つきの
+      多変量回帰）。
+   4. *共分散*: $\boldsymbol\Sigma\mid\cdot\sim\mathcal{IW}\big(\nu_0+J,\ \boldsymbol\Psi_0+\sum_j\mathbf r_j\mathbf r_j^\top\big)$。
+      $\boldsymbol\Omega$ の Wishart ドローを Bartlett 分解（対角に $\sqrt{\chi^2_{\nu-k+1}}$、$k=1,2$、その下に標準正規）で
+      作り、その逆行列にする。
+   5. *群移動*（§43.5）、$(\mathbf B,\boldsymbol\Sigma)$ を条件として。$(\log a,b)$ では変換
+      $T_{\mu,s}:\theta\mapsto(\theta-\mu)/s$、$u\mapsto u+\log s$、$b\mapsto(b-\mu)/s$ がちょうど項目 7 のリンクで、
+      すべての $a_j(\theta_i-b_j)$ を保つ。
+      - *位置*（$s=1$、ヤコビアン 1）: $\pi(\mu)\propto\prod_i\phi(\theta_i-\mu)\prod_jN\big(\boldsymbol\xi_j-\mu\mathbf e_2;
+        \mathbf B^\top\mathbf x_j,\boldsymbol\Sigma\big)$ は、精度 $N+J\Omega_{22}$、平均
+        $\big(\sum_i\theta_i+\sum_j\boldsymbol\Omega_{2\cdot}\mathbf r_j\big)/\text{精度}$ の正規分布。
+      - *尺度*（$\mu=0$）: 座標 $(\boldsymbol\theta,\mathbf u,\mathbf b)$ ではヤコビアンが $s^{-N-J}$、Haar 測度が $ds/s$ なので
+        $\pi(s)\propto s^{-N-J-1}e^{-S/(2s^2)}\prod_jN\big((u_j+\log s,b_j/s);\mathbf B^\top\mathbf x_j,\boldsymbol\Sigma\big)$、
+        $S=\sum_i\theta_i^2$。提案は $s^{-2}\sim\mathrm{Gamma}\big((N+J)/2,S/2\big)$ で、項目の事前分布の比で受理する。
+        （$(\boldsymbol\theta,\mathbf a,\mathbf d)$ で書けば §43.5 の移動で、対数正規の密度の $1/a_j$ がそこでの $s^J$ を打ち消す。）
+        $N>J$ の条件はない。
+      - *条件つきにした理由。* $\mathbf B$ と $\boldsymbol\Sigma$ も一緒に動かす（$\mathbf B$ の切片の列がずれ、
+        $\boldsymbol\Sigma\mapsto\mathbf D\boldsymbol\Sigma\mathbf D$）と、項目の事前分布が不変になり位置の移動が完全に
+        自由になるが、移動に超事前分布の項が入る。条件つきの移動のほうが単純で、その精度 $N+J\Omega_{22}$ は
+        $N\gg J/\Sigma_{22}$ なら $N$ が支配する。拡張した移動が要るかどうかは、測った $\mathbf B$ の ESS（項目 6）で
+        決める（項目 12）。
+   順序は拡大、$\boldsymbol\theta$、項目、$\mathbf B$、$\boldsymbol\Sigma$、位置、尺度。初期値は、$b_j=-d_j^{(0)}$ を正答率から
+   （§43.6）、$u_j$ は 0 のまわりにばらつかせ、$\mathbf B$ は $\boldsymbol\Xi^{(0)}$ を $\mathbf X$ に最小二乗で回帰したもの、
+   $\boldsymbol\Sigma=\boldsymbol\Psi_0/\max(\nu_0-3,1)$。
+5. **結果。** `GibbsResult` に `covariate_names`（タプル）、`covariates`（使った $\mathbf X$、項目 × 共変量）、
+   `coefficients`（チェーン、ドロー、$p$、2。最後の軸は `("log_a", "b")`）、`item_covariance`（チェーン、ドロー、2、2）を
+   加える。`item_covariates=` がなければすべて `None`。`settings["item_covariates"]` は `True`。`summary()` は
+   `("coef_log_a", 特徴)`、`("coef_b", 特徴)`、`("item_sd", "log_a")`、`("item_sd", "b")`、`("item_cor", "log_a~b")` を加える。
+   `to_inference_data()` は `coefficients`（`covariate`、`item_parameter`）と `item_covariance`（`item_parameter`、
+   `item_parameter_other`）を加える。
+6. **(a) の検証（V101 a–c）。**
+   - (a) スイープの*同時分布テスト*（Geweke, 2004。§43.9）。プロビットとロジット、移動ありとなし。$u_1=\log a_1$、$b_1$、
+     $\theta_1$、$B_{11}$、$B_{22}$、$\Sigma_{11}$、$\Sigma_{22}$、$\Sigma_{12}$ の 1 次と 2 次のモーメントを事前分布と比べ、
+     4 MCSE 以内（$\boldsymbol\Sigma$ の 2 次モーメントが存在するよう、テストでは $\nu_0=10$）。尺度移動を壊すと
+     （形状のずらし）失敗しなければならない。
+   - (b) *外部の事後分布*: NumPyro の NUTS（V95i と同じ）で同じモデル・事前分布。400 人、12 項目、共変量 2 つと切片、
+     欠測 5%、ロジスティック。すべての $a_j$、$d_j$、係数、$\Sigma_{11},\Sigma_{22},\Sigma_{12}$ の平均と SD が差の 4 MCSE 以内、
+     受検者は 4.5 以内。
+   - (c) *再現*: 既知の $\mathbf B$ と $\boldsymbol\Sigma$ から生成した 2,000 人、40 項目。すべての係数が真値から事後 SD の
+     3 倍以内で、$\boldsymbol\Sigma$ の各 SD の事後平均が真値の 30% 以内。
+7. **母集団パラメータのリンク (b)。** $\theta^*=A\theta+B$（$A>0$）と、$\mathbf X\mathbf c=\mathbf 1$ となるベクトル $\mathbf c$
+   （切片があれば $\mathbf c=\mathbf e_1$）について
+
+   $$\mathbf B^*_{\cdot1}=\mathbf B_{\cdot1}-(\log A)\,\mathbf c,\qquad
+   \mathbf B^*_{\cdot2}=A\,\mathbf B_{\cdot2}+B\,\mathbf c,\qquad
+   \boldsymbol\Sigma^*=\mathbf D\boldsymbol\Sigma\mathbf D,\quad\mathbf D=\operatorname{diag}(1,A).$$
+
+   $\boldsymbol\xi^*_j=\mathbf D\boldsymbol\xi_j+(-\log A,B)^\top$ で、$\mathbf B_\Delta=\mathbf c\,(-\log A,B)$ とおけば
+   すべての項目で $(-\log A,B)^\top=\mathbf B_\Delta^\top\mathbf x_j$ だから。厳密で、リンクした項目の母集団はリンクした
+   母集団に等しい。`link_population(coefficients, item_covariance, *, scale, shift, constant=None)` がドローに適用する。
+   `scale` と `shift` はスカラー（リンク 1 つ）か、ドローごとに 1 つの値の配列（段階 2 のドローごとのリンク）。
+   同じ写像を $(\log a,b)$ の項目のドローに適用するのが `link_items`。
+8. **時期をまたぐ母集団パラメータの結合 (c)。** 時期 $m=1,\dots,M$ は、それぞれ自分のデータと項目 2 の事前分布
+   （同じ共変量の定義）で推定され、項目 7 で基準の尺度にリンクされる。この項目は論文の結合（`population="periods"`）。
+   複数の時期で較正した項目を時期ごとに 1 回ずつ数える（項目 13）ので、既定は項目 13 の「各項目 1 回」の母集団。
+   $\boldsymbol\Sigma^*$ と項目のステップ（項目 9）は共通。
+   - *係数。* 時期ごとに、リンクした $\operatorname{vec}\mathbf B$ のドローのガウス要約 $(\mathbf b_m,\mathbf V_m)$
+     （標本平均と標本共分散。項目 10）。各時期の事後分布は、尤度と*基準の尺度に変換した自分の事前分布*の積である。
+     事前分布 $N(\mathbf 0,\tau^{-1}\mathbf I)$ は項目 7 のアフィン写像
+     $\operatorname{vec}\mathbf B^*=\mathbf T_m\operatorname{vec}\mathbf B+\mathbf t_m$ で $N(\mathbf t_m,\tau^{-1}\mathbf T_m\mathbf T_m^\top)$、
+     精度 $\mathbf P_m=\tau\mathbf T_m^{-\top}\mathbf T_m^{-1}$ に移る。事前分布を 1 回だけ数えると
+
+     $$\boldsymbol\Lambda_\beta^*=\sum_m\mathbf V_m^{-1}-\sum_m\mathbf P_m+\mathbf P_*,\qquad
+     \boldsymbol\beta^*=\boldsymbol\Lambda_\beta^{*-1}\Big(\sum_m\mathbf V_m^{-1}\mathbf b_m-
+     \sum_m\mathbf P_m\mathbf t_m+\mathbf P_*\mathbf t_*\Big).$$
+
+     残す事前分布は既定で $(\mathbf t_*,\mathbf P_*)=(\mathbf 0,\tau\mathbf I)$（基準の尺度で述べた超事前分布）。恒等リンク
+     （$\mathbf T_m=\mathbf I$、$\mathbf t_m=\mathbf 0$）なら論文の
+     $\boldsymbol\beta^*=(\sum\mathbf V_m^{-1}-(M-1)\tau\mathbf I)^{-1}\sum\mathbf V_m^{-1}\mathbf b_m$ になる。
+     **決定:** 一般形にする。論文の式は、ある時期を $A\ne1$ や $B\ne0$ でリンクすると、事前分布を違う尺度で引いてしまう。
+     段階 2 のドローごとのリンクはドローで変わるので、$\mathbf T_m,\mathbf t_m$ には $(A_m,B_m)$ の事後平均を使う
+     （近似であることを明記）。**$\tau$ は調整する定数ではない:** 時期の推定に使った超事前分布
+     （`GibbsPriors.coefficient_sd`）で、各時期の結果から読む。時期ごとに違ってもよい。
+   - *共分散。* $\boldsymbol\Sigma^*$ は、各時期の $\boldsymbol\Sigma_m$ の対数 Cholesky 計量（Lin, 2019）での重みつき
+     Fréchet 平均。$\boldsymbol\Sigma_m=\mathbf L_m\mathbf L_m^\top$、重み $w_m=n_m/\sum n_m$（$n_m$ は時期 $m$ で較正した
+     項目数）として
+     $\mathbf L^*=\sum_mw_m\lfloor\mathbf L_m\rfloor+\exp\big(\sum_mw_m\log\mathbb D(\mathbf L_m)\big)$（狭義下三角を平均し、
+     対角は対数で平均）、$\boldsymbol\Sigma^*=\mathbf L^*\mathbf L^{*\top}$。これは
+     $d^2=\lVert\lfloor\mathbf L_1\rfloor-\lfloor\mathbf L_2\rfloor\rVert_F^2+\lVert\log\mathbb D(\mathbf L_1)-\log\mathbb D(\mathbf L_2)\rVert_F^2$
+     として $\sum_mw_md^2(\boldsymbol\Sigma,\boldsymbol\Sigma_m)$ を最小にする（`log_cholesky_mean`）。時期ごとの
+     $\boldsymbol\Sigma_m$ も、その時期のリンクしたドローの重みなしの対数 Cholesky 平均とし、両方の段で同じ規則を使う
+     （決定。論文は $\boldsymbol\Sigma_m$ の推定法を述べていない）。対数 Cholesky 平均は座標の順序に依存する（Cholesky は
+     置換について同変でない）。順序は $(\log a,b)$ に固定する。
+   - $\boldsymbol\Omega^*=\boldsymbol\Sigma^{*-1}$、$\mathbf m^*_j=\mathbf B^{*\top}\mathbf x_j$。
+9. **段階 2 とのインターフェース (d)。** 座標に依存しない 1 つの関数。段階 2 はこれを非公開で jit した
+   `experimental._consensus.combine_gaussian` として持つ（§47。代数は同じだが、結合した精度が正定値でない項目は残す
+   事前分布に戻し、フラグを返す）。両方がマージされるまで、このブランチは NumPy の非公開の代用を持ち、段階 2 のものに置き換える:
+   `_combine_gaussian(means, precisions, prior_means, prior_precisions, *, prior_mean, prior_precision, present=None)`。
+   形は $(M,J,k)$、$(M,J,k,k)$（または項目で共通の $(M,k,k)$）、残す事前分布は $(J,k)$ / $(k,k)$。`present` $(M,J)$ は
+   各時期がどの項目を較正したかを示す。返すのは
+
+   $$\boldsymbol\Lambda_{c,j}=\sum_{m\ni j}(\boldsymbol\Lambda_{mj}-\boldsymbol\Omega_{mj})+\boldsymbol\Omega_{*j},\qquad
+   \boldsymbol\mu_{c,j}=\boldsymbol\Lambda_{c,j}^{-1}\Big(\sum_{m\ni j}(\boldsymbol\Lambda_{mj}\boldsymbol\mu_{mj}-
+   \boldsymbol\Omega_{mj}\mathbf m_{mj})+\boldsymbol\Omega_{*j}\mathbf m_{*j}\Big)$$
+
+   で、$\boldsymbol\Lambda_{c,j}$ が正定値でなければ（モンテカルロ誤差や非ガウスの事後分布で起こりうる）
+   `SpecificationError`。段階 2 の固定の事前分布は $\boldsymbol\Omega_{mj}=\boldsymbol\Omega_{*j}=\boldsymbol\Omega$、
+   $\mathbf m_{mj}=\mathbf m_{*j}=\mathbf m$ の場合で、$\boldsymbol\Lambda_c=\sum\boldsymbol\Lambda_m-(M-1)\boldsymbol\Omega$。
+   段階 3 は $\boldsymbol\Omega_{mj}=\boldsymbol\Sigma_m^{-1}$、$\mathbf m_{mj}=\mathbf B_m^\top\mathbf x_j$（基準の尺度での時期 $m$ の
+   母集団）と $\boldsymbol\Omega_*=\boldsymbol\Omega^*$、$\mathbf m_{*j}=\mathbf m^*_j$ を渡す。項目 8 の係数の結合は同じ関数で
+   $J=1$、$k=2p$。`consensus_population(periods, *, scales=None, shifts=None, coefficient_sd=None,
+   population="items", n_iter=4000, seed=0)` が、時期ごとのドロー（項目と母集団のドロー、リンクの定数）から
+   $(\boldsymbol\beta^*,\boldsymbol\Sigma^*)$ と項目の合意まで、項目 7–9 と 13 をつなぐ。項目の座標は、時期の事前分布が
+   ガウスになる座標でなければならない（ここでは $(\log a,b)$）。段階 2 の独立な固定の事前分布は、$a$ の切断を除けば
+   $(a,d)$ でガウスで、その選択は段階 2 のもの。
+10. **論文が決めていない選択（決定）。**
+    - *$\mathbf B$、$\boldsymbol\Sigma$ のリンク:* 項目 7。$(\log a,b)$ で厳密。
+    - *$\tau$:* 時期の推定そのものの超事前分布を各リンクで変換したもの（項目 8）。調整しない。
+    - *ドローからのモーメント:* リンクしたドローの標本平均と標本共分散（`ddof=1`）、精度は共分散の逆行列。$k$ 次元の
+      ベクトルには最低 $10k$ 個のドロー（足りなければ `SpecificationError`）。少数のドローからの標本共分散の逆行列は
+      $(n-1)/(n-k-2)$ 倍だけ上に偏る（Wishart）ため。縮小推定はしない。
+    - *時期ごとの母集団のプラグイン:* $\mathbf m_{mj}$ はリンクした $\mathbf B$ の事後平均から、$\boldsymbol\Omega_m$ は
+      リンクした $\boldsymbol\Sigma$ の対数 Cholesky 平均から。その不確かさは論文と同じく無視する。
+    - *Fréchet 平均の重み:* 論文どおり、各時期が較正した項目数。
+    - *座標の順序:* 項目も $\mathbf B$ の列も $(\log a,b)$。$\operatorname{vec}$ は列を積む（$\log a$ の係数が先）。
+    - *時期が共有する共通項目:* 母集団では各項目を 1 回（項目 13）。論文の時期ごとの結合ではない。論文のものは
+      `population="periods"` で使える。
+11. **(b)–(d) の検証（V101 d–g）。**
+    - (d) NumPy での代数: `link_population` は、リンクした項目パラメータの回帰に等しい（$\boldsymbol\Xi^*$ を $\mathbf X$ に
+      最小二乗で回帰したものが、リンクした最小二乗の $\mathbf B$ に等しく、リンクした標本共分散が $\mathbf D\mathbf S\mathbf D$
+      に等しい）ことを $10^{-12}$ で。リンクのあとに逆リンクで入力に戻る。
+    - (e) `log_cholesky_mean` を、重みつき対数 Cholesky Fréchet 汎関数の直接の数値最小化と比べる（$10^{-8}$）。不変性
+      （同じ行列なら自身、可換な対角行列なら対角の重みつき幾何平均）。
+    - (f) `combine_gaussian` を、ガウス密度の積の直接計算と比べる（厳密なガウス: 分散既知の共役正規モデルの厳密な
+      事後分布を結合すると、プールした事後分布に $10^{-12}$ で一致する）。固定の事前分布の場合。
+    - (g) *シミュレーション:* 1 つのバンク、共通項目を共有する $M=3$ 時期。それぞれ階層サンプラーで別々に推定し、
+      `consensus_population` で結合し、全回答をまとめた階層モデル 1 回の推定と比べる（プールした推定が、合意が近似する
+      目標）。時期は、受検者の事後平均からプールした尺度にリンクする（項目 13）。$\boldsymbol\beta^*$、
+      $\boldsymbol\Sigma^*$、項目の平均の差をプールした事後 SD の単位で、事後 SD の比とともに記録する。
+      `population="items"` はプールした推定に一致し、論文の結合は共通項目があると過信を示すこと（項目 13）。
+12. **未決。** `item_covariates=` での HMC と拡大の項目ステップ。複数群と複数因子。座標ごとに別のデザイン。項目 4.5 の
+    拡張した群移動。合意でのリンクとプラグインした母集団の不確かさ。多値と 3PL のモデル。`consensus_population` を
+    段階 2 のドローごとのリンクにつなぐこと（§47）。項目 9 の項目のステップはプラグインした時期の母集団を引くので、
+    その不確かさと、共有する項目が各時期の母集団へ縮むことは伝わらない（項目 13）。
+13. **母集団では各項目を 1 回（項目 11 g のシミュレーションで見つけた）。**
+    - *二重計上。* 時期 $m$ の $\mathbf B$ の事後分布は、その時期が較正した項目から情報を得る。$M$ 時期すべてで較正した
+      共通項目は $M$ 個の事後分布すべてに情報を与え、項目 8 の結合はそれらを掛けるので、その共通項目の $\mathbf B$ に
+      ついての情報が $M$ 回数えられる。積を正しくする「母集団のもとで時期は独立」という仮定は、項目の集合が重ならない
+      ときだけ成り立つ。測った値（項目 11 g。40 項目、共通 10 と時期ごとに固有の 10、各 800 人、プロビット）: 係数の
+      事後 SD はプールした推定の 0.83–0.95（過信）、平均はプールした SD で最大 0.71 離れた。項目の集合が重ならない
+      とき（共通項目なし、ほかは同じ）は結合は正しい: 比 1.02–1.08、平均は 0.30 SD 以内。
+    - *方法（`population="items"`、既定）。* 項目ごとに、それを較正した時期について足し合わせた、事前分布を除いた尤度の
+      正準形の要約 $\mathbf K_j=\sum_{m\ni j}(\boldsymbol\Lambda_{mj}-\boldsymbol\Omega_m)$、
+      $\mathbf h_j=\sum_{m\ni j}(\boldsymbol\Lambda_{mj}\boldsymbol\mu_{mj}-\boldsymbol\Omega_m\mathbf m_{mj})$（プラグインした
+      時期の母集団での項目 9 の時期ごとの項）を、正規–正規の階層モデル
+      $\exp(\mathbf h_j^\top\boldsymbol\xi_j-\tfrac12\boldsymbol\xi_j^\top\mathbf K_j\boldsymbol\xi_j)$、
+      $\boldsymbol\xi_j\sim N(\mathbf B^\top\mathbf x_j,\boldsymbol\Sigma)$ に、項目 2 の超事前分布を 1 回だけつけて入れる。
+      `population_from_items` が $(\boldsymbol\xi,\mathbf B,\boldsymbol\Sigma)$ を NumPy のギブスで引く（$\boldsymbol\xi_j$ は
+      ガウス、$\mathbf B$ と $\boldsymbol\Sigma$ は項目 4 と同じ。保存 4,000、その 4 分の 1 を捨てる。シード 0）。
+      $\boldsymbol\beta^*$ とその精度は $\operatorname{vec}\mathbf B$ のドローの平均と標本共分散の逆、$\boldsymbol\Sigma^*$ は
+      $\boldsymbol\Sigma$ のドローの対数 Cholesky 平均。各項目は 1 回しか入らないので重みは要らない。超事前分布は最初の
+      時期のもの（`coefficient_sd=` で $\tau^{-1/2}$ を上書き）。項目 9 と同じ近似（項目ごとのガウス尤度）の 2 段目で、
+      $\mathbf K_j$ が正定値でなければ `SpecificationError`。
+    - *測った値*（同じシミュレーション）: 係数はプールした SD で 0.03 以内、SD の比 0.96–1.01。$\boldsymbol\Sigma^*$ の
+      SD はプールしたものの 0.996 と 1.001。項目は 0.19 SD（$\log a$）と 0.10（$b$）以内、SD の比 0.95–1.18。重ならない
+      集合: 係数 0.03 以内、SD の比 0.95–1.01、項目 0.13 以内。
+    - *プラグインと予測の時期の事前分布。* プラグインのかわりに各時期の予測事前分布（$\mathbf B_m$ の不確かさを加えた
+      時期の母集団）を引くことも試したが、両方のデザインでわずかに悪かったので採らない。
+    - *比較でのリンク。* 各推定は自分の受検者で尺度を固定する（$\theta\sim N(0,1)$）ので、時期の尺度はプールした尺度と
+      標本誤差だけずれる（ここでは $A_m$ 0.98–1.02、$B_m$ 最大 0.045）。恒等リンクはこれを無視し、そのずれは測りたい
+      効果より大きかった。10 個の共通項目からの平均–標準偏差リンクはさらにノイズが大きかった。そこでテストは、両方の
+      推定での受検者（同じ人）の事後平均から各時期をプールした尺度にリンクし、結合だけを取り出す。実際にはリンクは
+      段階 2 から来て、その不確かさは未決（項目 12）。
+
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
@@ -7573,6 +7806,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Jewsbury, P. A., Nydick, S. W., Liao, M., & Chen, S. (2026). Bayesian consensus calibration of continuously evolving IRT item banks. arXiv:2609.13590.
 - Joe, H. (2006). Generating random correlation matrices based on partial correlations. *Journal of Multivariate Analysis*, 97(10), 2177–2189.
 - Kuhn, H. W. (1955). The Hungarian method for the assignment problem. *Naval Research Logistics Quarterly*, 2(1–2), 83–97.
+- Lin, Z. (2019). Riemannian geometry of symmetric positive definite matrices via Cholesky decomposition. *SIAM Journal on Matrix Analysis and Applications*, 40(4), 1353–1370.
 - Liu, X., & Daniels, M. J. (2006). A new algorithm for simulating a correlation matrix based on parameter expansion and reparameterization. *Journal of Computational and Graphical Statistics*, 15(4), 897–914.
 - Lewandowski, D., Kurowicka, D., & Joe, H. (2009). Generating random correlation matrices based on vines and extended onion method. *Journal of Multivariate Analysis*, 100(9), 1989–2001.
 - Lopes, H. F., & West, M. (2004). Bayesian model assessment in factor analysis. *Statistica Sinica*, 14(1), 41–67.
