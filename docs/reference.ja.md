@@ -2062,7 +2062,8 @@ print(projected.score(data_bf).head().round(3))
 ```text
 link(source, target, *, items=None, method="stocking_lord", symmetric=False,
      transformation="diagonal", nodes=None, weights=None, source_group=None,
-     target_group=None, tol=1e-10, max_iter=200) -> LinkResult
+     target_group=None, tol=1e-10, max_iter=200, loss="squared", power=1.0,
+     smoothing=1e-3, huber_scale=0.03) -> LinkResult
 ```
 
 別々に推定した `source`（新フォーム）尺度を、共通項目を通じて `target`（基準フォーム）尺度へ結ぶ
@@ -2088,6 +2089,10 @@ $\boldsymbol\theta^* = \mathbf A\boldsymbol\theta + \boldsymbol\beta$ で結び�
 | `source_group`, `target_group` | str, 任意 | 多母集団 `FitResult` から結ぶ群を選ぶための群名 |
 | `tol` | float | $\|\nabla F(A, B)\|_\infty$ の収束許容誤差（既定 `1e-10`） |
 | `max_iter` | int | Newton 最大反復回数（既定 `200`） |
+| `loss` | `"squared"` / `"power"` / `"pseudo_huber"` | Haebara 規準の、各カテゴリ曲線の差 $d$ にかける損失（[ロバストな Haebara リンキング](guide.ja.md#ロバストな-haebara-リンキング)）。`"squared"`（既定）は $d^2$、`"power"` は $(d^2+\varepsilon)^{p/2}$、`"pseudo_huber"` は $2\delta^2(\sqrt{1+(d/\delta)^2}-1)$。ロバストな損失は `method="haebara"` と 1 因子のときだけ |
+| `power` | float | `loss="power"` の $p\in(0,2]$（既定 `1.0`） |
+| `smoothing` | float | `loss="power"` の $\varepsilon>0$（既定 `1e-3`） |
+| `huber_scale` | float | `loss="pseudo_huber"` の $\delta>0$（既定 `0.03`） |
 
 **戻り値**: [`LinkResult`](#linkresult)
 
@@ -2126,6 +2131,8 @@ print(linked.transform_theta(np.array([-1.0, 0.0, 1.0])))
 | `converged` | bool | `grad_norm <= tol` を満たしたか |
 | `n_iter` | int | 実行した Newton 反復回数 |
 | `grad_norm` | float | `(A, B)` での $\|\nabla F(A, B)\|_\infty$ |
+| `loss` | `"squared"` / `"power"` / `"pseudo_huber"` | Haebara 規準の損失（ほかの方法では `"squared"`） |
+| `loss_parameters` | dict | `{"power": p, "smoothing": eps}` または `{"huber_scale": delta}`。`"squared"` では空 |
 | `common_items` | tuple[str, ...] | 共通項目として使用した `source` 側の項目名 |
 | `item_constants` | DataFrame / None | `method="precision_weighted"` のときだけ。位置の推定値ごとに 1 行（2 値の項目は 1 行、段階反応・GPCM の項目はカテゴリ境界・ステップごとに 1 行）で、`item`・`location`（$k$）、項目の定数 `u` と位置の `v`、その標準誤差 `u_se`・`v_se`、精度による重みの割合 `u_weight`・`v_weight`。`v_weight` は行について、`u_weight` は項目について和が 1（`u` の列は項目の行で繰り返される）。相関の強い項目の中では `v_weight` が負になりうる。ほかの方法と `inverse()` のあとは `None` |
 | `items` | DataFrame | `source` の全項目を基準尺度へ変換した表（`item`, `model`, `common`、内部の傾き–切片パラメタと表示用 IRT 閾値 `b` / `bk`）。そのまま `Model.fix_from()` に渡せる |
@@ -2261,7 +2268,7 @@ $-d_{K-1}/((K-1)a)$。統計量が `threshold` を超える項目にフラグを
 |---|---|---|
 | `source`, `target` | `FitResult` | `source`（新）と `target`（基準）の尺度の 1 次元の推定結果 |
 | `items` | iterable[str] / Mapping[str, str]、省略可 | 共通項目。`link()` と同じ |
-| `method`, `symmetric` | | リンキングの規準。`link()` に渡す |
+| `method`, `symmetric` | | リンキングの方法。`link()` に渡す。`"stocking_lord"`（既定）、`"haebara"`、`"precision_weighted"`（標準誤差のある推定が要る。`symmetric` は使えない） |
 | `statistic` | `"robust_z"` / `"displacement"` / `"rmsd"` | 点検の統計量: $\max(\lvert z_a\rvert, \lvert z_b\rvert)$（既定）、$\lvert b^* - b^{\mathrm{tgt}}\rvert$、期待得点の RMSD |
 | `threshold` | float、省略可 | 統計量がこれを超えるとフラグ（既定 1.645、0.3、0.1） |
 | `purify` | bool | フラグの立った項目を外してリンクし直す（既定 `True`）。`False` は報告のみ |
