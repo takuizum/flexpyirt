@@ -7,6 +7,7 @@
   "test_bootstrap": 564.1,
   "test_classification": 248.9,
   "test_cold_start": 72.9,
+  "test_consensus": 352.0,
   "test_copula_combinations": 4000.0,
   "test_copula_combinations_bifactor": 2400.0,
   "test_copula_combinations_factors": 3000.0,
