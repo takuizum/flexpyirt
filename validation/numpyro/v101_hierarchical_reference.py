@@ -1,4 +1,4 @@
-r"""V100b reference: posterior of a hierarchical logistic 2PL by NUTS in NumPyro (DESIGN.md §49).
+r"""V101b reference: posterior of a hierarchical logistic 2PL by NUTS in NumPyro (DESIGN.md §49).
 
 The model and priors are those of ``flexpyirt.experimental.gibbs_logistic_2pl(...,
 item_covariates=)`` with the default ``GibbsPriors``, written directly:

@@ -414,8 +414,9 @@ Each item is checked when its comparison passes the nightly CI.
   anchors' SDs are 15–25% too small, DESIGN §47.20).
 - [ ] Open (DESIGN §47.10, §47.18): robust `link_multiple()` with free common item parameters
   (sirt's form), several factors, anchor weights; for consensus calibration Rasch, 3PL and graded
-  periods, multiple-group results, links through an intermediate period, paired-draw links and
-  $(\log a, d)$ moments; the population layer is stage 3 (§49).
+  periods, multiple-group results, links through an intermediate period, paired-draw links,
+  $(\log a, d)$ moments, and passing stage 2's per-draw links to stage 3's `consensus_population`
+  (§49.12).
 
 ## Gibbs sampling (experimental; DESIGN §43)
 In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.

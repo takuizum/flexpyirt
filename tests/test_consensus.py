@@ -8,6 +8,7 @@ draws, exact recovery of known constants, the probit criterion against NumPy, an
 
 from __future__ import annotations
 
+import dataclasses
 import warnings
 from functools import cache
 from typing import Any
@@ -497,6 +498,9 @@ def test_warns_experimental_and_validates() -> None:
     rasch.settings["model"] = "rasch"
     with pytest.raises(SpecificationError, match="2PL"):
         _quiet(results={"p1": rasch, "p2": good["p2"]})
+    hierarchical = dataclasses.replace(_fake_result(names, ref), coefficients=np.zeros((4, 1, 2)))
+    with pytest.raises(SpecificationError, match="consensus_population"):
+        _quiet(results={"p1": hierarchical, "p2": good["p2"]})
 
 
 def test_unconverged_links_warn() -> None:

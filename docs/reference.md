@@ -2226,7 +2226,8 @@ print(projected.score(data_bf).head().round(3))
 ```text
 link(source, target, *, items=None, method="stocking_lord", symmetric=False,
      transformation="diagonal", nodes=None, weights=None, source_group=None,
-     target_group=None, tol=1e-10, max_iter=200) -> LinkResult
+     target_group=None, tol=1e-10, max_iter=200, loss="squared", power=1.0,
+     smoothing=1e-3, huber_scale=0.03) -> LinkResult
 ```
 
 Link a separately calibrated `source` (new) scale onto `target` (base) via common
@@ -2255,6 +2256,10 @@ calibrations (the joint covariance is used when one multiple-group fit is both `
 | `source_group`, `target_group` | str, optional | Group name when `source` or `target` is a multiple-group `FitResult` |
 | `tol` | float | Convergence tolerance on $\|\nabla F(A, B)\|_\infty$ (default `1e-10`) |
 | `max_iter` | int | Maximum Newton iterations (default `200`) |
+| `loss` | `"squared"` / `"power"` / `"pseudo_huber"` | Loss applied to each category-curve difference $d$ of the Haebara criterion ([robust Haebara linking](guide.md#robust-haebara-linking)). `"squared"` (default) is $d^2$; `"power"` is $(d^2+\varepsilon)^{p/2}$; `"pseudo_huber"` is $2\delta^2(\sqrt{1+(d/\delta)^2}-1)$. A robust loss needs `method="haebara"` and one factor |
+| `power` | float | $p\in(0,2]$ of `loss="power"` (default `1.0`) |
+| `smoothing` | float | $\varepsilon>0$ of `loss="power"` (default `1e-3`) |
+| `huber_scale` | float | $\delta>0$ of `loss="pseudo_huber"` (default `0.03`) |
 
 **Returns**: [`LinkResult`](#linkresult)
 
@@ -2295,6 +2300,8 @@ Returned by `link()`, `link_chain()`, `LinkResult.inverse()` and (in `MultipleLi
 | `converged` | bool | Whether `grad_norm <= tol` was met |
 | `n_iter` | int | Number of Newton iterations taken |
 | `grad_norm` | float | $\|\nabla F(A, B)\|_\infty$ at `(A, B)` |
+| `loss` | `"squared"` / `"power"` / `"pseudo_huber"` | Loss of the Haebara criterion (`"squared"` for every other method) |
+| `loss_parameters` | dict | `{"power": p, "smoothing": eps}` or `{"huber_scale": delta}`; empty for `"squared"` |
 | `common_items` | tuple[str, ...] | Source item names used as common items |
 | `item_constants` | DataFrame / None | For `method="precision_weighted"` only: one row per location estimate (one per dichotomous item, one per category boundary or step of a graded or GPCM item), with `item`, `location` ($k$), the item's constant `u` and the location's `v`, their standard errors `u_se` and `v_se`, and the shares `u_weight` and `v_weight` of the precision weights. `v_weight` sums to 1 over the rows and `u_weight` over the items (the `u` columns repeat on an item's rows); a `v_weight` can be negative within a strongly correlated item. `None` for the other methods and after `inverse()` |
 | `items` | DataFrame | All source items transformed onto the target scale (`item`, `model`, `common`, internal slope–intercept parameters and display IRT thresholds `b` / `bk`); directly usable with `Model.fix_from()` |
@@ -2376,7 +2383,7 @@ standard errors) and a free slope and intercept for every common item, so Rasch 
 slope are refused; `"likelihood"` also needs the covariance matrix of the common-item parameters to
 be positive definite (it is not with equality constraints between common items; use
 `"independent_likelihood"` then). Asymptotes of 3PL and 4PL items are integrated out, and
-`nodes` / `weights` are not used. `criterion` is the minimized weighted residual sum of squares.
+`nodes` / `weights` are refused. `criterion` is the minimized weighted residual sum of squares.
 The standard errors hold the weight matrix fixed, which is exact to first order when the common
 items have the same parameters in every form (the `obsinf = FALSE` option of
 `equateMultiple::multiec()`, against which both methods are validated); in small samples they can
@@ -2450,7 +2457,7 @@ a base-R recomputation on mirt calibrations (2PL; mixed 2PL + GRM + GPCM).
 |---|---|---|
 | `source`, `target` | `FitResult` | Unidimensional fits on the source (new) and target (base) scales |
 | `items` | iterable[str] / Mapping[str, str], optional | Common items, as in `link()` |
-| `method`, `symmetric` | | Linking criterion, passed to `link()` |
+| `method`, `symmetric` | | Linking method, passed to `link()`: `"stocking_lord"` (default), `"haebara"` or `"precision_weighted"` (needs fits with standard errors; `symmetric` does not apply) |
 | `statistic` | `"robust_z"` / `"displacement"` / `"rmsd"` | Screening statistic: $\max(\lvert z_a\rvert, \lvert z_b\rvert)$ (default), $\lvert b^* - b^{\mathrm{tgt}}\rvert$, or the expected-score RMSD |
 | `threshold` | float, optional | Flag when the statistic exceeds it (default 1.645, 0.3 or 0.1) |
 | `purify` | bool | Remove flagged items and relink (default `True`); `False` only reports |

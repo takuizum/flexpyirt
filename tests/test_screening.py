@@ -269,3 +269,18 @@ def test_invalid_arguments_raise() -> None:
         stack_screening_tables({})
     with pytest.raises(SpecificationError, match="CommonItemScreeningResult"):
         stack_screening_tables({"x": object()})  # type: ignore[dict-item]
+
+
+def test_precision_weighted_screening_removes_a_drifted_item() -> None:
+    from tests.test_m5_linking import _simulate
+
+    names = [f"i{j:02d}" for j in range(N_ITEMS)]
+    rng = np.random.default_rng(5)
+    params = {n: np.array([rng.uniform(0.8, 2.0), rng.normal()]) for n in names}
+    model = Model.uniform(TwoPL(), items=names)
+    target = fit(model, _simulate(model, params, 1500, seed=1))
+    drifted = {n: v + np.array([0.0, 1.5]) if n == "i03" else v for n, v in params.items()}
+    source = fit(model, _simulate(model, drifted, 1500, seed=2, mean=0.5, sd=1.2))
+    res = screen_common_items(source, target, method="precision_weighted", statistic="displacement")
+    assert res.link.method == "precision_weighted"
+    assert res.removed_items == ("i03",)
