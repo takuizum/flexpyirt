@@ -69,6 +69,10 @@ A milestone is complete when all of its acceptance criteria are met. Milestones 
   SEs in #206 (DESIGN §35.15; checked by central differences, no R reference); multidimensional
   `link_multiple()` (diagonal, orthogonal, oblique; Haebara and Stocking–Lord) in #206 (DESIGN
   §35.16; V94). Multidimensional observed-score `irt_equate()` is designed (§35.17) and open.
+- [ ] Precision-weighted linking (#315; `link(method="precision_weighted")`, dichotomous, graded
+  and GPCM common items, unidimensional; DESIGN §48; V99 against the paper's example and base R
+  on the V20 mirt calibrations, including GRM, GPCM and mixed 2PL + GPCM). Checked when the
+  nightly CI passes. Nominal and multidimensional items and `link_multiple()` are not done.
 - [x] Item fit: S-X2 (`FitResult.item_fit()`, unidimensional, per group for multiple groups; validated in V15).
 - [x] DIF: multiple-group likelihood-ratio tests (`FitResult.dif()`, schemes `add` / `drop`,
   Holm / BH adjustment; validated in V17).

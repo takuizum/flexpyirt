@@ -470,6 +470,40 @@ the delta method applied to the condition that the criterion's gradient is zero 
 2001), propagating the sampling error of both calibrations. A linking is only as good as its
 common items: check them for DIF across the two forms first.
 
+**Precision-weighted linking** (van der Linden & Barrett, 2016; Barrett & van der Linden, 2019)
+is a moment method that does use the sampling error. For dichotomous items, every common item
+identifies both constants on its own: $u_j=a_j^{\text{src}}/a_j^{\text{tgt}}$ and
+$v_j=b_j^{\text{tgt}}-u_jb_j^{\text{src}}$. The estimate averages them with weights equal to
+their precisions:
+$$\hat A=\frac{\sum_j\hat u_j/\hat\sigma_{u_j}^2}{\sum_j1/\hat\sigma_{u_j}^2},\qquad
+\hat B=\frac{\sum_j\hat v_j/\hat\sigma_{v_j}^2}{\sum_j1/\hat\sigma_{v_j}^2},$$
+with $\hat\sigma_{u_j}$ and $\hat\sigma_{v_j}$ from the delta method on the two calibrations'
+covariance matrices.
+
+- Mean/mean averages the slopes before taking their ratio. Precision weighting instead lets the
+  precisely estimated items dominate.
+- If the item estimates were independent, the precisions would add:
+  $\operatorname{SE}(\hat A)=(\sum_j1/\hat\sigma_{u_j}^2)^{-1/2}$. Then each additional common
+  item could only reduce the standard error, and the item precisions would show how much each
+  anchor is worth.
+- Within one calibration the item estimates are correlated, so flexpyirt computes the standard
+  errors from the full covariance matrix and holds the weights fixed. This is exact to first
+  order.
+
+The papers derive the method for dichotomous items. flexpyirt extends it to graded and
+generalized partial credit items by the same principle: every parameter that carries the scale
+gives one estimate. The slope gives $u_j$; each location $b_{jk}$ (a category boundary of the
+graded model, a step difficulty of the GPCM) transforms as $b^*=Ab+B$ and gives
+$v_{jk}=b_{jk}^{\text{tgt}}-u_jb_{jk}^{\text{src}}$. The $v_{jk}$ of one item are correlated, so
+they are combined by generalized least squares within the item,
+$$\hat B=\frac{\sum_j\mathbf w_j^\top\hat{\mathbf v}_j}{\sum_j\mathbf 1^\top\mathbf w_j},\qquad
+\mathbf w_j=\hat\Sigma_j^{-1}\mathbf 1,$$
+with $\hat\Sigma_j$ the delta-method covariance of the item's $\hat{\mathbf v}_j$. An item then
+counts with $\mathbf 1^\top\hat\Sigma_j^{-1}\mathbf 1$, the precision of its own best linear
+estimate of $B$, whatever its number of categories, and a dichotomous item gives the paper's
+weight $1/\hat\sigma_{v_j}^2$. Weighting each $v_{jk}$ by its own variance would instead count
+an item with many correlated thresholds as several independent anchors.
+
 **Multidimensional models.** With $D$ factors the scales differ by
 $\boldsymbol\theta^*=\mathbf A\boldsymbol\theta+\boldsymbol\beta$, under which
 $\mathbf a^*=\mathbf A^{-\top}\mathbf a$ and $d^*=d-\mathbf a^{*\top}\boldsymbol\beta$ (Oshima, Davey &
@@ -720,6 +754,7 @@ Guide: [section 16](guide.md#16-polychoric-correlations), [section 17](guide.md#
 - Asparouhov, T. (2005). Sampling weights in latent variable modeling. *Structural Equation Modeling*, 12(3), 411–434.
 - Auerswald, M., & Moshagen, M. (2019). How to determine the number of factors to retain in exploratory factor analysis: A comparison of extraction methods under realistic conditions. *Psychological Methods*, 24(4), 468–491.
 - Baker, F. B., & Kim, S.-H. (2004). *Item Response Theory: Parameter Estimation Techniques* (2nd ed.). Marcel Dekker.
+- Barrett, M. D., & van der Linden, W. J. (2019). Estimating linking functions for response model parameters. *Journal of Educational and Behavioral Statistics*, 44(2), 180–209.
 - Battauz, M. (2013). IRT test equating in complex linkage plans. *Psychometrika*, 78(3), 464–480.
 - Binder, D. A. (1983). On the variances of asymptotically normal estimators from complex surveys. *International Statistical Review*, 51(3), 279–292.
 - Birnbaum, A. (1968). Some latent trait models and their use in inferring an examinee's ability. In F. M. Lord & M. R. Novick, *Statistical Theories of Mental Test Scores*. Addison-Wesley.
@@ -807,6 +842,7 @@ Guide: [section 16](guide.md#16-polychoric-correlations), [section 17](guide.md#
 - Thissen, D., Cai, L., & Bock, R. D. (2010). The nominal categories item response model. In M. L. Nering & R. Ostini (Eds.), *Handbook of Polytomous Item Response Theory Models* (pp. 43–75). Routledge.
 - Thissen, D., Pommerich, M., Billeaud, K., & Williams, V. S. L. (1995). Item response theory for scores on tests including polytomous items with ordered responses. *Applied Psychological Measurement*, 19(1), 39–49.
 - Tollenaar, N., & Mooijaart, A. (2003). Type I errors and power of the parametric bootstrap goodness-of-fit test: Full and limited information. *British Journal of Mathematical and Statistical Psychology*, 56(2), 271–288.
+- van der Linden, W. J., & Barrett, M. D. (2016). Linking item response model parameters. *Psychometrika*, 81(3), 650–673.
 - Varadhan, R., & Roland, C. (2008). Simple and globally convergent methods for accelerating the convergence of any EM algorithm. *Scandinavian Journal of Statistics*, 35, 335–353.
 - Velicer, W. F. (1976). Determining the number of components from the matrix of partial correlations. *Psychometrika*, 41(3), 321–327.
 - Velicer, W. F., Eaton, C. A., & Fava, J. L. (2000). Construct explication through factor or component analysis: A review and evaluation of alternative procedures for determining the number of factors or components. In R. D. Goffin & E. Helmes (Eds.), *Problems and Solutions in Human Assessment* (pp. 41–71). Kluwer.
