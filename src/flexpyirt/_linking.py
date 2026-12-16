@@ -9,6 +9,7 @@ differentiation.
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal
@@ -30,6 +31,7 @@ from flexpyirt.items import (
 )
 
 __all__ = [
+    "LinkLoss",
     "LinkMethod",
     "LinkTransformation",
     "LinkingFamily",
@@ -45,6 +47,7 @@ __all__ = [
     "linking_constants",
     "linking_criterion",
     "linking_jacobians",
+    "linking_loss",
     "linking_vcov",
     "moment_constants",
     "multidim_linking_criterion",
@@ -72,6 +75,7 @@ __all__ = [
 ]
 
 LinkMethod = Literal["haebara", "stocking_lord"]
+LinkLoss = Literal["squared", "power", "pseudo_huber"]
 LinkTransformation = Literal["diagonal", "orthogonal", "oblique"]
 MultipleLinkMethod = Literal[
     "haebara",
@@ -220,6 +224,44 @@ def _family_probs(kernel: ItemKernel, xi: Array, nodes: Array) -> Array:
     return jax.vmap(lambda p: jnp.exp(kernel.log_prob(nodes, p)))(xi)
 
 
+def linking_loss(diff: Array, loss: LinkLoss, loss_params: Array | None) -> Array:
+    r"""Elementwise loss :math:`\rho(d)` of a category-curve difference (DESIGN.md §47.2).
+
+    - ``"squared"``: :math:`\rho(d)=d^2` (Haebara, 1980).
+    - ``"power"``: :math:`\rho(d)=(d^2+\varepsilon)^{p/2}`, the smooth form of :math:`|d|^p`
+      (He, Cui & Osterlind, 2015; Robitzsch, 2020), with ``loss_params = [p, eps]``.
+    - ``"pseudo_huber"``: :math:`\rho(d)=2\delta^2\big(\sqrt{1+(d/\delta)^2}-1\big)
+      =2d^2/\big(\sqrt{1+(d/\delta)^2}+1\big)` (Huber, 1964; Charbonnier et al., 1997), with
+      ``loss_params = [delta, 0]``. The second form has no cancellation, and
+      :math:`\rho(d)\to d^2` as :math:`\delta\to\infty`.
+
+    Parameters
+    ----------
+    diff : Array
+        Differences :math:`d`.
+    loss : {"squared", "power", "pseudo_huber"}
+        Static loss selector.
+    loss_params : Array, shape (2,), or None
+        Traced loss parameters (ignored for ``"squared"``).
+
+    Returns
+    -------
+    Array
+        :math:`\rho(d)`, the shape of ``diff``.
+    """
+    if loss == "squared":
+        return diff**2
+    if loss_params is None:
+        raise SpecificationError(f"loss={loss!r} needs loss parameters.")
+    if loss == "power":
+        power, smoothing = loss_params[0], loss_params[1]
+        return (diff**2 + smoothing) ** (0.5 * power)
+    if loss == "pseudo_huber":
+        scale = loss_params[0]
+        return 2.0 * diff**2 / (jnp.sqrt(1.0 + (diff / scale) ** 2) + 1.0)
+    raise SpecificationError(f"Unknown loss={loss!r}.")
+
+
 def _haebara_direction(
     families: tuple[LinkingFamily, ...],
     xi_fixed_list: tuple[Array, ...],
@@ -227,18 +269,23 @@ def _haebara_direction(
     nodes: Array,
     moved_nodes: Array,
     weights: Array,
+    loss: LinkLoss = "squared",
+    loss_params: Array | None = None,
 ) -> Array:
-    r"""Single-direction Haebara squared category-curve difference summed over families.
+    r"""Single-direction Haebara category-curve criterion summed over families.
 
     .. math::
         \sum_{q=1}^{Q} w_q \sum_{j\in\mathcal{C}} \sum_{k=0}^{K_j-1}
-        \Big(P_{jk}^{\text{fixed}}(\theta_q) - P_{jk}^{\text{moved}}(\tilde\theta_q)\Big)^2.
+        \rho\Big(P_{jk}^{\text{fixed}}(\theta_q) - P_{jk}^{\text{moved}}(\tilde\theta_q)\Big),
+
+    with :math:`\rho(d)=d^2` unless a robust ``loss`` is given (:func:`linking_loss`; DESIGN.md
+    §47).
     """
     total_q = jnp.zeros_like(weights)
     for fam, xi_fixed, xi_moved in zip(families, xi_fixed_list, xi_moved_list, strict=True):
         p_fixed = _family_probs(fam.kernel, xi_fixed, nodes)
         p_moved = _family_probs(fam.kernel, xi_moved, moved_nodes)
-        total_q = total_q + jnp.sum((p_fixed - p_moved) ** 2, axis=(0, 2))
+        total_q = total_q + jnp.sum(linking_loss(p_fixed - p_moved, loss, loss_params), axis=(0, 2))
     return jnp.sum(weights * total_q)
 
 
@@ -278,6 +325,8 @@ def linking_criterion(
     *,
     method: LinkMethod,
     symmetric: bool,
+    loss: LinkLoss = "squared",
+    loss_params: Array | None = None,
 ) -> Array:
     r"""Evaluate the Haebara or Stocking–Lord linking criterion at :math:`(A, B)`.
 
@@ -310,6 +359,10 @@ def linking_criterion(
       criterion evaluated on ``prob.src_nodes`` with weights ``prob.src_weights`` comparing source
       curves at :math:`\theta_q^{(s)}` against target curves at :math:`A\theta_q^{(s)} + B`.
 
+    - **Robust Haebara** (``loss`` other than ``"squared"``; DESIGN.md §47): each squared
+      category-curve difference becomes :math:`\rho(d)` of :func:`linking_loss`, in both
+      directions. Only ``method="haebara"`` takes a robust loss.
+
     Returns ``NaN`` when :math:`A \le 0` (double-``where`` guarded so derivatives at :math:`A > 0`
     are finite and NaN-free).
 
@@ -325,12 +378,18 @@ def linking_criterion(
         Static criterion selector.
     symmetric : bool
         Static flag for the symmetric criterion.
+    loss : {"squared", "power", "pseudo_huber"}, default "squared"
+        Static loss of the Haebara criterion (:func:`linking_loss`).
+    loss_params : Array, shape (2,), optional
+        Traced loss parameters (``[p, eps]`` or ``[delta, 0]``).
 
     Returns
     -------
     Array, scalar
         Criterion value (non-negative when :math:`A > 0`, ``NaN`` otherwise).
     """
+    if loss != "squared" and method != "haebara":
+        raise SpecificationError(f"loss={loss!r} needs method='haebara'.")
     a_const, b_const = ab[0], ab[1]
     valid = a_const > 0.0
     safe_a = jnp.where(valid, a_const, 1.0)
@@ -338,7 +397,11 @@ def linking_criterion(
     xi_s_list = tuple(_expand(eta_s, fam.src_params, fam.src_free_index) for fam in prob.families)
     xi_t_list = tuple(_expand(eta_t, fam.tgt_params, fam.tgt_free_index) for fam in prob.families)
 
-    dir_fn = _haebara_direction if method == "haebara" else _stocking_lord_direction
+    dir_fn: Callable[..., Array] = (
+        functools.partial(_haebara_direction, loss=loss, loss_params=loss_params)
+        if method == "haebara"
+        else _stocking_lord_direction
+    )
 
     fwd_nodes = (prob.tgt_nodes - b_const) / safe_a
     val = dir_fn(
@@ -372,6 +435,8 @@ def solve_linking(
     symmetric: bool,
     tol: float | Array = 1e-10,
     max_iter: int | Array = 200,
+    loss: LinkLoss = "squared",
+    loss_params: Array | None = None,
 ) -> tuple[Array, Array, Array, Array, Array]:
     r"""Minimize :func:`linking_criterion` over :math:`A > 0, B \in \mathbb{R}` via Newton.
 
@@ -411,6 +476,8 @@ def solve_linking(
         decreases :math:`F`) is reported as ``converged = False``.
     max_iter : int or Array, default 200
         Maximum number of Newton iterations.
+    loss, loss_params
+        Loss of the Haebara criterion and its traced parameters (:func:`linking_criterion`).
 
     Returns
     -------
@@ -432,7 +499,16 @@ def solve_linking(
     eye2 = jnp.eye(2, dtype=dtype)
 
     def obj(ab: Array) -> Array:
-        return linking_criterion(ab, eta_s, eta_t, prob, method=method, symmetric=symmetric)
+        return linking_criterion(
+            ab,
+            eta_s,
+            eta_t,
+            prob,
+            method=method,
+            symmetric=symmetric,
+            loss=loss,
+            loss_params=loss_params,
+        )
 
     grad_fn = jax.grad(obj)
     hess_fn = jax.hessian(obj)
@@ -518,6 +594,8 @@ def linking_jacobians(
     *,
     method: LinkMethod,
     symmetric: bool,
+    loss: LinkLoss = "squared",
+    loss_params: Array | None = None,
 ) -> tuple[Array, Array, Array]:
     r"""Jacobians of :math:`(\hat A,\hat B)` with respect to the common-item parameters.
 
@@ -542,7 +620,16 @@ def linking_jacobians(
 
     def grad_c(ab: Array, es: Array, et: Array) -> Array:
         g: Array = jax.grad(
-            lambda x: linking_criterion(x, es, et, prob, method=method, symmetric=symmetric)
+            lambda x: linking_criterion(
+                x,
+                es,
+                et,
+                prob,
+                method=method,
+                symmetric=symmetric,
+                loss=loss,
+                loss_params=loss_params,
+            )
         )(ab)
         return g
 
@@ -571,6 +658,8 @@ def linking_vcov(
     method: LinkMethod,
     symmetric: bool,
     vcov_st: Array | None = None,
+    loss: LinkLoss = "squared",
+    loss_params: Array | None = None,
 ) -> tuple[Array, Array]:
     r"""Asymptotic covariance of :math:`(\hat A, \hat B)` by the delta method (Ogasawara, 2001).
 
@@ -622,6 +711,9 @@ def linking_vcov(
         Static flag for the symmetric criterion.
     vcov_st : Array, shape (m_s, m_t), optional
         Cross-covariance of ``eta_s`` and ``eta_t`` (``None`` means zero: independent forms).
+    loss, loss_params
+        Loss of the Haebara criterion and its traced parameters (:func:`linking_criterion`). For
+        a robust loss these are the standard errors of the smoothed estimator (DESIGN.md §47.6).
 
     Returns
     -------
@@ -632,7 +724,14 @@ def linking_vcov(
         ``True`` iff :math:`H_{cc}` is finite and positive definite and ``vcov`` is finite.
     """
     j_s, j_t, is_pd = linking_jacobians(
-        ab_hat, eta_s, eta_t, prob, method=method, symmetric=symmetric
+        ab_hat,
+        eta_s,
+        eta_t,
+        prob,
+        method=method,
+        symmetric=symmetric,
+        loss=loss,
+        loss_params=loss_params,
     )
     cov = j_s @ vcov_s @ j_s.T + j_t @ vcov_t @ j_t.T
     if vcov_st is not None:

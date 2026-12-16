@@ -44,7 +44,7 @@
 - [x] Davidian 曲線の潜在分布（`DavidianCurve`、単一群 1 次元、解析的標準化、Oakes/Hessian SE。V19 で照合済み）。
 - [x] 混合正規の潜在分布（`NormalMixture`、単一群 1 次元、mirt の混合のパラメタ化を解析的に標準化、Oakes/Hessian SE。V22 で照合済み）。
 - [x] 微分可能なリンキング（`link()`, `LinkResult`: Haebara / Stocking–Lord の非対称・対称版、自動微分による Ogasawara デルタ法 SE。2PL・3PL・GRM・GPCM と 2PL + GPCM 混在の共通項目について V20 で照合済み）。
-- [x] IRT 真値等化・観測得点等化と素点-尺度得点変換表（#106。`irt_equate()`, `score_distribution()`, `scale_table()`。1 次元、全項目モデル、単一群・多母集団。V51 で equateIRT・SNSequate と、mirt と equate パッケージから組み立てた参照に照合済み）。等化得点の標準誤差（`irt_equate(..., se=True)`）、リンクの連鎖（`link_chain()`）、ちょうど逆のリンク（`LinkResult.inverse()`）は #180（DESIGN §35。V63 で equateIRT と照合）。複数フォームの同時リンキング（`link_multiple()`: Haebara・Stocking–Lord・平均-平均・平均-幾何平均の多重等化係数）と `scale_table(..., link=, se=True)` の変換の標準誤差も #180（DESIGN §35。V70 で equateMultiple と照合）。多次元のリンクの `link_chain()` と `inverse()`（デルタ法の SE つき）は #206（DESIGN §35.15。中心差分で確認、R の参照なし）。多次元の `link_multiple()`（対角・直交・斜交。Haebara と Stocking–Lord）も #206（DESIGN §35.16。V94）。多次元の観測得点の `irt_equate()` は設計済み（§35.17）で未了。項目パラメタの推定値を共分散行列で重み付けする、尤度に基づく同時リンキング（`link_multiple(method="likelihood" | "independent_likelihood")`。Battauz, 2017。DESIGN §35.18。V98 で equateMultiple と照合）。
+- [x] IRT 真値等化・観測得点等化と素点-尺度得点変換表（#106。`irt_equate()`, `score_distribution()`, `scale_table()`。1 次元、全項目モデル、単一群・多母集団。V51 で equateIRT・SNSequate と、mirt と equate パッケージから組み立てた参照に照合済み）。等化得点の標準誤差（`irt_equate(..., se=True)`）、リンクの連鎖（`link_chain()`）、ちょうど逆のリンク（`LinkResult.inverse()`）は #180（DESIGN §35。V63 で equateIRT と照合）。複数フォームの同時リンキング（`link_multiple()`: Haebara・Stocking–Lord・平均-平均・平均-幾何平均の多重等化係数）と `scale_table(..., link=, se=True)` の変換の標準誤差も #180（DESIGN §35。V70 で equateMultiple と照合）。多次元のリンクの `link_chain()` と `inverse()`（デルタ法の SE つき）は #206（DESIGN §35.15。中心差分で確認、R の参照なし）。多次元の `link_multiple()`（対角・直交・斜交。Haebara と Stocking–Lord）も #206（DESIGN §35.16。V94）。多次元の観測得点の `irt_equate()` は設計済み（§35.17）で未了。項目パラメタの推定値を共分散行列で重み付けする、尤度に基づく同時リンキング（`link_multiple(method="likelihood" | "independent_likelihood")`。Battauz, 2017。DESIGN §35.18。V99 で equateMultiple と照合）。
 - [x] 項目適合度: S-X2（`FitResult.item_fit()`、1 次元、多母集団は群ごと。V15 で照合済み）。
 - [x] DIF: 多群の尤度比検定（`FitResult.dif()`、`add` / `drop` の 2 方式、Holm / BH 補正。V17 で照合済み）。
 - [x] M2 限定情報の適合度（`FitResult.m2()`、単一群 1 次元の $M_2$ / $M_2^*$、RMSEA と信頼区間、SRMSR、2 値の TLI / CFI。V18 で照合済み）。
@@ -280,6 +280,17 @@
 - [ ] 因子数と $N$ を増やしたときの MH-RM との速さの比較（DESIGN §46.9 (g)）と、§46.10 の未決事項（論文の
   スケール、SE に対する相対的な停止規則、ミニバッチに利点が残るか）。
 - [ ] SOMALA の推定結果での `bootstrap()` と `profile_ci()`（§42.9 と同じ形）。
+
+## ロバストなリンキング（DESIGN §47）
+各項目は、照合が夜間の CI で通ってからチェックする。
+- [ ] `link(..., method="haebara", loss="power" | "pseudo_huber")`: カテゴリ曲線の差にロバストな損失を掛ける
+  Haebara リンキング（He, Cui & Osterlind, 2015; Robitzsch, 2020。Jewsbury et al., 2026 のリンク）。1 因子、
+  デルタ法の SE つき。V98a〜d（二乗損失への退化、R で作る参照値、ソース側に重みを掛けた sirt の
+  `linking.haebara`、計算し直したリンクとの SE の比較）。
+- [ ] 共通項目がドリフトするときの定数の回復を二乗損失と比べ、`huber_scale` の既定値を 0.03 に決めた（V98e。
+  DESIGN §47.7、§47.8）。`screen_common_items()` との比較は未実施。
+- [ ] 未決（DESIGN §47.10）: 共通の項目パラメータを自由にするロバストな `link_multiple()`（sirt の形）、複数因子、
+  共通項目の重み、Jewsbury et al.（2026）のドローごとのリンクと合意合成。
 
 ## ギブスサンプリング（試験的。DESIGN §43）
 §43 の項目 9 と V95 が CI で通るまで `flexpyirt.experimental` に置く。

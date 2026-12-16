@@ -4,7 +4,7 @@ The equateMultiple comparison is ``tests/test_r_link_multiple.py`` (V70). Here t
 standard errors are checked against central differences of the whole pipeline (perturbed fits ->
 ``link_multiple()``), constants are recovered exactly from forms whose parameters are exact
 transformations of one another, and the API's rules are tested. The likelihood-based methods
-(DESIGN.md §35.18; equateMultiple comparison in ``tests/test_r_link_multiple_likelihood.py``, V98)
+(DESIGN.md §35.18; equateMultiple comparison in ``tests/test_r_link_multiple_likelihood.py``, V99)
 hold their weight matrix fixed in the standard errors, so the central differences do too.
 """
 

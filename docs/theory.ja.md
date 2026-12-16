@@ -375,6 +375,13 @@ $\theta^*=A\theta+B$ だけ異なる尺度に載る（3 節）。共通項目か
   $\sum_qw_q\{T^{\text{tgt}}(\theta_q)-T^{\text{src}}((\theta_q-B)/A)\}^2$。
 - **対称版**（Kim & Lee, 2006）: 逆向きの同じ規準を加える。B を A に結んだ結果が、A を B に結んだ変換のちょうど
   逆になる。
+- **ロバストな Haebara** は、差の 2 乗 $d^2$ を、$\lvert d\rvert$ が大きいほど伸びの遅い損失 $\rho(d)$ に置き換え、
+  ドリフトした少数の共通項目の影響を小さくする。べき乗の損失 $(d^2+\varepsilon)^{p/2}$（$\lvert d\rvert^p$ を
+  滑らかにした形。He, Cui & Osterlind, 2015; Robitzsch, 2020）、または pseudo-Huber の損失
+  $2\delta^2(\sqrt{1+(d/\delta)^2}-1)$（Huber, 1964; Jewsbury et al., 2026）。後者は定数を除いて、$p=1$、
+  $\varepsilon=\delta^2$ のべき乗の損失の $2\delta$ 倍に等しい。どちらも滑らかなので、下の標準誤差は平滑化した
+  推定量のものとして成り立つ。Stocking–Lord 法は損失の前に項目を足し込むので、損失が働くのは項目ではなく
+  $\theta$ の領域になる。
 
 特性曲線法は一般にモーメント法（mean/mean、mean/sigma）より安定で、flexpyirt はモーメント法を初期値にだけ使う。
 $(A,B)$ の標準誤差は、規準の勾配が 0 という条件にデルタ法を適用して得る（Ogasawara, 2001）。両方の推定の
@@ -622,11 +629,14 @@ $\sum_{ab}n_{ab}\log\pi_{ab}(\rho)$ を最大化する。$\pi_{ab}$ はセル $(
 - González, J., Wiberg, M., & von Davier, A. A. (2016). A note on the Poisson's binomial distribution in item response theory. *Applied Psychological Measurement*, 40(4), 302–310.
 - Green, B. F., Bock, R. D., Humphreys, L. G., Linn, R. L., & Reckase, M. D. (1984). Technical guidelines for assessing computerized adaptive tests. *Journal of Educational Measurement*, 21(4), 347–360.
 - Haebara, T. (1980). Equating logistic ability scales by a weighted least squares method. *Japanese Psychological Research*, 22, 144–149.
+- He, Y., Cui, Z., & Osterlind, S. J. (2015). New robust scale transformation methods in the presence of outlying common items. *Applied Psychological Measurement*, 39(8), 613–626.
 - Henderson, N. C., & Varadhan, R. (2019). Damped Anderson acceleration with restarts and monotonicity control for accelerating EM and EM-like algorithms. *Journal of Computational and Graphical Statistics*, 28(4), 834–846.
 - Hong, Y. (2013). On computing the distribution function for the Poisson binomial distribution. *Computational Statistics & Data Analysis*, 59, 41–51.
 - Horn, J. L. (1965). A rationale and test for the number of factors in factor analysis. *Psychometrika*, 30(2), 179–185.
+- Huber, P. J. (1964). Robust estimation of a location parameter. *The Annals of Mathematical Statistics*, 35(1), 73–101.
 - Huber, P. J. (1967). The behavior of maximum likelihood estimates under nonstandard conditions. In *Proceedings of the Fifth Berkeley Symposium on Mathematical Statistics and Probability* (Vol. 1, pp. 221–233). University of California Press.
 - Jang, E. E., & Roussos, L. (2007). An investigation into the dimensionality of TOEFL using conditional covariance-based nonparametric approach. *Journal of Educational Measurement*, 44(1), 1–21.
+- Jewsbury, P. A., Nydick, S. W., Liao, M., & Chen, S. (2026). Bayesian consensus calibration of continuously evolving IRT item banks. arXiv:2609.13590.
 - Kim, S. (2006). A comparative study of IRT fixed parameter calibration methods. *Journal of Educational Measurement*, 43, 355–381.
 - Kim, S., & Lee, W.-C. (2006). An extension of four IRT linking methods for mixed-format tests. *Journal of Educational Measurement*, 43, 193–213.
 - Kolen, M. J., & Brennan, R. L. (2014). *Test Equating, Scaling, and Linking* (3rd ed.). Springer.
@@ -658,6 +668,7 @@ $\sum_{ab}n_{ab}\log\pi_{ab}(\rho)$ を最大化する。$\pi_{ab}$ はセル $(
 - Rasch, G. (1960). *Probabilistic Models for Some Intelligence and Attainment Tests*. Danish Institute for Educational Research.
 - Reckase, M. D. (2009). *Multidimensional Item Response Theory*. Springer.
 - Reckase, M. D., & McKinley, R. L. (1991). The discriminating power of items that measure more than one dimension. *Applied Psychological Measurement*, 15(4), 361–373.
+- Robitzsch, A. (2020). Robust Haebara linking for many groups: Performance in the case of uniform DIF. *Psych*, 2(3), 155–173.
 - Rubin, D. B. (1976). Inference and missing data. *Biometrika*, 63, 581–592.
 - Rubin, D. B. (1987). *Multiple imputation for nonresponse in surveys*. Wiley.
 - Ruscio, J., & Roche, B. (2012). Determining the number of factors to retain in an exploratory factor analysis using comparison data of known factorial structure. *Psychological Assessment*, 24(2), 282–292.

@@ -1836,6 +1836,35 @@ print(linked_sl.transform_theta(src_res.score(src_df.iloc[:3])).round(3))
   項目は傾きが $1/A$ になる）。`linked.transform_theta()` はスカラー・配列・Series・採点 DataFrame（`theta`、`se`、
   plausible values `pv1..`）を変換し、$(A, B)$ を既知として扱う（変換後の `se` はリンキング誤差を含まない）。
 
+### ロバストな Haebara リンキング
+
+パラメータがドリフトした少数の共通項目は、二乗の規準をそちらへ引き寄せる。`method="haebara"` で `loss=` を指定すると、
+カテゴリ曲線の差の 2 乗 $d^2$ を、大きな差ほど伸びの遅い損失に置き換え、そうした項目がリンクを動かしにくくなる。
+
+- `loss="power"`: $(d^2+\varepsilon)^{p/2}$。`power=` が $p\in(0,2]$（既定 1）、`smoothing=` が $\varepsilon$
+  （既定 $10^{-3}$）。$\lvert d\rvert^p$ を滑らかにした形（He, Cui & Osterlind, 2015; Robitzsch, 2020。sirt の
+  `linking.haebara(dist="Lp")`）。
+- `loss="pseudo_huber"`: $2\delta^2(\sqrt{1+(d/\delta)^2}-1)$。`huber_scale=` が $\delta$（既定 0.03）。$\delta$
+  より十分小さい差には 2 乗、大きい差には 1 次で効く（Jewsbury et al., 2026 の損失）。$p=1$、$\varepsilon=\delta^2$ の
+  `loss="power"` と同じリンクになる。
+
+```python
+robust = link(src_res, res, method="haebara", loss="power")
+print(robust)
+print(f"A={robust.A:.3f} (SE={robust.A_se:.3f}), B={robust.B:.3f} (SE={robust.B_se:.3f})")
+```
+
+- ロバストな規準は、二乗の解から始め、平滑化をいったん緩めてから段階的に締めて最小化する。$p<1$ では凸でなく、
+  結果はこの手順で着いた最小である。
+- 標準誤差、`inverse()`、`link_chain()`、`irt_equate()` の標準誤差は二乗の規準と同じように使える。これらは平滑化した
+  推定量の標準誤差である。平滑化がごく小さい（$\varepsilon<10^{-4}$、$\delta<0.01$）と、推定量は微分できないものに
+  近づき、シミュレーションではデルタ法が定数の広がりを 5% を超えて過大に見積もった。そのときは両方の推定の
+  ブートストラップのほうが安全である。
+- Stocking–Lord 法は損失の前に項目を 1 本の曲線に足し込むので、ロバストな損失では項目の重みが下がらない。`loss=` には
+  `method="haebara"` が要る。1 次元モデルのみ。
+- ロバストな損失と共通項目の点検（下）は、同じ問題への 2 つの答え方である。点検はしきい値で項目を外し、ロバストな
+  損失は連続的に重みを下げる。
+
 ### 共通項目の点検
 
 リンキングを信頼する前に、共通項目に項目パラメータドリフトがないかを確かめる。2 回の推定の間でパラメータが動いた項目

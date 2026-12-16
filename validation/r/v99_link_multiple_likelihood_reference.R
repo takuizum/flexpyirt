@@ -1,8 +1,8 @@
-# V98 reference values (VALIDATION.md V98, DESIGN.md §35.18): likelihood-based simultaneous linking
+# V99 reference values (VALIDATION.md V99, DESIGN.md §35.18): likelihood-based simultaneous linking
 # of several forms, which weights the item parameter estimates by their covariance matrices
 # (Battauz, 2017), with equateMultiple. Run from the repository root:
-#   Rscript validation/r/v98_link_multiple_likelihood_reference.R
-# Writes tests/reference/v98_link_multiple_likelihood.json. CI does not run R; the JSON file is
+#   Rscript validation/r/v99_link_multiple_likelihood_reference.R
+# Writes tests/reference/v99_link_multiple_likelihood.json. CI does not run R; the JSON file is
 # committed.
 #
 # Data: the forms of V70 (equateIRT's est2pl and est3pl, five forms of 20 items in a cycle,
@@ -140,8 +140,8 @@ for (key in c("2pl", "3pl")) {
 }
 
 res <- list(
-  meta = list(case = "v98_link_multiple_likelihood",
-              description = paste("V98: likelihood-based multiple equating coefficients",
+  meta = list(case = "v99_link_multiple_likelihood",
+              description = paste("V99: likelihood-based multiple equating coefficients",
                                   "(multiec lik, indlik) on equateIRT's est2pl and est3pl"),
               r_version = R.version.string, mirt_version = mirt_version_string(),
               mirt_sha = mirt_commit_sha(),
@@ -151,6 +151,6 @@ res <- list(
   form_names = forms,
   datasets = datasets
 )
-path <- file.path(out_dir, "v98_link_multiple_likelihood.json")
+path <- file.path(out_dir, "v99_link_multiple_likelihood.json")
 write_json(res, path, auto_unbox = TRUE, digits = NA, pretty = TRUE, na = "null")
 cat("wrote", path, "\n")

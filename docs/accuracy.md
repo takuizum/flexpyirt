@@ -108,6 +108,7 @@ The largest differences allowed by the tests. In practice most cases agree far m
 | DETECT (confirmatory, exploratory) | sirt's `conf.detect(use_sum_score = TRUE, smooth = FALSE)` and `expl.detect(use_sum_score = TRUE)` with the same split: conditional covariances, indices, partitions, to $10^{-12}$ |
 | Observed-score DIF (Mantel–Haenszel, Mantel, generalized MH, logistic regression) | difR's `difMH()`, `difGMH()` and `difLogistic()` (statistics, odds ratios and their variances, $\Delta R^2$, coefficients, purification paths and flags) and R's `mantelhaen.test()`: to $10^{-10}$, logistic regression to $10^{-8}$ (standard errors and Wald statistics $10^{-6}$); Mantel's statistic and the cumulative odds ratio against `difMantel.poly()` / `liu_agresti_ccor()` and a direct R implementation |
 | Scale linking (Haebara, Stocking–Lord; unidimensional and confirmatory multidimensional models) | independent R implementations of the criteria using mirt's response functions (mirt itself has no characteristic-curve linking) |
+| Robust Haebara linking (power and pseudo-Huber losses) | the criterion written from its formula in R and minimised there; sirt's `linking.haebara(dist = "Lp")` with a large weight on the source form, under which its joint estimation approaches the same pairwise link |
 | Classical item analysis (scoring with a key, alpha, item–total and item–rest correlations, point-biserial / biserial / polyserial, omega total, option statistics) | psych's `alpha()`, `score.multiple.choice()`, `polyserial()`, `biserial()` and `omega()`, ltm's `cronbach.alpha()` and `biserial.cor()`, polycor's `polyserial()` and base R: closed forms to $10^{-12}$, omega to $10^{-6}$ |
 
 Polychoric correlations, parallel analysis, MAP, the empirical Kaiser criterion, factor analysis,
@@ -187,7 +188,8 @@ parts.
 | V59 | `float32` warmup | the V11 and V14 cases; 2PL, GRM, two groups, EH, MAP | the references of those cases; fits without warmup |
 | V61 | Projective IRT | bifactor 2PL (Ip, 2010, Table 3), GRM, 3PL, GPCM and nominal models; a weighted fit | `pirt()` on `bfactor()` fits |
 | V70 | Simultaneous linking of several forms | five 2PL forms and five 3PL forms with a cycle of common items; all four methods, two base forms; equated scores with SEs | equateMultiple `multiec()`, `score()` |
-| V98 | Likelihood-based simultaneous linking | the forms of V70; the full covariance matrix (two base forms) and the variances only | equateMultiple `multiec(method = "lik" / "indlik")` |
+| V98 | Robust Haebara linking | 2PL, 3PL and graded common items, some drifted; power ($p=1, 0.5$) and pseudo-Huber losses, both directions; SEs against recomputed links | an R implementation of the criterion; sirt `linking.haebara()` |
+| V99 | Likelihood-based simultaneous linking | the forms of V70; the full covariance matrix (two base forms) and the variances only | equateMultiple `multiec(method = "lik" / "indlik")` |
 
 Tolerances of the cases that are not plain comparisons of fitted models with mirt:
 
@@ -196,6 +198,7 @@ Tolerances of the cases that are not plain comparisons of fitted models with mir
 | Scale linking $(A,B)$ / criterion, on identical item estimates | $10^{-9}$ / $10^{-9}$ (relative) |
 | Scale linking SEs, on identical estimates and covariance | $10^{-5}$ (relative) |
 | Scale linking end to end (calibration + linking): $(A,B)$ / criterion / SE | $10^{-6}$ / $10^{-5}$ (relative) / $10^{-3}$ (relative) |
+| Robust Haebara linking $(A,B)$ / criterion; against sirt; SEs against recomputed links | $10^{-8}$ / $10^{-10}$ (relative); $10^{-4}$; 6% (relative) |
 | Polychoric correlations vs lavaan / psych; thresholds; smoothing | $10^{-6}$ / $10^{-3}$; $10^{-12}$; $10^{-12}$ |
 | EKC, MAP, observed eigenvalues; normal reference mean / 95th percentile | $10^{-11}$; $\lvert z\rvert\le4.5$ / $6\times10^{-3}$ |
 | LD $X^2$ / $G^2$; signed $V$, Q3; model-based PA observed / simulated mean / 95th percentile | $10^{-5}$ (relative); $10^{-6}$; $2\times10^{-4}$ / $\lvert z\rvert\le4.5$ / 0.02 |
