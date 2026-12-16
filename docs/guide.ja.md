@@ -1799,6 +1799,8 @@ print(proj_lka.items[["item", "a", "d"]].round(3))
 `source`（新フォーム）の尺度を `target`（基準フォーム）の尺度に写す線形変換 $\theta^* = A\theta + B$（$A > 0$。
 多次元モデルは[後述](#多次元モデル)）の係数を特性曲線法で推定できる（既定は Stocking & Lord, 1983、`method="haebara"` で Haebara, 1980、`symmetric=True` で
 Kim & Lee, 2006 の対称版）。Newton 最適化と Ogasawara (2001) のデルタ法標準誤差の微分はすべて JAX の自動微分で行う。
+`method="precision_weighted"`（van der Linden & Barrett, 2016; Barrett & van der Linden, 2019）で、曲線を比べずに
+$(A, B)$ を推定することもできる（下の箇条）。
 
 ```python
 from flexpyirt import link
@@ -1816,6 +1818,11 @@ print(
     f"SL: A={linked_sl.A:.3f} (SE={linked_sl.A_se:.3f}), B={linked_sl.B:.3f} (SE={linked_sl.B_se:.3f})"
 )
 print(f"HB sym: A={linked_hb.A:.3f}, B={linked_hb.B:.3f}")
+linked_pw = link(src_res, res, method="precision_weighted")
+print(
+    f"PW: A={linked_pw.A:.3f} (SE={linked_pw.A_se:.3f}), B={linked_pw.B:.3f} (SE={linked_pw.B_se:.3f})"
+)
+print(linked_pw.item_constants.round(3))
 print(linked_sl.items.head(4))
 print(linked_sl.transform_theta(src_res.score(src_df.iloc[:3])).round(3))
 ```
@@ -1829,6 +1836,22 @@ print(linked_sl.transform_theta(src_res.score(src_df.iloc[:3])).round(3))
   依存する。Haebara 法は得点を使わないので、名義項目には Haebara 法が自然である。
 - 標準誤差は独立な推定を仮定する。同じ多母集団推定を `source` と `target` に渡す（`source_group=` / `target_group=`
   を指定）と同時共分散を使う。最適化が収束しなかったときは SE を報告しない。
+- `method="precision_weighted"` は、共通項目ごとに定数 $u_j=a_j^{\text{src}}/a_j^{\text{tgt}}$ と
+  $v_j=b_j^{\text{tgt}}-u_jb_j^{\text{src}}$ を求め、その精度 $1/\mathrm{SE}^2$ を重みにして平均する。精度は推定結果の
+  共分散行列から求める。
+  - 精度の高い項目ほど重く数えるので、精度の低い項目が定数を大きく動かすことはない。
+  - 項目の精度は足し合わさるので、共通項目を足しても標準誤差は大きくならない。
+  - 段階反応（GRM）と一般化部分採点（GPCM・PCM）の項目は、傾きから $u_j$ を 1 つ、カテゴリ境界（GRM）または
+    ステップ（GPCM）ごとに $v_{jk}$ を 1 つ与える。項目内の $v_{jk}$ には相関があるので、一般化最小 2 乗で合わせる。
+    カテゴリ数によらず、項目はそれ自身による $B$ の最良の推定の精度で数えられる。そのため項目内の重みは負になりうるが、
+    項目全体の重みは正である。
+  - `linked.item_constants` には項目ごとの $u_j$・$v_{jk}$（境界・ステップ $k$ ごとに 1 行。列 `location`）と
+    その標準誤差、重みの割合が入り、各アンカーの寄与がわかる。`u` の列は 1 つの項目の行で同じ値が繰り返される。
+  - 使えるのは、1 次元モデルの 2 値（2PL・3PL・4PL・Rasch）・段階反応・一般化部分採点の共通項目と、標準誤差のある
+    推定結果である。名義反応の項目には使えない。
+  - `symmetric=`・`nodes=`・`weights=` は使わない。
+  - 報告する標準誤差は共通項目の推定値の共分散をすべて使う。項目を独立とみなす論文の式
+    $(\sum_j 1/\mathrm{SE}(u_j)^2)^{-1/2}$ より大きくなることがある。
 - 共通項目の名前がフォーム間で異なるときは `items={source_name: target_name}` の辞書を渡す。
   既定の求積格子（推定済み潜在分布）を変えるには `nodes=` / `weights=` を指定し、多母集団結果の群を結ぶときは
   `source_group=` / `target_group=` で群を選ぶ。
@@ -1975,7 +1998,10 @@ irt_equate(form1, form3, link=chain, se=True)
 **複数フォームの同時リンキング.** `link_multiple()` は、2 つずつではなく、すべての共通項目から 1 回の推定で全フォームを
 基準フォームの尺度にリンクする（多重等化係数; Haberman, 2009; Battauz, 2017）。共通項目でつながっていればどんな計画でも
 よく、最後のフォームが最初のフォームと項目を共有する循環も扱える。方法は `"haebara"`（既定）、`"stocking_lord"`、
-`"mean_mean"`、`"mean_geometric_mean"` で、共通項目は 2 値に限る。各フォームから基準へのリンクは全フォームのパラメタに
+`"mean_mean"`、`"mean_geometric_mean"` で、共通項目は 2 値に限る。この 4 つは、どの共通項目にも同じ重みを与える。
+`"likelihood"` と `"independent_likelihood"`（Battauz, 2017）は、推定結果の共分散行列を使って、各項目の推定値を精度で
+重み付けする（`"likelihood"` は各フォームの共分散行列の全体、`"independent_likelihood"` は分散だけ）。推定精度の低い項目ほど
+係数への影響が小さくなる。どの推定結果にも標準誤差が要り、共通項目は傾きと切片が自由でなければならない。各フォームから基準へのリンクは全フォームのパラメタに
 ついての標準誤差を持つ `LinkResult` で、`between()` は任意の 2 つのフォームを、リンク間の相関を保ってリンクする。
 `scale_table(..., link=, se=True)` はフォームの得点を基準の尺度で、変換そのものの標準誤差（`theta_conversion_se`、
 `scale_score_conversion_se`）つきで出す。測定誤差 `theta_se` / `scale_score_se` とは別に出す。
@@ -2347,6 +2373,7 @@ except SpecificationError as e:
 - Anderson, D. G. (1965). Iterative procedures for nonlinear integral equations. *Journal of the ACM*, 12(4), 547–560.
 - Barnard, J., & Rubin, D. B. (1999). Small-sample degrees of freedom with multiple imputation. *Biometrika*, 86(4), 948–955.
 - Binder, D. A. (1983). On the variances of asymptotically normal estimators from complex surveys. *International Statistical Review*, 51(3), 279–292.
+- Barrett, M. D., & van der Linden, W. J. (2019). Estimating linking functions for response model parameters. *Journal of Educational and Behavioral Statistics*, 44(2), 180–209.
 - Bock, R. D. (1972). Estimating item parameters and latent ability when responses are scored in two or more nominal categories. *Psychometrika*, 37(1), 29–51.
 - Bock, R. D., & Aitkin, M. (1981). Marginal maximum likelihood estimation of item parameters: Application of an EM algorithm. *Psychometrika*, 46, 443–459.
 - Bock, R. D., & Mislevy, R. J. (1982). Adaptive EAP estimation of ability in a microcomputer environment. *Applied Psychological Measurement*, 6(4), 431–444.
@@ -2412,6 +2439,7 @@ except SpecificationError as e:
 - Thissen, D., Cai, L., & Bock, R. D. (2010). The nominal categories item response model. In M. L. Nering & R. Ostini (Eds.), *Handbook of Polytomous Item Response Theory Models* (pp. 43–75). Routledge.
 - Thissen, D., Pommerich, M., Billeaud, K., & Williams, V. S. L. (1995). Item response theory for scores on tests including polytomous items with ordered responses. *Applied Psychological Measurement*, 19(1), 39–49.
 - Tollenaar, N., & Mooijaart, A. (2003). Type I errors and power of the parametric bootstrap goodness-of-fit test: Full and limited information. *British Journal of Mathematical and Statistical Psychology*, 56(2), 271–288.
+- van der Linden, W. J., & Barrett, M. D. (2016). Linking item response model parameters. *Psychometrika*, 81(3), 650–673.
 - Varadhan, R., & Roland, C. (2008). Simple and globally convergent methods for accelerating the convergence of any EM algorithm. *Scand. J. Statist.*, 35, 335–353.
 - Venzon, D. J., & Moolgavkar, S. H. (1988). A method for computing profile-likelihood-based confidence intervals. *Applied Statistics*, 37(1), 87–94.
 - Wald, A. (1943). Tests of statistical hypotheses concerning several parameters when the number of observations is large. *Transactions of the American Mathematical Society*, 54(3), 426–482.

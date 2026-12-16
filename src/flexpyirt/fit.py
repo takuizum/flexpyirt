@@ -455,6 +455,7 @@ def _fit_mhrm(
             eta0=eta0,
             key=key,
             progress=progress,
+            data_start=table is None,
         )
     return _mhrm.fit_mhrm(
         spec,

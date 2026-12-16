@@ -2247,7 +2247,7 @@ calibrations (the joint covariance is used when one multiple-group fit is both `
 | `source` | `FitResult` | Fitted model on the source (new) scale |
 | `target` | `FitResult` | Fitted model on the target (base) scale, with the same number of factors |
 | `items` | iterable[str] / Mapping[str, str], optional | Common items (default `None`: all items sharing the same name). Pass `{source_item: target_item}` when names differ. Common pairs must share the same kernel and category count |
-| `method` | `"stocking_lord"` / `"haebara"` | Criterion: Stocking & Lord (1983) squared TCC difference (default) or Haebara (1980) squared category-curve differences (polytomous forms: Kim & Lee, 2006) |
+| `method` | `"stocking_lord"` / `"haebara"` / `"precision_weighted"` | Criterion: Stocking & Lord (1983) squared TCC difference (default) or Haebara (1980) squared category-curve differences (polytomous forms: Kim & Lee, 2006). `"precision_weighted"` (van der Linden & Barrett, 2016; Barrett & van der Linden, 2019) compares no curves. Each common item gives $u_j=a_j^{\text{src}}/a_j^{\text{tgt}}$ and $v_j=b_j^{\text{tgt}}-u_jb_j^{\text{src}}$, and $(A, B)$ are their means weighted by $1/\mathrm{SE}^2$ (delta method on the fits' `vcov`). A graded or generalized partial credit item gives one $v_{jk}$ per category boundary or step, combined within the item by generalized least squares ($\hat\Sigma_j^{-1}\mathbf 1$). It needs dichotomous, graded (GRM) or generalized partial credit (GPCM, PCM) common items, one factor and fits with standard errors; `symmetric`, `nodes`, `weights`, `tol` and `max_iter` do not apply. Its SEs use the full covariance of the common-item estimates with the weights held fixed |
 | `symmetric` | bool | If `True`, add the reverse-direction squared difference (Kim & Lee, 2006); default `False` |
 | `transformation` | `"diagonal"` / `"orthogonal"` / `"oblique"` | Family of $\mathbf A$ for $D > 1$ factors (no effect for one factor): `"diagonal"` (default) $\operatorname{diag}(A_m)$, $A_m > 0$, the transformation between two calibrations of the same confirmatory structure; `"orthogonal"` a dilation times a rotation, $k\,\mathbf R$ (Li & Lissitz, 2000); `"oblique"` any matrix with $\det\mathbf A > 0$ (Oshima, Davey & Lee, 2000). Reflections are excluded |
 | `nodes` | array-like, optional | Quadrature nodes $\theta_q$, 1-D, or of shape `(Q, D)` for $D > 1$ factors (default: target group's fitted grid, and source group's grid for the reverse direction when `symmetric=True`) |
@@ -2260,7 +2260,9 @@ calibrations (the joint covariance is used when one multiple-group fit is both `
 
 **Raises**: `SpecificationError` (non-`FitResult` input,
 different numbers of factors, bifactor or two-tier input, multiple-group input without selecting a group, no common items,
-mismatched item kernels/categories on common items, invalid options/nodes/weights).
+mismatched item kernels/categories on common items, invalid options/nodes/weights; for
+`"precision_weighted"` also a nominal or other unsupported common item, a fit without `vcov`, a mix of
+common items whose slopes are fixed in both fits with ones that are estimated, or $A\le0$).
 
 **Warns**: `ConvergenceWarning` if `max_iter` is reached before `grad_norm <= tol`.
 
@@ -2286,14 +2288,15 @@ Returned by `link()`, `link_chain()`, `LinkResult.inverse()` and (in `MultipleLi
 | `A`, `B` | float / ndarray | Linear linking constants ($\theta^* = A\theta + B$, $A > 0$). For $D > 1$ factors, the `(D, D)` matrix $\mathbf A$ and the `(D,)` vector $\boldsymbol\beta$ |
 | `A_se`, `B_se` | float / ndarray | Delta-method standard errors from the implicit function theorem (Ogasawara, 2001), or NaN when unavailable; same shapes as `A`, `B` (0 for the structural zeros of a diagonal $\mathbf A$) |
 | `vcov` | ndarray / None | Asymptotic covariance matrix of `(A, B)`, `(2, 2)`; for $D > 1$ factors the `(D*D + D, D*D + D)` covariance of `(A.ravel(), B)`, of rank at most the number of free transformation parameters. `None` when `se=None` on a side with free common-item parameters, all common parameters are fixed, or $H_{cc}$ is not positive definite |
-| `criterion` | float | Minimized criterion value at `(A, B)` |
-| `method` | `"stocking_lord"` / `"haebara"` / `"mean_mean"` / `"mean_geometric_mean"` | Method used (the last two only from `link_multiple()`) |
+| `criterion` | float | Minimized criterion value at `(A, B)` (NaN for `"precision_weighted"` and the moment methods of `link_multiple()`) |
+| `method` | `"stocking_lord"` / `"haebara"` / `"precision_weighted"` / `"mean_mean"` / `"mean_geometric_mean"` / `"likelihood"` / `"independent_likelihood"` | Method used (the last four only from `link_multiple()`) |
 | `symmetric` | bool | Whether the symmetric criterion was minimized |
 | `transformation` | `"diagonal"` / `"orthogonal"` / `"oblique"` | Family of $\mathbf A$ (always `"diagonal"` for one factor) |
 | `converged` | bool | Whether `grad_norm <= tol` was met |
 | `n_iter` | int | Number of Newton iterations taken |
 | `grad_norm` | float | $\|\nabla F(A, B)\|_\infty$ at `(A, B)` |
 | `common_items` | tuple[str, ...] | Source item names used as common items |
+| `item_constants` | DataFrame / None | For `method="precision_weighted"` only: one row per location estimate (one per dichotomous item, one per category boundary or step of a graded or GPCM item), with `item`, `location` ($k$), the item's constant `u` and the location's `v`, their standard errors `u_se` and `v_se`, and the shares `u_weight` and `v_weight` of the precision weights. `v_weight` sums to 1 over the rows and `u_weight` over the items (the `u` columns repeat on an item's rows); a `v_weight` can be negative within a strongly correlated item. `None` for the other methods and after `inverse()` |
 | `items` | DataFrame | All source items transformed onto the target scale (`item`, `model`, `common`, internal slope–intercept parameters and display IRT thresholds `b` / `bk`); directly usable with `Model.fix_from()` |
 | `transform_theta(theta)` | scalar / ndarray / Series / DataFrame | Transform source-scale ability scores via $\theta^* = A\theta + B$ (`theta` and all `pv1..` columns of a scoring DataFrame; `se` $\mapsto A\,\mathrm{se}$, excluding linking error). For $D > 1$ factors: the `theta_<factor>` / `pv<m>_<factor>` columns or an array whose last axis has length $D$; `se_<factor>` is rescaled under a diagonal $\mathbf A$ and NaN otherwise |
 | `inverse()` | `LinkResult` | The exact inverse link, target scale to source scale: $(1/A,\,-B/A)$ with delta-method SEs from the same derivatives; `items` are the target's items on the source scale. For $D > 1$ factors, $(\mathbf A^{-1},\,-\mathbf A^{-1}\boldsymbol\beta)$. Unlike `link(target, source)`, no new criterion is minimized |
@@ -2348,6 +2351,7 @@ cycles included.
 | `"haebara"` (default), `"stocking_lord"` | Every form's common-item parameters are put on the base scale and averaged into synthetic parameters $a_j^*=\operatorname{mean}_t(a_{jt}/A_t)$, $b_j^*=\operatorname{mean}_t(A_tb_{jt}+B_t)$; each form's item response curves (Haebara) or common-item test characteristic curve (Stocking–Lord) are compared with the synthetic ones on its scale, and the sum over forms is minimized |
 | `"mean_geometric_mean"` | Least squares of $\log a_{jt}=\log\alpha_j+\log A_t$ (Haberman, 2009), then of $A_tb_{jt}=b_j-B_t$ |
 | `"mean_mean"` | $a_{jt}=\alpha_jA_t$ fitted so that the sums over every item and every form agree (Battauz, 2017), then $B_t$ as above |
+| `"likelihood"`, `"independent_likelihood"` | The estimates are weighted by their precision (Battauz, 2017). The common-item estimates $\hat\gamma=(\hat a_{jt},\hat b_{jt})$, $b_{jt}=-d_{jt}/a_{jt}$, are taken as normal around $a_{jt}=A_t\alpha_j$, $b_{jt}=(\beta_j-B_t)/A_t$ with their covariance matrix $\mathbf V$ (from each fit's `vcov`); the item parameters $(\alpha_j,\beta_j)$ on the base scale are removed by generalized least squares, and the constants minimize $\mathbf r^\top\mathbf W\mathbf r$ of the residuals. `"likelihood"`: $\mathbf W=\mathbf V^{-1}$, the profile likelihood, which accounts for the correlations between the estimates of one form. `"independent_likelihood"`: the variances only, $\mathbf W=\operatorname{diag}(\mathbf V)^{-1}$ |
 
 | Argument | Type | Description |
 |---|---|---|
@@ -2357,12 +2361,26 @@ cycles included.
 | `items` | list of str | Common items to use (each in at least two forms); default every item in at least two forms |
 | `groups` | list of str / None | Group of each form in a multiple-group fit |
 | `nodes`, `weights` | array-like | Quadrature on each form's own scale for the criterion methods (the same for every form, shape `(Q, D)` for $D>1$ factors; uniform weights by default). Default: each form's fitted latent distribution |
-| `tol`, `max_iter` | float, int | Newton tolerance on $\|\nabla F\|_\infty$ and iteration limit |
+| `tol`, `max_iter` | float, int | Newton tolerance on $\|\nabla F\|_\infty$ and iteration limit (for the likelihood-based methods the tolerance applies to the criterion divided by its largest weight) |
 
 Common items must be dichotomous (2PL, Rasch, 3PL or 4PL; asymptotes are kept per form); the other
 items may be of any built-in model. Standard errors are by the delta method over the item
 parameters of every form (Ogasawara, 2001), combined with each fit's `vcov`. Validated against
 `equateMultiple::multiec()`.
+
+**Likelihood-based methods.** The first four methods give every common item the same weight and
+use the covariance matrices only for the standard errors. `"likelihood"` and
+`"independent_likelihood"` also use them to estimate the constants, so an item whose parameters
+are poorly estimated moves the constants less. They need a `vcov` for every form (fit with
+standard errors) and a free slope and intercept for every common item, so Rasch items with a fixed
+slope are refused; `"likelihood"` also needs the covariance matrix of the common-item parameters to
+be positive definite (it is not with equality constraints between common items; use
+`"independent_likelihood"` then). Asymptotes of 3PL and 4PL items are integrated out, and
+`nodes` / `weights` are not used. `criterion` is the minimized weighted residual sum of squares.
+The standard errors hold the weight matrix fixed, which is exact to first order when the common
+items have the same parameters in every form (the `obsinf = FALSE` option of
+`equateMultiple::multiec()`, against which both methods are validated); in small samples they can
+differ by several percent from equateMultiple's default, the inverse observed information.
 
 **Multidimensional forms.** Confirmatory models with $D>1$ factors (matched by position) are linked
 by $\boldsymbol\theta_{\text{base}}=\mathbf A_t\boldsymbol\theta_t+\boldsymbol\beta_t$ with
@@ -2376,9 +2394,11 @@ invariance to the choice of base form and numerical derivatives of its standard 
 **Raises**: `SpecificationError` (fewer than two forms, forms with different
 numbers of factors, a bifactor or two-tier model, a moment method for $D>1$ factors, an unknown
 base, method, transformation or group, a common item that is not dichotomous or has different
-item models in two forms, forms not connected through common items).
+item models in two forms, forms not connected through common items; for the likelihood-based
+methods a form without `vcov`, a common item with a fixed slope or intercept, or a covariance
+matrix that is not positive definite).
 
-**Warns**: `ConvergenceWarning` if a criterion method does not converge.
+**Warns**: `ConvergenceWarning` if a criterion or likelihood-based method does not converge.
 
 **Example**
 
@@ -4204,7 +4224,14 @@ respondent. The estimate is the Polyak–Ruppert average (Polyak & Juditsky, 199
 of the parameters over every update of the last `n_average` epochs. The scaling of the step (the
 diagonal $\mathbf c$ and the division by $B$) differs from the paper's, whose updates have no
 preconditioner. A fully free correlation matrix is updated through the rows of its Cholesky
-factor, renormalised to unit length, so that it stays a correlation matrix. The models, the result's `loglik` and
+factor, renormalised to unit length, so that it stays a correlation matrix.
+
+When every item loads on exactly one factor and no `table` is passed, the fit starts from sum
+scores: each respondent's trait on a factor starts at the standardised mean of the factor's
+standardised items (an item that correlates negatively with the others counts negatively), and
+the parameters start at the values that fit those scores best. This shortens the first epochs
+considerably when the factors are many. With a `table`, its `value` column is the start, and
+other loading patterns start from the usual starting values. The models, the result's `loglik` and
 quadrature, and `se="louis"` are those of [`MHRM`](#mhrm); `bootstrap()` and `profile_ci()` are
 not available for a SOMALA fit yet. `history` has one row per epoch, with the columns `stage`
 (1 burn-in, 2 afterwards), `gain`, `acceptance`, `step_size` and `complete_loglik` (per

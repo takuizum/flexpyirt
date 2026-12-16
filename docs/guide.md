@@ -2034,7 +2034,8 @@ When two forms are calibrated separately on different samples and share common i
 characteristic-curve methods (Stocking & Lord, 1983, default; or Haebara, 1980, via
 `method="haebara"`, plus symmetric versions via `symmetric=True`, Kim & Lee, 2006). Derivatives
 for Newton optimization and Ogasawara (2001) delta-method standard errors come from JAX automatic
-differentiation.
+differentiation. `method="precision_weighted"` (van der Linden & Barrett, 2016; Barrett & van
+der Linden, 2019) estimates $(A, B)$ without comparing curves: see the bullet below.
 
 ```python
 from flexpyirt import link
@@ -2052,6 +2053,11 @@ print(
     f"SL: A={linked_sl.A:.3f} (SE={linked_sl.A_se:.3f}), B={linked_sl.B:.3f} (SE={linked_sl.B_se:.3f})"
 )
 print(f"HB sym: A={linked_hb.A:.3f}, B={linked_hb.B:.3f}")
+linked_pw = link(src_res, res, method="precision_weighted")
+print(
+    f"PW: A={linked_pw.A:.3f} (SE={linked_pw.A_se:.3f}), B={linked_pw.B:.3f} (SE={linked_pw.B_se:.3f})"
+)
+print(linked_pw.item_constants.round(3))
 print(linked_sl.items.head(4))
 print(linked_sl.transform_theta(src_res.score(src_df.iloc[:3])).round(3))
 ```
@@ -2068,6 +2074,27 @@ print(linked_sl.transform_theta(src_res.score(src_df.iloc[:3])).round(3))
 - Standard errors assume independent calibrations. Passing the same multiple-group fit as
   `source` and `target` (with `source_group=` / `target_group=`) uses its joint covariance; no SEs
   are reported when the optimizer did not converge.
+- `method="precision_weighted"` gets constants from each common item on its own:
+  $u_j=a_j^{\text{src}}/a_j^{\text{tgt}}$ and $v_j=b_j^{\text{tgt}}-u_jb_j^{\text{src}}$. It
+  averages them with weights equal to their precisions $1/\mathrm{SE}^2$, taken from the fits'
+  covariance matrices.
+  - Precise items count more, and an imprecise item cannot pull the constants far.
+  - The items' precisions add up, so adding a common item never makes the standard errors larger.
+  - Graded (GRM) and generalized partial credit (GPCM, PCM) items give one $u_j$ from the slope
+    and one $v_{jk}$ per category boundary (GRM) or step (GPCM). Within an item the $v_{jk}$ are
+    correlated, so they are combined by generalized least squares: the item counts with the
+    precision of its own best estimate of $B$, however many categories it has. Weights within an
+    item can therefore be negative, although the item's total weight is positive.
+  - `linked.item_constants` lists each item's $u_j$ and $v_{jk}$ (one row per boundary or step,
+    `location` $k$) with their standard errors and shares of the weights, which shows what each
+    anchor contributes. The `u` columns repeat on the rows of one item.
+  - It needs dichotomous (2PL, 3PL, 4PL, Rasch), graded or generalized partial credit common
+    items in a unidimensional model, and fits with standard errors. Nominal items are not
+    supported.
+  - `symmetric=`, `nodes=` and `weights=` do not apply.
+  - The reported standard errors use the full covariance of the common-item estimates. They can be
+    larger than the paper's formula $(\sum_j 1/\mathrm{SE}(u_j)^2)^{-1/2}$, which treats the items
+    as independent.
 - Pass `items={source_name: target_name}` if common items have different names in the two forms,
   `nodes=` / `weights=` to override the default quadrature grid (the fitted latent distribution),
   and `source_group=` / `target_group=` when linking a group from a multiple-group fit.
@@ -2235,6 +2262,11 @@ estimation from all common items (multiple equating coefficients; Haberman, 2009
 instead of one pair at a time. Any connected plan of common items works, including a cycle in which
 the last form shares items with the first. The methods are `"haebara"` (default),
 `"stocking_lord"`, `"mean_mean"` and `"mean_geometric_mean"`; common items must be dichotomous.
+These four give every common item the same weight. `"likelihood"` and `"independent_likelihood"`
+(Battauz, 2017) weight each item's estimates by their precision instead, using the covariance
+matrices of the fits (`"likelihood"` the whole matrix of each form, `"independent_likelihood"` the
+variances only), so that poorly estimated items move the constants less; they need standard
+errors in every fit and common items with a free slope and intercept.
 Each form's link onto the base is a `LinkResult` with standard errors over every form's
 parameters, and `between()` links any two forms keeping the correlation between their links.
 `scale_table(..., link=, se=True)` reports a form's scores on the base scale with the standard
@@ -2649,6 +2681,7 @@ except SpecificationError as e:
 - Anderson, D. G. (1965). Iterative procedures for nonlinear integral equations. *Journal of the ACM*, 12(4), 547–560.
 - Barnard, J., & Rubin, D. B. (1999). Small-sample degrees of freedom with multiple imputation. *Biometrika*, 86(4), 948–955.
 - Binder, D. A. (1983). On the variances of asymptotically normal estimators from complex surveys. *International Statistical Review*, 51(3), 279–292.
+- Barrett, M. D., & van der Linden, W. J. (2019). Estimating linking functions for response model parameters. *Journal of Educational and Behavioral Statistics*, 44(2), 180–209.
 - Bock, R. D. (1972). Estimating item parameters and latent ability when responses are scored in two or more nominal categories. *Psychometrika*, 37(1), 29–51.
 - Bock, R. D., & Aitkin, M. (1981). Marginal maximum likelihood estimation of item parameters: Application of an EM algorithm. *Psychometrika*, 46, 443–459.
 - Bock, R. D., & Mislevy, R. J. (1982). Adaptive EAP estimation of ability in a microcomputer environment. *Applied Psychological Measurement*, 6(4), 431–444.
@@ -2714,6 +2747,7 @@ except SpecificationError as e:
 - Thissen, D., Cai, L., & Bock, R. D. (2010). The nominal categories item response model. In M. L. Nering & R. Ostini (Eds.), *Handbook of Polytomous Item Response Theory Models* (pp. 43–75). Routledge.
 - Thissen, D., Pommerich, M., Billeaud, K., & Williams, V. S. L. (1995). Item response theory for scores on tests including polytomous items with ordered responses. *Applied Psychological Measurement*, 19(1), 39–49.
 - Tollenaar, N., & Mooijaart, A. (2003). Type I errors and power of the parametric bootstrap goodness-of-fit test: Full and limited information. *British Journal of Mathematical and Statistical Psychology*, 56(2), 271–288.
+- van der Linden, W. J., & Barrett, M. D. (2016). Linking item response model parameters. *Psychometrika*, 81(3), 650–673.
 - Varadhan, R., & Roland, C. (2008). Simple and globally convergent methods for accelerating the convergence of any EM algorithm. *Scand. J. Statist.*, 35, 335–353.
 - Venzon, D. J., & Moolgavkar, S. H. (1988). A method for computing profile-likelihood-based confidence intervals. *Applied Statistics*, 37(1), 87–94.
 - Wald, A. (1943). Tests of statistical hypotheses concerning several parameters when the number of observations is large. *Transactions of the American Mathematical Society*, 54(3), 426–482.

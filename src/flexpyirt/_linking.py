@@ -39,8 +39,12 @@ __all__ = [
     "MultidimMultipleLinkingProblem",
     "MultipleLinkMethod",
     "MultipleLinkingProblem",
+    "PairLinkMethod",
     "compose_constants",
     "inverse_constants",
+    "likelihood_linking_criterion",
+    "likelihood_linking_jacobian",
+    "likelihood_linking_parameters",
     "linking_constants",
     "linking_criterion",
     "linking_jacobians",
@@ -60,7 +64,13 @@ __all__ = [
     "multiple_linking_jacobian",
     "n_transformation_params",
     "newton_minimize",
+    "precision_weighted_constants",
+    "precision_weighted_item_constants",
+    "precision_weighted_item_covariances",
+    "precision_weighted_mask",
+    "precision_weighted_n_locations",
     "proportional_fit",
+    "solve_likelihood_linking",
     "solve_linking",
     "solve_multidim_linking",
     "solve_multidim_multiple_linking",
@@ -71,9 +81,17 @@ __all__ = [
 ]
 
 LinkMethod = Literal["haebara", "stocking_lord"]
+PairLinkMethod = Literal["haebara", "stocking_lord", "precision_weighted"]
 LinkLoss = Literal["squared", "power", "pseudo_huber"]
 LinkTransformation = Literal["diagonal", "orthogonal", "oblique"]
-MultipleLinkMethod = Literal["haebara", "stocking_lord", "mean_mean", "mean_geometric_mean"]
+MultipleLinkMethod = Literal[
+    "haebara",
+    "stocking_lord",
+    "mean_mean",
+    "mean_geometric_mean",
+    "likelihood",
+    "independent_likelihood",
+]
 
 _N_HALVINGS = 40
 """Number of backtracking step sizes ``2^-k`` evaluated in parallel during 2-D Newton."""
@@ -1161,6 +1179,188 @@ def multidim_linking_jacobians(
     return jac @ j_s, jac @ j_t, is_pd
 
 
+# ---- Precision-weighted linking (van der Linden & Barrett, 2016; DESIGN.md §48) ---------------
+
+
+def precision_weighted_n_locations(kernel: ItemKernel) -> int:
+    r"""Return the number of location estimates :math:`\hat v_{jk}` of one item (DESIGN.md §48).
+
+    One for a dichotomous item (:class:`~flexpyirt.items.DichotomousKernel`,
+    :class:`~flexpyirt.items.FourPLKernel`), :math:`K-1` for a graded
+    (:class:`~flexpyirt.items.GradedKernel`) or generalized partial credit
+    (:class:`~flexpyirt.items.GPCMKernel`) item. Other kernels, and multidimensional ones, raise
+    :class:`~flexpyirt.errors.SpecificationError`.
+    """
+    if kernel.n_factors != 1:
+        raise SpecificationError("Precision-weighted linking needs unidimensional item kernels.")
+    if isinstance(kernel, (DichotomousKernel, FourPLKernel)):
+        return 1
+    if isinstance(kernel, (GradedKernel, GPCMKernel)):
+        return int(kernel.n_categories) - 1
+    raise SpecificationError(
+        f"Precision-weighted linking is not defined for kernel {type(kernel).__name__}."
+    )
+
+
+def precision_weighted_mask(prob: LinkingProblem) -> np.ndarray:
+    r"""Return the ``(J, 1 + L)`` mask of the item constants that exist (DESIGN.md §48, item 8).
+
+    Column 0 (:math:`\hat u_j`) is always present; columns ``1..L`` hold the location estimates,
+    ``L`` being the largest :func:`precision_weighted_n_locations` over the families.
+    """
+    counts = [
+        (int(fam.src_params.shape[0]), precision_weighted_n_locations(fam.kernel))
+        for fam in prob.families
+    ]
+    width = max(n for _, n in counts)
+    rows = [np.broadcast_to(np.arange(width + 1) <= n, (j, width + 1)) for j, n in counts]
+    return np.concatenate(rows, axis=0)
+
+
+def precision_weighted_item_constants(eta_s: Array, eta_t: Array, prob: LinkingProblem) -> Array:
+    r"""Per-item linking constants :math:`(\hat u_j, \hat v_{j1},\dots,\hat v_{jL})`.
+
+    Under :math:`\theta^*=A\theta+B` a common item identifies :math:`A` by its slope and
+    :math:`B` by each location parameter, which transforms as :math:`b^*=Ab+B` (van der Linden &
+    Barrett, 2016, Eqs. 44–45, for dichotomous items; DESIGN.md §48, item 8, for polytomous ones):
+
+    .. math::
+        \hat u_j=\frac{\hat a^{\mathrm{src}}_j}{\hat a^{\mathrm{tgt}}_j},\qquad
+        \hat v_{jk}=\hat b^{\mathrm{tgt}}_{jk}-\hat u_j\hat b^{\mathrm{src}}_{jk}
+        =\frac{\hat c^{\mathrm{src}}_{jk}-\hat c^{\mathrm{tgt}}_{jk}}{\hat a^{\mathrm{tgt}}_j},
+
+    with :math:`b_{jk}=-c_{jk}/a_j` and :math:`c_{jk}` the intercept :math:`d` of a dichotomous
+    item, the boundary intercept :math:`d_k` of a graded item, or the step
+    :math:`d_k-d_{k-1}` (:math:`d_0=0`) of a generalized partial credit item.
+
+    Parameters
+    ----------
+    eta_s, eta_t : Array, shapes (m_s,), (m_t,)
+        Common-item free parameters of source and target.
+    prob : LinkingProblem
+        Common items grouped by kernel (the quadrature fields are not used).
+
+    Returns
+    -------
+    Array, shape (J, 1 + L)
+        Column 0 is :math:`\hat u_j`, columns ``1..K_j-1`` are :math:`\hat v_{jk}` and the rest
+        are 0 (:func:`precision_weighted_mask`); items in family order.
+    """
+    width = max(precision_weighted_n_locations(fam.kernel) for fam in prob.families)
+    rows = []
+    for fam in prob.families:
+        xi_s = _expand(eta_s, fam.src_params, fam.src_free_index)
+        xi_t = _expand(eta_t, fam.tgt_params, fam.tgt_free_index)
+        n_loc = precision_weighted_n_locations(fam.kernel)
+        loc_s = xi_s[:, 1 : 1 + n_loc]
+        loc_t = xi_t[:, 1 : 1 + n_loc]
+        if isinstance(fam.kernel, GPCMKernel):
+            loc_s = jnp.diff(loc_s, axis=1, prepend=jnp.zeros_like(loc_s[:, :1]))
+            loc_t = jnp.diff(loc_t, axis=1, prepend=jnp.zeros_like(loc_t[:, :1]))
+        slope_t = xi_t[:, :1]
+        v = jnp.pad((loc_s - loc_t) / slope_t, ((0, 0), (0, width - n_loc)))
+        rows.append(jnp.concatenate([xi_s[:, :1] / slope_t, v], axis=1))
+    return jnp.concatenate(rows, axis=0)
+
+
+def precision_weighted_item_covariances(
+    eta_s: Array,
+    eta_t: Array,
+    vcov_s: Array,
+    vcov_t: Array,
+    prob: LinkingProblem,
+    vcov_st: Array | None = None,
+) -> tuple[Array, Array, Array, Array, Array]:
+    r"""Per-item constants, their delta-method covariances and Jacobians (DESIGN.md §48).
+
+    With :math:`g_j=\partial(\hat u_j,\hat{\mathbf v}_j)/\partial(\eta_s,\eta_t)` (automatic
+    differentiation) and the common-item covariances :math:`\Sigma_s`, :math:`\Sigma_t`,
+    :math:`\Sigma_{st}`,
+
+    .. math::
+        \operatorname{Cov}(\hat u_j,\hat{\mathbf v}_j)=G_{sj}\Sigma_sG_{sj}^\top
+        +G_{tj}\Sigma_tG_{tj}^\top+G_{sj}\Sigma_{st}G_{tj}^\top+G_{tj}\Sigma_{st}^\top G_{sj}^\top
+
+    (first-order multivariate delta method; van der Linden & Barrett, 2016). ``vcov_st`` is
+    ``None`` for independent calibrations.
+
+    Returns
+    -------
+    constants : Array, shape (J, 1 + L)
+        :func:`precision_weighted_item_constants`.
+    cov : Array, shape (J, 1 + L, 1 + L)
+        Covariance of :math:`(\hat u_j,\hat v_{j1},\dots)` for each item (0 in the padding).
+    jac_s, jac_t : Array, shapes (J, 1 + L, m_s), (J, 1 + L, m_t)
+        Derivatives of the constants with respect to ``eta_s`` and ``eta_t``.
+    scale : Array, shape (J, 1 + L)
+        :math:`\sum_m G_{jkm}^2\Sigma_{mm}` over both sides: the variances without the
+        covariance terms, against which a variance that cancels to rounding error (the same
+        constrained parameter on both sides) is recognised as zero.
+    """
+    constants = precision_weighted_item_constants(eta_s, eta_t, prob)
+    jac_s = jax.jacrev(precision_weighted_item_constants, argnums=0)(eta_s, eta_t, prob)
+    jac_t = jax.jacrev(precision_weighted_item_constants, argnums=1)(eta_s, eta_t, prob)
+    cov = jnp.einsum("jkm,mn,jln->jkl", jac_s, vcov_s, jac_s) + jnp.einsum(
+        "jkm,mn,jln->jkl", jac_t, vcov_t, jac_t
+    )
+    if vcov_st is not None:
+        cross = jnp.einsum("jkm,mn,jln->jkl", jac_s, vcov_st, jac_t)
+        cov = cov + cross + jnp.swapaxes(cross, 1, 2)
+    scale = jnp.einsum("jkm,m->jk", jac_s**2, jnp.diagonal(vcov_s)) + jnp.einsum(
+        "jkm,m->jk", jac_t**2, jnp.diagonal(vcov_t)
+    )
+    return constants, 0.5 * (cov + jnp.swapaxes(cov, 1, 2)), jac_s, jac_t, scale
+
+
+def precision_weighted_constants(
+    item_constants: Array, weights: Array, jac_s: Array, jac_t: Array
+) -> tuple[Array, Array, Array]:
+    r"""Precision-weighted means :math:`(\hat A,\hat B)` and their Jacobians (DESIGN.md §48).
+
+    .. math::
+        \hat A=\frac{\sum_jw^u_j\hat u_j}{\sum_jw^u_j},\qquad
+        \hat B=\frac{\sum_j\mathbf w_j^\top\hat{\mathbf v}_j}{\sum_j\mathbf 1^\top\mathbf w_j}
+
+    (van der Linden & Barrett, 2016, Eq. 61; for an item with several locations
+    :math:`\mathbf w_j=\hat\Sigma_j^{-1}\mathbf 1`, DESIGN.md §48, item 8), with the weights held
+    fixed in the derivatives, which is exact to first order: :math:`\partial\hat A/\partial
+    w^u_j=(\hat u_j-\hat A)/\sum_kw^u_k` vanishes in probability.
+
+    Parameters
+    ----------
+    item_constants : Array, shape (J, 1 + L)
+        :math:`(\hat u_j,\hat v_{j1},\dots,\hat v_{jL})`
+        (:func:`precision_weighted_item_constants`).
+    weights : Array, shape (J, 1 + L)
+        Weights :math:`(w^u_j,\mathbf w_j)`, 0 in the padding; column 0 non-negative, and each
+        of the two groups of columns with a positive sum. Location weights may be negative.
+    jac_s, jac_t : Array, shapes (J, 1 + L, m_s), (J, 1 + L, m_t)
+        Derivatives of the item constants (:func:`precision_weighted_item_covariances`).
+
+    Returns
+    -------
+    constants : Array, shape (2,)
+        :math:`(\hat A,\hat B)`.
+    j_s, j_t : Array, shapes (2, m_s), (2, m_t)
+        Derivatives of :math:`(\hat A,\hat B)` with respect to ``eta_s`` and ``eta_t``.
+    """
+    share_u = weights[:, 0] / jnp.sum(weights[:, 0])
+    share_v = weights[:, 1:] / jnp.sum(weights[:, 1:])
+    constants = jnp.stack(
+        [jnp.sum(share_u * item_constants[:, 0]), jnp.sum(share_v * item_constants[:, 1:])]
+    )
+
+    def project(jac: Array) -> Array:
+        return jnp.stack(
+            [
+                jnp.einsum("j,jm->m", share_u, jac[:, 0]),
+                jnp.einsum("jk,jkm->m", share_v, jac[:, 1:]),
+            ]
+        )
+
+    return constants, project(jac_s), project(jac_t)
+
+
 def compose_constants(kappas: Array, n_factors: int) -> Array:
     r"""Compose consecutive links into one (Kolen & Brennan, 2014, §6.4; DESIGN.md §35).
 
@@ -1523,6 +1723,124 @@ def multiple_linking_jacobian(
 
     def grad_c(c: Array, e: Array) -> Array:
         g: Array = jax.grad(lambda x: multiple_linking_criterion(x, e, prob, method=method))(c)
+        return g
+
+    eye = jnp.eye(c_hat.shape[0], dtype=c_hat.dtype)
+    h_cc = jax.jacfwd(grad_c, argnums=0)(c_hat, eta)
+    h_cc = 0.5 * (h_cc + h_cc.T)
+    h_finite = jnp.all(jnp.isfinite(h_cc))
+    eigs = jnp.linalg.eigvalsh(jnp.where(h_finite, h_cc, eye))
+    is_pd = h_finite & (eigs[0] > 1e-14)
+    safe_h = jnp.where(is_pd, h_cc, eye)
+    jac = -jnp.linalg.solve(safe_h, jax.jacrev(grad_c, argnums=1)(c_hat, eta))
+    return jac, is_pd
+
+
+# ---- Likelihood-based simultaneous linking (DESIGN.md §35.18) -----------------------------------
+
+
+def likelihood_linking_parameters(eta: Array, prob: MultipleLinkingProblem, pairs: Array) -> Array:
+    r"""Common-item parameters :math:`\gamma=(a_{jt},\,b_{jt}=-d_{jt}/a_{jt})` of every form.
+
+    ``pairs`` is the int32 ``(n, 2)`` array of the (form, item) pairs with the item in the form
+    (``np.argwhere(present)``: by form, then item); the result holds the ``n`` slopes followed by
+    the ``n`` difficulties.
+    """
+    forms, items = pairs[:, 0], pairs[:, 1]
+    xi = multiple_item_params(eta, prob)
+    slope = xi[forms, items, 0]
+    return jnp.concatenate([slope, -xi[forms, items, 1] / slope])
+
+
+def likelihood_linking_criterion(
+    c: Array,
+    eta: Array,
+    prob: MultipleLinkingProblem,
+    pairs: Array,
+    precision: Array,
+) -> Array:
+    r"""Profile criterion of likelihood-based simultaneous linking (Battauz, 2017).
+
+    The common-item estimates of form :math:`t` in the IRT parameterization,
+    :math:`\hat\gamma=(\hat a_{jt},\hat b_{jt})`, are taken as normal around the values implied
+    by item parameters :math:`(\alpha_j,\beta_j)` on the base scale and the link
+    :math:`\theta_{\text{base}}=A_t\theta_t+B_t`,
+
+    .. math::
+        a_{jt}=A_t\alpha_j,\qquad b_{jt}=\frac{\beta_j-B_t}{A_t},\qquad
+        \hat\gamma\sim N\big(\gamma(\alpha,\beta,c),\,\mathbf V\big),
+
+    with a fixed covariance :math:`\mathbf V` (the estimates' own). For given constants
+    :math:`c=(A_{-\text{base}},B_{-\text{base}})` the mean is linear in :math:`(\alpha,\beta)`,
+    :math:`\gamma=\mathbf X(c)(\alpha,\beta)+\mathbf o(c)`, so they are profiled out by
+    generalized least squares, and the criterion is the weighted residual sum of squares
+
+    .. math::
+        F(c)=\mathbf r^\top\mathbf W\mathbf r,\qquad
+        \mathbf r=\hat\gamma-\mathbf o-\mathbf X(\mathbf X^\top\mathbf W\mathbf X)^{-1}
+            \mathbf X^\top\mathbf W(\hat\gamma-\mathbf o),
+
+    which is :math:`-2` times the profile log-likelihood up to a constant when
+    :math:`\mathbf W=\mathbf V^{-1}` (equateMultiple ``lik``, whose value is :math:`F/2` plus a
+    constant) and equateMultiple's ``indlik`` criterion when :math:`\mathbf W=
+    \operatorname{diag}(\mathbf V)^{-1}`. ``precision`` is :math:`\mathbf W` in the layout of
+    :func:`likelihood_linking_parameters`, whose ``pairs`` it takes. Returns ``NaN`` if any
+    :math:`A_t\le0`.
+    """
+    n_forms, n_items = prob.present.shape
+    forms, items = pairs[:, 0], pairs[:, 1]
+    n_pairs = pairs.shape[0]
+    a_all, b_all = multiple_constants(c, n_forms, prob.base)
+    valid = jnp.all(a_all > 0.0)
+    a_form = jnp.where(valid, a_all, 1.0)[forms]
+    b_form = b_all[forms]
+    gamma = likelihood_linking_parameters(eta, prob, pairs)
+    rows = jnp.arange(n_pairs)
+    design = jnp.zeros((2 * n_pairs, 2 * n_items), dtype=gamma.dtype)
+    design = design.at[rows, items].set(a_form)
+    design = design.at[n_pairs + rows, n_items + items].set(1.0 / a_form)
+    offset = jnp.concatenate([jnp.zeros((n_pairs,), dtype=gamma.dtype), -b_form / a_form])
+    y = gamma - offset
+    weighted_design = precision @ design
+    coef = jnp.linalg.solve(design.T @ weighted_design, weighted_design.T @ y)
+    resid = y - design @ coef
+    return jnp.where(valid, resid @ (precision @ resid), jnp.nan)
+
+
+def solve_likelihood_linking(
+    prob: MultipleLinkingProblem,
+    eta: Array,
+    pairs: Array,
+    precision: Array,
+    c0: Array,
+    *,
+    tol: float | Array = 1e-10,
+    max_iter: int | Array = 200,
+) -> tuple[Array, Array, Array, Array, Array]:
+    """Minimize :func:`likelihood_linking_criterion` by :func:`newton_minimize`."""
+
+    def criterion_at(c: Array) -> Array:
+        return likelihood_linking_criterion(c, eta, prob, pairs, precision)
+
+    return newton_minimize(criterion_at, c0, tol=tol, max_iter=max_iter)
+
+
+def likelihood_linking_jacobian(
+    c_hat: Array,
+    eta: Array,
+    prob: MultipleLinkingProblem,
+    pairs: Array,
+    precision: Array,
+) -> tuple[Array, Array]:
+    r"""Jacobian of the likelihood-based constants with respect to the item parameters.
+
+    :math:`\partial\hat c/\partial\eta^\top=-H_{cc}^{-1}H_{c\eta}` with the weight matrix held
+    fixed (Battauz, 2017; equateMultiple with ``obsinf = FALSE``); also returns whether
+    :math:`H_{cc}` is positive definite.
+    """
+
+    def grad_c(c: Array, e: Array) -> Array:
+        g: Array = jax.grad(lambda x: likelihood_linking_criterion(x, e, prob, pairs, precision))(c)
         return g
 
     eye = jnp.eye(c_hat.shape[0], dtype=c_hat.dtype)

@@ -3,7 +3,9 @@
 The equateMultiple comparison is ``tests/test_r_link_multiple.py`` (V70). Here the delta-method
 standard errors are checked against central differences of the whole pipeline (perturbed fits ->
 ``link_multiple()``), constants are recovered exactly from forms whose parameters are exact
-transformations of one another, and the API's rules are tested.
+transformations of one another, and the API's rules are tested. The likelihood-based methods
+(DESIGN.md §35.18; equateMultiple comparison in ``tests/test_r_link_multiple_likelihood.py``, V100)
+hold their weight matrix fixed in the standard errors, so the central differences do too.
 """
 
 from __future__ import annotations
@@ -13,14 +15,26 @@ import warnings
 from typing import get_args
 
 import numpy as np
+import pandas as pd
 import pytest
 
-from flexpyirt import FitResult, MultipleLinkResult, irt_equate, link_multiple
+import flexpyirt.linking as linking_module
+from flexpyirt import (
+    BAEM,
+    FitResult,
+    Model,
+    MultipleLinkResult,
+    Rasch,
+    fit,
+    irt_equate,
+    link_multiple,
+)
 from flexpyirt.errors import SpecificationError
 from flexpyirt.linking import MultipleLinkMethod
-from tests.test_equating_se import NODES, WEIGHTS, _fits, _numeric_se
+from tests.test_equating_se import NODES, QUAD, WEIGHTS, _fits, _numeric_se
 
 METHODS: tuple[MultipleLinkMethod, ...] = get_args(MultipleLinkMethod)
+LIKELIHOOD_METHODS: tuple[MultipleLinkMethod, ...] = ("likelihood", "independent_likelihood")
 
 
 def _multiple(
@@ -72,12 +86,29 @@ def test_exact_recovery(method: MultipleLinkMethod) -> None:
     assert got.converged
     if method in ("haebara", "stocking_lord"):
         assert got.criterion < 1e-18
+    if method in LIKELIHOOD_METHODS:
+        # Weighted residual sum of squares, with weights of the order of the sample size.
+        assert 0.0 <= got.criterion < 1e-12
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize("method", METHODS)
-def test_se_equals_central_differences(method: MultipleLinkMethod) -> None:
+def test_se_equals_central_differences(
+    method: MultipleLinkMethod, monkeypatch: pytest.MonkeyPatch
+) -> None:
     fits = list(_fits())
+    if method in LIKELIHOOD_METHODS:
+        # The standard errors hold the weight matrix fixed (DESIGN.md §35.18): the perturbed
+        # pipelines use the weights of the estimates.
+        precision = linking_module._likelihood_precision
+        frozen: list[np.ndarray] = []
+
+        def fixed_precision(*args: object, **kwargs: object) -> np.ndarray:
+            if not frozen:
+                frozen.append(precision(*args, **kwargs))  # type: ignore[arg-type]
+            return frozen[0]
+
+        monkeypatch.setattr(linking_module, "_likelihood_precision", fixed_precision)
 
     def constants(*forms: FitResult) -> np.ndarray:
         got = _multiple(list(forms), method)
@@ -163,3 +194,60 @@ def test_errors() -> None:
     no_se = dataclasses.replace(f2, vcov=None)
     got = link_multiple([f1, no_se], nodes=NODES)
     assert got.vcov is None and np.isnan(got.links["form2"].A_se)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("method", LIKELIHOOD_METHODS)
+def test_likelihood_methods(method: MultipleLinkMethod) -> None:
+    fits = list(_fits())
+    got = _multiple(fits, method)
+    assert got.converged and got.criterion > 0.0 and got.vcov is not None
+    assert got.links["form2"].method == method
+    # The base form does not change the fitted model: same criterion, same links between forms.
+    other = _multiple(fits, method, base=2)
+    assert other.criterion == pytest.approx(got.criterion, rel=1e-9)
+    for name in ("form1", "form2"):
+        want, have = got.between(name, "form3"), other.links[name]
+        np.testing.assert_allclose([have.A, have.B], [want.A, want.B], rtol=0, atol=1e-8)
+        np.testing.assert_allclose(
+            [have.A_se, have.B_se], [want.A_se, want.B_se], rtol=1e-6, atol=0
+        )
+    # Quadrature is not used.
+    plain = link_multiple(fits, method=method, tol=1e-12)
+    np.testing.assert_allclose(plain.constants["A"], got.constants["A"], rtol=1e-12)
+    # The weights are those of the estimates: a form measured more precisely pulls harder.
+    assert fits[1].vcov is not None
+    sharper = [fits[0], dataclasses.replace(fits[1], vcov=fits[1].vcov / 100.0), fits[2]]
+    moved = _multiple(sharper, method)
+    assert np.max(np.abs(moved.constants["A"] - got.constants["A"])) > 1e-4
+    assert moved.constants["A_se"][1] < got.constants["A_se"][1]
+
+
+@pytest.mark.slow
+def test_likelihood_errors() -> None:
+    f1, f2, f3 = _fits()
+    no_se = dataclasses.replace(f2, vcov=None)
+    with pytest.raises(SpecificationError, match="covariance matrix"):
+        link_multiple([f1, no_se, f3], method="likelihood")
+    assert f2.vcov is not None
+    singular = dataclasses.replace(f2, vcov=np.ones_like(f2.vcov))
+    with pytest.raises(SpecificationError, match="not positive definite"):
+        link_multiple([f1, singular, f3], method="likelihood")
+    assert link_multiple([f1, singular, f3], method="independent_likelihood").converged
+    zero = dataclasses.replace(f2, vcov=np.zeros_like(f2.vcov))
+    with pytest.raises(SpecificationError, match="positive variance"):
+        link_multiple([f1, zero, f3], method="independent_likelihood")
+    rng = np.random.default_rng(98)
+    rasch = []
+    for start in (0, 3):
+        items = [f"i{k}" for k in range(start, start + 6)]
+        p = 1 / (1 + np.exp(-(rng.normal(size=(300, 1)) - np.linspace(-1, 1, 6))))
+        data = pd.DataFrame((rng.random(p.shape) < p).astype(float), columns=items)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            rasch.append(
+                fit(Model.uniform(Rasch(), items=items), data, quadrature=QUAD, method=BAEM())
+            )
+    with pytest.raises(SpecificationError, match="free slope"):
+        link_multiple(rasch, method="likelihood")
+    assert link_multiple(rasch, method="mean_geometric_mean").converged

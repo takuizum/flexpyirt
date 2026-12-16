@@ -74,7 +74,7 @@ The largest differences allowed by the tests. In practice most cases agree far m
 | DIF screening, Wald tests and effect sizes | `DIF()` with `scheme = "drop"`, `"drop_sequential"` and `"add_sequential"`, `DIF(Wald = TRUE)`, the computation behind `DRF()`, `empirical_ES()` and `RMSD_DIF()` |
 | Common-item screening | separate `mirt()` calibrations with a base-R recomputation of the robust z, displacement and RMSD, of the removal order and of the linking constants at every step; equateIRT's `dif.test` as a cross-check of the drifted items |
 | IRT equating and raw-to-scale tables | equateIRT's true-score and observed-score equating, SNSequate's `irt.eq()`, and a recomputation from mirt's `expected.test()`, `probtrace()`, `testinfo()` and `fscores(method = "EAPsum")` with equate's equipercentile equating |
-| Equated-score SEs, chains and simultaneous linking of several forms | equateIRT's `direc()`, `chainec()` and `score(se = TRUE)`; equateMultiple's `multiec()` (Haebara, Stocking–Lord, mean–mean and mean–geometric-mean multiple equating coefficients and their SEs) and its `score(se = TRUE)`; the SEs of `scale_table(se=True)` against central differences |
+| Equated-score SEs, chains and simultaneous linking of several forms | equateIRT's `direc()`, `chainec()` and `score(se = TRUE)`; equateMultiple's `multiec()` (Haebara, Stocking–Lord, mean–mean, mean–geometric-mean and likelihood-based multiple equating coefficients and their SEs) and its `score(se = TRUE)`; the SEs of `scale_table(se=True)` against central differences |
 | Classification accuracy and consistency | cacIRT's `class.Lee()`, `Lee.poly.D()` / `Lee.poly.P()` and `Rud.D()` / `Rud.P()`, and a recomputation from mirt's `probtrace()`, `expected.test()` and `testinfo()` |
 | The numbers behind the plots | `itemfit(..., return.tables = TRUE)` for the empirical item curves, `probtrace()` for the trace lines, and `uniroot()` on `probtrace()` and TAM's `tam.threshold()` for the Thurstonian thresholds |
 | Projective IRT | mirt's `pirt()` on `bfactor()` fits: the MML estimates with Oakes, complete-data and Hessian SEs, and the logistic-kernel and normal-ogive closed forms with delta-method SEs |
@@ -109,6 +109,7 @@ The largest differences allowed by the tests. In practice most cases agree far m
 | Observed-score DIF (Mantel–Haenszel, Mantel, generalized MH, logistic regression) | difR's `difMH()`, `difGMH()` and `difLogistic()` (statistics, odds ratios and their variances, $\Delta R^2$, coefficients, purification paths and flags) and R's `mantelhaen.test()`: to $10^{-10}$, logistic regression to $10^{-8}$ (standard errors and Wald statistics $10^{-6}$); Mantel's statistic and the cumulative odds ratio against `difMantel.poly()` / `liu_agresti_ccor()` and a direct R implementation |
 | Scale linking (Haebara, Stocking–Lord; unidimensional and confirmatory multidimensional models) | independent R implementations of the criteria using mirt's response functions (mirt itself has no characteristic-curve linking) |
 | Robust Haebara linking (power and pseudo-Huber losses) | the criterion written from its formula in R and minimised there; sirt's `linking.haebara(dist = "Lp")` with a large weight on the source form, under which its joint estimation approaches the same pairwise link |
+| Precision-weighted linking | the published example of van der Linden & Barrett (2016, Tables 1–4), within the rounding of its tables; an independent R implementation with hand-derived gradients on mirt's estimates and covariance matrices, for 2PL, 3PL, GRM, GPCM and mixed 2PL + GPCM common items |
 | Classical item analysis (scoring with a key, alpha, item–total and item–rest correlations, point-biserial / biserial / polyserial, omega total, option statistics) | psych's `alpha()`, `score.multiple.choice()`, `polyserial()`, `biserial()` and `omega()`, ltm's `cronbach.alpha()` and `biserial.cor()`, polycor's `polyserial()` and base R: closed forms to $10^{-12}$, omega to $10^{-6}$ |
 
 Polychoric correlations, parallel analysis, MAP, the empirical Kaiser criterion, factor analysis,
@@ -189,6 +190,7 @@ parts.
 | V61 | Projective IRT | bifactor 2PL (Ip, 2010, Table 3), GRM, 3PL, GPCM and nominal models; a weighted fit | `pirt()` on `bfactor()` fits |
 | V70 | Simultaneous linking of several forms | five 2PL forms and five 3PL forms with a cycle of common items; all four methods, two base forms; equated scores with SEs | equateMultiple `multiec()`, `score()` |
 | V98 | Robust Haebara linking | 2PL, 3PL and graded common items, some drifted; power ($p=1, 0.5$) and pseudo-Huber losses, both directions; SEs against recomputed links | an R implementation of the criterion; sirt `linking.haebara()` |
+| V100 | Likelihood-based simultaneous linking | the forms of V70; the full covariance matrix (two base forms) and the variances only | equateMultiple `multiec(method = "lik" / "indlik")` |
 
 Tolerances of the cases that are not plain comparisons of fitted models with mirt:
 
@@ -198,6 +200,7 @@ Tolerances of the cases that are not plain comparisons of fitted models with mir
 | Scale linking SEs, on identical estimates and covariance | $10^{-5}$ (relative) |
 | Scale linking end to end (calibration + linking): $(A,B)$ / criterion / SE | $10^{-6}$ / $10^{-5}$ (relative) / $10^{-3}$ (relative) |
 | Robust Haebara linking $(A,B)$ / criterion; against sirt; SEs against recomputed links | $10^{-8}$ / $10^{-10}$ (relative); $10^{-4}$; 6% (relative) |
+| Precision-weighted linking on identical estimates and covariance: item constants, SEs, within-item weights, $(A,B)$ covariance; end to end: $(A,B)$ / SEs | $10^{-10}$ (relative); $10^{-7}$ / $10^{-6}$ (relative) |
 | Polychoric correlations vs lavaan / psych; thresholds; smoothing | $10^{-6}$ / $10^{-3}$; $10^{-12}$; $10^{-12}$ |
 | EKC, MAP, observed eigenvalues; normal reference mean / 95th percentile | $10^{-11}$; $\lvert z\rvert\le4.5$ / $6\times10^{-3}$ |
 | LD $X^2$ / $G^2$; signed $V$, Q3; model-based PA observed / simulated mean / 95th percentile | $10^{-5}$ (relative); $10^{-6}$; $2\times10^{-4}$ / $\lvert z\rvert\le4.5$ / 0.02 |
