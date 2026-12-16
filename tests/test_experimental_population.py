@@ -1,4 +1,4 @@
-"""Consensus of hierarchical item populations: the algebra (DESIGN.md §48.7–§48.9; V100 d–f)."""
+"""Consensus of hierarchical item populations: the algebra (DESIGN.md §49.7–§49.9; V101 d–f)."""
 
 from __future__ import annotations
 

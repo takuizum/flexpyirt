@@ -491,18 +491,18 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
   variant above; round trip and agreement of `az.summary` / `az.rhat` / `az.ess` with the
   diagnostics of DESIGN §43.8 pass locally (ArviZ 1.x's tail ESS needs `stats.ci_prob` 0.95).
 
-## Hierarchical item priors and consensus (experimental; DESIGN §48)
+## Hierarchical item priors and consensus (experimental; DESIGN §49)
 
 - [ ] Hierarchical item prior $(\log a_j,b_j)\sim N(\mathbf B^\top\mathbf x_j,\boldsymbol\Sigma)$ with item
   covariates in `gibbs_probit_2pl` / `gibbs_logistic_2pl(..., item_covariates=)` (one group, one factor, collapsed item
-  step): joint-distribution test, recovery and NUTS comparison (V100 a–c; `slow`, pass locally, checked when they pass
+  step): joint-distribution test, recovery and NUTS comparison (V101 a–c; `slow`, pass locally, checked when they pass
   in the nightly CI).
 - [ ] Link, log-Cholesky mean and Gaussian combination of item populations in
-  `flexpyirt.experimental.population` (V100 d–f; pass locally).
+  `flexpyirt.experimental.population` (V101 d–f; pass locally).
 - [ ] `consensus_population`: three periods with anchors against one pooled fit; each item once in the population
-  (`population="items"`) matches it, the paper's combination is overconfident (V100 g; `slow`, passes locally).
+  (`population="items"`) matches it, the paper's combination is overconfident (V101 g; `slow`, passes locally).
 - [ ] Wire `consensus_population(scales=, shifts=)` to the per-draw links of stage 2 (DESIGN §47) and propagate the
-  uncertainty of the links (DESIGN §48.12).
+  uncertainty of the links (DESIGN §49.12).
 
 ## Ongoing
 - [ ] Validate against the latest R mirt on GitHub, with a scheduled reference check (#74).

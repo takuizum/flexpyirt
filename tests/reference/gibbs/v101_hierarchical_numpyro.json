@@ -1,6 +1,6 @@
 {
  "meta": {
-  "case": "v100_hierarchical_numpyro",
+  "case": "v101_hierarchical_numpyro",
   "package": "numpyro",
   "package_version": "0.22.0",
   "jax_version": "0.12.1",

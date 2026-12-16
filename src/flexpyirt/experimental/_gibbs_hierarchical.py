@@ -1,4 +1,4 @@
-r"""Jitted kernels of the 2PL Gibbs samplers with a hierarchical item prior (DESIGN.md §48).
+r"""Jitted kernels of the 2PL Gibbs samplers with a hierarchical item prior (DESIGN.md §49).
 
 Model: :math:`P(y_{ij}=1\mid\theta_i)=F(a_j(\theta_i-b_j))`, :math:`F=\Phi` or the logistic
 function, :math:`\theta_i\sim N(0,1)` and
@@ -12,7 +12,7 @@ with item covariates :math:`\mathbf x_j` (row :math:`j` of :math:`\mathbf X`). O
 augmentation and the persons with the kernels of :mod:`flexpyirt.experimental._gibbs`, then each
 item pair by an independence Metropolis step with :math:`Z` (or :math:`\omega`) integrated out,
 then :math:`\mathbf B` and :math:`\boldsymbol\Sigma` from their conjugate conditionals, then the
-location and scale group moves given :math:`(\mathbf B,\boldsymbol\Sigma)` (DESIGN.md §48.4).
+location and scale group moves given :math:`(\mathbf B,\boldsymbol\Sigma)` (DESIGN.md §49.4).
 """
 
 from __future__ import annotations
@@ -91,7 +91,7 @@ def _item_log_posterior(
     and the Gauss–Newton curvature ``(J, 2, 2)``
     :math:`\sum_im_{ij}c_{ij}\mathbf g_{ij}\mathbf g_{ij}^\top-\boldsymbol\Omega` with
     :math:`\mathbf g_{ij}=(a_j(\theta_i-b_j),-a_j)` and :math:`c_{ij}\le0` the second derivative of
-    :math:`\log F` in :math:`\eta` (DESIGN.md §48.4), which is negative definite.
+    :math:`\log F` in :math:`\eta` (DESIGN.md §49.4), which is negative definite.
     """
     a = jnp.exp(u)
     centred = theta[:, None] - b[None, :]
@@ -129,7 +129,7 @@ def _collapsed_items(
     Laplace proposal :math:`N(\hat{\boldsymbol\xi}_j,(-\mathbf H_j)^{-1})` from ``newton_steps``
     Gauss–Newton steps (length at most 1) started at the prior mean
     :math:`\mathbf B^\top\mathbf x_j`, so the proposal does not depend on the current item
-    (DESIGN.md §48.4.2). With ``defensive`` (the default) the proposal is the mixture
+    (DESIGN.md §49.4.2). With ``defensive`` (the default) the proposal is the mixture
     :math:`0.9\,N+0.1\,t_4` of :func:`flexpyirt.experimental._gibbs._defensive_draw` with the
     same centre and scale (Hesterberg, 1995). Returns the new state and the mean acceptance.
     """
@@ -157,7 +157,7 @@ def _collapsed_items(
     if defensive:
         # The conditional is not Gaussian in (log a, b) far from the mode, and a Gaussian
         # independence proposal strands a chain at a point where the target's tail is heavier
-        # than the proposal's (DESIGN.md §48.4.2): propose from the defensive mixture.
+        # than the proposal's (DESIGN.md §49.4.2): propose from the defensive mixture.
         keys = jax.random.split(jax.random.fold_in(key_p, 1), n_items)
         proposal = jax.vmap(_gibbs._defensive_draw)(keys, mode, chol, normal)
     else:
@@ -182,7 +182,7 @@ def _collapsed_items(
 def draw_coefficients(
     key: Array, xi: Array, covariates: Array, precision: Array, coefficient_precision: Array
 ) -> Array:
-    r"""Draw :math:`\mathbf B` from its normal conditional (DESIGN.md §48.4.3).
+    r"""Draw :math:`\mathbf B` from its normal conditional (DESIGN.md §49.4.3).
 
     :math:`\operatorname{vec}\mathbf B\sim N(\mathbf P^{-1}\operatorname{vec}(\mathbf X^\top
     \boldsymbol\Xi\boldsymbol\Omega),\mathbf P^{-1})`,
@@ -223,7 +223,7 @@ def draw_inverse_wishart(key: Array, df: Array, scale: Array) -> Array:
 
 
 def _location_move(key: Array, state: State, prior: Prior) -> State:
-    r"""Draw exactly along :math:`\theta\mapsto\theta-\mu`, :math:`b\mapsto b-\mu` (§48.4.5).
+    r"""Draw exactly along :math:`\theta\mapsto\theta-\mu`, :math:`b\mapsto b-\mu` (§49.4.5).
 
     :math:`\pi(\mu)` is normal with precision :math:`N+J\Omega_{22}` and mean
     :math:`(\sum_i\theta_i+\sum_j\boldsymbol\Omega_{2\cdot}\mathbf r_j)/\text{precision}`.
@@ -238,7 +238,7 @@ def _location_move(key: Array, state: State, prior: Prior) -> State:
 
 
 def _scale_move(key: Array, state: State, prior: Prior, shape_offset: float) -> tuple[State, Array]:
-    r"""Move along the scale ridge by independence Metropolis (DESIGN.md §48.4.5).
+    r"""Move along the scale ridge by independence Metropolis (DESIGN.md §49.4.5).
 
     :math:`\theta\mapsto\theta/s`, :math:`u\mapsto u+\log s`, :math:`b\mapsto b/s`.
 
@@ -269,7 +269,7 @@ def _scale_move(key: Array, state: State, prior: Prior, shape_offset: float) -> 
 def sweep(
     key: Array, state: State, data: _gibbs.Data, prior: Prior, moves: Moves
 ) -> tuple[State, Array]:
-    """Run one sweep (DESIGN.md §48.4); return the state and the scale and item acceptance."""
+    """Run one sweep (DESIGN.md §49.4); return the state and the scale and item acceptance."""
     key_z, key_t, key_i, key_c, key_s, key_l, key_m = jax.random.split(key, 7)
     two_pl = _two_pl(state)
     if moves.logistic:

@@ -1,4 +1,4 @@
-"""2PL Gibbs samplers with a hierarchical item prior and item covariates (DESIGN.md §48; V100a–c).
+"""2PL Gibbs samplers with a hierarchical item prior and item covariates (DESIGN.md §49; V100a–c).
 
 The joint-distribution test (Geweke, 2004) alternates a draw of the responses given the parameters
 with one sweep; the persons, items, coefficients and item covariance must then follow the prior.
@@ -301,7 +301,7 @@ def test_recovery_of_coefficients_and_covariance(logistic: bool) -> None:
 
 # --- V100b: posterior against NUTS (NumPyro) ---------------------------------------------------
 
-REFERENCE = Path(__file__).parent / "reference" / "gibbs" / "v100_hierarchical_numpyro.json"
+REFERENCE = Path(__file__).parent / "reference" / "gibbs" / "v101_hierarchical_numpyro.json"
 
 
 @cache

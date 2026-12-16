@@ -1,4 +1,4 @@
-r"""V100b reference: posterior of a hierarchical logistic 2PL by NUTS in NumPyro (DESIGN.md §48).
+r"""V100b reference: posterior of a hierarchical logistic 2PL by NUTS in NumPyro (DESIGN.md §49).
 
 The model and priors are those of ``flexpyirt.experimental.gibbs_logistic_2pl(...,
 item_covariates=)`` with the default ``GibbsPriors``, written directly:
@@ -12,14 +12,14 @@ with :math:`\mathbf z_j\sim N(\mathbf 0,\mathbf I)` and :math:`\mathbf L\mathbf 
 shares nothing with the Gibbs sampler but JAX: no augmentation, no conditional draws, no
 Bartlett draw, no group moves.
 
-Writes ``tests/reference/gibbs/v100_hierarchical_numpyro.json``: the responses (NaN as null), the
+Writes ``tests/reference/gibbs/v101_hierarchical_numpyro.json``: the responses (NaN as null), the
 covariates (without the intercept), and for ``a``, ``d``, ``coefficients`` (row-major over
 (covariate, coordinate)), ``item_covariance`` (:math:`\Sigma_{11},\Sigma_{22},\Sigma_{12}`) and
 ``theta`` the posterior mean, SD, MCSE of the mean and SD, bulk ESS and :math:`\hat R`.
 
 Usage::
 
-    uv run --group validation python validation/numpyro/v100_hierarchical_reference.py
+    uv run --group validation python validation/numpyro/v101_hierarchical_reference.py
 """
 
 from __future__ import annotations
@@ -133,7 +133,7 @@ def main() -> None:
     coefficients = samples["coefficients"].reshape(N_CHAINS, N_DRAWS, -1)
     ref = {
         "meta": {
-            "case": "v100_hierarchical_numpyro",
+            "case": "v101_hierarchical_numpyro",
             "package": "numpyro",
             "package_version": numpyro.__version__,
             "jax_version": jax.__version__,
@@ -160,7 +160,7 @@ def main() -> None:
         "theta": summarize(samples["theta"]),
     }
     OUT.mkdir(parents=True, exist_ok=True)
-    path = OUT / "v100_hierarchical_numpyro.json"
+    path = OUT / "v101_hierarchical_numpyro.json"
     path.write_text(json.dumps(ref, indent=1) + "\n")
     blocks = ("a", "d", "coefficients", "item_covariance", "theta")
     worst = max(max(ref[b]["rhat"]) for b in blocks)  # type: ignore[index]

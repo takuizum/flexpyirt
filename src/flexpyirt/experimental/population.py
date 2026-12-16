@@ -1,6 +1,6 @@
 r"""Consensus of hierarchical item populations across calibration periods (experimental).
 
-DESIGN.md §48.7–§48.10. Periods of an item bank, each calibrated with the hierarchical prior
+DESIGN.md §49.7–§49.10. Periods of an item bank, each calibrated with the hierarchical prior
 :math:`(\log a_j,b_j)\sim N_2(\mathbf B^\top\mathbf x_j,\boldsymbol\Sigma)` of
 ``gibbs_logistic_2pl(..., item_covariates=)`` (or the probit sampler), are linked to one scale
 and combined as Jewsbury, Nydick, Liao & Chen (2026) propose: the coefficients by a product of
@@ -11,7 +11,7 @@ population as the prior to keep.
 
 .. warning::
    Experimental: the API may change without a deprecation period. There is no external reference
-   implementation; the checks are those of DESIGN.md §48.11.
+   implementation; the checks are those of DESIGN.md §49.11.
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ __all__ = [
 ]
 
 _MIN_DRAWS_PER_DIMENSION = 10
-"""Fewest draws per coordinate for a Gaussian summary (DESIGN.md §48.10)."""
+"""Fewest draws per coordinate for a Gaussian summary (DESIGN.md §49.10)."""
 
 
 def item_coordinates(a: ArrayLike, d: ArrayLike) -> NDArray[np.float64]:
@@ -83,7 +83,7 @@ def _link_constants(scale: ArrayLike, shift: ArrayLike) -> tuple[NDArray[np.floa
 def link_items(xi: ArrayLike, *, scale: ArrayLike, shift: ArrayLike) -> NDArray[np.float64]:
     r"""Move item coordinates :math:`(\log a,b)` to the scale :math:`\theta^*=A\theta+B`.
 
-    :math:`\log a^*=\log a-\log A` and :math:`b^*=Ab+B` (DESIGN.md §48.7), the linear
+    :math:`\log a^*=\log a-\log A` and :math:`b^*=Ab+B` (DESIGN.md §49.7), the linear
     transformation of item parameters (Kolen & Brennan, 2014, §6.2) in log-slope coordinates.
 
     Parameters
@@ -132,7 +132,7 @@ def link_population(
 ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
     r"""Move the item population :math:`N(\mathbf B^\top\mathbf x,\boldsymbol\Sigma)` to a scale.
 
-    With :math:`\theta^*=A\theta+B` and :math:`\mathbf X\mathbf c=\mathbf 1` (DESIGN.md §48.7):
+    With :math:`\theta^*=A\theta+B` and :math:`\mathbf X\mathbf c=\mathbf 1` (DESIGN.md §49.7):
 
     .. math::
        \mathbf B^*_{\cdot1}=\mathbf B_{\cdot1}-(\log A)\mathbf c,\quad
@@ -200,7 +200,7 @@ def coefficient_prior(
     :math:`\operatorname{vec}\mathbf B^*=\mathbf T\operatorname{vec}\mathbf B+\mathbf t` with
     :math:`\mathbf T=\operatorname{diag}(\mathbf I_p,A\mathbf I_p)` and
     :math:`\mathbf t=(-(\log A)\mathbf c,\,B\mathbf c)`, so the prior becomes
-    :math:`N(\mathbf t,\tau^{-1}\mathbf T\mathbf T^\top)` (DESIGN.md §48.8): the prior a period was
+    :math:`N(\mathbf t,\tau^{-1}\mathbf T\mathbf T^\top)` (DESIGN.md §49.8): the prior a period was
     fitted with, on the common scale, as Jewsbury et al. (2026) remove it. ``vec`` stacks the
     columns, the :math:`\log a` coefficients first.
 
@@ -224,7 +224,7 @@ def coefficient_prior(
 def gaussian_summary(draws: ArrayLike) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
     r"""Mean and precision (inverse sample covariance) of draws along the first axis.
 
-    DESIGN.md §48.10: the sample mean and the inverse of the sample covariance (``ddof=1``), no
+    DESIGN.md §49.10: the sample mean and the inverse of the sample covariance (``ddof=1``), no
     shrinkage. Needs at least 10 draws per coordinate.
 
     Parameters
@@ -274,7 +274,7 @@ def log_cholesky_mean(matrices: ArrayLike, weights: ArrayLike | None = None) -> 
     the minimiser of :math:`\sum_mw_md^2(\boldsymbol\Sigma,\boldsymbol\Sigma_m)` with
     :math:`d^2=\lVert\lfloor\mathbf L_1\rfloor-\lfloor\mathbf L_2\rfloor\rVert_F^2+
     \lVert\log\mathbb D(\mathbf L_1)-\log\mathbb D(\mathbf L_2)\rVert_F^2` (strictly lower part
-    :math:`\lfloor\cdot\rfloor`, diagonal :math:`\mathbb D`; DESIGN.md §48.8). The result depends
+    :math:`\lfloor\cdot\rfloor`, diagonal :math:`\mathbb D`; DESIGN.md §49.8). The result depends
     on the order of the coordinates.
 
     Parameters
@@ -325,9 +325,9 @@ def _combine_gaussian(
 
     Private stand-in for ``flexpyirt.experimental._consensus.combine_gaussian`` of stage 2
     (DESIGN.md §47), which has the same algebra; to be replaced by it once both are merged
-    (DESIGN.md §48.9). Unlike stage 2's, it raises where the result is not positive definite.
+    (DESIGN.md §49.9). Unlike stage 2's, it raises where the result is not positive definite.
 
-    For each item :math:`j` (DESIGN.md §48.9),
+    For each item :math:`j` (DESIGN.md §49.9),
 
     .. math::
        \boldsymbol\Lambda_{c,j}=\sum_{m\ni j}(\boldsymbol\Lambda_{mj}-\boldsymbol\Omega_{mj})+
@@ -440,7 +440,7 @@ def population_from_items(
 ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
     r"""Posterior draws of :math:`(\mathbf B,\boldsymbol\Sigma)` from Gaussian item likelihoods.
 
-    The normal–normal hierarchical model (DESIGN.md §48.13) with each item's likelihood summarised
+    The normal–normal hierarchical model (DESIGN.md §49.13) with each item's likelihood summarised
     by a Gaussian in canonical form, :math:`\exp(\mathbf h_j^\top\boldsymbol\xi_j-\tfrac12
     \boldsymbol\xi_j^\top\mathbf K_j\boldsymbol\xi_j)`, and the prior of
     ``gibbs_*_2pl(..., item_covariates=)``: :math:`\boldsymbol\xi_j\sim N(\mathbf B^\top
@@ -449,7 +449,7 @@ def population_from_items(
     A Gibbs sampler in NumPy: :math:`\boldsymbol\xi_j\mid\cdot\sim N((\mathbf K_j+
     \boldsymbol\Omega)^{-1}(\mathbf h_j+\boldsymbol\Omega\mathbf B^\top\mathbf x_j),
     (\mathbf K_j+\boldsymbol\Omega)^{-1})`, then :math:`\mathbf B` and :math:`\boldsymbol\Sigma`
-    from the conditionals of DESIGN.md §48.4 (the conjugate Gibbs sampler of the hierarchical
+    from the conditionals of DESIGN.md §49.4 (the conjugate Gibbs sampler of the hierarchical
     multivariate regression; Gelman et al., 2013, ch. 15). Each item enters once,
     however many periods calibrated it.
 
@@ -524,7 +524,7 @@ def population_from_items(
 
 @dataclass(frozen=True)
 class ConsensusPopulation:
-    r"""Result of :func:`consensus_population` (DESIGN.md §48.8–§48.9), on the reference scale.
+    r"""Result of :func:`consensus_population` (DESIGN.md §49.8–§49.9), on the reference scale.
 
     Attributes
     ----------
@@ -589,7 +589,7 @@ def consensus_population(
 ) -> ConsensusPopulation:
     r"""Combine hierarchical calibrations of several periods into one consensus (experimental).
 
-    DESIGN.md §48.7–§48.10. Each period is a result of ``gibbs_logistic_2pl`` or
+    DESIGN.md §49.7–§49.10. Each period is a result of ``gibbs_logistic_2pl`` or
     ``gibbs_probit_2pl`` with ``item_covariates=`` (all from the same sampler, with the same
     covariate columns and, for an item calibrated in several periods, the same covariate values).
     Steps:
@@ -603,7 +603,7 @@ def consensus_population(
     2. Population (``population="items"``, the default): each item's prior-free likelihood
        summary :math:`\sum_{m\ni j}(\boldsymbol\Lambda_{mj}-\boldsymbol\Omega_m)` enters the
        normal–normal hierarchical model of :func:`population_from_items` once, so an anchor
-       item shared by several periods counts once (DESIGN.md §48.13); :math:`\boldsymbol\beta^*`
+       item shared by several periods counts once (DESIGN.md §49.13); :math:`\boldsymbol\beta^*`
        and its precision come from the draws of :math:`\mathbf B`, :math:`\boldsymbol\Sigma^*`
        is their log-Cholesky mean.
     3. Population (``population="periods"``, the paper's combination): the Gaussian summary of
@@ -696,7 +696,7 @@ def consensus_population(
     index = {item: j for j, item in enumerate(item_names)}
     n_items, n_features = len(item_names), len(names)
     covariates = np.stack([covariate_rows[item] for item in item_names])
-    # c with X c = 1 (DESIGN.md §48.7): the coefficients that carry a change of level.
+    # c with X c = 1 (DESIGN.md §49.7): the coefficients that carry a change of level.
     ones = np.ones(n_items)
     constant = np.linalg.lstsq(covariates, ones, rcond=None)[0]
     has_constant = bool(np.allclose(covariates @ constant, ones, rtol=0, atol=1e-10))
@@ -755,7 +755,7 @@ def consensus_population(
         np.linalg.inv(period_cov)[:, None], (n_periods, n_items, 2, 2)
     )
     if population == "periods":
-        # The paper's combination (DESIGN.md §48.8): a shared item enters every period's B.
+        # The paper's combination (DESIGN.md §49.8): a shared item enters every period's B.
         kept_mean, kept_prec = coefficient_prior(n_features, coefficient_sd=kept_sd)
         beta_vec, beta_prec = _combine_gaussian(
             coef_mean,
@@ -769,7 +769,7 @@ def consensus_population(
         coefficient_precision = beta_prec[0]
         sigma = log_cholesky_mean(period_cov, counts)
     else:
-        # population == "items" (checked on entry). Each item once (DESIGN.md §48.13): its
+        # population == "items" (checked on entry). Each item once (DESIGN.md §49.13): its
         # prior-free likelihood summary.
         here = present[..., None, None]
         lik_prec = np.sum(here * (item_prec - period_prior_prec), axis=0)

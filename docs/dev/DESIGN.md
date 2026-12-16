@@ -9504,9 +9504,9 @@ existing quadrature grid.
       from a link that the item did not move.
     - Parts (b) and (c) of item 1. With a fixed prior common to all periods, (c) reduces to
       $\Lambda_c=\sum_m\Lambda_m-(M-1)\Omega$, which the present Gibbs priors allow; the paper's
-      population layer needs a hierarchical model with item covariates, designed in §48.
+      population layer needs a hierarchical model with item covariates, designed in §49.
 
-## 48. Hierarchical item priors with item covariates, and their consensus across periods (experimental)
+## 49. Hierarchical item priors with item covariates, and their consensus across periods (experimental)
 
 1. **Scope (decision, 2026-12-15).** Stage 3 of the consensus calibration of Jewsbury, Nydick,
    Liao & Chen (2026, arXiv:2609.13590; §47.1). Their periods are calibrated by SPICE
@@ -9636,7 +9636,7 @@ existing quadrature grid.
    `("item_sd", "b")` and `("item_cor", "log_a~b")`. `to_inference_data()` adds `coefficients`
    (`covariate`, `item_parameter`) and `item_covariance` (`item_parameter`,
    `item_parameter_other`).
-6. **Validation of (a) (V100 a–c).**
+6. **Validation of (a) (V101 a–c).**
    - (a) *Joint-distribution test* (Geweke, 2004; §43.9) of the sweep, probit and logit, with and
      without the moves: the first and second moments of $u_1=\log a_1$, $b_1$, $\theta_1$, $B_{11}$,
      $B_{12}$, $\Sigma_{11}$, $\Sigma_{22}$ and $\Sigma_{12}$ against the prior within 4 MCSE
@@ -9748,7 +9748,7 @@ existing quadrature grid.
       $\operatorname{vec}$ stacks the columns ($\log a$ coefficients first).
     - *Anchor items shared by periods:* each item once in the population (item 13), not the
       paper's per-period combination; the paper's stays available as `population="periods"`.
-11. **Validation of (b)–(d) (V100 d–g).**
+11. **Validation of (b)–(d) (V101 d–g).**
     - (d) NumPy algebra: `link_population` equals the regression of linked item parameters
       (least squares of $\boldsymbol\Xi^*$ on $\mathbf X$ equals the linked least-squares
       $\mathbf B$; the linked sample covariance equals $\mathbf D\mathbf S\mathbf D$) to

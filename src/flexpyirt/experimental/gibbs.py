@@ -105,7 +105,7 @@ class GibbsPriors:
         :math:`\eta>0` of the LKJ prior of the factor correlation matrix; 1 is uniform over
         correlation matrices.
     coefficient_sd : float
-        With ``item_covariates=`` (DESIGN.md §48): the SD :math:`\tau^{-1/2}` of the normal prior
+        With ``item_covariates=`` (DESIGN.md §49): the SD :math:`\tau^{-1/2}` of the normal prior
         of every coefficient, :math:`\operatorname{vec}\mathbf B\sim N(\mathbf 0,\tau^{-1}
         \mathbf I)`.
     covariance_df : float
@@ -244,7 +244,7 @@ class GibbsResult:
         Exploratory model: the communality :math:`h_j^2=\lVert\boldsymbol\lambda_j\rVert^2` of
         each draw (rotation invariant). ``None`` otherwise.
     covariate_names : tuple of str or None
-        With ``item_covariates=`` (DESIGN.md §48): the names of the columns of :math:`\mathbf X`,
+        With ``item_covariates=`` (DESIGN.md §49): the names of the columns of :math:`\mathbf X`,
         ``"(intercept)"`` first when it was added. ``None`` otherwise.
     covariates : numpy.ndarray or None, shape (n_items, n_covariates)
         The covariate matrix :math:`\mathbf X` used, in the order of the items.
@@ -440,7 +440,7 @@ class GibbsResult:
                     if g > 0
                 ]
         if self.coefficients is not None and self.item_covariance is not None:
-            # Hierarchical item prior (DESIGN.md §48.5).
+            # Hierarchical item prior (DESIGN.md §49.5).
             assert self.covariate_names is not None
             for k, label in enumerate(("coef_log_a", "coef_b")):
                 entries += [
@@ -860,7 +860,7 @@ def gibbs_probit_2pl(
         Keyword arguments of :func:`flexpyirt.rotate` (for example ``{"gamma": 0.5}`` or
         ``{"target": B}``).
     item_covariates : array_like or pandas.DataFrame, optional, shape (n_items, n_covariates)
-        Item covariates :math:`\mathbf X` for a hierarchical item prior (DESIGN.md §48):
+        Item covariates :math:`\mathbf X` for a hierarchical item prior (DESIGN.md §49):
         :math:`(\log a_j,b_j)\sim N_2(\mathbf B^\top\mathbf x_j,\boldsymbol\Sigma)` with
         :math:`b_j=-d_j/a_j`, :math:`\operatorname{vec}\mathbf B\sim N(\mathbf 0,\tau^{-1}
         \mathbf I)` and :math:`\boldsymbol\Sigma\sim\mathcal{IW}(\nu_0,\boldsymbol\Psi_0)`
@@ -914,7 +914,7 @@ def gibbs_probit_2pl(
         if group is not None or factors is not None or item_step != "collapsed":
             raise SpecificationError(
                 "item_covariates needs one group, one factor and item_step='collapsed' "
-                "(DESIGN.md §48.3)"
+                "(DESIGN.md §49.3)"
             )
         return _run_hierarchical(
             responses,
@@ -1052,7 +1052,7 @@ def gibbs_logistic_2pl(
         Keyword arguments of :func:`flexpyirt.rotate` (for example ``{"gamma": 0.5}`` or
         ``{"target": B}``).
     item_covariates : array_like or pandas.DataFrame, optional, shape (n_items, n_covariates)
-        Item covariates :math:`\mathbf X` for a hierarchical item prior (DESIGN.md §48):
+        Item covariates :math:`\mathbf X` for a hierarchical item prior (DESIGN.md §49):
         :math:`(\log a_j,b_j)\sim N_2(\mathbf B^\top\mathbf x_j,\boldsymbol\Sigma)` with
         :math:`b_j=-d_j/a_j`, :math:`\operatorname{vec}\mathbf B\sim N(\mathbf 0,\tau^{-1}
         \mathbf I)` and :math:`\boldsymbol\Sigma\sim\mathcal{IW}(\nu_0,\boldsymbol\Psi_0)`
@@ -1106,7 +1106,7 @@ def gibbs_logistic_2pl(
         if group is not None or factors is not None or item_step != "collapsed":
             raise SpecificationError(
                 "item_covariates needs one group, one factor and item_step='collapsed' "
-                "(DESIGN.md §48.3)"
+                "(DESIGN.md §49.3)"
             )
         return _run_hierarchical(
             responses,
@@ -2151,7 +2151,7 @@ def _run_hierarchical(
     scale_move: bool,
     store_theta: bool,
 ) -> GibbsResult:
-    """2PL with the hierarchical item prior of DESIGN.md §48."""
+    """2PL with the hierarchical item prior of DESIGN.md §49."""
     check_precision()
     for name, value in (("n_chains", n_chains), ("n_draws", n_draws), ("thin", thin)):
         if not isinstance(value, int) or value < 1:

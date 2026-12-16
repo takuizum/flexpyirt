@@ -111,7 +111,7 @@ def to_inference_data(result: GibbsResult) -> Any:
     if result.theta is not None:
         coords["person"] = np.arange(result.theta.shape[2])
     if result.covariate_names is not None:
-        # Hierarchical item prior (DESIGN.md §48.5).
+        # Hierarchical item prior (DESIGN.md §49.5).
         coords["covariate"] = list(result.covariate_names)
         coords["item_parameter"] = ["log_a", "b"]
         coords["item_parameter_other"] = ["log_a", "b"]

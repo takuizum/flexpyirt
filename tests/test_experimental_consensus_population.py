@@ -1,4 +1,4 @@
-"""Consensus of hierarchical calibrations against one pooled fit (DESIGN.md §48.11 g; V100g).
+"""Consensus of hierarchical calibrations against one pooled fit (DESIGN.md §49.11 g; V100g).
 
 One bank of 40 items with two covariates; three periods of 800 persons each take the 10 anchor
 items and 10 items of their own. Each period is fitted with the hierarchical probit sampler, and
@@ -127,7 +127,7 @@ def test_consensus_approximates_the_pooled_fit() -> None:
 
 @pytest.mark.slow
 def test_paper_combination_counts_shared_anchors_more_than_once() -> None:
-    """The periods' population posteriors each contain the anchors (DESIGN.md §48.13)."""
+    """The periods' population posteriors each contain the anchors (DESIGN.md §49.13)."""
     out = _compare("periods")
     assert np.all(out["coef_sd_ratio"] < 1.0), out["coef_sd_ratio"]
     assert np.abs(out["item_z"]).max() < 0.4, out["item_z"]

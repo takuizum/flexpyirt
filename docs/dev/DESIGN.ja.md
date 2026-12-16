@@ -7194,9 +7194,9 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
     - 共通項目の重み $\omega_j$（Jewsbury et al. は回答数で重みづける。sirt には重みの列がある）と、項目 3 の期待得点の形。
     - ロバストなリンクのあとの `screen_common_items()`: 項目のずれを、その項目に動かされていないリンクから測れる。
     - 項目 1 の (b) と (c)。全時期で同じ固定の事前分布なら、(c) は $\Lambda_c=\sum_m\Lambda_m-(M-1)\Omega$ に簡約され、
-      今の Gibbs の事前分布で扱える。論文の母集団層には、項目共変量つきの階層モデルが要る（§48 で設計）。
+      今の Gibbs の事前分布で扱える。論文の母集団層には、項目共変量つきの階層モデルが要る（§49 で設計）。
 
-## 48. 項目共変量つきの階層的な項目事前分布と、時期をまたぐその合意（試験的）
+## 49. 項目共変量つきの階層的な項目事前分布と、時期をまたぐその合意（試験的）
 
 1. **範囲（決定、2026-12-15）。** Jewsbury, Nydick, Liao & Chen（2026, arXiv:2609.13590。§47.1）の合意較正の段階 3。
    論文の各時期は SPICE（arXiv:2605.21782）で較正される。SPICE はベイズの説明的 IRT モデルで、項目パラメータが
@@ -7295,7 +7295,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
    `("coef_log_a", 特徴)`、`("coef_b", 特徴)`、`("item_sd", "log_a")`、`("item_sd", "b")`、`("item_cor", "log_a~b")` を加える。
    `to_inference_data()` は `coefficients`（`covariate`、`item_parameter`）と `item_covariance`（`item_parameter`、
    `item_parameter_other`）を加える。
-6. **(a) の検証（V100 a–c）。**
+6. **(a) の検証（V101 a–c）。**
    - (a) スイープの*同時分布テスト*（Geweke, 2004。§43.9）。プロビットとロジット、移動ありとなし。$u_1=\log a_1$、$b_1$、
      $\theta_1$、$B_{11}$、$B_{22}$、$\Sigma_{11}$、$\Sigma_{22}$、$\Sigma_{12}$ の 1 次と 2 次のモーメントを事前分布と比べ、
      4 MCSE 以内（$\boldsymbol\Sigma$ の 2 次モーメントが存在するよう、テストでは $\nu_0=10$）。尺度移動を壊すと
@@ -7382,7 +7382,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
     - *座標の順序:* 項目も $\mathbf B$ の列も $(\log a,b)$。$\operatorname{vec}$ は列を積む（$\log a$ の係数が先）。
     - *時期が共有する共通項目:* 母集団では各項目を 1 回（項目 13）。論文の時期ごとの結合ではない。論文のものは
       `population="periods"` で使える。
-11. **(b)–(d) の検証（V100 d–g）。**
+11. **(b)–(d) の検証（V101 d–g）。**
     - (d) NumPy での代数: `link_population` は、リンクした項目パラメータの回帰に等しい（$\boldsymbol\Xi^*$ を $\mathbf X$ に
       最小二乗で回帰したものが、リンクした最小二乗の $\mathbf B$ に等しく、リンクした標本共分散が $\mathbf D\mathbf S\mathbf D$
       に等しい）ことを $10^{-12}$ で。リンクのあとに逆リンクで入力に戻る。
