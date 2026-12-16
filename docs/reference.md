@@ -2289,7 +2289,7 @@ Returned by `link()`, `link_chain()`, `LinkResult.inverse()` and (in `MultipleLi
 | `A_se`, `B_se` | float / ndarray | Delta-method standard errors from the implicit function theorem (Ogasawara, 2001), or NaN when unavailable; same shapes as `A`, `B` (0 for the structural zeros of a diagonal $\mathbf A$) |
 | `vcov` | ndarray / None | Asymptotic covariance matrix of `(A, B)`, `(2, 2)`; for $D > 1$ factors the `(D*D + D, D*D + D)` covariance of `(A.ravel(), B)`, of rank at most the number of free transformation parameters. `None` when `se=None` on a side with free common-item parameters, all common parameters are fixed, or $H_{cc}$ is not positive definite |
 | `criterion` | float | Minimized criterion value at `(A, B)` (NaN for `"precision_weighted"` and the moment methods of `link_multiple()`) |
-| `method` | `"stocking_lord"` / `"haebara"` / `"precision_weighted"` / `"mean_mean"` / `"mean_geometric_mean"` | Method used (the last two only from `link_multiple()`) |
+| `method` | `"stocking_lord"` / `"haebara"` / `"precision_weighted"` / `"mean_mean"` / `"mean_geometric_mean"` / `"likelihood"` / `"independent_likelihood"` | Method used (the last four only from `link_multiple()`) |
 | `symmetric` | bool | Whether the symmetric criterion was minimized |
 | `transformation` | `"diagonal"` / `"orthogonal"` / `"oblique"` | Family of $\mathbf A$ (always `"diagonal"` for one factor) |
 | `converged` | bool | Whether `grad_norm <= tol` was met |
@@ -2351,6 +2351,7 @@ cycles included.
 | `"haebara"` (default), `"stocking_lord"` | Every form's common-item parameters are put on the base scale and averaged into synthetic parameters $a_j^*=\operatorname{mean}_t(a_{jt}/A_t)$, $b_j^*=\operatorname{mean}_t(A_tb_{jt}+B_t)$; each form's item response curves (Haebara) or common-item test characteristic curve (Stocking–Lord) are compared with the synthetic ones on its scale, and the sum over forms is minimized |
 | `"mean_geometric_mean"` | Least squares of $\log a_{jt}=\log\alpha_j+\log A_t$ (Haberman, 2009), then of $A_tb_{jt}=b_j-B_t$ |
 | `"mean_mean"` | $a_{jt}=\alpha_jA_t$ fitted so that the sums over every item and every form agree (Battauz, 2017), then $B_t$ as above |
+| `"likelihood"`, `"independent_likelihood"` | The estimates are weighted by their precision (Battauz, 2017). The common-item estimates $\hat\gamma=(\hat a_{jt},\hat b_{jt})$, $b_{jt}=-d_{jt}/a_{jt}$, are taken as normal around $a_{jt}=A_t\alpha_j$, $b_{jt}=(\beta_j-B_t)/A_t$ with their covariance matrix $\mathbf V$ (from each fit's `vcov`); the item parameters $(\alpha_j,\beta_j)$ on the base scale are removed by generalized least squares, and the constants minimize $\mathbf r^\top\mathbf W\mathbf r$ of the residuals. `"likelihood"`: $\mathbf W=\mathbf V^{-1}$, the profile likelihood, which accounts for the correlations between the estimates of one form. `"independent_likelihood"`: the variances only, $\mathbf W=\operatorname{diag}(\mathbf V)^{-1}$ |
 
 | Argument | Type | Description |
 |---|---|---|
@@ -2360,12 +2361,26 @@ cycles included.
 | `items` | list of str | Common items to use (each in at least two forms); default every item in at least two forms |
 | `groups` | list of str / None | Group of each form in a multiple-group fit |
 | `nodes`, `weights` | array-like | Quadrature on each form's own scale for the criterion methods (the same for every form, shape `(Q, D)` for $D>1$ factors; uniform weights by default). Default: each form's fitted latent distribution |
-| `tol`, `max_iter` | float, int | Newton tolerance on $\|\nabla F\|_\infty$ and iteration limit |
+| `tol`, `max_iter` | float, int | Newton tolerance on $\|\nabla F\|_\infty$ and iteration limit (for the likelihood-based methods the tolerance applies to the criterion divided by its largest weight) |
 
 Common items must be dichotomous (2PL, Rasch, 3PL or 4PL; asymptotes are kept per form); the other
 items may be of any built-in model. Standard errors are by the delta method over the item
 parameters of every form (Ogasawara, 2001), combined with each fit's `vcov`. Validated against
 `equateMultiple::multiec()`.
+
+**Likelihood-based methods.** The first four methods give every common item the same weight and
+use the covariance matrices only for the standard errors. `"likelihood"` and
+`"independent_likelihood"` also use them to estimate the constants, so an item whose parameters
+are poorly estimated moves the constants less. They need a `vcov` for every form (fit with
+standard errors) and a free slope and intercept for every common item, so Rasch items with a fixed
+slope are refused; `"likelihood"` also needs the covariance matrix of the common-item parameters to
+be positive definite (it is not with equality constraints between common items; use
+`"independent_likelihood"` then). Asymptotes of 3PL and 4PL items are integrated out, and
+`nodes` / `weights` are not used. `criterion` is the minimized weighted residual sum of squares.
+The standard errors hold the weight matrix fixed, which is exact to first order when the common
+items have the same parameters in every form (the `obsinf = FALSE` option of
+`equateMultiple::multiec()`, against which both methods are validated); in small samples they can
+differ by several percent from equateMultiple's default, the inverse observed information.
 
 **Multidimensional forms.** Confirmatory models with $D>1$ factors (matched by position) are linked
 by $\boldsymbol\theta_{\text{base}}=\mathbf A_t\boldsymbol\theta_t+\boldsymbol\beta_t$ with
@@ -2379,9 +2394,11 @@ invariance to the choice of base form and numerical derivatives of its standard 
 **Raises**: `SpecificationError` (fewer than two forms, forms with different
 numbers of factors, a bifactor or two-tier model, a moment method for $D>1$ factors, an unknown
 base, method, transformation or group, a common item that is not dichotomous or has different
-item models in two forms, forms not connected through common items).
+item models in two forms, forms not connected through common items; for the likelihood-based
+methods a form without `vcov`, a common item with a fixed slope or intercept, or a covariance
+matrix that is not positive definite).
 
-**Warns**: `ConvergenceWarning` if a criterion method does not converge.
+**Warns**: `ConvergenceWarning` if a criterion or likelihood-based method does not converge.
 
 **Example**
 

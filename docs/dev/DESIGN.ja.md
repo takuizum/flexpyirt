@@ -4025,7 +4025,7 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
     weights=None, tol=1e-10, max_iter=200)`; Haberman, 2009; Battauz, 2017）。全フォームの係数 $(A_t,B_t)$
     （$\theta_{\text{base}}=A_t\theta_t+B_t$）を、2 つ以上のフォームにある項目すべて（名前で対応づける）から同時に推定する。
     つながっていればどんなリンク計画でもよく、循環も含む（union–find で、つながっていないフォームを拒む）。方法は
-    `equateMultiple::multiec()` のうち、共分散行列のある別々の推定に合う 4 つで、尤度に基づく `lik` / `indlik` は入れない。
+    `equateMultiple::multiec()` のうち、共分散行列のある別々の推定に合う 4 つで、尤度に基づく `lik` / `indlik` は項目 18。
     - **目的関数の方法** `"haebara"` / `"stocking_lord"`（equateMultiple の `irf` / `trf`）。各フォームの共通項目パラメタを
       IRT の形 $a_{jt}$、$b_{jt}=-d_{jt}/a_{jt}$ で基準尺度に移し、その項目を含むフォームについて平均した合成パラメタ
       $a_j^*=\operatorname{mean}_t(a_{jt}/A_t)$、$b_j^*=\operatorname{mean}_t(A_tb_{jt}+B_t)$ を作る。各フォームの曲線を、
@@ -4136,6 +4136,55 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
     - **照合の計画。** 多次元 IRT の観測得点等化の R 実装は見当たらない。(a) $D=1$ で V51・V63 の結果に帰着、(b) 合計得点の
       分布を、短いフォームの全反応パターンの総当たりと同じ格子で比べる、(c) 各項目が 1 つの因子だけに負荷し因子が独立な
       $D=2$ のフォームを、その因子での 1 次元の計算と比べる、(d) SE を全体の中心差分と比べる。
+18. **尤度に基づく同時リンキング: 推定値の共分散で重み付けする**
+    （`link_multiple(method="likelihood" | "independent_likelihood")`。Battauz, 2017。equateMultiple の `lik` / `indlik`）。
+    - **課題。** 項目 12 の目的関数による方法とモーメント法は、パラメタの推定精度にかかわらず、どの共通項目にも同じ重みを
+      与える。共分散行列を使うのは、あとで標準誤差を求めるときだけである。そのため、標準誤差の大きい項目（困難度が母集団から
+      離れている、傾きが境界に近い、受検者の少ないフォームにある）も、精度よく推定された項目と同じだけ定数を動かす。
+    - **モデル。** フォーム $t$ の共通項目を IRT の表し方 $\gamma_{jt}=(a_{jt},\,b_{jt}=-d_{jt}/a_{jt})$ で書き、推定値は、基準尺度上の
+      項目パラメタ $(\alpha_j,\beta_j)$ から決まる値のまわりに正規分布すると考える。
+      $$a_{jt}=A_t\alpha_j,\qquad b_{jt}=\frac{\beta_j-B_t}{A_t},\qquad
+      \hat\gamma\sim N\big(\gamma(\alpha,\beta,c),\mathbf V\big)$$
+      $\mathbf V$ は推定値の共分散行列で、固定して扱う。$c=(A_{-\text{base}},B_{-\text{base}})$ を決めると平均は $(\alpha,\beta)$ について
+      線形 $\gamma=\mathbf X(c)(\alpha,\beta)+\mathbf o(c)$ になる（$a$ の行: 列 $\alpha_j$ に $A_t$。$b$ の行: 列 $\beta_j$ に $1/A_t$、
+      定数項 $-B_t/A_t$）。そこで $(\alpha,\beta)$ は一般化最小二乗で消去し、定数は次を最小にする
+      （`_linking.likelihood_linking_criterion`）。
+      $$F(c)=\mathbf r^\top\mathbf W\mathbf r,\qquad\mathbf r=\hat\gamma-\mathbf o-\mathbf X
+      (\mathbf X^\top\mathbf W\mathbf X)^{-1}\mathbf X^\top\mathbf W(\hat\gamma-\mathbf o)$$
+      `"likelihood"` は $\mathbf W=\mathbf V^{-1}$ で、$F$ は定数を除いてプロファイル対数尤度の $-2$ 倍になる。同じフォームの
+      相関のある推定値を二重に数えない。`"independent_likelihood"` は $\mathbf W=\operatorname{diag}(\mathbf V)^{-1}$ で、
+      分散だけを使う（$\mathbf V$ が特異でも使える）。`criterion` は解での $F$（equateMultiple の `indlik` の目的関数と同じ。
+      `lik` の目的関数とは、$\log\det\mathbf V$ を含む定数を除いて 2 倍の関係）。
+    - **重み行列**（`linking._likelihood_precision`）。$\mathbf V=\mathbf G\mathbf V_\eta\mathbf G^\top$、
+      $\mathbf G=\partial\gamma/\partial\eta^\top$（`jax.jacfwd`）。$\mathbf V_\eta$ は各推定の `vcov` のうち、共通項目の自由
+      パラメタの部分。漸近線 $g,u$ は自由パラメタだが $\mathbf G$ の行は 0 なので、積分して消したことになる（equateMultiple は
+      その行を削除する。同じこと）。1 つのフォームにしかない項目の項は要らない: それぞれ自分の $(\alpha_j,\beta_j)$ を持つので、
+      正規尤度から消去すると共通項目の周辺共分散が残る（equateMultiple は計画行列に入れている。両者が一致することは V100 で
+      確かめた）。$\mathbf V_\eta$ は、別々の推定の間では 0（項目 7 の規則）、1 つの推定の 2 つのグループの間では交差ブロックを保つ。
+    - **条件。** 1 因子。共通項目は 2 値（項目 12 と同じ）で、どのフォームでも傾きと切片が自由。どのフォームにも `vcov` がある。
+      満たさなければ `SpecificationError`（傾きを固定した Rasch 項目は $a$ の分散がない。equateMultiple はそういうフォームで
+      $A=1$ に固定するが、潜在分散が自由な 2 つの Rasch 推定の間のリンクはそうならない。推測で決めずに拒む）。`"likelihood"` は
+      さらに $\mathbf V$ が正定値であること（コレスキー分解）。共通項目の間に等値制約があると満たさない。
+    - **最適化。** 平均・幾何平均の定数から `newton_minimize`。`tol` がほかの目的関数と同じ尺度になるよう、
+      $F/\max_iW_{ii}$ を最小にする（`grad_norm` はこの尺度での値）。求積は使わない。`nodes` と `weights` は無視する。
+    - **標準誤差。** $\mathbf W$ を固定して $\partial c/\partial\eta=-H_{cc}^{-1}H_{c\eta}$
+      （`_linking.likelihood_linking_jacobian`）。あとはほかの方法と同じく `delta_vcov` と `_sensitivity` に渡すので、
+      `between()`、`inverse()`、`link_chain()`、`irt_equate(se=True)` はそのまま動く。equateMultiple の `obsinf = FALSE` と同じ。
+      $\mathbf W$ は（$\mathbf G$ を通して）$\hat\eta$ にも、推定された $\mathbf V_\eta$ にも依存する。どちらの影響も残差
+      $\mathbf r$ に比例し、モデルが正しければ残差は確率収束で 0 になるので、$\mathbf W$ を固定する扱いは 1 次まで正しい
+      （§16.5 で求積の重みを固定するのと同じ）。ただし小標本では無視できない: `tests/test_equating_se.py` の 800 人の
+      3 フォームでは、$\mathbf G$ も動かした中心差分と報告する SE が最大 14% ずれる。equateMultiple の既定
+      （`obsinf = TRUE`。プロファイル対数尤度のヘッセ行列の逆）は入れない: `"likelihood"` でしか成り立たず、下流の SE に要る
+      微分も得られない。V100 のフォームでは、その SE はデルタ法の 0.89〜1.00 倍。
+    - **やっていないこと。** 多値の共通項目と $D>1$（項目 12・16 の制限）。2 フォーム用の `link(method="likelihood")`
+      （`link_multiple()` に 2 フォームを渡せばよい）。$F$ を $\chi^2$ と比べて共通項目の不変性を調べる検定。equateMultiple の
+      罰則付き DIF 効果（`multiDIF`）。
+    - **照合（V100）。** V70 のフォームで、`multiec(method = "lik")` を基準フォーム 1 と 3、`"indlik"` を基準フォーム 1。
+      `multiec()` の BFGS は目的関数の相対変化 $10^{-8}$ で止まるので、参照値には、パッケージ自身の目的関数をその解から
+      `nlminb()` で最小化した解も入れた。定数はその最小解と $3.2\times10^{-8}$ 以内、`multiec()` そのものとは
+      $5.9\times10^{-5}$ 以内。共分散は最大要素の $3.6\times10^{-4}$ 以内（equateMultiple は自分の解で前進差分により微分する）。
+      `indlik` の目的関数は `criterion` と相対 $10^{-9}$ で一致。内部の検査: 厳密な復元、どの基準でも同じ目的関数値と
+      `between()`、$\mathbf W$ を固定した全体の中心差分と SE が $10^{-4}$ で一致（`tests/test_link_multiple.py`）。
 
 ## 36. パラメトリック・ノンパラメトリックなブートストラップ（#181）
 
