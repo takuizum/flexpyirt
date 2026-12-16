@@ -9889,7 +9889,8 @@ and (c) of item 1 with one fixed prior per period. The population layer of the p
     3PL (the Beta prior of $g$ is not Gaussian) and the graded model (ordered thresholds), several
     factors, multiple-group results, linking through an intermediate period, paired-draw links,
     $(\log a,d)$ moments, anchor weights, the uncertainty of the link in the prior transform, the
-    understated posterior SDs of the anchors (item 20), and the population layer (stage 3, §49).
+    understated posterior SDs of the anchors (item 20). Fits with `item_covariates=` are rejected:
+    their prior is hierarchical, and their consensus is stage 3's `consensus_population` (§49; #331).
 19. **Validation (V102).** `tests/test_consensus.py`; the simulations are marked slow.
     - (a) *Algebra.* `combine_gaussian` against a NumPy loop over items and periods (absent
       periods, per-item priors, $P=1,2,3$), the reduction to $\sum\Lambda_m-(M-1)\Omega$, the
@@ -10226,7 +10227,7 @@ asymptotic standard errors and compares them with those of the other methods. It
    `("item_sd", "b")` and `("item_cor", "log_a~b")`. `to_inference_data()` adds `coefficients`
    (`covariate`, `item_parameter`) and `item_covariance` (`item_parameter`,
    `item_parameter_other`).
-6. **Validation of (a) (V102 a–c).**
+6. **Validation of (a) (V101 a–c).**
    - (a) *Joint-distribution test* (Geweke, 2004; §43.9) of the sweep, probit and logit, with and
      without the moves: the first and second moments of $u_1=\log a_1$, $b_1$, $\theta_1$, $B_{11}$,
      $B_{12}$, $\Sigma_{11}$, $\Sigma_{22}$ and $\Sigma_{12}$ against the prior within 4 MCSE
@@ -10298,7 +10299,8 @@ asymptotic standard errors and compares them with those of the other methods. It
 9. **Interface with stage 2 (d).** One function, coordinate-agnostic. Stage 2 has it as the
    private, jitted `experimental._consensus.combine_gaussian` (§47; same algebra, but an item
    whose combined precision is not positive definite falls back to the kept prior, with a flag);
-   until both are merged this branch carries a private NumPy stand-in, to be replaced by stage 2's:
+   stage 3 calls it through `population._combine_gaussian`, which broadcasts and validates the
+   inputs (absent cells may hold NaN, as stage 2's `period_mean` does; #331):
    `_combine_gaussian(means, precisions, prior_means, prior_precisions, *, prior_mean,
    prior_precision, present=None)` with shapes $(M,J,k)$, $(M,J,k,k)$ (or $(M,k,k)$ shared by the
    items), and the kept prior $(J,k)$ / $(k,k)$; `present` $(M,J)$ marks which items each period
@@ -10338,7 +10340,7 @@ asymptotic standard errors and compares them with those of the other methods. It
       $\operatorname{vec}$ stacks the columns ($\log a$ coefficients first).
     - *Anchor items shared by periods:* each item once in the population (item 13), not the
       paper's per-period combination; the paper's stays available as `population="periods"`.
-11. **Validation of (b)–(d) (V102 d–g).**
+11. **Validation of (b)–(d) (V101 d–g).**
     - (d) NumPy algebra: `link_population` equals the regression of linked item parameters
       (least squares of $\boldsymbol\Xi^*$ on $\mathbf X$ equals the linked least-squares
       $\mathbf B$; the linked sample covariance equals $\mathbf D\mathbf S\mathbf D$) to

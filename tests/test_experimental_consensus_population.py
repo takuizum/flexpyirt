@@ -1,4 +1,4 @@
-"""Consensus of hierarchical calibrations against one pooled fit (DESIGN.md §49.11 g; V100g).
+"""Consensus of hierarchical calibrations against one pooled fit (DESIGN.md §49.11 g; V101g).
 
 One bank of 40 items with two covariates; three periods of 800 persons each take the 10 anchor
 items and 10 items of their own. Each period is fitted with the hierarchical probit sampler, and

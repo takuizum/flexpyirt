@@ -190,9 +190,10 @@ def test_combine_gaussian_fixed_prior_and_absent_items() -> None:
     omega = np.diag([0.5, 0.25])
     m = np.array([0.0, 0.3])
     present = np.array([[1, 1, 0, 1], [1, 0, 1, 1], [1, 1, 1, 0]], dtype=bool)
+    # Absent cells hold NaN, as in stage 2's ConsensusResult.period_mean / period_cov.
     mean, prec = _combine_gaussian(
-        means,
-        precs,
+        np.where(present[..., None], means, np.nan),
+        np.where(present[..., None, None], precs, np.nan),
         np.broadcast_to(m, (n_periods, k)),
         np.broadcast_to(omega, (n_periods, k, k)),
         prior_mean=m,

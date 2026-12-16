@@ -21,11 +21,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
+import jax.numpy as jnp
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 from scipy import stats
 
 from flexpyirt.errors import SpecificationError
+from flexpyirt.experimental import _consensus
 from flexpyirt.experimental._warnings import ExperimentalWarning
 from flexpyirt.experimental.gibbs import GibbsResult
 
@@ -323,9 +325,10 @@ def _combine_gaussian(
 ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
     r"""Combine Gaussian posterior summaries of periods, each period's prior removed, one kept.
 
-    Private stand-in for ``flexpyirt.experimental._consensus.combine_gaussian`` of stage 2
-    (DESIGN.md §47), which has the same algebra; to be replaced by it once both are merged
-    (DESIGN.md §49.9). Unlike stage 2's, it raises where the result is not positive definite.
+    Broadcasts and validates the inputs, then calls stage 2's
+    :func:`flexpyirt.experimental._consensus.combine_gaussian` (DESIGN.md §47.17, §49.9). Unlike
+    that function, which falls back to the kept prior with a flag, it raises where the result is
+    not positive definite.
 
     For each item :math:`j` (DESIGN.md §49.9),
 
@@ -346,7 +349,7 @@ def _combine_gaussian(
     Parameters
     ----------
     means : array_like, shape (M, J, k)
-        :math:`\boldsymbol\mu_{mj}` (any value where the item is absent).
+        :math:`\boldsymbol\mu_{mj}` (any value, NaN included, where the item is absent).
     precisions : array_like, shape (M, J, k, k)
         :math:`\boldsymbol\Lambda_{mj}`.
     prior_means : array_like, shape (M, J, k) or (M, k)
@@ -408,22 +411,22 @@ def _combine_gaussian(
             raise SpecificationError(
                 f"present must have shape {(n_periods, n_items)}; got {here.shape}"
             )
-    weight = here[..., None, None].astype(float)
-    precision = np.sum(weight * (lam - pp), axis=0) + kp
-    rhs = np.sum(
-        here[..., None]
-        * (np.einsum("mjkl,mjl->mjk", lam, mu) - np.einsum("mjkl,mjl->mjk", pp, pm)),
-        axis=0,
-    ) + np.einsum("jkl,jl->jk", kp, km)
-    precision = 0.5 * (precision + np.swapaxes(precision, -1, -2))
-    bad = np.flatnonzero(np.min(np.linalg.eigvalsh(precision), axis=-1) <= 0)
+    mean, precision, positive_definite = _consensus.combine_gaussian(
+        jnp.asarray(mu, dtype=float),
+        jnp.asarray(lam, dtype=float),
+        jnp.asarray(pm, dtype=float),
+        jnp.asarray(pp, dtype=float),
+        jnp.asarray(km, dtype=float),
+        jnp.asarray(kp, dtype=float),
+        jnp.asarray(here),
+    )
+    bad = np.flatnonzero(~np.asarray(positive_definite))
     if bad.size:
         raise SpecificationError(
             f"the combined precision is not positive definite for item(s) {bad.tolist()}; the "
             "period summaries are too noisy or too far from Gaussian for this combination"
         )
-    mean = np.linalg.solve(precision, rhs[..., None])[..., 0]
-    return mean, precision
+    return np.asarray(mean), np.asarray(precision)
 
 
 def population_from_items(
@@ -625,8 +628,10 @@ def consensus_population(
         At least two hierarchical fits; the first defines the order of the items.
     scales, shifts : sequence of array_like, optional
         Per period :math:`A_m>0` and :math:`B_m`: scalars or one value per draw (shape
-        (n_chains, n_draws)), for example the per-draw links of stage 2. Identity links by default
-        (periods already on one scale).
+        (n_chains, n_draws), one per draw of that period). Identity links by default (periods
+        already on one scale). Stage 2's ``ConsensusResult.links`` cannot be passed as they are:
+        they are thinned to ``n_link_draws`` and flattened across chains, and the reference period
+        has none (DESIGN.md §49.12).
     coefficient_sd : float, optional
         SD of the coefficient prior kept once; defaults to the first period's
         ``priors.coefficient_sd``.

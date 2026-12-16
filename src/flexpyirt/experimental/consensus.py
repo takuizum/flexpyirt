@@ -1,4 +1,4 @@
-r"""Consensus calibration of separately calibrated periods (experimental; DESIGN.md §47.11–§47.19).
+r"""Consensus calibration of separately calibrated periods (experimental; DESIGN.md §47.11–§47.20).
 
 Stage 2 of the method of Jewsbury, Nydick, Liao & Chen (2026): posterior draws of each period's
 2PL item parameters are linked draw by draw onto a reference period with a robust Haebara link,
@@ -169,6 +169,12 @@ def _check_result(label: Hashable, result: Any) -> str:
     if result.group_names is not None:
         raise SpecificationError(
             f"Period {label!r}: multiple-group Gibbs results are not covered (DESIGN.md §47.18)."
+        )
+    if result.coefficients is not None:
+        raise SpecificationError(
+            f"Period {label!r}: a fit with item_covariates= has a hierarchical item prior, not "
+            "the fixed prior that consensus_calibration() removes once per period; use "
+            "flexpyirt.experimental.population.consensus_population (DESIGN.md §49)."
         )
     link_fn = result.settings.get("link")
     if link_fn not in ("logit", "probit"):

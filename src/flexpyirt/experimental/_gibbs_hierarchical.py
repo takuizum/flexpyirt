@@ -145,7 +145,8 @@ def _collapsed_items(
         _, grad, hess = log_post(xi)
         step: Array = -jnp.linalg.solve(hess, grad[..., None])[..., 0]
         norm = jnp.linalg.norm(step, axis=-1, keepdims=True)
-        damped: Array = xi + step * jnp.minimum(1.0, 1.0 / jnp.maximum(norm, 1e-300))
+        tiny = jnp.finfo(norm.dtype).tiny
+        damped: Array = xi + step * jnp.minimum(1.0, 1.0 / jnp.maximum(norm, tiny))
         return damped
 
     mode = jax.lax.fori_loop(0, newton_steps, newton, prior_mean)

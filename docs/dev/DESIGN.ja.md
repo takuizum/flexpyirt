@@ -7492,7 +7492,8 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
     （傾きが 1 に固定されているので、$A\ne1$ のリンクはモデルの外に出る）、3PL（$g$ の Beta 事前分布がガウスでない）と
     段階反応モデル（順序のある閾値）、多因子、多群の結果、途中の時期を経由するリンク、対にしたドローのリンク、
     $(\log a,d)$ のモーメント、アンカーの重み、事前分布の変換でのリンクの不確かさ、アンカーの事後 SD の過小評価
-    （項目 20）、母集団層（第 3 段階、§49）。
+    （項目 20）。`item_covariates=` を使った推定は受け付けない。その事前分布は階層的で、合意は第 3 段階の
+    `consensus_population`（§49。#331）。
 19. **照合（V102）。** `tests/test_consensus.py`。シミュレーションは slow。
     - (a) *代数。* `combine_gaussian` を、項目と時期についての NumPy のループ（ない時期、項目ごとの事前分布、
       $P=1,2,3$）、$\sum\Lambda_m-(M-1)\Omega$ への簡約、事前分布への退避、そして時期ごとの事後分布の積を事前分布で
@@ -7754,7 +7755,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
    `("coef_log_a", 特徴)`、`("coef_b", 特徴)`、`("item_sd", "log_a")`、`("item_sd", "b")`、`("item_cor", "log_a~b")` を加える。
    `to_inference_data()` は `coefficients`（`covariate`、`item_parameter`）と `item_covariance`（`item_parameter`、
    `item_parameter_other`）を加える。
-6. **(a) の検証（V102 a–c）。**
+6. **(a) の検証（V101 a–c）。**
    - (a) スイープの*同時分布テスト*（Geweke, 2004。§43.9）。プロビットとロジット、移動ありとなし。$u_1=\log a_1$、$b_1$、
      $\theta_1$、$B_{11}$、$B_{22}$、$\Sigma_{11}$、$\Sigma_{22}$、$\Sigma_{12}$ の 1 次と 2 次のモーメントを事前分布と比べ、
      4 MCSE 以内（$\boldsymbol\Sigma$ の 2 次モーメントが存在するよう、テストでは $\nu_0=10$）。尺度移動を壊すと
@@ -7810,7 +7811,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
    - $\boldsymbol\Omega^*=\boldsymbol\Sigma^{*-1}$、$\mathbf m^*_j=\mathbf B^{*\top}\mathbf x_j$。
 9. **段階 2 とのインターフェース (d)。** 座標に依存しない 1 つの関数。段階 2 はこれを非公開で jit した
    `experimental._consensus.combine_gaussian` として持つ（§47。代数は同じだが、結合した精度が正定値でない項目は残す
-   事前分布に戻し、フラグを返す）。両方がマージされるまで、このブランチは NumPy の非公開の代用を持ち、段階 2 のものに置き換える:
+   事前分布に戻し、フラグを返す）。段階 3 は `population._combine_gaussian` を通してこれを呼ぶ。この関数は入力をブロードキャストして検査する（ない欄は、段階 2 の `period_mean` と同じく NaN でよい。#331）:
    `_combine_gaussian(means, precisions, prior_means, prior_precisions, *, prior_mean, prior_precision, present=None)`。
    形は $(M,J,k)$、$(M,J,k,k)$（または項目で共通の $(M,k,k)$）、残す事前分布は $(J,k)$ / $(k,k)$。`present` $(M,J)$ は
    各時期がどの項目を較正したかを示す。返すのは
@@ -7841,7 +7842,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
     - *座標の順序:* 項目も $\mathbf B$ の列も $(\log a,b)$。$\operatorname{vec}$ は列を積む（$\log a$ の係数が先）。
     - *時期が共有する共通項目:* 母集団では各項目を 1 回（項目 13）。論文の時期ごとの結合ではない。論文のものは
       `population="periods"` で使える。
-11. **(b)–(d) の検証（V102 d–g）。**
+11. **(b)–(d) の検証（V101 d–g）。**
     - (d) NumPy での代数: `link_population` は、リンクした項目パラメータの回帰に等しい（$\boldsymbol\Xi^*$ を $\mathbf X$ に
       最小二乗で回帰したものが、リンクした最小二乗の $\mathbf B$ に等しく、リンクした標本共分散が $\mathbf D\mathbf S\mathbf D$
       に等しい）ことを $10^{-12}$ で。リンクのあとに逆リンクで入力に戻る。
