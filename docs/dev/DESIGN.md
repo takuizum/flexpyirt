@@ -9840,26 +9840,28 @@ and (c) of item 1 with one fixed prior per period. The population layer of the p
       difficulty: the links of period 2 and the error of the consensus for its unique items
       against the generating values, pseudo-Huber with screening against the squared loss without
       purification. Result: item 20.
-20. **Results (2026-12-15).** Every per-period fit converged (largest $\hat R$ 1.015).
-    - (c) The pooled multiple-group fit did **not** converge with 1,000 or 3,000 warm-up sweeps
-      (largest $\hat R$ 1.55): one of its 4 chains stayed in a second mode (anchor `A9`:
-      $a=1.135$ against 0.82 in the other chains, with period 3's group mean $-0.14$ against
-      $-0.24$). A per-period fit with 300 warm-up sweeps showed the same thing (two items of one
-      chain at $a\approx2$ against 1.1). This is a property of the Gibbs samplers (§43), not of
-      the consensus; it is why `consensus_calibration()` reports the $\hat R$ of every item. The
-      comparison uses the other 3 chains of the 3,000-sweep run (largest $\hat R$ 1.011; group
-      means $0.467$, $-0.242$, SDs $1.26$, $0.766$). With the pseudo-Huber loss:
+20. **Results (2026-12-16, 500 warm-up sweeps, 4 chains).** Every per-period fit converged
+    (largest $\hat R$ 1.015).
+    - (c) The pooled multiple-group fit converged with all 4 chains (largest $\hat R$ 1.010).
+      Before #329 it did not, even with 3,000 warm-up sweeps (largest $\hat R$ 1.55), and
+      per-period fits with 300 warm-up sweeps sometimes failed the same way. That was not a
+      second posterior mode: in one chain a few items were frozen at their starting values,
+      because the item step's normal (Laplace) proposal has lighter tails than the logistic
+      posterior far from its peak, so every proposal was rejected (§43). #329 made the proposal a
+      normal–$t_4$ mixture, and the study now uses 500 warm-up sweeps.
+      `consensus_calibration()` still reports the $\hat R$ of every item. With the pseudo-Huber loss:
 
       | | $|\Delta\text{mean}|/\text{SD}_{\text{pooled}}$, median (max) | $\text{SD}/\text{SD}_{\text{pooled}}$, median (range) |
       |---|---|---|
-      | $a$, anchors | 0.14 (0.29) | 0.85 (0.81–0.93) |
-      | $a$, unique | 0.08 (0.38) | 0.98 (0.88–1.16) |
-      | $d$, anchors | 0.04 (0.19) | 0.74 (0.64–0.86) |
-      | $d$, unique | 0.04 (0.27) | 0.92 (0.81–1.04) |
+      | $a$, anchors | 0.17 (0.26) | 0.85 (0.80–0.93) |
+      | $a$, unique | 0.07 (0.34) | 0.97 (0.84–1.15) |
+      | $d$, anchors | 0.07 (0.23) | 0.74 (0.63–0.89) |
+      | $d$, unique | 0.04 (0.27) | 0.93 (0.78–1.01) |
 
       Mean links $(1.222,0.454)$ and $(0.772,-0.243)$; no fallback. RMSE against the generating
-      values: consensus $0.095$ ($a$) and $0.101$ ($d$), pooled $0.096$ and $0.096$. The squared
-      loss gives the same within 0.1 SD (anchors' $a$: median 0.25, max 0.39). So the consensus
+      values (2026-12-15 run, 3 chains of the pooled fit): consensus $0.095$ ($a$) and $0.101$
+      ($d$), pooled $0.096$ and $0.096$. The squared loss gives the same within 0.15 SD (anchors'
+      $a$: median 0.28, max 0.43). So the consensus
       means agree with the pooled fit to well within a posterior SD and recover the items as well
       as it does, and the SDs of the unique items agree. **The anchors' SDs are 15–25% too
       small.** Two causes, both of the method as specified: each draw's link is fitted to that
@@ -9868,15 +9870,15 @@ and (c) of item 1 with one fixed prior per period. The population layer of the p
       reference's mean (item 13), so the reference's anchor uncertainty does not enter the link.
       The pooled fit instead carries the uncertainty of the focal groups' means and SDs into
       every anchor. A correction (for instance adding the spread of the links to the anchors'
-      covariance, or paired-draw links) is open (item 18). Not a nightly test: the pooled
-      sampler's mode makes it fragile and it takes about 25 minutes.
+      covariance, or paired-draw links) is open (item 18). Not a nightly test: it takes about
+      15 minutes.
     - (d) 3 replications (seeds 101–103):
 
       | variant | mean link of period 2 (true $(1.2,0.4)$) | RMSE of the unique items $a$ / $d$ | RMSE of the stable anchors $a$ / $d$ |
       |---|---|---|---|
-      | pseudo-Huber, screened | $(1.147,0.439)$ | 0.145 / 0.160 | 0.079 / 0.092 |
-      | pseudo-Huber, no purification | $(1.129,0.426)$ | 0.160 / 0.147 | 0.082 / 0.093 |
-      | squared, no purification | $(1.034,0.339)$ | 0.265 / 0.113 | 0.120 / 0.080 |
+      | pseudo-Huber, screened | $(1.146,0.439)$ | 0.145 / 0.160 | 0.079 / 0.092 |
+      | pseudo-Huber, no purification | $(1.129,0.426)$ | 0.160 / 0.147 | 0.082 / 0.092 |
+      | squared, no purification | $(1.033,0.338)$ | 0.264 / 0.114 | 0.120 / 0.079 |
 
       The robust link removes most of the scale error that the drifting anchors put into $A$
       (error 0.05 against 0.17), which halves the error of the unique items' slopes. The
