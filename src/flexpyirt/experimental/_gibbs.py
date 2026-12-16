@@ -168,8 +168,8 @@ class Moves(NamedTuple):
     ``defensive_items`` is ``True`` for the defensive mixture proposal of the collapsed binary item
     steps (:func:`_collapsed_items`, :func:`_collapsed_items_factors` and the 1-D steps of
     :func:`_collapsed_common_items`; DESIGN.md §43.24); tests and studies clear it to propose from
-    the Laplace normal alone, which can freeze an item started in the tail of a logistic
-    conditional.
+    the Laplace normal alone, which can freeze an item started in the tail of its conditional
+    (with either link).
     """
 
     location: bool = True
@@ -620,9 +620,10 @@ def _collapsed_items(
     DESIGN.md §43.24) :math:`0.9\,N(\hat{\mathbf b}_j,\mathbf C_j)+0.1\,t_4(\hat{\mathbf b}_j,
     \mathbf C_j)` of the Laplace approximation, :math:`\mathbf C_j=(-\nabla^2\ell_j(
     \hat{\mathbf b}_j))^{-1}`, or the normal alone without ``defensive``. The :math:`t`
-    component bounds the importance ratio :math:`p/q` in the tails, where the logistic
-    log-likelihood falls off linearly and the normal quadratically; without it an item that is far
-    in the tail (a start several posterior SDs off) rejects every proposal and stays frozen.
+    component bounds the importance ratio :math:`p/q` in the tails, where the log-likelihood falls
+    off more slowly than the normal (linearly for the logit; for the probit with the curvature of
+    the minority responses only); without it an item that is far in the tail (a start several
+    posterior SDs off) rejects every proposal and stays frozen.
     :math:`\hat{\mathbf b}_j` comes from ``newton_steps`` Newton steps started at the prior mean, so
     the proposal depends on :math:`\theta` and :math:`y` only, as an independence proposal must.
     The log posterior is concave (probit or logistic regression with a normal prior), so Newton

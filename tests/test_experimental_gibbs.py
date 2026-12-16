@@ -386,20 +386,22 @@ def test_specification_errors() -> None:
 
 
 def _tail_problem(
-    seed: int, offset: float
+    seed: int, offset: float, logistic: bool = True
 ) -> tuple[_gibbs.Data, jax.Array, jax.Array, jax.Array, jax.Array, jax.Array]:
-    """1,000 persons and 3 logistic items; the conditional modes and a start ``offset`` farther
-    from 0 in every intercept (toward extreme probabilities, where the logistic tail is heavy)."""
+    """1,000 persons and 3 items; the conditional modes and a start ``offset`` farther from 0 in
+    every intercept (toward extreme probabilities, where the tail is heavier than the Laplace
+    normal's for both links)."""
     rng = np.random.default_rng(seed)
     theta = rng.normal(size=1000)
     a, d = np.array([1.2, 0.9, 1.6]), np.array([0.3, -1.0, 0.8])
-    prob = stats.logistic.cdf(theta[:, None] * a + d)
+    cdf = stats.logistic.cdf if logistic else stats.norm.cdf
+    prob = cdf(theta[:, None] * a + d)
     y = (rng.uniform(size=prob.shape) < prob).astype(float)
     data = _gibbs.Data(y=jnp.asarray(y), mask=jnp.ones_like(jnp.asarray(y)))
     th = jnp.asarray(theta)
 
     def newton(_step: int, b: jax.Array) -> jax.Array:
-        _, grad, hess = _gibbs._item_log_posterior(b[:, 0], b[:, 1], th, data, PRIOR, True)
+        _, grad, hess = _gibbs._item_log_posterior(b[:, 0], b[:, 1], th, data, PRIOR, logistic)
         updated: jax.Array = b - jnp.linalg.solve(hess, grad[..., None])[..., 0]
         return updated
 
@@ -408,33 +410,35 @@ def _tail_problem(
     return data, th, a_hat, d_hat, a_hat, d_hat + offset * jnp.sign(d_hat)
 
 
+@pytest.mark.parametrize("logistic", [True, False], ids=["logit", "probit"])
 @pytest.mark.parametrize("step", ["two_pl", "factors", "rasch_intercepts"])
-def test_item_started_in_the_tail_is_not_frozen(step: str) -> None:
-    """The Laplace normal alone rejects every proposal from an intercept 1.5 logits farther from 0
-    than its conditional mode (about 15 posterior SDs). There the logistic curvature
-    sigma(1 - sigma) is small, so the log posterior falls off more slowly than the normal's and the
-    importance ratio p/q is astronomically larger at the current value than near the mode. The
-    defensive t component bounds that ratio, so the item leaves at once (here in over 75 of 100
-    draws). This froze items in
-    chains of the pooled fit of the consensus calibration study (PR #321)."""
-    data, theta, a_hat, d_hat, a_cur, d_cur = _tail_problem(3, 1.5)
+def test_item_started_in_the_tail_is_not_frozen(step: str, logistic: bool) -> None:
+    """The Laplace normal alone rejects every proposal from an intercept far beyond its
+    conditional mode (1.5 logits or 1.0 probits, 17 to 21 posterior SDs for either link).
+    Toward extreme probabilities the curvature of the majority responses vanishes
+    (sigma(1 - sigma) for the logit; for the probit only the minority responses keep curvature
+    1), so the log posterior falls off more slowly than the normal's and the importance ratio p/q
+    is astronomically larger at the current value than near the mode. The defensive t component
+    bounds that ratio, so the item leaves at once (here in over 75 of 100 draws). This froze
+    items in chains of the pooled fit of the consensus calibration study (PR #321)."""
+    data, theta, a_hat, d_hat, a_cur, d_cur = _tail_problem(3, 1.5 if logistic else 1.0, logistic)
     keys = jax.random.split(jax.random.key(5), 100)
 
     def step_once(k: jax.Array, defensive: bool) -> jax.Array:
         state = _gibbs.State(theta=theta, a=a_cur, d=d_cur)
         if step == "two_pl":
-            new, _ = _gibbs._collapsed_items(k, state, data, PRIOR, 8, True, defensive)
+            new, _ = _gibbs._collapsed_items(k, state, data, PRIOR, 8, logistic, defensive)
             return new.d
         if step == "factors":
             one = data._replace(slope_mask=jnp.ones((3, 1)))
             state = _gibbs.State(theta=theta[:, None], a=a_cur[:, None], d=d_cur)
             new, _ = _gibbs._collapsed_items_factors(
-                k, state, one, PRIOR, 8, True, False, defensive
+                k, state, one, PRIOR, 8, logistic, False, defensive
             )
             return new.d
         # The 1-D intercept steps of the common-slope sampler, with the slope held at item 0's.
         state = _gibbs.State(theta=theta, a=jnp.full(3, a_hat[0]), d=d_cur)
-        new, _ = _gibbs._collapsed_common_items(k, state, data, PRIOR, 8, True, defensive)
+        new, _ = _gibbs._collapsed_common_items(k, state, data, PRIOR, 8, logistic, defensive)
         return new.d
 
     frozen = np.asarray(jax.vmap(partial(step_once, defensive=False))(keys) != d_cur).sum(axis=0)

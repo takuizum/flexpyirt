@@ -8853,13 +8853,22 @@ existing quadrature grid.
       with acceptance $\min(1,w(\mathbf b')/w(\mathbf b))$, $w=p/q$, and $q$ the Laplace normal.
       At the frozen values $w$ exceeded its value at the mode by $e^{13}$, $e^{13}$ and $e^{67}$,
       so a proposal near the mode is accepted with probability below $e^{-13}$. The cause is the
-      logistic tail: the curvature per response, $\sigma(\eta)(1-\sigma(\eta))$, shrinks as
-      $\eta$ moves toward extreme probabilities, so in that direction $\log p$ falls off more
-      slowly than the quadratic of the normal and $w$ grows without bound. Toward probability 0.5
+      tail of the conditional. For the logit the curvature per response,
+      $\sigma(\eta)(1-\sigma(\eta))$, shrinks as $\eta$ moves toward extreme probabilities, so in
+      that direction $\log p$ falls off more slowly than the quadratic of the normal and $w$
+      grows without bound. Toward probability 0.5
       the curvature grows and the tail is lighter than the normal's, so an item started there is
-      not trapped (the unit test checks both directions). For the probit the curvature tends to
-      1 in the tails, above its value near the mode, so the probit target is lighter-tailed than
-      its Laplace normal and should not freeze this way.
+      not trapped (the unit test checks both directions). The probit freezes in the same way
+      (corrected 2026-12-16; an earlier draft of this item said it would not). The curvature of
+      $-\log\Phi(s\eta)$ tends to 1 only for the responses whose probability goes to 0 (the
+      minority ones); for the majority, whose probability goes to 1, it tends to 0 as for the
+      logit. So toward extreme probabilities the curvature first dips below its value at the
+      mode and then settles near the number of minority responses, which can stay below it. In
+      the unit test, an intercept 1.0 probit units beyond its mode (17–21 posterior SDs) is never
+      left by the normal alone in 100 draws, in all three steps. With the 2PL step on the test's
+      three items started $k$ posterior SDs out, the items move in 200 draws 75, 4 and 28 times
+      at $k=10$ for the probit (26, 2, 18 for the logit) and 6, 0, 0 at $k=15$ (0, 0, 0): the
+      probit only freezes a little farther out.
     - **Start, not drift.** Chains start as in item 6: $a_j=e^{0.2z}$, $d_j=d_j^{(0)}+0.5z$
       ($d_j^{(0)}$ from the observed proportion), $\theta_i=0$, focal means $0.3z$ and SDs
       $e^{0.2z}$, with $z\sim N(0,1)$ per chain. The three items were frozen from the first sweep.
@@ -8886,7 +8895,7 @@ existing quadrature grid.
         acceptance from any current value is bounded away from 0. It applies to the collapsed
         binary item steps: the 2PL with one factor (with or without groups), with several factors
         (the $t$ in each item's own dimension), and the 1-D steps of the common-slope (Rasch)
-        sampler; both links, so that one kernel serves both (the probit does not need it).
+        sampler; both links, since both can freeze.
         The $t$ component reuses the normal draw, scaled by $\sqrt{\nu/\chi^2_\nu}$; the choice
         and $\chi^2_\nu$ come from a `fold_in` of the proposal key. `Moves.defensive_items=False`
         keeps the Laplace normal alone, for the tests and studies.
@@ -8910,14 +8919,16 @@ existing quadrature grid.
       The mixture costs a little acceptance and nothing in ESS or time.
     - **Validation.** The joint-distribution tests of item 9 (both links, every item step and
       move set, the factor and Rasch samplers) pass with the defensive proposal, and so do the
-      V95 posterior comparisons against NUTS. New tests: from an intercept 1.5 logits farther
-      from 0 than its conditional mode, each of the three steps never moves in 100 draws with the
-      normal alone and moves in over 75 with the mixture; and end to end, a chain started with
+      V95 posterior comparisons against NUTS. New tests: from an intercept 1.5 logits (1.0
+      probit units) farther from 0 than its conditional mode, each of the three steps, with
+      either link, never moves in 100 draws with the normal alone and moves in over 75 with the
+      mixture; and end to end, a chain started with
       three intercepts 2.5 logits off freezes two items with the normal alone (largest $\hat R$
       1.86) and agrees with the other chain with the mixture (slow).
     - **Open.** The 3PL joint item step (items 15 and 18) and the marginal person step (item 22)
-      also propose from a Laplace normal; with the logit they could freeze in the same way. No
-      case has been seen and they are unchanged here. The probit graded step is light-tailed.
+      also propose from a Laplace normal; with either link they could freeze in the same way. No
+      case has been seen and they are unchanged here. Nor has the probit graded step been
+      checked; the argument above applies to it too.
 
 ## 44. Precision: float32 by the JAX flag, experimental 16-bit E-step, accelerator warning
 

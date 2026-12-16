@@ -466,7 +466,7 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
     `"joint"` step with the marginal person step of §43.22, on the 3PL design of §43.20: 2.5–5
     times the ESS per draw; per second 1.7–2.6 times for the probit and 4–7 times for the logit.
   - [ ] Defensive proposal for the collapsed binary item steps (2PL with one or several factors,
-    Rasch; DESIGN §43.24): an item started in the tail of its logistic conditional rejected every
+    Rasch; DESIGN §43.24): an item started in the tail of its conditional (either link) rejected every
     Laplace-normal proposal and stayed frozen (the pooled fit of the consensus study, PR #321:
     largest R-hat 1.55, 1.009 with the mixture); unit tests of the three steps and a slow
     end-to-end test pass locally (checked when they pass in the nightly CI).
