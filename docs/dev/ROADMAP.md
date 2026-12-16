@@ -69,6 +69,9 @@ A milestone is complete when all of its acceptance criteria are met. Milestones 
   SEs in #206 (DESIGN §35.15; checked by central differences, no R reference); multidimensional
   `link_multiple()` (diagonal, orthogonal, oblique; Haebara and Stocking–Lord) in #206 (DESIGN
   §35.16; V94). Multidimensional observed-score `irt_equate()` is designed (§35.17) and open.
+  Likelihood-based simultaneous linking, which weights the item parameter estimates by their
+  covariance matrices (`link_multiple(method="likelihood" | "independent_likelihood")`; Battauz,
+  2017; DESIGN §35.18; V100 against equateMultiple).
 - [ ] Precision-weighted linking (#315; `link(method="precision_weighted")`, dichotomous, graded
   and GPCM common items, unidimensional; DESIGN §48; V99 against the paper's example and base R
   on the V20 mirt calibrations, including GRM, GPCM and mixed 2PL + GPCM). Checked when the
