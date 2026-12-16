@@ -1,6 +1,6 @@
 {
   "meta": {
-    "description": "V98: precision-weighted linking on the mirt calibrations of V20a-d and V20f",
+    "description": "V99: precision-weighted linking on the mirt calibrations of V20a-d and V20f",
     "r_version": "R version 4.6.2 (2026-10-29)",
     "mirt_version": "1.48.5",
     "mirt_sha": "2b342bb17e773d8d97f1ffd0a8144244901dfbff",
@@ -9,14 +9,14 @@
     "note": "Base R only; inputs are mirt's estimates and Oakes covariance blocks from v20_linking.json."
   },
   "cases": {
-    "v98a_2pl": {
+    "v99a_2pl": {
       "meta": {
         "case": "v20a_2pl",
         "itemtype": "2PL",
         "quadpts": 61,
         "theta_lim": [-6, 6],
         "converged": true,
-        "description": "V98 precision-weighted linking on V20a: 2PL, J=20/form, 10 common, N=2000/group, target N(0,1), source N(0.5, 1.2^2)",
+        "description": "V99 precision-weighted linking on V20a: 2PL, J=20/form, 10 common, N=2000/group, target N(0,1), source N(0.5, 1.2^2)",
         "source_case": "v20a_2pl",
         "mirt_version": "1.48.5",
         "mirt_sha": "2b342bb17e773d8d97f1ffd0a8144244901dfbff"
@@ -44,14 +44,14 @@
       "A_se_independent": 0.0342928428287052,
       "B_se_independent": 0.0259534120522229
     },
-    "v98b_3pl": {
+    "v99b_3pl": {
       "meta": {
         "case": "v20d_3pl",
         "itemtype": "3PL",
         "quadpts": 61,
         "theta_lim": [-6, 6],
         "converged": true,
-        "description": "V98 precision-weighted linking on V20d: 3PL, J=16/form, 8 common, N=4000/group, target N(0,1), source N(0.5, 1.2^2)",
+        "description": "V99 precision-weighted linking on V20d: 3PL, J=16/form, 8 common, N=4000/group, target N(0,1), source N(0.5, 1.2^2)",
         "source_case": "v20d_3pl",
         "mirt_version": "1.48.5",
         "mirt_sha": "2b342bb17e773d8d97f1ffd0a8144244901dfbff"
@@ -79,14 +79,14 @@
       "A_se_independent": 0.0659671811504037,
       "B_se_independent": 0.0483057942845667
     },
-    "v98c_grm": {
+    "v99c_grm": {
       "meta": {
         "case": "v20b_grm",
         "itemtype": "graded",
         "quadpts": 61,
         "theta_lim": [-6, 6],
         "converged": true,
-        "description": "V98 precision-weighted linking on V20b: GRM (K=4), J=16/form, 8 common, N=2000/group, target N(0,1), source N(0.5, 1.2^2)",
+        "description": "V99 precision-weighted linking on V20b: GRM (K=4), J=16/form, 8 common, N=2000/group, target N(0,1), source N(0.5, 1.2^2)",
         "source_case": "v20b_grm",
         "mirt_version": "1.48.5",
         "mirt_sha": "2b342bb17e773d8d97f1ffd0a8144244901dfbff"
@@ -114,14 +114,14 @@
       "A_se_independent": 0.0308611052249228,
       "B_se_independent": 0.0238880455228495
     },
-    "v98d_gpcm": {
+    "v99d_gpcm": {
       "meta": {
         "case": "v20c_gpcm",
         "itemtype": "gpcm",
         "quadpts": 61,
         "theta_lim": [-6, 6],
         "converged": true,
-        "description": "V98 precision-weighted linking on V20c: GPCM (K=4), J=16/form, 8 common, N=2000/group, target N(0,1), source N(0.5, 1.2^2)",
+        "description": "V99 precision-weighted linking on V20c: GPCM (K=4), J=16/form, 8 common, N=2000/group, target N(0,1), source N(0.5, 1.2^2)",
         "source_case": "v20c_gpcm",
         "mirt_version": "1.48.5",
         "mirt_sha": "2b342bb17e773d8d97f1ffd0a8144244901dfbff"
@@ -149,14 +149,14 @@
       "A_se_independent": 0.0307817382312902,
       "B_se_independent": 0.0207981723182285
     },
-    "v98e_mixed": {
+    "v99e_mixed": {
       "meta": {
         "case": "v20f_mixed",
         "itemtype": "mixed",
         "quadpts": 61,
         "theta_lim": [-6, 6],
         "converged": true,
-        "description": "V98 precision-weighted linking on V20f: mixed 2PL + GPCM (K=4), J=16/form, 5+3 common, N=2000/group, source N(0.5, 1.2^2)",
+        "description": "V99 precision-weighted linking on V20f: mixed 2PL + GPCM (K=4), J=16/form, 5+3 common, N=2000/group, source N(0.5, 1.2^2)",
         "source_case": "v20f_mixed",
         "mirt_version": "1.48.5",
         "mirt_sha": "2b342bb17e773d8d97f1ffd0a8144244901dfbff"

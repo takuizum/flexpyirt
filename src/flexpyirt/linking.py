@@ -680,7 +680,7 @@ class LinkResult:
         ``u_weight`` and ``v_weight`` of the precision weights. ``u``, ``u_se`` and
         ``u_weight`` describe the item and repeat on each of its rows; ``v_weight`` sums to 1
         over the rows and ``u_weight`` over the items. A location weight can be negative when
-        an item's locations are strongly correlated (DESIGN.md §47, item 8).
+        an item's locations are strongly correlated (DESIGN.md §48, item 8).
     items : DataFrame
         All source items transformed onto the target scale (columns ``item``, ``model``,
         ``common``, internal slope–intercept parameters ``a``, ``d``/``d1..``, ``g``, ``u``, and
@@ -1034,7 +1034,7 @@ _ZERO_VARIANCE_RTOL = 1e-10
 def _all_variances_zero(
     values: np.ndarray, variances: np.ndarray, scale: np.ndarray, label: str, names: list[str]
 ) -> bool:
-    r"""Apply the zero-variance rule of DESIGN.md §47 (items 4 and 8) to one constant.
+    r"""Apply the zero-variance rule of DESIGN.md §48 (items 4 and 8) to one constant.
 
     A variance is zero when it is at most ``_ZERO_VARIANCE_RTOL`` times ``scale``, its value
     without the covariance terms (parameters fixed in both fits, or one constrained parameter on
@@ -1079,7 +1079,7 @@ def _precision_weights(
     mask: np.ndarray,
     names: list[str],
 ) -> np.ndarray:
-    r"""Return the ``(J, 1 + L)`` weights :math:`(w^u_j,\mathbf w_j)` (DESIGN.md §47, items 4, 8).
+    r"""Return the ``(J, 1 + L)`` weights :math:`(w^u_j,\mathbf w_j)` (DESIGN.md §48, items 4, 8).
 
     :math:`w^u_j=\hat\sigma_{u_j}^{-2}` and :math:`\mathbf w_j=\hat\Sigma_j^{-1}\mathbf 1`
     with :math:`\hat\Sigma_j` the covariance of the item's location estimates (for one
@@ -1127,7 +1127,7 @@ def _link_precision_weighted(
     src_gname: str,
     tgt_gname: str,
 ) -> LinkResult:
-    """Precision-weighted linking (van der Linden & Barrett, 2016; DESIGN.md §47)."""
+    """Precision-weighted linking (van der Linden & Barrett, 2016; DESIGN.md §48)."""
     unsupported = []
     for s, _ in pairs:
         try:
@@ -1289,14 +1289,14 @@ def link(
     - ``symmetric=True`` (Kim & Lee, 2006): adds the reverse-direction squared difference
       comparing source curves on the source scale against target curves at :math:`A\theta + B`.
     - ``method="precision_weighted"`` (van der Linden & Barrett, 2016; Barrett & van der Linden,
-      2019; DESIGN.md §47): each common item gives its own constants
+      2019; DESIGN.md §48): each common item gives its own constants
       :math:`\hat u_j=\hat a^{\mathrm{src}}_j/\hat a^{\mathrm{tgt}}_j` and
       :math:`\hat v_j=\hat b^{\mathrm{tgt}}_j-\hat u_j\hat b^{\mathrm{src}}_j`, and
       :math:`(A, B)` are their means weighted by the precisions :math:`\hat\sigma_{u_j}^{-2}`
       and :math:`\hat\sigma_{v_j}^{-2}` (first-order delta method on the fits' ``vcov``). A
       graded or generalized partial credit item gives one :math:`\hat v_{jk}` per category
       boundary or step, weighted within the item by :math:`\hat\Sigma_j^{-1}\mathbf 1`
-      (generalized least squares over the item's correlated locations; DESIGN.md §47, item 8).
+      (generalized least squares over the item's correlated locations; DESIGN.md §48, item 8).
       It needs dichotomous (2PL, 3PL, 4PL, Rasch), graded (GRM) or generalized partial credit
       (GPCM, PCM) common items, a unidimensional model and the fits' covariance matrices; it
       compares no curves, so ``symmetric``, ``nodes`` and ``weights`` do not apply. The

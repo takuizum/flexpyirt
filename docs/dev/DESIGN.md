@@ -9406,7 +9406,7 @@ existing quadrature grid.
       last 50 draws, 20,000 points (item 13 differs in the proposal covariance and the bias
       correction).
 
-## 47. Precision-weighted linking (#315)
+## 48. Precision-weighted linking (#315)
 
 `link(source, target, method="precision_weighted")` estimates the linking constants from the
 common items one item at a time and averages the item estimates with weights equal to their
@@ -9481,9 +9481,9 @@ asymptotic standard errors and compares them with those of the other methods. It
    - `inverse()` sets `item_constants` to `None`, because the table belongs to the original
      direction.
    - `LinkResult` is not written to JSON, so no `schema_version` changes.
-6. **Validation (V98).**
+6. **Validation (V99).**
    - (a) The paper's example (Tables 1–4) as unit tests, within the rounding of the tables.
-   - (b) `validation/r/v98_pw_linking_reference.R` computes $\hat u_j$, $\hat v_j$, their
+   - (b) `validation/r/v99_pw_linking_reference.R` computes $\hat u_j$, $\hat v_j$, their
      analytic delta-method SEs, $(\hat A,\hat B)$ and both standard errors in base R: the full
      $JVJ^\top$ and the independent Eq. 62. The inputs are mirt's estimates and Oakes covariance
      blocks of V20a (2PL), V20d (3PL), V20b (GRM), V20c (GPCM) and V20f (2PL + GPCM).
@@ -9523,7 +9523,7 @@ asymptotic standard errors and compares them with those of the other methods. It
      its own best linear estimate of $B$, whatever its number of categories. For $K_j=2$,
      $\mathbf w_j=\hat\sigma^{-2}_{v_j}$ and the estimator is the paper's. Within an item a
      weight can be negative when the locations are strongly correlated; the item's total weight
-     is positive because $\hat\Sigma_j$ is positive definite. In V98 no weight is negative: the
+     is positive because $\hat\Sigma_j$ is positive definite. In V99 no weight is negative: the
      GPCM step estimates are nearly uncorrelated ($-0.33$ to $0.20$ in V20c), the GRM
      boundaries moderately ($0.2$ to $0.7$ in V20b). The block structure, not the full covariance over
      items, matches the paper's choice: items are weighted as if independent, and the full

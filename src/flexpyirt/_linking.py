@@ -1069,11 +1069,11 @@ def multidim_linking_jacobians(
     return jac @ j_s, jac @ j_t, is_pd
 
 
-# ---- Precision-weighted linking (van der Linden & Barrett, 2016; DESIGN.md §47) ---------------
+# ---- Precision-weighted linking (van der Linden & Barrett, 2016; DESIGN.md §48) ---------------
 
 
 def precision_weighted_n_locations(kernel: ItemKernel) -> int:
-    r"""Return the number of location estimates :math:`\hat v_{jk}` of one item (DESIGN.md §47).
+    r"""Return the number of location estimates :math:`\hat v_{jk}` of one item (DESIGN.md §48).
 
     One for a dichotomous item (:class:`~flexpyirt.items.DichotomousKernel`,
     :class:`~flexpyirt.items.FourPLKernel`), :math:`K-1` for a graded
@@ -1093,7 +1093,7 @@ def precision_weighted_n_locations(kernel: ItemKernel) -> int:
 
 
 def precision_weighted_mask(prob: LinkingProblem) -> np.ndarray:
-    r"""Return the ``(J, 1 + L)`` mask of the item constants that exist (DESIGN.md §47, item 8).
+    r"""Return the ``(J, 1 + L)`` mask of the item constants that exist (DESIGN.md §48, item 8).
 
     Column 0 (:math:`\hat u_j`) is always present; columns ``1..L`` hold the location estimates,
     ``L`` being the largest :func:`precision_weighted_n_locations` over the families.
@@ -1112,7 +1112,7 @@ def precision_weighted_item_constants(eta_s: Array, eta_t: Array, prob: LinkingP
 
     Under :math:`\theta^*=A\theta+B` a common item identifies :math:`A` by its slope and
     :math:`B` by each location parameter, which transforms as :math:`b^*=Ab+B` (van der Linden &
-    Barrett, 2016, Eqs. 44–45, for dichotomous items; DESIGN.md §47, item 8, for polytomous ones):
+    Barrett, 2016, Eqs. 44–45, for dichotomous items; DESIGN.md §48, item 8, for polytomous ones):
 
     .. math::
         \hat u_j=\frac{\hat a^{\mathrm{src}}_j}{\hat a^{\mathrm{tgt}}_j},\qquad
@@ -1161,7 +1161,7 @@ def precision_weighted_item_covariances(
     prob: LinkingProblem,
     vcov_st: Array | None = None,
 ) -> tuple[Array, Array, Array, Array, Array]:
-    r"""Per-item constants, their delta-method covariances and Jacobians (DESIGN.md §47).
+    r"""Per-item constants, their delta-method covariances and Jacobians (DESIGN.md §48).
 
     With :math:`g_j=\partial(\hat u_j,\hat{\mathbf v}_j)/\partial(\eta_s,\eta_t)` (automatic
     differentiation) and the common-item covariances :math:`\Sigma_s`, :math:`\Sigma_t`,
@@ -1205,14 +1205,14 @@ def precision_weighted_item_covariances(
 def precision_weighted_constants(
     item_constants: Array, weights: Array, jac_s: Array, jac_t: Array
 ) -> tuple[Array, Array, Array]:
-    r"""Precision-weighted means :math:`(\hat A,\hat B)` and their Jacobians (DESIGN.md §47).
+    r"""Precision-weighted means :math:`(\hat A,\hat B)` and their Jacobians (DESIGN.md §48).
 
     .. math::
         \hat A=\frac{\sum_jw^u_j\hat u_j}{\sum_jw^u_j},\qquad
         \hat B=\frac{\sum_j\mathbf w_j^\top\hat{\mathbf v}_j}{\sum_j\mathbf 1^\top\mathbf w_j}
 
     (van der Linden & Barrett, 2016, Eq. 61; for an item with several locations
-    :math:`\mathbf w_j=\hat\Sigma_j^{-1}\mathbf 1`, DESIGN.md §47, item 8), with the weights held
+    :math:`\mathbf w_j=\hat\Sigma_j^{-1}\mathbf 1`, DESIGN.md §48, item 8), with the weights held
     fixed in the derivatives, which is exact to first order: :math:`\partial\hat A/\partial
     w^u_j=(\hat u_j-\hat A)/\sum_kw^u_k` vanishes in probability.
 

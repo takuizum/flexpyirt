@@ -7113,7 +7113,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
     - *対数尤度。* 直近 50 個の標本に当てはめた正規分布を提案分布とする自己正規化の重点サンプリング、20,000 点
       （項目 13 との違いは提案分布の共分散と偏りの補正）。
 
-## 47. 精度加重リンキング（#315）
+## 48. 精度加重リンキング（#315）
 
 `link(source, target, method="precision_weighted")` は、共通項目 1 つずつからリンキングの定数を推定し、項目ごとの推定値を
 その精度を重みにして平均する（van der Linden & Barrett, 2016, 式 44・45・61・62; Barrett & van der Linden, 2019）。
@@ -7173,9 +7173,9 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
      各アンカーの寄与がわかる。これが、リンキングの計画に使えるという 2019 年の論文の要点だった。
    - `inverse()` は、表が元の向きのものなので `item_constants` を `None` にする。
    - `LinkResult` は JSON に書かないので、`schema_version` は変わらない。
-6. **照合（V98）。**
+6. **照合（V99）。**
    - (a) 論文の数値例（表 1〜4）を単体テストにする。許容は表の丸めの範囲。
-   - (b) `validation/r/v98_pw_linking_reference.R` が、$\hat u_j$、$\hat v_j$、その解析的なデルタ法の SE、
+   - (b) `validation/r/v99_pw_linking_reference.R` が、$\hat u_j$、$\hat v_j$、その解析的なデルタ法の SE、
      $(\hat A,\hat B)$ と 2 つの標準誤差（共分散をすべて使う $JVJ^\top$ と、独立とみなす式 62）を base R で計算する。
      入力は V20a（2PL）・V20d（3PL）・V20b（GRM）・V20c（GPCM）・V20f（2PL + GPCM）の mirt の推定値と Oakes の
      共分散ブロックである。flexpyirt の JAX のコアを同じ入力で比べる。多値のケースでは、8 の項目内の重み
@@ -7207,7 +7207,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
      こうすると、項目 $j$ の寄与はカテゴリ数によらず $\mathbf 1^\top\hat\Sigma_j^{-1}\mathbf 1$、つまりその項目
      自身による $B$ の最良線形推定の精度になる。$K_j=2$ なら $\mathbf w_j=\hat\sigma^{-2}_{v_j}$ で、論文の推定量に
      一致する。位置どうしの相関が強いと、項目内の重みが負になりうる。$\hat\Sigma_j$ が正定値なので、項目全体の
-     重みは正である。V98 では負の重みはない。GPCM のステップの推定値はほとんど相関せず（V20c で $-0.33$〜$0.20$）、
+     重みは正である。V99 では負の重みはない。GPCM のステップの推定値はほとんど相関せず（V20c で $-0.33$〜$0.20$）、
      GRM の境界は中程度に相関する（V20b で $0.2$〜$0.7$）。項目をまたぐ共分散まで使わずにブロック構造に留めるのは、
      論文の選択に合わせたもの: 重み付けでは項目を独立とみなし、共分散全体は標準誤差（3）にだけ入れる。
    - **標準誤差。** 3 のとおり。$J$ は重み $\mathbf w_j$ を固定した勾配の加重平均で、

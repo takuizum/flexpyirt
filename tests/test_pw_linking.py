@@ -1,17 +1,17 @@
-"""Precision-weighted linking (van der Linden & Barrett, 2016; DESIGN.md §47; VALIDATION V98).
+"""Precision-weighted linking (van der Linden & Barrett, 2016; DESIGN.md §48; VALIDATION V99).
 
 Three kinds of checks:
 
 - the paper's own example (van der Linden & Barrett, 2016, Tables 1-4), within the rounding of
   the printed tables;
-- ``tests/reference/v98_pw_linking.json`` from ``validation/r/v98_pw_linking_reference.R``: base-R
+- ``tests/reference/v99_pw_linking.json`` from ``validation/r/v99_pw_linking_reference.R``: base-R
   precision-weighted linking with hand-derived gradients on the mirt calibrations of V20a (2PL),
   V20d (3PL), V20b (GRM), V20c (GPCM) and V20f (2PL + GPCM), compared on identical inputs
   (mirt's estimates and Oakes covariance blocks) and, in the slow tests, end to end (both forms
   calibrated in flexpyirt);
 - unit tests of the shell: exact recovery, the zero-variance rules, one multiple-group fit on both
   sides, the derived links (inverse, chain, equating), summaries and errors, and for polytomous
-  anchors (DESIGN.md §47, item 8) a NumPy delta method with per-item GLS weights.
+  anchors (DESIGN.md §48, item 8) a NumPy delta method with per-item GLS weights.
 """
 
 from __future__ import annotations
@@ -246,27 +246,27 @@ def test_item_jacobians_match_finite_differences() -> None:
         )
 
 
-# ---- V98: base-R precision-weighted linking on the V20 mirt calibrations ---------------------
-V98_CASES = {
-    "v98a_2pl": "v20a_2pl",
-    "v98b_3pl": "v20d_3pl",
-    "v98c_grm": "v20b_grm",
-    "v98d_gpcm": "v20c_gpcm",
-    "v98e_mixed": "v20f_mixed",
+# ---- V99: base-R precision-weighted linking on the V20 mirt calibrations ---------------------
+V99_CASES = {
+    "v99a_2pl": "v20a_2pl",
+    "v99b_3pl": "v20d_3pl",
+    "v99c_grm": "v20b_grm",
+    "v99d_gpcm": "v20c_gpcm",
+    "v99e_mixed": "v20f_mixed",
 }
 # Identical inputs: both sides evaluate closed-form expressions in float64.
-TOL_V98_DIRECT_REL = 1e-10
+TOL_V99_DIRECT_REL = 1e-10
 # End to end: both forms calibrated in flexpyirt (tight BA-EM, Oakes SEs). Measured 2026-12-15:
 # (A, B) within 6.9e-10, item constants 7.6e-10, standard errors 7.4e-10 relative; the margin
 # allows for platform differences in the calibrations.
-TOL_V98_FULL_AB = 1e-7
-TOL_V98_FULL_SE_REL = 1e-6
-TOL_V98_FULL_ITEM = 1e-7
+TOL_V99_FULL_AB = 1e-7
+TOL_V99_FULL_SE_REL = 1e-6
+TOL_V99_FULL_ITEM = 1e-7
 
 
 @cache
-def _v98() -> dict[str, Any]:
-    raw = dict(json.loads((REFERENCE_DIR / "v98_pw_linking.json").read_text()))
+def _v99() -> dict[str, Any]:
+    raw = dict(json.loads((REFERENCE_DIR / "v99_pw_linking.json").read_text()))
     check_reference_meta(raw["meta"])
     for case in raw["cases"].values():
         check_reference_meta(case["meta"])
@@ -278,7 +278,7 @@ def _v20() -> dict[str, Any]:
     return dict(json.loads((REFERENCE_DIR / "v20_linking.json").read_text()))
 
 
-def _v98_direct(
+def _v99_direct(
     v20_name: str,
 ) -> tuple[LinkingProblem, jax.Array, jax.Array, jax.Array, jax.Array]:
     """mirt's common-item estimates and Oakes covariance blocks as a linking problem."""
@@ -329,11 +329,11 @@ def _v98_direct(
     return prob, sides["source"][1], sides["target"][1], sides["source"][2], sides["target"][2]
 
 
-@pytest.mark.parametrize("name", sorted(V98_CASES))
-def test_v98_on_mirt_estimates_matches_base_r(name: str) -> None:
+@pytest.mark.parametrize("name", sorted(V99_CASES))
+def test_v99_on_mirt_estimates_matches_base_r(name: str) -> None:
     """Item constants, within-item weights and (A, B) on mirt's inputs, one row per location."""
-    ref = _v98()["cases"][name]
-    prob, eta_s, eta_t, vcov_s, vcov_t = _v98_direct(V98_CASES[name])
+    ref = _v99()["cases"][name]
+    prob, eta_s, eta_t, vcov_s, vcov_t = _v99_direct(V99_CASES[name])
     values_j, cov_j, jac_s, jac_t, scale_j = precision_weighted_item_covariances(
         eta_s, eta_t, vcov_s, vcov_t, prob
     )
@@ -346,54 +346,54 @@ def test_v98_on_mirt_estimates_matches_base_r(name: str) -> None:
     names = list(ref["common_items"])
     assert [names[r] for r in rows] == list(item_ref["item"])
     np.testing.assert_array_equal(cols, item_ref["location"])
-    np.testing.assert_allclose(values[rows, 0], item_ref["u"], rtol=TOL_V98_DIRECT_REL)
-    np.testing.assert_allclose(values[rows, cols], item_ref["v"], rtol=TOL_V98_DIRECT_REL)
-    np.testing.assert_allclose(np.sqrt(cov[rows, 0, 0]), item_ref["u_se"], rtol=TOL_V98_DIRECT_REL)
+    np.testing.assert_allclose(values[rows, 0], item_ref["u"], rtol=TOL_V99_DIRECT_REL)
+    np.testing.assert_allclose(values[rows, cols], item_ref["v"], rtol=TOL_V99_DIRECT_REL)
+    np.testing.assert_allclose(np.sqrt(cov[rows, 0, 0]), item_ref["u_se"], rtol=TOL_V99_DIRECT_REL)
     np.testing.assert_allclose(
-        np.sqrt(cov[rows, cols, cols]), item_ref["v_se"], rtol=TOL_V98_DIRECT_REL
+        np.sqrt(cov[rows, cols, cols]), item_ref["v_se"], rtol=TOL_V99_DIRECT_REL
     )
     np.testing.assert_allclose(cov[rows, 0, cols], item_ref["cov_uv"], rtol=1e-8, atol=1e-15)
     weights = _precision_weights(values, cov, np.asarray(scale_j), mask, names)
     np.testing.assert_allclose(
-        (weights[:, 0] / weights[:, 0].sum())[rows], item_ref["u_weight"], rtol=TOL_V98_DIRECT_REL
+        (weights[:, 0] / weights[:, 0].sum())[rows], item_ref["u_weight"], rtol=TOL_V99_DIRECT_REL
     )
     np.testing.assert_allclose(
-        weights[rows, cols] / weights[:, 1:].sum(), item_ref["v_weight"], rtol=TOL_V98_DIRECT_REL
+        weights[rows, cols] / weights[:, 1:].sum(), item_ref["v_weight"], rtol=TOL_V99_DIRECT_REL
     )
     constants, j_s, j_t = precision_weighted_constants(values_j, jnp.asarray(weights), jac_s, jac_t)
     vcov = np.asarray(j_s @ vcov_s @ j_s.T + j_t @ vcov_t @ j_t.T)
     np.testing.assert_allclose(np.asarray(constants), [ref["A"], ref["B"]], rtol=1e-12)
-    np.testing.assert_allclose(vcov, np.asarray(ref["vcov"]), rtol=TOL_V98_DIRECT_REL)
+    np.testing.assert_allclose(vcov, np.asarray(ref["vcov"]), rtol=TOL_V99_DIRECT_REL)
     np.testing.assert_allclose(
         [weights[:, 0].sum() ** -0.5, weights[:, 1:].sum() ** -0.5],
         [ref["A_se_independent"], ref["B_se_independent"]],
-        rtol=TOL_V98_DIRECT_REL,
+        rtol=TOL_V99_DIRECT_REL,
     )
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("name", sorted(V98_CASES))
-def test_v98_end_to_end_matches_base_r(name: str) -> None:
+@pytest.mark.parametrize("name", sorted(V99_CASES))
+def test_v99_end_to_end_matches_base_r(name: str) -> None:
     from tests.test_mirt_m5_linking import _fit_form
 
-    ref = _v98()["cases"][name]
-    source = _fit_form(V98_CASES[name], "source")
-    target = _fit_form(V98_CASES[name], "target")
+    ref = _v99()["cases"][name]
+    source = _fit_form(V99_CASES[name], "source")
+    target = _fit_form(V99_CASES[name], "target")
     res = link(source, target, method="precision_weighted")
     assert res.common_items == tuple(ref["common_items"])
     assert res.item_constants is not None
     table = res.item_constants
-    np.testing.assert_allclose(table["u"], ref["item_constants"]["u"], atol=TOL_V98_FULL_ITEM)
-    np.testing.assert_allclose(table["v"], ref["item_constants"]["v"], atol=TOL_V98_FULL_ITEM)
+    np.testing.assert_allclose(table["u"], ref["item_constants"]["u"], atol=TOL_V99_FULL_ITEM)
+    np.testing.assert_allclose(table["v"], ref["item_constants"]["v"], atol=TOL_V99_FULL_ITEM)
     np.testing.assert_allclose(
-        table["u_se"], ref["item_constants"]["u_se"], rtol=TOL_V98_FULL_SE_REL
+        table["u_se"], ref["item_constants"]["u_se"], rtol=TOL_V99_FULL_SE_REL
     )
     np.testing.assert_allclose(
-        table["v_se"], ref["item_constants"]["v_se"], rtol=TOL_V98_FULL_SE_REL
+        table["v_se"], ref["item_constants"]["v_se"], rtol=TOL_V99_FULL_SE_REL
     )
-    np.testing.assert_allclose([res.A, res.B], [ref["A"], ref["B"]], atol=TOL_V98_FULL_AB)
+    np.testing.assert_allclose([res.A, res.B], [ref["A"], ref["B"]], atol=TOL_V99_FULL_AB)
     np.testing.assert_allclose(
-        [res.A_se, res.B_se], [ref["A_se"], ref["B_se"]], rtol=TOL_V98_FULL_SE_REL
+        [res.A_se, res.B_se], [ref["A_se"], ref["B_se"]], rtol=TOL_V99_FULL_SE_REL
     )
 
 
@@ -638,7 +638,7 @@ def test_reflected_scale_raises() -> None:
         link(source, target, method="precision_weighted")
 
 
-# ---- Polytomous common items (DESIGN.md §47, item 8) -----------------------------------------
+# ---- Polytomous common items (DESIGN.md §48, item 8) -----------------------------------------
 _POLY_ANCHORS: dict[str, ItemModel] = {
     "d0": TwoPL(),
     "d1": TwoPL(),

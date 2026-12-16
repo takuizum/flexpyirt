@@ -1,12 +1,12 @@
-# V98 reference values (VALIDATION.md V98: precision-weighted linking, DESIGN.md §47, #315).
+# V99 reference values (VALIDATION.md V99: precision-weighted linking, DESIGN.md §48, #315).
 # Run from the repository root, after m5_linking_reference.R:
-#   Rscript validation/r/v98_pw_linking_reference.R
-# Writes tests/reference/v98_pw_linking.json. CI does not run R; the JSON is committed.
+#   Rscript validation/r/v99_pw_linking_reference.R
+# Writes tests/reference/v99_pw_linking.json. CI does not run R; the JSON is committed.
 #
 # mirt has no scale linking, so this script calls no mirt function. It reads the mirt calibrations
 # of V20 (tests/reference/v20_linking.json: mirt's estimates and Oakes covariance blocks of the
 # common items' free parameters) and computes precision-weighted linking in base R from the
-# formulas (van der Linden & Barrett, 2016, Eqs. 44, 45, 61, 62; DESIGN.md §47, item 8, for
+# formulas (van der Linden & Barrett, 2016, Eqs. 44, 45, 61, 62; DESIGN.md §48, item 8, for
 # polytomous items), with hand-derived gradients:
 #   u_j = a_j^src / a_j^tgt,   v_jk = b_jk^tgt - u_j b_jk^src = (c_jk^src - c_jk^tgt) / a_j^tgt,
 #   with c_jk = d (2PL, 3PL), d_k (graded) or the step d_k - d_{k-1}, d_0 = 0 (gpcm),
@@ -114,7 +114,7 @@ pw_case <- function(key) {
     meta = c(
       case$meta[c("case", "itemtype", "quadpts", "theta_lim", "converged")],
       list(
-        description = paste0("V98 precision-weighted linking on ", case$meta$description),
+        description = paste0("V99 precision-weighted linking on ", case$meta$description),
         source_case = key,
         mirt_version = v20$meta$mirt_version,
         mirt_sha = v20$meta$mirt_sha
@@ -138,16 +138,16 @@ pw_case <- function(key) {
 }
 
 cases <- list(
-  v98a_2pl = pw_case("v20a_2pl"),
-  v98b_3pl = pw_case("v20d_3pl"),
-  v98c_grm = pw_case("v20b_grm"),
-  v98d_gpcm = pw_case("v20c_gpcm"),
-  v98e_mixed = pw_case("v20f_mixed")
+  v99a_2pl = pw_case("v20a_2pl"),
+  v99b_3pl = pw_case("v20d_3pl"),
+  v99c_grm = pw_case("v20b_grm"),
+  v99d_gpcm = pw_case("v20c_gpcm"),
+  v99e_mixed = pw_case("v20f_mixed")
 )
 
 out <- list(
   meta = list(
-    description = "V98: precision-weighted linking on the mirt calibrations of V20a-d and V20f",
+    description = "V99: precision-weighted linking on the mirt calibrations of V20a-d and V20f",
     r_version = R.version.string,
     mirt_version = v20$meta$mirt_version,
     mirt_sha = v20$meta$mirt_sha,
@@ -157,9 +157,9 @@ out <- list(
   ),
   cases = cases
 )
-write_json(out, file.path(out_dir, "v98_pw_linking.json"), auto_unbox = TRUE, digits = NA,
+write_json(out, file.path(out_dir, "v99_pw_linking.json"), auto_unbox = TRUE, digits = NA,
            pretty = TRUE)
-cat("wrote", file.path(out_dir, "v98_pw_linking.json"), "\n")
+cat("wrote", file.path(out_dir, "v99_pw_linking.json"), "\n")
 for (k in names(cases)) {
   cat(k, ": A =", format(cases[[k]]$A, digits = 10), "(", format(cases[[k]]$A_se, digits = 6),
       ", indep", format(cases[[k]]$A_se_independent, digits = 6), ")  B =",
