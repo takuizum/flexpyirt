@@ -719,6 +719,45 @@ def test_ml_finds_a_maximum_narrower_than_the_start_grid(compression: float) -> 
     assert ml["theta"].iloc[1] == -np.inf and ml["theta"].iloc[2] == np.inf
 
 
+def test_bracketing_finds_a_narrow_peak_whose_samples_are_all_lower() -> None:
+    """A cell with f'(x_i) > 0 >= f'(x_{i+1}) brackets a maximum no grid point is near (§15.55).
+
+    ``f`` is a broad bump of height 1 at -5 (where the search from ``x0`` ends) plus a narrow
+    bump of height 2 at 3.1 with SD 0.05, between the grid points 3.0 and 3.25 (161 points on
+    [-20, 20]). Every grid sample of the narrow bump is below the broad bump's top, so the
+    search from the best grid point (the earlier method) never starts; the sign change of f'
+    between 3.0 and 3.25 finds it.
+    """
+
+    def f(x: jax.Array) -> jax.Array:
+        broad = jnp.exp(-((x + 5.0) ** 2) / 8.0)
+        narrow = 2.0 * jnp.exp(-((x - 3.1) ** 2) / (2.0 * 0.05**2))
+        return broad + narrow
+
+    lo = jnp.asarray(-np.inf)
+    hi = jnp.asarray(np.inf)
+    grid = np.linspace(-20.0, 20.0, 161)[1:-1]
+    samples = np.asarray(jax.vmap(f)(jnp.asarray(grid)))
+    assert abs(grid[samples.argmax()] + 5.0) < 1e-12  # the best sample is the broad bump's
+    assert samples[np.abs(grid - 3.1) < 0.5].max() < 0.3
+    found = float(_scoring._global_newton_1d(f, jnp.asarray(-4.0), lo, hi, 161))
+    assert found == pytest.approx(3.1, abs=1e-6)
+    # The same with unsorted extra starts that bracket nothing new, and bounded like ML.
+    extra = jnp.asarray([7.3, -11.0, -4.0])
+    bounded = _scoring._global_newton_1d(
+        f, jnp.asarray(-4.0), jnp.asarray(-20.0), jnp.asarray(20.0), 161, extra
+    )
+    assert float(bounded) == pytest.approx(3.1, abs=1e-6)
+    # Without the narrow bump the result is the search from x0, to the bit.
+    single = _scoring._global_newton_1d(
+        lambda x: jnp.exp(-((x + 5.0) ** 2) / 8.0), jnp.asarray(-4.0), lo, hi, 161
+    )
+    alone = _scoring._newton_1d(
+        lambda x: jnp.exp(-((x + 5.0) ** 2) / 8.0), jnp.asarray(-4.0), lo, hi
+    )
+    assert float(single) == float(alone)
+
+
 def test_steep_item_starts_cover_the_steep_items_only(monkeypatch: pytest.MonkeyPatch) -> None:
     res = _fixed_3pl([40.0, 2.0, -64.0, 30.0], [-20.0, 1.0, 32.0, 0.0], [0.2, 0.2, 0.2, 0.2])
     data = pd.DataFrame([[1.0, 0.0, 1.0, 1.0]], columns=["c1", "c2", "c3", "c4"])
@@ -778,12 +817,13 @@ def test_wle_chunks_of_patterns_give_the_same_scores(monkeypatch: pytest.MonkeyP
         return np.asarray(theta), np.asarray(se)
 
     n_patterns = int(prob.y.shape[0])
-    assert _scoring._pattern_batch_size(prob, n_grid) >= n_patterns  # one vmap
+    assert _scoring._grid_batch_size(prob, n_grid, 0) >= n_patterns  # one vmap
     whole_theta, whole_se = wle()
 
     chunk = 7 if n_patterns % 7 else 9  # leave a remainder chunk
-    monkeypatch.setattr(_scoring, "_CHUNK_ELEMENTS", chunk * n_grid * len(A_2PL) * 2)
-    assert _scoring._pattern_batch_size(prob, n_grid) == chunk
+    per_pattern = _scoring._GRAD_ELEMENTS * n_grid * len(A_2PL) * 2
+    monkeypatch.setattr(_scoring, "_CHUNK_ELEMENTS", chunk * per_pattern)
+    assert _scoring._grid_batch_size(prob, n_grid, 0) == chunk
     chunked_theta, chunked_se = wle()
 
     assert np.isnan(whole_theta).any() and np.isfinite(whole_theta).sum() >= 30

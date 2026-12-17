@@ -1980,7 +1980,7 @@ data-independent shapes (§15.21).
         kept. It finds at least what (a) finds on the same grid for 2–3 times the grid cost.
         This needs the dense-grid checks of item 52 (400001 points, three 3PL models, the
         compressed case for $k$ up to 1000) and the timings rerun on the compute machine before
-        it replaces (a), so it is a follow-up PR; (a) stays until then.
+        it replaces (a), so it is a follow-up PR; (a) stays until then. Done in item 56.
       - **$D>1$: keep (a)'s start nodes.** (c) alone misses item 53's example and costs about
         as much. Adding EAP ± 2 SD along each axis to the nodes is cheap and may be part of the
         follow-up.
@@ -1991,6 +1991,65 @@ data-independent shapes (§15.21).
       value raise; without it, the grid helpers are never called for 3PL ML, MAP and WLE; 2PL ML
       and MAP give identical frames with and without it. Not yet run: the suite runs in CI and
       the slow and mirt-reference tests on the compute machine.
+
+56. **1-D multimodal search by root bracketing (#340)**: item 55's settled recommendation (b) for
+    one factor, with `multimodal=True`.
+    - **Search** (`_global_newton_1d`, used by ML, MAP and WLE). After the search from EAP, the
+      start points of item 52 (the interior points of the grid on $[-20,20]$ and the points
+      across steep items) are sorted, and $f$ and $f'$ are evaluated together at each in forward
+      mode (`jax.jvp`: one pass for a scalar $\theta$, no reverse-mode tape). A cell with
+      $f'(x_i)>0\ge f'(x_{i+1})$ brackets a local maximum. Of these cells, the $K=8$ with the
+      highest end-point value $\max(f(x_i),f(x_{i+1}))$ are kept (`lax.top_k`, a static
+      shape), minus the cell that holds the maximum found from EAP (already searched). Each is
+      refined by `_newton_1d` from its higher end, bounded to the cell. One more search starts
+      from the point with the highest value when that value beats the maximum found from EAP by
+      more than $10^{-9}$, which is (a) itself, so (b) finds everything (a) found: (b) alone
+      misses a peak whose cell holds two sign changes, which (a) may still catch. A result
+      replaces the maximum from EAP only when it is higher by more than $10^{-9}$, as before;
+      among the results the first highest wins, and non-finite values or derivatives bracket
+      nothing.
+    - **Cost.** The searches a pattern needs (0 to 9) are moved to the front and run in a
+      `while_loop` over that count, so under `vmap` a chunk runs as many as its pattern with the
+      most, and for most patterns of most models that is none. The first version ran all nine
+      slots for every pattern (`lax.map`) and refined the cell of the EAP maximum too, which made
+      WLE up to 7 times slower than (a); with that fixed, reverse-mode `value_and_grad` on the grid
+      still made WLE 1.7 (3PL, 3.43 s) and 3.1 (2PL, 17.6 s) times slower than forward mode.
+    - **Memory.** Item 54's chunks count `_GRAD_ELEMENTS` $=2$ times the elements per point (the
+      value and the tangent), through `_grid_batch_size`. ML and MAP of models whose objective
+      can have several maxima now run in the same chunks; item 54 had left them under one
+      `vmap` over all patterns. The chunk a pattern falls in does not change its result.
+    - **$D>1$.** The start nodes of item 53 get EAP $\pm2$ posterior SD along each axis
+      (`_axis_starts`, clipped to $|\theta_m|\le19.5$ for ML and WLE), passed as `spread` to
+      `_global_newton_nd` by the fixed-node scorers. The adaptive QMC point scorer is
+      unchanged.
+    - **Timings** (compute machine, CPU, `validation/simulation/multimodal_timing.py`,
+      `multimodal=True`, warm seconds, first call in brackets; (a) on `develop`, the mean of two
+      runs that agreed within 1%, and (b) on this branch, measured right after them; two earlier
+      runs of (b) agreed with it within 3%):
+
+      | Model | Method | (a) | (b) |
+      |---|---|---|---|
+      | 3PL, 20 items, 5000 respondents (4403 patterns) | MAP | 0.89 [2.57] | 0.73 [4.65] |
+      | | ML | 5.98 [7.51] | 8.49 [12.33] |
+      | | WLE | 1.44 [11.50] | 1.95 [12.86] |
+      | 2PL, 40 items, 20000 respondents (19521 patterns) | MAP | 0.99 [1.75] | 0.97 [1.73] |
+      | | ML | 7.24 [7.88] | 7.23 [7.85] |
+      | | WLE | 4.32 [9.02] | 5.52 [10.94] |
+
+      Peak resident memory: 3PL WLE 1091 → 1192 MiB, 2PL WLE 1016 → 1138 MiB, others within
+      ±25 MiB. 2PL MAP and ML make one search either way (concave). Estimates: identical to (a)
+      for every pattern of the six cases (no difference above $10^{-6}$; the largest finite
+      difference 0). So on these data (b) costs 1.36 (3PL) and 1.28 (2PL) times (a) for WLE
+      and 1.42 times for 3PL ML, is faster for 3PL MAP (0.82), and compiles about 2–2.5 s longer
+      for 3PL MAP and ML.
+    - **Tests.** `tests/test_m4_scoring.py`: a narrow bump (height 2, SD 0.05, at 3.1, between
+      the grid points 3.0 and 3.25) next to a broad one (height 1 at −5, where the search from
+      EAP ends): every grid sample of the narrow bump is below 0.3, so (a) never starts a second
+      search, and (b) returns 3.1; the same with unsorted extra starts and ML's bounds; without
+      the narrow bump the result is the search from EAP to the bit. Item 54's chunk test uses
+      `_grid_batch_size`. On the compute machine: the dense-grid checks of item 52 (three 3PL
+      models, 400001 points), the compressed case for $k$ up to 1000, the #287 case, the 2-D and
+      3-D lattice checks of item 53 and the mirt references pass unchanged.
 
 
 ## 16. Implementation decisions (M5)
