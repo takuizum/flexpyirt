@@ -32,7 +32,7 @@ import numpy as np
 import pandas as pd
 from jax import Array
 
-from flexpyirt import _progress
+from flexpyirt import _progress, _verbose
 from flexpyirt._compile import Prepared
 from flexpyirt._mhrm import (
     _INITIAL_SCALE,
@@ -458,6 +458,15 @@ def fit_somala(
 
     precond = _curvature(st, theta, eta)
     g1, g2 = method.gain
+    if _verbose.enabled(_verbose.INFO):
+        _verbose.info(
+            f"SOMALA: {n_persons} respondents, batch {batch_size}, {n_free} free parameters, "
+            f"start from {'sum scores' if scored is not None else 'the table'}, step size "
+            f"{float(step_size):.4g} after warmup ({'tuned' if tuned else 'fixed'}, target "
+            f"acceptance {target:.2f}); burn-in {method.n_burn_in} epochs, then up to "
+            f"{method.max_epochs} epochs (tol {method.tol:.0e} on {method.window}-epoch means, "
+            f"{method.n_consecutive} in a row)"
+        )
     history: list[tuple[int, int, float, float, float, float, float, bool]] = []
     iterates: list[np.ndarray] = []
     previous: np.ndarray | None = None
@@ -496,6 +505,13 @@ def fit_somala(
                 )
             )
             line.update(f"stage {stage}, epoch {epoch}, acceptance {float(rate):.2f}")
+            if _verbose.enabled(_verbose.DEBUG):
+                _verbose.debug(
+                    f"SOMALA epoch {epoch} (stage {stage}): gain {gain:.4g}, step size "
+                    f"{float(step_size):.4g}, acceptance {float(rate):.3f}, complete-data "
+                    f"log-lik {float(value):.4f}, max change {change:.3e}, "
+                    f"{int(n_halved)} step halvings"
+                )
             if stage == 1:
                 continue
             iterates.append(np.asarray(mean_eta))
@@ -503,12 +519,24 @@ def fit_somala(
                 continue
             mean = np.mean(iterates[-method.window :], axis=0)
             if previous is not None:
-                n_small = n_small + 1 if _max_abs(mean - previous) < method.tol else 0
+                window_change = _max_abs(mean - previous)
+                n_small = n_small + 1 if window_change < method.tol else 0
+                _verbose.debug(
+                    f"SOMALA convergence check after epoch {epoch}: change of the "
+                    f"{method.window}-epoch mean {window_change:.3e} (tol {method.tol:.0e}), "
+                    f"{n_small}/{method.n_consecutive} in a row"
+                )
             previous = mean
             if n_small >= method.n_consecutive:
                 converged = True
                 break
         line.close(f"{'converged' if converged else 'NOT converged'} after {len(history)} epochs")
+    if _verbose.enabled(_verbose.INFO):
+        _verbose.info(
+            f"SOMALA: {'converged' if converged else 'did not converge'} after {len(history)} "
+            f"epochs, last step size {history[-1][4]:.4g}, last acceptance {history[-1][3]:.2f}, "
+            f"estimate averaged over the last {min(method.n_average, len(iterates))} epochs"
+        )
     if not converged:
         warnings.warn(
             f"SOMALA did not converge in {method.max_epochs} epochs (tol={method.tol}).",

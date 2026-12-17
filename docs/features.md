@@ -37,7 +37,7 @@ The [user guide](guide.md) shows how to use each feature and the
 | Quadrature | Equally spaced grids, Gauss–Hermite nodes (`Quadrature.gauss_hermite()`), fixed quasi-Monte Carlo nodes (`Quadrature.qmc()`) and adaptive per-pattern quasi-Monte Carlo nodes (`Quadrature.adaptive_qmc()`) for models with many factors | ✓ |
 | Bootstrap, Wald tests, profile likelihood, score tests | Parametric and nonparametric bootstrap with percentile intervals and bootstrap p-values (`FitResult.bootstrap()`), Wald tests of linear and nonlinear hypotheses (`FitResult.wald()`), profile-likelihood confidence intervals (`FitResult.profile_ci()`) and Lagrange multiplier tests for releasing constraints (`FitResult.lagrange()`); the nonparametric bootstrap, the profile intervals and the score tests also work with sampling weights and clusters | ✓ |
 | ParameterTable | A table like mirt's `pars = "values"` for editing fixed values, equality constraints, priors and starting values (`Model.parameter_table()`, `fit(..., table=...)`) | ✓ |
-| Fitting conveniences | Several starting values estimated together (`fit(..., n_starts=...)`), progress output (`progress=True`), a persistent compilation cache for repeated runs (`enable_compilation_cache()`) | — |
+| Fitting conveniences | Several starting values estimated together (`fit(..., n_starts=...)`), progress output (`progress=True`), reports of the estimator's internal state through `logging` (`verbose=1` or `2`), a persistent compilation cache for repeated runs (`enable_compilation_cache()`) | — |
 | Saving results | `FitResult.to_json()` / `FitResult.from_json()` (strict schema, no pickle) | — |
 
 ## Latent distributions

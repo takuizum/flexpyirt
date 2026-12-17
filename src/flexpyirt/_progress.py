@@ -4,7 +4,8 @@ Pure host-side Python: nothing here is traced. EM reports from inside ``jax.jit`
 :func:`em_iteration`, a module-level function passed to ``jax.debug.callback``; it forwards to the
 reporter that ``fit()`` registered with :func:`em_reporter`. The Gibbs samplers of
 ``flexpyirt.experimental`` report their sweeps the same way through :func:`gibbs_sweep` and
-:func:`gibbs_reporter`.
+:func:`gibbs_reporter`. Verbose log lines (DESIGN.md §50) are written inside :func:`suspended`,
+which erases the status line on screen and draws it again after.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ import os
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
 
@@ -29,10 +30,17 @@ __all__ = [
     "gibbs_reporter",
     "gibbs_sweep",
     "progress_line",
+    "suspended",
 ]
 
 _MIN_INTERVAL = 0.1
 """Seconds between two rewrites of a status line (the last state is always written)."""
+
+_OUTPUT_LOCK = threading.RLock()
+"""Serializes writes of status lines and verbose log lines (EM reports from XLA's thread)."""
+
+_DRAWN: list[ProgressLine] = []
+"""The status line now on screen and not ended (at most one: they share the terminal row)."""
 
 
 ENV_VAR = "FLEXPYIRT_PROGRESS"
@@ -83,7 +91,8 @@ class ProgressLine:
         self._last_write = 0.0
         self._pending: str | None = None
         self._start = time.perf_counter()
-        self._lock = threading.Lock()
+        self._lock = _OUTPUT_LOCK
+        self._text = ""
 
     @property
     def elapsed(self) -> float:
@@ -103,7 +112,28 @@ class ProgressLine:
         stream.write(f"\r{line}{pad}{end}")
         stream.flush()
         self._width = 0 if end else len(line)
-        self._last_write = time.perf_counter()
+        self._text = "" if end else line
+        _DRAWN.clear()
+        if not end:
+            _DRAWN.append(self)
+
+    def _erase(self) -> None:
+        """Blank the line on screen (the cursor stays at its start); :meth:`_redraw` restores it."""
+        stream = sys.stderr
+        stream.write(f"\r{' ' * self._width}\r")
+        stream.flush()
+        self._width = 0
+
+    def _redraw(self) -> None:
+        """Draw the line again after :meth:`_erase`, with a status :meth:`update` held back."""
+        if self._pending is not None:
+            self._write(self._pending)
+            self._pending = None
+        elif self._text:
+            stream = sys.stderr
+            stream.write(f"\r{self._text}")
+            stream.flush()
+            self._width = len(self._text)
 
     def update(self, text: str, *, force: bool = False) -> None:
         """Show ``text``; skipped (but remembered) if the last write was under 0.1 s ago."""
@@ -141,21 +171,53 @@ def progress_line(label: str, *, enabled: bool) -> Iterator[ProgressLine]:
     try:
         yield line
     except BaseException:
-        if enabled and line._width:
-            sys.stderr.write("\n")
-            sys.stderr.flush()
+        with _OUTPUT_LOCK:
+            if enabled and line._width:
+                sys.stderr.write("\n")
+                sys.stderr.flush()
+            if line in _DRAWN:
+                _DRAWN.clear()
         raise
+
+
+@contextmanager
+def suspended() -> Iterator[None]:
+    r"""Take the status line off the screen while the block writes, then draw it again.
+
+    Verbose log lines (DESIGN.md §50) are written inside this block, so that a line rewritten with
+    ``\r`` and a log line ended by a newline do not run into each other. Without a status line on
+    screen it only holds the output lock.
+    """
+    with _OUTPUT_LOCK:
+        drawn = _DRAWN[0] if _DRAWN else None
+        if drawn is not None:
+            drawn._erase()
+        try:
+            yield
+        finally:
+            if drawn is not None and _DRAWN and _DRAWN[0] is drawn:
+                drawn._redraw()
 
 
 class _EMReporter:
     """Formats EM iterations for one ``fit()`` call."""
 
-    def __init__(self, line: ProgressLine, *, max_iter: int, tol: float, squarem: bool) -> None:
+    def __init__(
+        self,
+        line: ProgressLine,
+        *,
+        max_iter: int,
+        tol: float,
+        squarem: bool,
+        log: Callable[[str], None] | None = None,
+    ) -> None:
         self.line = line
         self.max_iter = max_iter
         self.tol = tol
         self.squarem = squarem
+        self.log = log
         self.last_iter = 0
+        self.last_loglik: float | None = None
 
     def iteration(
         self, it: int, loglik: float, log_posterior: float, change: float, n_evals: int
@@ -170,6 +232,16 @@ class _EMReporter:
         if self.squarem:
             parts.append(f"EM maps {n_evals}")
         self.line.update("  ".join(parts), force=it == 1)
+        if self.log is not None:
+            # ``loglik`` is that of the parameters entering iteration ``it`` (DESIGN.md §33).
+            gain = "" if self.last_loglik is None else f" ({loglik - self.last_loglik:+.3e})"
+            self.last_loglik = loglik
+            post = f", log-post {log_posterior:.6f}" if log_posterior != loglik else ""
+            maps = f", EM maps {n_evals}" if self.squarem else ""
+            self.log(
+                f"iter {it}: log-lik {loglik:.6f}{gain}{post}, max change {change:.3e} "
+                f"(tol {self.tol:.0e}){maps}"
+            )
 
 
 _EM_REPORTERS: list[_EMReporter] = []
@@ -178,10 +250,18 @@ _EM_LOCK = threading.Lock()
 
 @contextmanager
 def em_reporter(
-    line: ProgressLine, *, max_iter: int, tol: float, squarem: bool
+    line: ProgressLine,
+    *,
+    max_iter: int,
+    tol: float,
+    squarem: bool,
+    log: Callable[[str], None] | None = None,
 ) -> Iterator[_EMReporter]:
-    """Register the reporter that :func:`em_iteration` forwards to while the block runs."""
-    reporter = _EMReporter(line, max_iter=max_iter, tol=tol, squarem=squarem)
+    """Register the reporter that :func:`em_iteration` forwards to while the block runs.
+
+    ``log`` (verbose level 2, DESIGN.md §50) receives one line per iteration.
+    """
+    reporter = _EMReporter(line, max_iter=max_iter, tol=tol, squarem=squarem, log=log)
     with _EM_LOCK:
         _EM_REPORTERS.append(reporter)
     try:

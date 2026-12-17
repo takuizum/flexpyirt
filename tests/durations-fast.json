@@ -114,6 +114,7 @@
   "test_somala": 40.0,
   "test_sparse_grid": 0.3,
   "test_v54_simulate": 83.6,
+  "test_verbose": 60.0,
   "test_wald_profile_ci": 15.1,
   "test_weighted_cluster_se": 22.0
 }

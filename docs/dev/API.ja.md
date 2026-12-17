@@ -105,7 +105,11 @@ res = fit(
     quadrature=Quadrature.equispaced(61, bounds=(-6, 6)),  # または Quadrature.gauss_hermite(41)
     se="oakes",  # "oakes" | "hessian" | "crossprod" | "sandwich" | None
     progress=True,  # EM の反復を stderr に表示（FLEXPYIRT_PROGRESS=0 で止まる）
+    verbose=False,  # 1/True: 段階ごとにログを 1 行、2: 反復ごとにも（ロガー "flexpyirt"）
 )
+# verbose= は内部状態を標準の logging のロガー "flexpyirt" に報告する（水準 1 は INFO、2 は DEBUG）。
+# ハンドラを設定していなければ stderr に出る（DESIGN §50）。bootstrap() / FitResult.bootstrap() と
+# rotate() / FitResult.rotate() にもある。
 # 標本ウェイトとクラスタ抽出（学校の中の生徒）: 標本設計に基づくサンドイッチ SE。
 res_cl = fit(spec, df, weights=w, cluster=school, se="sandwich")
 # float32 でウォームアップしてから float64 で tol まで（GPU 向け。DESIGN §29）。res_w.n_warmup_iter が反復回数。

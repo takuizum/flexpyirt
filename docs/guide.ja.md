@@ -306,6 +306,47 @@ EM: converged after 21 iterations, log-lik -5321.0412 (2.4 s)
 FLEXPYIRT_PROGRESS=0 python analysis.py
 ```
 
+### 詳細な報告
+
+`progress=True` は推定が進んでいることを示し、`verbose=` は推定の中で何が起きているかを、標準の `logging` のロガー
+`"flexpyirt"` の記録として伝える。`verbose=1`（または `True`）は段階ごとに 1 行: データとモデルの大きさ、各 EM 実行の
+収束・反復数・対数尤度・最後のパラメータ変化量・時間（SQUAREM では EM 写像の回数と安全策）、初期値とウォームアップ、
+標準誤差。`verbose=2` はさらに EM の反復ごとに、対数尤度の増分とともに 1 行を出す。`method=MHRM()` や `method=SOMALA()`
+では段階と、サイクルやエポックごとの行（ゲインかステップ幅、採択率、最大変化量）になる。
+
+```python
+res_verbose = fit(spec, df, se=None, verbose=2)
+```
+
+出力の抜粋（数値はデータによる）:
+
+```text
+flexpyirt: fit: 1000 respondents, 10 items, 1 factor(s), 1 group(s), 20 free parameters, ...
+flexpyirt: EM iter 1: log-lik -5482.163402, max change 4.112e-01 (tol 1e-04)
+flexpyirt: EM iter 2: log-lik -5341.508930 (+1.407e+02), max change 1.093e-01 (tol 1e-04)
+...
+flexpyirt: EM: converged after 21 iterations (max 2000), log-lik -5321.041215, ...
+```
+
+ログのハンドラを何も設定していなければ、上のように標準エラー出力に出る。自分で logging を設定すれば、そのハンドラ
+（ファイル、ノートブックのハンドラ、時刻つきの書式など）に従う。
+
+```python
+import logging
+
+handler = logging.StreamHandler()  # または logging.FileHandler("fit.log")
+handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+logging.getLogger("flexpyirt").addHandler(handler)
+res_logged = fit(spec, df, se=None, verbose=1)  # 時刻つきの行が自分のハンドラに出る
+logging.getLogger("flexpyirt").removeHandler(handler)
+```
+
+どの行を出すかはロガーのレベルによらず `verbose` が決める。ハンドラ自身のレベルによる絞り込みは効く。`progress` と
+`verbose` は同時に使え、ログの行は状態行を崩さずにその上に出る。`verbose=0` と `verbose=1` は同じコンパイル済みの EM を
+走らせ、目に見える負担はない。`verbose=2` は、端末での進捗の行と同じく反復ごとにホストへのコールバックを足す。
+`FitResult.bootstrap()`（段階、続いて複製ごと）と `rotate()` / `FitResult.rotate()`（基準値と局所解、続いて始点ごと）も
+`verbose` を取る。行の文面は版によって変わりうる。分析に使う数値は `FitResult.history` から取る。
+
 ### 標本ウェイト
 
 複雑な標本設計のデータ（抽出確率が等しくない調査、大規模学力調査）では、`weights=` に行ごとのウェイトを渡す。

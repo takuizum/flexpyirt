@@ -139,7 +139,7 @@ theta = np.linspace(-3, 3, 7)
 ```text
 fit(spec, data, *, group=None, table=None, item_names=None, method=None,
     quadrature=None, se="oakes", weights=None, cluster=None, covariates=None,
-    n_starts=1, start_scale=0.5, key=None, progress=True) -> FitResult
+    n_starts=1, start_scale=0.5, key=None, progress=True, verbose=False) -> FitResult
 ```
 
 Marginal maximum likelihood (or Bayes modal / MAP when priors are attached) estimation with the
@@ -162,6 +162,7 @@ Bock–Aitkin EM algorithm (Bock & Aitkin, 1981).
 | `start_scale` | float, default 0.5 | Standard deviation $s$ of the start perturbations |
 | `key` | JAX PRNG key, optional | Key of the start perturbations (e.g. `jax.random.key(0)`); required when `n_starts > 1`, and for the sampler of `method=MHRM()` (the fit is deterministic given the key) |
 | `progress` | bool, default `True` | Show the EM iteration, log-likelihood and largest parameter change on standard error while fitting (one line rewritten in place), then a summary line and a line while the standard errors are computed (with `n_starts > 1`, one line for all starts). The estimates are unchanged. `FitResult.dif()`, `dif_screen()`, `model_parallel_analysis()` and `dimensionality()` take the same argument and show the refit, round or replication |
+| `verbose` | bool or int, default `False` | Report the estimator's internal state through the standard `logging` logger `"flexpyirt"` (see [Verbose output](guide.md#verbose-output)). `1` (or `True`): one line per stage at `INFO` (data and model sizes; each EM run's convergence, iterations, log-likelihood, last change and time; starts, warmup, standard errors; the stages of `MHRM` and `SOMALA`). `2`: also one line per iteration at `DEBUG` (EM iteration with the log-likelihood increase and largest change, MH-RM cycle, SOMALA epoch). Without a configured handler the lines go to standard error. Independent of `progress`; the estimates are unchanged |
 
 **Returns**: [`FitResult`](#fitresult)
 
@@ -543,7 +544,7 @@ print(dependence.max_q3_star)
 ```text
 bootstrap(data, *, n_replicates=200, key, kind="parametric", group=None, item_names=None,
           statistic=None, level=0.95, batch_size=None, weights=None, cluster=None,
-          progress=True) -> BootstrapResult
+          progress=True, verbose=False) -> BootstrapResult
 ```
 
 Re-estimate the model on `n_replicates` data sets drawn like the fitting data, all together with
@@ -565,6 +566,7 @@ replicate uses the fit's parameter table and EM settings and starts from the est
 | `weights` | array, optional | The fit's sampling weights (required for a weighted fit); `"nonparametric"` only. The replicates are the design-based rescaling bootstrap: in each group (one stratum when clusters span groups) $n-1$ of the $n$ clusters, or respondents, are drawn with replacement and the weights multiplied by $\frac{n}{n-1}$ times the number of draws (Rao, Wu & Yue, 1992) |
 | `cluster` | array, optional | Cluster of each row, as in `fit()`; clusters are resampled instead of respondents. `"nonparametric"` only |
 | `progress` | Show the stage (drawing, estimating, `statistic`) and the replicate count on standard error, then a summary line (default `True`); the result is unchanged |
+| `verbose` | Report through the `"flexpyirt"` logger (default `False`): `1` the kind, batching, number converged and time; `2` also each replicate's convergence, iterations and log-likelihood. The replicates' own fits report nothing; the result is unchanged |
 
 **Returns**: [`BootstrapResult`](#bootstrapresult)
 
@@ -2596,7 +2598,8 @@ Fields `pattern`, `structure`, `phi`, `communality`, `ss_loadings`, `rotation` (
 
 ```text
 rotate(loadings, *, method="oblimin", oblique=None, gamma=0.0, delta=0.01, kappa=4.0,
-       target=None, normalize=False, n_starts=1, key=None, tol=1e-8, max_iter=10_000) -> Rotation
+       target=None, normalize=False, n_starts=1, key=None, tol=1e-8, max_iter=10_000,
+       verbose=False) -> Rotation
 ```
 
 Rotates any loading matrix (items × factors) by gradient projection with the criteria of
@@ -2605,6 +2608,8 @@ GPArotation: `"varimax"`, `"quartimax"` (orthogonal), `"oblimin"` (`gamma`), `"q
 of `target` are unspecified) and `"promax"` (`kappa`). `normalize=True` applies Kaiser row
 normalization. With `n_starts > 1`, random orthogonal starts from `key` are tried and the lowest
 criterion is kept. Each column is reflected so that its largest absolute loading is positive.
+`verbose=1` reports the criterion, convergence and number of distinct local minima through the
+`"flexpyirt"` logger, `verbose=2` also each start (`FitResult.rotate(..., verbose=...)` passes it on).
 
 **Example**
 
