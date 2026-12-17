@@ -598,7 +598,9 @@ def _map_patterns(
     return out
 
 
-def _map_scores_multidim(prob: CompiledProblem, eta: Array) -> tuple[Array, Array]:
+def _map_scores_multidim(
+    prob: CompiledProblem, eta: Array, multimodal: bool = False
+) -> tuple[Array, Array]:
     r"""MAP scores for :math:`D\in\{2,3\}` with the multivariate normal latent prior (§15.39).
 
     .. math::
@@ -607,8 +609,8 @@ def _map_scores_multidim(prob: CompiledProblem, eta: Array) -> tuple[Array, Arra
               (\boldsymbol\theta-\boldsymbol\mu),
         \qquad \mathrm{SE}_m = \big[(-\nabla^2 f(\hat{\boldsymbol\theta}))^{-1}\big]_{mm}^{1/2}.
 
-    Starts from EAP, and from the best quadrature node as well unless the objective is concave
-    (DESIGN.md §15.53). All-missing patterns return the prior mean and
+    Starts from EAP; with ``multimodal``, from the best quadrature node as well unless the
+    objective is concave (DESIGN.md §15.53, §15.55). All-missing patterns return the prior mean and
     :math:`\sqrt{\Sigma_{mm}}`. Under a latent regression the prior mean is each pattern's
     :math:`\boldsymbol\mu+B^\top\mathbf x_p` (DESIGN.md §34.12). Testlets with a copula add
     their sub-pattern terms :math:`\log P_c(u\mid\boldsymbol\theta)` to :math:`\log L`
@@ -619,7 +621,8 @@ def _map_scores_multidim(prob: CompiledProblem, eta: Array) -> tuple[Array, Arra
     xi_list = _expand_items(prob, eta)
     lat = _expand_latent(prob, eta)
     pattern_means = latent_means(prob, eta)  # (P, D)
-    concave = _concave_in_theta(prob)  # with the normal prior, the objective is concave too
+    # With the normal prior, the objective is concave when log L is (§15.53).
+    search = multimodal and not _concave_in_theta(prob)
     starts = start_nodes(prob.nodes)
 
     def solve_one(y_p: Array, g_p: Array, t0: Array, mu: Array, p: Array) -> tuple[Array, Array]:
@@ -632,10 +635,10 @@ def _map_scores_multidim(prob: CompiledProblem, eta: Array) -> tuple[Array, Arra
             item_part = _pattern_loglik(t, y_p, g_p, prob.families, xi_list)
             return item_part + testlet_pattern_loglik(prob, eta, t, p, g_p) - 0.5 * quad
 
-        if concave:
-            theta_hat = _newton_nd(objective, t0)
-        else:
+        if search:
             theta_hat = _global_newton_nd(objective, t0, starts)
+        else:
+            theta_hat = _newton_nd(objective, t0)
         h = jax.hessian(objective)(theta_hat)
         finite = jnp.all(jnp.isfinite(h))
         h_safe = jnp.where(finite, h, -jnp.eye(n_factors, dtype=h.dtype))
@@ -651,7 +654,7 @@ def _map_scores_multidim(prob: CompiledProblem, eta: Array) -> tuple[Array, Arra
         theta0,
         pattern_means,
         _pattern_numbers(prob),
-        batched=not concave,
+        batched=search,
     )
 
 
@@ -660,6 +663,7 @@ def map_scores(
     eta: Array,
     n_grid: int = _START_GRID_SIZES[0],
     n_steep_items: int = 0,
+    multimodal: bool = False,
 ) -> tuple[Array, Array]:
     r"""Bayes modal (MAP) ability estimates and SEs per unique pattern (DESIGN.md §8, §15.22).
 
@@ -670,14 +674,16 @@ def map_scores(
         = \log L(\theta\mid y_p) - \frac{(\theta - \mu_{g(p)})^2}{2\sigma_{g(p)}^2}
 
     using each group's estimated normal latent distribution as a continuous prior (not the
-    quadrature grid), starting from EAP. The standard error at the mode is
+    quadrature grid), by safeguarded Newton from EAP; with ``multimodal`` and an objective that
+    can have several local maxima, also from the best point of a grid (DESIGN.md §15.52,
+    §15.55). The standard error at the mode is
     :math:`\mathrm{SE} = (-f''_{\mathrm{MAP}}(\hat\theta))^{-1/2}`. Missing responses are dropped
     from :math:`\log L`; an all-missing pattern returns the prior mode :math:`\mu_g` and SD
     :math:`\sigma_g`. Multidimensional problems (:math:`D>1`) use the multivariate normal prior
     (:func:`_map_scores_multidim`).
     """
     if prob.nodes.ndim == 2 and prob.nodes.shape[1] > 1:
-        return _map_scores_multidim(prob, eta)
+        return _map_scores_multidim(prob, eta, multimodal)
     theta0, _ = eap(prob, eta)
     xi_list = _expand_items(prob, eta)
     lat = _expand_latent(prob, eta)
@@ -685,7 +691,8 @@ def map_scores(
     means = latent_means(prob, eta)
     neg_inf = jnp.asarray(-jnp.inf, dtype=theta0.dtype)
     pos_inf = jnp.asarray(jnp.inf, dtype=theta0.dtype)
-    concave = _concave_in_theta(prob)  # with the normal prior, the objective is concave too
+    # With the normal prior, the objective is concave when log L is (§15.52).
+    search = multimodal and not _concave_in_theta(prob)
 
     def solve_one(
         y_p: Array, g_p: Array, t0: Array, mu: Array, p: Array, full_p: Array
@@ -697,11 +704,11 @@ def map_scores(
             testlets = testlet_pattern_loglik(prob, eta, t, p, g_p)
             return item_part + testlets - 0.5 * (t - mu) ** 2 / var
 
-        if concave:
-            theta_hat = _newton_1d(objective, t0, neg_inf, pos_inf)
-        else:
+        if search:
             extra = _steep_item_starts(full_p, g_p, prob.families, xi_list, n_steep_items, t0)
             theta_hat = _global_newton_1d(objective, t0, neg_inf, pos_inf, n_grid, extra)
+        else:
+            theta_hat = _newton_1d(objective, t0, neg_inf, pos_inf)
         h = jax.grad(jax.grad(objective))(theta_hat)
         ok_h = jnp.isfinite(h) & (h < 0.0)
         se = jnp.where(ok_h, 1.0 / jnp.sqrt(jnp.where(ok_h, -h, 1.0)), jnp.nan)
@@ -777,11 +784,14 @@ def _inv_neg_hessian_se(h: Array, keep: Array) -> tuple[Array, Array]:
     return jnp.sqrt(jnp.diag(cov)), neg_def
 
 
-def _ml_scores_multidim(prob: CompiledProblem, eta: Array) -> tuple[Array, Array]:
+def _ml_scores_multidim(
+    prob: CompiledProblem, eta: Array, multimodal: bool = False
+) -> tuple[Array, Array]:
     r"""ML scores for :math:`D\in\{2,3\}` (DESIGN.md §15.41).
 
-    Maximizes :math:`\log L(\boldsymbol\theta\mid y_p)` over :math:`|\theta_m|<20` from EAP,
-    and from the best start node as well unless the log-likelihood is concave (§15.53).
+    Maximizes :math:`\log L(\boldsymbol\theta\mid y_p)` over :math:`|\theta_m|<20` from EAP;
+    with ``multimodal``, from the best start node as well unless the log-likelihood is concave
+    (§15.53, §15.55).
     Patterns whose observed responses are all in the lowest (highest) category return
     ``-inf`` (``+inf``) on every dimension; a dimension that reaches the bound or has
     :math:`\mathrm{SE}>30` diverges and returns :math:`\pm\infty` with SE ``NaN``, and the
@@ -792,7 +802,7 @@ def _ml_scores_multidim(prob: CompiledProblem, eta: Array) -> tuple[Array, Array
     theta0 = jnp.clip(theta0_raw, -_MAX_THETA + 1e-3, _MAX_THETA - 1e-3)
     xi_list = _expand_items(prob, eta)
     n_factors = int(prob.nodes.shape[1])
-    concave = _concave_in_theta(prob)
+    search = multimodal and not _concave_in_theta(prob)
     starts = start_nodes(prob.nodes, _MAX_THETA)
 
     def solve_one(
@@ -804,10 +814,10 @@ def _ml_scores_multidim(prob: CompiledProblem, eta: Array) -> tuple[Array, Array
             item_part = _pattern_loglik(t, y_p, g_p, prob.families, xi_list)
             return item_part + testlet_pattern_loglik(prob, eta, t, p, g_p)
 
-        if concave:
-            theta_hat = _newton_nd(objective, t0, bound=_MAX_THETA)
-        else:
+        if search:
             theta_hat = _global_newton_nd(objective, t0, starts, bound=_MAX_THETA)
+        else:
+            theta_hat = _newton_nd(objective, t0, bound=_MAX_THETA)
         h = jax.hessian(objective)(theta_hat)
         all_dims = jnp.ones((n_factors,), dtype=bool)
         se_full, nd_full = _inv_neg_hessian_se(h, all_dims)
@@ -830,18 +840,20 @@ def _ml_scores_multidim(prob: CompiledProblem, eta: Array) -> tuple[Array, Array
         theta0,
         _pattern_numbers(prob),
         full_responses(prob),
-        batched=not concave,
+        batched=search,
     )
 
 
-def _wle_scores_multidim(prob: CompiledProblem, eta: Array) -> tuple[Array, Array]:
+def _wle_scores_multidim(
+    prob: CompiledProblem, eta: Array, multimodal: bool = False
+) -> tuple[Array, Array]:
     r"""WLE scores for :math:`D\in\{2,3\}` (DESIGN.md §15.41; Warm, 1989; Wang, 2015).
 
     Maximizes the Jeffreys/Firth penalized log-likelihood
     :math:`\log L(\boldsymbol\theta\mid y_p)+\tfrac12\log\det\mathbf I(\boldsymbol\theta)`
-    (``mirt:::WLE.mirt``) over :math:`|\theta_m|<20` from EAP and from the best start node
-    (§15.53); SEs are the square roots of the diagonal of the inverse negative Hessian of that
-    objective. All-missing patterns return ``NaN``.
+    (``mirt:::WLE.mirt``) over :math:`|\theta_m|<20` from EAP and, with ``multimodal``, from the
+    best start node (§15.53, §15.55); SEs are the square roots of the diagonal of the inverse
+    negative Hessian of that objective. All-missing patterns return ``NaN``.
     """
     theta0_raw, _ = eap(prob, eta)
     theta0 = jnp.clip(theta0_raw, -_MAX_THETA + 1e-3, _MAX_THETA - 1e-3)
@@ -865,7 +877,10 @@ def _wle_scores_multidim(prob: CompiledProblem, eta: Array) -> tuple[Array, Arra
             item_part = _pattern_loglik(t, y_p, g_p, prob.families, xi_list)
             return item_part + testlet_pattern_loglik(prob, eta, t, p, g_p) + 0.5 * log_det
 
-        theta_hat = _global_newton_nd(objective, t0, starts, bound=_MAX_THETA)
+        if multimodal:
+            theta_hat = _global_newton_nd(objective, t0, starts, bound=_MAX_THETA)
+        else:
+            theta_hat = _newton_nd(objective, t0, bound=_MAX_THETA)
         h = jax.hessian(objective)(theta_hat)
         se, nd = _inv_neg_hessian_se(h, jnp.ones((n_factors,), dtype=bool))
         ok = (~all_missing) & nd & jnp.all(jnp.isfinite(theta_hat))
@@ -882,7 +897,7 @@ def _wle_scores_multidim(prob: CompiledProblem, eta: Array) -> tuple[Array, Arra
         theta0,
         _pattern_numbers(prob),
         full_responses(prob),
-        batched=True,
+        batched=multimodal,
         batch_size=batch,
     )
 
@@ -892,11 +907,14 @@ def ml_scores(
     eta: Array,
     n_grid: int = _START_GRID_SIZES[0],
     n_steep_items: int = 0,
+    multimodal: bool = False,
 ) -> tuple[Array, Array]:
     r"""Maximum likelihood (ML) ability estimates and SEs per unique pattern (DESIGN.md §8, §15.23).
 
     Maximizes :math:`\log L(\theta\mid y_p)` over :math:`(-\theta_{\max}, \theta_{\max})` with
-    :math:`\theta_{\max}=20`, starting from EAP, and computes the observed-information standard
+    :math:`\theta_{\max}=20` by safeguarded Newton from EAP (with ``multimodal`` and an objective
+    that can have several local maxima, also from the best point of a grid; DESIGN.md §15.52,
+    §15.55), and computes the observed-information standard
     error :math:`\mathrm{SE} = (-\partial^2\log L/\partial\theta^2)^{-1/2}` (matching mirt's
     default ``expected.info = FALSE``). Patterns with no finite maximum (all lowest / all highest
     observed categories, or non-concave 3PL/4PL tails where the supremum lies at :math:`\pm\infty`)
@@ -904,13 +922,13 @@ def ml_scores(
     Multidimensional problems use :func:`_ml_scores_multidim`.
     """
     if prob.nodes.ndim == 2 and prob.nodes.shape[1] > 1:
-        return _ml_scores_multidim(prob, eta)
+        return _ml_scores_multidim(prob, eta, multimodal)
     theta0_raw, _ = eap(prob, eta)
     theta0 = jnp.clip(theta0_raw, -_MAX_THETA + 1e-3, _MAX_THETA - 1e-3)
     xi_list = _expand_items(prob, eta)
     lo = jnp.asarray(-_MAX_THETA, dtype=theta0.dtype)
     hi = jnp.asarray(_MAX_THETA, dtype=theta0.dtype)
-    concave = _concave_in_theta(prob)
+    search = multimodal and not _concave_in_theta(prob)
 
     def solve_one(
         y_p: Array, g_p: Array, t0: Array, p: Array, full_p: Array
@@ -921,11 +939,11 @@ def ml_scores(
             item_part = _pattern_loglik(t, y_p, g_p, prob.families, xi_list)
             return item_part + testlet_pattern_loglik(prob, eta, t, p, g_p)
 
-        if concave:
-            theta_hat = _newton_1d(objective, t0, lo, hi)
-        else:
+        if search:
             extra = _steep_item_starts(full_p, g_p, prob.families, xi_list, n_steep_items, t0)
             theta_hat = _global_newton_1d(objective, t0, lo, hi, n_grid, extra)
+        else:
+            theta_hat = _newton_1d(objective, t0, lo, hi)
         h = jax.grad(jax.grad(objective))(theta_hat)
         ok_h = jnp.isfinite(h) & (h < 0.0)
         se_raw = jnp.where(ok_h, 1.0 / jnp.sqrt(jnp.where(ok_h, -h, 1.0)), jnp.inf)
@@ -970,6 +988,7 @@ def wle_scores(
     eta: Array,
     n_grid: int = _START_GRID_SIZES[0],
     n_steep_items: int = 0,
+    multimodal: bool = False,
 ) -> tuple[Array, Array]:
     r"""Weighted likelihood (WLE) ability estimates and SEs per unique pattern (Warm, 1989).
 
@@ -982,16 +1001,17 @@ def wle_scores(
 
     by maximizing the equivalent Jeffreys/Firth (1993) penalized log-likelihood
     :math:`f_{\mathrm{WLE}}(\theta) = \log L(\theta\mid y_p) + \tfrac{1}{2}\log I(\theta)` over
-    :math:`(-\theta_{\max}, \theta_{\max})`, where :math:`I(\theta)` is the observed-item Fisher
-    test information computed strictly via JAX autodiff (DESIGN.md §8, §15.24). Matches
-    ``mirt:::WLE.mirt`` for every item family. Extreme patterns (all lowest / all highest
+    :math:`(-\theta_{\max}, \theta_{\max})` by safeguarded Newton from EAP (with ``multimodal``,
+    also from the best point of a grid; DESIGN.md §15.52, §15.55), where :math:`I(\theta)` is the
+    observed-item Fisher test information computed strictly via JAX autodiff (DESIGN.md §8, §15.24).
+    Matches ``mirt:::WLE.mirt`` for every item family. Extreme patterns (all lowest / all highest
     categories) have finite estimates; all-missing patterns return ``NaN`` and SE ``NaN``. The
     standard error is :math:`(-f''_{\mathrm{WLE}}(\hat\theta))^{-1/2}`, matching mirt's default
     ``fscores(..., method="WLE", full.scores.SE=TRUE)``. Multidimensional problems use
     :func:`_wle_scores_multidim`.
     """
     if prob.nodes.ndim == 2 and prob.nodes.shape[1] > 1:
-        return _wle_scores_multidim(prob, eta)
+        return _wle_scores_multidim(prob, eta, multimodal)
     theta0_raw, _ = eap(prob, eta)
     theta0 = jnp.clip(theta0_raw, -_MAX_THETA + 1e-3, _MAX_THETA - 1e-3)
     xi_list = _expand_items(prob, eta)
@@ -1014,8 +1034,11 @@ def wle_scores(
             item_part = _pattern_loglik(t, y_p, g_p, prob.families, xi_list)
             return item_part + testlet_pattern_loglik(prob, eta, t, p, g_p) + 0.5 * log_info
 
-        extra = _steep_item_starts(full_p, g_p, prob.families, xi_list, n_steep_items, t0)
-        theta_hat = _global_newton_1d(objective, t0, lo, hi, n_grid, extra)
+        if multimodal:
+            extra = _steep_item_starts(full_p, g_p, prob.families, xi_list, n_steep_items, t0)
+            theta_hat = _global_newton_1d(objective, t0, lo, hi, n_grid, extra)
+        else:
+            theta_hat = _newton_1d(objective, t0, lo, hi)
         h = jax.grad(jax.grad(objective))(theta_hat)
         ok = (~all_missing) & jnp.isfinite(theta_hat) & jnp.isfinite(h) & (h < 0.0)
         theta_out = jnp.where(all_missing, jnp.nan, theta_hat)
@@ -1033,7 +1056,7 @@ def wle_scores(
         theta0,
         _pattern_numbers(prob),
         full_responses(prob),
-        batched=True,
+        batched=multimodal,
         batch_size=_pattern_batch_size(prob, n_starts),
     )
 

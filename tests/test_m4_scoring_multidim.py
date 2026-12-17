@@ -139,7 +139,7 @@ def _check_against_lattice(res: FitResult, items: list[str], name: str) -> None:
     data = pd.DataFrame(patterns, columns=items)
     theta = _lattice(401)
     columns = [f"theta_{f}" for f in FACTOR_NAMES]
-    scores = {m: res.score(data, method=m)[columns].to_numpy() for m in METHODS}
+    scores = {m: res.score(data, method=m, multimodal=True)[columns].to_numpy() for m in METHODS}
     for row, pattern in enumerate(patterns):
         on_lattice = _objectives(theta, pattern, slopes, intercepts, guessing)
         for method in METHODS:
@@ -187,7 +187,8 @@ def test_wle_reaches_a_maximum_the_search_from_eap_misses() -> None:
     """Pattern (1, 0, 0, 1) of model "b": the WLE maximum -5.9264 is at (7.78, -11.49)."""
     res, pattern, best = _wle_case()
     prob = res._compiled_for(pattern[None, :].astype(np.int64))
-    theta, se = _fresh_jit(_scoring._wle_scores_multidim)(prob, jnp.asarray(res._eta))
+    scorer = partial(_scoring._wle_scores_multidim, multimodal=True)
+    theta, se = _fresh_jit(scorer)(prob, jnp.asarray(res._eta))
     estimate = np.asarray(theta)[0]
     np.testing.assert_allclose(estimate, [7.78168, -11.49263], atol=1e-4)
     assert _wle_value(estimate, pattern) == pytest.approx(-5.9264, abs=1e-4)
@@ -196,19 +197,11 @@ def test_wle_reaches_a_maximum_the_search_from_eap_misses() -> None:
 
 
 @pytest.mark.slow
-def test_search_from_eap_alone_stops_at_a_lower_wle_maximum(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The same pattern with one search: a local maximum -7.1925 at (-0.488, 0.572)."""
+def test_search_from_eap_alone_stops_at_a_lower_wle_maximum() -> None:
+    """The same pattern by default (one search from EAP): a local maximum -7.1925 at (-0.488,
+    0.572)."""
     res, pattern, best = _wle_case()
     prob = res._compiled_for(pattern[None, :].astype(np.int64))
-
-    def from_eap_only(
-        f: Callable[[Array], Array], x0: Array, starts: Array, bound: float | None = None
-    ) -> Array:
-        return _scoring._newton_nd(f, x0, bound)
-
-    monkeypatch.setattr(_scoring, "_global_newton_nd", from_eap_only)
     single, _ = _fresh_jit(_scoring._wle_scores_multidim)(prob, jnp.asarray(res._eta))
     estimate = np.asarray(single)[0]
     np.testing.assert_allclose(estimate, [-0.48808, 0.57213], atol=1e-4)
@@ -243,7 +236,8 @@ def test_concave_models_search_from_eap_only(monkeypatch: pytest.MonkeyPatch) ->
         theta, _ = _fresh_jit(scorer)(prob, eta)
         assert theta.shape[1] == 2
     with pytest.raises(AssertionError, match="start nodes"):
-        _fresh_jit(_scoring._wle_scores_multidim)(prob, eta)  # WLE always uses them
+        # WLE uses them with multimodal=True, whatever the items.
+        _fresh_jit(partial(_scoring._wle_scores_multidim, multimodal=True))(prob, eta)
 
 
 def test_global_newton_nd_moves_to_the_higher_of_two_modes() -> None:
@@ -297,7 +291,7 @@ def test_adaptive_point_scores_use_a_second_start() -> None:
     # Every parameter is fixed; the kernel still indexes a free vector, so give it one entry.
     terms = _adaptive._model_terms(res._model, table, 1)
     points = _adaptive.standard_points(256, 2)
-    scorer = jax.jit(partial(_adaptive._point_scores, terms, method="WLE"))
+    scorer = jax.jit(partial(_adaptive._point_scores, terms, method="WLE", multimodal=True))
     theta, se = scorer(
         jnp.zeros(1),
         jnp.asarray(pattern[None, :].astype(int)),
