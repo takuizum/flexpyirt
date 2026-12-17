@@ -5013,6 +5013,8 @@ two groups.
 6. **Tests.** `tests/test_progress.py`: estimates are identical with and without progress, the
    status and summary lines are printed (plain EM, SQUAREM, EH SQUAREM, DIF, parallel analysis),
    and a callback without a reporter is a no-op.
+7. **Verbose reports.** `verbose=` (§50) reuses the same callback for its per-iteration lines and
+   writes its records with the status line taken off the screen (`_progress.suspended()`).
 
 ## 34. Latent regression (#179)
 
@@ -10406,6 +10408,83 @@ asymptotic standard errors and compares them with those of the other methods. It
       The test therefore links each period to the pooled scale from the posterior means of its
       persons in both fits (the same persons), which isolates the combination; in use the links
       come from stage 2 and their uncertainty is open (item 12).
+
+## 50. Verbose reports of internal state (`verbose=`)
+
+1. **Problem.** `progress=True` (§33) shows that a long run is moving, on one line rewritten in
+   place; it keeps no record and says little about *why* a fit is slow or does not converge: how
+   the log-likelihood rises per iteration, how often the SQUAREM safeguard fires, how MH-RM's
+   gain and acceptance or SOMALA's step size evolve, which start of a rotation won. Users had to
+   read `FitResult.history` after the fact, and nothing at all for rotation and bootstrap.
+2. **Decision: a keyword `verbose: bool | int = False`** on `fit()` (BA-EM, MH-RM, SOMALA),
+   `bootstrap()` (and `FitResult.bootstrap()`) and `rotate()` (and `FitResult.rotate(**options)`,
+   which passes it on). Three levels, the same everywhere: `0`/`False` nothing; `1`/`True` one
+   line per stage (data and model sizes, each EM run's convergence, iterations, log-likelihood,
+   last change, safeguards and time; warmup, starts, QMC second stage, standard errors; MH-RM
+   and SOMALA settings, stage changes and end; bootstrap batching and convergence; the rotation's
+   criterion and local minima); `2` also one line per iteration (EM iteration, MH-RM cycle, SOMALA
+   epoch and window check, rotation start, bootstrap replicate). Other values raise
+   `SpecificationError`. Like `progress`, it is a function argument, not a `BAEM` field: it
+   changes no estimate, and `BAEM` is stored in the result and its JSON. `progress` and `verbose`
+   are independent (either, both or neither).
+3. **`logging`, not `print`.** Records go to the standard `logging` logger `"flexpyirt"` at
+   `INFO` (level 1) and `DEBUG` (level 2). Reasons: a library should not decide where its
+   diagnostics go; with `logging` a user routes them to a file, a notebook handler or a job log,
+   filters or formats them, and timestamps come for free; pytest's `caplog` tests them. The cost
+   of `logging` is that nothing appears unless a handler is configured, which defeats
+   `verbose=True` in a notebook. So:
+   - `verbose` decides which records are *made*; the handlers decide where they *go*. Records are
+     passed to `Logger.handle()`, which skips the logger's own level (the caller asked for them
+     explicitly) but keeps handler levels and filters.
+   - While a call runs with `verbose > 0` and neither the `"flexpyirt"` logger nor an ancestor
+     has a handler, a handler writing `flexpyirt: <message>` to the `sys.stderr` of the moment
+     (so `capsys` and Jupyter capture it) is attached for the duration of the call and removed
+     after (reference-counted for nested and concurrent calls). A user who configures logging
+     gets no second copy.
+   - Warnings stay warnings (`warnings.warn`): they are about the result, are emitted whatever
+     `verbose` is, and existing filters keep working.
+4. **No cost when off.** `_verbose.py` is host-side Python; nothing is traced. The level lives in
+   a `ContextVar` set by the `@_verbose.reports` decorator of each public function (keyword-only
+   `verbose`, so it is found in `kwargs`; when it is not passed the call runs at 0, which also
+   silences reports of an outer call: the inner fits of `bootstrap()`, `dif()` and the like
+   report nothing). Inner code asks `_verbose.enabled(level)` before it converts a device array
+   for a report, so `verbose=0` adds one context-variable lookup per stage or per iteration of a
+   Python loop and no device synchronization. EM runs inside `lax.while_loop`; its per-iteration
+   report reuses §33's static `on_iteration` callback, which is compiled in only with
+   `progress=True` or `verbose=2`. Levels 0 and 1 therefore run the same compiled program (level
+   1 reports each EM run from its `EMResult` and histories after it returns). `verbose=2` and
+   `progress=True` compile the same program (the callback is the same module-level function),
+   so turning on both compiles once. MH-RM, SOMALA, bootstrap and rotation already loop in
+   Python and hold the reported values as host floats (for `FitResult.history`); rotation's
+   per-start iteration counts and the bootstrap's per-replicate values are read only at level 2.
+5. **Thread of the EM callback.** XLA runs host callbacks on its own thread, which does not see
+   the `ContextVar`. `_run_reported` therefore binds the level when it registers the EM reporter:
+   `_verbose.emitter(DEBUG, prefix)` returns a function that emits at level 2 from any thread, or
+   `None` when level 2 is off (no callback compiled). The reporter keeps the previous iteration's
+   log-likelihood to print the increase.
+6. **Coordination with progress lines.** A status line ends in `\r` without a newline, so a log
+   line written to the same terminal would be appended to it. Every record is handed to the
+   handlers inside `_progress.suspended()`: under one module-level reentrant lock shared with all
+   status-line writes, the line on screen (`_progress` tracks it) is blanked with
+   `\r<spaces>\r`, the record is written, and the line is drawn again, with the status a
+   throttled `update()` held back if there is one. Without a status line on screen it only takes
+   the lock. This works for any handler on any stream; a handler writing to a file does not need
+   it but loses nothing.
+7. **Format.** One line per record, starting with the method or task (`EM iter 12: ...`,
+   `MH-RM cycle 40 (stage 3): ...`, `SOMALA epoch 7 (stage 2): ...`, `rotation start 2/5: ...`,
+   `replicate 3/200: ...`). Log-likelihoods are printed with 6 decimals (the summary lines of
+   `progress` keep 4), changes in `%.3e`. The EM log-likelihood of iteration `t` is that of the
+   parameters entering it, as in `FitResult.history` (§4.6). The text is not a stable interface;
+   `FitResult.history` is.
+8. **Not covered yet.** `fit()` with an item design (§39) reports its start line only and with
+   `Quadrature.adaptive_qmc()` (§41) nothing; the batched estimators (§30) and the scoring, DIF
+   and fit-statistic functions take no `verbose`. They can adopt the decorator and
+   `_verbose.info` without a new design.
+9. **Tests.** `tests/test_verbose.py`: level validation; level 0 makes no record, level 1 only
+   `INFO`, level 2 one `DEBUG` record per EM iteration, and the estimates are identical; level 1
+   never calls the EM callback; inner calls are silenced; the default handler writes to `stderr`
+   only when nothing else is configured and is removed after; a log line erases and redraws a
+   status line; MH-RM, SOMALA, rotation and bootstrap report their stages and iterations.
 
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
