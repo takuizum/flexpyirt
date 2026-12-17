@@ -131,7 +131,7 @@ theta = np.linspace(-3, 3, 7)
 ```text
 fit(spec, data, *, group=None, table=None, item_names=None, method=None,
     quadrature=None, se="oakes", weights=None, cluster=None, covariates=None,
-    n_starts=1, start_scale=0.5, key=None, progress=False) -> FitResult
+    n_starts=1, start_scale=0.5, key=None, progress=False, verbose=False) -> FitResult
 ```
 
 Bock–Aitkin EM による周辺最尤推定（事前分布を付けた場合は Bayes modal / MAP 推定。Bock & Aitkin, 1981）。
@@ -153,6 +153,7 @@ Bock–Aitkin EM による周辺最尤推定（事前分布を付けた場合は
 | `start_scale` | float, 既定 0.5 | 初期値の摂動の標準偏差 $s$ |
 | `key` | JAX の PRNG キー, 任意 | 初期値の摂動のキー（例: `jax.random.key(0)`）。`n_starts > 1` のとき、および `method=MHRM()` のサンプラーに必須（推定はキーを与えれば決定的） |
 | `progress` | bool, 既定 `False` | 推定中に EM の反復回数、対数尤度、パラメータの最大変化量を標準エラー出力の 1 行に上書きしながら表示し、終わると要約行を、標準誤差の計算中はその旨を表示する（`n_starts > 1` のときはすべての初期値をまとめて 1 行）。推定値は変わらない。`FitResult.dif()`、`dif_screen()`、`model_parallel_analysis()`、`dimensionality()` も同じ引数を取り、実行中の再推定・ラウンド・反復を表示する |
+| `verbose` | bool か int, 既定 `False` | 推定の内部状態を標準の `logging` のロガー `"flexpyirt"` に報告する（[詳細な報告](guide.ja.md#詳細な報告)）。`1`（または `True`）: 段階ごとに 1 行を `INFO` で（データとモデルの大きさ、各 EM 実行の収束・反復数・対数尤度・最後の変化量・時間、初期値、ウォームアップ、標準誤差、`MHRM` と `SOMALA` の段階）。`2`: さらに反復ごとに 1 行を `DEBUG` で（EM の反復と対数尤度の増分・最大変化量、MH-RM のサイクル、SOMALA のエポック）。ハンドラを設定していなければ標準エラー出力に出る。`progress` とは独立で、推定値は変わらない |
 
 **戻り値**: [`FitResult`](#fitresult)
 
@@ -493,7 +494,7 @@ print(dependence.max_q3_star)
 ```text
 bootstrap(data, *, n_replicates=200, key, kind="parametric", group=None, item_names=None,
           statistic=None, level=0.95, batch_size=None, weights=None, cluster=None,
-          progress=False) -> BootstrapResult
+          progress=False, verbose=False) -> BootstrapResult
 ```
 
 推定に使ったデータと同じようにして作った `n_replicates` 組のデータで、バッチ推定によりまとめてモデルを推定し直す
@@ -514,6 +515,7 @@ EM の設定を使い、推定値から始める。
 | `weights` | 配列, 任意 | 推定に使った標本ウェイト（ウェイト付きの推定結果では必須）。`"nonparametric"` のみ。反復はデザインベースのリスケーリング・ブートストラップ：各群（クラスタが群をまたぐときは 1 層）で $n$ 個のクラスタ（または回答者）から $n-1$ 個を復元抽出し、ウェイトに $\frac{n}{n-1}$ と選ばれた回数を掛ける（Rao, Wu & Yue, 1992） |
 | `cluster` | 配列, 任意 | 各行のクラスタ（`fit()` と同じ）。回答者の代わりにクラスタを再標本化する。`"nonparametric"` のみ |
 | `progress` | 実行中の段階（データの作成、推定、`statistic`）と反復の数を標準エラー出力に表示し、終わると要約行を表示する（既定 `False`）。結果は変わらない |
+| `verbose` | ロガー `"flexpyirt"` に報告する（既定 `False`）。`1` は種類、まとめて推定するか、収束数、時間。`2` はさらに複製ごとの収束・反復数・対数尤度。複製の推定自体は何も報告しない。結果は変わらない |
 
 **戻り値**: [`BootstrapResult`](#bootstrapresult)
 
@@ -2397,14 +2399,16 @@ print(res_rotated.latent.round(3))
 
 ```text
 rotate(loadings, *, method="oblimin", oblique=None, gamma=0.0, delta=0.01, kappa=4.0,
-       target=None, normalize=False, n_starts=1, key=None, tol=1e-8, max_iter=10_000) -> Rotation
+       target=None, normalize=False, n_starts=1, key=None, tol=1e-8, max_iter=10_000,
+       verbose=False) -> Rotation
 ```
 
 任意の負荷量行列（項目 × 因子）を、GPArotation と同じ基準による勾配射影法で回転する: `"varimax"`、`"quartimax"`
 （直交）、`"oblimin"`（`gamma`）、`"quartimin"`、`"geomin"`（`delta`。既定は斜交、`oblique=False` で直交）、
 `"target"`（`target` の NaN は指定なし）、`"promax"`（`kappa`）。`normalize=True` で Kaiser の行の正規化。
 `n_starts > 1` では `key` からランダムな直交行列の始点を試し、基準値が最小のものを採る。各列は絶対値最大の負荷量が
-正になるよう鏡映する。
+正になるよう鏡映する。`verbose=1` は基準値、収束、異なる局所解の数をロガー `"flexpyirt"` に報告し、`verbose=2` は
+さらに始点ごとに報告する（`FitResult.rotate(..., verbose=...)` も渡す）。
 
 **例**
 

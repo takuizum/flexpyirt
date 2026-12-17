@@ -108,7 +108,11 @@ res = fit(
     quadrature=Quadrature.equispaced(61, bounds=(-6, 6)),  # or Quadrature.gauss_hermite(41)
     se="oakes",  # "oakes" | "hessian" | "crossprod" | "sandwich" | None
     progress=False,  # show EM iterations on stderr
+    verbose=False,  # 1/True: a log line per stage; 2: also per iteration (logger "flexpyirt")
 )
+# verbose= reports internal state through the standard logging logger "flexpyirt" (INFO for
+# level 1, DEBUG for level 2); without a configured handler the lines go to stderr (DESIGN §50).
+# Also on bootstrap() / FitResult.bootstrap() and rotate() / FitResult.rotate().
 # Sampling weights and clustered samples (students within schools): design-based sandwich SEs.
 res_cl = fit(spec, df, weights=w, cluster=school, se="sandwich")
 # float32 warmup, then float64 to tol (GPUs; DESIGN §29). res_w.n_warmup_iter counts the warmup.

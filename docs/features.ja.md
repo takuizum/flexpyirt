@@ -35,7 +35,7 @@ flexpyirt でできることを、分野ごとにまとめる。最後の列の�
 | 求積 | 等間隔格子、Gauss–Hermite 節点（`Quadrature.gauss_hermite()`）、固定の準モンテカルロ節点（`Quadrature.qmc()`）、因子数の多いモデル向けの反応パターンごとの適応的な準モンテカルロ節点（`Quadrature.adaptive_qmc()`） | ✓ |
 | ブートストラップ・Wald 検定・プロファイル尤度・スコア検定 | パラメトリック・ノンパラメトリックのブートストラップ（パーセンタイル区間とブートストラップ p 値。`FitResult.bootstrap()`）、線形・非線形の仮説の Wald 検定（`FitResult.wald()`）、プロファイル尤度の信頼区間（`FitResult.profile_ci()`）、制約を外す Lagrange 乗数検定（`FitResult.lagrange()`）。ノンパラメトリックのブートストラップ、プロファイル区間、スコア検定は標本ウェイトとクラスタにも対応 | ✓ |
 | ParameterTable | mirt の `pars = "values"` に相当する表で、固定・等値・事前分布・初期値を編集できる（`Model.parameter_table()`、`fit(..., table=...)`） | ✓ |
-| 推定を助ける機能 | 複数の初期値をまとめて推定（`fit(..., n_starts=...)`）、進捗の表示（`progress=True`）、繰り返し実行のための永続的なコンパイルキャッシュ（`enable_compilation_cache()`） | — |
+| 推定を助ける機能 | 複数の初期値をまとめて推定（`fit(..., n_starts=...)`）、進捗の表示（`progress=True`）、`logging` による推定の内部状態の報告（`verbose=1` か `2`）、繰り返し実行のための永続的なコンパイルキャッシュ（`enable_compilation_cache()`） | — |
 | 結果の保存 | `FitResult.to_json()` / `FitResult.from_json()`（厳密なスキーマ、pickle 不使用） | — |
 
 ## 潜在分布

@@ -327,6 +327,51 @@ stay silent). So do `FitResult.m2()` (the stage: Jacobian, covariance of the mar
 `FitResult.item_fit()` (the statistic and the item) `FitResult.person_fit()` (scoring or statistics), `FitResult.bootstrap()` (the stage and replicate),
 `FitResult.jsi()` (the item left out) and `screen_common_items()` (the removal step).
 
+### Verbose output
+
+`progress=True` shows that a fit is moving; `verbose=` says what is going on inside it, as log
+records of the standard `logging` logger `"flexpyirt"`. `verbose=1` (or `True`) gives one line
+per stage: the data and model sizes, each EM run's convergence, iterations, log-likelihood, last
+parameter change and time (with SQUAREM, the EM maps and safeguards), the starts and warmup, and
+the standard errors. `verbose=2` adds one line per EM iteration with the increase of the
+log-likelihood. With `method=MHRM()` or `method=SOMALA()` the lines are the stages and each cycle
+or epoch (gain or step size, acceptance, largest change).
+
+```python
+res_verbose = fit(spec, df, se=None, verbose=2)
+```
+
+Abridged output (the numbers depend on the data):
+
+```text
+flexpyirt: fit: 1000 respondents, 10 items, 1 factor(s), 1 group(s), 20 free parameters, ...
+flexpyirt: EM iter 1: log-lik -5482.163402, max change 4.112e-01 (tol 1e-04)
+flexpyirt: EM iter 2: log-lik -5341.508930 (+1.407e+02), max change 1.093e-01 (tol 1e-04)
+...
+flexpyirt: EM: converged after 21 iterations (max 2000), log-lik -5321.041215, ...
+```
+
+When no logging handler is configured, the lines go to standard error as above. Once you configure
+logging yourself, they follow your handlers (a file, a notebook handler, a timestamped format):
+
+```python
+import logging
+
+handler = logging.StreamHandler()  # or logging.FileHandler("fit.log")
+handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+logging.getLogger("flexpyirt").addHandler(handler)
+res_logged = fit(spec, df, se=None, verbose=1)  # timestamped lines through your handler
+logging.getLogger("flexpyirt").removeHandler(handler)
+```
+
+`verbose` decides which lines are made, whatever the logger's level; a handler's own level still
+filters them. `progress` and `verbose` can be used together: the log lines are printed above the
+status line without breaking it. `verbose=0` and `verbose=1` run the same compiled EM and cost
+nothing measurable; `verbose=2` adds a host callback per iteration, as `progress=True` does.
+`FitResult.bootstrap()` (the stages, then each replicate) and `rotate()` / `FitResult.rotate()`
+(the criterion and local minima, then each start) take `verbose` too. The wording of the lines
+may change between versions; for numbers to analyse, use `FitResult.history`.
+
 ### Sampling weights
 
 For data from a complex sample (a survey with unequal selection probabilities, large-scale
