@@ -268,7 +268,7 @@ print(res.summary(digits=3))
 
 ```text
 score(data, *, method="EAP", group=None, item_names=None, key=None, n_draws=5,
-      covariates=None) -> DataFrame
+      covariates=None, multimodal=False) -> DataFrame
 ```
 
 推定済みモデルで回答者を採点する（[ユーザーガイド 7 節](guide.ja.md#7-スコアリング)）。`"EAPsum"` 以外の手法では
@@ -283,13 +283,14 @@ score(data, *, method="EAP", group=None, item_names=None, key=None, n_draws=5,
 | `key` | `jax.Array`（任意） | 明示的な JAX PRNG キー（`jax.random.key()` または `jax.random.PRNGKey()`）。`method="PV"` では必須、他の手法では `None` |
 | `n_draws` | int | `method="PV"` で回答者ごとに抽出する plausible values の個数（既定 `5`、1 以上の整数） |
 | `covariates` | DataFrame / 2 次元配列, 任意 | 潜在回帰のモデルでの各回答者の共変量（そのモデルでは必須）。`"EAP"`、`"MAP"`、`"PV"` は各回答者の事前分布 $N(\mu+\mathbf x_i^\top\boldsymbol\beta,\sigma^2)$ を使うので、推算値は共変量で条件付けられる。`"EAPsum"` は使えない |
+| `multimodal` | bool | `"MAP"`、`"ML"`、`"WLE"` だけ（既定 `False`）。既定では、各回答者の目的関数を EAP 推定値から始める安全策つき Newton 法で最大化する（mirt の `fscores()` と同じ）。3PL / 4PL の項目、テストレット、独自の項目があると（`"WLE"` ではどの項目でも）目的関数は局所最大を複数持ちうるので、この探索は EAP から行き着く局所最大を返す。`True` にすると、$[-20,20]$ の格子の最も高い点（1 次元）または最もよい求積点（多次元）からも探索し、高いほうの最大を返す。遅くなる。2PL、段階反応、部分得点、名義反応のモデルの `"MAP"` と `"ML"` はどちらでも同じ |
 
 **戻り値**: 回答者 1 行ずつの `DataFrame`（`data` が DataFrame ならその index を引き継ぐ）。1 次元モデルでは
 `"EAP"`, `"MAP"`, `"ML"`, `"WLE"`, `"EAPsum"` が `theta`, `se` 列、`"PV"` が `pv1`…`pv{n_draws}` 列。多次元モデルでは
 宣言した因子順に `theta_<factor>`, `se_<factor>` 列（`"PV"` は `pv<m>_<factor>`）。
 
 **例外**: 不正な `method`、`EmpiricalHistogram`・`DavidianCurve`・`NormalMixture` で `method="MAP"` を指定した場合、`"PV"` で
-`key` が未指定・不正、決定的手法に `key` を渡した場合、`n_draws` が正の整数でない場合、または多次元モデルか `Normal` 以外の
+`key` が未指定・不正、決定的手法に `key` を渡した場合、`"MAP"`・`"ML"`・`"WLE"` 以外で `multimodal=True` を指定した場合、`n_draws` が正の整数でない場合、または多次元モデルか `Normal` 以外の
 潜在分布で `method="EAPsum"` を指定した場合に `SpecificationError`。
 
 **例**

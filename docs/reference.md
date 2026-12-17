@@ -290,7 +290,7 @@ print(res.summary(digits=3))
 
 ```text
 score(data, *, method="EAP", group=None, item_names=None, key=None, n_draws=5,
-      covariates=None) -> DataFrame
+      covariates=None, multimodal=False) -> DataFrame
 ```
 
 Score respondents on the fitted model ([guide section 7](guide.md#7-scoring)). Missing responses
@@ -305,6 +305,7 @@ are dropped from the likelihood (and from $I(\theta)$ in WLE) for every method e
 | `key` | `jax.Array`, optional | Explicit JAX PRNG key (from `jax.random.key()` or `jax.random.PRNGKey()`). Required for `method="PV"`; must be `None` for other methods |
 | `n_draws` | int | Number of plausible values per respondent when `method="PV"` (default `5`, must be `>= 1`) |
 | `covariates` | DataFrame / 2-D array, optional | Covariates of each respondent for a latent-regression model (required then): `"EAP"`, `"MAP"` and `"PV"` use each respondent's prior $N(\mu+\mathbf x_i^\top\boldsymbol\beta,\sigma^2)$, so the plausible values are conditioned on the covariates. `"EAPsum"` is not available |
+| `multimodal` | bool | `"MAP"`, `"ML"` and `"WLE"` only (default `False`). By default each respondent's objective is maximized by safeguarded Newton from their EAP estimate, as mirt's `fscores()` does. With 3PL / 4PL items, testlets or custom items (and for `"WLE"` with any items) the objective can have several local maxima, and that search returns the one EAP leads to. `True` also searches from the highest point of a grid on $[-20,20]$ (unidimensional) or from the best quadrature node (multidimensional) and returns the higher maximum; slower. 2PL, graded, partial credit and nominal models give the same `"MAP"` and `"ML"` scores either way |
 
 **Returns**: `DataFrame` with one row per respondent (index follows `data` when it is a
 DataFrame): for unidimensional models, columns `theta`, `se` for `"EAP"`, `"MAP"`, `"ML"`, `"WLE"`, `"EAPsum"`
@@ -313,7 +314,7 @@ order (`"PV"`: `pv<m>_<factor>`).
 
 **Raises**: `SpecificationError` if `method` is unknown, `method="MAP"` with an `EmpiricalHistogram`,
 `DavidianCurve` or `NormalMixture` latent distribution, `key` is missing or invalid for `"PV"`, `key` is supplied for
-a deterministic method, `n_draws` is not a positive integer, or `method="EAPsum"` with a
+a deterministic method, `multimodal=True` with a method other than `"MAP"`, `"ML"` and `"WLE"`, `n_draws` is not a positive integer, or `method="EAPsum"` with a
 multidimensional model or a latent distribution other than `Normal`.
 
 **Example**
