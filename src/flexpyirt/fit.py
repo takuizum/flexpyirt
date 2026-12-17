@@ -97,7 +97,7 @@ def fit(
     n_starts: int = 1,
     start_scale: float = 0.5,
     key: jax.Array | None = None,
-    progress: bool = False,
+    progress: bool = True,
 ) -> FitResult:
     r"""Estimate an IRT model by MMLE or MAP with Bock–Aitkin EM.
 
@@ -196,7 +196,7 @@ def fit(
         JAX PRNG key (e.g. ``jax.random.key(0)``) for the start perturbations; required when
         ``n_starts > 1``, and for the sampler of ``method=MHRM()`` and ``method=SOMALA()``. The
         perturbations and the stochastic fits are deterministic given ``key``.
-    progress : bool, default False
+    progress : bool, default True
         If ``True``, show the EM iteration, log-likelihood and largest parameter change on
         ``sys.stderr`` while fitting (one line, rewritten in place), then a summary line, and a
         line while the standard errors are computed. The estimates are the same either way.
@@ -617,6 +617,7 @@ def _fit_tables(
                 method=method,
                 quadrature=quadrature,
                 se=se,
+                progress=False,
             )
             for t in tables
         ]
@@ -960,21 +961,26 @@ def _run_reported(
     progress: bool,
     options: dict[str, Any],
 ) -> _core.EMResult:
-    """Call a jitted EM ``runner``; with ``progress``, show its iterations (DESIGN.md §33)."""
-    if not progress:
+    """Call a jitted EM ``runner``; with ``progress``, show its iterations (DESIGN.md §33).
+
+    The iterations are reported (and the host callback compiled in) only on a live line; off a
+    terminal only the summary is written (§33.8).
+    """
+    if not _progress.active(progress):
         plain: _core.EMResult = runner(problem, start, tol=tol, **options)
         return plain
-    with (
-        _progress.progress_line(label, enabled=True) as line,
-        _progress.em_reporter(
-            line, max_iter=method.max_iter, tol=tol, squarem=method.squarem or method.anderson
-        ),
-    ):
-        line.update("starting (the first call with a new shape compiles)", force=True)
-        out: _core.EMResult = runner(
-            problem, start, tol=tol, on_iteration=_progress.em_iteration, **options
-        )
-        out.eta.block_until_ready()  # host callbacks run before the reporter is removed
+    with _progress.progress_line(label, enabled=True) as line:
+        if not line.live:
+            out: _core.EMResult = runner(problem, start, tol=tol, **options)
+        else:
+            with _progress.em_reporter(
+                line, max_iter=method.max_iter, tol=tol, squarem=method.squarem or method.anderson
+            ):
+                line.update("starting (the first call with a new shape compiles)", force=True)
+                out = runner(
+                    problem, start, tol=tol, on_iteration=_progress.em_iteration, **options
+                )
+                out.eta.block_until_ready()  # host callbacks run before the reporter is removed
     line.close(
         f"{'converged' if bool(out.converged) else 'did not converge'} after "
         f"{int(out.n_iter)} iterations, log-lik {float(out.loglik):.4f}"

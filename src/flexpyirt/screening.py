@@ -293,7 +293,7 @@ def screen_common_items(
     max_iter: int = 10,
     source_group: str | None = None,
     target_group: str | None = None,
-    progress: bool = False,
+    progress: bool = True,
 ) -> CommonItemScreeningResult:
     r"""Screen the common items of a linking for drift and relink without the items that moved.
 
@@ -351,7 +351,7 @@ def screen_common_items(
         Maximum number of removal steps.
     source_group, target_group : str, optional
         Group names when ``source`` / ``target`` are multiple-group fits.
-    progress : bool, default False
+    progress : bool, default True
         If ``True``, show on ``sys.stderr`` the removal step and the number of items kept (one
         line rewritten in place), then a summary line. The result is unchanged.
 

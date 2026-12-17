@@ -598,7 +598,7 @@ def reliability(
         columns["group"] = names
     columns["marginal"] = _marginal_reliability(res)
     if data is not None:
-        scores = res.score(data, method="EAP", group=group, item_names=item_names)
+        scores = res.score(data, method="EAP", group=group, item_names=item_names, progress=False)
         codes, _ = coerce_groups(group, res._model, len(scores), require_all=False)
         theta = scores["theta"].to_numpy()
         se = scores["se"].to_numpy()
