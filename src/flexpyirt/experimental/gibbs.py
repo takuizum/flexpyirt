@@ -1766,7 +1766,6 @@ def gibbs_logistic_3pl(
     )
 
 
-@full_precision
 @contextmanager
 def _sampling_line(
     progress: bool, *, n_chains: int, n_warmup: int, n_draws: int, thin: int
@@ -1794,6 +1793,7 @@ def _sampling_line(
         )
 
 
+@full_precision
 def _run(
     responses: ArrayLike | pd.DataFrame,
     *,
