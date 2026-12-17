@@ -1937,43 +1937,56 @@ data-independent shapes (§15.21).
         (WLE: with the information and its derivative), memory bounded by item 54's chunks.
         Fixed shapes, so it runs under `jit`/`vmap`. $D>1$: a lattice costs $G^D$, so the
         quadrature nodes are used instead (item 53), which is coarse.
-      - (b) *1-D: sign changes of the estimating equation on a coarse grid, a safeguarded
-        Newton / Brent refinement of every bracket, the best objective kept.* Each sign change
-        brackets a stationary point, so every local maximum separated by at least one grid
-        point is found and refined, without having to sample its top. But it evaluates the
-        derivative (for WLE, Warm's modified score, i.e. a second derivative of $\log P$) on the
-        same grid, so the cost is $G\cdot C$ times 2–3; two roots inside one cell are missed as
-        in (a); and the number of brackets varies by pattern, so under `jit` it needs a fixed
-        maximum number of refinements, padded. No natural extension to $D>1$ (a sign change of a
-        vector field does not bracket a root).
-      - (c) *A few starts* (EAP, MAP, EAP ± 2 and ± 4 posterior SD, the bounds), then the best,
-        with a gradient / curvature check. Cost $k\cdot n\cdot C$ with $k\approx6$, far below
-        (a), and it extends to $D>1$ unchanged (EAP ± SD along each axis, $2D+2$ starts). It
-        finds the #287 case (a maximum 2.3 above EAP) but has no resolution guarantee: the narrow
-        maxima next to steep items (item 52's 148 / 613 slopes) and plateaus far from EAP are
-        missed, and the curvature check only confirms a local maximum.
-      - (d) *Run the expensive search only where it can matter.* A certificate that a pattern's
-        objective is unimodal makes the search unnecessary. Per pattern: a 3PL / 4PL item answered
-        at its lower category contributes a concave $\log(1-P)$ (3PL) term, so only the items
-        whose term is not concave can create a second maximum; with none (for ML and MAP), the
-        pattern is concave and needs one search. This saves the grid for some patterns in ML /
-        MAP, nothing for WLE (its penalty is never certified), and under `vmap` a chunk still pays
-        for its slowest pattern unless patterns are sorted into flagged and unflagged groups
-        before `jit`. A grid-based flag (the objective on a coarse grid is not unimodal) is
-        itself a grid evaluation.
+      - (b) *1-D: sign changes of the estimating equation on the grid, a safeguarded Newton
+        refinement of every bracket, the best objective kept.* A cell with $f'(x_i)>0\ge
+        f'(x_{i+1})$ brackets a local maximum, so a maximum is found when its rising and its
+        falling side each hold a grid point, even if no grid point is near its top. (a) needs a
+        grid point near the top whose value beats every other grid value, so on the same grid
+        (b) finds at least what (a) finds: a narrow peak whose samples are all lower than
+        another region's samples is missed by (a) and found by (b). Both miss a bump narrower
+        than one cell. Cost: the value and the derivative on the grid (`jax.value_and_grad`; for
+        WLE, Warm's modified score, a second derivative of $\log P$), 2–3 times (a)'s grid, plus
+        one Newton run per bracket. The number of brackets varies by pattern, so under `jit` the
+        $K$ brackets with the highest end-point values are refined ($K$ fixed, e.g. 8; a pattern
+        has about as many maxima as steep items plus one or two). Memory: item 54's chunks with
+        2–3 times the elements per point. No extension to $D>1$ (a sign change of one component
+        of a gradient does not bracket a root).
+      - (c) *A few starts* (EAP, MAP, EAP ± 2 and ± 4 posterior SD, the bounds), a search from
+        each, then the best, with a gradient / curvature check. Cost $k\cdot n\cdot C$ with
+        $k\approx6$, far below (a) in 1-D, and it extends to $D>1$ unchanged ($2D+2$ starts along
+        the axes). It finds the #287 case (a maximum 2.3 above EAP) but has no resolution: the
+        narrow maxima next to steep items (item 52's slopes 148 / 613) are missed. In $D=2$ it
+        misses item 53's example, whose maximum $(7.78, -11.49)$ is far outside EAP ± 4 SD and was
+        found by the widened nodes; and the $S$ node evaluations of item 53 cost about as much as
+        $k$ Newton runs (each about $n\cdot 35$ evaluations with the line search).
+      - (d) *Run the expensive search only where it can matter.* A pattern whose every observed
+        term $\log P_{jk}$ is concave has a concave ML / MAP objective and needs one search. For
+        a 3PL item only the lowest category gives a concave term, $\log(1-g)+\log(1-\sigma)$, so
+        in a test of 3PL items only the all-lowest pattern (already $-\infty$ for ML) is
+        certified; the saving appears only in tests that mix a few 3PL items with concave ones.
+        WLE's penalty is never certified. Under `vmap` a chunk pays for its slowest pattern, so
+        certified and other patterns would have to be split before `jit`.
       - (e) *Others.* Interval branch and bound with analytic bounds was measured in #292's
         review: the same scores, 26.1 s against 3.4 s, outside `jit` and for ML with
         dichotomous items only. With equal (or commensurate) slopes, the 3PL likelihood is a
         rational function of $x=e^{a\theta}$, and the stationary points are the real positive
         roots of a polynomial of degree about $J$ (companion-matrix eigenvalues): exact, but only
         for that special case, ill-conditioned for long tests, and not for WLE's penalty.
-    - **Recommendation.** Keep (a) behind `multimodal=True`: it is the only option with a stated
-      resolution, it is validated (items 52, 53), it runs under `jit`, and item 54 bounded its
-      memory. (b) costs more for the same resolution, (c) is cheap but has no guarantee, and
-      (e) is slower or special. The worthwhile follow-up is (d) for ML and MAP: certify concave
-      patterns from the observed categories of the non-concave items and score them with the
-      single search, grouping the uncertified patterns before `jit` so that only they pay for the
-      grid. Not implemented here.
+    - **Recommendation (settled with the owner).** Default: one search from EAP (above). With
+      `multimodal=True`:
+      - **1-D: (b) on (a)'s grid.** The same start points (grid and steep-item points), the
+        derivative evaluated with the value, the $K$ best maximum brackets refined by
+        `_newton_1d` bounded to the bracket, and the best of these and the search from EAP
+        kept. It finds at least what (a) finds on the same grid for 2–3 times the grid cost.
+        This needs the dense-grid checks of item 52 (400001 points, three 3PL models, the
+        compressed case for $k$ up to 1000) and the timings rerun on the compute machine before
+        it replaces (a), so it is a follow-up PR; (a) stays until then.
+      - **$D>1$: keep (a)'s start nodes.** (c) alone misses item 53's example and costs about
+        as much. Adding EAP ± 2 SD along each axis to the nodes is cheap and may be part of the
+        follow-up.
+      - **(d): not done.** It saves almost nothing for tests made of 3PL items and nothing for
+        WLE.
+      - (e) is slower (interval methods) or covers only equal slopes (polynomial roots).
     - **Tests** (`tests/test_m4_scoring.py`): `multimodal=True` with EAP / EAPsum and a non-bool
       value raise; without it, the grid helpers are never called for 3PL ML, MAP and WLE; 2PL ML
       and MAP give identical frames with and without it. Not yet run: the suite runs in CI and
