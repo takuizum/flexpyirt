@@ -1851,6 +1851,49 @@ data-independent shapes (§15.21).
       two-bump function; 2PL / graded models never call the second start for ML and MAP; the
       adaptive point scorer on the example.
 
+54. **Memory of WLE scoring for many respondents (#334)**: `score(method="WLE")` ran out of
+    memory for tens of thousands of respondents while ML and MAP did not.
+    - **Cause.** The 1-D WLE search always uses item 52's grid (its objective is not concave),
+      and `wle_scores` solved every unique pattern under one `jax.vmap`. The grid step
+      evaluates the objective, which holds the test information $I(\theta)$ and its derivative
+      through `jacfwd`, at every start point of every pattern at once, so each intermediate has
+      $P\cdot n_{\text{starts}}\cdot\sum_f J_fK_f$ elements ($n_{\text{starts}}$ = 161–1281
+      grid points, plus 81 per steep item). The line search of `_newton_1d` adds
+      $P\cdot30\cdot\sum_f J_fK_f$. ML and MAP of concave models skip the grid, so their largest
+      intermediate is that line search. Example: $P=30000$ unique patterns, 40 graded items with
+      4 categories, 161 grid points: $30000\cdot159\cdot160\approx7.6\times10^8$ elements, 6.1
+      GB per float64 intermediate, with several of them (log-probabilities, their tangents, the
+      kernel's own intermediates) live at once; the line search of ML / MAP is 1.2 GB per
+      intermediate. The multidimensional WLE already ran 64 patterns at a time (item 53), but
+      with $S$ up to 8192 starts and the $D$ tangents of `jacfwd` a chunk of 64 could still
+      hold $64\cdot8192\cdot3\cdot\sum_fJ_fK_f$ elements (2 GB for 160 item-categories).
+    - **Fix.** The patterns are solved in chunks (`_map_patterns`, `jax.lax.map` with
+      `batch_size`; each chunk is a `vmap`). `_pattern_batch_size` chooses the largest chunk
+      $B\ge1$ with $B\cdot n_{\text{points}}\cdot\sum_fJ_fK_f\le$ `_CHUNK_ELEMENTS` $=2^{23}$
+      (64 MiB per float64 intermediate), with $n_{\text{points}}$ the start points of a pattern
+      (1-D: grid plus steep-item starts; $D>1$: $S\cdot D$, and at most 64 patterns as before).
+      It depends on shapes only, so it is a Python value inside `jit`, and when the chunk covers
+      every pattern the plain `vmap` is used (small problems compile as before). For the example
+      above $B=325$. The objective, its derivatives and the searches are unchanged: every
+      pattern is solved on its own, and a batched `while_loop` keeps the state of a finished
+      pattern fixed while the others iterate, so the chunk a pattern falls in does not change
+      its result. The peak is then of the order of the chunk's intermediates plus the
+      $(P, Q)$ arrays of EAP (the starts), not $P\cdot n_{\text{starts}}$.
+    - **Not covered.** ML and MAP of non-concave models (3PL / 4PL, testlets, custom items)
+      also run item 52's grid under one `vmap` over all patterns and have the same growth; they
+      were left as they are to keep this change small. The budget counts the items' categories,
+      not the joint categories of testlets. Chunks run one after another, which on a GPU uses
+      less parallelism than one `vmap` when $B$ is small.
+    - **Test** (`tests/test_m4_scoring.py`): a 2PL with 40 patterns (extreme and all-missing
+      ones included) gives the same WLE scores and SEs (to $10^{-12}$) with one `vmap` and with
+      a budget that makes chunks of 7 patterns with a remainder.
+    - **Measuring the peak** (on the compute machine, not a laptop):
+      `validation/simulation/wle_memory.py --method {EAP,MAP,ML,WLE} --n-obs 30000` simulates 40
+      graded items, fits only the latent distribution, scores with one method per process and
+      prints the peak resident set size before and after scoring and the time. Run it on
+      `develop` and on this branch and compare WLE with ML / MAP.
+
+
 ## 16. Implementation decisions (M5)
 1. **Equality constraints across items (`Model.equal_across_items`, shared `free_id`s)**:
    `Model.equal_across_items(*, items, params)` makes each parameter in `params` of the selected

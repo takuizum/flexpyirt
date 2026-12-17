@@ -75,6 +75,13 @@ _START_MARGIN = 0.5
 """Distance kept between the start nodes and the bound of the ML and WLE searches."""
 _START_BATCH = 64
 """Patterns searched together when the D-dimensional searches evaluate the start nodes."""
+_CHUNK_ELEMENTS = 1 << 23
+"""Budget, in ``(start, item, category)`` elements, of one chunk of WLE patterns (§15.54).
+
+About 8.4 million elements, 64 MiB per float64 intermediate. The WLE searches evaluate the
+objective, which holds the test information and its derivative, at every start point of every
+pattern in a chunk at once; :func:`_pattern_batch_size` sizes the chunks to this budget.
+"""
 _PV_GRID_POINTS = 501
 """Number of equispaced nodes for continuous piecewise-linear inverse-CDF PV sampling."""
 _PV_LATTICE_POINTS = {2: 61, 3: 25}
@@ -556,17 +563,36 @@ def _global_newton_nd(
     return jnp.where(higher & jnp.isfinite(f_start) & (f_start > f_x0), from_start, from_x0)
 
 
-def _map_patterns(
-    solve_one: Callable[..., tuple[Array, Array]], *args: Array, batched: bool
-) -> tuple[Array, Array]:
-    """Apply ``solve_one`` to every pattern: ``vmap``, or batches of patterns when ``batched``.
+def _pattern_batch_size(prob: CompiledProblem, n_points: int) -> int:
+    r"""Patterns per chunk when each evaluates its objective at ``n_points`` points (§15.54).
 
-    The searches with start nodes hold an ``(S, J, K)`` array per pattern, so they run
-    :data:`_START_BATCH` patterns at a time.
+    One evaluation of the objective at one point holds :math:`\sum_f J_f K_f` elements per
+    intermediate (log-probabilities and, for WLE, their derivatives in :math:`\theta`), so a
+    chunk of :math:`B` patterns holds :math:`B\cdot n_{\text{points}}\sum_f J_f K_f`. The
+    largest :math:`B\ge 1` that keeps this within :data:`_CHUNK_ELEMENTS`. Static: it depends on
+    shapes only.
+    """
+    per_point = sum(int(fam.columns.shape[0]) * fam.kernel.n_categories for fam in prob.families)
+    per_pattern = max(1, n_points * max(1, per_point))
+    return max(1, _CHUNK_ELEMENTS // per_pattern)
+
+
+def _map_patterns(
+    solve_one: Callable[..., tuple[Array, Array]],
+    *args: Array,
+    batched: bool,
+    batch_size: int = _START_BATCH,
+) -> tuple[Array, Array]:
+    """Apply ``solve_one`` to every pattern: ``vmap``, or chunks of patterns when ``batched``.
+
+    The searches with start points hold an ``(S, J, K)`` array per pattern, so they run
+    ``batch_size`` patterns at a time (``jax.lax.map``; each chunk is a ``vmap``). Every pattern
+    is solved on its own, so the results do not depend on ``batch_size``; when it covers every
+    pattern this is the plain ``vmap``.
     """
     out: tuple[Array, Array]
-    if batched:
-        out = jax.lax.map(lambda row: solve_one(*row), args, batch_size=_START_BATCH)
+    if batched and batch_size < int(args[0].shape[0]):
+        out = jax.lax.map(lambda row: solve_one(*row), args, batch_size=batch_size)
     else:
         out = jax.vmap(solve_one)(*args)
     return out
@@ -846,6 +872,9 @@ def _wle_scores_multidim(prob: CompiledProblem, eta: Array) -> tuple[Array, Arra
         theta_out = jnp.where(all_missing, jnp.nan, theta_hat)
         return theta_out, jnp.where(ok, se, jnp.nan)
 
+    # Each pattern evaluates the objective (with the D x D information matrix and its
+    # derivatives) at every start node: chunks of at most _START_BATCH patterns (§15.54).
+    batch = min(_START_BATCH, _pattern_batch_size(prob, int(starts.shape[0]) * n_factors))
     return _map_patterns(
         solve_one,
         prob.y,
@@ -854,6 +883,7 @@ def _wle_scores_multidim(prob: CompiledProblem, eta: Array) -> tuple[Array, Arra
         _pattern_numbers(prob),
         full_responses(prob),
         batched=True,
+        batch_size=batch,
     )
 
 
@@ -992,8 +1022,19 @@ def wle_scores(
         se_out = jnp.where(ok, 1.0 / jnp.sqrt(jnp.where(ok, -h, 1.0)), jnp.nan)
         return theta_out, se_out
 
-    return jax.vmap(solve_one)(
-        prob.y, prob.group, theta0, _pattern_numbers(prob), full_responses(prob)
+    # The grid search evaluates the objective at every start point of every pattern at once:
+    # under one vmap over all P patterns that is P x n_starts x sum_f J_f K_f elements per
+    # intermediate, so the patterns run in chunks sized to _CHUNK_ELEMENTS (§15.54).
+    n_starts = n_grid + _STEEP_STARTS * n_steep_items * len(prob.families)
+    return _map_patterns(
+        solve_one,
+        prob.y,
+        prob.group,
+        theta0,
+        _pattern_numbers(prob),
+        full_responses(prob),
+        batched=True,
+        batch_size=_pattern_batch_size(prob, n_starts),
     )
 
 
