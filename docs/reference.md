@@ -139,7 +139,7 @@ theta = np.linspace(-3, 3, 7)
 ```text
 fit(spec, data, *, group=None, table=None, item_names=None, method=None,
     quadrature=None, se="oakes", weights=None, cluster=None, covariates=None,
-    n_starts=1, start_scale=0.5, key=None, progress=False) -> FitResult
+    n_starts=1, start_scale=0.5, key=None, progress=True) -> FitResult
 ```
 
 Marginal maximum likelihood (or Bayes modal / MAP when priors are attached) estimation with the
@@ -161,7 +161,7 @@ Bock–Aitkin EM algorithm (Bock & Aitkin, 1981).
 | `n_starts` | int, default 1 | Number of starting values. Start 1 is the usual one; starts $2..M$ add $N(0, s^2)$ noise to every free parameter on its unconstrained scale (identity if unbounded, $\log$ of the distance to a single bound, $\operatorname{logit}$ between two bounds). All starts are estimated together; the result is the converged start with the highest log posterior (among all starts if none converged; ties within rounding go to the earliest start), and `FitResult.starts` lists them |
 | `start_scale` | float, default 0.5 | Standard deviation $s$ of the start perturbations |
 | `key` | JAX PRNG key, optional | Key of the start perturbations (e.g. `jax.random.key(0)`); required when `n_starts > 1`, and for the sampler of `method=MHRM()` (the fit is deterministic given the key) |
-| `progress` | bool, default `False` | Show the EM iteration, log-likelihood and largest parameter change on standard error while fitting (one line rewritten in place), then a summary line and a line while the standard errors are computed (with `n_starts > 1`, one line for all starts). The estimates are unchanged. `FitResult.dif()`, `dif_screen()`, `model_parallel_analysis()` and `dimensionality()` take the same argument and show the refit, round or replication |
+| `progress` | bool, default `True` | Show the EM iteration, log-likelihood and largest parameter change on standard error while fitting (one line rewritten in place), then a summary line and a line while the standard errors are computed (with `n_starts > 1`, one line for all starts). The estimates are unchanged. `FitResult.dif()`, `dif_screen()`, `model_parallel_analysis()` and `dimensionality()` take the same argument and show the refit, round or replication |
 
 **Returns**: [`FitResult`](#fitresult)
 
@@ -290,7 +290,7 @@ print(res.summary(digits=3))
 
 ```text
 score(data, *, method="EAP", group=None, item_names=None, key=None, n_draws=5,
-      covariates=None) -> DataFrame
+      covariates=None, progress=True) -> DataFrame
 ```
 
 Score respondents on the fitted model ([guide section 7](guide.md#7-scoring)). Missing responses
@@ -305,6 +305,7 @@ are dropped from the likelihood (and from $I(\theta)$ in WLE) for every method e
 | `key` | `jax.Array`, optional | Explicit JAX PRNG key (from `jax.random.key()` or `jax.random.PRNGKey()`). Required for `method="PV"`; must be `None` for other methods |
 | `n_draws` | int | Number of plausible values per respondent when `method="PV"` (default `5`, must be `>= 1`) |
 | `covariates` | DataFrame / 2-D array, optional | Covariates of each respondent for a latent-regression model (required then): `"EAP"`, `"MAP"` and `"PV"` use each respondent's prior $N(\mu+\mathbf x_i^\top\boldsymbol\beta,\sigma^2)$, so the plausible values are conditioned on the covariates. `"EAPsum"` is not available |
+| `progress` | bool | Show the stage (coding the responses, then the method on the distinct response patterns) on standard error, then a summary line (default `True`); the scores are unchanged |
 
 **Returns**: `DataFrame` with one row per respondent (index follows `data` when it is a
 DataFrame): for unidimensional models, columns `theta`, `se` for `"EAP"`, `"MAP"`, `"ML"`, `"WLE"`, `"EAPsum"`
@@ -331,7 +332,7 @@ print(res.score(new_respondents, method="MAP"))
 
 ```text
 item_fit(data, *, statistics=("s_x2",), method="EAP", min_cell=1.0, group=None,
-         item_names=None, covariates=None, progress=False) -> DataFrame
+         item_names=None, covariates=None, progress=True) -> DataFrame
 ```
 
 Item fit: Orlando–Thissen S-X2 (the default) and infit / outfit
@@ -366,7 +367,7 @@ as in mirt (descriptive outside the Rasch family).
 | `group` | Group labels (required for a multiple-group model; statistics are computed within each group) |
 | `item_names` | Column names when `data` is an array |
 | `covariates` | For a latent-regression fit (required then): the covariates of the rows of `data`, as in `fit()`. The model-implied tables are sums over these persons' priors |
-| `progress` | Show the statistic and item being computed on standard error, then a summary line (default `False`); the table is unchanged |
+| `progress` | Show the statistic and item being computed on standard error, then a summary line (default `True`); the table is unchanged |
 
 **Returns**: `DataFrame` with column `item`, then `s_x2`, `df`, `rmsea`
 ($\sqrt{\max(0, X^2/df-1)/(N-1)}$) and `p` for S-X2, `infit`, `z_infit` for infit and `outfit`,
@@ -388,7 +389,7 @@ print(res.item_fit(data, statistics=("infit", "outfit"), method="WLE").round(3))
 
 ```text
 person_fit(data, *, method="EAP", group=None, item_names=None,
-           statistics=("lz", "infit", "outfit"), covariates=None, progress=False) -> DataFrame
+           statistics=("lz", "infit", "outfit"), covariates=None, progress=True) -> DataFrame
 ```
 
 Person fit at each respondent's ability estimate ([guide section 5](guide.md#person-fit-and-infit--outfit)).
@@ -411,7 +412,7 @@ With $A$ the answered items and $P_{jk}=P_{jk}(\hat\theta)$:
 | `item_names` | Column names when `data` is an array |
 | `statistics` | Any of `"lz"`, `"lz_star"`, `"infit"`, `"outfit"` (default `("lz", "infit", "outfit")`) |
 | `covariates` | For a latent-regression fit (required then): the covariates of the rows of `data`; EAP and MAP use each respondent's prior |
-| `progress` | Show the stage (scoring, statistics) on standard error, then a summary line (default `False`); the table is unchanged |
+| `progress` | Show the stage (scoring, statistics) on standard error, then a summary line (default `True`); the table is unchanged |
 
 **Returns**: `DataFrame`, one row per respondent (index follows `data` when it is a DataFrame):
 `theta`, then `lz`, `lz_star`, `infit`, `z_infit`, `outfit`, `z_outfit` for the requested
@@ -432,7 +433,7 @@ print(res.person_fit(data, method="WLE", statistics=("lz_star",)).head().round(3
 #### `FitResult.m2`
 
 ```text
-m2(data, *, group=None, item_names=None, ci=0.90, covariates=None, progress=False) -> DataFrame
+m2(data, *, group=None, item_names=None, ci=0.90, covariates=None, progress=True) -> DataFrame
 ```
 
 Limited-information goodness-of-fit statistic $M_2$ / $M_2^*$ of Maydeu-Olivares & Joe (2005, 2006)
@@ -456,7 +457,7 @@ at the MAP estimates with every free parameter counted in $k$, as in mirt
 | `group` | Group labels, one per row (required for a multiple-group model) |
 | `item_names` | Column names when `data` is an array |
 | `ci` | Confidence level strictly in `(0, 1)` for the RMSEA confidence interval (default `0.90`) |
-| `progress` | Show the stage that is running on standard error, then a summary line (default `False`); the result is unchanged |
+| `progress` | Show the stage that is running on standard error, then a summary line (default `True`); the result is unchanged |
 | `covariates` | For a latent-regression fit (required then, with complete data): the covariates of the rows of `data`. The model-implied margins average the persons' priors, $\Delta$ includes the coefficients, and $\Gamma$ is the average of the persons' own covariances |
 
 **Returns**: One-row `DataFrame` with columns `m2`, `df` ($J + \binom{J}{2} - k$), `p`, `rmsea`,
@@ -542,7 +543,7 @@ print(dependence.max_q3_star)
 ```text
 bootstrap(data, *, n_replicates=200, key, kind="parametric", group=None, item_names=None,
           statistic=None, level=0.95, batch_size=None, weights=None, cluster=None,
-          progress=False) -> BootstrapResult
+          progress=True) -> BootstrapResult
 ```
 
 Re-estimate the model on `n_replicates` data sets drawn like the fitting data, all together with
@@ -563,7 +564,7 @@ replicate uses the fit's parameter table and EM settings and starts from the est
 | `batch_size` | int, optional | Models estimated together per chunk on GPU / TPU |
 | `weights` | array, optional | The fit's sampling weights (required for a weighted fit); `"nonparametric"` only. The replicates are the design-based rescaling bootstrap: in each group (one stratum when clusters span groups) $n-1$ of the $n$ clusters, or respondents, are drawn with replacement and the weights multiplied by $\frac{n}{n-1}$ times the number of draws (Rao, Wu & Yue, 1992) |
 | `cluster` | array, optional | Cluster of each row, as in `fit()`; clusters are resampled instead of respondents. `"nonparametric"` only |
-| `progress` | Show the stage (drawing, estimating, `statistic`) and the replicate count on standard error, then a summary line (default `False`); the result is unchanged |
+| `progress` | Show the stage (drawing, estimating, `statistic`) and the replicate count on standard error, then a summary line (default `True`); the result is unchanged |
 
 **Returns**: [`BootstrapResult`](#bootstrapresult)
 
@@ -698,7 +699,7 @@ print(res_mg.lagrange(data_mg, [["focal.q3.a", "focal.q3.d"]], group=group))
 
 ```text
 jsi(data, *, item_names=None, method="refit", newton_steps=1, tol=1e-8, max_iter=100,
-    covariates=None, progress=False) -> JSIResult
+    covariates=None, progress=True) -> JSIResult
 ```
 
 Edwards, Houts & Cai's (2018) jackknife slope index for a single-group unidimensional model with
@@ -717,7 +718,7 @@ Items without a free slope give NaN. `data` is the fitting data.
 | `newton_steps` | Steps for `"newton"` |
 | `tol`, `max_iter` | Convergence of `"refit"` |
 | `covariates` | For a latent-regression fit (required then): the covariates of the rows of `data`; the refits keep the regression |
-| `progress` | Show which item is being left out on standard error, then a summary line (default `False`); the result is unchanged |
+| `progress` | Show which item is being left out on standard error, then a summary line (default `True`); the result is unchanged |
 
 The approximations agree with the refit to about 0.02 from 15 items on; with fewer than 10 items
 they warn (`FlexpyirtWarning`), because removing one item changes the estimates too much.
@@ -745,7 +746,7 @@ print(jackknife.pairs.head().round(2))
 
 ```text
 dif(data=None, *, group=None, items, params=None, scheme="add", test="likelihood_ratio",
-    p_adjust="holm", item_names=None, progress=False) -> DataFrame
+    p_adjust="holm", item_names=None, progress=True) -> DataFrame
 ```
 
 Likelihood-ratio or Wald DIF tests across the groups of a multiple-group model
@@ -768,7 +769,7 @@ are tested with this fit's `vcov`, $W=(\mathbf L\boldsymbol\eta)^\top(\mathbf L\
 | `test` | `"likelihood_ratio"` (default) or `"wald"` (needs `fit(..., se=...)`; on flexpyirt's natural parameters, so 3PL/4PL `g` / `u` differ from mirt's logit-scale test) |
 | `p_adjust` | `"holm"` (default, mirt's), `"BH"` (Benjamini–Hochberg) or `"none"` for `adj_p` |
 | `item_names` | Column names when `data` is an array |
-| `progress` | Show which refit is running on standard error (likelihood-ratio test; default `False`) |
+| `progress` | Show which refit is running on standard error (likelihood-ratio test; default `True`) |
 
 **Returns**: `DataFrame`. Likelihood ratio: `item`, `converged`, `aic`, `sabic`, `hq`, `bic` (the
 model with the item free minus the constrained one; negative values favour DIF), `x2`, `df`, `p`
@@ -2059,7 +2060,7 @@ Signs are focal minus reference; every test is an omnibus test across all groups
 dif_screen(spec, data, *, group, items=None, anchor_items=None, strategy="all_others",
            test="likelihood_ratio", params=None, p_adjust="BH", alpha=0.05, max_iter=10,
            method=None, quadrature=None, se=None, item_names=None,
-           progress=False) -> DIFScreenResult
+           progress=True) -> DIFScreenResult
 ```
 
 Screens every item for DIF and purifies the anchor set. The models are built from `spec` (its
@@ -2090,7 +2091,7 @@ round adjusts the latest $p$ of every tested item and flags adjusted $p<$ `alpha
 | `method`, `quadrature` | Settings of every fit |
 | `se` | Standard errors of the final fit (and of the Wald fits; `"oakes"` when `None`) |
 | `item_names` | Column names when `data` is an array |
-| `progress` | Show the round and the fit that is running on standard error (default `False`) |
+| `progress` | Show the round and the fit that is running on standard error (default `True`) |
 
 **Returns**: [`DIFScreenResult`](#difscreenresult).
 
@@ -2438,7 +2439,7 @@ Returned by `link_multiple()`. Immutable.
 screen_common_items(source, target, *, items=None, method="stocking_lord", symmetric=False,
                     statistic="robust_z", threshold=None, purify=True, removal="largest",
                     min_items=2, max_iter=10, source_group=None,
-                    target_group=None, progress=False) -> CommonItemScreeningResult
+                    target_group=None, progress=True) -> CommonItemScreeningResult
 ```
 
 Screen the common items of a unidimensional linking for item parameter drift and link again
@@ -2465,7 +2466,7 @@ a base-R recomputation on mirt calibrations (2PL; mixed 2PL + GRM + GPCM).
 | `min_items` | int | Smallest anchor set a removal may leave (default 2) |
 | `max_iter` | int | Maximum number of removal steps (default 10) |
 | `source_group`, `target_group` | str, optional | Group names for multiple-group fits |
-| `progress` | bool | Show the removal step and the number of items kept on standard error, then a summary line (default `False`); the result is unchanged |
+| `progress` | bool | Show the removal step and the number of items kept on standard error, then a summary line (default `True`); the result is unchanged |
 
 **Returns**: [`CommonItemScreeningResult`](#commonitemscreeningresult)
 
@@ -2890,7 +2891,7 @@ print(comparison.n_factors, comparison.p_values)
 ```text
 model_parallel_analysis(fit, data, *, key, n_replications=100, eigen_type="max",
                         zero_cell_correction=0.5, item_names=None,
-                        progress=False) -> ModelParallelAnalysisResult
+                        progress=True) -> ModelParallelAnalysisResult
 ```
 
 Drasgow & Lissak's (1983) modified parallel analysis: the second eigenvalue of the observed
@@ -3042,7 +3043,7 @@ print(unidimensionality.assessment_items)
 dimensionality(data, *, key, fit=None, n_replications=100, zero_cell_correction=0.5,
                alpha=0.05, q3_star_threshold=0.2, rmsea_threshold=0.05,
                detect_threshold=0.2, max_clusters=4, item_names=None,
-               progress=False) -> DimensionalityResult
+               progress=True) -> DimensionalityResult
 ```
 
 Runs several diagnostics and reports them side by side, with two separate consensus lines

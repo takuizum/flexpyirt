@@ -308,13 +308,14 @@ flexpyirt never does it on import.
 
 ### Progress output
 
-Pass `progress=True` to see what a long fit is doing. The current EM iteration, log-likelihood
-(and log posterior with priors) and largest parameter change are written to standard error on one
-line that is rewritten in place (at most ten times a second), followed by a summary line and a
-line while the standard errors are computed. The estimates are the same as without it.
+Long computations show what they are doing on standard error by default (`progress=True`). During
+a fit, the current EM iteration, log-likelihood (and log posterior with priors) and largest
+parameter change are written on one line that is rewritten in place (at most ten times a second),
+followed by a summary line and a line while the standard errors are computed. The estimates are
+the same with `progress=False`, which prints nothing.
 
 ```python
-res_progress = fit(spec, df, se=None, progress=True)
+res_progress = fit(spec, df, se=None)
 ```
 
 ```text
@@ -322,10 +323,21 @@ EM: converged after 21 iterations, log-lik -5321.0412 (2.4 s)
 ```
 
 `FitResult.dif()`, `dif_screen()`, `model_parallel_analysis()` and `dimensionality()` take
-`progress=True` too; they show which refit, round or replication is running (their inner fits
+`progress` too; they show which refit, round or replication is running (their inner fits
 stay silent). So do `FitResult.m2()` (the stage: Jacobian, covariance of the margins, null model),
-`FitResult.item_fit()` (the statistic and the item) `FitResult.person_fit()` (scoring or statistics), `FitResult.bootstrap()` (the stage and replicate),
-`FitResult.jsi()` (the item left out) and `screen_common_items()` (the removal step).
+`FitResult.item_fit()` (the statistic and the item), `FitResult.person_fit()` (scoring or statistics), `FitResult.bootstrap()` (the stage and replicate),
+`FitResult.jsi()` (the item left out), `screen_common_items()` (the removal step),
+`FitResult.score()` (the stage: coding the responses, then the method on the distinct response
+patterns) and the experimental Gibbs samplers (the warm-up sweep and the draw, for all chains).
+
+The line is rewritten in place only in a terminal or a Jupyter notebook. When standard error is a
+file or a CI log, only the summary lines are written, one per task. To turn all progress output
+off, pass `progress=False`, or set the environment variable `FLEXPYIRT_PROGRESS=0` (also `false`,
+`no` or `off`), which wins over `progress=True`:
+
+```bash
+FLEXPYIRT_PROGRESS=0 python analysis.py
+```
 
 ### Sampling weights
 
