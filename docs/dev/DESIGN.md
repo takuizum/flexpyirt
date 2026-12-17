@@ -1851,6 +1851,207 @@ data-independent shapes (§15.21).
       two-bump function; 2PL / graded models never call the second start for ML and MAP; the
       adaptive point scorer on the example.
 
+54. **Memory of WLE scoring for many respondents (#334)**: `score(method="WLE")` ran out of
+    memory for tens of thousands of respondents while ML and MAP did not.
+    - **Cause.** The 1-D WLE search always uses item 52's grid (its objective is not concave),
+      and `wle_scores` solved every unique pattern under one `jax.vmap`. The grid step
+      evaluates the objective, which holds the test information $I(\theta)$ and its derivative
+      through `jacfwd`, at every start point of every pattern at once, so each intermediate has
+      $P\cdot n_{\text{starts}}\cdot\sum_f J_fK_f$ elements ($n_{\text{starts}}$ = 161–1281
+      grid points, plus 81 per steep item). The line search of `_newton_1d` adds
+      $P\cdot30\cdot\sum_f J_fK_f$. ML and MAP of concave models skip the grid, so their largest
+      intermediate is that line search. Example: $P=30000$ unique patterns, 40 graded items with
+      4 categories, 161 grid points: $30000\cdot159\cdot160\approx7.6\times10^8$ elements, 6.1
+      GB per float64 intermediate, with several of them (log-probabilities, their tangents, the
+      kernel's own intermediates) live at once; the line search of ML / MAP is 1.2 GB per
+      intermediate. The multidimensional WLE already ran 64 patterns at a time (item 53), but
+      with $S$ up to 8192 starts and the $D$ tangents of `jacfwd` a chunk of 64 could still
+      hold $64\cdot8192\cdot3\cdot\sum_fJ_fK_f$ elements (2 GB for 160 item-categories).
+    - **Fix.** The patterns are solved in chunks (`_map_patterns`, `jax.lax.map` with
+      `batch_size`; each chunk is a `vmap`). `_pattern_batch_size` chooses the largest chunk
+      $B\ge1$ with $B\cdot n_{\text{points}}\cdot\sum_fJ_fK_f\le$ `_CHUNK_ELEMENTS` $=2^{23}$
+      (64 MiB per float64 intermediate), with $n_{\text{points}}$ the start points of a pattern
+      (1-D: grid plus steep-item starts; $D>1$: $S\cdot D$, and at most 64 patterns as before).
+      It depends on shapes only, so it is a Python value inside `jit`, and when the chunk covers
+      every pattern the plain `vmap` is used (small problems compile as before). For the example
+      above $B=325$. The objective, its derivatives and the searches are unchanged: every
+      pattern is solved on its own, and a batched `while_loop` keeps the state of a finished
+      pattern fixed while the others iterate, so the chunk a pattern falls in does not change
+      its result. The peak is then of the order of the chunk's intermediates plus the
+      $(P, Q)$ arrays of EAP (the starts), not $P\cdot n_{\text{starts}}$.
+    - **Not covered.** ML and MAP of non-concave models (3PL / 4PL, testlets, custom items)
+      also run item 52's grid under one `vmap` over all patterns and have the same growth; they
+      were left as they are to keep this change small. The budget counts the items' categories,
+      not the joint categories of testlets. Chunks run one after another, which on a GPU uses
+      less parallelism than one `vmap` when $B$ is small.
+    - **Test** (`tests/test_m4_scoring.py`): a 2PL with 40 patterns (extreme and all-missing
+      ones included) gives the same WLE scores and SEs (to $10^{-12}$) with one `vmap` and with
+      a budget that makes chunks of 7 patterns with a remainder.
+    - **Measuring the peak** (on the compute machine, not a laptop):
+      `validation/simulation/wle_memory.py --method {EAP,MAP,ML,WLE} --n-obs 30000` simulates 40
+      graded items, fits only the latent distribution, scores with one method per process and
+      prints the peak resident set size before and after scoring and the time. Run it on
+      `develop` and on this branch and compare WLE with ML / MAP.
+
+55. **Multimodal search is optional (`score(..., multimodal=False)`, #338)**: items 52 and 53 made
+    ML, MAP and WLE search a grid (1-D) or the quadrature nodes ($D>1$) besides EAP whenever the
+    objective can have several local maxima, and WLE always. That is slower (item 52: 2PL, 40
+    items, 20000 respondents, WLE 5.6 → 13.7 s), dominated WLE's memory until item 54, and for WLE
+    next to a very steep item it moves the estimate to a narrow peak of $\tfrac12\log I$ (item
+    52), which is the maximum as defined but not a useful score.
+    - **Decision.** One keyword `multimodal: bool = False` on `FitResult.score()`, used by
+      `"MAP"`, `"ML"` and `"WLE"` (a `SpecificationError` for the other methods, so it is never
+      silently ignored), for one and several factors and for the adaptive QMC point scorer. The
+      name says when it matters (the objective has several local maxima) rather than how it is
+      handled, so a later change of the search (below) keeps it.
+    - **Default `False`: one safeguarded Newton search from the pattern's EAP estimate** (clipped
+      to $|\theta|<19.999$ for ML and WLE), with item 23's rules (bound, SE > 30, end points
+      that beat the maximum) unchanged. Why EAP: (1) mirt's `fscores()` starts `nlm()` from the
+      EAP estimates for MAP, ML and WLE (`fscores.internal.R`: `scores` from `EAP(...,
+      return_zeros = TRUE)`, then `nlm(MAP.mirt / WLE.mirt, scores[ID, ])`), so the default
+      reproduces the reference method; (2) EAP is already computed, costs one pass over the
+      nodes, and is finite for every pattern (extreme ones included); (3) it uses the whole
+      posterior, so it lies in the basin of the posterior's bulk, which is where MAP's mode is
+      and, for ML and WLE, the basin a single search should report. A start at 0 or the prior
+      mean ignores the responses; a MAP start would need a second search for ML and WLE.
+    - **`True`**: items 52 and 53 as they were, with item 54's chunks. Models whose objective is
+      concave (2PL / Rasch, graded, (generalized) partial credit, nominal, no testlets; for ML
+      and MAP) make one search either way, so their scores are the same bits.
+    - **What changes by default.** WLE for every model, and ML / MAP with 3PL / 4PL items,
+      testlets or custom items, return to the maximum reached from EAP (the behaviour before
+      #287). Unit tests that check global maxima (`tests/test_m4_scoring.py`: the #287 case, the
+      dense-grid checks of three 3PL models, the compressed case, the steep-item starts, item
+      54's chunks; `tests/test_m4_scoring_multidim.py`: the lattice checks, the WLE case, the
+      start-node and adaptive tests) now pass `multimodal=True`. The #287 case also asserts the
+      default's $-\infty$ (the plateau reached from EAP), and the 2-D WLE case asserts that the
+      default stops at the local maximum $-7.1925$. The mirt comparisons (V13 `v13_fscores`, V14
+      `v14_mirt_mlwle`, including the 3PL cases, and V53's WLE person fit) keep the default, because mirt searches once from EAP: they passed with that search before #287,
+      and #287 / #294 changed none of them. `test_ml_3pl_bimodal_global_supremum_returns_neg_inf`
+      depends on item 23's end-point rule, not on the grid, and is unchanged.
+    - **Global search: options considered.** Cost is per pattern, $G$ = grid points ($161$–$1281$),
+      $C=\sum_fJ_fK_f$, $n$ = Newton iterations.
+      - (a) *Dense grid of the objective, then Newton from the best point* (now). Finds every
+        maximum wider than the spacing ($0.5/\max|a_j|$, item 52) and narrower ones next to
+        steep dichotomous items; misses a maximum that is narrower than the spacing elsewhere or
+        exceeds the found one by less than $10^{-9}$. Cost $G\cdot C$ objective evaluations
+        (WLE: with the information and its derivative), memory bounded by item 54's chunks.
+        Fixed shapes, so it runs under `jit`/`vmap`. $D>1$: a lattice costs $G^D$, so the
+        quadrature nodes are used instead (item 53), which is coarse.
+      - (b) *1-D: sign changes of the estimating equation on the grid, a safeguarded Newton
+        refinement of every bracket, the best objective kept.* A cell with $f'(x_i)>0\ge
+        f'(x_{i+1})$ brackets a local maximum, so a maximum is found when its rising and its
+        falling side each hold a grid point, even if no grid point is near its top. (a) needs a
+        grid point near the top whose value beats every other grid value, so on the same grid
+        (b) finds at least what (a) finds: a narrow peak whose samples are all lower than
+        another region's samples is missed by (a) and found by (b). Both miss a bump narrower
+        than one cell. Cost: the value and the derivative on the grid (`jax.value_and_grad`; for
+        WLE, Warm's modified score, a second derivative of $\log P$), 2–3 times (a)'s grid, plus
+        one Newton run per bracket. The number of brackets varies by pattern, so under `jit` the
+        $K$ brackets with the highest end-point values are refined ($K$ fixed, e.g. 8; a pattern
+        has about as many maxima as steep items plus one or two). Memory: item 54's chunks with
+        2–3 times the elements per point. No extension to $D>1$ (a sign change of one component
+        of a gradient does not bracket a root).
+      - (c) *A few starts* (EAP, MAP, EAP ± 2 and ± 4 posterior SD, the bounds), a search from
+        each, then the best, with a gradient / curvature check. Cost $k\cdot n\cdot C$ with
+        $k\approx6$, far below (a) in 1-D, and it extends to $D>1$ unchanged ($2D+2$ starts along
+        the axes). It finds the #287 case (a maximum 2.3 above EAP) but has no resolution: the
+        narrow maxima next to steep items (item 52's slopes 148 / 613) are missed. In $D=2$ it
+        misses item 53's example, whose maximum $(7.78, -11.49)$ is far outside EAP ± 4 SD and was
+        found by the widened nodes; and the $S$ node evaluations of item 53 cost about as much as
+        $k$ Newton runs (each about $n\cdot 35$ evaluations with the line search).
+      - (d) *Run the expensive search only where it can matter.* A pattern whose every observed
+        term $\log P_{jk}$ is concave has a concave ML / MAP objective and needs one search. For
+        a 3PL item only the lowest category gives a concave term, $\log(1-g)+\log(1-\sigma)$, so
+        in a test of 3PL items only the all-lowest pattern (already $-\infty$ for ML) is
+        certified; the saving appears only in tests that mix a few 3PL items with concave ones.
+        WLE's penalty is never certified. Under `vmap` a chunk pays for its slowest pattern, so
+        certified and other patterns would have to be split before `jit`.
+      - (e) *Others.* Interval branch and bound with analytic bounds was measured in #292's
+        review: the same scores, 26.1 s against 3.4 s, outside `jit` and for ML with
+        dichotomous items only. With equal (or commensurate) slopes, the 3PL likelihood is a
+        rational function of $x=e^{a\theta}$, and the stationary points are the real positive
+        roots of a polynomial of degree about $J$ (companion-matrix eigenvalues): exact, but only
+        for that special case, ill-conditioned for long tests, and not for WLE's penalty.
+    - **Recommendation (settled with the owner).** Default: one search from EAP (above). With
+      `multimodal=True`:
+      - **1-D: (b) on (a)'s grid.** The same start points (grid and steep-item points), the
+        derivative evaluated with the value, the $K$ best maximum brackets refined by
+        `_newton_1d` bounded to the bracket, and the best of these and the search from EAP
+        kept. It finds at least what (a) finds on the same grid for 2–3 times the grid cost.
+        This needs the dense-grid checks of item 52 (400001 points, three 3PL models, the
+        compressed case for $k$ up to 1000) and the timings rerun on the compute machine before
+        it replaces (a), so it is a follow-up PR; (a) stays until then. Done in item 56.
+      - **$D>1$: keep (a)'s start nodes.** (c) alone misses item 53's example and costs about
+        as much. Adding EAP ± 2 SD along each axis to the nodes is cheap and may be part of the
+        follow-up.
+      - **(d): not done.** It saves almost nothing for tests made of 3PL items and nothing for
+        WLE.
+      - (e) is slower (interval methods) or covers only equal slopes (polynomial roots).
+    - **Tests** (`tests/test_m4_scoring.py`): `multimodal=True` with EAP / EAPsum and a non-bool
+      value raise; without it, the grid helpers are never called for 3PL ML, MAP and WLE; 2PL ML
+      and MAP give identical frames with and without it. Not yet run: the suite runs in CI and
+      the slow and mirt-reference tests on the compute machine.
+
+56. **1-D multimodal search by root bracketing (#340)**: item 55's settled recommendation (b) for
+    one factor, with `multimodal=True`.
+    - **Search** (`_global_newton_1d`, used by ML, MAP and WLE). After the search from EAP, the
+      start points of item 52 (the interior points of the grid on $[-20,20]$ and the points
+      across steep items) are sorted, and $f$ and $f'$ are evaluated together at each in forward
+      mode (`jax.jvp`: one pass for a scalar $\theta$, no reverse-mode tape). A cell with
+      $f'(x_i)>0\ge f'(x_{i+1})$ brackets a local maximum. Of these cells, the $K=8$ with the
+      highest end-point value $\max(f(x_i),f(x_{i+1}))$ are kept (`lax.top_k`, a static
+      shape), minus the cell that holds the maximum found from EAP (already searched). Each is
+      refined by `_newton_1d` from its higher end, bounded to the cell. One more search starts
+      from the point with the highest value when that value beats the maximum found from EAP by
+      more than $10^{-9}$, which is (a) itself, so (b) finds everything (a) found: (b) alone
+      misses a peak whose cell holds two sign changes, which (a) may still catch. A result
+      replaces the maximum from EAP only when it is higher by more than $10^{-9}$, as before;
+      among the results the first highest wins, and non-finite values or derivatives bracket
+      nothing.
+    - **Cost.** The searches a pattern needs (0 to 9) are moved to the front and run in a
+      `while_loop` over that count, so under `vmap` a chunk runs as many as its pattern with the
+      most, and for most patterns of most models that is none. The first version ran all nine
+      slots for every pattern (`lax.map`) and refined the cell of the EAP maximum too, which made
+      WLE up to 7 times slower than (a); with that fixed, reverse-mode `value_and_grad` on the grid
+      still made WLE 1.7 (3PL, 3.43 s) and 3.1 (2PL, 17.6 s) times slower than forward mode.
+    - **Memory.** Item 54's chunks count `_GRAD_ELEMENTS` $=2$ times the elements per point (the
+      value and the tangent), through `_grid_batch_size`. ML and MAP of models whose objective
+      can have several maxima now run in the same chunks; item 54 had left them under one
+      `vmap` over all patterns. The chunk a pattern falls in does not change its result.
+    - **$D>1$.** The start nodes of item 53 get EAP $\pm2$ posterior SD along each axis
+      (`_axis_starts`, clipped to $|\theta_m|\le19.5$ for ML and WLE), passed as `spread` to
+      `_global_newton_nd` by the fixed-node scorers. The adaptive QMC point scorer is
+      unchanged.
+    - **Timings** (compute machine, CPU, `validation/simulation/multimodal_timing.py`,
+      `multimodal=True`, warm seconds, first call in brackets; (a) on `develop`, the mean of two
+      runs that agreed within 1%, and (b) on this branch, measured right after them; two earlier
+      runs of (b) agreed with it within 3%):
+
+      | Model | Method | (a) | (b) |
+      |---|---|---|---|
+      | 3PL, 20 items, 5000 respondents (4403 patterns) | MAP | 0.89 [2.57] | 0.73 [4.65] |
+      | | ML | 5.98 [7.51] | 8.49 [12.33] |
+      | | WLE | 1.44 [11.50] | 1.95 [12.86] |
+      | 2PL, 40 items, 20000 respondents (19521 patterns) | MAP | 0.99 [1.75] | 0.97 [1.73] |
+      | | ML | 7.24 [7.88] | 7.23 [7.85] |
+      | | WLE | 4.32 [9.02] | 5.52 [10.94] |
+
+      Peak resident memory: 3PL WLE 1091 → 1192 MiB, 2PL WLE 1016 → 1138 MiB, others within
+      ±25 MiB. 2PL MAP and ML make one search either way (concave). Estimates: identical to (a)
+      for every pattern of the six cases (no difference above $10^{-6}$; the largest finite
+      difference 0). So on these data (b) costs 1.36 (3PL) and 1.28 (2PL) times (a) for WLE
+      and 1.42 times for 3PL ML, is faster for 3PL MAP (0.82), and compiles about 2–2.5 s longer
+      for 3PL MAP and ML.
+    - **Tests.** `tests/test_m4_scoring.py`: a narrow bump (height 2, SD 0.05, at 3.1, between
+      the grid points 3.0 and 3.25) next to a broad one (height 1 at −5, where the search from
+      EAP ends): every grid sample of the narrow bump is below 0.3, so (a) never starts a second
+      search, and (b) returns 3.1; the same with unsorted extra starts and ML's bounds; without
+      the narrow bump the result is the search from EAP to the bit. Item 54's chunk test uses
+      `_grid_batch_size`. On the compute machine: the dense-grid checks of item 52 (three 3PL
+      models, 400001 points), the compressed case for $k$ up to 1000, the #287 case, the 2-D and
+      3-D lattice checks of item 53 and the mirt references pass unchanged.
+
+
 ## 16. Implementation decisions (M5)
 1. **Equality constraints across items (`Model.equal_across_items`, shared `free_id`s)**:
    `Model.equal_across_items(*, items, params)` makes each parameter in `params` of the selected
@@ -4975,8 +5176,10 @@ two groups.
 1. **Problem.** EM, the DIF refits and the replications of model-based parallel analysis can run
    for minutes, and nothing was printed until they returned. EM runs entirely inside
    `lax.while_loop` (§4.6), so a Python loop cannot report its iterations.
-2. **Decision: a keyword `progress: bool = False`** on `fit()`, `dif()`, `dif_screen()`,
-   `model_parallel_analysis()`, `dimensionality()`, `m2()`, `item_fit()`, `person_fit()`, `bootstrap()`, `jsi()` and `screen_common_items()`. It is not a `BAEM` field: it changes
+2. **Decision: a keyword `progress: bool`** on `fit()`, `dif()`, `dif_screen()`,
+   `model_parallel_analysis()`, `dimensionality()`, `m2()`, `item_fit()`, `person_fit()`, `bootstrap()`, `jsi()`,
+   `screen_common_items()`, `FitResult.score()` and the experimental Gibbs samplers (item 7). It
+   defaulted to `False` until item 8 made it `True`. It is not a `BAEM` field: it changes
    only what is printed, not the estimate, and `BAEM` is stored in the result and its JSON.
    Output goes to `sys.stderr` (looked up at write time, so pytest's `capsys` and Jupyter's
    stream capture see it), one status line per task rewritten in place with `\r`, and ended by
@@ -5011,8 +5214,51 @@ two groups.
    line, so the warnings it raises name one more stack level.
    `_m2.m2_statistic` takes the line (`None` prints nothing).
 6. **Tests.** `tests/test_progress.py`: estimates are identical with and without progress, the
-   status and summary lines are printed (plain EM, SQUAREM, EH SQUAREM, DIF, parallel analysis),
-   and a callback without a reporter is a no-op.
+   status and summary lines are printed (plain EM, SQUAREM, EH SQUAREM, DIF, parallel analysis,
+   scoring, Gibbs), a callback without a reporter is a no-op, every public function with
+   `progress` defaults to `True`, the environment variable silences it, and off a terminal only
+   the summary is written (item 8). The module undoes conftest's `FLEXPYIRT_PROGRESS=0` and
+   treats pytest's capture as a terminal.
+7. **Scoring and Gibbs sampling.** `FitResult.score()` has no loop to count: each method is one
+   compiled call over the distinct response patterns (§8, §15.52), and splitting it into Python
+   batches only to report would change its compilation and memory profile. So the line names the
+   stage, as in item 5: coding the responses, then `"<method> on P response patterns (N
+   respondents)"` (or `"with adaptive nodes"`, §41.11), then the summary `N respondents`. The
+   computing half moved to `FitResult._score_compute(..., line)`. Internal callers of `score()`
+   (`person_fit()`, `item_fit()` through it, `curves`, `classification`, `information`, `dif`)
+   pass `progress=False`, so one task owns the line.
+   The Gibbs samplers (§43) run all chains as one `jit` of a `vmap` of `lax.scan`s. Their four
+   runners (`_gibbs`, `_gibbs_hierarchical`, `_gibbs_hmc`, `_gibbs_joint_hmc`) take a static
+   `on_sweep` (default `None`) and run their warm-up and draw scans through
+   `_gibbs.scan_reporting`: with `None` it is `lax.scan` itself, so `progress=False` traces the
+   same program; otherwise the scan also runs over a counter and, about 100 times per phase (and
+   after the last step), calls `jax.debug.callback(on_sweep, phase, done)` inside a `lax.cond`.
+   The counter does not depend on the chain, so under `vmap` the condition stays a `cond` and
+   the callback runs once per tick for all chains (the `debug_callback` batching rule unrolls
+   only batched arguments). The HMC warm-up's two scans (§43.5, §43.23) report one phase with an
+   offset. As for EM, `on_sweep` is the module-level `_progress.gibbs_sweep`, which forwards to
+   the reporter that `gibbs.py`'s `_sampling_line` registers; the line shows
+   `warm-up k/W sweeps` and then `draws k/D (thin t)` with the chain count, and the summary
+   `C x (W warm-up + D*t sweeps), D draws kept per chain`. The draws are bit-identical with and
+   without it (tested).
+8. **On by default.** Long runs are the common case, and mirt's `verbose`
+   is `TRUE` by default, so `progress` defaults to `True` everywhere it exists. Two rules keep this
+   from being noisy:
+   - **Off a terminal, the summary only.** A `ProgressLine` is *live* when `sys.stderr` is a
+     terminal (`isatty()`) or a Jupyter stream (`ipykernel`) at its creation. A line that is not
+     live (a log file, a CI job, pytest's capture) drops the status updates and writes only the
+     summary of `close()`, without `\r`: one plain line per task. `fit()` and the Gibbs samplers
+     then compile without the host callback (`on_iteration` / `on_sweep` stay `None`), so batch
+     jobs pay nothing for it.
+   - **A global off switch.** The environment variable `FLEXPYIRT_PROGRESS` set to `0`, `false`,
+     `no` or `off` turns all output off, `progress=True` included (`_progress.active()`), like
+     `TQDM_DISABLE`. The test suite sets it in `conftest.py`. A per-call `progress=False` still
+     works without it.
+   Library code that calls a public function with `progress` passes it explicitly (inner fits
+   `progress=False`), so a default never leaks a second line; the private helpers (`_run_em`,
+   `_finish`, `fit_mhrm`, `fit_somala`, `dif_tests`) keep `False` defaults.
+9. **Verbose reports.** `verbose=` (§50) reuses the same callback for its per-iteration lines and
+   writes its records with the status line taken off the screen (`_progress.suspended()`).
 
 ## 34. Latent regression (#179)
 
@@ -5322,7 +5568,7 @@ two groups.
     estimated together from every item in at least two forms (matched by name; any connected
     linkage plan, cycles included; a union–find check rejects disconnected forms). The methods
     are the four of `equateMultiple::multiec()` that fit separate calibrations with covariance
-    matrices; its likelihood-based `lik` / `indlik` are left out.
+    matrices; its likelihood-based `lik` / `indlik` are item 18.
     - **Criterion methods** `"haebara"` / `"stocking_lord"` (equateMultiple `irf` / `trf`). The
       common-item parameters of each form, in the IRT form $a_{jt}$, $b_{jt}=-d_{jt}/a_{jt}$, go to
       the base scale and are averaged into synthetic parameters
@@ -5482,6 +5728,77 @@ two groups.
       $D=2$ form whose items load on one factor only, with independent factors, against the
       unidimensional computation on that factor; (d) SEs against central differences of the whole
       pipeline.
+18. **Likelihood-based simultaneous linking: weighting by the covariance of the estimates**
+    (`link_multiple(method="likelihood" | "independent_likelihood")`; Battauz, 2017;
+    equateMultiple `lik` / `indlik`).
+    - **Problem.** The criterion and moment methods of item 12 give every common item the same
+      weight, however precisely its parameters are estimated, and use the covariance matrices
+      only afterwards, for the standard errors. An item with a large standard error (a
+      difficulty far from the population, a slope near its bound, a form with few examinees)
+      then moves the constants as much as a well-estimated one.
+    - **Model.** For the common items of form $t$, in the IRT parameterization
+      $\gamma_{jt}=(a_{jt},\,b_{jt}=-d_{jt}/a_{jt})$, the estimates are taken as normal around the
+      values implied by item parameters $(\alpha_j,\beta_j)$ on the base scale,
+      $$a_{jt}=A_t\alpha_j,\qquad b_{jt}=\frac{\beta_j-B_t}{A_t},\qquad
+      \hat\gamma\sim N\big(\gamma(\alpha,\beta,c),\mathbf V\big),$$
+      with $\mathbf V$ the estimates' covariance matrix, held fixed. Given
+      $c=(A_{-\text{base}},B_{-\text{base}})$ the mean is linear in $(\alpha,\beta)$,
+      $\gamma=\mathbf X(c)(\alpha,\beta)+\mathbf o(c)$ (rows of $a$: $A_t$ in column $\alpha_j$;
+      rows of $b$: $1/A_t$ in column $\beta_j$ and offset $-B_t/A_t$), so they are profiled out by
+      generalized least squares and the constants minimize
+      $$F(c)=\mathbf r^\top\mathbf W\mathbf r,\qquad\mathbf r=\hat\gamma-\mathbf o-\mathbf X
+      (\mathbf X^\top\mathbf W\mathbf X)^{-1}\mathbf X^\top\mathbf W(\hat\gamma-\mathbf o)$$
+      (`_linking.likelihood_linking_criterion`). `"likelihood"`: $\mathbf W=\mathbf V^{-1}$, so
+      $F$ is $-2$ times the profile log-likelihood up to a constant; correlated estimates of one
+      form are not counted twice. `"independent_likelihood"`: $\mathbf W=
+      \operatorname{diag}(\mathbf V)^{-1}$, the variances only (usable when $\mathbf V$ is
+      singular). `criterion` is $F$ at the solution (equateMultiple's `indlik` objective; twice
+      its `lik` objective up to the constant with $\log\det\mathbf V$).
+    - **Weight matrix** (`linking._likelihood_precision`). $\mathbf V=\mathbf G\mathbf V_\eta
+      \mathbf G^\top$ with $\mathbf G=\partial\gamma/\partial\eta^\top$ (`jax.jacfwd`) and
+      $\mathbf V_\eta$ each fit's `vcov` over the free parameters of its common items. The
+      asymptotes $g,u$ are free parameters with zero rows in $\mathbf G$, so they are integrated
+      out, which is what equateMultiple does by deleting their rows. Items in one form only need
+      no term: each has its own $(\alpha_j,\beta_j)$, and profiling them out of a normal
+      likelihood leaves the marginal covariance of the common items (equateMultiple carries them
+      in the design matrix; V100 confirms the two agree). $\mathbf V_\eta$ is zero between distinct
+      fits (item 7's rule) and keeps the cross block of two groups of one fit.
+    - **Requirements.** One factor; dichotomous common items (as item 12) with a free slope and a
+      free intercept in every form, and a `vcov` for every form: `SpecificationError` otherwise
+      (Rasch items with a fixed slope have no variance for $a$; equateMultiple fixes $A=1$ for
+      such forms, which is not the link between two Rasch fits with free latent variances, so the
+      case is refused rather than guessed). `"likelihood"` also needs $\mathbf V$ positive
+      definite (Cholesky), which fails with equality constraints between common items.
+    - **Optimization.** `newton_minimize` from the mean–geometric-mean constants, on
+      $F/\max_i W_{ii}$ so that `tol` is on the scale of the other criteria (`grad_norm` is that
+      of the scaled criterion). Quadrature is not used; `nodes` and `weights` are ignored.
+    - **Standard errors.** $\partial c/\partial\eta=-H_{cc}^{-1}H_{c\eta}$ with $\mathbf W$ held
+      fixed (`_linking.likelihood_linking_jacobian`), then `delta_vcov` and `_sensitivity` as for
+      the other methods, so `between()`, `inverse()`, `link_chain()` and `irt_equate(se=True)`
+      work unchanged. This is equateMultiple's `obsinf = FALSE`. $\mathbf W$ depends on
+      $\hat\eta$ (through $\mathbf G$) and on the estimated $\mathbf V_\eta$; both effects are
+      proportional to the residuals $\mathbf r$, which vanish in probability under the model, so
+      holding $\mathbf W$ fixed is exact to first order, like the fixed quadrature weights of
+      §16.5. In small samples it is not negligible: on the three 800-person forms of
+      `tests/test_equating_se.py`, central differences that also move $\mathbf G$ differ from the
+      reported SEs by up to 14%. equateMultiple's default (`obsinf = TRUE`), the inverse Hessian
+      of the profile log-likelihood, is not offered: it is valid only for `"likelihood"` and does
+      not give the derivatives the downstream SEs need; on V100's forms its SEs are 0.89–1.00
+      times the delta method's.
+    - **Not done.** Polytomous common items and $D>1$ (the restrictions of items 12 and 16); a
+      `link(method="likelihood")` for two forms (use `link_multiple()` with two forms); the test
+      of $F$ against $\chi^2$ as a check of the invariance of the common items; equateMultiple's
+      penalized DIF effects (`multiDIF`).
+    - **Validation (V100).** `multiec(method = "lik")` on base forms 1 and 3 and `"indlik"` on
+      base form 1, on V70's forms. `multiec()` stops its BFGS at a relative change of $10^{-8}$ of
+      the objective, so the reference also holds the minimum of the package's own objective
+      functions found by `nlminb()` from its solution: constants within $3.2\times10^{-8}$ of
+      that minimum and $5.9\times10^{-5}$ of `multiec()` itself; covariance within
+      $3.6\times10^{-4}$ of its largest entry (equateMultiple differentiates by forward
+      differences at its own solution); the `indlik` objective equals `criterion` to
+      $10^{-9}$ relative. Internally: exact recovery, the same criterion and `between()` for every
+      base, and SEs equal to central differences of the whole pipeline with $\mathbf W$ fixed to
+      $10^{-4}$ (`tests/test_link_multiple.py`).
 
 ## 36. Parametric and nonparametric bootstrap (#181)
 
@@ -7070,7 +7387,8 @@ existing quadrature grid.
      value, so the proposal depends on $(\boldsymbol\theta,\mathbf y)$ only, as an independence
      proposal must. $\ell_j$ is concave (probit regression with a normal prior), and derivatives
      use $\lambda=s\phi(\eta)/\Phi(s\eta)$ on the log scale: $\partial_\eta=\lambda$,
-     $\partial^2_\eta=-\lambda(\lambda+\eta)$. Proposals with $a_j\le0$ are rejected.
+     $\partial^2_\eta=-\lambda(\lambda+\eta)$. Proposals with $a_j\le0$ are rejected. Since
+     2026-12-15 the proposal is a defensive mixture of this normal with a $t_4$ (item 24).
      `item_step="augmented"` keeps the exact draw of item 4.3.
 
      **Measured (2026-12-03, `studies/gibbs_mixing.py` with its defaults: $N=2000$, $J=10$,
@@ -8827,6 +9145,134 @@ existing quadrature grid.
       average 5–12 on 16 cores), so the seconds are indicative. `"joint"` stays the default for
       the reasons under *Default*.
 
+24. **Frozen items in the collapsed item step: diagnosis and a defensive proposal (decision and
+    implementation, 2026-12-15).**
+    - **Symptom.** In the consensus calibration study (§47.20, PR #321), the pooled multiple-group fit
+      (`gibbs_logistic_2pl`, 3 groups of 1,000 persons, 30 items of which 12 anchors, each
+      period's 6 unique items missing in the other groups; `studies/consensus_calibration.py`,
+      seed 1, key 7, 4 chains) had one chain that disagreed with the other three, with the
+      largest $\hat R$ 1.55 after 1,000 and after 3,000 warm-up sweeps (anchor A9: $a=1.135$
+      against 0.82; period 3's group mean $-0.14$ against $-0.24$). Per-period fits with 300
+      warm-up sweeps were reported to do the same; with the study's own keys this was not
+      reproduced (the 12 period fits of seeds 1 and 101–103 at 300 warm-up sweeps all had the
+      largest $\hat R$ at most 1.015).
+    - **Not a posterior mode.** Reproduced with the same data and keys (1,000 warm-up sweeps,
+      500 draws: largest $\hat R$ 1.554). At the last draw of the odd chain, given its own
+      $\boldsymbol\theta$, the three worst items (A9, U2_2, U2_4) sit 137, 86 and 404 nats below
+      the mode of their conditional $p(a_j,d_j\mid\boldsymbol\theta,\mathbf y)$. That conditional
+      is log-concave (Newton from the prior mean reaches the mode in 2–4 steps), so there is no
+      second mode for them to be in; the other chains agree with each other (largest $\hat R$
+      1.011 without the odd chain).
+    - **Mechanism.** Those items never accepted an item step: 0 of 1,000 warm-up sweeps (traced
+      with the run's own keys) and 0 of 500 draws. Their draws take 392 distinct values out of
+      500, which is the number of accepted scale moves (acceptance 0.784); the moves are the only
+      thing that changes them. The collapsed step (item 5) is an independence Metropolis step
+      with acceptance $\min(1,w(\mathbf b')/w(\mathbf b))$, $w=p/q$, and $q$ the Laplace normal.
+      At the frozen values $w$ exceeded its value at the mode by $e^{13}$, $e^{13}$ and $e^{67}$,
+      so a proposal near the mode is accepted with probability below $e^{-13}$. The cause is the
+      tail of the conditional. For the logit the curvature per response,
+      $\sigma(\eta)(1-\sigma(\eta))$, shrinks as $\eta$ moves toward extreme probabilities, so in
+      that direction $\log p$ falls off more slowly than the quadratic of the normal and $w$
+      grows without bound. Toward probability 0.5
+      the curvature grows and the tail is lighter than the normal's, so an item started there is
+      not trapped (the unit test checks both directions). The probit freezes in the same way
+      (corrected 2026-12-16; an earlier draft of this item said it would not). The curvature of
+      $-\log\Phi(s\eta)$ tends to 1 only for the responses whose probability goes to 0 (the
+      minority ones); for the majority, whose probability goes to 1, it tends to 0 as for the
+      logit. So toward extreme probabilities the curvature first dips below its value at the
+      mode and then settles near the number of minority responses, which can stay below it. In
+      the unit test, an intercept 1.0 probit units beyond its mode (17–21 posterior SDs) is never
+      left by the normal alone in 100 draws, in all three steps. With the 2PL step on the test's
+      three items started $k$ posterior SDs out, the items move in 200 draws 75, 4 and 28 times
+      at $k=10$ for the probit (26, 2, 18 for the logit) and 6, 0, 0 at $k=15$ (0, 0, 0): the
+      probit only freezes a little farther out.
+    - **Start, not drift.** Chains start as in item 6: $a_j=e^{0.2z}$, $d_j=d_j^{(0)}+0.5z$
+      ($d_j^{(0)}$ from the observed proportion), $\theta_i=0$, focal means $0.3z$ and SDs
+      $e^{0.2z}$, with $z\sim N(0,1)$ per chain. The three items were frozen from the first sweep.
+      Their jittered intercepts moved away from 0 (U2_2: $-1.87$ and U2_4: $-1.88$ against
+      conditional modes near $-1.2$ and $-0.1$; A9: $1.21$ against $0.14$), and a jitter of 0.5
+      logits is 5–10 posterior SDs at 1,000 responses per item. The trap is absorbing: the
+      persons adapt a little to the frozen items, and the group moves change every item together,
+      so they do not move a frozen item toward its own conditional.
+    - **Fixes considered.**
+      - *More warm-up*: no. The state is absorbing ($\hat R$ 1.55 after 1,000 and after 3,000
+        sweeps); the reported success of 1,000 sweeps for the period fits was luck of the keys.
+      - *The location and scale moves* (parameter expansion; already on): no. They act on all
+        items at once along the ridge, and the frozen items moved only through them.
+      - *Interweaving (ASIS)*: not available for the logit (item 10).
+      - *Starting values from an EM fit, or without jitter*: would avoid this particular start,
+        but dispersed starts are what make $\hat R$ meaningful, and an item can be left in the
+        tail during warm-up while $\boldsymbol\theta$ settles. Not chosen.
+      - *A warning*: `summary()` already reports $\hat R$ and `consensus_calibration()` the
+        $\hat R$ of every item; a warning does not make the run usable.
+      - **A defensive proposal (chosen).** The mixture $0.9\,N(\hat{\mathbf b}_j,\mathbf C_j)+
+        0.1\,t_4(\hat{\mathbf b}_j,\mathbf C_j)$ with the Laplace location and scale (Hesterberg,
+        1995), as for the focal SDs and correlations of item 19. The $t_4$ density decays
+        polynomially and a log-concave $p$ at least exponentially, so $w$ is bounded and the
+        acceptance from any current value is bounded away from 0. It applies to the collapsed
+        binary item steps: the 2PL with one factor (with or without groups), with several factors
+        (the $t$ in each item's own dimension), and the 1-D steps of the common-slope (Rasch)
+        sampler; both links, since both can freeze. It applies also to the collapsed probit
+        graded steps, with one factor and with several (the $t$ in each item's free block of
+        slopes and thresholds; the graded target is log-concave on the ordered set, Pratt,
+        1981), which freeze in the same way (see *Other steps* below).
+        The $t$ component reuses the normal draw, scaled by $\sqrt{\nu/\chi^2_\nu}$; the choice
+        and $\chi^2_\nu$ come from a `fold_in` of the proposal key. `Moves.defensive_items=False`
+        keeps the Laplace normal alone, for the tests and studies.
+    - **Measured (2026-12-15).** The pooled fit above (same data, keys and settings): largest
+      $\hat R$ 1.554 → 1.009, all 4 chains agree (period 3's group mean $-0.241$ to $-0.243$).
+      The odd chain's items leave their starts in the first sweep. Item acceptance per chain
+      0.973–0.975 (0.874 in the odd chain) → 0.965–0.971. Cost per sweep unchanged (300 sweeps
+      of one chain of the pooled fit: 26 s → 27 s on a shared VM). Mixing where nothing froze,
+      `studies/gibbs_mixing.py --link logit --item-steps collapsed` (the settings of item 10;
+      smallest bulk ESS of the slopes / intercepts with both moves, largest $\hat R$, item
+      acceptance):
+
+      | $N$ | proposal | ESS $a$ | ESS $d$ | $\hat R$ | item acceptance | s |
+      |---|---|---|---|---|---|---|
+      | 200 | normal | 2,262 | 4,453 | 1.002 | 0.928 | 30.5 |
+      | 200 | mixture | 2,563 | 4,931 | 1.003 | 0.926 | 30.9 |
+      | 2,000 | normal | 1,618 | 2,246 | 1.002 | 0.973 | 225.4 |
+      | 2,000 | mixture | 1,622 | 2,236 | 1.002 | 0.968 | 221.6 |
+
+      The "normal" rows equal those of item 10 (the run is a deterministic function of the seed).
+      The mixture costs a little acceptance and nothing in ESS or time.
+    - **Validation.** The joint-distribution tests of item 9 (both links, every item step and
+      move set, the factor and Rasch samplers) pass with the defensive proposal, and so do the
+      V95 posterior comparisons against NUTS, and the graded suites (joint-distribution tests
+      with one factor and several). New tests: from an intercept 1.5 logits (1.0
+      probit units) farther from 0 than its conditional mode, each of the three steps, with
+      either link, never moves in 100 draws with the normal alone and moves in over 75 with the
+      mixture; and end to end, a chain started with
+      three intercepts 2.5 logits off freezes two items with the normal alone (largest $\hat R$
+      1.86) and agrees with the other chain with the mixture (slow). For the two graded steps,
+      thresholds started 1.0 beyond their modes never move in 100 draws with the normal alone and
+      move in over 75 with the mixture.
+    - **Other steps (investigated 2026-12-16).** Three more steps propose from a Laplace normal.
+      - *Probit graded items* (item 14, with several factors item 16): **freeze**. They are the
+        only update of the items, and the thresholds start with the same jitter $0.5z$. With
+        1,000 persons and 4 categories, all thresholds 0.75–1.0 beyond their modes toward extreme
+        probabilities (17–28 posterior SDs of a common shift) move in 0–26 of 200 draws with the
+        normal alone. From the usual starts (1,000 persons, 20 items, 4 categories, 3 data sets
+        × 3 keys, 4 chains of 300 warm-up sweeps and 300 draws) one run of nine froze: largest
+        $\hat R$ 1.554, the odd chain's item acceptance 0.855 against 0.95, and in its last
+        draw two items 237 and 356 nats below the mode of their conditional (0–7 nats for every
+        other item and chain). Now defensive (above); the unit test below covers both steps.
+        The same nine runs with the mixture: the frozen run's largest $\hat R$ 1.554 → 1.014 and
+        smallest bulk ESS 7 → 434; over the other eight, largest $\hat R$ 1.007–1.016 →
+        1.007–1.017, smallest bulk ESS 316–485 → 396–503, item acceptance 0.95–0.96 →
+        0.94–0.95, time unchanged.
+      - *3PL joint item step* (items 15 and 18): **does not freeze**. Each sweep first draws the
+        items given $W$ with the collapsed binary step (defensive), and the joint step only
+        follows it, so a rejected joint proposal leaves an item where that step put it. With one
+        chain's three intercepts started 2.5 off, both links, the chains agree and their joint
+        step acceptance is the same with the normal alone and with the mixture; from the usual
+        starts (3 data sets × 3 keys per link) every chain has the same acceptance. Unchanged.
+      - *Marginal person step* (item 22): **does not freeze**. Its target has the prior's tail
+        toward low $\theta$ (the likelihood levels off at $g_j$), heavier than its proposal, but
+        $\theta$ is drawn exactly given the augmentation at the start of every sweep, before
+        this step. Unchanged.
+
 ## 44. Precision: float32 by the JAX flag, experimental 16-bit E-step, accelerator warning
 
 1. **Decision (owner, 2026-12-13).** `float64` is no longer required. GPU benchmarks (T4, L4,
@@ -9190,8 +9636,66 @@ existing quadrature grid.
      the batch; a step that fails is halved up to 10 times and otherwise skipped, as in §42.3.
      No step was halved in the cases of V97.
 7. **Stages and the final estimate.**
-   - **Warm-up:** from $\boldsymbol\theta_i=\mathbf 0$, 50 steps for every person under the
-     starting values (as in §42.3).
+   - **Starting values from sum scores (decided 2026-12-15).** With the library's starting values
+     (§4.10; correlations 0) the first epochs are spent on the scale of the loadings and on the
+     correlations, which move together and slowly. When the loadings have a simple structure
+     (every item has exactly one slope that is free or fixed at a non-zero value, the same factor
+     in every group) and no table was passed to `fit`, the fit starts as follows.
+     1. *Scores.* For factor $k$ with items $J_k$, the responses are standardised per item over
+        the observed persons, $z_{ij}$. The sign $s_j=\pm1$ of an item is that of its entry in the
+        first eigenvector of the correlation matrix of $(z_{ij})_{j\in J_k}$ (pairwise over the
+        observed responses), oriented so that the entries sum to a non-negative number; a
+        reverse-keyed item then counts negatively, and the orientation is the positive one of
+        §15.31. The score is the mean of $s_jz_{ij}$ over the observed items of the person (0 with
+        none), standardised over all persons to mean 0 and variance 1.
+     2. *Parameters.* With $\boldsymbol\theta_i$ fixed at the scores, the free parameters of the
+        latent distribution are first set to the moments of the scores per group (mean,
+        variances and correlations of the covariance with divisor $n_g$; a parameter shared by
+        groups takes the mean of their values, within the bounds; skipped if the result is not
+        feasible). For one group with means 0 and variances 1 that is the complete-data
+        estimate. The steps below alone did not reach it with many factors: on the authors'
+        data (30 factors, 435 correlations) the correlations were off by up to 0.33 after 25
+        steps, the fit then ran with loadings of whole factors off by factors 0.9 to 1.7, and
+        stopped as converged at 1,300 epochs with a correlation of 0.909 with the paper's
+        Table 6 (the eight-factor test had agreed to $10^{-15}$). Then 25 steps
+        $\boldsymbol\eta\leftarrow\boldsymbol\eta+\operatorname{clip}(\mathbf C^{-1}\mathbf g,\pm1)$
+        on all persons, with $\mathbf g$, $\mathbf C$, the retraction and the halving of items 4
+        and 6: the complete-data maximum-likelihood estimate given the scores, for the item
+        parameters and the latent distribution alike (the correlations end at those of the
+        scores). Twenty-five steps are not run to convergence: on eight factors and 500 persons
+        the next step is 0.005 at most (items with intercepts beyond 3), and halves every 5
+        steps. A start needs no more.
+     3. The chains start at the scores. If a score has no variance, or the result is not finite
+        or not feasible, the library's starting values and $\boldsymbol\theta_i=\mathbf 0$ are
+        used.
+
+     The paper's code starts from the sum scores and their correlations but leaves the loadings
+     at 1 and the intercepts at 0 (item 14); that alone did not help here. Measured on the
+     authors' IPIP-NEO-300 data (30,000 persons, 30 factors, $n=1000$; an experiment patched from
+     outside, with raw sum scores; median ratio of the loadings to the paper's Table 6, for the
+     average over the 500 epochs ending at the epoch):
+
+     | start | 500 | 750 | 1000 |
+     |---|---|---|---|
+     | the library's | 0.958 | 0.981 | 0.989 |
+     | scores and their correlations only | – | – | 0.993 (last 50 epochs; the library's: 0.993) |
+     | scores, then the parameters fitted to them | 0.988 | 0.993 | 0.996 |
+     | this start as implemented (latent moments, then 25 steps) | 0.988 | 0.993 | 0.996 |
+
+     The implemented start follows the patched experiment window by window (median ratio within
+     0.0006, correlations of the parameters within 0.001). With the default settings
+     (`SOMALA(batch_size=1000)`) the fit stopped as converged at 1,050 epochs (the library's start
+     with $n=250$: 1,100) with a median ratio of 0.996 and a correlation of 0.9993 with Table 6
+     (0.989 and 0.999).
+
+     The first 50 epochs after the burn-in are at 0.981 instead of 0.902. Raising the gain of the
+     item parameters alone (3 and 6 times, the latent distribution at 1) added 0.002 to 0.003 and
+     is not adopted; raising the gain of all parameters (3 times and more) broke the
+     correlations on 3,000 persons, from either start. Other loading patterns (an item on several
+     factors, a general factor) keep the library's starting values: the scores of such factors
+     are nearly collinear, and nothing was measured.
+   - **Warm-up:** 50 steps for every person under the starting values (as in §42.3), from the
+     scores, or from $\boldsymbol\theta_i=\mathbf 0$ without them.
    - **Burn-in** (`n_burn_in` epochs, default 50): updates while $h$ is tuned; not averaged.
    - **Main stage** (at most `max_epochs`, default 2000): $h$ tuned with the decaying gain
      (item 3). The $t$ of $\gamma_t$ counts
@@ -9256,7 +9760,8 @@ existing quadrature grid.
      low-dimensional M2PL). User-facing documents say nothing about speed before this measurement.
 10. **To be decided after measurement (open).**
     - The default of `batch_sampling` (a cut permutation or a fresh draw per update; not yet
-      compared with 30 factors) and starting values from sum scores (item 14).
+      compared with 30 factors). Starting values from sum scores for loading patterns that are
+      not a simple structure (item 7).
     - Speed, (g); in particular whether a minibatch keeps an advantage at large $N$ in this
       implementation, which divides the gain by $B$. If not, drop `batch_size`, or divide by $B$
       only after the burn-in.
@@ -9337,7 +9842,8 @@ existing quadrature grid.
     - *$h$.* Chosen from four candidates and fixed (item 3).
     - *Starting values.* $\boldsymbol\theta_i$ standardised sum scores per factor, loadings 1,
       intercepts 0, correlations those of $\boldsymbol\theta$. Here $\boldsymbol\theta_i=\mathbf 0$
-      and 50 steps under the library's starting values (open, item 10).
+      and 50 steps under the library's starting values; since 2026-12-15 the scores, and the
+      parameters fitted to them (item 7).
     - *Convergence.* Windows of 50, differences at most 0.05 ten times in a row (ten here too
       since 2026-12-14, with an average over 500 epochs; item 7). The real-data script on OSF,
       however, runs a fixed 1500 epochs without the rule and writes the last iterate, and its
@@ -9345,6 +9851,885 @@ existing quadrature grid.
     - *Log-likelihood.* Self-normalised importance sampling with a normal proposal fitted to the
       last 50 draws, 20,000 points (item 13 differs in the proposal covariance and the bias
       correction).
+
+## 47. Robust characteristic-curve linking (`link(..., loss=)`)
+
+1. **Scope (decision, 2026-12-15).** Jewsbury, Nydick, Liao & Chen (2026, arXiv:2609.13590)
+   combine separately calibrated periods of an item bank in three parts: (a) a Haebara-type link
+   with a robust loss, so that a few drifting anchors do not move the link; (b) that link applied to
+   each posterior draw; (c) a product of Gaussian summaries of the item posteriors with the priors
+   counted once. Only (a) is designed here, as an option of the existing `link()`. It is useful on
+   its own (He, Cui & Osterlind, 2015; Robitzsch, 2020), it fits the differentiable linking kernel
+   unchanged, and it can be checked against R. (b) and (c) need posterior draws, which only
+   `flexpyirt.experimental` produces, and have no reference implementation (the paper publishes no
+   code and does not give its loss scale, node weights or hyperprior); they are not decided
+   (item 10).
+2. **Criterion.** With the link $\theta^*=A\theta+B$ and the category-curve difference
+   $d_{jkq}(A,B)=P^{\mathrm{tgt}}_{jk}(\theta_q)-P^{\mathrm{src}}_{jk}\big((\theta_q-B)/A\big)$ of
+   §16.5,
+
+   $$H_\rho(A,B)=\sum_{q}w_q\sum_{j\in\mathcal C}\sum_{k=0}^{K_j-1}\rho\big(d_{jkq}(A,B)\big),$$
+
+   and `symmetric=True` adds the reverse direction with the same $\rho$. Three losses:
+   - `"squared"` (default): $\rho(d)=d^2$, the Haebara criterion as it is now.
+   - `"power"`: $\rho(d)=(d^2+\varepsilon)^{p/2}$ with $0<p\le2$ and $\varepsilon>0$, the smooth
+     form of $|d|^p$ that sirt's `linking.haebara` uses ($p=1$ is the least absolute values method
+     of He et al., 2015; $p<1$ follows Robitzsch, 2020).
+   - `"pseudo_huber"`: $\rho(d)=2\delta^2\big(\sqrt{1+(d/\delta)^2}-1\big)$ (the smooth form of
+     Huber's, 1964, loss; Charbonnier et al., 1997), the loss of Jewsbury et al. The factor 2 makes
+     $\rho(d)\to d^2$ as $\delta\to\infty$ and $\rho(d)\approx2\delta|d|$ for $|d|\gg\delta$, so
+     `"squared"` is its limit, not a separate scale.
+
+   Both robust losses are twice continuously differentiable in $d$, so the Newton solver and the
+   delta method of §35 apply (items 5 and 6). The two are one family:
+   $\rho_{\mathrm{PH}}(d;\delta)=2\delta\,\rho_{\mathrm{power}}(d;p=1,\varepsilon=\delta^2)-2\delta^2$,
+   so `"pseudo_huber"` with $\delta$ gives the same link and the same standard errors as `"power"`
+   with $p=1$, $\varepsilon=\delta^2$ (found while implementing; tested). `"pseudo_huber"` is kept
+   because it is the loss of the paper and its scale reads as a probability difference.
+3. **The loss is on category curves, per item.** $\rho$ is applied to each item's category-curve
+   difference at each node, as the squared Haebara criterion of Kim & Lee (2006) already sums
+   them. Jewsbury et al. apply $\rho$ to the difference of expected item scores. For dichotomous
+   items the two are the same criterion up to the factor 2 (both categories have the same $|d|$;
+   sirt's value is also half of ours); for polytomous items they differ, and the expected-score
+   form is not added (item 10).
+4. **Haebara only.** A robust loss protects against outlying *terms of the sum*. In Haebara the
+   terms are items, so an anchor that drifted is downweighted. In Stocking–Lord the items are
+   summed into the test characteristic curve before the loss, so a robust loss would downweight
+   regions of $\theta$, not items. `loss != "squared"` with `method="stocking_lord"` (the default
+   method) raises `SpecificationError` that names `method="haebara"`.
+5. **Solver: continuation from the squared solution.** For $p\le1$ and small $\varepsilon$ the
+   criterion has a sharp curvature near $d=0$, and for $p<1$ it is not convex in $d$. The link is
+   solved in a fixed number of stages (a Python loop over the jitted `solve_linking`, whose loss
+   parameters are traced, so it compiles once): first `"squared"` from the existing mean–mean
+   start, then the robust loss with the smoothing relaxed
+   and tightened geometrically to the requested value, each stage started at the previous
+   solution ($\varepsilon_s$ from $\max(\varepsilon,10^{-1})$ down to $\varepsilon$ for `"power"`;
+   $\delta_s$ from $\max(\delta,1)$ down to $\delta$ for `"pseudo_huber"`; 5 stages). `converged`,
+   `n_iter` and `grad_norm` describe the last stage. For $p<1$ the result is a local minimum
+   reached from the squared solution; the docstring says so.
+6. **Standard errors.** $(\hat A,\hat B)$ is still a stationary point of a twice differentiable
+   criterion, so the Jacobians $-H_{cc}^{-1}H_{c\eta}$ of §16.5 and everything built on them
+   (`vcov`, `LinkResult.inverse()`, `link_chain()`, `irt_equate(..., se=True)`,
+   `scale_table(..., link=, se=True)`) need no new formulas: the kernel passes the loss through
+   to the same autodiff. They are the standard errors of the *smoothed* estimator. As
+   $\varepsilon\to0$ with $p\le1$ the estimator approaches one that is not differentiable in the
+   item parameters and the delta method is no longer a description of it. **Decision
+   (2026-12-15): no lower bound.** In the check of item 8 (d) (2PL, 20 anchors, item parameter
+   SD 0.03) the ratios of the SD of 2,000 recomputed links to the delta-method SE of $(A,B)$
+   were: $\varepsilon=10^{-2}$: 0.97, 1.00; $10^{-3}$: 0.96, 0.99; $10^{-4}$: 0.92, 0.95;
+   $10^{-5}$: 0.77, 0.89; $10^{-6}$: 0.62, 0.73 ($p=1$; the same for $\delta=\sqrt\varepsilon$).
+   The delta method overstates the spread as the smoothing goes to 0, but where it breaks down
+   depends on the size of the item parameters' errors, which `link()` does not choose, so a
+   fixed bound would be arbitrary. The docstring gives the numbers and suggests a bootstrap below
+   $\varepsilon=10^{-4}$ ($\delta=0.01$).
+7. **API.** `link(..., loss="squared", power=1.0, smoothing=1e-3, huber_scale=0.03)`.
+   - `loss: Literal["squared", "power", "pseudo_huber"]`.
+   - `power` is $p$ (sirt `pow`), `smoothing` is $\varepsilon$ (sirt `eps`; in units of a squared
+     probability difference, so differences below $\sqrt\varepsilon\approx0.03$ are treated
+     almost quadratically), `huber_scale` is $\delta$ (a probability difference). Each is read
+     only by its own loss; a non-default value with another loss raises `SpecificationError`.
+   - `LinkResult` gains `loss` and `loss_parameters` (a dict), shown in `summary()`.
+     `LinkResult` is not written to JSON, so no schema version changes.
+   - Stage 1 covers one factor (`transformation="diagonal"`, $D=1$) and every item family that
+     `link()` already links. $D>1$ raises for a robust loss; `link_multiple()` and
+     `screen_common_items()` have no `loss` argument until they are designed (item 10).
+     `link_chain()` reports the loss of its first link, as it does the method.
+   - Defaults: $p=1$ is the least absolute values method of He et al., and $\varepsilon=10^{-3}$
+     is sirt's default. No source gives a default for $\delta$ (the paper does not state its
+     value). **Decision (2026-12-15): $\delta=0.03\approx\sqrt{10^{-3}}$**, so that the two
+     defaults give almost the same link (item 2). In the simulation of item 8 (e), $\delta=0.1$
+     (equivalently $\varepsilon=10^{-2}$) removed only about half of the error that 10–20%
+     drifting anchors put into the squared link, while $\varepsilon=10^{-3}$ removed most of it
+     and lost nothing without drift.
+8. **Validation (V98).**
+   - (a) *Reductions.* `loss="power", power=2` and `loss="pseudo_huber", huber_scale=1e3` return
+     the constants of `loss="squared"` (to $10^{-8}$), and the criterion at fixed $(A,B)$ equals a
+     NumPy evaluation of item 2.
+   - (b) *Reference built in R.* `validation/r/v98_robust_haebara.R` writes the criterion of
+     item 2 from its formula and minimises it with `nlminb`: 2PL, 20 anchors of which 3 have
+     drifted, $p\in\{1,0.5\}$, $\varepsilon\in\{10^{-3},10^{-4}\}$, $\delta\in\{0.05,0.1\}$, with
+     `symmetric` on and off; the same for 3PL and for graded items. Compared: the criterion at
+     the reference's constants (to $10^{-12}$ relative, which does not depend on either
+     optimiser), the constants (to $10^{-8}$) and the minimised criterion (to $10^{-10}$
+     relative). **Result:** all 42 links (3 models × 7 losses × 2 directions) agree to
+     $4\times10^{-11}$ in the constants and $6\times10^{-15}$ relative in the criterion, $p=0.5$
+     included, so the continuation and the R optimiser started from the squared solution reach
+     the same minimum.
+   - (c) *sirt.* `sirt::linking.haebara` estimates common item parameters jointly with each
+     study's mean and SD, which is a different estimator from a pairwise link. With a weight $W$
+     on the source study its common parameters tend to the source's, and its criterion to ours
+     with $A=1/\sigma$, $B=-\mu/\sigma$. Tried on prototype data (2PL, 20 anchors of which 3
+     drifted) with sirt 4.2.133: at $W=10^4$
+     the constants agree to $5\times10^{-6}$ ($p=2$), $9\times10^{-6}$ ($p=1$,
+     $\varepsilon=10^{-3}$), $8\times10^{-6}$ ($p=1$, $\varepsilon=10^{-4}$) and
+     $4\times10^{-5}$ ($p=0.5$); at $W=10^6$ sirt's optimiser stops near its start for $p<2$. So
+     sirt is a check at $10^{-4}$ of the direction and the parameterisation, and (b) is the
+     precise one. sirt has no pseudo-Huber loss. **Result** (the 2PL data of (b)):
+     $6\times10^{-6}$ to $3\times10^{-5}$ for L2 and $p\in\{1,0.5\}$.
+   - (d) *Standard errors.* The Jacobians against central differences of the solver, and `vcov`
+     against the covariance of links recomputed on 2,000 draws of the item parameters from
+     $N(\hat\eta,\hat V)$, over a grid of $\varepsilon$ and $\delta$. **Result:** Jacobians to
+     $10^{-8}$ relative for every loss; the SEs as in item 6. The test keeps the losses whose
+     ratio is within 6% ($\varepsilon\ge10^{-3}$, $\delta\ge0.03$).
+   - (e) *Beyond agreement.* Bias and RMSE of $(A,B)$ with 0%, 10% and 20% of the anchors
+     drifting, against `"squared"` and against `screen_common_items()` followed by `"squared"`.
+     **Result** (400 replications, 20 2PL anchors, $A=1.2$, $B=0.4$, parameter noise SD 0.05 or
+     0.15 on both forms, drifting anchors shifted by $\pm U(0.5,1)$ in difficulty; RMSE of
+     $A$ / $B$):
+
+     | noise, drift | squared | $p=1$, $\varepsilon=10^{-2}$ | $p=1$, $\varepsilon=10^{-3}$ | $p=1$, $\varepsilon=10^{-4}$ | $p=0.5$, $\varepsilon=10^{-3}$ |
+     |---|---|---|---|---|---|
+     | 0.05, 0% | .019 / .021 | .019 / .021 | .019 / .021 | .020 / .022 | .019 / .021 |
+     | 0.05, 10% | .056 / .069 | .031 / .039 | .022 / .027 | .021 / .025 | .020 / .024 |
+     | 0.05, 20% | .089 / .099 | .050 / .058 | .031 / .036 | .026 / .031 | .024 / .028 |
+     | 0.15, 0% | .056 / .059 | .054 / .059 | .055 / .063 | .057 / .067 | .058 / .069 |
+     | 0.15, 10% | .076 / .096 | .064 / .080 | .063 / .077 | .065 / .077 | .066 / .077 |
+     | 0.15, 20% | .108 / .116 | .084 / .093 | .077 / .088 | .078 / .088 | .075 / .087 |
+
+     The comparison with `screen_common_items()` followed by `"squared"` is not run yet (it needs
+     fitted forms; item 10). The test keeps the case with noise 0.05 and 4 of 20 anchors drifting
+     at 200 replications and requires the RMSE of $p=1$, $\varepsilon=10^{-3}$ to be below 0.6 of
+     the squared one.
+9. **Kernel changes.** `_haebara_direction` takes the loss as a static argument and a pytree of
+   its parameters (traced, so the continuation does not recompile); `linking_criterion`,
+   `solve_linking`, `linking_jacobians` and `linking_vcov` pass them through. `"squared"` keeps
+   its present code path, so existing results do not change in the last digit. Tests:
+   `tests/test_robust_linking.py`. Reference: `validation/r/v98_robust_haebara_reference.R` →
+   `tests/reference/sirt/v98_robust_haebara.json` (no mirt, so outside the mirt metadata checks,
+   like `factorcopula/`).
+10. **Open.**
+    - The comparison with `screen_common_items()` of item 8 (e).
+    - Robust `link_multiple()`. Its Haebara criterion compares each form with the *average* of
+      the transformed parameters (Battauz, 2017), and an average is itself moved by a drifting
+      item. sirt instead frees the common item parameters; that form would be validated by sirt
+      directly, without the weight of item 8 (c), and is probably the one to add.
+    - $D>1$ (§19, §35.16): the criterion generalises as it is; no reference exists.
+    - Anchor weights $\omega_j$ (Jewsbury et al. weight by response counts; sirt has a weight
+      column) and the expected-score form of item 3.
+    - `screen_common_items()` after a robust link: the displacement of an item is then measured
+      from a link that the item did not move.
+    - Parts (b) and (c) of item 1. With a fixed prior common to all periods, (c) reduces to
+      $\Lambda_c=\sum_m\Lambda_m-(M-1)\Omega$, which the present Gibbs priors allow; the paper's
+      population layer needs a hierarchical model with item covariates, designed in §49. (b) and (c) with fixed priors are stage 2, items 11–19; the population layer is §49.
+
+**Stage 2: per-draw links and the Gaussian consensus (experimental).** Items 11–19 design parts (b)
+and (c) of item 1 with one fixed prior per period. The population layer of the paper is stage 3
+(§49).
+
+11. **Scope (decision, 2026-12-15).** `flexpyirt.experimental.consensus_calibration()` takes the
+    posterior draws of several separately calibrated periods, links every kept draw of each
+    non-reference period onto the reference period with the robust Haebara link of items 2–5, and
+    combines Gaussian summaries of the linked item posteriors with each prior counted once
+    (Jewsbury et al., 2026). It lives in `flexpyirt.experimental` because its input does, emits
+    `ExperimentalWarning`, and leaves with the Gibbs samplers at the earliest. No reference
+    implementation exists, so it is validated by its algebra, by `link()` on single draws and
+    against one pooled Gibbs fit of all periods (item 19), the check the paper itself uses.
+12. **Input.** `results`: a mapping from period label to `GibbsResult`, in time order. Every
+    result is a one-factor, one-group 2PL of `gibbs_logistic_2pl` or `gibbs_probit_2pl`
+    (`settings["model"] == "2pl"`, no `factor_names`, no `group_names`), all with the same link
+    function; anything else raises `SpecificationError` (item 18). `reference=` names the reference
+    period (default: the first). Items are matched by name (`item_names`). The anchors of period
+    $m$ are the items it shares with the reference, or the intersection with `anchors=` (one set
+    of names for all periods). An item that two non-reference periods share but the reference does
+    not is linked through each period's own link and combined like any other. A period with fewer
+    than 2 anchors left after screening (item 15) raises `IdentificationError`; linking through an
+    intermediate period is open (item 18).
+13. **Which draws are linked, onto what (decision).**
+    - *Target: the reference's posterior means, not paired draws.* The link of each draw of period
+      $m$ has as its target the posterior means $(\bar a_j,\bar d_j)$ of the anchors in the
+      reference period (over all its chains and draws). The reference's scale is fixed by
+      $\theta\sim N(0,1)$ in every draw, so a reference *draw* as the target would only add the
+      noise of the reference's anchor estimates to each link; and it would make period $m$'s
+      linked draws depend on the reference data, which item 16 counts again through
+      $\Lambda_{\mathrm{ref}}$. The cost of the mean: the link ignores the uncertainty of the
+      reference's anchor estimates (of the order of an anchor's posterior variance divided by the
+      number of anchors). Paired draws are open (item 18).
+    - *Thinning.* `n_link_draws=200` (the paper's number) draws are taken at evenly spaced
+      positions $\mathrm{round}(\mathrm{linspace}(0,CT-1,S))$ of the $C$ chains of $T$ draws
+      concatenated in order; `None` takes all. Deterministic, so no key. The reference period is not
+      linked and its moments use all its draws.
+14. **The per-draw link.** For draw $s$ of period $m$, $(A_s,B_s)$ minimises the Haebara criterion
+    of item 2 between the reference's mean anchor curves and the draw's anchor curves, one
+    direction (curves compared on the reference scale), with the loss of `loss=` (default
+    `"pseudo_huber"`, the paper's; `huber_scale=0.03`, `power=`, `smoothing=` as in `link()`, same
+    defaults and checks). The stage 1 kernel `solve_linking` is used unchanged, `jax.vmap`ped over
+    the $S$ draws (each draw's anchor parameters are its `eta_s`; the target is fixed), with the
+    continuation of item 5 (each stage one vmapped call; one compilation per problem shape). The
+    start of each draw is its mean–mean constants (as `link()`, computed in JAX). Nodes and weights
+    (not given by the paper; **decision**): the default grid of `link()` for a fit with a
+    $N(0,1)$ latent distribution, 61 equally spaced nodes on $[-6,6]$ weighted by the standard
+    normal density and normalised, because the reference population is $N(0,1)$ by the samplers'
+    identification; `nodes=` and `weights=` as in `link()`. For the probit 2PL the curves are
+    $\Phi(a\theta+d)$ (a private kernel that the parameter transform of §16.5 accepts). Each draw's
+    linked parameters are $a^*=a/A_s$, $d^*=d-aB_s/A_s$ (`transform_kernel_params`), for every
+    item of the period, anchors and unique items. Draws whose link did not converge are kept; their
+    number is reported per period with a `ConvergenceWarning`.
+15. **Anchor screening (before the link, per non-reference period).**
+    - *R-hat.* An anchor is not used for period $m$'s link when the rank-normalised split
+      $\hat R$ (§43.7) of its $a_j$ or $d_j$ exceeds `rhat_threshold=1.05` in period $m$ or in the
+      reference (the paper's rule). It is still combined (item 16); the result reports its
+      $\hat R$.
+    - *Purification by mean–sigma (Marco, 1977; iterative in the sense of Candell & Drasgow,
+      1988).* On the posterior means of the difficulties $b_j=-\bar d_j/\bar a_j$ of the $n$
+      anchors left: starting from all of them, the mean–sigma constants of the kept set $K$,
+      $A=\mathrm{sd}(b^{\mathrm{ref}}_K)/\mathrm{sd}(b^{(m)}_K)$,
+      $B=\overline{b^{\mathrm{ref}}_K}-A\,\overline{b^{(m)}_K}$, give residuals
+      $r_j=|A b^{(m)}_j+B-b^{\mathrm{ref}}_j|$ for all $n$; the next $K$ is the $n-\lfloor fn\rfloor$
+      anchors with the smallest residuals ($f$ = `purification_fraction=0.1`, the paper's top
+      decile), until $K$ does not change or after `purification_iterations=5` iterations.
+      **Interpretation (decision):** "drop the top decile" is read as a fixed point of constant size
+      $\lfloor fn\rfloor$ excluded, not as a further decile removed in every iteration (which would
+      remove 41% of the anchors after 5 iterations whether or not any drifted). With fewer than 10
+      anchors nothing is purged. `purification_fraction=0` turns it off. Purged anchors are still
+      combined.
+16. **Gaussian summaries (decision: $(a,d)$ jointly).** For item $j$ in period $m$ the linked
+    draws give $\mu_{mj}$ (their mean) and $\Sigma_{mj}$ (their sample covariance, $S-1$
+    denominator), $\Lambda_{mj}=\Sigma_{mj}^{-1}$, in the slope–intercept pair $(a_j,d_j)$, the
+    $2\times2$ block jointly. Why this parameterisation: (i) the samplers' item prior is Gaussian in
+    $(a,d)$ (truncation to $a>0$ aside), so dividing it out (item 17) is exact here and not in
+    $(\log a,d)$ or $(a,b)$; (ii) for given $(A,B)$ the link is linear in $(a,d)$, so a Gaussian
+    posterior stays Gaussian after the link; (iii) the pair is jointly needed because the posterior
+    correlation of $a_j$ and $d_j$ is large for items far from the population mean, and the link
+    adds to it ($d^*=d-aB/A$). The cost is the skewness of $a_j$'s posterior in small samples,
+    which a Gaussian in $(a,d)$ does not describe; $(\log a,d)$ with a matching prior
+    approximation is open (item 18).
+17. **Combination with each prior counted once.** Period $m$'s prior is
+    $N(\mathbf m_m,\Omega_m^{-1})$ with $\mathbf m_m=(\mu_a,\mu_d)$,
+    $\Omega_m=\mathrm{diag}(\sigma_a^{-2},\sigma_d^{-2})$ (its `GibbsPriors`), on period $m$'s
+    scale. After the link it is the image under $(a,d)\mapsto T_m(a,d)$,
+    $T_m=\begin{pmatrix}1/\bar A_m&0\\-\bar B_m/\bar A_m&1\end{pmatrix}$, with $(\bar A_m,\bar B_m)$
+    the mean of the per-draw links: $\tilde{\mathbf m}_m=T_m\mathbf m_m$,
+    $\tilde\Omega_m=T_m^{-\top}\Omega_mT_m^{-1}$ (the reference's prior is untransformed). The
+    consensus prior $N(\mathbf m^*,\Omega^{*-1})$ is the reference period's prior. For item $j$
+    with the set $P_j$ of periods that have it:
+    $$\Lambda_{cj}=\sum_{m\in P_j}\Lambda_{mj}-\sum_{m\in P_j}\tilde\Omega_m+\Omega^*,\quad
+    \mathbf b_{cj}=\sum_{m\in P_j}\Lambda_{mj}\mu_{mj}-\sum_{m\in P_j}\tilde\Omega_m
+    \tilde{\mathbf m}_m+\Omega^*\mathbf m^*,\quad\mu_{cj}=\Lambda_{cj}^{-1}\mathbf b_{cj}$$
+    (Jewsbury et al., 2026; the Bayesian committee machine of Tresp, 2000). With $A=1$, $B=0$ and
+    one prior $\Omega$ for all periods this is $\Lambda_c=\sum_m\Lambda_m-(|P_j|-1)\Omega$.
+    **Decision: transform each period's prior by its link.** The prior a linked posterior carries
+    is its period's prior seen on the reference scale; dividing out the untransformed prior would
+    be wrong by an amount that grows with $|A-1|$ and $|B|$. The mean link is used for the
+    transform because the prior's precision is small next to the posterior's, so the variation of
+    $(A_s,B_s)$ over draws changes $\tilde\Omega_m$ by a second-order amount; the truncation
+    $a>0$ is a common indicator and drops out of the product. An item of one period only gets that
+    period's posterior with its prior replaced by the consensus prior (for a reference-only item
+    exactly its own posterior). **Non-positive-definite $\Lambda_{cj}$** (smallest eigenvalue
+    $\le0$ or not finite; it happens when Monte Carlo error makes a weakly informed period's
+    $\Lambda_{mj}$ smaller than its prior): the item is flagged and falls back to the consensus
+    prior, as in the paper. The core is the pure function
+    `flexpyirt.experimental._consensus.combine_gaussian(means, precisions, prior_means,
+    prior_precisions, consensus_mean, consensus_precision, present)` over $P$-dimensional
+    parameters with per-period, per-item priors, which stage 3 reuses with a hierarchical
+    $\Omega^*$.
+18. **Result and coverage.** `ConsensusResult` (frozen dataclass): `item_names`, `period_names`,
+    `reference`; `mean` $(J,2)$, `cov` and `precision` $(J,2,2)$ in $(a,d)$; `fallback` $(J,)$;
+    `present` $(M,J)$; `period_mean` $(M,J,2)$ and `period_cov` $(M,J,2,2)$ (NaN where absent);
+    `links` (period → $(S,2)$ array of $(A_s,B_s)$; not for the reference), `link_converged`
+    (period → $(S,)$), `linked_draws` (period → $(S,J_m,2)$), `anchors` (period → names used in the
+    link), `screening` (a DataFrame per period and candidate anchor: $\hat R$ of $a$ and $d$, the
+    purification residual and the reason an anchor was dropped), `settings`. `summary()` gives
+    `mean`, `sd`, `q2.5`, `q97.5` (Gaussian) per (`parameter` $\in\{a,d\}$, `item`), `n_periods`
+    and `fallback`. Not written to JSON. **Covered:** the logistic and probit 2PL, one factor, one
+    group. **Open:** Rasch (its slopes are fixed at 1, so a link with $A\ne1$ leaves the model),
+    3PL (the Beta prior of $g$ is not Gaussian) and the graded model (ordered thresholds), several
+    factors, multiple-group results, linking through an intermediate period, paired-draw links,
+    $(\log a,d)$ moments, anchor weights, the uncertainty of the link in the prior transform, the
+    understated posterior SDs of the anchors (item 20). Fits with `item_covariates=` are rejected:
+    their prior is hierarchical, and their consensus is stage 3's `consensus_population` (§49; #331).
+19. **Validation (V102).** `tests/test_consensus.py`; the simulations are marked slow.
+    - (a) *Algebra.* `combine_gaussian` against a NumPy loop over items and periods (absent
+      periods, per-item priors, $P=1,2,3$), the reduction to $\sum\Lambda_m-(M-1)\Omega$, the
+      fallback, and exactness on a conjugate linear–Gaussian model where the product of the
+      per-period posteriors divided by the prior is the full-data posterior.
+    - (b) *Per-draw link.* The vmapped links of single draws against `link(..., method="haebara",
+      loss=...)` on fits whose parameters are fixed at those draws (`_make_fixed_fit`), for the
+      squared and the pseudo-Huber loss, to $10^{-8}$; the probit criterion against NumPy; the
+      screening on constructed posterior means.
+    - (c) *Pooled fit.* Three periods simulated from one 2PL bank on a common scale (12 anchors in
+      every period, 6 unique items per period, 1,000 persons per period, populations $N(0,1)$,
+      $N(0.4,1.2^2)$, $N(-0.3,0.8^2)$, so the true links are $(1.2,0.4)$ and $(0.8,-0.3)$), each
+      fitted with `gibbs_logistic_2pl` (4 chains, 1,000 warm-up sweeps, 500 draws); the consensus
+      against one multiple-group `gibbs_logistic_2pl` of the stacked data (unadministered items
+      missing, the reference period the reference group). `studies/consensus_calibration.py`.
+      Result: item 20.
+    - (d) *Drift.* The same design with 3 of the 12 anchors of period 2 shifted by $+1,-1,+1$ in
+      difficulty: the links of period 2 and the error of the consensus for its unique items
+      against the generating values, pseudo-Huber with screening against the squared loss without
+      purification. Result: item 20.
+20. **Results (2026-12-16, 500 warm-up sweeps, 4 chains).** Every per-period fit converged
+    (largest $\hat R$ 1.015).
+    - (c) The pooled multiple-group fit converged with all 4 chains (largest $\hat R$ 1.010).
+      Before #329 it did not, even with 3,000 warm-up sweeps (largest $\hat R$ 1.55), and
+      per-period fits with 300 warm-up sweeps sometimes failed the same way. That was not a
+      second posterior mode: in one chain a few items were frozen at their starting values,
+      because the item step's normal (Laplace) proposal has lighter tails than the logistic
+      posterior far from its peak, so every proposal was rejected (§43). #329 made the proposal a
+      normal–$t_4$ mixture, and the study now uses 500 warm-up sweeps.
+      `consensus_calibration()` still reports the $\hat R$ of every item. With the pseudo-Huber loss:
+
+      | | $|\Delta\text{mean}|/\text{SD}_{\text{pooled}}$, median (max) | $\text{SD}/\text{SD}_{\text{pooled}}$, median (range) |
+      |---|---|---|
+      | $a$, anchors | 0.17 (0.26) | 0.85 (0.80–0.93) |
+      | $a$, unique | 0.07 (0.34) | 0.97 (0.84–1.15) |
+      | $d$, anchors | 0.07 (0.23) | 0.74 (0.63–0.89) |
+      | $d$, unique | 0.04 (0.27) | 0.93 (0.78–1.01) |
+
+      Mean links $(1.222,0.454)$ and $(0.772,-0.243)$; no fallback. RMSE against the generating
+      values (2026-12-15 run, 3 chains of the pooled fit): consensus $0.095$ ($a$) and $0.101$
+      ($d$), pooled $0.096$ and $0.096$. The squared loss gives the same within 0.15 SD (anchors'
+      $a$: median 0.28, max 0.43). So the consensus
+      means agree with the pooled fit to well within a posterior SD and recover the items as well
+      as it does, and the SDs of the unique items agree. **The anchors' SDs are 15–25% too
+      small.** Two causes, both of the method as specified: each draw's link is fitted to that
+      draw's anchors, so it absorbs their common shift and scale and the linked anchor draws vary
+      less than the anchors' posterior on the reference scale; and the link's target is the
+      reference's mean (item 13), so the reference's anchor uncertainty does not enter the link.
+      The pooled fit instead carries the uncertainty of the focal groups' means and SDs into
+      every anchor. A correction (for instance adding the spread of the links to the anchors'
+      covariance, or paired-draw links) is open (item 18). Not a nightly test: it takes about
+      15 minutes.
+    - (d) 3 replications (seeds 101–103):
+
+      | variant | mean link of period 2 (true $(1.2,0.4)$) | RMSE of the unique items $a$ / $d$ | RMSE of the stable anchors $a$ / $d$ |
+      |---|---|---|---|
+      | pseudo-Huber, screened | $(1.146,0.439)$ | 0.145 / 0.160 | 0.079 / 0.092 |
+      | pseudo-Huber, no purification | $(1.129,0.426)$ | 0.160 / 0.147 | 0.082 / 0.092 |
+      | squared, no purification | $(1.033,0.338)$ | 0.264 / 0.114 | 0.120 / 0.079 |
+
+      The robust link removes most of the scale error that the drifting anchors put into $A$
+      (error 0.05 against 0.17), which halves the error of the unique items' slopes. The
+      intercepts do not improve: $d^*=d-aB/A$ depends on $B/A$, and the squared link's errors in
+      $A$ and $B$ happen to cancel there ($B/A=0.328$ against the true 0.333; pseudo-Huber 0.383).
+      The mean–sigma purification of 12 anchors excludes $\lfloor1.2\rfloor=1$ anchor, so with 3
+      drifted ones it cannot remove them all and adds little here; with these sizes the robust
+      loss does the work. The nightly test is
+      replication 1: the error of $A$ below 0.1 and below the squared loss's, and the unique
+      items' slope RMSE below the squared loss's.
+
+## 48. Precision-weighted linking (#315)
+
+`link(source, target, method="precision_weighted")` estimates the linking constants from the
+common items one item at a time and averages the item estimates with weights equal to their
+precisions (van der Linden & Barrett, 2016, Eqs. 44, 45, 61, 62; Barrett & van der Linden, 2019).
+The text of the 2019 paper was not available when this was written (2026-12-15). The estimator
+and the example below are from the 2016 paper, which is open access. The 2019 paper derives the
+asymptotic standard errors and compares them with those of the other methods. Its abstract
+(Crossref) describes the same estimator.
+
+1. **Estimator.** With $\theta^*=A\theta+B$ from the source scale to the target scale, a
+   common item $j$ has $a^*_j=a_j/A$ and $b^*_j=Ab_j+B$, so each item identifies both constants:
+   $$\hat u_j=\frac{\hat a^{\mathrm{src}}_j}{\hat a^{\mathrm{tgt}}_j},\qquad
+   \hat v_j=\hat b^{\mathrm{tgt}}_j-\hat u_j\hat b^{\mathrm{src}}_j
+   =\frac{\hat d^{\mathrm{src}}_j-\hat d^{\mathrm{tgt}}_j}{\hat a^{\mathrm{tgt}}_j}$$
+   (the second form is in the slope–intercept parameters, $b=-d/a$). The constants are the
+   precision-weighted means
+   $$\hat A=\frac{\sum_jw^u_j\hat u_j}{\sum_jw^u_j},\quad
+   \hat B=\frac{\sum_jw^v_j\hat v_j}{\sum_jw^v_j},\qquad
+   w^u_j=\hat\sigma_{u_j}^{-2},\ w^v_j=\hat\sigma_{v_j}^{-2}.$$
+   $\hat v_j$ uses the item's own $\hat u_j$, not $\hat A$: this reproduces the paper's Table 3
+   from its Table 1 (largest difference 5e-4, the rounding of Table 1).
+2. **Item standard errors.** $\hat\sigma^2_{u_j}$ and $\hat\sigma^2_{v_j}$ come from the
+   first-order delta method: $g_j^\top V g_j$ with $g_j=\partial(\hat u_j,\hat v_j)/\partial
+   (\boldsymbol\eta_s,\boldsymbol\eta_t)$ by automatic differentiation and $V$ the covariance of
+   the two fits' common-item free parameters. For independent fits $V$ is block-diagonal (as in
+   §16.5). When one multiple-group fit is passed as both `source` and `target`, the cross block
+   enters, and so do shared `free_id`s. With the paper's Table 2 covariances this gives Table 3's
+   $\hat\sigma_{u_j}$ within 3% and $\hat\sigma_{v_j}$ within 11%. The differences come from the
+   three printed decimals of Table 2: a variance of $b$ printed as 0.001 can be anything from
+   0.0005 to 0.0015.
+3. **Standard errors of the constants.** The paper's
+   $\hat\sigma_A=(\sum_jw^u_j)^{-1/2}$ (Eq. 62) treats the item estimates as independent. Within
+   one calibration they are not: the items share the identification of the scale. The library
+   therefore reports the delta method over all common-item parameters:
+   $$J=\frac{\partial(\hat A,\hat B)}{\partial\boldsymbol\eta}
+   =\begin{pmatrix}\sum_jw^u_jg^u_j/\sum_jw^u_j\\ \sum_jw^v_jg^v_j/\sum_jw^v_j\end{pmatrix},
+   \qquad \operatorname{Cov}(\hat A,\hat B)=JVJ^\top,$$
+   with the weights held fixed at their estimates. Holding them fixed is exact to first order.
+   The derivative of $\hat A$ with respect to $w^u_j$ is $(\hat u_j-\hat A)/\sum_kw^u_k$, which is
+   $O_p(N^{-1/2})$ because every $\hat u_j$ estimates the same $A$. The sampling error of the
+   weights therefore enters only at second order. When $V$ is block-diagonal over items, this
+   covariance reduces to Eq. 62. The sensitivities are stored as for the other methods, so
+   `inverse()`, `link_chain()` and the standard errors of `irt_equate()` work unchanged.
+4. **Scope.**
+   - Unidimensional fits.
+   - Every common item must be dichotomous (`TwoPL`, `ThreePL`, `FourPL`, `Rasch`), graded
+     (`GRM`) or generalized partial credit (`GPCM`, `PCM`); see item 8. Nominal items and other
+     kernels raise `SpecificationError`.
+   - Both fits need `vcov` whenever a common item has a free parameter, because the weights
+     depend on it. Otherwise the call raises `SpecificationError`.
+   - Items whose $\hat u_j$ has zero variance (slopes fixed in both fits, as in a Rasch model with
+     fixed unit slopes):
+     - If every common item is like this and the $\hat u_j$ agree, they get equal weights. Then
+       $\hat A$ is that common value, with a standard error of 0.
+     - If only some items are like this, or the fixed ratios disagree, the call raises
+       `SpecificationError`. A zero variance would be an infinite weight.
+     - The same rule applies to $v$.
+   - $\hat A\le0$ raises `SpecificationError`. Slopes of opposite sign in the two fits mean
+     reflected scales.
+   - `symmetric=True`, `nodes=` and `weights=` are rejected. The estimator compares no curves.
+     It is also not symmetric: the mean of $1/\hat u_j$ is not $1/\hat A$.
+5. **Result.**
+   - `LinkResult.method == "precision_weighted"`, `criterion` and `grad_norm` are NaN, `n_iter`
+     is 0 and `converged` is `True` (as for the moment methods of `link_multiple`).
+   - New field `item_constants`, for this method only (`None` otherwise): one row per location
+     estimate $\hat v_{jk}$ (item 8), with `item`, `location` ($k$, 1 for a dichotomous item),
+     `u`, `u_se`, `v`, `v_se` and the normalised weights `u_weight` and `v_weight`. A
+     dichotomous item has one row. The `u` columns describe the item and repeat on each of its
+     rows; `v_weight` sums to 1 over all rows, `u_weight` over the items (one row per item). The
+     item precisions add up, so the table shows how much each anchor contributes. This was the
+     point of the 2019 paper for linking design.
+   - `inverse()` sets `item_constants` to `None`, because the table belongs to the original
+     direction.
+   - `LinkResult` is not written to JSON, so no `schema_version` changes.
+6. **Validation (V99).**
+   - (a) The paper's example (Tables 1–4) as unit tests, within the rounding of the tables.
+   - (b) `validation/r/v99_pw_linking_reference.R` computes $\hat u_j$, $\hat v_j$, their
+     analytic delta-method SEs, $(\hat A,\hat B)$ and both standard errors in base R: the full
+     $JVJ^\top$ and the independent Eq. 62. The inputs are mirt's estimates and Oakes covariance
+     blocks of V20a (2PL), V20d (3PL), V20b (GRM), V20c (GPCM) and V20f (2PL + GPCM).
+     flexpyirt's JAX core is compared on the same inputs. For the polytomous cases the script
+     also forms the within-item weights $\hat\Sigma_j^{-1}\mathbf 1$ of item 8 by `solve()`.
+   - (c) End to end: both forms calibrated in flexpyirt.
+   - mirt has no linking. The R script calls no mirt function; it reads `v20_linking.json` and
+     copies that file's `mirt_version` and `mirt_sha`.
+7. **Not done.** Nominal and multidimensional items, `link_multiple()` and
+   `screen_common_items()`: `screen_common_items()` still takes the two criterion methods only.
+8. **Polytomous items (graded and generalized partial credit).** Neither paper treats them: the
+   2016 paper and the 2019 paper (by its abstract) derive the estimator for the dichotomous
+   logistic models. The extension keeps their principle, one estimate of each constant per
+   parameter that carries the scale, combined by inverse covariance.
+   - **Item constants.** An item has one slope, so one $\hat u_j=\hat a^{\mathrm{src}}_j/
+     \hat a^{\mathrm{tgt}}_j$ as before. Each of its $K_j-1$ location parameters transforms as
+     $b^*=Ab+B$ and gives one estimate of $B$:
+     - GRM, category boundaries $b_{jk}=-d_{jk}/a_j$ (the transformation $d^*_k=d_k-a^*B$ of
+       §16.5): $\hat v_{jk}=(\hat d^{\mathrm{src}}_{jk}-\hat d^{\mathrm{tgt}}_{jk})/
+       \hat a^{\mathrm{tgt}}_j$.
+     - GPCM, step difficulties $b_{jk}=-(d_{jk}-d_{j,k-1})/a_j$ with $d_{j0}=0$ (the cumulative
+       intercepts transform as $d^*_k=d_k-k\,a^*B$): $\hat v_{jk}=(\Delta\hat d^{\mathrm{src}}_{jk}
+       -\Delta\hat d^{\mathrm{tgt}}_{jk})/\hat a^{\mathrm{tgt}}_j$, $\Delta d_k=d_k-d_{k-1}$.
+       The cumulative form $(\hat d^{\mathrm{src}}_{jk}-\hat d^{\mathrm{tgt}}_{jk})/
+       (k\hat a^{\mathrm{tgt}}_j)$ is the mean of the first $k$ step estimates, so it would
+       count the early steps several times; the step form uses each parameter once.
+     - A dichotomous item is the case $K_j=2$, with the formulas of item 1.
+   - **Weights within an item.** The $\hat v_{jk}$ of one item share $\hat a^{\mathrm{tgt}}_j$
+     and, in the GRM, are positively correlated (0.2–0.7 in V20b). Weighting each by its own
+     $\hat\sigma^{-2}_{v_{jk}}$ would count an item with many correlated thresholds as several
+     independent anchors. The library uses the generalized least squares mean with a
+     block-diagonal covariance, one block $\hat\Sigma_j=\operatorname{Cov}(\hat{\mathbf v}_j)$
+     per item:
+     $$\hat B=\frac{\sum_j\mathbf w_j^\top\hat{\mathbf v}_j}{\sum_j\mathbf 1^\top\mathbf w_j},
+     \qquad \mathbf w_j=\hat\Sigma_j^{-1}\mathbf 1.$$
+     Item $j$ then contributes $\mathbf 1^\top\hat\Sigma_j^{-1}\mathbf 1$, the precision of
+     its own best linear estimate of $B$, whatever its number of categories. For $K_j=2$,
+     $\mathbf w_j=\hat\sigma^{-2}_{v_j}$ and the estimator is the paper's. Within an item a
+     weight can be negative when the locations are strongly correlated; the item's total weight
+     is positive because $\hat\Sigma_j$ is positive definite. In V99 no weight is negative: the
+     GPCM step estimates are nearly uncorrelated ($-0.33$ to $0.20$ in V20c), the GRM
+     boundaries moderately ($0.2$ to $0.7$ in V20b). The block structure, not the full covariance over
+     items, matches the paper's choice: items are weighted as if independent, and the full
+     covariance enters only the standard errors (item 3).
+   - **Standard errors.** Item 3 unchanged: $J$ is the weighted mean of the gradients with the
+     weights $\mathbf w_j$ held fixed, $\operatorname{Cov}(\hat A,\hat B)=JVJ^\top$. Holding
+     them fixed is still exact to first order, because $\partial\hat B/\partial\mathbf w_j=
+     (\hat{\mathbf v}_j-\hat B\mathbf 1)/\sum_k\mathbf 1^\top\mathbf w_k=O_p(N^{-1/2})$.
+   - **Zero variances.** The rule of item 4 applies to each $\hat v_{jk}$: all zero and equal
+     gives equal weights; a mix of zero and positive, or zero ones that differ, raises
+     `SpecificationError`. A block $\hat\Sigma_j$ that is not positive definite though its
+     diagonal is positive (an equality constraint across an item's intercepts) also raises
+     `SpecificationError`.
+   - **JAX core.** Items with different $K_j$ are padded to $L=\max_jK_j-1$ location columns
+     and masked (§5): the item constants are $(J,1+L)$, $u$ in column 0, padding 0 with zero
+     derivatives and zero weight. The weights come from the shell, as before, because they
+     involve the checks above.
+
+## 49. Hierarchical item priors with item covariates, and their consensus across periods (experimental)
+
+1. **Scope (decision, 2026-12-15).** Stage 3 of the consensus calibration of Jewsbury, Nydick,
+   Liao & Chen (2026, arXiv:2609.13590; §47.1). Their periods are calibrated by SPICE
+   (arXiv:2605.21782), a Bayesian explanatory IRT model in which the item parameters have a
+   population $\boldsymbol\xi_j\sim N(\mathbf X_j\boldsymbol\beta,\boldsymbol\Sigma)$ with item
+   covariates $\mathbf X_j$, and they combine the periods' population parameters before the item
+   summaries. Two parts, both in `flexpyirt.experimental`:
+   - (a) the hierarchical prior in the 2PL Gibbs samplers, `gibbs_probit_2pl(...,
+     item_covariates=)` and `gibbs_logistic_2pl(..., item_covariates=)` (items 2–6);
+   - (b)–(d) NumPy functions on posterior draws: the link of the population parameters, their
+     combination across periods and the Gaussian combination of the items with the period
+     priors counted once (`flexpyirt.experimental.population`, items 7–10).
+   It is the Bayesian counterpart of the item designs of §39 with a residual item effect, which
+   §39.1 leaves out. Unlike §39 it does not extend `fit()`; the design matrix is the same kind of
+   object (one row per item, one column per feature).
+2. **Model (decision).** One factor, one group, binary items:
+   $P(y_{ij}=1\mid\theta_i)=F\big(a_j(\theta_i-b_j)\big)$, $F=\Phi$ or the logistic function,
+   $\theta_i\sim N(0,1)$, and
+
+   $$\boldsymbol\xi_j=(\log a_j,\ b_j)^\top\sim N_2\big(\mathbf B^\top\mathbf x_j,\ \boldsymbol\Sigma\big),\qquad
+   \operatorname{vec}\mathbf B\sim N(\mathbf 0,\tau^{-1}\mathbf I_{2p}),\qquad
+   \boldsymbol\Sigma\sim\mathcal{IW}(\nu_0,\boldsymbol\Psi_0),$$
+
+   with $\mathbf x_j\in\mathbb R^p$ the item's covariates (row $j$ of $\mathbf X$, $J\times p$) and
+   $\mathbf B$ ($p\times2$) the coefficients, column 1 for $\log a$ and column 2 for $b$. The
+   samplers still report $a_j$ and the intercept $d_j=-a_jb_j$, so every downstream use of
+   `GibbsResult.a` and `.d` is unchanged. Why these coordinates:
+   - *$\log a$, not $a$.* A normal prior on $a_j$ needs the truncation $a_j>0$ to remove the
+     reflection (§43.3), and the truncation's normalising constant $P(a_j>0\mid\mathbf B,
+     \boldsymbol\Sigma)$ depends on the hyperparameters, so the updates of $\mathbf B$ and
+     $\boldsymbol\Sigma$ would not be conjugate. On $\log a$ they are exact draws (item 4).
+   - *$b$, not $d$.* Under a link $\theta^*=A\theta+B$ the slope–difficulty coordinates move
+     affinely, $\log a^*=\log a-\log A$, $b^*=Ab+B$, whereas $d^*=d-aB/A$ is not linear in
+     $(\log a,d)$. Only in $(\log a,b)$ does a normal population stay normal under a link, with
+     closed forms for the linked $\mathbf B$ and $\boldsymbol\Sigma$ (item 7). Explanatory item
+     models also put the covariates on difficulty (Fischer, 1973; De Boeck & Wilson, 2004).
+   - *One design for both coordinates.* The same $\mathbf x_j$ enters both columns of
+     $\mathbf B$; a coefficient that should be absent is shrunk by the prior, not fixed. Separate
+     designs per coordinate are left open (item 12).
+   - *Intercept.* `intercept=True` (default) prepends a column of ones named `"(intercept)"`;
+     $\mathbf X$ must have full column rank (`IdentificationError`). The link of item 7 needs a
+     constant in the column space of $\mathbf X$, which the intercept guarantees.
+   - *Priors.* $\tau$ is the same precision for every coefficient, as in the paper, so the user
+     should centre and scale the covariates. Defaults: $\tau=1/4$ (coefficient SD 2),
+     $\nu_0=4$, $\boldsymbol\Psi_0=\operatorname{diag}(0.25,1)$, so that
+     $E\boldsymbol\Sigma=\boldsymbol\Psi_0/(\nu_0-3)=\operatorname{diag}(0.5^2,1^2)$ (population
+     SD of $\log a$ about 0.5, of $b$ about 1) with a uniform prior on the correlation's sign and
+     a heavy right tail on the variances. Inverse-Wishart, not LKJ with separate SDs, because it is
+     conjugate (an exact draw instead of another Metropolis step) and because the consensus
+     subtracts priors in closed form (item 9); its known drawback, the coupling of variances and
+     correlation (Gelman, 2006), matters least for a $2\times2$ matrix with $J$ in the tens or
+     more.
+   - *`GibbsPriors` fields:* `coefficient_sd` ($\tau^{-1/2}$, 2.0), `covariance_df` ($\nu_0$, 4.0,
+     must exceed 1), `covariance_scale_log_slope` and `covariance_scale_difficulty` (the diagonal
+     of $\boldsymbol\Psi_0$, 0.25 and 1.0). The slope and intercept priors are not used with
+     `item_covariates=`.
+3. **Scope limits.** `item_covariates=` with `group=`, `factors=` or `item_step` other than
+   `"collapsed"` raises `SpecificationError`: the augmented item draw is conjugate in $(a,d)$,
+   not in $(\log a,b)$, and the HMC step (§43.5) runs on $(\log a,d)$; both could be adapted
+   (item 12). The covariates are a DataFrame indexed by item (rows matched to the response columns
+   by name; every item needs a row, finite values) or an array with one row per item.
+4. **One sweep** (`_gibbs_hierarchical.sweep`). State $(\boldsymbol\theta,\mathbf u,\mathbf b,
+   \mathbf B,\boldsymbol\Sigma)$ with $u_j=\log a_j$.
+   1. The augmentation and $\boldsymbol\theta$ as in §43.4 / §43.10, with $a_j=e^{u_j}$,
+      $d_j=-a_jb_j$ (the existing kernels).
+   2. *Items, collapsed* (§43.5): an independence Metropolis step per item on
+      $\ell_j(u,b)=\sum_im_{ij}\log F\big(s_{ij}e^u(\theta_i-b)\big)-\tfrac12\mathbf r_j^\top
+      \boldsymbol\Omega\mathbf r_j$, $\mathbf r_j=\boldsymbol\xi_j-\mathbf B^\top\mathbf x_j$,
+      $\boldsymbol\Omega=\boldsymbol\Sigma^{-1}$. $\ell_j$ is not concave in $(u,b)$, so the
+      Newton steps use the Gauss–Newton curvature
+      $\mathbf H_j=\sum_im_{ij}c_{ij}\mathbf g_{ij}\mathbf g_{ij}^\top-\boldsymbol\Omega$,
+      $\mathbf g_{ij}=\partial\eta_{ij}/\partial(u,b)=(a_j(\theta_i-b_j),\,-a_j)$, $c_{ij}\le0$
+      the second derivative of $\log F$ in $\eta$ (§43.10), which is negative definite. 8 steps
+      of length at most 1 from the prior mean $\mathbf B^\top\mathbf x_j$ (never from the current
+      value, so the proposal depends on $\boldsymbol\theta,\mathbf y,\mathbf B,\boldsymbol\Sigma$
+      only). Whether $\mathbf H_j$ is the exact Hessian does not affect validity, only the
+      acceptance rate. **The proposal is the defensive mixture** $0.9\,N(\hat{\boldsymbol\xi}_j,
+      \mathbf C_j)+0.1\,t_4(\hat{\boldsymbol\xi}_j,\mathbf C_j)$, $\mathbf C_j=(-\mathbf H_j)^{-1}$
+      (Hesterberg, 1995; the proposal of §43.19). *Found while validating (2026-12-15):* with the
+      Gaussian proposal alone, one of four chains of a probit fit ($N=2000$, $J=40$) kept three
+      items for the whole run at points about 10 posterior SDs from the other chains (largest
+      $\hat R$ 1.55, smallest bulk ESS 7). An independence sampler is stuck wherever the target
+      has more mass than the proposal's tail; in $(\log a,b)$ the conditional is far from
+      Gaussian away from the mode (the data fix $(a,d)$, and $b=-d/a$ bends), and a point reached
+      during warm-up became such a trap. With the mixture the same run has $\hat R\le1.02$ and
+      bulk ESS $\ge306$ of 1,600 draws, acceptance 0.95 (0.95 without it on the chains that were
+      not stuck), so the mixture is always on (`Moves.defensive_items`, a test switch).
+   3. *Coefficients*: with $\boldsymbol\Xi$ the $J\times2$ matrix of the $\boldsymbol\xi_j$,
+      $\operatorname{vec}\mathbf B\mid\cdot\sim N(\mathbf P^{-1}\operatorname{vec}(\mathbf X^\top
+      \boldsymbol\Xi\boldsymbol\Omega),\ \mathbf P^{-1})$,
+      $\mathbf P=\boldsymbol\Omega\otimes\mathbf X^\top\mathbf X+\tau\mathbf I_{2p}$
+      (multivariate regression with a normal prior).
+   4. *Covariance*: $\boldsymbol\Sigma\mid\cdot\sim\mathcal{IW}\big(\nu_0+J,\ \boldsymbol\Psi_0+
+      \sum_j\mathbf r_j\mathbf r_j^\top\big)$, drawn as the inverse of a Wishart draw of
+      $\boldsymbol\Omega$ by the Bartlett decomposition (diagonal $\sqrt{\chi^2_{\nu-k+1}}$,
+      $k=1,2$, below it standard normals).
+   5. *Group moves* (§43.5), conditional on $(\mathbf B,\boldsymbol\Sigma)$. In $(\log a,b)$ the
+      transformations $T_{\mu,s}:\theta\mapsto(\theta-\mu)/s$, $u\mapsto u+\log s$,
+      $b\mapsto(b-\mu)/s$ are exactly the links of item 7, which keep every $a_j(\theta_i-b_j)$.
+      - *Location* ($s=1$, Jacobian 1): $\pi(\mu)\propto\prod_i\phi(\theta_i-\mu)
+        \prod_jN\big(\boldsymbol\xi_j-\mu\mathbf e_2;\mathbf B^\top\mathbf x_j,\boldsymbol\Sigma
+        \big)$ is normal with precision $N+J\Omega_{22}$ and mean
+        $\big(\sum_i\theta_i+\sum_j\boldsymbol\Omega_{2\cdot}\mathbf r_j\big)/\text{precision}$.
+      - *Scale* ($\mu=0$): in the coordinates $(\boldsymbol\theta,\mathbf u,\mathbf b)$ the
+        Jacobian is $s^{-N-J}$ and the Haar measure $ds/s$, so
+        $\pi(s)\propto s^{-N-J-1}e^{-S/(2s^2)}\prod_jN\big((u_j+\log s,b_j/s);\mathbf B^\top
+        \mathbf x_j,\boldsymbol\Sigma\big)$, $S=\sum_i\theta_i^2$. Proposal
+        $s^{-2}\sim\mathrm{Gamma}\big((N+J)/2,S/2\big)$, accepted with the ratio of the item
+        prior. (In $(\boldsymbol\theta,\mathbf a,\mathbf d)$ this is the move of §43.5: the
+        $1/a_j$ of the log-normal density cancels the $s^J$ there.) No condition $N>J$.
+      - *Why conditional.* Letting $\mathbf B$ and $\boldsymbol\Sigma$ move with the
+        transformation (the intercept column of $\mathbf B$ shifts, $\boldsymbol\Sigma\mapsto
+        \mathbf D\boldsymbol\Sigma\mathbf D$) would make the item prior invariant and free the
+        location move completely, at the price of the hyperpriors' terms in the move. The
+        conditional moves are simpler and their precision $N+J\Omega_{22}$ is dominated by $N$
+        when $N\gg J/\Sigma_{22}$; the measured ESS of $\mathbf B$ (item 6) decides whether the
+        extended moves are needed (item 12).
+   The order is augmentation, $\boldsymbol\theta$, items, $\mathbf B$, $\boldsymbol\Sigma$,
+   location, scale. Starting values: $b_j=-d_j^{(0)}$ from the proportions (§43.6), $u_j$
+   jittered around 0, $\mathbf B$ by least squares of $\boldsymbol\Xi^{(0)}$ on $\mathbf X$,
+   $\boldsymbol\Sigma=\boldsymbol\Psi_0/\max(\nu_0-3,1)$.
+5. **Result.** `GibbsResult` gains `covariate_names` (tuple), `covariates` (the $\mathbf X$
+   used, items × covariates), `coefficients` (chains, draws,
+   $p$, 2; the last axis `("log_a", "b")`) and `item_covariance` (chains, draws, 2, 2), all
+   `None` without `item_covariates=`; `settings["item_covariates"]` is `True`. `summary()` adds
+   `("coef_log_a", feature)`, `("coef_b", feature)`, `("item_sd", "log_a")`,
+   `("item_sd", "b")` and `("item_cor", "log_a~b")`. `to_inference_data()` adds `coefficients`
+   (`covariate`, `item_parameter`) and `item_covariance` (`item_parameter`,
+   `item_parameter_other`).
+6. **Validation of (a) (V101 a–c).**
+   - (a) *Joint-distribution test* (Geweke, 2004; §43.9) of the sweep, probit and logit, with and
+     without the moves: the first and second moments of $u_1=\log a_1$, $b_1$, $\theta_1$, $B_{11}$,
+     $B_{12}$, $\Sigma_{11}$, $\Sigma_{22}$ and $\Sigma_{12}$ against the prior within 4 MCSE
+     ($\nu_0=10$ in the test, so that the second moments of $\boldsymbol\Sigma$ exist). A broken
+     scale move (shape offset) must fail it.
+   - (b) *External posterior*: NUTS in NumPyro (as V95i) on the same model and priors, 400 persons,
+     12 items, two covariates plus the intercept, 5% missing, logistic link; means and SDs of every
+     $a_j$, $d_j$, coefficient and of $\Sigma_{11},\Sigma_{22},\Sigma_{12}$ within 4 MCSE of the
+     difference, persons within 4.5.
+   - (c) *Recovery*: 2,000 persons, 40 items generated from known $\mathbf B$ and
+     $\boldsymbol\Sigma$; every coefficient within 3 posterior SDs of its true value, and the
+     posterior mean of each SD of $\boldsymbol\Sigma$ within 30% of the true one.
+7. **Link of the population parameters (b).** With $\theta^*=A\theta+B$ ($A>0$) and a vector
+   $\mathbf c$ with $\mathbf X\mathbf c=\mathbf 1$ ($\mathbf c=\mathbf e_1$ with the intercept):
+
+   $$\mathbf B^*_{\cdot1}=\mathbf B_{\cdot1}-(\log A)\,\mathbf c,\qquad
+   \mathbf B^*_{\cdot2}=A\,\mathbf B_{\cdot2}+B\,\mathbf c,\qquad
+   \boldsymbol\Sigma^*=\mathbf D\boldsymbol\Sigma\mathbf D,\quad\mathbf D=\operatorname{diag}(1,A),$$
+
+   because $\boldsymbol\xi^*_j=\mathbf D\boldsymbol\xi_j+(-\log A,B)^\top$ and
+   $(-\log A,B)^\top=\mathbf B_\Delta^\top\mathbf x_j$ for every item with
+   $\mathbf B_\Delta=\mathbf c\,(-\log A,B)$. Exact: the population of the linked items is the
+   linked population. `link_population(coefficients, item_covariance, *, scale, shift,
+   constant=None)` applies it to draws; `scale` and `shift` are scalars (one link) or arrays
+   with one value per draw (the per-draw links of stage 2). The same map, applied to the item
+   draws, is `link_items` in $(\log a,b)$.
+8. **Combination of the population parameters across periods (c).** Periods $m=1,\dots,M$, each
+   fitted with its own data and the prior of item 2 (the same covariate definitions), each linked
+   to the reference scale by item 7. This item is the paper's combination
+   (`population="periods"`). It counts an item calibrated in several periods once per period
+   (item 13), so the default is the items-once population of item 13; $\boldsymbol\Sigma^*$ and
+   the item step (item 9) are shared.
+   - *Coefficients.* Per period the Gaussian summary $(\mathbf b_m,\mathbf V_m)$ of the linked
+     draws of $\operatorname{vec}\mathbf B$ (sample mean and covariance; item 10). Each period's
+     posterior is its likelihood times *its own prior transformed to the reference scale*: the
+     prior $N(\mathbf 0,\tau^{-1}\mathbf I)$ maps by the affine map of item 7,
+     $\operatorname{vec}\mathbf B^*=\mathbf T_m\operatorname{vec}\mathbf B+\mathbf t_m$, to
+     $N(\mathbf t_m,\tau^{-1}\mathbf T_m\mathbf T_m^\top)$, precision
+     $\mathbf P_m=\tau\mathbf T_m^{-\top}\mathbf T_m^{-1}$. Counting the prior once,
+
+     $$\boldsymbol\Lambda_\beta^*=\sum_m\mathbf V_m^{-1}-\sum_m\mathbf P_m+\mathbf P_*,\qquad
+     \boldsymbol\beta^*=\boldsymbol\Lambda_\beta^{*-1}\Big(\sum_m\mathbf V_m^{-1}\mathbf b_m-
+     \sum_m\mathbf P_m\mathbf t_m+\mathbf P_*\mathbf t_*\Big),$$
+
+     with the kept prior $(\mathbf t_*,\mathbf P_*)=(\mathbf 0,\tau\mathbf I)$ by default (the
+     hyperprior stated on the reference scale). With identity links ($\mathbf T_m=\mathbf I$,
+     $\mathbf t_m=\mathbf 0$) this is the paper's
+     $\boldsymbol\beta^*=(\sum\mathbf V_m^{-1}-(M-1)\tau\mathbf I)^{-1}\sum\mathbf V_m^{-1}\mathbf b_m$.
+     **Decision:** the general form, because the paper's subtracts the prior on the wrong scale
+     whenever a period is linked with $A\ne1$ or $B\ne0$; the per-draw links of stage 2 vary, and
+     $\mathbf T_m,\mathbf t_m$ use the posterior means of $(A_m,B_m)$ (an approximation, stated).
+     **$\tau$ is not a tuning constant:** it is the hyperprior of the period fits
+     (`GibbsPriors.coefficient_sd`), read from each period's result, so periods may differ.
+   - *Covariance.* $\boldsymbol\Sigma^*$ is the weighted Fréchet mean of the periods'
+     $\boldsymbol\Sigma_m$ under the log-Cholesky metric (Lin, 2019): with
+     $\boldsymbol\Sigma_m=\mathbf L_m\mathbf L_m^\top$ and weights $w_m=n_m/\sum n_m$ ($n_m$ the
+     number of items calibrated in period $m$),
+     $\mathbf L^*=\sum_mw_m\lfloor\mathbf L_m\rfloor+\exp\big(\sum_mw_m\log\mathbb D(\mathbf L_m)
+     \big)$ (strictly lower part averaged, log diagonal averaged), $\boldsymbol\Sigma^*=\mathbf L^*
+     \mathbf L^{*\top}$. It minimises $\sum_mw_md^2(\boldsymbol\Sigma,\boldsymbol\Sigma_m)$ with
+     $d^2=\lVert\lfloor\mathbf L_1\rfloor-\lfloor\mathbf L_2\rfloor\rVert_F^2+\lVert\log\mathbb D
+     (\mathbf L_1)-\log\mathbb D(\mathbf L_2)\rVert_F^2$ (`log_cholesky_mean`). The per-period
+     $\boldsymbol\Sigma_m$ is itself the unweighted log-Cholesky mean of that period's linked
+     draws, so one rule serves both levels (decision; the paper does not say how
+     $\boldsymbol\Sigma_m$ is estimated). The log-Cholesky mean depends on the order of the
+     coordinates (Cholesky is not permutation equivariant); the order is fixed as
+     $(\log a,b)$.
+   - $\boldsymbol\Omega^*=\boldsymbol\Sigma^{*-1}$ and $\mathbf m^*_j=\mathbf B^{*\top}\mathbf x_j$.
+9. **Interface with stage 2 (d).** One function, coordinate-agnostic. Stage 2 has it as the
+   private, jitted `experimental._consensus.combine_gaussian` (§47; same algebra, but an item
+   whose combined precision is not positive definite falls back to the kept prior, with a flag);
+   stage 3 calls it through `population._combine_gaussian`, which broadcasts and validates the
+   inputs (absent cells may hold NaN, as stage 2's `period_mean` does; #331):
+   `_combine_gaussian(means, precisions, prior_means, prior_precisions, *, prior_mean,
+   prior_precision, present=None)` with shapes $(M,J,k)$, $(M,J,k,k)$ (or $(M,k,k)$ shared by the
+   items), and the kept prior $(J,k)$ / $(k,k)$; `present` $(M,J)$ marks which items each period
+   calibrated. It returns
+
+   $$\boldsymbol\Lambda_{c,j}=\sum_{m\ni j}(\boldsymbol\Lambda_{mj}-\boldsymbol\Omega_{mj})+
+   \boldsymbol\Omega_{*j},\qquad
+   \boldsymbol\mu_{c,j}=\boldsymbol\Lambda_{c,j}^{-1}\Big(\sum_{m\ni j}(\boldsymbol\Lambda_{mj}
+   \boldsymbol\mu_{mj}-\boldsymbol\Omega_{mj}\mathbf m_{mj})+\boldsymbol\Omega_{*j}\mathbf m_{*j}
+   \Big),$$
+
+   and raises `SpecificationError` if a $\boldsymbol\Lambda_{c,j}$ is not positive definite
+   (possible with Monte Carlo noise or a non-Gaussian posterior). Stage 2's fixed prior is the
+   case $\boldsymbol\Omega_{mj}=\boldsymbol\Omega_{*j}=\boldsymbol\Omega$,
+   $\mathbf m_{mj}=\mathbf m_{*j}=\mathbf m$: $\boldsymbol\Lambda_c=\sum\boldsymbol\Lambda_m-
+   (M-1)\boldsymbol\Omega$. Stage 3 passes $\boldsymbol\Omega_{mj}=\boldsymbol\Sigma_m^{-1}$,
+   $\mathbf m_{mj}=\mathbf B_m^\top\mathbf x_j$ (period $m$'s population on the reference scale)
+   and $\boldsymbol\Omega_*=\boldsymbol\Omega^*$, $\mathbf m_{*j}=\mathbf m^*_j$. The coefficient
+   combination of item 8 is the same function with $J=1$, $k=2p$. `consensus_population(periods,
+   *, scales=None, shifts=None, coefficient_sd=None, population="items", n_iter=4000, seed=0)`
+   chains items 7–9 and 13 from per-period draws (item and population draws and link constants)
+   to $(\boldsymbol\beta^*,\boldsymbol\Sigma^*)$ and the item consensus. The item coordinates must
+   be those in which the period prior is Gaussian: $(\log a,b)$ here. Stage 2's fixed independent
+   priors are Gaussian in $(a,d)$ only up to the truncation of $a$; that choice is stage 2's.
+10. **Choices the paper leaves open (decisions).**
+    - *Link of $\mathbf B$, $\boldsymbol\Sigma$:* item 7, exact in $(\log a,b)$.
+    - *$\tau$:* the period fits' own hyperprior, transformed by each link (item 8), not tuned.
+    - *Moments from draws:* sample mean and covariance (`ddof=1`) of the linked draws, precision
+      by inverting the covariance; at least $10k$ draws for a $k$-vector (else
+      `SpecificationError`), since an inverse sample covariance from few draws is biased upward
+      by the factor $(n-1)/(n-k-2)$ (Wishart). No shrinkage.
+    - *Plug-in population per period:* $\mathbf m_{mj}$ from the posterior mean of the linked
+      $\mathbf B$ and $\boldsymbol\Omega_m$ from the log-Cholesky mean of the linked
+      $\boldsymbol\Sigma$, ignoring their uncertainty, as the paper does.
+    - *Weights of the Fréchet mean:* the number of items each period calibrated, as the paper.
+    - *Coordinate order:* $(\log a,b)$ for items and for the columns of $\mathbf B$;
+      $\operatorname{vec}$ stacks the columns ($\log a$ coefficients first).
+    - *Anchor items shared by periods:* each item once in the population (item 13), not the
+      paper's per-period combination; the paper's stays available as `population="periods"`.
+11. **Validation of (b)–(d) (V101 d–g).**
+    - (d) NumPy algebra: `link_population` equals the regression of linked item parameters
+      (least squares of $\boldsymbol\Xi^*$ on $\mathbf X$ equals the linked least-squares
+      $\mathbf B$; the linked sample covariance equals $\mathbf D\mathbf S\mathbf D$) to
+      $10^{-12}$; a link followed by its inverse returns the input.
+    - (e) `log_cholesky_mean` against a direct numerical minimisation of the weighted
+      log-Cholesky Fréchet functional (to $10^{-8}$), its invariances (one matrix returns
+      itself; commuting diagonal matrices give the weighted geometric mean of the diagonals).
+    - (f) `combine_gaussian` against the product of Gaussian densities computed directly (exact
+      Gaussians: the combination of exact posteriors of a conjugate normal model with known
+      variance equals the pooled posterior, to $10^{-12}$), and the fixed-prior case.
+    - (g) *Simulation:* one bank, $M=3$ periods that share anchor items, each fitted separately
+      with the hierarchical sampler, combined by `consensus_population`, and compared with one
+      pooled hierarchical fit of all responses (the pooled fit is the target the consensus
+      approximates). The periods are linked to the pooled scale from their persons' posterior
+      means (item 13). Recorded: the differences of $\boldsymbol\beta^*$,
+      $\boldsymbol\Sigma^*$ and the item means in units of the pooled posterior SDs, and the
+      ratios of the posterior SDs; `population="items"` must match the pooled fit, and the
+      paper's combination must show its overconfidence with anchors (item 13).
+12. **Open.** HMC and augmented item steps with `item_covariates=`; several groups and factors;
+    separate designs per coordinate; the extended group moves of item 4.5; the uncertainty of the
+    links and of the plug-in population in the consensus; the polytomous and 3PL models; wiring
+    `consensus_population` to stage 2's per-draw links (§47); the item step of item 9 subtracts
+    the plug-in period population, so its uncertainty and the shrinkage of a shared item towards
+    each period's population are not propagated (item 13).
+13. **Each item once in the population (found with the simulation of item 11 g).**
+    - *The double counting.* Period $m$'s posterior of $\mathbf B$ is informed by the items it
+      calibrated. An anchor item calibrated in all $M$ periods informs all $M$ posteriors, and the
+      combination of item 8 multiplies them, so the anchor's information about $\mathbf B$ is
+      counted $M$ times. The "periods independent given the population" assumption that makes the
+      product right holds for disjoint item sets only. Measured (item 11 g; 40 items, 10 anchors
+      plus 10 unique per period, 800 persons each, probit): the posterior SDs of the coefficients
+      were 0.83–0.95 of the pooled fit's (overconfident), their means up to 0.71 pooled SDs away.
+      With disjoint item sets (no anchors, otherwise the same) the combination is right: ratios
+      1.02–1.08, means within 0.30 SDs.
+    - *The method (`population="items"`, default).* For each item, the prior-free likelihood
+      summary in canonical form, accumulated over the periods that calibrated it,
+      $\mathbf K_j=\sum_{m\ni j}(\boldsymbol\Lambda_{mj}-\boldsymbol\Omega_m)$,
+      $\mathbf h_j=\sum_{m\ni j}(\boldsymbol\Lambda_{mj}\boldsymbol\mu_{mj}-
+      \boldsymbol\Omega_m\mathbf m_{mj})$ (the per-period terms of item 9 with the plug-in
+      period population), enters the normal–normal hierarchical model
+      $\exp(\mathbf h_j^\top\boldsymbol\xi_j-\tfrac12\boldsymbol\xi_j^\top\mathbf K_j
+      \boldsymbol\xi_j)$, $\boldsymbol\xi_j\sim N(\mathbf B^\top\mathbf x_j,\boldsymbol\Sigma)$
+      with the hyperpriors of item 2 once. `population_from_items` draws $(\boldsymbol\xi,
+      \mathbf B,\boldsymbol\Sigma)$ by Gibbs in NumPy (Gaussian $\boldsymbol\xi_j$; $\mathbf B$
+      and $\boldsymbol\Sigma$ as in item 4; 4,000 kept draws, a quarter more discarded; seed
+      0). $\boldsymbol\beta^*$ and its precision are the mean and the inverse sample covariance
+      of the $\operatorname{vec}\mathbf B$ draws, $\boldsymbol\Sigma^*$ the log-Cholesky mean of
+      the $\boldsymbol\Sigma$ draws; no weights are needed, since each item enters once.
+      The hyperpriors are those of the first period; `coefficient_sd=` overrides $\tau^{-1/2}$.
+      It is a second level of the same approximation as item 9 (Gaussian per-item likelihoods),
+      and a `SpecificationError` if some $\mathbf K_j$ is not positive definite.
+    - *Measured* (same simulation): coefficients within 0.03 pooled SDs, SD ratios 0.96–1.01;
+      $\boldsymbol\Sigma^*$'s SDs 0.996 and 1.001 of the pooled; items within 0.19 SDs
+      ($\log a$) and 0.10 ($b$), SD ratios 0.95–1.18. Disjoint sets: coefficients within 0.03,
+      SD ratios 0.95–1.01; items within 0.13.
+    - *Plug-in versus predictive period priors.* Subtracting the predictive prior of each period
+      (the period population with the uncertainty of $\mathbf B_m$ added) instead of the plug-in
+      one was tried and was slightly worse in both designs; dropped.
+    - *Linking in the comparison.* Each fit fixes its scale by its own persons
+      ($\theta\sim N(0,1)$), so the period scales differ from the pooled scale by sampling error
+      (here $A_m$ 0.98–1.02, $B_m$ up to 0.045), which identity links ignore and which was
+      larger than the effect measured. Mean–sigma links from the 10 anchors were noisier still.
+      The test therefore links each period to the pooled scale from the posterior means of its
+      persons in both fits (the same persons), which isolates the combination; in use the links
+      come from stage 2 and their uncertainty is open (item 12).
+
+## 50. Verbose reports of internal state (`verbose=`)
+
+1. **Problem.** `progress=True` (§33) shows that a long run is moving, on one line rewritten in
+   place; it keeps no record and says little about *why* a fit is slow or does not converge: how
+   the log-likelihood rises per iteration, how often the SQUAREM safeguard fires, how MH-RM's
+   gain and acceptance or SOMALA's step size evolve, which start of a rotation won. Users had to
+   read `FitResult.history` after the fact, and nothing at all for rotation and bootstrap.
+2. **Decision: a keyword `verbose: bool | int = False`** on `fit()` (BA-EM, MH-RM, SOMALA),
+   `bootstrap()` (and `FitResult.bootstrap()`) and `rotate()` (and `FitResult.rotate(**options)`,
+   which passes it on). Three levels, the same everywhere: `0`/`False` nothing; `1`/`True` one
+   line per stage (data and model sizes, each EM run's convergence, iterations, log-likelihood,
+   last change, safeguards and time; warmup, starts, QMC second stage, standard errors; MH-RM
+   and SOMALA settings, stage changes and end; bootstrap batching and convergence; the rotation's
+   criterion and local minima); `2` also one line per iteration (EM iteration, MH-RM cycle, SOMALA
+   epoch and window check, rotation start, bootstrap replicate). Other values raise
+   `SpecificationError`. Like `progress`, it is a function argument, not a `BAEM` field: it
+   changes no estimate, and `BAEM` is stored in the result and its JSON. `progress` and `verbose`
+   are independent (either, both or neither).
+3. **`logging`, not `print`.** Records go to the standard `logging` logger `"flexpyirt"` at
+   `INFO` (level 1) and `DEBUG` (level 2). Reasons: a library should not decide where its
+   diagnostics go; with `logging` a user routes them to a file, a notebook handler or a job log,
+   filters or formats them, and timestamps come for free; pytest's `caplog` tests them. The cost
+   of `logging` is that nothing appears unless a handler is configured, which defeats
+   `verbose=True` in a notebook. So:
+   - `verbose` decides which records are *made*; the handlers decide where they *go*. Records are
+     passed to `Logger.handle()`, which skips the logger's own level (the caller asked for them
+     explicitly) but keeps handler levels and filters.
+   - While a call runs with `verbose > 0` and neither the `"flexpyirt"` logger nor an ancestor
+     has a handler, a handler writing `flexpyirt: <message>` to the `sys.stderr` of the moment
+     (so `capsys` and Jupyter capture it) is attached for the duration of the call and removed
+     after (reference-counted for nested and concurrent calls). A user who configures logging
+     gets no second copy.
+   - Warnings stay warnings (`warnings.warn`): they are about the result, are emitted whatever
+     `verbose` is, and existing filters keep working.
+4. **No cost when off.** `_verbose.py` is host-side Python; nothing is traced. The level lives in
+   a `ContextVar` set by the `@_verbose.reports` decorator of each public function (keyword-only
+   `verbose`, so it is found in `kwargs`; when it is not passed the call runs at 0, which also
+   silences reports of an outer call: the inner fits of `bootstrap()`, `dif()` and the like
+   report nothing). Inner code asks `_verbose.enabled(level)` before it converts a device array
+   for a report, so `verbose=0` adds one context-variable lookup per stage or per iteration of a
+   Python loop and no device synchronization. EM runs inside `lax.while_loop`; its per-iteration
+   report reuses §33's static `on_iteration` callback, which is compiled in only on a live
+   progress line (§33.8: a terminal or Jupyter) or with `verbose=2`. Verbose levels 0 and 1
+   therefore never change the compiled program (level 1 reports each EM run from its `EMResult`
+   and histories after it returns). `verbose=2` and a live progress line compile the same
+   program (the callback is the same module-level function), so having both compiles once; off a
+   terminal, `verbose=2` alone adds the callback. MH-RM, SOMALA, bootstrap and rotation already loop in
+   Python and hold the reported values as host floats (for `FitResult.history`); rotation's
+   per-start iteration counts and the bootstrap's per-replicate values are read only at level 2.
+5. **Thread of the EM callback.** XLA runs host callbacks on its own thread, which does not see
+   the `ContextVar`. `_run_reported` therefore binds the level when it registers the EM reporter:
+   `_verbose.emitter(DEBUG, prefix)` returns a function that emits at level 2 from any thread, or
+   `None` when level 2 is off (no callback compiled). The reporter keeps the previous iteration's
+   log-likelihood to print the increase.
+6. **Coordination with progress lines.** A status line ends in `\r` without a newline, so a log
+   line written to the same terminal would be appended to it. Every record is handed to the
+   handlers inside `_progress.suspended()`: under one module-level reentrant lock shared with all
+   status-line writes, the line on screen (`_progress` tracks it) is blanked with
+   `\r<spaces>\r`, the record is written, and the line is drawn again, with the status a
+   throttled `update()` held back if there is one. Without a status line on screen it only takes
+   the lock. This works for any handler on any stream; a handler writing to a file does not need
+   it but loses nothing.
+7. **Format.** One line per record, starting with the method or task (`EM iter 12: ...`,
+   `MH-RM cycle 40 (stage 3): ...`, `SOMALA epoch 7 (stage 2): ...`, `rotation start 2/5: ...`,
+   `replicate 3/200: ...`). Log-likelihoods are printed with 6 decimals (the summary lines of
+   `progress` keep 4), changes in `%.3e`. The EM log-likelihood of iteration `t` is that of the
+   parameters entering it, as in `FitResult.history` (§4.6). The text is not a stable interface;
+   `FitResult.history` is.
+8. **Not covered yet.** `fit()` with an item design (§39) reports its start line only and with
+   `Quadrature.adaptive_qmc()` (§41) nothing; the batched estimators (§30) and the scoring, DIF
+   and fit-statistic functions take no `verbose`. They can adopt the decorator and
+   `_verbose.info` without a new design.
+9. **Tests.** `tests/test_verbose.py`: level validation; level 0 makes no record, level 1 only
+   `INFO`, level 2 one `DEBUG` record per EM iteration, and the estimates are identical; level 1
+   never calls the EM callback; inner calls are silenced; the default handler writes to `stderr`
+   only when nothing else is configured and is removed after; a log line erases and redraws a
+   status line; MH-RM, SOMALA, rotation and bootstrap report their stages and iterations.
 
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
@@ -9357,7 +10742,9 @@ existing quadrature grid.
 - Auerswald, M., & Moshagen, M. (2019). How to determine the number of factors to retain in exploratory factor analysis: A comparison of extraction methods under realistic conditions. *Psychological Methods*, 24(4), 468–491.
 - Barnard, J., & Rubin, D. B. (1999). Small-sample degrees of freedom with multiple imputation. *Biometrika*, 86(4), 948–955.
 - Barton, M. A., & Lord, F. M. (1981). An upper asymptote for the three-parameter logistic item-response model. *ETS Research Report Series*, RR-81-20.
+- Barrett, M. D., & van der Linden, W. J. (2019). Estimating linking functions for response model parameters. *Journal of Educational and Behavioral Statistics*, 44(2), 180–209.
 - Battauz, M. (2013). IRT test equating in complex linkage plans. *Psychometrika*, 78(3), 464–480.
+- Battauz, M. (2017). Multiple equating of separate IRT calibrations. *Psychometrika*, 82(3), 610–636.
 - Béguin, A. A., & Glas, C. A. W. (2001). MCMC estimation and some model-fit analysis of multidimensional IRT models. *Psychometrika*, 66(4), 541–561.
 - Benjamini, Y., & Hochberg, Y. (1995). Controlling the false discovery rate: A practical and powerful approach to multiple testing. *JRSS B*, 57(1), 289–300.
 - Bernaards, C. A., & Jennrich, R. I. (2005). Gradient projection algorithms and software for arbitrary rotation criteria in factor analysis. *Educational and Psychological Measurement*, 65(5), 676–696.
@@ -9389,6 +10776,7 @@ existing quadrature grid.
 - Chalmers, R. P. (2018). Model-based measures for detecting and quantifying response bias. *Psychometrika*, 83(3), 696–732.
 - Chalmers, R. P., Falk, C. F., & Reise, S. P. (2026). A general approach for estimating projective IRT models. *Applied Psychological Measurement*. https://doi.org/10.1177/01466216261474955
 - Chalmers, R. P., Pek, J., & Liu, Y. (2017). Profile-likelihood confidence intervals in item response theory models. *Multivariate Behavioral Research*, 52(5), 533–550.
+- Charbonnier, P., Blanc-Féraud, L., Aubert, G., & Barlaud, M. (1997). Deterministic edge-preserving regularization in computed imaging. *IEEE Transactions on Image Processing*, 6(2), 298–311.
 - Chen, W.-H., & Thissen, D. (1997). Local dependence indexes for item pairs using item response theory. *Journal of Educational and Behavioral Statistics*, 22(3), 265–289.
 - Christensen, K. B., Makransky, G., & Horton, M. (2017). Critical values for Yen's Q3: Identification of local dependence in the Rasch model using residual correlations. *Applied Psychological Measurement*, 41(3), 178–194.
 - Cohen, J. (1960). A coefficient of agreement for nominal scales. *Educational and Psychological Measurement*, 20(1), 37–46.
@@ -9400,13 +10788,19 @@ existing quadrature grid.
 - Barnard, J., McCulloch, R., & Meng, X.-L. (2000). Modeling covariance matrices in terms of standard deviations and correlations, with application to shrinkage. *Statistica Sinica*, 10(4), 1281–1311.
 - Geweke, J. (1989). Bayesian inference in econometric models using Monte Carlo integration. *Econometrica*, 57(6), 1317–1339.
 - Geweke, J., & Zhou, G. (1996). Measuring the pricing error of the arbitrage pricing theory. *Review of Financial Studies*, 9(2), 557–587.
+- He, Y., Cui, Z., & Osterlind, S. J. (2015). New robust scale transformation methods in the presence of outlying common items. *Applied Psychological Measurement*, 39(8), 613–626.
+- Huber, P. J. (1964). Robust estimation of a location parameter. *The Annals of Mathematical Statistics*, 35(1), 73–101.
 - Imai, K., & van Dyk, D. A. (2005). A Bayesian analysis of the multinomial probit model using marginal data augmentation. *Journal of Econometrics*, 124(2), 311–334.
+- Jewsbury, P. A., Nydick, S. W., Liao, M., & Chen, S. (2026). Bayesian consensus calibration of continuously evolving IRT item banks. arXiv:2609.13590.
 - Joe, H. (2006). Generating random correlation matrices based on partial correlations. *Journal of Multivariate Analysis*, 97(10), 2177–2189.
 - Kuhn, H. W. (1955). The Hungarian method for the assignment problem. *Naval Research Logistics Quarterly*, 2(1–2), 83–97.
+- Lin, Z. (2019). Riemannian geometry of symmetric positive definite matrices via Cholesky decomposition. *SIAM Journal on Matrix Analysis and Applications*, 40(4), 1353–1370.
 - Liu, X., & Daniels, M. J. (2006). A new algorithm for simulating a correlation matrix based on parameter expansion and reparameterization. *Journal of Computational and Graphical Statistics*, 15(4), 897–914.
 - Lewandowski, D., Kurowicka, D., & Joe, H. (2009). Generating random correlation matrices based on vines and extended onion method. *Journal of Multivariate Analysis*, 100(9), 1989–2001.
 - Lopes, H. F., & West, M. (2004). Bayesian model assessment in factor analysis. *Statistica Sinica*, 14(1), 41–67.
+- Marco, G. L. (1977). Item characteristic curve solutions to three intractable testing problems. *Journal of Educational Measurement*, 14(2), 139–160.
 - Papastamoulis, P., & Ntzoufras, I. (2022). On the identifiability of Bayesian factor analytic models. *Statistics and Computing*, 32, 23.
+- Robitzsch, A. (2020). Robust Haebara linking for many groups: Performance in the case of uniform DIF. *Psych*, 2(3), 155–173.
 - Sahu, S. K. (2002). Bayesian estimation and model choice in item response models. *Journal of Statistical Computation and Simulation*, 72(3), 217–232.
 - Gelman, A. (2006). Prior distributions for variance parameters in hierarchical models. *Bayesian Analysis*, 1(3), 515–534.
 - Geweke, J. (2004). Getting it right: Joint distribution tests of posterior simulators. *Journal of the American Statistical Association*, 99(467), 799–804.
@@ -9430,8 +10824,10 @@ existing quadrature grid.
 - Pratt, J. W. (1981). Concavity of the log likelihood. *Journal of the American Statistical Association*, 76(373), 103–106.
 - Rubin, D. B. (1987). *Multiple imputation for nonresponse in surveys*. Wiley.
 - Schönemann, P. H. (1966). A generalized solution of the orthogonal Procrustes problem. *Psychometrika*, 31(1), 1–10.
+- Tresp, V. (2000). A Bayesian committee machine. *Neural Computation*, 12(11), 2719–2741.
 - van Dyk, D. A., & Meng, X.-L. (2001). The art of data augmentation. *Journal of Computational and Graphical Statistics*, 10(1), 1–50.
 - van Dyk, D. A., & Park, T. (2008). Partially collapsed Gibbs samplers: Theory and methods. *Journal of the American Statistical Association*, 103(482), 790–796.
+- van der Linden, W. J., & Barrett, M. D. (2016). Linking item response model parameters. *Psychometrika*, 81(3), 650–673. Erratum: *Psychometrika*, 82(1), 273 (2017).
 - Vehtari, A., Gelman, A., Simpson, D., Carpenter, B., & Bürkner, P.-C. (2021). Rank-normalization, folding, and localization: An improved $\widehat{R}$ for assessing convergence of MCMC. *Bayesian Analysis*, 16(2), 667–718.
 - von Davier, M. (2005). *A general diagnostic model applied to language testing data* (ETS Research Report RR-05-16). Educational Testing Service.
 - von Davier, M., Gonzalez, E., & Mislevy, R. J. (2009). What are plausible values and why are they useful? *IERI Monograph Series*, 2, 9–36.

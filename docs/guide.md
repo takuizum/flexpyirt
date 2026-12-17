@@ -308,13 +308,14 @@ flexpyirt never does it on import.
 
 ### Progress output
 
-Pass `progress=True` to see what a long fit is doing. The current EM iteration, log-likelihood
-(and log posterior with priors) and largest parameter change are written to standard error on one
-line that is rewritten in place (at most ten times a second), followed by a summary line and a
-line while the standard errors are computed. The estimates are the same as without it.
+Long computations show what they are doing on standard error by default (`progress=True`). During
+a fit, the current EM iteration, log-likelihood (and log posterior with priors) and largest
+parameter change are written on one line that is rewritten in place (at most ten times a second),
+followed by a summary line and a line while the standard errors are computed. The estimates are
+the same with `progress=False`, which prints nothing.
 
 ```python
-res_progress = fit(spec, df, se=None, progress=True)
+res_progress = fit(spec, df, se=None)
 ```
 
 ```text
@@ -322,10 +323,66 @@ EM: converged after 21 iterations, log-lik -5321.0412 (2.4 s)
 ```
 
 `FitResult.dif()`, `dif_screen()`, `model_parallel_analysis()` and `dimensionality()` take
-`progress=True` too; they show which refit, round or replication is running (their inner fits
+`progress` too; they show which refit, round or replication is running (their inner fits
 stay silent). So do `FitResult.m2()` (the stage: Jacobian, covariance of the margins, null model),
-`FitResult.item_fit()` (the statistic and the item) `FitResult.person_fit()` (scoring or statistics), `FitResult.bootstrap()` (the stage and replicate),
-`FitResult.jsi()` (the item left out) and `screen_common_items()` (the removal step).
+`FitResult.item_fit()` (the statistic and the item), `FitResult.person_fit()` (scoring or statistics), `FitResult.bootstrap()` (the stage and replicate),
+`FitResult.jsi()` (the item left out), `screen_common_items()` (the removal step),
+`FitResult.score()` (the stage: coding the responses, then the method on the distinct response
+patterns) and the experimental Gibbs samplers (the warm-up sweep and the draw, for all chains).
+
+The line is rewritten in place only in a terminal or a Jupyter notebook. When standard error is a
+file or a CI log, only the summary lines are written, one per task. To turn all progress output
+off, pass `progress=False`, or set the environment variable `FLEXPYIRT_PROGRESS=0` (also `false`,
+`no` or `off`), which wins over `progress=True`:
+
+```bash
+FLEXPYIRT_PROGRESS=0 python analysis.py
+```
+
+### Verbose output
+
+`progress=True` shows that a fit is moving; `verbose=` says what is going on inside it, as log
+records of the standard `logging` logger `"flexpyirt"`. `verbose=1` (or `True`) gives one line
+per stage: the data and model sizes, each EM run's convergence, iterations, log-likelihood, last
+parameter change and time (with SQUAREM, the EM maps and safeguards), the starts and warmup, and
+the standard errors. `verbose=2` adds one line per EM iteration with the increase of the
+log-likelihood. With `method=MHRM()` or `method=SOMALA()` the lines are the stages and each cycle
+or epoch (gain or step size, acceptance, largest change).
+
+```python
+res_verbose = fit(spec, df, se=None, verbose=2)
+```
+
+Abridged output (the numbers depend on the data):
+
+```text
+flexpyirt: fit: 1000 respondents, 10 items, 1 factor(s), 1 group(s), 20 free parameters, ...
+flexpyirt: EM iter 1: log-lik -5482.163402, max change 4.112e-01 (tol 1e-04)
+flexpyirt: EM iter 2: log-lik -5341.508930 (+1.407e+02), max change 1.093e-01 (tol 1e-04)
+...
+flexpyirt: EM: converged after 21 iterations (max 2000), log-lik -5321.041215, ...
+```
+
+When no logging handler is configured, the lines go to standard error as above. Once you configure
+logging yourself, they follow your handlers (a file, a notebook handler, a timestamped format):
+
+```python
+import logging
+
+handler = logging.StreamHandler()  # or logging.FileHandler("fit.log")
+handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+logging.getLogger("flexpyirt").addHandler(handler)
+res_logged = fit(spec, df, se=None, verbose=1)  # timestamped lines through your handler
+logging.getLogger("flexpyirt").removeHandler(handler)
+```
+
+`verbose` decides which lines are made, whatever the logger's level; a handler's own level still
+filters them. `progress` and `verbose` can be used together: the log lines are printed above the
+status line without breaking it. `verbose=0` and `verbose=1` run the same compiled EM and cost
+nothing measurable; `verbose=2` adds a host callback per iteration, as the progress line does in a terminal.
+`FitResult.bootstrap()` (the stages, then each replicate) and `rotate()` / `FitResult.rotate()`
+(the criterion and local minima, then each start) take `verbose` too. The wording of the lines
+may change between versions; for numbers to analyse, use `FitResult.history`.
 
 ### Sampling weights
 
@@ -919,6 +976,11 @@ likelihood. Validated against an R recomputation (mirt refits with `survey.weigh
   $a\,\mathrm{ak}_c$, which need not be category 0 / $K-1$ (e.g. with $\mathrm{ak}_1<0$ the all-0
   pattern has a finite ML estimate; mirt returns $-\infty$ there, see
   [Accuracy and validation](accuracy.md)).
+- **Several local maxima.** `"MAP"`, `"ML"` and `"WLE"` maximize from each respondent's EAP
+  estimate, as mirt's `fscores()` does. With 3PL / 4PL items, testlets or custom items (and for
+  `"WLE"` with any items) the objective can have more than one local maximum, and the score is the
+  one EAP leads to. `score(..., multimodal=True)` also searches from a grid (or, for several
+  factors, from the quadrature nodes) and returns the highest maximum found; it is slower.
 - **`method="PV"` requires an explicit JAX PRNG `key`** (e.g. `jax.random.key(0)`): flexpyirt
   never uses global random state, so results are fully deterministic given `key` while giving
   independent draws to respondents even when they share the same response pattern.
@@ -2034,7 +2096,8 @@ When two forms are calibrated separately on different samples and share common i
 characteristic-curve methods (Stocking & Lord, 1983, default; or Haebara, 1980, via
 `method="haebara"`, plus symmetric versions via `symmetric=True`, Kim & Lee, 2006). Derivatives
 for Newton optimization and Ogasawara (2001) delta-method standard errors come from JAX automatic
-differentiation.
+differentiation. `method="precision_weighted"` (van der Linden & Barrett, 2016; Barrett & van
+der Linden, 2019) estimates $(A, B)$ without comparing curves: see the bullet below.
 
 ```python
 from flexpyirt import link
@@ -2052,6 +2115,11 @@ print(
     f"SL: A={linked_sl.A:.3f} (SE={linked_sl.A_se:.3f}), B={linked_sl.B:.3f} (SE={linked_sl.B_se:.3f})"
 )
 print(f"HB sym: A={linked_hb.A:.3f}, B={linked_hb.B:.3f}")
+linked_pw = link(src_res, res, method="precision_weighted")
+print(
+    f"PW: A={linked_pw.A:.3f} (SE={linked_pw.A_se:.3f}), B={linked_pw.B:.3f} (SE={linked_pw.B_se:.3f})"
+)
+print(linked_pw.item_constants.round(3))
 print(linked_sl.items.head(4))
 print(linked_sl.transform_theta(src_res.score(src_df.iloc[:3])).round(3))
 ```
@@ -2068,6 +2136,27 @@ print(linked_sl.transform_theta(src_res.score(src_df.iloc[:3])).round(3))
 - Standard errors assume independent calibrations. Passing the same multiple-group fit as
   `source` and `target` (with `source_group=` / `target_group=`) uses its joint covariance; no SEs
   are reported when the optimizer did not converge.
+- `method="precision_weighted"` gets constants from each common item on its own:
+  $u_j=a_j^{\text{src}}/a_j^{\text{tgt}}$ and $v_j=b_j^{\text{tgt}}-u_jb_j^{\text{src}}$. It
+  averages them with weights equal to their precisions $1/\mathrm{SE}^2$, taken from the fits'
+  covariance matrices.
+  - Precise items count more, and an imprecise item cannot pull the constants far.
+  - The items' precisions add up, so adding a common item never makes the standard errors larger.
+  - Graded (GRM) and generalized partial credit (GPCM, PCM) items give one $u_j$ from the slope
+    and one $v_{jk}$ per category boundary (GRM) or step (GPCM). Within an item the $v_{jk}$ are
+    correlated, so they are combined by generalized least squares: the item counts with the
+    precision of its own best estimate of $B$, however many categories it has. Weights within an
+    item can therefore be negative, although the item's total weight is positive.
+  - `linked.item_constants` lists each item's $u_j$ and $v_{jk}$ (one row per boundary or step,
+    `location` $k$) with their standard errors and shares of the weights, which shows what each
+    anchor contributes. The `u` columns repeat on the rows of one item.
+  - It needs dichotomous (2PL, 3PL, 4PL, Rasch), graded or generalized partial credit common
+    items in a unidimensional model, and fits with standard errors. Nominal items are not
+    supported.
+  - `symmetric=`, `nodes=` and `weights=` do not apply.
+  - The reported standard errors use the full covariance of the common-item estimates. They can be
+    larger than the paper's formula $(\sum_j 1/\mathrm{SE}(u_j)^2)^{-1/2}$, which treats the items
+    as independent.
 - Pass `items={source_name: target_name}` if common items have different names in the two forms,
   `nodes=` / `weights=` to override the default quadrature grid (the fitted latent distribution),
   and `source_group=` / `target_group=` when linking a group from a multiple-group fit.
@@ -2075,6 +2164,39 @@ print(linked_sl.transform_theta(src_res.score(src_df.iloc[:3])).round(3))
   `Model.fix_from()`; Rasch/PCM items get slope $1/A$); `linked.transform_theta()` transforms
   scalars, arrays, Series, or scoring DataFrames (`theta`, `se`, and plausible values `pv1..`),
   treating $(A, B)$ as known (the transformed `se` excludes linking error).
+
+### Robust Haebara linking
+
+A few common items whose parameters drifted pull a squared criterion towards them. With
+`method="haebara"`, `loss=` replaces each squared category-curve difference $d^2$ by a loss that
+grows more slowly for large differences, so that those items move the link less:
+
+- `loss="power"`: $(d^2+\varepsilon)^{p/2}$ with `power=` $p\in(0,2]$ (default 1) and
+  `smoothing=` $\varepsilon$ (default $10^{-3}$), a smooth form of $\lvert d\rvert^p$ (He, Cui &
+  Osterlind, 2015; Robitzsch, 2020; sirt's `linking.haebara(dist="Lp")`).
+- `loss="pseudo_huber"`: $2\delta^2(\sqrt{1+(d/\delta)^2}-1)$ with `huber_scale=` $\delta$
+  (default 0.03), quadratic for differences well below $\delta$ and linear above it (the loss of
+  Jewsbury et al., 2026). It gives the same link as `loss="power"` with $p=1$ and
+  $\varepsilon=\delta^2$.
+
+```python
+robust = link(src_res, res, method="haebara", loss="power")
+print(robust)
+print(f"A={robust.A:.3f} (SE={robust.A_se:.3f}), B={robust.B:.3f} (SE={robust.B_se:.3f})")
+```
+
+- The robust criterion is minimized from the squared solution, with the smoothing relaxed and
+  then tightened in stages. For $p<1$ it is not convex, and the result is the minimum reached in
+  this way.
+- Standard errors, `inverse()`, `link_chain()` and the standard errors of `irt_equate()` work as
+  for the squared criterion; they are those of the smoothed estimator. With very small smoothing
+  ($\varepsilon<10^{-4}$, $\delta<0.01$) the estimator is close to one that is not differentiable
+  and the delta method overstated the spread of the constants by more than 5% in a simulation;
+  a bootstrap of both calibrations is then safer.
+- Stocking–Lord sums the items into one curve before the loss, so a robust loss would not
+  downweight items; `loss=` needs `method="haebara"`. Unidimensional models only.
+- A robust loss and screening the common items (below) answer the same problem in two ways:
+  screening removes items by a threshold, a robust loss downweights them continuously.
 
 ### Screening the common items
 
@@ -2202,6 +2324,11 @@ estimation from all common items (multiple equating coefficients; Haberman, 2009
 instead of one pair at a time. Any connected plan of common items works, including a cycle in which
 the last form shares items with the first. The methods are `"haebara"` (default),
 `"stocking_lord"`, `"mean_mean"` and `"mean_geometric_mean"`; common items must be dichotomous.
+These four give every common item the same weight. `"likelihood"` and `"independent_likelihood"`
+(Battauz, 2017) weight each item's estimates by their precision instead, using the covariance
+matrices of the fits (`"likelihood"` the whole matrix of each form, `"independent_likelihood"` the
+variances only), so that poorly estimated items move the constants less; they need standard
+errors in every fit and common items with a free slope and intercept.
 Each form's link onto the base is a `LinkResult` with standard errors over every form's
 parameters, and `between()` links any two forms keeping the correlation between their links.
 `scale_table(..., link=, se=True)` reports a form's scores on the base scale with the standard
@@ -2616,6 +2743,7 @@ except SpecificationError as e:
 - Anderson, D. G. (1965). Iterative procedures for nonlinear integral equations. *Journal of the ACM*, 12(4), 547–560.
 - Barnard, J., & Rubin, D. B. (1999). Small-sample degrees of freedom with multiple imputation. *Biometrika*, 86(4), 948–955.
 - Binder, D. A. (1983). On the variances of asymptotically normal estimators from complex surveys. *International Statistical Review*, 51(3), 279–292.
+- Barrett, M. D., & van der Linden, W. J. (2019). Estimating linking functions for response model parameters. *Journal of Educational and Behavioral Statistics*, 44(2), 180–209.
 - Bock, R. D. (1972). Estimating item parameters and latent ability when responses are scored in two or more nominal categories. *Psychometrika*, 37(1), 29–51.
 - Bock, R. D., & Aitkin, M. (1981). Marginal maximum likelihood estimation of item parameters: Application of an EM algorithm. *Psychometrika*, 46, 443–459.
 - Bock, R. D., & Mislevy, R. J. (1982). Adaptive EAP estimation of ability in a microcomputer environment. *Applied Psychological Measurement*, 6(4), 431–444.
@@ -2681,6 +2809,7 @@ except SpecificationError as e:
 - Thissen, D., Cai, L., & Bock, R. D. (2010). The nominal categories item response model. In M. L. Nering & R. Ostini (Eds.), *Handbook of Polytomous Item Response Theory Models* (pp. 43–75). Routledge.
 - Thissen, D., Pommerich, M., Billeaud, K., & Williams, V. S. L. (1995). Item response theory for scores on tests including polytomous items with ordered responses. *Applied Psychological Measurement*, 19(1), 39–49.
 - Tollenaar, N., & Mooijaart, A. (2003). Type I errors and power of the parametric bootstrap goodness-of-fit test: Full and limited information. *British Journal of Mathematical and Statistical Psychology*, 56(2), 271–288.
+- van der Linden, W. J., & Barrett, M. D. (2016). Linking item response model parameters. *Psychometrika*, 81(3), 650–673.
 - Varadhan, R., & Roland, C. (2008). Simple and globally convergent methods for accelerating the convergence of any EM algorithm. *Scand. J. Statist.*, 35, 335–353.
 - Venzon, D. J., & Moolgavkar, S. H. (1988). A method for computing profile-likelihood-based confidence intervals. *Applied Statistics*, 37(1), 87–94.
 - Wald, A. (1943). Tests of statistical hypotheses concerning several parameters when the number of observations is large. *Transactions of the American Mathematical Society*, 54(3), 426–482.

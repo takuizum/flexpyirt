@@ -107,8 +107,12 @@ res = fit(
     method=BAEM(tol=1e-4, max_iter=2000, squarem=True, m_step_newton_steps=5),
     quadrature=Quadrature.equispaced(61, bounds=(-6, 6)),  # or Quadrature.gauss_hermite(41)
     se="oakes",  # "oakes" | "hessian" | "crossprod" | "sandwich" | None
-    progress=False,  # show EM iterations on stderr
+    progress=True,  # show EM iterations on stderr (FLEXPYIRT_PROGRESS=0 turns it off)
+    verbose=False,  # 1/True: a log line per stage; 2: also per iteration (logger "flexpyirt")
 )
+# verbose= reports internal state through the standard logging logger "flexpyirt" (INFO for
+# level 1, DEBUG for level 2); without a configured handler the lines go to stderr (DESIGN §50).
+# Also on bootstrap() / FitResult.bootstrap() and rotate() / FitResult.rotate().
 # Sampling weights and clustered samples (students within schools): design-based sandwich SEs.
 res_cl = fit(spec, df, weights=w, cluster=school, se="sandwich")
 # float32 warmup, then float64 to tol (GPUs; DESIGN §29). res_w.n_warmup_iter counts the warmup.
@@ -238,10 +242,10 @@ one (DESIGN.md §16.18).
 | `FitResult` | class | Result (`items`, `latent`, `parameters`, `vcov`, `loglik`, `score`, `summary`, `item_fit`, `person_fit`, `local_dependence`, `jsi`, `dif`, `m2`, `to_json` / `from_json`) |
 | `dif_screen`, `dif_effect_sizes` | function | DIF workflow for unidimensional multiple-group models: screening every item with anchor purification (`strategy="all_others"` / `"sequential_free"` / `"sequential_constrain"`, likelihood-ratio or Wald tests; returns a `DIFScreenResult` with `table`, `history`, `flagged_items`, `anchor_items` and the final `fit`) and effect sizes (signed / unsigned expected-score differences, ESSD, RMSD, a test row). `FitResult.dif(..., test="wald")` adds Wald tests (DESIGN §16.22) |
 | `project` | function | Projective IRT: a unidimensional `FitResult` on one factor of a bifactor, two-tier or confirmatory fit (`method="MML"`, `"logistic_kernel"`, `"normal_ogive"`; DESIGN.md §32) |
-| `link` | function | Differentiable IRT scale linking (Haebara / Stocking–Lord, non-symmetric & symmetric; `transformation=` for a diagonal, orthogonal or oblique $\mathbf A$ in multidimensional models); returns a `LinkResult` |
-| `LinkResult` | class | Scale-linking result (`A`, `B`, `A_se`, `B_se`, `vcov`, `criterion`, `transformation`, `items`, `transform_theta`, `inverse`, `summary`) |
+| `link` | function | Differentiable IRT scale linking (Haebara / Stocking–Lord, non-symmetric & symmetric; `transformation=` for a diagonal, orthogonal or oblique $\mathbf A$ in multidimensional models; robust Haebara with `loss="power"` / `"pseudo_huber"`; `method="precision_weighted"` for dichotomous, graded and GPCM common items, with per-location constants in `LinkResult.item_constants`); returns a `LinkResult` |
+| `LinkResult` | class | Scale-linking result (`A`, `B`, `A_se`, `B_se`, `vcov`, `criterion`, `transformation`, `loss`, `loss_parameters`, `items`, `item_constants`, `transform_theta`, `inverse`, `summary`) |
 | `link_chain` | function | Composes consecutive links into one, with standard errors over every form |
-| `link_multiple` | function | Simultaneous linking of several forms (multiple equating coefficients: Haebara, Stocking–Lord, mean–mean, mean–geometric mean); returns a `MultipleLinkResult` (`links`, `constants`, `vcov`, `between`, `summary`) |
+| `link_multiple` | function | Simultaneous linking of several forms (multiple equating coefficients: Haebara, Stocking–Lord, mean–mean, mean–geometric mean, and the likelihood-based `"likelihood"` / `"independent_likelihood"` that weight the estimates by their covariance); returns a `MultipleLinkResult` (`links`, `constants`, `vcov`, `between`, `summary`) |
 | `screen_common_items` | function | Common-item screening for linking and item parameter drift (robust z, displacement, expected-score RMSD; iterative purification with `link()`); returns a `CommonItemScreeningResult` |
 | `CommonItemScreeningResult` | class | Screening result (`table`, `link`, `initial_link`, `kept_items`, `removed_items`, `history`, `flagged_items`, `summary`) |
 | `stack_screening_tables` | function | Stacks the screening tables of several administrations with an `administration` column |

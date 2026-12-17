@@ -39,6 +39,7 @@ import jax.numpy as jnp
 import numpy as np
 from jax import Array
 from jax.scipy.special import log_ndtr, ndtr, ndtri
+from jax.typing import DTypeLike
 
 from flexpyirt.errors import SpecificationError
 from flexpyirt.experimental._polya_gamma import polya_gamma
@@ -49,10 +50,56 @@ __all__ = [
     "Prior",
     "State",
     "run_chains",
+    "scan_reporting",
     "std_normal_above",
     "std_normal_between",
     "sweep",
 ]
+
+OnSweep = Callable[[Array, Array], None] | None
+"""Host callback ``(phase, done)`` for progress (``_progress.gibbs_sweep``) or ``None``."""
+
+_TICKS = 100
+"""A scan reports to ``on_sweep`` about this many times (DESIGN.md §33.7)."""
+
+
+def scan_reporting[C, X, Y](
+    step: Callable[[C, X], tuple[C, Y]],
+    carry: C,
+    xs: X,
+    *,
+    on_sweep: OnSweep,
+    phase: int,
+    offset: int = 0,
+    total: int | None = None,
+) -> tuple[C, Y]:
+    """``jax.lax.scan(step, carry, xs)`` that also reports progress to ``on_sweep``.
+
+    With ``on_sweep=None`` this is exactly ``lax.scan``. Otherwise the scan also runs over a
+    counter and calls ``jax.debug.callback(on_sweep, phase, offset + i + 1)`` about
+    ``_TICKS`` times (and after the last step) inside a ``lax.cond``. The counter does not
+    depend on the chain, so under ``vmap`` the callback runs once per tick for all chains, and the
+    sampled values are those of the plain scan. ``total`` (default: the scan length) sets the
+    tick spacing when one phase is split over several scans.
+    """
+    if on_sweep is None:
+        return jax.lax.scan(step, carry, xs)
+    n = int(jax.tree_util.tree_leaves(xs)[0].shape[0])
+    every = max(1, (n if total is None else total) // _TICKS)
+    last = offset + n
+
+    def counted(c: C, x: tuple[X, Array]) -> tuple[C, Y]:
+        inner, i = x
+        done = offset + i + 1
+        jax.lax.cond(
+            (done % every == 0) | (done == last),
+            lambda: jax.debug.callback(on_sweep, phase, done),
+            lambda: None,
+        )
+        return step(c, inner)
+
+    return jax.lax.scan(counted, carry, (xs, jnp.arange(n)))
+
 
 _TAIL_LIMIT = 37.0
 """Truncation points beyond this are clipped (DESIGN.md §43.4)."""
@@ -164,6 +211,12 @@ class Moves(NamedTuple):
     ``population_cross_term`` is ``True`` for the correct SD step of correlated factors with
     several groups (DESIGN.md §43.19); tests clear it (treating each group's correlation matrix as
     the identity in that step).
+    ``defensive_items`` is ``True`` for the defensive mixture proposal of the collapsed binary item
+    steps (:func:`_collapsed_items`, :func:`_collapsed_items_factors` and the 1-D steps of
+    :func:`_collapsed_common_items`) and of the collapsed graded steps
+    (:func:`_collapsed_graded_items`, :func:`_collapsed_graded_items_factors`; DESIGN.md §43.24);
+    tests and studies clear it to propose from the Laplace normal alone, which can freeze an item
+    started in the tail of its conditional (with either link).
     """
 
     location: bool = True
@@ -190,6 +243,7 @@ class Moves(NamedTuple):
     unconstrained_slopes: bool = False
     marginal_theta: bool = True
     theta_proposal_ratio: bool = True
+    defensive_items: bool = True
 
 
 def std_normal_above(key: Array, lower: Array) -> Array:
@@ -454,13 +508,16 @@ def _laplace_metropolis_1d(
     current: Array,
     newton_steps: int,
     positive: bool,
+    defensive: bool = True,
 ) -> tuple[Array, Array]:
     r"""Independence Metropolis steps on independent 1-D concave log posteriors (elementwise).
 
-    The proposal is :math:`N(\hat x,-1/\ell''(\hat x))` with :math:`\hat x` from ``newton_steps``
-    Newton steps (capped at length 1) started at ``start``, which must not depend on ``current``.
-    ``log_posterior(x)`` returns :math:`(\ell,\ell',\ell'')` elementwise. With ``positive``,
-    proposals :math:`\le0` are rejected. Returns the new values and the acceptance indicators.
+    The proposal is the defensive mixture :math:`0.9\,N(\hat x,v)+0.1\,t_4(\hat x,v)`,
+    :math:`v=-1/\ell''(\hat x)` (Hesterberg, 1995; DESIGN.md §43.24), or the normal alone without
+    ``defensive``, with :math:`\hat x` from ``newton_steps`` Newton steps (capped at length 1)
+    started at ``start``, which must not depend on ``current``. ``log_posterior(x)`` returns
+    :math:`(\ell,\ell',\ell'')` elementwise. With ``positive``, proposals :math:`\le0` are
+    rejected. Returns the new values and the acceptance indicators.
     """
 
     def newton(_step: Array, x: Array) -> Array:
@@ -471,11 +528,17 @@ def _laplace_metropolis_1d(
     mode = jax.lax.fori_loop(0, newton_steps, newton, start)
     precision = -log_posterior(mode)[2]
     key_p, key_u = jax.random.split(key)
-    proposal = mode + jax.random.normal(key_p, mode.shape, dtype=mode.dtype) / jnp.sqrt(precision)
+    step = jax.random.normal(key_p, mode.shape, dtype=mode.dtype) / jnp.sqrt(precision)
+    if defensive:
+        step = _defensive_factor(jax.random.fold_in(key_p, 1), mode.shape, mode.dtype) * step
+    proposal = mode + step
+
+    def log_q(x: Array) -> Array:
+        quadratic = precision * (x - mode) ** 2
+        return _defensive_log_q(quadratic, 1) if defensive else -0.5 * quadratic
+
     log_ratio = (
-        log_posterior(proposal)[0]
-        - log_posterior(current)[0]
-        + 0.5 * precision * ((proposal - mode) ** 2 - (current - mode) ** 2)
+        log_posterior(proposal)[0] - log_posterior(current)[0] - log_q(proposal) + log_q(current)
     )
     if positive:
         log_ratio = jnp.where(proposal > 0.0, log_ratio, -jnp.inf)
@@ -485,7 +548,13 @@ def _laplace_metropolis_1d(
 
 
 def _collapsed_common_items(
-    key: Array, state: State, data: Data, prior: Prior, newton_steps: int, logistic: bool
+    key: Array,
+    state: State,
+    data: Data,
+    prior: Prior,
+    newton_steps: int,
+    logistic: bool,
+    defensive: bool = True,
 ) -> tuple[State, Array]:
     r"""Collapsed item step of the common-slope (Rasch) sampler (DESIGN.md §43.11).
 
@@ -520,6 +589,7 @@ def _collapsed_common_items(
         state.d,
         newton_steps,
         positive=False,
+        defensive=defensive,
     )
 
     def slope_posterior(a: Array) -> tuple[Array, Array, Array]:
@@ -539,6 +609,7 @@ def _collapsed_common_items(
         state.a[:1],
         newton_steps,
         positive=True,
+        defensive=defensive,
     )
     accept = jnp.concatenate([accept_d, accept_a]).astype(state.d.dtype)
     new = State(theta=state.theta, a=jnp.broadcast_to(a, (n_items,)), d=d)
@@ -581,17 +652,30 @@ def _item_log_posterior(
 
 
 def _collapsed_items(
-    key: Array, state: State, data: Data, prior: Prior, newton_steps: int, logistic: bool
+    key: Array,
+    state: State,
+    data: Data,
+    prior: Prior,
+    newton_steps: int,
+    logistic: bool,
+    defensive: bool = True,
 ) -> tuple[State, Array]:
     r"""Draw the items by independence Metropolis on :math:`p(a_j,d_j\mid\theta,y)` (collapsed).
 
     :math:`Z` is integrated out, which removes the slow coupling of the items with the augmented
-    data (van Dyk & Park, 2008). The proposal is the Laplace approximation
-    :math:`N(\hat{\mathbf b}_j,(-\nabla^2\ell_j(\hat{\mathbf b}_j))^{-1})` with
-    :math:`\hat{\mathbf b}_j` from ``newton_steps`` Newton steps started at the prior mean, so it
-    depends on :math:`\theta` and :math:`y` only, as an independence proposal must. The log
-    posterior is concave (probit or logistic regression with a normal prior), so Newton converges;
-    its steps are capped at length 1. Proposals with :math:`a_j\le0` are rejected (truncated prior).
+    data (van Dyk & Park, 2008). The proposal is the defensive mixture (Hesterberg, 1995;
+    DESIGN.md §43.24) :math:`0.9\,N(\hat{\mathbf b}_j,\mathbf C_j)+0.1\,t_4(\hat{\mathbf b}_j,
+    \mathbf C_j)` of the Laplace approximation, :math:`\mathbf C_j=(-\nabla^2\ell_j(
+    \hat{\mathbf b}_j))^{-1}`, or the normal alone without ``defensive``. The :math:`t`
+    component bounds the importance ratio :math:`p/q` in the tails, where the log-likelihood falls
+    off more slowly than the normal (linearly for the logit; for the probit with the curvature of
+    the minority responses only); without it an item that is far in the tail (a start several
+    posterior SDs off) rejects every proposal and stays frozen.
+    :math:`\hat{\mathbf b}_j` comes from ``newton_steps`` Newton steps started at the prior mean, so
+    the proposal depends on :math:`\theta` and :math:`y` only, as an independence proposal must.
+    The log posterior is concave (probit or logistic regression with a normal prior), so Newton
+    converges; its steps are capped at length 1. Proposals with :math:`a_j\le0` are rejected
+    (truncated prior).
     """
     theta = state.theta
     n_items = state.a.shape[0]
@@ -616,12 +700,17 @@ def _collapsed_items(
     chol = jnp.linalg.cholesky(cov)
     key_p, key_u = jax.random.split(key)
     noise = jax.random.normal(key_p, (n_items, 2), dtype=theta.dtype)
-    proposal = mode + jnp.einsum("jkl,jl->jk", chol, noise)
+    step = jnp.einsum("jkl,jl->jk", chol, noise)
+    if defensive:
+        factor = _defensive_factor(jax.random.fold_in(key_p, 1), (n_items,), theta.dtype)
+        step = factor[:, None] * step
+    proposal = mode + step
     precision = -hess
 
     def log_q(b: Array) -> Array:
         r = b - mode
-        return -0.5 * jnp.einsum("jk,jkl,jl->j", r, precision, r)
+        quadratic = jnp.einsum("jk,jkl,jl->j", r, precision, r)
+        return _defensive_log_q(quadratic, 2) if defensive else -0.5 * quadratic
 
     current = jnp.stack([state.a, state.d], axis=-1)
     lp_prop = _item_log_posterior(proposal[:, 0], proposal[:, 1], theta, data, prior, logistic)[0]
@@ -794,16 +883,22 @@ def _collapsed_graded_items(
     prior: Prior,
     newton_steps: int,
     proposal_ratio: bool,
+    defensive: bool = True,
 ) -> tuple[State, Array]:
     r"""Draw :math:`(a_j,\mathbf d_j)` jointly with :math:`Z` integrated out (DESIGN.md §43.14).
 
     Independence Metropolis on :math:`p(a_j,\mathbf d_j\mid\theta,y)` with the Laplace proposal
-    :math:`N(\hat{\mathbf b}_j,(-\nabla^2\ell_j(\hat{\mathbf b}_j))^{-1})` (Cowles, 1996; van Dyk &
-    Park, 2008). The target is concave on the ordered set (Pratt, 1981); ``newton_steps`` Newton
-    steps start at :func:`_graded_start`, each capped at length 1 and cut back to 0.95 of the step
-    to the boundary of the ordered set. Proposals that are not ordered or have :math:`a_j\le0`
-    are rejected. ``proposal_ratio=False`` (test only) drops the proposal density from the ratio.
-    Returns the new state and the mean acceptance over items.
+    :math:`N(\hat{\mathbf b}_j,\mathbf C_j)`, :math:`\mathbf C_j=(-\nabla^2\ell_j(
+    \hat{\mathbf b}_j))^{-1}` (Cowles, 1996; van Dyk & Park, 2008), made defensive as in
+    :func:`_collapsed_items`: :math:`0.9\,N+0.1\,t_4` with the same location and scale
+    (Hesterberg, 1995; DESIGN.md §43.24), or the normal alone without ``defensive``. Toward
+    extreme probabilities the majority categories lose their curvature, so without the :math:`t`
+    component an item started far in the tail stays frozen. The target is concave on the ordered
+    set (Pratt, 1981); ``newton_steps`` Newton steps start at :func:`_graded_start`, each capped
+    at length 1 and cut back to 0.95 of the step to the boundary of the ordered set. Proposals
+    that are not ordered or have :math:`a_j\le0` are rejected. ``proposal_ratio=False`` (test
+    only) drops the proposal density from the ratio. Returns the new state and the mean acceptance
+    over items.
     """
     assert data.threshold_mask is not None
     theta = state.theta
@@ -842,12 +937,17 @@ def _collapsed_graded_items(
     chol = jnp.linalg.cholesky(jnp.linalg.inv(precision))
     key_p, key_u = jax.random.split(key)
     noise = b_mask * jax.random.normal(key_p, mode.shape, dtype=dtype)
-    proposal = mode + jnp.einsum("jkl,jl->jk", chol, noise)
-    proposal = b_mask * proposal
+    step = jnp.einsum("jkl,jl->jk", chol, noise)
+    if defensive:
+        factor = _defensive_factor(jax.random.fold_in(key_p, 1), (m.shape[0],), dtype)
+        step = factor[:, None] * step
+    proposal = b_mask * (mode + step)
+    dimension = jnp.sum(b_mask, axis=1)
 
     def log_q(b: Array) -> Array:
         r = b - mode
-        return -0.5 * jnp.einsum("jk,jkl,jl->j", r, precision, r)
+        quadratic = jnp.einsum("jk,jkl,jl->j", r, precision, r)
+        return _defensive_log_q(quadratic, dimension) if defensive else -0.5 * quadratic
 
     current = jnp.concatenate([state.a[:, None], state.d], axis=1)
     log_ratio = value(proposal, code, observed, m) - value(current, code, observed, m)
@@ -1379,6 +1479,7 @@ def sweep(key: Array, state: State, data: Data, prior: Prior, moves: Moves) -> t
                 prior,
                 moves.newton_steps,
                 moves.logistic,
+                moves.defensive_items,
             )
         else:
             a, d = _draw_common_items(key_i, w, wu, theta, data, prior)
@@ -1391,6 +1492,7 @@ def sweep(key: Array, state: State, data: Data, prior: Prior, moves: Moves) -> t
             prior,
             moves.newton_steps,
             moves.logistic,
+            moves.defensive_items,
         )
     else:
         # The items use the same augmentation as the persons: Albert's order is Z, theta | Z,
@@ -1497,6 +1599,7 @@ def _sweep_graded(
             prior,
             moves.newton_steps,
             moves.threshold_proposal_ratio,
+            moves.defensive_items,
         )
     else:
         key_a, key_d = jax.random.split(key_i)
@@ -1742,13 +1845,16 @@ def _collapsed_items_factors(
     newton_steps: int,
     logistic: bool,
     unconstrained: bool = False,
+    defensive: bool = True,
 ) -> tuple[State, Array]:
     r"""Collapsed item step with several factors (DESIGN.md §43.16).
 
-    Independence Metropolis on :math:`p(\mathbf a_j,d_j\mid\boldsymbol\theta,y)` with the Laplace
-    proposal after ``newton_steps`` Newton steps (capped at length 1) from the prior means, as in
-    :func:`_collapsed_items`; fixed slopes stay 0 (masked noise) and proposals with a free slope
-    :math:`\le0` are rejected (kept with ``unconstrained``, the exploratory model of §43.17).
+    Independence Metropolis on :math:`p(\mathbf a_j,d_j\mid\boldsymbol\theta,y)` with the
+    defensive Laplace proposal after ``newton_steps`` Newton steps (capped at length 1) from the
+    prior means, as in :func:`_collapsed_items` (the :math:`t_4` component in the item's own
+    dimension, its free slopes plus the intercept); fixed slopes stay 0 (masked noise) and
+    proposals with a free slope :math:`\le0` are rejected (kept with ``unconstrained``, the
+    exploratory model of §43.17).
     """
     assert data.slope_mask is not None
     theta = state.theta
@@ -1771,12 +1877,18 @@ def _collapsed_items_factors(
     chol = jnp.linalg.cholesky(jnp.linalg.inv(-hess))
     key_p, key_u = jax.random.split(key)
     noise = b_mask * jax.random.normal(key_p, (n_items, n_factors + 1), dtype=theta.dtype)
-    proposal = b_mask * (mode + jnp.einsum("jkl,jl->jk", chol, noise))
+    step = jnp.einsum("jkl,jl->jk", chol, noise)
+    if defensive:
+        factor = _defensive_factor(jax.random.fold_in(key_p, 1), (n_items,), theta.dtype)
+        step = factor[:, None] * step
+    proposal = b_mask * (mode + step)
     precision = -hess
+    dimension = jnp.sum(b_mask, axis=1)
 
     def log_q(b: Array) -> Array:
         r = b - mode
-        return -0.5 * jnp.einsum("jk,jkl,jl->j", r, precision, r)
+        quadratic = jnp.einsum("jk,jkl,jl->j", r, precision, r)
+        return _defensive_log_q(quadratic, dimension) if defensive else -0.5 * quadratic
 
     current = jnp.concatenate([state.a, state.d[:, None]], axis=1)
     lp_prop = _item_log_posterior_factors(proposal, theta, data, prior, logistic)[0]
@@ -1837,6 +1949,7 @@ def _collapsed_graded_items_factors(
     newton_steps: int,
     proposal_ratio: bool,
     unconstrained: bool = False,
+    defensive: bool = True,
 ) -> tuple[State, Array]:
     r"""Collapsed graded item step with several factors (DESIGN.md §43.16).
 
@@ -1845,7 +1958,9 @@ def _collapsed_graded_items_factors(
     steps cut back to stay ordered. Fixed slopes and padding get gradient 0 and Hessian
     :math:`-1` on their diagonal (no coupling with the free coordinates), so Newton and the
     proposal keep them at 0 and the proposal density is that of the free block. With
-    ``unconstrained`` (exploratory model, §43.17) proposals with negative slopes are kept.
+    ``unconstrained`` (exploratory model, §43.17) proposals with negative slopes are kept. The
+    proposal is the defensive mixture of the free block (DESIGN.md §43.24), or the normal alone
+    without ``defensive``.
     """
     assert data.threshold_mask is not None and data.slope_mask is not None
     theta = state.theta
@@ -1893,11 +2008,17 @@ def _collapsed_graded_items_factors(
     chol = jnp.linalg.cholesky(jnp.linalg.inv(precision))
     key_p, key_u = jax.random.split(key)
     noise = b_mask * jax.random.normal(key_p, mode.shape, dtype=dtype)
-    proposal = b_mask * (mode + jnp.einsum("jkl,jl->jk", chol, noise))
+    step = jnp.einsum("jkl,jl->jk", chol, noise)
+    if defensive:
+        factor = _defensive_factor(jax.random.fold_in(key_p, 1), (m.shape[0],), dtype)
+        step = factor[:, None] * step
+    proposal = b_mask * (mode + step)
+    dimension = jnp.sum(b_mask, axis=1)
 
     def log_q(b: Array) -> Array:
         r = b - mode
-        return -0.5 * jnp.einsum("jk,jkl,jl->j", r, precision, r)
+        quadratic = jnp.einsum("jk,jkl,jl->j", r, precision, r)
+        return _defensive_log_q(quadratic, dimension) if defensive else -0.5 * quadratic
 
     current = jnp.concatenate([state.a, state.d], axis=1)
     log_ratio = value(proposal, code, observed, q, m) - value(current, code, observed, q, m)
@@ -2117,7 +2238,7 @@ def _defensive_draw(key: Array, mode: Array, chol: Array, normal: Array) -> Arra
     return drawn
 
 
-def _defensive_log_q(quadratic: Array, dimension: int) -> Array:
+def _defensive_log_q(quadratic: Array, dimension: int | Array) -> Array:
     r"""Log density of the defensive mixture at :math:`q=\mathbf r^\top\mathbf P\mathbf r`.
 
     :math:`\log\{(1-w)\phi_d(q)+w\,t_{\nu,d}(q)\}` without the common factor
@@ -2135,6 +2256,23 @@ def _defensive_log_q(quadratic: Array, dimension: int) -> Array:
         jnp.log1p(-_DEFENSIVE_WEIGHT) + log_normal, jnp.log(_DEFENSIVE_WEIGHT) + log_t
     )
     return mixed
+
+
+def _defensive_factor(key: Array, shape: tuple[int, ...], dtype: DTypeLike) -> Array:
+    r"""Elementwise scale factors that turn Laplace normal steps into defensive-mixture steps.
+
+    With probability :data:`_DEFENSIVE_WEIGHT` an element uses the Student-:math:`t_\nu` component,
+    :math:`\sqrt{\nu/\chi^2_\nu}` (:math:`\nu` :data:`_DEFENSIVE_DF`), otherwise 1: a normal
+    step :math:`\mathbf C^{1/2}\mathbf z` times the factor is a draw from
+    :math:`(1-w)N(\mathbf 0,\mathbf C)+w\,t_\nu(\mathbf 0,\mathbf C)` (Hesterberg, 1995). The
+    vectorized form of :func:`_defensive_draw` for a batch of independent proposals (DESIGN.md
+    §43.24).
+    """
+    key_c, key_w = jax.random.split(key)
+    use_t = jax.random.uniform(key_c, shape, dtype=dtype) < _DEFENSIVE_WEIGHT
+    chi2 = 2.0 * jax.random.gamma(key_w, _DEFENSIVE_DF / 2.0, shape, dtype=dtype)
+    factor: Array = jnp.where(use_t, jnp.sqrt(_DEFENSIVE_DF / chi2), 1.0)
+    return factor
 
 
 def _laplace_log_scale(count: Array, quad: Array, cross: Array) -> tuple[Array, Array]:
@@ -2702,6 +2840,7 @@ def _sweep_factors(
                 moves.newton_steps,
                 moves.threshold_proposal_ratio,
                 moves.unconstrained_slopes,
+                moves.defensive_items,
             )
         else:
             key_a, key_d = jax.random.split(key_i)
@@ -2739,6 +2878,7 @@ def _sweep_factors(
                 moves.newton_steps,
                 moves.logistic,
                 moves.unconstrained_slopes,
+                moves.defensive_items,
             )
         else:
             a, d = _draw_items_factors(
@@ -2856,13 +2996,16 @@ def _run_one_chain(
     thin: int,
     moves: Moves,
     store_theta: bool,
+    on_sweep: OnSweep = None,
 ) -> ChainOutput:
     key_warmup, key_draws = jax.random.split(key)
 
     def warmup_step(state: State, k: Array) -> tuple[State, None]:
         return sweep(k, state, data, prior, moves)[0], None
 
-    state, _ = jax.lax.scan(warmup_step, init, jax.random.split(key_warmup, n_warmup))
+    state, _ = scan_reporting(
+        warmup_step, init, jax.random.split(key_warmup, n_warmup), on_sweep=on_sweep, phase=0
+    )
     zeros = jnp.zeros(init.theta.shape, dtype=init.theta.dtype)
     n_rates = jax.eval_shape(lambda: sweep(key_draws, init, data, prior, moves)[1]).shape
 
@@ -2911,7 +3054,9 @@ def _run_one_chain(
         jnp.zeros((), dtype=zeros.dtype),
     )
     (_, accepted_total, mean, m2, _), (a, d, theta, group_mean, group_sd, g, correlation) = (
-        jax.lax.scan(draw_step, carry0, jax.random.split(key_draws, n_draws))
+        scan_reporting(
+            draw_step, carry0, jax.random.split(key_draws, n_draws), on_sweep=on_sweep, phase=1
+        )
     )
     return ChainOutput(
         a=a,
@@ -2927,7 +3072,10 @@ def _run_one_chain(
     )
 
 
-@partial(jax.jit, static_argnames=("n_warmup", "n_draws", "thin", "moves", "store_theta"))
+@partial(
+    jax.jit,
+    static_argnames=("n_warmup", "n_draws", "thin", "moves", "store_theta", "on_sweep"),
+)
 def run_chains(
     keys: Array,
     inits: State,
@@ -2939,8 +3087,13 @@ def run_chains(
     thin: int,
     moves: Moves,
     store_theta: bool,
+    on_sweep: OnSweep = None,
 ) -> ChainOutput:
-    """Run independent chains, ``vmap``-ped over ``keys`` and the leading axis of ``inits``."""
+    """Run independent chains, ``vmap``-ped over ``keys`` and the leading axis of ``inits``.
+
+    ``on_sweep`` is ``None`` or the module-level ``_progress.gibbs_sweep`` (static: a per-call
+    closure would be baked into the jit cache; DESIGN.md §33.3).
+    """
     run = partial(
         _run_one_chain,
         n_warmup=n_warmup,
@@ -2948,5 +3101,6 @@ def run_chains(
         thin=thin,
         moves=moves,
         store_theta=store_theta,
+        on_sweep=on_sweep,
     )
     return jax.vmap(run, in_axes=(0, 0, None, None))(keys, inits, data, prior)

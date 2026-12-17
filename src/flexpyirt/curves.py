@@ -252,7 +252,9 @@ def empirical_item_curve(
             for item in chosen
         }
     else:
-        eap = res.score(data, method="EAP", group=group, item_names=item_names)["theta"]
+        eap = res.score(data, method="EAP", group=group, item_names=item_names, progress=False)[
+            "theta"
+        ]
         eap_by_item = dict.fromkeys(chosen, eap.to_numpy())
     n_categories = _n_categories(res)
     frames = []
@@ -317,7 +319,7 @@ def _eap_without(
         rest = np.array(data, dtype=float)
         columns = list(item_names) if item_names is not None else list(res._model.item_names)
         rest[:, columns.index(item)] = np.nan
-    scores = res.score(rest, method="EAP", group=group, item_names=item_names)
+    scores = res.score(rest, method="EAP", group=group, item_names=item_names, progress=False)
     return np.asarray(scores["theta"].to_numpy(), dtype=float)
 
 
@@ -433,7 +435,7 @@ def wright_map_table(
             f"wright_map_table() scores persons with one of {_PERSON_METHODS}, got {method!r}."
         )
     model = res._model
-    scores = res.score(data, method=method, group=group, item_names=item_names)
+    scores = res.score(data, method=method, group=group, item_names=item_names, progress=False)
     persons = pd.DataFrame({"theta": scores["theta"].to_numpy()}, index=scores.index)
     groups = _group_names(res)
     if model.is_multigroup:

@@ -27,7 +27,7 @@ import numpy as np
 import pandas as pd
 from jax import Array
 
-from flexpyirt import _progress
+from flexpyirt import _progress, _verbose
 from flexpyirt._adaptive import _families
 from flexpyirt._compile import Prepared
 from flexpyirt.errors import ConvergenceWarning, FlexpyirtWarning, SpecificationError
@@ -833,6 +833,14 @@ def fit_mhrm(
     theta, _, scale = _warmup(
         st, k_warm, theta, eta, scale, jnp.asarray(True), target=target, n_steps=_WARMUP_STEPS
     )
+    if _verbose.enabled(_verbose.INFO):
+        _verbose.info(
+            f"MH-RM: {st.y.shape[0]} respondents, {n_free} free parameters, sampler "
+            f"{method.sampler!r}, proposal scale {float(scale):.4g} after warmup "
+            f"(target acceptance {target:.2f}); stage 1 {method.n_burn_in} cycles, stage 2 "
+            f"{method.n_sem_cycles} cycles, stage 3 up to {method.max_cycles} cycles "
+            f"(tol {method.tol:.0e})"
+        )
 
     history: list[tuple[int, int, float, float, float, float, float, bool]] = []
     n_stage12 = method.n_burn_in + method.n_sem_cycles
@@ -873,7 +881,9 @@ def fit_mhrm(
                 )
             )
             line.update(f"stage {stage}, cycle {cycle}, acceptance {float(rate):.2f}")
+            _log_cycle(history[-1])
         eta = jnp.mean(jnp.stack(sem_eta), axis=0)
+        _verbose.info("MH-RM: stages 1-2 done; stage 3 starts from the stage-2 mean")
         gamma_mat = sem_hess / method.n_sem_cycles
         n_small = 0
         converged = False
@@ -899,11 +909,20 @@ def fit_mhrm(
                 (cycle, 3, gain, float(rate), float(scale), float(cll), change, int(h) > 0)
             )
             line.update(f"stage 3, cycle {k}, max change {change:.2e}")
+            _log_cycle(history[-1])
             n_small = n_small + 1 if change < method.tol else 0
             if n_small >= _N_CONVERGED:
                 converged = True
                 break
         line.close(f"{'converged' if converged else 'NOT converged'} after {len(history)} cycles")
+    if _verbose.enabled(_verbose.INFO):
+        last = history[-1]
+        _verbose.info(
+            f"MH-RM: {'converged' if converged else 'did not converge'} after {len(history)} "
+            f"cycles ({len(history) - n_stage12} in stage 3; {_N_CONVERGED} in a row below tol "
+            f"{method.tol:.0e} needed), last gain {last[2]:.4g}, last acceptance {last[3]:.2f}, "
+            f"{sum(h[7] for h in history)} safeguards"
+        )
     if not converged:
         warnings.warn(
             f"MH-RM did not converge in {method.max_cycles} stage-III cycles (tol={method.tol}).",
@@ -939,6 +958,17 @@ def fit_mhrm(
         method=method,
         progress=progress,
     )
+
+
+def _log_cycle(row: tuple[int, int, float, float, float, float, float, bool]) -> None:
+    """Report one MH-RM cycle at verbose level 2 (DESIGN.md §50); the values are the history's."""
+    if _verbose.enabled(_verbose.DEBUG):
+        cycle, stage, gain, rate, scale, cll, change, safeguard = row
+        _verbose.debug(
+            f"MH-RM cycle {cycle} (stage {stage}): gain {gain:.4g}, acceptance {rate:.3f}, "
+            f"proposal scale {scale:.4g}, complete-data log-lik {cll:.4f}, max change "
+            f"{change:.3e}{', safeguard' if safeguard else ''}"
+        )
 
 
 def finish(
@@ -1007,6 +1037,16 @@ def finish(
                 )
                 vcov = None
             se_line.close("done")
+        if _verbose.enabled(_verbose.INFO):
+            ok = np.isfinite(se_values)
+            _verbose.info(
+                f"standard errors (louis, {n_se_cycles} cycles): {int(ok.sum())}/{n_free} finite"
+                + (
+                    f", smallest {se_values[ok].min():.4g}, largest {se_values[ok].max():.4g}"
+                    if ok.any()
+                    else ""
+                )
+            )
 
     params = table.copy()
     free = params["free"].to_numpy(dtype=bool)
@@ -1030,6 +1070,11 @@ def finish(
             )
             loglik = float(value)
             ll_line.close(f"standard error {float(ll_se):.3f}")
+        if _verbose.enabled(_verbose.INFO):
+            _verbose.info(
+                f"log-likelihood (importance, {method.n_loglik_points} points): {loglik:.4f}, "
+                f"Monte Carlo SE {float(ll_se):.3f}, smallest ESS {float(min_ess):.0f}"
+            )
         if not float(ll_se) <= _MAX_LOGLIK_SE:
             warnings.warn(
                 f"The importance-sampling log-likelihood has a Monte Carlo standard error of "

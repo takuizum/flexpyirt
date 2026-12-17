@@ -44,7 +44,8 @@
 - [x] Davidian 曲線の潜在分布（`DavidianCurve`、単一群 1 次元、解析的標準化、Oakes/Hessian SE。V19 で照合済み）。
 - [x] 混合正規の潜在分布（`NormalMixture`、単一群 1 次元、mirt の混合のパラメタ化を解析的に標準化、Oakes/Hessian SE。V22 で照合済み）。
 - [x] 微分可能なリンキング（`link()`, `LinkResult`: Haebara / Stocking–Lord の非対称・対称版、自動微分による Ogasawara デルタ法 SE。2PL・3PL・GRM・GPCM と 2PL + GPCM 混在の共通項目について V20 で照合済み）。
-- [x] IRT 真値等化・観測得点等化と素点-尺度得点変換表（#106。`irt_equate()`, `score_distribution()`, `scale_table()`。1 次元、全項目モデル、単一群・多母集団。V51 で equateIRT・SNSequate と、mirt と equate パッケージから組み立てた参照に照合済み）。等化得点の標準誤差（`irt_equate(..., se=True)`）、リンクの連鎖（`link_chain()`）、ちょうど逆のリンク（`LinkResult.inverse()`）は #180（DESIGN §35。V63 で equateIRT と照合）。複数フォームの同時リンキング（`link_multiple()`: Haebara・Stocking–Lord・平均-平均・平均-幾何平均の多重等化係数）と `scale_table(..., link=, se=True)` の変換の標準誤差も #180（DESIGN §35。V70 で equateMultiple と照合）。多次元のリンクの `link_chain()` と `inverse()`（デルタ法の SE つき）は #206（DESIGN §35.15。中心差分で確認、R の参照なし）。多次元の `link_multiple()`（対角・直交・斜交。Haebara と Stocking–Lord）も #206（DESIGN §35.16。V94）。多次元の観測得点の `irt_equate()` は設計済み（§35.17）で未了。
+- [x] IRT 真値等化・観測得点等化と素点-尺度得点変換表（#106。`irt_equate()`, `score_distribution()`, `scale_table()`。1 次元、全項目モデル、単一群・多母集団。V51 で equateIRT・SNSequate と、mirt と equate パッケージから組み立てた参照に照合済み）。等化得点の標準誤差（`irt_equate(..., se=True)`）、リンクの連鎖（`link_chain()`）、ちょうど逆のリンク（`LinkResult.inverse()`）は #180（DESIGN §35。V63 で equateIRT と照合）。複数フォームの同時リンキング（`link_multiple()`: Haebara・Stocking–Lord・平均-平均・平均-幾何平均の多重等化係数）と `scale_table(..., link=, se=True)` の変換の標準誤差も #180（DESIGN §35。V70 で equateMultiple と照合）。多次元のリンクの `link_chain()` と `inverse()`（デルタ法の SE つき）は #206（DESIGN §35.15。中心差分で確認、R の参照なし）。多次元の `link_multiple()`（対角・直交・斜交。Haebara と Stocking–Lord）も #206（DESIGN §35.16。V94）。多次元の観測得点の `irt_equate()` は設計済み（§35.17）で未了。項目パラメタの推定値を共分散行列で重み付けする、尤度に基づく同時リンキング（`link_multiple(method="likelihood" | "independent_likelihood")`。Battauz, 2017。DESIGN §35.18。V100 で equateMultiple と照合）。
+- [ ] 精度加重リンキング（#315。`link(method="precision_weighted")`、2 値・段階反応・GPCM の共通項目、1 次元。DESIGN §48。V99 で論文の数値例と、V20 の mirt の推定（GRM・GPCM・2PL + GPCM の混在を含む）に対する base R と照合）。nightly CI が通ったらチェックする。名義反応・多次元の項目と `link_multiple()` は未了。
 - [x] 項目適合度: S-X2（`FitResult.item_fit()`、1 次元、多母集団は群ごと。V15 で照合済み）。
 - [x] DIF: 多群の尤度比検定（`FitResult.dif()`、`add` / `drop` の 2 方式、Holm / BH 補正。V17 で照合済み）。
 - [x] M2 限定情報の適合度（`FitResult.m2()`、単一群 1 次元の $M_2$ / $M_2^*$、RMSEA と信頼区間、SRMSR、2 値の TLI / CFI。V18 で照合済み）。
@@ -281,6 +282,24 @@
   スケール、SE に対する相対的な停止規則、ミニバッチに利点が残るか）。
 - [ ] SOMALA の推定結果での `bootstrap()` と `profile_ci()`（§42.9 と同じ形）。
 
+## ロバストなリンキング（DESIGN §47）
+各項目は、照合が夜間の CI で通ってからチェックする。
+- [ ] `link(..., method="haebara", loss="power" | "pseudo_huber")`: カテゴリ曲線の差にロバストな損失を掛ける
+  Haebara リンキング（He, Cui & Osterlind, 2015; Robitzsch, 2020。Jewsbury et al., 2026 のリンク）。1 因子、
+  デルタ法の SE つき。V98a〜d（二乗損失への退化、R で作る参照値、ソース側に重みを掛けた sirt の
+  `linking.haebara`、計算し直したリンクとの SE の比較）。
+- [ ] 共通項目がドリフトするときの定数の回復を二乗損失と比べ、`huber_scale` の既定値を 0.03 に決めた（V98e。
+  DESIGN §47.7、§47.8）。`screen_common_items()` との比較は未実施。
+- [ ] 合意較正の第 2 段階（実験的、`flexpyirt.experimental.consensus_calibration`。DESIGN §47.11〜§47.19）: 各時期の
+  2PL の事後ドローを、ロバストな Haebara リンクでドローごとに基準の時期にリンクし（アンカーは R-hat と平均–シグマ法の
+  純化でスクリーニング）、$(a, d)$ のガウスで要約し、各時期の事前分布を 1 回だけ数えて結合する（Jewsbury et al., 2026）。
+  V102a〜b（結合を NumPy と共役ガウスモデルと、ドローごとのリンクを固定した推定での `link()` と照合）、V102d（アンカーの
+  ドリフトのもとでの回復。slow）、V102c（全時期をまとめた多群 Gibbs 推定との一致。研究で、CI では走らせない。平均は一致し、
+  アンカーの SD は 15〜25% 小さすぎる。DESIGN §47.20）。
+- [ ] 未決（DESIGN §47.10、§47.18）: 共通の項目パラメータを自由にするロバストな `link_multiple()`（sirt の形）、複数因子、
+  共通項目の重み。合意較正では Rasch・3PL・段階反応の時期、多群の結果、途中の時期を経由するリンク、対にしたドローの
+  リンク、$(\log a, d)$ のモーメント、段階 2 のドローごとのリンクを第 3 段階の `consensus_population` に渡すこと（§49.12）。
+
 ## ギブスサンプリング（試験的。DESIGN §43）
 §43 の項目 9 と V95 が CI で通るまで `flexpyirt.experimental` に置く。
 - [ ] 段階 A: プロビット 2PL のギブスサンプラー（Albert, 1992）と、位置・尺度の尾根に沿った群移動（Liu & Sabatti,
@@ -337,6 +356,11 @@
     2 つのヤコビアンの検出、両方のリンクでの回収、項目と受検者についての NumPyro の NUTS との V95k が手元で通る
     （夜間の CI で通ったらチェック）。§43.20 の 3PL の設計で、§43.22 の周辺化した受検者ステップつきの
     既定の `"joint"` と比べて、抽出あたり ESS は 2.5〜5 倍、秒あたりではプロビットで 1.7〜2.6 倍、ロジットで 4〜7 倍。
+  - [ ] 2 値の周辺化した項目更新（1 因子と多因子の 2PL、Rasch）とプロビットの段階反応の周辺化した更新（1 因子と
+    多因子）の防御的な提案（DESIGN §43.24）: 条件付き分布の裾から始まった項目がラプラスの正規分布からの提案をすべて棄却し、凍ったままだった（コンセンサス
+    較正の研究の併合した推定、PR #321: 最大の R-hat 1.55、混合では 1.009）。3 つの更新の単体テストと slow の通しの
+    テストが手元で通り、通常の初期値から 9 回中 1 回凍った段階反応の更新にも単体テストがある（夜間の CI で通ったら
+    チェック）。3PL の同時項目更新と周辺化した受検者更新は凍らない（毎回の掃引で別の更新が動かす）。
 - [ ] 大きな $N$ での BA-EM `fit()` との一致（DESIGN §43.20。Bernstein–von Mises）: 事後平均が推定値から
   0.2 SE（と MCSE の 4 倍）以内、事後 SD が SE から 10%（と MCSE の 4 倍）以内。ロジスティック 2PL、Rasch、
   3PL（サンプラーと同じ事前分布での MAP）と、テスト専用の正規累積の項目モデルに対するプロビット 2PL の多群、
@@ -346,6 +370,18 @@
 - [ ] ArviZ: 任意依存 `flexpyirt[arviz]` による `GibbsResult.to_inference_data()`（DESIGN §43.7。ArviZ 0.x では
   `az.InferenceData`、1.x では `xarray.DataTree`）。上のすべての変種で、往復と、`az.summary` / `az.rhat` / `az.ess` と
   DESIGN §43.8 の診断の一致が手元で通る（ArviZ 1.x の tail ESS は `stats.ci_prob` を 0.95 にする）。
+
+## 階層的な項目事前分布と合意（試験的。DESIGN §49）
+
+- [ ] `gibbs_probit_2pl` / `gibbs_logistic_2pl(..., item_covariates=)` の、項目共変量つきの階層的な項目事前分布
+  $(\log a_j,b_j)\sim N(\mathbf B^\top\mathbf x_j,\boldsymbol\Sigma)$（1 群、1 因子、collapsed の項目ステップ）: 同時分布の
+  検定、回復、NUTS との比較（V101 a–c。`slow`。手元で通過。夜間の CI で通ったらチェック）。
+- [ ] `flexpyirt.experimental.population` の、項目の母集団のリンク、対数 Cholesky 平均、ガウスの結合（V101 d–f。
+  手元で通過）。
+- [ ] `consensus_population`: 共通項目のある 3 時期をプールした推定 1 回と比べる。母集団で各項目を 1 回にする方法
+  （`population="items"`）は一致し、論文の結合は過信（V101 g。`slow`。手元で通過）。
+- [ ] `consensus_population(scales=, shifts=)` を段階 2 のドローごとのリンク（DESIGN §47）につなぎ、リンクの不確かさを
+  伝える（DESIGN §49.12）。
 
 ## 継続的な作業
 - [ ] GitHub 上の最新の R mirt で照合し、参照値を定期的に確認する（#74）。

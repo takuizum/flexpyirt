@@ -35,7 +35,7 @@ flexpyirt でできることを、分野ごとにまとめる。最後の列の�
 | 求積 | 等間隔格子、Gauss–Hermite 節点（`Quadrature.gauss_hermite()`）、固定の準モンテカルロ節点（`Quadrature.qmc()`）、因子数の多いモデル向けの反応パターンごとの適応的な準モンテカルロ節点（`Quadrature.adaptive_qmc()`） | ✓ |
 | ブートストラップ・Wald 検定・プロファイル尤度・スコア検定 | パラメトリック・ノンパラメトリックのブートストラップ（パーセンタイル区間とブートストラップ p 値。`FitResult.bootstrap()`）、線形・非線形の仮説の Wald 検定（`FitResult.wald()`）、プロファイル尤度の信頼区間（`FitResult.profile_ci()`）、制約を外す Lagrange 乗数検定（`FitResult.lagrange()`）。ノンパラメトリックのブートストラップ、プロファイル区間、スコア検定は標本ウェイトとクラスタにも対応 | ✓ |
 | ParameterTable | mirt の `pars = "values"` に相当する表で、固定・等値・事前分布・初期値を編集できる（`Model.parameter_table()`、`fit(..., table=...)`） | ✓ |
-| 推定を助ける機能 | 複数の初期値をまとめて推定（`fit(..., n_starts=...)`）、進捗の表示（`progress=True`）、繰り返し実行のための永続的なコンパイルキャッシュ（`enable_compilation_cache()`） | — |
+| 推定を助ける機能 | 複数の初期値をまとめて推定（`fit(..., n_starts=...)`）、進捗の表示（`progress=True`）、`logging` による推定の内部状態の報告（`verbose=1` か `2`）、繰り返し実行のための永続的なコンパイルキャッシュ（`enable_compilation_cache()`） | — |
 | 結果の保存 | `FitResult.to_json()` / `FitResult.from_json()`（厳密なスキーマ、pickle 不使用） | — |
 
 ## 潜在分布
@@ -71,7 +71,7 @@ flexpyirt でできることを、分野ごとにまとめる。最後の列の�
 
 | 機能 | 内容 | 照合 |
 |---|---|---|
-| 尺度リンキング | 微分可能な特性曲線法リンキング（`link()`, `LinkResult`: Haebara・Stocking–Lord の非対称・対称版、Ogasawara デルタ法 SE、項目・$\theta$ の変換。2PL・3PL・4PL・GRM・GPCM・名義反応モデルと混在形式の共通項目、および確認的 2・3 因子モデルの対角・直交・斜交変換 $\boldsymbol\theta^* = \mathbf A\boldsymbol\theta + \boldsymbol\beta$ について R の独立な実装と照合済み）。リンクの連鎖（`link_chain()`、equateIRT と照合済み）。複数フォームの同時リンキング（`link_multiple()`: 2 値の共通項目についての Haebara・Stocking–Lord・平均-平均・平均-幾何平均の多重等化係数と SE。equateMultiple と照合済み） | ✓ |
+| 尺度リンキング | 微分可能な特性曲線法リンキング（`link()`, `LinkResult`: Haebara・Stocking–Lord の非対称・対称版、Ogasawara デルタ法 SE、項目・$\theta$ の変換。2 値・段階反応・一般化部分採点の共通項目の精度加重リンキング（van der Linden & Barrett, 2016。多値項目は項目内の一般化最小 2 乗。論文の数値例と R の独立な実装と照合済み）。2PL・3PL・4PL・GRM・GPCM・名義反応モデルと混在形式の共通項目、および確認的 2・3 因子モデルの対角・直交・斜交変換 $\boldsymbol\theta^* = \mathbf A\boldsymbol\theta + \boldsymbol\beta$ について R の独立な実装と照合済み）。リンクの連鎖（`link_chain()`、equateIRT と照合済み）。複数フォームの同時リンキング（`link_multiple()`: 2 値の共通項目についての Haebara・Stocking–Lord・平均-平均・平均-幾何平均の多重等化係数と、項目パラメタの推定値を共分散行列で重み付けする尤度に基づく多重等化係数、それぞれの SE。equateMultiple と照合済み） | ✓ |
 | 共通項目のスクリーニング | 1 次元のリンキングの共通項目について、項目パラメタのドリフトを調べる（`screen_common_items()`: ロバスト z、ずれの大きさ、項目の期待得点の RMSD。フラグのついた項目を除いてリンキングし直す）。`stack_screening_tables()` は複数の実施回をまとめる。mirt の推定結果に対する R での再計算と照合済み | ✓ |
 | IRT 等化 | 同じ尺度上のフォーム間の合計得点の真値等化・観測得点等化（`irt_equate()`。テスト特性曲線の値域外の得点に Kolen & Brennan の規則、合成母集団）、モデル上の合計得点分布（`score_distribution()`）、素点-尺度得点変換表（`scale_table()`: 真値または EAPsum、切り捨て・丸めつき）。2 値項目は equateIRT・SNSequate、多値・混合形式は mirt と equate パッケージから組み立てた参照と照合済み | ✓ |
 

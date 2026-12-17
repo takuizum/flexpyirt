@@ -139,7 +139,7 @@ theta = np.linspace(-3, 3, 7)
 ```text
 fit(spec, data, *, group=None, table=None, item_names=None, method=None,
     quadrature=None, se="oakes", weights=None, cluster=None, covariates=None,
-    n_starts=1, start_scale=0.5, key=None, progress=False) -> FitResult
+    n_starts=1, start_scale=0.5, key=None, progress=True, verbose=False) -> FitResult
 ```
 
 Marginal maximum likelihood (or Bayes modal / MAP when priors are attached) estimation with the
@@ -161,7 +161,8 @@ Bock–Aitkin EM algorithm (Bock & Aitkin, 1981).
 | `n_starts` | int, default 1 | Number of starting values. Start 1 is the usual one; starts $2..M$ add $N(0, s^2)$ noise to every free parameter on its unconstrained scale (identity if unbounded, $\log$ of the distance to a single bound, $\operatorname{logit}$ between two bounds). All starts are estimated together; the result is the converged start with the highest log posterior (among all starts if none converged; ties within rounding go to the earliest start), and `FitResult.starts` lists them |
 | `start_scale` | float, default 0.5 | Standard deviation $s$ of the start perturbations |
 | `key` | JAX PRNG key, optional | Key of the start perturbations (e.g. `jax.random.key(0)`); required when `n_starts > 1`, and for the sampler of `method=MHRM()` (the fit is deterministic given the key) |
-| `progress` | bool, default `False` | Show the EM iteration, log-likelihood and largest parameter change on standard error while fitting (one line rewritten in place), then a summary line and a line while the standard errors are computed (with `n_starts > 1`, one line for all starts). The estimates are unchanged. `FitResult.dif()`, `dif_screen()`, `model_parallel_analysis()` and `dimensionality()` take the same argument and show the refit, round or replication |
+| `progress` | bool, default `True` | Show the EM iteration, log-likelihood and largest parameter change on standard error while fitting (one line rewritten in place), then a summary line and a line while the standard errors are computed (with `n_starts > 1`, one line for all starts). The estimates are unchanged. `FitResult.dif()`, `dif_screen()`, `model_parallel_analysis()` and `dimensionality()` take the same argument and show the refit, round or replication |
+| `verbose` | bool or int, default `False` | Report the estimator's internal state through the standard `logging` logger `"flexpyirt"` (see [Verbose output](guide.md#verbose-output)). `1` (or `True`): one line per stage at `INFO` (data and model sizes; each EM run's convergence, iterations, log-likelihood, last change and time; starts, warmup, standard errors; the stages of `MHRM` and `SOMALA`). `2`: also one line per iteration at `DEBUG` (EM iteration with the log-likelihood increase and largest change, MH-RM cycle, SOMALA epoch). Without a configured handler the lines go to standard error. Independent of `progress`; the estimates are unchanged |
 
 **Returns**: [`FitResult`](#fitresult)
 
@@ -290,7 +291,8 @@ print(res.summary(digits=3))
 
 ```text
 score(data, *, method="EAP", group=None, item_names=None, key=None, n_draws=5,
-      covariates=None) -> DataFrame
+      covariates=None, multimodal=False,
+      progress=True) -> DataFrame
 ```
 
 Score respondents on the fitted model ([guide section 7](guide.md#7-scoring)). Missing responses
@@ -305,6 +307,8 @@ are dropped from the likelihood (and from $I(\theta)$ in WLE) for every method e
 | `key` | `jax.Array`, optional | Explicit JAX PRNG key (from `jax.random.key()` or `jax.random.PRNGKey()`). Required for `method="PV"`; must be `None` for other methods |
 | `n_draws` | int | Number of plausible values per respondent when `method="PV"` (default `5`, must be `>= 1`) |
 | `covariates` | DataFrame / 2-D array, optional | Covariates of each respondent for a latent-regression model (required then): `"EAP"`, `"MAP"` and `"PV"` use each respondent's prior $N(\mu+\mathbf x_i^\top\boldsymbol\beta,\sigma^2)$, so the plausible values are conditioned on the covariates. `"EAPsum"` is not available |
+| `multimodal` | bool | `"MAP"`, `"ML"` and `"WLE"` only (default `False`). By default each respondent's objective is maximized by safeguarded Newton from their EAP estimate, as mirt's `fscores()` does. With 3PL / 4PL items, testlets or custom items (and for `"WLE"` with any items) the objective can have several local maxima, and that search returns the one EAP leads to. `True` also searches from the highest point of a grid on $[-20,20]$ (unidimensional) or from the best quadrature node (multidimensional) and returns the higher maximum; slower. 2PL, graded, partial credit and nominal models give the same `"MAP"` and `"ML"` scores either way |
+| `progress` | bool | Show the stage (coding the responses, then the method on the distinct response patterns) on standard error, then a summary line (default `True`); the scores are unchanged |
 
 **Returns**: `DataFrame` with one row per respondent (index follows `data` when it is a
 DataFrame): for unidimensional models, columns `theta`, `se` for `"EAP"`, `"MAP"`, `"ML"`, `"WLE"`, `"EAPsum"`
@@ -313,7 +317,7 @@ order (`"PV"`: `pv<m>_<factor>`).
 
 **Raises**: `SpecificationError` if `method` is unknown, `method="MAP"` with an `EmpiricalHistogram`,
 `DavidianCurve` or `NormalMixture` latent distribution, `key` is missing or invalid for `"PV"`, `key` is supplied for
-a deterministic method, `n_draws` is not a positive integer, or `method="EAPsum"` with a
+a deterministic method, `multimodal=True` with a method other than `"MAP"`, `"ML"` and `"WLE"`, `n_draws` is not a positive integer, or `method="EAPsum"` with a
 multidimensional model or a latent distribution other than `Normal`.
 
 **Example**
@@ -331,7 +335,7 @@ print(res.score(new_respondents, method="MAP"))
 
 ```text
 item_fit(data, *, statistics=("s_x2",), method="EAP", min_cell=1.0, group=None,
-         item_names=None, covariates=None, progress=False) -> DataFrame
+         item_names=None, covariates=None, progress=True) -> DataFrame
 ```
 
 Item fit: Orlando–Thissen S-X2 (the default) and infit / outfit
@@ -366,7 +370,7 @@ as in mirt (descriptive outside the Rasch family).
 | `group` | Group labels (required for a multiple-group model; statistics are computed within each group) |
 | `item_names` | Column names when `data` is an array |
 | `covariates` | For a latent-regression fit (required then): the covariates of the rows of `data`, as in `fit()`. The model-implied tables are sums over these persons' priors |
-| `progress` | Show the statistic and item being computed on standard error, then a summary line (default `False`); the table is unchanged |
+| `progress` | Show the statistic and item being computed on standard error, then a summary line (default `True`); the table is unchanged |
 
 **Returns**: `DataFrame` with column `item`, then `s_x2`, `df`, `rmsea`
 ($\sqrt{\max(0, X^2/df-1)/(N-1)}$) and `p` for S-X2, `infit`, `z_infit` for infit and `outfit`,
@@ -388,7 +392,7 @@ print(res.item_fit(data, statistics=("infit", "outfit"), method="WLE").round(3))
 
 ```text
 person_fit(data, *, method="EAP", group=None, item_names=None,
-           statistics=("lz", "infit", "outfit"), covariates=None, progress=False) -> DataFrame
+           statistics=("lz", "infit", "outfit"), covariates=None, progress=True) -> DataFrame
 ```
 
 Person fit at each respondent's ability estimate ([guide section 5](guide.md#person-fit-and-infit--outfit)).
@@ -411,7 +415,7 @@ With $A$ the answered items and $P_{jk}=P_{jk}(\hat\theta)$:
 | `item_names` | Column names when `data` is an array |
 | `statistics` | Any of `"lz"`, `"lz_star"`, `"infit"`, `"outfit"` (default `("lz", "infit", "outfit")`) |
 | `covariates` | For a latent-regression fit (required then): the covariates of the rows of `data`; EAP and MAP use each respondent's prior |
-| `progress` | Show the stage (scoring, statistics) on standard error, then a summary line (default `False`); the table is unchanged |
+| `progress` | Show the stage (scoring, statistics) on standard error, then a summary line (default `True`); the table is unchanged |
 
 **Returns**: `DataFrame`, one row per respondent (index follows `data` when it is a DataFrame):
 `theta`, then `lz`, `lz_star`, `infit`, `z_infit`, `outfit`, `z_outfit` for the requested
@@ -432,7 +436,7 @@ print(res.person_fit(data, method="WLE", statistics=("lz_star",)).head().round(3
 #### `FitResult.m2`
 
 ```text
-m2(data, *, group=None, item_names=None, ci=0.90, covariates=None, progress=False) -> DataFrame
+m2(data, *, group=None, item_names=None, ci=0.90, covariates=None, progress=True) -> DataFrame
 ```
 
 Limited-information goodness-of-fit statistic $M_2$ / $M_2^*$ of Maydeu-Olivares & Joe (2005, 2006)
@@ -456,7 +460,7 @@ at the MAP estimates with every free parameter counted in $k$, as in mirt
 | `group` | Group labels, one per row (required for a multiple-group model) |
 | `item_names` | Column names when `data` is an array |
 | `ci` | Confidence level strictly in `(0, 1)` for the RMSEA confidence interval (default `0.90`) |
-| `progress` | Show the stage that is running on standard error, then a summary line (default `False`); the result is unchanged |
+| `progress` | Show the stage that is running on standard error, then a summary line (default `True`); the result is unchanged |
 | `covariates` | For a latent-regression fit (required then, with complete data): the covariates of the rows of `data`. The model-implied margins average the persons' priors, $\Delta$ includes the coefficients, and $\Gamma$ is the average of the persons' own covariances |
 
 **Returns**: One-row `DataFrame` with columns `m2`, `df` ($J + \binom{J}{2} - k$), `p`, `rmsea`,
@@ -542,7 +546,7 @@ print(dependence.max_q3_star)
 ```text
 bootstrap(data, *, n_replicates=200, key, kind="parametric", group=None, item_names=None,
           statistic=None, level=0.95, batch_size=None, weights=None, cluster=None,
-          progress=False) -> BootstrapResult
+          progress=True, verbose=False) -> BootstrapResult
 ```
 
 Re-estimate the model on `n_replicates` data sets drawn like the fitting data, all together with
@@ -563,7 +567,8 @@ replicate uses the fit's parameter table and EM settings and starts from the est
 | `batch_size` | int, optional | Models estimated together per chunk on GPU / TPU |
 | `weights` | array, optional | The fit's sampling weights (required for a weighted fit); `"nonparametric"` only. The replicates are the design-based rescaling bootstrap: in each group (one stratum when clusters span groups) $n-1$ of the $n$ clusters, or respondents, are drawn with replacement and the weights multiplied by $\frac{n}{n-1}$ times the number of draws (Rao, Wu & Yue, 1992) |
 | `cluster` | array, optional | Cluster of each row, as in `fit()`; clusters are resampled instead of respondents. `"nonparametric"` only |
-| `progress` | Show the stage (drawing, estimating, `statistic`) and the replicate count on standard error, then a summary line (default `False`); the result is unchanged |
+| `progress` | Show the stage (drawing, estimating, `statistic`) and the replicate count on standard error, then a summary line (default `True`); the result is unchanged |
+| `verbose` | Report through the `"flexpyirt"` logger (default `False`): `1` the kind, batching, number converged and time; `2` also each replicate's convergence, iterations and log-likelihood. The replicates' own fits report nothing; the result is unchanged |
 
 **Returns**: [`BootstrapResult`](#bootstrapresult)
 
@@ -698,7 +703,7 @@ print(res_mg.lagrange(data_mg, [["focal.q3.a", "focal.q3.d"]], group=group))
 
 ```text
 jsi(data, *, item_names=None, method="refit", newton_steps=1, tol=1e-8, max_iter=100,
-    covariates=None, progress=False) -> JSIResult
+    covariates=None, progress=True) -> JSIResult
 ```
 
 Edwards, Houts & Cai's (2018) jackknife slope index for a single-group unidimensional model with
@@ -717,7 +722,7 @@ Items without a free slope give NaN. `data` is the fitting data.
 | `newton_steps` | Steps for `"newton"` |
 | `tol`, `max_iter` | Convergence of `"refit"` |
 | `covariates` | For a latent-regression fit (required then): the covariates of the rows of `data`; the refits keep the regression |
-| `progress` | Show which item is being left out on standard error, then a summary line (default `False`); the result is unchanged |
+| `progress` | Show which item is being left out on standard error, then a summary line (default `True`); the result is unchanged |
 
 The approximations agree with the refit to about 0.02 from 15 items on; with fewer than 10 items
 they warn (`FlexpyirtWarning`), because removing one item changes the estimates too much.
@@ -745,7 +750,7 @@ print(jackknife.pairs.head().round(2))
 
 ```text
 dif(data=None, *, group=None, items, params=None, scheme="add", test="likelihood_ratio",
-    p_adjust="holm", item_names=None, progress=False) -> DataFrame
+    p_adjust="holm", item_names=None, progress=True) -> DataFrame
 ```
 
 Likelihood-ratio or Wald DIF tests across the groups of a multiple-group model
@@ -768,7 +773,7 @@ are tested with this fit's `vcov`, $W=(\mathbf L\boldsymbol\eta)^\top(\mathbf L\
 | `test` | `"likelihood_ratio"` (default) or `"wald"` (needs `fit(..., se=...)`; on flexpyirt's natural parameters, so 3PL/4PL `g` / `u` differ from mirt's logit-scale test) |
 | `p_adjust` | `"holm"` (default, mirt's), `"BH"` (Benjamini–Hochberg) or `"none"` for `adj_p` |
 | `item_names` | Column names when `data` is an array |
-| `progress` | Show which refit is running on standard error (likelihood-ratio test; default `False`) |
+| `progress` | Show which refit is running on standard error (likelihood-ratio test; default `True`) |
 
 **Returns**: `DataFrame`. Likelihood ratio: `item`, `converged`, `aic`, `sabic`, `hq`, `bic` (the
 model with the item free minus the constrained one; negative values favour DIF), `x2`, `df`, `p`
@@ -2059,7 +2064,7 @@ Signs are focal minus reference; every test is an omnibus test across all groups
 dif_screen(spec, data, *, group, items=None, anchor_items=None, strategy="all_others",
            test="likelihood_ratio", params=None, p_adjust="BH", alpha=0.05, max_iter=10,
            method=None, quadrature=None, se=None, item_names=None,
-           progress=False) -> DIFScreenResult
+           progress=True) -> DIFScreenResult
 ```
 
 Screens every item for DIF and purifies the anchor set. The models are built from `spec` (its
@@ -2090,7 +2095,7 @@ round adjusts the latest $p$ of every tested item and flags adjusted $p<$ `alpha
 | `method`, `quadrature` | Settings of every fit |
 | `se` | Standard errors of the final fit (and of the Wald fits; `"oakes"` when `None`) |
 | `item_names` | Column names when `data` is an array |
-| `progress` | Show the round and the fit that is running on standard error (default `False`) |
+| `progress` | Show the round and the fit that is running on standard error (default `True`) |
 
 **Returns**: [`DIFScreenResult`](#difscreenresult).
 
@@ -2226,7 +2231,8 @@ print(projected.score(data_bf).head().round(3))
 ```text
 link(source, target, *, items=None, method="stocking_lord", symmetric=False,
      transformation="diagonal", nodes=None, weights=None, source_group=None,
-     target_group=None, tol=1e-10, max_iter=200) -> LinkResult
+     target_group=None, tol=1e-10, max_iter=200, loss="squared", power=1.0,
+     smoothing=1e-3, huber_scale=0.03) -> LinkResult
 ```
 
 Link a separately calibrated `source` (new) scale onto `target` (base) via common
@@ -2247,7 +2253,7 @@ calibrations (the joint covariance is used when one multiple-group fit is both `
 | `source` | `FitResult` | Fitted model on the source (new) scale |
 | `target` | `FitResult` | Fitted model on the target (base) scale, with the same number of factors |
 | `items` | iterable[str] / Mapping[str, str], optional | Common items (default `None`: all items sharing the same name). Pass `{source_item: target_item}` when names differ. Common pairs must share the same kernel and category count |
-| `method` | `"stocking_lord"` / `"haebara"` | Criterion: Stocking & Lord (1983) squared TCC difference (default) or Haebara (1980) squared category-curve differences (polytomous forms: Kim & Lee, 2006) |
+| `method` | `"stocking_lord"` / `"haebara"` / `"precision_weighted"` | Criterion: Stocking & Lord (1983) squared TCC difference (default) or Haebara (1980) squared category-curve differences (polytomous forms: Kim & Lee, 2006). `"precision_weighted"` (van der Linden & Barrett, 2016; Barrett & van der Linden, 2019) compares no curves. Each common item gives $u_j=a_j^{\text{src}}/a_j^{\text{tgt}}$ and $v_j=b_j^{\text{tgt}}-u_jb_j^{\text{src}}$, and $(A, B)$ are their means weighted by $1/\mathrm{SE}^2$ (delta method on the fits' `vcov`). A graded or generalized partial credit item gives one $v_{jk}$ per category boundary or step, combined within the item by generalized least squares ($\hat\Sigma_j^{-1}\mathbf 1$). It needs dichotomous, graded (GRM) or generalized partial credit (GPCM, PCM) common items, one factor and fits with standard errors; `symmetric`, `nodes`, `weights`, `tol` and `max_iter` do not apply. Its SEs use the full covariance of the common-item estimates with the weights held fixed |
 | `symmetric` | bool | If `True`, add the reverse-direction squared difference (Kim & Lee, 2006); default `False` |
 | `transformation` | `"diagonal"` / `"orthogonal"` / `"oblique"` | Family of $\mathbf A$ for $D > 1$ factors (no effect for one factor): `"diagonal"` (default) $\operatorname{diag}(A_m)$, $A_m > 0$, the transformation between two calibrations of the same confirmatory structure; `"orthogonal"` a dilation times a rotation, $k\,\mathbf R$ (Li & Lissitz, 2000); `"oblique"` any matrix with $\det\mathbf A > 0$ (Oshima, Davey & Lee, 2000). Reflections are excluded |
 | `nodes` | array-like, optional | Quadrature nodes $\theta_q$, 1-D, or of shape `(Q, D)` for $D > 1$ factors (default: target group's fitted grid, and source group's grid for the reverse direction when `symmetric=True`) |
@@ -2255,12 +2261,18 @@ calibrations (the joint covariance is used when one multiple-group fit is both `
 | `source_group`, `target_group` | str, optional | Group name when `source` or `target` is a multiple-group `FitResult` |
 | `tol` | float | Convergence tolerance on $\|\nabla F(A, B)\|_\infty$ (default `1e-10`) |
 | `max_iter` | int | Maximum Newton iterations (default `200`) |
+| `loss` | `"squared"` / `"power"` / `"pseudo_huber"` | Loss applied to each category-curve difference $d$ of the Haebara criterion ([robust Haebara linking](guide.md#robust-haebara-linking)). `"squared"` (default) is $d^2$; `"power"` is $(d^2+\varepsilon)^{p/2}$; `"pseudo_huber"` is $2\delta^2(\sqrt{1+(d/\delta)^2}-1)$. A robust loss needs `method="haebara"` and one factor |
+| `power` | float | $p\in(0,2]$ of `loss="power"` (default `1.0`) |
+| `smoothing` | float | $\varepsilon>0$ of `loss="power"` (default `1e-3`) |
+| `huber_scale` | float | $\delta>0$ of `loss="pseudo_huber"` (default `0.03`) |
 
 **Returns**: [`LinkResult`](#linkresult)
 
 **Raises**: `SpecificationError` (non-`FitResult` input,
 different numbers of factors, bifactor or two-tier input, multiple-group input without selecting a group, no common items,
-mismatched item kernels/categories on common items, invalid options/nodes/weights).
+mismatched item kernels/categories on common items, invalid options/nodes/weights; for
+`"precision_weighted"` also a nominal or other unsupported common item, a fit without `vcov`, a mix of
+common items whose slopes are fixed in both fits with ones that are estimated, or $A\le0$).
 
 **Warns**: `ConvergenceWarning` if `max_iter` is reached before `grad_norm <= tol`.
 
@@ -2286,14 +2298,17 @@ Returned by `link()`, `link_chain()`, `LinkResult.inverse()` and (in `MultipleLi
 | `A`, `B` | float / ndarray | Linear linking constants ($\theta^* = A\theta + B$, $A > 0$). For $D > 1$ factors, the `(D, D)` matrix $\mathbf A$ and the `(D,)` vector $\boldsymbol\beta$ |
 | `A_se`, `B_se` | float / ndarray | Delta-method standard errors from the implicit function theorem (Ogasawara, 2001), or NaN when unavailable; same shapes as `A`, `B` (0 for the structural zeros of a diagonal $\mathbf A$) |
 | `vcov` | ndarray / None | Asymptotic covariance matrix of `(A, B)`, `(2, 2)`; for $D > 1$ factors the `(D*D + D, D*D + D)` covariance of `(A.ravel(), B)`, of rank at most the number of free transformation parameters. `None` when `se=None` on a side with free common-item parameters, all common parameters are fixed, or $H_{cc}$ is not positive definite |
-| `criterion` | float | Minimized criterion value at `(A, B)` |
-| `method` | `"stocking_lord"` / `"haebara"` / `"mean_mean"` / `"mean_geometric_mean"` | Method used (the last two only from `link_multiple()`) |
+| `criterion` | float | Minimized criterion value at `(A, B)` (NaN for `"precision_weighted"` and the moment methods of `link_multiple()`) |
+| `method` | `"stocking_lord"` / `"haebara"` / `"precision_weighted"` / `"mean_mean"` / `"mean_geometric_mean"` / `"likelihood"` / `"independent_likelihood"` | Method used (the last four only from `link_multiple()`) |
 | `symmetric` | bool | Whether the symmetric criterion was minimized |
 | `transformation` | `"diagonal"` / `"orthogonal"` / `"oblique"` | Family of $\mathbf A$ (always `"diagonal"` for one factor) |
 | `converged` | bool | Whether `grad_norm <= tol` was met |
 | `n_iter` | int | Number of Newton iterations taken |
 | `grad_norm` | float | $\|\nabla F(A, B)\|_\infty$ at `(A, B)` |
+| `loss` | `"squared"` / `"power"` / `"pseudo_huber"` | Loss of the Haebara criterion (`"squared"` for every other method) |
+| `loss_parameters` | dict | `{"power": p, "smoothing": eps}` or `{"huber_scale": delta}`; empty for `"squared"` |
 | `common_items` | tuple[str, ...] | Source item names used as common items |
+| `item_constants` | DataFrame / None | For `method="precision_weighted"` only: one row per location estimate (one per dichotomous item, one per category boundary or step of a graded or GPCM item), with `item`, `location` ($k$), the item's constant `u` and the location's `v`, their standard errors `u_se` and `v_se`, and the shares `u_weight` and `v_weight` of the precision weights. `v_weight` sums to 1 over the rows and `u_weight` over the items (the `u` columns repeat on an item's rows); a `v_weight` can be negative within a strongly correlated item. `None` for the other methods and after `inverse()` |
 | `items` | DataFrame | All source items transformed onto the target scale (`item`, `model`, `common`, internal slope–intercept parameters and display IRT thresholds `b` / `bk`); directly usable with `Model.fix_from()` |
 | `transform_theta(theta)` | scalar / ndarray / Series / DataFrame | Transform source-scale ability scores via $\theta^* = A\theta + B$ (`theta` and all `pv1..` columns of a scoring DataFrame; `se` $\mapsto A\,\mathrm{se}$, excluding linking error). For $D > 1$ factors: the `theta_<factor>` / `pv<m>_<factor>` columns or an array whose last axis has length $D$; `se_<factor>` is rescaled under a diagonal $\mathbf A$ and NaN otherwise |
 | `inverse()` | `LinkResult` | The exact inverse link, target scale to source scale: $(1/A,\,-B/A)$ with delta-method SEs from the same derivatives; `items` are the target's items on the source scale. For $D > 1$ factors, $(\mathbf A^{-1},\,-\mathbf A^{-1}\boldsymbol\beta)$. Unlike `link(target, source)`, no new criterion is minimized |
@@ -2348,6 +2363,7 @@ cycles included.
 | `"haebara"` (default), `"stocking_lord"` | Every form's common-item parameters are put on the base scale and averaged into synthetic parameters $a_j^*=\operatorname{mean}_t(a_{jt}/A_t)$, $b_j^*=\operatorname{mean}_t(A_tb_{jt}+B_t)$; each form's item response curves (Haebara) or common-item test characteristic curve (Stocking–Lord) are compared with the synthetic ones on its scale, and the sum over forms is minimized |
 | `"mean_geometric_mean"` | Least squares of $\log a_{jt}=\log\alpha_j+\log A_t$ (Haberman, 2009), then of $A_tb_{jt}=b_j-B_t$ |
 | `"mean_mean"` | $a_{jt}=\alpha_jA_t$ fitted so that the sums over every item and every form agree (Battauz, 2017), then $B_t$ as above |
+| `"likelihood"`, `"independent_likelihood"` | The estimates are weighted by their precision (Battauz, 2017). The common-item estimates $\hat\gamma=(\hat a_{jt},\hat b_{jt})$, $b_{jt}=-d_{jt}/a_{jt}$, are taken as normal around $a_{jt}=A_t\alpha_j$, $b_{jt}=(\beta_j-B_t)/A_t$ with their covariance matrix $\mathbf V$ (from each fit's `vcov`); the item parameters $(\alpha_j,\beta_j)$ on the base scale are removed by generalized least squares, and the constants minimize $\mathbf r^\top\mathbf W\mathbf r$ of the residuals. `"likelihood"`: $\mathbf W=\mathbf V^{-1}$, the profile likelihood, which accounts for the correlations between the estimates of one form. `"independent_likelihood"`: the variances only, $\mathbf W=\operatorname{diag}(\mathbf V)^{-1}$ |
 
 | Argument | Type | Description |
 |---|---|---|
@@ -2357,12 +2373,26 @@ cycles included.
 | `items` | list of str | Common items to use (each in at least two forms); default every item in at least two forms |
 | `groups` | list of str / None | Group of each form in a multiple-group fit |
 | `nodes`, `weights` | array-like | Quadrature on each form's own scale for the criterion methods (the same for every form, shape `(Q, D)` for $D>1$ factors; uniform weights by default). Default: each form's fitted latent distribution |
-| `tol`, `max_iter` | float, int | Newton tolerance on $\|\nabla F\|_\infty$ and iteration limit |
+| `tol`, `max_iter` | float, int | Newton tolerance on $\|\nabla F\|_\infty$ and iteration limit (for the likelihood-based methods the tolerance applies to the criterion divided by its largest weight) |
 
 Common items must be dichotomous (2PL, Rasch, 3PL or 4PL; asymptotes are kept per form); the other
 items may be of any built-in model. Standard errors are by the delta method over the item
 parameters of every form (Ogasawara, 2001), combined with each fit's `vcov`. Validated against
 `equateMultiple::multiec()`.
+
+**Likelihood-based methods.** The first four methods give every common item the same weight and
+use the covariance matrices only for the standard errors. `"likelihood"` and
+`"independent_likelihood"` also use them to estimate the constants, so an item whose parameters
+are poorly estimated moves the constants less. They need a `vcov` for every form (fit with
+standard errors) and a free slope and intercept for every common item, so Rasch items with a fixed
+slope are refused; `"likelihood"` also needs the covariance matrix of the common-item parameters to
+be positive definite (it is not with equality constraints between common items; use
+`"independent_likelihood"` then). Asymptotes of 3PL and 4PL items are integrated out, and
+`nodes` / `weights` are refused. `criterion` is the minimized weighted residual sum of squares.
+The standard errors hold the weight matrix fixed, which is exact to first order when the common
+items have the same parameters in every form (the `obsinf = FALSE` option of
+`equateMultiple::multiec()`, against which both methods are validated); in small samples they can
+differ by several percent from equateMultiple's default, the inverse observed information.
 
 **Multidimensional forms.** Confirmatory models with $D>1$ factors (matched by position) are linked
 by $\boldsymbol\theta_{\text{base}}=\mathbf A_t\boldsymbol\theta_t+\boldsymbol\beta_t$ with
@@ -2376,9 +2406,11 @@ invariance to the choice of base form and numerical derivatives of its standard 
 **Raises**: `SpecificationError` (fewer than two forms, forms with different
 numbers of factors, a bifactor or two-tier model, a moment method for $D>1$ factors, an unknown
 base, method, transformation or group, a common item that is not dichotomous or has different
-item models in two forms, forms not connected through common items).
+item models in two forms, forms not connected through common items; for the likelihood-based
+methods a form without `vcov`, a common item with a fixed slope or intercept, or a covariance
+matrix that is not positive definite).
 
-**Warns**: `ConvergenceWarning` if a criterion method does not converge.
+**Warns**: `ConvergenceWarning` if a criterion or likelihood-based method does not converge.
 
 **Example**
 
@@ -2411,7 +2443,7 @@ Returned by `link_multiple()`. Immutable.
 screen_common_items(source, target, *, items=None, method="stocking_lord", symmetric=False,
                     statistic="robust_z", threshold=None, purify=True, removal="largest",
                     min_items=2, max_iter=10, source_group=None,
-                    target_group=None, progress=False) -> CommonItemScreeningResult
+                    target_group=None, progress=True) -> CommonItemScreeningResult
 ```
 
 Screen the common items of a unidimensional linking for item parameter drift and link again
@@ -2430,7 +2462,7 @@ a base-R recomputation on mirt calibrations (2PL; mixed 2PL + GRM + GPCM).
 |---|---|---|
 | `source`, `target` | `FitResult` | Unidimensional fits on the source (new) and target (base) scales |
 | `items` | iterable[str] / Mapping[str, str], optional | Common items, as in `link()` |
-| `method`, `symmetric` | | Linking criterion, passed to `link()` |
+| `method`, `symmetric` | | Linking method, passed to `link()`: `"stocking_lord"` (default), `"haebara"` or `"precision_weighted"` (needs fits with standard errors; `symmetric` does not apply) |
 | `statistic` | `"robust_z"` / `"displacement"` / `"rmsd"` | Screening statistic: $\max(\lvert z_a\rvert, \lvert z_b\rvert)$ (default), $\lvert b^* - b^{\mathrm{tgt}}\rvert$, or the expected-score RMSD |
 | `threshold` | float, optional | Flag when the statistic exceeds it (default 1.645, 0.3 or 0.1) |
 | `purify` | bool | Remove flagged items and relink (default `True`); `False` only reports |
@@ -2438,7 +2470,7 @@ a base-R recomputation on mirt calibrations (2PL; mixed 2PL + GRM + GPCM).
 | `min_items` | int | Smallest anchor set a removal may leave (default 2) |
 | `max_iter` | int | Maximum number of removal steps (default 10) |
 | `source_group`, `target_group` | str, optional | Group names for multiple-group fits |
-| `progress` | bool | Show the removal step and the number of items kept on standard error, then a summary line (default `False`); the result is unchanged |
+| `progress` | bool | Show the removal step and the number of items kept on standard error, then a summary line (default `True`); the result is unchanged |
 
 **Returns**: [`CommonItemScreeningResult`](#commonitemscreeningresult)
 
@@ -2568,7 +2600,8 @@ Fields `pattern`, `structure`, `phi`, `communality`, `ss_loadings`, `rotation` (
 
 ```text
 rotate(loadings, *, method="oblimin", oblique=None, gamma=0.0, delta=0.01, kappa=4.0,
-       target=None, normalize=False, n_starts=1, key=None, tol=1e-8, max_iter=10_000) -> Rotation
+       target=None, normalize=False, n_starts=1, key=None, tol=1e-8, max_iter=10_000,
+       verbose=False) -> Rotation
 ```
 
 Rotates any loading matrix (items × factors) by gradient projection with the criteria of
@@ -2577,6 +2610,8 @@ GPArotation: `"varimax"`, `"quartimax"` (orthogonal), `"oblimin"` (`gamma`), `"q
 of `target` are unspecified) and `"promax"` (`kappa`). `normalize=True` applies Kaiser row
 normalization. With `n_starts > 1`, random orthogonal starts from `key` are tried and the lowest
 criterion is kept. Each column is reflected so that its largest absolute loading is positive.
+`verbose=1` reports the criterion, convergence and number of distinct local minima through the
+`"flexpyirt"` logger, `verbose=2` also each start (`FitResult.rotate(..., verbose=...)` passes it on).
 
 **Example**
 
@@ -2863,7 +2898,7 @@ print(comparison.n_factors, comparison.p_values)
 ```text
 model_parallel_analysis(fit, data, *, key, n_replications=100, eigen_type="max",
                         zero_cell_correction=0.5, item_names=None,
-                        progress=False) -> ModelParallelAnalysisResult
+                        progress=True) -> ModelParallelAnalysisResult
 ```
 
 Drasgow & Lissak's (1983) modified parallel analysis: the second eigenvalue of the observed
@@ -3015,7 +3050,7 @@ print(unidimensionality.assessment_items)
 dimensionality(data, *, key, fit=None, n_replications=100, zero_cell_correction=0.5,
                alpha=0.05, q3_star_threshold=0.2, rmsea_threshold=0.05,
                detect_threshold=0.2, max_clusters=4, item_names=None,
-               progress=False) -> DimensionalityResult
+               progress=True) -> DimensionalityResult
 ```
 
 Runs several diagnostics and reports them side by side, with two separate consensus lines
@@ -4204,7 +4239,14 @@ respondent. The estimate is the Polyak–Ruppert average (Polyak & Juditsky, 199
 of the parameters over every update of the last `n_average` epochs. The scaling of the step (the
 diagonal $\mathbf c$ and the division by $B$) differs from the paper's, whose updates have no
 preconditioner. A fully free correlation matrix is updated through the rows of its Cholesky
-factor, renormalised to unit length, so that it stays a correlation matrix. The models, the result's `loglik` and
+factor, renormalised to unit length, so that it stays a correlation matrix.
+
+When every item loads on exactly one factor and no `table` is passed, the fit starts from sum
+scores: each respondent's trait on a factor starts at the standardised mean of the factor's
+standardised items (an item that correlates negatively with the others counts negatively), and
+the parameters start at the values that fit those scores best. This shortens the first epochs
+considerably when the factors are many. With a `table`, its `value` column is the start, and
+other loading patterns start from the usual starting values. The models, the result's `loglik` and
 quadrature, and `se="louis"` are those of [`MHRM`](#mhrm); `bootstrap()` and `profile_ci()` are
 not available for a SOMALA fit yet. `history` has one row per epoch, with the columns `stage`
 (1 burn-in, 2 afterwards), `gain`, `acceptance`, `step_size` and `complete_loglik` (per

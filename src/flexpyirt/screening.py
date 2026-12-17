@@ -20,7 +20,7 @@ import jax.numpy as jnp
 import numpy as np
 import pandas as pd
 
-from flexpyirt._linking import LinkMethod, transform_kernel_params
+from flexpyirt._linking import PairLinkMethod, transform_kernel_params
 from flexpyirt._precision import check_precision, full_precision
 from flexpyirt._progress import check_progress, progress_line
 from flexpyirt._screening import expected_score_rmsd_jit, item_location_jit, robust_z
@@ -283,7 +283,7 @@ def screen_common_items(
     target: FitResult,
     *,
     items: Iterable[str] | Mapping[str, str] | None = None,
-    method: LinkMethod = "stocking_lord",
+    method: PairLinkMethod = "stocking_lord",
     symmetric: bool = False,
     statistic: ScreeningStatistic = "robust_z",
     threshold: float | None = None,
@@ -293,7 +293,7 @@ def screen_common_items(
     max_iter: int = 10,
     source_group: str | None = None,
     target_group: str | None = None,
-    progress: bool = False,
+    progress: bool = True,
 ) -> CommonItemScreeningResult:
     r"""Screen the common items of a linking for drift and relink without the items that moved.
 
@@ -329,8 +329,9 @@ def screen_common_items(
         Fitted unidimensional model on the target (base) scale.
     items : iterable of str or mapping of str to str, optional
         Common items, as in :func:`link`. Default: all items with the same name in both fits.
-    method : {"stocking_lord", "haebara"}, default "stocking_lord"
-        Linking criterion passed to :func:`link`.
+    method : {"stocking_lord", "haebara", "precision_weighted"}, default "stocking_lord"
+        Linking method passed to :func:`link`. ``"precision_weighted"`` needs fits with standard
+        errors, and ``symmetric`` does not apply to it.
     symmetric : bool, default False
         Symmetric linking criterion, passed to :func:`link`.
     statistic : {"robust_z", "displacement", "rmsd"}, default "robust_z"
@@ -350,7 +351,7 @@ def screen_common_items(
         Maximum number of removal steps.
     source_group, target_group : str, optional
         Group names when ``source`` / ``target`` are multiple-group fits.
-    progress : bool, default False
+    progress : bool, default True
         If ``True``, show on ``sys.stderr`` the removal step and the number of items kept (one
         line rewritten in place), then a summary line. The result is unchanged.
 

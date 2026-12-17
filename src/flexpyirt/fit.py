@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 import warnings
 from dataclasses import replace
 from typing import Any, Literal
@@ -11,7 +12,7 @@ import jax.numpy as jnp
 import numpy as np
 import pandas as pd
 
-from flexpyirt import _batch, _core, _progress, _robust_se
+from flexpyirt import _batch, _core, _progress, _robust_se, _verbose
 from flexpyirt._compile import (
     LATENT_ITEM,
     Prepared,
@@ -81,6 +82,7 @@ _prior_curvature = jax.jit(lambda prob, eta: -jax.hessian(lambda e: _core.log_pr
 
 
 @full_precision
+@_verbose.reports
 def fit(
     spec: Model,
     data: Any,
@@ -97,7 +99,8 @@ def fit(
     n_starts: int = 1,
     start_scale: float = 0.5,
     key: jax.Array | None = None,
-    progress: bool = False,
+    progress: bool = True,
+    verbose: bool | int = False,
 ) -> FitResult:
     r"""Estimate an IRT model by MMLE or MAP with Bock–Aitkin EM.
 
@@ -196,10 +199,19 @@ def fit(
         JAX PRNG key (e.g. ``jax.random.key(0)``) for the start perturbations; required when
         ``n_starts > 1``, and for the sampler of ``method=MHRM()`` and ``method=SOMALA()``. The
         perturbations and the stochastic fits are deterministic given ``key``.
-    progress : bool, default False
+    progress : bool, default True
         If ``True``, show the EM iteration, log-likelihood and largest parameter change on
         ``sys.stderr`` while fitting (one line, rewritten in place), then a summary line, and a
         line while the standard errors are computed. The estimates are the same either way.
+    verbose : bool or int, default False
+        Report the estimator's internal state through the ``"flexpyirt"`` :mod:`logging` logger.
+        ``1`` (or ``True``): one line per stage (data and model sizes, each EM run's convergence,
+        iterations, log-likelihood and last change, warmup, starts, standard errors, timings);
+        MH-RM and SOMALA report their stages. ``2``: also one line per EM iteration (log-likelihood,
+        its increase, largest change, EM maps), MH-RM cycle or SOMALA epoch (gain or step size,
+        acceptance, largest change). Without a handler configured, the lines go to
+        ``sys.stderr``. Independent of ``progress``; the estimates are the same either way, and
+        ``0`` and ``1`` run the same compiled EM program (DESIGN.md §50).
 
     Returns
     -------
@@ -341,6 +353,14 @@ def fit(
         covariates=prep.covariates,
     )
     problem = compiled.problem
+    if _verbose.enabled(_verbose.INFO):
+        _verbose.info(
+            f"fit: {prep.y.shape[0]} respondents, {prep.y.shape[1]} items, "
+            f"{spec.n_factors} factor(s), {len(spec.resolved_groups())} group(s), "
+            f"{int(compiled.eta0.shape[0])} free parameters, {int(problem.counts.shape[0])} "
+            f"response patterns, {int(problem.nodes.shape[0])} quadrature points "
+            f"({quadrature.kind}), {np.dtype(problem.nodes.dtype).name}, se={se}"
+        )
     if spec.has_item_design:
         from flexpyirt.item_design import fit_design
 
@@ -372,6 +392,18 @@ def fit(
                 f"{int(starts.loc[starts['best'], 'start'].iloc[0])}, "
                 f"log-lik {float(out.loglik):.4f}"
             )
+        if _verbose.enabled(_verbose.INFO):
+            for row in starts.itertuples():
+                _verbose.debug(
+                    f"start {row.start}: log-lik {row.loglik:.6f}, "
+                    f"{'converged' if row.converged else 'not converged'} after {row.n_iter} "
+                    "iterations"
+                )
+            _verbose.info(
+                f"{n_starts} starts (estimated together): {int(starts['converged'].sum())} "
+                f"converged, best start {int(starts.loc[starts['best'], 'start'].iloc[0])}, "
+                f"log-lik {float(out.loglik):.6f}"
+            )
     # An exploratory model fixes the latent distribution at N(0, I), the standard QMC proposal,
     # so the importance ratio is already 1 and one stage is exact for its nodes (§41.5).
     if quadrature.kind == "qmc" and quadrature.proposal_mean is None and not spec.exploratory:
@@ -380,6 +412,7 @@ def fit(
         # best start's, with n_starts > 1). The reported fit is the second stage.
         mean, cov = _qmc_proposal(problem, out.eta)
         quadrature = quadrature.with_proposal(mean, cov)
+        _verbose.info("QMC: second stage, nodes moved to the first stage's latent distribution")
         compiled = compile_problem(
             spec,
             prep.y,
@@ -455,6 +488,7 @@ def _fit_mhrm(
             eta0=eta0,
             key=key,
             progress=progress,
+            data_start=table is None,
         )
     return _mhrm.fit_mhrm(
         spec,
@@ -616,6 +650,7 @@ def _fit_tables(
                 method=method,
                 quadrature=quadrature,
                 se=se,
+                progress=False,
             )
             for t in tables
         ]
@@ -701,6 +736,7 @@ def _finish(
     if eh_weights is not None:
         _check_eh_reference_moments(problem, eh_weights[0])
     if se is not None and eta.shape[0] > 0:
+        se_begin = time.perf_counter()
         with _progress.progress_line(f"Standard errors ({se})", enabled=progress) as se_line:
             se_line.update("computing", force=True)
             if se == "sandwich" and prep.weights is None and prep.cluster is None:
@@ -719,6 +755,13 @@ def _finish(
                 vcov = _invert_information(np.asarray(_information[se](problem_fin, eta_j)))
             se_values = np.sqrt(np.clip(np.diag(vcov), 0.0, None))
             se_line.close("done")
+        if _verbose.enabled(_verbose.INFO):
+            finite = se_values[np.isfinite(se_values)]
+            span = f"smallest {finite.min():.4g}, largest {finite.max():.4g}" if finite.size else ""
+            _verbose.info(
+                f"standard errors ({se}): {finite.size}/{se_values.size} finite"
+                f"{', ' + span if span else ''}, {time.perf_counter() - se_begin:.2f} s"
+            )
 
     params = final_table.copy()
     free = params["free"].to_numpy()
@@ -868,6 +911,7 @@ def _run_em(
             options=options,
         )
         n_warmup_iter = int(warm.n_iter)
+        _verbose.info(f"{method.warmup_dtype} warmup ends; EM continues in float64")
         eta_w = np.asarray(warm.eta, dtype=np.float64)
         eh_w = np.asarray(warm.eh_weights, dtype=np.float64)
         finite = np.isfinite(float(warm.loglik)) and np.isfinite(float(warm.log_posterior))
@@ -959,25 +1003,53 @@ def _run_reported(
     progress: bool,
     options: dict[str, Any],
 ) -> _core.EMResult:
-    """Call a jitted EM ``runner``; with ``progress``, show its iterations (DESIGN.md §33)."""
-    if not progress:
-        plain: _core.EMResult = runner(problem, start, tol=tol, **options)
-        return plain
-    with (
-        _progress.progress_line(label, enabled=True) as line,
-        _progress.em_reporter(
-            line, max_iter=method.max_iter, tol=tol, squarem=method.squarem or method.anderson
-        ),
-    ):
-        line.update("starting (the first call with a new shape compiles)", force=True)
-        out: _core.EMResult = runner(
-            problem, start, tol=tol, on_iteration=_progress.em_iteration, **options
-        )
-        out.eta.block_until_ready()  # host callbacks run before the reporter is removed
+    """Call a jitted EM ``runner``; with ``progress``, show its iterations (DESIGN.md §33).
+
+    The iterations are reported (and the host callback compiled in) only on a live line or at
+    verbose level 2; off a terminal only the summary is written (§33.8). Verbose level 1 reports
+    the run from its result (DESIGN.md §50).
+    """
+    log = _verbose.emitter(_verbose.DEBUG, f"{label} ")
+    begin = time.perf_counter()
+    with _progress.progress_line(label, enabled=progress) as line:
+        if not line.live and log is None:
+            out: _core.EMResult = runner(problem, start, tol=tol, **options)
+        else:
+            with _progress.em_reporter(
+                line,
+                max_iter=method.max_iter,
+                tol=tol,
+                squarem=method.squarem or method.anderson,
+                log=log,
+            ):
+                line.update("starting (the first call with a new shape compiles)", force=True)
+                out = runner(
+                    problem, start, tol=tol, on_iteration=_progress.em_iteration, **options
+                )
+                out.eta.block_until_ready()  # host callbacks run before the reporter is removed
     line.close(
         f"{'converged' if bool(out.converged) else 'did not converge'} after "
         f"{int(out.n_iter)} iterations, log-lik {float(out.loglik):.4f}"
     )
+    if _verbose.enabled(_verbose.INFO):
+        n_iter = int(out.n_iter)
+        last_change = float(out.change_history[n_iter - 1]) if n_iter > 0 else float("nan")
+        post = (
+            f", log-post {float(out.log_posterior):.6f}"
+            if float(out.log_posterior) != float(out.loglik)
+            else ""
+        )
+        accel = (
+            f", {int(out.n_em_evaluations)} EM maps, safeguard {int(out.n_safeguards)} times"
+            if method.squarem or method.anderson
+            else ""
+        )
+        _verbose.info(
+            f"{label}: {'converged' if bool(out.converged) else 'did not converge'} after "
+            f"{n_iter} iterations (max {method.max_iter}), log-lik {float(out.loglik):.6f}{post}, "
+            f"last max change {last_change:.3e} (tol {tol:.0e}){accel}, "
+            f"{time.perf_counter() - begin:.2f} s (with compilation)"
+        )
     return out
 
 

@@ -280,22 +280,72 @@ fp.enable_compilation_cache()  # or fp.enable_compilation_cache("path/to/cache")
 
 ### 進捗表示
 
-時間のかかる推定の進み具合を見るには `progress=True` を渡す。EM の現在の反復回数、対数尤度（事前分布があれば対数事後密度も）、
-パラメータの最大変化量を標準エラー出力の 1 行に上書きしながら表示し（1 秒に最大 10 回）、終わると要約行を出す。
-標準誤差の計算中もその旨を 1 行表示する。推定値は `progress=False` のときと同じ。
+時間のかかる計算は、既定（`progress=True`）で進み具合を標準エラー出力に表示する。推定中は、EM の現在の反復回数、
+対数尤度（事前分布があれば対数事後密度も）、パラメータの最大変化量を 1 行に上書きしながら表示し（1 秒に最大 10 回）、
+終わると要約行を出す。標準誤差の計算中もその旨を 1 行表示する。推定値は、何も表示しない `progress=False` のときと同じ。
 
 ```python
-res_progress = fit(spec, df, se=None, progress=True)
+res_progress = fit(spec, df, se=None)
 ```
 
 ```text
 EM: converged after 21 iterations, log-lik -5321.0412 (2.4 s)
 ```
 
-`FitResult.dif()`、`dif_screen()`、`model_parallel_analysis()`、`dimensionality()` も `progress=True` を受け付け、
+`FitResult.dif()`、`dif_screen()`、`model_parallel_analysis()`、`dimensionality()` も `progress` を受け付け、
 実行中の再推定・ラウンド・反復を表示する（内側の推定は何も表示しない）。`FitResult.m2()`（ヤコビ行列・周辺の共分散・帰無モデルなどの段階）と
 `FitResult.item_fit()`（統計量と項目）、`FitResult.person_fit()`（推定か統計量か）、`FitResult.bootstrap()`（段階と反復）、`FitResult.jsi()`（除く項目）、
-`screen_common_items()`（除外の段階）も同じ。
+`screen_common_items()`（除外の段階）、`FitResult.score()`（回答の符号化、続いて異なる反応パターンでの推定という段階）、
+実験的な Gibbs サンプラー（すべてのチェーンのウォームアップの掃引と抽出）も同じ。
+
+行を上書きするのは、端末と Jupyter ノートブックの中だけである。標準エラー出力がファイルや CI のログのときは、
+処理ごとに要約行を 1 行だけ書く。進捗の表示をすべて止めるには `progress=False` を渡すか、環境変数
+`FLEXPYIRT_PROGRESS=0`（`false`、`no`、`off` も可）を設定する。環境変数は `progress=True` より優先される。
+
+```bash
+FLEXPYIRT_PROGRESS=0 python analysis.py
+```
+
+### 詳細な報告
+
+`progress=True` は推定が進んでいることを示し、`verbose=` は推定の中で何が起きているかを、標準の `logging` のロガー
+`"flexpyirt"` の記録として伝える。`verbose=1`（または `True`）は段階ごとに 1 行: データとモデルの大きさ、各 EM 実行の
+収束・反復数・対数尤度・最後のパラメータ変化量・時間（SQUAREM では EM 写像の回数と安全策）、初期値とウォームアップ、
+標準誤差。`verbose=2` はさらに EM の反復ごとに、対数尤度の増分とともに 1 行を出す。`method=MHRM()` や `method=SOMALA()`
+では段階と、サイクルやエポックごとの行（ゲインかステップ幅、採択率、最大変化量）になる。
+
+```python
+res_verbose = fit(spec, df, se=None, verbose=2)
+```
+
+出力の抜粋（数値はデータによる）:
+
+```text
+flexpyirt: fit: 1000 respondents, 10 items, 1 factor(s), 1 group(s), 20 free parameters, ...
+flexpyirt: EM iter 1: log-lik -5482.163402, max change 4.112e-01 (tol 1e-04)
+flexpyirt: EM iter 2: log-lik -5341.508930 (+1.407e+02), max change 1.093e-01 (tol 1e-04)
+...
+flexpyirt: EM: converged after 21 iterations (max 2000), log-lik -5321.041215, ...
+```
+
+ログのハンドラを何も設定していなければ、上のように標準エラー出力に出る。自分で logging を設定すれば、そのハンドラ
+（ファイル、ノートブックのハンドラ、時刻つきの書式など）に従う。
+
+```python
+import logging
+
+handler = logging.StreamHandler()  # または logging.FileHandler("fit.log")
+handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+logging.getLogger("flexpyirt").addHandler(handler)
+res_logged = fit(spec, df, se=None, verbose=1)  # 時刻つきの行が自分のハンドラに出る
+logging.getLogger("flexpyirt").removeHandler(handler)
+```
+
+どの行を出すかはロガーのレベルによらず `verbose` が決める。ハンドラ自身のレベルによる絞り込みは効く。`progress` と
+`verbose` は同時に使え、ログの行は状態行を崩さずにその上に出る。`verbose=0` と `verbose=1` は同じコンパイル済みの EM を
+走らせ、目に見える負担はない。`verbose=2` は、端末での進捗の行と同じく反復ごとにホストへのコールバックを足す。
+`FitResult.bootstrap()`（段階、続いて複製ごと）と `rotate()` / `FitResult.rotate()`（基準値と局所解、続いて始点ごと）も
+`verbose` を取る。行の文面は版によって変わりうる。分析に使う数値は `FitResult.history` から取る。
 
 ### 標本ウェイト
 
@@ -815,6 +865,10 @@ Scott, 1984）を掛けるので、区間は尤度の形を保ったまま、サ
   `Nominal` 項目の「最低」「最高」はカテゴリ傾き $a\,\mathrm{ak}_c$ が最小・最大のカテゴリで、カテゴリ 0 / $K-1$
   とは限らない（例: $\mathrm{ak}_1<0$ では全 0 パターンの ML 推定値は有限。mirt はそこで $-\infty$ を返す。
   [精度と検証](accuracy.ja.md) を参照）。
+- **局所最大が複数あるとき。** `"MAP"`、`"ML"`、`"WLE"` は、mirt の `fscores()` と同じく各回答者の EAP 推定値から
+  最大化する。3PL / 4PL の項目、テストレット、独自の項目があると（`"WLE"` ではどの項目でも）目的関数は局所最大を
+  複数持ちうるので、得点は EAP から行き着く局所最大になる。`score(..., multimodal=True)` は格子（多因子では求積点）
+  からも探索し、見つかった最も高い最大を返す。遅くなる。
 - **`method="PV"` は明示的な JAX PRNG の `key`（例: `jax.random.key(0)`）が必須**: flexpyirt は
   グローバルな乱数状態を持たないため、同じ `key` で完全に再現可能であり、同じ反応パターンの回答者にも互いに
   独立な標本を与える。
@@ -1799,6 +1853,8 @@ print(proj_lka.items[["item", "a", "d"]].round(3))
 `source`（新フォーム）の尺度を `target`（基準フォーム）の尺度に写す線形変換 $\theta^* = A\theta + B$（$A > 0$。
 多次元モデルは[後述](#多次元モデル)）の係数を特性曲線法で推定できる（既定は Stocking & Lord, 1983、`method="haebara"` で Haebara, 1980、`symmetric=True` で
 Kim & Lee, 2006 の対称版）。Newton 最適化と Ogasawara (2001) のデルタ法標準誤差の微分はすべて JAX の自動微分で行う。
+`method="precision_weighted"`（van der Linden & Barrett, 2016; Barrett & van der Linden, 2019）で、曲線を比べずに
+$(A, B)$ を推定することもできる（下の箇条）。
 
 ```python
 from flexpyirt import link
@@ -1816,6 +1872,11 @@ print(
     f"SL: A={linked_sl.A:.3f} (SE={linked_sl.A_se:.3f}), B={linked_sl.B:.3f} (SE={linked_sl.B_se:.3f})"
 )
 print(f"HB sym: A={linked_hb.A:.3f}, B={linked_hb.B:.3f}")
+linked_pw = link(src_res, res, method="precision_weighted")
+print(
+    f"PW: A={linked_pw.A:.3f} (SE={linked_pw.A_se:.3f}), B={linked_pw.B:.3f} (SE={linked_pw.B_se:.3f})"
+)
+print(linked_pw.item_constants.round(3))
 print(linked_sl.items.head(4))
 print(linked_sl.transform_theta(src_res.score(src_df.iloc[:3])).round(3))
 ```
@@ -1829,12 +1890,57 @@ print(linked_sl.transform_theta(src_res.score(src_df.iloc[:3])).round(3))
   依存する。Haebara 法は得点を使わないので、名義項目には Haebara 法が自然である。
 - 標準誤差は独立な推定を仮定する。同じ多母集団推定を `source` と `target` に渡す（`source_group=` / `target_group=`
   を指定）と同時共分散を使う。最適化が収束しなかったときは SE を報告しない。
+- `method="precision_weighted"` は、共通項目ごとに定数 $u_j=a_j^{\text{src}}/a_j^{\text{tgt}}$ と
+  $v_j=b_j^{\text{tgt}}-u_jb_j^{\text{src}}$ を求め、その精度 $1/\mathrm{SE}^2$ を重みにして平均する。精度は推定結果の
+  共分散行列から求める。
+  - 精度の高い項目ほど重く数えるので、精度の低い項目が定数を大きく動かすことはない。
+  - 項目の精度は足し合わさるので、共通項目を足しても標準誤差は大きくならない。
+  - 段階反応（GRM）と一般化部分採点（GPCM・PCM）の項目は、傾きから $u_j$ を 1 つ、カテゴリ境界（GRM）または
+    ステップ（GPCM）ごとに $v_{jk}$ を 1 つ与える。項目内の $v_{jk}$ には相関があるので、一般化最小 2 乗で合わせる。
+    カテゴリ数によらず、項目はそれ自身による $B$ の最良の推定の精度で数えられる。そのため項目内の重みは負になりうるが、
+    項目全体の重みは正である。
+  - `linked.item_constants` には項目ごとの $u_j$・$v_{jk}$（境界・ステップ $k$ ごとに 1 行。列 `location`）と
+    その標準誤差、重みの割合が入り、各アンカーの寄与がわかる。`u` の列は 1 つの項目の行で同じ値が繰り返される。
+  - 使えるのは、1 次元モデルの 2 値（2PL・3PL・4PL・Rasch）・段階反応・一般化部分採点の共通項目と、標準誤差のある
+    推定結果である。名義反応の項目には使えない。
+  - `symmetric=`・`nodes=`・`weights=` は使わない。
+  - 報告する標準誤差は共通項目の推定値の共分散をすべて使う。項目を独立とみなす論文の式
+    $(\sum_j 1/\mathrm{SE}(u_j)^2)^{-1/2}$ より大きくなることがある。
 - 共通項目の名前がフォーム間で異なるときは `items={source_name: target_name}` の辞書を渡す。
   既定の求積格子（推定済み潜在分布）を変えるには `nodes=` / `weights=` を指定し、多母集団結果の群を結ぶときは
   `source_group=` / `target_group=` で群を選ぶ。
 - `linked.items` は `source` の全項目を基準尺度へ変換した表で、そのまま `Model.fix_from()` に渡せる（Rasch・PCM の
   項目は傾きが $1/A$ になる）。`linked.transform_theta()` はスカラー・配列・Series・採点 DataFrame（`theta`、`se`、
   plausible values `pv1..`）を変換し、$(A, B)$ を既知として扱う（変換後の `se` はリンキング誤差を含まない）。
+
+### ロバストな Haebara リンキング
+
+パラメータがドリフトした少数の共通項目は、二乗の規準をそちらへ引き寄せる。`method="haebara"` で `loss=` を指定すると、
+カテゴリ曲線の差の 2 乗 $d^2$ を、大きな差ほど伸びの遅い損失に置き換え、そうした項目がリンクを動かしにくくなる。
+
+- `loss="power"`: $(d^2+\varepsilon)^{p/2}$。`power=` が $p\in(0,2]$（既定 1）、`smoothing=` が $\varepsilon$
+  （既定 $10^{-3}$）。$\lvert d\rvert^p$ を滑らかにした形（He, Cui & Osterlind, 2015; Robitzsch, 2020。sirt の
+  `linking.haebara(dist="Lp")`）。
+- `loss="pseudo_huber"`: $2\delta^2(\sqrt{1+(d/\delta)^2}-1)$。`huber_scale=` が $\delta$（既定 0.03）。$\delta$
+  より十分小さい差には 2 乗、大きい差には 1 次で効く（Jewsbury et al., 2026 の損失）。$p=1$、$\varepsilon=\delta^2$ の
+  `loss="power"` と同じリンクになる。
+
+```python
+robust = link(src_res, res, method="haebara", loss="power")
+print(robust)
+print(f"A={robust.A:.3f} (SE={robust.A_se:.3f}), B={robust.B:.3f} (SE={robust.B_se:.3f})")
+```
+
+- ロバストな規準は、二乗の解から始め、平滑化をいったん緩めてから段階的に締めて最小化する。$p<1$ では凸でなく、
+  結果はこの手順で着いた最小である。
+- 標準誤差、`inverse()`、`link_chain()`、`irt_equate()` の標準誤差は二乗の規準と同じように使える。これらは平滑化した
+  推定量の標準誤差である。平滑化がごく小さい（$\varepsilon<10^{-4}$、$\delta<0.01$）と、推定量は微分できないものに
+  近づき、シミュレーションではデルタ法が定数の広がりを 5% を超えて過大に見積もった。そのときは両方の推定の
+  ブートストラップのほうが安全である。
+- Stocking–Lord 法は損失の前に項目を 1 本の曲線に足し込むので、ロバストな損失では項目の重みが下がらない。`loss=` には
+  `method="haebara"` が要る。1 次元モデルのみ。
+- ロバストな損失と共通項目の点検（下）は、同じ問題への 2 つの答え方である。点検はしきい値で項目を外し、ロバストな
+  損失は連続的に重みを下げる。
 
 ### 共通項目の点検
 
@@ -1946,7 +2052,10 @@ irt_equate(form1, form3, link=chain, se=True)
 **複数フォームの同時リンキング.** `link_multiple()` は、2 つずつではなく、すべての共通項目から 1 回の推定で全フォームを
 基準フォームの尺度にリンクする（多重等化係数; Haberman, 2009; Battauz, 2017）。共通項目でつながっていればどんな計画でも
 よく、最後のフォームが最初のフォームと項目を共有する循環も扱える。方法は `"haebara"`（既定）、`"stocking_lord"`、
-`"mean_mean"`、`"mean_geometric_mean"` で、共通項目は 2 値に限る。各フォームから基準へのリンクは全フォームのパラメタに
+`"mean_mean"`、`"mean_geometric_mean"` で、共通項目は 2 値に限る。この 4 つは、どの共通項目にも同じ重みを与える。
+`"likelihood"` と `"independent_likelihood"`（Battauz, 2017）は、推定結果の共分散行列を使って、各項目の推定値を精度で
+重み付けする（`"likelihood"` は各フォームの共分散行列の全体、`"independent_likelihood"` は分散だけ）。推定精度の低い項目ほど
+係数への影響が小さくなる。どの推定結果にも標準誤差が要り、共通項目は傾きと切片が自由でなければならない。各フォームから基準へのリンクは全フォームのパラメタに
 ついての標準誤差を持つ `LinkResult` で、`between()` は任意の 2 つのフォームを、リンク間の相関を保ってリンクする。
 `scale_table(..., link=, se=True)` はフォームの得点を基準の尺度で、変換そのものの標準誤差（`theta_conversion_se`、
 `scale_score_conversion_se`）つきで出す。測定誤差 `theta_se` / `scale_score_se` とは別に出す。
@@ -2318,6 +2427,7 @@ except SpecificationError as e:
 - Anderson, D. G. (1965). Iterative procedures for nonlinear integral equations. *Journal of the ACM*, 12(4), 547–560.
 - Barnard, J., & Rubin, D. B. (1999). Small-sample degrees of freedom with multiple imputation. *Biometrika*, 86(4), 948–955.
 - Binder, D. A. (1983). On the variances of asymptotically normal estimators from complex surveys. *International Statistical Review*, 51(3), 279–292.
+- Barrett, M. D., & van der Linden, W. J. (2019). Estimating linking functions for response model parameters. *Journal of Educational and Behavioral Statistics*, 44(2), 180–209.
 - Bock, R. D. (1972). Estimating item parameters and latent ability when responses are scored in two or more nominal categories. *Psychometrika*, 37(1), 29–51.
 - Bock, R. D., & Aitkin, M. (1981). Marginal maximum likelihood estimation of item parameters: Application of an EM algorithm. *Psychometrika*, 46, 443–459.
 - Bock, R. D., & Mislevy, R. J. (1982). Adaptive EAP estimation of ability in a microcomputer environment. *Applied Psychological Measurement*, 6(4), 431–444.
@@ -2383,6 +2493,7 @@ except SpecificationError as e:
 - Thissen, D., Cai, L., & Bock, R. D. (2010). The nominal categories item response model. In M. L. Nering & R. Ostini (Eds.), *Handbook of Polytomous Item Response Theory Models* (pp. 43–75). Routledge.
 - Thissen, D., Pommerich, M., Billeaud, K., & Williams, V. S. L. (1995). Item response theory for scores on tests including polytomous items with ordered responses. *Applied Psychological Measurement*, 19(1), 39–49.
 - Tollenaar, N., & Mooijaart, A. (2003). Type I errors and power of the parametric bootstrap goodness-of-fit test: Full and limited information. *British Journal of Mathematical and Statistical Psychology*, 56(2), 271–288.
+- van der Linden, W. J., & Barrett, M. D. (2016). Linking item response model parameters. *Psychometrika*, 81(3), 650–673.
 - Varadhan, R., & Roland, C. (2008). Simple and globally convergent methods for accelerating the convergence of any EM algorithm. *Scand. J. Statist.*, 35, 335–353.
 - Venzon, D. J., & Moolgavkar, S. H. (1988). A method for computing profile-likelihood-based confidence intervals. *Applied Statistics*, 37(1), 87–94.
 - Wald, A. (1943). Tests of statistical hypotheses concerning several parameters when the number of observations is large. *Transactions of the American Mathematical Society*, 54(3), 426–482.

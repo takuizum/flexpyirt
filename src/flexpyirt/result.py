@@ -63,9 +63,9 @@ ScoreMethod = Literal["EAP", "MAP", "ML", "WLE", "PV", "EAPsum"]
 _SCORE_METHODS: tuple[str, ...] = ("EAP", "MAP", "ML", "WLE", "PV", "EAPsum")
 
 _eap = jax.jit(_core.eap)
-_map = jax.jit(_scoring.map_scores, static_argnames=("n_grid", "n_steep_items"))
-_ml = jax.jit(_scoring.ml_scores, static_argnames=("n_grid", "n_steep_items"))
-_wle = jax.jit(_scoring.wle_scores, static_argnames=("n_grid", "n_steep_items"))
+_map = jax.jit(_scoring.map_scores, static_argnames=("n_grid", "n_steep_items", "multimodal"))
+_ml = jax.jit(_scoring.ml_scores, static_argnames=("n_grid", "n_steep_items", "multimodal"))
+_wle = jax.jit(_scoring.wle_scores, static_argnames=("n_grid", "n_steep_items", "multimodal"))
 _pv = jax.jit(_scoring.plausible_values, static_argnames=("n_draws",))
 _summed_score_eap = jax.jit(_information.summed_score_eap)
 _summed_score_eap_by_pattern = jax.jit(_information.summed_score_eap_by_pattern)
@@ -788,6 +788,8 @@ class FitResult:
         key: Array | None = None,
         n_draws: int = 5,
         covariates: Any = None,
+        multimodal: bool = False,
+        progress: bool = True,
     ) -> pd.DataFrame:
         r"""Score respondents on the fitted model.
 
@@ -810,12 +812,11 @@ class FitResult:
           3PL/4PL tails) return ``-inf`` / ``+inf`` with SE ``NaN``; all-missing rows return
           ``NaN`` with SE ``NaN``.
 
-          For unidimensional models, ``"MAP"``, ``"ML"`` and ``"WLE"`` search from EAP and,
-          when the objective can have several local maxima (3PL / 4PL items, testlets, custom
-          items; always for ``"WLE"``), also from the highest point of a grid on
-          :math:`[-20, 20]`, and return the higher maximum (DESIGN.md §15.52). The grid's
-          spacing follows the largest slope down to 0.03125; a 2PL / 3PL / 4PL item with a slope
-          above 16 adds start points across its own transition.
+          ``"MAP"``, ``"ML"`` and ``"WLE"`` run safeguarded Newton from each pattern's EAP
+          estimate, as mirt's ``fscores()`` runs ``nlm()`` from it. With 3PL / 4PL items,
+          testlets or custom items (and for ``"WLE"`` with any items) the objective can have
+          several local maxima, and that search returns the one EAP leads to; pass
+          ``multimodal=True`` to search for the highest (DESIGN.md §15.52, §15.53, §15.55).
         - ``"WLE"``: weighted likelihood estimate (Warm, 1989; Firth, 1993) solving
           :math:`\partial\log L/\partial\theta + J(\theta)/(2I(\theta)) = 0` with observed-item
           Fisher test information :math:`I(\theta)` and :math:`J(\theta)=\partial I/\partial\theta`
@@ -856,6 +857,21 @@ class FitResult:
             :math:`N(\mu+\mathbf x_i^\top\boldsymbol\beta,\sigma^2)`, so the plausible values
             are conditioned on the covariates (Mislevy, 1991; DESIGN.md §34). ``"EAPsum"`` is not
             available for these models.
+        multimodal : bool, default False
+            ``"MAP"``, ``"ML"`` and ``"WLE"`` only. When the objective can have several local
+            maxima, also search from the highest point of a grid on :math:`[-20, 20]` (for
+            unidimensional models; its spacing follows the largest slope down to 0.03125, and a
+            2PL / 3PL / 4PL item with a slope above 16 adds start points across its own
+            transition) or from the best quadrature node (for multidimensional models), and
+            return the higher maximum. Slower, and for ``"WLE"`` it can move an estimate to a
+            narrow peak of :math:`\tfrac12\log I(\theta)` next to a very steep item. Models
+            whose objective is concave (2PL / Rasch, graded, (generalized) partial credit and
+            nominal items without testlets, for ``"MAP"`` and ``"ML"``) give the same scores
+            either way.
+        progress : bool, default True
+            Show the stage (coding the responses, then the method on the distinct response
+            patterns) and a summary line on ``sys.stderr`` (DESIGN.md §33.7). Each scorer is one
+            compiled call, so the line names the stage rather than counting respondents.
 
         Returns
         -------
@@ -871,11 +887,13 @@ class FitResult:
         ------
         SpecificationError
             If ``method`` is unknown, ``key`` is missing or invalid for ``"PV"``, ``key`` is
-            supplied for a non-PV method, ``n_draws`` is not a positive integer, or
+            supplied for a non-PV method, ``multimodal=True`` is given for a method other than
+            ``"MAP"``, ``"ML"`` and ``"WLE"``, ``n_draws`` is not a positive integer, or
             ``method="EAPsum"`` is used with a multidimensional model or a latent distribution
             other than ``Normal``.
         """
         check_precision()
+        check_progress(progress)
         if method not in _SCORE_METHODS:
             raise SpecificationError(
                 f"Unsupported scoring method {method!r}; use one of {_SCORE_METHODS}."
@@ -929,15 +947,58 @@ class FitResult:
                 raise SpecificationError(f"n_draws must be a positive integer, got {n_draws!r}.")
         elif key is not None:
             raise SpecificationError(f"key= is only used with method='PV', not {method!r}.")
+        if not isinstance(multimodal, bool):
+            raise SpecificationError(f"multimodal must be True or False, got {multimodal!r}.")
+        if multimodal and method not in ("MAP", "ML", "WLE"):
+            raise SpecificationError(
+                f"multimodal=True is only used with method='MAP', 'ML' or 'WLE', not {method!r}."
+            )
 
         if self._model.is_reduced and method != "EAP":
             raise SpecificationError(
                 f"method={method!r} is not supported for bifactor and two-tier models yet; use "
                 "method='EAP' (DESIGN.md §17.1, §17.2)."
             )
+        with progress_line(f"Scoring ({method})", enabled=progress) as line:
+            line.update("coding the responses", force=True)
+            scores = self._score_compute(
+                data,
+                method=method,
+                group=group,
+                item_names=item_names,
+                key=key,
+                n_draws=n_draws,
+                covariates=covariates,
+                multimodal=multimodal,
+                line=line,
+            )
+            line.close(f"{len(scores)} respondents")
+        return scores
+
+    def _score_compute(
+        self,
+        data: Any,
+        *,
+        method: ScoreMethod,
+        group: Any,
+        item_names: list[str] | None,
+        key: Array | None,
+        n_draws: int,
+        covariates: Any,
+        multimodal: bool,
+        line: ProgressLine,
+    ) -> pd.DataFrame:
+        """Compute the scores of :meth:`score` after its checks; ``line`` shows the stage."""
         if self._quadrature.kind == "adaptive_qmc":
             return self._score_adaptive(
-                data, method=method, group=group, item_names=item_names, key=key, n_draws=n_draws
+                data,
+                method=method,
+                group=group,
+                item_names=item_names,
+                key=key,
+                n_draws=n_draws,
+                multimodal=multimodal,
+                line=line,
             )
         y = coerce_responses(data, self._model, item_names=item_names)
         codes, _ = coerce_groups(group, self._model, y.shape[0], require_all=False)
@@ -954,6 +1015,7 @@ class FitResult:
         eta = jnp.asarray(self._eta)
         n = compiled.n_patterns
         inverse = compiled.inverse
+        line.update(f"{method} on {n} response patterns ({y.shape[0]} respondents)")
         index = data.index if isinstance(data, pd.DataFrame) else None
 
         if method == "PV":
@@ -1012,20 +1074,20 @@ class FitResult:
         if method == "EAP":
             theta, se = _eap(compiled.problem, eta)
         else:
-            # The 1-D mode searches start from a grid as well as from EAP (DESIGN.md §15.52);
-            # the multidimensional ones take their second start from the nodes (§15.53).
+            # With multimodal, the 1-D mode searches start from a grid as well as from EAP
+            # (DESIGN.md §15.52); the multidimensional ones take their second start from the
+            # nodes (§15.53). Without it, every search starts from EAP only (§15.55).
             scorer = {"MAP": _map, "ML": _ml, "WLE": _wle}[method]
+            one_dim = multimodal and not self._model.is_multidimensional
             n_grid = (
-                _scoring._START_GRID_SIZES[0]
-                if self._model.is_multidimensional
-                else _scoring.start_grid_size(compiled.problem, eta)
+                _scoring.start_grid_size(compiled.problem, eta)
+                if one_dim
+                else _scoring._START_GRID_SIZES[0]
             )
-            n_steep = (
-                0
-                if self._model.is_multidimensional
-                else _scoring.steep_item_count(compiled.problem, eta)
+            n_steep = _scoring.steep_item_count(compiled.problem, eta) if one_dim else 0
+            theta, se = scorer(
+                compiled.problem, eta, n_grid=n_grid, n_steep_items=n_steep, multimodal=multimodal
             )
-            theta, se = scorer(compiled.problem, eta, n_grid=n_grid, n_steep_items=n_steep)
         if self._model.is_multidimensional:
             theta_obs = np.asarray(theta)[:n][inverse]
             se_obs = np.asarray(se)[:n][inverse]
@@ -1049,6 +1111,8 @@ class FitResult:
         item_names: Sequence[str] | None,
         key: Any,
         n_draws: int,
+        line: ProgressLine,
+        multimodal: bool = False,
     ) -> pd.DataFrame:
         """Score with per-pattern adaptive nodes (DESIGN.md §41.11).
 
@@ -1067,6 +1131,7 @@ class FitResult:
         codes = np.asarray(codes, dtype=int)
         index = data.index if isinstance(data, pd.DataFrame) else None
         fnames = self._model.factor_names
+        line.update(f"{method} with adaptive nodes ({y.shape[0]} respondents)")
         if method == "PV":
             draws = _adaptive.adaptive_plausible_values(self, y, codes, key, n_draws)
             cols_pv = {
@@ -1078,7 +1143,9 @@ class FitResult:
         if method == "EAP":
             theta, se = _adaptive.adaptive_eap(self, y, codes)
         else:
-            theta, se = _adaptive.adaptive_point_scores(self, y, codes, method)
+            theta, se = _adaptive.adaptive_point_scores(
+                self, y, codes, method, multimodal=multimodal
+            )
         cols: dict[str, np.ndarray] = {}
         for i, f in enumerate(fnames):
             cols[f"theta_{f}"] = theta[:, i]
@@ -1097,7 +1164,7 @@ class FitResult:
         group: Any = None,
         item_names: list[str] | None = None,
         covariates: Any = None,
-        progress: bool = False,
+        progress: bool = True,
     ) -> pd.DataFrame:
         r"""Item fit statistics: Orlando–Thissen S-X2 and infit / outfit (DESIGN.md §15.40, §25).
 
@@ -1166,7 +1233,7 @@ class FitResult:
             Latent-regression covariates of each respondent (required for a model from
             :meth:`Model.with_latent_regression`, as in :func:`fit`); every respondent's own
             prior is used.
-        progress : bool, default False
+        progress : bool, default True
             If ``True``, show on ``sys.stderr`` which statistic and item is being computed
             (one line rewritten in place), then a summary line. The table is unchanged.
 
@@ -1360,7 +1427,7 @@ class FitResult:
         item_names: list[str] | None = None,
         statistics: PersonFitStatistic | Sequence[PersonFitStatistic] = ("lz", "infit", "outfit"),
         covariates: Any = None,
-        progress: bool = False,
+        progress: bool = True,
     ) -> pd.DataFrame:
         r"""Person fit: :math:`l_z`, :math:`l_z^*` and person infit / outfit (DESIGN.md §25).
 
@@ -1422,7 +1489,7 @@ class FitResult:
             Latent-regression covariates of each respondent (required for a model from
             :meth:`Model.with_latent_regression`, as in :func:`fit`); every respondent's own
             prior is used.
-        progress : bool, default False
+        progress : bool, default True
             If ``True``, show on ``sys.stderr`` whether the respondents are being scored or the
             statistics computed (one line rewritten in place), then a summary line. The table is
             unchanged.
@@ -1512,7 +1579,12 @@ class FitResult:
             if line is not None:
                 line.update(f"scoring respondents ({method})", force=True)
             theta = self.score(
-                data, method=method, group=group, item_names=item_names, covariates=x
+                data,
+                method=method,
+                group=group,
+                item_names=item_names,
+                covariates=x,
+                progress=False,
             )["theta"].to_numpy()
         theta = np.asarray(theta, dtype=np.float64)
         if line is not None:
@@ -1856,7 +1928,8 @@ class FitResult:
         batch_size: int | None = None,
         weights: Any = None,
         cluster: Any = None,
-        progress: bool = False,
+        progress: bool = True,
+        verbose: bool | int = False,
     ) -> BootstrapResult:
         r"""Bootstrap the fit; see :func:`flexpyirt.bootstrap.bootstrap` (DESIGN.md §36).
 
@@ -1868,7 +1941,8 @@ class FitResult:
         2003). ``statistic(fit, data)`` gets each replicate's fit and responses. With sampling
         weights or clusters (``weights=``, ``cluster=``, the fit's own), the nonparametric
         bootstrap is the design-based rescaling bootstrap (Rao, Wu & Yue, 1992). With
-        ``progress=True`` the stage and replicate count are shown on ``sys.stderr``.
+        ``progress=True`` the stage and replicate count are shown on ``sys.stderr``; ``verbose``
+        reports through the ``"flexpyirt"`` logger (DESIGN.md §50).
         """
         self._require_unrotated("bootstrap()")
         from flexpyirt.bootstrap import bootstrap
@@ -1887,6 +1961,7 @@ class FitResult:
             weights=weights,
             cluster=cluster,
             progress=progress,
+            verbose=verbose,
         )
 
     @property
@@ -2099,7 +2174,7 @@ class FitResult:
         tol: float = 1e-8,
         max_iter: int = 100,
         covariates: Any = None,
-        progress: bool = False,
+        progress: bool = True,
     ) -> JSIResult:
         r"""Jackknife slope index (Edwards, Houts & Cai, 2018; DESIGN.md §16.17).
 
@@ -2160,7 +2235,7 @@ class FitResult:
             Latent-regression covariates of each respondent (required for a model from
             :meth:`Model.with_latent_regression`, as in :func:`fit`); every respondent's own
             prior is used.
-        progress : bool, default False
+        progress : bool, default True
             If ``True``, show on ``sys.stderr`` which item is being left out (one line rewritten
             in place), then a summary line. The result is unchanged.
 
@@ -2327,7 +2402,7 @@ class FitResult:
         item_names: list[str] | None = None,
         ci: float = 0.90,
         covariates: Any = None,
-        progress: bool = False,
+        progress: bool = True,
     ) -> pd.DataFrame:
         r"""Compute the :math:`M_2` / :math:`M_2^*` limited-information fit statistic (§16.3).
 
@@ -2395,7 +2470,7 @@ class FitResult:
             Latent-regression covariates of each respondent (required for a model from
             :meth:`Model.with_latent_regression`, as in :func:`fit`); every respondent's own
             prior is used.
-        progress : bool, default False
+        progress : bool, default True
             If ``True``, show on ``sys.stderr`` which stage is running (Jacobian, covariance of
             the margins per group, quadratic form, null model), then a summary line. The result
             is unchanged.
@@ -2509,7 +2584,7 @@ class FitResult:
         test: DIFTest = "likelihood_ratio",
         p_adjust: PAdjust = "holm",
         item_names: list[str] | None = None,
-        progress: bool = False,
+        progress: bool = True,
     ) -> pd.DataFrame:
         r"""Likelihood-ratio or Wald DIF tests across the groups of a multiple-group model.
 
@@ -2557,7 +2632,7 @@ class FitResult:
             Benjamini & Hochberg, 1995); ``"holm"`` is mirt's default.
         item_names : list of str, optional
             Column names when ``data`` is an array.
-        progress : bool, default False
+        progress : bool, default True
             If ``True``, show which refit is running on ``sys.stderr`` (likelihood-ratio test).
 
         Returns
