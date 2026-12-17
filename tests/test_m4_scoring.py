@@ -591,11 +591,14 @@ def test_ml_finds_the_finite_maximum_beyond_a_guessing_plateau() -> None:
     With slopes (3, 1), intercepts (-6, -2), guessing 0.2 and the pattern (1, 0),
     ``L = 0.8 (0.2 + x^3) / ((1 + x^3)(1 + x))`` with ``x = exp(theta - 2)``. Its limit at -inf
     is 0.16; its maximum 0.262127 is at theta = 2.346365 with SE 0.837843 (the audit's mirt
-    trace maximization). The search from EAP alone ended on the plateau and returned -inf.
+    trace maximization). The search from EAP alone (the default, as in mirt) ends on the plateau
+    and returns -inf; ``multimodal=True`` finds the finite maximum (§15.55).
     """
     res = _fixed_3pl([3.0, 1.0], [-6.0, -2.0], [0.2, 0.2])
     patterns = pd.DataFrame([[1.0, 0.0], [0.0, 0.0], [1.0, 1.0]], columns=["c1", "c2"])
-    ml = res.score(patterns, method="ML")
+    from_eap = res.score(patterns, method="ML")
+    assert from_eap["theta"].iloc[0] == -np.inf and np.isnan(from_eap["se"].iloc[0])
+    ml = res.score(patterns, method="ML", multimodal=True)
     assert ml["theta"].iloc[0] == pytest.approx(2.346365, abs=1e-6)
     assert ml["se"].iloc[0] == pytest.approx(0.837843, abs=1e-6)
     # Patterns without a finite maximum keep their conventions.
@@ -647,7 +650,10 @@ def test_mode_scores_are_global_maxima_for_3pl(
     log_slope = np.log1p(-g_j) + np.log(a) - np.logaddexp(0.0, -logit) - np.logaddexp(0.0, logit)
     # Summed in logs: far from a steep item the information underflows to 0.
     log_information = np.logaddexp.reduce(2.0 * log_slope - log_p - log_q, axis=1)
-    scores = {m: res.score(data, method=m)["theta"].to_numpy() for m in ("ML", "MAP", "WLE")}
+    scores = {
+        m: res.score(data, method=m, multimodal=True)["theta"].to_numpy()
+        for m in ("ML", "MAP", "WLE")
+    }
     for row, y in enumerate(patterns):
         loglik = np.where(y == 1.0, log_p, log_q).sum(axis=1)
         objectives = {
@@ -707,7 +713,7 @@ def test_ml_finds_a_maximum_narrower_than_the_start_grid(compression: float) -> 
     slopes = [3.0 * compression, 1.0 * compression]
     res = _fixed_3pl(slopes, [-a * centre for a in slopes], [0.2, 0.2])
     patterns = pd.DataFrame([[1.0, 0.0], [0.0, 0.0], [1.0, 1.0]], columns=["c1", "c2"])
-    ml = res.score(patterns, method="ML")
+    ml = res.score(patterns, method="ML", multimodal=True)
     assert ml["theta"].iloc[0] == pytest.approx(centre + 0.346364764 / compression, abs=1e-8)
     assert ml["se"].iloc[0] == pytest.approx(0.837843232 / compression, rel=1e-6)
     assert ml["theta"].iloc[1] == -np.inf and ml["theta"].iloc[2] == np.inf
@@ -729,7 +735,7 @@ def test_steep_item_starts_cover_the_steep_items_only(monkeypatch: pytest.Monkey
         return int(seen["n"])
 
     monkeypatch.setattr(_scoring, "steep_item_count", spy)
-    res.score(data, method="ML")
+    res.score(data, method="ML", multimodal=True)
     # Three items are steeper than 16; one slot each, in decreasing order of |slope|.
     assert seen["n"] == 3
     points = seen["points"]
@@ -743,16 +749,16 @@ def test_steep_item_starts_cover_the_steep_items_only(monkeypatch: pytest.Monkey
     np.testing.assert_array_equal(points[2], 0.25)
     # Ordinary slopes: no extra starts, so the kernels are the ones used before.
     ordinary = _fixed_3pl([3.0, 1.0], [-6.0, -2.0], [0.2, 0.2])
-    ordinary.score(pd.DataFrame([[1.0, 0.0]], columns=["c1", "c2"]), method="ML")
+    ordinary.score(pd.DataFrame([[1.0, 0.0]], columns=["c1", "c2"]), method="ML", multimodal=True)
     assert seen["n"] == 0 and seen["points"] is None
 
 
 def test_wle_chunks_of_patterns_give_the_same_scores(monkeypatch: pytest.MonkeyPatch) -> None:
     """WLE scores in chunks of patterns equal the scores of one vmap over all patterns (§15.54).
 
-    The chunk size comes from ``_CHUNK_ELEMENTS``; a small budget splits the 1-D WLE search into
-    chunks of 7 patterns (with a remainder), which must not change any estimate or SE, including
-    the extreme and all-missing patterns.
+    The chunk size comes from ``_CHUNK_ELEMENTS``; a small budget splits the 1-D WLE grid search
+    into chunks of 7 patterns (with a remainder), which must not change any estimate or SE,
+    including the extreme and all-missing patterns.
     """
     res = _fixed_2pl(A_2PL, D_2PL)
     rng = np.random.default_rng(2026)
@@ -767,7 +773,7 @@ def test_wle_chunks_of_patterns_give_the_same_scores(monkeypatch: pytest.MonkeyP
 
     def wle() -> tuple[np.ndarray, np.ndarray]:
         # A new jit object for each call, so the budget in force at trace time is used.
-        scorer = jax.jit(lambda p, e: _scoring.wle_scores(p, e, n_grid=n_grid))
+        scorer = jax.jit(lambda p, e: _scoring.wle_scores(p, e, n_grid=n_grid, multimodal=True))
         theta, se = scorer(prob, eta)
         return np.asarray(theta), np.asarray(se)
 
@@ -783,3 +789,51 @@ def test_wle_chunks_of_patterns_give_the_same_scores(monkeypatch: pytest.MonkeyP
     assert np.isnan(whole_theta).any() and np.isfinite(whole_theta).sum() >= 30
     np.testing.assert_allclose(chunked_theta, whole_theta, rtol=0, atol=1e-12)
     np.testing.assert_allclose(chunked_se, whole_se, rtol=0, atol=1e-12)
+
+
+# --- the multimodal option (§15.55) --------------------------------------------------------------
+
+
+def test_multimodal_is_only_for_mode_scores(fitted_2pl: tuple[FitResult, pd.DataFrame]) -> None:
+    res, df = fitted_2pl
+    for method in ("EAP", "EAPsum"):
+        with pytest.raises(SpecificationError, match="multimodal=True is only used"):
+            res.score(df.iloc[:3], method=method, multimodal=True)
+    with pytest.raises(SpecificationError, match="multimodal must be True or False"):
+        res.score(df.iloc[:3], method="ML", multimodal=1)  # type: ignore[arg-type]
+
+
+def test_default_mode_scores_search_from_eap_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without ``multimodal`` no grid is built and no second search runs, for any model."""
+
+    def no_grid(*args: object, **kwargs: object) -> None:
+        raise AssertionError("the grid search must not run without multimodal=True")
+
+    monkeypatch.setattr(_scoring, "_global_newton_1d", no_grid)
+    monkeypatch.setattr(_scoring, "start_grid_size", no_grid)
+    monkeypatch.setattr(_scoring, "steep_item_count", no_grid)
+    three_pl = _fixed_3pl([1.8, 0.97, 0.51], [-1.36, 1.37, 0.63], [0.13, 0.19, 0.3])
+    data = pd.DataFrame(list(itertools.product([0.0, 1.0], repeat=3)), columns=["c1", "c2", "c3"])
+    for method in ("MAP", "ML", "WLE"):
+        # New jit objects: traces made with the real helpers are not reused.
+        monkeypatch.setattr(
+            "flexpyirt.result._" + method.lower(),
+            jax.jit(
+                getattr(_scoring, method.lower() + "_scores"),
+                static_argnames=("n_grid", "n_steep_items", "multimodal"),
+            ),
+        )
+        scores = three_pl.score(data, method=method)
+        assert scores["theta"].notna().all()
+
+
+def test_multimodal_leaves_concave_ml_and_map_unchanged(
+    fitted_2pl: tuple[FitResult, pd.DataFrame],
+) -> None:
+    """2PL: log L is concave, so ``multimodal=True`` gives the same ML and MAP bits."""
+    res, df = fitted_2pl
+    rows = df.iloc[:50]
+    for method in ("ML", "MAP"):
+        default = res.score(rows, method=method)
+        searched = res.score(rows, method=method, multimodal=True)
+        pd.testing.assert_frame_equal(default, searched)

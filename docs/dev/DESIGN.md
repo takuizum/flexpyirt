@@ -1893,6 +1893,105 @@ data-independent shapes (§15.21).
       prints the peak resident set size before and after scoring and the time. Run it on
       `develop` and on this branch and compare WLE with ML / MAP.
 
+55. **Multimodal search is optional (`score(..., multimodal=False)`, #338)**: items 52 and 53 made
+    ML, MAP and WLE search a grid (1-D) or the quadrature nodes ($D>1$) besides EAP whenever the
+    objective can have several local maxima, and WLE always. That is slower (item 52: 2PL, 40
+    items, 20000 respondents, WLE 5.6 → 13.7 s), dominated WLE's memory until item 54, and for WLE
+    next to a very steep item it moves the estimate to a narrow peak of $\tfrac12\log I$ (item
+    52), which is the maximum as defined but not a useful score.
+    - **Decision.** One keyword `multimodal: bool = False` on `FitResult.score()`, used by
+      `"MAP"`, `"ML"` and `"WLE"` (a `SpecificationError` for the other methods, so it is never
+      silently ignored), for one and several factors and for the adaptive QMC point scorer. The
+      name says when it matters (the objective has several local maxima) rather than how it is
+      handled, so a later change of the search (below) keeps it.
+    - **Default `False`: one safeguarded Newton search from the pattern's EAP estimate** (clipped
+      to $|\theta|<19.999$ for ML and WLE), with item 23's rules (bound, SE > 30, end points
+      that beat the maximum) unchanged. Why EAP: (1) mirt's `fscores()` starts `nlm()` from the
+      EAP estimates for MAP, ML and WLE (`fscores.internal.R`: `scores` from `EAP(...,
+      return_zeros = TRUE)`, then `nlm(MAP.mirt / WLE.mirt, scores[ID, ])`), so the default
+      reproduces the reference method; (2) EAP is already computed, costs one pass over the
+      nodes, and is finite for every pattern (extreme ones included); (3) it uses the whole
+      posterior, so it lies in the basin of the posterior's bulk, which is where MAP's mode is
+      and, for ML and WLE, the basin a single search should report. A start at 0 or the prior
+      mean ignores the responses; a MAP start would need a second search for ML and WLE.
+    - **`True`**: items 52 and 53 as they were, with item 54's chunks. Models whose objective is
+      concave (2PL / Rasch, graded, (generalized) partial credit, nominal, no testlets; for ML
+      and MAP) make one search either way, so their scores are the same bits.
+    - **What changes by default.** WLE for every model, and ML / MAP with 3PL / 4PL items,
+      testlets or custom items, return to the maximum reached from EAP (the behaviour before
+      #287). Unit tests that check global maxima (`tests/test_m4_scoring.py`: the #287 case, the
+      dense-grid checks of three 3PL models, the compressed case, the steep-item starts, item
+      54's chunks; `tests/test_m4_scoring_multidim.py`: the lattice checks, the WLE case, the
+      start-node and adaptive tests) now pass `multimodal=True`. The #287 case also asserts the
+      default's $-\infty$ (the plateau reached from EAP), and the 2-D WLE case asserts that the
+      default stops at the local maximum $-7.1925$. The mirt comparisons (V13 `v13_fscores`, V14
+      `v14_mirt_mlwle`, including the 3PL cases, and V53's WLE person fit) keep the default, because mirt searches once from EAP: they passed with that search before #287,
+      and #287 / #294 changed none of them. `test_ml_3pl_bimodal_global_supremum_returns_neg_inf`
+      depends on item 23's end-point rule, not on the grid, and is unchanged.
+    - **Global search: options considered.** Cost is per pattern, $G$ = grid points ($161$–$1281$),
+      $C=\sum_fJ_fK_f$, $n$ = Newton iterations.
+      - (a) *Dense grid of the objective, then Newton from the best point* (now). Finds every
+        maximum wider than the spacing ($0.5/\max|a_j|$, item 52) and narrower ones next to
+        steep dichotomous items; misses a maximum that is narrower than the spacing elsewhere or
+        exceeds the found one by less than $10^{-9}$. Cost $G\cdot C$ objective evaluations
+        (WLE: with the information and its derivative), memory bounded by item 54's chunks.
+        Fixed shapes, so it runs under `jit`/`vmap`. $D>1$: a lattice costs $G^D$, so the
+        quadrature nodes are used instead (item 53), which is coarse.
+      - (b) *1-D: sign changes of the estimating equation on the grid, a safeguarded Newton
+        refinement of every bracket, the best objective kept.* A cell with $f'(x_i)>0\ge
+        f'(x_{i+1})$ brackets a local maximum, so a maximum is found when its rising and its
+        falling side each hold a grid point, even if no grid point is near its top. (a) needs a
+        grid point near the top whose value beats every other grid value, so on the same grid
+        (b) finds at least what (a) finds: a narrow peak whose samples are all lower than
+        another region's samples is missed by (a) and found by (b). Both miss a bump narrower
+        than one cell. Cost: the value and the derivative on the grid (`jax.value_and_grad`; for
+        WLE, Warm's modified score, a second derivative of $\log P$), 2–3 times (a)'s grid, plus
+        one Newton run per bracket. The number of brackets varies by pattern, so under `jit` the
+        $K$ brackets with the highest end-point values are refined ($K$ fixed, e.g. 8; a pattern
+        has about as many maxima as steep items plus one or two). Memory: item 54's chunks with
+        2–3 times the elements per point. No extension to $D>1$ (a sign change of one component
+        of a gradient does not bracket a root).
+      - (c) *A few starts* (EAP, MAP, EAP ± 2 and ± 4 posterior SD, the bounds), a search from
+        each, then the best, with a gradient / curvature check. Cost $k\cdot n\cdot C$ with
+        $k\approx6$, far below (a) in 1-D, and it extends to $D>1$ unchanged ($2D+2$ starts along
+        the axes). It finds the #287 case (a maximum 2.3 above EAP) but has no resolution: the
+        narrow maxima next to steep items (item 52's slopes 148 / 613) are missed. In $D=2$ it
+        misses item 53's example, whose maximum $(7.78, -11.49)$ is far outside EAP ± 4 SD and was
+        found by the widened nodes; and the $S$ node evaluations of item 53 cost about as much as
+        $k$ Newton runs (each about $n\cdot 35$ evaluations with the line search).
+      - (d) *Run the expensive search only where it can matter.* A pattern whose every observed
+        term $\log P_{jk}$ is concave has a concave ML / MAP objective and needs one search. For
+        a 3PL item only the lowest category gives a concave term, $\log(1-g)+\log(1-\sigma)$, so
+        in a test of 3PL items only the all-lowest pattern (already $-\infty$ for ML) is
+        certified; the saving appears only in tests that mix a few 3PL items with concave ones.
+        WLE's penalty is never certified. Under `vmap` a chunk pays for its slowest pattern, so
+        certified and other patterns would have to be split before `jit`.
+      - (e) *Others.* Interval branch and bound with analytic bounds was measured in #292's
+        review: the same scores, 26.1 s against 3.4 s, outside `jit` and for ML with
+        dichotomous items only. With equal (or commensurate) slopes, the 3PL likelihood is a
+        rational function of $x=e^{a\theta}$, and the stationary points are the real positive
+        roots of a polynomial of degree about $J$ (companion-matrix eigenvalues): exact, but only
+        for that special case, ill-conditioned for long tests, and not for WLE's penalty.
+    - **Recommendation (settled with the owner).** Default: one search from EAP (above). With
+      `multimodal=True`:
+      - **1-D: (b) on (a)'s grid.** The same start points (grid and steep-item points), the
+        derivative evaluated with the value, the $K$ best maximum brackets refined by
+        `_newton_1d` bounded to the bracket, and the best of these and the search from EAP
+        kept. It finds at least what (a) finds on the same grid for 2–3 times the grid cost.
+        This needs the dense-grid checks of item 52 (400001 points, three 3PL models, the
+        compressed case for $k$ up to 1000) and the timings rerun on the compute machine before
+        it replaces (a), so it is a follow-up PR; (a) stays until then.
+      - **$D>1$: keep (a)'s start nodes.** (c) alone misses item 53's example and costs about
+        as much. Adding EAP ± 2 SD along each axis to the nodes is cheap and may be part of the
+        follow-up.
+      - **(d): not done.** It saves almost nothing for tests made of 3PL items and nothing for
+        WLE.
+      - (e) is slower (interval methods) or covers only equal slopes (polynomial roots).
+    - **Tests** (`tests/test_m4_scoring.py`): `multimodal=True` with EAP / EAPsum and a non-bool
+      value raise; without it, the grid helpers are never called for 3PL ML, MAP and WLE; 2PL ML
+      and MAP give identical frames with and without it. Not yet run: the suite runs in CI and
+      the slow and mirt-reference tests on the compute machine.
+
 
 ## 16. Implementation decisions (M5)
 1. **Equality constraints across items (`Model.equal_across_items`, shared `free_id`s)**:

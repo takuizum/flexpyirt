@@ -63,9 +63,9 @@ ScoreMethod = Literal["EAP", "MAP", "ML", "WLE", "PV", "EAPsum"]
 _SCORE_METHODS: tuple[str, ...] = ("EAP", "MAP", "ML", "WLE", "PV", "EAPsum")
 
 _eap = jax.jit(_core.eap)
-_map = jax.jit(_scoring.map_scores, static_argnames=("n_grid", "n_steep_items"))
-_ml = jax.jit(_scoring.ml_scores, static_argnames=("n_grid", "n_steep_items"))
-_wle = jax.jit(_scoring.wle_scores, static_argnames=("n_grid", "n_steep_items"))
+_map = jax.jit(_scoring.map_scores, static_argnames=("n_grid", "n_steep_items", "multimodal"))
+_ml = jax.jit(_scoring.ml_scores, static_argnames=("n_grid", "n_steep_items", "multimodal"))
+_wle = jax.jit(_scoring.wle_scores, static_argnames=("n_grid", "n_steep_items", "multimodal"))
 _pv = jax.jit(_scoring.plausible_values, static_argnames=("n_draws",))
 _summed_score_eap = jax.jit(_information.summed_score_eap)
 _summed_score_eap_by_pattern = jax.jit(_information.summed_score_eap_by_pattern)
@@ -788,6 +788,7 @@ class FitResult:
         key: Array | None = None,
         n_draws: int = 5,
         covariates: Any = None,
+        multimodal: bool = False,
         progress: bool = True,
     ) -> pd.DataFrame:
         r"""Score respondents on the fitted model.
@@ -811,12 +812,11 @@ class FitResult:
           3PL/4PL tails) return ``-inf`` / ``+inf`` with SE ``NaN``; all-missing rows return
           ``NaN`` with SE ``NaN``.
 
-          For unidimensional models, ``"MAP"``, ``"ML"`` and ``"WLE"`` search from EAP and,
-          when the objective can have several local maxima (3PL / 4PL items, testlets, custom
-          items; always for ``"WLE"``), also from the highest point of a grid on
-          :math:`[-20, 20]`, and return the higher maximum (DESIGN.md §15.52). The grid's
-          spacing follows the largest slope down to 0.03125; a 2PL / 3PL / 4PL item with a slope
-          above 16 adds start points across its own transition.
+          ``"MAP"``, ``"ML"`` and ``"WLE"`` run safeguarded Newton from each pattern's EAP
+          estimate, as mirt's ``fscores()`` runs ``nlm()`` from it. With 3PL / 4PL items,
+          testlets or custom items (and for ``"WLE"`` with any items) the objective can have
+          several local maxima, and that search returns the one EAP leads to; pass
+          ``multimodal=True`` to search for the highest (DESIGN.md §15.52, §15.53, §15.55).
         - ``"WLE"``: weighted likelihood estimate (Warm, 1989; Firth, 1993) solving
           :math:`\partial\log L/\partial\theta + J(\theta)/(2I(\theta)) = 0` with observed-item
           Fisher test information :math:`I(\theta)` and :math:`J(\theta)=\partial I/\partial\theta`
@@ -857,6 +857,17 @@ class FitResult:
             :math:`N(\mu+\mathbf x_i^\top\boldsymbol\beta,\sigma^2)`, so the plausible values
             are conditioned on the covariates (Mislevy, 1991; DESIGN.md §34). ``"EAPsum"`` is not
             available for these models.
+        multimodal : bool, default False
+            ``"MAP"``, ``"ML"`` and ``"WLE"`` only. When the objective can have several local
+            maxima, also search from the highest point of a grid on :math:`[-20, 20]` (for
+            unidimensional models; its spacing follows the largest slope down to 0.03125, and a
+            2PL / 3PL / 4PL item with a slope above 16 adds start points across its own
+            transition) or from the best quadrature node (for multidimensional models), and
+            return the higher maximum. Slower, and for ``"WLE"`` it can move an estimate to a
+            narrow peak of :math:`\tfrac12\log I(\theta)` next to a very steep item. Models
+            whose objective is concave (2PL / Rasch, graded, (generalized) partial credit and
+            nominal items without testlets, for ``"MAP"`` and ``"ML"``) give the same scores
+            either way.
         progress : bool, default True
             Show the stage (coding the responses, then the method on the distinct response
             patterns) and a summary line on ``sys.stderr`` (DESIGN.md §33.7). Each scorer is one
@@ -876,7 +887,8 @@ class FitResult:
         ------
         SpecificationError
             If ``method`` is unknown, ``key`` is missing or invalid for ``"PV"``, ``key`` is
-            supplied for a non-PV method, ``n_draws`` is not a positive integer, or
+            supplied for a non-PV method, ``multimodal=True`` is given for a method other than
+            ``"MAP"``, ``"ML"`` and ``"WLE"``, ``n_draws`` is not a positive integer, or
             ``method="EAPsum"`` is used with a multidimensional model or a latent distribution
             other than ``Normal``.
         """
@@ -935,6 +947,12 @@ class FitResult:
                 raise SpecificationError(f"n_draws must be a positive integer, got {n_draws!r}.")
         elif key is not None:
             raise SpecificationError(f"key= is only used with method='PV', not {method!r}.")
+        if not isinstance(multimodal, bool):
+            raise SpecificationError(f"multimodal must be True or False, got {multimodal!r}.")
+        if multimodal and method not in ("MAP", "ML", "WLE"):
+            raise SpecificationError(
+                f"multimodal=True is only used with method='MAP', 'ML' or 'WLE', not {method!r}."
+            )
 
         if self._model.is_reduced and method != "EAP":
             raise SpecificationError(
@@ -951,6 +969,7 @@ class FitResult:
                 key=key,
                 n_draws=n_draws,
                 covariates=covariates,
+                multimodal=multimodal,
                 line=line,
             )
             line.close(f"{len(scores)} respondents")
@@ -966,6 +985,7 @@ class FitResult:
         key: Array | None,
         n_draws: int,
         covariates: Any,
+        multimodal: bool,
         line: ProgressLine,
     ) -> pd.DataFrame:
         """Compute the scores of :meth:`score` after its checks; ``line`` shows the stage."""
@@ -977,6 +997,7 @@ class FitResult:
                 item_names=item_names,
                 key=key,
                 n_draws=n_draws,
+                multimodal=multimodal,
                 line=line,
             )
         y = coerce_responses(data, self._model, item_names=item_names)
@@ -1053,20 +1074,20 @@ class FitResult:
         if method == "EAP":
             theta, se = _eap(compiled.problem, eta)
         else:
-            # The 1-D mode searches start from a grid as well as from EAP (DESIGN.md §15.52);
-            # the multidimensional ones take their second start from the nodes (§15.53).
+            # With multimodal, the 1-D mode searches start from a grid as well as from EAP
+            # (DESIGN.md §15.52); the multidimensional ones take their second start from the
+            # nodes (§15.53). Without it, every search starts from EAP only (§15.55).
             scorer = {"MAP": _map, "ML": _ml, "WLE": _wle}[method]
+            one_dim = multimodal and not self._model.is_multidimensional
             n_grid = (
-                _scoring._START_GRID_SIZES[0]
-                if self._model.is_multidimensional
-                else _scoring.start_grid_size(compiled.problem, eta)
+                _scoring.start_grid_size(compiled.problem, eta)
+                if one_dim
+                else _scoring._START_GRID_SIZES[0]
             )
-            n_steep = (
-                0
-                if self._model.is_multidimensional
-                else _scoring.steep_item_count(compiled.problem, eta)
+            n_steep = _scoring.steep_item_count(compiled.problem, eta) if one_dim else 0
+            theta, se = scorer(
+                compiled.problem, eta, n_grid=n_grid, n_steep_items=n_steep, multimodal=multimodal
             )
-            theta, se = scorer(compiled.problem, eta, n_grid=n_grid, n_steep_items=n_steep)
         if self._model.is_multidimensional:
             theta_obs = np.asarray(theta)[:n][inverse]
             se_obs = np.asarray(se)[:n][inverse]
@@ -1091,6 +1112,7 @@ class FitResult:
         key: Any,
         n_draws: int,
         line: ProgressLine,
+        multimodal: bool = False,
     ) -> pd.DataFrame:
         """Score with per-pattern adaptive nodes (DESIGN.md §41.11).
 
@@ -1121,7 +1143,9 @@ class FitResult:
         if method == "EAP":
             theta, se = _adaptive.adaptive_eap(self, y, codes)
         else:
-            theta, se = _adaptive.adaptive_point_scores(self, y, codes, method)
+            theta, se = _adaptive.adaptive_point_scores(
+                self, y, codes, method, multimodal=multimodal
+            )
         cols: dict[str, np.ndarray] = {}
         for i, f in enumerate(fnames):
             cols[f"theta_{f}"] = theta[:, i]

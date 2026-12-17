@@ -976,6 +976,11 @@ likelihood. Validated against an R recomputation (mirt refits with `survey.weigh
   $a\,\mathrm{ak}_c$, which need not be category 0 / $K-1$ (e.g. with $\mathrm{ak}_1<0$ the all-0
   pattern has a finite ML estimate; mirt returns $-\infty$ there, see
   [Accuracy and validation](accuracy.md)).
+- **Several local maxima.** `"MAP"`, `"ML"` and `"WLE"` maximize from each respondent's EAP
+  estimate, as mirt's `fscores()` does. With 3PL / 4PL items, testlets or custom items (and for
+  `"WLE"` with any items) the objective can have more than one local maximum, and the score is the
+  one EAP leads to. `score(..., multimodal=True)` also searches from a grid (or, for several
+  factors, from the quadrature nodes) and returns the highest maximum found; it is slower.
 - **`method="PV"` requires an explicit JAX PRNG `key`** (e.g. `jax.random.key(0)`): flexpyirt
   never uses global random state, so results are fully deterministic given `key` while giving
   independent draws to respondents even when they share the same response pattern.
