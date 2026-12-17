@@ -131,7 +131,7 @@ theta = np.linspace(-3, 3, 7)
 ```text
 fit(spec, data, *, group=None, table=None, item_names=None, method=None,
     quadrature=None, se="oakes", weights=None, cluster=None, covariates=None,
-    n_starts=1, start_scale=0.5, key=None, progress=False, verbose=False) -> FitResult
+    n_starts=1, start_scale=0.5, key=None, progress=True, verbose=False) -> FitResult
 ```
 
 Bock–Aitkin EM による周辺最尤推定（事前分布を付けた場合は Bayes modal / MAP 推定。Bock & Aitkin, 1981）。
@@ -152,7 +152,7 @@ Bock–Aitkin EM による周辺最尤推定（事前分布を付けた場合は
 | `n_starts` | int, 既定 1 | 初期値の数。初期値 1 は通常の初期値で、初期値 $2..M$ は各自由パラメタに制約のない尺度（境界がなければそのまま、境界が 1 つならその距離の $\log$、2 つの境界の間なら $\operatorname{logit}$）で $N(0, s^2)$ のノイズを加える。すべての初期値をまとめて推定し、収束した初期値のうち（どれも収束しなければ全初期値のうち）対数事後が最も高いものを結果とする（丸め誤差の範囲の同点は番号の小さい初期値）。`FitResult.starts` に一覧がある |
 | `start_scale` | float, 既定 0.5 | 初期値の摂動の標準偏差 $s$ |
 | `key` | JAX の PRNG キー, 任意 | 初期値の摂動のキー（例: `jax.random.key(0)`）。`n_starts > 1` のとき、および `method=MHRM()` のサンプラーに必須（推定はキーを与えれば決定的） |
-| `progress` | bool, 既定 `False` | 推定中に EM の反復回数、対数尤度、パラメータの最大変化量を標準エラー出力の 1 行に上書きしながら表示し、終わると要約行を、標準誤差の計算中はその旨を表示する（`n_starts > 1` のときはすべての初期値をまとめて 1 行）。推定値は変わらない。`FitResult.dif()`、`dif_screen()`、`model_parallel_analysis()`、`dimensionality()` も同じ引数を取り、実行中の再推定・ラウンド・反復を表示する |
+| `progress` | bool, 既定 `True` | 推定中に EM の反復回数、対数尤度、パラメータの最大変化量を標準エラー出力の 1 行に上書きしながら表示し、終わると要約行を、標準誤差の計算中はその旨を表示する（`n_starts > 1` のときはすべての初期値をまとめて 1 行）。推定値は変わらない。`FitResult.dif()`、`dif_screen()`、`model_parallel_analysis()`、`dimensionality()` も同じ引数を取り、実行中の再推定・ラウンド・反復を表示する |
 | `verbose` | bool か int, 既定 `False` | 推定の内部状態を標準の `logging` のロガー `"flexpyirt"` に報告する（[詳細な報告](guide.ja.md#詳細な報告)）。`1`（または `True`）: 段階ごとに 1 行を `INFO` で（データとモデルの大きさ、各 EM 実行の収束・反復数・対数尤度・最後の変化量・時間、初期値、ウォームアップ、標準誤差、`MHRM` と `SOMALA` の段階）。`2`: さらに反復ごとに 1 行を `DEBUG` で（EM の反復と対数尤度の増分・最大変化量、MH-RM のサイクル、SOMALA のエポック）。ハンドラを設定していなければ標準エラー出力に出る。`progress` とは独立で、推定値は変わらない |
 
 **戻り値**: [`FitResult`](#fitresult)
@@ -269,7 +269,7 @@ print(res.summary(digits=3))
 
 ```text
 score(data, *, method="EAP", group=None, item_names=None, key=None, n_draws=5,
-      covariates=None) -> DataFrame
+      covariates=None, progress=True) -> DataFrame
 ```
 
 推定済みモデルで回答者を採点する（[ユーザーガイド 7 節](guide.ja.md#7-スコアリング)）。`"EAPsum"` 以外の手法では
@@ -284,6 +284,7 @@ score(data, *, method="EAP", group=None, item_names=None, key=None, n_draws=5,
 | `key` | `jax.Array`（任意） | 明示的な JAX PRNG キー（`jax.random.key()` または `jax.random.PRNGKey()`）。`method="PV"` では必須、他の手法では `None` |
 | `n_draws` | int | `method="PV"` で回答者ごとに抽出する plausible values の個数（既定 `5`、1 以上の整数） |
 | `covariates` | DataFrame / 2 次元配列, 任意 | 潜在回帰のモデルでの各回答者の共変量（そのモデルでは必須）。`"EAP"`、`"MAP"`、`"PV"` は各回答者の事前分布 $N(\mu+\mathbf x_i^\top\boldsymbol\beta,\sigma^2)$ を使うので、推算値は共変量で条件付けられる。`"EAPsum"` は使えない |
+| `progress` | bool | 実行中の段階（回答の符号化、続いて異なる反応パターンでの推定）を標準エラー出力に表示し、終わると要約行を表示する（既定 `True`）。得点は変わらない |
 
 **戻り値**: 回答者 1 行ずつの `DataFrame`（`data` が DataFrame ならその index を引き継ぐ）。1 次元モデルでは
 `"EAP"`, `"MAP"`, `"ML"`, `"WLE"`, `"EAPsum"` が `theta`, `se` 列、`"PV"` が `pv1`…`pv{n_draws}` 列。多次元モデルでは
@@ -308,7 +309,7 @@ print(res.score(new_respondents, method="MAP"))
 
 ```text
 item_fit(data, *, statistics=("s_x2",), method="EAP", min_cell=1.0, group=None,
-         item_names=None, covariates=None, progress=False) -> DataFrame
+         item_names=None, covariates=None, progress=True) -> DataFrame
 ```
 
 項目適合度。Orlando–Thissen の S-X2（既定）と infit / outfit（[ガイド 5 節](guide.ja.md#項目適合度s-x2)）。
@@ -337,7 +338,7 @@ $0,\dots,K_j-1$ の残差、$W_{ij}$ はその条件付き分散（[`FitResult.p
 | `group` | 群ラベル（多母集団モデルでは必須。群ごとに計算する） |
 | `item_names` | `data` が配列のときの列名 |
 | `covariates` | 潜在回帰の推定では必須: `data` の各行の共変量（`fit()` と同じ）。モデルが含意する表はこの受験者たちの事前分布についての和 |
-| `progress` | 計算中の統計量と項目を標準エラー出力に表示し、終わると要約行を表示する（既定 `False`）。表は変わらない |
+| `progress` | 計算中の統計量と項目を標準エラー出力に表示し、終わると要約行を表示する（既定 `True`）。表は変わらない |
 
 **戻り値**: `item` 列に続けて、S-X2 なら `s_x2`, `df`, `rmsea`（$\sqrt{\max(0, X^2/df-1)/(N-1)}$）, `p`、infit なら
 `infit`, `z_infit`、outfit なら `outfit`, `z_outfit` 列の `DataFrame`。S-X2 の表をまとめた結果 `df <= 0` になる項目は
@@ -358,7 +359,7 @@ print(res.item_fit(data, statistics=("infit", "outfit"), method="WLE").round(3))
 
 ```text
 person_fit(data, *, method="EAP", group=None, item_names=None,
-           statistics=("lz", "infit", "outfit"), covariates=None, progress=False) -> DataFrame
+           statistics=("lz", "infit", "outfit"), covariates=None, progress=True) -> DataFrame
 ```
 
 各受験者の能力推定値での受験者適合度（[ガイド 5 節](guide.ja.md#受験者適合度と-infit--outfit)）。
@@ -380,7 +381,7 @@ person_fit(data, *, method="EAP", group=None, item_names=None,
 | `item_names` | `data` が配列のときの列名 |
 | `statistics` | `"lz"`・`"lz_star"`・`"infit"`・`"outfit"` のいずれか（既定 `("lz", "infit", "outfit")`） |
 | `covariates` | 潜在回帰の推定では必須: `data` の各行の共変量。EAP と MAP は各受験者の事前分布を使う |
-| `progress` | 実行中の段階（推定、統計量）を標準エラー出力に表示し、終わると要約行を表示する（既定 `False`）。表は変わらない |
+| `progress` | 実行中の段階（推定、統計量）を標準エラー出力に表示し、終わると要約行を表示する（既定 `True`）。表は変わらない |
 
 **戻り値**: 受験者 1 人 1 行の `DataFrame`（`data` が DataFrame ならインデックスを引き継ぐ）。`theta` に続けて、要求した
 統計量の `lz`・`lz_star`・`infit`・`z_infit`・`outfit`・`z_outfit` と `n_items`（回答した項目数）。推定値が有限でない行
@@ -399,7 +400,7 @@ print(res.person_fit(data, method="WLE", statistics=("lz_star",)).head().round(3
 #### `FitResult.m2`
 
 ```text
-m2(data, *, group=None, item_names=None, ci=0.90, covariates=None, progress=False) -> DataFrame
+m2(data, *, group=None, item_names=None, ci=0.90, covariates=None, progress=True) -> DataFrame
 ```
 
 Maydeu-Olivares & Joe (2005, 2006) による限定情報の適合度統計量 $M_2$ / $M_2^*$
@@ -419,7 +420,7 @@ $G$ 群の周辺を並べ（共分散はブロック対角、$\Delta_2$ の群 $
 | `group` | 行ごとの群ラベル（多母集団モデルでは必須） |
 | `item_names` | `data` が配列のときの列名 |
 | `ci` | RMSEA 信頼区間の信頼水準（`(0, 1)` の開区間、既定 `0.90`） |
-| `progress` | 実行中の段階を標準エラー出力に表示し、終わると要約行を表示する（既定 `False`）。結果は変わらない |
+| `progress` | 実行中の段階を標準エラー出力に表示し、終わると要約行を表示する（既定 `True`）。結果は変わらない |
 | `covariates` | 潜在回帰の推定では必須（欠測なしのデータのみ）: `data` の各行の共変量。モデルの周辺は受験者の事前分布の平均、$\Delta$ は係数も含み、$\Gamma$ は受験者それぞれの共分散の平均 |
 
 **戻り値**: 1 行の `DataFrame`。列は `m2`, `df`（$J + \binom{J}{2} - k$）, `p`, `rmsea`,
@@ -494,7 +495,7 @@ print(dependence.max_q3_star)
 ```text
 bootstrap(data, *, n_replicates=200, key, kind="parametric", group=None, item_names=None,
           statistic=None, level=0.95, batch_size=None, weights=None, cluster=None,
-          progress=False, verbose=False) -> BootstrapResult
+          progress=True, verbose=False) -> BootstrapResult
 ```
 
 推定に使ったデータと同じようにして作った `n_replicates` 組のデータで、バッチ推定によりまとめてモデルを推定し直す
@@ -514,7 +515,7 @@ EM の設定を使い、推定値から始める。
 | `batch_size` | int, 任意 | GPU / TPU で 1 チャンクにまとめて推定するモデルの数 |
 | `weights` | 配列, 任意 | 推定に使った標本ウェイト（ウェイト付きの推定結果では必須）。`"nonparametric"` のみ。反復はデザインベースのリスケーリング・ブートストラップ：各群（クラスタが群をまたぐときは 1 層）で $n$ 個のクラスタ（または回答者）から $n-1$ 個を復元抽出し、ウェイトに $\frac{n}{n-1}$ と選ばれた回数を掛ける（Rao, Wu & Yue, 1992） |
 | `cluster` | 配列, 任意 | 各行のクラスタ（`fit()` と同じ）。回答者の代わりにクラスタを再標本化する。`"nonparametric"` のみ |
-| `progress` | 実行中の段階（データの作成、推定、`statistic`）と反復の数を標準エラー出力に表示し、終わると要約行を表示する（既定 `False`）。結果は変わらない |
+| `progress` | 実行中の段階（データの作成、推定、`statistic`）と反復の数を標準エラー出力に表示し、終わると要約行を表示する（既定 `True`）。結果は変わらない |
 | `verbose` | ロガー `"flexpyirt"` に報告する（既定 `False`）。`1` は種類、まとめて推定するか、収束数、時間。`2` はさらに複製ごとの収束・反復数・対数尤度。複製の推定自体は何も報告しない。結果は変わらない |
 
 **戻り値**: [`BootstrapResult`](#bootstrapresult)
@@ -637,7 +638,7 @@ print(res_mg.lagrange(data_mg, [["focal.q3.a", "focal.q3.d"]], group=group))
 
 ```text
 jsi(data, *, item_names=None, method="refit", newton_steps=1, tol=1e-8, max_iter=100,
-    covariates=None, progress=False) -> JSIResult
+    covariates=None, progress=True) -> JSIResult
 ```
 
 単一群・1 次元・`Normal` 潜在分布で項目が 3 つ以上のモデルについて、Edwards, Houts & Cai (2018) のジャックナイフ
@@ -655,7 +656,7 @@ $$\mathrm{JSI}_{ji} = \frac{\hat a_i - \hat a_i^{(-j)}}{\mathrm{SE}(\hat a_i^{(-
 | `newton_steps` | `"newton"` のステップ数 |
 | `tol`, `max_iter` | `"refit"` の収束条件 |
 | `covariates` | 潜在回帰の推定では必須: `data` の各行の共変量。再推定も回帰を保つ |
-| `progress` | 除く項目を標準エラー出力に表示し、終わると要約行を表示する（既定 `False`）。結果は変わらない |
+| `progress` | 除く項目を標準エラー出力に表示し、終わると要約行を表示する（既定 `True`）。結果は変わらない |
 
 近似は 15 項目程度から推定し直した値と 0.02 程度で一致する。10 項目未満では 1 項目を除いたときの推定値の変化が
 大きすぎるので、警告（`FlexpyirtWarning`）を出す。
@@ -682,7 +683,7 @@ print(jackknife.pairs.head().round(2))
 
 ```text
 dif(data=None, *, group=None, items, params=None, scheme="add", test="likelihood_ratio",
-    p_adjust="holm", item_names=None, progress=False) -> DataFrame
+    p_adjust="holm", item_names=None, progress=True) -> DataFrame
 ```
 
 多母集団モデルの群間の尤度比検定または Wald 検定による DIF（[ガイド 9 節](guide.ja.md#特異項目機能dif)）。mirt の
@@ -702,7 +703,7 @@ $df$ = $\mathbf L$ の行数（mirt の `DIF(Wald = TRUE)`）。
 | `test` | `"likelihood_ratio"`（既定）または `"wald"`（`fit(..., se=...)` が必要。flexpyirt の自然なパラメタで検定するので、3PL/4PL の `g` / `u` は mirt のロジット尺度の検定と異なる） |
 | `p_adjust` | `adj_p` の補正。`"holm"`（既定、mirt と同じ）、`"BH"`（Benjamini–Hochberg）、`"none"` |
 | `item_names` | `data` が配列のときの列名 |
-| `progress` | どの再推定を実行中かを標準エラー出力に表示する（尤度比検定。既定 `False`） |
+| `progress` | どの再推定を実行中かを標準エラー出力に表示する（尤度比検定。既定 `True`） |
 
 **戻り値**: `DataFrame`。尤度比: `item`, `converged`, `aic`, `sabic`, `hq`, `bic`（項目を自由にしたモデル − 制約した
 モデル。負なら DIF を支持）, `x2`, `df`, `p`, `adj_p`。Wald: `item`, `x2`（統計量 $W$）, `df`, `p`, `adj_p`。
@@ -1911,7 +1912,7 @@ print(pooled.estimate, pooled.se)
 dif_screen(spec, data, *, group, items=None, anchor_items=None, strategy="all_others",
            test="likelihood_ratio", params=None, p_adjust="BH", alpha=0.05, max_iter=10,
            method=None, quadrature=None, se=None, item_names=None,
-           progress=False) -> DIFScreenResult
+           progress=True) -> DIFScreenResult
 ```
 
 全項目の DIF をスクリーニングし、アンカーを純化する。モデルは `spec` から作る（`spec` の `equal_across_groups()` は
@@ -1941,7 +1942,7 @@ $F\cup\{i\}$ の推定の Wald 統計量）で検定する。各ラウンドで�
 | `method`, `quadrature` | すべての推定の設定 |
 | `se` | 最終モデル（と Wald 検定の推定）の標準誤差（`None` なら `"oakes"`） |
 | `item_names` | `data` が配列のときの列名 |
-| `progress` | 実行中のラウンドと推定を標準エラー出力に表示する（既定 `False`） |
+| `progress` | 実行中のラウンドと推定を標準エラー出力に表示する（既定 `True`） |
 
 **戻り値**: [`DIFScreenResult`](#difscreenresult)。
 
@@ -2255,7 +2256,7 @@ print(multiple.between("y", "pooled").A)
 screen_common_items(source, target, *, items=None, method="stocking_lord", symmetric=False,
                     statistic="robust_z", threshold=None, purify=True, removal="largest",
                     min_items=2, max_iter=10, source_group=None,
-                    target_group=None, progress=False) -> CommonItemScreeningResult
+                    target_group=None, progress=True) -> CommonItemScreeningResult
 ```
 
 1 次元リンキングの共通項目に項目パラメータドリフトがないかを点検し、動いた項目を外してリンクし直す
@@ -2278,7 +2279,7 @@ $-d_{K-1}/((K-1)a)$。統計量が `threshold` を超える項目にフラグを
 | `min_items` | int | 除外の後に残すアンカー集合の最小の大きさ（既定 2） |
 | `max_iter` | int | 除外の段階数の上限（既定 10） |
 | `source_group`, `target_group` | str、省略可 | 多群の推定結果のときの群名 |
-| `progress` | bool | 除外の段階と残った項目数を標準エラー出力に表示し、終わると要約行を表示する（既定 `False`）。結果は変わらない |
+| `progress` | bool | 除外の段階と残った項目数を標準エラー出力に表示し、終わると要約行を表示する（既定 `True`）。結果は変わらない |
 
 **戻り値**: [`CommonItemScreeningResult`](#commonitemscreeningresult)
 
@@ -2679,7 +2680,7 @@ print(comparison.n_factors, comparison.p_values)
 ```text
 model_parallel_analysis(fit, data, *, key, n_replications=100, eigen_type="max",
                         zero_cell_correction=0.5, item_names=None,
-                        progress=False) -> ModelParallelAnalysisResult
+                        progress=True) -> ModelParallelAnalysisResult
 ```
 
 Drasgow & Lissak (1983) の修正平行分析。観測されたポリコリック（テトラコリック）相関行列の第 2 固有値を、`fit` から
@@ -2824,7 +2825,7 @@ print(unidimensionality.assessment_items)
 dimensionality(data, *, key, fit=None, n_replications=100, zero_cell_correction=0.5,
                alpha=0.05, q3_star_threshold=0.2, rmsea_threshold=0.05,
                detect_threshold=0.2, max_clusters=4, item_names=None,
-               progress=False) -> DimensionalityResult
+               progress=True) -> DimensionalityResult
 ```
 
 いくつかの診断を実行して並べ、2 つの合意を別々に示す（単独で信頼できる手法はない。Auerswald & Moshagen, 2019）。

@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 import sys
 import warnings
+from collections.abc import Iterator
+from contextlib import contextmanager
 from functools import cache
 from typing import Any
 
@@ -128,6 +130,29 @@ def test_default_handler_writes_to_stderr(capsys: pytest.CaptureFixture[str]) ->
     assert err == "flexpyirt: hello\n"
 
 
+@pytest.fixture
+def live_progress(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Undo conftest's ``FLEXPYIRT_PROGRESS=0`` and treat pytest's capture as a terminal."""
+    monkeypatch.delenv(_progress.ENV_VAR, raising=False)
+    monkeypatch.setattr(_progress, "_interactive", lambda stream: True)
+
+
+@contextmanager
+def _without_root_handlers() -> Iterator[None]:
+    """Remove the root handlers (pytest's), so that the session attaches its stderr handler.
+
+    Inside the test body: pytest adds its capture handlers after the fixtures are set up.
+    """
+    root = logging.getLogger()
+    saved = root.handlers[:]
+    root.handlers.clear()
+    try:
+        yield
+    finally:
+        root.handlers[:] = saved
+
+
+@pytest.mark.usefixtures("live_progress")
 def test_log_line_does_not_run_into_status_line(capsys: pytest.CaptureFixture[str]) -> None:
     line = _progress.ProgressLine("EM")
     line.update("iter 1", force=True)
@@ -198,3 +223,19 @@ def test_bootstrap_verbose(caplog: pytest.LogCaptureFixture) -> None:
     assert info[-1].startswith(f"bootstrap: {boot.n_converged}/3 replicates converged")
     debug = _messages(caplog, logging.DEBUG)
     assert [m.split(":")[0] for m in debug] == [f"replicate {b}/3" for b in (1, 2, 3)]
+
+
+@pytest.mark.usefixtures("live_progress")
+def test_fit_with_live_progress_and_verbose(capsys: pytest.CaptureFixture[str]) -> None:
+    """Progress (on by default) and verbose=2 together: each log line starts a terminal row."""
+    with _without_root_handlers():
+        res = fit(_spec(), _data(), se=None, verbose=2)
+    err = capsys.readouterr().err
+    rows = err.split("\n")
+    logged = [row.split("\r")[-1] for row in rows if "flexpyirt: " in row]
+    # Every log record follows a carriage return or starts the row: none is appended to a status.
+    assert len(logged) == res.n_iter + 2  # start line, one per iteration, EM summary
+    assert all(text.startswith("flexpyirt: ") for text in logged)
+    assert logged[1].startswith("flexpyirt: EM iter 1: log-lik")
+    # The status line still ends with its summary.
+    assert any(row.split("\r")[-1].startswith("EM: converged after") for row in rows)

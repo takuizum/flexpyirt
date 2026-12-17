@@ -280,22 +280,31 @@ fp.enable_compilation_cache()  # or fp.enable_compilation_cache("path/to/cache")
 
 ### 進捗表示
 
-時間のかかる推定の進み具合を見るには `progress=True` を渡す。EM の現在の反復回数、対数尤度（事前分布があれば対数事後密度も）、
-パラメータの最大変化量を標準エラー出力の 1 行に上書きしながら表示し（1 秒に最大 10 回）、終わると要約行を出す。
-標準誤差の計算中もその旨を 1 行表示する。推定値は `progress=False` のときと同じ。
+時間のかかる計算は、既定（`progress=True`）で進み具合を標準エラー出力に表示する。推定中は、EM の現在の反復回数、
+対数尤度（事前分布があれば対数事後密度も）、パラメータの最大変化量を 1 行に上書きしながら表示し（1 秒に最大 10 回）、
+終わると要約行を出す。標準誤差の計算中もその旨を 1 行表示する。推定値は、何も表示しない `progress=False` のときと同じ。
 
 ```python
-res_progress = fit(spec, df, se=None, progress=True)
+res_progress = fit(spec, df, se=None)
 ```
 
 ```text
 EM: converged after 21 iterations, log-lik -5321.0412 (2.4 s)
 ```
 
-`FitResult.dif()`、`dif_screen()`、`model_parallel_analysis()`、`dimensionality()` も `progress=True` を受け付け、
+`FitResult.dif()`、`dif_screen()`、`model_parallel_analysis()`、`dimensionality()` も `progress` を受け付け、
 実行中の再推定・ラウンド・反復を表示する（内側の推定は何も表示しない）。`FitResult.m2()`（ヤコビ行列・周辺の共分散・帰無モデルなどの段階）と
 `FitResult.item_fit()`（統計量と項目）、`FitResult.person_fit()`（推定か統計量か）、`FitResult.bootstrap()`（段階と反復）、`FitResult.jsi()`（除く項目）、
-`screen_common_items()`（除外の段階）も同じ。
+`screen_common_items()`（除外の段階）、`FitResult.score()`（回答の符号化、続いて異なる反応パターンでの推定という段階）、
+実験的な Gibbs サンプラー（すべてのチェーンのウォームアップの掃引と抽出）も同じ。
+
+行を上書きするのは、端末と Jupyter ノートブックの中だけである。標準エラー出力がファイルや CI のログのときは、
+処理ごとに要約行を 1 行だけ書く。進捗の表示をすべて止めるには `progress=False` を渡すか、環境変数
+`FLEXPYIRT_PROGRESS=0`（`false`、`no`、`off` も可）を設定する。環境変数は `progress=True` より優先される。
+
+```bash
+FLEXPYIRT_PROGRESS=0 python analysis.py
+```
 
 ### 詳細な報告
 
@@ -334,7 +343,7 @@ logging.getLogger("flexpyirt").removeHandler(handler)
 
 どの行を出すかはロガーのレベルによらず `verbose` が決める。ハンドラ自身のレベルによる絞り込みは効く。`progress` と
 `verbose` は同時に使え、ログの行は状態行を崩さずにその上に出る。`verbose=0` と `verbose=1` は同じコンパイル済みの EM を
-走らせ、目に見える負担はない。`verbose=2` は `progress=True` と同じく反復ごとにホストへのコールバックを足す。
+走らせ、目に見える負担はない。`verbose=2` は、端末での進捗の行と同じく反復ごとにホストへのコールバックを足す。
 `FitResult.bootstrap()`（段階、続いて複製ごと）と `rotate()` / `FitResult.rotate()`（基準値と局所解、続いて始点ごと）も
 `verbose` を取る。行の文面は版によって変わりうる。分析に使う数値は `FitResult.history` から取る。
 

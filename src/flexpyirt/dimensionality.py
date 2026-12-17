@@ -204,7 +204,7 @@ def model_parallel_analysis(
     eigen_type: ModelEigenType = "max",
     zero_cell_correction: float = 0.5,
     item_names: list[str] | None = None,
-    progress: bool = False,
+    progress: bool = True,
 ) -> ModelParallelAnalysisResult:
     r"""Model-based (modified) parallel analysis of a fitted unidimensional model.
 
@@ -242,7 +242,7 @@ def model_parallel_analysis(
         Passed to :func:`flexpyctt.polychoric`.
     item_names : list of str, optional
         Column names when ``data`` is an array.
-    progress : bool, default False
+    progress : bool, default True
         If ``True``, show the number of simulated data sets done on ``sys.stderr``.
 
     Returns
@@ -396,7 +396,7 @@ def dimensionality(
     detect_threshold: float = 0.2,
     max_clusters: int = 4,
     item_names: list[str] | None = None,
-    progress: bool = False,
+    progress: bool = True,
 ) -> DimensionalityResult:
     r"""Run several dimensionality diagnostics and report them side by side.
 
@@ -459,7 +459,7 @@ def dimensionality(
         Largest number of clusters searched by :func:`exploratory_detect`.
     item_names : list of str, optional
         Column names when ``data`` is an array and ``fit`` is given.
-    progress : bool, default False
+    progress : bool, default True
         If ``True``, show which diagnostic is running on ``sys.stderr`` (and the replications of
         :func:`model_parallel_analysis`).
 
@@ -723,7 +723,7 @@ def _diagnose(
         )
         try:
             line.update("M2", force=True)
-            m2 = fit.m2(frame)
+            m2 = fit.m2(frame, progress=False)
         except SpecificationError as exc:
             results["m2"] = None
             rows.append(

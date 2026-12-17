@@ -1851,6 +1851,49 @@ data-independent shapes (§15.21).
       two-bump function; 2PL / graded models never call the second start for ML and MAP; the
       adaptive point scorer on the example.
 
+54. **Memory of WLE scoring for many respondents (#334)**: `score(method="WLE")` ran out of
+    memory for tens of thousands of respondents while ML and MAP did not.
+    - **Cause.** The 1-D WLE search always uses item 52's grid (its objective is not concave),
+      and `wle_scores` solved every unique pattern under one `jax.vmap`. The grid step
+      evaluates the objective, which holds the test information $I(\theta)$ and its derivative
+      through `jacfwd`, at every start point of every pattern at once, so each intermediate has
+      $P\cdot n_{\text{starts}}\cdot\sum_f J_fK_f$ elements ($n_{\text{starts}}$ = 161–1281
+      grid points, plus 81 per steep item). The line search of `_newton_1d` adds
+      $P\cdot30\cdot\sum_f J_fK_f$. ML and MAP of concave models skip the grid, so their largest
+      intermediate is that line search. Example: $P=30000$ unique patterns, 40 graded items with
+      4 categories, 161 grid points: $30000\cdot159\cdot160\approx7.6\times10^8$ elements, 6.1
+      GB per float64 intermediate, with several of them (log-probabilities, their tangents, the
+      kernel's own intermediates) live at once; the line search of ML / MAP is 1.2 GB per
+      intermediate. The multidimensional WLE already ran 64 patterns at a time (item 53), but
+      with $S$ up to 8192 starts and the $D$ tangents of `jacfwd` a chunk of 64 could still
+      hold $64\cdot8192\cdot3\cdot\sum_fJ_fK_f$ elements (2 GB for 160 item-categories).
+    - **Fix.** The patterns are solved in chunks (`_map_patterns`, `jax.lax.map` with
+      `batch_size`; each chunk is a `vmap`). `_pattern_batch_size` chooses the largest chunk
+      $B\ge1$ with $B\cdot n_{\text{points}}\cdot\sum_fJ_fK_f\le$ `_CHUNK_ELEMENTS` $=2^{23}$
+      (64 MiB per float64 intermediate), with $n_{\text{points}}$ the start points of a pattern
+      (1-D: grid plus steep-item starts; $D>1$: $S\cdot D$, and at most 64 patterns as before).
+      It depends on shapes only, so it is a Python value inside `jit`, and when the chunk covers
+      every pattern the plain `vmap` is used (small problems compile as before). For the example
+      above $B=325$. The objective, its derivatives and the searches are unchanged: every
+      pattern is solved on its own, and a batched `while_loop` keeps the state of a finished
+      pattern fixed while the others iterate, so the chunk a pattern falls in does not change
+      its result. The peak is then of the order of the chunk's intermediates plus the
+      $(P, Q)$ arrays of EAP (the starts), not $P\cdot n_{\text{starts}}$.
+    - **Not covered.** ML and MAP of non-concave models (3PL / 4PL, testlets, custom items)
+      also run item 52's grid under one `vmap` over all patterns and have the same growth; they
+      were left as they are to keep this change small. The budget counts the items' categories,
+      not the joint categories of testlets. Chunks run one after another, which on a GPU uses
+      less parallelism than one `vmap` when $B$ is small.
+    - **Test** (`tests/test_m4_scoring.py`): a 2PL with 40 patterns (extreme and all-missing
+      ones included) gives the same WLE scores and SEs (to $10^{-12}$) with one `vmap` and with
+      a budget that makes chunks of 7 patterns with a remainder.
+    - **Measuring the peak** (on the compute machine, not a laptop):
+      `validation/simulation/wle_memory.py --method {EAP,MAP,ML,WLE} --n-obs 30000` simulates 40
+      graded items, fits only the latent distribution, scores with one method per process and
+      prints the peak resident set size before and after scoring and the time. Run it on
+      `develop` and on this branch and compare WLE with ML / MAP.
+
+
 ## 16. Implementation decisions (M5)
 1. **Equality constraints across items (`Model.equal_across_items`, shared `free_id`s)**:
    `Model.equal_across_items(*, items, params)` makes each parameter in `params` of the selected
@@ -4975,8 +5018,10 @@ two groups.
 1. **Problem.** EM, the DIF refits and the replications of model-based parallel analysis can run
    for minutes, and nothing was printed until they returned. EM runs entirely inside
    `lax.while_loop` (§4.6), so a Python loop cannot report its iterations.
-2. **Decision: a keyword `progress: bool = False`** on `fit()`, `dif()`, `dif_screen()`,
-   `model_parallel_analysis()`, `dimensionality()`, `m2()`, `item_fit()`, `person_fit()`, `bootstrap()`, `jsi()` and `screen_common_items()`. It is not a `BAEM` field: it changes
+2. **Decision: a keyword `progress: bool`** on `fit()`, `dif()`, `dif_screen()`,
+   `model_parallel_analysis()`, `dimensionality()`, `m2()`, `item_fit()`, `person_fit()`, `bootstrap()`, `jsi()`,
+   `screen_common_items()`, `FitResult.score()` and the experimental Gibbs samplers (item 7). It
+   defaulted to `False` until item 8 made it `True`. It is not a `BAEM` field: it changes
    only what is printed, not the estimate, and `BAEM` is stored in the result and its JSON.
    Output goes to `sys.stderr` (looked up at write time, so pytest's `capsys` and Jupyter's
    stream capture see it), one status line per task rewritten in place with `\r`, and ended by
@@ -5011,9 +5056,50 @@ two groups.
    line, so the warnings it raises name one more stack level.
    `_m2.m2_statistic` takes the line (`None` prints nothing).
 6. **Tests.** `tests/test_progress.py`: estimates are identical with and without progress, the
-   status and summary lines are printed (plain EM, SQUAREM, EH SQUAREM, DIF, parallel analysis),
-   and a callback without a reporter is a no-op.
-7. **Verbose reports.** `verbose=` (§50) reuses the same callback for its per-iteration lines and
+   status and summary lines are printed (plain EM, SQUAREM, EH SQUAREM, DIF, parallel analysis,
+   scoring, Gibbs), a callback without a reporter is a no-op, every public function with
+   `progress` defaults to `True`, the environment variable silences it, and off a terminal only
+   the summary is written (item 8). The module undoes conftest's `FLEXPYIRT_PROGRESS=0` and
+   treats pytest's capture as a terminal.
+7. **Scoring and Gibbs sampling.** `FitResult.score()` has no loop to count: each method is one
+   compiled call over the distinct response patterns (§8, §15.52), and splitting it into Python
+   batches only to report would change its compilation and memory profile. So the line names the
+   stage, as in item 5: coding the responses, then `"<method> on P response patterns (N
+   respondents)"` (or `"with adaptive nodes"`, §41.11), then the summary `N respondents`. The
+   computing half moved to `FitResult._score_compute(..., line)`. Internal callers of `score()`
+   (`person_fit()`, `item_fit()` through it, `curves`, `classification`, `information`, `dif`)
+   pass `progress=False`, so one task owns the line.
+   The Gibbs samplers (§43) run all chains as one `jit` of a `vmap` of `lax.scan`s. Their four
+   runners (`_gibbs`, `_gibbs_hierarchical`, `_gibbs_hmc`, `_gibbs_joint_hmc`) take a static
+   `on_sweep` (default `None`) and run their warm-up and draw scans through
+   `_gibbs.scan_reporting`: with `None` it is `lax.scan` itself, so `progress=False` traces the
+   same program; otherwise the scan also runs over a counter and, about 100 times per phase (and
+   after the last step), calls `jax.debug.callback(on_sweep, phase, done)` inside a `lax.cond`.
+   The counter does not depend on the chain, so under `vmap` the condition stays a `cond` and
+   the callback runs once per tick for all chains (the `debug_callback` batching rule unrolls
+   only batched arguments). The HMC warm-up's two scans (§43.5, §43.23) report one phase with an
+   offset. As for EM, `on_sweep` is the module-level `_progress.gibbs_sweep`, which forwards to
+   the reporter that `gibbs.py`'s `_sampling_line` registers; the line shows
+   `warm-up k/W sweeps` and then `draws k/D (thin t)` with the chain count, and the summary
+   `C x (W warm-up + D*t sweeps), D draws kept per chain`. The draws are bit-identical with and
+   without it (tested).
+8. **On by default.** Long runs are the common case, and mirt's `verbose`
+   is `TRUE` by default, so `progress` defaults to `True` everywhere it exists. Two rules keep this
+   from being noisy:
+   - **Off a terminal, the summary only.** A `ProgressLine` is *live* when `sys.stderr` is a
+     terminal (`isatty()`) or a Jupyter stream (`ipykernel`) at its creation. A line that is not
+     live (a log file, a CI job, pytest's capture) drops the status updates and writes only the
+     summary of `close()`, without `\r`: one plain line per task. `fit()` and the Gibbs samplers
+     then compile without the host callback (`on_iteration` / `on_sweep` stay `None`), so batch
+     jobs pay nothing for it.
+   - **A global off switch.** The environment variable `FLEXPYIRT_PROGRESS` set to `0`, `false`,
+     `no` or `off` turns all output off, `progress=True` included (`_progress.active()`), like
+     `TQDM_DISABLE`. The test suite sets it in `conftest.py`. A per-call `progress=False` still
+     works without it.
+   Library code that calls a public function with `progress` passes it explicitly (inner fits
+   `progress=False`), so a default never leaks a second line; the private helpers (`_run_em`,
+   `_finish`, `fit_mhrm`, `fit_somala`, `dif_tests`) keep `False` defaults.
+9. **Verbose reports.** `verbose=` (§50) reuses the same callback for its per-iteration lines and
    writes its records with the status line taken off the screen (`_progress.suspended()`).
 
 ## 34. Latent regression (#179)
@@ -10450,11 +10536,12 @@ asymptotic standard errors and compares them with those of the other methods. It
    report nothing). Inner code asks `_verbose.enabled(level)` before it converts a device array
    for a report, so `verbose=0` adds one context-variable lookup per stage or per iteration of a
    Python loop and no device synchronization. EM runs inside `lax.while_loop`; its per-iteration
-   report reuses §33's static `on_iteration` callback, which is compiled in only with
-   `progress=True` or `verbose=2`. Levels 0 and 1 therefore run the same compiled program (level
-   1 reports each EM run from its `EMResult` and histories after it returns). `verbose=2` and
-   `progress=True` compile the same program (the callback is the same module-level function),
-   so turning on both compiles once. MH-RM, SOMALA, bootstrap and rotation already loop in
+   report reuses §33's static `on_iteration` callback, which is compiled in only on a live
+   progress line (§33.8: a terminal or Jupyter) or with `verbose=2`. Verbose levels 0 and 1
+   therefore never change the compiled program (level 1 reports each EM run from its `EMResult`
+   and histories after it returns). `verbose=2` and a live progress line compile the same
+   program (the callback is the same module-level function), so having both compiles once; off a
+   terminal, `verbose=2` alone adds the callback. MH-RM, SOMALA, bootstrap and rotation already loop in
    Python and hold the reported values as host floats (for `FitResult.history`); rotation's
    per-start iteration counts and the bootstrap's per-replicate values are read only at level 2.
 5. **Thread of the EM callback.** XLA runs host callbacks on its own thread, which does not see

@@ -745,3 +745,41 @@ def test_steep_item_starts_cover_the_steep_items_only(monkeypatch: pytest.Monkey
     ordinary = _fixed_3pl([3.0, 1.0], [-6.0, -2.0], [0.2, 0.2])
     ordinary.score(pd.DataFrame([[1.0, 0.0]], columns=["c1", "c2"]), method="ML")
     assert seen["n"] == 0 and seen["points"] is None
+
+
+def test_wle_chunks_of_patterns_give_the_same_scores(monkeypatch: pytest.MonkeyPatch) -> None:
+    """WLE scores in chunks of patterns equal the scores of one vmap over all patterns (§15.54).
+
+    The chunk size comes from ``_CHUNK_ELEMENTS``; a small budget splits the 1-D WLE search into
+    chunks of 7 patterns (with a remainder), which must not change any estimate or SE, including
+    the extreme and all-missing patterns.
+    """
+    res = _fixed_2pl(A_2PL, D_2PL)
+    rng = np.random.default_rng(2026)
+    y = (rng.random((40, len(A_2PL))) < 0.5).astype(np.int64)
+    y[rng.random(y.shape) < 0.15] = -1
+    y[0] = 0  # all lowest
+    y[1] = 1  # all highest
+    y[2] = -1  # all missing
+    prob = res._compiled_for(y)
+    eta = jnp.asarray(res._eta)
+    n_grid = _scoring.start_grid_size(prob, eta)
+
+    def wle() -> tuple[np.ndarray, np.ndarray]:
+        # A new jit object for each call, so the budget in force at trace time is used.
+        scorer = jax.jit(lambda p, e: _scoring.wle_scores(p, e, n_grid=n_grid))
+        theta, se = scorer(prob, eta)
+        return np.asarray(theta), np.asarray(se)
+
+    n_patterns = int(prob.y.shape[0])
+    assert _scoring._pattern_batch_size(prob, n_grid) >= n_patterns  # one vmap
+    whole_theta, whole_se = wle()
+
+    chunk = 7 if n_patterns % 7 else 9  # leave a remainder chunk
+    monkeypatch.setattr(_scoring, "_CHUNK_ELEMENTS", chunk * n_grid * len(A_2PL) * 2)
+    assert _scoring._pattern_batch_size(prob, n_grid) == chunk
+    chunked_theta, chunked_se = wle()
+
+    assert np.isnan(whole_theta).any() and np.isfinite(whole_theta).sum() >= 30
+    np.testing.assert_allclose(chunked_theta, whole_theta, rtol=0, atol=1e-12)
+    np.testing.assert_allclose(chunked_se, whole_se, rtol=0, atol=1e-12)

@@ -104,7 +104,7 @@ res = fit(
     method=BAEM(tol=1e-4, max_iter=2000, squarem=True, m_step_newton_steps=5),
     quadrature=Quadrature.equispaced(61, bounds=(-6, 6)),  # または Quadrature.gauss_hermite(41)
     se="oakes",  # "oakes" | "hessian" | "crossprod" | "sandwich" | None
-    progress=False,  # EM の反復を stderr に表示
+    progress=True,  # EM の反復を stderr に表示（FLEXPYIRT_PROGRESS=0 で止まる）
     verbose=False,  # 1/True: 段階ごとにログを 1 行、2: 反復ごとにも（ロガー "flexpyirt"）
 )
 # verbose= は内部状態を標準の logging のロガー "flexpyirt" に報告する（水準 1 は INFO、2 は DEBUG）。

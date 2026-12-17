@@ -107,7 +107,7 @@ res = fit(
     method=BAEM(tol=1e-4, max_iter=2000, squarem=True, m_step_newton_steps=5),
     quadrature=Quadrature.equispaced(61, bounds=(-6, 6)),  # or Quadrature.gauss_hermite(41)
     se="oakes",  # "oakes" | "hessian" | "crossprod" | "sandwich" | None
-    progress=False,  # show EM iterations on stderr
+    progress=True,  # show EM iterations on stderr (FLEXPYIRT_PROGRESS=0 turns it off)
     verbose=False,  # 1/True: a log line per stage; 2: also per iteration (logger "flexpyirt")
 )
 # verbose= reports internal state through the standard logging logger "flexpyirt" (INFO for

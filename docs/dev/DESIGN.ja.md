@@ -1331,6 +1331,35 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
       関数での補助関数。2PL / 段階反応のモデルは ML と MAP で 2 回目の開始点を呼ばない。適応推定の点スコアラーを
       上の例で確かめる。
 
+54. **多人数の WLE スコアリングのメモリ（#334）**: `score(method="WLE")` は数万人でメモリが尽きたが、ML と MAP は尽きなかった。
+    - **原因。** 1 次元の WLE は目的関数が凹でないので、常に項目 52 の格子を使う。`wle_scores` は一意なパターンすべてを 1 つの
+      `jax.vmap` で解いていた。格子の段は、テスト情報量 $I(\theta)$ と `jacfwd` によるその導関数を含む目的関数を、すべての
+      パターンのすべての開始点で一度に評価するので、中間配列 1 つが $P\cdot n_{\text{starts}}\cdot\sum_f J_fK_f$ 要素になる
+      （$n_{\text{starts}}$ は格子の 161〜1281 点と、急な項目 1 つにつき 81 点）。`_newton_1d` の直線探索が
+      $P\cdot30\cdot\sum_f J_fK_f$ を足す。凹なモデルの ML と MAP は格子を使わないので、最大の中間配列はこの直線探索である。
+      例: 一意なパターン $P=30000$、4 カテゴリの段階反応 40 項目、格子 161 点では $30000\cdot159\cdot160\approx7.6\times10^8$
+      要素で、float64 の中間配列 1 つが 6.1 GB になり、それが同時にいくつも（対数確率、その接ベクトル、カーネル内部の中間値）
+      生きている。ML / MAP の直線探索は中間配列 1 つあたり 1.2 GB である。多次元の WLE はすでに 64 パターンずつ解いていた
+      （項目 53）が、開始点 $S$ が最大 8192 で `jacfwd` の接ベクトルが $D$ 本あるので、64 パターンでも
+      $64\cdot8192\cdot3\cdot\sum_fJ_fK_f$ 要素（項目・カテゴリ 160 で 2 GB）になりえた。
+    - **修正。** パターンを塊に分けて解く（`_map_patterns`、`batch_size` つきの `jax.lax.map`。各塊は `vmap`）。
+      `_pattern_batch_size` は、$B\cdot n_{\text{points}}\cdot\sum_fJ_fK_f\le$ `_CHUNK_ELEMENTS` $=2^{23}$（float64 の
+      中間配列 1 つあたり 64 MiB）を満たす最大の $B\ge1$ を選ぶ。$n_{\text{points}}$ は 1 パターンの開始点の数（1 次元: 格子と
+      急な項目の開始点、$D>1$: $S\cdot D$ で、これまでどおり 64 パターンまで）。形だけで決まるので `jit` の中では Python の値で
+      あり、塊がすべてのパターンを覆うときはそのまま `vmap` を使う（小さな問題はこれまでと同じにコンパイルされる）。上の例では
+      $B=325$。目的関数、その導関数、探索は変えていない: パターンはそれぞれ独立に解かれ、バッチ化された `while_loop` は
+      終わったパターンの状態を他が反復するあいだ固定するので、パターンがどの塊に入るかで結果は変わらない。ピークは塊の中間配列と
+      EAP（開始値）の $(P, Q)$ 配列の程度になり、$P\cdot n_{\text{starts}}$ ではなくなる。
+    - **対象外。** 凹でないモデル（3PL / 4PL、テストレット、独自の項目）の ML と MAP も項目 52 の格子をすべてのパターンにわたる
+      1 つの `vmap` で回しており、同じ増え方をする。変更を小さく保つため手を付けていない。予算は項目のカテゴリを数え、
+      テストレットの同時カテゴリは数えない。塊は順に実行されるので、$B$ が小さいと GPU では 1 つの `vmap` より並列度が下がる。
+    - **テスト**（`tests/test_m4_scoring.py`）: 40 パターン（極端なものと全欠測を含む）の 2PL で、1 つの `vmap` の WLE と、
+      7 パターンずつ（余りあり）の塊になる予算での WLE の推定値と SE が（$10^{-12}$ まで）一致する。
+    - **ピークの測り方**（手元の PC ではなく計算機で）: `validation/simulation/wle_memory.py --method {EAP,MAP,ML,WLE}
+      --n-obs 30000` は段階反応 40 項目を模擬し、潜在分布だけを推定し、1 プロセスに 1 つの方法で採点して、採点前後の最大
+      常駐メモリと時間を表示する。`develop` とこのブランチで走らせ、WLE を ML / MAP と比べる。
+
+
 ## 16. 実装上の決定（M5）
 1. **項目をまたぐ等値制約（`Model.equal_across_items`、`free_id` の共有）**:
    `Model.equal_across_items(*, items, params)` は、選んだ項目（2 つ以上）の `params` の各パラメタを各群の中で等値にする。
@@ -3779,8 +3808,9 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 
 1. **問題。** EM、DIF の再推定、モデルに基づく平行分析の反復は数分かかることがあり、終わるまで何も表示されなかった。
    EM は全体が `lax.while_loop` の中で走る（§4.6）ので、Python のループから反復を報告できない。
-2. **決定: キーワード引数 `progress: bool = False`** を `fit()`、`dif()`、`dif_screen()`、
-   `model_parallel_analysis()`、`dimensionality()`、`m2()`、`item_fit()`、`person_fit()`、`bootstrap()`、`jsi()`、`screen_common_items()` に足す。`BAEM` のフィールドにはしない。表示だけを変えて推定値は変えず、
+2. **決定: キーワード引数 `progress: bool`** を `fit()`、`dif()`、`dif_screen()`、
+   `model_parallel_analysis()`、`dimensionality()`、`m2()`、`item_fit()`、`person_fit()`、`bootstrap()`、`jsi()`、`screen_common_items()`、
+   `FitResult.score()`、実験的な Gibbs サンプラー（7 項）に足す。既定は `False` だったが、8 項で `True` にした。`BAEM` のフィールドにはしない。表示だけを変えて推定値は変えず、
    `BAEM` は結果と JSON に保存されるため。出力先は `sys.stderr`（書き込むたびに参照するので、pytest の `capsys` や
    Jupyter のストリーム捕捉でも見える）。処理ごとに 1 行の状態表示を `\r` で上書きし、最後に要約行で終える。
    更新は 0.1 秒に 1 回に間引き、最後の状態は必ず書く。依存は増やさない（tqdm は使わない）。
@@ -3804,8 +3834,37 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
    `statistic` の評価）と反復の数、`jsi()` は除く項目、`screen_common_items()` は除外の段階と残った項目数を表示する。
    `bootstrap()` は表示行の中で本体 `_bootstrap_impl` を呼ぶので、出す警告のスタックレベルが 1 つ深くなる。`_m2.m2_statistic` は表示行を受け取る（`None` なら何も表示しない）。
 6. **テスト。** `tests/test_progress.py`: 進捗の有無で推定値が同じこと、状態行と要約行が出ること（通常の EM、SQUAREM、
-   EH の SQUAREM、DIF、平行分析）、表示器なしのコールバックが何もしないこと。
-7. **詳細な報告。** `verbose=`（§50）は反復ごとの行に同じコールバックを使い、記録は状態行を画面から外して書く
+   EH の SQUAREM、DIF、平行分析、得点の推定、Gibbs）、表示器なしのコールバックが何もしないこと、`progress` を持つ公開関数の既定が
+   すべて `True` であること、環境変数で止まること、端末でなければ要約行だけを書くこと（8 項）。このモジュールは conftest の
+   `FLEXPYIRT_PROGRESS=0` を戻し、pytest の捕捉を端末として扱う。
+7. **得点の推定と Gibbs サンプリング。** `FitResult.score()` には数えるループがない。各方法は異なる反応パターン全体への 1 回の
+   コンパイル済み呼び出しで（§8、§15.52）、表示のためだけに Python のバッチに分けると、コンパイルとメモリの使い方が変わる。
+   そこで 5 項と同じく行には段階を表示する。回答の符号化、続いて `"<method> on P response patterns (N respondents)"`
+   （適応的な節点では `"with adaptive nodes"`、§41.11）、最後に要約 `N respondents`。計算の後半は
+   `FitResult._score_compute(..., line)` に移した。`score()` を内部で呼ぶもの（`person_fit()`、それを通じた `item_fit()`、
+   `curves`、`classification`、`information`、`dif`）は `progress=False` を渡すので、同時に 1 つの処理だけが行を使う。
+   Gibbs サンプラー（§43）はすべてのチェーンを `lax.scan` の `vmap` の 1 つの `jit` として走らせる。4 つの実行関数
+   （`_gibbs`、`_gibbs_hierarchical`、`_gibbs_hmc`、`_gibbs_joint_hmc`）は静的引数 `on_sweep`（既定 `None`）を取り、
+   ウォームアップと抽出の scan を `_gibbs.scan_reporting` で回す。`None` なら `lax.scan` そのものなので、`progress=False` は
+   同じプログラムをトレースする。そうでなければ scan はカウンタも回し、各段階で約 100 回（と最後の 1 回）、`lax.cond` の中で
+   `jax.debug.callback(on_sweep, phase, done)` を呼ぶ。カウンタはチェーンに依存しないので、`vmap` の下でも条件は `cond` のままで、
+   コールバックはすべてのチェーンについて 1 回だけ呼ばれる（`debug_callback` のバッチ規則が展開するのはバッチ化された引数だけ）。
+   HMC のウォームアップの 2 つの scan（§43.5、§43.23）はオフセット付きで 1 つの段階として報告する。EM と同じく `on_sweep` は
+   モジュール直下の `_progress.gibbs_sweep` で、`gibbs.py` の `_sampling_line` が登録した表示器に転送する。行には
+   `warm-up k/W sweeps`、続いて `draws k/D (thin t)` とチェーン数を、要約には
+   `C x (W warm-up + D*t sweeps), D draws kept per chain` を表示する。抽出は進捗の有無でビット単位で同じ（テスト済み）。
+8. **既定で表示する。** 長い実行がふつうで、mirt の `verbose` も既定は `TRUE` なので、`progress` の既定はすべて `True` にする。
+   うるさくならないように 2 つの規則を置く。
+   - **端末でなければ要約だけ。** `ProgressLine` は、作成時に `sys.stderr` が端末（`isatty()`）か Jupyter のストリーム
+     （`ipykernel`）なら *live* である。live でない行（ログファイル、CI のジョブ、pytest の捕捉）は状態の更新を捨て、
+     `close()` の要約だけを `\r` なしで書く。処理ごとに 1 行である。このとき `fit()` と Gibbs サンプラーはホストコールバックなしで
+     コンパイルする（`on_iteration` / `on_sweep` は `None` のまま）ので、バッチ処理に負担はない。
+   - **全体を止めるスイッチ。** 環境変数 `FLEXPYIRT_PROGRESS` を `0`、`false`、`no`、`off` にすると、`progress=True` を含めて
+     すべての表示が止まる（`_progress.active()`。`TQDM_DISABLE` と同様）。テストは `conftest.py` でこれを設定する。
+     呼び出しごとの `progress=False` は環境変数がなくても効く。
+   ライブラリの中で `progress` を持つ公開関数を呼ぶときは値を明示する（内側の推定は `progress=False`）ので、既定値から
+   2 本目の行が出ることはない。非公開のヘルパー（`_run_em`、`_finish`、`fit_mhrm`、`fit_somala`、`dif_tests`）の既定は `False` のまま。
+9. **詳細な報告。** `verbose=`（§50）は反復ごとの行に同じコールバックを使い、記録は状態行を画面から外して書く
    （`_progress.suspended()`）。
 
 ## 34. 潜在回帰（#179）
@@ -7920,10 +7979,10 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
    外側の呼び出しの報告も止める。`bootstrap()` や `dif()` などの内側の推定は何も報告しない）。内側のコードは報告のために
    デバイス配列を変換する前に `_verbose.enabled(level)` を確かめるので、`verbose=0` で増えるのは段階ごと（または Python の
    ループの反復ごと）の ContextVar の参照 1 回だけで、デバイスとの同期は起きない。EM は `lax.while_loop` の中で走り、反復ごとの
-   報告は §33 の静的な `on_iteration` コールバックを使う。これは `progress=True` か `verbose=2` のときだけコンパイルされる。
-   したがって水準 0 と 1 は同じコンパイル済みプログラムを走らせる（水準 1 は各 EM 実行を、戻った後に `EMResult` と履歴から
-   報告する）。`verbose=2` と `progress=True` は同じプログラムになる（コールバックは同じモジュール直下の関数）ので、両方を
-   有効にしてもコンパイルは 1 回。MH-RM、SOMALA、ブートストラップ、回転はもともと Python でループし、報告する値を
+   報告は §33 の静的な `on_iteration` コールバックを使う。これは live な進捗の行（§33.8: 端末か Jupyter）があるときか
+   `verbose=2` のときだけコンパイルされる。したがって水準 0 と 1 はコンパイルされるプログラムを変えない（水準 1 は各 EM 実行を、
+   戻った後に `EMResult` と履歴から報告する）。`verbose=2` と live な進捗の行は同じプログラムになる（コールバックは同じ
+   モジュール直下の関数）ので、両方あってもコンパイルは 1 回。端末でなければ、`verbose=2` だけがコールバックを足す。MH-RM、SOMALA、ブートストラップ、回転はもともと Python でループし、報告する値を
    （`FitResult.history` のために）ホストの float として持っている。回転の初期値ごとの反復数とブートストラップの複製ごとの値は
    水準 2 のときだけ読む。
 5. **EM コールバックのスレッド。** XLA はホストコールバックを別のスレッドで実行し、そこからは `ContextVar` が見えない。そこで

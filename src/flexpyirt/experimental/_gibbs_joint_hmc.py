@@ -377,6 +377,7 @@ def _warmup(
     n_warmup: int,
     moves: Moves,
     settings: JointHMCSettings,
+    on_sweep: _gibbs.OnSweep = None,
 ) -> tuple[State, JointTuning]:
     """Adapt the step size and metric (DESIGN.md §43.23); returns the last state and the tuning.
 
@@ -413,8 +414,13 @@ def _warmup(
         moments = _moments_update(moments, state.theta, _items_to_x(state), use)
         return (state, da, moments), None
 
-    (state, da, moments), _ = jax.lax.scan(
-        local_step, (init, da0, moments0), (keys[:slow_end], jnp.arange(slow_end))
+    (state, da, moments), _ = _gibbs.scan_reporting(
+        local_step,
+        (init, da0, moments0),
+        (keys[:slow_end], jnp.arange(slow_end)),
+        on_sweep=on_sweep,
+        phase=0,
+        total=n_warmup,
     )
     person_sd, item_chol = _regularized_metric(moments)
     da = _dual_average_start(jnp.exp(da.log_step_bar))
@@ -427,7 +433,15 @@ def _warmup(
         state, _, accept_prob = sweep(k, state, data, prior, moves, tuning, settings)
         return (state, _dual_average_update(da, accept_prob, settings)), None
 
-    (state, da), _ = jax.lax.scan(fixed_step, (state, da), keys[slow_end:])
+    (state, da), _ = _gibbs.scan_reporting(
+        fixed_step,
+        (state, da),
+        keys[slow_end:],
+        on_sweep=on_sweep,
+        phase=0,
+        offset=slow_end,
+        total=n_warmup,
+    )
     return state, JointTuning(jnp.exp(da.log_step_bar), person_sd, item_chol)
 
 
@@ -443,11 +457,19 @@ def _run_one_chain(
     moves: Moves,
     settings: JointHMCSettings,
     store_theta: bool,
+    on_sweep: _gibbs.OnSweep = None,
 ) -> tuple[ChainOutput, JointTuning]:
     # The draw phase mirrors _gibbs._run_one_chain with the HMC sweep and the frozen tuning.
     key_warmup, key_draws = jax.random.split(key)
     state, tuning = _warmup(
-        key_warmup, init, data, prior, n_warmup=n_warmup, moves=moves, settings=settings
+        key_warmup,
+        init,
+        data,
+        prior,
+        n_warmup=n_warmup,
+        moves=moves,
+        settings=settings,
+        on_sweep=on_sweep,
     )
     n_persons = init.theta.shape[0]
     zeros = jnp.zeros(n_persons, dtype=init.theta.dtype)
@@ -481,8 +503,8 @@ def _run_one_chain(
         zeros,
         jnp.zeros((), dtype=zeros.dtype),
     )
-    (_, accepted_total, mean, m2, _), (a, d, theta, g) = jax.lax.scan(
-        draw_step, carry0, jax.random.split(key_draws, n_draws)
+    (_, accepted_total, mean, m2, _), (a, d, theta, g) = _gibbs.scan_reporting(
+        draw_step, carry0, jax.random.split(key_draws, n_draws), on_sweep=on_sweep, phase=1
     )
     out = ChainOutput(
         a=a,
@@ -498,7 +520,7 @@ def _run_one_chain(
 
 @partial(
     jax.jit,
-    static_argnames=("n_warmup", "n_draws", "thin", "moves", "settings", "store_theta"),
+    static_argnames=("n_warmup", "n_draws", "thin", "moves", "settings", "store_theta", "on_sweep"),
 )
 def run_chains(
     keys: Array,
@@ -512,6 +534,7 @@ def run_chains(
     moves: Moves,
     settings: JointHMCSettings,
     store_theta: bool,
+    on_sweep: _gibbs.OnSweep = None,
 ) -> tuple[ChainOutput, JointTuning]:
     """Run independent chains with the joint HMC step, ``vmap``-ped over chains.
 
@@ -525,6 +548,7 @@ def run_chains(
         moves=moves,
         settings=settings,
         store_theta=store_theta,
+        on_sweep=on_sweep,
     )
     out: tuple[ChainOutput, JointTuning] = jax.vmap(run, in_axes=(0, 0, None, None))(
         keys, inits, data, prior

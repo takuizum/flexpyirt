@@ -50,10 +50,56 @@ __all__ = [
     "Prior",
     "State",
     "run_chains",
+    "scan_reporting",
     "std_normal_above",
     "std_normal_between",
     "sweep",
 ]
+
+OnSweep = Callable[[Array, Array], None] | None
+"""Host callback ``(phase, done)`` for progress (``_progress.gibbs_sweep``) or ``None``."""
+
+_TICKS = 100
+"""A scan reports to ``on_sweep`` about this many times (DESIGN.md §33.7)."""
+
+
+def scan_reporting[C, X, Y](
+    step: Callable[[C, X], tuple[C, Y]],
+    carry: C,
+    xs: X,
+    *,
+    on_sweep: OnSweep,
+    phase: int,
+    offset: int = 0,
+    total: int | None = None,
+) -> tuple[C, Y]:
+    """``jax.lax.scan(step, carry, xs)`` that also reports progress to ``on_sweep``.
+
+    With ``on_sweep=None`` this is exactly ``lax.scan``. Otherwise the scan also runs over a
+    counter and calls ``jax.debug.callback(on_sweep, phase, offset + i + 1)`` about
+    ``_TICKS`` times (and after the last step) inside a ``lax.cond``. The counter does not
+    depend on the chain, so under ``vmap`` the callback runs once per tick for all chains, and the
+    sampled values are those of the plain scan. ``total`` (default: the scan length) sets the
+    tick spacing when one phase is split over several scans.
+    """
+    if on_sweep is None:
+        return jax.lax.scan(step, carry, xs)
+    n = int(jax.tree_util.tree_leaves(xs)[0].shape[0])
+    every = max(1, (n if total is None else total) // _TICKS)
+    last = offset + n
+
+    def counted(c: C, x: tuple[X, Array]) -> tuple[C, Y]:
+        inner, i = x
+        done = offset + i + 1
+        jax.lax.cond(
+            (done % every == 0) | (done == last),
+            lambda: jax.debug.callback(on_sweep, phase, done),
+            lambda: None,
+        )
+        return step(c, inner)
+
+    return jax.lax.scan(counted, carry, (xs, jnp.arange(n)))
+
 
 _TAIL_LIMIT = 37.0
 """Truncation points beyond this are clipped (DESIGN.md §43.4)."""
@@ -2950,13 +2996,16 @@ def _run_one_chain(
     thin: int,
     moves: Moves,
     store_theta: bool,
+    on_sweep: OnSweep = None,
 ) -> ChainOutput:
     key_warmup, key_draws = jax.random.split(key)
 
     def warmup_step(state: State, k: Array) -> tuple[State, None]:
         return sweep(k, state, data, prior, moves)[0], None
 
-    state, _ = jax.lax.scan(warmup_step, init, jax.random.split(key_warmup, n_warmup))
+    state, _ = scan_reporting(
+        warmup_step, init, jax.random.split(key_warmup, n_warmup), on_sweep=on_sweep, phase=0
+    )
     zeros = jnp.zeros(init.theta.shape, dtype=init.theta.dtype)
     n_rates = jax.eval_shape(lambda: sweep(key_draws, init, data, prior, moves)[1]).shape
 
@@ -3005,7 +3054,9 @@ def _run_one_chain(
         jnp.zeros((), dtype=zeros.dtype),
     )
     (_, accepted_total, mean, m2, _), (a, d, theta, group_mean, group_sd, g, correlation) = (
-        jax.lax.scan(draw_step, carry0, jax.random.split(key_draws, n_draws))
+        scan_reporting(
+            draw_step, carry0, jax.random.split(key_draws, n_draws), on_sweep=on_sweep, phase=1
+        )
     )
     return ChainOutput(
         a=a,
@@ -3021,7 +3072,10 @@ def _run_one_chain(
     )
 
 
-@partial(jax.jit, static_argnames=("n_warmup", "n_draws", "thin", "moves", "store_theta"))
+@partial(
+    jax.jit,
+    static_argnames=("n_warmup", "n_draws", "thin", "moves", "store_theta", "on_sweep"),
+)
 def run_chains(
     keys: Array,
     inits: State,
@@ -3033,8 +3087,13 @@ def run_chains(
     thin: int,
     moves: Moves,
     store_theta: bool,
+    on_sweep: OnSweep = None,
 ) -> ChainOutput:
-    """Run independent chains, ``vmap``-ped over ``keys`` and the leading axis of ``inits``."""
+    """Run independent chains, ``vmap``-ped over ``keys`` and the leading axis of ``inits``.
+
+    ``on_sweep`` is ``None`` or the module-level ``_progress.gibbs_sweep`` (static: a per-call
+    closure would be baked into the jit cache; DESIGN.md §33.3).
+    """
     run = partial(
         _run_one_chain,
         n_warmup=n_warmup,
@@ -3042,5 +3101,6 @@ def run_chains(
         thin=thin,
         moves=moves,
         store_theta=store_theta,
+        on_sweep=on_sweep,
     )
     return jax.vmap(run, in_axes=(0, 0, None, None))(keys, inits, data, prior)

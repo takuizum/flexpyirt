@@ -99,7 +99,7 @@ def fit(
     n_starts: int = 1,
     start_scale: float = 0.5,
     key: jax.Array | None = None,
-    progress: bool = False,
+    progress: bool = True,
     verbose: bool | int = False,
 ) -> FitResult:
     r"""Estimate an IRT model by MMLE or MAP with Bock–Aitkin EM.
@@ -199,7 +199,7 @@ def fit(
         JAX PRNG key (e.g. ``jax.random.key(0)``) for the start perturbations; required when
         ``n_starts > 1``, and for the sampler of ``method=MHRM()`` and ``method=SOMALA()``. The
         perturbations and the stochastic fits are deterministic given ``key``.
-    progress : bool, default False
+    progress : bool, default True
         If ``True``, show the EM iteration, log-likelihood and largest parameter change on
         ``sys.stderr`` while fitting (one line, rewritten in place), then a summary line, and a
         line while the standard errors are computed. The estimates are the same either way.
@@ -650,6 +650,7 @@ def _fit_tables(
                 method=method,
                 quadrature=quadrature,
                 se=se,
+                progress=False,
             )
             for t in tables
         ]
@@ -1004,31 +1005,32 @@ def _run_reported(
 ) -> _core.EMResult:
     """Call a jitted EM ``runner``; with ``progress``, show its iterations (DESIGN.md §33).
 
-    The per-iteration host callback is compiled in only with ``progress`` or verbose level 2;
-    verbose level 1 reports the run from its result (DESIGN.md §50).
+    The iterations are reported (and the host callback compiled in) only on a live line or at
+    verbose level 2; off a terminal only the summary is written (§33.8). Verbose level 1 reports
+    the run from its result (DESIGN.md §50).
     """
     log = _verbose.emitter(_verbose.DEBUG, f"{label} ")
     begin = time.perf_counter()
-    if not progress and log is None:
-        out: _core.EMResult = runner(problem, start, tol=tol, **options)
-    else:
-        with (
-            _progress.progress_line(label, enabled=progress) as line,
-            _progress.em_reporter(
+    with _progress.progress_line(label, enabled=progress) as line:
+        if not line.live and log is None:
+            out: _core.EMResult = runner(problem, start, tol=tol, **options)
+        else:
+            with _progress.em_reporter(
                 line,
                 max_iter=method.max_iter,
                 tol=tol,
                 squarem=method.squarem or method.anderson,
                 log=log,
-            ),
-        ):
-            line.update("starting (the first call with a new shape compiles)", force=True)
-            out = runner(problem, start, tol=tol, on_iteration=_progress.em_iteration, **options)
-            out.eta.block_until_ready()  # host callbacks run before the reporter is removed
-        line.close(
-            f"{'converged' if bool(out.converged) else 'did not converge'} after "
-            f"{int(out.n_iter)} iterations, log-lik {float(out.loglik):.4f}"
-        )
+            ):
+                line.update("starting (the first call with a new shape compiles)", force=True)
+                out = runner(
+                    problem, start, tol=tol, on_iteration=_progress.em_iteration, **options
+                )
+                out.eta.block_until_ready()  # host callbacks run before the reporter is removed
+    line.close(
+        f"{'converged' if bool(out.converged) else 'did not converge'} after "
+        f"{int(out.n_iter)} iterations, log-lik {float(out.loglik):.4f}"
+    )
     if _verbose.enabled(_verbose.INFO):
         n_iter = int(out.n_iter)
         last_change = float(out.change_history[n_iter - 1]) if n_iter > 0 else float("nan")

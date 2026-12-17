@@ -1,6 +1,7 @@
 """Test-session configuration.
 
-The test suite (not the library) enables 64-bit JAX globally, as a user would.
+The test suite (not the library) enables 64-bit JAX globally, as a user would, and turns progress
+output off with ``FLEXPYIRT_PROGRESS=0``.
 
 Scheduling (CONTRIBUTING.md, "Tests"):
 
@@ -32,6 +33,10 @@ import jax
 import pytest
 
 jax.config.update("jax_enable_x64", True)  # type: ignore[no-untyped-call]
+
+# Progress output is on by default (DESIGN.md §33.8); the suite turns it off so that test logs stay
+# quiet. tests/test_progress.py turns it back on for its own tests.
+os.environ["FLEXPYIRT_PROGRESS"] = "0"
 
 DURATIONS = Path(__file__).parent / "durations.json"
 DURATIONS_FAST = Path(__file__).parent / "durations-fast.json"

@@ -61,7 +61,9 @@ class _StderrHandler(logging.StreamHandler):  # type: ignore[type-arg]
     """Writes to the ``sys.stderr`` of the moment (so pytest's ``capsys`` and Jupyter see it)."""
 
     def emit(self, record: logging.LogRecord) -> None:
-        self.setStream(sys.stderr)
+        # Not setStream(): it flushes the previous stream, which may be closed by now (a
+        # finished capture).
+        self.stream = sys.stderr
         super().emit(record)
 
 
