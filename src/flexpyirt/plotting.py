@@ -91,7 +91,7 @@ def _groups_to_draw(res: FitResult, group: str | None, what: str) -> list[str | 
 def _new_axes(ax: Axes | None) -> Axes:
     if ax is not None:
         return ax
-    _, new = _pyplot().subplots()
+    _, new = _pyplot().subplots(layout="constrained")
     return new  # type: ignore[no-any-return]
 
 
@@ -180,7 +180,11 @@ def plot_item_curves(
         n_cols = min(_PANEL_COLUMNS, len(chosen))
         n_rows = math.ceil(len(chosen) / n_cols)
         figure, grid_axes = plt.subplots(
-            n_rows, n_cols, squeeze=False, figsize=(4.0 * n_cols, 3.2 * n_rows)
+            n_rows,
+            n_cols,
+            squeeze=False,
+            figsize=(4.0 * n_cols, 3.2 * n_rows),
+            layout="constrained",
         )
         axes = list(grid_axes.ravel())
         for unused in axes[len(chosen) :]:
@@ -398,7 +402,12 @@ def plot_wright_map(
         raise SpecificationError(f"n_bins must be a positive integer, got {n_bins!r}.")
     table = wright_map_table(res, data, group=group, item_names=item_names, method=method)
     figure, (left, right) = plt.subplots(
-        1, 2, sharey=True, figsize=(8.0, 5.0), gridspec_kw={"width_ratios": [1, 2]}
+        1,
+        2,
+        sharey=True,
+        figsize=(8.0, 5.0),
+        gridspec_kw={"width_ratios": [1, 2]},
+        layout="constrained",
     )
     persons, items = table.persons, table.items
     names = list(res._model.item_names)
