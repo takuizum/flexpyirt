@@ -427,8 +427,9 @@ def _global_newton_1d(
     the point with the highest value (the earlier grid search, so every maximum it found is
     still found). A result replaces the one from ``x0`` only when its value is higher by more
     than :data:`_START_GAIN`; the highest such result is returned. Non-finite values and
-    derivatives bracket nothing. The refinements run one after another (``lax.map``), so a
-    refinement that no pattern of a ``vmap`` batch needs stops after one iteration.
+    derivatives bracket nothing, and the cell holding the maximum found from ``x0`` is not
+    searched again. Only the searches a pattern needs run, one after another, so under ``vmap``
+    a batch runs as many as its pattern with the most (none for most patterns of most models).
     """
     from_x0 = _newton_1d(f, x0, lo, hi)
     f_x0 = f(from_x0)
@@ -446,27 +447,34 @@ def _global_newton_1d(
     score = jnp.where(bracket, jnp.maximum(values[:-1], values[1:]), -jnp.inf)
     n_brackets = min(_BRACKETS, int(score.shape[0]))
     top_score, cells = jax.lax.top_k(score, n_brackets)
-    used = jnp.isfinite(top_score)
-    # A cell that brackets nothing becomes the empty interval at the maximum found from x0,
-    # where _newton_1d stops at once.
-    cell_lo = jnp.where(used, grid[cells], from_x0)
-    cell_hi = jnp.where(used, grid[cells + 1], from_x0)
-    cell_x0 = jnp.where(used & left_higher[cells], cell_lo, cell_hi)
+    cell_lo = grid[cells]
+    cell_hi = grid[cells + 1]
+    # The cell holding the maximum found from x0 has been searched already.
+    used = jnp.isfinite(top_score) & ~((cell_lo <= from_x0) & (from_x0 <= cell_hi))
+    cell_x0 = jnp.where(left_higher[cells], cell_lo, cell_hi)
     best = jnp.argmax(values)
     higher = values[best] > f_x0 + _START_GAIN
-    starts = jnp.concatenate([jnp.where(higher, grid[best], from_x0)[None], cell_x0])
-    bounds_lo = jnp.concatenate([lo[None], cell_lo])
-    bounds_hi = jnp.concatenate([hi[None], cell_hi])
+    # Searches to run (the one from the best point, then the brackets), the used ones first.
+    wanted = jnp.concatenate([higher[None], used])
+    order = jnp.argsort(~wanted, stable=True)
+    starts = jnp.concatenate([grid[best][None], cell_x0])[order]
+    bounds_lo = jnp.concatenate([lo[None], cell_lo])[order]
+    bounds_hi = jnp.concatenate([hi[None], cell_hi])[order]
+    n_wanted = jnp.sum(wanted, dtype=jnp.int32)
 
-    def refine(start: tuple[Array, Array, Array]) -> tuple[Array, Array]:
-        x = _newton_1d(f, *start)
+    def cond(state: tuple[Array, Array, Array]) -> Array:
+        return state[0] < n_wanted
+
+    def body(state: tuple[Array, Array, Array]) -> tuple[Array, Array, Array]:
+        k, x_best, f_best = state
+        x = _newton_1d(f, starts[k], bounds_lo[k], bounds_hi[k])
         fx = f(x)
-        return x, jnp.where(jnp.isfinite(fx), fx, -jnp.inf)
+        better = jnp.isfinite(fx) & (fx > f_best)
+        return k + 1, jnp.where(better, x, x_best), jnp.where(better, fx, f_best)
 
-    found, f_found = jax.lax.map(refine, (starts, bounds_lo, bounds_hi))
-    top = jnp.argmax(f_found)
-    better = f_found[top] > f_x0 + _START_GAIN
-    return jnp.where(better, found[top], from_x0)
+    k0 = jnp.asarray(0, dtype=jnp.int32)
+    _, found, _ = jax.lax.while_loop(cond, body, (k0, from_x0, f_x0 + _START_GAIN))
+    return found
 
 
 def _mvn_mean_cov(params: Array, n_factors: int) -> tuple[Array, Array]:

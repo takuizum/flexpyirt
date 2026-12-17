@@ -94,7 +94,8 @@ def main() -> None:
             before = other[method]
             same_inf = (before == theta) | (np.isnan(before) & np.isnan(theta))
             both = np.isfinite(before) & np.isfinite(theta)
-            diff = np.where(both, np.abs(before - theta), np.where(same_inf, 0.0, np.inf))
+            with np.errstate(invalid="ignore"):  # inf - inf, outside the `both` entries
+                diff = np.where(both, np.abs(before - theta), np.where(same_inf, 0.0, np.inf))
             record["n_differ_1e-6"] = int((diff > 1e-6).sum())
             record["max_abs_diff_finite"] = float(np.max(np.where(both, diff, 0.0)))
         print(json.dumps(record), flush=True)
