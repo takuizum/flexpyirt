@@ -91,7 +91,7 @@ res.m2(data, group=group)
 | `SE = TRUE, SE.type = "Oakes"` | `se="oakes"`（既定値） |
 | `SE.type = "sandwich"` / `"crossprod"` | `se="sandwich"` / `se="crossprod"`。ほかに `se="hessian"` |
 | `SE = FALSE`（mirt の既定） | `se=None` |
-| `verbose = TRUE` | `progress=True` |
+| `verbose = TRUE` | `progress=True`（既定） |
 | `method = "MHRM"`（`SE.type = "MHRM"`） | `method=MHRM()` と `key=jax.random.key(0)`（`se="louis"`）。多次元モデルのみ |
 | `method = "QMCEM"` | `quadrature=Quadrature.qmc()`（節点が固定なので、結果は準モンテカルロ誤差の範囲で一致する）または `Quadrature.adaptive_qmc()` |
 

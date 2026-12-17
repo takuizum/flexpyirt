@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import inspect
+import warnings
+from collections.abc import Callable
 from functools import cache
 from typing import Literal
 
@@ -27,6 +30,13 @@ from flexpyirt import (
 from flexpyirt.errors import ConvergenceWarning, SpecificationError
 
 ITEMS = [f"i{k}" for k in range(6)]
+
+
+@pytest.fixture(autouse=True)
+def _live_progress(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Undo conftest's ``FLEXPYIRT_PROGRESS=0`` and treat pytest's capture as a terminal."""
+    monkeypatch.delenv(_progress.ENV_VAR, raising=False)
+    monkeypatch.setattr(_progress, "_interactive", lambda stream: True)
 
 
 @cache
@@ -55,7 +65,7 @@ def test_fit_progress_same_estimates(
 ) -> None:
     df, _ = _data()
     spec = Model.uniform(TwoPL(), items=ITEMS)
-    quiet = fit(spec, df, method=method)
+    quiet = fit(spec, df, method=method, progress=False)
     assert capsys.readouterr().err == ""
     loud = fit(spec, df, method=method, progress=True)
     err = capsys.readouterr().err
@@ -83,7 +93,7 @@ def test_fit_progress_warmup_and_starts(capsys: pytest.CaptureFixture[str]) -> N
     )
     assert lines[1].startswith(f"EM: converged after {res.n_iter} iterations")
 
-    quiet = fit(spec, df, se=None, n_starts=3, key=jax.random.key(0))
+    quiet = fit(spec, df, se=None, n_starts=3, key=jax.random.key(0), progress=False)
     capsys.readouterr()
     loud = fit(spec, df, se=None, n_starts=3, key=jax.random.key(0), progress=True)
     err = capsys.readouterr().err
@@ -149,8 +159,8 @@ def test_progress_line_ends_on_error(capsys: pytest.CaptureFixture[str]) -> None
 def test_dif_progress(capsys: pytest.CaptureFixture[str]) -> None:
     df, grp = _data()
     spec = Model.uniform(TwoPL(), items=ITEMS).with_groups(r=Normal.standard(), f=Normal.free())
-    res = fit(spec.equal_across_groups(items=ITEMS[:4]), df, group=grp, se=None)
-    quiet = res.dif(df, group=grp, items=["i4", "i5"])
+    res = fit(spec.equal_across_groups(items=ITEMS[:4]), df, group=grp, se=None, progress=False)
+    quiet = res.dif(df, group=grp, items=["i4", "i5"], progress=False)
     loud = res.dif(df, group=grp, items=["i4", "i5"], progress=True)
     err = capsys.readouterr().err
     pd.testing.assert_frame_equal(loud, quiet)
@@ -168,9 +178,9 @@ def test_dif_progress(capsys: pytest.CaptureFixture[str]) -> None:
 @pytest.mark.slow
 def test_parallel_analysis_progress(capsys: pytest.CaptureFixture[str]) -> None:
     df, _ = _data()
-    res = fit(Model.uniform(TwoPL(), items=ITEMS), df, se=None)
+    res = fit(Model.uniform(TwoPL(), items=ITEMS), df, se=None, progress=False)
     key = jax.random.key(3)
-    quiet = model_parallel_analysis(res, df, key=key, n_replications=5)
+    quiet = model_parallel_analysis(res, df, key=key, n_replications=5, progress=False)
     loud = model_parallel_analysis(res, df, key=key, n_replications=5, progress=True)
     err = capsys.readouterr().err
     np.testing.assert_array_equal(loud.replications, quiet.replications)
@@ -186,8 +196,8 @@ def test_parallel_analysis_progress(capsys: pytest.CaptureFixture[str]) -> None:
 @pytest.mark.slow
 def test_m2_progress(capsys: pytest.CaptureFixture[str]) -> None:
     df, _ = _data()
-    res = fit(Model.uniform(TwoPL(), items=ITEMS), df, se=None)
-    quiet = res.m2(df)
+    res = fit(Model.uniform(TwoPL(), items=ITEMS), df, se=None, progress=False)
+    quiet = res.m2(df, progress=False)
     capsys.readouterr()
     loud = res.m2(df, progress=True)
     err = capsys.readouterr().err
@@ -201,9 +211,9 @@ def test_m2_progress(capsys: pytest.CaptureFixture[str]) -> None:
 @pytest.mark.slow
 def test_item_fit_progress(capsys: pytest.CaptureFixture[str]) -> None:
     df, _ = _data()
-    res = fit(Model.uniform(TwoPL(), items=ITEMS), df, se=None)
+    res = fit(Model.uniform(TwoPL(), items=ITEMS), df, se=None, progress=False)
     stats: tuple[Literal["s_x2", "infit", "outfit"], ...] = ("s_x2", "infit", "outfit")
-    quiet = res.item_fit(df, statistics=stats)
+    quiet = res.item_fit(df, statistics=stats, progress=False)
     capsys.readouterr()
     loud = res.item_fit(df, statistics=stats, progress=True)
     err = capsys.readouterr().err
@@ -218,8 +228,8 @@ def test_item_fit_progress(capsys: pytest.CaptureFixture[str]) -> None:
 @pytest.mark.slow
 def test_person_fit_progress(capsys: pytest.CaptureFixture[str]) -> None:
     df, _ = _data()
-    res = fit(Model.uniform(TwoPL(), items=ITEMS), df, se=None)
-    quiet = res.person_fit(df)
+    res = fit(Model.uniform(TwoPL(), items=ITEMS), df, se=None, progress=False)
+    quiet = res.person_fit(df, progress=False)
     capsys.readouterr()
     loud = res.person_fit(df, progress=True)
     err = capsys.readouterr().err
@@ -234,10 +244,10 @@ def test_person_fit_progress(capsys: pytest.CaptureFixture[str]) -> None:
 @pytest.mark.slow
 def test_bootstrap_progress(capsys: pytest.CaptureFixture[str]) -> None:
     df, _ = _data()
-    res = fit(Model.uniform(TwoPL(), items=ITEMS), df, se=None)
+    res = fit(Model.uniform(TwoPL(), items=ITEMS), df, se=None, progress=False)
     key = jax.random.key(5)
     for kind in ("parametric", "nonparametric"):
-        quiet = res.bootstrap(df, n_replicates=4, key=key, kind=kind)
+        quiet = res.bootstrap(df, n_replicates=4, key=key, kind=kind, progress=False)
         capsys.readouterr()
         loud = res.bootstrap(df, n_replicates=4, key=key, kind=kind, progress=True)
         err = capsys.readouterr().err
@@ -251,8 +261,8 @@ def test_bootstrap_progress(capsys: pytest.CaptureFixture[str]) -> None:
 @pytest.mark.slow
 def test_jsi_progress(capsys: pytest.CaptureFixture[str]) -> None:
     df, _ = _data()
-    res = fit(Model.uniform(TwoPL(), items=ITEMS), df, se=None)
-    quiet = res.jsi(df)
+    res = fit(Model.uniform(TwoPL(), items=ITEMS), df, se=None, progress=False)
+    quiet = res.jsi(df, progress=False)
     capsys.readouterr()
     loud = res.jsi(df, progress=True)
     err = capsys.readouterr().err
@@ -267,9 +277,9 @@ def test_jsi_progress(capsys: pytest.CaptureFixture[str]) -> None:
 def test_screen_common_items_progress(capsys: pytest.CaptureFixture[str]) -> None:
     df, _ = _data()
     spec = Model.uniform(TwoPL(), items=ITEMS)
-    source = fit(spec, df.iloc[:400], se=None)
-    target = fit(spec, df.iloc[400:], se=None)
-    quiet = screen_common_items(source, target)
+    source = fit(spec, df.iloc[:400], se=None, progress=False)
+    target = fit(spec, df.iloc[400:], se=None, progress=False)
+    quiet = screen_common_items(source, target, progress=False)
     capsys.readouterr()
     loud = screen_common_items(source, target, progress=True)
     err = capsys.readouterr().err
@@ -280,3 +290,106 @@ def test_screen_common_items_progress(capsys: pytest.CaptureFixture[str]) -> Non
     assert "items removed" in _lines(err)[-1]
     with pytest.raises(SpecificationError, match="progress must be a bool"):
         screen_common_items(source, target, progress=0)  # type: ignore[arg-type]
+
+
+def _public_with_progress() -> list[tuple[str, Callable[..., object]]]:
+    import flexpyirt
+    from flexpyirt import experimental
+    from flexpyirt.result import FitResult
+
+    found = []
+    for owner, names in (
+        (flexpyirt, flexpyirt.__all__),
+        (experimental, experimental.__all__),
+        (FitResult, [n for n in vars(FitResult) if not n.startswith("_")]),
+    ):
+        for name in names:
+            obj = getattr(owner, name)
+            if callable(obj) and not inspect.isclass(obj):
+                try:
+                    params = inspect.signature(obj).parameters
+                except (TypeError, ValueError):
+                    continue
+                if "progress" in params:
+                    found.append((name, obj))
+    return found
+
+
+def test_progress_is_on_by_default() -> None:
+    found = _public_with_progress()
+    names = {name for name, _ in found}
+    assert {"fit", "score", "dimensionality", "gibbs_probit_2pl", "m2", "bootstrap"} <= names
+    for name, obj in found:
+        param = inspect.signature(obj).parameters["progress"]
+        assert param.default is True, name
+        assert param.kind is inspect.Parameter.KEYWORD_ONLY, name
+
+
+def test_environment_variable_turns_progress_off(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for value in ("0", "false", "Off", " no "):
+        monkeypatch.setenv(_progress.ENV_VAR, value)
+        assert not _progress.active(True)
+        line = _progress.ProgressLine("Task")
+        assert not line.enabled and not line.live
+        line.update("a", force=True)
+        line.close("ok")
+    assert capsys.readouterr().err == ""
+    monkeypatch.setenv(_progress.ENV_VAR, "1")
+    assert _progress.active(True)
+    assert not _progress.active(False)
+
+
+def test_progress_off_a_terminal_writes_the_summary_only(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.undo()  # the real _interactive: pytest's capture is not a terminal
+    monkeypatch.delenv(_progress.ENV_VAR, raising=False)
+    line = _progress.ProgressLine("Task")
+    assert line.enabled and not line.live
+    line.update("a", force=True)
+    line.flush()
+    assert capsys.readouterr().err == ""
+    line.close("ok")
+    err = capsys.readouterr().err
+    assert err.startswith("Task: ok (") and err.endswith(" s)\n") and "\r" not in err
+
+
+def test_score_progress(capsys: pytest.CaptureFixture[str]) -> None:
+    df, _ = _data()
+    res = fit(Model.uniform(TwoPL(), items=ITEMS), df.iloc[:200], se=None, progress=False)
+    for method in ("EAP", "WLE"):
+        quiet = res.score(df.iloc[:50], method=method, progress=False)
+        assert capsys.readouterr().err == ""
+        loud = res.score(df.iloc[:50], method=method)
+        err = capsys.readouterr().err
+        pd.testing.assert_frame_equal(loud, quiet)
+        assert f"Scoring ({method}): coding the responses" in err
+        assert _lines(err)[-1].startswith(f"Scoring ({method}): 50 respondents (")
+    with pytest.raises(SpecificationError, match="progress must be a bool"):
+        res.score(df, progress=1)  # type: ignore[arg-type]
+
+
+@pytest.mark.slow
+def test_gibbs_progress(capsys: pytest.CaptureFixture[str]) -> None:
+    from flexpyirt.experimental import gibbs_probit_2pl
+
+    df, _ = _data()
+    y = df.iloc[:60].to_numpy()
+    kwargs = {"key": jax.random.key(3), "n_chains": 2, "n_warmup": 30, "n_draws": 20, "thin": 2}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        quiet = gibbs_probit_2pl(y, progress=False, **kwargs)  # type: ignore[arg-type]
+        assert capsys.readouterr().err == ""
+        loud = gibbs_probit_2pl(y, **kwargs)  # type: ignore[arg-type]
+    err = capsys.readouterr().err
+    pd.testing.assert_frame_equal(loud.summary(), quiet.summary())
+    assert "gibbs: warm-up 30/30 sweeps  2 chains" in err
+    assert "gibbs: draws 20/20 (thin 2)  2 chains" in err
+    assert _lines(err)[-1].startswith("gibbs: 2 x (30 warm-up + 40 sweeps), 20 draws kept")
+
+
+def test_gibbs_sweep_without_reporter_is_noop(capsys: pytest.CaptureFixture[str]) -> None:
+    _progress.gibbs_sweep(0, 1)
+    assert capsys.readouterr().err == ""

@@ -13,7 +13,8 @@ The 2PL, graded and 3PL samplers also take a confirmatory pattern of several fac
 from __future__ import annotations
 
 import warnings
-from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -25,6 +26,7 @@ from numpy.typing import ArrayLike, NDArray
 from scipy.special import logit, ndtri
 
 from flexpyirt._precision import check_precision, full_precision
+from flexpyirt._progress import check_progress, gibbs_reporter, gibbs_sweep, progress_line
 from flexpyirt.errors import ConvergenceWarning, IdentificationError, SpecificationError
 from flexpyirt.experimental import (
     _arviz,
@@ -781,6 +783,7 @@ def gibbs_probit_2pl(
     rotation_options: Mapping[str, Any] | None = None,
     item_covariates: ArrayLike | pd.DataFrame | None = None,
     intercept: bool = True,
+    progress: bool = True,
 ) -> GibbsResult:
     r"""Draw from the posterior of a probit 2PL by data-augmentation Gibbs sampling.
 
@@ -873,6 +876,9 @@ def gibbs_probit_2pl(
         and one factor.
     intercept : bool
         With ``item_covariates=``, whether to prepend a column of ones named ``"(intercept)"``.
+    progress : bool, default True
+        Show the warm-up sweeps and the kept draws on ``sys.stderr``, one status line rewritten in
+        place and a summary line at the end (DESIGN.md §33.7). Reporting never changes the draws.
 
     Returns
     -------
@@ -930,6 +936,7 @@ def gibbs_probit_2pl(
             location_move=location_move,
             scale_move=scale_move,
             store_theta=store_theta,
+            progress=progress,
         )
     if not intercept:
         raise SpecificationError("intercept=False needs item_covariates")
@@ -946,6 +953,7 @@ def gibbs_probit_2pl(
         location_move=location_move,
         scale_move=scale_move,
         store_theta=store_theta,
+        progress=progress,
         group=group,
         reference_group=reference_group,
         factors=factors,
@@ -976,6 +984,7 @@ def gibbs_logistic_2pl(
     rotation_options: Mapping[str, Any] | None = None,
     item_covariates: ArrayLike | pd.DataFrame | None = None,
     intercept: bool = True,
+    progress: bool = True,
 ) -> GibbsResult:
     r"""Draw from the posterior of a logistic 2PL by Pólya–Gamma Gibbs sampling.
 
@@ -1065,6 +1074,9 @@ def gibbs_logistic_2pl(
         and one factor.
     intercept : bool
         With ``item_covariates=``, whether to prepend a column of ones named ``"(intercept)"``.
+    progress : bool, default True
+        Show the warm-up sweeps and the kept draws on ``sys.stderr``, one status line rewritten in
+        place and a summary line at the end (DESIGN.md §33.7). Reporting never changes the draws.
 
     Returns
     -------
@@ -1122,6 +1134,7 @@ def gibbs_logistic_2pl(
             location_move=location_move,
             scale_move=scale_move,
             store_theta=store_theta,
+            progress=progress,
         )
     if not intercept:
         raise SpecificationError("intercept=False needs item_covariates")
@@ -1138,6 +1151,7 @@ def gibbs_logistic_2pl(
         location_move=location_move,
         scale_move=scale_move,
         store_theta=store_theta,
+        progress=progress,
         group=group,
         reference_group=reference_group,
         factors=factors,
@@ -1162,6 +1176,7 @@ def gibbs_logistic_rasch(
     store_theta: bool = False,
     group: ArrayLike | pd.Series | None = None,
     reference_group: Hashable | None = None,
+    progress: bool = True,
 ) -> GibbsResult:
     r"""Draw from the posterior of a logistic Rasch model by Pólya–Gamma Gibbs sampling.
 
@@ -1222,6 +1237,9 @@ def gibbs_logistic_rasch(
         labels, two persons per focal group.
     reference_group : hashable, optional
         Label of the reference group; defaults to the first label in order of appearance.
+    progress : bool, default True
+        Show the warm-up sweeps and the kept draws on ``sys.stderr``, one status line rewritten in
+        place and a summary line at the end (DESIGN.md §33.7). Reporting never changes the draws.
 
     Returns
     -------
@@ -1263,6 +1281,7 @@ def gibbs_logistic_rasch(
         location_move=location_move,
         scale_move=scale_move,
         store_theta=store_theta,
+        progress=progress,
         group=group,
         reference_group=reference_group,
     )
@@ -1288,6 +1307,7 @@ def gibbs_probit_graded(
     correlated: bool = True,
     rotation: RotationMethod | Literal["none"] = "oblimin",
     rotation_options: Mapping[str, Any] | None = None,
+    progress: bool = True,
 ) -> GibbsResult:
     r"""Draw from the posterior of a probit graded response model by Gibbs sampling.
 
@@ -1369,6 +1389,9 @@ def gibbs_probit_graded(
     rotation_options : mapping, optional
         Keyword arguments of :func:`flexpyirt.rotate` (for example ``{"gamma": 0.5}`` or
         ``{"target": B}``).
+    progress : bool, default True
+        Show the warm-up sweeps and the kept draws on ``sys.stderr``, one status line rewritten in
+        place and a summary line at the end (DESIGN.md §33.7). Reporting never changes the draws.
 
     Returns
     -------
@@ -1415,6 +1438,7 @@ def gibbs_probit_graded(
         location_move=location_move,
         scale_move=scale_move,
         store_theta=store_theta,
+        progress=progress,
         group=group,
         reference_group=reference_group,
         factors=factors,
@@ -1442,6 +1466,7 @@ def gibbs_probit_3pl(
     reference_group: Hashable | None = None,
     factors: Mapping[str, Iterable[str] | Callable[[str], bool]] | None = None,
     correlated: bool = True,
+    progress: bool = True,
 ) -> GibbsResult:
     r"""Draw from the posterior of a probit 3PL by data-augmentation Gibbs sampling.
 
@@ -1518,6 +1543,9 @@ def gibbs_probit_3pl(
     correlated : bool
         With ``factors=``, whether the factor correlations are free (default) or fixed at 0
         (orthogonal factors), as ``Model.with_factors(correlated=)``.
+    progress : bool, default True
+        Show the warm-up sweeps and the kept draws on ``sys.stderr``, one status line rewritten in
+        place and a summary line at the end (DESIGN.md §33.7). Reporting never changes the draws.
 
     Returns
     -------
@@ -1573,6 +1601,7 @@ def gibbs_probit_3pl(
         location_move=location_move,
         scale_move=scale_move,
         store_theta=store_theta,
+        progress=progress,
         group=group,
         reference_group=reference_group,
         factors=factors,
@@ -1598,6 +1627,7 @@ def gibbs_logistic_3pl(
     reference_group: Hashable | None = None,
     factors: Mapping[str, Iterable[str] | Callable[[str], bool]] | None = None,
     correlated: bool = True,
+    progress: bool = True,
 ) -> GibbsResult:
     r"""Draw from the posterior of a logistic 3PL by Pólya–Gamma Gibbs sampling.
 
@@ -1671,6 +1701,9 @@ def gibbs_logistic_3pl(
     correlated : bool
         With ``factors=``, whether the factor correlations are free (default) or fixed at 0
         (orthogonal factors), as ``Model.with_factors(correlated=)``.
+    progress : bool, default True
+        Show the warm-up sweeps and the kept draws on ``sys.stderr``, one status line rewritten in
+        place and a summary line at the end (DESIGN.md §33.7). Reporting never changes the draws.
 
     Returns
     -------
@@ -1725,11 +1758,39 @@ def gibbs_logistic_3pl(
         location_move=location_move,
         scale_move=scale_move,
         store_theta=store_theta,
+        progress=progress,
         group=group,
         reference_group=reference_group,
         factors=factors,
         correlated=correlated,
     )
+
+
+@contextmanager
+def _sampling_line(
+    progress: bool, *, n_chains: int, n_warmup: int, n_draws: int, thin: int
+) -> Iterator[_gibbs.OnSweep]:
+    """Status line for one Gibbs run; yields the static ``on_sweep`` for ``run_chains``.
+
+    It yields ``None`` without progress, or off a terminal where only the summary is written, so
+    the traced program is then the one without reporting (DESIGN.md §33.7, §33.8).
+    """
+    with progress_line("gibbs", enabled=progress) as line:
+        if not line.enabled:
+            yield None
+            return
+        if line.live:
+            line.update(f"compiling  {n_chains} chain{'s' if n_chains > 1 else ''}", force=True)
+            with gibbs_reporter(
+                line, n_chains=n_chains, n_warmup=n_warmup, n_draws=n_draws, thin=thin
+            ):
+                yield gibbs_sweep
+        else:
+            yield None
+        line.close(
+            f"{n_chains} x ({n_warmup} warm-up + {n_draws * thin} sweeps), {n_draws} draws kept"
+            " per chain"
+        )
 
 
 @full_precision
@@ -1758,8 +1819,10 @@ def _run(
     correlated: bool = True,
     rotation: str = "oblimin",
     rotation_options: Mapping[str, Any] | None = None,
+    progress: bool = True,
 ) -> GibbsResult:
     check_precision()
+    check_progress(progress)
     for name, value in (("n_chains", n_chains), ("n_draws", n_draws), ("thin", thin)):
         if not isinstance(value, int) or value < 1:
             raise SpecificationError(f"{name} must be a positive integer; got {value!r}")
@@ -1938,60 +2001,66 @@ def _run(
         factors=slope_mask is not None,
         unconstrained_slopes=exploratory,
     )
-    hmc_settings: dict[str, object] = {}
-    if guessing and guessing_step == "hmc":
-        joint_settings = _gibbs_joint_hmc.JointHMCSettings()
-        out, joint_tuning = _gibbs_joint_hmc.run_chains(
-            jax.random.split(key_run, n_chains),
-            inits,
-            data,
-            prior,
-            n_warmup=n_warmup,
-            n_draws=n_draws,
-            thin=thin,
-            moves=moves,
-            settings=joint_settings,
-            store_theta=store_theta,
-        )
-        joint_step = np.asarray(joint_tuning.step_size)
-        hmc_settings = {
-            "hmc_step_size": joint_step,
-            "hmc_leapfrog_steps": np.asarray(
-                _gibbs_joint_hmc.mean_leapfrog_steps(joint_step, joint_settings)
-            ),
-        }
-    elif item_step == "hmc":
-        out, tuning = _gibbs_hmc.run_chains(
-            jax.random.split(key_run, n_chains),
-            inits,
-            data,
-            prior,
-            n_warmup=n_warmup,
-            n_draws=n_draws,
-            thin=thin,
-            moves=moves,
-            settings=_gibbs_hmc.HMCSettings(),
-            store_theta=store_theta,
-        )
-        step_size = np.asarray(tuning.step_size)
-        hmc_settings = {
-            "hmc_step_size": step_size,
-            "hmc_leapfrog_steps": np.asarray(
-                _gibbs_hmc.leapfrog_steps(step_size, _gibbs_hmc.HMCSettings())
-            ),
-        }
-    else:
-        out = _gibbs.run_chains(
-            jax.random.split(key_run, n_chains),
-            inits,
-            data,
-            prior,
-            n_warmup=n_warmup,
-            n_draws=n_draws,
-            thin=thin,
-            moves=moves,
-            store_theta=store_theta,
-        )
+    with _sampling_line(
+        progress, n_chains=n_chains, n_warmup=n_warmup, n_draws=n_draws, thin=thin
+    ) as on_sweep:
+        hmc_settings: dict[str, object] = {}
+        if guessing and guessing_step == "hmc":
+            joint_settings = _gibbs_joint_hmc.JointHMCSettings()
+            out, joint_tuning = _gibbs_joint_hmc.run_chains(
+                jax.random.split(key_run, n_chains),
+                inits,
+                data,
+                prior,
+                n_warmup=n_warmup,
+                n_draws=n_draws,
+                thin=thin,
+                moves=moves,
+                settings=joint_settings,
+                store_theta=store_theta,
+                on_sweep=on_sweep,
+            )
+            joint_step = np.asarray(joint_tuning.step_size)
+            hmc_settings = {
+                "hmc_step_size": joint_step,
+                "hmc_leapfrog_steps": np.asarray(
+                    _gibbs_joint_hmc.mean_leapfrog_steps(joint_step, joint_settings)
+                ),
+            }
+        elif item_step == "hmc":
+            out, tuning = _gibbs_hmc.run_chains(
+                jax.random.split(key_run, n_chains),
+                inits,
+                data,
+                prior,
+                n_warmup=n_warmup,
+                n_draws=n_draws,
+                thin=thin,
+                moves=moves,
+                settings=_gibbs_hmc.HMCSettings(),
+                store_theta=store_theta,
+                on_sweep=on_sweep,
+            )
+            step_size = np.asarray(tuning.step_size)
+            hmc_settings = {
+                "hmc_step_size": step_size,
+                "hmc_leapfrog_steps": np.asarray(
+                    _gibbs_hmc.leapfrog_steps(step_size, _gibbs_hmc.HMCSettings())
+                ),
+            }
+        else:
+            out = _gibbs.run_chains(
+                jax.random.split(key_run, n_chains),
+                inits,
+                data,
+                prior,
+                n_warmup=n_warmup,
+                n_draws=n_draws,
+                thin=thin,
+                moves=moves,
+                store_theta=store_theta,
+                on_sweep=on_sweep,
+            )
     chain_means = np.asarray(out.theta_mean)
     m2 = np.asarray(out.theta_m2)
     grand = chain_means.mean(axis=0)
@@ -2150,9 +2219,11 @@ def _run_hierarchical(
     location_move: bool,
     scale_move: bool,
     store_theta: bool,
+    progress: bool = True,
 ) -> GibbsResult:
     """2PL with the hierarchical item prior of DESIGN.md §49."""
     check_precision()
+    check_progress(progress)
     for name, value in (("n_chains", n_chains), ("n_draws", n_draws), ("thin", thin)):
         if not isinstance(value, int) or value < 1:
             raise SpecificationError(f"{name} must be a positive integer; got {value!r}")
@@ -2197,17 +2268,21 @@ def _run_hierarchical(
         covariance=jnp.asarray(covariance0),
     )
     moves = _gibbs_hierarchical.Moves(location=location_move, scale=scale_move, logistic=logistic)
-    out = _gibbs_hierarchical.run_chains(
-        jax.random.split(key_run, n_chains),
-        inits,
-        data,
-        prior,
-        n_warmup=n_warmup,
-        n_draws=n_draws,
-        thin=thin,
-        moves=moves,
-        store_theta=store_theta,
-    )
+    with _sampling_line(
+        progress, n_chains=n_chains, n_warmup=n_warmup, n_draws=n_draws, thin=thin
+    ) as on_sweep:
+        out = _gibbs_hierarchical.run_chains(
+            jax.random.split(key_run, n_chains),
+            inits,
+            data,
+            prior,
+            n_warmup=n_warmup,
+            n_draws=n_draws,
+            thin=thin,
+            moves=moves,
+            store_theta=store_theta,
+            on_sweep=on_sweep,
+        )
     chain_means = np.asarray(out.theta_mean)
     grand = chain_means.mean(axis=0)
     total = n_chains * n_draws
