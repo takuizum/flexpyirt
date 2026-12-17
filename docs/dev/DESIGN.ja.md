@@ -3808,8 +3808,9 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
 
 1. **問題。** EM、DIF の再推定、モデルに基づく平行分析の反復は数分かかることがあり、終わるまで何も表示されなかった。
    EM は全体が `lax.while_loop` の中で走る（§4.6）ので、Python のループから反復を報告できない。
-2. **決定: キーワード引数 `progress: bool = False`** を `fit()`、`dif()`、`dif_screen()`、
-   `model_parallel_analysis()`、`dimensionality()`、`m2()`、`item_fit()`、`person_fit()`、`bootstrap()`、`jsi()`、`screen_common_items()` に足す。`BAEM` のフィールドにはしない。表示だけを変えて推定値は変えず、
+2. **決定: キーワード引数 `progress: bool`** を `fit()`、`dif()`、`dif_screen()`、
+   `model_parallel_analysis()`、`dimensionality()`、`m2()`、`item_fit()`、`person_fit()`、`bootstrap()`、`jsi()`、`screen_common_items()`、
+   `FitResult.score()`、実験的な Gibbs サンプラー（7 項）に足す。既定は `False` だったが、8 項で `True` にした。`BAEM` のフィールドにはしない。表示だけを変えて推定値は変えず、
    `BAEM` は結果と JSON に保存されるため。出力先は `sys.stderr`（書き込むたびに参照するので、pytest の `capsys` や
    Jupyter のストリーム捕捉でも見える）。処理ごとに 1 行の状態表示を `\r` で上書きし、最後に要約行で終える。
    更新は 0.1 秒に 1 回に間引き、最後の状態は必ず書く。依存は増やさない（tqdm は使わない）。
@@ -3833,7 +3834,36 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
    `statistic` の評価）と反復の数、`jsi()` は除く項目、`screen_common_items()` は除外の段階と残った項目数を表示する。
    `bootstrap()` は表示行の中で本体 `_bootstrap_impl` を呼ぶので、出す警告のスタックレベルが 1 つ深くなる。`_m2.m2_statistic` は表示行を受け取る（`None` なら何も表示しない）。
 6. **テスト。** `tests/test_progress.py`: 進捗の有無で推定値が同じこと、状態行と要約行が出ること（通常の EM、SQUAREM、
-   EH の SQUAREM、DIF、平行分析）、表示器なしのコールバックが何もしないこと。
+   EH の SQUAREM、DIF、平行分析、得点の推定、Gibbs）、表示器なしのコールバックが何もしないこと、`progress` を持つ公開関数の既定が
+   すべて `True` であること、環境変数で止まること、端末でなければ要約行だけを書くこと（8 項）。このモジュールは conftest の
+   `FLEXPYIRT_PROGRESS=0` を戻し、pytest の捕捉を端末として扱う。
+7. **得点の推定と Gibbs サンプリング。** `FitResult.score()` には数えるループがない。各方法は異なる反応パターン全体への 1 回の
+   コンパイル済み呼び出しで（§8、§15.52）、表示のためだけに Python のバッチに分けると、コンパイルとメモリの使い方が変わる。
+   そこで 5 項と同じく行には段階を表示する。回答の符号化、続いて `"<method> on P response patterns (N respondents)"`
+   （適応的な節点では `"with adaptive nodes"`、§41.11）、最後に要約 `N respondents`。計算の後半は
+   `FitResult._score_compute(..., line)` に移した。`score()` を内部で呼ぶもの（`person_fit()`、それを通じた `item_fit()`、
+   `curves`、`classification`、`information`、`dif`）は `progress=False` を渡すので、同時に 1 つの処理だけが行を使う。
+   Gibbs サンプラー（§43）はすべてのチェーンを `lax.scan` の `vmap` の 1 つの `jit` として走らせる。4 つの実行関数
+   （`_gibbs`、`_gibbs_hierarchical`、`_gibbs_hmc`、`_gibbs_joint_hmc`）は静的引数 `on_sweep`（既定 `None`）を取り、
+   ウォームアップと抽出の scan を `_gibbs.scan_reporting` で回す。`None` なら `lax.scan` そのものなので、`progress=False` は
+   同じプログラムをトレースする。そうでなければ scan はカウンタも回し、各段階で約 100 回（と最後の 1 回）、`lax.cond` の中で
+   `jax.debug.callback(on_sweep, phase, done)` を呼ぶ。カウンタはチェーンに依存しないので、`vmap` の下でも条件は `cond` のままで、
+   コールバックはすべてのチェーンについて 1 回だけ呼ばれる（`debug_callback` のバッチ規則が展開するのはバッチ化された引数だけ）。
+   HMC のウォームアップの 2 つの scan（§43.5、§43.23）はオフセット付きで 1 つの段階として報告する。EM と同じく `on_sweep` は
+   モジュール直下の `_progress.gibbs_sweep` で、`gibbs.py` の `_sampling_line` が登録した表示器に転送する。行には
+   `warm-up k/W sweeps`、続いて `draws k/D (thin t)` とチェーン数を、要約には
+   `C x (W warm-up + D*t sweeps), D draws kept per chain` を表示する。抽出は進捗の有無でビット単位で同じ（テスト済み）。
+8. **既定で表示する。** 長い実行がふつうで、mirt の `verbose` も既定は `TRUE` なので、`progress` の既定はすべて `True` にする。
+   うるさくならないように 2 つの規則を置く。
+   - **端末でなければ要約だけ。** `ProgressLine` は、作成時に `sys.stderr` が端末（`isatty()`）か Jupyter のストリーム
+     （`ipykernel`）なら *live* である。live でない行（ログファイル、CI のジョブ、pytest の捕捉）は状態の更新を捨て、
+     `close()` の要約だけを `\r` なしで書く。処理ごとに 1 行である。このとき `fit()` と Gibbs サンプラーはホストコールバックなしで
+     コンパイルする（`on_iteration` / `on_sweep` は `None` のまま）ので、バッチ処理に負担はない。
+   - **全体を止めるスイッチ。** 環境変数 `FLEXPYIRT_PROGRESS` を `0`、`false`、`no`、`off` にすると、`progress=True` を含めて
+     すべての表示が止まる（`_progress.active()`。`TQDM_DISABLE` と同様）。テストは `conftest.py` でこれを設定する。
+     呼び出しごとの `progress=False` は環境変数がなくても効く。
+   ライブラリの中で `progress` を持つ公開関数を呼ぶときは値を明示する（内側の推定は `progress=False`）ので、既定値から
+   2 本目の行が出ることはない。非公開のヘルパー（`_run_em`、`_finish`、`fit_mhrm`、`fit_somala`、`dif_tests`）の既定は `False` のまま。
 
 ## 34. 潜在回帰（#179）
 

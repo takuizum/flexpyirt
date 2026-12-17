@@ -158,6 +158,7 @@ class _Screen:
                     method=self.method,
                     quadrature=self.quadrature,
                     se=se,
+                    progress=False,
                 )
             for w in caught:
                 if not issubclass(w.category, ConvergenceWarning):
@@ -247,7 +248,7 @@ def dif_screen(
     quadrature: Quadrature | None = None,
     se: SEMethod | None = None,
     item_names: list[str] | None = None,
-    progress: bool = False,
+    progress: bool = True,
 ) -> DIFScreenResult:
     r"""Screen every item of a multiple-group model for DIF, with anchor purification.
 
@@ -313,7 +314,7 @@ def dif_screen(
         Standard errors of the final fit (and of the Wald fits; ``"oakes"`` when ``None``).
     item_names : list of str, optional
         Column names when ``data`` is an array.
-    progress : bool, default False
+    progress : bool, default True
         If ``True``, show the round, the number of fits so far and the item being tested on
         ``sys.stderr``.
 
@@ -681,7 +682,9 @@ def dif_effect_sizes(
         y = coerce_responses(data, model, item_names=item_names)
         codes, _ = coerce_groups(group, model, y.shape[0], require_all=False)
         rmsd = _rmsd(res, y, codes, expected)
-        theta = res.score(data, group=group, item_names=item_names, method="EAP")["theta"]
+        theta = res.score(data, group=group, item_names=item_names, method="EAP", progress=False)[
+            "theta"
+        ]
         theta_np = np.asarray(theta, dtype=float)
 
     ref_index = 0

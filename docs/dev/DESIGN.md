@@ -5018,8 +5018,10 @@ two groups.
 1. **Problem.** EM, the DIF refits and the replications of model-based parallel analysis can run
    for minutes, and nothing was printed until they returned. EM runs entirely inside
    `lax.while_loop` (§4.6), so a Python loop cannot report its iterations.
-2. **Decision: a keyword `progress: bool = False`** on `fit()`, `dif()`, `dif_screen()`,
-   `model_parallel_analysis()`, `dimensionality()`, `m2()`, `item_fit()`, `person_fit()`, `bootstrap()`, `jsi()` and `screen_common_items()`. It is not a `BAEM` field: it changes
+2. **Decision: a keyword `progress: bool`** on `fit()`, `dif()`, `dif_screen()`,
+   `model_parallel_analysis()`, `dimensionality()`, `m2()`, `item_fit()`, `person_fit()`, `bootstrap()`, `jsi()`,
+   `screen_common_items()`, `FitResult.score()` and the experimental Gibbs samplers (item 7). It
+   defaulted to `False` until item 8 made it `True`. It is not a `BAEM` field: it changes
    only what is printed, not the estimate, and `BAEM` is stored in the result and its JSON.
    Output goes to `sys.stderr` (looked up at write time, so pytest's `capsys` and Jupyter's
    stream capture see it), one status line per task rewritten in place with `\r`, and ended by
@@ -5054,8 +5056,49 @@ two groups.
    line, so the warnings it raises name one more stack level.
    `_m2.m2_statistic` takes the line (`None` prints nothing).
 6. **Tests.** `tests/test_progress.py`: estimates are identical with and without progress, the
-   status and summary lines are printed (plain EM, SQUAREM, EH SQUAREM, DIF, parallel analysis),
-   and a callback without a reporter is a no-op.
+   status and summary lines are printed (plain EM, SQUAREM, EH SQUAREM, DIF, parallel analysis,
+   scoring, Gibbs), a callback without a reporter is a no-op, every public function with
+   `progress` defaults to `True`, the environment variable silences it, and off a terminal only
+   the summary is written (item 8). The module undoes conftest's `FLEXPYIRT_PROGRESS=0` and
+   treats pytest's capture as a terminal.
+7. **Scoring and Gibbs sampling.** `FitResult.score()` has no loop to count: each method is one
+   compiled call over the distinct response patterns (§8, §15.52), and splitting it into Python
+   batches only to report would change its compilation and memory profile. So the line names the
+   stage, as in item 5: coding the responses, then `"<method> on P response patterns (N
+   respondents)"` (or `"with adaptive nodes"`, §41.11), then the summary `N respondents`. The
+   computing half moved to `FitResult._score_compute(..., line)`. Internal callers of `score()`
+   (`person_fit()`, `item_fit()` through it, `curves`, `classification`, `information`, `dif`)
+   pass `progress=False`, so one task owns the line.
+   The Gibbs samplers (§43) run all chains as one `jit` of a `vmap` of `lax.scan`s. Their four
+   runners (`_gibbs`, `_gibbs_hierarchical`, `_gibbs_hmc`, `_gibbs_joint_hmc`) take a static
+   `on_sweep` (default `None`) and run their warm-up and draw scans through
+   `_gibbs.scan_reporting`: with `None` it is `lax.scan` itself, so `progress=False` traces the
+   same program; otherwise the scan also runs over a counter and, about 100 times per phase (and
+   after the last step), calls `jax.debug.callback(on_sweep, phase, done)` inside a `lax.cond`.
+   The counter does not depend on the chain, so under `vmap` the condition stays a `cond` and
+   the callback runs once per tick for all chains (the `debug_callback` batching rule unrolls
+   only batched arguments). The HMC warm-up's two scans (§43.5, §43.23) report one phase with an
+   offset. As for EM, `on_sweep` is the module-level `_progress.gibbs_sweep`, which forwards to
+   the reporter that `gibbs.py`'s `_sampling_line` registers; the line shows
+   `warm-up k/W sweeps` and then `draws k/D (thin t)` with the chain count, and the summary
+   `C x (W warm-up + D*t sweeps), D draws kept per chain`. The draws are bit-identical with and
+   without it (tested).
+8. **On by default.** Long runs are the common case, and mirt's `verbose`
+   is `TRUE` by default, so `progress` defaults to `True` everywhere it exists. Two rules keep this
+   from being noisy:
+   - **Off a terminal, the summary only.** A `ProgressLine` is *live* when `sys.stderr` is a
+     terminal (`isatty()`) or a Jupyter stream (`ipykernel`) at its creation. A line that is not
+     live (a log file, a CI job, pytest's capture) drops the status updates and writes only the
+     summary of `close()`, without `\r`: one plain line per task. `fit()` and the Gibbs samplers
+     then compile without the host callback (`on_iteration` / `on_sweep` stay `None`), so batch
+     jobs pay nothing for it.
+   - **A global off switch.** The environment variable `FLEXPYIRT_PROGRESS` set to `0`, `false`,
+     `no` or `off` turns all output off, `progress=True` included (`_progress.active()`), like
+     `TQDM_DISABLE`. The test suite sets it in `conftest.py`. A per-call `progress=False` still
+     works without it.
+   Library code that calls a public function with `progress` passes it explicitly (inner fits
+   `progress=False`), so a default never leaks a second line; the private helpers (`_run_em`,
+   `_finish`, `fit_mhrm`, `fit_somala`, `dif_tests`) keep `False` defaults.
 
 ## 34. Latent regression (#179)
 

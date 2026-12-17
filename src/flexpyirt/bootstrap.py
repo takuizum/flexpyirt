@@ -337,7 +337,7 @@ def bootstrap(
     batch_size: int | None = None,
     weights: Any = None,
     cluster: Any = None,
-    progress: bool = False,
+    progress: bool = True,
 ) -> BootstrapResult:
     r"""Bootstrap a fitted model: replicate estimates, standard errors and statistic distributions.
 
@@ -403,7 +403,7 @@ def bootstrap(
     cluster : array-like, optional
         Cluster (primary sampling unit) of each row, as in :func:`fit`; clusters are resampled
         instead of respondents. ``kind="nonparametric"`` only.
-    progress : bool, default False
+    progress : bool, default True
         If ``True``, show on ``sys.stderr`` the stage (drawing the replicate data sets,
         estimating them, evaluating ``statistic``) with its replicate count, then a summary line
         (one line rewritten in place). The result is unchanged.

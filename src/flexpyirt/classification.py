@@ -261,7 +261,13 @@ def _points(
         weights = np.exp(np.asarray(_core._latent_log_weights(prob, eta)))
         weights = weights / weights.sum(axis=1, keepdims=True)
         return [(g, nodes, weights[g], None) for g in range(len(names))]
-    scores = res.score(data, method=score_method, group=group, item_names=item_names)  # type: ignore[arg-type]
+    scores = res.score(
+        data,
+        method=score_method,  # type: ignore[arg-type]
+        group=group,
+        item_names=item_names,
+        progress=False,
+    )
     theta = scores["theta"].to_numpy(dtype=np.float64)
     if not np.all(np.isfinite(theta)):
         bad = int(np.sum(~np.isfinite(theta)))

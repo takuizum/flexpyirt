@@ -335,13 +335,16 @@ def _run_one_chain(
     thin: int,
     moves: Moves,
     store_theta: bool,
+    on_sweep: _gibbs.OnSweep = None,
 ) -> ChainOutput:
     key_warmup, key_draws = jax.random.split(key)
 
     def warmup_step(state: State, k: Array) -> tuple[State, None]:
         return sweep(k, state, data, prior, moves)[0], None
 
-    state, _ = jax.lax.scan(warmup_step, init, jax.random.split(key_warmup, n_warmup))
+    state, _ = _gibbs.scan_reporting(
+        warmup_step, init, jax.random.split(key_warmup, n_warmup), on_sweep=on_sweep, phase=0
+    )
     zeros = jnp.zeros(init.theta.shape, dtype=init.theta.dtype)
 
     def draw_step(
@@ -370,8 +373,8 @@ def _run_one_chain(
         return (state, accepted, mean, m2, count), out
 
     carry0 = (state, jnp.zeros(2, dtype=zeros.dtype), zeros, zeros, jnp.zeros((), zeros.dtype))
-    (_, accepted, mean, m2, _), (a, d, coefficients, covariance, theta) = jax.lax.scan(
-        draw_step, carry0, jax.random.split(key_draws, n_draws)
+    (_, accepted, mean, m2, _), (a, d, coefficients, covariance, theta) = _gibbs.scan_reporting(
+        draw_step, carry0, jax.random.split(key_draws, n_draws), on_sweep=on_sweep, phase=1
     )
     return ChainOutput(
         a=a,
@@ -385,7 +388,10 @@ def _run_one_chain(
     )
 
 
-@partial(jax.jit, static_argnames=("n_warmup", "n_draws", "thin", "moves", "store_theta"))
+@partial(
+    jax.jit,
+    static_argnames=("n_warmup", "n_draws", "thin", "moves", "store_theta", "on_sweep"),
+)
 def run_chains(
     keys: Array,
     inits: State,
@@ -397,6 +403,7 @@ def run_chains(
     thin: int,
     moves: Moves,
     store_theta: bool,
+    on_sweep: _gibbs.OnSweep = None,
 ) -> ChainOutput:
     """Run independent chains, ``vmap``-ped over ``keys`` and the leading axis of ``inits``."""
     run = partial(
@@ -406,5 +413,6 @@ def run_chains(
         thin=thin,
         moves=moves,
         store_theta=store_theta,
+        on_sweep=on_sweep,
     )
     return jax.vmap(run, in_axes=(0, 0, None, None))(keys, inits, data, prior)

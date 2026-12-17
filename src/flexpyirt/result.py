@@ -788,6 +788,7 @@ class FitResult:
         key: Array | None = None,
         n_draws: int = 5,
         covariates: Any = None,
+        progress: bool = True,
     ) -> pd.DataFrame:
         r"""Score respondents on the fitted model.
 
@@ -856,6 +857,10 @@ class FitResult:
             :math:`N(\mu+\mathbf x_i^\top\boldsymbol\beta,\sigma^2)`, so the plausible values
             are conditioned on the covariates (Mislevy, 1991; DESIGN.md §34). ``"EAPsum"`` is not
             available for these models.
+        progress : bool, default True
+            Show the stage (coding the responses, then the method on the distinct response
+            patterns) and a summary line on ``sys.stderr`` (DESIGN.md §33.7). Each scorer is one
+            compiled call, so the line names the stage rather than counting respondents.
 
         Returns
         -------
@@ -876,6 +881,7 @@ class FitResult:
             other than ``Normal``.
         """
         check_precision()
+        check_progress(progress)
         if method not in _SCORE_METHODS:
             raise SpecificationError(
                 f"Unsupported scoring method {method!r}; use one of {_SCORE_METHODS}."
@@ -935,9 +941,43 @@ class FitResult:
                 f"method={method!r} is not supported for bifactor and two-tier models yet; use "
                 "method='EAP' (DESIGN.md §17.1, §17.2)."
             )
+        with progress_line(f"Scoring ({method})", enabled=progress) as line:
+            line.update("coding the responses", force=True)
+            scores = self._score_compute(
+                data,
+                method=method,
+                group=group,
+                item_names=item_names,
+                key=key,
+                n_draws=n_draws,
+                covariates=covariates,
+                line=line,
+            )
+            line.close(f"{len(scores)} respondents")
+        return scores
+
+    def _score_compute(
+        self,
+        data: Any,
+        *,
+        method: ScoreMethod,
+        group: Any,
+        item_names: list[str] | None,
+        key: Array | None,
+        n_draws: int,
+        covariates: Any,
+        line: ProgressLine,
+    ) -> pd.DataFrame:
+        """Compute the scores of :meth:`score` after its checks; ``line`` shows the stage."""
         if self._quadrature.kind == "adaptive_qmc":
             return self._score_adaptive(
-                data, method=method, group=group, item_names=item_names, key=key, n_draws=n_draws
+                data,
+                method=method,
+                group=group,
+                item_names=item_names,
+                key=key,
+                n_draws=n_draws,
+                line=line,
             )
         y = coerce_responses(data, self._model, item_names=item_names)
         codes, _ = coerce_groups(group, self._model, y.shape[0], require_all=False)
@@ -954,6 +994,7 @@ class FitResult:
         eta = jnp.asarray(self._eta)
         n = compiled.n_patterns
         inverse = compiled.inverse
+        line.update(f"{method} on {n} response patterns ({y.shape[0]} respondents)")
         index = data.index if isinstance(data, pd.DataFrame) else None
 
         if method == "PV":
@@ -1049,6 +1090,7 @@ class FitResult:
         item_names: Sequence[str] | None,
         key: Any,
         n_draws: int,
+        line: ProgressLine,
     ) -> pd.DataFrame:
         """Score with per-pattern adaptive nodes (DESIGN.md §41.11).
 
@@ -1067,6 +1109,7 @@ class FitResult:
         codes = np.asarray(codes, dtype=int)
         index = data.index if isinstance(data, pd.DataFrame) else None
         fnames = self._model.factor_names
+        line.update(f"{method} with adaptive nodes ({y.shape[0]} respondents)")
         if method == "PV":
             draws = _adaptive.adaptive_plausible_values(self, y, codes, key, n_draws)
             cols_pv = {
@@ -1097,7 +1140,7 @@ class FitResult:
         group: Any = None,
         item_names: list[str] | None = None,
         covariates: Any = None,
-        progress: bool = False,
+        progress: bool = True,
     ) -> pd.DataFrame:
         r"""Item fit statistics: Orlando–Thissen S-X2 and infit / outfit (DESIGN.md §15.40, §25).
 
@@ -1166,7 +1209,7 @@ class FitResult:
             Latent-regression covariates of each respondent (required for a model from
             :meth:`Model.with_latent_regression`, as in :func:`fit`); every respondent's own
             prior is used.
-        progress : bool, default False
+        progress : bool, default True
             If ``True``, show on ``sys.stderr`` which statistic and item is being computed
             (one line rewritten in place), then a summary line. The table is unchanged.
 
@@ -1360,7 +1403,7 @@ class FitResult:
         item_names: list[str] | None = None,
         statistics: PersonFitStatistic | Sequence[PersonFitStatistic] = ("lz", "infit", "outfit"),
         covariates: Any = None,
-        progress: bool = False,
+        progress: bool = True,
     ) -> pd.DataFrame:
         r"""Person fit: :math:`l_z`, :math:`l_z^*` and person infit / outfit (DESIGN.md §25).
 
@@ -1422,7 +1465,7 @@ class FitResult:
             Latent-regression covariates of each respondent (required for a model from
             :meth:`Model.with_latent_regression`, as in :func:`fit`); every respondent's own
             prior is used.
-        progress : bool, default False
+        progress : bool, default True
             If ``True``, show on ``sys.stderr`` whether the respondents are being scored or the
             statistics computed (one line rewritten in place), then a summary line. The table is
             unchanged.
@@ -1512,7 +1555,12 @@ class FitResult:
             if line is not None:
                 line.update(f"scoring respondents ({method})", force=True)
             theta = self.score(
-                data, method=method, group=group, item_names=item_names, covariates=x
+                data,
+                method=method,
+                group=group,
+                item_names=item_names,
+                covariates=x,
+                progress=False,
             )["theta"].to_numpy()
         theta = np.asarray(theta, dtype=np.float64)
         if line is not None:
@@ -1856,7 +1904,7 @@ class FitResult:
         batch_size: int | None = None,
         weights: Any = None,
         cluster: Any = None,
-        progress: bool = False,
+        progress: bool = True,
     ) -> BootstrapResult:
         r"""Bootstrap the fit; see :func:`flexpyirt.bootstrap.bootstrap` (DESIGN.md §36).
 
@@ -2099,7 +2147,7 @@ class FitResult:
         tol: float = 1e-8,
         max_iter: int = 100,
         covariates: Any = None,
-        progress: bool = False,
+        progress: bool = True,
     ) -> JSIResult:
         r"""Jackknife slope index (Edwards, Houts & Cai, 2018; DESIGN.md §16.17).
 
@@ -2160,7 +2208,7 @@ class FitResult:
             Latent-regression covariates of each respondent (required for a model from
             :meth:`Model.with_latent_regression`, as in :func:`fit`); every respondent's own
             prior is used.
-        progress : bool, default False
+        progress : bool, default True
             If ``True``, show on ``sys.stderr`` which item is being left out (one line rewritten
             in place), then a summary line. The result is unchanged.
 
@@ -2327,7 +2375,7 @@ class FitResult:
         item_names: list[str] | None = None,
         ci: float = 0.90,
         covariates: Any = None,
-        progress: bool = False,
+        progress: bool = True,
     ) -> pd.DataFrame:
         r"""Compute the :math:`M_2` / :math:`M_2^*` limited-information fit statistic (§16.3).
 
@@ -2395,7 +2443,7 @@ class FitResult:
             Latent-regression covariates of each respondent (required for a model from
             :meth:`Model.with_latent_regression`, as in :func:`fit`); every respondent's own
             prior is used.
-        progress : bool, default False
+        progress : bool, default True
             If ``True``, show on ``sys.stderr`` which stage is running (Jacobian, covariance of
             the margins per group, quadratic form, null model), then a summary line. The result
             is unchanged.
@@ -2509,7 +2557,7 @@ class FitResult:
         test: DIFTest = "likelihood_ratio",
         p_adjust: PAdjust = "holm",
         item_names: list[str] | None = None,
-        progress: bool = False,
+        progress: bool = True,
     ) -> pd.DataFrame:
         r"""Likelihood-ratio or Wald DIF tests across the groups of a multiple-group model.
 
@@ -2557,7 +2605,7 @@ class FitResult:
             Benjamini & Hochberg, 1995); ``"holm"`` is mirt's default.
         item_names : list of str, optional
             Column names when ``data`` is an array.
-        progress : bool, default False
+        progress : bool, default True
             If ``True``, show which refit is running on ``sys.stderr`` (likelihood-ratio test).
 
         Returns
