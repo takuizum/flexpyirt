@@ -1857,6 +1857,7 @@ class FitResult:
         weights: Any = None,
         cluster: Any = None,
         progress: bool = False,
+        verbose: bool | int = False,
     ) -> BootstrapResult:
         r"""Bootstrap the fit; see :func:`flexpyirt.bootstrap.bootstrap` (DESIGN.md §36).
 
@@ -1868,7 +1869,8 @@ class FitResult:
         2003). ``statistic(fit, data)`` gets each replicate's fit and responses. With sampling
         weights or clusters (``weights=``, ``cluster=``, the fit's own), the nonparametric
         bootstrap is the design-based rescaling bootstrap (Rao, Wu & Yue, 1992). With
-        ``progress=True`` the stage and replicate count are shown on ``sys.stderr``.
+        ``progress=True`` the stage and replicate count are shown on ``sys.stderr``; ``verbose``
+        reports through the ``"flexpyirt"`` logger (DESIGN.md §50).
         """
         self._require_unrotated("bootstrap()")
         from flexpyirt.bootstrap import bootstrap
@@ -1887,6 +1889,7 @@ class FitResult:
             weights=weights,
             cluster=cluster,
             progress=progress,
+            verbose=verbose,
         )
 
     @property

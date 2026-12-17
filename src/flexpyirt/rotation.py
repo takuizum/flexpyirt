@@ -16,7 +16,7 @@ import jax.numpy as jnp
 import numpy as np
 import pandas as pd
 
-from flexpyirt import _rotation
+from flexpyirt import _rotation, _verbose
 from flexpyirt._precision import check_precision, full_precision
 from flexpyirt.errors import ConvergenceWarning, SpecificationError
 
@@ -178,6 +178,13 @@ def _run_gpa(
     # Starts are compared on GPA's result (projected gradient below _GPA_FLOOR); the best one is
     # then polished.
     converged = np.array([bool(r.converged) for r in results])
+    if _verbose.enabled(_verbose.DEBUG):
+        for k, r in enumerate(results):
+            _verbose.debug(
+                f"rotation start {k + 1}/{len(results)}: criterion {values[k]:.10g}, "
+                f"{'converged' if converged[k] else 'not converged'} after {int(r.n_iter)} "
+                "GPA iterations"
+            )
     pool = np.flatnonzero(converged) if converged.any() else np.arange(len(results))
     best = int(pool[np.argmin(values[pool])])
     n_minima = (
@@ -188,6 +195,11 @@ def _run_gpa(
         a_j, res.t, args_j, name=name, oblique=oblique, tol=tol
     )
     value = float(_rotation.criterion(name, oblique, a_j, t, args_j))
+    if _verbose.enabled(_verbose.DEBUG):
+        _verbose.debug(
+            f"rotation: Newton polish of start {best + 1}, projected gradient norm "
+            f"{float(grad_norm):.3e} (tol {tol:.0e})"
+        )
     return np.asarray(t), value, float(grad_norm) < tol, int(res.n_iter), n_minima
 
 
@@ -216,6 +228,7 @@ def _promax(a: np.ndarray, kappa: float, tol: float, max_iter: int) -> tuple[np.
 
 
 @full_precision
+@_verbose.reports
 def rotate(
     loadings: pd.DataFrame | np.ndarray,
     *,
@@ -230,6 +243,7 @@ def rotate(
     key: Any = None,
     tol: float = 1e-8,
     max_iter: int = 10_000,
+    verbose: bool | int = False,
 ) -> Rotation:
     r"""Rotate a loading matrix analytically (DESIGN.md §41.6).
 
@@ -292,6 +306,11 @@ def rotate(
         Convergence tolerance on the Frobenius norm of the projected gradient.
     max_iter : int, default 10000
         Maximum GPA iterations per start.
+    verbose : bool or int, default False
+        Report through the ``"flexpyirt"`` :mod:`logging` logger (DESIGN.md §50). ``1`` (or
+        ``True``): the criterion, convergence, iterations and number of distinct local minima.
+        ``2``: also each start's criterion and iterations, and the final gradient norm. Without
+        a handler configured, the lines go to ``sys.stderr``. The rotation is unchanged.
 
     Returns
     -------
@@ -354,6 +373,13 @@ def rotate(
             starts = np.concatenate([starts, _haar_orthogonal(key, n_starts - 1, d)])
         t, value, converged, n_iter, n_minima = _run_gpa(
             a / h[:, None], name, is_oblique, args, starts, tol, max_iter
+        )
+    if _verbose.enabled(_verbose.INFO):
+        _verbose.info(
+            f"rotation {method!r} ({'oblique' if is_oblique else 'orthogonal'}): criterion "
+            f"{value:.10g}, {'converged' if converged else 'did not converge'} after {n_iter} "
+            f"iterations, {n_starts if method != 'promax' else 1} start(s), {n_minima} distinct "
+            "local minima among the converged starts"
         )
     if not converged:
         import warnings

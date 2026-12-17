@@ -9,6 +9,7 @@ user statistic, its bootstrap distribution and :math:`p`-value (Efron & Tibshira
 from __future__ import annotations
 
 import html
+import time
 import warnings
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -19,7 +20,7 @@ import jax.numpy as jnp
 import numpy as np
 import pandas as pd
 
-from flexpyirt import _batch, _core
+from flexpyirt import _batch, _core, _verbose
 from flexpyirt._compile import (
     LATENT_ITEM,
     TABLE_COLUMNS,
@@ -243,6 +244,7 @@ def _run_all(
     )
     if stack is not None:
         _note(line, f"estimating {len(problems)} replicates together", force=True)
+        _verbose.info(f"bootstrap: estimating {len(problems)} replicates together (batched EM)")
         runs: list[_core.EMResult | None] = list(
             _batch.run_batch(
                 stack, problem=padded[0], batch_size=batch_size, **_run_options(method)
@@ -250,11 +252,21 @@ def _run_all(
         )
         return runs
     out: list[_core.EMResult | None] = []
+    _verbose.info(f"bootstrap: estimating {len(problems)} replicates one by one")
     for b, prob in enumerate(problems):
         _note(line, f"estimating replicate {b + 1}/{len(problems)}")
-        run, _ = _run_em(prob, eta0, method)
+        with _verbose.quiet():
+            run, _ = _run_em(prob, eta0, method)
         out.append(run)
     return out
+
+
+def _log_replicate(b: int, n_replicates: int, converged: bool, n_iter: int, loglik: float) -> None:
+    """Report one replicate at verbose level 2 (DESIGN.md §50)."""
+    _verbose.debug(
+        f"replicate {b + 1}/{n_replicates}: {'converged' if converged else 'not converged'} "
+        f"after {n_iter} iterations, log-lik {loglik:.6f}"
+    )
 
 
 def _observed_data(
@@ -323,6 +335,7 @@ def _design_draws(
 
 
 @full_precision
+@_verbose.reports
 def bootstrap(
     res: FitResult,
     data: Any,
@@ -338,6 +351,7 @@ def bootstrap(
     weights: Any = None,
     cluster: Any = None,
     progress: bool = False,
+    verbose: bool | int = False,
 ) -> BootstrapResult:
     r"""Bootstrap a fitted model: replicate estimates, standard errors and statistic distributions.
 
@@ -407,6 +421,12 @@ def bootstrap(
         If ``True``, show on ``sys.stderr`` the stage (drawing the replicate data sets,
         estimating them, evaluating ``statistic``) with its replicate count, then a summary line
         (one line rewritten in place). The result is unchanged.
+    verbose : bool or int, default False
+        Report through the ``"flexpyirt"`` :mod:`logging` logger (DESIGN.md §50). ``1`` (or
+        ``True``): the kind and number of replicates, whether they are estimated together, and
+        how many converged, with timings. ``2``: also one line per replicate (convergence,
+        iterations, log-likelihood). The replicates' own fits report nothing. Without a handler
+        configured, the lines go to ``sys.stderr``. The result is unchanged.
 
     Returns
     -------
@@ -456,6 +476,11 @@ def bootstrap(
     if res._model.is_reduced:
         raise SpecificationError("bootstrap() does not support bifactor and two-tier models yet.")
 
+    begin = time.perf_counter()
+    _verbose.info(
+        f"bootstrap: {kind}, {n_replicates} replicates of a {type(res._method).__name__} fit"
+        + (", resampling the sampling design" if design else "")
+    )
     with progress_line("Bootstrap", enabled=progress) as line:
         result = _bootstrap_impl(
             res,
@@ -474,6 +499,10 @@ def bootstrap(
             line=line,
         )
         line.close(f"{n_replicates} replicates, {result.n_converged} converged")
+    _verbose.info(
+        f"bootstrap: {result.n_converged}/{n_replicates} replicates converged, "
+        f"{time.perf_counter() - begin:.2f} s"
+    )
     return result
 
 
@@ -659,6 +688,8 @@ def _collect(
         eta_b = np.asarray(run.eta, dtype=np.float64)
         ok = bool(run.converged) and bool(np.all(np.isfinite(eta_b)))
         converged[b] = ok
+        if _verbose.enabled(_verbose.DEBUG):
+            _log_replicate(b, n_replicates, ok, int(run.n_iter), float(run.loglik))
         if not ok:
             continue
         estimates[b] = eta_b
@@ -885,7 +916,7 @@ def _mhrm_bootstrap(
             y_b[y < 0] = np.nan
         try:
             prep_b = prepare(spec, y_b, group=None, item_names=columns, table=table)
-            with warnings.catch_warnings():
+            with warnings.catch_warnings(), _verbose.quiet():
                 warnings.simplefilter("ignore")
                 fit_b = _mhrm.fit_mhrm(
                     spec,
@@ -901,6 +932,7 @@ def _mhrm_bootstrap(
         eta_b = np.asarray(fit_b._eta, dtype=np.float64)
         ok = bool(fit_b.converged) and bool(np.all(np.isfinite(eta_b)))
         converged[b] = ok
+        _log_replicate(b, n_replicates, ok, fit_b.n_iter, fit_b.loglik)
         if not ok:
             continue
         estimates[b] = eta_b
