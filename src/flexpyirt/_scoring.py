@@ -72,9 +72,9 @@ _START_GAIN = 1e-9
 needs to replace it."""
 _BRACKETS = 8
 """Cells bracketing a local maximum refined by the 1-D multimodal search (DESIGN.md §15.55)."""
-_GRAD_ELEMENTS = 3
+_GRAD_ELEMENTS = 2
 """Elements per point of the 1-D multimodal search relative to the objective alone: it
-evaluates the value and the derivative together (§15.55)."""
+evaluates the value and the derivative together, in forward mode (§15.55)."""
 _MAX_START_NODES = 4096
 """Largest number of quadrature nodes used as second starts of the D-dimensional searches."""
 _START_MARGIN = 0.5
@@ -414,8 +414,8 @@ def _global_newton_1d(
 
     ``f`` need not be concave (3PL / 4PL asymptotes, testlets, custom items), and
     :func:`_newton_1d` from one start finds the local maximum of that start's basin only. After
-    the search from ``x0``, ``f`` and :math:`f'` are evaluated together (``jax.value_and_grad``)
-    on ``n_grid`` equispaced points of :math:`[-20, 20]` and on ``extra_starts`` (the
+    the search from ``x0``, ``f`` and :math:`f'` are evaluated together (forward mode,
+    ``jax.jvp``) on ``n_grid`` equispaced points of :math:`[-20, 20]` and on ``extra_starts`` (the
     transitions of steep items), sorted into :math:`x_1\le\dots\le x_n`. A cell with
 
     .. math::
@@ -437,7 +437,8 @@ def _global_newton_1d(
     grid = jnp.linspace(-_MAX_THETA, _MAX_THETA, n_grid, dtype=x0.dtype)[1:-1]
     if extra_starts is not None and extra_starts.shape[0] > 0:
         grid = jnp.sort(jnp.concatenate([grid, extra_starts]))
-    values, slopes = jax.vmap(jax.value_and_grad(f))(grid)
+    # Forward mode: one pass gives f and f' of a scalar, with no reverse-mode tape.
+    values, slopes = jax.vmap(lambda x: jax.jvp(f, (x,), (jnp.ones_like(x),)))(grid)
     finite = jnp.isfinite(values) & jnp.isfinite(slopes)
     values = jnp.where(finite, values, -jnp.inf)
     rising = finite & (slopes > 0.0)
