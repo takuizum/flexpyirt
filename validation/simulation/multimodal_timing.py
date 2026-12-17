@@ -71,10 +71,10 @@ def main() -> None:
     saved: dict[str, np.ndarray] = {}
     for method in args.methods.split(","):
         start = time.perf_counter()
-        result.score(data, method=method, multimodal=True)
+        result.score(data, method=method, multimodal=True, progress=False)
         cold = time.perf_counter() - start
         start = time.perf_counter()
-        scores = result.score(data, method=method, multimodal=True)
+        scores = result.score(data, method=method, multimodal=True, progress=False)
         warm = time.perf_counter() - start
         theta = scores["theta"].to_numpy(dtype=float)
         saved[method] = theta
