@@ -8113,7 +8113,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
    他に何も設定がないときだけ `stderr` に書き、終わると外れる。ログの行は状態行を消して描き直す。MH-RM、SOMALA、回転、
    ブートストラップが段階と反復を報告する。
 
-## 51. MH-RM と SOMALA のパラメタの追跡（`fit(..., track="params")`）
+## 51. MH-RM・SOMALA・BA-EM のパラメタの追跡（`fit(..., track="params")`）
 
 1. **問題。** `FitResult.history` は各反復のスカラー量を持つ（§4.6、§42、§46）が、それを生んだ
    パラメタのベクトルは持たない。MH-RM や SOMALA が収束しないとき、どのパラメタがまだ動いて
@@ -8132,8 +8132,8 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
    バッファも要らない。コストはホスト側の `n_cycles × n_free` 個の浮動小数点数（自由パラメタ
    1 500 個、5 000 サイクルで `float64` 60 MB）。BA-EM は `lax.while_loop` の中で動くので、
    トレースにはデバイス上に静的な大きさ `max_iter × n_free` のバッファが要る。それと間引き
-   の方法は別の設計とする。`BAEM` に `track="params"` を渡したときは、何も返さずに済ます
-   のでなく `SpecificationError` を出す。
+   の方法は別の設計とする（項目 7）。それまでは `BAEM` に `track="params"` を渡すと
+   `SpecificationError` を出していた。
 4. **1 行の意味。** MH-RM: そのサイクルの更新後の $\eta$（同じ行の `max_change` は前の行との
    距離。最初の行は開始値からの距離で、開始値はトレースに入らない。第 3 段階の最初の行は第 2 段階の
    平均からの距離で、これも入らない）。SOMALA: そのエポックの
@@ -8150,7 +8150,38 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 6. **テスト。** `tests/test_mhrm.py` と `tests/test_somala.py`: 既定ではオフ（`trace is None`）。
    `track="params"` では `history` と同じ行数、自由パラメタの列、MH-RM の最後の行が（確認的
    で反転なしの）推定値に等しいこと、同じ key で追跡の有無によらず推定値が同一であること。
-   `BAEM` に `track` を渡すと例外になること。
+   BA-EM は項目 7。
+7. **BA-EM（plain EM・SQUAREM・Anderson）。**
+   a. **バッファ。** `_core.em`・`squarem`・`anderson` に static な `track: bool = False` を足す。
+      `track=True` のとき、`while_loop` の状態に形 `(max_iter, n_free)` の配列 `eta_hist` を
+      もう 1 つ持たせ、`ll_hist` と同じ添字に書く（反復ごとに 1 行なので、`eta_hist[:n_iter]` が
+      `history` と揃う）。`EMResult.eta_history` がそれを運び、オフなら `None`。`track=False`
+      では状態も、したがってコンパイルされるプログラムも従来と同じ（static 引数はプログラム内の
+      分岐でなく別のキャッシュキーになる）。
+   b. **1 行の意味。** plain EM と SQUAREM: その反復が作った反復値（新しい $\eta$。SQUAREM は
+      採択された候補で、安定化ステップのあと）。最後の行が推定値になる。Anderson: その反復で採択
+      された反復値の EM 像 $F(\eta_k)$。結果が報告するのもこれ（§15.50）なので、やはり最後の行が
+      推定値になる。次の E ステップが評価する加速後の反復値そのものは行にならない。棄却された
+      候補は行にならない（`iter` が進まない）。`history` と同じく、行の `loglik` と `log_posterior` は
+      反復に*入る*ときのパラメタでの値なので、$\eta$ の行は横の `loglik` より 1 歩先にある。
+   c. **メモリの安全装置。** バッファはデバイス上の `max_iter × n_free` 個の浮動小数点数で、
+      実際の反復数によらず全部を確保する。`fit` は 256 MiB を超えると `SpecificationError` を出す
+      （`float64` で自由パラメタ 1 500 個なら `max_iter` が約 22 000 まで）。メッセージは調節する
+      ものとして `max_iter` を挙げる。警告にすると、あとでメモリ不足で落ちるだけになる。
+   d. **間引きはしない。** `track_every` は置かない。間引くと `history` と 1 行ずつ対応しなく
+      なり、上の安全装置が大きさをすでに抑える。要るなら、このキーワードを変えずに別のキー
+      ワードとして足せる。
+   e. **対象外（拒否する）。** 経験的ヒストグラムの潜在分布（重みが $\eta$ に入らない）、
+      `n_starts > 1`（開始値は `vmap` で動き、どれをトレースするかは別の問題）、適応型 QMC 求積、
+      項目デザインのあるモデル（別のループ）は、`track="params"` で `SpecificationError`。
+   f. **ウォームアップと低精度。** `warmup_dtype` では `float64` の走行だけをトレースする（報告
+      される `history` がそれなので、ウォームアップの反復はどちらにも入らない）。`e_step_dtype` では
+      低精度の走行をトレースする（`history` と同じ）。QMC の第 2 段階は第 2 段階をトレースする
+      （`history` と同じ）。探索的な当てはめは、`finish` の反転の前の $\eta$ をトレースする（MH-RM
+      と同じ、項目 5）。ラベルは `_trace_frame` と同じ。
+   g. **テスト。** `tests/test_trace_em.py`: 既定ではオフ。オンで、plain EM・SQUAREM・Anderson の
+      それぞれが `history` と同じ行数、自由パラメタの列、最後の行が推定値に等しいこと、追跡の有無で
+      推定値が同一であること。拒否する組み合わせとメモリの安全装置が例外になること。
 
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
