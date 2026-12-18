@@ -816,6 +816,7 @@ def fit_mhrm(
     eta0: np.ndarray,
     key: Array,
     progress: bool = False,
+    track: bool = False,
 ) -> FitResult:
     """Fit ``model`` by MH-RM (DESIGN.md §42) and return a :class:`FitResult`."""
     n_free = int(eta0.shape[0])
@@ -843,6 +844,7 @@ def fit_mhrm(
         )
 
     history: list[tuple[int, int, float, float, float, float, float, bool]] = []
+    trace: list[np.ndarray] | None = [] if track else None
     n_stage12 = method.n_burn_in + method.n_sem_cycles
     sem_eta = []
     sem_hess = jnp.zeros((n_free, n_free), dtype=eta.dtype)
@@ -865,6 +867,8 @@ def fit_mhrm(
             )
             change = float(jnp.max(jnp.abs(new - eta))) if n_free else 0.0
             eta = new
+            if trace is not None:
+                trace.append(np.asarray(eta))
             if stage == 2:
                 sem_eta.append(eta)
                 sem_hess = sem_hess + hess
@@ -905,6 +909,8 @@ def fit_mhrm(
             )
             change = float(jnp.max(jnp.abs(new - eta))) if n_free else 0.0
             eta = new
+            if trace is not None:
+                trace.append(np.asarray(eta))
             history.append(
                 (cycle, 3, gain, float(rate), float(scale), float(cll), change, int(h) > 0)
             )
@@ -957,6 +963,7 @@ def fit_mhrm(
         converged=converged,
         method=method,
         progress=progress,
+        trace=trace,
     )
 
 
@@ -987,13 +994,16 @@ def finish(
     converged: bool,
     method: MHRM | SOMALA,
     progress: bool,
+    trace: list[np.ndarray] | None = None,
 ) -> FitResult:
     """Build the result of a stochastic fit from its estimate (DESIGN.md §42.4–42.6).
 
     Reflects an exploratory solution (the chains with it), computes the Louis standard errors
     with the sampler of ``st`` at the fixed estimate, evaluates the log-likelihood on the
     result's quadrature and fills the common columns of ``history`` (which holds ``iter``,
-    ``max_change``, ``safeguard`` and the method's own columns). Shared by MH-RM and SOMALA.
+    ``max_change``, ``safeguard`` and the method's own columns). ``trace`` holds the free-parameter
+    vector after each iteration (``fit(track="params")``, DESIGN.md §51), one per ``history`` row.
+    Shared by MH-RM and SOMALA.
     """
     from flexpyirt.result import FitResult
 
@@ -1110,7 +1120,31 @@ def finish(
         _eta=eta_np,
         _quadrature=quad,
         _method=method,
+        _trace=_trace_frame(trace, params, hist["iter"].to_numpy()),
     )
+
+
+def _trace_frame(
+    trace: list[np.ndarray] | None, params: pd.DataFrame, iters: np.ndarray
+) -> pd.DataFrame | None:
+    """Return the trace as a frame with ``iter`` and one labelled column per free parameter.
+
+    The label of a free parameter is ``item:param`` of the first row of the parameter table with
+    its ``free_id``, ``group:item:param`` when two labels coincide and ``...#free_id`` when they
+    still do (DESIGN.md §51).
+    """
+    if trace is None:
+        return None
+    first = params[params["free"]].drop_duplicates("free_id").sort_values("free_id")
+    labels = [f"{i}:{p}" for i, p in zip(first["item"], first["param"], strict=True)]
+    if len(set(labels)) < len(labels):
+        labels = [f"{g}:{label}" for g, label in zip(first["group"], labels, strict=True)]
+    if len(set(labels)) < len(labels):
+        labels = [f"{label}#{k}" for label, k in zip(labels, first["free_id"], strict=True)]
+    values = np.vstack(trace) if trace else np.empty((0, len(labels)))
+    frame = pd.DataFrame(values, columns=labels)
+    frame.insert(0, "iter", iters)
+    return frame
 
 
 def result_loglik(

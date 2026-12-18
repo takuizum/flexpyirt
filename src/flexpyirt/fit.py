@@ -64,7 +64,7 @@ START_TIE_TOL = 1e-6
 START_TIE_RTOL = 1e-10
 """Relative log-posterior difference below which two multi-start solutions are ties."""
 
-_STATIC_EM_ARGS = ("max_iter", "n_newton", "unconstrained", "mixture", "on_iteration")
+_STATIC_EM_ARGS = ("max_iter", "n_newton", "unconstrained", "mixture", "on_iteration", "track")
 _em = jax.jit(_core.em, static_argnames=_STATIC_EM_ARGS)
 _squarem = jax.jit(_core.squarem, static_argnames=_STATIC_EM_ARGS)
 _anderson = jax.jit(_core.anderson, static_argnames=_STATIC_EM_ARGS)
@@ -101,6 +101,7 @@ def fit(
     key: jax.Array | None = None,
     progress: bool = True,
     verbose: bool | int = False,
+    track: Literal["params"] | None = None,
 ) -> FitResult:
     r"""Estimate an IRT model by MMLE or MAP with Bock–Aitkin EM.
 
@@ -212,6 +213,13 @@ def fit(
         acceptance, largest change). Without a handler configured, the lines go to
         ``sys.stderr``. Independent of ``progress``; the estimates are the same either way, and
         ``0`` and ``1`` run the same compiled EM program (DESIGN.md §50).
+    track : {"params"} or None, default None
+        ``"params"`` keeps the free-parameter vector after every iteration (BA-EM), MH-RM cycle
+        or SOMALA epoch in :attr:`FitResult.trace`, one row per row of ``history``, to see which
+        parameters are still moving. With ``BAEM`` the device holds a buffer of ``max_iter`` rows
+        of the free parameters, so it raises :class:`SpecificationError` above 256 MiB, and for
+        ``EmpiricalHistogram``, ``n_starts > 1``, adaptive QMC and item designs. The estimates
+        are the same either way (DESIGN.md §51).
 
     Returns
     -------
@@ -238,6 +246,12 @@ def fit(
     """
     check_precision()
     _progress.check_progress(progress)
+    if track not in (None, "params"):
+        raise SpecificationError(f"track must be None or 'params', got {track!r}.")
+    if track is not None and not isinstance(method, (BAEM, MHRM, SOMALA, type(None))):
+        raise SpecificationError(
+            "track='params' is available for method=BAEM(), MHRM() and SOMALA() only."
+        )
     if isinstance(method, (MHRM, SOMALA)):
         return _fit_mhrm(
             spec,
@@ -254,6 +268,7 @@ def fit(
             n_starts=n_starts,
             key=key,
             progress=progress,
+            track=track is not None,
         )
     if se == "louis":
         raise SpecificationError(
@@ -292,6 +307,8 @@ def fit(
             "(DESIGN.md §39)."
         )
     method = BAEM() if method is None else method
+    if track is not None:
+        _check_em_trace(spec, method, n_starts=n_starts, quadrature=quadrature)
     if n_starts > 1 and method.warmup_dtype is not None:
         raise SpecificationError(
             "fit(n_starts > 1) does not support BAEM(warmup_dtype=...); the starts are estimated "
@@ -353,6 +370,10 @@ def fit(
         covariates=prep.covariates,
     )
     problem = compiled.problem
+    if track is not None:
+        _check_trace_size(
+            method.max_iter, int(compiled.eta0.shape[0]), np.dtype(problem.nodes.dtype)
+        )
     if _verbose.enabled(_verbose.INFO):
         _verbose.info(
             f"fit: {prep.y.shape[0]} respondents, {prep.y.shape[1]} items, "
@@ -379,7 +400,9 @@ def fit(
     starts = None
     n_warmup_iter = 0
     if n_starts == 1:
-        out, n_warmup_iter = _run_em(problem, compiled.eta0, method, progress=progress)
+        out, n_warmup_iter = _run_em(
+            problem, compiled.eta0, method, progress=progress, track=track is not None
+        )
     else:
         assert key is not None
         with _progress.progress_line(f"{n_starts} starts", enabled=progress) as line:
@@ -423,7 +446,9 @@ def fit(
             covariates=prep.covariates,
         )
         problem = compiled.problem
-        out, n_warmup_iter = _run_em(problem, np.asarray(out.eta), method, progress=progress)
+        out, n_warmup_iter = _run_em(
+            problem, np.asarray(out.eta), method, progress=progress, track=track is not None
+        )
     return _finish(
         spec,
         prep,
@@ -436,6 +461,7 @@ def fit(
         starts=starts,
         n_warmup_iter=n_warmup_iter,
         progress=progress,
+        track=track is not None,
     )
 
 
@@ -455,6 +481,7 @@ def _fit_mhrm(
     n_starts: int,
     key: Any,
     progress: bool,
+    track: bool = False,
 ) -> FitResult:
     """Fit by MH-RM (DESIGN.md §42) or SOMALA (§46).
 
@@ -489,6 +516,7 @@ def _fit_mhrm(
             key=key,
             progress=progress,
             data_start=table is None,
+            track=track,
         )
     return _mhrm.fit_mhrm(
         spec,
@@ -499,6 +527,7 @@ def _fit_mhrm(
         eta0=eta0,
         key=key,
         progress=progress,
+        track=track,
     )
 
 
@@ -680,6 +709,7 @@ def _finish(
     starts: pd.DataFrame | None = None,
     n_warmup_iter: int = 0,
     progress: bool = False,
+    track: bool = False,
 ) -> FitResult:
     """Turn one EM run into a :class:`FitResult`: warnings, standard errors and the tables."""
     final_table = prep.table
@@ -777,6 +807,8 @@ def _finish(
     if spec.is_mixture:
         _warn_mixture_degenerate(params, spec, quadrature)
 
+    from flexpyirt._mhrm import _trace_frame
+
     history = pd.DataFrame(
         {
             "iter": np.arange(1, n_iter + 1),
@@ -808,6 +840,13 @@ def _finish(
         _n_clusters=prep.n_clusters if se == "sandwich" else None,
         _starts=starts,
         _n_warmup_iter=n_warmup_iter,
+        _trace=(
+            _trace_frame(
+                list(np.asarray(out.eta_history)[:n_iter]), params, history["iter"].to_numpy()
+            )
+            if track and out.eta_history is not None
+            else None
+        ),
     )
 
 
@@ -870,8 +909,45 @@ def _warn_weak_anchors(
         )
 
 
+_TRACE_MAX_BYTES = 256 * 2**20
+"""Largest ``max_iter × n_free`` trace buffer of ``fit(track='params')`` (§51.7)."""
+
+
+def _check_em_trace(
+    spec: Model, method: BAEM, *, n_starts: int, quadrature: Quadrature | None
+) -> None:
+    """Reject the BA-EM fits that ``track='params'`` does not cover (DESIGN.md §51.7e)."""
+    if spec.is_empirical_histogram:
+        why = "an EmpiricalHistogram latent distribution"
+    elif n_starts > 1:
+        why = "n_starts > 1"
+    elif quadrature is not None and quadrature.kind == "adaptive_qmc":
+        why = "adaptive QMC quadrature"
+    elif spec.has_item_design:
+        why = "a model with an item design"
+    else:
+        return
+    raise SpecificationError(f"track='params' is not available with {why} (DESIGN.md §51.7).")
+
+
+def _check_trace_size(max_iter: int, n_free: int, dtype: np.dtype[Any]) -> None:
+    """Raise when the ``(max_iter, n_free)`` trace buffer would exceed ``_TRACE_MAX_BYTES``."""
+    size = max_iter * n_free * dtype.itemsize
+    if size > _TRACE_MAX_BYTES:
+        raise SpecificationError(
+            f"track='params' needs a buffer of max_iter x n_free = {max_iter} x {n_free} "
+            f"values ({size / 2**20:.0f} MiB) on the device, above the {_TRACE_MAX_BYTES // 2**20} "
+            "MiB limit; lower max_iter (BAEM(max_iter=...)) or do not track (DESIGN.md §51.7)."
+        )
+
+
 def _run_em(
-    problem: _core.CompiledProblem, eta0: np.ndarray, method: BAEM, *, progress: bool = False
+    problem: _core.CompiledProblem,
+    eta0: np.ndarray,
+    method: BAEM,
+    *,
+    progress: bool = False,
+    track: bool = False,
 ) -> tuple[_core.EMResult, int]:
     """Run EM, SQUAREM or Anderson EM after an optional reduced-precision warmup (DESIGN.md §29).
 
@@ -886,7 +962,7 @@ def _run_em(
     log-likelihood and log posterior are recomputed on ``problem`` at the result (DESIGN.md §44).
     """
     if method.e_step_dtype is not None:
-        return _run_em_reduced_e_step(problem, eta0, method, progress=progress), 0
+        return _run_em_reduced_e_step(problem, eta0, method, progress=progress, track=track), 0
     runner = _squarem if method.squarem else (_anderson if method.anderson else _em)
     label = "SQUAREM" if method.squarem else ("Anderson EM" if method.anderson else "EM")
     options: dict[str, Any] = {
@@ -937,13 +1013,18 @@ def _run_em(
         method=method,
         tol=method.tol,
         progress=progress,
-        options=options,
+        options={**options, "track": True} if track else options,
     )
     return out, n_warmup_iter
 
 
 def _run_em_reduced_e_step(
-    problem: _core.CompiledProblem, eta0: np.ndarray, method: BAEM, *, progress: bool
+    problem: _core.CompiledProblem,
+    eta0: np.ndarray,
+    method: BAEM,
+    *,
+    progress: bool,
+    track: bool = False,
 ) -> _core.EMResult:
     """EM with 16-bit E-step contractions (``BAEM(e_step_dtype=...)``, DESIGN.md §44).
 
@@ -976,6 +1057,7 @@ def _run_em_reduced_e_step(
             "n_newton": method.m_step_newton_steps,
             "unconstrained": method.m_step_scale == "unconstrained",
             "mixture": method.asymptote_m_step == "mixture",
+            **({"track": True} if track else {}),
         },
     )
     full = _core._with_eh_weights(problem, out.eh_weights) if problem.latent.is_eh else problem

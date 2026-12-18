@@ -351,7 +351,7 @@ def run_batch(
         )
         host = jax.tree_util.tree_map(np.asarray, out)
         for k in range(n_real):
-            one = EMResult(*(np.asarray(leaf)[k] for leaf in host))
+            one = EMResult(*(None if leaf is None else np.asarray(leaf)[k] for leaf in host))  # type: ignore[arg-type]
             n_m = int(stack.n_free[idx[k]])
             results.append(one._replace(eta=one.eta[:n_m]))
     return results

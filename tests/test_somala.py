@@ -107,6 +107,27 @@ def test_unsupported_options_raise() -> None:
         fit(model, data, method=replace(QUICK, batch_size=301), key=key)
 
 
+def test_track_params_keeps_the_iterate_of_every_epoch() -> None:
+    data = _two_factor_data().iloc[:300]
+    model = _confirmatory(list(data.columns))
+    key = jax.random.key(3)
+    plain = fit(model, data, method=QUICK, key=key)
+    traced = fit(model, data, method=QUICK, key=key, track="params")
+    assert plain.trace is None
+    trace = traced.trace
+    assert trace is not None
+    assert list(trace["iter"]) == list(traced.history["iter"])
+    free = traced.parameters[traced.parameters["free"]].drop_duplicates("free_id")
+    assert trace.shape == (traced.n_iter, 1 + len(free))
+    # The reported estimate is the Polyak-Ruppert average of the last epochs, not the last row.
+    values = trace.iloc[:, 1:].to_numpy(dtype=float)
+    steps = np.abs(np.diff(values, axis=0)).max(axis=1)
+    np.testing.assert_allclose(steps, traced.history["max_change"].to_numpy()[1:])
+    assert np.isfinite(values).all()
+    pd.testing.assert_frame_equal(plain.parameters, traced.parameters)
+    pd.testing.assert_frame_equal(plain.history, traced.history)
+
+
 # ---- the MALA kernel (V96a) -------------------------------------------------------------------
 
 
