@@ -181,6 +181,7 @@
   "test_shards": 0.2,
   "test_somala": 1500.0,
   "test_sparse_grid": 0.4,
+  "test_trace_em": 15.0,
   "test_v54_simulate": 149.7,
   "test_verbose": 90.0,
   "test_wald_profile_ci": 31.8,
