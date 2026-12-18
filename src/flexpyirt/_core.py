@@ -2115,6 +2115,8 @@ class EMResult(NamedTuple):
     em_eval_history: Array
     safeguard_history: Array
     n_safeguards: Array
+    eta_history: Array | None = None
+    """``(max_iter, n_free)`` free parameters per iteration with ``track=True``, else ``None``."""
 
 
 _SQUAREM_MAX_BACKTRACK = 10
@@ -2181,6 +2183,7 @@ class _SquaremState(NamedTuple):
     ch_hist: Array
     ev_hist: Array
     sf_hist: Array
+    eta_hist: Array | None = None
 
 
 def _zero_counts(prob: CompiledProblem, eta: Array) -> ExpectedCounts:
@@ -2220,6 +2223,11 @@ def _report(
         jax.debug.callback(on_iteration, it, loglik, log_posterior, change, n_evals, ordered=True)
 
 
+def _nan_rows(max_iter: int, eta0: Array) -> Array:
+    """Empty ``(max_iter, n_free)`` buffer of the parameter trace (DESIGN.md §51.7)."""
+    return jnp.full((max_iter, eta0.shape[0]), jnp.nan, dtype=eta0.dtype)
+
+
 def em(
     prob: CompiledProblem,
     eta0: Array,
@@ -2230,6 +2238,7 @@ def em(
     unconstrained: bool = False,
     mixture: bool = False,
     on_iteration: Callable[..., None] | None = None,
+    track: bool = False,
 ) -> EMResult:
     """Bock–Aitkin EM in a ``lax.while_loop`` (DESIGN.md §4.6, §4.7).
 
@@ -2238,22 +2247,24 @@ def em(
     iteration ``t``. EM is monotone in the log posterior (which equals the log-likelihood without
     priors). ``on_iteration`` (static; a module-level function) receives
     ``(iteration, loglik, log_posterior, change, n_em_evaluations)`` after each iteration through
-    ``jax.debug.callback`` (DESIGN.md §33).
+    ``jax.debug.callback`` (DESIGN.md §33). With the static ``track=True`` the loop state carries
+    one more array, the free parameters produced by each iteration (``EMResult.eta_history``,
+    DESIGN.md §51.7); without it the state and the compiled program are unchanged.
     """
     nan_hist = jnp.full((max_iter,), jnp.nan, dtype=eta0.dtype)
     eval_hist = jnp.zeros((max_iter,), dtype=jnp.int32)
     safe_hist = jnp.zeros((max_iter,), dtype=jnp.bool_)
     one = jnp.asarray(1, dtype=jnp.int32)
     is_eh = prob.latent.is_eh
+    if track and is_eh:
+        raise ValueError("track=True is not available for an empirical-histogram latent.")
 
-    def cond(state: tuple[Array, Array, Array, Array, Array, Array, Array, Array]) -> Array:
-        _, _, it, change, _, _, _, _ = state
+    def cond(state: tuple[Array, ...]) -> Array:
+        it, change = state[2], state[3]
         return (it < max_iter) & (change >= tol)
 
-    def body(
-        state: tuple[Array, Array, Array, Array, Array, Array, Array, Array],
-    ) -> tuple[Array, Array, Array, Array, Array, Array, Array, Array]:
-        eta, eh_w, it, _, ll_hist, lp_hist, ch_hist, ev_hist = state
+    def body(state: tuple[Array, ...]) -> tuple[Array, ...]:
+        eta, eh_w, it, _, ll_hist, lp_hist, ch_hist, ev_hist = state[:8]
         prob_t = _with_eh_weights(prob, eh_w) if is_eh else prob
         counts, ll = e_step(prob_t, eta)
         lp = ll + log_prior(prob_t, eta)
@@ -2269,7 +2280,7 @@ def em(
             change = jnp.max(jnp.abs(new_eta - eta), initial=0.0)
         next_it = it + one
         _report(on_iteration, next_it, ll, lp, change, next_it)
-        return (
+        out = (
             new_eta,
             new_w,
             next_it,
@@ -2279,8 +2290,9 @@ def em(
             ch_hist.at[it].set(change),
             ev_hist.at[it].set(next_it),
         )
+        return (*out, state[8].at[it].set(new_eta)) if track else out
 
-    init = (
+    init: tuple[Array, ...] = (
         eta0,
         prob.latent.eh_weights,
         jnp.asarray(0, dtype=jnp.int32),
@@ -2290,9 +2302,10 @@ def em(
         nan_hist,
         eval_hist,
     )
-    eta, eh_w, n_iter, change, ll_hist, lp_hist, ch_hist, ev_hist = jax.lax.while_loop(
-        cond, body, init
-    )
+    if track:
+        init = (*init, _nan_rows(max_iter, eta0))
+    final = jax.lax.while_loop(cond, body, init)
+    eta, eh_w, n_iter, change, ll_hist, lp_hist, ch_hist, ev_hist = final[:8]
     prob_fin = _with_eh_weights(prob, eh_w) if is_eh else prob
     final_ll = marginal_loglik(prob_fin, eta)
     return EMResult(
@@ -2309,6 +2322,7 @@ def em(
         em_eval_history=ev_hist,
         safeguard_history=safe_hist,
         n_safeguards=jnp.asarray(0, dtype=jnp.int32),
+        eta_history=final[8] if track else None,
     )
 
 
@@ -2573,6 +2587,7 @@ def squarem(
     unconstrained: bool = False,
     mixture: bool = False,
     on_iteration: Callable[..., None] | None = None,
+    track: bool = False,
 ) -> EMResult:
     r"""SQUAREM-accelerated Bock–Aitkin EM (Varadhan & Roland, 2008, scheme S3; DESIGN §4.6, §4.7).
 
@@ -2599,9 +2614,13 @@ def squarem(
     step :math:`\theta_{\text{new}}=F(\theta')` of an accepted candidate (3 EM map evaluations;
     DESIGN.md §15.12); if no backtracked candidate is acceptable,
     :math:`\theta_{\text{new}}=\theta_2` is used directly (2 EM map evaluations). Runs entirely
-    inside ``lax.while_loop``, one M-step per pass (DESIGN.md §28.1).
+    inside ``lax.while_loop``, one M-step per pass (DESIGN.md §28.1). With the static
+    ``track=True`` the accepted iterate of each iteration is kept in ``EMResult.eta_history``
+    (DESIGN.md §51.7); without it the loop state is unchanged.
     """
     if prob.latent.is_eh:
+        if track:
+            raise ValueError("track=True is not available for an empirical-histogram latent.")
         return _squarem_eh(
             prob,
             eta0,
@@ -2742,6 +2761,11 @@ def squarem(
             ch_hist=state.ch_hist.at[record].set(change, mode="drop"),
             ev_hist=state.ev_hist.at[record].set(next_evals, mode="drop"),
             sf_hist=state.sf_hist.at[record].set(fired, mode="drop"),
+            eta_hist=(
+                state.eta_hist.at[record].set(new, mode="drop")
+                if state.eta_hist is not None
+                else None
+            ),
         )
 
     init = _SquaremState(
@@ -2762,6 +2786,7 @@ def squarem(
         ch_hist=nan_hist,
         ev_hist=eval_hist,
         sf_hist=safe_hist,
+        eta_hist=_nan_rows(max_iter, eta0) if track else None,
     )
     out = jax.lax.while_loop(cond, body, init)
     eta = out.eta
@@ -2780,6 +2805,7 @@ def squarem(
         em_eval_history=out.ev_hist,
         safeguard_history=out.sf_hist,
         n_safeguards=out.n_safe,
+        eta_history=out.eta_hist,
     )
 
 
@@ -2803,6 +2829,7 @@ def anderson(
     unconstrained: bool = False,
     mixture: bool = False,
     on_iteration: Callable[..., None] | None = None,
+    track: bool = False,
 ) -> EMResult:
     r"""Anderson-accelerated Bock–Aitkin EM with a monotone restart safeguard (DESIGN.md §15.50).
 
@@ -2835,10 +2862,14 @@ def anderson(
     iterate is accepted (#265); the estimate returned is :math:`F(\eta_k)`.
     ``n_em_evaluations`` counts every E-step, rejected candidates included; ``n_safeguards``
     counts accepted iterations preceded by a rejection or an infeasible candidate.
-    ``on_iteration`` is as in :func:`em`.
+    ``on_iteration`` is as in :func:`em`. With the static ``track=True`` row ``t`` of
+    ``EMResult.eta_history`` is the EM image :math:`F(\eta_k)` of the iterate accepted in
+    iteration ``t`` (the last row is the estimate; DESIGN.md §51.7).
     """
     is_eh = prob.latent.is_eh
     n_free = eta0.shape[0]
+    if track and is_eh:
+        raise ValueError("track=True is not available for an empirical-histogram latent.")
     if n_free == 0 and not is_eh:
         return em(
             prob,
@@ -2849,6 +2880,7 @@ def anderson(
             unconstrained=unconstrained,
             mixture=mixture,
             on_iteration=on_iteration,
+            track=track,
         )
     lower, upper = _eta_bounds(prob, eta0)
     kind = _transform_kind(jnp.ones_like(eta0, dtype=jnp.bool_), lower, upper)
@@ -2916,6 +2948,7 @@ def anderson(
         ch_hist: Array
         ev_hist: Array
         sf_hist: Array
+        eta_hist: Array | None = None
 
     def cond(st: _State) -> Array:
         return (~st.converged) & (st.it < max_iter) & (st.n_evals < 2 * max_iter)
@@ -3004,6 +3037,7 @@ def anderson(
                 ch_hist=st.ch_hist.at[it].set(stat),
                 ev_hist=st.ev_hist.at[it].set(n_evals),
                 sf_hist=st.sf_hist.at[it].set(st.pending),
+                eta_hist=st.eta_hist.at[it].set(f_eta) if st.eta_hist is not None else None,
             )
 
         out: _State = jax.lax.cond(accept, accepted, rejected, None)
@@ -3047,6 +3081,7 @@ def anderson(
         ch_hist=nan_hist,
         ev_hist=jnp.zeros((max_iter,), dtype=jnp.int32),
         sf_hist=jnp.zeros((max_iter,), dtype=jnp.bool_),
+        eta_hist=_nan_rows(max_iter, eta0) if track else None,
     )
     fin = jax.lax.while_loop(cond, body, init)
     eta, eh_w = fin.f_eta_acc, fin.f_w_acc
@@ -3066,6 +3101,7 @@ def anderson(
         em_eval_history=fin.ev_hist,
         safeguard_history=fin.sf_hist,
         n_safeguards=fin.n_safe,
+        eta_history=fin.eta_hist,
     )
 
 

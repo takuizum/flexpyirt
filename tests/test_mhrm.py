@@ -237,8 +237,6 @@ def test_track_params_keeps_eta_per_cycle_and_changes_nothing() -> None:
 def test_track_is_validated() -> None:
     data = _two_factor_data().iloc[:300]
     model = _confirmatory(list(data.columns))
-    with pytest.raises(SpecificationError, match="MHRM"):
-        fit(model, data, method=BAEM(), track="params")
     with pytest.raises(SpecificationError, match="track"):
         fit(model, data, method=QUICK, key=jax.random.key(0), track="all")  # type: ignore[arg-type]
 
