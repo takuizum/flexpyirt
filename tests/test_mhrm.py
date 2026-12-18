@@ -201,6 +201,48 @@ def test_same_key_same_fit_and_round_trip() -> None:
     assert scores.shape == (5, 4)
 
 
+def test_track_params_keeps_eta_per_cycle_and_changes_nothing() -> None:
+    data = _two_factor_data().iloc[:300]
+    model = _confirmatory(list(data.columns))
+    key = jax.random.key(7)
+    plain = fit(model, data, method=QUICK, key=key)
+    traced = fit(model, data, method=QUICK, key=key, track="params")
+    assert plain.trace is None
+    trace = traced.trace
+    assert trace is not None
+    # One row per history row, the same ``iter``, one labelled column per free parameter.
+    assert list(trace["iter"]) == list(traced.history["iter"])
+    free = traced.parameters[traced.parameters["free"]].drop_duplicates("free_id")
+    assert trace.shape == (traced.n_iter, 1 + len(free))
+    assert trace.columns[1:].is_unique
+    # Confirmatory: the last row is the reported estimate, and max_change is the step between rows
+    # (except at the start of stage 3, which moves from the stage-2 mean, not from the last row).
+    last = trace.iloc[-1, 1:].to_numpy(dtype=float)
+    expected = free.sort_values("free_id")["estimate"].to_numpy(dtype=float)
+    np.testing.assert_allclose(last, expected)
+    steps = np.abs(np.diff(trace.iloc[:, 1:].to_numpy(dtype=float), axis=0)).max(axis=1)
+    stage = traced.history["stage"].to_numpy()
+    same = stage[1:] == stage[:-1]
+    np.testing.assert_allclose(steps[same], traced.history["max_change"].to_numpy()[1:][same])
+    # Tracking is observation only.
+    pd.testing.assert_frame_equal(plain.parameters, traced.parameters)
+    pd.testing.assert_frame_equal(plain.history, traced.history)
+    # Not saved: a round trip drops it.
+    assert FitResult.from_json(traced.to_json()).trace is None
+    # The returned frame is a copy.
+    trace.iloc[0, 1] = 1e9
+    assert traced.trace is not None and traced.trace.iloc[0, 1] != 1e9
+
+
+def test_track_is_validated() -> None:
+    data = _two_factor_data().iloc[:300]
+    model = _confirmatory(list(data.columns))
+    with pytest.raises(SpecificationError, match="MHRM"):
+        fit(model, data, method=BAEM(), track="params")
+    with pytest.raises(SpecificationError, match="track"):
+        fit(model, data, method=QUICK, key=jax.random.key(0), track="all")  # type: ignore[arg-type]
+
+
 # ---- V74a: two factors against BA-EM on product grids ----------------------------------------
 
 

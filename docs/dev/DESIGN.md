@@ -10731,6 +10731,47 @@ asymptotic standard errors and compares them with those of the other methods. It
    only when nothing else is configured and is removed after; a log line erases and redraws a
    status line; MH-RM, SOMALA, rotation and bootstrap report their stages and iterations.
 
+## 51. Tracing the parameters of MH-RM and SOMALA (`fit(..., track="params")`)
+
+1. **Problem.** `FitResult.history` keeps the scalars of each iteration (§4.6, §42, §46) but not
+   the parameter vector that produced them, so a user cannot see *which* parameter is still
+   moving when MH-RM or SOMALA fails to converge, whether a loading drifts or oscillates, or how
+   the iterates settle during the Robbins–Monro stage.
+2. **Decision: a keyword `track: Literal["params"] | None = None`** on `fit()`. Off by default.
+   `"params"` keeps the free-parameter vector $\eta$ after every MH-RM cycle and every SOMALA
+   epoch, burn-in included, one row per row of `history` (same `iter`). Like `progress` and
+   `verbose` (§50) it is a function argument, not a `MHRM`/`SOMALA` field: it changes no
+   estimate, and the method is stored in the result and its JSON. A single value (a string, not
+   a bool) leaves room for later levels (`"all"`, with the persons' $\theta$) without a second
+   keyword.
+3. **Why only MH-RM and SOMALA first.** Both loop in Python and call one compiled kernel per
+   cycle or epoch, and already convert scalars to the host each time (the convergence check
+   needs `max_change`). Appending a copy of $\eta$ adds no synchronization beyond that and no
+   static buffer; the cost is `n_cycles × n_free` floats on the host (1 500 free parameters and
+   5 000 cycles: 60 MB in `float64`). BA-EM runs in `lax.while_loop`, so a trace needs a buffer
+   of static size `max_iter × n_free` on the device; that, and how to thin it, is left for its
+   own design. `fit(..., track="params")` with `BAEM` raises `SpecificationError` rather than
+   returning nothing.
+4. **What a row is.** MH-RM: $\eta$ after the update of the cycle (the `max_change` of the same
+   row is the distance to the row before; the first row is measured from the starting values,
+   which are not in the trace, and the first row of stage 3 from the stage-2 mean, which is
+   not either). SOMALA: the last iterate of the epoch, not the mean over the
+   batch updates and not the Polyak–Ruppert average of the last epochs that the result reports
+   (§46); the average can be formed from the trace.
+5. **Where it lives.** `FitResult.trace`: a `DataFrame` with the column `iter` and one column
+   per free parameter, in `free_id` order, or `None` when `track` was `None`. The column label
+   is `"item:param"` of the first row of the parameter table with that `free_id`; when two
+   labels coincide (several groups) it is `"group:item:param"`, and when they still coincide
+   `"...#free_id"`. The values are on the natural scale of `parameters["estimate"]`, except
+   that an exploratory fit (§41) traces the chain as it was sampled, before the reflection and
+   rotation that `finish` applies to the estimates. `trace` is not saved by `to_json()` and is
+   `None` after `from_json()` (as `starts`), so no `schema_version` change. `bootstrap()`
+   refits do not trace.
+6. **Tests.** `tests/test_mhrm.py` and `tests/test_somala.py`: off by default (`trace is None`);
+   with `track="params"` one row per history row, columns of the free parameters, the last MH-RM
+   row equal to the (unreflected, confirmatory) estimate, the estimates identical with and
+   without tracking for the same key; `BAEM` with `track` raises.
+
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.

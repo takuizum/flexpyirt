@@ -383,6 +383,19 @@ class FitResult:
     _design_vcov: np.ndarray | None = field(default=None, repr=False)
     _rotation: Any = field(default=None, repr=False)
     _dtype: str = field(default_factory=float_dtype, repr=False)
+    _trace: pd.DataFrame | None = field(default=None, repr=False)
+
+    @property
+    def trace(self) -> pd.DataFrame | None:
+        """Free parameters after every MH-RM cycle or SOMALA epoch, or ``None`` (DESIGN.md §51).
+
+        Set by ``fit(..., track="params")`` with ``method=MHRM()`` or ``SOMALA()``: the column
+        ``iter`` (as in ``history``) and one column per free parameter in ``free_id`` order,
+        labelled ``item:param`` (``group:item:param`` when that is ambiguous). SOMALA rows are
+        the iterates after each epoch, not the averaged estimate; an exploratory fit traces the
+        chain before reflection and rotation. Not saved by :meth:`to_json`.
+        """
+        return None if self._trace is None else self._trace.copy()
 
     @property
     def starts(self) -> pd.DataFrame | None:

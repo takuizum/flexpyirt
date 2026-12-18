@@ -8113,6 +8113,45 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
    他に何も設定がないときだけ `stderr` に書き、終わると外れる。ログの行は状態行を消して描き直す。MH-RM、SOMALA、回転、
    ブートストラップが段階と反復を報告する。
 
+## 51. MH-RM と SOMALA のパラメタの追跡（`fit(..., track="params")`）
+
+1. **問題。** `FitResult.history` は各反復のスカラー量を持つ（§4.6、§42、§46）が、それを生んだ
+   パラメタのベクトルは持たない。MH-RM や SOMALA が収束しないとき、どのパラメタがまだ動いて
+   いるのか、負荷量がドリフトしているのか振動しているのか、Robbins–Monro 段階で反復値が
+   どう落ち着くのかを、利用者が見られない。
+2. **決定: `fit()` にキーワード `track: Literal["params"] | None = None` を足す。** 既定は
+   オフ。`"params"` は、MH-RM の全サイクルと SOMALA の全エポック（バーンインを含む）の
+   あとの自由パラメタのベクトル $\eta$ を、`history` の 1 行につき 1 行、同じ `iter` で
+   残す。`progress` や `verbose`（§50）と同じく関数の引数であって、`MHRM`/`SOMALA` の
+   フィールドではない。推定値を変えないうえ、手法は結果とその JSON に保存されるため。bool
+   でなく文字列にしたのは、あとの段階（`"all"`、個人の $\theta$ を含む）を第 2 のキー
+   ワードなしで足せるようにするため。
+3. **最初は MH-RM と SOMALA だけにする理由。** どちらも Python のループで、サイクルまたは
+   エポックごとにコンパイル済みのカーネルを 1 回呼び、そのつどスカラーをホストに移している
+   （収束判定が `max_change` を要する）。$\eta$ のコピーを足しても、同期は増えず、静的な
+   バッファも要らない。コストはホスト側の `n_cycles × n_free` 個の浮動小数点数（自由パラメタ
+   1 500 個、5 000 サイクルで `float64` 60 MB）。BA-EM は `lax.while_loop` の中で動くので、
+   トレースにはデバイス上に静的な大きさ `max_iter × n_free` のバッファが要る。それと間引き
+   の方法は別の設計とする。`BAEM` に `track="params"` を渡したときは、何も返さずに済ます
+   のでなく `SpecificationError` を出す。
+4. **1 行の意味。** MH-RM: そのサイクルの更新後の $\eta$（同じ行の `max_change` は前の行との
+   距離。最初の行は開始値からの距離で、開始値はトレースに入らない。第 3 段階の最初の行は第 2 段階の
+   平均からの距離で、これも入らない）。SOMALA: そのエポックの
+   最後の反復値。バッチ更新の平均でも、結果が報告する最後の数エポックの Polyak–Ruppert 平均
+   （§46）でもない。平均はトレースから作れる。
+5. **置き場所。** `FitResult.trace`: 列 `iter` と、自由パラメタごとに 1 列（`free_id` の順）を
+   持つ `DataFrame`。`track` が `None` なら `None`。列名は、その `free_id` を持つパラメタ表の
+   最初の行の `"item:param"`。ラベルが重なる（複数群）ときは `"group:item:param"`、それでも
+   重なるときは末尾に `"#free_id"` を付ける。値は `parameters["estimate"]` と同じ自然尺度。
+   ただし探索的な当てはめ（§41）は、`finish` が推定値に施す反転と回転の前の、サンプリング
+   されたままの連鎖をトレースする。`trace` は `to_json()` で保存せず、`from_json()` のあとは
+   `None`（`starts` と同じ）なので、`schema_version` は変えない。`bootstrap()` の再推定は
+   トレースしない。
+6. **テスト。** `tests/test_mhrm.py` と `tests/test_somala.py`: 既定ではオフ（`trace is None`）。
+   `track="params"` では `history` と同じ行数、自由パラメタの列、MH-RM の最後の行が（確認的
+   で反転なしの）推定値に等しいこと、同じ key で追跡の有無によらず推定値が同一であること。
+   `BAEM` に `track` を渡すと例外になること。
+
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.

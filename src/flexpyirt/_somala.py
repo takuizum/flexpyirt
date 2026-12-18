@@ -423,6 +423,7 @@ def fit_somala(
     key: Array,
     progress: bool = False,
     data_start: bool = True,
+    track: bool = False,
 ) -> FitResult:
     """Fit ``model`` by SOMALA / D-SOMALA (DESIGN.md §46) and return a :class:`FitResult`.
 
@@ -469,6 +470,7 @@ def fit_somala(
         )
     history: list[tuple[int, int, float, float, float, float, float, bool]] = []
     iterates: list[np.ndarray] = []
+    trace: list[np.ndarray] | None = [] if track else None
     previous: np.ndarray | None = None
     n_small = 0
     converged = False
@@ -492,6 +494,8 @@ def fit_somala(
             )
             change = _max_abs(np.asarray(new - eta))
             eta = new
+            if trace is not None:
+                trace.append(np.asarray(eta))
             history.append(
                 (
                     epoch,
@@ -586,4 +590,5 @@ def fit_somala(
         converged=converged,
         method=method,
         progress=progress,
+        trace=trace,
     )

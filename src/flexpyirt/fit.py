@@ -101,6 +101,7 @@ def fit(
     key: jax.Array | None = None,
     progress: bool = True,
     verbose: bool | int = False,
+    track: Literal["params"] | None = None,
 ) -> FitResult:
     r"""Estimate an IRT model by MMLE or MAP with Bock–Aitkin EM.
 
@@ -212,6 +213,11 @@ def fit(
         acceptance, largest change). Without a handler configured, the lines go to
         ``sys.stderr``. Independent of ``progress``; the estimates are the same either way, and
         ``0`` and ``1`` run the same compiled EM program (DESIGN.md §50).
+    track : {"params"} or None, default None
+        ``"params"`` keeps the free-parameter vector after every MH-RM cycle or SOMALA epoch
+        in :attr:`FitResult.trace`, one row per row of ``history``, to see which parameters
+        are still moving. Only for ``method=MHRM()`` and ``method=SOMALA()``; ``BAEM`` raises
+        :class:`SpecificationError`. The estimates are the same either way (DESIGN.md §51).
 
     Returns
     -------
@@ -238,6 +244,12 @@ def fit(
     """
     check_precision()
     _progress.check_progress(progress)
+    if track not in (None, "params"):
+        raise SpecificationError(f"track must be None or 'params', got {track!r}.")
+    if track is not None and not isinstance(method, (MHRM, SOMALA)):
+        raise SpecificationError(
+            "track='params' is available for method=MHRM() and method=SOMALA() only."
+        )
     if isinstance(method, (MHRM, SOMALA)):
         return _fit_mhrm(
             spec,
@@ -254,6 +266,7 @@ def fit(
             n_starts=n_starts,
             key=key,
             progress=progress,
+            track=track is not None,
         )
     if se == "louis":
         raise SpecificationError(
@@ -455,6 +468,7 @@ def _fit_mhrm(
     n_starts: int,
     key: Any,
     progress: bool,
+    track: bool = False,
 ) -> FitResult:
     """Fit by MH-RM (DESIGN.md §42) or SOMALA (§46).
 
@@ -489,6 +503,7 @@ def _fit_mhrm(
             key=key,
             progress=progress,
             data_start=table is None,
+            track=track,
         )
     return _mhrm.fit_mhrm(
         spec,
@@ -499,6 +514,7 @@ def _fit_mhrm(
         eta0=eta0,
         key=key,
         progress=progress,
+        track=track,
     )
 
 
