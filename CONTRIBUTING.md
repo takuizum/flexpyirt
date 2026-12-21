@@ -134,6 +134,8 @@ release PR); check the nightly run before ticking a ROADMAP item.
 - A module runs on one worker, so a fit that takes minutes goes in a module of its own (see
   `tests/_mirt_multigroup.py` and `tests/test_mirt_m4_multigroup_*.py`).
 - CI keeps a persistent JAX compilation cache between runs (`JAX_COMPILATION_CACHE_DIR`).
+  `scripts/prune_jax_cache.py` limits its size after the tests; do not set
+  `JAX_COMPILATION_CACHE_MAX_SIZE`, which makes the parallel workers wait for a file lock (#344).
 - Full-tier shards are balanced by the seconds per module in `tests/durations.json`, fast-tier
   shards by those in `tests/durations-fast.json` (`--durations-file`). After adding or splitting
   heavy modules, refresh them: `uv run pytest --write-durations tests/durations.json` and

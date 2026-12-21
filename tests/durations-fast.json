@@ -97,6 +97,7 @@
   "test_precision": 6.6,
   "test_progress": 0.2,
   "test_projection": 5.8,
+  "test_prune_jax_cache": 0.2,
   "test_pw_linking": 70.0,
   "test_quadrature_gh": 45.9,
   "test_quadrature_qmc": 331.8,
