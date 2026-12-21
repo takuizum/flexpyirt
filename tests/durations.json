@@ -160,6 +160,7 @@
   "test_precision": 26.4,
   "test_progress": 386.6,
   "test_projection": 2521.8,
+  "test_prune_jax_cache": 0.2,
   "test_pw_linking": 125.0,
   "test_quadrature_gh": 213.0,
   "test_quadrature_qmc": 162.6,

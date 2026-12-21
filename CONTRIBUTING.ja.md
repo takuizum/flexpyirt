@@ -117,6 +117,8 @@ mirt 参照値との照合は、full 層（夜間実行またはリリース PR�
 - `tests/test_mirt_*.py` はモジュールごと slow にする（`pytestmark = pytest.mark.slow`）。`test_mirt_m1.py` だけは例外。
 - 1 モジュールは 1 ワーカーで走るので、数分かかるフィッティングは専用のモジュールに分ける（`tests/_mirt_multigroup.py` と `tests/test_mirt_m4_multigroup_*.py` を参照）。
 - CI は JAX の永続コンパイルキャッシュ（`JAX_COMPILATION_CACHE_DIR`）を実行間で引き継ぐ。
+  大きさはテストの後に `scripts/prune_jax_cache.py` で抑える。`JAX_COMPILATION_CACHE_MAX_SIZE` は
+  並列のワーカーがファイルロックを待ち合うので設定しない（#344）。
 - full 層のシャードは `tests/durations.json`、fast 層のシャードは `tests/durations-fast.json`（`--durations-file`）に記録したモジュールごとの秒数で均等に分ける。重いモジュールを足したり分けたりしたら更新する：
   `uv run pytest --write-durations tests/durations.json` と `uv run pytest -m "not slow" -n 4 --write-durations tests/durations-fast.json`（または CI 実行が残す `durations-*` アーティファクトをまとめる）。すべてのテストモジュールが `tests/durations.json` に載っている必要がある（`tests/test_shards.py` が検査）。新しいモジュールには、CI が測るまで見積もりを書いておく。ファイルにないモジュールは、テストの数 × 1 テストあたりの平均秒数として扱う。
 - CI は 1 つのテストを 1 時間で（pytest-timeout、`.github/workflows/ci.yml` の `TEST_TIMEOUT`）、ジョブを 2 時間（fast）または 4 時間（full）で止める。GitHub の 6 時間の上限よりずっと前に失敗させるため。full 層は `-v` で走るので、ログにテスト名が出る。
