@@ -612,7 +612,10 @@ new form $X$ to those of an old form $Y$ (Kolen & Brennan, 2014).
   $f(x)=\sum_qL(x\mid\theta_q)w_q$ ([section 15](#15-summed-scores-information-and-reliability)),
   are equated by the equipercentile method: $e_Y(x)$ is the score of $Y$ with the same percentile
   rank as $x$. The population is that of the new form, of the old form, or a weighted mixture of
-  the two (a synthetic population; Braun & Holland, 1982).
+  the two (a synthetic population; Braun & Holland, 1982). With several factors the sum runs over
+  the nodes $\boldsymbol\theta_q$ of a multidimensional grid and nothing else changes, whereas
+  true-score equating is no longer defined: $\tau^X(\boldsymbol\theta)=x$ has infinitely many
+  solutions, with different values of $\tau^Y$.
 
 The two methods agree closely when the model fits and differ mostly at the ends of the score
 range. A **raw-to-scale table** applies the same ideas to one form: each summed score gets the

@@ -3207,8 +3207,8 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
      合計得点の尺度に変換する。`new` と `old` は $\theta$ 尺度が一致している `FitResult`（FIPC、同時推定、
      または同じ推定結果を `new_items` / `old_items` で 2 つのフォームに分けたもの）か、`link=` に
      `new` の尺度を `old` の尺度へ写す `LinkResult`（$\theta_Y = A\theta_X + B$、§16.5）を渡す。
-     共通尺度は常に旧フォームの尺度。`link` は 1 次元で、その source / target の群が
-     `new_group` / `old_group` と一致しなければならない。
+     共通尺度は常に旧フォームの尺度。`link` の source / target の群は `new_group` / `old_group` と
+     一致しなければならない。この節は 1 因子の場合で、$D>1$ の観測得点等化は §35.17。
    - `score_distribution(res, *, items=None, group=None)` → DataFrame `score`, `probability`:
      ある群の推定母集団におけるフォームのモデル上の合計得点分布。
    - `scale_table(res, *, slope, intercept, method="true_score", items=None, group=None,
@@ -4253,8 +4253,8 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
       では `jax.jacobian` の微分が閉じた式の中心差分と一致する。2 因子 2PL のフォームで、`link()` の `vcov`（対角・直交・
       斜交）、連鎖と逆リンクの `vcov` が、全体（推定結果 → リンク → 連鎖）の中心差分による共分散と相対 $10^{-4}$ で一致し、
       リンクとその逆の連鎖は共分散 0 の恒等変換になる（`tests/test_link_multidim_chain.py`）。
-    - **#206 の残り**: $D>1$ の `link_multiple()`（項目 16）と、多次元の `irt_equate()` / `scale_table()`（項目 17、未了）。
-      `irt_equate()` と `scale_table()` は今も多次元の推定結果を拒む。
+    - **#206 の残り**: $D>1$ の `link_multiple()`（項目 16）と、多次元の観測得点の `irt_equate()`（項目 17）。
+      `scale_table()` は多次元の推定結果を拒む。
 16. **多次元のフォームの同時リンキング**（#206、段階 2。`link_multiple(..., transformation="diagonal")`）。基準以外の
     各フォームに §19 のいずれかの族の $\boldsymbol\theta_{\text{base}}=\mathbf A_t\boldsymbol\theta_t+\boldsymbol\beta_t$ を
     与える（$\mathbf A_{\text{base}}=\mathbf I$、$\boldsymbol\beta_{\text{base}}=\mathbf 0$）。パラメタは各フォームの
@@ -4289,22 +4289,37 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
       どの基準でも一致しなければならない（1 次元の方法も同じ性質を持つ）。(d) デルタ法の SE が、全体（推定結果 →
       `link_multiple()`）の中心差分による共分散と相対 $10^{-4}$ で一致する。偏りと被覆率のシミュレーションは入れない:
       (a)〜(d) で式と微分を確かめ、推定量の統計的性質は、帰着先の公刊された 1 次元の方法のものである。
-17. **多次元の `irt_equate()` / `scale_table()`（#206、段階 3: 設計のみ、未了）。**
+17. **多次元の観測得点の `irt_equate()`**（#206、段階 3。$D>1$ の `irt_equate(..., method="observed_score")` と
+    `score_distribution()`）。
     - **真値等化は $D>1$ では定義できない**: $\tau_X(\boldsymbol\theta)=x$ は $(D-1)$ 次元の集合で、その上で $\tau_Y$ は一定で
-      ないので、等化した真値が 1 つに決まらない。`method="true_score"` は今後も多次元の推定結果を拒む（合成方向、たとえば
-      Reckase の参照合成を使うなら、別に定める別の方法になる）。
-    - **観測得点等化は定義できる**: 合計得点の分布 $f_X(x)=\sum_qw_q\,P(X=x\mid\boldsymbol\theta_q)$ は、$D$ 次元の格子の各節点
-      での Lord–Wingersky 再帰だけで求まり、`_equating.score_distribution` / `form_probs` はすでに $(Q,D)$ の節点で
-      `kernel.log_prob` を評価できる。合成母集団は項目 5 と同じ: 新しい母集団の $(Q,D)$ 格子を
-      $\mathbf A\boldsymbol\theta_q+\boldsymbol\beta$ で旧尺度に移し（重みは固定）、旧母集団の格子はそのまま使う。
-      等パーセンタイルの段階は変わらない。SE はリンクの $\kappa$ の微分（項目 15）を通じて、項目 6 と同じ `jax.jacrev` で求める。
-    - **作業。** `equating._require_fit` / `_FormSpec` / `_form_maker` を $D$ 個の傾きと `_fitted_grid` の `(Q, D)` の母集団格子に
-      対応させ、$D>1$ の `irt_equate(method="observed_score")` を多次元のリンクで動かす（形と因子名を検査）。
-      `score_distribution()` も $D>1$ に。`scale_table()` は 1 次元のまま: その $\theta(x)$ の変換にも多次元版がない（EAPsum は
-      得点ごとに $D$ 次元のベクトルになる）。
-    - **照合の計画。** 多次元 IRT の観測得点等化の R 実装は見当たらない。(a) $D=1$ で V51・V63 の結果に帰着、(b) 合計得点の
-      分布を、短いフォームの全反応パターンの総当たりと同じ格子で比べる、(c) 各項目が 1 つの因子だけに負荷し因子が独立な
-      $D=2$ のフォームを、その因子での 1 次元の計算と比べる、(d) SE を全体の中心差分と比べる。
+      ないので、等化した真値が 1 つに決まらない。`method="true_score"`（既定）は多次元の推定結果を拒み、エラーで
+      `"observed_score"` を案内する（合成方向、たとえば Reckase の参照合成を使うなら、別に定める別の方法になる）。
+    - **観測得点等化**に要るのは合計得点の分布 $f_X(x)=\sum_qw_q\,P(X=x\mid\boldsymbol\theta_q)$ だけで、母集団の $(Q,D)$ 格子
+      （`_fitted_grid`）の各節点での Lord–Wingersky 再帰で求まる。合成母集団は項目 5 と同じ: 新しい母集団の格子を
+      $\mathbf A\boldsymbol\theta_q+\boldsymbol\beta$ で旧尺度に移し（重みは固定）、旧母集団の格子はそのまま使う。新フォームの
+      項目は $\mathbf A^{-1}(\boldsymbol\theta-\boldsymbol\beta)$ で評価する（`_equating.form_probs`、`jnp.linalg.solve`）。
+      等パーセンタイルの段階は変わらない。
+    - **表し方。** `Form.slope` は 1 因子ならスカラー、それ以外は $(D,D)$ 行列で、その階数で経路を選ぶ。スカラーの経路は
+      残したので、1 次元の結果は変わらない。真値等化と `scale_table()` はスカラーの経路だけを使う。
+    - **標準誤差。** 項目 6 で $c=\kappa=(\operatorname{vec}\mathbf A,\boldsymbol\beta)$ とする:
+      $(\eta_X,\eta_Y,\kappa)$ についての `jax.jacrev` をとり、最後の部分をリンクが持つ $\partial\kappa/\partial\eta$（項目 15）に
+      通す。したがって `link()`、`inverse()`、`link_chain()`、`link_multiple()` のどのリンクも使える。潜在分布の重みは固定する
+      （項目 7）。$D>1$ では、推定した因子間相関の標本変動もこれに含まれない。
+    - **検査。** 2 つの推定結果の $D$ は同じでなければならない。リンクがあれば、その因子名は新しい推定結果のものと一致する
+      こと（`link()` は因子を位置で対応させるので、旧い推定結果の因子名は違ってよい）。リンクがなければ、軸の対応を示すものが
+      ほかにないので、両者の因子名が順序も含めて同じこと。双因子・two-tier モデルは `link()` と同じく拒む: `_fitted_grid` が
+      作るのは縮約した格子ではなく直積格子の全体である。テスト特性曲線は曲面になり、この方法は漸近値を使わないので、
+      `new_range` / `old_range` は NaN。
+    - **回転した探索的モデル。** `rotate()`（§41.7）は傾きを固定扱いにして `vcov` から除くので、デルタ法がその誤差を黙って
+      落としてしまう。どちらかのフォームか、リンクの元の推定結果が回転済みなら、`se=True` はエラーにする。回転前の推定結果でも、
+      求積誤差を除いて分布は同じである。
+    - **`scale_table()` は 1 次元のまま**: その $\theta(x)$ の変換には多次元版がない（EAPsum は得点ごとに $D$ 次元のベクトルに
+      なる）。
+    - **照合（V103）。** 多次元 IRT の観測得点等化の R 実装は見当たらない。(a) 行列の経路を $D=1$ で通し、V51 の等化得点と
+      V63 の等化得点・SE に、それぞれの許容誤差で一致、(b) 斜交のリンクと合成母集団での合計得点の分布が、NumPy で書いた
+      全反応パターンの総当たりと $10^{-12}$ で一致、(c) 独立な 2 因子の一方だけに負荷するフォームが、その因子での 1 次元の
+      計算と $10^{-11}$ で一致、(d) リンクと逆リンクのそれぞれで、SE が全体（推定結果 → リンク → 等化）の中心差分と相対
+      $10^{-4}$ で一致（`tests/test_equating_multidim.py`）。
 18. **尤度に基づく同時リンキング: 推定値の共分散で重み付けする**
     （`link_multiple(method="likelihood" | "independent_likelihood")`。Battauz, 2017。equateMultiple の `lik` / `indlik`）。
     - **課題。** 項目 12 の目的関数による方法とモーメント法は、パラメタの推定精度にかかわらず、どの共通項目にも同じ重みを

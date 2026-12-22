@@ -3648,7 +3648,8 @@ irt_equate(new, old, *, method="true_score", new_items=None, old_items=None, lin
 Equate every summed score $x=0,\dots,X$ of a new form to the summed-score scale of an old form
 once both are on one $\theta$ scale ([guide section 15](guide.md#equating-and-raw-to-scale-tables)).
 The common scale is the old form's; with `link=` the new form's items are evaluated at
-$(\theta-B)/A$. Unidimensional models, every item model, single and multiple groups.
+$(\theta-B)/A$. Every item model, single and multiple groups; multidimensional models with
+`method="observed_score"` only.
 
 - `"true_score"` (Lord, 1980; Kolen & Brennan, 2014, §6.5): $e_Y(x)=\tau_Y(\theta_x)$ with
   $\tau_X(\theta_x)=x$ on the test characteristic curves $\tau(\theta)=\sum_j\sum_kk\,P_{jk}(\theta)$,
@@ -3664,6 +3665,15 @@ $(\theta-B)/A$. Unidimensional models, every item model, single and multiple gro
 Validated against equateIRT and SNSequate (dichotomous 3PL / 2PL) and against references built
 from mirt and the equate package (GRM, GPCM, 3PL, 2PL).
 
+With $D>1$ factors, `"observed_score"` sums over each population's $D$-dimensional quadrature grid,
+and a multidimensional `link` $\boldsymbol\theta_Y=\mathbf A\boldsymbol\theta_X+\boldsymbol\beta$ moves
+the new population to $\mathbf A\boldsymbol\theta_q+\boldsymbol\beta$. Both fits need the same number
+of factors and, without a `link`, the same factor names in the same order. `"true_score"` is not
+available, because $\tau_X(\boldsymbol\theta)=x$ then holds on a whole curve or surface of
+$\boldsymbol\theta$ and does not give one equated score. Bifactor and two-tier models are not
+supported. No other implementation is known to compare with; the results are checked against
+enumeration of all response patterns, the unidimensional computation and numerical derivatives.
+
 With `se=True` the table gains `equated_se`, the delta-method standard error (Ogasawara, 2001,
 2003) over the item parameters of both forms and, with `link=`, the linking constants and the
 common-item parameters they depend on (from `link()` / `link_chain()`). Each fit's `vcov` is
@@ -3673,22 +3683,23 @@ against equateIRT `score(se = TRUE)` (true-score and observed-score, direct and 
 
 | Argument | Type | Description |
 |---|---|---|
-| `new` | `FitResult` | Unidimensional fit containing the new form $X$ |
-| `old` | `FitResult` | Unidimensional fit containing the old form $Y$ (may be `new`) |
+| `new` | `FitResult` | Fit containing the new form $X$ (unidimensional for `"true_score"`) |
+| `old` | `FitResult` | Fit containing the old form $Y$ (may be `new`), with as many factors as `new` |
 | `method` | `"true_score"` / `"observed_score"` | Equating method (default `"true_score"`) |
 | `new_items`, `old_items` | list[str], optional | Items of each form (default: all items of the fit) |
-| `link` | `LinkResult`, optional | `link(new, old)`: maps the scale of `new` onto that of `old` (unidimensional; its groups must be `new_group` / `old_group`) |
+| `link` | `LinkResult`, optional | `link(new, old)`: maps the scale of `new` onto that of `old` (as many factors as the fits; its groups must be `new_group` / `old_group`) |
 | `new_group`, `old_group` | str, optional | Group of each form's parameters and population; required for a multiple-group fit |
 | `population` | `"new"` / `"old"` / `"synthetic"` | Population of observed-score equating: $w_1=1$, $w_1=0$ or $w_1=$ `synthetic_weight` (default `"new"`; observed-score method only) |
 | `synthetic_weight` | float, optional | Weight $w_1\in[0,1]$ of the new form's population; required with `population="synthetic"` and not allowed otherwise |
-| `se` | bool | Add the column `equated_se` (default `False`). Needs the fits' `vcov` and, with `link=`, a link from `link()` / `link_chain()` computed from fits with standard errors; otherwise `SpecificationError` |
+| `se` | bool | Add the column `equated_se` (default `False`). Needs the fits' `vcov` and, with `link=`, a link from `link()` / `link_chain()` computed from fits with standard errors; otherwise `SpecificationError`. Not available for a rotated exploratory fit: use the unrotated one, which gives the same distributions |
 
 **Returns**: [`IRTEquatingResult`](#irtequatingresult)
 
-**Raises**: `SpecificationError` (multidimensional fit,
-unknown or duplicated items, missing or unknown group, a `link` that is not a unidimensional
-`LinkResult` between these groups or lacks the new form's items, invalid `population` /
-`synthetic_weight`, or, for the true-score method, a test characteristic curve that decreases),
+**Raises**: `SpecificationError` (unknown or duplicated items, missing or unknown group, fits with
+different numbers of factors, a bifactor or two-tier model, a `link` that is not a `LinkResult` of
+the same factors between these groups or lacks the new form's items, invalid `population` /
+`synthetic_weight`, or, for the true-score method, a multidimensional fit or a test characteristic
+curve that decreases),
 `ConvergenceWarning` (the true-score solver did not converge).
 
 **Example**
@@ -3707,7 +3718,7 @@ print(observed.table.round(3).head())
 | `table` | `DataFrame`: `score` (new form, $0..X$), `equated` (on the old form's summed-score scale), for the true-score method `theta` (on the old form's scale; $\pm\infty$ beyond the asymptotes), and with `se=True` `equated_se` |
 | `method` | `"true_score"` / `"observed_score"` |
 | `new_items`, `old_items` | Items of the two forms |
-| `new_range`, `old_range` | Lower and upper asymptotes $(\tau^{\mathrm{lo}},\tau^{\mathrm{hi}})$ of the two test characteristic curves |
+| `new_range`, `old_range` | Lower and upper asymptotes $(\tau^{\mathrm{lo}},\tau^{\mathrm{hi}})$ of the two test characteristic curves (NaN for multidimensional models) |
 | `population`, `synthetic_weight` | Population and $w_1$ of observed-score equating (`None` for the true-score method) |
 | `new_distribution`, `old_distribution` | `DataFrame`s `score`, `probability`: the model-implied distributions in the synthetic population (observed-score method; `None` otherwise) |
 
@@ -3723,7 +3734,8 @@ The model-implied summed-score distribution $f(x)=\sum_qL(x\mid\theta_q)w_q$ of 
 Lord–Wingersky likelihood of its items over the group's fitted latent distribution, any latent
 family). For all items of a `Normal` fit it is the `probability` column of
 [`summed_score_table`](#summed_score_table). Columns `score`, `probability`. `group` is required
-for a multiple-group fit.
+for a multiple-group fit. Multidimensional fits are integrated over the $D$-dimensional quadrature
+grid; bifactor and two-tier fits are not supported.
 
 **Example**
 
