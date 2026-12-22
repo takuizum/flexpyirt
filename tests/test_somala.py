@@ -999,6 +999,7 @@ def test_six_factor_exploratory_against_mirt_mhrm() -> None:
 # ---- the log-likelihood of a stochastic fit (DESIGN §46.13, V96h) ------------------------------
 
 
+@pytest.mark.slow
 def test_loglik_is_not_evaluated_by_default() -> None:
     data = _two_factor_data().iloc[:300]
     model = _confirmatory(list(data.columns))
