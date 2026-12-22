@@ -178,7 +178,7 @@ English | [日本語](VALIDATION.ja.md)
   | V85 (failed) | the Oakes information of a two-factor latent regression with a free correlation cannot be inverted; in a small example ($N=400$) the SE of the correlation is 0.022, below the 0.042 it would have with $\boldsymbol\theta$ observed. The script needed those SEs only for the record and no longer asks for them | regression in mirt |
   | V65 (3PL) | `PLCI.mirt()` stops early on the lower end of t04.d (0.890; −0.072 on 1.48.5, and flexpyirt's end point gives the cut-off on a refit) | regression in mirt |
   | V38, V40, V74, V75, V88 | values at mirt's convergence tolerance, near-zero $X^2$ and covariances, reflected factors (V88: the 4PL fit mirt does not converge on) | no real change |
-  | V26 (M7) | the empirical-histogram and Davidian cases follow V6 and V19. With free correlations on coarse grids the estimates move too (three factors: correlations by up to 2.3e-3, log-likelihood 5.5e-4); the test fixes the parameters at mirt's estimates | as V6 and V19; the rest no real change |
+  | V26 (M7) | the empirical-histogram and Davidian cases follow V6 and V19; mirt's Davidian estimates are now standardized (mean 0, variance 1), which the script records, and the test takes the sum of the grid weights out of the two-group log-likelihood (1.5e-4 in the GRM case, exactly). With free correlations on coarse grids the estimates move too (three factors: correlations by up to 2.3e-3, log-likelihood 5.5e-4); the test fixes the parameters at mirt's estimates | as V6 and V19; the rest no real change |
   | V13 (3PL), V14, V53 | ML scores of patterns whose ML diverges switch between the bound ($\pm20$) and $\pm\infty$; V13 has one pattern fewer. These values flip with the mirt version on one machine and with the machine on one version (#264) | no real change |
   | V19c | differs between machines, not between versions | machine |
   | V78 | the machine used here follows another Monte Carlo path than the CI runner, on 1.48.5 as on 1.49.4; the CI values are the same on 1.48.7 and 1.49.3, so the committed file (#264) is kept | machine, not adopted |
@@ -197,7 +197,8 @@ English | [日本語](VALIDATION.ja.md)
   - **V6**: `TOL` is 5e-7 (1e-9 before; also V35's EH case, 1e-7 before). The weights creep along a flat
     ridge, and mirt now waits for them: V6a takes 30,814 cycles for 1e-6 and 45,932 for 5e-7.
   - Tests that asserted a mirt bug now assert the agreement (V7, V12, V18, V19, V22, V23, V39, V42,
-    V62), and V66 compares with mirt's own `lagrange()` when a fixed parameter is released (2e-5 relative,
+    V62), and V21 compares every parameter on its wide grid (the block left out before was an effect
+    of the old grid), and V66 compares with mirt's own `lagrange()` when a fixed parameter is released (2e-5 relative,
     a new check; measured 9.4e-6). V65 excludes the lower end of t04.d from the comparison and checks it
     through the refit instead. V75's GPCM fit can end in the mirror image (both factors reflected, same
     log-likelihood; the machine decides, as on 1.48.7), so its test aligns one sign per factor for the rotated slopes and the EAPs together.
@@ -607,15 +608,15 @@ English | [日本語](VALIDATION.ja.md)
   structure with anchors q01–q03 / q07–q09, and a cross-loading q07 with anchors q01–q03 /
   q08–q10), focal means and variances free, correlations free in both groups, 81 points per
   dimension on $[-9, 9]$ (`validation/r/m4_mirt_multigroup_reference.R` →
-  `tests/reference/v21_mirt_multigroup.json`, `NR`, `TOL = 1e-10`). mirt stops short of
-  the maximum along one factor's ridge (that factor's focal mean/variance traded against its
-  slopes): flexpyirt reproduces mirt's log-likelihood at mirt's estimates exactly, yet its own
-  solution is 3.2e-5 higher, and the score at mirt's estimates is ~0.035 / ~0.018 for that
-  factor's focal variance / mean (< 1e-3 elsewhere) while flexpyirt's is < 1e-6. The gap did not
-  shrink from 31 to 81 points per dimension (issue #20, item 13). Hence parameters and SEs
-  outside that factor's block (its items' slopes and intercepts, its focal mean/variance) are
-  compared at the usual tolerances (`1e-4`, SE `1e-3` relative), and the block is checked by
-  likelihood (flexpyirt higher) and stationarity. Oakes equals the direct Hessian, EM and SQUAREM
+  `tests/reference/v21_mirt_multigroup.json`, `NR`, `TOL = 1e-10`). Every estimate
+  and SE agrees within 2e-8 and the log-likelihoods within 4e-9 (measured; tolerances `1e-4`, SE
+  `1e-3` relative), and the score at mirt's estimates is below 1e-7. Up to #307 the grid was
+  $[-6, 6]$, and one factor's focal mean and variance, with its slopes, were left out of the
+  comparison: flexpyirt's solution was 3.2e-5 higher and the score at mirt's estimates 0.035 / 0.018,
+  read as mirt stopping short on a ridge (issue #20, item 13). The cause was the cut-off at $\pm6$
+  of a density with variance 1.6: mirt updates the latent moments in closed form, which does not
+  maximize the likelihood of the truncated density. More points on the same range could not help.
+  Oakes equals the direct Hessian, EM and SQUAREM
   are monotone, scoring and JSON round-trip work. Tests: `tests/test_mirt_m4_multigroup.py`.
 - **S-X2 item fit (V15, M5)**: six cases reuse existing references (V3 GRM and V8 GPCM on
   Science, V8 PCM with a free latent variance, V11 3PL, V5 FIPC 2PL with eight fixed items, and
