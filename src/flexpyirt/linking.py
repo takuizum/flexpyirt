@@ -66,7 +66,7 @@ from flexpyirt._linking import (
     unpack_transformation,
 )
 from flexpyirt._precision import check_precision, full_precision
-from flexpyirt.errors import ConvergenceWarning, SpecificationError
+from flexpyirt.errors import ConvergenceWarning, FlexpyirtWarning, SpecificationError
 from flexpyirt.items import (
     DichotomousKernel,
     FourPLKernel,
@@ -123,8 +123,12 @@ def delta_vcov(contributions: Iterable[Sensitivity], n_rows: int) -> np.ndarray 
     on the same :class:`FitResult` object are added into one gradient :math:`G_f`, so its joint
     covariance :math:`V_f` (``fit.vcov``) carries the correlations between them; distinct fits are
     independent calibrations (DESIGN.md §35). Returns ``None`` when a fit with nonzero
-    derivatives has no ``vcov``.
+    derivatives has no ``vcov``, or when any fit is rotated: its ``vcov`` leaves out the slopes
+    (DESIGN.md §41.7).
     """
+    contributions = list(contributions)
+    if any(fit_res._rotation is not None for fit_res, _, _ in contributions):
+        return None
     gradients: dict[int, tuple[FitResult, np.ndarray]] = {}
     for fit_res, fids, deriv in contributions:
         fids = np.asarray(fids, dtype=np.int64)
@@ -142,6 +146,18 @@ def delta_vcov(contributions: Iterable[Sensitivity], n_rows: int) -> np.ndarray 
             return None
         cov += grad @ np.asarray(fit_res.vcov, dtype=np.float64) @ grad.T
     return 0.5 * (cov + cov.T)
+
+
+def _warn_rotated(what: str, labels: Sequence[str], *, stacklevel: int) -> None:
+    """Warn that ``what`` reports no standard errors because the fits ``labels`` are rotated."""
+    warnings.warn(
+        f"{what} reports no standard errors (NaN) because of rotated exploratory fits "
+        f"(FitResult.rotate(); here {', '.join(labels)}): their covariance matrix leaves out the "
+        "slopes. The linking constants are not affected; link the unrotated fits for standard "
+        "errors on their axes.",
+        FlexpyirtWarning,
+        stacklevel=stacklevel + 1,
+    )
 
 
 _LINK_TRANSFORMATIONS: tuple[str, ...] = ("diagonal", "orthogonal", "oblique")
@@ -1366,7 +1382,9 @@ def link(
     included so shared (equality-constrained) parameters are handled correctly. Two *distinct*
     ``FitResult`` objects fitted to overlapping data are treated as independent. Quadrature
     weights are held fixed, which is exact to first order under a correctly specified model
-    (DESIGN.md §16.5). No standard errors are reported when the optimizer did not converge.
+    (DESIGN.md §16.5). No standard errors are reported when the optimizer did not converge, or
+    when a fit is a rotated exploratory one (:meth:`FitResult.rotate`), whose ``vcov`` leaves out
+    the slopes (DESIGN.md §41.7).
 
     Validated against base-R references for 2PL, 3PL, GRM, GPCM and mixed 2PL + GPCM
     (VALIDATION.md V20) and for 4PL, nominal and mixed 2PL + nominal common items (V40); the
@@ -1471,6 +1489,13 @@ def link(
         not dichotomous, graded or GPCM, a fit with free common-item parameters has no
         ``vcov``, only some common items have fixed slope ratios (zero variance), or
         :math:`\hat A\le 0`.
+
+    Warns
+    -----
+    FlexpyirtWarning
+        If standard errors are left out because ``source`` or ``target`` is a rotated fit.
+    ConvergenceWarning
+        If ``max_iter`` is reached before the gradient tolerance.
     """
     check_precision()
     if not isinstance(source, FitResult):
@@ -1648,7 +1673,17 @@ def link(
     have_src_cov = (not src_fids) or (source.vcov is not None)
     have_tgt_cov = (not tgt_fids) or (target.vcov is not None)
     same_fit = source is target
-    if converged and has_free and have_src_cov and have_tgt_cov:
+    # A rotated fit's vcov has no slopes, so the delta method would understate the errors
+    # (DESIGN.md §41.7).
+    rotated = [
+        label
+        for label, res in (("source", source), ("target", target))
+        if res._rotation is not None
+    ]
+    if rotated:
+        if converged and have_src_cov and have_tgt_cov:
+            _warn_rotated("link()", rotated, stacklevel=2)
+    elif converged and has_free and have_src_cov and have_tgt_cov:
         vcov_s = (
             np.asarray(source.vcov[np.ix_(src_fids, src_fids)], dtype=np.float64)
             if src_fids and source.vcov is not None
@@ -2358,6 +2393,11 @@ def _link_multiple_multidim(
             vcov = delta_vcov(contributions, kappa_all.size)
             if vcov is None:
                 contributions = []
+                rotated = [name for name, res, _, _ in forms if res._rotation is not None]
+                if rotated and all(res.vcov is not None for _, res, _, _ in forms):
+                    _warn_rotated(
+                        "link_multiple()", [f"form {name!r}" for name in rotated], stacklevel=3
+                    )
 
     identity = np.concatenate([np.eye(d).reshape(-1), np.zeros(d)])
     kappas = {base_idx: identity}
@@ -2535,7 +2575,9 @@ def link_multiple(
     the criterion methods, directly for the moment methods) are combined with each fit's ``vcov``
     (distinct fits are independent calibrations, DESIGN.md §35). For the likelihood-based
     methods the weight matrix is held fixed in these derivatives, which is exact to first order
-    under the model (equateMultiple's ``obsinf = FALSE``; DESIGN.md §35.18). Validated against
+    under the model (equateMultiple's ``obsinf = FALSE``; DESIGN.md §35.18). They are NaN, with a
+    ``FlexpyirtWarning``, when a form is a rotated exploratory fit (:meth:`FitResult.rotate`),
+    whose ``vcov`` leaves out the slopes. Validated against
     ``equateMultiple::multiec()`` (VALIDATION.md V70, V100).
 
     Common items must be dichotomous (2PL, Rasch, 3PL or 4PL; their asymptotes are not averaged

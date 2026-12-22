@@ -2080,7 +2080,9 @@ R の独立な実装と照合済みで、Rasch・PCM は同じカーネルを共
 $\boldsymbol\theta^* = \mathbf A\boldsymbol\theta + \boldsymbol\beta$ で結び、同じ目的関数を直積格子の上で使う
 （2 因子・3 因子の 2PL と 2 因子の GRM について R と照合済み）。Newton 最適化と Ogasawara (2001) のデルタ法
 標準誤差の微分は JAX の自動微分で計算する。SE は独立な推定を仮定し（1 つの多母集団推定を `source` と `target` の
-両方に使うときは同時共分散を使う）、求積重みを固定し、収束しないときは報告しない。
+両方に使うときは同時共分散を使う）、求積重みを固定し、収束しないときは報告しない。回転した探索的モデルの推定結果
+（[`FitResult.rotate`](#fitresultrotate)）は `vcov` に傾きを含まないので、このときも SE は報告しない（NaN）。
+SE が要るときは回転前の推定結果をリンクする。
 
 | 引数 | 型 | 説明 |
 |---|---|---|
@@ -2106,7 +2108,8 @@ $\boldsymbol\theta^* = \mathbf A\boldsymbol\theta + \boldsymbol\beta$ で結び�
 多母集団結果、共通項目なし、共通項目でのカーネル・カテゴリ数不一致、不正な引数・格子・重み。`"precision_weighted"` では
 ほかに、名義反応などの対応しない共通項目、`vcov` のない推定結果、両方の推定で傾きを固定した共通項目と推定した共通項目の混在、$A\le0$）。
 
-**警告**: `grad_norm <= tol` に達する前に `max_iter` に到達したとき `ConvergenceWarning`。
+**警告**: `grad_norm <= tol` に達する前に `max_iter` に到達したとき `ConvergenceWarning`。回転した推定結果のために
+標準誤差を報告しないとき `FlexpyirtWarning`。
 
 **例**
 
@@ -2129,7 +2132,7 @@ print(linked.transform_theta(np.array([-1.0, 0.0, 1.0])))
 |---|---|---|
 | `A`, `B` | float / ndarray | 線形リンキング係数（$\theta^* = A\theta + B$, $A > 0$）。因子数 $D > 1$ では `(D, D)` 行列 $\mathbf A$ と `(D,)` ベクトル $\boldsymbol\beta$ |
 | `A_se`, `B_se` | float / ndarray | 陰関数定理によるデルタ法標準誤差（Ogasawara, 2001）。計算できない場合は NaN。形は `A`・`B` と同じ（対角の $\mathbf A$ の構造的な 0 では 0） |
-| `vcov` | ndarray / None | `(A, B)` の漸近共分散行列 `(2, 2)`。因子数 $D > 1$ では `(A.ravel(), B)` の `(D*D + D, D*D + D)` 共分散行列で、階数は高々変換の自由パラメタ数。自由な共通項目がある側で `se=None`、全共通パラメタが固定、または $H_{cc}$ が正定値でない場合は `None` |
+| `vcov` | ndarray / None | `(A, B)` の漸近共分散行列 `(2, 2)`。因子数 $D > 1$ では `(A.ravel(), B)` の `(D*D + D, D*D + D)` 共分散行列で、階数は高々変換の自由パラメタ数。自由な共通項目がある側で `se=None`、全共通パラメタが固定、回転した探索的モデルの推定結果、または $H_{cc}$ が正定値でない場合は `None` |
 | `criterion` | float | `(A, B)` での最小化された目的関数値（`"precision_weighted"` と `link_multiple()` のモーメント法では NaN） |
 | `method` | `"stocking_lord"` / `"haebara"` / `"precision_weighted"` / `"mean_mean"` / `"mean_geometric_mean"` / `"likelihood"` / `"independent_likelihood"` | 使用した方法（後の 4 つは `link_multiple()` だけ） |
 | `symmetric` | bool | 対称版かどうか |
@@ -2226,7 +2229,8 @@ $\mathbf A_t^{-\top}\mathbf a_{jt}$ の平均、位置は各項目の超平面 $
 共通項目や 2 つのフォームで項目モデルの違う共通項目、共通項目でつながっていないフォーム。尤度に基づく方法では、
 `vcov` のないフォーム、傾きか切片を固定した共通項目、正定値でない共分散行列）。
 
-**警告**: 目的関数の方法か尤度に基づく方法が収束しないと `ConvergenceWarning`。
+**警告**: 目的関数の方法か尤度に基づく方法が収束しないと `ConvergenceWarning`。回転した探索的モデルのフォームが
+あると、[`link`](#link) と同じく標準誤差は NaN になり、`FlexpyirtWarning`。
 
 **例**
 
@@ -2386,6 +2390,7 @@ result.rotate(rotation="oblimin", *, se=True, **options) -> FitResult
 付ける）。得点やほかのメソッドは回転後の因子についてのものになる（mirt の `coef(fit, rotate = )`、
 `fscores(fit, rotate = )`）。`item_fit()` と `m2()` は回転によらず、回転前の推定結果と
 同じ値を返す。`bootstrap()`、`profile_ci()`、`lagrange()`、`project()`、`to_json()` はエラーになる。
+`vcov` に残るのは切片だけなので、`link()` と `link_multiple()` は標準誤差を報告しない。
 
 **例**
 
@@ -3375,7 +3380,8 @@ irt_equate(new, old, *, method="true_score", new_items=None, old_items=None, lin
 
 2 つのフォームが同じ $\theta$ 尺度に乗ったあと、新フォームのすべての合計得点 $x=0,\dots,X$ を旧フォームの合計得点の
 尺度に等化する（[ガイド 15 節](guide.ja.md#等化と素点-尺度得点変換表)）。共通尺度は旧フォームの尺度で、`link=` が
-あれば新フォームの項目は $(\theta-B)/A$ で評価する。1 次元モデル、全項目モデル、単一群・多母集団。
+あれば新フォームの項目は $(\theta-B)/A$ で評価する。全項目モデル、単一群・多母集団。多次元モデルは
+`method="observed_score"` のみ。
 
 - `"true_score"`（Lord, 1980; Kolen & Brennan, 2014, §6.5）: テスト特性曲線
   $\tau(\theta)=\sum_j\sum_kk\,P_{jk}(\theta)$ について $\tau_X(\theta_x)=x$ を安全化 Newton 法で解き、
@@ -3389,6 +3395,13 @@ irt_equate(new, old, *, method="true_score", new_items=None, old_items=None, lin
 equateIRT・SNSequate（2 値の 3PL / 2PL）と、mirt と equate パッケージから組み立てた参照（GRM・GPCM・3PL・2PL）で
 照合済み。
 
+因子が $D>1$ のとき、`"observed_score"` は各母集団の $D$ 次元の求積格子の上で和をとり、多次元の `link`
+$\boldsymbol\theta_Y=\mathbf A\boldsymbol\theta_X+\boldsymbol\beta$ は新しい母集団を
+$\mathbf A\boldsymbol\theta_q+\boldsymbol\beta$ に移す。2 つの推定結果の因子数は同じでなければならず、`link` がなければ因子名も
+順序まで同じでなければならない。`"true_score"` は使えない。$\tau_X(\boldsymbol\theta)=x$ を満たす $\boldsymbol\theta$ が曲線や
+曲面をなし、等化得点が 1 つに決まらないからである。双因子・two-tier モデルには対応していない。比較できるほかの実装は
+見当たらないので、全反応パターンの総当たり、1 次元の計算、数値微分で確かめている。
+
 `se=True` で表に `equated_se` が加わる。両フォームの項目パラメタと、`link=` があればリンク係数とそれが依存する共通項目の
 パラメタ（`link()` / `link_chain()` から）についての、デルタ法による標準誤差（Ogasawara, 2001, 2003）。各推定結果の
 `vcov` を使う。両側（またはリンク）に同じ `FitResult` があればその相関を保ち、異なる推定結果は独立な推定として扱い、
@@ -3396,21 +3409,21 @@ equateIRT・SNSequate（2 値の 3PL / 2PL）と、mirt と equate パッケー�
 
 | 引数 | 型 | 説明 |
 |---|---|---|
-| `new` | `FitResult` | 新フォーム $X$ を含む 1 次元の推定結果 |
-| `old` | `FitResult` | 旧フォーム $Y$ を含む 1 次元の推定結果（`new` と同じでもよい） |
+| `new` | `FitResult` | 新フォーム $X$ を含む推定結果（`"true_score"` では 1 次元） |
+| `old` | `FitResult` | 旧フォーム $Y$ を含む推定結果（`new` と同じでもよい）。因子数は `new` と同じ |
 | `method` | `"true_score"` / `"observed_score"` | 等化の方法（既定 `"true_score"`） |
 | `new_items`, `old_items` | list[str]（任意） | 各フォームの項目（既定は推定結果の全項目） |
-| `link` | `LinkResult`（任意） | `link(new, old)`: `new` の尺度を `old` の尺度へ写す（1 次元。群は `new_group` / `old_group` と一致すること） |
+| `link` | `LinkResult`（任意） | `link(new, old)`: `new` の尺度を `old` の尺度へ写す（因子数は推定結果と同じ。群は `new_group` / `old_group` と一致すること） |
 | `new_group`, `old_group` | str（任意） | 各フォームのパラメタと母集団の群。多母集団では必須 |
 | `population` | `"new"` / `"old"` / `"synthetic"` | 観測得点等化の母集団: $w_1=1$、$w_1=0$、$w_1=$ `synthetic_weight`（既定 `"new"`。観測得点等化のみ） |
 | `synthetic_weight` | float（任意） | 新フォームの母集団の重み $w_1\in[0,1]$。`population="synthetic"` では必須、それ以外では指定不可 |
-| `se` | bool | 列 `equated_se` を加える（既定 `False`）。推定結果の `vcov` と、`link=` があれば標準誤差のある推定結果から `link()` / `link_chain()` で求めたリンクが要る。なければ `SpecificationError` |
+| `se` | bool | 列 `equated_se` を加える（既定 `False`）。推定結果の `vcov` と、`link=` があれば標準誤差のある推定結果から `link()` / `link_chain()` で求めたリンクが要る。なければ `SpecificationError`。回転した探索的モデルの推定結果では使えない。分布は回転前と同じなので、回転前の推定結果を使う |
 
 **戻り値**: [`IRTEquatingResult`](#irtequatingresult)
 
-**例外**: `SpecificationError`（多次元の推定結果、未知・重複した項目、
-群の指定漏れ・未知の群、これらの群の間の 1 次元 `LinkResult` でないか新フォームの項目を含まない `link`、不正な
-`population` / `synthetic_weight`、真値の方法で減少するテスト特性曲線）、`ConvergenceWarning`（真値の解法が収束しない）。
+**例外**: `SpecificationError`（未知・重複した項目、群の指定漏れ・未知の群、
+因子数の違う推定結果、双因子・two-tier モデル、これらの群の間の同じ因子の `LinkResult` でないか新フォームの項目を
+含まない `link`、不正な `population` / `synthetic_weight`、真値の方法で多次元の推定結果または減少するテスト特性曲線）、`ConvergenceWarning`（真値の解法が収束しない）。
 
 **例**
 
@@ -3428,7 +3441,7 @@ print(observed.table.round(3).head())
 | `table` | `DataFrame`: `score`（新フォーム、$0..X$）、`equated`（旧フォームの合計得点の尺度）、真値の方法では `theta`（旧フォームの尺度。漸近線の外では $\pm\infty$）、`se=True` なら `equated_se` |
 | `method` | `"true_score"` / `"observed_score"` |
 | `new_items`, `old_items` | 2 つのフォームの項目 |
-| `new_range`, `old_range` | 2 つのテスト特性曲線の下側・上側漸近値 $(\tau^{\mathrm{lo}},\tau^{\mathrm{hi}})$ |
+| `new_range`, `old_range` | 2 つのテスト特性曲線の下側・上側漸近値 $(\tau^{\mathrm{lo}},\tau^{\mathrm{hi}})$（多次元モデルでは NaN） |
 | `population`, `synthetic_weight` | 観測得点等化の母集団と $w_1$（真値の方法では `None`） |
 | `new_distribution`, `old_distribution` | `DataFrame`（`score`, `probability`）: 合成母集団でのモデル上の分布（観測得点等化のみ。それ以外は `None`） |
 
@@ -3443,7 +3456,8 @@ score_distribution(res, *, items=None, group=None) -> DataFrame
 フォームのモデル上の合計得点分布 $f(x)=\sum_qL(x\mid\theta_q)w_q$（項目の Lord–Wingersky 尤度を群の推定潜在分布で
 積分したもの。潜在分布の種類は問わない）。`Normal` の推定結果の全項目なら
 [`summed_score_table`](#summed_score_table) の `probability` 列と一致する。列は `score`, `probability`。
-多母集団では `group` が必須。
+多母集団では `group` が必須。多次元の推定結果では $D$ 次元の求積格子の上で積分する。双因子・two-tier の推定結果には
+対応していない。
 
 **例**
 
@@ -3721,8 +3735,8 @@ item_parameter_covariance(res, x="d", y="a", *, items=None, group=None) -> DataF
 **戻り値**: 項目ごとに 1 行の `DataFrame`。列は `item`、`x`、`y`（推定値）、`x_var`、`y_var`、
 `covariance`、`correlation`（分散が 0 なら NaN）。多母集団モデルでは先頭に `group` 列。
 
-**例外**: `vcov` がないとき、`x == y`、未知の項目・群、パラメタ `x` か `y` を持たない項目では
-`SpecificationError`。
+**例外**: `vcov` がないとき、`x == y`、未知の項目・群、パラメタ `x` か `y` を持たない項目、回転した探索的モデルの
+傾き（`vcov` に含まれない）では `SpecificationError`。
 
 **例**
 

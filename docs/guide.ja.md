@@ -2113,8 +2113,22 @@ print(linked_md.transform_theta(res_mirt_new.score(new_mirt_df.iloc[:3])).round(
 - `transform_theta()` は `theta_<因子>` 列（と plausible values `pv<m>_<因子>`）、または最後の軸の長さが $D$ の配列を
   変換する。`se_<因子>` 列は対角の $\mathbf A$ では定数倍し、それ以外では NaN にする。回転後の得点の標準誤差には
   事後共分散が必要だからである。
+- 回転した探索的モデルの推定結果（`res.rotate()`）でも係数は同じように推定するが、`vcov` に傾きが含まれないので
+  `A_se` と `B_se` は NaN になり、警告を出す。
 - 鏡映は探索しない。`"orthogonal"` と `"oblique"` は $\det\mathbf A > 0$ を保つ。双因子・two-tier の結果には対応していない。
   2 因子・3 因子の 2PL と 2 因子の GRM について R の独立な実装と照合済み。
+
+このリンクを `irt_equate()` に渡すと、2 つの多次元フォームの合計得点を等化できる。使えるのは観測得点等化だけである。
+因子が複数あると、新フォームの真値が同じでも旧フォームの真値が違う $\boldsymbol\theta$ がいくつもあり、真値の対応が
+1 つに決まらないからである。
+
+```python
+observed_md = irt_equate(res_mirt_new, res_mirt, method="observed_score", link=linked_md, se=True)
+print(observed_md.table.round(3))  # score, equated, equated_se
+```
+
+`score_distribution()` にも多次元の推定結果を渡せる。`scale_table()` には渡せない。合計得点に対応する $\theta$ が 1 つに
+決まらないからである。
 
 ## 16. ポリコリック相関
 
