@@ -39,6 +39,7 @@
   "test_exploratory": 3.2,
   "test_extreme_parameters": 145.8,
   "test_factor_copula": 227.2,
+  "test_fixed_latent_warning": 20.0,
   "test_item_design": 106.6,
   "test_item_names": 30.0,
   "test_lagrange": 162.9,

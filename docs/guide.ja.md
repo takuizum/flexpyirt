@@ -1419,6 +1419,8 @@ print(lr.table.loc[lr.table["flagged"], ["item", "chi2", "delta_r2", "jodoin_gie
 
 既に尺度化された項目バンクの値で一部の項目を固定し、新しい項目と潜在分布を推定する。固定項目が尺度を
 決めるので、潜在分布の平均・分散を推定する（Kim, 2006 の MWU-MEM に相当）。
+`Normal` では自動ではない。`Normal.free()` を指定しないと母集団は $N(0, 1)$ のままになり、`fit()` は
+`FixedLatentWarning` を出す。
 
 ```python
 theta_new = rng.normal(0.4, 1.15, 2000)

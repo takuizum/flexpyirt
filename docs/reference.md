@@ -958,7 +958,8 @@ model.fix_from(bank, *, items=None, parameterization="slope_intercept") -> Model
 ```
 
 Fix item parameters at item-bank values (FIPC). Combine with `.with_latent(Normal.free())` to
-estimate the latent distribution. The bank has one row per item: several rows for an item to fix
+estimate the latent distribution; without it `fit()` emits
+[`FixedLatentWarning`](#fixedlatentwarning). The bank has one row per item: several rows for an item to fix
 (e.g. the `items` table of a multiple-group fit; keep the rows of one group) raise
 `SpecificationError`.
 
@@ -4384,6 +4385,14 @@ Emitted once per Python process: when JAX runs in 32-bit mode (`jax_enable_x64` 
 computes in `float32`; and when it computes in `float64` on a GPU or TPU, where `float32` is usually
 much faster. To compute in `float64`, call `jax.config.update("jax_enable_x64", True)` before any
 JAX array is created; to compute in `float32`, leave it off. Subclass of `FlexpyirtWarning`.
+
+#### `FixedLatentWarning`
+
+Emitted by `fit()` when items are fixed with `Model.fix()` / `fix_from()` while the reference group's
+latent mean or variance is still fixed (by default $N(0, 1)$). Fixed items already set the scale, so
+free them with `with_latent(Normal.free())` (with groups, in `with_groups()`; multidimensional
+models, through the `free` column of `parameter_table()`). Filter the warning if the restriction is
+intended. Subclass of `FlexpyirtWarning`.
 
 #### `FlexpyirtWarning`
 

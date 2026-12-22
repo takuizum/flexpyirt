@@ -1609,6 +1609,8 @@ print(lr.table.loc[lr.table["flagged"], ["item", "chi2", "delta_r2", "jodoin_gie
 Fix some items at the values of an already scaled item bank and estimate the new items and the
 latent distribution. The fixed items set the scale, so the latent mean and variance are estimated
 (equivalent to Kim's (2006) MWU-MEM).
+The latter is not automatic for `Normal`: without `Normal.free()` the population stays at
+$N(0, 1)$, and `fit()` emits `FixedLatentWarning`.
 
 ```python
 theta_new = rng.normal(0.4, 1.15, 2000)
