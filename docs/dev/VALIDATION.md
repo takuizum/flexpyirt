@@ -62,7 +62,7 @@ English | [日本語](VALIDATION.ja.md)
   at the end).
 - **Current references**: R 4.6.2, mirt 1.49.4 at `f953e29` (philchalmers/mirt; its NEWS calls the
   version 1.50; #307). Every reference that uses mirt is from this commit, so that the next check has
-  one baseline. The scripts that call no mirt function (V63, V67, V68, V69a, V70–V72, V79, V80, V86, V100)
+  one baseline, except V78 (1.48.7, `c917f79`; the reason is in the table below). The scripts that call no mirt function (V63, V67, V68, V69a, V70–V72, V79, V80, V86, V100)
   record the mirt that was installed when they last ran. From #74 to #307 the references came
   from 1.48.5 (`2b342bb`) and, for four files, 1.48.7 (`c917f79`).
   Before #74 they came from CRAN mirt 1.46.1 (V1–V13, `v14_mirt2d`, V16–V20, V22, V23, `v26_local_dependence`, V31, V32, V43) and
@@ -178,10 +178,10 @@ English | [日本語](VALIDATION.ja.md)
   | V85 (failed) | the Oakes information of a two-factor latent regression with a free correlation cannot be inverted; in a small example ($N=400$) the SE of the correlation is 0.022, below the 0.042 it would have with $\boldsymbol\theta$ observed. The script needed those SEs only for the record and no longer asks for them | regression in mirt |
   | V65 (3PL) | `PLCI.mirt()` stops early on the lower end of t04.d (0.890; −0.072 on 1.48.5, and flexpyirt's end point gives the cut-off on a refit) | regression in mirt |
   | V38, V40, V74, V75, V88 | values at mirt's convergence tolerance, near-zero $X^2$ and covariances, reflected factors (V88: the 4PL fit mirt does not converge on) | no real change |
-  | V26 (M7) | the empirical-histogram and Davidian cases follow V6 and V19; the two- and three-factor cases move within the stopping rule | as V6 and V19 |
-  | V14, V53 | ML scores of patterns whose ML diverges switch between the bound ($\pm20$) and $\pm\infty$, as on 1.48.5 | no real change |
-  | V78 | MH-RM with the same seeds draws other values; two factors swap, and the aligned loadings are within 0.025 | Monte Carlo |
-  | V13 (3PL), V19c | differ between machines, not between versions | machine |
+  | V26 (M7) | the empirical-histogram and Davidian cases follow V6 and V19. With free correlations on coarse grids the estimates move too (three factors: correlations by up to 2.3e-3, log-likelihood 5.5e-4); the test fixes the parameters at mirt's estimates | as V6 and V19; the rest no real change |
+  | V13 (3PL), V14, V53 | ML scores of patterns whose ML diverges switch between the bound ($\pm20$) and $\pm\infty$; V13 has one pattern fewer. These values flip with the mirt version on one machine and with the machine on one version (#264) | no real change |
+  | V19c | differs between machines, not between versions | machine |
+  | V78 | the machine used here follows another Monte Carlo path than the CI runner, on 1.48.5 as on 1.49.4; the CI values are the same on 1.48.7 and 1.49.3, so the committed file (#264) is kept | machine, not adopted |
 
   - **Normalization**: since 1.49 mirt divides a normal latent density on the grid by the sum of the
     $N(0,\mathbf I)$ density over the grid, not by its own sum. The weights then sum to 1 only up to the mass
@@ -199,8 +199,8 @@ English | [日本語](VALIDATION.ja.md)
   - Tests that asserted a mirt bug now assert the agreement (V7, V12, V18, V19, V22, V23, V39, V42,
     V62), and V66 compares with mirt's own `lagrange()` when a fixed parameter is released (2e-5 relative,
     a new check; measured 9.4e-6). V65 excludes the lower end of t04.d from the comparison and checks it
-    through the refit instead. V75's GPCM fit ends in the mirror image (both factors reflected, same
-    log-likelihood), so its test aligns one sign per factor for the rotated slopes and the EAPs together.
+    through the refit instead. V75's GPCM fit can end in the mirror image (both factors reflected, same
+    log-likelihood; the machine decides, as on 1.48.7), so its test aligns one sign per factor for the rotated slopes and the EAPs together.
 
   No existing test tolerance was changed.
 

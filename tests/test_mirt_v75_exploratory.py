@@ -228,8 +228,8 @@ def test_rotations_match_mirt(key: str, mirt_rotation: str) -> None:
     # 1.48.7 (philchalmers/mirt ced91ea); before, they kept the factor sqrt((K - 1) 1.702) and
     # the row sign of the standardized loadings (VALIDATION.md, "R and mirt versions").
     # A GPCM fit can end in either mirror image: mirt's standardized loadings do not show it (they
-    # carry the row sign of the first slope), but its rotated slopes and scores are both reflected
-    # (mirt 1.49 returns the other image than 1.48). One sign per factor serves both.
+    # carry the row sign of the first slope), but its rotated slopes and scores are both reflected.
+    # Which image depends on the machine, not on mirt. One sign per factor serves both.
     ref_slopes = np.asarray(ref["slopes"])
     sign = np.sign(np.sum(slopes * ref_slopes, axis=0))
     if case["meta"]["itemtype"] != "gpcm":
