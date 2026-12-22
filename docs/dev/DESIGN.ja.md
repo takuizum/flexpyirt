@@ -5193,6 +5193,18 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
      しまうもの（`lagrange()`、`bootstrap()`、`profile_ci()`、`to_json()`、`loadings()`、`rotate()`）は、回転した結果
      に対して `SpecificationError`。回転前の推定を保存し、読み込んでから回転する。回転前の探索的モデルの
      `lagrange()` は階段形の 0 を対象にしない（制約ではないため）。
+   - **回転した推定結果の `vcov` にデルタ法を使わない（決定、2026-12-22、#348）。** 回転した推定結果の `vcov` は切片の
+     周辺共分散である。自由パラメタだけで微分するデルタ法は $\mathbf A^*$ を既知とみなす。8 項目の 2PL（$N=600$）を
+     自分自身のコピーに `"oblique"` でリンクすると、`A_se` は回転前で 0.10〜0.18、oblimin のあとでは 0.002〜0.010 だった。
+     そこで `link()`、`link_multiple()` と、それらを合成したもの（`link_chain()`、`between()`、`inverse()`）は、回転した
+     推定結果では NaN と `vcov=None` を返し、最初の 2 つは `FlexpyirtWarning` を出す。`delta_vcov()` は `None` を返す。
+     エラーでなく警告にするのは、標準誤差は引数で求めたものではなく、係数は正しいからである。
+     `item_parameter_covariance()` は回転後の傾きではエラーにする（分散 0 を返していた）。`wald()` には影響しない。
+     そこで自由パラメタなのは切片だけで、その共分散は正しい。別の案は、下のヤコビ行列による
+     $(\mathbf A^*,\boldsymbol\Phi,\mathbf d)$ の共分散 $\mathbf J\,\widehat{\mathrm{Cov}}(\hat{\boldsymbol\eta})
+     \mathbf J^\top$ をリンクに通すことで、可能だが実装しない。ヤコビ行列全体と回転前の推定結果を回転後の結果に持たせ、
+     `vcov` を使うすべての箇所に別の経路を作り、独自に検証する必要がある（参照実装はない）。回転前の推定結果をリンクすれば、
+     その軸での標準誤差はすでに得られる。
    - **負荷量。** `FitResult.loadings(*, rotation="oblimin", se=False, **options)` はパターン負荷量と構造負荷量
      （$\boldsymbol\Lambda^*\boldsymbol\Phi$）、$\boldsymbol\Phi$、共通性、負荷量の平方和、$\mathbf T$、基準値を返す。
      `rotation="none"` は回転前の標準化負荷量。`summary(rotation=)` は探索的モデルでこれを表示し、既定は mirt の

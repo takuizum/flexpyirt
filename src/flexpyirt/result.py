@@ -553,7 +553,9 @@ class FitResult:
         Scores, information, item fit, plots and simulation then refer to the rotated factors
         (mirt: ``coef(fit, rotate = )``, ``fscores(fit, rotate = )``). The slopes and
         :math:`\boldsymbol\Phi` are fixed in the parameter table; with ``se=True`` their
-        ``se`` column holds delta-method standard errors. ``bootstrap()``, ``profile_ci()``,
+        ``se`` column holds delta-method standard errors. :attr:`vcov` keeps only the intercepts,
+        so :func:`link` and :func:`link_multiple` report no standard errors for a rotated result.
+        ``bootstrap()``, ``profile_ci()``,
         ``lagrange()`` and ``to_json()`` raise on the rotated result: use the unrotated fit.
 
         Parameters

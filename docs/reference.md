@@ -2246,7 +2246,9 @@ the product grid (validated against R for two- and three-factor 2PL and two-fact
 Derivatives for Newton optimization and delta-method standard
 errors (Ogasawara, 2001) come from JAX automatic differentiation. SEs assume independent
 calibrations (the joint covariance is used when one multiple-group fit is both `source` and
-`target`), hold the quadrature weights fixed, and are not reported without convergence.
+`target`), hold the quadrature weights fixed, and are not reported without convergence. They are
+also not reported (NaN) for a rotated exploratory fit ([`FitResult.rotate`](#fitresultrotate)),
+whose `vcov` leaves out the slopes; link the unrotated fits to get them.
 
 | Argument | Type | Description |
 |---|---|---|
@@ -2274,7 +2276,8 @@ mismatched item kernels/categories on common items, invalid options/nodes/weight
 `"precision_weighted"` also a nominal or other unsupported common item, a fit without `vcov`, a mix of
 common items whose slopes are fixed in both fits with ones that are estimated, or $A\le0$).
 
-**Warns**: `ConvergenceWarning` if `max_iter` is reached before `grad_norm <= tol`.
+**Warns**: `ConvergenceWarning` if `max_iter` is reached before `grad_norm <= tol`;
+`FlexpyirtWarning` if the standard errors are left out because a fit is rotated.
 
 **Example**
 
@@ -2297,7 +2300,7 @@ Returned by `link()`, `link_chain()`, `LinkResult.inverse()` and (in `MultipleLi
 |---|---|---|
 | `A`, `B` | float / ndarray | Linear linking constants ($\theta^* = A\theta + B$, $A > 0$). For $D > 1$ factors, the `(D, D)` matrix $\mathbf A$ and the `(D,)` vector $\boldsymbol\beta$ |
 | `A_se`, `B_se` | float / ndarray | Delta-method standard errors from the implicit function theorem (Ogasawara, 2001), or NaN when unavailable; same shapes as `A`, `B` (0 for the structural zeros of a diagonal $\mathbf A$) |
-| `vcov` | ndarray / None | Asymptotic covariance matrix of `(A, B)`, `(2, 2)`; for $D > 1$ factors the `(D*D + D, D*D + D)` covariance of `(A.ravel(), B)`, of rank at most the number of free transformation parameters. `None` when `se=None` on a side with free common-item parameters, all common parameters are fixed, or $H_{cc}$ is not positive definite |
+| `vcov` | ndarray / None | Asymptotic covariance matrix of `(A, B)`, `(2, 2)`; for $D > 1$ factors the `(D*D + D, D*D + D)` covariance of `(A.ravel(), B)`, of rank at most the number of free transformation parameters. `None` when `se=None` on a side with free common-item parameters, all common parameters are fixed, a fit is a rotated exploratory one, or $H_{cc}$ is not positive definite |
 | `criterion` | float | Minimized criterion value at `(A, B)` (NaN for `"precision_weighted"` and the moment methods of `link_multiple()`) |
 | `method` | `"stocking_lord"` / `"haebara"` / `"precision_weighted"` / `"mean_mean"` / `"mean_geometric_mean"` / `"likelihood"` / `"independent_likelihood"` | Method used (the last four only from `link_multiple()`) |
 | `symmetric` | bool | Whether the symmetric criterion was minimized |
@@ -2410,7 +2413,9 @@ item models in two forms, forms not connected through common items; for the like
 methods a form without `vcov`, a common item with a fixed slope or intercept, or a covariance
 matrix that is not positive definite).
 
-**Warns**: `ConvergenceWarning` if a criterion or likelihood-based method does not converge.
+**Warns**: `ConvergenceWarning` if a criterion or likelihood-based method does not converge;
+`FlexpyirtWarning` if a form is a rotated exploratory fit, for which the standard errors are NaN
+(as in [`link`](#link)).
 
 **Example**
 
@@ -2581,7 +2586,8 @@ result.rotate(rotation="oblimin", *, se=True, **options) -> FitResult
 The same model with rotated slopes $\mathbf A^*$ and factor correlations $\boldsymbol\Phi$
 (fixed in its table, with delta-method SEs); scores and the other methods then refer to the rotated
 factors (mirt `coef(fit, rotate = )`, `fscores(fit, rotate = )`). `bootstrap()`, `profile_ci()`,
-`lagrange()` and `to_json()` raise on it.
+`lagrange()` and `to_json()` raise on it. Its `vcov` keeps only the intercepts, so `link()` and
+`link_multiple()` report no standard errors for it.
 
 **Example**
 
@@ -4019,8 +4025,9 @@ parameter has variance and covariance 0.
 `covariance`, `correlation` (NaN when a variance is 0), and a leading `group` column for a
 multiple-group model.
 
-**Raises**: `SpecificationError` without `vcov`, for `x == y`, an unknown item or group, or an
-item without parameter `x` or `y`.
+**Raises**: `SpecificationError` without `vcov`, for `x == y`, an unknown item or group, an
+item without parameter `x` or `y`, or a slope of a rotated exploratory fit (its `vcov` leaves out
+the slopes).
 
 **Example**
 
