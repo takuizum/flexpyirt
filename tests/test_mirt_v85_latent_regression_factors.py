@@ -2,7 +2,7 @@
 
 Reference values come from ``validation/r/v85_latent_regression_factors_reference.R``: a
 confirmatory 2PL with two correlated factors (items 1-5 on F1, 6-10 on F2), N = 1000, a normal
-and a binary covariate on both factors, 5% missing responses, 31 points per factor on [-6, 6]
+and a binary covariate on both factors, 5% missing responses, 41 points per factor on [-8, 8]
 (DESIGN.md §34.12).
 
 As in V62, mirt's latent-regression standard errors are not used. flexpyirt reproduces mirt's
@@ -32,7 +32,7 @@ from tests._reference import check_reference_meta
 pytestmark = pytest.mark.slow
 
 REFERENCE = Path(__file__).parent / "reference" / "v85_latent_regression_factors.json"
-QUAD = Quadrature.equispaced(31, bounds=(-6, 6))
+QUAD = Quadrature.equispaced(41, bounds=(-8, 8))
 TOL_LOGLIK_REL = 1e-8
 TOL_PARAM = 1e-4
 TOL_LOGLIK_PERTURBED = 1e-6

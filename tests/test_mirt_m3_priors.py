@@ -8,18 +8,16 @@ points on [-6, 6]:
   parameters, log-likelihood, log-posterior, and Oakes SEs all match mirt directly.
 - ``v7_2pl_lnorm_map``: 2PL (J=15, N=1000) with ``a ~ LogNormalPrior(0.2, 0.3)``,
   ``d ~ NormalPrior(0, 2)``. Fitted directly with R mirt (``optimizer = "NR"``): parameters,
-  log-likelihood and log-posterior match mirt directly; posterior SEs are checked against the
-  exact R posterior Hessian (mirt 1.46's ``DerivativePriors`` has a sign bug in the ``lnorm``
-  Hessian).
+  log-likelihood, log-posterior and Oakes SEs match mirt directly (up to mirt 1.48.5 the
+  ``lnorm`` prior's Hessian had a sign bug), and the exact R posterior Hessian.
 - ``v7_3pl_map``: 3PL (J=15, N=1000) with ``a ~ LogNormalPrior(0.2, 0.3)``,
   ``d ~ NormalPrior(0, 2)``, ``g ~ BetaPrior(5, 17)`` (``expbeta`` in mirt, natural scale without
   Jacobian). Maximizes mirt's exact ``logLik + logPrior`` objective in R (cross-checked via mirt
   with fixed parameters to ~1e-14, plus EAP from mirt ``fscores``), because mirt 1.46's
   ``DerivativePriors`` omits the logit chain-rule factor ``g*(1-g)`` for ``expbeta``.
 
-For ``v7_2pl_map`` and ``v7_2pl_lnorm_map``, we also confirm that mirt's
-``SE.type = "Richardson"`` (which uses ``BL.LL`` without ``LL.Priors``) matches flexpyirt's
-likelihood-only Hessian evaluated at the MAP estimate.
+For ``v7_2pl_map`` and ``v7_2pl_lnorm_map``, mirt's ``SE.type = "Richardson"`` is compared as well
+(up to mirt 1.48.5 it left the priors out).
 """
 
 from __future__ import annotations
@@ -207,10 +205,11 @@ def test_parameters(name: str, squarem: bool, scale: str) -> None:
 @pytest.mark.parametrize(
     ("name", "se", "key"),
     [
-        # Direct mirt Oakes SE agreement (norm priors have exact derivatives in mirt 1.46).
+        # Direct mirt Oakes SE agreement.
         ("v7_2pl_map", "oakes", "estimates"),
         ("v7_2pl_map", "hessian", "se_posterior_exact"),
-        # Exact R posterior Hessian SEs for lnorm and 3PL+Beta cases.
+        # Exact R posterior Hessian SEs.
+        ("v7_2pl_lnorm_map", "oakes", "estimates"),
         ("v7_2pl_lnorm_map", "oakes", "se_posterior_exact"),
         ("v7_2pl_lnorm_map", "hessian", "se_posterior_exact"),
         ("v7_3pl_map", "oakes", "se_posterior_exact"),
@@ -231,30 +230,14 @@ def test_standard_errors(name: str, se: str, key: str, squarem: bool, scale: str
 
 
 @pytest.mark.parametrize("name", ["v7_2pl_map", "v7_2pl_lnorm_map"])
-def test_mirt_richardson_matches_likelihood_only_hessian_at_map(name: str) -> None:
-    """Confirm mirt's SE.type='Richardson' (BL.LL) omits priors and matches -H_lik(eta_MAP)^-1."""
-    case = load(name)
-    res = _fit(name, "oakes", False)
-    # Build the same problem WITHOUT priors and evaluate -nabla^2 loglik at the MAP estimate.
-    spec_noprior = Model.uniform(TwoPL(), items=case.spec.item_names)
-    table = spec_noprior.parameter_table(case.data)
-    prep = prepare(spec_noprior, case.data, group=None, item_names=None, table=table)
-    comp = compile_problem(spec_noprior, prep.y, prep.group, prep.table, case.quadrature)
-    info_lik = np.asarray(_core.information_hessian(comp.problem, jnp.asarray(res._eta)))
-    se_lik = np.sqrt(np.diag(np.linalg.inv(info_lik)))
-
-    # Map free_id order back to (item, param) and compare against mirt's Richardson SEs.
-    free_rows = prep.table[prep.table["free"]].copy()
-    free_rows["se_lik"] = se_lik[free_rows["free_id"].to_numpy()]
-    ours_lik = free_rows.pivot(index="item", columns="param", values="se_lik").loc[
-        case.raw["items"]
-    ]
-    ref_rich = case.params("se_richardson")
+def test_mirt_richardson_matches_posterior_ses(name: str) -> None:
+    """mirt's ``SE.type = "Richardson"`` differentiates the log-posterior, as flexpyirt does."""
+    case, res = load(name), _fit(name, "oakes", False)
+    ref = case.params("se_richardson")
+    ours = res.items.set_index("item").loc[ref.index]
     for p in ("a", "d"):
         np.testing.assert_allclose(
-            ours_lik[p].to_numpy(),
-            ref_rich[f"{p}_se"].astype(float).to_numpy(),
-            rtol=TOL_SE_REL,
+            ours[f"{p}_se"].to_numpy(), ref[f"{p}_se"].astype(float).to_numpy(), rtol=TOL_SE_REL
         )
 
 

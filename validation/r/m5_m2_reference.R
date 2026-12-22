@@ -8,20 +8,11 @@
 # fit's quadrature grid. New simulated cases (grm_sim, gpcm_sim) are fitted here with the usual
 # settings.
 #
-# Confirmed mirt 1.46.1 M2() issues cross-checked in R (VALIDATION.md V18):
-#   1. dP("dich") uses the 2PL derivative P_0 * P_1 for (a1, d) instead of (u - g) * sigma * (1 - sigma)
-#      and puts raw probabilities (P_0, P_1) in columns 3-4 for (logit(g), logit(u)) instead of
-#      ((1 - sigma) * g * (1 - g), sigma * u * (1 - u)), shifting threepl's M2 by ~4.8% (relative to exact).
-#   2. dP("gpcm") omits division by den = rowSums(num) in the a1 slope derivative
-#      (rowSums(Theta[, i] * aknum[[i]]) instead of / den), shifting gpcm_sim's M2 by ~10.8% (relative to exact).
-#   3. GroupPars (free latent mean/variance) are forced to est = FALSE in M2()'s Delta while still
-#      subtracted in df, affecting rasch_free_var's M2 by ~4.7e-4.
-#   4. For polytomous null models (grm_sim, gpcm_sim), Delta has rank J < sum(K_j - 1) = ncol(Delta);
-#      mirt slices qr.Q(qr(delta), complete = TRUE) after ncol(delta), discarding arbitrary directions
-#      that vary with item ordering.
-# For threepl, gpcm_sim, and rasch_free_var, this script keeps mirt's raw M2() output untouched and
-# also records exact R M2* values computed with central-difference derivatives of expected.item()
-# and mirt's own buildXi2els C++ routine.
+# mirt's M2() is recorded raw. For threepl, gpcm_sim and rasch_free_var the exact R M2* (central
+# differences of expected.item() and of the latent density, with mirt's own buildXi2els C++ routine)
+# is recorded too and asserted to equal it. mirt before 1.48.8 differed (#20 items 14-17: derivatives
+# of 3PL and GPCM items, free latent parameters missing from Delta, a rank-deficient null model).
+# mirt 1.49.4 names the statistic X2; the JSON keeps M2.
 source(file.path("validation", "r", "setup.R"))  # mirt from GitHub; mirt_version / mirt_sha
 suppressMessages({
   library(mirt)
@@ -143,30 +134,25 @@ exact_m2_star <- function(m, quad, include_latent = FALSE, ci = 0.90) {
   if (all(m@Data$K == 2L)) {
     null.mod <- mirt:::computeNullModel(data = m@Data$data, group = m@Data$group, key = m@Internals$key)
     null.fit <- M2(null.mod, calcNull = FALSE, type = "M2*", quadpts = 2)
-    out$TLI <- mirt:::tli(X2 = M2_val, X2.null = null.fit$M2, df = df_val, df.null = null.fit$df)
-    out$CFI <- mirt:::cfi(X2 = M2_val, X2.null = null.fit$M2, df = df_val, df.null = null.fit$df)
+    out$TLI <- mirt:::tli(X2 = M2_val, X2.null = null.fit$X2, df = df_val, df.null = null.fit$df)
+    out$CFI <- mirt:::cfi(X2 = M2_val, X2.null = null.fit$X2, df = df_val, df.null = null.fit$df)
   }
   out
 }
 
 stats_of <- function(m, quad, label, record_exact = FALSE, record_exact_latent = FALSE) {
   out <- M2(m, quadpts = quad$quadpts, theta_lim = quad$theta_lim)
+  names(out)[names(out) == "X2"] <- "M2"
   cat(sprintf("%-22s M2 = %.4f  df = %d\n", label, out$M2, out$df))
   res <- as.list(out[1, ])
   res$nest <- extract.mirt(m, "nest")
   res$loglik <- extract.mirt(m, "logLik")
-  if (record_exact) {
-    ex <- exact_m2_star(m, quad, include_latent = FALSE)
-    res$exact <- ex
-    cat(sprintf("  exact R M2*          M2 = %.4f  (mirt diff = %.2f%%)\n",
-                ex$M2, 100 * abs(ex$M2 - out$M2) / ex$M2))
-  }
-  if (record_exact_latent) {
-    ex_no <- exact_m2_star(m, quad, include_latent = FALSE)
-    stopifnot(abs(ex_no$M2 - out$M2) < 1e-9 * out$M2)
-    ex_lat <- exact_m2_star(m, quad, include_latent = TRUE)
-    res$exact_with_latent <- ex_lat
-    cat(sprintf("  exact R (lat in d)   M2 = %.4f  (mirt nolat = %.4f)\n", ex_lat$M2, out$M2))
+  if (record_exact || record_exact_latent) {
+    ex <- exact_m2_star(m, quad, include_latent = record_exact_latent)
+    stopifnot(abs(ex$M2 - out$M2) < 1e-7 * out$M2, ex$df == out$df)
+    res[[if (record_exact_latent) "exact_with_latent" else "exact"]] <- ex
+    cat(sprintf("  exact R M2*          M2 = %.4f  (rel diff %.1e)\n",
+                ex$M2, abs(ex$M2 - out$M2) / ex$M2))
   }
   res
 }

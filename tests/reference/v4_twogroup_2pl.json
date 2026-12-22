@@ -3,8 +3,8 @@
     "case": "v4_twogroup_2pl",
     "description": "V4: 2PL, groups ref/focal (N=1500 each), anchors q01-q05, focal N(0.5, 1.2) free",
     "r_version": "R version 4.6.2 (2026-10-29)",
-    "mirt_version": "1.48.5",
-    "mirt_sha": "2b342bb17e773d8d97f1ffd0a8144244901dfbff",
+    "mirt_version": "1.49.4",
+    "mirt_sha": "f953e2922057d6652302ac14b7343113718e83e0",
     "TOL": 1e-10,
     "quadpts": 81,
     "theta_lim": [-8, 8],
@@ -2002,99 +2002,99 @@
   ],
   "pattern_groups": ["ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "ref", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal", "focal"],
   "counts": [1, 1, 4, 1, 1, 1, 14, 3, 1, 3, 1, 1, 1, 13, 1, 3, 1, 1, 3, 1, 1, 1, 1, 1, 2, 1, 1, 14, 2, 1, 1, 1, 1, 36, 1, 8, 1, 3, 1, 1, 1, 2, 2, 4, 1, 1, 2, 1, 4, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 3, 5, 6, 1, 1, 1, 1, 4, 2, 1, 4, 2, 1, 2, 2, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 2, 1, 3, 2, 6, 1, 1, 1, 1, 2, 1, 1, 3, 1, 3, 3, 1, 1, 1, 6, 2, 3, 1, 1, 2, 1, 1, 1, 1, 2, 1, 1, 1, 5, 1, 1, 1, 1, 1, 2, 1, 2, 1, 2, 2, 1, 1, 1, 1, 1, 8, 1, 2, 3, 1, 3, 1, 1, 1, 1, 1, 3, 1, 1, 1, 1, 1, 1, 4, 1, 2, 3, 1, 1, 1, 1, 1, 2, 1, 1, 1, 5, 3, 8, 1, 1, 6, 1, 1, 2, 1, 1, 1, 1, 3, 1, 2, 1, 11, 1, 2, 2, 1, 2, 1, 1, 1, 1, 2, 3, 5, 1, 1, 1, 1, 2, 1, 2, 1, 1, 1, 1, 2, 5, 1, 1, 1, 1, 5, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 3, 2, 3, 1, 1, 1, 1, 2, 1, 2, 1, 1, 1, 2, 1, 1, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 2, 1, 3, 1, 3, 1, 1, 1, 1, 1, 1, 1, 1, 2, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 5, 1, 2, 1, 2, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 3, 3, 1, 1, 2, 1, 3, 1, 9, 2, 1, 1, 8, 4, 1, 1, 1, 2, 2, 2, 2, 4, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 3, 2, 8, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 2, 3, 1, 1, 1, 1, 1, 3, 2, 1, 1, 1, 2, 1, 2, 1, 1, 2, 1, 1, 1, 1, 1, 3, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 3, 1, 1, 1, 3, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 6, 1, 1, 1, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 2, 1, 1, 1, 1, 1, 2, 1, 2, 1, 2, 1, 1, 1, 7, 2, 1, 1, 1, 1, 2, 3, 1, 4, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 2, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 4, 2, 1, 2, 1, 2, 1, 1, 1, 1, 1, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 3, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 4, 1, 1, 1, 1, 1, 1, 1, 1, 1, 4, 1, 2, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 2, 1, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 5, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 1, 1, 1, 2, 1, 2, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 3, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 2, 1, 2, 1, 2, 1, 1, 1, 2, 1, 2, 2, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 9, 34, 31, 2, 1, 1, 2, 93, 1, 1, 16, 1, 1, 1, 1, 1, 1, 1, 1, 1, 5, 3, 2, 2, 1, 1, 2, 1, 1, 1, 4, 3, 2, 1, 2, 1, 2, 31, 1, 3, 3, 1, 1, 1, 1, 1, 1, 8, 1, 1, 3, 4, 2, 6, 1, 2, 1, 1, 1, 1, 2, 3, 1, 1, 2, 4, 1, 1, 3, 1, 1, 2, 9, 1, 5, 1, 2, 4, 1, 1, 3, 2, 2, 1, 4, 1, 3, 1, 2, 1, 5, 4, 1, 2, 10, 1, 3, 14, 1, 2, 3, 14, 1, 2, 1, 1, 1, 7, 1, 2, 2, 1, 6, 1, 1, 1, 2, 1, 1, 2, 1, 1, 2, 1, 1, 1, 2, 1, 1, 1, 4, 1, 2, 1, 2, 2, 7, 1, 1, 2, 1, 1, 4, 6, 2, 1, 1, 1, 2, 1, 1, 1, 5, 1, 1, 1, 4, 1, 1, 1, 4, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 4, 1, 1, 1, 2, 1, 4, 3, 1, 1, 2, 1, 1, 2, 2, 10, 4, 1, 1, 1, 1, 1, 2, 3, 1, 1, 1, 3, 1, 2, 5, 2, 1, 1, 1, 1, 2, 3, 5, 1, 1, 1, 2, 1, 1, 3, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 2, 3, 1, 2, 1, 6, 1, 1, 1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 4, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 6, 2, 1, 1, 1, 1, 2, 1, 5, 1, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 2, 5, 2, 2, 2, 1, 1, 1, 1, 1, 2, 1, 1, 1, 2, 1, 1, 1, 3, 1, 1, 1, 3, 1, 1, 1, 1, 1, 4, 1, 2, 1, 1, 1, 12, 1, 1, 1, 1, 1, 1, 1, 1, 1, 4, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 6, 1, 3, 1, 1, 1, 1, 1, 1, 3, 1, 1, 3, 1, 1, 1, 4, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 3, 1, 2, 1, 1, 1, 2, 1, 1, 1, 1, 2, 2, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 2, 3, 1, 1, 3, 1, 1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 1, 2, 1, 1, 1, 2, 3, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 2, 1, 1, 2, 1, 1, 1, 1, 1, 1, 4, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 2, 1, 1, 1, 1, 1, 2, 3, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 3, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 3, 1, 1, 2, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 5, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 2, 1, 2, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
-  "loglik": -23615.7734819753,
+  "loglik": -23615.7734819904,
   "estimates": {
     "ref": {
       "params": {
         "q01": {
           "a": 1.11238382375872,
           "d": 0.936658375161682,
-          "a_se": 0.0709198297949701,
-          "d_se": 0.0579860859021881
+          "a_se": 0.0709198291928387,
+          "d_se": 0.057986085861418
         },
         "q02": {
           "a": 1.86912153694257,
           "d": 1.3582519571381,
-          "a_se": 0.115226899692317,
-          "d_se": 0.0859074000578922
+          "a_se": 0.115226898767849,
+          "d_se": 0.0859074000169478
         },
         "q03": {
           "a": 1.14603370420261,
-          "d": 0.0996287605458606,
-          "a_se": 0.0710423206741709,
-          "d_se": 0.0553219608249451
+          "d": 0.0996287605458605,
+          "a_se": 0.0710423198735354,
+          "d_se": 0.0553219607796816
         },
         "q04": {
           "a": 0.695550431152616,
           "d": 2.05384494104961,
-          "a_se": 0.0695464990249502,
-          "d_se": 0.0659020867530091
+          "a_se": 0.0695464987502953,
+          "d_se": 0.0659020867296365
         },
         "q05": {
           "a": 1.25647860452161,
-          "d": -0.480685827476895,
-          "a_se": 0.0791118429053828,
-          "d_se": 0.0601471278156426
+          "d": -0.480685827476896,
+          "a_se": 0.0791118418137953,
+          "d_se": 0.0601471277857352
         },
         "q06": {
           "a": 0.936680320450899,
           "d": -0.177733635706014,
-          "a_se": 0.0820822549897938,
-          "d_se": 0.0615713270079725
+          "a_se": 0.0820822549797766,
+          "d_se": 0.0615713270073686
         },
         "q07": {
           "a": 1.48195200774985,
           "d": 0.500259214630282,
-          "a_se": 0.11191050982149,
-          "d_se": 0.0749169383913487
+          "a_se": 0.111910509800773,
+          "d_se": 0.0749169383913819
         },
         "q08": {
           "a": 1.26391622835285,
           "d": 1.61001060959362,
-          "a_se": 0.106986916649684,
-          "d_se": 0.0920024038204783
+          "a_se": 0.106986916632649,
+          "d_se": 0.0920024038225065
         },
         "q09": {
           "a": 0.957049534312932,
           "d": 0.387764881622393,
-          "a_se": 0.0827682801252852,
-          "d_se": 0.0628825156292347
+          "a_se": 0.0827682801058885,
+          "d_se": 0.0628825156295082
         },
         "q10": {
           "a": 1.3459548256396,
           "d": 0.577537610105304,
-          "a_se": 0.103573183253516,
-          "d_se": 0.0726095260411354
+          "a_se": 0.1035731832316,
+          "d_se": 0.0726095260414813
         },
         "q11": {
           "a": 0.690700267321194,
           "d": -0.125827204086634,
-          "a_se": 0.0719436733638706,
-          "d_se": 0.0573469286539207
+          "a_se": 0.0719436733548952,
+          "d_se": 0.0573469286539187
         },
         "q12": {
           "a": 1.07558298939425,
           "d": 1.09578915437899,
-          "a_se": 0.091909389493818,
-          "d_se": 0.0744149474099283
+          "a_se": 0.0919093894769344,
+          "d_se": 0.0744149474103611
         },
         "q13": {
           "a": 1.13827786774031,
           "d": -0.69848389935185,
-          "a_se": 0.0948859663134533,
-          "d_se": 0.0698374025299224
+          "a_se": 0.0948859662894604,
+          "d_se": 0.0698374025293008
         },
         "q14": {
           "a": 0.710275972295581,
           "d": 3.64522002302897,
-          "a_se": 0.168835055540508,
-          "d_se": 0.185612484670511
+          "a_se": 0.168835055537095,
+          "d_se": 0.185612484671508
         },
         "q15": {
           "a": 1.45994373600007,
           "d": -1.0619188083387,
-          "a_se": 0.117940409446079,
-          "d_se": 0.0844129324017285
+          "a_se": 0.117940409429259,
+          "d_se": 0.0844129323962332
         }
       },
       "latent": {
@@ -2109,99 +2109,99 @@
         "q01": {
           "a": 1.11238382375872,
           "d": 0.936658375161682,
-          "a_se": 0.0709198297949701,
-          "d_se": 0.0579860859021881
+          "a_se": 0.0709198291928387,
+          "d_se": 0.057986085861418
         },
         "q02": {
           "a": 1.86912153694257,
           "d": 1.3582519571381,
-          "a_se": 0.115226899692317,
-          "d_se": 0.0859074000578922
+          "a_se": 0.115226898767849,
+          "d_se": 0.0859074000169478
         },
         "q03": {
           "a": 1.14603370420261,
-          "d": 0.0996287605458606,
-          "a_se": 0.0710423206741709,
-          "d_se": 0.0553219608249451
+          "d": 0.0996287605458605,
+          "a_se": 0.0710423198735354,
+          "d_se": 0.0553219607796816
         },
         "q04": {
           "a": 0.695550431152616,
           "d": 2.05384494104961,
-          "a_se": 0.0695464990249502,
-          "d_se": 0.0659020867530091
+          "a_se": 0.0695464987502953,
+          "d_se": 0.0659020867296365
         },
         "q05": {
           "a": 1.25647860452161,
-          "d": -0.480685827476895,
-          "a_se": 0.0791118429053828,
-          "d_se": 0.0601471278156426
+          "d": -0.480685827476896,
+          "a_se": 0.0791118418137953,
+          "d_se": 0.0601471277857352
         },
         "q06": {
           "a": 0.773264992523253,
-          "d": 0.607788904131951,
-          "a_se": 0.0820979956672224,
-          "d_se": 0.069798682149595
+          "d": 0.60778890413195,
+          "a_se": 0.0820979947842709,
+          "d_se": 0.0697986821344292
         },
         "q07": {
           "a": 1.12061553322152,
           "d": 0.248939861688913,
-          "a_se": 0.10433430059945,
-          "d_se": 0.0799087815039501
+          "a_se": 0.104334299064105,
+          "d_se": 0.0799087814809201
         },
         "q08": {
           "a": 1.37585526885521,
           "d": 1.7092040378221,
-          "a_se": 0.138907073364665,
-          "d_se": 0.108301242003871
+          "a_se": 0.138907071746978,
+          "d_se": 0.108301241971101
         },
         "q09": {
           "a": 0.828656584905576,
           "d": 0.405140686230607,
-          "a_se": 0.0844014256204465,
-          "d_se": 0.0707014671489597
+          "a_se": 0.0844014246135398,
+          "d_se": 0.0707014671333222
         },
         "q10": {
           "a": 1.21520777900937,
           "d": 0.467888374447795,
-          "a_se": 0.111960609745207,
-          "d_se": 0.0832281852057056
+          "a_se": 0.111960608124979,
+          "d_se": 0.0832281851797523
         },
         "q11": {
           "a": 0.449099796887797,
           "d": 0.248151784593551,
-          "a_se": 0.0633255738798765,
-          "d_se": 0.0615959428360366
+          "a_se": 0.0633255734834416,
+          "d_se": 0.0615959428306014
         },
         "q12": {
-          "a": 0.885395267101431,
+          "a": 0.88539526710143,
           "d": 1.22626739486229,
-          "a_se": 0.0957977476180264,
-          "d_se": 0.0792429518988909
+          "a_se": 0.0957977466077299,
+          "d_se": 0.0792429518796293
         },
         "q13": {
           "a": 1.2719779193988,
           "d": -1.13157551269951,
-          "a_se": 0.117976501325868,
-          "d_se": 0.104344692367671
+          "a_se": 0.117976499533395,
+          "d_se": 0.104344692357594
         },
         "q14": {
-          "a": 0.927083005725778,
+          "a": 0.927083005725777,
           "d": 4.15347700822146,
-          "a_se": 0.226008375611795,
-          "d_se": 0.246846301693439
+          "a_se": 0.226008375128922,
+          "d_se": 0.246846301686577
         },
         "q15": {
           "a": 1.096976233515,
           "d": -0.919616877939123,
-          "a_se": 0.102771484621036,
-          "d_se": 0.0923013031043044
+          "a_se": 0.102771483134069,
+          "d_se": 0.0923013030904529
         }
       },
       "latent": {
         "mean": 0.478245411576644,
         "var": 1.29549274834908,
-        "mean_se": 0.059197815218335,
-        "var_se": 0.143542922649541
+        "mean_se": 0.0591978143180631,
+        "var_se": 0.143542915519417
       }
     }
   },
@@ -2211,92 +2211,92 @@
         "q01": {
           "a": 1.11238382375872,
           "d": 0.936658375161682,
-          "a_se": 0.070919829959485,
-          "d_se": 0.0579860869692243
+          "a_se": 0.0709198300637723,
+          "d_se": 0.0579860861174628
         },
         "q02": {
           "a": 1.86912153694257,
           "d": 1.3582519571381,
-          "a_se": 0.115226900748832,
-          "d_se": 0.0859074020704769
+          "a_se": 0.115226900298249,
+          "d_se": 0.0859074003152864
         },
         "q03": {
           "a": 1.14603370420261,
-          "d": 0.0996287605458606,
-          "a_se": 0.071042321043159,
-          "d_se": 0.0553219618804898
+          "d": 0.0996287605458605,
+          "a_se": 0.0710423205580628,
+          "d_se": 0.0553219605595662
         },
         "q04": {
           "a": 0.695550431152616,
           "d": 2.05384494104961,
-          "a_se": 0.0695464989519411,
-          "d_se": 0.0659020871652049
+          "a_se": 0.0695464990629202,
+          "d_se": 0.0659020867569361
         },
         "q05": {
           "a": 1.25647860452161,
-          "d": -0.480685827476895,
-          "a_se": 0.0791118423505346,
-          "d_se": 0.0601471288490664
+          "d": -0.480685827476896,
+          "a_se": 0.0791118428056876,
+          "d_se": 0.0601471281765515
         },
         "q06": {
           "a": 0.936680320450899,
           "d": -0.177733635706014,
-          "a_se": 0.0820822553505494,
-          "d_se": 0.0615713273942405
+          "a_se": 0.0820822551504364,
+          "d_se": 0.0615713268646895
         },
         "q07": {
           "a": 1.48195200774985,
           "d": 0.500259214630282,
-          "a_se": 0.111910510327391,
-          "d_se": 0.0749169390150181
+          "a_se": 0.111910510039955,
+          "d_se": 0.0749169382104364
         },
         "q08": {
           "a": 1.26391622835285,
           "d": 1.61001060959362,
-          "a_se": 0.106986918015225,
-          "d_se": 0.0920024049249168
+          "a_se": 0.106986916826501,
+          "d_se": 0.0920024040665909
         },
         "q09": {
           "a": 0.957049534312932,
           "d": 0.387764881622393,
-          "a_se": 0.0827682804272019,
-          "d_se": 0.0628825157766438
+          "a_se": 0.0827682805162002,
+          "d_se": 0.0628825158465326
         },
         "q10": {
           "a": 1.3459548256396,
           "d": 0.577537610105304,
-          "a_se": 0.103573183620081,
-          "d_se": 0.0726095262028519
+          "a_se": 0.103573183452768,
+          "d_se": 0.0726095259126892
         },
         "q11": {
           "a": 0.690700267321194,
           "d": -0.125827204086634,
-          "a_se": 0.0719436737043506,
-          "d_se": 0.0573469287742982
+          "a_se": 0.0719436735465595,
+          "d_se": 0.0573469286517723
         },
         "q12": {
           "a": 1.07558298939425,
           "d": 1.09578915437899,
-          "a_se": 0.0919093899575229,
-          "d_se": 0.0744149477128246
+          "a_se": 0.091909390141848,
+          "d_se": 0.0744149476027279
         },
         "q13": {
           "a": 1.13827786774031,
           "d": -0.69848389935185,
-          "a_se": 0.0948859668609202,
-          "d_se": 0.0698374029793163
+          "a_se": 0.0948859660845179,
+          "d_se": 0.0698374024768386
         },
         "q14": {
           "a": 0.710275972295581,
           "d": 3.64522002302897,
-          "a_se": 0.168835058657136,
-          "d_se": 0.185612488244329
+          "a_se": 0.16883506219347,
+          "d_se": 0.185612489063373
         },
         "q15": {
           "a": 1.45994373600007,
           "d": -1.0619188083387,
-          "a_se": 0.11794041093021,
-          "d_se": 0.0844129331077409
+          "a_se": 0.117940410397602,
+          "d_se": 0.0844129330101511
         }
       },
       "latent": {
@@ -2311,99 +2311,99 @@
         "q01": {
           "a": 1.11238382375872,
           "d": 0.936658375161682,
-          "a_se": 0.070919829959485,
-          "d_se": 0.0579860869692243
+          "a_se": 0.0709198300637723,
+          "d_se": 0.0579860861174628
         },
         "q02": {
           "a": 1.86912153694257,
           "d": 1.3582519571381,
-          "a_se": 0.115226900748832,
-          "d_se": 0.0859074020704769
+          "a_se": 0.115226900298249,
+          "d_se": 0.0859074003152864
         },
         "q03": {
           "a": 1.14603370420261,
-          "d": 0.0996287605458606,
-          "a_se": 0.071042321043159,
-          "d_se": 0.0553219618804898
+          "d": 0.0996287605458605,
+          "a_se": 0.0710423205580628,
+          "d_se": 0.0553219605595662
         },
         "q04": {
           "a": 0.695550431152616,
           "d": 2.05384494104961,
-          "a_se": 0.0695464989519411,
-          "d_se": 0.0659020871652049
+          "a_se": 0.0695464990629202,
+          "d_se": 0.0659020867569361
         },
         "q05": {
           "a": 1.25647860452161,
-          "d": -0.480685827476895,
-          "a_se": 0.0791118423505346,
-          "d_se": 0.0601471288490664
+          "d": -0.480685827476896,
+          "a_se": 0.0791118428056876,
+          "d_se": 0.0601471281765515
         },
         "q06": {
           "a": 0.773264992523253,
-          "d": 0.607788904131951,
-          "a_se": 0.0820979949317778,
-          "d_se": 0.0697986826892588
+          "d": 0.60778890413195,
+          "a_se": 0.0820979959348361,
+          "d_se": 0.0697986820997862
         },
         "q07": {
           "a": 1.12061553322152,
           "d": 0.248939861688913,
-          "a_se": 0.104334299665579,
-          "d_se": 0.079908783055296
+          "a_se": 0.104334299475307,
+          "d_se": 0.0799087812250531
         },
         "q08": {
           "a": 1.37585526885521,
           "d": 1.7092040378221,
-          "a_se": 0.138907071990634,
-          "d_se": 0.108301242888158
+          "a_se": 0.138907072254849,
+          "d_se": 0.108301241777888
         },
         "q09": {
           "a": 0.828656584905576,
           "d": 0.405140686230607,
-          "a_se": 0.0844014250187761,
-          "d_se": 0.0707014678266837
+          "a_se": 0.0844014248468812,
+          "d_se": 0.0707014671444961
         },
         "q10": {
           "a": 1.21520777900937,
           "d": 0.467888374447795,
-          "a_se": 0.11196060847951,
-          "d_se": 0.0832281865238641
+          "a_se": 0.111960608706934,
+          "d_se": 0.0832281851344289
         },
         "q11": {
           "a": 0.449099796887797,
           "d": 0.248151784593551,
-          "a_se": 0.0633255735907602,
-          "d_se": 0.06159594293749
+          "a_se": 0.0633255736757301,
+          "d_se": 0.0615959425528639
         },
         "q12": {
-          "a": 0.885395267101431,
+          "a": 0.88539526710143,
           "d": 1.22626739486229,
-          "a_se": 0.0957977474143209,
-          "d_se": 0.0792429526212912
+          "a_se": 0.0957977473135667,
+          "d_se": 0.0792429515877627
         },
         "q13": {
           "a": 1.2719779193988,
           "d": -1.13157551269951,
-          "a_se": 0.117976500242776,
-          "d_se": 0.104344692969601
+          "a_se": 0.117976499960936,
+          "d_se": 0.104344691625171
         },
         "q14": {
-          "a": 0.927083005725778,
+          "a": 0.927083005725777,
           "d": 4.15347700822146,
-          "a_se": 0.226008376644577,
-          "d_se": 0.246846303695384
+          "a_se": 0.226008374186784,
+          "d_se": 0.246846297936742
         },
         "q15": {
           "a": 1.096976233515,
           "d": -0.919616877939123,
-          "a_se": 0.102771484311283,
-          "d_se": 0.092301304778674
+          "a_se": 0.102771483602699,
+          "d_se": 0.0923013024395992
         }
       },
       "latent": {
         "mean": 0.478245411576644,
         "var": 1.29299274834908,
-        "mean_se": 0.059197816767454,
-        "var_se": 0.14354291976384
+        "mean_se": 0.0591978147948042,
+        "var_se": 0.14354291706391
       }
     }
   },

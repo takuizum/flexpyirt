@@ -9,14 +9,11 @@
 # (quadpts per dimension and theta_lim of the V14 fit; these are also mirt's defaults,
 # select_quadpts(2) = 31 and select_quadpts(3) = 15 on [-6, 6]).
 #
-# mirt's M2() forces the GroupPars `est` flags to FALSE when it builds Delta, so the free factor
-# correlations have no column in Delta although they are subtracted in df (the same convention as
-# V18's rasch_free_var). This script therefore records
-#   - mirt's raw M2() output,
-#   - `exact`: M2* recomputed in R from mirt's analytic dP (checked against central differences),
-#     mirt's own buildXi2els and no latent column (must reproduce the raw output: asserted), and
-#   - `exact_with_latent`: the same with one analytic Delta column per free correlation
-#     (Maydeu-Olivares & Joe, 2005, 2006), which is flexpyirt's default.
+# Recorded: mirt's raw M2() output, and `exact_with_latent`, M2* recomputed in R from mirt's analytic
+# dP (checked against central differences), mirt's own buildXi2els and one analytic Delta column per
+# free correlation (Maydeu-Olivares & Joe, 2005, 2006). The two must agree (asserted below); mirt
+# before 1.48.8 left the correlation columns out of Delta (#20 item 16).
+# mirt 1.49.4 names the statistic X2; the JSON keeps M2.
 source(file.path("validation", "r", "setup.R"))  # mirt from GitHub; mirt_version / mirt_sha
 suppressMessages({
   library(mirt)
@@ -150,8 +147,8 @@ exact_m2_star <- function(m, quad, include_latent, ci = 0.90) {
   if (all(extract.mirt(m, "K") == 2L)) {
     null.mod <- mirt:::computeNullModel(data = m@Data$data, group = m@Data$group, key = m@Internals$key)
     null.fit <- M2(null.mod, calcNull = FALSE, type = "M2*", quadpts = 2)
-    out$TLI <- mirt:::tli(X2 = M2_val, X2.null = null.fit$M2, df = df_val, df.null = null.fit$df)
-    out$CFI <- mirt:::cfi(X2 = M2_val, X2.null = null.fit$M2, df = df_val, df.null = null.fit$df)
+    out$TLI <- mirt:::tli(X2 = M2_val, X2.null = null.fit$X2, df = df_val, df.null = null.fit$df)
+    out$CFI <- mirt:::cfi(X2 = M2_val, X2.null = null.fit$X2, df = df_val, df.null = null.fit$df)
   }
   out
 }
@@ -193,12 +190,12 @@ run_case <- function(name, mincells = 1) {
             nrow(m@Model$Theta) == quad$quadpts^n_factors)
 
   raw <- M2(m, quadpts = quad$quadpts, theta_lim = quad$theta_lim)
-  ex_no <- exact_m2_star(m, quad, include_latent = FALSE)
-  ex_lat <- exact_m2_star(m, quad, include_latent = TRUE)
-  # The only difference between mirt's raw M2 and the exact statistic is the missing latent column.
-  stopifnot(abs(ex_no$M2 - raw$M2) < 1e-10 * raw$M2, ex_no$df == raw$df)
-  cat(sprintf("%-20s M2 raw = %.6f  exact(no latent) = %.6f  exact(latent) = %.6f  df = %d\n",
-              name, raw$M2, ex_no$M2, ex_lat$M2, raw$df))
+  names(raw)[names(raw) == "X2"] <- "M2"
+  ex <- exact_m2_star(m, quad, include_latent = TRUE)
+  # mirt differentiates the latent density numerically (its columns are good to about 1e-8).
+  stopifnot(abs(ex$M2 - raw$M2) < 1e-7 * raw$M2, ex$df == raw$df)
+  cat(sprintf("%-20s M2 raw = %.6f  exact = %.6f (rel diff %.1e)  df = %d\n",
+              name, raw$M2, ex$M2, abs(ex$M2 - raw$M2) / raw$M2, raw$df))
   sx2 <- lapply(mincells, function(mc) sx2_of(m, quad, mc))
   names(sx2) <- sprintf("mincell_%g", mincells)
   for (k in names(sx2)) cat(sprintf("  S-X2 %-10s df = %s\n", k, paste(sx2[[k]]$df, collapse = ",")))
@@ -207,7 +204,7 @@ run_case <- function(name, mincells = 1) {
     quadpts = quad$quadpts, theta_lim = quad$theta_lim, n_nodes = nrow(m@Model$Theta),
     nest = extract.mirt(m, "nest"), n_free_latent = sum(sv$est[sv$item == "GROUP"]),
     loglik = extract.mirt(m, "logLik"),
-    m2 = list(mirt = as.list(raw[1, ]), exact = ex_no, exact_with_latent = ex_lat),
+    m2 = list(mirt = as.list(raw[1, ]), exact_with_latent = ex),
     sx2 = sx2
   )
 }
