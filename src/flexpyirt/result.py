@@ -447,7 +447,7 @@ class FitResult:
         if self._rotation is not None:
             # A rotated result fixes the slopes in its table; it has the parameters of the fit
             # it was rotated from (DESIGN.md §41.7).
-            return int(self._rotation.n_params)
+            return self._unrotated.n_params
         n_design = 0 if self._item_design is None else len(self._item_design)
         return (
             int(self._eta.shape[0])
@@ -477,6 +477,18 @@ class FitResult:
     def _is_weighted(self) -> bool:
         """Whether the model was fitted with sampling weights (DESIGN.md §17.4)."""
         return self._sum_weights is not None
+
+    @property
+    def _unrotated(self) -> FitResult:
+        """The fit a rotated result was rotated from; the fit itself otherwise (§41.7).
+
+        A rotated result has only the intercepts in ``_eta`` and as free rows, so statistics that
+        count the free parameters or differentiate with respect to them must read this fit.
+        """
+        if self._rotation is None:
+            return self
+        unrotated: FitResult = self._rotation.unrotated
+        return unrotated
 
     def _require_unrotated(self, what: str) -> None:
         """Raise for methods that refit or need an identified parameterization (§41.7)."""
@@ -550,11 +562,13 @@ class FitResult:
         slopes :math:`\mathbf A^*=\mathbf A\mathbf T^{-\top}` (oblique) or
         :math:`\mathbf A\mathbf T` (orthogonal), the same intercepts and the latent
         distribution :math:`N(\mathbf 0,\boldsymbol\Phi)`; its likelihood is the same.
-        Scores, information, item fit, plots and simulation then refer to the rotated factors
+        Scores, information, plots and simulation then refer to the rotated factors
         (mirt: ``coef(fit, rotate = )``, ``fscores(fit, rotate = )``). The slopes and
         :math:`\boldsymbol\Phi` are fixed in the parameter table; with ``se=True`` their
         ``se`` column holds delta-method standard errors. ``bootstrap()``, ``profile_ci()``,
-        ``lagrange()`` and ``to_json()`` raise on the rotated result: use the unrotated fit.
+        ``lagrange()``, ``project()`` and ``to_json()`` raise on the rotated result: use the
+        unrotated fit. ``item_fit()`` and ``m2()`` do not depend on the rotation and are computed
+        from the unrotated fit, whose slopes are among the free parameters they count.
 
         Parameters
         ----------
@@ -1333,7 +1347,9 @@ class FitResult:
         line: ProgressLine | None = None,
     ) -> pd.DataFrame:
         """S-X2 table of :meth:`item_fit` (DESIGN.md §15.40; latent regression §34.14)."""
-        model = self._model
+        # The degrees of freedom count free parameters (DESIGN.md §41.7).
+        fit = self._unrotated
+        model = fit._model
         model.require_unidimensional_copulas("item_fit()")
         if model.is_reduced or (model.is_multidimensional and model.is_multigroup):
             raise SpecificationError(
@@ -1357,9 +1373,9 @@ class FitResult:
         x = coerce_covariates(covariates, model, y.shape[0])
         if line is not None:
             line.update("S-X2, expected tables", force=True)
-        compiled = compile_problem(model, y, codes, self.parameters, self._quadrature, covariates=x)
+        compiled = compile_problem(model, y, codes, fit.parameters, fit._quadrature, covariates=x)
         prob = compiled.problem
-        eta = jnp.asarray(self._eta)
+        eta = jnp.asarray(fit._eta)
         item_log_probs = _core._item_log_probs(prob, eta)
         log_probs = [np.exp(np.asarray(lp)) for lp in item_log_probs]
         testlet_tables = (
@@ -1368,7 +1384,7 @@ class FitResult:
         # Under a latent regression, each group's population is the mixture of its persons'
         # priors, which makes the expected tables exact sums over the persons (§34.14).
         all_weights = np.exp(np.asarray(_core.population_log_weights(prob, eta)))
-        params = self.parameters
+        params = fit.parameters
         rows = []
         for g, g_name in enumerate(group_names):
             y_g = y[codes == g]
@@ -2510,7 +2526,9 @@ class FitResult:
         check_precision()
         check_progress(progress)
         self._require_unweighted("m2()")
-        model = self._model
+        # The Jacobian is over the free parameters that df counts (DESIGN.md §41.7).
+        fit = self._unrotated
+        model = fit._model
         model.require_unidimensional_copulas("m2()")
         if model.is_reduced:
             raise SpecificationError(
@@ -2549,14 +2567,14 @@ class FitResult:
         with progress_line("M2", enabled=progress) as line:
             line.update("compiling", force=True)
             compiled = compile_problem(
-                model, y, codes, self.parameters, self._quadrature, covariates=x
+                model, y, codes, fit.parameters, fit._quadrature, covariates=x
             )
             n_categories = [m.kernel.n_categories for _, m in model.items]
             res = _m2.m2_statistic(
                 compiled.problem,
-                jnp.asarray(self._eta),
+                jnp.asarray(fit._eta),
                 y,
-                n_params=self.n_params,
+                n_params=fit.n_params,
                 n_categories=n_categories,
                 groups=codes,
                 item_names=[name for name, _ in model.items],

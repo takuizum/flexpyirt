@@ -6934,12 +6934,37 @@ existing quadrature grid.
      as free parameters: they are fixed in its parameter table (their `se` column holds the
      delta-method SEs), the intercepts keep their estimates and covariance, and `n_params`, AIC
      and BIC are those of the unrotated fit. Scores (EAP / MAP / ML / WLE and plausible values),
-     item fit, $M_2$, information, plots and simulation run on it unchanged; EAP equals
+     information, local dependence, plots and simulation run on it unchanged; EAP equals
      $\mathbf T^\top$ times the unrotated EAP (a unit test). Methods that refit, need an
      identified parameterization or would save a table whose fixed rows carry SEs
-     (`lagrange()`, `bootstrap()`, `profile_ci()`, `to_json()`, `loadings()`, `rotate()`) raise
-     `SpecificationError` on a rotated result: save and refit the unrotated fit and rotate after
+     (`lagrange()`, `bootstrap()`, `profile_ci()`, `project()`, `to_json()`, `loadings()`,
+     `rotate()`) raise `SpecificationError` on a rotated result: save and refit the unrotated fit and rotate after
      loading.
+   - **Statistics that count the free parameters or differentiate with respect to them
+     (decision, 2026-12-22, #351).** The table and `_eta` of a rotated fit have only the
+     intercepts, so such a statistic is wrong if it reads them. S-X2 counted 1 free parameter per
+     2PL item in place of $D+1$ (df 6 in place of 4, $p$ 0.51 in place of 0.26, for an 8-item
+     two-factor 2PL with $N=600$), and the Jacobian of $M_2$ lacked the slope columns while its df
+     counted them. The error of $M_2$ is not a quadrature error: in a second such data set it was
+     20.681 in place of 20.663 with 31 and with 45 points per dimension. `item_fit()` and
+     `m2()` now compute from the unrotated fit, which the rotation record keeps (`RotationRecord.unrotated`; `n_params` is
+     read from it too), so the results are identical, on the grid of the fit. Neither statistic
+     refers to the axes. The df of S-X2 does keep a trace of the identification: an anchor item has
+     1 to $D-1$ slopes fixed at 0, which are not counted, so its df is larger by that number (the
+     convention of §15.40, free parameters of the item); $M_2$ and its df do not depend on the
+     anchors (a unit test). Raising with a pointer to the unrotated fit was rejected because
+     there is one answer and it does not involve the rotation. Raising stays the rule where the answer depends on the parameterization
+     (`lagrange()`, `profile_ci()`, `bootstrap()`). The other statistics:
+     - `compare_fits()` had the right `n_params` but did not warn (§41.8) when a *rotated*
+       exploratory fit was compared with one of another number of factors; it does now.
+     - `project()` never worked on a rotated fit: its table fails the identification check of
+       confirmatory models, with a message about fixed loadings. It now raises
+       `SpecificationError` like the methods above. Projecting onto a rotated factor would need
+       that check skipped and, for the closed forms, a delta method through the rotation.
+     - `local_dependence()` counts no parameters; its values differ from the unrotated fit's by
+       the quadrature error only (the rotated axes meet the same grid). `wald()` tests the
+       intercepts, whose covariance is right. `person_fit()`, infit / outfit, `jsi()` and `dif()` do not support
+       multidimensional or single-group models and raise for either fit.
    - **Loadings.** `FitResult.loadings(*, rotation="oblimin", se=False, **options)` returns the
      pattern and structure ($\boldsymbol\Lambda^*\boldsymbol\Phi$) loadings, $\boldsymbol\Phi$,
      communalities, sums of squared loadings, $\mathbf T$ and the criterion value; `rotation="none"`

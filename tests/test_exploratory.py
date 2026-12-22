@@ -24,6 +24,7 @@ from flexpyirt import (
     ThreePL,
     TwoPL,
     fit,
+    project,
 )
 from flexpyirt._compile import build_table, exploratory_slope_starts
 from flexpyirt.errors import FlexpyirtWarning, SpecificationError
@@ -292,9 +293,44 @@ def test_rotated_result_is_the_same_model() -> None:
         lambda: rotated.lagrange(data, free=["i0.a1"]),
         lambda: rotated.rotate("varimax"),
         lambda: rotated.loadings(),
+        lambda: project(rotated, data),
     ):
         with pytest.raises(SpecificationError, match="rotated"):
             call()
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("rotation", ["varimax", "oblimin"])
+def test_fit_statistics_of_a_rotated_result(rotation: str) -> None:
+    """S-X2 and M2 count the slopes, which the rotated table fixes (DESIGN.md §41.7, #351)."""
+    res = _fit()
+    data, _ = _two_factor_data()
+    rotated = res.rotate(rotation, se=False)
+    s_x2 = res.item_fit(data, progress=False)
+    assert (s_x2["df"] > 0).all()
+    pd.testing.assert_frame_equal(rotated.item_fit(data, progress=False), s_x2)
+    m2 = res.m2(data, progress=False)
+    n_items = len(ITEMS)
+    assert m2["df"].iloc[0] == n_items * (n_items + 1) // 2 - res.n_params
+    pd.testing.assert_frame_equal(rotated.m2(data, progress=False), m2)
+    # These use no parameter count; rotated axes on the same grid differ by quadrature error only.
+    ld, ld_rotated = (r.local_dependence(data).pairs for r in (res, rotated))
+    pd.testing.assert_frame_equal(ld_rotated, ld, atol=1e-3, rtol=1e-3)
+
+
+@pytest.mark.slow
+def test_fit_statistics_do_not_depend_on_the_anchors() -> None:
+    """M2 is the same for every identification; S-X2 except for the anchors' df (§41.7)."""
+    data, _ = _two_factor_data()
+    res, other = _fit(), _fit(("i2",))
+    m2, m2_other = (r.m2(data, progress=False) for r in (res, other))
+    pd.testing.assert_frame_equal(m2, m2_other, atol=1e-3, rtol=1e-3)
+    fit_a, fit_b = (r.item_fit(data, progress=False) for r in (res, other))
+    np.testing.assert_allclose(fit_a["s_x2"], fit_b["s_x2"], rtol=1e-2)
+    # The anchor (i7 by default) has one slope fixed at 0, so one free parameter less.
+    np.testing.assert_array_equal(
+        fit_a["df"] - (fit_a["item"] == "i7"), fit_b["df"] - (fit_b["item"] == "i2")
+    )
 
 
 @pytest.mark.slow
@@ -388,7 +424,8 @@ def test_compare_fits_warns_for_exploratory_factor_counts() -> None:
     one = fit(Model.uniform(TwoPL(), items=ITEMS), data, method=BAEM(tol=1e-6))
     two = _fit()
     three = fit(_model(3), data, method=BAEM(tol=1e-4), se=None)
-    for pair in ((one, two), (two, three)):
+    rotated = two.rotate("varimax", se=False)
+    for pair in ((one, two), (two, three), (one, rotated)):
         with pytest.warns(FlexpyirtWarning, match="not chi-square"):
             table = compare_fits(*pair)
         assert table["df"].iloc[1] == pair[1].n_params - pair[0].n_params
