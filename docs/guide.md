@@ -2394,6 +2394,19 @@ print(linked_md.transform_theta(res_mirt_new.score(new_mirt_df.iloc[:3])).round(
   and two-tier fits are not supported. Validated against an independent R implementation for
   two- and three-factor 2PL and two-factor GRM models.
 
+The link can be passed to `irt_equate()` to equate the summed scores of two multidimensional forms.
+Only observed-score equating is available: with several factors, many different
+$\boldsymbol\theta$ have the same true score on the new form and different ones on the old form, so
+there is no single true-score equivalent.
+
+```python
+observed_md = irt_equate(res_mirt_new, res_mirt, method="observed_score", link=linked_md, se=True)
+print(observed_md.table.round(3))  # score, equated, equated_se
+```
+
+`score_distribution()` also accepts multidimensional fits; `scale_table()` does not, because a
+summed score has no single $\theta$ to report.
+
 ## 16. Polychoric correlations
 
 Sections 16, 17, 19 and 21 use **flexpyctt**, the companion package for analyses that need no fitted

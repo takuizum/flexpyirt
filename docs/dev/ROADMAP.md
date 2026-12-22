@@ -68,7 +68,8 @@ A milestone is complete when all of its acceptance criteria are met. Milestones 
   equateMultiple). Multidimensional links in `link_chain()` and `inverse()` with delta-method
   SEs in #206 (DESIGN §35.15; checked by central differences, no R reference); multidimensional
   `link_multiple()` (diagonal, orthogonal, oblique; Haebara and Stocking–Lord) in #206 (DESIGN
-  §35.16; V94). Multidimensional observed-score `irt_equate()` is designed (§35.17) and open.
+  §35.16; V94). Multidimensional observed-score `irt_equate()` and `score_distribution()` in #206
+  (DESIGN §35.17; V103, no R reference).
   Likelihood-based simultaneous linking, which weights the item parameter estimates by their
   covariance matrices (`link_multiple(method="likelihood" | "independent_likelihood")`; Battauz,
   2017; DESIGN §35.18; V100 against equateMultiple).
