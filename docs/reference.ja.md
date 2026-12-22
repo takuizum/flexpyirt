@@ -2048,7 +2048,7 @@ $\bar P_j(y\mid\theta_f)=\int P_j(y\mid\theta_f,\boldsymbol\theta_{-f})\,g(\bold
 `"projection_complete"`、`"projection_hessian"`、`"projection_delta"` のいずれかで、標準誤差を計算しないとき
 （`se=None`、または親モデルに共分散行列がない閉じた式）は `None`。`n_iter` は 0、`history` は空。事前分布は捨てる。
 
-**例外**: `SpecificationError`（1 次元、多群、`Normal` 以外の親モデル。親のものと一致しない `weights`。
+**例外**: `SpecificationError`（1 次元、多群、`Normal` 以外の親モデル。回転した探索的モデル。親のものと一致しない `weights`。
 特殊因子や存在しない因子。平均 0・分散 1 でない射影先。傾きが固定の項目。閉じた式での 2PL・3PL・4PL・GRM 以外の項目モデル。不明な `method` や `se`）。
 
 **警告**: `"MML"` のニュートン反復が収束しなければ `ConvergenceWarning`。
@@ -2388,8 +2388,9 @@ result.rotate(rotation="oblimin", *, se=True, **options) -> FitResult
 
 回転後の傾き $\mathbf A^*$ と因子間相関 $\boldsymbol\Phi$ を持つ同じモデル（パラメタ表では固定し、デルタ法の SE を
 付ける）。得点やほかのメソッドは回転後の因子についてのものになる（mirt の `coef(fit, rotate = )`、
-`fscores(fit, rotate = )`）。`bootstrap()`、`profile_ci()`、`lagrange()`、`to_json()` はエラーになる。`vcov` に残るのは
-切片だけなので、`link()` と `link_multiple()` は標準誤差を報告しない。
+`fscores(fit, rotate = )`）。`item_fit()` と `m2()` は回転によらず、回転前の推定結果と
+同じ値を返す。`bootstrap()`、`profile_ci()`、`lagrange()`、`project()`、`to_json()` はエラーになる。
+`vcov` に残るのは切片だけなので、`link()` と `link_multiple()` は標準誤差を報告しない。
 
 **例**
 

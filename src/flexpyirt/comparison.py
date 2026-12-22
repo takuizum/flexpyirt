@@ -172,7 +172,8 @@ def compare_fits(*results: FitResult, names: Sequence[str] | None = None) -> pd.
     exploratory_pairs = [
         f"{labels[m - 1]} -> {labels[m]}"
         for m in range(1, len(results))
-        if (results[m - 1]._model.exploratory or results[m]._model.exploratory)
+        # A rotated fit is an exploratory one whose table is written as a confirmatory model.
+        if any(r._unrotated._model.exploratory for r in (results[m - 1], results[m]))
         and results[m - 1]._model.n_factors != results[m]._model.n_factors
     ]
     if exploratory_pairs:

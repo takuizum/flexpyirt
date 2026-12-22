@@ -2211,7 +2211,7 @@ log-likelihood of `data` (not maximized). `se_method` is `"projection_oakes"`,
 are computed (`se=None`, or a closed form whose parent has no covariance matrix); `n_iter` is 0 and `history` is empty. Priors are dropped.
 
 **Raises**: `SpecificationError` (unidimensional,
-multiple-group or non-`Normal` parent; weights that do not match the parent's; a specific factor
+multiple-group or non-`Normal` parent; a rotated exploratory fit; weights that do not match the parent's; a specific factor
 or unknown factor; a target factor without mean 0 and variance 1; an item with a fixed slope;
 item models other than 2PL, 3PL, 4PL and GRM for the closed forms; unknown `method` or `se`).
 
@@ -2586,9 +2586,10 @@ result.rotate(rotation="oblimin", *, se=True, **options) -> FitResult
 
 The same model with rotated slopes $\mathbf A^*$ and factor correlations $\boldsymbol\Phi$
 (fixed in its table, with delta-method SEs); scores and the other methods then refer to the rotated
-factors (mirt `coef(fit, rotate = )`, `fscores(fit, rotate = )`). `bootstrap()`, `profile_ci()`,
-`lagrange()` and `to_json()` raise on it. Its `vcov` keeps only the intercepts, so `link()` and
-`link_multiple()` report no standard errors for it.
+factors (mirt `coef(fit, rotate = )`, `fscores(fit, rotate = )`). `item_fit()` and `m2()` do not
+depend on the rotation and give the results of the unrotated fit. `bootstrap()`, `profile_ci()`,
+`lagrange()`, `project()` and `to_json()` raise on it. Its `vcov` keeps only
+the intercepts, so `link()` and `link_multiple()` report no standard errors for it.
 
 **Example**
 
