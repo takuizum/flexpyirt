@@ -178,7 +178,10 @@ def fit(
         Responses (persons × items) coded ``0..K-1``; NaN is missing (MAR). Columns must be
         exactly the model's items.
     group : array-like, optional
-        Group label of each row for a multiple-group model (see ``Model.with_groups``).
+        Group label of each row for a multiple-group model (see ``Model.with_groups``). A label
+        belongs to the group named ``str(label)``, so integer labels are accepted. Different
+        labels with the same name (``1`` and ``"1"``) and missing labels raise
+        :class:`~flexpyirt.errors.SpecificationError`.
     table : DataFrame, optional
         Edited parameter table from ``spec.parameter_table(data)``; takes precedence over
         ``spec``.

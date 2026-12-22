@@ -28,7 +28,7 @@ from flexpyirt._core import (
     LatentBlock,
     PriorBlock,
 )
-from flexpyirt._names import require_str_names
+from flexpyirt._names import encode_group_labels, group_label_array, require_str_names
 from flexpyirt.errors import FlexpyirtWarning, IdentificationError, SpecificationError
 from flexpyirt.items import (
     GPCM,
@@ -196,6 +196,8 @@ def coerce_groups(
 ) -> tuple[np.ndarray, tuple[str, ...]]:
     """Return integer group codes (``(N,)``) and group names in the model's order.
 
+    A label belongs to the group named ``str(label)``; different labels with one name (``1`` and
+    ``"1"``) and missing labels raise :class:`SpecificationError` (DESIGN.md §15.57).
     ``require_all`` (estimation) demands that every declared group appears in the data.
     """
     names = tuple(name for name, _ in model.resolved_groups())
@@ -207,12 +209,12 @@ def coerce_groups(
         return np.zeros(n, dtype=np.int32), names
     if group is None:
         raise SpecificationError(f"The model has groups {list(names)}; pass group= labels.")
-    labels = np.asarray(group.to_numpy() if hasattr(group, "to_numpy") else group).astype(str)
+    labels = group_label_array(group)
     if labels.shape != (n,):
         raise SpecificationError(f"group= must have one label per row ({n}), got {labels.shape}.")
     # Map the distinct labels once, then broadcast (DESIGN.md §28.4).
-    distinct, label_codes = np.unique(labels, return_inverse=True)
-    present = set(distinct.tolist())
+    label_codes, distinct, _ = encode_group_labels(labels, what="group=")
+    present = set(distinct)
     unknown = sorted(present - set(names))
     if unknown:
         raise SpecificationError(f"group= has labels not declared in with_groups(): {unknown}.")
@@ -220,8 +222,8 @@ def coerce_groups(
     if absent and require_all:
         raise SpecificationError(f"Groups declared but absent from the data: {absent}.")
     lookup = {g: i for i, g in enumerate(names)}
-    code_of = np.array([lookup[v] for v in distinct.tolist()], dtype=np.int32)
-    return code_of[label_codes.reshape(-1)], names
+    code_of = np.array([lookup[v] for v in distinct], dtype=np.int32)
+    return code_of[label_codes], names
 
 
 def coerce_weights(weights: Any, n: int) -> np.ndarray | None:
