@@ -8183,6 +8183,22 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       それぞれが `history` と同じ行数、自由パラメタの列、最後の行が推定値に等しいこと、追跡の有無で
       推定値が同一であること。拒否する組み合わせとメモリの安全装置が例外になること。
 
+## 52. 固定項目があるのに潜在分布の積率が固定のままのときの警告（`FixedLatentWarning`）
+
+項目パラメタを固定すると（FIPC、§14.6）、尺度は項目が決める。このとき `Normal`・`DavidianCurve`・`NormalMixture`
+の参照群の平均と分散が固定のまま（既定は $N(0,1)$）だと、母集団への制約になる。`Normal.free()` を忘れると、
+何の表示もなく自由な項目の推定が偏る。既定値は変えない（母集団が既知という仮定は正当であり、変えると結果が黙って
+変わる）。代わりに `fit()` が警告する。
+
+- `Model.fix()`（または `fix_from()`）で切片の 1 つが固定され、コンパイル後の表で傾きに自由なものがない項目を、
+  固定項目とみなす（Rasch と PCM の傾きはモデルが固定する）。
+- 固定項目が負荷する因子について、参照群の `mean` か `var`（`mean_m`、`var_m`）が自由でなければ警告する。
+  最終的な表を見るので、`table=` で自由にすれば出ない。
+- 調べないもの: `fix()` で何も固定していない場合（`table=` だけで固定した値を含む）、制約が自動で外れる
+  `EmpiricalHistogram`（§15.34）、積率を自由にできないバイファクターと two-tier、探索的モデル、位置の
+  パラメタ化が異なる潜在回帰と項目デザイン。焦点群も調べない。
+- 専用のクラスにして、制約を意図している利用者が抑止できるようにする。
+
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.

@@ -874,7 +874,8 @@ print(res_fixed.n_params)
 model.fix_from(bank, *, items=None, parameterization="slope_intercept") -> Model
 ```
 
-項目バンクの値で項目パラメタを固定する（FIPC）。潜在分布を推定するには `.with_latent(Normal.free())` を併用する。
+項目バンクの値で項目パラメタを固定する（FIPC）。潜在分布を推定するには `.with_latent(Normal.free())` を併用する。併用しないと `fit()` は
+[`FixedLatentWarning`](#fixedlatentwarning) を出す。
 バンクは 1 項目につき 1 行。固定する項目に複数の行があると（多母集団の推定結果の `items` 表など。1 つの群の行だけを
 渡す）`SpecificationError` を出す。
 
@@ -4050,6 +4051,13 @@ Python のプロセスごとに 1 回出る。JAX が 32 ビットモード（`j
 計算するとき、および GPU・TPU 上で `float64` で計算するとき（多くの場合 `float32` の方がずっと速い）。`float64` で
 計算するには JAX の配列を作る前に `jax.config.update("jax_enable_x64", True)` を呼び、`float32` で計算するには
 無効のままにする。`FlexpyirtWarning` を継承。
+
+#### `FixedLatentWarning`
+
+`Model.fix()` / `fix_from()` で項目を固定しているのに、参照群の潜在分布の平均か分散が固定のまま（既定は
+$N(0, 1)$）のときに `fit()` が出す。固定項目がすでに尺度を決めているので、`with_latent(Normal.free())`
+で自由にする（群があるときは `with_groups()`、多次元モデルは `parameter_table()` の `free` 列）。制約を
+意図している場合はこの警告を抑止する。`FlexpyirtWarning` を継承。
 
 #### `FlexpyirtWarning`
 
