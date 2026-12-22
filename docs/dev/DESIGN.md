@@ -10808,6 +10808,24 @@ asymptotic standard errors and compares them with those of the other methods. It
       to the estimates, estimates identical with and without tracking; the rejected
       combinations and the memory guard raise.
 
+## 52. Warning when fixed items leave the latent moments fixed (`FixedLatentWarning`)
+
+With item parameters fixed (FIPC, §14.6), the scale is set by the items. A `Normal`,
+`DavidianCurve` or `NormalMixture` reference group whose mean and variance stay fixed (by default
+$N(0,1)$) is then a restriction on the population, and forgetting `Normal.free()` biases the free
+items without any sign. The default is kept (a known population is a legitimate assumption, and
+changing it would change results silently); `fit()` warns instead.
+
+- An item counts as fixed when `Model.fix()` (or `fix_from()`) fixed one of its intercepts and the
+  compiled table has none of its slopes free (Rasch and PCM slopes are fixed by the model).
+- The warning is raised when, for a factor such an item loads on, the reference group's `mean` or
+  `var` (`mean_m`, `var_m`) is not free. The final table is checked, so `table=` can free them.
+- Not checked: nothing fixed with `fix()` (including values fixed only through `table=`);
+  `EmpiricalHistogram`, whose constraints are dropped automatically (§15.34); bifactor and
+  two-tier models, which cannot free the moments; exploratory models; latent regression and item
+  designs, whose location is parameterized differently. Focal groups are not checked.
+- A dedicated class lets users who intend the restriction filter it.
+
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
