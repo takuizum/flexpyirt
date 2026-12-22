@@ -63,8 +63,11 @@ __all__ = ["fit_somala"]
 _MIN_CURVATURE = 1e-2
 # MALA steps per cycle of the Louis stage (the fit itself takes ``n_steps`` per batch).
 _SE_STEPS = 5
-# Newton steps of the complete-data fit to the sum scores (the starting values, DESIGN.md §46.7).
+# Newton steps of the complete-data fit to the drawn traits (the starting values, DESIGN.md §46.7).
 _START_STEPS = 25
+# EM iterations and smallest uniqueness of the linear factor model of the start.
+_LINEAR_STEPS = 500
+_MIN_UNIQUENESS = 0.05
 
 
 def batch_gradient(st: _Static, theta: Array, eta: Array) -> tuple[Array, Array]:
@@ -104,6 +107,39 @@ def curvature(st: _Static, theta: Array, eta: Array) -> Array:
     latent = _latent_parameters(st)
     keep = (latent[:, None] & latent[None, :]) | jnp.eye(st.n_free, dtype=bool)
     return jnp.where(keep, neg_hess, 0.0) / st.y.shape[0]
+
+
+def complete_data_se(st: _Static, precond: np.ndarray) -> np.ndarray:
+    r"""Return the complete-data standard errors, ``(n_free,)``.
+
+    :math:`s_k=\sqrt{[\mathbf C^{-1}]_{kk}/N}`, where :math:`\mathbf C` is ``precond``
+    (:func:`curvature`, per person) with the floor of :func:`scaled_direction` and :math:`N` the
+    number of persons. They are smaller than the standard errors of the estimate, which also
+    count the information lost with the traits (Louis, 1982), and cost nothing beyond the
+    preconditioner.
+    """
+    latent = np.asarray(_latent_parameters(st))
+    diagonal = np.diag(precond)
+    floored = np.maximum(diagonal, _MIN_CURVATURE)
+    matrix = precond + np.diag(np.where(latent, 0.0, floored - diagonal))
+    try:
+        np.linalg.cholesky(matrix)  # raises when the latent block is not positive definite
+        variance = np.diag(np.linalg.inv(matrix))
+    except np.linalg.LinAlgError:
+        variance = 1.0 / floored
+    out: np.ndarray = np.sqrt(variance / st.y.shape[0])
+    return out
+
+
+def relative_drift(iterates: np.ndarray, se: np.ndarray) -> np.ndarray:
+    r"""Return the drift within a block of iterates in standard errors, ``(n_free,)``.
+
+    :math:`(\bar\eta_{2k}-\bar\eta_{1k})/s_k`, the means of the second and the first half of the
+    rows of ``iterates`` (the middle row of an odd number is left out) over ``se``.
+    """
+    half = iterates.shape[0] // 2
+    out: np.ndarray = (iterates[-half:].mean(axis=0) - iterates[:half].mean(axis=0)) / se
+    return out
 
 
 def scaled_direction(st: _Static, precond: Array) -> Callable[[Array], Array]:
@@ -276,55 +312,149 @@ def _max_abs(values: np.ndarray) -> float:
     return float(np.max(np.abs(values))) if values.size else 0.0
 
 
-def factor_items(model: Model, table: pd.DataFrame) -> list[np.ndarray] | None:
-    """Return the item columns of every factor, or ``None`` without a simple structure.
+def _unmet(method: SOMALA, statistic: float) -> str:
+    """Return the text of the convergence warning after the number of epochs."""
+    if np.isnan(statistic):
+        return (
+            f"the {method.stopping} stopping rule was never checked (n_average="
+            f"{method.n_average}, window={method.window}); raise max_epochs."
+        )
+    if method.stopping == "relative":
+        found = (
+            f"at the last check the parameters drifted by {statistic:.3g} standard errors (root "
+            f"mean square) between the halves of the last {method.n_average} epochs"
+        )
+    else:
+        found = (
+            f"at the last check the means of adjacent windows of {method.window} epochs differed "
+            f"by up to {statistic:.3g}"
+        )
+    return f"{found} (tol={method.tol:g}, {method.n_consecutive} in a row needed)."
 
-    A simple structure: every item has exactly one slope that is free or fixed at a non-zero
-    value, on the same factor in every group, and every factor has an item.
+
+def loading_pattern(model: Model, table: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+    """Return the slopes in effect and their starting values, both ``(J, D)``.
+
+    A slope is in effect when it is free or fixed at a non-zero value in some group; the start is
+    the mean of its table values over the groups where it is.
     """
     column = {name: j for j, (name, _) in enumerate(model.items)}
+    total = np.zeros((len(column), model.n_factors))
+    count = np.zeros_like(total)
     slopes = table[table["param"].astype(str).str.fullmatch(r"a\d+")]
-    active = slopes[
-        slopes["free"].to_numpy(dtype=bool) | (slopes["value"].to_numpy(dtype=float) != 0.0)
-    ]
-    loads = {
-        (column[str(item)], int(str(param)[1:]) - 1)
-        for item, param in zip(active["item"], active["param"], strict=True)
-    }
-    if len(loads) != len(column) or len({j for j, _ in loads}) != len(column):
+    for item, param, value, free in zip(
+        slopes["item"], slopes["param"], slopes["value"], slopes["free"], strict=True
+    ):
+        if bool(free) or float(value) != 0.0:
+            cell = column[str(item)], int(str(param)[1:]) - 1
+            total[cell] += float(value)
+            count[cell] += 1
+    return count > 0, total / np.maximum(count, 1)
+
+
+def linear_factor_model(
+    cor: np.ndarray, pattern: np.ndarray, loadings: np.ndarray, phi: np.ndarray, free: np.ndarray
+) -> tuple[np.ndarray, np.ndarray] | None:
+    r"""Fit the linear factor model to a correlation matrix by EM; return the loadings and phi.
+
+    :math:`\mathbf z_i=\boldsymbol\Lambda\boldsymbol\theta_i+\boldsymbol\varepsilon_i` with
+    :math:`\boldsymbol\theta_i\sim N(\mathbf 0,\boldsymbol\Phi)` and diagonal uniquenesses (Rubin
+    & Thayer, 1982). ``cor`` is ``(J, J)``, ``pattern`` marks the loadings that are estimated,
+    ``loadings`` and ``phi`` are the starting values and ``free`` ``(D, D)`` marks the factor
+    correlations that are estimated; the variances stay 1. One iteration costs
+    :math:`O(J^2D)`, whatever the number of persons. ``None`` when the fit breaks down.
+    """
+    lam, phi = np.where(pattern, loadings, 0.0), phi.copy()
+    psi = np.maximum(1.0 - np.einsum("jk,kl,jl->j", lam, phi, lam), _MIN_UNIQUENESS)
+    try:
+        for _ in range(_LINEAR_STEPS):
+            weight = lam / psi[:, None]
+            cov = np.linalg.inv(np.linalg.inv(phi) + lam.T @ weight)
+            cross = cor @ weight @ cov  # E[z theta'], (J, D)
+            second = cov + cov @ weight.T @ cross  # E[theta theta'], (D, D)
+            for j, k in enumerate(pattern):
+                lam[j, k] = np.linalg.solve(second[np.ix_(k, k)], cross[j, k])
+            psi = 1.0 - 2.0 * np.sum(lam * cross, axis=1) + np.sum((lam @ second) * lam, axis=1)
+            if free.any():
+                scale = np.sqrt(np.diag(second))
+                phi = np.where(free, second / np.outer(scale, scale), phi)
+                lam = lam * scale
+                np.linalg.cholesky(phi)
+            psi = np.maximum(psi, _MIN_UNIQUENESS)
+    except np.linalg.LinAlgError:
         return None
-    items = [np.array(sorted(j for j, k in loads if k == f)) for f in range(model.n_factors)]
-    return None if any(cols.size == 0 for cols in items) else items
+    flip = np.where(lam.sum(axis=0) < 0, -1.0, 1.0)
+    if not np.any(np.where(free, 0.0, phi - np.eye(len(phi)))):  # no fixed non-zero correlation
+        lam, phi = lam * flip, phi * np.outer(flip, flip)
+    if not np.all(np.isfinite(lam)) or not np.all(np.isfinite(phi)):
+        return None
+    return lam, phi
 
 
-def sum_scores(y: np.ndarray, items: list[np.ndarray]) -> np.ndarray | None:
-    r"""Return the standardised sum scores of the factors, ``(N, D)``, or ``None``.
+def linear_draws(y: np.ndarray, model: Model, table: pd.DataFrame, key: Array) -> np.ndarray | None:
+    r"""Draw the traits given the responses under a linear factor model, ``(N, D)``, or ``None``.
 
-    With :math:`z_{ij}` the responses standardised per item over the observed persons and
-    :math:`s_j=\pm1` the sign of item :math:`j` in the first eigenvector of the correlation matrix
-    of the items of factor :math:`k` (oriented to a non-negative sum), the score of a person is
-    the mean of :math:`s_jz_{ij}` over the observed items of the factor, standardised over the
-    persons (DESIGN.md §46.7). ``y`` holds ``-1`` for a missing response. ``None`` when a score
-    has no variance.
+    The responses are standardised per item over the observed persons (:math:`z_{ij}`), the
+    linear model with the loading pattern of ``model`` is fitted to their correlations
+    (:func:`linear_factor_model`), and each person's traits are drawn from
+
+    .. math::
+        N(\mathbf V_i\textstyle\sum_j\boldsymbol\lambda_jz_{ij}/\psi_j,\ \mathbf V_i),\qquad
+        \mathbf V_i=\Big(\boldsymbol\Phi^{-1}+\sum_j\boldsymbol\lambda_j
+        \boldsymbol\lambda_j^\top/\psi_j\Big)^{-1},
+
+    the sums over the observed items of the person (DESIGN.md §46.7). ``y`` holds ``-1`` for a
+    missing response. The columns are standardised over the persons.
     """
     observed = y >= 0
     count = np.maximum(observed.sum(axis=0), 1)
-    mean = np.where(observed, y, 0).sum(axis=0) / count
-    centred = np.where(observed, y - mean, 0.0)
+    centred = np.where(observed, y - np.where(observed, y, 0).sum(axis=0) / count, 0.0)
     spread = np.sqrt((centred**2).sum(axis=0) / count)
     z = centred / np.where(spread > 0, spread, 1.0)
-    scores = np.zeros((y.shape[0], len(items)))
-    for k, cols in enumerate(items):
-        seen = observed[:, cols].astype(float)
-        cross = (z[:, cols].T @ z[:, cols]) / np.maximum(seen.T @ seen, 1.0)
-        leading = np.linalg.eigh(cross)[1][:, -1]
-        sign = np.where(leading * (1.0 if leading.sum() >= 0 else -1.0) < 0, -1.0, 1.0)
-        raw = (z[:, cols] * sign).sum(axis=1) / np.maximum(seen.sum(axis=1), 1.0)
-        centre, scale = raw.mean(), raw.std()
-        if not np.isfinite(scale) or scale <= 0:
-            return None
-        scores[:, k] = (raw - centre) / scale
-    return scores
+    seen = observed.astype(float)
+    cor = (z.T @ z) / np.maximum(seen.T @ seen, 1.0)
+    np.fill_diagonal(cor, 1.0)
+
+    pattern, slopes = loading_pattern(model, table)
+    if not pattern.any(axis=0).all():
+        return None
+    d = pattern.shape[1]
+    phi, free = np.eye(d), np.zeros((d, d), dtype=bool)
+    param = table["param"].astype(str)
+    for a in range(d):
+        for b in range(a + 1, d):
+            rows = table[param == f"cor_{a + 1}{b + 1}"]
+            if len(rows):
+                free[a, b] = free[b, a] = bool(rows["free"].any())
+                phi[a, b] = phi[b, a] = float(rows["value"].iloc[0])
+    start = slopes / np.sqrt(1.702**2 + np.sum(slopes**2, axis=1, keepdims=True))
+    fitted = linear_factor_model(cor, pattern, start, phi, free)
+    if fitted is None:
+        return None
+    lam, phi = fitted
+    psi = np.maximum(1.0 - np.einsum("jk,kl,jl->j", lam, phi, lam), _MIN_UNIQUENESS)
+    weight = lam / psi[:, None]
+    noise = np.asarray(jax.random.normal(key, (y.shape[0], d)), dtype=float)
+    try:
+        prior = np.linalg.inv(phi)
+        if observed.all():
+            cov = np.linalg.inv(prior + lam.T @ weight)
+            theta = z @ weight @ cov + noise @ np.linalg.cholesky(cov).T
+        else:
+            theta = np.zeros((y.shape[0], d))
+            products = np.einsum("jk,jl->jkl", weight, lam).reshape(len(lam), -1)
+            for first in range(0, y.shape[0], 1000):  # the covariances of 1,000 persons at a time
+                part = slice(first, first + 1000)
+                cov = np.linalg.inv(prior + (seen[part] @ products).reshape(-1, d, d))
+                theta[part] = np.einsum("nkl,nl->nk", cov, z[part] @ weight)
+                theta[part] += np.einsum("nkl,nl->nk", np.linalg.cholesky(cov), noise[part])
+    except np.linalg.LinAlgError:
+        return None
+    scale = theta.std(axis=0)
+    if not np.all(np.isfinite(scale)) or np.any(scale <= 0):
+        return None
+    out: np.ndarray = (theta - theta.mean(axis=0)) / scale
+    return out
 
 
 def score_moments(st: _Static, scores: np.ndarray, eta: Array) -> Array:
@@ -380,21 +510,20 @@ def _complete_data_step_core(st: _Static, theta: Array, eta: Array) -> Array:
 _complete_data_step = jax.jit(_complete_data_step_core)
 
 
-def sum_score_start(
-    model: Model, prep: Prepared, st: _Static, eta: Array
+def linear_start(
+    model: Model, prep: Prepared, st: _Static, eta: Array, key: Array
 ) -> tuple[Array, Array] | None:
     """Return ``(theta, eta)`` to start from, or ``None`` to keep the table's values.
 
-    ``theta`` are the sum scores of :func:`sum_scores` and ``eta`` the complete-data
+    ``theta`` are the draws of :func:`linear_draws` and ``eta`` the complete-data
     maximum-likelihood estimate given them (the latent parameters from :func:`score_moments`,
-    then ``_START_STEPS`` steps on every parameter). ``None``
-    without a simple structure, when a score has no variance, or when the result is not finite
-    or not feasible (DESIGN.md §46.7).
+    then ``_START_STEPS`` steps on every parameter). ``None`` for an exploratory model, whose
+    table values already come from a factor analysis, when the linear model cannot be fitted, or
+    when the result is not finite or not feasible (DESIGN.md §46.7).
     """
-    items = factor_items(model, prep.table)
-    if items is None:
+    if model.exploratory:
         return None
-    scores = sum_scores(np.asarray(prep.y), items)
+    scores = linear_draws(np.asarray(prep.y), model, prep.table, key)
     if scores is None:
         return None
     theta = jnp.asarray(scores, dtype=eta.dtype)
@@ -428,8 +557,7 @@ def fit_somala(
     """Fit ``model`` by SOMALA / D-SOMALA (DESIGN.md §46) and return a :class:`FitResult`.
 
     ``data_start=False`` (the caller was given a parameter table) starts from ``eta0`` as it is;
-    otherwise from the sum scores when the loadings have a simple structure
-    (:func:`sum_score_start`).
+    otherwise from traits drawn under a linear factor model (:func:`linear_start`).
     """
     n_free = int(eta0.shape[0])
     n_persons = int(prep.y.shape[0])
@@ -440,7 +568,9 @@ def fit_somala(
         )
     st = _build(model, prep, n_free, method.n_steps, "mala")
     assert method.target_acceptance is not None  # filled by SOMALA.__post_init__
-    assert method.n_average is not None
+    assert method.n_average is not None and method.tol is not None
+    assert method.n_consecutive is not None
+    relative = method.stopping == "relative"
     target = float(method.target_acceptance)
     tuned = method.step_size is None
 
@@ -450,9 +580,11 @@ def fit_somala(
     step_size = jnp.asarray(_INITIAL_SCALE["mala"] if tuned else method.step_size, dtype=eta.dtype)
     if not bool(_feasible_jit(st, theta, eta)):
         raise SpecificationError("The starting values give a non-finite complete-data likelihood.")
-    scored = sum_score_start(model, prep, st, eta) if data_start else None
-    if scored is not None:
-        theta, eta = scored
+    drawn = (
+        linear_start(model, prep, st, eta, jax.random.fold_in(k_warm, 1)) if data_start else None
+    )
+    if drawn is not None:
+        theta, eta = drawn
     theta, _, step_size = _warmup(
         st, k_warm, theta, eta, step_size, jnp.asarray(tuned), target=target, n_steps=_WARMUP_STEPS
     )
@@ -462,17 +594,18 @@ def fit_somala(
     if _verbose.enabled(_verbose.INFO):
         _verbose.info(
             f"SOMALA: {n_persons} respondents, batch {batch_size}, {n_free} free parameters, "
-            f"start from {'sum scores' if scored is not None else 'the table'}, step size "
-            f"{float(step_size):.4g} after warmup ({'tuned' if tuned else 'fixed'}, target "
-            f"acceptance {target:.2f}); burn-in {method.n_burn_in} epochs, then up to "
-            f"{method.max_epochs} epochs (tol {method.tol:.0e} on {method.window}-epoch means, "
-            f"{method.n_consecutive} in a row)"
+            f"start from {'the table' if drawn is None else 'a linear factor model'}, "
+            f"step size {float(step_size):.4g} after warmup ({'tuned' if tuned else 'fixed'}, "
+            f"target acceptance {target:.2f}); burn-in {method.n_burn_in} epochs, then up to "
+            f"{method.max_epochs} epochs ({method.stopping} rule, tol {method.tol:g}, checked "
+            f"every {method.window} epochs, {method.n_consecutive} in a row)"
         )
     history: list[tuple[int, int, float, float, float, float, float, bool]] = []
     iterates: list[np.ndarray] = []
     trace: list[np.ndarray] | None = [] if track else None
     previous: np.ndarray | None = None
     n_small = 0
+    statistic = float("nan")
     converged = False
     with _progress.progress_line("SOMALA", enabled=progress) as line:
         for epoch in range(1, method.n_burn_in + method.max_epochs + 1):
@@ -521,16 +654,29 @@ def fit_somala(
             iterates.append(np.asarray(mean_eta))
             if len(iterates) % method.window:
                 continue
-            mean = np.mean(iterates[-method.window :], axis=0)
-            if previous is not None:
-                window_change = _max_abs(mean - previous)
-                n_small = n_small + 1 if window_change < method.tol else 0
-                _verbose.debug(
-                    f"SOMALA convergence check after epoch {epoch}: change of the "
-                    f"{method.window}-epoch mean {window_change:.3e} (tol {method.tol:.0e}), "
-                    f"{n_small}/{method.n_consecutive} in a row"
+            if relative:
+                if len(iterates) < method.n_average:
+                    continue
+                drift = relative_drift(
+                    np.stack(iterates[-method.n_average :]),
+                    complete_data_se(st, np.asarray(precond)),
                 )
-            previous = mean
+                statistic = float(np.sqrt(np.mean(drift**2))) if drift.size else 0.0
+                label = (
+                    f"drift within the last {method.n_average} epochs {statistic:.3f} SE "
+                    f"(root mean square; largest {_max_abs(drift):.2f} SE)"
+                )
+            else:
+                before, previous = previous, np.mean(iterates[-method.window :], axis=0)
+                if before is None:
+                    continue
+                statistic = _max_abs(previous - before)
+                label = f"change of the {method.window}-epoch mean {statistic:.3e}"
+            n_small = n_small + 1 if statistic < method.tol else 0
+            _verbose.debug(
+                f"SOMALA convergence check after epoch {epoch}: {label} (tol {method.tol:g}), "
+                f"{n_small}/{method.n_consecutive} in a row"
+            )
             if n_small >= method.n_consecutive:
                 converged = True
                 break
@@ -543,7 +689,7 @@ def fit_somala(
         )
     if not converged:
         warnings.warn(
-            f"SOMALA did not converge in {method.max_epochs} epochs (tol={method.tol}).",
+            f"SOMALA did not converge in {method.max_epochs} epochs: {_unmet(method, statistic)}",
             ConvergenceWarning,
             stacklevel=3,
         )

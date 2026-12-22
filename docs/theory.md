@@ -994,9 +994,13 @@ $$\mathbf g_S=\frac1n\sum_{i\in S}\nabla_\eta\ell_i(\boldsymbol\theta_i;\eta),\q
 - **Averaging.** The gain decreases slowly ($g_2$ just above $1/2$), which moves quickly but
   leaves the last iterate noisy. The estimate is the average of the iterates over the last
   epochs (Polyak & Juditsky, 1992; Ruppert, 1988), which attains the efficiency of the best
-  matrix gain without knowing it. The fit stops when the means of the parameters over
-  consecutive windows of epochs stop differing by more than the tolerance several times in a
-  row.
+  matrix gain without knowing it. The fit stops when the averaged epochs no longer drift: the
+  means of their first and second halves differ by less than half a standard error (root mean
+  square over the parameters). The unit is the complete-data standard error,
+  $\sqrt{[\mathbf C^{-1}]_{kk}/N}$. The Monte Carlo noise of the averages is proportional to it,
+  so the rule means the same in small and large samples, which a tolerance in the units of the
+  parameters does not. The paper's rule, an absolute difference between the means of consecutive
+  windows of epochs, is available as an option.
 - **Step size.** The MALA step $h$ is tuned towards the target acceptance rate, with a decaying
   gain after the burn-in: as the slopes grow during the fit the posteriors narrow, and a fixed
   $h$ would be accepted less and less often.

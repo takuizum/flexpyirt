@@ -3919,8 +3919,8 @@ Metropolis–Hastings Robbins–Monro 推定（Cai, 2010）。`fit(spec, data, m
 ### `SOMALA`
 
 ```text
-SOMALA(batch_size=None, batch_sampling="permutation", n_burn_in=50, max_epochs=2000, tol=0.05, window=50, n_consecutive=10,
-       n_average=None, gain=(1.0, 0.51), n_steps=1, step_size=None, target_acceptance=None,
+SOMALA(batch_size=None, batch_sampling="permutation", n_burn_in=50, max_epochs=2000, stopping="relative", tol=None,
+       window=50, n_consecutive=None, n_average=None, gain=(1.0, 0.51), n_steps=1, step_size=None, target_acceptance=None,
        n_se_cycles=1000, loglik=None, n_loglik_points=1000)
 ```
 
@@ -3931,18 +3931,19 @@ Langevin algorithm（[`MHRM`](#mhrm) の `sampler="mala"` を参照）で引き�
 その受検者だけを引き直して
 
 $$\boldsymbol\eta\leftarrow\boldsymbol\eta+\frac{\gamma_t}{B}\operatorname{clip}\Big(
-\mathbf c^{-1}\odot\frac1n\sum_{i\in S}\nabla_{\boldsymbol\eta}\ell_i(\boldsymbol\theta_i;
+\mathbf C^{-1}\frac1n\sum_{i\in S}\nabla_{\boldsymbol\eta}\ell_i(\boldsymbol\theta_i;
 \boldsymbol\eta),\pm1\Big),\qquad\gamma_t=g_1t^{-g_2}$$
 
-と更新する。$t$ はエポックの番号、$\mathbf c$ は受検者あたりの完全データ情報量の対角の移動平均。推定値は、直近 `n_average`
+と更新する。$t$ はエポックの番号、$\mathbf C$ は受検者あたりの完全データ情報量の移動平均で、項目パラメタは
+対角だけ、互いに強く結びつく潜在分布の平均・分散・相関はブロック全体を使う（エポックごとに 1 回更新）。推定値は、直近 `n_average`
 エポックのすべての更新についてのパラメタの Polyak–Ruppert 平均（Polyak & Juditsky, 1992; Ruppert, 1988）。ステップの
-スケール（対角の $\mathbf c$、$B$ で割ること）は論文と異なる（論文の更新には前処理がない）。すべて自由な相関行列は、
+スケール（前処理 $\mathbf C$、$B$ で割ること）は論文と異なる（論文の更新には前処理がない）。すべて自由な相関行列は、
 コレスキー因子の行を単位ノルムに正規化し直す形で更新するので、常に相関行列のままになる。
 
-どの項目もちょうど 1 つの因子に負荷し、`table` を渡さないときは、和得点から始める。受検者の各因子の特性は、その因子の
-項目を標準化したものの平均を標準化した値から始まり（ほかの項目と負に相関する項目は負に数える）、パラメタはその得点に
-最もよく合う値から始まる。因子が多いとき、最初のエポックがかなり短くなる。`table` を渡したときはその `value` 列が
-初期値になり、ほかの負荷のパターンでは通常の初期値から始まる。
+確認的モデルで `table` を渡さないときは、同じ負荷のパターンの線形因子モデルを応答の相関に当てはめ、そこから始める。
+各受検者の特性を、このモデルのもとで応答を所与として抽出し、パラメタはその特性に最もよく合う値から始める。因子が多い
+とき、最初のエポックがかなり短くなる。`table` を渡したときはその `value` 列が
+初期値になり、探索的モデルは通常の初期値から始まる。
 対象のモデル、結果の `loglik` と求積、`se="louis"` は [`MHRM`](#mhrm) と同じ。SOMALA の推定結果では `bootstrap()` と
 `profile_ci()` はまだ使えない。`history` はエポックごとに 1 行で、列 `stage`（1 はバーンイン、2 はその後）・`gain`・
 `acceptance`・`step_size`・`complete_loglik`（受検者あたり）を持つ。推定値にはモンテカルロ誤差があり、平均を長くする
@@ -3954,8 +3955,11 @@ $$\boldsymbol\eta\leftarrow\boldsymbol\eta+\frac{\gamma_t}{B}\operatorname{clip}
 | `batch_sampling` | 1 エポックのバッチの作り方。`"permutation"`（既定）は受検者の無作為な置換を切り分けるので、同じ受検者が 1 エポックの 2 つのバッチに入ることはない。`"independent"` は論文のコードと同じく、バッチごとに全受検者から非復元で引き直す。1 エポックの中で複数のバッチに入る受検者も、一度も入らない受検者もいる |
 | `n_burn_in` | 最初のエポック数。この間に MALA のステップ幅を調整する。平均には入れない |
 | `max_epochs` | バーンインの後の最大エポック数。達すると `ConvergenceWarning` |
-| `tol`、`window`、`n_consecutive` | `window` エポックの隣り合う窓のパラメタの平均の差の絶対値の最大が、`n_consecutive` 回続けて `tol` 未満なら収束。`tol` は絶対的な差なので、標本が小さく反復の雑音が大きいと届きにくい |
-| `n_average` | 推定値に平均するエポック数。既定は `window * n_consecutive` |
+| `stopping` | 停止規則。`"relative"`（既定）は、推定値に平均する直近 `n_average` エポックの前半と後半の平均 $\bar\eta_{1k}$、$\bar\eta_{2k}$ を比べ、$(\bar\eta_{2k}-\bar\eta_{1k})/s_k$ のパラメタについての二乗平均平方根が `tol` 未満なら収束とする。$s_k=\sqrt{[\mathbf C^{-1}]_{kk}/N}$ は完全データの標準誤差で、規則の意味は受検者数によらない。`"absolute"` は論文の規則で、`window` エポックの隣り合う窓のパラメタの平均の差の絶対値の最大が `tol` 未満なら収束とする。標本が小さいと届きにくく、大きいと早く止まる |
+| `tol` | 規則の許容値。`"relative"` では標準誤差の単位（既定 0.5）、`"absolute"` ではパラメタの単位（既定 0.05）。`max_epochs` に達したときは、`ConvergenceWarning` が到達した値を示す |
+| `window` | 判定の間隔のエポック数（`"absolute"` では窓の幅でもある） |
+| `n_consecutive` | 続けて満たすべき判定の回数。既定は `"relative"` で 1、`"absolute"` で 10 |
+| `n_average` | 推定値に平均するエポック数。既定は `"relative"` で 500、`"absolute"` で `window * n_consecutive`。`"relative"` の最初の判定はこのエポック数の後 |
 | `gain` | エポックのゲイン $\gamma_t=g_1t^{-g_2}$ の $(g_1, g_2)$。$0.5<g_2\le1$ |
 | `n_steps` | バッチの受検者あたりの MALA の歩数 |
 | `step_size` | MALA のステップ幅 $h$。既定では 0.1 から始め、ウォームアップとバーンインの間 `target_acceptance` に合わせて調整し、その後は減衰するゲインで調整を続ける。値を渡すとその値で固定する |
