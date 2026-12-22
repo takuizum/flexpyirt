@@ -386,12 +386,11 @@ Each item is checked when its comparison passes the nightly CI.
   option of MH-RM (Oka, Chen & Moustaki, 2025). V96a (the kernel against its formulas and the
   posterior on a grid) and V96b (agreement with BA-EM).
 - [ ] `fit(..., method=SOMALA(batch_size=...), key=)`: MALA draws, stochastic gradient updates
-  with a diagonal preconditioner on all persons or on minibatches, Polyak–Ruppert averaging,
+  with a preconditioner on all persons or on minibatches, Polyak–Ruppert averaging,
   Louis standard errors; the models of MH-RM. V96c–f (BA-EM for $D=2$, exact factorization for
   $D=6$, the mirt references of V74c and V78c).
 - [ ] Speed against MH-RM as the number of factors and $N$ grow (DESIGN §46.9 (g)), and the open
-  decisions of §46.10 (the paper's scaling, a stopping rule relative to the standard errors,
-  whether minibatches keep an advantage).
+  decisions of §46.10 (the paper's scaling, whether minibatches keep an advantage).
 - [ ] `bootstrap()` and `profile_ci()` on SOMALA fits (the form of §42.9).
 
 ## Robust linking (DESIGN §47)

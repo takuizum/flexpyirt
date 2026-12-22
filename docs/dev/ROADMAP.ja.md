@@ -275,11 +275,11 @@
 各項目は、照合が夜間の CI で通ってからチェックする。
 - [ ] `MHRM(sampler="mala")`: 受検者の特性の Metropolis-adjusted Langevin サンプラーを MH-RM の選択肢として加える
   （Oka, Chen & Moustaki, 2025）。V96a（カーネルを式と格子上の事後分布と照合）と V96b（BA-EM との一致）。
-- [ ] `fit(..., method=SOMALA(batch_size=...), key=)`: MALA の抽出、全受検者またはミニバッチでの対角の前処理つきの
+- [ ] `fit(..., method=SOMALA(batch_size=...), key=)`: MALA の抽出、全受検者またはミニバッチでの前処理つきの
   確率的勾配の更新、Polyak–Ruppert 平均、Louis の SE。対象のモデルは MH-RM と同じ。V96c〜f（$D=2$ で BA-EM、
   $D=6$ で厳密な分解、V74c と V78c の mirt の参照値）。
 - [ ] 因子数と $N$ を増やしたときの MH-RM との速さの比較（DESIGN §46.9 (g)）と、§46.10 の未決事項（論文の
-  スケール、SE に対する相対的な停止規則、ミニバッチに利点が残るか）。
+  スケール、ミニバッチに利点が残るか）。
 - [ ] SOMALA の推定結果での `bootstrap()` と `profile_ci()`（§42.9 と同じ形）。
 
 ## ロバストなリンキング（DESIGN §47）
