@@ -178,7 +178,10 @@ English | [日本語](VALIDATION.ja.md)
   | V85 (failed) | the Oakes information of a two-factor latent regression with a free correlation cannot be inverted; in a small example ($N=400$) the SE of the correlation is 0.022, below the 0.042 it would have with $\boldsymbol\theta$ observed. The script needed those SEs only for the record and no longer asks for them | regression in mirt |
   | V65 (3PL) | `PLCI.mirt()` stops early on the lower end of t04.d (0.890; −0.072 on 1.48.5, and flexpyirt's end point gives the cut-off on a refit) | regression in mirt |
   | V38, V40, V74, V75, V88 | values at mirt's convergence tolerance, near-zero $X^2$ and covariances, reflected factors (V88: the 4PL fit mirt does not converge on) | no real change |
-  | V19c | differs between machines, not between versions | machine |
+  | V26 (M7) | the empirical-histogram and Davidian cases follow V6 and V19; the two- and three-factor cases move within the stopping rule | as V6 and V19 |
+  | V14, V53 | ML scores of patterns whose ML diverges switch between the bound ($\pm20$) and $\pm\infty$, as on 1.48.5 | no real change |
+  | V78 | MH-RM with the same seeds draws other values; two factors swap, and the aligned loadings are within 0.025 | Monte Carlo |
+  | V13 (3PL), V19c | differ between machines, not between versions | machine |
 
   - **Normalization**: since 1.49 mirt divides a normal latent density on the grid by the sum of the
     $N(0,\mathbf I)$ density over the grid, not by its own sum. The weights then sum to 1 only up to the mass
