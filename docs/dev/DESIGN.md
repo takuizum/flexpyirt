@@ -6958,6 +6958,23 @@ existing quadrature grid.
      (`lagrange()`, `bootstrap()`, `profile_ci()`, `to_json()`, `loadings()`, `rotate()`) raise
      `SpecificationError` on a rotated result: save and refit the unrotated fit and rotate after
      loading.
+   - **No delta method on a rotated fit's `vcov` (decision, 2026-12-22, #348).** The `vcov` of a
+     rotated fit is the marginal covariance of the intercepts. A delta method that differentiates
+     with respect to the free parameters only takes $\mathbf A^*$ as known: for an 8-item 2PL with
+     $N=600$ linked to a copy of itself (`"oblique"`), `A_se` was 0.10–0.18 for the unrotated fit
+     and 0.002–0.010 after oblimin. `link()`, `link_multiple()` and what is composed from them
+     (`link_chain()`, `between()`, `inverse()`) therefore report NaN and `vcov=None` for a
+     rotated fit, with a `FlexpyirtWarning` from the first two; `delta_vcov()` returns `None` for
+     one. It is a warning and not an error because the standard errors are not asked for by an
+     argument and the constants are correct. `item_parameter_covariance()` raises for a rotated
+     slope (it returned variance 0). `wald()` is unaffected: only the intercepts are free
+     parameters there, and their covariance is right. The alternative, $\mathbf J\,
+     \widehat{\mathrm{Cov}}(\hat{\boldsymbol\eta})\mathbf J^\top$ of
+     $(\mathbf A^*,\boldsymbol\Phi,\mathbf d)$ from the Jacobian below carried through the link, is
+     possible but not implemented: it needs the full Jacobian and the unrotated fit on the rotated
+     result, a second path in every user of `vcov`, and its own validation (no reference
+     implementation exists), while linking the unrotated fits already gives standard errors on
+     their axes.
    - **Loadings.** `FitResult.loadings(*, rotation="oblimin", se=False, **options)` returns the
      pattern and structure ($\boldsymbol\Lambda^*\boldsymbol\Phi$) loadings, $\boldsymbol\Phi$,
      communalities, sums of squared loadings, $\mathbf T$ and the criterion value; `rotation="none"`
