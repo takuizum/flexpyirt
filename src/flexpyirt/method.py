@@ -262,17 +262,18 @@ class SOMALA:
 
     .. math::
         \boldsymbol\eta\leftarrow\boldsymbol\eta+\frac{\gamma_t}{B}\operatorname{clip}\Big(
-        \mathbf c^{-1}\odot\frac1n\sum_{i\in S}\nabla_{\boldsymbol\eta}\ell_i(
+        \mathbf C^{-1}\frac1n\sum_{i\in S}\nabla_{\boldsymbol\eta}\ell_i(
         \boldsymbol\theta_i;\boldsymbol\eta),\pm1\Big),\qquad\gamma_t=g_1\,t^{-g_2},
 
     where :math:`t` counts epochs (passes over the persons), :math:`B` is the number of batches
-    of an epoch and :math:`\mathbf c` is a running diagonal of the complete-data information
-    per person. The estimate is the Polyak–Ruppert average (Polyak & Juditsky, 1992; Ruppert,
-    1988) of the iterates of the last ``n_average`` epochs. With ``batch_size=None`` every
-    person is in the batch (the paper's SOMALA); an integer gives its doubly stochastic variant
-    (D-SOMALA). A fit needs a JAX PRNG key and is deterministic given it. The scaling of the
-    step (the batch mean, the diagonal :math:`\mathbf c` and the division by :math:`B`) differs
-    from the paper's (DESIGN.md §46.4).
+    of an epoch and :math:`\mathbf C` is the running complete-data information per person (its
+    diagonal for the item parameters, the whole block for the latent distribution). The
+    estimate is the Polyak–Ruppert average (Polyak & Juditsky, 1992; Ruppert, 1988) of the
+    iterates of the last ``n_average`` epochs. With ``batch_size=None`` every person is in the
+    batch (the paper's SOMALA); an integer gives its doubly stochastic variant (D-SOMALA). A fit
+    needs a JAX PRNG key and is deterministic given it. The scaling of the step (the batch mean,
+    the preconditioner :math:`\mathbf C` and the division by :math:`B`) differs from the paper's
+    (DESIGN.md §46.4).
 
     Parameters
     ----------
@@ -287,16 +288,32 @@ class SOMALA:
         Epochs at the start during which the MALA step size is tuned; they are not averaged.
     max_epochs : int
         Maximum epochs after the burn-in.
-    tol : float
-        The fit stops when the largest absolute difference between the parameter means of
-        adjacent windows of ``window`` epochs is below ``tol`` ``n_consecutive`` times in a row.
+    stopping : {"relative", "absolute"}
+        The stopping rule, checked every ``window`` epochs (DESIGN.md §46.7). ``"relative"``
+        compares the two halves of the last ``n_average`` epochs, the ones the estimate
+        averages: the fit stops when the root mean square over the parameters of
+
+        .. math::
+            (\bar\eta_{2k}-\bar\eta_{1k})\big/s_k,\qquad
+            s_k=\sqrt{[\mathbf C^{-1}]_{kk}/N},
+
+        is below ``tol``, with :math:`\bar\eta_{1k},\bar\eta_{2k}` the means of the halves and
+        :math:`s_k` the complete-data standard error; its meaning does not depend on the number
+        of persons. ``"absolute"`` is the rule of Oka, Chen & Moustaki (2025): the largest
+        absolute difference between the parameter means of adjacent windows of ``window``
+        epochs is below ``tol``.
+    tol : float, optional
+        Tolerance of the rule: in standard errors for ``"relative"`` (default 0.5), in the units
+        of the parameters for ``"absolute"`` (default 0.05).
     window : int
-        Epochs per window of the stopping rule.
-    n_consecutive : int
-        Consecutive windows below ``tol`` for convergence.
+        Epochs between two checks (and per window mean of ``"absolute"``).
+    n_consecutive : int, optional
+        Checks in a row that must pass; by default 1 for ``"relative"`` and 10 for
+        ``"absolute"``.
     n_average : int, optional
-        Epochs averaged into the estimate; by default the windows the stopping rule needs,
-        ``window * n_consecutive``.
+        Epochs averaged into the estimate; by default 500 for ``"relative"`` and the windows the
+        rule needs, ``window * n_consecutive``, for ``"absolute"``. ``"relative"`` does not stop
+        before this many epochs after the burn-in.
     gain : tuple of float
         :math:`(g_1, g_2)` of the gain :math:`\gamma_t=g_1t^{-g_2}` of an epoch;
         :math:`g_2\in(1/2, 1]` (0.51 after Zhang & Chen, 2022).
@@ -325,9 +342,10 @@ class SOMALA:
     batch_sampling: Literal["permutation", "independent"] = "permutation"
     n_burn_in: int = 50
     max_epochs: int = 2000
-    tol: float = 0.05
+    stopping: Literal["relative", "absolute"] = "relative"
+    tol: float | None = None
     window: int = 50
-    n_consecutive: int = 10
+    n_consecutive: int | None = None
     n_average: int | None = None
     gain: tuple[float, float] = (1.0, 0.51)
     n_steps: int = 1
@@ -339,9 +357,19 @@ class SOMALA:
 
     def __post_init__(self) -> None:
         """Validate settings."""
+        if self.stopping not in _STOPPING_DEFAULTS:
+            raise SpecificationError(
+                f"stopping must be 'relative' or 'absolute', got {self.stopping!r}."
+            )
+        tol, default_consecutive = _STOPPING_DEFAULTS[self.stopping]
+        if self.tol is None:
+            object.__setattr__(self, "tol", tol)
+        n_consecutive = default_consecutive if self.n_consecutive is None else self.n_consecutive
+        object.__setattr__(self, "n_consecutive", n_consecutive)
         if self.n_average is None:
-            object.__setattr__(self, "n_average", self.window * self.n_consecutive)
-        names = ["n_burn_in", "max_epochs", "window", "n_consecutive", "n_average", "n_steps"]
+            average = 500 if self.stopping == "relative" else self.window * n_consecutive
+            object.__setattr__(self, "n_average", average)
+        names = ["window", "n_consecutive", "n_average", "n_burn_in", "max_epochs", "n_steps"]
         names += ["n_se_cycles", "n_loglik_points"]
         if self.batch_size is not None:
             names.append("batch_size")
@@ -349,6 +377,9 @@ class SOMALA:
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise SpecificationError(f"{name} must be a positive integer, got {value!r}.")
+        assert self.n_average is not None and self.tol is not None  # filled above
+        if self.stopping == "relative" and self.n_average < 2:
+            raise SpecificationError("stopping='relative' needs n_average >= 2 (two halves).")
         if self.batch_sampling not in ("permutation", "independent"):
             raise SpecificationError(
                 "batch_sampling must be 'permutation' or 'independent', "
@@ -367,6 +398,8 @@ class SOMALA:
         _resolve_sampler(self)
 
 
+#: Defaults of ``tol`` and ``n_consecutive`` for the stopping rules of SOMALA (DESIGN.md §46.7).
+_STOPPING_DEFAULTS = {"relative": (0.5, 1), "absolute": (0.05, 10)}
 #: Default acceptance rates: the random walk (mirt keeps 0.3–0.4) and MALA (Roberts &
 #: Rosenthal, 1998).
 _TARGET_ACCEPTANCE = {"random_walk": 0.3, "mala": 0.574}

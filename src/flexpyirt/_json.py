@@ -82,7 +82,7 @@ __all__ = [
 ]
 
 FORMAT_TAG = "flexpyirt.FitResult"
-SCHEMA_VERSION = 19
+SCHEMA_VERSION = 20
 """Schema version written by :func:`dump_fit_result`.
 
 2 adds the confirmatory factor structure, 3 across-item equalities, 4 renames the item-model
@@ -121,9 +121,11 @@ and 19 the ``MHRM`` keys
 and ``n_loglik_points`` (older files read as ``"quadrature"`` and 1000) and the method type
 ``SOMALA`` (``batch_size`` and ``step_size`` may be ``null``; ``batch_sampling``, ``n_burn_in``,
 ``max_epochs``, ``tol``, ``window``, ``n_consecutive``, ``n_average``, ``gain``, ``n_steps``,
-``target_acceptance``, ``n_se_cycles``, ``loglik``, ``n_loglik_points``; DESIGN.md §46).
+``target_acceptance``, ``n_se_cycles``, ``loglik``, ``n_loglik_points``; DESIGN.md §46), and 20
+the ``SOMALA`` key ``stopping`` (``"relative"`` or ``"absolute"``; older files read as
+``"absolute"``, the only rule they could have used, DESIGN.md §46.7).
 """
-SUPPORTED_SCHEMA_VERSIONS: frozenset[int] = frozenset(range(1, 20))
+SUPPORTED_SCHEMA_VERSIONS: frozenset[int] = frozenset(range(1, 21))
 """Schema versions accepted by :func:`load_fit_result`; version 1 has no factor keys."""
 
 _LEGACY_PRIOR_TYPES = {"LogNormal": "LogNormalPrior", "Beta": "BetaPrior"}
@@ -1056,6 +1058,7 @@ def _serialize_somala(method: SOMALA) -> dict[str, Any]:
     out: dict[str, Any] = {"type": "SOMALA"}
     out["batch_size"] = None if method.batch_size is None else int(method.batch_size)
     out["batch_sampling"] = method.batch_sampling
+    out["stopping"] = method.stopping
     for key in _SOMALA_INT_KEYS:
         out[key] = int(getattr(method, key))
     for key in _SOMALA_FLOAT_KEYS:
@@ -1079,6 +1082,7 @@ def _deserialize_somala(
             "gain",
             "batch_size",
             "batch_sampling",
+            *(("stopping",) if schema_version >= 20 else ()),
             "step_size",
             "loglik",
             "n_loglik_points",
@@ -1102,6 +1106,7 @@ def _deserialize_somala(
         n_burn_in=as_int("n_burn_in"),
         batch_sampling=obj["batch_sampling"],
         max_epochs=as_int("max_epochs"),
+        stopping=obj["stopping"] if schema_version >= 20 else "absolute",
         tol=as_float("tol"),
         window=as_int("window"),
         n_consecutive=as_int("n_consecutive"),

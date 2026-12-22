@@ -199,7 +199,7 @@ def test_mhrm_verbose(caplog: pytest.LogCaptureFixture) -> None:
 def test_somala_verbose(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.DEBUG, logger="flexpyirt")
     method = SOMALA(
-        n_burn_in=2, max_epochs=10, window=2, n_consecutive=2, n_se_cycles=5, tol=10.0,
+        n_burn_in=2, max_epochs=10, window=2, n_consecutive=2, n_average=4, n_se_cycles=5, tol=10.0,
         loglik="quadrature",
     )  # fmt: skip
     with warnings.catch_warnings():

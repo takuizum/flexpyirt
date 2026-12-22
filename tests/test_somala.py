@@ -8,6 +8,7 @@ formulas and against the posterior on a grid) and as the sampler of MH-RM.
 
 from __future__ import annotations
 
+import itertools
 import json
 import warnings
 from dataclasses import replace
@@ -54,6 +55,7 @@ QUICK = SOMALA(
     max_epochs=20,
     window=5,
     n_consecutive=3,
+    n_average=10,
     n_se_cycles=10,
     tol=10.0,
     loglik="quadrature",
@@ -72,8 +74,19 @@ def test_settings_are_validated() -> None:
     s = SOMALA()
     assert (s.batch_size, s.window, s.n_average, s.gain) == (None, 50, 500, (1.0, 0.51))
     assert s.target_acceptance == 0.574
-    assert s.n_consecutive == 10
-    assert SOMALA(window=20, n_consecutive=3).n_average == 60
+    assert (s.stopping, s.tol, s.n_consecutive) == ("relative", 0.5, 1)
+    absolute = SOMALA(stopping="absolute")  # the rule of the paper
+    assert (absolute.tol, absolute.n_consecutive, absolute.n_average) == (0.05, 10, 500)
+    assert SOMALA(stopping="absolute", window=20, n_consecutive=3).n_average == 60
+    assert SOMALA(window=20, n_consecutive=3).n_average == 500
+    with pytest.raises(SpecificationError, match="stopping"):
+        SOMALA(stopping="paper")  # type: ignore[arg-type]
+    with pytest.raises(SpecificationError, match="n_average >= 2"):
+        SOMALA(n_average=1)
+    with pytest.raises(SpecificationError, match="tol"):
+        SOMALA(tol=0.0)
+    with pytest.raises(SpecificationError, match="window"):
+        SOMALA(stopping="absolute", window=0)
     with pytest.raises(SpecificationError, match="batch_size"):
         SOMALA(batch_size=0)
     with pytest.raises(SpecificationError, match="gain"):
@@ -436,6 +449,7 @@ def test_same_key_same_fit_and_round_trip() -> None:
     assert payload["method"]["type"] == "SOMALA"
     assert payload["method"]["batch_size"] == 100
     assert payload["method"]["step_size"] is None
+    assert payload["method"]["stopping"] == "relative"
     assert a.score(data.iloc[:5]).shape == (5, 4)
     with pytest.raises(SpecificationError, match="SOMALA"):
         a.profile_ci(data, params=["i0.a1"])
@@ -470,6 +484,11 @@ def test_mhrm_sampler_round_trip_and_older_files() -> None:
     ]
     with pytest.raises(SpecificationError, match="schema version >= 19"):
         FitResult.from_json(json.dumps(payload))
+    # A SOMALA file of schema 19 has no stopping key: the absolute rule was the only one.
+    payload["schema_version"] = 19
+    del payload["method"]["stopping"]
+    old_somala = FitResult.from_json(json.dumps(payload))._method
+    assert old_somala == replace(QUICK, stopping="absolute")
 
 
 # ---- V96b: MH-RM with the MALA sampler against BA-EM ------------------------------------------
@@ -491,6 +510,89 @@ def test_mhrm_with_mala_agrees_with_baem() -> None:
     assert mh.loglik <= em.loglik + 1e-6
     assert mh.loglik == pytest.approx(em.loglik, abs=0.5)
     assert mh.history["acceptance"].iloc[-50:].mean() == pytest.approx(0.574, abs=0.08)
+
+
+# ---- V97n: the stopping rule ------------------------------------------------------------------
+
+
+def test_complete_data_se_and_drift() -> None:
+    """The unit of the rule is sqrt(diag(C^-1) / N); the drift compares the two halves."""
+    data = _two_factor_data().iloc[:150]
+    st, eta0 = _mala_static(_confirmatory(list(data.columns)), data)
+    theta = jnp.asarray(np.random.default_rng(0).normal(size=(150, 2)))
+    precond = np.asarray(_somala.curvature(st, theta, jnp.asarray(eta0)))
+    expected = np.sqrt(np.diag(np.linalg.inv(precond)) / 150)  # no entry is at the floor
+    assert np.diag(precond).min() > _somala._MIN_CURVATURE
+    se = _somala.complete_data_se(st, precond)
+    np.testing.assert_allclose(se, expected, rtol=1e-10)
+    # A latent block that is not positive definite falls back to the floored diagonal.
+    latent = np.flatnonzero(np.asarray(_somala._latent_parameters(st)))
+    broken = precond.copy()
+    broken[latent, latent] = -1.0
+    fallback = _somala.complete_data_se(st, broken)
+    np.testing.assert_allclose(fallback[latent], np.sqrt(1 / (_somala._MIN_CURVATURE * 150)))
+
+    iterates = np.arange(14.0).reshape(7, 2)  # rows 0-2 against rows 4-6
+    np.testing.assert_allclose(
+        _somala.relative_drift(iterates, np.array([1.0, 4.0])), [8.0, 2.0], atol=1e-14
+    )
+
+
+def _stop_epoch(n_persons: int, method: SOMALA) -> tuple[int, bool]:
+    data = _two_factor_data().iloc[:n_persons]
+    model = _confirmatory(list(data.columns))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        res = fit(model, data, method=method, key=jax.random.key(1), se=None)
+    return res.n_iter, res.converged
+
+
+def test_the_rule_stops_at_the_first_check_that_passes(monkeypatch: pytest.MonkeyPatch) -> None:
+    data = _two_factor_data().iloc[:300]
+    model = _confirmatory(list(data.columns))
+    checks: list[tuple[np.ndarray, float]] = []
+    original = _somala.relative_drift
+
+    def spy(iterates: np.ndarray, se: np.ndarray) -> np.ndarray:
+        drift = original(iterates, se)
+        checks.append((iterates, float(np.sqrt(np.mean(drift**2)))))
+        return drift
+
+    monkeypatch.setattr(_somala, "relative_drift", spy)
+    method = SOMALA(n_burn_in=5, max_epochs=200, window=5, n_average=20, tol=0.4, n_consecutive=2)
+    res = fit(model, data, method=method, key=jax.random.key(1), se=None, track="params")
+    assert res.converged
+    # Checked every window from n_average epochs after the burn-in on.
+    assert res.n_iter == 5 + 20 + 5 * (len(checks) - 1)
+    passed = [value < 0.4 for _, value in checks]
+    assert passed[-2:] == [True, True]
+    assert not any(x and y for x, y in itertools.pairwise(passed[:-1]))
+    # One batch per epoch: the traced iterate is the mean of its epoch. The rule looks at the
+    # epochs the estimate averages.
+    assert res.trace is not None
+    iterates = res.trace.drop(columns="iter").to_numpy()[-20:]
+    np.testing.assert_allclose(checks[-1][0], iterates, rtol=1e-12)
+    np.testing.assert_allclose(res._eta, iterates.mean(axis=0), rtol=1e-10)
+
+
+def test_the_relative_rule_does_not_depend_on_the_sample_size() -> None:
+    """At N=200 the absolute rule cannot stop; the relative one does (V97n)."""
+    absolute = SOMALA(stopping="absolute", max_epochs=600)
+    assert _stop_epoch(200, absolute) == (650, False)
+    assert _stop_epoch(200, SOMALA(max_epochs=600)) == (550, True)
+
+
+def test_the_warning_says_what_is_missing() -> None:
+    data = _two_factor_data().iloc[:200]
+    model = _confirmatory(list(data.columns))
+    short = SOMALA(n_burn_in=2, max_epochs=10, window=5, n_average=10, tol=1e-6)
+    with pytest.warns(ConvergenceWarning, match="drifted by .* standard errors"):
+        fit(model, data, method=short, key=jax.random.key(0), se=None)
+    with pytest.warns(ConvergenceWarning, match="never checked"):
+        fit(model, data, method=replace(short, n_average=20), key=jax.random.key(0), se=None)
+    with pytest.warns(ConvergenceWarning, match="adjacent windows"):
+        paper = replace(short, stopping="absolute")
+        fit(model, data, method=paper, key=jax.random.key(0), se=None)
 
 
 # ---- V96c: SOMALA and D-SOMALA against BA-EM --------------------------------------------------
