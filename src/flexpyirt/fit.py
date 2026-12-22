@@ -26,6 +26,7 @@ from flexpyirt._core import _expand
 from flexpyirt._precision import check_precision, full_precision, x64_enabled
 from flexpyirt.errors import (
     ConvergenceWarning,
+    FixedLatentWarning,
     FlexpyirtWarning,
     HeywoodWarning,
     SpecificationError,
@@ -79,6 +80,61 @@ _score_cluster_cross_product = jax.jit(
     _robust_se.score_cluster_cross_product, static_argnames=("n_clusters",)
 )
 _prior_curvature = jax.jit(lambda prob, eta: -jax.hessian(lambda e: _core.log_prior(prob, e))(eta))
+
+
+def _warn_fixed_latent(spec: Model, table: pd.DataFrame, *, stacklevel: int) -> None:
+    """Warn when fixed items set the scale but the reference group's moments stay fixed (§52).
+
+    An item counts as fixed when :meth:`Model.fix` fixed one of its intercepts and ``table`` has
+    none of its slopes free. Models that cannot free the moments this way are not checked.
+    """
+    if (
+        not spec.fixed
+        or spec.is_empirical_histogram  # the constraints are dropped automatically (§15.34)
+        or spec.is_reduced
+        or spec.exploratory
+        or spec.has_latent_regression
+        or spec.has_item_design
+    ):
+        return
+    user_fixed = {(item, param) for item, param, _ in spec.fixed}
+    rows = table[table["group"] == spec.resolved_groups()[0][0]]
+    factors: set[int] = set()
+    for name, item_model in spec.items:
+        kernel = spec.item_kernel(item_model)
+        if not any((name, p) in user_fixed for p in kernel.intercept_params):
+            continue
+        item = rows[rows["item"] == name]
+        slopes = item[item["param"].isin(kernel.slope_params)]
+        if slopes["free"].any():
+            continue
+        factors.update(m for m in spec.item_factors(name) if (slopes["value"] != 0).any())
+    if not factors:
+        return
+    latent = rows[rows["item"] == LATENT_ITEM]
+    multi = spec.is_multidimensional
+    names = [
+        f"{moment}_{m + 1}" if multi else moment
+        for m in sorted(factors)
+        for moment in ("mean", "var")
+    ]
+    held = latent[latent["param"].isin(names) & ~latent["free"]]
+    if held.empty:
+        return
+    values = ", ".join(f"{p}={v:g}" for p, v in zip(held["param"], held["value"], strict=True))
+    if spec.is_multigroup:
+        hint = "give that group Normal.free() in with_groups()"
+    elif multi:
+        hint = "set free=True on those rows of parameter_table() and pass it as table="
+    else:
+        hint = "use with_latent(Normal.free())"
+    warnings.warn(
+        f"Item parameters are fixed, but the latent distribution of the reference group is held "
+        f"at {values}. Fixed items already set the scale: to estimate the population, {hint}. "
+        "If the fixed moments are intended, filter FixedLatentWarning.",
+        FixedLatentWarning,
+        stacklevel=stacklevel,
+    )
 
 
 @full_precision
@@ -333,6 +389,7 @@ def fit(
         covariates=covariates,
     )
     final_table = prep.table
+    _warn_fixed_latent(spec, final_table, stacklevel=5)
     if prep.weights is not None and se in ("oakes", "hessian", "crossprod"):
         warnings.warn(
             f"se={se!r} with weights= estimates the inverse information of the weighted "
@@ -502,6 +559,7 @@ def _fit_mhrm(
         covariates=covariates,
     )
     _mhrm.check_mhrm(spec, prep, n_starts=n_starts, se=se, key=key, name=type(method).__name__)
+    _warn_fixed_latent(spec, prep.table, stacklevel=6)
     free_rows = prep.table[prep.table["free"]].drop_duplicates("free_id")
     eta0 = np.zeros(int(free_rows["free_id"].max()) + 1 if len(free_rows) else 0)
     eta0[free_rows["free_id"].to_numpy(dtype=int)] = free_rows["value"].to_numpy(dtype=float)

@@ -1609,6 +1609,8 @@ print(lr.table.loc[lr.table["flagged"], ["item", "chi2", "delta_r2", "jodoin_gie
 Fix some items at the values of an already scaled item bank and estimate the new items and the
 latent distribution. The fixed items set the scale, so the latent mean and variance are estimated
 (equivalent to Kim's (2006) MWU-MEM).
+The latter is not automatic for `Normal`: without `Normal.free()` the population stays at
+$N(0, 1)$, and `fit()` emits `FixedLatentWarning`.
 
 ```python
 theta_new = rng.normal(0.4, 1.15, 2000)
@@ -2393,6 +2395,19 @@ print(linked_md.transform_theta(res_mirt_new.score(new_mirt_df.iloc[:3])).round(
 - Reflections are not searched: `"orthogonal"` and `"oblique"` keep $\det\mathbf A > 0$. Bifactor
   and two-tier fits are not supported. Validated against an independent R implementation for
   two- and three-factor 2PL and two-factor GRM models.
+
+The link can be passed to `irt_equate()` to equate the summed scores of two multidimensional forms.
+Only observed-score equating is available: with several factors, many different
+$\boldsymbol\theta$ have the same true score on the new form and different ones on the old form, so
+there is no single true-score equivalent.
+
+```python
+observed_md = irt_equate(res_mirt_new, res_mirt, method="observed_score", link=linked_md, se=True)
+print(observed_md.table.round(3))  # score, equated, equated_se
+```
+
+`score_distribution()` also accepts multidimensional fits; `scale_table()` does not, because a
+summed score has no single $\theta$ to report.
 
 ## 16. Polychoric correlations
 

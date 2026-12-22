@@ -4230,8 +4230,9 @@ data-independent shapes (§15.21).
      $\theta$ scales coincide (FIPC, a concurrent calibration, or the same fit with
      `new_items` / `old_items` naming the items of each form), or `link=` is a `LinkResult` that
      maps the scale of `new` onto that of `old`, $\theta_Y = A\theta_X + B$ (§16.5). The common
-     scale is always the old form's. `link` must be unidimensional and its source and target
-     groups must be `new_group` and `old_group`.
+     scale is always the old form's. The source and target groups of `link` must be `new_group`
+     and `old_group`. This section is written for one factor; observed-score equating for $D>1$ is
+     in §35.17.
    - `score_distribution(res, *, items=None, group=None)` → DataFrame `score`, `probability`:
      the model-implied summed-score distribution of a form in the fitted population of a group.
    - `scale_table(res, *, slope, intercept, method="true_score", items=None, group=None,
@@ -5650,9 +5651,8 @@ two groups.
       orthogonal, oblique), a chain's and an inverse's equal the covariance from central differences
       of the whole pipeline (fits → links → chain) to $10^{-4}$ relative; a link chained with its
       inverse is the identity with zero covariance (`tests/test_link_multidim_chain.py`).
-    - **Rest of #206**: `link_multiple()` for $D>1$ (item 16) and multidimensional `irt_equate()` /
-      `scale_table()` (item 17, open); `irt_equate()` and `scale_table()` still refuse
-      multidimensional fits.
+    - **Rest of #206**: `link_multiple()` for $D>1$ (item 16) and multidimensional observed-score
+      `irt_equate()` (item 17). `scale_table()` refuses multidimensional fits.
 16. **Simultaneous linking of multidimensional forms** (#206, stage 2;
     `link_multiple(..., transformation="diagonal")`). Every form other than the base gets
     $\boldsymbol\theta_{\text{base}}=\mathbf A_t\boldsymbol\theta_t+\boldsymbol\beta_t$ in one of the
@@ -5703,31 +5703,49 @@ two groups.
       $10^{-4}$ relative. A simulation of bias and coverage is left out: (a)–(d) check the
       formulas and derivatives, and the estimator's statistical properties are those of the
       published unidimensional method it reduces to.
-17. **Multidimensional `irt_equate()` / `scale_table()` (#206, stage 3: design only, open).**
+17. **Multidimensional observed-score `irt_equate()`** (#206, stage 3;
+    `irt_equate(..., method="observed_score")` and `score_distribution()` for $D>1$).
     - **True-score equating is not defined for $D>1$**: $\tau_X(\boldsymbol\theta)=x$ is a
       $(D-1)$-dimensional set, and $\tau_Y$ is not constant on it, so there is no single equated
-      true score. `method="true_score"` keeps refusing multidimensional fits (a composite
-      direction, e.g. Reckase's reference composite, would be a different, separately specified
-      method).
-    - **Observed-score equating is defined**: the summed-score distributions
-      $f_X(x)=\sum_qw_q\,P(X=x\mid\boldsymbol\theta_q)$ need only the Lord–Wingersky recursion at each
-      node of a $D$-dimensional grid, and `_equating.score_distribution` / `form_probs` already
-      evaluate `kernel.log_prob` on $(Q,D)$ nodes. The synthetic population is as in item 5: the new
-      population's $(Q,D)$ grid moved to the old scale by $\mathbf A\boldsymbol\theta_q+\boldsymbol
-      \beta$ (weights fixed), the old population's grid as is; the equipercentile step is
-      unchanged. The SEs go through the link's $\kappa$ derivatives (item 15) by the same
-      `jax.jacrev` of item 6.
-    - **Work.** `equating._require_fit` / `_FormSpec` / `_form_maker` with $D$ slopes and
-      `(Q, D)` population grids from `_fitted_grid`; `irt_equate(method="observed_score")` for
-      $D>1$ with a multidimensional link (shapes and factor names checked); `score_distribution()`
-      for $D>1$. `scale_table()` stays unidimensional: its $\theta(x)$ conversion has no
-      multidimensional counterpart either (EAPsum gives a $D$-vector per score).
-    - **Validation plan.** No R implementation of multidimensional IRT observed-score equating is
-      known. (a) $D=1$ reduction to V51/V63 results; (b) the summed-score distribution against
-      brute-force enumeration of all response patterns of a short form on the same grid; (c) a
-      $D=2$ form whose items load on one factor only, with independent factors, against the
-      unidimensional computation on that factor; (d) SEs against central differences of the whole
-      pipeline.
+      true score. `method="true_score"` (the default) refuses multidimensional fits and names
+      `"observed_score"` in the error (a composite direction, e.g. Reckase's reference composite,
+      would be a different, separately specified method).
+    - **Observed-score equating** needs only the summed-score distributions
+      $f_X(x)=\sum_qw_q\,P(X=x\mid\boldsymbol\theta_q)$: the Lord–Wingersky recursion at each node of
+      the population's $(Q,D)$ grid (`_fitted_grid`). The synthetic population is as in item 5: the
+      new population's grid moved to the old scale by $\mathbf A\boldsymbol\theta_q+\boldsymbol
+      \beta$ (weights fixed), the old population's grid as is. The new form's items are evaluated
+      at $\mathbf A^{-1}(\boldsymbol\theta-\boldsymbol\beta)$ (`_equating.form_probs`, by
+      `jnp.linalg.solve`). The equipercentile step is unchanged.
+    - **Representation.** `Form.slope` is a scalar for one factor and a $(D,D)$ matrix otherwise;
+      its rank selects the code path. The scalar path is kept, so unidimensional results do not
+      change. True-score equating and `scale_table()` use the scalar path only.
+    - **Standard errors.** Item 6 with $c=\kappa=(\operatorname{vec}\mathbf A,\boldsymbol\beta)$:
+      `jax.jacrev` with respect to $(\eta_X,\eta_Y,\kappa)$, the last part mapped through the
+      link's stored $\partial\kappa/\partial\eta$ (item 15). So links from `link()`, `inverse()`,
+      `link_chain()` and `link_multiple()` all work. The latent weights are held fixed (item 7),
+      which for $D>1$ also leaves out the sampling variability of the estimated factor
+      correlations.
+    - **Checks.** Both fits need the same $D$. With a link, its factor names must be the new fit's
+      (the old fit's may differ, since `link()` matches factors by position); without one the two
+      fits' factor names must be equal, in the same order, because nothing else shows that the axes
+      correspond. Bifactor and two-tier models are refused, as in `link()`: `_fitted_grid` builds
+      the full product grid, not the reduced one. `new_range` / `old_range` are NaN, since the
+      test characteristic curve is a surface and the method does not use its asymptotes.
+    - **Rotated exploratory fits.** `rotate()` (§41.7) marks the slopes as fixed and drops them
+      from `vcov`, so the delta method would silently leave out their error. `se=True` raises
+      when either form, or a fit behind the link, is rotated; the unrotated fit gives the same
+      distributions up to quadrature error.
+    - **`scale_table()` stays unidimensional**: its $\theta(x)$ conversion has no multidimensional
+      counterpart (EAPsum gives a $D$-vector per score).
+    - **Validation (V103).** No R implementation of multidimensional IRT observed-score equating is
+      known. (a) $D=1$ through the matrix path: the equated scores of V51 and the equated scores
+      and SEs of V63, at those cases' tolerances; (b) the summed-score distributions, with an
+      oblique link and a synthetic population, equal enumeration of all response patterns
+      written in NumPy to $10^{-12}$; (c) forms loading on one of two independent factors equal the
+      unidimensional computation on that factor to $10^{-11}$; (d) SEs equal central differences of
+      the whole pipeline (fits → link → equating) to $10^{-4}$ relative, for a link and an inverse
+      link (`tests/test_equating_multidim.py`).
 18. **Likelihood-based simultaneous linking: weighting by the covariance of the estimates**
     (`link_multiple(method="likelihood" | "independent_likelihood")`; Battauz, 2017;
     equateMultiple `lik` / `indlik`).
@@ -10949,6 +10967,24 @@ asymptotic standard errors and compares them with those of the other methods. It
       each give one row per `history` row, columns of the free parameters, the last row equal
       to the estimates, estimates identical with and without tracking; the rejected
       combinations and the memory guard raise.
+
+## 52. Warning when fixed items leave the latent moments fixed (`FixedLatentWarning`)
+
+With item parameters fixed (FIPC, §14.6), the scale is set by the items. A `Normal`,
+`DavidianCurve` or `NormalMixture` reference group whose mean and variance stay fixed (by default
+$N(0,1)$) is then a restriction on the population, and forgetting `Normal.free()` biases the free
+items without any sign. The default is kept (a known population is a legitimate assumption, and
+changing it would change results silently); `fit()` warns instead.
+
+- An item counts as fixed when `Model.fix()` (or `fix_from()`) fixed one of its intercepts and the
+  compiled table has none of its slopes free (Rasch and PCM slopes are fixed by the model).
+- The warning is raised when, for a factor such an item loads on, the reference group's `mean` or
+  `var` (`mean_m`, `var_m`) is not free. The final table is checked, so `table=` can free them.
+- Not checked: nothing fixed with `fix()` (including values fixed only through `table=`);
+  `EmpiricalHistogram`, whose constraints are dropped automatically (§15.34); bifactor and
+  two-tier models, which cannot free the moments; exploratory models; latent regression and item
+  designs, whose location is parameterized differently. Focal groups are not checked.
+- A dedicated class lets users who intend the restriction filter it.
 
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
