@@ -41,6 +41,9 @@ MIRT_SCRIPTS = sorted(
     p for p in R_DIR.glob("*_reference.R") if "library(mirt)" in p.read_text(encoding="utf-8")
 )
 
+#: Scripts that call no mirt function but compute from a mirt reference, so they are rerun with it.
+DERIVED_SCRIPTS = ["v99_pw_linking"]
+
 
 @pytest.mark.parametrize("path", REFERENCES, ids=lambda p: p.stem)
 def test_reference_records_mirt_commit(path: Path) -> None:
@@ -78,7 +81,7 @@ def test_run_references_lists_every_mirt_script() -> None:
     stages = re.findall(r"^STAGE\d=\((.*?)\)", runner, flags=re.MULTILINE | re.DOTALL)
     listed = [name for stage in stages for name in stage.split()]
     expected = sorted(p.name.removesuffix("_reference.R") for p in MIRT_SCRIPTS)
-    assert sorted(listed) == expected
+    assert sorted(listed) == sorted([*expected, *DERIVED_SCRIPTS])
 
 
 def _load_compare() -> ModuleType:

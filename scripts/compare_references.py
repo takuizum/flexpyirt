@@ -144,8 +144,10 @@ def _compare(base: Any, new: Any, path: str, report: FileReport) -> None:
         if b_num != n_num:
             report.structural.append(f"{path}: {base!r} -> {new!r}")
         return
-    atol, rtol, _ = _tolerance(path)
     diff = abs(n_num - b_num)
+    if diff == 0.0:  # most numbers: skip the pattern matching of the path
+        return
+    atol, rtol, _ = _tolerance(path)
     if diff > atol + rtol * abs(b_num):
         report.drifts.append((path, base, new, diff / max(abs(b_num), 1e-300)))
 
@@ -189,11 +191,13 @@ def attribute_causes(reports: list[FileReport], baseline_dir: Path, new_dir: Pat
     new_dir : Path
         References regenerated with the new mirt.
     """
-    between, _, _ = compare_dirs(baseline_dir, new_dir)
-    moved = {r.name: set(r.paths()) for r in between}
     for report in reports:
-        if report.name in moved:
-            report.machine = set(report.paths()) - moved[report.name]
+        baseline, new = baseline_dir / report.name, new_dir / report.name
+        if not report.changed or not baseline.exists():
+            continue
+        between = FileReport(report.name)
+        _compare(json.loads(baseline.read_text()), json.loads(new.read_text()), "", between)
+        report.machine = set(report.paths()) - set(between.paths())
 
 
 def _provenance(directory: Path) -> str:
