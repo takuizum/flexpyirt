@@ -1419,7 +1419,8 @@ print(mg.items[mg.items["item"] == "q01"])  # anchors have the same values in bo
 ```
 
 - `group=` gives each row's group label. Labels must match the groups declared in
-  `with_groups()`.
+  `with_groups()`. Integer labels match as strings (`1` is the group `"1"`); mixing `1` and `"1"`,
+  or a missing label, is an error.
 - By default, parameters of items that are not made equal are **estimated separately per group**
   (mirt `multipleGroup`'s default).
 - `equal_across_groups(items=..., params=["a"])` makes only some parameters equal. `items=`

@@ -149,7 +149,7 @@ Bock–Aitkin EM algorithm (Bock & Aitkin, 1981).
 |---|---|---|
 | `spec` | `Model` | Model specification |
 | `data` | DataFrame / polars DataFrame / 2-D array | One row per respondent, one column per item. Values `0..K-1`, missing as NaN. Columns must be exactly the model's items |
-| `group` | array (one label per row), optional | Group labels for a multiple-group model; the group names declared in `Model.with_groups()` |
+| `group` | array (one label per row), optional | Group labels for a multiple-group model; the group names declared in `Model.with_groups()`. A label is matched as a string, so the integer `1` is the group `"1"`. Different labels with the same string (`1` and `"1"`) and missing labels raise `SpecificationError`, here and in every other function with `group` |
 | `table` | DataFrame, optional | An edited `Model.parameter_table()`. Overrides the fixed values, equalities, priors and starting values of `spec` |
 | `item_names` | list[str], optional | Column names when `data` is an array |
 | `method` | `BAEM` / `MHRM` / `SOMALA`, optional | EM settings (default `BAEM()`), or [`MHRM`](#mhrm) for Metropolis–Hastings Robbins–Monro estimation or [`SOMALA`](#somala) for stochastic optimisation by MALA with minibatches (both need `key`; then `quadrature` is the quadrature of the result, used for its `loglik`, scores and other methods, and `se` is `"louis"` or `None`, the default `"oakes"` being read as `"louis"`) |
@@ -1192,8 +1192,9 @@ model.with_groups(groups=None, /, **latents) -> Model
 Make a multiple-group model. Keyword order defines the groups, and **the first group is the
 reference group**. At least two groups. Example:
 `model.with_groups(ref=Normal.standard(), focal=Normal.free())`. The groups can instead be one
-positional mapping (insertion order; keys are converted to `str`), for many groups or labels that
-are not identifiers: `model.with_groups({"ref": Normal.standard()} | {s: Normal.free() for s in
+positional mapping (insertion order; keys are converted to `str`, and two keys that become the same
+string, such as `1` and `"1"`, raise `SpecificationError`), for many groups or labels that are not
+identifiers: `model.with_groups({"ref": Normal.standard()} | {s: Normal.free() for s in
 schools})`. Passing both a mapping and keywords raises `SpecificationError`. Every group uses the
 same latent family: `Normal`, `EmpiricalHistogram`, `DavidianCurve` (same `degree`) or
 `NormalMixture` (same `n_components`). With two or more groups the E-step runs over

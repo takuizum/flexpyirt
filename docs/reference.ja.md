@@ -140,7 +140,7 @@ Bock–Aitkin EM による周辺最尤推定（事前分布を付けた場合は
 |---|---|---|
 | `spec` | `Model` | モデルの指定 |
 | `data` | DataFrame / polars DataFrame / 2 次元配列 | 行が回答者・列が項目。値は `0..K-1`、欠測は NaN。列はモデルの項目とちょうど一致すること |
-| `group` | 配列（長さ = 行数）, 任意 | 多母集団モデルの群ラベル。`Model.with_groups()` で宣言した群名 |
+| `group` | 配列（長さ = 行数）, 任意 | 多母集団モデルの群ラベル。`Model.with_groups()` で宣言した群名。文字列にして照合するので、整数の `1` は群 `"1"` になる。文字列にすると同じになる異なるラベル（`1` と `"1"`）と欠測のラベルは `SpecificationError`（`group` を取るほかの関数でも同じ） |
 | `table` | DataFrame, 任意 | `Model.parameter_table()` を編集した表。指定すると `spec` の固定・等値・事前分布・初期値より優先 |
 | `item_names` | list[str], 任意 | `data` が配列のときの列名 |
 | `method` | `BAEM` / `MHRM` / `SOMALA`, 任意 | EM の設定（既定 `BAEM()`）、または Metropolis–Hastings Robbins–Monro 推定の [`MHRM`](#mhrm)、MALA とミニバッチによる確率的最適化の [`SOMALA`](#somala)（どちらも `key` が必要。このとき `quadrature` は結果の求積で、その `loglik`・採点・その他の機能に使う。`se` は `"louis"` か `None` で、既定の `"oakes"` は `"louis"` と読む） |
@@ -1083,7 +1083,7 @@ model.with_groups(groups=None, /, **latents) -> Model
 
 多母集団モデルにする。キーワード引数の順で群を定義し、**最初の群が参照群**。2 群以上が必要。
 例: `model.with_groups(ref=Normal.standard(), focal=Normal.free())`。群は位置引数のマッピング 1 つでも渡せる
-（挿入順。キーは `str` に変換）。群が多いときや識別子でないラベルに使う:
+（挿入順。キーは `str` に変換し、`1` と `"1"` のように同じ文字列になるキーがあれば `SpecificationError`）。群が多いときや識別子でないラベルに使う:
 `model.with_groups({"ref": Normal.standard()} | {s: Normal.free() for s in schools})`。マッピングと
 キーワードの両方を渡すと `SpecificationError`。全群が同じ潜在分布の族（`Normal`・`EmpiricalHistogram`・同じ `degree` の
 `DavidianCurve`・同じ `n_components` の `NormalMixture`）を使う。

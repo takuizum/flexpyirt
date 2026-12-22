@@ -1252,7 +1252,8 @@ print(mg.latent)
 print(mg.items[mg.items["item"] == "q01"])  # アンカーは両群で同じ値
 ```
 
-- `group=` は行ごとの群ラベル。`with_groups()` で宣言した群名と一致しなければエラー。
+- `group=` は行ごとの群ラベル。`with_groups()` で宣言した群名と一致しなければエラー。整数のラベルは文字列として
+  照合する（`1` は群 `"1"`）。`1` と `"1"` が混ざっているときと、ラベルに欠測があるときはエラー。
 - 既定では、等値にしない項目のパラメタは**群ごとに別々に**推定される（mirt `multipleGroup` の既定と同じ）。
 - `equal_across_groups(items=..., params=["a"])` のように一部のパラメタだけを等値にもできる。
   `items=` には名前のリストのほか、`lambda name: name.startswith("q0")` のような関数も渡せる。
