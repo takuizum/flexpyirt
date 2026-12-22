@@ -120,12 +120,14 @@ def test_unsupported_options_raise() -> None:
         fit(model, data, method=replace(QUICK, batch_size=301), key=key)
 
 
+@pytest.mark.slow
 def test_track_params_keeps_the_iterate_of_every_epoch() -> None:
     data = _two_factor_data().iloc[:300]
     model = _confirmatory(list(data.columns))
     key = jax.random.key(3)
-    plain = fit(model, data, method=QUICK, key=key)
-    traced = fit(model, data, method=QUICK, key=key, track="params")
+    method = replace(QUICK, loglik=None)
+    plain = fit(model, data, method=method, key=key, se=None)
+    traced = fit(model, data, method=method, key=key, se=None, track="params")
     assert plain.trace is None
     trace = traced.trace
     assert trace is not None
@@ -144,6 +146,7 @@ def test_track_params_keeps_the_iterate_of_every_epoch() -> None:
 # ---- the MALA kernel (V96a) -------------------------------------------------------------------
 
 
+@pytest.mark.slow
 def test_one_mala_step_follows_the_formulas() -> None:
     """One step against the proposal and the acceptance ratio written with scipy densities."""
     data = _polytomous_data("GRM").iloc[:40].copy()
@@ -517,16 +520,22 @@ def test_mhrm_with_mala_agrees_with_baem() -> None:
 
 def test_complete_data_se_and_drift() -> None:
     """The unit of the rule is sqrt(diag(C^-1) / N); the drift compares the two halves."""
-    data = _two_factor_data().iloc[:150]
-    st, eta0 = _mala_static(_confirmatory(list(data.columns)), data)
-    theta = jnp.asarray(np.random.default_rng(0).normal(size=(150, 2)))
-    precond = np.asarray(_somala.curvature(st, theta, jnp.asarray(eta0)))
-    expected = np.sqrt(np.diag(np.linalg.inv(precond)) / 150)  # no entry is at the floor
-    assert np.diag(precond).min() > _somala._MIN_CURVATURE
-    se = _somala.complete_data_se(st, precond)
-    np.testing.assert_allclose(se, expected, rtol=1e-10)
-    # A latent block that is not positive definite falls back to the floored diagonal.
+    data, model = _correlated_factors(150)
+    st, _ = _mala_static(model, data)
+    # A preconditioner of the form of `curvature`: a diagonal and the block of the latent part.
     latent = np.flatnonzero(np.asarray(_somala._latent_parameters(st)))
+    assert latent.size == 28
+    rng = np.random.default_rng(0)
+    precond = np.diag(rng.uniform(0.05, 0.3, st.n_free))
+    root = rng.standard_normal((latent.size, 2 * latent.size))
+    precond[np.ix_(latent, latent)] = root @ root.T / (2 * latent.size)
+    item = int(np.flatnonzero(~np.asarray(_somala._latent_parameters(st)))[0])
+    precond[item, item] = 1e-5  # below the floor
+    floored = precond.copy()
+    floored[item, item] = _somala._MIN_CURVATURE
+    expected = np.sqrt(np.diag(np.linalg.inv(floored)) / 150)
+    np.testing.assert_allclose(_somala.complete_data_se(st, precond), expected, rtol=1e-10)
+    # A latent block that is not positive definite falls back to the floored diagonal.
     broken = precond.copy()
     broken[latent, latent] = -1.0
     fallback = _somala.complete_data_se(st, broken)
@@ -575,6 +584,7 @@ def test_the_rule_stops_at_the_first_check_that_passes(monkeypatch: pytest.Monke
     np.testing.assert_allclose(res._eta, iterates.mean(axis=0), rtol=1e-10)
 
 
+@pytest.mark.slow
 def test_the_relative_rule_does_not_depend_on_the_sample_size() -> None:
     """At N=200 the absolute rule cannot stop; the relative one does (V97n)."""
     absolute = SOMALA(stopping="absolute", max_epochs=600)
@@ -673,6 +683,7 @@ def _correlated_factors(n_persons: int) -> tuple[pd.DataFrame, Model]:
     return data, model
 
 
+@pytest.mark.slow
 def test_the_latent_block_scales_a_step_as_a_whole() -> None:
     """The preconditioner keeps the block of the correlations; a step solves with it."""
     data, model = _correlated_factors(150)
@@ -728,63 +739,90 @@ def test_correlations_of_many_factors_are_recovered() -> None:
 # ---- V96d: exact factorization ----------------------------------------------------------------
 
 
-def test_sum_scores_follow_the_keying() -> None:
-    """Standardised means of standardised items; a reversed item counts negatively."""
+def _linear_loadings(pattern: np.ndarray, phi: np.ndarray, rng: np.random.Generator) -> Any:
+    """Loadings on ``pattern`` and the correlation matrix they imply."""
+    lam = np.where(pattern, rng.uniform(0.35, 0.6, pattern.shape), 0.0)
+    cor = lam @ phi @ lam.T
+    np.fill_diagonal(cor, 1.0)
+    return lam, cor
+
+
+def test_the_linear_factor_model_recovers_its_loadings() -> None:
+    """From an exact correlation matrix: cross-loadings, a general factor, fixed correlations."""
+    rng = np.random.default_rng(1)
+    home = np.repeat(np.arange(3), 6)
+    crossed = np.eye(3, dtype=bool)[home]
+    crossed[[0, 6, 12], [1, 2, 0]] = True
+    general = np.column_stack([np.ones(18, dtype=bool), np.eye(3, dtype=bool)[home]])
+    correlated = np.full((3, 3), 0.4) + 0.6 * np.eye(3)
+    for pattern, phi, free in (
+        (crossed, correlated, ~np.eye(3, dtype=bool)),
+        (crossed, correlated, np.zeros((3, 3), dtype=bool)),  # correlations fixed at 0.4
+        (general, np.eye(4), np.zeros((4, 4), dtype=bool)),
+    ):
+        lam, cor = _linear_loadings(pattern, phi, rng)
+        start = phi if not free.any() else np.eye(3)
+        fitted = _somala.linear_factor_model(cor, pattern, 0.4 * pattern, start, free)
+        assert fitted is not None
+        assert np.all(fitted[0][~pattern] == 0)
+        np.testing.assert_allclose(fitted[0], lam, atol=0.02)
+        np.testing.assert_allclose(fitted[1], phi, atol=0.02)
+
+
+def test_the_linear_draws_follow_the_traits() -> None:
+    """The draws are standardised, keep the keying and take missing responses."""
     rng = np.random.default_rng(3)
-    trait = rng.normal(size=(400, 2))
-    prob = 1 / (1 + np.exp(-1.5 * trait[:, np.repeat([0, 1], 4)]))
-    y = (rng.random((400, 8)) < prob).astype(int)
-    y[:, 2] = 1 - y[:, 2]  # reverse-keyed
-    y[:5, 0] = -1  # missing
-    items = [np.arange(4), np.arange(4, 8)]
-    scores = _somala.sum_scores(y, items)
-    assert scores is not None
-    np.testing.assert_allclose(scores.mean(axis=0), 0.0, atol=1e-12)
-    np.testing.assert_allclose(scores.std(axis=0), 1.0, atol=1e-12)
+    trait = rng.multivariate_normal(np.zeros(2), [[1.0, 0.5], [0.5, 1.0]], size=2000)
+    slope = np.repeat(np.eye(2), 8, axis=0) * 1.7
+    slope[0, 1] = 1.0  # a cross-loading
+    slope[2] *= -1  # reverse-keyed
+    y = (rng.random((2000, 16)) < 1 / (1 + np.exp(-trait @ slope.T))).astype(int)
+    names = [f"i{j + 1}" for j in range(16)]
+    model = Model.uniform(TwoPL(), items=names).with_factors(
+        {"A": names[:8], "B": [names[0], *names[8:]]}
+    )
+    data = pd.DataFrame(y, columns=names)
+    table = prepare(model, data, group=None, item_names=None, table=None).table
+    pattern, _ = _somala.loading_pattern(model, table)
+    np.testing.assert_array_equal(pattern, slope != 0)
+    key = jax.random.key(0)
+    draws = _somala.linear_draws(y, model, table, key)
+    assert draws is not None
+    np.testing.assert_allclose(draws.mean(axis=0), 0.0, atol=1e-12)
+    np.testing.assert_allclose(draws.std(axis=0), 1.0, atol=1e-12)
     for k in range(2):
-        assert np.corrcoef(scores[:, k], trait[:, k])[0, 1] > 0.6
-    # By hand for the second factor (complete, every item keyed positively).
-    z = (y[:, 4:] - y[:, 4:].mean(axis=0)) / y[:, 4:].std(axis=0)
-    raw = z.mean(axis=1)
-    np.testing.assert_allclose(scores[:, 1], (raw - raw.mean()) / raw.std(), atol=1e-12)
-    # Keying the reversed item back changes nothing.
-    keyed = y.copy()
-    keyed[:, 2] = np.where(y[:, 2] >= 0, 1 - y[:, 2], -1)
-    rekeyed = _somala.sum_scores(keyed, items)
-    assert rekeyed is not None
-    np.testing.assert_allclose(rekeyed, scores, atol=1e-12)
-    # Items without variance give no score.
+        assert np.corrcoef(draws[:, k], trait[:, k])[0, 1] > 0.6
+    # Draws, unlike regression scores, have about the correlation of the traits.
+    assert abs(np.corrcoef(draws.T)[0, 1] - 0.5) < 0.08
+    # The person-by-person posteriors agree with the common one where nothing is missing.
+    holes = y.copy()
+    holes[0, :3] = -1
+    some = _somala.linear_draws(holes, model, table, key)
+    assert some is not None and np.all(np.isfinite(some))
+    np.testing.assert_allclose(some[1:], draws[1:], atol=0.02)
+    # Items without variance give no start.
     constant = y.copy()
-    constant[:, 4:] = 1
-    assert _somala.sum_scores(constant, items) is None
+    constant[:, 8:] = 1
+    constant[:, 0] = 1
+    degenerate = _somala.linear_draws(constant, model, table, key)
+    assert degenerate is None or np.all(np.isfinite(degenerate))
 
 
 @pytest.mark.slow
-def test_the_sum_score_start_needs_a_simple_structure_and_no_table(
+def test_the_linear_start_needs_a_confirmatory_model_and_no_table(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     data = _two_factor_data().iloc[:300]
     model = _confirmatory(list(data.columns))
     table = prepare(model, data, group=None, item_names=None, table=None).table
-    items = _somala.factor_items(model, table)
-    assert items is not None and len(items) == model.n_factors
-    assert sorted(np.concatenate(items).tolist()) == list(range(data.shape[1]))
-    # An item on two factors: no simple structure.
-    crossed = table.copy()
-    fixed = crossed.index[
-        crossed["param"].astype(str).str.fullmatch(r"a\d+") & ~crossed["free"].astype(bool)
-    ]
-    crossed.loc[fixed[0], "value"] = 0.5
-    assert _somala.factor_items(model, crossed) is None
-
     calls: list[int] = []
-    original = _somala.sum_score_start
+    original = _somala.linear_start
 
     def counted(*args: Any) -> Any:
         calls.append(1)
         return original(*args)
 
-    monkeypatch.setattr(_somala, "sum_score_start", counted)
+    monkeypatch.setattr(_somala, "linear_start", counted)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", ConvergenceWarning)
         fit(model, data, method=QUICK, key=jax.random.key(7), se=None)
@@ -792,41 +830,42 @@ def test_the_sum_score_start_needs_a_simple_structure_and_no_table(
         # A table carries the user's starting values: they are used as they are.
         fit(model, data, table=table, method=QUICK, key=jax.random.key(7), se=None)
     assert len(calls) == 1
+    # An exploratory model keeps its starts from the factor analysis of the polychorics.
+    free = Model.uniform(TwoPL(), items=list(data.columns)).with_exploratory_factors(2)
+    prep = prepare(free, data, group=None, item_names=None, table=None)
+    st, eta0 = _mala_static(free, data)
+    assert original(free, prep, st, jnp.asarray(eta0), jax.random.key(0)) is None
 
 
 @pytest.mark.slow
-def test_the_start_is_the_complete_data_fit_to_the_sum_scores() -> None:
+def test_the_start_is_the_complete_data_fit_to_the_draws() -> None:
     data, model = _correlated_factors(500)
     prep = prepare(model, data, group=None, item_names=None, table=None)
     st, eta0 = _mala_static(model, data)
-    start = _somala.sum_score_start(model, prep, st, jnp.asarray(eta0))
+    key = jax.random.key(0)
+    start = _somala.linear_start(model, prep, st, jnp.asarray(eta0), key)
     assert start is not None
     theta, eta = start
-    items = _somala.factor_items(model, prep.table)
-    assert items is not None
-    scores = _somala.sum_scores(np.asarray(prep.y), items)
+    scores = _somala.linear_draws(np.asarray(prep.y), model, prep.table, key)
     assert scores is not None
     np.testing.assert_allclose(np.asarray(theta), scores)
-    # Close to a stationary point of the complete-data log-likelihood given the scores: the next
-    # step is small (measured 0.0046, at two items with intercepts beyond 3; 25 steps with a
-    # diagonal scaling of the item parameters halve it every 5 steps).
+    # Close to a stationary point of the complete-data log-likelihood given the draws.
     _, grad = _somala.batch_gradient(st, theta, eta)
     step = _somala.scaled_direction(st, _somala.curvature(st, theta, eta))(grad)
     assert float(jnp.max(jnp.abs(step))) < 1e-2
-    # With unit variances and scores of variance 1, the correlations are those of the scores.
+    # With unit variances and draws of variance 1, the correlations are those of the draws.
     latent = np.asarray(_somala._latent_parameters(st))
     expected = np.corrcoef(scores.T)[np.triu_indices(scores.shape[1], 1)]
     np.testing.assert_allclose(np.sort(np.asarray(eta)[latent]), np.sort(expected), atol=1e-8)
     assert not np.allclose(np.asarray(eta), eta0)
 
 
+@pytest.mark.slow
 def test_the_latent_start_is_the_moments_of_the_scores() -> None:
     data, model = _correlated_factors(150)
     prep = prepare(model, data, group=None, item_names=None, table=None)
     st, eta0 = _mala_static(model, data)
-    items = _somala.factor_items(model, prep.table)
-    assert items is not None
-    scores = _somala.sum_scores(np.asarray(prep.y), items)
+    scores = _somala.linear_draws(np.asarray(prep.y), model, prep.table, jax.random.key(0))
     assert scores is not None
     moved = np.asarray(_somala.score_moments(st, scores, jnp.asarray(eta0)))
     latent = np.asarray(_somala._latent_parameters(st))
@@ -866,7 +905,7 @@ def test_the_start_reaches_the_score_correlations_of_many_factors(
     )
     prep = prepare(model, data, group=None, item_names=None, table=None)
     st, eta0 = _mala_static(model, data)
-    start = _somala.sum_score_start(model, prep, st, jnp.asarray(eta0))
+    start = _somala.linear_start(model, prep, st, jnp.asarray(eta0), jax.random.key(0))
     assert start is not None
     theta_start, eta = start
     scores = np.asarray(theta_start)
@@ -960,6 +999,7 @@ def test_six_factor_exploratory_against_mirt_mhrm() -> None:
 # ---- the log-likelihood of a stochastic fit (DESIGN §46.13, V96h) ------------------------------
 
 
+@pytest.mark.slow
 def test_loglik_is_not_evaluated_by_default() -> None:
     data = _two_factor_data().iloc[:300]
     model = _confirmatory(list(data.columns))

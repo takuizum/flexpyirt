@@ -9695,20 +9695,28 @@ existing quadrature grid.
      the batch; a step that fails is halved up to 10 times and otherwise skipped, as in §42.3.
      No step was halved in the cases of V97.
 7. **Stages and the final estimate.**
-   - **Starting values from sum scores (decided 2026-12-15).** With the library's starting values
-     (§4.10; correlations 0) the first epochs are spent on the scale of the loadings and on the
-     correlations, which move together and slowly. When the loadings have a simple structure
-     (every item has exactly one slope that is free or fixed at a non-zero value, the same factor
-     in every group) and no table was passed to `fit`, the fit starts as follows.
-     1. *Scores.* For factor $k$ with items $J_k$, the responses are standardised per item over
-        the observed persons, $z_{ij}$. The sign $s_j=\pm1$ of an item is that of its entry in the
-        first eigenvector of the correlation matrix of $(z_{ij})_{j\in J_k}$ (pairwise over the
-        observed responses), oriented so that the entries sum to a non-negative number; a
-        reverse-keyed item then counts negatively, and the orientation is the positive one of
-        §15.31. The score is the mean of $s_jz_{ij}$ over the observed items of the person (0 with
-        none), standardised over all persons to mean 0 and variance 1.
-     2. *Parameters.* With $\boldsymbol\theta_i$ fixed at the scores, the free parameters of the
-        latent distribution are first set to the moments of the scores per group (mean,
+   - **Starting values from a linear factor model (decided 2026-12-22, #323; sum scores of a
+     simple structure from 2026-12-15 until then).** With the library's starting values (§4.10;
+     correlations 0) the first epochs are spent on the scale of the loadings and on the
+     correlations, which move together and slowly. For a confirmatory model, whatever its loading
+     pattern, and when no table was passed to `fit`, the fit starts as follows.
+     1. *Draws.* The responses are standardised per item over the observed persons, $z_{ij}$, and
+        the linear model $\mathbf z_i=\boldsymbol\Lambda\boldsymbol\theta_i+\boldsymbol\varepsilon_i$,
+        $\boldsymbol\theta_i\sim N(\mathbf 0,\boldsymbol\Phi)$, with diagonal uniquenesses
+        $\boldsymbol\Psi$ is fitted to their correlation matrix (pairwise over the observed
+        responses) by 500 iterations of EM (Rubin & Thayer, 1982). $\boldsymbol\Lambda$ has the
+        slopes that are free or fixed at a non-zero value; $\boldsymbol\Phi$ is a correlation
+        matrix with the entries that are free in the model, the others at their fixed values. An
+        iteration works on the $J\times J$ matrix, so its cost does not depend on $N$. A
+        uniqueness is at least 0.05. A factor whose loadings sum to a negative number is
+        reflected (§15.31), unless a fixed non-zero correlation forbids it. Then the traits of
+        every person are drawn from
+        $N(\mathbf V_i\sum_j\boldsymbol\lambda_jz_{ij}/\psi_j,\mathbf V_i)$,
+        $\mathbf V_i=(\boldsymbol\Phi^{-1}+\sum_j\boldsymbol\lambda_j\boldsymbol\lambda_j^\top/\psi_j)^{-1}$,
+        the sums over the person's observed items, and standardised over all persons. Draws, not
+        the means (the regression scores): the means were farther from the estimate (below).
+     2. *Parameters.* With $\boldsymbol\theta_i$ fixed at the draws, the free parameters of the
+        latent distribution are first set to the moments of the draws per group (mean,
         variances and correlations of the covariance with divisor $n_g$; a parameter shared by
         groups takes the mean of their values, within the bounds; skipped if the result is not
         feasible). For one group with means 0 and variances 1 that is the complete-data
@@ -9719,15 +9727,51 @@ existing quadrature grid.
         Table 6 (the eight-factor test had agreed to $10^{-15}$). Then 25 steps
         $\boldsymbol\eta\leftarrow\boldsymbol\eta+\operatorname{clip}(\mathbf C^{-1}\mathbf g,\pm1)$
         on all persons, with $\mathbf g$, $\mathbf C$, the retraction and the halving of items 4
-        and 6: the complete-data maximum-likelihood estimate given the scores, for the item
+        and 6: the complete-data maximum-likelihood estimate given the draws, for the item
         parameters and the latent distribution alike (the correlations end at those of the
-        scores). Twenty-five steps are not run to convergence: on eight factors and 500 persons
+        draws). Twenty-five steps are not run to convergence: on eight factors and 500 persons
         the next step is 0.005 at most (items with intercepts beyond 3), and halves every 5
         steps. A start needs no more.
-     3. The chains start at the scores. If a score has no variance, or the result is not finite
-        or not feasible, the library's starting values and $\boldsymbol\theta_i=\mathbf 0$ are
-        used.
+     3. The chains start at the draws. If the linear model cannot be fitted, or the result is not
+        finite or not feasible, the library's starting values and
+        $\boldsymbol\theta_i=\mathbf 0$ are used.
 
+     An exploratory model keeps the library's starting values: they already come from a factor
+     analysis of the polychoric correlations (§41.4) and were closer than this start (below).
+     Measured 2026-12-22 (`validation/simulation/somala_starts/`): the distance of the start from
+     the estimate, and of the mean of the 50 epochs that end at an epoch (counted from the start of
+     the burn-in), in complete-data standard errors, RMS over the parameters. The reference is the
+     mean of the last 500 epochs of the runs compared (of 300 with $N=4000$; for the 30 factors, of
+     two runs of 2,000 epochs from the library's start).
+
+     | model | start | at the start | 50 | 100 | 200 | 600 |
+     |---|---|---|---|---|---|---|
+     | 4 factors, 32 items, 8 on two factors, correlations 0.5, $N=2000$ | library | 10.5 | 2.14 | 0.51 | 0.29 | 0.13 |
+     | | linear, draws | 1.6 | 0.38 | 0.25 | 0.25 | 0.13 |
+     | | linear, means | 4.0 | 1.25 | 0.27 | 0.23 | 0.13 |
+     | 8 factors, 48 items, 12 on two factors, correlations 0.5, $N=2000$ | library | 18.6 | 5.84 | 1.76 | 0.56 | 0.26 |
+     | | linear, draws | 1.0 | 0.69 | 0.72 | 0.41 | 0.24 |
+     | general and 4 specific factors, 32 items, $N=2000$ | library | 9.4 | 3.40 | 1.45 | 0.62 | 0.30 |
+     | | linear, draws | 1.6 | 0.80 | 0.64 | 0.54 | 0.30 |
+     | | linear, means | 3.4 | 1.35 | 0.94 | 0.66 | 0.31 |
+     | 8 factors, 48 items, simple structure, correlations 0.6, $N=4000$ | sum scores | 15.7 | 2.70 | 0.73 | 0.35 | 0.27 |
+     | | linear, draws | 1.1 | 0.60 | 0.46 | 0.36 | 0.27 |
+     | 4 exploratory factors, $N=2000$ | library | 1.2 | 0.88 | 0.77 | 0.53 | 0.25 |
+     | | linear, draws | 1.5 | 1.11 | 1.01 | 0.71 | 0.29 |
+     | 30 factors, authors' IPIP-NEO-300, $N=30{,}000$ | sum scores | 23.7 | 10.3 | 5.69 | 3.38 | – |
+     | | linear, draws | 7.4 | 4.81 | 3.57 | 2.36 | – |
+
+     The start is better with every confirmatory pattern, the simple structure included, so it
+     replaces the sum scores. After a few hundred epochs the starts agree: it saves the first
+     epochs, not the later ones (on 30 factors the gain is still there after 500 epochs, 1.26
+     against 1.56, where the run ended), and with the default `n_average` of 500 a small model stops at the
+     same epoch. The linear model is an approximation: its error does not shrink with $N$, so in
+     standard errors it is larger with 30,000 persons. The draws themselves took 2–3 s for
+     2,000 persons (on a busy machine; the 25 steps on all persons take longer).
+
+     *The start of 2026-12-15.* $\boldsymbol\theta_i$ was the standardised mean of the
+     standardised items of each factor, with the sign of an item from the first eigenvector of the
+     factor's correlation matrix, and only for a simple structure. Its measurements follow.
      The paper's code starts from the sum scores and their correlations but leaves the loadings
      at 1 and the intercepts at 0 (item 14); that alone did not help here. Measured on the
      authors' IPIP-NEO-300 data (30,000 persons, 30 factors, $n=1000$; an experiment patched from
@@ -9750,11 +9794,9 @@ existing quadrature grid.
      The first 50 epochs after the burn-in are at 0.981 instead of 0.902. Raising the gain of the
      item parameters alone (3 and 6 times, the latent distribution at 1) added 0.002 to 0.003 and
      is not adopted; raising the gain of all parameters (3 times and more) broke the
-     correlations on 3,000 persons, from either start. Other loading patterns (an item on several
-     factors, a general factor) keep the library's starting values: the scores of such factors
-     are nearly collinear, and nothing was measured.
+     correlations on 3,000 persons, from either start.
    - **Warm-up:** 50 steps for every person under the starting values (as in §42.3), from the
-     scores, or from $\boldsymbol\theta_i=\mathbf 0$ without them.
+     draws, or from $\boldsymbol\theta_i=\mathbf 0$ without them.
    - **Burn-in** (`n_burn_in` epochs, default 50): updates while $h$ is tuned; not averaged.
    - **Main stage** (at most `max_epochs`, default 2000): $h$ tuned with the decaying gain
      (item 3). The $t$ of $\gamma_t$ counts
@@ -9811,9 +9853,10 @@ existing quadrature grid.
      | 30 factors, authors' IPIP-NEO-300, $N=30{,}000$, library's start, $n=250$ | 1,050: 1.49 / 12.6 | 1,500: 0.57 / 5.0 |
      | the same, $n=1000$ | 1,050: 1.45 / 11.8 | 1,500: 0.61 / 3.9 |
      | the same, sum-score start, $n=1000$ (a run of 1,000 epochs) | 1,000: 0.70 / 8.3 | not yet at 1,000 (drift 0.53, error 0.70 / 8.3) |
+     | the same, another run (1,200 epochs) | – | 1,200: 0.52 / 5.4 |
 
      On 30 factors the drift follows the error whatever the start and the batch size (drift 0.5:
-     error 0.6–0.7 RMS), while the absolute rule stops at about the same epoch with an error of 0.7 or
+     error 0.5–0.7 RMS), while the absolute rule stops at about the same epoch with an error of 0.7 or
      1.5 depending on the start. The largest errors are single parameters that are still moving,
      and the RMS does not bound them.
      *Rejected.* The same window differences relative to $s_k$, as the largest value below 0.5 or
@@ -9874,12 +9917,57 @@ existing quadrature grid.
      faster in higher dimensions; minibatches slightly less accurate at the end in the
      low-dimensional M2PL). User-facing documents say nothing about speed before this measurement.
 10. **To be decided after measurement (open).**
-    - The default of `batch_sampling` (a cut permutation or a fresh draw per update; not yet
-      compared with 30 factors). Starting values from sum scores for loading patterns that are
-      not a simple structure (item 7).
-    - Speed, (g); in particular whether a minibatch keeps an advantage at large $N$ in this
-      implementation, which divides the gain by $B$. If not, drop `batch_size`, or divide by $B$
-      only after the burn-in.
+    - *Decided 2026-12-22 (#324): the gain stays divided by $B$ and `batch_sampling` stays
+      `"permutation"`.* Two questions were open: whether a minibatch keeps an advantage when the
+      gain is divided by $B$, and which sampling is better. Distance from the estimate as in
+      item 7 (2PL, simple structure, correlations 0.6, $N=4000$, $n=200$, so $B=20$; 3 factors of 8
+      items against BA-EM, 8 factors of 6 items against the mean of the long runs; the sum-score
+      start; two numbers are two seeds; `validation/simulation/somala_starts/`):
+
+      | factors | gain of an update | 50 | 100 | 200 | 400 | 600 |
+      |---|---|---|---|---|---|---|
+      | 3 | $\gamma_t/B$ (this implementation) | 1.10, 1.21 | 0.26, 0.32 | 0.27, 0.22 | 0.15, 0.18 | 0.19, 0.14 |
+      | 3 | $3\gamma_t/B$ | 0.47 | 0.23 | 0.35 | 0.22 | 0.25 |
+      | 3 | $\gamma_t$ (the authors' code) | 0.51 | 0.25 | 0.34 | 0.31 | 0.37 |
+      | 3 | $\gamma_t$ in the burn-in, then $\gamma_t/B$ | 0.51 | 0.49 | 0.28 | 0.15 | 0.19 |
+      | 3 | all persons in one batch | 1.06 | 0.36 | 0.22 | 0.13 | 0.15 |
+      | 3 | $\gamma_t/B$, independent batches | 0.98, 1.19 | 0.35, 0.33 | 0.22, 0.26 | 0.22, 0.22 | 0.22, 0.15 |
+      | 8 | $\gamma_t/B$ | 2.70, 2.57 | 0.73, 0.65 | 0.35, 0.39 | 0.32, 0.28 | 0.27, 0.27 |
+      | 8 | $3\gamma_t/B$ | 1.25 | 0.52 | 0.45 | 0.48 | 0.39 |
+      | 8 | $\gamma_t$ | 14.9 | 0.94 | 0.60 | 0.64 | 0.56 |
+      | 8 | $\gamma_t$ in the burn-in, then $\gamma_t/B$ | 14.9 | 0.67 | 0.34 | 0.34 | 0.26 |
+      | 8 | all persons in one batch | 2.42 | 0.69 | 0.31 | 0.24 | 0.26 |
+      | 8 | $\gamma_t/B$, independent batches | 2.77, 2.60 | 0.77, 0.66 | 0.38, 0.43 | 0.30, 0.31 | 0.26, 0.23 |
+
+      A larger gain helps only in the first 50 epochs, at 3 factors; it doubles the error afterwards,
+      and at 8 factors the full $\gamma_t$ makes the parameters run away in the burn-in. The better
+      start of item 7 leaves nothing for it to gain. An epoch with minibatches is as accurate as
+      an epoch with all persons, not more: with this gain the only advantage of a minibatch is the
+      time of an epoch. With 4,000 persons there is none (0.3–0.5 s either way on 8 factors, on a
+      busy machine); with 30,000 persons and 30 factors an epoch took 1.2 s with $n=1000$ and 6.9 s
+      with all persons, so `batch_size` stays, as an option for large $N$. The two samplings are
+      equal within the noise, here and on 30 factors (median ratio to Table 6 0.989 with cuts of a permutation at
+      $n=250$, 0.988 with independent batches at $n=1000$; the batch sizes differ, so that pair
+      is not a clean comparison). Not measured: other gain exponents, and $B$ above 120.
+    - Speed, (g): the comparison with MH-RM is still open.
+    - *The two largest loadings of facet A5 (#325, checked 2026-12-22).* On the authors'
+      IPIP-NEO-300 data our 30-factor fits give 6.2 and 7.5 for items i174 and i204, the paper's
+      Table 6 has 6.10 and 6.92; everything else agrees. The difference is that of an unfinished
+      climb. (a) In two runs of 2,000 epochs from the library's start, i204 averages 7.0 over
+      epochs 251–500, 7.4 over 751–1,000 and 7.5 at the end, and still rises; the paper's value is
+      passed on the way. (b) The score of the marginal log-likelihood of the two loadings, with
+      every other parameter at a 30-factor fit, by Fisher's identity from 60 sweeps of all persons
+      (`validation/simulation/somala_a5/`), is $-2.0$ (Monte Carlo SE 2.4) and 1.4 (1.3) at our
+      6.26 and 7.50, and 4.3 (1.9) and 12.9 (2.1) at the paper's 6.10 and 6.92: at the paper's
+      values the likelihood still rises with i204. (c) BA-EM on the ten items of A5 alone, one
+      factor, gives 6.44 (SE 0.20) and 8.54 (0.41), the same with 61 and 121 nodes; the other
+      eight loadings are 0.61–1.52. With a second facet as a correlated factor (two facets
+      tried, correlations $-0.08$ and 0.55), i204 is at 8.6 and 9.2. So the two items nearly determine the factor (90% of the
+      persons answer them alike), the likelihood is flat there, and a run of a fixed number of
+      epochs that writes the last iterate (item 14) can stop short. Nothing is changed here. **Not
+      checked:** what the authors' program does on these data. Their fitted values other than the
+      printed table and a Julia installation were not available, so that the paper's run stopped
+      short is an inference from (a) and (b).
     - The stopping rule of MH-RM, which depends on $N$ and on the decaying gain (item 7). It is
       mirt's, and V74 and V78 compare with mirt under it.
     - The defaults of `n_steps` and of `n_mh_steps` for `MHRM(sampler="mala")` (5 for the random
@@ -9957,8 +10045,8 @@ existing quadrature grid.
     - *$h$.* Chosen from four candidates and fixed (item 3).
     - *Starting values.* $\boldsymbol\theta_i$ standardised sum scores per factor, loadings 1,
       intercepts 0, correlations those of $\boldsymbol\theta$. Here $\boldsymbol\theta_i=\mathbf 0$
-      and 50 steps under the library's starting values; since 2026-12-15 the scores, and the
-      parameters fitted to them (item 7).
+      and 50 steps under the library's starting values; since 2026-12-22 draws under a linear
+      factor model, and the parameters fitted to them (item 7).
     - *Convergence.* Windows of 50, differences at most 0.05 ten times in a row (ten here too
       from 2026-12-14 to 2026-12-22, now `stopping="absolute"`; the average is over 500 epochs;
       item 7). The real-data script on OSF,
