@@ -59,4 +59,8 @@ wait
 uv run python scripts/compare_references.py --base tests/reference \
   --new "$WORK_DIR/new/tests/reference" --baseline "$WORK_DIR/base/tests/reference" \
   --logs "$WORK_DIR/new/logs" --report "$WORK_DIR/drift.md" >/dev/null || true
+# A script adapted to the new mirt can fail with the old one; its files then have no baseline, and the
+# report cannot tell mirt's changes from the machine's for them.
+failed=$(awk -F'\t' '$2 == "failed" { print $1 }' "$WORK_DIR/base/logs/status.tsv")
+[ -z "$failed" ] || echo "failed with the baseline mirt (no baseline for their files):" $failed
 echo "report: $WORK_DIR/drift.md"
