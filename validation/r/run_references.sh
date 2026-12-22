@@ -7,12 +7,17 @@
 #   validation/r/run_references.sh m1 m2      # only these scripts (no .R / _reference suffix)
 #
 # Stage 2 scripts read JSON written in stage 1 (data, and for some the fitted estimates), so they
-# start after stage 1 has finished. Logs go to $LOG_DIR (default: validation/r/logs, git-ignored).
+# start after stage 1 has finished. A script that fails does not stop the others: stage 2 always
+# runs (reading the committed JSON where its stage 1 input was not rewritten), and the exit status is
+# non-zero if any script of either stage failed. Logs go to $LOG_DIR (default: validation/r/logs,
+# git-ignored), with one line per script (name, ok / failed, seconds) in $LOG_DIR/status.tsv, which
+# scripts/compare_references.py --logs reads.
 # tests/test_reference_meta.py checks that every script that loads mirt is listed below.
 set -euo pipefail
 
 STAGE1=(
-  m1 m2 m3 m3_gpcm m3_eh m3_priors m4_irtpars m4_mirt m4_mirt_multigroup
+  m4_mirt_multigroup
+  m1 m2 m3 m3_gpcm m3_eh m3_priors m4_irtpars m4_mirt
   m5_davidian m5_dif_screen m5_equal_items m5_jsi m5_linking m5_linking_extensions
   m5_local_dependence m5_mixture m5_nominal
   m7_bifactor m7_information m7_information_multidim m7_local_dependence_bifactor
@@ -46,8 +51,10 @@ mkdir -p "$LOG_DIR"
 
 run_one() {
   local name="$1" script="validation/r/$1_reference.R" log="$LOG_DIR/$1.log"
-  local start=$SECONDS
-  if Rscript "$script" >"$log" 2>&1; then
+  local start=$SECONDS status=ok
+  Rscript "$script" >"$log" 2>&1 || status=failed
+  printf '%s\t%s\t%s\n' "$name" "$status" "$((SECONDS - start))" >>"$LOG_DIR/status.tsv"
+  if [ "$status" = ok ]; then
     echo "ok     $name ($((SECONDS - start)) s)"
   else
     echo "FAILED $name ($((SECONDS - start)) s), see $log"
@@ -62,9 +69,15 @@ run_stage() {
   printf '%s\n' "$@" | xargs -P "$JOBS" -I{} bash -c 'run_one "$@"' _ {}
 }
 
+: >"$LOG_DIR/status.tsv"
+failed=0
 if [ "$#" -gt 0 ]; then
-  run_stage "$@"
+  run_stage "$@" || failed=1
 else
-  run_stage "${STAGE1[@]}"
-  run_stage "${STAGE2[@]}"
+  run_stage "${STAGE1[@]}" || failed=1
+  run_stage "${STAGE2[@]}" || failed=1
 fi
+if [ "$failed" -ne 0 ]; then
+  echo "failed scripts: $(awk -F'\t' '$2 == "failed" { printf "%s ", $1 }' "$LOG_DIR/status.tsv")"
+fi
+exit "$failed"

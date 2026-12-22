@@ -31,15 +31,33 @@ English | [日本語](VALIDATION.ja.md)
   uses mirt, in two stages (the second reads JSON written by the first; `JOBS` sets the
   parallelism). `validation/r/setup.R` stops if the mirt it would load has no `RemoteSha`.
 - **Scheduled check**: `.github/workflows/mirt-head.yml` (weekly and on demand, separate from the
-  test CI, which still never runs R) installs R and mirt HEAD, reruns the scripts, compares the new
-  JSON with the committed JSON (`scripts/compare_references.py`: SEs 1e-3 relative,
-  log-likelihoods and fit statistics 1e-6 relative, other values 1e-5 absolute + 1e-6 relative,
-  i.e. the strictest entry of the tolerance table for each kind) and runs the whole test suite on
-  the regenerated references. On drift or a failure it opens an issue (or comments on the open
-  one). References are never updated automatically: a person decides whether the drift is a mirt
-  regression, a fix of a known mirt issue (#20) or a change to adopt, regenerates locally and opens
-  a PR; every adopted drift is recorded below, and a test tolerance changes only with a written
-  reason.
+  test CI, which still never runs R) installs R and mirt HEAD, reruns the scripts, and in a second
+  job does the same with the commit the committed references record (the *baseline*, same kind of
+  machine). `scripts/compare_references.py` compares the committed JSON with the HEAD JSON (SEs
+  1e-3 relative, log-likelihoods and fit statistics 1e-6 relative, other values 1e-5 absolute +
+  1e-6 relative, i.e. the strictest entry of the tolerance table for each kind), attributes each
+  difference to mirt or to the machine with the baseline, and lists the failed scripts with their R
+  error. The whole test suite runs on the HEAD references. On drift caused by mirt, a failed test or
+  a failed script it opens an issue (or comments on the open one). References are never updated
+  automatically.
+- **Updating the references** (on an issue from the check, or to adopt a mirt change):
+  1. `validation/r/compare_versions.sh <mirt commit>` installs that commit and the committed one
+     into separate libraries (`$HOME/R/mirt-gh-<sha7>`), regenerates everything with both on copies
+     of the repository files, and writes `validation/r/work/drift.md`. No library in use and no file
+     in `tests/reference/` is changed. It takes a few hours (`m4_mirt_multigroup` alone takes
+     hours); pass script names to run only some.
+  2. Read the failed scripts first: a failed script leaves its committed files in place, so they are
+     not compared. A script that stops at its own assertion usually says that mirt changed the
+     behaviour the script relies on (often a fixed bug of #20).
+  3. Classify every file with differences from mirt: a regression in mirt, a fix of a known mirt
+     bug (#20), an intended change of behaviour, or a weakness of our script (a random start, a
+     value at mirt's convergence tolerance). Differences marked *machine* are not adopted.
+  4. Fix the scripts, adopt the files that carry a real change (copy them from
+     `validation/r/work/new/tests/reference/`), update the tests to assert the new agreement, and
+     record the drift below. A test tolerance changes only with a written reason.
+  5. Run the test suite, and open a PR.
+  A failed script does not stop the others (`run_references.sh` runs both stages and exits non-zero
+  at the end).
 - **Current references**: R 4.6.2, mirt 1.48.5 at `2b342bb` (philchalmers/mirt, 2026-11-23);
   V60 (`v60_qmc`), V62 (`v62_latent_regression`), V75 (`v75_exploratory`) and V78c (`v78_mhrm`) are from mirt 1.48.7
   at `c917f79` (2026-12-08; "Drift found on mirt 1.48.7" below).

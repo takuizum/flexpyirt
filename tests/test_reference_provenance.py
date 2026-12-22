@@ -136,3 +136,53 @@ def test_compare_references_tolerances(tmp_path: Path) -> None:
     assert "`v.json`: 2 of 4 numbers drifted" in text and "added: `w.json`" in text
     assert cr.main(["--base", str(tmp_path / "base"), "--new", str(tmp_path / "new")]) == 1
     assert cr.main(["--base", str(tmp_path / "base"), "--new", str(tmp_path / "base")]) == 0
+
+
+def test_compare_references_attributes_causes_and_lists_failures(tmp_path: Path) -> None:
+    old = {"mirt_version": "1.48", "mirt_sha": "a" * 40}
+    base = {"meta": old, "loglik": -10.0, "se": 0.5, "theta": "Inf"}
+    baseline = {"meta": old, "loglik": -11.0, "se": 0.5, "theta": "Inf"}  # the machine
+    new = {
+        "meta": {"mirt_version": "1.49", "mirt_sha": "b" * 40},
+        "loglik": -11.0,
+        "se": 0.6,  # mirt
+        "theta": 2.0,  # mirt, structural
+    }
+    _write(tmp_path / "base", "v.json", base)
+    _write(tmp_path / "base", "w.json", base)
+    _write(tmp_path / "baseline", "v.json", baseline)
+    _write(tmp_path / "baseline", "w.json", baseline)
+    _write(tmp_path / "new", "v.json", new)
+    _write(tmp_path / "new", "w.json", base)  # not rewritten: its script failed
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    (logs / "status.tsv").write_text("m1\tok\t3\nm2\tfailed\t4\n")
+    (logs / "m2.log").write_text("mirt 1.49\nError: not converged\nExecution halted\n")
+
+    reports, added, removed = cr.compare_dirs(tmp_path / "base", tmp_path / "new")
+    cr.attribute_causes(reports, tmp_path / "baseline", tmp_path / "new")
+    changed = reports[0]
+    assert changed.machine == {"/loglik"} and changed.n_mirt == 2
+    text = cr.format_report(
+        reports,
+        added,
+        removed,
+        base_dir=tmp_path / "base",
+        new_dir=tmp_path / "new",
+        log_dir=logs,
+        with_baseline=True,
+    )
+    assert "mirt 1.48 (aaaaaaa): 2 files" in text
+    assert "mirt 1.49 (bbbbbbb): 1 files" in text
+    assert "1 failed script(s)" in text and "Error: not converged" in text
+    assert "`/loglik` (machine)" in text
+
+    args = ["--base", str(tmp_path / "base"), "--logs", str(logs)]
+    # Only the machine moved: nothing to report to the exit status.
+    assert (
+        cr.main(
+            [*args, "--new", str(tmp_path / "baseline"), "--baseline", str(tmp_path / "baseline")]
+        )
+        == 0
+    )
+    assert cr.main([*args, "--new", str(tmp_path / "new")]) == 1
