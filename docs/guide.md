@@ -2392,9 +2392,24 @@ print(linked_md.transform_theta(res_mirt_new.score(new_mirt_df.iloc[:3])).round(
   or an array whose last axis has length $D$. `se_<factor>` columns are rescaled under a diagonal
   $\mathbf A$ and set to NaN otherwise, because the standard error of a rotated score needs the
   posterior covariance.
+- For a rotated exploratory fit (`res.rotate()`) the constants are estimated as usual, but `A_se`
+  and `B_se` are NaN and a warning says so: its `vcov` leaves out the slopes.
 - Reflections are not searched: `"orthogonal"` and `"oblique"` keep $\det\mathbf A > 0$. Bifactor
   and two-tier fits are not supported. Validated against an independent R implementation for
   two- and three-factor 2PL and two-factor GRM models.
+
+The link can be passed to `irt_equate()` to equate the summed scores of two multidimensional forms.
+Only observed-score equating is available: with several factors, many different
+$\boldsymbol\theta$ have the same true score on the new form and different ones on the old form, so
+there is no single true-score equivalent.
+
+```python
+observed_md = irt_equate(res_mirt_new, res_mirt, method="observed_score", link=linked_md, se=True)
+print(observed_md.table.round(3))  # score, equated, equated_se
+```
+
+`score_distribution()` also accepts multidimensional fits; `scale_table()` does not, because a
+summed score has no single $\theta$ to report.
 
 ## 16. Polychoric correlations
 

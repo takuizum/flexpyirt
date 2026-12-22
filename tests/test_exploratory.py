@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import warnings
+from dataclasses import replace
 from functools import cache
 from typing import Any
 
@@ -24,6 +26,10 @@ from flexpyirt import (
     ThreePL,
     TwoPL,
     fit,
+    item_parameter_covariance,
+    link,
+    link_chain,
+    link_multiple,
 )
 from flexpyirt._compile import build_table, exploratory_slope_starts
 from flexpyirt.errors import FlexpyirtWarning, SpecificationError
@@ -192,6 +198,7 @@ def test_fallback_when_efa_fails() -> None:
 
 
 @cache
+@cache
 def _fit(anchors: tuple[str, ...] | None = None) -> FitResult:
     data, _ = _two_factor_data()
     model = _model(2, anchors=anchors)
@@ -295,6 +302,57 @@ def test_rotated_result_is_the_same_model() -> None:
     ):
         with pytest.raises(SpecificationError, match="rotated"):
             call()
+
+
+@pytest.mark.slow
+def test_rotated_fit_gives_no_link_standard_errors() -> None:
+    """Its vcov leaves out the slopes, so the delta method would understate the errors (#348)."""
+    res = _fit()
+    copy = replace(res)
+    rotated = res.rotate("oblimin", se=False)
+    rotated_copy = replace(rotated)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FlexpyirtWarning)
+        plain = link(res, copy, transformation="oblique")
+    assert plain.vcov is not None
+    assert np.all(np.asarray(plain.A_se) > 0.0)
+
+    # The constants stay: the identity here, and T^T from the unrotated to the rotated axes.
+    with pytest.warns(FlexpyirtWarning, match="here source, target"):
+        both = link(rotated, rotated_copy, transformation="oblique")
+    np.testing.assert_allclose(both.A, np.eye(2), atol=1e-8)
+    with pytest.warns(FlexpyirtWarning, match="here target"):
+        onto = link(copy, rotated, transformation="oblique")
+    rotation = res.loadings(rotation="oblimin").rotation
+    assert rotation is not None
+    np.testing.assert_allclose(onto.A, rotation.rotation_matrix.T, atol=1e-6)
+    chain = link_chain([plain, onto])
+    for lk in (both, onto, onto.inverse(), chain):
+        assert lk.vcov is None
+        assert np.all(np.isnan(lk.A_se))
+        assert np.all(np.isnan(lk.B_se))
+
+    with pytest.warns(FlexpyirtWarning, match="here form 'b'"):
+        multiple = link_multiple({"a": res, "b": rotated}, transformation="oblique")
+    assert multiple.vcov is None
+    assert np.all(np.isnan(multiple.links["b"].A_se))
+    assert np.all(np.isnan(multiple.between("a", "b").A_se))
+
+    # Without a covariance there is nothing to leave out, so no warning.
+    bare = replace(rotated, vcov=None)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FlexpyirtWarning)
+        assert link(bare, replace(bare), transformation="oblique").vcov is None
+
+
+@pytest.mark.slow
+def test_item_parameter_covariance_refuses_rotated_slopes() -> None:
+    res = _fit()
+    rotated = res.rotate("varimax", se=False)
+    assert item_parameter_covariance(res, "a1", "d")["x_var"].gt(0.0).all()
+    for x, y in (("a1", "d"), ("d", "a2")):
+        with pytest.raises(SpecificationError, match="rotated"):
+            item_parameter_covariance(rotated, x, y)
 
 
 @pytest.mark.slow

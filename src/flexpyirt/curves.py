@@ -502,8 +502,9 @@ def item_parameter_covariance(
     Raises
     ------
     SpecificationError
-        Without ``res.vcov``, for ``x == y``, an unknown item or group, or an item without
-        parameter ``x`` or ``y``.
+        Without ``res.vcov``, for ``x == y``, an unknown item or group, an item without
+        parameter ``x`` or ``y``, or a slope of a rotated exploratory fit
+        (:meth:`FitResult.rotate`), whose ``vcov`` leaves out the slopes.
     """
     if res.vcov is None:
         raise SpecificationError(
@@ -512,6 +513,14 @@ def item_parameter_covariance(
         )
     if x == y:
         raise SpecificationError(f"x and y must be different parameters, got {x!r} twice.")
+    slopes = [p for p in (x, y) if p in {f"a{m + 1}" for m in range(res._model.n_factors)}]
+    if res._rotation is not None and slopes:
+        # rotate() fixes the slopes in the table and drops them from vcov (DESIGN.md §41.7).
+        raise SpecificationError(
+            f"item_parameter_covariance() has no covariance for the slopes {slopes} of a rotated "
+            "exploratory fit (FitResult.rotate()): its vcov leaves them out. Their standard "
+            "errors are in res.items; use the unrotated fit for the covariances."
+        )
     multigroup = res._model.is_multigroup
     if group is not None:
         _resolve_group(res, group, "item_parameter_covariance()")
