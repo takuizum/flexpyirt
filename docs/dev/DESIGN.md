@@ -9717,12 +9717,13 @@ existing quadrature grid.
      | | linear, draws | 1.1 | 0.60 | 0.46 | 0.36 | 0.27 |
      | 4 exploratory factors, $N=2000$ | library | 1.2 | 0.88 | 0.77 | 0.53 | 0.25 |
      | | linear, draws | 1.5 | 1.11 | 1.01 | 0.71 | 0.29 |
-     | 30 factors, authors' IPIP-NEO-300, $N=30{,}000$ | sum scores | 23.7 | | | | |
-     | | linear, draws | 7.4 | | | | |
+     | 30 factors, authors' IPIP-NEO-300, $N=30{,}000$ | sum scores | 23.7 | 10.3 | 5.69 | 3.38 | – |
+     | | linear, draws | 7.4 | 4.81 | 3.57 | 2.36 | – |
 
      The start is better with every confirmatory pattern, the simple structure included, so it
      replaces the sum scores. After a few hundred epochs the starts agree: it saves the first
-     epochs, not the later ones, and with the default `n_average` of 500 a small model stops at the
+     epochs, not the later ones (on 30 factors the gain is still there after 500 epochs, 1.26
+     against 1.56, where the run ended), and with the default `n_average` of 500 a small model stops at the
      same epoch. The linear model is an approximation: its error does not shrink with $N$, so in
      standard errors it is larger with 30,000 persons. The draws themselves took 2–3 s for
      2,000 persons (on a busy machine; the 25 steps on all persons take longer).
@@ -9811,9 +9812,10 @@ existing quadrature grid.
      | 30 factors, authors' IPIP-NEO-300, $N=30{,}000$, library's start, $n=250$ | 1,050: 1.49 / 12.6 | 1,500: 0.57 / 5.0 |
      | the same, $n=1000$ | 1,050: 1.45 / 11.8 | 1,500: 0.61 / 3.9 |
      | the same, sum-score start, $n=1000$ (a run of 1,000 epochs) | 1,000: 0.70 / 8.3 | not yet at 1,000 (drift 0.53, error 0.70 / 8.3) |
+     | the same, another run (1,200 epochs) | – | 1,200: 0.52 / 5.4 |
 
      On 30 factors the drift follows the error whatever the start and the batch size (drift 0.5:
-     error 0.6–0.7 RMS), while the absolute rule stops at about the same epoch with an error of 0.7 or
+     error 0.5–0.7 RMS), while the absolute rule stops at about the same epoch with an error of 0.7 or
      1.5 depending on the start. The largest errors are single parameters that are still moving,
      and the RMS does not bound them.
      *Rejected.* The same window differences relative to $s_k$, as the largest value below 0.5 or
