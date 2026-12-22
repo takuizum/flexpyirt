@@ -4,11 +4,10 @@ Reference values come from ``validation/r/m4_mirt_multigroup_reference.R``: two 
 both factors, focal means and variances free (``invariance = c(anchors, "free_means",
 "free_var")``), correlations free in both groups, 81^2 nodes on [-9, 9].
 
-mirt 1.48 stops short of the maximum along one factor's ridge (that factor's focal mean/variance
-traded against its anchor slopes): at mirt's estimates the score of the shared log-likelihood is
-~0.03 for that factor's focal variance and mean, while flexpyirt's solution is stationary and has
-a higher log-likelihood (VALIDATION.md V21). Those ridge parameters are therefore checked by
-likelihood and stationarity; every other parameter agrees with mirt to 1e-4.
+The grid is wide because the focal variances are about 1.6. On [-6, 6], used up to mirt 1.48, the
+closed-form moments of mirt's M-step for the latent distribution did not maximize the likelihood of
+the truncated density, and one factor's focal mean and variance stayed short of the maximum. On
+[-9, 9] every estimate and SE agrees within 2e-8 (VALIDATION.md V21).
 
 The checks live here and the ``test_mirt_m4_multigroup*.py`` modules call them, one module per
 fit, so the fits (each ~1-3 min) run on different pytest-xdist workers and CI shards.
@@ -34,8 +33,6 @@ from tests._reference import check_reference_meta
 
 REFERENCE = Path(__file__).parent / "reference" / "v21_mirt_multigroup.json"
 CASES = ["mg2d_simple", "mg2d_cross"]
-RIDGE_FACTOR = {"mg2d_simple": 1, "mg2d_cross": 2}
-"""Factor whose focal mean/variance mirt does not fully optimize (see module docstring)."""
 TOL_LOGLIK_REL = 1e-6
 TOL_PARAM = 1e-4
 TOL_SE_REL = 1e-3
@@ -87,36 +84,20 @@ def _loglik_at_mirt(name: str) -> float:
     return fit(spec, df, group=grp, table=table, quadrature=QUAD, se=None).loglik
 
 
-def _ridge(name: str) -> tuple[set[str], set[str], int]:
-    """mirt's unconverged block: the ridge factor's focal mean/variance and its items."""
-    raw, m = _case(name), RIDGE_FACTOR[name]
-    factor = list(raw["factors"])[m - 1]
-    return {f"mean_{m}", f"var_{m}"}, set(raw["factors"][factor]), m
-
-
-def _on_ridge(name: str, item: str, param: str) -> bool:
-    _, ridge_items, m = _ridge(name)
-    return item in ridge_items and param in (f"a{m}", "d")
-
-
 def check_loglik_and_estimates(name: str, squarem: bool) -> None:
     raw, res = _case(name), _fit(name, squarem)
     assert res.converged
     assert abs(res.loglik - raw["loglik"]) <= TOL_LOGLIK_REL * abs(raw["loglik"])
-    assert res.loglik > _loglik_at_mirt(name)
-    ridge_latent, _, _ = _ridge(name)
+    assert res.loglik == pytest.approx(_loglik_at_mirt(name), rel=1e-10)
     items = res.items.set_index(["group", "item"])
     latent = res.latent.set_index("group")
     for g in raw["groups"]:
         ref = pd.DataFrame(raw["estimates"][g]["params"]).T.astype(float)
         for p in ("a1", "a2", "d"):
-            keep = [i for i in ref.index if not _on_ridge(name, i, p)]
             np.testing.assert_allclose(
-                items.loc[g].loc[keep, p], ref.loc[keep, p], rtol=0, atol=TOL_PARAM
+                items.loc[g].loc[ref.index, p], ref[p], rtol=0, atol=TOL_PARAM
             )
         for p in ("mean_1", "mean_2", "var_1", "var_2", "cor_12"):
-            if g == "focal" and p in ridge_latent:
-                continue
             assert latent.loc[g, p] == pytest.approx(
                 raw["estimates"][g]["latent"][p], abs=TOL_PARAM
             )
@@ -126,18 +107,16 @@ def check_standard_errors(name: str) -> None:
     raw, res = _case(name), _fit(name)
     items = res.items.set_index(["group", "item"])
     latent = res.latent.set_index("group")
-    ridge_latent, _, _ = _ridge(name)
     for g in raw["groups"]:
         ref = pd.DataFrame(raw["estimates"][g]["params"]).T
         for p in ("a1_se", "a2_se", "d_se"):
-            keep = [i for i in ref.index if not _on_ridge(name, i, p.removesuffix("_se"))]
-            expected = ref.loc[keep, p].astype(float).to_numpy()
-            got = items.loc[g].loc[keep, p].to_numpy()
+            expected = ref[p].astype(float).to_numpy()
+            got = items.loc[g].loc[ref.index, p].to_numpy()
             free = np.isfinite(expected)
             np.testing.assert_allclose(got[free], expected[free], rtol=TOL_SE_REL)
             assert np.isnan(got[~free]).all()
         for p in ("mean_1", "mean_2", "var_1", "var_2", "cor_12"):
-            if g == "focal" and (p in ridge_latent or p == "cor_12"):
+            if g == "focal" and p == "cor_12":
                 continue  # focal cor_12: compared on mirt's covariance scale below
             expected = raw["estimates"][g]["latent"][f"{p}_se"]
             if expected is None:
@@ -164,8 +143,8 @@ def check_focal_covariance_se(name: str) -> None:
     assert se_cov == pytest.approx(raw["estimates"]["focal"]["latent"]["cov_12_se"], rel=TOL_SE_REL)
 
 
-def check_mirt_stops_short_on_one_ridge(name: str) -> None:
-    """Score of the shared log-likelihood: ~0 at flexpyirt's, nonzero only on mirt's ridge."""
+def check_both_solutions_are_stationary(name: str) -> None:
+    """Score of the shared log-likelihood: ~0 at flexpyirt's estimates and at mirt's."""
     raw = _case(name)
     df, grp = _data(raw)
     spec, res = _spec(raw), _fit(name)
@@ -186,15 +165,7 @@ def check_mirt_stops_short_on_one_ridge(name: str) -> None:
     g_ours = score(res.parameters, res._eta)
     g_mirt = score(table, comp_m.eta0)
     assert np.abs(g_ours).max() < 1e-5
-    names = table[table["free"]].drop_duplicates("free_id").sort_values("free_id")
-    ridge_latent, _, _ = _ridge(name)
-    on_ridge = (
-        (names["group"] == "focal")
-        & (names["item"] == "__latent__")
-        & names["param"].isin(ridge_latent)
-    ).to_numpy()
-    assert np.abs(g_mirt[on_ridge]).min() > 1e-2
-    assert np.abs(g_mirt[~on_ridge]).max() < 1e-3
+    assert np.abs(g_mirt).max() < 1e-5
 
 
 def check_monotone_and_oakes_equals_hessian(name: str) -> None:
