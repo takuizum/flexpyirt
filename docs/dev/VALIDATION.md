@@ -172,7 +172,7 @@ English | [日本語](VALIDATION.ja.md)
   | V23 | NR leaves the saddle, so every start reaches the maximum (`3e9624b`); ML scores of all-lowest / all-highest patterns with an interior maximum are finite (#20 item 21) | known bug fixed |
   | V62 | Oakes SEs of the regression coefficients, when the residual variance is fixed (with a free one, Rasch, still 0.0480 against 0.0454) | known bug fixed |
   | V66 (record of `lagrange()`) | the information belongs to the right model (`242212f`, `a8c7dd5`); splitting an equality across groups still uses only the released scores | known bug partly fixed |
-  | V20, V69, V87 (failed), V21, V57, V62, V85, V91 | normalization of the latent density (below) | intended change |
+  | V20, V69, V87 (failed), V21, V54, V57, V62, V85, V91 | normalization of the latent density (below) | intended change |
   | V6 (`m3_eh`, failed), V35 (EH case) | the EM stops only when the histogram, too, has settled to `TOL` | intended change |
   | V60 (`mirt_qmcem`) | the default number of QMC points is 5,000 again (`f134f60`); the script now asks for 10,000 | intended change |
   | V85 (failed) | the Oakes information of a two-factor latent regression with a free correlation cannot be inverted; in a small example ($N=400$) the SE of the correlation is 0.022, below the 0.042 it would have with $\boldsymbol\theta$ observed. The script needed those SEs only for the record and no longer asks for them | regression in mirt |
@@ -187,12 +187,12 @@ English | [日本語](VALIDATION.ja.md)
     log-likelihood of V87 on $[-6,6]$, reproduced exactly from mirt's stored prior, and 5e-3
     relative in the SE of a focal variance of 1.6 in V21. flexpyirt keeps the normalized
     weights (DESIGN §4). The scripts use grids on which nothing is cut off: V21 $[-9,9]$ (81 points per
-    dimension), V57, V62, V69, V87 and V91 $[-10,10]$ (101 points), V42 $[-8,8]$ (81 points, 41 per
+    dimension), V54 (single group), V57, V62, V69, V87 and V91 $[-10,10]$ (101 points), V42 $[-8,8]$ (81 points, 41 per
     dimension) and V85 $[-8,8]$ (41 per factor); the V20
     script compares its weights with the normalized prior. V87 scores infit, outfit and person fit on the
     grid of the fit (mirt's default is $[-6,6]$).
-  - **V6**: `TOL` is 1e-7 (1e-9 before). The weights creep along a flat ridge, and mirt now waits for
-    them.
+  - **V6**: `TOL` is 5e-7 (1e-9 before; also V35's EH case, 1e-7 before). The weights creep along a flat
+    ridge, and mirt now waits for them: V6a takes 30,814 cycles for 1e-6 and 45,932 for 5e-7.
   - Tests that asserted a mirt bug now assert the agreement (V7, V12, V18, V19, V22, V23, V39, V42,
     V62), and V66 compares with mirt's own `lagrange()` when a fixed parameter is released (2e-5 relative,
     a new check; measured 9.4e-6). V65 excludes the lower end of t04.d from the comparison and checks it
@@ -396,7 +396,7 @@ English | [日本語](VALIDATION.ja.md)
   $0.5-1.2\,\chi^2_4$), 61 points on $[-6,6]$. On a fine grid the EH likelihood is nearly flat in
   many histogram directions and its maximum is spiky, so EM creeps (mirt needed 69,683 and 62,632
   cycles at `TOL = 1e-9`), and mirt's stopping rule ignored the histogram up to 1.48.5 (since 1.49 it
-  must settle too, and V6 uses `TOL = 1e-7`). Final weights are
+  must settle too, and V6 uses `TOL = 5e-7`). Final weights are
   therefore not compared node by node. At mirt's solution: our log-likelihood equals mirt's to
   1.5e-15; one flexpyirt EM step moves items by 1e-9 (mirt's `TOL`) and the histogram by
   4e-7 (mirt reports it one E-step behind); Hessian and Oakes SEs (histogram held fixed) match
@@ -1391,8 +1391,8 @@ English | [日本語](VALIDATION.ja.md)
   $V_R V_C^{-1} V_R$ assembled from mirt's Richardson covariance $V_R$ (the fixed-histogram
   Hessian, the definition of DESIGN §15.35) and mirt's cross-product covariance $V_C$: $1.4\times10^{-8}$
   (Richardson is a finite-difference Hessian; flexpyirt's Oakes covariance against $V_R$:
-  $7.1\times10^{-9}$). Tolerance $10^{-6}$. The EH reference uses `TOL = 1e-7` in mirt (about
-  11,000 cycles; mirt did not reach $10^{-9}$ in 100,000), which does not matter for a comparison
+  $7.1\times10^{-9}$). Tolerance $10^{-6}$. The EH reference uses `TOL = 5e-7` in mirt (as
+  V6: since 1.49 the histogram must settle too), which does not matter for a comparison
   at mirt's own estimates and histogram; there is no end-to-end comparison for EH, for the
   reasons given in V6.
   **`"sandwich.Louis"`.** The same estimator with the bread computed by Louis' formula. Where no

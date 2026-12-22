@@ -2,7 +2,7 @@
 
 Reference values come from ``validation/r/m4_mirt_multigroup_reference.R``: two groups, anchors on
 both factors, focal means and variances free (``invariance = c(anchors, "free_means",
-"free_var")``), correlations free in both groups, 81^2 nodes on [-6, 6].
+"free_var")``), correlations free in both groups, 81^2 nodes on [-9, 9].
 
 mirt 1.48 stops short of the maximum along one factor's ridge (that factor's focal mean/variance
 traded against its anchor slopes): at mirt's estimates the score of the shared log-likelihood is
@@ -39,7 +39,7 @@ RIDGE_FACTOR = {"mg2d_simple": 1, "mg2d_cross": 2}
 TOL_LOGLIK_REL = 1e-6
 TOL_PARAM = 1e-4
 TOL_SE_REL = 1e-3
-QUAD = Quadrature.equispaced(81, bounds=(-6, 6))
+QUAD = Quadrature.equispaced(81, bounds=(-9, 9))
 
 
 @cache
