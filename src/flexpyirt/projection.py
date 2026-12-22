@@ -180,8 +180,8 @@ def project(
     Raises
     ------
     SpecificationError
-        For a unidimensional, multiple-group or non-Normal parent, weights that do not match the
-        parent's, a factor that cannot
+        For a unidimensional, multiple-group or non-Normal parent, a rotated exploratory fit
+        (:meth:`FitResult.rotate`), weights that do not match the parent's, a factor that cannot
         be projected onto, an item with a fixed slope (Rasch, PCM), or, for the closed forms, an
         item model other than 2PL, 3PL, 4PL or GRM.
 
@@ -324,6 +324,9 @@ def _check_parent(result: FitResult, method: str) -> Model:
     """Return the parent's specification after checking that it can be projected."""
     if not isinstance(result, FitResult):
         raise SpecificationError(f"project() needs a FitResult, got {type(result).__name__}.")
+    # Its table would fail the identification check, and its vcov leaves out the slopes that the
+    # closed forms' delta method needs (DESIGN.md §41.7).
+    result._require_unrotated("project()")
     model = result._model
     if not model.is_multidimensional:
         raise SpecificationError("project() needs a multidimensional model; this one has 1 factor.")

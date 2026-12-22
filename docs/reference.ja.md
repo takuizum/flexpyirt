@@ -2048,7 +2048,7 @@ $\bar P_j(y\mid\theta_f)=\int P_j(y\mid\theta_f,\boldsymbol\theta_{-f})\,g(\bold
 `"projection_complete"`、`"projection_hessian"`、`"projection_delta"` のいずれかで、標準誤差を計算しないとき
 （`se=None`、または親モデルに共分散行列がない閉じた式）は `None`。`n_iter` は 0、`history` は空。事前分布は捨てる。
 
-**例外**: `SpecificationError`（1 次元、多群、`Normal` 以外の親モデル。親のものと一致しない `weights`。
+**例外**: `SpecificationError`（1 次元、多群、`Normal` 以外の親モデル。回転した探索的モデル。親のものと一致しない `weights`。
 特殊因子や存在しない因子。平均 0・分散 1 でない射影先。傾きが固定の項目。閉じた式での 2PL・3PL・4PL・GRM 以外の項目モデル。不明な `method` や `se`）。
 
 **警告**: `"MML"` のニュートン反復が収束しなければ `ConvergenceWarning`。
@@ -2080,7 +2080,9 @@ R の独立な実装と照合済みで、Rasch・PCM は同じカーネルを共
 $\boldsymbol\theta^* = \mathbf A\boldsymbol\theta + \boldsymbol\beta$ で結び、同じ目的関数を直積格子の上で使う
 （2 因子・3 因子の 2PL と 2 因子の GRM について R と照合済み）。Newton 最適化と Ogasawara (2001) のデルタ法
 標準誤差の微分は JAX の自動微分で計算する。SE は独立な推定を仮定し（1 つの多母集団推定を `source` と `target` の
-両方に使うときは同時共分散を使う）、求積重みを固定し、収束しないときは報告しない。
+両方に使うときは同時共分散を使う）、求積重みを固定し、収束しないときは報告しない。回転した探索的モデルの推定結果
+（[`FitResult.rotate`](#fitresultrotate)）は `vcov` に傾きを含まないので、このときも SE は報告しない（NaN）。
+SE が要るときは回転前の推定結果をリンクする。
 
 | 引数 | 型 | 説明 |
 |---|---|---|
@@ -2106,7 +2108,8 @@ $\boldsymbol\theta^* = \mathbf A\boldsymbol\theta + \boldsymbol\beta$ で結び�
 多母集団結果、共通項目なし、共通項目でのカーネル・カテゴリ数不一致、不正な引数・格子・重み。`"precision_weighted"` では
 ほかに、名義反応などの対応しない共通項目、`vcov` のない推定結果、両方の推定で傾きを固定した共通項目と推定した共通項目の混在、$A\le0$）。
 
-**警告**: `grad_norm <= tol` に達する前に `max_iter` に到達したとき `ConvergenceWarning`。
+**警告**: `grad_norm <= tol` に達する前に `max_iter` に到達したとき `ConvergenceWarning`。回転した推定結果のために
+標準誤差を報告しないとき `FlexpyirtWarning`。
 
 **例**
 
@@ -2129,7 +2132,7 @@ print(linked.transform_theta(np.array([-1.0, 0.0, 1.0])))
 |---|---|---|
 | `A`, `B` | float / ndarray | 線形リンキング係数（$\theta^* = A\theta + B$, $A > 0$）。因子数 $D > 1$ では `(D, D)` 行列 $\mathbf A$ と `(D,)` ベクトル $\boldsymbol\beta$ |
 | `A_se`, `B_se` | float / ndarray | 陰関数定理によるデルタ法標準誤差（Ogasawara, 2001）。計算できない場合は NaN。形は `A`・`B` と同じ（対角の $\mathbf A$ の構造的な 0 では 0） |
-| `vcov` | ndarray / None | `(A, B)` の漸近共分散行列 `(2, 2)`。因子数 $D > 1$ では `(A.ravel(), B)` の `(D*D + D, D*D + D)` 共分散行列で、階数は高々変換の自由パラメタ数。自由な共通項目がある側で `se=None`、全共通パラメタが固定、または $H_{cc}$ が正定値でない場合は `None` |
+| `vcov` | ndarray / None | `(A, B)` の漸近共分散行列 `(2, 2)`。因子数 $D > 1$ では `(A.ravel(), B)` の `(D*D + D, D*D + D)` 共分散行列で、階数は高々変換の自由パラメタ数。自由な共通項目がある側で `se=None`、全共通パラメタが固定、回転した探索的モデルの推定結果、または $H_{cc}$ が正定値でない場合は `None` |
 | `criterion` | float | `(A, B)` での最小化された目的関数値（`"precision_weighted"` と `link_multiple()` のモーメント法では NaN） |
 | `method` | `"stocking_lord"` / `"haebara"` / `"precision_weighted"` / `"mean_mean"` / `"mean_geometric_mean"` / `"likelihood"` / `"independent_likelihood"` | 使用した方法（後の 4 つは `link_multiple()` だけ） |
 | `symmetric` | bool | 対称版かどうか |
@@ -2226,7 +2229,8 @@ $\mathbf A_t^{-\top}\mathbf a_{jt}$ の平均、位置は各項目の超平面 $
 共通項目や 2 つのフォームで項目モデルの違う共通項目、共通項目でつながっていないフォーム。尤度に基づく方法では、
 `vcov` のないフォーム、傾きか切片を固定した共通項目、正定値でない共分散行列）。
 
-**警告**: 目的関数の方法か尤度に基づく方法が収束しないと `ConvergenceWarning`。
+**警告**: 目的関数の方法か尤度に基づく方法が収束しないと `ConvergenceWarning`。回転した探索的モデルのフォームが
+あると、[`link`](#link) と同じく標準誤差は NaN になり、`FlexpyirtWarning`。
 
 **例**
 
@@ -2384,7 +2388,9 @@ result.rotate(rotation="oblimin", *, se=True, **options) -> FitResult
 
 回転後の傾き $\mathbf A^*$ と因子間相関 $\boldsymbol\Phi$ を持つ同じモデル（パラメタ表では固定し、デルタ法の SE を
 付ける）。得点やほかのメソッドは回転後の因子についてのものになる（mirt の `coef(fit, rotate = )`、
-`fscores(fit, rotate = )`）。`bootstrap()`、`profile_ci()`、`lagrange()`、`to_json()` はエラーになる。
+`fscores(fit, rotate = )`）。`item_fit()` と `m2()` は回転によらず、回転前の推定結果と
+同じ値を返す。`bootstrap()`、`profile_ci()`、`lagrange()`、`project()`、`to_json()` はエラーになる。
+`vcov` に残るのは切片だけなので、`link()` と `link_multiple()` は標準誤差を報告しない。
 
 **例**
 
@@ -3729,8 +3735,8 @@ item_parameter_covariance(res, x="d", y="a", *, items=None, group=None) -> DataF
 **戻り値**: 項目ごとに 1 行の `DataFrame`。列は `item`、`x`、`y`（推定値）、`x_var`、`y_var`、
 `covariance`、`correlation`（分散が 0 なら NaN）。多母集団モデルでは先頭に `group` 列。
 
-**例外**: `vcov` がないとき、`x == y`、未知の項目・群、パラメタ `x` か `y` を持たない項目では
-`SpecificationError`。
+**例外**: `vcov` がないとき、`x == y`、未知の項目・群、パラメタ `x` か `y` を持たない項目、回転した探索的モデルの
+傾き（`vcov` に含まれない）では `SpecificationError`。
 
 **例**
 

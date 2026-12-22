@@ -2113,6 +2113,8 @@ print(linked_md.transform_theta(res_mirt_new.score(new_mirt_df.iloc[:3])).round(
 - `transform_theta()` は `theta_<因子>` 列（と plausible values `pv<m>_<因子>`）、または最後の軸の長さが $D$ の配列を
   変換する。`se_<因子>` 列は対角の $\mathbf A$ では定数倍し、それ以外では NaN にする。回転後の得点の標準誤差には
   事後共分散が必要だからである。
+- 回転した探索的モデルの推定結果（`res.rotate()`）でも係数は同じように推定するが、`vcov` に傾きが含まれないので
+  `A_se` と `B_se` は NaN になり、警告を出す。
 - 鏡映は探索しない。`"orthogonal"` と `"oblique"` は $\det\mathbf A > 0$ を保つ。双因子・two-tier の結果には対応していない。
   2 因子・3 因子の 2PL と 2 因子の GRM について R の独立な実装と照合済み。
 
