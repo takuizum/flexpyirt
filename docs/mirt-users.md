@@ -171,8 +171,8 @@ each case. The ones you are most likely to meet:
   the estimates differ slightly until the grid is widened in both programs.
 - **`dentype = "mixture-k"`** in mirt is a mixture IRT model with class-specific items by
   default; `NormalMixture` is the model with one set of items.
-- **`M2()`** differs for 3PL / 4PL and GPCM items, for multiple groups and with missing
-  responses, where flexpyirt uses exact derivatives and weights.
+- **`M2()`** of older versions of mirt (up to 1.48.5) differs with free latent parameters, for multiple
+  groups and with missing responses, where flexpyirt uses exact derivatives and weights; mirt 1.49 agrees.
 - **Empirical histograms** are standardized in flexpyirt, so the scale is identified without fixed
   items.
 

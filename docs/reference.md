@@ -445,8 +445,8 @@ $\binom{J}{2}$ pairwise cross-products (matching mirt's default `M2(type = "M2*"
 $M_2$ for dichotomous items). The Jacobian $\Delta_2 = \partial\pi_2/\partial\eta^\top$ includes
 every free item and latent parameter (shared parameters once) via JAX autodiff. Confirmatory
 multidimensional models (`with_factors()`) are integrated over the fitted product grid, and
-$\Delta_2$ has a column for every free factor correlation (mirt's `M2()` omits the latent columns,
-so its value is slightly larger). For a multiple-group model the margins of the $G$ groups are
+$\Delta_2$ has a column for every free factor correlation (`M2()` in mirt 1.48.5 and
+earlier omits the latent columns, so its value is slightly larger). For a multiple-group model the margins of the $G$ groups are
 stacked (block-diagonal covariance, the rows of group $g$ in $\Delta_2$ scaled by
 $\sqrt{N_g/N}$), so $df = G(J+\binom J2) - k$. With missing responses each margin is the mean over
 the respondents who answered its item(s), and the covariance is the exact one of these

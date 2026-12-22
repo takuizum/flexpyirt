@@ -58,9 +58,8 @@
   （VALIDATION.md「R と mirt の版」）。`Rscript validation/r/install_mirt.R` で入れ、
   `validation/r/run_references.sh` で全参照値を作り直す。mirt を使うスクリプトは必ず
   `validation/r/setup.R` を `library(mirt)` の前に `source` し、`meta` に `mirt_version` と
-  `mirt_sha` を書く（`tests/test_reference_meta.py` が検査）。現在の参照値: R 4.6.2、mirt 1.48.5
-  （`2b342bb`）。ただし準モンテカルロ・潜在回帰・探索的 MIRT・MH-RM の 4 つ（`v60`・`v62`・`v75`・`v78`）は mirt 1.48.7
-  （`c917f79`）。
+  `mirt_sha` を書く（`tests/test_reference_meta.py` が検査）。現在の参照値: R 4.6.2、mirt 1.49.4
+  （`f953e29`）。新しい mirt に移るときは VALIDATION.md「参照値の更新手順」に従う（`validation/r/compare_versions.sh <コミット>`）。
 - 週次の `mirt-head.yml` ワークフローが mirt HEAD で参照値を作り直して比較し、ずれたら issue を立てる。
   参照値は自動では更新しない。ずれを読み、mirt の退行か修正かを判断してから手元で作り直して PR にする。
   ずれと許容誤差の変更（理由を書いたものだけ）は VALIDATION.md に記録する。

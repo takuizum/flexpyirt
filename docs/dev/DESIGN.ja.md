@@ -1528,8 +1528,8 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
    1 次・2 次モーメントからは局所識別できない（または残差自由度がない）旨の `FlexpyirtWarning` を出し、
    `m2`・`p`・RMSEA・信頼区間・`tli`・`cfi` をすべて `NaN` とする（`df` と `srmsr` は有限のまま）。
    $(s - r)$ 次元の 2 次形式を $df = s - q$ と組み合わせることは決してしない。
-   **$\Delta_2$ における自由な潜在分布パラメタ**: mirt 1.46.1 は自由な潜在平均・分散の列を $\Delta_2$ から除きつつ
-   $df$ からは引いている。flexpyirt は Maydeu-Olivares & Joe (2005, 2006) に従い、既定ではすべての自由パラメタ
+   **$\Delta_2$ における自由な潜在分布パラメタ**: mirt 1.48.5 までは自由な潜在平均・分散の列を $\Delta_2$ から除きつつ
+   $df$ からは引いている（1.49 は含める）。flexpyirt は Maydeu-Olivares & Joe (2005, 2006) に従い、既定ではすべての自由パラメタ
    （項目・潜在分布とも）を $\Delta_2$ に含める。内部関数 `_m2.m2_statistic` に非公開の `_latent_in_delta: bool = True`
    引数を持ち、検証テストで理論定義と `False` 指定時の mirt 一致の両方を確認できるようにしている（自由な潜在パラメタが
    ないモデルでは両者は一致する）。
@@ -1599,7 +1599,7 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
    $\approx 4\phi_1^3$（$\phi_1=0.1$ で `+0.0039`）、$k\ge 2$ で $\approx -8.3\,\phi_1\phi_2$（$(\phi_1,\phi_2)=(-0.1,0.1)$ で
    `+0.083`）であり、$\phi_2=0.1$ は初期値を $\boldsymbol\phi=\mathbf 0$ の停留点から外す（`tests/test_m5_davidian.py` で検査）。
    潜在分布の M-step は $Q^{\text{lat}}=\sum_q \bar n_q\log w_q$ を既存のマスク付き Newton（`_newton.py`）で最大化し、
-   EM の単調性（非減少）・特別処理なしの SQUAREM・相対 $\sim 10^{-12}$ での Oakes == Hessian SE を保つ（対照的に mirt 1.46.1 は
+   EM の単調性（非減少）・特別処理なしの SQUAREM・相対 $\sim 10^{-12}$ での Oakes == Hessian SE を保つ（対照的に mirt 1.48.5 までは
    期待度数に Woods の線形補間 `standardizeQuadrature` をかけてから未正規化の `ddc` を `nlminb` で最適化するため、EM 単調性が
    崩れ、`SE = TRUE` と自由平均・分散が禁止される。V19a では mirt 自身の離散化尤度に対しても停留点でない点（`PHI_3` の
    スコア $\approx 56.7$）で停止し、V19b では $N(0,1)$ の停留点に停滞する。いずれも対数尤度は真に低い。VALIDATION.ja.md V19 参照）。
@@ -1710,7 +1710,7 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
      （`_scoring._pattern_flags`）では、各カテゴリの有効傾き $s_c=a\,\mathrm{ak}_c$ から最低・最高 $\theta$ カテゴリ
      （$a\neq 0$ のもとで $s_{y_j}=\min_c s_c$ および $s_{y_j}=\max_c s_c$）を判定し、非単調なカテゴリ
      （$\mathrm{ak}_k<0$ や $\mathrm{ak}_k>K-1$）を正しく扱いつつ $0\le\mathrm{ak}_k\le K-1$ では $0$ と $K-1$ に
-     帰着させる。これは mirt 1.46.1 と意図的に異なる。mirt の `fscores(method = "ML")` は $\mathrm{ak}$ にかかわらず
+     帰着させる。これは mirt 1.48.5 までと意図的に異なる（1.49 は一致する）。mirt の `fscores(method = "ML")` は $\mathrm{ak}$ にかかわらず
      全項目カテゴリ 0 / 全項目最上位カテゴリのパタンに $\mp\infty$ を返すが、$\mathrm{ak}_1<0$ では全 0 パタンの
      ML 推定値は内点にあり、flexpyirt はその値を返す（VALIDATION.md V23）。
    - **退化項目**: `fit()` は、傾きが自由な `Nominal` 項目（$K\ge 3$）について、傾きのノルムが $10^{-3}$ 未満
@@ -1796,7 +1796,7 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
    その厳密な最大値まで磨き（Richardson ヘッセ行列による SE と EAP も R で計算）、さらに組み込みの
    `mirt(dentype = "mixture-k")` を像の格子 $z_q=M+\sqrt V\theta_q$（非対称な `theta_lim`）で推定し直して、推定値と EAP を
    flexpyirt の尺度へ写す。2PL $k=2$（二峰）、GRM $k=2$（小さい成分）、GPCM $k=3$（格子 121 点。VALIDATION.md V22）。SE は R の
-   Richardson ヘッセ行列と照合する。mirt 1.46.1 の混合モデルでの `SE.type = "Oakes"` は観測情報になっていない
+   Richardson ヘッセ行列と照合する。mirt 1.48.5 までの混合モデルでの `SE.type = "Oakes"` は観測情報になっていない
    （潜在分布パラメタの SE が数倍小さく、クラス所属を既知とした完全データの SE に近い）ためである。
 8. **次元性診断（計画。2026-11-24 決定、未実装）**:
    **範囲**: 2 つの問いを分けて扱う。両方をまとめた多数決は意味を持たないためである。
@@ -2103,7 +2103,7 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
     平均・分散の場合（§16.3）と同じく、mirt の `M2()` は $\Delta_2$ を作るときに `GroupPars` の推定フラグを `FALSE` に
     するので、自由な相関は $df$ では引かれるのに $\Delta_2$ に列を持たない。flexpyirt はすべての自由パラメタを $\Delta_2$
     に入れる（Maydeu-Olivares & Joe, 2005, 2006）ため、自由な相関のあるモデルでは $M_2$ が mirt よりわずかに小さい
-    （V39 では相対 $3\times10^{-7}$ 〜 $7\times10^{-4}$）。非公開の `_latent_in_delta=False` で mirt の値を再現できる。
+    （V39 では相対 $3\times10^{-7}$ 〜 $7\times10^{-4}$）。非公開の `_latent_in_delta=False` で mirt 1.48.5 までの値を再現できる。mirt 1.49 はこの列を含み、既定の値と一致する。
     **周辺モーメントからの識別**はこれまでどおり調べる（$\Delta_2$ の階数、$df>0$）。たとえば、小さいテストでは
     3 カテゴリの GRM 項目の自由パラメタ数がその項目を含む行数を超えることがあり、1 項目だけで測る因子は識別されない。
     **S-X2。** 合計得点は mirt と同じく全項目の合計（因子ごとではない）。Lord–Wingersky 漸化式を直積格子のすべての
@@ -2198,7 +2198,7 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
     $\sqrt N$ 一致推定量 $\hat\eta$ について $\Delta_c^\top\{\hat p-\pi(\hat\eta)\}
     =\Delta_c^\top\{\hat p-\pi(\eta_0)\}+O_p(N^{-1})$ なので、帰無分布は標本周辺 $\hat p$ の漸近共分散だけで決まり、
     $\hat\eta$ の共分散にはよらない（Maydeu-Olivares & Joe, 2005, 2006）。
-    **mirt 1.46.1 の扱い**（`M2()` のソースから）: (i) `MultipleGroupClass` では群ごとに周辺・$\Xi_2$・$\Delta$ を計算し、
+    **mirt 1.46.1 の扱い**（`M2()` のソースから。mirt 1.49 は上の統計量と一致する。V42）: (i) `MultipleGroupClass` では群ごとに周辺・$\Xi_2$・$\Delta$ を計算し、
     残差 $\sqrt{N_g}(\hat p_g-\pi_g)$ を縦に並べ、$\Xi$ と $\Delta$ を群についてブロック対角にし、群間で等値制約した
     パラメタの列を足し合わせ、$df=G\,s-q$、RMSEA は全体の $N$ を使う。SRMSR は群ごと。(ii) 以前の版の `impute`
     引数はなくなった（本体で `impute <- 0`）。欠測があると各周辺はその項目（ペア）に答えた $N_a$ 人の平均で、統計量は
@@ -4558,7 +4558,7 @@ Python の前処理は 1〜2 群なら 0.05〜0.1 秒。
    パラメタの付け替えに対して不変で、$d_A$ のスコアが 0 になる付け方 $(d_A,\ \delta=d_B-d_A)$ での解放分だけの形と一致する。
 5. **特異な情報量。** $\mathbf I$ が特異なら（識別できない解放。アンカーのない自由な潜在平均など）`X2` は NaN。
 6. **未対応。** `EmpiricalHistogram`（`SpecificationError`）。標本ウェイトは項目 8。
-7. **mirt の `lagrange()`（V66）。** 2 つの点で誤っている。
+7. **mirt の `lagrange()`（V66）。** 2 つの点で誤っている（1 つ目は mirt 1.49 で直った）。
    - **違うモデルの情報量。** 情報量を `mirt(dat, model, sv = ...)` で、項目の型も制約も渡さずに求めるので、LSAT7 の
      Rasch では、潜在分散を固定した 2PL の行列になる（$[\mathbf I^{-1}]_{11}$ が 0.0366 でなく 0.0289）。
    - **解放分だけのスコア。** 解放したパラメタの勾配だけを使う（$g_r^\top[\mathbf I^{-1}]_{rr}g_r$）。

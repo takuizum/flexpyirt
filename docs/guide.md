@@ -688,9 +688,9 @@ null model (polytomous models report `NaN` for `tli` and `cfi`, because the inde
 model is defined for dichotomous items only).
 It needs a `Normal` latent distribution (or a `DavidianCurve` in a single-group model) and works for unidimensional models and confirmatory
 models with two or three factors (`with_factors()`), with one group or several. With free factor
-correlations (or a free latent mean or variance) the value is slightly smaller than mirt's `M2()`,
-which leaves these parameters out of the derivative matrix while counting them in the degrees of
-freedom. Bifactor and two-tier models are not supported yet by `m2()` or `item_fit()`.
+correlations (or a free latent mean or variance) the value is slightly smaller than that of `M2()` in
+mirt 1.48.5 and earlier, which left these parameters out of the derivative matrix while counting them
+in the degrees of freedom. Bifactor and two-tier models are not supported yet by `m2()` or `item_fit()`.
 
 ```python
 m2_table = res.m2(df)  # m2, df, p, rmsea, rmsea_5, rmsea_95, srmsr, tli, cfi
@@ -709,8 +709,8 @@ print(m2_table.round(3))
   completely at random (MCAR, for example randomly assigned booklets or skipped items unrelated to
   ability); when missingness depends on the observed responses it is not. Every pair of items must
   have been answered together by at least one respondent; designs where some items are never given
-  together raise `SpecificationError`. mirt's `M2()` uses an approximate weighting here, so its value
-  can differ noticeably from flexpyirt's.
+  together raise `SpecificationError`. Up to mirt 1.48.5, `M2()` used an approximate weighting
+  here, so its value can differ noticeably from flexpyirt's.
 - **MAP fits** (`prior()`): the statistic is evaluated at the MAP estimates, and every free
   parameter counts against the degrees of freedom, as in mirt. The reference distribution still
   holds because priors do not change the large-sample behaviour of the estimates; a strong prior
@@ -1557,7 +1557,7 @@ joint = mg.lagrange(mg_df, [["focal.q01.a", "focal.q01.d"]], group=group)  # df 
 The statistic is $\mathbf s^\top\mathbf I^{-1}\mathbf s$ with the score and the observed
 information of the released model at the restricted estimates; it is asymptotically equivalent
 to the likelihood-ratio test. Validated against a recomputation from mirt (mirt's own
-`lagrange()` gives different, incorrect values; see [Accuracy and validation](accuracy.md)).
+`lagrange()` gives a different, incorrect value when an equality is split; see [Accuracy and validation](accuracy.md)).
 With sampling weights, pass the fit's `weights=` (and `cluster=`): the statistic then uses the
 design-based variance of the weighted score (the generalized score test of Boos, 1992, and Rao,
 Scott & Skinner, 1998), validated against an R recomputation.
