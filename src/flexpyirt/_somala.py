@@ -106,6 +106,39 @@ def curvature(st: _Static, theta: Array, eta: Array) -> Array:
     return jnp.where(keep, neg_hess, 0.0) / st.y.shape[0]
 
 
+def complete_data_se(st: _Static, precond: np.ndarray) -> np.ndarray:
+    r"""Return the complete-data standard errors, ``(n_free,)``.
+
+    :math:`s_k=\sqrt{[\mathbf C^{-1}]_{kk}/N}`, where :math:`\mathbf C` is ``precond``
+    (:func:`curvature`, per person) with the floor of :func:`scaled_direction` and :math:`N` the
+    number of persons. They are smaller than the standard errors of the estimate, which also
+    count the information lost with the traits (Louis, 1982), and cost nothing beyond the
+    preconditioner.
+    """
+    latent = np.asarray(_latent_parameters(st))
+    diagonal = np.diag(precond)
+    floored = np.maximum(diagonal, _MIN_CURVATURE)
+    matrix = precond + np.diag(np.where(latent, 0.0, floored - diagonal))
+    try:
+        np.linalg.cholesky(matrix)  # raises when the latent block is not positive definite
+        variance = np.diag(np.linalg.inv(matrix))
+    except np.linalg.LinAlgError:
+        variance = 1.0 / floored
+    out: np.ndarray = np.sqrt(variance / st.y.shape[0])
+    return out
+
+
+def relative_drift(iterates: np.ndarray, se: np.ndarray) -> np.ndarray:
+    r"""Return the drift within a block of iterates in standard errors, ``(n_free,)``.
+
+    :math:`(\bar\eta_{2k}-\bar\eta_{1k})/s_k`, the means of the second and the first half of the
+    rows of ``iterates`` (the middle row of an odd number is left out) over ``se``.
+    """
+    half = iterates.shape[0] // 2
+    out: np.ndarray = (iterates[-half:].mean(axis=0) - iterates[:half].mean(axis=0)) / se
+    return out
+
+
 def scaled_direction(st: _Static, precond: Array) -> Callable[[Array], Array]:
     r"""Return :math:`\mathbf g\mapsto\mathbf C^{-1}\mathbf g` for the preconditioner ``precond``.
 
@@ -276,6 +309,26 @@ def _max_abs(values: np.ndarray) -> float:
     return float(np.max(np.abs(values))) if values.size else 0.0
 
 
+def _unmet(method: SOMALA, statistic: float) -> str:
+    """Return the text of the convergence warning after the number of epochs."""
+    if np.isnan(statistic):
+        return (
+            f"the {method.stopping} stopping rule was never checked (n_average="
+            f"{method.n_average}, window={method.window}); raise max_epochs."
+        )
+    if method.stopping == "relative":
+        found = (
+            f"at the last check the parameters drifted by {statistic:.3g} standard errors (root "
+            f"mean square) between the halves of the last {method.n_average} epochs"
+        )
+    else:
+        found = (
+            f"at the last check the means of adjacent windows of {method.window} epochs differed "
+            f"by up to {statistic:.3g}"
+        )
+    return f"{found} (tol={method.tol:g}, {method.n_consecutive} in a row needed)."
+
+
 def factor_items(model: Model, table: pd.DataFrame) -> list[np.ndarray] | None:
     """Return the item columns of every factor, or ``None`` without a simple structure.
 
@@ -440,7 +493,9 @@ def fit_somala(
         )
     st = _build(model, prep, n_free, method.n_steps, "mala")
     assert method.target_acceptance is not None  # filled by SOMALA.__post_init__
-    assert method.n_average is not None
+    assert method.n_average is not None and method.tol is not None
+    assert method.n_consecutive is not None
+    relative = method.stopping == "relative"
     target = float(method.target_acceptance)
     tuned = method.step_size is None
 
@@ -465,14 +520,15 @@ def fit_somala(
             f"start from {'sum scores' if scored is not None else 'the table'}, step size "
             f"{float(step_size):.4g} after warmup ({'tuned' if tuned else 'fixed'}, target "
             f"acceptance {target:.2f}); burn-in {method.n_burn_in} epochs, then up to "
-            f"{method.max_epochs} epochs (tol {method.tol:.0e} on {method.window}-epoch means, "
-            f"{method.n_consecutive} in a row)"
+            f"{method.max_epochs} epochs ({method.stopping} rule, tol {method.tol:g}, checked "
+            f"every {method.window} epochs, {method.n_consecutive} in a row)"
         )
     history: list[tuple[int, int, float, float, float, float, float, bool]] = []
     iterates: list[np.ndarray] = []
     trace: list[np.ndarray] | None = [] if track else None
     previous: np.ndarray | None = None
     n_small = 0
+    statistic = float("nan")
     converged = False
     with _progress.progress_line("SOMALA", enabled=progress) as line:
         for epoch in range(1, method.n_burn_in + method.max_epochs + 1):
@@ -521,16 +577,29 @@ def fit_somala(
             iterates.append(np.asarray(mean_eta))
             if len(iterates) % method.window:
                 continue
-            mean = np.mean(iterates[-method.window :], axis=0)
-            if previous is not None:
-                window_change = _max_abs(mean - previous)
-                n_small = n_small + 1 if window_change < method.tol else 0
-                _verbose.debug(
-                    f"SOMALA convergence check after epoch {epoch}: change of the "
-                    f"{method.window}-epoch mean {window_change:.3e} (tol {method.tol:.0e}), "
-                    f"{n_small}/{method.n_consecutive} in a row"
+            if relative:
+                if len(iterates) < method.n_average:
+                    continue
+                drift = relative_drift(
+                    np.stack(iterates[-method.n_average :]),
+                    complete_data_se(st, np.asarray(precond)),
                 )
-            previous = mean
+                statistic = float(np.sqrt(np.mean(drift**2))) if drift.size else 0.0
+                label = (
+                    f"drift within the last {method.n_average} epochs {statistic:.3f} SE "
+                    f"(root mean square; largest {_max_abs(drift):.2f} SE)"
+                )
+            else:
+                before, previous = previous, np.mean(iterates[-method.window :], axis=0)
+                if before is None:
+                    continue
+                statistic = _max_abs(previous - before)
+                label = f"change of the {method.window}-epoch mean {statistic:.3e}"
+            n_small = n_small + 1 if statistic < method.tol else 0
+            _verbose.debug(
+                f"SOMALA convergence check after epoch {epoch}: {label} (tol {method.tol:g}), "
+                f"{n_small}/{method.n_consecutive} in a row"
+            )
             if n_small >= method.n_consecutive:
                 converged = True
                 break
@@ -543,7 +612,7 @@ def fit_somala(
         )
     if not converged:
         warnings.warn(
-            f"SOMALA did not converge in {method.max_epochs} epochs (tol={method.tol}).",
+            f"SOMALA did not converge in {method.max_epochs} epochs: {_unmet(method, statistic)}",
             ConvergenceWarning,
             stacklevel=3,
         )
