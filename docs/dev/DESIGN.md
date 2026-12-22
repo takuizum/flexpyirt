@@ -9918,7 +9918,8 @@ existing quadrature grid.
       6.26 and 7.50, and 4.3 (1.9) and 12.9 (2.1) at the paper's 6.10 and 6.92: at the paper's
       values the likelihood still rises with i204. (c) BA-EM on the ten items of A5 alone, one
       factor, gives 6.44 (SE 0.20) and 8.54 (0.41), the same with 61 and 121 nodes; the other
-      eight loadings are 0.61–1.52. So the two items nearly determine the factor (90% of the
+      eight loadings are 0.61–1.52. With a second facet as a correlated factor (two facets
+      tried, correlations $-0.08$ and 0.55), i204 is at 8.6 and 9.2. So the two items nearly determine the factor (90% of the
       persons answer them alike), the likelihood is flat there, and a run of a fixed number of
       epochs that writes the last iterate (item 14) can stop short. Nothing is changed here. **Not
       checked:** what the authors' program does on these data. Their fitted values other than the
