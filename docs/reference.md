@@ -4218,8 +4218,8 @@ it at the cost of more cycles.
 ### `SOMALA`
 
 ```text
-SOMALA(batch_size=None, batch_sampling="permutation", n_burn_in=50, max_epochs=2000, tol=0.05, window=50, n_consecutive=10,
-       n_average=None, gain=(1.0, 0.51), n_steps=1, step_size=None, target_acceptance=None,
+SOMALA(batch_size=None, batch_sampling="permutation", n_burn_in=50, max_epochs=2000, stopping="relative", tol=None,
+       window=50, n_consecutive=None, n_average=None, gain=(1.0, 0.51), n_steps=1, step_size=None, target_acceptance=None,
        n_se_cycles=1000, loglik=None, n_loglik_points=1000)
 ```
 
@@ -4231,13 +4231,15 @@ epoch is a pass over a random permutation of the respondents cut into $B$ batche
 `batch_size`; for each batch $S$ only its respondents are redrawn and
 
 $$\boldsymbol\eta\leftarrow\boldsymbol\eta+\frac{\gamma_t}{B}\operatorname{clip}\Big(
-\mathbf c^{-1}\odot\frac1n\sum_{i\in S}\nabla_{\boldsymbol\eta}\ell_i(\boldsymbol\theta_i;
+\mathbf C^{-1}\frac1n\sum_{i\in S}\nabla_{\boldsymbol\eta}\ell_i(\boldsymbol\theta_i;
 \boldsymbol\eta),\pm1\Big),\qquad\gamma_t=g_1t^{-g_2},$$
 
-where $t$ is the epoch and $\mathbf c$ a running diagonal of the complete-data information per
-respondent. The estimate is the Polyak–Ruppert average (Polyak & Juditsky, 1992; Ruppert, 1988)
+where $t$ is the epoch and $\mathbf C$ the running complete-data information per respondent: its
+diagonal for the item parameters, and the whole block for the means, variances and correlations
+of the latent distribution, which are strongly tied to each other (it is updated once per
+epoch). The estimate is the Polyak–Ruppert average (Polyak & Juditsky, 1992; Ruppert, 1988)
 of the parameters over every update of the last `n_average` epochs. The scaling of the step (the
-diagonal $\mathbf c$ and the division by $B$) differs from the paper's, whose updates have no
+preconditioner $\mathbf C$ and the division by $B$) differs from the paper's, whose updates have no
 preconditioner. A fully free correlation matrix is updated through the rows of its Cholesky
 factor, renormalised to unit length, so that it stays a correlation matrix.
 
@@ -4259,8 +4261,11 @@ reduces.
 | `batch_sampling` | How the batches of an epoch are drawn. `"permutation"` (default) cuts one random permutation of the respondents, so nobody is in two batches of an epoch. `"independent"` draws each batch afresh from all respondents without replacement, as the paper's code does; a respondent may then be in several batches of an epoch or in none |
 | `n_burn_in` | Epochs at the start during which the MALA step size is tuned; they are not averaged |
 | `max_epochs` | Maximum epochs after the burn-in; reaching it gives a `ConvergenceWarning` |
-| `tol`, `window`, `n_consecutive` | Converged when the largest absolute difference between the parameter means of adjacent windows of `window` epochs has been below `tol` `n_consecutive` times in a row. `tol` is an absolute difference, so it is harder to reach when the sample is small and the iterates noisy |
-| `n_average` | Epochs averaged into the estimate; by default `window * n_consecutive` |
+| `stopping` | The stopping rule. `"relative"` (default) compares the means $\bar\eta_{1k}$ and $\bar\eta_{2k}$ of the first and the second half of the last `n_average` epochs, the ones the estimate averages: converged when the root mean square over the parameters of $(\bar\eta_{2k}-\bar\eta_{1k})/s_k$ is below `tol`, where $s_k=\sqrt{[\mathbf C^{-1}]_{kk}/N}$ is the complete-data standard error. It means the same whatever the number of respondents. `"absolute"` is the rule of the paper: the largest absolute difference between the parameter means of adjacent windows of `window` epochs is below `tol`; it is hard to reach when the sample is small, and stops early when the sample is large |
+| `tol` | Tolerance of the rule: standard errors for `"relative"` (default 0.5), units of the parameters for `"absolute"` (default 0.05). At the limit of `max_epochs` the `ConvergenceWarning` gives the value reached |
+| `window` | Epochs between two checks of the rule (and per window of `"absolute"`) |
+| `n_consecutive` | Checks in a row that must pass; by default 1 for `"relative"` and 10 for `"absolute"` |
+| `n_average` | Epochs averaged into the estimate; by default 500 for `"relative"` and `window * n_consecutive` for `"absolute"`. The relative rule is first checked after this many epochs |
 | `gain` | $(g_1, g_2)$ of the gain $\gamma_t=g_1t^{-g_2}$ of an epoch, $0.5<g_2\le1$ |
 | `n_steps` | MALA steps per respondent in a batch |
 | `step_size` | MALA step size $h$. By default it starts at 0.1, is tuned towards `target_acceptance` during the warm-up and the burn-in, and afterwards with the decaying gain; a given value is kept fixed |
