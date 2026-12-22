@@ -196,7 +196,8 @@ English | [日本語](VALIDATION.ja.md)
   - Tests that asserted a mirt bug now assert the agreement (V7, V12, V18, V19, V22, V23, V39, V42,
     V62), and V66 compares with mirt's own `lagrange()` when a fixed parameter is released (2e-5 relative,
     a new check; measured 9.4e-6). V65 excludes the lower end of t04.d from the comparison and checks it
-    through the refit instead.
+    through the refit instead. V75's GPCM fit ends in the mirror image (both factors reflected, same
+    log-likelihood), so its test aligns one sign per factor for the rotated slopes and the EAPs together.
 
   No existing test tolerance was changed.
 
