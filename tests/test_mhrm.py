@@ -35,6 +35,7 @@ from flexpyirt import (
     fit,
 )
 from flexpyirt._compile import prepare
+from flexpyirt._mhrm import _solve
 from flexpyirt.errors import SpecificationError
 
 REFERENCE = Path(__file__).parent / "reference"
@@ -678,3 +679,14 @@ def test_mhrm_bootstrap_study() -> None:
     assert lo > 0.95 and hi < 1.08
     lo, hi = summary["boot_se_over_oakes"]
     assert lo > 0.85 and hi < 1.25
+
+
+def test_solve_uses_the_pseudo_inverse_only_for_a_singular_matrix() -> None:
+    regular = np.array([[2.0, 0.5], [0.5, 1.0]])
+    vec = np.array([1.0, 2.0])
+    np.testing.assert_allclose(
+        _solve(jnp.asarray(regular), jnp.asarray(vec)), np.linalg.solve(regular, vec), rtol=1e-12
+    )
+    # A singular matrix gives the solution of least norm, not NaN.
+    solution = _solve(jnp.ones((2, 2)), jnp.asarray([2.0, 2.0]))
+    np.testing.assert_allclose(solution, [1.0, 1.0], rtol=1e-12)
