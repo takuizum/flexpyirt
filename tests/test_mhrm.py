@@ -38,7 +38,7 @@ from flexpyirt import (
 )
 from flexpyirt._compile import prepare
 from flexpyirt._mhrm import _solve
-from flexpyirt.errors import ConvergenceWarning, SpecificationError
+from flexpyirt.errors import ConvergenceWarning, FlexpyirtWarning, SpecificationError
 
 REFERENCE = Path(__file__).parent / "reference"
 # Short stages for the quick tests: they check the plumbing, not the accuracy.
@@ -110,6 +110,20 @@ def test_settings_are_validated() -> None:
         MHRM(target_acceptance=1.0)
     with pytest.raises(SpecificationError, match="tol"):
         MHRM(tol=0.0)
+
+
+def test_tol_without_stopping_warns() -> None:
+    """The unit of ``tol`` changed with the default rule (DESIGN §42.3)."""
+    with pytest.warns(FlexpyirtWarning, match="stopping='absolute'") as record:
+        method = MHRM(tol=1e-4)
+    assert (method.stopping, method.tol) == ("relative", 1e-4)
+    assert record[0].filename == __file__  # points at the caller
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert MHRM().stopping == "relative"
+        chosen = MHRM(stopping="relative", tol=0.1)
+        MHRM(stopping="absolute", tol=1e-4)
+        assert replace(chosen, loglik=None).tol == 0.1  # as bootstrap() does
 
 
 def test_unsupported_options_raise() -> None:
@@ -738,7 +752,9 @@ def test_the_relative_rule_stops_at_the_first_check_that_passes(
     calls: list[tuple[np.ndarray, float]] = []
     monkeypatch.setattr(_mhrm, "mean_newton_step", spy)
     data = _two_factor_data().iloc[:300]
-    method = MHRM(n_burn_in=60, n_sem_cycles=20, max_cycles=400, tol=0.2, loglik=None)
+    method = MHRM(
+        n_burn_in=60, n_sem_cycles=20, max_cycles=400, stopping="relative", tol=0.2, loglik=None
+    )
     res = fit(
         _confirmatory(list(data.columns)),
         data,

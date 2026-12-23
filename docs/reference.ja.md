@@ -3883,7 +3883,7 @@ print(res_squarem.n_iter, res_squarem.n_em_evaluations, res.n_iter)
 ### `MHRM`
 
 ```text
-MHRM(n_burn_in=150, n_sem_cycles=100, max_cycles=2000, stopping="relative", tol=None, gain=(0.1, 0.75),
+MHRM(n_burn_in=150, n_sem_cycles=100, max_cycles=2000, stopping=None, tol=None, gain=(0.1, 0.75),
      initial_gain=0.2, n_mh_steps=5, target_acceptance=None, n_se_cycles=1000,
      sampler="random_walk", loglik="quadrature", n_loglik_points=1000)
 ```
@@ -3908,7 +3908,7 @@ Metropolis–Hastings Robbins–Monro 推定（Cai, 2010）。`fit(spec, data, m
 | `n_sem_cycles` | 第 II 段のサイクル数（mirt `SEMCYCLES`）。平均して第 III 段の開始点にする |
 | `max_cycles` | 第 III 段の最大サイクル数（mirt `NCYCLES`）。達すると `ConvergenceWarning` |
 | `stopping` | 第 III 段の停止規則。`"relative"`（既定）は、それまでの $K$ サイクルの後半の平均の Newton ステップ $u_k=(\eta_{K,k}-\eta_{h,k})/(s_k\sum_{j=h+1}^K\gamma_j)$ を見る。$h=\lfloor K/2\rfloor$ で、$s_k=\sqrt{[\boldsymbol\Gamma_K^{-1}]_{kk}}$ は完全データの標準誤差。$u_k$ のパラメタについての二乗平均平方根が `tol` 未満で、$\lvert u_k\rvert$ の最大が `tol` の 3 倍未満なら収束とする。100 サイクル目から 50 サイクルごとに判定し、意味は受検者数によらない。`"absolute"` は mirt の規則で、パラメタの変化の絶対値の最大が 3 サイクル続けて `tol` 未満なら収束とする。変化はゲインとともに、また受検者数とともに小さくなるので、因子どうしの相関が高い場合などに、大きな標本では最大点から遠いところで収束と報告することがある |
-| `tol` | 規則の許容値。`"relative"` では標準誤差の単位（既定 0.25）、`"absolute"` ではパラメタの単位（既定 0.001、mirt の MH-RM の `TOL`） |
+| `tol` | 規則の許容値。`"relative"` では標準誤差の単位（既定 0.25）、`"absolute"` ではパラメタの単位（既定 0.001、mirt の MH-RM の `TOL`）。バージョン 0.5 までの `tol` は常に `"absolute"` の規則のものだったので、`stopping` なしで `tol` だけを指定すると `FlexpyirtWarning` を出す。規則を明示すれば出ない |
 | `gain` | 第 III 段のゲイン $(g_1/k)^{g_2}$ の $(g_1, g_2)$。$0.5<g_2\le1$（mirt `gain`） |
 | `initial_gain` | 第 I・II 段のゲイン $\gamma_0$ |
 | `n_mh_steps` | 受検者・サイクルあたりの Metropolis の歩数（mirt `MHDRAWS`） |

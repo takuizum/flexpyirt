@@ -152,6 +152,7 @@ def settings(name: str, iterations: int, short: bool) -> Any:
         return MHRM(
             sampler="mala" if name == "mala" else "random_walk",
             max_cycles=iterations,
+            stopping="relative",
             tol=1e-300,
             loglik=None,
             **stages,  # type: ignore[arg-type]
