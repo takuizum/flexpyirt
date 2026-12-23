@@ -4437,8 +4437,10 @@ data-independent shapes (§15.21).
    PRNG key (as `score(method="PV")`): the key is split into one key for $\boldsymbol\theta$
    (split again per group) and one for the $N\times J$ uniforms, so a draw is reproducible from
    `key`. **Responses.** With the category probabilities $P_{jk}(\boldsymbol\theta_i)$ of the
-   fitted kernels (`_core._item_log_probs`, jitted, with the grid replaced by the drawn points and
-   the bifactor / two-tier reduction switched off, as `FitResult._group_traces`), each response
+   fitted kernels (`_core._item_log_probs`, jitted; `compile_problem(nodes=)` puts the drawn points
+   in place of the grid and leaves out the bifactor / two-tier reduction, so no quadrature is
+   built and its limits on the number of factors do not apply: up to 9 factors, and fits with
+   `Quadrature.adaptive_qmc()`), each response
    is drawn by inversion of one uniform number,
    $$X_{ij}=\min\{k:\ u_{ij}\le F_{jk}(\boldsymbol\theta_i)\}=\#\{k<K_j-1:\ u_{ij}>F_{jk}\},\qquad
    F_{jk}=\textstyle\sum_{c\le k}P_{jc}$$
