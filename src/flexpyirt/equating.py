@@ -24,6 +24,7 @@ import pandas as pd
 from flexpyirt import _equating
 from flexpyirt._compile import LATENT_ITEM
 from flexpyirt._equating import Form, FormFamily, FormTestlet
+from flexpyirt._names import names_of
 from flexpyirt._precision import check_precision, full_precision
 from flexpyirt.errors import ConvergenceWarning, SpecificationError
 from flexpyirt.items import ItemKernel
@@ -129,7 +130,7 @@ def _resolve_items(res: FitResult, items: Iterable[str] | None, argument: str) -
         return names
     if isinstance(items, str):
         raise SpecificationError(f"{argument} must be a list of item names, not a str.")
-    chosen = [str(i) for i in items]
+    chosen = names_of(items, what=argument, noun="item")
     if not chosen:
         raise SpecificationError(f"{argument} must name at least one item.")
     duplicated = sorted({i for i in chosen if chosen.count(i) > 1})

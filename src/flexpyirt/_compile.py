@@ -28,7 +28,8 @@ from flexpyirt._core import (
     LatentBlock,
     PriorBlock,
 )
-from flexpyirt._names import encode_group_labels, group_label_array, require_str_names
+from flexpyirt._names import encode_labels, label_array, names_of, require_str_names
+from flexpyirt._values import as_cells, to_float_array, to_frame
 from flexpyirt.errors import FlexpyirtWarning, IdentificationError, SpecificationError
 from flexpyirt.items import (
     GPCM,
@@ -123,26 +124,25 @@ def coerce_responses(
 ) -> np.ndarray:
     """Return an ``(N, J)`` int array ordered like the model's items, missing coded ``-1``.
 
-    Accepts a pandas DataFrame, a polars DataFrame (via ``to_pandas``), or a 2-D array-like with
-    ``item_names``. Responses are integers ``0..K-1`` (``K = n_categories``); NaN is missing (MAR,
-    DESIGN.md §14.8).
+    Accepts a pandas DataFrame, a polars DataFrame, or a 2-D array-like with
+    ``item_names``. Responses are integers ``0..K-1`` (``K = n_categories``); NaN, None and NA
+    are missing (MAR, DESIGN.md §14.8), and numeric strings are read as numbers (§15.58).
 
     Raises
     ------
     SpecificationError
         Non-``str`` column labels or ``item_names``, missing or extra item columns, or
-        out-of-range / non-integer values.
+        non-numeric, out-of-range or non-integer values.
     """
     items = model.item_names
-    if hasattr(data, "to_pandas") and not isinstance(data, pd.DataFrame):
-        data = data.to_pandas()
+    data = to_frame(data)
     if isinstance(data, pd.DataFrame):
         columns = require_str_names(
             data.columns, what="Response data column labels", hint="df.rename(columns=str)"
         )
         frame = data
     else:
-        arr = np.asarray(data, dtype=float)
+        arr = as_cells(data)
         if arr.ndim != 2:
             raise SpecificationError(f"Response data must be 2-D, got shape {arr.shape}.")
         if item_names is None:
@@ -172,7 +172,9 @@ def coerce_responses(
             f"Columns in the data but not in the model: {extra}. Drop them before fitting."
         )
 
-    values = frame[list(items)].to_numpy(dtype=float)
+    values = to_float_array(
+        frame[list(items)], what="Response data", columns=[f"Item {name!r}" for name in items]
+    )
     if values.shape[0] == 0:
         raise SpecificationError("Response data has no rows.")
     out = np.full(values.shape, -1, dtype=np.int32)
@@ -185,7 +187,7 @@ def coerce_responses(
             bad = sorted(set(col[obs][~ok].tolist()))[:5]
             raise SpecificationError(
                 f"Item {name!r} ({item_model.name}) must have values 0..{k - 1} or NaN; "
-                f"found {bad}."
+                f"found {bad}, first in row {np.flatnonzero(obs)[~ok][0]} (counting from 0)."
             )
         out[obs, j] = col[obs].astype(np.int32)
     return out
@@ -209,11 +211,11 @@ def coerce_groups(
         return np.zeros(n, dtype=np.int32), names
     if group is None:
         raise SpecificationError(f"The model has groups {list(names)}; pass group= labels.")
-    labels = group_label_array(group)
+    labels = label_array(group)
     if labels.shape != (n,):
         raise SpecificationError(f"group= must have one label per row ({n}), got {labels.shape}.")
     # Map the distinct labels once, then broadcast (DESIGN.md §28.4).
-    label_codes, distinct, _ = encode_group_labels(labels, what="group=")
+    label_codes, distinct, _ = encode_labels(labels, what="group=", noun="group")
     present = set(distinct)
     unknown = sorted(present - set(names))
     if unknown:
@@ -236,12 +238,7 @@ def coerce_weights(weights: Any, n: int) -> np.ndarray | None:
     """
     if weights is None:
         return None
-    if hasattr(weights, "to_numpy"):
-        weights = weights.to_numpy()
-    try:
-        w = np.asarray(weights, dtype=float)
-    except (TypeError, ValueError) as exc:
-        raise SpecificationError("weights= must be numeric (one weight per row).") from exc
+    w = to_float_array(weights, what="weights=")
     if w.ndim != 1 or w.shape[0] != n:
         raise SpecificationError(f"weights= must have one weight per row ({n}), got {w.shape}.")
     if not np.isfinite(w).all():
@@ -277,27 +274,23 @@ def coerce_covariates(covariates: Any, model: Model, n: int) -> np.ndarray | Non
         raise SpecificationError(
             f"The model regresses the latent trait on {list(names)}; pass covariates=."
         )
+    covariates = to_frame(covariates)
     if isinstance(covariates, (pd.DataFrame, Mapping)):
-        missing = [c for c in names if c not in covariates]
+        # Only the model's covariates matter; other columns may have any labels.
+        used = [c for c in covariates if str(c) in names]
+        found = names_of(used, what="covariates= columns", noun="covariate")
+        missing = [c for c in names if c not in found]
         if missing:
             raise SpecificationError(f"covariates= is missing the columns {missing}.")
-        columns = [
-            np.asarray(
-                covariates[c].to_numpy() if hasattr(covariates[c], "to_numpy") else covariates[c]
-            )
-            for c in names
-        ]
-        try:
-            x = np.column_stack([np.asarray(col, dtype=float) for col in columns])
-        except (TypeError, ValueError) as exc:
-            raise SpecificationError(
-                "covariates= must be numeric; code categorical covariates as dummy columns."
-            ) from exc
+        if len(set(found)) != len(found):
+            raise SpecificationError("covariates= has duplicated column names.")
+        label_of = dict(zip(found, used, strict=True))
+        columns = [to_float_array(covariates[label_of[c]], what=f"Covariate {c!r}") for c in names]
+        if len({column.shape for column in columns}) > 1:
+            raise SpecificationError("covariates= has columns of different lengths.")
+        x = np.column_stack(columns)
     else:
-        try:
-            x = np.asarray(covariates, dtype=float)
-        except (TypeError, ValueError) as exc:
-            raise SpecificationError("covariates= must be numeric.") from exc
+        x = to_float_array(covariates, what="covariates=")
         if x.ndim == 1 and len(names) == 1:
             x = x[:, None]
     if x.shape != (n, len(names)):
@@ -395,11 +388,14 @@ def coerce_clusters(cluster: Any, n: int) -> tuple[np.ndarray, int] | None:
     """Return integer cluster codes (``(N,)``, ``0..G-1``) and ``G``, or ``None`` (§17.6).
 
     Labels can be any hashable values (array-like with one label per row, like ``group=``).
+    Labels that may or may not be one cluster (``1`` and ``"1"``, ``1`` and ``1.0``) raise
+    (DESIGN.md §15.58).
 
     Raises
     ------
     SpecificationError
-        Wrong length or shape, or a missing label (NaN / None).
+        Wrong length or shape, a missing label (NaN / None), or labels of mixed types that
+        collide.
     """
     if cluster is None:
         return None
@@ -407,14 +403,11 @@ def coerce_clusters(cluster: Any, n: int) -> tuple[np.ndarray, int] | None:
         raise SpecificationError(
             "cluster= must be an array-like with one label per row, not a column name."
         )
-    values = cluster.to_numpy() if hasattr(cluster, "to_numpy") else cluster
-    labels = np.asarray(values, dtype=object) if not isinstance(values, np.ndarray) else values
+    labels = label_array(cluster)
     if labels.shape != (n,):
         raise SpecificationError(f"cluster= must have one label per row ({n}), got {labels.shape}.")
-    codes, uniques = pd.factorize(pd.Series(labels, dtype=object), sort=False)
-    if np.any(codes < 0):
-        raise SpecificationError("cluster= has missing labels (NaN or None).")
-    return codes.astype(np.int32), len(uniques)
+    codes, names, _ = encode_labels(labels, what="cluster=", noun="cluster", reject_equal=True)
+    return codes.astype(np.int32), len(names)
 
 
 def _pack_rows(keyed: np.ndarray) -> np.ndarray:

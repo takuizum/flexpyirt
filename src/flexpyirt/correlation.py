@@ -20,8 +20,10 @@ import pandas as pd
 from flexpyctt.correlation import PolychoricResult
 from scipy.special import ndtri
 
+from flexpyirt._names import names_of
 from flexpyirt._polychoric import fit_pairs
 from flexpyirt._precision import check_precision, full_precision
+from flexpyirt._values import to_float_array
 from flexpyirt.errors import (
     ConvergenceWarning,
     HeywoodWarning,
@@ -79,21 +81,12 @@ def smooth_correlation(correlation: np.ndarray) -> tuple[np.ndarray, bool]:
 def _coerce_ordinal(data: pd.DataFrame | np.ndarray) -> tuple[list[str], np.ndarray]:
     """Return item names and a float ``(N, J)`` array (NaN = missing) of ordinal responses."""
     if isinstance(data, pd.DataFrame):
-        names = [str(c) for c in data.columns]
-        try:
-            values = data.to_numpy(dtype=np.float64, na_value=np.nan)
-        except (TypeError, ValueError) as exc:
-            raise SpecificationError(
-                "polychoric() needs numeric responses (ordered category codes); "
-                f"could not convert data to float: {exc}"
-            ) from exc
+        names = names_of(data.columns, what="Response data columns", noun="item")
+        values = to_float_array(
+            data, what="Response data", columns=[f"Item {name!r}" for name in names]
+        )
     else:
-        try:
-            values = np.asarray(data, dtype=np.float64)
-        except (TypeError, ValueError) as exc:
-            raise SpecificationError(
-                f"polychoric() needs numeric responses; could not convert data to float: {exc}"
-            ) from exc
+        values = to_float_array(data, what="Response data")
         if values.ndim != 2:
             raise SpecificationError(
                 f"data must be two-dimensional (respondents x items), got shape {values.shape}."

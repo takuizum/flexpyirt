@@ -35,7 +35,7 @@ from flexpyirt._compile import (
     item_side,
 )
 from flexpyirt._copula import cell_probabilities
-from flexpyirt._names import group_names_of
+from flexpyirt._names import names_of
 from flexpyirt._precision import check_precision, full_precision
 from flexpyirt.errors import SpecificationError
 from flexpyirt.latent import (
@@ -129,7 +129,8 @@ def _dependence_values(spec: Model, dependence: Mapping[str, float] | None) -> d
             f"dependence must be a mapping of testlet names to values, got "
             f"{type(dependence).__name__}."
         )
-    given = {str(k): v for k, v in dependence.items()}
+    given_names = names_of(dependence, what="dependence", noun="testlet")
+    given = dict(zip(given_names, dependence.values(), strict=True))
     if set(given) != set(names):
         raise SpecificationError(
             f"dependence must name every testlet exactly; got {sorted(given)} for testlets "
@@ -420,7 +421,7 @@ def _group_sizes(model: Model, n_obs: Any) -> list[int]:
             raise SpecificationError(
                 "n_obs may be a mapping of group sizes only for a multiple-group model."
             )
-        sizes = dict(zip(group_names_of(n_obs, what="n_obs"), n_obs.values(), strict=True))
+        sizes = dict(zip(names_of(n_obs, what="n_obs", noun="group"), n_obs.values(), strict=True))
         unknown = sorted(g for g in sizes if g not in groups)
         if unknown:
             raise SpecificationError(f"n_obs names groups not in the model: {unknown}.")
