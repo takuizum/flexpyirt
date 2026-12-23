@@ -278,6 +278,17 @@ $$Q_j(\xi_j)=\sum_g\sum_q\sum_k \bar r_{gjkq}\log P_{jk}(\theta_q;\xi_j^{(g)})\;
   grid cuts it off; the variance of the distribution on the grid is $V_w(\hat\sigma^2)$. For groups
   with a large mean or variance (e.g. M2 focal groups) the cut-off also affects the mean, so the
   grid width matters.
+  **Decision (2026-12-23): groups that share a latent parameter are solved as one block.** When the
+  table gives the same row of several groups one `free_id`, $Q^{\text{lat}}=\sum_g Q_g^{\text{lat}}$
+  no longer separates by group. For the set $S$ of groups with a shared parameter, one Newton
+  maximizes $\sum_{g\in S}Q_g^{\text{lat}}$ over all their distinct free parameters
+  (`_m_step_shared_latent`; also for Davidian curves and normal mixtures). The other groups are
+  `vmap`ed as before, and nothing changes without sharing. A latent regression keeps the path of
+  §34.11. Before, each group was solved on its own and the last one overwrote the shared value, so
+  the log-likelihood fell and the estimates were wrong. Such tables are not rejected, because an
+  equality constraint is what `free_id` is for (§5.1), and the information matrices and MH-RM
+  differentiate with respect to $\eta$, so they handled sharing correctly. Checked against direct
+  maximization of a grid log-likelihood written in NumPy (`tests/test_shared_latent.py`).
 - **Empirical Histogram (EH)** (`EmpiricalHistogram(*, min_weight=1e-10)`; Woods, 2007; §15.34–§15.38):
   Each group's latent distribution is represented by discrete weights $w_{g1},\dots,w_{gQ}$ on the
   fixed quadrature grid $\theta_1<\dots<\theta_Q$ (default 61 equispaced points on $[-6,6]$),

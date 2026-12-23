@@ -1285,6 +1285,25 @@ def _validate_value_column(
                 )
 
 
+def _with_shared_groups(latent: LatentBlock) -> LatentBlock:
+    """Record the groups that share a free latent parameter, for the joint M-step (DESIGN §4.4)."""
+    index = np.asarray(latent.free_index)
+    ids, n_rows = np.unique(index[index >= 0], return_counts=True)
+    if latent.n_covariates > 0 or not np.any(n_rows > 1):
+        return latent  # a latent regression solves every group jointly already
+    groups = np.flatnonzero(np.isin(index, ids[n_rows > 1]).any(axis=1))
+    sub = index[groups]
+    slots, first = np.unique(sub, return_index=True)
+    slots, first = slots[slots >= 0], first[slots >= 0]
+    return replace(
+        latent,
+        shared_groups=jnp.asarray(groups, dtype=jnp.int32),
+        shared_slots=jnp.asarray(slots, dtype=jnp.int32),
+        shared_lower=latent.lower[groups].ravel()[first],
+        shared_upper=latent.upper[groups].ravel()[first],
+    )
+
+
 def _validate_shared_free_ids(t: pd.DataFrame) -> None:
     """Verify rows sharing a ``free_id`` agree in prior and ``(lower, upper)`` (DESIGN §16.1).
 
@@ -2567,6 +2586,7 @@ def compile_problem(
             n_covariates=len(model.latent_regression),
             **regression,
         )
+    latent = _with_shared_groups(latent)
     priors_block = PriorBlock(
         kind=jnp.asarray(prior_kind, dtype=jnp.int32),
         param1=jnp.asarray(prior_p1, dtype=float),

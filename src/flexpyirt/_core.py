@@ -143,6 +143,14 @@ class LatentBlock:
         solves jointly (§34.11); ``None`` without a latent regression.
     regression_lower, regression_upper : (S,) float or None
         Bounds of those slots.
+    shared_groups : (K,) int32 or None
+        Groups with a free latent parameter whose ``free_id`` another group also has; ``None``
+        when no latent parameter is shared (and with a latent regression). The latent M-step
+        solves these groups jointly (DESIGN.md §4.4).
+    shared_slots : (S,) int32 or None
+        Distinct positions in ``eta`` of all free latent parameters of ``shared_groups``.
+    shared_lower, shared_upper : (S,) float or None
+        Bounds of those slots.
     """
 
     fixed_values: Array
@@ -160,6 +168,10 @@ class LatentBlock:
     regression_slots: Array | None = None
     regression_lower: Array | None = None
     regression_upper: Array | None = None
+    shared_groups: Array | None = None
+    shared_slots: Array | None = None
+    shared_lower: Array | None = None
+    shared_upper: Array | None = None
 
 
 @jax.tree_util.register_dataclass
@@ -2268,7 +2280,8 @@ def m_step(
     Each item is one Newton block over its local vector, which holds the parameters of all
     groups with across-group equalities merged into shared slots. Item-parameter priors are added
     directly to each item's local objective so the item-wise decomposition is preserved and every
-    shared parameter's prior is counted once.
+    shared parameter's prior is counted once. Groups that share a latent parameter are one Newton
+    block (:func:`_m_step_shared_latent`).
     """
     new_eta = _m_step_items(prob, eta, counts, n_steps, unconstrained, mixture)
     red = prob.reduction
@@ -2298,6 +2311,10 @@ def m_step(
         )
         return _scatter(new_eta, lat_reduced, lat_block.free_index)
     deg = _latent_kind(lat_block)
+    lat_index = lat_block.free_index
+    if lat_block.shared_groups is not None:
+        new_eta = _m_step_shared_latent(prob, new_eta, counts, n_steps, unconstrained)
+        lat_index = lat_index.at[lat_block.shared_groups].set(-1)  # already solved
 
     def solve_group(n: Array, x: Array, free: Array, lo: Array, hi: Array) -> Array:
         return newton_ascent(
@@ -2310,10 +2327,43 @@ def m_step(
             unconstrained=unconstrained,
         )
 
-    lat_new = jax.vmap(solve_group)(
-        counts.n, lat, lat_block.free_index >= 0, lat_block.lower, lat_block.upper
+    lat_new = jax.vmap(solve_group)(counts.n, lat, lat_index >= 0, lat_block.lower, lat_block.upper)
+    return _scatter(new_eta, lat_new, lat_index)
+
+
+def _m_step_shared_latent(
+    prob: CompiledProblem, eta: Array, counts: ExpectedCounts, n_steps: int, unconstrained: bool
+) -> Array:
+    r"""Latent M-step of the groups that share latent parameters: one joint Newton (§4.4).
+
+    Maximizes :math:`\sum_{g\in S}Q_g^{\mathrm{lat}}(\eta)` over the distinct free latent
+    parameters of the groups :math:`S` (``shared_groups``). Solving each group on its own would
+    give one ``free_id`` several values, none of which maximizes the sum.
+    """
+    lat_block = prob.latent
+    groups, slots = lat_block.shared_groups, lat_block.shared_slots
+    assert groups is not None and slots is not None
+    assert lat_block.shared_lower is not None and lat_block.shared_upper is not None
+    fixed, index, n = lat_block.fixed_values[groups], lat_block.free_index[groups], counts.n[groups]
+    kind = _latent_kind(lat_block)
+
+    def objective(values: Array) -> Array:
+        params = _expand(eta.at[slots].set(values), fixed, index)
+        q_lat = jax.vmap(lambda n_g, p: _latent_q(prob.nodes, prob.node_log_base, n_g, p, kind))(
+            n, params
+        )
+        return jnp.sum(q_lat)
+
+    new_values = newton_ascent(
+        objective,
+        eta[slots],
+        jnp.ones(slots.shape, dtype=bool),
+        lat_block.shared_lower,
+        lat_block.shared_upper,
+        n_steps,
+        unconstrained=unconstrained,
     )
-    return _scatter(new_eta, lat_new, lat_block.free_index)
+    return eta.at[slots].set(new_values)
 
 
 def _m_step_regression(

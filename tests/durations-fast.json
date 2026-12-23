@@ -120,6 +120,7 @@
   "test_scaffold": 0.3,
   "test_screening": 35.5,
   "test_shards": 0.3,
+  "test_shared_latent": 45.0,
   "test_somala": 25.0,
   "test_sparse_grid": 0.6,
   "test_trace_em": 20.0,
