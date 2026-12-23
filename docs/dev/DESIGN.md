@@ -9791,11 +9791,16 @@ existing quadrature grid.
 
      The start is better with every confirmatory pattern, the simple structure included, so it
      replaces the sum scores. After a few hundred epochs the starts agree: it saves the first
-     epochs, not the later ones (on 30 factors the gain is still there after 500 epochs, 1.26
-     against 1.56, where the run ended), and with the default `n_average` of 500 a small model stops at the
+     epochs, not the later ones, and with the default `n_average` of 500 a small model stops at the
      same epoch. The linear model is an approximation: its error does not shrink with $N$, so in
      standard errors it is larger with 30,000 persons. The draws themselves took 2–3 s for
      2,000 persons (on a busy machine; the 25 steps on all persons take longer).
+
+     On 30 factors the reference of this table had itself not converged. Against the maximum of the
+     marginal likelihood (item 7, *The limit on 30 factors*) the two rows are 11.3 / 6.8 / 4.6 and
+     5.7 / 4.5 / 3.2 after 50 / 100 / 200 epochs, and 2.7 and 2.1 after 500. The relative rule stops
+     at 1,150 epochs instead of 1,200, so the start hardly shortens the fit, but the estimate
+     reported there is closer (RMS 1.1 against 1.6, largest error 9 against 22).
 
      *The start of 2026-12-15.* $\boldsymbol\theta_i$ was the standardised mean of the
      standardised items of each factor, with the sign of an item from the first eigenvector of the
@@ -9864,8 +9869,7 @@ existing quadrature grid.
      epochs after the burn-in, and the error of the reported estimate in units of $s_k$ (RMS /
      largest). The reference is BA-EM for two confirmatory factors, the mean of the last 1,000
      epochs of a longer run for the exploratory and eight-factor models, and
-     for 30,000 persons the mean of the last 500 epochs of two independent runs of 2,000 epochs
-     from the library's starting values ($n$ = 250 and 1000; they differ by 0.48 RMS).
+     for 30,000 persons the maximum of the marginal likelihood found without SOMALA (below).
 
      | Data | `"absolute"`, 0.05 | `"relative"`, 0.5 |
      |---|---|---|
@@ -9878,15 +9882,36 @@ existing quadrature grid.
      | 2 exploratory factors, $N=1000$ (library's start) | 650: 0.19 / 0.4 | 500: 0.25 / 0.7 |
      | 8 factors, 48 2PL items, $N=500$ | never in 2,000 | 500: 0.21 / 0.8 |
      | the same, $N=2000$ | 1,350: 0.13 / 0.4 | 500: 0.16 / 0.4 |
-     | 30 factors, authors' IPIP-NEO-300, $N=30{,}000$, library's start, $n=250$ | 1,050: 1.49 / 12.6 | 1,500: 0.57 / 5.0 |
-     | the same, $n=1000$ | 1,050: 1.45 / 11.8 | 1,500: 0.61 / 3.9 |
-     | the same, sum-score start, $n=1000$ (a run of 1,000 epochs) | 1,000: 0.70 / 8.3 | not yet at 1,000 (drift 0.53, error 0.70 / 8.3) |
-     | the same, another run (1,200 epochs) | – | 1,200: 0.52 / 5.4 |
+     | 30 factors, authors' IPIP-NEO-300, $N=30{,}000$, library's start, $n=250$ | 1,050: 2.66 / 29.6 | 1,500: 1.73 / 22.0 |
+     | the same, $n=1000$ | 1,050: 2.60 / 28.7 | 1,500: 1.75 / 20.8 |
+     | the same, sum-score start, $n=1000$ (a run of 1,000 epochs) | 1,000: 1.84 / 25.2 | not yet at 1,000 (drift 0.53, error 1.84 / 25.2) |
+     | the same, another run (1,200 epochs) | – | 1,200: 1.59 / 22.3 |
+     | the same, linear-model start (item 5), $n=1000$ | – | 1,150: 1.14 / 9.2 |
 
-     On 30 factors the drift follows the error whatever the start and the batch size (drift 0.5:
-     error 0.5–0.7 RMS), while the absolute rule stops at about the same epoch with an error of 0.7 or
-     1.5 depending on the start. The largest errors are single parameters that are still moving,
-     and the RMS does not bound them.
+     On 30 factors a drift of 0.5 leaves an error of 1.1–1.8 RMS, while the absolute rule stops
+     with 1.8–2.7. The largest errors are single parameters that are still moving, and the RMS
+     does not bound them. In units of the marginal standard errors, which are larger than $s_k$
+     (1.5 times in the median), the estimate reported by the relative rule is off by 0.65 RMS from
+     the linear-model start, 0.81 from the sum scores and 0.89–0.90 from the library's start, with
+     largest errors of 3.4 and of 7.5–8.2.
+     *The limit on 30 factors (2026-12-22; `validation/simulation/somala_starts/newton.py`).* The
+     errors above were first measured against the mean of the last 500 epochs of the two runs of
+     2,000 epochs from the library's start. Against it the linear-model start seemed to be worse
+     (0.72 / 14.9 at 1,150 epochs, against 0.52 / 5.4 at 1,200), because of one correlation, that
+     of factors 9 and 20 (`F09` and `F20` in `../somala_stopping/record.py`): 0.873 against 0.858.
+     The runs from the other starts were still rising
+     there after 2,000 epochs (0.8583 and 0.8598), the new one was level at 0.872–0.873. The
+     maximum was therefore computed without SOMALA: independent draws of the traits (an
+     independence sampler at the Laplace approximation, 200 per person), the marginal score by
+     Fisher's identity, and steps scaled by the outer products of the persons' scores (Berndt et
+     al., 1974), four full steps and three half steps, from that reference and from the new
+     estimate, with other random numbers. The correlation goes to 0.8747 and 0.8750 (standard
+     error 0.003). Over all parameters the two results differ by 0.17 standard errors, or
+     0.30 $s_k$, RMS; their mean is the reference. The old reference is 1.27 / 16.9 $s_k$ from
+     it: after 2,000 epochs from the library's start the correlations closest to $\pm1$ have not
+     arrived. What remains open: the relative rule does not see this, because it averages
+     the drift over all 1,035 parameters. For a model with strongly correlated factors a smaller `tol`
+     or a longer fit is needed when a single correlation matters.
      *Rejected.* The same window differences relative to $s_k$, as the largest value below 0.5 or
      as the RMS below 0.2, ten times in a row: on 30 factors the noise of a 50-epoch window is
      0.2 $s_k$ RMS and its largest value about 0.9, so neither is met in 2,000 epochs, and a
@@ -9990,7 +10015,9 @@ existing quadrature grid.
       values the likelihood still rises with i204. (c) BA-EM on the ten items of A5 alone, one
       factor, gives 6.44 (SE 0.20) and 8.54 (0.41), the same with 61 and 121 nodes; the other
       eight loadings are 0.61–1.52. With a second facet as a correlated factor (two facets
-      tried, correlations $-0.08$ and 0.55), i204 is at 8.6 and 9.2. So the two items nearly determine the factor (90% of the
+      tried, correlations $-0.08$ and 0.55), i204 is at 8.6 and 9.2. (d) The maximum of the marginal
+      likelihood of the 30 factors (item 7) has 6.4 (standard error 0.15) and 7.8 (0.24): the
+      climb was not finished in our runs either. So the two items nearly determine the factor (90% of the
       persons answer them alike), the likelihood is flat there, and a run of a fixed number of
       epochs that writes the last iterate (item 14) can stop short. Nothing is changed here. **Not
       checked:** what the authors' program does on these data. Their fitted values other than the
