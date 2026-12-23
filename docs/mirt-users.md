@@ -96,7 +96,7 @@ Three things to know before you start:
 | `SE.type = "sandwich"` / `"crossprod"` | `se="sandwich"` / `se="crossprod"`; also `se="hessian"` |
 | `SE = FALSE` (mirt's default) | `se=None` |
 | `verbose = TRUE` | `progress=True` (the default) |
-| `method = "MHRM"` (`SE.type = "MHRM"`) | `method=MHRM()` with `key=jax.random.key(0)` (`se="louis"`); multidimensional models only |
+| `method = "MHRM"` (`SE.type = "MHRM"`) | `method=MHRM()` with `key=jax.random.key(0)` (`se="louis"`); multidimensional models only; mirt's stopping rule is `MHRM(stopping="absolute")` |
 | `method = "QMCEM"` | `quadrature=Quadrature.qmc()` (fixed nodes, so the results agree up to quasi-Monte Carlo error) or `Quadrature.adaptive_qmc()` |
 
 ## Results

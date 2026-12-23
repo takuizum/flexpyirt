@@ -37,10 +37,10 @@ def estimates(raw: np.ndarray, mhrm: bool) -> tuple[np.ndarray, np.ndarray]:
 
 
 def default_stop(run: dict[str, np.ndarray], mhrm: bool) -> tuple[int, np.ndarray] | None:
-    """Return the iteration of the default stopping rule and the estimate there."""
+    """Return where the default rules of 2026-12-22 stop (mirt's for MH-RM), and the estimate."""
     raw = run["iterates"]
     if mhrm:
-        small = run["change"] < MHRM().tol
+        small = run["change"] < MHRM(stopping="absolute").tol
         for k in range(STAGES + IN_A_ROW, small.size + 1):
             if small[k - IN_A_ROW : k].all():
                 return k, raw[k - 1]

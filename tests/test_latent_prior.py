@@ -375,7 +375,7 @@ def test_result_reports_map_and_round_trips() -> None:
     assert back._model == res._model
     assert list(back.parameters["prior"]) == list(res.parameters["prior"])
     old = json.loads(fit(_model(), df, group=group, se=None).to_json())
-    old["schema_version"] = 20
+    old["schema_version"] = 21
     del old["model"]["latent_priors"]
     assert FitResult.from_json(json.dumps(old))._model == _model()
 

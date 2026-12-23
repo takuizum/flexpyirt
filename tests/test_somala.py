@@ -12,6 +12,7 @@ import itertools
 import json
 import warnings
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import jax
@@ -45,6 +46,8 @@ from tests.test_mhrm import (
     _reference_data,
     _static,
     _two_factor_data,
+    _two_group_data,
+    _two_group_model,
     _v74,
     _v74_model,
 )
@@ -454,10 +457,6 @@ def test_same_key_same_fit_and_round_trip() -> None:
     assert payload["method"]["step_size"] is None
     assert payload["method"]["stopping"] == "relative"
     assert a.score(data.iloc[:5]).shape == (5, 4)
-    with pytest.raises(SpecificationError, match="SOMALA"):
-        a.profile_ci(data, params=["i0.a1"])
-    with pytest.raises(SpecificationError, match="SOMALA"):
-        a.bootstrap(data, n_replicates=2, key=jax.random.key(0))
     # A fixed step size is used as given.
     fixed = fit(model, data, method=replace(QUICK, step_size=0.2), key=jax.random.key(7), se=None)
     assert (fixed.history["step_size"] == 0.2).all()
@@ -469,7 +468,13 @@ def test_mhrm_sampler_round_trip_and_older_files() -> None:
     data = _two_factor_data().iloc[:300]
     model = _confirmatory(list(data.columns))
     method = MHRM(
-        n_burn_in=20, n_sem_cycles=10, max_cycles=40, n_se_cycles=10, tol=0.5, sampler="mala"
+        n_burn_in=20,
+        n_sem_cycles=10,
+        max_cycles=40,
+        n_se_cycles=10,
+        stopping="absolute",
+        tol=0.5,
+        sampler="mala",
     )
     res = fit(model, data, method=method, key=jax.random.key(7))
     payload = json.loads(res.to_json())
@@ -478,8 +483,8 @@ def test_mhrm_sampler_round_trip_and_older_files() -> None:
     assert res.history["acceptance"].iloc[-1] > 0.4
     # A file of schema 18 or older has no sampler or loglik keys (random walk, quadrature).
     payload["schema_version"] = 18
-    del payload["model"]["latent_priors"]  # added in version 21
-    for key in ("sampler", "loglik", "n_loglik_points"):
+    del payload["model"]["latent_priors"]  # added in version 22
+    for key in ("sampler", "loglik", "n_loglik_points", "stopping"):
         del payload["method"][key]
     old = FitResult.from_json(json.dumps(payload))
     assert old._method == replace(method, sampler="random_walk", target_acceptance=0.574)
@@ -1074,3 +1079,137 @@ def test_fit_with_importance_loglik() -> None:
     mh = fit(model, data, method=MHRM(loglik="importance"), key=jax.random.key(0), se=None)
     ref = fit(model, data, method=MHRM(), key=jax.random.key(0), se=None)
     assert mh.loglik == pytest.approx(ref.loglik, abs=1.5)
+
+
+# ---- V97g: bootstrap and profile intervals of SOMALA fits (DESIGN.md §46.15) ------------------
+
+
+def _refit(res: FitResult, data: np.ndarray, key: Any) -> FitResult:
+    """The fit of one replicate: from the estimates, with the settings of ``res``."""
+    table = res.parameters.assign(value=res.parameters["estimate"])
+    prep = prepare(
+        res._model,
+        data,
+        group=None,
+        item_names=list(res._model.item_names),
+        table=table.drop(columns=["estimate", "se"]),
+    )
+    assert isinstance(res._method, SOMALA)
+    return _somala.fit_somala(
+        res._model,
+        prep,
+        method=res._method,
+        quadrature=res._quadrature,
+        se=None,
+        eta0=res._eta,
+        key=key,
+        data_start=False,
+    )
+
+
+@pytest.mark.slow
+def test_bootstrap_refits_by_somala() -> None:
+    """A replicate is fit_somala on its rows with its key, from the estimates; keys reproduce."""
+    data = _two_factor_data().iloc[:300]
+    model = _confirmatory(list(data.columns))
+    res = fit(model, data, method=replace(QUICK, batch_size=100), key=jax.random.key(7), se=None)
+    key = jax.random.key(12)
+    boot = res.bootstrap(data, n_replicates=2, key=key, kind="nonparametric")
+    assert boot.n_converged == 2
+    again = res.bootstrap(data, n_replicates=2, key=key, kind="nonparametric")
+    pd.testing.assert_frame_equal(boot.replicates, again.replicates)
+    k_draw, k_fit = jax.random.split(jax.random.split(key, 2)[1])
+    rows = np.asarray(jax.random.randint(k_draw, (300,), 0, 300))
+    direct = _refit(res, data.iloc[rows].to_numpy(float), k_fit)
+    np.testing.assert_allclose(boot.replicates.iloc[1], direct._eta, atol=1e-12)
+    # With a statistic the replicates carry the log-likelihood the fit has; the estimates are
+    # the same without it.
+    with_statistic = res.bootstrap(
+        data, n_replicates=2, key=key, kind="nonparametric", statistic=lambda f, x: f.loglik
+    )
+    pd.testing.assert_frame_equal(boot.replicates, with_statistic.replicates)
+    assert with_statistic.statistics is not None
+    assert with_statistic.statistics[1] == pytest.approx(direct.loglik, abs=1e-9)
+    parametric = res.bootstrap(data, n_replicates=2, key=key)
+    assert parametric.n_converged == 2
+    with pytest.raises(SpecificationError, match="SOMALA fit does not support clusters"):
+        res.bootstrap(
+            data, n_replicates=2, key=key, kind="nonparametric", cluster=np.arange(300) // 10
+        )
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("name", ["SOMALA", "MHRM"])
+def test_bootstrap_of_a_multiple_group_fit_resamples_within_groups(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each group keeps its size, its respondents and its missing cells."""
+    full, labels = _two_group_data()
+    keep = np.random.default_rng(3).permutation(np.r_[0:300, 1200:1400])  # groups interleaved
+    data, labels = full.iloc[keep].reset_index(drop=True).astype(float), labels[keep]
+    data.iloc[0, 0] = np.nan
+    method = (
+        QUICK
+        if name == "SOMALA"
+        else MHRM(n_burn_in=5, n_sem_cycles=5, max_cycles=20, stopping="absolute", tol=10.0)
+    )
+    model = _two_group_model(list(data.columns))
+    res = fit(model, data, group=labels, method=method, key=jax.random.key(1), se=None)
+    seen = []
+
+    def spy(spec: Model, y: np.ndarray, **kwargs: Any) -> Any:
+        seen.append((np.array(y), np.asarray(kwargs["group"])))
+        return prepare(spec, y, **kwargs)
+
+    monkeypatch.setattr("flexpyirt.bootstrap.prepare", spy)
+    key = jax.random.key(2)
+    for kind in ("nonparametric", "parametric"):
+        boot = res.bootstrap(data, group=labels, n_replicates=2, key=key, kind=kind)
+        assert boot.n_converged == 2
+        assert np.isfinite(boot.replicates.to_numpy()).all()
+    assert len(seen) == 4
+    y = data.to_numpy()
+    for _, group_b in seen:
+        np.testing.assert_array_equal(group_b, labels)
+    for y_b, _ in seen[:2]:
+        for g in ("ref", "foc"):
+            own = {row.tobytes() for row in y[labels == g]}
+            assert {row.tobytes() for row in y_b[labels == g]} <= own
+    for y_b, _ in seen[2:]:
+        np.testing.assert_array_equal(np.isnan(y_b), np.isnan(y))
+    with pytest.raises(SpecificationError, match="group"):
+        res.bootstrap(data, n_replicates=2, key=key)
+
+
+@pytest.mark.slow
+def test_profile_ci_of_somala_fit_is_the_baem_profile() -> None:
+    """Profiled by BA-EM on the result's quadrature: the BA-EM fit's interval."""
+    data = _two_factor_data().iloc[:1000]
+    model = _confirmatory(list(data.columns))
+    res = fit(model, data, method=SOMALA(), key=jax.random.key(1), se=None)
+    em = fit(model, data, quadrature=res._quadrature, method=BAEM(tol=1e-9), se=None)
+    params = ["i0.a1", "i7.d", "latent.cor_12"]
+    columns = ["estimate", "lower", "upper"]
+    got = res.profile_ci(data, params=params)
+    expected = em.profile_ci(data, params=params)
+    np.testing.assert_allclose(got[columns], expected[columns], atol=1e-6)
+
+
+def test_somala_bootstrap_study() -> None:
+    """The committed study (validation/simulation/somala_bootstrap.py, B = 200)."""
+    path = Path(__file__).parents[1] / "validation" / "simulation" / "somala_bootstrap.json"
+    out = json.loads(path.read_text(encoding="utf-8"))
+    assert out["n_boot"] == 200
+    for name in ("full", "batch"):
+        assert out[name]["n_converged"] >= 0.95 * out["n_boot"]
+        summary = out[name]["summary"]
+        assert summary["replicate_diff_over_se_max"] < 0.3
+        lo, hi = summary["boot_se_ratio_em"]
+        assert lo > 0.95 and hi < 1.08
+        lo, hi = summary["slope_on_em"]
+        assert lo > 0.95 and hi < 1.05
+    eight = out["eight_factors"]
+    assert eight["n_converged"] == eight["n_boot"] == 16
+    for kind in ("a", "d", "cor"):
+        assert eight["summary"][kind]["slope"] > 0.9
+        assert 0.95 < eight["summary"][kind]["se_ratio"] < 1.05

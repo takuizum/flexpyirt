@@ -89,7 +89,7 @@ __all__ = [
 ]
 
 FORMAT_TAG = "flexpyirt.FitResult"
-SCHEMA_VERSION = 21
+SCHEMA_VERSION = 22
 """Schema version written by :func:`dump_fit_result`.
 
 2 adds the confirmatory factor structure, 3 across-item equalities, 4 renames the item-model
@@ -130,12 +130,13 @@ and ``n_loglik_points`` (older files read as ``"quadrature"`` and 1000) and the 
 ``max_epochs``, ``tol``, ``window``, ``n_consecutive``, ``n_average``, ``gain``, ``n_steps``,
 ``target_acceptance``, ``n_se_cycles``, ``loglik``, ``n_loglik_points``; DESIGN.md §46), and 20
 the ``SOMALA`` key ``stopping`` (``"relative"`` or ``"absolute"``; older files read as
-``"absolute"``, the only rule they could have used, DESIGN.md §46.7), and 21 the model key
-``latent_priors`` (a list of ``{"group", "param", "dist"}``, ``group`` ``null`` for every group; an
-empty list without one; older files read as empty) and the prior ``InverseWishartPrior`` with keys
-``df`` and ``scale`` (DESIGN.md §53).
+``"absolute"``, the only rule they could have used, DESIGN.md §46.7), 21 the ``MHRM`` key
+``stopping`` (the same values and the same reading of older files, DESIGN.md §42.3), and 22 the
+model key ``latent_priors`` (a list of ``{"group", "param", "dist"}``, ``group`` ``null`` for every
+group; an empty list without one; older files read as empty) and the prior ``InverseWishartPrior``
+with keys ``df`` and ``scale`` (DESIGN.md §53).
 """
-SUPPORTED_SCHEMA_VERSIONS: frozenset[int] = frozenset(range(1, 22))
+SUPPORTED_SCHEMA_VERSIONS: frozenset[int] = frozenset(range(1, 23))
 """Schema versions accepted by :func:`load_fit_result`; version 1 has no factor keys."""
 
 _LEGACY_PRIOR_TYPES = {"LogNormal": "LogNormalPrior", "Beta": "BetaPrior"}
@@ -1024,6 +1025,7 @@ def _serialize_mhrm(method: MHRM) -> dict[str, Any]:
     for key in _MHRM_FLOAT_KEYS:
         out[key] = _encode_float(float(getattr(method, key)))
     out["gain"] = [_encode_float(float(g)) for g in method.gain]
+    out["stopping"] = method.stopping
     out["sampler"] = method.sampler
     out["loglik"] = method.loglik
     out["n_loglik_points"] = int(method.n_loglik_points)
@@ -1038,6 +1040,8 @@ def _deserialize_mhrm(
     required = {"type", "gain", *_MHRM_INT_KEYS, *_MHRM_FLOAT_KEYS}
     if schema_version >= 19:
         required |= {"sampler", "loglik", "n_loglik_points"}
+    if schema_version >= 21:
+        required |= {"stopping"}
     _check_keys(obj, required=required, field_name=field_name)
     sampler = "random_walk"
     if "sampler" in obj:
@@ -1056,6 +1060,7 @@ def _deserialize_mhrm(
         n_burn_in=as_int("n_burn_in"),
         n_sem_cycles=as_int("n_sem_cycles"),
         max_cycles=as_int("max_cycles"),
+        stopping=obj["stopping"] if schema_version >= 21 else "absolute",
         n_mh_steps=as_int("n_mh_steps"),
         n_se_cycles=as_int("n_se_cycles"),
         tol=as_float("tol"),
@@ -1273,7 +1278,7 @@ def _deserialize_model(raw: Any, *, schema_version: int = SCHEMA_VERSION) -> Mod
     (DESIGN.md §39) and version 15 ``copulas`` (DESIGN.md §40); older versions load without
     them. Version 16 adds ``exploratory`` (DESIGN.md §41): the factor pattern is rebuilt through
     :meth:`Model.with_factors` and then marked exploratory, which checks that it is the echelon
-    pattern of :meth:`Model.with_exploratory_factors`. Version 21 adds ``latent_priors``
+    pattern of :meth:`Model.with_exploratory_factors`. Version 22 adds ``latent_priors``
     (DESIGN.md §53).
     """
     obj = _require_dict(raw, field_name="model")
@@ -1294,7 +1299,7 @@ def _deserialize_model(raw: Any, *, schema_version: int = SCHEMA_VERSION) -> Mod
         required |= {"copulas"}
     if schema_version >= 16:
         required |= {"exploratory"}
-    if schema_version >= 21:
+    if schema_version >= 22:
         required |= {"latent_priors"}
     _check_keys(obj, required=required, field_name="model")
     n_primary = 0
@@ -1571,7 +1576,7 @@ def _deserialize_model(raw: Any, *, schema_version: int = SCHEMA_VERSION) -> Mod
                 )
             )
     latent_priors: list[tuple[str | None, str, Prior]] = []
-    if schema_version >= 21:
+    if schema_version >= 22:
         for idx, entry in enumerate(
             _require_list(obj["latent_priors"], field_name="model.latent_priors")
         ):

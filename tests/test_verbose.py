@@ -184,7 +184,9 @@ def test_rotate_verbose(caplog: pytest.LogCaptureFixture) -> None:
 
 def test_mhrm_verbose(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.DEBUG, logger="flexpyirt")
-    method = MHRM(n_burn_in=3, n_sem_cycles=3, max_cycles=4, n_se_cycles=5, tol=10.0)
+    method = MHRM(
+        n_burn_in=3, n_sem_cycles=3, max_cycles=4, n_se_cycles=5, stopping="absolute", tol=10.0
+    )
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         res = fit(_two_factor(), _data(), method=method, key=jax.random.key(0), se=None, verbose=2)

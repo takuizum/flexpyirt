@@ -57,6 +57,14 @@ _DEFAULT_THETA = np.linspace(-4.0, 4.0, 161)
 r"""Default :math:`\theta` grid of the curves."""
 _PANEL_COLUMNS = 3
 """Panels per row of :func:`plot_item_curves`."""
+_PANEL_LEGEND_ROWS = 12
+"""Most legend rows in a panel of :func:`plot_item_curves`; more entries use more columns."""
+_LEGEND_ROWS = 20
+"""Most legend rows in a figure with a single panel; more entries use more columns."""
+_WRIGHT_PANEL_HEIGHT = 3.8
+"""Height (inches) kept for the panels of :func:`plot_wright_map` under long item names."""
+_WRIGHT_LABEL_HEIGHT = 0.5
+"""Height (inches) of the x label, ticks and padding of :func:`plot_wright_map`."""
 _THETA_LABEL = r"$\theta$"
 _INNER_FILL_ALPHA = 0.18
 """Fill opacity of the innermost ellipse of :func:`plot_parameter_ellipses`."""
@@ -91,8 +99,25 @@ def _groups_to_draw(res: FitResult, group: str | None, what: str) -> list[str | 
 def _new_axes(ax: Axes | None) -> Axes:
     if ax is not None:
         return ax
-    _, new = _pyplot().subplots()
+    _, new = _pyplot().subplots(layout="constrained")
     return new  # type: ignore[no-any-return]
+
+
+def _add_legend(
+    axes: Axes, handles: Sequence[Any], labels: Sequence[Any], *, max_rows: int, new_figure: bool
+) -> None:
+    """Draw a legend that cannot squeeze the panel.
+
+    Constrained layout makes room for a legend taller or wider than its axes by shrinking the
+    axes. The entries are therefore spread over columns of at most ``max_rows`` rows, and in a
+    figure created here the legend is left out of the layout. In a caller's figure the layout
+    is the caller's.
+    """
+    legend = axes.legend(
+        handles, labels, fontsize="small", ncols=max(1, math.ceil(len(handles) / max_rows))
+    )
+    if new_figure:
+        legend.set_in_layout(False)
 
 
 def plot_item_curves(
@@ -180,7 +205,11 @@ def plot_item_curves(
         n_cols = min(_PANEL_COLUMNS, len(chosen))
         n_rows = math.ceil(len(chosen) / n_cols)
         figure, grid_axes = plt.subplots(
-            n_rows, n_cols, squeeze=False, figsize=(4.0 * n_cols, 3.2 * n_rows)
+            n_rows,
+            n_cols,
+            squeeze=False,
+            figsize=(4.0 * n_cols, 3.2 * n_rows),
+            layout="constrained",
         )
         axes = list(grid_axes.ravel())
         for unused in axes[len(chosen) :]:
@@ -218,7 +247,12 @@ def plot_item_curves(
         panel.set_ylabel(r"$P(\theta)$")
         panel.set_ylim(-0.02, 1.02)
         if any(not str(line.get_label()).startswith("_") for line in panel.lines):
-            panel.legend(fontsize="small")
+            _add_legend(
+                panel,
+                *panel.get_legend_handles_labels(),
+                max_rows=_PANEL_LEGEND_ROWS,
+                new_figure=ax is None,
+            )
     return figure  # type: ignore[return-value]
 
 
@@ -296,7 +330,7 @@ def plot_information(
         if twin is not None:
             more_handles, more_labels = twin.get_legend_handles_labels()
             handles, labels = handles + more_handles, labels + more_labels
-        axes.legend(handles, labels, fontsize="small")
+        _add_legend(axes, handles, labels, max_rows=_LEGEND_ROWS, new_figure=ax is None)
     return axes
 
 
@@ -345,7 +379,9 @@ def plot_expected_score(
     axes.set_xlabel(_THETA_LABEL)
     axes.set_ylabel("expected test score")
     if len(groups) > 1:
-        axes.legend(fontsize="small")
+        _add_legend(
+            axes, *axes.get_legend_handles_labels(), max_rows=_LEGEND_ROWS, new_figure=ax is None
+        )
     return axes
 
 
@@ -383,7 +419,8 @@ def plot_wright_map(
     Returns
     -------
     matplotlib Figure
-        A figure with two axes sharing the :math:`\theta` (y) axis: persons, then items.
+        A figure with two axes sharing the :math:`\theta` (y) axis: persons, then items. It is
+        8 by 5 inches, and taller when long item names need the room.
 
     Raises
     ------
@@ -398,7 +435,12 @@ def plot_wright_map(
         raise SpecificationError(f"n_bins must be a positive integer, got {n_bins!r}.")
     table = wright_map_table(res, data, group=group, item_names=item_names, method=method)
     figure, (left, right) = plt.subplots(
-        1, 2, sharey=True, figsize=(8.0, 5.0), gridspec_kw={"width_ratios": [1, 2]}
+        1,
+        2,
+        sharey=True,
+        figsize=(8.0, 5.0),
+        gridspec_kw={"width_ratios": [1, 2]},
+        layout="constrained",
     )
     persons, items = table.persons, table.items
     names = list(res._model.item_names)
@@ -424,7 +466,15 @@ def plot_wright_map(
     right.set_xticks(range(len(names)), names, rotation=90)
     right.set_xlabel("items (Thurstonian thresholds)")
     if len(groups) > 1:
-        right.legend(fontsize="small")
+        _add_legend(
+            right, *right.get_legend_handles_labels(), max_rows=_LEGEND_ROWS, new_figure=True
+        )
+    # The item names are vertical: a taller figure keeps long ones from squeezing the panels.
+    name_height = max(t.get_window_extent().height for t in right.get_xticklabels()) / figure.dpi
+    width, height = figure.get_size_inches()
+    figure.set_size_inches(
+        width, max(height, _WRIGHT_PANEL_HEIGHT + _WRIGHT_LABEL_HEIGHT + name_height)
+    )
     return figure  # type: ignore[no-any-return]
 
 
@@ -542,5 +592,5 @@ def plot_parameter_ellipses(
     for r in ordered:
         handles.append(Patch(facecolor=gray, edgecolor=gray, alpha=alphas[r]))
         names.append(f"r = {r:g} ({1.0 - np.exp(-0.5 * r * r):.0%})")
-    axes.legend(handles, names, fontsize="small")
+    _add_legend(axes, handles, names, max_rows=_LEGEND_ROWS, new_figure=ax is None)
     return axes

@@ -4166,6 +4166,10 @@ data-independent shapes (§15.21).
    plot functions are thin: they call those functions, draw the columns, return matplotlib
    objects and never call `plt.show()`. They are smoke-tested on the Agg back end (objects
    created, plotted data equal to the DataFrames); there is no image comparison.
+   **Layout (#259).** Figures created here use `layout="constrained"`; a caller's figure (`ax=`)
+   keeps its own. Constrained layout shrinks the axes to make room for what sticks out of them, so
+   legends are split into columns and left out of the layout, and the Wright map grows taller with
+   long item names.
    **Scope.** Unidimensional models, every item family, single and multiple groups, any latent
    distribution. Interactive back ends, surfaces of multidimensional models, styling themes and
    figures for flexpyctt / flexpyequate are left out. Nothing is stored in `FitResult`;
@@ -7460,9 +7464,46 @@ existing quadrature grid.
      Robbins & Monro, 1951),
      $$\boldsymbol\Gamma_k=\boldsymbol\Gamma_{k-1}+\gamma_k(\mathbf H_k-\boldsymbol\Gamma_{k-1}),
      \qquad\boldsymbol\eta_k=\boldsymbol\eta_{k-1}+\gamma_k\boldsymbol\Gamma_k^{-1}\mathbf s_k.$$
-     **Convergence** (mirt's rule): the largest absolute change of $\boldsymbol\eta$ is below `tol`
-     (default $10^{-3}$, mirt's MH-RM `TOL`) on three consecutive cycles; otherwise a
-     `ConvergenceWarning`.
+     **Convergence** is chosen by `stopping`; otherwise a `ConvergenceWarning` with the value
+     reached. The JSON key is `stopping` (schema 21); older files read as `"absolute"`.
+     `"absolute"` is mirt's rule and was the only one until 2026-12-23: the largest absolute
+     change of $\boldsymbol\eta$ is below `tol` (default $10^{-3}$, mirt's MH-RM `TOL`) on three
+     consecutive cycles. `"relative"` is the default (decided 2026-12-23). After $K=100,150,
+     \dots$ cycles of stage III, with $h=\lfloor K/2\rfloor$,
+     $$u_k=\frac{\eta_{K,k}-\eta_{h,k}}{s_k\sum_{j=h+1}^{K}\gamma_j},\qquad
+     s_k=\sqrt{[\boldsymbol\Gamma_K^{-1}]_{kk}},$$
+     and the fit stops when the root mean square (RMS) of $u_k$ over the parameters is below `tol`
+     (default 0.25) and $\max_k|u_k|$ below $3\,$`tol`. If $\boldsymbol\Gamma_K$ is not positive
+     definite, $s_k$ comes from its diagonal. As $\boldsymbol\eta_j-\boldsymbol\eta_{j-1}=
+     \gamma_j\boldsymbol\Gamma_j^{-1}\mathbf s_j$, $u_k$ is the gain-weighted mean Newton step over
+     the second half of stage III in complete-data standard errors. Its expectation is 0 at the
+     maximum, and neither $N$ nor the decay of the gain changes its scale.
+     *Why.* One change is the gain times the noise. The gain decays, so every fit passes the
+     absolute rule in the end, and the noise falls with $N$, so a large sample passes at once. Two
+     factors with a correlation of 0.95, six 2PL items each with slopes in $(0.5,1)$
+     (`validation/simulation/mhrm_stopping/hard.py`; errors against BA-EM in Oakes standard
+     errors):
+
+     | $N$ | sampler | rule | cycles | converged | correlation (BA-EM) | its error | RMS error |
+     |---|---|---|---|---|---|---|---|
+     | 20,000 | random walk | absolute | 262 | yes | 0.796 (0.962) | 10.0 | 2.2 |
+     | 20,000 | random walk | relative | 1,250 | no | 0.802 | 9.6 | 2.1 |
+     | 20,000 | MALA | absolute | 260 | yes | 0.798 | 9.9 | 2.1 |
+     | 20,000 | MALA | relative | 1,250 | no | 0.804 | 9.5 | 2.1 |
+     | 200 | random walk | absolute | 432 | yes | 0.908 (0.996) | 0.7 | 0.23 |
+     | 200 | random walk | relative | 350 | yes | 0.908 | 0.7 | 0.25 |
+     | 200 | MALA | absolute | 408 | yes | 0.889 | 0.8 | 0.27 |
+     | 200 | MALA | relative | 350 | yes | 0.889 | 0.8 | 0.28 |
+
+     (`max_cycles` was 1,000.) The relative rule reports the unfinished fit; it does not finish it, because the gains of
+     stage III add up to only 1.6 after 100 cycles and 3.4 after 1,000. On the data of §46.10 (g), where
+     every fit ends near the maximum (two seeds, both samplers), the relative rule stops after 350 cycles, or
+     400 at $D=8$ with the random walk, against 267–371, with errors of 0.07–0.20 against 0.08–0.24. There the
+     first check gives RMS 0.08–0.27 and largest values of 0.21–0.77; the unfinished fit at
+     $N=20{,}000$ gives 0.8–1.0 and 4.0–5.0. The factor 3 is there for models with many parameters,
+     where the RMS hides a few that move.
+     **Difference from mirt:** `MHRM(stopping="absolute")` is mirt's rule. A `tol` given for the
+     old rule (such as `1e-4`) is far too small for the new default.
    - **Feasibility.** A step that leaves the table bounds, makes $\boldsymbol\Sigma$ not positive
      definite or makes $\ell$ non-finite at the current draws (e.g. disordered GRM thresholds) is
      halved, up to 10 times, and the iterate is kept otherwise (mirt halves towards the bound).
@@ -7534,7 +7575,7 @@ existing quadrature grid.
    V74b and V74c.
 9. **Bootstrap and profile intervals of MH-RM fits (#217, V93).**
    - **`bootstrap()`** refits every replicate by MH-RM: the replicate's data are drawn as for a
-     BA-EM fit (rows resampled, or responses simulated with the data's missing cells), and
+     BA-EM fit (rows resampled within the groups, or responses simulated with the data's missing cells), and
      `_mhrm.fit_mhrm` runs with the fit's `MHRM` settings, the estimates as starting values, no
      SEs, and its own key. Replicate $b$ uses `split(split(key, B)[b])`: the first half draws
      the data, the second runs MH-RM, so a key reproduces every replicate. The replicates are
@@ -7543,7 +7584,10 @@ existing quadrature grid.
      The replicate estimates include MH-RM's Monte Carlo error, as the original estimate does,
      so `boot_se` is the SD of the MH-RM estimator. Refitting by BA-EM instead would bootstrap a
      different estimator and is only valid where BA-EM can fit the model (fixed nodes), which is
-     not what MH-RM is for (§42.1).
+     not what MH-RM is for (§42.1). Since 2026-12-23 `group=` reaches the replicates (a
+     multiple-group fit could not be bootstrapped before), `cluster=` raises `SpecificationError`
+     (it was ignored without a message; the design-based replicates need weights, which MH-RM does
+     not take), and the log-likelihood of a replicate is evaluated only with a `statistic`.
    - **`profile_ci()`** profiles the marginal likelihood on the result's quadrature, the same
      function `loglik` reports, and maximizes it by BA-EM (`BAEM()` at `tol = 1e-9`, starting
      from the MH-RM estimates; the maximum is refitted first, §37.3). A profile needs
@@ -9710,8 +9754,7 @@ existing quadrature grid.
      JSON, summary) and validation (V97).
    The models are those of §42.1 (normal latent distribution; 2PL, GRM, GPCM; confirmatory and
    exploratory; multiple groups), and the same settings raise `SpecificationError` (`check_mhrm` is
-   shared). `bootstrap()` and `profile_ci()` of a SOMALA fit raise `SpecificationError` in the first
-   version (to be added later in the form of §42.9).
+   shared). `bootstrap()` and `profile_ci()` of a SOMALA fit are item 15.
 2. **The MALA kernel.** Let $\ell_i(\boldsymbol\theta)=\sum_j\log P_j(y_{ij}\mid\boldsymbol\theta;
    \boldsymbol\eta)+\log\phi(\boldsymbol\theta;\boldsymbol\mu,\boldsymbol\Sigma)$ be person $i$'s
    complete-data log-likelihood (one term of the sum in §42.2). The proposal is the Euler–Maruyama
@@ -10029,7 +10072,8 @@ existing quadrature grid.
        the means of the first and the second half of the last `n_average` epochs (default 500),
        the epochs the estimate averages. The fit stops when
        $$\Big\{\frac1p\sum_{k=1}^p\Big(\frac{\bar\eta_{2k}-\bar\eta_{1k}}{s_k}\Big)^2\Big\}^{1/2}
-       <\texttt{tol},\qquad s_k=\sqrt{[\mathbf C^{-1}]_{kk}/N},$$
+       <\texttt{tol},\qquad\max_k\Big|\frac{\bar\eta_{2k}-\bar\eta_{1k}}{s_k}\Big|<3\,\texttt{tol},
+       \qquad s_k=\sqrt{[\mathbf C^{-1}]_{kk}/N},$$
        `n_consecutive` checks in a row (default 1), with `tol` 0.5 by default. $s_k$ is the
        complete-data standard error from the preconditioner of item 4 (with its floor; the floored
        diagonal alone when the latent block is not positive definite), so the rule costs nothing.
@@ -10093,17 +10137,37 @@ existing quadrature grid.
      0.30 $s_k$, RMS; their mean is the reference. The old reference is 1.27 / 16.9 $s_k$ from
      it: after 2,000 epochs from the library's start the correlations closest to $\pm1$ have not
      arrived. What remains open: the relative rule does not see this, because it averages
-     the drift over all 1,035 parameters. For a model with strongly correlated factors a smaller `tol`
-     or a longer fit is needed when a single correlation matters.
+     the drift over all 1,035 parameters (so it was until the next paragraph).
+     *The largest drift (added 2026-12-23).* The rule now also asks that no parameter drifts by
+     $3\,$`tol` $=1.5\,s_k$ or more. The value separates the runs we have: on 2–8 factors
+     (the runs of item 10, (g), checks from 500 to 1,000 epochs) the largest drift of a settled
+     fit was at most about 1.2, and no stop changed there (16 runs from the default start, all at 500
+     epochs). On 30 factors the old rule passed while single parameters still drifted by 2–3.4. A
+     run of 3,000 epochs from the linear-model start (another seed, $n=1000$), errors against the
+     maximum in marginal standard errors:
+
+     | rule | stops at | drift, RMS / largest | error, RMS / largest |
+     |---|---|---|---|
+     | RMS only | 950 | 0.47 / 2.67 | 0.75 / 3.12 |
+     | RMS and largest | 1,550 | 0.39 / 1.48 | 0.51 / 2.18 |
+     | (end of the run) | 3,000 | 0.32 / 1.64 | 0.36 / 1.63 |
+
+     From the library's start the largest drift was still 1.8 after 2,000 epochs, with correlations
+     that had not arrived: there the fit now ends with a warning, which is right. The rule bounds the
+     drift, not the error: a parameter whose information is mostly lost with $\boldsymbol\theta$ moves by
+     a small part of its distance, so errors of about 2 standard errors remain in the worst
+     parameter of 1,035. The largest drift hovers around 1.5 at the end of the run as well, probably from noise
+     alone among so many parameters, so a smaller factor than 3 would not be met.
      *Rejected.* The same window differences relative to $s_k$, as the largest value below 0.5 or
      as the RMS below 0.2, ten times in a row: on 30 factors the noise of a 50-epoch window is
      0.2 $s_k$ RMS and its largest value about 0.9, so neither is met in 2,000 epochs, and a
      threshold above the noise does not see a slow drift (adjacent windows were 0.27 apart when
      the estimate was off by 1.8). Halves of 250 epochs average the noise and add up the drift.
-     A limit on the largest drift instead of the RMS: 1.8 after 2,000 epochs. `tol` 0.3 is not
+     A limit on the largest drift was rejected on 2026-12-22, because it was 1.8 after 2,000 epochs
+     from the library's start, and adopted a day later (above): that fit had not arrived. `tol` 0.3 is not
      met in 2,000 epochs on 30 factors (0.33–0.37 there), and 0.7 stops 250–400 epochs
      earlier with errors of 1.0–1.3.
-     **MH-RM has the same problem** (§42.3, mirt's rule; not changed here). Its rule is absolute
+     **MH-RM has the same problem** (§42.3, mirt's rule; replaced as the default on 2026-12-23). Its rule is absolute
      and looks at one update, whose size is the gain times the noise, so it depends on $N$ and on
      the decaying gain $\gamma_k$, which makes any fit pass in the end. On the two-factor 2PL data
      above, two or three seeds each, it stops after 235–238 stage-III cycles at $N=200$, 123–139
@@ -10191,7 +10255,8 @@ existing quadrature grid.
       parameters in standard errors of the estimate, against a maximum of the marginal
       likelihood found by a method that shares nothing with the four (independence sampler,
       Fisher's identity, outer-product steps; its own error is about 0.03, and with $D=2$,
-      $N=1000$ it is 0.02 from BA-EM). "Stop" is the default stopping rule. "To 0.25" is the time after
+      $N=1000$ it is 0.02 from BA-EM). "Stop" is the default stopping rule of that day
+      (mirt's for MH-RM; the relative one of §42.3 stops after 350–400 cycles here). "To 0.25" is the time after
       which the error stays below 0.25: of the last iterate for MH-RM, and for SOMALA of the mean
       over the last half of the epochs. Seconds are iterations times the time of one iteration
       plus the overhead; compilation and standard errors are left out. "End" is after 1,000
@@ -10269,8 +10334,8 @@ existing quadrature grid.
       checked:** what the authors' program does on these data. Their fitted values other than the
       printed table and a Julia installation were not available, so that the paper's run stopped
       short is an inference from (a) and (b).
-    - The stopping rule of MH-RM, which depends on $N$ and on the decaying gain (item 7). It is
-      mirt's, and V74 and V78 compare with mirt under it.
+    - *Decided 2026-12-23: the stopping rule of MH-RM is relative by default* (§42.3); mirt's rule,
+      which depends on $N$ and on the decaying gain, stays as `stopping="absolute"`.
     - The defaults of `n_steps` and of `n_mh_steps` for `MHRM(sampler="mala")` (5 for the random
       walk; a MALA step costs about twice as much; on V74a two steps were as accurate as five).
       `batch_size` gets no integer default.
@@ -10356,6 +10421,42 @@ existing quadrature grid.
     - *Log-likelihood.* Self-normalised importance sampling with a normal proposal fitted to the
       last 50 draws, 20,000 points (item 13 differs in the proposal covariance and the bias
       correction).
+15. **Bootstrap and profile intervals (2026-12-23, V97 (g)).** The form of §42.9, in the same code
+    (`bootstrap._stochastic_bootstrap`, and the branch of `profile_ci()` that profiles by BA-EM).
+    - **`bootstrap()`** refits every replicate by `fit_somala` with the fit's `SOMALA` settings, its
+      own key and no SEs. The start is the estimates, not the linear factor model of item 7
+      (`data_start=False`), as for the other estimators.
+    - **Does the start show in the replicates?** SOMALA stops on the drift within its average, so a
+      replicate that stopped too early would lie between the original estimate and its own maximum,
+      and the bootstrap SE would be too small. `validation/simulation/somala_bootstrap.py` measures
+      it with the slope of the replicate estimates on the maxima of the same rows (1 when the start
+      is forgotten). Two factors (the data of V93, $N=1000$, 200 replicates, maxima by BA-EM; ranges
+      over the 21 parameters):
+
+      | | full batch | `batch_size=200` |
+      |---|---|---|
+      | converged | 200 / 200 | 200 / 200 |
+      | difference from BA-EM, RMS, in bootstrap SE (largest) | 0.12 | 0.13 |
+      | bootstrap SE / BA-EM bootstrap SE | 0.984–1.008 | 0.974–1.004 |
+      | slope on BA-EM | 0.980–1.006 | 0.967–1.002 |
+
+      Eight factors (48 items, correlations 0.5, $N=1000$, 16 replicates, all converged), against
+      SOMALA fits of the same rows that start from the data and average 2000 epochs after 1000
+      (the maximum is out of reach of BA-EM; pooled over the parameters of a kind):
+
+      | | slopes | intercepts | correlations |
+      |---|---|---|---|
+      | difference, RMS, in bootstrap SE | 0.13 | 0.24 | 0.16 |
+      | bootstrap SE / that of the long fits | 0.992 | 0.972 | 0.986 |
+      | slope on the long fits | 0.982 | 0.946 | 0.971 |
+
+      The start is nearly forgotten: the SEs are 1–3% low, part of which is the noise of the
+      long fits, against a Monte Carlo error of 5% with 200 replicates. The settings of the fit
+      are therefore kept. Not measured beyond eight factors, where the drift is slower (item 7).
+      A replicate took 2.4 s (full batch) and 3.1 s (`batch_size=200`) with two factors on two cores.
+    - **`profile_ci()`** is the BA-EM fit's interval on the result's quadrature, as in §42.9. From
+      six factors on the default quadrature is adaptive and it raises `SpecificationError`; a fit
+      with fixed nodes (`fit(..., quadrature=Quadrature.qmc(...))`) can be profiled.
 
 ## 47. Robust characteristic-curve linking (`link(..., loss=)`)
 
@@ -11445,7 +11546,7 @@ means come from the existing Gibbs samplers (§43.13).
    - A prior on latent rows that share a `free_id` across groups raises `SpecificationError`. The latent M-step solves each
      group on its own, so the update of a shared value is wrong to begin with (the log-likelihood falls even without priors;
      an existing defect found during the implementation, to be fixed separately).
-   - JSON gets `InverseWishartPrior` and `schema_version` 21 (older files still load).
+   - JSON gets `InverseWishartPrior` and `schema_version` 22 (older files still load).
 8. **Scope.** Grid BA-EM (EM, SQUAREM and Anderson acceleration) with `Normal`: $p=1$ and `with_factors` ($p\ge2$). These raise
    `SpecificationError`: `EmpiricalHistogram`, `DavidianCurve`, `NormalMixture`, bifactor and two-tier models, exploratory
    models, latent regression (the prior would be on the conditional population, and its M-step is separate), copulas, item

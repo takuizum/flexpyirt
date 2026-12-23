@@ -175,7 +175,8 @@ class MHRM:
         \qquad \boldsymbol\eta_k=\boldsymbol\eta_{k-1}+\gamma_k\boldsymbol\Gamma_k^{-1}\mathbf s_k,
         \qquad \gamma_k=(g_1/k)^{g_2}.
 
-    The defaults are mirt's (``BURNIN``, ``SEMCYCLES``, ``NCYCLES``, ``TOL``, ``gain``,
+    The defaults other than the stopping rule are mirt's (``BURNIN``,
+    ``SEMCYCLES``, ``NCYCLES``, ``TOL``, ``gain``,
     ``MHDRAWS``, ``MHRM_SE_draws`` is 2000 in mirt). A fit needs a JAX PRNG key
     (``fit(..., method=MHRM(), key=jax.random.key(0))``) and is deterministic given it.
 
@@ -187,9 +188,24 @@ class MHRM:
         Stage-II cycles (mirt ``SEMCYCLES``), averaged to start stage III.
     max_cycles : int
         Maximum stage-III cycles (mirt ``NCYCLES``).
-    tol : float
-        Stage III stops when the largest absolute parameter change is below ``tol`` on three
-        consecutive cycles (mirt's rule and its MH-RM default ``TOL``).
+    stopping : {"relative", "absolute"}
+        The stopping rule of stage III (DESIGN.md §42.3). ``"relative"`` looks at the mean
+        Newton step over the second half of the :math:`K` cycles of stage III, in standard
+        errors,
+
+        .. math::
+            u_k=\frac{\eta_{K,k}-\eta_{h,k}}{s_k\sum_{j=h+1}^{K}\gamma_j},\qquad
+            h=\lfloor K/2\rfloor,\qquad s_k=\sqrt{[\boldsymbol\Gamma_K^{-1}]_{kk}},
+
+        every 50 cycles from the 100th on: the fit stops when the root mean square of
+        :math:`u_k` over the parameters is below ``tol`` and the largest :math:`|u_k|` below
+        three times ``tol``. Neither the number of persons nor the decay of the gain changes
+        its meaning. ``"absolute"`` is mirt's rule: the largest absolute parameter change is
+        below ``tol`` on three consecutive cycles. A change is the gain times the noise, so
+        with many persons this rule can stop far from the maximum.
+    tol : float, optional
+        Tolerance of the rule: in standard errors for ``"relative"`` (default 0.25), in the
+        units of the parameters for ``"absolute"`` (default 0.001, mirt's ``TOL``).
     gain : tuple of float
         :math:`(g_1, g_2)` of the stage-III gain :math:`\gamma_k=(g_1/k)^{g_2}` (mirt ``gain``);
         :math:`g_2\in(1/2, 1]`.
@@ -221,7 +237,8 @@ class MHRM:
     n_burn_in: int = 150
     n_sem_cycles: int = 100
     max_cycles: int = 2000
-    tol: float = 1e-3
+    stopping: Literal["relative", "absolute"] = "relative"
+    tol: float | None = None
     gain: tuple[float, float] = (0.1, 0.75)
     initial_gain: float = 0.2
     n_mh_steps: int = 5
@@ -233,6 +250,13 @@ class MHRM:
 
     def __post_init__(self) -> None:
         """Validate settings."""
+        if self.stopping not in _MHRM_TOL:
+            raise SpecificationError(
+                f"stopping must be 'relative' or 'absolute', got {self.stopping!r}."
+            )
+        if self.tol is None:
+            object.__setattr__(self, "tol", _MHRM_TOL[self.stopping])
+        assert self.tol is not None  # filled above
         names = ("n_burn_in", "n_sem_cycles", "max_cycles", "n_mh_steps", "n_se_cycles")
         for name in (*names, "n_loglik_points"):
             value = getattr(self, name)
@@ -297,9 +321,11 @@ class SOMALA:
             (\bar\eta_{2k}-\bar\eta_{1k})\big/s_k,\qquad
             s_k=\sqrt{[\mathbf C^{-1}]_{kk}/N},
 
-        is below ``tol``, with :math:`\bar\eta_{1k},\bar\eta_{2k}` the means of the halves and
-        :math:`s_k` the complete-data standard error; its meaning does not depend on the number
-        of persons. ``"absolute"`` is the rule of Oka, Chen & Moustaki (2025): the largest
+        is below ``tol`` and the largest absolute value below three times ``tol``, with
+        :math:`\bar\eta_{1k},\bar\eta_{2k}` the means of the halves and :math:`s_k` the
+        complete-data standard error; its meaning does not depend on the number of persons.
+        The largest value catches a few parameters that still move among many that do not.
+        ``"absolute"`` is the rule of Oka, Chen & Moustaki (2025): the largest
         absolute difference between the parameter means of adjacent windows of ``window``
         epochs is below ``tol``.
     tol : float, optional
@@ -400,6 +426,8 @@ class SOMALA:
 
 #: Defaults of ``tol`` and ``n_consecutive`` for the stopping rules of SOMALA (DESIGN.md §46.7).
 _STOPPING_DEFAULTS = {"relative": (0.5, 1), "absolute": (0.05, 10)}
+#: Default ``tol`` of the stopping rules of MH-RM (DESIGN.md §42.3).
+_MHRM_TOL = {"relative": 0.25, "absolute": 1e-3}
 #: Default acceptance rates: the random walk (mirt keeps 0.3–0.4) and MALA (Roberts &
 #: Rosenthal, 1998).
 _TARGET_ACCEPTANCE = {"random_walk": 0.3, "mala": 0.574}
