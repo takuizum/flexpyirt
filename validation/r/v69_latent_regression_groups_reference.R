@@ -25,7 +25,9 @@
 #               mirt's log-likelihood of "shared" at mirt's estimates and at perturbed values.
 #
 # As in v62_latent_regression_reference.R: optimizer = "NR", accelerate = "none", TOL = 1e-10,
-# 81 points on [-8, 8]; mirt's SEs are not used (VALIDATION.md V62). Each case stores the
+# 101 points on [-10, 10] (wide enough that no prior is cut off: since 1.49 mirt divides the persons'
+# normal densities by the sum of the N(0, 1) density on the grid, not their own sum); mirt's SEs are
+# not used (VALIDATION.md V62). Each case stores the
 # log-likelihood at 6 parameter vectors around the estimates (mirt's for "shared" and
 # "by_group", the R function's for "free_var") and EAP / MAP scores (mirt's fscores(); for
 # "free_var" the EAP from the R function).
@@ -38,7 +40,7 @@ suppressMessages({
 out_dir <- file.path("tests", "reference")
 dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
 common <- list(TOL = 1e-10, accelerate = "none", optimizer = "NR", verbose = FALSE)
-quad <- list(quadpts = 81, theta_lim = c(-8, 8))
+quad <- list(quadpts = 101, theta_lim = c(-10, 10))
 tech <- list(NCYCLES = 50000, theta_lim = quad$theta_lim)
 nodes <- seq(quad$theta_lim[1], quad$theta_lim[2], length.out = quad$quadpts)
 
@@ -187,7 +189,7 @@ lower <- c(rep(-Inf, 2 * j + 1), 1e-4, rep(-Inf, 4))
 # the analytic gradient then bring it below 1e-8.
 opt <- nlminb(p0, function(p) -loglik_r(p),
               gradient = function(p) -attr(loglik_r(p, grad = TRUE), "gradient"),
-              lower = lower, control = list(rel.tol = 1e-15, x.tol = 1e-12, eval.max = 5000,
+              lower = lower, control = list(rel.tol = 1e-13, x.tol = 1e-10, eval.max = 5000,
                                             iter.max = 5000))
 stopifnot(opt$convergence == 0)
 grad_r <- function(p) attr(loglik_r(p, grad = TRUE), "gradient")

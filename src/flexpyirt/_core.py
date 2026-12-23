@@ -394,6 +394,17 @@ class CompiledProblem:
         Testlets with residual dependence (DESIGN.md §40.4); empty without one. Their items'
         columns of ``y`` are all missing (``-1``), so the families contribute nothing for them;
         the responses are in each block's ``pattern_index``.
+    e_step_dtype : str or None
+        Static dtype name (``"bfloat16"`` or ``"float16"``) of the pattern × item × node
+        products of the E-step (:func:`_item_part` and the expected counts of
+        :func:`_e_step_details`), accumulated in the problem's own float dtype
+        (``BAEM(e_step_dtype=...)``, DESIGN.md §44); ``None`` (default) computes them in that
+        dtype.
+    moments : bool
+        Static: the E-step returns ``ExpectedCounts.m`` instead of the expected-count table for
+        the item families linear in the node (DESIGN.md §4.2). Set by :func:`with_moments` on the
+        copy that ``fit()`` passes to the EM loop; code that reads the table (Oakes'
+        information, item fit, DIF, projection) gets the problem without it.
     """
 
     y: Array
@@ -410,6 +421,35 @@ class CompiledProblem:
     blocks: GroupBlocks | None = None
     covariates: Array | None = None
     copulas: tuple[CopulaBlock, ...] = ()
+    e_step_dtype: str | None = field(default=None, metadata={"static": True})
+    moments: bool = field(default=False, metadata={"static": True})
+
+
+def _contract(subscripts: str, prob: CompiledProblem, *operands: Array) -> Array:
+    r"""``jnp.einsum`` of E-step operands, in ``prob.e_step_dtype`` when it is set (§44).
+
+    The operands are rounded to the 16-bit dtype and the products are accumulated in the dtype of
+    the operands (``preferred_element_type``), so the sums over items or patterns keep the
+    precision of the fit. ``float16`` overflows above 65504: an operand whose largest magnitude
+    :math:`m` exceeds :math:`2^{10}` (for example a pattern count) is divided by
+    :math:`s=m/2^{10}` before the rounding and the result multiplied by :math:`s` (``bfloat16``
+    has the range of ``float32``). Without ``e_step_dtype`` this is a plain ``einsum``.
+    """
+    if prob.e_step_dtype is None:
+        return jnp.einsum(subscripts, *operands)
+    out_dtype = jnp.result_type(*operands)
+    low = jnp.dtype(prob.e_step_dtype)
+    scale = jnp.ones((), dtype=out_dtype)
+    rounded = []
+    for op in operands:
+        if low == jnp.float16:
+            peak = jax.lax.stop_gradient(jnp.max(jnp.abs(op), initial=0.0))
+            factor = jnp.maximum(peak / 1024.0, 1.0).astype(out_dtype)
+            op = op / factor
+            scale = scale * factor
+        rounded.append(op.astype(low))
+    out: Array = jnp.einsum(subscripts, *rounded, preferred_element_type=out_dtype) * scale
+    return out
 
 
 def cast_floats(prob: CompiledProblem, dtype: Any) -> CompiledProblem:
@@ -585,6 +625,78 @@ def _rank_d_coefficients(fam: FamilyBlock, xi: Array) -> Array:
     return jnp.concatenate([slopes, xi[..., n_factors:, None]], axis=-1)
 
 
+def _uses_moments(prob: CompiledProblem, fam: FamilyBlock) -> bool:
+    """Whether the E-step gives the moments of ``fam`` instead of its expected counts (static).
+
+    The rank-``D`` families of a problem with ``moments`` set (:func:`with_moments`; §4.2).
+    """
+    return prob.moments and _is_rank_d(prob, fam)
+
+
+MOMENT_MIN_CONTRASTS = 5
+r"""Fewest category contrasts :math:`\sum_j(K_j-1)` per factor for :func:`with_moments` (§4.2).
+
+The moments replace a product over the contrasts by one over the :math:`D+1` moments, which does
+not pay with very few items per factor."""
+
+MOMENT_MAX_LOGIT = 1e2
+r"""Bound on the adjacent-category logits
+:math:`|\mathbf a_j^\top\boldsymbol\theta_q+d_{jk}-d_{j,k-1}|` up to which a fit from moments is
+accepted (DESIGN.md §4.2). The M-step gradient from moments is a difference of sums over all
+persons, so it is known to about :math:`\varepsilon N`; for a much steeper item the information
+about the slope falls below that and its Newton step is round-off."""
+
+
+def with_moments(prob: CompiledProblem) -> CompiledProblem | None:
+    """Return ``prob`` with ``moments`` set if EM should run from moments, else ``None`` (§4.2).
+
+    The rule is static: one group (the blocked E-step of several groups gains nothing from it),
+    ``float64`` (the objective from moments is a difference of large terms), no 16-bit E-step,
+    and at least :data:`MOMENT_MIN_CONTRASTS` category contrasts per factor in the complete
+    families linear in the node.
+    """
+    if prob.n_groups > 1 or prob.nodes.dtype != jnp.float64 or prob.e_step_dtype is not None:
+        return None
+    n_contrasts = sum(
+        fam.columns.shape[0] * (fam.kernel.n_categories - 1)
+        for fam in prob.families
+        if _is_rank_d(prob, fam)
+    )
+    if n_contrasts < MOMENT_MIN_CONTRASTS * _n_factors(prob):
+        return None
+    return replace(prob, moments=True)
+
+
+def moments_reliable(prob: CompiledProblem, eta: Array) -> bool:
+    """Whether every moment family is within :data:`MOMENT_MAX_LOGIT` on the grid at ``eta``.
+
+    Runs on the host once per fit (NumPy, nothing to compile).
+    """
+    values = np.asarray(eta)
+    if not np.all(np.isfinite(values)):
+        return False
+    design = np.abs(np.asarray(prob.nodes))
+    for fam in prob.families:
+        if not _uses_moments(prob, fam):
+            continue
+        n_factors = fam.kernel.n_factors
+        index, xi = np.asarray(fam.free_index), np.asarray(fam.fixed_values)
+        if values.size:
+            xi = np.where(index >= 0, values[np.maximum(index, 0)], xi)
+        # |a'theta_q + d_k - d_{k-1}| <= max_q sum_m |a_m theta_qm| + max_k |d_k - d_{k-1}|
+        slopes = np.abs(xi[..., :n_factors]).reshape(-1, n_factors)
+        reach = max((float((design @ a).max()) for a in np.unique(slopes, axis=0)), default=0.0)
+        steps = np.diff(xi[..., n_factors:], axis=-1, prepend=0.0)
+        if reach + float(np.abs(steps).max()) > MOMENT_MAX_LOGIT:
+            return False
+    return True
+
+
+def _design(nodes: Array) -> Array:
+    r"""``(Q, D + 1)`` rows :math:`(\boldsymbol\theta_q, 1)`."""
+    return jnp.concatenate([nodes, jnp.ones((nodes.shape[0], 1), dtype=nodes.dtype)], axis=1)
+
+
 def _item_tables(prob: CompiledProblem, eta: Array) -> _ItemTables:
     """Evaluate the :class:`_ItemTables` of every family at ``eta``."""
     log_probs = [jnp.maximum(lp, LOG_PROB_FLOOR) for lp in _item_log_probs(prob, eta)]
@@ -634,8 +746,7 @@ def _item_part(
         return a if g is None else a[g]
 
     out = at_group(tables.offset)
-    nodes = prob.nodes
-    design = jnp.concatenate([nodes, jnp.ones((nodes.shape[0], 1), dtype=dtype)], axis=1)
+    design = _design(prob.nodes)
     encodings = []
     for fam, logp, coef, ok in zip(
         prob.families, tables.log_probs, tables.coefficients, tables.rank_d_ok, strict=True
@@ -646,14 +757,14 @@ def _item_part(
 
         def general(enc: Array = enc, lp: Array = lp, complete: bool = fam.complete) -> Array:
             table = lp[..., 1:] - lp[..., :1] if complete else lp
-            return jnp.einsum(f"pjk,{grp}jqk->p{grp}q", enc, table)
+            return _contract(f"pjk,{grp}jqk->p{grp}q", prob, enc, table)
 
         if coef is not None:
             assert ok is not None
             coef_g = at_group(coef)
 
             def rank_d(enc: Array = enc, coef: Array = coef_g) -> Array:
-                linear = jnp.einsum(f"pjk,{grp}jkd->p{grp}d", enc, coef)
+                linear = _contract(f"pjk,{grp}jkd->p{grp}d", prob, enc, coef)
                 return jnp.einsum(f"p{grp}d,qd->p{grp}q", linear, design)
 
             out = out + jax.lax.cond(ok, rank_d, general)
@@ -1225,11 +1336,24 @@ class ExpectedCounts(NamedTuple):
     ``c``: per testlet with a copula,
     :math:`\bar r_{gcuq}=\sum_{p\in g}c_ph_{pq}\mathbf 1[u_c(p)=u]`, shape ``(G, U, Q)``
     (DESIGN.md §40.4; empty without testlets).
+
+    ``m`` is empty unless ``CompiledProblem.moments`` is set. It then has one entry per family:
+    ``None``, or for a family of :func:`_uses_moments` the
+    ``(G, J_f, K_f - 1, D + 1)`` moments
+
+    .. math::
+        \mathbf T_{gjk}=\sum_{p\in g}c_p\mathbf 1[y_{pj}=k]\sum_qh_{pq}(\boldsymbol\theta_q,1)
+        =\sum_q\bar r_{gjkq}(\boldsymbol\theta_q,1),\qquad k\ge1,
+
+    which with :math:`\bar n_{gq}` are all the M-step needs (DESIGN.md §4.2). Its ``r`` is then an
+    empty ``(G, J_f, K_f, 0)`` array: the table is not computed, and code that needs it fails on
+    the shape instead of reading wrong numbers.
     """
 
     r: tuple[Array, ...]
     n: Array
     c: tuple[Array, ...] = ()
+    m: tuple[Array | None, ...] = ()
 
 
 def _sub_pattern_counts(prob: CompiledProblem, block: CopulaBlock, weighted: Array) -> Array:
@@ -1301,7 +1425,11 @@ def _bifactor_e_step(prob: CompiledProblem, eta: Array) -> tuple[ExpectedCounts,
 
 
 def _e_step_details(prob: CompiledProblem, eta: Array) -> tuple[ExpectedCounts, Array, Array]:
-    """Run one E-step and return ``(counts, loglik, h)`` with ``h`` of shape ``(P, Q)``."""
+    """Run one E-step and return ``(counts, loglik, h)`` with ``h`` of shape ``(P, Q)``.
+
+    The families of :func:`_uses_moments` get ``ExpectedCounts.m`` instead of their
+    expected-count tables.
+    """
     if prob.reduction is not None:
         return _bifactor_e_step(prob, eta)
     if prob.blocks is not None:
@@ -1310,23 +1438,133 @@ def _e_step_details(prob: CompiledProblem, eta: Array) -> tuple[ExpectedCounts, 
     weighted = prob.counts[:, None] * h  # c_p h_pq, (P, Q)
     dtype = weighted.dtype
     encodings = [_encode(fam, prob.y[:, fam.columns], dtype) for fam in prob.families]
-    if prob.n_groups == 1:
-        # One group: a plain (J_f K_f, P) x (P, Q) product, without the group one-hot.
-        n_bar = jnp.sum(weighted, axis=0)[None]
-        r_enc = [jnp.einsum("pjk,pq->jkq", enc, weighted)[None] for enc in encodings]
+    if prob.moments:
+        r_bar, n_bar, m_bar = _moment_statistics(prob, encodings, weighted)
     else:
-        group_one_hot = jax.nn.one_hot(prob.group, prob.n_groups, dtype=dtype)
-        n_bar = jnp.einsum("pg,pq->gq", group_one_hot, weighted)
-        r_enc = [jnp.einsum("pg,pjk,pq->gjkq", group_one_hot, enc, weighted) for enc in encodings]
-    r_bar = tuple(
-        _with_reference(fam, r, n_bar) for fam, r in zip(prob.families, r_enc, strict=True)
-    )
+        m_bar = ()
+        if prob.n_groups == 1:
+            # One group: a plain (J_f K_f, P) x (P, Q) product, without the group one-hot.
+            n_bar = jnp.sum(weighted, axis=0)[None]
+            r_enc = [_contract("pjk,pq->jkq", prob, enc, weighted)[None] for enc in encodings]
+        else:
+            group_one_hot = jax.nn.one_hot(prob.group, prob.n_groups, dtype=dtype)
+            n_bar = jnp.einsum("pg,pq->gq", group_one_hot, weighted)
+            r_enc = [
+                _contract("pg,pjk,pq->gjkq", prob, group_one_hot, enc, weighted)
+                for enc in encodings
+            ]
+        r_bar = tuple(
+            _with_reference(fam, r, n_bar) for fam, r in zip(prob.families, r_enc, strict=True)
+        )
     loglik = jnp.sum(prob.counts * lse)
     if prob.covariates is not None:
         # Every pattern has its own prior: keep the per-pattern posterior counts (§34).
-        return ExpectedCounts(r_bar, weighted), loglik, h
+        return ExpectedCounts(r_bar, weighted, (), m_bar), loglik, h
     c_bar = tuple(_sub_pattern_counts(prob, block, weighted) for block in prob.copulas)
-    return ExpectedCounts(r_bar, n_bar, c_bar), loglik, h
+    return ExpectedCounts(r_bar, n_bar, c_bar, m_bar), loglik, h
+
+
+def _moment_statistics(
+    prob: CompiledProblem, encodings: list[Array], weighted: Array
+) -> tuple[tuple[Array, ...], Array, tuple[Array | None, ...]]:
+    r"""``(r, n, m)`` of :class:`ExpectedCounts` for a (one-group) problem with ``moments`` set.
+
+    With :math:`w_{pq}=c_ph_{pq}` (``weighted``), the pattern moments
+    :math:`\sum_qw_{pq}(\boldsymbol\theta_q,1)` cost :math:`O(PQD)` once, and a moment family
+    then :math:`O(PJ_fK_fD)` instead of the :math:`O(PJ_fK_fQ)` of its table (DESIGN.md §4.2).
+    """
+    n_bar = jnp.sum(weighted, axis=0)[None]
+    pattern_moments = weighted @ _design(prob.nodes)  # (P, D + 1)
+    r_bar: list[Array] = []
+    m_bar: list[Array | None] = []
+    for fam, enc in zip(prob.families, encodings, strict=True):
+        if _uses_moments(prob, fam):
+            r_bar.append(_no_table(prob, fam))
+            m_bar.append(jnp.einsum("pjk,pd->jkd", enc, pattern_moments)[None])
+        else:
+            table = jnp.einsum("pjk,pq->jkq", enc, weighted)[None]
+            r_bar.append(_with_reference(fam, table, n_bar))
+            m_bar.append(None)
+    return tuple(r_bar), n_bar, tuple(m_bar)
+
+
+def _no_table(prob: CompiledProblem, fam: FamilyBlock) -> Array:
+    """Return the empty ``(1, J_f, K_f, 0)`` stand-in for a table that is not computed."""
+    return jnp.zeros((1, fam.columns.shape[0], fam.kernel.n_categories, 0), prob.nodes.dtype)
+
+
+_MOMENT_CHUNK_BYTES = 16 * 2**20
+"""Largest ``(B, Q)`` array of the pattern-chunked moment E-step (DESIGN.md §4.2)."""
+
+
+def _moment_chunk_rows(prob: CompiledProblem) -> int | None:
+    """Patterns per chunk of :func:`_moment_e_step`, or ``None`` for the flat E-step (static).
+
+    Chunking needs that nothing of shape ``(P, Q)`` leaves the E-step: no covariates or
+    testlets, and every family on :func:`_uses_moments`. It is used only when a ``(P, Q)`` array
+    exceeds twice :data:`_MOMENT_CHUNK_BYTES`; smaller problems are faster in one piece.
+    """
+    if (
+        prob.covariates is not None
+        or prob.copulas
+        or not all(_uses_moments(prob, fam) for fam in prob.families)
+    ):
+        return None
+    n_patterns = prob.y.shape[0]
+    row_bytes = prob.nodes.shape[0] * prob.nodes.dtype.itemsize
+    if n_patterns * row_bytes <= 2 * _MOMENT_CHUNK_BYTES:
+        return None
+    return 1 << (max(1, _MOMENT_CHUNK_BYTES // row_bytes).bit_length() - 1)
+
+
+def _moment_e_step(prob: CompiledProblem, eta: Array, n_rows: int) -> tuple[ExpectedCounts, Array]:
+    r"""E-step by chunks of ``n_rows`` patterns, without any ``(P, Q)`` array (DESIGN.md §4.2).
+
+    Each chunk adds its :math:`\bar n_q=\sum_pc_ph_{pq}` and
+    :math:`\sum_pc_p\log\sum_qe^{\lambda_{pq}}` and returns the pattern moments
+    :math:`c_p\sum_qh_{pq}(\boldsymbol\theta_q,1)`, which are aggregated over the patterns at the
+    end. The working memory is :math:`O(BQ+PJK)` instead of :math:`O(PQ)`.
+    """
+    tables = _item_tables(prob, eta)
+    log_w = _latent_log_weights(prob, eta)[0]
+    design = _design(prob.nodes)
+    n_patterns = prob.y.shape[0]
+    n_chunks = -(-n_patterns // n_rows)
+    pad = n_chunks * n_rows - n_patterns
+    # Padding rows have count 0 and a valid response, so they add exactly nothing.
+    y = jnp.concatenate([prob.y, jnp.zeros((pad, prob.y.shape[1]), prob.y.dtype)])
+    c = jnp.concatenate([prob.counts, jnp.zeros((pad,), prob.counts.dtype)])
+
+    def body(
+        carry: tuple[Array, Array], xs: tuple[Array, Array]
+    ) -> tuple[tuple[Array, Array], Array]:
+        n_acc, ll = carry
+        y_b, c_b = xs
+        item, _ = _item_part(prob, tables, y_b, jnp.asarray(0))
+        h, lse = _softmax_lse(item + log_w)
+        weighted = c_b[:, None] * h
+        return (n_acc + jnp.sum(weighted, axis=0), ll + jnp.sum(c_b * lse)), weighted @ design
+
+    init = (jnp.zeros_like(log_w), jnp.zeros((), log_w.dtype))
+    xs = (y.reshape(n_chunks, n_rows, -1), c.reshape(n_chunks, n_rows))
+    (n_bar, loglik), chunks = jax.lax.scan(body, init, xs)
+    pattern_moments = chunks.reshape(-1, design.shape[1])[:n_patterns]
+    m_bar = tuple(
+        jnp.einsum(
+            "pjk,pd->jkd", _encode(fam, prob.y[:, fam.columns], log_w.dtype), pattern_moments
+        )[None]
+        for fam in prob.families
+    )
+    r_bar = tuple(_no_table(prob, fam) for fam in prob.families)
+    return ExpectedCounts(r_bar, n_bar[None], (), m_bar), loglik
+
+
+def _em_loglik(prob: CompiledProblem, eta: Array) -> Array:
+    """:func:`marginal_loglik` at the end of EM, chunked over patterns if the E-step was."""
+    n_rows = _moment_chunk_rows(prob)
+    if n_rows is None:
+        return marginal_loglik(prob, eta)
+    return _moment_e_step(prob, eta, n_rows)[1]
 
 
 _E_STEP_BATCH_BYTES = 32 * 2**20
@@ -1389,7 +1627,7 @@ def _blocked_e_step(prob: CompiledProblem, eta: Array) -> tuple[ExpectedCounts, 
         weighted = c_b[:, None] * h
         n_b = jnp.sum(weighted, axis=0)
         r_parts = tuple(
-            _with_reference(fam, jnp.einsum("pjk,pq->jkq", enc, weighted), n_b)
+            _with_reference(fam, _contract("pjk,pq->jkq", prob, enc, weighted), n_b)
             for fam, enc in zip(prob.families, encodings, strict=True)
         )
         return n_b, r_parts, jnp.sum(c_b * lse), h
@@ -1418,8 +1656,13 @@ def e_step(prob: CompiledProblem, eta: Array) -> tuple[ExpectedCounts, Array]:
         \bar n_{gq}=\sum_{p\in g}c_ph_{pq},\quad
         \bar r_{gjkq}=\sum_{p\in g}c_ph_{pq}\mathbf 1[y_{pj}=k]
 
-    Returns the expected counts and the marginal log-likelihood at ``eta``.
+    Returns the expected counts and the marginal log-likelihood at ``eta``. With
+    ``prob.moments``, item models linear in :math:`\boldsymbol\theta` get the moments that the
+    M-step needs instead of the table :math:`\bar r` (:class:`ExpectedCounts`).
     """
+    n_rows = _moment_chunk_rows(prob)
+    if n_rows is not None:
+        return _moment_e_step(prob, eta, n_rows)
     counts, loglik, _ = _e_step_details(prob, eta)
     return counts, loglik
 
@@ -1430,6 +1673,30 @@ def _item_q(kernel: ItemKernel, nodes: Array, r: Array, params: Array) -> Array:
     Missing responses contribute nothing because their one-hot rows are zero.
     """
     return jnp.sum(r.T * kernel.log_prob(nodes, params))
+
+
+def _moment_item_q(
+    fam: FamilyBlock, nodes: Array, moments: Array, n: Array, params: Array
+) -> Array:
+    r""":func:`_item_q` of an item model linear in the node, from its moments (DESIGN.md §4.2).
+
+    With :math:`\log P_{jk}=\log P_{j0}+k\,\mathbf a_j^\top\boldsymbol\theta+d_{jk}`
+    (Birnbaum, 1968; Muraki, 1992) and :math:`\bar r_{gj0q}=\bar n_{gq}-\sum_{k\ge1}\bar r_{gjkq}`,
+
+    .. math::
+        Q_{jg}(\xi)=\sum_{k\ge1}(k\,\mathbf a_j,d_{jk})\,\mathbf T_{gjk}^\top
+        +\sum_q\bar n_{gq}\log P_{j0}(\boldsymbol\theta_q;\xi).
+    """
+    linear = jnp.sum(moments * _rank_d_coefficients(fam, params))
+    return linear + jnp.sum(n * fam.kernel.log_prob(nodes, params)[:, 0])
+
+
+def _group_node_counts(prob: CompiledProblem, counts: ExpectedCounts) -> Array:
+    r"""``(G, Q)`` :math:`\bar n_{gq}`, also when ``counts.n`` is kept per pattern (§34)."""
+    if prob.covariates is None:
+        return counts.n
+    out: Array = jax.ops.segment_sum(counts.n, prob.group, num_segments=prob.n_groups)
+    return out
 
 
 def _normal_logw(nodes: Array, base: Array, params: Array) -> Array:
@@ -1768,6 +2035,7 @@ def _m_step_coupled(
     so parameters shared between testlets, or between a testlet and other items, get one
     update from the sum of the contributions (DESIGN.md §40.5).
     """
+    n_group = _group_node_counts(prob, counts)
     for block in prob.coupled:
         fids = block.slot_free_index
         u0 = eta[fids]
@@ -1790,9 +2058,20 @@ def _m_step_coupled(
                     total = total + _testlet_q(prob, eta_v, prob.copulas[t], counts.c[t])
             for mem in blk.members:
                 fam = prob.families[mem.family]
-                r_m = counts.r[mem.family][:, mem.positions]  # (G, n, K, Q)
                 fix_m = fam.fixed_values[:, mem.positions]  # (G, n, P_f)
                 xi = _local_to_xi(v, mem.local_index, fix_m)  # (G, n, P_f)
+                moments = counts.m[mem.family] if counts.m else None
+                if moments is not None:
+
+                    def by_moments(t: Array, n: Array, pj: Array, fam: FamilyBlock = fam) -> Array:
+                        return _moment_item_q(fam, prob.nodes, t, n, pj)
+
+                    over_items = jax.vmap(by_moments, in_axes=(0, None, 0))
+                    total = total + jnp.sum(
+                        jax.vmap(over_items)(moments[:, mem.positions], n_group, xi)
+                    )
+                    continue
+                r_m = counts.r[mem.family][:, mem.positions]  # (G, n, K, Q)
                 nodes, axis = _family_nodes(prob, mem.family)
                 if axis is not None:
                     nodes = nodes[mem.positions]
@@ -1835,6 +2114,7 @@ def _m_step_items(
     the usual objective.
     """
     new_eta = eta
+    n_group = _group_node_counts(prob, counts)
     coupled_masks = _coupled_masks(prob)
     for f, (fam, r, cmask) in enumerate(zip(prob.families, counts.r, coupled_masks, strict=True)):
         nodes, axis = _family_nodes(prob, f)
@@ -1850,7 +2130,10 @@ def _m_step_items(
             slot_p1 = jnp.where(slot_free, prob.priors.param1[safe_fid], 0.0)
             slot_p2 = jnp.where(slot_free, prob.priors.param2[safe_fid], 1.0)
         use_mixture = mixture and isinstance(fam.kernel, FourPLKernel)
-        r_items = jnp.swapaxes(r, 0, 1)  # (J_f, G, K, Q)
+        moments = counts.m[f] if counts.m else None
+        by_moments = moments is not None
+        # (J_f, G, K, Q) expected counts, or (J_f, G, K - 1, D + 1) moments (§4.2)
+        r_items = jnp.swapaxes(r if moments is None else moments, 0, 1)
         local = jnp.swapaxes(fam.local_index, 0, 1)  # (J_f, G, P_f)
         fixed = jnp.swapaxes(fam.fixed_values, 0, 1)
 
@@ -1866,15 +2149,23 @@ def _m_step_items(
             sp1: Array,
             sp2: Array,
             x: Array,
-            k: ItemKernel = fam.kernel,
+            n: Array,
+            fam: FamilyBlock = fam,
             use_mixture: bool = use_mixture,
+            by_moments: bool = by_moments,
         ) -> Array:
+            k = fam.kernel
             if not use_mixture:
 
                 def q_item(v: Array) -> Array:
                     xi = _local_to_xi(v, loc, fix)  # (G, P_f)
-                    q_lik = jnp.sum(jax.vmap(lambda rg, pg: _item_q(k, x, rg, pg))(rj, xi))
-                    return q_lik + jnp.sum(eval_log_prior(v, sk, sp1, sp2))
+                    if by_moments:
+                        q_g = jax.vmap(lambda t, ng, pg: _moment_item_q(fam, x, t, ng, pg))(
+                            rj, n, xi
+                        )
+                    else:
+                        q_g = jax.vmap(lambda rg, pg: _item_q(k, x, rg, pg))(rj, xi)
+                    return jnp.sum(q_g) + jnp.sum(eval_log_prior(v, sk, sp1, sp2))
 
                 return newton_ascent(q_item, u, free, lo, hi, n_steps, unconstrained=unconstrained)
 
@@ -1911,13 +2202,13 @@ def _m_step_items(
             slot_p1,
             slot_p2,
         )
-        solve_items: Callable[..., Array] = jax.vmap(solve_item, in_axes=(0,) * 10 + (axis,))
+        solve_items: Callable[..., Array] = jax.vmap(solve_item, in_axes=(0,) * 10 + (axis, None))
         for idx, pooled in _item_subsets(fam):
             args: tuple[Array, ...] = item_args if idx is None else tuple(a[idx] for a in item_args)
             if pooled:
                 args = _pool_groups(*args[:3]) + args[3:]
             x = nodes if axis is None or idx is None else nodes[idx]
-            u_new = solve_items(*args, x)
+            u_new = solve_items(*args, x, n_group)
             fids = fam.slot_free_index if idx is None else fam.slot_free_index[idx]
             new_eta = _scatter(new_eta, u_new, fids)
     if prob.coupled:
@@ -2079,6 +2370,8 @@ class EMResult(NamedTuple):
     em_eval_history: Array
     safeguard_history: Array
     n_safeguards: Array
+    eta_history: Array | None = None
+    """``(max_iter, n_free)`` free parameters per iteration with ``track=True``, else ``None``."""
 
 
 _SQUAREM_MAX_BACKTRACK = 10
@@ -2145,10 +2438,11 @@ class _SquaremState(NamedTuple):
     ch_hist: Array
     ev_hist: Array
     sf_hist: Array
+    eta_hist: Array | None = None
 
 
 def _zero_counts(prob: CompiledProblem, eta: Array) -> ExpectedCounts:
-    """Zero :class:`ExpectedCounts` of the shape ``e_step(prob, eta)`` returns (not evaluated)."""
+    """Zero :class:`ExpectedCounts` of the shape the EM loops' E-step returns (not evaluated)."""
     shapes = jax.eval_shape(lambda e: e_step(prob, e)[0], eta)
     zeros: ExpectedCounts = jax.tree.map(lambda sd: jnp.zeros(sd.shape, sd.dtype), shapes)
     return zeros
@@ -2184,6 +2478,11 @@ def _report(
         jax.debug.callback(on_iteration, it, loglik, log_posterior, change, n_evals, ordered=True)
 
 
+def _nan_rows(max_iter: int, eta0: Array) -> Array:
+    """Empty ``(max_iter, n_free)`` buffer of the parameter trace (DESIGN.md §51.7)."""
+    return jnp.full((max_iter, eta0.shape[0]), jnp.nan, dtype=eta0.dtype)
+
+
 def em(
     prob: CompiledProblem,
     eta0: Array,
@@ -2194,6 +2493,7 @@ def em(
     unconstrained: bool = False,
     mixture: bool = False,
     on_iteration: Callable[..., None] | None = None,
+    track: bool = False,
 ) -> EMResult:
     """Bock–Aitkin EM in a ``lax.while_loop`` (DESIGN.md §4.6, §4.7).
 
@@ -2202,22 +2502,24 @@ def em(
     iteration ``t``. EM is monotone in the log posterior (which equals the log-likelihood without
     priors). ``on_iteration`` (static; a module-level function) receives
     ``(iteration, loglik, log_posterior, change, n_em_evaluations)`` after each iteration through
-    ``jax.debug.callback`` (DESIGN.md §33).
+    ``jax.debug.callback`` (DESIGN.md §33). With the static ``track=True`` the loop state carries
+    one more array, the free parameters produced by each iteration (``EMResult.eta_history``,
+    DESIGN.md §51.7); without it the state and the compiled program are unchanged.
     """
     nan_hist = jnp.full((max_iter,), jnp.nan, dtype=eta0.dtype)
     eval_hist = jnp.zeros((max_iter,), dtype=jnp.int32)
     safe_hist = jnp.zeros((max_iter,), dtype=jnp.bool_)
     one = jnp.asarray(1, dtype=jnp.int32)
     is_eh = prob.latent.is_eh
+    if track and is_eh:
+        raise ValueError("track=True is not available for an empirical-histogram latent.")
 
-    def cond(state: tuple[Array, Array, Array, Array, Array, Array, Array, Array]) -> Array:
-        _, _, it, change, _, _, _, _ = state
+    def cond(state: tuple[Array, ...]) -> Array:
+        it, change = state[2], state[3]
         return (it < max_iter) & (change >= tol)
 
-    def body(
-        state: tuple[Array, Array, Array, Array, Array, Array, Array, Array],
-    ) -> tuple[Array, Array, Array, Array, Array, Array, Array, Array]:
-        eta, eh_w, it, _, ll_hist, lp_hist, ch_hist, ev_hist = state
+    def body(state: tuple[Array, ...]) -> tuple[Array, ...]:
+        eta, eh_w, it, _, ll_hist, lp_hist, ch_hist, ev_hist = state[:8]
         prob_t = _with_eh_weights(prob, eh_w) if is_eh else prob
         counts, ll = e_step(prob_t, eta)
         lp = ll + log_prior(prob_t, eta)
@@ -2233,7 +2535,7 @@ def em(
             change = jnp.max(jnp.abs(new_eta - eta), initial=0.0)
         next_it = it + one
         _report(on_iteration, next_it, ll, lp, change, next_it)
-        return (
+        out = (
             new_eta,
             new_w,
             next_it,
@@ -2243,8 +2545,9 @@ def em(
             ch_hist.at[it].set(change),
             ev_hist.at[it].set(next_it),
         )
+        return (*out, state[8].at[it].set(new_eta)) if track else out
 
-    init = (
+    init: tuple[Array, ...] = (
         eta0,
         prob.latent.eh_weights,
         jnp.asarray(0, dtype=jnp.int32),
@@ -2254,11 +2557,12 @@ def em(
         nan_hist,
         eval_hist,
     )
-    eta, eh_w, n_iter, change, ll_hist, lp_hist, ch_hist, ev_hist = jax.lax.while_loop(
-        cond, body, init
-    )
+    if track:
+        init = (*init, _nan_rows(max_iter, eta0))
+    final = jax.lax.while_loop(cond, body, init)
+    eta, eh_w, n_iter, change, ll_hist, lp_hist, ch_hist, ev_hist = final[:8]
     prob_fin = _with_eh_weights(prob, eh_w) if is_eh else prob
-    final_ll = marginal_loglik(prob_fin, eta)
+    final_ll = _em_loglik(prob_fin, eta)
     return EMResult(
         eta=eta,
         eh_weights=eh_w,
@@ -2273,6 +2577,7 @@ def em(
         em_eval_history=ev_hist,
         safeguard_history=safe_hist,
         n_safeguards=jnp.asarray(0, dtype=jnp.int32),
+        eta_history=final[8] if track else None,
     )
 
 
@@ -2509,7 +2814,7 @@ def _squarem_eh(
     out = jax.lax.while_loop(cond, body, init)
     eta, eh_w = out.eta, out.eh_w
     prob_fin = _with_eh_weights(prob, eh_w)
-    final_ll = marginal_loglik(prob_fin, eta)
+    final_ll = _em_loglik(prob_fin, eta)
     return EMResult(
         eta=eta,
         eh_weights=eh_w,
@@ -2537,6 +2842,7 @@ def squarem(
     unconstrained: bool = False,
     mixture: bool = False,
     on_iteration: Callable[..., None] | None = None,
+    track: bool = False,
 ) -> EMResult:
     r"""SQUAREM-accelerated Bock–Aitkin EM (Varadhan & Roland, 2008, scheme S3; DESIGN §4.6, §4.7).
 
@@ -2563,9 +2869,13 @@ def squarem(
     step :math:`\theta_{\text{new}}=F(\theta')` of an accepted candidate (3 EM map evaluations;
     DESIGN.md §15.12); if no backtracked candidate is acceptable,
     :math:`\theta_{\text{new}}=\theta_2` is used directly (2 EM map evaluations). Runs entirely
-    inside ``lax.while_loop``, one M-step per pass (DESIGN.md §28.1).
+    inside ``lax.while_loop``, one M-step per pass (DESIGN.md §28.1). With the static
+    ``track=True`` the accepted iterate of each iteration is kept in ``EMResult.eta_history``
+    (DESIGN.md §51.7); without it the loop state is unchanged.
     """
     if prob.latent.is_eh:
+        if track:
+            raise ValueError("track=True is not available for an empirical-histogram latent.")
         return _squarem_eh(
             prob,
             eta0,
@@ -2706,6 +3016,11 @@ def squarem(
             ch_hist=state.ch_hist.at[record].set(change, mode="drop"),
             ev_hist=state.ev_hist.at[record].set(next_evals, mode="drop"),
             sf_hist=state.sf_hist.at[record].set(fired, mode="drop"),
+            eta_hist=(
+                state.eta_hist.at[record].set(new, mode="drop")
+                if state.eta_hist is not None
+                else None
+            ),
         )
 
     init = _SquaremState(
@@ -2726,10 +3041,11 @@ def squarem(
         ch_hist=nan_hist,
         ev_hist=eval_hist,
         sf_hist=safe_hist,
+        eta_hist=_nan_rows(max_iter, eta0) if track else None,
     )
     out = jax.lax.while_loop(cond, body, init)
     eta = out.eta
-    final_ll = marginal_loglik(prob, eta)
+    final_ll = _em_loglik(prob, eta)
     return EMResult(
         eta=eta,
         eh_weights=prob.latent.eh_weights,
@@ -2744,6 +3060,7 @@ def squarem(
         em_eval_history=out.ev_hist,
         safeguard_history=out.sf_hist,
         n_safeguards=out.n_safe,
+        eta_history=out.eta_hist,
     )
 
 
@@ -2751,6 +3068,8 @@ ANDERSON_MEMORY = 5
 """Number of secant pairs :math:`m` kept by :func:`anderson` (DESIGN.md §15.50)."""
 _ANDERSON_STOP_RUN = 2
 """Anderson iterates below ``tol``, with no larger change in between, needed to stop (§15.50)."""
+_ANDERSON_PLAIN_STOP_RUN = 20
+"""Accepted iterates of any kind below ``tol`` in a row that also stop :func:`anderson` (§15.50)."""
 _ANDERSON_LP_SLACK = 1e-13
 """Relative rounding slack of the log-posterior comparison in :func:`anderson` (§15.50)."""
 
@@ -2765,13 +3084,16 @@ def anderson(
     unconstrained: bool = False,
     mixture: bool = False,
     on_iteration: Callable[..., None] | None = None,
+    track: bool = False,
 ) -> EMResult:
     r"""Anderson-accelerated Bock–Aitkin EM with a monotone restart safeguard (DESIGN.md §15.50).
 
     Anderson acceleration (Anderson, 1965; type II in the notation of Fang & Saad, 2009; for EM,
-    Henderson & Varadhan, 2019) of the EM map :math:`F`, on the unconstrained coordinates
-    :math:`z=T(\eta)` of DESIGN.md §15.47 (logit/log for bounded parameters, identity
-    otherwise; for ``EmpiricalHistogram`` the weights enter as :math:`\sqrt w`, §15.36). With
+    Henderson & Varadhan, 2019) of the EM map :math:`F`, on the coordinates :math:`z=T(\eta)`:
+    the log transform of DESIGN.md §15.47 for a parameter with one bound, and the identity for
+    the others, including parameters with two bounds such as the asymptotes :math:`g` and
+    :math:`u` (§15.50; for ``EmpiricalHistogram`` the weights enter as :math:`\sqrt w`,
+    §15.36). With
     residual :math:`g_k=T(F(\eta_k))-z_k` and the last :math:`m_k\le m` differences
     :math:`\Delta Z=[z_{i+1}-z_i]`, :math:`\Delta G=[g_{i+1}-g_i]`,
 
@@ -2789,14 +3111,20 @@ def anderson(
     Convergence: the largest absolute change of the accepted iterate and of the EM step from it,
     :math:`\max(\lVert\eta_k-\eta_{k-1}\rVert_\infty,\lVert F(\eta_k)-\eta_k\rVert_\infty)<`
     ``tol``, on ``_ANDERSON_STOP_RUN`` accepted Anderson iterates with no accepted iterate
-    above ``tol`` in between (plain EM steps after a restart neither count nor reset); the
-    estimate returned is :math:`F(\eta_k)`.
+    above ``tol`` in between (plain EM steps after a restart neither count nor reset), or on
+    ``_ANDERSON_PLAIN_STOP_RUN`` accepted iterates of any kind in a row. The second rule is the
+    plain-EM rule for fits where candidate after candidate is rejected, so that no Anderson
+    iterate is accepted (#265); the estimate returned is :math:`F(\eta_k)`.
     ``n_em_evaluations`` counts every E-step, rejected candidates included; ``n_safeguards``
     counts accepted iterations preceded by a rejection or an infeasible candidate.
-    ``on_iteration`` is as in :func:`em`.
+    ``on_iteration`` is as in :func:`em`. With the static ``track=True`` row ``t`` of
+    ``EMResult.eta_history`` is the EM image :math:`F(\eta_k)` of the iterate accepted in
+    iteration ``t`` (the last row is the estimate; DESIGN.md §51.7).
     """
     is_eh = prob.latent.is_eh
     n_free = eta0.shape[0]
+    if track and is_eh:
+        raise ValueError("track=True is not available for an empirical-histogram latent.")
     if n_free == 0 and not is_eh:
         return em(
             prob,
@@ -2807,9 +3135,13 @@ def anderson(
             unconstrained=unconstrained,
             mixture=mixture,
             on_iteration=on_iteration,
+            track=track,
         )
     lower, upper = _eta_bounds(prob, eta0)
     kind = _transform_kind(jnp.ones_like(eta0, dtype=jnp.bool_), lower, upper)
+    # Two-sided bounds (code 1, the asymptotes g and u): natural scale. On the logit scale an
+    # estimate on a bound is at infinity and the map has no fixed point (#265).
+    kind = jnp.where(kind == 1, 0, kind)
     n_groups = prob.n_groups
     n_nodes = prob.nodes.shape[0]
     w0 = prob.latent.eh_weights
@@ -2860,6 +3192,7 @@ def anderson(
         prev_g: Array
         has_prev: Array
         n_ok: Array
+        n_run: Array
         pending: Array
         it: Array
         n_evals: Array
@@ -2870,6 +3203,7 @@ def anderson(
         ch_hist: Array
         ev_hist: Array
         sf_hist: Array
+        eta_hist: Array | None = None
 
     def cond(st: _State) -> Array:
         return (~st.converged) & (st.it < max_iter) & (st.n_evals < 2 * max_iter)
@@ -2909,6 +3243,9 @@ def anderson(
             # Only Anderson iterates count towards the stopping run, and only a large change resets
             # it: plain EM steps right after a restart are often tiny far from the optimum.
             n_ok = jnp.where(stat < tol, st.n_ok + st.is_aa.astype(jnp.int32), zero)
+            # A run of accepted iterates of any kind below ``tol`` also stops: when every candidate
+            # is rejected the accepted iterates are plain EM steps, and the plain-EM rule applies.
+            n_run = jnp.where(stat < tol, st.n_run + one, zero)
             z = pack(st.eta, st.w)
             g = pack(f_eta, f_w) - z
             push = st.has_prev
@@ -2944,16 +3281,18 @@ def anderson(
                 prev_g=g,
                 has_prev=~reset,
                 n_ok=n_ok,
+                n_run=n_run,
                 pending=reset,
                 it=it + one,
                 n_evals=n_evals,
                 n_safe=st.n_safe + st.pending.astype(jnp.int32),
-                converged=n_ok >= _ANDERSON_STOP_RUN,
+                converged=(n_ok >= _ANDERSON_STOP_RUN) | (n_run >= _ANDERSON_PLAIN_STOP_RUN),
                 ll_hist=st.ll_hist.at[it].set(ll),
                 lp_hist=st.lp_hist.at[it].set(lp),
                 ch_hist=st.ch_hist.at[it].set(stat),
                 ev_hist=st.ev_hist.at[it].set(n_evals),
                 sf_hist=st.sf_hist.at[it].set(st.pending),
+                eta_hist=st.eta_hist.at[it].set(f_eta) if st.eta_hist is not None else None,
             )
 
         out: _State = jax.lax.cond(accept, accepted, rejected, None)
@@ -2986,6 +3325,7 @@ def anderson(
         prev_g=jnp.zeros((n_z,), dtype=dtype),
         has_prev=false,
         n_ok=zero,
+        n_run=zero,
         pending=false,
         it=zero,
         n_evals=zero,
@@ -2996,11 +3336,12 @@ def anderson(
         ch_hist=nan_hist,
         ev_hist=jnp.zeros((max_iter,), dtype=jnp.int32),
         sf_hist=jnp.zeros((max_iter,), dtype=jnp.bool_),
+        eta_hist=_nan_rows(max_iter, eta0) if track else None,
     )
     fin = jax.lax.while_loop(cond, body, init)
     eta, eh_w = fin.f_eta_acc, fin.f_w_acc
     prob_fin = _with_eh_weights(prob, eh_w) if is_eh else prob
-    final_ll = marginal_loglik(prob_fin, eta)
+    final_ll = _em_loglik(prob_fin, eta)
     return EMResult(
         eta=eta,
         eh_weights=eh_w,
@@ -3015,6 +3356,7 @@ def anderson(
         em_eval_history=fin.ev_hist,
         safeguard_history=fin.sf_hist,
         n_safeguards=fin.n_safe,
+        eta_history=fin.eta_hist,
     )
 
 

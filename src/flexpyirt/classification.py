@@ -17,7 +17,7 @@ import pandas as pd
 
 from flexpyirt import _classification, _core, _information
 from flexpyirt._compile import coerce_groups
-from flexpyirt._precision import check_x64
+from flexpyirt._precision import check_precision, full_precision
 from flexpyirt.errors import SpecificationError
 from flexpyirt.information import (
     _group_names,
@@ -261,7 +261,13 @@ def _points(
         weights = np.exp(np.asarray(_core._latent_log_weights(prob, eta)))
         weights = weights / weights.sum(axis=1, keepdims=True)
         return [(g, nodes, weights[g], None) for g in range(len(names))]
-    scores = res.score(data, method=score_method, group=group, item_names=item_names)  # type: ignore[arg-type]
+    scores = res.score(
+        data,
+        method=score_method,  # type: ignore[arg-type]
+        group=group,
+        item_names=item_names,
+        progress=False,
+    )
     theta = scores["theta"].to_numpy(dtype=np.float64)
     if not np.all(np.isfinite(theta)):
         bad = int(np.sum(~np.isfinite(theta)))
@@ -281,6 +287,7 @@ def _points(
     return out
 
 
+@full_precision
 def classification_accuracy(
     res: FitResult,
     *,
@@ -357,14 +364,12 @@ def classification_accuracy(
 
     Raises
     ------
-    PrecisionError
-        If JAX is not configured for 64-bit floating point.
     SpecificationError
         For a multidimensional model, an unknown ``method`` / ``scale`` / ``score_method``,
         invalid cut scores, ``group`` / ``item_names`` / ``score_method`` without ``data``, or a
         non-finite estimate in the P approach.
     """
-    check_x64()
+    check_precision()
     _require_unidimensional(res, "classification_accuracy()")
     if method not in get_args(ClassificationMethod):
         raise SpecificationError(

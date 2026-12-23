@@ -1,7 +1,8 @@
 """Keep the documentation honest, in both languages.
 
-- Every ```python block in README / docs/index / docs/guide (English and Japanese) runs, top to
-  bottom, in one namespace per file (later blocks may use names from earlier ones).
+- Every ```python block in README / docs/index / docs/guide / docs/reference (English and
+  Japanese) runs, top to bottom, in one namespace per file (later blocks may use names from
+  earlier ones).
 - English and Japanese versions have the same code (comments and docstrings aside).
 - Every document has its counterpart (``X.md`` <-> ``X.ja.md``).
 - Every public name in ``flexpyirt.__all__`` and ``flexpyirt.errors.__all__`` is documented in
@@ -34,13 +35,14 @@ RUNNABLE = [
     "docs/index.ja.md",
     "docs/guide.md",
     "docs/guide.ja.md",
+    "docs/reference.md",
+    "docs/reference.ja.md",
 ]
-GITHUB_BLOB = "https://github.com/takuizum/flexpyirt/blob/main/"
 DOCS_SITE = "https://takuizum.github.io/flexpyirt/"
+BENCHMARK_RESULTS = "https://github.com/takuizum/flexpyirt-tutorials/blob/main/benchmarks/results/"
 PAIRED = [
     "README",
     "CONTRIBUTING",
-    "benchmarks/README",
     *(f"docs/{p.stem}" for p in (ROOT / "docs").glob("*.md")),
     *(f"docs/dev/{p.stem}" for p in (ROOT / "docs" / "dev").glob("*.md")),
 ]
@@ -63,8 +65,12 @@ def _code_only(block: str) -> list[str]:
 
 @pytest.mark.parametrize(
     "doc",
-    # The user guide fits many models (minutes on CI): slow. README and docs/index stay on PR CI.
-    [pytest.param(d, marks=pytest.mark.slow) if "guide" in d else d for d in RUNNABLE],
+    # The user guide and the API reference fit many models (minutes on CI): slow. README and
+    # docs/index stay on PR CI.
+    [
+        pytest.param(d, marks=pytest.mark.slow) if "guide" in d or "reference" in d else d
+        for d in RUNNABLE
+    ],
 )
 def test_code_blocks_run(doc: str, capsys: pytest.CaptureFixture[str]) -> None:
     blocks = _blocks(ROOT / doc)
@@ -90,7 +96,10 @@ def test_documents_come_in_pairs(stem: str) -> None:
     if not en.exists() and not ja.exists():
         pytest.skip(f"{stem} is not on this branch")
     assert en.exists(), f"{en.name} is missing (counterpart of {ja.name})"
-    assert ja.exists(), f"{ja.name} is missing (counterpart of {en.name})"
+    # A page of the site may have its Japanese version built from locale/ja/X.po (DESIGN.md §45).
+    memory = ROOT / "locale" / "ja" / f"{stem.removeprefix('docs/')}.po"
+    built = stem.startswith("docs/") and not stem.startswith("docs/dev/") and memory.exists()
+    assert ja.exists() or built, f"{ja.name} is missing (counterpart of {en.name})"
 
 
 @pytest.mark.parametrize("stem", sorted({p.removesuffix(".ja") for p in PAIRED}))
@@ -119,8 +128,9 @@ def test_reference_covers_public_api(doc: str) -> None:
     sorted(
         str(p.relative_to(ROOT))
         for p in ROOT.rglob("*.ja.md")
-        # Skip hidden directories (.venv, local worktrees under .claude/, ...): not the repo's docs.
-        if not any(part.startswith(".") for part in p.relative_to(ROOT).parts)
+        # Skip hidden directories (.venv, local worktrees under .claude/, ...) and the build
+        # output (build/docs_site holds generated copies): not the repo's docs.
+        if not any(part.startswith(".") or part == "build" for part in p.relative_to(ROOT).parts)
     ),
 )
 def test_japanese_docs_link_to_japanese_docs(doc: str) -> None:
@@ -129,17 +139,13 @@ def test_japanese_docs_link_to_japanese_docs(doc: str) -> None:
     body = [line for line in lines if not line.startswith("[English](")]
     text = "\n".join(body)
     links = re.findall(r"\]\(([^)#\s]+\.md)(?:#[^)]*)?\)", text)
-    results_dir = (ROOT / "benchmarks" / "results").resolve()
     english = []
     for link in links:
         if link.endswith(".ja.md"):
             continue
-        # Generated benchmark result tables under benchmarks/results/ are language-neutral.
-        if link.startswith(GITHUB_BLOB):
-            target = (ROOT / link.removeprefix(GITHUB_BLOB)).resolve()
-        else:
-            target = (doc_path.parent / link).resolve()
-        if results_dir in target.parents:
+        # Generated result tables (benchmarks in flexpyirt-tutorials, studies here) are
+        # language-neutral.
+        if link.startswith(BENCHMARK_RESULTS) or "studies/results/" in link:
             continue
         english.append(link)
     # Pages of the documentation site: the Japanese site lives under /ja/.

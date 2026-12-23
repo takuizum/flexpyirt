@@ -34,7 +34,8 @@ from flexpyirt._compile import (
     eh_param_count,
 )
 from flexpyirt._json import dump_fit_result, load_fit_result
-from flexpyirt._precision import check_x64
+from flexpyirt._precision import check_precision, float_dtype, full_precision
+from flexpyirt._progress import ProgressLine, check_progress, progress_line
 from flexpyirt.errors import FlexpyirtWarning, SpecificationError
 from flexpyirt.items import ItemKernel, irt_dependency_indices, irt_names, irt_thresholds
 from flexpyirt.latent import (
@@ -43,7 +44,7 @@ from flexpyirt.latent import (
     mixture_components,
     mixture_param_names,
 )
-from flexpyirt.method import BAEM, MHRM
+from flexpyirt.method import BAEM, MHRM, SOMALA
 from flexpyirt.quadrature import MAX_FACTORS, Quadrature
 
 if TYPE_CHECKING:
@@ -62,9 +63,9 @@ ScoreMethod = Literal["EAP", "MAP", "ML", "WLE", "PV", "EAPsum"]
 _SCORE_METHODS: tuple[str, ...] = ("EAP", "MAP", "ML", "WLE", "PV", "EAPsum")
 
 _eap = jax.jit(_core.eap)
-_map = jax.jit(_scoring.map_scores)
-_ml = jax.jit(_scoring.ml_scores)
-_wle = jax.jit(_scoring.wle_scores)
+_map = jax.jit(_scoring.map_scores, static_argnames=("n_grid", "n_steep_items", "multimodal"))
+_ml = jax.jit(_scoring.ml_scores, static_argnames=("n_grid", "n_steep_items", "multimodal"))
+_wle = jax.jit(_scoring.wle_scores, static_argnames=("n_grid", "n_steep_items", "multimodal"))
 _pv = jax.jit(_scoring.plausible_values, static_argnames=("n_draws",))
 _summed_score_eap = jax.jit(_information.summed_score_eap)
 _summed_score_eap_by_pattern = jax.jit(_information.summed_score_eap_by_pattern)
@@ -111,7 +112,7 @@ def _mixture_derived(
     autodiff; Oehlert, 1992). SEs are NaN without ``vcov``.
     """
     k = (len(names) + 1) // 3
-    vals, jac = _mixture_val_and_jac(jnp.asarray(est, dtype=jnp.float64))
+    vals, jac = _mixture_val_and_jac(jnp.asarray(est, dtype=float))
     vals_np = np.asarray(vals, dtype=float)
     jac_np = np.asarray(jac, dtype=float)
     free = fids >= 0
@@ -163,7 +164,7 @@ def _delta_irt_thresholds(
     variance; if no parameter entering :math:`g_m` is free, or ``vcov`` is ``None``, the SE is
     NaN). Casella & Berger (2002); Oehlert (1992).
     """
-    vals_j, jac_j = _irt_val_and_jac(kernel)(jnp.asarray(xi, dtype=jnp.float64))
+    vals_j, jac_j = _irt_val_and_jac(kernel)(jnp.asarray(xi, dtype=float))
     b_vals = np.asarray(vals_j, dtype=float)
     jac = np.asarray(jac_j, dtype=float)
     b_ses = np.full(b_vals.shape, np.nan, dtype=float)
@@ -300,6 +301,11 @@ def _frame_to_html_table(df: pd.DataFrame, *, digits: int = 4) -> str:
     )
 
 
+def _format_fit_value(value: float, digits: int) -> str:
+    """Format a log-likelihood; a stochastic fit with ``loglik=None`` leaves it unevaluated."""
+    return "not evaluated" if np.isnan(value) else f"{value:.{digits}f}"
+
+
 @dataclass(frozen=True)
 class FitResult:
     r"""Result of :func:`flexpyirt.fit`.
@@ -339,6 +345,9 @@ class FitResult:
         Number of iterations of the ``float32`` warmup of ``BAEM(warmup_dtype="float32")``
         (0 without warmup). They are not counted in ``n_iter``, ``n_em_evaluations`` or
         ``history``, which describe the ``float64`` stage that produced the estimates.
+    dtype : {"float64", "float32"}
+        Floating-point precision of the fit: ``"float64"`` when JAX ran with
+        ``jax_enable_x64``, else ``"float32"`` (DESIGN.md §44).
 
     Notes
     -----
@@ -364,7 +373,7 @@ class FitResult:
     _model: Model = field(repr=False)
     _eta: np.ndarray = field(repr=False)
     _quadrature: Quadrature = field(repr=False)
-    _method: BAEM | MHRM = field(default_factory=BAEM, repr=False)
+    _method: BAEM | MHRM | SOMALA = field(default_factory=BAEM, repr=False)
     _eh_weights: np.ndarray | None = field(default=None, repr=False)
     _sum_weights: float | None = field(default=None, repr=False)
     _n_clusters: int | None = field(default=None, repr=False)
@@ -373,6 +382,20 @@ class FitResult:
     _item_design: pd.DataFrame | None = field(default=None, repr=False)
     _design_vcov: np.ndarray | None = field(default=None, repr=False)
     _rotation: Any = field(default=None, repr=False)
+    _dtype: str = field(default_factory=float_dtype, repr=False)
+    _trace: pd.DataFrame | None = field(default=None, repr=False)
+
+    @property
+    def trace(self) -> pd.DataFrame | None:
+        """Free parameters after every MH-RM cycle or SOMALA epoch, or ``None`` (DESIGN.md §51).
+
+        Set by ``fit(..., track="params")`` with ``method=MHRM()`` or ``SOMALA()``: the column
+        ``iter`` (as in ``history``) and one column per free parameter in ``free_id`` order,
+        labelled ``item:param`` (``group:item:param`` when that is ambiguous). SOMALA rows are
+        the iterates after each epoch, not the averaged estimate; an exploratory fit traces the
+        chain before reflection and rotation. Not saved by :meth:`to_json`.
+        """
+        return None if self._trace is None else self._trace.copy()
 
     @property
     def starts(self) -> pd.DataFrame | None:
@@ -395,6 +418,15 @@ class FitResult:
         return self.se_method
 
     @property
+    def dtype(self) -> str:
+        """Floating-point precision of the fit, ``"float64"`` or ``"float32"`` (DESIGN.md §44).
+
+        It is the precision JAX ran in (``jax_enable_x64`` on or off). Methods called later
+        compute in the precision JAX runs in at that time.
+        """
+        return self._dtype
+
+    @property
     def n_warmup_iter(self) -> int:
         """Number of ``float32`` warmup iterations (0 without warmup; DESIGN.md §29)."""
         return self._n_warmup_iter
@@ -415,7 +447,7 @@ class FitResult:
         if self._rotation is not None:
             # A rotated result fixes the slopes in its table; it has the parameters of the fit
             # it was rotated from (DESIGN.md §41.7).
-            return int(self._rotation.n_params)
+            return self._unrotated.n_params
         n_design = 0 if self._item_design is None else len(self._item_design)
         return (
             int(self._eta.shape[0])
@@ -446,6 +478,18 @@ class FitResult:
         """Whether the model was fitted with sampling weights (DESIGN.md §17.4)."""
         return self._sum_weights is not None
 
+    @property
+    def _unrotated(self) -> FitResult:
+        """The fit a rotated result was rotated from; the fit itself otherwise (§41.7).
+
+        A rotated result has only the intercepts in ``_eta`` and as free rows, so statistics that
+        count the free parameters or differentiate with respect to them must read this fit.
+        """
+        if self._rotation is None:
+            return self
+        unrotated: FitResult = self._rotation.unrotated
+        return unrotated
+
     def _require_unrotated(self, what: str) -> None:
         """Raise for methods that refit or need an identified parameterization (§41.7)."""
         if self._rotation is not None:
@@ -462,10 +506,11 @@ class FitResult:
         return self._method
 
     def _require_em(self, what: str) -> None:
-        """Raise for methods that refit, on an MH-RM result (DESIGN.md §42.6)."""
-        if isinstance(self._method, MHRM):
+        """Raise for methods that refit, on an MH-RM or SOMALA result (DESIGN.md §42.6)."""
+        if isinstance(self._method, (MHRM, SOMALA)):
+            name = "an MH-RM" if isinstance(self._method, MHRM) else "a SOMALA"
             raise SpecificationError(
-                f"{what} refits the model and is not available for an MH-RM fit yet; refit with "
+                f"{what} refits the model and is not available for {name} fit yet; refit with "
                 "method=BAEM() first."
             )
 
@@ -517,11 +562,15 @@ class FitResult:
         slopes :math:`\mathbf A^*=\mathbf A\mathbf T^{-\top}` (oblique) or
         :math:`\mathbf A\mathbf T` (orthogonal), the same intercepts and the latent
         distribution :math:`N(\mathbf 0,\boldsymbol\Phi)`; its likelihood is the same.
-        Scores, information, item fit, plots and simulation then refer to the rotated factors
+        Scores, information, plots and simulation then refer to the rotated factors
         (mirt: ``coef(fit, rotate = )``, ``fscores(fit, rotate = )``). The slopes and
         :math:`\boldsymbol\Phi` are fixed in the parameter table; with ``se=True`` their
-        ``se`` column holds delta-method standard errors. ``bootstrap()``, ``profile_ci()``,
-        ``lagrange()`` and ``to_json()`` raise on the rotated result: use the unrotated fit.
+        ``se`` column holds delta-method standard errors. :attr:`vcov` keeps only the intercepts,
+        so :func:`link` and :func:`link_multiple` report no standard errors for a rotated result.
+        ``bootstrap()``, ``profile_ci()``,
+        ``lagrange()``, ``project()`` and ``to_json()`` raise on the rotated result: use the
+        unrotated fit. ``item_fit()`` and ``m2()`` do not depend on the rotation and are computed
+        from the unrotated fit, whose slopes are among the free parameters they count.
 
         Parameters
         ----------
@@ -757,6 +806,7 @@ class FitResult:
 
     # ---- scoring -----------------------------------------------------------------------------
 
+    @full_precision
     def score(
         self,
         data: Any,
@@ -767,6 +817,8 @@ class FitResult:
         key: Array | None = None,
         n_draws: int = 5,
         covariates: Any = None,
+        multimodal: bool = False,
+        progress: bool = True,
     ) -> pd.DataFrame:
         r"""Score respondents on the fitted model.
 
@@ -788,6 +840,12 @@ class FitResult:
           with no finite maximum (all lowest / all highest observed categories, or diverging
           3PL/4PL tails) return ``-inf`` / ``+inf`` with SE ``NaN``; all-missing rows return
           ``NaN`` with SE ``NaN``.
+
+          ``"MAP"``, ``"ML"`` and ``"WLE"`` run safeguarded Newton from each pattern's EAP
+          estimate, as mirt's ``fscores()`` runs ``nlm()`` from it. With 3PL / 4PL items,
+          testlets or custom items (and for ``"WLE"`` with any items) the objective can have
+          several local maxima, and that search returns the one EAP leads to; pass
+          ``multimodal=True`` to search for the highest (DESIGN.md §15.52, §15.53, §15.55).
         - ``"WLE"``: weighted likelihood estimate (Warm, 1989; Firth, 1993) solving
           :math:`\partial\log L/\partial\theta + J(\theta)/(2I(\theta)) = 0` with observed-item
           Fisher test information :math:`I(\theta)` and :math:`J(\theta)=\partial I/\partial\theta`
@@ -828,6 +886,21 @@ class FitResult:
             :math:`N(\mu+\mathbf x_i^\top\boldsymbol\beta,\sigma^2)`, so the plausible values
             are conditioned on the covariates (Mislevy, 1991; DESIGN.md §34). ``"EAPsum"`` is not
             available for these models.
+        multimodal : bool, default False
+            ``"MAP"``, ``"ML"`` and ``"WLE"`` only. When the objective can have several local
+            maxima, also search from the highest point of a grid on :math:`[-20, 20]` (for
+            unidimensional models; its spacing follows the largest slope down to 0.03125, and a
+            2PL / 3PL / 4PL item with a slope above 16 adds start points across its own
+            transition) or from the best quadrature node (for multidimensional models), and
+            return the higher maximum. Slower, and for ``"WLE"`` it can move an estimate to a
+            narrow peak of :math:`\tfrac12\log I(\theta)` next to a very steep item. Models
+            whose objective is concave (2PL / Rasch, graded, (generalized) partial credit and
+            nominal items without testlets, for ``"MAP"`` and ``"ML"``) give the same scores
+            either way.
+        progress : bool, default True
+            Show the stage (coding the responses, then the method on the distinct response
+            patterns) and a summary line on ``sys.stderr`` (DESIGN.md §33.7). Each scorer is one
+            compiled call, so the line names the stage rather than counting respondents.
 
         Returns
         -------
@@ -841,15 +914,15 @@ class FitResult:
 
         Raises
         ------
-        PrecisionError
-            If JAX is not configured for 64-bit floating point.
         SpecificationError
             If ``method`` is unknown, ``key`` is missing or invalid for ``"PV"``, ``key`` is
-            supplied for a non-PV method, ``n_draws`` is not a positive integer, or
+            supplied for a non-PV method, ``multimodal=True`` is given for a method other than
+            ``"MAP"``, ``"ML"`` and ``"WLE"``, ``n_draws`` is not a positive integer, or
             ``method="EAPsum"`` is used with a multidimensional model or a latent distribution
             other than ``Normal``.
         """
-        check_x64()
+        check_precision()
+        check_progress(progress)
         if method not in _SCORE_METHODS:
             raise SpecificationError(
                 f"Unsupported scoring method {method!r}; use one of {_SCORE_METHODS}."
@@ -903,15 +976,58 @@ class FitResult:
                 raise SpecificationError(f"n_draws must be a positive integer, got {n_draws!r}.")
         elif key is not None:
             raise SpecificationError(f"key= is only used with method='PV', not {method!r}.")
+        if not isinstance(multimodal, bool):
+            raise SpecificationError(f"multimodal must be True or False, got {multimodal!r}.")
+        if multimodal and method not in ("MAP", "ML", "WLE"):
+            raise SpecificationError(
+                f"multimodal=True is only used with method='MAP', 'ML' or 'WLE', not {method!r}."
+            )
 
         if self._model.is_reduced and method != "EAP":
             raise SpecificationError(
                 f"method={method!r} is not supported for bifactor and two-tier models yet; use "
                 "method='EAP' (DESIGN.md §17.1, §17.2)."
             )
+        with progress_line(f"Scoring ({method})", enabled=progress) as line:
+            line.update("coding the responses", force=True)
+            scores = self._score_compute(
+                data,
+                method=method,
+                group=group,
+                item_names=item_names,
+                key=key,
+                n_draws=n_draws,
+                covariates=covariates,
+                multimodal=multimodal,
+                line=line,
+            )
+            line.close(f"{len(scores)} respondents")
+        return scores
+
+    def _score_compute(
+        self,
+        data: Any,
+        *,
+        method: ScoreMethod,
+        group: Any,
+        item_names: list[str] | None,
+        key: Array | None,
+        n_draws: int,
+        covariates: Any,
+        multimodal: bool,
+        line: ProgressLine,
+    ) -> pd.DataFrame:
+        """Compute the scores of :meth:`score` after its checks; ``line`` shows the stage."""
         if self._quadrature.kind == "adaptive_qmc":
             return self._score_adaptive(
-                data, method=method, group=group, item_names=item_names, key=key, n_draws=n_draws
+                data,
+                method=method,
+                group=group,
+                item_names=item_names,
+                key=key,
+                n_draws=n_draws,
+                multimodal=multimodal,
+                line=line,
             )
         y = coerce_responses(data, self._model, item_names=item_names)
         codes, _ = coerce_groups(group, self._model, y.shape[0], require_all=False)
@@ -928,6 +1044,7 @@ class FitResult:
         eta = jnp.asarray(self._eta)
         n = compiled.n_patterns
         inverse = compiled.inverse
+        line.update(f"{method} on {n} response patterns ({y.shape[0]} respondents)")
         index = data.index if isinstance(data, pd.DataFrame) else None
 
         if method == "PV":
@@ -983,8 +1100,23 @@ class FitResult:
                 index=index,
             )
 
-        scorer = {"EAP": _eap, "MAP": _map, "ML": _ml, "WLE": _wle}[method]
-        theta, se = scorer(compiled.problem, eta)
+        if method == "EAP":
+            theta, se = _eap(compiled.problem, eta)
+        else:
+            # With multimodal, the 1-D mode searches start from a grid as well as from EAP
+            # (DESIGN.md §15.52); the multidimensional ones take their second start from the
+            # nodes (§15.53). Without it, every search starts from EAP only (§15.55).
+            scorer = {"MAP": _map, "ML": _ml, "WLE": _wle}[method]
+            one_dim = multimodal and not self._model.is_multidimensional
+            n_grid = (
+                _scoring.start_grid_size(compiled.problem, eta)
+                if one_dim
+                else _scoring._START_GRID_SIZES[0]
+            )
+            n_steep = _scoring.steep_item_count(compiled.problem, eta) if one_dim else 0
+            theta, se = scorer(
+                compiled.problem, eta, n_grid=n_grid, n_steep_items=n_steep, multimodal=multimodal
+            )
         if self._model.is_multidimensional:
             theta_obs = np.asarray(theta)[:n][inverse]
             se_obs = np.asarray(se)[:n][inverse]
@@ -1008,6 +1140,8 @@ class FitResult:
         item_names: Sequence[str] | None,
         key: Any,
         n_draws: int,
+        line: ProgressLine,
+        multimodal: bool = False,
     ) -> pd.DataFrame:
         """Score with per-pattern adaptive nodes (DESIGN.md §41.11).
 
@@ -1026,6 +1160,7 @@ class FitResult:
         codes = np.asarray(codes, dtype=int)
         index = data.index if isinstance(data, pd.DataFrame) else None
         fnames = self._model.factor_names
+        line.update(f"{method} with adaptive nodes ({y.shape[0]} respondents)")
         if method == "PV":
             draws = _adaptive.adaptive_plausible_values(self, y, codes, key, n_draws)
             cols_pv = {
@@ -1037,7 +1172,9 @@ class FitResult:
         if method == "EAP":
             theta, se = _adaptive.adaptive_eap(self, y, codes)
         else:
-            theta, se = _adaptive.adaptive_point_scores(self, y, codes, method)
+            theta, se = _adaptive.adaptive_point_scores(
+                self, y, codes, method, multimodal=multimodal
+            )
         cols: dict[str, np.ndarray] = {}
         for i, f in enumerate(fnames):
             cols[f"theta_{f}"] = theta[:, i]
@@ -1045,6 +1182,7 @@ class FitResult:
             cols[f"se_{f}"] = se[:, i]
         return pd.DataFrame(cols, index=index)
 
+    @full_precision
     def item_fit(
         self,
         data: Any,
@@ -1055,6 +1193,7 @@ class FitResult:
         group: Any = None,
         item_names: list[str] | None = None,
         covariates: Any = None,
+        progress: bool = True,
     ) -> pd.DataFrame:
         r"""Item fit statistics: Orlando–Thissen S-X2 and infit / outfit (DESIGN.md §15.40, §25).
 
@@ -1119,6 +1258,13 @@ class FitResult:
             fits.
         item_names : list of str, optional
             Column names when ``data`` is an array.
+        covariates : DataFrame or array-like, optional
+            Latent-regression covariates of each respondent (required for a model from
+            :meth:`Model.with_latent_regression`, as in :func:`fit`); every respondent's own
+            prior is used.
+        progress : bool, default True
+            If ``True``, show on ``sys.stderr`` which statistic and item is being computed
+            (one line rewritten in place), then a summary line. The table is unchanged.
 
         Returns
         -------
@@ -1130,8 +1276,6 @@ class FitResult:
 
         Raises
         ------
-        PrecisionError
-            If JAX is not configured for 64-bit floating point.
         SpecificationError
             For an unknown or empty ``statistics``; for S-X2: bifactor, two-tier,
             multiple-group multidimensional, ``EmpiricalHistogram``, ``DavidianCurve`` or
@@ -1139,15 +1283,49 @@ class FitResult:
             item with an unobserved category (within a group); for infit / outfit:
             multidimensional models or a ``method`` other than EAP, MAP, ML or WLE.
         """
-        check_x64()
+        check_precision()
+        check_progress(progress)
         self._require_unweighted("item_fit()")
         stats = _check_statistics(statistics, _ITEM_FIT_STATISTICS, "item_fit()")
+        with progress_line("Item fit", enabled=progress) as line:
+            table = self._item_fit_table(
+                data,
+                stats=stats,
+                method=method,
+                min_cell=min_cell,
+                group=group,
+                item_names=item_names,
+                covariates=covariates,
+                line=line,
+            )
+            line.close("done")
+        return table
+
+    def _item_fit_table(
+        self,
+        data: Any,
+        *,
+        stats: tuple[str, ...],
+        method: ScoreMethod,
+        min_cell: float,
+        group: Any,
+        item_names: list[str] | None,
+        covariates: Any,
+        line: ProgressLine,
+    ) -> pd.DataFrame:
+        """Build the table of :meth:`item_fit`; ``line`` reports the statistic and item (§33)."""
         table = None
         if "s_x2" in stats:
             table = self._s_x2(
-                data, min_cell=min_cell, group=group, item_names=item_names, covariates=covariates
+                data,
+                min_cell=min_cell,
+                group=group,
+                item_names=item_names,
+                covariates=covariates,
+                line=line,
             )
         if "infit" in stats or "outfit" in stats:
+            line.update(f"infit / outfit, scoring respondents ({method})", force=True)
             residual = self._residual_item_fit(
                 data, method=method, group=group, item_names=item_names, covariates=covariates
             )
@@ -1168,9 +1346,12 @@ class FitResult:
         group: Any,
         item_names: list[str] | None,
         covariates: Any = None,
+        line: ProgressLine | None = None,
     ) -> pd.DataFrame:
         """S-X2 table of :meth:`item_fit` (DESIGN.md §15.40; latent regression §34.14)."""
-        model = self._model
+        # The degrees of freedom count free parameters (DESIGN.md §41.7).
+        fit = self._unrotated
+        model = fit._model
         model.require_unidimensional_copulas("item_fit()")
         if model.is_reduced or (model.is_multidimensional and model.is_multigroup):
             raise SpecificationError(
@@ -1192,9 +1373,11 @@ class FitResult:
         codes, group_names = coerce_groups(group, model, y.shape[0], require_all=False)
         n_categories = [m.kernel.n_categories for _, m in model.items]
         x = coerce_covariates(covariates, model, y.shape[0])
-        compiled = compile_problem(model, y, codes, self.parameters, self._quadrature, covariates=x)
+        if line is not None:
+            line.update("S-X2, expected tables", force=True)
+        compiled = compile_problem(model, y, codes, fit.parameters, fit._quadrature, covariates=x)
         prob = compiled.problem
-        eta = jnp.asarray(self._eta)
+        eta = jnp.asarray(fit._eta)
         item_log_probs = _core._item_log_probs(prob, eta)
         log_probs = [np.exp(np.asarray(lp)) for lp in item_log_probs]
         testlet_tables = (
@@ -1203,7 +1386,7 @@ class FitResult:
         # Under a latent regression, each group's population is the mixture of its persons'
         # priors, which makes the expected tables exact sums over the persons (§34.14).
         all_weights = np.exp(np.asarray(_core.population_log_weights(prob, eta)))
-        params = self.parameters
+        params = fit.parameters
         rows = []
         for g, g_name in enumerate(group_names):
             y_g = y[codes == g]
@@ -1252,6 +1435,9 @@ class FitResult:
                 for item in members
             }
             for j, (name, _) in enumerate(model.items):
+                if line is not None:
+                    where = f", group {g_name!r}" if model.is_multigroup else ""
+                    line.update(f"S-X2, item {j + 1}/{len(model.items)}{where}")
                 o, e = _itemfit.collapse_cells(observed[j], expected[j] * n_s[:, None], min_cell)
                 n_free_item = int(params.loc[in_group & (params["item"] == name), "free"].sum())
                 n_free_item += own_delta.get(name, 0)
@@ -1262,6 +1448,7 @@ class FitResult:
                 rows.append({"group": g_name, **row} if model.is_multigroup else row)
         return pd.DataFrame(rows)
 
+    @full_precision
     def person_fit(
         self,
         data: Any,
@@ -1271,6 +1458,7 @@ class FitResult:
         item_names: list[str] | None = None,
         statistics: PersonFitStatistic | Sequence[PersonFitStatistic] = ("lz", "infit", "outfit"),
         covariates: Any = None,
+        progress: bool = True,
     ) -> pd.DataFrame:
         r"""Person fit: :math:`l_z`, :math:`l_z^*` and person infit / outfit (DESIGN.md §25).
 
@@ -1328,6 +1516,14 @@ class FitResult:
         statistics : str or sequence of {"lz", "lz_star", "infit", "outfit"}
             Statistics to compute (default ``("lz", "infit", "outfit")``; a single name counts
             as one).
+        covariates : DataFrame or array-like, optional
+            Latent-regression covariates of each respondent (required for a model from
+            :meth:`Model.with_latent_regression`, as in :func:`fit`); every respondent's own
+            prior is used.
+        progress : bool, default True
+            If ``True``, show on ``sys.stderr`` whether the respondents are being scored or the
+            statistics computed (one line rewritten in place), then a summary line. The table is
+            unchanged.
 
         Returns
         -------
@@ -1340,23 +1536,29 @@ class FitResult:
 
         Raises
         ------
-        PrecisionError
-            If JAX is not configured for 64-bit floating point.
         SpecificationError
             For an unknown or empty ``statistics``, a multidimensional model, a ``method``
             other than EAP, MAP, ML or WLE (or one :meth:`score` rejects for this model), or
             ``"lz_star"`` with ``method="EAP"``.
         """
-        check_x64()
+        check_precision()
+        check_progress(progress)
         stats = _check_statistics(statistics, _PERSON_FIT_STATISTICS, "person_fit()")
         if "lz_star" in stats and method not in _LZ_STAR_CORRECTION:
             raise SpecificationError(
                 f"'lz_star' corrects for an ML, MAP or WLE ability estimate; method={method!r} "
                 "has no estimating equation (use method='ML', 'MAP' or 'WLE')."
             )
-        theta, per_row, _, _ = self._residual_rows(
-            data, method=method, group=group, item_names=item_names, covariates=covariates
-        )
+        with progress_line("Person fit", enabled=progress) as line:
+            theta, per_row, _, _ = self._residual_rows(
+                data,
+                method=method,
+                group=group,
+                item_names=item_names,
+                covariates=covariates,
+                line=line,
+            )
+            line.close("done")
         out: dict[str, np.ndarray] = {"theta": theta}
         if "lz" in stats:
             out["lz"] = per_row["lz"]
@@ -1383,6 +1585,7 @@ class FitResult:
         item_names: list[str] | None,
         theta: np.ndarray | None = None,
         covariates: Any = None,
+        line: ProgressLine | None = None,
     ) -> tuple[np.ndarray, dict[str, np.ndarray], np.ndarray, list[Any]]:
         """Ability estimates and per-row person-fit quantities (DESIGN.md §25).
 
@@ -1404,10 +1607,19 @@ class FitResult:
         y = coerce_responses(data, model, item_names=item_names)
         x = coerce_covariates(covariates, model, y.shape[0])
         if theta is None:
+            if line is not None:
+                line.update(f"scoring respondents ({method})", force=True)
             theta = self.score(
-                data, method=method, group=group, item_names=item_names, covariates=x
+                data,
+                method=method,
+                group=group,
+                item_names=item_names,
+                covariates=x,
+                progress=False,
             )["theta"].to_numpy()
         theta = np.asarray(theta, dtype=np.float64)
+        if line is not None:
+            line.update("person statistics", force=True)
         codes, group_names = coerce_groups(group, model, y.shape[0], require_all=False)
         # With covariates, rows merge only with equal covariates, so that each pattern has one
         # estimate (DESIGN.md §34.14).
@@ -1496,7 +1708,7 @@ class FitResult:
             # too (``_family_nodes``; DESIGN.md §17.3).
             prob = replace(
                 prob,
-                nodes=jnp.asarray(nodes, dtype=jnp.float64).reshape(-1, n_factors),
+                nodes=jnp.asarray(nodes, dtype=float).reshape(-1, n_factors),
                 reduction=None,
             )
         log_probs = _core._item_log_probs(prob, jnp.asarray(self._eta))
@@ -1539,9 +1751,9 @@ class FitResult:
         latent = self.latent.iloc[0]
         k_theta, k_unif = jax.random.split(key)
         theta = float(latent["mean"]) + np.sqrt(float(latent["var"])) * np.asarray(
-            jax.random.normal(k_theta, (n,), dtype=jnp.float64)
+            jax.random.normal(k_theta, (n,), dtype=float)
         )
-        unif = np.asarray(jax.random.uniform(k_unif, (n, n_items), dtype=jnp.float64))
+        unif = np.asarray(jax.random.uniform(k_unif, (n, n_items), dtype=float))
         prob = self._compiled_for(np.zeros((1, n_items), dtype=np.int64))
         traces = self._traces(prob, theta)
         out = np.empty((n, n_items), dtype=np.float64)
@@ -1551,6 +1763,7 @@ class FitResult:
         out[missing] = np.nan
         return out
 
+    @full_precision
     def local_dependence(
         self,
         data: Any,
@@ -1598,6 +1811,10 @@ class FitResult:
             Group labels (required for a multiple-group model).
         item_names : list of str, optional
             Column names when ``data`` is an array.
+        covariates : DataFrame or array-like, optional
+            Latent-regression covariates of each respondent (required for a model from
+            :meth:`Model.with_latent_regression`, as in :func:`fit`); every respondent's own
+            prior is used.
 
         Returns
         -------
@@ -1607,14 +1824,12 @@ class FitResult:
 
         Raises
         ------
-        PrecisionError
-            If JAX is not configured for 64-bit floating point.
         SpecificationError
             For invalid data or group labels.
         """
         from flexpyirt.dimensionality import LocalDependenceResult
 
-        check_x64()
+        check_precision()
         self._require_unweighted("local_dependence()")
         model = self._model
         model.require_unidimensional_copulas("local_dependence()")
@@ -1744,6 +1959,8 @@ class FitResult:
         batch_size: int | None = None,
         weights: Any = None,
         cluster: Any = None,
+        progress: bool = True,
+        verbose: bool | int = False,
     ) -> BootstrapResult:
         r"""Bootstrap the fit; see :func:`flexpyirt.bootstrap.bootstrap` (DESIGN.md §36).
 
@@ -1754,7 +1971,9 @@ class FitResult:
         distribution and :math:`p`-value (Efron & Tibshirani, 1993; Tollenaar & Mooijaart,
         2003). ``statistic(fit, data)`` gets each replicate's fit and responses. With sampling
         weights or clusters (``weights=``, ``cluster=``, the fit's own), the nonparametric
-        bootstrap is the design-based rescaling bootstrap (Rao, Wu & Yue, 1992).
+        bootstrap is the design-based rescaling bootstrap (Rao, Wu & Yue, 1992). With
+        ``progress=True`` the stage and replicate count are shown on ``sys.stderr``; ``verbose``
+        reports through the ``"flexpyirt"`` logger (DESIGN.md §50).
         """
         self._require_unrotated("bootstrap()")
         from flexpyirt.bootstrap import bootstrap
@@ -1772,6 +1991,8 @@ class FitResult:
             batch_size=batch_size,
             weights=weights,
             cluster=cluster,
+            progress=progress,
+            verbose=verbose,
         )
 
     @property
@@ -1843,9 +2064,12 @@ class FitResult:
         :math:`\{v:\ 2[\ell(\hat{\boldsymbol\eta})-\ell_p(v)]\le\chi^2_{1,\text{level}}\}`
         with the profile log-likelihood :math:`\ell_p(v)=\max_{\eta_{-k}}\ell(\eta_k=v,
         \eta_{-k})` (Venzon & Moolgavkar, 1988; Chalmers, Pek & Liu, 2017; mirt ``PLCI.mirt``).
-        With priors the log posterior is profiled. Each end point is found by Brent's method on
+        With priors the log posterior is profiled, including the prior of :math:`\eta_k`
+        itself. Each end point is found by Brent's method on
         refits with :math:`\eta_k` fixed, starting from the estimates, with EM tolerance
-        ``1e-9``; the maximum itself is refitted to that tolerance first. Unlike the Wald
+        ``1e-9`` and at least 2000 iterations; the maximum itself is refitted to that tolerance
+        first. A refit that does not converge is not used: that end is NaN with a
+        :class:`~flexpyirt.errors.ConvergenceWarning` (DESIGN.md §37.9). Unlike the Wald
         interval :math:`\hat\eta_k\pm z\,\mathrm{SE}`, it need not be symmetric and respects
         the parameter's bounds: an end point that reaches a bound (a variance at 0, a guessing
         parameter at 0) is reported as the bound with ``lower_at_bound`` / ``upper_at_bound``.
@@ -1970,6 +2194,7 @@ class FitResult:
             cluster=cluster,
         )
 
+    @full_precision
     def jsi(
         self,
         data: Any,
@@ -1980,6 +2205,7 @@ class FitResult:
         tol: float = 1e-8,
         max_iter: int = 100,
         covariates: Any = None,
+        progress: bool = True,
     ) -> JSIResult:
         r"""Jackknife slope index (Edwards, Houts & Cai, 2018; DESIGN.md §16.17).
 
@@ -2036,6 +2262,13 @@ class FitResult:
             Convergence tolerance on the largest step for ``method="refit"``.
         max_iter : int
             Maximum Newton steps for ``method="refit"``.
+        covariates : DataFrame or array-like, optional
+            Latent-regression covariates of each respondent (required for a model from
+            :meth:`Model.with_latent_regression`, as in :func:`fit`); every respondent's own
+            prior is used.
+        progress : bool, default True
+            If ``True``, show on ``sys.stderr`` which item is being left out (one line rewritten
+            in place), then a summary line. The result is unchanged.
 
         Returns
         -------
@@ -2043,8 +2276,6 @@ class FitResult:
 
         Raises
         ------
-        PrecisionError
-            If JAX is not configured for 64-bit floating point.
         SpecificationError
             For multiple-group, multidimensional or non-``Normal`` latent models, fewer than
             three items, invalid options, or ``method="one_step"`` on a fit without
@@ -2059,7 +2290,8 @@ class FitResult:
         from flexpyirt.dimensionality import JSIResult
         from flexpyirt.errors import ConvergenceWarning
 
-        check_x64()
+        check_precision()
+        check_progress(progress)
         self._require_unweighted("jsi()")
         model = self._model
         if (
@@ -2139,32 +2371,35 @@ class FitResult:
                 rows = (item_col == LATENT_ITEM) & (param_col == f"delta_{testlet}")
                 for member in members:
                     dissolved[member] = rows
-        for j, name in removed:
-            dropped = dissolved.get(name, np.zeros(free.shape, dtype=bool))
-            keep = np.unique(fid[free & (item_col != name) & ~dropped])
-            if method == "one_step":
-                grad = np.zeros_like(eta)
-                grad[keep] = grads[j, keep]
-                eta_j = eta + vcov_full @ grad
-                se_j = se_full
-            else:
-                outcome = _jsi.newton_without(
-                    prob,
-                    eta,
-                    j,
-                    keep,
-                    max_steps=int(max_iter if method == "refit" else newton_steps),
-                    tol=tol if method == "refit" else None,
-                )
-                converged[j] = outcome.converged
-                eta_j = outcome.eta
-                se_j = np.full(eta.size, np.nan)
-                se_j[keep] = np.sqrt(np.clip(np.diag(outcome.vcov), 0.0, None))
-            for i in range(n_items):
-                sid = slope_id[i]
-                if i == j or sid < 0 or sid not in keep:
-                    continue
-                out[j, i] = (a_full[i] - eta_j[sid]) / se_j[sid]
+        with progress_line("JSI", enabled=progress) as line:
+            for j, name in removed:
+                line.update(f"item {j + 1}/{n_items} removed")
+                dropped = dissolved.get(name, np.zeros(free.shape, dtype=bool))
+                keep = np.unique(fid[free & (item_col != name) & ~dropped])
+                if method == "one_step":
+                    grad = np.zeros_like(eta)
+                    grad[keep] = grads[j, keep]
+                    eta_j = eta + vcov_full @ grad
+                    se_j = se_full
+                else:
+                    outcome = _jsi.newton_without(
+                        prob,
+                        eta,
+                        j,
+                        keep,
+                        max_steps=int(max_iter if method == "refit" else newton_steps),
+                        tol=tol if method == "refit" else None,
+                    )
+                    converged[j] = outcome.converged
+                    eta_j = outcome.eta
+                    se_j = np.full(eta.size, np.nan)
+                    se_j[keep] = np.sqrt(np.clip(np.diag(outcome.vcov), 0.0, None))
+                for i in range(n_items):
+                    sid = slope_id[i]
+                    if i == j or sid < 0 or sid not in keep:
+                        continue
+                    out[j, i] = (a_full[i] - eta_j[sid]) / se_j[sid]
+            line.close(f"{len(removed)} items removed")
         if not converged.all():
             bad = [names[k] for k in np.flatnonzero(~converged)]
             warnings.warn(
@@ -2189,6 +2424,7 @@ class FitResult:
             converged=pd.Series(converged, index=names, name="converged"),
         )
 
+    @full_precision
     def m2(
         self,
         data: Any,
@@ -2197,6 +2433,7 @@ class FitResult:
         item_names: list[str] | None = None,
         ci: float = 0.90,
         covariates: Any = None,
+        progress: bool = True,
     ) -> pd.DataFrame:
         r"""Compute the :math:`M_2` / :math:`M_2^*` limited-information fit statistic (§16.3).
 
@@ -2260,6 +2497,14 @@ class FitResult:
         ci : float, default 0.90
             Confidence level strictly in ``(0, 1)`` for the RMSEA confidence interval. The
             output columns follow ``ci`` (e.g. ``rmsea_5`` and ``rmsea_95`` for ``ci=0.90``).
+        covariates : DataFrame or array-like, optional
+            Latent-regression covariates of each respondent (required for a model from
+            :meth:`Model.with_latent_regression`, as in :func:`fit`); every respondent's own
+            prior is used.
+        progress : bool, default True
+            If ``True``, show on ``sys.stderr`` which stage is running (Jacobian, covariance of
+            the margins per group, quadratic form, null model), then a summary line. The result
+            is unchanged.
 
         Returns
         -------
@@ -2274,17 +2519,18 @@ class FitResult:
 
         Raises
         ------
-        PrecisionError
-            If JAX is not configured for 64-bit floating point.
         SpecificationError
             For bifactor, two-tier, ``EmpiricalHistogram`` or ``NormalMixture`` models, a
             multiple-group ``DavidianCurve`` model, weighted fits, invalid ``ci`` or group
             labels, fewer than 2 items or than 2 respondents in a group, or an item or item pair
             that nobody answered (in some group).
         """
-        check_x64()
+        check_precision()
+        check_progress(progress)
         self._require_unweighted("m2()")
-        model = self._model
+        # The Jacobian is over the free parameters that df counts (DESIGN.md §41.7).
+        fit = self._unrotated
+        model = fit._model
         model.require_unidimensional_copulas("m2()")
         if model.is_reduced:
             raise SpecificationError(
@@ -2320,18 +2566,24 @@ class FitResult:
                 "are, which the MCAR rescaling of Gamma does not cover (DESIGN.md §34.14)."
             )
 
-        compiled = compile_problem(model, y, codes, self.parameters, self._quadrature, covariates=x)
-        n_categories = [m.kernel.n_categories for _, m in model.items]
-        res = _m2.m2_statistic(
-            compiled.problem,
-            jnp.asarray(self._eta),
-            y,
-            n_params=self.n_params,
-            n_categories=n_categories,
-            groups=codes,
-            item_names=[name for name, _ in model.items],
-            level=ci_f,
-        )
+        with progress_line("M2", enabled=progress) as line:
+            line.update("compiling", force=True)
+            compiled = compile_problem(
+                model, y, codes, fit.parameters, fit._quadrature, covariates=x
+            )
+            n_categories = [m.kernel.n_categories for _, m in model.items]
+            res = _m2.m2_statistic(
+                compiled.problem,
+                jnp.asarray(fit._eta),
+                y,
+                n_params=fit.n_params,
+                n_categories=n_categories,
+                groups=codes,
+                item_names=[name for name, _ in model.items],
+                level=ci_f,
+                line=line,
+            )
+            line.close("done")
         lo_col, hi_col = _m2.ci_column_names(ci_f)
         srmsr_cols = (
             {f"srmsr_{g}": v for g, v in zip(group_names, res.srmsr_by_group, strict=True)}
@@ -2365,7 +2617,7 @@ class FitResult:
         test: DIFTest = "likelihood_ratio",
         p_adjust: PAdjust = "holm",
         item_names: list[str] | None = None,
-        progress: bool = False,
+        progress: bool = True,
     ) -> pd.DataFrame:
         r"""Likelihood-ratio or Wald DIF tests across the groups of a multiple-group model.
 
@@ -2373,7 +2625,10 @@ class FitResult:
         its ``params`` made equal across groups (``scheme="add"``, from this fit as the
         baseline) or freed in every group (``scheme="drop"``), with the same estimation settings
         and quadrature, and compares the marginal log-likelihoods (Thissen, Steinberg & Wainer,
-        1993):
+        1993). The change is made to whole equality classes, so the two models are nested
+        whatever other equalities the model has: ``"add"`` also makes equal the parameters that
+        are tied to the tested ones, and ``"drop"`` keeps the equalities inside each group
+        (DESIGN.md §16.26):
 
         .. math::
             X^2 = 2\,(\ell_{\text{free}} - \ell_{\text{constrained}}),\qquad
@@ -2410,7 +2665,7 @@ class FitResult:
             Benjamini & Hochberg, 1995); ``"holm"`` is mirt's default.
         item_names : list of str, optional
             Column names when ``data`` is an array.
-        progress : bool, default False
+        progress : bool, default True
             If ``True``, show which refit is running on ``sys.stderr`` (likelihood-ratio test).
 
         Returns
@@ -2481,6 +2736,8 @@ class FitResult:
                 counts = sorted(self.history["stage"].value_counts().items())
                 detail = " (" + ", ".join(f"stage {k}: {v}" for k, v in counts) + ")"
             return f"MH-RM {status.lower()} after {self.n_iter} cycles{detail}"
+        if isinstance(self._method, SOMALA):
+            return f"SOMALA {status.lower()} after {self.n_iter} epochs"
         evals = f"{self.n_em_evaluations} EM evaluations"
         if self.n_safeguards > 0:
             # n_safeguards counts restarts under Anderson acceleration (DESIGN.md §15.50).
@@ -2489,6 +2746,10 @@ class FitResult:
             evals += f", {self.n_safeguards} {what}"
         if self._n_warmup_iter > 0:
             evals += f", after {self._n_warmup_iter} float32 warmup iterations"
+        if isinstance(self._method, BAEM) and self._method.e_step_dtype is not None:
+            evals += f", {self._method.e_step_dtype} E-step"
+        if self._dtype != "float64":
+            evals += f", {self._dtype}"
         return f"{status} ({self.n_iter} iterations, {evals})"
 
     def _quadrature_label(self) -> str:
@@ -2595,8 +2856,8 @@ class FitResult:
             "",
             "Fit statistics",
             "--------------",
-            f"Log-likelihood: {self.loglik:.{digits}f}",
-            f"Log-posterior:  {self.log_posterior:.{digits}f}",
+            f"Log-likelihood: {_format_fit_value(self.loglik, digits)}",
+            f"Log-posterior:  {_format_fit_value(self.log_posterior, digits)}",
             f"AIC:            {aic_val:.{digits}f}",
             f"BIC:            {bic_val:.{digits}f}",
         ]
@@ -2689,8 +2950,8 @@ class FitResult:
             ("Convergence", self._convergence_label()),
             ("SE method", se_label),
             ("Quadrature", quad_label),
-            ("Log-likelihood", f"{self.loglik:.{digits}f}"),
-            ("Log-posterior", f"{self.log_posterior:.{digits}f}"),
+            ("Log-likelihood", _format_fit_value(self.loglik, digits)),
+            ("Log-posterior", _format_fit_value(self.log_posterior, digits)),
             ("AIC", f"{self._aic_value():.{digits}f}"),
             ("BIC", f"{self._bic_value():.{digits}f}"),
         ]
@@ -2797,8 +3058,8 @@ class FitResult:
         Reconstructs the model specification, validated parameter table (including estimates, SEs,
         and priors), covariance matrix, convergence history, quadrature grid, and estimation
         settings through explicit name registries (never ``eval`` or ``pickle``; DESIGN.md
-        §15.26–§15.28). Calls :func:`~flexpyirt._precision.check_x64` at entry because scoring
-        requires 64-bit floating point.
+        §15.26–§15.28). Computes in the precision JAX runs in when it is loaded (``float64`` with
+        ``jax_enable_x64``, else ``float32``; DESIGN.md §44).
 
         Parameters
         ----------
@@ -2812,8 +3073,6 @@ class FitResult:
 
         Raises
         ------
-        PrecisionError
-            If JAX is not configured for 64-bit floating point.
         SpecificationError
             If ``source`` is not valid strict JSON, has an unknown format tag, schema version,
             or registered type name, or fails internal consistency validation.

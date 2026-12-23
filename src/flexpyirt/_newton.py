@@ -10,6 +10,7 @@ from collections.abc import Callable
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 from jax import Array
 
 __all__ = ["newton_ascent"]
@@ -17,6 +18,8 @@ __all__ = ["newton_ascent"]
 _N_HALVINGS = 30
 _ACTIVE_EPS = 1e-8
 """A free coordinate this close to a bound, with the gradient pointing out of the box, is held."""
+_TIE_ULPS = 64
+"""Trial values within this many ulps of :math:`|f(x)|` below :math:`f(x)` count as ties (#256)."""
 
 
 def _value_grad_hessian(f: Callable[[Array], Array], x: Array) -> tuple[Array, Array, Array]:
@@ -49,7 +52,14 @@ def _line_search(
     acceptable :math:`k` (usually 0 or 1), so the objective is evaluated only as often as needed;
     under ``vmap`` it runs until every lane has stopped, and stopped lanes keep their point.
     Returns ``x`` itself if no step is acceptable.
+
+    A trial value that falls short of :math:`f_0` by no more than the round-off of :math:`f_0`,
+    :math:`64\,\varepsilon\max(|f_0|, 1)`, is a tie and is accepted (DESIGN.md §13.1). Near the
+    maximum the true increase of a Newton step is of that size, and the strict test would halve
+    the step on round-off alone, sometimes several times, which makes the EM change dip below a
+    tight ``tol`` long before the iterates have converged (#256).
     """
+    slack = _TIE_ULPS * np.finfo(x.dtype).eps * jnp.maximum(jnp.abs(f0), 1.0)
 
     def cond(state: tuple[Array, Array, Array, Array]) -> Array:
         k, _, found, _ = state
@@ -61,7 +71,7 @@ def _line_search(
         value = f(cand)
         inside = (cand > lower) & (cand < upper)
         feasible = jnp.all(inside | ~mask)
-        ok = feasible & jnp.isfinite(value) & (value >= f0)
+        ok = feasible & jnp.isfinite(value) & (value >= f0 - slack)
         return k + 1, step * 0.5, ok, jnp.where(ok, cand, best)
 
     init = (jnp.asarray(0, jnp.int32), jnp.ones((), x.dtype), jnp.asarray(False), x)
@@ -194,8 +204,9 @@ def newton_ascent(
     one forward-over-reverse autodiff pass), falls back to :math:`\delta=g` if :math:`\delta` is
     not an ascent direction, and takes the largest step :math:`2^{-k}\delta` (:math:`k<30`) that
     stays strictly inside ``(lower, upper)`` on the free coordinates and does not decrease ``f``
-    (tried in order, stopping at the first acceptable one). Hence
-    :math:`f(x_{\text{out}})\ge f(x_0)` always holds, which keeps EM monotone.
+    by more than its round-off, :math:`64\,\varepsilon\max(|f|,1)` (tried in order, stopping at
+    the first acceptable one). Hence :math:`f(x_{\text{out}})\ge f(x_0)` holds up to round-off,
+    which keeps EM monotone.
 
     Bounds (DESIGN.md §15.2): a coordinate whose step would leave the box moves halfway to the
     bound instead, and a coordinate within ``1e-8`` of a bound whose gradient points outwards is

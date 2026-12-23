@@ -14,7 +14,8 @@ mirt (Chalmers, 2012) serves as an independent reference:
   compares against them on every change, so a feature is listed as supported only after it agrees
   with mirt (or, where mirt has no equivalent, with an independent R implementation).
 - The reference is the development version of mirt on GitHub, not the CRAN release. The stored
-  values currently come from R 4.6.2 and mirt 1.48.5.
+  values currently come from R 4.6.2 and mirt 1.49.4. Several of the differences listed below are
+  corrected in that version; mirt 1.48.5 and earlier still have them.
 - Both programs are run under **the same conditions**: the same quadrature grid, a much stricter
   convergence criterion on the mirt side, no acceleration, and the same priors.
 - Data are public data sets bundled with mirt (`LSAT7`, `Science`) and simulated data with fixed
@@ -73,11 +74,19 @@ The largest differences allowed by the tests. In practice most cases agree far m
 | DIF screening, Wald tests and effect sizes | `DIF()` with `scheme = "drop"`, `"drop_sequential"` and `"add_sequential"`, `DIF(Wald = TRUE)`, the computation behind `DRF()`, `empirical_ES()` and `RMSD_DIF()` |
 | Common-item screening | separate `mirt()` calibrations with a base-R recomputation of the robust z, displacement and RMSD, of the removal order and of the linking constants at every step; equateIRT's `dif.test` as a cross-check of the drifted items |
 | IRT equating and raw-to-scale tables | equateIRT's true-score and observed-score equating, SNSequate's `irt.eq()`, and a recomputation from mirt's `expected.test()`, `probtrace()`, `testinfo()` and `fscores(method = "EAPsum")` with equate's equipercentile equating |
-| Equated-score SEs, chains and simultaneous linking of several forms | equateIRT's `direc()`, `chainec()` and `score(se = TRUE)`; equateMultiple's `multiec()` (Haebara, Stocking–Lord, mean–mean and mean–geometric-mean multiple equating coefficients and their SEs) and its `score(se = TRUE)`; the SEs of `scale_table(se=True)` against central differences |
+| Equated-score SEs, chains and simultaneous linking of several forms | equateIRT's `direc()`, `chainec()` and `score(se = TRUE)`; equateMultiple's `multiec()` (Haebara, Stocking–Lord, mean–mean, mean–geometric-mean and likelihood-based multiple equating coefficients and their SEs) and its `score(se = TRUE)`; the SEs of `scale_table(se=True)` against central differences |
 | Classification accuracy and consistency | cacIRT's `class.Lee()`, `Lee.poly.D()` / `Lee.poly.P()` and `Rud.D()` / `Rud.P()`, and a recomputation from mirt's `probtrace()`, `expected.test()` and `testinfo()` |
 | The numbers behind the plots | `itemfit(..., return.tables = TRUE)` for the empirical item curves, `probtrace()` for the trace lines, and `uniroot()` on `probtrace()` and TAM's `tam.threshold()` for the Thurstonian thresholds |
 | Projective IRT | mirt's `pirt()` on `bfactor()` fits: the MML estimates with Oakes, complete-data and Hessian SEs, and the logistic-kernel and normal-ogive closed forms with delta-method SEs |
 | Latent regression | `mirt(..., covdata =, formula =)` for 2PL, GRM and Rasch models and for a 2PL with two correlated factors (`formula = list(F1 = ..., F2 = ...)`): estimates, log-likelihood, EAP and MAP scores; the standard errors through the log-likelihood (see below). With several groups, mirt's `multipleGroup()` has no latent regression, so the equivalent single-group models with a group indicator (and its products with the covariates) are compared with mirt, and a free focal variance with an independent R implementation of the marginal likelihood that agrees with mirt's. The cross-product and sandwich standard errors (also with sampling weights and clusters) are compared with an independent R implementation of the marginal likelihood and its per-person scores, since mirt has no weights or clusters with covariates. After the fit, infit / outfit, person fit and test information are compared with mirt; S-X2, summed-score EAPs, LD statistics, M2 and JSI with each person's prior are compared with an R recomputation, because mirt's S-X2 and EAPsum ignore the covariates and its M2 and LD do not support latent regression |
+| Quasi-Monte Carlo quadrature | mirt's ordinary EM on a fine product grid for a four-factor confirmatory model, within the quasi-Monte Carlo error |
+| Exploratory models | `mirt(data, D, itemtype = )` for 2PL with two to four factors and for GRM, GPCM, 3PL, 4PL and nominal items with two factors: estimates, log-likelihood and Oakes SEs; six factors with adaptive quasi-Monte Carlo against the spread of several MH-RM fits |
+| Rotation | GPArotation's varimax, quartimax, oblimin, quartimin, geomin and target rotations and mirt's promax on fixed loading matrices; mirt's rotated loadings and factor correlations of the exploratory fits; the SEs of rotated loadings against a numerical delta method in R |
+| MH-RM estimation | `mirt(..., method = "MHRM")` with several seeds, within their Monte Carlo spread (estimates and the Louis SEs), and mirt's EM maximum likelihood estimate |
+| Bootstrap | mirt's `boot.mirt()` standard errors (2PL with missing responses, GRM), within Monte Carlo error; design-based bootstrap against an R recomputation with the survey package's replicate weights |
+| Wald tests and profile-likelihood intervals | mirt's `wald()` and `PLCI.mirt()`; with sampling weights and clusters, an R recomputation from mirt refits |
+| Score (Lagrange multiplier) tests | the same statistic built in R from mirt's own log-likelihood and information (mirt's `lagrange()` differs, see below) |
+| Item designs (LLTM) | TAM's `tam.mml(A = )` and `tam.mml.2pl()` for Rasch, 2PL, PCM and GPCM designs, with multiple groups and sampling weights: estimates and log-likelihood (the SEs differ, see below) |
 | Pooling plausible values (`pool_plausible_values`) | mitools' `MIcombine()` (pooled estimates, total covariance, degrees of freedom, fraction of missing information) and mice's `pool.scalar()`, also with the small-sample degrees of freedom, to about $10^{-14}$ |
 | Model comparison (`compare_fits`) | `anova(mod1, mod2, ...)` for Rasch / 2PL / 3PL, PCM / GPCM and nested two-group models: the whole table to $10^{-10}$ |
 | Simulation (`simulate_responses`) | Random numbers cannot match R's, so: the same parameters, $\theta$ and uniform numbers give `probtrace()`'s probabilities and the same responses as in R; simulated category and summed-score distributions agree with the model within Monte Carlo error, and refitting recovers the parameters |
@@ -99,6 +108,8 @@ The largest differences allowed by the tests. In practice most cases agree far m
 | DETECT (confirmatory, exploratory) | sirt's `conf.detect(use_sum_score = TRUE, smooth = FALSE)` and `expl.detect(use_sum_score = TRUE)` with the same split: conditional covariances, indices, partitions, to $10^{-12}$ |
 | Observed-score DIF (Mantel–Haenszel, Mantel, generalized MH, logistic regression) | difR's `difMH()`, `difGMH()` and `difLogistic()` (statistics, odds ratios and their variances, $\Delta R^2$, coefficients, purification paths and flags) and R's `mantelhaen.test()`: to $10^{-10}$, logistic regression to $10^{-8}$ (standard errors and Wald statistics $10^{-6}$); Mantel's statistic and the cumulative odds ratio against `difMantel.poly()` / `liu_agresti_ccor()` and a direct R implementation |
 | Scale linking (Haebara, Stocking–Lord; unidimensional and confirmatory multidimensional models) | independent R implementations of the criteria using mirt's response functions (mirt itself has no characteristic-curve linking) |
+| Robust Haebara linking (power and pseudo-Huber losses) | the criterion written from its formula in R and minimised there; sirt's `linking.haebara(dist = "Lp")` with a large weight on the source form, under which its joint estimation approaches the same pairwise link |
+| Precision-weighted linking | the published example of van der Linden & Barrett (2016, Tables 1–4), within the rounding of its tables; an independent R implementation with hand-derived gradients on mirt's estimates and covariance matrices, for 2PL, 3PL, GRM, GPCM and mixed 2PL + GPCM common items |
 | Classical item analysis (scoring with a key, alpha, item–total and item–rest correlations, point-biserial / biserial / polyserial, omega total, option statistics) | psych's `alpha()`, `score.multiple.choice()`, `polyserial()`, `biserial()` and `omega()`, ltm's `cronbach.alpha()` and `biserial.cor()`, polycor's `polyserial()` and base R: closed forms to $10^{-12}$, omega to $10^{-6}$ |
 
 Polychoric correlations, parallel analysis, MAP, the empirical Kaiser criterion, factor analysis,
@@ -178,6 +189,9 @@ parts.
 | V59 | `float32` warmup | the V11 and V14 cases; 2PL, GRM, two groups, EH, MAP | the references of those cases; fits without warmup |
 | V61 | Projective IRT | bifactor 2PL (Ip, 2010, Table 3), GRM, 3PL, GPCM and nominal models; a weighted fit | `pirt()` on `bfactor()` fits |
 | V70 | Simultaneous linking of several forms | five 2PL forms and five 3PL forms with a cycle of common items; all four methods, two base forms; equated scores with SEs | equateMultiple `multiec()`, `score()` |
+| V98 | Robust Haebara linking | 2PL, 3PL and graded common items, some drifted; power ($p=1, 0.5$) and pseudo-Huber losses, both directions; SEs against recomputed links | an R implementation of the criterion; sirt `linking.haebara()` |
+| V99 | Precision-weighted linking | the published example of van der Linden & Barrett (2016); 2PL, 3PL, graded, GPCM and mixed 2PL + GPCM common items | the paper's tables; a base R implementation on mirt's estimates and covariance matrices |
+| V100 | Likelihood-based simultaneous linking | the forms of V70; the full covariance matrix (two base forms) and the variances only | equateMultiple `multiec(method = "lik" / "indlik")` |
 
 Tolerances of the cases that are not plain comparisons of fitted models with mirt:
 
@@ -186,6 +200,8 @@ Tolerances of the cases that are not plain comparisons of fitted models with mir
 | Scale linking $(A,B)$ / criterion, on identical item estimates | $10^{-9}$ / $10^{-9}$ (relative) |
 | Scale linking SEs, on identical estimates and covariance | $10^{-5}$ (relative) |
 | Scale linking end to end (calibration + linking): $(A,B)$ / criterion / SE | $10^{-6}$ / $10^{-5}$ (relative) / $10^{-3}$ (relative) |
+| Robust Haebara linking $(A,B)$ / criterion; against sirt; SEs against recomputed links | $10^{-8}$ / $10^{-10}$ (relative); $10^{-4}$; 6% (relative) |
+| Precision-weighted linking on identical estimates and covariance: item constants, SEs, within-item weights, $(A,B)$ covariance; end to end: $(A,B)$ / SEs | $10^{-10}$ (relative); $10^{-7}$ / $10^{-6}$ (relative) |
 | Polychoric correlations vs lavaan / psych; thresholds; smoothing | $10^{-6}$ / $10^{-3}$; $10^{-12}$; $10^{-12}$ |
 | EKC, MAP, observed eigenvalues; normal reference mean / 95th percentile | $10^{-11}$; $\lvert z\rvert\le4.5$ / $6\times10^{-3}$ |
 | LD $X^2$ / $G^2$; signed $V$, Q3; model-based PA observed / simulated mean / 95th percentile | $10^{-5}$ (relative); $10^{-6}$; $2\times10^{-4}$ / $\lvert z\rvert\le4.5$ / 0.02 |
@@ -216,6 +232,11 @@ small or absent in typical use, but you may see them when comparing the two prog
   higher of the two. Widening the grid on both sides
   (`Quadrature.equispaced(81, bounds=(-8, 8))` and mirt's `technical = list(theta_lim = c(-8, 8))`)
   makes them agree.
+- **Normalization of the latent density.** flexpyirt normalizes a group's normal density to sum to 1
+  on the grid. mirt 1.49 divides it by the sum of the standard normal density instead, so the
+  weights sum to slightly less than 1 when the grid cuts off the distribution. The estimates are not
+  affected, but the log-likelihood and the standard errors are (up to 0.5% for the SE of a latent variance
+  in the tested cases). A wide grid removes the difference.
 - **Reported log-likelihood.** mirt reports the log-likelihood from its last E-step, which need not
   equal the value at the final estimates. flexpyirt reports the value at the estimates.
 - **3PL / 4PL asymptotes.** mirt estimates $g$ and $u$ on the logit scale and reports
@@ -226,49 +247,41 @@ small or absent in typical use, but you may see them when comparing the two prog
   items free the scale is not identified and EM drifts. flexpyirt constrains the reference group's
   histogram to mean 0 and variance 1 within the M-step. The two agree when fixed items set the
   scale (FIPC).
-- **Davidian curves.** mirt's `dentype = "Davidian-k"` standardizes the expected counts by
-  interpolation at every cycle, which breaks EM monotonicity and can end at a lower log-likelihood.
-  flexpyirt maximizes the exact discretized likelihood, so its estimates differ from mirt's
-  built-in Davidian fits, with a higher log-likelihood in the tested cases. mirt's built-in
-  Davidian curves also offer no standard errors and no free latent mean or variance.
+- **Davidian curves.** Up to 1.48.5, mirt's `dentype = "Davidian-k"` standardized the expected counts by
+  interpolation in every cycle, which could end at a lower log-likelihood than flexpyirt's exact
+  maximization. mirt 1.49 reaches the same maximum as flexpyirt. mirt's built-in Davidian curves have
+  neither standard errors nor a free latent mean and variance.
 - **Normal mixtures.** mirt's `dentype = "mixture-k"` estimates class-specific item parameters by
   default (a mixture IRT model). flexpyirt's `NormalMixture` has one common set of items, which
   corresponds to mirt with every item constrained equal across classes, up to the scale of
-  $\theta$. mirt's Oakes SEs for mixtures are not observed-information SEs; flexpyirt's are.
-- **Nominal model.** mirt's default starting values can stop at a saddle point (e.g. on
-  `Science`); flexpyirt's default starts reached the best solution in every tested case. For ML
-  scoring, mirt returns $\pm\infty$ for every all-lowest / all-highest *category* pattern, whereas
+  $\theta$. Up to mirt 1.48.5, mirt's Oakes SEs for mixtures were not observed-information SEs;
+  they now agree with flexpyirt's.
+- **Nominal model.** Up to mirt 1.48.5, mirt's default starting values could stop at a saddle point (e.g.
+  on `Science`), and its ML scores were $\pm\infty$ for every all-lowest / all-highest *category* pattern.
   flexpyirt decides by the category slopes $a\,\mathrm{ak}_c$, so a pattern such as all-0 with
-  $\mathrm{ak}_1<0$ gets a finite estimate.
-- **$M_2$.** flexpyirt includes free latent parameters in the derivative matrix $\Delta_2$ (mirt
-  leaves them out, for example the Rasch variance or the factor correlations of a confirmatory
-  multidimensional model, where flexpyirt's $M_2$ is smaller by up to 0.07% in the tested cases) and uses exact derivatives for 3PL/4PL and GPCM
-  items. The CRAN release mirt 1.46.1 had inaccurate derivatives for these items, so its `M2()`
-  differed from flexpyirt's by 5–11% in the tested 3PL and GPCM cases; they are corrected in the
-  mirt version the tests now use (1.48.5 from GitHub), which agrees with flexpyirt and with an exact
-  R computation. TLI and
-  CFI are reported for dichotomous models only, because the independence null model is
-  rank-deficient for polytomous items. For multiple groups, flexpyirt weights each group's rows
-  of the derivative matrix by $\sqrt{N_g/N}$ (mirt does not; 0.4–2.6% in the tested cases, which
-  also have free latent parameters). With missing responses flexpyirt uses the exact covariance of
-  the pairwise-available margins under MCAR, while mirt rescales the residuals by the number of
-  respondents per margin, which is only approximately right (6–18% in the tested cases). For both,
-  flexpyirt is compared with an independent R computation of its formulas, and R code with mirt's
-  conventions reproduces mirt's `M2()`; a simulation confirms that flexpyirt's statistic follows
-  its reference $\chi^2$ distribution with MCAR missing responses.
+  $\mathrm{ak}_1<0$ gets a finite estimate. mirt 1.49 agrees on both.
+- **$M_2$.** flexpyirt and mirt 1.49 agree for every tested model: free latent parameters, several
+  groups and missing responses included. Earlier versions of mirt give other values. Up to 1.48.5, `M2()`
+  left free latent parameters out of the derivative matrix $\Delta_2$ (up to 0.07% in $M_2$ for factor
+  correlations), did not weight the rows of the groups by $\sqrt{N_g/N}$ (0.4–2.6% in the tested cases,
+  which also have free latent parameters), and handled missing responses by an approximate rescaling
+  (6–18%). The CRAN release 1.46.1 also had inaccurate derivatives for 3PL and GPCM items (5–11%).
+  flexpyirt is also compared with an independent R computation, and a simulation confirms that its
+  statistic follows its reference $\chi^2$ distribution with MCAR missing responses. TLI and CFI are
+  reported for dichotomous models only, because the independence null model is rank-deficient for
+  polytomous items.
 - **Latent-regression standard errors.** For a latent regression (`covdata =`, `formula =`),
-  the estimates, log-likelihood and EAP / MAP scores agree with mirt, but the standard errors do
-  not. mirt's `SE.type = "Oakes"` understates them (in a tested 2PL, the coefficient SEs were
-  about 30–45% smaller than the inverse Hessian of mirt's own log-likelihood), and its numerical
-  SEs differ by up to 4%. flexpyirt's log-likelihood equals mirt's at parameter values around
-  the estimates, and its SEs equal those from a finite-difference Hessian of that function, so
-  flexpyirt is checked through the log-likelihood instead of mirt's SEs.
-- **Score (Lagrange multiplier) tests.** mirt's `lagrange()` computes its information matrix for
-  a different model (without the item type and the constraints of the fit) and uses only the
-  released parameters' part of the score, which is incomplete when an equality across groups is
-  split. Its statistics differ from flexpyirt's (for example 0.36 against 0.48 for a Rasch slope,
-  1.0 against 2.2 for an intercept DIF test). flexpyirt is compared with the same statistic built
-  correctly from mirt's own log-likelihood and information.
+  the estimates, log-likelihood and EAP / MAP scores agree with mirt. mirt's standard errors depend on
+  the version and the model: up to 1.48.5, `SE.type = "Oakes"` understated the SEs of the coefficients by
+  30–45% in a tested 2PL; mirt 1.49 agrees with flexpyirt for one factor with a fixed residual
+  variance, differs by 6% with a free one, and gives no SEs for two correlated factors. flexpyirt's
+  log-likelihood equals mirt's at parameter values around the estimates, and its SEs equal those from a
+  finite-difference Hessian of that function.
+- **Score (Lagrange multiplier) tests.** mirt's `lagrange()` uses only the released parameters' part of
+  the score. That is enough when a fixed parameter is released, where mirt 1.49 agrees with flexpyirt,
+  but not when an equality across groups is split (for example 1.5 against 2.2 for an intercept
+  DIF test). Up to 1.48.5 its information matrix also belonged to a different model. flexpyirt is
+  compared with the same statistic built correctly from mirt's own log-likelihood and information.
 - **Multidimensional ML scoring.** When one dimension of an ML estimate diverges, flexpyirt reports
   $\pm\infty$ with SE NaN, whereas mirt can stop near its bound ($|\theta|\approx20$) with SE 0.
 

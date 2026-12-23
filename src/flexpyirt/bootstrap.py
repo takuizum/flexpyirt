@@ -9,6 +9,7 @@ user statistic, its bootstrap distribution and :math:`p`-value (Efron & Tibshira
 from __future__ import annotations
 
 import html
+import time
 import warnings
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -19,7 +20,7 @@ import jax.numpy as jnp
 import numpy as np
 import pandas as pd
 
-from flexpyirt import _batch, _core
+from flexpyirt import _batch, _core, _verbose
 from flexpyirt._compile import (
     LATENT_ITEM,
     TABLE_COLUMNS,
@@ -29,9 +30,10 @@ from flexpyirt._compile import (
     compile_problem,
     prepare,
 )
-from flexpyirt._precision import check_x64
+from flexpyirt._precision import check_precision, full_precision
+from flexpyirt._progress import ProgressLine, check_progress, progress_line
 from flexpyirt.errors import FlexpyirtWarning, SpecificationError
-from flexpyirt.method import MHRM
+from flexpyirt.method import MHRM, SOMALA
 from flexpyirt.result import _HTML_STYLE, FitResult, _frame_to_html_table, _is_prng_key
 
 __all__ = ["BootstrapKind", "BootstrapResult", "bootstrap"]
@@ -221,6 +223,7 @@ def _run_all(
     eta0: np.ndarray,
     res: FitResult,
     batch_size: int | None,
+    line: ProgressLine | None = None,
 ) -> list[_core.EMResult | None]:
     """Estimate every replicate: together when they stack, else one by one (DESIGN.md §36.4)."""
     from flexpyirt.fit import _run_em, _run_options
@@ -233,12 +236,15 @@ def _run_all(
     stack = (
         _batch.stack_problems(padded, [eta0] * len(padded))
         if method.warmup_dtype is None
+        and method.e_step_dtype is None
         and all(p.blocks is None for p in padded)
         # Testlets with a copula have per-replicate sub-pattern tables: one by one (§40.6).
         and not padded[0].copulas
         else None
     )
     if stack is not None:
+        _note(line, f"estimating {len(problems)} replicates together", force=True)
+        _verbose.info(f"bootstrap: estimating {len(problems)} replicates together (batched EM)")
         runs: list[_core.EMResult | None] = list(
             _batch.run_batch(
                 stack, problem=padded[0], batch_size=batch_size, **_run_options(method)
@@ -246,10 +252,21 @@ def _run_all(
         )
         return runs
     out: list[_core.EMResult | None] = []
-    for prob in problems:
-        run, _ = _run_em(prob, eta0, method)
+    _verbose.info(f"bootstrap: estimating {len(problems)} replicates one by one")
+    for b, prob in enumerate(problems):
+        _note(line, f"estimating replicate {b + 1}/{len(problems)}")
+        with _verbose.quiet():
+            run, _ = _run_em(prob, eta0, method)
         out.append(run)
     return out
+
+
+def _log_replicate(b: int, n_replicates: int, converged: bool, n_iter: int, loglik: float) -> None:
+    """Report one replicate at verbose level 2 (DESIGN.md §50)."""
+    _verbose.debug(
+        f"replicate {b + 1}/{n_replicates}: {'converged' if converged else 'not converged'} "
+        f"after {n_iter} iterations, log-lik {loglik:.6f}"
+    )
 
 
 def _observed_data(
@@ -317,6 +334,8 @@ def _design_draws(
     return counts, factor
 
 
+@full_precision
+@_verbose.reports
 def bootstrap(
     res: FitResult,
     data: Any,
@@ -331,6 +350,8 @@ def bootstrap(
     batch_size: int | None = None,
     weights: Any = None,
     cluster: Any = None,
+    progress: bool = True,
+    verbose: bool | int = False,
 ) -> BootstrapResult:
     r"""Bootstrap a fitted model: replicate estimates, standard errors and statistic distributions.
 
@@ -396,6 +417,16 @@ def bootstrap(
     cluster : array-like, optional
         Cluster (primary sampling unit) of each row, as in :func:`fit`; clusters are resampled
         instead of respondents. ``kind="nonparametric"`` only.
+    progress : bool, default True
+        If ``True``, show on ``sys.stderr`` the stage (drawing the replicate data sets,
+        estimating them, evaluating ``statistic``) with its replicate count, then a summary line
+        (one line rewritten in place). The result is unchanged.
+    verbose : bool or int, default False
+        Report through the ``"flexpyirt"`` :mod:`logging` logger (DESIGN.md §50). ``1`` (or
+        ``True``): the kind and number of replicates, whether they are estimated together, and
+        how many converged, with timings. ``2``: also one line per replicate (convergence,
+        iterations, log-likelihood). The replicates' own fits report nothing. Without a handler
+        configured, the lines go to ``sys.stderr``. The result is unchanged.
 
     Returns
     -------
@@ -408,9 +439,8 @@ def bootstrap(
         of a weighted or clustered design, fewer than two sampling units in a stratum, or a
         bifactor / two-tier model (whose replicates cannot be stacked).
     """
-    from flexpyirt.simulate import simulate_responses
-
-    check_x64()
+    check_precision()
+    check_progress(progress)
     if kind not in get_args(BootstrapKind):
         raise SpecificationError(
             f"Unknown kind={kind!r}; use one of {list(get_args(BootstrapKind))}."
@@ -446,7 +476,68 @@ def bootstrap(
     if res._model.is_reduced:
         raise SpecificationError("bootstrap() does not support bifactor and two-tier models yet.")
 
+    begin = time.perf_counter()
+    _verbose.info(
+        f"bootstrap: {kind}, {n_replicates} replicates of a {type(res._method).__name__} fit"
+        + (", resampling the sampling design" if design else "")
+    )
+    with progress_line("Bootstrap", enabled=progress) as line:
+        result = _bootstrap_impl(
+            res,
+            data,
+            n_replicates=n_replicates,
+            key=key,
+            kind=kind,
+            group=group,
+            item_names=item_names,
+            statistic=statistic,
+            level=level,
+            batch_size=batch_size,
+            weights=weights,
+            cluster=cluster,
+            design=design,
+            line=line,
+        )
+        line.close(f"{n_replicates} replicates, {result.n_converged} converged")
+    _verbose.info(
+        f"bootstrap: {result.n_converged}/{n_replicates} replicates converged, "
+        f"{time.perf_counter() - begin:.2f} s"
+    )
+    return result
+
+
+def _note(line: ProgressLine | None, text: str, *, force: bool = False) -> None:
+    """Show ``text`` on the status line, if there is one (DESIGN.md §33)."""
+    if line is not None:
+        line.update(text, force=force)
+
+
+def _bootstrap_impl(
+    res: FitResult,
+    data: Any,
+    *,
+    n_replicates: int,
+    key: jax.Array,
+    kind: BootstrapKind,
+    group: Any,
+    item_names: list[str] | None,
+    statistic: Callable[[FitResult, pd.DataFrame], Any] | None,
+    level: float,
+    batch_size: int | None,
+    weights: Any,
+    cluster: Any,
+    design: bool,
+    line: ProgressLine,
+) -> BootstrapResult:
+    """Draw, estimate and summarize the replicates of :func:`bootstrap` (arguments checked)."""
+    from flexpyirt.simulate import simulate_responses
+
     spec = res._model
+    if isinstance(res._method, SOMALA):
+        raise SpecificationError(
+            "bootstrap() is not available for a SOMALA fit yet; refit with method=MHRM() or "
+            "method=BAEM() first."
+        )
     if isinstance(res._method, MHRM):
         return _mhrm_bootstrap(
             res,
@@ -457,6 +548,7 @@ def bootstrap(
             item_names=item_names,
             statistic=statistic,
             level=level,
+            line=line,
         )
     if design:
         return _design_bootstrap(
@@ -471,6 +563,7 @@ def bootstrap(
             batch_size=batch_size,
             weights=weights,
             cluster=cluster,
+            line=line,
         )
     y, codes = _observed_data(res, data, group, item_names)
     group_names = [g for g, _ in spec.resolved_groups()]
@@ -493,6 +586,7 @@ def bootstrap(
         compiled = compile_problem(spec, base.y, base.group, base.table, quad)
         n_pat = int(compiled.problem.counts.shape[0])
         for b in range(n_replicates):
+            _note(line, f"drawing replicate {b + 1}/{n_replicates}")
             rows = np.empty(y.shape[0], dtype=np.int64)
             sub = jax.random.split(keys[b], len(group_names))
             for g in range(len(group_names)):
@@ -507,6 +601,7 @@ def bootstrap(
         missing = y < 0
         sizes = {g: int(np.sum(codes == k)) for k, g in enumerate(group_names)}
         for b in range(n_replicates):
+            _note(line, f"simulating replicate {b + 1}/{n_replicates}")
             sim = simulate_responses(
                 res, n_obs=sizes if spec.is_multigroup else y.shape[0], key=keys[b]
             )
@@ -541,6 +636,7 @@ def bootstrap(
         statistic=statistic,
         level=level,
         batch_size=batch_size,
+        line=line,
     )
 
 
@@ -556,6 +652,7 @@ def _collect(
     statistic: Callable[[FitResult, pd.DataFrame], Any] | None,
     level: float,
     batch_size: int | None,
+    line: ProgressLine | None = None,
 ) -> BootstrapResult:
     """Estimate the replicates and summarize them (DESIGN.md §36.4–36.6).
 
@@ -567,7 +664,7 @@ def _collect(
     spec = res._model
     quad = res._quadrature
     n_replicates = len(preps)
-    runs = iter(_run_all(problems, eta0, res, batch_size))
+    runs = iter(_run_all(problems, eta0, res, batch_size, line))
     problem_iter = iter(problems)
     n_free = eta0.shape[0]
     estimates = np.full((n_replicates, n_free), np.nan)
@@ -584,11 +681,15 @@ def _collect(
             continue
         run = next(runs)
         prob = next(problem_iter)
+        if statistic is not None:
+            _note(line, f"statistic, replicate {b + 1}/{n_replicates}")
         if run is None:
             continue
         eta_b = np.asarray(run.eta, dtype=np.float64)
         ok = bool(run.converged) and bool(np.all(np.isfinite(eta_b)))
         converged[b] = ok
+        if _verbose.enabled(_verbose.DEBUG):
+            _log_replicate(b, n_replicates, ok, int(run.n_iter), float(run.loglik))
         if not ok:
             continue
         estimates[b] = eta_b
@@ -612,7 +713,7 @@ def _collect(
             f"{n_replicates - int(converged.sum())} of {n_replicates} bootstrap replicates did "
             "not converge or could not be fitted; they are left out.",
             FlexpyirtWarning,
-            stacklevel=4,
+            stacklevel=5,
         )
     return _summarize(res, kind, estimates, converged, eta0, level, stats, observed)
 
@@ -675,6 +776,7 @@ def _design_bootstrap(
     batch_size: int | None,
     weights: Any,
     cluster: Any,
+    line: ProgressLine | None = None,
 ) -> BootstrapResult:
     r"""Design-based rescaling bootstrap with sampling weights and/or clusters (DESIGN.md §36.8).
 
@@ -736,9 +838,10 @@ def _design_bootstrap(
     preps: list[Prepared | None] = []
     replicate_data: list[np.ndarray | None] = []
     for b in range(n_replicates):
+        _note(line, f"preparing replicate {b + 1}/{n_replicates}")
         w_b = w * factor * draws[b]
         counts = np.bincount(compiled.inverse, weights=w_b, minlength=n_pat)
-        problems.append(replace(compiled.problem, counts=jnp.asarray(counts, dtype=jnp.float64)))
+        problems.append(replace(compiled.problem, counts=jnp.asarray(counts, dtype=float)))
         preps.append(replace(base, weights=w_b))
         replicate_data.append(
             np.repeat(y_data, draws[b], axis=0) if statistic is not None else None
@@ -754,6 +857,7 @@ def _design_bootstrap(
         statistic=statistic,
         level=level,
         batch_size=batch_size,
+        line=line,
     )
 
 
@@ -767,6 +871,7 @@ def _mhrm_bootstrap(
     item_names: list[str] | None,
     statistic: Callable[[FitResult, pd.DataFrame], Any] | None,
     level: float,
+    line: ProgressLine | None = None,
 ) -> BootstrapResult:
     r"""Bootstrap an MH-RM fit by MH-RM refits, one replicate at a time (DESIGN.md §42.9).
 
@@ -800,6 +905,7 @@ def _mhrm_bootstrap(
     stats = None if observed is None else np.full((n_replicates, *observed.shape), np.nan)
     keys = jax.random.split(key, n_replicates)
     for b in range(n_replicates):
+        _note(line, f"replicate {b + 1}/{n_replicates}")
         k_draw, k_fit = jax.random.split(keys[b])
         if kind == "nonparametric":
             rows = np.asarray(jax.random.randint(k_draw, (y.shape[0],), 0, y.shape[0]))
@@ -810,7 +916,7 @@ def _mhrm_bootstrap(
             y_b[y < 0] = np.nan
         try:
             prep_b = prepare(spec, y_b, group=None, item_names=columns, table=table)
-            with warnings.catch_warnings():
+            with warnings.catch_warnings(), _verbose.quiet():
                 warnings.simplefilter("ignore")
                 fit_b = _mhrm.fit_mhrm(
                     spec,
@@ -826,6 +932,7 @@ def _mhrm_bootstrap(
         eta_b = np.asarray(fit_b._eta, dtype=np.float64)
         ok = bool(fit_b.converged) and bool(np.all(np.isfinite(eta_b)))
         converged[b] = ok
+        _log_replicate(b, n_replicates, ok, fit_b.n_iter, fit_b.loglik)
         if not ok:
             continue
         estimates[b] = eta_b
@@ -838,6 +945,6 @@ def _mhrm_bootstrap(
             f"{n_replicates - int(converged.sum())} of {n_replicates} bootstrap replicates did "
             "not converge or could not be fitted; they are left out.",
             FlexpyirtWarning,
-            stacklevel=3,
+            stacklevel=4,
         )
     return _summarize(res, kind, estimates, converged, eta0, level, stats, observed)

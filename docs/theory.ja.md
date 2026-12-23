@@ -22,6 +22,10 @@ flexpyirt の背後にある考え方の要点: どんなモデルか、何を�
 14. [標本ウェイト](#14-標本ウェイト)
 15. [合計得点・情報量・信頼性](#15-合計得点情報量信頼性)
 16. [局所依存と次元性](#16-局所依存と次元性)
+17. [因子数が多いときの推定](#17-因子数が多いときの推定)
+18. [探索的因子モデルと回転](#18-探索的因子モデルと回転)
+19. [射影 IRT](#19-射影-irt)
+20. [古典的項目分析](#20-古典的項目分析)
 
 **記法.** 受検者 $i=1,\dots,N$、項目 $j=1,\dots,J$、反応 $y_{ij}\in\{0,\dots,K_j-1\}$、潜在特性 $\theta$
 （多次元モデルではベクトル $\boldsymbol\theta$）、群 $g=1,\dots,G$。$\sigma(z)=1/(1+e^{-z})$ はロジスティック関数。
@@ -77,20 +81,26 @@ $\mathbf q_j^\top\boldsymbol\beta$ を代入したものなので、同じ EM �
 
 **局所独立.** $\theta$ を与えたとき異なる項目への反応は独立なので、受検者 $i$ の反応パターン
 $\mathbf y_i$ の尤度は
+
 $$L(\mathbf y_i\mid\theta)=\prod_j P_j(y_{ij}\mid\theta;\xi_j).$$
 
 **周辺最尤推定（MML）.** 受検者パラメタ $\theta_i$ を項目と同時に推定することはしない（$N$ を大きくしても
 項目パラメタの推定値が一致性を持たない）。代わりに $\theta$ を母集団分布 $f(\theta)$ からの無作為抽出とみなし、
 積分で消去する（Bock & Lieberman, 1970; Bock & Aitkin, 1981）:
+
 $$\ell(\eta)=\sum_{i=1}^N\log\int L(\mathbf y_i\mid\theta)\,f(\theta)\,d\theta .$$
+
 項目パラメタと $f$ のパラメタ（平均と分散、または形）を、$\ell$ を最大化して推定する。
 
 **求積.** 積分を、節点 $\theta_1,\dots,\theta_Q$ と重み $w_q$ による和で置き換える:
+
 $$\ell(\eta)\approx\sum_i\log\sum_{q=1}^Q L(\mathbf y_i\mid\theta_q)\,w_q .$$
+
 既定の格子は $[-6,6]$ の等間隔 61 点で、$w_q$ は密度 $f(\theta_q)$ に比例し、格子上で和が 1 になるよう正規化する。
 **flexpyirt が厳密に最大化し `loglik` として報告するのは、この離散化した尤度である。** 同じ反応パターンの
 受検者は同じ項を寄与するので、パターンを度数つきで 1 回だけ数える。正規の $f$ には Gauss–Hermite 求積も
-使える。多次元モデルは 1 次元格子の直積を使う。
+使える。多次元モデルは 1 次元格子の直積を使う。これが使えるのは 3 因子程度までで、それを超えるときに代わりに使うものは
+[17 節](#17-因子数が多いときの推定) で述べる。
 
 重みは有限の格子上で正規化されるので、平均が 0 から遠い、または分散が大きい正規分布は格子の端で切れる。
 報告される `var` は切れる前の正規密度のパラメタで、格子上の分布の分散はそれよりわずかに小さい。格子を広げれば
@@ -119,13 +129,18 @@ $\ell(\eta)$ は和の対数を含むので直接の最大化は扱いにくい�
 （Dempster, Laird & Rubin, 1977）は、各受検者がどの節点に「いる」かを欠測データとみなし、2 つのステップを交互に行う。
 
 **E ステップ.** 現在のパラメタ $\eta'$ で、各パターンの節点上の事後重み
+
 $$h_{iq}=\frac{L(\mathbf y_i\mid\theta_q)\,w_q}{\sum_{q'}L(\mathbf y_i\mid\theta_{q'})\,w_{q'}}$$
+
 を求め、そこから**期待度数**（「人工データ」）を作る: 節点 $q$ にいる受検者の期待人数と、そのうち項目 $j$ で
 カテゴリ $k$ を選ぶ期待人数
+
 $$\bar n_q=\sum_i h_{iq},\qquad \bar r_{jkq}=\sum_i h_{iq}\,\mathbf 1[y_{ij}=k].$$
 
 **M ステップ.** 期待完全データ対数尤度
+
 $$Q(\eta\mid\eta')=\sum_j\sum_q\sum_k\bar r_{jkq}\log P_{jk}(\theta_q;\xi_j)+\sum_q\bar n_q\log w_q$$
+
 を最大化する。これは項目ごとの小さな問題（第 1 項）と潜在分布の問題（第 2 項）に分かれる。flexpyirt は各項目の問題を、
 自動微分による勾配・Hessian を使った数回の Newton 法と、$Q$ を決して減らさない直線探索で解く。
 
@@ -212,7 +227,9 @@ $N(0,1)$ のままにすると固定項目と矛盾するので、潜在分布�
 
 小さな標本や、反応がパラメタをほとんど制約しない項目（3PL の下側漸近線など）では、推定値が不安定になったり
 境界に張り付いたりする。ベイズモーダル推定（Mislevy, 1986）は対数事前密度を目的関数に加え、対数事後
+
 $$\ell(\eta)+\log\pi(\eta)$$
+
 を最大化する。EM では事前分布は M ステップに入るだけで、各項目は $Q_j(\xi_j)+\log\pi(\xi_j)$ を最大化し、EM は
 対数事後について単調になる。事前分布は（mirt と同じく）自然なパラメタ尺度で、ヤコビアン項なしで定義する
 （例: $g$ そのものへのベータ事前分布、$a$ への対数正規事前分布）。結果は事後モードなので、その点の対数尤度は
@@ -235,9 +252,11 @@ $$\ell(\eta)+\log\pi(\eta)$$
 
 - **Hessian**（`se="hessian"`）: 周辺対数尤度の 2 階微分を自動微分で直接計算する。
 - **Oakes の恒等式**（Oakes, 1999; `se="oakes"`、既定）: 同じ行列を EM の目的関数から計算する:
-  $$I(\hat\eta)=-\left[\frac{\partial^2Q(\eta\mid\eta')}{\partial\eta\,\partial\eta^\top}+\frac{\partial^2Q(\eta\mid\eta')}{\partial\eta\,\partial\eta'^\top}\right]_{\eta=\eta'=\hat\eta}.$$
-  第 1 項は完全データの情報量、第 2 項は $\theta$ が観測されないことで失われる情報の補正である（Louis, 1982 に
-  同値な形がある）。自動微分ではどちらの項も厳密なので、2 つの方法は丸め誤差の範囲で一致する。
+
+    $$I(\hat\eta)=-\left[\frac{\partial^2Q(\eta\mid\eta')}{\partial\eta\,\partial\eta^\top}+\frac{\partial^2Q(\eta\mid\eta')}{\partial\eta\,\partial\eta'^\top}\right]_{\eta=\eta'=\hat\eta}.$$
+
+    第 1 項は完全データの情報量、第 2 項は $\theta$ が観測されないことで失われる情報の補正である（Louis, 1982 に
+    同値な形がある）。自動微分ではどちらの項も厳密なので、2 つの方法は丸め誤差の範囲で一致する。
 
 どちらも、収束した内点解でのみ意味がある。行列が正定値でない場合（推定値が境界上にある、識別が弱い）、flexpyirt は
 NaN を報告する。
@@ -246,7 +265,9 @@ NaN を報告する。
 クロス積を $B=\sum_i s_is_i^\top$ とする。モデルが正しければ $B$ と $I$ は同じ行列を推定する（情報等式）ので、
 $B^{-1}$ も共分散の推定になる（`se="crossprod"`）。モデルが正しくないと両者は一致せず、推定量は真の分布を
 最もよく近似するパラメタに収束し、その共分散は**サンドイッチ**（Huber, 1967; White, 1982; `se="sandwich"`）
+
 $$\operatorname{Var}(\hat\eta)\approx I(\hat\eta)^{-1}\,B\,I(\hat\eta)^{-1}$$
+
 になる。情報等式のもとでは $I^{-1}$ に一致する。MAP では、事前分布の曲率
 $-\partial^2\log\pi/\partial\eta\,\partial\eta^\top$ を $I$ と同じように $B$ にも加えるので、モデルが正しければ
 3 つの推定はやはり一致する。スコアは厳密である（各応答パターンの周辺尤度の自動微分）。受検者は互いに独立と
@@ -314,7 +335,9 @@ Drasgow, 1988; Kopf, Zeileis & Strobl, 2015）。差の大きさは 2 群の期�
 
 **項目適合: S-X2**（Orlando & Thissen, 2000）. 受検者を合計得点 $s$ でまとめる。各得点・カテゴリについて、
 項目 $j$ でカテゴリ $k$ を選んだ観測割合を、モデルが示す割合
+
 $$E_{jk}(s)=\frac{\sum_qP_{jk}(\theta_q)\,L_{-j}(s-k\mid\theta_q)\,w_q}{\sum_qL(s\mid\theta_q)\,w_q}$$
+
 と比べる。$L(s\mid\theta)$ は合計得点 $s$ の確率（Lord–Wingersky の漸化式で求める）、$L_{-j}$ は項目 $j$ を除いた
 もの。推定した $\theta$ ではなく観測された合計得点でまとめるので、疎なセルをまとめたあとの統計量が近似的に
 $\chi^2$ に従う。
@@ -323,7 +346,9 @@ $\chi^2$ に従う。
 完全情報の適合度検定は、ほとんどのパターンが観測されないため破綻する。$M_2$ は 1 次・2 次の周辺（項目平均と
 ペアごとの交差積）だけを使う。それらの残差を $\mathbf e_2$、漸近共分散を $\Xi_2$、パラメタについての微分を $\Delta_2$
 として
+
 $$M_2=N\,\mathbf e_2^\top C_2\,\mathbf e_2,\qquad C_2=\Xi_2^{-1}-\Xi_2^{-1}\Delta_2(\Delta_2^\top\Xi_2^{-1}\Delta_2)^{-1}\Delta_2^\top\Xi_2^{-1}$$
+
 で、（周辺の数 − パラメタ数）を自由度とする $\chi^2$ に近似的に従う。そこから導く RMSEA は、標本サイズに
 よらない尺度で近似的な適合を表す。
 参照分布にはパラメタ推定値の一致性しか要らないので、$M_2$ は MAP 推定値にもそのまま使える。多母集団ではすべての群の
@@ -336,6 +361,55 @@ $$M_2=N\,\mathbf e_2^\top C_2\,\mathbf e_2,\qquad C_2=\Xi_2^{-1}-\Xi_2^{-1}\Delt
 そこでの解放したモデルのスコア $\mathbf s$ と観測情報量 $\mathbf I$ で $LM=\mathbf s^\top\mathbf I^{-1}\mathbf s\sim\chi^2_{df}$
 （Rao, 1948; Glas, 1998, 1999）。群間の等値を分けると、共有したままのパラメタのスコアも 0 でなくなるので、解放した部分だけで
 なくスコア全体が入る。
+
+**そのほかの指標.** モデル比較では AIC と BIC のほかに、標本サイズで調整した BIC
+$\mathrm{SABIC}=-2\ell+k\log\{(N+2)/24\}$（Sclove, 1987）と Hannan–Quinn 規準
+$\mathrm{HQ}=-2\ell+2k\log\log N$（Hannan & Quinn, 1979）を報告する。$M_2$ とその RMSEA に加えて、SRMSR は項目対の
+相関の観測値とモデルの予測値の差の二乗平均平方根であり、2 値項目では TLI と CFI が、$M_2$ を項目が独立なモデルでの
+値と比べる。
+
+**個人適合度.** 個人適合度の統計量は、ある受検者の反応が、その受検者の $\hat\theta$ のもとでモデルの予測どおりに
+見えるかを調べる。$P_{jk}=P_{jk}(\hat\theta)$ とし、和を回答した項目についてとると、反応の対数尤度をモデルのもとでの
+平均と分散で標準化したものが $l_z$ である（Drasgow, Levine & Williams, 1985）:
+
+$$l_0=\sum_j\log P_{jy_j},\qquad l_z=\frac{l_0-\mathrm E(l_0)}{\sqrt{\operatorname{Var}(l_0)}},\qquad
+\mathrm E(l_0)=\sum_j\sum_kP_{jk}\log P_{jk}.$$
+
+大きな負の値は、反応がモデルの予測より起こりにくいことを表す（当て推量、不注意な回答）。$\hat\theta$ は同じ反応から
+推定するので、$l_z$ の分散は 1 より小さく、検出が少なすぎる。$l_z^*$（Snijders, 2001。多値項目は Sinharay, 2016）は、
+ML・MAP・WLE の推定方程式を使って平均と分散を $\theta$ の推定の分だけ補正し、モデルのもとで $N(0,1)$ に近い。
+
+**Infit と outfit**（Wright & Masters, 1982）。期待得点 $E_j=\sum_kk\,P_{jk}$、残差 $r_j=y_j-E_j$、分散
+$W_j=\sum_k(k-E_j)^2P_{jk}$（すべて $\hat\theta$ での値）を使って、
+
+$$\mathrm{outfit}=\frac1n\sum\frac{r^2}{W},\qquad\mathrm{infit}=\frac{\sum r^2}{\sum W}.$$
+
+和は、受検者が回答した項目について（個人適合度）、または項目に回答した受検者について（項目適合度）とる。モデルが
+当てはまればどちらも 1 に近い。outfit は標準化残差の二乗の単純平均なので、$\hat\theta$ から遠い項目での予想外の
+反応に敏感である。infit は情報量で重みづけるので、$\hat\theta$ に近い項目での反応に敏感である。平均平方は
+Wilson–Hilferty の立方根変換で $z$ 値にする。その参照分布は Rasch 系のモデルで導かれたもので、ほかのモデルでは
+記述的な指標として読む。
+
+**観測得点による DIF.** 観測得点 $S$（合計得点、またはアンカー項目の得点）で受検者を対応づけ、得点ごとに群を
+比べれば、IRT モデルなしで DIF をスクリーニングできる。
+
+- **Mantel–Haenszel**（Mantel & Haenszel, 1959; Holland & Thayer, 1988）: 2 値項目では、層 $k$ は $2\times2$ の表で、
+  参照群の正答・誤答が $A_k,B_k$、焦点群が $C_k,D_k$、合計が $T_k$ である。共通オッズ比は
+  $\hat\alpha_{MH}=\sum_kA_kD_k/T_k\big/\sum_kB_kC_k/T_k$ で、ETS のデルタ尺度
+  $\Delta_{MH}=-2.35\ln\hat\alpha_{MH}$（負なら焦点群にとって難しい）と ETS の分類 A / B / C で報告し、自由度 1 の
+  $\chi^2$ で検定する。
+- **Mantel の検定**（Mantel, 1963）は順序のある多値項目について同じことを行い、各層で焦点群の項目得点の和を
+  その期待値と比べる。**一般化 Mantel–Haenszel** 検定は、複数の焦点群や順序のないカテゴリを扱う。
+- **ロジスティック回帰**（Swaminathan & Rogers, 1990）: 群の指示変数を $G$ として、入れ子のモデル
+  $\operatorname{logit}P(x=1)=\beta_0+\beta_1S\,[+\beta_2G\,[+\beta_3SG]]$ を比べる。$\beta_2$ は均一 DIF
+  （どの得点でも同じずれ）、$\beta_3$ は不均一 DIF（得点によって変わる差）で、効果の大きさは Nagelkerke の $R^2$ の
+  増分で表す。
+
+対応づけに使う得点は測定誤差を含み、純化しなければ調べる項目自身も含む。テストが短く、群の能力の差が大きいと、
+DIF のない項目が検出されることがあるので、検定と合わせて効果量を読む。
+
+ガイド: [受験者適合度と infit / outfit](guide.ja.md#受験者適合度と-infit--outfit)、
+[観測得点による DIF](guide.ja.md#観測得点による-difmantelhaenszelロジスティック回帰)。
 
 ## 12. 尺度リンキング
 
@@ -355,10 +429,49 @@ $\theta^*=A\theta+B$ だけ異なる尺度に載る（3 節）。共通項目か
   $\sum_qw_q\{T^{\text{tgt}}(\theta_q)-T^{\text{src}}((\theta_q-B)/A)\}^2$。
 - **対称版**（Kim & Lee, 2006）: 逆向きの同じ規準を加える。B を A に結んだ結果が、A を B に結んだ変換のちょうど
   逆になる。
+- **ロバストな Haebara** は、差の 2 乗 $d^2$ を、$\lvert d\rvert$ が大きいほど伸びの遅い損失 $\rho(d)$ に置き換え、
+  ドリフトした少数の共通項目の影響を小さくする。べき乗の損失 $(d^2+\varepsilon)^{p/2}$（$\lvert d\rvert^p$ を
+  滑らかにした形。He, Cui & Osterlind, 2015; Robitzsch, 2020）、または pseudo-Huber の損失
+  $2\delta^2(\sqrt{1+(d/\delta)^2}-1)$（Huber, 1964; Jewsbury et al., 2026）。後者は定数を除いて、$p=1$、
+  $\varepsilon=\delta^2$ のべき乗の損失の $2\delta$ 倍に等しい。どちらも滑らかなので、下の標準誤差は平滑化した
+  推定量のものとして成り立つ。Stocking–Lord 法は損失の前に項目を足し込むので、損失が働くのは項目ではなく
+  $\theta$ の領域になる。
 
 特性曲線法は一般にモーメント法（mean/mean、mean/sigma）より安定で、flexpyirt はモーメント法を初期値にだけ使う。
 $(A,B)$ の標準誤差は、規準の勾配が 0 という条件にデルタ法を適用して得る（Ogasawara, 2001）。両方の推定の
 標本誤差が反映される。リンキングの質は共通項目で決まるので、まず 2 つのフォーム間で共通項目の DIF を確かめる。
+
+**共通項目の点検.** 2 つの推定の間でパラメタが変わった項目（項目パラメタのドリフト）は $(A,B)$ をゆがめる。
+最初のリンキングのあと、共通項目を 1 つずつ、目標の尺度の上で 2 つのフォームの間で比べる: 位置の差
+$\delta_j=A\,b_j^{\text{src}}+B-b_j^{\text{tgt}}$（多値項目では閾値の平均）、傾きの比の対数、目標の母集団の上での
+2 本の期待得点曲線の差の二乗平均平方根。**頑健な $z$**（Huynh & Meyer, 2010）は、共通項目についての中央値と
+四分位範囲で差を標準化する: $z_j=(x_j-\operatorname{median}x)/(0.74\,\mathrm{IQR})$。ドリフトした項目自身は
+この物差しをほとんど動かさない。検出された項目を除いてリンキングをやり直し、検出される項目がなくなるまで繰り返す。
+
+**精度加重リンキング**（van der Linden & Barrett, 2016; Barrett & van der Linden, 2019）は、標本誤差を使う
+モーメント法である。2 値項目では、共通項目の 1 つ 1 つがそれだけで 2 つの定数を決める:
+$u_j=a_j^{\text{src}}/a_j^{\text{tgt}}$、$v_j=b_j^{\text{tgt}}-u_jb_j^{\text{src}}$。推定値は、これらを精度で
+重み付けた平均である。
+$$\hat A=\frac{\sum_j\hat u_j/\hat\sigma_{u_j}^2}{\sum_j1/\hat\sigma_{u_j}^2},\qquad
+\hat B=\frac{\sum_j\hat v_j/\hat\sigma_{v_j}^2}{\sum_j1/\hat\sigma_{v_j}^2}$$
+$\hat\sigma_{u_j}$ と $\hat\sigma_{v_j}$ は、2 つの推定の共分散行列にデルタ法を適用して求める。
+
+- mean/mean は傾きを平均してから比をとる。精度加重では、精度よく推定された項目が結果を主に決める。
+- 項目の推定値が独立なら精度は足し合わさり、$\operatorname{SE}(\hat A)=(\sum_j1/\hat\sigma_{u_j}^2)^{-1/2}$ となる。
+  このとき、共通項目を足せば標準誤差は必ず小さくなり、項目の精度は各アンカーの価値を表す。
+- 1 回の推定の中では項目の推定値どうしに相関があるので、flexpyirt は重みを固定し、共分散行列全体から標準誤差を
+  求める。これは 1 次の近似として正確である。
+
+論文は 2 値項目についてこの方法を導いている。flexpyirt は同じ原理で、段階反応と一般化部分採点の項目に広げる。尺度を
+担うパラメータ 1 つが推定値を 1 つ与える。傾きは $u_j$ を与え、位置 $b_{jk}$（段階反応モデルのカテゴリ境界、GPCM の
+ステップ困難度）は $b^*=Ab+B$ と変換されるので $v_{jk}=b_{jk}^{\text{tgt}}-u_jb_{jk}^{\text{src}}$ を与える。1 つの
+項目の $v_{jk}$ には相関があるので、項目の中では一般化最小 2 乗で合わせる。
+$$\hat B=\frac{\sum_j\mathbf w_j^\top\hat{\mathbf v}_j}{\sum_j\mathbf 1^\top\mathbf w_j},\qquad
+\mathbf w_j=\hat\Sigma_j^{-1}\mathbf 1$$
+$\hat\Sigma_j$ は項目の $\hat{\mathbf v}_j$ のデルタ法による共分散である。こうすると項目は、カテゴリ数によらず
+$\mathbf 1^\top\hat\Sigma_j^{-1}\mathbf 1$、つまりその項目自身による $B$ の最良線形推定の精度で数えられ、2 値の
+項目では論文の重み $1/\hat\sigma_{v_j}^2$ になる。$v_{jk}$ をそれぞれ自身の分散で重み付けると、相関した閾値を多く
+持つ項目を、独立なアンカーいくつか分として数えてしまう。
 
 **多次元モデル。** 因子が $D$ 個あるとき、尺度の違いは
 $\boldsymbol\theta^*=\mathbf A\boldsymbol\theta+\boldsymbol\beta$ で、$\mathbf a^*=\mathbf A^{-\top}\mathbf a$、
@@ -369,13 +482,37 @@ $d^*=d-\mathbf a^{*\top}\boldsymbol\beta$ になる（Oshima, Davey & Lee, 2000�
 回転と拡大の積（Li & Lissitz, 2000）か一般の正則行列（Oshima, Davey & Lee, 2000）になり、変換後の項目は source で 0 だった
 傾きが 0 でなくなる。
 
+**同時リンキング.** フォームが 3 つ以上あるとき、対ごとに連鎖させてつなぐと、共通項目の一部しか使わず、誤差が
+積み重なる。同時リンキング（Haberman, 2009; Battauz, 2017）は、2 つ以上のフォームに現れるすべての項目から、
+各フォームの基準フォームへの係数 $(A_t,B_t)$ をまとめて推定する。そうした項目の基準尺度上のパラメタを、
+その項目を含むフォームについて平均して 1 つの合成項目とし、各フォームの曲線を合成項目の曲線と比べる（Haebara または
+Stocking–Lord の規準をフォームについて合計する）。あるいは、傾きと困難度のモーメントから係数を求める。
+
+**IRT 等化.** リンキングはパラメタを 1 つの尺度にそろえる。等化は、新しいフォーム $X$ の**合計得点**を古い
+フォーム $Y$ の合計得点に換算する（Kolen & Brennan, 2014）。
+
+- **真の得点等化**（Lord, 1980）: 同じ $\theta$ に対応する得点を等価とする。共通の尺度の上のテスト特性曲線
+  $\tau^X$、$\tau^Y$ を使い、$\tau^X(\theta_x)=x$ を解いて $e_Y(x)=\tau^Y(\theta_x)$ とする。$\tau^X$ の値域の外の得点
+  （3PL 項目の下方漸近線の和より下、または満点）に対応する $\theta$ はないので、それらは線形補間で等化する。
+- **観測得点等化**（Lord & Wingersky, 1984）: 1 つの母集団における両フォームの合計得点の、モデルから導かれる
+  分布 $f(x)=\sum_qL(x\mid\theta_q)w_q$（[15 節](#15-合計得点情報量信頼性)）を、等パーセンタイル法で等化する。
+  $e_Y(x)$ は、$x$ と同じパーセンタイル順位をもつ $Y$ の得点である。母集団は、新しいフォームのもの、古いフォームの
+  もの、または 2 つを重みづけて混ぜたもの（合成母集団; Braun & Holland, 1982）。因子が複数あるときは、和を多次元の格子の
+  節点 $\boldsymbol\theta_q$ でとるだけで、ほかは変わらない。一方、真の得点等化は定義できなくなる。
+  $\tau^X(\boldsymbol\theta)=x$ の解が無数にあり、$\tau^Y$ の値が解ごとに違うからである。
+
+モデルが当てはまれば 2 つの方法はよく一致し、違いは主に得点の範囲の両端に出る。**素点-尺度得点変換表**は同じ考えを
+1 つのフォームに使う: 各合計得点に、その真の得点に対応する $\theta$（または合計得点による EAP）と、その線形変換を
+与える。
+
 **等化得点の標準誤差と連鎖.** 等化得点は両フォームの項目パラメタと $(A,B)$ の関数で、$(A,B)$ は目的関数の停留条件を
 通じて共通項目の推定値に依存する。陰関数の微分を使ったデルタ法でその標準誤差が得られる（Lord, 1982; Ogasawara,
 2001, 2003）。途中のフォームを介してリンクするとき、まとめた係数 $A=\prod_kA_k$、
 $B=A_K(\cdots(A_2B_1+B_2)\cdots)+B_K$ は途中のフォームにそれぞれ 2 つのリンクを通じて依存するので、標準誤差では各フォームの
 共分散行列を一度だけ使う（Battauz, 2013）。
 
-ガイド: [15 節](guide.ja.md#15-尺度リンキング)。
+ガイド: [15 節](guide.ja.md#15-尺度リンキング)、[共通項目の点検](guide.ja.md#共通項目の点検)、
+[等化と素点-尺度得点変換表](guide.ja.md#等化と素点-尺度得点変換表)。
 
 ## 13. 双因子モデルと two-tier モデル
 
@@ -383,9 +520,11 @@ $B=A_K(\cdots(A_2B_1+B_2)\cdots)+B_K$ は途中のフォームにそれぞれ 2 
 共通の場面設定を持つ項目などである。このときまとまりの中の反応は、主な特性で説明される以上に似通う。
 **双因子モデル**は、すべての項目に 1 つの一般因子 $\theta_0$ への傾きを持たせ、まとまりに属する項目にはさらに
 1 つの特殊因子 $\theta_s$ への傾きを持たせる:
+
 $$z_j=a_{j0}\theta_0+a_{js}\theta_{s(j)}+d_j .$$
+
 因子はすべて互いに独立な $N(0,1)$ である。どのまとまりにも属さない項目は $\theta_0$ にだけ負荷し、
-特殊因子にはそれぞれ 2 項目以上が必要である。**two-tier モデル**（Cai, 2010）は、一般因子を互いに相関してよい
+特殊因子にはそれぞれ 2 項目以上が必要である。**two-tier モデル**（Cai, 2010a）は、一般因子を互いに相関してよい
 $P$ 個の主因子 $\boldsymbol\theta_0$ に置き換える（flexpyirt では $P=1$ または $2$）。特殊因子はほかのすべての因子と
 直交したままである。双因子モデルは、主因子が 1 つですべての項目がそれに負荷する two-tier モデルにあたる。
 
@@ -393,11 +532,13 @@ $P$ 個の主因子 $\boldsymbol\theta_0$ に置き換える（flexpyirt では 
 $n^{1+S}$ 個の節点を持つ。まとまりが 2〜3 個を超えると計算できない。各項目が依存するのは $\theta_0$ と高々 1 つの
 $\theta_s$ だけで、特殊因子は互いに独立なので、周辺尤度は一般因子を与えたもとで分解できる
 （Gibbons & Hedeker, 1992）:
+
 $$L(\mathbf y_i)=\sum_g w^{(0)}_g\prod_{s=1}^{S}\Big[\sum_t w^{(s)}_t\prod_{j\in s}P_j(y_{ij}\mid\theta_g,\theta_t)\Big]\prod_{j\in s_\varnothing}P_j(y_{ij}\mid\theta_g).$$
+
 ここで $\{\theta_g\}$ と $\{\theta_t\}$ は正規化した重み $w^{(0)}$・$w^{(s)}$ を持つ 1 次元の格子、$s_\varnothing$ は
 一般因子にだけ負荷する項目の集合である。応答パターンあたりの計算量は $O(n^{1+S})$ から $O(S\,n^2)$ に下がる。
 two-tier モデルでは一般因子の節点が $P$ 次元の主因子格子の節点に置き換わり、その重みは主因子間の相関に依存する
-多変量正規の重みになる。計算量は $O(S\,n^{P+1})$ である（Cai, 2010）。1 次元あたりの点数は全体の直積格子より
+多変量正規の重みになる。計算量は $O(S\,n^{P+1})$ である（Cai, 2010a）。1 次元あたりの点数は全体の直積格子より
 少なくてよく、既定は mirt の `bfactor()` と同じく $P=1$ で 31 点、$P=2$ で 15 点である。flexpyirt はどちらの
 モデルも単一群で推定する。
 
@@ -417,7 +558,9 @@ Oakes の恒等式から求める。どちらも自動微分で厳密である�
 
 調査では受検者が等しくない確率で抽出され、各受検者がウェイト $w_i$（おおよそ、その受検者が代表する母集団の
 人数）を持つことがある。このとき flexpyirt は**重み付き周辺対数尤度**（擬似尤度; Skinner, 1989）を最大化する:
+
 $$\ell_w(\eta)=\sum_iw_i\log L(\mathbf y_i;\eta)=\sum_pc_p\log L_p(\eta),\qquad c_p=\sum_{i:\,\mathbf y_i=p}w_i .$$
+
 同じ応答パターンの受検者は、人数を数える代わりにウェイトを合計してまとめるので、EM・多母集団・FIPC・
 すべての潜在分布がそのまま動く。ウェイトは与えられたまま使う（尺度を変えない）。ウェイトが整数なら、
 推定結果は行 $i$ を $w_i$ 回繰り返したデータへの推定と完全に一致する（*度数ウェイト*）。対数尤度はウェイトの
@@ -425,7 +568,9 @@ $$\ell_w(\eta)=\sum_iw_i\log L(\mathbf y_i;\eta)=\sum_pc_p\log L_p(\eta),\qquad 
 
 **標準誤差.** 情報行列 $-\nabla^2\ell_w$ の逆行列は、度数ウェイトでは正しい共分散だが、抽出ウェイトでは
 正しくない。抽出デザインのもとでの推定量の分散はサンドイッチ
+
 $$\operatorname{Var}(\hat\eta)\approx H^{-1}\Big(\sum_iw_i^2s_is_i^\top\Big)H^{-1},\qquad H=-\nabla^2\ell_w(\hat\eta)$$
+
 である（$s_i$ は受検者 $i$ のスコア; Binder, 1983; Skinner, 1989; Asparouhov, 2005）。これが
 `se="sandwich"` である。すべてのウェイトを同じ定数 $k$ 倍すると $H$ は $k$ 倍、中央の行列は $k^2$ 倍になるので、
 共分散はウェイトの尺度によらない（R mirt の `survey.weights` つき `SE.type = "sandwich"` は中央に
@@ -435,8 +580,10 @@ $$\operatorname{Var}(\hat\eta)\approx H^{-1}\Big(\sum_iw_i^2s_is_i^\top\Big)H^{-
 **クラスター抽出.** 受検者がクラスター単位（学校の中の生徒など）で抽出されると、同じクラスター内の
 スコアは相関する。クラスターロバストなサンドイッチは、$G$ 個のクラスターそれぞれで重み付きスコアを
 合計してから外積を取る:
+
 $$u_c=\sum_{i\in c}w_is_i,\qquad
   \operatorname{Var}(\hat\eta)\approx H^{-1}\Big(\frac{G}{G-1}\sum_{c=1}^{G}u_cu_c^\top\Big)H^{-1}$$
+
 （Binder, 1983; Williams, 2000）。係数 $G/(G-1)$ は、第一次抽出単位の合計の分散を復元抽出として推定する
 ときの通常の小標本補正で、クラスターが数十しかないときに効く。この近似には受検者数だけでなくクラスター数も
 大きいことが必要である。項目適合度・$M_2$・局所依存・DIF は重みのない度数を前提とするので、ウェイト付きの
@@ -447,7 +594,9 @@ $$u_c=\sum_{i\in c}w_is_i,\qquad
 ## 15. 合計得点・情報量・信頼性
 
 **情報量.** どの項目モデルでも、$\theta$ についての Fisher 情報量は
+
 $$I_j(\theta)=\sum_{k=0}^{K_j-1}P_{jk}(\theta)\Big(\frac{\partial\log P_{jk}(\theta)}{\partial\theta}\Big)^2$$
+
 である（Birnbaum, 1968; Samejima, 1969）。2PL では $a_j^2P_j(1-P_j)$ になる。flexpyirt は各項目モデルの
 カテゴリ確率を自動微分してこの微分を求めるので、同じコードがすべてのモデルに使える。テスト情報量
 $I(\theta)=\sum_jI_j(\theta)$ から、$\theta$ の効率的な推定量の条件付き標準誤差 $\mathrm{SE}(\theta)=I(\theta)^{-1/2}$
@@ -457,7 +606,9 @@ $I(\theta)=\sum_jI_j(\theta)$ から、$\theta$ の効率的な推定量の条�
 **合計得点の分布.** $\theta$ を与えると項目得点は独立なので、合計得点 $S=\sum_jX_j$ の分布は畳み込みであり、
 **Lord–Wingersky 再帰**（Lord & Wingersky, 1984。多値項目は Thissen, Pommerich, Billeaud & Williams, 1995）で
 計算する:
+
 $$L_0(0)=1,\qquad L_j(s)=\sum_kL_{j-1}(s-k)\,P_{jk}(\theta),\qquad s=0,\dots,\textstyle\sum_j(K_j-1).$$
+
 2 値項目ではこれは**Poisson 二項分布**、すなわち成功確率の異なる独立な Bernoulli 変数の和の分布である
 （González, Wiberg & von Davier, 2016）。再帰の各項は非負なので、裾でも相対誤差が小さい。対数空間版は
 倍精度の最小値より小さい確率も保つ。ほかの方法として、特性関数の離散 Fourier 変換（Hong, 2013）は
@@ -466,7 +617,9 @@ $$L_0(0)=1,\qquad L_j(s)=\sum_kL_{j-1}(s-k)\,P_{jk}(\theta),\qquad s=0,\dots,\te
 
 **周辺信頼性.** $\theta$ での誤差分散を $1/I(\theta)$ とすると、得点の条件付き信頼性は
 $\sigma^2I(\theta)/\{\sigma^2I(\theta)+1\}$ で、その母集団での期待値は
+
 $$\bar\rho=\int\frac{\sigma^2I(\theta)}{\sigma^2I(\theta)+1}\,\phi(\theta;\mu,\sigma^2)\,d\theta$$
+
 である（Green, Bock, Humphreys, Linn & Reckase, 1984; Thissen & Wainer, 2001）。この形は潜在尺度の線形変換で
 変わらず、$\mu=0$・$\sigma^2=1$ では mirt の `marginal_rxx()` と一致する。標本の**経験的信頼性**は、EAP スコアと
 その事後標準偏差から $s^2_{\hat\theta}/(s^2_{\hat\theta}+\overline{\mathrm{SE}^2})$ とする。スコアの分散が真の得点の
@@ -475,13 +628,28 @@ $$\bar\rho=\int\frac{\sigma^2I(\theta)}{\sigma^2I(\theta)+1}\,\phi(\theta;\mu,\s
 **合計得点による EAP**（Thissen et al., 1995）. 同じ合計得点の受検者に同じスコアを与えたいとき（換算表や
 報告）は、応答パターンを与えた事後分布の代わりに合計得点を与えた事後分布を使う。推定結果の潜在分布の重み
 $w_q$ を使って
+
 $$P(s)=\sum_qL(s\mid\theta_q)\,w_q,\qquad \hat\theta(s)=\frac{\sum_q\theta_q\,L(s\mid\theta_q)\,w_q}{P(s)}$$
+
 とし、事後標準偏差も同様に求める。$P(s)$ はモデルが示す合計得点の分布である。欠測反応のある受検者は
 この尺度の合計得点を持たないので、スコアは与えない。
 
+**分類の正確さと一貫性.** カットスコアで受検者をカテゴリ（合格 / 不合格、習熟度の段階）に分けるとき、正確さは
+観測されたカテゴリが真のカテゴリに一致する確率、一貫性は独立な 2 回の実施で同じカテゴリになる確率である。
+どちらも、真の値が $\theta$ のときにカテゴリ $h$ と観測される確率 $P_h(\theta)$ から求まる:
+
+$$\text{正確さ}=\int P_{t(\theta)}(\theta)\,f(\theta)\,d\theta,\qquad
+\text{一貫性}=\int\sum_hP_h(\theta)^2\,f(\theta)\,d\theta,$$
+
+$t(\theta)$ は真のカテゴリ。Lee（2010）はカットを合計得点に置く: $P_h(\theta)$ はカテゴリ $h$ に入る得点の
+Lord–Wingersky の確率 $L(s\mid\theta)$ の和で、真のカテゴリは期待合計得点 $T(\theta)$ のカテゴリである。
+Rudner（2001, 2005）はカットを $\theta$ に置き、推定値が $\theta$ のまわりに標準偏差 $I(\theta)^{-1/2}$ で
+正規分布するとみなす。Cohen のカッパは、偶然に期待される一致で一貫性を補正したものである。
+
 ガイド: [合計得点の分布](guide.ja.md#合計得点の分布)、
 [情報関数・期待得点・信頼性](guide.ja.md#情報関数期待得点信頼性)、
-[合計得点による EAP](guide.ja.md#合計得点による-eap)。
+[合計得点による EAP](guide.ja.md#合計得点による-eap)、
+[分類の正確さと一貫性](guide.ja.md#分類の正確さと一貫性)。
 
 ## 16. 局所依存と次元性
 
@@ -544,13 +712,238 @@ $\sum_{ab}n_{ab}\log\pi_{ab}(\rho)$ を最大化する。$\pi_{ab}$ はセル $(
 ガイド: [16 節](guide.ja.md#16-ポリコリック相関)、[17 節](guide.ja.md#17-次元数)、
 [18 節](guide.ja.md#18-局所依存と次元性のレポート)、[19 節](guide.ja.md#19-detect)。
 
+## 17. 因子数が多いときの推定
+
+1 因子あたり $Q$ 点の直積格子には $Q^D$ 個の節点があるので、その上での [4 節](#4-bockaitkin-em-アルゴリズム) の EM は
+3 因子程度までである。その先には 2 つの道がある: 直積格子でない節点を使う方法と、節点を使わない確率的な
+アルゴリズム。どちらも周辺尤度の同じ最大値を目指す。
+
+**準モンテカルロの節点**（4〜6 因子）。低食い違い量列は、単位立方体を乱数よりも均等に覆う。Halton 点
+（Halton, 1960）$\mathbf u_q$ を $\mathbf z_q=\Phi^{-1}(\mathbf u_q)$ に写し、
+$\boldsymbol\theta_q=\mathbf m+\mathbf L\mathbf z_q$ に置く。$N(\mathbf m,\mathbf L\mathbf L^\top)$ は提案分布である。
+潜在分布の重みは重点サンプリングの重みで、
+
+$$w_q\propto\frac{\phi(\boldsymbol\theta_q;\boldsymbol\mu,\boldsymbol\Sigma)}{\phi(\boldsymbol\theta_q;\mathbf m,\mathbf L\mathbf L^\top)},$$
+
+節点の上で正規化する。重みは正で節点は動かないので、E ステップ、潜在分布の厳密な M ステップ、単調性、Oakes の
+恒等式は格子の上と同じように成り立つ。潜在分布がある方向で提案分布よりずっと広いと（標準正規の提案のもとで
+因子が相関する場合）、重みが退化する。そこで flexpyirt は 2 段階で推定する: 標準正規の節点で EM を行い、
+次に、推定した平均と共分散に移した節点でもう一度 EM を行う。各段階はそれぞれの離散化尤度に対する厳密な EM で、
+報告する結果は 2 段階目のものである。必要な節点の数は因子数と項目数とともに増える: 6 因子では、24 項目のテストの
+推定値は 16,384 点で厳密な値から標準誤差の 0.07 倍以内、60 項目と 90 項目では 65,536 点で 0.1 倍と 0.22 倍以内だった。
+
+**適応的な節点**（6 因子以上）。因子と項目が多いと、各受検者の事後分布は空間の小さな部分に集中し、全員で共有する
+節点のうちそこに落ちるものはわずかになる。適応型求積（Schilling & Bock, 2005）は、反応パターン $p$ ごとに
+専用の節点を与える。節点は事後分布のモード $\hat{\boldsymbol\mu}_p$ を中心とし、そこでの曲率（因子
+$\hat{\mathbf L}_p$ をもつ Laplace 近似）で尺度を決める:
+
+$$\boldsymbol\theta_{pq}=\hat{\boldsymbol\mu}_p+s\,\hat{\mathbf L}_p\mathbf z_q,\qquad
+L_p\approx\sum_qw_{pq}\,L(\mathbf y_p\mid\boldsymbol\theta_{pq}),$$
+
+$\mathbf z_q$ は準モンテカルロの点（スクランブルした Sobol 点）、$w_{pq}$ は重点サンプリングの重みである。中心は
+パラメタに依存するので、推定は段階を踏む: 節点を固定し、離散化尤度を準ニュートン法で大きくし、節点の中心を
+取り直す。これを、1 段階での改善がなくなるまで繰り返す。段階は短くする。節点の中心を決めたときのパラメタから
+遠く離れると、重点サンプリングの重みが退化し、離散化尤度がよい近似でなくなるためである。
+
+**Fisher の恒等式.** 確率的なアルゴリズムは、周辺対数尤度の勾配が、**完全データ**の対数尤度
+（$\boldsymbol\theta_i$ を既知として扱うもの）の勾配の事後期待値に等しいことに基づく:
+
+$$\nabla\ell(\eta)=\sum_iE\big[\nabla_\eta\ell_i(\boldsymbol\theta_i;\eta)\mid\mathbf y_i,\eta\big],\qquad
+\ell_i(\boldsymbol\theta;\eta)=\sum_j\log P_j(y_{ij}\mid\boldsymbol\theta)+\log\phi(\boldsymbol\theta;\boldsymbol\mu,\boldsymbol\Sigma).$$
+
+$\ell_i$ には積分がない。$\boldsymbol\theta_i$ を事後分布から抽出すれば、抽出した点での $\ell_i$ の勾配は周辺スコアの
+不偏推定量になり、その計算量は因子数に比例する。
+
+**確率近似**（Robbins & Monro, 1951）は、このような雑音のある勾配 $\mathbf g_t$ から $\nabla\ell(\eta)=0$ の根を
+求める: $\eta_{t+1}=\eta_t+\gamma_t\mathbf g_t$。ゲインは $\sum_t\gamma_t=\infty$（どの出発点からも根に届く）と
+$\sum_t\gamma_t^2<\infty$（雑音の累積が有限にとどまる）を満たす。抽出は厳密な事後標本でなくてよい。事後分布を
+定常分布とするマルコフ連鎖を、前の状態から数歩進めるだけで足りる（Gu & Kong, 1998）。$\gamma_t\to0$ とともに
+パラメタの動きは連鎖の混合より遅くなるので、連鎖は現在のパラメタのもとでの事後分布に追従する。
+
+**MH-RM**（Cai, 2010b, 2010c）。Metropolis–Hastings Robbins–Monro アルゴリズムは、各受検者の $\boldsymbol\theta_i$ を
+ランダムウォーク Metropolis のステップで抽出する（Metropolis et al., 1953; Hastings, 1970）: 提案
+$\boldsymbol\theta^*=\boldsymbol\theta+c\,\boldsymbol\varepsilon$ を確率
+$\min\{1,\exp(\ell_i(\boldsymbol\theta^*)-\ell_i(\boldsymbol\theta))\}$ で受理する。サイクル $k$ の抽出での完全データ
+対数尤度の勾配を $\mathbf s_k$、負のヘッセ行列を $\mathbf H_k$ とすると、パラメタは Newton 型のステップで動き、
+その曲率も移動平均で更新する:
+
+$$\boldsymbol\Gamma_k=\boldsymbol\Gamma_{k-1}+\gamma_k(\mathbf H_k-\boldsymbol\Gamma_{k-1}),\qquad
+\eta_k=\eta_{k-1}+\gamma_k\,\boldsymbol\Gamma_k^{-1}\mathbf s_k,\qquad\gamma_k=(g_1/k)^{g_2}.$$
+
+その前に、ゲインが一定の 2 つの段階がある: バーンインと、反復を平均してこの漸化式の出発点を作る段階である。
+提案の幅 $c$ はバーンインの間に目標の受理率に合わせて調整し、そのあとは固定する。パラメタの最大の変化が
+3 サイクル続けて許容値を下回ったら止める。
+
+**MALA.** ランダムウォークは事後分布がどこにあるかを知らずに提案するので、因子数が増えると歩幅を急速に小さく
+しなければならない。Metropolis-adjusted Langevin algorithm（Roberts & Tweedie, 1996）は、事後分布を定常分布と
+する Langevin 拡散の 1 歩を提案に使う:
+
+$$\boldsymbol\theta^*=\boldsymbol\theta+h\,\nabla_{\boldsymbol\theta}\ell_i(\boldsymbol\theta)+\sqrt{2h}\,\mathbf z,\qquad\mathbf z\sim N(\mathbf 0,\mathbf I).$$
+
+離散化の誤差は Metropolis–Hastings の受理ステップで取り除く。提案が対称でないので、受理確率には提案密度の比が入る。
+最適な歩幅は、ランダムウォークの $D^{-1}$ に対して $D^{-1/3}$ で小さくなり、最適な受理率は 0.234 に対して 0.574
+である（Roberts & Rosenthal, 1998）。受検者はパラメタのもとで独立なので、各連鎖の次元は受検者 1 人の
+$\boldsymbol\theta$ の次元で、勾配の評価 1 回が全受検者の分になる。MALA は MH-RM の中のランダムウォークの代わりにも
+使える。
+
+**SOMALA**（Oka, Chen & Moustaki, 2025）は、MALA による抽出を、1 次の確率的勾配のステップとミニバッチに
+組み合わせる。1 回の更新では、$n$ 人の受検者の無作為なバッチ $S$ をとり、その連鎖を進め、バッチの勾配の平均に
+沿ってパラメタを動かす:
+
+$$\mathbf g_S=\frac1n\sum_{i\in S}\nabla_\eta\ell_i(\boldsymbol\theta_i;\eta),\qquad
+\eta\leftarrow\eta+\frac{\gamma_t}{B}\operatorname{clip}\big(\mathbf C^{-1}\mathbf g_S,\pm1\big),\qquad
+\gamma_t=g_1t^{-g_2}.$$
+
+- **2 つの雑音の源.** $\mathbf g_S$ は、$\boldsymbol\theta$ の抽出と受検者の選び方の両方によって確率的で、どちらに
+  ついても受検者あたりの周辺スコアの不偏推定量である（doubly stochastic な変種、D-SOMALA。全受検者をバッチに
+  すれば SOMALA）。1 回の更新の計算量は $N$ ではなく $n$ に比例する。
+- **バッチでモデルが識別される必要はない.** バッチの上で最大化は行わない。各バッチは、全データの尤度の最大値に
+  向かう小さな 1 歩を加えるだけである。バッチの誰も回答していない項目は、その更新での勾配が 0 になる。バッチの
+  誰も選ばなかったカテゴリは少し押し下げられ、そのカテゴリが現れるバッチで押し戻される。
+- **エポック.** 1 エポックは、受検者全体を $B=\lfloor N/n\rfloor$ 個のバッチで 1 巡することで、$t$ はエポックを数える。
+  ゲインを $B$ で割るので、1 エポックのゲインの和は $\gamma_t$ になる。各受検者の連鎖は 1 エポックに 1 回しか
+  進まないので、それより大きく動くと、事後分布ではなく現在の抽出を追いかけてしまう。
+- **尺度づけ.** $\mathbf C$ は受検者あたりの完全データ情報量である: 項目パラメタについては対角成分、潜在分布の
+  平均・分散・相関については、成分どうしが強く結びついているのでブロック全体を使う。エポックごとに 1 回更新する。
+  $\gamma_t=1$ のとき、1 歩は完全データ尤度の Newton ステップになる（論文のアルゴリズムは尺度づけしない勾配を
+  使う）。$\mathbf C^{-1}\mathbf g=\mathbf 0$ は $\mathbf g=\mathbf 0$ と同値なので、尺度づけが変えるのは経路で
+  あって解ではない。クリップは、勾配が大きい間の 1 歩の大きさを抑える。
+- **相関.** 相関のステップは相関行列のコレスキー因子に移し、その各行を単位長に直す。したがって、ステップの
+  大きさによらず行列は相関行列のままである。
+- **平均化.** ゲインはゆっくり減衰する（$g_2$ は $1/2$ をわずかに上回る値）。速く動けるが、最後の反復には雑音が
+  残る。推定値は最後の数エポックの反復の平均で（Polyak & Juditsky, 1992; Ruppert, 1988）、最良の行列ゲインを
+  知らなくてもその効率に達する。平均するエポックの中でパラメタがもう動いていなければ
+  止める。すなわち、その前半と後半の平均の差が、パラメタについての二乗平均平方根で標準誤差の半分未満になったら
+  止める。単位は完全データの標準誤差 $\sqrt{[\mathbf C^{-1}]_{kk}/N}$ である。平均のモンテカルロ雑音はこれに比例するので、
+  規則の意味は標本の大小によらない。パラメタの単位での許容値ではそうならない。論文の規則（連続する窓の平均の
+  絶対的な差）も選べる。
+- **歩幅.** MALA の歩幅 $h$ は目標の受理率に向けて調整し、バーンインのあとは減衰するゲインで調整を続ける。
+  推定の途中で傾きが大きくなると事後分布が狭くなり、固定した $h$ では受理される割合が下がり続けるためである。
+
+**標準誤差.** 確率的なアルゴリズムには周辺尤度のヘッセ行列がない。Louis（1982）の恒等式は、観測情報量を
+完全データの量で書く:
+
+$$I(\hat\eta)=E\big[-\nabla^2\ell_c\mid\mathbf Y\big]-\operatorname{Cov}\big(\nabla\ell_c\mid\mathbf Y\big),\qquad\ell_c=\sum_i\ell_i,$$
+
+完全データ情報量から、$\boldsymbol\theta$ が観測されないために失われる情報量を引いたものである。どちらの項も、
+推定値に固定した連鎖からの抽出についての平均である（`se="louis"`）。データのもとで受検者は独立なので、共分散は
+受検者ごとに求めて合計する。
+
+**結果の性質.** 推定値には、標本誤差に加えてモンテカルロ誤差がある。乱数の鍵に依存し、EM の推定値とはその誤差の
+範囲で一致する（何桁も一致するわけではない）。これらのアルゴリズムからは周辺対数尤度が得られない。推定のあと、
+推定値での値を求積で評価するか、重点サンプリングで評価する。モデルが大きすぎてどちらもできないときは評価しない。
+flexpyirt では、どちらのアルゴリズムも、正規の潜在分布と 2PL・GRM・GPCM の項目をもつ多次元モデルに使える。
+
+ガイド: [4 節](guide.ja.md#4-推定する)、[13 節](guide.ja.md#13-求積格子の選び方)。
+API リファレンス: [`MHRM`](reference.ja.md#mhrm)、[`SOMALA`](reference.ja.md#somala)、
+[`Quadrature`](reference.ja.md#quadrature)。
+
+## 18. 探索的因子モデルと回転
+
+**モデル.** 探索的モデルでは、すべての項目がすべての因子に負荷する:
+$z_j=\mathbf a_j^\top\boldsymbol\theta+d_j$、$\boldsymbol\theta\sim N(\mathbf 0,\mathbf I_D)$（完全情報項目因子分析;
+Bock, Gibbons & Muraki, 1988）。傾きの行列 $\mathbf A$ を、直交行列 $\mathbf R$ を掛けた $\mathbf A\mathbf R$ に
+置き換えても尤度は変わらないので、$D(D-1)/2$ 個の傾きを階段状のパターンで 0 に固定する（あるアンカー項目は
+第 1 因子だけに、別のアンカー項目は最初の 2 因子だけに負荷する、というように）。この 0 はモデルの書き方であって
+制約ではない: 対数尤度と回転後の解は、どの項目をアンカーにするかによらない。局所最大が多いので、初期値は
+ポリコリック相関の因子分析から作る。
+
+**標準化負荷量.** 傾きを因子分析の尺度に直す:
+$\boldsymbol\lambda_j=(\mathbf a_j/1.702)\big/\sqrt{1+\lVert\mathbf a_j/1.702\rVert^2}$。共通性は
+$h_j^2=\lVert\boldsymbol\lambda_j\rVert^2$。定数 1.702 は、ロジスティックの尺度を正規累積の尺度に移す。
+
+**回転.** 回転前の解は、無数にある同値な解の 1 つである。回転は、規準 $Q(\boldsymbol\Lambda)$ を変換 $\mathbf T$ に
+ついて最小化して、負荷量が最も単純になる解を選ぶ:
+
+- **直交回転**: $\boldsymbol\Lambda^*=\boldsymbol\Lambda\mathbf T$、$\mathbf T^\top\mathbf T=\mathbf I$。因子は無相関の
+  ままである。バリマックス（Kaiser, 1958）とクォーティマックス。
+- **斜交回転**: $\boldsymbol\Lambda^*=\boldsymbol\Lambda\mathbf T^{-\top}$、因子間相関は
+  $\boldsymbol\Phi=\mathbf T^\top\mathbf T$。オブリミン（クォーティミン; Jennrich & Sampson, 1966）、ジオミン
+  （Yates, 1987）、プロマックス（Hendrickson & White, 1964）、部分的に指定したターゲットへの回転
+  （Browne, 1972）。
+
+規準は勾配射影法（Jennrich, 2001, 2002; Bernaards & Jennrich, 2005）で最小化し、勾配は自動微分で求める。
+いくつかの規準、特にジオミンには複数の局所最小があるので、いくつかの無作為な行列から回転を始められる。
+
+**回転後のモデル.** 回転は同値な IRT モデルに対応する: 因子
+$\boldsymbol\theta^*=\mathbf T^\top\boldsymbol\theta\sim N(\mathbf 0,\boldsymbol\Phi)$、傾き
+$\mathbf A^*=\mathbf A\mathbf T^{-\top}$、同じ切片、同じ尤度。したがって、スコア・適合度統計量・情報量は回転後の
+尺度で計算できる。回転後の負荷量と因子間相関の標準誤差はデルタ法による: 回転は規準の勾配が 0 になるという条件で
+定まるので、その条件を微分すれば $\mathbf T$ のパラメタについての微分が得られる（Jennrich, 1973）。
+
+**因子数.** $D$ 因子と $D+1$ 因子のモデルは入れ子だが、小さいほうのモデルが正しいとき、尤度比統計量は $\chi^2$ 分布に
+従わない（Hayashi, Bentler & Yuan, 2007）。代わりに AIC / BIC、$M_2$、[16 節](#16-局所依存と次元性) の方法を使う。
+
+API リファレンス: [探索的因子分析と回転](reference.ja.md#探索的因子分析と回転)。
+
+## 19. 射影 IRT
+
+多次元モデルはデータを記述するが、得点は 1 つの因子（たとえば双因子モデルの一般因子）だけについて求めたいことが
+多い。射影 IRT（Ip, 2010）は、項目の反応関数からほかの因子を積分で消去し、各項目をその因子 $\theta_f$ だけで記述する:
+
+$$\bar P_j(y\mid\theta_f)=\int P_j(y\mid\theta_f,\boldsymbol\theta_{-f})\,g(\boldsymbol\theta_{-f}\mid\theta_f)\,d\boldsymbol\theta_{-f}.$$
+
+次に、この周辺の曲線を同じ種類の一次元の項目で近似する。射影した項目は $\theta_f$ の尺度にとどまり、ほかの因子が
+追加の雑音として働くので、元の項目より傾きが小さい。このパラメタをもつ一次元モデルは、まとまりの中の依存によって精度を
+過大に見積もることなく、$\theta_f$ を推定する。
+
+**閉形式.** $\theta_f$ を与えると、線形予測子 $\mathbf a^\top\boldsymbol\theta+d$ は平均
+$(\mathbf a^\top\boldsymbol\Phi_{\cdot f})\,\theta_f+d$、分散
+$v=\mathbf a^\top\boldsymbol\Phi\mathbf a-(\mathbf a^\top\boldsymbol\Phi_{\cdot f})^2$ の正規分布に従う。ロジスティック
+関数を正規分布関数 $\Phi(cx)$ で近似して積分すると、
+
+$$a^*=s\,\mathbf a^\top\boldsymbol\Phi_{\cdot f},\qquad d^*=s\,d,\qquad s=(1+c^2v)^{-1/2},$$
+
+$c=16\sqrt3/(15\pi)$（Ip, 2010）または $c=1/1.702$（Stucky, Thissen & Edelen, 2013）。これは 2PL と段階反応の項目、
+および 3PL / 4PL の項目に使える。3PL / 4PL では、反応関数がロジスティック曲線の 1 次式なので、漸近線はそのまま
+引き継がれる。
+
+**周辺最尤法**（Chalmers, Falk & Reise, 2026）。多次元モデルの E ステップの期待度数をほかの因子について合計し、
+各項目を $\theta_f$ の上の度数表に 1 回の M ステップで当てはめる。射影した項目は、その種類の項目のうち、受検者の
+分布で重みづけた Kullback–Leibler 情報量の意味で周辺の曲線に最も近いものになる。これはどの項目モデルにも定義でき、
+閉形式が使えない GPCM や名義反応の項目も扱える。
+
+ガイド: [射影 IRT](guide.ja.md#射影-irt)。
+
+## 20. 古典的項目分析
+
+ここでの統計量は項目反応モデルを必要としない。項目と合計得点を直接記述するもので、テストを最初に点検するときに
+使う。
+
+**項目の統計量.** 項目の困難度は、平均得点を満点で割ったものである（2 値項目では正答率）。識別力は、項目と合計得点の
+相関、あるいは項目自身との相関を除くために、残りの得点（その項目を除いた合計）との相関で表す。点双列相関は項目の
+困難度に依存する。双列相関とポリシリアル相関は、項目の背後に正規変数を仮定して、その依存を取り除く（Olsson,
+Drasgow & Dorans, 1982）。多肢選択項目では、同じ相関を選択肢ごとに計算すると、誤答選択肢が機能しているかが
+わかる: 機能している誤答選択肢は、残りの得点が高いほど選ばれなくなる。
+
+**α 係数**（Cronbach, 1951）。項目数を $k$、項目の共分散行列を $\mathbf C$ として、
+
+$$\alpha=\frac{k}{k-1}\Big(1-\frac{\operatorname{tr}\mathbf C}{\mathbf 1^\top\mathbf C\mathbf 1}\Big),$$
+
+合計得点の信頼性の下界で、項目が 1 つの特性を等しい負荷量で測るときに信頼性に等しい。Feldt の区間（Feldt,
+Woodruff & Salih, 1987）は $(1-\alpha)/(1-\hat\alpha)$ の $F$ 分布に基づく。
+
+**ω 係数**（McDonald, 1999）は、負荷量が等しいという仮定を外す: 相関行列 $\mathbf R$ に当てはめた 1 因子モデルの
+負荷量を $\lambda_j$ として、
+
+$$\omega=1-\frac{\sum_j(1-\lambda_j^2)}{\mathbf 1^\top\mathbf R\,\mathbf 1},$$
+
+標準化した項目の和の分散のうち、独自分散でない部分の割合である（負荷量が負の項目は先に逆転する）。どちらも、
+[15 節](#15-合計得点情報量信頼性) のモデルに基づく信頼性と比べるとよい。そちらは合計得点ではなく $\theta$ の得点に
+ついてのものである。
+
+ガイド: [21 節](guide.ja.md#21-古典的項目分析)。
+
 ## 参考文献
 
 - Anderson, D. G. (1965). Iterative procedures for nonlinear integral equations. *Journal of the ACM*, 12(4), 547–560.
 - Asparouhov, T. (2005). Sampling weights in latent variable modeling. *Structural Equation Modeling*, 12(3), 411–434.
 - Auerswald, M., & Moshagen, M. (2019). How to determine the number of factors to retain in exploratory factor analysis: A comparison of extraction methods under realistic conditions. *Psychological Methods*, 24(4), 468–491.
 - Baker, F. B., & Kim, S.-H. (2004). *Item Response Theory: Parameter Estimation Techniques* (2nd ed.). Marcel Dekker.
+- Barrett, M. D., & van der Linden, W. J. (2019). Estimating linking functions for response model parameters. *Journal of Educational and Behavioral Statistics*, 44(2), 180–209.
 - Battauz, M. (2013). IRT test equating in complex linkage plans. *Psychometrika*, 78(3), 464–480.
+- Battauz, M. (2017). Multiple equating of separate IRT calibrations. *Psychometrika*, 82(3), 610–636.
+- Bernaards, C. A., & Jennrich, R. I. (2005). Gradient projection algorithms and software for arbitrary rotation criteria in factor analysis. *Educational and Psychological Measurement*, 65(5), 676–696.
 - Binder, D. A. (1983). On the variances of asymptotically normal estimators from complex surveys. *International Statistical Review*, 51(3), 279–292.
 - Birnbaum, A. (1968). Some latent trait models and their use in inferring an examinee's ability. In F. M. Lord & M. R. Novick, *Statistical Theories of Mental Test Scores*. Addison-Wesley.
 - Bock, R. D. (1972). Estimating item parameters and latent ability when responses are scored in two or more nominal categories. *Psychometrika*, 37, 29–51.
@@ -558,21 +951,30 @@ $\sum_{ab}n_{ab}\log\pi_{ab}(\rho)$ を最大化する。$\pi_{ab}$ はセル $(
 - Bock, R. D., & Lieberman, M. (1970). Fitting a response model for n dichotomously scored items. *Psychometrika*, 35, 179–197.
 - Bock, R. D., & Mislevy, R. J. (1982). Adaptive EAP estimation of ability in a microcomputer environment. *Applied Psychological Measurement*, 6, 431–444.
 - Bock, R. D., & Zimowski, M. F. (1997). Multiple group IRT. In W. J. van der Linden & R. K. Hambleton (Eds.), *Handbook of Modern Item Response Theory*. Springer.
+- Bock, R. D., Gibbons, R., & Muraki, E. (1988). Full-information item factor analysis. *Applied Psychological Measurement*, 12(3), 261–280.
 - Braeken, J., & van Assen, M. A. L. M. (2017). An empirical Kaiser criterion. *Psychological Methods*, 22(3), 450–466.
-- Cai, L. (2010). A two-tier full-information item factor analysis model with applications. *Psychometrika*, 75(4), 581–612.
+- Braun, H. I., & Holland, P. W. (1982). Observed-score test equating: A mathematical analysis of some ETS equating procedures. In P. W. Holland & D. B. Rubin (Eds.), *Test Equating* (pp. 9–49). Academic Press.
+- Browne, M. W. (1972). Orthogonal rotation to a partially specified target. *British Journal of Mathematical and Statistical Psychology*, 25(1), 115–120.
+- Cai, L. (2010a). A two-tier full-information item factor analysis model with applications. *Psychometrika*, 75(4), 581–612.
+- Cai, L. (2010b). High-dimensional exploratory item factor analysis by a Metropolis–Hastings Robbins–Monro algorithm. *Psychometrika*, 75(1), 33–57.
+- Cai, L. (2010c). Metropolis–Hastings Robbins–Monro algorithm for confirmatory item factor analysis. *Journal of Educational and Behavioral Statistics*, 35(3), 307–335.
 - Candell, G. L., & Drasgow, F. (1988). An iterative procedure for linking metrics and assessing item bias in item response theory. *Applied Psychological Measurement*, 12(3), 253–260.
 - Chalmers, R. P. (2012). mirt: A multidimensional item response theory package for the R environment. *Journal of Statistical Software*, 48(6).
 - Chalmers, R. P. (2018). Model-based measures for detecting and quantifying response bias. *Psychometrika*, 83(3), 696–732.
+- Chalmers, R. P., Falk, C. F., & Reise, S. P. (2026). A general approach for estimating projective IRT models. *Applied Psychological Measurement*. https://doi.org/10.1177/01466216261474955
 - Chalmers, R. P., Pek, J., & Liu, Y. (2017). Profile-likelihood confidence intervals in item response theory models. *Multivariate Behavioral Research*, 52(5), 533–550.
 - Chen, W.-H., & Thissen, D. (1997). Local dependence indexes for item pairs using item response theory. *Journal of Educational and Behavioral Statistics*, 22(3), 265–289.
 - Christensen, K. B., Makransky, G., & Horton, M. (2017). Critical values for Yen's Q3: Identification of local dependence in the Rasch model using residual correlations. *Applied Psychological Measurement*, 41(3), 178–194.
+- Cronbach, L. J. (1951). Coefficient alpha and the internal structure of tests. *Psychometrika*, 16(3), 297–334.
 - Davison, A. C., & Hinkley, D. V. (1997). *Bootstrap Methods and Their Application*. Cambridge University Press.
 - De Boeck, P., & Wilson, M. (Eds.). (2004). *Explanatory Item Response Models: A Generalized Linear and Nonlinear Approach*. Springer.
 - Dempster, A. P., Laird, N. M., & Rubin, D. B. (1977). Maximum likelihood from incomplete data via the EM algorithm. *JRSS B*, 39, 1–38.
 - Drasgow, F., & Lissak, R. I. (1983). Modified parallel analysis: A procedure for examining the latent dimensionality of dichotomously scored item responses. *Journal of Applied Psychology*, 68(3), 363–373.
+- Drasgow, F., Levine, M. V., & Williams, E. A. (1985). Appropriateness measurement with polychotomous item response models and standardized indices. *British Journal of Mathematical and Statistical Psychology*, 38(1), 67–86.
 - Edwards, M. C., Houts, C. R., & Cai, L. (2018). A diagnostic procedure to detect departures from local independence in item response theory models. *Psychological Methods*, 23(1), 138–149.
 - Efron, B., & Tibshirani, R. J. (1993). *An Introduction to the Bootstrap*. Chapman & Hall.
 - Embretson, S. E. (1999). Generating items during testing: Psychometric issues and models. *Psychometrika*, 64(4), 407–433.
+- Feldt, L. S., Woodruff, D. J., & Salih, F. A. (1987). Statistical inference for coefficient alpha. *Applied Psychological Measurement*, 11(1), 93–103.
 - Firth, D. (1993). Bias reduction of maximum likelihood estimates. *Biometrika*, 80, 27–38.
 - Fischer, G. H. (1973). The linear logistic test model as an instrument in educational research. *Acta Psychologica*, 37(6), 359–374.
 - Fischer, G. H., & Ponocny, I. (1994). An extension of the partial credit model with an application to the measurement of change. *Psychometrika*, 59(2), 177–192.
@@ -583,27 +985,50 @@ $\sum_{ab}n_{ab}\log\pi_{ab}(\rho)$ を最大化する。$\pi_{ab}$ はセル $(
 - Glorfeld, L. W. (1995). An improvement on Horn's parallel analysis methodology for selecting the correct number of factors to retain. *Educational and Psychological Measurement*, 55(3), 377–393.
 - González, J., Wiberg, M., & von Davier, A. A. (2016). A note on the Poisson's binomial distribution in item response theory. *Applied Psychological Measurement*, 40(4), 302–310.
 - Green, B. F., Bock, R. D., Humphreys, L. G., Linn, R. L., & Reckase, M. D. (1984). Technical guidelines for assessing computerized adaptive tests. *Journal of Educational Measurement*, 21(4), 347–360.
+- Gu, M. G., & Kong, F. H. (1998). A stochastic approximation algorithm with Markov chain Monte-Carlo method for incomplete data estimation problems. *Proceedings of the National Academy of Sciences*, 95(13), 7270–7274.
+- Haberman, S. J. (2009). *Linking parameter estimates derived from an item response model through separate calibrations* (Research Report RR-09-40). Educational Testing Service.
 - Haebara, T. (1980). Equating logistic ability scales by a weighted least squares method. *Japanese Psychological Research*, 22, 144–149.
+- Halton, J. H. (1960). On the efficiency of certain quasi-random sequences of points in evaluating multi-dimensional integrals. *Numerische Mathematik*, 2, 84–90.
+- Hannan, E. J., & Quinn, B. G. (1979). The determination of the order of an autoregression. *Journal of the Royal Statistical Society: Series B*, 41(2), 190–195.
+- Hastings, W. K. (1970). Monte Carlo sampling methods using Markov chains and their applications. *Biometrika*, 57(1), 97–109.
+- Hayashi, K., Bentler, P. M., & Yuan, K.-H. (2007). On the likelihood ratio test for the number of factors in exploratory factor analysis. *Structural Equation Modeling*, 14(3), 505–526.
+- He, Y., Cui, Z., & Osterlind, S. J. (2015). New robust scale transformation methods in the presence of outlying common items. *Applied Psychological Measurement*, 39(8), 613–626.
 - Henderson, N. C., & Varadhan, R. (2019). Damped Anderson acceleration with restarts and monotonicity control for accelerating EM and EM-like algorithms. *Journal of Computational and Graphical Statistics*, 28(4), 834–846.
+- Hendrickson, A. E., & White, P. O. (1964). Promax: A quick method for rotation to oblique simple structure. *British Journal of Statistical Psychology*, 17(1), 65–70.
+- Holland, P. W., & Thayer, D. T. (1988). Differential item performance and the Mantel–Haenszel procedure. In H. Wainer & H. I. Braun (Eds.), *Test Validity* (pp. 129–145). Erlbaum.
 - Hong, Y. (2013). On computing the distribution function for the Poisson binomial distribution. *Computational Statistics & Data Analysis*, 59, 41–51.
 - Horn, J. L. (1965). A rationale and test for the number of factors in factor analysis. *Psychometrika*, 30(2), 179–185.
+- Huber, P. J. (1964). Robust estimation of a location parameter. *The Annals of Mathematical Statistics*, 35(1), 73–101.
 - Huber, P. J. (1967). The behavior of maximum likelihood estimates under nonstandard conditions. In *Proceedings of the Fifth Berkeley Symposium on Mathematical Statistics and Probability* (Vol. 1, pp. 221–233). University of California Press.
+- Huynh, H., & Meyer, P. (2010). Use of robust z in detecting unstable items in item response theory models. *Practical Assessment, Research & Evaluation*, 15(2).
+- Ip, E. H. (2010). Empirically indistinguishable multidimensional IRT and locally dependent unidimensional item response models. *British Journal of Mathematical and Statistical Psychology*, 63(2), 395–416.
 - Jang, E. E., & Roussos, L. (2007). An investigation into the dimensionality of TOEFL using conditional covariance-based nonparametric approach. *Journal of Educational Measurement*, 44(1), 1–21.
+- Jennrich, R. I. (1973). Standard errors for obliquely rotated factor loadings. *Psychometrika*, 38(4), 593–604.
+- Jennrich, R. I. (2001). A simple general procedure for orthogonal rotation. *Psychometrika*, 66(2), 289–306.
+- Jennrich, R. I. (2002). A simple general method for oblique rotation. *Psychometrika*, 67(1), 7–19.
+- Jennrich, R. I., & Sampson, P. F. (1966). Rotation for simple loadings. *Psychometrika*, 31(3), 313–323.
+- Jewsbury, P. A., Nydick, S. W., Liao, M., & Chen, S. (2026). Bayesian consensus calibration of continuously evolving IRT item banks. arXiv:2609.13590.
+- Kaiser, H. F. (1958). The varimax criterion for analytic rotation in factor analysis. *Psychometrika*, 23(3), 187–200.
 - Kim, S. (2006). A comparative study of IRT fixed parameter calibration methods. *Journal of Educational Measurement*, 43, 355–381.
 - Kim, S., & Lee, W.-C. (2006). An extension of four IRT linking methods for mixed-format tests. *Journal of Educational Measurement*, 43, 193–213.
 - Kolen, M. J., & Brennan, R. L. (2014). *Test Equating, Scaling, and Linking* (3rd ed.). Springer.
 - Kopf, J., Zeileis, A., & Strobl, C. (2015). Anchor selection strategies for DIF analysis: Review, assessment, and new approaches. *Educational and Psychological Measurement*, 75(1), 22–56.
 - Le Cam, L. (1960). An approximation theorem for the Poisson binomial distribution. *Pacific Journal of Mathematics*, 10(4), 1181–1197.
+- Lee, W.-C. (2010). Classification consistency and accuracy for complex assessments using item response theory. *Journal of Educational Measurement*, 47(1), 1–17.
 - Li, Y. H., & Lissitz, R. W. (2000). An evaluation of the accuracy of multidimensional IRT linking. *Applied Psychological Measurement*, 24, 115–138.
 - Lord, F. M. (1980). *Applications of Item Response Theory to Practical Testing Problems*. Erlbaum.
 - Lord, F. M. (1982). Standard error of an equating by item response theory. *Applied Psychological Measurement*, 6(4), 463–472.
 - Lord, F. M., & Wingersky, M. S. (1984). Comparison of IRT true-score and equipercentile observed-score "equatings". *Applied Psychological Measurement*, 8, 453–461.
 - Lorenzo-Seva, U., Timmerman, M. E., & Kiers, H. A. L. (2011). The Hull method for selecting the number of common factors. *Multivariate Behavioral Research*, 46(2), 340–364.
 - Louis, T. A. (1982). Finding the observed information matrix when using the EM algorithm. *JRSS B*, 44, 226–233.
+- Mantel, N. (1963). Chi-square tests with one degree of freedom; extensions of the Mantel–Haenszel procedure. *Journal of the American Statistical Association*, 58(303), 690–700.
+- Mantel, N., & Haenszel, W. (1959). Statistical aspects of the analysis of data from retrospective studies of disease. *Journal of the National Cancer Institute*, 22(4), 719–748.
 - Masters, G. N. (1982). A Rasch model for partial credit scoring. *Psychometrika*, 47, 149–174.
 - Maydeu-Olivares, A., & Joe, H. (2005). Limited- and full-information estimation and goodness-of-fit testing in $2^n$ contingency tables. *Journal of the American Statistical Association*, 100, 1009–1020.
 - Maydeu-Olivares, A., & Joe, H. (2006). Limited information goodness-of-fit testing in multidimensional contingency tables. *Psychometrika*, 71, 713–732.
+- McDonald, R. P. (1999). *Test Theory: A Unified Treatment*. Erlbaum.
 - Meade, A. W. (2010). A taxonomy of effect size measures for the differential functioning of items and scales. *Journal of Applied Psychology*, 95(4), 728–743.
+- Metropolis, N., Rosenbluth, A. W., Rosenbluth, M. N., Teller, A. H., & Teller, E. (1953). Equation of state calculations by fast computing machines. *The Journal of Chemical Physics*, 21(6), 1087–1092.
 - Mislevy, R. J. (1984). Estimating latent distributions. *Psychometrika*, 49, 359–381.
 - Mislevy, R. J. (1985). Estimation of latent group effects. *Journal of the American Statistical Association*, 80(392), 993–997.
 - Mislevy, R. J. (1986). Bayes modal estimation in item response models. *Psychometrika*, 51, 177–195.
@@ -613,26 +1038,43 @@ $\sum_{ab}n_{ab}\log\pi_{ab}(\rho)$ を最大化する。$\pi_{ab}$ はセル $(
 - Oakes, D. (1999). Direct calculation of the information matrix via the EM algorithm. *JRSS B*, 61, 479–482.
 - Ogasawara, H. (2001). Standard errors of item response theory equating/linking by response function methods. *Applied Psychological Measurement*, 25, 53–67.
 - Ogasawara, H. (2003). Asymptotic standard errors of IRT observed-score equating methods. *Psychometrika*, 68(2), 193–211.
+- Oka, M., Chen, Y., & Moustaki, I. (2025). Boosting stochastic optimisation for high-dimensional latent variable models. arXiv:2406.09311v3.
 - Olsson, U. (1979). Maximum likelihood estimation of the polychoric correlation coefficient. *Psychometrika*, 44(4), 443–460.
+- Olsson, U., Drasgow, F., & Dorans, N. J. (1982). The polyserial correlation coefficient. *Psychometrika*, 47(3), 337–347.
 - Orlando, M., & Thissen, D. (2000). Likelihood-based item-fit indices for dichotomous item response theory models. *Applied Psychological Measurement*, 24, 50–64.
 - Oshima, T. C., Davey, T. C., & Lee, K. (2000). Multidimensional linking: Four practical approaches. *Journal of Educational Measurement*, 37, 357–373.
+- Polyak, B. T., & Juditsky, A. B. (1992). Acceleration of stochastic approximation by averaging. *SIAM Journal on Control and Optimization*, 30(4), 838–855.
 - Rao, C. R. (1948). Large sample tests of statistical hypotheses concerning several parameters with applications to problems of estimation. *Mathematical Proceedings of the Cambridge Philosophical Society*, 44(1), 50–57.
 - Rasch, G. (1960). *Probabilistic Models for Some Intelligence and Attainment Tests*. Danish Institute for Educational Research.
 - Reckase, M. D. (2009). *Multidimensional Item Response Theory*. Springer.
 - Reckase, M. D., & McKinley, R. L. (1991). The discriminating power of items that measure more than one dimension. *Applied Psychological Measurement*, 15(4), 361–373.
+- Robbins, H., & Monro, S. (1951). A stochastic approximation method. *The Annals of Mathematical Statistics*, 22(3), 400–407.
+- Roberts, G. O., & Rosenthal, J. S. (1998). Optimal scaling of discrete approximations to Langevin diffusions. *Journal of the Royal Statistical Society: Series B*, 60(1), 255–268.
+- Roberts, G. O., & Tweedie, R. L. (1996). Exponential convergence of Langevin distributions and their discrete approximations. *Bernoulli*, 2(4), 341–363.
+- Robitzsch, A. (2020). Robust Haebara linking for many groups: Performance in the case of uniform DIF. *Psych*, 2(3), 155–173.
 - Rubin, D. B. (1976). Inference and missing data. *Biometrika*, 63, 581–592.
 - Rubin, D. B. (1987). *Multiple imputation for nonresponse in surveys*. Wiley.
+- Rudner, L. M. (2001). Computing the expected proportions of misclassified examinees. *Practical Assessment, Research & Evaluation*, 7(14).
+- Rudner, L. M. (2005). Expected classification accuracy. *Practical Assessment, Research & Evaluation*, 10(13).
+- Ruppert, D. (1988). *Efficient estimations from a slowly convergent Robbins–Monro process* (Technical Report 781). Cornell University, School of Operations Research and Industrial Engineering.
 - Ruscio, J., & Roche, B. (2012). Determining the number of factors to retain in an exploratory factor analysis using comparison data of known factorial structure. *Psychological Assessment*, 24(2), 282–292.
 - Samejima, F. (1969). Estimation of latent ability using a response pattern of graded scores. *Psychometrika Monograph*, 17.
+- Schilling, S., & Bock, R. D. (2005). High-dimensional maximum marginal likelihood item factor analysis by adaptive quadrature. *Psychometrika*, 70(3), 533–555.
+- Sclove, S. L. (1987). Application of model-selection criteria to some problems in multivariate analysis. *Psychometrika*, 52(3), 333–343.
+- Sinharay, S. (2016). Asymptotically correct standardization of person-fit statistics beyond dichotomous items. *Psychometrika*, 81(4), 992–1013.
 - Skinner, C. J. (1989). Domain means, regression and multivariate analysis. In C. J. Skinner, D. Holt & T. M. F. Smith (Eds.), *Analysis of Complex Surveys* (pp. 59–87). Wiley.
+- Snijders, T. A. B. (2001). Asymptotic null distribution of person fit statistics with estimated person parameter. *Psychometrika*, 66(3), 331–342.
 - Stocking, M. L., & Lord, F. M. (1983). Developing a common metric in item response theory. *Applied Psychological Measurement*, 7, 201–210.
 - Stout, W. (1987). A nonparametric approach for assessing latent trait unidimensionality. *Psychometrika*, 52(4), 589–617.
 - Stout, W. (1990). A new item response theory modeling approach with applications to unidimensionality assessment and ability estimation. *Psychometrika*, 55(2), 293–325.
 - Stout, W., Froelich, A. G., & Gao, F. (2001). Using resampling methods to produce an improved DIMTEST procedure. In A. Boomsma, M. A. J. van Duijn, & T. A. B. Snijders (Eds.), *Essays on Item Response Theory* (pp. 357–375). Springer.
+- Stucky, B. D., Thissen, D., & Edelen, M. O. (2013). Using logistic approximations of marginal trace lines to develop short assessments. *Applied Psychological Measurement*, 37(1), 41–57.
+- Swaminathan, H., & Rogers, H. J. (1990). Detecting differential item functioning using logistic regression procedures. *Journal of Educational Measurement*, 27(4), 361–370.
 - Thissen, D., & Wainer, H. (Eds.). (2001). *Test Scoring*. Lawrence Erlbaum Associates.
 - Thissen, D., Cai, L., & Bock, R. D. (2010). The nominal categories item response model. In M. L. Nering & R. Ostini (Eds.), *Handbook of Polytomous Item Response Theory Models* (pp. 43–75). Routledge.
 - Thissen, D., Pommerich, M., Billeaud, K., & Williams, V. S. L. (1995). Item response theory for scores on tests including polytomous items with ordered responses. *Applied Psychological Measurement*, 19(1), 39–49.
 - Tollenaar, N., & Mooijaart, A. (2003). Type I errors and power of the parametric bootstrap goodness-of-fit test: Full and limited information. *British Journal of Mathematical and Statistical Psychology*, 56(2), 271–288.
+- van der Linden, W. J., & Barrett, M. D. (2016). Linking item response model parameters. *Psychometrika*, 81(3), 650–673.
 - Varadhan, R., & Roland, C. (2008). Simple and globally convergent methods for accelerating the convergence of any EM algorithm. *Scandinavian Journal of Statistics*, 35, 335–353.
 - Velicer, W. F. (1976). Determining the number of components from the matrix of partial correlations. *Psychometrika*, 41(3), 321–327.
 - Velicer, W. F., Eaton, C. A., & Fava, J. L. (2000). Construct explication through factor or component analysis: A review and evaluation of alternative procedures for determining the number of factors or components. In R. D. Goffin & E. Helmes (Eds.), *Problems and Solutions in Human Assessment* (pp. 41–71). Kluwer.
@@ -644,6 +1086,8 @@ $\sum_{ab}n_{ab}\log\pi_{ab}(\rho)$ を最大化する。$\pi_{ab}$ はセル $(
 - Williams, R. L. (2000). A note on robust variance estimation for cluster-correlated data. *Biometrics*, 56(2), 645–646.
 - Woods, C. M. (2007). Empirical histograms in item response theory with ordinal data. *Educational and Psychological Measurement*, 67, 73–87.
 - Woods, C. M., & Lin, N. (2009). Item response theory with estimation of the latent density using Davidian curves. *Applied Psychological Measurement*, 33, 102–117.
+- Wright, B. D., & Masters, G. N. (1982). *Rating Scale Analysis*. MESA Press.
+- Yates, A. (1987). *Multivariate Exploratory Data Analysis: A Perspective on Exploratory Factor Analysis*. State University of New York Press.
 - Yen, W. M. (1984). Effects of local item dependence on the fit and equating performance of the three-parameter logistic model. *Applied Psychological Measurement*, 8(2), 125–145.
 - Zhang, D., & Davidian, M. (2001). Linear mixed models with flexible distributions of random effects for longitudinal data. *Biometrics*, 57, 795–802.
 - Zhang, J. (2007). Conditional covariance theory and DETECT for polytomous items. *Psychometrika*, 72(1), 69–91.

@@ -20,8 +20,10 @@ import jax.numpy as jnp
 import numpy as np
 import pandas as pd
 
-from flexpyirt._linking import LinkMethod, transform_kernel_params
-from flexpyirt._precision import check_x64
+from flexpyirt._linking import PairLinkMethod, transform_kernel_params
+from flexpyirt._names import names_of
+from flexpyirt._precision import check_precision, full_precision
+from flexpyirt._progress import check_progress, progress_line
 from flexpyirt._screening import expected_score_rmsd_jit, item_location_jit, robust_z
 from flexpyirt.errors import ScreeningWarning, SpecificationError
 from flexpyirt.items import ItemKernel
@@ -96,14 +98,14 @@ def _screening_table(
     iteration_removed: list[int | None],
 ) -> pd.DataFrame:
     """Per-item screening quantities under the linking ``(a_const, b_const)`` (DESIGN.md §22)."""
-    a_j = jnp.asarray(a_const, dtype=jnp.float64)
-    b_j = jnp.asarray(b_const, dtype=jnp.float64)
-    nodes_j = jnp.asarray(nodes, dtype=jnp.float64)
-    weights_j = jnp.asarray(weights, dtype=jnp.float64)
+    a_j = jnp.asarray(a_const, dtype=float)
+    b_j = jnp.asarray(b_const, dtype=float)
+    nodes_j = jnp.asarray(nodes, dtype=float)
+    weights_j = jnp.asarray(weights, dtype=float)
     rows: list[dict[str, object]] = []
     for pair in pairs:
-        src = jnp.asarray(pair.src_params, dtype=jnp.float64)
-        tgt = jnp.asarray(pair.tgt_params, dtype=jnp.float64)
+        src = jnp.asarray(pair.src_params, dtype=float)
+        tgt = jnp.asarray(pair.tgt_params, dtype=float)
         src_star = transform_kernel_params(pair.kernel, src, a_j, b_j)
         a_src = float(src_star[0])
         a_tgt = float(tgt[0])
@@ -276,12 +278,13 @@ class CommonItemScreeningResult:
         )
 
 
+@full_precision
 def screen_common_items(
     source: FitResult,
     target: FitResult,
     *,
     items: Iterable[str] | Mapping[str, str] | None = None,
-    method: LinkMethod = "stocking_lord",
+    method: PairLinkMethod = "stocking_lord",
     symmetric: bool = False,
     statistic: ScreeningStatistic = "robust_z",
     threshold: float | None = None,
@@ -291,6 +294,7 @@ def screen_common_items(
     max_iter: int = 10,
     source_group: str | None = None,
     target_group: str | None = None,
+    progress: bool = True,
 ) -> CommonItemScreeningResult:
     r"""Screen the common items of a linking for drift and relink without the items that moved.
 
@@ -326,8 +330,9 @@ def screen_common_items(
         Fitted unidimensional model on the target (base) scale.
     items : iterable of str or mapping of str to str, optional
         Common items, as in :func:`link`. Default: all items with the same name in both fits.
-    method : {"stocking_lord", "haebara"}, default "stocking_lord"
-        Linking criterion passed to :func:`link`.
+    method : {"stocking_lord", "haebara", "precision_weighted"}, default "stocking_lord"
+        Linking method passed to :func:`link`. ``"precision_weighted"`` needs fits with standard
+        errors, and ``symmetric`` does not apply to it.
     symmetric : bool, default False
         Symmetric linking criterion, passed to :func:`link`.
     statistic : {"robust_z", "displacement", "rmsd"}, default "robust_z"
@@ -347,6 +352,9 @@ def screen_common_items(
         Maximum number of removal steps.
     source_group, target_group : str, optional
         Group names when ``source`` / ``target`` are multiple-group fits.
+    progress : bool, default True
+        If ``True``, show on ``sys.stderr`` the removal step and the number of items kept (one
+        line rewritten in place), then a summary line. The result is unchanged.
 
     Returns
     -------
@@ -356,8 +364,6 @@ def screen_common_items(
 
     Raises
     ------
-    PrecisionError
-        If JAX is not configured for 64-bit floating point.
     SpecificationError
         If an input is not a unidimensional :class:`FitResult`, an option is invalid, or
         :func:`link` rejects the common items.
@@ -368,7 +374,8 @@ def screen_common_items(
         If purification stops while kept items are still flagged (``max_iter`` reached or
         ``min_items`` would be undercut).
     """
-    check_x64()
+    check_precision()
+    check_progress(progress)
     for role, res in (("source", source), ("target", target)):
         if not isinstance(res, FitResult):
             raise SpecificationError(f"{role} must be a FitResult, got {type(res).__name__}.")
@@ -426,67 +433,74 @@ def screen_common_items(
             target_group=target_group,
         )
 
-    kept = np.ones(len(pairs), dtype=bool)
-    removed_at: list[int | None] = [None] * len(pairs)
-    removed_order: list[str] = []
-    initial = _link(kept)
-    current = initial
-    history: list[dict[str, object]] = []
-    iteration = 0
-    while True:
-        table = _screening_table(
-            pairs,
-            kept,
-            float(current.A),
-            float(current.B),
-            nodes,
-            weights,
-            statistic,
-            float(threshold),
-            removed_at,
-        )
-        step = {
-            "iteration": iteration,
-            "n_items": int(kept.sum()),
-            "A": float(current.A),
-            "B": float(current.B),
-            "criterion": current.criterion,
-            "converged": current.converged,
-            "removed": (),
-        }
-        history.append(step)
-        flagged_kept = np.flatnonzero(table["flagged"].to_numpy() & kept)
-        if not purify or flagged_kept.size == 0:
-            break
-        if iteration >= max_iter:
-            warnings.warn(
-                f"screen_common_items() stopped after max_iter={max_iter} removal steps with "
-                f"{flagged_kept.size} kept item(s) still flagged.",
-                ScreeningWarning,
-                stacklevel=2,
+    with progress_line("Screening", enabled=progress) as line:
+        kept = np.ones(len(pairs), dtype=bool)
+        removed_at: list[int | None] = [None] * len(pairs)
+        removed_order: list[str] = []
+        line.update(f"linking on {len(pairs)} common items", force=True)
+        initial = _link(kept)
+        current = initial
+        history: list[dict[str, object]] = []
+        iteration = 0
+        while True:
+            table = _screening_table(
+                pairs,
+                kept,
+                float(current.A),
+                float(current.B),
+                nodes,
+                weights,
+                statistic,
+                float(threshold),
+                removed_at,
             )
-            break
-        stat = table["statistic"].to_numpy(dtype=float)
-        # Decreasing statistic; the stable sort keeps item order among ties.
-        order = flagged_kept[np.argsort(-stat[flagged_kept], kind="stable")]
-        candidates = order[:1] if removal == "largest" else order
-        n_removable = int(kept.sum()) - min_items
-        if n_removable <= 0:
-            warnings.warn(
-                f"screen_common_items() stopped with {flagged_kept.size} kept item(s) flagged: "
-                f"removing more would leave fewer than min_items={min_items} anchor items.",
-                ScreeningWarning,
-                stacklevel=2,
+            step = {
+                "iteration": iteration,
+                "n_items": int(kept.sum()),
+                "A": float(current.A),
+                "B": float(current.B),
+                "criterion": current.criterion,
+                "converged": current.converged,
+                "removed": (),
+            }
+            history.append(step)
+            line.update(
+                f"step {iteration}, {int(kept.sum())} of {len(pairs)} items kept", force=True
             )
-            break
-        to_remove = candidates[:n_removable]
-        iteration += 1
-        for idx in to_remove:
-            kept[idx] = False
-            removed_at[idx] = iteration
-            removed_order.append(pairs[idx].source)
-        step["removed"] = tuple(pairs[idx].source for idx in to_remove)
-        current = _link(kept)
+            flagged_kept = np.flatnonzero(table["flagged"].to_numpy() & kept)
+            if not purify or flagged_kept.size == 0:
+                break
+            if iteration >= max_iter:
+                warnings.warn(
+                    f"screen_common_items() stopped after max_iter={max_iter} removal steps with "
+                    f"{flagged_kept.size} kept item(s) still flagged.",
+                    ScreeningWarning,
+                    stacklevel=2,
+                )
+                break
+            stat = table["statistic"].to_numpy(dtype=float)
+            # Decreasing statistic; the stable sort keeps item order among ties.
+            order = flagged_kept[np.argsort(-stat[flagged_kept], kind="stable")]
+            candidates = order[:1] if removal == "largest" else order
+            n_removable = int(kept.sum()) - min_items
+            if n_removable <= 0:
+                warnings.warn(
+                    f"screen_common_items() stopped with {flagged_kept.size} kept item(s) flagged: "
+                    f"removing more would leave fewer than min_items={min_items} anchor items.",
+                    ScreeningWarning,
+                    stacklevel=2,
+                )
+                break
+            to_remove = candidates[:n_removable]
+            iteration += 1
+            for idx in to_remove:
+                kept[idx] = False
+                removed_at[idx] = iteration
+                removed_order.append(pairs[idx].source)
+            step["removed"] = tuple(pairs[idx].source for idx in to_remove)
+            line.update(f"step {iteration}, relinking without {len(to_remove)} item(s)", force=True)
+            current = _link(kept)
+        line.close(f"{int((~kept).sum())} of {len(pairs)} items removed")
 
     history_df = pd.DataFrame(
         history, columns=["iteration", "n_items", "A", "B", "criterion", "converged", "removed"]
@@ -530,13 +544,14 @@ def stack_screening_tables(results: Mapping[str, CommonItemScreeningResult]) -> 
             "results must be a non-empty {administration: CommonItemScreeningResult} mapping."
         )
     frames = []
-    for name, res in results.items():
+    names = names_of(results, what="results", noun="administration")
+    for name, res in zip(names, results.values(), strict=True):
         if not isinstance(res, CommonItemScreeningResult):
             raise SpecificationError(
                 f"results[{name!r}] must be a CommonItemScreeningResult, got {type(res).__name__}."
             )
         frame = res.table.copy()
-        frame.insert(0, "administration", str(name))
+        frame.insert(0, "administration", name)
         frame.insert(4, "A", float(res.link.A))
         frame.insert(5, "B", float(res.link.B))
         frames.append(frame)

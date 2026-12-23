@@ -1,7 +1,7 @@
 # CLAUDE.md — flexpyirt 実装の引き継ぎ
 
 このリポジトリは、JAX ベースの Bock–Aitkin EM (BA-EM) による IRT 推定ライブラリ **flexpyirt**の
-リポジトリです（M2 まで実装済み）。推定済みのモデルを使わない道具（**flexpyctt**）と得点分布の等化（**flexpyequate**）は、JAX に依存しない別のパッケージとして、それぞれ自分のリポジトリから公開します（下の「関連パッケージ」）。以下のドキュメントを読んでから作業を始めてください（各文書は英語版 `*.md` と日本語版 `*.ja.md` があり、内容は同じ。更新するときは両方を直す）。
+リポジトリです（ROADMAP の M0〜M7 と、その後の機能群（探索的 MIRT・MH-RM など）まで実装済み。実験的な Gibbs サンプラーは `flexpyirt.experimental`）。推定済みのモデルを使わない道具（**flexpyctt**）と得点分布の等化（**flexpyequate**）は、JAX に依存しない別のパッケージとして、それぞれ自分のリポジトリから公開します（下の「関連パッケージ」）。以下のドキュメントを読んでから作業を始めてください（各文書は英語版 `*.md` と日本語版 `*.ja.md` があり、内容は同じ。更新するときは両方を直す。ただし `locale/ja/X.po` がある `docs/` のページは、英語だけを直し、PO を更新する。DESIGN.md §45）。
 
 | ファイル | 内容 |
 |---|---|
@@ -18,8 +18,10 @@
    TODO にチェックを付けるのは照合テストが CI で通ってから。
 3. **関数型コア + オブジェクト指向シェル。** jit される内部は純粋関数と pytree のみ。
    名前・DataFrame・検証・エラーメッセージは外側の Python 層で扱う（DESIGN.md §2）。
-4. **float64 必須。** `jax.config.update("jax_enable_x64", True)` をパッケージ import 時ではなく
-   `fit()` 入口でチェックし、無効なら明確なエラーを出す（ユーザーのグローバル設定を勝手に変えない）。
+4. **精度は JAX のフラグに従い、照合の基準は float64。** `jax_enable_x64` が有効なら float64、無効なら
+   float32。R mirt との照合と参照値のテストは float64 で行う（テストは `conftest.py` で有効にする）。ライブラリは
+   ユーザーのグローバル設定を変えず、公開関数の入口の `check_precision()` が `PrecisionWarning` を出すだけ
+   （DESIGN.md §44）。新しいコードは `jnp.float64` を直書きせず、`dtype=float` や型に合わせた定数を使う。
 5. **小さくコミット。** 1 マイルストーン内でも「数式 → カーネル → 単体テスト → mirt 照合」の単位でコミットする。
 
 ## 関連パッケージ（DESIGN.md §16.18、§16.24）
@@ -47,16 +49,17 @@
 ## 開発環境
 
 - Python >= 3.12, パッケージ管理は `uv`。
-- 依存: `jax`, `numpy`, `scipy`（初期値・検証用）, `pandas`（任意依存で polars も）。
-- 開発依存: `pytest`, `hypothesis`, `ruff`, `mypy`。
+- 依存: `jax`, `numpy`, `scipy`, `pandas`, `flexpyctt`（任意依存は `polars`（入力）と `matplotlib`（`plot` extra））。
+- 開発依存: `pytest`（`pytest-xdist`, `pytest-timeout`）, `hypothesis`, `ruff`, `mypy`, `pandas-stubs`, `flexpyequate`。
+  参照値の NUTS 事後分布用に `validation` グループ（`numpyro`）がある。
 - R 参照値の生成: `validation/r/*.R`（R 4.4+, mirt）。生成した参照値は `tests/reference/*.json` に
   コミットし、CI では R を走らせない（R がない環境でもテストが通るように）。
 - mirt は CRAN 版ではなく **GitHub の最新版**（`philchalmers/mirt` の既定ブランチ）で照合する
   （VALIDATION.md「R と mirt の版」）。`Rscript validation/r/install_mirt.R` で入れ、
   `validation/r/run_references.sh` で全参照値を作り直す。mirt を使うスクリプトは必ず
   `validation/r/setup.R` を `library(mirt)` の前に `source` し、`meta` に `mirt_version` と
-  `mirt_sha` を書く（`tests/test_reference_meta.py` が検査）。現在の参照値: R 4.6.2、mirt 1.48.5
-  （`2b342bb`）。
+  `mirt_sha` を書く（`tests/test_reference_meta.py` が検査）。現在の参照値: R 4.6.2、mirt 1.49.4
+  （`f953e29`）。新しい mirt に移るときは VALIDATION.md「参照値の更新手順」に従う（`validation/r/compare_versions.sh <コミット>`）。
 - 週次の `mirt-head.yml` ワークフローが mirt HEAD で参照値を作り直して比較し、ずれたら issue を立てる。
   参照値は自動では更新しない。ずれを読み、mirt の退行か修正かを判断してから手元で作り直して PR にする。
   ずれと許容誤差の変更（理由を書いたものだけ）は VALIDATION.md に記録する。
@@ -90,5 +93,5 @@
 
 ## 作業開始時にやること
 
-1. `docs/dev/ROADMAP.md` の M0（足場）から着手する。
+1. `docs/dev/ROADMAP.md` で、未完了（`[ ]`）の項目と進行中の節（Ongoing）を確認してから着手する。
 2. 迷ったら DESIGN.md の「未決事項」節を確認し、決めた内容は DESIGN.md に追記してからコードを書く。

@@ -35,6 +35,7 @@ from flexpyirt import (
     fit,
 )
 from flexpyirt._compile import prepare
+from flexpyirt._mhrm import _solve
 from flexpyirt.errors import SpecificationError
 
 REFERENCE = Path(__file__).parent / "reference"
@@ -199,6 +200,46 @@ def test_same_key_same_fit_and_round_trip() -> None:
     assert a._quadrature.kind == "equispaced"
     scores = a.score(data.iloc[:5])
     assert scores.shape == (5, 4)
+
+
+def test_track_params_keeps_eta_per_cycle_and_changes_nothing() -> None:
+    data = _two_factor_data().iloc[:300]
+    model = _confirmatory(list(data.columns))
+    key = jax.random.key(7)
+    plain = fit(model, data, method=QUICK, key=key)
+    traced = fit(model, data, method=QUICK, key=key, track="params")
+    assert plain.trace is None
+    trace = traced.trace
+    assert trace is not None
+    # One row per history row, the same ``iter``, one labelled column per free parameter.
+    assert list(trace["iter"]) == list(traced.history["iter"])
+    free = traced.parameters[traced.parameters["free"]].drop_duplicates("free_id")
+    assert trace.shape == (traced.n_iter, 1 + len(free))
+    assert trace.columns[1:].is_unique
+    # Confirmatory: the last row is the reported estimate, and max_change is the step between rows
+    # (except at the start of stage 3, which moves from the stage-2 mean, not from the last row).
+    last = trace.iloc[-1, 1:].to_numpy(dtype=float)
+    expected = free.sort_values("free_id")["estimate"].to_numpy(dtype=float)
+    np.testing.assert_allclose(last, expected)
+    steps = np.abs(np.diff(trace.iloc[:, 1:].to_numpy(dtype=float), axis=0)).max(axis=1)
+    stage = traced.history["stage"].to_numpy()
+    same = stage[1:] == stage[:-1]
+    np.testing.assert_allclose(steps[same], traced.history["max_change"].to_numpy()[1:][same])
+    # Tracking is observation only.
+    pd.testing.assert_frame_equal(plain.parameters, traced.parameters)
+    pd.testing.assert_frame_equal(plain.history, traced.history)
+    # Not saved: a round trip drops it.
+    assert FitResult.from_json(traced.to_json()).trace is None
+    # The returned frame is a copy.
+    trace.iloc[0, 1] = 1e9
+    assert traced.trace is not None and traced.trace.iloc[0, 1] != 1e9
+
+
+def test_track_is_validated() -> None:
+    data = _two_factor_data().iloc[:300]
+    model = _confirmatory(list(data.columns))
+    with pytest.raises(SpecificationError, match="track"):
+        fit(model, data, method=QUICK, key=jax.random.key(0), track="all")  # type: ignore[arg-type]
 
 
 # ---- V74a: two factors against BA-EM on product grids ----------------------------------------
@@ -436,6 +477,33 @@ def _two_group_model(items: list[str]) -> Model:
     )
 
 
+def test_derivatives_in_chunks_of_persons_equal_one_pass(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A large problem is summed over chunks of persons: same values as all persons at once.
+
+    203 persons in chunks of 41 (the last one padded), two groups, some responses missing.
+    """
+    data, groups = _two_group_data()
+    data, groups = data.iloc[1100:1303].reset_index(drop=True), groups[1100:1303]
+    rng = np.random.default_rng(2)
+    data = data.mask(rng.random(data.shape) < 0.1)
+    st, eta0 = _static(_two_group_model(list(data.columns)), data, groups)
+    eta = jnp.asarray(eta0 + 0.05 * rng.standard_normal(eta0.shape))
+    theta = jnp.asarray(rng.standard_normal((st.y.shape[0], 2)))
+    assert _mhrm._person_chunks(st, theta) is None
+    one_pass = _mhrm.complete_derivatives(st, theta, eta)
+    scores = _mhrm.person_scores(st, theta, eta)
+
+    per_person = sum(int(np.prod(block.free.shape)) for block in st.blocks)
+    per_person += int(np.prod(st.latent.free.shape)) * theta.shape[1]
+    monkeypatch.setattr(_mhrm, "_CHUNK_ELEMENTS", 41 * per_person)
+    chunks = _mhrm._person_chunks(st, theta)
+    assert chunks is not None
+    assert chunks[1].shape == (5, 41, 2)
+    for chunked, whole in zip(_mhrm.complete_derivatives(st, theta, eta), one_pass, strict=True):
+        np.testing.assert_allclose(chunked, whole, rtol=1e-12, atol=1e-12)
+    np.testing.assert_allclose(_mhrm.person_scores(st, theta, eta), scores, rtol=0, atol=1e-13)
+
+
 def test_two_group_derivatives_match_autodiff_and_a_direct_likelihood() -> None:
     """Group-wise item parameters and latent moments: mapped derivatives equal ``jax.hessian``."""
     from scipy.stats import multivariate_normal
@@ -611,3 +679,14 @@ def test_mhrm_bootstrap_study() -> None:
     assert lo > 0.95 and hi < 1.08
     lo, hi = summary["boot_se_over_oakes"]
     assert lo > 0.85 and hi < 1.25
+
+
+def test_solve_uses_the_pseudo_inverse_only_for_a_singular_matrix() -> None:
+    regular = np.array([[2.0, 0.5], [0.5, 1.0]])
+    vec = np.array([1.0, 2.0])
+    np.testing.assert_allclose(
+        _solve(jnp.asarray(regular), jnp.asarray(vec)), np.linalg.solve(regular, vec), rtol=1e-12
+    )
+    # A singular matrix gives the solution of least norm, not NaN.
+    solution = _solve(jnp.ones((2, 2)), jnp.asarray([2.0, 2.0]))
+    np.testing.assert_allclose(solution, [1.0, 1.0], rtol=1e-12)

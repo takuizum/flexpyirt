@@ -75,8 +75,9 @@ rotated_output <- function(m, items, n_factors, patterns) {
     )
   }
   none <- summary(m, rotate = "none", verbose = FALSE)
-  # fscores(rotate = "none", response.pattern = ) fails in mirt 1.48.5 ("attempt to select less
-  # than one element in get1index"); the unique-pattern table of full.scores = FALSE works.
+  # fscores(rotate = "none", response.pattern = ) failed up to mirt 1.48.6 ("attempt to select
+  # less than one element in get1index"; fixed in philchalmers/mirt ced91ea); the unique-pattern
+  # table of full.scores = FALSE works on both.
   tab <- fscores(m, rotate = "none", method = "EAP", full.scores = FALSE, verbose = FALSE)
   tab_key <- apply(tab[, items, drop = FALSE], 1, paste, collapse = ",")
   sc0 <- tab[match(apply(patterns, 1, paste, collapse = ","), tab_key), , drop = FALSE]

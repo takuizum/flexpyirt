@@ -81,7 +81,7 @@ from flexpyirt.information import (
 from flexpyirt.items import GPCM, GRM, PCM, FourPL, Nominal, Rasch, ThreePL, TwoPL
 from flexpyirt.latent import DavidianCurve, EmpiricalHistogram, Normal, NormalMixture
 from flexpyirt.linking import LinkResult, MultipleLinkResult, link, link_chain, link_multiple
-from flexpyirt.method import BAEM, MHRM
+from flexpyirt.method import BAEM, MHRM, SOMALA
 from flexpyirt.model import Model
 from flexpyirt.plausible import PooledEstimate, pool_plausible_values
 from flexpyirt.priors import BetaPrior, LogitNormalPrior, LogNormalPrior, NormalPrior
@@ -108,6 +108,7 @@ __all__ = [
     "GRM",
     "MHRM",
     "PCM",
+    "SOMALA",
     "AlphaResult",
     "BetaPrior",
     "BootstrapResult",

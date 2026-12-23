@@ -21,7 +21,8 @@ from scipy import stats
 from flexpyirt import _core
 from flexpyirt._compile import TABLE_COLUMNS, coerce_groups, coerce_responses, compile_problem
 from flexpyirt._dif import DIFTest, PAdjust, adjust_p, item_rows, set_shared, wald_statistic
-from flexpyirt._precision import check_x64
+from flexpyirt._names import names_of
+from flexpyirt._precision import check_precision, full_precision
 from flexpyirt._progress import ProgressLine, check_progress, progress_line
 from flexpyirt.errors import ConvergenceWarning, SpecificationError
 from flexpyirt.fit import SEMethod, _fit_tables, fit
@@ -101,7 +102,7 @@ def _item_list(model: Model, value: Iterable[str] | None, name: str) -> list[str
         return None
     if isinstance(value, str):
         raise SpecificationError(f"{name} must be an iterable of item names, not a str.")
-    out = list(dict.fromkeys(str(i) for i in value))
+    out = list(dict.fromkeys(names_of(value, what=name, noun="item")))
     unknown = [i for i in out if i not in model.item_names]
     if unknown:
         raise SpecificationError(f"Unknown items in {name}: {unknown}.")
@@ -158,6 +159,7 @@ class _Screen:
                     method=self.method,
                     quadrature=self.quadrature,
                     se=se,
+                    progress=False,
                 )
             for w in caught:
                 if not issubclass(w.category, ConvergenceWarning):
@@ -229,6 +231,7 @@ class _Screen:
     base_params: dict[str, tuple[str, ...]]
 
 
+@full_precision
 def dif_screen(
     spec: Model,
     data: Any,
@@ -246,7 +249,7 @@ def dif_screen(
     quadrature: Quadrature | None = None,
     se: SEMethod | None = None,
     item_names: list[str] | None = None,
-    progress: bool = False,
+    progress: bool = True,
 ) -> DIFScreenResult:
     r"""Screen every item of a multiple-group model for DIF, with anchor purification.
 
@@ -312,7 +315,7 @@ def dif_screen(
         Standard errors of the final fit (and of the Wald fits; ``"oakes"`` when ``None``).
     item_names : list of str, optional
         Column names when ``data`` is an array.
-    progress : bool, default False
+    progress : bool, default True
         If ``True``, show the round, the number of fits so far and the item being tested on
         ``sys.stderr``.
 
@@ -322,8 +325,6 @@ def dif_screen(
 
     Raises
     ------
-    PrecisionError
-        If JAX is not configured for 64-bit floating point.
     SpecificationError
         For a single-group or multidimensional model, priors, equality constraints across
         items, unknown or overlapping items, an item without any of ``params``, no anchor item
@@ -341,7 +342,7 @@ def dif_screen(
     FitResult.dif : tests of chosen items against a model you build.
     dif_effect_sizes : effect sizes of the final fit (``DIFScreenResult.fit``).
     """
-    check_x64()
+    check_precision()
     check_progress(progress)
     if not isinstance(spec, Model):
         raise SpecificationError(f"dif_screen() needs a Model, got {type(spec).__name__}.")
@@ -560,6 +561,7 @@ def _rmsd(
     return out
 
 
+@full_precision
 def dif_effect_sizes(
     result: FitResult | DIFScreenResult,
     *,
@@ -629,13 +631,11 @@ def dif_effect_sizes(
 
     Raises
     ------
-    PrecisionError
-        If JAX is not configured for 64-bit floating point.
     SpecificationError
         For a single-group, multidimensional or weighted fit, unknown groups or items, the
         reference group as focal, or ``data`` without ``group``.
     """
-    check_x64()
+    check_precision()
     res = result.fit if isinstance(result, DIFScreenResult) else result
     if not isinstance(res, FitResult):
         raise SpecificationError(
@@ -683,7 +683,9 @@ def dif_effect_sizes(
         y = coerce_responses(data, model, item_names=item_names)
         codes, _ = coerce_groups(group, model, y.shape[0], require_all=False)
         rmsd = _rmsd(res, y, codes, expected)
-        theta = res.score(data, group=group, item_names=item_names, method="EAP")["theta"]
+        theta = res.score(data, group=group, item_names=item_names, method="EAP", progress=False)[
+            "theta"
+        ]
         theta_np = np.asarray(theta, dtype=float)
 
     ref_index = 0

@@ -31,8 +31,20 @@ flexpyirt で IRT モデルを指定・推定・解釈する手順をまとめ�
 
 ## 1. 準備
 
-flexpyirt は 64 ビット浮動小数点で計算する。JAX の設定はユーザーのものなので、ライブラリは import 時に
-変更しない。推定の前に有効にする（無効のまま `fit()` を呼ぶと `PrecisionError`）。
+flexpyirt は JAX が動いている精度の浮動小数点で計算する。`jax_enable_x64` が有効なら 64 ビット（`float64`）、
+無効なら 32 ビット（`float32`）で、無効が JAX の既定である。JAX の設定はユーザーのものなので、ライブラリは
+変更しない。このガイドの例は、下の行のように、JAX の配列を作る前に有効にしている。
+
+- **`float64`** は R mirt との照合を行っている精度。mirt を多くの桁まで再現するときや、対数尤度の差が約 0.1
+  より小さいモデル間の尤度比検定に使う。
+- **`float32`** は、よくあるモデルでは `float64` と EM の許容誤差 `tol` 程度で一致し（推定値は約 $10^{-3}$ 以内、
+  標準誤差は 1% 以内）、多くの GPU と TPU でずっと速い。32 ビットモードで最初に推定すると、そのことを伝える
+  `PrecisionWarning` が出る。どちらの精度で推定したかは `res.dtype` に残る。
+  flexpyirt は行列の積を `float32` の最高精度で計算する。そうしないと、一部の GPU（NVIDIA の Ampere 以降）と TPU は
+  既定で TF32 や bfloat16 を使い、EM には粗すぎる。ユーザーの `jax_default_matmul_precision` の設定は変えない。
+
+GPU や TPU で `float64` のまま最初に推定すると、`float32` を勧める `PrecisionWarning` が出る。どちらの警告も
+Python のプロセスごとに 1 回だけ出る。
 
 ```python
 import jax
@@ -84,10 +96,17 @@ df = pd.DataFrame(simulate_2pl(a_true, d_true, rng.normal(0, 1, 1500), rng), col
 
 ## 2. データの形式
 
-- **行が回答者、列が項目**。列名が項目名になる。
+- **行が回答者、列が項目**。列名が項目名になる。列名は文字列でなければならず、整数の列名（`pd.DataFrame(array)` の
+  既定など）はエラーになるので、先に `df.rename(columns=str)` で変換する。`Model` に渡す項目名も同様。
 - pandas の DataFrame、polars の DataFrame、2 次元の numpy 配列を受け付ける。numpy 配列の場合は
   `item_names=` で列名を渡す（省略するとモデルの項目順とみなす）。
 - 値はカテゴリ番号 `0, 1, ..., K-1`。2 値項目は 0/1。**欠測は NaN**（MAR を仮定して尤度から除く）。
+  `None`、`pd.NA`、polars の null、マスク配列のマスクされた値も欠測とみなす。
+- セルの型が混ざっていても、数値として読めればよい。`1`、`"1"`、`True` はどれもカテゴリ 1 になる。
+  それ以外のセルは、文字列の `"NA"`、`"nan"`、`""` も含めてエラーになり、項目名・行・型が示される。
+- **ラベル**（群、クラスタ、共変量名、テストレット名、項目のリスト）は文字列にして照合するので、整数でもよい。
+  文字列にすると同じになる異なるラベル（`1` と `"1"`）と、欠測のラベルはエラーになる。
+  ウェイトと共変量の値は回答と同じように読むが、欠測は許されない。
 - モデルにない列や、モデルにあってデータにない列はエラーになる。不要な列は先に落とす。
 - 推定するパラメタを持つ項目は、すべてのカテゴリがデータに 1 回以上現れている必要がある
   （現れないカテゴリの閾値は発散するため。カテゴリをまとめるか、項目を固定する）。
@@ -197,10 +216,12 @@ res = fit(
   EM の評価回数が大きく減る。既定は通常の EM（`squarem=False`）。
 - **`anderson=True`**: EM の Anderson 加速（Anderson, 1965; Henderson & Varadhan, 2019）を有効にする。
   `squarem=True` の代わりに使う（同時には指定できない）。直近 5 回の EM ステップを組み合わせて次の反復点を作り
-  （範囲のあるパラメタは $\operatorname{logit}$ / $\log$ 尺度で）、1 反復あたり EM 評価は 1 回。範囲を出るか
+  （下限か上限の片方だけがあるパラメタ（潜在分散など）は $\log$ 尺度、それ以外は自然尺度。漸近線のように
+  両側に範囲のあるパラメタも自然尺度）、1 反復あたり EM 評価は 1 回。範囲を出るか
   対数尤度（事前分布があれば対数事後確率）を下げる提案は捨て、直前の通常の EM ステップからやり直すので、
   `history["loglik"]` は減らない（やり直しの回数は `n_safeguards`）。加速した反復 2 回で、反復点の変化と
-  そこからの EM ステップの両方が `tol` 未満になったら止まる。収束の遅いモデル（多母集団、3PL、厳しい `tol`）では
+  そこからの EM ステップの両方が `tol` 未満になるか、提案が捨てられ続けるときは採択された反復が 20 回続けて
+  `tol` 未満になったら止まる。収束の遅いモデル（多母集団、3PL、厳しい `tol`）では
   SQUAREM より EM の評価回数が少ない。`tol` による停止規則はどれもそうだが、抑えるのは 1 反復の変化量で、
   最大値までの距離ではない。推定値をより近づけたいときは `tol` を小さくする。
 - **`m_step_scale="unconstrained"`**（既定は `"natural"`）: 範囲のあるパラメタについて、M-step の Newton 法を
@@ -225,10 +246,21 @@ res = fit(
   `float64` の段階を表す。倍精度が遅いハードウェア（多くの GPU）で効果がある。CPU ではほとんど速くならず、
   プログラムをもう 1 つコンパイルするので、CPU では使わない方がよい。`float32` の段階が有限でない値を
   返したときは、それを捨てて `FlexpyirtWarning` を出す。極大が複数ある尤度（`NormalMixture`、3PL）では、
-  初期値が変わるので別の極大に着くことがある。
+  初期値が変わるので別の極大に着くことがある。`jax_enable_x64` が必要（32 ビットモードでは推定全体がすでに
+  `float32` で動く）。
+- **`e_step_dtype="float16"` または `"bfloat16"`**（試験的、既定は `None`）: E ステップでもっとも大きい積
+  （反応パターン × 項目 × 求積点）を 16 ビット浮動小数点で計算し、推定の精度で足し合わせる。報告する対数尤度と
+  標準誤差を含め、ほかはすべてその精度のまま。16 ビットの数は有効数字が約 3 桁なので、推定値は全精度の推定と
+  `tol` によらず約 $10^{-3}$（`float16`）・$10^{-2}$（`bfloat16`）ずれ、EM の反復が増えることがある。16 ビットの
+  演算が速いアクセラレータ向けで、CPU では遅くなる。`ExperimentalWarning` を出す。`warmup_dtype`、
+  `n_starts > 1`、項目デザイン、bifactor・two-tier モデル、`Quadrature.adaptive_qmc()` とは使えない。
+- **`method=MHRM(...)`**: EM の代わりに Metropolis–Hastings Robbins–Monro 法（Cai, 2010）で推定する。
+  確認的・探索的な多次元モデルが対象（1 次元・bifactor・two-tier は不可）。`key=` が必要で、`se` は
+  `"louis"`（既定の `"oakes"` は `"louis"` として扱う）か `None`。このとき `quadrature` は、結果の `loglik`・
+  得点・そのほかのメソッドにだけ使う。設定は [API リファレンス](reference.ja.md)を参照。
 - **`quadrature`**: 潜在変数の求積格子。既定は等間隔 61 点・$[-6, 6]$（mirt の既定と同じ）。
   広げるべき場合は [13 節](#13-求積格子の選び方)。
-- **`se`**: `"oakes"`（既定）、`"hessian"`、`"sandwich"`、`"crossprod"`、`None`（計算しない）。
+- **`se`**: `"oakes"`（既定）、`"hessian"`、`"sandwich"`、`"crossprod"`（`"louis"` は `MHRM` 専用）、`None`（計算しない）。
   [6 節](#6-標準誤差)を参照。
 - **`n_starts`**、**`start_scale`**、**`key`**: 複数の初期値から一度に推定し、最もよい解を採る。
   [複数の初期値](#複数の初期値)を参照。
@@ -254,20 +286,72 @@ fp.enable_compilation_cache()  # or fp.enable_compilation_cache("path/to/cache")
 
 ### 進捗表示
 
-時間のかかる推定の進み具合を見るには `progress=True` を渡す。EM の現在の反復回数、対数尤度（事前分布があれば対数事後密度も）、
-パラメータの最大変化量を標準エラー出力の 1 行に上書きしながら表示し（1 秒に最大 10 回）、終わると要約行を出す。
-標準誤差の計算中もその旨を 1 行表示する。推定値は `progress=False` のときと同じ。
+時間のかかる計算は、既定（`progress=True`）で進み具合を標準エラー出力に表示する。推定中は、EM の現在の反復回数、
+対数尤度（事前分布があれば対数事後密度も）、パラメータの最大変化量を 1 行に上書きしながら表示し（1 秒に最大 10 回）、
+終わると要約行を出す。標準誤差の計算中もその旨を 1 行表示する。推定値は、何も表示しない `progress=False` のときと同じ。
 
 ```python
-res_progress = fit(spec, df, se=None, progress=True)
+res_progress = fit(spec, df, se=None)
 ```
 
 ```text
 EM: converged after 21 iterations, log-lik -5321.0412 (2.4 s)
 ```
 
-`FitResult.dif()`、`dif_screen()`、`model_parallel_analysis()`、`dimensionality()` も `progress=True` を受け付け、
-実行中の再推定・ラウンド・反復を表示する（内側の推定は何も表示しない）。
+`FitResult.dif()`、`dif_screen()`、`model_parallel_analysis()`、`dimensionality()` も `progress` を受け付け、
+実行中の再推定・ラウンド・反復を表示する（内側の推定は何も表示しない）。`FitResult.m2()`（ヤコビ行列・周辺の共分散・帰無モデルなどの段階）と
+`FitResult.item_fit()`（統計量と項目）、`FitResult.person_fit()`（推定か統計量か）、`FitResult.bootstrap()`（段階と反復）、`FitResult.jsi()`（除く項目）、
+`screen_common_items()`（除外の段階）、`FitResult.score()`（回答の符号化、続いて異なる反応パターンでの推定という段階）、
+実験的な Gibbs サンプラー（すべてのチェーンのウォームアップの掃引と抽出）も同じ。
+
+行を上書きするのは、端末と Jupyter ノートブックの中だけである。標準エラー出力がファイルや CI のログのときは、
+処理ごとに要約行を 1 行だけ書く。進捗の表示をすべて止めるには `progress=False` を渡すか、環境変数
+`FLEXPYIRT_PROGRESS=0`（`false`、`no`、`off` も可）を設定する。環境変数は `progress=True` より優先される。
+
+```bash
+FLEXPYIRT_PROGRESS=0 python analysis.py
+```
+
+### 詳細な報告
+
+`progress=True` は推定が進んでいることを示し、`verbose=` は推定の中で何が起きているかを、標準の `logging` のロガー
+`"flexpyirt"` の記録として伝える。`verbose=1`（または `True`）は段階ごとに 1 行: データとモデルの大きさ、各 EM 実行の
+収束・反復数・対数尤度・最後のパラメータ変化量・時間（SQUAREM では EM 写像の回数と安全策）、初期値とウォームアップ、
+標準誤差。`verbose=2` はさらに EM の反復ごとに、対数尤度の増分とともに 1 行を出す。`method=MHRM()` や `method=SOMALA()`
+では段階と、サイクルやエポックごとの行（ゲインかステップ幅、採択率、最大変化量）になる。
+
+```python
+res_verbose = fit(spec, df, se=None, verbose=2)
+```
+
+出力の抜粋（数値はデータによる）:
+
+```text
+flexpyirt: fit: 1000 respondents, 10 items, 1 factor(s), 1 group(s), 20 free parameters, ...
+flexpyirt: EM iter 1: log-lik -5482.163402, max change 4.112e-01 (tol 1e-04)
+flexpyirt: EM iter 2: log-lik -5341.508930 (+1.407e+02), max change 1.093e-01 (tol 1e-04)
+...
+flexpyirt: EM: converged after 21 iterations (max 2000), log-lik -5321.041215, ...
+```
+
+ログのハンドラを何も設定していなければ、上のように標準エラー出力に出る。自分で logging を設定すれば、そのハンドラ
+（ファイル、ノートブックのハンドラ、時刻つきの書式など）に従う。
+
+```python
+import logging
+
+handler = logging.StreamHandler()  # または logging.FileHandler("fit.log")
+handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+logging.getLogger("flexpyirt").addHandler(handler)
+res_logged = fit(spec, df, se=None, verbose=1)  # 時刻つきの行が自分のハンドラに出る
+logging.getLogger("flexpyirt").removeHandler(handler)
+```
+
+どの行を出すかはロガーのレベルによらず `verbose` が決める。ハンドラ自身のレベルによる絞り込みは効く。`progress` と
+`verbose` は同時に使え、ログの行は状態行を崩さずにその上に出る。`verbose=0` と `verbose=1` は同じコンパイル済みの EM を
+走らせ、目に見える負担はない。`verbose=2` は、端末での進捗の行と同じく反復ごとにホストへのコールバックを足す。
+`FitResult.bootstrap()`（段階、続いて複製ごと）と `rotate()` / `FitResult.rotate()`（基準値と局所解、続いて始点ごと）も
+`verbose` を取る。行の文面は版によって変わりうる。分析に使う数値は `FitResult.history` から取る。
 
 ### 標本ウェイト
 
@@ -294,7 +378,7 @@ print(res_w.loglik, res_w.bic)
 - **クラスタ抽出**（学校の中から生徒を抽出するなど）: 行ごとに 1 つのラベル（学校）を `cluster=` に渡す。
   クロス積を取る前にスコアをクラスタ内で合計し、クラスタ数 $G$ に対する小標本補正 $G/(G-1)$ を掛けるので、
   同じ学校の受検者の相関を考慮した標準誤差になる。`se="sandwich"` と 2 つ以上のクラスタが必要で、
-  `weights` の有無によらず使え、多母集団モデルの群をまたぐクラスタでもよい。層と有限母集団修正には
+  クラスタのラベルは 1 つの型に揃える（`1` に `"1"` や `1.0` が混ざるとエラー）。`weights` の有無によらず使え、多母集団モデルの群をまたぐクラスタでもよい。層と有限母集団修正には
   対応しない。
 
 ```python
@@ -347,8 +431,8 @@ assert (res.history["loglik"].diff().dropna() >= -1e-8).all()
 `to_json()` で推定結果をバージョン付きの素の JSON として保存し、`FitResult.from_json()` で再推定なしに
 復元できる。`pickle` や `eval` は使わず、有限な float64 値は `repr` 厳密な JSON 数値、非有限値
 （`NaN`, `±inf`）は明示的な文字列として符号化するため、出力は厳格な JSON でありビット単位で正確に往復する。
-復元後の結果はすべての属性・`summary()`・`_repr_html_()`・`score()` で完全に一致する。`from_json()` を
-呼ぶ前に JAX の 64 ビット浮動小数点を有効にしておく必要がある（無効なら `PrecisionError`）。
+復元後の結果はすべての属性・`summary()`・`_repr_html_()`・`score()` で完全に一致する。復元した結果は、
+使う時点で JAX が動いている精度で計算する。どちらの精度で推定したかは `res.dtype` に残る。
 
 ```python
 import tempfile
@@ -487,9 +571,11 @@ matplotlib のオブジェクトを返し（`fig.savefig(...)` で保存でき�
 
 - `item_probabilities(res, theta)`: カテゴリ確率 $P_{jk}(\theta)$（mirt の `probtrace()`）。項目・
   カテゴリ・`theta` ごとに 1 行。
-- `empirical_item_curve(res, data)`: 回答者を EAP の $\theta$ で並べて `n_bins` 個の等人数区間に分け
-  （mirt の `itemfit()` と同じ）、区間・カテゴリごとに `theta` の平均、人数 `n`、観測比率 `observed`、
-  その平均でのモデルの確率 `expected` を返す。
+- `empirical_item_curve(res, data)`: 回答者を EAP の $\theta$ で並べて `n_bins` 個（既定は 5）の
+  等人数区間に分け、区間・カテゴリごとに `theta` の平均、人数 `n`、観測比率 `observed`、その平均での
+  モデルの確率 `expected` を返す。各項目は、ほかの項目から求めた EAP で区間に分ける。その項目自身の
+  回答が得点に入っていると、正答した人ほど上の区間に移り、モデルが当てはまっていても点が曲線より急に
+  見えるためである。`leave_item_out=False` にすると、mirt の `itemfit()` と同じく全項目の EAP で分ける。
 - `wright_map_table(res, data)`: `persons`（EAP 推定値）と `items`（項目とカテゴリ $k\ge1$ ごとに、
   $P(Y\ge k\mid\theta)=1/2$ となる `location`。サーストン閾値で、2PL 項目では $b$）。
 
@@ -498,7 +584,7 @@ from flexpyirt import empirical_item_curve, item_probabilities, wright_map_table
 
 trace = item_probabilities(res, np.linspace(-3.0, 3.0, 7), items="q01")
 print(trace.head(3).round(3))  # item, category, theta, probability
-observed = empirical_item_curve(res, df, items=["q01"], n_bins=10)
+observed = empirical_item_curve(res, df, items=["q01"])
 print(observed.head(4).round(3))  # item, bin, theta, n, category, observed, expected
 wright = wright_map_table(res, df)
 print(wright.items.head(3).round(3))  # item, category, location
@@ -541,7 +627,7 @@ fig_wright = plot_wright_map(res, df)  # 受検者と項目位置を並べる
 `ci=0.90`）、SRMSR、および 2 値モデルでは独立帰無モデルに対する TLI と CFI を返す（多値モデルでは `tli`・`cfi` は
 `NaN`。独立帰無モデルは 2 値項目でのみ定義されるため）。潜在分布が `Normal`（単一群モデルでは `DavidianCurve` も可）であることが必要で、1 次元モデルと
 2〜3 因子の確認的モデル（`with_factors()`）に、単一群でも多母集団でも対応する。因子間相関（または潜在分布の平均・分散）を
-推定するモデルでは、値は mirt の `M2()` よりわずかに小さい（mirt はこれらを自由度では数えるが、微分の行列には入れない）。
+推定するモデルでは、値は mirt 1.48.5 以前の `M2()` よりわずかに小さい（これらを自由度では数えるが、微分の行列には入れていなかった）。
 双因子モデルと two-tier モデルは、`m2()` も `item_fit()` もまだ対応していない。
 
 ```python
@@ -556,8 +642,8 @@ print(m2_table.round(3))
 - **欠測のある反応**: 平均と交差積は、その項目（ペアなら両方の項目）に答えた回答者から計算し、これらの統計量の共分散には
   項目の組み合わせごとに答えた人数を反映させる。$p$ 値が正しいのは欠測が完全にランダム（MCAR。たとえば冊子の無作為割り当てや、
   能力と無関係な無回答）なときで、欠測が観測された反応に依存するときは正しくない。どの項目のペアも少なくとも 1 人が両方に
-  答えている必要があり、一緒に出題されない項目がある設計では `SpecificationError` になる。mirt の `M2()` はここで近似的な
-  重み付けを使うので、値が flexpyirt と目に見えて異なることがある。
+  答えている必要があり、一緒に出題されない項目がある設計では `SpecificationError` になる。mirt 1.48.5 までの `M2()` はここで近似的な
+  重み付けを使っていたので、値が flexpyirt と目に見えて異なることがある。
 - **MAP 推定**（`prior()`）: MAP 推定値で統計量を計算し、自由パラメタはすべて自由度から引く（mirt と同じ）。事前分布は推定値の
   大標本での振る舞いを変えないので、参照分布はそのまま成り立つ。弱くしか決まらないパラメタ（3PL の下側漸近線など）に強い
   事前分布を置くと、小標本では検定が保守的になる。
@@ -758,6 +844,10 @@ print(res.profile_ci(df, params=["q01.a", "q01.d"]))
 1 パラメタに数十回の推定し直しがかかるので、大きなモデルでは `params` を選ぶ。パラメタを固定した推定し直しが推定結果より
 はっきり高い尤度に達したら（ほかの局所最大）、その端点は警告とともに NaN になる。mirt の `wald()` と `PLCI.mirt()` と照合済み。
 
+事前分布のある推定では対数事後をプロファイルする。プロファイルするパラメタ自身の事前分布も含む。推定し直しは、
+推定で使った `max_iter` によらず、推定より厳しい許容誤差（`1e-9`）と 2000 以上の反復数で走らせる。それでも収束しない
+推定し直しは使わない: その端点は NaN で、パラメタと端を名指しした `ConvergenceWarning` を出す。
+
 標本ウェイトがあるときは、推定に使った `weights=`（と `cluster=`）を渡す。ウェイト付きの擬似尤度をプロファイルし、閾値に
 各パラメタのデザイン効果（`se="sandwich"` の分散をウェイト付き情報量の逆で割ったもの。`design_effect` の列。Rao &
 Scott, 1984）を掛けるので、区間は尤度の形を保ったまま、サンドイッチ SE と同じデザインベースの被覆を持つ。R での再計算
@@ -774,7 +864,6 @@ Scott, 1984）を掛けるので、区間は尤度の形を保ったまま、サ
 | `"ML"` | 最尤推定と観測情報量 SE | $-\infty$ / $+\infty$、SE は NaN | NaN、SE は NaN | 事前分布による縮小を避けて個人の反応のみで評価したいとき |
 | `"WLE"` | 重み付き最尤推定 $\partial\log L/\partial\theta + I'(\theta)/(2I(\theta))=0$ と観測曲率 SE（Warm, 1989; Firth, 1993） | 有限 | NaN、SE は NaN | 事前分布なしで有限テストのバイアスを抑え、極端パターンも有限にしたいとき |
 | `"PV"` | 事後分布から回答者ごとに独立に `n_draws` 個を抽出（Mislevy, 1991）、列 `pv1..pvM` | 有限 | 事前分布から抽出 | 測定誤差を伝播させる母集団統計・回帰などの二次解析 |
-
 | `"EAPsum"` | 反応パターンではなく合計得点を与えたときの事後平均と事後 SD（Thissen et al., 1995） | 有限 | NaN、SE は NaN | 合計得点だけで決まる得点がほしいとき（得点換算表） |
 
 - ベイズ手法（`"EAP"`, `"MAP"`, `"PV"`, `"EAPsum"`）は回答者の群の推定済み潜在分布を事前分布に使い、`"ML"` と
@@ -785,6 +874,10 @@ Scott, 1984）を掛けるので、区間は尤度の形を保ったまま、サ
   `Nominal` 項目の「最低」「最高」はカテゴリ傾き $a\,\mathrm{ak}_c$ が最小・最大のカテゴリで、カテゴリ 0 / $K-1$
   とは限らない（例: $\mathrm{ak}_1<0$ では全 0 パターンの ML 推定値は有限。mirt はそこで $-\infty$ を返す。
   [精度と検証](accuracy.ja.md) を参照）。
+- **局所最大が複数あるとき。** `"MAP"`、`"ML"`、`"WLE"` は、mirt の `fscores()` と同じく各回答者の EAP 推定値から
+  最大化する。3PL / 4PL の項目、テストレット、独自の項目があると（`"WLE"` ではどの項目でも）目的関数は局所最大を
+  複数持ちうるので、得点は EAP から行き着く局所最大になる。`score(..., multimodal=True)` は格子（多因子では求積点）
+  からも探索し、見つかった最も高い最大を返す。遅くなる。
 - **`method="PV"` は明示的な JAX PRNG の `key`（例: `jax.random.key(0)`）が必須**: flexpyirt は
   グローバルな乱数状態を持たないため、同じ `key` で完全に再現可能であり、同じ反応パターンの回答者にも互いに
   独立な標本を与える。
@@ -1168,7 +1261,8 @@ print(mg.latent)
 print(mg.items[mg.items["item"] == "q01"])  # アンカーは両群で同じ値
 ```
 
-- `group=` は行ごとの群ラベル。`with_groups()` で宣言した群名と一致しなければエラー。
+- `group=` は行ごとの群ラベル。`with_groups()` で宣言した群名と一致しなければエラー。整数のラベルは文字列として
+  照合する（`1` は群 `"1"`）。`1` と `"1"` が混ざっているときと、ラベルに欠測があるときはエラー。
 - 既定では、等値にしない項目のパラメタは**群ごとに別々に**推定される（mirt `multipleGroup` の既定と同じ）。
 - `equal_across_groups(items=..., params=["a"])` のように一部のパラメタだけを等値にもできる。
   `items=` には名前のリストのほか、`lambda name: name.startswith("q0")` のような関数も渡せる。
@@ -1197,8 +1291,8 @@ print(len(many_spec.resolved_groups()))
 ```
 
 群が 2 つ以上のとき E-step は各群の反応パターンのブロック上で回るので、計算量は受験者数 × 群数ではなく
-受験者数に比例し、コンパイル時間は群の数によらない（10・50・200 群のベンチマークは
-`benchmarks/`）。`mg.latent` は群ごとに 1 行。多数の群で群ごとに異なる項目パラメタ（`equal_across_groups()`
+受験者数に比例し、コンパイル時間は群の数によらない（10・50・200 群での時間は
+[性能のページ](performance.ja.md)にある）。`mg.latent` は群ごとに 1 行。多数の群で群ごとに異なる項目パラメタ（`equal_across_groups()`
 なし）と `se="crossprod"` / `"sandwich"` は、今も群の数に応じて重くなる。
 
 ### 特異項目機能（DIF）
@@ -1210,6 +1304,10 @@ print(len(many_spec.resolved_groups()))
 したモデルから制約したモデルを引いた差（負なら DIF を支持）で、mirt の `DIF()` と同じ。`adj_p` は既定で検定した
 項目にわたる Holm の補正（`p_adjust="BH"` または `"none"` も可）。検定するすべての項目の再推定は 1 つの
 コンパイル済みの計算でまとめて行うので、多くの項目を検定しても項目ごとにモデルをコンパイルし直すことはない。
+
+モデルが検定するパラメタにほかの等値制約（たとえば `equal_across_items()`）を置いていても、2 つのモデルは入れ子に保たれる。
+`"add"` は検定するパラメタと等値になっているパラメタもすべて等値にする（等値は推移的で、`df` はそれを数える）。
+`"drop"` は群の中の等値を残し、群をまたぐ等値を外す。`"add"` が等値にするパラメタは同じ境界を持たなければならない。
 
 ```python
 # 尤度比検定による DIF: アンカーでない各項目のパラメタを群間で等値にして推定し直す
@@ -1285,7 +1383,7 @@ joint = mg.lagrange(mg_df, [["focal.q01.a", "focal.q01.d"]], group=group)  # df 
 ```
 
 統計量は、制約したモデルの推定値での、解放したモデルのスコアと観測情報量による $\mathbf s^\top\mathbf I^{-1}\mathbf s$ で、
-尤度比検定と漸近的に同等。mirt から組み立て直した値と照合済み（mirt 自身の `lagrange()` は誤った違う値を返す。
+尤度比検定と漸近的に同等。mirt から組み立て直した値と照合済み（mirt 自身の `lagrange()` は、等値を分けるときに誤った違う値を返す。
 [精度と検証](accuracy.ja.md) を参照）。標本ウェイトがあるときは、推定に使った `weights=`（と `cluster=`）を渡す。
 統計量はウェイト付きスコアのデザインベースの分散を使う（Boos, 1992 と Rao, Scott & Skinner, 1998 の一般化スコア検定）。
 R での再計算と照合済み。
@@ -1331,6 +1429,8 @@ print(lr.table.loc[lr.table["flagged"], ["item", "chi2", "delta_r2", "jodoin_gie
 
 既に尺度化された項目バンクの値で一部の項目を固定し、新しい項目と潜在分布を推定する。固定項目が尺度を
 決めるので、潜在分布の平均・分散を推定する（Kim, 2006 の MWU-MEM に相当）。
+`Normal` では自動ではない。`Normal.free()` を指定しないと母集団は $N(0, 1)$ のままになり、`fit()` は
+`FixedLatentWarning` を出す。
 
 ```python
 theta_new = rng.normal(0.4, 1.15, 2000)
@@ -1532,7 +1632,7 @@ print(round(res_gh.loglik - res.loglik, 6))  # differs from the 61-point equispa
 
 ## 14. 確認的多次元モデル
 
-`.with_factors({...})` で 2 または 3 次元の確認的モデルを指定できる。辞書の各項目で因子名と負荷する項目を指定する。
+`.with_factors({...})` で 2〜9 因子の確認的モデルを指定できる。辞書の各項目で因子名と負荷する項目を指定する。
 1 項目が複数因子に負荷すること（交差負荷）もでき、負荷しない因子の傾きは `0` に固定される。項目パラメタ名は
 mirt と同じ傾き・切片形式 $z = \mathbf a^\top\boldsymbol\theta + d$ の `a1`…`aD`, `d`（GRM / GPCM / PCM は `d1`…）
 になる。
@@ -1540,6 +1640,8 @@ mirt と同じ傾き・切片形式 $z = \mathbf a^\top\boldsymbol\theta + d$ �
 潜在分布は多変量正規分布で、平均は `0` 固定、分散は `1` 固定（全項目が `Rasch` / `PCM` のときは分散も自由）、
 因子間相関は既定で自由推定（mirt の `COV = F1*F2` 相当。直交因子にするには `correlated=False`）となる。
 直積求積の既定は mirt の `select_quadpts` に合わせた 2 因子で各軸 31 点、3 因子で各軸 15 点（区間 $[-6, 6]$）。
+4 因子以上には直積格子がないので、`quadrature=Quadrature.qmc()`（4〜5 因子。6 因子は 16,384 点以上、`Quadrature.qmc(16_384)`）か `Quadrature.adaptive_qmc()`
+（9 因子まで）を渡す。以下の例は 2 因子で、この節のほかの説明（得点・標準誤差など）も 2〜3 因子を想定している。
 
 ```python
 a_mirt = np.array(
@@ -1580,7 +1682,8 @@ print(res_mirt.score(mirt_df.iloc[:3], method="EAP").round(3))  # theta_F1, thet
   （全項目が全因子に自由負荷するような指定は `IdentificationError`）。各因子の符号の向きは、因子別の項目−残余相関から
   計算する厳密に正の初期傾きによって正の方向へ揃える。
 - **スコアリング**: `"EAP"`・`"MAP"`（推定した多変量正規を事前分布とする）・`"ML"`・`"WLE"` が宣言した因子ごとの
-  `theta_<factor>`, `se_<factor>` 列を返す。ML は推定値が発散する次元で $\pm\infty$ を返す。`"PV"` は `pv<m>_<factor>` 列を返す。
+  `theta_<factor>`, `se_<factor>` 列を返す。ML は推定値が発散する次元で $\pm\infty$ を返す（3PL / 4PL の項目で、
+  尤度がどの有限の最大よりも上限へ向かう当て推量の平坦部で高いパターンも含む）。`"PV"` は `pv<m>_<factor>` 列を返す。
 - **多母集団**: `with_factors()` と `with_groups()`（順序は問わない）とアンカー項目を組み合わせる。各群の `Normal` は
   すべての因子に適用され（`Normal.free()` はその群のすべての因子の平均と分散を自由にする）、相関はすべての群で
   `with_factors(correlated=...)` に従う。焦点群の自由な平均・分散には、その因子のアンカー項目が必要
@@ -1762,6 +1865,8 @@ print(proj_lka.items[["item", "a", "d"]].round(3))
 `source`（新フォーム）の尺度を `target`（基準フォーム）の尺度に写す線形変換 $\theta^* = A\theta + B$（$A > 0$。
 多次元モデルは[後述](#多次元モデル)）の係数を特性曲線法で推定できる（既定は Stocking & Lord, 1983、`method="haebara"` で Haebara, 1980、`symmetric=True` で
 Kim & Lee, 2006 の対称版）。Newton 最適化と Ogasawara (2001) のデルタ法標準誤差の微分はすべて JAX の自動微分で行う。
+`method="precision_weighted"`（van der Linden & Barrett, 2016; Barrett & van der Linden, 2019）で、曲線を比べずに
+$(A, B)$ を推定することもできる（下の箇条）。
 
 ```python
 from flexpyirt import link
@@ -1779,6 +1884,11 @@ print(
     f"SL: A={linked_sl.A:.3f} (SE={linked_sl.A_se:.3f}), B={linked_sl.B:.3f} (SE={linked_sl.B_se:.3f})"
 )
 print(f"HB sym: A={linked_hb.A:.3f}, B={linked_hb.B:.3f}")
+linked_pw = link(src_res, res, method="precision_weighted")
+print(
+    f"PW: A={linked_pw.A:.3f} (SE={linked_pw.A_se:.3f}), B={linked_pw.B:.3f} (SE={linked_pw.B_se:.3f})"
+)
+print(linked_pw.item_constants.round(3))
 print(linked_sl.items.head(4))
 print(linked_sl.transform_theta(src_res.score(src_df.iloc[:3])).round(3))
 ```
@@ -1792,12 +1902,57 @@ print(linked_sl.transform_theta(src_res.score(src_df.iloc[:3])).round(3))
   依存する。Haebara 法は得点を使わないので、名義項目には Haebara 法が自然である。
 - 標準誤差は独立な推定を仮定する。同じ多母集団推定を `source` と `target` に渡す（`source_group=` / `target_group=`
   を指定）と同時共分散を使う。最適化が収束しなかったときは SE を報告しない。
+- `method="precision_weighted"` は、共通項目ごとに定数 $u_j=a_j^{\text{src}}/a_j^{\text{tgt}}$ と
+  $v_j=b_j^{\text{tgt}}-u_jb_j^{\text{src}}$ を求め、その精度 $1/\mathrm{SE}^2$ を重みにして平均する。精度は推定結果の
+  共分散行列から求める。
+  - 精度の高い項目ほど重く数えるので、精度の低い項目が定数を大きく動かすことはない。
+  - 項目の精度は足し合わさるので、共通項目を足しても標準誤差は大きくならない。
+  - 段階反応（GRM）と一般化部分採点（GPCM・PCM）の項目は、傾きから $u_j$ を 1 つ、カテゴリ境界（GRM）または
+    ステップ（GPCM）ごとに $v_{jk}$ を 1 つ与える。項目内の $v_{jk}$ には相関があるので、一般化最小 2 乗で合わせる。
+    カテゴリ数によらず、項目はそれ自身による $B$ の最良の推定の精度で数えられる。そのため項目内の重みは負になりうるが、
+    項目全体の重みは正である。
+  - `linked.item_constants` には項目ごとの $u_j$・$v_{jk}$（境界・ステップ $k$ ごとに 1 行。列 `location`）と
+    その標準誤差、重みの割合が入り、各アンカーの寄与がわかる。`u` の列は 1 つの項目の行で同じ値が繰り返される。
+  - 使えるのは、1 次元モデルの 2 値（2PL・3PL・4PL・Rasch）・段階反応・一般化部分採点の共通項目と、標準誤差のある
+    推定結果である。名義反応の項目には使えない。
+  - `symmetric=`・`nodes=`・`weights=` は使わない。
+  - 報告する標準誤差は共通項目の推定値の共分散をすべて使う。項目を独立とみなす論文の式
+    $(\sum_j 1/\mathrm{SE}(u_j)^2)^{-1/2}$ より大きくなることがある。
 - 共通項目の名前がフォーム間で異なるときは `items={source_name: target_name}` の辞書を渡す。
   既定の求積格子（推定済み潜在分布）を変えるには `nodes=` / `weights=` を指定し、多母集団結果の群を結ぶときは
   `source_group=` / `target_group=` で群を選ぶ。
 - `linked.items` は `source` の全項目を基準尺度へ変換した表で、そのまま `Model.fix_from()` に渡せる（Rasch・PCM の
   項目は傾きが $1/A$ になる）。`linked.transform_theta()` はスカラー・配列・Series・採点 DataFrame（`theta`、`se`、
   plausible values `pv1..`）を変換し、$(A, B)$ を既知として扱う（変換後の `se` はリンキング誤差を含まない）。
+
+### ロバストな Haebara リンキング
+
+パラメータがドリフトした少数の共通項目は、二乗の規準をそちらへ引き寄せる。`method="haebara"` で `loss=` を指定すると、
+カテゴリ曲線の差の 2 乗 $d^2$ を、大きな差ほど伸びの遅い損失に置き換え、そうした項目がリンクを動かしにくくなる。
+
+- `loss="power"`: $(d^2+\varepsilon)^{p/2}$。`power=` が $p\in(0,2]$（既定 1）、`smoothing=` が $\varepsilon$
+  （既定 $10^{-3}$）。$\lvert d\rvert^p$ を滑らかにした形（He, Cui & Osterlind, 2015; Robitzsch, 2020。sirt の
+  `linking.haebara(dist="Lp")`）。
+- `loss="pseudo_huber"`: $2\delta^2(\sqrt{1+(d/\delta)^2}-1)$。`huber_scale=` が $\delta$（既定 0.03）。$\delta$
+  より十分小さい差には 2 乗、大きい差には 1 次で効く（Jewsbury et al., 2026 の損失）。$p=1$、$\varepsilon=\delta^2$ の
+  `loss="power"` と同じリンクになる。
+
+```python
+robust = link(src_res, res, method="haebara", loss="power")
+print(robust)
+print(f"A={robust.A:.3f} (SE={robust.A_se:.3f}), B={robust.B:.3f} (SE={robust.B_se:.3f})")
+```
+
+- ロバストな規準は、二乗の解から始め、平滑化をいったん緩めてから段階的に締めて最小化する。$p<1$ では凸でなく、
+  結果はこの手順で着いた最小である。
+- 標準誤差、`inverse()`、`link_chain()`、`irt_equate()` の標準誤差は二乗の規準と同じように使える。これらは平滑化した
+  推定量の標準誤差である。平滑化がごく小さい（$\varepsilon<10^{-4}$、$\delta<0.01$）と、推定量は微分できないものに
+  近づき、シミュレーションではデルタ法が定数の広がりを 5% を超えて過大に見積もった。そのときは両方の推定の
+  ブートストラップのほうが安全である。
+- Stocking–Lord 法は損失の前に項目を 1 本の曲線に足し込むので、ロバストな損失では項目の重みが下がらない。`loss=` には
+  `method="haebara"` が要る。1 次元モデルのみ。
+- ロバストな損失と共通項目の点検（下）は、同じ問題への 2 つの答え方である。点検はしきい値で項目を外し、ロバストな
+  損失は連続的に重みを下げる。
 
 ### 共通項目の点検
 
@@ -1909,7 +2064,10 @@ irt_equate(form1, form3, link=chain, se=True)
 **複数フォームの同時リンキング.** `link_multiple()` は、2 つずつではなく、すべての共通項目から 1 回の推定で全フォームを
 基準フォームの尺度にリンクする（多重等化係数; Haberman, 2009; Battauz, 2017）。共通項目でつながっていればどんな計画でも
 よく、最後のフォームが最初のフォームと項目を共有する循環も扱える。方法は `"haebara"`（既定）、`"stocking_lord"`、
-`"mean_mean"`、`"mean_geometric_mean"` で、共通項目は 2 値に限る。各フォームから基準へのリンクは全フォームのパラメタに
+`"mean_mean"`、`"mean_geometric_mean"` で、共通項目は 2 値に限る。この 4 つは、どの共通項目にも同じ重みを与える。
+`"likelihood"` と `"independent_likelihood"`（Battauz, 2017）は、推定結果の共分散行列を使って、各項目の推定値を精度で
+重み付けする（`"likelihood"` は各フォームの共分散行列の全体、`"independent_likelihood"` は分散だけ）。推定精度の低い項目ほど
+係数への影響が小さくなる。どの推定結果にも標準誤差が要り、共通項目は傾きと切片が自由でなければならない。各フォームから基準へのリンクは全フォームのパラメタに
 ついての標準誤差を持つ `LinkResult` で、`between()` は任意の 2 つのフォームを、リンク間の相関を保ってリンクする。
 `scale_table(..., link=, se=True)` はフォームの得点を基準の尺度で、変換そのものの標準誤差（`theta_conversion_se`、
 `scale_score_conversion_se`）つきで出す。測定誤差 `theta_se` / `scale_score_se` とは別に出す。
@@ -1965,8 +2123,22 @@ print(linked_md.transform_theta(res_mirt_new.score(new_mirt_df.iloc[:3])).round(
 - `transform_theta()` は `theta_<因子>` 列（と plausible values `pv<m>_<因子>`）、または最後の軸の長さが $D$ の配列を
   変換する。`se_<因子>` 列は対角の $\mathbf A$ では定数倍し、それ以外では NaN にする。回転後の得点の標準誤差には
   事後共分散が必要だからである。
+- 回転した探索的モデルの推定結果（`res.rotate()`）でも係数は同じように推定するが、`vcov` に傾きが含まれないので
+  `A_se` と `B_se` は NaN になり、警告を出す。
 - 鏡映は探索しない。`"orthogonal"` と `"oblique"` は $\det\mathbf A > 0$ を保つ。双因子・two-tier の結果には対応していない。
   2 因子・3 因子の 2PL と 2 因子の GRM について R の独立な実装と照合済み。
+
+このリンクを `irt_equate()` に渡すと、2 つの多次元フォームの合計得点を等化できる。使えるのは観測得点等化だけである。
+因子が複数あると、新フォームの真値が同じでも旧フォームの真値が違う $\boldsymbol\theta$ がいくつもあり、真値の対応が
+1 つに決まらないからである。
+
+```python
+observed_md = irt_equate(res_mirt_new, res_mirt, method="observed_score", link=linked_md, se=True)
+print(observed_md.table.round(3))  # score, equated, equated_se
+```
+
+`score_distribution()` にも多次元の推定結果を渡せる。`scale_table()` には渡せない。合計得点に対応する $\theta$ が 1 つに
+決まらないからである。
 
 ## 16. ポリコリック相関
 
@@ -1991,7 +2163,7 @@ print(pc.n_obs.iloc[:2, :2])
 - 回答は順序のある符号であればどんな番号付けでもよい（`1..5`、`0, 10, 20` など）。意味を持つのは順序だけである。
   欠測（NaN）は利用可能なケースで扱う。閾値は項目へのすべての回答から、各ペアは両方に回答した回答者から求める。
 - 空のセルがちょうど 1 つの 2 x 2 表では、尤度は $|\rho| = 1$ で最大になる。既定では lavaan と同じく、周辺を
-  変えないように空のセルを含む対角へ 0.5 を移す（`zero_cell_correction=0` で無効）。それでも $|\rho| \to 1$ で最大になる
+  変えないように空のセルを含む対角へ 0.5 を移す（`zero_cell_correction=0` で無効）。それでも $\lvert\rho\rvert \to 1$ で最大になる
   ペアは `HeywoodWarning` を出し、`pc.at_boundary` に示す。
 - ペアごとの推定値を並べた行列は正定値とは限らない。その場合は平滑化し（psych の `cor.smooth` と同じ規則）、
   `NotPositiveDefiniteWarning` を出す。`pc.unsmoothed_correlation` にはペアごとの推定値がそのまま残る。
@@ -2252,12 +2424,15 @@ print(options[options["item"] == items[0]].round(3))
 
 | 種類 | いつ出るか |
 |---|---|
-| `PrecisionError` | JAX の 64 ビット浮動小数点が無効なまま `fit()`（または推定を行う他の関数）を呼んだ |
+| `PrecisionWarning` | プロセスごとに 1 回: `float32` で計算している（JAX の 64 ビット浮動小数点が無効）、または GPU・TPU 上で `float64` で計算している（多くの場合 `float32` の方がずっと速い。[1 節](#1-準備)） |
+| `flexpyirt.experimental.ExperimentalWarning` | 試験的な機能を使った（`BAEM(e_step_dtype=...)`、`flexpyirt.experimental` のギブスサンプラー） |
 | `SpecificationError` | 仕様とデータの矛盾（列の過不足、範囲外の値、観測されないカテゴリ、存在しない項目の固定、表や事前分布の不正な編集、群ラベルの不一致） |
 | `IdentificationError` | 尺度が識別できない（[8 節](#8-潜在分布と識別性)） |
 | `ConvergenceWarning` | `max_iter` までに収束しなかった、または SQUAREM が反復の 50% 超（5 回以上）で通常の EM に戻った |
-| `HeywoodWarning` | 自由な項目パラメタが有限の境界から `1e-4` 以内（3PL / 4PL で `g` が 0 付近、`u` が 1 付近など）、または自由な傾きが $|a| > 20$。`NormalMixture` の成分の退化。ポリコリック相関のペアが $|\rho| \to 1$ |
+| `HeywoodWarning` | 自由な項目パラメタが有限の境界から `1e-4` 以内（3PL / 4PL で `g` が 0 付近、`u` が 1 付近など）、または自由な傾きが $\lvert a\rvert > 20$。`NormalMixture` の成分の退化。ポリコリック相関のペアが $\lvert\rho\rvert \to 1$ |
 | `NotPositiveDefiniteWarning` | ポリコリック相関行列が正定値でなく、平滑化した |
+| `ScreeningWarning` | `screen_common_items()` が、フラグの立った項目が残ったまま `min_items` か `max_iter` で止まった |
+| `MissingDependencyError` | 任意の依存パッケージがない（`flexpyirt.plotting` の matplotlib） |
 | `FlexpyirtWarning` | 情報行列が正定値でない（SE が NaN）、アンカーが 1 パラメタだけ、MAP 推定で `aic` / `bic` を参照した、または平行分析の反復（またはモデルに基づくシミュレーション）を飛ばした |
 
 すべての例外は `flexpyirt.errors.FlexpyirtError`、警告は `flexpyirt.errors.FlexpyirtWarning` を継承する。
@@ -2278,6 +2453,7 @@ except SpecificationError as e:
 - Anderson, D. G. (1965). Iterative procedures for nonlinear integral equations. *Journal of the ACM*, 12(4), 547–560.
 - Barnard, J., & Rubin, D. B. (1999). Small-sample degrees of freedom with multiple imputation. *Biometrika*, 86(4), 948–955.
 - Binder, D. A. (1983). On the variances of asymptotically normal estimators from complex surveys. *International Statistical Review*, 51(3), 279–292.
+- Barrett, M. D., & van der Linden, W. J. (2019). Estimating linking functions for response model parameters. *Journal of Educational and Behavioral Statistics*, 44(2), 180–209.
 - Bock, R. D. (1972). Estimating item parameters and latent ability when responses are scored in two or more nominal categories. *Psychometrika*, 37(1), 29–51.
 - Bock, R. D., & Aitkin, M. (1981). Marginal maximum likelihood estimation of item parameters: Application of an EM algorithm. *Psychometrika*, 46, 443–459.
 - Bock, R. D., & Mislevy, R. J. (1982). Adaptive EAP estimation of ability in a microcomputer environment. *Applied Psychological Measurement*, 6(4), 431–444.
@@ -2343,6 +2519,7 @@ except SpecificationError as e:
 - Thissen, D., Cai, L., & Bock, R. D. (2010). The nominal categories item response model. In M. L. Nering & R. Ostini (Eds.), *Handbook of Polytomous Item Response Theory Models* (pp. 43–75). Routledge.
 - Thissen, D., Pommerich, M., Billeaud, K., & Williams, V. S. L. (1995). Item response theory for scores on tests including polytomous items with ordered responses. *Applied Psychological Measurement*, 19(1), 39–49.
 - Tollenaar, N., & Mooijaart, A. (2003). Type I errors and power of the parametric bootstrap goodness-of-fit test: Full and limited information. *British Journal of Mathematical and Statistical Psychology*, 56(2), 271–288.
+- van der Linden, W. J., & Barrett, M. D. (2016). Linking item response model parameters. *Psychometrika*, 81(3), 650–673.
 - Varadhan, R., & Roland, C. (2008). Simple and globally convergent methods for accelerating the convergence of any EM algorithm. *Scand. J. Statist.*, 35, 335–353.
 - Venzon, D. J., & Moolgavkar, S. H. (1988). A method for computing profile-likelihood-based confidence intervals. *Applied Statistics*, 37(1), 87–94.
 - Wald, A. (1943). Tests of statistical hypotheses concerning several parameters when the number of observations is large. *Transactions of the American Mathematical Society*, 54(3), 426–482.

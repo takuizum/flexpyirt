@@ -35,7 +35,8 @@ from flexpyirt._compile import (
     item_side,
 )
 from flexpyirt._copula import cell_probabilities
-from flexpyirt._precision import check_x64
+from flexpyirt._names import names_of
+from flexpyirt._precision import check_precision, full_precision
 from flexpyirt.errors import SpecificationError
 from flexpyirt.latent import (
     davidian_hermite_coeffs,
@@ -45,7 +46,7 @@ from flexpyirt.latent import (
     mixture_param_names,
 )
 from flexpyirt.model import Model
-from flexpyirt.quadrature import MAX_FACTORS, Quadrature
+from flexpyirt.quadrature import Quadrature
 from flexpyirt.result import FitResult, _is_prng_key
 
 __all__ = ["SimulatedData", "simulate_responses"]
@@ -128,7 +129,8 @@ def _dependence_values(spec: Model, dependence: Mapping[str, float] | None) -> d
             f"dependence must be a mapping of testlet names to values, got "
             f"{type(dependence).__name__}."
         )
-    given = {str(k): v for k, v in dependence.items()}
+    given_names = names_of(dependence, what="dependence", noun="testlet")
+    given = dict(zip(given_names, dependence.values(), strict=True))
     if set(given) != set(names):
         raise SpecificationError(
             f"dependence must name every testlet exactly; got {sorted(given)} for testlets "
@@ -193,11 +195,7 @@ def _source_from_model(
         model=model,
         table=table,
         eta=eta,
-        quadrature=(
-            Quadrature.default(model.quadrature_dimension)
-            if model.quadrature_dimension <= MAX_FACTORS
-            else Quadrature.qmc()
-        ),
+        quadrature=Quadrature.default(),  # never integrated over (_category_probabilities)
         eh_weights=None,
     )
 
@@ -207,9 +205,16 @@ def _category_probabilities(src: _Source, theta: np.ndarray) -> list[np.ndarray]
     # Item probabilities only: a latent regression is compiled without its covariates (§34.14).
     model, table = item_side(src.model, src.table)
     y = np.zeros((1, len(model.items)), dtype=np.int32)
-    prob = compile_problem(model, y, np.zeros(1, dtype=np.int32), table, src.quadrature).problem
-    # Without the reduction the kernels read ``nodes`` for bifactor / two-tier models too.
-    prob = replace(prob, nodes=jnp.asarray(theta, dtype=jnp.float64), reduction=None)
+    # Compiled at the respondents' theta: no grid, so no limit on the number of factors (§24).
+    prob = compile_problem(
+        model,
+        y,
+        np.zeros(1, dtype=np.int32),
+        table,
+        src.quadrature,
+        eh_weights=src.eh_weights,
+        nodes=theta,
+    ).problem
     log_probs = _item_log_probs(prob, jnp.asarray(src.eta))
     out: list[np.ndarray] = [np.empty(0)] * len(model.items)
     for fam, lp in zip(prob.families, log_probs, strict=True):
@@ -268,7 +273,7 @@ def _testlet_responses(
                 cell_probabilities(
                     family,
                     [jnp.asarray(probs[col][g][rows]) for col in columns],
-                    jnp.asarray(_latent_values(src, group)[param], dtype=jnp.float64),
+                    jnp.asarray(_latent_values(src, group)[param], dtype=float),
                 )
             )
             cells = responses_from_uniforms(
@@ -303,7 +308,7 @@ def _normal_draws(values: Mapping[str, float], n_factors: int, key: Any, n: int)
                 corr[i - 1, j - 1] = corr[j - 1, i - 1] = values.get(f"cor_{i}{j}", 0.0)
         cov = corr * np.outer(sd, sd)
     chol = np.linalg.cholesky(cov)
-    z = np.asarray(jax.random.normal(key, (n, n_factors), dtype=jnp.float64))
+    z = np.asarray(jax.random.normal(key, (n, n_factors), dtype=float))
     return np.asarray(mean[None, :] + z @ chol.T)
 
 
@@ -312,13 +317,13 @@ def _mixture_draws(values: Mapping[str, float], n_components: int, key: Any, n: 
     names = mixture_param_names(n_components)
     pi, means, variances = (
         np.asarray(x, dtype=float)
-        for x in mixture_components(jnp.asarray([values[p] for p in names], dtype=jnp.float64))
+        for x in mixture_components(jnp.asarray([values[p] for p in names], dtype=float))
     )
     k_comp, k_norm = jax.random.split(key)
     comp = np.asarray(
         jax.random.choice(k_comp, n_components, shape=(n,), p=jnp.asarray(pi / pi.sum()))
     )
-    z = np.asarray(jax.random.normal(k_norm, (n,), dtype=jnp.float64))
+    z = np.asarray(jax.random.normal(k_norm, (n,), dtype=float))
     out: np.ndarray = (means[comp] + np.sqrt(variances[comp]) * z)[:, None]
     return out
 
@@ -332,7 +337,7 @@ def _davidian_draws(values: Mapping[str, float], degree: int, key: Any, n: int) 
     """
     names = davidian_param_names(degree)
     params = np.array([values[p] for p in names])
-    coeffs = davidian_hermite_coeffs(jnp.asarray(params[2:], dtype=jnp.float64))
+    coeffs = davidian_hermite_coeffs(jnp.asarray(params[2:], dtype=float))
     mu_z, var_z = (float(x) for x in davidian_moments(coeffs))
     c = np.asarray(coeffs, dtype=float)
     z = np.linspace(-DAVIDIAN_GRID_HALF_WIDTH, DAVIDIAN_GRID_HALF_WIDTH, DAVIDIAN_GRID_POINTS)
@@ -343,7 +348,7 @@ def _davidian_draws(values: Mapping[str, float], degree: int, key: Any, n: int) 
     density = poly**2 * np.exp(-0.5 * z**2)
     cdf = np.concatenate([[0.0], np.cumsum(0.5 * (density[1:] + density[:-1]) * np.diff(z))])
     cdf /= cdf[-1]
-    u = np.asarray(jax.random.uniform(key, (n,), dtype=jnp.float64))
+    u = np.asarray(jax.random.uniform(key, (n,), dtype=float))
     z_draw = np.interp(u, cdf, z)
     theta: np.ndarray = params[0] + math.sqrt(params[1]) * (z_draw - mu_z) / math.sqrt(var_z)
     return theta[:, None]
@@ -419,10 +424,10 @@ def _group_sizes(model: Model, n_obs: Any) -> list[int]:
             raise SpecificationError(
                 "n_obs may be a mapping of group sizes only for a multiple-group model."
             )
-        unknown = sorted(str(g) for g in n_obs if str(g) not in groups)
+        sizes = dict(zip(names_of(n_obs, what="n_obs", noun="group"), n_obs.values(), strict=True))
+        unknown = sorted(g for g in sizes if g not in groups)
         if unknown:
             raise SpecificationError(f"n_obs names groups not in the model: {unknown}.")
-        sizes = {str(g): n for g, n in n_obs.items()}
         out = []
         for g in groups:
             n = sizes.get(g, 0)
@@ -464,16 +469,11 @@ def _given_theta(model: Model, theta: Any, group: Any, n_obs: Any) -> tuple[np.n
         raise SpecificationError(
             f"The model has groups {groups}; pass group= labels, one per row of theta."
         )
-    labels = np.asarray(group.to_numpy() if hasattr(group, "to_numpy") else group).astype(str)
-    if labels.shape != (n,):
-        raise SpecificationError(f"group= must have one label per row ({n}), got {labels.shape}.")
-    unknown = sorted(set(labels.tolist()) - set(groups))
-    if unknown:
-        raise SpecificationError(f"group= has labels not declared in with_groups(): {unknown}.")
-    lookup = {g: i for i, g in enumerate(groups)}
-    return arr, np.array([lookup[v] for v in labels], dtype=np.int32)
+    codes, _ = coerce_groups(group, model, n, require_all=False)
+    return arr, codes
 
 
+@full_precision
 def simulate_responses(
     source: FitResult | Model,
     *,
@@ -553,8 +553,6 @@ def simulate_responses(
 
     Raises
     ------
-    PrecisionError
-        If JAX is not configured for 64-bit floating point.
     SpecificationError
         If ``key`` is not a PRNG key, ``n_obs`` / ``theta`` / ``group`` / ``parameters`` do
         not fit the model, or a ``Model`` with an ``EmpiricalHistogram`` or ``DavidianCurve``
@@ -572,7 +570,7 @@ def simulate_responses(
     >>> sim = simulate_responses(fit(spec, data), n_obs=1000, key=jax.random.key(1))
     >>> refit = fit(spec, sim.responses)
     """
-    check_x64()
+    check_precision()
     if not _is_prng_key(key):
         raise SpecificationError(
             "key must be a JAX PRNG key from jax.random.key() or jax.random.PRNGKey()."
@@ -640,7 +638,7 @@ def simulate_responses(
 
     n = theta_arr.shape[0]
     probs = _category_probabilities(src, theta_arr)
-    uniforms = np.asarray(jax.random.uniform(k_unif, (n, len(model.items)), dtype=jnp.float64))
+    uniforms = np.asarray(jax.random.uniform(k_unif, (n, len(model.items)), dtype=float))
     rows = np.arange(n)
     columns = {
         name: responses_from_uniforms(p[codes, rows], uniforms[:, j])

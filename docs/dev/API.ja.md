@@ -104,12 +104,19 @@ res = fit(
     method=BAEM(tol=1e-4, max_iter=2000, squarem=True, m_step_newton_steps=5),
     quadrature=Quadrature.equispaced(61, bounds=(-6, 6)),  # または Quadrature.gauss_hermite(41)
     se="oakes",  # "oakes" | "hessian" | "crossprod" | "sandwich" | None
-    progress=False,  # EM の反復を stderr に表示
+    progress=True,  # EM の反復を stderr に表示（FLEXPYIRT_PROGRESS=0 で止まる）
+    verbose=False,  # 1/True: 段階ごとにログを 1 行、2: 反復ごとにも（ロガー "flexpyirt"）
 )
+# verbose= は内部状態を標準の logging のロガー "flexpyirt" に報告する（水準 1 は INFO、2 は DEBUG）。
+# ハンドラを設定していなければ stderr に出る（DESIGN §50）。bootstrap() / FitResult.bootstrap() と
+# rotate() / FitResult.rotate() にもある。
 # 標本ウェイトとクラスタ抽出（学校の中の生徒）: 標本設計に基づくサンドイッチ SE。
 res_cl = fit(spec, df, weights=w, cluster=school, se="sandwich")
 # float32 でウォームアップしてから float64 で tol まで（GPU 向け。DESIGN §29）。res_w.n_warmup_iter が反復回数。
 res_w = fit(spec, df, method=BAEM(warmup_dtype="float32"))
+# 精度は JAX のフラグに従う: jax_enable_x64 なしでは float32（res.dtype。DESIGN §44）。
+# 試験的: E ステップの積を 16 ビットで計算し、推定の精度で足し合わせる。
+res_h = fit(spec, df, method=BAEM(e_step_dtype="bfloat16"))
 
 # 複数の初期値をまとめて推定し（1 つのバッチ計算）、最もよい解を採る。
 res_ms = fit(spec, df, n_starts=8, key=jax.random.key(0))  # res_ms.starts に一覧
@@ -126,7 +133,7 @@ res_ms = fit(spec, df, n_starts=8, key=jax.random.key(0))  # res_ms.starts に�
 - `fit(spec, data, *, group=None, table=None, item_names=None, method=None, quadrature=None, se="oakes")`。
   `se` は `"oakes" | "hessian" | None`。`group=` は M2 まで `NotImplementedError`。
 - `BAEM(tol=1e-4, max_iter=2000, m_step_newton_steps=3)`（`squarem` は M3）。
-  `Quadrature.equispaced(n_points=61, bounds=(-6, 6))`。Gauss–Hermite は `Quadrature.gauss_hermite(n)`（DESIGN §15.44）。準モンテカルロは 2〜5 因子用の `Quadrature.qmc(n_points=5000)`（DESIGN §31。4〜5 因子では必須。VALIDATION V60 で mirt の細かい直積格子の EM と照合）。
+  `Quadrature.equispaced(n_points=61, bounds=(-6, 6))`。Gauss–Hermite は `Quadrature.gauss_hermite(n)`（DESIGN §15.44）。準モンテカルロは 2〜6 因子用の `Quadrature.qmc(n_points=5000)`（DESIGN §31。6 因子では 16,384 点以上。4 因子以上ではこれか `Quadrature.adaptive_qmc()` が必須。VALIDATION V60 で mirt の細かい直積格子の EM と照合）。
 - `Model.uniform`, `Model.from_items`, `.fix(item=..., a=..., d=...)`, `.with_latent(...)`, `.parameter_table(data)`。
 - `FitResult`: `items`, `latent`, `parameters`（表 + `estimate`, `se`）, `vcov`, `loglik`, `aic`, `bic`,
   `converged`, `n_iter`, `history`, `score(data, method="EAP")`。
@@ -182,7 +189,22 @@ res = fit(spec, df)
 - A で使える機能と、テストレット内の依存のもとでのそれぞれの定義は DESIGN §40.6 にまとめてある。
   `simulate_responses(spec, parameters=bank, dependence={"passage1": 2.0, ...})` で `Model` からシミュレーションする。
   テストレットの項目の `item_information()` は、その項目の反応だけの情報量。
-- B のリンクは `"normal"`、`"frank"`、`"gumbel"`、`"survival_gumbel"`。1 因子のみ。
+- B のリンクは `"normal"`、`"t"`（自由度 `nu` は固定、既定 5）、`"frank"`、`"gumbel"`、`"survival_gumbel"`。1 因子、または
+  `Model.with_factors(...)` で直交する 2 因子（`FactorCopula(n_categories, link=, n_factors=, nu=)`。DESIGN §40.8）。
+
+## 6.5 M3 のあとに加わったもの（名前のみ。実装済みのシグネチャは API リファレンス）
+- 推定: `BAEM(squarem=, anderson=, warmup_dtype=, m_step_scale=, asymptote_m_step=)`、`MHRM(...)`
+  （`fit(..., method=MHRM(), key=)`、DESIGN §42）、`fit(..., weights=, cluster=, covariates=, n_starts=,
+  start_scale=, key=)`、`Quadrature.qmc()` / `Quadrature.adaptive_qmc()`。
+- モデルの構造: `Model.with_factors()`、`.with_bifactor()`、`.with_two_tier()`、`.with_exploratory_factors()`、
+  `.with_latent_regression()`、`.with_item_design()`、`.with_copula()`。
+- 探索的モデル: `rotate()`、`Rotation`、`Loadings`、`FitResult.loadings()`、`FitResult.rotate()`。
+- 推測: `FitResult.bootstrap()`（`BootstrapResult`）、`.wald()`、`.profile_ci()`、`.lagrange()`。
+- `pool_plausible_values()`（Rubin の規則。`PooledEstimate`）。
+- `flexpyirt.experimental`（トップレベルには再公開しない。呼ぶたびに `ExperimentalWarning`）: ギブスサンプリングによる
+  ベイズ推定（DESIGN §43）。`gibbs_probit_2pl`、`gibbs_logistic_2pl`、`gibbs_logistic_rasch`、`gibbs_probit_graded`、
+  `gibbs_probit_3pl`、`gibbs_logistic_3pl`、`GibbsPriors`、`GibbsResult`、収束診断（`rhat`、`ess_bulk`、`ess_tail`、
+  `mcse_mean` など）。`group=`、`factors=`（探索的も）、1 因子の 3PL の周辺化した受験者の更新を含む。
 
 ## 7. 主なクラス・関数の一覧
 
@@ -204,14 +226,14 @@ NumPy / SciPy 版（DESIGN.md §16.18）。
 | `FitResult` | クラス | 結果（`items`, `latent`, `parameters`, `vcov`, `loglik`, `score`, `summary`, `item_fit`, `person_fit`, `local_dependence`, `jsi`, `dif`, `m2`, `to_json` / `from_json`） |
 | `dif_screen`, `dif_effect_sizes` | 関数 | 1 次元の多母集団モデルの DIF の分析手順: アンカーの純化つきの全項目のスクリーニング（`strategy="all_others"` / `"sequential_free"` / `"sequential_constrain"`、尤度比検定または Wald 検定。`table`・`history`・`flagged_items`・`anchor_items`・最終モデル `fit` を持つ `DIFScreenResult` を返す）と効果量（期待得点の符号つき・符号なしの差、ESSD、RMSD、テストの行）。`FitResult.dif(..., test="wald")` で Wald 検定（DESIGN §16.22） |
 | `project` | 関数 | 射影 IRT: 双因子・2 層・確認的モデルの 1 つの因子への 1 次元 `FitResult`（`method="MML"`、`"logistic_kernel"`、`"normal_ogive"`。DESIGN.md §32） |
-| `link` | 関数 | 微分可能な IRT 尺度リンキング（Haebara・Stocking–Lord の非対称・対称版。多次元モデルでは `transformation=` で対角・直交・斜交の $\mathbf A$ を選ぶ）。`LinkResult` を返す |
-| `LinkResult` | クラス | 尺度リンキング結果（`A`, `B`, `A_se`, `B_se`, `vcov`, `criterion`, `transformation`, `items`, `transform_theta`, `inverse`, `summary`） |
+| `link` | 関数 | 微分可能な IRT 尺度リンキング（Haebara・Stocking–Lord の非対称・対称版。多次元モデルでは `transformation=` で対角・直交・斜交の $\mathbf A$ を選ぶ。`loss="power"` / `"pseudo_huber"` でロバストな Haebara。2 値・段階反応・GPCM の共通項目では `method="precision_weighted"` も使え、位置ごとの定数は `LinkResult.item_constants` に入る）。`LinkResult` を返す |
+| `LinkResult` | クラス | 尺度リンキング結果（`A`, `B`, `A_se`, `B_se`, `vcov`, `criterion`, `transformation`, `loss`, `loss_parameters`, `items`, `item_constants`, `transform_theta`, `inverse`, `summary`） |
 | `link_chain` | 関数 | 連続するリンクを 1 つにまとめる。標準誤差は全フォームについて |
-| `link_multiple` | 関数 | 複数フォームの同時リンキング（多重等化係数: Haebara、Stocking–Lord、平均-平均、平均-幾何平均）。`MultipleLinkResult`（`links`, `constants`, `vcov`, `between`, `summary`）を返す |
+| `link_multiple` | 関数 | 複数フォームの同時リンキング（多重等化係数: Haebara、Stocking–Lord、平均-平均、平均-幾何平均、および推定値を共分散で重み付けする尤度に基づく `"likelihood"` / `"independent_likelihood"`）。`MultipleLinkResult`（`links`, `constants`, `vcov`, `between`, `summary`）を返す |
 | `screen_common_items` | 関数 | リンキングの共通項目の点検と項目パラメータドリフト（頑健 z・変位・期待得点の RMSD。`link()` による反復的な純化）。`CommonItemScreeningResult` を返す |
 | `CommonItemScreeningResult` | クラス | 点検の結果（`table`, `link`, `initial_link`, `kept_items`, `removed_items`, `history`, `flagged_items`, `summary`） |
 | `stack_screening_tables` | 関数 | 複数の実施回の点検の表を `administration` 列を付けて積む |
-| `irt_equate` | 関数 | 同じ尺度上の（または `LinkResult` を介した）新フォームの合計得点を旧フォームへ IRT 真値等化・観測得点等化する。`IRTEquatingResult`（`table`, `new_distribution`, `old_distribution`, `summary`）を返す |
+| `irt_equate` | 関数 | 同じ尺度上の（または `LinkResult` を介した）新フォームの合計得点を旧フォームへ IRT 真値等化・観測得点等化する（観測得点等化は多次元の推定結果にも対応）。`IRTEquatingResult`（`table`, `new_distribution`, `old_distribution`, `summary`）を返す |
 | `score_distribution` | 関数 | フォーム（項目・群）の推定母集団におけるモデル上の合計得点分布 |
 | `scale_table` | 関数 | 素点-尺度得点変換表: 合計得点ごとの $\theta$（真値または EAPsum）、その SE、切って丸めた線形の尺度得点。`link=` でリンクの目標の尺度上に、`se=True` で変換そのものの SE を加える |
 | `polychoric` | 関数 | ポリコリック・テトラコリック相関行列（2 段階の最尤法、平滑化）。`PolychoricResult` を返す |
@@ -239,6 +261,8 @@ NumPy / SciPy 版（DESIGN.md §16.18）。
 ## 8. 設計上の約束
 - 公開関数は keyword-only を基本にする（`fit(spec, data, *, group=None, ...)`）。
 - 文字列で選ぶ選択肢は `Literal` で型付け（`se: Literal["oakes", ...]`）。
-- 入力は pandas / polars / numpy を受け付ける。列名を項目名に、NaN を欠測に。numpy の場合は `item_names=` で指定。
+- 入力は pandas / polars / numpy を受け付ける。列名を項目名に、NaN を欠測に。numpy の場合は `item_names=` で指定。項目名と列名は `str` に限る
+  （`str` 以外は `SpecificationError`、#285）。グループラベルは文字列にして照合し、同じ文字列になる異なるラベル（`1` と `"1"`）と
+  欠測のラベルは `SpecificationError`（#290）。
 - 仕様の誤りは fit の**前**に、どの項目・どのパラメタが悪いかを含むメッセージで `SpecificationError` を投げる。
 - 乱数を使う処理（plausible values など）は `key: jax.Array` を明示的に受け取る（グローバル乱数状態を持たない）。

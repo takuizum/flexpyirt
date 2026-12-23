@@ -104,18 +104,50 @@ def information_criteria(loglik: float, k: float, n: float) -> dict[str, float]:
 
 
 def set_shared(table: pd.DataFrame, rows: np.ndarray, *, shared: bool) -> pd.DataFrame:
-    """Give the free ``rows`` (one item, several groups) one ``free_id`` per param, or one each."""
+    r"""Make the free ``rows`` (one item, several groups) equal across groups, or free.
+
+    A ``free_id`` is an equality class: every row that carries it has the same value. The change
+    is made to whole classes, so the changed model and ``table``'s are nested whatever other
+    equalities ``table`` holds (DESIGN.md §16.26).
+
+    - ``shared=True``: for each ``param``, the classes of the tested rows become one class.
+      Equality is transitive: a row outside ``rows`` that is tied to a tested row is tied to all
+      of them afterwards. The merged rows must have the same bounds.
+    - ``shared=False``: each class of a tested row is split by group. The rows of one group stay
+      tied to each other (an equality between items inside a group is kept); no equality across
+      groups is left in the class.
+    """
     t = table.copy()
-    next_id = int(t["free_id"].max()) + 1
-    sub = t.loc[rows]
-    for _, idx in sub.groupby("param", sort=False).groups.items():
+    free_id = t["free_id"].to_numpy().copy()
+    free = t["free"].to_numpy(dtype=bool)
+    param = t["param"].to_numpy(dtype=object)
+    group = t["group"].to_numpy(dtype=object)
+    next_id = int(free_id.max()) + 1
+    rows = np.asarray(rows, dtype=int)
+    for name in dict.fromkeys(param[rows].tolist()):
+        tested_ids = list(dict.fromkeys(free_id[rows[param[rows] == name]].tolist()))
         if shared:
-            t.loc[idx, "free_id"] = int(t.loc[idx, "free_id"].min())
+            members = np.flatnonzero(free & np.isin(free_id, tested_ids))
+            bounds = t.iloc[members][["lower", "upper"]].drop_duplicates()
+            if len(bounds) > 1:
+                item = t["item"].iloc[int(rows[0])]
+                tied = t.iloc[members][["group", "item", "param"]].astype(str)
+                labels = sorted(set(tied.agg(".".join, axis=1)))
+                raise SpecificationError(
+                    f"Item {item!r}: making {name!r} equal across groups also ties {labels} "
+                    "(through the model's equality constraints), and their bounds differ: "
+                    f"{sorted(map(tuple, bounds.to_numpy().tolist()))}. Give them the same "
+                    "bounds, or leave this parameter out of params=."
+                )
+            free_id[members] = min(tested_ids)
         else:
-            for k, i in enumerate(idx):
-                if k > 0:
-                    t.loc[i, "free_id"] = next_id
-                    next_id += 1
+            for fid in tested_ids:
+                members = np.flatnonzero(free & (free_id == fid))
+                for k, label in enumerate(dict.fromkeys(group[members].tolist())):
+                    if k > 0:
+                        free_id[members[group[members] == label]] = next_id
+                        next_id += 1
+    t["free_id"] = free_id
     return t
 
 

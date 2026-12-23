@@ -108,7 +108,7 @@ uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pyt
 | 層 | 内容 | 実行するタイミング |
 |---|---|---|
 | fast | `-m "not slow"`：単体テスト、ドキュメント、M1 の mirt スモークテスト。Python ごとに 3 シャードに分割（CI で数分） | すべての PR、`develop`/`main` へのすべての push |
-| full | mirt 参照値との照合をすべて含む全テスト。Python ごとに 4 シャードに分割 | `develop` の夜間実行、リリース PR（`develop` → `main`）、手動実行（*Run workflow*） |
+| full | mirt 参照値との照合をすべて含む全テスト。Python ごとに 6 シャードに分割 | `develop` の夜間実行、リリース PR（`develop` → `main`）、手動実行（*Run workflow*） |
 
 mirt 参照値との照合は、full 層（夜間実行またはリリース PR）が通って初めて完了とする。ROADMAP の項目にチェックを付ける前に夜間実行の結果を確認する。
 
@@ -117,11 +117,14 @@ mirt 参照値との照合は、full 層（夜間実行またはリリース PR�
 - `tests/test_mirt_*.py` はモジュールごと slow にする（`pytestmark = pytest.mark.slow`）。`test_mirt_m1.py` だけは例外。
 - 1 モジュールは 1 ワーカーで走るので、数分かかるフィッティングは専用のモジュールに分ける（`tests/_mirt_multigroup.py` と `tests/test_mirt_m4_multigroup_*.py` を参照）。
 - CI は JAX の永続コンパイルキャッシュ（`JAX_COMPILATION_CACHE_DIR`）を実行間で引き継ぐ。
+  大きさはテストの後に `scripts/prune_jax_cache.py` で抑える。`JAX_COMPILATION_CACHE_MAX_SIZE` は
+  並列のワーカーがファイルロックを待ち合うので設定しない（#344）。
 - full 層のシャードは `tests/durations.json`、fast 層のシャードは `tests/durations-fast.json`（`--durations-file`）に記録したモジュールごとの秒数で均等に分ける。重いモジュールを足したり分けたりしたら更新する：
-  `uv run pytest --write-durations tests/durations.json` と `uv run pytest -m "not slow" -n 4 --write-durations tests/durations-fast.json`（または CI 実行が残す `durations-*` アーティファクトをまとめる）。ファイルにないモジュールは 1 テスト 1 秒として扱う。
+  `uv run pytest --write-durations tests/durations.json` と `uv run pytest -m "not slow" -n 4 --write-durations tests/durations-fast.json`（または CI 実行が残す `durations-*` アーティファクトをまとめる）。すべてのテストモジュールが `tests/durations.json` に載っている必要がある（`tests/test_shards.py` が検査）。新しいモジュールには、CI が測るまで見積もりを書いておく。ファイルにないモジュールは、テストの数 × 1 テストあたりの平均秒数として扱う。
+- CI は 1 つのテストを 1 時間で（pytest-timeout、`.github/workflows/ci.yml` の `TEST_TIMEOUT`）、ジョブを 2 時間（fast）または 4 時間（full）で止める。GitHub の 6 時間の上限よりずっと前に失敗させるため。full 層は `-v` で走るので、ログにテスト名が出る。
 - CI の required check `test (3.12)` と `test (3.13)` は、`checks` ジョブ（ruff・mypy）と `fast` の全シャードが通ったときに通る。
 
-手元で素早く確かめるなら `uv run pytest -m "not slow"`。CI と同じ full 層の 1 シャードだけ走らせるなら `uv run pytest --shard 2/4`（fast 層なら `uv run pytest -m "not slow" --shard 2/3 --durations-file tests/durations-fast.json`）。
+手元で素早く確かめるなら `uv run pytest -m "not slow"`。CI と同じ full 層の 1 シャードだけ走らせるなら `uv run pytest --shard 2/6`（fast 層なら `uv run pytest -m "not slow" --shard 2/3 --durations-file tests/durations-fast.json`）。
 
 mirt の参照値を作り直すとき（R 4.4+ が必要。mirt は GitHub の `philchalmers/mirt` からユーザーライブラリか
 `FLEXPYIRT_R_LIB` に入れる。[VALIDATION.ja.md](docs/dev/VALIDATION.ja.md)「R と mirt の版」）:
@@ -132,19 +135,22 @@ validation/r/run_references.sh
 ```
 
 1 本だけ作り直すなら `validation/r/run_references.sh m1 m2`。mirt を使うスクリプトを新しく足すときは
-`validation/r/setup.R` を `source` し、`run_references.sh` の段のリストに加える。
+`validation/r/setup.R` を `source` し、`run_references.sh` の段のリストに加える。mirt の版を上げるときは
+VALIDATION.ja.md の「参照値の更新手順」に従う（`validation/r/compare_versions.sh <コミット>`）。
 
 flexpyctt と flexpyequate の参照値のスクリプトは、それぞれのリポジトリの `validation/r/` にある。
 
-R `mirt` との wall time ベンチマークを再実行するとき（詳細と `--quick` モードは
-[benchmarks/README.ja.md](benchmarks/README.ja.md) を参照）:
+ベンチマーク（R `mirt` やほかのライブラリとの wall time の比較、CPU と GPU）は
+[flexpyirt-tutorials](https://github.com/takuizum/flexpyirt-tutorials) のノートブックにあり、これまでに記録した結果もそこにある（DESIGN.md §16.25）。
+未リリースの変更を測るときは、そちらでノートブックを自分のブランチに対して走らせる:
 
 ```bash
-uv run python benchmarks/data.py
-uv run python benchmarks/run_flexpyirt.py
-Rscript benchmarks/run_mirt.R
-uv run python benchmarks/report.py
+uv run --with "flexpyirt[plot] @ git+https://github.com/takuizum/flexpyirt@<branch>" pytest -m slow -k perf_cpu
 ```
+
+`studies/` には DESIGN.md の決定の根拠になったスクリプト（疎格子、混合 M ステップ、適応 QMC、Gibbs
+サンプラーの混合）を置く。非公開モジュールを使い、パッケージには含めない。実行方法は各スクリプトの
+docstring にある。
 
 ## 命名
 
@@ -171,7 +177,8 @@ uv run python benchmarks/report.py
 
 ## ドキュメント
 
-すべての文書は英語版（`*.md`）と日本語版（`*.ja.md`）があり、内容は同じ。片方を変えたら両方を直す。
+すべての文書は英語版（`*.md`）と日本語版（`*.ja.md`）があり、内容は同じ。片方を変えたら両方を直す
+（PO ファイルがある `docs/` のページは、下の「PO ファイルから翻訳するページ」）。
 `.github/` の PR・issue テンプレートは、GitHub が既定のテンプレートを 1 つしか使わないため、英日を併記した
 1 つのファイルにしている。
 
@@ -195,13 +202,43 @@ uv run --group docs mkdocs build --strict  # CI と同じ検査（リンク切�
   [API スケッチ](docs/dev/API.ja.md)、[検証計画](docs/dev/VALIDATION.ja.md)、
   [ロードマップ](docs/dev/ROADMAP.ja.md)）。これらはサイトから除外されるので、サイトのページから相対リンクで
   指さない（必要なら GitHub の URL）。マイルストーン、設計書の節番号、照合ケース ID は利用者向けページに書かない。
-- `examples/` のケーススタディのノートブック（`docs/case-studies.ja.md` からリンク）は `X.ipynb` と `X.ja.ipynb` の
-  組で、コードは同じ。最初のセルは `main` の Colab を指し、インストールのセルは PyPI から flexpyirt を入れるので、
-  リリース済みの機能だけを使う。出力ごとコミットするので、変えたら両言語とも実行し直す:
+- チュートリアルとケーススタディのノートブックと、その説明は、別のリポジトリ
+  [flexpyirt-tutorials](https://github.com/takuizum/flexpyirt-tutorials) に置き、検査もそちらで行う。ここからは README と
+  サイトのナビゲーションがリンクするだけにする。ノートブックは
+  PyPI から flexpyirt を入れるので、リリース済みの機能だけを使う。新しい機能のノートブックは、その機能が入ったリリースの
+  あとにそちらへマージする。ここでの変更がノートブックの表示を変えるとき（引数、既定値、列名）は、そのリリースに合わせて
+  ノートブックを直す。そちらのリポジトリの週次の実行が、`develop` に対してノートブックを確かめる。
 
-  ```bash
-  uv run --with nbconvert --with ipykernel jupyter nbconvert --to notebook --execute --inplace examples/*.ipynb
-  ```
+### PO ファイルから翻訳するページ
 
-  `tests/test_examples.py` が組と保存された出力を確かめ（fast）、コードを実行する（slow。`bfi` はデータを
-  ダウンロードする）。
+`docs/` のページのうち `locale/ja/X.po` があるものには `X.ja.md` がない。日本語ページは、英語ページと PO ファイルから
+作る（[DESIGN.ja.md](docs/dev/DESIGN.ja.md) §45）。英語ページだけを直し、そのあと PO ファイルを更新する。
+
+```bash
+uv run --group docs python scripts/docs_i18n.py translate citation  # 足りない訳の下訳を作る（GEMINI_API_KEY が要る）
+uv run --group docs python scripts/docs_i18n.py check               # 未訳・fuzzy・不要なエントリの数
+uv run --group docs python scripts/docs_i18n.py build citation      # 日本語ページを表示
+```
+
+`translate` は訳のない段落だけを送り、下訳に `#, fuzzy` を付ける。下訳を読んで直し、`#, fuzzy` の行を消す。
+`mkdocs serve` で結果を見られる（PO ファイルを保存すると作り直す）。
+
+訳し方を変えるには:
+
+- **1 つの段落・見出し・表のセル。** `locale/ja/X.po` の `msgstr` を直す（手でも PO エディタでもよい）。上に
+  `#, fuzzy` の行があれば消す。`msgstr` は改行も含めてそのままページに出る。`msgid` にあるインラインコード、
+  数式、リンク先は残す（テストが比べる）。サイト内の別ページへのリンクは `.md` で書く（`theory.md`）。ビルドが
+  `theory.ja.md` に書き換える。訳のあるエントリを `translate` が上書きすることはない。
+- **訳語を全体で。** `locale/glossary.ja.toml` の `[terms]` に足す（英語のまま残す語は `[keep]`）。訳語集が
+  効くのはこれから作る下訳だけなので、PO ファイルにある訳も直す。
+- **下訳全体の文体**（常体で書く、訳さないもの）。`scripts/docs_i18n.py` の `system_prompt()` を直す。これも
+  これから作る下訳にだけ効く。
+
+知っておくこと:
+
+- 訳は、英語の文面そのものに付いている。英語の段落を少しでも変えると（誤字の修正でも）新しいエントリになり、
+  下訳を作り直すことになる。行の折り返しを変えるだけなら変わらない。前の訳は翻訳器に渡すので、新しい下訳は
+  それに近くなるが、もう一度読む。
+- 前の訳は、ページの全エントリに訳が付くまで PO ファイルに obsolete エントリ（`#~`）として残り、そのあと
+  `translate` が消す。下訳を作り直さずに手で直すなら、`#~` のエントリの訳を新しい `msgstr` に写す。
+- 同じ英語の文面には、ページ内で訳が 1 つだけ。訳し分けるには、英語の書き方を変える。

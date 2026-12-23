@@ -31,9 +31,24 @@ for the models and algorithms behind them, see [Theory](theory.md).
 
 ## 1. Setup
 
-flexpyirt computes in 64-bit floating point. The JAX setting belongs to you, so the library does
-not change it at import. Enable it before fitting (calling `fit()` without it raises
-`PrecisionError`).
+flexpyirt computes in the floating-point precision JAX runs in: 64-bit (`float64`) when
+`jax_enable_x64` is on, 32-bit (`float32`) otherwise, which is JAX's default. The JAX setting
+belongs to you, so the library never changes it. The examples here enable it, as the line below
+does, before any JAX array is created:
+
+- **`float64`** is what the comparisons with R mirt are made in. Use it to reproduce mirt to many
+  digits, and for likelihood-ratio tests between models whose log-likelihoods differ by less than
+  about 0.1.
+- **`float32`** agrees with `float64` to about the EM tolerance `tol` on typical models (estimates
+  within about $10^{-3}$, standard errors within 1%), and runs much faster on most GPUs and on TPUs.
+  The first fit in 32-bit mode emits a `PrecisionWarning` that says so. `res.dtype` records which
+  precision a fit used.
+  flexpyirt computes its matrix products in full `float32` precision. Some GPUs (NVIDIA Ampere and
+  later) and TPUs would otherwise use TF32 or bfloat16 by default, which is too coarse for EM.
+  Your own `jax_default_matmul_precision` setting is not changed.
+
+On a GPU or TPU in `float64`, the first fit emits a `PrecisionWarning` that recommends `float32`.
+Each warning is shown once per Python process.
 
 ```python
 import jax
@@ -85,11 +100,20 @@ df = pd.DataFrame(simulate_2pl(a_true, d_true, rng.normal(0, 1, 1500), rng), col
 
 ## 2. Data format
 
-- **One row per respondent, one column per item.** Column names are the item names.
+- **One row per respondent, one column per item.** Column names are the item names and must be
+  strings: integer column labels (e.g. from `pd.DataFrame(array)`) are an error, so convert them
+  first with `df.rename(columns=str)`. The same holds for item names given to `Model`.
 - A pandas DataFrame, a polars DataFrame or a 2-D numpy array. For an array, pass the column names
   with `item_names=` (without it, columns are taken in the model's item order).
 - Values are category numbers `0, 1, ..., K-1`; dichotomous items are 0/1. **Missing is NaN**
-  (missing at random; it is left out of the likelihood).
+  (missing at random; it is left out of the likelihood). `None`, `pd.NA`, polars nulls and masked
+  array entries are missing too.
+- Cells of mixed types are fine if they read as numbers: `1`, `"1"` and `True` are all category 1.
+  Any other cell, including the strings `"NA"`, `"nan"` and `""`, is an error that names the item,
+  the row and the type.
+- **Labels** (groups, clusters, covariate names, testlet names, item lists) are matched as strings,
+  so an integer label works. Two different labels with the same string (`1` and `"1"`) and missing
+  labels are errors. Weights and covariate values are read like responses, but must not be missing.
 - Columns that are not in the model, or model items missing from the data, are errors. Drop extra
   columns first.
 - Every category of an item with estimated parameters must appear at least once in the data
@@ -205,12 +229,14 @@ res = fit(
   default.
 - **`anderson=True`**: enables Anderson acceleration of EM (Anderson, 1965; Henderson & Varadhan,
   2019), an alternative to `squarem=True` (set at most one). It combines the last five EM steps
-  into the next iterate, on the $\operatorname{logit}$ / $\log$ scales of the bounded parameters,
-  and costs one EM evaluation per iteration. A proposed iterate that leaves the bounds or lowers
-  the log-likelihood (log posterior with priors) is discarded and EM restarts from the last plain
-  EM step, so `history["loglik"]` never decreases (`n_safeguards` counts the restarts). It stops
-  when the change of the iterate and of the EM step from it are both below `tol` on two
-  accelerated iterations. On slowly converging models (many groups, 3PL, tight `tol`) it needs
+  into the next iterate, on the $\log$ scale for a parameter with one bound (such as a latent
+  variance) and on the natural scale for the others (parameters with two bounds, such as the
+  asymptotes, included), and costs one EM evaluation per iteration. A proposed iterate that
+  leaves the bounds or lowers the log-likelihood (log posterior with priors) is discarded and EM
+  restarts from the last plain EM step, so `history["loglik"]` never decreases (`n_safeguards`
+  counts the restarts). It stops when the change of the iterate and of the EM step from it are
+  both below `tol` on two accelerated iterations, or on 20 accepted iterations in a row when
+  proposals keep being discarded. On slowly converging models (many groups, 3PL, tight `tol`) it needs
   fewer EM evaluations than SQUAREM. Like every `tol`-based rule, it bounds the change per
   iteration, not the distance to the maximum; lower `tol` if you need the estimates closer.
 - **`m_step_scale="unconstrained"`** (default `"natural"`): runs the M-step's Newton steps on
@@ -242,11 +268,27 @@ res = fit(
   slow double precision (most GPUs). On a CPU it saves little and compiles a
   second program, so leave it off there. If the `float32` stage returns non-finite values, it is
   discarded with a `FlexpyirtWarning`. With a likelihood that has several maxima (`NormalMixture`,
-  3PL) the warm start may end at a different maximum.
+  3PL) the warm start may end at a different maximum. It needs `jax_enable_x64`: in 32-bit mode
+  the whole fit already runs in `float32`.
+- **`e_step_dtype="float16"` or `"bfloat16"`** (experimental, default `None`): computes the
+  largest products of the E-step, over response patterns, items and quadrature points, in 16-bit
+  floating point and adds them up in the precision of the fit. Everything else, including the
+  reported log-likelihood and the standard errors, stays in that precision. 16-bit numbers keep
+  about 3 significant digits, so the estimates differ from a full-precision fit by about
+  $10^{-3}$ (`float16`) or $10^{-2}$ (`bfloat16`), whatever `tol` is, and EM may need more
+  iterations. It is meant for accelerators with fast 16-bit arithmetic and is slower on a CPU.
+  It emits an `ExperimentalWarning`, and is not available with `warmup_dtype`, `n_starts > 1`,
+  item designs, bifactor or two-tier models, or `Quadrature.adaptive_qmc()`.
+- **`method=MHRM(...)`**: Metropolis–Hastings Robbins–Monro estimation (Cai, 2010) in place of EM,
+  for confirmatory and exploratory multidimensional models (not unidimensional, bifactor or
+  two-tier models). It needs `key=`, takes `se="louis"` (the default `"oakes"` is read as
+  `"louis"`) or `None`, and `quadrature` then only serves the result's `loglik`, scores and other
+  methods. See the [API reference](reference.md) for the settings.
 - **`quadrature`**: the latent-variable grid. The default is 61 equally spaced points on
   $[-6, 6]$ (mirt's default). See [section 13](#13-choosing-the-quadrature-grid) for when to
   widen it.
-- **`se`**: `"oakes"` (default), `"hessian"`, `"sandwich"`, `"crossprod"`, or `None` (skip); see
+- **`se`**: `"oakes"` (default), `"hessian"`, `"sandwich"`, `"crossprod"` (`"louis"` is for
+  `MHRM` only), or `None` (skip); see
   [section 6](#6-standard-errors).
 - **`n_starts`**, **`start_scale`**, **`key`**: estimate from several starting values at once and
   keep the best solution; see [Several starting values](#several-starting-values).
@@ -273,13 +315,14 @@ flexpyirt never does it on import.
 
 ### Progress output
 
-Pass `progress=True` to see what a long fit is doing. The current EM iteration, log-likelihood
-(and log posterior with priors) and largest parameter change are written to standard error on one
-line that is rewritten in place (at most ten times a second), followed by a summary line and a
-line while the standard errors are computed. The estimates are the same as without it.
+Long computations show what they are doing on standard error by default (`progress=True`). During
+a fit, the current EM iteration, log-likelihood (and log posterior with priors) and largest
+parameter change are written on one line that is rewritten in place (at most ten times a second),
+followed by a summary line and a line while the standard errors are computed. The estimates are
+the same with `progress=False`, which prints nothing.
 
 ```python
-res_progress = fit(spec, df, se=None, progress=True)
+res_progress = fit(spec, df, se=None)
 ```
 
 ```text
@@ -287,8 +330,66 @@ EM: converged after 21 iterations, log-lik -5321.0412 (2.4 s)
 ```
 
 `FitResult.dif()`, `dif_screen()`, `model_parallel_analysis()` and `dimensionality()` take
-`progress=True` too; they show which refit, round or replication is running (their inner fits
-stay silent).
+`progress` too; they show which refit, round or replication is running (their inner fits
+stay silent). So do `FitResult.m2()` (the stage: Jacobian, covariance of the margins, null model),
+`FitResult.item_fit()` (the statistic and the item), `FitResult.person_fit()` (scoring or statistics), `FitResult.bootstrap()` (the stage and replicate),
+`FitResult.jsi()` (the item left out), `screen_common_items()` (the removal step),
+`FitResult.score()` (the stage: coding the responses, then the method on the distinct response
+patterns) and the experimental Gibbs samplers (the warm-up sweep and the draw, for all chains).
+
+The line is rewritten in place only in a terminal or a Jupyter notebook. When standard error is a
+file or a CI log, only the summary lines are written, one per task. To turn all progress output
+off, pass `progress=False`, or set the environment variable `FLEXPYIRT_PROGRESS=0` (also `false`,
+`no` or `off`), which wins over `progress=True`:
+
+```bash
+FLEXPYIRT_PROGRESS=0 python analysis.py
+```
+
+### Verbose output
+
+`progress=True` shows that a fit is moving; `verbose=` says what is going on inside it, as log
+records of the standard `logging` logger `"flexpyirt"`. `verbose=1` (or `True`) gives one line
+per stage: the data and model sizes, each EM run's convergence, iterations, log-likelihood, last
+parameter change and time (with SQUAREM, the EM maps and safeguards), the starts and warmup, and
+the standard errors. `verbose=2` adds one line per EM iteration with the increase of the
+log-likelihood. With `method=MHRM()` or `method=SOMALA()` the lines are the stages and each cycle
+or epoch (gain or step size, acceptance, largest change).
+
+```python
+res_verbose = fit(spec, df, se=None, verbose=2)
+```
+
+Abridged output (the numbers depend on the data):
+
+```text
+flexpyirt: fit: 1000 respondents, 10 items, 1 factor(s), 1 group(s), 20 free parameters, ...
+flexpyirt: EM iter 1: log-lik -5482.163402, max change 4.112e-01 (tol 1e-04)
+flexpyirt: EM iter 2: log-lik -5341.508930 (+1.407e+02), max change 1.093e-01 (tol 1e-04)
+...
+flexpyirt: EM: converged after 21 iterations (max 2000), log-lik -5321.041215, ...
+```
+
+When no logging handler is configured, the lines go to standard error as above. Once you configure
+logging yourself, they follow your handlers (a file, a notebook handler, a timestamped format):
+
+```python
+import logging
+
+handler = logging.StreamHandler()  # or logging.FileHandler("fit.log")
+handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+logging.getLogger("flexpyirt").addHandler(handler)
+res_logged = fit(spec, df, se=None, verbose=1)  # timestamped lines through your handler
+logging.getLogger("flexpyirt").removeHandler(handler)
+```
+
+`verbose` decides which lines are made, whatever the logger's level; a handler's own level still
+filters them. `progress` and `verbose` can be used together: the log lines are printed above the
+status line without breaking it. `verbose=0` and `verbose=1` run the same compiled EM and cost
+nothing measurable; `verbose=2` adds a host callback per iteration, as the progress line does in a terminal.
+`FitResult.bootstrap()` (the stages, then each replicate) and `rotate()` / `FitResult.rotate()`
+(the criterion and local minima, then each start) take `verbose` too. The wording of the lines
+may change between versions; for numbers to analyse, use `FitResult.history`.
 
 ### Sampling weights
 
@@ -322,7 +423,8 @@ print(res_w.loglik, res_w.bic)
   small-sample factor $G/(G-1)$ for $G$ clusters, so the standard errors account for the
   correlation of respondents in the same school. It needs `se="sandwich"` and at least two
   clusters, works with or without `weights`, and clusters may span the groups of a
-  multiple-group model. Strata and finite-population corrections are not supported.
+  multiple-group model. Cluster labels must have one type: `1` mixed with `"1"` or `1.0` is an
+  error. Strata and finite-population corrections are not supported.
 
 ```python
 schools = np.repeat(np.arange(40), len(df) // 40 + 1)[: len(df)]  # one label per row
@@ -377,8 +479,8 @@ Save a `FitResult` to plain, versioned JSON with `to_json()` and reload it later
 `FitResult.from_json()` without refitting. No `pickle` or `eval` is used: finite float64 values are
 stored as `repr`-exact JSON numbers and non-finite values (`NaN`, `±inf`) are encoded explicitly so
 the output is valid strict JSON and round-trips bit-for-bit. A loaded result reproduces every
-attribute, `summary()`, `_repr_html_()`, and `score()` identically. Enable JAX 64-bit floating
-point before calling `from_json()` (`PrecisionError` otherwise).
+attribute, `summary()`, `_repr_html_()`, and `score()` identically. A loaded result computes in the
+precision JAX runs in when you use it; `res.dtype` still says which precision the fit used.
 
 ```python
 import tempfile
@@ -535,9 +637,12 @@ redrawn with any other library:
 - `item_probabilities(res, theta)`: the category probabilities $P_{jk}(\theta)$ (mirt's
   `probtrace()`), one row per item, category and `theta`.
 - `empirical_item_curve(res, data)`: respondents sorted by EAP $\theta$ and cut into `n_bins`
-  bins of equal size (as mirt's `itemfit()`); per bin and category the mean `theta`, the number
-  of respondents `n`, the `observed` proportion and the model's `expected` probability at that
-  mean.
+  bins of equal size (5 by default); per bin and category the mean `theta`, the number of
+  respondents `n`, the `observed` proportion and the model's `expected` probability at that mean.
+  Each item is binned by the EAP score from the other items: with the item's own answer in the
+  score, those who got it right move up the bins and the points look steeper than the curve even
+  when the model fits. `leave_item_out=False` bins by the EAP score from all items, as mirt's
+  `itemfit()` does.
 - `wright_map_table(res, data)`: `persons` (EAP scores) and `items` (for each item and category
   $k\ge1$ the `location` where $P(Y\ge k\mid\theta)=1/2$, the Thurstonian threshold; $b$ for
   2PL items).
@@ -547,7 +652,7 @@ from flexpyirt import empirical_item_curve, item_probabilities, wright_map_table
 
 trace = item_probabilities(res, np.linspace(-3.0, 3.0, 7), items="q01")
 print(trace.head(3).round(3))  # item, category, theta, probability
-observed = empirical_item_curve(res, df, items=["q01"], n_bins=10)
+observed = empirical_item_curve(res, df, items=["q01"])
 print(observed.head(4).round(3))  # item, bin, theta, n, category, observed, expected
 wright = wright_map_table(res, df)
 print(wright.items.head(3).round(3))  # item, category, location
@@ -594,9 +699,9 @@ null model (polytomous models report `NaN` for `tli` and `cfi`, because the inde
 model is defined for dichotomous items only).
 It needs a `Normal` latent distribution (or a `DavidianCurve` in a single-group model) and works for unidimensional models and confirmatory
 models with two or three factors (`with_factors()`), with one group or several. With free factor
-correlations (or a free latent mean or variance) the value is slightly smaller than mirt's `M2()`,
-which leaves these parameters out of the derivative matrix while counting them in the degrees of
-freedom. Bifactor and two-tier models are not supported yet by `m2()` or `item_fit()`.
+correlations (or a free latent mean or variance) the value is slightly smaller than that of `M2()` in
+mirt 1.48.5 and earlier, which left these parameters out of the derivative matrix while counting them
+in the degrees of freedom. Bifactor and two-tier models are not supported yet by `m2()` or `item_fit()`.
 
 ```python
 m2_table = res.m2(df)  # m2, df, p, rmsea, rmsea_5, rmsea_95, srmsr, tli, cfi
@@ -615,8 +720,8 @@ print(m2_table.round(3))
   completely at random (MCAR, for example randomly assigned booklets or skipped items unrelated to
   ability); when missingness depends on the observed responses it is not. Every pair of items must
   have been answered together by at least one respondent; designs where some items are never given
-  together raise `SpecificationError`. mirt's `M2()` uses an approximate weighting here, so its value
-  can differ noticeably from flexpyirt's.
+  together raise `SpecificationError`. Up to mirt 1.48.5, `M2()` used an approximate weighting
+  here, so its value can differ noticeably from flexpyirt's.
 - **MAP fits** (`prior()`): the statistic is evaluated at the MAP estimates, and every free
   parameter counts against the degrees of freedom, as in mirt. The reference distribution still
   holds because priors do not change the large-sample behaviour of the estimates; a strong prior
@@ -849,6 +954,11 @@ Each parameter costs a few dozen refits, so choose `params` for large models. If
 the parameter fixed reaches a clearly higher likelihood than the fit (another local maximum),
 that end is NaN with a warning. Validated against mirt's `wald()` and `PLCI.mirt()`.
 
+For a fit with priors the log posterior is profiled, including the prior of the profiled
+parameter itself. The refits run to a tighter tolerance than the fit (`1e-9`) with at least 2000
+iterations, whatever `max_iter` the fit used. A refit that still does not converge is not used:
+that end is NaN with a `ConvergenceWarning` that names the parameter and the end.
+
 With sampling weights, pass the fit's `weights=` (and `cluster=`). The weighted pseudo-likelihood
 is profiled, and each cut-off is scaled by the parameter's design effect (the `se="sandwich"`
 variance over the inverse weighted information, column `design_effect`; Rao & Scott, 1984), so
@@ -866,7 +976,6 @@ likelihood. Validated against an R recomputation (mirt refits with `survey.weigh
 | `"ML"` | Maximum likelihood & observed-information SE | $-\infty$ / $+\infty$, SE NaN | NaN, SE NaN | Prior-free score when reporting individual performance without shrinkage |
 | `"WLE"` | Weighted likelihood $\partial\log L/\partial\theta + I'(\theta)/(2I(\theta))=0$ & observed curvature SE (Warm, 1989; Firth, 1993) | Finite | NaN, SE NaN | Prior-free score with reduced finite-test bias and finite extreme scores |
 | `"PV"` | `n_draws` independent draws per respondent from the posterior (Mislevy, 1991), columns `pv1..pvM` | Finite | Drawn from the prior | Downstream population / regression analyses that must propagate measurement error |
-
 | `"EAPsum"` | Posterior mean & SD given the summed score instead of the response pattern (Thissen et al., 1995) | Finite | NaN, SE NaN | Scores that depend on the summed score only (score conversion tables) |
 
 - Bayesian methods (`"EAP"`, `"MAP"`, `"PV"`, `"EAPsum"`) use the respondent's group's estimated latent
@@ -878,6 +987,11 @@ likelihood. Validated against an R recomputation (mirt refits with `survey.weigh
   $a\,\mathrm{ak}_c$, which need not be category 0 / $K-1$ (e.g. with $\mathrm{ak}_1<0$ the all-0
   pattern has a finite ML estimate; mirt returns $-\infty$ there, see
   [Accuracy and validation](accuracy.md)).
+- **Several local maxima.** `"MAP"`, `"ML"` and `"WLE"` maximize from each respondent's EAP
+  estimate, as mirt's `fscores()` does. With 3PL / 4PL items, testlets or custom items (and for
+  `"WLE"` with any items) the objective can have more than one local maximum, and the score is the
+  one EAP leads to. `score(..., multimodal=True)` also searches from a grid (or, for several
+  factors, from the quadrature nodes) and returns the highest maximum found; it is slower.
 - **`method="PV"` requires an explicit JAX PRNG `key`** (e.g. `jax.random.key(0)`): flexpyirt
   never uses global random state, so results are fully deterministic given `key` while giving
   independent draws to respondents even when they share the same response pattern.
@@ -1316,7 +1430,8 @@ print(mg.items[mg.items["item"] == "q01"])  # anchors have the same values in bo
 ```
 
 - `group=` gives each row's group label. Labels must match the groups declared in
-  `with_groups()`.
+  `with_groups()`. Integer labels match as strings (`1` is the group `"1"`); mixing `1` and `"1"`,
+  or a missing label, is an error.
 - By default, parameters of items that are not made equal are **estimated separately per group**
   (mirt `multipleGroup`'s default).
 - `equal_across_groups(items=..., params=["a"])` makes only some parameters equal. `items=`
@@ -1349,8 +1464,8 @@ print(len(many_spec.resolved_groups()))
 
 With two or more groups the E-step runs over blocks of each group's response patterns, so its cost
 grows with the number of respondents rather than with respondents × groups, and the compile time
-does not grow with the number of groups (benchmarks for 10, 50 and 200 groups in
-`benchmarks/`). `mg.latent` has one row per group. Items whose parameters differ across many
+does not grow with the number of groups (times for 10, 50 and 200 groups are on the
+[performance page](performance.md)). `mg.latent` has one row per group. Items whose parameters differ across many
 groups (no `equal_across_groups()`) and `se="crossprod"` / `"sandwich"` still scale with the number
 of groups.
 
@@ -1365,6 +1480,12 @@ the item free minus the constrained one (negative values favour DIF), as in mirt
 `adj_p` is Holm-adjusted over the tested items by default (`p_adjust="BH"` or `"none"`).
 The refits of all tested items are estimated together in one compiled computation, so testing many
 items does not compile the model once per item.
+
+If the model has other equality constraints on the tested parameters (for example
+`equal_across_items()`), the two models stay nested: `"add"` also makes equal every parameter that
+is tied to the tested ones (equality is transitive, and `df` counts it), and `"drop"` keeps the
+equalities inside each group while removing the ones across groups. Parameters that `"add"` makes
+equal must have the same bounds.
 
 ```python
 # Likelihood-ratio DIF tests: constrain each non-anchor item's parameters to be equal across
@@ -1448,7 +1569,7 @@ joint = mg.lagrange(mg_df, [["focal.q01.a", "focal.q01.d"]], group=group)  # df 
 The statistic is $\mathbf s^\top\mathbf I^{-1}\mathbf s$ with the score and the observed
 information of the released model at the restricted estimates; it is asymptotically equivalent
 to the likelihood-ratio test. Validated against a recomputation from mirt (mirt's own
-`lagrange()` gives different, incorrect values; see [Accuracy and validation](accuracy.md)).
+`lagrange()` gives a different, incorrect value when an equality is split; see [Accuracy and validation](accuracy.md)).
 With sampling weights, pass the fit's `weights=` (and `cluster=`): the statistic then uses the
 design-based variance of the weighted score (the generalized score test of Boos, 1992, and Rao,
 Scott & Skinner, 1998), validated against an R recomputation.
@@ -1500,6 +1621,8 @@ print(lr.table.loc[lr.table["flagged"], ["item", "chi2", "delta_r2", "jodoin_gie
 Fix some items at the values of an already scaled item bank and estimate the new items and the
 latent distribution. The fixed items set the scale, so the latent mean and variance are estimated
 (equivalent to Kim's (2006) MWU-MEM).
+The latter is not automatic for `Normal`: without `Normal.free()` the population stays at
+$N(0, 1)$, and `fit()` emits `FixedLatentWarning`.
 
 ```python
 theta_new = rng.normal(0.4, 1.15, 2000)
@@ -1719,7 +1842,7 @@ print(round(res_gh.loglik - res.loglik, 6))  # differs from the 61-point equispa
 
 ## 14. Confirmatory multidimensional models
 
-Fit confirmatory 2- or 3-dimensional models with `.with_factors({...})`. Each entry maps a factor
+Fit confirmatory models with two to nine factors with `.with_factors({...})`. Each entry maps a factor
 name to the items loading on it; an item may load on several factors (cross-loading), and slopes on
 unloaded factors are fixed at `0`. Item parameters become `a1`…`aD` and `d` (`d1`… for GRM / GPCM /
 PCM), matching mirt's slope–intercept form $z = \mathbf a^\top\boldsymbol\theta + d$.
@@ -1728,7 +1851,11 @@ The latent distribution is multivariate normal with means fixed at `0`, variance
 variances free when all items are `Rasch` or `PCM`), and correlations free by default (matching
 mirt's `COV = F1*F2`; pass `correlated=False` for orthogonal factors). Product quadrature defaults
 to mirt's `select_quadpts` (31 points per dimension for 2 factors, 15 per dimension for 3 factors
-on $[-6, 6]$).
+on $[-6, 6]$). Four or more factors have no product grid: pass `quadrature=Quadrature.qmc()` (four
+or five factors; six with at least 16,384 points, `Quadrature.qmc(16_384)`) or
+`Quadrature.adaptive_qmc()` (up to nine). The examples below use two factors;
+scoring, standard errors and the other methods of this section are described for two and three
+factors.
 
 ```python
 a_mirt = np.array(
@@ -1771,7 +1898,9 @@ print(res_mirt.score(mirt_df.iloc[:3], method="EAP").round(3))  # theta_F1, thet
   slopes derived from factor-specific item–rest correlations.
 - **Scoring**: `"EAP"`, `"MAP"` (with the estimated multivariate normal as the prior), `"ML"`
   and `"WLE"` return `theta_<factor>` and `se_<factor>` per declared factor; ML gives $\pm\infty$
-  on a dimension whose estimate diverges. `"PV"` returns `pv<m>_<factor>` columns.
+  on a dimension whose estimate diverges, including, with 3PL / 4PL items, a pattern whose
+  likelihood is higher on a guessing plateau towards the bound than at every finite maximum.
+  `"PV"` returns `pv<m>_<factor>` columns.
 - **Multiple groups**: combine `with_factors()` with `with_groups()` (in either order) and anchor
   items. Each group's `Normal` applies to every factor (`Normal.free()` frees all of that group's
   factor means and variances), and correlations follow `with_factors(correlated=...)` in every
@@ -1982,7 +2111,8 @@ When two forms are calibrated separately on different samples and share common i
 characteristic-curve methods (Stocking & Lord, 1983, default; or Haebara, 1980, via
 `method="haebara"`, plus symmetric versions via `symmetric=True`, Kim & Lee, 2006). Derivatives
 for Newton optimization and Ogasawara (2001) delta-method standard errors come from JAX automatic
-differentiation.
+differentiation. `method="precision_weighted"` (van der Linden & Barrett, 2016; Barrett & van
+der Linden, 2019) estimates $(A, B)$ without comparing curves: see the bullet below.
 
 ```python
 from flexpyirt import link
@@ -2000,6 +2130,11 @@ print(
     f"SL: A={linked_sl.A:.3f} (SE={linked_sl.A_se:.3f}), B={linked_sl.B:.3f} (SE={linked_sl.B_se:.3f})"
 )
 print(f"HB sym: A={linked_hb.A:.3f}, B={linked_hb.B:.3f}")
+linked_pw = link(src_res, res, method="precision_weighted")
+print(
+    f"PW: A={linked_pw.A:.3f} (SE={linked_pw.A_se:.3f}), B={linked_pw.B:.3f} (SE={linked_pw.B_se:.3f})"
+)
+print(linked_pw.item_constants.round(3))
 print(linked_sl.items.head(4))
 print(linked_sl.transform_theta(src_res.score(src_df.iloc[:3])).round(3))
 ```
@@ -2016,6 +2151,27 @@ print(linked_sl.transform_theta(src_res.score(src_df.iloc[:3])).round(3))
 - Standard errors assume independent calibrations. Passing the same multiple-group fit as
   `source` and `target` (with `source_group=` / `target_group=`) uses its joint covariance; no SEs
   are reported when the optimizer did not converge.
+- `method="precision_weighted"` gets constants from each common item on its own:
+  $u_j=a_j^{\text{src}}/a_j^{\text{tgt}}$ and $v_j=b_j^{\text{tgt}}-u_jb_j^{\text{src}}$. It
+  averages them with weights equal to their precisions $1/\mathrm{SE}^2$, taken from the fits'
+  covariance matrices.
+  - Precise items count more, and an imprecise item cannot pull the constants far.
+  - The items' precisions add up, so adding a common item never makes the standard errors larger.
+  - Graded (GRM) and generalized partial credit (GPCM, PCM) items give one $u_j$ from the slope
+    and one $v_{jk}$ per category boundary (GRM) or step (GPCM). Within an item the $v_{jk}$ are
+    correlated, so they are combined by generalized least squares: the item counts with the
+    precision of its own best estimate of $B$, however many categories it has. Weights within an
+    item can therefore be negative, although the item's total weight is positive.
+  - `linked.item_constants` lists each item's $u_j$ and $v_{jk}$ (one row per boundary or step,
+    `location` $k$) with their standard errors and shares of the weights, which shows what each
+    anchor contributes. The `u` columns repeat on the rows of one item.
+  - It needs dichotomous (2PL, 3PL, 4PL, Rasch), graded or generalized partial credit common
+    items in a unidimensional model, and fits with standard errors. Nominal items are not
+    supported.
+  - `symmetric=`, `nodes=` and `weights=` do not apply.
+  - The reported standard errors use the full covariance of the common-item estimates. They can be
+    larger than the paper's formula $(\sum_j 1/\mathrm{SE}(u_j)^2)^{-1/2}$, which treats the items
+    as independent.
 - Pass `items={source_name: target_name}` if common items have different names in the two forms,
   `nodes=` / `weights=` to override the default quadrature grid (the fitted latent distribution),
   and `source_group=` / `target_group=` when linking a group from a multiple-group fit.
@@ -2023,6 +2179,39 @@ print(linked_sl.transform_theta(src_res.score(src_df.iloc[:3])).round(3))
   `Model.fix_from()`; Rasch/PCM items get slope $1/A$); `linked.transform_theta()` transforms
   scalars, arrays, Series, or scoring DataFrames (`theta`, `se`, and plausible values `pv1..`),
   treating $(A, B)$ as known (the transformed `se` excludes linking error).
+
+### Robust Haebara linking
+
+A few common items whose parameters drifted pull a squared criterion towards them. With
+`method="haebara"`, `loss=` replaces each squared category-curve difference $d^2$ by a loss that
+grows more slowly for large differences, so that those items move the link less:
+
+- `loss="power"`: $(d^2+\varepsilon)^{p/2}$ with `power=` $p\in(0,2]$ (default 1) and
+  `smoothing=` $\varepsilon$ (default $10^{-3}$), a smooth form of $\lvert d\rvert^p$ (He, Cui &
+  Osterlind, 2015; Robitzsch, 2020; sirt's `linking.haebara(dist="Lp")`).
+- `loss="pseudo_huber"`: $2\delta^2(\sqrt{1+(d/\delta)^2}-1)$ with `huber_scale=` $\delta$
+  (default 0.03), quadratic for differences well below $\delta$ and linear above it (the loss of
+  Jewsbury et al., 2026). It gives the same link as `loss="power"` with $p=1$ and
+  $\varepsilon=\delta^2$.
+
+```python
+robust = link(src_res, res, method="haebara", loss="power")
+print(robust)
+print(f"A={robust.A:.3f} (SE={robust.A_se:.3f}), B={robust.B:.3f} (SE={robust.B_se:.3f})")
+```
+
+- The robust criterion is minimized from the squared solution, with the smoothing relaxed and
+  then tightened in stages. For $p<1$ it is not convex, and the result is the minimum reached in
+  this way.
+- Standard errors, `inverse()`, `link_chain()` and the standard errors of `irt_equate()` work as
+  for the squared criterion; they are those of the smoothed estimator. With very small smoothing
+  ($\varepsilon<10^{-4}$, $\delta<0.01$) the estimator is close to one that is not differentiable
+  and the delta method overstated the spread of the constants by more than 5% in a simulation;
+  a bootstrap of both calibrations is then safer.
+- Stocking–Lord sums the items into one curve before the loss, so a robust loss would not
+  downweight items; `loss=` needs `method="haebara"`. Unidimensional models only.
+- A robust loss and screening the common items (below) answer the same problem in two ways:
+  screening removes items by a threshold, a robust loss downweights them continuously.
 
 ### Screening the common items
 
@@ -2150,6 +2339,11 @@ estimation from all common items (multiple equating coefficients; Haberman, 2009
 instead of one pair at a time. Any connected plan of common items works, including a cycle in which
 the last form shares items with the first. The methods are `"haebara"` (default),
 `"stocking_lord"`, `"mean_mean"` and `"mean_geometric_mean"`; common items must be dichotomous.
+These four give every common item the same weight. `"likelihood"` and `"independent_likelihood"`
+(Battauz, 2017) weight each item's estimates by their precision instead, using the covariance
+matrices of the fits (`"likelihood"` the whole matrix of each form, `"independent_likelihood"` the
+variances only), so that poorly estimated items move the constants less; they need standard
+errors in every fit and common items with a free slope and intercept.
 Each form's link onto the base is a `LinkResult` with standard errors over every form's
 parameters, and `between()` links any two forms keeping the correlation between their links.
 `scale_table(..., link=, se=True)` reports a form's scores on the base scale with the standard
@@ -2211,9 +2405,24 @@ print(linked_md.transform_theta(res_mirt_new.score(new_mirt_df.iloc[:3])).round(
   or an array whose last axis has length $D$. `se_<factor>` columns are rescaled under a diagonal
   $\mathbf A$ and set to NaN otherwise, because the standard error of a rotated score needs the
   posterior covariance.
+- For a rotated exploratory fit (`res.rotate()`) the constants are estimated as usual, but `A_se`
+  and `B_se` are NaN and a warning says so: its `vcov` leaves out the slopes.
 - Reflections are not searched: `"orthogonal"` and `"oblique"` keep $\det\mathbf A > 0$. Bifactor
   and two-tier fits are not supported. Validated against an independent R implementation for
   two- and three-factor 2PL and two-factor GRM models.
+
+The link can be passed to `irt_equate()` to equate the summed scores of two multidimensional forms.
+Only observed-score equating is available: with several factors, many different
+$\boldsymbol\theta$ have the same true score on the new form and different ones on the old form, so
+there is no single true-score equivalent.
+
+```python
+observed_md = irt_equate(res_mirt_new, res_mirt, method="observed_score", link=linked_md, se=True)
+print(observed_md.table.round(3))  # score, equated, equated_se
+```
+
+`score_distribution()` also accepts multidimensional fits; `scale_table()` does not, because a
+summed score has no single $\theta$ to report.
 
 ## 16. Polychoric correlations
 
@@ -2242,7 +2451,7 @@ print(pc.n_obs.iloc[:2, :2])
   item, each pair from respondents who answered both.
 - A 2 x 2 table with exactly one empty cell has its maximum at $|\rho| = 1$. By default 0.5 is
   moved into the empty cell's diagonal, keeping the margins, as lavaan does
-  (`zero_cell_correction=0` turns it off). Remaining maxima at $|\rho| \to 1$ give a
+  (`zero_cell_correction=0` turns it off). Remaining maxima at $\lvert\rho\rvert \to 1$ give a
   `HeywoodWarning` and are listed in `pc.at_boundary`.
 - A matrix assembled from pairwise estimates need not be positive definite. It is then smoothed
   (psych's `cor.smooth` rule) with a `NotPositiveDefiniteWarning`; `pc.unsmoothed_correlation`
@@ -2534,12 +2743,15 @@ print(options[options["item"] == items[0]].round(3))
 
 | Type | When |
 |---|---|
-| `PrecisionError` | `fit()` (or another estimating function) was called with JAX's 64-bit floating point disabled |
+| `PrecisionWarning` | Once per process: the computation runs in `float32` (JAX's 64-bit floating point is disabled), or in `float64` on a GPU or TPU, where `float32` is usually much faster ([section 1](#1-setup)) |
+| `flexpyirt.experimental.ExperimentalWarning` | An experimental feature was used (`BAEM(e_step_dtype=...)`, the Gibbs samplers of `flexpyirt.experimental`) |
 | `SpecificationError` | The specification and data disagree (missing or extra columns, out-of-range values, unobserved categories, fixing an unknown item, invalid table or prior edits, unknown group labels) |
 | `IdentificationError` | The scale is not identified ([section 8](#8-latent-distributions-and-identification)) |
 | `ConvergenceWarning` | EM did not converge within `max_iter`, or SQUAREM fell back to plain EM on > 50% of iterations (at least 5 times) |
-| `HeywoodWarning` | A free item parameter ended within `1e-4` of a finite bound (e.g. `g` near 0 or `u` near 1 in 3PL/4PL) or a free slope has $|a| > 20$; or a `NormalMixture` component is degenerate; or a polychoric pair is at $|\rho| \to 1$ |
+| `HeywoodWarning` | A free item parameter ended within `1e-4` of a finite bound (e.g. `g` near 0 or `u` near 1 in 3PL/4PL) or a free slope has $\lvert a\rvert > 20$; or a `NormalMixture` component is degenerate; or a polychoric pair is at $\lvert\rho\rvert \to 1$ |
 | `NotPositiveDefiniteWarning` | A polychoric matrix was not positive definite and was smoothed |
+| `ScreeningWarning` | `screen_common_items()` stopped at `min_items` or `max_iter` with items still flagged |
+| `MissingDependencyError` | An optional dependency is missing (matplotlib for `flexpyirt.plotting`) |
 | `FlexpyirtWarning` | The information matrix is not positive definite (SEs are NaN), an anchor is a single parameter, `aic` / `bic` is accessed under MAP, or parallel-analysis replications (or model-based simulations) were skipped |
 
 Every exception derives from `flexpyirt.errors.FlexpyirtError` and every warning from
@@ -2561,6 +2773,7 @@ except SpecificationError as e:
 - Anderson, D. G. (1965). Iterative procedures for nonlinear integral equations. *Journal of the ACM*, 12(4), 547–560.
 - Barnard, J., & Rubin, D. B. (1999). Small-sample degrees of freedom with multiple imputation. *Biometrika*, 86(4), 948–955.
 - Binder, D. A. (1983). On the variances of asymptotically normal estimators from complex surveys. *International Statistical Review*, 51(3), 279–292.
+- Barrett, M. D., & van der Linden, W. J. (2019). Estimating linking functions for response model parameters. *Journal of Educational and Behavioral Statistics*, 44(2), 180–209.
 - Bock, R. D. (1972). Estimating item parameters and latent ability when responses are scored in two or more nominal categories. *Psychometrika*, 37(1), 29–51.
 - Bock, R. D., & Aitkin, M. (1981). Marginal maximum likelihood estimation of item parameters: Application of an EM algorithm. *Psychometrika*, 46, 443–459.
 - Bock, R. D., & Mislevy, R. J. (1982). Adaptive EAP estimation of ability in a microcomputer environment. *Applied Psychological Measurement*, 6(4), 431–444.
@@ -2626,6 +2839,7 @@ except SpecificationError as e:
 - Thissen, D., Cai, L., & Bock, R. D. (2010). The nominal categories item response model. In M. L. Nering & R. Ostini (Eds.), *Handbook of Polytomous Item Response Theory Models* (pp. 43–75). Routledge.
 - Thissen, D., Pommerich, M., Billeaud, K., & Williams, V. S. L. (1995). Item response theory for scores on tests including polytomous items with ordered responses. *Applied Psychological Measurement*, 19(1), 39–49.
 - Tollenaar, N., & Mooijaart, A. (2003). Type I errors and power of the parametric bootstrap goodness-of-fit test: Full and limited information. *British Journal of Mathematical and Statistical Psychology*, 56(2), 271–288.
+- van der Linden, W. J., & Barrett, M. D. (2016). Linking item response model parameters. *Psychometrika*, 81(3), 650–673.
 - Varadhan, R., & Roland, C. (2008). Simple and globally convergent methods for accelerating the convergence of any EM algorithm. *Scand. J. Statist.*, 35, 335–353.
 - Venzon, D. J., & Moolgavkar, S. H. (1988). A method for computing profile-likelihood-based confidence intervals. *Applied Statistics*, 37(1), 87–94.
 - Wald, A. (1943). Tests of statistical hypotheses concerning several parameters when the number of observations is large. *Transactions of the American Mathematical Society*, 54(3), 426–482.

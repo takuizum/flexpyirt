@@ -28,6 +28,8 @@ from flexpyirt._core import (
     LatentBlock,
     PriorBlock,
 )
+from flexpyirt._names import encode_labels, label_array, names_of, require_str_names
+from flexpyirt._values import as_cells, to_float_array, to_frame
 from flexpyirt.errors import FlexpyirtWarning, IdentificationError, SpecificationError
 from flexpyirt.items import (
     GPCM,
@@ -47,6 +49,7 @@ from flexpyirt.items import (
     _gpcm_intercept_starts,
     _intercept_start,
     _slope_start,
+    has_rotational_indeterminacy,
     is_builtin_item_model,
 )
 from flexpyirt.latent import (
@@ -69,7 +72,7 @@ from flexpyirt.priors import (
     Prior,
     encode_prior,
 )
-from flexpyirt.quadrature import MAX_QMC_FACTORS, Quadrature
+from flexpyirt.quadrature import MAX_QMC_FACTORS, MIN_QMC_POINTS_SIX_FACTORS, Quadrature
 
 if TYPE_CHECKING:
     from jax import Array
@@ -121,23 +124,25 @@ def coerce_responses(
 ) -> np.ndarray:
     """Return an ``(N, J)`` int array ordered like the model's items, missing coded ``-1``.
 
-    Accepts a pandas DataFrame, a polars DataFrame (via ``to_pandas``), or a 2-D array-like with
-    ``item_names``. Responses are integers ``0..K-1`` (``K = n_categories``); NaN is missing (MAR,
-    DESIGN.md §14.8).
+    Accepts a pandas DataFrame, a polars DataFrame, or a 2-D array-like with
+    ``item_names``. Responses are integers ``0..K-1`` (``K = n_categories``); NaN, None and NA
+    are missing (MAR, DESIGN.md §14.8), and numeric strings are read as numbers (§15.58).
 
     Raises
     ------
     SpecificationError
-        Missing or extra item columns, or out-of-range / non-integer values.
+        Non-``str`` column labels or ``item_names``, missing or extra item columns, or
+        non-numeric, out-of-range or non-integer values.
     """
     items = model.item_names
-    if hasattr(data, "to_pandas") and not isinstance(data, pd.DataFrame):
-        data = data.to_pandas()
+    data = to_frame(data)
     if isinstance(data, pd.DataFrame):
-        columns = [str(c) for c in data.columns]
+        columns = require_str_names(
+            data.columns, what="Response data column labels", hint="df.rename(columns=str)"
+        )
         frame = data
     else:
-        arr = np.asarray(data, dtype=float)
+        arr = as_cells(data)
         if arr.ndim != 2:
             raise SpecificationError(f"Response data must be 2-D, got shape {arr.shape}.")
         if item_names is None:
@@ -151,7 +156,9 @@ def coerce_responses(
             raise SpecificationError(
                 f"item_names has {len(item_names)} entries but the data has {arr.shape[1]} columns."
             )
-        columns = [str(c) for c in item_names]
+        columns = require_str_names(
+            item_names, what="item_names", hint="item_names=[str(c) for c in item_names]"
+        )
         frame = pd.DataFrame(arr, columns=columns)
 
     if len(set(columns)) != len(columns):
@@ -165,7 +172,9 @@ def coerce_responses(
             f"Columns in the data but not in the model: {extra}. Drop them before fitting."
         )
 
-    values = frame[list(items)].to_numpy(dtype=float)
+    values = to_float_array(
+        frame[list(items)], what="Response data", columns=[f"Item {name!r}" for name in items]
+    )
     if values.shape[0] == 0:
         raise SpecificationError("Response data has no rows.")
     out = np.full(values.shape, -1, dtype=np.int32)
@@ -178,7 +187,7 @@ def coerce_responses(
             bad = sorted(set(col[obs][~ok].tolist()))[:5]
             raise SpecificationError(
                 f"Item {name!r} ({item_model.name}) must have values 0..{k - 1} or NaN; "
-                f"found {bad}."
+                f"found {bad}, first in row {np.flatnonzero(obs)[~ok][0]} (counting from 0)."
             )
         out[obs, j] = col[obs].astype(np.int32)
     return out
@@ -189,6 +198,8 @@ def coerce_groups(
 ) -> tuple[np.ndarray, tuple[str, ...]]:
     """Return integer group codes (``(N,)``) and group names in the model's order.
 
+    A label belongs to the group named ``str(label)``; different labels with one name (``1`` and
+    ``"1"``) and missing labels raise :class:`SpecificationError` (DESIGN.md §15.57).
     ``require_all`` (estimation) demands that every declared group appears in the data.
     """
     names = tuple(name for name, _ in model.resolved_groups())
@@ -200,12 +211,12 @@ def coerce_groups(
         return np.zeros(n, dtype=np.int32), names
     if group is None:
         raise SpecificationError(f"The model has groups {list(names)}; pass group= labels.")
-    labels = np.asarray(group.to_numpy() if hasattr(group, "to_numpy") else group).astype(str)
+    labels = label_array(group)
     if labels.shape != (n,):
         raise SpecificationError(f"group= must have one label per row ({n}), got {labels.shape}.")
     # Map the distinct labels once, then broadcast (DESIGN.md §28.4).
-    distinct, label_codes = np.unique(labels, return_inverse=True)
-    present = set(distinct.tolist())
+    label_codes, distinct, _ = encode_labels(labels, what="group=", noun="group")
+    present = set(distinct)
     unknown = sorted(present - set(names))
     if unknown:
         raise SpecificationError(f"group= has labels not declared in with_groups(): {unknown}.")
@@ -213,8 +224,8 @@ def coerce_groups(
     if absent and require_all:
         raise SpecificationError(f"Groups declared but absent from the data: {absent}.")
     lookup = {g: i for i, g in enumerate(names)}
-    code_of = np.array([lookup[v] for v in distinct.tolist()], dtype=np.int32)
-    return code_of[label_codes.reshape(-1)], names
+    code_of = np.array([lookup[v] for v in distinct], dtype=np.int32)
+    return code_of[label_codes], names
 
 
 def coerce_weights(weights: Any, n: int) -> np.ndarray | None:
@@ -227,12 +238,7 @@ def coerce_weights(weights: Any, n: int) -> np.ndarray | None:
     """
     if weights is None:
         return None
-    if hasattr(weights, "to_numpy"):
-        weights = weights.to_numpy()
-    try:
-        w = np.asarray(weights, dtype=float)
-    except (TypeError, ValueError) as exc:
-        raise SpecificationError("weights= must be numeric (one weight per row).") from exc
+    w = to_float_array(weights, what="weights=")
     if w.ndim != 1 or w.shape[0] != n:
         raise SpecificationError(f"weights= must have one weight per row ({n}), got {w.shape}.")
     if not np.isfinite(w).all():
@@ -268,27 +274,23 @@ def coerce_covariates(covariates: Any, model: Model, n: int) -> np.ndarray | Non
         raise SpecificationError(
             f"The model regresses the latent trait on {list(names)}; pass covariates=."
         )
+    covariates = to_frame(covariates)
     if isinstance(covariates, (pd.DataFrame, Mapping)):
-        missing = [c for c in names if c not in covariates]
+        # Only the model's covariates matter; other columns may have any labels.
+        used = [c for c in covariates if str(c) in names]
+        found = names_of(used, what="covariates= columns", noun="covariate")
+        missing = [c for c in names if c not in found]
         if missing:
             raise SpecificationError(f"covariates= is missing the columns {missing}.")
-        columns = [
-            np.asarray(
-                covariates[c].to_numpy() if hasattr(covariates[c], "to_numpy") else covariates[c]
-            )
-            for c in names
-        ]
-        try:
-            x = np.column_stack([np.asarray(col, dtype=float) for col in columns])
-        except (TypeError, ValueError) as exc:
-            raise SpecificationError(
-                "covariates= must be numeric; code categorical covariates as dummy columns."
-            ) from exc
+        if len(set(found)) != len(found):
+            raise SpecificationError("covariates= has duplicated column names.")
+        label_of = dict(zip(found, used, strict=True))
+        columns = [to_float_array(covariates[label_of[c]], what=f"Covariate {c!r}") for c in names]
+        if len({column.shape for column in columns}) > 1:
+            raise SpecificationError("covariates= has columns of different lengths.")
+        x = np.column_stack(columns)
     else:
-        try:
-            x = np.asarray(covariates, dtype=float)
-        except (TypeError, ValueError) as exc:
-            raise SpecificationError("covariates= must be numeric.") from exc
+        x = to_float_array(covariates, what="covariates=")
         if x.ndim == 1 and len(names) == 1:
             x = x[:, None]
     if x.shape != (n, len(names)):
@@ -386,11 +388,14 @@ def coerce_clusters(cluster: Any, n: int) -> tuple[np.ndarray, int] | None:
     """Return integer cluster codes (``(N,)``, ``0..G-1``) and ``G``, or ``None`` (§17.6).
 
     Labels can be any hashable values (array-like with one label per row, like ``group=``).
+    Labels that may or may not be one cluster (``1`` and ``"1"``, ``1`` and ``1.0``) raise
+    (DESIGN.md §15.58).
 
     Raises
     ------
     SpecificationError
-        Wrong length or shape, or a missing label (NaN / None).
+        Wrong length or shape, a missing label (NaN / None), or labels of mixed types that
+        collide.
     """
     if cluster is None:
         return None
@@ -398,14 +403,11 @@ def coerce_clusters(cluster: Any, n: int) -> tuple[np.ndarray, int] | None:
         raise SpecificationError(
             "cluster= must be an array-like with one label per row, not a column name."
         )
-    values = cluster.to_numpy() if hasattr(cluster, "to_numpy") else cluster
-    labels = np.asarray(values, dtype=object) if not isinstance(values, np.ndarray) else values
+    labels = label_array(cluster)
     if labels.shape != (n,):
         raise SpecificationError(f"cluster= must have one label per row ({n}), got {labels.shape}.")
-    codes, uniques = pd.factorize(pd.Series(labels, dtype=object), sort=False)
-    if np.any(codes < 0):
-        raise SpecificationError("cluster= has missing labels (NaN or None).")
-    return codes.astype(np.int32), len(uniques)
+    codes, names, _ = encode_labels(labels, what="cluster=", noun="cluster", reject_equal=True)
+    return codes.astype(np.int32), len(names)
 
 
 def _pack_rows(keyed: np.ndarray) -> np.ndarray:
@@ -1820,6 +1822,8 @@ def _check_identification_mirt_group(t: pd.DataFrame, model: Model, *, check_sca
         fixed_vals = dict(zip(s_rows["item"], s_rows["value"].astype(float), strict=True))
         fixed_vectors.append(np.array([fixed_vals.get(it, 0.0) for it in all_items]))
 
+    if not any(has_rotational_indeterminacy(kernel) for kernel in lookup.values()):
+        return
     # Necessary confirmatory rotational identification (Bollen, 1989; Reckase, 2009):
     # each factor involved in c_m free correlations needs at least c_m fixed slopes (typically 0s),
     # and no two factors may share an identical free-loading set with no fixed nonzero slopes.
@@ -1965,8 +1969,8 @@ def _coupled_blocks(
         blocks.append(
             CoupledBlock(
                 slot_free_index=jnp.asarray(fids, dtype=jnp.int32),
-                slot_lower=jnp.asarray([slot_bounds[v][0] for v in fids], dtype=jnp.float64),
-                slot_upper=jnp.asarray([slot_bounds[v][1] for v in fids], dtype=jnp.float64),
+                slot_lower=jnp.asarray([slot_bounds[v][0] for v in fids], dtype=float),
+                slot_upper=jnp.asarray([slot_bounds[v][1] for v in fids], dtype=float),
                 members=tuple(members),
                 testlets=tuple(in_component),
             )
@@ -2108,19 +2112,19 @@ def _bifactor_block(
     embedded = np.zeros((n_prim, n_factors))
     embedded[:, :n_primary] = primary
     block = BifactorBlock(
-        block_nodes=jnp.asarray(block_nodes, dtype=jnp.float64),
-        primary_nodes=jnp.asarray(primary, dtype=jnp.float64),
-        primary_base=jnp.asarray(primary_base, dtype=jnp.float64),
-        nodes_1d=jnp.asarray(axis, dtype=jnp.float64),
-        base_1d=jnp.asarray(quad.base_log_weights(1), dtype=jnp.float64),
+        block_nodes=jnp.asarray(block_nodes, dtype=float),
+        primary_nodes=jnp.asarray(primary, dtype=float),
+        primary_base=jnp.asarray(primary_base, dtype=float),
+        nodes_1d=jnp.asarray(axis, dtype=float),
+        base_1d=jnp.asarray(quad.base_log_weights(1), dtype=float),
         family_block=family_block,
         n_specific=n_specific,
         n_primary=n_primary,
     )
     return (
         block,
-        jnp.asarray(embedded, dtype=jnp.float64),
-        jnp.asarray(primary_base, dtype=jnp.float64),
+        jnp.asarray(embedded, dtype=float),
+        jnp.asarray(primary_base, dtype=float),
     )
 
 
@@ -2240,15 +2244,15 @@ def _copula_blocks(
             )
         blocks.append(
             CopulaBlock(
-                incidence=jnp.asarray(incidence, dtype=jnp.float64),
+                incidence=jnp.asarray(incidence, dtype=float),
                 pattern_index=jnp.asarray(np.ravel(pattern_index), dtype=jnp.int32),
                 sub_patterns=jnp.asarray(unique, dtype=jnp.int32),
                 member_columns=jnp.asarray(cols, dtype=jnp.int32),
-                fixed_delta=jnp.asarray(delta_values, dtype=jnp.float64),
+                fixed_delta=jnp.asarray(delta_values, dtype=float),
                 delta_free_index=jnp.asarray(located.delta_free_ids, dtype=jnp.int32),
                 slot_free_index=jnp.asarray(slot_fid, dtype=jnp.int32),
-                slot_lower=jnp.asarray([slot_bounds[v][0] for v in slot_fid], dtype=jnp.float64),
-                slot_upper=jnp.asarray([slot_bounds[v][1] for v in slot_fid], dtype=jnp.float64),
+                slot_lower=jnp.asarray([slot_bounds[v][0] for v in slot_fid], dtype=float),
+                slot_upper=jnp.asarray([slot_bounds[v][1] for v in slot_fid], dtype=float),
                 member_family=tuple(f for f, _ in located.items),
                 member_position=tuple(pos for _, pos in located.items),
                 copula=family,
@@ -2273,11 +2277,17 @@ def compile_problem(
     eh_weights: np.ndarray | None = None,
     weights: np.ndarray | None = None,
     covariates: np.ndarray | None = None,
+    nodes: np.ndarray | None = None,
 ) -> Compiled:
     """Turn a validated table and responses into a :class:`CompiledProblem` (§5.2, §14.1–14.2).
 
     ``weights`` are the rows' sampling weights (already validated; §17.4); ``covariates`` the
     rows' latent-regression covariates (already validated; §34).
+
+    ``nodes`` ``(Q, D)`` are points at which to evaluate the item kernels in place of the grid of
+    ``quad``, whose limits on the number of factors then do not apply; bifactor and two-tier
+    models are compiled without their reduction. Such a problem gives item probabilities only: it
+    has no integration weights (DESIGN.md §24).
     """
     if model.has_latent_regression and covariates is None:
         raise SpecificationError(
@@ -2290,9 +2300,7 @@ def compile_problem(
     pat_covariates = (
         None
         if covariates is None
-        else jnp.asarray(
-            pattern_covariates(covariates, inverse, patterns.shape[0]), dtype=jnp.float64
-        )
+        else jnp.asarray(pattern_covariates(covariates, inverse, patterns.shape[0]), dtype=float)
     )
     n_free = int(table["free_id"].max()) + 1 if table["free"].any() else 0
     eta0 = np.zeros(n_free)
@@ -2388,12 +2396,12 @@ def compile_problem(
         families.append(
             FamilyBlock(
                 columns=jnp.asarray(cols, dtype=jnp.int32),
-                fixed_values=jnp.asarray(fixed, dtype=jnp.float64),
+                fixed_values=jnp.asarray(fixed, dtype=float),
                 free_index=jnp.asarray(free_index),
                 local_index=jnp.asarray(local_index),
                 slot_free_index=jnp.asarray(slot_free),
-                slot_lower=jnp.asarray(slot_lo, dtype=jnp.float64),
-                slot_upper=jnp.asarray(slot_hi, dtype=jnp.float64),
+                slot_lower=jnp.asarray(slot_lo, dtype=float),
+                slot_upper=jnp.asarray(slot_hi, dtype=float),
                 kernel=k,
                 invariant=invariant_items(local_index, fixed),
                 # Real pattern rows only: padding rows are category 0 with count 0.
@@ -2401,7 +2409,7 @@ def compile_problem(
             )
         )
 
-    if quad.kind == "qmc":
+    if nodes is None and quad.kind == "qmc":
         if model.is_reduced:
             raise SpecificationError(
                 "Quasi-Monte Carlo quadrature is not available for bifactor and two-tier models "
@@ -2416,14 +2424,23 @@ def compile_problem(
         if model.n_factors > MAX_QMC_FACTORS:
             raise SpecificationError(
                 f"Quasi-Monte Carlo quadrature supports up to {MAX_QMC_FACTORS} factors, "
-                f"got {model.n_factors}."
+                f"got {model.n_factors}; use Quadrature.adaptive_qmc() for more."
             )
-    if model.is_reduced:
-        reduction, nodes, node_log_base = _bifactor_block(model, quad, families)
+        if model.n_factors == 6 and quad.n_points < MIN_QMC_POINTS_SIX_FACTORS:
+            raise SpecificationError(
+                f"Quasi-Monte Carlo quadrature with 6 factors needs at least "
+                f"{MIN_QMC_POINTS_SIX_FACTORS} points, got {quad.n_points}; use "
+                f"Quadrature.qmc({MIN_QMC_POINTS_SIX_FACTORS}) or Quadrature.adaptive_qmc()."
+            )
+    reduction = None
+    if nodes is not None:
+        grid = jnp.asarray(nodes, dtype=float)
+        node_log_base = jnp.zeros(grid.shape[0], dtype=float)
+    elif model.is_reduced:
+        reduction, grid, node_log_base = _bifactor_block(model, quad, families)
     else:
-        reduction = None
-        nodes = jnp.asarray(quad.grid(model.n_factors), dtype=jnp.float64)
-        node_log_base = jnp.asarray(quad.base_log_weights(model.n_factors), dtype=jnp.float64)
+        grid = jnp.asarray(quad.grid(model.n_factors), dtype=float)
+        node_log_base = jnp.asarray(quad.base_log_weights(model.n_factors), dtype=float)
     resolved = model.resolved_groups()
     if model.is_empirical_histogram and quad.kind != "equispaced":
         raise SpecificationError(
@@ -2446,16 +2463,16 @@ def compile_problem(
                     f"min_weight * n_points < 1 (n_points={quad.n_points})."
                 )
             min_w_list.append(mw)
-        min_w_arr = jnp.asarray(min_w_list, dtype=jnp.float64)
+        min_w_arr = jnp.asarray(min_w_list, dtype=float)
         if eh_weights is not None:
             w_arr = np.asarray(eh_weights, dtype=np.float64)
             if w_arr.shape != (n_groups, quad.n_points):
                 raise SpecificationError(
                     f"eh_weights must have shape ({n_groups}, {quad.n_points}), got {w_arr.shape}."
                 )
-            eh_w = jnp.asarray(w_arr, dtype=jnp.float64)
+            eh_w = jnp.asarray(w_arr, dtype=float)
         else:
-            base = jnp.exp(-0.5 * nodes[:, 0] ** 2)
+            base = jnp.exp(-0.5 * grid[:, 0] ** 2)
             eh_w = jnp.stack([eh_project_floor(base, min_w_arr[g]) for g in range(n_groups)])
         std_mean, std_var = eh_standardization_flags(table, model)
         if std_var and not std_mean:
@@ -2466,10 +2483,10 @@ def compile_problem(
                 "use a Normal latent distribution."
             )
         latent = LatentBlock(
-            fixed_values=jnp.zeros((n_groups, 2), dtype=jnp.float64),
+            fixed_values=jnp.zeros((n_groups, 2), dtype=float),
             free_index=jnp.full((n_groups, 2), -1, dtype=jnp.int32),
-            lower=jnp.full((n_groups, 2), -jnp.inf, dtype=jnp.float64),
-            upper=jnp.full((n_groups, 2), jnp.inf, dtype=jnp.float64),
+            lower=jnp.full((n_groups, 2), -jnp.inf, dtype=float),
+            upper=jnp.full((n_groups, 2), jnp.inf, dtype=float),
             eh_weights=eh_w,
             eh_min_weight=min_w_arr,
             is_eh=True,
@@ -2484,12 +2501,12 @@ def compile_problem(
             [[lookup[(g, LATENT_ITEM, p)][:4] for p in lat_params] for g in groups], dtype=float
         )
         latent = LatentBlock(
-            fixed_values=jnp.asarray(lat_vals[:, :, 0], dtype=jnp.float64),
+            fixed_values=jnp.asarray(lat_vals[:, :, 0], dtype=float),
             free_index=jnp.asarray(lat_vals[:, :, 1].astype(np.int32)),
-            lower=jnp.asarray(lat_vals[:, :, 2], dtype=jnp.float64),
-            upper=jnp.asarray(lat_vals[:, :, 3], dtype=jnp.float64),
-            eh_weights=jnp.ones((n_groups, 1), dtype=jnp.float64),
-            eh_min_weight=jnp.zeros((n_groups,), dtype=jnp.float64),
+            lower=jnp.asarray(lat_vals[:, :, 2], dtype=float),
+            upper=jnp.asarray(lat_vals[:, :, 3], dtype=float),
+            eh_weights=jnp.ones((n_groups, 1), dtype=float),
+            eh_min_weight=jnp.zeros((n_groups,), dtype=float),
             is_eh=False,
             standardize_mean=False,
             standardize_var=False,
@@ -2503,12 +2520,12 @@ def compile_problem(
             [[lookup[(g, LATENT_ITEM, p)][:4] for p in lat_params] for g in groups], dtype=float
         )
         latent = LatentBlock(
-            fixed_values=jnp.asarray(lat_vals[:, :, 0], dtype=jnp.float64),
+            fixed_values=jnp.asarray(lat_vals[:, :, 0], dtype=float),
             free_index=jnp.asarray(lat_vals[:, :, 1].astype(np.int32)),
-            lower=jnp.asarray(lat_vals[:, :, 2], dtype=jnp.float64),
-            upper=jnp.asarray(lat_vals[:, :, 3], dtype=jnp.float64),
-            eh_weights=jnp.ones((n_groups, 1), dtype=jnp.float64),
-            eh_min_weight=jnp.zeros((n_groups,), dtype=jnp.float64),
+            lower=jnp.asarray(lat_vals[:, :, 2], dtype=float),
+            upper=jnp.asarray(lat_vals[:, :, 3], dtype=float),
+            eh_weights=jnp.ones((n_groups, 1), dtype=float),
+            eh_min_weight=jnp.zeros((n_groups,), dtype=float),
             is_eh=False,
             standardize_mean=False,
             standardize_var=False,
@@ -2533,16 +2550,16 @@ def compile_problem(
             lat_upper = flat[reg_rows, 3]
             regression = {
                 "regression_slots": jnp.asarray(reg_slots, dtype=jnp.int32),
-                "regression_lower": jnp.asarray(lat_lower, dtype=jnp.float64),
-                "regression_upper": jnp.asarray(lat_upper, dtype=jnp.float64),
+                "regression_lower": jnp.asarray(lat_lower, dtype=float),
+                "regression_upper": jnp.asarray(lat_upper, dtype=float),
             }
         latent = LatentBlock(
-            fixed_values=jnp.asarray(lat_vals[:, :, 0], dtype=jnp.float64),
+            fixed_values=jnp.asarray(lat_vals[:, :, 0], dtype=float),
             free_index=jnp.asarray(lat_vals[:, :, 1].astype(np.int32)),
-            lower=jnp.asarray(lat_vals[:, :, 2], dtype=jnp.float64),
-            upper=jnp.asarray(lat_vals[:, :, 3], dtype=jnp.float64),
-            eh_weights=jnp.ones((n_groups, 1), dtype=jnp.float64),
-            eh_min_weight=jnp.zeros((n_groups,), dtype=jnp.float64),
+            lower=jnp.asarray(lat_vals[:, :, 2], dtype=float),
+            upper=jnp.asarray(lat_vals[:, :, 3], dtype=float),
+            eh_weights=jnp.ones((n_groups, 1), dtype=float),
+            eh_min_weight=jnp.zeros((n_groups,), dtype=float),
             is_eh=False,
             standardize_mean=False,
             standardize_var=False,
@@ -2552,8 +2569,8 @@ def compile_problem(
         )
     priors_block = PriorBlock(
         kind=jnp.asarray(prior_kind, dtype=jnp.int32),
-        param1=jnp.asarray(prior_p1, dtype=jnp.float64),
-        param2=jnp.asarray(prior_p2, dtype=jnp.float64),
+        param1=jnp.asarray(prior_p1, dtype=float),
+        param2=jnp.asarray(prior_p2, dtype=float),
     )
     blocks = (
         build_group_blocks(pat_groups[:n_patterns], n_groups, patterns.shape[0])
@@ -2569,9 +2586,9 @@ def compile_problem(
     copulas = _copula_blocks(model, patterns, lookup, family_slots, testlet_slots, slot_bounds)
     problem = CompiledProblem(
         y=jnp.asarray(family_patterns, dtype=jnp.int32),
-        counts=jnp.asarray(counts, dtype=jnp.float64),
+        counts=jnp.asarray(counts, dtype=float),
         group=jnp.asarray(pat_groups, dtype=jnp.int32),
-        nodes=nodes,
+        nodes=grid,
         node_log_base=node_log_base,
         families=tuple(families),
         latent=latent,

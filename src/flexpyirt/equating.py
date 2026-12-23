@@ -24,7 +24,8 @@ import pandas as pd
 from flexpyirt import _equating
 from flexpyirt._compile import LATENT_ITEM
 from flexpyirt._equating import Form, FormFamily, FormTestlet
-from flexpyirt._precision import check_x64
+from flexpyirt._names import names_of
+from flexpyirt._precision import check_precision, full_precision
 from flexpyirt.errors import ConvergenceWarning, SpecificationError
 from flexpyirt.items import ItemKernel
 from flexpyirt.linking import LinkResult, Sensitivity, _extract_item_table, _fitted_grid, delta_vcov
@@ -81,10 +82,18 @@ class _FormSpec:
     weights: np.ndarray
 
 
-def _require_fit(res: Any, role: str, *, allow_regression: bool = False) -> FitResult:
+def _require_fit(
+    res: Any, role: str, *, allow_regression: bool = False, multidimensional: bool = False
+) -> FitResult:
     if not isinstance(res, FitResult):
         raise SpecificationError(f"{role} must be a FitResult, got {type(res).__name__}.")
-    if res._model.n_factors != 1:
+    if multidimensional:
+        if res._model.is_reduced:
+            raise SpecificationError(
+                f"{role} is a bifactor or two-tier model; summed-score distributions of these "
+                "models are not supported (DESIGN.md §35.17)."
+            )
+    elif res._model.n_factors != 1:
         raise SpecificationError(
             f"{role} has {res._model.n_factors} factors; IRT equating supports unidimensional "
             "models only."
@@ -121,7 +130,7 @@ def _resolve_items(res: FitResult, items: Iterable[str] | None, argument: str) -
         return names
     if isinstance(items, str):
         raise SpecificationError(f"{argument} must be a list of item names, not a str.")
-    chosen = [str(i) for i in items]
+    chosen = names_of(items, what=argument, noun="item")
     if not chosen:
         raise SpecificationError(f"{argument} must name at least one item.")
     duplicated = sorted({i for i in chosen if chosen.count(i) > 1})
@@ -138,11 +147,20 @@ def _build_form(
     items: list[str],
     group: str,
     *,
-    slope: float = 1.0,
-    intercept: float = 0.0,
+    slope: float | np.ndarray = 1.0,
+    intercept: float | np.ndarray = 0.0,
 ) -> _FormSpec:
-    r"""Build the form of ``items`` in ``group`` on the scale :math:`A\theta+B` of ``res``."""
+    r"""Build the form of ``items`` in ``group`` on the scale :math:`A\theta+B` of ``res``.
+
+    For a model with :math:`D>1` factors ``slope`` and ``intercept`` are the ``(D, D)`` matrix
+    :math:`\mathbf A` and ``(D,)`` vector :math:`\boldsymbol\beta` (the defaults 1 and 0 stand
+    for the identity and zero), and the population's nodes are the ``(Q, D)`` grid.
+    """
     estimates, _ = _extract_item_table(res, group)
+    n_factors = res._model.n_factors
+    if n_factors > 1 and np.ndim(slope) == 0:
+        slope = float(slope) * np.eye(n_factors)
+        intercept = np.full(n_factors, float(intercept))
     lookup = dict(res._model.items)
     by_kernel: dict[ItemKernel, list[int]] = {}
     kernels: list[ItemKernel] = []
@@ -155,7 +173,7 @@ def _build_form(
     families = tuple(
         FormFamily(
             kernel=kernel,
-            params=jnp.asarray(np.stack([estimates[items[c]] for c in cols]), dtype=jnp.float64),
+            params=jnp.asarray(np.stack([estimates[items[c]] for c in cols]), dtype=float),
             columns=tuple(cols),
         )
         for kernel, cols in by_kernel.items()
@@ -164,17 +182,19 @@ def _build_form(
         families=families,
         n_items=len(items),
         max_categories=max(k.n_categories for k in kernels),
-        slope=jnp.asarray(slope, dtype=jnp.float64),
-        intercept=jnp.asarray(intercept, dtype=jnp.float64),
+        slope=jnp.asarray(slope, dtype=float),
+        intercept=jnp.asarray(intercept, dtype=float),
         testlets=_form_testlets(res, items, group),
     )
     group_index = [g for g, _ in res._model.resolved_groups()].index(group)
     nodes, weights = _fitted_grid(res, group, group_index)
+    nodes = np.asarray(nodes, dtype=np.float64)
+    moved = nodes @ np.asarray(slope).T if n_factors > 1 else slope * nodes
     return _FormSpec(
         form=form,
         items=tuple(items),
         max_score=sum(k.n_categories - 1 for k in kernels),
-        nodes=slope * np.asarray(nodes, dtype=np.float64) + intercept,
+        nodes=moved + intercept,
         weights=np.asarray(weights, dtype=np.float64),
     )
 
@@ -200,7 +220,7 @@ def _form_testlets(res: FitResult, items: list[str], group: str) -> tuple[FormTe
                 FormTestlet(
                     columns=columns,
                     copula=family,
-                    delta=jnp.asarray(deltas[name], dtype=jnp.float64),
+                    delta=jnp.asarray(deltas[name], dtype=float),
                 )
             )
     return tuple(out)
@@ -244,7 +264,7 @@ def _form_maker(res: FitResult, items: tuple[str, ...], group: str) -> Any:
             FormTestlet(
                 columns=columns,
                 copula=family,
-                delta=eta[fid] if fid >= 0 else jnp.asarray(value, dtype=jnp.float64),
+                delta=eta[fid] if fid >= 0 else jnp.asarray(value, dtype=float),
             )
             for columns, family, value, fid in testlet_parts
         )
@@ -295,18 +315,29 @@ def _equated_se(
     r"""Delta-method standard errors of equated scores (Ogasawara, 2001, 2003; DESIGN.md §35).
 
     ``equated_fn(make_new, make_old, eta_new, eta_old, ab)`` returns the equated scores as a JAX
-    function of the two fits' free parameters and the link constants. Its derivatives are
-    combined with the link's derivatives :math:`\partial(A,B)/\partial\eta` and each fit's
+    function of the two fits' free parameters and the link constants
+    :math:`\kappa=(\operatorname{vec}\mathbf A,\boldsymbol\beta)` (:math:`(A,B)` for one
+    factor). Its derivatives are
+    combined with the link's derivatives :math:`\partial\kappa/\partial\eta` and each fit's
     covariance matrix by :func:`~flexpyirt.linking.delta_vcov` (one gradient per fit, so a
     concurrent calibration or a fit that also enters the link keeps its correlations). The
     quadrature weights of the populations are held fixed, as in the link's standard errors.
     """
+    # rotate() fixes the slopes in the table and drops them from vcov (DESIGN.md §41.7).
+    used = [new, old, *(f for f, _, _ in link._sensitivity)] if link is not None else [new, old]
+    if any(f._rotation is not None for f in used):
+        raise SpecificationError(
+            "se=True is not available for a rotated exploratory fit: its covariance matrix leaves "
+            "out the slopes. Use the unrotated fit; rotation does not change the summed-score "
+            "distributions."
+        )
     make_new = _form_maker(new, new_spec.items, groups[0])
     make_old = _form_maker(old, old_spec.items, groups[1])
-    eta_new = jnp.asarray(new._eta, dtype=jnp.float64)
-    eta_old = jnp.asarray(old._eta, dtype=jnp.float64)
+    eta_new = jnp.asarray(new._eta, dtype=float)
+    eta_old = jnp.asarray(old._eta, dtype=float)
     ab = jnp.asarray(
-        [float(new_spec.form.slope), float(new_spec.form.intercept)], dtype=jnp.float64
+        np.concatenate([np.ravel(new_spec.form.slope), np.ravel(new_spec.form.intercept)]),
+        dtype=float,
     )
 
     def fn(e_new: jax.Array, e_old: jax.Array, c: jax.Array) -> jax.Array:
@@ -406,8 +437,8 @@ def _true_score_theta(spec: _FormSpec, scores: np.ndarray, role: str) -> np.ndar
     solution, residual, _ = _solve(
         form,
         jnp.asarray(targets),
-        jnp.full((n,), centre - half, dtype=jnp.float64),
-        jnp.full((n,), centre + half, dtype=jnp.float64),
+        jnp.full((n,), centre - half, dtype=float),
+        jnp.full((n,), centre + half, dtype=float),
         score_tol=_SCORE_TOL * (1.0 + spec.max_score),
         max_iter=_MAX_ITER,
     )
@@ -456,7 +487,7 @@ class IRTEquatingResult:
         Items of the new and the old form.
     new_range, old_range : tuple of float
         Lower and upper asymptotes :math:`(\tau_{\mathrm{lo}},\tau_{\mathrm{hi}})` of the test
-        characteristic curves of the two forms.
+        characteristic curves of the two forms (NaN for multidimensional models).
     population : {"new", "old", "synthetic"} or None
         Population of observed-score equating (``None`` for the true-score method).
     synthetic_weight : float or None
@@ -535,15 +566,29 @@ class IRTEquatingResult:
 
 
 def _link_constants(
-    link: LinkResult | None, group: str, items: list[str], role: str, group_argument: str
-) -> tuple[float, float]:
-    """Validate a link whose source is ``group`` of the form ``role`` and return ``(A, B)``."""
+    link: LinkResult | None,
+    group: str,
+    items: list[str],
+    role: str,
+    group_argument: str,
+    factor_names: tuple[str, ...] = (),
+) -> tuple[Any, Any]:
+    r"""Validate a link whose source is ``group`` of the form ``role`` and return ``(A, B)``.
+
+    ``factor_names`` are the form's factors if the model has two or more, else empty; then
+    :math:`\mathbf A` and :math:`\boldsymbol\beta` are returned as arrays.
+    """
     if link is None:
         return 1.0, 0.0
     if not isinstance(link, LinkResult):
         raise SpecificationError(f"link must be a LinkResult, got {type(link).__name__}.")
-    if link._factor_names:
+    if not factor_names and link._factor_names:
         raise SpecificationError("link must be a unidimensional LinkResult.")
+    if factor_names and link._factor_names != factor_names:
+        raise SpecificationError(
+            f"link has factors {list(link._factor_names) or 'of a unidimensional model'}, but "
+            f"{role} has factors {list(factor_names)}; pass a link with {role} as its source."
+        )
     if link._source_group != group:
         raise SpecificationError(
             f"link maps group {link._source_group!r}, but {role} is in {group_argument} "
@@ -555,6 +600,8 @@ def _link_constants(
             f"link does not contain the {role} form's items {missing}; pass a link with {role} "
             "as its source."
         )
+    if factor_names:
+        return np.asarray(link.A, dtype=np.float64), np.asarray(link.B, dtype=np.float64)
     return float(link.A), float(link.B)
 
 
@@ -634,16 +681,27 @@ def _observed_score_function(
     population's nodes and weights are held fixed. The equipercentile step keeps the intervals
     found at the estimates (:func:`~flexpyirt._equating.equipercentile_at`; Ogasawara, 2003).
     """
-    a0, b0 = float(new.form.slope), float(new.form.intercept)
-    new_own = (new.nodes - b0) / a0  # the new population's nodes on its own scale
+    a0 = np.asarray(new.form.slope, dtype=np.float64)
+    b0 = np.asarray(new.form.intercept, dtype=np.float64)
+    matrix = a0.ndim == 2
+    # The new population's nodes on its own scale.
+    new_own = np.linalg.solve(a0, (new.nodes - b0).T).T if matrix else (new.nodes - b0) / a0
     indices = _equating.equipercentile_indices(f_new, g_old)
 
     def equated(make_new: Any, make_old: Any, e_new: Any, e_old: Any, ab: Any) -> Any:
         one, zero = jnp.ones((), dtype=ab.dtype), jnp.zeros((), dtype=ab.dtype)
-        form_x = make_new(e_new, ab[0], ab[1])
-        form_y = make_old(e_old, one, zero)
+        if matrix:
+            d = a0.shape[0]
+            a, b = ab[: d * d].reshape(d, d), ab[d * d :]
+            form_x = make_new(e_new, a, b)
+            form_y = make_old(e_old, jnp.eye(d, dtype=ab.dtype), jnp.zeros(d, dtype=ab.dtype))
+            moved = jnp.asarray(new_own) @ a.T + b
+        else:
+            form_x = make_new(e_new, ab[0], ab[1])
+            form_y = make_old(e_old, one, zero)
+            moved = ab[0] * jnp.asarray(new_own) + ab[1]
         populations = (
-            (weight, ab[0] * jnp.asarray(new_own) + ab[1], jnp.asarray(new.weights)),
+            (weight, moved, jnp.asarray(new.weights)),
             (1.0 - weight, jnp.asarray(old.nodes), jnp.asarray(old.weights)),
         )
 
@@ -682,6 +740,7 @@ def _observed_score_equate(
     return _equating.equipercentile(f_new, g_old), f_new, g_old
 
 
+@full_precision
 def irt_equate(
     new: FitResult,
     old: FitResult,
@@ -727,6 +786,18 @@ def irt_equate(
 
     Validated against equateIRT, SNSequate, mirt and the equate package (VALIDATION.md V51).
 
+    **Multidimensional models** (observed-score equating only; DESIGN.md §35.17). With
+    :math:`D>1` factors the sum over nodes above runs over the :math:`(Q,D)` quadrature grid of
+    each population, and a multidimensional ``link``
+    (:math:`\boldsymbol\theta_Y=\mathbf A\boldsymbol\theta_X+\boldsymbol\beta`) evaluates the
+    new form's items at :math:`\mathbf A^{-1}(\boldsymbol\theta-\boldsymbol\beta)` and moves the
+    new population's nodes to :math:`\mathbf A\boldsymbol\theta_q+\boldsymbol\beta`. True-score
+    equating is not defined, since :math:`\tau_X(\boldsymbol\theta)=x` is a
+    :math:`(D-1)`-dimensional set on which :math:`\tau_Y` is not constant. Both forms need the
+    same number of factors; without a ``link`` also the same factor names. No reference
+    implementation is known: checked against the unidimensional computation, brute-force
+    enumeration and central differences (VALIDATION.md V103).
+
     **Standard errors** (``se=True``; Ogasawara, 2001, 2003). The equated scores are functions of
     the item parameters of both forms and, with a ``link``, of :math:`(A,B)`, which in turn
     depend on the common-item parameters of the fits they were computed from. The delta method
@@ -741,15 +812,16 @@ def irt_equate(
     Parameters
     ----------
     new : FitResult
-        Unidimensional fit containing the new form :math:`X`.
+        Fit containing the new form :math:`X` (unidimensional for ``"true_score"``).
     old : FitResult
-        Unidimensional fit containing the old form :math:`Y` (may be ``new``).
+        Fit containing the old form :math:`Y` (may be ``new``), with as many factors as ``new``.
     method : {"true_score", "observed_score"}, default "true_score"
         Equating method.
     new_items, old_items : list of str, optional
         Items of each form; default all items of the fit.
     link : LinkResult, optional
-        Result of ``link(new, old)`` (``source=new``, ``target=old``, unidimensional).
+        Result of ``link(new, old)`` (``source=new``, ``target=old``), with as many factors as
+        the fits.
     new_group, old_group : str, optional
         Group of each form's parameters and population; required for a multiple-group fit.
     population : {"new", "old", "synthetic"}, default "new"
@@ -762,7 +834,8 @@ def irt_equate(
     se : bool, default False
         Add the delta-method standard error of each equated score (column ``equated_se``). Needs
         the fits' ``vcov`` and, with a ``link``, a link computed by :func:`link` or
-        :func:`link_chain` from fits with standard errors.
+        :func:`link_chain` from fits with standard errors. Not available for a rotated
+        exploratory fit (:meth:`FitResult.rotate`), whose ``vcov`` leaves out the slopes.
 
     Returns
     -------
@@ -771,23 +844,44 @@ def irt_equate(
 
     Raises
     ------
-    PrecisionError
-        If JAX is not configured for 64-bit floating point.
     SpecificationError
-        For a multidimensional fit, unknown or duplicated items, a missing or unknown group, a
-        ``link`` that is not a unidimensional ``LinkResult`` between these groups or that does not
-        cover the new form's items, invalid ``population`` / ``synthetic_weight``, or (true-score
-        method) a test characteristic curve that decreases.
+        For unknown or duplicated items, a missing or unknown group, fits with different numbers
+        of factors, a bifactor or two-tier model, a ``link`` that is not a ``LinkResult`` of the
+        same factors between these groups or that does not cover the new form's items, invalid
+        ``population`` / ``synthetic_weight``, or (true-score method) a multidimensional fit or a
+        test characteristic curve that decreases.
     """
-    check_x64()
-    # True-score equating uses the item parameters only (DESIGN.md §34.14).
-    new = _require_fit(new, "new", allow_regression=method == "true_score")
-    old = _require_fit(old, "old", allow_regression=method == "true_score")
-    if not isinstance(se, bool):
-        raise SpecificationError(f"se must be a bool, got {se!r}.")
+    check_precision()
     if method not in get_args(EquatingMethod):
         raise SpecificationError(
             f"Unknown method={method!r}; use one of {list(get_args(EquatingMethod))}."
+        )
+    if method == "true_score":
+        for role, res in (("new", new), ("old", old)):
+            if isinstance(res, FitResult) and res._model.n_factors != 1:
+                raise SpecificationError(
+                    f"{role} has {res._model.n_factors} factors; true-score equating is defined "
+                    "for unidimensional models only (tau(theta) = x has no single solution with "
+                    'more factors). Use method="observed_score".'
+                )
+    # True-score equating uses the item parameters only (DESIGN.md §34.14).
+    regression, multi = method == "true_score", method == "observed_score"
+    new = _require_fit(new, "new", allow_regression=regression, multidimensional=multi)
+    old = _require_fit(old, "old", allow_regression=regression, multidimensional=multi)
+    if not isinstance(se, bool):
+        raise SpecificationError(f"se must be a bool, got {se!r}.")
+    n_factors = new._model.n_factors
+    if old._model.n_factors != n_factors:
+        raise SpecificationError(
+            f"new has {n_factors} factor(s) and old has {old._model.n_factors}; both forms need "
+            "the same number of factors."
+        )
+    factor_names = new._model.factor_names if n_factors > 1 else ()
+    if factor_names and link is None and old._model.factor_names != factor_names:
+        raise SpecificationError(
+            f"new has factors {list(factor_names)} and old has factors "
+            f"{list(old._model.factor_names)}; without a link= the factors must be the same, in "
+            "the same order."
         )
     if population not in get_args(EquatingPopulation):
         raise SpecificationError(
@@ -797,7 +891,9 @@ def irt_equate(
     old_group_name = _resolve_group(old, old_group, "old_group")
     new_names = _resolve_items(new, new_items, "new_items")
     old_names = _resolve_items(old, old_items, "old_items")
-    slope, intercept = _link_constants(link, new_group_name, new_names, "new", "new_group")
+    slope, intercept = _link_constants(
+        link, new_group_name, new_names, "new", "new_group", factor_names
+    )
     if link is not None and link._target_group != old_group_name:
         raise SpecificationError(
             f"link maps group {link._source_group!r} onto {link._target_group!r}, but the "
@@ -855,8 +951,11 @@ def irt_equate(
         )
 
     equated, f_new, g_old = _observed_score_equate(new_spec, old_spec, weight)
-    new_lo, new_hi = _asymptotes(new_spec)
-    old_lo, old_hi = _asymptotes(old_spec)
+    if n_factors == 1:
+        new_lo, new_hi = _asymptotes(new_spec)
+        old_lo, old_hi = _asymptotes(old_spec)
+    else:  # the TCC is a surface: no asymptotes, and the observed-score method needs none
+        new_lo = new_hi = old_lo = old_hi = math.nan
     ose_table = pd.DataFrame({"score": np.arange(new_spec.max_score + 1), "equated": equated})
     if se:
         ose_table["equated_se"] = _equated_se(
@@ -886,6 +985,7 @@ def irt_equate(
     )
 
 
+@full_precision
 def score_distribution(
     res: FitResult, *, items: Iterable[str] | None = None, group: str | None = None
 ) -> pd.DataFrame:
@@ -903,7 +1003,9 @@ def score_distribution(
     Parameters
     ----------
     res : FitResult
-        A fitted unidimensional model.
+        A fitted model. With :math:`D>1` factors :math:`\boldsymbol\theta_q` are the nodes of
+        the :math:`D`-dimensional quadrature grid; bifactor and two-tier models are not
+        supported.
     items : list of str, optional
         Items of the form; default all items.
     group : str, optional
@@ -916,14 +1018,13 @@ def score_distribution(
 
     Raises
     ------
-    PrecisionError
-        If JAX is not configured for 64-bit floating point.
     SpecificationError
-        For a multidimensional model, unknown or duplicated items, or a missing or unknown
+        For a bifactor, two-tier or latent-regression model, a fit whose quadrature has no
+        shared grid (adaptive QMC), unknown or duplicated items, or a missing or unknown
         ``group``.
     """
-    check_x64()
-    res = _require_fit(res, "res")
+    check_precision()
+    res = _require_fit(res, "res", multidimensional=True)
     spec = _build_form(
         res, _resolve_items(res, items, "items"), _resolve_group(res, group, "group")
     )
@@ -963,9 +1064,9 @@ def _conversion_se(
     by :func:`~flexpyirt.linking.delta_vcov`. Scores with an infinite :math:`\theta` get NaN.
     """
     make = _form_maker(res, spec.items, group)
-    eta = jnp.asarray(res._eta, dtype=jnp.float64)
+    eta = jnp.asarray(res._eta, dtype=float)
     a0, b0 = float(spec.form.slope), float(spec.form.intercept)
-    ab = jnp.asarray([a0, b0], dtype=jnp.float64)
+    ab = jnp.asarray([a0, b0], dtype=float)
     finite = np.isfinite(theta)
     scores = jnp.asarray(np.arange(theta.size, dtype=np.float64))
     theta0 = jnp.asarray(np.where(finite, theta, 0.0))
@@ -1029,6 +1130,7 @@ def _scale_theta(spec: _FormSpec, method: ScaleMethod) -> tuple[np.ndarray, np.n
     )
 
 
+@full_precision
 def scale_table(
     res: FitResult,
     *,
@@ -1113,15 +1215,13 @@ def scale_table(
 
     Raises
     ------
-    PrecisionError
-        If JAX is not configured for 64-bit floating point.
     SpecificationError
         For a multidimensional model, unknown or duplicated items, a missing or unknown
         ``group``, a non-positive ``slope``, ``lowest >= highest``, a negative ``n_digits``, a
         ``link`` that does not start from this form's group or items, ``se=True`` without the
         covariances it needs, or (``"true_score"``) a test characteristic curve that decreases.
     """
-    check_x64()
+    check_precision()
     res = _require_fit(res, "res")
     if method not in get_args(ScaleMethod):
         raise SpecificationError(

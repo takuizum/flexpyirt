@@ -49,8 +49,9 @@ res.m2(data, group=group)
 
 Three things to know before you start:
 
-- **Enable 64-bit floats.** `jax.config.update("jax_enable_x64", True)` before the first fit;
-  without it `fit()` raises `PrecisionError`.
+- **Enable 64-bit floats to match mirt.** `jax.config.update("jax_enable_x64", True)` before the
+  first fit. Without it flexpyirt computes in 32-bit floating point, which agrees with mirt only to
+  about the convergence tolerance (and warns once).
 - **Categories start at 0.** mirt accepts any integer codes; flexpyirt expects `0, 1, ..., K-1`
   (subtract 1 from data coded from 1). Missing responses are `NaN`.
 - **Standard errors are on by default.** mirt computes none unless `SE = TRUE`; flexpyirt uses
@@ -66,6 +67,7 @@ Three things to know before you start:
 | `itemtype = "Rasch"` on polytomous items | `PCM(n_categories=K)` |
 | a vector of `itemtype`s | `Model.from_items({"x1": TwoPL(), "s1": GRM(n_categories=4)})` |
 | `mirt.model("F1 = 1-6\nF2 = 6-10\nCOV = F1*F2")` | `.with_factors({"F1": [...], "F2": [...]})` (correlated by default; `correlated=False` for orthogonal) |
+| `mirt(data, 2)` (exploratory, `D` factors) | `.with_exploratory_factors(2)` (2 to 9 factors) |
 | `bfactor(data, specific)` | `.with_bifactor(specific={"s1": [...], ...})` |
 | `bfactor(data, specific, model2 = ...)` (two-tier) | `.with_two_tier(primary={...}, specific={...})` |
 | `multipleGroup(..., group = g)` | `.with_groups(ref=Normal.standard(), focal=Normal.free())` and `fit(..., group=g)` |
@@ -79,6 +81,8 @@ Three things to know before you start:
 | `dentype = "Davidian-k"` | `.with_latent(DavidianCurve(k))` |
 | `dentype = "mixture-k"` | `.with_latent(NormalMixture(k))` (one common set of items; see below) |
 | `survey.weights = w` | `fit(..., weights=w)` (use `se="sandwich"`, optionally with `cluster=`) |
+| `covdata = x, formula = ~ ses` (latent regression) | `.with_latent_regression(["ses"])` and `fit(..., covariates=x)` |
+| `itemdesign =`, `item.formula =` (LLTM) | `.with_item_design(design)` |
 
 ## Estimation settings
 
@@ -91,7 +95,9 @@ Three things to know before you start:
 | `SE = TRUE, SE.type = "Oakes"` | `se="oakes"` (the default) |
 | `SE.type = "sandwich"` / `"crossprod"` | `se="sandwich"` / `se="crossprod"`; also `se="hessian"` |
 | `SE = FALSE` (mirt's default) | `se=None` |
-| `verbose = TRUE` | `progress=True` |
+| `verbose = TRUE` | `progress=True` (the default) |
+| `method = "MHRM"` (`SE.type = "MHRM"`) | `method=MHRM()` with `key=jax.random.key(0)` (`se="louis"`); multidimensional models only |
+| `method = "QMCEM"` | `quadrature=Quadrature.qmc()` (fixed nodes, so the results agree up to quasi-Monte Carlo error) or `Quadrature.adaptive_qmc()` |
 
 ## Results
 
@@ -102,6 +108,8 @@ Three things to know before you start:
 | `coef(mod)$GroupPars` | `res.latent` (`mean`, `var` or factor `cor_12`, with SEs) |
 | `logLik(mod)`, `extract.mirt(mod, "AIC")` | `res.loglik`, `res.aic`, `res.bic`, `res.n_params` |
 | `summary(mod)`, printing `mod` | `res.summary()`, `print(res)` |
+| `summary(mod, rotate = "oblimin")` | `res.loadings(rotation="oblimin")` |
+| `coef(mod, rotate = "oblimin")`, `fscores(mod, rotate = )` | `res.rotate("oblimin")`, then `.score(data)` |
 | `vcov(mod)` | `res.vcov` (rows in `free_id` order of `res.parameters`) |
 | saving with `saveRDS(mod)` | `res.to_json(path)` / `FitResult.from_json(path)` |
 
@@ -124,6 +132,11 @@ Three things to know before you start:
 | `itemfit(mod, fit_stats = c("infit"))` | `res.item_fit(data, statistics=("infit", "outfit"))` |
 | `M2(mod)` | `res.m2(data)` |
 | `anova(mod1, mod2)` | `compare_fits(res1, res2)` |
+| `boot.mirt(mod, R = 500)` | `res.bootstrap(data, n_replicates=500, key=jax.random.key(0), kind="nonparametric")` |
+| `wald(mod)` | `res.wald(...)` |
+| `PLCI.mirt(mod)` | `res.profile_ci(data)` |
+| `lagrange(mod, parnum)` | `res.lagrange(data, free=[...])` |
+| `pirt(bfactor_fit)` (projective IRT) | `project(res, data)` |
 | `residuals(mod, type = "LD")` / `"Q3"` | `res.local_dependence(data)` (both, in `.pairs`) |
 | `residuals(mod, type = "JSI")` | `res.jsi(data)` |
 | `DIF(mod, which.par = c("a1", "d"), scheme = "add")` / `"drop"` | `res.dif(data, group=group, items=[...])` / `scheme="drop"` |
@@ -158,14 +171,14 @@ each case. The ones you are most likely to meet:
   the estimates differ slightly until the grid is widened in both programs.
 - **`dentype = "mixture-k"`** in mirt is a mixture IRT model with class-specific items by
   default; `NormalMixture` is the model with one set of items.
-- **`M2()`** differs for 3PL / 4PL and GPCM items, for multiple groups and with missing
-  responses, where flexpyirt uses exact derivatives and weights.
+- **`M2()`** of older versions of mirt (up to 1.48.5) differs with free latent parameters, for multiple
+  groups and with missing responses, where flexpyirt uses exact derivatives and weights; mirt 1.49 agrees.
 - **Empirical histograms** are standardized in flexpyirt, so the scale is identified without fixed
   items.
 
 ## Not available in flexpyirt
 
-Exploratory multidimensional models and rotation, MH-RM and MCEM estimation, `mixedmirt()`
-(explanatory IRT), cognitive diagnosis models, and item types beyond those listed above (for
-example 5PL, nested logit, ideal-point models). Item models of your own can be written in Python
+MCEM and QMCEM estimation, `mixedmirt()` (explanatory IRT with random effects), cognitive
+diagnosis models, and item types beyond those listed above (for example 5PL, nested logit,
+ideal-point models). Item models of your own can be written in Python
 ([user guide](guide.md#20-user-defined-item-models)).

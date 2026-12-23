@@ -45,7 +45,7 @@ from flexpyctt.dimensionality import (
 )
 
 from flexpyirt._compile import coerce_responses
-from flexpyirt._precision import check_x64
+from flexpyirt._precision import check_precision, full_precision
 from flexpyirt._progress import ProgressLine, check_progress, progress_line
 from flexpyirt.errors import FlexpyirtWarning, SpecificationError
 
@@ -194,6 +194,7 @@ class ModelParallelAnalysisResult:
     n_skipped: int
 
 
+@full_precision
 def model_parallel_analysis(
     fit: FitResult,
     data: pd.DataFrame | np.ndarray,
@@ -203,7 +204,7 @@ def model_parallel_analysis(
     eigen_type: ModelEigenType = "max",
     zero_cell_correction: float = 0.5,
     item_names: list[str] | None = None,
-    progress: bool = False,
+    progress: bool = True,
 ) -> ModelParallelAnalysisResult:
     r"""Model-based (modified) parallel analysis of a fitted unidimensional model.
 
@@ -241,7 +242,7 @@ def model_parallel_analysis(
         Passed to :func:`flexpyctt.polychoric`.
     item_names : list of str, optional
         Column names when ``data`` is an array.
-    progress : bool, default False
+    progress : bool, default True
         If ``True``, show the number of simulated data sets done on ``sys.stderr``.
 
     Returns
@@ -252,15 +253,13 @@ def model_parallel_analysis(
     ------
     SpecificationError
         Unsupported model, invalid options or data.
-    PrecisionError
-        If JAX is not running in 64-bit mode.
 
     Warns
     -----
     FlexpyirtWarning
         If some simulated data sets had to be skipped.
     """
-    check_x64()
+    check_precision()
     check_progress(progress)
     fit._require_unweighted("model_parallel_analysis()")
     fit._require_unidimensional_normal("model_parallel_analysis()")
@@ -383,6 +382,7 @@ class DimensionalityResult:
         return self.summary()
 
 
+@full_precision
 def dimensionality(
     data: pd.DataFrame | np.ndarray,
     *,
@@ -396,7 +396,7 @@ def dimensionality(
     detect_threshold: float = 0.2,
     max_clusters: int = 4,
     item_names: list[str] | None = None,
-    progress: bool = False,
+    progress: bool = True,
 ) -> DimensionalityResult:
     r"""Run several dimensionality diagnostics and report them side by side.
 
@@ -459,7 +459,7 @@ def dimensionality(
         Largest number of clusters searched by :func:`exploratory_detect`.
     item_names : list of str, optional
         Column names when ``data`` is an array and ``fit`` is given.
-    progress : bool, default False
+    progress : bool, default True
         If ``True``, show which diagnostic is running on ``sys.stderr`` (and the replications of
         :func:`model_parallel_analysis`).
 
@@ -471,10 +471,8 @@ def dimensionality(
     ------
     SpecificationError
         Invalid options or data, or a ``fit`` that question (B) does not support.
-    PrecisionError
-        If JAX is not running in 64-bit mode.
     """
-    check_x64()
+    check_precision()
     check_progress(progress)
     for name, value, lo, hi in (
         ("alpha", alpha, 0.0, 1.0),
@@ -725,7 +723,7 @@ def _diagnose(
         )
         try:
             line.update("M2", force=True)
-            m2 = fit.m2(frame)
+            m2 = fit.m2(frame, progress=False)
         except SpecificationError as exc:
             results["m2"] = None
             rows.append(

@@ -5,16 +5,33 @@ The mirt comparison is ``tests/test_mirt_v65_wald_plci.py`` (V65).
 
 from __future__ import annotations
 
+import math
+import sys
 import warnings
 from functools import cache
+from typing import Any, NamedTuple
 
+import jax.numpy as jnp
 import numpy as np
 import pandas as pd
 import pytest
 import scipy.stats
 
-from flexpyirt import BAEM, FitResult, Model, Normal, Quadrature, Rasch, TwoPL, fit
-from flexpyirt.errors import FlexpyirtWarning, SpecificationError
+from flexpyirt import (
+    BAEM,
+    FitResult,
+    LogNormalPrior,
+    Model,
+    Normal,
+    NormalPrior,
+    Quadrature,
+    Rasch,
+    TwoPL,
+    fit,
+    inference,
+)
+from flexpyirt._compile import TABLE_COLUMNS, compile_problem
+from flexpyirt.errors import ConvergenceWarning, FlexpyirtWarning, SpecificationError
 
 ITEMS = [f"i{j}" for j in range(6)]
 QUAD = Quadrature.equispaced(41, bounds=(-6, 6))
@@ -206,3 +223,256 @@ def test_weighted_profile_errors() -> None:
         res.profile_ci(_data(), params=["i0.a"], weights=2 * _weights())
     with pytest.raises(SpecificationError, match="has none"):
         _fit().profile_ci(_data(), params=["i0.a"], weights=_weights())
+
+
+# --- priors and convergence of the refits (#286, #289) -----------------------------------------
+
+_PATTERNS = ((0.0, 0.0), (0.0, 1.0), (1.0, 0.0), (1.0, 1.0))
+_PRIOR_SD = 1.0 / math.sqrt(2.0 * math.pi)
+"""A normal prior with this SD has the log density ``-pi * v**2`` (its constant is 0)."""
+
+
+def _two_items(slope: float = 1.0) -> tuple[Model, pd.DataFrame]:
+    """Two items with fixed slopes and free intercepts; each response pattern three times."""
+    data = pd.DataFrame(np.repeat(np.array(_PATTERNS), 3, axis=0), columns=["i", "j"])
+    model = Model.uniform(TwoPL(), items=["i", "j"]).fix(item="i", a=slope).fix(item="j", a=slope)
+    return model, data
+
+
+def test_profile_includes_the_prior_of_the_profiled_parameter() -> None:
+    """The interval of a parameter with a prior is the posterior's, not the likelihood's (#286).
+
+    End points ``+-0.679053`` and ``+-1.384804`` are the audit's R calculations (mirt and TAM
+    probability kernels) for the prior and the no-prior control.
+    """
+    model, data = _two_items()
+    method = BAEM(tol=1e-10)
+    plain = fit(model, data, method=method).profile_ci(data, params=["i.d"]).iloc[0]
+    assert plain["lower"] == pytest.approx(-1.384804, abs=2e-6)
+    assert plain["upper"] == pytest.approx(1.384804, abs=2e-6)
+
+    with_prior = model.prior(param="d", dist=NormalPrior(0.0, _PRIOR_SD), items=["i"])
+    res = fit(with_prior, data, method=method)
+    ci = res.profile_ci(data, params=["i.d"]).iloc[0]
+    assert ci["lower"] == pytest.approx(-0.679053, abs=2e-6)
+    assert ci["upper"] == pytest.approx(0.679053, abs=2e-6)
+    # The Wald interval from the SE (the inverse negative posterior Hessian) is close to it.
+    rows = res.parameters
+    se = float(rows.loc[(rows["item"] == "i") & (rows["param"] == "d"), "se"].iloc[0])
+    assert ci["upper"] == pytest.approx(1.959964 * se, rel=2e-2)
+    # The posterior deviance at an end point is the cut-off.
+    critical = scipy.stats.chi2.ppf(0.95, 1)
+    for end in ("lower", "upper"):
+        value = float(ci[end])
+        refit = fit(model.fix(item="i", d=value), data, method=method, se=None)
+        log_posterior = refit.loglik - math.pi * value**2
+        assert 2 * (res.log_posterior - log_posterior) == pytest.approx(critical, abs=1e-5)
+
+
+@pytest.mark.parametrize("profiled", ["shared_intercept", "slope"])
+def test_profile_counts_a_prior_once_in_the_parameters_own_scale(profiled: str) -> None:
+    """A prior on a shared parameter is added once; a log-normal prior is on the slope itself."""
+    rng = np.random.default_rng(286)
+    items = ["i", "j", "k"]
+    theta = rng.normal(size=300)
+    p = 1 / (1 + np.exp(-(1.2 * theta[:, None] + np.array([0.3, 0.3, -0.5]))))
+    data = pd.DataFrame((rng.random(p.shape) < p).astype(float), columns=items)
+    base = Model.uniform(TwoPL(), items=items)
+    if profiled == "shared_intercept":
+        prior: NormalPrior | LogNormalPrior = NormalPrior(-0.5, 0.2)
+        model = base.equal_across_items(items=["i", "j"], params=["d"]).prior(
+            param="d", dist=prior, items=["i", "j"]
+        )
+        label = "i.d"
+
+        def restricted(value: float) -> Model:
+            return base.fix(item="i", d=value).fix(item="j", d=value)
+    else:
+        prior = LogNormalPrior(0.0, 0.3)
+        model = base.prior(param="a", dist=prior, items=["k"])
+        label = "k.a"
+
+        def restricted(value: float) -> Model:
+            return base.fix(item="k", a=value)
+
+    method = BAEM(tol=1e-9, max_iter=20000)
+    res = fit(model, data, quadrature=QUAD, method=method)
+    ci = res.profile_ci(data, params=[label]).iloc[0]
+    assert ci["lower"] < ci["estimate"] < ci["upper"]
+    critical = scipy.stats.chi2.ppf(0.95, 1)
+    for end in ("lower", "upper"):
+        value = float(ci[end])
+        refit = fit(restricted(value), data, quadrature=QUAD, method=method, se=None)
+        log_posterior = refit.loglik + float(prior.log_pdf(value))
+        assert 2 * (res.log_posterior - log_posterior) == pytest.approx(critical, abs=2e-5)
+
+
+def test_profile_refits_run_to_convergence() -> None:
+    """A fit stopped by a small ``max_iter`` still gets converged refits (#289).
+
+    With slopes 3, zero starts and ``max_iter=1`` the fit is at its maximum by symmetry, but a
+    refit with ``i.d`` fixed needs many iterations. ``+-2.350978`` is the audit's R value.
+    """
+    model, data = _two_items(slope=3.0)
+    res = fit(model, data, method=BAEM(tol=1e-10, max_iter=1))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ci = res.profile_ci(data, params=["i.d"]).iloc[0]
+    assert ci["lower"] == pytest.approx(-2.350978, abs=2e-6)
+    assert ci["upper"] == pytest.approx(2.350978, abs=2e-6)
+
+
+def test_profile_end_is_nan_when_a_refit_does_not_converge(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A refit that is still short of its maximum gives a NaN end and a warning (#289)."""
+    monkeypatch.setattr(inference, "_PROFILE_MAX_ITER", 1)
+    monkeypatch.setattr(inference, "_PROFILE_RESTARTS", 1)
+    model, data = _two_items(slope=3.0)
+    res = fit(model, data, method=BAEM(tol=1e-10, max_iter=1))
+    with pytest.warns(ConvergenceWarning) as caught:
+        ci = res.profile_ci(data, params=["i.d"]).iloc[0]
+    assert np.isnan(ci["lower"]) and np.isnan(ci["upper"])
+    assert not ci["lower_at_bound"] and not ci["upper_at_bound"]
+    messages = [str(w.message) for w in caught]
+    assert any("i.d fixed did not converge" in m and "lower end" in m for m in messages)
+    assert any("i.d fixed did not converge" in m and "upper end" in m for m in messages)
+
+
+def test_profile_is_nan_when_the_maximum_does_not_converge(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without a converged maximum there is nothing to profile from (#289)."""
+    monkeypatch.setattr(inference, "_PROFILE_MAX_ITER", 1)
+    monkeypatch.setattr(inference, "_PROFILE_RESTARTS", 1)
+    data = _data()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        res = fit(
+            Model.uniform(TwoPL(), items=ITEMS), data, quadrature=QUAD, method=BAEM(max_iter=1)
+        )
+    with pytest.warns(ConvergenceWarning, match="refit of the maximum"):
+        ci = res.profile_ci(data, params=["i0.a", "i3.d"])
+    assert list(ci["parameter"]) == ["i0.a", "i3.d"]
+    assert ci[["lower", "upper"]].isna().all().all()
+
+
+# --- which refits are accepted (#296) -----------------------------------------------------------
+
+
+class _FakeRun(NamedTuple):
+    """The fields of an EM result that ``_converged_em`` reads."""
+
+    eta: np.ndarray
+    log_posterior: float
+    converged: bool
+    log_posterior_history: np.ndarray
+    n_iter: int
+
+
+def _fake_runs(
+    monkeypatch: pytest.MonkeyPatch, log_posteriors: list[float], scores: list[float], **fields: Any
+) -> list[int]:
+    """Make ``_converged_em`` see these runs in turn, with these projected scores."""
+    calls: list[int] = []
+
+    def run_em(problem: Any, start: Any, method: Any) -> tuple[_FakeRun, int]:
+        value = log_posteriors[len(calls)]
+        calls.append(len(calls))
+        run = _FakeRun(
+            eta=fields.get("eta", np.zeros(2)),
+            log_posterior=value,
+            converged=fields.get("converged", False),
+            log_posterior_history=fields.get("history", np.array([value - 1.0, value])),
+            n_iter=2,
+        )
+        return run, 0
+
+    # ``flexpyirt.fit`` the attribute is the function; the module is in ``sys.modules``.
+    monkeypatch.setattr(sys.modules["flexpyirt.fit"], "_run_em", run_em)
+    monkeypatch.setattr(inference, "_projected_score", lambda problem, eta: scores[len(calls) - 1])
+    return calls
+
+
+class _FakeProblem:
+    counts = np.ones(3)
+
+
+def _accept(monkeypatch: pytest.MonkeyPatch, *args: Any, **fields: Any) -> tuple[bool, int]:
+    calls = _fake_runs(monkeypatch, *args, **fields)
+    try:
+        inference._converged_em(_FakeProblem(), np.zeros(2), BAEM())  # type: ignore[arg-type]
+    except inference._UnconvergedError:
+        return False, len(calls)
+    return True, len(calls)
+
+
+def test_refit_with_a_stationary_converged_run_is_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _accept(monkeypatch, [10.0], [0.0], converged=True) == (True, 1)
+
+
+def test_refit_that_only_stopped_rising_is_not_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A log posterior that stays at 10 with a score that is not 0 is not a maximum."""
+    assert _accept(monkeypatch, [10.0] * 5, [1e-3] * 5) == (False, 5)
+    # Meeting ``tol`` is not enough either: the run is continued, then refused.
+    assert _accept(monkeypatch, [10.0] * 5, [1e-3] * 5, converged=True) == (False, 5)
+
+
+def test_refit_is_accepted_once_a_continuation_is_stationary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """EM creeping to a bound never meets ``tol``; a continuation at a stationary point does."""
+    assert _accept(monkeypatch, [10.0, 10.5, 10.6], [1e-3, 1e-3, 1e-7]) == (True, 3)
+    # A first run that did not meet ``tol`` is continued even if its score is small.
+    assert _accept(monkeypatch, [10.0, 10.0], [0.0, 0.0]) == (True, 2)
+
+
+def test_refit_whose_log_posterior_falls_is_not_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _accept(monkeypatch, [10.0, 9.0], [1e-3, 0.0]) == (False, 2)
+    falling = np.array([10.0, 9.0])
+    assert _accept(monkeypatch, [9.0], [0.0], converged=True, history=falling) == (False, 1)
+    # Rounding alone is allowed.
+    wobble = np.array([10.0, 10.0 - 1e-14])
+    assert _accept(monkeypatch, [10.0], [0.0], converged=True, history=wobble) == (True, 1)
+
+
+def test_refit_with_non_finite_values_is_not_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _accept(monkeypatch, [np.nan], [0.0], converged=True) == (False, 1)
+    bad_eta = np.array([0.0, np.inf])
+    assert _accept(monkeypatch, [10.0], [0.0], converged=True, eta=bad_eta) == (False, 1)
+    assert _accept(monkeypatch, [10.0] * 5, [np.inf] * 5, converged=True)[0] is False
+
+
+def test_projected_score_is_zero_at_a_maximum_on_a_bound() -> None:
+    """Interior parameters need a zero score; one on a bound needs the score to point outside."""
+    rng = np.random.default_rng(7)
+    theta = rng.normal(0, 0.05, 150)
+    p = 1 / (1 + np.exp(-(theta[:, None] + np.linspace(-1, 1, 5))))
+    data = pd.DataFrame(
+        (rng.random(p.shape) < p).astype(float), columns=[f"r{j}" for j in range(5)]
+    )
+    model = Model.uniform(Rasch(), items=data.columns).with_latent(Normal(free_var=True))
+    res = fit(model, data, method=BAEM(tol=1e-9, max_iter=20000), se=None)
+    table = res.parameters[list(TABLE_COLUMNS)].copy()
+    table["value"] = res.parameters["estimate"].to_numpy()
+    prep = inference.prepare_design(
+        res, "test", data, group=None, item_names=None, table=table, weights=None, cluster=None
+    )
+    problem = compile_problem(model, prep.y, prep.group, prep.table, res._quadrature).problem
+    eta = np.asarray(res._eta, dtype=float)
+    variance = list(res.free_parameter_names).index("latent.var")
+    assert eta[variance] < 0.01  # the maximum is at variance 0
+    at_bound = eta.copy()
+    at_bound[variance] = 1e-9  # next to the bound: the score is not finite at exactly 0
+    # At the estimates the intercepts are stationary; moving one of them is not.
+    moved = at_bound.copy()
+    moved[(variance + 1) % eta.shape[0]] += 0.05
+    assert inference._projected_score(problem, jnp.asarray(moved)) > 1e-3
+    # The variance's score is negative (the likelihood rises towards 0), which a point on
+    # the bound is allowed to have and a point inside is not.
+    inside = at_bound.copy()
+    inside[variance] = 0.05
+    assert inference._projected_score(problem, jnp.asarray(inside)) > 1e-5
+    assert inference._projected_score(problem, jnp.asarray(at_bound)) < 1e-5
+    exactly = at_bound.copy()
+    exactly[variance] = 0.0
+    assert inference._projected_score(problem, jnp.asarray(exactly)) == math.inf
+    assert inference._projected_score(problem, jnp.asarray(at_bound - 1.0)) == math.inf

@@ -91,6 +91,24 @@ def test_newton_reaches_interior_optimum_and_keeps_fixed_coordinates() -> None:
     np.testing.assert_allclose(x, [3.0, 0.0, 5.0], atol=1e-12)
 
 
+def test_newton_step_is_not_halved_on_round_off() -> None:
+    """A full step that loses only round-off is a tie, not a decrease (#256).
+
+    Near the maximum the true increase of a Newton step is the size of the round-off of ``f``; the
+    full step must still be taken, or the EM change dips below a tight ``tol`` too early.
+    """
+    x0 = 1.0 - 1e-7
+
+    def f(x: jax.Array) -> jax.Array:
+        # True increase of the full step: 1e-14. Round-off-sized loss at the maximum: 1.2e-14.
+        return -((x[0] - 1.0) ** 2) - jnp.where(x[0] == 1.0, 1.2e-14, 0.0)
+
+    x = newton_ascent(
+        f, jnp.array([x0]), jnp.array([True]), -jnp.full(1, jnp.inf), jnp.full(1, jnp.inf), 1
+    )
+    assert float(x[0]) == 1.0
+
+
 def test_newton_stays_inside_bounds() -> None:
     """Iterates stay strictly inside the bounds and approach a bound that holds the optimum."""
 

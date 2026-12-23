@@ -128,15 +128,6 @@ def _for_mirt_scores(res: FitResult, d: int) -> FitResult:
     )
 
 
-def _gpcm_slope_scale(key: str) -> np.ndarray:
-    """mirt's coef(rotate = ) leaves GPCM slopes (K > 2) multiplied by sqrt((K - 1) 1.702)."""
-    case = _case(key)
-    if case["meta"]["itemtype"] != "gpcm":
-        return np.ones(len(case["items"]))
-    k = int(np.max(case["patterns"])) + 1
-    return np.full(len(case["items"]), np.sqrt((k - 1) * 1.702))
-
-
 def _check_unrotated(key: str, tol_param: float, tol_loglik: float, tol_se: float | None) -> None:
     case = _case(key)
     res = _fit(key)
@@ -233,32 +224,28 @@ def test_rotations_match_mirt(key: str, mirt_rotation: str) -> None:
     assert rotated.loglik == res.loglik
     d = case["meta"]["n_factors"]
     slopes = rotated.items[[f"a{m + 1}" for m in range(d)]].to_numpy(dtype=float)
-    slopes = slopes * (_gpcm_row_signs(key) * _gpcm_slope_scale(key))[:, None]
-    np.testing.assert_allclose(slopes, np.asarray(ref["slopes"]), atol=10 * tol)
+    # mirt's coef(rotate = ) returns the rotated model's slopes also for GPCM (K > 2) since mirt
+    # 1.48.7 (philchalmers/mirt ced91ea); before, they kept the factor sqrt((K - 1) 1.702) and
+    # the row sign of the standardized loadings (VALIDATION.md, "R and mirt versions").
+    # A GPCM fit can end in either mirror image: mirt's standardized loadings do not show it (they
+    # carry the row sign of the first slope), but its rotated slopes and scores are both reflected.
+    # Which image depends on the machine, not on mirt. One sign per factor serves both.
+    ref_slopes = np.asarray(ref["slopes"])
+    sign = np.sign(np.sum(slopes * ref_slopes, axis=0))
+    if case["meta"]["itemtype"] != "gpcm":
+        assert np.all(sign == 1.0)
+    np.testing.assert_allclose(slopes * sign, ref_slopes, atol=10 * tol)
     patterns = pd.DataFrame(np.asarray(case["eap_patterns"], dtype=float), columns=case["items"])
-    if case["meta"]["itemtype"] == "gpcm":
-        return  # mirt scores a different model for exploratory GPCM; see _GPCM_SCORES.
     scores = _for_mirt_scores(rotated, d).score(patterns, method="EAP")
-    eap = scores[[f"theta_F{m + 1}" for m in range(d)]].to_numpy()
+    eap = scores[[f"theta_F{m + 1}" for m in range(d)]].to_numpy() * sign
     np.testing.assert_allclose(
         eap, np.asarray(ref["eap"]), atol=2 * tol if mirt_rotation == "promax" else TOL_EAP
     )
 
 
-# mirt's fscores() for an exploratory GPCM model, even with rotate = "none", rebuilds the slopes
-# from its standardized loadings without undoing the GPCM factor sqrt((K - 1) 1.702) or the
-# per-item reflection by the sign of the first slope, so it scores another model: flexpyirt's
-# EAPs on that model (slopes times the factor and the sign) reproduce mirt's within 8e-4
-# (2026-12-02; VALIDATION.md, "mirt settings and known differences"). Only the 2PL and GRM EAPs
-# are compared.
-_GPCM_SCORES = "mirt scores a rebuilt model for exploratory GPCM"
-
-
 def test_unrotated_eap_matches_mirt() -> None:
     for key in GRID_CASES:
         case = _case(key)
-        if case["meta"]["itemtype"] == "gpcm":
-            continue  # _GPCM_SCORES
         d = case["meta"]["n_factors"]
         sign = _mirt_signs(case, d)
         patterns = pd.DataFrame(

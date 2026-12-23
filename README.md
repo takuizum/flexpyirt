@@ -50,7 +50,7 @@ import pandas as pd
 
 from flexpyirt import Model, TwoPL, fit
 
-jax.config.update("jax_enable_x64", True)  # flexpyirt computes in 64-bit floating point
+jax.config.update("jax_enable_x64", True)  # 64-bit floating point (32-bit without this line)
 
 # Simulated 2PL responses: 1000 respondents, 10 items
 rng = np.random.default_rng(1)
@@ -73,9 +73,10 @@ print(res)
 FitResult(loglik=-6268.2427, n_params=20, n_obs=1000, converged in 16 iterations, se=oakes)
 ```
 
-flexpyirt computes in 64-bit floating point. The JAX setting belongs to you, so the library does not
-change it: enable it once before fitting, as in the first lines above (otherwise `fit()` raises
-`PrecisionError`).
+flexpyirt computes in the precision JAX runs in: 64-bit floating point when `jax_enable_x64` is on,
+as in the first lines above, and 32-bit otherwise (JAX's default). The JAX setting belongs to you, so
+the library does not change it. The comparisons with R mirt are made in 64-bit; 32-bit agrees with
+it to about the convergence tolerance on typical models and is much faster on most GPUs and TPUs.
 
 **Item parameters** are in `res.items`, with standard errors:
 
@@ -140,8 +141,8 @@ ax_ellipses = plot_parameter_ellipses(res)
 
 ![Estimates of d and a with their joint sampling ellipses](https://raw.githubusercontent.com/takuizum/flexpyirt/main/docs/images/readme/parameter_ellipses.png)
 
-The points are the observed proportions of correct responses in ten groups of respondents sorted by
-their ability estimate. Test characteristic curves, Wright maps and per-group curves for DIF are
+The points are the observed proportions of correct responses in five groups of respondents sorted by
+their ability estimate (each item's group is formed from the estimate without that item). Test characteristic curves, Wright maps and per-group curves for DIF are
 drawn in the same way (see [plots](https://takuizum.github.io/flexpyirt/guide/#plots) in the user guide). The ellipses show how
 precisely each item's intercept and slope are estimated together, and how strongly their estimates
 correlate (see [standard errors](https://takuizum.github.io/flexpyirt/guide/#6-standard-errors)).
@@ -151,8 +152,8 @@ correlate (see [standard errors](https://takuizum.github.io/flexpyirt/guide/#6-s
 | Area | What is available |
 |---|---|
 | Item models | Rasch, 2PL, 3PL, 4PL, graded response, (generalized) partial credit, nominal; user-defined models |
-| Model structure | multiple groups with anchor items, fixed item parameter calibration (FIPC), equality constraints, confirmatory 2–3 factor, bifactor and two-tier models |
-| Estimation | marginal maximum likelihood by Bock–Aitkin EM (optionally accelerated), priors (MAP), missing responses, sampling weights; standard errors by Oakes' identity, the Hessian or the sandwich estimator |
+| Model structure | multiple groups with anchor items, fixed item parameter calibration (FIPC), equality constraints, confirmatory (2–3 factors on product grids, up to 9 with quasi-Monte Carlo quadrature), exploratory (with rotation), bifactor and two-tier models, latent regression, item designs (LLTM), projective IRT |
+| Estimation | marginal maximum likelihood by Bock–Aitkin EM (optionally accelerated), priors (MAP), missing responses, sampling weights; Metropolis–Hastings Robbins–Monro estimation for multidimensional models; standard errors by Oakes' identity, the Hessian or the sandwich estimator; bootstrap, Wald tests, profile-likelihood intervals and score tests |
 | Latent distributions | normal, empirical histogram, Davidian curves, normal mixtures |
 | Scoring | EAP, MAP, ML, WLE, plausible values, summed-score EAP |
 | Fit | S-X2, infit / outfit, person fit, $M_2$, local dependence |
@@ -172,8 +173,9 @@ distributions (linear, equipercentile and kernel equating); it is not installed 
 
 - [User guide](https://takuizum.github.io/flexpyirt/guide/) — specifying models, multiple groups, FIPC, scoring, fit, DIF,
   linking and estimation options
-- [Case studies](https://takuizum.github.io/flexpyirt/case-studies/) — notebooks that analyse public
-  data sets from start to finish, ready to run on Google Colab
+- [Tutorials and case studies](https://github.com/takuizum/flexpyirt-tutorials) — notebooks by kind of analysis, from
+  test development and model choice to scoring, DIF, linking and test assembly, ready to run on
+  Google Colab
 - [Features](https://takuizum.github.io/flexpyirt/features/) — everything flexpyirt can do, by topic
 - [Comparison with other libraries](https://takuizum.github.io/flexpyirt/comparison/) — features and speed
 - [Theory](https://takuizum.github.io/flexpyirt/theory/) — the models, the estimation algorithm, standard errors, scoring, fit

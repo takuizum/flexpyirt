@@ -13,7 +13,8 @@ The 2PL, graded and 3PL samplers also take a confirmatory pattern of several fac
 from __future__ import annotations
 
 import warnings
-from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -24,9 +25,19 @@ import pandas as pd
 from numpy.typing import ArrayLike, NDArray
 from scipy.special import logit, ndtri
 
-from flexpyirt._precision import check_x64
+from flexpyirt._names import encode_labels, label_array, names_of
+from flexpyirt._precision import check_precision, full_precision
+from flexpyirt._progress import check_progress, gibbs_reporter, gibbs_sweep, progress_line
+from flexpyirt._values import to_float_array
 from flexpyirt.errors import ConvergenceWarning, IdentificationError, SpecificationError
-from flexpyirt.experimental import _gibbs, _gibbs_exploratory, _gibbs_hmc
+from flexpyirt.experimental import (
+    _arviz,
+    _gibbs,
+    _gibbs_exploratory,
+    _gibbs_hierarchical,
+    _gibbs_hmc,
+    _gibbs_joint_hmc,
+)
 from flexpyirt.experimental._warnings import ExperimentalWarning
 from flexpyirt.experimental.diagnostics import ess_bulk, ess_tail, mcse_mean, rhat
 from flexpyirt.rotation import RotationMethod, rotate
@@ -68,6 +79,9 @@ class GibbsPriors:
     §43.13) the reference group is :math:`N(0,1)` and each focal group's mean and SD have the
     priors :math:`\mu_g\sim N(m_\mu,s_\mu^2)` and :math:`\sigma_g\sim N(m_\sigma,s_\sigma^2)`
     truncated to :math:`\sigma_g>0` (a half-normal-type prior on an SD; Gelman, 2006). For
+    :func:`gibbs_logistic_rasch` with groups (DESIGN.md §43.21) the same priors are on the
+    :math:`z` scale, relative to the reference group's SD :math:`\tau`: on the standardized mean
+    difference :math:`\mu_g/\tau` and the SD ratio :math:`\sigma_g/\tau`. For
     :func:`gibbs_probit_graded` the intercept prior is that of each threshold, the thresholds of an
     item restricted to be ordered (DESIGN.md §43.14). For the 3PL samplers the lower asymptotes
     have :math:`g_j\sim\mathrm{Beta}(\alpha_g,\beta_g)` on the natural scale (as
@@ -94,6 +108,17 @@ class GibbsPriors:
     correlation_concentration : float
         :math:`\eta>0` of the LKJ prior of the factor correlation matrix; 1 is uniform over
         correlation matrices.
+    coefficient_sd : float
+        With ``item_covariates=`` (DESIGN.md §49): the SD :math:`\tau^{-1/2}` of the normal prior
+        of every coefficient, :math:`\operatorname{vec}\mathbf B\sim N(\mathbf 0,\tau^{-1}
+        \mathbf I)`.
+    covariance_df : float
+        :math:`\nu_0>1` of the inverse-Wishart prior of the item covariance
+        :math:`\boldsymbol\Sigma` of :math:`(\log a_j,b_j)`.
+    covariance_scale_log_slope, covariance_scale_difficulty : float
+        The diagonal of the inverse-Wishart scale :math:`\boldsymbol\Psi_0`; with the default
+        :math:`\nu_0=4` the prior mean of :math:`\boldsymbol\Sigma` is
+        :math:`\boldsymbol\Psi_0/(\nu_0-3)=\operatorname{diag}(0.5^2,1^2)`.
     """
 
     slope_mean: float = 1.0
@@ -107,6 +132,10 @@ class GibbsPriors:
     guessing_alpha: float = 5.0
     guessing_beta: float = 17.0
     correlation_concentration: float = 1.0
+    coefficient_sd: float = 2.0
+    covariance_df: float = 4.0
+    covariance_scale_log_slope: float = 0.25
+    covariance_scale_difficulty: float = 1.0
 
     def __post_init__(self) -> None:
         """Validate the prior parameters."""
@@ -122,6 +151,10 @@ class GibbsPriors:
             "guessing_alpha",
             "guessing_beta",
             "correlation_concentration",
+            "coefficient_sd",
+            "covariance_df",
+            "covariance_scale_log_slope",
+            "covariance_scale_difficulty",
         ):
             value = getattr(self, name)
             if not np.isfinite(value):
@@ -134,9 +167,16 @@ class GibbsPriors:
             "guessing_alpha",
             "guessing_beta",
             "correlation_concentration",
+            "coefficient_sd",
+            "covariance_scale_log_slope",
+            "covariance_scale_difficulty",
         ):
             if getattr(self, name) <= 0:
                 raise SpecificationError(f"{name} must be positive; got {getattr(self, name)!r}")
+        if self.covariance_df <= 1:
+            raise SpecificationError(
+                f"covariance_df must exceed 1 (the dimension minus one); got {self.covariance_df!r}"
+            )
 
 
 @dataclass(frozen=True)
@@ -160,21 +200,25 @@ class GibbsResult:
     item_acceptance : numpy.ndarray, shape (n_chains,)
         Acceptance rate of the collapsed or HMC item step per chain, averaged over items (0 with
         ``item_step="augmented"`` or ``"asis"``); for the 3PL with ``guessing_step="joint"``, the
-        acceptance of the joint :math:`(a_j,d_j,g_j)` step.
+        acceptance of the joint :math:`(a_j,d_j,g_j)` step, and with ``guessing_step="hmc"`` that
+        of the joint person–item HMC transition.
     priors : GibbsPriors
         The priors used.
     settings : dict
         ``model`` (``"2pl"``, ``"3pl"``, ``"rasch"`` or ``"graded"``), ``link`` (``"probit"`` or
         ``"logit"``), ``n_warmup``, ``n_draws``, ``thin``, ``item_step``, ``location_move``,
         ``scale_move``; with ``item_step="hmc"`` also ``hmc_step_size`` and
-        ``hmc_leapfrog_steps`` (chains × items), the adapted tuning.
+        ``hmc_leapfrog_steps`` (chains × items), the adapted tuning; with the 3PL's
+        ``guessing_step="hmc"`` the same names with shape (chains,), the leapfrog steps being the
+        mean :math:`\bar L` of the uniform draw on :math:`\{1,\dots,2\bar L\}`.
     latent_sd : numpy.ndarray or None, shape (n_chains, n_draws)
         Draws of the latent SD :math:`\tau` of the Rasch model; ``None`` for the 2PL.
     group_names : tuple or None
         Group labels with several groups, the reference group first; ``None`` with one group.
     group_mean, group_sd : numpy.ndarray or None, shape (n_chains, n_draws, n_groups)
         Draws of the groups' latent means and SDs (the reference group's column is fixed at 0
-        and 1); ``None`` with one group. With ``factors=`` a last axis per factor.
+        and 1; for the Rasch model 0 and :math:`\tau`, so ``group_sd[..., 0]`` equals
+        ``latent_sd``); ``None`` with one group. With ``factors=`` a last axis per factor.
     group_sd_acceptance : numpy.ndarray or None, shape (n_chains,)
         Acceptance rate of the groups' SD step per chain, averaged over the focal groups (and
         factors).
@@ -203,6 +247,16 @@ class GibbsResult:
     communality : numpy.ndarray or None, shape (n_chains, n_draws, n_items)
         Exploratory model: the communality :math:`h_j^2=\lVert\boldsymbol\lambda_j\rVert^2` of
         each draw (rotation invariant). ``None`` otherwise.
+    covariate_names : tuple of str or None
+        With ``item_covariates=`` (DESIGN.md §49): the names of the columns of :math:`\mathbf X`,
+        ``"(intercept)"`` first when it was added. ``None`` otherwise.
+    covariates : numpy.ndarray or None, shape (n_items, n_covariates)
+        The covariate matrix :math:`\mathbf X` used, in the order of the items.
+    coefficients : numpy.ndarray or None, shape (n_chains, n_draws, n_covariates, 2)
+        Draws of :math:`\mathbf B`; the last axis is (:math:`\log a`, :math:`b`).
+    item_covariance : numpy.ndarray or None, shape (n_chains, n_draws, 2, 2)
+        Draws of :math:`\boldsymbol\Sigma`, the covariance of :math:`(\log a_j,b_j)` around
+        :math:`\mathbf B^\top\mathbf x_j`.
     """
 
     item_names: tuple[str, ...]
@@ -228,6 +282,10 @@ class GibbsResult:
     correlation_acceptance: NDArray[np.float64] | None = None
     loadings: NDArray[np.float64] | None = None
     communality: NDArray[np.float64] | None = None
+    covariate_names: tuple[str, ...] | None = None
+    covariates: NDArray[np.float64] | None = None
+    coefficients: NDArray[np.float64] | None = None
+    item_covariance: NDArray[np.float64] | None = None
 
     @property
     def n_chains(self) -> int:
@@ -238,6 +296,57 @@ class GibbsResult:
     def n_draws(self) -> int:
         """Number of kept draws per chain."""
         return int(self.a.shape[1])
+
+    def to_inference_data(self) -> Any:
+        """Convert the draws to ArviZ (DESIGN.md §43.7).
+
+        Needs the optional extra ``flexpyirt[arviz]`` (``uv add "flexpyirt[arviz]"``).
+
+        Returns
+        -------
+        arviz.InferenceData or xarray.DataTree
+            ``az.InferenceData`` under ArviZ 0.x, ``xarray.DataTree`` (its successor, with the
+            same groups) under ArviZ 1.x. Groups:
+
+            ``posterior``
+                Dims ``("chain", "draw", ...)``: ``a`` (``item``, plus ``factor`` with
+                ``factors=``; absent for the Rasch model, whose slopes are fixed at 1), ``d``
+                (``item``, plus ``threshold`` 1, 2, ... for the graded model; NaN beyond an
+                item's last threshold), ``g`` (``item``; 3PL), ``latent_sd`` (Rasch),
+                ``group_mean`` and ``group_sd`` (``group``, the reference group first with its
+                fixed 0 and 1, plus ``factor`` with factors), ``factor_correlation``
+                (``factor``, ``factor_other``; with groups ``group`` first), ``theta``
+                (``person``, plus ``factor``) when it was stored with ``store_theta=True``, and
+                for an exploratory model ``loadings`` (``item``, ``factor``) and ``communality``
+                (``item``), and with ``item_covariates=`` ``coefficients`` (``covariate``,
+                ``item_parameter``) and ``item_covariance`` (``item_parameter``,
+                ``item_parameter_other``), the item parameters being ``log_a`` and ``b``.
+                Slopes fixed at 0 by the confirmatory pattern stay 0.
+            ``sample_stats``
+                Per-chain values, dims ``("chain",)``: ``scale_acceptance``,
+                ``item_acceptance`` and, when present, ``group_sd_acceptance`` and
+                ``correlation_acceptance``; with ``item_step="hmc"`` also ``hmc_step_size``
+                and ``hmc_leapfrog_steps`` (``chain``, ``item``).
+            ``constant_data``
+                ``slope_mask`` (``item``, ``factor``) with ``factors=``, ``n_categories``
+                (``item``) for the graded model and ``covariates`` (``item``, ``covariate``)
+                with ``item_covariates=``; absent otherwise.
+
+            Every group's ``attrs`` hold ``created_at``, ``inference_library``,
+            ``inference_library_version``, the scalar ``settings`` (booleans as 0/1) and the
+            priors as ``prior_<name>``.
+
+        Raises
+        ------
+        MissingDependencyError
+            If ArviZ is not installed.
+
+        Examples
+        --------
+        >>> import arviz as az  # doctest: +SKIP
+        >>> az.summary(result.to_inference_data(), var_names=["a", "d"])  # doctest: +SKIP
+        """
+        return _arviz.to_inference_data(self)
 
     def summary(self) -> pd.DataFrame:
         """Posterior summary of the item parameters.
@@ -334,6 +443,24 @@ class GibbsResult:
                     for g, name in enumerate(self.group_names)
                     if g > 0
                 ]
+        if self.coefficients is not None and self.item_covariance is not None:
+            # Hierarchical item prior (DESIGN.md §49.5).
+            assert self.covariate_names is not None
+            for k, label in enumerate(("coef_log_a", "coef_b")):
+                entries += [
+                    (label, name, self.coefficients[:, :, f, k])
+                    for f, name in enumerate(self.covariate_names)
+                ]
+            cov = self.item_covariance
+            entries += [
+                ("item_sd", "log_a", np.sqrt(cov[:, :, 0, 0])),
+                ("item_sd", "b", np.sqrt(cov[:, :, 1, 1])),
+                (
+                    "item_cor",
+                    "log_a~b",
+                    cov[:, :, 0, 1] / np.sqrt(cov[:, :, 0, 0] * cov[:, :, 1, 1]),
+                ),
+            ]
         rows = []
         for parameter, item, x in entries:
             q = np.quantile(x, [0.025, 0.5, 0.975])
@@ -359,10 +486,14 @@ def _prepare_responses(
     responses: ArrayLike | pd.DataFrame, *, ordinal: bool = False
 ) -> tuple[NDArray[np.float64], tuple[str, ...]]:
     if isinstance(responses, pd.DataFrame):
-        names = tuple(str(c) for c in responses.columns)
-        values = responses.to_numpy(dtype=np.float64, na_value=np.nan)
+        names = tuple(names_of(responses.columns, what="responses columns", noun="item"))
+        if len(set(names)) != len(names):
+            raise SpecificationError("responses has duplicated column names")
+        values = to_float_array(
+            responses, what="responses", columns=[f"Item {name!r}" for name in names]
+        )
     else:
-        values = np.asarray(responses, dtype=np.float64)
+        values = to_float_array(responses, what="responses")
         names = tuple(f"item{j + 1}" for j in range(values.shape[1] if values.ndim == 2 else 0))
     if values.ndim != 2:
         raise SpecificationError(
@@ -408,14 +539,13 @@ def _prepare_groups(
     group: ArrayLike | pd.Series, n_persons: int, reference_group: Hashable | None
 ) -> tuple[NDArray[np.int32], tuple[Hashable, ...]]:
     """Map group labels to indices with the reference group at 0 (others by first appearance)."""
-    labels = group.to_numpy() if isinstance(group, pd.Series) else np.asarray(group)
+    labels = label_array(group)
     if labels.ndim != 1 or labels.shape[0] != n_persons:
         raise SpecificationError(
             f"group must have one label per person ({n_persons}); got shape {labels.shape}"
         )
-    if pd.isna(labels).any():
-        raise SpecificationError("group must not contain missing labels")
-    names = list(pd.unique(labels))
+    first_codes, _, originals = encode_labels(labels, what="group", noun="group", reject_equal=True)
+    names = list(originals)
     if reference_group is not None:
         if reference_group not in names:
             raise SpecificationError(f"reference_group {reference_group!r} is not in group")
@@ -424,7 +554,7 @@ def _prepare_groups(
     if len(names) < 2:
         raise SpecificationError("group must have at least two labels; omit it for one group")
     index = {name: g for g, name in enumerate(names)}
-    codes = np.fromiter((index[x] for x in labels), dtype=np.int32, count=n_persons)
+    codes = np.array([index[x] for x in originals], dtype=np.int32)[first_codes]
     sizes = np.bincount(codes, minlength=len(names))
     if np.any(sizes[1:] < 2):
         small = [names[g] for g in range(1, len(names)) if sizes[g] < 2]
@@ -445,7 +575,7 @@ def _prepare_factors(
     """
     if not isinstance(factors, Mapping) or len(factors) == 0:
         raise SpecificationError("factors must be a non-empty mapping of factor names to items")
-    factor_names = tuple(str(f) for f in factors)
+    factor_names = tuple(names_of(factors, what="factors", noun="factor"))
     if len(set(factor_names)) != len(factor_names) or any(not f for f in factor_names):
         raise SpecificationError(f"factor names must be distinct and non-empty; got {factor_names}")
     index = {name: j for j, name in enumerate(names)}
@@ -458,7 +588,7 @@ def _prepare_factors(
                 f"factor {factor!r} must list item names, not a single string {items!r}"
             )
         else:
-            chosen = [str(item) for item in items]
+            chosen = names_of(items, what=f"factor {factor!r}", noun="item")
         unknown = [item for item in chosen if item not in index]
         if unknown:
             raise SpecificationError(f"factor {factor!r} lists unknown items {unknown}")
@@ -656,6 +786,9 @@ def gibbs_probit_2pl(
     correlated: bool = True,
     rotation: RotationMethod | Literal["none"] = "oblimin",
     rotation_options: Mapping[str, Any] | None = None,
+    item_covariates: ArrayLike | pd.DataFrame | None = None,
+    intercept: bool = True,
+    progress: bool = True,
 ) -> GibbsResult:
     r"""Draw from the posterior of a probit 2PL by data-augmentation Gibbs sampling.
 
@@ -734,6 +867,23 @@ def gibbs_probit_2pl(
     rotation_options : mapping, optional
         Keyword arguments of :func:`flexpyirt.rotate` (for example ``{"gamma": 0.5}`` or
         ``{"target": B}``).
+    item_covariates : array_like or pandas.DataFrame, optional, shape (n_items, n_covariates)
+        Item covariates :math:`\mathbf X` for a hierarchical item prior (DESIGN.md §49):
+        :math:`(\log a_j,b_j)\sim N_2(\mathbf B^\top\mathbf x_j,\boldsymbol\Sigma)` with
+        :math:`b_j=-d_j/a_j`, :math:`\operatorname{vec}\mathbf B\sim N(\mathbf 0,\tau^{-1}
+        \mathbf I)` and :math:`\boldsymbol\Sigma\sim\mathcal{IW}(\nu_0,\boldsymbol\Psi_0)`
+        (the ``coefficient_sd`` and ``covariance_*`` fields of :class:`GibbsPriors`; the slope and
+        intercept priors are not used). A DataFrame is indexed by item name (one row per item);
+        an array has the items' rows in the order of the response columns. Centre and scale the
+        covariates: one prior SD serves every coefficient. :math:`\mathbf B` and
+        :math:`\boldsymbol\Sigma` are drawn from their conjugate conditionals and reported in
+        ``coefficients`` and ``item_covariance``. Only with ``item_step="collapsed"``, one group
+        and one factor.
+    intercept : bool
+        With ``item_covariates=``, whether to prepend a column of ones named ``"(intercept)"``.
+    progress : bool, default True
+        Show the warm-up sweeps and the kept draws on ``sys.stderr``, one status line rewritten in
+        place and a summary line at the end (DESIGN.md §33.7). Reporting never changes the draws.
 
     Returns
     -------
@@ -756,8 +906,6 @@ def gibbs_probit_2pl(
     IdentificationError
         A confirmatory pattern that is not identified: with correlated factors, a factor with
         fewer than ``n_factors - 1`` fixed slopes, or two factors with the same items.
-    PrecisionError
-        64-bit floating point is not enabled in JAX.
 
     Warns
     -----
@@ -773,6 +921,30 @@ def gibbs_probit_2pl(
         raise SpecificationError(
             f"item_step must be 'collapsed', 'augmented', 'asis' or 'hmc'; got {item_step!r}"
         )
+    if item_covariates is not None:
+        if group is not None or factors is not None or item_step != "collapsed":
+            raise SpecificationError(
+                "item_covariates needs one group, one factor and item_step='collapsed' "
+                "(DESIGN.md §49.3)"
+            )
+        return _run_hierarchical(
+            responses,
+            item_covariates,
+            intercept=intercept,
+            logistic=False,
+            key=key,
+            n_chains=n_chains,
+            n_warmup=n_warmup,
+            n_draws=n_draws,
+            thin=thin,
+            priors=priors,
+            location_move=location_move,
+            scale_move=scale_move,
+            store_theta=store_theta,
+            progress=progress,
+        )
+    if not intercept:
+        raise SpecificationError("intercept=False needs item_covariates")
     return _run(
         responses,
         logistic=False,
@@ -786,6 +958,7 @@ def gibbs_probit_2pl(
         location_move=location_move,
         scale_move=scale_move,
         store_theta=store_theta,
+        progress=progress,
         group=group,
         reference_group=reference_group,
         factors=factors,
@@ -814,6 +987,9 @@ def gibbs_logistic_2pl(
     correlated: bool = True,
     rotation: RotationMethod | Literal["none"] = "oblimin",
     rotation_options: Mapping[str, Any] | None = None,
+    item_covariates: ArrayLike | pd.DataFrame | None = None,
+    intercept: bool = True,
+    progress: bool = True,
 ) -> GibbsResult:
     r"""Draw from the posterior of a logistic 2PL by Pólya–Gamma Gibbs sampling.
 
@@ -889,6 +1065,23 @@ def gibbs_logistic_2pl(
     rotation_options : mapping, optional
         Keyword arguments of :func:`flexpyirt.rotate` (for example ``{"gamma": 0.5}`` or
         ``{"target": B}``).
+    item_covariates : array_like or pandas.DataFrame, optional, shape (n_items, n_covariates)
+        Item covariates :math:`\mathbf X` for a hierarchical item prior (DESIGN.md §49):
+        :math:`(\log a_j,b_j)\sim N_2(\mathbf B^\top\mathbf x_j,\boldsymbol\Sigma)` with
+        :math:`b_j=-d_j/a_j`, :math:`\operatorname{vec}\mathbf B\sim N(\mathbf 0,\tau^{-1}
+        \mathbf I)` and :math:`\boldsymbol\Sigma\sim\mathcal{IW}(\nu_0,\boldsymbol\Psi_0)`
+        (the ``coefficient_sd`` and ``covariance_*`` fields of :class:`GibbsPriors`; the slope and
+        intercept priors are not used). A DataFrame is indexed by item name (one row per item);
+        an array has the items' rows in the order of the response columns. Centre and scale the
+        covariates: one prior SD serves every coefficient. :math:`\mathbf B` and
+        :math:`\boldsymbol\Sigma` are drawn from their conjugate conditionals and reported in
+        ``coefficients`` and ``item_covariance``. Only with ``item_step="collapsed"``, one group
+        and one factor.
+    intercept : bool
+        With ``item_covariates=``, whether to prepend a column of ones named ``"(intercept)"``.
+    progress : bool, default True
+        Show the warm-up sweeps and the kept draws on ``sys.stderr``, one status line rewritten in
+        place and a summary line at the end (DESIGN.md §33.7). Reporting never changes the draws.
 
     Returns
     -------
@@ -911,8 +1104,6 @@ def gibbs_logistic_2pl(
     IdentificationError
         A confirmatory pattern that is not identified: with correlated factors, a factor with
         fewer than ``n_factors - 1`` fixed slopes, or two factors with the same items.
-    PrecisionError
-        64-bit floating point is not enabled in JAX.
 
     Warns
     -----
@@ -928,6 +1119,30 @@ def gibbs_logistic_2pl(
         raise SpecificationError(
             f"item_step must be 'collapsed', 'augmented' or 'hmc'; got {item_step!r}"
         )
+    if item_covariates is not None:
+        if group is not None or factors is not None or item_step != "collapsed":
+            raise SpecificationError(
+                "item_covariates needs one group, one factor and item_step='collapsed' "
+                "(DESIGN.md §49.3)"
+            )
+        return _run_hierarchical(
+            responses,
+            item_covariates,
+            intercept=intercept,
+            logistic=True,
+            key=key,
+            n_chains=n_chains,
+            n_warmup=n_warmup,
+            n_draws=n_draws,
+            thin=thin,
+            priors=priors,
+            location_move=location_move,
+            scale_move=scale_move,
+            store_theta=store_theta,
+            progress=progress,
+        )
+    if not intercept:
+        raise SpecificationError("intercept=False needs item_covariates")
     return _run(
         responses,
         logistic=True,
@@ -941,6 +1156,7 @@ def gibbs_logistic_2pl(
         location_move=location_move,
         scale_move=scale_move,
         store_theta=store_theta,
+        progress=progress,
         group=group,
         reference_group=reference_group,
         factors=factors,
@@ -963,6 +1179,9 @@ def gibbs_logistic_rasch(
     location_move: bool = True,
     scale_move: bool = True,
     store_theta: bool = False,
+    group: ArrayLike | pd.Series | None = None,
+    reference_group: Hashable | None = None,
+    progress: bool = True,
 ) -> GibbsResult:
     r"""Draw from the posterior of a logistic Rasch model by Pólya–Gamma Gibbs sampling.
 
@@ -1010,20 +1229,36 @@ def gibbs_logistic_rasch(
     store_theta : bool
         Keep every draw of the person parameters :math:`\theta_i=\tau z_i`; otherwise only their
         posterior means and SDs.
+    group : array_like or pandas.Series, optional, shape (n_persons,)
+        Group label of each person for a multiple-group model, as in ``fit(..., group=)`` with
+        every item equal across groups: :math:`\theta_i\sim N(\mu_g,\sigma_g^2)` with the
+        reference group at :math:`N(0,\tau^2)` (``latent_sd`` is its SD) and the focal groups'
+        means and SDs free (DESIGN.md §43.21). The sampler keeps them on the :math:`z` scale,
+        :math:`z_i\sim N(m_g,s_g^2)` with :math:`m_g=\mu_g/\tau` and :math:`s_g=\sigma_g/\tau`, and
+        the group priors of :class:`GibbsPriors` apply to :math:`m_g` (a standardized mean
+        difference) and :math:`s_g` (an SD ratio); the prior of :math:`\mu_g` in logits thus
+        scales with :math:`\tau`. ``group_mean`` and ``group_sd`` are reported on the
+        :math:`\theta` scale, :math:`\mu_g=\tau m_g` and :math:`\sigma_g=\tau s_g`. At least two
+        labels, two persons per focal group.
+    reference_group : hashable, optional
+        Label of the reference group; defaults to the first label in order of appearance.
+    progress : bool, default True
+        Show the warm-up sweeps and the kept draws on ``sys.stderr``, one status line rewritten in
+        place and a summary line at the end (DESIGN.md §33.7). Reporting never changes the draws.
 
     Returns
     -------
     GibbsResult
         Draws with ``latent_sd`` (:math:`\tau`), ``d``, ``a`` fixed at 1, and a
         :meth:`~GibbsResult.summary` with :math:`\hat R` and ESS; ``settings["model"]`` is
-        ``"rasch"``.
+        ``"rasch"``. With ``group=`` also ``group_mean`` and ``group_sd``.
 
     Raises
     ------
     SpecificationError
-        Responses other than 0, 1 or NaN; non-positive counts; the scale move with one person.
-    PrecisionError
-        64-bit floating point is not enabled in JAX.
+        Responses other than 0, 1 or NaN; non-positive counts; the scale move with one person;
+        groups of the wrong length, with missing labels, with one label, or with a focal group of
+        one person; an unknown ``reference_group``.
 
     Warns
     -----
@@ -1051,6 +1286,9 @@ def gibbs_logistic_rasch(
         location_move=location_move,
         scale_move=scale_move,
         store_theta=store_theta,
+        progress=progress,
+        group=group,
+        reference_group=reference_group,
     )
 
 
@@ -1074,6 +1312,7 @@ def gibbs_probit_graded(
     correlated: bool = True,
     rotation: RotationMethod | Literal["none"] = "oblimin",
     rotation_options: Mapping[str, Any] | None = None,
+    progress: bool = True,
 ) -> GibbsResult:
     r"""Draw from the posterior of a probit graded response model by Gibbs sampling.
 
@@ -1155,6 +1394,9 @@ def gibbs_probit_graded(
     rotation_options : mapping, optional
         Keyword arguments of :func:`flexpyirt.rotate` (for example ``{"gamma": 0.5}`` or
         ``{"target": B}``).
+    progress : bool, default True
+        Show the warm-up sweeps and the kept draws on ``sys.stderr``, one status line rewritten in
+        place and a summary line at the end (DESIGN.md §33.7). Reporting never changes the draws.
 
     Returns
     -------
@@ -1173,8 +1415,6 @@ def gibbs_probit_graded(
         :func:`gibbs_probit_2pl`.
     IdentificationError
         A confirmatory pattern that is not identified, as in :func:`gibbs_probit_2pl`.
-    PrecisionError
-        64-bit floating point is not enabled in JAX.
 
     Warns
     -----
@@ -1203,6 +1443,7 @@ def gibbs_probit_graded(
         location_move=location_move,
         scale_move=scale_move,
         store_theta=store_theta,
+        progress=progress,
         group=group,
         reference_group=reference_group,
         factors=factors,
@@ -1222,7 +1463,7 @@ def gibbs_probit_3pl(
     thin: int = 1,
     priors: GibbsPriors | None = None,
     item_step: Literal["collapsed", "augmented", "asis"] = "collapsed",
-    guessing_step: Literal["joint", "conditional"] = "joint",
+    guessing_step: Literal["joint", "conditional", "hmc"] = "joint",
     location_move: bool = True,
     scale_move: bool = True,
     store_theta: bool = False,
@@ -1230,6 +1471,7 @@ def gibbs_probit_3pl(
     reference_group: Hashable | None = None,
     factors: Mapping[str, Iterable[str] | Callable[[str], bool]] | None = None,
     correlated: bool = True,
+    progress: bool = True,
 ) -> GibbsResult:
     r"""Draw from the posterior of a probit 3PL by data-augmentation Gibbs sampling.
 
@@ -1269,12 +1511,20 @@ def gibbs_probit_3pl(
         :func:`gibbs_probit_2pl` with :math:`W` in place of :math:`y`: ``"collapsed"`` (default)
         with :math:`Z` integrated out (van Dyk & Park, 2008), ``"augmented"`` given :math:`Z`
         (Albert, 1992), ``"asis"`` adding the ancillary draw (Yu & Meng, 2011).
-    guessing_step : {"joint", "conditional"}
+    guessing_step : {"joint", "conditional", "hmc"}
         ``"joint"`` (default) follows the draws given :math:`W` by an independence Metropolis step
         on :math:`(a_j,d_j,\mathrm{logit}\,g_j)` with :math:`W` and the augmentation integrated
         out (Laplace-type proposal; van Dyk & Park, 2008), which breaks the coupling of
         :math:`g_j` and :math:`d_j` through :math:`W`; ``"conditional"`` keeps only the draws
         given :math:`W` (Béguin & Glas, 2001), cheaper but slower to mix (DESIGN.md §43.15).
+        ``"hmc"`` replaces the whole sweep by one static HMC transition (Neal, 2011) on the
+        persons and items jointly, :math:`(\boldsymbol\theta,\log\mathbf a,\mathbf d,
+        \mathrm{logit}\,\mathbf g)`, with :math:`W` and the augmentation integrated out, then the
+        group moves: the persons and items move together, which removes the person–item
+        coupling that limits the other two steps (Liu, Wong & Kong, 1994). The metric and step
+        size are adapted during warm-up and fixed afterwards; the number of leapfrog steps is
+        random (Bou-Rabee & Sanz-Serna, 2017). One group and one factor only; needs
+        ``n_warmup >= 20`` and the default ``item_step`` (DESIGN.md §43.23).
     location_move, scale_move : bool
         Whether to add the location and scale group moves after each sweep. They leave every
         :math:`a_j\theta_i+d_j` unchanged, so the likelihood is invariant and :math:`g_j` does not
@@ -1298,6 +1548,9 @@ def gibbs_probit_3pl(
     correlated : bool
         With ``factors=``, whether the factor correlations are free (default) or fixed at 0
         (orthogonal factors), as ``Model.with_factors(correlated=)``.
+    progress : bool, default True
+        Show the warm-up sweeps and the kept draws on ``sys.stderr``, one status line rewritten in
+        place and a summary line at the end (DESIGN.md §33.7). Reporting never changes the draws.
 
     Returns
     -------
@@ -1311,12 +1564,11 @@ def gibbs_probit_3pl(
         Responses other than 0, 1 or NaN; non-positive counts; the scale move with
         ``n_persons <= n_items`` (with groups as in :func:`gibbs_probit_2pl`); invalid groups;
         invalid ``factors=`` as in :func:`gibbs_probit_2pl`; ``group=`` with correlated factors
-        (pass ``correlated=False``).
+        (pass ``correlated=False``); ``guessing_step="hmc"`` with ``group=``, ``factors=``,
+        ``n_warmup < 20`` or another ``item_step``.
     IdentificationError
         A confirmatory pattern that is not identified, as in :func:`gibbs_probit_2pl`; with two or
         more factors, a factor with fewer than three items (DESIGN.md §43.18).
-    PrecisionError
-        64-bit floating point is not enabled in JAX.
 
     Warns
     -----
@@ -1328,9 +1580,9 @@ def gibbs_probit_3pl(
         ExperimentalWarning,
         stacklevel=2,
     )
-    if guessing_step not in ("joint", "conditional"):
+    if guessing_step not in ("joint", "conditional", "hmc"):
         raise SpecificationError(
-            f"guessing_step must be 'joint' or 'conditional'; got {guessing_step!r}"
+            f"guessing_step must be 'joint', 'conditional' or 'hmc'; got {guessing_step!r}"
         )
     allowed = (
         "collapsed",
@@ -1343,7 +1595,7 @@ def gibbs_probit_3pl(
         responses,
         logistic=False,
         guessing=True,
-        joint_guessing=guessing_step == "joint",
+        guessing_step=guessing_step,
         key=key,
         n_chains=n_chains,
         n_warmup=n_warmup,
@@ -1354,6 +1606,7 @@ def gibbs_probit_3pl(
         location_move=location_move,
         scale_move=scale_move,
         store_theta=store_theta,
+        progress=progress,
         group=group,
         reference_group=reference_group,
         factors=factors,
@@ -1371,7 +1624,7 @@ def gibbs_logistic_3pl(
     thin: int = 1,
     priors: GibbsPriors | None = None,
     item_step: Literal["collapsed", "augmented"] = "collapsed",
-    guessing_step: Literal["joint", "conditional"] = "joint",
+    guessing_step: Literal["joint", "conditional", "hmc"] = "joint",
     location_move: bool = True,
     scale_move: bool = True,
     store_theta: bool = False,
@@ -1379,6 +1632,7 @@ def gibbs_logistic_3pl(
     reference_group: Hashable | None = None,
     factors: Mapping[str, Iterable[str] | Callable[[str], bool]] | None = None,
     correlated: bool = True,
+    progress: bool = True,
 ) -> GibbsResult:
     r"""Draw from the posterior of a logistic 3PL by Pólya–Gamma Gibbs sampling.
 
@@ -1415,12 +1669,20 @@ def gibbs_logistic_3pl(
         How :math:`(a_j,d_j)` are drawn given the indicators :math:`W`, as in
         :func:`gibbs_logistic_2pl` with :math:`W` in place of :math:`y`: ``"collapsed"`` (default)
         with :math:`\omega` integrated out, ``"augmented"`` given :math:`\omega`.
-    guessing_step : {"joint", "conditional"}
+    guessing_step : {"joint", "conditional", "hmc"}
         ``"joint"`` (default) follows the draws given :math:`W` by an independence Metropolis step
         on :math:`(a_j,d_j,\mathrm{logit}\,g_j)` with :math:`W` and the augmentation integrated
         out (Laplace-type proposal; van Dyk & Park, 2008), which breaks the coupling of
         :math:`g_j` and :math:`d_j` through :math:`W`; ``"conditional"`` keeps only the draws
         given :math:`W` (Béguin & Glas, 2001), cheaper but slower to mix (DESIGN.md §43.15).
+        ``"hmc"`` replaces the whole sweep by one static HMC transition (Neal, 2011) on the
+        persons and items jointly, :math:`(\boldsymbol\theta,\log\mathbf a,\mathbf d,
+        \mathrm{logit}\,\mathbf g)`, with :math:`W` and the augmentation integrated out, then the
+        group moves: the persons and items move together, which removes the person–item
+        coupling that limits the other two steps (Liu, Wong & Kong, 1994). The metric and step
+        size are adapted during warm-up and fixed afterwards; the number of leapfrog steps is
+        random (Bou-Rabee & Sanz-Serna, 2017). One group and one factor only; needs
+        ``n_warmup >= 20`` and the default ``item_step`` (DESIGN.md §43.23).
     location_move, scale_move : bool
         Whether to add the location and scale group moves after each sweep. They leave every
         :math:`a_j\theta_i+d_j` unchanged, so the likelihood is invariant and :math:`g_j` does not
@@ -1444,6 +1706,9 @@ def gibbs_logistic_3pl(
     correlated : bool
         With ``factors=``, whether the factor correlations are free (default) or fixed at 0
         (orthogonal factors), as ``Model.with_factors(correlated=)``.
+    progress : bool, default True
+        Show the warm-up sweeps and the kept draws on ``sys.stderr``, one status line rewritten in
+        place and a summary line at the end (DESIGN.md §33.7). Reporting never changes the draws.
 
     Returns
     -------
@@ -1457,12 +1722,11 @@ def gibbs_logistic_3pl(
         Responses other than 0, 1 or NaN; non-positive counts; the scale move with
         ``n_persons <= n_items`` (with groups as in :func:`gibbs_probit_2pl`); invalid groups;
         invalid ``factors=`` as in :func:`gibbs_probit_2pl`; ``group=`` with correlated factors
-        (pass ``correlated=False``).
+        (pass ``correlated=False``); ``guessing_step="hmc"`` with ``group=``, ``factors=``,
+        ``n_warmup < 20`` or another ``item_step``.
     IdentificationError
         A confirmatory pattern that is not identified, as in :func:`gibbs_probit_2pl`; with two or
         more factors, a factor with fewer than three items (DESIGN.md §43.18).
-    PrecisionError
-        64-bit floating point is not enabled in JAX.
 
     Warns
     -----
@@ -1474,9 +1738,9 @@ def gibbs_logistic_3pl(
         ExperimentalWarning,
         stacklevel=2,
     )
-    if guessing_step not in ("joint", "conditional"):
+    if guessing_step not in ("joint", "conditional", "hmc"):
         raise SpecificationError(
-            f"guessing_step must be 'joint' or 'conditional'; got {guessing_step!r}"
+            f"guessing_step must be 'joint', 'conditional' or 'hmc'; got {guessing_step!r}"
         )
     allowed = (
         "collapsed",
@@ -1488,7 +1752,7 @@ def gibbs_logistic_3pl(
         responses,
         logistic=True,
         guessing=True,
-        joint_guessing=guessing_step == "joint",
+        guessing_step=guessing_step,
         key=key,
         n_chains=n_chains,
         n_warmup=n_warmup,
@@ -1499,6 +1763,7 @@ def gibbs_logistic_3pl(
         location_move=location_move,
         scale_move=scale_move,
         store_theta=store_theta,
+        progress=progress,
         group=group,
         reference_group=reference_group,
         factors=factors,
@@ -1506,6 +1771,34 @@ def gibbs_logistic_3pl(
     )
 
 
+@contextmanager
+def _sampling_line(
+    progress: bool, *, n_chains: int, n_warmup: int, n_draws: int, thin: int
+) -> Iterator[_gibbs.OnSweep]:
+    """Status line for one Gibbs run; yields the static ``on_sweep`` for ``run_chains``.
+
+    It yields ``None`` without progress, or off a terminal where only the summary is written, so
+    the traced program is then the one without reporting (DESIGN.md §33.7, §33.8).
+    """
+    with progress_line("gibbs", enabled=progress) as line:
+        if not line.enabled:
+            yield None
+            return
+        if line.live:
+            line.update(f"compiling  {n_chains} chain{'s' if n_chains > 1 else ''}", force=True)
+            with gibbs_reporter(
+                line, n_chains=n_chains, n_warmup=n_warmup, n_draws=n_draws, thin=thin
+            ):
+                yield gibbs_sweep
+        else:
+            yield None
+        line.close(
+            f"{n_chains} x ({n_warmup} warm-up + {n_draws * thin} sweeps), {n_draws} draws kept"
+            " per chain"
+        )
+
+
+@full_precision
 def _run(
     responses: ArrayLike | pd.DataFrame,
     *,
@@ -1514,7 +1807,7 @@ def _run(
     graded: bool = False,
     n_categories: int | Sequence[int] | None = None,
     guessing: bool = False,
-    joint_guessing: bool = True,
+    guessing_step: str = "joint",
     key: jax.Array,
     n_chains: int,
     n_warmup: int,
@@ -1531,8 +1824,10 @@ def _run(
     correlated: bool = True,
     rotation: str = "oblimin",
     rotation_options: Mapping[str, Any] | None = None,
+    progress: bool = True,
 ) -> GibbsResult:
-    check_x64()
+    check_precision()
+    check_progress(progress)
     for name, value in (("n_chains", n_chains), ("n_draws", n_draws), ("thin", thin)):
         if not isinstance(value, int) or value < 1:
             raise SpecificationError(f"{name} must be a positive integer; got {value!r}")
@@ -1546,6 +1841,20 @@ def _run(
     if item_step == "hmc" and (group is not None or factors is not None):
         # DESIGN.md §43.5: the HMC item step is a comparison on the one-group, one-factor 2PL.
         raise SpecificationError("item_step='hmc' is not available with group or factors")
+    if guessing and guessing_step == "hmc":
+        # DESIGN.md §43.23: the joint person-item HMC step replaces the whole sweep.
+        if n_warmup < _HMC_MIN_WARMUP:
+            raise SpecificationError(
+                f"guessing_step='hmc' adapts its step size and metric during warm-up and needs "
+                f"n_warmup >= {_HMC_MIN_WARMUP}; got {n_warmup}"
+            )
+        if group is not None or factors is not None:
+            raise SpecificationError("guessing_step='hmc' is not available with group or factors")
+        if item_step != "collapsed":
+            raise SpecificationError(
+                f"guessing_step='hmc' updates the items itself; item_step must be left at "
+                f"'collapsed'; got {item_step!r}"
+            )
     priors = GibbsPriors() if priors is None else priors
     values, names = _prepare_responses(responses, ordinal=graded)
     n_persons, n_items = values.shape
@@ -1596,7 +1905,12 @@ def _run(
         )
     # The scale moves need more persons (reference persons with groups) than free slopes on
     # each factor (DESIGN.md §43.5, §43.13, §43.16).
-    n_slopes = n_items if slope_mask is None else int(slope_mask.sum(axis=0).max())
+    if common_slope:
+        n_slopes = 1
+    elif slope_mask is None:
+        n_slopes = n_items
+    else:
+        n_slopes = int(slope_mask.sum(axis=0).max())
     slopes_text = "items" if slope_mask is None else "free slopes on a factor"
     codes: NDArray[np.int32] | None = None
     group_names: tuple[Hashable, ...] | None = None
@@ -1604,8 +1918,6 @@ def _run(
         if reference_group is not None:
             raise SpecificationError("reference_group needs group")
     else:
-        if common_slope:
-            raise SpecificationError("several groups are not available for the Rasch sampler")
         codes, group_names = _prepare_groups(group, n_persons, reference_group)
     if codes is not None and group_names is not None:
         n_reference = int(np.sum(codes == 0))
@@ -1640,35 +1952,33 @@ def _run(
         data = data._replace(slope_mask=jnp.asarray(slope_mask.astype(np.float64)))
     prior = _gibbs.Prior(
         # The exploratory prior is rotation invariant: mean 0, no truncation (DESIGN.md §43.17).
-        slope_mean=jnp.asarray(0.0 if exploratory else priors.slope_mean, dtype=jnp.float64),
-        slope_sd=jnp.asarray(priors.slope_sd, dtype=jnp.float64),
-        intercept_mean=jnp.asarray(priors.intercept_mean, dtype=jnp.float64),
-        intercept_sd=jnp.asarray(priors.intercept_sd, dtype=jnp.float64),
+        slope_mean=jnp.asarray(0.0 if exploratory else priors.slope_mean, dtype=float),
+        slope_sd=jnp.asarray(priors.slope_sd, dtype=float),
+        intercept_mean=jnp.asarray(priors.intercept_mean, dtype=float),
+        intercept_sd=jnp.asarray(priors.intercept_sd, dtype=float),
     )
     if correlated_factors:
         prior = prior._replace(
-            correlation_concentration=jnp.asarray(
-                priors.correlation_concentration, dtype=jnp.float64
-            )
+            correlation_concentration=jnp.asarray(priors.correlation_concentration, dtype=float)
         )
     n_groups = 1
     if codes is not None and group_names is not None:
         n_groups = len(group_names)
         data = data._replace(
             group=jnp.asarray(codes),
-            group_size=jnp.asarray(np.bincount(codes, minlength=n_groups), dtype=jnp.float64),
+            group_size=jnp.asarray(np.bincount(codes, minlength=n_groups), dtype=float),
         )
         prior = prior._replace(
-            group_mean_mean=jnp.asarray(priors.group_mean_mean, dtype=jnp.float64),
-            group_mean_sd=jnp.asarray(priors.group_mean_sd, dtype=jnp.float64),
-            group_sd_mean=jnp.asarray(priors.group_sd_mean, dtype=jnp.float64),
-            group_sd_sd=jnp.asarray(priors.group_sd_sd, dtype=jnp.float64),
+            group_mean_mean=jnp.asarray(priors.group_mean_mean, dtype=float),
+            group_mean_sd=jnp.asarray(priors.group_mean_sd, dtype=float),
+            group_sd_mean=jnp.asarray(priors.group_sd_mean, dtype=float),
+            group_sd_sd=jnp.asarray(priors.group_sd_sd, dtype=float),
         )
     guessing_mean: float | None = None
     if guessing:
         prior = prior._replace(
-            guessing_alpha=jnp.asarray(priors.guessing_alpha, dtype=jnp.float64),
-            guessing_beta=jnp.asarray(priors.guessing_beta, dtype=jnp.float64),
+            guessing_alpha=jnp.asarray(priors.guessing_alpha, dtype=float),
+            guessing_beta=jnp.asarray(priors.guessing_beta, dtype=float),
         )
         guessing_mean = priors.guessing_alpha / (priors.guessing_alpha + priors.guessing_beta)
     key_init, key_run = jax.random.split(key)
@@ -1692,43 +2002,70 @@ def _run(
         logistic=logistic,
         common_slope=common_slope,
         graded=graded,
-        joint_guessing=joint_guessing,
+        joint_guessing=guessing_step == "joint",
         factors=slope_mask is not None,
         unconstrained_slopes=exploratory,
     )
-    hmc_settings: dict[str, object] = {}
-    if item_step == "hmc":
-        out, tuning = _gibbs_hmc.run_chains(
-            jax.random.split(key_run, n_chains),
-            inits,
-            data,
-            prior,
-            n_warmup=n_warmup,
-            n_draws=n_draws,
-            thin=thin,
-            moves=moves,
-            settings=_gibbs_hmc.HMCSettings(),
-            store_theta=store_theta,
-        )
-        step_size = np.asarray(tuning.step_size)
-        hmc_settings = {
-            "hmc_step_size": step_size,
-            "hmc_leapfrog_steps": np.asarray(
-                _gibbs_hmc.leapfrog_steps(step_size, _gibbs_hmc.HMCSettings())
-            ),
-        }
-    else:
-        out = _gibbs.run_chains(
-            jax.random.split(key_run, n_chains),
-            inits,
-            data,
-            prior,
-            n_warmup=n_warmup,
-            n_draws=n_draws,
-            thin=thin,
-            moves=moves,
-            store_theta=store_theta,
-        )
+    with _sampling_line(
+        progress, n_chains=n_chains, n_warmup=n_warmup, n_draws=n_draws, thin=thin
+    ) as on_sweep:
+        hmc_settings: dict[str, object] = {}
+        if guessing and guessing_step == "hmc":
+            joint_settings = _gibbs_joint_hmc.JointHMCSettings()
+            out, joint_tuning = _gibbs_joint_hmc.run_chains(
+                jax.random.split(key_run, n_chains),
+                inits,
+                data,
+                prior,
+                n_warmup=n_warmup,
+                n_draws=n_draws,
+                thin=thin,
+                moves=moves,
+                settings=joint_settings,
+                store_theta=store_theta,
+                on_sweep=on_sweep,
+            )
+            joint_step = np.asarray(joint_tuning.step_size)
+            hmc_settings = {
+                "hmc_step_size": joint_step,
+                "hmc_leapfrog_steps": np.asarray(
+                    _gibbs_joint_hmc.mean_leapfrog_steps(joint_step, joint_settings)
+                ),
+            }
+        elif item_step == "hmc":
+            out, tuning = _gibbs_hmc.run_chains(
+                jax.random.split(key_run, n_chains),
+                inits,
+                data,
+                prior,
+                n_warmup=n_warmup,
+                n_draws=n_draws,
+                thin=thin,
+                moves=moves,
+                settings=_gibbs_hmc.HMCSettings(),
+                store_theta=store_theta,
+                on_sweep=on_sweep,
+            )
+            step_size = np.asarray(tuning.step_size)
+            hmc_settings = {
+                "hmc_step_size": step_size,
+                "hmc_leapfrog_steps": np.asarray(
+                    _gibbs_hmc.leapfrog_steps(step_size, _gibbs_hmc.HMCSettings())
+                ),
+            }
+        else:
+            out = _gibbs.run_chains(
+                jax.random.split(key_run, n_chains),
+                inits,
+                data,
+                prior,
+                n_warmup=n_warmup,
+                n_draws=n_draws,
+                thin=thin,
+                moves=moves,
+                store_theta=store_theta,
+                on_sweep=on_sweep,
+            )
     chain_means = np.asarray(out.theta_mean)
     m2 = np.asarray(out.theta_m2)
     grand = chain_means.mean(axis=0)
@@ -1809,10 +2146,179 @@ def _run(
             "location_move": location_move,
             "scale_move": scale_move,
             "n_groups": n_groups,
-            **({"guessing_step": "joint" if joint_guessing else "conditional"} if guessing else {}),
+            **({"guessing_step": guessing_step} if guessing else {}),
             "n_factors": 1 if factor_names is None else len(factor_names),
             "correlated": correlated_factors,
             **({"exploratory": True, "rotation": rotation} if exploratory else {}),
             **hmc_settings,
+        },
+    )
+
+
+INTERCEPT_NAME = "(intercept)"
+"""Name of the column of ones that ``intercept=True`` prepends to the item covariates."""
+
+
+def _prepare_covariates(
+    item_covariates: ArrayLike | pd.DataFrame, names: tuple[str, ...], intercept: bool
+) -> tuple[NDArray[np.float64], tuple[str, ...]]:
+    """Return the covariate matrix in the order of the response columns, and its column names."""
+    if isinstance(item_covariates, pd.DataFrame):
+        index = names_of(item_covariates.index, what="item_covariates index", noun="item")
+        if len(set(index)) != len(index):
+            raise SpecificationError("item_covariates has an item in more than one row")
+        unknown = sorted(set(index) - set(names))
+        missing = [n for n in names if n not in set(index)]
+        if unknown or missing:
+            raise SpecificationError(
+                "item_covariates must have one row per item, indexed by item name; "
+                f"unknown {unknown}, missing {missing}"
+            )
+        frame = item_covariates.copy()
+        frame.index = index
+        frame = frame.loc[list(names)]
+        columns = tuple(names_of(frame.columns, what="item_covariates columns", noun="covariate"))
+        matrix = to_float_array(
+            frame, what="item_covariates", columns=[f"Item covariate {c!r}" for c in columns]
+        )
+    else:
+        matrix = to_float_array(item_covariates, what="item_covariates")
+        if matrix.ndim == 1:
+            matrix = matrix[:, None]
+        if matrix.ndim != 2 or matrix.shape[0] != len(names):
+            raise SpecificationError(
+                f"item_covariates must have one row per item ({len(names)}); got shape "
+                f"{matrix.shape}"
+            )
+        columns = tuple(f"x{k + 1}" for k in range(matrix.shape[1]))
+    if not np.all(np.isfinite(matrix)):
+        raise SpecificationError("item_covariates must be finite")
+    if intercept:
+        if INTERCEPT_NAME in columns:
+            raise SpecificationError(f"item_covariates already has a column {INTERCEPT_NAME!r}")
+        matrix = np.column_stack([np.ones(len(names)), matrix])
+        columns = (INTERCEPT_NAME, *columns)
+    if matrix.shape[1] == 0:
+        raise SpecificationError("item_covariates has no columns and intercept=False")
+    if np.linalg.matrix_rank(matrix) < matrix.shape[1]:
+        raise IdentificationError(
+            "the item covariates (with the intercept) must have full column rank"
+        )
+    return matrix, columns
+
+
+@full_precision
+def _run_hierarchical(
+    responses: ArrayLike | pd.DataFrame,
+    item_covariates: ArrayLike | pd.DataFrame,
+    *,
+    intercept: bool,
+    logistic: bool,
+    key: jax.Array,
+    n_chains: int,
+    n_warmup: int,
+    n_draws: int,
+    thin: int,
+    priors: GibbsPriors | None,
+    location_move: bool,
+    scale_move: bool,
+    store_theta: bool,
+    progress: bool = True,
+) -> GibbsResult:
+    """2PL with the hierarchical item prior of DESIGN.md §49."""
+    check_precision()
+    check_progress(progress)
+    for name, value in (("n_chains", n_chains), ("n_draws", n_draws), ("thin", thin)):
+        if not isinstance(value, int) or value < 1:
+            raise SpecificationError(f"{name} must be a positive integer; got {value!r}")
+    if not isinstance(n_warmup, int) or n_warmup < 0:
+        raise SpecificationError(f"n_warmup must be a non-negative integer; got {n_warmup!r}")
+    priors = GibbsPriors() if priors is None else priors
+    values, names = _prepare_responses(responses)
+    n_items = values.shape[1]
+    covariates, covariate_names = _prepare_covariates(item_covariates, names, intercept)
+    if covariates.shape[1] >= n_items:
+        raise IdentificationError(
+            f"the hierarchical prior needs more items ({n_items}) than covariates "
+            f"({covariates.shape[1]}, the intercept included)"
+        )
+    mask = ~np.isnan(values)
+    data = _gibbs.Data(
+        y=jnp.asarray(np.where(mask, values, 0.0)), mask=jnp.asarray(mask.astype(np.float64))
+    )
+    scale = np.diag([priors.covariance_scale_log_slope, priors.covariance_scale_difficulty])
+    prior = _gibbs_hierarchical.Prior(
+        covariates=jnp.asarray(covariates, dtype=float),
+        coefficient_precision=jnp.asarray(1.0 / priors.coefficient_sd**2, dtype=float),
+        covariance_df=jnp.asarray(priors.covariance_df, dtype=float),
+        covariance_scale=jnp.asarray(scale, dtype=float),
+    )
+    key_init, key_run = jax.random.split(key)
+    start = _initial_states(key_init, values, n_chains, logistic)
+    u0 = np.log(np.asarray(start.a))
+    b0 = -np.asarray(start.d) / np.asarray(start.a)
+    xi0 = np.stack([u0, b0], axis=-1)
+    coefficients0 = np.stack(
+        [np.linalg.lstsq(covariates, xi0[c], rcond=None)[0] for c in range(n_chains)]
+    )
+    covariance0 = np.broadcast_to(
+        scale / max(priors.covariance_df - 3.0, 1.0), (n_chains, 2, 2)
+    ).copy()
+    inits = _gibbs_hierarchical.State(
+        theta=start.theta,
+        u=jnp.asarray(u0),
+        b=jnp.asarray(b0),
+        coefficients=jnp.asarray(coefficients0),
+        covariance=jnp.asarray(covariance0),
+    )
+    moves = _gibbs_hierarchical.Moves(location=location_move, scale=scale_move, logistic=logistic)
+    with _sampling_line(
+        progress, n_chains=n_chains, n_warmup=n_warmup, n_draws=n_draws, thin=thin
+    ) as on_sweep:
+        out = _gibbs_hierarchical.run_chains(
+            jax.random.split(key_run, n_chains),
+            inits,
+            data,
+            prior,
+            n_warmup=n_warmup,
+            n_draws=n_draws,
+            thin=thin,
+            moves=moves,
+            store_theta=store_theta,
+            on_sweep=on_sweep,
+        )
+    chain_means = np.asarray(out.theta_mean)
+    grand = chain_means.mean(axis=0)
+    total = n_chains * n_draws
+    pooled_ss = np.asarray(out.theta_m2).sum(axis=0) + n_draws * ((chain_means - grand) ** 2).sum(
+        axis=0
+    )
+    return GibbsResult(
+        item_names=names,
+        a=np.asarray(out.a),
+        d=np.asarray(out.d),
+        theta_mean=grand,
+        theta_sd=np.sqrt(pooled_ss / max(total - 1, 1)),
+        theta=None if out.theta is None else np.asarray(out.theta),
+        scale_acceptance=np.asarray(out.acceptance[:, 0]),
+        item_acceptance=np.asarray(out.acceptance[:, 1]),
+        priors=priors,
+        covariate_names=covariate_names,
+        covariates=covariates,
+        coefficients=np.asarray(out.coefficients),
+        item_covariance=np.asarray(out.covariance),
+        settings={
+            "model": "2pl",
+            "link": "logit" if logistic else "probit",
+            "n_warmup": n_warmup,
+            "n_draws": n_draws,
+            "thin": thin,
+            "item_step": "collapsed",
+            "location_move": location_move,
+            "scale_move": scale_move,
+            "n_groups": 1,
+            "n_factors": 1,
+            "correlated": False,
+            "item_covariates": True,
         },
     )

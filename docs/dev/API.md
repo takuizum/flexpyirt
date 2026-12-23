@@ -107,12 +107,19 @@ res = fit(
     method=BAEM(tol=1e-4, max_iter=2000, squarem=True, m_step_newton_steps=5),
     quadrature=Quadrature.equispaced(61, bounds=(-6, 6)),  # or Quadrature.gauss_hermite(41)
     se="oakes",  # "oakes" | "hessian" | "crossprod" | "sandwich" | None
-    progress=False,  # show EM iterations on stderr
+    progress=True,  # show EM iterations on stderr (FLEXPYIRT_PROGRESS=0 turns it off)
+    verbose=False,  # 1/True: a log line per stage; 2: also per iteration (logger "flexpyirt")
 )
+# verbose= reports internal state through the standard logging logger "flexpyirt" (INFO for
+# level 1, DEBUG for level 2); without a configured handler the lines go to stderr (DESIGN §50).
+# Also on bootstrap() / FitResult.bootstrap() and rotate() / FitResult.rotate().
 # Sampling weights and clustered samples (students within schools): design-based sandwich SEs.
 res_cl = fit(spec, df, weights=w, cluster=school, se="sandwich")
 # float32 warmup, then float64 to tol (GPUs; DESIGN §29). res_w.n_warmup_iter counts the warmup.
 res_w = fit(spec, df, method=BAEM(warmup_dtype="float32"))
+# Precision follows JAX's flag: float32 without jax_enable_x64 (res.dtype; DESIGN §44).
+# Experimental: 16-bit E-step products, accumulated in the fit's precision.
+res_h = fit(spec, df, method=BAEM(e_step_dtype="bfloat16"))
 
 # Several starting values estimated together (one batched computation); the best is kept.
 res_ms = fit(spec, df, n_starts=8, key=jax.random.key(0))  # res_ms.starts lists them
@@ -130,7 +137,7 @@ res_ms = fit(spec, df, n_starts=8, key=jax.random.key(0))  # res_ms.starts lists
 - `fit(spec, data, *, group=None, table=None, item_names=None, method=None, quadrature=None, se="oakes")`.
   `se` is `"oakes" | "hessian" | None`. `group=` raised `NotImplementedError` until M2.
 - `BAEM(tol=1e-4, max_iter=2000, m_step_newton_steps=3)` (`squarem` comes in M3).
-  `Quadrature.equispaced(n_points=61, bounds=(-6, 6))`; Gauss–Hermite is `Quadrature.gauss_hermite(n)` (DESIGN §15.44). Quasi-Monte Carlo is `Quadrature.qmc(n_points=5000)` for 2–5 factors (DESIGN §31; required for 4–5 factors; validated against mirt's EM on a fine product grid in VALIDATION V60).
+  `Quadrature.equispaced(n_points=61, bounds=(-6, 6))`; Gauss–Hermite is `Quadrature.gauss_hermite(n)` (DESIGN §15.44). Quasi-Monte Carlo is `Quadrature.qmc(n_points=5000)` for 2–6 factors (DESIGN §31; six need at least 16,384 points; 4 or more factors need it or `Quadrature.adaptive_qmc()`; validated against mirt's EM on a fine product grid in VALIDATION V60).
 - `Model.uniform`, `Model.from_items`, `.fix(item=..., a=..., d=...)`, `.with_latent(...)`,
   `.parameter_table(data)`.
 - `FitResult`: `items`, `latent`, `parameters` (table + `estimate`, `se`), `vcov`, `loglik`, `aic`,
@@ -193,7 +200,26 @@ res = fit(spec, df)
 - DESIGN §40.6 lists what works with A and how each feature is defined under testlet dependence.
   `simulate_responses(spec, parameters=bank, dependence={"passage1": 2.0, ...})` simulates from a
   `Model`; `item_information()` of a testlet item is the information of its response alone.
-- The links of B are `"normal"`, `"frank"`, `"gumbel"` and `"survival_gumbel"`. One factor only.
+- The links of B are `"normal"`, `"t"` (degrees of freedom `nu`, fixed; default 5), `"frank"`, `"gumbel"` and
+  `"survival_gumbel"`. One factor, or two with `Model.with_factors(...)` and orthogonal factors
+  (`FactorCopula(n_categories, link=, n_factors=, nu=)`; DESIGN §40.8).
+
+## 6.5 Added after M3 (names only; the implemented signatures are in the API reference)
+- Estimation: `BAEM(squarem=, anderson=, warmup_dtype=, m_step_scale=, asymptote_m_step=)`,
+  `MHRM(...)` (`fit(..., method=MHRM(), key=)`, DESIGN §42), `fit(..., weights=, cluster=,
+  covariates=, n_starts=, start_scale=, key=)`, `Quadrature.qmc()` / `Quadrature.adaptive_qmc()`.
+- Model structure: `Model.with_factors()`, `.with_bifactor()`, `.with_two_tier()`,
+  `.with_exploratory_factors()`, `.with_latent_regression()`, `.with_item_design()`,
+  `.with_copula()`.
+- Exploratory models: `rotate()`, `Rotation`, `Loadings`, `FitResult.loadings()`, `FitResult.rotate()`.
+- Inference: `FitResult.bootstrap()` (`BootstrapResult`), `.wald()`, `.profile_ci()`, `.lagrange()`.
+- `pool_plausible_values()` (Rubin's rules; `PooledEstimate`).
+- `flexpyirt.experimental` (not re-exported at the top level; every call warns with
+  `ExperimentalWarning`): Bayesian estimation by Gibbs sampling (DESIGN §43), `gibbs_probit_2pl`,
+  `gibbs_logistic_2pl`, `gibbs_logistic_rasch`, `gibbs_probit_graded`, `gibbs_probit_3pl`,
+  `gibbs_logistic_3pl`, with `GibbsPriors`, `GibbsResult` and the convergence diagnostics
+  (`rhat`, `ess_bulk`, `ess_tail`, `mcse_mean`, ...). `group=`, `factors=` (also exploratory) and
+  a marginal person step for the one-factor 3PL are included.
 
 ## 7. Main classes and functions
 
@@ -216,14 +242,14 @@ one (DESIGN.md §16.18).
 | `FitResult` | class | Result (`items`, `latent`, `parameters`, `vcov`, `loglik`, `score`, `summary`, `item_fit`, `person_fit`, `local_dependence`, `jsi`, `dif`, `m2`, `to_json` / `from_json`) |
 | `dif_screen`, `dif_effect_sizes` | function | DIF workflow for unidimensional multiple-group models: screening every item with anchor purification (`strategy="all_others"` / `"sequential_free"` / `"sequential_constrain"`, likelihood-ratio or Wald tests; returns a `DIFScreenResult` with `table`, `history`, `flagged_items`, `anchor_items` and the final `fit`) and effect sizes (signed / unsigned expected-score differences, ESSD, RMSD, a test row). `FitResult.dif(..., test="wald")` adds Wald tests (DESIGN §16.22) |
 | `project` | function | Projective IRT: a unidimensional `FitResult` on one factor of a bifactor, two-tier or confirmatory fit (`method="MML"`, `"logistic_kernel"`, `"normal_ogive"`; DESIGN.md §32) |
-| `link` | function | Differentiable IRT scale linking (Haebara / Stocking–Lord, non-symmetric & symmetric; `transformation=` for a diagonal, orthogonal or oblique $\mathbf A$ in multidimensional models); returns a `LinkResult` |
-| `LinkResult` | class | Scale-linking result (`A`, `B`, `A_se`, `B_se`, `vcov`, `criterion`, `transformation`, `items`, `transform_theta`, `inverse`, `summary`) |
+| `link` | function | Differentiable IRT scale linking (Haebara / Stocking–Lord, non-symmetric & symmetric; `transformation=` for a diagonal, orthogonal or oblique $\mathbf A$ in multidimensional models; robust Haebara with `loss="power"` / `"pseudo_huber"`; `method="precision_weighted"` for dichotomous, graded and GPCM common items, with per-location constants in `LinkResult.item_constants`); returns a `LinkResult` |
+| `LinkResult` | class | Scale-linking result (`A`, `B`, `A_se`, `B_se`, `vcov`, `criterion`, `transformation`, `loss`, `loss_parameters`, `items`, `item_constants`, `transform_theta`, `inverse`, `summary`) |
 | `link_chain` | function | Composes consecutive links into one, with standard errors over every form |
-| `link_multiple` | function | Simultaneous linking of several forms (multiple equating coefficients: Haebara, Stocking–Lord, mean–mean, mean–geometric mean); returns a `MultipleLinkResult` (`links`, `constants`, `vcov`, `between`, `summary`) |
+| `link_multiple` | function | Simultaneous linking of several forms (multiple equating coefficients: Haebara, Stocking–Lord, mean–mean, mean–geometric mean, and the likelihood-based `"likelihood"` / `"independent_likelihood"` that weight the estimates by their covariance); returns a `MultipleLinkResult` (`links`, `constants`, `vcov`, `between`, `summary`) |
 | `screen_common_items` | function | Common-item screening for linking and item parameter drift (robust z, displacement, expected-score RMSD; iterative purification with `link()`); returns a `CommonItemScreeningResult` |
 | `CommonItemScreeningResult` | class | Screening result (`table`, `link`, `initial_link`, `kept_items`, `removed_items`, `history`, `flagged_items`, `summary`) |
 | `stack_screening_tables` | function | Stacks the screening tables of several administrations with an `administration` column |
-| `irt_equate` | function | IRT true-score / observed-score equating of the summed scores of a new form to an old form on one scale (or through a `LinkResult`); returns an `IRTEquatingResult` (`table`, `new_distribution`, `old_distribution`, `summary`) |
+| `irt_equate` | function | IRT true-score / observed-score equating of the summed scores of a new form to an old form on one scale (or through a `LinkResult`); observed-score equating also for multidimensional fits; returns an `IRTEquatingResult` (`table`, `new_distribution`, `old_distribution`, `summary`) |
 | `score_distribution` | function | Model-implied summed-score distribution of a form (items, group) in its fitted population |
 | `scale_table` | function | Raw-to-scale table: $\theta$ per summed score (true score or EAPsum), its SE, and a clipped, rounded linear scale score; on a link's target scale with `link=`, and the conversion's own SEs with `se=True` |
 | `polychoric` | function | Polychoric / tetrachoric correlation matrix (two-step ML, smoothing); returns a `PolychoricResult` |
@@ -252,7 +278,9 @@ one (DESIGN.md §16.18).
 - Public functions are keyword-only by default (`fit(spec, data, *, group=None, ...)`).
 - String options are typed with `Literal` (`se: Literal["oakes", ...]`).
 - Inputs accept pandas / polars / numpy. Column names become item names and NaN means missing; for
-  numpy, pass `item_names=`.
+  numpy, pass `item_names=`. Item names and column labels must be `str` (non-`str` labels raise
+  `SpecificationError`, #285). Group labels are matched as strings; different labels with the same
+  string (`1` and `"1"`) and missing labels raise `SpecificationError` (#290).
 - Specification errors raise `SpecificationError` **before** fitting, with a message naming the
   offending item and parameter.
 - Anything random (plausible values, ...) takes an explicit `key: jax.Array` (no global random

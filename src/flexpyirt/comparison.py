@@ -15,6 +15,7 @@ import pandas as pd
 from scipy import stats
 
 from flexpyirt._dif import information_criteria
+from flexpyirt._names import names_of
 from flexpyirt.errors import FlexpyirtWarning, SpecificationError
 from flexpyirt.result import FitResult
 
@@ -130,7 +131,7 @@ def compare_fits(*results: FitResult, names: Sequence[str] | None = None) -> pd.
     else:
         if isinstance(names, str):
             raise SpecificationError("names must be a sequence of str, not a single str.")
-        labels = [str(n) for n in names]
+        labels = names_of(names, what="names", noun="model")
         if len(labels) != len(results):
             raise SpecificationError(
                 f"names has {len(labels)} labels but {len(results)} fits were given."
@@ -172,7 +173,8 @@ def compare_fits(*results: FitResult, names: Sequence[str] | None = None) -> pd.
     exploratory_pairs = [
         f"{labels[m - 1]} -> {labels[m]}"
         for m in range(1, len(results))
-        if (results[m - 1]._model.exploratory or results[m]._model.exploratory)
+        # A rotated fit is an exploratory one whose table is written as a confirmatory model.
+        if any(r._unrotated._model.exploratory for r in (results[m - 1], results[m]))
         and results[m - 1]._model.n_factors != results[m]._model.n_factors
     ]
     if exploratory_pairs:
@@ -186,6 +188,14 @@ def compare_fits(*results: FitResult, names: Sequence[str] | None = None) -> pd.
             stacklevel=2,
         )
 
+    unevaluated = [
+        label for label, res in zip(labels, results, strict=True) if np.isnan(float(res.loglik))
+    ]
+    if unevaluated:
+        raise SpecificationError(
+            f"The log-likelihood of {', '.join(unevaluated)} was not evaluated; refit with "
+            "loglik='quadrature' or loglik='importance' in the method's settings."
+        )
     n = sizes[0]
     rows: list[dict[str, object]] = []
     not_increasing: list[str] = []

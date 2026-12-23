@@ -18,7 +18,7 @@ import pandas as pd
 
 from flexpyirt import _information
 from flexpyirt._compile import coerce_groups, coerce_responses
-from flexpyirt._precision import check_x64
+from flexpyirt._precision import check_precision, full_precision
 from flexpyirt.errors import SpecificationError
 from flexpyirt.information import (
     _coerce_theta,
@@ -92,6 +92,7 @@ def _n_categories(res: FitResult) -> list[int]:
     return [int(m.kernel.n_categories) for _, m in res._model.items]
 
 
+@full_precision
 def item_probabilities(
     res: FitResult,
     theta: Any,
@@ -125,13 +126,11 @@ def item_probabilities(
 
     Raises
     ------
-    PrecisionError
-        If JAX is not configured for 64-bit floating point.
     SpecificationError
         For a multidimensional model, an unknown item, a missing or unknown ``group``, or a
         ``theta`` that is not a finite number or 1-D array.
     """
-    check_x64()
+    check_precision()
     _require_unidimensional(res, "item_probabilities()")
     chosen = _select_items(res, items)
     group_index = _resolve_group(res, group, "item_probabilities()")
@@ -169,12 +168,14 @@ def _bin_sizes(n: int, n_bins: int) -> np.ndarray:
     return sizes
 
 
+@full_precision
 def empirical_item_curve(
     res: FitResult,
     data: Any,
     *,
     items: str | Sequence[str] | None = None,
-    n_bins: int = 10,
+    n_bins: int = 5,
+    leave_item_out: bool = True,
     group: Any = None,
     item_names: list[str] | None = None,
 ) -> pd.DataFrame:
@@ -184,17 +185,22 @@ def empirical_item_curve(
     score :math:`\hat\theta_i` (ties in row order) and cut into :math:`B` consecutive bins of
     :math:`\lfloor n_j/B\rfloor` respondents; of the remainder :math:`c=n_j\bmod B`,
     :math:`\lfloor c/2\rfloor` go to the first bin and the rest to the last, as in mirt's
-    ``itemfit()``. For bin :math:`b` with respondents :math:`\mathcal B_b`,
+    ``itemfit()``. With ``leave_item_out=True`` (the default), :math:`\hat\theta_i` is
+    :math:`\hat\theta_{i(-j)}`, the EAP score from the other items, with item :math:`j` treated
+    as missing (a rest-score grouping). With the item's own answer in :math:`\hat\theta_i`,
+    those who answered it correctly move up the bins, so the observed proportions are steeper
+    than the item curve even when the model holds. For bin :math:`b` with respondents
+    :math:`\mathcal B_b`,
 
     .. math::
         \bar\theta_b=\frac1{n_b}\sum_{i\in\mathcal B_b}\hat\theta_i,\qquad
         O_{bk}=\frac1{n_b}\sum_{i\in\mathcal B_b}[y_{ij}=k],\qquad
         E_{bk}=P_{jk}(\bar\theta_b)
 
-    (Bock, 1972; Yen, 1981). :math:`n_bO_{bk}` and :math:`n_bE_{bk}` are the observed and
-    expected tables of mirt's ``itemfit(fit_stats = "X2", return.tables = TRUE)`` without its
-    cell collapsing, and :math:`(\bar\theta_b, O_{bk})` are the points of
-    ``itemfit(empirical.plot = )``.
+    (Bock, 1972; Yen, 1981). With ``leave_item_out=False``, :math:`n_bO_{bk}` and
+    :math:`n_bE_{bk}` are the observed and expected tables of mirt's
+    ``itemfit(fit_stats = "X2", return.tables = TRUE)`` without its cell collapsing, and
+    :math:`(\bar\theta_b, O_{bk})` are the points of ``itemfit(empirical.plot = )``.
 
     Parameters
     ----------
@@ -206,8 +212,11 @@ def empirical_item_curve(
         weights of a weighted fit are not applied.
     items : str or sequence of str, optional
         Items to include (default: all, in the model's order).
-    n_bins : int, default 10
-        Number of bins :math:`B` (mirt's ``group.bins``).
+    n_bins : int, default 5
+        Number of bins :math:`B` (mirt's ``group.bins``, whose default is 10).
+    leave_item_out : bool, default True
+        Bin item :math:`j` by the EAP score from the other items. ``False`` uses the EAP score
+        from all items, as mirt's ``itemfit()`` does.
     group : array-like, optional
         Group label of each row of ``data`` (required for a multiple-group model). Bins are
         formed within each group, with that group's item parameters.
@@ -224,13 +233,11 @@ def empirical_item_curve(
 
     Raises
     ------
-    PrecisionError
-        If JAX is not configured for 64-bit floating point.
     SpecificationError
         For a multidimensional model, an unknown item, ``n_bins`` that is not a positive
         integer, or an item (in a group) answered by fewer than ``n_bins`` respondents.
     """
-    check_x64()
+    check_precision()
     _require_unidimensional(res, "empirical_item_curve()")
     if isinstance(n_bins, bool) or not isinstance(n_bins, (int, np.integer)) or n_bins < 1:
         raise SpecificationError(f"n_bins must be a positive integer, got {n_bins!r}.")
@@ -238,18 +245,28 @@ def empirical_item_curve(
     model = res._model
     y = coerce_responses(data, model, item_names=item_names)
     codes, group_names = coerce_groups(group, model, y.shape[0], require_all=False)
-    eap = res.score(data, method="EAP", group=group, item_names=item_names)["theta"].to_numpy()
     names = list(model.item_names)
+    if leave_item_out:
+        eap_by_item = {
+            item: _eap_without(res, data, item, group=group, item_names=item_names)
+            for item in chosen
+        }
+    else:
+        eap = res.score(data, method="EAP", group=group, item_names=item_names, progress=False)[
+            "theta"
+        ]
+        eap_by_item = dict.fromkeys(chosen, eap.to_numpy())
     n_categories = _n_categories(res)
     frames = []
     for g, g_name in enumerate(group_names):
         in_group = codes == g
         if not in_group.any():
             continue
-        y_g, eap_g = y[in_group], eap[in_group]
+        y_g = y[in_group]
         bins: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
         for item in chosen:
             j = names.index(item)
+            eap_g = eap_by_item[item][in_group]
             answered = y_g[:, j] >= 0
             n_j = int(answered.sum())
             if n_j < n_bins:
@@ -288,6 +305,22 @@ def empirical_item_curve(
                 frame.insert(0, "group", g_name)
             frames.append(frame)
     return pd.concat(frames, ignore_index=True)
+
+
+def _eap_without(
+    res: FitResult, data: Any, item: str, *, group: Any, item_names: list[str] | None
+) -> np.ndarray:
+    """EAP scores of every row of ``data`` with ``item`` treated as missing."""
+    rest: pd.DataFrame | np.ndarray
+    if isinstance(data, pd.DataFrame):
+        rest = data.copy()
+        rest[item] = np.nan
+    else:
+        rest = np.array(data, dtype=float)
+        columns = list(item_names) if item_names is not None else list(res._model.item_names)
+        rest[:, columns.index(item)] = np.nan
+    scores = res.score(rest, method="EAP", group=group, item_names=item_names, progress=False)
+    return np.asarray(scores["theta"].to_numpy(), dtype=float)
 
 
 def _thurstonian_thresholds(res: FitResult, group_index: int) -> list[np.ndarray]:
@@ -340,6 +373,7 @@ def _thurstonian_thresholds(res: FitResult, group_index: int) -> list[np.ndarray
     return out
 
 
+@full_precision
 def wright_map_table(
     res: FitResult,
     data: Any,
@@ -391,19 +425,17 @@ def wright_map_table(
 
     Raises
     ------
-    PrecisionError
-        If JAX is not configured for 64-bit floating point.
     SpecificationError
         For a multidimensional model or an unsupported ``method``.
     """
-    check_x64()
+    check_precision()
     _require_unidimensional(res, "wright_map_table()")
     if method not in _PERSON_METHODS:
         raise SpecificationError(
             f"wright_map_table() scores persons with one of {_PERSON_METHODS}, got {method!r}."
         )
     model = res._model
-    scores = res.score(data, method=method, group=group, item_names=item_names)
+    scores = res.score(data, method=method, group=group, item_names=item_names, progress=False)
     persons = pd.DataFrame({"theta": scores["theta"].to_numpy()}, index=scores.index)
     groups = _group_names(res)
     if model.is_multigroup:
@@ -470,8 +502,9 @@ def item_parameter_covariance(
     Raises
     ------
     SpecificationError
-        Without ``res.vcov``, for ``x == y``, an unknown item or group, or an item without
-        parameter ``x`` or ``y``.
+        Without ``res.vcov``, for ``x == y``, an unknown item or group, an item without
+        parameter ``x`` or ``y``, or a slope of a rotated exploratory fit
+        (:meth:`FitResult.rotate`), whose ``vcov`` leaves out the slopes.
     """
     if res.vcov is None:
         raise SpecificationError(
@@ -480,6 +513,14 @@ def item_parameter_covariance(
         )
     if x == y:
         raise SpecificationError(f"x and y must be different parameters, got {x!r} twice.")
+    slopes = [p for p in (x, y) if p in {f"a{m + 1}" for m in range(res._model.n_factors)}]
+    if res._rotation is not None and slopes:
+        # rotate() fixes the slopes in the table and drops them from vcov (DESIGN.md §41.7).
+        raise SpecificationError(
+            f"item_parameter_covariance() has no covariance for the slopes {slopes} of a rotated "
+            "exploratory fit (FitResult.rotate()): its vcov leaves them out. Their standard "
+            "errors are in res.items; use the unrotated fit for the covariances."
+        )
     multigroup = res._model.is_multigroup
     if group is not None:
         _resolve_group(res, group, "item_parameter_covariance()")

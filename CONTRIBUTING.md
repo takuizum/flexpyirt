@@ -121,7 +121,7 @@ serially. They come in two tiers:
 | Tier | What | Where it runs |
 |---|---|---|
 | fast | `-m "not slow"`: unit tests, docs, the M1 mirt smoke test, split into 3 shards per Python (a few minutes on CI) | every PR, every push to `develop`/`main` |
-| full | everything, including all mirt reference comparisons, split into 4 shards per Python | nightly on `develop`, release PRs (`develop` → `main`), manual runs (*Run workflow*) |
+| full | everything, including all mirt reference comparisons, split into 6 shards per Python | nightly on `develop`, release PRs (`develop` → `main`), manual runs (*Run workflow*) |
 
 A mirt reference comparison is complete only when the full tier passes (nightly or on the
 release PR); check the nightly run before ticking a ROADMAP item.
@@ -134,15 +134,23 @@ release PR); check the nightly run before ticking a ROADMAP item.
 - A module runs on one worker, so a fit that takes minutes goes in a module of its own (see
   `tests/_mirt_multigroup.py` and `tests/test_mirt_m4_multigroup_*.py`).
 - CI keeps a persistent JAX compilation cache between runs (`JAX_COMPILATION_CACHE_DIR`).
+  `scripts/prune_jax_cache.py` limits its size after the tests; do not set
+  `JAX_COMPILATION_CACHE_MAX_SIZE`, which makes the parallel workers wait for a file lock (#344).
 - Full-tier shards are balanced by the seconds per module in `tests/durations.json`, fast-tier
   shards by those in `tests/durations-fast.json` (`--durations-file`). After adding or splitting
   heavy modules, refresh them: `uv run pytest --write-durations tests/durations.json` and
   `uv run pytest -m "not slow" -n 4 --write-durations tests/durations-fast.json` (or merge the
-  `durations-*` artifacts of a CI run). A module missing from a file counts as 1 s per test.
+  `durations-*` artifacts of a CI run). Every test module needs an entry in
+  `tests/durations.json` (`tests/test_shards.py` checks it): give a new module an estimate until
+  a CI run measures it. A module missing from a file counts as its number of tests times the mean
+  seconds per test.
+- CI stops a test after an hour (pytest-timeout, `TEST_TIMEOUT` in `.github/workflows/ci.yml`)
+  and a job after 2 h (fast) or 4 h (full), well before GitHub's 6 h limit. The full tier runs
+  with `-v`, so its log names each test.
 - On CI the required checks `test (3.12)` and `test (3.13)` pass when the `checks` job (ruff,
   mypy) and every `fast` shard passed.
 
-Run `uv run pytest -m "not slow"` locally for a quick check, and `uv run pytest --shard 2/4` to
+Run `uv run pytest -m "not slow"` locally for a quick check, and `uv run pytest --shard 2/6` to
 run one full-tier shard as CI does
 (`uv run pytest -m "not slow" --shard 2/3 --durations-file tests/durations-fast.json` for a fast-tier
 one).
@@ -157,20 +165,24 @@ validation/r/run_references.sh
 ```
 
 `validation/r/run_references.sh m1 m2` reruns single scripts; a new script that uses mirt sources
-`validation/r/setup.R` and is added to the stage lists of `run_references.sh`.
+`validation/r/setup.R` and is added to the stage lists of `run_references.sh`. To move to a newer
+mirt, follow "Updating the references" in VALIDATION.md
+(`validation/r/compare_versions.sh <commit>`).
 
 The reference scripts of flexpyctt and flexpyequate are in `validation/r/` of their own
 repositories.
 
-To rerun the wall-time benchmarks against R `mirt` (see [benchmarks/README.md](benchmarks/README.md)
-for details and `--quick` mode):
+The benchmarks (wall time against R `mirt` and other libraries, on a CPU and a GPU) are notebooks
+in [flexpyirt-tutorials](https://github.com/takuizum/flexpyirt-tutorials), next to the results recorded so far (DESIGN.md §16.25). To measure
+a change that is not released yet, run a notebook there against your branch:
 
 ```bash
-uv run python benchmarks/data.py
-uv run python benchmarks/run_flexpyirt.py
-Rscript benchmarks/run_mirt.R
-uv run python benchmarks/report.py
+uv run --with "flexpyirt[plot] @ git+https://github.com/takuizum/flexpyirt@<branch>" pytest -m slow -k perf_cpu
 ```
+
+`studies/` holds the scripts behind decisions in DESIGN.md (sparse grids, the mixture M-step,
+adaptive QMC, mixing of the Gibbs samplers). They use private modules and are not part of the
+package; each script's docstring says how to run it.
 
 ## Naming
 
@@ -201,7 +213,8 @@ Names follow PEP 8 and read as Python, not as R (DESIGN.md §15.46). `ruff` chec
 ## Documentation
 
 Every document exists in English (`*.md`) and Japanese (`*.ja.md`) with the same content. Update
-both when you change one. The PR and issue templates under `.github/` are single bilingual files
+both when you change one (for a page of `docs/` that has a PO file, see
+"Pages translated from a PO file" below). The PR and issue templates under `.github/` are single bilingual files
 (English and Japanese side by side), because GitHub uses one default template.
 
 The files in `docs/` also make up the bilingual documentation site
@@ -227,14 +240,51 @@ uv run --group docs mkdocs build --strict  # the CI check (fails on broken links
   [validation plan](docs/dev/VALIDATION.md), [roadmap](docs/dev/ROADMAP.md)); they are excluded from
   the site, so site pages must not link to them with relative links (use a GitHub URL if needed).
   Keep milestones, design-section numbers and validation case IDs out of user pages.
-- The case-study notebooks in `examples/` (linked from `docs/case-studies.md`) come in pairs,
-  `X.ipynb` and `X.ja.ipynb`, with the same code. Their first cell links to Colab on `main` and the
-  install cell installs flexpyirt from PyPI, so they may use only released features. They are
-  committed with their outputs; after changing one, run both languages again:
+- The tutorial and case-study notebooks, and the pages that describe them, live in their own
+  repository, [flexpyirt-tutorials](https://github.com/takuizum/flexpyirt-tutorials), with their
+  own checks; here only the README and the site navigation link to it. They install
+  flexpyirt from PyPI, so they may use only released features: a notebook for a new feature is
+  merged there after the release that ships it. When a change here alters what a notebook shows
+  (an argument, a default, a column name), update the notebook for that release; a weekly run in
+  that repository tests the notebooks against `develop`.
 
-  ```bash
-  uv run --with nbconvert --with ipykernel jupyter nbconvert --to notebook --execute --inplace examples/*.ipynb
-  ```
+### Pages translated from a PO file
 
-  `tests/test_examples.py` checks the pairs and the stored outputs (fast tier) and runs the code
-  (slow tier; the `bfi` notebook downloads its data).
+A page of `docs/` that has `locale/ja/X.po` has no `X.ja.md`: the Japanese page is built from the
+English page and the PO file ([DESIGN.md](docs/dev/DESIGN.md) §45). Edit the English page only,
+then bring the PO file up to date:
+
+```bash
+uv run --group docs python scripts/docs_i18n.py translate citation  # draft what is missing (needs GEMINI_API_KEY)
+uv run --group docs python scripts/docs_i18n.py check               # count missing / fuzzy / stale entries
+uv run --group docs python scripts/docs_i18n.py build citation      # print the Japanese page
+```
+
+`translate` sends only the paragraphs that have no translation and marks each draft `#, fuzzy`.
+Read the drafts, correct them and delete the `#, fuzzy` line. `mkdocs serve` shows the result and
+rebuilds when a PO file is saved.
+
+To change how something is translated:
+
+- **One paragraph, heading or table cell.** Edit its `msgstr` in `locale/ja/X.po` (by hand or with
+  a PO editor) and delete the `#, fuzzy` line above it if there is one. `msgstr` is written to the
+  page as it is, line breaks included. Keep the inline code, math and link targets of `msgid`; a
+  test compares them. Write a link to another page of the site with `.md` (`theory.md`); the build
+  turns it into `theory.ja.md`. `translate` never overwrites an entry that has a translation.
+- **A term, everywhere.** Add it to `[terms]` in `locale/glossary.ja.toml` (or to `[keep]` if it
+  stays in English). The glossary only guides later drafts, so also correct the existing entries
+  in the PO files.
+- **The style of all drafts** (plain form, what is left untranslated). Change `system_prompt()` in
+  `scripts/docs_i18n.py`. This also applies to later drafts only.
+
+What to expect:
+
+- A translation belongs to the exact English text. Any change to the English paragraph, even a
+  typo, makes it a new entry that needs a new draft; re-wrapping the lines does not. The old
+  translation is given to the translator as a hint, so the new draft stays close to it, but read
+  it again.
+- The old translation stays in the PO file as an obsolete entry (`#~`) until every entry of the
+  page is translated, then `translate` removes it. To correct a paragraph by hand instead of
+  drafting it again, copy the text from the `#~` entry into the new `msgstr`.
+- The same English text has one translation per page. To translate it two ways, word the English
+  differently.

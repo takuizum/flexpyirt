@@ -327,7 +327,7 @@ def run_batch(
         batch_size = n_models if problem is None else chunk_size(problem, n_models)
     batch_size = max(1, min(batch_size, n_models))
     results: list[EMResult] = []
-    tol_arr = jnp.asarray(tol, dtype=jnp.float64)
+    tol_arr = jnp.asarray(tol, dtype=float)
     for start in range(0, n_models, batch_size):
         idx = np.arange(start, min(start + batch_size, n_models))
         n_real = idx.shape[0]
@@ -351,7 +351,7 @@ def run_batch(
         )
         host = jax.tree_util.tree_map(np.asarray, out)
         for k in range(n_real):
-            one = EMResult(*(np.asarray(leaf)[k] for leaf in host))
+            one = EMResult(*(None if leaf is None else np.asarray(leaf)[k] for leaf in host))  # type: ignore[arg-type]
             n_m = int(stack.n_free[idx[k]])
             results.append(one._replace(eta=one.eta[:n_m]))
     return results
@@ -374,14 +374,14 @@ def perturbed_starts(
     so every start stays strictly inside the bounds. A coordinate whose transformed start is not
     finite (a start on a bound) is not perturbed.
     """
-    e0 = jnp.asarray(eta0, dtype=jnp.float64)
+    e0 = jnp.asarray(eta0, dtype=float)
     out = np.tile(np.asarray(eta0, dtype=float), (n_starts, 1))
     if n_starts <= 1 or e0.shape[0] == 0:
         return out
     lo, hi = _core._eta_bounds(problem, e0)
     kind = _transform_kind(jnp.ones(e0.shape, dtype=jnp.bool_), lo, hi)
     z0 = _to_unconstrained(e0, kind, lo, hi)
-    noise = jax.random.normal(key, (n_starts - 1, e0.shape[0]), dtype=jnp.float64)
+    noise = jax.random.normal(key, (n_starts - 1, e0.shape[0]), dtype=float)
     z = z0[None, :] + scale * noise
     eta = jax.vmap(lambda v: _to_natural(v, kind, lo, hi))(z)
     ok = np.isfinite(np.asarray(z0))[None, :] & np.isfinite(np.asarray(eta))

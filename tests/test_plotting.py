@@ -158,11 +158,15 @@ def test_item_probabilities_closed_form_and_sum() -> None:
     assert one["category"].tolist() == [0, 1, 2, 3]
 
 
-def test_empirical_item_curve_brute_force() -> None:
+@pytest.mark.parametrize("leave_item_out", [True, False])
+def test_empirical_item_curve_brute_force(leave_item_out: bool) -> None:
     res, data = _single()
-    out = empirical_item_curve(res, data, n_bins=5)
-    eap = res.score(data)["theta"].to_numpy()
+    out = empirical_item_curve(res, data, n_bins=5, leave_item_out=leave_item_out)
     for item, k_j in [("i1", 2), ("g1", 4)]:
+        if leave_item_out:
+            eap = res.score(data.assign(**{item: np.nan}))["theta"].to_numpy()
+        else:
+            eap = res.score(data)["theta"].to_numpy()
         answered = data[item].notna().to_numpy()
         n_j = int(answered.sum())
         order = np.argsort(eap[answered], kind="stable")
@@ -182,6 +186,39 @@ def test_empirical_item_curve_brute_force() -> None:
             model = item_probabilities(res, mean, items=item)["probability"].to_numpy()
             np.testing.assert_allclose(rows["expected"], model, atol=1e-14)
     assert out[out["item"] == "i1"]["n"].drop_duplicates().sum() <= len(data)
+
+
+def test_empirical_item_curve_default_is_five_bins_without_the_item() -> None:
+    res, data = _single()
+    default = empirical_item_curve(res, data, items=["i1"])
+    explicit = empirical_item_curve(res, data, items=["i1"], n_bins=5, leave_item_out=True)
+    pd.testing.assert_frame_equal(default, explicit)
+    assert default["bin"].max() == 5
+
+
+@pytest.mark.slow
+def test_empirical_item_curve_leave_item_out_removes_the_part_whole_steepening() -> None:
+    """Under the true model, bins of the EAP from all items make the points steeper than the curve.
+
+    Simulated 2PL data, 8 items, N = 3000: with the item's own answer in the EAP, the observed
+    proportion is above the model in the top bin and below it in the bottom bin for every item;
+    without it the mean outward deviation is near zero.
+    """
+    rng = np.random.default_rng(20261205)
+    n, slopes, difficulties = 3000, np.full(8, 1.6), np.linspace(-1.2, 1.2, 8)
+    theta = rng.standard_normal(n)
+    prob = 1.0 / (1.0 + np.exp(-slopes * (theta[:, None] - difficulties)))
+    names = [f"s{j}" for j in range(8)]
+    sim = pd.DataFrame((rng.random(prob.shape) < prob).astype(float), columns=names)
+    fit_sim = fit(Model.uniform(TwoPL(), items=names), sim)
+
+    def outward(leave_item_out: bool) -> float:
+        out = empirical_item_curve(fit_sim, sim, leave_item_out=leave_item_out)
+        ones = out[out["category"] == 1]
+        return float(np.mean((ones["observed"] - ones["expected"]) * np.sign(ones["theta"])))
+
+    assert outward(False) > 0.015
+    assert abs(outward(True)) < 0.01
 
 
 def test_empirical_item_curve_two_groups_has_group_column() -> None:

@@ -30,13 +30,18 @@ from flexpyirt._core import _latent_log_weights_group
 from flexpyirt._linking import (
     LinkingFamily,
     LinkingProblem,
+    LinkLoss,
     LinkMethod,
     LinkTransformation,
     MultidimMultipleLinkingProblem,
     MultipleLinkingProblem,
     MultipleLinkMethod,
+    PairLinkMethod,
     compose_constants,
     inverse_constants,
+    likelihood_linking_criterion,
+    likelihood_linking_jacobian,
+    likelihood_linking_parameters,
     linking_jacobians,
     linking_vcov,
     moment_constants,
@@ -46,7 +51,12 @@ from flexpyirt._linking import (
     multidim_multiple_linking_jacobian,
     multiple_item_params,
     multiple_linking_jacobian,
+    precision_weighted_constants,
+    precision_weighted_item_covariances,
+    precision_weighted_mask,
+    precision_weighted_n_locations,
     proportional_fit,
+    solve_likelihood_linking,
     solve_linking,
     solve_multidim_linking,
     solve_multidim_multiple_linking,
@@ -55,8 +65,9 @@ from flexpyirt._linking import (
     transform_multidim_kernel_params,
     unpack_transformation,
 )
-from flexpyirt._precision import check_x64
-from flexpyirt.errors import ConvergenceWarning, SpecificationError
+from flexpyirt._names import names_of
+from flexpyirt._precision import check_precision, full_precision
+from flexpyirt.errors import ConvergenceWarning, FlexpyirtWarning, SpecificationError
 from flexpyirt.items import (
     DichotomousKernel,
     FourPLKernel,
@@ -71,17 +82,30 @@ from flexpyirt.latent import davidian_param_names, latent_param_names, mixture_p
 from flexpyirt.result import _HTML_STYLE, FitResult, _frame_to_html_table
 
 __all__ = [
+    "LinkLoss",
     "LinkMethod",
     "LinkResult",
     "LinkTransformation",
     "MultipleLinkMethod",
     "MultipleLinkResult",
+    "PairLinkMethod",
     "link",
     "link_chain",
     "link_multiple",
 ]
 
-_LINK_METHODS: tuple[str, ...] = ("haebara", "stocking_lord")
+_CRITERION_METHODS: tuple[str, ...] = ("haebara", "stocking_lord")
+_LINK_METHODS: tuple[str, ...] = (*_CRITERION_METHODS, "precision_weighted")
+_LINK_LOSSES: tuple[str, ...] = ("squared", "power", "pseudo_huber")
+_LOSS_DEFAULTS: dict[str, float] = {"power": 1.0, "smoothing": 1e-3, "huber_scale": 0.03}
+"""Defaults of the robust-loss arguments of :func:`link` (DESIGN.md §47.7)."""
+_LOSS_ARGUMENTS: dict[str, tuple[str, ...]] = {
+    "squared": (),
+    "power": ("power", "smoothing"),
+    "pseudo_huber": ("huber_scale",),
+}
+_N_CONTINUATION = 5
+"""Stages of the robust loss after the squared solution, relaxed to tight (DESIGN.md §47.5)."""
 
 Sensitivity = tuple[FitResult, np.ndarray, np.ndarray]
 r"""``(fit, free_ids, J)`` with :math:`J=\partial\hat\kappa/\partial\eta[\text{free\_ids}]`.
@@ -100,8 +124,12 @@ def delta_vcov(contributions: Iterable[Sensitivity], n_rows: int) -> np.ndarray 
     on the same :class:`FitResult` object are added into one gradient :math:`G_f`, so its joint
     covariance :math:`V_f` (``fit.vcov``) carries the correlations between them; distinct fits are
     independent calibrations (DESIGN.md §35). Returns ``None`` when a fit with nonzero
-    derivatives has no ``vcov``.
+    derivatives has no ``vcov``, or when any fit is rotated: its ``vcov`` leaves out the slopes
+    (DESIGN.md §41.7).
     """
+    contributions = list(contributions)
+    if any(fit_res._rotation is not None for fit_res, _, _ in contributions):
+        return None
     gradients: dict[int, tuple[FitResult, np.ndarray]] = {}
     for fit_res, fids, deriv in contributions:
         fids = np.asarray(fids, dtype=np.int64)
@@ -121,18 +149,31 @@ def delta_vcov(contributions: Iterable[Sensitivity], n_rows: int) -> np.ndarray 
     return 0.5 * (cov + cov.T)
 
 
+def _warn_rotated(what: str, labels: Sequence[str], *, stacklevel: int) -> None:
+    """Warn that ``what`` reports no standard errors because the fits ``labels`` are rotated."""
+    warnings.warn(
+        f"{what} reports no standard errors (NaN) because of rotated exploratory fits "
+        f"(FitResult.rotate(); here {', '.join(labels)}): their covariance matrix leaves out the "
+        "slopes. The linking constants are not affected; link the unrotated fits for standard "
+        "errors on their axes.",
+        FlexpyirtWarning,
+        stacklevel=stacklevel + 1,
+    )
+
+
 _LINK_TRANSFORMATIONS: tuple[str, ...] = ("diagonal", "orthogonal", "oblique")
 _PV_COL_RE = re.compile(r"^pv\d+$")
 
-_solve_linking = jax.jit(solve_linking, static_argnames=("method", "symmetric"))
-_linking_vcov = jax.jit(linking_vcov, static_argnames=("method", "symmetric"))
-_linking_jacobians = jax.jit(linking_jacobians, static_argnames=("method", "symmetric"))
+_solve_linking = jax.jit(solve_linking, static_argnames=("method", "symmetric", "loss"))
+_linking_vcov = jax.jit(linking_vcov, static_argnames=("method", "symmetric", "loss"))
+_linking_jacobians = jax.jit(linking_jacobians, static_argnames=("method", "symmetric", "loss"))
 _solve_multidim_linking = jax.jit(
     solve_multidim_linking, static_argnames=("method", "symmetric", "transformation")
 )
 _multidim_linking_vcov = jax.jit(
     multidim_linking_vcov, static_argnames=("method", "symmetric", "transformation")
 )
+_precision_weighted_item_covariances = jax.jit(precision_weighted_item_covariances)
 _multidim_linking_jacobians = jax.jit(
     multidim_linking_jacobians, static_argnames=("method", "symmetric", "transformation")
 )
@@ -203,7 +244,13 @@ def _resolve_common_items(
     if isinstance(items, Mapping):
         if not items:
             raise SpecificationError("link() needs at least one common item.")
-        pairs = [(str(k), str(v)) for k, v in items.items()]
+        pairs = list(
+            zip(
+                names_of(items.keys(), what="items= (source)", noun="item"),
+                names_of(items.values(), what="items= (target)", noun="item"),
+                strict=True,
+            )
+        )
         bad_src = [s for s, _ in pairs if s not in src_names]
         if bad_src:
             raise SpecificationError(f"Unknown source items in items=: {bad_src}.")
@@ -220,7 +267,7 @@ def _resolve_common_items(
             raise SpecificationError(f"Duplicate target items in items= mapping: {dup_tgt}.")
         return pairs
 
-    chosen = list(dict.fromkeys(str(i) for i in items))
+    chosen = list(dict.fromkeys(names_of(items, what="items=", noun="item")))
     if not chosen:
         raise SpecificationError("link() needs at least one common item.")
     bad_src = [i for i in chosen if i not in src_names]
@@ -254,8 +301,8 @@ def _fitted_grid(res: FitResult, group_name: str, group_idx: int) -> tuple[np.nd
         ].set_index("param")["estimate"]
         names_md = list(model.latent_parameter_names())
         logw_md = _latent_log_weights_group(
-            jnp.asarray(grid, dtype=jnp.float64),
-            jnp.asarray(res._quadrature.base_log_weights(n_factors), dtype=jnp.float64),
+            jnp.asarray(grid, dtype=float),
+            jnp.asarray(res._quadrature.base_log_weights(n_factors), dtype=float),
             jnp.asarray(lat_md.loc[names_md].to_numpy(dtype=np.float64)),
             (0, 0),
         )
@@ -277,9 +324,9 @@ def _fitted_grid(res: FitResult, group_name: str, group_idx: int) -> tuple[np.nd
         else:
             names = latent_param_names(1)
         params = jnp.asarray(lat.loc[list(names)].to_numpy(dtype=np.float64))
-        base = jnp.asarray(res._quadrature.base_log_weights(1), dtype=jnp.float64)
+        base = jnp.asarray(res._quadrature.base_log_weights(1), dtype=float)
         logw = _latent_log_weights_group(
-            jnp.asarray(nodes, dtype=jnp.float64)[:, None], base, params, kind
+            jnp.asarray(nodes, dtype=float)[:, None], base, params, kind
         )
         w = np.exp(np.asarray(logw, dtype=np.float64))
     return nodes, w / float(np.sum(w))
@@ -509,8 +556,8 @@ def _transformed_items_table(
     b_const: float | np.ndarray,
 ) -> pd.DataFrame:
     """Transform all source items to the target scale, adding display IRT thresholds."""
-    a_arr = jnp.asarray(a_const, dtype=jnp.float64)
-    b_arr = jnp.asarray(b_const, dtype=jnp.float64)
+    a_arr = jnp.asarray(a_const, dtype=float)
+    b_arr = jnp.asarray(b_const, dtype=float)
     transform = transform_kernel_params if a_arr.ndim == 0 else transform_multidim_kernel_params
 
     param_cols = list(
@@ -526,7 +573,7 @@ def _transformed_items_table(
     rows: list[dict[str, Any]] = []
     for name, item_model in source._model.items:
         kernel = source._model.item_kernel(item_model)
-        xi_star = transform(kernel, jnp.asarray(src_est[name], dtype=jnp.float64), a_arr, b_arr)
+        xi_star = transform(kernel, jnp.asarray(src_est[name], dtype=float), a_arr, b_arr)
         b_star = irt_thresholds(kernel, xi_star)
         row: dict[str, Any] = {
             "item": name,
@@ -543,6 +590,75 @@ def _transformed_items_table(
             row[p] = float(val)
         rows.append(row)
     return pd.DataFrame(rows, columns=["item", "model", "common", *param_cols, *irt_cols])
+
+
+def _common_families(
+    pairs: list[tuple[str, str]],
+    common_kernels: dict[str, ItemKernel],
+    source: FitResult,
+    src_est: dict[str, np.ndarray],
+    src_fid: dict[str, np.ndarray],
+    target: FitResult,
+    tgt_est: dict[str, np.ndarray],
+    tgt_fid: dict[str, np.ndarray],
+) -> tuple[
+    list[LinkingFamily], list[tuple[str, str]], list[int], list[int], np.ndarray, np.ndarray
+]:
+    """Group common items by kernel for the JAX core.
+
+    Returns ``(families, ordered_pairs, src_fids, tgt_fids, eta_s, eta_t)``: ``ordered_pairs`` are
+    the pairs in family order (the item order of the core's outputs), and ``eta_s``/``eta_t`` the
+    common items' free parameters at the free ids ``src_fids``/``tgt_fids``.
+    """
+    src_fids = sorted({int(f) for s, _ in pairs for f in src_fid[s] if f >= 0})
+    tgt_fids = sorted({int(f) for _, t in pairs for f in tgt_fid[t] if f >= 0})
+    src_fid_pos = {fid: idx for idx, fid in enumerate(src_fids)}
+    tgt_fid_pos = {fid: idx for idx, fid in enumerate(tgt_fids)}
+
+    eta_s = (
+        np.asarray(source._eta[src_fids], dtype=np.float64)
+        if src_fids
+        else np.zeros((0,), dtype=np.float64)
+    )
+    eta_t = (
+        np.asarray(target._eta[tgt_fids], dtype=np.float64)
+        if tgt_fids
+        else np.zeros((0,), dtype=np.float64)
+    )
+
+    by_kernel: dict[ItemKernel, list[tuple[str, str]]] = {}
+    for s_name, t_name in pairs:
+        by_kernel.setdefault(common_kernels[s_name], []).append((s_name, t_name))
+
+    families: list[LinkingFamily] = []
+    for kernel, k_pairs in by_kernel.items():
+        s_params = np.stack([src_est[s] for s, _ in k_pairs], axis=0)
+        t_params = np.stack([tgt_est[t] for _, t in k_pairs], axis=0)
+        s_idx = np.stack(
+            [
+                np.array([src_fid_pos.get(int(f), -1) for f in src_fid[s]], dtype=np.int32)
+                for s, _ in k_pairs
+            ],
+            axis=0,
+        )
+        t_idx = np.stack(
+            [
+                np.array([tgt_fid_pos.get(int(f), -1) for f in tgt_fid[t]], dtype=np.int32)
+                for _, t in k_pairs
+            ],
+            axis=0,
+        )
+        families.append(
+            LinkingFamily(
+                kernel=kernel,
+                src_params=jnp.asarray(s_params, dtype=float),
+                tgt_params=jnp.asarray(t_params, dtype=float),
+                src_free_index=jnp.asarray(s_idx, dtype=jnp.int32),
+                tgt_free_index=jnp.asarray(t_idx, dtype=jnp.int32),
+            )
+        )
+    ordered_pairs = [pair for k_pairs in by_kernel.values() for pair in k_pairs]
+    return families, ordered_pairs, src_fids, tgt_fids, eta_s, eta_t
 
 
 @dataclass(frozen=True)
@@ -575,16 +691,24 @@ class LinkResult:
         converge, ``se=None`` on a side with free common-item parameters, all common parameters
         are fixed, or the criterion Hessian is not positive definite).
     criterion : float
-        Minimized Haebara or Stocking–Lord criterion value at ``(A, B)`` (for a link from
-        :func:`link_multiple`, the criterion over all forms; NaN for its moment methods and for
-        :func:`link_chain`).
-    method : {"haebara", "stocking_lord", "mean_mean", "mean_geometric_mean"}
-        Linking method used (the last two only from :func:`link_multiple`).
+        Minimized Haebara or Stocking–Lord criterion value at ``(A, B)``, with the robust loss
+        when one was used (for a link from :func:`link_multiple`, the criterion over all forms;
+        NaN for its moment methods, for ``"precision_weighted"`` and for :func:`link_chain`).
+    method : {"haebara", "stocking_lord", "precision_weighted", "mean_mean", \
+"mean_geometric_mean", "likelihood", "independent_likelihood"}
+        Linking method used (the last four only from :func:`link_multiple`; for
+        :func:`link_chain`, the first link's).
     symmetric : bool
         Whether the symmetric (two-direction) criterion was minimized.
     transformation : {"diagonal", "orthogonal", "oblique"}
         Family of :math:`\mathbf A` (always ``"diagonal"`` for unidimensional models, where the
         three coincide).
+    loss : {"squared", "power", "pseudo_huber"}
+        Loss of the Haebara criterion (``"squared"`` for every other method; DESIGN.md §47). For
+        :func:`link_chain`, the first link's, like ``method`` and ``loss_parameters``.
+    loss_parameters : dict
+        Parameters of a robust loss: ``{"power": p, "smoothing": eps}`` or
+        ``{"huber_scale": delta}`` (empty for ``"squared"``).
     converged : bool
         Whether the Newton optimizer met ``grad_norm <= tol``.
     n_iter : int
@@ -593,6 +717,16 @@ class LinkResult:
         Infinity norm :math:`\|\nabla F(A, B)\|_\infty` at the returned ``(A, B)``.
     common_items : tuple of str
         Common item names (on the source scale) used in the linking criterion.
+    item_constants : DataFrame or None
+        For ``method="precision_weighted"`` only (``None`` otherwise): one row per location
+        estimate of a common item (one row for a dichotomous item, :math:`K-1` for a graded or
+        generalized partial credit item), with ``item``, ``location`` (the boundary or step
+        :math:`k`, 1 for a dichotomous item), the item's slope ratio ``u`` and the location's
+        ``v``, their delta-method standard errors ``u_se`` and ``v_se``, and their shares
+        ``u_weight`` and ``v_weight`` of the precision weights. ``u``, ``u_se`` and
+        ``u_weight`` describe the item and repeat on each of its rows; ``v_weight`` sums to 1
+        over the rows and ``u_weight`` over the items. A location weight can be negative when
+        an item's locations are strongly correlated (DESIGN.md §48, item 8).
     items : DataFrame
         All source items transformed onto the target scale (columns ``item``, ``model``,
         ``common``, internal slope–intercept parameters ``a``, ``d``/``d1..``, ``g``, ``u``, and
@@ -609,7 +743,7 @@ class LinkResult:
     B_se: Any
     vcov: np.ndarray | None
     criterion: float
-    method: MultipleLinkMethod
+    method: PairLinkMethod | MultipleLinkMethod
     symmetric: bool
     transformation: LinkTransformation
     converged: bool
@@ -619,6 +753,9 @@ class LinkResult:
     items: pd.DataFrame
     _source_group: str = field(repr=False)
     _target_group: str = field(repr=False)
+    loss: LinkLoss = "squared"
+    loss_parameters: dict[str, float] = field(default_factory=dict)
+    item_constants: pd.DataFrame | None = field(default=None, repr=False, compare=False)
     _factor_names: tuple[str, ...] = field(default=(), repr=False)
     _sensitivity: tuple[Sensitivity, ...] = field(default=(), repr=False, compare=False)
     """Derivatives of the constants with respect to the free parameters of the fits they come from
@@ -772,8 +909,8 @@ class LinkResult:
         :math:`(\mathbf A',\boldsymbol\beta')=(\mathbf A^{-1},-\mathbf A^{-1}\boldsymbol\beta)`.
         Unlike ``link(target, source)``, which minimizes the criterion in the other direction (a
         different estimate unless ``symmetric=True``), this is the exact inverse of this link.
-        ``items`` are the target fit's items on the source scale. Links from :func:`link` or
-        :func:`link_chain` only.
+        ``items`` are the target fit's items on the source scale. Links from :func:`link`,
+        :func:`link_chain` or :func:`link_multiple` only.
 
         Returns
         -------
@@ -788,7 +925,7 @@ class LinkResult:
         if self._fits is None:
             raise SpecificationError("inverse() needs a LinkResult made by link() or link_chain().")
         d = self._dimension
-        kappa = jnp.asarray(self._kappa(), dtype=jnp.float64)
+        kappa = jnp.asarray(self._kappa(), dtype=float)
         inv = np.asarray(inverse_constants(kappa, d), dtype=np.float64)
         deriv = np.asarray(jax.jacobian(lambda k: inverse_constants(k, d))(kappa), dtype=float)
         sensitivity = tuple((f, fids, deriv @ jac) for f, fids, jac in self._sensitivity)
@@ -808,6 +945,7 @@ class LinkResult:
             vcov=vcov,
             items=_transformed_items_table(target, tgt_est, set(), a_new, b_new),
             common_items=(),
+            item_constants=None,
             _source_group=self._target_group,
             _target_group=self._source_group,
             _factor_names=target._model.factor_names if d > 1 else (),
@@ -842,6 +980,9 @@ class LinkResult:
     def _labels(self) -> tuple[str, str]:
         """Return ``(variant label, constants text)`` for the summaries."""
         sym = "symmetric" if self.symmetric else "non-symmetric"
+        if self.loss != "squared":
+            params = ", ".join(f"{k}={v:g}" for k, v in self.loss_parameters.items())
+            sym = f"{sym}, {self.loss} loss ({params})"
         if self._n_forms:
             sym = f"simultaneous, {self._n_forms} forms"
         if self._n_links > 1:
@@ -883,9 +1024,14 @@ class LinkResult:
             "Linking constants (theta* = A * theta + B):",
             const_str,
             "",
-            "Transformed source items (target scale):",
-            items_str,
         ]
+        if self.item_constants is not None:
+            lines += [
+                "Common-item linking constants (precision weighted):",
+                self.item_constants.to_string(index=False, float_format=_fmt, na_rep="NaN"),
+                "",
+            ]
+        lines += ["Transformed source items (target scale):", items_str]
         return "\n".join(lines)
 
     def __str__(self) -> str:
@@ -911,6 +1057,12 @@ class LinkResult:
             f"<tr><th>{html.escape(k)}</th><td>{html.escape(v)}</td></tr>" for k, v in meta
         )
         const_html = _frame_to_html_table(self._constants_table(), digits=4)
+        anchors_html = (
+            ""
+            if self.item_constants is None
+            else "<h4>Common-item linking constants (precision weighted)</h4>"
+            + _frame_to_html_table(self.item_constants, digits=4)
+        )
         items_html = _frame_to_html_table(self.items, digits=4)
         return (
             f"{_HTML_STYLE}"
@@ -919,18 +1071,250 @@ class LinkResult:
             f'<table class="flexpyirt-meta"><tbody>{meta_rows}</tbody></table>'
             "<h4>Linking constants (theta* = A * theta + B)</h4>"
             f"{const_html}"
+            f"{anchors_html}"
             "<h4>Transformed source items (target scale)</h4>"
             f"{items_html}"
             "</div>"
         )
 
 
+_ZERO_VARIANCE_RTOL = 1e-10
+"""A variance at most this times its scale without covariance terms counts as zero."""
+
+
+def _all_variances_zero(
+    values: np.ndarray, variances: np.ndarray, scale: np.ndarray, label: str, names: list[str]
+) -> bool:
+    r"""Apply the zero-variance rule of DESIGN.md §48 (items 4 and 8) to one constant.
+
+    A variance is zero when it is at most ``_ZERO_VARIANCE_RTOL`` times ``scale``, its value
+    without the covariance terms (parameters fixed in both fits, or one constrained parameter on
+    both sides of a multiple-group fit). Returns ``True`` when every variance is zero and the
+    values agree (the estimates then get equal weights) and ``False`` when none is zero; a mix
+    of zero and positive variances, disagreeing fixed values, or a negative or non-finite
+    variance raise :class:`SpecificationError` (a zero variance would be an infinite weight).
+    """
+    zero = variances <= _ZERO_VARIANCE_RTOL * scale
+    if not np.all(np.isfinite(variances)) or np.any((variances < 0.0) & ~zero):
+        bad = [
+            name
+            for name, var, is_zero in zip(names, variances, zero, strict=True)
+            if not (var >= 0.0 or is_zero)
+        ]
+        raise SpecificationError(
+            f"The delta-method variance of {label} is negative or not finite for common items "
+            f"{bad}; check the fits' covariance matrices (vcov)."
+        )
+    if not np.any(zero):
+        return False
+    if np.all(zero):
+        if np.allclose(values, values[0], rtol=1e-10, atol=1e-12):
+            return True
+        raise SpecificationError(
+            f"Every common item's {label} is fixed (zero variance), but the fixed values differ "
+            f"({np.unique(np.round(values, 10)).tolist()}); precision-weighted linking cannot "
+            "weight them."
+        )
+    raise SpecificationError(
+        f"The {label} of common items "
+        f"{list(dict.fromkeys(n for n, z in zip(names, zero, strict=True) if z))} is fixed in "
+        "both fits (zero variance) while other common items have a free one; precision-weighted "
+        "linking would give the fixed ones infinite weight. Link on items of one kind."
+    )
+
+
+def _precision_weights(
+    item_values: np.ndarray,
+    item_cov: np.ndarray,
+    scale: np.ndarray,
+    mask: np.ndarray,
+    names: list[str],
+) -> np.ndarray:
+    r"""Return the ``(J, 1 + L)`` weights :math:`(w^u_j,\mathbf w_j)` (DESIGN.md §48, items 4, 8).
+
+    :math:`w^u_j=\hat\sigma_{u_j}^{-2}` and :math:`\mathbf w_j=\hat\Sigma_j^{-1}\mathbf 1`
+    with :math:`\hat\Sigma_j` the covariance of the item's location estimates (for one
+    location, :math:`\hat\sigma_{v_j}^{-2}`); 0 in the padding.
+    """
+    weights = np.zeros_like(item_values)
+    u_var = item_cov[:, 0, 0]
+    if _all_variances_zero(item_values[:, 0], u_var, scale[:, 0], "slope ratio u", names):
+        weights[:, 0] = 1.0
+    else:
+        weights[:, 0] = 1.0 / u_var
+    loc = mask[:, 1:]
+    rows, cols = np.nonzero(loc)
+    v_var = item_cov[rows, cols + 1, cols + 1]
+    if _all_variances_zero(
+        item_values[rows, cols + 1],
+        v_var,
+        scale[rows, cols + 1],
+        "location v",
+        [names[r] for r in rows],
+    ):
+        weights[:, 1:] = loc
+        return weights
+    for j, name in enumerate(names):
+        idx = 1 + np.flatnonzero(loc[j])
+        block = item_cov[j][np.ix_(idx, idx)]
+        try:
+            factor = np.linalg.cholesky(block)
+        except np.linalg.LinAlgError:
+            raise SpecificationError(
+                f"The covariance of common item {name!r}'s location estimates v is not positive "
+                "definite (are its intercepts constrained equal?); precision-weighted linking "
+                "cannot weight them."
+            ) from None
+        ones = np.ones(idx.size)
+        weights[j, idx] = np.linalg.solve(factor.T, np.linalg.solve(factor, ones))
+    return weights
+
+
+def _link_precision_weighted(
+    source: FitResult,
+    target: FitResult,
+    pairs: list[tuple[str, str]],
+    common_kernels: dict[str, ItemKernel],
+    src_gname: str,
+    tgt_gname: str,
+) -> LinkResult:
+    """Precision-weighted linking (van der Linden & Barrett, 2016; DESIGN.md §48)."""
+    unsupported = []
+    for s, _ in pairs:
+        try:
+            precision_weighted_n_locations(common_kernels[s])
+        except SpecificationError:
+            unsupported.append(s)
+    if unsupported:
+        raise SpecificationError(
+            "method='precision_weighted' is defined for dichotomous (2PL, 3PL, 4PL, Rasch), "
+            f"graded (GRM) and generalized partial credit (GPCM, PCM) common items; common items "
+            f"{unsupported} are of another kind."
+        )
+    src_est, src_fid = _extract_item_table(source, src_gname)
+    tgt_est, tgt_fid = _extract_item_table(target, tgt_gname)
+    families, ordered, src_fids, tgt_fids, eta_s, eta_t = _common_families(
+        pairs, common_kernels, source, src_est, src_fid, target, tgt_est, tgt_fid
+    )
+    for label, res, fids in (("source", source, src_fids), ("target", target, tgt_fids)):
+        if fids and res.vcov is None:
+            raise SpecificationError(
+                "method='precision_weighted' weights each common item by the precision of its "
+                f"estimates, so it needs the {label} fit's covariance matrix; fit it with standard "
+                "errors (se= not None)."
+            )
+    vcov_s = (
+        np.asarray(source.vcov[np.ix_(src_fids, src_fids)], dtype=np.float64)
+        if src_fids and source.vcov is not None
+        else np.zeros((0, 0))
+    )
+    vcov_t = (
+        np.asarray(target.vcov[np.ix_(tgt_fids, tgt_fids)], dtype=np.float64)
+        if tgt_fids and target.vcov is not None
+        else np.zeros((0, 0))
+    )
+    vcov_st = (
+        jnp.asarray(source.vcov[np.ix_(src_fids, tgt_fids)], dtype=float)
+        if source is target and src_fids and tgt_fids and source.vcov is not None
+        else None
+    )
+    prob = LinkingProblem(
+        families=tuple(families),
+        tgt_nodes=jnp.zeros((1,), dtype=float),
+        tgt_weights=jnp.ones((1,), dtype=float),
+        src_nodes=jnp.zeros((1,), dtype=float),
+        src_weights=jnp.ones((1,), dtype=float),
+    )
+    constants_j, cov_j, jac_s_j, jac_t_j, scale_j = _precision_weighted_item_covariances(
+        jnp.asarray(eta_s, dtype=float),
+        jnp.asarray(eta_t, dtype=float),
+        jnp.asarray(vcov_s, dtype=float),
+        jnp.asarray(vcov_t, dtype=float),
+        prob,
+        vcov_st,
+    )
+    item_values = np.asarray(constants_j, dtype=np.float64)
+    item_cov = np.asarray(cov_j, dtype=np.float64)
+    scale = np.asarray(scale_j, dtype=np.float64)
+    mask = precision_weighted_mask(prob)
+    names = [s for s, _ in ordered]
+    weights = _precision_weights(item_values, item_cov, scale, mask, names)
+    kappa_j, j_s_j, j_t_j = precision_weighted_constants(
+        jnp.asarray(item_values, dtype=float),
+        jnp.asarray(weights, dtype=float),
+        jac_s_j,
+        jac_t_j,
+    )
+    a_const, b_const = (float(x) for x in np.asarray(kappa_j, dtype=np.float64))
+    if not (math.isfinite(a_const) and a_const > 0.0):
+        raise SpecificationError(
+            f"Precision-weighted linking gave A = {a_const:.4g} <= 0: the common items' slopes "
+            "have opposite signs in the two fits (reflected scales)."
+        )
+    j_s = np.asarray(j_s_j, dtype=np.float64)
+    j_t = np.asarray(j_t_j, dtype=np.float64)
+    vcov_out = j_s @ vcov_s @ j_s.T + j_t @ vcov_t @ j_t.T
+    if vcov_st is not None:
+        cross = j_s @ np.asarray(vcov_st, dtype=np.float64) @ j_t.T
+        vcov_out = vcov_out + cross + cross.T
+    vcov_out = 0.5 * (vcov_out + vcov_out.T)
+    ses = np.sqrt(np.clip(np.diag(vcov_out), 0.0, None))
+    sensitivity: tuple[Sensitivity, ...] = (
+        (source, np.asarray(src_fids, dtype=np.int64), j_s),
+        (target, np.asarray(tgt_fids, dtype=np.int64), j_t),
+    )
+    u_share = weights[:, 0] / weights[:, 0].sum()
+    v_share = weights[:, 1:] / weights[:, 1:].sum()
+    item_se = np.sqrt(np.clip(np.diagonal(item_cov, axis1=1, axis2=2), 0.0, None))
+    position = {s: k for k, s in enumerate(names)}
+    common_src_names = tuple(s for s, _ in pairs)
+    item_constants = pd.DataFrame(
+        [
+            {
+                "item": s,
+                "location": loc,
+                "u": item_values[j, 0],
+                "u_se": item_se[j, 0],
+                "v": item_values[j, loc],
+                "v_se": item_se[j, loc],
+                "u_weight": u_share[j],
+                "v_weight": v_share[j, loc - 1],
+            }
+            for s in common_src_names
+            for j in (position[s],)
+            for loc in range(1, int(mask[j].sum()))
+        ]
+    )
+    return LinkResult(
+        A=a_const,
+        B=b_const,
+        A_se=float(ses[0]),
+        B_se=float(ses[1]),
+        vcov=vcov_out,
+        criterion=math.nan,
+        method="precision_weighted",
+        symmetric=False,
+        transformation="diagonal",
+        converged=True,
+        n_iter=0,
+        grad_norm=math.nan,
+        common_items=common_src_names,
+        items=_transformed_items_table(source, src_est, set(common_src_names), a_const, b_const),
+        _source_group=src_gname,
+        _target_group=tgt_gname,
+        item_constants=item_constants,
+        _sensitivity=sensitivity,
+        _fits=(source, target),
+    )
+
+
+@full_precision
 def link(
     source: FitResult,
     target: FitResult,
     *,
     items: Iterable[str] | Mapping[str, str] | None = None,
-    method: LinkMethod = "stocking_lord",
+    method: PairLinkMethod = "stocking_lord",
     symmetric: bool = False,
     transformation: LinkTransformation = "diagonal",
     nodes: Any = None,
@@ -939,6 +1323,10 @@ def link(
     target_group: str | None = None,
     tol: float = 1e-10,
     max_iter: int = 200,
+    loss: LinkLoss = "squared",
+    power: float = 1.0,
+    smoothing: float = 1e-3,
+    huber_scale: float = 0.03,
 ) -> LinkResult:
     r"""Link a separately calibrated ``source`` scale onto ``target`` via common items.
 
@@ -955,6 +1343,38 @@ def link(
       :math:`[P_{jk}^{\mathrm{tgt}}(\theta) - P_{jk}^{\mathrm{src}}((\theta-B)/A)]^2`.
     - ``symmetric=True`` (Kim & Lee, 2006): adds the reverse-direction squared difference
       comparing source curves on the source scale against target curves at :math:`A\theta + B`.
+    - ``loss="power"`` or ``"pseudo_huber"`` with ``method="haebara"`` (robust Haebara linking;
+      DESIGN.md §47): each squared category-curve difference :math:`d^2` becomes
+      :math:`\rho(d)`, so that a few common items whose parameters drifted move the link less:
+
+      .. math::
+          \rho_{\mathrm{power}}(d) = (d^2+\varepsilon)^{p/2},\qquad
+          \rho_{\mathrm{pseudo\text{-}Huber}}(d) = 2\delta^2\Big(\sqrt{1+(d/\delta)^2}-1\Big).
+
+      The power loss is the smooth form of :math:`|d|^p` (He, Cui & Osterlind, 2015, for
+      :math:`p=1`; Robitzsch, 2020; sirt's ``linking.haebara`` with ``dist="Lp"``); the
+      pseudo-Huber loss (Huber, 1964; Charbonnier et al., 1997) is the loss of Jewsbury et al.
+      (2026) and tends to the squared loss as :math:`\delta\to\infty`. The robust criterion is
+      minimized from the squared solution with the smoothing (:math:`\varepsilon` or
+      :math:`\delta`) relaxed and tightened in stages; for :math:`p<1` the criterion is not convex
+      and the result is the local minimum reached in this way. Standard errors are those of the
+      smoothed estimator, by the same delta method.
+    - ``method="precision_weighted"`` (van der Linden & Barrett, 2016; Barrett & van der Linden,
+      2019; DESIGN.md §48): each common item gives its own constants
+      :math:`\hat u_j=\hat a^{\mathrm{src}}_j/\hat a^{\mathrm{tgt}}_j` and
+      :math:`\hat v_j=\hat b^{\mathrm{tgt}}_j-\hat u_j\hat b^{\mathrm{src}}_j`, and
+      :math:`(A, B)` are their means weighted by the precisions :math:`\hat\sigma_{u_j}^{-2}`
+      and :math:`\hat\sigma_{v_j}^{-2}` (first-order delta method on the fits' ``vcov``). A
+      graded or generalized partial credit item gives one :math:`\hat v_{jk}` per category
+      boundary or step, weighted within the item by :math:`\hat\Sigma_j^{-1}\mathbf 1`
+      (generalized least squares over the item's correlated locations; DESIGN.md §48, item 8).
+      It needs dichotomous (2PL, 3PL, 4PL, Rasch), graded (GRM) or generalized partial credit
+      (GPCM, PCM) common items, a unidimensional model and the fits' covariance matrices; it
+      compares no curves, so ``symmetric``, ``nodes`` and ``weights`` do not apply. The
+      standard errors of :math:`(A, B)` use the full covariance of the common-item estimates
+      with the weights held fixed (exact to first order); when the item estimates are
+      uncorrelated they equal :math:`(\sum_j\hat\sigma_{u_j}^{-2})^{-1/2}`, the paper's
+      Eq. 62. The per-item constants are in :attr:`LinkResult.item_constants`.
 
     Haebara sums over all :math:`K_j` categories, including both categories of a dichotomous
     item (the Kim & Lee, 2006 convention). For a dichotomous item this is
@@ -969,7 +1389,9 @@ def link(
     included so shared (equality-constrained) parameters are handled correctly. Two *distinct*
     ``FitResult`` objects fitted to overlapping data are treated as independent. Quadrature
     weights are held fixed, which is exact to first order under a correctly specified model
-    (DESIGN.md §16.5). No standard errors are reported when the optimizer did not converge.
+    (DESIGN.md §16.5). No standard errors are reported when the optimizer did not converge, or
+    when a fit is a rotated exploratory one (:meth:`FitResult.rotate`), whose ``vcov`` leaves out
+    the slopes (DESIGN.md §41.7).
 
     Validated against base-R references for 2PL, 3PL, GRM, GPCM and mixed 2PL + GPCM
     (VALIDATION.md V20) and for 4PL, nominal and mixed 2PL + nominal common items (V40); the
@@ -999,8 +1421,9 @@ def link(
         ``source`` and ``target``. Pass a ``{source_item: target_item}`` mapping when common items
         have different names in the two forms. Every common pair must share the same item kernel
         and number of categories.
-    method : {"stocking_lord", "haebara"}, default "stocking_lord"
-        Characteristic-curve linking criterion.
+    method : {"stocking_lord", "haebara", "precision_weighted"}, default "stocking_lord"
+        Characteristic-curve linking criterion, or precision-weighted averaging of the
+        common items' own constants.
     symmetric : bool, default False
         If ``True``, minimize the symmetric (two-direction) criterion (Kim & Lee, 2006).
     transformation : {"diagonal", "orthogonal", "oblique"}, default "diagonal"
@@ -1032,7 +1455,26 @@ def link(
         criterion uses weights summing to 1 and grows with the number of common items, so the
         default suits typical anchor sets and may need loosening for very long ones.
     max_iter : int, default 200
-        Maximum number of Newton iterations.
+        Maximum number of Newton iterations (per stage for a robust loss).
+    loss : {"squared", "power", "pseudo_huber"}, default "squared"
+        Loss of the category-curve differences. A robust loss needs ``method="haebara"`` and a
+        unidimensional model.
+    power : float, default 1.0
+        :math:`p\in(0, 2]` of ``loss="power"`` (sirt ``pow``).
+    smoothing : float, default 1e-3
+        :math:`\varepsilon>0` of ``loss="power"`` (sirt ``eps``), in units of a squared
+        probability difference: differences well below :math:`\sqrt\varepsilon` are treated
+        almost quadratically. The smaller it is, the closer the estimator is to the
+        non-differentiable :math:`|d|^p` one and the less the delta-method standard errors
+        describe it: below :math:`10^{-4}` (or ``huber_scale`` below 0.01) they overstated the
+        spread of the links by more than 5% in a simulation check, and a bootstrap of both
+        calibrations is the safer choice.
+    huber_scale : float, default 0.03
+        :math:`\delta>0` of ``loss="pseudo_huber"``, a probability difference: differences well
+        above it are penalized linearly. The pseudo-Huber loss with :math:`\delta` is
+        :math:`2\delta` times the power loss with :math:`p=1, \varepsilon=\delta^2` plus a
+        constant, so it gives the same link; the default is close to :math:`\sqrt{10^{-3}}`, the
+        default ``smoothing``.
 
     Returns
     -------
@@ -1043,16 +1485,26 @@ def link(
 
     Raises
     ------
-    PrecisionError
-        If JAX is not configured for 64-bit floating point.
     SpecificationError
         If either input is not a :class:`FitResult`, the two models have different numbers of
         factors or use dimension reduction (bifactor, two-tier), a multiple-group fit is passed
         without selecting a group, no common items exist, common items have mismatched
-        kernels/categories, an item uses a user-defined item model (DESIGN.md §20), or
-        options/nodes/weights are invalid.
+        kernels/categories, an item uses a user-defined item model (DESIGN.md §20),
+        options/nodes/weights are invalid, or a robust ``loss`` is combined with
+        ``method="stocking_lord"`` or ``"precision_weighted"`` or several factors, or given
+        arguments of another loss. For ``method="precision_weighted"`` also if a common item is
+        not dichotomous, graded or GPCM, a fit with free common-item parameters has no
+        ``vcov``, only some common items have fixed slope ratios (zero variance), or
+        :math:`\hat A\le 0`.
+
+    Warns
+    -----
+    FlexpyirtWarning
+        If standard errors are left out because ``source`` or ``target`` is a rotated fit.
+    ConvergenceWarning
+        If ``max_iter`` is reached before the gradient tolerance.
     """
-    check_x64()
+    check_precision()
     if not isinstance(source, FitResult):
         raise SpecificationError(f"source must be a FitResult, got {type(source).__name__}.")
     if not isinstance(target, FitResult):
@@ -1080,6 +1532,21 @@ def link(
         raise SpecificationError(f"Unknown method={method!r}; use one of {_LINK_METHODS}.")
     if not isinstance(symmetric, bool):
         raise SpecificationError(f"symmetric must be a bool, got {symmetric!r}.")
+    if method == "precision_weighted":
+        if n_factors > 1:
+            raise SpecificationError(
+                "method='precision_weighted' links unidimensional models only; use "
+                "'haebara' or 'stocking_lord' for multidimensional models."
+            )
+        if symmetric:
+            raise SpecificationError(
+                "method='precision_weighted' has no symmetric form; pass symmetric=False."
+            )
+        if nodes is not None or weights is not None:
+            raise SpecificationError(
+                "method='precision_weighted' compares no curves, so nodes= and weights= do not "
+                "apply."
+            )
     if (
         isinstance(tol, bool)
         or not isinstance(tol, (int, float))
@@ -1088,6 +1555,12 @@ def link(
         raise SpecificationError(f"tol must be a positive finite number, got {tol!r}.")
     if isinstance(max_iter, bool) or not isinstance(max_iter, int) or max_iter < 1:
         raise SpecificationError(f"max_iter must be a positive integer, got {max_iter!r}.")
+    loss_parameters = _check_loss(
+        loss,
+        method=method,
+        n_factors=n_factors,
+        values={"power": power, "smoothing": smoothing, "huber_scale": huber_scale},
+    )
 
     src_gname, src_gidx = _resolve_group(source, source_group, "source")
     tgt_gname, tgt_gidx = _resolve_group(target, target_group, "target")
@@ -1108,75 +1581,32 @@ def link(
             )
         common_kernels[s_name] = sk
 
+    if method == "precision_weighted":
+        return _link_precision_weighted(source, target, pairs, common_kernels, src_gname, tgt_gname)
     tgt_nodes, tgt_weights, src_nodes, src_weights = _resolve_grids(
         source, src_gname, src_gidx, target, tgt_gname, tgt_gidx, nodes, weights
     )
     src_est, src_fid = _extract_item_table(source, src_gname)
     tgt_est, tgt_fid = _extract_item_table(target, tgt_gname)
 
-    src_fids = sorted({int(f) for s, _ in pairs for f in src_fid[s] if f >= 0})
-    tgt_fids = sorted({int(f) for _, t in pairs for f in tgt_fid[t] if f >= 0})
-    src_fid_pos = {fid: idx for idx, fid in enumerate(src_fids)}
-    tgt_fid_pos = {fid: idx for idx, fid in enumerate(tgt_fids)}
-
-    eta_s = (
-        np.asarray(source._eta[src_fids], dtype=np.float64)
-        if src_fids
-        else np.zeros((0,), dtype=np.float64)
+    families, _, src_fids, tgt_fids, eta_s, eta_t = _common_families(
+        pairs, common_kernels, source, src_est, src_fid, target, tgt_est, tgt_fid
     )
-    eta_t = (
-        np.asarray(target._eta[tgt_fids], dtype=np.float64)
-        if tgt_fids
-        else np.zeros((0,), dtype=np.float64)
-    )
-
-    by_kernel: dict[ItemKernel, list[tuple[str, str]]] = {}
-    for s_name, t_name in pairs:
-        by_kernel.setdefault(common_kernels[s_name], []).append((s_name, t_name))
-
-    families: list[LinkingFamily] = []
-    for kernel, k_pairs in by_kernel.items():
-        s_params = np.stack([src_est[s] for s, _ in k_pairs], axis=0)
-        t_params = np.stack([tgt_est[t] for _, t in k_pairs], axis=0)
-        s_idx = np.stack(
-            [
-                np.array([src_fid_pos.get(int(f), -1) for f in src_fid[s]], dtype=np.int32)
-                for s, _ in k_pairs
-            ],
-            axis=0,
-        )
-        t_idx = np.stack(
-            [
-                np.array([tgt_fid_pos.get(int(f), -1) for f in tgt_fid[t]], dtype=np.int32)
-                for _, t in k_pairs
-            ],
-            axis=0,
-        )
-        families.append(
-            LinkingFamily(
-                kernel=kernel,
-                src_params=jnp.asarray(s_params, dtype=jnp.float64),
-                tgt_params=jnp.asarray(t_params, dtype=jnp.float64),
-                src_free_index=jnp.asarray(s_idx, dtype=jnp.int32),
-                tgt_free_index=jnp.asarray(t_idx, dtype=jnp.int32),
-            )
-        )
 
     prob = LinkingProblem(
         families=tuple(families),
-        tgt_nodes=jnp.asarray(tgt_nodes, dtype=jnp.float64),
-        tgt_weights=jnp.asarray(tgt_weights, dtype=jnp.float64),
-        src_nodes=jnp.asarray(src_nodes, dtype=jnp.float64),
-        src_weights=jnp.asarray(src_weights, dtype=jnp.float64),
+        tgt_nodes=jnp.asarray(tgt_nodes, dtype=float),
+        tgt_weights=jnp.asarray(tgt_weights, dtype=float),
+        src_nodes=jnp.asarray(src_nodes, dtype=float),
+        src_weights=jnp.asarray(src_weights, dtype=float),
     )
-    eta_s_j = jnp.asarray(eta_s, dtype=jnp.float64)
-    eta_t_j = jnp.asarray(eta_t, dtype=jnp.float64)
+    eta_s_j = jnp.asarray(eta_s, dtype=float)
+    eta_t_j = jnp.asarray(eta_t, dtype=float)
     a_const: Any
     b_const: Any
+    loss_params_j = _loss_vector(loss, loss_parameters)
     if n_factors == 1:
-        ab0 = jnp.asarray(
-            _mean_mean_start(pairs, common_kernels, src_est, tgt_est), dtype=jnp.float64
-        )
+        ab0 = jnp.asarray(_mean_mean_start(pairs, common_kernels, src_est, tgt_est), dtype=float)
         ab_hat_j, crit_j, grad_norm_j, n_iter_j, conv_j = _solve_linking(
             prob,
             eta_s_j,
@@ -1187,12 +1617,29 @@ def link(
             tol=float(tol),
             max_iter=int(max_iter),
         )
+        if loss != "squared":
+            # Continuation (DESIGN.md §47.5): from the squared solution, the robust loss with its
+            # smoothing tightened geometrically to the requested value. The loss parameters are
+            # traced, so every stage reuses one compiled solver.
+            for stage_params in _continuation_stages(loss, loss_parameters):
+                ab_hat_j, crit_j, grad_norm_j, n_iter_j, conv_j = _solve_linking(
+                    prob,
+                    eta_s_j,
+                    eta_t_j,
+                    ab_hat_j,
+                    method=method,
+                    symmetric=symmetric,
+                    tol=float(tol),
+                    max_iter=int(max_iter),
+                    loss=loss,
+                    loss_params=stage_params,
+                )
         ab_hat = np.asarray(ab_hat_j, dtype=float)
         a_const, b_const = float(ab_hat[0]), float(ab_hat[1])
     else:
         c0 = jnp.asarray(
             _multidim_start(pairs, common_kernels, src_est, tgt_est, n_factors, transformation),
-            dtype=jnp.float64,
+            dtype=float,
         )
         ab_hat_j, crit_j, grad_norm_j, n_iter_j, conv_j = _solve_multidim_linking(
             prob,
@@ -1214,8 +1661,10 @@ def link(
     converged = bool(conv_j)
 
     if not converged:
+        loss_text = "" if loss == "squared" else f", loss={loss!r}"
         warnings.warn(
-            f"link({method!r}, symmetric={symmetric}) did not converge in {n_iter} iterations "
+            f"link({method!r}, symmetric={symmetric}{loss_text}) did not converge in {n_iter} "
+            "iterations "
             f"(max|grad| = {grad_norm:.3e} > tol = {tol:.3e}).",
             ConvergenceWarning,
             stacklevel=2,
@@ -1231,7 +1680,17 @@ def link(
     have_src_cov = (not src_fids) or (source.vcov is not None)
     have_tgt_cov = (not tgt_fids) or (target.vcov is not None)
     same_fit = source is target
-    if converged and has_free and have_src_cov and have_tgt_cov:
+    # A rotated fit's vcov has no slopes, so the delta method would understate the errors
+    # (DESIGN.md §41.7).
+    rotated = [
+        label
+        for label, res in (("source", source), ("target", target))
+        if res._rotation is not None
+    ]
+    if rotated:
+        if converged and have_src_cov and have_tgt_cov:
+            _warn_rotated("link()", rotated, stacklevel=2)
+    elif converged and has_free and have_src_cov and have_tgt_cov:
         vcov_s = (
             np.asarray(source.vcov[np.ix_(src_fids, src_fids)], dtype=np.float64)
             if src_fids and source.vcov is not None
@@ -1246,7 +1705,7 @@ def link(
         # estimates are correlated (shared free_ids, common latent/anchor parameters), so the
         # joint covariance's cross block enters; independent fits have zero cross-covariance.
         vcov_st = (
-            jnp.asarray(source.vcov[np.ix_(src_fids, tgt_fids)], dtype=jnp.float64)
+            jnp.asarray(source.vcov[np.ix_(src_fids, tgt_fids)], dtype=float)
             if same_fit and src_fids and tgt_fids and source.vcov is not None
             else None
         )
@@ -1255,19 +1714,28 @@ def link(
                 ab_hat_j,
                 eta_s_j,
                 eta_t_j,
-                jnp.asarray(vcov_s, dtype=jnp.float64),
-                jnp.asarray(vcov_t, dtype=jnp.float64),
+                jnp.asarray(vcov_s, dtype=float),
+                jnp.asarray(vcov_t, dtype=float),
                 prob,
                 method=method,
                 symmetric=symmetric,
                 vcov_st=vcov_st,
+                loss=loss,
+                loss_params=loss_params_j,
             )
             if bool(valid_j):
                 vcov_out = np.asarray(cov_j, dtype=float)
                 a_se = math.sqrt(max(float(vcov_out[0, 0]), 0.0))
                 b_se = math.sqrt(max(float(vcov_out[1, 1]), 0.0))
                 j_s, j_t, _ = _linking_jacobians(
-                    ab_hat_j, eta_s_j, eta_t_j, prob, method=method, symmetric=symmetric
+                    ab_hat_j,
+                    eta_s_j,
+                    eta_t_j,
+                    prob,
+                    method=method,
+                    symmetric=symmetric,
+                    loss=loss,
+                    loss_params=loss_params_j,
                 )
                 sensitivity = (
                     (source, np.asarray(src_fids, dtype=np.int64), np.asarray(j_s, dtype=float)),
@@ -1278,8 +1746,8 @@ def link(
                 ab_hat_j,
                 eta_s_j,
                 eta_t_j,
-                jnp.asarray(vcov_s, dtype=jnp.float64),
-                jnp.asarray(vcov_t, dtype=jnp.float64),
+                jnp.asarray(vcov_s, dtype=float),
+                jnp.asarray(vcov_t, dtype=float),
                 prob,
                 method=method,
                 symmetric=symmetric,
@@ -1325,10 +1793,93 @@ def link(
         items=items_df,
         _source_group=src_gname,
         _target_group=tgt_gname,
+        loss=loss,
+        loss_parameters=loss_parameters,
         _factor_names=source._model.factor_names if n_factors > 1 else (),
         _sensitivity=sensitivity,
         _fits=(source, target),
     )
+
+
+def _check_loss(
+    loss: Any, *, method: str, n_factors: int, values: dict[str, Any]
+) -> dict[str, float]:
+    """Validate the robust-loss arguments of :func:`link` and return ``loss_parameters``."""
+    if loss not in _LINK_LOSSES:
+        raise SpecificationError(f"Unknown loss={loss!r}; use one of {_LINK_LOSSES}.")
+    own = _LOSS_ARGUMENTS[loss]
+    for name, value in values.items():
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+        ):
+            raise SpecificationError(f"{name} must be a finite number, got {value!r}.")
+        if name not in own and float(value) != _LOSS_DEFAULTS[name]:
+            users = [k for k, v in _LOSS_ARGUMENTS.items() if name in v]
+            raise SpecificationError(
+                f"{name}={value!r} is used only by loss={users[0]!r}, not by loss={loss!r}."
+            )
+    if loss == "squared":
+        return {}
+    if method == "precision_weighted":
+        raise SpecificationError(
+            f"loss={loss!r} needs method='haebara': precision-weighted linking compares no "
+            "curves, so there is no curve difference for a robust loss to act on."
+        )
+    if method != "haebara":
+        raise SpecificationError(
+            f"loss={loss!r} needs method='haebara': Stocking–Lord sums the items into the test "
+            "characteristic curve before the loss, so a robust loss would not downweight "
+            "items (DESIGN.md §47.4)."
+        )
+    if n_factors != 1:
+        raise SpecificationError(
+            f"loss={loss!r} is implemented for unidimensional models only (DESIGN.md §47.10)."
+        )
+    if loss == "power":
+        power, smoothing = float(values["power"]), float(values["smoothing"])
+        if not 0.0 < power <= 2.0:
+            raise SpecificationError(f"power must be in (0, 2], got {power!r}.")
+        if smoothing <= 0.0:
+            raise SpecificationError(f"smoothing must be positive, got {smoothing!r}.")
+        return {"power": power, "smoothing": smoothing}
+    huber_scale = float(values["huber_scale"])
+    if huber_scale <= 0.0:
+        raise SpecificationError(f"huber_scale must be positive, got {huber_scale!r}.")
+    return {"huber_scale": huber_scale}
+
+
+def _loss_vector(loss: str, loss_parameters: dict[str, float]) -> Array | None:
+    """Return the traced ``(2,)`` loss parameters of :func:`flexpyirt._linking.linking_loss`."""
+    if loss == "power":
+        return jnp.asarray([loss_parameters["power"], loss_parameters["smoothing"]], dtype=float)
+    if loss == "pseudo_huber":
+        return jnp.asarray([loss_parameters["huber_scale"], 0.0], dtype=float)
+    return None
+
+
+def _continuation_stages(loss: str, loss_parameters: dict[str, float]) -> list[Array]:
+    r"""Loss parameters of the continuation stages (DESIGN.md §47.5).
+
+    :math:`\varepsilon_s` from :math:`\max(\varepsilon, 10^{-1})` down to :math:`\varepsilon`
+    (``"power"``) or :math:`\delta_s` from :math:`\max(\delta, 1)` down to :math:`\delta`
+    (``"pseudo_huber"``), geometrically in ``_N_CONTINUATION`` stages; repeated values are
+    dropped, so the last stage is always the requested loss.
+    """
+    if loss == "power":
+        target, start = loss_parameters["smoothing"], max(loss_parameters["smoothing"], 1e-1)
+    else:
+        target, start = loss_parameters["huber_scale"], max(loss_parameters["huber_scale"], 1.0)
+    values = np.geomspace(start, target, _N_CONTINUATION) if start > target else [target]
+    stages: list[Array] = []
+    for value in values:
+        params = dict(loss_parameters)
+        params["smoothing" if loss == "power" else "huber_scale"] = float(value)
+        vec = _loss_vector(loss, params)
+        assert vec is not None
+        stages.append(vec)
+    return stages
 
 
 def link_chain(links: Iterable[LinkResult]) -> LinkResult:
@@ -1396,7 +1947,7 @@ def link_chain(links: Iterable[LinkResult]) -> LinkResult:
                 f"links[{k}] and links[{k + 1}] do not connect: the target of a link must be the "
                 "source of the next (the same FitResult and group)."
             )
-    kappas = jnp.asarray(np.stack([lk._kappa() for lk in chain]), dtype=jnp.float64)
+    kappas = jnp.asarray(np.stack([lk._kappa() for lk in chain]), dtype=float)
     composed = np.asarray(compose_constants(kappas, d), dtype=float)
     deriv = np.asarray(jax.jacobian(lambda k: compose_constants(k, d))(kappas), dtype=float)
     n_rows = composed.shape[0]
@@ -1436,6 +1987,8 @@ def link_chain(links: Iterable[LinkResult]) -> LinkResult:
         items=items_df,
         _source_group=first._source_group,
         _target_group=last._target_group,
+        loss=first.loss,
+        loss_parameters=dict(first.loss_parameters),
         _factor_names=first._factor_names,
         _sensitivity=sensitivity,
         _fits=(source, last._fits[1]),
@@ -1452,9 +2005,16 @@ _MULTIPLE_LINK_METHODS: tuple[str, ...] = (
     "stocking_lord",
     "mean_mean",
     "mean_geometric_mean",
+    "likelihood",
+    "independent_likelihood",
 )
+_LIKELIHOOD_LINK_METHODS: tuple[str, ...] = ("likelihood", "independent_likelihood")
 
 _solve_multiple_linking = jax.jit(solve_multiple_linking, static_argnames=("method",))
+_solve_likelihood_linking = jax.jit(solve_likelihood_linking)
+_likelihood_linking_criterion = jax.jit(likelihood_linking_criterion)
+_likelihood_linking_jacobian = jax.jit(likelihood_linking_jacobian)
+_likelihood_parameters_jacobian = jax.jit(jax.jacfwd(likelihood_linking_parameters))
 _multiple_linking_jacobian = jax.jit(multiple_linking_jacobian, static_argnames=("method",))
 _solve_multidim_multiple_linking = jax.jit(
     solve_multidim_multiple_linking, static_argnames=("method",)
@@ -1475,7 +2035,8 @@ class MultipleLinkResult:
     base : str
         Name of the base form (:math:`A=1`, :math:`B=0`; :math:`\mathbf A=\mathbf I`,
         :math:`\boldsymbol\beta=\mathbf 0` for :math:`D>1` factors).
-    method : {"haebara", "stocking_lord", "mean_mean", "mean_geometric_mean"}
+    method : {"haebara", "stocking_lord", "mean_mean", "mean_geometric_mean", "likelihood", \
+"independent_likelihood"}
         Linking method.
     links : dict of str to LinkResult
         For every form other than the base, the link :math:`\theta_{\text{base}}=A_t\theta_t+B_t`
@@ -1501,7 +2062,8 @@ class MultipleLinkResult:
     n_iter : int
         Newton iterations (0 for the moment methods).
     grad_norm : float
-        :math:`\|\nabla F\|_\infty` at the solution (NaN for the moment methods).
+        :math:`\|\nabla F\|_\infty` at the solution (NaN for the moment methods; for the
+        likelihood-based methods, of the criterion divided by its largest weight, as ``tol``).
     common_items : tuple of str
         Items in at least two forms, used for linking.
     """
@@ -1621,7 +2183,8 @@ def _resolve_forms(
 ) -> list[tuple[str, FitResult, str, int]]:
     """Return ``(name, fit, group_name, group_index)`` for every form."""
     if isinstance(results, Mapping):
-        named = [(str(k), v) for k, v in results.items()]
+        form_names = names_of(results, what="results", noun="form")
+        named = list(zip(form_names, results.values(), strict=True))
     elif isinstance(results, (str, bytes)) or not isinstance(results, Sequence):
         raise SpecificationError(
             "results must be a list of FitResult or a {name: FitResult} mapping."
@@ -1809,7 +2372,7 @@ def _link_multiple_multidim(
     # ``fixed`` holds every estimate (free ones included), so it is the starting point's data.
     c0 = _multidim_multiple_start(fixed, present, base_idx, d, transformation)
     c_j, crit_j, grad_j, iter_j, conv_j = _solve_multidim_multiple_linking(
-        prob, eta, jnp.asarray(c0, dtype=jnp.float64), method=method, tol=tol, max_iter=max_iter
+        prob, eta, jnp.asarray(c0, dtype=float), method=method, tol=tol, max_iter=max_iter
     )
     criterion, grad_norm = float(crit_j), float(grad_j)
     n_iter, converged = int(iter_j), bool(conv_j)
@@ -1838,6 +2401,11 @@ def _link_multiple_multidim(
             vcov = delta_vcov(contributions, kappa_all.size)
             if vcov is None:
                 contributions = []
+                rotated = [name for name, res, _, _ in forms if res._rotation is not None]
+                if rotated and all(res.vcov is not None for _, res, _, _ in forms):
+                    _warn_rotated(
+                        "link_multiple()", [f"form {name!r}" for name in rotated], stacklevel=3
+                    )
 
     identity = np.concatenate([np.eye(d).reshape(-1), np.zeros(d)])
     kappas = {base_idx: identity}
@@ -1891,6 +2459,77 @@ def _link_multiple_multidim(
     )
 
 
+def _likelihood_precision(
+    forms: Sequence[tuple[str, FitResult, str, int]],
+    fids_per_form: Sequence[np.ndarray],
+    eta: jax.Array,
+    prob: MultipleLinkingProblem,
+    present: np.ndarray,
+    free_index: np.ndarray,
+    *,
+    independent: bool,
+) -> np.ndarray:
+    r"""Weight matrix :math:`\mathbf W` of the likelihood-based methods (DESIGN.md §35.18).
+
+    The covariance of the common-item parameters :math:`\gamma=(a_{jt},b_{jt})` of every form is
+    :math:`\mathbf V=\mathbf G\mathbf V_\eta\mathbf G^\top` (delta method, :math:`\mathbf G=
+    \partial\gamma/\partial\eta^\top`), where :math:`\mathbf V_\eta` holds each fit's ``vcov``
+    over its free common-item parameters (asymptotes included, so they are integrated out) and
+    is zero between distinct fits; two forms that are groups of one fit keep their
+    cross-covariance. :math:`\mathbf W=\mathbf V^{-1}`, or :math:`\operatorname{diag}
+    (\mathbf V)^{-1}` when ``independent``.
+    """
+    for t, (name, res, _, _) in enumerate(forms):
+        if res.vcov is None:
+            raise SpecificationError(
+                f"The likelihood-based methods of link_multiple() weight the item parameters "
+                f"by their covariance matrix; form {name!r} has none (fit it with se=...)."
+            )
+        if np.any(free_index[t, present[t] > 0, :2] < 0):
+            raise SpecificationError(
+                f"The likelihood-based methods of link_multiple() need a free slope and a free "
+                f"intercept for every common item; form {name!r} has common items with a fixed "
+                "one (for example Rasch items). Use another method for these forms."
+            )
+    n_eta = int(eta.shape[0])
+    cov_eta = np.zeros((n_eta, n_eta))
+    starts = np.concatenate([[0], np.cumsum([f.size for f in fids_per_form])]).astype(int)
+    for t, (_, res_t, _, _) in enumerate(forms):
+        for s, (_, res_s, _, _) in enumerate(forms):
+            if res_t is not res_s:
+                continue
+            assert res_t.vcov is not None
+            cov_eta[starts[t] : starts[t + 1], starts[s] : starts[s + 1]] = np.asarray(
+                res_t.vcov, dtype=np.float64
+            )[np.ix_(fids_per_form[t], fids_per_form[s])]
+    pairs = jnp.asarray(np.argwhere(present > 0), dtype=jnp.int32)
+    jac = np.asarray(_likelihood_parameters_jacobian(eta, prob, pairs), dtype=np.float64)
+    cov = jac @ cov_eta @ jac.T
+    cov = 0.5 * (cov + cov.T)
+    variances = np.diag(cov)
+    if not (np.all(np.isfinite(cov)) and np.all(variances > 0.0)):
+        raise SpecificationError(
+            "The covariance matrices of the forms give a common-item parameter without a "
+            "positive variance; the likelihood-based methods of link_multiple() cannot weight it."
+        )
+    if independent:
+        return np.diag(1.0 / variances)
+    # Positive definite to rounding: the correlation matrix's smallest eigenvalue, so that the
+    # test does not depend on the units of slopes and difficulties.
+    scale = 1.0 / np.sqrt(variances)
+    eigenvalues = np.linalg.eigvalsh(cov * np.outer(scale, scale))
+    if eigenvalues[0] <= 1e-12 * eigenvalues[-1]:
+        raise SpecificationError(
+            "The covariance matrix of the common-item parameters is not positive definite (for "
+            "example with equality constraints between common items, or a covariance matrix "
+            'that is not of full rank); method="likelihood" needs its inverse. '
+            'method="independent_likelihood" uses the variances only.'
+        )
+    inv_chol = np.linalg.solve(np.linalg.cholesky(cov), np.eye(cov.shape[0]))
+    return np.asarray(inv_chol.T @ inv_chol)
+
+
+@full_precision
 def link_multiple(
     results: Sequence[FitResult] | Mapping[str, FitResult],
     *,
@@ -1923,12 +2562,31 @@ def link_multiple(
       :math:`\log a_{jt}=\log\alpha_j+\log A_t`, then of :math:`A_tb_{jt}=b_j-B_t`.
     - ``"mean_mean"`` (Battauz, 2017): :math:`a_{jt}=\alpha_jA_t` fitted so that the sums over
       every item and every form agree, then :math:`B_t` as above.
+    - ``"likelihood"`` and ``"independent_likelihood"`` (Battauz, 2017; equateMultiple ``lik``
+      and ``indlik``): the methods above give every common item the same weight; these weight
+      the estimates by their precision. The common-item estimates :math:`\hat\gamma=(\hat a_{jt},
+      \hat b_{jt})`, :math:`b_{jt}=-d_{jt}/a_{jt}`, are taken as normal around
+      :math:`a_{jt}=A_t\alpha_j`, :math:`b_{jt}=(\beta_j-B_t)/A_t` with their own covariance
+      matrix :math:`\mathbf V` (from each fit's ``vcov`` by the delta method); the item
+      parameters :math:`(\alpha_j,\beta_j)` on the base scale are removed by generalized least
+      squares, and the constants minimize the weighted residual sum of squares
+      :math:`\mathbf r^\top\mathbf W\mathbf r`. ``"likelihood"`` uses
+      :math:`\mathbf W=\mathbf V^{-1}` (the profile likelihood; the correlations between the
+      estimates of one form are taken into account), ``"independent_likelihood"`` the variances
+      only, :math:`\mathbf W=\operatorname{diag}(\mathbf V)^{-1}`. ``criterion`` is the minimized
+      sum. Every form needs a ``vcov``, and every common item a free slope and a free intercept
+      (not Rasch items with a fixed slope); ``"likelihood"`` needs :math:`\mathbf V` positive
+      definite. Quadrature is not used.
 
     Standard errors are by the delta method over the item parameters of every form (Ogasawara,
     2001; Battauz, 2017): the derivatives of all constants (by the implicit function theorem for
     the criterion methods, directly for the moment methods) are combined with each fit's ``vcov``
-    (distinct fits are independent calibrations, DESIGN.md §35). Validated against
-    ``equateMultiple::multiec()`` (VALIDATION.md V70).
+    (distinct fits are independent calibrations, DESIGN.md §35). For the likelihood-based
+    methods the weight matrix is held fixed in these derivatives, which is exact to first order
+    under the model (equateMultiple's ``obsinf = FALSE``; DESIGN.md §35.18). They are NaN, with a
+    ``FlexpyirtWarning``, when a form is a rotated exploratory fit (:meth:`FitResult.rotate`),
+    whose ``vcov`` leaves out the slopes. Validated against
+    ``equateMultiple::multiec()`` (VALIDATION.md V70, V100).
 
     Common items must be dichotomous (2PL, Rasch, 3PL or 4PL; their asymptotes are not averaged
     but kept per form, as in equateMultiple). Other items of the forms may be of any built-in
@@ -1954,7 +2612,8 @@ def link_multiple(
         appear more than once with different ``groups``.
     base : int or str, default 0
         Base form: its position in ``results`` or its name.
-    method : {"haebara", "stocking_lord", "mean_mean", "mean_geometric_mean"}, default "haebara"
+    method : {"haebara", "stocking_lord", "mean_mean", "mean_geometric_mean", "likelihood", \
+"independent_likelihood"}, default "haebara"
         Linking method (``"haebara"`` or ``"stocking_lord"`` for :math:`D>1` factors).
     transformation : {"diagonal", "orthogonal", "oblique"}, default "diagonal"
         Family of :math:`\mathbf A_t` for :math:`D>1` factors (see :func:`link`); no effect for
@@ -1967,11 +2626,13 @@ def link_multiple(
     nodes, weights : array-like, optional
         Quadrature on each form's own scale for ``"haebara"`` and ``"stocking_lord"`` (the same for
         every form; shape ``(Q, D)`` for :math:`D>1` factors; ``weights`` default uniform). Default:
-        each form's fitted latent distribution.
+        each form's fitted latent distribution. Not accepted by ``"likelihood"`` and
+        ``"independent_likelihood"``, which compare no curves.
     tol : float, default 1e-10
-        Tolerance on :math:`\|\nabla F\|_\infty` for the criterion methods.
+        Tolerance on :math:`\|\nabla F\|_\infty` for the criterion and likelihood-based methods
+        (for the latter, of the criterion divided by its largest weight).
     max_iter : int, default 200
-        Maximum Newton iterations for the criterion methods.
+        Maximum Newton iterations for the criterion and likelihood-based methods.
 
     Returns
     -------
@@ -1979,15 +2640,15 @@ def link_multiple(
 
     Raises
     ------
-    PrecisionError
-        If JAX is not configured for 64-bit floating point.
     SpecificationError
         Fewer than two forms, forms with different numbers of factors, a bifactor or two-tier
         model, a moment method for :math:`D>1` factors, an unknown base, method, transformation or
-        group, a common item that is not dichotomous or has different item models in two forms, or
-        forms not connected through common items.
+        group, a common item that is not dichotomous or has different item models in two forms,
+        forms not connected through common items, or, for the likelihood-based methods, a form
+        without ``vcov``, a common item with a fixed slope or intercept, or a covariance matrix
+        of the common-item parameters that is not positive definite.
     """
-    check_x64()
+    check_precision()
     forms = _resolve_forms(results, groups)
     names = [f[0] for f in forms]
     n_forms = len(forms)
@@ -2003,15 +2664,19 @@ def link_multiple(
         base_idx = base
     if method not in _MULTIPLE_LINK_METHODS:
         raise SpecificationError(f"Unknown method={method!r}; use one of {_MULTIPLE_LINK_METHODS}.")
+    if method in _LIKELIHOOD_LINK_METHODS and (nodes is not None or weights is not None):
+        raise SpecificationError(
+            f"method={method!r} compares no curves, so nodes= and weights= do not apply."
+        )
     if transformation not in _LINK_TRANSFORMATIONS:
         raise SpecificationError(
             f"Unknown transformation={transformation!r}; use one of {_LINK_TRANSFORMATIONS}."
         )
     n_factors = forms[0][1]._model.n_factors
-    if n_factors > 1 and method not in _LINK_METHODS:
+    if n_factors > 1 and method not in _CRITERION_METHODS:
         raise SpecificationError(
             f"method={method!r} is unidimensional; link_multiple() of {n_factors}-factor forms "
-            f"supports {_LINK_METHODS}."
+            f"supports {_CRITERION_METHODS}."
         )
     if (
         isinstance(tol, bool)
@@ -2039,7 +2704,7 @@ def link_multiple(
     else:
         if isinstance(items, str):
             raise SpecificationError("items must be an iterable of item names, not a str.")
-        common = list(dict.fromkeys(str(i) for i in items))
+        common = list(dict.fromkeys(names_of(items, what="items=", noun="item")))
         bad = [i for i in common if len(item_forms.get(i, [])) < 2]
         if bad:
             raise SpecificationError(f"items= must each be in at least two forms: {bad}.")
@@ -2103,7 +2768,7 @@ def link_multiple(
         fids_per_form.append(np.asarray(fids, dtype=np.int64))
         eta_parts.append(np.asarray(res._eta, dtype=np.float64)[fids])
         offset += len(fids)
-    eta = jnp.asarray(np.concatenate(eta_parts), dtype=jnp.float64)
+    eta = jnp.asarray(np.concatenate(eta_parts), dtype=float)
 
     if nodes is None:
         if weights is not None:
@@ -2175,15 +2840,40 @@ def link_multiple(
         jac = np.asarray(jax.jacrev(constants_of)(eta), dtype=np.float64)
     else:
         c0 = moment_constants(eta, prob, present, method="mean_geometric_mean")
-        c_j, crit_j, grad_j, iter_j, conv_j = _solve_multiple_linking(
-            prob, eta, c0, method=method, tol=float(tol), max_iter=int(max_iter)
-        )
+        if method in _LIKELIHOOD_LINK_METHODS:
+            precision = _likelihood_precision(
+                forms,
+                fids_per_form,
+                eta,
+                prob,
+                present,
+                free_index,
+                independent=method == "independent_likelihood",
+            )
+            # The criterion is minimized in units of its largest weight, so that ``tol`` is on
+            # the scale of the other criteria (squared differences of order one or less).
+            pairs = jnp.asarray(np.argwhere(present > 0), dtype=jnp.int32)
+            scale = float(np.max(np.diag(precision)))
+            scaled = jnp.asarray(precision / scale, dtype=float)
+            c_j, crit_j, grad_j, iter_j, conv_j = _solve_likelihood_linking(
+                prob, eta, pairs, scaled, c0, tol=float(tol), max_iter=int(max_iter)
+            )
+            crit_j = _likelihood_linking_criterion(
+                c_j, eta, prob, pairs, jnp.asarray(precision, dtype=float)
+            )
+        else:
+            c_j, crit_j, grad_j, iter_j, conv_j = _solve_multiple_linking(
+                prob, eta, c0, method=method, tol=float(tol), max_iter=int(max_iter)
+            )
         c_hat = np.asarray(c_j, dtype=np.float64)
         criterion, grad_norm = float(crit_j), float(grad_j)
         n_iter, converged = int(iter_j), bool(conv_j)
         jac = None
         if converged:
-            jac_j, pd_j = _multiple_linking_jacobian(c_j, eta, prob, method=method)
+            if method in _LIKELIHOOD_LINK_METHODS:
+                jac_j, pd_j = _likelihood_linking_jacobian(c_j, eta, prob, pairs, scaled)
+            else:
+                jac_j, pd_j = _multiple_linking_jacobian(c_j, eta, prob, method=method)
             jac = np.asarray(jac_j, dtype=np.float64) if bool(pd_j) else None
         else:
             warnings.warn(

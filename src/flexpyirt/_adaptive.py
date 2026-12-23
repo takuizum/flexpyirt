@@ -767,11 +767,11 @@ def _start_points(
     assert key is not None
     from flexpyirt._newton import _to_natural, _to_unconstrained, _transform_kind
 
-    e0 = jnp.asarray(eta0, dtype=jnp.float64)
+    e0 = jnp.asarray(eta0, dtype=float)
     lo_j, hi_j = jnp.asarray(lo), jnp.asarray(hi)
     kind = _transform_kind(jnp.ones(e0.shape, dtype=jnp.bool_), lo_j, hi_j)
     z0 = _to_unconstrained(e0, kind, lo_j, hi_j)
-    noise = jax.random.normal(key, (n_starts - 1, e0.shape[0]), dtype=jnp.float64)
+    noise = jax.random.normal(key, (n_starts - 1, e0.shape[0]), dtype=float)
     eta = jax.vmap(lambda v: _to_natural(v, kind, lo_j, hi_j))(z0[None, :] + scale * noise)
     ok = np.isfinite(np.asarray(z0))[None, :] & np.isfinite(np.asarray(eta))
     out[1:] = np.where(ok, np.asarray(eta), out[1:])
@@ -1111,24 +1111,48 @@ def _flags(mod: _Model, y: Array) -> tuple[Array, Array, Array]:
 
 
 def _point_scores(
-    mod: _Model, eta: Array, y: Array, group: Array, start: Array, method: str
+    mod: _Model,
+    eta: Array,
+    y: Array,
+    group: Array,
+    start: Array,
+    z: Array,
+    method: str,
+    multimodal: bool = False,
 ) -> tuple[Array, Array]:
-    """MAP / ML / WLE estimates and SEs of the rows ``y`` ``(R, J)`` (no quadrature needed).
+    r"""MAP / ML / WLE estimates and SEs of the rows ``y`` ``(R, J)`` (no quadrature needed).
 
-    The same objectives, Newton iterations and SE rules as the fixed-node multidimensional
-    scorers of :mod:`flexpyirt._scoring` (DESIGN.md §15.39, §15.41), started at ``start``.
+    The same objectives, Newton iterations and SE rules as the fixed-node multidimensional scorers
+    of :mod:`flexpyirt._scoring` (DESIGN.md §15.39, §15.41), started at ``start``. With
+    ``multimodal``, when the objective can have several local maxima, a second search starts from
+    the best of the points :math:`\boldsymbol\mu_g+\mathbf L_g\mathbf z_q` (the standard points
+    ``z`` under the row's group's latent distribution), as the fixed-node scorers do from their
+    nodes (DESIGN.md §15.53, §15.55).
     """
-    from flexpyirt._scoring import _MAX_THETA, _ML_MAX_SE, _inv_neg_hessian_se, _newton_nd
+    from flexpyirt._scoring import (
+        _MAX_THETA,
+        _ML_MAX_SE,
+        _global_newton_nd,
+        _inv_neg_hessian_se,
+        _newton_nd,
+        concave_kernels,
+        start_nodes,
+    )
 
     params = _item_params(mod.families, eta)
     lat = _latent_params(mod.latent, eta)
     d = mod.latent.n_factors
+    # ML and MAP search from the standard points too only when log L can be multimodal; WLE
+    # whenever multimodal is set (its penalty is not concave).
+    concave = not multimodal or concave_kernels(fam.kernel for fam in mod.families)
 
     def one(args: tuple[Array, Array, Array]) -> tuple[Array, Array]:
         y_p, g_p, t0 = args
         par_g = [p[g_p] for p in params]
         all_missing, all_low, all_high = _flags(mod, y_p)
         all_dims = jnp.ones((d,), dtype=bool)
+        prior_mean, prior_chol = _mvn(lat[g_p], d)
+        prior_points = prior_mean[None, :] + z @ prior_chol.T  # (Q, D)
         if method == "MAP":
             mean, cov = _mvn_mean_cov(lat[g_p], d)
             prec = jnp.linalg.inv(cov)
@@ -1138,17 +1162,24 @@ def _point_scores(
                 quad: Array = dev @ prec @ dev
                 return _one_loglik(mod, par_g, t, y_p) - 0.5 * quad
 
-            theta_hat = _newton_nd(map_objective, t0)
+            if concave:
+                theta_hat = _newton_nd(map_objective, t0)
+            else:
+                theta_hat = _global_newton_nd(map_objective, t0, start_nodes(prior_points))
             h = jax.hessian(map_objective)(theta_hat)
             se, nd = _inv_neg_hessian_se(h, all_dims)
             return theta_hat, jnp.where(nd, se, jnp.nan)
         t0c = jnp.clip(t0, -_MAX_THETA + 1e-3, _MAX_THETA - 1e-3)
+        starts = start_nodes(prior_points, _MAX_THETA)
         if method == "ML":
 
             def ml_objective(t: Array) -> Array:
                 return _one_loglik(mod, par_g, t, y_p)
 
-            theta_hat = _newton_nd(ml_objective, t0c, bound=_MAX_THETA)
+            if concave:
+                theta_hat = _newton_nd(ml_objective, t0c, bound=_MAX_THETA)
+            else:
+                theta_hat = _global_newton_nd(ml_objective, t0c, starts, bound=_MAX_THETA)
             h = jax.hessian(ml_objective)(theta_hat)
             se_full, nd_full = _inv_neg_hessian_se(h, all_dims)
             near = jnp.abs(theta_hat) >= _MAX_THETA - 1e-2
@@ -1169,7 +1200,10 @@ def _point_scores(
             log_det = jnp.where(sign > 0.0, logdet, jnp.nan)
             return _one_loglik(mod, par_g, t, y_p) + 0.5 * log_det
 
-        theta_hat = _newton_nd(wle_objective, t0c, bound=_MAX_THETA)
+        if multimodal:
+            theta_hat = _global_newton_nd(wle_objective, t0c, starts, bound=_MAX_THETA)
+        else:
+            theta_hat = _newton_nd(wle_objective, t0c, bound=_MAX_THETA)
         h = jax.hessian(wle_objective)(theta_hat)
         se, nd = _inv_neg_hessian_se(h, all_dims)
         ok = (~all_missing) & nd & jnp.all(jnp.isfinite(theta_hat))
@@ -1180,12 +1214,14 @@ def _point_scores(
 
 
 def adaptive_point_scores(
-    fit: FitResult, y: np.ndarray, group: np.ndarray, method: str
+    fit: FitResult, y: np.ndarray, group: np.ndarray, method: str, *, multimodal: bool = False
 ) -> tuple[np.ndarray, np.ndarray]:
     """MAP, ML or WLE scores of the rows of ``y`` for a fit with adaptive QMC quadrature.
 
     These need no quadrature: each row's objective is maximized by the Newton iterations of the
-    fixed-node scorers, started at its adaptive EAP (as those start at the EAP).
+    fixed-node scorers, started at its adaptive EAP (as those start at the EAP) and, with
+    ``multimodal`` when the objective can have several local maxima, at the best of the quadrature's
+    standard points under the row's group's latent distribution (DESIGN.md §15.53, §15.55).
     """
     eap, _ = adaptive_eap(fit, y, group)
     model = fit._model
@@ -1193,8 +1229,13 @@ def adaptive_point_scores(
     table["value"] = table["estimate"]
     eta = jnp.asarray(np.asarray(fit._eta, dtype=float))
     mod = _model_terms(model, table, int(eta.shape[0]))
-    theta, se = jax.jit(partial(_point_scores, mod, method=method))(
-        eta, jnp.asarray(y.astype(int)), jnp.asarray(group.astype(int)), jnp.asarray(eap)
+    z = standard_points(fit._quadrature.n_points, model.n_factors, fit._quadrature.sequence)
+    theta, se = jax.jit(partial(_point_scores, mod, method=method, multimodal=multimodal))(
+        eta,
+        jnp.asarray(y.astype(int)),
+        jnp.asarray(group.astype(int)),
+        jnp.asarray(eap),
+        jnp.asarray(z),
     )
     return np.asarray(theta), np.asarray(se)
 

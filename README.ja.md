@@ -48,7 +48,7 @@ import pandas as pd
 
 from flexpyirt import Model, TwoPL, fit
 
-jax.config.update("jax_enable_x64", True)  # flexpyirt は 64 ビット浮動小数点で計算する
+jax.config.update("jax_enable_x64", True)  # 64 ビット浮動小数点（この行がなければ 32 ビット）
 
 # 2PL の反応データをシミュレーションする（回答者 1000 人、10 項目）
 rng = np.random.default_rng(1)
@@ -71,8 +71,10 @@ print(res)
 FitResult(loglik=-6268.2427, n_params=20, n_obs=1000, converged in 16 iterations, se=oakes)
 ```
 
-flexpyirt は 64 ビット浮動小数点で計算する。JAX の設定はユーザーのものなので、ライブラリからは変えない。
-上の例のはじめのように、推定の前に一度有効にしておく（無効なら `fit()` が `PrecisionError` を出す）。
+flexpyirt は JAX が動いている精度で計算する。上の例のはじめのように `jax_enable_x64` を有効にすれば 64 ビット
+浮動小数点、無効（JAX の既定）なら 32 ビット。JAX の設定はユーザーのものなので、ライブラリからは変えない。
+R mirt との照合は 64 ビットで行っている。32 ビットはよくあるモデルで収束の許容誤差程度まで一致し、多くの GPU や
+TPU でずっと速い。
 
 **項目パラメタ**は `res.items` に標準誤差つきで入っている。
 
@@ -136,7 +138,7 @@ ax_ellipses = plot_parameter_ellipses(res)
 
 ![d と a の推定値と同時標本楕円](https://raw.githubusercontent.com/takuizum/flexpyirt/main/docs/images/readme/parameter_ellipses.png)
 
-点は、能力値の推定値の順に回答者を 10 グループに分けたときの、各グループの正答率である。テスト特性曲線、
+点は、能力値の推定値の順に回答者を 5 グループに分けたときの、各グループの正答率である（各項目のグループは、その項目を除いた推定値から決める）。テスト特性曲線、
 Wright マップ、DIF を見るための群ごとの曲線も同じように描ける（ユーザーガイドの
 [図](https://takuizum.github.io/flexpyirt/ja/guide/#図)）。楕円は、各項目の切片と傾きが合わせてどれだけ精度よく推定されたか、
 その推定値がどれだけ相関しているかを表す（ユーザーガイドの[標準誤差](https://takuizum.github.io/flexpyirt/ja/guide/#6-標準誤差)）。
@@ -146,8 +148,8 @@ Wright マップ、DIF を見るための群ごとの曲線も同じように描
 | 分野 | 使えるもの |
 |---|---|
 | 項目モデル | Rasch、2PL、3PL、4PL、段階反応、（一般化）部分採点、名義反応。ユーザー定義のモデル |
-| モデルの構造 | アンカー項目でつなぐ多母集団、固定項目パラメタ推定（FIPC）、等値制約、確認的 2〜3 因子・双因子・two-tier モデル |
-| 推定 | Bock–Aitkin EM による周辺最尤推定（加速も可）、事前分布（MAP）、欠測、標本ウェイト。標準誤差は Oakes の恒等式・Hessian・サンドイッチ推定量 |
+| モデルの構造 | アンカー項目でつなぐ多母集団、固定項目パラメタ推定（FIPC）、等値制約、確認的（2〜3 因子は直積求積格子、準モンテカルロ求積で 9 因子まで）・探索的（回転つき）・双因子・two-tier モデル、潜在回帰、項目デザイン（LLTM）、射影 IRT |
+| 推定 | Bock–Aitkin EM による周辺最尤推定（加速も可）、事前分布（MAP）、欠測、標本ウェイト。多次元モデルの Metropolis–Hastings Robbins–Monro 推定。標準誤差は Oakes の恒等式・Hessian・サンドイッチ推定量。ブートストラップ、Wald 検定、プロファイル尤度の区間、スコア検定 |
 | 潜在分布 | 正規、経験ヒストグラム、Davidian 曲線、混合正規 |
 | スコアリング | EAP、MAP、ML、WLE、plausible values、合計得点 EAP |
 | 適合度 | S-X2、infit / outfit、受検者適合度、$M_2$、局所依存 |
@@ -167,7 +169,8 @@ R mirt やほかの Python ライブラリとの機能の比較表と、mirt と
 
 - [ユーザーガイド](https://takuizum.github.io/flexpyirt/ja/guide/) — モデルの指定、多母集団、FIPC、スコアリング、適合度、DIF、リンキング、
   推定オプション
-- [ケーススタディ](https://takuizum.github.io/flexpyirt/ja/case-studies/) — 公開データを最初から最後まで分析したノートブック。Google Colab ですぐに動かせる
+- [チュートリアルとケーススタディ](https://github.com/takuizum/flexpyirt-tutorials) — 分析の目的ごとのノートブック（テスト開発、モデル選択から、
+  得点化、DIF、リンキング、テストの組み立てまで）。Google Colab ですぐに動かせる
 - [機能一覧](https://takuizum.github.io/flexpyirt/ja/features/) — flexpyirt でできることを分野ごとに
 - [ほかのライブラリとの比較](https://takuizum.github.io/flexpyirt/ja/comparison/) — 機能と速度
 - [理論](https://takuizum.github.io/flexpyirt/ja/theory/) — モデル、推定アルゴリズム、標準誤差、スコアリング、適合度、リンキングの要点

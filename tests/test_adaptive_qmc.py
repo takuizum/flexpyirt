@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 from functools import cache
+from typing import Literal
 
 import numpy as np
 import pandas as pd
@@ -97,15 +98,6 @@ def test_unsupported_models_raise() -> None:
         fit(expl, data, quadrature=quad, se="louis")
 
 
-def test_more_than_five_factors_need_adaptive_quadrature() -> None:
-    data, blocks = _cluster_data()
-    model = Model.uniform(TwoPL(), items=list(data.columns)).with_factors(
-        {f"F{m + 1}": b for m, b in enumerate(blocks)}, correlated=False
-    )
-    with pytest.raises(SpecificationError, match="up to 5 factors"):
-        fit(model, data, quadrature=Quadrature.qmc(1000))
-
-
 # ---- V78a: exact factorization --------------------------------------------------------------
 
 
@@ -132,9 +124,8 @@ def _separate_fits() -> list[FitResult]:
     ]
 
 
-@pytest.mark.slow
-def test_six_factors_reproduce_separate_unidimensional_fits() -> None:
-    res = _six_factor_fit()
+def check_separate_fits(res: FitResult, loglik_tol: float) -> None:
+    """V78a: a fit of ``_cluster_data()`` against the six unidimensional fits."""
     assert res.converged
     sep = _separate_fits()
     params = res.parameters.set_index(["item", "param"])
@@ -148,10 +139,15 @@ def test_six_factors_reproduce_separate_unidimensional_fits() -> None:
             worst = max(worst, abs(got - float(row["estimate"])))
             se_got = float(params.at[(item, name), "se"])  # type: ignore[arg-type]
             assert se_got == pytest.approx(float(row["se"]), rel=2e-2), (item, name)
+    assert worst < 2e-2
+    assert res.loglik == pytest.approx(sum(f.loglik for f in sep), abs=loglik_tol)
+
+
+@pytest.mark.slow
+def test_six_factors_reproduce_separate_unidimensional_fits() -> None:
     # Measured with 2048 points (2026-12-01): 8.9e-3, SEs within 1.1%, log-likelihood -1.09 (the
     # importance-sampling estimate of a log-integral is biased low).
-    assert worst < 2e-2
-    assert res.loglik == pytest.approx(sum(f.loglik for f in sep), abs=2.0)
+    check_separate_fits(_six_factor_fit(), 2.0)
 
 
 # ---- V78b: two factors against a fine product grid ------------------------------------------
@@ -198,8 +194,8 @@ def _align(reference: np.ndarray, loadings: np.ndarray) -> np.ndarray:
     return aligned * np.sign(np.sum(aligned * reference, axis=0))
 
 
-@pytest.mark.slow
-def test_six_factor_exploratory_against_mirt_mhrm() -> None:
+def check_v78c(quadrature: Quadrature, method: BAEM, se: Literal["oakes"] | None) -> FitResult:
+    """V78c: fit the exploratory model on ``quadrature`` and compare with mirt's MH-RM."""
     from tests._reference import check_reference_meta
 
     ref = json.loads(MHRM_FILE.read_text())
@@ -208,7 +204,7 @@ def test_six_factor_exploratory_against_mirt_mhrm() -> None:
     data = pd.DataFrame(np.asarray(ref["patterns"], dtype=float), columns=items)
     data = data.loc[data.index.repeat(np.asarray(ref["counts"], dtype=int))]
     model = Model.uniform(TwoPL(), items=items).with_exploratory_factors(6)
-    res = fit(model, data, method=BAEM(tol=1e-5), quadrature=Quadrature.adaptive_qmc())
+    res = fit(model, data, method=method, quadrature=quadrature, se=se)
     fits = ref["fits"]
     d_mhrm = np.array([f["d"] for f in fits])
     h2_mhrm = np.array([f["h2"] for f in fits])
@@ -220,8 +216,14 @@ def test_six_factor_exploratory_against_mirt_mhrm() -> None:
     np.testing.assert_allclose(lo.communality.to_numpy(), h2_mhrm.mean(axis=0), atol=tol_h2)
     first = np.asarray(fits[0]["oblimin"])
     seeds = np.array([_align(first, np.asarray(f["oblimin"])) for f in fits])
-    # Measured 0.053 (item i24, an anchor) with a seed SD of 0.013 (2026-12-02).
+    # Measured 0.056 (item i24, an anchor) with a seed SD of 0.010 (2026-12-09, mirt 1.48.7).
     tol_loadings = max(0.06, 4.0 * float(seeds.std(axis=0).max()))
     np.testing.assert_allclose(
         _align(first, lo.pattern.to_numpy()), seeds.mean(axis=0), atol=tol_loadings
     )
+    return res
+
+
+@pytest.mark.slow
+def test_six_factor_exploratory_against_mirt_mhrm() -> None:
+    check_v78c(Quadrature.adaptive_qmc(), BAEM(tol=1e-5), "oakes")

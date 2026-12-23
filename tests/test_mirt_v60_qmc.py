@@ -4,8 +4,9 @@ Reference ``tests/reference/v60_qmc.json`` comes from ``validation/r/v60_qmc_ref
 mirt's ordinary EM on a 13^4 = 28,561-node product grid on [-4.8, 4.8], ``TOL = 1e-6``,
 ``SE.type = "Oakes"``. flexpyirt fits the same data with ``Quadrature.qmc(10_000)`` (DESIGN.md
 §31), so both sides carry quadrature error; the tolerances come from that, not from the 1e-4 of
-the product-grid cases. mirt's own ``method = "QMCEM"`` is not the reference: on this case it
-drifts to near-1 correlations (stored under ``mirt_qmcem`` and checked below as a record).
+the product-grid cases. mirt's own ``method = "QMCEM"`` (stored under ``mirt_qmcem``) is a second
+comparison since mirt 1.48.7: up to 1.48.5 it drifted to near-1 correlations on this case
+(fixed upstream in philchalmers/mirt ``5e02e1d``; VALIDATION.md V60).
 """
 
 from __future__ import annotations
@@ -91,8 +92,19 @@ def test_oakes_standard_errors_match_mirt_em() -> None:
             assert got == pytest.approx(value, rel=TOL_SE_REL), name
 
 
-def test_mirt_qmcem_record_is_the_documented_failure() -> None:
-    # A record, not a requirement on flexpyirt: mirt's QMCEM drifted on this case
-    # (VALIDATION.md V60). If a new mirt fixes it, regenerate and revisit V60.
+def test_mirt_qmcem_agrees_since_its_fix() -> None:
+    # mirt's QMCEM (10,000 Halton points, default TOL = 1e-4, no SEs) double-counted the latent
+    # density up to 1.48.5 and ended at correlations of 0.91-0.97 and a log-likelihood 252 below
+    # EM's; philchalmers/mirt 5e02e1d fixed it. Measured against flexpyirt on 1.48.7 (c917f79):
+    # estimates 4.1e-3, correlations 1.6e-3, log-likelihood 0.41.
     qmcem = _reference()["mirt_qmcem"]
-    assert min(qmcem["latent"].values()) > 0.85
+    res = _fit()
+    params = res.parameters.set_index(["item", "param"])
+    for item, values in qmcem["params"].items():
+        for name, value in values.items():
+            if (item, name) in params.index and params.at[(item, name), "free"]:
+                got = float(params.at[(item, name), "estimate"])  # type: ignore[arg-type]
+                assert got == pytest.approx(value, abs=TOL_PARAM), (item, name)
+    for name, value in qmcem["latent"].items():
+        assert float(res.latent[name].iloc[0]) == pytest.approx(value, abs=TOL_COR), name
+    assert res.loglik == pytest.approx(qmcem["loglik"], abs=TOL_LOGLIK)
