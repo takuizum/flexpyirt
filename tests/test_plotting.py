@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import warnings
 from functools import cache
 from typing import Any
 
@@ -376,6 +377,65 @@ def test_plot_item_curves_dif_one_line_per_group() -> None:
         plotting.plot_item_curves(res, ["i1", "i2"], ax=given)
     with pytest.raises(SpecificationError, match="only used together with data"):
         plotting.plot_item_curves(res, "i1", group=groups)
+    plt.close("all")
+
+
+def test_new_figures_use_constrained_layout_and_panels_do_not_overlap() -> None:
+    """Issue #259: in a 2×3 grid the lower titles overlapped the upper row's θ labels."""
+    res, data = _single()
+    fig = plotting.plot_item_curves(res, data=data, n_bins=5)  # 5 items: 2 rows
+    assert fig.get_layout_engine() is not None
+    assert type(fig.get_layout_engine()).__name__ == "ConstrainedLayoutEngine"
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()  # type: ignore[attr-defined]
+    boxes = [a.get_tightbbox(renderer) for a in fig.axes if a.get_visible()]
+    assert len(boxes) == 5
+    assert all(box is not None for box in boxes)
+    for i, first in enumerate(boxes):
+        for second in boxes[i + 1 :]:
+            assert not first.overlaps(second)  # type: ignore[union-attr,arg-type]
+    for figure in [
+        plotting.plot_wright_map(res, data),
+        plotting.plot_information(res).figure,
+        plotting.plot_expected_score(res).figure,
+    ]:
+        assert type(figure.get_layout_engine()).__name__ == "ConstrainedLayoutEngine"
+    given_figure, given = plt.subplots()
+    engine = given_figure.get_layout_engine()  # None unless the user's rcParams set one
+    plotting.plot_item_curves(res, "i1", ax=given)
+    plotting.plot_information(res, ax=given)
+    assert given_figure.get_layout_engine() is engine  # the caller's figure is left alone
+    plt.close("all")
+
+
+def _panel_heights(figure: Any) -> list[float]:
+    """Heights of the axes in inches after the layout has run, which must not warn."""
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message="constrained_layout not applied")
+        figure.canvas.draw()
+    return [a.get_window_extent().height / figure.dpi for a in figure.axes]
+
+
+def _named_items(names: list[str]) -> tuple[FitResult, pd.DataFrame]:
+    rng = np.random.default_rng(7)
+    data = pd.DataFrame(rng.integers(0, 2, (60, len(names))).astype(float), columns=names)
+    return _fixed(data, {name: TwoPL() for name in names}, {}), data
+
+
+def test_constrained_layout_does_not_squeeze_the_panels() -> None:
+    """A long legend or long item names must not shrink the axes (#259)."""
+    names = [f"item{j}" for j in range(40)]
+    res, _ = _named_items(names)
+    ax = plotting.plot_information(res, names)
+    legend = ax.get_legend()
+    assert legend is not None
+    assert len(legend.get_texts()) == 40
+    figure = ax.get_figure()
+    assert _panel_heights(figure)[0] > 3.5
+    assert legend.get_window_extent().height < ax.get_window_extent().height
+    for length in (6, 80):
+        named, data = _named_items([f"{j} ".ljust(length, "x") for j in range(4)])
+        assert min(_panel_heights(plotting.plot_wright_map(named, data))) > 3.5
     plt.close("all")
 
 

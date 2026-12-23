@@ -4165,6 +4165,10 @@ data-independent shapes (§15.21).
    plot functions are thin: they call those functions, draw the columns, return matplotlib
    objects and never call `plt.show()`. They are smoke-tested on the Agg back end (objects
    created, plotted data equal to the DataFrames); there is no image comparison.
+   **Layout (#259).** Figures created here use `layout="constrained"`; a caller's figure (`ax=`)
+   keeps its own. Constrained layout shrinks the axes to make room for what sticks out of them, so
+   legends are split into columns and left out of the layout, and the Wright map grows taller with
+   long item names.
    **Scope.** Unidimensional models, every item family, single and multiple groups, any latent
    distribution. Interactive back ends, surfaces of multidimensional models, styling themes and
    figures for flexpyctt / flexpyequate are left out. Nothing is stored in `FitResult`;
