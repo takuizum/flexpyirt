@@ -119,7 +119,8 @@ the generic path to $10^{-12}$ at fixed parameters), and none changes the `ItemK
   ($\log\sigma(z)-\log\sigma(-z)=z$ for the 2PL). A complete family then contracts the patterns
   with the `(J_f, K_f-1, D+1)` coefficients $(k\mathbf a_j, d_{jk})$ and multiplies the `(P, D+1)`
   result once by $(\boldsymbol\theta_q, 1)$: $O(PJ_fK_fD+PDQ)$ instead of $O(PJ_fK_fQ)$ for the
-  log joint (the expected counts still need the full $O(PJ_fK_fQ)$ product). The dispatch is
+  log joint (the expected counts still need the full $O(PJ_fK_fQ)$ product; EM avoids them, next
+  item but one). The dispatch is
   internal (`_core._is_rank_d`, an exact `type` check), so subclasses and user kernels keep the
   generic path. The offset still comes from the kernel's own $\log P_{j0}$.
 - *Extreme parameters (#193).* The split adds the offset and the contrasts, which at an extreme
@@ -138,6 +139,45 @@ the generic path to $10^{-12}$ at fixed parameters), and none changes the `ItemK
   `tests/test_extreme_parameters.py` compares the marginal log-likelihood with a direct sum over
   patterns and nodes at slopes of $10^{18}$–$10^{25}$ (3PL, 2PL, GPCM, with and without missing
   responses, $10^{-9}$ relative). Speed is unchanged (2PL 20000×40 E-step 9.89 ms before and after).
+- *Moments instead of expected counts (#283).* For a rank-$D$ family the item part of $Q$ (§4.3)
+  needs the table $\bar r$ only through its first moments. With
+  $\log P_{jk}=\log P_{j0}+k\,\mathbf a_j^\top\boldsymbol\theta+d_{jk}$ and
+  $\bar r_{j0q}=\bar n_q-\sum_{k\ge1}\bar r_{jkq}$,
+  $$Q_j(\xi_j)=\sum_{k\ge1}(k\,\mathbf a_j,\,d_{jk})\,\mathbf T_{jk}^\top
+  +\sum_q\bar n_q\log P_{j0}(\boldsymbol\theta_q;\xi_j)+\log\pi(\xi_j),$$
+  $$\mathbf T_{jk}=\sum_q\bar r_{jkq}(\boldsymbol\theta_q,1)
+  =\sum_pc_p\mathbf 1[y_{pj}=k]\,(\bar{\boldsymbol\theta}_p,1),\qquad
+  \bar{\boldsymbol\theta}_p=\sum_qh_{pq}\boldsymbol\theta_q .$$
+  For the 2PL the gradient is
+  $\sum_pc_py_{pj}\bar{\boldsymbol\theta}_p-\sum_q\bar n_q\sigma(z_{jq})\boldsymbol\theta_q$ in
+  $\mathbf a_j$. The posterior means cost $O(PQD)$ once, the item sums $O(PJ_fK_fD)$; no
+  $P\times J_f\times Q$ product is left. The function is the same, so are its maxima, the
+  priors, the equality constraints and SQUAREM / Anderson (their stored counts hold
+  $\mathbf T$ in place of $\bar r$).
+  - *Who reads the table.* Oakes' information (own Hessian and centering), `item_fit()`, DIF,
+    `project()`, item designs and batched fits (§30) read $\bar r$. They are unchanged: the form is a
+    static flag, `CompiledProblem.moments`, set by `_core.with_moments` only on the copy that
+    `fit()` hands to the EM loop. With the flag, `ExpectedCounts.r` of such a family has no node
+    axis (length 0), so a reader of the table that got it by mistake fails on the shape.
+  - *Rule.* One group, `float64`, no 16-bit E-step, and at least `MOMENT_MIN_CONTRASTS` $=4$
+    contrasts $\sum_j(K_j-1)$ per factor in the rank-$D$ families. Other families of the same
+    model (GRM, 3PL, 4PL, nominal, user kernels, any family with a missing response) keep their
+    tables. The nominal model does not fit: its scoring parameters $\mathrm{ak}_k$ are free, so
+    its contrast is linear in $\boldsymbol\theta$ but not covered by the $(k\mathbf a,d_k)$
+    coefficients; it could be added the same way.
+  - *Steep items.* $\mathbf T$ minus its model value is a difference of sums over all persons, so
+    the gradient is known to about $\varepsilon N$ absolutely; the table form keeps relative
+    precision node by node. For slopes of 20 and 40 on the 41-point grid the two agree to
+    $2\times10^{-11}$ after five iterations, but at a slope of 150 the information about the slope
+    ($10^{-20}$) is below the round-off and the Newton step from moments reaches $10^{26}$. After
+    the run `fit()` therefore checks the adjacent-category logits
+    $|\mathbf a_j^\top\boldsymbol\theta_q+d_{jk}-d_{j,k-1}|$ on the grid
+    (`_core.moments_reliable`): above `MOMENT_MAX_LOGIT` $=100$, or with a non-finite estimate,
+    the run is discarded and repeated with the table from the same start.
+  - *Chunks of patterns.* If every family uses moments (and there are no covariates or
+    testlets), nothing of shape $(P,Q)$ leaves the E-step. When $P\times Q$ exceeds 32 MiB it
+    runs over chunks of patterns whose `(B, Q)` arrays are at most 16 MiB, so the working memory
+    is $O(BQ+PJK)$ instead of $O(PQ)$.
 - *One group.* Without groups the expected counts are a plain `(J_f K_f, P) × (P, Q)` product,
   without the `(P, G)` group one-hot of the multi-group einsum (which XLA did not reduce to a
   matrix product: about 2.7× slower at `P = 24576`, `J = 40`, `Q = 61`).
@@ -152,6 +192,48 @@ pinned CPU cores, against the code just before #152 (s): 2PL 20000×40 0.922 →
 0.298 → 0.235; 3PL 5000×30 0.504 → 0.337; GRM(4) 0.178 → 0.187; GPCM(4) 0.335 → 0.303; 2D MIRT
 5000×20 0.850 → 0.649; two groups 1.028 → 0.629. GRM has no rank-$D$ path and is about 5% slower
 from the offset bookkeeping; every other case is 10–40% faster. The converged log-likelihoods agree to $2\times10^{-14}$ relative.
+
+*Measured (#283).* `studies/table_free_em.py`: one EM iteration (E-step, item and latent M-step) with
+the table and with moments, the two programs run alternately, minimum of 3–5 runs; 16-core Linux
+VM, 2026-12-22/23, 8 pinned cores, load average 4–6 (1–3 for the last three rows). "temp" is XLA's
+temporary memory.
+
+| Case ($N\times J$) | $Q$ | table, ms | moments, ms | ratio | temp, MiB |
+|---|---:|---:|---:|---:|---:|
+| 1-D 2PL, 20000×40 | 61 | 11.6 | 7.5 | 0.65 | 53 → 53 |
+| 1-D 2PL, 5000×40 | 61 | 3.2 | 2.3 | 0.72 | 13 → 13 |
+| 1-D GPCM(5), 5000×20 | 61 | 4.7 | 3.7 | 0.79 | 19 → 19 |
+| 2-D 2PL, 5000×20 | 961 | 22.2 | 18.0 | 0.81 | 95 → 34 |
+| 2-D GPCM(5), 5000×20 | 961 | 27.3 | 23.4 | 0.86 | 107 → 44 |
+| 3-D 2PL, 2000×15 | 3375 | 52.1 | 52.1 | 1.00 | 83 → 30 |
+| 3-D 2PL, 2000×30 | 3375 | 80.8 | 71.0 | 0.88 | 113 → 34 |
+| 3-D GPCM(5), 5000×60 | 3375 | 330 | 206 | 0.62 | 401 → 166 |
+| 4-D 2PL, 2000×20 | 5000 | 102–112 | 109–114 | 0.97–1.12 | 163 → 27 |
+| 4-D GPCM(5), 2000×40 | 5000 | 232 | 176 | 0.76 | 212 → 153 |
+| 5-D 2PL, 2000×25 | 5000 | 127 | 126 | 0.99 | 165 → 30 |
+| 5-D 2PL, 2000×50 | 5000 | 156 | 139 | 0.90 | 173 → 38 |
+| 5-D 2PL, 2000×50 | 20000 | 537 | 480 | 0.89 | 683 → 131 |
+| 5-D GPCM(5), 2000×50 | 20000 | 786 | 714 | 0.91 | 873 → 754 |
+| 5-D 2PL, 5000×100 | 20000 | 1569 | 1278 | 0.81 | 2002 → 186 |
+| 1-D 2PL, 500×10 | 61 | 0.25 | 0.21 | 0.83 | 0 → 0 |
+| 2-D 2PL, 500×10 | 961 | 4.2 | 3.1 | 0.75 | 6 → 6 |
+| 5-D 2PL, 2000×15 (table kept) | 5000 | 110 | 123 | 1.11 | 161 → 28 |
+
+After the same number of iterations the estimates differ by at most $1.2\times10^{-14}$. On two
+cores the gain is larger (eight more repeats, load 3–6): 2-D 39 → 25 ms, 3-D with 15 items 79 → 57,
+4-D with 20 items 178 → 129, 5-D with 25 items 202 → 154, 5-D with 15 items 186 → 147. Compile times
+are the same (1.3–2.3 s).
+
+The $O(PJKQ)$ product was *not* the main cost, contrary to what #283 assumed: it is a BLAS-type
+product, and on 8 cores the $PQ$ exponentials of the posterior and, for $D\ge3$, the Newton steps
+of the latent distribution (autodiff Hessian over $D(D+3)/2$ parameters at every node) take most of
+the iteration. So the gain is 0–40%, not a factor, and a large $Q$ stays expensive in proportion
+to $PQ$; what does fall by a factor is the memory. Two regions are slower and keep the table:
+
+- fewer than four contrasts per factor (5-D with 15 items: +8 to +11% on 8 cores, though −21% on 2);
+- several groups. The blocked E-step (§26) already works in 32 MiB batches, so there is no memory to
+  save, and the times went both ways: on 8 cores −19% (3-D, two groups, GPCM) to +11% (2-D, three
+  groups), on 2 cores −14% (1-D, two groups) to +24% (2-D, three groups), 50 groups 0 to +4%.
 
 ### 4.3 M-step (items)
 The expected complete-data log-likelihood of item $j$ over groups, plus the log prior:
@@ -4987,8 +5069,10 @@ two groups.
    log-likelihood; VALIDATION.md V60), which is one more reason for fixed nodes. QMC stays out of
    the README and the user guide until V60 has passed in the nightly CI (ROADMAP).
 9. **Cost.** Each EM iteration is $O(PJKQ)$ as for product grids; 5,000 points cost 1.5× the
-   default 3-D grid per E-step, and the first stage roughly doubles the work. The rank-$D$
-   factorization of the E-step (#152) would make larger $Q$ cheap.
+   default 3-D grid per E-step, and the first stage roughly doubles the work. For item models linear
+   in $\boldsymbol\theta$ the products over items are gone (#152, #283; §4.2), which leaves
+   $O(PQD)$ and the $PQ$ exponentials: 5-D with 50 2PL items and 2,000 patterns takes 0.14 s per
+   iteration with 5,000 points and 0.48 s with 20,000, in 38 and 131 MiB of temporary memory.
 
 ## 32. Projective IRT (`project()`)
 
