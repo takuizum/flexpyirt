@@ -3418,8 +3418,10 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
    `int64` のコード $0..K-1$ の DataFrame で `fit()` にそのまま渡せる、`theta`: $(N,)$ か $(N,D)$、
    `group`: ラベルか `None`）を返す。乱数は明示した JAX の PRNG キーから取る（`score(method="PV")` と同じ）。
    キーを $\boldsymbol\theta$ 用（さらに群ごとに分割）と $N\times J$ 個の一様乱数用に分けるので、`key` から
-   再現できる。**回答。** 推定に使うカーネルそのもの（`_core._item_log_probs` を jit したもの。グリッドを
-   引いた点に置き換え、bifactor / two-tier の次元縮約を外す。`FitResult._group_traces` と同じ）による
+   再現できる。**回答。** 推定に使うカーネルそのもの（`_core._item_log_probs` を jit したもの。
+   `compile_problem(nodes=)` がグリッドの代わりに引いた点を置き、bifactor / two-tier の次元縮約を省く。
+   求積点を作らないので求積法の因子数の上限は効かず、9 因子までのモデルと `Quadrature.adaptive_qmc()`
+   で推定した結果も使える）による
    カテゴリ確率 $P_{jk}(\boldsymbol\theta_i)$ から、一様乱数 1 つの逆変換で各回答を引く:
    $$X_{ij}=\min\{k:\ u_{ij}\le F_{jk}(\boldsymbol\theta_i)\}=\#\{k<K_j-1:\ u_{ij}>F_{jk}\},\qquad
    F_{jk}=\textstyle\sum_{c\le k}P_{jc}$$

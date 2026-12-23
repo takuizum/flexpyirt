@@ -46,7 +46,7 @@ from flexpyirt.latent import (
     mixture_param_names,
 )
 from flexpyirt.model import Model
-from flexpyirt.quadrature import MAX_FACTORS, MIN_QMC_POINTS_SIX_FACTORS, Quadrature
+from flexpyirt.quadrature import Quadrature
 from flexpyirt.result import FitResult, _is_prng_key
 
 __all__ = ["SimulatedData", "simulate_responses"]
@@ -195,13 +195,7 @@ def _source_from_model(
         model=model,
         table=table,
         eta=eta,
-        quadrature=(
-            Quadrature.default(model.quadrature_dimension)
-            if model.quadrature_dimension <= MAX_FACTORS
-            else Quadrature.qmc(
-                MIN_QMC_POINTS_SIX_FACTORS if model.quadrature_dimension == 6 else 5000
-            )
-        ),
+        quadrature=Quadrature.default(),  # never integrated over (_category_probabilities)
         eh_weights=None,
     )
 
@@ -211,9 +205,16 @@ def _category_probabilities(src: _Source, theta: np.ndarray) -> list[np.ndarray]
     # Item probabilities only: a latent regression is compiled without its covariates (§34.14).
     model, table = item_side(src.model, src.table)
     y = np.zeros((1, len(model.items)), dtype=np.int32)
-    prob = compile_problem(model, y, np.zeros(1, dtype=np.int32), table, src.quadrature).problem
-    # Without the reduction the kernels read ``nodes`` for bifactor / two-tier models too.
-    prob = replace(prob, nodes=jnp.asarray(theta, dtype=float), reduction=None)
+    # Compiled at the respondents' theta: no grid, so no limit on the number of factors (§24).
+    prob = compile_problem(
+        model,
+        y,
+        np.zeros(1, dtype=np.int32),
+        table,
+        src.quadrature,
+        eh_weights=src.eh_weights,
+        nodes=theta,
+    ).problem
     log_probs = _item_log_probs(prob, jnp.asarray(src.eta))
     out: list[np.ndarray] = [np.empty(0)] * len(model.items)
     for fam, lp in zip(prob.families, log_probs, strict=True):
