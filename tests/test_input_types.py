@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any, cast
 
-import jax
 import numpy as np
 import pandas as pd
 import polars as pl
@@ -21,7 +20,7 @@ from flexpyirt._compile import (
 from flexpyirt.errors import SpecificationError
 from flexpyirt.experimental.gibbs import _prepare_covariates, _prepare_factors, _prepare_responses
 from flexpyirt.screening import stack_screening_tables
-from flexpyirt.simulate import simulate_responses
+from flexpyirt.simulate import _dependence_values
 
 ITEMS = ["q1", "q2", "q3"]
 MODEL = Model.uniform(TwoPL(), items=ITEMS)
@@ -221,11 +220,8 @@ BAD_NAMES: list[Any] = [
         id="design-columns",
     ),
     pytest.param(
-        lambda a, b: simulate_responses(
-            NAMED.with_copula(testlets={"1": ["1", "2"]}),
-            n_obs=10,
-            key=jax.random.key(0),
-            dependence={a: 1.0, b: 1.0},
+        lambda a, b: _dependence_values(
+            NAMED.with_copula(testlets={"1": ["1", "2"]}), {a: 1.0, b: 1.0}
         ),
         id="dependence",
     ),
