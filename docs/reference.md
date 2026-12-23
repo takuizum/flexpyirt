@@ -2546,7 +2546,7 @@ echelon form: anchor $i$ has $a_{im}=0$ for $m>i$. The default anchors are the l
 the one before it, and so on (mirt's `mirt(data, D)`); `anchors` names other items. Items are
 `TwoPL`, `ThreePL`, `FourPL`, `GRM`, `GPCM` or `Nominal`. Starting values come from polychoric correlations and an unrotated EFA.
 After the fit, each factor is reflected so that its slopes sum to a positive number. Two or three
-factors use product grids, four or five `Quadrature.qmc()`, six to nine
+factors use product grids, four to six `Quadrature.qmc()` (six with at least 16,384 points), up to nine
 `Quadrature.adaptive_qmc()` (per-pattern quasi-Monte Carlo points).
 
 **Example**
@@ -4332,8 +4332,9 @@ the weights of a `Normal` with its mean and variance). Not available with `Empir
 `DavidianCurve`.
 
 `Quadrature.qmc(n_points)` uses `n_points` fixed quasi-Monte Carlo nodes (Halton points mapped
-through $\Phi^{-1}$) in place of a product grid, for multidimensional `Normal` models with up to 5
-factors (the default of `MHRM` for 4 or 5; not for unidimensional, bifactor or two-tier models);
+through $\Phi^{-1}$) in place of a product grid, for multidimensional `Normal` models with up to 6
+factors (the default of `MHRM` for 4 or 5; not for unidimensional, bifactor or two-tier models).
+Six factors need at least 16,384 points, and tests of 60 or more items about 65,536;
 `grid(n_factors)` returns the nodes. With `mean` and `cov` (both or neither) the nodes are moved to
 $N(\mathbf m, \mathbf C)$ and reweighted by the ratio of the latent density to that proposal;
 `with_proposal(mean, cov)` returns the same grid with such a proposal. Without them `fit()` fits

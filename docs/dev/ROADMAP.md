@@ -538,6 +538,9 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
   (240 min) and a per-test timeout (`pytest-timeout`), nightly on `develop` and on release PRs
   (#272; `.github/workflows/ci.yml`). The boxes above that wait for "the nightly CI" are checked
   when the full tier passes.
+- [ ] EM without the expected-count table for item models linear in $\boldsymbol\theta$ (one group,
+  no missing responses; #283, DESIGN §4.2, V104).
+- [ ] Six factors with `Quadrature.qmc()` (at least 16,384 points; #283, DESIGN §31 item 10, V105).
 - [ ] Validated examples of models that are not built in (e.g. GGUM against mirt
   `itemtype = "ggum"`, V44). New item models are added this way rather than as built-ins.
 - [x] flexpyctt: classical item analysis (keyed scoring, item statistics, alpha / omega, option

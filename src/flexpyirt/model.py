@@ -552,7 +552,7 @@ class Model:
         Notes
         -----
         The default quadrature is a product grid for 2 or 3 factors; with 4 or more factors
-        :func:`~flexpyirt.fit` needs ``quadrature=Quadrature.qmc()`` (up to 5 factors) or
+        :func:`~flexpyirt.fit` needs ``quadrature=Quadrature.qmc()`` (up to 6 factors) or
         ``Quadrature.adaptive_qmc()`` (up to 9).
 
         Raises

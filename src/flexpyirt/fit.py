@@ -201,7 +201,7 @@ def fit(
     quadrature : Quadrature, optional
         Quadrature grid (default: 61 points on [-6, 6] for 1 factor, 31 per dimension for 2
         factors, and 15 per dimension for 3 factors, matching mirt's defaults). With BA-EM and
-        a model with more factors there is no default: pass :meth:`Quadrature.qmc` (up to 5
+        a model with more factors there is no default: pass :meth:`Quadrature.qmc` (up to 6
         factors) or :meth:`Quadrature.adaptive_qmc` (up to 9).
     se : {"oakes", "hessian", "sandwich", "crossprod", "louis"} or None
         Standard-error method, or ``None`` to skip. ``"louis"`` is only for ``method=MHRM()``
@@ -1023,6 +1023,10 @@ def _run_em(
     iterations on one status line (DESIGN.md §33). With ``method.e_step_dtype`` the iterations
     run on a copy of ``problem`` whose E-step contractions use that 16-bit dtype, and the
     log-likelihood and log posterior are recomputed on ``problem`` at the result (DESIGN.md §44).
+
+    Where :func:`_core.with_moments` allows it, the item models linear in the latent traits run
+    on their moments instead of the expected-count table (DESIGN.md §4.2); if an item then ends
+    too steep for that form, the run is repeated from the same start with the table.
     """
     if method.e_step_dtype is not None:
         return _run_em_reduced_e_step(problem, eta0, method, progress=progress, track=track), 0
@@ -1068,16 +1072,23 @@ def _run_em(
                 FlexpyirtWarning,
                 stacklevel=3,
             )
-    out = _run_reported(
-        runner,
-        start_problem,
-        start,
-        label=label,
-        method=method,
-        tol=method.tol,
-        progress=progress,
-        options={**options, "track": True} if track else options,
-    )
+    if track:
+        options["track"] = True
+    by_moments = _core.with_moments(start_problem)
+    for candidate in (by_moments, start_problem) if by_moments is not None else (start_problem,):
+        out = _run_reported(
+            runner,
+            candidate,
+            start,
+            label=label,
+            method=method,
+            tol=method.tol,
+            progress=progress,
+            options=options,
+        )
+        if candidate is not by_moments or _core.moments_reliable(candidate, out.eta):
+            break
+        _verbose.info("an item is too steep for the moment form; EM restarts with expected counts")
     return out, n_warmup_iter
 
 

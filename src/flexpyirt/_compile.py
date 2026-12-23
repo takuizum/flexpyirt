@@ -72,7 +72,7 @@ from flexpyirt.priors import (
     Prior,
     encode_prior,
 )
-from flexpyirt.quadrature import MAX_QMC_FACTORS, Quadrature
+from flexpyirt.quadrature import MAX_QMC_FACTORS, MIN_QMC_POINTS_SIX_FACTORS, Quadrature
 
 if TYPE_CHECKING:
     from jax import Array
@@ -2277,11 +2277,17 @@ def compile_problem(
     eh_weights: np.ndarray | None = None,
     weights: np.ndarray | None = None,
     covariates: np.ndarray | None = None,
+    nodes: np.ndarray | None = None,
 ) -> Compiled:
     """Turn a validated table and responses into a :class:`CompiledProblem` (§5.2, §14.1–14.2).
 
     ``weights`` are the rows' sampling weights (already validated; §17.4); ``covariates`` the
     rows' latent-regression covariates (already validated; §34).
+
+    ``nodes`` ``(Q, D)`` are points at which to evaluate the item kernels in place of the grid of
+    ``quad``, whose limits on the number of factors then do not apply; bifactor and two-tier
+    models are compiled without their reduction. Such a problem gives item probabilities only: it
+    has no integration weights (DESIGN.md §24).
     """
     if model.has_latent_regression and covariates is None:
         raise SpecificationError(
@@ -2403,7 +2409,7 @@ def compile_problem(
             )
         )
 
-    if quad.kind == "qmc":
+    if nodes is None and quad.kind == "qmc":
         if model.is_reduced:
             raise SpecificationError(
                 "Quasi-Monte Carlo quadrature is not available for bifactor and two-tier models "
@@ -2418,13 +2424,22 @@ def compile_problem(
         if model.n_factors > MAX_QMC_FACTORS:
             raise SpecificationError(
                 f"Quasi-Monte Carlo quadrature supports up to {MAX_QMC_FACTORS} factors, "
-                f"got {model.n_factors}."
+                f"got {model.n_factors}; use Quadrature.adaptive_qmc() for more."
             )
-    if model.is_reduced:
-        reduction, nodes, node_log_base = _bifactor_block(model, quad, families)
+        if model.n_factors == 6 and quad.n_points < MIN_QMC_POINTS_SIX_FACTORS:
+            raise SpecificationError(
+                f"Quasi-Monte Carlo quadrature with 6 factors needs at least "
+                f"{MIN_QMC_POINTS_SIX_FACTORS} points, got {quad.n_points}; use "
+                f"Quadrature.qmc({MIN_QMC_POINTS_SIX_FACTORS}) or Quadrature.adaptive_qmc()."
+            )
+    reduction = None
+    if nodes is not None:
+        grid = jnp.asarray(nodes, dtype=float)
+        node_log_base = jnp.zeros(grid.shape[0], dtype=float)
+    elif model.is_reduced:
+        reduction, grid, node_log_base = _bifactor_block(model, quad, families)
     else:
-        reduction = None
-        nodes = jnp.asarray(quad.grid(model.n_factors), dtype=float)
+        grid = jnp.asarray(quad.grid(model.n_factors), dtype=float)
         node_log_base = jnp.asarray(quad.base_log_weights(model.n_factors), dtype=float)
     resolved = model.resolved_groups()
     if model.is_empirical_histogram and quad.kind != "equispaced":
@@ -2457,7 +2472,7 @@ def compile_problem(
                 )
             eh_w = jnp.asarray(w_arr, dtype=float)
         else:
-            base = jnp.exp(-0.5 * nodes[:, 0] ** 2)
+            base = jnp.exp(-0.5 * grid[:, 0] ** 2)
             eh_w = jnp.stack([eh_project_floor(base, min_w_arr[g]) for g in range(n_groups)])
         std_mean, std_var = eh_standardization_flags(table, model)
         if std_var and not std_mean:
@@ -2573,7 +2588,7 @@ def compile_problem(
         y=jnp.asarray(family_patterns, dtype=jnp.int32),
         counts=jnp.asarray(counts, dtype=float),
         group=jnp.asarray(pat_groups, dtype=jnp.int32),
-        nodes=nodes,
+        nodes=grid,
         node_log_base=node_log_base,
         families=tuple(families),
         latent=latent,

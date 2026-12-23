@@ -2350,7 +2350,7 @@ model.with_exploratory_factors(n_factors, *, anchors=None) -> Model
 階段形に 0 に固定して識別する（アンカー $i$ は $m>i$ で $a_{im}=0$）。既定のアンカーは最後の項目、その 1 つ前の項目、
 …（mirt の `mirt(data, D)` と同じ）。`anchors` でほかの項目を指定できる。項目は `TwoPL`、`ThreePL`、`FourPL`、`GRM`、`GPCM`、`Nominal`。初期値は
 ポリコリック相関と回転前の EFA から作る。推定後、各因子の傾きの和が正になるよう鏡映する。2〜3 因子は直積格子、
-4〜5 因子は `Quadrature.qmc()`、6〜9 因子は `Quadrature.adaptive_qmc()`（パターンごとの準モンテカルロ点）を使う。
+4〜6 因子は `Quadrature.qmc()`（6 因子は 16,384 点以上）、9 因子までは `Quadrature.adaptive_qmc()`（パターンごとの準モンテカルロ点）を使う。
 
 **例**
 
@@ -3999,7 +3999,8 @@ mirt の既定と同じく、1 因子で 61 点、2 因子で各軸 31 点（$31
 節点ごとの固定の対数重み（等間隔格子では 0）を返す。`NormalMixture` でも使える（各成分はその平均・分散の `Normal` と同じ重みを受け取る）。`EmpiricalHistogram`・`DavidianCurve` とは併用できない。
 
 `Quadrature.qmc(n_points)` は直積格子の代わりに固定の準モンテカルロ節点 `n_points` 個（Halton 点を $\Phi^{-1}$ で写したもの）を使う。
-5 因子までの多次元 `Normal` モデル用（`MHRM` の既定は 4〜5 因子。1 次元・双因子・two-tier モデルでは使えない）。
+6 因子までの多次元 `Normal` モデル用（`MHRM` の既定は 4〜5 因子。1 次元・双因子・two-tier モデルでは使えない）。
+6 因子では 16,384 点以上が必要で、60 項目以上なら 65,536 点程度がよい。
 `grid(n_factors)` が節点を返す。`mean` と `cov`（両方か、どちらもなしか）を与えると節点を $N(\mathbf m, \mathbf C)$ に
 移し、潜在密度とその提案分布の比で重みを付ける。`with_proposal(mean, cov)` は同じ格子に提案分布を付けたものを返す。
 与えないときの `fit()` は $N(\mathbf 0, \mathbf I)$ の節点で 1 回推定してから、推定した潜在平均・共分散に節点を移して推定し直す。
