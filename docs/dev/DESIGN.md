@@ -2050,6 +2050,34 @@ data-independent shapes (§15.21).
       `_grid_batch_size`. On the compute machine: the dense-grid checks of item 52 (three 3PL
       models, 400001 points), the compressed case for $k$ up to 1000, the #287 case, the 2-D and
       3-D lattice checks of item 53 and the mirt references pass unchanged.
+57. **Group labels that share a name are an error (#290)**: a group is matched by its name, the
+    label as a string, so integer labels keep working (`1` is the group `"1"`), unlike item
+    names (item 51), which must be `str`. Before #290 the labels went through
+    `np.asarray(group).astype(str)`, so `[1, "1", 2]` was estimated as two groups without a word.
+    - **Rule.** When different labels become the same name, `SpecificationError` lists them with
+      their types (`1 (int), '1' (str)`). Two labels are the same when their kind (`str`, `bool`,
+      `int`, `float`, else the type) and value agree, with NumPy scalars counted as their Python
+      value: `1` and `np.int64(1)` are one group; `1` / `"1"`, `True` / `"True"`, `1.0` / `"1.0"`
+      and `b"1"` / `"1"` collide.
+    - **`1`, `1.0` and `True`** are equal in Python but have the names `"1"`, `"1.0"` and `"True"`,
+      so they do not collide: each is its own group if declared, otherwise "not declared".
+      `np.asarray` made them one group in a list; a list or tuple of mixed types now becomes an
+      object array (`_names.group_label_array`), so a list and an object array give the same
+      result. As a consequence a list such as `[1, 2.5]` has the names `"1"` and `"2.5"`, not
+      `"1.0"` and `"2.5"`.
+    - **Missing labels** (NaN, `None`, `pd.NA`, polars null) are always an error, as for
+      `cluster=`. Before, they became `"nan"`, `"None"` or `"<NA>"`, which a group of that name
+      took in. The strings `"nan"` and `"None"` are ordinary labels.
+    - **Where.** `coerce_groups` (fit, scoring, bootstrap, DIF, curves, information,
+      classification, simulation with covariates), `simulate_responses(theta=, group=)`, which had
+      its own copy of the conversion, the keys of the `with_groups()` mapping (`{1: ..., "1": ...}`
+      silently lost a group) and of `n_obs`, and the experimental Gibbs samplers. The samplers
+      keep the original labels as group names, so there equal labels of different types (`1` and
+      `True`) are an error too.
+    - **Limit.** An array the caller already converted (`np.array([1, "1"])` is an array of
+      strings) holds no trace of the original types.
+    - **Cost.** The distinct labels are named once (§28.4). Object arrays are keyed by (type,
+      value); $10^6$ rows and 200 groups take 0.20–0.29 s, against 0.17–0.33 s before.
 
 
 ## 16. Implementation decisions (M5)

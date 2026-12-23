@@ -35,6 +35,7 @@ from flexpyirt._compile import (
     item_side,
 )
 from flexpyirt._copula import cell_probabilities
+from flexpyirt._names import group_names_of
 from flexpyirt._precision import check_precision, full_precision
 from flexpyirt.errors import SpecificationError
 from flexpyirt.latent import (
@@ -419,10 +420,10 @@ def _group_sizes(model: Model, n_obs: Any) -> list[int]:
             raise SpecificationError(
                 "n_obs may be a mapping of group sizes only for a multiple-group model."
             )
-        unknown = sorted(str(g) for g in n_obs if str(g) not in groups)
+        sizes = dict(zip(group_names_of(n_obs, what="n_obs"), n_obs.values(), strict=True))
+        unknown = sorted(g for g in sizes if g not in groups)
         if unknown:
             raise SpecificationError(f"n_obs names groups not in the model: {unknown}.")
-        sizes = {str(g): n for g, n in n_obs.items()}
         out = []
         for g in groups:
             n = sizes.get(g, 0)
@@ -464,14 +465,8 @@ def _given_theta(model: Model, theta: Any, group: Any, n_obs: Any) -> tuple[np.n
         raise SpecificationError(
             f"The model has groups {groups}; pass group= labels, one per row of theta."
         )
-    labels = np.asarray(group.to_numpy() if hasattr(group, "to_numpy") else group).astype(str)
-    if labels.shape != (n,):
-        raise SpecificationError(f"group= must have one label per row ({n}), got {labels.shape}.")
-    unknown = sorted(set(labels.tolist()) - set(groups))
-    if unknown:
-        raise SpecificationError(f"group= has labels not declared in with_groups(): {unknown}.")
-    lookup = {g: i for i, g in enumerate(groups)}
-    return arr, np.array([lookup[v] for v in labels], dtype=np.int32)
+    codes, _ = coerce_groups(group, model, n, require_all=False)
+    return arr, codes
 
 
 @full_precision

@@ -279,7 +279,8 @@ one (DESIGN.md §16.18).
 - String options are typed with `Literal` (`se: Literal["oakes", ...]`).
 - Inputs accept pandas / polars / numpy. Column names become item names and NaN means missing; for
   numpy, pass `item_names=`. Item names and column labels must be `str` (non-`str` labels raise
-  `SpecificationError`, #285).
+  `SpecificationError`, #285). Group labels are matched as strings; different labels with the same
+  string (`1` and `"1"`) and missing labels raise `SpecificationError` (#290).
 - Specification errors raise `SpecificationError` **before** fitting, with a message naming the
   offending item and parameter.
 - Anything random (plausible values, ...) takes an explicit `key: jax.Array` (no global random

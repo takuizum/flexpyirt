@@ -25,6 +25,7 @@ import pandas as pd
 from numpy.typing import ArrayLike, NDArray
 from scipy.special import logit, ndtri
 
+from flexpyirt._names import encode_group_labels, group_label_array
 from flexpyirt._precision import check_precision, full_precision
 from flexpyirt._progress import check_progress, gibbs_reporter, gibbs_sweep, progress_line
 from flexpyirt.errors import ConvergenceWarning, IdentificationError, SpecificationError
@@ -533,14 +534,17 @@ def _prepare_groups(
     group: ArrayLike | pd.Series, n_persons: int, reference_group: Hashable | None
 ) -> tuple[NDArray[np.int32], tuple[Hashable, ...]]:
     """Map group labels to indices with the reference group at 0 (others by first appearance)."""
-    labels = group.to_numpy() if isinstance(group, pd.Series) else np.asarray(group)
+    labels = group_label_array(group)
     if labels.ndim != 1 or labels.shape[0] != n_persons:
         raise SpecificationError(
             f"group must have one label per person ({n_persons}); got shape {labels.shape}"
         )
-    if pd.isna(labels).any():
-        raise SpecificationError("group must not contain missing labels")
-    names = list(pd.unique(labels))
+    first_codes, _, originals = encode_group_labels(labels, what="group")
+    names = list(originals)
+    if len(set(names)) < len(names):  # 1, 1.0 and True are equal, so they cannot all be names
+        raise SpecificationError(
+            f"group has labels that are equal but of different types: {names!r}"
+        )
     if reference_group is not None:
         if reference_group not in names:
             raise SpecificationError(f"reference_group {reference_group!r} is not in group")
@@ -549,7 +553,7 @@ def _prepare_groups(
     if len(names) < 2:
         raise SpecificationError("group must have at least two labels; omit it for one group")
     index = {name: g for g, name in enumerate(names)}
-    codes = np.fromiter((index[x] for x in labels), dtype=np.int32, count=n_persons)
+    codes = np.array([index[x] for x in originals], dtype=np.int32)[first_codes]
     sizes = np.bincount(codes, minlength=len(names))
     if np.any(sizes[1:] < 2):
         small = [names[g] for g in range(1, len(names)) if sizes[g] < 2]

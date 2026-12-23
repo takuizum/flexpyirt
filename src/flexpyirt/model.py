@@ -9,7 +9,7 @@ from typing import Any, Literal
 
 import pandas as pd
 
-from flexpyirt._names import require_str_names
+from flexpyirt._names import group_names_of, require_str_names
 from flexpyirt.copulas import Copula, Frank
 from flexpyirt.errors import IdentificationError, SpecificationError
 from flexpyirt.items import (
@@ -1417,6 +1417,9 @@ class Model:
         The groups are given either as keywords or as one positional mapping (insertion order),
         which suits many groups and labels that are not Python identifiers (DESIGN.md §26):
         ``with_groups({"ref": Normal.standard()} | {s: Normal.free() for s in schools})``.
+        A key that is not a ``str`` names the group ``str(key)`` (``1`` is the group ``"1"``), as
+        the labels in ``group=`` do; two keys with the same name, such as ``1`` and ``"1"``, raise
+        :class:`~flexpyirt.errors.SpecificationError` (§15.57).
 
         Every group uses the same latent family: ``Normal``, ``EmpiricalHistogram``,
         :class:`~flexpyirt.DavidianCurve` (same ``degree``) or :class:`~flexpyirt.NormalMixture`
@@ -1441,7 +1444,8 @@ class Model:
                 )
             if not isinstance(groups, Mapping):
                 raise SpecificationError("with_groups() expects a mapping of group name to latent.")
-            latents = {str(name): dist for name, dist in groups.items()}
+            names = group_names_of(groups, what="with_groups()")
+            latents = dict(zip(names, groups.values(), strict=True))
         if len(latents) < 2:
             raise SpecificationError("with_groups() needs at least two groups.")
         for name, dist in latents.items():
