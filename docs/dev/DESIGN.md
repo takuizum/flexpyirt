@@ -9972,14 +9972,34 @@ existing quadrature grid.
      0.30 $s_k$, RMS; their mean is the reference. The old reference is 1.27 / 16.9 $s_k$ from
      it: after 2,000 epochs from the library's start the correlations closest to $\pm1$ have not
      arrived. What remains open: the relative rule does not see this, because it averages
-     the drift over all 1,035 parameters. For a model with strongly correlated factors a smaller `tol`
-     or a longer fit is needed when a single correlation matters.
+     the drift over all 1,035 parameters (so it was until the next paragraph).
+     *The largest drift (added 2026-12-23).* The rule now also asks that no parameter drifts by
+     $3\,$`tol` $=1.5\,s_k$ or more. The value separates the runs we have: on 2–8 factors
+     (the runs of item 10, (g), checks from 500 to 1,000 epochs) the largest drift of a settled
+     fit was at most about 1.2, and no stop changed there (16 runs from the default start, all at 500
+     epochs). On 30 factors the old rule passed while single parameters still drifted by 2–3.4. A
+     run of 3,000 epochs from the linear-model start (another seed, $n=1000$), errors against the
+     maximum in marginal standard errors:
+
+     | rule | stops at | drift, RMS / largest | error, RMS / largest |
+     |---|---|---|---|
+     | RMS only | 950 | 0.47 / 2.67 | 0.75 / 3.12 |
+     | RMS and largest | 1,550 | 0.39 / 1.48 | 0.51 / 2.18 |
+     | (end of the run) | 3,000 | 0.32 / 1.64 | 0.36 / 1.63 |
+
+     From the library's start the largest drift was still 1.8 after 2,000 epochs, with correlations
+     that had not arrived: there the fit now ends with a warning, which is right. The rule bounds the
+     drift, not the error: a parameter whose information is mostly lost with $\boldsymbol\theta$ moves by
+     a small part of its distance, so errors of about 2 standard errors remain in the worst
+     parameter of 1,035. The largest drift hovers around 1.5 at the end of the run as well, probably from noise
+     alone among so many parameters, so a smaller factor than 3 would not be met.
      *Rejected.* The same window differences relative to $s_k$, as the largest value below 0.5 or
      as the RMS below 0.2, ten times in a row: on 30 factors the noise of a 50-epoch window is
      0.2 $s_k$ RMS and its largest value about 0.9, so neither is met in 2,000 epochs, and a
      threshold above the noise does not see a slow drift (adjacent windows were 0.27 apart when
      the estimate was off by 1.8). Halves of 250 epochs average the noise and add up the drift.
-     A limit on the largest drift instead of the RMS: 1.8 after 2,000 epochs. `tol` 0.3 is not
+     A limit on the largest drift was rejected on 2026-12-22, because it was 1.8 after 2,000 epochs
+     from the library's start, and adopted a day later (above): that fit had not arrived. `tol` 0.3 is not
      met in 2,000 epochs on 30 factors (0.33–0.37 there), and 0.7 stops 250–400 epochs
      earlier with errors of 1.0–1.3.
      **MH-RM has the same problem** (§42.3, mirt's rule; replaced as the default on 2026-12-23). Its rule is absolute
