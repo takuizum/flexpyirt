@@ -197,7 +197,7 @@ def fit(
     quadrature : Quadrature, optional
         Quadrature grid (default: 61 points on [-6, 6] for 1 factor, 31 per dimension for 2
         factors, and 15 per dimension for 3 factors, matching mirt's defaults). With BA-EM and
-        a model with more factors there is no default: pass :meth:`Quadrature.qmc` (up to 5
+        a model with more factors there is no default: pass :meth:`Quadrature.qmc` (up to 6
         factors) or :meth:`Quadrature.adaptive_qmc` (up to 9).
     se : {"oakes", "hessian", "sandwich", "crossprod", "louis"} or None
         Standard-error method, or ``None`` to skip. ``"louis"`` is only for ``method=MHRM()``

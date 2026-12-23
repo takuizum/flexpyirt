@@ -1630,7 +1630,7 @@ mirt と同じ傾き・切片形式 $z = \mathbf a^\top\boldsymbol\theta + d$ �
 潜在分布は多変量正規分布で、平均は `0` 固定、分散は `1` 固定（全項目が `Rasch` / `PCM` のときは分散も自由）、
 因子間相関は既定で自由推定（mirt の `COV = F1*F2` 相当。直交因子にするには `correlated=False`）となる。
 直積求積の既定は mirt の `select_quadpts` に合わせた 2 因子で各軸 31 点、3 因子で各軸 15 点（区間 $[-6, 6]$）。
-4 因子以上には直積格子がないので、`quadrature=Quadrature.qmc()`（4〜5 因子）か `Quadrature.adaptive_qmc()`
+4 因子以上には直積格子がないので、`quadrature=Quadrature.qmc()`（4〜5 因子。6 因子は 16,384 点以上、`Quadrature.qmc(16_384)`）か `Quadrature.adaptive_qmc()`
 （9 因子まで）を渡す。以下の例は 2 因子で、この節のほかの説明（得点・標準誤差など）も 2〜3 因子を想定している。
 
 ```python

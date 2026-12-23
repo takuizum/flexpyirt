@@ -430,7 +430,7 @@ $$Q_j(\xi_j)=\sum_g\sum_q\sum_k \bar r_{gjkq}\log P_{jk}(\theta_q;\xi_j^{(g)})\;
   any number of specific factors to $(1+1)$-dimensional grids (§17.1). Smolyak sparse grids were
   studied and rejected for BA-EM (signed weights; §12, item 6).
 - **Quasi-Monte Carlo (§31)**: `Quadrature.qmc(n)` gives fixed Halton nodes reweighted to the normal
-  latent, for multidimensional models with 2–5 factors (the only grid for 4–5 factors).
+  latent, for multidimensional models with 2–6 factors (the only shared nodes for 4–6 factors).
 
 ### 4.10 Starting values
 - $d_j$: logit of the proportion correct; $a_j$: converted from the item–total point-biserial
@@ -620,7 +620,7 @@ data-independent shapes (§15.21).
 6. ~~Smolyak sparse grids for models with 4 or more dimensions (#152, "future extensions")~~ →
    **Decision (2026-11-28): rejected for BA-EM. $D\ge4$ product grids stay a non-goal (§4.9). If
    the question is reopened, the candidate is fixed-node quasi-Monte Carlo with importance
-   reweighting, validated against mirt's `QMCEM`, with adaptive quadrature second.** Follow-up (#164): that QMC route is implemented for 2–5 factors (§31) and validated against mirt's
+   reweighting, validated against mirt's `QMCEM`, with adaptive quadrature second.** Follow-up (#164): that QMC route is implemented for 2–6 factors (§31) and validated against mirt's
    EM on a fine product grid instead, because `QMCEM` fails on the validation case (§31.8, V60); product
    grids stay at $D\le3$. The study
    code is not part of the package: the generator is `studies/sparse_grid.py` (tested against
@@ -4984,12 +4984,12 @@ two groups.
    `se="sandwich"` / `"crossprod"`: the per-pattern score paths are not part of the batch; the
    callers that batch never use them.
 
-## 31. Quasi-Monte Carlo quadrature and models with 4–5 factors (#164)
+## 31. Quasi-Monte Carlo quadrature and models with 4–6 factors (#164, #283)
 
 1. **Scope.** `Quadrature.qmc(n_points=5000, *, mean=None, cov=None)` is a third kind of
    quadrature beside the equispaced and Gauss–Hermite product grids, for multidimensional `Normal`
-   models with $D=2,\dots,5$ factors (`MAX_QMC_FACTORS = 5`). `with_factors()` now accepts up to 5
-   factors; product grids stay at $D\le3$, and `fit()` without a quadrature for $D\ge4$ raises
+   models with $D=2,\dots,6$ factors (`MAX_QMC_FACTORS = 6`; five until item 10). `with_factors()`
+   accepted up to 5 factors here (nine since §41.11); product grids stay at $D\le3$, and `fit()` without a quadrature for $D\ge4$ raises
    `SpecificationError` pointing to `Quadrature.qmc()`. QMC is refused for one factor (and
    therefore for EH, Davidian curves and mixtures, which are unidimensional) and for bifactor and
    two-tier models, whose E-step uses low-dimensional product grids (§17.1, §17.2). It follows the
@@ -5001,7 +5001,7 @@ two groups.
    (`scipy.special.ndtri`), fixed and deterministic. Halton rather than Sobol: no power-of-two
    sample sizes, and a construction that is a few lines and checked exactly by the tests. Plain
    Halton points degrade in high dimensions (correlated coordinates for large bases), one reason
-   for the cap at 5.
+   for the first cap at 5; at $D=6$ they were as accurate as scrambled sequences (item 10).
 3. **Weights.** With a proposal $N(\mathbf m,\mathbf C)$, $\mathbf C=\mathbf L\mathbf L^\top$, the
    nodes are $\boldsymbol\theta_q=\mathbf m+\mathbf L\mathbf z_q$ and the fixed base log weight is
    $$b_q=-\log Q+\tfrac12\lVert\mathbf z_q\rVert^2+\log|\mathbf L|
@@ -5073,6 +5073,60 @@ two groups.
    in $\boldsymbol\theta$ the products over items are gone (#152, #283; §4.2), which leaves
    $O(PQD)$ and the $PQ$ exponentials: 5-D with 50 2PL items and 2,000 patterns takes 0.14 s per
    iteration with 5,000 points and 0.48 s with 20,000, in 38 and 131 MiB of temporary memory.
+10. **Six factors (#283, measured 2026-12-23; decision: `MAX_QMC_FACTORS = 6`, with at least 16,384
+    points).** `studies/shared_qmc_six_factors.py`, 2PL, $N=1500$, $N(\mathbf 0,\mathbf I)$ latents.
+    - *Log-likelihood at the exact estimates.* Independent clusters (the design of V78a with 4 to
+      15 items per factor), where the exact value is a product of one-dimensional integrals. Error
+      of the total for Halton points and (range over 3–5 seeds) scrambled Sobol points; median over
+      persons of the effective number of nodes $1/\sum_qh_{pq}^2$:
+
+      | Items | $Q$ | Halton | Sobol | RMS per person (Halton) | Effective nodes |
+      |---|---|---|---|---|---|
+      | 24 | 16,384 | −0.62 | −0.95 to +0.40 | 0.020 | 422 |
+      | | 65,536 | −0.05 | −0.33 to +0.16 | 0.006 | 1,674 |
+      | | 196,608 | −0.02 | ±0.07 | 0.003 | 5,055 |
+      | 36 | 16,384 | −2.74 | −2.70 to +0.80 | 0.044 | |
+      | | 65,536 | −0.73 | −1.56 to +1.24 | 0.015 | |
+      | | 196,608 | −0.03 | −0.02 to +0.18 | 0.006 | |
+      | 60 | 16,384 | −8.45 | −11.35 to −4.60 | 0.10 | 67 |
+      | | 65,536 | −0.65 | −4.10 to −0.97 | 0.034 | 258 |
+      | | 196,608 | +0.43 | −0.83 to +0.05 | 0.030 | 757 |
+      | 90 | 16,384 | −20.9 | −35.5 to −23.4 | 0.21 | 27 |
+      | | 65,536 | −3.1 | −7.3 to −1.0 | 0.08 | 98 |
+      | | 196,608 | −1.9 | −3.0 to +0.2 | 0.046 | 287 |
+
+      Scrambled Halton points were similar, so the plain sequence is kept. The error grows with the
+      number of items, as §41.11 argues: with 90 items the least favourable person has 1.5 to 5.6
+      effective nodes.
+    - *Estimates*, against six separate unidimensional fits (the exact maximum); largest error in
+      units of its standard error, Halton / Sobol (one seed), and the exact log-likelihood lost:
+
+      | Items | $Q$ | Slopes | Intercepts | Log-likelihood lost |
+      |---|---|---|---|---|
+      | 24 | 4,096 | 0.34 / 0.23 | | |
+      | | 16,384 | 0.07 / 0.05 | 0.04 / 0.06 | 0.01 / 0.01 |
+      | | 65,536 | 0.02 / 0.02 | 0.02 / 0.01 | 0.00 / 0.00 |
+      | 60 | 16,384 | 0.22 / 0.16 | 0.30 / 0.23 | 0.35 / 0.21 |
+      | | 65,536 | 0.10 / 0.06 | 0.08 / 0.05 | 0.05 / 0.02 |
+      | | 196,608 | 0.06 / 0.04 | 0.04 / 0.03 | 0.01 / 0.01 |
+      | 90 | 16,384 | 0.40 / 0.24 | 0.41 / 0.60 | 0.83 / 0.90 |
+      | | 65,536 | 0.15 / 0.12 | 0.19 / 0.22 | 0.20 / 0.14 |
+      | | 196,608 | 0.06 / 0.04 | 0.09 / 0.11 | 0.05 / 0.04 |
+
+    - *Exploratory model of V78c* (24 items, 153 free parameters) with 16,384 points, against
+      mirt's MH-RM: intercepts 0.050 (Halton) and 0.045 (Sobol; tolerance 0.077), communalities
+      0.037 and 0.035 (0.045), loadings 0.049 and 0.043 (0.060). The nodes did not let the
+      parameters run away as fixed adaptive nodes did (§41.11, short stages): largest slope 1.9,
+      and the adaptive log-likelihood at these estimates is within 5 of the one on the nodes. It
+      took 426 to 573 EM maps.
+@@PUB_EN@@
+    - *Decision.* With 16,384 points a 24-item six-factor model meets the tolerances that adaptive
+      nodes are held to (V78a, V78c), so six factors are allowed (V105). Fewer points raise
+      `SpecificationError`: the default 5,000 would silently miss them. No warning depends on the
+      test length: 65,536 points keep the error near 0.1 SE at 60 items and 0.2 SE at 90, and
+      adaptive nodes, whose accuracy does not suffer from long tests, are the alternative. Seven
+      factors were not studied and stay on adaptive nodes; `MHRM` and `SOMALA` results keep
+      adaptive nodes as their default from six factors on.
 
 ## 32. Projective IRT (`project()`)
 
@@ -7135,12 +7189,13 @@ existing quadrature grid.
     `Quadrature.adaptive_qmc()` and V78. Each step is accepted when its comparison passes, as in
     ROADMAP.
 11. **Six or more factors: adaptive QMC (implemented 2026-12-01).**
-    - **Why shared nodes stop at five.** The E-step integrates each pattern's posterior
+    - **Why shared nodes stop early.** The E-step integrates each pattern's posterior
       $L_p(\boldsymbol\theta)\,g(\boldsymbol\theta)$ on nodes shared by all patterns. Product grids
       grow as $q^D$, sparse grids have negative weights (§12.6), and fixed QMC nodes spread over
       the prior: with many items each posterior is concentrated, the share of shared nodes that
       fall where it has mass shrinks exponentially in $D$, and so the number of nodes for a given
-      accuracy grows quickly (with Halton's degradation, the reason for the cap of §31.2).
+      accuracy grows quickly (measured for $D=6$ in §31, item 10: shared nodes are accurate enough
+      there with 16,384 points or more, which is why that cap is 6 and not 5).
     - **Nodes** (`flexpyirt._adaptive`). `Quadrature.adaptive_qmc(n_points=2048, *,
       sequence="sobol", max_stages=100, stage_tol=1e-2, stage_iterations=10,
       proposal_scale=1.2)` gives each pattern
@@ -7231,7 +7286,7 @@ existing quadrature grid.
         copulas, item designs and latent regressions still raise `SpecificationError`.
     - **Both stages:** $D=2,\dots,9$ (latent correlation names `cor_ij` use one digit per
       factor, so `with_factors()` and `with_exploratory_factors()` accept up to nine factors and
-      `Quadrature.qmc()` still stops at five). Features that need nodes shared by all patterns
+      `Quadrature.qmc()` stops at six, §31). Features that need nodes shared by all patterns
       (item fit, $M_2$, information on the grid) raise `SpecificationError`
       through `Quadrature.grid()`. Loadings, rotation and rotated SEs work (they need only the
       parameters and their covariance), and JSON saves the quadrature (schema 15).

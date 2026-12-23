@@ -71,7 +71,7 @@ from flexpyirt.priors import (
     Prior,
     encode_prior,
 )
-from flexpyirt.quadrature import MAX_QMC_FACTORS, Quadrature
+from flexpyirt.quadrature import MAX_QMC_FACTORS, MIN_QMC_POINTS_SIX_FACTORS, Quadrature
 
 if TYPE_CHECKING:
     from jax import Array
@@ -2423,7 +2423,13 @@ def compile_problem(
         if model.n_factors > MAX_QMC_FACTORS:
             raise SpecificationError(
                 f"Quasi-Monte Carlo quadrature supports up to {MAX_QMC_FACTORS} factors, "
-                f"got {model.n_factors}."
+                f"got {model.n_factors}; use Quadrature.adaptive_qmc() for more."
+            )
+        if model.n_factors == 6 and quad.n_points < MIN_QMC_POINTS_SIX_FACTORS:
+            raise SpecificationError(
+                f"Quasi-Monte Carlo quadrature with 6 factors needs at least "
+                f"{MIN_QMC_POINTS_SIX_FACTORS} points, got {quad.n_points}; use "
+                f"Quadrature.qmc({MIN_QMC_POINTS_SIX_FACTORS}) or Quadrature.adaptive_qmc()."
             )
     if model.is_reduced:
         reduction, nodes, node_log_base = _bifactor_block(model, quad, families)
