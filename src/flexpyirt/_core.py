@@ -640,8 +640,9 @@ The moments replace a product over the contrasts by one over the :math:`D+1` mom
 not pay with very few items per factor."""
 
 MOMENT_MAX_LOGIT = 1e2
-r"""Bound on the adjacent-category logits :math:`|\mathbf a_j^\top\boldsymbol\theta_q+d_{jk}-d_{j,k-1}|`
-up to which a fit from moments is accepted (DESIGN.md §4.2). The M-step gradient from moments is a difference of sums over all
+r"""Bound on the adjacent-category logits
+:math:`|\mathbf a_j^\top\boldsymbol\theta_q+d_{jk}-d_{j,k-1}|` up to which a fit from moments is
+accepted (DESIGN.md §4.2). The M-step gradient from moments is a difference of sums over all
 persons, so it is known to about :math:`\varepsilon N`; for a much steeper item the information
 about the slope falls below that and its Newton step is round-off."""
 

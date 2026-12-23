@@ -93,6 +93,7 @@
   "test_mirt_v40_linking": 120.0,
   "test_mirt_v40_linking_multidim": 5.4,
   "test_mixed_precision": 68.8,
+  "test_moment_em": 12.0,
   "test_multigroup_latent_shapes": 52.8,
   "test_oakes": 156.0,
   "test_packaging": 0.5,

@@ -142,7 +142,7 @@ def test_dispatch() -> None:
     # Three contrasts for one factor: too few to pay.
     few = Model.uniform(TwoPL(), items=ITEMS[:3])
     assert uses(few, df[ITEMS[:3]]) is None
-    latents = {"g0": Normal.standard(), "g1": Normal.free()}
+    latents = {"g0": Normal.standard(), "g1": Normal.standard()}
     prob, _ = _problem(_model().with_groups(latents), n_groups=2)
     assert _core.with_moments(prob) is None
     prob, _ = CASES["2pl-gpcm"]()
@@ -161,6 +161,7 @@ def test_reliable() -> None:
     assert not _core.moments_reliable(prob, eta.at[a].set(jnp.nan))
 
 
+@pytest.mark.slow
 def test_fit_falls_back_to_the_table(monkeypatch: pytest.MonkeyPatch) -> None:
     """``fit()`` from moments equals the table's; a steep solution is refitted with the table."""
     df, _ = _data()
@@ -191,6 +192,7 @@ def test_fit_falls_back_to_the_table(monkeypatch: pytest.MonkeyPatch) -> None:
         )
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("name", CASES)
 def test_moments_and_m_step_match_table(name: str) -> None:
     """The moments are those of the table, and the M-step from either is the same."""
@@ -232,6 +234,7 @@ def test_default_e_step_keeps_the_table() -> None:
     assert all(r.shape[-1] == prob.nodes.shape[0] for r in counts.r)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("unconstrained", [False, True])
 @pytest.mark.parametrize("loop", ["em", "squarem", "anderson"])
 def test_converged_fits_match_table(loop: str, unconstrained: bool) -> None:
