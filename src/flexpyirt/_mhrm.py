@@ -50,6 +50,13 @@ _INITIAL_SCALE = {"random_walk": 1.0, "mala": 0.1}
 _MAX_HALVINGS = 10
 # Consecutive stage-III cycles below tol for convergence (mirt).
 _N_CONVERGED = 3
+# The relative rule (DESIGN.md §42.3): first check and cycles between checks of stage III.
+_FIRST_CHECK = 100
+_CHECK_EVERY = 50
+# A relative rule needs the root mean square below tol and the largest value below this times tol.
+LARGEST_FACTOR = 3.0
+# Floor of the information of a parameter when the matrix is not positive definite.
+_MIN_INFORMATION = 1e-8
 # Importance-sampling log-likelihood (DESIGN.md §46.13): cycles for the centers, and the factor
 # by which the Laplace scale of the proposal is widened.
 _IMPORTANCE_CYCLES = 100
@@ -566,6 +573,55 @@ def _solve(mat: Array, vec: Array) -> Array:
     return out
 
 
+def relative_statistic(values: np.ndarray) -> tuple[float, float]:
+    """Return the root mean square and the largest absolute value (0 without parameters)."""
+    if not values.size:
+        return 0.0, 0.0
+    return float(np.sqrt(np.mean(values**2))), float(np.max(np.abs(values)))
+
+
+def relative_rule_met(rms: float, largest: float, tol: float) -> bool:
+    """Whether a relative stopping rule is met (DESIGN.md §42.3, §46.7)."""
+    return rms < tol and largest < LARGEST_FACTOR * tol
+
+
+def mean_newton_step(change: np.ndarray, total_gain: float, info: np.ndarray) -> np.ndarray:
+    r"""Return the mean Newton step of a run of stage-III cycles in standard errors, ``(n_free,)``.
+
+    With :math:`\boldsymbol\eta_k-\boldsymbol\eta_{k-1}=
+    \gamma_k\boldsymbol\Gamma_k^{-1}\mathbf s_k`, the total ``change`` over cycles
+    :math:`h+1,\dots,K` divided by :math:`\sum\gamma_k` is the gain-weighted mean of the Newton
+    steps :math:`\boldsymbol\Gamma_k^{-1}\mathbf s_k`, which is zero in expectation at the
+    maximum. It is divided by the complete-data standard errors
+    :math:`\sqrt{[\boldsymbol\Gamma^{-1}]_{jj}}`, with ``info`` :math:`\boldsymbol\Gamma`; if
+    that is not positive definite, by those of its diagonal.
+    """
+    try:
+        np.linalg.cholesky(info)
+        variance = np.diag(np.linalg.inv(info))
+    except np.linalg.LinAlgError:
+        variance = 1.0 / np.maximum(np.diag(info), _MIN_INFORMATION)
+    out: np.ndarray = change / total_gain / np.sqrt(variance)
+    return out
+
+
+def _unmet(method: MHRM, statistic: tuple[float, float] | None) -> str:
+    """Return the text of the convergence warning after the number of cycles."""
+    if method.stopping == "absolute":
+        return f"(tol={method.tol})."
+    if statistic is None:
+        return (
+            f"and the relative stopping rule was never checked (first after {_FIRST_CHECK} "
+            "cycles); raise max_cycles."
+        )
+    return (
+        f"(at the last check the mean Newton step was {statistic[0]:.3g} standard errors, root "
+        f"mean square, and {statistic[1]:.3g} at most; tol={method.tol:g} and "
+        f"{LARGEST_FACTOR:g} times tol). More cycles, better starting values (table=) or "
+        "method=SOMALA() may help."
+    )
+
+
 @partial(jax.jit, static_argnames=("target",))
 def _cycle(
     st: _Static,
@@ -824,7 +880,8 @@ def fit_mhrm(
     """Fit ``model`` by MH-RM (DESIGN.md §42) and return a :class:`FitResult`."""
     n_free = int(eta0.shape[0])
     st = _build(model, prep, n_free, method.n_mh_steps, method.sampler)
-    assert method.target_acceptance is not None  # filled by MHRM.__post_init__
+    # Filled by MHRM.__post_init__.
+    assert method.target_acceptance is not None and method.tol is not None
     target = float(method.target_acceptance)
     gain0 = float(method.initial_gain)
 
@@ -843,7 +900,7 @@ def fit_mhrm(
             f"{method.sampler!r}, proposal scale {float(scale):.4g} after warmup "
             f"(target acceptance {target:.2f}); stage 1 {method.n_burn_in} cycles, stage 2 "
             f"{method.n_sem_cycles} cycles, stage 3 up to {method.max_cycles} cycles "
-            f"(tol {method.tol:.0e})"
+            f"({method.stopping} stopping rule, tol {method.tol:g})"
         )
 
     history: list[tuple[int, int, float, float, float, float, float, bool]] = []
@@ -895,6 +952,10 @@ def fit_mhrm(
         n_small = 0
         converged = False
         g1, g2 = method.gain
+        relative = method.stopping == "relative"
+        # The estimates and the summed gains after every cycle of stage III, from cycle 0 on.
+        path, total_gain = [np.asarray(eta)], [0.0]
+        statistic: tuple[float, float] | None = None
         for k in range(1, method.max_cycles + 1):
             gain = (g1 / k) ** g2
             cycle = n_stage12 + k
@@ -919,8 +980,27 @@ def fit_mhrm(
             )
             line.update(f"stage 3, cycle {k}, max change {change:.2e}")
             _log_cycle(history[-1])
-            n_small = n_small + 1 if change < method.tol else 0
-            if n_small >= _N_CONVERGED:
+            if not relative:
+                n_small = n_small + 1 if change < method.tol else 0
+                if n_small >= _N_CONVERGED:
+                    converged = True
+                    break
+                continue
+            path.append(np.asarray(eta))
+            total_gain.append(total_gain[-1] + gain)
+            if k < _FIRST_CHECK or k % _CHECK_EVERY:
+                continue
+            half = k // 2
+            statistic = relative_statistic(
+                mean_newton_step(
+                    path[k] - path[half], total_gain[k] - total_gain[half], np.asarray(gamma_mat)
+                )
+            )
+            _verbose.debug(
+                f"MH-RM convergence check after stage-3 cycle {k}: mean Newton step "
+                f"{statistic[0]:.3f} SE (root mean square), {statistic[1]:.2f} SE (largest)"
+            )
+            if relative_rule_met(*statistic, method.tol):
                 converged = True
                 break
         line.close(f"{'converged' if converged else 'NOT converged'} after {len(history)} cycles")
@@ -928,13 +1008,14 @@ def fit_mhrm(
         last = history[-1]
         _verbose.info(
             f"MH-RM: {'converged' if converged else 'did not converge'} after {len(history)} "
-            f"cycles ({len(history) - n_stage12} in stage 3; {_N_CONVERGED} in a row below tol "
-            f"{method.tol:.0e} needed), last gain {last[2]:.4g}, last acceptance {last[3]:.2f}, "
+            f"cycles ({len(history) - n_stage12} in stage 3; {method.stopping} stopping rule, "
+            f"tol {method.tol:g}), last gain {last[2]:.4g}, last acceptance {last[3]:.2f}, "
             f"{sum(h[7] for h in history)} safeguards"
         )
     if not converged:
         warnings.warn(
-            f"MH-RM did not converge in {method.max_cycles} stage-III cycles (tol={method.tol}).",
+            f"MH-RM did not converge in {method.max_cycles} stage-III cycles "
+            f"{_unmet(method, statistic)}",
             ConvergenceWarning,
             stacklevel=3,
         )
