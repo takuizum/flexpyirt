@@ -1,4 +1,4 @@
-"""Validation of user-facing item names (§15.51, #285) and group labels (§15.57, #290)."""
+"""Validation of user-facing names and labels (DESIGN.md §15.51, §15.57, §15.58)."""
 
 from __future__ import annotations
 
@@ -63,11 +63,16 @@ def _identity(label: Any) -> tuple[type, Any]:
     return type(value), value
 
 
-def group_names_of(labels: Iterable[Any], *, what: str) -> list[str]:
-    """Return the group name (the label as a string) of each label, raising if two collide.
+def is_missing(value: Any) -> bool:
+    """Whether one value is missing: None, NaN, ``pandas.NA`` or NaT (never a string)."""
+    return bool(pd.api.types.is_scalar(value) and pd.isna(value))
 
-    Groups are matched by name, so the integer label ``1`` is the group ``"1"``. Different labels
-    with one name (``1`` and ``"1"``) would silently become one group.
+
+def names_of(labels: Iterable[Any], *, what: str, noun: str) -> list[str]:
+    """Return the name (the label as a string) of each label, raising if two collide.
+
+    Labels are matched by name, so the integer label ``1`` is the group ``"1"``. Different labels
+    with one name (``1`` and ``"1"``) would silently become one. Repeated labels are kept.
 
     Parameters
     ----------
@@ -75,13 +80,17 @@ def group_names_of(labels: Iterable[Any], *, what: str) -> list[str]:
         Hashable labels, normally the distinct ones.
     what : str
         Where the labels come from, for the message (e.g. ``"group="``).
+    noun : str
+        What a label names, for the message (e.g. ``"group"``).
 
     Raises
     ------
     SpecificationError
-        If different labels have the same name.
+        If different labels have the same name, or a label is missing.
     """
     originals = list(labels)
+    if any(is_missing(label) for label in originals):
+        raise SpecificationError(f"{what} has missing labels (NaN or None).")
     column = np.empty(len(originals), dtype=object)
     for i, label in enumerate(originals):
         column[i] = label
@@ -92,38 +101,49 @@ def group_names_of(labels: Iterable[Any], *, what: str) -> list[str]:
     for name, distinct in by_name.items():
         if len(distinct) > 1:
             raise SpecificationError(
-                f"{what} has different labels that all become the group name {name!r}: "
-                f"{_show(list(distinct.values()))}. Groups are matched by str(label): convert "
-                "the labels to str first if they are one group, or rename one if they are not."
+                f"{what} has different labels that all become the {noun} name {name!r}: "
+                f"{_show(list(distinct.values()))}. Labels are matched by str(label): convert "
+                f"the labels to str first if they are one {noun}, or rename one if they are not."
             )
     return names
 
 
-def group_label_array(group: Any) -> np.ndarray:
-    """Return ``group`` as an array that keeps the original labels.
+def unmask(data: np.ma.MaskedArray[Any, Any]) -> np.ndarray:
+    """Return a masked array as an object array with None in the masked entries."""
+    out = np.ma.getdata(data).astype(object)
+    out[np.ma.getmaskarray(data)] = None
+    return out
+
+
+def label_array(labels: Any) -> np.ndarray:
+    """Return ``labels`` as an array that keeps the original labels.
 
     ``numpy.asarray([1, "1"])`` already turns the integer into a string (and ``[1, True]`` into
     ``[1, 1]``), so a list or tuple of mixed types becomes an object array instead.
     """
-    if hasattr(group, "to_numpy"):
-        return np.asarray(group.to_numpy())
-    if isinstance(group, (list, tuple)) and len(set(map(type, group))) > 1:
-        return np.asarray(group, dtype=object)
-    return np.asarray(group)
+    if isinstance(labels, np.ma.MaskedArray):
+        return unmask(labels)
+    if hasattr(labels, "to_numpy"):
+        return np.asarray(labels.to_numpy())
+    if isinstance(labels, (list, tuple)) and len(set(map(type, labels))) > 1:
+        return np.asarray(labels, dtype=object)
+    return np.asarray(labels)
 
 
-def encode_group_labels(
-    labels: np.ndarray, *, what: str
+def encode_labels(
+    labels: np.ndarray, *, what: str, noun: str, reject_equal: bool = False
 ) -> tuple[np.ndarray, list[str], list[Any]]:
-    """Code one-dimensional ``labels`` by group name, in order of first appearance.
+    """Code one-dimensional ``labels`` by name, in order of first appearance.
 
     Returns the codes, the distinct names and one original label per name (DESIGN.md §15.57).
+    ``reject_equal`` is for labels that are not checked against declared names: there ``1``,
+    ``1.0`` and ``True``, equal in Python but with different names, would silently be separate.
 
     Raises
     ------
     SpecificationError
-        If a label is missing (NaN, None, NA, NaT) or unhashable, or if different labels have the
-        same name.
+        If a label is missing (NaN, None, NA, NaT) or unhashable, if different labels have the
+        same name, or (``reject_equal``) if equal labels have different types.
     """
     if np.any(pd.isna(labels)):
         raise SpecificationError(f"{what} has missing labels (NaN or None).")
@@ -138,7 +158,7 @@ def encode_group_labels(
             raise SpecificationError(f"{what} has labels that are not hashable: {exc}.") from exc
         rows = np.fromiter((position[key] for key in keys), dtype=np.int64, count=len(keys))
         distinct = [value for _, value in position]
-        names = group_names_of(distinct, what=what)
+        names = names_of(distinct, what=what, noun=noun)
     else:
         # One dtype, so different labels have different names.
         uniques, first, inverse = np.unique(labels, return_index=True, return_inverse=True)
@@ -151,4 +171,13 @@ def encode_group_labels(
     index = {name: i for i, name in enumerate(dict.fromkeys(names))}
     originals = dict(zip(reversed(names), reversed(distinct), strict=True))
     code_of = np.array([index[name] for name in names], dtype=np.int64)
-    return code_of[rows], list(index), [originals[name] for name in index]
+    kept = [originals[name] for name in index]
+    if reject_equal and len(set(kept)) < len(kept):
+        first_seen: dict[Any, Any] = {}
+        pairs = [(first_seen.setdefault(label, label), label) for label in kept]
+        equal = next([a, b] for a, b in pairs if a is not b)
+        raise SpecificationError(
+            f"{what} has labels that are equal but of different types: {_show(equal)}. "
+            f"Convert the labels to one type first."
+        )
+    return code_of[rows], list(index), kept

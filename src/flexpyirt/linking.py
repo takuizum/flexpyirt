@@ -65,6 +65,7 @@ from flexpyirt._linking import (
     transform_multidim_kernel_params,
     unpack_transformation,
 )
+from flexpyirt._names import names_of
 from flexpyirt._precision import check_precision, full_precision
 from flexpyirt.errors import ConvergenceWarning, FlexpyirtWarning, SpecificationError
 from flexpyirt.items import (
@@ -243,7 +244,13 @@ def _resolve_common_items(
     if isinstance(items, Mapping):
         if not items:
             raise SpecificationError("link() needs at least one common item.")
-        pairs = [(str(k), str(v)) for k, v in items.items()]
+        pairs = list(
+            zip(
+                names_of(items.keys(), what="items= (source)", noun="item"),
+                names_of(items.values(), what="items= (target)", noun="item"),
+                strict=True,
+            )
+        )
         bad_src = [s for s, _ in pairs if s not in src_names]
         if bad_src:
             raise SpecificationError(f"Unknown source items in items=: {bad_src}.")
@@ -260,7 +267,7 @@ def _resolve_common_items(
             raise SpecificationError(f"Duplicate target items in items= mapping: {dup_tgt}.")
         return pairs
 
-    chosen = list(dict.fromkeys(str(i) for i in items))
+    chosen = list(dict.fromkeys(names_of(items, what="items=", noun="item")))
     if not chosen:
         raise SpecificationError("link() needs at least one common item.")
     bad_src = [i for i in chosen if i not in src_names]
@@ -2176,7 +2183,8 @@ def _resolve_forms(
 ) -> list[tuple[str, FitResult, str, int]]:
     """Return ``(name, fit, group_name, group_index)`` for every form."""
     if isinstance(results, Mapping):
-        named = [(str(k), v) for k, v in results.items()]
+        form_names = names_of(results, what="results", noun="form")
+        named = list(zip(form_names, results.values(), strict=True))
     elif isinstance(results, (str, bytes)) or not isinstance(results, Sequence):
         raise SpecificationError(
             "results must be a list of FitResult or a {name: FitResult} mapping."
@@ -2696,7 +2704,7 @@ def link_multiple(
     else:
         if isinstance(items, str):
             raise SpecificationError("items must be an iterable of item names, not a str.")
-        common = list(dict.fromkeys(str(i) for i in items))
+        common = list(dict.fromkeys(names_of(items, what="items=", noun="item")))
         bad = [i for i in common if len(item_forms.get(i, [])) < 2]
         if bad:
             raise SpecificationError(f"items= must each be in at least two forms: {bad}.")

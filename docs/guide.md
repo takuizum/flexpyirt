@@ -106,7 +106,14 @@ df = pd.DataFrame(simulate_2pl(a_true, d_true, rng.normal(0, 1, 1500), rng), col
 - A pandas DataFrame, a polars DataFrame or a 2-D numpy array. For an array, pass the column names
   with `item_names=` (without it, columns are taken in the model's item order).
 - Values are category numbers `0, 1, ..., K-1`; dichotomous items are 0/1. **Missing is NaN**
-  (missing at random; it is left out of the likelihood).
+  (missing at random; it is left out of the likelihood). `None`, `pd.NA`, polars nulls and masked
+  array entries are missing too.
+- Cells of mixed types are fine if they read as numbers: `1`, `"1"` and `True` are all category 1.
+  Any other cell, including the strings `"NA"`, `"nan"` and `""`, is an error that names the item,
+  the row and the type.
+- **Labels** (groups, clusters, covariate names, testlet names, item lists) are matched as strings,
+  so an integer label works. Two different labels with the same string (`1` and `"1"`) and missing
+  labels are errors. Weights and covariate values are read like responses, but must not be missing.
 - Columns that are not in the model, or model items missing from the data, are errors. Drop extra
   columns first.
 - Every category of an item with estimated parameters must appear at least once in the data
@@ -416,7 +423,8 @@ print(res_w.loglik, res_w.bic)
   small-sample factor $G/(G-1)$ for $G$ clusters, so the standard errors account for the
   correlation of respondents in the same school. It needs `se="sandwich"` and at least two
   clusters, works with or without `weights`, and clusters may span the groups of a
-  multiple-group model. Strata and finite-population corrections are not supported.
+  multiple-group model. Cluster labels must have one type: `1` mixed with `"1"` or `1.0` is an
+  error. Strata and finite-population corrections are not supported.
 
 ```python
 schools = np.repeat(np.arange(40), len(df) // 40 + 1)[: len(df)]  # one label per row

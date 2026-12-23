@@ -21,6 +21,7 @@ import numpy as np
 import pandas as pd
 
 from flexpyirt._linking import PairLinkMethod, transform_kernel_params
+from flexpyirt._names import names_of
 from flexpyirt._precision import check_precision, full_precision
 from flexpyirt._progress import check_progress, progress_line
 from flexpyirt._screening import expected_score_rmsd_jit, item_location_jit, robust_z
@@ -543,13 +544,14 @@ def stack_screening_tables(results: Mapping[str, CommonItemScreeningResult]) -> 
             "results must be a non-empty {administration: CommonItemScreeningResult} mapping."
         )
     frames = []
-    for name, res in results.items():
+    names = names_of(results, what="results", noun="administration")
+    for name, res in zip(names, results.values(), strict=True):
         if not isinstance(res, CommonItemScreeningResult):
             raise SpecificationError(
                 f"results[{name!r}] must be a CommonItemScreeningResult, got {type(res).__name__}."
             )
         frame = res.table.copy()
-        frame.insert(0, "administration", str(name))
+        frame.insert(0, "administration", name)
         frame.insert(4, "A", float(res.link.A))
         frame.insert(5, "B", float(res.link.B))
         frames.append(frame)

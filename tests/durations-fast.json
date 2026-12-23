@@ -45,6 +45,7 @@
   "test_factor_copula": 45.4,
   "test_fixed_latent_warning": 20.0,
   "test_group_labels": 8.0,
+  "test_input_types": 20.0,
   "test_item_design": 88.6,
   "test_item_names": 5.3,
   "test_lagrange": 37.8,

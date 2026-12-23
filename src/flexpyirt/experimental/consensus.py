@@ -25,6 +25,7 @@ from numpy.typing import ArrayLike, NDArray
 from scipy import stats
 
 from flexpyirt._linking import LinkLoss
+from flexpyirt._names import names_of
 from flexpyirt._precision import check_precision, full_precision
 from flexpyirt.errors import (
     ConvergenceWarning,
@@ -447,7 +448,7 @@ def consensus_calibration(
         n_factors=1,
         values={"power": power, "smoothing": smoothing, "huber_scale": huber_scale},
     )
-    anchor_filter = None if anchors is None else {str(name) for name in anchors}
+    anchor_filter = None if anchors is None else set(names_of(anchors, what="anchors", noun="item"))
     grid, grid_weights = _grid(nodes, weights)
 
     ref = results[reference]
