@@ -10,6 +10,8 @@ V74a-c come from its Monte Carlo spread over seeds, measured when the tests were
 from __future__ import annotations
 
 import json
+import warnings
+from dataclasses import replace
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -36,13 +38,15 @@ from flexpyirt import (
 )
 from flexpyirt._compile import prepare
 from flexpyirt._mhrm import _solve
-from flexpyirt.errors import SpecificationError
+from flexpyirt.errors import ConvergenceWarning, SpecificationError
 
 REFERENCE = Path(__file__).parent / "reference"
 # Short stages for the quick tests: they check the plumbing, not the accuracy.
 QUICK = MHRM(n_burn_in=20, n_sem_cycles=10, max_cycles=20, n_se_cycles=10)
 # The same with a loose tolerance, so that fits (and bootstrap replicates) count as converged.
-QUICK_CONVERGED = MHRM(n_burn_in=20, n_sem_cycles=10, max_cycles=40, n_se_cycles=10, tol=0.5)
+QUICK_CONVERGED = MHRM(
+    n_burn_in=20, n_sem_cycles=10, max_cycles=40, n_se_cycles=10, stopping="absolute", tol=0.5
+)
 
 
 @cache
@@ -93,13 +97,11 @@ def _polytomous_data(kind: str, n: int = 2000, seed: int = 3) -> pd.DataFrame:
 
 def test_settings_are_validated() -> None:
     m = MHRM()
-    assert (m.n_burn_in, m.n_sem_cycles, m.max_cycles, m.tol, m.gain) == (
-        150,
-        100,
-        2000,
-        1e-3,
-        (0.1, 0.75),
-    )
+    assert (m.n_burn_in, m.n_sem_cycles, m.max_cycles, m.gain) == (150, 100, 2000, (0.1, 0.75))
+    assert (m.stopping, m.tol) == ("relative", 0.25)
+    assert MHRM(stopping="absolute").tol == 1e-3  # mirt's rule
+    with pytest.raises(SpecificationError, match="stopping"):
+        MHRM(stopping="mirt")  # type: ignore[arg-type]
     with pytest.raises(SpecificationError, match="n_burn_in"):
         MHRM(n_burn_in=0)
     with pytest.raises(SpecificationError, match="gain"):
@@ -690,3 +692,119 @@ def test_solve_uses_the_pseudo_inverse_only_for_a_singular_matrix() -> None:
     # A singular matrix gives the solution of least norm, not NaN.
     solution = _solve(jnp.ones((2, 2)), jnp.asarray([2.0, 2.0]))
     np.testing.assert_allclose(solution, [1.0, 1.0], rtol=1e-12)
+
+
+# ---- V74e: the relative stopping rule --------------------------------------------------------
+
+
+def test_mean_newton_step_against_its_formula() -> None:
+    gamma = np.array([[4.0, 1.0], [1.0, 2.0]])
+    change = np.array([0.3, -0.2])
+    expected = change / 0.5 / np.sqrt(np.diag(np.linalg.inv(gamma)))
+    np.testing.assert_allclose(_mhrm.mean_newton_step(change, 0.5, gamma), expected, rtol=1e-12)
+    # Not positive definite: the diagonal alone.
+    indefinite = np.array([[4.0, 5.0], [5.0, 1.0]])
+    np.testing.assert_allclose(
+        _mhrm.mean_newton_step(change, 0.5, indefinite), change / 0.5 * [2.0, 1.0], rtol=1e-12
+    )
+
+
+def test_the_relative_rule_needs_both_conditions() -> None:
+    many = np.full(100, 0.1)
+    assert _mhrm.relative_rule_met(*_mhrm.relative_statistic(many), 0.25)
+    # One parameter that still moves hardly shows in the root mean square.
+    many[3] = 1.0
+    rms, largest = _mhrm.relative_statistic(many)
+    assert rms < 0.25 and largest == 1.0
+    assert not _mhrm.relative_rule_met(rms, largest, 0.25)
+    assert not _mhrm.relative_rule_met(0.3, 0.3, 0.25)
+    assert _mhrm.relative_statistic(np.empty(0)) == (0.0, 0.0)
+
+
+def test_the_relative_rule_stops_at_the_first_check_that_passes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(_mhrm, "_FIRST_CHECK", 20)
+    monkeypatch.setattr(_mhrm, "_CHECK_EVERY", 10)
+    steps: list[np.ndarray] = []
+    original = _mhrm.mean_newton_step
+
+    def spy(change: np.ndarray, total_gain: float, info: np.ndarray) -> np.ndarray:
+        steps.append(original(change, total_gain, info))
+        # The traced iterates give the same change, and the gains the same sum.
+        calls.append((change, total_gain))
+        return steps[-1]
+
+    calls: list[tuple[np.ndarray, float]] = []
+    monkeypatch.setattr(_mhrm, "mean_newton_step", spy)
+    data = _two_factor_data().iloc[:300]
+    method = MHRM(n_burn_in=60, n_sem_cycles=20, max_cycles=400, tol=0.2, loglik=None)
+    res = fit(
+        _confirmatory(list(data.columns)),
+        data,
+        method=method,
+        key=jax.random.key(1),
+        se=None,
+        track="params",
+    )
+    assert res.converged
+    met = [_mhrm.relative_rule_met(*_mhrm.relative_statistic(u), 0.2) for u in steps]
+    assert met == [False] * (len(met) - 1) + [True]
+    last = 20 + 10 * (len(steps) - 1)
+    assert res.n_iter == 80 + last
+    assert res.trace is not None
+    path = res.trace.drop(columns="iter").to_numpy()[80:]
+    gains = (0.1 / np.arange(last // 2 + 1, last + 1)) ** 0.75
+    np.testing.assert_allclose(calls[-1][0], path[last - 1] - path[last // 2 - 1], atol=1e-12)
+    np.testing.assert_allclose(calls[-1][1], gains.sum(), rtol=1e-12)
+
+
+def test_the_warning_of_the_relative_rule_says_what_is_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data = _two_factor_data().iloc[:200]
+    model = _confirmatory(list(data.columns))
+    key = jax.random.key(0)
+    with pytest.warns(ConvergenceWarning, match="never checked"):
+        fit(model, data, method=QUICK, key=key, se=None)
+    monkeypatch.setattr(_mhrm, "_FIRST_CHECK", 10)
+    monkeypatch.setattr(_mhrm, "_CHECK_EVERY", 10)
+    with pytest.warns(ConvergenceWarning, match="mean Newton step was .* standard errors"):
+        fit(model, data, method=replace(QUICK, tol=1e-6), key=key, se=None)
+
+
+def test_a_file_of_schema_20_reads_as_the_absolute_rule() -> None:
+    data = _two_factor_data().iloc[:200]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        res = fit(
+            _confirmatory(list(data.columns)), data, method=QUICK, key=jax.random.key(0), se=None
+        )
+    payload = json.loads(res.to_json())
+    assert payload["method"]["stopping"] == "relative"
+    assert FitResult.from_json(json.dumps(payload))._method == QUICK
+    payload["schema_version"] = 20
+    del payload["method"]["stopping"]
+    payload["method"]["tol"] = 1e-3
+    old = FitResult.from_json(json.dumps(payload))._method
+    assert old == replace(QUICK, stopping="absolute", tol=1e-3)
+
+
+@pytest.mark.slow
+def test_only_the_relative_rule_sees_an_unfinished_fit() -> None:
+    """Two weak factors with a correlation of 0.95: mirt's rule stops at a wrong estimate."""
+    rng = np.random.default_rng(5)
+    slopes, intercepts = rng.uniform(0.5, 1.0, 12), rng.normal(size=12)
+    theta = rng.multivariate_normal([0, 0], [[1, 0.95], [0.95, 1]], 20_000)
+    p = 1 / (1 + np.exp(-(slopes * theta[:, np.repeat([0, 1], 6)] + intercepts)))
+    data = pd.DataFrame((rng.random(p.shape) < p).astype(int), columns=[f"i{j}" for j in range(12)])
+    items = list(data.columns)
+    model = Model.uniform(TwoPL(), items=items).with_factors({"F1": items[:6], "F2": items[6:]})
+    key = jax.random.key(1)
+    mirt_rule = MHRM(stopping="absolute", loglik=None)
+    stopped = fit(model, data, method=mirt_rule, key=key, se=None)
+    correlation = float(stopped._eta[-1])
+    assert stopped.converged and correlation < 0.85  # BA-EM: 0.960
+    with pytest.warns(ConvergenceWarning, match="mean Newton step"):
+        res = fit(model, data, method=MHRM(max_cycles=200, loglik=None), key=key, se=None)
+    assert not res.converged

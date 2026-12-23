@@ -469,7 +469,13 @@ def test_mhrm_sampler_round_trip_and_older_files() -> None:
     data = _two_factor_data().iloc[:300]
     model = _confirmatory(list(data.columns))
     method = MHRM(
-        n_burn_in=20, n_sem_cycles=10, max_cycles=40, n_se_cycles=10, tol=0.5, sampler="mala"
+        n_burn_in=20,
+        n_sem_cycles=10,
+        max_cycles=40,
+        n_se_cycles=10,
+        stopping="absolute",
+        tol=0.5,
+        sampler="mala",
     )
     res = fit(model, data, method=method, key=jax.random.key(7))
     payload = json.loads(res.to_json())
@@ -478,7 +484,7 @@ def test_mhrm_sampler_round_trip_and_older_files() -> None:
     assert res.history["acceptance"].iloc[-1] > 0.4
     # A file of schema 18 or older has no sampler or loglik keys (random walk, quadrature).
     payload["schema_version"] = 18
-    for key in ("sampler", "loglik", "n_loglik_points"):
+    for key in ("sampler", "loglik", "n_loglik_points", "stopping"):
         del payload["method"][key]
     old = FitResult.from_json(json.dumps(payload))
     assert old._method == replace(method, sampler="random_walk", target_acceptance=0.574)

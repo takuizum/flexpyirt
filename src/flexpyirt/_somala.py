@@ -37,6 +37,7 @@ from flexpyirt._compile import Prepared
 from flexpyirt._mhrm import (
     _INITIAL_SCALE,
     _WARMUP_STEPS,
+    LARGEST_FACTOR,
     _build,
     _feasible_jit,
     _Latent,
@@ -48,6 +49,8 @@ from flexpyirt._mhrm import (
     _warmup,
     complete_derivatives,
     finish,
+    relative_rule_met,
+    relative_statistic,
 )
 from flexpyirt.errors import ConvergenceWarning, SpecificationError
 
@@ -312,7 +315,7 @@ def _max_abs(values: np.ndarray) -> float:
     return float(np.max(np.abs(values))) if values.size else 0.0
 
 
-def _unmet(method: SOMALA, statistic: float) -> str:
+def _unmet(method: SOMALA, statistic: float, largest: float) -> str:
     """Return the text of the convergence warning after the number of epochs."""
     if np.isnan(statistic):
         return (
@@ -322,13 +325,17 @@ def _unmet(method: SOMALA, statistic: float) -> str:
     if method.stopping == "relative":
         found = (
             f"at the last check the parameters drifted by {statistic:.3g} standard errors (root "
-            f"mean square) between the halves of the last {method.n_average} epochs"
+            f"mean square) and by {largest:.3g} at most between the halves of the last "
+            f"{method.n_average} epochs"
         )
-    else:
-        found = (
-            f"at the last check the means of adjacent windows of {method.window} epochs differed "
-            f"by up to {statistic:.3g}"
+        return (
+            f"{found} (tol={method.tol:g} and {LARGEST_FACTOR:g} times tol, "
+            f"{method.n_consecutive} in a row needed)."
         )
+    found = (
+        f"at the last check the means of adjacent windows of {method.window} epochs differed "
+        f"by up to {statistic:.3g}"
+    )
     return f"{found} (tol={method.tol:g}, {method.n_consecutive} in a row needed)."
 
 
@@ -605,7 +612,7 @@ def fit_somala(
     trace: list[np.ndarray] | None = [] if track else None
     previous: np.ndarray | None = None
     n_small = 0
-    statistic = float("nan")
+    statistic = largest = float("nan")
     converged = False
     with _progress.progress_line("SOMALA", enabled=progress) as line:
         for epoch in range(1, method.n_burn_in + method.max_epochs + 1):
@@ -661,18 +668,20 @@ def fit_somala(
                     np.stack(iterates[-method.n_average :]),
                     complete_data_se(st, np.asarray(precond)),
                 )
-                statistic = float(np.sqrt(np.mean(drift**2))) if drift.size else 0.0
+                statistic, largest = relative_statistic(drift)
+                met = relative_rule_met(statistic, largest, method.tol)
                 label = (
                     f"drift within the last {method.n_average} epochs {statistic:.3f} SE "
-                    f"(root mean square; largest {_max_abs(drift):.2f} SE)"
+                    f"(root mean square; largest {largest:.2f} SE)"
                 )
             else:
                 before, previous = previous, np.mean(iterates[-method.window :], axis=0)
                 if before is None:
                     continue
                 statistic = _max_abs(previous - before)
+                met = statistic < method.tol
                 label = f"change of the {method.window}-epoch mean {statistic:.3e}"
-            n_small = n_small + 1 if statistic < method.tol else 0
+            n_small = n_small + 1 if met else 0
             _verbose.debug(
                 f"SOMALA convergence check after epoch {epoch}: {label} (tol {method.tol:g}), "
                 f"{n_small}/{method.n_consecutive} in a row"
@@ -689,7 +698,8 @@ def fit_somala(
         )
     if not converged:
         warnings.warn(
-            f"SOMALA did not converge in {method.max_epochs} epochs: {_unmet(method, statistic)}",
+            f"SOMALA did not converge in {method.max_epochs} epochs: "
+            f"{_unmet(method, statistic, largest)}",
             ConvergenceWarning,
             stacklevel=3,
         )

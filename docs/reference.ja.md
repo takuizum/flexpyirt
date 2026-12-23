@@ -3882,7 +3882,7 @@ print(res_squarem.n_iter, res_squarem.n_em_evaluations, res.n_iter)
 ### `MHRM`
 
 ```text
-MHRM(n_burn_in=150, n_sem_cycles=100, max_cycles=2000, tol=1e-3, gain=(0.1, 0.75),
+MHRM(n_burn_in=150, n_sem_cycles=100, max_cycles=2000, stopping="relative", tol=None, gain=(0.1, 0.75),
      initial_gain=0.2, n_mh_steps=5, target_acceptance=None, n_se_cycles=1000,
      sampler="random_walk", loglik="quadrature", n_loglik_points=1000)
 ```
@@ -3892,7 +3892,7 @@ Metropolis–Hastings Robbins–Monro 推定（Cai, 2010）。`fit(spec, data, m
 ステップを取る。第 I・II 段は $\boldsymbol\eta+\gamma_0\operatorname{clip}(\mathbf H^{-1}\mathbf s,\pm1)$、第 III 段は第 II 段の
 反復の平均から始めて Robbins–Monro の更新 $\boldsymbol\Gamma_k=\boldsymbol\Gamma_{k-1}+\gamma_k(\mathbf H_k-
 \boldsymbol\Gamma_{k-1})$、$\boldsymbol\eta_k=\boldsymbol\eta_{k-1}+\gamma_k\boldsymbol\Gamma_k^{-1}\mathbf s_k$
-（$\gamma_k=(g_1/k)^{g_2}$）を使う。既定値は mirt のもの。多次元モデル（1 群でも多母集団でもよい）で潜在分布が正規のもの（探索的・確認的。潜在相関は
+（$\gamma_k=(g_1/k)^{g_2}$）を使う。既定値は、停止規則を除いて mirt のもの。多次元モデル（1 群でも多母集団でもよい）で潜在分布が正規のもの（探索的・確認的。潜在相関は
 自由でも固定でもよい）と 2PL・GRM・GPCM 項目が対象で、それ以外は `SpecificationError`（事前分布、`weights` / `cluster`、`covariates`、`n_starts > 1`、項目デザイン、潜在回帰、1 次元・双因子・two-tier モデルも同様）。結果の `loglik` は、その求積（既定は
 3 因子までは直積格子、4〜5 因子は `Quadrature.qmc()`、それ以上は `Quadrature.adaptive_qmc()`）上の推定値での周辺対数尤度で、
 採点やその他の機能もその求積で動く。`bootstrap()` は各反復を `key` から分けたキーで 1 つずつ MH-RM で推定し直す
@@ -3906,7 +3906,8 @@ Metropolis–Hastings Robbins–Monro 推定（Cai, 2010）。`fit(spec, data, m
 | `n_burn_in` | 第 I 段のサイクル数（mirt `BURNIN`）。この間に提案の幅を調整する |
 | `n_sem_cycles` | 第 II 段のサイクル数（mirt `SEMCYCLES`）。平均して第 III 段の開始点にする |
 | `max_cycles` | 第 III 段の最大サイクル数（mirt `NCYCLES`）。達すると `ConvergenceWarning` |
-| `tol` | 第 III 段で 3 サイクル続けてパラメタの変化の絶対値の最大がこれ未満なら収束（mirt の規則と MH-RM の `TOL`） |
+| `stopping` | 第 III 段の停止規則。`"relative"`（既定）は、それまでの $K$ サイクルの後半の平均の Newton ステップ $u_k=(\eta_{K,k}-\eta_{h,k})/(s_k\sum_{j=h+1}^K\gamma_j)$ を見る。$h=\lfloor K/2\rfloor$ で、$s_k=\sqrt{[\boldsymbol\Gamma_K^{-1}]_{kk}}$ は完全データの標準誤差。$u_k$ のパラメタについての二乗平均平方根が `tol` 未満で、$\lvert u_k\rvert$ の最大が `tol` の 3 倍未満なら収束とする。100 サイクル目から 50 サイクルごとに判定し、意味は受検者数によらない。`"absolute"` は mirt の規則で、パラメタの変化の絶対値の最大が 3 サイクル続けて `tol` 未満なら収束とする。変化はゲインとともに、また受検者数とともに小さくなるので、因子どうしの相関が高い場合などに、大きな標本では最大点から遠いところで収束と報告することがある |
+| `tol` | 規則の許容値。`"relative"` では標準誤差の単位（既定 0.25）、`"absolute"` ではパラメタの単位（既定 0.001、mirt の MH-RM の `TOL`） |
 | `gain` | 第 III 段のゲイン $(g_1/k)^{g_2}$ の $(g_1, g_2)$。$0.5<g_2\le1$（mirt `gain`） |
 | `initial_gain` | 第 I・II 段のゲイン $\gamma_0$ |
 | `n_mh_steps` | 受検者・サイクルあたりの Metropolis の歩数（mirt `MHDRAWS`） |
@@ -3955,7 +3956,7 @@ $$\boldsymbol\eta\leftarrow\boldsymbol\eta+\frac{\gamma_t}{B}\operatorname{clip}
 | `batch_sampling` | 1 エポックのバッチの作り方。`"permutation"`（既定）は受検者の無作為な置換を切り分けるので、同じ受検者が 1 エポックの 2 つのバッチに入ることはない。`"independent"` は論文のコードと同じく、バッチごとに全受検者から非復元で引き直す。1 エポックの中で複数のバッチに入る受検者も、一度も入らない受検者もいる |
 | `n_burn_in` | 最初のエポック数。この間に MALA のステップ幅を調整する。平均には入れない |
 | `max_epochs` | バーンインの後の最大エポック数。達すると `ConvergenceWarning` |
-| `stopping` | 停止規則。`"relative"`（既定）は、推定値に平均する直近 `n_average` エポックの前半と後半の平均 $\bar\eta_{1k}$、$\bar\eta_{2k}$ を比べ、$(\bar\eta_{2k}-\bar\eta_{1k})/s_k$ のパラメタについての二乗平均平方根が `tol` 未満なら収束とする。$s_k=\sqrt{[\mathbf C^{-1}]_{kk}/N}$ は完全データの標準誤差で、規則の意味は受検者数によらない。`"absolute"` は論文の規則で、`window` エポックの隣り合う窓のパラメタの平均の差の絶対値の最大が `tol` 未満なら収束とする。標本が小さいと届きにくく、大きいと早く止まる |
+| `stopping` | 停止規則。`"relative"`（既定）は、推定値に平均する直近 `n_average` エポックの前半と後半の平均 $\bar\eta_{1k}$、$\bar\eta_{2k}$ を比べ、$(\bar\eta_{2k}-\bar\eta_{1k})/s_k$ のパラメタについての二乗平均平方根が `tol` 未満で、絶対値の最大が `tol` の 3 倍未満なら収束とする。$s_k=\sqrt{[\mathbf C^{-1}]_{kk}/N}$ は完全データの標準誤差で、規則の意味は受検者数によらない。`"absolute"` は論文の規則で、`window` エポックの隣り合う窓のパラメタの平均の差の絶対値の最大が `tol` 未満なら収束とする。標本が小さいと届きにくく、大きいと早く止まる |
 | `tol` | 規則の許容値。`"relative"` では標準誤差の単位（既定 0.5）、`"absolute"` ではパラメタの単位（既定 0.05）。`max_epochs` に達したときは、`ConvergenceWarning` が到達した値を示す |
 | `window` | 判定の間隔のエポック数（`"absolute"` では窓の幅でもある） |
 | `n_consecutive` | 続けて満たすべき判定の回数。既定は `"relative"` で 1、`"absolute"` で 10 |
