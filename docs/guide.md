@@ -1675,8 +1675,8 @@ $\log\phi(\operatorname{logit} g; \mu, s)$ without the Jacobian, so the MAP esti
 log posterior and the standard errors are those of the logit-metric objective (the SE of $g$
 is the delta-method SE $g(1-g)\,\mathrm{SE}(\operatorname{logit} g)$). In a multiple-group model, `.prior()`
 applies to every group, and a parameter shared across groups (same `free_id`) is counted **once**.
-Fixed parameters ignore their prior. Priors on latent-distribution parameters (`"mean"`, `"var"`)
-are not supported (`SpecificationError`).
+Fixed parameters ignore their prior. For the mean and variance of a group's latent distribution, use
+`Model.latent_prior()` (below).
 
 ```python
 map_spec = (
@@ -1700,6 +1700,42 @@ assert (map_res.history["log_posterior"].diff().dropna() >= -1e-8).all()
 - `res.aic` and `res.bic` emit a `FlexpyirtWarning` when priors are active because they evaluate
   the likelihood at the MAP estimate rather than the MLE.
 
+### Priors on a group's mean and variance
+
+In small groups the maximum-likelihood estimates of the latent mean and variance are unstable. With
+priors from `Model.latent_prior()` they are estimated by their posterior mode as well.
+
+```python
+from flexpyirt import InverseWishartPrior
+
+small = np.r_[0:n_per_group, n_per_group : n_per_group + 40]  # only 40 focal respondents
+small_spec = mg_spec.latent_prior(
+    mean=NormalPrior(0.0, 1.0),
+    covariance=InverseWishartPrior.from_mode(1.0, weight=5.0),
+)
+small_ml = fit(mg_spec, mg_df.iloc[small], group=group[small])
+small_map = fit(small_spec, mg_df.iloc[small], group=group[small])
+print(small_ml.latent)
+print(small_map.latent)
+```
+
+- The mean takes a `NormalPrior` and the variance an `InverseWishartPrior` (an inverse gamma
+  distribution in one dimension). The two are independent, and either may be given alone.
+- `InverseWishartPrior.from_mode(1.0, weight=5.0)` has its mode at a variance of 1.0 and counts as the
+  information of 5 persons. `weight` must be greater than 2. The density is that of the variance, not
+  of the standard deviation.
+- A prior on the mean shrinks group differences towards its center. When you study the group
+  differences themselves, leave `mean` out or compare results over several strengths. In large groups
+  the priors have almost no effect.
+- A parameter that is not estimated ignores its prior, so a reference group fixed at $N(0, 1)$ does not
+  change. `groups=["focal"]` selects groups; call it repeatedly for different priors per group.
+- When prior and data disagree extremely, the posterior can have two modes. If in doubt, refit from
+  other starting values.
+- It needs `Normal` latent distributions. With two or more factors only `mean` is available (a
+  dictionary of factor names sets it per factor). It is not available with bifactor, two-tier or
+  exploratory models, latent regression, item designs, adaptive QMC, MH-RM or SOMALA. `dif()` and
+  `dif_screen()` reject it, as they do other priors.
+
 ## 12. Editing the ParameterTable
 
 Every constraint is a column of the ParameterTable (like mirt's `pars = "values"`). Take the
@@ -1718,7 +1754,7 @@ print(table.head(4))
 | `value` | Starting value (the fixed value if not free) |
 | `free` | Whether the parameter is estimated |
 | `lower`, `upper` | Bounds; starting values must lie strictly inside |
-| `prior` | Prior object (`NormalPrior`, `LogNormalPrior`, `BetaPrior`, `LogitNormalPrior`, or `None`; ignored if fixed) |
+| `prior` | Prior object (`NormalPrior`, `LogNormalPrior`, `BetaPrior`, `LogitNormalPrior`, or `None`; ignored if fixed). A latent `mean` row takes a `NormalPrior`, a `var` row an `InverseWishartPrior` |
 | `free_id` | Free-parameter number. **Rows with the same number are constrained to be equal.** Newly freed rows may keep `-1` (they get a number) |
 
 ```python

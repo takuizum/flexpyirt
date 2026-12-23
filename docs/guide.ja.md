@@ -1478,8 +1478,7 @@ $-\log g - \log(1 - g)$ が入る。これは $g$ の密度の一部で、尺度
 ヤコビアンなしの $\log\phi(\operatorname{logit} g; \mu, s)$ を評価するので、MAP 推定値・対数事後・標準誤差は logit 尺度の
 目的関数のものになる（$g$ の SE はデルタ法の SE $g(1-g)\,\mathrm{SE}(\operatorname{logit} g)$）。
 多母集団モデルでは `.prior()` が全群に適用され、群間で共有されるパラメタ（同じ `free_id`）の事前分布は **1 回だけ**
-数えられる。固定されたパラメタの事前分布は無視される。潜在分布パラメタ（`"mean"`, `"var"`）への事前分布は対象外
-（`SpecificationError`）。
+数えられる。固定されたパラメタの事前分布は無視される。群の潜在分布の平均と分散には `Model.latent_prior()` を使う（下記）。
 
 ```python
 map_spec = (
@@ -1502,6 +1501,37 @@ assert (map_res.history["log_posterior"].diff().dropna() >= -1e-8).all()
   同じようにクロス積に加える。
 - 事前分布が有効なとき、`res.aic` と `res.bic` は MLE ではなく MAP 推定値での尤度を使うため `FlexpyirtWarning` を出す。
 
+### 群の平均と分散への事前分布
+
+小さい群では、潜在分布の平均と分散の最尤推定が不安定になる。`Model.latent_prior()` で事前分布を付けると、これらも
+事後モードで推定する。
+
+```python
+from flexpyirt import InverseWishartPrior
+
+small = np.r_[0:n_per_group, n_per_group : n_per_group + 40]  # only 40 focal respondents
+small_spec = mg_spec.latent_prior(
+    mean=NormalPrior(0.0, 1.0),
+    covariance=InverseWishartPrior.from_mode(1.0, weight=5.0),
+)
+small_ml = fit(mg_spec, mg_df.iloc[small], group=group[small])
+small_map = fit(small_spec, mg_df.iloc[small], group=group[small])
+print(small_ml.latent)
+print(small_map.latent)
+```
+
+- 平均には `NormalPrior`、分散には `InverseWishartPrior`（1 次元では逆ガンマ分布）を使う。2 つは独立で、片方だけでもよい。
+- `InverseWishartPrior.from_mode(1.0, weight=5.0)` は、モードが分散 1.0 で、5 人分の情報に相当する事前分布である。`weight` は
+  2 より大きくする。密度は標準偏差ではなく分散についてのもの。
+- 平均の事前分布は、群の差を事前分布の中心へ縮める。群の差そのものを調べるときは、`mean` を省くか、強さを変えて結果を比べる。
+  大きい群では、事前分布の影響はほとんどない。
+- 推定しないパラメタの事前分布は無視されるので、$N(0, 1)$ に固定した基準群は変わらない。`groups=["focal"]` で群を選べる。
+  群ごとに違う事前分布は、続けて呼び出して付ける。
+- 事前分布とデータが極端に食い違うと、事後分布の山が 2 つになることがある。疑わしいときは初期値を変えて確かめる。
+- `Normal` の潜在分布で使える。因子が 2 つ以上のモデルでは `mean` だけ（因子名の辞書で因子ごとに指定できる）。
+  バイファクター・two-tier・探索的モデル、潜在回帰、項目デザイン、適応型 QMC、MH-RM、SOMALA では使えない。
+  `dif()` と `dif_screen()` は、ほかの事前分布と同じく受け付けない。
+
 ## 12. ParameterTable を編集する
 
 すべての制約は ParameterTable の列で表される（mirt の `pars = "values"` に相当）。表を取り出して pandas で
@@ -1519,7 +1549,7 @@ print(table.head(4))
 | `value` | 初期値（固定なら固定値） |
 | `free` | 推定するか |
 | `lower`, `upper` | 範囲。初期値はこの範囲の内側でなければならない |
-| `prior` | 事前分布オブジェクト（`NormalPrior`, `LogNormalPrior`, `BetaPrior`, `LogitNormalPrior`, または `None`。固定なら無視） |
+| `prior` | 事前分布オブジェクト（`NormalPrior`, `LogNormalPrior`, `BetaPrior`, `LogitNormalPrior`, または `None`。固定なら無視）。潜在分布の `mean` の行は `NormalPrior`、`var` の行は `InverseWishartPrior` |
 | `free_id` | 自由パラメタの番号。**同じ番号の行は同じ値に制約される**（等値制約）。新しく自由にした行は `-1` のままでよい（番号が振られる） |
 
 ```python

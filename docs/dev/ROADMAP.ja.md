@@ -383,6 +383,12 @@
 - [ ] `consensus_population(scales=, shifts=)` を段階 2 のドローごとのリンク（DESIGN §47）につなぎ、リンクの不確かさを
   伝える（DESIGN §49.12）。
 
+## 群の潜在分布への事前分布（DESIGN §53）
+
+- [ ] 段階 1: `Model.latent_prior(mean=, covariance=)` と `InverseWishartPrior`。1 次元の平均と分散、因子が 2 つ以上のモデルの
+  平均（V106。手元で通過。夜間の CI で通ったらチェック）。
+- [ ] 段階 2: 因子が 2 つ以上のモデルの共分散行列（`CovariancePriorBlock`）。
+
 ## 継続的な作業
 - [ ] GitHub 上の最新の R mirt で照合し、参照値を定期的に確認する（#74）。
 - [x] ユーザー定義の項目モデルの公開拡張 API と docs の例（#86）: `ItemModel` / `ItemKernel` の契約、JSON 用の

@@ -28,7 +28,7 @@ The [user guide](guide.md) shows how to use each feature and the
 
 | Feature | Details | Checked |
 |---|---|---|
-| Priors and MAP | `NormalPrior`, `LogNormalPrior`, `BetaPrior` and `LogitNormalPrior` on item parameters (`Model.prior()`), natural scale, `FitResult.log_posterior` | ✓ |
+| Priors and MAP | `NormalPrior`, `LogNormalPrior`, `BetaPrior` and `LogitNormalPrior` on item parameters (`Model.prior()`), priors on a group's latent mean and variance (`Model.latent_prior()`), natural scale, `FitResult.log_posterior` | ✓ |
 | Missing data | Responses missing at random (MAR) | ✓ |
 | Sampling weights | Survey weights `fit(..., weights=...)`: weighted marginal likelihood for every model, multiple groups and FIPC (mirt's `survey.weights`). Oakes / Hessian SEs equal mirt's but are valid for frequency weights only; design-based sandwich SEs (`se="sandwich"`, Binder, 1983) and cluster-robust SEs for clustered samples such as schools (`cluster=`), checked against mirt's weighted information and numerical per-person scores in R; item fit, M2, local dependence and DIF are not available for weighted fits | ✓ |
 | Standard errors | Oakes' identity (default) or the Hessian of the marginal log-likelihood / log posterior, plus delta-method SEs for display IRT thresholds (`b_se` / `bk_se`); robust sandwich and cross-product SEs (`se="sandwich"` / `"crossprod"`; not with Davidian curves, normal mixtures, bifactor or two-tier models) | ✓ |
