@@ -8,7 +8,7 @@
 # accelerate = "none", TOL = 1e-6, SE.type = "Oakes". flexpyirt's fixed-node QMC is compared with
 # it within the QMC error of tests/test_mirt_v60_qmc.py.
 #
-# mirt's method = "QMCEM" at its default points is stored under `mirt_qmcem` as a second
+# mirt's method = "QMCEM" with 10,000 points is stored under `mirt_qmcem` as a second
 # comparison. Up to mirt 1.48.5 (2b342bb) it drifted on this case to slopes about 1.6 times too
 # large and factor correlations of 0.91-0.97 (the data were simulated with 0.3-0.5), with its own
 # log-likelihood decreasing over the last cycles; philchalmers/mirt 5e02e1d fixed the double
@@ -104,7 +104,9 @@ grid_check <- range(m_em@Model$Theta)
 stopifnot(conv, all(grid_check == theta_lim), nrow(m_em@Model$Theta) == quadpts^D)
 
 t0 <- proc.time()[3L]
-m_qmc <- mirt(dat, spec, itemtype = "2PL", method = "QMCEM", SE = FALSE, verbose = FALSE)
+# The number of points is explicit: mirt's default has changed between versions (5,000 / 10,000).
+m_qmc <- mirt(dat, spec, itemtype = "2PL", method = "QMCEM", quadpts = 10000L, SE = FALSE,
+              verbose = FALSE)
 qmc_seconds <- unname(proc.time()[3L] - t0)
 
 packed <- pack_patterns(dat)

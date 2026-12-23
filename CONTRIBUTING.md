@@ -165,7 +165,9 @@ validation/r/run_references.sh
 ```
 
 `validation/r/run_references.sh m1 m2` reruns single scripts; a new script that uses mirt sources
-`validation/r/setup.R` and is added to the stage lists of `run_references.sh`.
+`validation/r/setup.R` and is added to the stage lists of `run_references.sh`. To move to a newer
+mirt, follow "Updating the references" in VALIDATION.md
+(`validation/r/compare_versions.sh <commit>`).
 
 The reference scripts of flexpyctt and flexpyequate are in `validation/r/` of their own
 repositories.

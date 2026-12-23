@@ -4,14 +4,16 @@ name: mirt HEAD reference check
 # (philchalmers/mirt, default branch); VALIDATION.md, "R and mirt versions". Separate from the
 # test CI (ci.yml), which never runs R.
 #
-# 1. regenerate: installs R and mirt HEAD, reruns every validation/r script that uses mirt
-#    (validation/r/run_references.sh) and compares the new JSON with the committed JSON
-#    (scripts/compare_references.py, VALIDATION.md tolerances).
-# 2. test: runs the whole pytest suite against the regenerated references (the comparison tests
-#    hold the per-quantity tolerances of VALIDATION.md).
-# 3. report: on drift, a failed test or a failed script, opens an issue (or comments on the open
-#    one). References are never updated automatically: a person reviews the drift, regenerates
-#    locally and opens a PR.
+# 1. regenerate (twice, in parallel): installs R and mirt, reruns every validation/r script that
+#    uses mirt (validation/r/run_references.sh). `head` uses mirt HEAD; `baseline` uses the commit
+#    the committed references record, on the same kind of machine.
+# 2. compare: committed vs head JSON (scripts/compare_references.py, VALIDATION.md tolerances),
+#    each difference attributed to mirt or to the machine with the baseline; failed scripts listed.
+# 3. test: runs the whole pytest suite against the head references (the comparison tests hold the
+#    per-quantity tolerances of VALIDATION.md).
+# 4. report: on drift caused by mirt, a failed test or a failed script, opens an issue (or comments
+#    on the open one). References are never updated automatically: a person reviews the drift,
+#    regenerates locally and opens a PR.
 on:
   schedule:
     - cron: "17 18 * * 0"  # Mondays 03:17 JST; scheduled runs check the develop branch
@@ -34,17 +36,27 @@ env:
 
 jobs:
   regenerate:
+    name: regenerate (${{ matrix.build }})
     runs-on: ubuntu-latest
-    timeout-minutes: 300
-    outputs:
-      drift: ${{ steps.compare.outputs.drift }}
-      scripts: ${{ steps.run.outputs.status }}
-      mirt: ${{ steps.mirt.outputs.mirt }}
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [head, baseline]
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ github.event_name == 'schedule' && 'develop' || '' }}
           fetch-depth: 0
+      - name: Choose the mirt commit
+        run: |
+          if [ "${{ matrix.build }}" = baseline ]; then
+            ref=$(jq -r '.meta.mirt_sha' tests/reference/*.json | sort | uniq -c | sort -rn \
+              | awk 'NR == 1 { print $2 }')
+          else
+            ref="$MIRT_REF"
+          fi
+          echo "REF=$ref" >> "$GITHUB_ENV"
       - uses: r-lib/actions/setup-r@v2
         with:
           r-version: release
@@ -61,54 +73,88 @@ jobs:
                       "poibin", "polycor", "sirt", "SNSequate", "survey", "TAM")
             install.packages(pkgs, lib = lib)
             stopifnot(all(vapply(pkgs, requireNamespace, logical(1), quietly = TRUE)))'
-      - name: Install mirt from GitHub (${{ env.MIRT_REF }})
-        id: mirt
+      - name: Install mirt from GitHub (${{ env.REF }})
         env:
           GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          Rscript validation/r/install_mirt.R "$MIRT_REF" | tee install.log
-          echo "mirt=$(tail -n 1 install.log)" >> "$GITHUB_OUTPUT"
-      - name: Keep the committed references
-        run: cp -r tests/reference "$RUNNER_TEMP/committed"
+          mkdir -p mirt-logs
+          Rscript validation/r/install_mirt.R "$REF" | tee mirt-logs/install.log
       - name: Regenerate every mirt reference
-        id: run
         env:
           JOBS: "4"
-          LOG_DIR: ${{ github.workspace }}/mirt-head-logs
+          LOG_DIR: ${{ github.workspace }}/mirt-logs
           OMP_NUM_THREADS: "1"
           OPENBLAS_NUM_THREADS: "1"
-        run: |
-          if validation/r/run_references.sh; then status=ok; else status=failed; fi
-          echo "status=$status" >> "$GITHUB_OUTPUT"
+        # A failed script does not fail the job: status.tsv records it and `compare` reports it.
+        run: validation/r/run_references.sh || true
+      # Every path is inside the workspace so the artifact root is the workspace root
+      # (tests/reference/, mirt-logs/); upload-artifact@v4 stores files relative to the common
+      # ancestor of all paths, and the compare and test jobs read that layout.
+      - name: Upload the regenerated references and logs
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: mirt-${{ matrix.build }}-references
+          path: |
+            tests/reference/
+            mirt-logs/
+          if-no-files-found: warn
+
+  compare:
+    needs: regenerate
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    outputs:
+      drift: ${{ steps.compare.outputs.drift }}
+      scripts: ${{ steps.compare.outputs.scripts }}
+      mirt: ${{ steps.compare.outputs.mirt }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event_name == 'schedule' && 'develop' || '' }}
+      - name: Download the head references
+        uses: actions/download-artifact@v7
+        with:
+          name: mirt-head-references
+          path: ${{ runner.temp }}/head
+      - name: Download the baseline references
+        uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          name: mirt-baseline-references
+          path: ${{ runner.temp }}/baseline
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
       - name: Compare with the committed references
         id: compare
         run: |
-          if uv run --no-project python scripts/compare_references.py \
-              --base "$RUNNER_TEMP/committed" --new tests/reference --report drift.md; then
+          args=(--base tests/reference --new "$RUNNER_TEMP/head/tests/reference"
+                --logs "$RUNNER_TEMP/head/mirt-logs" --report drift.md)
+          # Without a complete baseline every difference is attributed to mirt.
+          if [ -f "$RUNNER_TEMP/baseline/mirt-logs/status.tsv" ]; then
+            args+=(--baseline "$RUNNER_TEMP/baseline/tests/reference")
+          fi
+          if uv run --no-project python scripts/compare_references.py "${args[@]}"; then
             echo "drift=false" >> "$GITHUB_OUTPUT"
           else
             echo "drift=true" >> "$GITHUB_OUTPUT"
           fi
+          if grep -qP '\tfailed\t' "$RUNNER_TEMP/head/mirt-logs/status.tsv"; then
+            echo "scripts=failed" >> "$GITHUB_OUTPUT"
+          else
+            echo "scripts=ok" >> "$GITHUB_OUTPUT"
+          fi
+          echo "mirt=$(tail -n 1 "$RUNNER_TEMP/head/mirt-logs/install.log")" >> "$GITHUB_OUTPUT"
           cat drift.md >> "$GITHUB_STEP_SUMMARY"
-      # Every path is inside the workspace so the artifact root is the workspace root
-      # (tests/reference/, drift.md, mirt-head-logs/); upload-artifact@v4 stores files relative to the
-      # common ancestor of all paths, and the test and report jobs read that layout.
-      - name: Upload the regenerated references, logs and report
-        if: always()
-        uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v6
         with:
-          name: mirt-head-references
-          path: |
-            tests/reference/
-            drift.md
-            mirt-head-logs/
-          if-no-files-found: warn
+          name: mirt-drift-report
+          path: drift.md
 
   test:
     needs: regenerate
+    if: ${{ !cancelled() }}
     name: test (${{ matrix.shard }}/6)
     runs-on: ubuntu-latest
     # The shards of ci.yml's full tier (tests/durations.json), without its JAX compilation cache.
@@ -137,15 +183,26 @@ jobs:
         run: uv sync --locked --all-extras --dev
       # -v and the per-test cap as in ci.yml: a test that hangs fails with its name in the log.
       - name: Pytest (full tier, shard ${{ matrix.shard }}/6, regenerated references)
+        shell: bash  # pipefail: the exit status is pytest's, not tee's
         run: |
-          uv run pytest -v --durations=15 --shard "${{ matrix.shard }}/6" \
-            --timeout 3600 --timeout-method thread
+          uv run pytest -v -rfE --durations=15 --shard "${{ matrix.shard }}/6" \
+            --timeout 3600 --timeout-method thread | tee pytest.log
+      - name: Keep the failed test names
+        if: failure()
+        run: grep -E '^(FAILED|ERROR) ' pytest.log > failed-tests-${{ matrix.shard }}.txt || true
+      - uses: actions/upload-artifact@v6
+        if: failure()
+        with:
+          name: mirt-head-failed-tests-${{ matrix.shard }}
+          path: failed-tests-${{ matrix.shard }}.txt
+          if-no-files-found: ignore
 
   report:
-    needs: [regenerate, test]
+    needs: [regenerate, compare, test]
     if: >-
-      always() && (needs.regenerate.result != 'success' || needs.test.result != 'success'
-      || needs.regenerate.outputs.drift == 'true' || needs.regenerate.outputs.scripts != 'ok')
+      always() && (needs.regenerate.result != 'success' || needs.compare.result != 'success'
+      || needs.test.result != 'success' || needs.compare.outputs.drift == 'true'
+      || needs.compare.outputs.scripts != 'ok')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -155,32 +212,46 @@ jobs:
         uses: actions/download-artifact@v7
         continue-on-error: true
         with:
-          name: mirt-head-references
-          path: regenerated
+          name: mirt-drift-report
+          path: report
+      - name: Download the failed test names
+        uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          pattern: mirt-head-failed-tests-*
+          path: failed
+          merge-multiple: true
       - name: Open or update the drift issue
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           REGENERATE: ${{ needs.regenerate.result }}
-          SCRIPTS: ${{ needs.regenerate.outputs.scripts }}
+          SCRIPTS: ${{ needs.compare.outputs.scripts }}
           TESTS: ${{ needs.test.result }}
-          MIRT: ${{ needs.regenerate.outputs.mirt }}
+          MIRT: ${{ needs.compare.outputs.mirt }}
         run: |
           title="mirt HEAD reference check: drift or failure"
           {
             echo "The scheduled mirt HEAD reference check ([run]($RUN_URL)) found a difference."
             echo
             echo "- ${MIRT:-mirt: not installed}"
-            echo "- R scripts: ${SCRIPTS:-not run} (job: $REGENERATE)"
+            echo "- R scripts: ${SCRIPTS:-not run} (jobs: $REGENERATE)"
             echo "- pytest on the regenerated references: $TESTS"
             echo
-            echo "Review the drift (VALIDATION.md, \"R and mirt versions\"): a regression in mirt,"
-            echo "a fix of a known mirt issue (#20), or a change to adopt. References are not"
-            echo "updated automatically; regenerate locally and open a PR if the change is right."
-            echo "The regenerated JSON, logs and report are in the run's \`mirt-head-references\` artifact."
+            echo "Follow \"Updating the references\" in docs/dev/VALIDATION.md. References are not"
+            echo "updated automatically. The regenerated JSON and logs are in the run's"
+            echo "\`mirt-head-references\` and \`mirt-baseline-references\` artifacts."
+            if compgen -G "failed/*.txt" > /dev/null; then
+              echo
+              echo "## Failed tests"
+              echo
+              echo '```'
+              cat failed/*.txt | cut -c1-200 | head -n 80
+              echo '```'
+            fi
             echo
-            if [ -f regenerated/drift.md ]; then head -c 50000 regenerated/drift.md; fi
+            if [ -f report/drift.md ]; then head -c 45000 report/drift.md; fi
           } > body.md
           number=$(gh issue list --state open --search "in:title \"$title\"" --json number \
                    --jq '.[0].number // empty')

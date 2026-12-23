@@ -2165,8 +2165,8 @@ data-independent shapes (§15.21).
    locally identified with residual degrees of freedom from first- and second-order moments and
    returns `NaN` for `m2`, `p`, RMSEA, its CI, `tli` and `cfi` (keeping `df` and `srmsr` finite);
    it never pairs an $(s - r)$-dimensional quadratic form with $df = s - q$.
-   **Free latent parameters in $\Delta_2$**: mirt 1.46.1 excludes free latent mean/variance columns
-   from $\Delta_2$ while still subtracting them in $df$. Following Maydeu-Olivares & Joe (2005,
+   **Free latent parameters in $\Delta_2$**: mirt up to 1.48.5 excludes free latent mean/variance columns
+   from $\Delta_2$ while still subtracting them in $df$ (mirt 1.49 includes them). Following Maydeu-Olivares & Joe (2005,
    2006), flexpyirt includes every free parameter (item and latent) in $\Delta_2$ by default; the
    internal helper `_m2.m2_statistic` accepts a private `_latent_in_delta: bool = True` flag so
    validation tests can verify both the theoretical definition and agreement with mirt when set to
@@ -2261,7 +2261,7 @@ data-independent shapes (§15.21).
    in `tests/test_m5_davidian.py`). The latent M-step maximizes
    $Q^{\text{lat}}=\sum_q \bar n_q\log w_q$ with the existing masked Newton (`_newton.py`),
    keeping EM monotone (non-decreasing), SQUAREM working without special cases, and Oakes == Hessian SEs
-   exact to $\sim 10^{-12}$ (by contrast, mirt 1.46.1 applies Woods' linear-interpolation
+   exact to $\sim 10^{-12}$ (by contrast, mirt up to 1.48.5 applies Woods' linear-interpolation
    `standardizeQuadrature` to expected counts before calling `nlminb` on unnormalized `ddc`,
    which breaks EM monotonicity, disables `SE = TRUE`, and forbids free mean/variance; on V19a it
    stops at a point that is non-stationary for mirt's own discretized likelihood (score
@@ -2405,7 +2405,7 @@ data-independent shapes (§15.21).
      highest-$\theta$ categories are determined from the effective category slopes
      $s_c=a\,\mathrm{ak}_c$ ($s_{y_j}=\min_c s_c$ and $s_{y_j}=\max_c s_c$ with $a\neq 0$), which
      handles non-monotone categories ($\mathrm{ak}_k<0$ or $\mathrm{ak}_k>K-1$) and reduces to
-     $0$ and $K-1$ when $0\le\mathrm{ak}_k\le K-1$. This deliberately differs from mirt 1.46.1,
+     $0$ and $K-1$ when $0\le\mathrm{ak}_k\le K-1$. This deliberately differs from mirt up to 1.48.5 (1.49 agrees),
      whose `fscores(method = "ML")` returns $\mp\infty$ for every all-category-0 /
      all-top-category pattern regardless of $\mathrm{ak}$: with $\mathrm{ak}_1<0$ the all-0 pattern
      has an interior ML estimate, which flexpyirt returns (VALIDATION.md V23).
@@ -2522,7 +2522,7 @@ data-independent shapes (§15.21).
    (Richardson-Hessian SEs and EAPs in R), and refits built-in `mirt(dentype = "mixture-k")` on
    the image grid $z_q=M+\sqrt V\theta_q$ (asymmetric `theta_lim`), mapping its estimates and
    EAPs to flexpyirt's scale: 2PL $k=2$ (bimodal), GRM $k=2$ (small component) and GPCM $k=3$
-   (121 grid points; VALIDATION.md V22). SEs are checked against the R Richardson Hessian, because mirt 1.46.1's
+   (121 grid points; VALIDATION.md V22). SEs are checked against the R Richardson Hessian, because in mirt up to 1.48.5
    `SE.type = "Oakes"` for mixtures is not the observed information (its latent SEs are several
    times too small, close to the complete-data SEs with known class membership).
 8. **Dimensionality diagnostics (plan, decided 2026-11-24; nothing implemented yet)**:
@@ -2906,7 +2906,8 @@ data-independent shapes (§15.21).
     there although it is subtracted in $df$. flexpyirt keeps every free parameter in $\Delta_2$
     (Maydeu-Olivares & Joe, 2005, 2006); its $M_2$ is therefore slightly smaller than mirt's for
     a model with free correlations ($3\times10^{-7}$ to $7\times10^{-4}$ relative in V39). The
-    private `_latent_in_delta=False` reproduces mirt's value. **Identification from the
+    private `_latent_in_delta=False` reproduces the value of mirt up to 1.48.5; mirt 1.49 includes the
+    columns and agrees with the default. **Identification from the
     margins** is checked as before (rank of $\Delta_2$, $df>0$): for example a three-category
     GRM item has more free parameters than a small test has rows involving it, and a factor
     measured by a single item is not identified.
@@ -3027,7 +3028,7 @@ data-independent shapes (§15.21).
     =\Delta_c^\top\{\hat p-\pi(\eta_0)\}+O_p(N^{-1})$ for **any** $\sqrt N$-consistent
     $\hat\eta$, so the null distribution depends only on the asymptotic covariance of the sample
     margins $\hat p$, never on that of $\hat\eta$ (Maydeu-Olivares & Joe, 2005, 2006).
-    **What mirt 1.46.1 does** (read from the source of `M2()`): (i) on a `MultipleGroupClass` it
+    **What mirt 1.46.1 does** (read from the source of `M2()`; mirt 1.49 agrees with the statistic above, V42): (i) on a `MultipleGroupClass` it
     computes margins, $\Xi_2$ and $\Delta$ per group, stacks the residuals
     $\sqrt{N_g}(\hat p_g-\pi_g)$, makes $\Xi$ and $\Delta$ block-diagonal over groups, sums the
     columns of parameters constrained equal across groups, and uses $df=G\,s-q$ and
@@ -6118,7 +6119,7 @@ two groups.
 5. **Singular information.** If $\mathbf I$ is singular (a release that is not identified, such
    as a free latent mean without an anchor), `X2` is NaN.
 6. **Not supported.** `EmpiricalHistogram` (`SpecificationError`). Sampling weights: item 8.
-7. **mirt's `lagrange()` (V66).** It is wrong in two ways.
+7. **mirt's `lagrange()` (V66).** It is wrong in two ways (the first is fixed in mirt 1.49).
    - **Information for the wrong model.** It refits `mirt(dat, model, sv = ...)` without the
      item type or the constraints, so for the LSAT7 Rasch case the matrix is that of a 2PL with
      a fixed latent variance: $[\mathbf I^{-1}]_{11}$ 0.0289 instead of 0.0366.
