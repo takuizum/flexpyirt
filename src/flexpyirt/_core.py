@@ -633,7 +633,7 @@ def _uses_moments(prob: CompiledProblem, fam: FamilyBlock) -> bool:
     return prob.moments and _is_rank_d(prob, fam)
 
 
-MOMENT_MIN_CONTRASTS = 4
+MOMENT_MIN_CONTRASTS = 5
 r"""Fewest category contrasts :math:`\sum_j(K_j-1)` per factor for :func:`with_moments` (§4.2).
 
 The moments replace a product over the contrasts by one over the :math:`D+1` moments, which does

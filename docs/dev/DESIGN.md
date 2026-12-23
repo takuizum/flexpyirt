@@ -159,7 +159,7 @@ the generic path to $10^{-12}$ at fixed parameters), and none changes the `ItemK
     static flag, `CompiledProblem.moments`, set by `_core.with_moments` only on the copy that
     `fit()` hands to the EM loop. With the flag, `ExpectedCounts.r` of such a family has no node
     axis (length 0), so a reader of the table that got it by mistake fails on the shape.
-  - *Rule.* One group, `float64`, no 16-bit E-step, and at least `MOMENT_MIN_CONTRASTS` $=4$
+  - *Rule.* One group, `float64`, no 16-bit E-step, and at least `MOMENT_MIN_CONTRASTS` $=5$
     contrasts $\sum_j(K_j-1)$ per factor in the rank-$D$ families. Other families of the same
     model (GRM, 3PL, 4PL, nominal, user kernels, any family with a missing response) keep their
     tables. The nominal model does not fit: its scoring parameters $\mathrm{ak}_k$ are free, so
@@ -230,7 +230,9 @@ of the latent distribution (autodiff Hessian over $D(D+3)/2$ parameters at every
 the iteration. So the gain is 0–40%, not a factor, and a large $Q$ stays expensive in proportion
 to $PQ$; what does fall by a factor is the memory. Two regions are slower and keep the table:
 
-- fewer than four contrasts per factor (5-D with 15 items: +8 to +11% on 8 cores, though −21% on 2);
+- fewer than five contrasts per factor, on 8 cores: 5-D with 15 items +8 to +11% (though −21% on
+  2), the 4-D exploratory model of V75 (16 items, 10,000 nodes) +11 to +16% (−7% on 3), 6-D with
+  24 items and 16,384 nodes +5%; 6-D with 30 items, five per factor, −3%;
 - several groups. The blocked E-step (§26) already works in 32 MiB batches, so there is no memory to
   save, and the times went both ways: on 8 cores −19% (3-D, two groups, GPCM) to +11% (2-D, three
   groups), on 2 cores −14% (1-D, two groups) to +24% (2-D, three groups), 50 groups 0 to +4%.
