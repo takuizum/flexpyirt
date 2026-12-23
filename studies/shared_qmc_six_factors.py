@@ -187,9 +187,7 @@ def shared_node_problem(
         nodes=jnp.asarray(z),
         node_log_base=jnp.asarray(0.5 * np.sum(z**2, axis=1) - np.log(len(z))),
     )
-    by_moments = _core.with_moments(prob)
-    assert by_moments is not None
-    return by_moments, np.asarray(comp.eta0), prep.table
+    return _core.with_moments(prob) or prob, np.asarray(comp.eta0), prep.table
 
 
 def _run(prob: _core.CompiledProblem, start: np.ndarray, tol: float, max_iter: int) -> Any:

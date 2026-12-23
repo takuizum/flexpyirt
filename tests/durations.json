@@ -165,7 +165,7 @@
   "test_projection": 285.9,
   "test_prune_jax_cache": 0.5,
   "test_pw_linking": 185.1,
-  "test_qmc_six_factors": 400.0,
+  "test_qmc_six_factors": 565.0,
   "test_quadrature_gh": 75.3,
   "test_quadrature_qmc": 133.4,
   "test_r_classification": 40.0,

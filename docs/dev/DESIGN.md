@@ -5121,15 +5121,16 @@ two groups.
       parameters run away as fixed adaptive nodes did (§41.11, short stages): largest slope 1.9,
       and the adaptive log-likelihood at these estimates is within 5 of the one on the nodes. It
       took 426 to 573 EM maps.
-    - *Whole fits* with Oakes SEs through `fit()`, on 24 items and 8 pinned cores, one after another
-      on a shared machine (load 41–74, so the times only rank the methods):
+    - *Whole fits* with Oakes SEs through `fit()`, on 24 items and 8 pinned cores of a shared machine
+      (load 14 to 55, given with the times, which therefore only rank the methods):
 
       | Factors | Nodes | Largest item error | Correlations | SEs | Time | Peak memory |
       |---|---|---|---|---|---|---|
-      | uncorrelated, against the exact fits | shared, 16,384 | 0.07 SE | – | 1.5% | 184 s | 1.2 GiB |
-      | | adaptive, 2,048 | 0.07 SE | – | 1.1% | 1,035 s | 1.5 GiB |
-      | correlated ($\rho=0.4$), against shared 65,536 (363 s, 3.2 GiB) | shared, 16,384 | 0.05 SE | 0.009 | 1.6% | 135 s | 1.2 GiB |
-      | | adaptive, 2,048 | 0.56 SE | 0.012 | 2.4% | 1,257 s | 1.7 GiB |
+      | uncorrelated, against the exact fits | shared, 16,384 | 0.07 SE | – | 1.5% | 57 s (load 14) | 1.2 GiB |
+      | | shared, 65,536 | 0.02 SE | – | 0.5% | 222 s (26) | 3.2 GiB |
+      | | adaptive, 2,048 | 0.07 SE | – | 1.1% | 543 s (34) | 1.5 GiB |
+      | correlated ($\rho=0.4$), against shared 65,536 (363 s, 3.2 GiB) | shared, 16,384 | 0.05 SE | 0.009 | 1.6% | 135 s (46) | 1.2 GiB |
+      | | adaptive, 2,048 | 0.56 SE | 0.012 | 2.4% | 1,257 s (55) | 1.7 GiB |
 
       The correlated case has no exact reference; it shows that the two stages of item 4 work with
       six factors, not which nodes are closer to the truth. Oakes' information still holds
