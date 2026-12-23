@@ -616,9 +616,11 @@ fig_wright = plot_wright_map(res, df)  # 受検者と項目位置を並べる
 - `plot_information(res, items=[...])` はテスト情報量の代わりに項目情報量を描く。
 - 多群モデルでは全群の曲線を描く（[DIF](#特異項目機能dif) を参照）。`data` を渡すときは `score()` と
   同じく `group=labels` も渡す。
-- 描画関数が新しく作る Figure は matplotlib の constrained layout を使うので、パネルのタイトルと軸ラベルは
-  重ならない（`tight_layout()` は不要。呼ぶと警告を出して tight layout に切り替わる）。`ax=` で渡した
-  Axes の Figure はレイアウトを変えない。
+- 描画関数が新しく作る Figure は matplotlib の constrained layout を使う。上下の行のパネルのタイトルと軸ラベルが
+  重ならないので、`tight_layout()` は不要。ただし、パネルの幅を超えるタイトル（およそ 40 字以上の項目名）は、
+  隣のパネルにかかることがある。この Figure では `subplots_adjust()` は効かない（matplotlib が警告を出す）。
+  余白を手で決めるときは、先に `fig.tight_layout()` を呼ぶ（警告を出してレイアウトが切り替わる）か、自分で
+  作った Axes に描く。`ax=` で渡した Axes の Figure はレイアウトを変えない。
 
 ### 限定情報の適合度（M2）
 

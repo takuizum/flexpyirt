@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import warnings
 from functools import cache
 from typing import Any
 
@@ -400,9 +401,41 @@ def test_new_figures_use_constrained_layout_and_panels_do_not_overlap() -> None:
     ]:
         assert type(figure.get_layout_engine()).__name__ == "ConstrainedLayoutEngine"
     given_figure, given = plt.subplots()
+    engine = given_figure.get_layout_engine()  # None unless the user's rcParams set one
     plotting.plot_item_curves(res, "i1", ax=given)
     plotting.plot_information(res, ax=given)
-    assert given_figure.get_layout_engine() is None  # the caller's figure is left alone
+    assert given_figure.get_layout_engine() is engine  # the caller's figure is left alone
+    plt.close("all")
+
+
+def _panel_heights(figure: Any) -> list[float]:
+    """Heights of the axes in inches after the layout has run, which must not warn."""
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message="constrained_layout not applied")
+        figure.canvas.draw()
+    return [a.get_window_extent().height / figure.dpi for a in figure.axes]
+
+
+def _named_items(names: list[str]) -> tuple[FitResult, pd.DataFrame]:
+    rng = np.random.default_rng(7)
+    data = pd.DataFrame(rng.integers(0, 2, (60, len(names))).astype(float), columns=names)
+    return _fixed(data, {name: TwoPL() for name in names}, {}), data
+
+
+def test_constrained_layout_does_not_squeeze_the_panels() -> None:
+    """A long legend or long item names must not shrink the axes (#259)."""
+    names = [f"item{j}" for j in range(40)]
+    res, _ = _named_items(names)
+    ax = plotting.plot_information(res, names)
+    legend = ax.get_legend()
+    assert legend is not None
+    assert len(legend.get_texts()) == 40
+    figure = ax.get_figure()
+    assert _panel_heights(figure)[0] > 3.5
+    assert legend.get_window_extent().height < ax.get_window_extent().height
+    for length in (6, 80):
+        named, data = _named_items([f"{j} ".ljust(length, "x") for j in range(4)])
+        assert min(_panel_heights(plotting.plot_wright_map(named, data))) > 3.5
     plt.close("all")
 
 
