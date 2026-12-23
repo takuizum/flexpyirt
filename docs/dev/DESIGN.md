@@ -10082,6 +10082,8 @@ existing quadrature grid.
        `window * n_consecutive` by default.
      - Otherwise a `ConvergenceWarning` with the value reached at the last check. The JSON key is
        `stopping` (schema 20); a file of schema 19 reads as `"absolute"`.
+       `SOMALA(tol=...)` without `stopping` gives a `FlexpyirtWarning`, because the unit of `tol`
+       changed with the default rule (as for `MHRM`, §42.3).
 
      *Why.* The Monte Carlo noise of the window means is a fixed fraction of $s_k$ for a given
      model, whatever $N$: on two factors the root mean square (RMS) over the parameters of

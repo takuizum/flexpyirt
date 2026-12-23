@@ -160,6 +160,7 @@ def settings(name: str, iterations: int, short: bool) -> Any:
     return SOMALA(
         batch_size=BATCH if name.startswith("batch") else None,
         max_epochs=iterations,
+        stopping="relative",
         tol=1e-300,
         n_burn_in=10 if short else 50,
     )

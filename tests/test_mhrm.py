@@ -114,7 +114,7 @@ def test_settings_are_validated() -> None:
 
 def test_tol_without_stopping_warns() -> None:
     """The unit of ``tol`` changed with the default rule (DESIGN §42.3)."""
-    with pytest.warns(FlexpyirtWarning, match="stopping='absolute'") as record:
+    with pytest.warns(FlexpyirtWarning, match=r"default 0\.25.*stopping='absolute'") as record:
         method = MHRM(tol=1e-4)
     assert (method.stopping, method.tol) == ("relative", 1e-4)
     assert record[0].filename == __file__  # points at the caller

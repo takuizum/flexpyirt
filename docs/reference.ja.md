@@ -3921,7 +3921,7 @@ Metropolis–Hastings Robbins–Monro 推定（Cai, 2010）。`fit(spec, data, m
 ### `SOMALA`
 
 ```text
-SOMALA(batch_size=None, batch_sampling="permutation", n_burn_in=50, max_epochs=2000, stopping="relative", tol=None,
+SOMALA(batch_size=None, batch_sampling="permutation", n_burn_in=50, max_epochs=2000, stopping=None, tol=None,
        window=50, n_consecutive=None, n_average=None, gain=(1.0, 0.51), n_steps=1, step_size=None, target_acceptance=None,
        n_se_cycles=1000, loglik=None, n_loglik_points=1000)
 ```
@@ -3959,7 +3959,7 @@ $$\boldsymbol\eta\leftarrow\boldsymbol\eta+\frac{\gamma_t}{B}\operatorname{clip}
 | `n_burn_in` | 最初のエポック数。この間に MALA のステップ幅を調整する。平均には入れない |
 | `max_epochs` | バーンインの後の最大エポック数。達すると `ConvergenceWarning` |
 | `stopping` | 停止規則。`"relative"`（既定）は、推定値に平均する直近 `n_average` エポックの前半と後半の平均 $\bar\eta_{1k}$、$\bar\eta_{2k}$ を比べ、$(\bar\eta_{2k}-\bar\eta_{1k})/s_k$ のパラメタについての二乗平均平方根が `tol` 未満で、絶対値の最大が `tol` の 3 倍未満なら収束とする。$s_k=\sqrt{[\mathbf C^{-1}]_{kk}/N}$ は完全データの標準誤差で、規則の意味は受検者数によらない。`"absolute"` は論文の規則で、`window` エポックの隣り合う窓のパラメタの平均の差の絶対値の最大が `tol` 未満なら収束とする。標本が小さいと届きにくく、大きいと早く止まる |
-| `tol` | 規則の許容値。`"relative"` では標準誤差の単位（既定 0.5）、`"absolute"` ではパラメタの単位（既定 0.05）。`max_epochs` に達したときは、`ConvergenceWarning` が到達した値を示す |
+| `tol` | 規則の許容値。`"relative"` では標準誤差の単位（既定 0.5）、`"absolute"` ではパラメタの単位（既定 0.05）。バージョン 0.5 までの `tol` は常に `"absolute"` の規則のものだったので、`stopping` なしで `tol` だけを指定すると `FlexpyirtWarning` を出す。規則を明示すれば出ない。`max_epochs` に達したときは、`ConvergenceWarning` が到達した値を示す |
 | `window` | 判定の間隔のエポック数（`"absolute"` では窓の幅でもある） |
 | `n_consecutive` | 続けて満たすべき判定の回数。既定は `"relative"` で 1、`"absolute"` で 10 |
 | `n_average` | 推定値に平均するエポック数。既定は `"relative"` で 500、`"absolute"` で `window * n_consecutive`。`"relative"` の最初の判定はこのエポック数の後 |

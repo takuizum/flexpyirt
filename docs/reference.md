@@ -4244,7 +4244,7 @@ it at the cost of more cycles.
 ### `SOMALA`
 
 ```text
-SOMALA(batch_size=None, batch_sampling="permutation", n_burn_in=50, max_epochs=2000, stopping="relative", tol=None,
+SOMALA(batch_size=None, batch_sampling="permutation", n_burn_in=50, max_epochs=2000, stopping=None, tol=None,
        window=50, n_consecutive=None, n_average=None, gain=(1.0, 0.51), n_steps=1, step_size=None, target_acceptance=None,
        n_se_cycles=1000, loglik=None, n_loglik_points=1000)
 ```
@@ -4290,7 +4290,7 @@ reduces.
 | `n_burn_in` | Epochs at the start during which the MALA step size is tuned; they are not averaged |
 | `max_epochs` | Maximum epochs after the burn-in; reaching it gives a `ConvergenceWarning` |
 | `stopping` | The stopping rule. `"relative"` (default) compares the means $\bar\eta_{1k}$ and $\bar\eta_{2k}$ of the first and the second half of the last `n_average` epochs, the ones the estimate averages: converged when the root mean square over the parameters of $(\bar\eta_{2k}-\bar\eta_{1k})/s_k$ is below `tol` and the largest absolute value below three times `tol`, where $s_k=\sqrt{[\mathbf C^{-1}]_{kk}/N}$ is the complete-data standard error. It means the same whatever the number of respondents. `"absolute"` is the rule of the paper: the largest absolute difference between the parameter means of adjacent windows of `window` epochs is below `tol`; it is hard to reach when the sample is small, and stops early when the sample is large |
-| `tol` | Tolerance of the rule: standard errors for `"relative"` (default 0.5), units of the parameters for `"absolute"` (default 0.05). At the limit of `max_epochs` the `ConvergenceWarning` gives the value reached |
+| `tol` | Tolerance of the rule: standard errors for `"relative"` (default 0.5), units of the parameters for `"absolute"` (default 0.05). Up to version 0.5 `tol` always belonged to `"absolute"`, so `tol` without `stopping` gives a `FlexpyirtWarning`; name the rule to silence it. At the limit of `max_epochs` the `ConvergenceWarning` gives the value reached |
 | `window` | Epochs between two checks of the rule (and per window of `"absolute"`) |
 | `n_consecutive` | Checks in a row that must pass; by default 1 for `"relative"` and 10 for `"absolute"` |
 | `n_average` | Epochs averaged into the estimate; by default 500 for `"relative"` and `window * n_consecutive` for `"absolute"`. The relative rule is first checked after this many epochs |

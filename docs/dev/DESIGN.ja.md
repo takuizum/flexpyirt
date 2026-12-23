@@ -7654,7 +7654,8 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
        平均をとり、隣り合う窓の平均の差の絶対値の最大が `tol`（既定 0.05。論文の実データの値）未満になることが
        `n_consecutive`（既定 10。論文と同じ）回続いたら止める。このとき `n_average` の既定は `window * n_consecutive`。
      - 届かなければ、最後の判定での値を示す `ConvergenceWarning`。JSON のキーは `stopping`（スキーマ 20）で、スキーマ
-       19 のファイルは `"absolute"` と読む。
+       19 のファイルは `"absolute"` と読む。`stopping` なしの `SOMALA(tol=...)` は、既定の規則とともに `tol` の単位が
+       変わったので、`FlexpyirtWarning` を出す（`MHRM` と同じ。§42.3）。
 
      *理由。* 窓平均のモンテカルロ雑音は、モデルが同じなら $N$ によらず $s_k$ の一定の割合になる。2 因子で、推定の後半の
      （隣り合う窓平均の差）$/s_k$ のパラメタについての二乗平均平方根（RMS）は、$N$ = 200、500、2,000、10,000 で
