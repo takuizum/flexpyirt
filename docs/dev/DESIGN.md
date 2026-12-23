@@ -2062,7 +2062,7 @@ data-independent shapes (§15.21).
     - **`1`, `1.0` and `True`** are equal in Python but have the names `"1"`, `"1.0"` and `"True"`,
       so they do not collide: each is its own group if declared, otherwise "not declared".
       `np.asarray` made them one group in a list; a list or tuple of mixed types now becomes an
-      object array (`_names.group_label_array`), so a list and an object array give the same
+      object array (`_names.label_array`), so a list and an object array give the same
       result. As a consequence a list such as `[1, 2.5]` has the names `"1"` and `"2.5"`, not
       `"1.0"` and `"2.5"`.
     - **Missing labels** (NaN, `None`, `pd.NA`, polars null) are always an error, as for
@@ -2078,6 +2078,29 @@ data-independent shapes (§15.21).
       strings) holds no trace of the original types.
     - **Cost.** The distinct labels are named once (§28.4). Object arrays are keyed by (type,
       value); $10^6$ rows and 200 groups take 0.20–0.29 s, against 0.17–0.33 s before.
+58. **Two rules for mixed types and missing values (#366)**: every input is either labels or
+    numbers, and each kind has one conversion.
+    - **Labels** (`_names.py`: `names_of`, `encode_labels`): groups, clusters, covariate, testlet,
+      factor, feature, form, model and administration names, and lists of items. Item 57's rule
+      holds for all of them: matched by `str(label)`, different labels with one name and missing
+      labels raise `SpecificationError`. Names of response columns stay `str` only (item 51), except
+      in `polychoric()` and the Gibbs samplers, which always took other labels.
+    - **Labels without declared names** (`cluster=`, the samplers' `group`): `1`, `1.0` and `True`
+      are equal in Python but have different names. No declaration can reveal the split, so they
+      raise too. Before, `cluster=` kept `1` and `"1"` apart and changed the standard errors.
+    - **Numbers** (`_values.to_float_array`): responses, weights, person and item covariates, item
+      designs. A cell counts if it reads as a number, so `1`, `"1"` and `True` are 1: unlike two
+      labels, they can mean only one thing. Missing is None, NaN, `pd.NA`, NaT, a polars null or a
+      masked entry, never a string: `"nan"` was read as missing before, while `"NA"` raised a bare
+      `ValueError`. The error gives the column, the first bad row, the value and its type.
+    - **Missing numbers** are missing responses (MAR); for weights, covariates and designs they are
+      an error.
+    - **polars** frames are converted column by column through NumPy (`to_pandas` needs pyarrow).
+      `covariates=` now matches polars columns by name; before, it took them by position.
+    - **Not covered**: flexpyctt has its own conversion.
+    - **Cost.** Each distinct cell is parsed once per column. For 200,000 × 40 responses: numeric
+      columns 0.24 s (0.25 s before), object 1.2 s (0.6 s), `Int64` 0.6 s (0.25 s), strings 0.9 s
+      (1.0 s).
 
 
 ## 16. Implementation decisions (M5)
