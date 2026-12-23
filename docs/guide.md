@@ -1849,7 +1849,8 @@ variances free when all items are `Rasch` or `PCM`), and correlations free by de
 mirt's `COV = F1*F2`; pass `correlated=False` for orthogonal factors). Product quadrature defaults
 to mirt's `select_quadpts` (31 points per dimension for 2 factors, 15 per dimension for 3 factors
 on $[-6, 6]$). Four or more factors have no product grid: pass `quadrature=Quadrature.qmc()` (four
-or five factors) or `Quadrature.adaptive_qmc()` (up to nine). The examples below use two factors;
+or five factors; six with at least 16,384 points, `Quadrature.qmc(16_384)`) or
+`Quadrature.adaptive_qmc()` (up to nine). The examples below use two factors;
 scoring, standard errors and the other methods of this section are described for two and three
 factors.
 

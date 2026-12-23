@@ -46,7 +46,7 @@ from flexpyirt.latent import (
     mixture_param_names,
 )
 from flexpyirt.model import Model
-from flexpyirt.quadrature import MAX_FACTORS, Quadrature
+from flexpyirt.quadrature import MAX_FACTORS, MIN_QMC_POINTS_SIX_FACTORS, Quadrature
 from flexpyirt.result import FitResult, _is_prng_key
 
 __all__ = ["SimulatedData", "simulate_responses"]
@@ -198,7 +198,9 @@ def _source_from_model(
         quadrature=(
             Quadrature.default(model.quadrature_dimension)
             if model.quadrature_dimension <= MAX_FACTORS
-            else Quadrature.qmc()
+            else Quadrature.qmc(
+                MIN_QMC_POINTS_SIX_FACTORS if model.quadrature_dimension == 6 else 5000
+            )
         ),
         eh_weights=None,
     )
