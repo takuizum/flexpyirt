@@ -4194,7 +4194,7 @@ print(res_squarem.n_iter, res_squarem.n_em_evaluations, res.n_iter)
 ### `MHRM`
 
 ```text
-MHRM(n_burn_in=150, n_sem_cycles=100, max_cycles=2000, tol=1e-3, gain=(0.1, 0.75),
+MHRM(n_burn_in=150, n_sem_cycles=100, max_cycles=2000, stopping="relative", tol=None, gain=(0.1, 0.75),
      initial_gain=0.2, n_mh_steps=5, target_acceptance=None, n_se_cycles=1000,
      sampler="random_walk", loglik="quadrature", n_loglik_points=1000)
 ```
@@ -4206,7 +4206,7 @@ complete-data log-likelihood. Stages I and II take $\boldsymbol\eta+\gamma_0\ope
 \mathbf H^{-1}\mathbf s,\pm1)$; stage III starts from the mean of the stage-II iterates and uses
 the Robbins–Monro update $\boldsymbol\Gamma_k=\boldsymbol\Gamma_{k-1}+\gamma_k(\mathbf H_k-
 \boldsymbol\Gamma_{k-1})$, $\boldsymbol\eta_k=\boldsymbol\eta_{k-1}+\gamma_k\boldsymbol\Gamma_k^{-1}
-\mathbf s_k$ with $\gamma_k=(g_1/k)^{g_2}$. The defaults are mirt's. For
+\mathbf s_k$ with $\gamma_k=(g_1/k)^{g_2}$. The defaults are mirt's, except for the stopping rule. For
 multidimensional models (one or more groups) with normal latent distributions (exploratory or confirmatory, latent
 correlations free or fixed) and 2PL, GRM and GPCM items; other models raise `SpecificationError`,
 as do priors, `weights` / `cluster`, `covariates`, `n_starts > 1`, item designs, latent
@@ -4227,7 +4227,8 @@ it at the cost of more cycles.
 | `n_burn_in` | Stage-I cycles (mirt `BURNIN`); the proposal scale is tuned during them |
 | `n_sem_cycles` | Stage-II cycles (mirt `SEMCYCLES`), averaged to start stage III |
 | `max_cycles` | Maximum stage-III cycles (mirt `NCYCLES`); reaching it gives a `ConvergenceWarning` |
-| `tol` | Converged when the largest absolute parameter change is below this on three consecutive stage-III cycles (mirt's rule and its MH-RM `TOL`) |
+| `stopping` | The stopping rule of stage III. `"relative"` (default) takes the mean Newton step over the second half of the $K$ stage-III cycles so far, $u_k=(\eta_{K,k}-\eta_{h,k})/(s_k\sum_{j=h+1}^K\gamma_j)$ with $h=\lfloor K/2\rfloor$ and the complete-data standard error $s_k=\sqrt{[\boldsymbol\Gamma_K^{-1}]_{kk}}$: converged when the root mean square of $u_k$ over the parameters is below `tol` and the largest $\lvert u_k\rvert$ below three times `tol`. It is checked every 50 cycles from the 100th on and means the same whatever the number of respondents. `"absolute"` is mirt's rule: the largest absolute parameter change is below `tol` on three consecutive cycles. The changes shrink with the gain and with the number of respondents, so with a large sample it can report convergence far from the maximum, for example when factors are highly correlated |
+| `tol` | Tolerance of the rule: standard errors for `"relative"` (default 0.25), units of the parameters for `"absolute"` (default 0.001, mirt's MH-RM `TOL`) |
 | `gain` | $(g_1, g_2)$ of the stage-III gain $(g_1/k)^{g_2}$, $0.5<g_2\le1$ (mirt `gain`) |
 | `initial_gain` | Gain $\gamma_0$ of stages I and II |
 | `n_mh_steps` | Metropolis steps per respondent and cycle (mirt `MHDRAWS`) |
@@ -4283,7 +4284,7 @@ reduces.
 | `batch_sampling` | How the batches of an epoch are drawn. `"permutation"` (default) cuts one random permutation of the respondents, so nobody is in two batches of an epoch. `"independent"` draws each batch afresh from all respondents without replacement, as the paper's code does; a respondent may then be in several batches of an epoch or in none |
 | `n_burn_in` | Epochs at the start during which the MALA step size is tuned; they are not averaged |
 | `max_epochs` | Maximum epochs after the burn-in; reaching it gives a `ConvergenceWarning` |
-| `stopping` | The stopping rule. `"relative"` (default) compares the means $\bar\eta_{1k}$ and $\bar\eta_{2k}$ of the first and the second half of the last `n_average` epochs, the ones the estimate averages: converged when the root mean square over the parameters of $(\bar\eta_{2k}-\bar\eta_{1k})/s_k$ is below `tol`, where $s_k=\sqrt{[\mathbf C^{-1}]_{kk}/N}$ is the complete-data standard error. It means the same whatever the number of respondents. `"absolute"` is the rule of the paper: the largest absolute difference between the parameter means of adjacent windows of `window` epochs is below `tol`; it is hard to reach when the sample is small, and stops early when the sample is large |
+| `stopping` | The stopping rule. `"relative"` (default) compares the means $\bar\eta_{1k}$ and $\bar\eta_{2k}$ of the first and the second half of the last `n_average` epochs, the ones the estimate averages: converged when the root mean square over the parameters of $(\bar\eta_{2k}-\bar\eta_{1k})/s_k$ is below `tol` and the largest absolute value below three times `tol`, where $s_k=\sqrt{[\mathbf C^{-1}]_{kk}/N}$ is the complete-data standard error. It means the same whatever the number of respondents. `"absolute"` is the rule of the paper: the largest absolute difference between the parameter means of adjacent windows of `window` epochs is below `tol`; it is hard to reach when the sample is small, and stops early when the sample is large |
 | `tol` | Tolerance of the rule: standard errors for `"relative"` (default 0.5), units of the parameters for `"absolute"` (default 0.05). At the limit of `max_epochs` the `ConvergenceWarning` gives the value reached |
 | `window` | Epochs between two checks of the rule (and per window of `"absolute"`) |
 | `n_consecutive` | Checks in a row that must pass; by default 1 for `"relative"` and 10 for `"absolute"` |

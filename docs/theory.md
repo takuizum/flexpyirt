@@ -944,8 +944,12 @@ $$\boldsymbol\Gamma_k=\boldsymbol\Gamma_{k-1}+\gamma_k(\mathbf H_k-\boldsymbol\G
 
 Two stages with a constant gain come first: a burn-in, and a stage whose iterates are averaged
 to start the recursion. The proposal scale $c$ is tuned to a target acceptance rate during the
-burn-in and then fixed. The fit stops when the largest change of a parameter stays below the
-tolerance on three consecutive cycles.
+burn-in and then fixed. The fit stops when the mean of the recent Newton steps
+$\boldsymbol\Gamma_k^{-1}\mathbf s_k$, which is zero in expectation at the maximum, is small in units of
+the complete-data standard errors, both on average over the parameters and for each of them.
+The size of a single change would not tell: it is the gain times the noise, so it becomes small
+as the gain decays, and sooner in a large sample, wherever the parameters are. A rule on single
+changes, that of mirt, is available as an option.
 
 **MALA.** A random walk proposes without knowing where the posterior is, and its step must
 shrink quickly as the number of factors grows. The Metropolis-adjusted Langevin algorithm
@@ -996,7 +1000,7 @@ $$\mathbf g_S=\frac1n\sum_{i\in S}\nabla_\eta\ell_i(\boldsymbol\theta_i;\eta),\q
   epochs (Polyak & Juditsky, 1992; Ruppert, 1988), which attains the efficiency of the best
   matrix gain without knowing it. The fit stops when the averaged epochs no longer drift: the
   means of their first and second halves differ by less than half a standard error (root mean
-  square over the parameters). The unit is the complete-data standard error,
+  square over the parameters), and no single parameter by more than one and a half. The unit is the complete-data standard error,
   $\sqrt{[\mathbf C^{-1}]_{kk}/N}$. The Monte Carlo noise of the averages is proportional to it,
   so the rule means the same in small and large samples, which a tolerance in the units of the
   parameters does not. The paper's rule, an absolute difference between the means of consecutive
