@@ -478,6 +478,7 @@ def test_mhrm_sampler_round_trip_and_older_files() -> None:
     assert res.history["acceptance"].iloc[-1] > 0.4
     # A file of schema 18 or older has no sampler or loglik keys (random walk, quadrature).
     payload["schema_version"] = 18
+    del payload["model"]["latent_priors"]  # added in version 21
     for key in ("sampler", "loglik", "n_loglik_points"):
         del payload["method"][key]
     old = FitResult.from_json(json.dumps(payload))

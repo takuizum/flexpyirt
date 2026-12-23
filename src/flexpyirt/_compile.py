@@ -66,6 +66,7 @@ from flexpyirt.model import LATENT_ITEM
 from flexpyirt.priors import (
     PRIOR_TYPES,
     BetaPrior,
+    InverseWishartPrior,
     LogitNormalPrior,
     LogNormalPrior,
     NormalPrior,
@@ -1069,6 +1070,7 @@ def build_table(model: Model, y: np.ndarray) -> pd.DataFrame:
                 ),
             ]
             lat_model = "MVN"
+        latent_priors = model.latent_priors_of(group_name)
         for param, value, free, lat_lower, lat_upper in latent_rows:
             columns["group"].append(group_name)
             columns["item"].append(LATENT_ITEM)
@@ -1078,7 +1080,7 @@ def build_table(model: Model, y: np.ndarray) -> pd.DataFrame:
             columns["free"].append(bool(free))
             columns["lower"].append(lat_lower)
             columns["upper"].append(lat_upper)
-            columns["prior"].append(None)
+            columns["prior"].append(latent_priors.get(param))
         # Residual-dependence copulas: one dependence parameter per testlet (DESIGN.md §40.3).
         for param, (_, _, family) in zip(
             model.copula_parameter_names(), model.copulas, strict=True
@@ -1285,6 +1287,32 @@ def _validate_value_column(
                 )
 
 
+def _check_latent_prior(prior: object, param: str, model: Model, where: str) -> None:
+    """Raise unless ``prior`` is supported for the latent parameter ``param`` (DESIGN.md §53)."""
+    obstacle = model.latent_prior_obstacle()
+    if obstacle is not None:
+        raise SpecificationError(
+            f"Priors on latent-distribution parameters are not supported with {obstacle} "
+            f"at {where}."
+        )
+    if param == "mean" or param.startswith("mean_"):
+        if not isinstance(prior, NormalPrior):
+            raise SpecificationError(
+                f"The prior of a latent mean must be a NormalPrior, got {prior!r} at {where}."
+            )
+    elif param == "var":
+        if not isinstance(prior, InverseWishartPrior):
+            raise SpecificationError(
+                "The prior of a latent variance must be an InverseWishartPrior, got "
+                f"{prior!r} at {where}."
+            )
+    else:
+        raise SpecificationError(
+            "Priors on latent variances and correlations are supported for unidimensional models "
+            f"only so far, got {prior!r} at {where}."
+        )
+
+
 def _validate_shared_free_ids(t: pd.DataFrame) -> None:
     """Verify rows sharing a ``free_id`` agree in prior and ``(lower, upper)`` (DESIGN §16.1).
 
@@ -1322,6 +1350,16 @@ def _validate_shared_free_ids(t: pd.DataFrame) -> None:
         )
     for fid_val, rows_f in free_rows.groupby("free_id"):
         priors_f = list(rows_f["prior"])
+        if (
+            len(rows_f) > 1
+            and rows_f["item"].iloc[0] == LATENT_ITEM
+            and any(p is not None for p in priors_f)
+        ):
+            # The latent M-step solves each group on its own (DESIGN.md §53).
+            raise SpecificationError(
+                f"free_id {fid_val} is a latent-distribution parameter shared across groups; it "
+                "cannot have a prior."
+            )
         first_p = priors_f[0]
         if any(p != first_p for p in priors_f[1:]):
             raise SpecificationError(
@@ -1367,10 +1405,8 @@ def validate_table_constraints(
         pri = prior_col[i]
         if pri is not None:
             if item_col[i] == LATENT_ITEM:
-                raise SpecificationError(
-                    f"Priors on latent-distribution parameters are not supported at {where}."
-                )
-            if not isinstance(pri, PRIOR_TYPES):
+                _check_latent_prior(pri, str(param_col[i]), model, where)
+            elif not isinstance(pri, PRIOR_TYPES):
                 raise SpecificationError(
                     f"Invalid prior {pri!r} at {where}; "
                     "use NormalPrior, LogNormalPrior, BetaPrior, LogitNormalPrior or None."

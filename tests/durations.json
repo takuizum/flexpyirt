@@ -50,6 +50,7 @@
   "test_item_design": 199.8,
   "test_item_names": 9.4,
   "test_lagrange": 113.0,
+  "test_latent_prior": 120.0,
   "test_latent_regression": 256.9,
   "test_link_multidim_chain": 129.3,
   "test_link_multiple": 359.4,

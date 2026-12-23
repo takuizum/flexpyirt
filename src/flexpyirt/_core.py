@@ -171,7 +171,8 @@ class PriorBlock:
     ----------
     kind : (n_free,) int32
         ``0`` none, ``1`` NormalPrior, ``2`` LogNormalPrior, ``3`` BetaPrior,
-        ``4`` LogitNormalPrior, ``5`` LogitNormalPrior with ``mode_scale="logit"``.
+        ``4`` LogitNormalPrior, ``5`` LogitNormalPrior with ``mode_scale="logit"``,
+        ``6`` InverseWishartPrior (a latent variance).
     param1, param2 : (n_free,) float64
         Distribution parameters (unused entries hold ``0.0`` and ``1.0``).
     """
@@ -2263,12 +2264,14 @@ def m_step(
     unconstrained: bool = False,
     mixture: bool = False,
 ) -> Array:
-    """M-step: item-wise and group-wise masked Newton, ``vmap``-ed (DESIGN.md §4.3, §4.4, §14.2).
+    r"""M-step: item-wise and group-wise masked Newton, ``vmap``-ed (DESIGN.md §4.3, §4.4, §14.2).
 
     Each item is one Newton block over its local vector, which holds the parameters of all
     groups with across-group equalities merged into shared slots. Item-parameter priors are added
     directly to each item's local objective so the item-wise decomposition is preserved and every
-    shared parameter's prior is counted once.
+    shared parameter's prior is counted once. Priors of a group's latent mean and variance are added
+    to that group's objective, :math:`Q_g^{\mathrm{lat}}+\log\pi(\mu_g)+\log\pi(\sigma_g^2)`
+    (DESIGN.md §53).
     """
     new_eta = _m_step_items(prob, eta, counts, n_steps, unconstrained, mixture)
     red = prob.reduction
@@ -2299,9 +2302,21 @@ def m_step(
         return _scatter(new_eta, lat_reduced, lat_block.free_index)
     deg = _latent_kind(lat_block)
 
-    def solve_group(n: Array, x: Array, free: Array, lo: Array, hi: Array) -> Array:
+    lat_free = lat_block.free_index >= 0
+    if eta.shape[0] == 0:
+        return new_eta
+    fids = jnp.where(lat_free, lat_block.free_index, 0)
+    kind = jnp.where(lat_free, prob.priors.kind[fids], PRIOR_NONE)
+    param1, param2 = prob.priors.param1[fids], prob.priors.param2[fids]
+
+    def solve_group(
+        n: Array, x: Array, free: Array, lo: Array, hi: Array, k: Array, p1: Array, p2: Array
+    ) -> Array:
         return newton_ascent(
-            lambda p: _latent_q(prob.nodes, prob.node_log_base, n, p, deg),
+            lambda p: (
+                _latent_q(prob.nodes, prob.node_log_base, n, p, deg)
+                + jnp.sum(eval_log_prior(p, k, p1, p2))
+            ),
             x,
             free,
             lo,
@@ -2311,7 +2326,7 @@ def m_step(
         )
 
     lat_new = jax.vmap(solve_group)(
-        counts.n, lat, lat_block.free_index >= 0, lat_block.lower, lat_block.upper
+        counts.n, lat, lat_free, lat_block.lower, lat_block.upper, kind, param1, param2
     )
     return _scatter(new_eta, lat_new, lat_block.free_index)
 
