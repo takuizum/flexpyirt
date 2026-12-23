@@ -391,7 +391,8 @@ Each item is checked when its comparison passes the nightly CI.
   Louis standard errors; the models of MH-RM. V96c–f (BA-EM for $D=2$, exact factorization for
   $D=6$, the mirt references of V74c and V78c).
 - [ ] Speed against MH-RM as the number of factors and $N$ grow (DESIGN §46.9 (g)). The scaling of
-  the gain and the sampling of the batches are decided (§46.10, #324).
+  the gain and the sampling of the batches are decided (§46.10, #324). Measured 2026-12-23 up to 8
+  factors and $N=16000$ (§46.10).
 - [ ] `bootstrap()` and `profile_ci()` on SOMALA fits (the form of §42.9).
 
 ## Robust linking (DESIGN §47)

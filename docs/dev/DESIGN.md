@@ -10146,8 +10146,8 @@ existing quadrature grid.
    - (f) Unit tests: the batch gradient equals the mean of the per-person scores; an epoch equals
      its updates composed by hand; an infeasible step is halved; the same key gives the same fit;
      the JSON round trip and the older schema; specification errors.
-   - (g) Speed (`validation/simulation/`; a measurement, not a reference check; **not done
-     yet**): error against elapsed time for MH-RM, `MHRM(sampler="mala")`, SOMALA and D-SOMALA
+   - (g) Speed (`validation/simulation/`; a measurement, not a reference check; done
+     2026-12-23, results in item 10): error against elapsed time for MH-RM, `MHRM(sampler="mala")`, SOMALA and D-SOMALA
      while the number of factors and $N$ vary, to see whether the paper's claims reproduce (MALA
      faster in higher dimensions; minibatches slightly less accurate at the end in the
      low-dimensional M2PL). User-facing documents say nothing about speed before this measurement.
@@ -10184,7 +10184,70 @@ existing quadrature grid.
       equal within the noise, here and on 30 factors (median ratio to Table 6 0.989 with cuts of a permutation at
       $n=250$, 0.988 with independent batches at $n=1000$; the batch sizes differ, so that pair
       is not a clean comparison). Not measured: other gain exponents, and $B$ above 120.
-    - Speed, (g): the comparison with MH-RM is still open.
+    - *Speed against MH-RM, (g) (measured 2026-12-23, `validation/simulation/somala_speed/`).* 2PL,
+      simple structure, 6 items per factor, every correlation 0.5; two seeds of the algorithm on
+      one data set per condition; CPU (16 cores), float64. Errors are root mean squares over all
+      parameters in standard errors of the estimate, against a maximum of the marginal
+      likelihood found by a method that shares nothing with the four (independence sampler,
+      Fisher's identity, outer-product steps; its own error is about 0.03, and with $D=2$,
+      $N=1000$ it is 0.02 from BA-EM). "Stop" is the default stopping rule. "To 0.25" is the time after
+      which the error stays below 0.25: of the last iterate for MH-RM, and for SOMALA of the mean
+      over the last half of the epochs. Seconds are iterations times the time of one iteration
+      plus the overhead; compilation and standard errors are left out. "End" is after 1,000
+      cycles of stage III, or 1,000 epochs.
+
+      | $D$ | $N$ | method | ms per iteration | stops at | seconds | error there | seconds to 0.25 | error at the end |
+      |---|---|---|---|---|---|---|---|---|
+      | 2 | 4,000 | MH-RM | 9 | 281, 297 | 2.7, 2.8 | 0.17, 0.13 | 2.4, 2.4 | 0.07, 0.08 |
+      | 2 | 4,000 | MH-RM, MALA | 12 | 283, 276 | 3.3, 3.2 | 0.17, 0.12 | 2.7, 3.0 | 0.10, 0.05 |
+      | 2 | 4,000 | SOMALA | 6 | 550, 550 | 3.7, 3.7 | 0.08, 0.05 | 0.7, 0.8 | 0.07, 0.10 |
+      | 2 | 4,000 | SOMALA, $n=200$ | 10 | 550, 550 | 5.9, 5.9 | 0.09, 0.06 | 0.9, 0.9 | 0.07, 0.05 |
+      | 4 | 1,000 | MH-RM | 6 | 371, 321 | 2.5, 2.1 | 0.13, 0.13 | 1.7, 1.7 | 0.08, 0.07 |
+      | 4 | 1,000 | MH-RM, MALA | 7 | 343, 344 | 2.6, 2.6 | 0.11, 0.08 | 1.6, 1.7 | 0.07, 0.05 |
+      | 4 | 1,000 | SOMALA | 5 | 550, 550 | 2.9, 2.9 | 0.08, 0.14 | 0.8, 0.8 | 0.06, 0.08 |
+      | 4 | 1,000 | SOMALA, $n=200$ | 5 | 550, 550 | 3.1, 3.1 | 0.07, 0.08 | 0.8, 1.3 | 0.07, 0.08 |
+      | 4 | 4,000 | MH-RM | 17 | 295, 292 | 5.1, 5.1 | 0.19, 0.20 | 4.4, 4.4 | 0.11, 0.11 |
+      | 4 | 4,000 | MH-RM, MALA | 19 | 292, 294 | 5.7, 5.8 | 0.12, 0.08 | 4.8, 3.2 | 0.07, 0.05 |
+      | 4 | 4,000 | SOMALA | 12 | 550, 550 | 7.0, 7.0 | 0.10, 0.08 | 2.4, 2.4 | 0.08, 0.11 |
+      | 4 | 4,000 | SOMALA, $n=200$ | 18 | 550, 550 | 10.6, 10.6 | 0.08, 0.07 | 1.6, 1.9 | 0.09, 0.08 |
+      | 4 | 16,000 | MH-RM | 56 | 268, 273 | 15.1, 15.4 | 0.24, 0.15 | 14.2, 14.2 | 0.13, 0.07 |
+      | 4 | 16,000 | MH-RM, MALA | 68 | 267, 271 | 18.3, 18.5 | 0.12, 0.10 | 14.9, 17.2 | 0.06, 0.06 |
+      | 4 | 16,000 | SOMALA | 45 | 550, 550 | 26.2, 26.2 | 0.11, 0.08 | 5.2, 5.6 | 0.08, 0.10 |
+      | 4 | 16,000 | SOMALA, $n=200$ | 71 | 550, 550 | 40.2, 40.2 | 0.07, 0.08 | 6.5, 5.1 | 0.08, 0.08 |
+      | 8 | 4,000 | MH-RM | 135 | 291, 304 | 39.6, 41.4 | 0.23, 0.18 | 37.2, 34.2 | 0.12, 0.09 |
+      | 8 | 4,000 | MH-RM, MALA | 136 | 306, 299 | 41.8, 40.8 | 0.20, 0.15 | 34.0, 34.3 | 0.13, 0.11 |
+      | 8 | 4,000 | SOMALA | 116 | 550, 550 | 66.4, 66.4 | 0.09, 0.12 | 11.8, 14.7 | 0.15, 0.10 |
+      | 8 | 4,000 | SOMALA, $n=200$ | 92 | 550, 550 | 53.5, 53.5 | 0.10, 0.11 | 11.5, 9.7 | 0.10, 0.11 |
+      | 8 | 4,000 | SOMALA, start of MH-RM | 116 | 600, 600 | 72.2, 72.2 | 0.11, 0.11 | 30.3, 23.5 | 0.15, 0.10 |
+      | 8 | 4,000 | SOMALA, $n=200$, start of MH-RM | 92 | 550, 550 | 53.5, 53.5 | 0.16, 0.17 | 20.4, 21.5 | 0.10, 0.11 |
+
+      (1) *At the defaults MH-RM is faster and SOMALA is more accurate.* SOMALA takes 1.2–1.7
+      times the time of MH-RM (up to 2.7 with $n=200$) because the rule cannot stop before 550
+      epochs; its error there is 0.05–0.14 against 0.13–0.24. (2) *To the same error of 0.25,
+      SOMALA is faster*, 2–3 times at $D\le4$ and about 3 at $D=8$. Two things explain it: the start from the
+      linear factor model (from the start of MH-RM the ratio at $D=8$ is 1.1–1.8), and the fixed
+      stages of MH-RM, whose error falls below 0.25 mostly when stage II ends and its mean is
+      taken (cycle 250). It says nothing about MH-RM with shorter stages, which was not measured.
+      (3) *After equally long runs the errors are alike* (0.05–0.15), so neither algorithm has a
+      better limit. (4) *MALA does not make MH-RM faster here*: a cycle costs the same or up to a
+      quarter more. The error at the stop is smaller in most runs at $D\ge4$ (0.08–0.20 against
+      0.13–0.24). The paper's claim that MALA wins in higher dimensions is not reproduced up to
+      $D=8$, against five random-walk steps per cycle. (5) *A minibatch of 200 has no advantage*
+      up to $N=16000$: an epoch is slower than one with all persons at $D\le4$ with
+      $N\ge4000$ and a fifth faster at $D=8$, and the errors are alike, not worse. Its use is at the sizes
+      of item 10, first point ($N=30000$, 30 factors). (6) The cycle at which MH-RM stops falls
+      with $N$ (321–371, 292–295, 268–273 at $D=4$) and the error in standard errors does not:
+      `tol` is an absolute change, so a larger sample stops relatively earlier.
+
+      Before the measurement one waste was removed: MH-RM computed the pseudo-inverse of its
+      information matrix in every cycle and used it only when the matrix is singular (170–280 ms
+      a cycle, more than all the rest at $D\le4$). It is now computed only then, and the iterates are bitwise the
+      same. With 1,035 parameters (30 factors) this saves about 1.4 s a cycle, so the 2053 s and
+      2092 s of item 5 would be about 370 s lower. At $D=8$ most of an iteration of both algorithms is the second
+      derivative of the latent distribution by automatic differentiation over all persons;
+      sufficient statistics would make it independent of $N$ (not done). Not measured: GRM and
+      other models, more than 8 factors, a GPU, other batch sizes, more than one data set per
+      condition.
     - *The two largest loadings of facet A5 (#325, checked 2026-12-22).* On the authors'
       IPIP-NEO-300 data our 30-factor fits give 6.2 and 7.5 for items i174 and i204, the paper's
       Table 6 has 6.10 and 6.92; everything else agrees. The difference is that of an unfinished

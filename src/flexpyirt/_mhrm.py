@@ -559,8 +559,11 @@ def _take_step(st: _Static, theta: Array, eta: Array, step: Array) -> tuple[Arra
 
 
 def _solve(mat: Array, vec: Array) -> Array:
+    """Solve ``mat x = vec``; by the pseudo-inverse if ``mat`` is singular (computed only then)."""
     sol = jnp.linalg.solve(mat, vec)
-    return jnp.where(jnp.all(jnp.isfinite(sol)), sol, jnp.linalg.pinv(mat) @ vec)
+    finite = jnp.all(jnp.isfinite(sol))
+    out: Array = jax.lax.cond(finite, lambda: sol, lambda: jnp.linalg.pinv(mat) @ vec)
+    return out
 
 
 @partial(jax.jit, static_argnames=("target",))
