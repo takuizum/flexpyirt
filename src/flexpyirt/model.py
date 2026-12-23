@@ -9,7 +9,8 @@ from typing import Any, Literal
 
 import pandas as pd
 
-from flexpyirt._names import require_str_names
+from flexpyirt._names import names_of, require_str_names
+from flexpyirt._values import to_float_array
 from flexpyirt.copulas import Copula, Frank
 from flexpyirt.errors import IdentificationError, SpecificationError
 from flexpyirt.items import (
@@ -358,7 +359,7 @@ class Model:
             return self.item_names
         if callable(items):
             return tuple(n for n in self.item_names if items(n))
-        chosen = tuple(str(i) for i in items)
+        chosen = tuple(names_of(items, what="items", noun="item"))
         unknown = [i for i in chosen if i not in self.item_names]
         if unknown:
             raise SpecificationError(f"Unknown items: {unknown}.")
@@ -594,8 +595,8 @@ class Model:
         resolved: list[tuple[str, tuple[str, ...]]] = []
         seen_factors: set[str] = set()
         assigned_all: set[str] = set()
-        for raw_name, selector in factors.items():
-            name = str(raw_name)
+        factors_names = names_of(factors, what="with_factors()", noun="factor")
+        for name, selector in zip(factors_names, factors.values(), strict=True):
             if not name.strip():
                 raise SpecificationError("Factor names must be non-empty strings.")
             if name in seen_factors:
@@ -904,8 +905,8 @@ class Model:
         seen = set(seen)
         resolved: list[tuple[str, tuple[str, ...]]] = []
         owner: dict[str, str] = {}
-        for raw_name, selector in specific.items():
-            name = str(raw_name)
+        specific_names = names_of(specific, what="specific", noun="factor")
+        for name, selector in zip(specific_names, specific.values(), strict=True):
             if not name.strip():
                 raise SpecificationError("Factor names must be non-empty strings.")
             if name in seen:
@@ -1004,8 +1005,8 @@ class Model:
         resolved: list[tuple[str, tuple[str, ...]]] = []
         seen: set[str] = set()
         assigned_all: set[str] = set()
-        for raw_name, selector in primary.items():
-            name = str(raw_name)
+        primary_names = names_of(primary, what="primary", noun="factor")
+        for name, selector in zip(primary_names, primary.values(), strict=True):
             if not name.strip():
                 raise SpecificationError("Factor names must be non-empty strings.")
             if name in seen:
@@ -1093,7 +1094,7 @@ class Model:
         covariates : iterable of str
             Names of the covariate columns, in order.
         """
-        names = tuple(str(c) for c in covariates)
+        names = tuple(names_of(covariates, what="with_latent_regression()", noun="covariate"))
         if not names:
             raise SpecificationError("with_latent_regression() needs at least one covariate.")
         return replace(self, latent_regression=names)
@@ -1213,9 +1214,10 @@ class Model:
             )
         if not testlets:
             raise SpecificationError("with_copula() needs at least one testlet.")
-        names = [str(name) for name in testlets]
+        names = names_of(testlets, what="with_copula()", noun="testlet")
         if isinstance(copula, Mapping):
-            families = {str(name): family for name, family in copula.items()}
+            family_names = names_of(copula, what="copula", noun="testlet")
+            families = dict(zip(family_names, copula.values(), strict=True))
             if set(families) != set(names):
                 raise SpecificationError(
                     f"copula must name every testlet exactly; got {sorted(families)} for "
@@ -1224,8 +1226,7 @@ class Model:
         else:
             families = dict.fromkeys(names, Frank() if copula is None else copula)
         resolved: list[tuple[str, tuple[str, ...], Copula]] = []
-        for raw_name, selector in testlets.items():
-            name = str(raw_name)
+        for name, selector in zip(names, testlets.values(), strict=True):
             if isinstance(selector, str):
                 raise SpecificationError(
                     f"Testlet {name!r} items must be an iterable of item names or a callable, "
@@ -1360,7 +1361,8 @@ class Model:
             )
         if design.empty:
             raise SpecificationError("design needs at least one item and one feature.")
-        values = design.to_numpy(dtype=float)
+        features = tuple(names_of(design.columns, what="design columns", noun="feature"))
+        values = to_float_array(design, what="design", columns=[f"Feature {f!r}" for f in features])
         if isinstance(design.index, pd.MultiIndex):
             if design.index.nlevels != 2:
                 raise SpecificationError(
@@ -1371,17 +1373,18 @@ class Model:
                     "param= is only for a design indexed by item; a (item, param) index names "
                     "the parameter of each row."
                 )
-            keys = [(str(item), str(p)) for item, p in design.index]
+            items = names_of(design.index.get_level_values(0), what="design index", noun="item")
+            params = design.index.get_level_values(1)
+            keys = [(item, str(p)) for item, p in zip(items, params, strict=True)]
         else:
             name = "d" if param is None else str(param)
-            keys = [(str(item), name) for item in design.index]
+            items = names_of(design.index, what="design index", noun="item")
+            keys = [(item, name) for item in items]
         rows = tuple(
             (item, p, tuple(float(v) for v in row))
             for (item, p), row in zip(keys, values, strict=True)
         )
-        return replace(
-            self, item_design=rows, design_features=tuple(str(c) for c in design.columns)
-        )
+        return replace(self, item_design=rows, design_features=features)
 
     def _check_item_design(self) -> None:
         """Raise unless the item design is valid for this model (DESIGN.md §39)."""
@@ -1417,6 +1420,9 @@ class Model:
         The groups are given either as keywords or as one positional mapping (insertion order),
         which suits many groups and labels that are not Python identifiers (DESIGN.md §26):
         ``with_groups({"ref": Normal.standard()} | {s: Normal.free() for s in schools})``.
+        A key that is not a ``str`` names the group ``str(key)`` (``1`` is the group ``"1"``), as
+        the labels in ``group=`` do; two keys with the same name, such as ``1`` and ``"1"``, raise
+        :class:`~flexpyirt.errors.SpecificationError` (§15.57).
 
         Every group uses the same latent family: ``Normal``, ``EmpiricalHistogram``,
         :class:`~flexpyirt.DavidianCurve` (same ``degree``) or :class:`~flexpyirt.NormalMixture`
@@ -1441,7 +1447,8 @@ class Model:
                 )
             if not isinstance(groups, Mapping):
                 raise SpecificationError("with_groups() expects a mapping of group name to latent.")
-            latents = {str(name): dist for name, dist in groups.items()}
+            names = names_of(groups, what="with_groups()", noun="group")
+            latents = dict(zip(names, groups.values(), strict=True))
         if len(latents) < 2:
             raise SpecificationError("with_groups() needs at least two groups.")
         for name, dist in latents.items():

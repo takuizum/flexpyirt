@@ -135,7 +135,8 @@ validation/r/run_references.sh
 ```
 
 1 本だけ作り直すなら `validation/r/run_references.sh m1 m2`。mirt を使うスクリプトを新しく足すときは
-`validation/r/setup.R` を `source` し、`run_references.sh` の段のリストに加える。
+`validation/r/setup.R` を `source` し、`run_references.sh` の段のリストに加える。mirt の版を上げるときは
+VALIDATION.ja.md の「参照値の更新手順」に従う（`validation/r/compare_versions.sh <コミット>`）。
 
 flexpyctt と flexpyequate の参照値のスクリプトは、それぞれのリポジトリの `validation/r/` にある。
 

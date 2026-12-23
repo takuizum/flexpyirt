@@ -25,8 +25,10 @@ import pandas as pd
 from numpy.typing import ArrayLike, NDArray
 from scipy.special import logit, ndtri
 
+from flexpyirt._names import encode_labels, label_array, names_of
 from flexpyirt._precision import check_precision, full_precision
 from flexpyirt._progress import check_progress, gibbs_reporter, gibbs_sweep, progress_line
+from flexpyirt._values import to_float_array
 from flexpyirt.errors import ConvergenceWarning, IdentificationError, SpecificationError
 from flexpyirt.experimental import (
     _arviz,
@@ -484,10 +486,14 @@ def _prepare_responses(
     responses: ArrayLike | pd.DataFrame, *, ordinal: bool = False
 ) -> tuple[NDArray[np.float64], tuple[str, ...]]:
     if isinstance(responses, pd.DataFrame):
-        names = tuple(str(c) for c in responses.columns)
-        values = responses.to_numpy(dtype=np.float64, na_value=np.nan)
+        names = tuple(names_of(responses.columns, what="responses columns", noun="item"))
+        if len(set(names)) != len(names):
+            raise SpecificationError("responses has duplicated column names")
+        values = to_float_array(
+            responses, what="responses", columns=[f"Item {name!r}" for name in names]
+        )
     else:
-        values = np.asarray(responses, dtype=np.float64)
+        values = to_float_array(responses, what="responses")
         names = tuple(f"item{j + 1}" for j in range(values.shape[1] if values.ndim == 2 else 0))
     if values.ndim != 2:
         raise SpecificationError(
@@ -533,14 +539,13 @@ def _prepare_groups(
     group: ArrayLike | pd.Series, n_persons: int, reference_group: Hashable | None
 ) -> tuple[NDArray[np.int32], tuple[Hashable, ...]]:
     """Map group labels to indices with the reference group at 0 (others by first appearance)."""
-    labels = group.to_numpy() if isinstance(group, pd.Series) else np.asarray(group)
+    labels = label_array(group)
     if labels.ndim != 1 or labels.shape[0] != n_persons:
         raise SpecificationError(
             f"group must have one label per person ({n_persons}); got shape {labels.shape}"
         )
-    if pd.isna(labels).any():
-        raise SpecificationError("group must not contain missing labels")
-    names = list(pd.unique(labels))
+    first_codes, _, originals = encode_labels(labels, what="group", noun="group", reject_equal=True)
+    names = list(originals)
     if reference_group is not None:
         if reference_group not in names:
             raise SpecificationError(f"reference_group {reference_group!r} is not in group")
@@ -549,7 +554,7 @@ def _prepare_groups(
     if len(names) < 2:
         raise SpecificationError("group must have at least two labels; omit it for one group")
     index = {name: g for g, name in enumerate(names)}
-    codes = np.fromiter((index[x] for x in labels), dtype=np.int32, count=n_persons)
+    codes = np.array([index[x] for x in originals], dtype=np.int32)[first_codes]
     sizes = np.bincount(codes, minlength=len(names))
     if np.any(sizes[1:] < 2):
         small = [names[g] for g in range(1, len(names)) if sizes[g] < 2]
@@ -570,7 +575,7 @@ def _prepare_factors(
     """
     if not isinstance(factors, Mapping) or len(factors) == 0:
         raise SpecificationError("factors must be a non-empty mapping of factor names to items")
-    factor_names = tuple(str(f) for f in factors)
+    factor_names = tuple(names_of(factors, what="factors", noun="factor"))
     if len(set(factor_names)) != len(factor_names) or any(not f for f in factor_names):
         raise SpecificationError(f"factor names must be distinct and non-empty; got {factor_names}")
     index = {name: j for j, name in enumerate(names)}
@@ -583,7 +588,7 @@ def _prepare_factors(
                 f"factor {factor!r} must list item names, not a single string {items!r}"
             )
         else:
-            chosen = [str(item) for item in items]
+            chosen = names_of(items, what=f"factor {factor!r}", noun="item")
         unknown = [item for item in chosen if item not in index]
         if unknown:
             raise SpecificationError(f"factor {factor!r} lists unknown items {unknown}")
@@ -2159,7 +2164,7 @@ def _prepare_covariates(
 ) -> tuple[NDArray[np.float64], tuple[str, ...]]:
     """Return the covariate matrix in the order of the response columns, and its column names."""
     if isinstance(item_covariates, pd.DataFrame):
-        index = [str(i) for i in item_covariates.index]
+        index = names_of(item_covariates.index, what="item_covariates index", noun="item")
         if len(set(index)) != len(index):
             raise SpecificationError("item_covariates has an item in more than one row")
         unknown = sorted(set(index) - set(names))
@@ -2172,13 +2177,12 @@ def _prepare_covariates(
         frame = item_covariates.copy()
         frame.index = index
         frame = frame.loc[list(names)]
-        try:
-            matrix = frame.to_numpy(dtype=float)
-        except (TypeError, ValueError) as error:
-            raise SpecificationError("item_covariates must be numeric") from error
-        columns = tuple(str(c) for c in frame.columns)
+        columns = tuple(names_of(frame.columns, what="item_covariates columns", noun="covariate"))
+        matrix = to_float_array(
+            frame, what="item_covariates", columns=[f"Item covariate {c!r}" for c in columns]
+        )
     else:
-        matrix = np.asarray(item_covariates, dtype=float)
+        matrix = to_float_array(item_covariates, what="item_covariates")
         if matrix.ndim == 1:
             matrix = matrix[:, None]
         if matrix.ndim != 2 or matrix.shape[0] != len(names):

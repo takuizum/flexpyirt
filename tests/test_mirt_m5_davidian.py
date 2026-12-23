@@ -1,9 +1,7 @@
 """V19: Davidian-curve latent distributions vs R mirt + dcurver (VALIDATION.md).
 
-mirt 1.46.1's built-in ``dentype = "Davidian-k"`` applies Woods' linear-interpolation
-``standardizeQuadrature`` to expected counts before running ``nlminb`` on unnormalized
-``dcurver::ddc``, breaks EM monotonicity, disables ``SE = TRUE``, and forbids free mean/variance
-(DESIGN.md §16.4, VALIDATION.md V19). Each reference JSON (from
+mirt's built-in ``dentype = "Davidian-k"`` disables ``SE = TRUE`` and forbids a free mean and
+variance (DESIGN.md §16.4, VALIDATION.md V19). Each reference JSON (from
 ``validation/r/m5_davidian_reference.R``) therefore contains:
 
 1. ``exact``: exact standardized Davidian MMLE evaluated inside ``mirt`` via ``createGroup()``
@@ -12,8 +10,9 @@ mirt 1.46.1's built-in ``dentype = "Davidian-k"`` applies Woods' linear-interpol
 2. ``mirt_builtin`` (for V19a and V19b): built-in ``mirt(..., dentype = "Davidian-k",
    optimizer = "NR", accelerate = "none", TOL = 1e-10)`` estimates, ``logLik``, ``Prior``, and
    ``fscores(..., use_dentype_estimate = TRUE)``, used to verify exact density / log-likelihood /
-   EAP agreement at mirt's parameters and that flexpyirt's exact MMLE reaches a strictly higher
-   log-likelihood.
+   EAP agreement at mirt's parameters and that both maximize the same likelihood. (Up to mirt
+   1.48.5 the interpolating ``standardizeQuadrature`` left mirt 21 and 139 log-likelihood units
+   below the maximum.)
 """
 
 from __future__ import annotations
@@ -24,6 +23,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
+import jax.numpy as jnp
 import numpy as np
 import pandas as pd
 import pytest
@@ -248,41 +248,37 @@ def test_eap_at_exact_reference_parameters(name: str) -> None:
 
 
 # --------------------------------------------------------------------------------------------
-# Built-in mirt(..., dentype="Davidian-k") agreement at mirt's parameters & superiority of MMLE
+# Built-in mirt(..., dentype="Davidian-k"): the same standardized MMLE
 # --------------------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("name", BUILTIN_CASES)
-def test_builtin_mirt_davidian_density_loglik_eap_and_mmle_gain(name: str) -> None:
-    """At mirt's built-in Davidian-k parameters (with mean=mu_z, var=var_z), flexpyirt reproduces
-    mirt's Prior, logLik, and EAP to ~1e-14; a full exact MMLE fit reaches strictly higher loglik.
+def test_builtin_mirt_davidian_density_loglik_eap_and_mmle(name: str) -> None:
+    """At mirt's built-in Davidian-k parameters (mean 0, variance 1), flexpyirt reproduces mirt's
+    Prior, logLik and EAP to ~1e-12, and mirt's estimates are flexpyirt's MMLE.
     """
     case = load(name)
     mb = case.raw["mirt_builtin"]
     phi_cos = [float(x) for x in mb["phi_cos"]]
-    mu_z = float(mb["mu_z"])
-    var_z = float(mb["var_z"])
 
-    # Exact grid weight match with mirt's dcurver::ddc / sum.
-    import jax.numpy as jnp
-
-    params_vec = jnp.asarray([mu_z, var_z, *phi_cos], dtype=jnp.float64)
+    # Exact grid weight match with mirt's standardized density.
+    params_vec = jnp.asarray([0.0, 1.0, *phi_cos], dtype=float)
     w_ours = np.exp(
-        np.asarray(
-            davidian_log_weights(jnp.asarray(case.quad.nodes(), dtype=jnp.float64), params_vec)
-        )
+        np.asarray(davidian_log_weights(jnp.asarray(case.quad.nodes(), dtype=float), params_vec))
     )
     np.testing.assert_allclose(w_ours, np.asarray(mb["prior"], dtype=float), rtol=0, atol=1e-12)
 
     # Exact logLik and EAP match at mirt's parameters.
-    fixed_res = _fixed_eval(case, mb["items"], mean=mu_z, var=var_z, phi_vals=phi_cos)
+    fixed_res = _fixed_eval(case, mb["items"], mean=0.0, var=1.0, phi_vals=phi_cos)
     ref_ll = float(mb["loglik"])
     assert abs(fixed_res.loglik - ref_ll) <= 1e-12 * abs(ref_ll)
     sc = fixed_res.score(case.eap_patterns, method="EAP")
     np.testing.assert_allclose(sc["theta"].to_numpy(), mb["eap"]["theta"], rtol=0, atol=1e-12)
     np.testing.assert_allclose(sc["se"].to_numpy(), mb["eap"]["se"], rtol=0, atol=1e-12)
 
-    # Full exact MMLE fit achieves strictly higher marginal log-likelihood than mirt's
-    # standardizeQuadrature algorithm.
+    # The full fit reaches the same maximum.
     full_res = fitted(name, squarem=True, se="oakes")
-    assert full_res.loglik > ref_ll + 10.0
+    assert full_res.loglik == pytest.approx(ref_ll, rel=1e-6)
+    assert full_res.loglik >= ref_ll - 1e-6
+    for d, value in enumerate(phi_cos, start=1):
+        assert float(full_res.latent[f"phi_{d}"].iloc[0]) == pytest.approx(value, abs=1e-4)

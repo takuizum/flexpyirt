@@ -148,15 +148,15 @@ Bock–Aitkin EM algorithm (Bock & Aitkin, 1981).
 | Argument | Type | Description |
 |---|---|---|
 | `spec` | `Model` | Model specification |
-| `data` | DataFrame / polars DataFrame / 2-D array | One row per respondent, one column per item. Values `0..K-1`, missing as NaN. Columns must be exactly the model's items |
-| `group` | array (one label per row), optional | Group labels for a multiple-group model; the group names declared in `Model.with_groups()` |
+| `data` | DataFrame / polars DataFrame / 2-D array | One row per respondent, one column per item. Values `0..K-1`, missing as NaN, `None` or `pd.NA`; numeric strings are read as numbers, and any other cell raises `SpecificationError`. Columns must be exactly the model's items |
+| `group` | array (one label per row), optional | Group labels for a multiple-group model; the group names declared in `Model.with_groups()`. A label is matched as a string, so the integer `1` is the group `"1"`. Different labels with the same string (`1` and `"1"`) and missing labels raise `SpecificationError`, here and in every other function with `group` |
 | `table` | DataFrame, optional | An edited `Model.parameter_table()`. Overrides the fixed values, equalities, priors and starting values of `spec` |
 | `item_names` | list[str], optional | Column names when `data` is an array |
 | `method` | `BAEM` / `MHRM` / `SOMALA`, optional | EM settings (default `BAEM()`), or [`MHRM`](#mhrm) for Metropolis–Hastings Robbins–Monro estimation or [`SOMALA`](#somala) for stochastic optimisation by MALA with minibatches (both need `key`; then `quadrature` is the quadrature of the result, used for its `loglik`, scores and other methods, and `se` is `"louis"` or `None`, the default `"oakes"` being read as `"louis"`) |
 | `quadrature` | `Quadrature`, optional | Quadrature grid (default: 61 points on $[-6, 6]$ for 1 factor, 31 per dimension for 2 factors, 15 per dimension for 3 factors) |
 | `se` | `"oakes"` / `"hessian"` / `"sandwich"` / `"crossprod"` / `"louis"` / `None` | Standard-error method (`"louis"` only with `method=MHRM()`: Louis' identity with Monte Carlo averages from the sampler at the estimate): the inverse observed information (`"oakes"`, `"hessian"`), the inverse cross-product of the per-pattern scores (`"crossprod"`, mirt `SE.type = "crossprod"`) or the robust sandwich covariance (`"sandwich"`, mirt `SE.type = "sandwich"`). All include the prior Hessian under MAP. With `weights`, `"sandwich"` is the design-based covariance $H^{-1}(\sum_i w_i^2 s_i s_i^\top)H^{-1}$ and `"crossprod"` uses $\sum_i w_i s_i s_i^\top$ (as mirt). `"sandwich"` and `"crossprod"` raise `SpecificationError` with `DavidianCurve` or `NormalMixture` and for bifactor and two-tier models. `None` skips it |
 | `weights` | array (one number per row), optional | Sampling (survey) weights, finite and non-negative (mirt's `survey.weights`). The estimates maximize $\sum_i w_i\log L_i$. Weights are used as given (not rescaled); rows with weight 0 are ignored; integer weights are the same as repeating rows. `se="oakes"` / `"hessian"` / `"crossprod"` then estimate the inverse weighted information, which is valid for frequency weights only, not for sampling weights (a `FlexpyirtWarning` says so); use `se="sandwich"` |
-| `cluster` | array (one label per row), optional | Cluster label of each row (for example the school), any hashable values, for the cluster-robust sandwich (`se="sandwich"` only, else `SpecificationError`). The weighted scores are summed within clusters and the middle matrix is $\frac{G}{G-1}\sum_c u_c u_c^\top$; at least two clusters are required |
+| `cluster` | array (one label per row), optional | Cluster label of each row (for example the school), any hashable values of one type (`1` mixed with `"1"` or `1.0`, and missing labels, raise `SpecificationError`), for the cluster-robust sandwich (`se="sandwich"` only, else `SpecificationError`). The weighted scores are summed within clusters and the middle matrix is $\frac{G}{G-1}\sum_c u_c u_c^\top$; at least two clusters are required |
 | `covariates` | DataFrame / 2-D array, optional | Person covariates of a latent regression declared with [`Model.with_latent_regression`](#modelwith_latent_regression): a DataFrame holding the declared columns, or an `(N, C)` array in their order; numeric and finite. Required for such a model and an error otherwise. Every `se` works, including `"sandwich"` with `weights` and `cluster` |
 | `n_starts` | int, default 1 | Number of starting values. Start 1 is the usual one; starts $2..M$ add $N(0, s^2)$ noise to every free parameter on its unconstrained scale (identity if unbounded, $\log$ of the distance to a single bound, $\operatorname{logit}$ between two bounds). All starts are estimated together; the result is the converged start with the highest log posterior (among all starts if none converged; ties within rounding go to the earliest start), and `FitResult.starts` lists them |
 | `start_scale` | float, default 0.5 | Standard deviation $s$ of the start perturbations |
@@ -445,8 +445,8 @@ $\binom{J}{2}$ pairwise cross-products (matching mirt's default `M2(type = "M2*"
 $M_2$ for dichotomous items). The Jacobian $\Delta_2 = \partial\pi_2/\partial\eta^\top$ includes
 every free item and latent parameter (shared parameters once) via JAX autodiff. Confirmatory
 multidimensional models (`with_factors()`) are integrated over the fitted product grid, and
-$\Delta_2$ has a column for every free factor correlation (mirt's `M2()` omits the latent columns,
-so its value is slightly larger). For a multiple-group model the margins of the $G$ groups are
+$\Delta_2$ has a column for every free factor correlation (`M2()` in mirt 1.48.5 and
+earlier omits the latent columns, so its value is slightly larger). For a multiple-group model the margins of the $G$ groups are
 stacked (block-diagonal covariance, the rows of group $g$ in $\Delta_2$ scaled by
 $\sqrt{N_g/N}$), so $df = G(J+\binom J2) - k$. With missing responses each margin is the mean over
 the respondents who answered its item(s), and the covariance is the exact one of these
@@ -1192,8 +1192,9 @@ model.with_groups(groups=None, /, **latents) -> Model
 Make a multiple-group model. Keyword order defines the groups, and **the first group is the
 reference group**. At least two groups. Example:
 `model.with_groups(ref=Normal.standard(), focal=Normal.free())`. The groups can instead be one
-positional mapping (insertion order; keys are converted to `str`), for many groups or labels that
-are not identifiers: `model.with_groups({"ref": Normal.standard()} | {s: Normal.free() for s in
+positional mapping (insertion order; keys are converted to `str`, and two keys that become the same
+string, such as `1` and `"1"`, raise `SpecificationError`), for many groups or labels that are not
+identifiers: `model.with_groups({"ref": Normal.standard()} | {s: Normal.free() for s in
 schools})`. Passing both a mapping and keywords raises `SpecificationError`. Every group uses the
 same latent family: `Normal`, `EmpiricalHistogram`, `DavidianCurve` (same `degree`) or
 `NormalMixture` (same `n_components`). With two or more groups the E-step runs over

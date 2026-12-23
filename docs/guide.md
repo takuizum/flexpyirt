@@ -106,7 +106,14 @@ df = pd.DataFrame(simulate_2pl(a_true, d_true, rng.normal(0, 1, 1500), rng), col
 - A pandas DataFrame, a polars DataFrame or a 2-D numpy array. For an array, pass the column names
   with `item_names=` (without it, columns are taken in the model's item order).
 - Values are category numbers `0, 1, ..., K-1`; dichotomous items are 0/1. **Missing is NaN**
-  (missing at random; it is left out of the likelihood).
+  (missing at random; it is left out of the likelihood). `None`, `pd.NA`, polars nulls and masked
+  array entries are missing too.
+- Cells of mixed types are fine if they read as numbers: `1`, `"1"` and `True` are all category 1.
+  Any other cell, including the strings `"NA"`, `"nan"` and `""`, is an error that names the item,
+  the row and the type.
+- **Labels** (groups, clusters, covariate names, testlet names, item lists) are matched as strings,
+  so an integer label works. Two different labels with the same string (`1` and `"1"`) and missing
+  labels are errors. Weights and covariate values are read like responses, but must not be missing.
 - Columns that are not in the model, or model items missing from the data, are errors. Drop extra
   columns first.
 - Every category of an item with estimated parameters must appear at least once in the data
@@ -416,7 +423,8 @@ print(res_w.loglik, res_w.bic)
   small-sample factor $G/(G-1)$ for $G$ clusters, so the standard errors account for the
   correlation of respondents in the same school. It needs `se="sandwich"` and at least two
   clusters, works with or without `weights`, and clusters may span the groups of a
-  multiple-group model. Strata and finite-population corrections are not supported.
+  multiple-group model. Cluster labels must have one type: `1` mixed with `"1"` or `1.0` is an
+  error. Strata and finite-population corrections are not supported.
 
 ```python
 schools = np.repeat(np.arange(40), len(df) // 40 + 1)[: len(df)]  # one label per row
@@ -688,9 +696,9 @@ null model (polytomous models report `NaN` for `tli` and `cfi`, because the inde
 model is defined for dichotomous items only).
 It needs a `Normal` latent distribution (or a `DavidianCurve` in a single-group model) and works for unidimensional models and confirmatory
 models with two or three factors (`with_factors()`), with one group or several. With free factor
-correlations (or a free latent mean or variance) the value is slightly smaller than mirt's `M2()`,
-which leaves these parameters out of the derivative matrix while counting them in the degrees of
-freedom. Bifactor and two-tier models are not supported yet by `m2()` or `item_fit()`.
+correlations (or a free latent mean or variance) the value is slightly smaller than that of `M2()` in
+mirt 1.48.5 and earlier, which left these parameters out of the derivative matrix while counting them
+in the degrees of freedom. Bifactor and two-tier models are not supported yet by `m2()` or `item_fit()`.
 
 ```python
 m2_table = res.m2(df)  # m2, df, p, rmsea, rmsea_5, rmsea_95, srmsr, tli, cfi
@@ -709,8 +717,8 @@ print(m2_table.round(3))
   completely at random (MCAR, for example randomly assigned booklets or skipped items unrelated to
   ability); when missingness depends on the observed responses it is not. Every pair of items must
   have been answered together by at least one respondent; designs where some items are never given
-  together raise `SpecificationError`. mirt's `M2()` uses an approximate weighting here, so its value
-  can differ noticeably from flexpyirt's.
+  together raise `SpecificationError`. Up to mirt 1.48.5, `M2()` used an approximate weighting
+  here, so its value can differ noticeably from flexpyirt's.
 - **MAP fits** (`prior()`): the statistic is evaluated at the MAP estimates, and every free
   parameter counts against the degrees of freedom, as in mirt. The reference distribution still
   holds because priors do not change the large-sample behaviour of the estimates; a strong prior
@@ -1419,7 +1427,8 @@ print(mg.items[mg.items["item"] == "q01"])  # anchors have the same values in bo
 ```
 
 - `group=` gives each row's group label. Labels must match the groups declared in
-  `with_groups()`.
+  `with_groups()`. Integer labels match as strings (`1` is the group `"1"`); mixing `1` and `"1"`,
+  or a missing label, is an error.
 - By default, parameters of items that are not made equal are **estimated separately per group**
   (mirt `multipleGroup`'s default).
 - `equal_across_groups(items=..., params=["a"])` makes only some parameters equal. `items=`
@@ -1557,7 +1566,7 @@ joint = mg.lagrange(mg_df, [["focal.q01.a", "focal.q01.d"]], group=group)  # df 
 The statistic is $\mathbf s^\top\mathbf I^{-1}\mathbf s$ with the score and the observed
 information of the released model at the restricted estimates; it is asymptotically equivalent
 to the likelihood-ratio test. Validated against a recomputation from mirt (mirt's own
-`lagrange()` gives different, incorrect values; see [Accuracy and validation](accuracy.md)).
+`lagrange()` gives a different, incorrect value when an equality is split; see [Accuracy and validation](accuracy.md)).
 With sampling weights, pass the fit's `weights=` (and `cluster=`): the statistic then uses the
 design-based variance of the weighted score (the generalized score test of Boos, 1992, and Rao,
 Scott & Skinner, 1998), validated against an R recomputation.

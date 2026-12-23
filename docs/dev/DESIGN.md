@@ -2050,6 +2050,57 @@ data-independent shapes (§15.21).
       `_grid_batch_size`. On the compute machine: the dense-grid checks of item 52 (three 3PL
       models, 400001 points), the compressed case for $k$ up to 1000, the #287 case, the 2-D and
       3-D lattice checks of item 53 and the mirt references pass unchanged.
+57. **Group labels that share a name are an error (#290)**: a group is matched by its name, the
+    label as a string, so integer labels keep working (`1` is the group `"1"`), unlike item
+    names (item 51), which must be `str`. Before #290 the labels went through
+    `np.asarray(group).astype(str)`, so `[1, "1", 2]` was estimated as two groups without a word.
+    - **Rule.** When different labels become the same name, `SpecificationError` lists them with
+      their types (`1 (int), '1' (str)`). Two labels are the same when their kind (`str`, `bool`,
+      `int`, `float`, else the type) and value agree, with NumPy scalars counted as their Python
+      value: `1` and `np.int64(1)` are one group; `1` / `"1"`, `True` / `"True"`, `1.0` / `"1.0"`
+      and `b"1"` / `"1"` collide.
+    - **`1`, `1.0` and `True`** are equal in Python but have the names `"1"`, `"1.0"` and `"True"`,
+      so they do not collide: each is its own group if declared, otherwise "not declared".
+      `np.asarray` made them one group in a list; a list or tuple of mixed types now becomes an
+      object array (`_names.label_array`), so a list and an object array give the same
+      result. As a consequence a list such as `[1, 2.5]` has the names `"1"` and `"2.5"`, not
+      `"1.0"` and `"2.5"`.
+    - **Missing labels** (NaN, `None`, `pd.NA`, polars null) are always an error, as for
+      `cluster=`. Before, they became `"nan"`, `"None"` or `"<NA>"`, which a group of that name
+      took in. The strings `"nan"` and `"None"` are ordinary labels.
+    - **Where.** `coerce_groups` (fit, scoring, bootstrap, DIF, curves, information,
+      classification, simulation with covariates), `simulate_responses(theta=, group=)`, which had
+      its own copy of the conversion, the keys of the `with_groups()` mapping (`{1: ..., "1": ...}`
+      silently lost a group) and of `n_obs`, and the experimental Gibbs samplers. The samplers
+      keep the original labels as group names, so there equal labels of different types (`1` and
+      `True`) are an error too.
+    - **Limit.** An array the caller already converted (`np.array([1, "1"])` is an array of
+      strings) holds no trace of the original types.
+    - **Cost.** The distinct labels are named once (§28.4). Object arrays are keyed by (type,
+      value); $10^6$ rows and 200 groups take 0.20–0.29 s, against 0.17–0.33 s before.
+58. **Two rules for mixed types and missing values (#366)**: every input is either labels or
+    numbers, and each kind has one conversion.
+    - **Labels** (`_names.py`: `names_of`, `encode_labels`): groups, clusters, covariate, testlet,
+      factor, feature, form, model and administration names, and lists of items. Item 57's rule
+      holds for all of them: matched by `str(label)`, different labels with one name and missing
+      labels raise `SpecificationError`. Names of response columns stay `str` only (item 51), except
+      in `polychoric()` and the Gibbs samplers, which always took other labels.
+    - **Labels without declared names** (`cluster=`, the samplers' `group`): `1`, `1.0` and `True`
+      are equal in Python but have different names. No declaration can reveal the split, so they
+      raise too. Before, `cluster=` kept `1` and `"1"` apart and changed the standard errors.
+    - **Numbers** (`_values.to_float_array`): responses, weights, person and item covariates, item
+      designs. A cell counts if it reads as a number, so `1`, `"1"` and `True` are 1: unlike two
+      labels, they can mean only one thing. Missing is None, NaN, `pd.NA`, NaT, a polars null or a
+      masked entry, never a string: `"nan"` was read as missing before, while `"NA"` raised a bare
+      `ValueError`. The error gives the column, the first bad row, the value and its type.
+    - **Missing numbers** are missing responses (MAR); for weights, covariates and designs they are
+      an error.
+    - **polars** frames are converted column by column through NumPy (`to_pandas` needs pyarrow).
+      `covariates=` now matches polars columns by name; before, it took them by position.
+    - **Not covered**: flexpyctt has its own conversion.
+    - **Cost.** Each distinct cell is parsed once per column. For 200,000 × 40 responses: numeric
+      columns 0.24 s (0.25 s before), object 1.2 s (0.6 s), `Int64` 0.6 s (0.25 s), strings 0.9 s
+      (1.0 s).
 
 
 ## 16. Implementation decisions (M5)
@@ -2137,8 +2188,8 @@ data-independent shapes (§15.21).
    locally identified with residual degrees of freedom from first- and second-order moments and
    returns `NaN` for `m2`, `p`, RMSEA, its CI, `tli` and `cfi` (keeping `df` and `srmsr` finite);
    it never pairs an $(s - r)$-dimensional quadratic form with $df = s - q$.
-   **Free latent parameters in $\Delta_2$**: mirt 1.46.1 excludes free latent mean/variance columns
-   from $\Delta_2$ while still subtracting them in $df$. Following Maydeu-Olivares & Joe (2005,
+   **Free latent parameters in $\Delta_2$**: mirt up to 1.48.5 excludes free latent mean/variance columns
+   from $\Delta_2$ while still subtracting them in $df$ (mirt 1.49 includes them). Following Maydeu-Olivares & Joe (2005,
    2006), flexpyirt includes every free parameter (item and latent) in $\Delta_2$ by default; the
    internal helper `_m2.m2_statistic` accepts a private `_latent_in_delta: bool = True` flag so
    validation tests can verify both the theoretical definition and agreement with mirt when set to
@@ -2233,7 +2284,7 @@ data-independent shapes (§15.21).
    in `tests/test_m5_davidian.py`). The latent M-step maximizes
    $Q^{\text{lat}}=\sum_q \bar n_q\log w_q$ with the existing masked Newton (`_newton.py`),
    keeping EM monotone (non-decreasing), SQUAREM working without special cases, and Oakes == Hessian SEs
-   exact to $\sim 10^{-12}$ (by contrast, mirt 1.46.1 applies Woods' linear-interpolation
+   exact to $\sim 10^{-12}$ (by contrast, mirt up to 1.48.5 applies Woods' linear-interpolation
    `standardizeQuadrature` to expected counts before calling `nlminb` on unnormalized `ddc`,
    which breaks EM monotonicity, disables `SE = TRUE`, and forbids free mean/variance; on V19a it
    stops at a point that is non-stationary for mirt's own discretized likelihood (score
@@ -2377,7 +2428,7 @@ data-independent shapes (§15.21).
      highest-$\theta$ categories are determined from the effective category slopes
      $s_c=a\,\mathrm{ak}_c$ ($s_{y_j}=\min_c s_c$ and $s_{y_j}=\max_c s_c$ with $a\neq 0$), which
      handles non-monotone categories ($\mathrm{ak}_k<0$ or $\mathrm{ak}_k>K-1$) and reduces to
-     $0$ and $K-1$ when $0\le\mathrm{ak}_k\le K-1$. This deliberately differs from mirt 1.46.1,
+     $0$ and $K-1$ when $0\le\mathrm{ak}_k\le K-1$. This deliberately differs from mirt up to 1.48.5 (1.49 agrees),
      whose `fscores(method = "ML")` returns $\mp\infty$ for every all-category-0 /
      all-top-category pattern regardless of $\mathrm{ak}$: with $\mathrm{ak}_1<0$ the all-0 pattern
      has an interior ML estimate, which flexpyirt returns (VALIDATION.md V23).
@@ -2494,7 +2545,7 @@ data-independent shapes (§15.21).
    (Richardson-Hessian SEs and EAPs in R), and refits built-in `mirt(dentype = "mixture-k")` on
    the image grid $z_q=M+\sqrt V\theta_q$ (asymmetric `theta_lim`), mapping its estimates and
    EAPs to flexpyirt's scale: 2PL $k=2$ (bimodal), GRM $k=2$ (small component) and GPCM $k=3$
-   (121 grid points; VALIDATION.md V22). SEs are checked against the R Richardson Hessian, because mirt 1.46.1's
+   (121 grid points; VALIDATION.md V22). SEs are checked against the R Richardson Hessian, because in mirt up to 1.48.5
    `SE.type = "Oakes"` for mixtures is not the observed information (its latent SEs are several
    times too small, close to the complete-data SEs with known class membership).
 8. **Dimensionality diagnostics (plan, decided 2026-11-24; nothing implemented yet)**:
@@ -2878,7 +2929,8 @@ data-independent shapes (§15.21).
     there although it is subtracted in $df$. flexpyirt keeps every free parameter in $\Delta_2$
     (Maydeu-Olivares & Joe, 2005, 2006); its $M_2$ is therefore slightly smaller than mirt's for
     a model with free correlations ($3\times10^{-7}$ to $7\times10^{-4}$ relative in V39). The
-    private `_latent_in_delta=False` reproduces mirt's value. **Identification from the
+    private `_latent_in_delta=False` reproduces the value of mirt up to 1.48.5; mirt 1.49 includes the
+    columns and agrees with the default. **Identification from the
     margins** is checked as before (rank of $\Delta_2$, $df>0$): for example a three-category
     GRM item has more free parameters than a small test has rows involving it, and a factor
     measured by a single item is not identified.
@@ -2999,7 +3051,7 @@ data-independent shapes (§15.21).
     =\Delta_c^\top\{\hat p-\pi(\eta_0)\}+O_p(N^{-1})$ for **any** $\sqrt N$-consistent
     $\hat\eta$, so the null distribution depends only on the asymptotic covariance of the sample
     margins $\hat p$, never on that of $\hat\eta$ (Maydeu-Olivares & Joe, 2005, 2006).
-    **What mirt 1.46.1 does** (read from the source of `M2()`): (i) on a `MultipleGroupClass` it
+    **What mirt 1.46.1 does** (read from the source of `M2()`; mirt 1.49 agrees with the statistic above, V42): (i) on a `MultipleGroupClass` it
     computes margins, $\Xi_2$ and $\Delta$ per group, stacks the residuals
     $\sqrt{N_g}(\hat p_g-\pi_g)$, makes $\Xi$ and $\Delta$ block-diagonal over groups, sums the
     columns of parameters constrained equal across groups, and uses $df=G\,s-q$ and
@@ -6090,7 +6142,7 @@ two groups.
 5. **Singular information.** If $\mathbf I$ is singular (a release that is not identified, such
    as a free latent mean without an anchor), `X2` is NaN.
 6. **Not supported.** `EmpiricalHistogram` (`SpecificationError`). Sampling weights: item 8.
-7. **mirt's `lagrange()` (V66).** It is wrong in two ways.
+7. **mirt's `lagrange()` (V66).** It is wrong in two ways (the first is fixed in mirt 1.49).
    - **Information for the wrong model.** It refits `mirt(dat, model, sv = ...)` without the
      item type or the constraints, so for the LSAT7 Rasch case the matrix is that of a 2PL with
      a fixed latent variance: $[\mathbf I^{-1}]_{11}$ 0.0289 instead of 0.0366.

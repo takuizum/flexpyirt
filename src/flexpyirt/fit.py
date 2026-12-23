@@ -175,10 +175,14 @@ def fit(
     spec : Model
         Model specification.
     data : DataFrame or array-like
-        Responses (persons × items) coded ``0..K-1``; NaN is missing (MAR). Columns must be
-        exactly the model's items.
+        Responses (persons × items) coded ``0..K-1``; NaN, None and NA are missing (MAR).
+        Numeric strings are read as numbers; any other cell raises
+        :class:`~flexpyirt.errors.SpecificationError`. Columns must be exactly the model's items.
     group : array-like, optional
-        Group label of each row for a multiple-group model (see ``Model.with_groups``).
+        Group label of each row for a multiple-group model (see ``Model.with_groups``). A label
+        belongs to the group named ``str(label)``, so integer labels are accepted. Different
+        labels with the same name (``1`` and ``"1"``) and missing labels raise
+        :class:`~flexpyirt.errors.SpecificationError`.
     table : DataFrame, optional
         Edited parameter table from ``spec.parameter_table(data)``; takes precedence over
         ``spec``.
@@ -224,8 +228,9 @@ def fit(
         is a valid variance estimate only for frequency weights (repeated rows), not for sampling
         weights; a ``FlexpyirtWarning`` says so. Use ``se="sandwich"`` for sampling weights.
     cluster : array-like, optional
-        Cluster label of each row (for example the school), any hashable values, for the
-        cluster-robust sandwich (requires ``se="sandwich"``). The weighted scores
+        Cluster label of each row (for example the school), any hashable values of one type
+        (``1`` mixed with ``"1"`` or ``1.0`` is an error), for the cluster-robust sandwich
+        (requires ``se="sandwich"``). The weighted scores
         :math:`w_i s_i` are summed within each cluster, :math:`u_c=\sum_{i\in c}w_i s_i`, and
         the middle matrix is :math:`\frac{G}{G-1}\sum_c u_c u_c^\top` over the :math:`G`
         clusters (Binder, 1983; Williams, 2000). At least two clusters are required. Clusters

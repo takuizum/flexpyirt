@@ -139,15 +139,15 @@ Bock–Aitkin EM による周辺最尤推定（事前分布を付けた場合は
 | 引数 | 型 | 説明 |
 |---|---|---|
 | `spec` | `Model` | モデルの指定 |
-| `data` | DataFrame / polars DataFrame / 2 次元配列 | 行が回答者・列が項目。値は `0..K-1`、欠測は NaN。列はモデルの項目とちょうど一致すること |
-| `group` | 配列（長さ = 行数）, 任意 | 多母集団モデルの群ラベル。`Model.with_groups()` で宣言した群名 |
+| `data` | DataFrame / polars DataFrame / 2 次元配列 | 行が回答者・列が項目。値は `0..K-1`、欠測は NaN・`None`・`pd.NA`。数値の文字列は数値として読み、それ以外のセルは `SpecificationError`。列はモデルの項目とちょうど一致すること |
+| `group` | 配列（長さ = 行数）, 任意 | 多母集団モデルの群ラベル。`Model.with_groups()` で宣言した群名。文字列にして照合するので、整数の `1` は群 `"1"` になる。文字列にすると同じになる異なるラベル（`1` と `"1"`）と欠測のラベルは `SpecificationError`（`group` を取るほかの関数でも同じ） |
 | `table` | DataFrame, 任意 | `Model.parameter_table()` を編集した表。指定すると `spec` の固定・等値・事前分布・初期値より優先 |
 | `item_names` | list[str], 任意 | `data` が配列のときの列名 |
 | `method` | `BAEM` / `MHRM` / `SOMALA`, 任意 | EM の設定（既定 `BAEM()`）、または Metropolis–Hastings Robbins–Monro 推定の [`MHRM`](#mhrm)、MALA とミニバッチによる確率的最適化の [`SOMALA`](#somala)（どちらも `key` が必要。このとき `quadrature` は結果の求積で、その `loglik`・採点・その他の機能に使う。`se` は `"louis"` か `None` で、既定の `"oakes"` は `"louis"` と読む） |
 | `quadrature` | `Quadrature`, 任意 | 求積格子（既定: 1 因子は 61 点、2 因子は各軸 31 点、3 因子は各軸 15 点、いずれも $[-6, 6]$） |
 | `se` | `"oakes"` / `"hessian"` / `"sandwich"` / `"crossprod"` / `"louis"` / `None` | 標準誤差の計算方法（`"louis"` は `method=MHRM()` のときだけ。推定値でのサンプラーのモンテカルロ平均による Louis の恒等式）: 観測情報行列の逆行列（`"oakes"`・`"hessian"`）、パターンごとのスコアのクロス積の逆行列（`"crossprod"`。mirt の `SE.type = "crossprod"`）、ロバストなサンドイッチ共分散（`"sandwich"`。mirt の `SE.type = "sandwich"`）。どれも MAP 時は事前分布の Hessian を含む。`weights` があるとき、`"sandwich"` は標本設計に基づく共分散 $H^{-1}(\sum_i w_i^2 s_i s_i^\top)H^{-1}$、`"crossprod"` は（mirt と同じく）$\sum_i w_i s_i s_i^\top$ を使う。`"sandwich"`・`"crossprod"` は `DavidianCurve`・`NormalMixture`、双因子・two-tier モデルでは `SpecificationError`。`None` なら計算しない |
 | `weights` | 配列（長さ = 行数）, 任意 | 標本ウェイト。有限で非負の数（mirt の `survey.weights`）。推定値は $\sum_i w_i\log L_i$ を最大化する。ウェイトは与えられたまま使う（再スケールしない）。ウェイト 0 の行は無視する。整数ウェイトは行の繰り返しと同じ。このとき `se="oakes"` / `"hessian"` / `"crossprod"` は重み付き情報行列の逆行列を推定し、度数ウェイトでのみ正しく、標本ウェイトでは正しくない（`FlexpyirtWarning` で知らせる）。`se="sandwich"` を使う |
-| `cluster` | 配列（長さ = 行数）, 任意 | 各行のクラスタのラベル（学校など）。ハッシュ可能な値なら何でもよい。クラスタロバストなサンドイッチに使う（`se="sandwich"` のときだけ。それ以外は `SpecificationError`）。重み付きスコアをクラスタ内で合計し、中央の行列を $\frac{G}{G-1}\sum_c u_c u_c^\top$ とする。クラスタは 2 つ以上必要 |
+| `cluster` | 配列（長さ = 行数）, 任意 | 各行のクラスタのラベル（学校など）。ハッシュ可能な値なら何でもよいが、1 つの型に揃える（`1` に `"1"` や `1.0` が混ざる場合と、欠測のラベルは `SpecificationError`）。クラスタロバストなサンドイッチに使う（`se="sandwich"` のときだけ。それ以外は `SpecificationError`）。重み付きスコアをクラスタ内で合計し、中央の行列を $\frac{G}{G-1}\sum_c u_c u_c^\top$ とする。クラスタは 2 つ以上必要 |
 | `covariates` | DataFrame / 2 次元配列, 任意 | [`Model.with_latent_regression`](#modelwith_latent_regression) で宣言した潜在回帰の、受験者の共変量。宣言した列を持つ DataFrame か、その順に列を並べた `(N, C)` 配列。数値で有限。潜在回帰のモデルでは必須で、それ以外ではエラー。`se` はどれも使える（`weights`・`cluster` つきの `"sandwich"` も） |
 | `n_starts` | int, 既定 1 | 初期値の数。初期値 1 は通常の初期値で、初期値 $2..M$ は各自由パラメタに制約のない尺度（境界がなければそのまま、境界が 1 つならその距離の $\log$、2 つの境界の間なら $\operatorname{logit}$）で $N(0, s^2)$ のノイズを加える。すべての初期値をまとめて推定し、収束した初期値のうち（どれも収束しなければ全初期値のうち）対数事後が最も高いものを結果とする（丸め誤差の範囲の同点は番号の小さい初期値）。`FitResult.starts` に一覧がある |
 | `start_scale` | float, 既定 0.5 | 初期値の摂動の標準偏差 $s$ |
@@ -410,7 +410,7 @@ Maydeu-Olivares & Joe (2005, 2006) による限定情報の適合度統計量 $M
 （mirt の既定 `M2(type = "M2*")` に対応。2 値項目では厳密に $M_2$）。ヤコビ行列
 $\Delta_2 = \partial\pi_2/\partial\eta^\top$ は JAX 自動微分により、すべての自由な項目・潜在分布パラメタを含む
 （共有パラメタは 1 回）。確認的多次元モデル（`with_factors()`）では推定時の直積格子の上で積分し、$\Delta_2$ は自由な
-因子間相関ごとに 1 列を持つ（mirt の `M2()` は潜在分布の列を入れないので、値がわずかに大きい）。多母集団モデルでは
+因子間相関ごとに 1 列を持つ（mirt 1.48.5 以前の `M2()` は潜在分布の列を入れないので、値がわずかに大きい）。多母集団モデルでは
 $G$ 群の周辺を並べ（共分散はブロック対角、$\Delta_2$ の群 $g$ の行を $\sqrt{N_g/N}$ 倍する）、$df = G(J+\binom J2) - k$。
 欠測があるときは各周辺をその項目に答えた回答者の平均とし、共分散は欠測が完全にランダムなときのこれらの平均の厳密な共分散を
 使う。MAP 推定は MAP 推定値で計算し、自由パラメタはすべて $k$ に数える（mirt と同じ。
@@ -1083,7 +1083,7 @@ model.with_groups(groups=None, /, **latents) -> Model
 
 多母集団モデルにする。キーワード引数の順で群を定義し、**最初の群が参照群**。2 群以上が必要。
 例: `model.with_groups(ref=Normal.standard(), focal=Normal.free())`。群は位置引数のマッピング 1 つでも渡せる
-（挿入順。キーは `str` に変換）。群が多いときや識別子でないラベルに使う:
+（挿入順。キーは `str` に変換し、`1` と `"1"` のように同じ文字列になるキーがあれば `SpecificationError`）。群が多いときや識別子でないラベルに使う:
 `model.with_groups({"ref": Normal.standard()} | {s: Normal.free() for s in schools})`。マッピングと
 キーワードの両方を渡すと `SpecificationError`。全群が同じ潜在分布の族（`Normal`・`EmpiricalHistogram`・同じ `degree` の
 `DavidianCurve`・同じ `n_components` の `NormalMixture`）を使う。

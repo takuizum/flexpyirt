@@ -30,7 +30,7 @@ suppressMessages({
 out_dir <- file.path("tests", "reference")
 dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
 TOL <- 1e-10
-quad <- list(quadpts = 61, theta_lim = c(-6, 6))
+quad <- list(quadpts = 101, theta_lim = c(-10, 10))
 common <- list(TOL = TOL, accelerate = "none", optimizer = "NR", verbose = FALSE,
                quadpts = quad$quadpts, technical = list(NCYCLES = 100000, theta_lim = quad$theta_lim))
 

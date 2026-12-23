@@ -15,6 +15,7 @@ import pandas as pd
 from scipy import stats
 
 from flexpyirt._dif import information_criteria
+from flexpyirt._names import names_of
 from flexpyirt.errors import FlexpyirtWarning, SpecificationError
 from flexpyirt.result import FitResult
 
@@ -130,7 +131,7 @@ def compare_fits(*results: FitResult, names: Sequence[str] | None = None) -> pd.
     else:
         if isinstance(names, str):
             raise SpecificationError("names must be a sequence of str, not a single str.")
-        labels = [str(n) for n in names]
+        labels = names_of(names, what="names", noun="model")
         if len(labels) != len(results):
             raise SpecificationError(
                 f"names has {len(labels)} labels but {len(results)} fits were given."

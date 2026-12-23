@@ -9,16 +9,16 @@
 #   "grm":   GRM with 4 categories, 8 items, N = 1000, x1 ~ N(0, 1), x2 ~ U(-1, 1),
 #            residual variance fixed at 1.
 #   "rasch": Rasch, 10 items, N = 1000, x1 ~ N(0, 1), residual variance free.
-# As in m2_reference.R: optimizer = "NR", accelerate = "none", TOL = 1e-10, 81 points on [-8, 8].
+# As in m2_reference.R: optimizer = "NR", accelerate = "none", TOL = 1e-10, 101 points on [-10, 10].
 #
-# Standard errors: mirt's SE.type = "Oakes" (and "complete") understate the standard errors of a
-# latent regression (VALIDATION.md V62). The SEs are therefore checked through the
-# log-likelihood itself: `perturbed` holds mirt's log-likelihood at 6 parameter vectors around
-# the estimates (every estimated parameter moved by N(0, 0.03^2), all fixed with est = FALSE).
+# Standard errors are checked through the log-likelihood itself (mirt's SE.type = "Oakes" understated
+# those of a latent regression up to 1.48.7; VALIDATION.md V62): `perturbed` holds mirt's
+# log-likelihood at 6 parameter vectors around the estimates (every estimated parameter moved by N(0, 0.03^2), all fixed with est = FALSE).
 # flexpyirt must reproduce these values, and its SEs must equal those from a finite-difference
 # Hessian of the same function. mirt's numerical "Richardson" SEs of the coefficients differed
 # from that Hessian up to mirt 1.48.5; since philchalmers/mirt 6aa02d9 (1.48.6) they equal it
-# and flexpyirt's SEs are compared with them. mirt's Oakes SEs are recorded for the record only.
+# and flexpyirt's SEs are compared with them, and with mirt's Oakes SEs of the
+# coefficients where the residual variance is fixed (with a free one they are still 6% off).
 source(file.path("validation", "r", "setup.R"))  # mirt from GitHub; mirt_version / mirt_sha
 suppressMessages({
   library(mirt)
@@ -28,7 +28,7 @@ suppressMessages({
 out_dir <- file.path("tests", "reference")
 dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
 common <- list(TOL = 1e-10, accelerate = "none", optimizer = "NR", verbose = FALSE)
-quad <- list(quadpts = 81, theta_lim = c(-8, 8))
+quad <- list(quadpts = 101, theta_lim = c(-10, 10))
 tech <- list(NCYCLES = 50000, theta_lim = quad$theta_lim)
 
 clean_items <- function(cf, items) {

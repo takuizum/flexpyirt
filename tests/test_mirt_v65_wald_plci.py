@@ -7,8 +7,9 @@ Rasch with a free variance (PLCI), 81 points on [-8, 8].
 Where mirt's profile search is unreliable the end points are checked through the likelihood
 instead: every flexpyirt end point must give the chi-square cut-off on a refit with the parameter
 fixed. mirt's PLCI fails on the 3PL guessing parameter, does not converge on one slope (t07.a,
-upper), and stops early on the slope of t04, whose guessing parameter is on its bound (a refit at
-mirt's upper end point is 0.59 deviance units from the maximum, not 3.84).
+upper), and stops early on t04, whose guessing parameter is on its bound: on both ends of the slope
+(a refit at mirt's upper end point is 0.59 deviance units from the maximum, not 3.84) and, since
+mirt 1.49, on the lower end of the intercept (0.890; mirt 1.48.5 and flexpyirt give -0.072).
 """
 
 from __future__ import annotations
@@ -36,7 +37,11 @@ QUAD = Quadrature.equispaced(81, bounds=(-8, 8))
 _ITEM_MODELS: dict[str, ItemModel] = {"2PL": TwoPL(), "3PL": ThreePL(), "Rasch": Rasch()}
 TOL_WALD_REL = 1e-6
 TOL_PLCI = {"lsat7": 1e-4, "rasch": 1e-4, "3pl": 1e-2}
-EXCLUDED = {("3pl", "t04.a")}  # mirt stops early (see the module docstring)
+EXCLUDED = {  # mirt stops early (see the module docstring)
+    ("3pl", "t04.a", "lower"),
+    ("3pl", "t04.a", "upper"),
+    ("3pl", "t04.d", "lower"),
+}
 TOL_CUT_OFF = 2e-3
 
 
@@ -113,11 +118,9 @@ def test_profile_intervals_match_plci(name: str) -> None:
         strict=True,
     ):
         label = _label(item, par)
-        if (name, label) in EXCLUDED:
-            continue
-        if lower_ok:
+        if lower_ok and (name, label, "lower") not in EXCLUDED:
             assert got.loc[label, "lower"] == pytest.approx(lower, abs=TOL_PLCI[name]), label
-        if upper_ok:
+        if upper_ok and (name, label, "upper") not in EXCLUDED:
             assert got.loc[label, "upper"] == pytest.approx(upper, abs=TOL_PLCI[name]), label
 
 
@@ -127,7 +130,7 @@ def test_3pl_end_points_are_at_the_cut_off() -> None:
     got = _profile("3pl")
     critical = scipy.stats.chi2.ppf(0.95, 1)
     checked = 0
-    for label in ("t04.a", "t07.a", "t07.d", "t01.g"):
+    for label in ("t04.a", "t04.d", "t07.a", "t07.d", "t01.g"):
         item, param = label.split(".")
         for end, flag in (("lower", "lower_at_bound"), ("upper", "upper_at_bound")):
             value = float(got[end].to_dict()[label])
@@ -144,4 +147,4 @@ def test_3pl_end_points_are_at_the_cut_off() -> None:
                 )
             assert 2 * (res.loglik - refit.loglik) == pytest.approx(critical, abs=TOL_CUT_OFF)
             checked += 1
-    assert checked >= 6
+    assert checked >= 8

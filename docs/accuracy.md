@@ -14,8 +14,8 @@ mirt (Chalmers, 2012) serves as an independent reference:
   compares against them on every change, so a feature is listed as supported only after it agrees
   with mirt (or, where mirt has no equivalent, with an independent R implementation).
 - The reference is the development version of mirt on GitHub, not the CRAN release. The stored
-  values currently come from R 4.6.2 and mirt 1.48.5; four references
-  (the quasi-Monte Carlo, latent regression, exploratory and MH-RM cases) come from the later mirt 1.48.7.
+  values currently come from R 4.6.2 and mirt 1.49.4. Several of the differences listed below are
+  corrected in that version; mirt 1.48.5 and earlier still have them.
 - Both programs are run under **the same conditions**: the same quadrature grid, a much stricter
   convergence criterion on the mirt side, no acceleration, and the same priors.
 - Data are public data sets bundled with mirt (`LSAT7`, `Science`) and simulated data with fixed
@@ -85,7 +85,7 @@ The largest differences allowed by the tests. In practice most cases agree far m
 | MH-RM estimation | `mirt(..., method = "MHRM")` with several seeds, within their Monte Carlo spread (estimates and the Louis SEs), and mirt's EM maximum likelihood estimate |
 | Bootstrap | mirt's `boot.mirt()` standard errors (2PL with missing responses, GRM), within Monte Carlo error; design-based bootstrap against an R recomputation with the survey package's replicate weights |
 | Wald tests and profile-likelihood intervals | mirt's `wald()` and `PLCI.mirt()`; with sampling weights and clusters, an R recomputation from mirt refits |
-| Score (Lagrange multiplier) tests | the same statistic built in R from mirt's own log-likelihood and information (mirt's `lagrange()` is wrong for these models, see below) |
+| Score (Lagrange multiplier) tests | the same statistic built in R from mirt's own log-likelihood and information (mirt's `lagrange()` differs, see below) |
 | Item designs (LLTM) | TAM's `tam.mml(A = )` and `tam.mml.2pl()` for Rasch, 2PL, PCM and GPCM designs, with multiple groups and sampling weights: estimates and log-likelihood (the SEs differ, see below) |
 | Pooling plausible values (`pool_plausible_values`) | mitools' `MIcombine()` (pooled estimates, total covariance, degrees of freedom, fraction of missing information) and mice's `pool.scalar()`, also with the small-sample degrees of freedom, to about $10^{-14}$ |
 | Model comparison (`compare_fits`) | `anova(mod1, mod2, ...)` for Rasch / 2PL / 3PL, PCM / GPCM and nested two-group models: the whole table to $10^{-10}$ |
@@ -232,6 +232,11 @@ small or absent in typical use, but you may see them when comparing the two prog
   higher of the two. Widening the grid on both sides
   (`Quadrature.equispaced(81, bounds=(-8, 8))` and mirt's `technical = list(theta_lim = c(-8, 8))`)
   makes them agree.
+- **Normalization of the latent density.** flexpyirt normalizes a group's normal density to sum to 1
+  on the grid. mirt 1.49 divides it by the sum of the standard normal density instead, so the
+  weights sum to slightly less than 1 when the grid cuts off the distribution. The estimates are not
+  affected, but the log-likelihood and the standard errors are (up to 0.5% for the SE of a latent variance
+  in the tested cases). A wide grid removes the difference.
 - **Reported log-likelihood.** mirt reports the log-likelihood from its last E-step, which need not
   equal the value at the final estimates. flexpyirt reports the value at the estimates.
 - **3PL / 4PL asymptotes.** mirt estimates $g$ and $u$ on the logit scale and reports
@@ -242,49 +247,41 @@ small or absent in typical use, but you may see them when comparing the two prog
   items free the scale is not identified and EM drifts. flexpyirt constrains the reference group's
   histogram to mean 0 and variance 1 within the M-step. The two agree when fixed items set the
   scale (FIPC).
-- **Davidian curves.** mirt's `dentype = "Davidian-k"` standardizes the expected counts by
-  interpolation at every cycle, which breaks EM monotonicity and can end at a lower log-likelihood.
-  flexpyirt maximizes the exact discretized likelihood, so its estimates differ from mirt's
-  built-in Davidian fits, with a higher log-likelihood in the tested cases. mirt's built-in
-  Davidian curves also offer no standard errors and no free latent mean or variance.
+- **Davidian curves.** Up to 1.48.5, mirt's `dentype = "Davidian-k"` standardized the expected counts by
+  interpolation in every cycle, which could end at a lower log-likelihood than flexpyirt's exact
+  maximization. mirt 1.49 reaches the same maximum as flexpyirt. mirt's built-in Davidian curves have
+  neither standard errors nor a free latent mean and variance.
 - **Normal mixtures.** mirt's `dentype = "mixture-k"` estimates class-specific item parameters by
   default (a mixture IRT model). flexpyirt's `NormalMixture` has one common set of items, which
   corresponds to mirt with every item constrained equal across classes, up to the scale of
-  $\theta$. mirt's Oakes SEs for mixtures are not observed-information SEs; flexpyirt's are.
-- **Nominal model.** mirt's default starting values can stop at a saddle point (e.g. on
-  `Science`); flexpyirt's default starts reached the best solution in every tested case. For ML
-  scoring, mirt returns $\pm\infty$ for every all-lowest / all-highest *category* pattern, whereas
+  $\theta$. Up to mirt 1.48.5, mirt's Oakes SEs for mixtures were not observed-information SEs;
+  they now agree with flexpyirt's.
+- **Nominal model.** Up to mirt 1.48.5, mirt's default starting values could stop at a saddle point (e.g.
+  on `Science`), and its ML scores were $\pm\infty$ for every all-lowest / all-highest *category* pattern.
   flexpyirt decides by the category slopes $a\,\mathrm{ak}_c$, so a pattern such as all-0 with
-  $\mathrm{ak}_1<0$ gets a finite estimate.
-- **$M_2$.** flexpyirt includes free latent parameters in the derivative matrix $\Delta_2$ (mirt
-  leaves them out, for example the Rasch variance or the factor correlations of a confirmatory
-  multidimensional model, where flexpyirt's $M_2$ is smaller by up to 0.07% in the tested cases) and uses exact derivatives for 3PL/4PL and GPCM
-  items. The CRAN release mirt 1.46.1 had inaccurate derivatives for these items, so its `M2()`
-  differed from flexpyirt's by 5–11% in the tested 3PL and GPCM cases; they are corrected in the
-  mirt version the tests now use (1.48.5 from GitHub), which agrees with flexpyirt and with an exact
-  R computation. TLI and
-  CFI are reported for dichotomous models only, because the independence null model is
-  rank-deficient for polytomous items. For multiple groups, flexpyirt weights each group's rows
-  of the derivative matrix by $\sqrt{N_g/N}$ (mirt does not; 0.4–2.6% in the tested cases, which
-  also have free latent parameters). With missing responses flexpyirt uses the exact covariance of
-  the pairwise-available margins under MCAR, while mirt rescales the residuals by the number of
-  respondents per margin, which is only approximately right (6–18% in the tested cases). For both,
-  flexpyirt is compared with an independent R computation of its formulas, and R code with mirt's
-  conventions reproduces mirt's `M2()`; a simulation confirms that flexpyirt's statistic follows
-  its reference $\chi^2$ distribution with MCAR missing responses.
+  $\mathrm{ak}_1<0$ gets a finite estimate. mirt 1.49 agrees on both.
+- **$M_2$.** flexpyirt and mirt 1.49 agree for every tested model: free latent parameters, several
+  groups and missing responses included. Earlier versions of mirt give other values. Up to 1.48.5, `M2()`
+  left free latent parameters out of the derivative matrix $\Delta_2$ (up to 0.07% in $M_2$ for factor
+  correlations), did not weight the rows of the groups by $\sqrt{N_g/N}$ (0.4–2.6% in the tested cases,
+  which also have free latent parameters), and handled missing responses by an approximate rescaling
+  (6–18%). The CRAN release 1.46.1 also had inaccurate derivatives for 3PL and GPCM items (5–11%).
+  flexpyirt is also compared with an independent R computation, and a simulation confirms that its
+  statistic follows its reference $\chi^2$ distribution with MCAR missing responses. TLI and CFI are
+  reported for dichotomous models only, because the independence null model is rank-deficient for
+  polytomous items.
 - **Latent-regression standard errors.** For a latent regression (`covdata =`, `formula =`),
-  the estimates, log-likelihood and EAP / MAP scores agree with mirt, but the standard errors do
-  not. mirt's `SE.type = "Oakes"` understates them (in a tested 2PL, the coefficient SEs were
-  about 30–45% smaller than the inverse Hessian of mirt's own log-likelihood), and its numerical
-  SEs differ by up to 4%. flexpyirt's log-likelihood equals mirt's at parameter values around
-  the estimates, and its SEs equal those from a finite-difference Hessian of that function, so
-  flexpyirt is checked through the log-likelihood instead of mirt's SEs.
-- **Score (Lagrange multiplier) tests.** mirt's `lagrange()` computes its information matrix for
-  a different model (without the item type and the constraints of the fit) and uses only the
-  released parameters' part of the score, which is incomplete when an equality across groups is
-  split. Its statistics differ from flexpyirt's (for example 0.36 against 0.48 for a Rasch slope,
-  1.0 against 2.2 for an intercept DIF test). flexpyirt is compared with the same statistic built
-  correctly from mirt's own log-likelihood and information.
+  the estimates, log-likelihood and EAP / MAP scores agree with mirt. mirt's standard errors depend on
+  the version and the model: up to 1.48.5, `SE.type = "Oakes"` understated the SEs of the coefficients by
+  30–45% in a tested 2PL; mirt 1.49 agrees with flexpyirt for one factor with a fixed residual
+  variance, differs by 6% with a free one, and gives no SEs for two correlated factors. flexpyirt's
+  log-likelihood equals mirt's at parameter values around the estimates, and its SEs equal those from a
+  finite-difference Hessian of that function.
+- **Score (Lagrange multiplier) tests.** mirt's `lagrange()` uses only the released parameters' part of
+  the score. That is enough when a fixed parameter is released, where mirt 1.49 agrees with flexpyirt,
+  but not when an equality across groups is split (for example 1.5 against 2.2 for an intercept
+  DIF test). Up to 1.48.5 its information matrix also belonged to a different model. flexpyirt is
+  compared with the same statistic built correctly from mirt's own log-likelihood and information.
 - **Multidimensional ML scoring.** When one dimension of an ML estimate diverges, flexpyirt reports
   $\pm\infty$ with SE NaN, whereas mirt can stop near its bound ($|\theta|\approx20$) with SE 0.
 

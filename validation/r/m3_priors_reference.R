@@ -2,7 +2,7 @@
 # Run from the repository root:  Rscript validation/r/m3_priors_reference.R
 # Writes:
 #   tests/reference/v7_2pl_map.json        (2PL: a1 ~ norm(1.2, 0.5), d ~ norm(0, 2); mirt NR + Oakes)
-#   tests/reference/v7_2pl_lnorm_map.json  (2PL: a1 ~ lnorm(0.2, 0.3), d ~ norm(0, 2); mirt NR + exact R SE)
+#   tests/reference/v7_2pl_lnorm_map.json  (2PL: a1 ~ lnorm(0.2, 0.3), d ~ norm(0, 2); mirt NR + Oakes)
 #   tests/reference/v7_3pl_map.json        (3PL: a1 ~ lnorm(0.2, 0.3), d ~ norm(0, 2), g ~ expbeta(5, 17))
 # CI does not run R.
 #
@@ -12,7 +12,8 @@
 #      lnorm(mu, sd)   -> dlnorm(par, mu, sd, log = TRUE)
 #      expbeta(a, b)   -> dbeta(plogis(logit_g), a, b, log = TRUE)
 #    This matches DESIGN.md §4.7 exactly.
-# 2. mirt 1.46 derivative/SE issues confirmed to ~1e-10:
+# 2. mirt derivative/SE issues, confirmed to ~1e-10 on mirt 1.46 (b, d and the derivative in c are
+#    fixed on 1.49.4: Oakes and Richardson SEs match the exact posterior Hessian to ~1e-8):
 #    (a) norm priors: gradient and Hessian in mirt:::DerivativePriors / computeDPars are exact, so
 #        mirt NR estimates, logLik, logPrior, AND Oakes SEs agree with exact MAP to ~1e-9.
 #    (b) lnorm priors: gradient is exact (so mirt NR estimates, logLik, logPrior match exact MAP to

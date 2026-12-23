@@ -21,6 +21,7 @@ from scipy import stats
 from flexpyirt import _core
 from flexpyirt._compile import TABLE_COLUMNS, coerce_groups, coerce_responses, compile_problem
 from flexpyirt._dif import DIFTest, PAdjust, adjust_p, item_rows, set_shared, wald_statistic
+from flexpyirt._names import names_of
 from flexpyirt._precision import check_precision, full_precision
 from flexpyirt._progress import ProgressLine, check_progress, progress_line
 from flexpyirt.errors import ConvergenceWarning, SpecificationError
@@ -101,7 +102,7 @@ def _item_list(model: Model, value: Iterable[str] | None, name: str) -> list[str
         return None
     if isinstance(value, str):
         raise SpecificationError(f"{name} must be an iterable of item names, not a str.")
-    out = list(dict.fromkeys(str(i) for i in value))
+    out = list(dict.fromkeys(names_of(value, what=name, noun="item")))
     unknown = [i for i in out if i not in model.item_names]
     if unknown:
         raise SpecificationError(f"Unknown items in {name}: {unknown}.")
