@@ -393,7 +393,8 @@ Each item is checked when its comparison passes the nightly CI.
 - [ ] Speed against MH-RM as the number of factors and $N$ grow (DESIGN §46.9 (g)). The scaling of
   the gain and the sampling of the batches are decided (§46.10, #324). Measured 2026-12-23 up to 8
   factors and $N=16000$ (§46.10).
-- [ ] `bootstrap()` and `profile_ci()` on SOMALA fits (the form of §42.9).
+- [ ] `bootstrap()` and `profile_ci()` on SOMALA fits (DESIGN §46.15). V97 (g): replicates against
+  BA-EM refits of the same rows, profile equal to the BA-EM fit's.
 
 ## Robust linking (DESIGN §47)
 Each item is checked when its comparison passes the nightly CI.

@@ -553,7 +553,10 @@ Re-estimate the model on `n_replicates` data sets drawn like the fitting data, a
 the batched estimator ([guide section 6](guide.md#bootstrap)). `"parametric"` simulates responses
 from the fitted model with `data`'s group sizes and missing responses; `"nonparametric"`
 resamples respondents with replacement within each group (Efron & Tibshirani, 1993). Each
-replicate uses the fit's parameter table and EM settings and starts from the estimates.
+replicate uses the fit's parameter table and EM settings and starts from the estimates. The
+replicates of a fit by [`MHRM`](#mhrm) or [`SOMALA`](#somala) are refitted one at a time by the
+same method, each with its own key split from `key`; their log-likelihood is evaluated only when
+there is a `statistic`.
 
 | Argument | Type | Description |
 |---|---|---|
@@ -573,8 +576,8 @@ replicate uses the fit's parameter table and EM settings and starts from the est
 **Returns**: [`BootstrapResult`](#bootstrapresult)
 
 **Raises**: `SpecificationError` (invalid arguments, data with a different number of rows, weights
-or clusters that are not the fit's, `"parametric"` with weights or clusters, or a bifactor /
-two-tier model). **Warns**: `FlexpyirtWarning` when
+or clusters that are not the fit's, `"parametric"` with weights or clusters, clusters with an
+`MHRM` or `SOMALA` fit, or a bifactor / two-tier model). **Warns**: `FlexpyirtWarning` when
 replicates did not converge or could not be fitted (a category never observed); they are left
 out.
 
@@ -4272,8 +4275,10 @@ drawn given their responses under that model, and the parameters start at the va
 those traits best. This shortens the first epochs considerably when the factors are many. With a
 `table`, its `value` column is the start, and an exploratory model starts from the usual starting
 values. The models, the result's `loglik` and
-quadrature, and `se="louis"` are those of [`MHRM`](#mhrm); `bootstrap()` and `profile_ci()` are
-not available for a SOMALA fit yet. `history` has one row per epoch, with the columns `stage`
+quadrature, and `se="louis"` are those of [`MHRM`](#mhrm), and so are `bootstrap()` (every
+replicate is refitted by SOMALA with the fit's settings, starting from the estimates) and
+`profile_ci()` (BA-EM on the result's quadrature; not with `Quadrature.adaptive_qmc()`, the
+default from six factors on). `history` has one row per epoch, with the columns `stage`
 (1 burn-in, 2 afterwards), `gain`, `acceptance`, `step_size` and `complete_loglik` (per
 respondent). The estimates carry Monte Carlo error, which a longer average (`n_average`)
 reduces.
