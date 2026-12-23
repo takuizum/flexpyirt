@@ -7570,7 +7570,7 @@ existing quadrature grid.
    V74b and V74c.
 9. **Bootstrap and profile intervals of MH-RM fits (#217, V93).**
    - **`bootstrap()`** refits every replicate by MH-RM: the replicate's data are drawn as for a
-     BA-EM fit (rows resampled, or responses simulated with the data's missing cells), and
+     BA-EM fit (rows resampled within the groups, or responses simulated with the data's missing cells), and
      `_mhrm.fit_mhrm` runs with the fit's `MHRM` settings, the estimates as starting values, no
      SEs, and its own key. Replicate $b$ uses `split(split(key, B)[b])`: the first half draws
      the data, the second runs MH-RM, so a key reproduces every replicate. The replicates are
@@ -7579,7 +7579,10 @@ existing quadrature grid.
      The replicate estimates include MH-RM's Monte Carlo error, as the original estimate does,
      so `boot_se` is the SD of the MH-RM estimator. Refitting by BA-EM instead would bootstrap a
      different estimator and is only valid where BA-EM can fit the model (fixed nodes), which is
-     not what MH-RM is for (§42.1).
+     not what MH-RM is for (§42.1). Since 2026-12-23 `group=` reaches the replicates (a
+     multiple-group fit could not be bootstrapped before), `cluster=` raises `SpecificationError`
+     (it was ignored without a message; the design-based replicates need weights, which MH-RM does
+     not take), and the log-likelihood of a replicate is evaluated only with a `statistic`.
    - **`profile_ci()`** profiles the marginal likelihood on the result's quadrature, the same
      function `loglik` reports, and maximizes it by BA-EM (`BAEM()` at `tol = 1e-9`, starting
      from the MH-RM estimates; the maximum is refitted first, §37.3). A profile needs
@@ -9746,8 +9749,7 @@ existing quadrature grid.
      JSON, summary) and validation (V97).
    The models are those of §42.1 (normal latent distribution; 2PL, GRM, GPCM; confirmatory and
    exploratory; multiple groups), and the same settings raise `SpecificationError` (`check_mhrm` is
-   shared). `bootstrap()` and `profile_ci()` of a SOMALA fit raise `SpecificationError` in the first
-   version (to be added later in the form of §42.9).
+   shared). `bootstrap()` and `profile_ci()` of a SOMALA fit are item 15.
 2. **The MALA kernel.** Let $\ell_i(\boldsymbol\theta)=\sum_j\log P_j(y_{ij}\mid\boldsymbol\theta;
    \boldsymbol\eta)+\log\phi(\boldsymbol\theta;\boldsymbol\mu,\boldsymbol\Sigma)$ be person $i$'s
    complete-data log-likelihood (one term of the sum in §42.2). The proposal is the Euler–Maruyama
@@ -10414,6 +10416,42 @@ existing quadrature grid.
     - *Log-likelihood.* Self-normalised importance sampling with a normal proposal fitted to the
       last 50 draws, 20,000 points (item 13 differs in the proposal covariance and the bias
       correction).
+15. **Bootstrap and profile intervals (2026-12-23, V97 (g)).** The form of §42.9, in the same code
+    (`bootstrap._stochastic_bootstrap`, and the branch of `profile_ci()` that profiles by BA-EM).
+    - **`bootstrap()`** refits every replicate by `fit_somala` with the fit's `SOMALA` settings, its
+      own key and no SEs. The start is the estimates, not the linear factor model of item 7
+      (`data_start=False`), as for the other estimators.
+    - **Does the start show in the replicates?** SOMALA stops on the drift within its average, so a
+      replicate that stopped too early would lie between the original estimate and its own maximum,
+      and the bootstrap SE would be too small. `validation/simulation/somala_bootstrap.py` measures
+      it with the slope of the replicate estimates on the maxima of the same rows (1 when the start
+      is forgotten). Two factors (the data of V93, $N=1000$, 200 replicates, maxima by BA-EM; ranges
+      over the 21 parameters):
+
+      | | full batch | `batch_size=200` |
+      |---|---|---|
+      | converged | 200 / 200 | 200 / 200 |
+      | difference from BA-EM, RMS, in bootstrap SE (largest) | 0.12 | 0.13 |
+      | bootstrap SE / BA-EM bootstrap SE | 0.984–1.008 | 0.974–1.004 |
+      | slope on BA-EM | 0.980–1.006 | 0.967–1.002 |
+
+      Eight factors (48 items, correlations 0.5, $N=1000$, 16 replicates, all converged), against
+      SOMALA fits of the same rows that start from the data and average 2000 epochs after 1000
+      (the maximum is out of reach of BA-EM; pooled over the parameters of a kind):
+
+      | | slopes | intercepts | correlations |
+      |---|---|---|---|
+      | difference, RMS, in bootstrap SE | 0.13 | 0.24 | 0.16 |
+      | bootstrap SE / that of the long fits | 0.992 | 0.972 | 0.986 |
+      | slope on the long fits | 0.982 | 0.946 | 0.971 |
+
+      The start is nearly forgotten: the SEs are 1–3% low, part of which is the noise of the
+      long fits, against a Monte Carlo error of 5% with 200 replicates. The settings of the fit
+      are therefore kept. Not measured beyond eight factors, where the drift is slower (item 7).
+      A replicate took 2.4 s (full batch) and 3.1 s (`batch_size=200`) with two factors on two cores.
+    - **`profile_ci()`** is the BA-EM fit's interval on the result's quadrature, as in §42.9. From
+      six factors on the default quadrature is adaptive and it raises `SpecificationError`; a fit
+      with fixed nodes (`fit(..., quadrature=Quadrature.qmc(...))`) can be profiled.
 
 ## 47. Robust characteristic-curve linking (`link(..., loss=)`)
 

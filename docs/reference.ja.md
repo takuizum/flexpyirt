@@ -503,7 +503,8 @@ bootstrap(data, *, n_replicates=200, key, kind="parametric", group=None, item_na
 推定に使ったデータと同じようにして作った `n_replicates` 組のデータで、バッチ推定によりまとめてモデルを推定し直す
 （[ガイド 6 節](guide.ja.md#ブートストラップ)）。`"parametric"` は推定したモデルから `data` の群の大きさと欠測で反応を
 生成し、`"nonparametric"` は各群の中で受験者を復元抽出する（Efron & Tibshirani, 1993）。各反復は推定結果のパラメタ表と
-EM の設定を使い、推定値から始める。
+EM の設定を使い、推定値から始める。[`MHRM`](#mhrm) と [`SOMALA`](#somala) の推定結果では、各反復を同じ推定法で、`key` から
+分けたキーで 1 つずつ推定し直す。その対数尤度は `statistic` があるときだけ評価する。
 
 | 引数 | 型 | 説明 |
 |---|---|---|
@@ -3945,8 +3946,9 @@ $$\boldsymbol\eta\leftarrow\boldsymbol\eta+\frac{\gamma_t}{B}\operatorname{clip}
 各受検者の特性を、このモデルのもとで応答を所与として抽出し、パラメタはその特性に最もよく合う値から始める。因子が多い
 とき、最初のエポックがかなり短くなる。`table` を渡したときはその `value` 列が
 初期値になり、探索的モデルは通常の初期値から始まる。
-対象のモデル、結果の `loglik` と求積、`se="louis"` は [`MHRM`](#mhrm) と同じ。SOMALA の推定結果では `bootstrap()` と
-`profile_ci()` はまだ使えない。`history` はエポックごとに 1 行で、列 `stage`（1 はバーンイン、2 はその後）・`gain`・
+対象のモデル、結果の `loglik` と求積、`se="louis"` は [`MHRM`](#mhrm) と同じ。`bootstrap()`（各反復を推定結果の
+設定の SOMALA で、推定値から始めて推定し直す）と `profile_ci()`（結果の求積上の BA-EM。6 因子以上で既定の
+`Quadrature.adaptive_qmc()` では使えない）も同様。`history` はエポックごとに 1 行で、列 `stage`（1 はバーンイン、2 はその後）・`gain`・
 `acceptance`・`step_size`・`complete_loglik`（受検者あたり）を持つ。推定値にはモンテカルロ誤差があり、平均を長くする
 （`n_average`）と小さくなる。
 

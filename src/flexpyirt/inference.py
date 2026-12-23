@@ -433,18 +433,14 @@ def profile_ci(
         cluster=cluster,
     )
     design = weights is not None or cluster is not None
-    if isinstance(res._method, SOMALA):
-        raise SpecificationError(
-            "profile_ci() is not available for a SOMALA fit yet; refit with method=MHRM() or "
-            "method=BAEM() first."
-        )
-    if isinstance(res._method, MHRM):
+    if isinstance(res._method, (MHRM, SOMALA)):
         # The profile of the marginal likelihood on the result's quadrature (the one its loglik
-        # uses), maximized by BA-EM: deterministic, unlike MH-RM refits (DESIGN.md §42.9).
+        # uses), maximized by BA-EM: deterministic, unlike stochastic refits (DESIGN.md §42.9).
         if res._quadrature.kind == "adaptive_qmc":
             raise SpecificationError(
-                "profile_ci() of an MH-RM fit refits by BA-EM on the result's quadrature, which "
-                "is adaptive here (6 or more factors); it needs fixed nodes."
+                f"profile_ci() of a {type(res._method).__name__} fit refits by BA-EM on the "
+                "result's quadrature, which is adaptive here (the default with 6 or more "
+                "factors); it needs fixed nodes."
             )
         base = BAEM()
     else:

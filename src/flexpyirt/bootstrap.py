@@ -376,6 +376,9 @@ def bootstrap(
     problems can be stacked (always for ``"nonparametric"``, whose replicates differ only in
     the pattern counts), and one by one otherwise. A replicate in which a category is never
     observed or an item is all missing cannot be fitted and counts as not converged.
+    The replicates of an MH-RM or SOMALA fit are refitted one at a time by the same method with
+    its settings, each with its own key, so the bootstrap standard errors include its Monte Carlo
+    error (DESIGN.md §42.9, §46.15).
 
     The bootstrap standard error is the standard deviation of the converged replicates, the
     interval the percentile interval (Efron & Tibshirani, 1993, ch. 13). With ``statistic``,
@@ -533,18 +536,20 @@ def _bootstrap_impl(
     from flexpyirt.simulate import simulate_responses
 
     spec = res._model
-    if isinstance(res._method, SOMALA):
-        raise SpecificationError(
-            "bootstrap() is not available for a SOMALA fit yet; refit with method=MHRM() or "
-            "method=BAEM() first."
-        )
-    if isinstance(res._method, MHRM):
-        return _mhrm_bootstrap(
+    if isinstance(res._method, (MHRM, SOMALA)):
+        if design:
+            raise SpecificationError(
+                f"bootstrap() of a {type(res._method).__name__} fit does not support clusters: "
+                "the design-based replicates are weighted, and the method takes no weights. "
+                "Refit with method=BAEM() first."
+            )
+        return _stochastic_bootstrap(
             res,
             data,
             n_replicates=n_replicates,
             key=key,
             kind=kind,
+            group=group,
             item_names=item_names,
             statistic=statistic,
             level=level,
@@ -861,33 +866,41 @@ def _design_bootstrap(
     )
 
 
-def _mhrm_bootstrap(
+def _stochastic_bootstrap(
     res: FitResult,
     data: Any,
     *,
     n_replicates: int,
     key: jax.Array,
     kind: BootstrapKind,
+    group: Any,
     item_names: list[str] | None,
     statistic: Callable[[FitResult, pd.DataFrame], Any] | None,
     level: float,
     line: ProgressLine | None = None,
 ) -> BootstrapResult:
-    r"""Bootstrap an MH-RM fit by MH-RM refits, one replicate at a time (DESIGN.md §42.9).
+    r"""Bootstrap an MH-RM or SOMALA fit by refits with its method (DESIGN.md §42.9, §46.15).
 
-    Replicate :math:`b` is drawn as for a BA-EM fit (one group: rows resampled, or responses
-    simulated with the data's missing cells) with ``split(key)[b]``'s first half, and refitted by
-    :func:`flexpyirt._mhrm.fit_mhrm` with the fit's ``MHRM`` settings, the estimates as starting
-    values, no standard errors and the second half as its key. The replicate estimates therefore
-    include MH-RM's own Monte Carlo error, as the original estimate does.
+    Replicate :math:`b` is drawn as for a BA-EM fit (rows resampled within the groups, or
+    responses simulated with the data's missing cells) with ``split(key)[b]``'s first half, and
+    refitted by :func:`flexpyirt._mhrm.fit_mhrm` or :func:`flexpyirt._somala.fit_somala` with the
+    fit's settings, the estimates as starting values, no standard errors and the second half as
+    its key. The replicate estimates therefore include the method's own Monte Carlo error, as the
+    original estimate does. The log-likelihood of a replicate is evaluated only when a
+    ``statistic`` may use it.
     """
-    from flexpyirt import _mhrm
+    from flexpyirt import _mhrm, _somala
     from flexpyirt.simulate import simulate_responses
 
     spec = res._model
     method = res._method
-    assert isinstance(method, MHRM)
-    y, _ = _observed_data(res, data, None, item_names)
+    assert isinstance(method, (MHRM, SOMALA))
+    if statistic is None:
+        method = replace(method, loglik=None)
+    y, codes = _observed_data(res, data, group, item_names)
+    group_names = [g for g, _ in spec.resolved_groups()]
+    labels = np.asarray(group_names, dtype=object)[codes] if spec.is_multigroup else None
+    members = [np.flatnonzero(codes == g) for g in range(len(group_names))]
     table = res.parameters.copy()
     table["value"] = table["estimate"]
     table = table[list(TABLE_COLUMNS)]
@@ -908,25 +921,46 @@ def _mhrm_bootstrap(
         _note(line, f"replicate {b + 1}/{n_replicates}")
         k_draw, k_fit = jax.random.split(keys[b])
         if kind == "nonparametric":
-            rows = np.asarray(jax.random.randint(k_draw, (y.shape[0],), 0, y.shape[0]))
+            rows = np.empty(y.shape[0], dtype=np.int64)
+            subkeys = jax.random.split(k_draw, len(members)) if spec.is_multigroup else [k_draw]
+            for k_group, own in zip(subkeys, members, strict=True):
+                rows[own] = own[np.asarray(jax.random.randint(k_group, (own.size,), 0, own.size))]
             y_b = y_data[rows]
         else:
-            sim = simulate_responses(res, n_obs=y.shape[0], key=k_draw)
-            y_b = np.array(sim.responses.to_numpy(dtype=np.float64), copy=True)
+            sizes = {g: own.size for g, own in zip(group_names, members, strict=True)}
+            sim = simulate_responses(
+                res, n_obs=sizes if spec.is_multigroup else y.shape[0], key=k_draw
+            )
+            draws = sim.responses.to_numpy(dtype=np.float64)
+            y_b = np.empty(y.shape, dtype=np.float64)
+            for g, own in zip(group_names, members, strict=True):
+                y_b[own] = draws if sim.group is None else draws[np.asarray(sim.group) == g]
             y_b[y < 0] = np.nan
         try:
-            prep_b = prepare(spec, y_b, group=None, item_names=columns, table=table)
+            prep_b = prepare(spec, y_b, group=labels, item_names=columns, table=table)
             with warnings.catch_warnings(), _verbose.quiet():
                 warnings.simplefilter("ignore")
-                fit_b = _mhrm.fit_mhrm(
-                    spec,
-                    prep_b,
-                    method=method,
-                    quadrature=res._quadrature,
-                    se=None,
-                    eta0=eta0,
-                    key=k_fit,
-                )
+                if isinstance(method, SOMALA):
+                    fit_b = _somala.fit_somala(
+                        spec,
+                        prep_b,
+                        method=method,
+                        quadrature=res._quadrature,
+                        se=None,
+                        eta0=eta0,
+                        key=k_fit,
+                        data_start=False,
+                    )
+                else:
+                    fit_b = _mhrm.fit_mhrm(
+                        spec,
+                        prep_b,
+                        method=method,
+                        quadrature=res._quadrature,
+                        se=None,
+                        eta0=eta0,
+                        key=k_fit,
+                    )
         except SpecificationError:
             continue
         eta_b = np.asarray(fit_b._eta, dtype=np.float64)
