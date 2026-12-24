@@ -284,7 +284,9 @@
   デルタ法の SE つき。V98a〜d（二乗損失への退化、R で作る参照値、ソース側に重みを掛けた sirt の
   `linking.haebara`、計算し直したリンクとの SE の比較）。
 - [ ] 共通項目がドリフトするときの定数の回復を二乗損失と比べ、`huber_scale` の既定値を 0.03 に決めた（V98e。
-  DESIGN §47.7、§47.8）。`screen_common_items()` との比較は未実施。
+  DESIGN §47.7、§47.8）。`screen_common_items()` のあとの二乗のリンクとも比べた
+  （`validation/simulation/robust_linking/`。差が最もはっきりした条件を夜間のテストにした）。
+- [ ] `screen_common_items(loss=)`: ロバストなリンクから測る共通項目の点検（V98g。DESIGN §47.8）。
 - [ ] `link_multiple(method="joint_haebara")`: 共通の項目パラメータを自由にした同時 Haebara リンキングとロバストな損失
   （V107、sirt の `linking.haebara`。DESIGN §47.10）。
 - [x] 合意較正の第 2 段階（実験的、`flexpyirt.experimental.consensus_calibration`。DESIGN §47.11〜§47.19）: 各時期の

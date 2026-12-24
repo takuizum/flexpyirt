@@ -402,8 +402,10 @@ Each item is checked when its comparison passes the nightly CI.
   the squared loss, a reference built in R, sirt's `linking.haebara` with a weight on the source
   study, standard errors against recomputed links).
 - [ ] Recovery of the constants when anchors drift, against the squared loss, and the default
-  `huber_scale` = 0.03 (V98e; DESIGN §47.7, §47.8). The comparison with `screen_common_items()` is
-  not run yet.
+  `huber_scale` = 0.03 (V98e; DESIGN §47.7, §47.8), and against `screen_common_items()` followed by the
+  squared link (`validation/simulation/robust_linking/`, with a nightly test of its clearest case).
+- [ ] `screen_common_items(loss=)`: the common items screened from a robust link (V98g; DESIGN
+  §47.8).
 - [ ] `link_multiple(method="joint_haebara")`: simultaneous Haebara linking with free common item
   parameters and the robust losses (V107, sirt's `linking.haebara`; DESIGN §47.10).
 - [x] Consensus calibration, stage 2 (experimental, `flexpyirt.experimental.consensus_calibration`;
