@@ -485,6 +485,12 @@ A long table like mirt's `pars='values'`. **Every constraint is expressed in its
 - Users take the table out with `spec.parameter_table(data)`, edit values, fixed flags, bounds,
   priors or `free_id` with pandas and pass it to `fit(..., table=edited)` (keeping mirt's
   pars-editing workflow). Rows sharing a `free_id` must agree on their prior.
+- **Decision (2026-12-24): messages about an edited table name the rows.** Every error of `validate_table` gives
+  `(group, item, param)` of the rows, the conflicting values and what to change, with the `free_id` the user wrote (the checks
+  run before the renumbering). Entries that used to be converted silently are errors: a fractional `free_id`, and a `free` that is
+  not a boolean (the text `"False"` counted as true). A fixed row with the `free_id` of free rows gives a `FlexpyirtWarning`, not
+  an error: fixing one group's row of an equal set is a legitimate edit, and `free_id = -1` states that it is intended. Differing
+  starting values in shared rows stay silent (the first is used). `tests/test_parameter_table_messages.py`.
 - The `FreeMap` (in the code, the `free_index` arrays of `FamilyBlock` and `LatentBlock`; there is no
   class of that name) holds gather indices from `free_id` into "all parameters (group × family × item ×
   parameter, padded)". $\eta\mapsto\xi$ is one line:

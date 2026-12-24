@@ -1781,6 +1781,12 @@ print(res_edit.items.set_index("item").loc["q05", ["a", "d"]])
 - Rows sharing a `free_id` may belong to different groups and to **different items** (also of
   different item models, e.g. a slope shared by 2PL and GRM items); within one item a `free_id`
   maps to one parameter, and the shared rows must agree on bounds and prior.
+- `free_id` can only say that parameters are **equal**. A fixed difference between two groups' means or
+  an order such as "the mean of `g1` is below that of `g2`" cannot be written in the table.
+- A fixed row is not held equal to free rows, even with their `free_id` (`FlexpyirtWarning`). To give
+  a group the mean of a reference group that is fixed at 0, fix its mean at 0 too.
+- Settings the table cannot express raise an error that names the rows (`group`, `item`, `param`)
+  and says what to change.
 
 ### Equality constraints across items
 
