@@ -2293,7 +2293,7 @@ print(projected.score(data_bf).head().round(3))
 link(source, target, *, items=None, method="stocking_lord", symmetric=False,
      transformation="diagonal", nodes=None, weights=None, source_group=None,
      target_group=None, tol=1e-10, max_iter=200, loss="squared", power=1.0,
-     smoothing=1e-3, huber_scale=0.03) -> LinkResult
+     smoothing=1e-3, huber_scale=0.03, item_weights=None) -> LinkResult
 ```
 
 Link a separately calibrated `source` (new) scale onto `target` (base) via common
@@ -2328,6 +2328,7 @@ whose `vcov` leaves out the slopes; link the unrotated fits to get them.
 | `power` | float | $p\in(0,2]$ of `loss="power"` (default `1.0`) |
 | `smoothing` | float | $\varepsilon>0$ of `loss="power"` (default `1e-3`) |
 | `huber_scale` | float | $\delta>0$ of `loss="pseudo_huber"` (default `0.03`) |
+| `item_weights` | Mapping[str, float], optional | Weights $\omega_j\ge0$ of the common items (source names) in the Haebara criterion, with any `loss` and any number of factors; an item that is not named has weight 1 and weight 0 leaves an item out. Needs `method="haebara"`. A common factor of the weights changes `criterion`, not the link; `tol` and `grad_norm` refer to the criterion divided by its largest weight. The standard errors take the weights as known |
 
 **Returns**: [`LinkResult`](#linkresult)
 
@@ -2371,6 +2372,7 @@ Returned by `link()`, `link_chain()`, `LinkResult.inverse()` and (in `MultipleLi
 | `grad_norm` | float | $\|\nabla F(A, B)\|_\infty$ at `(A, B)` |
 | `loss` | `"squared"` / `"power"` / `"pseudo_huber"` | Loss of the Haebara criterion (`"squared"` for every other method) |
 | `loss_parameters` | dict | `{"power": p, "smoothing": eps}` or `{"huber_scale": delta}`; empty for `"squared"` |
+| `item_weights` | dict | Weight of every common item (empty when none were given: 1 each) |
 | `common_items` | tuple[str, ...] | Source item names used as common items |
 | `item_constants` | DataFrame / None | For `method="precision_weighted"` only: one row per location estimate (one per dichotomous item, one per category boundary or step of a graded or GPCM item), with `item`, `location` ($k$), the item's constant `u` and the location's `v`, their standard errors `u_se` and `v_se`, and the shares `u_weight` and `v_weight` of the precision weights. `v_weight` sums to 1 over the rows and `u_weight` over the items (the `u` columns repeat on an item's rows); a `v_weight` can be negative within a strongly correlated item. `None` for the other methods and after `inverse()` |
 | `items` | DataFrame | All source items transformed onto the target scale (`item`, `model`, `common`, internal slope–intercept parameters and display IRT thresholds `b` / `bk`); directly usable with `Model.fix_from()` |
@@ -2413,7 +2415,9 @@ print(chain.A, chain.B)
 
 ```text
 link_multiple(results, *, base=0, method="haebara", transformation="diagonal", items=None,
-              groups=None, nodes=None, weights=None, tol=1e-10, max_iter=200) -> MultipleLinkResult
+              groups=None, nodes=None, weights=None, tol=1e-10, max_iter=200,
+              loss="squared", power=1.0, smoothing=1e-3, huber_scale=0.03,
+              item_weights=None) -> MultipleLinkResult
 ```
 
 Link several separately calibrated forms onto the scale of a base form at once: the constants
@@ -2428,6 +2432,7 @@ cycles included.
 | `"mean_geometric_mean"` | Least squares of $\log a_{jt}=\log\alpha_j+\log A_t$ (Haberman, 2009), then of $A_tb_{jt}=b_j-B_t$ |
 | `"mean_mean"` | $a_{jt}=\alpha_jA_t$ fitted so that the sums over every item and every form agree (Battauz, 2017), then $B_t$ as above |
 | `"likelihood"`, `"independent_likelihood"` | The estimates are weighted by their precision (Battauz, 2017). The common-item estimates $\hat\gamma=(\hat a_{jt},\hat b_{jt})$, $b_{jt}=-d_{jt}/a_{jt}$, are taken as normal around $a_{jt}=A_t\alpha_j$, $b_{jt}=(\beta_j-B_t)/A_t$ with their covariance matrix $\mathbf V$ (from each fit's `vcov`); the item parameters $(\alpha_j,\beta_j)$ on the base scale are removed by generalized least squares, and the constants minimize $\mathbf r^\top\mathbf W\mathbf r$ of the residuals. `"likelihood"`: $\mathbf W=\mathbf V^{-1}$, the profile likelihood, which accounts for the correlations between the estimates of one form. `"independent_likelihood"`: the variances only, $\mathbf W=\operatorname{diag}(\mathbf V)^{-1}$ |
+| `"joint_haebara"` | The item parameters $(a_j,d_j)$ of the common items on the base scale are estimated together with the constants (Robitzsch, 2020) instead of being averages: each form's item response curves are compared with those of $(a_jA_t,\,d_j+a_jB_t)$ on its scale. The only method that takes a robust `loss` |
 
 | Argument | Type | Description |
 |---|---|---|
@@ -2437,7 +2442,9 @@ cycles included.
 | `items` | list of str | Common items to use (each in at least two forms); default every item in at least two forms |
 | `groups` | list of str / None | Group of each form in a multiple-group fit |
 | `nodes`, `weights` | array-like | Quadrature on each form's own scale for the criterion methods (the same for every form, shape `(Q, D)` for $D>1$ factors; uniform weights by default). Default: each form's fitted latent distribution |
-| `tol`, `max_iter` | float, int | Newton tolerance on $\|\nabla F\|_\infty$ and iteration limit (for the likelihood-based methods the tolerance applies to the criterion divided by its largest weight) |
+| `tol`, `max_iter` | float, int | Newton tolerance on $\|\nabla F\|_\infty$ and iteration limit (for the likelihood-based methods the tolerance applies to the criterion divided by its largest weight; per stage for a robust loss) |
+| `loss`, `power`, `smoothing`, `huber_scale` | | Loss of the curve differences of `"joint_haebara"`, as in [`link()`](#link); the other methods take only `"squared"` |
+| `item_weights` | Mapping, optional | Weights of the common items in `"joint_haebara"`: `{item: weight}` for every form, or `{form: {item: weight}}`; what is not named has weight 1. Every common item needs a positive weight in at least two forms. sirt scales the weights of an item to sum to 1 over its forms; here they are used as given |
 
 Common items must be dichotomous (2PL, Rasch, 3PL or 4PL; asymptotes are kept per form); the other
 items may be of any built-in model. Standard errors are by the delta method over the item
@@ -2458,6 +2465,14 @@ items have the same parameters in every form (the `obsinf = FALSE` option of
 `equateMultiple::multiec()`, against which both methods are validated); in small samples they can
 differ by several percent from equateMultiple's default, the inverse observed information.
 
+**Free item parameters.** `"haebara"` compares every form with an average over forms, and an average
+is itself moved by an item that drifted in one form. With `"joint_haebara"` and a robust loss
+(`"power"` or `"pseudo_huber"`) such an item may disagree with the common parameters in that form and
+moves the constants little. With `loss="squared"` the two methods give similar but not equal
+constants. Every item of every form counts once. Validated against `sirt::linking.haebara()`. The
+standard errors include the estimation of the common item parameters. For `power` below 1 the
+criterion is not convex, and the result is the minimum reached from the squared solution.
+
 **Multidimensional forms.** Confirmatory models with $D>1$ factors (matched by position) are linked
 by $\boldsymbol\theta_{\text{base}}=\mathbf A_t\boldsymbol\theta_t+\boldsymbol\beta_t$ with
 `"haebara"` or `"stocking_lord"`. The synthetic slopes average $\mathbf A_t^{-\top}\mathbf a_{jt}$,
@@ -2472,11 +2487,11 @@ numbers of factors, a bifactor or two-tier model, a moment method for $D>1$ fact
 base, method, transformation or group, a common item that is not dichotomous or has different
 item models in two forms, forms not connected through common items; for the likelihood-based
 methods a form without `vcov`, a common item with a fixed slope or intercept, or a covariance
-matrix that is not positive definite).
+matrix that is not positive definite; a robust loss with another method than `"joint_haebara"`).
 
 **Warns**: `ConvergenceWarning` if a criterion or likelihood-based method does not converge;
-`FlexpyirtWarning` if a form is a rotated exploratory fit, for which the standard errors are NaN
-(as in [`link`](#link)).
+`FlexpyirtWarning` if a form is a rotated exploratory fit (as in [`link`](#link)) or if
+`"joint_haebara"` stops at a point that is not a strict minimum; the standard errors are NaN then.
 
 **Example**
 
@@ -2500,6 +2515,8 @@ Returned by `link_multiple()`. Immutable.
 | `transformation` | str | Family of $\mathbf A_t$ (`"diagonal"` for one factor) |
 | `criterion`, `converged`, `n_iter`, `grad_norm` | | As in `LinkResult` (NaN, `True`, 0, NaN for the moment methods) |
 | `common_items` | tuple[str, ...] | Items used for linking |
+| `loss`, `loss_parameters` | str, dict | Loss of `"joint_haebara"` and its parameters, as in `LinkResult` |
+| `item_weights` | dict | Weights of the common items of every form, `{form: {item: weight}}` (empty when none were given) |
 | `between(source, target)` | `LinkResult` | The link from one form onto another's scale, composed from `links` with the correlation between them kept |
 | `summary(*, digits=4)` | str | Readable plain-text summary |
 

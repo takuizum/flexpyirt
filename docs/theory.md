@@ -597,7 +597,10 @@ Battauz, 2017) estimates the constants $(A_t,B_t)$ of every form to a base form 
 every item that appears in at least two forms. The parameters of such an item on the base scale
 are averaged over its forms into one synthetic item, and each form's curves are compared with
 the synthetic ones (Haebara or Stocking–Lord criteria summed over forms), or the constants are
-obtained from the moments of the slopes and difficulties.
+obtained from the moments of the slopes and difficulties. An average is moved by an item that
+drifted in one form. Robitzsch (2020) therefore estimates the items' parameters on the base scale
+together with the constants, so that with a robust loss a drifted item may disagree with them in
+one form.
 
 **IRT equating.** Linking puts parameters on one scale; equating converts **summed scores** of a
 new form $X$ to those of an old form $Y$ (Kolen & Brennan, 2014).

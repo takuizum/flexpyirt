@@ -289,6 +289,10 @@
 - [ ] 複数因子でのロバストな損失。すべての `transformation` とデルタ法の SE つき（V98f。参照実装はないので、独立な再計算、
   退化、数値微分で確かめる。DESIGN §47.8）。
 - [ ] `screen_common_items(loss=)`: ロバストなリンクから測る共通項目の点検（V98g。DESIGN §47.8）。
+- [ ] `link_multiple(method="joint_haebara")`: 共通の項目パラメータを自由にした同時 Haebara リンキングとロバストな損失
+  （V107、sirt の `linking.haebara`。DESIGN §47.10）。
+- [ ] 共通項目の重み、`link(method="haebara")` と `link_multiple(method="joint_haebara")` の `item_weights=`
+  （V98h、V107。DESIGN §47.10）。
 - [x] 合意較正の第 2 段階（実験的、`flexpyirt.experimental.consensus_calibration`。DESIGN §47.11〜§47.19）: 各時期の
   2PL の事後ドローを、ロバストな Haebara リンクでドローごとに基準の時期にリンクし（アンカーは R-hat と平均–シグマ法の
   純化でスクリーニング）、$(a, d)$ のガウスで要約し、各時期の事前分布を 1 回だけ数えて結合する（Jewsbury et al., 2026）。
@@ -305,8 +309,7 @@
   およびまとめた Gibbs 推定との照合（slow）。
 - [ ] 途中の時期を経由するリンクを使う合意較正（`link_through=`。実験的。DESIGN §47.25）: V102i、木の形につないだ時期の
   厳密な同時事後分布、および鎖の形の時期をまとめた Gibbs 推定との照合（slow）。
-- [ ] 未決（DESIGN §47.10、§47.18、§47.22）: 共通の項目パラメータを自由にするロバストな `link_multiple()`（sirt の形）、
-  共通項目の重み。合意較正では 3PL の時期。
+- [ ] 未決（DESIGN §47.18、§47.22）: 合意較正では 3PL の時期。
 
 ## ギブスサンプリング（試験的。DESIGN §43）
 §43 の項目 9 と V95 が CI で通るまで `flexpyirt.experimental` に置く。
