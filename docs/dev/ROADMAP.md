@@ -404,8 +404,8 @@ Each item is checked when its comparison passes the nightly CI.
   the squared loss, a reference built in R, sirt's `linking.haebara` with a weight on the source
   study, standard errors against recomputed links).
 - [ ] Recovery of the constants when anchors drift, against the squared loss, and the default
-  `huber_scale` = 0.03 (V98e; DESIGN §47.7, §47.8). The comparison with `screen_common_items()` is
-  not run yet.
+  `huber_scale` = 0.03 (V98e; DESIGN §47.7, §47.8), and against `screen_common_items()` followed by the
+  squared link (`validation/simulation/robust_linking/`, with a nightly test of its clearest case).
 - [ ] Consensus calibration, stage 2 (experimental, `flexpyirt.experimental.consensus_calibration`;
   DESIGN §47.11–§47.19): each period's 2PL posterior draws linked draw by draw onto a reference
   period with the robust Haebara link (anchors screened by R-hat and mean–sigma purification),
