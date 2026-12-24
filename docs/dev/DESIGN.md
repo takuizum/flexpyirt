@@ -10956,7 +10956,16 @@ and (c) of item 1 with one fixed prior per period. The population layer of the p
     - *Limits.* Every period uses one target, also when it has anchors in several; the other shared
       items still enter the combination. `link_periods()`, and with it `consensus_population()`,
       links onto the reference only.
-    - *Validation (V102i).* @EN@
+    - *Validation (V102i).* `tests/test_consensus_chain.py`. (1) A tree of five Rasch periods with
+      paths of up to three links and Gaussian draws, whose joint posterior with free shifts is
+      known exactly: the SDs agree within 6%; without the error of the targets those of the last
+      period are below 0.85. (2) A chain of three 2PL periods, 10 anchors between neighbours, none
+      between the first and the last, against one pooled Gibbs fit (600 persons per period): means
+      within 0.69 SD; median SD ratios ($a$ / $d$) 1.03 / 1.00 for the anchors of the first link,
+      1.08 / 1.07 for those of the second, 1.09 / 1.03 for the last period's unique items (range
+      0.95–1.18). Without the error of the targets these are 0.93 / 0.80,
+      0.86 / 0.73 and 0.94 / 0.87. A second data set with 1,000 persons gave 1.03 / 1.01,
+      1.05 / 1.06 and 1.06 / 1.04, means within 0.38 SD.
 
 ## 48. Precision-weighted linking (#315)
 
