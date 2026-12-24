@@ -540,6 +540,12 @@ def check_adaptive(model: Model, prep: Prepared, *, n_starts: int, se: str | Non
         raise SpecificationError(
             "Adaptive QMC quadrature supports Normal latent distributions only."
         )
+    latent_rows = prep.table[(prep.table["item"] == LATENT_ITEM) & prep.table["free"]]
+    if any(p is not None for p in latent_rows["prior"]):
+        raise SpecificationError(
+            "Adaptive QMC quadrature does not support priors on latent-distribution parameters "
+            "(DESIGN.md §53)."
+        )
     if model.has_item_design or model.has_latent_regression:
         raise SpecificationError(
             "Adaptive QMC quadrature does not support item designs or latent regressions."
