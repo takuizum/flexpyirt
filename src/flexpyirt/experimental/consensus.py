@@ -190,7 +190,8 @@ class PeriodLinks:
         :math:`\theta^*=A_s\theta+B_s`: the link of each draw onto the reference's posterior means.
     reference_constants : dict
         Non-reference period → array (n_link_draws, 2) of the links of the *reference's own* draws
-        onto its posterior means, on the anchors of that period. Their spread is the uncertainty
+        onto its posterior means, on the anchors of that period (with ``link_through``, of the
+        period that it is linked onto). Their spread is the uncertainty
         of the target of that period's links.
     converged : dict
         Non-reference period → bool array (n_link_draws,).
@@ -539,6 +540,36 @@ def _common_sizes(results: Mapping[Any, GibbsResult]) -> dict[str, int]:
     return sizes
 
 
+def _link_order(
+    period_names: tuple[Hashable, ...],
+    reference: Hashable,
+    link_through: Mapping[Any, Hashable] | None,
+) -> tuple[dict[Hashable, Hashable], list[Hashable]]:
+    """Target of every non-reference period, and an order that links targets first (§47.25)."""
+    through = {} if link_through is None else dict(link_through)
+    for label, target in through.items():
+        if label not in period_names or target not in period_names:
+            raise SpecificationError(
+                f"link_through: unknown period in {label!r}: {target!r}; the periods are "
+                f"{list(period_names)}."
+            )
+        if label == reference:
+            raise SpecificationError("link_through: the reference period is not linked.")
+    targets = {label: through.get(label, reference) for label in period_names if label != reference}
+    order: list[Hashable] = []
+    waiting = list(targets)
+    while waiting:
+        ready = [label for label in waiting if targets[label] in (reference, *order)]
+        if not ready:
+            raise SpecificationError(
+                f"link_through: the periods {waiting} are linked in a circle and never reach "
+                f"the reference {reference!r}."
+            )
+        order += ready
+        waiting = [label for label in waiting if label not in ready]
+    return targets, order
+
+
 def _link_periods(
     results: Mapping[Any, GibbsResult],
     *,
@@ -546,6 +577,7 @@ def _link_periods(
     two_pl_only: bool,
     self_link: bool,
     reference: Hashable | None,
+    link_through: Mapping[Any, Hashable] | None,
     anchors: Iterable[str] | None,
     n_link_draws: int | None,
     loss: LinkLoss,
@@ -630,6 +662,7 @@ def _link_periods(
         n_factors=1,
         values={"power": power, "smoothing": smoothing, "huber_scale": huber_scale},
     )
+    targets, order = _link_order(period_names, reference, link_through)
     anchor_filter = None if anchors is None else set(names_of(anchors, what="anchors", noun="item"))
     ref = results[reference]
     # The reference period's population: N(0, 1), or N(0, tau^2) at tau's posterior mean.
@@ -637,8 +670,6 @@ def _link_periods(
         nodes, weights, sd=float(np.mean(ref.latent_sd)) if ref.latent_sd is not None else 1.0
     )
 
-    ref_items = tuple(ref.item_names)
-    ref_index = {name: j for j, name in enumerate(ref_items)}
     ref_draws = _parameter_draws(ref)  # (C, T, J, P)
     ref_mean = ref_draws.mean(axis=(0, 1))
 
@@ -655,10 +686,9 @@ def _link_periods(
     weights_j = jnp.asarray(grid_weights, dtype=float)
 
     def solve(
-        source: NDArray[np.float64], names: list[str]
+        source: NDArray[np.float64], target: NDArray[np.float64], names: list[str]
     ) -> tuple[NDArray[np.float64], NDArray[np.bool_]]:
-        """Link anchor draws (S, J, P) onto the reference's posterior means of ``names``."""
-        target = ref_mean[[ref_index[name] for name in names]]
+        """Link draws (S, J, P) of the anchors ``names`` onto their target means (J, P)."""
         converged = jnp.zeros(source.shape[0], dtype=bool)
         if rasch:
             shift = jnp.asarray(source[..., 0].mean(axis=1) - target.mean(), dtype=float)
@@ -708,10 +738,13 @@ def _link_periods(
     n_not_converged: dict[Hashable, int] = {}
     ref_flat = ref_draws.reshape(-1, *ref_draws.shape[2:])
     draw_index[reference] = _thin_indices(ref_flat.shape[0], n_link_draws if self_link else None)
-    for label in period_names:
-        if label == reference:
-            continue
+    # Draws and means on the reference scale of the periods that others are linked onto.
+    on_reference_scale = {reference: (ref_flat[draw_index[reference]], ref_mean)}
+    for label in order:
         res = results[label]
+        target_label = targets[label]
+        target_draws, target_mean = on_reference_scale[target_label]
+        target_index = {name: j for j, name in enumerate(results[target_label].item_names)}
         names = tuple(res.item_names)
         draws = _parameter_draws(res)
         draws = draws.reshape(-1, *draws.shape[2:])
@@ -719,13 +752,13 @@ def _link_periods(
         candidates = [
             name
             for name in names
-            if name in ref_index and (anchor_filter is None or name in anchor_filter)
+            if name in target_index and (anchor_filter is None or name in anchor_filter)
         ]
         own = {name: j for j, name in enumerate(names)}
         rhats = {
             name: tuple(
                 float(np.fmax(x, y))
-                for x, y in zip(item_rhat[label][name], item_rhat[reference][name], strict=True)
+                for x, y in zip(item_rhat[label][name], item_rhat[target_label][name], strict=True)
             )
             for name in candidates
         }
@@ -736,7 +769,7 @@ def _link_periods(
             -mean[at] if rasch else -mean[at, 1 : 1 + n_thresholds] / mean[at, :1]
             for mean, at in (
                 (period_mean_ad, [own[n] for n in passing]),
-                (ref_mean, [ref_index[n] for n in passing]),
+                (target_mean, [target_index[n] for n in passing]),
             )
         )
         if len(passing) >= 2:
@@ -769,22 +802,36 @@ def _link_periods(
             )
         if len(kept) < 2:
             raise IdentificationError(
-                f"Period {label!r} has {len(kept)} anchor(s) with the reference after "
-                f"screening ({len(candidates)} candidates); at least 2 are needed."
+                f"Period {label!r} has {len(kept)} anchor(s) with "
+                + ("the reference" if target_label == reference else f"period {target_label!r}")
+                + f" after screening ({len(candidates)} candidates); at least 2 are needed. "
+                "link_through= links a period through another one."
             )
         used_anchors[label] = tuple(kept)
         thinned = draws[draw_index[label]]
-        links[label], link_converged[label] = solve(thinned[:, [own[n] for n in kept]], kept)
+        kept_target = target_mean[[target_index[n] for n in kept]]
+        links[label], link_converged[label] = solve(
+            thinned[:, [own[n] for n in kept]], kept_target, kept
+        )
         n_not_converged[label] = int((~link_converged[label]).sum())
+        if label in targets.values():
+            linked = _linked(thinned, links[label])
+            on_reference_scale[label] = (linked, linked.mean(axis=0))
         if self_link:
             # The same anchors, so that both links are the same functional (DESIGN.md §49.14).
-            own_draws = ref_flat[draw_index[reference]][:, [ref_index[n] for n in kept]]
-            same = [other for other in reference_links if used_anchors[other] == tuple(kept)]
+            same = [
+                other
+                for other in reference_links
+                if targets[other] == target_label and used_anchors[other] == tuple(kept)
+            ]
             if same:
                 reference_links[label] = reference_links[same[0]]
             else:
-                reference_links[label], converged = solve(own_draws, kept)
+                reference_links[label], converged = solve(
+                    target_draws[:, [target_index[n] for n in kept]], kept_target, kept
+                )
                 n_not_converged[label] += int((~converged).sum())
+    screening_rows.sort(key=lambda row: period_names.index(row["period"]))
 
     unconverged = {
         label: [n for n in results[label].item_names if max(item_rhat[label][n]) > rhat_threshold]
@@ -823,6 +870,7 @@ def _link_periods(
         rhat=item_rhat,
         settings={
             "reference": reference,
+            "link_through": None if link_through is None else dict(link_through),
             "anchors": None if anchor_filter is None else sorted(anchor_filter),
             "n_link_draws": n_link_draws,
             "loss": loss,
@@ -908,6 +956,7 @@ def link_periods(
         two_pl_only=True,
         self_link=True,
         reference=reference,
+        link_through=None,
         anchors=anchors,
         n_link_draws=n_link_draws,
         loss=loss,
@@ -926,22 +975,26 @@ def link_periods(
 
 
 @dataclass(frozen=True)
-class _ReferenceError:
-    """What :func:`_combine_items` needs for the error of the links' target (DESIGN.md §47.21).
+class _TargetError:
+    """Error of the links onto one target period, for :func:`_combine_items` (§47.21, §47.25).
 
-    ``own`` and ``linked`` are the reference's thinned draws (S, J, P) before and after their links
-    onto its posterior means, ``thinning`` (J, P, P) the covariance of all its draws less that of
-    the thinned ones, ``constants`` the links (S, 2) of those draws per non-reference period.
+    ``period`` is the target's position. ``own`` and ``linked`` are its draws (S, J, P) with and
+    without the scale error that the combination does not count, ``thinning`` (J, P, P) the
+    covariance of all its draws less that of the thinned ones, and ``constants`` maps the position
+    of every period linked onto it, directly or through others, to the links (S, 2) of the target's
+    draws onto its means on the anchors of that branch.
     """
 
+    period: int
     own: NDArray[np.float64]
     linked: NDArray[np.float64]
     thinning: NDArray[np.float64]
     constants: dict[int, NDArray[np.float64]]
 
-    def block(self, at: NDArray[np.int64], size: int) -> _ReferenceError:
+    def block(self, at: NDArray[np.int64], size: int) -> _TargetError:
         """Return the first ``size`` parameters of the items ``at``."""
-        return _ReferenceError(
+        return _TargetError(
+            period=self.period,
             own=self.own[:, at, :size],
             linked=self.linked[:, at, :size],
             thinning=self.thinning[at, :size, :size],
@@ -959,8 +1012,7 @@ def _combine_items(
     consensus_prior_precision: NDArray[np.float64],
     *,
     names: list[str],
-    reference: int,
-    error: _ReferenceError | None,
+    errors: Sequence[_TargetError],
 ) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64], NDArray[np.bool_]]:
     """Combine items with the same number of parameters (DESIGN.md §47.17, §47.21).
 
@@ -986,21 +1038,23 @@ def _combine_items(
     precision = np.asarray(precision_c, dtype=float)
     fallback = ~np.asarray(positive_definite, dtype=bool)
     cov = np.linalg.inv(precision)
-    if error is None:
+    if not errors:
         return mean, cov, precision, fallback
-    # The error of the reference's posterior means moves every linked item together, so it is
-    # not in the per-item summaries (DESIGN.md §47.21, §49.14).
+    # The error of a target's posterior means moves every item linked onto it together, so it is
+    # not in the per-item summaries (DESIGN.md §47.21, §49.14). The targets' draws are independent.
     weights = np.einsum("jkl,mjln->mjkn", cov, np.where(present[..., None, None], precisions, 0.0))
-    shifts = np.zeros((n_periods, *error.own.shape))
-    for m, c in error.constants.items():
-        inverse_links = np.stack([1.0 / c[:, 0], -c[:, 1] / c[:, 0]], axis=-1)
-        repeated = np.broadcast_to(mean, (c.shape[0], n_items, k))
-        shifts[m] = _linked(repeated, inverse_links) - mean
-    extra = _covariance_difference(
-        *_target_uncertainty(weights, shifts, reference, error.own, error.linked)
-    )
-    own_weights = weights[reference]
-    extra = extra + own_weights @ error.thinning @ np.swapaxes(own_weights, -1, -2)
+    extra = np.zeros_like(cov)
+    for error in errors:
+        shifts = np.zeros((n_periods, *error.own.shape))
+        for m, c in error.constants.items():
+            inverse_links = np.stack([1.0 / c[:, 0], -c[:, 1] / c[:, 0]], axis=-1)
+            repeated = np.broadcast_to(mean, (c.shape[0], n_items, k))
+            shifts[m] = _linked(repeated, inverse_links) - mean
+        extra += _covariance_difference(
+            *_target_uncertainty(weights, shifts, error.period, error.own, error.linked)
+        )
+        own_weights = weights[error.period]
+        extra += own_weights @ error.thinning @ np.swapaxes(own_weights, -1, -2)
     # Items at the fallback prior do not depend on the links.
     cov = cov + np.where(fallback[:, None, None], 0.0, extra)
     bad_items = np.flatnonzero(np.linalg.eigvalsh(cov)[:, 0] <= 0.0)
@@ -1017,6 +1071,7 @@ def consensus_calibration(
     results: Mapping[Any, GibbsResult],
     *,
     reference: Hashable | None = None,
+    link_through: Mapping[Any, Hashable] | None = None,
     anchors: Iterable[str] | None = None,
     n_link_draws: int | None = 200,
     target_uncertainty: bool = True,
@@ -1075,17 +1130,21 @@ def consensus_calibration(
         number of categories in every period.
     reference : hashable, optional
         Label of the reference period, whose scale the consensus uses; defaults to the first.
+    link_through : mapping of hashable to hashable, optional
+        Period → the period it is linked onto instead of the reference, for periods with fewer
+        than two anchors in the reference (DESIGN.md §47.25). ``{"2025": "2024"}`` links 2025 onto
+        the linked posterior means of 2024. Chains may be longer; each ends at the reference.
     anchors : iterable of str, optional
         Restrict the anchors of every period to these names; defaults to every item a period
-        shares with the reference.
+        shares with the period it is linked onto.
     n_link_draws : int or None, default 200
         Draws per non-reference period to link (evenly spaced over the concatenated chains);
         ``None`` links all.
     target_uncertainty : bool, default True
         Whether the posterior covariances include the error of the reference's posterior means,
-        the target of every link (DESIGN.md §47.21). It is common to all linked items; ``False``
-        leaves it out as Jewsbury et al. (2026) do, and the SDs of the anchors are then 15–25%
-        too small.
+        the target of every link, and of the other targets of ``link_through`` (DESIGN.md §47.21,
+        §47.25). It is common to all linked items; ``False`` leaves it out as Jewsbury et al.
+        (2026) do, and the SDs of the anchors are then 15–25% too small.
     loss : {"pseudo_huber", "power", "squared"}, default "pseudo_huber"
         Loss of the Haebara criterion (DESIGN.md §47.2).
     power, smoothing, huber_scale : float
@@ -1142,6 +1201,7 @@ def consensus_calibration(
         two_pl_only=False,
         self_link=target_uncertainty,
         reference=reference,
+        link_through=link_through,
         anchors=anchors,
         n_link_draws=n_link_draws,
         loss=loss,
@@ -1159,7 +1219,6 @@ def consensus_calibration(
     )
     period_names, reference = period_links.period_names, period_links.reference
     ref = results[reference]
-    r = period_names.index(reference)
 
     item_names: list[str] = list(ref.item_names)
     for label in period_names:
@@ -1178,7 +1237,21 @@ def consensus_calibration(
     prior_precision = np.zeros((n_periods, width, width))
     linked_draws: dict[Hashable, NDArray[np.float64]] = {}
     period_items: dict[Hashable, tuple[str, ...]] = {}
-    reference_error: _ReferenceError | None = None
+    targets, _ = _link_order(period_names, reference, link_through)
+    self_constants = period_links.reference_constants
+
+    def branches(target: Hashable) -> dict[int, NDArray[np.float64]]:
+        """Self-links of ``target`` for every period whose path to the reference passes it."""
+        out = {}
+        for label in targets:
+            step = label
+            while step != reference and targets[step] != target:
+                step = targets[step]
+            if step != reference:
+                out[period_names.index(label)] = self_constants[step]
+        return out
+
+    errors: list[_TargetError] = []
     for m, label in enumerate(period_names):
         res = results[label]
         names = tuple(res.item_names)
@@ -1194,7 +1267,9 @@ def consensus_calibration(
         if label == reference and target_uncertainty:
             # Without the error of its own scale, which is added once below (DESIGN.md §47.21).
             own = draws[period_links.draw_index[label]]
-            self_links = np.mean(list(period_links.reference_constants.values()), axis=0)
+            self_links = np.mean(
+                [c for other, c in self_constants.items() if targets[other] == reference], axis=0
+            )
             summarised = _linked(own, self_links)
             linked = draws
             reference_draws = np.zeros((2, own.shape[0], n_items, width))
@@ -1226,15 +1301,15 @@ def consensus_calibration(
             mean, full_cov = _moments(draws)
             thinning = np.zeros((n_items, width, width))
             thinning[cols, :n_own, :n_own] = full_cov - _moments(own)[1]
-            reference_error = _ReferenceError(
-                own=reference_draws[0],
-                linked=reference_draws[1],
-                thinning=thinning,
-                constants={
-                    period_names.index(other): c
-                    for other, c in period_links.reference_constants.items()
-                },
+            errors.append(
+                _TargetError(m, reference_draws[0], reference_draws[1], thinning, branches(label))
             )
+        elif target_uncertainty and label in targets.values():
+            # Its link has removed its own scale error; it is a target on other anchors.
+            own = np.zeros((summarised.shape[0], n_items, width))
+            own[:, cols, :n_own] = summarised
+            nothing = np.zeros((n_items, width, width))
+            errors.append(_TargetError(m, own, own, nothing, branches(label)))
         period_mean[m, cols, :n_own] = mean
         period_cov[m, cols, :n_own, :n_own] = cov
 
@@ -1254,8 +1329,7 @@ def consensus_calibration(
             consensus_prior_mean[:k],
             consensus_prior_precision[:k, :k],
             names=[item_names[j] for j in at],
-            reference=r,
-            error=None if reference_error is None else reference_error.block(at, k),
+            errors=[error.block(at, k) for error in errors],
         )
     if fallback.any():
         warnings.warn(

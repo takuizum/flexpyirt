@@ -10653,7 +10653,7 @@ and (c) of item 1 with one fixed prior per period. The population layer of the p
     of names for all periods). An item that two non-reference periods share but the reference does
     not is linked through each period's own link and combined like any other. A period with fewer
     than 2 anchors left after screening (item 15) raises `IdentificationError`; linking through an
-    intermediate period is open (item 18).
+    intermediate period is item 25.
 13. **Which draws are linked, onto what (decision).**
     - *Target: the reference's posterior means, not paired draws.* The link of each draw of period
       $m$ has as its target the posterior means $(\bar a_j,\bar d_j)$ of the anchors in the
@@ -10752,9 +10752,10 @@ and (c) of item 1 with one fixed prior per period. The population layer of the p
     purification residual and the reason an anchor was dropped), `settings`. `summary()` gives
     `mean`, `sd`, `q2.5`, `q97.5` (Gaussian) per (`parameter` $\in\{a,d\}$, `item`), `n_periods`
     and `fallback`. Not written to JSON. **Covered:** the logistic and probit 2PL and the probit graded
-    model (item 23), the Rasch model (item 24), one factor, one group. **Open:**
+    model (item 23), the Rasch model (item 24), one factor, one group,
+    links through an intermediate period (item 25). **Open:**
     3PL (the Beta prior of $g$ is not Gaussian), several
-    factors, multiple-group results, linking through an intermediate period, $(\log a,d)$ moments, anchor weights, the uncertainty of the link in the prior transform. Fits with `item_covariates=` are rejected:
+    factors, multiple-group results, $(\log a,d)$ moments, anchor weights, the uncertainty of the link in the prior transform. Fits with `item_covariates=` are rejected:
     their prior is hierarchical, and their consensus is stage 3's `consensus_population` (§49; #331).
 19. **Validation (V102).** `tests/test_consensus.py`; the simulations are marked slow.
     - (a) *Algebra.* `combine_gaussian` against a NumPy loop over items and periods (absent
@@ -10919,6 +10920,38 @@ and (c) of item 1 with one fixed prior per period. The population layer of the p
     - *Result.* The last axes of `mean`, `cov`, `rhat` and the period arrays have length 1 and
       `parameter_names` is `("d",)`.
     - *Validation (V102h).* @EN@
+
+25. **Links through an intermediate period (2026-12-24).** A period with fewer than two anchors in
+    the reference can be linked onto another period: `link_through={"2025": "2024"}`. The links
+    then form a tree with the reference $r$ at the root; $p(m)$ is the period that $m$ is linked
+    onto.
+    - *Explicit, not automatic.* Without `link_through=` such a period is an
+      `IdentificationError`, as before, and the message names the argument. The path decides which
+      anchors carry the scale, so it is the user's choice. Unknown periods, a linked reference and
+      circles are `SpecificationError`s.
+    - *Links.* Item 14 with the linked posterior means of $p(m)$ (the means of its linked draws) as
+      target and the items shared with $p(m)$ as candidates; $\hat R$ is the larger of the two
+      periods'. The nodes stay those of the reference. Targets are linked before the periods that
+      use them.
+    - *Error of the targets.* Write the linked estimate of item $j$ in $m$ as
+      $\beta_j+\eta_{mj}$. In the shift-only case
+      $\eta_{mj}=\varepsilon_{mj}-\bar\varepsilon_m(S_m)+\bar\eta_{p(m)}(S_m)$ with $S_m$ the anchors
+      of $m$ and the bar the average the link takes. The first two terms are in the spread of the
+      linked draws of $m$; the last is the error of the target. Unrolled along the path it is a sum
+      of one term per period on it, and each term depends on the draws of that period alone. So
+      item 21 is applied once per target $q$: its linked draws are linked onto their own means with
+      the anchors of each branch below $q$, every period of that branch moves with that link, and
+      the missing covariance
+      $\operatorname{Cov}_s(\mathbf u_{qsj})-\operatorname{Cov}_s(\mathbf W_{qj}
+      \boldsymbol\xi^{\mathrm L}_{qsj})$ is added. The sum over $q$ needs no cross terms because the
+      posteriors of the periods are independent. For $q=r$ this is item 21 itself; for $q\ne r$ the
+      linked draws have already lost their own scale error, so $\boldsymbol\xi^{\mathrm L}_q$ are
+      the linked draws.
+    - *Prior.* As item 17, with the period's own mean link, which already leads to the reference.
+    - *Limits.* Every period uses one target, also when it has anchors in several; the other shared
+      items still enter the combination. `link_periods()`, and with it `consensus_population()`,
+      links onto the reference only.
+    - *Validation (V102i).* @EN@
 
 ## 48. Precision-weighted linking (#315)
 
