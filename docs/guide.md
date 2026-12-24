@@ -2312,6 +2312,11 @@ linked_screened = screened.link  # the LinkResult on the kept items
   target slopes and locations, `log_ratio_a`, `difference_b`, `displacement`, `robust_z_a`,
   `robust_z_b`, `rmsd`, `flagged`, `kept` and `iteration_removed`. `history` gives $(A, B)$ and the
   removed items at every step, and `initial_link` the linking on all common items.
+- `screen_common_items(..., method="haebara", loss="pseudo_huber")` links with a
+  [robust loss](#robust-haebara-linking) at every step, so the drift of an item is measured from
+  constants which the drifting items moved less. In the simulation above this made little
+  difference to `"displacement"` screening when up to 30% of the items had moved, but with 40%
+  moving in the same direction the error of $B$ was 35–80% smaller for well-estimated items.
 - The thresholds are conventions, not derived values; set them for your programme. Robust z with
   few common items (fewer than about 8) has an unstable IQR.
 - For drift across several administrations, screen each against the base form and stack the

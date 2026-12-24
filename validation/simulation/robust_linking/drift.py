@@ -17,7 +17,9 @@ Compared on the same replications: the squared Haebara link on all items; the ps
 with ``huber_scale`` 0.01, 0.03 (the default) and 0.1; the power link with p = 0.5; the squared link
 on the items that did not drift (``oracle``, not available in practice); and the squared Haebara
 link on the items kept by the rule of ``screen_common_items()`` with each of its statistics at the
-default threshold and ``max_iter``.
+default threshold and ``max_iter``. The screening is also run on the robust link
+(``screen_common_items(loss="pseudo_huber")``, ``robust_screen_*``), and the squared link is
+computed on the items that it keeps (``robust_screen_*_squared``).
 
 ``link()`` and ``screen_common_items()`` take one pair of forms at a time and compile for every
 number of items, which is too slow for the number of links needed here. The same criterion,
@@ -80,7 +82,18 @@ LINKS: dict[str, dict[str, Any]] = {
 STATISTICS = ("robust_z", "displacement", "rmsd")
 THRESHOLDS = {"robust_z": 1.645, "displacement": 0.3, "rmsd": 0.1}  # the library's defaults
 MAX_ITER, MIN_ITEMS = 10, 2  # the defaults of screen_common_items()
-VARIANTS = (*LINKS, "oracle", *(f"screen_{s}" for s in STATISTICS))
+# The screenings: name -> (loss of the links, statistic).
+SCREENINGS = {
+    f"{prefix}{s}": (loss, s)
+    for prefix, loss in (("", "squared"), ("robust_", "pseudo_huber"))
+    for s in STATISTICS
+}
+VARIANTS = (
+    *LINKS,
+    "oracle",
+    *(f"screen_{s}" for s in STATISTICS),
+    *(f"robust_screen_{s}{end}" for s in STATISTICS for end in ("", "_squared")),
+)
 
 Condition = dict[str, Any]
 
@@ -271,6 +284,24 @@ def statistics(
     }
 
 
+def link_from(
+    src: np.ndarray,
+    tgt: np.ndarray,
+    kept: np.ndarray,
+    start: np.ndarray,
+    grid: tuple[np.ndarray, np.ndarray],
+    options: dict[str, Any],
+) -> tuple[np.ndarray, np.ndarray]:
+    """Squared link from ``start``, then the stages of the robust loss, as ``link()`` does."""
+    ab, ok = solve(src, tgt, kept, start, grid)
+    if options:
+        loss = options["loss"]
+        values = {"power": 1.0, "smoothing": 1e-3, "huber_scale": 0.03, **options}
+        for stage in _continuation_stages(loss, values):
+            ab, ok = solve(src, tgt, kept, ab, grid, loss, *np.asarray(stage))
+    return ab, ok
+
+
 def link_all(cond: Condition, src: np.ndarray, tgt: np.ndarray) -> dict[str, Any]:
     """Constants of every variant and the items each screening keeps, for a batch."""
     n_reps = src.shape[0]
@@ -279,22 +310,17 @@ def link_all(cond: Condition, src: np.ndarray, tgt: np.ndarray) -> dict[str, Any
     everything = np.ones((n_reps, N_ITEMS), dtype=bool)
     links: dict[str, np.ndarray] = {}
     converged: dict[str, np.ndarray] = {}
-    base, ok = solve(src, tgt, everything, np.tile([1.0, 0.0], (n_reps, 1)), grid)
+    base, _ = solve(src, tgt, everything, np.tile([1.0, 0.0], (n_reps, 1)), grid)
     for name, options in LINKS.items():
-        ab = base
-        if options:
-            loss = options["loss"]
-            values = {"power": 1.0, "smoothing": 1e-3, "huber_scale": 0.03, **options}
-            for stage in _continuation_stages(loss, values):
-                ab, ok = solve(src, tgt, everything, ab, grid, loss, *np.asarray(stage))
-        links[name], converged[name] = ab, ok
+        links[name], converged[name] = link_from(src, tgt, everything, base, grid, options)
     stable = everything.copy()
     stable[:, : cond["n_drift"]] = False
     links["oracle"], converged["oracle"] = solve(src, tgt, stable, base, grid)
 
     kept_items: dict[str, np.ndarray] = {}
-    for statistic in STATISTICS:
-        kept, ab, ok = everything.copy(), base, converged["squared"]
+    for name, (loss, statistic) in SCREENINGS.items():
+        first = "squared" if loss == "squared" else "pseudo_huber_0.03"
+        kept, ab, ok = everything.copy(), links[first], converged[first]
         for _ in range(MAX_ITER):
             value = statistics(src, tgt, ab, nodes, weights)[statistic]
             flagged = kept & (value > THRESHOLDS[statistic])
@@ -303,9 +329,13 @@ def link_all(cond: Condition, src: np.ndarray, tgt: np.ndarray) -> dict[str, Any
                 break
             worst = np.argmax(np.where(flagged, value, -np.inf), axis=1)
             kept[active, worst[active]] = False
-            ab, ok = solve(src, tgt, kept, ab, grid)
-        kept_items[statistic] = kept
-        links[f"screen_{statistic}"], converged[f"screen_{statistic}"] = ab, ok
+            ab, ok = link_from(src, tgt, kept, ab, grid, LINKS[first])
+        kept_items[name] = kept
+        full = f"screen_{statistic}" if loss == "squared" else f"robust_screen_{statistic}"
+        links[full], converged[full] = ab, ok
+        if loss != "squared":
+            full += "_squared"
+            links[full], converged[full] = solve(src, tgt, kept, ab, grid)
     return {"links": links, "converged": converged, "kept": kept_items}
 
 
@@ -316,14 +346,15 @@ def check(src: np.ndarray, tgt: np.ndarray, batch: dict[str, Any], row: int) -> 
         name: fx.link(source, target, method="haebara", **options)
         for name, options in LINKS.items()
     }
-    for statistic in STATISTICS:
+    for name, (loss, statistic) in SCREENINGS.items():
         screened = fx.screen_common_items(
-            source, target, method="haebara", statistic=statistic, progress=False
+            source, target, method="haebara", loss=loss, statistic=statistic, progress=False
         )
-        got[f"screen_{statistic}"] = screened.link
-        kept = tuple(np.asarray(ITEMS)[batch["kept"][statistic][row]])
+        robust = "" if loss == "squared" else "robust_"
+        got[f"{robust}screen_{statistic}"] = screened.link
+        kept = tuple(np.asarray(ITEMS)[batch["kept"][name][row]])
         if set(kept) != set(screened.kept_items):
-            raise AssertionError(f"{statistic}: kept {kept}, not {screened.kept_items}")
+            raise AssertionError(f"{name}: kept {kept}, not {screened.kept_items}")
     worst = max(
         float(np.max(np.abs(batch["links"][name][row] - [res.A, res.B])))
         for name, res in got.items()
@@ -362,7 +393,7 @@ def summarize(cond: Condition, batches: list[dict[str, Any]]) -> Condition:
         rmse[name] = np.round(np.sqrt((error**2).mean(axis=0)), 5).tolist()
         squared_error[name] = (error**2).sum(axis=1)
         not_converged += int(sum((~b["converged"][name]).sum() for b in batches))
-    removed = {s: ~np.concatenate([b["kept"][s] for b in batches]) for s in STATISTICS}
+    removed = {s: ~np.concatenate([b["kept"][s] for b in batches]) for s in SCREENINGS}
     # Paired comparison with the default robust loss: mean difference of the squared error of
     # (A, B) over its standard error; positive where the variant is worse than the default.
     versus = {}

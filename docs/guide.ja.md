@@ -2037,6 +2037,10 @@ linked_screened = screened.link  # 残した項目での LinkResult
 - `screened.table` は最終のリンキングの下での共通項目ごとの行で、変換後の `source` と `target` の傾きと位置、`log_ratio_a`、
   `difference_b`、`displacement`、`robust_z_a`、`robust_z_b`、`rmsd`、`flagged`、`kept`、`iteration_removed` を持つ。
   `history` は各段階の $(A, B)$ と外した項目、`initial_link` はすべての共通項目でのリンキング。
+- `screen_common_items(..., method="haebara", loss="pseudo_huber")` は、各段階で
+  [ロバストな損失](#ロバストな-haebara-リンキング)を使ってリンクするので、項目のずれを、ドリフトした項目に動かされにくい定数から
+  測れる。上のシミュレーションでは、`"displacement"` の点検は、動いた項目が 30% までならほとんど差がなかったが、40% が同じ向きに
+  動くと、よく推定された項目での $B$ の誤差が 35〜80% 小さくなった。
 - 閾値は慣行であり、導出された値ではない。運用に合わせて決める。共通項目が少ない（8 項目程度未満）と頑健 z の IQR は不安定。
 - 複数の実施回にわたるドリフトは、それぞれを基準フォームに対して点検し、表を積む:
   `stack_screening_tables({"2025": screened_2025, "2026": screened_2026})`。
