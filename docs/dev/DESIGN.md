@@ -10833,6 +10833,45 @@ and (c) of item 1 with one fixed prior per period. The population layer of the p
       replication 1: the error of $A$ below 0.1 and below the squared loss's, and the unique
       items' slope RMSE below the squared loss's.
 
+**Choosing the default of `huber_scale` (V98i).** The study behind the default $\delta$. The criteria
+and the conditions were agreed with the owner and written here on 2026-12-24, before the
+computation; `git log` of this section shows the order. They are not blind to everything: V98e
+(2PL, 20 anchors) had already compared $\delta=0.01$, $0.03$ and $0.1$. The default stays 0.03 until
+the owner decides on the results.
+
+- *Candidates.* $\delta\in\{0.01,0.015,0.02,0.03,0.05\}$, `method="haebara"`, not symmetric.
+- *Criteria.* RMSE is that of $A$ and $B$ together, $\sqrt{\overline{(\hat A-A)^2+(\hat B-B)^2}}$;
+  "SD" is the spread of the links over repeated calibrations of the same items with the same drift.
+  1. Without drift, the RMSE is at most 5% above the squared loss's in every condition.
+  2. In every condition, with and without drift, the root mean squared delta-method SE is within
+     $\pm5\%$ of the SD, for $A$ and for $B$.
+  3. Among the values that meet 1 and 2: the smallest maximum, over the conditions with drift, of
+     the *regret*, the RMSE relative to the best of the five values in that condition, minus 1.
+- *Monte Carlo error.* A value fails 1 or 2 when it is beyond the limit by more than 2 Monte Carlo
+  standard errors; within 2 it is "undecided", which is reported and does not exclude it.
+  Standard errors are by jackknife over the item sets, and all values share the same draws, so
+  ratios between them are precise. The stability of 3 is the share of bootstrap samples of the
+  item sets that choose the same value.
+- *Conditions.* Persons per form $N\in\{300,1000,5000\}$; common items $n\in\{10,20,40\}$ of a
+  40-item form; 2PL, 3PL (with `BetaPrior(5, 17)` on $g$) and graded items with 4 categories; no
+  drift, 20% of the common items drifting in difficulty by $U(0.3,1)$ with alternating signs
+  ("both") or all harder ("one"). $A=1.2$, $B=0.4$; both populations are $N(0,1)$ on their own scale.
+  Not crossed fully: every $N\times n$ for 2PL; for 3PL and graded every $N$ at $n=20$ and every $n$
+  at $N=1000$. 19 designs, 57 conditions.
+- *Stage 1, noise on the parameters.* 100 item sets per condition with 40 draws each, from
+  $N(\eta,V_N)$: $V_N$ comes from the `vcov` of a fit to 5,000 persons, its information scaled to $N$
+  apart from the prior's. The same $V_N$ goes into the delta method. Monte Carlo error of the SE
+  ratio: about 1.1%. Up to three values go on: those that meet 1 and 2, in the order of 3. The
+  present 0.03 goes on in any case.
+- *Stage 2, calibrations.* New seeds and new items. Both forms are simulated and calibrated with
+  `fit()`: 100 item sets with 20 replications (1.6% on the SE ratio), every $N$ at $n=20$ for the
+  three item types and $n=10,40$ at $N=1000$ for 2PL; 11 designs, 33 conditions. The same three
+  criteria decide, among the values that went on.
+- *Outcomes that are not one number.* If no value meets 1 and 2, or the best value changes much with
+  $N$, that is the result. Conditions where the squared loss itself fails 2 are named, since no
+  $\delta$ can repair them. A $\delta$ derived from the covariance of the estimates (`"auto"`) would be
+  the next candidate and is not part of this study.
+
 ## 48. Precision-weighted linking (#315)
 
 `link(source, target, method="precision_weighted")` estimates the linking constants from the
