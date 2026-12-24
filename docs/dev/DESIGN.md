@@ -10876,6 +10876,50 @@ the owner decides on the results.
   rule none but the present 0.03 goes on. Stage 2 is still run, for all five values and otherwise as
   planned, to check on calibrations that this is so and not a product of the parameter noise.
 
+**Results (V98i, 2026-12-24;** `validation/simulation/robust_linking/huber_scale.py` and `.json`**).** No
+value meets the three criteria, in either stage, so there is no value to recommend by the rule. The
+default stays 0.03 until the owner decides.
+
+| $\delta$ | 1: worst RMSE against squared, no drift | 2: pass / undecided / fail, stage 1 (57) | the same, stage 2 (33) | 3: largest regret, stage 1 | stage 2 |
+|---|---|---|---|---|---|
+| 0.01 | +5.3%; +6.2% (fails) | 9 / 6 / 42 | 4 / 8 / 21 | 3.3% (0.3) | 2.4% (0.4) |
+| 0.015 | +4.4%; +5.5% (undecided) | 18 / 5 / 34 | 9 / 11 / 13 | 7.9% (0.2) | 7.4% (0.2) |
+| 0.02 | +3.7%; +4.8% | 22 / 8 / 27 | 13 / 7 / 13 | 16.9% (0.5) | 16.0% (0.4) |
+| 0.03 | +2.7%; +3.8% | 31 / 10 / 16 | 16 / 9 / 8 | 36.7% (1.0) | 34.9% (0.9) |
+| 0.05 | +1.6%; +2.5% | 46 / 7 / 4 | 23 / 9 / 1 | 76.1% (1.8) | 73.9% (1.6) |
+
+Column 1 gives stage 1; stage 2. Monte Carlo standard errors are in parentheses. The squared loss
+passes criterion 2 in 56 of the 57 conditions of stage 1 (1 undecided).
+
+- *The best value depends on $N$.* Regret and SE error by persons per form, in stage 2 (SE errors
+  without the replications described below):
+
+  | $N$ | largest regret, $\delta=0.01$ / 0.03 / 0.05 | largest SE error, 0.01 / 0.03 / 0.05 | values without a failure of 2 |
+  |---|---|---|---|
+  | 300 | 2.5% / 2.1% / 4.9% | 42% / 22% / 15% | none |
+  | 1000 | 1.0% / 9.5% / 21.0% | 23% / 9% / 6.5% | 0.05 |
+  | 5000 | 0% / 34.9% / 73.9% | 11% / 4% / 4% | 0.015, 0.02, 0.03, 0.05 |
+
+  With few persons the RMSE hardly depends on $\delta$ and a small one spoils the standard errors;
+  with many, drift dominates and a small one is clearly better. A fixed $\delta$ has to give up one of
+  the two.
+- *Direction of the SE errors.* Almost all are too large (conservative); the largest shortfall of a
+  robust link is 4.4%. The delta method linearises a loss whose curvature changes over the scale
+  $\delta$, so it needs errors of the response functions that are small against $\delta$.
+- *Replications with a diverged calibration (found after stage 2).* At 3PL, $N=300$, and in one
+  replication of 2PL, $n=40$, $N=1000$, a form had an item with a runaway slope or location (such as
+  $a=307$; `fit()` gives a `HeywoodWarning`) and a `vcov` without bound, which goes straight into the
+  link's standard errors. The planned summary keeps them. A second summary, decided on after seeing
+  this, leaves out the replications with a standard error above 5 times the condition's median (12
+  to 27 of 2,000 per 3PL condition, 1 for 2PL): 0.05 then fails in the three conditions of 3PL,
+  $N=300$, the squared loss in none, and the conclusion is the same.
+- *Not covered.* 15–16% of the replications of 3PL at $N=300$ were lost because a fit did not converge
+  or had no covariance matrix, so that condition describes the calibrations that worked. Drift was
+  always 20% of the common items; the symmetric criterion, several factors, unequal $N$ and the power
+  loss were not studied.
+- *Next.* A $\delta$ that follows the uncertainty of the item parameters (`huber_scale="auto"`) is the
+  candidate these results point to. It is not designed or implemented here.
+
 ## 48. Precision-weighted linking (#315)
 
 `link(source, target, method="precision_weighted")` estimates the linking constants from the

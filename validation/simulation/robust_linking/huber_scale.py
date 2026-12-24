@@ -430,10 +430,18 @@ def run(stage: int, folder: Path, n_workers: int, n_sets: int = N_SETS) -> None:
 
 LIMIT = 0.05
 N_BOOT = 1000
+EXTREME = 5.0  # added after stage 2: a standard error above this multiple of the median
 
 
-def load(stage: int, folder: Path) -> tuple[dict[tuple[str, int, int, str], np.ndarray], Any]:
-    """Return ``{(type, common, N, drift): (link, set, draw, 4)}`` and the counts and checks."""
+def load(
+    stage: int, folder: Path, drop_extreme: bool = False
+) -> tuple[dict[tuple[str, int, int, str], np.ndarray], Any]:
+    """Return ``{(type, common, N, drift): (link, set, draw, 4)}`` and the counts and checks.
+
+    ``drop_extreme`` leaves out the replications in which any link has a standard error above
+    ``EXTREME`` times the condition's median: calibrations with a diverged item, whose ``vcov`` is
+    without bound (``fit()`` warns of them with ``HeywoodWarning``).
+    """
     links, notes = {}, {}
     for kind, n_common, sizes in designs(stage):
         files = sorted(folder.glob(f"s{stage}_{kind}_{n_common}_[0-9][0-9][0-9].npz"))
@@ -443,6 +451,9 @@ def load(stage: int, folder: Path) -> tuple[dict[tuple[str, int, int, str], np.n
                 key = f"{n}_{drift}"
                 x = np.concatenate([part[key] for part in parts], axis=1)
                 lost = np.isnan(x).any(axis=(0, 3))
+                if drop_extreme:
+                    median = np.nanmedian(x[..., 2:], axis=(1, 2), keepdims=True)
+                    lost |= (x[..., 2:] > EXTREME**2 * median).any(axis=(0, 3))
                 x[:, lost] = np.nan  # every link uses the same replications
                 links[kind, n_common, n, drift] = x
                 word = "changed" if stage == 1 else "failed"
@@ -498,9 +509,9 @@ def verdict(value: float, se: float) -> str:
     return "undecided" if value <= LIMIT + 2.0 * se else "fail"
 
 
-def summarize(stage: int, folder: Path) -> dict[str, Any]:
+def summarize(stage: int, folder: Path, drop_extreme: bool = False) -> dict[str, Any]:
     """Apply the three criteria to one stage."""
-    links, notes = load(stage, folder)
+    links, notes = load(stage, folder, drop_extreme)
     rng = np.random.default_rng(1)
     rows, worst, boot_regret = [], [], []
     picks: dict[tuple[str, int], np.ndarray] = {}
@@ -591,6 +602,8 @@ def summary(folder: Path) -> None:
         expected = len(designs(stage)) * (N_SETS // SETS_PER_TASK)
         if len(list(folder.glob(f"s{stage}_*_[0-9][0-9][0-9].npz"))) == expected:
             out[f"stage_{stage}"] = summarize(stage, folder)
+            if stage == 2:
+                out["stage_2_without_extreme"] = summarize(stage, folder, drop_extreme=True)
     Path(__file__).with_name("huber_scale.json").write_text(json.dumps(out, indent=1) + "\n")
 
 
