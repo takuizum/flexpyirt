@@ -10857,7 +10857,7 @@ and (c) of item 1 with one fixed prior per period. The population layer of the p
     purification residual and the reason an anchor was dropped), `settings`. `summary()` gives
     `mean`, `sd`, `q2.5`, `q97.5` (Gaussian) per (`parameter` $\in\{a,d\}$, `item`), `n_periods`
     and `fallback`. Not written to JSON. **Covered:** the logistic and probit 2PL and the probit graded
-    model (item 23), one factor, one group. **Open:** Rasch (its slopes are fixed at 1, so a link with $A\ne1$ leaves the model),
+    model (item 23), the Rasch model (item 24), one factor, one group. **Open:**
     3PL (the Beta prior of $g$ is not Gaussian), several
     factors, multiple-group results, linking through an intermediate period, $(\log a,d)$ moments, anchor weights, the uncertainty of the link in the prior transform. Fits with `item_covariates=` are rejected:
     their prior is hierarchical, and their consensus is stage 3's `consensus_population` (§49; #331).
@@ -11004,6 +11004,31 @@ and (c) of item 1 with one fixed prior per period. The population layer of the p
       categories) the means agree within 0.24 SD and the median SD ratios are 1.01 / 1.01 for the
       anchors ($a$ / thresholds) and 1.00 / 0.99 for the unique items (range 0.94–1.07). It is one
       data set.
+
+24. **Rasch periods (2026-12-24).** `consensus_calibration()` takes results of
+    `gibbs_logistic_rasch()`. The only parameter of an item is $d_j$.
+    - *Link family: a shift.* The slopes are 1 in every period, so $\theta^*=A\theta+B$ with
+      $A\ne1$ leaves the model. $A=1$ is part of the model and not an estimate;
+      $d_j^*=d_j-B$. `links` keeps the pair $(A_s,B_s)$ with $A_s=1$. The latent SDs differ between
+      periods and are not used by the link. If the slopes really differ between the periods, the
+      2PL is the model to fit.
+    - *Links.* $\min_BH_\rho(1,B)$ of item 14 with the logistic kernel and unit slopes
+      (`_consensus.shift_draws`), started at the difference of the anchors' mean $d$. The default
+      nodes and weights stand for the reference period's population as in item 14, which is here
+      $N(0,\bar\tau^2)$ with $\bar\tau$ the posterior mean of the latent SD.
+    - *Screening.* The purification uses $b_j=-d_j$ with $A=1$ (mean link); `rhat_a` is NaN. Two
+      anchors are still required, although one identifies a shift.
+    - *Combination.* Item 17 with the scalar $d_j$: the prior $N(\mu_d,\sigma_d^2)$ of period $m$
+      becomes $N(\mu_d-B_m,\sigma_d^2)$. Nothing is truncated. With a shift the correction of
+      item 21 is exact apart from the weights the link gives to the anchors.
+    - *Result.* The last axes of `mean`, `cov`, `rhat` and the period arrays have length 1 and
+      `parameter_names` is `("d",)`.
+    - *Validation (V102h).* `tests/test_consensus_rasch.py`: the shifts against SciPy ($10^{-6}$), the
+      SDs against the exact joint posterior with free shifts (within 5%; below 0.85 for the anchors
+      without item 21), and one pooled fit (three periods of 800 persons, 10 anchors, 5 unique
+      items per period). There the means agree within 0.41 SD, the median SD ratios are 1.03 for
+      the anchors, 1.00 for the reference's unique items and 1.02 for the others (range
+      0.97–1.08); without item 21 they are 0.70, 1.00 and 0.86. It is one data set.
 
 ## 48. Precision-weighted linking (#315)
 
