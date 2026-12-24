@@ -334,10 +334,6 @@ def _check_result(
             + ("" if result.factor_names is None else " with factors")
             + "."
         )
-    if result.group_names is not None:
-        raise SpecificationError(
-            f"Period {label!r}: multiple-group Gibbs results are not covered (DESIGN.md §47.18)."
-        )
     if hierarchical is False and result.coefficients is not None:
         raise SpecificationError(
             f"Period {label!r}: a fit with item_covariates= has a hierarchical item prior, not "
@@ -917,8 +913,8 @@ def link_periods(
     Parameters
     ----------
     results : mapping of hashable to GibbsResult
-        Period label → posterior draws; one-factor, one-group 2PL results, all with the same link
-        function. Items are matched by name.
+        Period label → posterior draws; one-factor 2PL results, all with the same link function.
+        Items are matched by name. With several groups the link describes the reference group.
     n_link_draws : int or None, default 1000
         Draws per period to link, evenly spaced over the concatenated chains; ``None`` links all.
         :func:`~flexpyirt.experimental.population.consensus_population` summarises the linked
@@ -1125,9 +1121,10 @@ def consensus_calibration(
     Parameters
     ----------
     results : mapping of hashable to GibbsResult
-        Period label → posterior draws, in time order. One-factor, one-group results, all of the
-        same model and link function; items are matched by name, and a graded item needs the same
-        number of categories in every period.
+        Period label → posterior draws, in time order. One-factor results, all of the same model
+        and link function; items are matched by name, and a graded item needs the same number of
+        categories in every period. A result with several groups (``group=``) is on the scale of
+        its reference group, and its link describes that group (DESIGN.md §47.22).
     reference : hashable, optional
         Label of the reference period, whose scale the consensus uses; defaults to the first.
     link_through : mapping of hashable to hashable, optional
@@ -1173,8 +1170,8 @@ def consensus_calibration(
     Raises
     ------
     SpecificationError
-        Fewer than two periods; a result that is not a one-factor, one-group 2PL, Rasch or
-        graded ``GibbsResult``; mixed models or link functions; an item with different numbers of
+        Fewer than two periods; a result that is not a one-factor 2PL, Rasch or graded
+        ``GibbsResult``; mixed models or link functions; an item with different numbers of
         categories; an unknown ``reference``; invalid arguments.
     IdentificationError
         A period with fewer than two anchors after screening.

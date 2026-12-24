@@ -146,6 +146,33 @@ def test_mixed_categories_recover_exact_constants(loss: Any) -> None:
     assert ("d3", "i0") in summary.index and ("d3", "i2") not in summary.index
 
 
+def test_multiple_group_periods_use_the_items_of_the_reference_group() -> None:
+    """The groups of a period change nothing (DESIGN.md §47.22)."""
+    rng = np.random.default_rng(3)
+    sizes = [2, 3, 4, 3, 2, 4]
+    names = [f"i{j}" for j in range(6)]
+    bank = _bank(sizes, rng)
+    one = {
+        label: _fake_graded(names, params + 0.05 * rng.normal(size=(4, 30, 6, 4)), sizes)
+        for label, params in (("p1", bank), ("p2", _to_source_scale(bank, 1.2, 0.4)))
+    }
+    several = {
+        label: dataclasses.replace(
+            result,
+            group_names=("a", "b"),
+            group_mean=np.full((4, 30, 2), 0.5),
+            group_sd=np.full((4, 30, 2), 1.3),
+        )
+        for label, result in one.items()
+    }
+    expected, out = (
+        _quiet(results=r, n_link_draws=30, rhat_threshold=10.0) for r in (one, several)
+    )
+    np.testing.assert_array_equal(out.mean, expected.mean)
+    np.testing.assert_array_equal(out.cov, expected.cov)
+    np.testing.assert_array_equal(out.links["p2"], expected.links["p2"])
+
+
 def test_purification_uses_every_threshold() -> None:
     b_target = np.array([[-1.0, 0.0, 1.0], [-0.5, 0.5, np.nan], [0.2, np.nan, np.nan]] * 2)
     b_target[3:] += 0.3

@@ -7,6 +7,7 @@ one pooled Gibbs fit (slow).
 
 from __future__ import annotations
 
+import dataclasses
 import warnings
 from typing import Any
 
@@ -95,6 +96,32 @@ def test_shift_links_match_scipy(loss: Any) -> None:
             criterion, args=(draw,), bracket=(0.2, 0.6), options={"xtol": 1e-12}
         )
         np.testing.assert_allclose(shift, best.x, atol=1e-6)
+
+
+def test_multiple_group_periods_use_the_items_of_the_reference_group() -> None:
+    """The groups of a period change nothing (DESIGN.md §47.22)."""
+    rng = np.random.default_rng(3)
+    names = [f"i{j}" for j in range(6)]
+    bank = rng.normal(size=6)
+    one = {
+        label: _fake_rasch(names, bank + shift + 0.05 * rng.normal(size=(4, 30, 6)))
+        for label, shift in (("p1", 0.0), ("p2", 0.4))
+    }
+    several = {
+        label: dataclasses.replace(
+            result,
+            group_names=("a", "b"),
+            group_mean=np.full((4, 30, 2), 0.5),
+            group_sd=np.full((4, 30, 2), 1.3),
+        )
+        for label, result in one.items()
+    }
+    expected, out = (
+        _quiet(results=r, n_link_draws=30, rhat_threshold=10.0) for r in (one, several)
+    )
+    np.testing.assert_array_equal(out.mean, expected.mean)
+    np.testing.assert_array_equal(out.cov, expected.cov)
+    np.testing.assert_array_equal(out.links["p2"], expected.links["p2"])
 
 
 def test_result_holds_intercepts_only() -> None:

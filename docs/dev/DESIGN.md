@@ -10812,8 +10812,8 @@ and (c) of item 1 with one fixed prior per period. The population layer of the p
     implementation exists, so it is validated by its algebra, by `link()` on single draws and
     against one pooled Gibbs fit of all periods (item 19), the check the paper itself uses.
 12. **Input.** `results`: a mapping from period label to `GibbsResult`, in time order. Every
-    result is a one-factor, one-group 2PL of `gibbs_logistic_2pl` or `gibbs_probit_2pl`
-    (`settings["model"] == "2pl"`, no `factor_names`, no `group_names`), all with the same link
+    result is a one-factor 2PL of `gibbs_logistic_2pl` or `gibbs_probit_2pl`
+    (`settings["model"] == "2pl"`, no `factor_names`), all with the same link
     function; anything else raises `SpecificationError` (item 18). `reference=` names the reference
     period (default: the first). Items are matched by name (`item_names`). The anchors of period
     $m$ are the items it shares with the reference, or the intersection with `anchors=` (one set
@@ -10919,10 +10919,11 @@ and (c) of item 1 with one fixed prior per period. The population layer of the p
     purification residual and the reason an anchor was dropped), `settings`. `summary()` gives
     `mean`, `sd`, `q2.5`, `q97.5` (Gaussian) per (`parameter` $\in\{a,d\}$, `item`), `n_periods`
     and `fallback`. Not written to JSON. **Covered:** the logistic and probit 2PL and the probit graded
-    model (item 23), the Rasch model (item 24), one factor, one group,
-    links through an intermediate period (item 25). **Open:**
+    model (item 23), the Rasch model (item 24), one factor, one or several
+    groups (item 22), links through an intermediate period (item 25). **Open:**
     3PL (the Beta prior of $g$ is not Gaussian), several
-    factors, multiple-group results, $(\log a,d)$ moments, anchor weights, the uncertainty of the link in the prior transform. Fits with `item_covariates=` are rejected:
+    factors, anchor weights, the uncertainty of the link in the prior transform. $(\log a,d)$ moments are
+    not planned (item 22). Fits with `item_covariates=` are rejected:
     their prior is hierarchical, and their consensus is stage 3's `consensus_population` (§49; #331).
 19. **Validation (V102).** `tests/test_consensus.py`; the simulations are marked slow.
     - (a) *Algebra.* `combine_gaussian` against a NumPy loop over items and periods (absent
@@ -11027,6 +11028,31 @@ and (c) of item 1 with one fixed prior per period. The population layer of the p
     - *Validation.* `tests/test_consensus.py` compares the SDs with a joint posterior with free
       links computed directly in $(a,d)$ (Gauss–Newton; ratios within 0.90–1.12, and below 0.8 for
       the anchors' $d$ without the correction). The pooled comparison is one data set, in the study.
+
+22. **Multiple-group periods, and what is not covered (2026-12-24).**
+    - *Multiple-group periods.* The items are common to the groups of a period and
+      the sampler fixes the reference group at $N(0,1)$, so the draws of $(a,d)$ are on the scale
+      of that group and items 13–21 apply as they are. The period's scale is its reference
+      group's: the link $(A,B)$ describes that group, and the default nodes and weights (the
+      $N(0,1)$ of the reference period) are those of the reference period's reference group. The
+      groups' means and SDs are not combined; $\mu^*=A\mu+B$, $\sigma^*=A\sigma$ per draw gives them.
+      This holds for the graded and the Rasch model (items 23, 24) and with `link_through=` (item 25)
+      as well; for Rasch the reference group is $N(0,\tau^2)$. `link_periods()` accepts such periods too.
+    - *Validation (V102f).* The groups change no number on constructed draws of the three models; two
+      periods of two groups (800 persons each) against one pooled fit of the four groups: means
+      within 0.34 SD; median SD ratios ($a$ / $d$) 0.99 / 1.00 for the anchors, 1.02 / 1.00 for the
+      reference's unique items and 0.99 / 1.01 for the linked period's (range 0.94–1.05); without
+      item 21 they are 0.85 / 0.74, 1.02 / 1.00 and 0.88 / 0.78. The mean link is (1.19, 0.42) for the
+      generating (1.2, 0.4). It is one data set.
+    - *3PL: not now.* The prior $g_j\sim\mathrm{Beta}$ is not Gaussian in $g$ or
+      $\operatorname{logit}g$, and for easy items the data say little about $g_j$: the posterior is
+      nearly the prior, and what is left after dividing it out is the error of the approximation.
+      It would need a study first (moment-matched normal on $\operatorname{logit}g$ against a
+      pooled fit, for easy and hard items).
+    - *$(\log a,d)$ moments: not to be done.* The samplers' prior is normal in $a$, so in
+      $\log a$ the division of item 17 would no longer be exact, in exchange for a better
+      description of the skewness of $a$ in small samples. A model whose prior is normal in
+      $\log a$ exists: `item_covariates=` with `consensus_population` (§49).
 
 23. **Graded periods (2026-12-24).** `consensus_calibration()` takes results of
     `gibbs_probit_graded()`. The parameters of item $j$ are
