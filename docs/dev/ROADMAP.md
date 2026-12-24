@@ -417,9 +417,10 @@ Each item is checked when its comparison passes the nightly CI.
   median SD ratios 1.00–1.02).
 - [ ] Consensus calibration of graded periods (experimental; DESIGN §47.23): V102g, against a joint posterior with
   free links and against one pooled Gibbs fit (slow).
+- [ ] Consensus calibration of Rasch periods with shift-only links (experimental; DESIGN §47.24): V102h, against the
+  exact joint posterior with free shifts and one pooled Gibbs fit (slow).
 - [ ] Open (DESIGN §47.10, §47.18): robust `link_multiple()` with free common item parameters
-  (sirt's form), several factors, anchor weights; for consensus calibration Rasch and 3PL
-  periods, multiple-group results, links through an intermediate period, $(\log a, d)$ moments.
+  (sirt's form), several factors, anchor weights; for consensus calibration 3PL periods, multiple-group results, links through an intermediate period, $(\log a, d)$ moments.
 
 ## Gibbs sampling (experimental; DESIGN §43)
 In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.

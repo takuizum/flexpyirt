@@ -496,9 +496,13 @@ def test_warns_experimental_and_validates() -> None:
     for kwargs, error, match in bad_cases:
         with pytest.raises(error, match=match):
             _quiet(**kwargs)
+    three_pl = _fake_result(names, ref)
+    three_pl.settings["model"] = "3pl"
+    with pytest.raises(SpecificationError, match="2PL"):
+        _quiet(results={"p1": three_pl, "p2": good["p2"]})
     rasch = _fake_result(names, ref)
     rasch.settings["model"] = "rasch"
-    with pytest.raises(SpecificationError, match="2PL"):
+    with pytest.raises(SpecificationError, match="same model"):
         _quiet(results={"p1": rasch, "p2": good["p2"]})
     hierarchical = dataclasses.replace(_fake_result(names, ref), coefficients=np.zeros((4, 1, 2)))
     with pytest.raises(SpecificationError, match="consensus_population"):

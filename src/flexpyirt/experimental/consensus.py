@@ -50,6 +50,7 @@ class ConsensusResult:
     All item parameters are the slope–intercept pair :math:`(a, d)` (DESIGN.md §47.16). For
     graded periods they are :math:`(a, d_1, \dots, d_{K-1})`: the last axes have length
     :math:`P=\max_jK_j` instead of 2, with NaN beyond an item's last threshold (DESIGN.md §47.23).
+    For Rasch periods they are :math:`d_j` alone: the last axes have length 1 (DESIGN.md §47.24).
 
     Attributes
     ----------
@@ -82,7 +83,7 @@ class ConsensusResult:
         own parameters.
     links : dict
         Period → array (n_link_draws, 2) of the per-draw constants :math:`(A_s, B_s)`, for the
-        non-reference periods.
+        non-reference periods; :math:`A_s=1` for Rasch periods.
     link_converged : dict
         Period → bool array (n_link_draws,).
     linked_draws : dict
@@ -93,7 +94,8 @@ class ConsensusResult:
     anchors : dict
         Period → tuple of the anchors used in its link (after screening).
     screening : pandas.DataFrame
-        One row per non-reference period and candidate anchor: ``rhat_a``, ``rhat_d`` (the larger
+        One row per non-reference period and candidate anchor: ``rhat_a`` (NaN for Rasch
+        periods), ``rhat_d`` (the larger
         of the period's and the reference's), ``residual`` (of the last mean–sigma purification
         step; NaN if dropped for :math:`\hat R`), ``used`` and ``reason`` (``""``, ``"rhat"`` or
         ``"purification"``).
@@ -130,7 +132,9 @@ class ConsensusResult:
 
     @property
     def parameter_names(self) -> tuple[str, ...]:
-        """``("a", "d")``, or ``("a", "d1", "d2", ...)`` for graded periods."""
+        """``("a", "d")``; ``("d",)`` for Rasch and ``("a", "d1", ...)`` for graded periods."""
+        if self.mean.shape[1] == 1:
+            return ("d",)
         if self.n_categories is None:
             return ("a", "d")
         return ("a", *(f"d{k}" for k in range(1, max(self.n_categories))))
@@ -301,11 +305,11 @@ def _covariance_difference(
 
 
 def _check_result(
-    label: Hashable, result: Any, *, hierarchical: bool | None = False, graded: bool = False
+    label: Hashable, result: Any, *, hierarchical: bool | None = False, two_pl_only: bool = True
 ) -> tuple[str, str]:
     """Validate one period's result and return its model and link function.
 
-    ``graded`` admits the probit graded model next to the 2PL.
+    ``two_pl_only=False`` admits the Rasch and the probit graded model next to the 2PL.
 
     ``hierarchical`` requires a fit with (``True``) or without (``False``) ``item_covariates=``.
     """
@@ -314,13 +318,18 @@ def _check_result(
             f"Period {label!r}: expected a GibbsResult, got {type(result).__name__}."
         )
     model = result.settings.get("model")
-    covered = ("2pl", "graded") if graded else ("2pl",)
+    covered = ("2pl",) if two_pl_only else ("2pl", "rasch", "graded")
     if model not in covered or result.factor_names is not None or result.a.ndim != 3:
         raise SpecificationError(
             f"Period {label!r}: only the one-factor 2PL of gibbs_logistic_2pl and "
             "gibbs_probit_2pl"
-            + (" and the graded model of gibbs_probit_graded are" if graded else " is")
-            + f" covered (DESIGN.md §47.18, §47.23); got model={model!r}"
+            + (
+                " is"
+                if two_pl_only
+                else ", the Rasch model of gibbs_logistic_rasch and the graded model of "
+                "gibbs_probit_graded are"
+            )
+            + f" covered (DESIGN.md §47.18, §47.23, §47.24); got model={model!r}"
             + ("" if result.factor_names is None else " with factors")
             + "."
         )
@@ -341,13 +350,21 @@ def _check_result(
 
 
 def _parameter_draws(result: GibbsResult) -> NDArray[np.float64]:
-    """Draws (C, T, J, P) of :math:`(a, d)` or :math:`(a, d_1, ...)`, NaN beyond the last."""
+    """Draws (C, T, J, P) of the item parameters.
+
+    :math:`(a, d)`; :math:`(a, d_1, ...)` for the graded model, NaN beyond an item's last
+    threshold; :math:`d` alone for the Rasch model.
+    """
+    if result.settings.get("model") == "rasch":
+        return result.d[..., None]
     d = result.d if result.d.ndim == 4 else result.d[..., None]
     return np.concatenate([result.a[..., None], d], axis=-1)
 
 
 def _item_sizes(result: GibbsResult) -> tuple[int, ...]:
-    """Return the number of parameters of each item: 2, or its number of categories."""
+    """Return the number of parameters of each item: 2, its categories (graded) or 1 (Rasch)."""
+    if result.settings.get("model") == "rasch":
+        return (1,) * len(result.item_names)
     if result.n_categories is None:
         return (2,) * len(result.item_names)
     return tuple(int(k) for k in result.n_categories)
@@ -367,14 +384,16 @@ def _check_positive_int(name: str, value: Any, *, allow_zero: bool = False) -> i
     return int(value)
 
 
-def _grid(nodes: Any, weights: Any) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-    """Return the linking nodes and normalised weights (DESIGN.md §47.14)."""
+def _grid(
+    nodes: Any, weights: Any, *, sd: float = 1.0
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Return the linking nodes and normalised weights (DESIGN.md §47.14); default N(0, sd^2)."""
     if nodes is None:
         if weights is not None:
             raise SpecificationError("weights= needs nodes=.")
         grid = np.linspace(-6.0, 6.0, 61)
         dens = stats.norm.pdf(grid)
-        return grid, dens / dens.sum()
+        return sd * grid, dens / dens.sum()
     grid = np.asarray(nodes, dtype=float)
     if grid.ndim != 1 or grid.size < 2 or not np.all(np.isfinite(grid)):
         raise SpecificationError("nodes must be a finite 1-D array of at least 2 values.")
@@ -401,6 +420,7 @@ def mean_sigma_purification(
     *,
     fraction: float,
     max_iterations: int,
+    scale: bool = True,
 ) -> tuple[NDArray[np.bool_], NDArray[np.float64]]:
     r"""Screen anchors by iterative mean–sigma purification (DESIGN.md §47.15).
 
@@ -427,6 +447,8 @@ def mean_sigma_purification(
         :math:`f\in[0,1)`.
     max_iterations : int
         Iteration cap.
+    scale : bool, default True
+        ``False`` fixes :math:`A=1`, the mean link of Rasch periods (DESIGN.md §47.24).
 
     Returns
     -------
@@ -442,7 +464,7 @@ def mean_sigma_purification(
     residual = np.zeros(n)
     for _ in range(max_iterations if n_drop > 0 else 1):
         sd_src = float(np.nanstd(src[kept]))
-        a_const = float(np.nanstd(tgt[kept])) / sd_src if sd_src > 0.0 else 1.0
+        a_const = float(np.nanstd(tgt[kept])) / sd_src if scale and sd_src > 0.0 else 1.0
         b_const = float(np.nanmean(tgt[kept]) - a_const * np.nanmean(src[kept]))
         residual = np.abs(a_const * src + b_const - tgt)
         if residual.ndim == 2:
@@ -466,7 +488,10 @@ def _moments(draws: NDArray[np.float64]) -> tuple[NDArray[np.float64], NDArray[n
 
 
 def _linked(draws: NDArray[np.float64], constants: NDArray[np.float64]) -> NDArray[np.float64]:
-    """:math:`(a, d)` draws (S, J, P) under one link (A, B) per draw."""
+    """Draws (S, J, P) under one link (A, B) per draw; for the Rasch model (P = 1) ``A = 1``."""
+    if draws.shape[-1] == 1:
+        shifted: NDArray[np.float64] = draws - constants[:, 1, None, None]
+        return shifted
     return np.asarray(
         _consensus.transform_draws(
             jnp.asarray(draws, dtype=float), jnp.asarray(constants, dtype=float)
@@ -476,11 +501,13 @@ def _linked(draws: NDArray[np.float64], constants: NDArray[np.float64]) -> NDArr
 
 
 def _prior(priors: GibbsPriors, size: int = 2) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-    """Prior mean and precision of :math:`(a, d)` or :math:`(a, d_1, ...)` (DESIGN.md §43.3).
+    """Prior mean and precision of :math:`(a, d)`, :math:`(a, d_1, ...)` or, with size 1, d.
 
     The truncations of the samplers' priors (:math:`a>0`, ordered thresholds) are kept by every
     link, so they are one common factor and are left out (DESIGN.md §47.17, §47.23).
     """
+    if size == 1:
+        return np.array([float(priors.intercept_mean)]), np.array([[priors.intercept_sd**-2]])
     n = size - 1
     mean = np.array([priors.slope_mean, *[priors.intercept_mean] * n], dtype=float)
     precision = np.diag([priors.slope_sd**-2, *[priors.intercept_sd**-2] * n])
@@ -516,7 +543,7 @@ def _link_periods(
     results: Mapping[Any, GibbsResult],
     *,
     hierarchical: bool | None,
-    graded: bool,
+    two_pl_only: bool,
     self_link: bool,
     reference: Hashable | None,
     anchors: Iterable[str] | None,
@@ -536,15 +563,15 @@ def _link_periods(
 ) -> PeriodLinks:
     """Validate the periods, screen their anchors and link their draws (DESIGN.md §47.12–§47.15).
 
-    ``hierarchical`` is the kind of fit required (``None``: either), ``graded`` whether graded
-    periods are admitted. ``self_link``
+    ``hierarchical`` is the kind of fit required (``None``: either), ``two_pl_only`` rejects
+    Rasch and graded periods. ``self_link``
     adds the links of the reference's own draws (DESIGN.md §49.14).
     """
     if not isinstance(results, Mapping) or len(results) < 2:
         raise SpecificationError("results must be a mapping of at least two periods.")
     period_names = tuple(results)
     checked = {
-        label: _check_result(label, res, hierarchical=hierarchical, graded=graded)
+        label: _check_result(label, res, hierarchical=hierarchical, two_pl_only=two_pl_only)
         for label, res in results.items()
     }
     models = {model for model, _ in checked.values()}
@@ -559,6 +586,7 @@ def _link_periods(
             "also fits items with two categories)."
         )
     item_size = _common_sizes(results)
+    rasch = models == {"rasch"}
 
     def kernel_of(size: int) -> ItemKernel:
         if models == {"graded"}:
@@ -603,9 +631,12 @@ def _link_periods(
         values={"power": power, "smoothing": smoothing, "huber_scale": huber_scale},
     )
     anchor_filter = None if anchors is None else set(names_of(anchors, what="anchors", noun="item"))
-    grid, grid_weights = _grid(nodes, weights)
-
     ref = results[reference]
+    # The reference period's population: N(0, 1), or N(0, tau^2) at tau's posterior mean.
+    grid, grid_weights = _grid(
+        nodes, weights, sd=float(np.mean(ref.latent_sd)) if ref.latent_sd is not None else 1.0
+    )
+
     ref_items = tuple(ref.item_names)
     ref_index = {name: j for j, name in enumerate(ref_items)}
     ref_draws = _parameter_draws(ref)  # (C, T, J, P)
@@ -628,12 +659,31 @@ def _link_periods(
     ) -> tuple[NDArray[np.float64], NDArray[np.bool_]]:
         """Link anchor draws (S, J, P) onto the reference's posterior means of ``names``."""
         target = ref_mean[[ref_index[name] for name in names]]
+        converged = jnp.zeros(source.shape[0], dtype=bool)
+        if rasch:
+            shift = jnp.asarray(source[..., 0].mean(axis=1) - target.mean(), dtype=float)
+            for stage_params in stages:
+                shift, _, converged = _consensus.shift_draws(
+                    jnp.asarray(source[..., 0], dtype=float),
+                    jnp.asarray(target[:, 0], dtype=float),
+                    nodes_j,
+                    weights_j,
+                    shift,
+                    stage_params,
+                    loss=loss if stage_params is not None else "squared",
+                    tol=jnp.asarray(tol, dtype=float),
+                    max_iter=jnp.asarray(max_iter, dtype=jnp.int32),
+                )
+            shifts = np.asarray(shift, dtype=float)
+            return (
+                np.stack([np.ones_like(shifts), shifts], axis=-1),
+                np.asarray(converged, dtype=bool),
+            )
         blocks = _by_size([item_size[name] for name in names])
         kernels = tuple(kernel_of(k) for k, _ in blocks)
         sources = tuple(jnp.asarray(source[:, at, :k], dtype=float) for k, at in blocks)
         targets = tuple(jnp.asarray(target[at, :k], dtype=float) for k, at in blocks)
         constants = jax.vmap(_consensus.mean_mean_start, in_axes=(0, None))(sources, targets)
-        converged = jnp.zeros(source.shape[0], dtype=bool)
         for stage_params in stages:
             constants, _, converged = _consensus.link_draws(
                 kernels,
@@ -683,7 +733,7 @@ def _link_periods(
         n_thresholds = max((item_size[name] for name in passing), default=2) - 1
         period_mean_ad = draws.mean(axis=0)
         src_b, tgt_b = (
-            -mean[at, 1 : 1 + n_thresholds] / mean[at, :1]
+            -mean[at] if rasch else -mean[at, 1 : 1 + n_thresholds] / mean[at, :1]
             for mean, at in (
                 (period_mean_ad, [own[n] for n in passing]),
                 (ref_mean, [ref_index[n] for n in passing]),
@@ -695,6 +745,7 @@ def _link_periods(
                 tgt_b,
                 fraction=float(purification_fraction),
                 max_iterations=purification_iterations,
+                scale=not rasch,
             )
         else:
             kept_mask, residual = (
@@ -709,8 +760,8 @@ def _link_periods(
                 {
                     "period": label,
                     "item": name,
-                    "rhat_a": rhats[name][0],
-                    "rhat_d": max(rhats[name][1:]),
+                    "rhat_a": np.nan if rasch else rhats[name][0],
+                    "rhat_d": max(rhats[name] if rasch else rhats[name][1:]),
                     "residual": float(res_map.get(name, np.nan)),
                     "used": reason == "",
                     "reason": reason,
@@ -854,7 +905,7 @@ def link_periods(
     return _link_periods(
         results,
         hierarchical=None,
-        graded=False,
+        two_pl_only=True,
         self_link=True,
         reference=reference,
         anchors=anchors,
@@ -985,8 +1036,10 @@ def consensus_calibration(
 
     Stage 2 of Bayesian consensus calibration (Jewsbury, Nydick, Liao & Chen, 2026; DESIGN.md
     §47.11–§47.23), for posterior draws of the 2PL (:func:`gibbs_logistic_2pl` or
-    :func:`gibbs_probit_2pl`) or the graded model (:func:`gibbs_probit_graded`), one per period.
-    For the graded model :math:`d` below stands for the thresholds :math:`d_1>\dots>d_{K-1}`:
+    :func:`gibbs_probit_2pl`), the graded model (:func:`gibbs_probit_graded`) or the Rasch model
+    (:func:`gibbs_logistic_rasch`), one per period. For the graded model :math:`d` below stands for
+    the thresholds :math:`d_1>\dots>d_{K-1}`. Rasch periods have unit slopes, so their links are
+    shifts, :math:`A_s=1` and :math:`d^*=d-B_s`, and :math:`d` is the only parameter:
 
     1. **Screening** of each non-reference period's anchors (the items it shares with the
        reference): drop anchors whose :math:`\hat R` of :math:`a_j` or :math:`d_j` exceeds
@@ -1039,7 +1092,8 @@ def consensus_calibration(
         Parameters of the loss, as in :func:`flexpyirt.link`.
     nodes, weights : array_like, optional
         Reference-scale nodes and weights of the link; by default 61 equally spaced nodes on
-        :math:`[-6, 6]` weighted by the standard normal density. ``nodes`` without ``weights``
+        :math:`[-6, 6]` weighted by the standard normal density (for Rasch periods, both scaled
+        by the posterior mean of the reference's latent SD). ``nodes`` without ``weights``
         uses uniform weights.
     rhat_threshold : float, default 1.05
         Anchors above it (in either period) are not used for the link.
@@ -1060,8 +1114,8 @@ def consensus_calibration(
     Raises
     ------
     SpecificationError
-        Fewer than two periods; a result that is not a one-factor, one-group 2PL or graded
-        ``GibbsResult``; mixed models or link functions; an item with different numbers of
+        Fewer than two periods; a result that is not a one-factor, one-group 2PL, Rasch or
+        graded ``GibbsResult``; mixed models or link functions; an item with different numbers of
         categories; an unknown ``reference``; invalid arguments.
     IdentificationError
         A period with fewer than two anchors after screening.
@@ -1085,7 +1139,7 @@ def consensus_calibration(
     period_links = _link_periods(
         results,
         hierarchical=False,
-        graded=True,
+        two_pl_only=False,
         self_link=target_uncertainty,
         reference=reference,
         anchors=anchors,
@@ -1155,13 +1209,16 @@ def consensus_calibration(
             thinned = draws[period_links.draw_index[label]]
             linked = summarised = _linked(thinned, constants)
             a_bar, b_bar = constants.mean(axis=0)
-            transform = np.eye(width)
-            transform[0, 0] = 1.0 / a_bar
-            transform[1:, 0] = -b_bar / a_bar
             m0, omega0 = _prior(res.priors, width)
-            inverse = np.linalg.inv(transform)
-            prior_mean[m] = transform @ m0
-            prior_precision[m] = inverse.T @ omega0 @ inverse
+            if width == 1:  # Rasch: d* = d - B
+                prior_mean[m], prior_precision[m] = m0 - b_bar, omega0
+            else:
+                transform = np.eye(width)
+                transform[0, 0] = 1.0 / a_bar
+                transform[1:, 0] = -b_bar / a_bar
+                inverse = np.linalg.inv(transform)
+                prior_mean[m] = transform @ m0
+                prior_precision[m] = inverse.T @ omega0 @ inverse
         linked_draws[label] = linked
         mean, cov = _moments(summarised)
         if label == reference and target_uncertainty:

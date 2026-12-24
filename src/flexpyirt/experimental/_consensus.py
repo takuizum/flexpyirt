@@ -19,7 +19,14 @@ import jax.numpy as jnp
 from jax import Array
 from jax.scipy.special import log_ndtr
 
-from flexpyirt._linking import LinkingFamily, LinkingProblem, LinkLoss, solve_linking
+from flexpyirt._linking import (
+    LinkingFamily,
+    LinkingProblem,
+    LinkLoss,
+    linking_criterion,
+    newton_minimize,
+    solve_linking,
+)
 from flexpyirt.experimental._gibbs import _log_prob_between
 from flexpyirt.items import DichotomousKernel, GradedKernel, ItemKernel, _linear_predictor
 
@@ -29,6 +36,7 @@ __all__ = [
     "combine_gaussian",
     "link_draws",
     "mean_mean_start",
+    "shift_draws",
     "transform_draws",
 ]
 
@@ -212,6 +220,84 @@ def link_draws(
         return ab, crit, conv
 
     return jax.vmap(one)(eta_s, start)
+
+
+@functools.partial(jax.jit, static_argnames=("loss",))
+def shift_draws(
+    draws: Array,
+    target: Array,
+    nodes: Array,
+    weights: Array,
+    start: Array,
+    loss_params: Array | None,
+    *,
+    loss: LinkLoss,
+    tol: Array,
+    max_iter: Array,
+) -> tuple[Array, Array, Array]:
+    r"""Shift-only Haebara links of many Rasch draws (DESIGN.md §47.24).
+
+    Minimises :math:`H_\rho(1,B)` of :func:`link_draws` over :math:`B` alone, with the logistic
+    kernel and :math:`a_j=1`. Every period has unit slopes, so :math:`\theta^*=\theta+B`,
+    :math:`d_j^*=d_j-B` are the only links that stay within the Rasch model.
+
+    Parameters
+    ----------
+    draws : Array, shape (S, J)
+        Anchor intercepts :math:`d_j` of each draw.
+    target : Array, shape (J,)
+        Anchor intercepts on the target scale.
+    nodes, weights, loss_params, loss, tol, max_iter
+        As :func:`link_draws`.
+    start : Array, shape (S,)
+        Starting shift of each draw.
+
+    Returns
+    -------
+    shift, criterion, converged : Array, shape (S,)
+    """
+    n_anchors = target.shape[0]
+    free_index = jnp.arange(2 * n_anchors, dtype=jnp.int32).reshape(n_anchors, 2)
+    ones = jnp.ones_like(target)
+    params = jnp.stack([ones, target], axis=-1)
+    problem = LinkingProblem(
+        families=(
+            LinkingFamily(
+                kernel=DichotomousKernel(),
+                src_params=jnp.zeros_like(params),
+                tgt_params=params,
+                src_free_index=free_index,
+                tgt_free_index=jnp.full_like(free_index, -1),
+            ),
+        ),
+        tgt_nodes=nodes,
+        tgt_weights=weights,
+        src_nodes=nodes,
+        src_weights=weights,
+    )
+    eta_t = jnp.zeros((0,), dtype=target.dtype)
+
+    def one(draw: Array, b0: Array) -> tuple[Array, Array, Array]:
+        eta_s = jnp.stack([ones, draw], axis=-1).reshape(-1)
+
+        def criterion_at(shift: Array) -> Array:
+            return linking_criterion(
+                jnp.stack([jnp.ones_like(shift[0]), shift[0]]),
+                eta_s,
+                eta_t,
+                problem,
+                method="haebara",
+                symmetric=False,
+                loss=loss,
+                loss_params=loss_params,
+            )
+
+        shift, crit, _, _, conv = newton_minimize(
+            criterion_at, b0[None], tol=tol, max_iter=max_iter
+        )
+        return shift[0], crit, conv
+
+    return jax.vmap(one)(draws, start)
 
 
 def transform_draws(draws: Array, constants: Array) -> Array:
