@@ -167,10 +167,6 @@ def _check_result(label: Hashable, result: Any) -> str:
             + ("" if result.factor_names is None else " with factors")
             + "."
         )
-    if result.group_names is not None:
-        raise SpecificationError(
-            f"Period {label!r}: multiple-group Gibbs results are not covered (DESIGN.md §47.18)."
-        )
     if result.coefficients is not None:
         raise SpecificationError(
             f"Period {label!r}: a fit with item_covariates= has a hierarchical item prior, not "
@@ -342,8 +338,10 @@ def consensus_calibration(
     Parameters
     ----------
     results : mapping of hashable to GibbsResult
-        Period label → posterior draws, in time order. One-factor, one-group 2PL results, all
-        with the same link function; items are matched by name.
+        Period label → posterior draws, in time order. One-factor 2PL results, all with the same
+        link function; items are matched by name. A result with several groups (``group=``) is on
+        the scale of its reference group, :math:`N(0,1)` in every draw, and its link describes
+        that group (DESIGN.md §47.22).
     reference : hashable, optional
         Label of the reference period, whose scale the consensus uses; defaults to the first.
     anchors : iterable of str, optional
@@ -379,8 +377,8 @@ def consensus_calibration(
     Raises
     ------
     SpecificationError
-        Fewer than two periods; a result that is not a one-factor, one-group 2PL
-        ``GibbsResult``; mixed link functions; an unknown ``reference``; invalid arguments.
+        Fewer than two periods; a result that is not a one-factor 2PL ``GibbsResult``;
+        mixed link functions; an unknown ``reference``; invalid arguments.
     IdentificationError
         A period with fewer than two anchors after screening.
 

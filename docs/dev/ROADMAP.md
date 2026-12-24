@@ -412,9 +412,11 @@ Each item is checked when its comparison passes the nightly CI.
   the per-draw links against `link()` on fixed fits), V102d (recovery under anchor drift; slow) and
   V102c (agreement with a pooled multiple-group Gibbs fit; a study, not in CI: means agree, the
   anchors' SDs are 15–25% too small, DESIGN §47.20).
-- [ ] Open (DESIGN §47.10, §47.18): robust `link_multiple()` with free common item parameters
+- [ ] Consensus calibration of multiple-group periods (experimental; DESIGN §47.22, step 1). V102f:
+  two two-group periods against one pooled four-group Gibbs fit (slow).
+- [ ] Open (DESIGN §47.10, §47.18, §47.22): robust `link_multiple()` with free common item parameters
   (sirt's form), several factors, anchor weights; for consensus calibration Rasch, 3PL and graded
-  periods, multiple-group results, links through an intermediate period, paired-draw links,
+  periods, links through an intermediate period, paired-draw links,
   $(\log a, d)$ moments, and passing stage 2's per-draw links to stage 3's `consensus_population`
   (§49.12).
 

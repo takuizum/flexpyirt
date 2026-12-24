@@ -514,6 +514,25 @@ def test_unconverged_links_warn() -> None:
         )
 
 
+def test_multiple_group_periods_use_the_items_of_the_reference_group() -> None:
+    """The items are common to the groups, so the groups change nothing (DESIGN.md §47.22)."""
+    names, _, ref, other = _two_periods()
+    one = {"p1": _fake_result(names, ref), "p2": _fake_result(names, other)}
+    several = {
+        label: dataclasses.replace(
+            result,
+            group_names=("a", "b"),
+            group_mean=np.full((2, 60, 2), 0.5),
+            group_sd=np.full((2, 60, 2), 1.3),
+        )
+        for label, result in one.items()
+    }
+    expected, out = (_quiet(results=r, n_link_draws=30) for r in (one, several))
+    np.testing.assert_array_equal(out.mean, expected.mean)
+    np.testing.assert_array_equal(out.cov, expected.cov)
+    np.testing.assert_array_equal(out.links["p2"], expected.links["p2"])
+
+
 # --- (c), (d): simulations against a pooled fit and under drift (slow) -------------------------
 # The design of studies/consensus_calibration.py (DESIGN.md §47.19, §47.20): 12 anchors in every
 # period, 6 unique items per period, 1,000 persons per period, populations N(0, 1), N(0.4, 1.2^2),
@@ -557,3 +576,49 @@ def test_robust_screened_link_recovers_scale_under_drift() -> None:
     rmse_robust = np.sqrt(np.mean((robust.mean[unique, 0] - bank[unique, 0]) ** 2))
     rmse_squared = np.sqrt(np.mean((squared.mean[unique, 0] - bank[unique, 0]) ** 2))
     assert rmse_robust < rmse_squared, (rmse_robust, rmse_squared)
+
+
+@pytest.mark.slow
+def test_multiple_group_periods_against_the_pooled_fit() -> None:
+    """V102f: two periods of two groups against one fit of the four groups (DESIGN.md §47.22)."""
+    rng = np.random.default_rng(12)
+    n_anchors, n_unique, n_persons = 12, 6, 800
+    n_items = n_anchors + 2 * n_unique
+    bank = np.column_stack([rng.uniform(0.8, 2.0, n_items), rng.normal(0.0, 1.0, n_items)])
+    names = [f"i{j}" for j in range(n_items)]
+    # Period 2's reference group is N(0.4, 1.2^2) on period 1's scale: the link is (1.2, 0.4).
+    populations = {"p1": [(0.0, 1.0), (0.5, 0.9)], "p2": [(0.4, 1.2), (-0.2, 1.0)]}
+    fits, frames, labels = {}, [], []
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ExperimentalWarning)
+        for m, (label, groups) in enumerate(populations.items()):
+            start = n_anchors + m * n_unique
+            items = [*range(n_anchors), *range(start, start + n_unique)]
+            theta = np.concatenate([rng.normal(mu, sd, n_persons) for mu, sd in groups])
+            prob = 1.0 / (1.0 + np.exp(-(theta[:, None] * bank[items, 0] + bank[items, 1])))
+            frame = pd.DataFrame(
+                (rng.random(prob.shape) < prob).astype(float), columns=[names[j] for j in items]
+            )
+            group = np.repeat(["r", "f"], n_persons)
+            fits[label] = gibbs_logistic_2pl(
+                frame, key=jax.random.key(m), group=group, reference_group="r", **_SETTINGS
+            )
+            frames.append(frame)
+            labels += [f"{label}{g}" for g in group]
+        pooled = gibbs_logistic_2pl(
+            pd.concat(frames, ignore_index=True)[names],
+            key=jax.random.key(5),
+            group=np.array(labels),
+            reference_group="p1r",
+            **_SETTINGS,
+        )
+    for fit in (*fits.values(), pooled):
+        assert fit.summary()["rhat"].max() < 1.05
+    out = _quiet(results=fits)
+    draws = np.stack([pooled.a, pooled.d], axis=-1).reshape(-1, n_items, 2)
+    order = [out.item_names.index(name) for name in names]
+    z = (out.mean[order] - draws.mean(axis=0)) / draws.std(axis=0)
+    ratio = np.sqrt(np.diagonal(out.cov, axis1=1, axis2=2))[order] / draws.std(axis=0)
+    assert np.abs(z).max() < 0.7, z
+    assert np.all(np.abs(np.median(ratio[n_anchors:], axis=0) - 1.0) < 0.15), ratio[n_anchors:]
+    np.testing.assert_allclose(out.links["p2"].mean(axis=0), [1.2, 0.4], atol=0.15)

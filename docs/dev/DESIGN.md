@@ -10645,8 +10645,8 @@ and (c) of item 1 with one fixed prior per period. The population layer of the p
     implementation exists, so it is validated by its algebra, by `link()` on single draws and
     against one pooled Gibbs fit of all periods (item 19), the check the paper itself uses.
 12. **Input.** `results`: a mapping from period label to `GibbsResult`, in time order. Every
-    result is a one-factor, one-group 2PL of `gibbs_logistic_2pl` or `gibbs_probit_2pl`
-    (`settings["model"] == "2pl"`, no `factor_names`, no `group_names`), all with the same link
+    result is a one-factor 2PL of `gibbs_logistic_2pl` or `gibbs_probit_2pl`
+    (`settings["model"] == "2pl"`, no `factor_names`), all with the same link
     function; anything else raises `SpecificationError` (item 18). `reference=` names the reference
     period (default: the first). Items are matched by name (`item_names`). The anchors of period
     $m$ are the items it shares with the reference, or the intersection with `anchors=` (one set
@@ -10750,10 +10750,10 @@ and (c) of item 1 with one fixed prior per period. The population layer of the p
     link), `screening` (a DataFrame per period and candidate anchor: $\hat R$ of $a$ and $d$, the
     purification residual and the reason an anchor was dropped), `settings`. `summary()` gives
     `mean`, `sd`, `q2.5`, `q97.5` (Gaussian) per (`parameter` $\in\{a,d\}$, `item`), `n_periods`
-    and `fallback`. Not written to JSON. **Covered:** the logistic and probit 2PL, one factor, one
-    group. **Open:** Rasch (its slopes are fixed at 1, so a link with $A\ne1$ leaves the model),
+    and `fallback`. Not written to JSON. **Covered:** the logistic and probit 2PL, one factor, one or
+    several groups (item 22). **Open:** Rasch (its slopes are fixed at 1, so a link with $A\ne1$ leaves the model),
     3PL (the Beta prior of $g$ is not Gaussian) and the graded model (ordered thresholds), several
-    factors, multiple-group results, linking through an intermediate period, paired-draw links,
+    factors, linking through an intermediate period, paired-draw links,
     $(\log a,d)$ moments, anchor weights, the uncertainty of the link in the prior transform, the
     understated posterior SDs of the anchors (item 20). Fits with `item_covariates=` are rejected:
     their prior is hierarchical, and their consensus is stage 3's `consensus_population` (§49; #331).
@@ -10826,6 +10826,40 @@ and (c) of item 1 with one fixed prior per period. The population layer of the p
       loss does the work. The nightly test is
       replication 1: the error of $A$ below 0.1 and below the squared loss's, and the unique
       items' slope RMSE below the squared loss's.
+22. **The rest of the coverage: order and design (proposal, 2026-12-24).** What decides the order is
+    item 17: dividing each period's prior out is exact only where that prior is Gaussian in the
+    combined coordinates and stays so under the link. Each step is its own pull request.
+    1. *Multiple-group periods* (implemented). The items are common to the groups of a period and
+       the sampler fixes the reference group at $N(0,1)$, so the draws of $(a,d)$ are on the scale
+       of that group and items 13–20 apply as they are. The period's scale is its reference
+       group's: the link $(A,B)$ describes that group, and the default nodes and weights (the
+       $N(0,1)$ of the reference period) are those of the reference period's reference group. The
+       groups' means and SDs are not combined; $\mu^*=A\mu+B$, $\sigma^*=A\sigma$ per draw gives them.
+    2. *Graded model* (probit). Parameters $(a_j,d_{j1},\dots,d_{j,K_j-1})$ with independent normal
+       priors restricted to $a_j>0$ and ordered thresholds. The link
+       ($a^*=a/A$, $d_k^*=d_k-aB/A$) keeps the order and the sign, so the restriction is an
+       indicator common to all periods and drops out of the product, as $a>0$ does (item 17). The
+       statistical treatment is therefore the present one with a $K_j$-vector. Work: a cumulative
+       probit kernel for the links, blocks of equal $K_j$, and a check that an item has the same
+       categories in every period.
+    3. *Rasch.* **Link family: shift only.** Every period has unit slopes, so $\theta^*=A\theta+B$
+       with $A\ne1$ leaves the model; $A=1$ is part of the model, not an estimate, and
+       $d^*=d-B$. The parameter is $d_j$ alone with a normal prior, whose image under the shift is
+       exact. The latent SDs are not used. A Haebara link with one free constant is needed.
+       If the slopes really differ between periods, the 2PL is the model to fit.
+    4. *Links through an intermediate period.* A period without two anchors in the reference is
+       linked onto the linked posterior means of a period that has them. The target's error is
+       then that period's own link error plus the reference's, so its uncertainty has one term per
+       period on the path. After 1–3, with a chain of periods against a pooled fit.
+    5. *3PL: not now.* The prior $g_j\sim\mathrm{Beta}$ is not Gaussian in $g$ or
+       $\operatorname{logit}g$, and for easy items the data say little about $g_j$: the posterior is
+       nearly the prior, and what is left after dividing it out is the error of the approximation.
+       It would need a study first (moment-matched normal on $\operatorname{logit}g$ against a
+       pooled fit, for easy and hard items).
+    6. *$(\log a,d)$ moments: not to be done.* The samplers' prior is normal in $a$, so in
+       $\log a$ the division of item 17 would no longer be exact, in exchange for a better
+       description of the skewness of $a$ in small samples. A model whose prior is normal in
+       $\log a$ exists: `item_covariates=` with `consensus_population` (§49).
 
 ## 48. Precision-weighted linking (#315)
 
