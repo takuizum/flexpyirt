@@ -350,7 +350,7 @@ def dif_screen(
         raise SpecificationError("dif_screen() needs a multiple-group model (Model.with_groups()).")
     if spec.is_multidimensional or spec.is_reduced:
         raise SpecificationError("dif_screen() supports unidimensional models only.")
-    if spec.priors:
+    if spec.priors or spec.latent_priors:
         raise SpecificationError(
             "dif_screen() compares marginal likelihoods; it is not defined with priors."
         )

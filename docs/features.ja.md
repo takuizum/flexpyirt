@@ -26,7 +26,7 @@ flexpyirt でできることを、分野ごとにまとめる。最後の列の�
 
 | 機能 | 内容 | 照合 |
 |---|---|---|
-| 事前分布と MAP | 項目パラメタの事前分布 `NormalPrior`・`LogNormalPrior`・`BetaPrior`・`LogitNormalPrior`（`Model.prior()`）、自然尺度、`FitResult.log_posterior` | ✓ |
+| 事前分布と MAP | 項目パラメタの事前分布 `NormalPrior`・`LogNormalPrior`・`BetaPrior`・`LogitNormalPrior`（`Model.prior()`）、群の潜在分布の平均と分散の事前分布（`Model.latent_prior()`）、自然尺度、`FitResult.log_posterior` | ✓ |
 | 欠測 | 欠測（MAR）を含むデータ | ✓ |
 | 標本ウェイト | 調査ウェイト `fit(..., weights=...)`: すべてのモデル・多母集団・FIPC での重み付き周辺尤度（mirt の `survey.weights`）。Oakes / Hessian の SE は mirt と一致するが、度数ウェイトでのみ正しい。標本設計に基づくサンドイッチ SE（`se="sandwich"`、Binder, 1983）と、学校などのクラスタ抽出に対するクラスタロバスト SE（`cluster=`）は、mirt の重み付き情報行列と R で数値微分した個人ごとのスコアと照合済み。項目適合度・M2・局所依存・DIF はウェイト付きの推定結果には使えない | ✓ |
 | 標準誤差 | Oakes の恒等式（既定）／周辺対数尤度（MAP 時は対数事後）の Hessian、表示用 IRT 閾値のデルタ法 SE（`b_se` / `bk_se`）、ロバストなサンドイッチ・クロス積の SE（`se="sandwich"` / `"crossprod"`。Davidian 曲線・正規混合・双因子・two-tier モデルでは不可） | ✓ |
