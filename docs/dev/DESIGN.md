@@ -11321,7 +11321,24 @@ asymptotic standard errors and compares them with those of the other methods. It
       not the coefficients as an error they share; the choice of anchors by the screening.
     - *Without uncertainty.* `scales=` / `shifts=` are unchanged and add nothing. Links constant
       over the draws, with an identity self-link, give the same result as those constants (tested).
-    - *Validation (V101 h).* @@EN@@
+    - *Validation (V101 h).* A synthetic Gaussian case whose joint posterior with free links is
+      computed directly (3 periods, 28 items): item SD ratios within 0.93–1.10 and means within 0.8
+      SD; without the target's error the anchors' $b$ falls below 0.8. *Simulation:* three periods
+      of 800 persons from $N(0,1)$, $N(0.4,1.2^2)$, $N(-0.3,0.8^2)$, 10 anchors and 10 items of
+      their own, logistic. The target is one posterior of all responses with the period means and
+      SDs free, by NUTS with the persons integrated out
+      (`validation/numpyro/v101_linked_periods_reference.py`; the Gibbs samplers do not combine
+      `group=` with `item_covariates=`). Median SD ratios ($\log a$ / $b$):
+
+      | | anchors | unique, reference | unique, linked | largest difference of a mean (SD) |
+      |---|---|---|---|---|
+      | `links=` | 1.08 / 1.01 | 1.02 / 0.99 | 1.05 / 1.06 | 0.55 |
+      | target's error left out | 0.86 / 0.70 | 1.02 / 0.99 | 0.96 / 0.90 | 0.52 |
+      | mean links as fixed constants | 0.91 / 0.82 | 1.02 / 0.99 | 0.95 / 0.98 | 0.49 |
+
+      Coefficients: means within 0.18 SD, SD ratios 1.00–1.20. The largest is the intercept of
+      $\log a$ (0.76 without the target's error): a robust curve link of each draw estimates $A$
+      less precisely than the joint posterior, and its SDs say so. @@G_EN@@
 
 ## 50. Verbose reports of internal state (`verbose=`)
 

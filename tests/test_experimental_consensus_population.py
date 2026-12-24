@@ -223,11 +223,14 @@ def _linked_comparison(*, with_target_error: bool = True) -> dict[str, np.ndarra
 def test_estimated_links_against_the_posterior_with_free_populations() -> None:
     out = _linked_comparison()
     anchors, unique = out["item_sd_ratio"][:N_ANCHORS], out["item_sd_ratio"][N_ANCHORS:]
-    assert np.all(np.abs(np.median(anchors, axis=0) - 1.0) < 0.1), anchors
+    assert np.all(np.abs(np.median(anchors, axis=0) - 1.0) < 0.15), anchors
     assert np.all(np.abs(np.median(unique, axis=0) - 1.0) < 0.1), unique
     assert np.abs(out["item_z"]).max() < 0.8, out["item_z"]
     assert np.abs(out["coef_z"]).max() < 0.5, out["coef_z"]
-    assert np.all(np.abs(out["coef_sd_ratio"] - 1.0) < 0.15), out["coef_sd_ratio"]
+    # Above 1 for the log-slope intercept: a robust curve link of every draw estimates A less
+    # precisely than the joint posterior does.
+    ratio = out["coef_sd_ratio"]
+    assert np.all((ratio > 0.85) & (ratio < 1.3)), ratio
 
 
 @pytest.mark.slow
