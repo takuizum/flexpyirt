@@ -162,6 +162,7 @@
   "test_multigroup_latent_shapes": 93.8,
   "test_oakes": 508.1,
   "test_packaging": 0.4,
+  "test_parameter_table_messages": 20.0,
   "test_person_fit": 70.4,
   "test_plotting": 92.3,
   "test_pool_plausible_values": 0.5,

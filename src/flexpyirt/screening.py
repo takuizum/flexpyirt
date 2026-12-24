@@ -20,7 +20,7 @@ import jax.numpy as jnp
 import numpy as np
 import pandas as pd
 
-from flexpyirt._linking import PairLinkMethod, transform_kernel_params
+from flexpyirt._linking import LinkLoss, PairLinkMethod, transform_kernel_params
 from flexpyirt._names import names_of
 from flexpyirt._precision import check_precision, full_precision
 from flexpyirt._progress import check_progress, progress_line
@@ -286,6 +286,10 @@ def screen_common_items(
     items: Iterable[str] | Mapping[str, str] | None = None,
     method: PairLinkMethod = "stocking_lord",
     symmetric: bool = False,
+    loss: LinkLoss = "squared",
+    power: float = 1.0,
+    smoothing: float = 1e-3,
+    huber_scale: float = 0.03,
     statistic: ScreeningStatistic = "robust_z",
     threshold: float | None = None,
     purify: bool = True,
@@ -319,6 +323,11 @@ def screen_common_items(
     (``removal="all"``) is removed and the linking is repeated, until no kept item is flagged
     (iterative purification; Candell & Drasgow, 1988).
 
+    With a robust ``loss`` (``method="haebara"``) every step, the last one included, uses the
+    robust link of :func:`link`, so that the drift of an item is measured from constants which the
+    drifting items have moved less (DESIGN.md §47.8 (g)). The statistics and thresholds
+    are the same.
+
     Validated against base-R recomputations of the same rules on mirt calibrations (VALIDATION.md
     V50).
 
@@ -335,6 +344,11 @@ def screen_common_items(
         errors, and ``symmetric`` does not apply to it.
     symmetric : bool, default False
         Symmetric linking criterion, passed to :func:`link`.
+    loss : {"squared", "power", "pseudo_huber"}, default "squared"
+        Loss of the category-curve differences, passed to :func:`link`. A robust loss needs
+        ``method="haebara"``.
+    power, smoothing, huber_scale : float
+        Parameters of the robust losses, as in :func:`link`.
     statistic : {"robust_z", "displacement", "rmsd"}, default "robust_z"
         Screening statistic.
     threshold : float, optional
@@ -429,6 +443,10 @@ def screen_common_items(
             items={p.source: p.target for p, k in zip(pairs, kept_mask, strict=True) if k},
             method=method,
             symmetric=symmetric,
+            loss=loss,
+            power=power,
+            smoothing=smoothing,
+            huber_scale=huber_scale,
             source_group=source_group,
             target_group=target_group,
         )

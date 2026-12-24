@@ -2331,6 +2331,7 @@ print(multiple.between("y", "pooled").A)
 
 ```text
 screen_common_items(source, target, *, items=None, method="stocking_lord", symmetric=False,
+                    loss="squared", power=1.0, smoothing=1e-3, huber_scale=0.03,
                     statistic="robust_z", threshold=None, purify=True, removal="largest",
                     min_items=2, max_iter=10, source_group=None,
                     target_group=None, progress=True) -> CommonItemScreeningResult
@@ -2349,6 +2350,7 @@ $-d_{K-1}/((K-1)a)$。統計量が `threshold` を超える項目にフラグを
 | `source`, `target` | `FitResult` | `source`（新）と `target`（基準）の尺度の 1 次元の推定結果 |
 | `items` | iterable[str] / Mapping[str, str]、省略可 | 共通項目。`link()` と同じ |
 | `method`, `symmetric` | | リンキングの方法。`link()` に渡す。`"stocking_lord"`（既定）、`"haebara"`、`"precision_weighted"`（標準誤差のある推定が要る。`symmetric` は使えない） |
+| `loss`, `power`, `smoothing`, `huber_scale` | | 各段階のリンクの損失。[`link()`](#link) に渡す。ロバストな損失には `method="haebara"` が要る |
 | `statistic` | `"robust_z"` / `"displacement"` / `"rmsd"` | 点検の統計量: $\max(\lvert z_a\rvert, \lvert z_b\rvert)$（既定）、$\lvert b^* - b^{\mathrm{tgt}}\rvert$、期待得点の RMSD |
 | `threshold` | float、省略可 | 統計量がこれを超えるとフラグ（既定 1.645、0.3、0.1） |
 | `purify` | bool | フラグの立った項目を外してリンクし直す（既定 `True`）。`False` は報告のみ |
