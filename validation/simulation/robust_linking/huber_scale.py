@@ -19,6 +19,7 @@ one replication of every condition is compared with ``link()`` itself.
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import tempfile
@@ -390,6 +391,11 @@ def compare(source: Any, target: Any, n_common: int, links: np.ndarray) -> float
     return worst
 
 
+def pin(cores: Any) -> None:
+    """Keep the worker on one core: the XLA flags do not limit every thread pool of JAX."""
+    os.sched_setaffinity(0, {cores.get()})
+
+
 def work(job: tuple[Task, str]) -> str:
     """Run one task and write its file."""
     task, path = job
@@ -411,12 +417,186 @@ def run(stage: int, folder: Path, n_workers: int, n_sets: int = N_SETS) -> None:
             if not path.exists():
                 jobs.append(((stage, kind, n_common, sizes, first), str(path)))
     start = time.time()
-    with ProcessPoolExecutor(n_workers, mp_context=get_context("spawn")) as pool:
+    context = get_context("spawn")
+    cores = context.Queue()
+    for core in range(n_workers):
+        cores.put(core)
+    with ProcessPoolExecutor(n_workers, context, initializer=pin, initargs=(cores,)) as pool:
         for k, path in enumerate(pool.map(work, jobs), 1):
             print(f"{k}/{len(jobs)} {Path(path).name} {time.time() - start:.0f} s", flush=True)
+
+
+# ---- Summary ------------------------------------------------------------------------------------
+
+LIMIT = 0.05
+N_BOOT = 1000
+
+
+def load(stage: int, folder: Path) -> tuple[dict[tuple[str, int, int, str], np.ndarray], Any]:
+    """Return ``{(type, common, N, drift): (link, set, draw, 4)}`` and the counts and checks."""
+    links, notes = {}, {}
+    for kind, n_common, sizes in designs(stage):
+        files = sorted(folder.glob(f"s{stage}_{kind}_{n_common}_[0-9][0-9][0-9].npz"))
+        parts = [dict(np.load(file)) for file in files]
+        for n in sizes:
+            for drift in DRIFTS:
+                key = f"{n}_{drift}"
+                x = np.concatenate([part[key] for part in parts], axis=1)
+                lost = np.isnan(x).any(axis=(0, 3))
+                x[:, lost] = np.nan  # every link uses the same replications
+                links[kind, n_common, n, drift] = x
+                word = "changed" if stage == 1 else "failed"
+                notes[kind, n_common, n, drift] = {
+                    "replications": int(np.sum(~lost)),
+                    word: int(sum(part[f"{word}_{key}"] for part in parts)),
+                    "excluded": int(np.sum(lost)),
+                    "check": max(float(p[f"check_{key}"]) for p in parts if f"check_{key}" in p),
+                }
+    return links, notes
+
+
+def moments(x: np.ndarray) -> np.ndarray:
+    """Return the sums over the draws of every link and set.
+
+    The count, the squared error of A and B together, the within-set sums of squares of A and B,
+    their degrees of freedom, the delta-method variances and the squared errors of A and B.
+    """
+    good = np.isfinite(x[0, :, :, 0])
+    count = good.sum(axis=1)
+    error = np.nan_to_num(x[..., :2] - np.array([TRUE_A, TRUE_B]))
+    total = error.sum(axis=2)
+    squares = (error**2).sum(axis=2)
+    within = squares - total**2 / np.maximum(count, 1)[None, :, None]
+    shape = squares.shape[:2]
+    return np.concatenate(
+        [
+            np.broadcast_to(count, shape)[..., None],
+            squares.sum(axis=2, keepdims=True),
+            within,
+            np.broadcast_to(np.maximum(count - 1, 0), shape)[..., None],
+            np.nan_to_num(x[..., 2:]).sum(axis=2),
+            squares,
+        ],
+        axis=2,
+    )
+
+
+def estimates(m: np.ndarray) -> dict[str, np.ndarray]:
+    """Return the RMSEs and the SE ratios (minus 1) from moments summed over sets."""
+    sd = np.sqrt(m[..., 2:4] / m[..., 4:5])
+    return {
+        "rmse": np.sqrt(m[..., 1] / m[..., 0]),
+        "rmse_ab": np.sqrt(m[..., 7:9] / m[..., :1]),
+        "se": np.sqrt(m[..., 5:7] / m[..., :1]) / sd - 1.0,
+    }
+
+
+def verdict(value: float, se: float) -> str:
+    """Apply the rule on Monte Carlo error."""
+    if value <= LIMIT:
+        return "pass"
+    return "undecided" if value <= LIMIT + 2.0 * se else "fail"
+
+
+def summarize(stage: int, folder: Path) -> dict[str, Any]:
+    """Apply the three criteria to one stage."""
+    links, notes = load(stage, folder)
+    rng = np.random.default_rng(1)
+    rows, worst, boot_regret = [], [], []
+    picks: dict[tuple[str, int], np.ndarray] = {}
+    for key, x in links.items():
+        kind, n_common, n, drift = key
+        m = moments(x)
+        n_sets = m.shape[1]
+        full = estimates(m.sum(axis=1))
+        jack = estimates(m.sum(axis=1)[:, None] - m)
+
+        def spread(values: np.ndarray, n: int = n_sets) -> np.ndarray:
+            centred = values - values.mean(axis=1, keepdims=True)
+            return np.asarray(np.sqrt((n - 1) / n * (centred**2).sum(axis=1)))
+
+        cost, cost_se = full["rmse"] / full["rmse"][0] - 1.0, spread(jack["rmse"] / jack["rmse"][0])
+        se_error, se_se = full["se"], spread(jack["se"])
+        best = full["rmse"][1:].min()
+        regret = full["rmse"] / best - 1.0
+        regret_se = spread(jack["rmse"] / jack["rmse"][1:].min(axis=0))
+        row: dict[str, Any] = {
+            "type": kind, "common": n_common, "persons": n, "drift": drift, **notes[key],
+            "best": LINKS[1 + int(np.argmin(full["rmse"][1:]))],
+            "links": {},
+        }  # fmt: skip
+        for k, name in enumerate(LINKS):
+            row["links"][name] = {
+                "rmse": round(float(full["rmse"][k]), 5),
+                "rmse_ab": np.round(full["rmse_ab"][k], 5).tolist(),
+                "versus_squared": [round(float(v[k]), 4) for v in (cost, cost_se)],
+                "regret": [round(float(v[k]), 4) for v in (regret, regret_se)],
+                "se_error": np.round(se_error[k], 4).tolist(),
+                "se_error_mc": np.round(se_se[k], 4).tolist(),
+                "criterion_1": verdict(cost[k], cost_se[k]) if drift == "none" else None,
+                "criterion_2": max(
+                    (verdict(abs(se_error[k, c]), se_se[k, c]) for c in range(2)),
+                    key=("pass", "undecided", "fail").index,
+                ),
+            }
+        rows.append(row)
+        if drift != "none":
+            worst.append(regret[1:])
+            design = (kind, n_common)
+            if design not in picks:
+                picks[design] = rng.integers(0, n_sets, (N_BOOT, n_sets))
+            boot = estimates(m[:, picks[design]].sum(axis=2))["rmse"][1:]
+            boot_regret.append(boot / boot.min(axis=0) - 1.0)
+    maximum = np.max(worst, axis=0)
+    boot_maximum = np.max(boot_regret, axis=0)  # (delta, bootstrap sample)
+    values: dict[str, Any] = {}
+    for k, name in enumerate(LINKS):
+        found = {}
+        for criterion in ("criterion_1", "criterion_2"):
+            of = [r["links"][name][criterion] for r in rows]
+            found[criterion] = {v: of.count(v) for v in ("pass", "undecided", "fail")}
+        values[name] = found
+        if k:
+            values[name]["largest_regret"] = round(float(maximum[k - 1]), 4)
+            values[name]["largest_regret_mc"] = round(float(boot_maximum[k - 1].std()), 4)
+    eligible = [
+        d for d in LINKS[1:]
+        if not values[d]["criterion_1"]["fail"] and not values[d]["criterion_2"]["fail"]
+    ]  # fmt: skip
+    ranked = sorted(eligible, key=lambda d: values[d]["largest_regret"])
+    out: dict[str, Any] = {"values": values, "eligible_in_order": ranked}
+    for label, pool in (("eligible", eligible), ("all", list(LINKS[1:]))):
+        if pool:
+            index = [LINKS.index(d) - 1 for d in pool]
+            chosen = np.argmin(boot_maximum[index], axis=0)
+            share = {d: round(float(np.mean(chosen == i)), 3) for i, d in enumerate(pool)}
+            out[f"bootstrap_choice_{label}"] = share
+    return out | {"conditions": rows}
+
+
+def summary(folder: Path) -> None:
+    """Write ``huber_scale.json`` from the stages that are complete."""
+    out: dict[str, Any] = {
+        "meta": {
+            "script": "validation/simulation/robust_linking/huber_scale.py",
+            "flexpyirt": fx.__version__,
+            "seeds": SEED,
+            "true": [TRUE_A, TRUE_B],
+            "item_sets": N_SETS,
+            "draws": DRAWS,
+            "criteria": "DESIGN.md §47, V98i",
+        }
+    }
+    for stage in (1, 2):
+        expected = len(designs(stage)) * (N_SETS // SETS_PER_TASK)
+        if len(list(folder.glob(f"s{stage}_*_[0-9][0-9][0-9].npz"))) == expected:
+            out[f"stage_{stage}"] = summarize(stage, folder)
+    Path(__file__).with_name("huber_scale.json").write_text(json.dumps(out, indent=1) + "\n")
 
 
 if __name__ == "__main__":
     if sys.argv[1] == "run":
         extra = [int(x) for x in sys.argv[4:]]
         run(int(sys.argv[2]), Path(sys.argv[3]), *(extra or [6]))
+    else:
+        summary(Path(sys.argv[2]))
