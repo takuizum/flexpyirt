@@ -417,11 +417,18 @@ Each item is checked when its comparison passes the nightly CI.
   (Jewsbury et al., 2026). V102a–b (the combination against NumPy and a conjugate Gaussian model,
   the per-draw links against `link()` on fixed fits), V102d (recovery under anchor drift; slow) and
   V102c (agreement with a pooled multiple-group Gibbs fit; a study, not in CI: means agree, the
-  anchors' SDs are 15–25% too small, DESIGN §47.20).
-- [ ] Open (DESIGN §47.10, §47.18): several factors; for consensus calibration Rasch, 3PL and graded
-  periods, multiple-group results, links through an intermediate period, paired-draw links,
-  $(\log a, d)$ moments, and passing stage 2's per-draw links to stage 3's `consensus_population`
-  (§49.12).
+  anchors' SDs are 15–25% too small without the error of the links' target, DESIGN §47.20).
+- [ ] The error of the links' target in `consensus_calibration` (`target_uncertainty=True`; DESIGN §47.21): SDs of the
+  anchors and unique items against a joint posterior with free links (V102 e), and the pooled fit of V102c (a study:
+  median SD ratios 1.00–1.02).
+- [ ] Consensus calibration of graded periods (experimental; DESIGN §47.23): V102g, against a joint posterior with
+  free links and against one pooled Gibbs fit (slow).
+- [ ] Consensus calibration of Rasch periods with shift-only links (experimental; DESIGN §47.24): V102h, against the
+  exact joint posterior with free shifts and one pooled Gibbs fit (slow).
+- [ ] Consensus calibration with links through an intermediate period (`link_through=`; experimental; DESIGN §47.25):
+  V102i, against the exact joint posterior of a tree of periods and one pooled Gibbs fit of a chain (slow).
+- [ ] Open (DESIGN §47.10, §47.18): several factors; for consensus calibration 3PL
+  periods, multiple-group results, $(\log a, d)$ moments.
 
 ## Gibbs sampling (experimental; DESIGN §43)
 In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
@@ -528,8 +535,8 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
   `flexpyirt.experimental.population` (V101 d–f; pass in the nightly CI).
 - [x] `consensus_population`: three periods with anchors against one pooled fit; each item once in the population
   (`population="items"`) matches it, the paper's combination is overconfident (V101 g; `slow`, passes in the nightly CI).
-- [ ] Wire `consensus_population(scales=, shifts=)` to the per-draw links of stage 2 (DESIGN §47) and propagate the
-  uncertainty of the links (DESIGN §49.12).
+- [ ] Per-draw links of stage 2 in `consensus_population(..., links=link_periods(...))`, with the uncertainty of the links
+  (DESIGN §49.14): against a joint posterior with free links (V101 h; checked when it passes in the nightly CI).
 
 ## Priors on a group's latent distribution (DESIGN §53)
 

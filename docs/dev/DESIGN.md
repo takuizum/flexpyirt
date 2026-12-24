@@ -10808,7 +10808,7 @@ and (c) of item 1 with one fixed prior per period. The population layer of the p
     of names for all periods). An item that two non-reference periods share but the reference does
     not is linked through each period's own link and combined like any other. A period with fewer
     than 2 anchors left after screening (item 15) raises `IdentificationError`; linking through an
-    intermediate period is open (item 18).
+    intermediate period is item 25.
 13. **Which draws are linked, onto what (decision).**
     - *Target: the reference's posterior means, not paired draws.* The link of each draw of period
       $m$ has as its target the posterior means $(\bar a_j,\bar d_j)$ of the anchors in the
@@ -10818,7 +10818,8 @@ and (c) of item 1 with one fixed prior per period. The population layer of the p
       linked draws depend on the reference data, which item 16 counts again through
       $\Lambda_{\mathrm{ref}}$. The cost of the mean: the link ignores the uncertainty of the
       reference's anchor estimates (of the order of an anchor's posterior variance divided by the
-      number of anchors). Paired draws are open (item 18).
+      number of anchors). Item 21 adds it after the
+      combination; paired draws do not repair it.
     - *Thinning.* `n_link_draws=200` (the paper's number) draws are taken at evenly spaced
       positions $\mathrm{round}(\mathrm{linspace}(0,CT-1,S))$ of the $C$ chains of $T$ draws
       concatenated in order; `None` takes all. Deterministic, so no key. The reference period is not
@@ -10905,12 +10906,11 @@ and (c) of item 1 with one fixed prior per period. The population layer of the p
     link), `screening` (a DataFrame per period and candidate anchor: $\hat R$ of $a$ and $d$, the
     purification residual and the reason an anchor was dropped), `settings`. `summary()` gives
     `mean`, `sd`, `q2.5`, `q97.5` (Gaussian) per (`parameter` $\in\{a,d\}$, `item`), `n_periods`
-    and `fallback`. Not written to JSON. **Covered:** the logistic and probit 2PL, one factor, one
-    group. **Open:** Rasch (its slopes are fixed at 1, so a link with $A\ne1$ leaves the model),
-    3PL (the Beta prior of $g$ is not Gaussian) and the graded model (ordered thresholds), several
-    factors, multiple-group results, linking through an intermediate period, paired-draw links,
-    $(\log a,d)$ moments, anchor weights, the uncertainty of the link in the prior transform, the
-    understated posterior SDs of the anchors (item 20). Fits with `item_covariates=` are rejected:
+    and `fallback`. Not written to JSON. **Covered:** the logistic and probit 2PL and the probit graded
+    model (item 23), the Rasch model (item 24), one factor, one group,
+    links through an intermediate period (item 25). **Open:**
+    3PL (the Beta prior of $g$ is not Gaussian), several
+    factors, multiple-group results, $(\log a,d)$ moments, anchor weights, the uncertainty of the link in the prior transform. Fits with `item_covariates=` are rejected:
     their prior is hierarchical, and their consensus is stage 3's `consensus_population` (§49; #331).
 19. **Validation (V102).** `tests/test_consensus.py`; the simulations are marked slow.
     - (a) *Algebra.* `combine_gaussian` against a NumPy loop over items and periods (absent
@@ -10961,8 +10961,7 @@ and (c) of item 1 with one fixed prior per period. The population layer of the p
       less than the anchors' posterior on the reference scale; and the link's target is the
       reference's mean (item 13), so the reference's anchor uncertainty does not enter the link.
       The pooled fit instead carries the uncertainty of the focal groups' means and SDs into
-      every anchor. A correction (for instance adding the spread of the links to the anchors'
-      covariance, or paired-draw links) is open (item 18). Not a nightly test: it takes about
+      every anchor. Corrected in item 21; the table is `target_uncertainty=False`. Not a nightly test: it takes about
       15 minutes.
     - (d) 3 replications (seeds 101–103):
 
@@ -10981,6 +10980,147 @@ and (c) of item 1 with one fixed prior per period. The population layer of the p
       loss does the work. The nightly test is
       replication 1: the error of $A$ below 0.1 and below the squared loss's, and the unique
       items' slope RMSE below the squared loss's.
+21. **The error of the links' target (`target_uncertainty=True`, 2026-12-24).** The anchors' SDs of
+    item 20 are too small because the reference's posterior means, the target of every link, have an
+    error that moves all linked items together, and independent per-item summaries average it away.
+    The mechanism, the correction and the case where it is exact are §49.14; here it is applied in
+    $(a,d)$. The reference's own draws are linked onto their means with each period's anchors, enter
+    item 17 after that link, and
+    $\operatorname{Cov}(\boldsymbol\xi_j)=\boldsymbol\Lambda_{cj}^{-1}+\operatorname{Cov}_s
+    (\mathbf u_{sj})-\mathbf W_{rj}\operatorname{Cov}_s(\boldsymbol\xi^{\mathrm L}_{rsj})
+    \mathbf W_{rj}^\top$ with $\mathbf W_{mj}=\boldsymbol\Lambda_{cj}^{-1}\Lambda_{mj}$.
+    - *Candidates compared* on the pooled fit of item 20 (c) (seed 1, all 2,000 draws linked,
+      pseudo-Huber; median of $\text{SD}/\text{SD}_{\text{pooled}}$, $a$ / $d$):
+
+      | | anchors | unique, reference | unique, linked |
+      |---|---|---|---|
+      | as item 17 | 0.85 / 0.74 | 1.01 / 0.99 | 0.95 / 0.89 |
+      | spread of each period's links added to its covariances | 0.91 / 0.82 | 1.01 / 0.99 | 1.02 / 1.01 |
+      | paired-draw links | 0.90 / 0.82 | 1.01 / 0.99 | 1.00 / 1.01 |
+      | spread added to the anchors after the combination | 1.04 / 1.07 | 1.01 / 0.99 | 0.95 / 0.89 |
+      | **this item** | 0.99 / 1.01 | 1.01 / 0.99 | 1.01 / 1.01 |
+
+      The first two candidates of item 20 do not repair the anchors: they treat a common error as
+      an independent one per period. The unique items did not agree either: the median of item 20
+      mixes the reference's (right) with the linked periods' (0.89 in $d$).
+    - *As implemented* (`n_link_draws=200`): anchors 1.00 / 1.02 (range 0.95–1.06), unique items
+      1.01 / 1.00 (0.90–1.20); with 1,000 draws 0.99 / 1.01 (0.97–1.04) and 1.02 / 1.00
+      (0.96–1.10). The range at 200 draws is Monte Carlo error of the covariances. Means within
+      0.34 SD and the RMSE (0.094 / 0.101; pooled 0.096 / 0.096) as before.
+    - *Decision: on by default*; `target_uncertainty=False` is the paper's combination. The
+      self-links use `n_link_draws` draws of the reference; its means and the covariance of its own
+      draws use all, so an item that only the reference has keeps exactly its own posterior
+      (tested). `period_cov` of the reference is without its scale error. Items at the fallback
+      prior are not changed.
+    - *Validation.* `tests/test_consensus.py` compares the SDs with a joint posterior with free
+      links computed directly in $(a,d)$ (Gauss–Newton; ratios within 0.90–1.12, and below 0.8 for
+      the anchors' $d$ without the correction). The pooled comparison is one data set, in the study.
+
+23. **Graded periods (2026-12-24).** `consensus_calibration()` takes results of
+    `gibbs_probit_graded()`. The parameters of item $j$ are
+    $\boldsymbol\xi_j=(a_j,d_{j1},\dots,d_{j,K_j-1})$, $K_j$ values.
+    - *Why the treatment of item 17 carries over.* The prior is a product of normals restricted to
+      $a_j>0$ and $d_{j1}>\dots>d_{j,K_j-1}$. The link, $a_j^*=a_j/A$ and $d_{jk}^*=d_{jk}-a_jB/A$,
+      is linear in $\boldsymbol\xi_j$ and shifts every threshold of an item alike, so it keeps the
+      sign and the order. The restriction is then the same indicator in every period and in the
+      consensus prior, and leaves the product of the likelihoods as $a_j>0$ does. The map of the
+      prior is $T_m=\begin{pmatrix}1/A&\mathbf 0^\top\\-(B/A)\mathbf 1&\mathbf I\end{pmatrix}$, and
+      items 17 and 21 hold with $K_j$ in place of 2.
+    - *Links.* The Haebara criterion of item 14 over all categories, with the normal-ogive graded
+      kernel `_consensus.GradedProbitKernel`; one family of the linking problem per $K_j$. Start:
+      mean–mean with $b_j=-\bar d_j/a_j$.
+    - *Screening.* The $\hat R$ of an anchor is the largest of its parameters (`rhat_d`: of its
+      thresholds). The mean–sigma step uses every threshold $b_{jk}=-d_{jk}/a_j$ of the kept anchors
+      (Cohen & Kim, 1998); an item's residual is the root mean square over its thresholds, so items
+      are dropped whole. With $K_j=2$ this is item 15.
+    - *Categories.* An item must have the same $K_j$ in every period. The sampler's default is the
+      highest observed code, so the error message points to `n_categories=`. Periods of different
+      models are rejected; a two-category item of the graded sampler is the probit 2PL.
+    - *Result.* The last axes of `mean`, `cov`, `rhat` and the period arrays have length
+      $\max_jK_j$, NaN beyond an item's last threshold; `n_categories` and `parameter_names`
+      (`a`, `d1`, `d2`, …) are new. 2PL results are unchanged (every array bitwise equal on a
+      synthetic case, logistic and probit). `prior_precision` is that of an item with the most
+      categories; an item with fewer uses the margin (the leading block of the covariance).
+    - *Limit.* The Gaussian summary does not know the restriction. Where a category is hardly
+      observed, the period's posterior of the neighbouring thresholds is shaped by the order
+      restriction, and that part is counted once per period. In the extreme, a three-category item
+      with no data in two periods, the consensus gap $d_1-d_2$ is 22% too large and the SDs of the
+      thresholds 5% too small (from the moments of two ordered normals). With data in every
+      category the restriction does not act.
+    - `link_periods()` stays with the 2PL: `consensus_population()` has a prior on $(\log a,b)$ only.
+    - *Validation (V102g).* `tests/test_consensus_graded.py`: the kernel against NumPy, two-category
+      items against the probit 2PL, exact recovery of the links, the SDs against a joint posterior
+      with free links (ratios 0.88–1.14, median within 4% of 1), and one pooled fit. In the pooled
+      comparison (two periods of 1,000 persons, 9 anchors and 6 unique items per period, 2 to 4
+      categories) the means agree within 0.24 SD and the median SD ratios are 1.01 / 1.01 for the
+      anchors ($a$ / thresholds) and 1.00 / 0.99 for the unique items (range 0.94–1.07). It is one
+      data set.
+
+24. **Rasch periods (2026-12-24).** `consensus_calibration()` takes results of
+    `gibbs_logistic_rasch()`. The only parameter of an item is $d_j$.
+    - *Link family: a shift.* The slopes are 1 in every period, so $\theta^*=A\theta+B$ with
+      $A\ne1$ leaves the model. $A=1$ is part of the model and not an estimate;
+      $d_j^*=d_j-B$. `links` keeps the pair $(A_s,B_s)$ with $A_s=1$. The latent SDs differ between
+      periods and are not used by the link. If the slopes really differ between the periods, the
+      2PL is the model to fit.
+    - *Links.* $\min_BH_\rho(1,B)$ of item 14 with the logistic kernel and unit slopes
+      (`_consensus.shift_draws`), started at the difference of the anchors' mean $d$. The default
+      nodes and weights stand for the reference period's population as in item 14, which is here
+      $N(0,\bar\tau^2)$ with $\bar\tau$ the posterior mean of the latent SD.
+    - *Screening.* The purification uses $b_j=-d_j$ with $A=1$ (mean link); `rhat_a` is NaN. Two
+      anchors are still required, although one identifies a shift.
+    - *Combination.* Item 17 with the scalar $d_j$: the prior $N(\mu_d,\sigma_d^2)$ of period $m$
+      becomes $N(\mu_d-B_m,\sigma_d^2)$. Nothing is truncated. With a shift the correction of
+      item 21 is exact apart from the weights the link gives to the anchors.
+    - *Result.* The last axes of `mean`, `cov`, `rhat` and the period arrays have length 1 and
+      `parameter_names` is `("d",)`.
+    - *Validation (V102h).* `tests/test_consensus_rasch.py`: the shifts against SciPy ($10^{-6}$), the
+      SDs against the exact joint posterior with free shifts (within 5%; below 0.85 for the anchors
+      without item 21), and one pooled fit (three periods of 800 persons, 10 anchors, 5 unique
+      items per period). There the means agree within 0.41 SD, the median SD ratios are 1.03 for
+      the anchors, 1.00 for the reference's unique items and 1.02 for the others (range
+      0.97–1.08); without item 21 they are 0.70, 1.00 and 0.86. It is one data set.
+
+25. **Links through an intermediate period (2026-12-24).** A period with fewer than two anchors in
+    the reference can be linked onto another period: `link_through={"2025": "2024"}`. The links
+    then form a tree with the reference $r$ at the root; $p(m)$ is the period that $m$ is linked
+    onto.
+    - *Explicit, not automatic.* Without `link_through=` such a period is an
+      `IdentificationError`, as before, and the message names the argument. The path decides which
+      anchors carry the scale, so it is the user's choice. Unknown periods, a linked reference and
+      circles are `SpecificationError`s.
+    - *Links.* Item 14 with the linked posterior means of $p(m)$ (the means of its linked draws) as
+      target and the items shared with $p(m)$ as candidates; $\hat R$ is the larger of the two
+      periods'. The nodes stay those of the reference. Targets are linked before the periods that
+      use them.
+    - *Error of the targets.* Write the linked estimate of item $j$ in $m$ as
+      $\beta_j+\eta_{mj}$. In the shift-only case
+      $\eta_{mj}=\varepsilon_{mj}-\bar\varepsilon_m(S_m)+\bar\eta_{p(m)}(S_m)$ with $S_m$ the anchors
+      of $m$ and the bar the average the link takes. The first two terms are in the spread of the
+      linked draws of $m$; the last is the error of the target. Unrolled along the path it is a sum
+      of one term per period on it, and each term depends on the draws of that period alone. So
+      item 21 is applied once per target $q$: its linked draws are linked onto their own means with
+      the anchors of each branch below $q$, every period of that branch moves with that link, and
+      the missing covariance
+      $\operatorname{Cov}_s(\mathbf u_{qsj})-\operatorname{Cov}_s(\mathbf W_{qj}
+      \boldsymbol\xi^{\mathrm L}_{qsj})$ is added. The sum over $q$ needs no cross terms because the
+      posteriors of the periods are independent. For $q=r$ this is item 21 itself; for $q\ne r$ the
+      linked draws have already lost their own scale error, so $\boldsymbol\xi^{\mathrm L}_q$ are
+      the linked draws.
+    - *Prior.* As item 17, with the period's own mean link, which already leads to the reference.
+    - *Limits.* Every period uses one target, also when it has anchors in several; the other shared
+      items still enter the combination. `link_periods()`, and with it `consensus_population()`,
+      links onto the reference only.
+    - *Validation (V102i).* `tests/test_consensus_chain.py`. (1) A tree of five Rasch periods with
+      paths of up to three links and Gaussian draws, whose joint posterior with free shifts is
+      known exactly: the SDs agree within 6%; without the error of the targets those of the last
+      period are below 0.85. (2) A chain of three 2PL periods, 10 anchors between neighbours, none
+      between the first and the last, against one pooled Gibbs fit (600 persons per period): means
+      within 0.69 SD; median SD ratios ($a$ / $d$) 1.03 / 1.00 for the anchors of the first link,
+      1.08 / 1.07 for those of the second, 1.09 / 1.03 for the last period's unique items (range
+      0.95–1.18). Without the error of the targets these are 0.93 / 0.80,
+      0.86 / 0.73 and 0.94 / 0.87. A second data set with 1,000 persons gave 1.03 / 1.01,
+      1.05 / 1.06 and 1.06 / 1.04, means within 0.38 SD.
 
 ## 48. Precision-weighted linking (#315)
 
@@ -11341,7 +11481,8 @@ asymptotic standard errors and compares them with those of the other methods. It
    $\mathbf m_{mj}=\mathbf B_m^\top\mathbf x_j$ (period $m$'s population on the reference scale)
    and $\boldsymbol\Omega_*=\boldsymbol\Omega^*$, $\mathbf m_{*j}=\mathbf m^*_j$. The coefficient
    combination of item 8 is the same function with $J=1$, $k=2p$. `consensus_population(periods,
-   *, scales=None, shifts=None, coefficient_sd=None, population="items", n_iter=4000, seed=0)`
+   *, links=None, scales=None, shifts=None, coefficient_sd=None, population="items", n_iter=4000,
+   seed=0)`
    chains items 7–9 and 13 from per-period draws (item and population draws and link constants)
    to $(\boldsymbol\beta^*,\boldsymbol\Sigma^*)$ and the item consensus. The item coordinates must
    be those in which the period prior is Gaussian: $(\log a,b)$ here. Stage 2's fixed independent
@@ -11382,8 +11523,7 @@ asymptotic standard errors and compares them with those of the other methods. It
       paper's combination must show its overconfidence with anchors (item 13).
 12. **Open.** HMC and augmented item steps with `item_covariates=`; several groups and factors;
     separate designs per coordinate; the extended group moves of item 4.5; the uncertainty of the
-    links and of the plug-in population in the consensus; the polytomous and 3PL models; wiring
-    `consensus_population` to stage 2's per-draw links (§47); the item step of item 9 subtracts
+    plug-in population in the consensus; the polytomous and 3PL models; the item step of item 9 subtracts
     the plug-in period population, so its uncertainty and the shrinkage of a shared item towards
     each period's population are not propagated (item 13).
 13. **Each item once in the population (found with the simulation of item 11 g).**
@@ -11426,7 +11566,83 @@ asymptotic standard errors and compares them with those of the other methods. It
       larger than the effect measured. Mean–sigma links from the 10 anchors were noisier still.
       The test therefore links each period to the pooled scale from the posterior means of its
       persons in both fits (the same persons), which isolates the combination; in use the links
-      come from stage 2 and their uncertainty is open (item 12).
+      come from stage 2 (item 14).
+14. **Per-draw links and their uncertainty (`link_periods`, `consensus_population(..., links=)`).**
+    - *What is linked.* `link_periods(results)` is the screening and the per-draw link of stage 2
+      (§47.13–§47.15) without its combination, for fits with or without `item_covariates=`. Draw
+      $s$ of period $m$ gets the link $(A_{ms},B_{ms})$ of *that draw's* anchors onto the posterior
+      means of the reference period $r$, and `consensus_population` moves the items, $\mathbf B$
+      and $\boldsymbol\Sigma$ of draw $s$ with it (item 7). `n_link_draws=1000` evenly spaced draws
+      per period, not stage 2's 200, because only the linked draws enter the summaries.
+    - *The problem.* Every fit fixes its scale by its own persons, so the errors of all its items
+      share a component (a shift and a stretch). The link of a draw removes that component. This is
+      right for period $m$, which says nothing about the reference's scale; but the target is an
+      estimate too, and its error moves every linked item of every period *together*. Independent
+      per-item summaries have no place for it: left out (stage 2's rule, §47.13), the anchors' SDs
+      are too small; added to each period's covariance, or drawn by pairing the draws of $m$ with
+      draws of $r$, it is taken for an independent error per period and averaged away.
+    - *Decision: take the scale error out of every period, the reference included, and add it once
+      after the combination.* The reference's own draws are linked onto its posterior means with
+      period $m$'s anchors and the same criterion, $(A^{(m)}_{rs},B^{(m)}_{rs})$. The reference
+      enters the combination with its draws after this self-link, $\boldsymbol\xi^{\mathrm L}_{rs}$
+      (after the mean of the self-links when the periods' anchors differ), and with its posterior
+      means over all draws. The combined item is
+      linear in the period summaries with weights
+      $\mathbf W_{mj}=\boldsymbol\Lambda_{c,j}^{-1}\boldsymbol\Lambda_{mj}$. With
+      $\boldsymbol\delta_{msj}$ the change of $\boldsymbol\mu_{c,j}$ when the self-link
+      $(A^{(m)}_{rs},B^{(m)}_{rs})$ is undone,
+
+      $$\mathbf u_{sj}=\sum_{m\ne r}\mathbf W_{mj}\boldsymbol\delta_{msj}+\mathbf W_{rj}
+      \boldsymbol\xi_{rsj},\qquad
+      \operatorname{Cov}(\boldsymbol\xi_j)=\boldsymbol\Lambda_{c,j}^{-1}+
+      \operatorname{Cov}_s(\mathbf u_{sj})-\mathbf W_{rj}\operatorname{Cov}_s
+      (\boldsymbol\xi^{\mathrm L}_{rsj})\mathbf W_{rj}^\top .$$
+
+      An item that only the reference has gets back its own posterior covariance; an item of
+      another period gets the target's error in full.
+    - *Population.* For `population="items"` the same errors of the prior-free item summaries
+      (weights $\mathbf K_j^{-1}\boldsymbol\Lambda_{mj}$) are carried to
+      $\operatorname{vec}\mathbf B$ by generalised least squares with covariance
+      $\boldsymbol\Sigma^*+\mathbf K_j^{-1}$ and the coefficient prior; for `"periods"` the formula
+      is applied to $\operatorname{vec}\mathbf B$ itself.
+    - *Exact where the posterior is known.* With shift-only links, $n$ exchangeable anchors,
+      independent item errors and one common error per period, the formula is the variance of the
+      joint posterior with a free link per period, for anchors and for unique items. For 12
+      anchors, 3 periods and a common variance one fifth of an item's, the SDs relative to the
+      exact ones (anchors / unique items of a linked period) are: target's error left out 0.75 /
+      0.89; added per period, or paired draws, 0.82 / 1.00; added to the anchors after the
+      combination 1.02 / 0.89; this item 1.00 / 1.00.
+    - *Still plug-in.* The mean link in the prior transform of `"periods"`; the period populations
+      that are subtracted (item 13); $\boldsymbol\Sigma^*$ and $\boldsymbol\beta^*$ in the item
+      step; the error of a period's own link, which enters the SD of each of its unique items but
+      not the coefficients as an error they share; the choice of anchors by the screening.
+    - *Without uncertainty.* `scales=` / `shifts=` are unchanged and add nothing. Links constant
+      over the draws, with an identity self-link, give the same result as those constants (tested).
+    - *Validation (V101 h).* A synthetic Gaussian case whose joint posterior with free links is
+      computed directly (3 periods, 28 items): item SD ratios within 0.93–1.10 and means within 0.8
+      SD; without the target's error the anchors' $b$ falls below 0.8. *Simulation:* three periods
+      of 800 persons from $N(0,1)$, $N(0.4,1.2^2)$, $N(-0.3,0.8^2)$, 10 anchors and 10 items of
+      their own, logistic. The target is one posterior of all responses with the period means and
+      SDs free, by NUTS with the persons integrated out
+      (`validation/numpyro/v101_linked_periods_reference.py`; the Gibbs samplers do not combine
+      `group=` with `item_covariates=`). Median SD ratios ($\log a$ / $b$):
+
+      | | anchors | unique, reference | unique, linked | largest difference of a mean (SD) |
+      |---|---|---|---|---|
+      | `links=` | 1.08 / 1.01 | 1.02 / 0.99 | 1.04 / 1.06 | 0.54 |
+      | target's error left out | 0.86 / 0.70 | 1.02 / 0.99 | 0.96 / 0.90 | 0.52 |
+      | mean links as fixed constants | 0.91 / 0.82 | 1.02 / 0.99 | 0.95 / 0.98 | 0.49 |
+
+      Coefficients: means within 0.16 SD, SD ratios 1.00–1.19. The largest is the intercept of
+      $\log a$ (0.76 without the target's error): a robust curve link of each draw estimates $A$
+      less precisely than the joint posterior, and its SDs say so.
+
+      *Against the pooled fit of item 11 (g)*, whose three periods are one population: median SD
+      ratios 1.15 / 1.38 (anchors), 1.03 / 1.07 (unique, reference), 1.09 / 1.25 (unique, linked),
+      means within 0.57 SD. This is not a defect: that fit is told that the periods share one scale,
+      and an estimated link does not know it. The scales found from the persons, as fixed constants, give
+      1.00 / 1.00, 1.04 / 1.08 and 1.03 / 1.10. So (g) checks the combination, and the posterior
+      with free populations checks the links.
 
 ## 50. Verbose reports of internal state (`verbose=`)
 

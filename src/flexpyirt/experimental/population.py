@@ -17,9 +17,9 @@ population as the prior to keep.
 from __future__ import annotations
 
 import warnings
-from collections.abc import Sequence
+from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 import jax.numpy as jnp
 import numpy as np
@@ -29,6 +29,11 @@ from scipy import stats
 from flexpyirt.errors import SpecificationError
 from flexpyirt.experimental import _consensus
 from flexpyirt.experimental._warnings import ExperimentalWarning
+from flexpyirt.experimental.consensus import (
+    PeriodLinks,
+    _covariance_difference,
+    _target_uncertainty,
+)
 from flexpyirt.experimental.gibbs import GibbsResult
 
 __all__ = [
@@ -571,6 +576,15 @@ class ConsensusPopulation:
         return np.sqrt(np.diagonal(cov, axis1=-2, axis2=-1))
 
 
+def _linking_constants(links: PeriodLinks, label: Hashable) -> NDArray[np.float64]:
+    """Per-draw constants of a period; of the reference, the mean of its links per anchor set."""
+    if label != links.reference:
+        return links.constants[label]
+    own = np.stack(list(links.reference_constants.values()))
+    mean: NDArray[np.float64] = own.mean(axis=0)
+    return mean
+
+
 def _per_draw(value: ArrayLike, shape: tuple[int, int], name: str) -> NDArray[np.float64]:
     arr = np.asarray(value, dtype=float)
     if arr.ndim == 0:
@@ -580,9 +594,24 @@ def _per_draw(value: ArrayLike, shape: tuple[int, int], name: str) -> NDArray[np
     return arr
 
 
+def _check_links(links: object, labels: list[Hashable]) -> PeriodLinks:
+    if not isinstance(links, PeriodLinks):
+        raise SpecificationError(
+            f"links must be the result of link_periods(); got {type(links).__name__}"
+        )
+    if set(links.period_names) != set(labels):
+        raise SpecificationError(
+            f"links are for the periods {list(links.period_names)}; got periods {labels}"
+        )
+    if any(label not in links.reference_constants for label in links.constants):
+        raise SpecificationError("links must hold the reference's own links (link_periods())")
+    return links
+
+
 def consensus_population(
-    periods: Sequence[GibbsResult],
+    periods: Sequence[GibbsResult] | Mapping[Any, GibbsResult],
     *,
+    links: PeriodLinks | None = None,
     scales: Sequence[ArrayLike] | None = None,
     shifts: Sequence[ArrayLike] | None = None,
     coefficient_sd: float | None = None,
@@ -624,14 +653,19 @@ def consensus_population(
 
     Parameters
     ----------
-    periods : sequence of GibbsResult
+    periods : sequence of GibbsResult, or mapping of period label to GibbsResult
         At least two hierarchical fits; the first defines the order of the items.
+    links : PeriodLinks, optional
+        Per-draw links of the same periods from
+        :func:`~flexpyirt.experimental.link_periods` (``periods`` must then be the mapping given
+        to it). Each linked draw keeps its own link, the result is on the scale of
+        ``links.reference``, and the posterior SDs of the items and coefficients include the
+        uncertainty of the links: that of a period's anchors through its draws, and that of the
+        reference's anchors, common to every period, added once (DESIGN.md §49.14).
     scales, shifts : sequence of array_like, optional
-        Per period :math:`A_m>0` and :math:`B_m`: scalars or one value per draw (shape
-        (n_chains, n_draws), one per draw of that period). Identity links by default (periods
-        already on one scale). Stage 2's ``ConsensusResult.links`` cannot be passed as they are:
-        they are thinned to ``n_link_draws`` and flattened across chains, and the reference period
-        has none (DESIGN.md §49.12).
+        Instead of ``links``, known constants per period: :math:`A_m>0` and :math:`B_m`, scalars or
+        one value per draw (shape (n_chains, n_draws), one per draw of that period). Identity
+        links by default (periods already on one scale). Their uncertainty is not added.
     coefficient_sd : float, optional
         SD of the coefficient prior kept once; defaults to the first period's
         ``priors.coefficient_sd``.
@@ -659,7 +693,21 @@ def consensus_population(
     )
     if population not in ("items", "periods"):
         raise SpecificationError(f"population must be 'items' or 'periods'; got {population!r}")
-    periods = list(periods)
+    if links is not None and (scales is not None or shifts is not None):
+        raise SpecificationError("give links= or scales= / shifts=, not both")
+    if isinstance(periods, Mapping):
+        labels: list[Hashable] = list(periods)
+        periods = [periods[label] for label in labels]
+    else:
+        if links is not None:
+            raise SpecificationError(
+                "links= needs periods as the mapping (period label -> result) given to "
+                "link_periods()"
+            )
+        periods = list(periods)
+        labels = list(range(len(periods)))
+    if links is not None:
+        links = _check_links(links, labels)
     n_periods = len(periods)
     if n_periods < 2:
         raise SpecificationError("consensus_population needs at least two periods")
@@ -670,11 +718,11 @@ def consensus_population(
             or result.covariates is None
         ):
             raise SpecificationError(f"period {m} was not fitted with item_covariates=")
-    links = [r.settings.get("link") for r in periods]
-    if any(link != links[0] for link in links):
+    link_functions = [r.settings.get("link") for r in periods]
+    if any(link != link_functions[0] for link in link_functions):
         # Logit and probit item parameters are on different scales (a by about 1.7).
         raise SpecificationError(
-            f"every period must come from the same sampler (logit or probit); got {links}"
+            f"every period must come from the same sampler (logit or probit); got {link_functions}"
         )
     names = periods[0].covariate_names
     assert names is not None
@@ -720,17 +768,31 @@ def consensus_population(
     counts = np.zeros(n_periods)
     for m, result in enumerate(periods):
         assert result.coefficients is not None and result.item_covariance is not None
-        draw_shape = result.coefficients.shape[:2]
-        a_link = _per_draw(scales_list[m], draw_shape, "scales[m]")
-        b_link = _per_draw(shifts_list[m], draw_shape, "shifts[m]")
+        own_a, own_d = result.a, result.d
+        own_coef, own_cov = result.coefficients, result.item_covariance
+        if links is None:
+            draw_shape = result.coefficients.shape[:2]
+            a_link = _per_draw(scales_list[m], draw_shape, "scales[m]")
+            b_link = _per_draw(shifts_list[m], draw_shape, "shifts[m]")
+        else:
+            constants = _linking_constants(links, labels[m])
+            kept = links.draw_index[labels[m]]
+            n_draws = own_a.shape[0] * own_a.shape[1]
+            if kept.size != constants.shape[0] or kept.max() >= n_draws:
+                raise SpecificationError(f"links do not match the draws of period {labels[m]!r}")
+            # The linked draws only, as one chain.
+            own_a, own_d, own_coef, own_cov = (
+                x.reshape(-1, *x.shape[2:])[kept][None] for x in (own_a, own_d, own_coef, own_cov)
+            )
+            a_link, b_link = constants[None, :, 0], constants[None, :, 1]
         if not has_constant and (np.any(a_link != 1.0) or np.any(b_link != 0.0)):
             raise SpecificationError(
                 "a link other than the identity needs a constant in the span of the item "
                 "covariates (fit with intercept=True or include a column of ones)"
             )
         coef, cov = link_population(
-            result.coefficients,
-            result.item_covariance,
+            own_coef,
+            own_cov,
             scale=a_link,
             shift=b_link,
             constant=constant,
@@ -747,13 +809,26 @@ def consensus_population(
         )
         period_coef[m] = flat_coef.mean(axis=0)
         period_cov[m] = log_cholesky_mean(cov.reshape(-1, 2, 2))
-        xi = link_items(item_coordinates(result.a, result.d), scale=a_link, shift=b_link)
+        xi_own = item_coordinates(own_a, own_d)
+        xi = link_items(xi_own, scale=a_link, shift=b_link)
         means_m, precs_m = gaussian_summary(xi.reshape(-1, *xi.shape[2:]))
         columns = [index[item] for item in result.item_names]
         item_mean[m, columns] = means_m
         item_prec[m, columns] = precs_m
         present[m, columns] = True
         counts[m] = len(columns)
+        if links is not None and labels[m] == links.reference:
+            # The reference's posterior means are the links' target: of all its draws.
+            means_all = item_coordinates(result.a, result.d).mean(axis=(0, 1))
+            item_mean[m, columns] = means_all
+            period_coef[m] = result.coefficients.mean(axis=(0, 1))
+            coef_mean[m, 0] = np.concatenate([period_coef[m][:, 0], period_coef[m][:, 1]])
+            n_kept = xi.shape[1]
+            reference_xi = np.zeros((2, n_kept, n_items, 2))
+            reference_xi[0][:, columns] = xi_own[0]
+            reference_xi[1][:, columns] = xi[0]
+            own_vec = np.concatenate([own_coef[0, ..., 0], own_coef[0, ..., 1]], axis=-1)
+            reference_coef = np.stack([own_vec, vec])[:, :, None, :]
     kept_sd = periods[0].priors.coefficient_sd if coefficient_sd is None else coefficient_sd
     period_prior_mean = np.einsum("jp,mpc->mjc", covariates, period_coef)
     period_prior_prec = np.broadcast_to(
@@ -772,6 +847,7 @@ def consensus_population(
         )
         beta = beta_vec[0].reshape(2, n_features).T
         coefficient_precision = beta_prec[0]
+        coef_weights = np.einsum("kl,mjln->mjkn", np.linalg.inv(beta_prec[0]), coef_prec)
         sigma = log_cholesky_mean(period_cov, counts)
     else:
         # population == "items" (checked on entry). Each item once (DESIGN.md §49.13): its
@@ -812,6 +888,74 @@ def consensus_population(
         prior_precision=np.linalg.inv(sigma),
         present=present,
     )
+    if links is not None:
+        # The uncertainty of the reference's posterior means, the target of every link
+        # (DESIGN.md §49.14).
+        r = labels.index(links.reference)
+
+        def undone(m: int, xi: NDArray[np.float64]) -> NDArray[np.float64]:
+            """Change of ``xi`` (J, 2) when each reference draw's link is undone: (S, J, 2)."""
+            assert links is not None
+            c = links.reference_constants[labels[m]]
+            back = link_items(
+                np.broadcast_to(xi, (c.shape[0], *xi.shape)),
+                scale=1.0 / c[:, 0],
+                shift=-c[:, 1] / c[:, 0],
+            )
+            return back - xi
+
+        others = [m for m in range(n_periods) if m != r]
+        n_kept = reference_xi.shape[1]
+        here = present[..., None, None]
+        item_cov = np.linalg.inv(precision)
+        item_weights = np.einsum("jkl,mjln->mjkn", item_cov, here * item_prec)
+        item_shifts = np.zeros((n_periods, n_kept, n_items, 2))
+        for m in others:
+            item_shifts[m] = undone(m, mean)
+        item_cov = item_cov + _covariance_difference(
+            *_target_uncertainty(item_weights, item_shifts, r, *reference_xi)
+        )
+        coef_cov = np.linalg.inv(coefficient_precision)
+        if population == "periods":
+            coef_shifts = np.zeros((n_periods, n_kept, 1, k_coef))
+            for m in others:
+                c = links.reference_constants[labels[m]]
+                back, _ = link_population(
+                    np.broadcast_to(beta, (n_kept, *beta.shape)),
+                    np.broadcast_to(sigma, (n_kept, 2, 2)),
+                    scale=1.0 / c[:, 0],
+                    shift=-c[:, 1] / c[:, 0],
+                    constant=constant,
+                )
+                coef_shifts[m, :, 0] = np.concatenate([back[..., 0], back[..., 1]], axis=-1)
+            errors = _target_uncertainty(coef_weights, coef_shifts, r, *reference_coef)
+            coef_cov = coef_cov + _covariance_difference(*errors)[0]
+        else:
+            # Errors of the item likelihoods, carried to vec(B) by generalised least squares.
+            lik_cov = np.linalg.inv(lik_prec)
+            lik_mean = np.einsum("jkl,jl->jk", lik_cov, lik_shift)
+            lik_weights = np.einsum("jkl,mjln->mjkn", lik_cov, here * item_prec)
+            for m in others:
+                item_shifts[m] = undone(m, lik_mean)
+            errors = _target_uncertainty(lik_weights, item_shifts, r, *reference_xi)
+            design = np.einsum("kl,jp->jklp", np.eye(2), covariates).reshape(n_items, 2, k_coef)
+            info = np.linalg.inv(sigma + lik_cov)
+            left = np.einsum("jka,jkl->jal", design, info)
+            gls = np.linalg.solve(
+                np.einsum("jal,jlb->ab", left, design) + np.eye(k_coef) / kept_sd**2,
+                left.transpose(1, 0, 2).reshape(k_coef, -1),
+            )
+            coef_cov = coef_cov + _covariance_difference(
+                *(e.reshape(n_kept, -1) @ gls.T for e in errors)
+            )
+        for name, cov in (("item", item_cov), ("coefficient", coef_cov)):
+            if np.any(np.linalg.eigvalsh(cov) <= 0):
+                raise SpecificationError(
+                    f"the {name} covariance with the uncertainty of the links is not positive "
+                    "definite; link more draws (n_link_draws)"
+                )
+        precision = np.linalg.inv(item_cov)
+        coefficient_precision = np.linalg.inv(coef_cov)
     return ConsensusPopulation(
         covariate_names=names,
         coefficients=beta,
