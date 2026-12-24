@@ -11171,6 +11171,160 @@ passes criterion 2 in 56 of the 57 conditions of stage 1 (1 undecided).
 - *Next.* A $\delta$ that follows the uncertainty of the item parameters (`huber_scale="auto"`) is the
   candidate these results point to. It is not designed or implemented here.
 
+**Design: `huber_scale="auto"` (2026-12-24; NOT IMPLEMENTED, a proposal for the owner).** The default
+stays 0.03 (owner, 2026-12-24). This was designed *after* seeing V98i, which found that the best
+$\delta$ depends on $N$. The numbers below are a trial for the design, not a validation: 2PL, 3PL and
+graded items, 20 common items, noise on the parameters as in stage 1, 32 item sets with 20 draws.
+
+1. *The rule.* $\delta=c\,\hat\sigma$, where $\hat\sigma$ is the noise that the errors of the item
+   parameters alone put into the category-curve differences. For item $j$, node $q$ and category $k$
+   the delta method gives
+
+   $$s_{jkq}^2=\nabla P^{\mathrm{tgt}}_{jk}(\theta_q)^\top\hat V^{\mathrm{tgt}}_j\nabla P^{\mathrm{tgt}}_{jk}(\theta_q)
+     +\nabla P^{\mathrm{src}}_{jk}(\theta_q')^\top\hat V^{\mathrm{src}}_j\nabla P^{\mathrm{src}}_{jk}(\theta_q'),
+     \qquad\theta_q'=(\theta_q-B)/A,$$
+
+   $$\hat\sigma_j^2=\frac{\sum_qw_q\,K_j^{-1}\sum_ks_{jkq}^2}{\sum_qw_q},\qquad
+     \hat\sigma=\operatorname{median}_j\hat\sigma_j,$$
+
+   with the gradients over the item's parameters and $(A,B)$ from the squared link.
+   - *Drift does not move it.* $s_{jkq}$ uses the covariance matrices and never the observed
+     differences $d_{jkq}$, so it is not a scale estimated from residuals (such as their MAD), which
+     drifting items would inflate. Drift enters only through where the curves are evaluated and
+     through the squared link. In the trial, 20% of the items drifting in one direction changed
+     $\hat\sigma$ by at most 1.5%.
+   - *One $\delta$, not one per item.* A scale per item would make the pull of a drifting item,
+     $\approx2\delta_j|d|$, grow with its own imprecision, and the result could no longer be written as
+     one number. The items' $\hat\sigma_j$ are close anyway: their 10–90% range is 0.90–1.08 times
+     the median for 2PL and graded items and 0.82–1.43 for 3PL. With one $\delta$ the criterion of
+     item 2 is unchanged and `huber_scale=<the value used>` gives the same link.
+   - *The constant $c$.* For one normal difference with SD $\sigma$ (a location problem), numerical
+     integration gives
+
+     | $c=\delta/\sigma$ | 0.5 | 1 | 1.5 | 2 | 3 |
+     |---|---|---|---|---|---|
+     | RMSE above the squared loss, no drift | 8.6% | 3.9% | 2.0% | 1.1% | 0.4% |
+     | delta-method SE above the true SD | 26.9% | 9.6% | 4.5% | 2.3% | 0.8% |
+
+     The trial, with the fixed 0.03 for comparison (largest value over the conditions; Monte Carlo
+     standard error in parentheses; regret against the best of 0.01, 0.03 and the four $c$):
+
+     | $N$ | | 0.03 | $c=1$ | $c=1.5$ | $c=2$ | $c=3$ |
+     |---|---|---|---|---|---|---|
+     | 300 | regret | 2.1% (0.3) | 3.9% (0.5) | 7.1% (1.0) | 10.3% (1.2) | 15.5% (1.6) |
+     | | SE excess | 13.4% (1.5) | 4.6% (1.0) | 2.5% (0.5) | 1.6% (0.4) | 0.8% (0.3) |
+     | 1000 | regret | 8.9% (0.6) | 9.6% (1.2) | 17.4% (1.9) | 24.5% (2.5) | 37.3% (2.5) |
+     | | SE excess | 6.9% (1.3) | 5.1% (1.2) | 2.5% (0.9) | 1.6% (0.4) | 0.9% (0.9) |
+     | 5000 | regret | 34.1% (1.6) | 11.2% (0.7) | 25.9% (1.6) | 41.0% (2.5) | 69.6% (4.1) |
+     | | SE excess | 3.8% (1.8) | 6.6% (1.4) | 4.1% (1.1) | 3.0% (1.0) | 1.9% (0.7) |
+
+     "SE excess" is the SE error above that of the squared link on the same draws, which removes most
+     of the Monte Carlo error that the links share; it is not criterion 2 itself. Without drift no
+     $c$ lost more than 0.5% of the RMSE. The two aims pull $c$ in opposite directions, so the
+     candidates are $c\in\{1,1.25,1.5\}$, and the study of item 5 chooses. $c$ would be a documented
+     constant, not an argument.
+   - *Limits.* $\delta$ is kept in $[0.005,0.1]$. In the trial $\hat\sigma$ was 0.011 (graded, $N=5000$) to
+     0.063 (3PL, $N=300$), so the limits are rarely reached with $c\le1.5$. The upper one keeps the loss
+     robust: $\delta=0.1$ removed only about half of the error from drift (item 7). The lower one is
+     for very large samples, where the differences left are misfit and not sampling error; its value
+     is a judgement without data behind it.
+2. *Inputs without a usable covariance.* Nothing falls back to 0.03 silently: a user who asked for a
+   scale fitted to the data must not get another one.
+
+   | input | proposal |
+   |---|---|
+   | a form has free common-item parameters and `vcov` is `None` (either form) | `SpecificationError`: compute the covariance or give a number |
+   | a rotated fit, whose `vcov` has no slopes (§41.7) | `SpecificationError` |
+   | one form's common items are all fixed (a bank), the other has a `vcov` | allowed; fixed parameters add no noise |
+   | both forms' common items are all fixed | `SpecificationError`; there is no noise to measure |
+   | some items' $\hat\sigma_j$ is not finite, or above 0.71 | `FlexpyirtWarning` naming them; they count as $+\infty$ in the median |
+   | half of the items or more are like that | `SpecificationError` |
+
+   0.71 is the largest SD that a difference of two independent probabilities can have
+   ($\sqrt{0.5^2+0.5^2}$), so a larger $\hat\sigma_j$ shows that the linearisation has failed. This is the
+   diverged calibration of V98i ($a=307$): the median keeps $\delta$ from following it. The standard
+   errors of the link are still ruined by such a `vcov`, with any loss and any $\delta$; a warning for
+   that belongs in `link()` whatever is decided here, and is a separate change.
+3. *Standard errors: two separate questions.*
+   - *Can the choice of $\delta$ be ignored? Yes, by the trial.* $\hat\sigma$ varied by 0.3–4% between
+     draws. With $c=2$, using each draw's own $\hat\sigma$ or the one at the true parameters changed the
+     SE error by at most 0.4 percentage points. The SE would be given for $\delta$ as a known number,
+     and the docstring would say so. Not tried: a $\hat V$ estimated anew in every replication; the trial
+     held $V$ fixed.
+   - *Is the delta method itself good enough?* Its error has a cause that $\delta$ controls. For a normal
+     $Z$, $\operatorname{Var}\psi(Z)\le\sigma^2E[\psi'(Z)^2]$ (Chernoff, 1981), with equality only for a
+     linear $\psi$; the delta method uses the right-hand side, so for any robust loss it is too large,
+     and in the location problem by an amount that depends on $\delta/\sigma$ only. So V98i's 15% at 3PL, $N=300$, $\delta=0.05$
+     is not a floor for `"auto"`: there $\hat\sigma\approx0.062$, so 0.05 is $c\approx0.8$, a small scale for
+     those data. What `"auto"` cannot remove is the error that the squared link has too: up to 5.8% in
+     stage 2, from the calibrations and not from the loss.
+   - *Would resampling be better?* Only when $\delta$ is small against the noise. Links recomputed
+     on 40 draws from $N(\hat\eta,\hat V)$, against the true spread (20 item sets, no drift; SE error of $A$; the
+     Monte Carlo error of the true spread, about 4%, is common to a row):
+
+     | | SE | squared | $\delta=0.01$ | $\delta=0.03$ | $c=1$ | $c=1.5$ | $c=2$ |
+     |---|---|---|---|---|---|---|---|
+     | 2PL, $N=300$ | delta | −5.1% | 17.9% | 3.4% | −1.3% | −3.1% | −3.9% |
+     | | redrawn | −2.5% | 1.1% | −0.1% | −1.0% | −1.7% | −2.0% |
+     | 3PL, $N=300$ | delta | 5.2% | 40.6% | 20.4% | 11.5% | 8.4% | 7.0% |
+     | | redrawn | 13.5% | 21.2% | 19.0% | 16.4% | 15.1% | 14.3% |
+
+     The redrawn links start from estimates that already have noise, so their differences have it twice;
+     in the location problem above they are 6.6% too wide at $c=1$ and 4.2% at $c=1.5$, no better than the
+     delta method from 1.5 on. For 3PL they are worse than it even with the squared loss. A bootstrap that
+     simulates responses and calibrates again starts from the same estimates and would inherit the first
+     problem; that was not tried.
+   - *Proposal.* Keep the delta method for `"auto"`, with the size of its error in the docstring. Decide
+     on a bootstrap only if the study shows that criterion 2 fails for the chosen $c$; it would be a
+     design of its own, useful with a fixed $\delta$ as well.
+4. *API.*
+   - `huber_scale: float | Literal["auto"] = 0.03`. `"auto"` with another loss is refused, as a number is.
+   - `loss_parameters["huber_scale"]` holds the number that was used, so code that reads it does not
+     change. A new field `LinkResult.huber_scale_noise: float | None` holds $\hat\sigma$ (`None` when a
+     number was given); `summary()` shows both. `LinkResult` is not written to JSON.
+   - *Scope, in stages.*
+     1. `link(method="haebara", loss="pseudo_huber")`. `symmetric=True`: $\hat\sigma_j^2$ is the mean of the two
+        directions'. $D>1$: the same formula on the product grid with $\mathbf A,\beta$. Forms of different
+        size need nothing, since each form's $\hat V$ enters. One fit on both sides: the cross-covariance
+        enters $s^2$. `item_weights=`: a weighted median, so an item of weight 0 does not count.
+     2. `screen_common_items(loss=)`: $\hat\sigma$ once, from all candidate items, and held through the steps;
+        otherwise the scale would change with every removal.
+     3. `link_multiple(method="joint_haebara")`: here a form is compared with a common curve that is
+        estimated, so $s^2$ has the form's own variance only, times $1-1/n_j$ for an item in $n_j$ forms
+        (exact for equal variances). One $\delta$ for all forms. This needs a trial of its own.
+     - *Not included:* `consensus_calibration()`. Its links are per posterior draw, where the noise is that
+       of a draw and not of an estimate, and it already screens the anchors. The `"power"` loss: its
+       `smoothing` could follow $\hat\sigma^2$ in the same way, but `"pseudo_huber"` is the same link for $p=1$.
+5. *Validation (criteria and conditions to be committed before the computation).*
+   - The three criteria of V98i, with the fixed 0.03 and 0.01 as rivals; regret is taken over the fixed
+     values of V98i and the candidates $c$. `"auto"` is worth adding if it has no failure of 1, no more
+     failures of 2 than 0.03, and a largest regret at most half of that of 0.03.
+   - Criterion 2 is judged as before and also as the excess over the squared link, since a condition
+     where the squared link fails cannot be repaired by $\delta$.
+   - *$c$ is chosen and checked on different random numbers.* Stage 1 (noise on the parameters) chooses one
+     of the three $c$; stage 2 (calibrations with `fit()`, new items and seeds, not those of V98i) checks
+     only that one against 0.03.
+   - *Conditions.* V98i's, and those it did not have: 10% and 40% of the items drifting; forms of different
+     size (300 with 5,000 and the reverse); `symmetric=True`; $D=2$ in a few conditions; a misfitting
+     generating model at $N=5000$, for the lower limit.
+   - *Diverged calibrations.* The replications with a flagged item are reported apart, by the rule of 2 and
+     not by one made after the results.
+   - Unit tests: $s_{jkq}$ against central differences and against the SD of redrawn curves; the link equals
+     the one with the number; every row of the table in 2.
+6. *The alternative: not to do it.* A table in the guide could say: about 0.05 at 300 persons per form, 0.03
+   at 1,000, 0.015 at 5,000. That costs nothing, adds no code and gets most of the gain for equal forms of
+   dichotomous items. It does not cover graded items ($\hat\sigma$ is 0.77 of the 2PL one at the same $N$),
+   forms of different size, or other test designs, and a $\delta$ picked by hand after seeing links is a
+   choice that the SE does not know of.
+
+   **Recommendation.** Write the guide's table now, whatever is decided. Then implement stage 1 of 4
+   (`link()` only) *on condition that* the study of 5 meets its bar. In the trial $c=1$ cut the largest regret
+   from 34% to 11% and the largest SE excess from 13% to 7%, at a cost at $N=300$ of at most 2.7% in RMSE
+   against 0.03. The default would stay 0.03 in any case.
+   **For the owner to decide:** (a) table only, or table and study; (b) $\hat\sigma$'s name,
+   `huber_scale_noise`; (c) errors rather than a warned fallback in 2; (d) which aim leads the choice of
+   $c$: the regret (towards 1) or the standard errors (towards 1.5).
+
 ## 48. Precision-weighted linking (#315)
 
 `link(source, target, method="precision_weighted")` estimates the linking constants from the
