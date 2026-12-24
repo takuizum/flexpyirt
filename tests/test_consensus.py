@@ -36,6 +36,7 @@ from flexpyirt.experimental import (
     _consensus,
     consensus_calibration,
     gibbs_logistic_2pl,
+    link_periods,
 )
 from flexpyirt.experimental.consensus import mean_sigma_purification
 from flexpyirt.items import DichotomousKernel
@@ -501,6 +502,24 @@ def test_warns_experimental_and_validates() -> None:
     hierarchical = dataclasses.replace(_fake_result(names, ref), coefficients=np.zeros((4, 1, 2)))
     with pytest.raises(SpecificationError, match="consensus_population"):
         _quiet(results={"p1": hierarchical, "p2": good["p2"]})
+
+
+def test_link_periods_matches_consensus_calibration() -> None:
+    names, _, ref, other = _two_periods()
+    results = {"p1": _fake_result(names, ref), "p2": _fake_result(names, other)}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ExperimentalWarning)
+        links = link_periods(results, n_link_draws=20)
+    consensus = _quiet(results=results, n_link_draws=20)
+    np.testing.assert_array_equal(links.constants["p2"], consensus.links["p2"])
+    assert links.anchors == consensus.anchors
+    # The reference's own links scatter around the identity, one per linked draw.
+    own = links.reference_constants["p2"]
+    assert own.shape == (20, 2) and links.draw_index["p1"].shape == (20,)
+    np.testing.assert_allclose(own.mean(axis=0), [1.0, 0.0], atol=0.05)
+    row = links.summary().loc[["p2"]]
+    np.testing.assert_allclose(row["A"].to_numpy(dtype=float), links.constants["p2"][:, 0].mean())
+    assert row["target_sd_B"].to_numpy(dtype=float)[0] > 0.0
 
 
 def test_unconverged_links_warn() -> None:

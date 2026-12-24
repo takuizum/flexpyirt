@@ -417,8 +417,7 @@ Each item is checked when its comparison passes the nightly CI.
 - [ ] Open (DESIGN §47.10, §47.18): robust `link_multiple()` with free common item parameters
   (sirt's form), several factors, anchor weights; for consensus calibration Rasch, 3PL and graded
   periods, multiple-group results, links through an intermediate period, paired-draw links,
-  $(\log a, d)$ moments, and passing stage 2's per-draw links to stage 3's `consensus_population`
-  (§49.12).
+  $(\log a, d)$ moments.
 
 ## Gibbs sampling (experimental; DESIGN §43)
 In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
@@ -525,8 +524,8 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
   `flexpyirt.experimental.population` (V101 d–f; pass in the nightly CI).
 - [x] `consensus_population`: three periods with anchors against one pooled fit; each item once in the population
   (`population="items"`) matches it, the paper's combination is overconfident (V101 g; `slow`, passes in the nightly CI).
-- [ ] Wire `consensus_population(scales=, shifts=)` to the per-draw links of stage 2 (DESIGN §47) and propagate the
-  uncertainty of the links (DESIGN §49.12).
+- [ ] Per-draw links of stage 2 in `consensus_population(..., links=link_periods(...))`, with the uncertainty of the links
+  (DESIGN §49.14): against a joint posterior with free links (V101 h; checked when it passes in the nightly CI).
 
 ## Priors on a group's latent distribution (DESIGN §53)
 
