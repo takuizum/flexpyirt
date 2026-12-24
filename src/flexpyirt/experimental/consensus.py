@@ -225,6 +225,66 @@ class PeriodLinks:
         return pd.DataFrame.from_dict(rows, orient="index").rename_axis("period")
 
 
+def _target_uncertainty(
+    weights: NDArray[np.float64],
+    shifts: NDArray[np.float64],
+    reference: int,
+    reference_draws: NDArray[np.float64],
+    reference_linked: NDArray[np.float64],
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    r"""Errors of a linear consensus that come from the reference's draws (DESIGN.md §49.14).
+
+    A consensus :math:`\hat{\boldsymbol\xi}_j=\sum_m\mathbf W_{mj}\hat{\boldsymbol\xi}_{mj}+c_j`
+    of periods linked onto the reference's posterior means moves with the error of those means.
+    For draw :math:`s` of the reference,
+
+    .. math::
+        \mathbf u_{sj}=\sum_{m\ne r}\mathbf W_{mj}\,\boldsymbol\delta_{msj}
+        +\mathbf W_{rj}\boldsymbol\xi_{rsj},\qquad
+        \mathbf u^{\mathrm L}_{sj}=\mathbf W_{rj}\boldsymbol\xi^{\mathrm L}_{rsj},
+
+    with :math:`\boldsymbol\delta_{msj}` the change of the consensus when the link of draw
+    :math:`s` onto the means (on period :math:`m`'s anchors) is undone, :math:`\boldsymbol\xi_{rs}`
+    the draw and :math:`\boldsymbol\xi^{\mathrm L}_{rs}` the draw after its link. The combination
+    counts :math:`\operatorname{Cov}(\mathbf u^{\mathrm L})`; the difference
+    :math:`\operatorname{Cov}(\mathbf u)-\operatorname{Cov}(\mathbf u^{\mathrm L})` is missing.
+
+    Parameters
+    ----------
+    weights : numpy.ndarray, shape (M, J, k, k)
+        :math:`\mathbf W_{mj}`, zero where period :math:`m` does not have item :math:`j`.
+    shifts : numpy.ndarray, shape (M, S, J, k)
+        :math:`\boldsymbol\delta_{msj}` (the reference's row is ignored).
+    reference : int
+        :math:`r`.
+    reference_draws, reference_linked : numpy.ndarray, shape (S, J, k)
+        :math:`\boldsymbol\xi_{rs}` and :math:`\boldsymbol\xi^{\mathrm L}_{rs}`; any finite
+        value for items the reference does not have.
+
+    Returns
+    -------
+    total, linked : numpy.ndarray, shape (S, J, k)
+        :math:`\mathbf u` and :math:`\mathbf u^{\mathrm L}`, centred over the draws.
+    """
+    others = [m for m in range(weights.shape[0]) if m != reference]
+    total = np.einsum("mjkl,msjl->sjk", weights[others], shifts[others])
+    total = total + np.einsum("jkl,sjl->sjk", weights[reference], reference_draws)
+    linked = np.einsum("jkl,sjl->sjk", weights[reference], reference_linked)
+    return total - total.mean(axis=0), linked - linked.mean(axis=0)
+
+
+def _covariance_difference(
+    total: NDArray[np.float64], linked: NDArray[np.float64]
+) -> NDArray[np.float64]:
+    """``Cov(total) - Cov(linked)`` over the first axis, for centred draws (S, ..., k)."""
+    n = total.shape[0]
+    difference: NDArray[np.float64] = (
+        np.einsum("s...k,s...l->...kl", total, total)
+        - np.einsum("s...k,s...l->...kl", linked, linked)
+    ) / (n - 1)
+    return difference
+
+
 def _check_result(label: Hashable, result: Any, *, hierarchical: bool | None = False) -> str:
     """Validate one period's result and return its link function.
 

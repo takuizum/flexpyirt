@@ -13,7 +13,8 @@ Writes ``tests/reference/gibbs/v101_linked_periods_numpyro.json``: the responses
 person: "0", "1", "." for an item not taken), the covariates, and the posterior means, SDs, bulk
 ESS and :math:`\hat R` of ``log_a``, ``b``, ``coefficients`` (row-major over (covariate,
 coordinate)),
-``item_covariance`` (:math:`\Sigma_{11},\Sigma_{22},\Sigma_{12}`), ``mean`` and ``sd`` (periods 2, 3).
+``item_covariance`` (:math:`\Sigma_{11},\Sigma_{22},\Sigma_{12}`), ``mean`` and ``sd``
+(periods 2, 3).
 
 Usage::
 

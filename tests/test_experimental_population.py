@@ -13,6 +13,7 @@ from scipy import optimize, stats
 
 from flexpyirt.errors import SpecificationError
 from flexpyirt.experimental import ExperimentalWarning, PeriodLinks, link_periods
+from flexpyirt.experimental.consensus import _covariance_difference, _target_uncertainty
 from flexpyirt.experimental.gibbs import GibbsPriors, GibbsResult
 from flexpyirt.experimental.population import (
     ConsensusPopulation,
@@ -525,6 +526,49 @@ def _linked_gaussian_periods(
         "coef_mean": par[-4:].reshape(2, 2).T,
         "coef_sd": sd[-4:].reshape(2, 2).T,
     }
+
+
+def test_target_uncertainty_is_exact_for_shift_links() -> None:
+    r"""Shift-only links, exchangeable anchors: the variance of the joint posterior (§49.14)."""
+    n_anchors, n_unique, n_periods, noise, common = 12, 6, 3, 0.005, 0.001
+    n, n_items = n_anchors + n_unique, n_anchors + n_periods * n_unique
+    cov = noise * np.eye(n) + common
+    columns = [
+        [*range(n_anchors), *range(n_anchors + m * n_unique, n_anchors + (m + 1) * n_unique)]
+        for m in range(n_periods)
+    ]
+    # Joint posterior of the items and the shifts of periods 1, 2 (flat priors).
+    info = np.zeros((n_items + 2, n_items + 2))
+    for m, items in enumerate(columns):
+        design = np.zeros((n, n_items + 2))
+        design[range(n), items] = 1.0
+        if m > 0:
+            design[:, n_items + m - 1] = -1.0
+        info += design.T @ np.linalg.solve(cov, design)
+    exact = np.diag(np.linalg.inv(info))[:n_items]
+    # The link of a draw is minus the mean of its anchors; draws of the reference with exactly
+    # the covariance ``cov``.
+    z = np.random.default_rng(0).normal(size=(200, n))
+    z -= z.mean(axis=0)
+    z = z @ np.linalg.inv(np.linalg.cholesky(np.cov(z.T))).T @ np.linalg.cholesky(cov).T
+    link = -z[:, :n_anchors].mean(axis=1)
+    linked_var = np.var(z + link[:, None], axis=0, ddof=1)
+    precision = np.zeros((n_periods, n_items))
+    for m, items in enumerate(columns):
+        precision[m, items] = 1.0 / linked_var
+    combined = 1.0 / precision.sum(axis=0)
+    own, own_linked = np.zeros((2, 200, n_items, 1))
+    own[:, columns[0], 0], own_linked[:, columns[0], 0] = z, z + link[:, None]
+    shifts = np.broadcast_to(-link[None, :, None, None], (n_periods, 200, n_items, 1))
+    total, linked = _target_uncertainty(
+        (combined * precision)[..., None, None], shifts, 0, own, own_linked
+    )
+    corrected = combined + _covariance_difference(total, linked)[:, 0, 0]
+    np.testing.assert_allclose(corrected, exact, rtol=1e-10)
+    # Left out, as stage 2 does: the reference unlinked, the others linked.
+    precision[0, columns[0]] = 1.0 / (noise + common)
+    ignored = np.sqrt(1.0 / precision.sum(axis=0) / exact)
+    np.testing.assert_allclose(ignored[[0, -1]], [0.750, 0.890], atol=5e-4)
 
 
 @cache

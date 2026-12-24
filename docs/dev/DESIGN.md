@@ -11185,7 +11185,8 @@ asymptotic standard errors and compares them with those of the other methods. It
    $\mathbf m_{mj}=\mathbf B_m^\top\mathbf x_j$ (period $m$'s population on the reference scale)
    and $\boldsymbol\Omega_*=\boldsymbol\Omega^*$, $\mathbf m_{*j}=\mathbf m^*_j$. The coefficient
    combination of item 8 is the same function with $J=1$, $k=2p$. `consensus_population(periods,
-   *, scales=None, shifts=None, coefficient_sd=None, population="items", n_iter=4000, seed=0)`
+   *, links=None, scales=None, shifts=None, coefficient_sd=None, population="items", n_iter=4000,
+   seed=0)`
    chains items 7–9 and 13 from per-period draws (item and population draws and link constants)
    to $(\boldsymbol\beta^*,\boldsymbol\Sigma^*)$ and the item consensus. The item coordinates must
    be those in which the period prior is Gaussian: $(\log a,b)$ here. Stage 2's fixed independent
@@ -11226,8 +11227,7 @@ asymptotic standard errors and compares them with those of the other methods. It
       paper's combination must show its overconfidence with anchors (item 13).
 12. **Open.** HMC and augmented item steps with `item_covariates=`; several groups and factors;
     separate designs per coordinate; the extended group moves of item 4.5; the uncertainty of the
-    links and of the plug-in population in the consensus; the polytomous and 3PL models; wiring
-    `consensus_population` to stage 2's per-draw links (§47); the item step of item 9 subtracts
+    plug-in population in the consensus; the polytomous and 3PL models; the item step of item 9 subtracts
     the plug-in period population, so its uncertainty and the shrinkage of a shared item towards
     each period's population are not propagated (item 13).
 13. **Each item once in the population (found with the simulation of item 11 g).**
@@ -11270,7 +11270,58 @@ asymptotic standard errors and compares them with those of the other methods. It
       larger than the effect measured. Mean–sigma links from the 10 anchors were noisier still.
       The test therefore links each period to the pooled scale from the posterior means of its
       persons in both fits (the same persons), which isolates the combination; in use the links
-      come from stage 2 and their uncertainty is open (item 12).
+      come from stage 2 (item 14).
+14. **Per-draw links and their uncertainty (`link_periods`, `consensus_population(..., links=)`).**
+    - *What is linked.* `link_periods(results)` is the screening and the per-draw link of stage 2
+      (§47.13–§47.15) without its combination, for fits with or without `item_covariates=`. Draw
+      $s$ of period $m$ gets the link $(A_{ms},B_{ms})$ of *that draw's* anchors onto the posterior
+      means of the reference period $r$, and `consensus_population` moves the items, $\mathbf B$
+      and $\boldsymbol\Sigma$ of draw $s$ with it (item 7). `n_link_draws=1000` evenly spaced draws
+      per period, not stage 2's 200, because only the linked draws enter the summaries.
+    - *The problem.* Every fit fixes its scale by its own persons, so the errors of all its items
+      share a component (a shift and a stretch). The link of a draw removes that component. This is
+      right for period $m$, which says nothing about the reference's scale; but the target is an
+      estimate too, and its error moves every linked item of every period *together*. Independent
+      per-item summaries have no place for it: left out (stage 2's rule, §47.13), the anchors' SDs
+      are too small; added to each period's covariance, or drawn by pairing the draws of $m$ with
+      draws of $r$, it is taken for an independent error per period and averaged away.
+    - *Decision: take the scale error out of every period, the reference included, and add it once
+      after the combination.* The reference's own draws are linked onto its posterior means with
+      period $m$'s anchors and the same criterion, $(A^{(m)}_{rs},B^{(m)}_{rs})$. The reference
+      enters the combination with its draws after this self-link, $\boldsymbol\xi^{\mathrm L}_{rs}$
+      (after the mean of the self-links when the periods' anchors differ). The combined item is
+      linear in the period summaries with weights
+      $\mathbf W_{mj}=\boldsymbol\Lambda_{c,j}^{-1}\boldsymbol\Lambda_{mj}$. With
+      $\boldsymbol\delta_{msj}$ the change of $\boldsymbol\mu_{c,j}$ when the self-link
+      $(A^{(m)}_{rs},B^{(m)}_{rs})$ is undone,
+
+      $$\mathbf u_{sj}=\sum_{m\ne r}\mathbf W_{mj}\boldsymbol\delta_{msj}+\mathbf W_{rj}
+      \boldsymbol\xi_{rsj},\qquad
+      \operatorname{Cov}(\boldsymbol\xi_j)=\boldsymbol\Lambda_{c,j}^{-1}+
+      \operatorname{Cov}_s(\mathbf u_{sj})-\mathbf W_{rj}\operatorname{Cov}_s
+      (\boldsymbol\xi^{\mathrm L}_{rsj})\mathbf W_{rj}^\top .$$
+
+      An item that only the reference has gets back its own posterior covariance; an item of
+      another period gets the target's error in full.
+    - *Population.* For `population="items"` the same errors of the prior-free item summaries
+      (weights $\mathbf K_j^{-1}\boldsymbol\Lambda_{mj}$) are carried to
+      $\operatorname{vec}\mathbf B$ by generalised least squares with covariance
+      $\boldsymbol\Sigma^*+\mathbf K_j^{-1}$ and the coefficient prior; for `"periods"` the formula
+      is applied to $\operatorname{vec}\mathbf B$ itself.
+    - *Exact where the posterior is known.* With shift-only links, $n$ exchangeable anchors,
+      independent item errors and one common error per period, the formula is the variance of the
+      joint posterior with a free link per period, for anchors and for unique items. For 12
+      anchors, 3 periods and a common variance one fifth of an item's, the SDs relative to the
+      exact ones (anchors / unique items of a linked period) are: target's error left out 0.75 /
+      0.89; added per period, or paired draws, 0.82 / 1.00; added to the anchors after the
+      combination 1.02 / 0.89; this item 1.00 / 1.00.
+    - *Still plug-in.* The mean link in the prior transform of `"periods"`; the period populations
+      that are subtracted (item 13); $\boldsymbol\Sigma^*$ and $\boldsymbol\beta^*$ in the item
+      step; the error of a period's own link, which enters the SD of each of its unique items but
+      not the coefficients as an error they share; the choice of anchors by the screening.
+    - *Without uncertainty.* `scales=` / `shifts=` are unchanged and add nothing. Links constant
+      over the draws, with an identity self-link, give the same result as those constants (tested).
+    - *Validation (V101 h).* @@EN@@
 
 ## 50. Verbose reports of internal state (`verbose=`)
 

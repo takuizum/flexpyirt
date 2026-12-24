@@ -8503,7 +8503,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
    $\mathbf m_{mj}=\mathbf m_{*j}=\mathbf m$ の場合で、$\boldsymbol\Lambda_c=\sum\boldsymbol\Lambda_m-(M-1)\boldsymbol\Omega$。
    段階 3 は $\boldsymbol\Omega_{mj}=\boldsymbol\Sigma_m^{-1}$、$\mathbf m_{mj}=\mathbf B_m^\top\mathbf x_j$（基準の尺度での時期 $m$ の
    母集団）と $\boldsymbol\Omega_*=\boldsymbol\Omega^*$、$\mathbf m_{*j}=\mathbf m^*_j$ を渡す。項目 8 の係数の結合は同じ関数で
-   $J=1$、$k=2p$。`consensus_population(periods, *, scales=None, shifts=None, coefficient_sd=None,
+   $J=1$、$k=2p$。`consensus_population(periods, *, links=None, scales=None, shifts=None, coefficient_sd=None,
    population="items", n_iter=4000, seed=0)` が、時期ごとのドロー（項目と母集団のドロー、リンクの定数）から
    $(\boldsymbol\beta^*,\boldsymbol\Sigma^*)$ と項目の合意まで、項目 7–9 と 13 をつなぐ。項目の座標は、時期の事前分布が
    ガウスになる座標でなければならない（ここでは $(\log a,b)$）。段階 2 の独立な固定の事前分布は、$a$ の切断を除けば
@@ -8534,8 +8534,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       $\boldsymbol\Sigma^*$、項目の平均の差をプールした事後 SD の単位で、事後 SD の比とともに記録する。
       `population="items"` はプールした推定に一致し、論文の結合は共通項目があると過信を示すこと（項目 13）。
 12. **未決。** `item_covariates=` での HMC と拡大の項目ステップ。複数群と複数因子。座標ごとに別のデザイン。項目 4.5 の
-    拡張した群移動。合意でのリンクとプラグインした母集団の不確かさ。多値と 3PL のモデル。`consensus_population` を
-    段階 2 のドローごとのリンクにつなぐこと（§47）。項目 9 の項目のステップはプラグインした時期の母集団を引くので、
+    拡張した群移動。合意でのプラグインした母集団の不確かさ。多値と 3PL のモデル。項目 9 の項目のステップはプラグインした時期の母集団を引くので、
     その不確かさと、共有する項目が各時期の母集団へ縮むことは伝わらない（項目 13）。
 13. **母集団では各項目を 1 回（項目 11 g のシミュレーションで見つけた）。**
     - *二重計上。* 時期 $m$ の $\mathbf B$ の事後分布は、その時期が較正した項目から情報を得る。$M$ 時期すべてで較正した
@@ -8565,7 +8564,47 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       標本誤差だけずれる（ここでは $A_m$ 0.98–1.02、$B_m$ 最大 0.045）。恒等リンクはこれを無視し、そのずれは測りたい
       効果より大きかった。10 個の共通項目からの平均–標準偏差リンクはさらにノイズが大きかった。そこでテストは、両方の
       推定での受検者（同じ人）の事後平均から各時期をプールした尺度にリンクし、結合だけを取り出す。実際にはリンクは
-      段階 2 から来て、その不確かさは未決（項目 12）。
+      段階 2 から来る（項目 14）。
+14. **ドローごとのリンクとその不確かさ（`link_periods`、`consensus_population(..., links=)`）。**
+    - *何をリンクするか。* `link_periods(results)` は、段階 2 のスクリーニングとドローごとのリンク（§47.13–§47.15）から
+      結合を除いたもので、`item_covariates=` の有無によらず使える。時期 $m$ のドロー $s$ には、*そのドローの*共通項目を
+      基準の時期 $r$ の事後平均に合わせるリンク $(A_{ms},B_{ms})$ がつき、`consensus_population` はドロー $s$ の項目、
+      $\mathbf B$、$\boldsymbol\Sigma$ をそのリンクで動かす（項目 7）。時期ごとに等間隔の `n_link_draws=1000` 個。段階 2 の
+      200 より多いのは、リンクしたドローだけが要約に入るため。
+    - *問題。* どの推定も自分の受検者で尺度を固定するので、その項目の誤差はすべて共通の成分（ずれと伸び）を持つ。
+      ドローのリンクはこの成分を除く。基準の尺度について何も語らない時期 $m$ にとっては正しい。しかし目標も推定値で、
+      その誤差はすべての時期のリンクした項目を*一緒に*動かす。項目ごとの独立な要約にはこれを置く場所がない。無視すれば
+      （段階 2 の規則、§47.13）共通項目の SD が小さすぎる。時期ごとの共分散に足すか、$m$ と $r$ のドローを対にすると、
+      時期ごとに独立な誤差とみなされ、平均されて消える。
+    - *決定: 尺度の誤差を、基準も含めてすべての時期から除き、結合のあとに 1 回だけ足す。* 基準自身のドローを、時期 $m$ の
+      共通項目と同じ基準関数で、自分の事後平均にリンクする（$(A^{(m)}_{rs},B^{(m)}_{rs})$）。基準は、この自己リンクの
+      あとのドロー $\boldsymbol\xi^{\mathrm L}_{rs}$ で結合に入る（時期によって共通項目が違うときは自己リンクの平均の
+      あと）。結合した項目は時期の要約について線形で、重みは
+      $\mathbf W_{mj}=\boldsymbol\Lambda_{c,j}^{-1}\boldsymbol\Lambda_{mj}$。自己リンク $(A^{(m)}_{rs},B^{(m)}_{rs})$ を
+      元に戻したときの $\boldsymbol\mu_{c,j}$ の変化を $\boldsymbol\delta_{msj}$ とすると
+
+      $$\mathbf u_{sj}=\sum_{m\ne r}\mathbf W_{mj}\boldsymbol\delta_{msj}+\mathbf W_{rj}
+      \boldsymbol\xi_{rsj},\qquad
+      \operatorname{Cov}(\boldsymbol\xi_j)=\boldsymbol\Lambda_{c,j}^{-1}+
+      \operatorname{Cov}_s(\mathbf u_{sj})-\mathbf W_{rj}\operatorname{Cov}_s
+      (\boldsymbol\xi^{\mathrm L}_{rsj})\mathbf W_{rj}^\top .$$
+
+      基準だけにある項目は自分の事後共分散に戻り、ほかの時期の項目には目標の誤差がそのまま入る。
+    - *母集団。* `population="items"` では、事前分布を除いた項目の要約の同じ誤差（重み
+      $\mathbf K_j^{-1}\boldsymbol\Lambda_{mj}$）を、共分散 $\boldsymbol\Sigma^*+\mathbf K_j^{-1}$ と係数の事前分布による
+      一般化最小二乗で $\operatorname{vec}\mathbf B$ に伝える。`"periods"` では上の式を $\operatorname{vec}\mathbf B$ に
+      直接使う。
+    - *事後分布が分かる場合には厳密。* ずれだけのリンク、交換可能な $n$ 個の共通項目、項目ごとに独立な誤差と時期ごとに
+      1 つの共通の誤差のもとで、この式は、時期ごとに自由なリンクを持つ同時事後分布の分散に、共通項目でも固有の項目でも
+      一致する。共通項目 12、3 時期、共通の分散が項目の分散の 5 分の 1 のとき、厳密な SD に対する比（共通項目 /
+      リンクした時期の固有の項目）は、目標の誤差を無視 0.75 / 0.89、時期ごとに足すか対にしたドロー 0.82 / 1.00、
+      結合のあとに共通項目だけに足す 1.02 / 0.89、この項目の方法 1.00 / 1.00。
+    - *プラグインのまま残るもの。* `"periods"` の事前分布の変換での平均のリンク。引き算する時期の母集団（項目 13）。
+      項目のステップの $\boldsymbol\Sigma^*$ と $\boldsymbol\beta^*$。時期自身のリンクの誤差（固有の項目それぞれの SD には
+      入るが、それらが共有する誤差としては係数に入らない）。スクリーニングによる共通項目の選択。
+    - *不確かさがないとき。* `scales=` / `shifts=` は変わらず、何も足さない。全ドローで一定で自己リンクが恒等のリンクは、
+      その定数を渡した結果と一致する（テスト済み）。
+    - *検証（V101 h）。* @@JA@@
 
 ## 50. 内部状態の詳細な報告（`verbose=`）
 
