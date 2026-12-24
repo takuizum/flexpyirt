@@ -286,6 +286,8 @@
 - [ ] 共通項目がドリフトするときの定数の回復を二乗損失と比べ、`huber_scale` の既定値を 0.03 に決めた（V98e。
   DESIGN §47.7、§47.8）。`screen_common_items()` のあとの二乗のリンクとも比べた
   （`validation/simulation/robust_linking/`。差が最もはっきりした条件を夜間のテストにした）。
+- [ ] 複数因子でのロバストな損失。すべての `transformation` とデルタ法の SE つき（V98f。参照実装はないので、独立な再計算、
+  退化、数値微分で確かめる。DESIGN §47.8）。
 - [ ] `screen_common_items(loss=)`: ロバストなリンクから測る共通項目の点検（V98g。DESIGN §47.8）。
 - [ ] `link_multiple(method="joint_haebara")`: 共通の項目パラメータを自由にした同時 Haebara リンキングとロバストな損失
   （V107、sirt の `linking.haebara`。DESIGN §47.10）。
@@ -303,7 +305,7 @@
   およびまとめた Gibbs 推定との照合（slow）。
 - [ ] 途中の時期を経由するリンクを使う合意較正（`link_through=`。実験的。DESIGN §47.25）: V102i、木の形につないだ時期の
   厳密な同時事後分布、および鎖の形の時期をまとめた Gibbs 推定との照合（slow）。
-- [ ] 未決（DESIGN §47.10、§47.18）: 複数因子、
+- [ ] 未決（DESIGN §47.10、§47.18）:
   共通項目の重み。合意較正では 3PL の時期、多群の結果、
   $(\log a, d)$ のモーメント。
 

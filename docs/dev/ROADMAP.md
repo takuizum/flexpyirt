@@ -404,6 +404,9 @@ Each item is checked when its comparison passes the nightly CI.
 - [ ] Recovery of the constants when anchors drift, against the squared loss, and the default
   `huber_scale` = 0.03 (V98e; DESIGN §47.7, §47.8), and against `screen_common_items()` followed by the
   squared link (`validation/simulation/robust_linking/`, with a nightly test of its clearest case).
+- [ ] The robust loss with several factors, every `transformation`, with delta-method standard
+  errors (V98f; no reference implementation: an independent recomputation, reductions and
+  numerical derivatives; DESIGN §47.8).
 - [ ] `screen_common_items(loss=)`: the common items screened from a robust link (V98g; DESIGN
   §47.8).
 - [ ] `link_multiple(method="joint_haebara")`: simultaneous Haebara linking with free common item
@@ -425,8 +428,8 @@ Each item is checked when its comparison passes the nightly CI.
   exact joint posterior with free shifts and one pooled Gibbs fit (slow).
 - [ ] Consensus calibration with links through an intermediate period (`link_through=`; experimental; DESIGN §47.25):
   V102i, against the exact joint posterior of a tree of periods and one pooled Gibbs fit of a chain (slow).
-- [ ] Open (DESIGN §47.10, §47.18): several factors, anchor weights; for consensus calibration 3PL
-  periods, multiple-group results, $(\log a, d)$ moments.
+- [ ] Open (DESIGN §47.10, §47.18): anchor weights; for consensus calibration 3PL periods,
+  multiple-group results, $(\log a, d)$ moments.
 
 ## Gibbs sampling (experimental; DESIGN §43)
 In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.

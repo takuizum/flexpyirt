@@ -14,7 +14,7 @@ import html
 import math
 import re
 import warnings
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Any, overload
@@ -172,14 +172,14 @@ _solve_linking = jax.jit(solve_linking, static_argnames=("method", "symmetric", 
 _linking_vcov = jax.jit(linking_vcov, static_argnames=("method", "symmetric", "loss"))
 _linking_jacobians = jax.jit(linking_jacobians, static_argnames=("method", "symmetric", "loss"))
 _solve_multidim_linking = jax.jit(
-    solve_multidim_linking, static_argnames=("method", "symmetric", "transformation")
+    solve_multidim_linking, static_argnames=("method", "symmetric", "transformation", "loss")
 )
 _multidim_linking_vcov = jax.jit(
-    multidim_linking_vcov, static_argnames=("method", "symmetric", "transformation")
+    multidim_linking_vcov, static_argnames=("method", "symmetric", "transformation", "loss")
 )
 _precision_weighted_item_covariances = jax.jit(precision_weighted_item_covariances)
 _multidim_linking_jacobians = jax.jit(
-    multidim_linking_jacobians, static_argnames=("method", "symmetric", "transformation")
+    multidim_linking_jacobians, static_argnames=("method", "symmetric", "transformation", "loss")
 )
 
 
@@ -1413,7 +1413,10 @@ def link(
     over the product quadrature grid, with source curves evaluated at
     :math:`\mathbf A^{-1}(\boldsymbol\theta - \boldsymbol\beta)`. ``transformation`` selects the
     family of :math:`\mathbf A`. Validated against base R for two- and three-factor models
-    (VALIDATION.md V40). Bifactor and two-tier models are not supported.
+    (VALIDATION.md V40). A robust ``loss`` applies to them in the same way; no reference
+    implementation exists for it, so it is checked against a recomputation of the criterion and
+    its minimum, its reductions to one factor and numerical derivatives (VALIDATION.md V98).
+    Bifactor and two-tier models are not supported.
 
     Parameters
     ----------
@@ -1462,8 +1465,7 @@ def link(
     max_iter : int, default 200
         Maximum number of Newton iterations (per stage for a robust loss).
     loss : {"squared", "power", "pseudo_huber"}, default "squared"
-        Loss of the category-curve differences. A robust loss needs ``method="haebara"`` and a
-        unidimensional model.
+        Loss of the category-curve differences. A robust loss needs ``method="haebara"``.
     power : float, default 1.0
         :math:`p\in(0, 2]` of ``loss="power"`` (sirt ``pow``).
     smoothing : float, default 1e-3
@@ -1496,8 +1498,8 @@ def link(
         without selecting a group, no common items exist, common items have mismatched
         kernels/categories, an item uses a user-defined item model (DESIGN.md §20),
         options/nodes/weights are invalid, or a robust ``loss`` is combined with
-        ``method="stocking_lord"`` or ``"precision_weighted"`` or several factors, or given
-        arguments of another loss. For ``method="precision_weighted"`` also if a common item is
+        ``method="stocking_lord"`` or ``"precision_weighted"``, or given arguments of another
+        loss. For ``method="precision_weighted"`` also if a common item is
         not dichotomous, graded or GPCM, a fit with free common-item parameters has no
         ``vcov``, only some common items have fixed slope ratios (zero variance), or
         :math:`\hat A\le 0`.
@@ -1563,7 +1565,6 @@ def link(
     loss_parameters = _check_loss(
         loss,
         method=method,
-        n_factors=n_factors,
         values={"power": power, "smoothing": smoothing, "huber_scale": huber_scale},
     )
 
@@ -1610,53 +1611,32 @@ def link(
     a_const: Any
     b_const: Any
     loss_params_j = _loss_vector(loss, loss_parameters)
+    solver: Callable[..., tuple[Array, Array, Array, Array, Array]]
     if n_factors == 1:
-        ab0 = jnp.asarray(_mean_mean_start(pairs, common_kernels, src_est, tgt_est), dtype=float)
-        ab_hat_j, crit_j, grad_norm_j, n_iter_j, conv_j = _solve_linking(
-            prob,
-            eta_s_j,
-            eta_t_j,
-            ab0,
-            method=method,
-            symmetric=symmetric,
-            tol=float(tol),
-            max_iter=int(max_iter),
-        )
-        if loss != "squared":
-            # Continuation (DESIGN.md §47.5): from the squared solution, the robust loss with its
-            # smoothing tightened geometrically to the requested value. The loss parameters are
-            # traced, so every stage reuses one compiled solver.
-            for stage_params in _continuation_stages(loss, loss_parameters):
-                ab_hat_j, crit_j, grad_norm_j, n_iter_j, conv_j = _solve_linking(
-                    prob,
-                    eta_s_j,
-                    eta_t_j,
-                    ab_hat_j,
-                    method=method,
-                    symmetric=symmetric,
-                    tol=float(tol),
-                    max_iter=int(max_iter),
-                    loss=loss,
-                    loss_params=stage_params,
-                )
-        ab_hat = np.asarray(ab_hat_j, dtype=float)
-        a_const, b_const = float(ab_hat[0]), float(ab_hat[1])
+        start = _mean_mean_start(pairs, common_kernels, src_est, tgt_est)
+        solver = partial(_solve_linking, method=method, symmetric=symmetric)
     else:
-        c0 = jnp.asarray(
-            _multidim_start(pairs, common_kernels, src_est, tgt_est, n_factors, transformation),
-            dtype=float,
-        )
-        ab_hat_j, crit_j, grad_norm_j, n_iter_j, conv_j = _solve_multidim_linking(
-            prob,
-            eta_s_j,
-            eta_t_j,
-            c0,
+        start = _multidim_start(pairs, common_kernels, src_est, tgt_est, n_factors, transformation)
+        solver = partial(
+            _solve_multidim_linking,
             method=method,
             symmetric=symmetric,
             transformation=transformation,
-            tol=float(tol),
-            max_iter=int(max_iter),
         )
+    solver = partial(solver, prob, eta_s_j, eta_t_j, tol=float(tol), max_iter=int(max_iter))
+    ab_hat_j, crit_j, grad_norm_j, n_iter_j, conv_j = solver(jnp.asarray(start, dtype=float))
+    if loss != "squared":
+        # Continuation (DESIGN.md §47.5): from the squared solution, the robust loss with its
+        # smoothing tightened geometrically to the requested value. The loss parameters are
+        # traced, so every stage reuses one compiled solver.
+        for stage_params in _continuation_stages(loss, loss_parameters):
+            ab_hat_j, crit_j, grad_norm_j, n_iter_j, conv_j = solver(
+                ab_hat_j, loss=loss, loss_params=stage_params
+            )
+    if n_factors == 1:
+        ab_hat = np.asarray(ab_hat_j, dtype=float)
+        a_const, b_const = float(ab_hat[0]), float(ab_hat[1])
+    else:
         a_mat_j, beta_j, _ = unpack_transformation(ab_hat_j, n_factors, transformation)
         a_const = np.asarray(a_mat_j, dtype=float)
         b_const = np.asarray(beta_j, dtype=float)
@@ -1758,6 +1738,8 @@ def link(
                 symmetric=symmetric,
                 transformation=transformation,
                 vcov_st=vcov_st,
+                loss=loss,
+                loss_params=loss_params_j,
             )
             if bool(valid_j):
                 vcov_out = np.asarray(cov_j, dtype=float)
@@ -1772,6 +1754,8 @@ def link(
                     method=method,
                     symmetric=symmetric,
                     transformation=transformation,
+                    loss=loss,
+                    loss_params=loss_params_j,
                 )
                 sensitivity = (
                     (source, np.asarray(src_fids, dtype=np.int64), np.asarray(k_s, dtype=float)),
@@ -1807,9 +1791,13 @@ def link(
 
 
 def _check_loss(
-    loss: Any, *, method: str, n_factors: int, values: dict[str, Any]
+    loss: Any, *, method: str, values: dict[str, Any], n_factors: int = 1
 ) -> dict[str, float]:
-    """Validate the robust-loss arguments of :func:`link` and return ``loss_parameters``."""
+    """Validate the robust-loss arguments of :func:`link` and return ``loss_parameters``.
+
+    ``n_factors`` is accepted and not used: every loss applies to any number of factors
+    (DESIGN.md §47.8 (f)).
+    """
     if loss not in _LINK_LOSSES:
         raise SpecificationError(f"Unknown loss={loss!r}; use one of {_LINK_LOSSES}.")
     own = _LOSS_ARGUMENTS[loss]
@@ -1837,10 +1825,6 @@ def _check_loss(
             f"loss={loss!r} needs method='haebara': Stocking–Lord sums the items into the test "
             "characteristic curve before the loss, so a robust loss would not downweight "
             "items (DESIGN.md §47.4)."
-        )
-    if n_factors != 1:
-        raise SpecificationError(
-            f"loss={loss!r} is implemented for unidimensional models only (DESIGN.md §47.10)."
         )
     if loss == "power":
         power, smoothing = float(values["power"]), float(values["smoothing"])

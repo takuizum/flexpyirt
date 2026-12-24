@@ -882,6 +882,8 @@ def multidim_linking_criterion(
     method: LinkMethod,
     symmetric: bool,
     transformation: LinkTransformation,
+    loss: LinkLoss = "squared",
+    loss_params: Array | None = None,
 ) -> Array:
     r"""Multidimensional Haebara or Stocking–Lord criterion (DESIGN.md §19).
 
@@ -906,7 +908,9 @@ def multidim_linking_criterion(
 
     ``symmetric=True`` adds the reverse term on the source grid, comparing source curves at
     :math:`\boldsymbol\theta_q^{(s)}` with target curves at
-    :math:`\mathbf A\boldsymbol\theta_q^{(s)}+\boldsymbol\beta`. Returns ``NaN`` for an invalid
+    :math:`\mathbf A\boldsymbol\theta_q^{(s)}+\boldsymbol\beta`. With a robust ``loss`` each squared
+    category-curve difference of the Haebara criterion becomes :math:`\rho(d)` of
+    :func:`linking_loss`, in both directions (DESIGN.md §47.8 (f)). Returns ``NaN`` for an invalid
     ``c`` (see :func:`unpack_transformation`).
 
     Parameters
@@ -923,16 +927,24 @@ def multidim_linking_criterion(
         Static flag for the symmetric criterion.
     transformation : {"diagonal", "orthogonal", "oblique"}
         Static parameterization of :math:`\mathbf A`.
+    loss, loss_params
+        Loss of the Haebara criterion and its traced parameters, as in :func:`linking_criterion`.
 
     Returns
     -------
     Array, scalar
     """
+    if loss != "squared" and method != "haebara":
+        raise SpecificationError(f"loss={loss!r} needs method='haebara'.")
     n_factors = prob.tgt_nodes.shape[1]
     a_mat, beta, valid = unpack_transformation(c, n_factors, transformation)
     xi_s_list = tuple(_expand(eta_s, fam.src_params, fam.src_free_index) for fam in prob.families)
     xi_t_list = tuple(_expand(eta_t, fam.tgt_params, fam.tgt_free_index) for fam in prob.families)
-    dir_fn = _haebara_direction if method == "haebara" else _stocking_lord_direction
+    dir_fn: Callable[..., Array] = (
+        functools.partial(_haebara_direction, loss=loss, loss_params=loss_params)
+        if method == "haebara"
+        else _stocking_lord_direction
+    )
 
     fwd_nodes = jnp.linalg.solve(a_mat, (prob.tgt_nodes - beta[None, :]).T).T
     val = dir_fn(prob.families, xi_t_list, xi_s_list, prob.tgt_nodes, fwd_nodes, prob.tgt_weights)
@@ -955,6 +967,8 @@ def solve_multidim_linking(
     transformation: LinkTransformation,
     tol: float | Array = 1e-10,
     max_iter: int | Array = 200,
+    loss: LinkLoss = "squared",
+    loss_params: Array | None = None,
 ) -> tuple[Array, Array, Array, Array, Array]:
     r"""Minimize :func:`multidim_linking_criterion` over the transformation parameters ``c``.
 
@@ -980,6 +994,8 @@ def solve_multidim_linking(
         Absolute tolerance on :math:`\|\nabla F(c)\|_\infty`.
     max_iter : int or Array, default 200
         Maximum number of Newton iterations.
+    loss, loss_params
+        Loss of the Haebara criterion and its traced parameters (:func:`linking_criterion`).
 
     Returns
     -------
@@ -992,7 +1008,15 @@ def solve_multidim_linking(
 
     def criterion_at(c: Array) -> Array:
         return multidim_linking_criterion(
-            c, eta_s, eta_t, prob, method=method, symmetric=symmetric, transformation=transformation
+            c,
+            eta_s,
+            eta_t,
+            prob,
+            method=method,
+            symmetric=symmetric,
+            transformation=transformation,
+            loss=loss,
+            loss_params=loss_params,
         )
 
     return newton_minimize(criterion_at, c0, tol=tol, max_iter=max_iter)
@@ -1118,6 +1142,8 @@ def _multidim_parameter_jacobians(
     method: LinkMethod,
     symmetric: bool,
     transformation: LinkTransformation,
+    loss: LinkLoss = "squared",
+    loss_params: Array | None = None,
 ) -> tuple[Array, Array, Array]:
     r"""Jacobians of the transformation parameters ``c`` with respect to ``eta_s`` and ``eta_t``.
 
@@ -1129,7 +1155,15 @@ def _multidim_parameter_jacobians(
     def grad_c(c: Array, es: Array, et: Array) -> Array:
         g: Array = jax.grad(
             lambda x: multidim_linking_criterion(
-                x, es, et, prob, method=method, symmetric=symmetric, transformation=transformation
+                x,
+                es,
+                et,
+                prob,
+                method=method,
+                symmetric=symmetric,
+                transformation=transformation,
+                loss=loss,
+                loss_params=loss_params,
             )
         )(c)
         return g
@@ -1154,6 +1188,8 @@ def multidim_linking_jacobians(
     method: LinkMethod,
     symmetric: bool,
     transformation: LinkTransformation,
+    loss: LinkLoss = "squared",
+    loss_params: Array | None = None,
 ) -> tuple[Array, Array, Array]:
     r"""Jacobians of :math:`\kappa=(\operatorname{vec}\mathbf A,\boldsymbol\beta)` (DESIGN.md §35).
 
@@ -1174,7 +1210,15 @@ def multidim_linking_jacobians(
     """
     n_factors = prob.tgt_nodes.shape[1]
     j_s, j_t, is_pd = _multidim_parameter_jacobians(
-        c_hat, eta_s, eta_t, prob, method=method, symmetric=symmetric, transformation=transformation
+        c_hat,
+        eta_s,
+        eta_t,
+        prob,
+        method=method,
+        symmetric=symmetric,
+        transformation=transformation,
+        loss=loss,
+        loss_params=loss_params,
     )
     jac = jax.jacfwd(lambda x: linking_constants(x, n_factors, transformation))(c_hat)
     return jac @ j_s, jac @ j_t, is_pd
@@ -1435,6 +1479,8 @@ def multidim_linking_vcov(
     symmetric: bool,
     transformation: LinkTransformation,
     vcov_st: Array | None = None,
+    loss: LinkLoss = "squared",
+    loss_params: Array | None = None,
 ) -> tuple[Array, Array, Array]:
     r"""Delta-method covariance of the multidimensional linking constants (Ogasawara, 2001).
 
@@ -1464,6 +1510,8 @@ def multidim_linking_vcov(
         As in :func:`linking_vcov`.
     method, symmetric, transformation
         Static selectors as in :func:`multidim_linking_criterion`.
+    loss, loss_params
+        Loss of the Haebara criterion and its traced parameters (:func:`linking_criterion`).
 
     Returns
     -------
@@ -1476,7 +1524,15 @@ def multidim_linking_vcov(
     """
     n_factors = prob.tgt_nodes.shape[1]
     j_s, j_t, is_pd = _multidim_parameter_jacobians(
-        c_hat, eta_s, eta_t, prob, method=method, symmetric=symmetric, transformation=transformation
+        c_hat,
+        eta_s,
+        eta_t,
+        prob,
+        method=method,
+        symmetric=symmetric,
+        transformation=transformation,
+        loss=loss,
+        loss_params=loss_params,
     )
     cov_c = j_s @ vcov_s @ j_s.T + j_t @ vcov_t @ j_t.T
     if vcov_st is not None:
