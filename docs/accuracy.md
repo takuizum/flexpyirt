@@ -193,6 +193,7 @@ parts.
 | V98 | Robust Haebara linking | 2PL, 3PL and graded common items, some drifted; power ($p=1, 0.5$) and pseudo-Huber losses, both directions; SEs against recomputed links; several factors | an R implementation of the criterion; sirt `linking.haebara()`; for several factors an independent recomputation of the criterion |
 | V99 | Precision-weighted linking | the published example of van der Linden & Barrett (2016); 2PL, 3PL, graded, GPCM and mixed 2PL + GPCM common items | the paper's tables; a base R implementation on mirt's estimates and covariance matrices |
 | V100 | Likelihood-based simultaneous linking | the forms of V70; the full covariance matrix (two base forms) and the variances only | equateMultiple `multiec(method = "lik" / "indlik")` |
+| V107 | Simultaneous Haebara linking with free item parameters | four 2PL forms, 24 items in two to four forms, three drifted; squared and power ($p=1, 0.5$) losses, with and without weights | sirt `linking.haebara()` |
 
 Tolerances of the cases that are not plain comparisons of fitted models with mirt:
 

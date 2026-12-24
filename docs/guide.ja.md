@@ -2118,7 +2118,9 @@ irt_equate(form1, form3, link=chain, se=True)
 `"mean_mean"`、`"mean_geometric_mean"` で、共通項目は 2 値に限る。この 4 つは、どの共通項目にも同じ重みを与える。
 `"likelihood"` と `"independent_likelihood"`（Battauz, 2017）は、推定結果の共分散行列を使って、各項目の推定値を精度で
 重み付けする（`"likelihood"` は各フォームの共分散行列の全体、`"independent_likelihood"` は分散だけ）。推定精度の低い項目ほど
-係数への影響が小さくなる。どの推定結果にも標準誤差が要り、共通項目は傾きと切片が自由でなければならない。各フォームから基準へのリンクは全フォームのパラメタに
+係数への影響が小さくなる。どの推定結果にも標準誤差が要り、共通項目は傾きと切片が自由でなければならない。
+`"joint_haebara"`（Robitzsch, 2020）は、基準尺度上の共通項目のパラメタを係数と同時に推定し、`link()` のロバストな損失を
+使える。いくつかのフォームで一部の項目がドリフトしたかもしれないときは、`loss="pseudo_huber"` か `"power"` と合わせて使う。各フォームから基準へのリンクは全フォームのパラメタに
 ついての標準誤差を持つ `LinkResult` で、`between()` は任意の 2 つのフォームを、リンク間の相関を保ってリンクする。
 `scale_table(..., link=, se=True)` はフォームの得点を基準の尺度で、変換そのものの標準誤差（`theta_conversion_se`、
 `scale_score_conversion_se`）つきで出す。測定誤差 `theta_se` / `scale_score_se` とは別に出す。
@@ -2128,10 +2130,11 @@ multi = link_multiple({"y2024": f24, "y2025": f25, "y2026": f26}, base="y2024")
 print(multi.constants)                       # form, A, A_se, B, B_se
 irt_equate(f26, f24, link=multi.links["y2026"], se=True)
 lk = multi.between("y2025", "y2026")         # y2025 -> y2026
+robust = link_multiple([f24, f25, f26], method="joint_haebara", loss="pseudo_huber")
 scale_table(f26, slope=10.0, intercept=50.0, link=multi.links["y2026"], se=True)
 ```
 
-equateMultiple（`multiec()`、`score(se = TRUE)`）と照合済み。
+equateMultiple（`multiec()`、`score(se = TRUE)`）、`"joint_haebara"` は sirt（`linking.haebara()`）と照合済み。
 
 ### 多次元モデル
 

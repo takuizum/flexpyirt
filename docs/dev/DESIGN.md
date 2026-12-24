@@ -10739,10 +10739,42 @@ existing quadrature grid.
 10. **Open.**
     - Whether `huber_scale` should default to 0.01 instead of 0.03 (item 8 (e)): smaller errors
       under drift against less accurate standard errors.
-    - Robust `link_multiple()`. Its Haebara criterion compares each form with the *average* of
-      the transformed parameters (Battauz, 2017), and an average is itself moved by a drifting
-      item. sirt instead frees the common item parameters; that form would be validated by sirt
-      directly, without the weight of item 8 (c), and is probably the one to add.
+    - Robust `link_multiple()` (added 2026-12-24): `method="joint_haebara"` with `loss`, `power`,
+      `smoothing` and `huber_scale` as in `link()` (decision, owner 2026-12-24: a method of its
+      own). One factor; the other methods refuse a robust loss. `MultipleLinkResult` and its links
+      gain `loss` and `loss_parameters`.
+      - *Why not the present criterion.* `"haebara"` compares each form with the *average* of the
+        transformed parameters (Battauz, 2017), and an average is itself moved by a drifting item.
+        The common item parameters on the base scale are freed instead (Robitzsch, 2020; sirt's
+        `linking.haebara`), so a robust loss lets one form's drifted item disagree with them.
+      - *Criterion.* With $\theta_{\text{base}}=A_t\theta_t+B_t$, forms $t$, common items $j$ with
+        free $(a_j,d_j)$, and $P(\theta;a,d)=g_{jt}+(u_{jt}-g_{jt})\,\sigma(a\theta+d)$ with each
+        form's own asymptotes (as in §35),
+        $$H_\rho=\sum_t\sum_q w_{tq}\sum_{j\in t}\omega_{jt}\sum_{k=0}^1\rho\big(P_{jk}(\theta_{tq};
+        \hat a_{jt},\hat d_{jt})-P_{jk}(\theta_{tq};a_jA_t,\,d_j+a_jB_t)\big).$$
+        Every form is compared on its own scale and nodes, so the links between forms do not
+        depend on the base form.
+      - *Identification.* $(A,B)=(1,0)$ for the base form; the forms connected through common
+        items, each with positive weight in at least two forms. An item in one form would be fitted
+        exactly and is left out.
+      - *Weights.* $\omega_{jt}=1$ by default: every item of every form counts once. sirt instead
+        scales the weights within each item to sum to 1 over the forms that contain it, so an item
+        in four forms counts as much as one in two; $\omega_{jt}=1/n_j$ reproduces it.
+      - *Optimisation.* Newton steps on all $2(T-1)+2I$ parameters, from the mean–geometric mean
+        constants and the averaged item parameters, first with the squared loss and then through
+        the stages of item 5. For $p<1$ the criterion is not convex in the item parameters: an item
+        in two forms that disagree has one minimum near each form, and the averaged start can be a
+        saddle point between them. It is recognised by a Hessian that is not positive definite;
+        a `FlexpyirtWarning` says so and no standard errors are given then.
+      - *Standard errors.* $\hat z=(A,B,a,d)$ is a stationary point, so
+        $\partial\hat z/\partial\eta^\top=-H_{zz}^{-1}H_{z\eta}$ over the item parameters of every
+        form, and the rows of the constants enter the delta method of §35 as for the other methods.
+      - *Result (V107).* Four 2PL forms, 24 items in two to four forms, three drifted: the constants
+        equal sirt's (4.2.133) to $10^{-8}$ for the squared loss and $p\in\{1,0.5\}$, with and without
+        weights. For the squared loss this is not the present `"haebara"` either, so a robust loss
+        on `"haebara"` would not have it as its limit: the two have separate names. Through the
+        public function: exact recovery, and the SEs against central differences of the whole
+        pipeline (`tests/test_link_multiple.py`).
     - Anchor weights $\omega_j$ (Jewsbury et al. weight by response counts; sirt has a weight
       column) and the expected-score form of item 3.
     - Parts (b) and (c) of item 1. With a fixed prior common to all periods, (c) reduces to

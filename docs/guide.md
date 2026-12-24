@@ -2408,6 +2408,9 @@ These four give every common item the same weight. `"likelihood"` and `"independ
 matrices of the fits (`"likelihood"` the whole matrix of each form, `"independent_likelihood"` the
 variances only), so that poorly estimated items move the constants less; they need standard
 errors in every fit and common items with a free slope and intercept.
+`"joint_haebara"` (Robitzsch, 2020) estimates the common items' parameters on the base scale together
+with the constants and accepts the robust losses of `link()`: use it with `loss="pseudo_huber"` or
+`"power"` when some items may have drifted in some forms.
 Each form's link onto the base is a `LinkResult` with standard errors over every form's
 parameters, and `between()` links any two forms keeping the correlation between their links.
 `scale_table(..., link=, se=True)` reports a form's scores on the base scale with the standard
@@ -2419,10 +2422,12 @@ multi = link_multiple({"y2024": f24, "y2025": f25, "y2026": f26}, base="y2024")
 print(multi.constants)                       # form, A, A_se, B, B_se
 irt_equate(f26, f24, link=multi.links["y2026"], se=True)
 lk = multi.between("y2025", "y2026")         # y2025 -> y2026
+robust = link_multiple([f24, f25, f26], method="joint_haebara", loss="pseudo_huber")
 scale_table(f26, slope=10.0, intercept=50.0, link=multi.links["y2026"], se=True)
 ```
 
-Validated against equateMultiple (`multiec()`, `score(se = TRUE)`).
+Validated against equateMultiple (`multiec()`, `score(se = TRUE)`) and, for `"joint_haebara"`, sirt
+(`linking.haebara()`).
 
 ### Multidimensional models
 

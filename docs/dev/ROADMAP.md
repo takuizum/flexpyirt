@@ -409,6 +409,8 @@ Each item is checked when its comparison passes the nightly CI.
   numerical derivatives; DESIGN §47.8).
 - [ ] `screen_common_items(loss=)`: the common items screened from a robust link (V98g; DESIGN
   §47.8).
+- [ ] `link_multiple(method="joint_haebara")`: simultaneous Haebara linking with free common item
+  parameters and the robust losses (V107, sirt's `linking.haebara`; DESIGN §47.10).
 - [x] Consensus calibration, stage 2 (experimental, `flexpyirt.experimental.consensus_calibration`;
   DESIGN §47.11–§47.19): each period's 2PL posterior draws linked draw by draw onto a reference
   period with the robust Haebara link (anchors screened by R-hat and mean–sigma purification),
@@ -426,8 +428,7 @@ Each item is checked when its comparison passes the nightly CI.
   exact joint posterior with free shifts and one pooled Gibbs fit (slow).
 - [ ] Consensus calibration with links through an intermediate period (`link_through=`; experimental; DESIGN §47.25):
   V102i, against the exact joint posterior of a tree of periods and one pooled Gibbs fit of a chain (slow).
-- [ ] Open (DESIGN §47.10, §47.18): robust `link_multiple()` with free common item parameters
-  (sirt's form), anchor weights; for consensus calibration 3PL periods,
+- [ ] Open (DESIGN §47.10, §47.18): anchor weights; for consensus calibration 3PL periods,
   multiple-group results, $(\log a, d)$ moments.
 
 ## Gibbs sampling (experimental; DESIGN §43)

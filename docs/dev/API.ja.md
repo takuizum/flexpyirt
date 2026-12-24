@@ -230,7 +230,7 @@ NumPy / SciPy 版（DESIGN.md §16.18）。
 | `link` | 関数 | 微分可能な IRT 尺度リンキング（Haebara・Stocking–Lord の非対称・対称版。多次元モデルでは `transformation=` で対角・直交・斜交の $\mathbf A$ を選ぶ。`loss="power"` / `"pseudo_huber"` でロバストな Haebara。2 値・段階反応・GPCM の共通項目では `method="precision_weighted"` も使え、位置ごとの定数は `LinkResult.item_constants` に入る）。`LinkResult` を返す |
 | `LinkResult` | クラス | 尺度リンキング結果（`A`, `B`, `A_se`, `B_se`, `vcov`, `criterion`, `transformation`, `loss`, `loss_parameters`, `items`, `item_constants`, `transform_theta`, `inverse`, `summary`） |
 | `link_chain` | 関数 | 連続するリンクを 1 つにまとめる。標準誤差は全フォームについて |
-| `link_multiple` | 関数 | 複数フォームの同時リンキング（多重等化係数: Haebara、Stocking–Lord、平均-平均、平均-幾何平均、および推定値を共分散で重み付けする尤度に基づく `"likelihood"` / `"independent_likelihood"`）。`MultipleLinkResult`（`links`, `constants`, `vcov`, `between`, `summary`）を返す |
+| `link_multiple` | 関数 | 複数フォームの同時リンキング（多重等化係数: Haebara、Stocking–Lord、平均-平均、平均-幾何平均、および推定値を共分散で重み付けする尤度に基づく `"likelihood"` / `"independent_likelihood"`、自由な項目パラメータとロバストな `loss=` の `"joint_haebara"`）。`MultipleLinkResult`（`links`, `constants`, `vcov`, `between`, `summary`）を返す |
 | `screen_common_items` | 関数 | リンキングの共通項目の点検と項目パラメータドリフト（頑健 z・変位・期待得点の RMSD。`link()` による反復的な純化）。`CommonItemScreeningResult` を返す |
 | `CommonItemScreeningResult` | クラス | 点検の結果（`table`, `link`, `initial_link`, `kept_items`, `removed_items`, `history`, `flagged_items`, `summary`） |
 | `stack_screening_tables` | 関数 | 複数の実施回の点検の表を `administration` 列を付けて積む |
