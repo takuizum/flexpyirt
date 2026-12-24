@@ -2293,7 +2293,7 @@ print(projected.score(data_bf).head().round(3))
 link(source, target, *, items=None, method="stocking_lord", symmetric=False,
      transformation="diagonal", nodes=None, weights=None, source_group=None,
      target_group=None, tol=1e-10, max_iter=200, loss="squared", power=1.0,
-     smoothing=1e-3, huber_scale=0.03) -> LinkResult
+     smoothing=1e-3, huber_scale=0.03, item_weights=None) -> LinkResult
 ```
 
 Link a separately calibrated `source` (new) scale onto `target` (base) via common
@@ -2328,6 +2328,7 @@ whose `vcov` leaves out the slopes; link the unrotated fits to get them.
 | `power` | float | $p\in(0,2]$ of `loss="power"` (default `1.0`) |
 | `smoothing` | float | $\varepsilon>0$ of `loss="power"` (default `1e-3`) |
 | `huber_scale` | float | $\delta>0$ of `loss="pseudo_huber"` (default `0.03`) |
+| `item_weights` | Mapping[str, float], optional | Weights $\omega_j\ge0$ of the common items (source names) in the Haebara criterion, with any `loss` and any number of factors; an item that is not named has weight 1 and weight 0 leaves an item out. Needs `method="haebara"`. A common factor of the weights changes `criterion`, not the link; `tol` and `grad_norm` refer to the criterion divided by its largest weight. The standard errors take the weights as known |
 
 **Returns**: [`LinkResult`](#linkresult)
 
@@ -2371,6 +2372,7 @@ Returned by `link()`, `link_chain()`, `LinkResult.inverse()` and (in `MultipleLi
 | `grad_norm` | float | $\|\nabla F(A, B)\|_\infty$ at `(A, B)` |
 | `loss` | `"squared"` / `"power"` / `"pseudo_huber"` | Loss of the Haebara criterion (`"squared"` for every other method) |
 | `loss_parameters` | dict | `{"power": p, "smoothing": eps}` or `{"huber_scale": delta}`; empty for `"squared"` |
+| `item_weights` | dict | Weight of every common item (empty when none were given: 1 each) |
 | `common_items` | tuple[str, ...] | Source item names used as common items |
 | `item_constants` | DataFrame / None | For `method="precision_weighted"` only: one row per location estimate (one per dichotomous item, one per category boundary or step of a graded or GPCM item), with `item`, `location` ($k$), the item's constant `u` and the location's `v`, their standard errors `u_se` and `v_se`, and the shares `u_weight` and `v_weight` of the precision weights. `v_weight` sums to 1 over the rows and `u_weight` over the items (the `u` columns repeat on an item's rows); a `v_weight` can be negative within a strongly correlated item. `None` for the other methods and after `inverse()` |
 | `items` | DataFrame | All source items transformed onto the target scale (`item`, `model`, `common`, internal slope–intercept parameters and display IRT thresholds `b` / `bk`); directly usable with `Model.fix_from()` |
@@ -2414,7 +2416,8 @@ print(chain.A, chain.B)
 ```text
 link_multiple(results, *, base=0, method="haebara", transformation="diagonal", items=None,
               groups=None, nodes=None, weights=None, tol=1e-10, max_iter=200,
-              loss="squared", power=1.0, smoothing=1e-3, huber_scale=0.03) -> MultipleLinkResult
+              loss="squared", power=1.0, smoothing=1e-3, huber_scale=0.03,
+              item_weights=None) -> MultipleLinkResult
 ```
 
 Link several separately calibrated forms onto the scale of a base form at once: the constants
@@ -2441,6 +2444,7 @@ cycles included.
 | `nodes`, `weights` | array-like | Quadrature on each form's own scale for the criterion methods (the same for every form, shape `(Q, D)` for $D>1$ factors; uniform weights by default). Default: each form's fitted latent distribution |
 | `tol`, `max_iter` | float, int | Newton tolerance on $\|\nabla F\|_\infty$ and iteration limit (for the likelihood-based methods the tolerance applies to the criterion divided by its largest weight; per stage for a robust loss) |
 | `loss`, `power`, `smoothing`, `huber_scale` | | Loss of the curve differences of `"joint_haebara"`, as in [`link()`](#link); the other methods take only `"squared"` |
+| `item_weights` | Mapping, optional | Weights of the common items in `"joint_haebara"`: `{item: weight}` for every form, or `{form: {item: weight}}`; what is not named has weight 1. Every common item needs a positive weight in at least two forms. sirt scales the weights of an item to sum to 1 over its forms; here they are used as given |
 
 Common items must be dichotomous (2PL, Rasch, 3PL or 4PL; asymptotes are kept per form); the other
 items may be of any built-in model. Standard errors are by the delta method over the item
@@ -2512,6 +2516,7 @@ Returned by `link_multiple()`. Immutable.
 | `criterion`, `converged`, `n_iter`, `grad_norm` | | As in `LinkResult` (NaN, `True`, 0, NaN for the moment methods) |
 | `common_items` | tuple[str, ...] | Items used for linking |
 | `loss`, `loss_parameters` | str, dict | Loss of `"joint_haebara"` and its parameters, as in `LinkResult` |
+| `item_weights` | dict | Weights of the common items of every form, `{form: {item: weight}}` (empty when none were given) |
 | `between(source, target)` | `LinkResult` | The link from one form onto another's scale, composed from `links` with the correlation between them kept |
 | `summary(*, digits=4)` | str | Readable plain-text summary |
 

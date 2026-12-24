@@ -10775,8 +10775,26 @@ existing quadrature grid.
         on `"haebara"` would not have it as its limit: the two have separate names. Through the
         public function: exact recovery, and the SEs against central differences of the whole
         pipeline (`tests/test_link_multiple.py`).
-    - Anchor weights $\omega_j$ (Jewsbury et al. weight by response counts; sirt has a weight
-      column) and the expected-score form of item 3.
+    - Common-item weights (added 2026-12-24): `item_weights=` in `link(method="haebara")`,
+      $\sum_j\omega_j\sum_q w_q\sum_k\rho(\cdot)$ in both directions, any loss and $D\ge1$; in
+      `link_multiple(method="joint_haebara")`, $\omega_{jt}$ by item or by form and item
+      (decision, owner 2026-12-24: the name). `LinkingFamily.item_weights` is optional, so problems
+      built without it do not change.
+      - *Given, not scaled.* Default 1. Multiplying all weights by a number leaves the link, so the
+        criterion is minimised in units of its largest weight (`tol`, `grad_norm`) and reported in
+        the user's units. Weights within an item are not scaled to sum to 1 over the forms as in
+        sirt; passing scaled weights reproduces it (V107).
+      - *Known numbers.* The standard errors do not propagate the choice of the weights. Weights
+        from response counts (Jewsbury et al., 2026) are the user's to compute.
+      - *Refused.* Other methods (Stocking–Lord sums the items first; the moment and likelihood
+        methods have their own weights), unknown items, all weights 0; for several forms, an item
+        with a positive weight in fewer than two forms and forms left unconnected.
+      - *Result (V98h).* Two forms: base R to $10^{-8}$ (2PL, 3PL, graded, both directions) and
+        sirt to $10^{-4}$. sirt's scaling within an item needs weight $10^4/\omega_j$ on the source
+        study there. Several factors, with the robust losses too:
+        reductions (weight 0, ratios) and the checks of item 8 (f) repeated with weights; no
+        reference exists.
+    - The expected-score form of item 3.
     - Parts (b) and (c) of item 1. With a fixed prior common to all periods, (c) reduces to
       $\Lambda_c=\sum_m\Lambda_m-(M-1)\Omega$, which the present Gibbs priors allow; the paper's
       population layer needs a hierarchical model with item covariates, designed in §49. (b) and (c) with fixed priors are stage 2, items 11–19; the population layer is §49.

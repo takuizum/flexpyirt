@@ -714,6 +714,10 @@ class LinkResult:
     loss_parameters : dict
         Parameters of a robust loss: ``{"power": p, "smoothing": eps}`` or
         ``{"huber_scale": delta}`` (empty for ``"squared"``).
+    item_weights : dict
+        Weight of every common item in the criterion, by source item name (empty when no
+        ``item_weights`` were given: 1 each). From :func:`link_multiple`, the form's own weights;
+        for :func:`link_chain`, the first link's.
     converged : bool
         Whether the Newton optimizer met ``grad_norm <= tol``.
     n_iter : int
@@ -760,6 +764,7 @@ class LinkResult:
     _target_group: str = field(repr=False)
     loss: LinkLoss = "squared"
     loss_parameters: dict[str, float] = field(default_factory=dict)
+    item_weights: dict[str, float] = field(default_factory=dict)
     item_constants: pd.DataFrame | None = field(default=None, repr=False, compare=False)
     _factor_names: tuple[str, ...] = field(default=(), repr=False)
     _sensitivity: tuple[Sensitivity, ...] = field(default=(), repr=False, compare=False)
@@ -988,6 +993,8 @@ class LinkResult:
         if self.loss != "squared":
             params = ", ".join(f"{k}={v:g}" for k, v in self.loss_parameters.items())
             sym = f"{sym}, {self.loss} loss ({params})"
+        if self.item_weights:
+            sym = f"{sym}, weighted items"
         if self._n_forms:
             sym = f"simultaneous, {self._n_forms} forms"
         if self._n_links > 1:
@@ -1332,6 +1339,7 @@ def link(
     power: float = 1.0,
     smoothing: float = 1e-3,
     huber_scale: float = 0.03,
+    item_weights: Mapping[str, float] | None = None,
 ) -> LinkResult:
     r"""Link a separately calibrated ``source`` scale onto ``target`` via common items.
 
@@ -1482,6 +1490,13 @@ def link(
         :math:`2\delta` times the power loss with :math:`p=1, \varepsilon=\delta^2` plus a
         constant, so it gives the same link; the default is close to :math:`\sqrt{10^{-3}}`, the
         default ``smoothing``.
+    item_weights : mapping of str to float, optional
+        Weights :math:`\omega_j\ge0` of the common items (by source item name) in the Haebara
+        criterion, :math:`\sum_j\omega_j\sum_q w_q\sum_k\rho(\cdot)`; an item that is not named
+        has weight 1, and 0 leaves an item out of the criterion. Needs ``method="haebara"``.
+        Multiplying every weight by one number changes ``criterion`` but not the link (``tol`` and
+        ``grad_norm`` refer to the criterion divided by its largest weight). The standard errors
+        take the weights as known numbers.
 
     Returns
     -------
@@ -1499,7 +1514,9 @@ def link(
         kernels/categories, an item uses a user-defined item model (DESIGN.md §20),
         options/nodes/weights are invalid, or a robust ``loss`` is combined with
         ``method="stocking_lord"`` or ``"precision_weighted"``, or given arguments of another
-        loss. For ``method="precision_weighted"`` also if a common item is
+        loss, or ``item_weights`` are given for another method than ``"haebara"``, for unknown
+        items, negative, not finite or all 0. For ``method="precision_weighted"`` also if a
+        common item is
         not dichotomous, graded or GPCM, a fit with free common-item parameters has no
         ``vcov``, only some common items have fixed slope ratios (zero variance), or
         :math:`\hat A\le 0`.
@@ -1571,6 +1588,17 @@ def link(
     src_gname, src_gidx = _resolve_group(source, source_group, "source")
     tgt_gname, tgt_gidx = _resolve_group(target, target_group, "target")
     pairs = _resolve_common_items(source, target, items)
+    omega: dict[str, float] = {}
+    if item_weights is not None:
+        if method != "haebara":
+            raise SpecificationError(f"item_weights= needs method='haebara', not {method!r}.")
+        given = _check_item_weights(item_weights, [s for s, _ in pairs], "item_weights=")
+        omega = {s: given.get(s, 1.0) for s, _ in pairs}
+        if max(omega.values()) <= 0.0:
+            raise SpecificationError("item_weights= must leave an item with a positive weight.")
+    # The criterion is minimized in units of its largest weight, so that ``tol`` does not depend
+    # on the scale of the weights.
+    weight_scale = max(omega.values(), default=1.0)
 
     src_lookup = dict(source._model.items)
     tgt_lookup = dict(target._model.items)
@@ -1595,9 +1623,21 @@ def link(
     src_est, src_fid = _extract_item_table(source, src_gname)
     tgt_est, tgt_fid = _extract_item_table(target, tgt_gname)
 
-    families, _, src_fids, tgt_fids, eta_s, eta_t = _common_families(
+    families, ordered_pairs, src_fids, tgt_fids, eta_s, eta_t = _common_families(
         pairs, common_kernels, source, src_est, src_fid, target, tgt_est, tgt_fid
     )
+    if omega:
+        by_family = iter(ordered_pairs)
+        families = [
+            replace(
+                fam,
+                item_weights=jnp.asarray(
+                    [omega[next(by_family)[0]] / weight_scale for _ in range(len(fam.src_params))],
+                    dtype=float,
+                ),
+            )
+            for fam in families
+        ]
 
     prob = LinkingProblem(
         families=tuple(families),
@@ -1640,7 +1680,7 @@ def link(
         a_mat_j, beta_j, _ = unpack_transformation(ab_hat_j, n_factors, transformation)
         a_const = np.asarray(a_mat_j, dtype=float)
         b_const = np.asarray(beta_j, dtype=float)
-    criterion = float(crit_j)
+    criterion = weight_scale * float(crit_j)
     grad_norm = float(grad_norm_j)
     n_iter = int(n_iter_j)
     converged = bool(conv_j)
@@ -1784,10 +1824,33 @@ def link(
         _target_group=tgt_gname,
         loss=loss,
         loss_parameters=loss_parameters,
+        item_weights=omega,
         _factor_names=source._model.factor_names if n_factors > 1 else (),
         _sensitivity=sensitivity,
         _fits=(source, target),
     )
+
+
+def _check_item_weights(given: Any, common: Sequence[str], what: str) -> dict[str, float]:
+    """Validate ``{common item: weight}`` (DESIGN.md §47.10)."""
+    if not isinstance(given, Mapping):
+        raise SpecificationError(f"{what} must be a mapping of item name to weight, got {given!r}.")
+    names = names_of(given.keys(), what=what, noun="item")
+    unknown = [name for name in names if name not in set(common)]
+    if unknown:
+        raise SpecificationError(f"{what} names items that are not common items: {unknown}.")
+    out: dict[str, float] = {}
+    for name, value in zip(names, given.values(), strict=True):
+        if (
+            isinstance(value, (bool, np.bool_))
+            or not isinstance(value, (int, float, np.integer, np.floating))
+            or not (math.isfinite(value) and value >= 0.0)
+        ):
+            raise SpecificationError(
+                f"{what} needs finite non-negative weights; item {name!r} has {value!r}."
+            )
+        out[name] = float(value)
+    return out
 
 
 def _check_loss(
@@ -1978,6 +2041,7 @@ def link_chain(links: Iterable[LinkResult]) -> LinkResult:
         _target_group=last._target_group,
         loss=first.loss,
         loss_parameters=dict(first.loss_parameters),
+        item_weights=dict(first.item_weights),
         _factor_names=first._factor_names,
         _sensitivity=sensitivity,
         _fits=(source, last._fits[1]),
@@ -2062,6 +2126,9 @@ class MultipleLinkResult:
         Loss of the ``"joint_haebara"`` criterion (``"squared"`` for every other method).
     loss_parameters : dict
         Parameters of a robust loss, as in :class:`LinkResult` (empty for ``"squared"``).
+    item_weights : dict
+        For every form, the weights of its common items (empty when no ``item_weights`` were
+        given: 1 each).
     """
 
     forms: tuple[str, ...]
@@ -2078,6 +2145,7 @@ class MultipleLinkResult:
     transformation: LinkTransformation = "diagonal"
     loss: LinkLoss = "squared"
     loss_parameters: dict[str, float] = field(default_factory=dict)
+    item_weights: dict[str, dict[str, float]] = field(default_factory=dict)
 
     def between(self, source: str, target: str) -> LinkResult:
         r"""Return the link from form ``source`` onto form ``target``'s scale.
@@ -2110,11 +2178,12 @@ class MultipleLinkResult:
         return link_chain([self.links[source], self.links[target].inverse()])
 
     def _loss_text(self) -> str:
-        """Return the robust loss for the summaries (empty for the squared one)."""
+        """Return the robust loss and the item weights for the summaries (empty without them)."""
+        weighted = ", weighted items" if self.item_weights else ""
         if self.loss == "squared":
-            return ""
+            return weighted
         params = ", ".join(f"{k}={v:g}" for k, v in self.loss_parameters.items())
-        return f", {self.loss} loss ({params})"
+        return f", {self.loss} loss ({params}){weighted}"
 
     def summary(self, *, digits: int = 4) -> str:
         """Return a readable plain-text summary.
@@ -2537,6 +2606,62 @@ def _likelihood_precision(
     return np.asarray(inv_chol.T @ inv_chol)
 
 
+def _form_item_weights(
+    given: Any, names: Sequence[str], common: Sequence[str], present: np.ndarray
+) -> np.ndarray:
+    """Return the ``(form, item)`` weights of ``link_multiple(item_weights=)``.
+
+    ``given`` maps items to weights used in every form, or forms to such mappings; what it does not
+    name has weight 1. Each item needs a positive weight in two forms, and the forms must stay
+    connected through items with positive weights: the constants or the item's parameters are not
+    identified otherwise.
+    """
+    if not isinstance(given, Mapping):
+        raise SpecificationError(
+            "item_weights= must be a mapping of item to weight, or of form to such a mapping, "
+            f"got {given!r}."
+        )
+    nested = [isinstance(value, Mapping) for value in given.values()]
+    if any(nested) and not all(nested):
+        raise SpecificationError(
+            "item_weights= mixes weights and mappings; give {item: weight} or "
+            "{form: {item: weight}}."
+        )
+    out = present.copy()
+    column = {item: j for j, item in enumerate(common)}
+    if nested and all(nested):
+        unknown = [form for form in given if form not in names]
+        if unknown:
+            raise SpecificationError(
+                f"item_weights= names unknown forms: {unknown}; forms: {list(names)}."
+            )
+        for form, weights in given.items():
+            t = list(names).index(form)
+            own = [item for item in common if present[t, column[item]] > 0]
+            for item, value in _check_item_weights(
+                weights, own, f"item_weights= (form {form!r})"
+            ).items():
+                out[t, column[item]] = value
+    else:
+        for item, value in _check_item_weights(given, common, "item_weights=").items():
+            out[:, column[item]] = value * present[:, column[item]]
+    lonely = [item for item, j in column.items() if np.sum(out[:, j] > 0) < 2]
+    if lonely:
+        raise SpecificationError(
+            f"Items {lonely} have a positive weight in fewer than two forms; leave them out with "
+            "items=."
+        )
+    reached = np.zeros(len(names), dtype=bool)
+    reached[0] = True
+    for _ in names:
+        reached |= np.any(out[:, np.any(out[reached] > 0, axis=0)] > 0, axis=1)
+    if not np.all(reached):
+        raise SpecificationError(
+            "The forms are not connected through common items with positive item_weights=."
+        )
+    return out
+
+
 @full_precision
 def link_multiple(
     results: Sequence[FitResult] | Mapping[str, FitResult],
@@ -2554,6 +2679,7 @@ def link_multiple(
     power: float = 1.0,
     smoothing: float = 1e-3,
     huber_scale: float = 0.03,
+    item_weights: Mapping[str, float] | Mapping[str, Mapping[str, float]] | None = None,
 ) -> MultipleLinkResult:
     r"""Link several separately calibrated forms onto one base scale at once.
 
@@ -2667,6 +2793,13 @@ def link_multiple(
         ``method="joint_haebara"``.
     power, smoothing, huber_scale : float
         Parameters of the robust losses, as in :func:`link`.
+    item_weights : mapping, optional
+        Weights :math:`\omega_{jt}\ge0` of the common items in ``method="joint_haebara"``:
+        ``{item: weight}`` for the same weight in every form, or ``{form: {item: weight}}``;
+        what is not named has weight 1. Every common item needs a positive weight in at least two
+        forms (leave an item out with ``items``). ``sirt::linking.haebara`` scales the weights of
+        an item to sum to 1 over its forms; here they are used as given. ``tol`` and
+        ``grad_norm`` refer to the criterion divided by its largest weight.
 
     Returns
     -------
@@ -2681,7 +2814,9 @@ def link_multiple(
         forms not connected through common items, or, for the likelihood-based methods, a form
         without ``vcov``, a common item with a fixed slope or intercept, or a covariance matrix
         of the common-item parameters that is not positive definite; a robust ``loss`` with
-        another method than ``"joint_haebara"``, or arguments of another loss.
+        another method than ``"joint_haebara"``, or arguments of another loss; ``item_weights``
+        with another method than ``"joint_haebara"``, for unknown forms or items, negative or not
+        finite, or that leave an item in fewer than two forms or the forms unconnected.
 
     Warns
     -----
@@ -2796,6 +2931,25 @@ def link_multiple(
             "The forms are not connected through common items; every form must be linked to the "
             "base form through a path of forms that share items."
         )
+
+    omega = np.array(
+        [[float(t in item_forms[item]) for item in common] for t in range(n_forms)], dtype=float
+    )
+    weight_scale = 1.0
+    used_weights: dict[str, dict[str, float]] = {}
+    if item_weights is not None:
+        if method != "joint_haebara":
+            raise SpecificationError(
+                f"item_weights= needs method='joint_haebara' in link_multiple(), not {method!r}."
+            )
+        omega = _form_item_weights(item_weights, names, common, omega)
+        weight_scale = float(np.max(omega))
+        used_weights = {
+            name: {
+                item: float(omega[t, j]) for j, item in enumerate(common) if t in item_forms[item]
+            }
+            for t, name in enumerate(names)
+        }
 
     # Parameters, free-parameter positions and quadrature of every form.
     n_items = len(common)
@@ -2917,18 +3071,18 @@ def link_multiple(
                 c_j, eta, prob, pairs, jnp.asarray(precision, dtype=float)
             )
         elif method == "joint_haebara":
-            item_weights = jnp.asarray(present)
+            omega_j = jnp.asarray(omega / weight_scale, dtype=float)
             loss_params_j = _loss_vector(loss, loss_parameters)
             solver = partial(
                 _solve_joint_linking, prob, eta, tol=float(tol), max_iter=int(max_iter)
             )
             c_j, crit_j, grad_j, iter_j, conv_j = solver(
-                joint_linking_start(c0, eta, prob), item_weights
+                joint_linking_start(c0, eta, prob), omega_j
             )
             if loss != "squared":
                 for stage in _continuation_stages(loss, loss_parameters):  # DESIGN.md §47.5
                     c_j, crit_j, grad_j, iter_j, conv_j = solver(
-                        c_j, item_weights, loss=loss, loss_params=stage
+                        c_j, omega_j, loss=loss, loss_params=stage
                     )
         else:
             c_j, crit_j, grad_j, iter_j, conv_j = _solve_multiple_linking(
@@ -2936,7 +3090,7 @@ def link_multiple(
             )
         # joint_haebara: the item parameters follow the constants.
         c_hat = np.asarray(c_j, dtype=np.float64)[: 2 * (n_forms - 1)]
-        criterion, grad_norm = float(crit_j), float(grad_j)
+        criterion, grad_norm = weight_scale * float(crit_j), float(grad_j)
         n_iter, converged = int(iter_j), bool(conv_j)
         jac = None
         if converged:
@@ -2944,7 +3098,7 @@ def link_multiple(
                 jac_j, pd_j = _likelihood_linking_jacobian(c_j, eta, prob, pairs, scaled)
             elif method == "joint_haebara":
                 jac_j, pd_j = _joint_linking_jacobian(
-                    c_j, eta, prob, item_weights, loss=loss, loss_params=loss_params_j
+                    c_j, eta, prob, omega_j, loss=loss, loss_params=loss_params_j
                 )
                 if not bool(pd_j):
                     warnings.warn(
@@ -3011,6 +3165,7 @@ def link_multiple(
             transformation="diagonal",
             loss=loss,
             loss_parameters=loss_parameters,
+            item_weights=used_weights.get(name, {}),
             converged=converged,
             n_iter=n_iter,
             grad_norm=grad_norm,
@@ -3039,4 +3194,5 @@ def link_multiple(
         common_items=tuple(common),
         loss=loss,
         loss_parameters=loss_parameters,
+        item_weights=used_weights,
     )

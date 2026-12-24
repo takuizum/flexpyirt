@@ -1,0 +1,355 @@
+{
+  "meta": {
+    "case": "v98h_item_weights",
+    "description": "V98h: pairwise Haebara linking with common-item weights; base R and sirt.",
+    "r_version": "R version 4.6.2 (2026-10-29)",
+    "sirt_version": "4.2.133",
+    "converged": true,
+    "source_weight": 10000
+  },
+  "cases": {
+    "v98_2pl": {
+      "item_weights": {
+        "i01": 0.39,
+        "i02": 0.57,
+        "i03": 1.02,
+        "i04": 1.04,
+        "i05": 1.98,
+        "i06": 0.23,
+        "i07": 0.65,
+        "i08": 1.31,
+        "i09": 1.49,
+        "i10": 1.08,
+        "i11": 1.06,
+        "i12": 1.66,
+        "i13": 0.28,
+        "i14": 1.02,
+        "i15": 1.45,
+        "i16": 1.02,
+        "i17": 1.3,
+        "i18": 0.31,
+        "i19": 1,
+        "i20": 0.42
+      },
+      "results": {
+        "squared_nonsym": {
+          "loss": "squared",
+          "symmetric": false,
+          "loss_parameters": {},
+          "A": 1.16125688549306,
+          "B": 0.384687356496701,
+          "criterion": 0.130246763194437,
+          "grad_norm": 2.08166817117217e-12
+        },
+        "power_p1_nonsym": {
+          "loss": "power",
+          "symmetric": false,
+          "loss_parameters": {
+            "power": 1,
+            "smoothing": 0.001
+          },
+          "A": 1.17006573378181,
+          "B": 0.414208649807588,
+          "criterion": 1.84331861926599,
+          "grad_norm": 3.70074341541719e-11
+        },
+        "power_p0.5_nonsym": {
+          "loss": "power",
+          "symmetric": false,
+          "loss_parameters": {
+            "power": 0.5,
+            "smoothing": 0.001
+          },
+          "A": 1.17202858953343,
+          "B": 0.418330613692207,
+          "criterion": 7.94867139818757,
+          "grad_norm": 1.40628249785853e-10
+        },
+        "pseudo_huber_nonsym": {
+          "loss": "pseudo_huber",
+          "symmetric": false,
+          "loss_parameters": {
+            "huber_scale": 0.05
+          },
+          "A": 1.16905085992502,
+          "B": 0.411455285864261,
+          "criterion": 0.0549035658860318,
+          "grad_norm": 7.51713506256616e-13
+        },
+        "squared_sym": {
+          "loss": "squared",
+          "symmetric": true,
+          "loss_parameters": {},
+          "A": 1.17865815173534,
+          "B": 0.390176401668798,
+          "criterion": 0.246993468651404,
+          "grad_norm": 9.25185853854297e-13
+        },
+        "power_p1_sym": {
+          "loss": "power",
+          "symmetric": true,
+          "loss_parameters": {
+            "power": 1,
+            "smoothing": 0.001
+          },
+          "A": 1.17599939849206,
+          "B": 0.416000907978611,
+          "criterion": 3.64769885388376,
+          "grad_norm": 7.40148683083438e-11
+        },
+        "power_p0.5_sym": {
+          "loss": "power",
+          "symmetric": true,
+          "loss_parameters": {
+            "power": 0.5,
+            "smoothing": 0.001
+          },
+          "A": 1.17587615304328,
+          "B": 0.419465976413663,
+          "criterion": 15.8541164345026,
+          "grad_norm": 3.84877315203388e-10
+        },
+        "pseudo_huber_sym": {
+          "loss": "pseudo_huber",
+          "symmetric": true,
+          "loss_parameters": {
+            "huber_scale": 0.05
+          },
+          "A": 1.17653161357641,
+          "B": 0.413623283087077,
+          "criterion": 0.105910133648713,
+          "grad_norm": 9.25185853854297e-13
+        }
+      }
+    },
+    "v98_3pl": {
+      "item_weights": {
+        "i01": 1.21,
+        "i02": 1.4,
+        "i03": 1.66,
+        "i04": 1,
+        "i05": 0.61,
+        "i06": 1.78,
+        "i07": 1.64,
+        "i08": 1.56,
+        "i09": 0.84,
+        "i10": 1.92,
+        "i11": 1.77,
+        "i12": 1.67,
+        "i13": 1.74,
+        "i14": 0.88,
+        "i15": 1.93
+      },
+      "results": {
+        "squared_nonsym": {
+          "loss": "squared",
+          "symmetric": false,
+          "loss_parameters": {},
+          "A": 1.15935739520064,
+          "B": 0.347274665285425,
+          "criterion": 0.130407991812117,
+          "grad_norm": 2.54426109809932e-12
+        },
+        "power_p1_nonsym": {
+          "loss": "power",
+          "symmetric": false,
+          "loss_parameters": {
+            "power": 1,
+            "smoothing": 0.001
+          },
+          "A": 1.18316607687736,
+          "B": 0.407072925159397,
+          "criterion": 2.01350087039948,
+          "grad_norm": 1.85037170770859e-11
+        },
+        "power_p0.5_nonsym": {
+          "loss": "power",
+          "symmetric": false,
+          "loss_parameters": {
+            "power": 0.5,
+            "smoothing": 0.001
+          },
+          "A": 1.18725007085088,
+          "B": 0.412868073786723,
+          "criterion": 8.82044364152099,
+          "grad_norm": 1.48029736616688e-10
+        },
+        "pseudo_huber_nonsym": {
+          "loss": "pseudo_huber",
+          "symmetric": false,
+          "loss_parameters": {
+            "huber_scale": 0.05
+          },
+          "A": 1.1796798559931,
+          "B": 0.403121183201873,
+          "criterion": 0.0569204803579414,
+          "grad_norm": 8.67361737988403e-13
+        },
+        "squared_sym": {
+          "loss": "squared",
+          "symmetric": true,
+          "loss_parameters": {},
+          "A": 1.18861400320688,
+          "B": 0.357872254376333,
+          "criterion": 0.249760595952066,
+          "grad_norm": 2.77555756156289e-12
+        },
+        "power_p1_sym": {
+          "loss": "power",
+          "symmetric": true,
+          "loss_parameters": {
+            "power": 1,
+            "smoothing": 0.001
+          },
+          "A": 1.19127141302993,
+          "B": 0.410516742089748,
+          "criterion": 3.98208286823206,
+          "grad_norm": 9.25185853854297e-11
+        },
+        "power_p0.5_sym": {
+          "loss": "power",
+          "symmetric": true,
+          "loss_parameters": {
+            "power": 0.5,
+            "smoothing": 0.001
+          },
+          "A": 1.19176751569827,
+          "B": 0.414919060734711,
+          "criterion": 17.5745551767122,
+          "grad_norm": 2.66453525910038e-10
+        },
+        "pseudo_huber_sym": {
+          "loss": "pseudo_huber",
+          "symmetric": true,
+          "loss_parameters": {
+            "huber_scale": 0.05
+          },
+          "A": 1.19087691968271,
+          "B": 0.407743390669646,
+          "criterion": 0.109682120811258,
+          "grad_norm": 6.93889390390723e-13
+        }
+      }
+    },
+    "v98_graded": {
+      "item_weights": {
+        "i01": 1.14,
+        "i02": 0.56,
+        "i03": 0.71,
+        "i04": 1.18,
+        "i05": 0.78,
+        "i06": 0.89,
+        "i07": 1.85,
+        "i08": 1.07,
+        "i09": 1.43,
+        "i10": 0.99,
+        "i11": 0.3,
+        "i12": 0.49
+      },
+      "results": {
+        "squared_nonsym": {
+          "loss": "squared",
+          "symmetric": false,
+          "loss_parameters": {},
+          "A": 1.19542037997082,
+          "B": 0.40729333310419,
+          "criterion": 0.0836995532673686,
+          "grad_norm": 5.78241158658936e-13
+        },
+        "power_p1_nonsym": {
+          "loss": "power",
+          "symmetric": false,
+          "loss_parameters": {
+            "power": 1,
+            "smoothing": 0.001
+          },
+          "A": 1.20629460692286,
+          "B": 0.396418854042841,
+          "criterion": 2.00636506561675,
+          "grad_norm": 1.48029736616688e-11
+        },
+        "power_p0.5_nonsym": {
+          "loss": "power",
+          "symmetric": false,
+          "loss_parameters": {
+            "power": 0.5,
+            "smoothing": 0.001
+          },
+          "A": 1.20792650958662,
+          "B": 0.396293378462081,
+          "criterion": 9.27336485769036,
+          "grad_norm": 2.368475785867e-10
+        },
+        "pseudo_huber_nonsym": {
+          "loss": "pseudo_huber",
+          "symmetric": false,
+          "loss_parameters": {
+            "huber_scale": 0.05
+          },
+          "A": 1.20563819545523,
+          "B": 0.396074335704475,
+          "criterion": 0.046028049103602,
+          "grad_norm": 8.67361737988403e-13
+        },
+        "squared_sym": {
+          "loss": "squared",
+          "symmetric": true,
+          "loss_parameters": {},
+          "A": 1.19604822493184,
+          "B": 0.410023280765865,
+          "criterion": 0.16099852328397,
+          "grad_norm": 4.16333634234434e-12
+        },
+        "power_p1_sym": {
+          "loss": "power",
+          "symmetric": true,
+          "loss_parameters": {
+            "power": 1,
+            "smoothing": 0.001
+          },
+          "A": 1.20372951688853,
+          "B": 0.396694977309726,
+          "criterion": 3.97477739113053,
+          "grad_norm": 2.96059473233375e-11
+        },
+        "power_p0.5_sym": {
+          "loss": "power",
+          "symmetric": true,
+          "loss_parameters": {
+            "power": 0.5,
+            "smoothing": 0.001
+          },
+          "A": 1.20464591713062,
+          "B": 0.396141184382818,
+          "criterion": 18.4699949357954,
+          "grad_norm": 4.44089209850063e-10
+        },
+        "pseudo_huber_sym": {
+          "loss": "pseudo_huber",
+          "symmetric": true,
+          "loss_parameters": {
+            "huber_scale": 0.05
+          },
+          "A": 1.20350232091458,
+          "B": 0.396607309989729,
+          "criterion": 0.0889477370316675,
+          "grad_norm": 3.5850951836854e-12
+        }
+      }
+    }
+  },
+  "sirt": {
+    "squared": {
+      "A": 1.16125902938591,
+      "B": 0.384686166056321
+    },
+    "power_p1": {
+      "A": 1.1700574945582,
+      "B": 0.414213835088755
+    },
+    "power_p0.5": {
+      "A": 1.1720417599413,
+      "B": 0.418342735396381
+    }
+  }
+}

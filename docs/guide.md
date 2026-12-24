@@ -2272,6 +2272,15 @@ print(f"A={robust.A:.3f} (SE={robust.A_se:.3f}), B={robust.B:.3f} (SE={robust.B_
   - `huber_scale=0.01` recovered the constants better than the default 0.03 under drift with
     well-estimated items, with somewhat less accurate standard errors.
 
+`item_weights=` gives the common items weights of your own in the Haebara criterion, with the
+squared or a robust loss: for example a smaller weight for items answered by few examinees or
+suspected in advance. Items that are not named have weight 1, and only the ratios of the weights
+matter for the link:
+
+```text
+link(src_res, res, method="haebara", item_weights={"item03": 0.5, "item07": 0.2})
+```
+
 ### Screening the common items
 
 Before a linking is trusted, the common items are checked for item parameter drift: an item whose
@@ -2410,7 +2419,8 @@ variances only), so that poorly estimated items move the constants less; they ne
 errors in every fit and common items with a free slope and intercept.
 `"joint_haebara"` (Robitzsch, 2020) estimates the common items' parameters on the base scale together
 with the constants and accepts the robust losses of `link()`: use it with `loss="pseudo_huber"` or
-`"power"` when some items may have drifted in some forms.
+`"power"` when some items may have drifted in some forms. It also takes `item_weights=`, one weight
+per item or per form and item.
 Each form's link onto the base is a `LinkResult` with standard errors over every form's
 parameters, and `between()` links any two forms keeping the correlation between their links.
 `scale_table(..., link=, se=True)` reports a form's scores on the base scale with the standard
