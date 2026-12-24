@@ -40,7 +40,7 @@ from flexpyirt.experimental.gibbs import GibbsPriors, GibbsResult
 from flexpyirt.items import DichotomousKernel
 from flexpyirt.linking import _check_loss, _continuation_stages
 
-__all__ = ["ConsensusResult", "consensus_calibration"]
+__all__ = ["ConsensusResult", "PeriodLinks", "consensus_calibration", "link_periods"]
 
 _PARAMETERS = ("a", "d")
 
@@ -153,8 +153,83 @@ class ConsensusResult:
         return pd.DataFrame(rows).set_index(["parameter", "item"])
 
 
-def _check_result(label: Hashable, result: Any) -> str:
-    """Validate one period's result and return its link function."""
+@dataclass(frozen=True)
+class PeriodLinks:
+    r"""Per-draw links of separately calibrated periods onto a reference period.
+
+    The result of :func:`link_periods` and the ``links=`` argument of
+    :func:`~flexpyirt.experimental.population.consensus_population` (DESIGN.md §49.14).
+
+    Attributes
+    ----------
+    period_names : tuple
+        Period labels in the order given.
+    reference : hashable
+        Label of the reference period.
+    constants : dict
+        Non-reference period → array (n_link_draws, 2) of :math:`(A_s, B_s)`,
+        :math:`\theta^*=A_s\theta+B_s`: the link of each draw onto the reference's posterior means.
+    reference_constants : dict
+        Non-reference period → array (n_link_draws, 2) of the links of the *reference's own* draws
+        onto its posterior means, on the anchors of that period. Their spread is the uncertainty
+        of the target of that period's links.
+    converged : dict
+        Non-reference period → bool array (n_link_draws,).
+    draw_index : dict
+        Period (the reference included) → positions of the linked draws in the concatenated chains.
+    anchors : dict
+        Non-reference period → anchors used in its links (after screening).
+    screening : pandas.DataFrame
+        One row per non-reference period and candidate anchor, as ``ConsensusResult.screening``.
+    rhat : dict
+        Period → item → rank-normalised split :math:`\hat R` of :math:`(a_j, d_j)`.
+    settings : dict
+        The arguments of :func:`link_periods`.
+    """
+
+    period_names: tuple[Hashable, ...]
+    reference: Hashable
+    constants: dict[Hashable, NDArray[np.float64]]
+    reference_constants: dict[Hashable, NDArray[np.float64]]
+    converged: dict[Hashable, NDArray[np.bool_]]
+    draw_index: dict[Hashable, NDArray[np.int64]]
+    anchors: dict[Hashable, tuple[str, ...]]
+    screening: pd.DataFrame
+    rhat: dict[Hashable, dict[str, tuple[float, float]]]
+    settings: dict[str, object] = field(default_factory=dict)
+
+    def summary(self) -> pd.DataFrame:
+        """Mean and SD of each period's per-draw constants.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Indexed by non-reference period: ``A``, ``sd_A``, ``B``, ``sd_B`` (spread over the
+            period's draws), ``target_sd_A``, ``target_sd_B`` (spread of the reference's own
+            links), ``n_anchors`` and ``n_not_converged``.
+        """
+        rows = {}
+        for label, constants in self.constants.items():
+            mean, sd = constants.mean(axis=0), constants.std(axis=0, ddof=1)
+            target = self.reference_constants[label].std(axis=0, ddof=1)
+            rows[label] = {
+                "A": float(mean[0]),
+                "sd_A": float(sd[0]),
+                "B": float(mean[1]),
+                "sd_B": float(sd[1]),
+                "target_sd_A": float(target[0]),
+                "target_sd_B": float(target[1]),
+                "n_anchors": len(self.anchors[label]),
+                "n_not_converged": int((~self.converged[label]).sum()),
+            }
+        return pd.DataFrame.from_dict(rows, orient="index").rename_axis("period")
+
+
+def _check_result(label: Hashable, result: Any, *, hierarchical: bool | None = False) -> str:
+    """Validate one period's result and return its link function.
+
+    ``hierarchical`` requires a fit with (``True``) or without (``False``) ``item_covariates=``.
+    """
     if not isinstance(result, GibbsResult):
         raise SpecificationError(
             f"Period {label!r}: expected a GibbsResult, got {type(result).__name__}."
@@ -171,7 +246,7 @@ def _check_result(label: Hashable, result: Any) -> str:
         raise SpecificationError(
             f"Period {label!r}: multiple-group Gibbs results are not covered (DESIGN.md §47.18)."
         )
-    if result.coefficients is not None:
+    if hierarchical is False and result.coefficients is not None:
         raise SpecificationError(
             f"Period {label!r}: a fit with item_covariates= has a hierarchical item prior, not "
             "the fixed prior that consensus_calibration() removes once per period; use "
@@ -291,6 +366,342 @@ def _prior(priors: GibbsPriors) -> tuple[NDArray[np.float64], NDArray[np.float64
     return mean, precision
 
 
+def _link_periods(
+    results: Mapping[Any, GibbsResult],
+    *,
+    hierarchical: bool | None,
+    self_link: bool,
+    reference: Hashable | None,
+    anchors: Iterable[str] | None,
+    n_link_draws: int | None,
+    loss: LinkLoss,
+    power: float,
+    smoothing: float,
+    huber_scale: float,
+    nodes: ArrayLike | None,
+    weights: ArrayLike | None,
+    rhat_threshold: float,
+    purification_fraction: float,
+    purification_iterations: int,
+    tol: float,
+    max_iter: int,
+    stacklevel: int,
+) -> PeriodLinks:
+    """Validate the periods, screen their anchors and link their draws (DESIGN.md §47.12–§47.15).
+
+    ``hierarchical`` is the kind of fit required (``None``: either). ``self_link``
+    adds the links of the reference's own draws (DESIGN.md §49.14).
+    """
+    if not isinstance(results, Mapping) or len(results) < 2:
+        raise SpecificationError("results must be a mapping of at least two periods.")
+    period_names = tuple(results)
+    link_fns = {
+        _check_result(label, res, hierarchical=hierarchical) for label, res in results.items()
+    }
+    if len(link_fns) != 1:
+        raise SpecificationError(
+            f"All periods must use the same link function; got {sorted(link_fns)}."
+        )
+    kernel: DichotomousKernel = (
+        DichotomousKernel() if link_fns == {"logit"} else _consensus.ProbitKernel()
+    )
+    if reference is None:
+        reference = period_names[0]
+    if reference not in results:
+        raise SpecificationError(f"Unknown reference period {reference!r}.")
+    if n_link_draws is not None:
+        n_link_draws = _check_positive_int("n_link_draws", n_link_draws)
+        if n_link_draws < 3:
+            raise SpecificationError(f"n_link_draws must be at least 3, got {n_link_draws}.")
+    purification_iterations = _check_positive_int(
+        "purification_iterations", purification_iterations
+    )
+    max_iter = _check_positive_int("max_iter", max_iter)
+    for name, value in (
+        ("rhat_threshold", rhat_threshold),
+        ("purification_fraction", purification_fraction),
+        ("tol", tol),
+    ):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+        ):
+            raise SpecificationError(f"{name} must be a finite number, got {value!r}.")
+    if rhat_threshold <= 1.0:
+        raise SpecificationError(f"rhat_threshold must exceed 1, got {rhat_threshold!r}.")
+    if not 0.0 <= purification_fraction < 1.0:
+        raise SpecificationError(
+            f"purification_fraction must be in [0, 1), got {purification_fraction!r}."
+        )
+    if tol <= 0.0:
+        raise SpecificationError(f"tol must be positive, got {tol!r}.")
+    loss_parameters = _check_loss(
+        loss,
+        method="haebara",
+        n_factors=1,
+        values={"power": power, "smoothing": smoothing, "huber_scale": huber_scale},
+    )
+    anchor_filter = None if anchors is None else set(names_of(anchors, what="anchors", noun="item"))
+    grid, grid_weights = _grid(nodes, weights)
+
+    ref = results[reference]
+    ref_items = tuple(ref.item_names)
+    ref_index = {name: j for j, name in enumerate(ref_items)}
+    ref_draws = np.stack([ref.a, ref.d], axis=-1)  # (C, T, J, 2)
+    ref_mean = ref_draws.mean(axis=(0, 1))
+
+    # Rank-normalised split R-hat of every item's a and d in every period (DESIGN.md §47.15).
+    item_rhat: dict[Hashable, dict[str, tuple[float, float]]] = {
+        label: {
+            name: (rhat(res.a[:, :, j]), rhat(res.d[:, :, j]))
+            for j, name in enumerate(res.item_names)
+        }
+        for label, res in results.items()
+    }
+    stages = [None] if loss == "squared" else [None, *_continuation_stages(loss, loss_parameters)]
+    nodes_j = jnp.asarray(grid, dtype=float)
+    weights_j = jnp.asarray(grid_weights, dtype=float)
+
+    def solve(
+        source: NDArray[np.float64], names: list[str]
+    ) -> tuple[NDArray[np.float64], NDArray[np.bool_]]:
+        """Link anchor draws (S, J, 2) onto the reference's posterior means of ``names``."""
+        source_j = jnp.asarray(source, dtype=float)
+        target = jnp.asarray(ref_mean[[ref_index[name] for name in names]], dtype=float)
+        constants = jax.vmap(_consensus.mean_mean_start, in_axes=(0, None))(source_j, target)
+        converged = jnp.zeros(source.shape[0], dtype=bool)
+        for stage_params in stages:
+            constants, _, converged = _consensus.link_draws(
+                kernel,
+                source_j,
+                target,
+                nodes_j,
+                weights_j,
+                constants,
+                stage_params,
+                loss=loss if stage_params is not None else "squared",
+                tol=jnp.asarray(tol, dtype=float),
+                max_iter=jnp.asarray(max_iter, dtype=jnp.int32),
+            )
+        return np.asarray(constants, dtype=float), np.asarray(converged, dtype=bool)
+
+    links: dict[Hashable, NDArray[np.float64]] = {}
+    link_converged: dict[Hashable, NDArray[np.bool_]] = {}
+    draw_index: dict[Hashable, NDArray[np.int64]] = {}
+    used_anchors: dict[Hashable, tuple[str, ...]] = {}
+    reference_links: dict[Hashable, NDArray[np.float64]] = {}
+    screening_rows: list[dict[str, object]] = []
+    n_not_converged: dict[Hashable, int] = {}
+    ref_flat = ref_draws.reshape(-1, len(ref_items), 2)
+    draw_index[reference] = _thin_indices(ref_flat.shape[0], n_link_draws if self_link else None)
+    for label in period_names:
+        if label == reference:
+            continue
+        res = results[label]
+        names = tuple(res.item_names)
+        draws = np.stack([res.a, res.d], axis=-1).reshape(-1, len(names), 2)
+        draw_index[label] = _thin_indices(draws.shape[0], n_link_draws)
+        candidates = [
+            name
+            for name in names
+            if name in ref_index and (anchor_filter is None or name in anchor_filter)
+        ]
+        own = {name: j for j, name in enumerate(names)}
+        rhats = {
+            name: tuple(
+                float(np.fmax(x, y))
+                for x, y in zip(item_rhat[label][name], item_rhat[reference][name], strict=True)
+            )
+            for name in candidates
+        }
+        passing = [name for name in candidates if max(rhats[name]) <= rhat_threshold]
+        period_mean_ad = draws.mean(axis=0)
+        src_b = np.array([-period_mean_ad[own[n], 1] / period_mean_ad[own[n], 0] for n in passing])
+        tgt_b = np.array([-ref_mean[ref_index[n], 1] / ref_mean[ref_index[n], 0] for n in passing])
+        if len(passing) >= 2:
+            kept_mask, residual = mean_sigma_purification(
+                src_b,
+                tgt_b,
+                fraction=float(purification_fraction),
+                max_iterations=purification_iterations,
+            )
+        else:
+            kept_mask, residual = (
+                np.ones(len(passing), dtype=bool),
+                np.full(len(passing), np.nan),
+            )
+        kept = [name for name, keep in zip(passing, kept_mask, strict=True) if keep]
+        res_map = dict(zip(passing, residual, strict=True))
+        for name in candidates:
+            reason = "rhat" if name not in res_map else ("" if name in kept else "purification")
+            screening_rows.append(
+                {
+                    "period": label,
+                    "item": name,
+                    "rhat_a": rhats[name][0],
+                    "rhat_d": rhats[name][1],
+                    "residual": float(res_map.get(name, np.nan)),
+                    "used": reason == "",
+                    "reason": reason,
+                }
+            )
+        if len(kept) < 2:
+            raise IdentificationError(
+                f"Period {label!r} has {len(kept)} anchor(s) with the reference after "
+                f"screening ({len(candidates)} candidates); at least 2 are needed."
+            )
+        used_anchors[label] = tuple(kept)
+        thinned = draws[draw_index[label]]
+        links[label], link_converged[label] = solve(thinned[:, [own[n] for n in kept]], kept)
+        n_not_converged[label] = int((~link_converged[label]).sum())
+        if self_link:
+            # The same anchors, so that both links are the same functional (DESIGN.md §49.14).
+            own_draws = ref_flat[draw_index[reference]][:, [ref_index[n] for n in kept]]
+            same = [other for other in reference_links if used_anchors[other] == tuple(kept)]
+            if same:
+                reference_links[label] = reference_links[same[0]]
+            else:
+                reference_links[label], converged = solve(own_draws, kept)
+                n_not_converged[label] += int((~converged).sum())
+
+    unconverged = {
+        label: [n for n in results[label].item_names if max(item_rhat[label][n]) > rhat_threshold]
+        for label in period_names
+    }
+    unconverged = {label: names for label, names in unconverged.items() if names}
+    if unconverged:
+        warnings.warn(
+            f"Items with R-hat above {rhat_threshold} (their posterior summaries are unreliable; "
+            "as anchors they are not used for links): "
+            + "; ".join(f"{label!r}: {', '.join(names)}" for label, names in unconverged.items()),
+            ConvergenceWarning,
+            stacklevel=stacklevel,
+        )
+    bad = {label: n for label, n in n_not_converged.items() if n > 0}
+    if bad:
+        warnings.warn(
+            "Some per-draw links did not converge and were kept: "
+            + ", ".join(f"{label!r}: {n}" for label, n in bad.items()),
+            ConvergenceWarning,
+            stacklevel=stacklevel,
+        )
+
+    return PeriodLinks(
+        period_names=period_names,
+        reference=reference,
+        constants=links,
+        reference_constants=reference_links,
+        converged=link_converged,
+        draw_index=draw_index,
+        anchors=used_anchors,
+        screening=pd.DataFrame(
+            screening_rows,
+            columns=["period", "item", "rhat_a", "rhat_d", "residual", "used", "reason"],
+        ),
+        rhat=item_rhat,
+        settings={
+            "reference": reference,
+            "anchors": None if anchor_filter is None else sorted(anchor_filter),
+            "n_link_draws": n_link_draws,
+            "loss": loss,
+            "loss_parameters": loss_parameters,
+            "nodes": grid,
+            "weights": grid_weights,
+            "rhat_threshold": rhat_threshold,
+            "purification_fraction": purification_fraction,
+            "purification_iterations": purification_iterations,
+            "link_function": next(iter(link_fns)),
+        },
+    )
+
+
+@full_precision
+def link_periods(
+    results: Mapping[Any, GibbsResult],
+    *,
+    reference: Hashable | None = None,
+    anchors: Iterable[str] | None = None,
+    n_link_draws: int | None = 1000,
+    loss: LinkLoss = "pseudo_huber",
+    power: float = 1.0,
+    smoothing: float = 1e-3,
+    huber_scale: float = 0.03,
+    nodes: ArrayLike | None = None,
+    weights: ArrayLike | None = None,
+    rhat_threshold: float = 1.05,
+    purification_fraction: float = 0.1,
+    purification_iterations: int = 5,
+    tol: float = 1e-10,
+    max_iter: int = 200,
+) -> PeriodLinks:
+    r"""Link the posterior draws of separately calibrated periods onto one of them (experimental).
+
+    The screening and the per-draw robust Haebara links of :func:`consensus_calibration`
+    (DESIGN.md §47.13–§47.15), for 2PL fits with or without ``item_covariates=``, without the
+    combination. In addition the reference's own draws are linked onto its posterior means with
+    each period's anchors: the target of the links is an estimate, and this is its uncertainty.
+    Pass the result to
+    :func:`~flexpyirt.experimental.population.consensus_population` as ``links=``.
+
+    Parameters
+    ----------
+    results : mapping of hashable to GibbsResult
+        Period label → posterior draws; one-factor, one-group 2PL results, all with the same link
+        function. Items are matched by name.
+    n_link_draws : int or None, default 1000
+        Draws per period to link, evenly spaced over the concatenated chains; ``None`` links all.
+        :func:`~flexpyirt.experimental.population.consensus_population` summarises the linked
+        draws only, hence more than the 200 of :func:`consensus_calibration`.
+    reference, anchors, loss, power, smoothing, huber_scale, nodes, weights, rhat_threshold, \
+    purification_fraction, purification_iterations, tol, max_iter
+        As in :func:`consensus_calibration`.
+
+    Returns
+    -------
+    PeriodLinks
+
+    Raises
+    ------
+    SpecificationError, IdentificationError
+        As :func:`consensus_calibration`.
+
+    Warns
+    -----
+    ExperimentalWarning
+        Always.
+    ConvergenceWarning
+        When some links did not converge, or some items have :math:`\hat R` above
+        ``rhat_threshold``.
+    """
+    warnings.warn(
+        "link_periods is experimental; its API may change without notice",
+        ExperimentalWarning,
+        stacklevel=2,
+    )
+    check_precision()
+    return _link_periods(
+        results,
+        hierarchical=None,
+        self_link=True,
+        reference=reference,
+        anchors=anchors,
+        n_link_draws=n_link_draws,
+        loss=loss,
+        power=power,
+        smoothing=smoothing,
+        huber_scale=huber_scale,
+        nodes=nodes,
+        weights=weights,
+        rhat_threshold=rhat_threshold,
+        purification_fraction=purification_fraction,
+        purification_iterations=purification_iterations,
+        tol=tol,
+        max_iter=max_iter,
+        stacklevel=3,
+    )
+
+
 @full_precision
 def consensus_calibration(
     results: Mapping[Any, GibbsResult],
@@ -400,65 +811,31 @@ def consensus_calibration(
         stacklevel=2,
     )
     check_precision()
-    if not isinstance(results, Mapping) or len(results) < 2:
-        raise SpecificationError("results must be a mapping of at least two periods.")
-    period_names = tuple(results)
-    link_fns = {_check_result(label, res) for label, res in results.items()}
-    if len(link_fns) != 1:
-        raise SpecificationError(
-            f"All periods must use the same link function; got {sorted(link_fns)}."
-        )
-    kernel: DichotomousKernel = (
-        DichotomousKernel() if link_fns == {"logit"} else _consensus.ProbitKernel()
+    period_links = _link_periods(
+        results,
+        hierarchical=False,
+        self_link=False,
+        reference=reference,
+        anchors=anchors,
+        n_link_draws=n_link_draws,
+        loss=loss,
+        power=power,
+        smoothing=smoothing,
+        huber_scale=huber_scale,
+        nodes=nodes,
+        weights=weights,
+        rhat_threshold=rhat_threshold,
+        purification_fraction=purification_fraction,
+        purification_iterations=purification_iterations,
+        tol=tol,
+        max_iter=max_iter,
+        stacklevel=3,
     )
-    if reference is None:
-        reference = period_names[0]
-    if reference not in results:
-        raise SpecificationError(f"Unknown reference period {reference!r}.")
-    if n_link_draws is not None:
-        n_link_draws = _check_positive_int("n_link_draws", n_link_draws)
-        if n_link_draws < 3:
-            raise SpecificationError(f"n_link_draws must be at least 3, got {n_link_draws}.")
-    purification_iterations = _check_positive_int(
-        "purification_iterations", purification_iterations
-    )
-    max_iter = _check_positive_int("max_iter", max_iter)
-    for name, value in (
-        ("rhat_threshold", rhat_threshold),
-        ("purification_fraction", purification_fraction),
-        ("tol", tol),
-    ):
-        if (
-            isinstance(value, bool)
-            or not isinstance(value, (int, float))
-            or not math.isfinite(value)
-        ):
-            raise SpecificationError(f"{name} must be a finite number, got {value!r}.")
-    if rhat_threshold <= 1.0:
-        raise SpecificationError(f"rhat_threshold must exceed 1, got {rhat_threshold!r}.")
-    if not 0.0 <= purification_fraction < 1.0:
-        raise SpecificationError(
-            f"purification_fraction must be in [0, 1), got {purification_fraction!r}."
-        )
-    if tol <= 0.0:
-        raise SpecificationError(f"tol must be positive, got {tol!r}.")
-    loss_parameters = _check_loss(
-        loss,
-        method="haebara",
-        n_factors=1,
-        values={"power": power, "smoothing": smoothing, "huber_scale": huber_scale},
-    )
-    anchor_filter = None if anchors is None else set(names_of(anchors, what="anchors", noun="item"))
-    grid, grid_weights = _grid(nodes, weights)
-
+    period_names, reference = period_links.period_names, period_links.reference
     ref = results[reference]
-    ref_items = tuple(ref.item_names)
-    ref_index = {name: j for j, name in enumerate(ref_items)}
-    ref_draws = np.stack([ref.a, ref.d], axis=-1)  # (C, T, J, 2)
-    ref_mean = ref_draws.mean(axis=(0, 1))
     consensus_prior_mean, consensus_prior_precision = _prior(ref.priors)
 
-    item_names: list[str] = list(ref_items)
+    item_names: list[str] = list(ref.item_names)
     for label in period_names:
         item_names += [name for name in results[label].item_names if name not in item_names]
     item_index = {name: j for j, name in enumerate(item_names)}
@@ -466,120 +843,33 @@ def consensus_calibration(
 
     period_mean = np.full((n_periods, n_items, 2), np.nan)
     period_cov = np.full((n_periods, n_items, 2, 2), np.nan)
+    item_rhat = np.full((n_periods, n_items, 2), np.nan)
     present = np.zeros((n_periods, n_items), dtype=bool)
     prior_mean = np.zeros((n_periods, 2))
     prior_precision = np.zeros((n_periods, 2, 2))
-    links: dict[Hashable, NDArray[np.float64]] = {}
-    link_converged: dict[Hashable, NDArray[np.bool_]] = {}
     linked_draws: dict[Hashable, NDArray[np.float64]] = {}
     period_items: dict[Hashable, tuple[str, ...]] = {}
-    used_anchors: dict[Hashable, tuple[str, ...]] = {}
-    screening_rows: list[dict[str, object]] = []
-    # Rank-normalised split R-hat of every item's a and d in every period (DESIGN.md §47.15).
-    item_rhat = np.full((n_periods, n_items, 2), np.nan)
-    for m, label in enumerate(period_names):
-        res = results[label]
-        for j, name in enumerate(res.item_names):
-            item_rhat[m, item_index[name]] = rhat(res.a[:, :, j]), rhat(res.d[:, :, j])
-    ref_row = period_names.index(reference)
-    stages = [None] if loss == "squared" else [None, *_continuation_stages(loss, loss_parameters)]
-    nodes_j = jnp.asarray(grid, dtype=float)
-    weights_j = jnp.asarray(grid_weights, dtype=float)
-    n_not_converged: dict[Hashable, int] = {}
-
     for m, label in enumerate(period_names):
         res = results[label]
         names = tuple(res.item_names)
         period_items[label] = names
         cols = [item_index[name] for name in names]
         present[m, cols] = True
+        item_rhat[m, cols] = [period_links.rhat[label][name] for name in names]
         draws = np.stack([res.a, res.d], axis=-1).reshape(-1, len(names), 2)
         if label == reference:
             linked = draws
             prior_mean[m], prior_precision[m] = consensus_prior_mean, consensus_prior_precision
         else:
-            candidates = [
-                name
-                for name in names
-                if name in ref_index and (anchor_filter is None or name in anchor_filter)
-            ]
-            own = {name: j for j, name in enumerate(names)}
-            rhats = {
-                name: tuple(
-                    np.fmax(item_rhat[m, item_index[name]], item_rhat[ref_row, item_index[name]])
-                )
-                for name in candidates
-            }
-            passing = [name for name in candidates if max(rhats[name]) <= rhat_threshold]
-            period_mean_ad = draws.mean(axis=0)
-            src_b = np.array(
-                [-period_mean_ad[own[n], 1] / period_mean_ad[own[n], 0] for n in passing]
-            )
-            tgt_b = np.array(
-                [-ref_mean[ref_index[n], 1] / ref_mean[ref_index[n], 0] for n in passing]
-            )
-            if len(passing) >= 2:
-                kept_mask, residual = mean_sigma_purification(
-                    src_b,
-                    tgt_b,
-                    fraction=float(purification_fraction),
-                    max_iterations=purification_iterations,
-                )
-            else:
-                kept_mask, residual = (
-                    np.ones(len(passing), dtype=bool),
-                    np.full(len(passing), np.nan),
-                )
-            kept = [name for name, keep in zip(passing, kept_mask, strict=True) if keep]
-            res_map = dict(zip(passing, residual, strict=True))
-            for name in candidates:
-                reason = "rhat" if name not in res_map else ("" if name in kept else "purification")
-                screening_rows.append(
-                    {
-                        "period": label,
-                        "item": name,
-                        "rhat_a": rhats[name][0],
-                        "rhat_d": rhats[name][1],
-                        "residual": float(res_map.get(name, np.nan)),
-                        "used": reason == "",
-                        "reason": reason,
-                    }
-                )
-            if len(kept) < 2:
-                raise IdentificationError(
-                    f"Period {label!r} has {len(kept)} anchor(s) with the reference after "
-                    f"screening ({len(candidates)} candidates); at least 2 are needed."
-                )
-            used_anchors[label] = tuple(kept)
-            thinned = draws[_thin_indices(draws.shape[0], n_link_draws)]
-            anchor_cols = [own[name] for name in kept]
-            source = jnp.asarray(thinned[:, anchor_cols, :], dtype=float)
-            target = jnp.asarray(ref_mean[[ref_index[name] for name in kept]], dtype=float)
-            constants = jax.vmap(_consensus.mean_mean_start, in_axes=(0, None))(source, target)
-            converged = jnp.zeros(source.shape[0], dtype=bool)
-            for stage_params in stages:
-                constants, _, converged = _consensus.link_draws(
-                    kernel,
-                    source,
-                    target,
-                    nodes_j,
-                    weights_j,
-                    constants,
-                    stage_params,
-                    loss=loss if stage_params is not None else "squared",
-                    tol=jnp.asarray(tol, dtype=float),
-                    max_iter=jnp.asarray(max_iter, dtype=jnp.int32),
-                )
-            constants_np = np.asarray(constants, dtype=float)
-            converged_np = np.asarray(converged, dtype=bool)
-            links[label] = constants_np
-            link_converged[label] = converged_np
-            n_not_converged[label] = int((~converged_np).sum())
+            constants = period_links.constants[label]
+            thinned = draws[period_links.draw_index[label]]
             linked = np.asarray(
-                _consensus.transform_draws(jnp.asarray(thinned, dtype=float), constants),
+                _consensus.transform_draws(
+                    jnp.asarray(thinned, dtype=float), jnp.asarray(constants, dtype=float)
+                ),
                 dtype=float,
             )
-            a_bar, b_bar = constants_np.mean(axis=0)
+            a_bar, b_bar = constants.mean(axis=0)
             transform = np.array([[1.0 / a_bar, 0.0], [-b_bar / a_bar, 1.0]])
             m0, omega0 = _prior(res.priors)
             inverse = np.linalg.inv(transform)
@@ -589,32 +879,6 @@ def consensus_calibration(
         mean, cov = _moments(linked)
         period_mean[m, cols] = mean
         period_cov[m, cols] = cov
-
-    unconverged = {
-        label: [
-            n
-            for n in results[label].item_names
-            if item_rhat[m, item_index[n]].max() > rhat_threshold
-        ]
-        for m, label in enumerate(period_names)
-    }
-    unconverged = {label: names for label, names in unconverged.items() if names}
-    if unconverged:
-        warnings.warn(
-            f"Items with R-hat above {rhat_threshold} (their posterior summaries are unreliable; "
-            "as anchors they are not used for links): "
-            + "; ".join(f"{label!r}: {', '.join(names)}" for label, names in unconverged.items()),
-            ConvergenceWarning,
-            stacklevel=2,
-        )
-    bad = {label: n for label, n in n_not_converged.items() if n > 0}
-    if bad:
-        warnings.warn(
-            "Some per-draw links did not converge and were kept: "
-            + ", ".join(f"{label!r}: {n}" for label, n in bad.items()),
-            ConvergenceWarning,
-            stacklevel=2,
-        )
 
     safe_cov = np.where(present[..., None, None], period_cov, np.eye(2))
     precisions = np.linalg.inv(safe_cov)
@@ -639,10 +903,6 @@ def consensus_calibration(
             NotPositiveDefiniteWarning,
             stacklevel=2,
         )
-    screening = pd.DataFrame(
-        screening_rows,
-        columns=["period", "item", "rhat_a", "rhat_d", "residual", "used", "reason"],
-    )
     return ConsensusResult(
         item_names=tuple(item_names),
         period_names=period_names,
@@ -656,24 +916,12 @@ def consensus_calibration(
         period_cov=period_cov,
         prior_mean=prior_mean,
         prior_precision=prior_precision,
-        links=links,
-        link_converged=link_converged,
+        links=period_links.constants,
+        link_converged=period_links.converged,
         linked_draws=linked_draws,
         period_items=period_items,
-        anchors=used_anchors,
-        screening=screening,
+        anchors=period_links.anchors,
+        screening=period_links.screening,
         rhat=item_rhat,
-        settings={
-            "reference": reference,
-            "anchors": None if anchor_filter is None else sorted(anchor_filter),
-            "n_link_draws": n_link_draws,
-            "loss": loss,
-            "loss_parameters": loss_parameters,
-            "nodes": grid,
-            "weights": grid_weights,
-            "rhat_threshold": rhat_threshold,
-            "purification_fraction": purification_fraction,
-            "purification_iterations": purification_iterations,
-            "link_function": next(iter(link_fns)),
-        },
+        settings=period_links.settings,
     )
