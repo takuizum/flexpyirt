@@ -141,7 +141,7 @@ Wright マップ、DIF を見るための群ごとの曲線も同じように描
 |---|---|
 | 項目モデル | Rasch、2PL、3PL、4PL、段階反応、（一般化）部分採点、名義反応。ユーザー定義のモデル |
 | モデルの構造 | アンカー項目でつなぐ多母集団、固定項目パラメタ推定（FIPC）、等値制約、確認的（2〜3 因子は直積求積格子、準モンテカルロ求積で 9 因子まで）・探索的（回転つき）・双因子・two-tier モデル、潜在回帰、項目デザイン（LLTM）、射影 IRT |
-| 推定 | Bock–Aitkin EM による周辺最尤推定（加速も可）、事前分布（MAP）、欠測、標本ウェイト。多次元モデルの Metropolis–Hastings Robbins–Monro 推定。標準誤差は Oakes の恒等式・Hessian・サンドイッチ推定量。ブートストラップ、Wald 検定、プロファイル尤度の区間、スコア検定 |
+| 推定 | Bock–Aitkin EM による周辺最尤推定（加速も可）、事前分布（MAP）、欠測、標本ウェイト。多次元モデルの Metropolis–Hastings Robbins–Monro（MH-RM）推定とミニバッチの確率的最適化（SOMALA）。標準誤差は Oakes の恒等式・Hessian・サンドイッチ推定量。ブートストラップ、Wald 検定、プロファイル尤度の区間、スコア検定 |
 | 潜在分布 | 正規、経験ヒストグラム、Davidian 曲線、混合正規 |
 | スコアリング | EAP、MAP、ML、WLE、plausible values、合計得点 EAP |
 | 適合度 | S-X2、infit / outfit、受検者適合度、$M_2$、局所依存 |

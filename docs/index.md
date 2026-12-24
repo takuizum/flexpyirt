@@ -145,7 +145,7 @@ correlate (see [standard errors](guide.md#6-standard-errors)).
 |---|---|
 | Item models | Rasch, 2PL, 3PL, 4PL, graded response, (generalized) partial credit, nominal; user-defined models |
 | Model structure | multiple groups with anchor items, fixed item parameter calibration (FIPC), equality constraints, confirmatory (2–3 factors on product grids, up to 9 with quasi-Monte Carlo quadrature), exploratory (with rotation), bifactor and two-tier models, latent regression, item designs (LLTM), projective IRT |
-| Estimation | marginal maximum likelihood by Bock–Aitkin EM (optionally accelerated), priors (MAP), missing responses, sampling weights; Metropolis–Hastings Robbins–Monro estimation for multidimensional models; standard errors by Oakes' identity, the Hessian or the sandwich estimator; bootstrap, Wald tests, profile-likelihood intervals and score tests |
+| Estimation | marginal maximum likelihood by Bock–Aitkin EM (optionally accelerated), priors (MAP), missing responses, sampling weights; Metropolis–Hastings Robbins–Monro (MH-RM) and minibatch stochastic (SOMALA) estimation for multidimensional models; standard errors by Oakes' identity, the Hessian or the sandwich estimator; bootstrap, Wald tests, profile-likelihood intervals and score tests |
 | Latent distributions | normal, empirical histogram, Davidian curves, normal mixtures |
 | Scoring | EAP, MAP, ML, WLE, plausible values, summed-score EAP |
 | Fit | S-X2, infit / outfit, person fit, $M_2$, local dependence |

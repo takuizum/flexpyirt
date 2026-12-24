@@ -387,12 +387,12 @@ class FitResult:
 
     @property
     def trace(self) -> pd.DataFrame | None:
-        """Free parameters after every MH-RM cycle or SOMALA epoch, or ``None`` (DESIGN.md §51).
+        """Free parameters after every EM iteration, MH-RM cycle or SOMALA epoch, or ``None``.
 
-        Set by ``fit(..., track="params")`` with ``method=MHRM()`` or ``SOMALA()``: the column
-        ``iter`` (as in ``history``) and one column per free parameter in ``free_id`` order,
-        labelled ``item:param`` (``group:item:param`` when that is ambiguous). SOMALA rows are
-        the iterates after each epoch, not the averaged estimate; an exploratory fit traces the
+        Set by ``fit(..., track="params")`` (DESIGN.md §51): the column ``iter`` (as in
+        ``history``) and one column per free parameter in ``free_id`` order, labelled
+        ``item:param`` (``group:item:param`` when that is ambiguous). SOMALA rows are the iterates
+        after each epoch, not the averaged estimate; an exploratory MH-RM or SOMALA fit traces the
         chain before reflection and rotation. Not saved by :meth:`to_json`.
         """
         return None if self._trace is None else self._trace.copy()
