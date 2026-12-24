@@ -10918,7 +10918,12 @@ and (c) of item 1 with one fixed prior per period. The population layer of the p
       item 21 is exact apart from the weights the link gives to the anchors.
     - *Result.* The last axes of `mean`, `cov`, `rhat` and the period arrays have length 1 and
       `parameter_names` is `("d",)`.
-    - *Validation (V102h).* @EN@
+    - *Validation (V102h).* `tests/test_consensus_rasch.py`: the shifts against SciPy ($10^{-6}$), the
+      SDs against the exact joint posterior with free shifts (within 5%; below 0.85 for the anchors
+      without item 21), and one pooled fit (three periods of 800 persons, 10 anchors, 5 unique
+      items per period). There the means agree within 0.41 SD, the median SD ratios are 1.03 for
+      the anchors, 1.00 for the reference's unique items and 1.02 for the others (range
+      0.97–1.08); without item 21 they are 0.70, 1.00 and 0.86. It is one data set.
 
 ## 48. Precision-weighted linking (#315)
 

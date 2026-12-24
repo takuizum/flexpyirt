@@ -80,7 +80,7 @@ def test_shift_links_match_scipy(loss: Any) -> None:
     grid = np.linspace(-6.0, 6.0, 61)
     weight = stats.norm.pdf(grid) / stats.norm.pdf(grid).sum()
     theta = _LATENT_SD * grid
-    np.testing.assert_allclose(out.settings["nodes"], theta)
+    np.testing.assert_allclose(np.asarray(out.settings["nodes"]), theta)
 
     def criterion(shift: float, draw: np.ndarray) -> float:
         diff = expit(theta[:, None] + target) - expit(theta[:, None] + draw - shift)
