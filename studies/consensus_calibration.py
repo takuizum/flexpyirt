@@ -8,7 +8,8 @@ N(-0.3, 0.8^2), so the true links of periods 2 and 3 onto period 1 are (A, B) = 
 (c) The consensus against one multiple-group ``gibbs_logistic_2pl`` of the stacked data (items a
     period did not administer are missing, period 1 is the reference group): the differences of the
     posterior means in units of the pooled posterior SD and the ratios of the SDs, for anchors and
-    unique items, with the pseudo-Huber and the squared loss.
+    unique items, with the pseudo-Huber and the squared loss, and without the error of the links'
+    target (DESIGN §47.21).
 (d) ``--drift`` anchors of period 2 shifted in difficulty by +-1 (alternating), over ``--reps``
     data sets: RMSE against the generating values of period 2's unique items and of the anchors
     that did not drift, for pseudo-Huber with screening, pseudo-Huber without purification and the
@@ -30,7 +31,7 @@ import argparse
 import time
 import warnings
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, Literal
 
 import jax
 import numpy as np
@@ -117,8 +118,14 @@ def main(argv: Sequence[str] | None = None) -> None:
         print(f"  largest R-hat of the pooled fit: {pooled['rhat'].max():.3f}", flush=True)
         anchors = [n for n in names if n.startswith("A")]
         unique = [n for n in names if n.startswith("U")]
-        for loss in ("pseudo_huber", "squared"):
-            result = consensus_calibration(fits, loss=loss)
+        variants_c: list[tuple[Literal["pseudo_huber", "squared"], bool]] = [
+            ("pseudo_huber", True),
+            ("pseudo_huber", False),
+            ("squared", True),
+        ]
+        for loss, corrected in variants_c:
+            result = consensus_calibration(fits, loss=loss, target_uncertainty=corrected)
+            print(f"  target_uncertainty={corrected}")
             summary = result.summary()
             for parameter in ("a", "d"):
                 for label, subset in (("anchors", anchors), ("unique", unique)):

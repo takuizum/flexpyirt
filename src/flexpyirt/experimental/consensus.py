@@ -71,7 +71,8 @@ class ConsensusResult:
     period_mean : numpy.ndarray, shape (n_periods, n_items, 2)
         Each period's posterior mean on the reference scale (NaN where absent).
     period_cov : numpy.ndarray, shape (n_periods, n_items, 2, 2)
-        Each period's posterior covariance on the reference scale (NaN where absent).
+        Each period's posterior covariance on the reference scale (NaN where absent); with
+        ``target_uncertainty=True`` the reference's is without the error of its own scale.
     prior_mean : numpy.ndarray, shape (n_periods, 2)
         Each period's prior mean :math:`\tilde{\mathbf m}_m` mapped by its mean link.
     prior_precision : numpy.ndarray, shape (n_periods, 2, 2)
@@ -417,6 +418,16 @@ def _moments(draws: NDArray[np.float64]) -> tuple[NDArray[np.float64], NDArray[n
     centred = draws - mean
     cov = np.einsum("sjp,sjq->jpq", centred, centred) / (draws.shape[0] - 1)
     return mean, cov
+
+
+def _linked(draws: NDArray[np.float64], constants: NDArray[np.float64]) -> NDArray[np.float64]:
+    """:math:`(a, d)` draws (S, J, 2) under one link (A, B) per draw."""
+    return np.asarray(
+        _consensus.transform_draws(
+            jnp.asarray(draws, dtype=float), jnp.asarray(constants, dtype=float)
+        ),
+        dtype=float,
+    )
 
 
 def _prior(priors: GibbsPriors) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
@@ -769,6 +780,7 @@ def consensus_calibration(
     reference: Hashable | None = None,
     anchors: Iterable[str] | None = None,
     n_link_draws: int | None = 200,
+    target_uncertainty: bool = True,
     loss: LinkLoss = "pseudo_huber",
     power: float = 1.0,
     smoothing: float = 1e-3,
@@ -809,6 +821,9 @@ def consensus_calibration(
 
        with the reference's prior as :math:`(\mathbf m^*,\Omega^*)`. An item whose
        :math:`\Lambda_{cj}` is not positive definite falls back to that prior.
+    5. **Uncertainty of the links' target** (``target_uncertainty=True``): the reference's own
+       draws are linked onto its posterior means with the same anchors. They enter step 4 without
+       their scale error, which is added to the result once, for all items alike.
 
     Parameters
     ----------
@@ -823,6 +838,11 @@ def consensus_calibration(
     n_link_draws : int or None, default 200
         Draws per non-reference period to link (evenly spaced over the concatenated chains);
         ``None`` links all.
+    target_uncertainty : bool, default True
+        Whether the posterior covariances include the error of the reference's posterior means,
+        the target of every link (DESIGN.md §47.21). It is common to all linked items; ``False``
+        leaves it out as Jewsbury et al. (2026) do, and the SDs of the anchors are then 15–25%
+        too small.
     loss : {"pseudo_huber", "power", "squared"}, default "pseudo_huber"
         Loss of the Haebara criterion (DESIGN.md §47.2).
     power, smoothing, huber_scale : float
@@ -874,7 +894,7 @@ def consensus_calibration(
     period_links = _link_periods(
         results,
         hierarchical=False,
-        self_link=False,
+        self_link=target_uncertainty,
         reference=reference,
         anchors=anchors,
         n_link_draws=n_link_draws,
@@ -917,18 +937,22 @@ def consensus_calibration(
         present[m, cols] = True
         item_rhat[m, cols] = [period_links.rhat[label][name] for name in names]
         draws = np.stack([res.a, res.d], axis=-1).reshape(-1, len(names), 2)
-        if label == reference:
+        if label == reference and target_uncertainty:
+            # Without the error of its own scale, which is added once below (DESIGN.md §47.21).
+            own = draws[period_links.draw_index[label]]
+            self_links = np.mean(list(period_links.reference_constants.values()), axis=0)
+            summarised = _linked(own, self_links)
             linked = draws
+            reference_draws = np.zeros((2, own.shape[0], n_items, 2))
+            reference_draws[0][:, cols], reference_draws[1][:, cols] = own, summarised
+            prior_mean[m], prior_precision[m] = consensus_prior_mean, consensus_prior_precision
+        elif label == reference:
+            linked = summarised = draws
             prior_mean[m], prior_precision[m] = consensus_prior_mean, consensus_prior_precision
         else:
             constants = period_links.constants[label]
             thinned = draws[period_links.draw_index[label]]
-            linked = np.asarray(
-                _consensus.transform_draws(
-                    jnp.asarray(thinned, dtype=float), jnp.asarray(constants, dtype=float)
-                ),
-                dtype=float,
-            )
+            linked = summarised = _linked(thinned, constants)
             a_bar, b_bar = constants.mean(axis=0)
             transform = np.array([[1.0 / a_bar, 0.0], [-b_bar / a_bar, 1.0]])
             m0, omega0 = _prior(res.priors)
@@ -936,7 +960,12 @@ def consensus_calibration(
             prior_mean[m] = transform @ m0
             prior_precision[m] = inverse.T @ omega0 @ inverse
         linked_draws[label] = linked
-        mean, cov = _moments(linked)
+        mean, cov = _moments(summarised)
+        if label == reference and target_uncertainty:
+            # The target itself, and what thinning does to the covariance of the own draws.
+            mean, full_cov = _moments(draws)
+            thinning = np.zeros((n_items, 2, 2))
+            thinning[cols] = full_cov - _moments(own)[1]
         period_mean[m, cols] = mean
         period_cov[m, cols] = cov
 
@@ -953,6 +982,7 @@ def consensus_calibration(
         jnp.asarray(np.broadcast_to(consensus_prior_precision, (n_items, 2, 2)), dtype=float),
         jnp.asarray(present),
     )
+    mean_np = np.asarray(mean_c, dtype=float)
     precision_np = np.asarray(precision_c, dtype=float)
     fallback = ~np.asarray(positive_definite, dtype=bool)
     if fallback.any():
@@ -963,12 +993,42 @@ def consensus_calibration(
             NotPositiveDefiniteWarning,
             stacklevel=2,
         )
+    cov_np = np.linalg.inv(precision_np)
+    if target_uncertainty:
+        # The error of the reference's posterior means moves every linked item together, so it is
+        # not in the per-item summaries (DESIGN.md §47.21, §49.14).
+        weights_np = np.einsum(
+            "jkl,mjln->mjkn", cov_np, np.where(present[..., None, None], precisions, 0.0)
+        )
+        shifts = np.zeros((n_periods, reference_draws.shape[1], n_items, 2))
+        for m, label in enumerate(period_names):
+            if label != reference:
+                c = period_links.reference_constants[label]
+                inverse_links = np.stack([1.0 / c[:, 0], -c[:, 1] / c[:, 0]], axis=-1)
+                repeated = np.broadcast_to(mean_np, (c.shape[0], n_items, 2))
+                shifts[m] = _linked(repeated, inverse_links) - mean_np
+        extra = _covariance_difference(
+            *_target_uncertainty(
+                weights_np, shifts, period_names.index(reference), *reference_draws
+            )
+        )
+        own_weights = weights_np[period_names.index(reference)]
+        extra = extra + own_weights @ thinning @ np.swapaxes(own_weights, -1, -2)
+        # Items at the fallback prior do not depend on the links.
+        cov_np = cov_np + np.where(fallback[:, None, None], 0.0, extra)
+        bad_items = np.flatnonzero(np.linalg.eigvalsh(cov_np)[:, 0] <= 0.0)
+        if bad_items.size:
+            raise SpecificationError(
+                "The covariance with the uncertainty of the links is not positive definite for "
+                f"{', '.join(item_names[j] for j in bad_items)}; link more draws (n_link_draws)."
+            )
+        precision_np = np.linalg.inv(cov_np)
     return ConsensusResult(
         item_names=tuple(item_names),
         period_names=period_names,
         reference=reference,
-        mean=np.asarray(mean_c, dtype=float),
-        cov=np.linalg.inv(precision_np),
+        mean=mean_np,
+        cov=cov_np,
         precision=precision_np,
         fallback=fallback,
         present=present,
@@ -983,5 +1043,5 @@ def consensus_calibration(
         anchors=period_links.anchors,
         screening=period_links.screening,
         rhat=item_rhat,
-        settings=period_links.settings,
+        settings={**period_links.settings, "target_uncertainty": target_uncertainty},
     )

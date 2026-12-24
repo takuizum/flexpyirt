@@ -256,6 +256,7 @@ def test_per_draw_links_match_link_on_fixed_fits(loss: str, kwargs: dict[str, An
     result = _quiet(
         results={"p1": _fake_result(names, ref), "p2": _fake_result(names, other)},
         n_link_draws=3,
+        target_uncertainty=False,  # needs more than 3 draws; the links are what is tested
         loss=loss,
         rhat_threshold=10.0,
         purification_fraction=0.0,
@@ -520,6 +521,83 @@ def test_link_periods_matches_consensus_calibration() -> None:
     row = links.summary().loc[["p2"]]
     np.testing.assert_allclose(row["A"].to_numpy(dtype=float), links.constants["p2"][:, 0].mean())
     assert row["target_sd_B"].to_numpy(dtype=float)[0] > 0.0
+
+
+def test_target_uncertainty_matches_the_joint_posterior() -> None:
+    r"""Item SDs against the joint posterior with free links (DESIGN.md §47.21).
+
+    Three periods observe :math:`(a_j,d_j)` on their own scales with independent errors and errors
+    common to all items (a shift and a stretch of the period's scale); the draws have exactly the
+    moments of each period's posterior. The target is found by Gauss–Newton on the joint
+    likelihood with free links and one prior, without any link or draw.
+    """
+    rng = np.random.default_rng(4)
+    n_anchors, n_unique = 10, 5
+    n_items = n_anchors + 3 * n_unique
+    bank = np.column_stack([rng.uniform(0.8, 1.8, n_items), rng.normal(size=n_items)])
+    constants = [(1.0, 0.0), (1.2, 0.4), (0.8, -0.3)]
+    priors = GibbsPriors()
+    prior_mean = np.array([priors.slope_mean, priors.intercept_mean])
+    prior_precision = np.diag([priors.slope_sd**-2, priors.intercept_sd**-2])
+    results, data = {}, []
+    for m, (a_const, b_const) in enumerate(constants):
+        items = [
+            *range(n_anchors),
+            *range(n_anchors + m * n_unique, n_anchors + (m + 1) * n_unique),
+        ]
+        n = len(items)
+        own = _to_source_scale(bank[items], a_const, b_const)
+        # The scale error theta -> (1 + e1) theta + e2 moves (a, d) by (a e1, a e2).
+        common = np.stack([np.outer(own[:, 0], [1.0, 0.0]), np.outer(own[:, 0], [0.0, 1.0])], -1)
+        common = common.reshape(2 * n, 2)
+        noise = 0.07**2 * np.eye(2 * n) + common @ np.diag([0.02**2, 0.035**2]) @ common.T
+        observed = own.reshape(-1) + np.linalg.cholesky(noise) @ rng.normal(size=2 * n)
+        weight, prior = np.linalg.inv(noise), np.kron(np.eye(n), prior_precision)
+        cov = np.linalg.inv(weight + prior)
+        mean = cov @ (weight @ observed + prior @ np.tile(prior_mean, n))
+        z = rng.normal(size=(1000, 2 * n))
+        z -= z.mean(axis=0)
+        z = z @ np.linalg.inv(np.linalg.cholesky(np.cov(z.T))).T
+        draws = (mean + z @ np.linalg.cholesky(cov).T).reshape(4, 250, n, 2)
+        results[f"p{m}"] = _fake_result([f"i{j}" for j in items], draws)
+        data.append((items, observed, weight))
+
+    par = np.concatenate([bank.reshape(-1), np.ravel(constants[1:])])
+    for _ in range(20):
+        info = np.zeros((par.size, par.size))
+        score = np.zeros(par.size)
+        for m, (items, observed, weight) in enumerate(data):
+            start = 2 * n_items + 2 * (m - 1)
+            a_const, b_const = (1.0, 0.0) if m == 0 else par[start : start + 2]
+            cur = par[: 2 * n_items].reshape(-1, 2)[items]
+            jac = np.zeros((2 * len(items), par.size))
+            for r, j in enumerate(items):
+                jac[2 * r, 2 * j] = a_const
+                jac[2 * r + 1, [2 * j, 2 * j + 1]] = b_const, 1.0
+                if m > 0:
+                    jac[2 * r, start] = cur[r, 0]
+                    jac[2 * r + 1, start + 1] = cur[r, 0]
+            residual = observed - _to_source_scale(cur, a_const, b_const).reshape(-1)
+            info += jac.T @ weight @ jac
+            score += jac.T @ weight @ residual
+        prior = np.kron(np.eye(n_items), prior_precision)
+        info[: 2 * n_items, : 2 * n_items] += prior
+        score[: 2 * n_items] += prior @ (np.tile(prior_mean, n_items) - par[: 2 * n_items])
+        par = par + np.linalg.solve(info, score)
+    target_mean = par[: 2 * n_items].reshape(-1, 2)
+    target_sd = np.sqrt(np.diag(np.linalg.inv(info))[: 2 * n_items]).reshape(-1, 2)
+
+    ratios = {}
+    for flag in (True, False):
+        out = _quiet(
+            results=results, n_link_draws=1000, purification_fraction=0.0, target_uncertainty=flag
+        )
+        order = [out.item_names.index(f"i{j}") for j in range(n_items)]
+        sd = np.sqrt(np.diagonal(out.cov, axis1=1, axis2=2))[order]
+        ratios[flag] = sd / target_sd
+        assert np.abs((out.mean[order] - target_mean) / target_sd).max() < 0.8
+    assert np.all((ratios[True] > 0.9) & (ratios[True] < 1.12)), ratios[True]
+    assert np.median(ratios[False][:n_anchors, 1]) < 0.8, ratios[False][:n_anchors]
 
 
 def test_unconverged_links_warn() -> None:
