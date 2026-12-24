@@ -2151,7 +2151,7 @@ SE が要るときは回転前の推定結果をリンクする。
 | `source_group`, `target_group` | str, 任意 | 多母集団 `FitResult` から結ぶ群を選ぶための群名 |
 | `tol` | float | $\|\nabla F(A, B)\|_\infty$ の収束許容誤差（既定 `1e-10`） |
 | `max_iter` | int | Newton 最大反復回数（既定 `200`） |
-| `loss` | `"squared"` / `"power"` / `"pseudo_huber"` | Haebara 規準の、各カテゴリ曲線の差 $d$ にかける損失（[ロバストな Haebara リンキング](guide.ja.md#ロバストな-haebara-リンキング)）。`"squared"`（既定）は $d^2$、`"power"` は $(d^2+\varepsilon)^{p/2}$、`"pseudo_huber"` は $2\delta^2(\sqrt{1+(d/\delta)^2}-1)$。ロバストな損失は `method="haebara"` と 1 因子のときだけ |
+| `loss` | `"squared"` / `"power"` / `"pseudo_huber"` | Haebara 規準の、各カテゴリ曲線の差 $d$ にかける損失（[ロバストな Haebara リンキング](guide.ja.md#ロバストな-haebara-リンキング)）。`"squared"`（既定）は $d^2$、`"power"` は $(d^2+\varepsilon)^{p/2}$、`"pseudo_huber"` は $2\delta^2(\sqrt{1+(d/\delta)^2}-1)$。ロバストな損失は `method="haebara"` のときだけ |
 | `power` | float | `loss="power"` の $p\in(0,2]$（既定 `1.0`） |
 | `smoothing` | float | `loss="power"` の $\varepsilon>0$（既定 `1e-3`） |
 | `huber_scale` | float | `loss="pseudo_huber"` の $\delta>0$（既定 `0.03`） |

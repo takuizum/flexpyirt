@@ -44,7 +44,6 @@ from flexpyirt._linking import (
     solve_linking,
 )
 from flexpyirt.errors import SpecificationError
-from flexpyirt.linking import _check_loss
 from tests._reference import SIRT_REFERENCE_DIR, check_reference_meta
 from tests.test_m5_linking import _make_fixed_fit
 
@@ -256,13 +255,6 @@ def test_loss_arguments_are_checked(kwargs: dict[str, Any], match: str) -> None:
     source, target = _fixed_fits("v98_2pl")
     with pytest.raises(SpecificationError, match=match):
         link(source, target, method="haebara", **kwargs)
-
-
-def test_robust_loss_is_unidimensional_only() -> None:
-    values = {"power": 1.0, "smoothing": 1e-3, "huber_scale": 0.03}
-    with pytest.raises(SpecificationError, match="unidimensional"):
-        _check_loss("power", method="haebara", n_factors=2, values=values)
-    assert _check_loss("squared", method="stocking_lord", n_factors=2, values=values) == {}
 
 
 def test_result_records_the_loss() -> None:

@@ -180,7 +180,7 @@ JAX による実装で、同じ照合を通り、すべての照合ケースで 
 | V59 | `float32` ウォームアップ | V11・V14 のケース。2PL、GRM、2 群、EH、MAP | 各ケースの参照値。ウォームアップなしの推定 |
 | V61 | 射影 IRT | 双因子 2PL（Ip, 2010, 表 3）、GRM、3PL、GPCM、名義モデル。重み付き推定 | `bfactor()` の推定結果に対する `pirt()` |
 | V70 | 複数フォームの同時リンキング | 共通項目が循環する 2PL のフォーム 5 つと 3PL のフォーム 5 つ。4 つの方法、2 つの基準フォーム。SE つきの等化得点 | equateMultiple `multiec()`、`score()` |
-| V98 | ロバストな Haebara リンキング | 一部がドリフトした 2PL・3PL・段階反応の共通項目。べき乗（$p=1, 0.5$）と pseudo-Huber の損失、両方向。計算し直したリンクとの SE の比較 | R による規準の実装、sirt `linking.haebara()` |
+| V98 | ロバストな Haebara リンキング | 一部がドリフトした 2PL・3PL・段階反応の共通項目。べき乗（$p=1, 0.5$）と pseudo-Huber の損失、両方向。計算し直したリンクとの SE の比較。複数因子 | R による規準の実装、sirt `linking.haebara()`。複数因子は規準の独立な再計算 |
 | V99 | 精度加重リンキング | van der Linden & Barrett (2016) の数値例。2PL・3PL・段階反応・GPCM と、2PL と GPCM を混ぜた共通項目 | 論文の表。mirt の推定値と共分散行列を使った base R の実装 |
 | V100 | 尤度に基づく同時リンキング | V70 のフォーム。共分散行列の全体（2 つの基準フォーム）と分散だけ | equateMultiple `multiec(method = "lik" / "indlik")` |
 
