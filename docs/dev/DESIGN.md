@@ -10853,7 +10853,8 @@ and (c) of item 1 with one fixed prior per period. The population layer of the p
     - *Decision: on by default*; `target_uncertainty=False` is the paper's combination. The
       self-links use `n_link_draws` draws of the reference; its means and the covariance of its own
       draws use all, so an item that only the reference has keeps exactly its own posterior
-      (tested). `period_cov` of the reference is without its scale error. Items at the fallback prior are not changed.
+      (tested). `period_cov` of the reference is without its scale error. Items at the fallback
+      prior are not changed.
     - *Validation.* `tests/test_consensus.py` compares the SDs with a joint posterior with free
       links computed directly in $(a,d)$ (Gauss–Newton; ratios within 0.90–1.12, and below 0.8 for
       the anchors' $d$ without the correction). The pooled comparison is one data set, in the study.
