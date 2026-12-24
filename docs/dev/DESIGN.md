@@ -278,6 +278,17 @@ $$Q_j(\xi_j)=\sum_g\sum_q\sum_k \bar r_{gjkq}\log P_{jk}(\theta_q;\xi_j^{(g)})\;
   grid cuts it off; the variance of the distribution on the grid is $V_w(\hat\sigma^2)$. For groups
   with a large mean or variance (e.g. M2 focal groups) the cut-off also affects the mean, so the
   grid width matters.
+  **Decision (2026-12-23): groups that share a latent parameter are solved as one block.** When the
+  table gives the same row of several groups one `free_id`, $Q^{\text{lat}}=\sum_g Q_g^{\text{lat}}$
+  no longer separates by group. For the set $S$ of groups with a shared parameter, one Newton
+  maximizes $\sum_{g\in S}Q_g^{\text{lat}}$ over all their distinct free parameters
+  (`_m_step_shared_latent`; also for Davidian curves and normal mixtures). The other groups are
+  `vmap`ed as before, and nothing changes without sharing. A latent regression keeps the path of
+  §34.11. Before, each group was solved on its own and the last one overwrote the shared value, so
+  the log-likelihood fell and the estimates were wrong. Such tables are not rejected, because an
+  equality constraint is what `free_id` is for (§5.1), and the information matrices and MH-RM
+  differentiate with respect to $\eta$, so they handled sharing correctly. Checked against direct
+  maximization of a grid log-likelihood written in NumPy (`tests/test_shared_latent.py`).
 - **Empirical Histogram (EH)** (`EmpiricalHistogram(*, min_weight=1e-10)`; Woods, 2007; §15.34–§15.38):
   Each group's latent distribution is represented by discrete weights $w_{g1},\dots,w_{gQ}$ on the
   fixed quadrature grid $\theta_1<\dots<\theta_Q$ (default 61 equispaced points on $[-6,6]$),
@@ -11543,9 +11554,9 @@ means come from the existing Gibbs samplers (§43.13).
      all `var_*` and `cor_*` rows of the group hold the same object; rows that disagree raise `SpecificationError`.
      `_has_priors`, the AIC / BIC warning, the "MAP" label of `summary()` and the treatment in DIF and likelihood-ratio tests
      read this column and follow.
-   - A prior on latent rows that share a `free_id` across groups raises `SpecificationError`. The latent M-step solves each
-     group on its own, so the update of a shared value is wrong to begin with (the log-likelihood falls even without priors;
-     an existing defect found during the implementation, to be fixed separately).
+   - A prior on latent rows that share a `free_id` across groups raises `SpecificationError` (not
+     supported yet). A group that shares one parameter may have priors on its other parameters: the joint Newton of §4.4
+     adds the log prior of each distinct free parameter once.
    - JSON gets `InverseWishartPrior` and `schema_version` 22 (older files still load).
 8. **Scope.** Grid BA-EM (EM, SQUAREM and Anderson acceleration) with `Normal`: $p=1$ and `with_factors` ($p\ge2$). These raise
    `SpecificationError`: `EmpiricalHistogram`, `DavidianCurve`, `NormalMixture`, bifactor and two-tier models, exploratory

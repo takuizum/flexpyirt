@@ -225,6 +225,13 @@ $$Q_j(\xi_j)=\sum_g\sum_q\sum_k \bar r_{gjkq}\log P_{jk}(\theta_q;\xi_j^{(g)})\;
   厳密: $V_w(\hat\sigma^2)=\hat m$、閉形式: $\hat\sigma^2=\hat m$（$\hat m$ は期待度数の 2 次モーメント）。
   報告する `var` は格子で打ち切る前の正規分布のパラメタであり、格子上の分布の分散は $V_w(\hat\sigma^2)$ である。
   平均・分散が大きい群（M2 の焦点群など）では打ち切りの影響が平均にも及ぶので、格子幅の選択が結果に効く。
+  **決定（2026-12-23）: 潜在分布のパラメタを共有する群は 1 つのブロックで解く。** 表で複数の群の同じ行に同じ `free_id` を
+  付けると、$Q^{\text{lat}}=\sum_g Q_g^{\text{lat}}$ は群ごとに分かれない。共有のある群の集合 $S$ について
+  $\sum_{g\in S}Q_g^{\text{lat}}$ を、その群の異なる自由パラメタすべての上で 1 回の Newton で最大化する
+  （`_m_step_shared_latent`。Davidian 曲線と混合正規も同じ）。残りの群は今までどおり `vmap` で解き、共有がなければ計算は
+  変わらない。潜在回帰は §34.11 の経路のまま。以前は群ごとに解いた値を最後の群が上書きし、対数尤度が下がって推定値が
+  誤っていた。表を拒否しないのは、等値制約が `free_id` の本来の使い方で（§5.1）、情報行列や MH-RM は $\eta$ で微分する
+  ので共有を正しく扱えていたため。NumPy で書いた格子の対数尤度の直接最大化と照合する（`tests/test_shared_latent.py`）。
 - **Empirical Histogram (EH)**（`EmpiricalHistogram(*, min_weight=1e-10)`；Woods, 2007；§15.34–§15.38）:
   各群の潜在分布を固定求積格子 $\theta_1<\dots<\theta_Q$（既定は $[-6,6]$ の等間隔 61 点）上の離散重み
   $w_{g1},\dots,w_{gQ}$ で表し、空節点でも $\log w_{gq}$ が常に有限になるよう設定可能な正の下限
@@ -8793,9 +8800,9 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
    - パラメタの表では、`mean` の行に `NormalPrior`、`var` の行に `InverseWishartPrior` を入れる。$p\ge2$ では群の
      `var_*` と `cor_*` の全行に同じオブジェクトを入れ、食い違えば `SpecificationError`。`_has_priors`・AIC / BIC の
      警告・`summary()` の「MAP」表示・DIF と尤度比検定の扱いは、この列を見ているので追従する。
-   - 群間で `free_id` を共有する潜在分布の行に事前分布があれば `SpecificationError`。潜在分布の M-step は群ごとに独立に
-     解くので、共有した値の更新がそもそも正しくない（事前分布がなくても対数尤度が下がる。実装時に見つけた既存の不具合で、
-     別に直す）。
+   - 群間で `free_id` を共有する潜在分布の行に事前分布があれば `SpecificationError`（まだ対応しない）。共有のある群でも、
+     共有していないパラメタには付けられる。§4.4 のまとめて解く Newton が、異なる自由パラメタごとに対数事前密度を
+     1 回だけ足す。
    - JSON に `InverseWishartPrior` を加え、`schema_version` を 22 に上げる（旧版も読める）。
 8. **範囲。** 格子を使う BA-EM（EM、SQUAREM、Anderson 加速）の `Normal`。$p=1$ と、`with_factors`（$p\ge2$）。次は
    `SpecificationError`: `EmpiricalHistogram`・`DavidianCurve`・`NormalMixture`、バイファクターと two-tier、探索的モデル、

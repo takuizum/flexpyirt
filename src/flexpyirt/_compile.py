@@ -1313,6 +1313,25 @@ def _check_latent_prior(prior: object, param: str, model: Model, where: str) -> 
         )
 
 
+def _with_shared_groups(latent: LatentBlock) -> LatentBlock:
+    """Record the groups that share a free latent parameter, for the joint M-step (DESIGN §4.4)."""
+    index = np.asarray(latent.free_index)
+    ids, n_rows = np.unique(index[index >= 0], return_counts=True)
+    if latent.n_covariates > 0 or not np.any(n_rows > 1):
+        return latent  # a latent regression solves every group jointly already
+    groups = np.flatnonzero(np.isin(index, ids[n_rows > 1]).any(axis=1))
+    sub = index[groups]
+    slots, first = np.unique(sub, return_index=True)
+    slots, first = slots[slots >= 0], first[slots >= 0]
+    return replace(
+        latent,
+        shared_groups=jnp.asarray(groups, dtype=jnp.int32),
+        shared_slots=jnp.asarray(slots, dtype=jnp.int32),
+        shared_lower=latent.lower[groups].ravel()[first],
+        shared_upper=latent.upper[groups].ravel()[first],
+    )
+
+
 def _validate_shared_free_ids(t: pd.DataFrame) -> None:
     """Verify rows sharing a ``free_id`` agree in prior and ``(lower, upper)`` (DESIGN §16.1).
 
@@ -1355,7 +1374,7 @@ def _validate_shared_free_ids(t: pd.DataFrame) -> None:
             and rows_f["item"].iloc[0] == LATENT_ITEM
             and any(p is not None for p in priors_f)
         ):
-            # The latent M-step solves each group on its own (DESIGN.md §53).
+            # Not supported yet (DESIGN.md §53).
             raise SpecificationError(
                 f"free_id {fid_val} is a latent-distribution parameter shared across groups; it "
                 "cannot have a prior."
@@ -2603,6 +2622,7 @@ def compile_problem(
             n_covariates=len(model.latent_regression),
             **regression,
         )
+    latent = _with_shared_groups(latent)
     priors_block = PriorBlock(
         kind=jnp.asarray(prior_kind, dtype=jnp.int32),
         param1=jnp.asarray(prior_p1, dtype=float),

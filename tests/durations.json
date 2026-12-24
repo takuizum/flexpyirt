@@ -187,6 +187,7 @@
   "test_scaffold": 13.5,
   "test_screening": 35.1,
   "test_shards": 0.3,
+  "test_shared_latent": 70.0,
   "test_somala": 1128.5,
   "test_sparse_grid": 0.6,
   "test_trace_em": 35.1,
