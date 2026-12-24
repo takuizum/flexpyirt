@@ -11338,7 +11338,14 @@ asymptotic standard errors and compares them with those of the other methods. It
 
       Coefficients: means within 0.18 SD, SD ratios 1.00–1.20. The largest is the intercept of
       $\log a$ (0.76 without the target's error): a robust curve link of each draw estimates $A$
-      less precisely than the joint posterior, and its SDs say so. @@G_EN@@
+      less precisely than the joint posterior, and its SDs say so.
+
+      *Against the pooled fit of item 11 (g)*, whose three periods are one population: median SD
+      ratios 1.15 / 1.38 (anchors), 1.03 / 1.07 (unique, reference), 1.09 / 1.25 (unique, linked),
+      means within 0.57 SD. This is not a defect: that fit is told that the periods share one scale,
+      and an estimated link does not know it. The scales found from the persons, as fixed constants, give
+      1.00 / 1.00, 1.04 / 1.08 and 1.03 / 1.10. So (g) checks the combination, and the posterior
+      with free populations checks the links.
 
 ## 50. Verbose reports of internal state (`verbose=`)
 
