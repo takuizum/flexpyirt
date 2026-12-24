@@ -71,7 +71,8 @@ class ConsensusResult:
     period_mean : numpy.ndarray, shape (n_periods, n_items, 2)
         Each period's posterior mean on the reference scale (NaN where absent).
     period_cov : numpy.ndarray, shape (n_periods, n_items, 2, 2)
-        Each period's posterior covariance on the reference scale (NaN where absent).
+        Each period's posterior covariance on the reference scale (NaN where absent); with
+        ``target_uncertainty=True`` the reference's is without the error of its own scale.
     prior_mean : numpy.ndarray, shape (n_periods, 2)
         Each period's prior mean :math:`\tilde{\mathbf m}_m` mapped by its mean link.
     prior_precision : numpy.ndarray, shape (n_periods, 2, 2)
@@ -960,6 +961,11 @@ def consensus_calibration(
             prior_precision[m] = inverse.T @ omega0 @ inverse
         linked_draws[label] = linked
         mean, cov = _moments(summarised)
+        if label == reference and target_uncertainty:
+            # The target itself, and what thinning does to the covariance of the own draws.
+            mean, full_cov = _moments(draws)
+            thinning = np.zeros((n_items, 2, 2))
+            thinning[cols] = full_cov - _moments(own)[1]
         period_mean[m, cols] = mean
         period_cov[m, cols] = cov
 
@@ -1006,6 +1012,8 @@ def consensus_calibration(
                 weights_np, shifts, period_names.index(reference), *reference_draws
             )
         )
+        own_weights = weights_np[period_names.index(reference)]
+        extra = extra + own_weights @ thinning @ np.swapaxes(own_weights, -1, -2)
         # Items at the fallback prior do not depend on the links.
         cov_np = cov_np + np.where(fallback[:, None, None], 0.0, extra)
         bad_items = np.flatnonzero(np.linalg.eigvalsh(cov_np)[:, 0] <= 0.0)

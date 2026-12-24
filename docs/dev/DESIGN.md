@@ -10662,7 +10662,8 @@ and (c) of item 1 with one fixed prior per period. The population layer of the p
       linked draws depend on the reference data, which item 16 counts again through
       $\Lambda_{\mathrm{ref}}$. The cost of the mean: the link ignores the uncertainty of the
       reference's anchor estimates (of the order of an anchor's posterior variance divided by the
-      number of anchors). Paired draws are open (item 18).
+      number of anchors). Item 21 adds it after the
+      combination; paired draws do not repair it.
     - *Thinning.* `n_link_draws=200` (the paper's number) draws are taken at evenly spaced
       positions $\mathrm{round}(\mathrm{linspace}(0,CT-1,S))$ of the $C$ chains of $T$ draws
       concatenated in order; `None` takes all. Deterministic, so no key. The reference period is not
@@ -10752,9 +10753,7 @@ and (c) of item 1 with one fixed prior per period. The population layer of the p
     and `fallback`. Not written to JSON. **Covered:** the logistic and probit 2PL, one factor, one
     group. **Open:** Rasch (its slopes are fixed at 1, so a link with $A\ne1$ leaves the model),
     3PL (the Beta prior of $g$ is not Gaussian) and the graded model (ordered thresholds), several
-    factors, multiple-group results, linking through an intermediate period, paired-draw links,
-    $(\log a,d)$ moments, anchor weights, the uncertainty of the link in the prior transform, the
-    understated posterior SDs of the anchors (item 20). Fits with `item_covariates=` are rejected:
+    factors, multiple-group results, linking through an intermediate period, $(\log a,d)$ moments, anchor weights, the uncertainty of the link in the prior transform. Fits with `item_covariates=` are rejected:
     their prior is hierarchical, and their consensus is stage 3's `consensus_population` (§49; #331).
 19. **Validation (V102).** `tests/test_consensus.py`; the simulations are marked slow.
     - (a) *Algebra.* `combine_gaussian` against a NumPy loop over items and periods (absent
@@ -10805,8 +10804,7 @@ and (c) of item 1 with one fixed prior per period. The population layer of the p
       less than the anchors' posterior on the reference scale; and the link's target is the
       reference's mean (item 13), so the reference's anchor uncertainty does not enter the link.
       The pooled fit instead carries the uncertainty of the focal groups' means and SDs into
-      every anchor. A correction (for instance adding the spread of the links to the anchors'
-      covariance, or paired-draw links) is open (item 18). Not a nightly test: it takes about
+      every anchor. Corrected in item 21; the table is `target_uncertainty=False`. Not a nightly test: it takes about
       15 minutes.
     - (d) 3 replications (seeds 101–103):
 
@@ -10825,6 +10823,40 @@ and (c) of item 1 with one fixed prior per period. The population layer of the p
       loss does the work. The nightly test is
       replication 1: the error of $A$ below 0.1 and below the squared loss's, and the unique
       items' slope RMSE below the squared loss's.
+21. **The error of the links' target (`target_uncertainty=True`, 2026-12-24).** The anchors' SDs of
+    item 20 are too small because the reference's posterior means, the target of every link, have an
+    error that moves all linked items together, and independent per-item summaries average it away.
+    The mechanism, the correction and the case where it is exact are §49.14; here it is applied in
+    $(a,d)$. The reference's own draws are linked onto their means with each period's anchors, enter
+    item 17 after that link, and
+    $\operatorname{Cov}(\boldsymbol\xi_j)=\boldsymbol\Lambda_{cj}^{-1}+\operatorname{Cov}_s
+    (\mathbf u_{sj})-\mathbf W_{rj}\operatorname{Cov}_s(\boldsymbol\xi^{\mathrm L}_{rsj})
+    \mathbf W_{rj}^\top$ with $\mathbf W_{mj}=\boldsymbol\Lambda_{cj}^{-1}\Lambda_{mj}$.
+    - *Candidates compared* on the pooled fit of item 20 (c) (seed 1, all 2,000 draws linked,
+      pseudo-Huber; median of $\text{SD}/\text{SD}_{\text{pooled}}$, $a$ / $d$):
+
+      | | anchors | unique, reference | unique, linked |
+      |---|---|---|---|
+      | as item 17 | 0.85 / 0.74 | 1.01 / 0.99 | 0.95 / 0.89 |
+      | spread of each period's links added to its covariances | 0.91 / 0.82 | 1.01 / 0.99 | 1.02 / 1.01 |
+      | paired-draw links | 0.90 / 0.82 | 1.01 / 0.99 | 1.00 / 1.01 |
+      | spread added to the anchors after the combination | 1.04 / 1.07 | 1.01 / 0.99 | 0.95 / 0.89 |
+      | **this item** | 0.99 / 1.01 | 1.01 / 0.99 | 1.01 / 1.01 |
+
+      The first two candidates of item 20 do not repair the anchors: they treat a common error as
+      an independent one per period. The unique items did not agree either: the median of item 20
+      mixes the reference's (right) with the linked periods' (0.89 in $d$).
+    - *As implemented* (`n_link_draws=200`): anchors 1.00 / 1.02 (range 0.95–1.06), unique items
+      1.01 / 1.00 (0.90–1.20); with 1,000 draws 0.99 / 1.01 (0.97–1.04) and 1.02 / 1.00
+      (0.96–1.10). The range at 200 draws is Monte Carlo error of the covariances. Means within
+      0.34 SD and the RMSE (0.094 / 0.101; pooled 0.096 / 0.096) as before.
+    - *Decision: on by default*; `target_uncertainty=False` is the paper's combination. The
+      self-links use `n_link_draws` draws of the reference; its means and the covariance of its own
+      draws use all, so an item that only the reference has keeps exactly its own posterior
+      (tested). `period_cov` of the reference is without its scale error. Items at the fallback prior are not changed.
+    - *Validation.* `tests/test_consensus.py` compares the SDs with a joint posterior with free
+      links computed directly in $(a,d)$ (Gauss–Newton; ratios within 0.90–1.12, and below 0.8 for
+      the anchors' $d$ without the correction). The pooled comparison is one data set, in the study.
 
 ## 48. Precision-weighted linking (#315)
 
