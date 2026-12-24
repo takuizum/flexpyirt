@@ -417,8 +417,10 @@ Each item is checked when its comparison passes the nightly CI.
 - [ ] The error of the links' target in `consensus_calibration` (`target_uncertainty=True`; DESIGN §47.21): SDs of the
   anchors and unique items against a joint posterior with free links (V102 e), and the pooled fit of V102c (a study:
   median SD ratios 1.00–1.02).
+- [ ] Consensus calibration of graded periods (experimental; DESIGN §47.23): V102g, against a joint posterior with
+  free links and against one pooled Gibbs fit (slow).
 - [ ] Open (DESIGN §47.10, §47.18): robust `link_multiple()` with free common item parameters
-  (sirt's form), several factors, anchor weights; for consensus calibration Rasch, 3PL and graded
+  (sirt's form), several factors, anchor weights; for consensus calibration Rasch and 3PL
   periods, multiple-group results, links through an intermediate period, $(\log a, d)$ moments.
 
 ## Gibbs sampling (experimental; DESIGN §43)

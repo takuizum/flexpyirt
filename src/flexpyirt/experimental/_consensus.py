@@ -20,9 +20,11 @@ from jax import Array
 from jax.scipy.special import log_ndtr
 
 from flexpyirt._linking import LinkingFamily, LinkingProblem, LinkLoss, solve_linking
-from flexpyirt.items import DichotomousKernel, _linear_predictor
+from flexpyirt.experimental._gibbs import _log_prob_between
+from flexpyirt.items import DichotomousKernel, GradedKernel, ItemKernel, _linear_predictor
 
 __all__ = [
+    "GradedProbitKernel",
     "ProbitKernel",
     "combine_gaussian",
     "link_draws",
@@ -51,38 +53,75 @@ class ProbitKernel(DichotomousKernel):
         return jnp.stack([log_ndtr(-z), log_ndtr(z)], axis=-1)
 
 
-def mean_mean_start(source: Array, target: Array) -> Array:
-    r"""Mean–mean starting constants of one 2PL draw (Loyd & Hoover, 1980).
+_CUT_LIMIT = 1.0e3
+"""Finite stand-in for the infinite outer cut points inside differentiated code."""
+
+
+@dataclass(frozen=True)
+class GradedProbitKernel(GradedKernel):
+    r"""Normal-ogive graded kernel in slope–intercept form, for linking only (DESIGN.md §47.23).
+
+    .. math::
+        P(y\ge k\mid\theta)=\Phi(a\theta+d_k),\quad k=1,\dots,K-1,\qquad d_1>\dots>d_{K-1}
+
+    (Samejima, 1969; the model of :func:`~flexpyirt.experimental.gibbs_probit_graded`). With
+    :math:`K=2` it is :class:`ProbitKernel`.
+    """
+
+    def log_prob(self, theta: Array, params: Array) -> Array:
+        """Return ``(Q, n_categories)`` category log-probabilities."""
+        z = _linear_predictor(theta, params[: self.n_factors], self.n_factors)
+        z = z[:, None] + params[None, self.n_factors :]
+        outer = jnp.full((z.shape[0], 1), _CUT_LIMIT, dtype=z.dtype)
+        lower = jnp.concatenate([z, -outer], axis=1)
+        upper = jnp.concatenate([outer, z], axis=1)
+        # Phi(u) - Phi(l) = Phi(-l) - Phi(-u): the side where both terms are small, so that far
+        # nodes give a finite logarithm and finite derivatives.
+        flip = lower + upper > 0.0
+        return _log_prob_between(jnp.where(flip, -upper, lower), jnp.where(flip, -lower, upper))
+
+
+def mean_mean_start(sources: tuple[Array, ...], targets: tuple[Array, ...]) -> Array:
+    r"""Mean–mean starting constants of one draw (Loyd & Hoover, 1980).
 
     .. math::
         A_0=\frac{\sum_j|a_j^{\mathrm{src}}|}{\sum_j|a_j^{\mathrm{tgt}}|},\qquad
-        B_0=\bar b^{\mathrm{tgt}}-A_0\,\bar b^{\mathrm{src}},\qquad b_j=-d_j/a_j,
+        B_0=\bar b^{\mathrm{tgt}}-A_0\,\bar b^{\mathrm{src}},\qquad b_j=-\bar d_j/a_j,
 
-    the formula of :func:`flexpyirt.linking.link` for dichotomous anchors.
+    the formula of :func:`flexpyirt.linking.link` for dichotomous anchors; for a graded item
+    :math:`\bar d_j` is the mean of its thresholds.
 
     Parameters
     ----------
-    source, target : Array, shape (J, 2)
-        Anchor parameters :math:`(a_j, d_j)` on the source and target scales.
+    sources, targets : tuple of Array, shape (J_f, K_f)
+        Anchor parameters :math:`(a_j, d_{j1}, \dots)` on the source and target scales, one array
+        per number of categories :math:`K_f`.
 
     Returns
     -------
     Array, shape (2,)
         :math:`(A_0, B_0)`; :math:`(1, 0)` where the formula is not finite or :math:`A_0\le0`.
     """
-    a_src, a_tgt = source[:, 0], target[:, 0]
+
+    def slope_and_difficulty(families: tuple[Array, ...]) -> tuple[Array, Array]:
+        slope = jnp.concatenate([params[:, 0] for params in families])
+        intercept = jnp.concatenate([jnp.mean(params[:, 1:], axis=1) for params in families])
+        return slope, -intercept / slope
+
+    a_src, b_src = slope_and_difficulty(sources)
+    a_tgt, b_tgt = slope_and_difficulty(targets)
     a0 = jnp.sum(jnp.abs(a_src)) / jnp.sum(jnp.abs(a_tgt))
     a0 = jnp.where(jnp.isfinite(a0) & (a0 > 0.0), a0, 1.0)
-    b0 = jnp.mean(-target[:, 1] / a_tgt) - a0 * jnp.mean(-source[:, 1] / a_src)
+    b0 = jnp.mean(b_tgt) - a0 * jnp.mean(b_src)
     b0 = jnp.where(jnp.isfinite(b0), b0, 0.0)
     return jnp.stack([a0, b0])
 
 
-@functools.partial(jax.jit, static_argnames=("kernel", "loss"))
+@functools.partial(jax.jit, static_argnames=("kernels", "loss"))
 def link_draws(
-    kernel: DichotomousKernel,
-    draws: Array,
-    target: Array,
+    kernels: tuple[ItemKernel, ...],
+    draws: tuple[Array, ...],
+    targets: tuple[Array, ...],
     nodes: Array,
     weights: Array,
     start: Array,
@@ -97,7 +136,7 @@ def link_draws(
     For each draw :math:`s`, :math:`(A_s, B_s)` minimises
 
     .. math::
-        H_\rho(A,B)=\sum_q w_q\sum_{j}\sum_{k=0}^{1}
+        H_\rho(A,B)=\sum_q w_q\sum_{j}\sum_{k=0}^{K_j-1}
         \rho\Big(P_{jk}(\theta_q;\xi_j^{\mathrm{tgt}})
         -P_{jk}\big((\theta_q-B)/A;\xi_{sj}\big)\Big)
 
@@ -107,12 +146,12 @@ def link_draws(
 
     Parameters
     ----------
-    kernel : DichotomousKernel
-        Static item kernel (logistic, or :class:`ProbitKernel`).
-    draws : Array, shape (S, J, 2)
-        Anchor parameters :math:`(a, d)` of each draw on its own scale.
-    target : Array, shape (J, 2)
-        Anchor parameters on the target scale.
+    kernels : tuple of ItemKernel
+        Static item kernels, one per number of categories :math:`K_f`.
+    draws : tuple of Array, shape (S, J_f, K_f)
+        Anchor parameters :math:`(a, d_1, \dots)` of each draw on its own scale, per kernel.
+    targets : tuple of Array, shape (J_f, K_f)
+        Anchor parameters on the target scale, per kernel.
     nodes, weights : Array, shape (Q,)
         Target-scale nodes and weights summing to 1.
     start : Array, shape (S, 2)
@@ -133,29 +172,34 @@ def link_draws(
     converged : Array, shape (S,), bool
         Whether each solve met the gradient tolerance.
     """
-    n_anchors = target.shape[0]
-    free_index = jnp.arange(2 * n_anchors, dtype=jnp.int32).reshape(n_anchors, 2)
-    problem = LinkingProblem(
-        families=(
+    families = []
+    offset = 0
+    for kernel, target in zip(kernels, targets, strict=True):
+        free_index = offset + jnp.arange(target.size, dtype=jnp.int32).reshape(target.shape)
+        offset += target.size
+        families.append(
             LinkingFamily(
                 kernel=kernel,
                 src_params=jnp.zeros_like(target),
                 tgt_params=target,
                 src_free_index=free_index,
                 tgt_free_index=jnp.full_like(free_index, -1),
-            ),
-        ),
+            )
+        )
+    problem = LinkingProblem(
+        families=tuple(families),
         tgt_nodes=nodes,
         tgt_weights=weights,
         src_nodes=nodes,
         src_weights=weights,
     )
-    eta_t = jnp.zeros((0,), dtype=target.dtype)
+    eta_t = jnp.zeros((0,), dtype=nodes.dtype)
+    eta_s = jnp.concatenate([d.reshape(d.shape[0], -1) for d in draws], axis=1)
 
     def one(draw: Array, ab0: Array) -> tuple[Array, Array, Array]:
         ab, crit, _, _, conv = solve_linking(
             problem,
-            draw.reshape(-1),
+            draw,
             eta_t,
             ab0,
             method="haebara",
@@ -167,30 +211,32 @@ def link_draws(
         )
         return ab, crit, conv
 
-    return jax.vmap(one)(draws, start)
+    return jax.vmap(one)(eta_s, start)
 
 
 def transform_draws(draws: Array, constants: Array) -> Array:
-    r"""Put 2PL draws on the target scale: :math:`a^*=a/A_s`, :math:`d^*=d-aB_s/A_s`.
+    r"""Put draws on the target scale: :math:`a^*=a/A_s`, :math:`d_k^*=d_k-aB_s/A_s`.
 
     The slope–intercept transform of :func:`flexpyirt._linking.transform_kernel_params` under
     :math:`\theta^*=A\theta+B` (Kolen & Brennan, 2014), one :math:`(A_s,B_s)` per draw.
 
     Parameters
     ----------
-    draws : Array, shape (S, J, 2)
-        :math:`(a, d)` of each item in each draw.
+    draws : Array, shape (S, J, P)
+        :math:`(a, d)`, or :math:`(a, d_1, \dots)` of the graded model, of each item in each
+        draw; NaN beyond an item's last threshold stays NaN.
     constants : Array, shape (S, 2)
         :math:`(A_s, B_s)` of each draw.
 
     Returns
     -------
-    Array, shape (S, J, 2)
+    Array, shape (S, J, P)
     """
     a_const = constants[:, 0, None]
     b_const = constants[:, 1, None]
     slope = draws[..., 0] / a_const
-    return jnp.stack([slope, draws[..., 1] - slope * b_const], axis=-1)
+    shift = slope * b_const
+    return jnp.concatenate([slope[..., None], draws[..., 1:] - shift[..., None]], axis=-1)
 
 
 @jax.jit

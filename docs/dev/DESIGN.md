@@ -10856,9 +10856,9 @@ and (c) of item 1 with one fixed prior per period. The population layer of the p
     link), `screening` (a DataFrame per period and candidate anchor: $\hat R$ of $a$ and $d$, the
     purification residual and the reason an anchor was dropped), `settings`. `summary()` gives
     `mean`, `sd`, `q2.5`, `q97.5` (Gaussian) per (`parameter` $\in\{a,d\}$, `item`), `n_periods`
-    and `fallback`. Not written to JSON. **Covered:** the logistic and probit 2PL, one factor, one
-    group. **Open:** Rasch (its slopes are fixed at 1, so a link with $A\ne1$ leaves the model),
-    3PL (the Beta prior of $g$ is not Gaussian) and the graded model (ordered thresholds), several
+    and `fallback`. Not written to JSON. **Covered:** the logistic and probit 2PL and the probit graded
+    model (item 23), one factor, one group. **Open:** Rasch (its slopes are fixed at 1, so a link with $A\ne1$ leaves the model),
+    3PL (the Beta prior of $g$ is not Gaussian), several
     factors, multiple-group results, linking through an intermediate period, $(\log a,d)$ moments, anchor weights, the uncertainty of the link in the prior transform. Fits with `item_covariates=` are rejected:
     their prior is hierarchical, and their consensus is stage 3's `consensus_population` (§49; #331).
 19. **Validation (V102).** `tests/test_consensus.py`; the simulations are marked slow.
@@ -10964,6 +10964,46 @@ and (c) of item 1 with one fixed prior per period. The population layer of the p
     - *Validation.* `tests/test_consensus.py` compares the SDs with a joint posterior with free
       links computed directly in $(a,d)$ (Gauss–Newton; ratios within 0.90–1.12, and below 0.8 for
       the anchors' $d$ without the correction). The pooled comparison is one data set, in the study.
+
+23. **Graded periods (2026-12-24).** `consensus_calibration()` takes results of
+    `gibbs_probit_graded()`. The parameters of item $j$ are
+    $\boldsymbol\xi_j=(a_j,d_{j1},\dots,d_{j,K_j-1})$, $K_j$ values.
+    - *Why the treatment of item 17 carries over.* The prior is a product of normals restricted to
+      $a_j>0$ and $d_{j1}>\dots>d_{j,K_j-1}$. The link, $a_j^*=a_j/A$ and $d_{jk}^*=d_{jk}-a_jB/A$,
+      is linear in $\boldsymbol\xi_j$ and shifts every threshold of an item alike, so it keeps the
+      sign and the order. The restriction is then the same indicator in every period and in the
+      consensus prior, and leaves the product of the likelihoods as $a_j>0$ does. The map of the
+      prior is $T_m=\begin{pmatrix}1/A&\mathbf 0^\top\\-(B/A)\mathbf 1&\mathbf I\end{pmatrix}$, and
+      items 17 and 21 hold with $K_j$ in place of 2.
+    - *Links.* The Haebara criterion of item 14 over all categories, with the normal-ogive graded
+      kernel `_consensus.GradedProbitKernel`; one family of the linking problem per $K_j$. Start:
+      mean–mean with $b_j=-\bar d_j/a_j$.
+    - *Screening.* The $\hat R$ of an anchor is the largest of its parameters (`rhat_d`: of its
+      thresholds). The mean–sigma step uses every threshold $b_{jk}=-d_{jk}/a_j$ of the kept anchors
+      (Cohen & Kim, 1998); an item's residual is the root mean square over its thresholds, so items
+      are dropped whole. With $K_j=2$ this is item 15.
+    - *Categories.* An item must have the same $K_j$ in every period. The sampler's default is the
+      highest observed code, so the error message points to `n_categories=`. Periods of different
+      models are rejected; a two-category item of the graded sampler is the probit 2PL.
+    - *Result.* The last axes of `mean`, `cov`, `rhat` and the period arrays have length
+      $\max_jK_j$, NaN beyond an item's last threshold; `n_categories` and `parameter_names`
+      (`a`, `d1`, `d2`, …) are new. 2PL results are unchanged (every array bitwise equal on a
+      synthetic case, logistic and probit). `prior_precision` is that of an item with the most
+      categories; an item with fewer uses the margin (the leading block of the covariance).
+    - *Limit.* The Gaussian summary does not know the restriction. Where a category is hardly
+      observed, the period's posterior of the neighbouring thresholds is shaped by the order
+      restriction, and that part is counted once per period. In the extreme, a three-category item
+      with no data in two periods, the consensus gap $d_1-d_2$ is 22% too large and the SDs of the
+      thresholds 5% too small (from the moments of two ordered normals). With data in every
+      category the restriction does not act.
+    - `link_periods()` stays with the 2PL: `consensus_population()` has a prior on $(\log a,b)$ only.
+    - *Validation (V102g).* `tests/test_consensus_graded.py`: the kernel against NumPy, two-category
+      items against the probit 2PL, exact recovery of the links, the SDs against a joint posterior
+      with free links (ratios 0.88–1.14, median within 4% of 1), and one pooled fit. In the pooled
+      comparison (two periods of 1,000 persons, 9 anchors and 6 unique items per period, 2 to 4
+      categories) the means agree within 0.24 SD and the median SD ratios are 1.01 / 1.01 for the
+      anchors ($a$ / thresholds) and 1.00 / 0.99 for the unique items (range 0.94–1.07). It is one
+      data set.
 
 ## 48. Precision-weighted linking (#315)
 
