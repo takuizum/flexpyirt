@@ -91,6 +91,7 @@ MultipleLinkMethod = Literal[
     "mean_geometric_mean",
     "likelihood",
     "independent_likelihood",
+    "joint_haebara",
 ]
 
 _N_HALVINGS = 40

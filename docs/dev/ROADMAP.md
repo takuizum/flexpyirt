@@ -404,6 +404,8 @@ Each item is checked when its comparison passes the nightly CI.
 - [ ] Recovery of the constants when anchors drift, against the squared loss, and the default
   `huber_scale` = 0.03 (V98e; DESIGN §47.7, §47.8). The comparison with `screen_common_items()` is
   not run yet.
+- [ ] `link_multiple(method="joint_haebara")`: simultaneous Haebara linking with free common item
+  parameters and the robust losses (V107, sirt's `linking.haebara`; DESIGN §47.10).
 - [x] Consensus calibration, stage 2 (experimental, `flexpyirt.experimental.consensus_calibration`;
   DESIGN §47.11–§47.19): each period's 2PL posterior draws linked draw by draw onto a reference
   period with the robust Haebara link (anchors screened by R-hat and mean–sigma purification),
@@ -412,8 +414,7 @@ Each item is checked when its comparison passes the nightly CI.
   the per-draw links against `link()` on fixed fits), V102d (recovery under anchor drift; slow) and
   V102c (agreement with a pooled multiple-group Gibbs fit; a study, not in CI: means agree, the
   anchors' SDs are 15–25% too small, DESIGN §47.20).
-- [ ] Open (DESIGN §47.10, §47.18): robust `link_multiple()` with free common item parameters
-  (sirt's form), several factors, anchor weights; for consensus calibration Rasch, 3PL and graded
+- [ ] Open (DESIGN §47.10, §47.18): several factors, anchor weights; for consensus calibration Rasch, 3PL and graded
   periods, multiple-group results, links through an intermediate period, paired-draw links,
   $(\log a, d)$ moments, and passing stage 2's per-draw links to stage 3's `consensus_population`
   (§49.12).

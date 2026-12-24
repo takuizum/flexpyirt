@@ -16,6 +16,7 @@ import re
 import warnings
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import Any, overload
 
 import jax
@@ -39,6 +40,8 @@ from flexpyirt._linking import (
     PairLinkMethod,
     compose_constants,
     inverse_constants,
+    joint_linking_jacobian,
+    joint_linking_start,
     likelihood_linking_criterion,
     likelihood_linking_jacobian,
     likelihood_linking_parameters,
@@ -56,6 +59,7 @@ from flexpyirt._linking import (
     precision_weighted_mask,
     precision_weighted_n_locations,
     proportional_fit,
+    solve_joint_linking,
     solve_likelihood_linking,
     solve_linking,
     solve_multidim_linking,
@@ -695,8 +699,8 @@ class LinkResult:
         when one was used (for a link from :func:`link_multiple`, the criterion over all forms;
         NaN for its moment methods, for ``"precision_weighted"`` and for :func:`link_chain`).
     method : {"haebara", "stocking_lord", "precision_weighted", "mean_mean", \
-"mean_geometric_mean", "likelihood", "independent_likelihood"}
-        Linking method used (the last four only from :func:`link_multiple`; for
+"mean_geometric_mean", "likelihood", "independent_likelihood", "joint_haebara"}
+        Linking method used (the last five only from :func:`link_multiple`; for
         :func:`link_chain`, the first link's).
     symmetric : bool
         Whether the symmetric (two-direction) criterion was minimized.
@@ -704,8 +708,9 @@ class LinkResult:
         Family of :math:`\mathbf A` (always ``"diagonal"`` for unidimensional models, where the
         three coincide).
     loss : {"squared", "power", "pseudo_huber"}
-        Loss of the Haebara criterion (``"squared"`` for every other method; DESIGN.md §47). For
-        :func:`link_chain`, the first link's, like ``method`` and ``loss_parameters``.
+        Loss of the ``"haebara"`` or ``"joint_haebara"`` criterion (``"squared"`` otherwise;
+        DESIGN.md §47). For :func:`link_chain`, the first link's, like ``method`` and
+        ``loss_parameters``.
     loss_parameters : dict
         Parameters of a robust loss: ``{"power": p, "smoothing": eps}`` or
         ``{"huber_scale": delta}`` (empty for ``"squared"``).
@@ -2007,11 +2012,14 @@ _MULTIPLE_LINK_METHODS: tuple[str, ...] = (
     "mean_geometric_mean",
     "likelihood",
     "independent_likelihood",
+    "joint_haebara",
 )
 _LIKELIHOOD_LINK_METHODS: tuple[str, ...] = ("likelihood", "independent_likelihood")
 
 _solve_multiple_linking = jax.jit(solve_multiple_linking, static_argnames=("method",))
 _solve_likelihood_linking = jax.jit(solve_likelihood_linking)
+_solve_joint_linking = jax.jit(solve_joint_linking, static_argnames=("loss",))
+_joint_linking_jacobian = jax.jit(joint_linking_jacobian, static_argnames=("loss",))
 _likelihood_linking_criterion = jax.jit(likelihood_linking_criterion)
 _likelihood_linking_jacobian = jax.jit(likelihood_linking_jacobian)
 _likelihood_parameters_jacobian = jax.jit(jax.jacfwd(likelihood_linking_parameters))
@@ -2036,7 +2044,7 @@ class MultipleLinkResult:
         Name of the base form (:math:`A=1`, :math:`B=0`; :math:`\mathbf A=\mathbf I`,
         :math:`\boldsymbol\beta=\mathbf 0` for :math:`D>1` factors).
     method : {"haebara", "stocking_lord", "mean_mean", "mean_geometric_mean", "likelihood", \
-"independent_likelihood"}
+"independent_likelihood", "joint_haebara"}
         Linking method.
     links : dict of str to LinkResult
         For every form other than the base, the link :math:`\theta_{\text{base}}=A_t\theta_t+B_t`
@@ -2066,6 +2074,10 @@ class MultipleLinkResult:
         likelihood-based methods, of the criterion divided by its largest weight, as ``tol``).
     common_items : tuple of str
         Items in at least two forms, used for linking.
+    loss : {"squared", "power", "pseudo_huber"}
+        Loss of the ``"joint_haebara"`` criterion (``"squared"`` for every other method).
+    loss_parameters : dict
+        Parameters of a robust loss, as in :class:`LinkResult` (empty for ``"squared"``).
     """
 
     forms: tuple[str, ...]
@@ -2080,6 +2092,8 @@ class MultipleLinkResult:
     grad_norm: float
     common_items: tuple[str, ...]
     transformation: LinkTransformation = "diagonal"
+    loss: LinkLoss = "squared"
+    loss_parameters: dict[str, float] = field(default_factory=dict)
 
     def between(self, source: str, target: str) -> LinkResult:
         r"""Return the link from form ``source`` onto form ``target``'s scale.
@@ -2111,6 +2125,13 @@ class MultipleLinkResult:
             return self.links[target].inverse()
         return link_chain([self.links[source], self.links[target].inverse()])
 
+    def _loss_text(self) -> str:
+        """Return the robust loss for the summaries (empty for the squared one)."""
+        if self.loss == "squared":
+            return ""
+        params = ", ".join(f"{k}={v:g}" for k, v in self.loss_parameters.items())
+        return f", {self.loss} loss ({params})"
+
     def summary(self, *, digits: int = 4) -> str:
         """Return a readable plain-text summary.
 
@@ -2132,8 +2153,8 @@ class MultipleLinkResult:
         status = "Converged" if self.converged else "NOT converged"
         return "\n".join(
             [
-                f"flexpyirt MultipleLinkResult ({self.method}, {len(self.forms)} forms, "
-                f"base {self.base!r})",
+                f"flexpyirt MultipleLinkResult ({self.method}{self._loss_text()}, "
+                f"{len(self.forms)} forms, base {self.base!r})",
                 f"  Common items:  {len(self.common_items)}",
                 f"  Criterion:     {self.criterion:.{max(digits, 6)}g}",
                 f"  Convergence:   {status} ({self.n_iter} iterations, "
@@ -2158,7 +2179,10 @@ class MultipleLinkResult:
         """HTML summary for Jupyter notebooks."""
         status = "Converged" if self.converged else "NOT converged"
         meta = [
-            ("Method", f"{self.method} ({len(self.forms)} forms, base {self.base})"),
+            (
+                "Method",
+                f"{self.method}{self._loss_text()} ({len(self.forms)} forms, base {self.base})",
+            ),
             ("Common items", str(len(self.common_items))),
             ("Criterion", f"{self.criterion:.6g}"),
             ("Convergence", f"{status} ({self.n_iter} iterations)"),
@@ -2542,6 +2566,10 @@ def link_multiple(
     weights: Any = None,
     tol: float = 1e-10,
     max_iter: int = 200,
+    loss: LinkLoss = "squared",
+    power: float = 1.0,
+    smoothing: float = 1e-3,
+    huber_scale: float = 0.03,
 ) -> MultipleLinkResult:
     r"""Link several separately calibrated forms onto one base scale at once.
 
@@ -2577,6 +2605,20 @@ def link_multiple(
       sum. Every form needs a ``vcov``, and every common item a free slope and a free intercept
       (not Rasch items with a fixed slope); ``"likelihood"`` needs :math:`\mathbf V` positive
       definite. Quadrature is not used.
+    - ``"joint_haebara"`` (Robitzsch, 2020; sirt ``linking.haebara``): the item parameters
+      :math:`(a_j,d_j)` of the common items on the base scale are estimated together with the
+      constants instead of being averages, minimizing
+
+      .. math::
+          \sum_t\sum_qw_{tq}\sum_{j\in t}\sum_{k=0}^1\rho\big(P_{jk}(\theta_{tq};
+          \hat a_{jt},\hat d_{jt})-P_{jk}(\theta_{tq};a_jA_t,\,d_j+a_jB_t)\big).
+
+      With a robust ``loss`` an item that drifted in one form may disagree with the common
+      parameters there and moves the constants little; an average is itself moved by it, so the
+      other methods take no robust loss. Every item of every form counts once (sirt scales the
+      weights of an item to sum to 1 over the forms that contain it). The robust criterion is
+      minimized from the squared solution in stages, as in :func:`link`; for ``power`` below 1 it
+      is not convex, and the result is the minimum reached in this way.
 
     Standard errors are by the delta method over the item parameters of every form (Ogasawara,
     2001; Battauz, 2017): the derivatives of all constants (by the implicit function theorem for
@@ -2586,7 +2628,8 @@ def link_multiple(
     under the model (equateMultiple's ``obsinf = FALSE``; DESIGN.md §35.18). They are NaN, with a
     ``FlexpyirtWarning``, when a form is a rotated exploratory fit (:meth:`FitResult.rotate`),
     whose ``vcov`` leaves out the slopes. Validated against
-    ``equateMultiple::multiec()`` (VALIDATION.md V70, V100).
+    ``equateMultiple::multiec()`` (VALIDATION.md V70, V100), and for ``"joint_haebara"`` against
+    ``sirt::linking.haebara()`` (V107).
 
     Common items must be dichotomous (2PL, Rasch, 3PL or 4PL; their asymptotes are not averaged
     but kept per form, as in equateMultiple). Other items of the forms may be of any built-in
@@ -2613,7 +2656,7 @@ def link_multiple(
     base : int or str, default 0
         Base form: its position in ``results`` or its name.
     method : {"haebara", "stocking_lord", "mean_mean", "mean_geometric_mean", "likelihood", \
-"independent_likelihood"}, default "haebara"
+"independent_likelihood", "joint_haebara"}, default "haebara"
         Linking method (``"haebara"`` or ``"stocking_lord"`` for :math:`D>1` factors).
     transformation : {"diagonal", "orthogonal", "oblique"}, default "diagonal"
         Family of :math:`\mathbf A_t` for :math:`D>1` factors (see :func:`link`); no effect for
@@ -2624,15 +2667,22 @@ def link_multiple(
     groups : list of str or None, optional
         Group of each form in a multiple-group fit (``None`` for a single-group fit).
     nodes, weights : array-like, optional
-        Quadrature on each form's own scale for ``"haebara"`` and ``"stocking_lord"`` (the same for
-        every form; shape ``(Q, D)`` for :math:`D>1` factors; ``weights`` default uniform). Default:
+        Quadrature on each form's own scale for ``"haebara"``, ``"stocking_lord"`` and
+        ``"joint_haebara"`` (the same for every form; shape ``(Q, D)`` for :math:`D>1` factors;
+        ``weights`` default uniform). Default:
         each form's fitted latent distribution. Not accepted by ``"likelihood"`` and
         ``"independent_likelihood"``, which compare no curves.
     tol : float, default 1e-10
         Tolerance on :math:`\|\nabla F\|_\infty` for the criterion and likelihood-based methods
         (for the latter, of the criterion divided by its largest weight).
     max_iter : int, default 200
-        Maximum Newton iterations for the criterion and likelihood-based methods.
+        Maximum Newton iterations for the criterion and likelihood-based methods (per stage for a
+        robust loss).
+    loss : {"squared", "power", "pseudo_huber"}, default "squared"
+        Loss of the category-curve differences, as in :func:`link`. A robust loss needs
+        ``method="joint_haebara"``.
+    power, smoothing, huber_scale : float
+        Parameters of the robust losses, as in :func:`link`.
 
     Returns
     -------
@@ -2646,7 +2696,16 @@ def link_multiple(
         group, a common item that is not dichotomous or has different item models in two forms,
         forms not connected through common items, or, for the likelihood-based methods, a form
         without ``vcov``, a common item with a fixed slope or intercept, or a covariance matrix
-        of the common-item parameters that is not positive definite.
+        of the common-item parameters that is not positive definite; a robust ``loss`` with
+        another method than ``"joint_haebara"``, or arguments of another loss.
+
+    Warns
+    -----
+    ConvergenceWarning
+        If a criterion or likelihood-based method does not converge.
+    FlexpyirtWarning
+        If a form is a rotated exploratory fit, or the solution of ``"joint_haebara"`` is not a
+        strict local minimum (possible for ``power`` below 1); the standard errors are NaN then.
     """
     check_precision()
     forms = _resolve_forms(results, groups)
@@ -2667,6 +2726,18 @@ def link_multiple(
     if method in _LIKELIHOOD_LINK_METHODS and (nodes is not None or weights is not None):
         raise SpecificationError(
             f"method={method!r} compares no curves, so nodes= and weights= do not apply."
+        )
+    loss_parameters = _check_loss(
+        loss,
+        method="haebara",
+        n_factors=1,
+        values={"power": power, "smoothing": smoothing, "huber_scale": huber_scale},
+    )
+    if loss != "squared" and method != "joint_haebara":
+        raise SpecificationError(
+            f"loss={loss!r} needs method='joint_haebara' in link_multiple(): the other methods "
+            "compare every form with an average over forms, which a drifting item moves "
+            "(DESIGN.md §47.10)."
         )
     if transformation not in _LINK_TRANSFORMATIONS:
         raise SpecificationError(
@@ -2861,17 +2932,44 @@ def link_multiple(
             crit_j = _likelihood_linking_criterion(
                 c_j, eta, prob, pairs, jnp.asarray(precision, dtype=float)
             )
+        elif method == "joint_haebara":
+            item_weights = jnp.asarray(present)
+            loss_params_j = _loss_vector(loss, loss_parameters)
+            solver = partial(
+                _solve_joint_linking, prob, eta, tol=float(tol), max_iter=int(max_iter)
+            )
+            c_j, crit_j, grad_j, iter_j, conv_j = solver(
+                joint_linking_start(c0, eta, prob), item_weights
+            )
+            if loss != "squared":
+                for stage in _continuation_stages(loss, loss_parameters):  # DESIGN.md §47.5
+                    c_j, crit_j, grad_j, iter_j, conv_j = solver(
+                        c_j, item_weights, loss=loss, loss_params=stage
+                    )
         else:
             c_j, crit_j, grad_j, iter_j, conv_j = _solve_multiple_linking(
                 prob, eta, c0, method=method, tol=float(tol), max_iter=int(max_iter)
             )
-        c_hat = np.asarray(c_j, dtype=np.float64)
+        # joint_haebara: the item parameters follow the constants.
+        c_hat = np.asarray(c_j, dtype=np.float64)[: 2 * (n_forms - 1)]
         criterion, grad_norm = float(crit_j), float(grad_j)
         n_iter, converged = int(iter_j), bool(conv_j)
         jac = None
         if converged:
             if method in _LIKELIHOOD_LINK_METHODS:
                 jac_j, pd_j = _likelihood_linking_jacobian(c_j, eta, prob, pairs, scaled)
+            elif method == "joint_haebara":
+                jac_j, pd_j = _joint_linking_jacobian(
+                    c_j, eta, prob, item_weights, loss=loss, loss_params=loss_params_j
+                )
+                if not bool(pd_j):
+                    warnings.warn(
+                        "link_multiple('joint_haebara') stopped at a point that is not a strict "
+                        "local minimum of the criterion, so there are no standard errors; use a "
+                        "larger power or smoothing.",
+                        FlexpyirtWarning,
+                        stacklevel=2,
+                    )
             else:
                 jac_j, pd_j = _multiple_linking_jacobian(c_j, eta, prob, method=method)
             jac = np.asarray(jac_j, dtype=np.float64) if bool(pd_j) else None
@@ -2927,6 +3025,8 @@ def link_multiple(
             method=method,
             symmetric=False,
             transformation="diagonal",
+            loss=loss,
+            loss_parameters=loss_parameters,
             converged=converged,
             n_iter=n_iter,
             grad_norm=grad_norm,
@@ -2953,4 +3053,6 @@ def link_multiple(
         n_iter=n_iter,
         grad_norm=grad_norm,
         common_items=tuple(common),
+        loss=loss,
+        loss_parameters=loss_parameters,
     )

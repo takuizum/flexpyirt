@@ -10619,8 +10619,10 @@ existing quadrature grid.
    like `factorcopula/`).
 10. **Open.**
     - The comparison with `screen_common_items()` of item 8 (e).
-    - Robust `link_multiple()`: designed here, kernel written and compared with sirt (V107);
-      the public argument is not decided.
+    - Robust `link_multiple()` (added 2026-12-24): `method="joint_haebara"` with `loss`, `power`,
+      `smoothing` and `huber_scale` as in `link()` (decision, owner 2026-12-24: a method of its
+      own). One factor; the other methods refuse a robust loss. `MultipleLinkResult` and its links
+      gain `loss` and `loss_parameters`.
       - *Why not the present criterion.* `"haebara"` compares each form with the *average* of the
         transformed parameters (Battauz, 2017), and an average is itself moved by a drifting item.
         The common item parameters on the base scale are freed instead (Robitzsch, 2020; sirt's
@@ -10642,15 +10644,17 @@ existing quadrature grid.
         constants and the averaged item parameters, first with the squared loss and then through
         the stages of item 5. For $p<1$ the criterion is not convex in the item parameters: an item
         in two forms that disagree has one minimum near each form, and the averaged start can be a
-        saddle point between them. It is recognised by a Hessian that is not positive definite,
-        and no standard errors are given then.
+        saddle point between them. It is recognised by a Hessian that is not positive definite;
+        a `FlexpyirtWarning` says so and no standard errors are given then.
       - *Standard errors.* $\hat z=(A,B,a,d)$ is a stationary point, so
         $\partial\hat z/\partial\eta^\top=-H_{zz}^{-1}H_{z\eta}$ over the item parameters of every
         form, and the rows of the constants enter the delta method of §35 as for the other methods.
       - *Result (V107).* Four 2PL forms, 24 items in two to four forms, three drifted: the constants
         equal sirt's (4.2.133) to $10^{-8}$ for the squared loss and $p\in\{1,0.5\}$, with and without
         weights. For the squared loss this is not the present `"haebara"` either, so a robust loss
-        on `"haebara"` would not have it as its limit: the two need separate names.
+        on `"haebara"` would not have it as its limit: the two have separate names. Through the
+        public function: exact recovery, and the SEs against central differences of the whole
+        pipeline (`tests/test_link_multiple.py`).
     - $D>1$ (§19, §35.16): the criterion generalises as it is; no reference exists.
     - Anchor weights $\omega_j$ (Jewsbury et al. weight by response counts; sirt has a weight
       column) and the expected-score form of item 3.
