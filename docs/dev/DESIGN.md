@@ -10664,8 +10664,8 @@ existing quadrature grid.
        better than the squared one. With precise parameters $\delta=0.03$ is better there.
      - *Small drift* (0.2–0.5, 20% of the anchors). With precise parameters robust z finds the
        items and is the best; displacement leaves about 30% of them in and RMSD more than 80%
-       (worse than $\delta=0.03$). At noise 0.15 no screening finds them reliably, and all three
-       have larger errors than $\delta=0.03$ (which there gains only 5–8% on the squared loss).
+       (worse than $\delta=0.03$). At noise 0.15 no screening finds them reliably, and none
+       of the three is better than $\delta=0.03$ (which there gains only 5–8% on the squared loss).
      - *Imprecise parameters* (noise 0.15), gross drift. With random signs $\delta=0.03$ is at
        least as good as robust z and displacement, and within 5% of RMSD; against drift in one
        direction RMSD screening is the best (error 7–33% smaller).
