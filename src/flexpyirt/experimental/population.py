@@ -818,6 +818,11 @@ def consensus_population(
         present[m, columns] = True
         counts[m] = len(columns)
         if links is not None and labels[m] == links.reference:
+            # The reference's posterior means are the links' target: of all its draws.
+            means_all = item_coordinates(result.a, result.d).mean(axis=(0, 1))
+            item_mean[m, columns] = means_all
+            period_coef[m] = result.coefficients.mean(axis=(0, 1))
+            coef_mean[m, 0] = np.concatenate([period_coef[m][:, 0], period_coef[m][:, 1]])
             n_kept = xi.shape[1]
             reference_xi = np.zeros((2, n_kept, n_items, 2))
             reference_xi[0][:, columns] = xi_own[0]

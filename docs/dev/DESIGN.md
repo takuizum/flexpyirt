@@ -11289,7 +11289,8 @@ asymptotic standard errors and compares them with those of the other methods. It
       after the combination.* The reference's own draws are linked onto its posterior means with
       period $m$'s anchors and the same criterion, $(A^{(m)}_{rs},B^{(m)}_{rs})$. The reference
       enters the combination with its draws after this self-link, $\boldsymbol\xi^{\mathrm L}_{rs}$
-      (after the mean of the self-links when the periods' anchors differ). The combined item is
+      (after the mean of the self-links when the periods' anchors differ), and with its posterior
+      means over all draws. The combined item is
       linear in the period summaries with weights
       $\mathbf W_{mj}=\boldsymbol\Lambda_{c,j}^{-1}\boldsymbol\Lambda_{mj}$. With
       $\boldsymbol\delta_{msj}$ the change of $\boldsymbol\mu_{c,j}$ when the self-link
@@ -11332,11 +11333,11 @@ asymptotic standard errors and compares them with those of the other methods. It
 
       | | anchors | unique, reference | unique, linked | largest difference of a mean (SD) |
       |---|---|---|---|---|
-      | `links=` | 1.08 / 1.01 | 1.02 / 0.99 | 1.05 / 1.06 | 0.55 |
+      | `links=` | 1.08 / 1.01 | 1.02 / 0.99 | 1.04 / 1.06 | 0.54 |
       | target's error left out | 0.86 / 0.70 | 1.02 / 0.99 | 0.96 / 0.90 | 0.52 |
       | mean links as fixed constants | 0.91 / 0.82 | 1.02 / 0.99 | 0.95 / 0.98 | 0.49 |
 
-      Coefficients: means within 0.18 SD, SD ratios 1.00–1.20. The largest is the intercept of
+      Coefficients: means within 0.16 SD, SD ratios 1.00–1.19. The largest is the intercept of
       $\log a$ (0.76 without the target's error): a robust curve link of each draw estimates $A$
       less precisely than the joint posterior, and its SDs say so.
 
