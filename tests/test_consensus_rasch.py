@@ -216,9 +216,7 @@ def test_rasch_periods_against_the_pooled_fit() -> None:
         parts = [ratio[:n_anchors], ratio[n_anchors : n_anchors + 5], ratio[n_anchors + 5 :]]
         print(flag, "|z| max", np.abs(z).max(), "median sd ratio", [np.median(p) for p in parts])
         print("  range", ratio.min(), ratio.max())
-    print(
-        "links", [out.links[p][:, 1].mean() for p in ("p2", "p3")], pooled.group_mean.mean((0, 1))
-    )
+    print("links", [out.links[p][:, 1].mean() for p in ("p2", "p3")])
     print(
         "rmse",
         np.sqrt(np.mean((out.mean[order, 0] - bank) ** 2)),
