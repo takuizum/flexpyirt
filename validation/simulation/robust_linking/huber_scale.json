@@ -1,0 +1,9407 @@
+{
+ "meta": {
+  "script": "validation/simulation/robust_linking/huber_scale.py",
+  "flexpyirt": "0.5.1.dev114+ge23fdca2a",
+  "seeds": {
+   "1": 98091,
+   "2": 98092
+  },
+  "true": [
+   1.2,
+   0.4
+  ],
+  "item_sets": 100,
+  "draws": {
+   "1": 40,
+   "2": 20
+  },
+  "criteria": "DESIGN.md \u00a747, V98i"
+ },
+ "stage_1": {
+  "values": {
+   "squared": {
+    "criterion_1": {
+     "pass": 19,
+     "undecided": 0,
+     "fail": 0
+    },
+    "criterion_2": {
+     "pass": 56,
+     "undecided": 1,
+     "fail": 0
+    }
+   },
+   "0.01": {
+    "criterion_1": {
+     "pass": 18,
+     "undecided": 1,
+     "fail": 0
+    },
+    "criterion_2": {
+     "pass": 9,
+     "undecided": 6,
+     "fail": 42
+    },
+    "largest_regret": 0.0329,
+    "largest_regret_mc": 0.0034
+   },
+   "0.015": {
+    "criterion_1": {
+     "pass": 19,
+     "undecided": 0,
+     "fail": 0
+    },
+    "criterion_2": {
+     "pass": 18,
+     "undecided": 5,
+     "fail": 34
+    },
+    "largest_regret": 0.079,
+    "largest_regret_mc": 0.0023
+   },
+   "0.02": {
+    "criterion_1": {
+     "pass": 19,
+     "undecided": 0,
+     "fail": 0
+    },
+    "criterion_2": {
+     "pass": 22,
+     "undecided": 8,
+     "fail": 27
+    },
+    "largest_regret": 0.1692,
+    "largest_regret_mc": 0.0048
+   },
+   "0.03": {
+    "criterion_1": {
+     "pass": 19,
+     "undecided": 0,
+     "fail": 0
+    },
+    "criterion_2": {
+     "pass": 31,
+     "undecided": 10,
+     "fail": 16
+    },
+    "largest_regret": 0.3665,
+    "largest_regret_mc": 0.0098
+   },
+   "0.05": {
+    "criterion_1": {
+     "pass": 19,
+     "undecided": 0,
+     "fail": 0
+    },
+    "criterion_2": {
+     "pass": 46,
+     "undecided": 7,
+     "fail": 4
+    },
+    "largest_regret": 0.761,
+    "largest_regret_mc": 0.0177
+   }
+  },
+  "eligible_in_order": [],
+  "bootstrap_choice_all": {
+   "0.01": 1.0,
+   "0.015": 0.0,
+   "0.02": 0.0,
+   "0.03": 0.0,
+   "0.05": 0.0
+  },
+  "conditions": [
+   {
+    "type": "2PL",
+    "common": 10,
+    "persons": 300,
+    "drift": "none",
+    "replications": 4000,
+    "changed": 4,
+    "excluded": 0,
+    "check": 6.672173924471281e-10,
+    "best": "0.05",
+    "links": {
+     "squared": {
+      "rmse": 0.16209,
+      "rmse_ab": [
+       0.11596,
+       0.11326
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       -0.0156,
+       0.0027
+      ],
+      "se_error": [
+       0.0104,
+       0.0159
+      ],
+      "se_error_mc": [
+       0.0116,
+       0.0129
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.17067,
+      "rmse_ab": [
+       0.12477,
+       0.11644
+      ],
+      "versus_squared": [
+       0.0529,
+       0.0052
+      ],
+      "regret": [
+       0.0365,
+       0.0028
+      ],
+      "se_error": [
+       0.3,
+       0.1594
+      ],
+      "se_error_mc": [
+       0.0165,
+       0.0127
+      ],
+      "criterion_1": "undecided",
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.16925,
+      "rmse_ab": [
+       0.12339,
+       0.11585
+      ],
+      "versus_squared": [
+       0.0442,
+       0.0047
+      ],
+      "regret": [
+       0.0279,
+       0.0022
+      ],
+      "se_error": [
+       0.2275,
+       0.1194
+      ],
+      "se_error_mc": [
+       0.0153,
+       0.0125
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "fail"
+     },
+     "0.02": {
+      "rmse": 0.16814,
+      "rmse_ab": [
+       0.12229,
+       0.1154
+      ],
+      "versus_squared": [
+       0.0373,
+       0.0043
+      ],
+      "regret": [
+       0.0211,
+       0.0017
+      ],
+      "se_error": [
+       0.1802,
+       0.0941
+      ],
+      "se_error_mc": [
+       0.0144,
+       0.0124
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "fail"
+     },
+     "0.03": {
+      "rmse": 0.16653,
+      "rmse_ab": [
+       0.12067,
+       0.11477
+      ],
+      "versus_squared": [
+       0.0274,
+       0.0036
+      ],
+      "regret": [
+       0.0113,
+       0.001
+      ],
+      "se_error": [
+       0.1224,
+       0.0644
+      ],
+      "se_error_mc": [
+       0.0134,
+       0.0123
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "fail"
+     },
+     "0.05": {
+      "rmse": 0.16466,
+      "rmse_ab": [
+       0.11875,
+       0.11407
+      ],
+      "versus_squared": [
+       0.0159,
+       0.0027
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.0681,
+       0.0382
+      ],
+      "se_error_mc": [
+       0.0125,
+       0.0124
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "undecided"
+     }
+    }
+   },
+   {
+    "type": "2PL",
+    "common": 10,
+    "persons": 300,
+    "drift": "both",
+    "replications": 4000,
+    "changed": 4,
+    "excluded": 0,
+    "check": 1.6304917416221087e-09,
+    "best": "0.05",
+    "links": {
+     "squared": {
+      "rmse": 0.19753,
+      "rmse_ab": [
+       0.14149,
+       0.13784
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       0.1262,
+       0.0239
+      ],
+      "se_error": [
+       0.0075,
+       0.0118
+      ],
+      "se_error_mc": [
+       0.0121,
+       0.0127
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.18118,
+      "rmse_ab": [
+       0.1334,
+       0.12259
+      ],
+      "versus_squared": [
+       -0.0828,
+       0.021
+      ],
+      "regret": [
+       0.0329,
+       0.0036
+      ],
+      "se_error": [
+       0.3025,
+       0.1657
+      ],
+      "se_error_mc": [
+       0.0156,
+       0.0124
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.17957,
+      "rmse_ab": [
+       0.13185,
+       0.1219
+      ],
+      "versus_squared": [
+       -0.091,
+       0.0205
+      ],
+      "regret": [
+       0.0237,
+       0.0029
+      ],
+      "se_error": [
+       0.2308,
+       0.1226
+      ],
+      "se_error_mc": [
+       0.0144,
+       0.0119
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.02": {
+      "rmse": 0.17836,
+      "rmse_ab": [
+       0.13066,
+       0.1214
+      ],
+      "versus_squared": [
+       -0.0971,
+       0.0202
+      ],
+      "regret": [
+       0.0168,
+       0.0023
+      ],
+      "se_error": [
+       0.1836,
+       0.095
+      ],
+      "se_error_mc": [
+       0.0138,
+       0.0117
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.03": {
+      "rmse": 0.17676,
+      "rmse_ab": [
+       0.12907,
+       0.12076
+      ],
+      "versus_squared": [
+       -0.1052,
+       0.0197
+      ],
+      "regret": [
+       0.0077,
+       0.0014
+      ],
+      "se_error": [
+       0.1253,
+       0.0623
+      ],
+      "se_error_mc": [
+       0.013,
+       0.0115
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.05": {
+      "rmse": 0.17541,
+      "rmse_ab": [
+       0.12764,
+       0.12031
+      ],
+      "versus_squared": [
+       -0.112,
+       0.019
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.0696,
+       0.0331
+      ],
+      "se_error_mc": [
+       0.0122,
+       0.0115
+      ],
+      "criterion_1": null,
+      "criterion_2": "undecided"
+     }
+    }
+   },
+   {
+    "type": "2PL",
+    "common": 10,
+    "persons": 300,
+    "drift": "one",
+    "replications": 4000,
+    "changed": 4,
+    "excluded": 0,
+    "check": 7.051277339797934e-10,
+    "best": "0.02",
+    "links": {
+     "squared": {
+      "rmse": 0.24295,
+      "rmse_ab": [
+       0.13891,
+       0.19933
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       0.2442,
+       0.0244
+      ],
+      "se_error": [
+       0.0117,
+       0.0163
+      ],
+      "se_error_mc": [
+       0.0116,
+       0.0126
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.19624,
+      "rmse_ab": [
+       0.13395,
+       0.14341
+      ],
+      "versus_squared": [
+       -0.1923,
+       0.0165
+      ],
+      "regret": [
+       0.0049,
+       0.0012
+      ],
+      "se_error": [
+       0.304,
+       0.1671
+      ],
+      "se_error_mc": [
+       0.0152,
+       0.0124
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.19554,
+      "rmse_ab": [
+       0.13254,
+       0.14377
+      ],
+      "versus_squared": [
+       -0.1952,
+       0.0161
+      ],
+      "regret": [
+       0.0013,
+       0.0006
+      ],
+      "se_error": [
+       0.2332,
+       0.1245
+      ],
+      "se_error_mc": [
+       0.0142,
+       0.0121
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.02": {
+      "rmse": 0.19528,
+      "rmse_ab": [
+       0.13147,
+       0.14439
+      ],
+      "versus_squared": [
+       -0.1962,
+       0.0158
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.1865,
+       0.0974
+      ],
+      "se_error_mc": [
+       0.0135,
+       0.0119
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.03": {
+      "rmse": 0.19565,
+      "rmse_ab": [
+       0.13006,
+       0.14617
+      ],
+      "versus_squared": [
+       -0.1947,
+       0.0151
+      ],
+      "regret": [
+       0.0019,
+       0.0011
+      ],
+      "se_error": [
+       0.1285,
+       0.0654
+      ],
+      "se_error_mc": [
+       0.0127,
+       0.0118
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.05": {
+      "rmse": 0.1984,
+      "rmse_ab": [
+       0.12891,
+       0.15081
+      ],
+      "versus_squared": [
+       -0.1834,
+       0.0139
+      ],
+      "regret": [
+       0.016,
+       0.0033
+      ],
+      "se_error": [
+       0.0727,
+       0.0372
+      ],
+      "se_error_mc": [
+       0.012,
+       0.0118
+      ],
+      "criterion_1": null,
+      "criterion_2": "undecided"
+     }
+    }
+   },
+   {
+    "type": "2PL",
+    "common": 10,
+    "persons": 1000,
+    "drift": "none",
+    "replications": 4000,
+    "changed": 0,
+    "excluded": 0,
+    "check": 5.545210957080826e-10,
+    "best": "0.05",
+    "links": {
+     "squared": {
+      "rmse": 0.08725,
+      "rmse_ab": [
+       0.06196,
+       0.06143
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       -0.0071,
+       0.0016
+      ],
+      "se_error": [
+       0.0013,
+       0.0123
+      ],
+      "se_error_mc": [
+       0.0116,
+       0.0125
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.0908,
+      "rmse_ab": [
+       0.06553,
+       0.06286
+      ],
+      "versus_squared": [
+       0.0407,
+       0.0041
+      ],
+      "regret": [
+       0.0334,
+       0.0027
+      ],
+      "se_error": [
+       0.1789,
+       0.0937
+      ],
+      "se_error_mc": [
+       0.0143,
+       0.0121
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.08995,
+      "rmse_ab": [
+       0.0647,
+       0.06249
+      ],
+      "versus_squared": [
+       0.0309,
+       0.0035
+      ],
+      "regret": [
+       0.0237,
+       0.0021
+      ],
+      "se_error": [
+       0.12,
+       0.0634
+      ],
+      "se_error_mc": [
+       0.0133,
+       0.0121
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "fail"
+     },
+     "0.02": {
+      "rmse": 0.08935,
+      "rmse_ab": [
+       0.0641,
+       0.06225
+      ],
+      "versus_squared": [
+       0.0241,
+       0.0031
+      ],
+      "regret": [
+       0.0168,
+       0.0016
+      ],
+      "se_error": [
+       0.0855,
+       0.0465
+      ],
+      "se_error_mc": [
+       0.0128,
+       0.0121
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "fail"
+     },
+     "0.03": {
+      "rmse": 0.08859,
+      "rmse_ab": [
+       0.06334,
+       0.06194
+      ],
+      "versus_squared": [
+       0.0153,
+       0.0024
+      ],
+      "regret": [
+       0.0081,
+       0.0009
+      ],
+      "se_error": [
+       0.0485,
+       0.0294
+      ],
+      "se_error_mc": [
+       0.0122,
+       0.0122
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.05": {
+      "rmse": 0.08787,
+      "rmse_ab": [
+       0.06261,
+       0.06166
+      ],
+      "versus_squared": [
+       0.0071,
+       0.0016
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.0199,
+       0.0176
+      ],
+      "se_error_mc": [
+       0.0118,
+       0.0123
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "2PL",
+    "common": 10,
+    "persons": 1000,
+    "drift": "both",
+    "replications": 4000,
+    "changed": 0,
+    "excluded": 0,
+    "check": 9.834992820145771e-10,
+    "best": "0.02",
+    "links": {
+     "squared": {
+      "rmse": 0.14647,
+      "rmse_ab": [
+       0.10692,
+       0.10011
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       0.5047,
+       0.0611
+      ],
+      "se_error": [
+       -0.0033,
+       0.0077
+      ],
+      "se_error_mc": [
+       0.0122,
+       0.0124
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.09832,
+      "rmse_ab": [
+       0.07237,
+       0.06656
+      ],
+      "versus_squared": [
+       -0.3287,
+       0.0281
+      ],
+      "regret": [
+       0.0101,
+       0.0016
+      ],
+      "se_error": [
+       0.1844,
+       0.0946
+      ],
+      "se_error_mc": [
+       0.0136,
+       0.0117
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.09765,
+      "rmse_ab": [
+       0.07174,
+       0.06624
+      ],
+      "versus_squared": [
+       -0.3333,
+       0.0276
+      ],
+      "regret": [
+       0.0031,
+       0.0008
+      ],
+      "se_error": [
+       0.124,
+       0.0614
+      ],
+      "se_error_mc": [
+       0.0128,
+       0.0114
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.02": {
+      "rmse": 0.09734,
+      "rmse_ab": [
+       0.07147,
+       0.06609
+      ],
+      "versus_squared": [
+       -0.3354,
+       0.0274
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.0882,
+       0.0426
+      ],
+      "se_error_mc": [
+       0.0123,
+       0.0114
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.03": {
+      "rmse": 0.09741,
+      "rmse_ab": [
+       0.07157,
+       0.06608
+      ],
+      "versus_squared": [
+       -0.3349,
+       0.0269
+      ],
+      "regret": [
+       0.0007,
+       0.0015
+      ],
+      "se_error": [
+       0.049,
+       0.0236
+      ],
+      "se_error_mc": [
+       0.0118,
+       0.0113
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.05": {
+      "rmse": 0.09901,
+      "rmse_ab": [
+       0.07313,
+       0.06675
+      ],
+      "versus_squared": [
+       -0.324,
+       0.0262
+      ],
+      "regret": [
+       0.0172,
+       0.0046
+      ],
+      "se_error": [
+       0.018,
+       0.0104
+      ],
+      "se_error_mc": [
+       0.0114,
+       0.0114
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "2PL",
+    "common": 10,
+    "persons": 1000,
+    "drift": "one",
+    "replications": 4000,
+    "changed": 0,
+    "excluded": 0,
+    "check": 4.826621324838243e-10,
+    "best": "0.01",
+    "links": {
+     "squared": {
+      "rmse": 0.2047,
+      "rmse_ab": [
+       0.1047,
+       0.1759
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       0.8687,
+       0.0567
+      ],
+      "se_error": [
+       0.0022,
+       0.013
+      ],
+      "se_error_mc": [
+       0.0118,
+       0.0122
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.10954,
+      "rmse_ab": [
+       0.07342,
+       0.0813
+      ],
+      "versus_squared": [
+       -0.4649,
+       0.0163
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.1848,
+       0.0983
+      ],
+      "se_error_mc": [
+       0.0135,
+       0.0118
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.1103,
+      "rmse_ab": [
+       0.07291,
+       0.08276
+      ],
+      "versus_squared": [
+       -0.4612,
+       0.016
+      ],
+      "regret": [
+       0.0069,
+       0.0012
+      ],
+      "se_error": [
+       0.1256,
+       0.0656
+      ],
+      "se_error_mc": [
+       0.0128,
+       0.0116
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.02": {
+      "rmse": 0.11161,
+      "rmse_ab": [
+       0.07278,
+       0.08462
+      ],
+      "versus_squared": [
+       -0.4547,
+       0.0158
+      ],
+      "regret": [
+       0.0189,
+       0.0024
+      ],
+      "se_error": [
+       0.0904,
+       0.0473
+      ],
+      "se_error_mc": [
+       0.0124,
+       0.0115
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.03": {
+      "rmse": 0.11531,
+      "rmse_ab": [
+       0.07323,
+       0.08908
+      ],
+      "versus_squared": [
+       -0.4367,
+       0.0153
+      ],
+      "regret": [
+       0.0527,
+       0.0049
+      ],
+      "se_error": [
+       0.0517,
+       0.0287
+      ],
+      "se_error_mc": [
+       0.0119,
+       0.0114
+      ],
+      "criterion_1": null,
+      "criterion_2": "undecided"
+     },
+     "0.05": {
+      "rmse": 0.1248,
+      "rmse_ab": [
+       0.07557,
+       0.09932
+      ],
+      "versus_squared": [
+       -0.3903,
+       0.0144
+      ],
+      "regret": [
+       0.1393,
+       0.0104
+      ],
+      "se_error": [
+       0.0212,
+       0.0157
+      ],
+      "se_error_mc": [
+       0.0116,
+       0.0115
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "2PL",
+    "common": 10,
+    "persons": 5000,
+    "drift": "none",
+    "replications": 4000,
+    "changed": 0,
+    "excluded": 0,
+    "check": 3.06825009843692e-10,
+    "best": "0.05",
+    "links": {
+     "squared": {
+      "rmse": 0.03882,
+      "rmse_ab": [
+       0.02751,
+       0.02739
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       -0.0013,
+       0.0006
+      ],
+      "se_error": [
+       -0.0023,
+       0.0113
+      ],
+      "se_error_mc": [
+       0.0117,
+       0.0124
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.03966,
+      "rmse_ab": [
+       0.02835,
+       0.02773
+      ],
+      "versus_squared": [
+       0.0217,
+       0.0028
+      ],
+      "regret": [
+       0.0203,
+       0.0023
+      ],
+      "se_error": [
+       0.0692,
+       0.0389
+      ],
+      "se_error_mc": [
+       0.0126,
+       0.012
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "undecided"
+     },
+     "0.015": {
+      "rmse": 0.03934,
+      "rmse_ab": [
+       0.02803,
+       0.0276
+      ],
+      "versus_squared": [
+       0.0134,
+       0.0022
+      ],
+      "regret": [
+       0.0121,
+       0.0016
+      ],
+      "se_error": [
+       0.0361,
+       0.0242
+      ],
+      "se_error_mc": [
+       0.0121,
+       0.012
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.02": {
+      "rmse": 0.03915,
+      "rmse_ab": [
+       0.02785,
+       0.02752
+      ],
+      "versus_squared": [
+       0.0087,
+       0.0017
+      ],
+      "regret": [
+       0.0074,
+       0.0011
+      ],
+      "se_error": [
+       0.0203,
+       0.0178
+      ],
+      "se_error_mc": [
+       0.0119,
+       0.0121
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.03": {
+      "rmse": 0.03898,
+      "rmse_ab": [
+       0.02767,
+       0.02745
+      ],
+      "versus_squared": [
+       0.0042,
+       0.0012
+      ],
+      "regret": [
+       0.0029,
+       0.0005
+      ],
+      "se_error": [
+       0.0068,
+       0.0131
+      ],
+      "se_error_mc": [
+       0.0118,
+       0.0122
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.05": {
+      "rmse": 0.03887,
+      "rmse_ab": [
+       0.02756,
+       0.02741
+      ],
+      "versus_squared": [
+       0.0013,
+       0.0006
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       -0.0003,
+       0.0113
+      ],
+      "se_error_mc": [
+       0.0117,
+       0.0123
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "2PL",
+    "common": 10,
+    "persons": 5000,
+    "drift": "both",
+    "replications": 4000,
+    "changed": 0,
+    "excluded": 0,
+    "check": 3.385423053003933e-10,
+    "best": "0.01",
+    "links": {
+     "squared": {
+      "rmse": 0.1256,
+      "rmse_ab": [
+       0.09329,
+       0.08409
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       1.8625,
+       0.1627
+      ],
+      "se_error": [
+       -0.0076,
+       0.0064
+      ],
+      "se_error_mc": [
+       0.0122,
+       0.0122
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.04388,
+      "rmse_ab": [
+       0.03236,
+       0.02963
+      ],
+      "versus_squared": [
+       -0.6507,
+       0.0202
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.0717,
+       0.0339
+      ],
+      "se_error_mc": [
+       0.0122,
+       0.0113
+      ],
+      "criterion_1": null,
+      "criterion_2": "undecided"
+     },
+     "0.015": {
+      "rmse": 0.04418,
+      "rmse_ab": [
+       0.0327,
+       0.02971
+      ],
+      "versus_squared": [
+       -0.6482,
+       0.0201
+      ],
+      "regret": [
+       0.007,
+       0.0018
+      ],
+      "se_error": [
+       0.0366,
+       0.0174
+      ],
+      "se_error_mc": [
+       0.0118,
+       0.0113
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.02": {
+      "rmse": 0.0448,
+      "rmse_ab": [
+       0.03333,
+       0.02994
+      ],
+      "versus_squared": [
+       -0.6433,
+       0.02
+      ],
+      "regret": [
+       0.0211,
+       0.0039
+      ],
+      "se_error": [
+       0.0194,
+       0.0102
+      ],
+      "se_error_mc": [
+       0.0116,
+       0.0114
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.03": {
+      "rmse": 0.04667,
+      "rmse_ab": [
+       0.03518,
+       0.03067
+      ],
+      "versus_squared": [
+       -0.6284,
+       0.02
+      ],
+      "regret": [
+       0.0638,
+       0.0087
+      ],
+      "se_error": [
+       0.0043,
+       0.005
+      ],
+      "se_error_mc": [
+       0.0114,
+       0.0114
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.05": {
+      "rmse": 0.05197,
+      "rmse_ab": [
+       0.04019,
+       0.03295
+      ],
+      "versus_squared": [
+       -0.5862,
+       0.0205
+      ],
+      "regret": [
+       0.1846,
+       0.0204
+      ],
+      "se_error": [
+       -0.0043,
+       0.003
+      ],
+      "se_error_mc": [
+       0.0113,
+       0.0116
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "2PL",
+    "common": 10,
+    "persons": 5000,
+    "drift": "one",
+    "replications": 4000,
+    "changed": 0,
+    "excluded": 0,
+    "check": 3.4302449769541e-10,
+    "best": "0.01",
+    "links": {
+     "squared": {
+      "rmse": 0.18993,
+      "rmse_ab": [
+       0.09066,
+       0.16689
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       2.713,
+       0.1283
+      ],
+      "se_error": [
+       -0.0014,
+       0.0121
+      ],
+      "se_error_mc": [
+       0.0119,
+       0.0121
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.05115,
+      "rmse_ab": [
+       0.03308,
+       0.03901
+      ],
+      "versus_squared": [
+       -0.7307,
+       0.0094
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.0742,
+       0.0393
+      ],
+      "se_error_mc": [
+       0.0123,
+       0.0113
+      ],
+      "criterion_1": null,
+      "criterion_2": "undecided"
+     },
+     "0.015": {
+      "rmse": 0.05386,
+      "rmse_ab": [
+       0.03369,
+       0.04202
+      ],
+      "versus_squared": [
+       -0.7164,
+       0.0093
+      ],
+      "regret": [
+       0.053,
+       0.0031
+      ],
+      "se_error": [
+       0.0394,
+       0.0231
+      ],
+      "se_error_mc": [
+       0.0118,
+       0.0113
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.02": {
+      "rmse": 0.05726,
+      "rmse_ab": [
+       0.03466,
+       0.04558
+      ],
+      "versus_squared": [
+       -0.6985,
+       0.0094
+      ],
+      "regret": [
+       0.1195,
+       0.0065
+      ],
+      "se_error": [
+       0.0224,
+       0.016
+      ],
+      "se_error_mc": [
+       0.0116,
+       0.0113
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.03": {
+      "rmse": 0.06534,
+      "rmse_ab": [
+       0.03732,
+       0.05363
+      ],
+      "versus_squared": [
+       -0.656,
+       0.0097
+      ],
+      "regret": [
+       0.2774,
+       0.0136
+      ],
+      "se_error": [
+       0.0076,
+       0.0104
+      ],
+      "se_error_mc": [
+       0.0114,
+       0.0114
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.05": {
+      "rmse": 0.08319,
+      "rmse_ab": [
+       0.04401,
+       0.07059
+      ],
+      "versus_squared": [
+       -0.562,
+       0.0105
+      ],
+      "regret": [
+       0.6263,
+       0.0276
+      ],
+      "se_error": [
+       -0.0012,
+       0.0076
+      ],
+      "se_error_mc": [
+       0.0114,
+       0.0115
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "2PL",
+    "common": 20,
+    "persons": 300,
+    "drift": "none",
+    "replications": 4000,
+    "changed": 13,
+    "excluded": 0,
+    "check": 5.786713330735438e-10,
+    "best": "0.05",
+    "links": {
+     "squared": {
+      "rmse": 0.14044,
+      "rmse_ab": [
+       0.09522,
+       0.10323
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       -0.005,
+       0.0019
+      ],
+      "se_error": [
+       0.0158,
+       0.0112
+      ],
+      "se_error_mc": [
+       0.0106,
+       0.01
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.14421,
+      "rmse_ab": [
+       0.09893,
+       0.10493
+      ],
+      "versus_squared": [
+       0.0269,
+       0.0035
+      ],
+      "regret": [
+       0.0217,
+       0.0018
+      ],
+      "se_error": [
+       0.2717,
+       0.1047
+      ],
+      "se_error_mc": [
+       0.0138,
+       0.0118
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.14344,
+      "rmse_ab": [
+       0.09819,
+       0.10457
+      ],
+      "versus_squared": [
+       0.0214,
+       0.0032
+      ],
+      "regret": [
+       0.0163,
+       0.0015
+      ],
+      "se_error": [
+       0.2058,
+       0.0774
+      ],
+      "se_error_mc": [
+       0.013,
+       0.0114
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "fail"
+     },
+     "0.02": {
+      "rmse": 0.14285,
+      "rmse_ab": [
+       0.09761,
+       0.1043
+      ],
+      "versus_squared": [
+       0.0172,
+       0.003
+      ],
+      "regret": [
+       0.0121,
+       0.0012
+      ],
+      "se_error": [
+       0.1637,
+       0.0607
+      ],
+      "se_error_mc": [
+       0.0125,
+       0.0112
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "fail"
+     },
+     "0.03": {
+      "rmse": 0.14202,
+      "rmse_ab": [
+       0.09681,
+       0.10392
+      ],
+      "versus_squared": [
+       0.0113,
+       0.0025
+      ],
+      "regret": [
+       0.0062,
+       0.0007
+      ],
+      "se_error": [
+       0.1133,
+       0.0416
+      ],
+      "se_error_mc": [
+       0.0119,
+       0.0109
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "fail"
+     },
+     "0.05": {
+      "rmse": 0.14114,
+      "rmse_ab": [
+       0.09595,
+       0.10351
+      ],
+      "versus_squared": [
+       0.005,
+       0.0019
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.0666,
+       0.0253
+      ],
+      "se_error_mc": [
+       0.0114,
+       0.0106
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "undecided"
+     }
+    }
+   },
+   {
+    "type": "2PL",
+    "common": 20,
+    "persons": 300,
+    "drift": "both",
+    "replications": 4000,
+    "changed": 13,
+    "excluded": 0,
+    "check": 8.855121080841855e-10,
+    "best": "0.05",
+    "links": {
+     "squared": {
+      "rmse": 0.16315,
+      "rmse_ab": [
+       0.11403,
+       0.11668
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       0.1006,
+       0.0154
+      ],
+      "se_error": [
+       0.0148,
+       0.0137
+      ],
+      "se_error_mc": [
+       0.0103,
+       0.0103
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.15116,
+      "rmse_ab": [
+       0.1053,
+       0.10845
+      ],
+      "versus_squared": [
+       -0.0735,
+       0.0147
+      ],
+      "regret": [
+       0.0197,
+       0.0027
+      ],
+      "se_error": [
+       0.2811,
+       0.1113
+      ],
+      "se_error_mc": [
+       0.0133,
+       0.0132
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.15032,
+      "rmse_ab": [
+       0.10458,
+       0.10799
+      ],
+      "versus_squared": [
+       -0.0786,
+       0.0144
+      ],
+      "regret": [
+       0.0141,
+       0.0023
+      ],
+      "se_error": [
+       0.2123,
+       0.0818
+      ],
+      "se_error_mc": [
+       0.0124,
+       0.0127
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.02": {
+      "rmse": 0.14969,
+      "rmse_ab": [
+       0.10402,
+       0.10764
+      ],
+      "versus_squared": [
+       -0.0825,
+       0.0141
+      ],
+      "regret": [
+       0.0098,
+       0.0019
+      ],
+      "se_error": [
+       0.1683,
+       0.0638
+      ],
+      "se_error_mc": [
+       0.0118,
+       0.0125
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.03": {
+      "rmse": 0.14885,
+      "rmse_ab": [
+       0.1033,
+       0.10718
+      ],
+      "versus_squared": [
+       -0.0876,
+       0.0136
+      ],
+      "regret": [
+       0.0041,
+       0.0012
+      ],
+      "se_error": [
+       0.1155,
+       0.0433
+      ],
+      "se_error_mc": [
+       0.0112,
+       0.0121
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.05": {
+      "rmse": 0.14824,
+      "rmse_ab": [
+       0.10277,
+       0.10683
+      ],
+      "versus_squared": [
+       -0.0914,
+       0.0127
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.0669,
+       0.0259
+      ],
+      "se_error_mc": [
+       0.0107,
+       0.0117
+      ],
+      "criterion_1": null,
+      "criterion_2": "undecided"
+     }
+    }
+   },
+   {
+    "type": "2PL",
+    "common": 20,
+    "persons": 300,
+    "drift": "one",
+    "replications": 4000,
+    "changed": 18,
+    "excluded": 0,
+    "check": 4.211253568087159e-10,
+    "best": "0.01",
+    "links": {
+     "squared": {
+      "rmse": 0.21975,
+      "rmse_ab": [
+       0.10833,
+       0.19119
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       0.3087,
+       0.0189
+      ],
+      "se_error": [
+       0.0207,
+       0.0137
+      ],
+      "se_error_mc": [
+       0.0106,
+       0.0103
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.16791,
+      "rmse_ab": [
+       0.10412,
+       0.13173
+      ],
+      "versus_squared": [
+       -0.2359,
+       0.0111
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.2854,
+       0.1131
+      ],
+      "se_error_mc": [
+       0.0129,
+       0.0133
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.16796,
+      "rmse_ab": [
+       0.10334,
+       0.13241
+      ],
+      "versus_squared": [
+       -0.2357,
+       0.0108
+      ],
+      "regret": [
+       0.0003,
+       0.0005
+      ],
+      "se_error": [
+       0.2185,
+       0.083
+      ],
+      "se_error_mc": [
+       0.0122,
+       0.0127
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.02": {
+      "rmse": 0.1683,
+      "rmse_ab": [
+       0.10275,
+       0.1333
+      ],
+      "versus_squared": [
+       -0.2341,
+       0.0106
+      ],
+      "regret": [
+       0.0023,
+       0.0009
+      ],
+      "se_error": [
+       0.1755,
+       0.0645
+      ],
+      "se_error_mc": [
+       0.0118,
+       0.0124
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.03": {
+      "rmse": 0.16956,
+      "rmse_ab": [
+       0.102,
+       0.13546
+      ],
+      "versus_squared": [
+       -0.2284,
+       0.0103
+      ],
+      "regret": [
+       0.0098,
+       0.0017
+      ],
+      "se_error": [
+       0.1236,
+       0.0434
+      ],
+      "se_error_mc": [
+       0.0113,
+       0.0119
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.05": {
+      "rmse": 0.17332,
+      "rmse_ab": [
+       0.10145,
+       0.14053
+      ],
+      "versus_squared": [
+       -0.2113,
+       0.0095
+      ],
+      "regret": [
+       0.0322,
+       0.0032
+      ],
+      "se_error": [
+       0.0751,
+       0.0254
+      ],
+      "se_error_mc": [
+       0.0108,
+       0.0115
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     }
+    }
+   },
+   {
+    "type": "2PL",
+    "common": 20,
+    "persons": 1000,
+    "drift": "none",
+    "replications": 4000,
+    "changed": 0,
+    "excluded": 0,
+    "check": 3.6798453173503276e-10,
+    "best": "0.05",
+    "links": {
+     "squared": {
+      "rmse": 0.0759,
+      "rmse_ab": [
+       0.051,
+       0.05621
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       -0.0027,
+       0.0011
+      ],
+      "se_error": [
+       0.0106,
+       0.0086
+      ],
+      "se_error_mc": [
+       0.0106,
+       0.0101
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.07761,
+      "rmse_ab": [
+       0.05274,
+       0.05694
+      ],
+      "versus_squared": [
+       0.0225,
+       0.0029
+      ],
+      "regret": [
+       0.0197,
+       0.0019
+      ],
+      "se_error": [
+       0.1646,
+       0.0622
+      ],
+      "se_error_mc": [
+       0.0125,
+       0.0112
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.07714,
+      "rmse_ab": [
+       0.05229,
+       0.05672
+      ],
+      "versus_squared": [
+       0.0164,
+       0.0025
+      ],
+      "regret": [
+       0.0136,
+       0.0015
+      ],
+      "se_error": [
+       0.1131,
+       0.0423
+      ],
+      "se_error_mc": [
+       0.0119,
+       0.0109
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "fail"
+     },
+     "0.02": {
+      "rmse": 0.07682,
+      "rmse_ab": [
+       0.05197,
+       0.05658
+      ],
+      "versus_squared": [
+       0.0122,
+       0.0022
+      ],
+      "regret": [
+       0.0094,
+       0.0011
+      ],
+      "se_error": [
+       0.0835,
+       0.0314
+      ],
+      "se_error_mc": [
+       0.0116,
+       0.0107
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "fail"
+     },
+     "0.03": {
+      "rmse": 0.07644,
+      "rmse_ab": [
+       0.05159,
+       0.0564
+      ],
+      "versus_squared": [
+       0.0071,
+       0.0017
+      ],
+      "regret": [
+       0.0044,
+       0.0006
+      ],
+      "se_error": [
+       0.0518,
+       0.0205
+      ],
+      "se_error_mc": [
+       0.0112,
+       0.0105
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "undecided"
+     },
+     "0.05": {
+      "rmse": 0.07611,
+      "rmse_ab": [
+       0.05125,
+       0.05627
+      ],
+      "versus_squared": [
+       0.0027,
+       0.0011
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.0274,
+       0.0129
+      ],
+      "se_error_mc": [
+       0.011,
+       0.0103
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "2PL",
+    "common": 20,
+    "persons": 1000,
+    "drift": "both",
+    "replications": 4000,
+    "changed": 0,
+    "excluded": 0,
+    "check": 4.828546451562943e-10,
+    "best": "0.02",
+    "links": {
+     "squared": {
+      "rmse": 0.11706,
+      "rmse_ab": [
+       0.08666,
+       0.0787
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       0.4212,
+       0.044
+      ],
+      "se_error": [
+       0.0093,
+       0.0109
+      ],
+      "se_error_mc": [
+       0.0103,
+       0.0103
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.08283,
+      "rmse_ab": [
+       0.05801,
+       0.05912
+      ],
+      "versus_squared": [
+       -0.2924,
+       0.0227
+      ],
+      "regret": [
+       0.0056,
+       0.0014
+      ],
+      "se_error": [
+       0.1722,
+       0.0658
+      ],
+      "se_error_mc": [
+       0.0118,
+       0.0124
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.08248,
+      "rmse_ab": [
+       0.05775,
+       0.0589
+      ],
+      "versus_squared": [
+       -0.2954,
+       0.0223
+      ],
+      "regret": [
+       0.0014,
+       0.0007
+      ],
+      "se_error": [
+       0.1172,
+       0.044
+      ],
+      "se_error_mc": [
+       0.0112,
+       0.0121
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.02": {
+      "rmse": 0.08237,
+      "rmse_ab": [
+       0.05769,
+       0.05879
+      ],
+      "versus_squared": [
+       -0.2964,
+       0.022
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.0854,
+       0.0321
+      ],
+      "se_error_mc": [
+       0.0108,
+       0.0119
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.03": {
+      "rmse": 0.08256,
+      "rmse_ab": [
+       0.05799,
+       0.05876
+      ],
+      "versus_squared": [
+       -0.2947,
+       0.0213
+      ],
+      "regret": [
+       0.0023,
+       0.0013
+      ],
+      "se_error": [
+       0.0516,
+       0.0201
+      ],
+      "se_error_mc": [
+       0.0105,
+       0.0116
+      ],
+      "criterion_1": null,
+      "criterion_2": "undecided"
+     },
+     "0.05": {
+      "rmse": 0.08388,
+      "rmse_ab": [
+       0.05946,
+       0.05917
+      ],
+      "versus_squared": [
+       -0.2834,
+       0.02
+      ],
+      "regret": [
+       0.0184,
+       0.004
+      ],
+      "se_error": [
+       0.0257,
+       0.012
+      ],
+      "se_error_mc": [
+       0.0103,
+       0.0113
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "2PL",
+    "common": 20,
+    "persons": 1000,
+    "drift": "one",
+    "replications": 4000,
+    "changed": 0,
+    "excluded": 0,
+    "check": 4.828071276108403e-10,
+    "best": "0.01",
+    "links": {
+     "squared": {
+      "rmse": 0.18843,
+      "rmse_ab": [
+       0.07821,
+       0.17144
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       0.9892,
+       0.0407
+      ],
+      "se_error": [
+       0.0149,
+       0.011
+      ],
+      "se_error_mc": [
+       0.0106,
+       0.0103
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.09473,
+      "rmse_ab": [
+       0.0576,
+       0.0752
+      ],
+      "versus_squared": [
+       -0.4973,
+       0.0103
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.1786,
+       0.0671
+      ],
+      "se_error_mc": [
+       0.0119,
+       0.0125
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.09598,
+      "rmse_ab": [
+       0.05737,
+       0.07695
+      ],
+      "versus_squared": [
+       -0.4906,
+       0.0102
+      ],
+      "regret": [
+       0.0132,
+       0.0009
+      ],
+      "se_error": [
+       0.1247,
+       0.0444
+      ],
+      "se_error_mc": [
+       0.0113,
+       0.0121
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.02": {
+      "rmse": 0.09764,
+      "rmse_ab": [
+       0.05737,
+       0.07901
+      ],
+      "versus_squared": [
+       -0.4818,
+       0.0101
+      ],
+      "regret": [
+       0.0308,
+       0.0017
+      ],
+      "se_error": [
+       0.0933,
+       0.0319
+      ],
+      "se_error_mc": [
+       0.011,
+       0.0118
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.03": {
+      "rmse": 0.10173,
+      "rmse_ab": [
+       0.05778,
+       0.08373
+      ],
+      "versus_squared": [
+       -0.4601,
+       0.01
+      ],
+      "regret": [
+       0.0739,
+       0.0034
+      ],
+      "se_error": [
+       0.0595,
+       0.0193
+      ],
+      "se_error_mc": [
+       0.0107,
+       0.0115
+      ],
+      "criterion_1": null,
+      "criterion_2": "undecided"
+     },
+     "0.05": {
+      "rmse": 0.11129,
+      "rmse_ab": [
+       0.0594,
+       0.09411
+      ],
+      "versus_squared": [
+       -0.4094,
+       0.0097
+      ],
+      "regret": [
+       0.1749,
+       0.0069
+      ],
+      "se_error": [
+       0.0332,
+       0.0105
+      ],
+      "se_error_mc": [
+       0.0104,
+       0.0111
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "2PL",
+    "common": 20,
+    "persons": 5000,
+    "drift": "none",
+    "replications": 4000,
+    "changed": 0,
+    "excluded": 0,
+    "check": 1.4457390840050266e-10,
+    "best": "0.05",
+    "links": {
+     "squared": {
+      "rmse": 0.03379,
+      "rmse_ab": [
+       0.02263,
+       0.02509
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       -0.0004,
+       0.0005
+      ],
+      "se_error": [
+       0.0091,
+       0.0076
+      ],
+      "se_error_mc": [
+       0.0107,
+       0.0101
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.03419,
+      "rmse_ab": [
+       0.02306,
+       0.02523
+      ],
+      "versus_squared": [
+       0.0118,
+       0.002
+      ],
+      "regret": [
+       0.0114,
+       0.0016
+      ],
+      "se_error": [
+       0.0704,
+       0.0272
+      ],
+      "se_error_mc": [
+       0.0115,
+       0.0107
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "undecided"
+     },
+     "0.015": {
+      "rmse": 0.03402,
+      "rmse_ab": [
+       0.0229,
+       0.02516
+      ],
+      "versus_squared": [
+       0.0069,
+       0.0016
+      ],
+      "regret": [
+       0.0065,
+       0.0012
+      ],
+      "se_error": [
+       0.0424,
+       0.0176
+      ],
+      "se_error_mc": [
+       0.0112,
+       0.0105
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.02": {
+      "rmse": 0.03393,
+      "rmse_ab": [
+       0.0228,
+       0.02513
+      ],
+      "versus_squared": [
+       0.0043,
+       0.0012
+      ],
+      "regret": [
+       0.0039,
+       0.0008
+      ],
+      "se_error": [
+       0.029,
+       0.0133
+      ],
+      "se_error_mc": [
+       0.011,
+       0.0104
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.03": {
+      "rmse": 0.03385,
+      "rmse_ab": [
+       0.02271,
+       0.0251
+      ],
+      "versus_squared": [
+       0.0018,
+       0.0008
+      ],
+      "regret": [
+       0.0014,
+       0.0004
+      ],
+      "se_error": [
+       0.0175,
+       0.0098
+      ],
+      "se_error_mc": [
+       0.0109,
+       0.0103
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.05": {
+      "rmse": 0.0338,
+      "rmse_ab": [
+       0.02265,
+       0.02509
+      ],
+      "versus_squared": [
+       0.0004,
+       0.0005
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.0113,
+       0.0081
+      ],
+      "se_error_mc": [
+       0.0108,
+       0.0102
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "2PL",
+    "common": 20,
+    "persons": 5000,
+    "drift": "both",
+    "replications": 4000,
+    "changed": 0,
+    "excluded": 0,
+    "check": 1.3776801921494553e-10,
+    "best": "0.01",
+    "links": {
+     "squared": {
+      "rmse": 0.09692,
+      "rmse_ab": [
+       0.07584,
+       0.06035
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       1.6102,
+       0.1219
+      ],
+      "se_error": [
+       0.0078,
+       0.01
+      ],
+      "se_error_mc": [
+       0.0103,
+       0.0103
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.03713,
+      "rmse_ab": [
+       0.02615,
+       0.02636
+      ],
+      "versus_squared": [
+       -0.6169,
+       0.0181
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.0724,
+       0.0271
+      ],
+      "se_error_mc": [
+       0.0107,
+       0.0118
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.03742,
+      "rmse_ab": [
+       0.02651,
+       0.02641
+      ],
+      "versus_squared": [
+       -0.6139,
+       0.0178
+      ],
+      "regret": [
+       0.0078,
+       0.0015
+      ],
+      "se_error": [
+       0.042,
+       0.0165
+      ],
+      "se_error_mc": [
+       0.0104,
+       0.0115
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.02": {
+      "rmse": 0.03792,
+      "rmse_ab": [
+       0.02708,
+       0.02654
+      ],
+      "versus_squared": [
+       -0.6088,
+       0.0175
+      ],
+      "regret": [
+       0.0212,
+       0.0032
+      ],
+      "se_error": [
+       0.0276,
+       0.0118
+      ],
+      "se_error_mc": [
+       0.0103,
+       0.0114
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.03": {
+      "rmse": 0.03934,
+      "rmse_ab": [
+       0.02864,
+       0.02697
+      ],
+      "versus_squared": [
+       -0.5941,
+       0.0169
+      ],
+      "regret": [
+       0.0596,
+       0.0071
+      ],
+      "se_error": [
+       0.0152,
+       0.0082
+      ],
+      "se_error_mc": [
+       0.0102,
+       0.0112
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.05": {
+      "rmse": 0.04329,
+      "rmse_ab": [
+       0.03275,
+       0.02831
+      ],
+      "versus_squared": [
+       -0.5533,
+       0.0158
+      ],
+      "regret": [
+       0.166,
+       0.0167
+      ],
+      "se_error": [
+       0.0086,
+       0.0067
+      ],
+      "se_error_mc": [
+       0.0101,
+       0.0111
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "2PL",
+    "common": 20,
+    "persons": 5000,
+    "drift": "one",
+    "replications": 4000,
+    "changed": 0,
+    "excluded": 0,
+    "check": 2.7097102339723733e-10,
+    "best": "0.01",
+    "links": {
+     "squared": {
+      "rmse": 0.17673,
+      "rmse_ab": [
+       0.06564,
+       0.16409
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       2.9365,
+       0.0899
+      ],
+      "se_error": [
+       0.0131,
+       0.0101
+      ],
+      "se_error_mc": [
+       0.0107,
+       0.0103
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.0449,
+      "rmse_ab": [
+       0.02614,
+       0.0365
+      ],
+      "versus_squared": [
+       -0.746,
+       0.0058
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.0792,
+       0.0272
+      ],
+      "se_error_mc": [
+       0.011,
+       0.0117
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.04778,
+      "rmse_ab": [
+       0.02665,
+       0.03965
+      ],
+      "versus_squared": [
+       -0.7297,
+       0.006
+      ],
+      "regret": [
+       0.0642,
+       0.002
+      ],
+      "se_error": [
+       0.0486,
+       0.0159
+      ],
+      "se_error_mc": [
+       0.0107,
+       0.0114
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.02": {
+      "rmse": 0.05123,
+      "rmse_ab": [
+       0.0274,
+       0.04329
+      ],
+      "versus_squared": [
+       -0.7101,
+       0.0062
+      ],
+      "regret": [
+       0.1411,
+       0.0042
+      ],
+      "se_error": [
+       0.0337,
+       0.0106
+      ],
+      "se_error_mc": [
+       0.0105,
+       0.0112
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.03": {
+      "rmse": 0.05917,
+      "rmse_ab": [
+       0.02939,
+       0.05136
+      ],
+      "versus_squared": [
+       -0.6652,
+       0.0067
+      ],
+      "regret": [
+       0.318,
+       0.0087
+      ],
+      "se_error": [
+       0.0205,
+       0.0063
+      ],
+      "se_error_mc": [
+       0.0104,
+       0.011
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.05": {
+      "rmse": 0.07613,
+      "rmse_ab": [
+       0.03419,
+       0.06802
+      ],
+      "versus_squared": [
+       -0.5692,
+       0.0077
+      ],
+      "regret": [
+       0.6957,
+       0.0173
+      ],
+      "se_error": [
+       0.013,
+       0.0042
+      ],
+      "se_error_mc": [
+       0.0103,
+       0.0109
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "2PL",
+    "common": 40,
+    "persons": 300,
+    "drift": "none",
+    "replications": 4000,
+    "changed": 39,
+    "excluded": 0,
+    "check": 2.0622659135938193e-10,
+    "best": "0.05",
+    "links": {
+     "squared": {
+      "rmse": 0.12993,
+      "rmse_ab": [
+       0.08562,
+       0.09773
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       0.0025,
+       0.0015
+      ],
+      "se_error": [
+       -0.0084,
+       0.0071
+      ],
+      "se_error_mc": [
+       0.0109,
+       0.013
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.13069,
+      "rmse_ab": [
+       0.08654,
+       0.09794
+      ],
+      "versus_squared": [
+       0.0059,
+       0.0027
+      ],
+      "regret": [
+       0.0084,
+       0.0014
+      ],
+      "se_error": [
+       0.18,
+       0.0673
+      ],
+      "se_error_mc": [
+       0.013,
+       0.0133
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.1304,
+      "rmse_ab": [
+       0.08626,
+       0.09779
+      ],
+      "versus_squared": [
+       0.0036,
+       0.0025
+      ],
+      "regret": [
+       0.0061,
+       0.0011
+      ],
+      "se_error": [
+       0.1295,
+       0.0503
+      ],
+      "se_error_mc": [
+       0.0124,
+       0.0131
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "fail"
+     },
+     "0.02": {
+      "rmse": 0.13018,
+      "rmse_ab": [
+       0.08604,
+       0.09769
+      ],
+      "versus_squared": [
+       0.0019,
+       0.0023
+      ],
+      "regret": [
+       0.0044,
+       0.0009
+      ],
+      "se_error": [
+       0.0982,
+       0.0402
+      ],
+      "se_error_mc": [
+       0.012,
+       0.013
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "fail"
+     },
+     "0.03": {
+      "rmse": 0.12988,
+      "rmse_ab": [
+       0.08575,
+       0.09755
+      ],
+      "versus_squared": [
+       -0.0004,
+       0.002
+      ],
+      "regret": [
+       0.0021,
+       0.0005
+      ],
+      "se_error": [
+       0.0616,
+       0.0286
+      ],
+      "se_error_mc": [
+       0.0116,
+       0.013
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "undecided"
+     },
+     "0.05": {
+      "rmse": 0.12961,
+      "rmse_ab": [
+       0.08545,
+       0.09745
+      ],
+      "versus_squared": [
+       -0.0025,
+       0.0015
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.0285,
+       0.0185
+      ],
+      "se_error_mc": [
+       0.0111,
+       0.0129
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "2PL",
+    "common": 40,
+    "persons": 300,
+    "drift": "both",
+    "replications": 4000,
+    "changed": 44,
+    "excluded": 0,
+    "check": 2.966680234806063e-10,
+    "best": "0.03",
+    "links": {
+     "squared": {
+      "rmse": 0.14424,
+      "rmse_ab": [
+       0.10242,
+       0.10157
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       0.088,
+       0.0127
+      ],
+      "se_error": [
+       -0.0112,
+       0.0095
+      ],
+      "se_error_mc": [
+       0.0115,
+       0.0134
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.13333,
+      "rmse_ab": [
+       0.08997,
+       0.0984
+      ],
+      "versus_squared": [
+       -0.0756,
+       0.0114
+      ],
+      "regret": [
+       0.0057,
+       0.001
+      ],
+      "se_error": [
+       0.2043,
+       0.0815
+      ],
+      "se_error_mc": [
+       0.0139,
+       0.0137
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.13302,
+      "rmse_ab": [
+       0.0897,
+       0.09822
+      ],
+      "versus_squared": [
+       -0.0778,
+       0.0112
+      ],
+      "regret": [
+       0.0033,
+       0.0007
+      ],
+      "se_error": [
+       0.1496,
+       0.0617
+      ],
+      "se_error_mc": [
+       0.0132,
+       0.0135
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.02": {
+      "rmse": 0.1328,
+      "rmse_ab": [
+       0.08953,
+       0.09808
+      ],
+      "versus_squared": [
+       -0.0793,
+       0.0111
+      ],
+      "regret": [
+       0.0017,
+       0.0005
+      ],
+      "se_error": [
+       0.1153,
+       0.0497
+      ],
+      "se_error_mc": [
+       0.0127,
+       0.0134
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.03": {
+      "rmse": 0.13257,
+      "rmse_ab": [
+       0.0894,
+       0.0979
+      ],
+      "versus_squared": [
+       -0.0809,
+       0.0107
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.0747,
+       0.0362
+      ],
+      "se_error_mc": [
+       0.0122,
+       0.0134
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.05": {
+      "rmse": 0.13263,
+      "rmse_ab": [
+       0.08964,
+       0.09775
+      ],
+      "versus_squared": [
+       -0.0805,
+       0.0101
+      ],
+      "regret": [
+       0.0004,
+       0.0009
+      ],
+      "se_error": [
+       0.0374,
+       0.0244
+      ],
+      "se_error_mc": [
+       0.0118,
+       0.0134
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "2PL",
+    "common": 40,
+    "persons": 300,
+    "drift": "one",
+    "replications": 4000,
+    "changed": 39,
+    "excluded": 0,
+    "check": 5.273428360652588e-10,
+    "best": "0.01",
+    "links": {
+     "squared": {
+      "rmse": 0.20709,
+      "rmse_ab": [
+       0.09611,
+       0.18343
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       0.3595,
+       0.0148
+      ],
+      "se_error": [
+       -0.0074,
+       0.0093
+      ],
+      "se_error_mc": [
+       0.0115,
+       0.0136
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.15233,
+      "rmse_ab": [
+       0.08928,
+       0.12343
+      ],
+      "versus_squared": [
+       -0.2644,
+       0.008
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.199,
+       0.0827
+      ],
+      "se_error_mc": [
+       0.0131,
+       0.0145
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.1529,
+      "rmse_ab": [
+       0.08895,
+       0.12436
+      ],
+      "versus_squared": [
+       -0.2617,
+       0.0079
+      ],
+      "regret": [
+       0.0037,
+       0.0003
+      ],
+      "se_error": [
+       0.1468,
+       0.0628
+      ],
+      "se_error_mc": [
+       0.0126,
+       0.0143
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.02": {
+      "rmse": 0.15367,
+      "rmse_ab": [
+       0.08873,
+       0.12546
+      ],
+      "versus_squared": [
+       -0.258,
+       0.0078
+      ],
+      "regret": [
+       0.0088,
+       0.0007
+      ],
+      "se_error": [
+       0.1138,
+       0.0507
+      ],
+      "se_error_mc": [
+       0.0122,
+       0.0141
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.03": {
+      "rmse": 0.15558,
+      "rmse_ab": [
+       0.08851,
+       0.12794
+      ],
+      "versus_squared": [
+       -0.2487,
+       0.0075
+      ],
+      "regret": [
+       0.0213,
+       0.0014
+      ],
+      "se_error": [
+       0.0745,
+       0.0367
+      ],
+      "se_error_mc": [
+       0.0118,
+       0.0139
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.05": {
+      "rmse": 0.16011,
+      "rmse_ab": [
+       0.0886,
+       0.13336
+      ],
+      "versus_squared": [
+       -0.2269,
+       0.007
+      ],
+      "regret": [
+       0.0511,
+       0.0027
+      ],
+      "se_error": [
+       0.0384,
+       0.0244
+      ],
+      "se_error_mc": [
+       0.0115,
+       0.0138
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "2PL",
+    "common": 40,
+    "persons": 1000,
+    "drift": "none",
+    "replications": 4000,
+    "changed": 3,
+    "excluded": 0,
+    "check": 1.5203527325979849e-10,
+    "best": "0.05",
+    "links": {
+     "squared": {
+      "rmse": 0.07043,
+      "rmse_ab": [
+       0.04597,
+       0.05335
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       0.0004,
+       0.0009
+      ],
+      "se_error": [
+       -0.0112,
+       0.0043
+      ],
+      "se_error_mc": [
+       0.0108,
+       0.013
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.071,
+      "rmse_ab": [
+       0.04663,
+       0.05354
+      ],
+      "versus_squared": [
+       0.0081,
+       0.0023
+      ],
+      "regret": [
+       0.0086,
+       0.0015
+      ],
+      "se_error": [
+       0.1004,
+       0.0392
+      ],
+      "se_error_mc": [
+       0.012,
+       0.0131
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.0708,
+      "rmse_ab": [
+       0.04643,
+       0.05345
+      ],
+      "versus_squared": [
+       0.0053,
+       0.0019
+      ],
+      "regret": [
+       0.0057,
+       0.0011
+      ],
+      "se_error": [
+       0.063,
+       0.0272
+      ],
+      "se_error_mc": [
+       0.0115,
+       0.013
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "undecided"
+     },
+     "0.02": {
+      "rmse": 0.07067,
+      "rmse_ab": [
+       0.04629,
+       0.05339
+      ],
+      "versus_squared": [
+       0.0033,
+       0.0017
+      ],
+      "regret": [
+       0.0038,
+       0.0009
+      ],
+      "se_error": [
+       0.0418,
+       0.0206
+      ],
+      "se_error_mc": [
+       0.0113,
+       0.0129
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.03": {
+      "rmse": 0.07051,
+      "rmse_ab": [
+       0.04613,
+       0.05333
+      ],
+      "versus_squared": [
+       0.0012,
+       0.0013
+      ],
+      "regret": [
+       0.0016,
+       0.0005
+      ],
+      "se_error": [
+       0.0196,
+       0.0139
+      ],
+      "se_error_mc": [
+       0.011,
+       0.0129
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.05": {
+      "rmse": 0.0704,
+      "rmse_ab": [
+       0.04599,
+       0.0533
+      ],
+      "versus_squared": [
+       -0.0004,
+       0.0009
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.0023,
+       0.0087
+      ],
+      "se_error_mc": [
+       0.0108,
+       0.0129
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "2PL",
+    "common": 40,
+    "persons": 1000,
+    "drift": "both",
+    "replications": 4000,
+    "changed": 4,
+    "excluded": 0,
+    "check": 2.3541568694440684e-10,
+    "best": "0.015",
+    "links": {
+     "squared": {
+      "rmse": 0.10188,
+      "rmse_ab": [
+       0.08023,
+       0.06279
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       0.3793,
+       0.0399
+      ],
+      "se_error": [
+       -0.0143,
+       0.0066
+      ],
+      "se_error_mc": [
+       0.0114,
+       0.0134
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.07389,
+      "rmse_ab": [
+       0.05029,
+       0.05414
+      ],
+      "versus_squared": [
+       -0.2747,
+       0.0214
+      ],
+      "regret": [
+       0.0004,
+       0.0005
+      ],
+      "se_error": [
+       0.1218,
+       0.049
+      ],
+      "se_error_mc": [
+       0.0128,
+       0.0134
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.07386,
+      "rmse_ab": [
+       0.05035,
+       0.05404
+      ],
+      "versus_squared": [
+       -0.275,
+       0.0211
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.079,
+       0.0347
+      ],
+      "se_error_mc": [
+       0.0123,
+       0.0133
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.02": {
+      "rmse": 0.07395,
+      "rmse_ab": [
+       0.05053,
+       0.05399
+      ],
+      "versus_squared": [
+       -0.2741,
+       0.0208
+      ],
+      "regret": [
+       0.0012,
+       0.0005
+      ],
+      "se_error": [
+       0.0547,
+       0.0269
+      ],
+      "se_error_mc": [
+       0.012,
+       0.0133
+      ],
+      "criterion_1": null,
+      "criterion_2": "undecided"
+     },
+     "0.03": {
+      "rmse": 0.07436,
+      "rmse_ab": [
+       0.05114,
+       0.05398
+      ],
+      "versus_squared": [
+       -0.2701,
+       0.0202
+      ],
+      "regret": [
+       0.0067,
+       0.0017
+      ],
+      "se_error": [
+       0.0289,
+       0.019
+      ],
+      "se_error_mc": [
+       0.0117,
+       0.0133
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.05": {
+      "rmse": 0.0757,
+      "rmse_ab": [
+       0.0529,
+       0.05415
+      ],
+      "versus_squared": [
+       -0.2569,
+       0.0189
+      ],
+      "regret": [
+       0.0249,
+       0.0042
+      ],
+      "se_error": [
+       0.0085,
+       0.0132
+      ],
+      "se_error_mc": [
+       0.0115,
+       0.0134
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "2PL",
+    "common": 40,
+    "persons": 1000,
+    "drift": "one",
+    "replications": 4000,
+    "changed": 3,
+    "excluded": 0,
+    "check": 1.328908094677672e-10,
+    "best": "0.01",
+    "links": {
+     "squared": {
+      "rmse": 0.17996,
+      "rmse_ab": [
+       0.07086,
+       0.16542
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       1.0739,
+       0.0318
+      ],
+      "se_error": [
+       -0.0103,
+       0.0065
+      ],
+      "se_error_mc": [
+       0.0114,
+       0.0136
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.08677,
+      "rmse_ab": [
+       0.04982,
+       0.07105
+      ],
+      "versus_squared": [
+       -0.5178,
+       0.0074
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.1202,
+       0.0518
+      ],
+      "se_error_mc": [
+       0.0123,
+       0.0141
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.08837,
+      "rmse_ab": [
+       0.04984,
+       0.07297
+      ],
+      "versus_squared": [
+       -0.509,
+       0.0073
+      ],
+      "regret": [
+       0.0183,
+       0.0008
+      ],
+      "se_error": [
+       0.0788,
+       0.0367
+      ],
+      "se_error_mc": [
+       0.0118,
+       0.0139
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.02": {
+      "rmse": 0.09027,
+      "rmse_ab": [
+       0.05001,
+       0.07515
+      ],
+      "versus_squared": [
+       -0.4984,
+       0.0073
+      ],
+      "regret": [
+       0.0403,
+       0.0016
+      ],
+      "se_error": [
+       0.0552,
+       0.0284
+      ],
+      "se_error_mc": [
+       0.0116,
+       0.0138
+      ],
+      "criterion_1": null,
+      "criterion_2": "undecided"
+     },
+     "0.03": {
+      "rmse": 0.09466,
+      "rmse_ab": [
+       0.05062,
+       0.07999
+      ],
+      "versus_squared": [
+       -0.474,
+       0.0072
+      ],
+      "regret": [
+       0.0909,
+       0.0032
+      ],
+      "se_error": [
+       0.0302,
+       0.0198
+      ],
+      "se_error_mc": [
+       0.0113,
+       0.0138
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.05": {
+      "rmse": 0.10442,
+      "rmse_ab": [
+       0.0524,
+       0.09033
+      ],
+      "versus_squared": [
+       -0.4197,
+       0.007
+      ],
+      "regret": [
+       0.2034,
+       0.0063
+      ],
+      "se_error": [
+       0.0106,
+       0.0132
+      ],
+      "se_error_mc": [
+       0.0112,
+       0.0138
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "2PL",
+    "common": 40,
+    "persons": 5000,
+    "drift": "none",
+    "replications": 4000,
+    "changed": 0,
+    "excluded": 0,
+    "check": 9.027489866753058e-11,
+    "best": "0.05",
+    "links": {
+     "squared": {
+      "rmse": 0.03139,
+      "rmse_ab": [
+       0.02042,
+       0.02384
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       0.0003,
+       0.0004
+      ],
+      "se_error": [
+       -0.0118,
+       0.003
+      ],
+      "se_error_mc": [
+       0.0108,
+       0.013
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.03152,
+      "rmse_ab": [
+       0.02059,
+       0.02387
+      ],
+      "versus_squared": [
+       0.0042,
+       0.0016
+      ],
+      "regret": [
+       0.0046,
+       0.0012
+      ],
+      "se_error": [
+       0.0335,
+       0.0169
+      ],
+      "se_error_mc": [
+       0.0111,
+       0.0129
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.015": {
+      "rmse": 0.03145,
+      "rmse_ab": [
+       0.02051,
+       0.02385
+      ],
+      "versus_squared": [
+       0.002,
+       0.0012
+      ],
+      "regret": [
+       0.0023,
+       0.0009
+      ],
+      "se_error": [
+       0.0137,
+       0.0109
+      ],
+      "se_error_mc": [
+       0.0109,
+       0.0129
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.02": {
+      "rmse": 0.03142,
+      "rmse_ab": [
+       0.02047,
+       0.02383
+      ],
+      "versus_squared": [
+       0.0008,
+       0.001
+      ],
+      "regret": [
+       0.0012,
+       0.0006
+      ],
+      "se_error": [
+       0.0042,
+       0.0081
+      ],
+      "se_error_mc": [
+       0.0108,
+       0.0129
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.03": {
+      "rmse": 0.03139,
+      "rmse_ab": [
+       0.02043,
+       0.02383
+      ],
+      "versus_squared": [
+       -0.0,
+       0.0007
+      ],
+      "regret": [
+       0.0003,
+       0.0003
+      ],
+      "se_error": [
+       -0.0043,
+       0.0055
+      ],
+      "se_error_mc": [
+       0.0107,
+       0.0129
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.05": {
+      "rmse": 0.03138,
+      "rmse_ab": [
+       0.02042,
+       0.02383
+      ],
+      "versus_squared": [
+       -0.0003,
+       0.0004
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       -0.0094,
+       0.004
+      ],
+      "se_error_mc": [
+       0.0107,
+       0.013
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "2PL",
+    "common": 40,
+    "persons": 5000,
+    "drift": "both",
+    "replications": 4000,
+    "changed": 0,
+    "excluded": 0,
+    "check": 1.171125418863994e-10,
+    "best": "0.01",
+    "links": {
+     "squared": {
+      "rmse": 0.08297,
+      "rmse_ab": [
+       0.07141,
+       0.04225
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       1.477,
+       0.1148
+      ],
+      "se_error": [
+       -0.0148,
+       0.0052
+      ],
+      "se_error_mc": [
+       0.0114,
+       0.0134
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.0335,
+      "rmse_ab": [
+       0.02308,
+       0.02428
+      ],
+      "versus_squared": [
+       -0.5963,
+       0.0189
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.0456,
+       0.0225
+      ],
+      "se_error_mc": [
+       0.0118,
+       0.0133
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.015": {
+      "rmse": 0.03387,
+      "rmse_ab": [
+       0.02358,
+       0.02431
+      ],
+      "versus_squared": [
+       -0.5918,
+       0.0186
+      ],
+      "regret": [
+       0.0111,
+       0.0015
+      ],
+      "se_error": [
+       0.0224,
+       0.0155
+      ],
+      "se_error_mc": [
+       0.0115,
+       0.0133
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.02": {
+      "rmse": 0.03438,
+      "rmse_ab": [
+       0.02424,
+       0.02439
+      ],
+      "versus_squared": [
+       -0.5856,
+       0.0183
+      ],
+      "regret": [
+       0.0265,
+       0.0032
+      ],
+      "se_error": [
+       0.0111,
+       0.0121
+      ],
+      "se_error_mc": [
+       0.0114,
+       0.0134
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.03": {
+      "rmse": 0.03571,
+      "rmse_ab": [
+       0.02587,
+       0.02462
+      ],
+      "versus_squared": [
+       -0.5696,
+       0.0175
+      ],
+      "regret": [
+       0.0662,
+       0.0073
+      ],
+      "se_error": [
+       0.0009,
+       0.0092
+      ],
+      "se_error_mc": [
+       0.0114,
+       0.0134
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.05": {
+      "rmse": 0.03916,
+      "rmse_ab": [
+       0.02989,
+       0.02531
+      ],
+      "versus_squared": [
+       -0.528,
+       0.0159
+      ],
+      "regret": [
+       0.1691,
+       0.017
+      ],
+      "se_error": [
+       -0.0055,
+       0.0076
+      ],
+      "se_error_mc": [
+       0.0114,
+       0.0134
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "2PL",
+    "common": 40,
+    "persons": 5000,
+    "drift": "one",
+    "replications": 4000,
+    "changed": 0,
+    "excluded": 0,
+    "check": 5.407874148488645e-11,
+    "best": "0.01",
+    "links": {
+     "squared": {
+      "rmse": 0.16983,
+      "rmse_ab": [
+       0.0604,
+       0.15873
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       3.0789,
+       0.0688
+      ],
+      "se_error": [
+       -0.011,
+       0.0052
+      ],
+      "se_error_mc": [
+       0.0114,
+       0.0136
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.04164,
+      "rmse_ab": [
+       0.02283,
+       0.03482
+      ],
+      "versus_squared": [
+       -0.7548,
+       0.0041
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.0465,
+       0.0241
+      ],
+      "se_error_mc": [
+       0.0115,
+       0.0138
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.015": {
+      "rmse": 0.04463,
+      "rmse_ab": [
+       0.02338,
+       0.03802
+      ],
+      "versus_squared": [
+       -0.7372,
+       0.0042
+      ],
+      "regret": [
+       0.0719,
+       0.002
+      ],
+      "se_error": [
+       0.0238,
+       0.0163
+      ],
+      "se_error_mc": [
+       0.0113,
+       0.0137
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.02": {
+      "rmse": 0.04812,
+      "rmse_ab": [
+       0.02412,
+       0.04164
+      ],
+      "versus_squared": [
+       -0.7166,
+       0.0044
+      ],
+      "regret": [
+       0.1558,
+       0.004
+      ],
+      "se_error": [
+       0.0127,
+       0.0126
+      ],
+      "se_error_mc": [
+       0.0112,
+       0.0138
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.03": {
+      "rmse": 0.05599,
+      "rmse_ab": [
+       0.026,
+       0.04958
+      ],
+      "versus_squared": [
+       -0.6703,
+       0.0048
+      ],
+      "regret": [
+       0.3447,
+       0.0081
+      ],
+      "se_error": [
+       0.0027,
+       0.0094
+      ],
+      "se_error_mc": [
+       0.0112,
+       0.0138
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.05": {
+      "rmse": 0.07252,
+      "rmse_ab": [
+       0.0305,
+       0.06579
+      ],
+      "versus_squared": [
+       -0.573,
+       0.0055
+      ],
+      "regret": [
+       0.7416,
+       0.0154
+      ],
+      "se_error": [
+       -0.0035,
+       0.0074
+      ],
+      "se_error_mc": [
+       0.0112,
+       0.0138
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "3PL",
+    "common": 20,
+    "persons": 300,
+    "drift": "none",
+    "replications": 4000,
+    "changed": 750,
+    "excluded": 0,
+    "check": 1.3140974974845676e-09,
+    "best": "0.05",
+    "links": {
+     "squared": {
+      "rmse": 0.17576,
+      "rmse_ab": [
+       0.12687,
+       0.12163
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       0.0165,
+       0.0034
+      ],
+      "se_error": [
+       0.0416,
+       -0.017
+      ],
+      "se_error_mc": [
+       0.0127,
+       0.0119
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.17655,
+      "rmse_ab": [
+       0.12947,
+       0.12003
+      ],
+      "versus_squared": [
+       0.0045,
+       0.0047
+      ],
+      "regret": [
+       0.0211,
+       0.002
+      ],
+      "se_error": [
+       0.3735,
+       0.1285
+      ],
+      "se_error_mc": [
+       0.0156,
+       0.0144
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.17565,
+      "rmse_ab": [
+       0.12855,
+       0.1197
+      ],
+      "versus_squared": [
+       -0.0006,
+       0.0045
+      ],
+      "regret": [
+       0.0158,
+       0.0017
+      ],
+      "se_error": [
+       0.2974,
+       0.0899
+      ],
+      "se_error_mc": [
+       0.0149,
+       0.0138
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "fail"
+     },
+     "0.02": {
+      "rmse": 0.17493,
+      "rmse_ab": [
+       0.1278,
+       0.11945
+      ],
+      "versus_squared": [
+       -0.0047,
+       0.0042
+      ],
+      "regret": [
+       0.0117,
+       0.0013
+      ],
+      "se_error": [
+       0.2468,
+       0.0657
+      ],
+      "se_error_mc": [
+       0.0145,
+       0.0135
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "fail"
+     },
+     "0.03": {
+      "rmse": 0.17392,
+      "rmse_ab": [
+       0.1267,
+       0.11914
+      ],
+      "versus_squared": [
+       -0.0104,
+       0.0039
+      ],
+      "regret": [
+       0.0059,
+       0.0008
+      ],
+      "se_error": [
+       0.1831,
+       0.0371
+      ],
+      "se_error_mc": [
+       0.0139,
+       0.0131
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "fail"
+     },
+     "0.05": {
+      "rmse": 0.17291,
+      "rmse_ab": [
+       0.1255,
+       0.11894
+      ],
+      "versus_squared": [
+       -0.0162,
+       0.0033
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.1201,
+       0.0109
+      ],
+      "se_error_mc": [
+       0.0134,
+       0.0126
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "fail"
+     }
+    }
+   },
+   {
+    "type": "3PL",
+    "common": 20,
+    "persons": 300,
+    "drift": "both",
+    "replications": 4000,
+    "changed": 744,
+    "excluded": 0,
+    "check": 2.214738392680715e-09,
+    "best": "0.05",
+    "links": {
+     "squared": {
+      "rmse": 0.18636,
+      "rmse_ab": [
+       0.13207,
+       0.13148
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       0.0448,
+       0.0104
+      ],
+      "se_error": [
+       0.0458,
+       -0.0147
+      ],
+      "se_error_mc": [
+       0.013,
+       0.0113
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.18293,
+      "rmse_ab": [
+       0.13273,
+       0.12588
+      ],
+      "versus_squared": [
+       -0.0184,
+       0.0111
+      ],
+      "regret": [
+       0.0256,
+       0.0025
+      ],
+      "se_error": [
+       0.3834,
+       0.1397
+      ],
+      "se_error_mc": [
+       0.0168,
+       0.0136
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.18182,
+      "rmse_ab": [
+       0.13158,
+       0.12548
+      ],
+      "versus_squared": [
+       -0.0244,
+       0.0109
+      ],
+      "regret": [
+       0.0194,
+       0.002
+      ],
+      "se_error": [
+       0.3053,
+       0.0993
+      ],
+      "se_error_mc": [
+       0.0156,
+       0.0132
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.02": {
+      "rmse": 0.18093,
+      "rmse_ab": [
+       0.13062,
+       0.12519
+      ],
+      "versus_squared": [
+       -0.0292,
+       0.0106
+      ],
+      "regret": [
+       0.0144,
+       0.0017
+      ],
+      "se_error": [
+       0.2531,
+       0.0737
+      ],
+      "se_error_mc": [
+       0.0149,
+       0.013
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.03": {
+      "rmse": 0.17965,
+      "rmse_ab": [
+       0.12919,
+       0.12483
+      ],
+      "versus_squared": [
+       -0.036,
+       0.0102
+      ],
+      "regret": [
+       0.0072,
+       0.001
+      ],
+      "se_error": [
+       0.1875,
+       0.0431
+      ],
+      "se_error_mc": [
+       0.0141,
+       0.0126
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.05": {
+      "rmse": 0.17836,
+      "rmse_ab": [
+       0.12754,
+       0.12469
+      ],
+      "versus_squared": [
+       -0.0429,
+       0.0095
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.1224,
+       0.0146
+      ],
+      "se_error_mc": [
+       0.0135,
+       0.0122
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     }
+    }
+   },
+   {
+    "type": "3PL",
+    "common": 20,
+    "persons": 300,
+    "drift": "one",
+    "replications": 4000,
+    "changed": 835,
+    "excluded": 0,
+    "check": 1.5222307858664408e-09,
+    "best": "0.015",
+    "links": {
+     "squared": {
+      "rmse": 0.24697,
+      "rmse_ab": [
+       0.132,
+       0.20873
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       0.171,
+       0.0127
+      ],
+      "se_error": [
+       0.0383,
+       0.0008
+      ],
+      "se_error_mc": [
+       0.0128,
+       0.0153
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.21111,
+      "rmse_ab": [
+       0.13551,
+       0.16188
+      ],
+      "versus_squared": [
+       -0.1452,
+       0.0095
+      ],
+      "regret": [
+       0.001,
+       0.0005
+      ],
+      "se_error": [
+       0.3734,
+       0.1528
+      ],
+      "se_error_mc": [
+       0.0161,
+       0.0136
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.2109,
+      "rmse_ab": [
+       0.13435,
+       0.16258
+      ],
+      "versus_squared": [
+       -0.146,
+       0.0092
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.2958,
+       0.1113
+      ],
+      "se_error_mc": [
+       0.0151,
+       0.013
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.02": {
+      "rmse": 0.21099,
+      "rmse_ab": [
+       0.13339,
+       0.16347
+      ],
+      "versus_squared": [
+       -0.1457,
+       0.009
+      ],
+      "regret": [
+       0.0004,
+       0.0004
+      ],
+      "se_error": [
+       0.2446,
+       0.0849
+      ],
+      "se_error_mc": [
+       0.0145,
+       0.0126
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.03": {
+      "rmse": 0.21174,
+      "rmse_ab": [
+       0.13195,
+       0.1656
+      ],
+      "versus_squared": [
+       -0.1426,
+       0.0085
+      ],
+      "regret": [
+       0.004,
+       0.0013
+      ],
+      "se_error": [
+       0.1801,
+       0.0531
+      ],
+      "se_error_mc": [
+       0.0137,
+       0.0122
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.05": {
+      "rmse": 0.21446,
+      "rmse_ab": [
+       0.13027,
+       0.17036
+      ],
+      "versus_squared": [
+       -0.1316,
+       0.0077
+      ],
+      "regret": [
+       0.0169,
+       0.0027
+      ],
+      "se_error": [
+       0.116,
+       0.0231
+      ],
+      "se_error_mc": [
+       0.0131,
+       0.0118
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     }
+    }
+   },
+   {
+    "type": "3PL",
+    "common": 20,
+    "persons": 1000,
+    "drift": "none",
+    "replications": 4000,
+    "changed": 116,
+    "excluded": 0,
+    "check": 3.38723937787222e-10,
+    "best": "0.05",
+    "links": {
+     "squared": {
+      "rmse": 0.09546,
+      "rmse_ab": [
+       0.06866,
+       0.06632
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       0.0216,
+       0.003
+      ],
+      "se_error": [
+       -0.0044,
+       -0.0285
+      ],
+      "se_error_mc": [
+       0.0123,
+       0.0113
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.09495,
+      "rmse_ab": [
+       0.06869,
+       0.06555
+      ],
+      "versus_squared": [
+       -0.0053,
+       0.0045
+      ],
+      "regret": [
+       0.0162,
+       0.0022
+      ],
+      "se_error": [
+       0.229,
+       0.0678
+      ],
+      "se_error_mc": [
+       0.0143,
+       0.0132
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.09441,
+      "rmse_ab": [
+       0.06814,
+       0.06535
+      ],
+      "versus_squared": [
+       -0.011,
+       0.0042
+      ],
+      "regret": [
+       0.0104,
+       0.0017
+      ],
+      "se_error": [
+       0.1643,
+       0.0372
+      ],
+      "se_error_mc": [
+       0.0136,
+       0.0127
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "fail"
+     },
+     "0.02": {
+      "rmse": 0.09405,
+      "rmse_ab": [
+       0.06775,
+       0.06523
+      ],
+      "versus_squared": [
+       -0.0148,
+       0.004
+      ],
+      "regret": [
+       0.0065,
+       0.0014
+      ],
+      "se_error": [
+       0.1246,
+       0.0195
+      ],
+      "se_error_mc": [
+       0.0132,
+       0.0124
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "fail"
+     },
+     "0.03": {
+      "rmse": 0.09364,
+      "rmse_ab": [
+       0.06729,
+       0.06512
+      ],
+      "versus_squared": [
+       -0.0191,
+       0.0035
+      ],
+      "regret": [
+       0.0021,
+       0.0008
+      ],
+      "se_error": [
+       0.0791,
+       0.0003
+      ],
+      "se_error_mc": [
+       0.0128,
+       0.012
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "fail"
+     },
+     "0.05": {
+      "rmse": 0.09344,
+      "rmse_ab": [
+       0.06697,
+       0.06516
+      ],
+      "versus_squared": [
+       -0.0212,
+       0.0028
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.0393,
+       -0.0149
+      ],
+      "se_error_mc": [
+       0.0125,
+       0.0117
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "3PL",
+    "common": 20,
+    "persons": 1000,
+    "drift": "both",
+    "replications": 4000,
+    "changed": 114,
+    "excluded": 0,
+    "check": 5.418603343798623e-10,
+    "best": "0.02",
+    "links": {
+     "squared": {
+      "rmse": 0.12449,
+      "rmse_ab": [
+       0.09332,
+       0.08239
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       0.2397,
+       0.0332
+      ],
+      "se_error": [
+       -0.004,
+       -0.0277
+      ],
+      "se_error_mc": [
+       0.0125,
+       0.0111
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.1011,
+      "rmse_ab": [
+       0.07342,
+       0.0695
+      ],
+      "versus_squared": [
+       -0.1879,
+       0.0228
+      ],
+      "regret": [
+       0.0068,
+       0.0016
+      ],
+      "se_error": [
+       0.2339,
+       0.0732
+      ],
+      "se_error_mc": [
+       0.0145,
+       0.0128
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.10064,
+      "rmse_ab": [
+       0.07293,
+       0.06935
+      ],
+      "versus_squared": [
+       -0.1916,
+       0.0224
+      ],
+      "regret": [
+       0.0022,
+       0.001
+      ],
+      "se_error": [
+       0.1671,
+       0.0402
+      ],
+      "se_error_mc": [
+       0.0138,
+       0.0125
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.02": {
+      "rmse": 0.10042,
+      "rmse_ab": [
+       0.07265,
+       0.06932
+      ],
+      "versus_squared": [
+       -0.1933,
+       0.022
+      ],
+      "regret": [
+       0.0,
+       0.0005
+      ],
+      "se_error": [
+       0.1258,
+       0.0208
+      ],
+      "se_error_mc": [
+       0.0133,
+       0.0123
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.03": {
+      "rmse": 0.10043,
+      "rmse_ab": [
+       0.07251,
+       0.06948
+      ],
+      "versus_squared": [
+       -0.1932,
+       0.0214
+      ],
+      "regret": [
+       0.0001,
+       0.0009
+      ],
+      "se_error": [
+       0.078,
+       -0.0004
+      ],
+      "se_error_mc": [
+       0.0129,
+       0.012
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.05": {
+      "rmse": 0.1014,
+      "rmse_ab": [
+       0.07316,
+       0.07021
+      ],
+      "versus_squared": [
+       -0.1855,
+       0.0201
+      ],
+      "regret": [
+       0.0098,
+       0.0031
+      ],
+      "se_error": [
+       0.036,
+       -0.0176
+      ],
+      "se_error_mc": [
+       0.0125,
+       0.0118
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "3PL",
+    "common": 20,
+    "persons": 1000,
+    "drift": "one",
+    "replications": 4000,
+    "changed": 137,
+    "excluded": 0,
+    "check": 4.3470449462290617e-10,
+    "best": "0.01",
+    "links": {
+     "squared": {
+      "rmse": 0.19824,
+      "rmse_ab": [
+       0.08782,
+       0.17773
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       0.6139,
+       0.0323
+      ],
+      "se_error": [
+       -0.0107,
+       -0.0182
+      ],
+      "se_error_mc": [
+       0.0124,
+       0.0125
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.12283,
+      "rmse_ab": [
+       0.07546,
+       0.09692
+      ],
+      "versus_squared": [
+       -0.3804,
+       0.0124
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.2326,
+       0.0845
+      ],
+      "se_error_mc": [
+       0.0143,
+       0.012
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.12413,
+      "rmse_ab": [
+       0.07497,
+       0.09894
+      ],
+      "versus_squared": [
+       -0.3738,
+       0.0122
+      ],
+      "regret": [
+       0.0106,
+       0.0009
+      ],
+      "se_error": [
+       0.1654,
+       0.0493
+      ],
+      "se_error_mc": [
+       0.0135,
+       0.0117
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.02": {
+      "rmse": 0.12582,
+      "rmse_ab": [
+       0.0747,
+       0.10125
+      ],
+      "versus_squared": [
+       -0.3653,
+       0.0119
+      ],
+      "regret": [
+       0.0244,
+       0.0018
+      ],
+      "se_error": [
+       0.1236,
+       0.0286
+      ],
+      "se_error_mc": [
+       0.0131,
+       0.0115
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.03": {
+      "rmse": 0.12987,
+      "rmse_ab": [
+       0.0746,
+       0.1063
+      ],
+      "versus_squared": [
+       -0.3449,
+       0.0114
+      ],
+      "regret": [
+       0.0573,
+       0.0037
+      ],
+      "se_error": [
+       0.0748,
+       0.0059
+      ],
+      "se_error_mc": [
+       0.0126,
+       0.0112
+      ],
+      "criterion_1": null,
+      "criterion_2": "undecided"
+     },
+     "0.05": {
+      "rmse": 0.13884,
+      "rmse_ab": [
+       0.07534,
+       0.11663
+      ],
+      "versus_squared": [
+       -0.2996,
+       0.0104
+      ],
+      "regret": [
+       0.1303,
+       0.0075
+      ],
+      "se_error": [
+       0.0317,
+       -0.0124
+      ],
+      "se_error_mc": [
+       0.0124,
+       0.0109
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "3PL",
+    "common": 20,
+    "persons": 5000,
+    "drift": "none",
+    "replications": 4000,
+    "changed": 5,
+    "excluded": 0,
+    "check": 2.474340732305791e-10,
+    "best": "0.02",
+    "links": {
+     "squared": {
+      "rmse": 0.04333,
+      "rmse_ab": [
+       0.03147,
+       0.02978
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       0.0305,
+       0.0033
+      ],
+      "se_error": [
+       -0.0444,
+       -0.0312
+      ],
+      "se_error_mc": [
+       0.0115,
+       0.0104
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.04228,
+      "rmse_ab": [
+       0.03041,
+       0.02938
+      ],
+      "versus_squared": [
+       -0.0241,
+       0.004
+      ],
+      "regret": [
+       0.0057,
+       0.0011
+      ],
+      "se_error": [
+       0.0965,
+       0.0155
+      ],
+      "se_error_mc": [
+       0.0127,
+       0.0115
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.04211,
+      "rmse_ab": [
+       0.03023,
+       0.02932
+      ],
+      "versus_squared": [
+       -0.0282,
+       0.0035
+      ],
+      "regret": [
+       0.0015,
+       0.0005
+      ],
+      "se_error": [
+       0.0528,
+       -0.0031
+      ],
+      "se_error_mc": [
+       0.0122,
+       0.0112
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "undecided"
+     },
+     "0.02": {
+      "rmse": 0.04205,
+      "rmse_ab": [
+       0.03015,
+       0.02931
+      ],
+      "versus_squared": [
+       -0.0296,
+       0.0031
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.0285,
+       -0.0124
+      ],
+      "se_error_mc": [
+       0.0119,
+       0.011
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.03": {
+      "rmse": 0.04207,
+      "rmse_ab": [
+       0.03016,
+       0.02934
+      ],
+      "versus_squared": [
+       -0.029,
+       0.0025
+      ],
+      "regret": [
+       0.0006,
+       0.0007
+      ],
+      "se_error": [
+       0.0028,
+       -0.0211
+      ],
+      "se_error_mc": [
+       0.0116,
+       0.0107
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.05": {
+      "rmse": 0.04228,
+      "rmse_ab": [
+       0.03034,
+       0.02944
+      ],
+      "versus_squared": [
+       -0.0242,
+       0.0018
+      ],
+      "regret": [
+       0.0056,
+       0.0016
+      ],
+      "se_error": [
+       -0.0181,
+       -0.0268
+      ],
+      "se_error_mc": [
+       0.0115,
+       0.0106
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "3PL",
+    "common": 20,
+    "persons": 5000,
+    "drift": "both",
+    "replications": 4000,
+    "changed": 5,
+    "excluded": 0,
+    "check": 3.4173264218395616e-10,
+    "best": "0.01",
+    "links": {
+     "squared": {
+      "rmse": 0.09714,
+      "rmse_ab": [
+       0.07933,
+       0.05607
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       1.0957,
+       0.1022
+      ],
+      "se_error": [
+       -0.0465,
+       -0.0304
+      ],
+      "se_error_mc": [
+       0.0115,
+       0.0105
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.04635,
+      "rmse_ab": [
+       0.034,
+       0.0315
+      ],
+      "versus_squared": [
+       -0.5228,
+       0.0236
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.096,
+       0.0162
+      ],
+      "se_error_mc": [
+       0.0128,
+       0.0117
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.0467,
+      "rmse_ab": [
+       0.0343,
+       0.0317
+      ],
+      "versus_squared": [
+       -0.5192,
+       0.0232
+      ],
+      "regret": [
+       0.0076,
+       0.0015
+      ],
+      "se_error": [
+       0.049,
+       -0.0052
+      ],
+      "se_error_mc": [
+       0.0124,
+       0.0115
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.02": {
+      "rmse": 0.04728,
+      "rmse_ab": [
+       0.03481,
+       0.03199
+      ],
+      "versus_squared": [
+       -0.5133,
+       0.0229
+      ],
+      "regret": [
+       0.0199,
+       0.0032
+      ],
+      "se_error": [
+       0.0227,
+       -0.0163
+      ],
+      "se_error_mc": [
+       0.0121,
+       0.0114
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.03": {
+      "rmse": 0.04884,
+      "rmse_ab": [
+       0.03625,
+       0.03273
+      ],
+      "versus_squared": [
+       -0.4973,
+       0.0223
+      ],
+      "regret": [
+       0.0536,
+       0.007
+      ],
+      "se_error": [
+       -0.0051,
+       -0.0269
+      ],
+      "se_error_mc": [
+       0.0119,
+       0.0113
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.05": {
+      "rmse": 0.05286,
+      "rmse_ab": [
+       0.04002,
+       0.03452
+      ],
+      "versus_squared": [
+       -0.4559,
+       0.0212
+      ],
+      "regret": [
+       0.1403,
+       0.0156
+      ],
+      "se_error": [
+       -0.0271,
+       -0.0338
+      ],
+      "se_error_mc": [
+       0.0116,
+       0.0112
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "3PL",
+    "common": 20,
+    "persons": 5000,
+    "drift": "one",
+    "replications": 4000,
+    "changed": 9,
+    "excluded": 0,
+    "check": 2.631761475413441e-10,
+    "best": "0.01",
+    "links": {
+     "squared": {
+      "rmse": 0.17826,
+      "rmse_ab": [
+       0.06876,
+       0.16447
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       1.9682,
+       0.0741
+      ],
+      "se_error": [
+       -0.0504,
+       -0.0306
+      ],
+      "se_error_mc": [
+       0.0114,
+       0.0098
+      ],
+      "criterion_1": null,
+      "criterion_2": "undecided"
+     },
+     "0.01": {
+      "rmse": 0.06006,
+      "rmse_ab": [
+       0.03496,
+       0.04883
+      ],
+      "versus_squared": [
+       -0.6631,
+       0.0084
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.0928,
+       0.026
+      ],
+      "se_error_mc": [
+       0.0123,
+       0.0114
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.0634,
+      "rmse_ab": [
+       0.03529,
+       0.05267
+      ],
+      "versus_squared": [
+       -0.6443,
+       0.0084
+      ],
+      "regret": [
+       0.0557,
+       0.0022
+      ],
+      "se_error": [
+       0.046,
+       0.0021
+      ],
+      "se_error_mc": [
+       0.0118,
+       0.0112
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.02": {
+      "rmse": 0.06727,
+      "rmse_ab": [
+       0.03589,
+       0.05689
+      ],
+      "versus_squared": [
+       -0.6226,
+       0.0085
+      ],
+      "regret": [
+       0.1201,
+       0.0045
+      ],
+      "se_error": [
+       0.0197,
+       -0.0106
+      ],
+      "se_error_mc": [
+       0.0116,
+       0.0111
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.03": {
+      "rmse": 0.07579,
+      "rmse_ab": [
+       0.03759,
+       0.06581
+      ],
+      "versus_squared": [
+       -0.5748,
+       0.0086
+      ],
+      "regret": [
+       0.262,
+       0.0093
+      ],
+      "se_error": [
+       -0.0079,
+       -0.0231
+      ],
+      "se_error_mc": [
+       0.0114,
+       0.0109
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.05": {
+      "rmse": 0.09305,
+      "rmse_ab": [
+       0.04193,
+       0.08307
+      ],
+      "versus_squared": [
+       -0.478,
+       0.0088
+      ],
+      "regret": [
+       0.5493,
+       0.0188
+      ],
+      "se_error": [
+       -0.0299,
+       -0.0313
+      ],
+      "se_error_mc": [
+       0.0113,
+       0.0106
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "3PL",
+    "common": 10,
+    "persons": 1000,
+    "drift": "none",
+    "replications": 4000,
+    "changed": 94,
+    "excluded": 0,
+    "check": 7.122489265043441e-10,
+    "best": "0.05",
+    "links": {
+     "squared": {
+      "rmse": 0.12011,
+      "rmse_ab": [
+       0.09076,
+       0.07867
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       0.0478,
+       0.0213
+      ],
+      "se_error": [
+       -0.0098,
+       -0.0163
+      ],
+      "se_error_mc": [
+       0.0119,
+       0.0124
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.1181,
+      "rmse_ab": [
+       0.09076,
+       0.07556
+      ],
+      "versus_squared": [
+       -0.0168,
+       0.0202
+      ],
+      "regret": [
+       0.0302,
+       0.0027
+      ],
+      "se_error": [
+       0.2568,
+       0.1385
+      ],
+      "se_error_mc": [
+       0.0131,
+       0.0123
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.11694,
+      "rmse_ab": [
+       0.08968,
+       0.07505
+      ],
+      "versus_squared": [
+       -0.0264,
+       0.02
+      ],
+      "regret": [
+       0.0202,
+       0.0021
+      ],
+      "se_error": [
+       0.1872,
+       0.0967
+      ],
+      "se_error_mc": [
+       0.012,
+       0.012
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "fail"
+     },
+     "0.02": {
+      "rmse": 0.11615,
+      "rmse_ab": [
+       0.08891,
+       0.07474
+      ],
+      "versus_squared": [
+       -0.0329,
+       0.02
+      ],
+      "regret": [
+       0.0133,
+       0.0017
+      ],
+      "se_error": [
+       0.1427,
+       0.071
+      ],
+      "se_error_mc": [
+       0.0115,
+       0.0118
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "fail"
+     },
+     "0.03": {
+      "rmse": 0.11523,
+      "rmse_ab": [
+       0.08794,
+       0.07445
+      ],
+      "versus_squared": [
+       -0.0407,
+       0.0198
+      ],
+      "regret": [
+       0.0052,
+       0.001
+      ],
+      "se_error": [
+       0.0901,
+       0.0418
+      ],
+      "se_error_mc": [
+       0.0109,
+       0.0115
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "fail"
+     },
+     "0.05": {
+      "rmse": 0.11463,
+      "rmse_ab": [
+       0.08716,
+       0.07446
+      ],
+      "versus_squared": [
+       -0.0456,
+       0.0198
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.0433,
+       0.0169
+      ],
+      "se_error_mc": [
+       0.0104,
+       0.0112
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "3PL",
+    "common": 10,
+    "persons": 1000,
+    "drift": "both",
+    "replications": 4000,
+    "changed": 102,
+    "excluded": 0,
+    "check": 1.992846776488477e-09,
+    "best": "0.03",
+    "links": {
+     "squared": {
+      "rmse": 0.16095,
+      "rmse_ab": [
+       0.12087,
+       0.10628
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       0.2756,
+       0.0355
+      ],
+      "se_error": [
+       -0.0084,
+       -0.0067
+      ],
+      "se_error_mc": [
+       0.0132,
+       0.0173
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.12802,
+      "rmse_ab": [
+       0.09857,
+       0.08169
+      ],
+      "versus_squared": [
+       -0.2046,
+       0.0238
+      ],
+      "regret": [
+       0.0146,
+       0.0033
+      ],
+      "se_error": [
+       0.2577,
+       0.1515
+      ],
+      "se_error_mc": [
+       0.0122,
+       0.0141
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.127,
+      "rmse_ab": [
+       0.09751,
+       0.08136
+      ],
+      "versus_squared": [
+       -0.211,
+       0.0233
+      ],
+      "regret": [
+       0.0065,
+       0.0024
+      ],
+      "se_error": [
+       0.19,
+       0.1073
+      ],
+      "se_error_mc": [
+       0.0111,
+       0.0136
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.02": {
+      "rmse": 0.12643,
+      "rmse_ab": [
+       0.09683,
+       0.08128
+      ],
+      "versus_squared": [
+       -0.2145,
+       0.0228
+      ],
+      "regret": [
+       0.002,
+       0.0016
+      ],
+      "se_error": [
+       0.1473,
+       0.0802
+      ],
+      "se_error_mc": [
+       0.0105,
+       0.0133
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.03": {
+      "rmse": 0.12618,
+      "rmse_ab": [
+       0.09626,
+       0.08158
+      ],
+      "versus_squared": [
+       -0.2161,
+       0.0219
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.0966,
+       0.0488
+      ],
+      "se_error_mc": [
+       0.0099,
+       0.013
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.05": {
+      "rmse": 0.12754,
+      "rmse_ab": [
+       0.09683,
+       0.08301
+      ],
+      "versus_squared": [
+       -0.2076,
+       0.0206
+      ],
+      "regret": [
+       0.0108,
+       0.0032
+      ],
+      "se_error": [
+       0.0507,
+       0.0214
+      ],
+      "se_error_mc": [
+       0.0094,
+       0.0127
+      ],
+      "criterion_1": null,
+      "criterion_2": "undecided"
+     }
+    }
+   },
+   {
+    "type": "3PL",
+    "common": 10,
+    "persons": 1000,
+    "drift": "one",
+    "replications": 4000,
+    "changed": 101,
+    "excluded": 0,
+    "check": 9.277874024604671e-10,
+    "best": "0.01",
+    "links": {
+     "squared": {
+      "rmse": 0.22968,
+      "rmse_ab": [
+       0.12081,
+       0.19535
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       0.5501,
+       0.0445
+      ],
+      "se_error": [
+       -0.0046,
+       -0.0008
+      ],
+      "se_error_mc": [
+       0.0102,
+       0.0126
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.14817,
+      "rmse_ab": [
+       0.10063,
+       0.10875
+      ],
+      "versus_squared": [
+       -0.3549,
+       0.0186
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.26,
+       0.1575
+      ],
+      "se_error_mc": [
+       0.0126,
+       0.0156
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.14901,
+      "rmse_ab": [
+       0.09963,
+       0.1108
+      ],
+      "versus_squared": [
+       -0.3513,
+       0.0181
+      ],
+      "regret": [
+       0.0056,
+       0.0014
+      ],
+      "se_error": [
+       0.1938,
+       0.1118
+      ],
+      "se_error_mc": [
+       0.0116,
+       0.0148
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.02": {
+      "rmse": 0.15047,
+      "rmse_ab": [
+       0.09907,
+       0.11325
+      ],
+      "versus_squared": [
+       -0.3449,
+       0.0177
+      ],
+      "regret": [
+       0.0155,
+       0.0029
+      ],
+      "se_error": [
+       0.1511,
+       0.0833
+      ],
+      "se_error_mc": [
+       0.0109,
+       0.0143
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.03": {
+      "rmse": 0.15453,
+      "rmse_ab": [
+       0.09884,
+       0.11878
+      ],
+      "versus_squared": [
+       -0.3272,
+       0.0168
+      ],
+      "regret": [
+       0.0429,
+       0.0059
+      ],
+      "se_error": [
+       0.0999,
+       0.0503
+      ],
+      "se_error_mc": [
+       0.0101,
+       0.0137
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.05": {
+      "rmse": 0.16434,
+      "rmse_ab": [
+       0.10022,
+       0.13024
+      ],
+      "versus_squared": [
+       -0.2845,
+       0.0152
+      ],
+      "regret": [
+       0.1091,
+       0.0118
+      ],
+      "se_error": [
+       0.0527,
+       0.0218
+      ],
+      "se_error_mc": [
+       0.0095,
+       0.0132
+      ],
+      "criterion_1": null,
+      "criterion_2": "undecided"
+     }
+    }
+   },
+   {
+    "type": "3PL",
+    "common": 40,
+    "persons": 1000,
+    "drift": "none",
+    "replications": 4000,
+    "changed": 270,
+    "excluded": 0,
+    "check": 4.3643511027369186e-10,
+    "best": "0.03",
+    "links": {
+     "squared": {
+      "rmse": 0.08242,
+      "rmse_ab": [
+       0.05707,
+       0.05946
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       0.0213,
+       0.0025
+      ],
+      "se_error": [
+       -0.0019,
+       -0.0049
+      ],
+      "se_error_mc": [
+       0.0113,
+       0.0119
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.08134,
+      "rmse_ab": [
+       0.05669,
+       0.05833
+      ],
+      "versus_squared": [
+       -0.0131,
+       0.0032
+      ],
+      "regret": [
+       0.008,
+       0.0011
+      ],
+      "se_error": [
+       0.1708,
+       0.0622
+      ],
+      "se_error_mc": [
+       0.0134,
+       0.0127
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.08105,
+      "rmse_ab": [
+       0.05636,
+       0.05825
+      ],
+      "versus_squared": [
+       -0.0166,
+       0.003
+      ],
+      "regret": [
+       0.0043,
+       0.0008
+      ],
+      "se_error": [
+       0.1196,
+       0.0418
+      ],
+      "se_error_mc": [
+       0.0127,
+       0.0124
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "fail"
+     },
+     "0.02": {
+      "rmse": 0.08087,
+      "rmse_ab": [
+       0.05613,
+       0.05821
+      ],
+      "versus_squared": [
+       -0.0188,
+       0.0028
+      ],
+      "regret": [
+       0.0021,
+       0.0005
+      ],
+      "se_error": [
+       0.089,
+       0.03
+      ],
+      "se_error_mc": [
+       0.0123,
+       0.0123
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "fail"
+     },
+     "0.03": {
+      "rmse": 0.0807,
+      "rmse_ab": [
+       0.05588,
+       0.05822
+      ],
+      "versus_squared": [
+       -0.0209,
+       0.0024
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.0547,
+       0.0172
+      ],
+      "se_error_mc": [
+       0.0119,
+       0.0122
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "undecided"
+     },
+     "0.05": {
+      "rmse": 0.08071,
+      "rmse_ab": [
+       0.05576,
+       0.05836
+      ],
+      "versus_squared": [
+       -0.0207,
+       0.0019
+      ],
+      "regret": [
+       0.0002,
+       0.0006
+      ],
+      "se_error": [
+       0.0256,
+       0.0067
+      ],
+      "se_error_mc": [
+       0.0116,
+       0.0121
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "3PL",
+    "common": 40,
+    "persons": 1000,
+    "drift": "both",
+    "replications": 4000,
+    "changed": 322,
+    "excluded": 0,
+    "check": 3.851781116281927e-10,
+    "best": "0.02",
+    "links": {
+     "squared": {
+      "rmse": 0.10644,
+      "rmse_ab": [
+       0.08093,
+       0.06913
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       0.2612,
+       0.0261
+      ],
+      "se_error": [
+       0.0006,
+       -0.0012
+      ],
+      "se_error_mc": [
+       0.0119,
+       0.0124
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.08457,
+      "rmse_ab": [
+       0.0596,
+       0.06
+      ],
+      "versus_squared": [
+       -0.2055,
+       0.0171
+      ],
+      "regret": [
+       0.0021,
+       0.0011
+      ],
+      "se_error": [
+       0.189,
+       0.0732
+      ],
+      "se_error_mc": [
+       0.0135,
+       0.0124
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.08441,
+      "rmse_ab": [
+       0.0594,
+       0.05997
+      ],
+      "versus_squared": [
+       -0.207,
+       0.0167
+      ],
+      "regret": [
+       0.0001,
+       0.0005
+      ],
+      "se_error": [
+       0.1344,
+       0.0493
+      ],
+      "se_error_mc": [
+       0.0129,
+       0.0122
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.02": {
+      "rmse": 0.0844,
+      "rmse_ab": [
+       0.05935,
+       0.06
+      ],
+      "versus_squared": [
+       -0.2071,
+       0.0164
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.1015,
+       0.0355
+      ],
+      "se_error_mc": [
+       0.0125,
+       0.012
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.03": {
+      "rmse": 0.08468,
+      "rmse_ab": [
+       0.05957,
+       0.06018
+      ],
+      "versus_squared": [
+       -0.2044,
+       0.0158
+      ],
+      "regret": [
+       0.0034,
+       0.0011
+      ],
+      "se_error": [
+       0.0644,
+       0.0205
+      ],
+      "se_error_mc": [
+       0.0122,
+       0.0119
+      ],
+      "criterion_1": null,
+      "criterion_2": "undecided"
+     },
+     "0.05": {
+      "rmse": 0.08593,
+      "rmse_ab": [
+       0.06075,
+       0.06077
+      ],
+      "versus_squared": [
+       -0.1927,
+       0.0145
+      ],
+      "regret": [
+       0.0182,
+       0.0033
+      ],
+      "se_error": [
+       0.0326,
+       0.0082
+      ],
+      "se_error_mc": [
+       0.012,
+       0.0118
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "3PL",
+    "common": 40,
+    "persons": 1000,
+    "drift": "one",
+    "replications": 4000,
+    "changed": 317,
+    "excluded": 0,
+    "check": 4.864326719200562e-10,
+    "best": "0.01",
+    "links": {
+     "squared": {
+      "rmse": 0.18907,
+      "rmse_ab": [
+       0.07012,
+       0.17558
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       0.7584,
+       0.0263
+      ],
+      "se_error": [
+       0.0053,
+       -0.0071
+      ],
+      "se_error_mc": [
+       0.0111,
+       0.0116
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.10752,
+      "rmse_ab": [
+       0.05861,
+       0.09014
+      ],
+      "versus_squared": [
+       -0.4313,
+       0.0085
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.2026,
+       0.0733
+      ],
+      "se_error_mc": [
+       0.0139,
+       0.0121
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.10939,
+      "rmse_ab": [
+       0.05836,
+       0.09252
+      ],
+      "versus_squared": [
+       -0.4214,
+       0.0084
+      ],
+      "regret": [
+       0.0173,
+       0.0007
+      ],
+      "se_error": [
+       0.1455,
+       0.0492
+      ],
+      "se_error_mc": [
+       0.0132,
+       0.0119
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.02": {
+      "rmse": 0.11157,
+      "rmse_ab": [
+       0.05826,
+       0.09515
+      ],
+      "versus_squared": [
+       -0.4099,
+       0.0083
+      ],
+      "regret": [
+       0.0376,
+       0.0015
+      ],
+      "se_error": [
+       0.1108,
+       0.0354
+      ],
+      "se_error_mc": [
+       0.0127,
+       0.0118
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.03": {
+      "rmse": 0.11643,
+      "rmse_ab": [
+       0.05834,
+       0.10076
+      ],
+      "versus_squared": [
+       -0.3842,
+       0.0081
+      ],
+      "regret": [
+       0.0829,
+       0.003
+      ],
+      "se_error": [
+       0.0714,
+       0.0204
+      ],
+      "se_error_mc": [
+       0.0123,
+       0.0116
+      ],
+      "criterion_1": null,
+      "criterion_2": "undecided"
+     },
+     "0.05": {
+      "rmse": 0.1266,
+      "rmse_ab": [
+       0.05914,
+       0.11194
+      ],
+      "versus_squared": [
+       -0.3304,
+       0.0076
+      ],
+      "regret": [
+       0.1775,
+       0.0059
+      ],
+      "se_error": [
+       0.0377,
+       0.0079
+      ],
+      "se_error_mc": [
+       0.012,
+       0.0115
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "graded",
+    "common": 20,
+    "persons": 300,
+    "drift": "none",
+    "replications": 4000,
+    "changed": 4,
+    "excluded": 0,
+    "check": 2.9025248871050735e-10,
+    "best": "0.05",
+    "links": {
+     "squared": {
+      "rmse": 0.12997,
+      "rmse_ab": [
+       0.08452,
+       0.09874
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       0.0011,
+       0.0013
+      ],
+      "se_error": [
+       0.0038,
+       0.0041
+      ],
+      "se_error_mc": [
+       0.0124,
+       0.0114
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.13055,
+      "rmse_ab": [
+       0.08499,
+       0.0991
+      ],
+      "versus_squared": [
+       0.0045,
+       0.0024
+      ],
+      "regret": [
+       0.0056,
+       0.0013
+      ],
+      "se_error": [
+       0.1148,
+       0.0482
+      ],
+      "se_error_mc": [
+       0.0142,
+       0.0117
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.13036,
+      "rmse_ab": [
+       0.0848,
+       0.099
+      ],
+      "versus_squared": [
+       0.003,
+       0.0022
+      ],
+      "regret": [
+       0.0041,
+       0.0011
+      ],
+      "se_error": [
+       0.0869,
+       0.0358
+      ],
+      "se_error_mc": [
+       0.0138,
+       0.0116
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "fail"
+     },
+     "0.02": {
+      "rmse": 0.1302,
+      "rmse_ab": [
+       0.08465,
+       0.09893
+      ],
+      "versus_squared": [
+       0.0018,
+       0.002
+      ],
+      "regret": [
+       0.0029,
+       0.0008
+      ],
+      "se_error": [
+       0.0693,
+       0.0281
+      ],
+      "se_error_mc": [
+       0.0136,
+       0.0115
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "undecided"
+     },
+     "0.03": {
+      "rmse": 0.13,
+      "rmse_ab": [
+       0.08446,
+       0.09883
+      ],
+      "versus_squared": [
+       0.0002,
+       0.0017
+      ],
+      "regret": [
+       0.0014,
+       0.0005
+      ],
+      "se_error": [
+       0.0482,
+       0.0193
+      ],
+      "se_error_mc": [
+       0.0132,
+       0.0115
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.05": {
+      "rmse": 0.12982,
+      "rmse_ab": [
+       0.0843,
+       0.09873
+      ],
+      "versus_squared": [
+       -0.0011,
+       0.0013
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.0283,
+       0.0115
+      ],
+      "se_error_mc": [
+       0.0129,
+       0.0114
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "graded",
+    "common": 20,
+    "persons": 300,
+    "drift": "both",
+    "replications": 4000,
+    "changed": 3,
+    "excluded": 0,
+    "check": 2.817572841706806e-10,
+    "best": "0.05",
+    "links": {
+     "squared": {
+      "rmse": 0.13997,
+      "rmse_ab": [
+       0.09036,
+       0.1069
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       0.0544,
+       0.0089
+      ],
+      "se_error": [
+       0.001,
+       0.0057
+      ],
+      "se_error_mc": [
+       0.0127,
+       0.0111
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.13382,
+      "rmse_ab": [
+       0.08832,
+       0.10053
+      ],
+      "versus_squared": [
+       -0.044,
+       0.009
+      ],
+      "regret": [
+       0.008,
+       0.0016
+      ],
+      "se_error": [
+       0.1234,
+       0.0621
+      ],
+      "se_error_mc": [
+       0.0151,
+       0.0112
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.13351,
+      "rmse_ab": [
+       0.08801,
+       0.1004
+      ],
+      "versus_squared": [
+       -0.0462,
+       0.0088
+      ],
+      "regret": [
+       0.0057,
+       0.0013
+      ],
+      "se_error": [
+       0.0933,
+       0.0475
+      ],
+      "se_error_mc": [
+       0.0146,
+       0.0111
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.02": {
+      "rmse": 0.13328,
+      "rmse_ab": [
+       0.08777,
+       0.1003
+      ],
+      "versus_squared": [
+       -0.0478,
+       0.0087
+      ],
+      "regret": [
+       0.0039,
+       0.0011
+      ],
+      "se_error": [
+       0.0741,
+       0.0386
+      ],
+      "se_error_mc": [
+       0.0143,
+       0.011
+      ],
+      "criterion_1": null,
+      "criterion_2": "undecided"
+     },
+     "0.03": {
+      "rmse": 0.13297,
+      "rmse_ab": [
+       0.08744,
+       0.10017
+      ],
+      "versus_squared": [
+       -0.05,
+       0.0084
+      ],
+      "regret": [
+       0.0016,
+       0.0007
+      ],
+      "se_error": [
+       0.0509,
+       0.0282
+      ],
+      "se_error_mc": [
+       0.014,
+       0.0109
+      ],
+      "criterion_1": null,
+      "criterion_2": "undecided"
+     },
+     "0.05": {
+      "rmse": 0.13276,
+      "rmse_ab": [
+       0.08715,
+       0.10014
+      ],
+      "versus_squared": [
+       -0.0516,
+       0.008
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.029,
+       0.0191
+      ],
+      "se_error_mc": [
+       0.0137,
+       0.0109
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "graded",
+    "common": 20,
+    "persons": 300,
+    "drift": "one",
+    "replications": 4000,
+    "changed": 3,
+    "excluded": 0,
+    "check": 3.3311842173588957e-10,
+    "best": "0.01",
+    "links": {
+     "squared": {
+      "rmse": 0.19956,
+      "rmse_ab": [
+       0.08887,
+       0.17868
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       0.3128,
+       0.018
+      ],
+      "se_error": [
+       0.001,
+       0.0058
+      ],
+      "se_error_mc": [
+       0.0127,
+       0.0112
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.15201,
+      "rmse_ab": [
+       0.08835,
+       0.1237
+      ],
+      "versus_squared": [
+       -0.2383,
+       0.0105
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.1221,
+       0.0653
+      ],
+      "se_error_mc": [
+       0.0149,
+       0.0111
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.15264,
+      "rmse_ab": [
+       0.08802,
+       0.1247
+      ],
+      "versus_squared": [
+       -0.2351,
+       0.0103
+      ],
+      "regret": [
+       0.0041,
+       0.0004
+      ],
+      "se_error": [
+       0.0921,
+       0.0505
+      ],
+      "se_error_mc": [
+       0.0145,
+       0.0109
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.02": {
+      "rmse": 0.15345,
+      "rmse_ab": [
+       0.08777,
+       0.12586
+      ],
+      "versus_squared": [
+       -0.2311,
+       0.0102
+      ],
+      "regret": [
+       0.0094,
+       0.0007
+      ],
+      "se_error": [
+       0.073,
+       0.0413
+      ],
+      "se_error_mc": [
+       0.0142,
+       0.0108
+      ],
+      "criterion_1": null,
+      "criterion_2": "undecided"
+     },
+     "0.03": {
+      "rmse": 0.15537,
+      "rmse_ab": [
+       0.08742,
+       0.12844
+      ],
+      "versus_squared": [
+       -0.2215,
+       0.0098
+      ],
+      "regret": [
+       0.0221,
+       0.0014
+      ],
+      "se_error": [
+       0.0499,
+       0.0304
+      ],
+      "se_error_mc": [
+       0.0139,
+       0.0107
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.05": {
+      "rmse": 0.15973,
+      "rmse_ab": [
+       0.08709,
+       0.13389
+      ],
+      "versus_squared": [
+       -0.1996,
+       0.0091
+      ],
+      "regret": [
+       0.0508,
+       0.0029
+      ],
+      "se_error": [
+       0.0281,
+       0.0205
+      ],
+      "se_error_mc": [
+       0.0135,
+       0.0107
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "graded",
+    "common": 20,
+    "persons": 1000,
+    "drift": "none",
+    "replications": 4000,
+    "changed": 0,
+    "excluded": 0,
+    "check": 2.065634330250532e-10,
+    "best": "0.05",
+    "links": {
+     "squared": {
+      "rmse": 0.07079,
+      "rmse_ab": [
+       0.04576,
+       0.054
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       0.0003,
+       0.0007
+      ],
+      "se_error": [
+       0.0016,
+       0.0016
+      ],
+      "se_error_mc": [
+       0.0123,
+       0.0114
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.07117,
+      "rmse_ab": [
+       0.04608,
+       0.05424
+      ],
+      "versus_squared": [
+       0.0054,
+       0.002
+      ],
+      "regret": [
+       0.0057,
+       0.0013
+      ],
+      "se_error": [
+       0.0703,
+       0.0273
+      ],
+      "se_error_mc": [
+       0.0136,
+       0.0115
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "undecided"
+     },
+     "0.015": {
+      "rmse": 0.07103,
+      "rmse_ab": [
+       0.04595,
+       0.05417
+      ],
+      "versus_squared": [
+       0.0034,
+       0.0017
+      ],
+      "regret": [
+       0.0037,
+       0.001
+      ],
+      "se_error": [
+       0.0488,
+       0.0182
+      ],
+      "se_error_mc": [
+       0.0132,
+       0.0114
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.02": {
+      "rmse": 0.07094,
+      "rmse_ab": [
+       0.04586,
+       0.05412
+      ],
+      "versus_squared": [
+       0.0021,
+       0.0015
+      ],
+      "regret": [
+       0.0024,
+       0.0008
+      ],
+      "se_error": [
+       0.0363,
+       0.0131
+      ],
+      "se_error_mc": [
+       0.0131,
+       0.0114
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.03": {
+      "rmse": 0.07083,
+      "rmse_ab": [
+       0.04577,
+       0.05406
+      ],
+      "versus_squared": [
+       0.0007,
+       0.0011
+      ],
+      "regret": [
+       0.001,
+       0.0004
+      ],
+      "se_error": [
+       0.0226,
+       0.0078
+      ],
+      "se_error_mc": [
+       0.0128,
+       0.0114
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.05": {
+      "rmse": 0.07077,
+      "rmse_ab": [
+       0.04571,
+       0.05402
+      ],
+      "versus_squared": [
+       -0.0003,
+       0.0007
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.0113,
+       0.0039
+      ],
+      "se_error_mc": [
+       0.0126,
+       0.0114
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "graded",
+    "common": 20,
+    "persons": 1000,
+    "drift": "both",
+    "replications": 4000,
+    "changed": 0,
+    "excluded": 0,
+    "check": 1.2259504522660336e-10,
+    "best": "0.02",
+    "links": {
+     "squared": {
+      "rmse": 0.09084,
+      "rmse_ab": [
+       0.05977,
+       0.0684
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       0.2402,
+       0.0275
+      ],
+      "se_error": [
+       -0.0014,
+       0.0035
+      ],
+      "se_error_mc": [
+       0.0126,
+       0.0111
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.0734,
+      "rmse_ab": [
+       0.04844,
+       0.05515
+      ],
+      "versus_squared": [
+       -0.192,
+       0.0183
+      ],
+      "regret": [
+       0.0021,
+       0.0007
+      ],
+      "se_error": [
+       0.0783,
+       0.0386
+      ],
+      "se_error_mc": [
+       0.0144,
+       0.011
+      ],
+      "criterion_1": null,
+      "criterion_2": "undecided"
+     },
+     "0.015": {
+      "rmse": 0.07328,
+      "rmse_ab": [
+       0.04832,
+       0.05509
+      ],
+      "versus_squared": [
+       -0.1933,
+       0.0181
+      ],
+      "regret": [
+       0.0005,
+       0.0003
+      ],
+      "se_error": [
+       0.0542,
+       0.0279
+      ],
+      "se_error_mc": [
+       0.014,
+       0.0109
+      ],
+      "criterion_1": null,
+      "criterion_2": "undecided"
+     },
+     "0.02": {
+      "rmse": 0.07324,
+      "rmse_ab": [
+       0.04829,
+       0.05507
+      ],
+      "versus_squared": [
+       -0.1937,
+       0.0179
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.0401,
+       0.022
+      ],
+      "se_error_mc": [
+       0.0138,
+       0.0108
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.03": {
+      "rmse": 0.07334,
+      "rmse_ab": [
+       0.04838,
+       0.05512
+      ],
+      "versus_squared": [
+       -0.1926,
+       0.0176
+      ],
+      "regret": [
+       0.0013,
+       0.0007
+      ],
+      "se_error": [
+       0.0246,
+       0.0159
+      ],
+      "se_error_mc": [
+       0.0136,
+       0.0108
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.05": {
+      "rmse": 0.07392,
+      "rmse_ab": [
+       0.0489,
+       0.05544
+      ],
+      "versus_squared": [
+       -0.1862,
+       0.0169
+      ],
+      "regret": [
+       0.0093,
+       0.002
+      ],
+      "se_error": [
+       0.0122,
+       0.0113
+      ],
+      "se_error_mc": [
+       0.0134,
+       0.0108
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "graded",
+    "common": 20,
+    "persons": 1000,
+    "drift": "one",
+    "replications": 4000,
+    "changed": 0,
+    "excluded": 0,
+    "check": 2.231126394747207e-10,
+    "best": "0.01",
+    "links": {
+     "squared": {
+      "rmse": 0.16979,
+      "rmse_ab": [
+       0.05705,
+       0.15992
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       0.9688,
+       0.0424
+      ],
+      "se_error": [
+       -0.0013,
+       0.003
+      ],
+      "se_error_mc": [
+       0.0125,
+       0.0112
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.08624,
+      "rmse_ab": [
+       0.04846,
+       0.07133
+      ],
+      "versus_squared": [
+       -0.4921,
+       0.011
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.0791,
+       0.0419
+      ],
+      "se_error_mc": [
+       0.0141,
+       0.0107
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.08797,
+      "rmse_ab": [
+       0.04835,
+       0.07349
+      ],
+      "versus_squared": [
+       -0.4819,
+       0.0109
+      ],
+      "regret": [
+       0.0201,
+       0.0009
+      ],
+      "se_error": [
+       0.055,
+       0.0306
+      ],
+      "se_error_mc": [
+       0.0138,
+       0.0106
+      ],
+      "criterion_1": null,
+      "criterion_2": "undecided"
+     },
+     "0.02": {
+      "rmse": 0.08998,
+      "rmse_ab": [
+       0.04832,
+       0.07591
+      ],
+      "versus_squared": [
+       -0.47,
+       0.0108
+      ],
+      "regret": [
+       0.0434,
+       0.0018
+      ],
+      "se_error": [
+       0.0409,
+       0.0242
+      ],
+      "se_error_mc": [
+       0.0136,
+       0.0105
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.03": {
+      "rmse": 0.09448,
+      "rmse_ab": [
+       0.04844,
+       0.08112
+      ],
+      "versus_squared": [
+       -0.4435,
+       0.0107
+      ],
+      "regret": [
+       0.0956,
+       0.0038
+      ],
+      "se_error": [
+       0.0253,
+       0.0173
+      ],
+      "se_error_mc": [
+       0.0133,
+       0.0105
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.05": {
+      "rmse": 0.10409,
+      "rmse_ab": [
+       0.04905,
+       0.09181
+      ],
+      "versus_squared": [
+       -0.3869,
+       0.0102
+      ],
+      "regret": [
+       0.207,
+       0.0079
+      ],
+      "se_error": [
+       0.0124,
+       0.0118
+      ],
+      "se_error_mc": [
+       0.0131,
+       0.0106
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "graded",
+    "common": 20,
+    "persons": 5000,
+    "drift": "none",
+    "replications": 4000,
+    "changed": 0,
+    "excluded": 0,
+    "check": 7.344502783723783e-11,
+    "best": "0.05",
+    "links": {
+     "squared": {
+      "rmse": 0.03159,
+      "rmse_ab": [
+       0.02038,
+       0.02415
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       0.0002,
+       0.0003
+      ],
+      "se_error": [
+       0.0012,
+       0.0004
+      ],
+      "se_error_mc": [
+       0.0123,
+       0.0115
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.03167,
+      "rmse_ab": [
+       0.02043,
+       0.0242
+      ],
+      "versus_squared": [
+       0.0025,
+       0.0014
+      ],
+      "regret": [
+       0.0028,
+       0.0011
+      ],
+      "se_error": [
+       0.0313,
+       0.0103
+      ],
+      "se_error_mc": [
+       0.013,
+       0.0114
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.015": {
+      "rmse": 0.03163,
+      "rmse_ab": [
+       0.02039,
+       0.02418
+      ],
+      "versus_squared": [
+       0.001,
+       0.001
+      ],
+      "regret": [
+       0.0013,
+       0.0008
+      ],
+      "se_error": [
+       0.0189,
+       0.0056
+      ],
+      "se_error_mc": [
+       0.0128,
+       0.0114
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.02": {
+      "rmse": 0.03161,
+      "rmse_ab": [
+       0.02037,
+       0.02416
+      ],
+      "versus_squared": [
+       0.0003,
+       0.0008
+      ],
+      "regret": [
+       0.0006,
+       0.0005
+      ],
+      "se_error": [
+       0.0127,
+       0.0034
+      ],
+      "se_error_mc": [
+       0.0126,
+       0.0114
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.03": {
+      "rmse": 0.03159,
+      "rmse_ab": [
+       0.02036,
+       0.02415
+      ],
+      "versus_squared": [
+       -0.0001,
+       0.0005
+      ],
+      "regret": [
+       0.0001,
+       0.0003
+      ],
+      "se_error": [
+       0.0069,
+       0.0016
+      ],
+      "se_error_mc": [
+       0.0125,
+       0.0114
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.05": {
+      "rmse": 0.03159,
+      "rmse_ab": [
+       0.02036,
+       0.02415
+      ],
+      "versus_squared": [
+       -0.0002,
+       0.0003
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.0032,
+       0.0007
+      ],
+      "se_error_mc": [
+       0.0124,
+       0.0114
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "graded",
+    "common": 20,
+    "persons": 5000,
+    "drift": "both",
+    "replications": 4000,
+    "changed": 0,
+    "excluded": 0,
+    "check": 9.181033711058717e-11,
+    "best": "0.01",
+    "links": {
+     "squared": {
+      "rmse": 0.06658,
+      "rmse_ab": [
+       0.0454,
+       0.0487
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       1.0238,
+       0.0853
+      ],
+      "se_error": [
+       -0.002,
+       0.0025
+      ],
+      "se_error_mc": [
+       0.0125,
+       0.0111
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.0329,
+      "rmse_ab": [
+       0.02173,
+       0.0247
+      ],
+      "versus_squared": [
+       -0.5059,
+       0.021
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.0352,
+       0.0191
+      ],
+      "se_error_mc": [
+       0.0137,
+       0.0108
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.015": {
+      "rmse": 0.03304,
+      "rmse_ab": [
+       0.02188,
+       0.02476
+      ],
+      "versus_squared": [
+       -0.5037,
+       0.0209
+      ],
+      "regret": [
+       0.0044,
+       0.0008
+      ],
+      "se_error": [
+       0.0214,
+       0.0138
+      ],
+      "se_error_mc": [
+       0.0135,
+       0.0108
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.02": {
+      "rmse": 0.03327,
+      "rmse_ab": [
+       0.02211,
+       0.02487
+      ],
+      "versus_squared": [
+       -0.5002,
+       0.0207
+      ],
+      "regret": [
+       0.0115,
+       0.0017
+      ],
+      "se_error": [
+       0.0146,
+       0.0113
+      ],
+      "se_error_mc": [
+       0.0134,
+       0.0108
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.03": {
+      "rmse": 0.03395,
+      "rmse_ab": [
+       0.02276,
+       0.02518
+      ],
+      "versus_squared": [
+       -0.4901,
+       0.0204
+      ],
+      "regret": [
+       0.0319,
+       0.0038
+      ],
+      "se_error": [
+       0.0084,
+       0.0092
+      ],
+      "se_error_mc": [
+       0.0132,
+       0.0108
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.05": {
+      "rmse": 0.03585,
+      "rmse_ab": [
+       0.02455,
+       0.02613
+      ],
+      "versus_squared": [
+       -0.4615,
+       0.0198
+      ],
+      "regret": [
+       0.0898,
+       0.0088
+      ],
+      "se_error": [
+       0.0045,
+       0.008
+      ],
+      "se_error_mc": [
+       0.0131,
+       0.0108
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "graded",
+    "common": 20,
+    "persons": 5000,
+    "drift": "one",
+    "replications": 4000,
+    "changed": 0,
+    "excluded": 0,
+    "check": 8.084710678701867e-11,
+    "best": "0.01",
+    "links": {
+     "squared": {
+      "rmse": 0.1588,
+      "rmse_ab": [
+       0.04154,
+       0.15327
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       2.812,
+       0.0955
+      ],
+      "se_error": [
+       -0.0019,
+       0.0017
+      ],
+      "se_error_mc": [
+       0.0124,
+       0.0112
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.04166,
+      "rmse_ab": [
+       0.02174,
+       0.03554
+      ],
+      "versus_squared": [
+       -0.7377,
+       0.0066
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.0372,
+       0.0219
+      ],
+      "se_error_mc": [
+       0.0135,
+       0.0105
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.015": {
+      "rmse": 0.04495,
+      "rmse_ab": [
+       0.02193,
+       0.03924
+      ],
+      "versus_squared": [
+       -0.7169,
+       0.0068
+      ],
+      "regret": [
+       0.079,
+       0.0024
+      ],
+      "se_error": [
+       0.0233,
+       0.0158
+      ],
+      "se_error_mc": [
+       0.0132,
+       0.0104
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.02": {
+      "rmse": 0.04871,
+      "rmse_ab": [
+       0.02223,
+       0.04334
+      ],
+      "versus_squared": [
+       -0.6933,
+       0.007
+      ],
+      "regret": [
+       0.1692,
+       0.0049
+      ],
+      "se_error": [
+       0.0163,
+       0.0128
+      ],
+      "se_error_mc": [
+       0.0131,
+       0.0104
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.03": {
+      "rmse": 0.05693,
+      "rmse_ab": [
+       0.02307,
+       0.05204
+      ],
+      "versus_squared": [
+       -0.6415,
+       0.0076
+      ],
+      "regret": [
+       0.3665,
+       0.0102
+      ],
+      "se_error": [
+       0.0097,
+       0.01
+      ],
+      "se_error_mc": [
+       0.013,
+       0.0105
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.05": {
+      "rmse": 0.07336,
+      "rmse_ab": [
+       0.02527,
+       0.06887
+      ],
+      "versus_squared": [
+       -0.538,
+       0.0084
+      ],
+      "regret": [
+       0.761,
+       0.0206
+      ],
+      "se_error": [
+       0.0047,
+       0.0079
+      ],
+      "se_error_mc": [
+       0.0129,
+       0.0106
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "graded",
+    "common": 10,
+    "persons": 1000,
+    "drift": "none",
+    "replications": 4000,
+    "changed": 0,
+    "excluded": 0,
+    "check": 5.96148463927193e-10,
+    "best": "0.05",
+    "links": {
+     "squared": {
+      "rmse": 0.0781,
+      "rmse_ab": [
+       0.05159,
+       0.05864
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       -0.0017,
+       0.0008
+      ],
+      "se_error": [
+       0.0143,
+       -0.0144
+      ],
+      "se_error_mc": [
+       0.0126,
+       0.0119
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.07936,
+      "rmse_ab": [
+       0.05307,
+       0.059
+      ],
+      "versus_squared": [
+       0.0161,
+       0.0023
+      ],
+      "regret": [
+       0.0143,
+       0.0015
+      ],
+      "se_error": [
+       0.0948,
+       0.0281
+      ],
+      "se_error_mc": [
+       0.0139,
+       0.0121
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.07901,
+      "rmse_ab": [
+       0.0527,
+       0.05886
+      ],
+      "versus_squared": [
+       0.0116,
+       0.0019
+      ],
+      "regret": [
+       0.0098,
+       0.0012
+      ],
+      "se_error": [
+       0.068,
+       0.0134
+      ],
+      "se_error_mc": [
+       0.0135,
+       0.012
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "undecided"
+     },
+     "0.02": {
+      "rmse": 0.07877,
+      "rmse_ab": [
+       0.05244,
+       0.05877
+      ],
+      "versus_squared": [
+       0.0085,
+       0.0017
+      ],
+      "regret": [
+       0.0067,
+       0.0009
+      ],
+      "se_error": [
+       0.0524,
+       0.0051
+      ],
+      "se_error_mc": [
+       0.0132,
+       0.0119
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "undecided"
+     },
+     "0.03": {
+      "rmse": 0.07848,
+      "rmse_ab": [
+       0.05211,
+       0.05868
+      ],
+      "versus_squared": [
+       0.0048,
+       0.0013
+      ],
+      "regret": [
+       0.003,
+       0.0005
+      ],
+      "se_error": [
+       0.0358,
+       -0.0035
+      ],
+      "se_error_mc": [
+       0.013,
+       0.0118
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.05": {
+      "rmse": 0.07824,
+      "rmse_ab": [
+       0.05182,
+       0.05862
+      ],
+      "versus_squared": [
+       0.0017,
+       0.0008
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.023,
+       -0.01
+      ],
+      "se_error_mc": [
+       0.0127,
+       0.0118
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "graded",
+    "common": 10,
+    "persons": 1000,
+    "drift": "both",
+    "replications": 4000,
+    "changed": 0,
+    "excluded": 0,
+    "check": 4.637588091327416e-10,
+    "best": "0.02",
+    "links": {
+     "squared": {
+      "rmse": 0.10877,
+      "rmse_ab": [
+       0.07123,
+       0.08219
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       0.312,
+       0.0485
+      ],
+      "se_error": [
+       0.0117,
+       -0.0153
+      ],
+      "se_error_mc": [
+       0.0127,
+       0.0114
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.08324,
+      "rmse_ab": [
+       0.05673,
+       0.06092
+      ],
+      "versus_squared": [
+       -0.2347,
+       0.0291
+      ],
+      "regret": [
+       0.0041,
+       0.001
+      ],
+      "se_error": [
+       0.1116,
+       0.0381
+      ],
+      "se_error_mc": [
+       0.0139,
+       0.0112
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.08299,
+      "rmse_ab": [
+       0.05647,
+       0.06081
+      ],
+      "versus_squared": [
+       -0.237,
+       0.0288
+      ],
+      "regret": [
+       0.001,
+       0.0005
+      ],
+      "se_error": [
+       0.0817,
+       0.0214
+      ],
+      "se_error_mc": [
+       0.0134,
+       0.0111
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.02": {
+      "rmse": 0.0829,
+      "rmse_ab": [
+       0.05636,
+       0.06079
+      ],
+      "versus_squared": [
+       -0.2378,
+       0.0286
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.0641,
+       0.0119
+      ],
+      "se_error_mc": [
+       0.0131,
+       0.011
+      ],
+      "criterion_1": null,
+      "criterion_2": "undecided"
+     },
+     "0.03": {
+      "rmse": 0.08304,
+      "rmse_ab": [
+       0.05642,
+       0.06093
+      ],
+      "versus_squared": [
+       -0.2365,
+       0.0282
+      ],
+      "regret": [
+       0.0017,
+       0.001
+      ],
+      "se_error": [
+       0.0449,
+       0.002
+      ],
+      "se_error_mc": [
+       0.0127,
+       0.0109
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.05": {
+      "rmse": 0.084,
+      "rmse_ab": [
+       0.05713,
+       0.06157
+      ],
+      "versus_squared": [
+       -0.2277,
+       0.0274
+      ],
+      "regret": [
+       0.0132,
+       0.0032
+      ],
+      "se_error": [
+       0.0298,
+       -0.0057
+      ],
+      "se_error_mc": [
+       0.0125,
+       0.0109
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "graded",
+    "common": 10,
+    "persons": 1000,
+    "drift": "one",
+    "replications": 4000,
+    "changed": 0,
+    "excluded": 0,
+    "check": 1.1111906950134198e-09,
+    "best": "0.01",
+    "links": {
+     "squared": {
+      "rmse": 0.18207,
+      "rmse_ab": [
+       0.06627,
+       0.16958
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       0.8989,
+       0.06
+      ],
+      "se_error": [
+       0.0179,
+       -0.0152
+      ],
+      "se_error_mc": [
+       0.0125,
+       0.0118
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.09588,
+      "rmse_ab": [
+       0.05691,
+       0.07716
+      ],
+      "versus_squared": [
+       -0.4734,
+       0.0168
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.1096,
+       0.0416
+      ],
+      "se_error_mc": [
+       0.013,
+       0.0115
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.015": {
+      "rmse": 0.09746,
+      "rmse_ab": [
+       0.05667,
+       0.0793
+      ],
+      "versus_squared": [
+       -0.4647,
+       0.0167
+      ],
+      "regret": [
+       0.0165,
+       0.0011
+      ],
+      "se_error": [
+       0.0803,
+       0.0243
+      ],
+      "se_error_mc": [
+       0.0126,
+       0.0113
+      ],
+      "criterion_1": null,
+      "criterion_2": "fail"
+     },
+     "0.02": {
+      "rmse": 0.09939,
+      "rmse_ab": [
+       0.05657,
+       0.08172
+      ],
+      "versus_squared": [
+       -0.4541,
+       0.0165
+      ],
+      "regret": [
+       0.0366,
+       0.0022
+      ],
+      "se_error": [
+       0.0633,
+       0.0143
+      ],
+      "se_error_mc": [
+       0.0123,
+       0.0112
+      ],
+      "criterion_1": null,
+      "criterion_2": "undecided"
+     },
+     "0.03": {
+      "rmse": 0.10386,
+      "rmse_ab": [
+       0.05664,
+       0.08705
+      ],
+      "versus_squared": [
+       -0.4295,
+       0.0162
+      ],
+      "regret": [
+       0.0832,
+       0.0048
+      ],
+      "se_error": [
+       0.0453,
+       0.0037
+      ],
+      "se_error_mc": [
+       0.0121,
+       0.0112
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.05": {
+      "rmse": 0.11375,
+      "rmse_ab": [
+       0.05742,
+       0.09819
+      ],
+      "versus_squared": [
+       -0.3752,
+       0.0152
+      ],
+      "regret": [
+       0.1864,
+       0.0106
+      ],
+      "se_error": [
+       0.0318,
+       -0.0047
+      ],
+      "se_error_mc": [
+       0.012,
+       0.0112
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "graded",
+    "common": 40,
+    "persons": 1000,
+    "drift": "none",
+    "replications": 4000,
+    "changed": 0,
+    "excluded": 0,
+    "check": 8.876499535404037e-11,
+    "best": "0.05",
+    "links": {
+     "squared": {
+      "rmse": 0.06722,
+      "rmse_ab": [
+       0.0422,
+       0.05233
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       0.0001,
+       0.0005
+      ],
+      "se_error": [
+       0.0025,
+       0.0013
+      ],
+      "se_error_mc": [
+       0.0108,
+       0.0114
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.06748,
+      "rmse_ab": [
+       0.04247,
+       0.05243
+      ],
+      "versus_squared": [
+       0.0039,
+       0.0013
+      ],
+      "regret": [
+       0.004,
+       0.0009
+      ],
+      "se_error": [
+       0.0401,
+       0.0149
+      ],
+      "se_error_mc": [
+       0.0112,
+       0.0115
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.015": {
+      "rmse": 0.06739,
+      "rmse_ab": [
+       0.0424,
+       0.05238
+      ],
+      "versus_squared": [
+       0.0025,
+       0.0011
+      ],
+      "regret": [
+       0.0026,
+       0.0007
+      ],
+      "se_error": [
+       0.0269,
+       0.0103
+      ],
+      "se_error_mc": [
+       0.0111,
+       0.0115
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.02": {
+      "rmse": 0.06733,
+      "rmse_ab": [
+       0.04235,
+       0.05234
+      ],
+      "versus_squared": [
+       0.0016,
+       0.001
+      ],
+      "regret": [
+       0.0017,
+       0.0005
+      ],
+      "se_error": [
+       0.0195,
+       0.0078
+      ],
+      "se_error_mc": [
+       0.011,
+       0.0115
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.03": {
+      "rmse": 0.06726,
+      "rmse_ab": [
+       0.04229,
+       0.05231
+      ],
+      "versus_squared": [
+       0.0006,
+       0.0008
+      ],
+      "regret": [
+       0.0007,
+       0.0003
+      ],
+      "se_error": [
+       0.0118,
+       0.0052
+      ],
+      "se_error_mc": [
+       0.0109,
+       0.0114
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     },
+     "0.05": {
+      "rmse": 0.06721,
+      "rmse_ab": [
+       0.04223,
+       0.05229
+      ],
+      "versus_squared": [
+       -0.0001,
+       0.0005
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.006,
+       0.0032
+      ],
+      "se_error_mc": [
+       0.0109,
+       0.0114
+      ],
+      "criterion_1": "pass",
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "graded",
+    "common": 40,
+    "persons": 1000,
+    "drift": "both",
+    "replications": 4000,
+    "changed": 0,
+    "excluded": 0,
+    "check": 1.1825829204781257e-10,
+    "best": "0.015",
+    "links": {
+     "squared": {
+      "rmse": 0.08156,
+      "rmse_ab": [
+       0.05471,
+       0.06049
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       0.1844,
+       0.0192
+      ],
+      "se_error": [
+       0.0021,
+       0.0007
+      ],
+      "se_error_mc": [
+       0.0105,
+       0.0115
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.0689,
+      "rmse_ab": [
+       0.04415,
+       0.0529
+      ],
+      "versus_squared": [
+       -0.1552,
+       0.0139
+      ],
+      "regret": [
+       0.0005,
+       0.0003
+      ],
+      "se_error": [
+       0.0452,
+       0.0207
+      ],
+      "se_error_mc": [
+       0.0111,
+       0.0115
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.015": {
+      "rmse": 0.06886,
+      "rmse_ab": [
+       0.04413,
+       0.05287
+      ],
+      "versus_squared": [
+       -0.1557,
+       0.0138
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.0301,
+       0.0147
+      ],
+      "se_error_mc": [
+       0.0109,
+       0.0115
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.02": {
+      "rmse": 0.06888,
+      "rmse_ab": [
+       0.04416,
+       0.05286
+      ],
+      "versus_squared": [
+       -0.1555,
+       0.0136
+      ],
+      "regret": [
+       0.0002,
+       0.0003
+      ],
+      "se_error": [
+       0.0217,
+       0.0115
+      ],
+      "se_error_mc": [
+       0.0108,
+       0.0115
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.03": {
+      "rmse": 0.06902,
+      "rmse_ab": [
+       0.04433,
+       0.0529
+      ],
+      "versus_squared": [
+       -0.1538,
+       0.0133
+      ],
+      "regret": [
+       0.0022,
+       0.0008
+      ],
+      "se_error": [
+       0.0131,
+       0.0081
+      ],
+      "se_error_mc": [
+       0.0106,
+       0.0114
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.05": {
+      "rmse": 0.06956,
+      "rmse_ab": [
+       0.04493,
+       0.0531
+      ],
+      "versus_squared": [
+       -0.1472,
+       0.0125
+      ],
+      "regret": [
+       0.01,
+       0.002
+      ],
+      "se_error": [
+       0.0068,
+       0.0055
+      ],
+      "se_error_mc": [
+       0.0106,
+       0.0114
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     }
+    }
+   },
+   {
+    "type": "graded",
+    "common": 40,
+    "persons": 1000,
+    "drift": "one",
+    "replications": 4000,
+    "changed": 0,
+    "excluded": 0,
+    "check": 1.2148260175592895e-10,
+    "best": "0.01",
+    "links": {
+     "squared": {
+      "rmse": 0.17031,
+      "rmse_ab": [
+       0.05295,
+       0.16187
+      ],
+      "versus_squared": [
+       0.0,
+       0.0
+      ],
+      "regret": [
+       1.032,
+       0.0271
+      ],
+      "se_error": [
+       0.0007,
+       -0.0011
+      ],
+      "se_error_mc": [
+       0.0107,
+       0.0115
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.01": {
+      "rmse": 0.08381,
+      "rmse_ab": [
+       0.0442,
+       0.07121
+      ],
+      "versus_squared": [
+       -0.5079,
+       0.0066
+      ],
+      "regret": [
+       0.0,
+       0.0
+      ],
+      "se_error": [
+       0.0452,
+       0.0211
+      ],
+      "se_error_mc": [
+       0.0108,
+       0.0115
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.015": {
+      "rmse": 0.08577,
+      "rmse_ab": [
+       0.04421,
+       0.07349
+      ],
+      "versus_squared": [
+       -0.4964,
+       0.0065
+      ],
+      "regret": [
+       0.0233,
+       0.0006
+      ],
+      "se_error": [
+       0.03,
+       0.0148
+      ],
+      "se_error_mc": [
+       0.0106,
+       0.0114
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.02": {
+      "rmse": 0.08796,
+      "rmse_ab": [
+       0.04428,
+       0.076
+      ],
+      "versus_squared": [
+       -0.4835,
+       0.0065
+      ],
+      "regret": [
+       0.0495,
+       0.0012
+      ],
+      "se_error": [
+       0.0216,
+       0.0113
+      ],
+      "se_error_mc": [
+       0.0106,
+       0.0114
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.03": {
+      "rmse": 0.09275,
+      "rmse_ab": [
+       0.04453,
+       0.08136
+      ],
+      "versus_squared": [
+       -0.4554,
+       0.0063
+      ],
+      "regret": [
+       0.1066,
+       0.0026
+      ],
+      "se_error": [
+       0.0128,
+       0.0075
+      ],
+      "se_error_mc": [
+       0.0105,
+       0.0114
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     },
+     "0.05": {
+      "rmse": 0.10276,
+      "rmse_ab": [
+       0.04529,
+       0.09224
+      ],
+      "versus_squared": [
+       -0.3966,
+       0.006
+      ],
+      "regret": [
+       0.226,
+       0.0053
+      ],
+      "se_error": [
+       0.0065,
+       0.0045
+      ],
+      "se_error_mc": [
+       0.0104,
+       0.0114
+      ],
+      "criterion_1": null,
+      "criterion_2": "pass"
+     }
+    }
+   }
+  ]
+ }
+}

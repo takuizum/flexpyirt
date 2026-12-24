@@ -10872,6 +10872,10 @@ the owner decides on the results.
   $\delta$ can repair them. A $\delta$ derived from the covariance of the estimates (`"auto"`) would be
   the next candidate and is not part of this study.
 
+- *After stage 1, before stage 2 (2026-12-24).* No value met criterion 2 in every condition, so by the
+  rule none but the present 0.03 goes on. Stage 2 is still run, for all five values and otherwise as
+  planned, to check on calibrations that this is so and not a product of the parameter noise.
+
 ## 48. Precision-weighted linking (#315)
 
 `link(source, target, method="precision_weighted")` estimates the linking constants from the
