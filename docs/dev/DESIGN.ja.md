@@ -379,6 +379,12 @@ mirt の `pars='values'` に相当する長形式の表。**全ての制約は�
 
 - ユーザーは `spec.parameter_table(data)` で表を取り出し、値・固定・範囲・事前分布・`free_id` を pandas で編集して
   `fit(..., table=edited)` に渡せる（mirt の pars 編集ワークフローを残す）。同じ `free_id` を共有する行は事前分布が一致している必要がある。
+- **決定（2026-12-24）: 編集した表についてのメッセージは行を名指しする。** `validate_table` のエラーは、該当する行の
+  `(group, item, param)`、食い違う値、直し方を示し、`free_id` はユーザーが書いた番号のまま出す（番号を振り直す前に検査する）。
+  黙って変換していた値はエラーにする: 小数の `free_id` と、真偽値でない `free`（文字列 `"False"` は真になっていた）。自由な行と
+  同じ `free_id` を持つ固定行はエラーではなく `FlexpyirtWarning`: 等値の組のうち 1 群の行だけを固定する編集は正当で、
+  意図したものなら `free_id = -1` で示せる。共有する行の初期値の違いは今までどおり知らせない（最初の値を使う）。
+  `tests/test_parameter_table_messages.py`。
 - `FreeMap`（コードでは `FamilyBlock` と `LatentBlock` の `free_index` 配列で、この名前のクラスはない）は `free_id` から「全パラメタ配列（群 × family × 項目 × パラメタ、パディング付き）」へのギャザー添字を持つ。$\eta\mapsto\xi$ は `xi = fixed_values.at[idx].set(eta[free_id])` の 1 行。
 
 ### 5.2 Core に渡す pytree
