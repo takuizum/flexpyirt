@@ -8168,7 +8168,8 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
    `tests/reference/sirt/v98_robust_haebara.json`（mirt を使わないので、`factorcopula/` と同じく mirt のメタデータの
    検査の外）。
 10. **未決。**
-    - `huber_scale` の既定値を 0.03 でなく 0.01 にするか（項目 8 (e)）。ドリフトのもとでの誤差は小さくなるが、標準誤差は粗くなる。
+    - 項目パラメータの雑音に合わせた `huber_scale`（`"auto"`。この節の終わりに設計案、未実装）。既定値は 0.03 のまま
+      （決定、オーナー 2026-12-24。V98i のあと）。
     - ロバストな `link_multiple()`（2026-12-24 に追加）: `method="joint_haebara"` と、`link()` と同じ `loss`・`power`・
       `smoothing`・`huber_scale`（決定、オーナー 2026-12-24: 独立した方法にする）。1 因子のみ。ほかの方法はロバストな損失を
       受け付けない。`MultipleLinkResult` とそのリンクに `loss` と `loss_parameters` を加えた。

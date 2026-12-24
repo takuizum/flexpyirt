@@ -10737,8 +10737,8 @@ existing quadrature grid.
    `tests/reference/sirt/v98_robust_haebara.json` (no mirt, so outside the mirt metadata checks,
    like `factorcopula/`).
 10. **Open.**
-    - Whether `huber_scale` should default to 0.01 instead of 0.03 (item 8 (e)): smaller errors
-      under drift against less accurate standard errors.
+    - A `huber_scale` that follows the noise of the item parameters (`"auto"`, designed at the end of
+      this section, not implemented). The default stays 0.03 (decision, owner 2026-12-24, after V98i).
     - Robust `link_multiple()` (added 2026-12-24): `method="joint_haebara"` with `loss`, `power`,
       `smoothing` and `huber_scale` as in `link()` (decision, owner 2026-12-24: a method of its
       own). One factor; the other methods refuse a robust loss. `MultipleLinkResult` and its links
