@@ -2257,9 +2257,20 @@ print(f"A={robust.A:.3f} (SE={robust.A_se:.3f}), B={robust.B:.3f} (SE={robust.B_
   and the delta method overstated the spread of the constants by more than 5% in a simulation;
   a bootstrap of both calibrations is then safer.
 - Stocking–Lord sums the items into one curve before the loss, so a robust loss would not
-  downweight items; `loss=` needs `method="haebara"`. Unidimensional models only.
+  downweight items; `loss=` needs `method="haebara"`. It also works with several factors
+  (`transformation=`); there the standard errors have not been checked by simulation.
 - A robust loss and screening the common items (below) answer the same problem in two ways:
-  screening removes items by a threshold, a robust loss downweights them continuously.
+  screening removes items by a threshold, a robust loss downweights them continuously. In a
+  simulation with 20 common 2PL items, 0–40% of them drifting, neither was always better:
+  - with large drift (0.5–1 logit) and well-estimated items, screening with
+    `statistic="displacement"` recovered the constants best;
+  - with noisy item estimates and small or two-directional drift, the robust loss was as good or
+    better, and without drift it lost no more than 2% of precision, while the default robust z
+    removed about a quarter of the sound items;
+  - when 30% or more of the items moved in the same direction, robust z missed at least half of
+    them; use `"displacement"`, `"rmsd"` or a robust loss if that can happen;
+  - `huber_scale=0.01` recovered the constants better than the default 0.03 under drift with
+    well-estimated items, with somewhat less accurate standard errors.
 
 ### Screening the common items
 
@@ -2302,6 +2313,11 @@ linked_screened = screened.link  # the LinkResult on the kept items
   target slopes and locations, `log_ratio_a`, `difference_b`, `displacement`, `robust_z_a`,
   `robust_z_b`, `rmsd`, `flagged`, `kept` and `iteration_removed`. `history` gives $(A, B)$ and the
   removed items at every step, and `initial_link` the linking on all common items.
+- `screen_common_items(..., method="haebara", loss="pseudo_huber")` links with a
+  [robust loss](#robust-haebara-linking) at every step, so the drift of an item is measured from
+  constants which the drifting items moved less. In the simulation above this made little
+  difference to `"displacement"` screening when up to 30% of the items had moved, but with 40%
+  moving in the same direction the error of $B$ was 35–80% smaller for well-estimated items.
 - The thresholds are conventions, not derived values; set them for your programme. Robust z with
   few common items (fewer than about 8) has an unstable IQR.
 - For drift across several administrations, screen each against the base form and stack the
