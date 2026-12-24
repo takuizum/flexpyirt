@@ -604,7 +604,17 @@ def summary(folder: Path) -> None:
             out[f"stage_{stage}"] = summarize(stage, folder)
             if stage == 2:
                 out["stage_2_without_extreme"] = summarize(stage, folder, drop_extreme=True)
-    Path(__file__).with_name("huber_scale.json").write_text(json.dumps(out, indent=1) + "\n")
+    # One line per condition, so that the file can be read in a diff.
+    marks: dict[str, str] = {}
+    for name, stage_out in out.items():
+        if name != "meta":
+            for i, row in enumerate(stage_out["conditions"]):
+                marks[f'"{name}:{i}"'] = json.dumps(row)
+                stage_out["conditions"][i] = f"{name}:{i}"
+    text = json.dumps(out, indent=1)
+    for mark, line in marks.items():
+        text = text.replace(mark, line)
+    Path(__file__).with_name("huber_scale.json").write_text(text + "\n")
 
 
 if __name__ == "__main__":
