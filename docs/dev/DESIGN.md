@@ -11134,6 +11134,93 @@ and (c) of item 1 with one fixed prior per period. The population layer of the p
       0.86 / 0.73 and 0.94 / 0.87. A second data set with 1,000 persons gave 1.03 / 1.01,
       1.05 / 1.06 and 1.06 / 1.04, means within 0.38 SD.
 
+**Choosing the default of `huber_scale` (V98i).** The study behind the default $\delta$. The criteria
+and the conditions were agreed with the owner and written here on 2026-12-24, before the
+computation; `git log` of this section shows the order. They are not blind to everything: V98e
+(2PL, 20 anchors) had already compared $\delta=0.01$, $0.03$ and $0.1$. The default stays 0.03 until
+the owner decides on the results.
+
+- *Candidates.* $\delta\in\{0.01,0.015,0.02,0.03,0.05\}$, `method="haebara"`, not symmetric.
+- *Criteria.* RMSE is that of $A$ and $B$ together, $\sqrt{\overline{(\hat A-A)^2+(\hat B-B)^2}}$;
+  "SD" is the spread of the links over repeated calibrations of the same items with the same drift.
+  1. Without drift, the RMSE is at most 5% above the squared loss's in every condition.
+  2. In every condition, with and without drift, the root mean squared delta-method SE is within
+     $\pm5\%$ of the SD, for $A$ and for $B$.
+  3. Among the values that meet 1 and 2: the smallest maximum, over the conditions with drift, of
+     the *regret*, the RMSE relative to the best of the five values in that condition, minus 1.
+- *Monte Carlo error.* A value fails 1 or 2 when it is beyond the limit by more than 2 Monte Carlo
+  standard errors; within 2 it is "undecided", which is reported and does not exclude it.
+  Standard errors are by jackknife over the item sets, and all values share the same draws, so
+  ratios between them are precise. The stability of 3 is the share of bootstrap samples of the
+  item sets that choose the same value.
+- *Conditions.* Persons per form $N\in\{300,1000,5000\}$; common items $n\in\{10,20,40\}$ of a
+  40-item form; 2PL, 3PL (with `BetaPrior(5, 17)` on $g$) and graded items with 4 categories; no
+  drift, 20% of the common items drifting in difficulty by $U(0.3,1)$ with alternating signs
+  ("both") or all harder ("one"). $A=1.2$, $B=0.4$; both populations are $N(0,1)$ on their own scale.
+  Not crossed fully: every $N\times n$ for 2PL; for 3PL and graded every $N$ at $n=20$ and every $n$
+  at $N=1000$. 19 designs, 57 conditions.
+- *Stage 1, noise on the parameters.* 100 item sets per condition with 40 draws each, from
+  $N(\eta,V_N)$: $V_N$ comes from the `vcov` of a fit to 5,000 persons, its information scaled to $N$
+  apart from the prior's. The same $V_N$ goes into the delta method. Monte Carlo error of the SE
+  ratio: about 1.1%. Up to three values go on: those that meet 1 and 2, in the order of 3. The
+  present 0.03 goes on in any case.
+- *Stage 2, calibrations.* New seeds and new items. Both forms are simulated and calibrated with
+  `fit()`: 100 item sets with 20 replications (1.6% on the SE ratio), every $N$ at $n=20$ for the
+  three item types and $n=10,40$ at $N=1000$ for 2PL; 11 designs, 33 conditions. The same three
+  criteria decide, among the values that went on.
+- *Outcomes that are not one number.* If no value meets 1 and 2, or the best value changes much with
+  $N$, that is the result. Conditions where the squared loss itself fails 2 are named, since no
+  $\delta$ can repair them. A $\delta$ derived from the covariance of the estimates (`"auto"`) would be
+  the next candidate and is not part of this study.
+
+- *After stage 1, before stage 2 (2026-12-24).* No value met criterion 2 in every condition, so by the
+  rule none but the present 0.03 goes on. Stage 2 is still run, for all five values and otherwise as
+  planned, to check on calibrations that this is so and not a product of the parameter noise.
+
+**Results (V98i, 2026-12-24;** `validation/simulation/robust_linking/huber_scale.py` and `.json`**).** No
+value meets the three criteria, in either stage, so there is no value to recommend by the rule. The
+default stays 0.03 until the owner decides.
+
+| $\delta$ | 1: worst RMSE against squared, no drift | 2: pass / undecided / fail, stage 1 (57) | the same, stage 2 (33) | 3: largest regret, stage 1 | stage 2 |
+|---|---|---|---|---|---|
+| 0.01 | +5.3%; +6.2% (fails) | 9 / 6 / 42 | 4 / 8 / 21 | 3.3% (0.3) | 2.4% (0.4) |
+| 0.015 | +4.4%; +5.5% (undecided) | 18 / 5 / 34 | 9 / 11 / 13 | 7.9% (0.2) | 7.4% (0.2) |
+| 0.02 | +3.7%; +4.8% | 22 / 8 / 27 | 13 / 7 / 13 | 16.9% (0.5) | 16.0% (0.4) |
+| 0.03 | +2.7%; +3.8% | 31 / 10 / 16 | 16 / 9 / 8 | 36.7% (1.0) | 34.9% (0.9) |
+| 0.05 | +1.6%; +2.5% | 46 / 7 / 4 | 23 / 9 / 1 | 76.1% (1.8) | 73.9% (1.6) |
+
+Column 1 gives stage 1; stage 2. Monte Carlo standard errors are in parentheses. The squared loss
+passes criterion 2 in 56 of the 57 conditions of stage 1 (1 undecided).
+
+- *The best value depends on $N$.* Regret and SE error by persons per form, in stage 2 (SE errors
+  without the replications described below):
+
+  | $N$ | largest regret, $\delta=0.01$ / 0.03 / 0.05 | largest SE error, 0.01 / 0.03 / 0.05 | values without a failure of 2 |
+  |---|---|---|---|
+  | 300 | 2.5% / 2.1% / 4.9% | 42% / 22% / 15% | none |
+  | 1000 | 1.0% / 9.5% / 21.0% | 23% / 9% / 6.5% | 0.05 |
+  | 5000 | 0% / 34.9% / 73.9% | 11% / 4% / 4% | 0.015, 0.02, 0.03, 0.05 |
+
+  With few persons the RMSE hardly depends on $\delta$ and a small one spoils the standard errors;
+  with many, drift dominates and a small one is clearly better. A fixed $\delta$ has to give up one of
+  the two.
+- *Direction of the SE errors.* Almost all are too large (conservative); the largest shortfall of a
+  robust link is 4.4%. The delta method linearises a loss whose curvature changes over the scale
+  $\delta$, so it needs errors of the response functions that are small against $\delta$.
+- *Replications with a diverged calibration (found after stage 2).* At 3PL, $N=300$, and in one
+  replication of 2PL, $n=40$, $N=1000$, a form had an item with a runaway slope or location (such as
+  $a=307$; `fit()` gives a `HeywoodWarning`) and a `vcov` without bound, which goes straight into the
+  link's standard errors. The planned summary keeps them. A second summary, decided on after seeing
+  this, leaves out the replications with a standard error above 5 times the condition's median (12
+  to 26 of 2,000 per 3PL condition, 1 for 2PL): 0.05 then fails in the three conditions of 3PL,
+  $N=300$, the squared loss in none, and the conclusion is the same.
+- *Not covered.* 15–16% of the replications of 3PL at $N=300$ were lost because a fit did not converge
+  or had no covariance matrix, so that condition describes the calibrations that worked. Drift was
+  always 20% of the common items; the symmetric criterion, several factors, unequal $N$ and the power
+  loss were not studied.
+- *Next.* A $\delta$ that follows the uncertainty of the item parameters (`huber_scale="auto"`) is the
+  candidate these results point to. It is not designed or implemented here.
+
 ## 48. Precision-weighted linking (#315)
 
 `link(source, target, method="precision_weighted")` estimates the linking constants from the
