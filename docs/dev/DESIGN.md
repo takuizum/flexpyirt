@@ -11162,7 +11162,7 @@ passes criterion 2 in 56 of the 57 conditions of stage 1 (1 undecided).
   $a=307$; `fit()` gives a `HeywoodWarning`) and a `vcov` without bound, which goes straight into the
   link's standard errors. The planned summary keeps them. A second summary, decided on after seeing
   this, leaves out the replications with a standard error above 5 times the condition's median (12
-  to 27 of 2,000 per 3PL condition, 1 for 2PL): 0.05 then fails in the three conditions of 3PL,
+  to 26 of 2,000 per 3PL condition, 1 for 2PL): 0.05 then fails in the three conditions of 3PL,
   $N=300$, the squared loss in none, and the conclusion is the same.
 - *Not covered.* 15–16% of the replications of 3PL at $N=300$ were lost because a fit did not converge
   or had no covariance matrix, so that condition describes the calibrations that worked. Drift was
