@@ -84,7 +84,13 @@ from flexpyirt.linking import LinkResult, MultipleLinkResult, link, link_chain, 
 from flexpyirt.method import BAEM, MHRM, SOMALA
 from flexpyirt.model import Model
 from flexpyirt.plausible import PooledEstimate, pool_plausible_values
-from flexpyirt.priors import BetaPrior, LogitNormalPrior, LogNormalPrior, NormalPrior
+from flexpyirt.priors import (
+    BetaPrior,
+    InverseWishartPrior,
+    LogitNormalPrior,
+    LogNormalPrior,
+    NormalPrior,
+)
 from flexpyirt.projection import project
 from flexpyirt.quadrature import Quadrature
 from flexpyirt.result import FitResult
@@ -129,6 +135,7 @@ __all__ = [
     "FourPL",
     "HullResult",
     "IRTEquatingResult",
+    "InverseWishartPrior",
     "JSIResult",
     "LinkResult",
     "Loadings",

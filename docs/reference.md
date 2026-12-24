@@ -40,7 +40,7 @@ Most entries end with an **Example** that runs as written, after the code in
 - Classification: [`classification_accuracy`](#classification_accuracy), [`ClassificationResult`](#classificationresult)
 - Model: [`Model`](#model)
 - Item models: [`TwoPL`](#twopl), [`Rasch`](#rasch), [`ThreePL`](#threepl), [`FourPL`](#fourpl), [`GRM`](#grm), [`GPCM`](#gpcm), [`PCM`](#pcm), [`Nominal`](#nominal), [user-defined item models](#user-defined-item-models)
-- Priors: [`NormalPrior`](#normalprior), [`LogNormalPrior`](#lognormalprior), [`BetaPrior`](#betaprior), [`LogitNormalPrior`](#logitnormalprior)
+- Priors: [`NormalPrior`](#normalprior), [`LogNormalPrior`](#lognormalprior), [`BetaPrior`](#betaprior), [`LogitNormalPrior`](#logitnormalprior), [`InverseWishartPrior`](#inversewishartprior)
 - Latent distribution: [`Normal`](#normal), [`EmpiricalHistogram`](#empiricalhistogram), [`DavidianCurve`](#davidiancurve), [`NormalMixture`](#normalmixture)
 - Settings: [`BAEM`](#baem), [`MHRM`](#mhrm), [`SOMALA`](#somala), [`Quadrature`](#quadrature)
 - Exceptions and warnings: [`flexpyirt.errors`](#flexpyirterrors)
@@ -1269,7 +1269,8 @@ Attach a prior distribution `dist` (`NormalPrior`, `LogNormalPrior`, `BetaPrior`
 Priors are evaluated on the natural parameter scale without a Jacobian term. Fixed parameters
 ignore their prior, and a parameter shared across groups (`free_id`) is counted once. Priors on
 latent-distribution parameters (`"mean"`, `"var"`, `"phi_*"`, `"rmean_*"`, `"rvar_*"`,
-`"logit_*"`, ...) raise `SpecificationError`.
+`"logit_*"`, ...) raise `SpecificationError`; for a group's mean and variance use
+[`Model.latent_prior`](#modellatent_prior).
 
 | Argument | Description |
 |---|---|
@@ -1284,6 +1285,36 @@ with_priors = spec.prior(param="a", dist=fp.LogNormalPrior(0.0, 0.5)).prior(
     param="d", dist=fp.NormalPrior(0.0, 2.0), items=["q1", "q10"]
 )
 print(with_priors.parameter_table(data)[["item", "param", "prior"]].head(4))
+```
+
+#### `Model.latent_prior`
+
+```text
+model.latent_prior(*, mean=None, covariance=None, groups=None) -> Model
+```
+
+Attach independent priors to the mean and variance of the groups' latent distributions (MAP estimation;
+[guide section 11](guide.md#11-priors-and-map-estimation)): $\mu_g \sim N(m, s^2)$ and
+$\sigma_g^2 \sim \mathcal{IW}(\nu_0, \Lambda_0)$. At least one of `mean` and `covariance` is required. A
+parameter that is not estimated ignores its prior. A parameter that groups share (same `free_id` in the
+parameter table) needs the same prior in all of them, and it is counted once. In repeated calls a later one replaces only what it
+gives. Models that do not support it raise `SpecificationError`.
+
+| Argument | Description |
+|---|---|
+| `mean` | A `NormalPrior` (for every factor), or a dictionary from factor names to `NormalPrior` |
+| `covariance` | An `InverseWishartPrior`; unidimensional models only |
+| `groups` | List of group names (default: every group) |
+
+**Example**
+
+```python
+with_latent_priors = mg_spec.equal_across_groups(items=None).latent_prior(
+    mean=fp.NormalPrior(0.0, 1.0),
+    covariance=fp.InverseWishartPrior.from_mode(1.0, weight=5.0),
+    groups=["focal"],
+)
+print(fp.fit(with_latent_priors, data_mg, group=group).latent)
 ```
 
 #### `Model.parameter_table`
@@ -1851,6 +1882,31 @@ their estimates differ slightly ([guide section 11](guide.md#11-priors-and-map-e
 logit_prior = fp.Model.uniform(fp.ThreePL(), items=items).prior(
     param="g", dist=fp.LogitNormalPrior(-1.4, 0.5)
 )
+```
+
+### `InverseWishartPrior`
+
+```text
+InverseWishartPrior(df, scale)
+InverseWishartPrior.from_mode(covariance, *, weight)
+```
+
+Prior on the variance $x = \sigma^2$ of a group's latent distribution, passed as `covariance` to
+[`Model.latent_prior`](#modellatent_prior). The inverse-Wishart distribution in one dimension is the inverse
+gamma $\mathcal{IG}(\nu_0/2, \Lambda_0/2)$:
+$\log\pi(x) = -\tfrac{\nu_0 + 2}{2}\log x - \tfrac{\Lambda_0}{2x} + c$ ($-\infty$ for $x \le 0$), with mode
+$\Lambda_0/(\nu_0 + 2)$. `from_mode` takes the mode $V$ and a weight $w$, the number of persons the prior counts
+for, and sets $\nu_0 = w - 2$ and $\Lambda_0 = wV$.
+
+| Argument | Description |
+|---|---|
+| `df`, `scale` | $\nu_0 > 0$ and $\Lambda_0 > 0$ |
+| `covariance`, `weight` | For `from_mode`: the mode $V > 0$ of the variance and the weight $w > 2$ |
+
+**Example**
+
+```python
+print(fp.InverseWishartPrior.from_mode(1.0, weight=5.0))  # df=3.0, scale=5.0
 ```
 
 ---

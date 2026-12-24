@@ -34,7 +34,7 @@ JAX なしでインストールでき（`pip install flexpyctt`）、64 ビッ�
 - 分類: [`classification_accuracy`](#classification_accuracy), [`ClassificationResult`](#classificationresult)
 - モデル: [`Model`](#model)
 - 項目モデル: [`TwoPL`](#twopl), [`Rasch`](#rasch), [`ThreePL`](#threepl), [`FourPL`](#fourpl), [`GRM`](#grm), [`GPCM`](#gpcm), [`PCM`](#pcm), [`Nominal`](#nominal)、[ユーザー定義の項目モデル](#ユーザー定義の項目モデル)
-- 事前分布: [`NormalPrior`](#normalprior), [`LogNormalPrior`](#lognormalprior), [`BetaPrior`](#betaprior), [`LogitNormalPrior`](#logitnormalprior)
+- 事前分布: [`NormalPrior`](#normalprior), [`LogNormalPrior`](#lognormalprior), [`BetaPrior`](#betaprior), [`LogitNormalPrior`](#logitnormalprior), [`InverseWishartPrior`](#inversewishartprior)
 - 潜在分布: [`Normal`](#normal), [`EmpiricalHistogram`](#empiricalhistogram), [`DavidianCurve`](#davidiancurve), [`NormalMixture`](#normalmixture)
 - 設定: [`BAEM`](#baem), [`MHRM`](#mhrm), [`SOMALA`](#somala), [`Quadrature`](#quadrature)
 - 例外と警告: [`flexpyirt.errors`](#flexpyirterrors)
@@ -1152,7 +1152,8 @@ model.prior(*, param, dist, items=None) -> Model
 選択した項目の内部パラメタ `param` に事前分布 `dist`（`NormalPrior`, `LogNormalPrior`, `BetaPrior`, `LogitNormalPrior`）を全群共通で付ける
 （MAP 推定、[ガイド 11 節](guide.ja.md#11-事前分布と-map-推定)）。事前分布はヤコビアンなしの自然尺度で評価される。
 固定パラメタの事前分布は無視され、群間で共有されるパラメタ（同じ `free_id`）は 1 回だけ数えられる。潜在分布パラメタ
-（`"mean"`, `"var"`, `"phi_*"`, `"rmean_*"`, `"rvar_*"`, `"logit_*"` など）への指定は `SpecificationError`。
+（`"mean"`, `"var"`, `"phi_*"`, `"rmean_*"`, `"rvar_*"`, `"logit_*"` など）への指定は `SpecificationError`。群の平均と分散には
+[`Model.latent_prior`](#modellatent_prior) を使う。
 
 | 引数 | 説明 |
 |---|---|
@@ -1167,6 +1168,35 @@ with_priors = spec.prior(param="a", dist=fp.LogNormalPrior(0.0, 0.5)).prior(
     param="d", dist=fp.NormalPrior(0.0, 2.0), items=["q1", "q10"]
 )
 print(with_priors.parameter_table(data)[["item", "param", "prior"]].head(4))
+```
+
+#### `Model.latent_prior`
+
+```text
+model.latent_prior(*, mean=None, covariance=None, groups=None) -> Model
+```
+
+群の潜在分布の平均と分散に、互いに独立な事前分布を付ける（MAP 推定、[ガイド 11 節](guide.ja.md#11-事前分布と-map-推定)）:
+$\mu_g \sim N(m, s^2)$、$\sigma_g^2 \sim \mathcal{IW}(\nu_0, \Lambda_0)$。`mean` と `covariance` の少なくとも一方が要る。推定しない
+パラメタの事前分布は無視される。群が共有するパラメタ（パラメタ表の同じ `free_id`）には、どの群にも同じ事前分布が要り、
+1 回だけ数えられる。繰り返し呼ぶと、後の呼び出しが、指定した側だけを置き換える。使えないモデルでは
+`SpecificationError`。
+
+| 引数 | 説明 |
+|---|---|
+| `mean` | `NormalPrior`（すべての因子に共通）、または因子名から `NormalPrior` への辞書 |
+| `covariance` | `InverseWishartPrior`。1 次元のモデルだけ |
+| `groups` | 群の名前のリスト（既定は全群） |
+
+**例**
+
+```python
+with_latent_priors = mg_spec.equal_across_groups(items=None).latent_prior(
+    mean=fp.NormalPrior(0.0, 1.0),
+    covariance=fp.InverseWishartPrior.from_mode(1.0, weight=5.0),
+    groups=["focal"],
+)
+print(fp.fit(with_latent_priors, data_mg, group=group).latent)
 ```
 
 #### `Model.parameter_table`
@@ -1713,6 +1743,29 @@ $\operatorname{logit} g$ について（この項なしで）最大化するの�
 logit_prior = fp.Model.uniform(fp.ThreePL(), items=items).prior(
     param="g", dist=fp.LogitNormalPrior(-1.4, 0.5)
 )
+```
+
+### `InverseWishartPrior`
+
+```text
+InverseWishartPrior(df, scale)
+InverseWishartPrior.from_mode(covariance, *, weight)
+```
+
+群の潜在分布の分散 $x = \sigma^2$ への事前分布で、[`Model.latent_prior`](#modellatent_prior) の `covariance` に渡す。1 次元の逆
+ウィシャート分布は逆ガンマ分布 $\mathcal{IG}(\nu_0/2, \Lambda_0/2)$ で、$\log\pi(x) = -\tfrac{\nu_0 + 2}{2}\log x - \tfrac{\Lambda_0}{2x} + c$
+（$x \le 0$ では $-\infty$）、モードは $\Lambda_0/(\nu_0 + 2)$。`from_mode` はモード $V$ と、何人分の情報かを表す重み $w$ から
+$\nu_0 = w - 2$、$\Lambda_0 = wV$ とする。
+
+| 引数 | 説明 |
+|---|---|
+| `df`, `scale` | $\nu_0 > 0$ と $\Lambda_0 > 0$ |
+| `covariance`, `weight` | `from_mode` の分散のモード $V > 0$ と重み $w > 2$ |
+
+**例**
+
+```python
+print(fp.InverseWishartPrior.from_mode(1.0, weight=5.0))  # df=3.0, scale=5.0
 ```
 
 ---

@@ -49,7 +49,7 @@ from flexpyirt import (
 )
 from flexpyirt._compile import compile_problem, prepare
 from flexpyirt.errors import HeywoodWarning
-from flexpyirt.priors import Prior
+from flexpyirt.priors import ItemPrior
 from tests._reference import check_reference_meta
 
 # mirt reference comparison: nightly and release-PR CI only (CONTRIBUTING.md, "Tests").
@@ -64,7 +64,7 @@ TOL_EAP = 1e-5
 CASES = ["v7_2pl_map", "v7_2pl_lnorm_map", "v7_3pl_map"]
 
 
-def _build_prior(spec: dict[str, Any]) -> Prior:
+def _build_prior(spec: dict[str, Any]) -> ItemPrior:
     dist = spec["dist"]
     if dist == "NormalPrior":
         return NormalPrior(mean=float(spec["mean"]), sd=float(spec["sd"]))

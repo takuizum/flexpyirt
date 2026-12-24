@@ -213,9 +213,9 @@ def test_model_prior_validation_and_table_column() -> None:
 
     with pytest.raises(SpecificationError, match="Unsupported prior"):
         spec.prior(param="a", dist=Normal.standard())  # type: ignore[arg-type]
-    with pytest.raises(SpecificationError, match="latent-distribution"):
+    with pytest.raises(SpecificationError, match=r"use latent_prior\(\)"):
         spec.prior(param="mean", dist=NormalPrior(0.0, 1.0))
-    with pytest.raises(SpecificationError, match="latent-distribution"):
+    with pytest.raises(SpecificationError, match=r"use latent_prior\(\)"):
         spec.prior(param="var", dist=LogNormalPrior(0.0, 0.5))
     with pytest.raises(SpecificationError, match="no parameter"):
         spec.prior(param="g", dist=BetaPrior(5.0, 17.0))
@@ -370,7 +370,7 @@ def test_edited_table_priors_match_spec_and_validate() -> None:
     # Invalid prior edits must raise SpecificationError.
     t_lat = spec_plain.parameter_table(df)
     t_lat.loc[t_lat["item"] == "__latent__", "prior"] = NormalPrior(0.0, 1.0)  # type: ignore[call-overload]
-    with pytest.raises(SpecificationError, match="latent-distribution"):
+    with pytest.raises(SpecificationError, match="latent variance must be an InverseWishartPrior"):
         fit(spec_plain, df, table=t_lat, se=None)
 
     t_bad = spec_plain.parameter_table(df)

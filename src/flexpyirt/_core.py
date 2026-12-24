@@ -183,7 +183,8 @@ class PriorBlock:
     ----------
     kind : (n_free,) int32
         ``0`` none, ``1`` NormalPrior, ``2`` LogNormalPrior, ``3`` BetaPrior,
-        ``4`` LogitNormalPrior, ``5`` LogitNormalPrior with ``mode_scale="logit"``.
+        ``4`` LogitNormalPrior, ``5`` LogitNormalPrior with ``mode_scale="logit"``,
+        ``6`` InverseWishartPrior (a latent variance).
     param1, param2 : (n_free,) float64
         Distribution parameters (unused entries hold ``0.0`` and ``1.0``).
     """
@@ -2275,13 +2276,15 @@ def m_step(
     unconstrained: bool = False,
     mixture: bool = False,
 ) -> Array:
-    """M-step: item-wise and group-wise masked Newton, ``vmap``-ed (DESIGN.md §4.3, §4.4, §14.2).
+    r"""M-step: item-wise and group-wise masked Newton, ``vmap``-ed (DESIGN.md §4.3, §4.4, §14.2).
 
     Each item is one Newton block over its local vector, which holds the parameters of all
     groups with across-group equalities merged into shared slots. Item-parameter priors are added
     directly to each item's local objective so the item-wise decomposition is preserved and every
-    shared parameter's prior is counted once. Groups that share a latent parameter are one Newton
-    block (:func:`_m_step_shared_latent`).
+    shared parameter's prior is counted once. Priors of a group's latent mean and variance are added
+    to that group's objective, :math:`Q_g^{\mathrm{lat}}+\log\pi(\mu_g)+\log\pi(\sigma_g^2)`
+    (DESIGN.md §53). Groups that share a latent parameter are one Newton block
+    (:func:`_m_step_shared_latent`).
     """
     new_eta = _m_step_items(prob, eta, counts, n_steps, unconstrained, mixture)
     red = prob.reduction
@@ -2316,9 +2319,21 @@ def m_step(
         new_eta = _m_step_shared_latent(prob, new_eta, counts, n_steps, unconstrained)
         lat_index = lat_index.at[lat_block.shared_groups].set(-1)  # already solved
 
-    def solve_group(n: Array, x: Array, free: Array, lo: Array, hi: Array) -> Array:
+    lat_free = lat_index >= 0
+    if eta.shape[0] == 0:
+        return new_eta
+    fids = jnp.where(lat_free, lat_index, 0)
+    kind = jnp.where(lat_free, prob.priors.kind[fids], PRIOR_NONE)
+    param1, param2 = prob.priors.param1[fids], prob.priors.param2[fids]
+
+    def solve_group(
+        n: Array, x: Array, free: Array, lo: Array, hi: Array, k: Array, p1: Array, p2: Array
+    ) -> Array:
         return newton_ascent(
-            lambda p: _latent_q(prob.nodes, prob.node_log_base, n, p, deg),
+            lambda p: (
+                _latent_q(prob.nodes, prob.node_log_base, n, p, deg)
+                + jnp.sum(eval_log_prior(p, k, p1, p2))
+            ),
             x,
             free,
             lo,
@@ -2327,7 +2342,9 @@ def m_step(
             unconstrained=unconstrained,
         )
 
-    lat_new = jax.vmap(solve_group)(counts.n, lat, lat_index >= 0, lat_block.lower, lat_block.upper)
+    lat_new = jax.vmap(solve_group)(
+        counts.n, lat, lat_free, lat_block.lower, lat_block.upper, kind, param1, param2
+    )
     return _scatter(new_eta, lat_new, lat_index)
 
 
@@ -2338,21 +2355,24 @@ def _m_step_shared_latent(
 
     Maximizes :math:`\sum_{g\in S}Q_g^{\mathrm{lat}}(\eta)` over the distinct free latent
     parameters of the groups :math:`S` (``shared_groups``). Solving each group on its own would
-    give one ``free_id`` several values, none of which maximizes the sum.
+    give one ``free_id`` several values, none of which maximizes the sum. The log prior of each
+    distinct parameter is added once (§53).
     """
     lat_block = prob.latent
     groups, slots = lat_block.shared_groups, lat_block.shared_slots
     assert groups is not None and slots is not None
     assert lat_block.shared_lower is not None and lat_block.shared_upper is not None
     fixed, index, n = lat_block.fixed_values[groups], lat_block.free_index[groups], counts.n[groups]
-    kind = _latent_kind(lat_block)
+    deg = _latent_kind(lat_block)
+    priors = prob.priors
+    kind, param1, param2 = priors.kind[slots], priors.param1[slots], priors.param2[slots]
 
     def objective(values: Array) -> Array:
         params = _expand(eta.at[slots].set(values), fixed, index)
-        q_lat = jax.vmap(lambda n_g, p: _latent_q(prob.nodes, prob.node_log_base, n_g, p, kind))(
+        q_lat = jax.vmap(lambda n_g, p: _latent_q(prob.nodes, prob.node_log_base, n_g, p, deg))(
             n, params
         )
-        return jnp.sum(q_lat)
+        return jnp.sum(q_lat) + jnp.sum(eval_log_prior(values, kind, param1, param2))
 
     new_values = newton_ascent(
         objective,
