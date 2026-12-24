@@ -1736,6 +1736,143 @@ def multiple_linking_jacobian(
     return jac, is_pd
 
 
+# ---- Simultaneous linking with free item parameters (DESIGN.md §47.10) --------------------------
+
+
+def joint_linking_criterion(
+    z: Array,
+    eta: Array,
+    prob: MultipleLinkingProblem,
+    item_weights: Array,
+    *,
+    loss: LinkLoss = "squared",
+    loss_params: Array | None = None,
+) -> Array:
+    r"""Haebara criterion of simultaneous linking with free common item parameters.
+
+    The item parameters :math:`(a_j,d_j)` of the common items on the base scale are estimated
+    together with the constants (Robitzsch, 2020; sirt's ``linking.haebara``), instead of being the
+    averages of :func:`multiple_linking_criterion`. With
+    :math:`\theta_{\text{base}}=A_t\theta_t+B_t` item :math:`j` has slope :math:`a_jA_t` and
+    intercept :math:`d_j+a_jB_t` on form :math:`t`'s scale, and
+
+    .. math::
+        H_\rho(c,a,d)=\sum_t\sum_qw_{tq}\sum_{j\in t}\omega_{jt}\sum_{k=0}^1\rho\big(
+            P_{jk}(\theta_{tq};\xi_{jt})-P_{jk}(\theta_{tq};a_jA_t,d_j+a_jB_t,g_{jt},u_{jt})\big)
+
+    with the loss :math:`\rho` of :func:`linking_loss` and the asymptotes of each form kept, as in
+    :func:`multiple_linking_criterion` (DESIGN.md §47.10).
+
+    Parameters
+    ----------
+    z : Array, shape (2 (T - 1) + 2 I,)
+        :math:`(A_{-\text{base}},B_{-\text{base}},a_1,\dots,a_I,d_1,\dots,d_I)`.
+    eta : Array
+        Free parameters of every form.
+    prob : MultipleLinkingProblem
+    item_weights : Array, shape (T, I)
+        :math:`\omega_{jt}\ge0`; 0 where the item is not in the form.
+    loss, loss_params
+        As in :func:`linking_loss`.
+
+    Returns
+    -------
+    Array, scalar
+        ``NaN`` if any :math:`A_t\le0`.
+    """
+    n_forms, n_items = prob.present.shape
+    n_const = 2 * (n_forms - 1)
+    a_all, b_all = multiple_constants(z[:n_const], n_forms, prob.base)
+    slope, intercept = z[n_const : n_const + n_items], z[n_const + n_items :]
+    valid = jnp.all(a_all > 0.0)
+    xi = multiple_item_params(eta, prob)
+    lower, span = xi[:, None, :, 2], (xi[..., 3] - xi[..., 2])[:, None, :]
+    nodes = prob.nodes[:, :, None]  # (T, Q, 1)
+    own = lower + span * jax.nn.sigmoid(xi[:, None, :, 0] * nodes + xi[:, None, :, 1])
+    back_slope = a_all[:, None] * slope[None, :]  # (T, I)
+    back_intercept = intercept[None, :] + b_all[:, None] * slope[None, :]
+    common = lower + span * jax.nn.sigmoid(
+        back_slope[:, None, :] * nodes + back_intercept[:, None, :]
+    )
+    rho = linking_loss(own - common, loss, loss_params)  # (T, Q, I), the same for both categories
+    val = 2.0 * jnp.sum(prob.weights * jnp.sum(item_weights[:, None, :] * rho, axis=2))
+    return jnp.where(valid, val, jnp.nan)
+
+
+def joint_linking_start(c0: Array, eta: Array, prob: MultipleLinkingProblem) -> Array:
+    r"""Return starting values ``z``: ``c0`` and the item parameters averaged on the base scale.
+
+    The averages are :math:`a_j^*` and :math:`-a_j^*b_j^*` of :func:`multiple_linking_criterion`.
+    """
+    n_forms = prob.present.shape[0]
+    a_all, b_all = multiple_constants(c0, n_forms, prob.base)
+    xi = multiple_item_params(eta, prob)
+    count = jnp.sum(prob.present, axis=0)
+    safe = jnp.where(prob.present > 0, xi[..., 0], 1.0)
+    slope = jnp.sum(prob.present * safe / a_all[:, None], axis=0) / count
+    difficulty = (
+        jnp.sum(prob.present * (b_all[:, None] - a_all[:, None] * xi[..., 1] / safe), axis=0)
+        / count
+    )
+    return jnp.concatenate([c0, slope, -slope * difficulty])
+
+
+def solve_joint_linking(
+    prob: MultipleLinkingProblem,
+    eta: Array,
+    z0: Array,
+    item_weights: Array,
+    *,
+    loss: LinkLoss = "squared",
+    loss_params: Array | None = None,
+    tol: float | Array = 1e-10,
+    max_iter: int | Array = 200,
+) -> tuple[Array, Array, Array, Array, Array]:
+    """Minimize :func:`joint_linking_criterion` by :func:`newton_minimize`."""
+
+    def criterion_at(z: Array) -> Array:
+        return joint_linking_criterion(
+            z, eta, prob, item_weights, loss=loss, loss_params=loss_params
+        )
+
+    return newton_minimize(criterion_at, z0, tol=tol, max_iter=max_iter)
+
+
+def joint_linking_jacobian(
+    z_hat: Array,
+    eta: Array,
+    prob: MultipleLinkingProblem,
+    item_weights: Array,
+    *,
+    loss: LinkLoss = "squared",
+    loss_params: Array | None = None,
+) -> tuple[Array, Array]:
+    r"""Jacobian of the constants of :func:`joint_linking_criterion` (Ogasawara, 2001).
+
+    The first :math:`2(T-1)` rows of :math:`\partial\hat z/\partial\eta^\top=-H_{zz}^{-1}
+    H_{z\eta}`, so the common item parameters are estimated along with the constants; also returns
+    whether :math:`H_{zz}` is positive definite.
+    """
+
+    def grad_z(z: Array, e: Array) -> Array:
+        g: Array = jax.grad(
+            lambda x: joint_linking_criterion(
+                x, e, prob, item_weights, loss=loss, loss_params=loss_params
+            )
+        )(z)
+        return g
+
+    eye = jnp.eye(z_hat.shape[0], dtype=z_hat.dtype)
+    h_zz = jax.jacfwd(grad_z, argnums=0)(z_hat, eta)
+    h_zz = 0.5 * (h_zz + h_zz.T)
+    h_finite = jnp.all(jnp.isfinite(h_zz))
+    eigs = jnp.linalg.eigvalsh(jnp.where(h_finite, h_zz, eye))
+    is_pd = h_finite & (eigs[0] > 1e-14)
+    safe_h = jnp.where(is_pd, h_zz, eye)
+    jac = -jnp.linalg.solve(safe_h, jax.jacfwd(grad_z, argnums=1)(z_hat, eta))
+    return jac[: 2 * (prob.present.shape[0] - 1)], is_pd
+
+
 # ---- Likelihood-based simultaneous linking (DESIGN.md §35.18) -----------------------------------
 
 
