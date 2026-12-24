@@ -2259,7 +2259,17 @@ print(f"A={robust.A:.3f} (SE={robust.A_se:.3f}), B={robust.B:.3f} (SE={robust.B_
 - Stocking–Lord sums the items into one curve before the loss, so a robust loss would not
   downweight items; `loss=` needs `method="haebara"`. Unidimensional models only.
 - A robust loss and screening the common items (below) answer the same problem in two ways:
-  screening removes items by a threshold, a robust loss downweights them continuously.
+  screening removes items by a threshold, a robust loss downweights them continuously. In a
+  simulation with 20 common 2PL items, 0–40% of them drifting, neither was always better:
+  - with large drift (0.5–1 logit) and well-estimated items, screening with
+    `statistic="displacement"` recovered the constants best;
+  - with noisy item estimates and small or two-directional drift, the robust loss was as good or
+    better, and without drift it lost no more than 2% of precision, while the default robust z
+    removed about a quarter of the sound items;
+  - when 30% or more of the items moved in the same direction, robust z missed at least half of
+    them; use `"displacement"`, `"rmsd"` or a robust loss if that can happen;
+  - `huber_scale=0.01` recovered the constants better than the default 0.03 under drift with
+    well-estimated items, with somewhat less accurate standard errors.
 
 ### Screening the common items
 
