@@ -149,13 +149,13 @@ Wright マップ、DIF を見るための群ごとの曲線も同じように描
 
 ## できること
 
-| やりたいこと | 使えるもの | ガイド |
+| | 使えるもの | ガイド |
 |---|---|---|
-| **項目を較正する** | Rasch、2PL、3PL、4PL、段階反応、（一般化）部分採点、名義反応モデルと、1 つのテストでの混在。欠測、事前分布、標本ウェイト。項目適合度、古典的項目分析 | [モデル](https://takuizum.github.io/flexpyirt/ja/guide/#3-モデルを指定する)、[項目適合度](https://takuizum.github.io/flexpyirt/ja/guide/#項目適合度s-x2)、[古典的項目分析](https://takuizum.github.io/flexpyirt/ja/guide/#21-古典的項目分析) |
-| **受検者を得点化する** | EAP、MAP、ML、WLE、plausible values、合計得点による EAP。テスト情報量、信頼性、分類の正確さ、受検者適合度 | [スコアリング](https://takuizum.github.io/flexpyirt/ja/guide/#7-スコアリング)、[情報量](https://takuizum.github.io/flexpyirt/ja/guide/#情報関数期待得点信頼性)、[分割点](https://takuizum.github.io/flexpyirt/ja/guide/#分類の正確さと一貫性) |
-| **尺度を維持する** | 固定項目パラメタ推定（FIPC）、標準誤差つきのリンキング、共通項目のドリフトの点検、真値等化・観測得点等化、素点-尺度得点の変換表 | [FIPC](https://takuizum.github.io/flexpyirt/ja/guide/#10-固定項目パラメタ推定fipc)、[リンキング](https://takuizum.github.io/flexpyirt/ja/guide/#15-尺度リンキング)、[等化](https://takuizum.github.io/flexpyirt/ja/guide/#等化と素点-尺度得点変換表) |
-| **群を比べ、公平性を調べる** | アンカー項目でつなぐ多母集団、背景変数による潜在回帰。尤度比検定・Wald 検定による DIF と効果量、Mantel–Haenszel 法、ロジスティック回帰 | [多母集団](https://takuizum.github.io/flexpyirt/ja/guide/#9-多母集団)、[DIF](https://takuizum.github.io/flexpyirt/ja/guide/#特異項目機能dif)、[潜在回帰](https://takuizum.github.io/flexpyirt/ja/guide/#潜在回帰背景変数) |
-| **テストの構造を調べる** | 次元数、局所依存。9 因子までの確認的・探索的モデル、双因子モデル、two-tier モデル | [次元数](https://takuizum.github.io/flexpyirt/ja/guide/#17-次元数)、[多次元モデル](https://takuizum.github.io/flexpyirt/ja/guide/#14-確認的多次元モデル)、[双因子](https://takuizum.github.io/flexpyirt/ja/guide/#双因子モデル) |
+| **モデル** | Rasch、2PL、3PL、4PL、段階反応、（一般化）部分採点、名義反応、ユーザー定義の項目モデルと、1 つのテストでの混在。多母集団、潜在回帰。9 因子までの確認的・探索的モデル、双因子モデル、two-tier モデル | [項目モデル](https://takuizum.github.io/flexpyirt/ja/guide/#項目モデル)、[多母集団](https://takuizum.github.io/flexpyirt/ja/guide/#9-多母集団)、[多次元モデル](https://takuizum.github.io/flexpyirt/ja/guide/#14-確認的多次元モデル) |
+| **得点化の方法** | EAP、MAP、ML、WLE、plausible values、合計得点による EAP。テスト情報量、信頼性、分類の正確さ | [スコアリング](https://takuizum.github.io/flexpyirt/ja/guide/#7-スコアリング)、[情報量](https://takuizum.github.io/flexpyirt/ja/guide/#情報関数期待得点信頼性)、[分割点](https://takuizum.github.io/flexpyirt/ja/guide/#分類の正確さと一貫性) |
+| **リンキングの方法** | 標準誤差つきの Haebara・Stocking–Lord・精度加重リンキング、ロバストなリンキング、固定項目パラメタ推定（FIPC）、共通項目のドリフトの点検。真値等化・観測得点等化、素点-尺度得点の変換表 | [リンキング](https://takuizum.github.io/flexpyirt/ja/guide/#15-尺度リンキング)、[FIPC](https://takuizum.github.io/flexpyirt/ja/guide/#10-固定項目パラメタ推定fipc)、[等化](https://takuizum.github.io/flexpyirt/ja/guide/#等化と素点-尺度得点変換表) |
+| **DIF** | 尤度比検定・Wald 検定（アンカーの純化、効果量つき）。Mantel–Haenszel 法、ロジスティック回帰 | [モデルによる DIF](https://takuizum.github.io/flexpyirt/ja/guide/#特異項目機能dif)、[観測得点による DIF](https://takuizum.github.io/flexpyirt/ja/guide/#観測得点による-difmantelhaenszelロジスティック回帰) |
+| **そのほかの分析** | 項目・受検者・モデルの適合度、次元数と局所依存、古典的項目分析、標本ウェイト、反応データのシミュレーション、図 | [項目適合度](https://takuizum.github.io/flexpyirt/ja/guide/#項目適合度s-x2)、[次元数](https://takuizum.github.io/flexpyirt/ja/guide/#17-次元数)、[古典的項目分析](https://takuizum.github.io/flexpyirt/ja/guide/#21-古典的項目分析)、[図](https://takuizum.github.io/flexpyirt/ja/guide/#図) |
 
 推定法（EM と、多次元モデルの MH-RM・SOMALA）や、まだ対応していないものも含めた詳しい内容は[機能一覧](https://takuizum.github.io/flexpyirt/ja/features/)にある。R `mirt` やほかの Python
 ライブラリとの違いは[比較のページ](https://takuizum.github.io/flexpyirt/ja/comparison/)にまとめている。

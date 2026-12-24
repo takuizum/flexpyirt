@@ -146,13 +146,13 @@ correlate (see [standard errors](guide.md#6-standard-errors)).
 
 ## What you can do
 
-| I want to … | What flexpyirt offers | Guide |
+| | What is available | Guide |
 |---|---|---|
-| **Calibrate items** | Rasch, 2PL, 3PL, 4PL, graded response, (generalized) partial credit and nominal models, mixed in one test; missing responses, priors, sampling weights; item fit and classical item analysis | [models](guide.md#3-specifying-a-model), [item fit](guide.md#item-fit-s-x2), [classical analysis](guide.md#21-classical-item-analysis) |
-| **Score respondents** | EAP, MAP, ML, WLE, plausible values and summed-score EAP; test information, reliability, classification accuracy, person fit | [scoring](guide.md#7-scoring), [information](guide.md#information-expected-score-and-reliability), [cut scores](guide.md#classification-accuracy-and-consistency) |
-| **Maintain a scale** | Fixed item parameter calibration (FIPC), linking with standard errors, screening of the common items for drift, true-score and observed-score equating, raw-to-scale tables | [FIPC](guide.md#10-fixed-item-parameter-calibration-fipc), [linking](guide.md#15-scale-linking), [equating](guide.md#equating-and-raw-to-scale-tables) |
-| **Compare groups and check fairness** | Multiple groups with anchor items, latent regression on background variables; likelihood-ratio and Wald DIF tests with effect sizes, Mantel–Haenszel, logistic regression | [multiple groups](guide.md#9-multiple-groups), [DIF](guide.md#differential-item-functioning-dif), [latent regression](guide.md#latent-regression-background-covariates) |
-| **Study the structure of a test** | Number of dimensions, local dependence; confirmatory and exploratory models with up to 9 factors, bifactor and two-tier models | [dimensions](guide.md#17-number-of-dimensions), [multidimensional models](guide.md#14-confirmatory-multidimensional-models), [bifactor](guide.md#bifactor-models) |
+| **Available models** | Rasch, 2PL, 3PL, 4PL, graded response, (generalized) partial credit, nominal and user-defined item models, mixed in one test; multiple groups, latent regression; confirmatory and exploratory models with up to 9 factors, bifactor and two-tier models | [item models](guide.md#item-models), [multiple groups](guide.md#9-multiple-groups), [multidimensional models](guide.md#14-confirmatory-multidimensional-models) |
+| **Scoring methods** | EAP, MAP, ML, WLE, plausible values, summed-score EAP; test information, reliability and classification accuracy | [scoring](guide.md#7-scoring), [information](guide.md#information-expected-score-and-reliability), [cut scores](guide.md#classification-accuracy-and-consistency) |
+| **Linking methods** | Haebara, Stocking–Lord and precision-weighted linking with standard errors, robust linking, fixed item parameter calibration (FIPC), screening of the common items for drift; true-score and observed-score equating, raw-to-scale tables | [linking](guide.md#15-scale-linking), [FIPC](guide.md#10-fixed-item-parameter-calibration-fipc), [equating](guide.md#equating-and-raw-to-scale-tables) |
+| **DIF** | Likelihood-ratio and Wald tests with anchor purification and effect sizes; Mantel–Haenszel and logistic regression | [model-based DIF](guide.md#differential-item-functioning-dif), [observed-score DIF](guide.md#observed-score-dif-mantelhaenszel-logistic-regression) |
+| **Additional workflows** | Item, person and model fit; number of dimensions and local dependence; classical item analysis; sampling weights; simulation of responses; plots | [item fit](guide.md#item-fit-s-x2), [dimensions](guide.md#17-number-of-dimensions), [classical analysis](guide.md#21-classical-item-analysis), [plots](guide.md#plots) |
 
 The [features](features.md) page lists everything in detail, including the estimation methods
 (EM, and MH-RM and SOMALA for multidimensional models) and what is not supported yet. The [comparison](comparison.md) page sets flexpyirt against R `mirt` and
