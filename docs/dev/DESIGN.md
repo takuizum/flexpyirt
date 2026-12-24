@@ -10549,9 +10549,9 @@ existing quadrature grid.
      only by its own loss; a non-default value with another loss raises `SpecificationError`.
    - `LinkResult` gains `loss` and `loss_parameters` (a dict), shown in `summary()`.
      `LinkResult` is not written to JSON, so no schema version changes.
-   - Stage 1 covers one factor (`transformation="diagonal"`, $D=1$) and every item family that
-     `link()` already links. $D>1$ raises for a robust loss; `link_multiple()` and
-     `screen_common_items()` have no `loss` argument until they are designed (item 10).
+   - Every item family and every `transformation` that `link()` already links, with one or several
+     factors ($D>1$ since item 8 (f)). `link_multiple()` and `screen_common_items()` have no
+     `loss` argument until they are designed (item 10).
      `link_chain()` reports the loss of its first link, as it does the method.
    - Defaults: $p=1$ is the least absolute values method of He et al., and $\varepsilon=10^{-3}$
      is sirt's default. No source gives a default for $\delta$ (the paper does not state its
@@ -10609,6 +10609,19 @@ existing quadrature grid.
      fitted forms; item 10). The test keeps the case with noise 0.05 and 4 of 20 anchors drifting
      at 200 replications and requires the RMSE of $p=1$, $\varepsilon=10^{-3}$ to be below 0.6 of
      the squared one.
+   - (f) *Several factors.* With $\theta^*=\mathbf A\theta+\beta$ (§19) the criterion is item 2 with
+     $d_{jkq}(\mathbf A,\beta)=P^{\mathrm{tgt}}_{jk}(\theta_q)-P^{\mathrm{src}}_{jk}\big(\mathbf A^{-1}(\theta_q-\beta)\big)$
+     on the product grid; the losses, the continuation of item 5 and the implicit-function
+     Jacobians of §35.16 are unchanged. There is no reference implementation, so it is checked by
+     (i) a NumPy recomputation of the criterion from the response functions (2PL, 3PL, 4PL, graded,
+     GPCM and nominal items, $D=2,3$, the three transformations, `symmetric` on and off), to
+     $10^{-12}$ relative; (ii) SciPy's Nelder–Mead on that recomputation, started at the squared
+     solution: the same minimum to $10^{-5}$ in the parameters of $\mathbf A$ and $\beta$, and no
+     lower value; (iii) reductions: the squared loss at $p=2$ and at large $\delta$ ($10^{-8}$), the
+     42 links of (b) solved by the multidimensional code with $D=1$ ($10^{-8}$), and items that load
+     on one factor each, which give one separate unidimensional link per factor ($10^{-9}$); (iv)
+     the Jacobians against central differences of the solver ($2\times10^{-6}$ of the largest
+     entry). The coverage of the SEs and the recovery under drift were not simulated for $D>1$.
 9. **Kernel changes.** `_haebara_direction` takes the loss as a static argument and a pytree of
    its parameters (traced, so the continuation does not recompile); `linking_criterion`,
    `solve_linking`, `linking_jacobians` and `linking_vcov` pass them through. `"squared"` keeps
@@ -10622,7 +10635,6 @@ existing quadrature grid.
       the transformed parameters (Battauz, 2017), and an average is itself moved by a drifting
       item. sirt instead frees the common item parameters; that form would be validated by sirt
       directly, without the weight of item 8 (c), and is probably the one to add.
-    - $D>1$ (§19, §35.16): the criterion generalises as it is; no reference exists.
     - Anchor weights $\omega_j$ (Jewsbury et al. weight by response counts; sirt has a weight
       column) and the expected-score form of item 3.
     - `screen_common_items()` after a robust link: the displacement of an item is then measured

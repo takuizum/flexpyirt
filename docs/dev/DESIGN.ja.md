@@ -8016,9 +8016,8 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
      それぞれ自分の損失だけが読む。別の損失で既定値以外を渡すと `SpecificationError`。
    - `LinkResult` に `loss` と `loss_parameters`（dict）を加え、`summary()` に出す。`LinkResult` は JSON に保存
      しないので、スキーマのバージョンは変わらない。
-   - 段階 1 の対象は 1 因子（`transformation="diagonal"`、$D=1$）と、`link()` がすでに扱うすべての項目の族。
-     $D>1$ はロバストな損失ではエラーにする。`link_multiple()` と `screen_common_items()` には、設計するまで `loss`
-     の引数を設けない（項目 10）。`link_chain()` は、方法と同じく最初のリンクの損失を報告する。
+   - 対象は、`link()` がすでに扱うすべての項目の族と `transformation`。因子は 1 つでも複数でもよい（$D>1$ は項目 8 (f)
+     から）。`link_multiple()` と `screen_common_items()` には、設計するまで `loss` の引数を設けない（項目 10）。`link_chain()` は、方法と同じく最初のリンクの損失を報告する。
    - 既定値: $p=1$ は He et al. の最小絶対値法、$\varepsilon=10^{-3}$ は sirt の既定値。$\delta$ の既定値を示す
      文献はない（論文は値を書いていない）。**決定（2026-12-15）: $\delta=0.03\approx\sqrt{10^{-3}}$**。2 つの既定値が
      ほぼ同じリンクを与える（項目 2）。項目 8 (e) のシミュレーションで、$\delta=0.1$（$\varepsilon=10^{-2}$ と同じ）は、
@@ -8063,6 +8062,16 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
      `screen_common_items()` のあとの `"squared"` との比較はまだ行っていない（推定したフォームが要る。項目 10）。
      テストでは、雑音 0.05、20 個中 4 個がドリフトする条件を反復 200 回で行い、$p=1$、$\varepsilon=10^{-3}$ の RMSE が
      二乗の 0.6 倍より小さいことを求める。
+   - (f) *複数因子。* $\theta^*=\mathbf A\theta+\beta$（§19）のとき、基準は項目 2 で
+     $d_{jkq}(\mathbf A,\beta)=P^{\mathrm{tgt}}_{jk}(\theta_q)-P^{\mathrm{src}}_{jk}\big(\mathbf A^{-1}(\theta_q-\beta)\big)$
+     とし、積の格子で足したもの。損失、項目 5 の継続法、§35.16 の陰関数によるヤコビアンは変わらない。参照実装が
+     ないので、次で確かめる。(i) 応答関数から NumPy で計算し直した基準の値（2PL・3PL・4PL・段階反応・GPCM・名義の
+     項目、$D=2,3$、3 種類の変換、`symmetric` あり・なし）と相対 $10^{-12}$ まで。(ii) その計算を SciPy の
+     Nelder–Mead で、二乗の解から最小化する。$\mathbf A$ と $\beta$ のパラメータが $10^{-5}$ まで同じ最小に着き、より
+     低い値は見つからない。(iii) 退化: $p=2$ と大きな $\delta$ で二乗損失（$10^{-8}$）、(b) の 42 個のリンクを多次元の
+     コードの $D=1$ で解いたもの（$10^{-8}$）、各項目が 1 つの因子だけに負荷するときの因子ごとの 1 次元のリンク
+     （$10^{-9}$）。(iv) ヤコビアンとソルバーの中心差分（最大の要素の $2\times10^{-6}$）。$D>1$ での SE の被覆と、
+     ドリフトのもとでの回復はシミュレーションしていない。
 9. **カーネルの変更。** `_haebara_direction` が、損失（静的な引数）とそのパラメータの pytree（トレースされるので、
    継続法で再コンパイルしない）を受け取る。`linking_criterion`、`solve_linking`、`linking_jacobians`、`linking_vcov` は
    それを渡すだけ。`"squared"` は今のコードの経路のままなので、既存の結果は最後の桁まで変わらない。テストは
@@ -8074,7 +8083,6 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
     - ロバストな `link_multiple()`。その Haebara 基準は、各フォームを変換後のパラメータの**平均**と比べる
       （Battauz, 2017）。平均そのものがドリフトした項目に動かされる。sirt は共通の項目パラメータを自由にする。
       その形なら項目 8 (c) の重みなしで sirt と直接照合でき、加えるならおそらくこちら。
-    - $D>1$（§19、§35.16）: 基準はそのまま一般化できる。参照実装はない。
     - 共通項目の重み $\omega_j$（Jewsbury et al. は回答数で重みづける。sirt には重みの列がある）と、項目 3 の期待得点の形。
     - ロバストなリンクのあとの `screen_common_items()`: 項目のずれを、その項目に動かされていないリンクから測れる。
     - 項目 1 の (b) と (c)。全時期で同じ固定の事前分布なら、(c) は $\Lambda_c=\sum_m\Lambda_m-(M-1)\Omega$ に簡約され、

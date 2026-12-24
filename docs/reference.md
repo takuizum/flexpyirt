@@ -2268,7 +2268,7 @@ whose `vcov` leaves out the slopes; link the unrotated fits to get them.
 | `source_group`, `target_group` | str, optional | Group name when `source` or `target` is a multiple-group `FitResult` |
 | `tol` | float | Convergence tolerance on $\|\nabla F(A, B)\|_\infty$ (default `1e-10`) |
 | `max_iter` | int | Maximum Newton iterations (default `200`) |
-| `loss` | `"squared"` / `"power"` / `"pseudo_huber"` | Loss applied to each category-curve difference $d$ of the Haebara criterion ([robust Haebara linking](guide.md#robust-haebara-linking)). `"squared"` (default) is $d^2$; `"power"` is $(d^2+\varepsilon)^{p/2}$; `"pseudo_huber"` is $2\delta^2(\sqrt{1+(d/\delta)^2}-1)$. A robust loss needs `method="haebara"` and one factor |
+| `loss` | `"squared"` / `"power"` / `"pseudo_huber"` | Loss applied to each category-curve difference $d$ of the Haebara criterion ([robust Haebara linking](guide.md#robust-haebara-linking)). `"squared"` (default) is $d^2$; `"power"` is $(d^2+\varepsilon)^{p/2}$; `"pseudo_huber"` is $2\delta^2(\sqrt{1+(d/\delta)^2}-1)$. A robust loss needs `method="haebara"` |
 | `power` | float | $p\in(0,2]$ of `loss="power"` (default `1.0`) |
 | `smoothing` | float | $\varepsilon>0$ of `loss="power"` (default `1e-3`) |
 | `huber_scale` | float | $\delta>0$ of `loss="pseudo_huber"` (default `0.03`) |
