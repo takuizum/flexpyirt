@@ -134,7 +134,9 @@ def run_eight(part: int) -> dict[str, Any]:
     long = []
     for key_b in jax.random.split(key, 2):
         rows = np.asarray(jax.random.randint(jax.random.split(key_b)[0], (n_obs,), 0, n_obs))
-        settings = fx.SOMALA(tol=1e-12, max_epochs=3000, n_average=2000)  # never met: runs all
+        settings = fx.SOMALA(  # never met: runs all
+            stopping="relative", tol=1e-12, max_epochs=3000, n_average=2000
+        )
         again = fx.fit(
             spec,
             df.iloc[rows].reset_index(drop=True),

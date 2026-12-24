@@ -105,7 +105,9 @@ def main() -> None:
     start = time.time()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        method = SOMALA(batch_size=batch, max_epochs=epochs, tol=1e-12, loglik=None)
+        method = SOMALA(
+            batch_size=batch, max_epochs=epochs, stopping="relative", tol=1e-12, loglik=None
+        )
         result = fit(model, data, method=method, key=jax.random.key(seed), se=None)
     seconds = time.time() - start
     _somala._epoch = original
