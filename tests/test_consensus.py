@@ -517,9 +517,9 @@ def test_link_periods_matches_consensus_calibration() -> None:
     own = links.reference_constants["p2"]
     assert own.shape == (20, 2) and links.draw_index["p1"].shape == (20,)
     np.testing.assert_allclose(own.mean(axis=0), [1.0, 0.0], atol=0.05)
-    summary = links.summary()
-    np.testing.assert_allclose(summary.loc["p2", "A"], links.constants["p2"][:, 0].mean())
-    assert summary.loc["p2", "target_sd_B"] > 0.0
+    row = links.summary().loc[["p2"]]
+    np.testing.assert_allclose(row["A"].to_numpy(dtype=float), links.constants["p2"][:, 0].mean())
+    assert row["target_sd_B"].to_numpy(dtype=float)[0] > 0.0
 
 
 def test_unconverged_links_warn() -> None:
