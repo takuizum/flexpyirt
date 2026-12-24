@@ -10656,8 +10656,24 @@ existing quadrature grid.
         public function: exact recovery, and the SEs against central differences of the whole
         pipeline (`tests/test_link_multiple.py`).
     - $D>1$ (§19, §35.16): the criterion generalises as it is; no reference exists.
-    - Anchor weights $\omega_j$ (Jewsbury et al. weight by response counts; sirt has a weight
-      column) and the expected-score form of item 3.
+    - Common-item weights (added 2026-12-24): `item_weights=` in `link(method="haebara")`,
+      $\sum_j\omega_j\sum_q w_q\sum_k\rho(\cdot)$ in both directions, any loss and $D\ge1$; in
+      `link_multiple(method="joint_haebara")`, $\omega_{jt}$ by item or by form and item
+      (decision, owner 2026-12-24: the name). `LinkingFamily.item_weights` is optional, so problems
+      built without it do not change.
+      - *Given, not scaled.* Default 1. Multiplying all weights by a number leaves the link, so the
+        criterion is minimised in units of its largest weight (`tol`, `grad_norm`) and reported in
+        the user's units. Weights within an item are not scaled to sum to 1 over the forms as in
+        sirt; passing scaled weights reproduces it (V107).
+      - *Known numbers.* The standard errors do not propagate the choice of the weights. Weights
+        from response counts (Jewsbury et al., 2026) are the user's to compute.
+      - *Refused.* Other methods (Stocking–Lord sums the items first; the moment and likelihood
+        methods have their own weights), unknown items, all weights 0; for several forms, an item
+        with a positive weight in fewer than two forms and forms left unconnected.
+      - *Result (V98h).* Two forms: base R to $10^{-8}$ (2PL, 3PL, graded, both directions) and
+        sirt to $10^{-4}$. sirt's scaling within an item needs weight $10^4/\omega_j$ on the source
+        study there. Two factors: only by reductions (weight 0, ratios); no reference exists.
+    - The expected-score form of item 3.
     - `screen_common_items()` after a robust link: the displacement of an item is then measured
       from a link that the item did not move.
     - Parts (b) and (c) of item 1. With a fixed prior common to all periods, (c) reduces to

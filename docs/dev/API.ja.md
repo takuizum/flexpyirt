@@ -227,10 +227,10 @@ NumPy / SciPy 版（DESIGN.md §16.18）。
 | `FitResult` | クラス | 結果（`items`, `latent`, `parameters`, `vcov`, `loglik`, `score`, `summary`, `item_fit`, `person_fit`, `local_dependence`, `jsi`, `dif`, `m2`, `to_json` / `from_json`） |
 | `dif_screen`, `dif_effect_sizes` | 関数 | 1 次元の多母集団モデルの DIF の分析手順: アンカーの純化つきの全項目のスクリーニング（`strategy="all_others"` / `"sequential_free"` / `"sequential_constrain"`、尤度比検定または Wald 検定。`table`・`history`・`flagged_items`・`anchor_items`・最終モデル `fit` を持つ `DIFScreenResult` を返す）と効果量（期待得点の符号つき・符号なしの差、ESSD、RMSD、テストの行）。`FitResult.dif(..., test="wald")` で Wald 検定（DESIGN §16.22） |
 | `project` | 関数 | 射影 IRT: 双因子・2 層・確認的モデルの 1 つの因子への 1 次元 `FitResult`（`method="MML"`、`"logistic_kernel"`、`"normal_ogive"`。DESIGN.md §32） |
-| `link` | 関数 | 微分可能な IRT 尺度リンキング（Haebara・Stocking–Lord の非対称・対称版。多次元モデルでは `transformation=` で対角・直交・斜交の $\mathbf A$ を選ぶ。`loss="power"` / `"pseudo_huber"` でロバストな Haebara。2 値・段階反応・GPCM の共通項目では `method="precision_weighted"` も使え、位置ごとの定数は `LinkResult.item_constants` に入る）。`LinkResult` を返す |
+| `link` | 関数 | 微分可能な IRT 尺度リンキング（Haebara・Stocking–Lord の非対称・対称版。多次元モデルでは `transformation=` で対角・直交・斜交の $\mathbf A$ を選ぶ。`loss="power"` / `"pseudo_huber"` でロバストな Haebara。`item_weights=` で Haebara の共通項目に重み。2 値・段階反応・GPCM の共通項目では `method="precision_weighted"` も使え、位置ごとの定数は `LinkResult.item_constants` に入る）。`LinkResult` を返す |
 | `LinkResult` | クラス | 尺度リンキング結果（`A`, `B`, `A_se`, `B_se`, `vcov`, `criterion`, `transformation`, `loss`, `loss_parameters`, `items`, `item_constants`, `transform_theta`, `inverse`, `summary`） |
 | `link_chain` | 関数 | 連続するリンクを 1 つにまとめる。標準誤差は全フォームについて |
-| `link_multiple` | 関数 | 複数フォームの同時リンキング（多重等化係数: Haebara、Stocking–Lord、平均-平均、平均-幾何平均、および推定値を共分散で重み付けする尤度に基づく `"likelihood"` / `"independent_likelihood"`、自由な項目パラメータとロバストな `loss=` の `"joint_haebara"`）。`MultipleLinkResult`（`links`, `constants`, `vcov`, `between`, `summary`）を返す |
+| `link_multiple` | 関数 | 複数フォームの同時リンキング（多重等化係数: Haebara、Stocking–Lord、平均-平均、平均-幾何平均、および推定値を共分散で重み付けする尤度に基づく `"likelihood"` / `"independent_likelihood"`、自由な項目パラメータとロバストな `loss=`、`item_weights=` の `"joint_haebara"`）。`MultipleLinkResult`（`links`, `constants`, `vcov`, `between`, `summary`）を返す |
 | `screen_common_items` | 関数 | リンキングの共通項目の点検と項目パラメータドリフト（頑健 z・変位・期待得点の RMSD。`link()` による反復的な純化）。`CommonItemScreeningResult` を返す |
 | `CommonItemScreeningResult` | クラス | 点検の結果（`table`, `link`, `initial_link`, `kept_items`, `removed_items`, `history`, `flagged_items`, `summary`） |
 | `stack_screening_tables` | 関数 | 複数の実施回の点検の表を `administration` 列を付けて積む |

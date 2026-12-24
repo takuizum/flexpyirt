@@ -287,14 +287,16 @@
   DESIGN §47.7、§47.8）。`screen_common_items()` との比較は未実施。
 - [ ] `link_multiple(method="joint_haebara")`: 共通の項目パラメータを自由にした同時 Haebara リンキングとロバストな損失
   （V107、sirt の `linking.haebara`。DESIGN §47.10）。
+- [ ] 共通項目の重み、`link(method="haebara")` と `link_multiple(method="joint_haebara")` の `item_weights=`
+  （V98h、V107。DESIGN §47.10）。
 - [x] 合意較正の第 2 段階（実験的、`flexpyirt.experimental.consensus_calibration`。DESIGN §47.11〜§47.19）: 各時期の
   2PL の事後ドローを、ロバストな Haebara リンクでドローごとに基準の時期にリンクし（アンカーは R-hat と平均–シグマ法の
   純化でスクリーニング）、$(a, d)$ のガウスで要約し、各時期の事前分布を 1 回だけ数えて結合する（Jewsbury et al., 2026）。
   V102a〜b（結合を NumPy と共役ガウスモデルと、ドローごとのリンクを固定した推定での `link()` と照合）、V102d（アンカーの
   ドリフトのもとでの回復。slow）、V102c（全時期をまとめた多群 Gibbs 推定との一致。研究で、CI では走らせない。平均は一致し、
   アンカーの SD は 15〜25% 小さすぎる。DESIGN §47.20）。
-- [ ] 未決（DESIGN §47.10、§47.18）: 複数因子、
-  共通項目の重み。合意較正では Rasch・3PL・段階反応の時期、多群の結果、途中の時期を経由するリンク、対にしたドローの
+- [ ] 未決（DESIGN §47.10、§47.18）: 複数因子。
+  合意較正では Rasch・3PL・段階反応の時期、多群の結果、途中の時期を経由するリンク、対にしたドローの
   リンク、$(\log a, d)$ のモーメント、段階 2 のドローごとのリンクを第 3 段階の `consensus_population` に渡すこと（§49.12）。
 
 ## ギブスサンプリング（試験的。DESIGN §43）

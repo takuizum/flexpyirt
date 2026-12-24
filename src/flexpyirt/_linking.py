@@ -103,7 +103,7 @@ _MAX_STEP = 1.0
 @jax.tree_util.register_dataclass
 @dataclass(frozen=True)
 class LinkingFamily:
-    """Common items sharing one unidimensional :class:`ItemKernel` (Core pytree).
+    r"""Common items sharing one unidimensional :class:`ItemKernel` (Core pytree).
 
     Attributes
     ----------
@@ -117,6 +117,8 @@ class LinkingFamily:
         Int32 index into the source common free-parameter vector ``eta_s`` (``-1`` if fixed).
     tgt_free_index : Array, shape (J_f, P_f)
         Int32 index into the target common free-parameter vector ``eta_t`` (``-1`` if fixed).
+    item_weights : Array, shape (J_f,), optional
+        Weights :math:`\omega_j\ge0` of the items in the Haebara criterion (``None``: 1 each).
     """
 
     kernel: ItemKernel = field(metadata={"static": True})
@@ -124,6 +126,7 @@ class LinkingFamily:
     tgt_params: Array
     src_free_index: Array
     tgt_free_index: Array
+    item_weights: Array | None = None
 
 
 @jax.tree_util.register_dataclass
@@ -283,17 +286,20 @@ def _haebara_direction(
     r"""Single-direction Haebara category-curve criterion summed over families.
 
     .. math::
-        \sum_{q=1}^{Q} w_q \sum_{j\in\mathcal{C}} \sum_{k=0}^{K_j-1}
+        \sum_{q=1}^{Q} w_q \sum_{j\in\mathcal{C}} \omega_j \sum_{k=0}^{K_j-1}
         \rho\Big(P_{jk}^{\text{fixed}}(\theta_q) - P_{jk}^{\text{moved}}(\tilde\theta_q)\Big),
 
     with :math:`\rho(d)=d^2` unless a robust ``loss`` is given (:func:`linking_loss`; DESIGN.md
-    §47).
+    §47) and :math:`\omega_j=1` unless the families carry ``item_weights``.
     """
     total_q = jnp.zeros_like(weights)
     for fam, xi_fixed, xi_moved in zip(families, xi_fixed_list, xi_moved_list, strict=True):
         p_fixed = _family_probs(fam.kernel, xi_fixed, nodes)
         p_moved = _family_probs(fam.kernel, xi_moved, moved_nodes)
-        total_q = total_q + jnp.sum(linking_loss(p_fixed - p_moved, loss, loss_params), axis=(0, 2))
+        rho = linking_loss(p_fixed - p_moved, loss, loss_params)  # (J_f, Q, K)
+        if fam.item_weights is not None:
+            rho = fam.item_weights[:, None, None] * rho
+        total_q = total_q + jnp.sum(rho, axis=(0, 2))
     return jnp.sum(weights * total_q)
 
 

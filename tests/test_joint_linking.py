@@ -156,6 +156,7 @@ def test_base_form_only_changes_the_scale(loss: LinkLoss, params: dict[str, floa
 
 
 @pytest.mark.slow
+@pytest.mark.parametrize("weighted", [False, True])
 @pytest.mark.parametrize(
     ("loss", "params"),
     [
@@ -165,10 +166,13 @@ def test_base_form_only_changes_the_scale(loss: LinkLoss, params: dict[str, floa
         ("pseudo_huber", {"huber_scale": 0.03}),
     ],
 )
-def test_jacobian_equals_central_differences(loss: LinkLoss, params: dict[str, float]) -> None:
+def test_jacobian_equals_central_differences(
+    loss: LinkLoss, params: dict[str, float], weighted: bool
+) -> None:
     prob, eta = _problem()
-    z, _, vector = _solution(prob, eta, prob.present, loss, params)
-    jac, is_pd = _jacobian(z, eta, prob, prob.present, loss=loss, loss_params=vector)
+    omega = _weights(_reference()["runs"]["L2_weighted"]) if weighted else prob.present
+    z, _, vector = _solution(prob, eta, omega, loss, params)
+    jac, is_pd = _jacobian(z, eta, prob, omega, loss=loss, loss_params=vector)
     assert bool(is_pd)
     columns = np.arange(0, eta.size, 7)  # slopes and intercepts of items in every form
     step = 1e-6
@@ -178,7 +182,7 @@ def test_jacobian_equals_central_differences(loss: LinkLoss, params: dict[str, f
                 prob,
                 eta.at[k].add(sign * step),
                 z,
-                prob.present,
+                omega,
                 tol=1e-13,
                 loss=loss,
                 loss_params=vector,

@@ -2123,7 +2123,7 @@ print(projected.score(data_bf).head().round(3))
 link(source, target, *, items=None, method="stocking_lord", symmetric=False,
      transformation="diagonal", nodes=None, weights=None, source_group=None,
      target_group=None, tol=1e-10, max_iter=200, loss="squared", power=1.0,
-     smoothing=1e-3, huber_scale=0.03) -> LinkResult
+     smoothing=1e-3, huber_scale=0.03, item_weights=None) -> LinkResult
 ```
 
 別々に推定した `source`（新フォーム）尺度を、共通項目を通じて `target`（基準フォーム）尺度へ結ぶ
@@ -2155,6 +2155,7 @@ SE が要るときは回転前の推定結果をリンクする。
 | `power` | float | `loss="power"` の $p\in(0,2]$（既定 `1.0`） |
 | `smoothing` | float | `loss="power"` の $\varepsilon>0$（既定 `1e-3`） |
 | `huber_scale` | float | `loss="pseudo_huber"` の $\delta>0$（既定 `0.03`） |
+| `item_weights` | Mapping[str, float], 任意 | Haebara の目的関数での共通項目（`source` の項目名）の重み $\omega_j\ge0$。どの `loss`、どの因子数でも使える。書かなかった項目の重みは 1 で、重み 0 の項目は除かれる。`method="haebara"` が要る。重み全体を定数倍すると `criterion` は変わるがリンクは変わらない（`tol` と `grad_norm` は、目的関数をいちばん大きい重みで割ったものについての値）。標準誤差では重みを既知の数として扱う |
 
 **戻り値**: [`LinkResult`](#linkresult)
 
@@ -2196,6 +2197,7 @@ print(linked.transform_theta(np.array([-1.0, 0.0, 1.0])))
 | `grad_norm` | float | `(A, B)` での $\|\nabla F(A, B)\|_\infty$ |
 | `loss` | `"squared"` / `"power"` / `"pseudo_huber"` | Haebara 規準の損失（ほかの方法では `"squared"`） |
 | `loss_parameters` | dict | `{"power": p, "smoothing": eps}` または `{"huber_scale": delta}`。`"squared"` では空 |
+| `item_weights` | dict | 共通項目ごとの重み（指定しなかったときは空で、どれも 1） |
 | `common_items` | tuple[str, ...] | 共通項目として使用した `source` 側の項目名 |
 | `item_constants` | DataFrame / None | `method="precision_weighted"` のときだけ。位置の推定値ごとに 1 行（2 値の項目は 1 行、段階反応・GPCM の項目はカテゴリ境界・ステップごとに 1 行）で、`item`・`location`（$k$）、項目の定数 `u` と位置の `v`、その標準誤差 `u_se`・`v_se`、精度による重みの割合 `u_weight`・`v_weight`。`v_weight` は行について、`u_weight` は項目について和が 1（`u` の列は項目の行で繰り返される）。相関の強い項目の中では `v_weight` が負になりうる。ほかの方法と `inverse()` のあとは `None` |
 | `items` | DataFrame | `source` の全項目を基準尺度へ変換した表（`item`, `model`, `common`、内部の傾き–切片パラメタと表示用 IRT 閾値 `b` / `bk`）。そのまま `Model.fix_from()` に渡せる |
@@ -2234,7 +2236,8 @@ print(chain.A, chain.B)
 ```text
 link_multiple(results, *, base=0, method="haebara", transformation="diagonal", items=None,
               groups=None, nodes=None, weights=None, tol=1e-10, max_iter=200,
-              loss="squared", power=1.0, smoothing=1e-3, huber_scale=0.03) -> MultipleLinkResult
+              loss="squared", power=1.0, smoothing=1e-3, huber_scale=0.03,
+              item_weights=None) -> MultipleLinkResult
 ```
 
 別々に推定した複数のフォームを、基準フォームの尺度に同時にリンクする: 全フォームの係数 $(A_t,B_t)$
@@ -2260,6 +2263,7 @@ link_multiple(results, *, base=0, method="haebara", transformation="diagonal", i
 | `nodes`, `weights` | 配列 | 目的関数の方法での、各フォーム自身の尺度上の求積（全フォームで共通。$D>1$ 因子では形 `(Q, D)`。重みの既定は一様）。既定は各フォームの推定した潜在分布 |
 | `tol`, `max_iter` | float, int | $\|\nabla F\|_\infty$ についての Newton の許容値と反復の上限（尤度に基づく方法では、目的関数をいちばん大きい重みで割ったものについての許容値。ロバストな損失では段階ごと） |
 | `loss`, `power`, `smoothing`, `huber_scale` | | `"joint_haebara"` の曲線の差の損失。[`link()`](#link) と同じ。ほかの方法は `"squared"` だけ |
+| `item_weights` | Mapping, 任意 | `"joint_haebara"` での共通項目の重み。全フォーム共通の `{item: weight}` か、`{form: {item: weight}}`。書かなかったものの重みは 1。どの共通項目も 2 つ以上のフォームで正の重みが要る。sirt は項目の重みを、それを含むフォームについての和が 1 になるよう直すが、ここでは与えたまま使う |
 
 共通項目は 2 値（2PL、Rasch、3PL、4PL。漸近線はフォームごとのものを使う）。ほかの項目はどの組み込みモデルでもよい。
 標準誤差は全フォームの項目パラメタについてのデルタ法（Ogasawara, 2001）で、各推定結果の `vcov` と組み合わせる。
@@ -2319,6 +2323,7 @@ print(multiple.between("y", "pooled").A)
 | `criterion`, `converged`, `n_iter`, `grad_norm` | | `LinkResult` と同じ（積率の方法では NaN、`True`、0、NaN） |
 | `common_items` | tuple[str, ...] | リンクに使った項目 |
 | `loss`, `loss_parameters` | str, dict | `"joint_haebara"` の損失とそのパラメタ。`LinkResult` と同じ |
+| `item_weights` | dict | フォームごとの共通項目の重み `{form: {item: weight}}`（指定しなかったときは空） |
 | `between(source, target)` | `LinkResult` | あるフォームから別のフォームの尺度へのリンク。`links` から組み立て、両者の相関を保つ |
 | `summary(*, digits=4)` | str | 読みやすいテキスト要約 |
 

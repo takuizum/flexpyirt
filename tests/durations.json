@@ -49,6 +49,7 @@
   "test_input_types": 20.0,
   "test_item_design": 199.8,
   "test_item_names": 9.4,
+  "test_item_weights": 250,
   "test_joint_linking": 90.0,
   "test_lagrange": 113.0,
   "test_latent_prior": 120.0,
