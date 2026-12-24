@@ -36,7 +36,7 @@ from flexpyirt import (
     fit,
 )
 from flexpyirt._compile import prepare
-from flexpyirt.errors import ConvergenceWarning, SpecificationError
+from flexpyirt.errors import ConvergenceWarning, FlexpyirtWarning, SpecificationError
 from tests.test_mhrm import (
     REFERENCE,
     _align,
@@ -60,6 +60,7 @@ QUICK = SOMALA(
     n_consecutive=3,
     n_average=10,
     n_se_cycles=10,
+    stopping="relative",
     tol=10.0,
     loglik="quadrature",
 )
@@ -71,6 +72,20 @@ def _mala_static(model: Model, data: pd.DataFrame, n_steps: int = 1) -> tuple[An
 
 
 # ---- settings and specification (V96f) --------------------------------------------------------
+
+
+def test_tol_without_stopping_warns() -> None:
+    """The unit of ``tol`` changed with the default rule (DESIGN §46.7)."""
+    with pytest.warns(FlexpyirtWarning, match=r"default 0\.5\).*stopping='absolute'") as record:
+        method = SOMALA(tol=0.05)
+    assert (method.stopping, method.tol, method.n_average) == ("relative", 0.05, 500)
+    assert record[0].filename == __file__  # points at the caller
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert SOMALA().stopping == "relative"
+        chosen = SOMALA(stopping="relative", tol=0.3)
+        SOMALA(stopping="absolute", tol=0.05)
+        assert replace(chosen, loglik=None).tol == 0.3  # as bootstrap() does
 
 
 def test_settings_are_validated() -> None:
@@ -574,7 +589,15 @@ def test_the_rule_stops_at_the_first_check_that_passes(monkeypatch: pytest.Monke
         return drift
 
     monkeypatch.setattr(_somala, "relative_drift", spy)
-    method = SOMALA(n_burn_in=5, max_epochs=200, window=5, n_average=20, tol=0.4, n_consecutive=2)
+    method = SOMALA(
+        n_burn_in=5,
+        max_epochs=200,
+        window=5,
+        n_average=20,
+        stopping="relative",
+        tol=0.4,
+        n_consecutive=2,
+    )
     res = fit(model, data, method=method, key=jax.random.key(1), se=None, track="params")
     assert res.converged
     # Checked every window from n_average epochs after the burn-in on.
@@ -601,7 +624,9 @@ def test_the_relative_rule_does_not_depend_on_the_sample_size() -> None:
 def test_the_warning_says_what_is_missing() -> None:
     data = _two_factor_data().iloc[:200]
     model = _confirmatory(list(data.columns))
-    short = SOMALA(n_burn_in=2, max_epochs=10, window=5, n_average=10, tol=1e-6)
+    short = SOMALA(
+        n_burn_in=2, max_epochs=10, window=5, n_average=10, stopping="relative", tol=1e-6
+    )
     with pytest.warns(ConvergenceWarning, match="drifted by .* standard errors"):
         fit(model, data, method=short, key=jax.random.key(0), se=None)
     with pytest.warns(ConvergenceWarning, match="never checked"):

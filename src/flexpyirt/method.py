@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 from typing import Literal
 
-from flexpyirt.errors import SpecificationError
+from flexpyirt.errors import FlexpyirtWarning, SpecificationError
 
 __all__ = ["BAEM", "MHRM", "SOMALA"]
 
@@ -188,10 +189,10 @@ class MHRM:
         Stage-II cycles (mirt ``SEMCYCLES``), averaged to start stage III.
     max_cycles : int
         Maximum stage-III cycles (mirt ``NCYCLES``).
-    stopping : {"relative", "absolute"}
-        The stopping rule of stage III (DESIGN.md §42.3). ``"relative"`` looks at the mean
-        Newton step over the second half of the :math:`K` cycles of stage III, in standard
-        errors,
+    stopping : {"relative", "absolute"}, optional
+        The stopping rule of stage III (DESIGN.md §42.3); ``"relative"`` when not given.
+        ``"relative"`` looks at the mean Newton step over the second half of the :math:`K`
+        cycles of stage III, in standard errors,
 
         .. math::
             u_k=\frac{\eta_{K,k}-\eta_{h,k}}{s_k\sum_{j=h+1}^{K}\gamma_j},\qquad
@@ -206,6 +207,8 @@ class MHRM:
     tol : float, optional
         Tolerance of the rule: in standard errors for ``"relative"`` (default 0.25), in the
         units of the parameters for ``"absolute"`` (default 0.001, mirt's ``TOL``).
+        Up to version 0.5 ``tol`` always belonged to ``"absolute"``, so a ``tol`` without
+        ``stopping`` gives a :class:`~flexpyirt.errors.FlexpyirtWarning`.
     gain : tuple of float
         :math:`(g_1, g_2)` of the stage-III gain :math:`\gamma_k=(g_1/k)^{g_2}` (mirt ``gain``);
         :math:`g_2\in(1/2, 1]`.
@@ -237,7 +240,7 @@ class MHRM:
     n_burn_in: int = 150
     n_sem_cycles: int = 100
     max_cycles: int = 2000
-    stopping: Literal["relative", "absolute"] = "relative"
+    stopping: Literal["relative", "absolute"] | None = None
     tol: float | None = None
     gain: tuple[float, float] = (0.1, 0.75)
     initial_gain: float = 0.2
@@ -250,12 +253,15 @@ class MHRM:
 
     def __post_init__(self) -> None:
         """Validate settings."""
-        if self.stopping not in _MHRM_TOL:
+        tol_alone = self.stopping is None and self.tol is not None
+        stopping = "relative" if self.stopping is None else self.stopping
+        if stopping not in _MHRM_TOL:
             raise SpecificationError(
-                f"stopping must be 'relative' or 'absolute', got {self.stopping!r}."
+                f"stopping must be 'relative' or 'absolute', got {stopping!r}."
             )
+        object.__setattr__(self, "stopping", stopping)
         if self.tol is None:
-            object.__setattr__(self, "tol", _MHRM_TOL[self.stopping])
+            object.__setattr__(self, "tol", _MHRM_TOL[stopping])
         assert self.tol is not None  # filled above
         names = ("n_burn_in", "n_sem_cycles", "max_cycles", "n_mh_steps", "n_se_cycles")
         for name in (*names, "n_loglik_points"):
@@ -273,6 +279,8 @@ class MHRM:
         if not 0 < self.initial_gain <= 1:
             raise SpecificationError(f"initial_gain must be in (0, 1], got {self.initial_gain}.")
         _resolve_sampler(self)
+        if tol_alone:
+            _warn_tol_alone(self)
 
 
 @dataclass(frozen=True)
@@ -312,10 +320,11 @@ class SOMALA:
         Epochs at the start during which the MALA step size is tuned; they are not averaged.
     max_epochs : int
         Maximum epochs after the burn-in.
-    stopping : {"relative", "absolute"}
-        The stopping rule, checked every ``window`` epochs (DESIGN.md §46.7). ``"relative"``
-        compares the two halves of the last ``n_average`` epochs, the ones the estimate
-        averages: the fit stops when the root mean square over the parameters of
+    stopping : {"relative", "absolute"}, optional
+        The stopping rule, checked every ``window`` epochs (DESIGN.md §46.7); ``"relative"``
+        when not given. ``"relative"`` compares the two halves of the last ``n_average``
+        epochs, the ones the estimate averages: the fit stops when the root mean
+        square over the parameters of
 
         .. math::
             (\bar\eta_{2k}-\bar\eta_{1k})\big/s_k,\qquad
@@ -330,7 +339,9 @@ class SOMALA:
         epochs is below ``tol``.
     tol : float, optional
         Tolerance of the rule: in standard errors for ``"relative"`` (default 0.5), in the units
-        of the parameters for ``"absolute"`` (default 0.05).
+        of the parameters for ``"absolute"`` (default 0.05). Up to version 0.5 ``tol`` always
+        belonged to ``"absolute"``, so a ``tol`` without ``stopping`` gives a
+        :class:`~flexpyirt.errors.FlexpyirtWarning`.
     window : int
         Epochs between two checks (and per window mean of ``"absolute"``).
     n_consecutive : int, optional
@@ -368,7 +379,7 @@ class SOMALA:
     batch_sampling: Literal["permutation", "independent"] = "permutation"
     n_burn_in: int = 50
     max_epochs: int = 2000
-    stopping: Literal["relative", "absolute"] = "relative"
+    stopping: Literal["relative", "absolute"] | None = None
     tol: float | None = None
     window: int = 50
     n_consecutive: int | None = None
@@ -383,11 +394,14 @@ class SOMALA:
 
     def __post_init__(self) -> None:
         """Validate settings."""
-        if self.stopping not in _STOPPING_DEFAULTS:
+        tol_alone = self.stopping is None and self.tol is not None
+        stopping = "relative" if self.stopping is None else self.stopping
+        if stopping not in _STOPPING_DEFAULTS:
             raise SpecificationError(
-                f"stopping must be 'relative' or 'absolute', got {self.stopping!r}."
+                f"stopping must be 'relative' or 'absolute', got {stopping!r}."
             )
-        tol, default_consecutive = _STOPPING_DEFAULTS[self.stopping]
+        object.__setattr__(self, "stopping", stopping)
+        tol, default_consecutive = _STOPPING_DEFAULTS[stopping]
         if self.tol is None:
             object.__setattr__(self, "tol", tol)
         n_consecutive = default_consecutive if self.n_consecutive is None else self.n_consecutive
@@ -422,6 +436,22 @@ class SOMALA:
         if self.step_size is not None and not self.step_size > 0:
             raise SpecificationError(f"step_size must be positive, got {self.step_size}.")
         _resolve_sampler(self)
+        if tol_alone:
+            _warn_tol_alone(self)
+
+
+def _warn_tol_alone(method: MHRM | SOMALA) -> None:
+    """Warn that ``tol``, given without ``stopping``, is not in the unit it had up to 0.5."""
+    name = type(method).__name__
+    default = _MHRM_TOL["relative"] if name == "MHRM" else _STOPPING_DEFAULTS["relative"][0]
+    warnings.warn(
+        f"{name}(tol={method.tol:g}) without stopping uses the rule 'relative', whose tol is in "
+        f"standard errors (default {default:g}). Up to flexpyirt 0.5, tol was the largest "
+        "absolute parameter change: give stopping='absolute' for that rule, or "
+        "stopping='relative' to keep the new one without this warning.",
+        FlexpyirtWarning,
+        stacklevel=4,  # the caller of the generated __init__
+    )
 
 
 #: Defaults of ``tol`` and ``n_consecutive`` for the stopping rules of SOMALA (DESIGN.md §46.7).

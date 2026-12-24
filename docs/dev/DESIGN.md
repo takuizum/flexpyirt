@@ -7520,7 +7520,8 @@ existing quadrature grid.
      $N=20{,}000$ gives 0.8–1.0 and 4.0–5.0. The factor 3 is there for models with many parameters,
      where the RMS hides a few that move.
      **Difference from mirt:** `MHRM(stopping="absolute")` is mirt's rule. A `tol` given for the
-     old rule (such as `1e-4`) is far too small for the new default.
+     old rule (such as `1e-4`) is far too small for the new default. `MHRM(tol=...)` without `stopping`
+     therefore gives a `FlexpyirtWarning`; naming either rule silences it.
    - **Feasibility.** A step that leaves the table bounds, makes $\boldsymbol\Sigma$ not positive
      definite or makes $\ell$ non-finite at the current draws (e.g. disordered GRM thresholds) is
      halved, up to 10 times, and the iterate is kept otherwise (mirt halves towards the bound).
@@ -10103,6 +10104,8 @@ existing quadrature grid.
        `window * n_consecutive` by default.
      - Otherwise a `ConvergenceWarning` with the value reached at the last check. The JSON key is
        `stopping` (schema 20); a file of schema 19 reads as `"absolute"`.
+       `SOMALA(tol=...)` without `stopping` gives a `FlexpyirtWarning`, because the unit of `tol`
+       changed with the default rule (as for `MHRM`, §42.3).
 
      *Why.* The Monte Carlo noise of the window means is a fixed fraction of $s_k$ for a given
      model, whatever $N$: on two factors the root mean square (RMS) over the parameters of

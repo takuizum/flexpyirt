@@ -194,6 +194,7 @@ def main() -> None:
         batch_size=batch or None,
         batch_sampling=options.get("sampling", "permutation"),
         max_epochs=epochs,
+        stopping="relative",
         tol=1e-12,
     )
     with warnings.catch_warnings():
