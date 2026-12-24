@@ -2451,6 +2451,7 @@ Returned by `link_multiple()`. Immutable.
 
 ```text
 screen_common_items(source, target, *, items=None, method="stocking_lord", symmetric=False,
+                    loss="squared", power=1.0, smoothing=1e-3, huber_scale=0.03,
                     statistic="robust_z", threshold=None, purify=True, removal="largest",
                     min_items=2, max_iter=10, source_group=None,
                     target_group=None, progress=True) -> CommonItemScreeningResult
@@ -2473,6 +2474,7 @@ a base-R recomputation on mirt calibrations (2PL; mixed 2PL + GRM + GPCM).
 | `source`, `target` | `FitResult` | Unidimensional fits on the source (new) and target (base) scales |
 | `items` | iterable[str] / Mapping[str, str], optional | Common items, as in `link()` |
 | `method`, `symmetric` | | Linking method, passed to `link()`: `"stocking_lord"` (default), `"haebara"` or `"precision_weighted"` (needs fits with standard errors; `symmetric` does not apply) |
+| `loss`, `power`, `smoothing`, `huber_scale` | | Loss of the link at every step, passed to [`link()`](#link). A robust loss needs `method="haebara"` |
 | `statistic` | `"robust_z"` / `"displacement"` / `"rmsd"` | Screening statistic: $\max(\lvert z_a\rvert, \lvert z_b\rvert)$ (default), $\lvert b^* - b^{\mathrm{tgt}}\rvert$, or the expected-score RMSD |
 | `threshold` | float, optional | Flag when the statistic exceeds it (default 1.645, 0.3 or 0.1) |
 | `purify` | bool | Remove flagged items and relink (default `True`); `False` only reports |

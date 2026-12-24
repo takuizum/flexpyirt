@@ -10550,8 +10550,9 @@ existing quadrature grid.
    - `LinkResult` gains `loss` and `loss_parameters` (a dict), shown in `summary()`.
      `LinkResult` is not written to JSON, so no schema version changes.
    - Stage 1 covers one factor (`transformation="diagonal"`, $D=1$) and every item family that
-     `link()` already links. $D>1$ raises for a robust loss; `link_multiple()` and
-     `screen_common_items()` have no `loss` argument until they are designed (item 10).
+     `link()` already links. $D>1$ raises for a robust loss; `link_multiple()` has
+     no `loss` argument until it is designed (item 10); `screen_common_items()` takes the same
+     arguments and passes them to `link()` (item 8 (g)).
      `link_chain()` reports the loss of its first link, as it does the method.
    - Defaults: $p=1$ is the least absolute values method of He et al., and $\varepsilon=10^{-3}$
      is sirt's default. No source gives a default for $\delta$ (the paper does not state its
@@ -10681,6 +10682,33 @@ existing quadrature grid.
        standard errors overstate the spread by 5–8% at $\delta=0.01$ (item 6). The results favour
        $\delta=0.01$ for the constants themselves; the default is unchanged, and changing it is the
        owner's decision (item 10).
+   - (g) *Screening on the robust link* (`screen_common_items(method="haebara", loss=...)`,
+     2026-12-24). The design and script of (e), with `loss="pseudo_huber"`, $\delta=0.03$ at every
+     step, the last link included. RMSE of $A$ / $B$, screening on the squared link and then on the
+     robust one:
+
+     | noise, drift | displacement: squared | robust | RMSD: squared | robust | robust z: squared | robust | oracle |
+     |---|---|---|---|---|---|---|---|
+     | 0.05, 0% | .016 / .020 | .016 / .020 | .016 / .020 | .016 / .020 | .022 / .025 | .022 / .025 | .016 / .020 |
+     | 0.05, 20%, one | .018 / .023 | .018 / .023 | .024 / .032 | .019 / .025 | .022 / .029 | .021 / .029 | .018 / .023 |
+     | 0.05, 30%, one | .020 / .025 | .020 / .025 | .030 / .045 | .021 / .029 | .087 / .176 | .034 / .066 | .020 / .025 |
+     | 0.05, 40%, both | .024 / .039 | .021 / .027 | .039 / .046 | .024 / .031 | .089 / .105 | .037 / .049 | .021 / .027 |
+     | 0.05, 40%, one | .046 / .130 | .022 / .028 | .043 / .096 | .023 / .035 | .119 / .321 | .095 / .187 | .021 / .027 |
+     | 0.15, 0% | .065 / .097 | .067 / .102 | .051 / .070 | .054 / .074 | .065 / .075 | .067 / .078 | .049 / .061 |
+     | 0.15, 20%, one | .079 / .119 | .079 / .121 | .064 / .095 | .065 / .097 | .077 / .106 | .071 / .099 | .055 / .071 |
+     | 0.15, 40%, one | .115 / .280 | .102 / .228 | .095 / .238 | .090 / .204 | .128 / .334 | .125 / .278 | .064 / .083 |
+     | fitted, 0% | .058 / .058 | .060 / .058 | .057 / .056 | .058 / .057 | .062 / .059 | .063 / .060 | .057 / .056 |
+     | fitted, 40%, one | .081 / .100 | .070 / .063 | .074 / .091 | .068 / .066 | .134 / .335 | .110 / .216 | .066 / .060 |
+
+     The items' drift is measured from constants that the drift moved less, so with many drifting
+     items fewer are missed and fewer sound ones removed: at 40% in one direction (noise 0.05)
+     displacement keeps 0.06% of the drifted items instead of 3% and removes 0.06% of the sound ones
+     instead of 3%, and its error is near the oracle's. Robust z gains too but still misses half of the
+     items at 30% in one direction, because its median and IQR are those of all items. Without
+     drift the change costs up to about 6% at noise 0.15, and nothing at 0.05. A squared link on the
+     items kept by the robust screening is no better than the robust one overall, so every step
+     uses one loss. Tests: every step equals `link()` with the same loss, and the displacement is
+     recomputed from it (`tests/test_screening.py`).
 9. **Kernel changes.** `_haebara_direction` takes the loss as a static argument and a pytree of
    its parameters (traced, so the continuation does not recompile); `linking_criterion`,
    `solve_linking`, `linking_jacobians` and `linking_vcov` pass them through. `"squared"` keeps
@@ -10698,8 +10726,6 @@ existing quadrature grid.
     - $D>1$ (§19, §35.16): the criterion generalises as it is; no reference exists.
     - Anchor weights $\omega_j$ (Jewsbury et al. weight by response counts; sirt has a weight
       column) and the expected-score form of item 3.
-    - `screen_common_items()` after a robust link: the displacement of an item is then measured
-      from a link that the item did not move.
     - Parts (b) and (c) of item 1. With a fixed prior common to all periods, (c) reduces to
       $\Lambda_c=\sum_m\Lambda_m-(M-1)\Omega$, which the present Gibbs priors allow; the paper's
       population layer needs a hierarchical model with item covariates, designed in §49. (b) and (c) with fixed priors are stage 2, items 11–19; the population layer is §49.
