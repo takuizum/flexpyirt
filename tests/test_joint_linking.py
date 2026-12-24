@@ -53,7 +53,8 @@ def _problem(base: int = 0) -> tuple[MultipleLinkingProblem, jax.Array]:
     fixed = np.zeros((*shape, 4))
     fixed[..., 0] = fixed[..., 3] = 1.0
     free_index = np.full((*shape, 4), -1, dtype=np.int32)
-    present, eta = np.zeros(shape), []
+    present = np.zeros(shape)
+    eta: list[float] = []
     for row in ref["parameters"]:
         cell = forms.index(row["form"]), items.index(row["item"])
         present[cell] = 1.0
@@ -61,7 +62,12 @@ def _problem(base: int = 0) -> tuple[MultipleLinkingProblem, jax.Array]:
         eta += [row["a"], -row["a"] * row["b"]]
     grid = [np.tile(ref[name], (shape[0], 1)) for name in ("nodes", "weights")]
     prob = MultipleLinkingProblem(
-        *(jnp.asarray(x) for x in (fixed, free_index, present, *grid)), base=base
+        fixed=jnp.asarray(fixed),
+        free_index=jnp.asarray(free_index),
+        present=jnp.asarray(present),
+        nodes=jnp.asarray(grid[0]),
+        weights=jnp.asarray(grid[1]),
+        base=base,
     )
     return prob, jnp.asarray(eta)
 

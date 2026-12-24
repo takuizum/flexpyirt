@@ -49,6 +49,7 @@
   "test_input_types": 20.0,
   "test_item_design": 199.8,
   "test_item_names": 9.4,
+  "test_joint_linking": 90.0,
   "test_lagrange": 113.0,
   "test_latent_regression": 256.9,
   "test_link_multidim_chain": 129.3,
