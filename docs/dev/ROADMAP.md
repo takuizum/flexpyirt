@@ -530,6 +530,12 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
 - [ ] Wire `consensus_population(scales=, shifts=)` to the per-draw links of stage 2 (DESIGN §47) and propagate the
   uncertainty of the links (DESIGN §49.12).
 
+## Priors on a group's latent distribution (DESIGN §53)
+
+- [ ] Stage 1: `Model.latent_prior(mean=, covariance=)` and `InverseWishartPrior`: the mean and variance in one dimension,
+  and the means of models with two or more factors (V106; passes locally, to be checked when the nightly CI passes).
+- [ ] Stage 2: the covariance matrix of models with two or more factors (`CovariancePriorBlock`).
+
 ## Ongoing
 - [ ] Validate against the latest R mirt on GitHub, with a scheduled reference check (#74).
 - [x] Public extension API for user-defined item models, with docs examples (#86): the

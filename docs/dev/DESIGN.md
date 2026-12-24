@@ -408,7 +408,8 @@ $$Q_j(\xi_j)=\sum_g\sum_q\sum_k \bar r_{gjkq}\log P_{jk}(\theta_q;\xi_j^{(g)})\;
   of optimization scale. `LogitNormalPrior(..., mode_scale="logit")` drops that Jacobian to give
   the logit-metric posterior mode of flexMIRT and mirt (§15.48).
 - Fixed parameters ignore their priors; a parameter shared across groups (same `free_id`) is
-  counted **once**. Priors on latent-distribution parameters are out of scope (`SpecificationError`).
+  counted **once**. Among latent-distribution parameters only a group's mean and variance take priors
+  (`Model.latent_prior()`, §53).
 - Results report `loglik` (likelihood only) and `log_posterior` (equal to `loglik` without priors)
   separately; `history` records both `loglik` and `log_posterior`. `aic`/`bic` emit a
   `FlexpyirtWarning` when priors are active.
@@ -992,11 +993,11 @@ data-independent shapes (§15.21).
 15. **Prior attachment, table editing, and scope**: `Model.prior(*, param, dist, items=None)`
     attaches `dist` to `param` of the selected items across all groups. The ParameterTable adds a
     `prior` column (`object` dtype, `None` when absent); `fit(..., table=...)` accepts and validates
-    edited priors (rejecting non-`Prior` objects, priors on `__latent__` rows, starting values
+    edited priors (rejecting non-`Prior` objects, starting values
     outside the prior's open support for free parameters, bounds disjoint from the prior's support,
     and conflicting priors on rows sharing a `free_id`). Fixed parameters ignore their prior, and
-    a parameter shared across groups (`free_id`) is counted **once**. Priors on latent-distribution
-    parameters are out of scope and raise `SpecificationError`.
+    a parameter shared across groups (`free_id`) is counted **once**. Latent rows accept only
+    the priors of §53.
 16. **Branch-free Core prior representation**: `CompiledProblem` carries `priors: PriorBlock`
     (`kind: (n_free,) int32`, `param1/param2: (n_free,) float64`, one entry per unique `free_id`),
     evaluated elementwise by `eval_log_prior` using double-`where` guards on every branch so
@@ -11445,6 +11446,163 @@ changing it would change results silently); `fit()` warns instead.
   designs, whose location is parameterized differently. Focal groups are not checked.
 - A dedicated class lets users who intend the restriction filter it.
 
+## 53. Priors on a group's latent distribution: independent for mean and covariance (MAP; stage 1 implemented)
+
+With small groups or few common items the maximum-likelihood estimates of
+$(\boldsymbol\mu_g,\boldsymbol\Sigma_g)$ are unstable, and §4.7 left priors on latent-distribution parameters out
+of scope. This section adds to the MAP of BA-EM, per group, a normal prior on the mean and an inverse-Wishart (IW)
+prior on the covariance, **independent** of each other. The target is the estimate (the posterior mode); posterior
+means come from the existing Gibbs samplers (§43.13).
+
+1. **Earlier work.** We have not found a paper on exactly this (MAP by multiple-group BA-EM with priors on
+   $(\boldsymbol\mu_g,\boldsymbol\Sigma_g)$). It rests on these together.
+   - *Posterior mode by EM:* Mislevy (1986) puts two-stage priors on both the item and the examinee population and
+     finds the posterior mode by EM (Dirichlet-normal-inverse gamma on the examinee side). Several groups of known
+     membership are not covered.
+   - *Independent normal × IW:* Huo et al. (2015), in a multiple-group multidimensional IRT model, put a multivariate
+     normal on $\boldsymbol\mu_g$ and, separately, an IW on $\boldsymbol\Sigma_g$, and fix the means and variances of the
+     anchor group at 0 and 1. Estimated by MCMC.
+   - *Conjugate NIW:* Béguin & Glas (1998, 2001) and, in one dimension, Azevedo, Andrade & Fox (2012). Estimated by
+     Gibbs sampling / MCMC.
+   - **Decision (2026-12-23, owner): independent priors, not the NIW.** In the NIW the prior variance of
+     $\boldsymbol\mu$ is $\boldsymbol\Sigma_g/\kappa_0$, so the strengths for mean and covariance cannot be set separately.
+     Independent priors also allow stabilizing only the variance, with no prior on the mean. Losing conjugacy costs
+     nothing, because the M-step is a Newton step (item 5).
+2. **The prior.** For group $g$ in $p$ dimensions
+   $$\mu_{gm}\sim N(m_m,s_m^2)\ (m=1,\dots,p),\qquad \boldsymbol\Sigma_g\sim\mathcal{IW}(\nu_0,\boldsymbol\Lambda_0),
+   \qquad \pi(\boldsymbol\mu_g,\boldsymbol\Sigma_g)=\pi(\boldsymbol\mu_g)\,\pi(\boldsymbol\Sigma_g),$$
+   $$\log\pi(\boldsymbol\Sigma)=-\tfrac{\nu_0+p+1}{2}\log|\boldsymbol\Sigma|
+   -\tfrac12\operatorname{tr}(\boldsymbol\Lambda_0\boldsymbol\Sigma^{-1})+c.$$
+   We require $\nu_0>p-1$ and $\boldsymbol\Lambda_0$ positive definite (proper priors only). Normalizing constants are
+   included, so `log_posterior` keeps the meaning it has with the existing priors. Either prior may be given alone; the
+   side without one is treated as in maximum likelihood. For $p=1$, $\sigma^2\sim\mathcal{IG}(\nu_0/2,\Lambda_0/2)$. The
+   priors of the means are independent across factors too.
+3. **Scale of the mode.** The density is that of $(\boldsymbol\mu,\boldsymbol\Sigma)$ and we take its **joint** mode. The
+   table's coordinates are variances and correlations (§15.30); the same density is evaluated at
+   $\boldsymbol\Sigma(\mathbf v,\boldsymbol\rho)$ with no Jacobian (the rule of §4.7). The mode of the density of $\sigma$ or
+   $\log\sigma^2$ is a different value.
+4. **Complete-data mode (for checking).** From the expected counts of the E-step take the group's total weight $N_g$, the
+   mean $\bar{\boldsymbol\theta}_g$ and the expected sum of squares and products $\mathbf S_g$ about
+   $\bar{\boldsymbol\theta}_g$ (which includes each person's posterior variance). For a continuous normal and
+   $\mathbf V_0=\operatorname{diag}(s_m^2)$ the joint mode solves the two equations together:
+   $$\boldsymbol\mu_g=(\mathbf V_0^{-1}+N_g\boldsymbol\Sigma_g^{-1})^{-1}
+   (\mathbf V_0^{-1}\mathbf m+N_g\boldsymbol\Sigma_g^{-1}\bar{\boldsymbol\theta}_g),$$
+   $$\boldsymbol\Sigma_g=\frac{\boldsymbol\Lambda_0+\mathbf S_g
+   +N_g(\bar{\boldsymbol\theta}_g-\boldsymbol\mu_g)(\bar{\boldsymbol\theta}_g-\boldsymbol\mu_g)^\top}{N_g+\nu_0+p+1}.$$
+   - Each is closed given the other, but they depend on each other, so one pass does not solve them (alternate).
+   - The denominator is $N_g+\nu_0+p+1$, not the $N_g+\nu_0+p+2$ of the NIW (Mislevy, 1986, eq. 26), because the prior of
+     $\boldsymbol\mu$ carries no $|\boldsymbol\Sigma|^{-1/2}$. Do not mix the two up.
+   - The denominator $N+(v/2+1)$ of the examinee variance in Mislevy (1986) is not used either. It follows from the
+     printed term $-(v/2+1)\log\sigma$, which is not consistent with an inverse-gamma density of $\sigma^2$ (whether it
+     is a misprint is unknown).
+   - Maximum likelihood is recovered at $s_m\to\infty$, $\boldsymbol\Lambda_0=\mathbf 0$, $\nu_0=-(p+1)$, not at $\nu_0=0$.
+     That prior is improper and is rejected.
+   - The objective need not be concave. For $p=1$, eliminating $\sigma^2$ leaves a cubic equation in $\mu$, and an extreme
+     conflict between prior mean and data gives two local modes (for example $N=30$, within-group variance 0.5, $s=0.5$,
+     $w=5$ and a sample mean of 6). Ordinary settings have one. The convergence test of §4.6 does not tell a local
+     solution apart; the documentation should say so.
+5. **M-step. Decision: add the log priors to the existing Newton step.** The objective of `solve_group` becomes
+   $Q_g^{\mathrm{lat}}+\log\pi(\boldsymbol\mu_g)+\log\pi(\boldsymbol\Sigma_g)$. The alternating update of item 4 is not used: it
+   is not a single closed form, and because the latent distribution of `fit()` is normalized on the grid (§4.4) it is not
+   the exact maximum either. With Newton the line search keeps the log posterior monotone, and groups with only a free
+   mean or variance, a prior on one side only, and $p\ge2$ run through the same code. A trial (2PL, 10 items with known
+   parameters, $p=1$, $\mu\sim N(0,1)$, `from_mode(1.0, weight=5)`):
+
+   | Condition | Direct maximum of the grid log posterior $(\mu,\sigma^2)$ | EM with the alternating update of item 4 |
+   |---|---|---|
+   | $\pm6$, 61 points, $N=30$ | (0.67047, 1.46330) | (0.67044, 1.46309) |
+   | $\pm6$, 61 points, $N=500$ | (0.56928, 1.38543) | (0.56927, 1.38532) |
+   | $\pm4$, 31 points, $N=500$, true $(1.5,1.5^2)$ | (1.825, 2.683) | (1.480, 1.682) |
+6. **Core.**
+   - **The means (any $p$) and the variance for $p=1$ fit the existing `PriorBlock`** (independent per free parameter,
+     §15.16). The mean uses the existing `NormalPrior`; the variance adds one kind to `eval_log_prior` (an inverse gamma
+     with parameters $\nu_0,\Lambda_0$). `log_prior`, SQUAREM, the observed information, the diagonal second derivatives of
+     Oakes, `own_log_prior` of the profile likelihood and `_batch.py` work as they are. What changes is the table check that
+     rejects such priors and passing the priors to the latent M-step.
+   - **The covariance for $p\ge2$** is a joint prior of variances and correlations, so `CompiledProblem` gets a
+     `CovariancePriorBlock` (per group: an active flag, $\nu_0$, $\boldsymbol\Lambda_0$), evaluated at the expanded
+     $\boldsymbol\Sigma_g$, fixed values included.
+     - The Oakes information, and the pass that computes it together with `se="sandwich"`, assume that the second
+       derivative of the prior is **diagonal** (`jnp.diag(d2_prior)`, two places). The cross derivatives of variances and
+       correlations are added as a block per group. Forgetting this would silently make only the SEs wrong.
+     - With only part of $\boldsymbol\Sigma_g$ free (such as `correlated=False`) the prior is conditional on the fixed
+       values. With all of it fixed the prior is inactive.
+     - In the profile likelihood this block is evaluated at fixed values too, so no `own_log_prior` correction is added (it
+       would count the prior twice).
+   - Fixed parameters ignore their prior, as today. A reference group fixed at $N(\mathbf 0,\mathbf I)$ has none.
+7. **API.** The method name `latent_prior` is decided (2026-12-23, owner).
+   ```python
+   model = (
+       Model.uniform(TwoPL(), items=items)
+       .with_groups(ref=Normal.standard(), focal=Normal.free())
+       .equal_across_groups(...)
+       .latent_prior(
+           mean=NormalPrior(0.0, 1.0),
+           covariance=InverseWishartPrior.from_mode(1.0, weight=5.0),
+       )  # groups=("focal",) selects groups
+   )
+   ```
+   - `latent_prior(*, mean=None, covariance=None, groups=None)`; at least one of `mean` and `covariance` is required.
+     `mean` is a `NormalPrior` (for every factor) or a mapping from factor names to `NormalPrior`. `groups` defaults to every
+     group. Different priors per group are given by repeated calls (a later call overrides only the side it gives). It also
+     works in a single-group model.
+   - `InverseWishartPrior(df, scale)` ($\nu_0,\boldsymbol\Lambda_0$): a scalar scale for $p=1$, $p\times p$ for $p\ge2$ (stage 1:
+     scalars only). **There is no default strength**: it affects the results, so the user chooses it.
+   - `InverseWishartPrior.from_mode(covariance, *, weight)` sets $\nu_0=w-p-1$ and $\boldsymbol\Lambda_0=w\mathbf V$, which
+     puts the mode at $\mathbf V$ and acts as the information of $w$ persons. A proper prior needs $w>2p$. Giving
+     $\boldsymbol\Lambda_0$ directly invites a mistake: the mode for $\boldsymbol\Lambda_0=\mathbf I$ is
+     $\mathbf I/(\nu_0+p+1)$ (a variance of 1/6 for $p=1$, $\nu_0=4$).
+   - `Model.prior(param=...)` stays for items only, and its error for a latent name points to this method.
+   - In the parameter table the `mean` row holds the `NormalPrior` and the `var` row the `InverseWishartPrior`. For $p\ge2$
+     all `var_*` and `cor_*` rows of the group hold the same object; rows that disagree raise `SpecificationError`.
+     `_has_priors`, the AIC / BIC warning, the "MAP" label of `summary()` and the treatment in DIF and likelihood-ratio tests
+     read this column and follow.
+   - Groups that share a latent row (one `free_id`) have one value and hence one prior: the joint Newton of §4.4 adds the
+     log prior of each distinct free parameter once, so the weight $w$ counts for the sharing groups together. The rows
+     must hold the same prior; a prior on only some of them raises `SpecificationError`, as for item parameters (§16.1).
+     (The first version rejected such priors, because each group was solved on its own; lifted after #378.)
+   - JSON gets `InverseWishartPrior` and `schema_version` 22 (older files still load).
+8. **Scope.** Grid BA-EM (EM, SQUAREM and Anderson acceleration) with `Normal`: $p=1$ and `with_factors` ($p\ge2$). These raise
+   `SpecificationError`: `EmpiricalHistogram`, `DavidianCurve`, `NormalMixture`, bifactor and two-tier models, exploratory
+   models, latent regression (the prior would be on the conditional population, and its M-step is separate), copulas, item
+   designs, adaptive QMC, and MH-RM and SOMALA (no priors yet).
+9. **Statistical behavior.** The prior of the mean shrinks group differences towards $\mathbf m$. RMSE in a trial (2PL, 10
+   items with known parameters, true $N(0.5,1.2^2)$, $\mu\sim N(0,s^2)$, `from_mode(1.0, weight=w)`, 200 replications):
+
+   | $N_g$ | ML $\mu$ / $\sigma^2$ | $s=1,\ w=5$ | $s=0.5,\ w=8$ |
+   |---|---|---|---|
+   | 10 | 0.484 / 1.269 | 0.390 / 0.524 | 0.328 / 0.446 |
+   | 30 | 0.259 / 0.572 | 0.235 / 0.423 | 0.212 / 0.389 |
+   | 100 | 0.137 / 0.290 | 0.134 / 0.272 | 0.131 / 0.267 |
+
+   At $N_g=10$ the bias of $\mu$ moves from $+0.040$ to $-0.053$ and $-0.182$, and that of $\sigma^2$ from $+0.139$ to $-0.233$
+   and $-0.286$. The gain is in small groups and mostly in the variance; true values far from the center of the prior lose.
+   When the group difference itself is of interest, the user documentation should recommend leaving out `mean` or a
+   sensitivity analysis over its strength.
+10. **Validation (V106).** We know of no external implementation of this MAP.
+    The reference is an independent NumPy / SciPy implementation.
+    - (a) The IW density against `scipy.stats.invwishart` ($p=1,2,3$).
+    - (b) The joint complete-data mode satisfies the two equations of item 4, and the mode of the prior alone is the
+      $\mathbf V$ of `from_mode` (numerical maximum in the variance–correlation coordinates; within $10^{-7}$ and
+      $3\times10^{-7}$ for $p=1,2,3$ in the design trial).
+    - (c) The estimates of `fit()` equal a direct maximum of the grid log posterior written in NumPy ($p=1$ and 2, items free
+      as well; mean only, covariance only, both).
+    - (d) Oakes SEs equal those of the observed information; for $p\ge2$ dropping the cross derivatives must make this fail.
+    - (e) Strong priors centered at the maximum-likelihood estimates (the normal's mean, the mode of `from_mode`) leave them
+      unchanged, because the prior gradients vanish there. The improper limit of item 4 is not tested: its normalizing
+      constant diverges.
+    - (f) The log posterior is monotone, and EM, SQUAREM and Anderson acceleration converge to the same values.
+    - (g) Profile intervals, the JSON round trip, table checks, and errors for models out of scope.
+11. **Stages.** (1) $p=1$, and the means for $p\ge2$: within the existing `PriorBlock` (**implemented**). (2) $p\ge2$: `CovariancePriorBlock`. The API is fixed for both
+    from the start; in stage 1 `covariance` with $p\ge2$ raises `SpecificationError`. (3) Adaptive QMC and latent regression
+    on demand.
+12. **Open questions.**
+    - (a) The names `from_mode` and `weight`.
+    - (b) Whether to offer, for the variance with $p=1$, the truncated normal prior on $\sigma_g$ of the Gibbs samplers as
+      well. The prior of the mean already has the same form, so this would align the two and let the large-sample agreement
+      (§43.20) be examined down to smaller groups. Not in the first stage.
+    - (c) We have not read Bock & Zimowski (1997). Check it before citing it for the multiple-group EM update.
+
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
@@ -11452,6 +11610,7 @@ changing it would change results silently); `fit()` warns instead.
 - Albert, J. H. (1992). Bayesian estimation of normal ogive item response curves using Gibbs sampling. *Journal of Educational Statistics*, 17(3), 251–269.
 - Albert, J. H., & Chib, S. (1993). Bayesian analysis of binary and polychotomous response data. *Journal of the American Statistical Association*, 88(422), 669–679.
 - Asparouhov, T. (2005). Sampling weights in latent variable modeling. *Structural Equation Modeling*, 12(3), 411–434.
+- Azevedo, C. L. N., Andrade, D. F., & Fox, J.-P. (2012). A Bayesian generalized multiple group IRT model with model-fit assessment tools. *Computational Statistics & Data Analysis*, 56(12), 4399–4412.
 - Aßmann, C., Boysen-Hogrefe, J., & Pape, M. (2016). Bayesian analysis of static and dynamic factor models: An ex-post approach towards the rotation problem. *Journal of Econometrics*, 192(1), 190–206.
 - Auerswald, M., & Moshagen, M. (2019). How to determine the number of factors to retain in exploratory factor analysis: A comparison of extraction methods under realistic conditions. *Psychological Methods*, 24(4), 468–491.
 - Barnard, J., & Rubin, D. B. (1999). Small-sample degrees of freedom with multiple imputation. *Biometrika*, 86(4), 948–955.
@@ -11459,6 +11618,7 @@ changing it would change results silently); `fit()` warns instead.
 - Barrett, M. D., & van der Linden, W. J. (2019). Estimating linking functions for response model parameters. *Journal of Educational and Behavioral Statistics*, 44(2), 180–209.
 - Battauz, M. (2013). IRT test equating in complex linkage plans. *Psychometrika*, 78(3), 464–480.
 - Battauz, M. (2017). Multiple equating of separate IRT calibrations. *Psychometrika*, 82(3), 610–636.
+- Béguin, A. A., & Glas, C. A. W. (1998). *MCMC estimation of multidimensional IRT models* (Research Report 98-14). University of Twente.
 - Béguin, A. A., & Glas, C. A. W. (2001). MCMC estimation and some model-fit analysis of multidimensional IRT models. *Psychometrika*, 66(4), 541–561.
 - Benjamini, Y., & Hochberg, Y. (1995). Controlling the false discovery rate: A practical and powerful approach to multiple testing. *JRSS B*, 57(1), 289–300.
 - Bernaards, C. A., & Jennrich, R. I. (2005). Gradient projection algorithms and software for arbitrary rotation criteria in factor analysis. *Educational and Psychological Measurement*, 65(5), 676–696.
@@ -11504,6 +11664,7 @@ changing it would change results silently); `fit()` warns instead.
 - Geweke, J., & Zhou, G. (1996). Measuring the pricing error of the arbitrage pricing theory. *Review of Financial Studies*, 9(2), 557–587.
 - He, Y., Cui, Z., & Osterlind, S. J. (2015). New robust scale transformation methods in the presence of outlying common items. *Applied Psychological Measurement*, 39(8), 613–626.
 - Huber, P. J. (1964). Robust estimation of a location parameter. *The Annals of Mathematical Statistics*, 35(1), 73–101.
+- Huo, Y., de la Torre, J., Mun, E.-Y., Kim, S.-Y., Ray, A. E., Jiao, Y., & White, H. R. (2015). A hierarchical multi-unidimensional IRT approach for analyzing sparse, multi-group data for integrative data analysis. *Psychometrika*, 80(3), 834–855.
 - Imai, K., & van Dyk, D. A. (2005). A Bayesian analysis of the multinomial probit model using marginal data augmentation. *Journal of Econometrics*, 124(2), 311–334.
 - Jewsbury, P. A., Nydick, S. W., Liao, M., & Chen, S. (2026). Bayesian consensus calibration of continuously evolving IRT item banks. arXiv:2609.13590.
 - Joe, H. (2006). Generating random correlation matrices based on partial correlations. *Journal of Multivariate Analysis*, 97(10), 2177–2189.
