@@ -10738,7 +10738,7 @@ existing quadrature grid.
    like `factorcopula/`).
 10. **Open.**
     - A `huber_scale` that follows the noise of the item parameters (`"auto"`, designed at the end of
-      this section): not taken up; the guide has a table of scales by number of persons instead. The default stays 0.03 (decision, owner 2026-12-24, after V98i).
+      this section): on hold; the guide has a table of scales by number of persons instead. The default stays 0.03 (decision, owner 2026-12-24, after V98i).
     - Robust `link_multiple()` (added 2026-12-24): `method="joint_haebara"` with `loss`, `power`,
       `smoothing` and `huber_scale` as in `link()` (decision, owner 2026-12-24: a method of its
       own). One factor; the other methods refuse a robust loss. `MultipleLinkResult` and its links
@@ -11221,9 +11221,13 @@ passes criterion 2 in 56 of the 57 conditions of stage 1 (1 undecided).
 - *Next.* A $\delta$ that follows the uncertainty of the item parameters (`huber_scale="auto"`) is the
   candidate these results point to. It is not designed or implemented here.
 
-**Design: `huber_scale="auto"` (2026-12-24; NOT IMPLEMENTED).** **Decision (owner, 2026-12-24): only the
-table of item 6, in the user guide;** no study and no `"auto"` for now. The design is kept in case it is
-taken up again. The default stays 0.03 (owner, 2026-12-24). This was designed *after* seeing V98i, which found that the best
+**Design: `huber_scale="auto"` (2026-12-24; NOT IMPLEMENTED).** **On hold (decision, owner
+2026-12-24): only the table of item 6, in the user guide;** no study and no implementation. Reason: for
+forms of equal size `"auto"` showed no clear advantage over the table (largest regret at $N=300$ / 1000 /
+5000: 4% / 10% / 11% with $c=1$ in the trial below, 5% / 10% / 7% with the table's values in stage 2 of
+V98i; different simulations, so only roughly comparable). It would be worth reopening for the cases that
+the table does not cover: forms of different size, graded items, designs whose noise the number of
+persons does not describe. The design below is kept as a record. The default stays 0.03 (owner, 2026-12-24). This was designed *after* seeing V98i, which found that the best
 $\delta$ depends on $N$. The numbers below are a trial for the design, not a validation: 2PL, 3PL and
 graded items, 20 common items, noise on the parameters as in stage 1, 32 item sets with 20 draws.
 
@@ -11368,11 +11372,11 @@ graded items, 20 common items, noise on the parameters as in stage 1, 32 item se
    forms of different size, or other test designs, and a $\delta$ picked by hand after seeing links is a
    choice that the SE does not know of.
 
-   **Recommendation.** Write the guide's table now, whatever is decided. Then implement stage 1 of 4
+   **Recommendation at the time of the proposal** (its second step is on hold)**.** Write the guide's table now, whatever is decided. Then implement stage 1 of 4
    (`link()` only) *on condition that* the study of 5 meets its bar. In the trial $c=1$ cut the largest regret
    from 34% to 11% and the largest SE excess from 13% to 7%, at a cost at $N=300$ of at most 2.7% in RMSE
    against 0.03. The default would stay 0.03 in any case.
-   **Left open, for when it is taken up:** (a) the study of item 5; (b) $\hat\sigma$'s name,
+   **Decided (owner, 2026-12-24):** (a) the table only. **Not decided, since `"auto"` is on hold:** (b) $\hat\sigma$'s name,
    `huber_scale_noise`; (c) errors rather than a warned fallback in 2; (d) which aim leads the choice of
    $c$: the regret (towards 1) or the standard errors (towards 1.5).
 

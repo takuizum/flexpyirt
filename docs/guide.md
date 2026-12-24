@@ -2253,9 +2253,9 @@ print(f"A={robust.A:.3f} (SE={robust.A_se:.3f}), B={robust.B:.3f} (SE={robust.B_
   this way.
 - Standard errors, `inverse()`, `link_chain()` and the standard errors of `irt_equate()` work as
   for the squared criterion; they are those of the smoothed estimator. With very small smoothing
-  ($\varepsilon<10^{-4}$, $\delta<0.01$) the estimator is close to one that is not differentiable
-  and the delta method overstated the spread of the constants by more than 5% in a simulation;
-  a bootstrap of both calibrations is then safer.
+  the estimator is close to one that is not differentiable and the delta method overstates the spread
+  of the constants. How small is too small depends on the number of persons
+  ([below](#choosing-huber_scale)); a bootstrap of both calibrations is then safer.
 - Stocking–Lord sums the items into one curve before the loss, so a robust loss would not
   downweight items; `loss=` needs `method="haebara"`. It also works with several factors
   (`transformation=`); there the standard errors have not been checked by simulation.
@@ -2269,16 +2269,18 @@ print(f"A={robust.A:.3f} (SE={robust.A_se:.3f}), B={robust.B:.3f} (SE={robust.B_
     removed about a quarter of the sound items;
   - when 30% or more of the items moved in the same direction, robust z missed at least half of
     them; use `"displacement"`, `"rmsd"` or a robust loss if that can happen;
-  - `huber_scale=0.01` recovered the constants better than the default 0.03 under drift with
-    well-estimated items, with somewhat less accurate standard errors.
+  - under drift with well-estimated items, a `huber_scale` below the default recovered the constants
+    better; with noisy ones it gained nothing and made the standard errors worse (see
+    [below](#choosing-huber_scale)).
 
 #### Choosing `huber_scale`
 
 Which `huber_scale` works best depends on how precisely the items are estimated, so mostly on the
-number of persons. The default 0.03 suits about 1,000 persons per form. As a guide, from a
-simulation with 2PL, 3PL and graded items, 10–40 common items and 20% of them drifting:
+number of persons. The default is 0.03 whatever the number; it suits about 1,000 persons per form. The
+table is a rough guide from a simulation with one factor, forms of equal size and 20% of the 10–40
+common items drifting (2PL, 3PL and graded items):
 
-| Persons per form | `huber_scale` | Error of the constants above the best scale tried | Standard errors off by |
+| Persons per form | `huber_scale` | Error of the constants above the best scale tried | Standard errors too large by |
 |---|---|---|---|
 | 300 | 0.05 | up to 5% | up to 15% (3PL), 8% (2PL), 1% (graded) |
 | 1,000 | 0.03 (default) | up to 10% | up to 9% |
@@ -2286,11 +2288,14 @@ simulation with 2PL, 3PL and graded items, 10–40 common items and 20% of them 
 
 (Replications in which an item's calibration had diverged are left out of the standard errors.)
 
+- At 300 persons the standard errors tend to be too large even with 0.05, most for 3PL items: treat
+  them as cautious.
 - With few persons a small scale gains nothing and makes the standard errors too large (by up to
   22% for 0.03 and 42% for 0.01 at 300 persons). With many persons a large scale lets drifting
   items through: at 5,000 persons the error with 0.03 was up to 35% above that with 0.01.
-- Graded items are estimated more precisely, so a somewhat smaller scale suits them: 0.03 at 300
-  persons recovered the constants at least as well as 0.05. For forms of different size nothing was simulated.
+- The table does not carry over as it is to graded items or to forms of different size. Graded items
+  are estimated more precisely, so a somewhat smaller scale suits them (at 300 persons, 0.03 recovered
+  the constants at least as well as 0.05). Forms of different size were not simulated.
 - Choose the scale from the number of persons, before looking at the links; the standard errors
   do not know of a choice made afterwards. `loss="power"` with $p=1$ takes the square of the
   scale as `smoothing=`.

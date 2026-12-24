@@ -1481,15 +1481,16 @@ def link(
         probability difference: differences well below :math:`\sqrt\varepsilon` are treated
         almost quadratically. The smaller it is, the closer the estimator is to the
         non-differentiable :math:`|d|^p` one and the less the delta-method standard errors
-        describe it: below :math:`10^{-4}` (or ``huber_scale`` below 0.01) they overstated the
-        spread of the links by more than 5% in a simulation check, and a bootstrap of both
-        calibrations is the safer choice.
+        describe it: they overstate the spread of the links, the more so the fewer the persons,
+        and a bootstrap of both calibrations is then the safer choice.
     huber_scale : float, default 0.03
         :math:`\delta>0` of ``loss="pseudo_huber"``, a probability difference: differences well
         above it are penalized linearly. The pseudo-Huber loss with :math:`\delta` is
         :math:`2\delta` times the power loss with :math:`p=1, \varepsilon=\delta^2` plus a
         constant, so it gives the same link; the default is close to :math:`\sqrt{10^{-3}}`, the
-        default ``smoothing``.
+        default ``smoothing``. In simulations with forms of equal size about 0.05 suited 300
+        persons per form, 0.03 suited 1,000 and 0.015 suited 5,000 (see the user guide). Choose
+        it before looking at the link: the standard errors take it as a known number.
     item_weights : mapping of str to float, optional
         Weights :math:`\omega_j\ge0` of the common items (by source item name) in the Haebara
         criterion, :math:`\sum_j\omega_j\sum_q w_q\sum_k\rho(\cdot)`; an item that is not named
