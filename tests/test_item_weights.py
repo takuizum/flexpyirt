@@ -198,6 +198,47 @@ def test_link_with_two_factors() -> None:
     assert double.criterion == pytest.approx(2 * half.criterion, rel=1e-8)
 
 
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    "loss",
+    [
+        {"loss": "power", "power": 1.0, "smoothing": 1e-3},
+        {"loss": "pseudo_huber", "huber_scale": 0.03},
+    ],
+)
+def test_robust_link_with_two_factors(loss: dict[str, Any]) -> None:
+    """The robust loss and the weights both act on a link of two factors."""
+    a_true, beta_true = _KNOWN["oblique"]
+    target = _fixed_fit(_TARGET, cor=0.3, seed=1)
+    params = _source_params(a_true, beta_true)
+    drifted = next(iter(params))
+    params[drifted][-1] += 0.5
+    source = _fixed_fit(params, cor=0.1, seed=2)
+    options: dict[str, Any] = {"method": "haebara", "transformation": "oblique"}
+
+    def error(result: Any) -> float:
+        return float(max(np.max(np.abs(result.A - a_true)), np.max(np.abs(result.B - beta_true))))
+
+    light = {drifted: 0.25}
+    squared, squared_light = (
+        link(source, target, item_weights=w, **options) for w in (None, light)
+    )
+    robust, robust_light = (
+        link(source, target, item_weights=w, **options, **loss) for w in (None, light)
+    )
+    assert robust_light.converged
+    # Each of the two reduces the error that the other leaves.
+    assert error(robust_light) < 0.5 * min(error(robust), error(squared_light))
+    assert max(error(robust), error(squared_light)) < error(squared)
+    without = link(source, target, item_weights={drifted: 0.0}, **options, **loss)
+    np.testing.assert_allclose(without.A, a_true, atol=1e-8)
+    np.testing.assert_allclose(without.B, beta_true, atol=1e-8)
+    scaled = {name: 0.75 if name == drifted else 3.0 for name in params}
+    triple = link(source, target, item_weights=scaled, **options, **loss)
+    np.testing.assert_allclose(triple.A, robust_light.A, atol=1e-8)
+    assert triple.criterion == pytest.approx(3 * robust_light.criterion, rel=1e-8)
+
+
 # ---- Several forms -------------------------------------------------------------------------------
 
 

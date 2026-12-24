@@ -2257,7 +2257,8 @@ print(f"A={robust.A:.3f} (SE={robust.A_se:.3f}), B={robust.B:.3f} (SE={robust.B_
   and the delta method overstated the spread of the constants by more than 5% in a simulation;
   a bootstrap of both calibrations is then safer.
 - Stocking–Lord sums the items into one curve before the loss, so a robust loss would not
-  downweight items; `loss=` needs `method="haebara"`. Unidimensional models only.
+  downweight items; `loss=` needs `method="haebara"`. It also works with several factors
+  (`transformation=`); there the standard errors have not been checked by simulation.
 - A robust loss and screening the common items (below) answer the same problem in two ways:
   screening removes items by a threshold, a robust loss downweights them continuously. In a
   simulation with 20 common 2PL items, 0–40% of them drifting, neither was always better:

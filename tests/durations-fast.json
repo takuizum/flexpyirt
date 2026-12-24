@@ -123,6 +123,7 @@
   "test_reference_provenance": 1.0,
   "test_release_version": 0.5,
   "test_robust_linking": 31.8,
+  "test_robust_linking_multidim": 15.0,
   "test_rotation": 25.5,
   "test_scaffold": 0.3,
   "test_screening": 35.5,
