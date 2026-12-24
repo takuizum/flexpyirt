@@ -8,6 +8,8 @@ factor; items that each load on one factor) are compared with it, which itself a
 
 from __future__ import annotations
 
+from dataclasses import replace
+from itertools import product
 from typing import Any
 
 import jax
@@ -111,15 +113,30 @@ def _numpy_criterion(
     ahead = nodes_s @ a_mat.T + beta
     total = 0.0
     for family in prob.families:
-        for src, tgt in zip(
-            np.asarray(family.src_params), np.asarray(family.tgt_params), strict=True
+        n_items = len(family.src_params)
+        omega = np.ones(n_items) if family.item_weights is None else np.asarray(family.item_weights)
+        for w, src, tgt in zip(
+            omega, np.asarray(family.src_params), np.asarray(family.tgt_params), strict=True
         ):
             diff = _curves(family.kernel, tgt, nodes_t) - _curves(family.kernel, src, back)
-            total += float(np.asarray(prob.tgt_weights) @ _rho(diff, loss, params).sum(axis=1))
+            total += float(w * np.asarray(prob.tgt_weights) @ _rho(diff, loss, params).sum(axis=1))
             if symmetric:
                 diff = _curves(family.kernel, src, nodes_s) - _curves(family.kernel, tgt, ahead)
-                total += float(np.asarray(prob.src_weights) @ _rho(diff, loss, params).sum(axis=1))
+                rho = _rho(diff, loss, params).sum(axis=1)
+                total += float(w * np.asarray(prob.src_weights) @ rho)
     return total
+
+
+def _weighted(prob: LinkingProblem) -> LinkingProblem:
+    """The problem with a different weight on every common item (DESIGN.md §47.10)."""
+    rng = np.random.default_rng(11)
+    return replace(
+        prob,
+        families=tuple(
+            replace(f, item_weights=jnp.asarray(rng.uniform(0.2, 1.0, len(f.src_params))))
+            for f in prob.families
+        ),
+    )
 
 
 def _drifted(prob: LinkingProblem, *, seed: int = 3) -> LinkingProblem:
@@ -187,9 +204,9 @@ def test_criterion_equals_numpy(n_factors: int, transformation: LinkTransformati
     prob, eta_s, eta_t = _problem(
         n_factors, _true_params(transformation, n_factors), transformation
     )
-    prob = _drifted(prob)
+    plain = _drifted(prob)
     a_mat, beta, _ = unpack_transformation(c, n_factors, transformation)
-    for symmetric in (False, True):
+    for prob, symmetric in product((plain, _weighted(plain)), (False, True)):
         for loss, params in [("squared", {}), *LOSSES]:
             got = _criterion(
                 c,
@@ -216,12 +233,13 @@ def test_criterion_equals_numpy(n_factors: int, transformation: LinkTransformati
 @pytest.mark.slow
 @pytest.mark.parametrize("transformation", TRANSFORMATIONS)
 @pytest.mark.parametrize(("loss", "params"), LOSSES)
+@pytest.mark.parametrize("weighted", [False, True])
 def test_solution_is_the_minimum_scipy_finds(
-    transformation: LinkTransformation, loss: LinkLoss, params: dict[str, float]
+    transformation: LinkTransformation, loss: LinkLoss, params: dict[str, float], weighted: bool
 ) -> None:
     c_true = _true_params(transformation, 2)
     prob, eta_s, eta_t = _problem(2, c_true, transformation)
-    prob = _drifted(prob)
+    prob = _weighted(_drifted(prob)) if weighted else _drifted(prob)
     kwargs: dict[str, Any] = {
         "method": "haebara",
         "symmetric": False,
@@ -369,14 +387,18 @@ def test_simple_structure_equals_one_link_per_factor(
 
 @pytest.mark.slow
 @pytest.mark.parametrize(
-    ("transformation", "loss", "params"),
-    [(name, *LOSSES[0]) for name in TRANSFORMATIONS] + [("oblique", *x) for x in LOSSES[1:]],
+    ("transformation", "loss", "params", "weighted"),
+    [(name, *LOSSES[0], False) for name in TRANSFORMATIONS]
+    + [("oblique", *x, False) for x in LOSSES[1:]]
+    + [("oblique", *x, True) for x in LOSSES],
 )
 def test_jacobians_equal_central_differences(
-    transformation: LinkTransformation, loss: LinkLoss, params: dict[str, float]
+    transformation: LinkTransformation, loss: LinkLoss, params: dict[str, float], weighted: bool
 ) -> None:
     c_true = _true_params(transformation, 2)
     prob, eta_s, eta_t = _problem(2, c_true, transformation, free=True)
+    if weighted:
+        prob = _weighted(prob)
     rng = np.random.default_rng(3)
     eta_s = eta_s + jnp.asarray(rng.normal(0.0, 0.03, eta_s.shape[0]))
     eta_t = eta_t + jnp.asarray(rng.normal(0.0, 0.03, eta_t.shape[0]))
