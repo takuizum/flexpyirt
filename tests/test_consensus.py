@@ -256,6 +256,7 @@ def test_per_draw_links_match_link_on_fixed_fits(loss: str, kwargs: dict[str, An
     result = _quiet(
         results={"p1": _fake_result(names, ref), "p2": _fake_result(names, other)},
         n_link_draws=3,
+        target_uncertainty=False,  # needs more than 3 draws; the links are what is tested
         loss=loss,
         rhat_threshold=10.0,
         purification_fraction=0.0,
