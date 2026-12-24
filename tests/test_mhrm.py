@@ -800,6 +800,7 @@ def test_a_file_of_schema_20_reads_as_the_absolute_rule() -> None:
     assert payload["method"]["stopping"] == "relative"
     assert FitResult.from_json(json.dumps(payload))._method == QUICK
     payload["schema_version"] = 20
+    del payload["model"]["latent_priors"]  # added in version 22
     del payload["method"]["stopping"]
     payload["method"]["tol"] = 1e-3
     old = FitResult.from_json(json.dumps(payload))._method

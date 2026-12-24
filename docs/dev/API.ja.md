@@ -159,7 +159,8 @@ res_ms = fit(spec, df, n_starts=8, key=jax.random.key(0))  # res_ms.starts に�
   `BetaPrior(a, b)` を `Model.prior(*, param, dist, items=None)` または ParameterTable の `prior` 列で指定。
   `FitResult.log_posterior`（事前分布なしでは `loglik` と同値）、`history["log_posterior"]`、
   事前分布ありの `aic`/`bic` での `FlexpyirtWarning`、`se="oakes"`・`se="hessian"` 両方への事後情報行列。
-  潜在分布パラメタへの事前分布は `SpecificationError`。
+  群の潜在分布の平均と分散には `Model.latent_prior(*, mean=None, covariance=None, groups=None)`（`NormalPrior` と
+  `InverseWishartPrior`。DESIGN §53）。それ以外の潜在分布パラメタへの事前分布は `SpecificationError`。
 
 ## 6.4 コピュラ IRT（DESIGN §40。利用者向け文書には未掲載）
 
@@ -219,7 +220,7 @@ NumPy / SciPy 版（DESIGN.md §16.18）。
 | `Rasch`, `TwoPL`, `ThreePL`, `FourPL`, `GRM`, `GPCM`, `PCM`, `Nominal` | frozen dataclass（`ItemModel` を満たす） | 項目モデル |
 | `items.ItemModel`, `items.ItemKernel`, `items.register_item_model` | Protocol、関数 | ユーザー定義の項目モデルとその JSON 登録（DESIGN §20） |
 | `Normal`, `EmpiricalHistogram`, `DavidianCurve`, `NormalMixture` | frozen dataclass（`LatentDist` を満たす） | 潜在分布。`Normal.standard()`, `Normal.free()`, `DavidianCurve(degree)`, `NormalMixture(n_components)` |
-| `LogNormalPrior`, `NormalPrior`, `BetaPrior`, `LogitNormalPrior`, `TruncNormal`（未実装） | frozen dataclass | 事前分布（`log_pdf` を持つ）。潜在分布の `Normal` と名前がぶつからないよう事前分布側は `NormalPrior` |
+| `LogNormalPrior`, `NormalPrior`, `BetaPrior`, `LogitNormalPrior`, `InverseWishartPrior`, `TruncNormal`（未実装） | frozen dataclass | 事前分布（`log_pdf` を持つ）。潜在分布の `Normal` と名前がぶつからないよう事前分布側は `NormalPrior` |
 | `BAEM`, `Quadrature` | frozen dataclass | 推定設定 |
 | `fit` | 関数 | 推定。`FitResult` を返す。`n_starts` / `start_scale` / `key` で複数の初期値を 1 つのバッチで推定し、最もよい解を採る（DESIGN §30） |
 | `enable_compilation_cache` | 関数 | JAX のコンパイル結果をディスクに残す設定（`jax_compilation_cache_dir`）を有効にする。後のプロセスはコンパイルせずに読み込む。キャッシュのディレクトリを返す。import 時には呼ばない（DESIGN §28） |
