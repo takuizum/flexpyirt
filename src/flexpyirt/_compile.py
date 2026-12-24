@@ -1332,6 +1332,78 @@ def _with_shared_groups(latent: LatentBlock) -> LatentBlock:
     )
 
 
+def _row_labels(rows: pd.DataFrame, *, limit: int = 6) -> str:
+    """Name table rows in an error message, e.g. ``(group='g1', item='i1', param='a')``."""
+    labels = [
+        f"(group={g!r}, item={i!r}, param={p!r})"
+        for g, i, p in zip(rows["group"], rows["item"], rows["param"], strict=True)
+    ]
+    more = f" and {len(labels) - limit} more" if len(labels) > limit else ""
+    return ", ".join(labels[:limit]) + more
+
+
+def _values_by_row(rows: pd.DataFrame, values: Sequence[str]) -> str:
+    """One row for each distinct value, e.g. ``None at (group='g2', ...)``."""
+    first = {v: k for k, v in reversed(list(enumerate(values)))}
+    return "; ".join(
+        f"{v} at {_row_labels(rows.iloc[[k]])}"
+        for v, k in sorted(first.items(), key=lambda x: x[1])
+    )
+
+
+def _numeric_column(t: pd.DataFrame, col: str) -> pd.Series:
+    """``t[col]`` as float; name the first entry that is not a number."""
+    numbers = pd.to_numeric(t[col], errors="coerce").astype(float)
+    bad = np.flatnonzero(numbers.isna().to_numpy() & t[col].notna().to_numpy())
+    if bad.size:
+        raise SpecificationError(
+            f"Column {col!r} must hold numbers, got {t[col].iloc[bad[0]]!r} at "
+            f"{_row_labels(t.iloc[bad[:1]])}."
+        )
+    return numbers
+
+
+def _free_column(t: pd.DataFrame) -> pd.Series:
+    """``t["free"]`` as bool; text such as ``"False"`` would silently count as true."""
+    for k, value in enumerate(t["free"].tolist()):
+        if not (isinstance(value, bool | int | float | np.number) and value in (0, 1)):
+            raise SpecificationError(
+                f"Column 'free' must be True or False, got {value!r} at "
+                f"{_row_labels(t.iloc[k : k + 1])}."
+            )
+    return t["free"].astype(bool)
+
+
+def _free_id_column(t: pd.DataFrame) -> np.ndarray:
+    """``t["free_id"]`` as integers (missing: -1); reject fractions instead of cutting them off."""
+    numbers = _numeric_column(t, "free_id").fillna(-1).to_numpy()
+    bad = np.flatnonzero(~np.isfinite(numbers) | (numbers != np.floor(numbers)))
+    if bad.size:
+        raise SpecificationError(
+            f"free_id must be an integer, got {numbers[bad[0]]} at {_row_labels(t.iloc[bad[:1]])}."
+        )
+    return numbers.astype(int)
+
+
+def _warn_fixed_rows_with_shared_id(t: pd.DataFrame, given_ids: np.ndarray) -> None:
+    """Warn when a fixed row carries the ``free_id`` of free rows: it is not held equal to them."""
+    free = t["free"].to_numpy(dtype=bool)
+    ignored = np.flatnonzero(~free & (given_ids >= 0) & np.isin(given_ids, given_ids[free]))
+    if not ignored.size:
+        return
+    k = ignored[0]
+    partners = t[free & (given_ids == given_ids[k])]
+    others = f" ({ignored.size - 1} more fixed rows are like this.)" if ignored.size > 1 else ""
+    warnings.warn(
+        f"{_row_labels(t.iloc[[k]])} is fixed at {t['value'].iloc[k]:g}, so its free_id "
+        f"{given_ids[k]} does not make it equal to {_row_labels(partners, limit=3)}, which is "
+        "estimated. To hold them equal, fix them all at the same value or free them all; if this "
+        f"is what you want, set the free_id of the fixed row to -1.{others}",
+        FlexpyirtWarning,
+        stacklevel=5,
+    )
+
+
 def _validate_shared_free_ids(t: pd.DataFrame) -> None:
     """Verify rows sharing a ``free_id`` agree in prior and ``(lower, upper)`` (DESIGN §16.1).
 
@@ -1348,15 +1420,24 @@ def _validate_shared_free_ids(t: pd.DataFrame) -> None:
     within = free_rows[~is_dependence].groupby(["free_id", "item"])["param"].nunique()
     if (within > 1).any():
         fid, item = within[within > 1].index[0]
+        rows_f = free_rows[(free_rows["free_id"] == fid) & (free_rows["item"] == item)]
+        what = "the latent distribution" if item == LATENT_ITEM else f"item {item!r}"
         raise SpecificationError(
-            f"free_id {int(fid)} is shared by different parameters of item {item!r}."
+            f"free_id {int(fid)} is shared by different parameters of {what}: "
+            f"{_row_labels(rows_f)}. Rows of one item can share a free_id only for the same "
+            "parameter in different groups."
         )
     is_latent = (free_rows["item"] == LATENT_ITEM).to_numpy(dtype=bool)
     fid_col = free_rows["free_id"].to_numpy(dtype=int)
     both = np.intersect1d(fid_col[is_latent], fid_col[~is_latent])
     if both.size:
+        rows_f = free_rows[fid_col == both[0]].sort_values(  # the latent rows first
+            "item", key=lambda col: col != LATENT_ITEM, kind="stable"
+        )
         raise SpecificationError(
-            f"free_id {int(both[0])} is shared by item and latent-distribution parameters."
+            f"free_id {int(both[0])} is shared by item and latent-distribution parameters: "
+            f"{_row_labels(rows_f)}. They cannot be constrained to be "
+            "equal; give them different numbers (or -1 for a new one)."
         )
     # A testlet's dependence parameter is solved with its items (DESIGN.md §40.5): it can be
     # equal to other dependence parameters, not to a parameter of the latent distribution.
@@ -1365,19 +1446,25 @@ def _validate_shared_free_ids(t: pd.DataFrame) -> None:
     if mixed.size:
         raise SpecificationError(
             f"free_id {int(mixed[0])} is shared by a testlet's dependence parameter and a "
-            "latent-distribution parameter."
+            f"latent-distribution parameter: {_row_labels(free_rows[fid_col == mixed[0]])}."
         )
     for fid_val, rows_f in free_rows.groupby("free_id"):
         priors_f = list(rows_f["prior"])
         first_p = priors_f[0]
         if any(p != first_p for p in priors_f[1:]):
             raise SpecificationError(
-                f"Rows sharing free_id {fid_val} have conflicting priors: {priors_f}."
+                f"Rows sharing free_id {fid_val} have conflicting priors: "
+                f"{_values_by_row(rows_f, [repr(p) for p in priors_f])}. They are one parameter, "
+                "so give all of them the same prior (latent_prior() must name all of these groups)."
             )
         lowers_f = rows_f["lower"].to_numpy(dtype=float)
         uppers_f = rows_f["upper"].to_numpy(dtype=float)
         if np.any(lowers_f != lowers_f[0]) or np.any(uppers_f != uppers_f[0]):
-            raise SpecificationError(f"Rows sharing free_id {fid_val} have conflicting bounds.")
+            bounds = [f"[{lo:g}, {hi:g}]" for lo, hi in zip(lowers_f, uppers_f, strict=True)]
+            raise SpecificationError(
+                f"Rows sharing free_id {fid_val} have conflicting bounds: "
+                f"{_values_by_row(rows_f, bounds)}. Give all of them the same lower and upper."
+            )
 
 
 def validate_table_constraints(
@@ -1458,17 +1545,29 @@ def validate_table(
         dup = t.loc[t.duplicated(keys, keep=False), keys].to_dict("records")
         raise SpecificationError(f"Parameter table has duplicated rows: {dup}.")
     got = set(map(tuple, t[keys].to_numpy().tolist()))
-    want = set(map(tuple, reference[keys].to_numpy().tolist()))
+    reference_rows = list(map(tuple, reference[keys].to_numpy().tolist()))
+    want = set(reference_rows)
     if got != want:
+        hint = ""
+        if any(item == LATENT_ITEM for _, item, _ in got - want):
+            names = list(dict.fromkeys(p for _, item, p in reference_rows if item == LATENT_ITEM))
+            kind = type(model.resolved_groups()[0][1]).__name__
+            hint = (
+                f" The table of this model has the {kind} parameters {names}."
+                if names
+                else f" {kind} has no parameters in the table, so its mean and variance cannot be "
+                "fixed, shared or given a prior there; Normal has them."
+            )
         raise SpecificationError(
             "Parameter table rows do not match the model: "
             f"unexpected {sorted(got - want)}, missing {sorted(want - got)}. "
-            "Edit values, free flags, bounds or free_id only."
+            f"Edit values, free flags, bounds, priors or free_id only.{hint}"
         )
-    t["free"] = t["free"].astype(bool)
+    t["free"] = _free_column(t)
     t["prior"] = t["prior"].astype(object)
     for col in ("value", "lower", "upper"):
-        t[col] = t[col].astype(float)
+        t[col] = _numeric_column(t, col)
+    t["free_id"] = _free_id_column(t)
     t = validate_table_constraints(t, reference, model, check_free_ids=False)
     t["model"] = reference["model"].to_numpy()
 
@@ -1503,16 +1602,19 @@ def validate_table(
                     "loading must have a nonzero starting value."
                 )
 
-    ids = np.where(free, t["free_id"].fillna(-1).to_numpy(dtype=int), -1)
+    given_ids = t["free_id"].to_numpy(dtype=int)
+    ids = np.where(free, given_ids, -1)
     next_id = int(ids.max()) + 1 if (ids >= 0).any() else 0
     for i in np.flatnonzero(free & (ids < 0)).tolist():
         ids[i] = next_id
         next_id += 1
+    t["free_id"] = ids
+    _validate_shared_free_ids(t)  # before renumbering: messages give the user's numbers
+    _warn_fixed_rows_with_shared_id(t, given_ids)
     _, ids_free = np.unique(ids[ids >= 0], return_inverse=True)
     ids[ids >= 0] = ids_free
     t["free_id"] = ids.astype(int)
 
-    _validate_shared_free_ids(t)
     _check_estimable(t, model, y, group)
     _check_identification(t, model)
     return t
@@ -1724,8 +1826,13 @@ def _check_identification(t: pd.DataFrame, model: Model) -> None:
                 )
                 raise IdentificationError(
                     f"The latent {'variance' if latent_param == 'var' else 'mean'}{where} is free "
-                    f"but nothing links it to a fixed {what}. Fix it, {fix_hint}, or make items "
-                    "equal across groups (anchors)."
+                    f"but nothing links it to a fixed {what}. "
+                    + _link_hint(
+                        [h for j, h in enumerate(groups) if find(j) == find(k)],
+                        n_groups=len(groups),
+                        param=latent_param,
+                        fix_hint=fix_hint,
+                    )
                 )
         if model.is_multigroup and latent_param == "mean":
             # Anchor parameters of a group: its fixed rows and its free rows whose free_id is
@@ -1743,6 +1850,19 @@ def _check_identification(t: pd.DataFrame, model: Model) -> None:
                         FlexpyirtWarning,
                         stacklevel=4,
                     )
+
+
+def _link_hint(linked: list[str], *, n_groups: int, param: str, fix_hint: str) -> str:
+    """How to identify a free latent ``param`` of the groups ``linked`` by equal items."""
+    if n_groups == 1:
+        return f"Fix it (e.g. Normal.standard()), or {fix_hint}."
+    if len(linked) == 1:
+        return f"Fix it, {fix_hint}, or make items equal across groups (anchors)."
+    return (
+        f"Its items are equal to those of other groups, but {param} is free in all of these "
+        f"groups, {linked}; an equal {param} does not fix it either. Fix it in one of them (a "
+        f"reference group, e.g. Normal.standard() in with_groups()), or {fix_hint}."
+    )
 
 
 def _check_identification_mirt(t: pd.DataFrame, model: Model) -> None:
@@ -1813,8 +1933,14 @@ def _check_mirt_group_links(t: pd.DataFrame, model: Model) -> None:
                 if lat_free[(g, latent_param)] and find(g) not in anchored:
                     raise IdentificationError(
                         f"The latent {latent_param} of group {g!r} (factor {fname!r}) is free but "
-                        f"nothing links it to a fixed {what}: make items loading on {fname!r} "
-                        "equal across groups (anchors) or fix them."
+                        f"nothing links it to a fixed {what}. "
+                        + _link_hint(
+                            [h for h in groups if find(h) == find(g)],
+                            n_groups=len(groups),
+                            param=latent_param,
+                            fix_hint=f"fix a {'slope' if what == 'scale' else 'intercept'} of an "
+                            f"item loading on {fname!r}",
+                        )
                     )
 
 

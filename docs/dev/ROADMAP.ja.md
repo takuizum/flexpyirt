@@ -284,9 +284,11 @@
   デルタ法の SE つき。V98a〜d（二乗損失への退化、R で作る参照値、ソース側に重みを掛けた sirt の
   `linking.haebara`、計算し直したリンクとの SE の比較）。
 - [ ] 共通項目がドリフトするときの定数の回復を二乗損失と比べ、`huber_scale` の既定値を 0.03 に決めた（V98e。
-  DESIGN §47.7、§47.8）。`screen_common_items()` との比較は未実施。
+  DESIGN §47.7、§47.8）。`screen_common_items()` のあとの二乗のリンクとも比べた
+  （`validation/simulation/robust_linking/`。差が最もはっきりした条件を夜間のテストにした）。
 - [ ] 複数因子でのロバストな損失。すべての `transformation` とデルタ法の SE つき（V98f。参照実装はないので、独立な再計算、
   退化、数値微分で確かめる。DESIGN §47.8）。
+- [ ] `screen_common_items(loss=)`: ロバストなリンクから測る共通項目の点検（V98g。DESIGN §47.8）。
 - [x] 合意較正の第 2 段階（実験的、`flexpyirt.experimental.consensus_calibration`。DESIGN §47.11〜§47.19）: 各時期の
   2PL の事後ドローを、ロバストな Haebara リンクでドローごとに基準の時期にリンクし（アンカーは R-hat と平均–シグマ法の
   純化でスクリーニング）、$(a, d)$ のガウスで要約し、各時期の事前分布を 1 回だけ数えて結合する（Jewsbury et al., 2026）。

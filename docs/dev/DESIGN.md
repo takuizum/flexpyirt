@@ -485,6 +485,12 @@ A long table like mirt's `pars='values'`. **Every constraint is expressed in its
 - Users take the table out with `spec.parameter_table(data)`, edit values, fixed flags, bounds,
   priors or `free_id` with pandas and pass it to `fit(..., table=edited)` (keeping mirt's
   pars-editing workflow). Rows sharing a `free_id` must agree on their prior.
+- **Decision (2026-12-24): messages about an edited table name the rows.** Every error of `validate_table` gives
+  `(group, item, param)` of the rows, the conflicting values and what to change, with the `free_id` the user wrote (the checks
+  run before the renumbering). Entries that used to be converted silently are errors: a fractional `free_id`, and a `free` that is
+  not a boolean (the text `"False"` counted as true). A fixed row with the `free_id` of free rows gives a `FlexpyirtWarning`, not
+  an error: fixing one group's row of an equal set is a legitimate edit, and `free_id = -1` states that it is intended. Differing
+  starting values in shared rows stay silent (the first is used). `tests/test_parameter_table_messages.py`.
 - The `FreeMap` (in the code, the `free_index` arrays of `FamilyBlock` and `LatentBlock`; there is no
   class of that name) holds gather indices from `free_id` into "all parameters (group × family × item ×
   parameter, padded)". $\eta\mapsto\xi$ is one line:
@@ -10551,9 +10557,10 @@ existing quadrature grid.
    - `LinkResult` gains `loss` and `loss_parameters` (a dict), shown in `summary()`.
      `LinkResult` is not written to JSON, so no schema version changes.
    - Every item family and every `transformation` that `link()` already links, with one or several
-     factors ($D>1$ since item 8 (f)). `link_multiple()` and `screen_common_items()` have no
-     `loss` argument until they are designed (item 10).
-     `link_chain()` reports the loss of its first link, as it does the method.
+     factors ($D>1$ since item 8 (f)). `link_multiple()` has no `loss` argument until it is
+     designed (item 10); `screen_common_items()` takes the same arguments and passes them to
+     `link()` (item 8 (g)). `link_chain()` reports the loss of its first link, as it does the
+     method.
    - Defaults: $p=1$ is the least absolute values method of He et al., and $\varepsilon=10^{-3}$
      is sirt's default. No source gives a default for $\delta$ (the paper does not state its
      value). **Decision (2026-12-15): $\delta=0.03\approx\sqrt{10^{-3}}$**, so that the two
@@ -10606,10 +10613,82 @@ existing quadrature grid.
      | 0.15, 10% | .076 / .096 | .064 / .080 | .063 / .077 | .065 / .077 | .066 / .077 |
      | 0.15, 20% | .108 / .116 | .084 / .093 | .077 / .088 | .078 / .088 | .075 / .087 |
 
-     The comparison with `screen_common_items()` followed by `"squared"` is not run yet (it needs
-     fitted forms; item 10). The test keeps the case with noise 0.05 and 4 of 20 anchors drifting
-     at 200 replications and requires the RMSE of $p=1$, $\varepsilon=10^{-3}$ to be below 0.6 of
-     the squared one.
+     The test keeps the case with noise 0.05 and 4 of 20 anchors drifting at 200 replications and
+     requires the RMSE of $p=1$, $\varepsilon=10^{-3}$ to be below 0.6 of the squared one.
+
+     **Against screening (2026-12-24;** `validation/simulation/robust_linking/drift.py` →
+     `drift.json`**).** The same design with 0–40% of the 20 anchors drifting by $U(0.5,1)$
+     ("small": $U(0.2,0.5)$), with random signs ("both") or all harder ("one"), 400 replications;
+     and "fitted", where both forms are simulated with 1,000 persons and calibrated with `fit()`
+     (200 replications). Screening is `screen_common_items(method="haebara")` with each statistic
+     at its default threshold, followed by the squared link on the items it kept; "oracle" is the
+     squared link on the items that did not drift. The links are computed by an array version of
+     the same rules, compared with `link()` and `screen_common_items()` on two replications of
+     every condition (constants to $2\times10^{-9}$, the same items kept). RMSE of $A$ / $B$:
+
+     | noise, drift | squared | $\delta=0.03$ | $\delta=0.01$ | $p=0.5$ | robust z | displacement | RMSD | oracle |
+     |---|---|---|---|---|---|---|---|---|
+     | 0.05, 0% | .016 / .020 | .016 / .020 | .017 / .020 | .016 / .020 | .022 / .025 | .016 / .020 | .016 / .020 | .016 / .020 |
+     | 0.05, 10%, both | .057 / .071 | .020 / .026 | .019 / .024 | .018 / .023 | .022 / .026 | .017 / .022 | .019 / .024 | .017 / .022 |
+     | 0.05, 20%, both | .087 / .100 | .028 / .033 | .024 / .028 | .021 / .026 | .022 / .027 | .018 / .023 | .024 / .028 | .018 / .023 |
+     | 0.05, 30%, both | .121 / .118 | .041 / .043 | .032 / .035 | .027 / .031 | .034 / .047 | .020 / .025 | .031 / .035 | .020 / .025 |
+     | 0.05, 40%, both | .147 / .142 | .060 / .061 | .044 / .046 | .034 / .038 | .089 / .105 | .024 / .039 | .039 / .046 | .021 / .027 |
+     | 0.05, 10%, one | .055 / .101 | .021 / .035 | .020 / .030 | .018 / .027 | .023 / .028 | .017 / .022 | .019 / .026 | .017 / .022 |
+     | 0.05, 20%, one | .085 / .191 | .031 / .063 | .026 / .048 | .022 / .039 | .022 / .029 | .018 / .023 | .024 / .032 | .018 / .023 |
+     | 0.05, 30%, one | .104 / .276 | .051 / .107 | .037 / .077 | .029 / .059 | .087 / .176 | .020 / .025 | .030 / .045 | .020 / .025 |
+     | 0.05, 40%, one | .114 / .363 | .103 / .203 | .074 / .141 | .044 / .093 | .119 / .321 | .046 / .130 | .043 / .096 | .021 / .027 |
+     | 0.05, 20%, both, small | .038 / .053 | .022 / .032 | .021 / .028 | .021 / .028 | .022 / .027 | .023 / .033 | .031 / .046 | .018 / .023 |
+     | 0.05, 20%, one, small | .039 / .096 | .026 / .058 | .024 / .047 | .023 / .046 | .024 / .032 | .025 / .042 | .034 / .077 | .018 / .023 |
+     | 0.15, 0% | .049 / .061 | .051 / .061 | .054 / .064 | .055 / .066 | .065 / .075 | .065 / .097 | .051 / .070 | .049 / .061 |
+     | 0.15, 10%, both | .076 / .090 | .060 / .073 | .062 / .074 | .061 / .076 | .065 / .080 | .071 / .112 | .057 / .081 | .052 / .066 |
+     | 0.15, 20%, both | .104 / .112 | .072 / .082 | .072 / .082 | .070 / .082 | .072 / .088 | .079 / .118 | .064 / .088 | .055 / .071 |
+     | 0.15, 30%, both | .136 / .130 | .094 / .098 | .091 / .098 | .085 / .095 | .096 / .112 | .088 / .135 | .073 / .107 | .060 / .076 |
+     | 0.15, 40%, both | .161 / .152 | .119 / .122 | .114 / .121 | .105 / .119 | .134 / .156 | .103 / .182 | .086 / .143 | .064 / .083 |
+     | 0.15, 10%, one | .075 / .119 | .060 / .088 | .062 / .089 | .062 / .086 | .070 / .088 | .071 / .108 | .056 / .082 | .052 / .066 |
+     | 0.15, 20%, one | .101 / .204 | .077 / .136 | .077 / .131 | .074 / .117 | .077 / .106 | .079 / .119 | .064 / .095 | .055 / .071 |
+     | 0.15, 30%, one | .117 / .286 | .100 / .204 | .098 / .195 | .093 / .170 | .107 / .201 | .090 / .150 | .076 / .131 | .060 / .076 |
+     | 0.15, 40%, one | .127 / .371 | .132 / .304 | .132 / .292 | .129 / .266 | .128 / .334 | .115 / .280 | .095 / .238 | .064 / .083 |
+     | 0.15, 20%, both, small | .061 / .076 | .058 / .072 | .060 / .074 | .062 / .076 | .069 / .087 | .076 / .126 | .058 / .089 | .055 / .071 |
+     | 0.15, 20%, one, small | .063 / .116 | .060 / .107 | .062 / .107 | .064 / .106 | .070 / .110 | .080 / .135 | .060 / .110 | .055 / .071 |
+     | fitted, 0% | .057 / .056 | .058 / .057 | .059 / .058 | .058 / .057 | .062 / .059 | .058 / .058 | .057 / .056 | .057 / .056 |
+     | fitted, 20%, both | .095 / .114 | .065 / .067 | .066 / .065 | .065 / .062 | .067 / .061 | .065 / .060 | .062 / .062 | .062 / .058 |
+     | fitted, 40%, both | .146 / .145 | .092 / .085 | .085 / .077 | .079 / .070 | .117 / .119 | .069 / .061 | .073 / .069 | .066 / .060 |
+     | fitted, 20%, one | .092 / .200 | .066 / .089 | .066 / .080 | .065 / .071 | .068 / .066 | .066 / .060 | .062 / .060 | .062 / .058 |
+     | fitted, 40%, one | .119 / .367 | .114 / .224 | .102 / .180 | .084 / .129 | .134 / .335 | .081 / .100 | .074 / .091 | .066 / .060 |
+
+     - *No drift.* $\delta=0.03$ costs at most 2% of the RMSE. Robust z costs more (0.022 against
+       0.016 for $A$ at noise 0.05), because its threshold is relative to the items' own spread:
+       it removes about 24% of sound items whatever their precision. Displacement and RMSD cost
+       nothing with precise parameters, but at noise 0.15 displacement removes 19% of sound items
+       and its error is 1.5 times that of $\delta=0.03$.
+     - *Gross drift, precise parameters* (noise 0.05 and the fitted forms). Screening by
+       displacement is the best method and equals the oracle up to 30% (at 40% in one direction
+       RMSD is better): it removes the items,
+       while with a robust loss each keeps a bounded pull. The robust losses leave a bias that
+       grows with the share and is largest when the drift has one direction ($B$ off by 0.10 at
+       30% with $\delta=0.03$, against 0.27 for the squared loss).
+     - *Robust z breaks down* when many items move in one direction: they shift the median and the
+       IQR, so only half of them are removed at 30% and a quarter at 40%, where the link is hardly
+       better than the squared one. With precise parameters $\delta=0.03$ is better there.
+     - *Small drift* (0.2–0.5, 20% of the anchors). With precise parameters robust z finds the
+       items and is the best; displacement leaves about 30% of them in and RMSD more than 80%
+       (worse than $\delta=0.03$). At noise 0.15 no screening finds them reliably, and none
+       of the three is better than $\delta=0.03$ (which there gains only 5–8% on the squared loss).
+     - *Imprecise parameters* (noise 0.15), gross drift. With random signs $\delta=0.03$ is at
+       least as good as robust z and displacement, and within 5% of RMSD; against drift in one
+       direction RMSD screening is the best (error 7–33% smaller).
+     - So neither replaces the other: screening when drift is expected to be large and the items
+       are well estimated (displacement or RMSD, not robust z, if many items may move together); a
+       robust loss when the estimates are noisy relative to the drift, or when no threshold can
+       be defended. No single statistic was good in every condition; $\delta=0.03$ was never worse
+       than the squared loss by more than 2%.
+     - *The default $\delta=0.03$.* $\delta=0.01$ had a smaller error (of $A$ and $B$ together) in
+       every condition with drift at noise 0.05 (6–30%) and in the fitted forms (1–17%), and
+       changed little at noise 0.15 ($-4$ to $+3$%); without drift it was 2–5% worse. $p=0.5$ gained
+       more (up to 55%) and cost up to 8% without drift. Against a smaller scale: the delta-method
+       standard errors overstate the spread by 5–8% at $\delta=0.01$ (item 6). The results favour
+       $\delta=0.01$ for the constants themselves; the default is unchanged, and changing it is the
+       owner's decision (item 10).
    - (f) *Several factors.* With $\theta^*=\mathbf A\theta+\beta$ (§19) the criterion is item 2 with
      $d_{jkq}(\mathbf A,\beta)=P^{\mathrm{tgt}}_{jk}(\theta_q)-P^{\mathrm{src}}_{jk}\big(\mathbf A^{-1}(\theta_q-\beta)\big)$
      on the product grid; the losses, the continuation of item 5 and the implicit-function
@@ -10623,6 +10702,33 @@ existing quadrature grid.
      on one factor each, which give one separate unidimensional link per factor ($10^{-9}$); (iv)
      the Jacobians against central differences of the solver ($2\times10^{-6}$ of the largest
      entry). The coverage of the SEs and the recovery under drift were not simulated for $D>1$.
+   - (g) *Screening on the robust link* (`screen_common_items(method="haebara", loss=...)`,
+     2026-12-24). The design and script of (e), with `loss="pseudo_huber"`, $\delta=0.03$ at every
+     step, the last link included. RMSE of $A$ / $B$, screening on the squared link and then on the
+     robust one:
+
+     | noise, drift | displacement: squared | robust | RMSD: squared | robust | robust z: squared | robust | oracle |
+     |---|---|---|---|---|---|---|---|
+     | 0.05, 0% | .016 / .020 | .016 / .020 | .016 / .020 | .016 / .020 | .022 / .025 | .022 / .025 | .016 / .020 |
+     | 0.05, 20%, one | .018 / .023 | .018 / .023 | .024 / .032 | .019 / .025 | .022 / .029 | .021 / .029 | .018 / .023 |
+     | 0.05, 30%, one | .020 / .025 | .020 / .025 | .030 / .045 | .021 / .029 | .087 / .176 | .034 / .066 | .020 / .025 |
+     | 0.05, 40%, both | .024 / .039 | .021 / .027 | .039 / .046 | .024 / .031 | .089 / .105 | .037 / .049 | .021 / .027 |
+     | 0.05, 40%, one | .046 / .130 | .022 / .028 | .043 / .096 | .023 / .035 | .119 / .321 | .095 / .187 | .021 / .027 |
+     | 0.15, 0% | .065 / .097 | .067 / .102 | .051 / .070 | .054 / .074 | .065 / .075 | .067 / .078 | .049 / .061 |
+     | 0.15, 20%, one | .079 / .119 | .079 / .121 | .064 / .095 | .065 / .097 | .077 / .106 | .071 / .099 | .055 / .071 |
+     | 0.15, 40%, one | .115 / .280 | .102 / .228 | .095 / .238 | .090 / .204 | .128 / .334 | .125 / .278 | .064 / .083 |
+     | fitted, 0% | .058 / .058 | .060 / .058 | .057 / .056 | .058 / .057 | .062 / .059 | .063 / .060 | .057 / .056 |
+     | fitted, 40%, one | .081 / .100 | .070 / .063 | .074 / .091 | .068 / .066 | .134 / .335 | .110 / .216 | .066 / .060 |
+
+     The items' drift is measured from constants that the drift moved less, so with many drifting
+     items fewer are missed and fewer sound ones removed: at 40% in one direction (noise 0.05)
+     displacement keeps 0.06% of the drifted items instead of 3% and removes 0.06% of the sound ones
+     instead of 3%, and its error is near the oracle's. Robust z gains too but still misses half of the
+     items at 30% in one direction, because its median and IQR are those of all items. Without
+     drift the change costs up to about 6% at noise 0.15, and nothing at 0.05. A squared link on the
+     items kept by the robust screening is no better than the robust one overall, so every step
+     uses one loss. Tests: every step equals `link()` with the same loss, and the displacement is
+     recomputed from it (`tests/test_screening.py`).
 9. **Kernel changes.** `_haebara_direction` takes the loss as a static argument and a pytree of
    its parameters (traced, so the continuation does not recompile); `linking_criterion`,
    `solve_linking`, `linking_jacobians` and `linking_vcov` pass them through. `"squared"` keeps
@@ -10631,15 +10737,14 @@ existing quadrature grid.
    `tests/reference/sirt/v98_robust_haebara.json` (no mirt, so outside the mirt metadata checks,
    like `factorcopula/`).
 10. **Open.**
-    - The comparison with `screen_common_items()` of item 8 (e).
+    - Whether `huber_scale` should default to 0.01 instead of 0.03 (item 8 (e)): smaller errors
+      under drift against less accurate standard errors.
     - Robust `link_multiple()`. Its Haebara criterion compares each form with the *average* of
       the transformed parameters (Battauz, 2017), and an average is itself moved by a drifting
       item. sirt instead frees the common item parameters; that form would be validated by sirt
       directly, without the weight of item 8 (c), and is probably the one to add.
     - Anchor weights $\omega_j$ (Jewsbury et al. weight by response counts; sirt has a weight
       column) and the expected-score form of item 3.
-    - `screen_common_items()` after a robust link: the displacement of an item is then measured
-      from a link that the item did not move.
     - Parts (b) and (c) of item 1. With a fixed prior common to all periods, (c) reduces to
       $\Lambda_c=\sum_m\Lambda_m-(M-1)\Omega$, which the present Gibbs priors allow; the paper's
       population layer needs a hierarchical model with item covariates, designed in §49. (b) and (c) with fixed priors are stage 2, items 11–19; the population layer is §49.
