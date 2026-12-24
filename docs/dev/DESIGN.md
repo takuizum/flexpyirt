@@ -10892,7 +10892,13 @@ and (c) of item 1 with one fixed prior per period. The population layer of the p
       thresholds 5% too small (from the moments of two ordered normals). With data in every
       category the restriction does not act.
     - `link_periods()` stays with the 2PL: `consensus_population()` has a prior on $(\log a,b)$ only.
-    - *Validation (V102g).* @EN@
+    - *Validation (V102g).* `tests/test_consensus_graded.py`: the kernel against NumPy, two-category
+      items against the probit 2PL, exact recovery of the links, the SDs against a joint posterior
+      with free links (ratios 0.88–1.14, median within 4% of 1), and one pooled fit. In the pooled
+      comparison (two periods of 1,000 persons, 9 anchors and 6 unique items per period, 2 to 4
+      categories) the means agree within 0.24 SD and the median SD ratios are 1.01 / 1.01 for the
+      anchors ($a$ / thresholds) and 1.00 / 0.99 for the unique items (range 0.94–1.07). It is one
+      data set.
 
 ## 48. Precision-weighted linking (#315)
 
