@@ -481,7 +481,8 @@ def test_table_errors() -> None:
         fit(model, df, group=group, table=edited(table.index[is_mean], COV))
     with pytest.raises(SpecificationError, match="Invalid prior"):
         fit(model, df, group=group, table=edited(table.index[table["param"] == "a"], COV))
-    shared = edited(rows, COV)
+    # Groups that share the variance have one prior on it.
+    shared = edited(rows[:1], COV)
     shared.loc[rows, "free_id"] = int(shared.loc[rows[0], "free_id"])
-    with pytest.raises(SpecificationError, match="shared across groups"):
+    with pytest.raises(SpecificationError, match="conflicting priors"):
         fit(model, df, group=group, table=shared)

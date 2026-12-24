@@ -11554,9 +11554,10 @@ means come from the existing Gibbs samplers (§43.13).
      all `var_*` and `cor_*` rows of the group hold the same object; rows that disagree raise `SpecificationError`.
      `_has_priors`, the AIC / BIC warning, the "MAP" label of `summary()` and the treatment in DIF and likelihood-ratio tests
      read this column and follow.
-   - A prior on latent rows that share a `free_id` across groups raises `SpecificationError` (not
-     supported yet). A group that shares one parameter may have priors on its other parameters: the joint Newton of §4.4
-     adds the log prior of each distinct free parameter once.
+   - Groups that share a latent row (one `free_id`) have one value and hence one prior: the joint Newton of §4.4 adds the
+     log prior of each distinct free parameter once, so the weight $w$ counts for the sharing groups together. The rows
+     must hold the same prior; a prior on only some of them raises `SpecificationError`, as for item parameters (§16.1).
+     (The first version rejected such priors, because each group was solved on its own; lifted after #378.)
    - JSON gets `InverseWishartPrior` and `schema_version` 22 (older files still load).
 8. **Scope.** Grid BA-EM (EM, SQUAREM and Anderson acceleration) with `Normal`: $p=1$ and `with_factors` ($p\ge2$). These raise
    `SpecificationError`: `EmpiricalHistogram`, `DavidianCurve`, `NormalMixture`, bifactor and two-tier models, exploratory

@@ -8800,9 +8800,10 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
    - パラメタの表では、`mean` の行に `NormalPrior`、`var` の行に `InverseWishartPrior` を入れる。$p\ge2$ では群の
      `var_*` と `cor_*` の全行に同じオブジェクトを入れ、食い違えば `SpecificationError`。`_has_priors`・AIC / BIC の
      警告・`summary()` の「MAP」表示・DIF と尤度比検定の扱いは、この列を見ているので追従する。
-   - 群間で `free_id` を共有する潜在分布の行に事前分布があれば `SpecificationError`（まだ対応しない）。共有のある群でも、
-     共有していないパラメタには付けられる。§4.4 のまとめて解く Newton が、異なる自由パラメタごとに対数事前密度を
-     1 回だけ足す。
+   - 潜在分布の行を共有する群（同じ `free_id`）は値が 1 つなので、事前分布も 1 つ。§4.4 のまとめて解く Newton が、異なる
+     自由パラメタごとに対数事前密度を 1 回だけ足すので、重み $w$ は共有する群の全体で $w$ 人分になる。共有する行の事前分布は
+     同じでなければならず、一部の行だけに付けると項目パラメタと同じく `SpecificationError`（§16.1）。（最初の版は群ごとに
+     解いていたため拒否していた。#378 の修正後に外した。）
    - JSON に `InverseWishartPrior` を加え、`schema_version` を 22 に上げる（旧版も読める）。
 8. **範囲。** 格子を使う BA-EM（EM、SQUAREM、Anderson 加速）の `Normal`。$p=1$ と、`with_factors`（$p\ge2$）。次は
    `SpecificationError`: `EmpiricalHistogram`・`DavidianCurve`・`NormalMixture`、バイファクターと two-tier、探索的モデル、

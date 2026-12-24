@@ -272,3 +272,49 @@ def test_priors_on_the_other_parameters_of_groups_that_share_one() -> None:
     start = np.r_[np.ones(6), np.zeros(6), np.zeros(3), 1.0, 1.0]
     best = minimize(negative, start, method="BFGS", options={"gtol": 1e-5})
     np.testing.assert_allclose(got, best.x, atol=5e-4)
+
+
+def test_prior_of_a_shared_parameter_counts_once() -> None:
+    """x and z share ``mean``, x and y share ``var``; each shared value has one prior (§53)."""
+    df, group = _data()
+    mean_prior, var_prior = NormalPrior(0.2, 0.1), InverseWishartPrior.from_mode(1.0, weight=60.0)
+    model = _model().latent_prior(mean=mean_prior, covariance=var_prior)
+    table = _shared(model, df, group, {"mean": ["x", "z"], "var": ["x", "y"]})
+    res = fit(model, df, group=group, table=table, method=TIGHT)
+    assert res.converged
+    assert np.diff(res.history["log_posterior"]).min() > -1e-9
+    y = df.to_numpy()
+
+    def negative(eta: np.ndarray) -> float:
+        mxz, my, vxy, vz = eta[12:]
+        if min(vxy, vz) <= 0:
+            return np.inf
+        moments = {"r": (0.0, 1.0), "x": (mxz, vxy), "y": (my, vxy), "z": (mxz, vz)}
+        prior = stats.norm.logpdf([mxz, my], mean_prior.mean, mean_prior.sd).sum()
+        prior += sum(stats.invwishart.logpdf(v, var_prior.df, var_prior.scale) for v in (vxy, vz))
+        return -(_reference_loglik(eta[:6], eta[6:12], moments, y, group) + float(prior))
+
+    items = res.items[res.items["group"] == "r"]
+    mean, var = _latent(res, "mean"), _latent(res, "var")
+    assert mean["x"] == mean["z"] and var["x"] == var["y"]
+    got = np.r_[items["a"], items["d"], mean["x"], mean["y"], var["x"], var["z"]].astype(float)
+    assert res.log_posterior == pytest.approx(-negative(got), abs=1e-8)
+    start = np.r_[np.ones(6), np.zeros(6), 0.0, 0.0, 1.0, 1.0]
+    best = minimize(negative, start, method="BFGS", options={"gtol": 1e-5})
+    np.testing.assert_allclose(got, best.x, atol=5e-4)
+    # Standard errors: the inverse of the numerical Hessian of the reference.
+    n, h = got.size, 1e-3 * np.eye(got.size)
+    hessian = np.empty((n, n))
+    for i in range(n):
+        for j in range(i, n):
+            corners = [
+                s * t * negative(got + s * h[i] + t * h[j]) for s in (1, -1) for t in (1, -1)
+            ]
+            hessian[i, j] = hessian[j, i] = sum(corners) / 4e-6
+    want = np.sqrt(np.diag(np.linalg.inv(hessian)))
+    params = res.parameters.set_index(["group", "item", "param"])["se"].astype(float)
+    keys = [("x", "mean"), ("y", "mean"), ("x", "var"), ("z", "var")]
+    se = [params[g, "__latent__", name] for g, name in keys]
+    np.testing.assert_allclose(se, want[12:], rtol=1e-3)
+    loaded = FitResult.from_json(res.to_json())
+    pd.testing.assert_frame_equal(loaded.parameters, res.parameters)

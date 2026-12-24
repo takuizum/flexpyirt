@@ -1296,7 +1296,8 @@ model.latent_prior(*, mean=None, covariance=None, groups=None) -> Model
 Attach independent priors to the mean and variance of the groups' latent distributions (MAP estimation;
 [guide section 11](guide.md#11-priors-and-map-estimation)): $\mu_g \sim N(m, s^2)$ and
 $\sigma_g^2 \sim \mathcal{IW}(\nu_0, \Lambda_0)$. At least one of `mean` and `covariance` is required. A
-parameter that is not estimated ignores its prior. In repeated calls a later one replaces only what it
+parameter that is not estimated ignores its prior. A parameter that groups share (same `free_id` in the
+parameter table) needs the same prior in all of them, and it is counted once. In repeated calls a later one replaces only what it
 gives. Models that do not support it raise `SpecificationError`.
 
 | Argument | Description |

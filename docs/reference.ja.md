@@ -1178,7 +1178,8 @@ model.latent_prior(*, mean=None, covariance=None, groups=None) -> Model
 
 群の潜在分布の平均と分散に、互いに独立な事前分布を付ける（MAP 推定、[ガイド 11 節](guide.ja.md#11-事前分布と-map-推定)）:
 $\mu_g \sim N(m, s^2)$、$\sigma_g^2 \sim \mathcal{IW}(\nu_0, \Lambda_0)$。`mean` と `covariance` の少なくとも一方が要る。推定しない
-パラメタの事前分布は無視される。繰り返し呼ぶと、後の呼び出しが、指定した側だけを置き換える。使えないモデルでは
+パラメタの事前分布は無視される。群が共有するパラメタ（パラメタ表の同じ `free_id`）には、どの群にも同じ事前分布が要り、
+1 回だけ数えられる。繰り返し呼ぶと、後の呼び出しが、指定した側だけを置き換える。使えないモデルでは
 `SpecificationError`。
 
 | 引数 | 説明 |

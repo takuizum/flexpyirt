@@ -1369,16 +1369,6 @@ def _validate_shared_free_ids(t: pd.DataFrame) -> None:
         )
     for fid_val, rows_f in free_rows.groupby("free_id"):
         priors_f = list(rows_f["prior"])
-        if (
-            len(rows_f) > 1
-            and rows_f["item"].iloc[0] == LATENT_ITEM
-            and any(p is not None for p in priors_f)
-        ):
-            # Not supported yet (DESIGN.md §53).
-            raise SpecificationError(
-                f"free_id {fid_val} is a latent-distribution parameter shared across groups; it "
-                "cannot have a prior."
-            )
         first_p = priors_f[0]
         if any(p != first_p for p in priors_f[1:]):
             raise SpecificationError(

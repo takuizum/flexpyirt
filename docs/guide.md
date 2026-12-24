@@ -1735,6 +1735,9 @@ print(small_map.latent)
   the priors have almost no effect.
 - A parameter that is not estimated ignores its prior, so a reference group fixed at $N(0, 1)$ does not
   change. `groups=["focal"]` selects groups; call it repeatedly for different priors per group.
+- Groups whose means or variances are constrained to be equal in the parameter table (same `free_id`)
+  must have the same prior on them. It is counted once, so `weight` is the information of that many
+  persons for these groups together.
 - When prior and data disagree extremely, the posterior can have two modes. If in doubt, refit from
   other starting values.
 - It needs `Normal` latent distributions. With two or more factors only `mean` is available (a

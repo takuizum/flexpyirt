@@ -1599,9 +1599,10 @@ class Model:
         its center: when these are what you study, leave ``mean`` out or vary its strength.
 
         A parameter that is not estimated ignores its prior, so a reference group fixed at
-        :math:`N(0,1)` is unaffected. Needs ``Normal`` latent distributions; not available with
-        bifactor, two-tier or exploratory models, latent regression, item designs or testlet
-        copulas. ``covariance`` needs a unidimensional model.
+        :math:`N(0,1)` is unaffected. A parameter that groups share (same ``free_id``) needs the
+        same prior in all of them, and it is counted once. Needs ``Normal`` latent distributions;
+        not available with bifactor, two-tier or exploratory models, latent regression, item
+        designs or testlet copulas. ``covariance`` needs a unidimensional model.
 
         Parameters
         ----------
