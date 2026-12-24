@@ -168,8 +168,10 @@ res_ms = fit(spec, df, n_starts=8, key=jax.random.key(0))  # res_ms.starts lists
   with `log_pdf`, attached via `Model.prior(*, param, dist, items=None)` or the `prior` column of
   `ParameterTable`. `FitResult.log_posterior` (equal to `loglik` without priors),
   `history["log_posterior"]`, `FlexpyirtWarning` on `aic`/`bic` when priors are active, and
-  posterior information in both `se="oakes"` and `se="hessian"`. Priors on latent-distribution
-  parameters raise `SpecificationError`.
+  posterior information in both `se="oakes"` and `se="hessian"`. The mean and variance of a group's latent
+  distribution take priors through `Model.latent_prior(*, mean=None, covariance=None, groups=None)`
+  (`NormalPrior` and `InverseWishartPrior`; DESIGN §53). Priors on other latent-distribution parameters
+  raise `SpecificationError`.
 
 ## 6.4 Copula IRT (DESIGN §40; not in the user documentation yet)
 
@@ -235,7 +237,7 @@ one (DESIGN.md §16.18).
 | `Rasch`, `TwoPL`, `ThreePL`, `FourPL`, `GRM`, `GPCM`, `PCM`, `Nominal` | frozen dataclass (satisfies `ItemModel`) | Item models |
 | `items.ItemModel`, `items.ItemKernel`, `items.register_item_model` | Protocols, function | User-defined item models and their JSON registration (DESIGN §20) |
 | `Normal`, `EmpiricalHistogram`, `DavidianCurve`, `NormalMixture` | frozen dataclass (satisfies `LatentDist`) | Latent distributions. `Normal.standard()`, `Normal.free()`, `DavidianCurve(degree)`, `NormalMixture(n_components)` |
-| `LogNormalPrior`, `NormalPrior`, `BetaPrior`, `LogitNormalPrior`, `TruncNormal` (not implemented) | frozen dataclass | Priors (with `log_pdf`). The prior is called `NormalPrior` to avoid clashing with the latent `Normal` |
+| `LogNormalPrior`, `NormalPrior`, `BetaPrior`, `LogitNormalPrior`, `InverseWishartPrior`, `TruncNormal` (not implemented) | frozen dataclass | Priors (with `log_pdf`). The prior is called `NormalPrior` to avoid clashing with the latent `Normal` |
 | `BAEM`, `Quadrature` | frozen dataclass | Estimation settings |
 | `fit` | function | Estimation; returns a `FitResult`. `n_starts` / `start_scale` / `key` estimate several starting values in one batch and keep the best (DESIGN §30) |
 | `enable_compilation_cache` | function | Opt-in persistent JAX compilation cache (`jax_compilation_cache_dir`), so a later process loads the compiled programs instead of compiling them; returns the cache directory. Never called on import (DESIGN §28) |

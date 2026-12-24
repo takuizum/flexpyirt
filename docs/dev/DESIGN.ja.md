@@ -318,7 +318,7 @@ $$Q_j(\xi_j)=\sum_g\sum_q\sum_k \bar r_{gjkq}\log P_{jk}(\theta_q;\xi_j^{(g)})\;
   それが $X$ 自体の密度の一部だからで、最適化の尺度を変えるのではない。
   `LogitNormalPrior(..., mode_scale="logit")` はこの Jacobian を除き、flexMIRT と mirt の logit 尺度の事後モードを与える（§15.48）。
 - 固定パラメタは事前分布を無視し、群間で共有するパラメタ（同じ `free_id`）の事前分布は **1 回だけ**数える。
-  潜在分布パラメタへの事前分布は対象外（`SpecificationError`）。
+  潜在分布パラメタへの事前分布は、群の平均と分散だけ（`Model.latent_prior()`、§53）。
 - 結果には `loglik`（尤度のみ）と `log_posterior`（事前分布なしでは `loglik` と同値）を分けて返し、`history` も
   `loglik`・`log_posterior` の両方を記録する。事前分布が有効なときの `aic`/`bic` は `FlexpyirtWarning` を出す。
 
@@ -785,10 +785,10 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
     計算し、完全な float64 精度を保つ。
 15. **事前分布の指定・表編集・適用範囲**: `Model.prior(*, param, dist, items=None)` で選択した項目の `param` に全群
     共通の事前分布を付ける。ParameterTable に `prior` 列（`object` 型、未指定は `None`）を追加し、`fit(..., table=...)`
-    は表で編集された事前分布を受け取って検証する（不正なオブジェクト、`__latent__` 行への指定、自由パラメタの初期値が
+    は表で編集された事前分布を受け取って検証する（不正なオブジェクト、自由パラメタの初期値が
     事前分布の開区間台の外にある場合、境界が台と交わらない場合、同一 `free_id` の行で事前分布が矛盾する場合は
     `SpecificationError`）。固定パラメタは事前分布を無視し、群間で共有されるパラメタ（同一 `free_id`）は **1 回だけ**
-    数える。潜在分布パラメタへの事前分布は対象外で `SpecificationError`。
+    数える。潜在分布の行には §53 の事前分布だけを置ける。
 16. **分岐なしの Core 事前分布表現**: `CompiledProblem` は自由パラメタごと（`free_id` ごとに 1 件）の
     `priors: PriorBlock`（`kind: (n_free,) int32`、`param1/param2: (n_free,) float64`）を持ち、`eval_log_prior` が
     全分岐で二重 `where` ガードを使って評価する（未選択分岐やパディング `PRIOR_NONE = 0` から NaN/inf 勾配が漏れない）。
@@ -8797,6 +8797,142 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
   パラメタ化が異なる潜在回帰と項目デザイン。焦点群も調べない。
 - 専用のクラスにして、制約を意図している利用者が抑止できるようにする。
 
+## 53. 群の潜在分布への事前分布: 平均と共分散に独立（MAP。段階 1 は実装済み）
+
+小さい群や共通項目の少ない群では、$(\boldsymbol\mu_g,\boldsymbol\Sigma_g)$ の最尤推定が不安定になる。§4.7 は潜在分布
+パラメタへの事前分布を対象外としていた。ここでは BA-EM の MAP に、群ごとの平均の正規事前分布と、共分散の逆ウィシャート
+（IW）事前分布を、互いに**独立**なものとして加える。対象は推定値（事後モード）で、事後平均は今の Gibbs サンプラー
+（§43.13）が与える。
+
+1. **先行研究。** 多群の BA-EM で $(\boldsymbol\mu_g,\boldsymbol\Sigma_g)$ に事前分布を置く MAP をそのまま扱った論文は、
+   調べた範囲では見つかっていない。根拠は次を合わせたものである。
+   - *EM での事後モード:* Mislevy (1986) は、項目と受検者の両方の母集団に 2 段階の事前分布を置いて EM で事後モードを
+     求める（受検者側はディリクレ–正規–逆ガンマ）。所属が既知の複数の群は扱わない。
+   - *独立な正規 × IW:* Huo et al. (2015) は、多群の多次元 IRT で $\boldsymbol\mu_g$ に多変量正規、
+     $\boldsymbol\Sigma_g$ に IW を別々に置き、アンカー群の平均を 0、分散を 1 に固定する。推定は MCMC。
+   - *共役な NIW:* Béguin & Glas (1998, 2001)、1 次元では Azevedo, Andrade & Fox (2012)。推定は Gibbs / MCMC。
+   - **決定（2026-12-23、オーナー）: NIW ではなく独立な形にする。** NIW は $\boldsymbol\mu$ の事前分散が
+     $\boldsymbol\Sigma_g/\kappa_0$ に比例し、平均と共分散の強さを別々に決められない。独立なら、平均には置かずに分散
+     だけを安定させることもできる。共役性を失う代償は、M-step が Newton なので（項目 5）ない。
+2. **事前分布。** 次元 $p$ の群 $g$ について
+   $$\mu_{gm}\sim N(m_m,s_m^2)\ (m=1,\dots,p),\qquad \boldsymbol\Sigma_g\sim\mathcal{IW}(\nu_0,\boldsymbol\Lambda_0),
+   \qquad \pi(\boldsymbol\mu_g,\boldsymbol\Sigma_g)=\pi(\boldsymbol\mu_g)\,\pi(\boldsymbol\Sigma_g),$$
+   $$\log\pi(\boldsymbol\Sigma)=-\tfrac{\nu_0+p+1}{2}\log|\boldsymbol\Sigma|
+   -\tfrac12\operatorname{tr}(\boldsymbol\Lambda_0\boldsymbol\Sigma^{-1})+c.$$
+   $\nu_0>p-1$ と $\boldsymbol\Lambda_0$ 正定値を要求する（正則な事前分布だけを受け付ける）。正規化定数も含めて評価し、
+   `log_posterior` を既存の事前分布と同じ意味にする。どちらか一方だけを置いてもよく、置かない側は最尤と同じ扱いになる。
+   $p=1$ では $\sigma^2\sim\mathcal{IG}(\nu_0/2,\Lambda_0/2)$。平均の事前分布は因子間でも独立とする。
+3. **モードの尺度。** 密度は $(\boldsymbol\mu,\boldsymbol\Sigma)$ に関するもので、その**同時**モードを取る。表の座標は
+   分散と相関（§15.30）だが、同じ密度を $\boldsymbol\Sigma(\mathbf v,\boldsymbol\rho)$ で評価し、Jacobian は入れない
+   （§4.7 と同じ規則）。$\sigma$ や $\log\sigma^2$ の密度のモードとは値が違う。
+4. **完全データのモード（検算用）。** E-step の期待度数から、群の重みの和 $N_g$、平均 $\bar{\boldsymbol\theta}_g$、
+   $\bar{\boldsymbol\theta}_g$ まわりの期待平方和積和 $\mathbf S_g$（個人の事後分散を含む）を取る。連続な正規分布では、
+   $\mathbf V_0=\operatorname{diag}(s_m^2)$ として、同時モードは次の 2 式を同時に満たす。
+   $$\boldsymbol\mu_g=(\mathbf V_0^{-1}+N_g\boldsymbol\Sigma_g^{-1})^{-1}
+   (\mathbf V_0^{-1}\mathbf m+N_g\boldsymbol\Sigma_g^{-1}\bar{\boldsymbol\theta}_g),$$
+   $$\boldsymbol\Sigma_g=\frac{\boldsymbol\Lambda_0+\mathbf S_g
+   +N_g(\bar{\boldsymbol\theta}_g-\boldsymbol\mu_g)(\bar{\boldsymbol\theta}_g-\boldsymbol\mu_g)^\top}{N_g+\nu_0+p+1}.$$
+   - それぞれは条件つきで閉じているが、互いに依存するので 1 回では解けない（交互に反復する）。
+   - 分母は $N_g+\nu_0+p+1$。NIW の $N_g+\nu_0+p+2$（Mislevy, 1986, 式 26）と違うのは、$\boldsymbol\mu$ の事前分布が
+     $|\boldsymbol\Sigma|^{-1/2}$ を持たないため。式を取り違えないこと。
+   - Mislevy (1986) の受検者側の分散の更新の分母 $N+(v/2+1)$ も使わない。印刷された $-(v/2+1)\log\sigma$ からは
+     導けるが、$\sigma^2$ の逆ガンマの密度と整合しない（誤植か意図的かは不明）。
+   - 最尤に戻るのは $s_m\to\infty$、$\boldsymbol\Lambda_0=\mathbf 0$、$\nu_0=-(p+1)$ のときで、$\nu_0=0$ ではない。
+     非正則なので受け付けない。
+   - 目的関数は凹とは限らない。$p=1$ で $\sigma^2$ を消去すると停留点は $\mu$ の 3 次方程式の根で、事前平均とデータが
+     極端に食い違うと局所モードが 2 つできる（例: $N=30$、群内分散 0.5、$s=0.5$、$w=5$ で標本平均が 6）。通常の設定では
+     1 つ。§4.6 の収束判定は局所解を見分けないので、文書に書く。
+5. **M-step。決定: 既存の Newton に対数事前分布を足す。** `solve_group` の目的関数を
+   $Q_g^{\mathrm{lat}}+\log\pi(\boldsymbol\mu_g)+\log\pi(\boldsymbol\Sigma_g)$ にする。項目 4 の交互更新は使わない。
+   1 回の閉形式ではないうえ、`fit()` の潜在分布は格子上で正規化されているので（§4.4）、厳密な最大値でもない。Newton なら
+   直線探索が対数事後の単調性を保ち、平均か分散だけが自由な群・片方だけの事前分布・$p\ge2$ が同じコードで動く。試算
+   （項目既知の 2PL 10 項目、$p=1$、$\mu\sim N(0,1)$、`from_mode(1.0, weight=5)`）:
+
+   | 条件 | 格子の対数事後の直接最大化 $(\mu,\sigma^2)$ | 項目 4 の交互更新による EM |
+   |---|---|---|
+   | $\pm6$・61 点、$N=30$ | (0.67047, 1.46330) | (0.67044, 1.46309) |
+   | $\pm6$・61 点、$N=500$ | (0.56928, 1.38543) | (0.56927, 1.38532) |
+   | $\pm4$・31 点、$N=500$、真値 $(1.5,1.5^2)$ | (1.825, 2.683) | (1.480, 1.682) |
+6. **Core。**
+   - **平均（$p$ によらない）と、$p=1$ の分散は、既存の `PriorBlock` で表せる**（自由パラメタごとに独立。§15.16）。
+     平均は既存の `NormalPrior`、分散は `eval_log_prior` に種類を 1 つ足す（パラメタ $\nu_0,\Lambda_0$ の逆ガンマ）。
+     `log_prior`・SQUAREM・観測情報行列・Oakes の対角の 2 階微分・プロファイル尤度の `own_log_prior`・`_batch.py` は
+     そのまま使える。変えるのは、表の検査で拒否している箇所と、潜在分布の M-step に事前分布を渡す箇所である。
+   - **$p\ge2$ の共分散**は分散と相関の同時分布なので、`CompiledProblem` に `CovariancePriorBlock`（群ごとの有効
+     フラグ、$\nu_0$、$\boldsymbol\Lambda_0$）を加え、固定値を含む展開後の $\boldsymbol\Sigma_g$ で評価する。
+     - Oakes の情報行列と `se="sandwich"` を同時に求める経路は、事前分布の 2 階微分を**対角**と仮定している
+       （`jnp.diag(d2_prior)` の 2 か所）。分散と相関の交差微分を群のブロックとして足す。忘れると SE だけが黙って誤る。
+     - 一部だけが自由な $\boldsymbol\Sigma_g$（`correlated=False` など）では、固定した値を与えた条件つきの事前分布に
+       なる。すべて固定なら無効。
+     - プロファイル尤度では、このブロックは固定値でも評価されるので `own_log_prior` の補正を足さない（二重に数える）。
+   - 固定パラメタは今までどおり事前分布を無視する。基準群を $N(\mathbf 0,\mathbf I)$ に固定すれば、事前分布は掛からない。
+7. **API。** メソッド名 `latent_prior` は決定（2026-12-23、オーナー）。
+   ```python
+   model = (
+       Model.uniform(TwoPL(), items=items)
+       .with_groups(ref=Normal.standard(), focal=Normal.free())
+       .equal_across_groups(...)
+       .latent_prior(
+           mean=NormalPrior(0.0, 1.0),
+           covariance=InverseWishartPrior.from_mode(1.0, weight=5.0),
+       )  # groups=("focal",) で群を選べる
+   )
+   ```
+   - `latent_prior(*, mean=None, covariance=None, groups=None)`。`mean` と `covariance` の少なくとも一方が必要。
+     `mean` は `NormalPrior`（全因子に共通）か、因子名から `NormalPrior` への写像。`groups` の既定は全群。群ごとに違う
+     事前分布は、呼び出しを重ねて指定する（後の指定が、指定した側だけを上書きする）。単一群のモデルでも使える。
+   - `InverseWishartPrior(df, scale)`（$\nu_0,\boldsymbol\Lambda_0$）。$p=1$ はスカラー、$p\ge2$ は $p\times p$（段階 1 は
+     スカラーだけ）。**既定の強さは置かない**（結果を左右する選択なので、利用者が決める）。
+   - `InverseWishartPrior.from_mode(covariance, *, weight)` は $\nu_0=w-p-1$、$\boldsymbol\Lambda_0=w\mathbf V$ とし、
+     モードを $\mathbf V$ にする。$w$ 人分の情報として効く。正則であるには $w>2p$ が要る。$\boldsymbol\Lambda_0$ を直接
+     指定すると、$\boldsymbol\Lambda_0=\mathbf I$ のモードが $\mathbf I/(\nu_0+p+1)$ になる（$p=1$、$\nu_0=4$ なら分散
+     1/6）という間違いが起きやすい。
+   - `Model.prior(param=...)` は今までどおり項目だけで、潜在分布の名前にはこのメソッドを案内する。
+   - パラメタの表では、`mean` の行に `NormalPrior`、`var` の行に `InverseWishartPrior` を入れる。$p\ge2$ では群の
+     `var_*` と `cor_*` の全行に同じオブジェクトを入れ、食い違えば `SpecificationError`。`_has_priors`・AIC / BIC の
+     警告・`summary()` の「MAP」表示・DIF と尤度比検定の扱いは、この列を見ているので追従する。
+   - 潜在分布の行を共有する群（同じ `free_id`）は値が 1 つなので、事前分布も 1 つ。§4.4 のまとめて解く Newton が、異なる
+     自由パラメタごとに対数事前密度を 1 回だけ足すので、重み $w$ は共有する群の全体で $w$ 人分になる。共有する行の事前分布は
+     同じでなければならず、一部の行だけに付けると項目パラメタと同じく `SpecificationError`（§16.1）。（最初の版は群ごとに
+     解いていたため拒否していた。#378 の修正後に外した。）
+   - JSON に `InverseWishartPrior` を加え、`schema_version` を 22 に上げる（旧版も読める）。
+8. **範囲。** 格子を使う BA-EM（EM、SQUAREM、Anderson 加速）の `Normal`。$p=1$ と、`with_factors`（$p\ge2$）。次は
+   `SpecificationError`: `EmpiricalHistogram`・`DavidianCurve`・`NormalMixture`、バイファクターと two-tier、探索的モデル、
+   潜在回帰（事前分布が条件つきの母集団に掛かり、M-step も別）、コピュラ、項目デザイン、適応型 QMC、MH-RM と SOMALA
+   （事前分布が未対応）。
+9. **統計的な性質。** 平均の事前分布は、群の差を $\mathbf m$ の方へ縮める。試算（2PL 10 項目、項目既知、真値
+   $N(0.5,1.2^2)$、$\mu\sim N(0,s^2)$、`from_mode(1.0, weight=w)`、200 反復）の RMSE:
+
+   | $N_g$ | 最尤 $\mu$ / $\sigma^2$ | $s=1,\ w=5$ | $s=0.5,\ w=8$ |
+   |---|---|---|---|
+   | 10 | 0.484 / 1.269 | 0.390 / 0.524 | 0.328 / 0.446 |
+   | 30 | 0.259 / 0.572 | 0.235 / 0.423 | 0.212 / 0.389 |
+   | 100 | 0.137 / 0.290 | 0.134 / 0.272 | 0.131 / 0.267 |
+
+   $N_g=10$ の $\mu$ の偏りは $+0.040$ から $-0.053$、$-0.182$ に、$\sigma^2$ の偏りは $+0.139$ から $-0.233$、$-0.286$ に
+   動く。得をするのは小さい群で、主に分散である。真値が事前分布の中心から遠ければ損をする。群の差そのものが関心の
+   ときは、`mean` を置かないか、強さを変えた感度分析を勧める（利用者向けの文書に書く）。
+10. **検証（V106）。** この MAP を与える外部の実装は確認できていない。参照は独立した NumPy / SciPy の
+    実装とする。
+    - (a) IW の密度を `scipy.stats.invwishart` と比べる（$p=1,2,3$）。
+    - (b) 完全データの同時モードが項目 4 の 2 式を満たし、事前分布だけのモードが `from_mode` の $\mathbf V$ になる
+      （分散・相関の座標で数値最大化。設計時の試算では、$p=1,2,3$ で差が $10^{-7}$ と $3\times10^{-7}$ 以下）。
+    - (c) `fit()` の推定値が、NumPy で書いた格子の対数事後の直接最大化に一致する（$p=1$ と 2、項目も自由、平均だけ・
+      共分散だけ・両方）。
+    - (d) Oakes の SE が観測情報行列の SE と一致する。$p\ge2$ で交差微分を落とすと失敗することも確かめる。
+    - (e) 最尤推定値を中心（平均は正規の平均、分散は `from_mode` のモード）にした強い事前分布が、推定値を変えない。
+      事前分布の勾配がそこで 0 になるため。項目 4 の非正則な極限は、正規化定数が発散するのでテストに使わない。
+    - (f) 対数事後が単調で、EM・SQUAREM・Anderson 加速が同じ値に収束する。
+    - (g) プロファイル尤度の区間、JSON の往復、表の検査、範囲外のモデルのエラー。
+11. **段階。** (1) $p=1$ と、$p\ge2$ の平均: 既存の `PriorBlock` の範囲（**実装済み**）。(2) $p\ge2$: `CovariancePriorBlock`。API は最初から両方の形で
+    決めておき、段階 1 では $p\ge2$ の `covariance` を `SpecificationError` にする。(3) 要望があれば適応型 QMC と潜在回帰。
+12. **未決事項。**
+    - (a) `from_mode` と `weight` の名前。
+    - (b) $p=1$ の分散に、Gibbs サンプラーと同じ $\sigma_g$ の切断正規の事前分布も選べるようにするか。平均の事前分布は
+      すでに同じ形なので、これがあれば両者の事前分布がそろい、大標本の一致（§43.20）を小さい群の近くまで調べられる。
+      第 1 段階には入れない。
+    - (c) Bock & Zimowski (1997) は本文を未確認。多群 EM の更新式の出典として引くなら、先に確認する。
+
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
@@ -8804,6 +8940,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Albert, J. H. (1992). Bayesian estimation of normal ogive item response curves using Gibbs sampling. *Journal of Educational Statistics*, 17(3), 251–269.
 - Albert, J. H., & Chib, S. (1993). Bayesian analysis of binary and polychotomous response data. *Journal of the American Statistical Association*, 88(422), 669–679.
 - Asparouhov, T. (2005). Sampling weights in latent variable modeling. *Structural Equation Modeling*, 12(3), 411–434.
+- Azevedo, C. L. N., Andrade, D. F., & Fox, J.-P. (2012). A Bayesian generalized multiple group IRT model with model-fit assessment tools. *Computational Statistics & Data Analysis*, 56(12), 4399–4412.
 - Aßmann, C., Boysen-Hogrefe, J., & Pape, M. (2016). Bayesian analysis of static and dynamic factor models: An ex-post approach towards the rotation problem. *Journal of Econometrics*, 192(1), 190–206.
 - Auerswald, M., & Moshagen, M. (2019). How to determine the number of factors to retain in exploratory factor analysis: A comparison of extraction methods under realistic conditions. *Psychological Methods*, 24(4), 468–491.
 - Barnard, J., & Rubin, D. B. (1999). Small-sample degrees of freedom with multiple imputation. *Biometrika*, 86(4), 948–955.
@@ -8811,6 +8948,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Barrett, M. D., & van der Linden, W. J. (2019). Estimating linking functions for response model parameters. *Journal of Educational and Behavioral Statistics*, 44(2), 180–209.
 - Battauz, M. (2013). IRT test equating in complex linkage plans. *Psychometrika*, 78(3), 464–480.
 - Battauz, M. (2017). Multiple equating of separate IRT calibrations. *Psychometrika*, 82(3), 610–636.
+- Béguin, A. A., & Glas, C. A. W. (1998). *MCMC estimation of multidimensional IRT models* (Research Report 98-14). University of Twente.
 - Béguin, A. A., & Glas, C. A. W. (2001). MCMC estimation and some model-fit analysis of multidimensional IRT models. *Psychometrika*, 66(4), 541–561.
 - Benjamini, Y., & Hochberg, Y. (1995). Controlling the false discovery rate: A practical and powerful approach to multiple testing. *JRSS B*, 57(1), 289–300.
 - Bernaards, C. A., & Jennrich, R. I. (2005). Gradient projection algorithms and software for arbitrary rotation criteria in factor analysis. *Educational and Psychological Measurement*, 65(5), 676–696.
@@ -8856,6 +8994,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Geweke, J., & Zhou, G. (1996). Measuring the pricing error of the arbitrage pricing theory. *Review of Financial Studies*, 9(2), 557–587.
 - He, Y., Cui, Z., & Osterlind, S. J. (2015). New robust scale transformation methods in the presence of outlying common items. *Applied Psychological Measurement*, 39(8), 613–626.
 - Huber, P. J. (1964). Robust estimation of a location parameter. *The Annals of Mathematical Statistics*, 35(1), 73–101.
+- Huo, Y., de la Torre, J., Mun, E.-Y., Kim, S.-Y., Ray, A. E., Jiao, Y., & White, H. R. (2015). A hierarchical multi-unidimensional IRT approach for analyzing sparse, multi-group data for integrative data analysis. *Psychometrika*, 80(3), 834–855.
 - Imai, K., & van Dyk, D. A. (2005). A Bayesian analysis of the multinomial probit model using marginal data augmentation. *Journal of Econometrics*, 124(2), 311–334.
 - Jewsbury, P. A., Nydick, S. W., Liao, M., & Chen, S. (2026). Bayesian consensus calibration of continuously evolving IRT item banks. arXiv:2609.13590.
 - Joe, H. (2006). Generating random correlation matrices based on partial correlations. *Journal of Multivariate Analysis*, 97(10), 2177–2189.
