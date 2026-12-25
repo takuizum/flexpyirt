@@ -4255,8 +4255,8 @@ data-independent shapes (§15.21).
 
 5. **Plot functions** (`flexpyirt.plotting`; default $\theta$ grid: 161 points on $[-4,4]$,
    `theta=` to change it).
-   - `plot_item_curves(res, items=None, *, data=None, group=None, n_bins=10, theta=None,
-     item_names=None, ax=None) -> Figure`: one panel per item (three per row). Dichotomous
+   - `plot_item_curves(res, items=None, *, data=None, group=None, n_bins=5,
+     leave_item_out=True, theta=None, item_names=None, ax=None) -> Figure`: one panel per item (three per row). Dichotomous
      items show $P_{j1}$, polytomous items every category. With `data` the points of
      `empirical_item_curve()`. A multiple-group fit draws one curve per group in each panel
      (colour by group, line style by category): the **DIF plot**. `ax=` draws one item into an
@@ -4306,6 +4306,103 @@ data-independent shapes (§15.21).
    `res.vcov` and the drawn ellipses against the table. Left out: IRT parameterisations
    ($b=-d/a$, which needs the delta method, as `b_se` does), ellipses of latent parameters
    and the covariance across items.
+
+7. **Figures of the diagnostics (stage 1; designed 2026-12-24; item 8 implemented).** Items 2–6 draw
+   one fitted model. Items 8–11 draw results that so far are tables only: drift of common items,
+   DIF effects, local dependence and the latent distribution. The rules of item 1 hold (numbers
+   from public functions or result objects, thin plot functions, `layout="constrained"`, smoke
+   tests on Agg, nothing stored in `FitResult`, `schema_version` unchanged). Two public functions
+   are new, `expected_score_difference()` and `latent_density()`, in `flexpyirt.curves`.
+   **Every group by default.** Both return a `group` column and cover every (focal) group unless
+   one is named, like `item_parameter_covariance()`; `item_probabilities()` keeps requiring a name.
+   **Left out of stage 1**: confidence bands of $D_j(\theta)$ and error bars of the common items
+   (delta method; the tables they are drawn from have no such standard errors), histograms of
+   person scores over the latent density (EAP scores are shrunken, so they do not estimate it),
+   critical-value marks on the local-dependence map (no single cut-off holds for Q3*;
+   Christensen, Makransky & Horton, 2017).
+
+8. **Common items: `plot_common_items(screening, *, parameter=None, labels="flagged", ax=None) ->
+   Figure`.**
+   Takes a `CommonItemScreeningResult` (§22) and reads only its `table`. Two panels, the location
+   $b$ and the slope $a$: target estimate on the x axis, source estimate after the transformation
+   ($b_j^*=Ab_j+B$, $a_j^*=a_j/A$) on the y axis, with equal limits, equal aspect and the identity
+   line. An item without drift lies on the line up to sampling error, whatever $A$ and $B$ are.
+   Three marks, from `kept` and `flagged`: kept; flagged but kept (`purify=False`, or purification
+   stopped early); removed. `labels` is `"flagged"` (names of the last two), `"all"` or `"none"`.
+   - The slope panel is left out when every common item is Rasch or PCM: all points coincide at
+     $(1,1/A)$. `ax=` is allowed only then, or with `parameter="a"` / `"b"`, which draws one panel
+     (signature: `parameter: Literal["a", "b"] | None = None`, `None` for both).
+   - Only the screening result is accepted, not a `LinkResult`: `screen_common_items(purify=False)`
+     gives the same table for a plain link. No threshold lines: `robust_z` and `rmsd` are not
+     distances from the identity line; the marks carry the decision for every statistic.
+
+9. **DIF effects: `expected_score_difference(result, theta, *, items=None, focal=None)` and
+   `plot_dif_effects(result, items=None, *, level="item", focal=None, density="focal", theta=None,
+   ax=None) -> Figure`.** The integrand of `dif_effect_sizes()` (§16.22),
+   $$D_{fj}(\theta)=E_{fj}(\theta)-E_{rj}(\theta),\qquad E_{gj}(\theta)=\sum_kk\,P_{gjk}(\theta),$$
+   focal minus reference (the first group), and its sum over `items`, $D_f(\theta)=\sum_jD_{fj}(\theta)$
+   (DTF). `result` is a unidimensional multiple-group `FitResult` or a `DIFScreenResult` (its
+   `fit`), as in `dif_effect_sizes()`, with the same checks of `focal` and `items`. Long format:
+   `group` (focal), `level` (`"item"` / `"test"`), `item` (`"test"` on the test rows), `theta`,
+   `reference`, `focal` (the two expected scores) and `difference`; the test rows come last within
+   each focal group. `items` defaults to every item.
+   - The figure has one panel per item with a shared y axis, a line per focal group and a zero
+     line; behind them the latent density that weights the effect sizes (`density="focal"` or
+     `"reference"`, from `latent_density()`), shaded on a hidden second y axis. A large $D$ where
+     nobody is located is then seen as such. The legend gives the signed and unsigned effect sizes
+     of `dif_effect_sizes(density=)`. `level="test"` draws the single DTF panel. `ax=` needs one
+     panel.
+   - Default items of the figure: `flagged_items` of a `DIFScreenResult`; for a `FitResult` the
+     items whose parameter estimates differ between the reference and a drawn focal group (an item
+     constrained equal has $D\equiv0$). If there is none, `SpecificationError` says so. The test
+     level always sums over every item unless `items` is given; items constrained equal add 0.
+   - It complements `plot_item_curves()`, which shows the curves of the groups themselves.
+
+10. **Local dependence: `plot_local_dependence(result, *, statistic=None, group=None,
+    annotate=False, ax=None) -> Figure`.** An item × item heat map in the model's item order.
+    - `LocalDependenceResult`: `statistic` is `"q3_star"` (default), `"q3"` or `"cramer_v"` (signed),
+      from `pairs`, drawn symmetrically. The default is Q3* because Q3 is centred near $-1/(J-1)$,
+      not 0, when the model holds (Yen, 1993). One panel per group with one colour scale, or the
+      group named by `group`.
+    - `JSIResult`: `"jsi"` (default; `matrix`, not symmetric: removed item in rows, affected item in
+      columns, which the axis labels state) or `"folded"` (`pairs`, symmetric). It has no groups, so
+      `group=` raises.
+    - A diverging colour map with limits $\pm\max|\cdot|$ over the drawn panels, so white is 0. The
+      diagonal and NaN cells (pairs nobody answered together, items without a free slope) are grey.
+      `annotate=True` writes the values. A `statistic` of the other class raises `SpecificationError`.
+
+11. **Latent density: `latent_density(res, theta=None, *, group=None)` and `plot_latent_density(res,
+    *, group=None, theta=None, normal_reference=False, ax=None) -> Axes`.** Columns `group`, `theta`,
+    `density`; `theta=None` gives the nodes of the fitted grid.
+    - `Normal`, `DavidianCurve`, `NormalMixture`: the continuous density at the estimates,
+      $\varphi(\theta;\mu_g,\sigma_g^2)$, $f_k(\theta;\mu_g,\sigma_g^2,\boldsymbol\phi_g)$ (§16.4) and
+      $\sum_c\pi_{gc}\varphi(\theta;\mu_{gc},\sigma_{gc}^2)$ (§16.7), whose moments are the `mean` and
+      `var` of `FitResult.latent`. Not the grid weights over the spacing: they are normalized on
+      the grid and depend on where it ends.
+    - `EmpiricalHistogram`: it has weights on nodes only. On an equispaced grid with spacing $h$,
+      $f_g(\theta)=w_{gq}/h$ for $\theta\in[\theta_q-h/2,\theta_q+h/2)$ and 0 outside the grid, a
+      density that integrates to 1; the figure draws it as steps. Its mean is that of
+      `FitResult.latent` and its variance is larger by $h^2/12$. No smoothing: the roughness is a
+      property of the estimate. Another grid raises `SpecificationError`.
+    - `normal_reference=True` adds the normal density with the same mean and variance, dashed, to
+      judge non-normality by eye.
+    - `SpecificationError` for multidimensional models and for a latent regression (§34): its
+      density depends on the covariates, and the fit does not store them.
+
+12. **Validation of items 7–11 (V108, planned).** float64, existing reference files only; R is not
+    run again.
+    - `expected_score_difference()`: $\sum_kk(P_{fjk}-P_{rjk})$ from mirt's `probtrace()` of the
+      two-group case of V48, at $10^{-10}$; and $\sum_qw_qD_{fj}(\theta_q)$, $\sum_qw_q|D_{fj}(\theta_q)|$
+      on the grid of V49 against mirt's `DRF()` values with the tolerance of V49, for items and test.
+    - `latent_density()`: Davidian, the density on the V19 grid divided by its sum against mirt's
+      prior weights (`mirt_builtin.prior`) at mirt's estimates, at $10^{-12}$ as in V19;
+      normal and mixture against `scipy.stats.norm` at $10^{-12}$; every parametric family
+      integrates to 1 with the moments of `FitResult.latent` (`scipy.integrate.quad`, $10^{-8}$);
+      histogram, $h f_g(\theta_q)$ equal to `latent_weights` and total mass 1 at $10^{-12}$.
+    - The plot functions: drawn data equal to the tables, the default items and panels, and the
+      errors above.
+    **Order of work**, one pull request each: item 8 (no new numbers), then 11 (its density is the
+    background of 9), 9 and 10. Each updates `docs/dev/API.md`, the guide and the reference pages.
 
 ## 22. Common-item screening and item parameter drift (#105)
 
@@ -12575,6 +12672,7 @@ means come from the existing Gibbs samplers (§43.13).
 - Yates, A. (1987). *Multivariate exploratory data analysis: A perspective on exploratory factor analysis*. State University of New York Press.
 - Yen, W. M. (1981). Using simulation results to choose a latent trait model. *Applied Psychological Measurement*, 5(2), 245–262.
 - Yen, W. M. (1984). Effects of local item dependence on the fit and equating performance of the three-parameter logistic model. *Applied Psychological Measurement*, 8(2), 125–145.
+- Yen, W. M. (1993). Scaling performance assessments: Strategies for managing local item dependence. *Journal of Educational Measurement*, 30(3), 187–213.
 - Yu, Y., & Meng, X.-L. (2011). To center or not to center: That is not the question—An ancillarity–sufficiency interweaving strategy (ASIS) for boosting MCMC efficiency. *Journal of Computational and Graphical Statistics*, 20(3), 531–570.
 - Zhang, D., & Davidian, M. (2001). Linear mixed models with flexible distributions of random effects for longitudinal data. *Biometrics*, 57, 795–802.
 - Zhang, J. (2007). Conditional covariance theory and DETECT for polytomous items. *Psychometrika*, 72(1), 69–91.

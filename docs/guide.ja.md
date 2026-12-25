@@ -2077,6 +2077,17 @@ print(screened.table[["item", "difference_b", "rmsd", "flagged", "kept"]].round(
 linked_screened = screened.link  # 残した項目での LinkResult
 ```
 
+`plot_common_items()` はこの表を描く。`target` の推定値に対して、変換後の `source` の推定値を、位置と傾きの 2 パネルで示す。
+ドリフトのない項目は標本誤差の範囲で対角線に乗る。外した項目と、フラグが付いたまま残した項目は印が変わり、名前が付く。
+
+```python
+from flexpyirt.plotting import plot_common_items
+
+fig_common = plot_common_items(screened)
+```
+
+![点検したリンキングの共通項目（target と source の推定値）](images/plots/common_items.png)
+
 - `screened.table` は最終のリンキングの下での共通項目ごとの行で、変換後の `source` と `target` の傾きと位置、`log_ratio_a`、
   `difference_b`、`displacement`、`robust_z_a`、`robust_z_b`、`rmsd`、`flagged`、`kept`、`iteration_removed` を持つ。
   `history` は各段階の $(A, B)$ と外した項目、`initial_link` はすべての共通項目でのリンキング。

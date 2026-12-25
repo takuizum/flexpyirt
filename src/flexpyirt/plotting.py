@@ -1,4 +1,4 @@
-r"""Figures of a fitted unidimensional model, drawn with matplotlib (DESIGN.md §21).
+r"""Figures of fitted models and of their diagnostics, drawn with matplotlib (DESIGN.md §21).
 
 matplotlib is an optional dependency (``pip install "flexpyirt[plot]"``). It is imported when a
 plot function is called, never by ``import flexpyirt`` or ``import flexpyirt.plotting``; without
@@ -8,7 +8,8 @@ The functions are thin: every number they draw comes from a public function retu
 DataFrame (:func:`~flexpyirt.item_probabilities`, :func:`~flexpyirt.empirical_item_curve`,
 :func:`~flexpyirt.item_information`, :func:`~flexpyirt.test_information`,
 :func:`~flexpyirt.expected_score`, :func:`~flexpyirt.wright_map_table`,
-:func:`~flexpyirt.item_parameter_covariance`), and only those
+:func:`~flexpyirt.item_parameter_covariance`) or from the table of a result object
+(:class:`~flexpyirt.CommonItemScreeningResult`), and only those
 numbers are validated. They return matplotlib objects and never call ``plt.show()``.
 """
 
@@ -17,7 +18,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from types import ModuleType
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 
@@ -40,12 +41,14 @@ from flexpyirt.information import (
     test_information,
 )
 from flexpyirt.result import FitResult
+from flexpyirt.screening import CommonItemScreeningResult
 
 if TYPE_CHECKING:
     from matplotlib.axes import Axes
     from matplotlib.figure import Figure
 
 __all__ = [
+    "plot_common_items",
     "plot_expected_score",
     "plot_information",
     "plot_item_curves",
@@ -66,6 +69,8 @@ _WRIGHT_PANEL_HEIGHT = 3.8
 _WRIGHT_LABEL_HEIGHT = 0.5
 """Height (inches) of the x label, ticks and padding of :func:`plot_wright_map`."""
 _THETA_LABEL = r"$\theta$"
+_FIXED_SLOPE_MODELS = ("Rasch", "PCM")
+"""Item models whose slopes are all equal, so :func:`plot_common_items` leaves them out."""
 _INNER_FILL_ALPHA = 0.18
 """Fill opacity of the innermost ellipse of :func:`plot_parameter_ellipses`."""
 _FILL_ALPHA_RATIO = 0.4
@@ -594,3 +599,134 @@ def plot_parameter_ellipses(
         names.append(f"r = {r:g} ({1.0 - np.exp(-0.5 * r * r):.0%})")
     _add_legend(axes, handles, names, max_rows=_LEGEND_ROWS, new_figure=ax is None)
     return axes
+
+
+def _common_item_panel(axes: Axes, table: Any, parameter: str, labels: str) -> None:
+    """Draw one parameter of the common items, target against transformed source."""
+    colors = _pyplot().rcParams["axes.prop_cycle"].by_key()["color"]
+    kept = table["kept"].to_numpy(dtype=bool)
+    flagged = table["flagged"].to_numpy(dtype=bool)
+    x = table[f"{parameter}_target"].to_numpy(dtype=float)
+    y = table[f"{parameter}_source"].to_numpy(dtype=float)
+    names = table["item"].tolist()
+    classes = [
+        ("kept", kept & ~flagged, "o", False, 0),
+        ("flagged, kept", kept & flagged, "^", True, 1),
+        ("removed", ~kept, "X", True, 3),
+    ]
+    axes.axline((0.0, 0.0), slope=1.0, color="0.6", linewidth=1.0, zorder=1)
+    for name, mask, marker, marked, color in classes:
+        if not mask.any():
+            continue
+        axes.scatter(
+            x[mask],
+            y[mask],
+            color=colors[color % len(colors)],
+            marker=marker,
+            s=36 if marked else 20,
+            label=name,
+            zorder=3,
+        )
+        if labels == "all" or (labels == "flagged" and marked):
+            for j in np.flatnonzero(mask):
+                if np.isfinite(x[j]) and np.isfinite(y[j]):
+                    axes.annotate(
+                        str(names[j]),
+                        (x[j], y[j]),
+                        xytext=(5, 5),
+                        textcoords="offset points",
+                        fontsize="small",
+                    )
+    both = np.concatenate([x, y])
+    both = both[np.isfinite(both)]
+    if both.size:
+        low, high = float(both.min()), float(both.max())
+        pad = 0.08 * (high - low) if high > low else 0.5
+        axes.set_xlim(low - pad, high + pad)
+        axes.set_ylim(low - pad, high + pad)
+    axes.set_aspect("equal", adjustable="box")
+    what = {"a": "slope a", "b": "location b"}[parameter]
+    axes.set_xlabel(f"{what}, target")
+    axes.set_ylabel(f"{what}, source after linking")
+
+
+def plot_common_items(
+    screening: CommonItemScreeningResult,
+    *,
+    parameter: Literal["a", "b"] | None = None,
+    labels: Literal["flagged", "all", "none"] = "flagged",
+    ax: Axes | None = None,
+) -> Figure:
+    r"""Plot the common items of a linking, target against transformed source estimates.
+
+    One panel for the location :math:`b` and one for the slope :math:`a`. Each point is a common
+    item: the target estimate on the x axis and the source estimate on the target scale,
+
+    .. math::
+
+        b_j^*=A\,b_j+B,\qquad a_j^*=a_j/A,
+
+    on the y axis (Kolen & Brennan, 2014), read from the ``table`` of
+    :func:`~flexpyirt.screen_common_items`. Without drift the points lie on the identity line up
+    to sampling error. The marks tell the items kept, those flagged but kept (``purify=False``,
+    or a purification that stopped early) and those removed. For a linking that was not
+    screened, use ``screen_common_items(..., purify=False)``.
+
+    Parameters
+    ----------
+    screening : CommonItemScreeningResult
+        Result of :func:`~flexpyirt.screen_common_items`.
+    parameter : {"a", "b"}, optional
+        Draw only the slopes or only the locations. Default: both, or only the locations when
+        every common item is a Rasch or PCM item (their slopes are all equal).
+    labels : {"flagged", "all", "none"}, default "flagged"
+        Items whose names are written: the flagged and the removed ones, every item or none.
+    ax : matplotlib Axes, optional
+        Axes to draw into; only for a single panel.
+
+    Returns
+    -------
+    matplotlib Figure
+        The figure holding the panels (``ax.figure`` when ``ax`` is given).
+
+    Raises
+    ------
+    MissingDependencyError
+        If matplotlib is not installed.
+    SpecificationError
+        If ``screening`` is not a :class:`~flexpyirt.CommonItemScreeningResult`, for an unknown
+        ``parameter`` or ``labels``, or for ``ax`` with two panels.
+    """
+    if not isinstance(screening, CommonItemScreeningResult):
+        raise SpecificationError(
+            "plot_common_items() needs the result of screen_common_items(), got "
+            f"{type(screening).__name__}; for a plain linking use "
+            "screen_common_items(..., purify=False)."
+        )
+    if parameter not in (None, "a", "b"):
+        raise SpecificationError(f"Unknown parameter={parameter!r}; use 'a', 'b' or None.")
+    if labels not in ("flagged", "all", "none"):
+        raise SpecificationError(f"Unknown labels={labels!r}; use 'flagged', 'all' or 'none'.")
+    plt = _pyplot()
+    table = screening.table
+    if parameter is not None:
+        shown = [parameter]
+    elif table["model"].isin(_FIXED_SLOPE_MODELS).all():
+        shown = ["b"]
+    else:
+        shown = ["b", "a"]
+    if ax is not None and len(shown) != 1:
+        raise SpecificationError("ax= draws a single panel; pass parameter='a' or parameter='b'.")
+    if ax is not None:
+        axes = [ax]
+        figure = ax.figure
+    else:
+        figure, grid_axes = plt.subplots(
+            1, len(shown), squeeze=False, figsize=(4.6 * len(shown), 4.6), layout="constrained"
+        )
+        axes = list(grid_axes.ravel())
+    for panel, name in zip(axes, shown, strict=True):
+        _common_item_panel(panel, table, name, labels)
+    handles, names = axes[0].get_legend_handles_labels()
+    _add_legend(axes[0], handles, names, max_rows=_LEGEND_ROWS, new_figure=ax is None)
+    return figure  # type: ignore[return-value]

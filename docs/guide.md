@@ -2358,6 +2358,19 @@ print(screened.table[["item", "difference_b", "rmsd", "flagged", "kept"]].round(
 linked_screened = screened.link  # the LinkResult on the kept items
 ```
 
+`plot_common_items()` draws this table: the transformed source estimates against the target
+estimates, one panel for the locations and one for the slopes. Items without drift lie on the
+diagonal up to sampling error; removed items, and items flagged but kept, have their own marks and
+are named:
+
+```python
+from flexpyirt.plotting import plot_common_items
+
+fig_common = plot_common_items(screened)
+```
+
+![Common items of a screened linking, target against source](images/plots/common_items.png)
+
 - `screened.table` has one row per common item under the final linking: transformed source and
   target slopes and locations, `log_ratio_a`, `difference_b`, `displacement`, `robust_z_a`,
   `robust_z_b`, `rmsd`, `flagged`, `kept` and `iteration_removed`. `history` gives $(A, B)$ and the
