@@ -3824,6 +3824,7 @@ plot_information(res, items=None, *, standard_error=False, group=None, theta=Non
 plot_expected_score(res, *, group=None, theta=None, ax=None) -> Axes
 plot_wright_map(res, data, *, group=None, item_names=None, method="EAP", n_bins=30) -> Figure
 plot_parameter_ellipses(res, x="d", y="a", *, items=None, group=None, radii=(1.0, 2.0), labels=True, ax=None) -> Axes
+plot_common_items(screening, *, parameter=None, labels="flagged", ax=None) -> Figure
 ```
 
 `from flexpyirt.plotting import ...` で使う。matplotlib（`pip install "flexpyirt[plot]"`）が必要で、
@@ -3838,6 +3839,7 @@ $[-4, 4]$ の 161 点。
 | `plot_expected_score` | テスト特性曲線。既定では群ごとに 1 本 | [`expected_score`](#expected_score)（`total`） |
 | `plot_wright_map` | 受検者の推定値の横向きヒストグラム（`n_bins` 区間）と項目の閾値を、$\theta$ 軸を共有して並べる | [`wright_map_table`](#wright_map_table) |
 | `plot_parameter_ellipses` | 項目ごとの `x` と `y` の推定値と、`radii` の各 $r$ について入れ子の楕円 $\{\xi:(\xi-\hat\xi)^\top\hat\Sigma^{-1}(\xi-\hat\xi)\le r^2\}$（マハラノビス半径。被覆確率は $1-e^{-r^2/2}$ で、1 と 2 なら 39% と 86%。凡例に示す）。内側ほど濃く塗る。群ごとに 1 色。`labels=` で項目名を書く。`vcov` があればどのモデルでも使える | [`item_parameter_covariance`](#item_parameter_covariance) |
+| `plot_common_items` | `screen_common_items()` の結果の共通項目: `target` の推定値に対する変換後の `source` の推定値（$b^*=Ab+B$、$a^*=a/A$）と対角線。位置と傾きの 2 パネル（すべて Rasch か PCM なら位置だけ。`parameter="a"` / `"b"` で 1 つ）。残した項目、フラグ付きで残した項目、外した項目で印を変える。`labels=` は名前を書く項目（`"flagged"`、`"all"`、`"none"`）。`ax=` は 1 パネルのとき | [`screen_common_items`](#screen_common_items)（`table`） |
 
 **例**
 

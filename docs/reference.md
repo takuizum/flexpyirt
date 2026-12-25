@@ -4136,6 +4136,7 @@ plot_information(res, items=None, *, standard_error=False, group=None, theta=Non
 plot_expected_score(res, *, group=None, theta=None, ax=None) -> Axes
 plot_wright_map(res, data, *, group=None, item_names=None, method="EAP", n_bins=30) -> Figure
 plot_parameter_ellipses(res, x="d", y="a", *, items=None, group=None, radii=(1.0, 2.0), labels=True, ax=None) -> Axes
+plot_common_items(screening, *, parameter=None, labels="flagged", ax=None) -> Figure
 ```
 
 Import with `from flexpyirt.plotting import ...`. Needs matplotlib (`pip install
@@ -4150,6 +4151,7 @@ Import with `from flexpyirt.plotting import ...`. Needs matplotlib (`pip install
 | `plot_expected_score` | Test characteristic curve, one line per group by default | [`expected_score`](#expected_score) (`total`) |
 | `plot_wright_map` | Horizontal histogram of the person scores (`n_bins` bins) beside the item thresholds, sharing the $\theta$ axis | [`wright_map_table`](#wright_map_table) |
 | `plot_parameter_ellipses` | Each item's estimates of `x` and `y` with nested ellipses $\{\xi:(\xi-\hat\xi)^\top\hat\Sigma^{-1}(\xi-\hat\xi)\le r^2\}$ for $r$ in `radii` (Mahalanobis radii; coverage $1-e^{-r^2/2}$, 39% and 86% for 1 and 2, shown in the legend), the inner one filled darker; one colour per group; `labels=` writes the item names. Any model with `vcov` | [`item_parameter_covariance`](#item_parameter_covariance) |
+| `plot_common_items` | The common items of a `screen_common_items()` result: transformed source estimates ($b^*=Ab+B$, $a^*=a/A$) against target estimates, with the identity line; one panel for locations and one for slopes (locations only when every item is Rasch or PCM; `parameter="a"` / `"b"` for one). Different marks for items kept, flagged but kept, and removed; `labels=` chooses the items named (`"flagged"`, `"all"`, `"none"`). `ax=` for a single panel | [`screen_common_items`](#screen_common_items) (`table`) |
 
 **Example**
 

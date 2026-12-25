@@ -28,6 +28,7 @@ FIGURES = {
     "wright_map": "fig_wright",
     "dif": "fig_dif",
     "parameter_ellipses": "ax_ellipses",
+    "common_items": "fig_common",
 }
 """File stem -> name of the Figure or Axes in the guide's namespace."""
 
