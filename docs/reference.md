@@ -155,13 +155,13 @@ Bock–Aitkin EM algorithm (Bock & Aitkin, 1981).
 | `item_names` | list[str], optional | Column names when `data` is an array |
 | `method` | `BAEM` / `MHRM` / `SOMALA`, optional | EM settings (default `BAEM()`), or [`MHRM`](#mhrm) for Metropolis–Hastings Robbins–Monro estimation or [`SOMALA`](#somala) for stochastic optimisation by MALA with minibatches (both need `key`; then `quadrature` is the quadrature of the result, used for its `loglik`, scores and other methods, and `se` is `"louis"` or `None`, the default `"oakes"` being read as `"louis"`) |
 | `quadrature` | `Quadrature`, optional | Quadrature grid (default: 61 points on $[-6, 6]$ for 1 factor, 31 per dimension for 2 factors, 15 per dimension for 3 factors) |
-| `se` | `"oakes"` / `"hessian"` / `"sandwich"` / `"crossprod"` / `"louis"` / `None` | Standard-error method (`"louis"` only with `method=MHRM()`: Louis' identity with Monte Carlo averages from the sampler at the estimate): the inverse observed information (`"oakes"`, `"hessian"`), the inverse cross-product of the per-pattern scores (`"crossprod"`, mirt `SE.type = "crossprod"`) or the robust sandwich covariance (`"sandwich"`, mirt `SE.type = "sandwich"`). All include the prior Hessian under MAP. With `weights`, `"sandwich"` is the design-based covariance $H^{-1}(\sum_i w_i^2 s_i s_i^\top)H^{-1}$ and `"crossprod"` uses $\sum_i w_i s_i s_i^\top$ (as mirt). `"sandwich"` and `"crossprod"` raise `SpecificationError` with `DavidianCurve` or `NormalMixture` and for bifactor and two-tier models. `None` skips it |
+| `se` | `"oakes"` / `"hessian"` / `"sandwich"` / `"crossprod"` / `"louis"` / `None` | Standard-error method (`"louis"` only with `method=MHRM()` or `method=SOMALA()`: Louis' identity with Monte Carlo averages from the sampler at the estimate): the inverse observed information (`"oakes"`, `"hessian"`), the inverse cross-product of the per-pattern scores (`"crossprod"`, mirt `SE.type = "crossprod"`) or the robust sandwich covariance (`"sandwich"`, mirt `SE.type = "sandwich"`). All include the prior Hessian under MAP. With `weights`, `"sandwich"` is the design-based covariance $H^{-1}(\sum_i w_i^2 s_i s_i^\top)H^{-1}$ and `"crossprod"` uses $\sum_i w_i s_i s_i^\top$ (as mirt). `"sandwich"` and `"crossprod"` raise `SpecificationError` with `DavidianCurve` or `NormalMixture` and for bifactor and two-tier models. `None` skips it |
 | `weights` | array (one number per row), optional | Sampling (survey) weights, finite and non-negative (mirt's `survey.weights`). The estimates maximize $\sum_i w_i\log L_i$. Weights are used as given (not rescaled); rows with weight 0 are ignored; integer weights are the same as repeating rows. `se="oakes"` / `"hessian"` / `"crossprod"` then estimate the inverse weighted information, which is valid for frequency weights only, not for sampling weights (a `FlexpyirtWarning` says so); use `se="sandwich"` |
 | `cluster` | array (one label per row), optional | Cluster label of each row (for example the school), any hashable values of one type (`1` mixed with `"1"` or `1.0`, and missing labels, raise `SpecificationError`), for the cluster-robust sandwich (`se="sandwich"` only, else `SpecificationError`). The weighted scores are summed within clusters and the middle matrix is $\frac{G}{G-1}\sum_c u_c u_c^\top$; at least two clusters are required |
 | `covariates` | DataFrame / 2-D array, optional | Person covariates of a latent regression declared with [`Model.with_latent_regression`](#modelwith_latent_regression): a DataFrame holding the declared columns, or an `(N, C)` array in their order; numeric and finite. Required for such a model and an error otherwise. Every `se` works, including `"sandwich"` with `weights` and `cluster` |
 | `n_starts` | int, default 1 | Number of starting values. Start 1 is the usual one; starts $2..M$ add $N(0, s^2)$ noise to every free parameter on its unconstrained scale (identity if unbounded, $\log$ of the distance to a single bound, $\operatorname{logit}$ between two bounds). All starts are estimated together; the result is the converged start with the highest log posterior (among all starts if none converged; ties within rounding go to the earliest start), and `FitResult.starts` lists them |
 | `start_scale` | float, default 0.5 | Standard deviation $s$ of the start perturbations |
-| `key` | JAX PRNG key, optional | Key of the start perturbations (e.g. `jax.random.key(0)`); required when `n_starts > 1`, and for the sampler of `method=MHRM()` (the fit is deterministic given the key) |
+| `key` | JAX PRNG key, optional | Key of the start perturbations (e.g. `jax.random.key(0)`); required when `n_starts > 1`, and for the sampler of `method=MHRM()` and `method=SOMALA()` (the fit is deterministic given the key) |
 | `progress` | bool, default `True` | Show the EM iteration, log-likelihood and largest parameter change on standard error while fitting (one line rewritten in place), then a summary line and a line while the standard errors are computed (with `n_starts > 1`, one line for all starts). The estimates are unchanged. `FitResult.dif()`, `dif_screen()`, `model_parallel_analysis()` and `dimensionality()` take the same argument and show the refit, round or replication |
 | `verbose` | bool or int, default `False` | Report the estimator's internal state through the standard `logging` logger `"flexpyirt"` (see [Verbose output](guide.md#verbose-output)). `1` (or `True`): one line per stage at `INFO` (data and model sizes; each EM run's convergence, iterations, log-likelihood, last change and time; starts, warmup, standard errors; the stages of `MHRM` and `SOMALA`). `2`: also one line per iteration at `DEBUG` (EM iteration with the log-likelihood increase and largest change, MH-RM cycle, SOMALA epoch). Without a configured handler the lines go to standard error. Independent of `progress`; the estimates are unchanged |
 | `track` | `"params"` / `None`, default `None` | `"params"` keeps the free parameters after every EM iteration, MH-RM cycle or SOMALA epoch in `FitResult.trace`, to see which parameters are still moving. With `BAEM` it needs memory for `max_iter` rows of the free parameters (`SpecificationError` above 256 MiB) and is not available with `EmpiricalHistogram`, `n_starts > 1`, adaptive QMC or item designs. The estimates are unchanged |
@@ -177,11 +177,15 @@ otherwise (JAX's default); flexpyirt never changes the setting. The comparisons 
 [`PrecisionWarning`](#precisionwarning) is emitted once per process in 32-bit mode, and once for a
 `float64` fit on a GPU or TPU. Every other function computes in the same way.
 
-**Warns**: `ConvergenceWarning` (`max_iter` reached, or SQUAREM fell back to plain EM frequently),
+**Warns**: `ConvergenceWarning` (`max_iter` reached, or SQUAREM fell back to plain EM frequently;
+with `MHRM` / `SOMALA`, `max_cycles` / `max_epochs` reached),
 `HeywoodWarning` (free asymptote within `1e-4` of its bound or free slope $|a| > 20$, or a
 degenerate `NormalMixture` component),
+[`FixedLatentWarning`](#fixedlatentwarning) (item parameters are fixed while the reference group's
+latent mean or variance stays fixed),
 `FlexpyirtWarning` (information matrix not positive definite, an anchor that is a single
-parameter, or `weights` together with `se="oakes"` / `"hessian"`).
+parameter, a fixed row of `table` that carries the `free_id` of free rows, or `weights` together
+with `se="oakes"` / `"hessian"` / `"crossprod"`).
 
 **Example**
 
@@ -218,7 +222,7 @@ Returned by `fit()`. Immutable.
 | `trace` | DataFrame / None | Free parameters per iteration (`fit(track="params")`, otherwise `None`): `iter` and one column per free parameter, named `item:param` (`group:item:param` when that is ambiguous), one row per row of `history`. For SOMALA the rows are the iterates, not the averaged estimate; for an exploratory MH-RM or SOMALA fit they are the values before reflection and rotation. Not saved by `to_json` |
 | `starts` | DataFrame / None | Multi-start fits (`fit(n_starts > 1)`): `start`, `loglik`, `log_posterior`, `converged`, `n_iter`, `best` (the start reported); `None` for one start. Not saved by `to_json` |
 | `vcov` | ndarray / None | Covariance matrix of the free parameters (in `free_id` order); None if `se=None` |
-| `se_method` | str / None | `"oakes"` / `"hessian"` / `"sandwich"` / `"crossprod"` / None |
+| `se_method` | str / None | `"oakes"` / `"hessian"` / `"sandwich"` / `"crossprod"` / `"louis"` / None |
 | `copulas` | DataFrame / None | Models with testlet copulas (`Model.with_copula`): one row per testlet (and group, with a `group` column, in a multiple-group model): `testlet`, `copula`, `items`, the dependence parameter `delta` with `delta_se`, and `kendall_tau` with `kendall_tau_se` (delta method; Kendall's $\tau$ of the bivariate copula with continuous margins, not of the discrete responses); `None` otherwise |
 
 A result fitted with `weights` shows the sum of the weights in `summary()`. Its `item_fit()`,
@@ -811,7 +815,7 @@ to_json(path=None, *, indent=2) -> str
 
 Serialize the fitted result to a strict RFC 8259 JSON string, and also write it (UTF-8) to `path`
 (`str` or `os.PathLike`) when `path` is given. Uses plain, versioned JSON (no `pickle`) with
-top-level `"format": "flexpyirt.FitResult"`, `"schema_version": 17` (files with versions 1–16 are
+top-level `"format": "flexpyirt.FitResult"`, `"schema_version": 22` (files with versions 1–21 are
 still read), and `"flexpyirt_version"`. Multidimensional results store their factor structure, and fits
 with an item design their design.
 Finite float64 values are written as `repr`-exact JSON numbers and non-finite values (`NaN`,
@@ -992,8 +996,10 @@ print(spec.fix_from(bank_irt, parameterization="irt").parameter_table(data).head
 model.with_factors(factors, *, correlated=True) -> Model
 ```
 
-Declare a confirmatory 2- or 3-dimensional loading pattern ([guide section 14](guide.md#14-confirmatory-multidimensional-models)).
-`factors` maps factor names (in order, 2 or 3 entries) to the items loading on each factor
+Declare a confirmatory loading pattern with 2 to 9 factors ([guide section 14](guide.md#14-confirmatory-multidimensional-models)).
+Product grids serve 2 or 3 factors, `Quadrature.qmc()` 4 to 6 (six need at least 16,384 points)
+and `Quadrature.adaptive_qmc()` up to 9.
+`factors` maps factor names (in order, 2 to 9 entries) to the items loading on each factor
 (an iterable of item names or a `str -> bool` callable). Cross-loadings are allowed; each factor
 must have at least one item, every model item must load on at least one factor, and unloaded
 slopes are fixed at `0`. Item parameters become `a1`…`aD`, `d` (or `d1`…). The latent
@@ -1349,7 +1355,7 @@ print(res_table.items[["item", "a"]].head(2))
 | `item_names` | Tuple of item names |
 | `is_multigroup` | Whether groups were declared with `with_groups()` |
 | `is_multidimensional` | Whether factors were declared with `with_factors()`, `with_bifactor()` or `with_two_tier()` |
-| `n_factors` | Number of latent factors (`1`, `2`, or `3`; `1 + S` for a bifactor model, `P + S` for a two-tier model) |
+| `n_factors` | Number of latent factors (`1` to `9`; `1 + S` for a bifactor model, `P + S` for a two-tier model) |
 | `bifactor` | Whether the model was declared with `with_bifactor()` |
 | `n_primary_factors` | Number of leading primary factors of a model declared with `with_two_tier()` (`0` otherwise) |
 | `quadrature_dimension` | Dimension of the grid the E-step integrates over (`2` for bifactor models, `P + 1` for two-tier models) |
@@ -1364,7 +1370,7 @@ print(res_table.items[["item", "a"]].head(2))
 | `regression_parameter_names()` | Names of the latent-regression coefficients (`beta_<name>`, or `beta_<name>_<m>` per factor) |
 | `design_params` | Item parameters given by the item design, in order of first appearance |
 | `anchor_items` | Anchor items of an exploratory model (empty otherwise) |
-| `items`, `fixed`, `latent`, `groups`, `equal`, `equal_items`, `priors`, `factors`, `correlated_factors`, `bifactor`, `n_primary_factors`, `latent_regression`, `item_design`, `design_features`, `copulas`, `exploratory` | The raw specification, the dataclass fields (rarely used directly) |
+| `items`, `fixed`, `latent`, `groups`, `equal`, `equal_items`, `priors`, `factors`, `correlated_factors`, `bifactor`, `n_primary_factors`, `latent_regression`, `item_design`, `design_features`, `copulas`, `exploratory`, `latent_priors` | The raw specification, the dataclass fields (rarely used directly) |
 
 ---
 
@@ -1557,7 +1563,7 @@ it is built (`SpecificationError`). Everything that evaluates `log_prob` works w
 model: estimation, standard errors, scoring, item fit, M2, local dependence, DIF, information,
 summed scores, multiple groups, priors and multidimensional models. ML and WLE scoring assume
 that a higher category means a higher $\theta$ for a positive slope. Not available:
-`link()` and `Model.fix_from(..., parameterization="irt")` (`SpecificationError`), and the free
+`link()`, `link_multiple()` and `Model.fix_from(..., parameterization="irt")` (`SpecificationError`), and the free
 latent variance that a model of only `Rasch` / `PCM` items gets by default (use
 `Model.with_latent(Normal(free_var=True))`).
 
@@ -1802,8 +1808,9 @@ print(restored.items.equals(res_brm.items))
 
 ## Priors
 
-Frozen dataclasses representing item-parameter priors on the natural parameter scale without a
-Jacobian term (as in mirt). Each validates its hyperparameters (`SpecificationError`), exposes
+Frozen dataclasses representing priors on the natural parameter scale without a Jacobian term
+(as in mirt): the first four for item parameters, `InverseWishartPrior` for the variance of a
+latent distribution. Each validates its hyperparameters (`SpecificationError`), exposes
 `support`, and provides `log_pdf(x) -> Array`.
 
 ### `NormalPrior`
@@ -2326,7 +2333,7 @@ whose `vcov` leaves out the slopes; link the unrotated fits to get them.
 | `weights` | 1-D array-like, optional | Non-negative weights normalized to sum to 1 (default: fitted latent distribution weights, or uniform when `nodes` is given without `weights`) |
 | `source_group`, `target_group` | str, optional | Group name when `source` or `target` is a multiple-group `FitResult` |
 | `tol` | float | Convergence tolerance on $\|\nabla F(A, B)\|_\infty$ (default `1e-10`) |
-| `max_iter` | int | Maximum Newton iterations (default `200`) |
+| `max_iter` | int | Maximum Newton iterations (default `200`; per stage for a robust loss) |
 | `loss` | `"squared"` / `"power"` / `"pseudo_huber"` | Loss applied to each category-curve difference $d$ of the Haebara criterion ([robust Haebara linking](guide.md#robust-haebara-linking)). `"squared"` (default) is $d^2$; `"power"` is $(d^2+\varepsilon)^{p/2}$; `"pseudo_huber"` is $2\delta^2(\sqrt{1+(d/\delta)^2}-1)$. A robust loss needs `method="haebara"` |
 | `power` | float | $p\in(0,2]$ of `loss="power"` (default `1.0`) |
 | `smoothing` | float | $\varepsilon>0$ of `loss="power"` (default `1e-3`) |
@@ -2336,8 +2343,8 @@ whose `vcov` leaves out the slopes; link the unrotated fits to get them.
 **Returns**: [`LinkResult`](#linkresult)
 
 **Raises**: `SpecificationError` (non-`FitResult` input,
-different numbers of factors, bifactor or two-tier input, multiple-group input without selecting a group, no common items,
-mismatched item kernels/categories on common items, invalid options/nodes/weights; for
+different numbers of factors, bifactor or two-tier input, a user-defined item model, multiple-group input without selecting a group, no common items,
+mismatched item kernels/categories on common items, invalid options/nodes/weights, `item_weights` with another method than `"haebara"`, naming an item that is not common, negative or all zero; for
 `"precision_weighted"` also a nominal or other unsupported common item, a fit without `vcov`, a mix of
 common items whose slopes are fixed in both fits with ones that are estimated, or $A\le0$).
 
@@ -2370,18 +2377,18 @@ Returned by `link()`, `link_chain()`, `LinkResult.inverse()` and (in `MultipleLi
 |---|---|---|
 | `A`, `B` | float / ndarray | Linear linking constants ($\theta^* = A\theta + B$, $A > 0$). For $D > 1$ factors, the `(D, D)` matrix $\mathbf A$ and the `(D,)` vector $\boldsymbol\beta$ |
 | `A_se`, `B_se` | float / ndarray | Delta-method standard errors from the implicit function theorem (Ogasawara, 2001), or NaN when unavailable; same shapes as `A`, `B` (0 for the structural zeros of a diagonal $\mathbf A$) |
-| `vcov` | ndarray / None | Asymptotic covariance matrix of `(A, B)`, `(2, 2)`; for $D > 1$ factors the `(D*D + D, D*D + D)` covariance of `(A.ravel(), B)`, of rank at most the number of free transformation parameters. `None` when `se=None` on a side with free common-item parameters, all common parameters are fixed, a fit is a rotated exploratory one, or $H_{cc}$ is not positive definite |
+| `vcov` | ndarray / None | Asymptotic covariance matrix of `(A, B)`, `(2, 2)`; for $D > 1$ factors the `(D*D + D, D*D + D)` covariance of `(A.ravel(), B)`, of rank at most the number of free transformation parameters. `None` when `se=None` on a side with free common-item parameters, all common parameters are fixed, a fit is a rotated exploratory one, the link did not converge, or $H_{cc}$ is not positive definite |
 | `criterion` | float | Minimized criterion value at `(A, B)` (NaN for `"precision_weighted"` and the moment methods of `link_multiple()`) |
-| `method` | `"stocking_lord"` / `"haebara"` / `"precision_weighted"` / `"mean_mean"` / `"mean_geometric_mean"` / `"likelihood"` / `"independent_likelihood"` | Method used (the last four only from `link_multiple()`) |
+| `method` | `"stocking_lord"` / `"haebara"` / `"precision_weighted"` / `"mean_mean"` / `"mean_geometric_mean"` / `"likelihood"` / `"independent_likelihood"` / `"joint_haebara"` | Method used (the last five only from `link_multiple()`) |
 | `symmetric` | bool | Whether the symmetric criterion was minimized |
 | `transformation` | `"diagonal"` / `"orthogonal"` / `"oblique"` | Family of $\mathbf A$ (always `"diagonal"` for one factor) |
 | `converged` | bool | Whether `grad_norm <= tol` was met |
 | `n_iter` | int | Number of Newton iterations taken |
 | `grad_norm` | float | $\|\nabla F(A, B)\|_\infty$ at `(A, B)` |
-| `loss` | `"squared"` / `"power"` / `"pseudo_huber"` | Loss of the Haebara criterion (`"squared"` for every other method) |
+| `loss` | `"squared"` / `"power"` / `"pseudo_huber"` | Loss of the Haebara criterion (`"haebara"`, or `"joint_haebara"` of `link_multiple()`; `"squared"` for every other method) |
 | `loss_parameters` | dict | `{"power": p, "smoothing": eps}` or `{"huber_scale": delta}`; empty for `"squared"` |
 | `item_weights` | dict | Weight of every common item (empty when none were given: 1 each) |
-| `common_items` | tuple[str, ...] | Source item names used as common items |
+| `common_items` | tuple[str, ...] | Source item names used as common items (empty after `inverse()`) |
 | `item_constants` | DataFrame / None | For `method="precision_weighted"` only: one row per location estimate (one per dichotomous item, one per category boundary or step of a graded or GPCM item), with `item`, `location` ($k$), the item's constant `u` and the location's `v`, their standard errors `u_se` and `v_se`, and the shares `u_weight` and `v_weight` of the precision weights. `v_weight` sums to 1 over the rows and `u_weight` over the items (the `u` columns repeat on an item's rows); a `v_weight` can be negative within a strongly correlated item. `None` for the other methods and after `inverse()` |
 | `items` | DataFrame | All source items transformed onto the target scale (`item`, `model`, `common`, internal slope–intercept parameters and display IRT thresholds `b` / `bk`); directly usable with `Model.fix_from()` |
 | `transform_theta(theta)` | scalar / ndarray / Series / DataFrame | Transform source-scale ability scores via $\theta^* = A\theta + B$ (`theta` and all `pv1..` columns of a scoring DataFrame; `se` $\mapsto A\,\mathrm{se}$, excluding linking error). For $D > 1$ factors: the `theta_<factor>` / `pv<m>_<factor>` columns or an array whose last axis has length $D$; `se_<factor>` is rescaled under a diagonal $\mathbf A$ and NaN otherwise |
@@ -2400,7 +2407,9 @@ the first form to the last: $A=\prod_kA_k$, $B=A_K(\cdots(A_2B_1+B_2)\cdots)+B_K
 Brennan, 2014, §6.4). Standard errors are by the delta method over every form's item parameters:
 a middle form enters two links, and its covariance matrix makes the links correlated (Battauz,
 2013; as `equateIRT::chainec()`). The result is a `LinkResult` usable with `irt_equate()` and
-`transform_theta()`; its `criterion` is NaN, `converged` is true only if every link converged
+`transform_theta()`; its `criterion` is NaN, `converged` is true only if every link converged,
+`n_iter` is the sum and `grad_norm` the largest over the links, `method`, `symmetric`, `loss`,
+`item_weights` and `common_items` are the first link's,
 and `items` are the first form's items on the last form's scale. Validated against equateIRT
 `chainec()`. Links of confirmatory multidimensional models (all with the same number of factors)
 compose as $\mathbf A=\mathbf A_K\cdots\mathbf A_1$, $\boldsymbol\beta=\mathbf A_K(\cdots(\mathbf
@@ -2491,11 +2500,14 @@ reduction to one factor (equateMultiple's results), exact recovery of known tran
 invariance to the choice of base form and numerical derivatives of its standard errors.
 
 **Raises**: `SpecificationError` (fewer than two forms, forms with different
-numbers of factors, a bifactor or two-tier model, a moment method for $D>1$ factors, an unknown
+numbers of factors, a bifactor or two-tier model, a user-defined item model, another method than
+`"haebara"` or `"stocking_lord"` for $D>1$ factors, `weights` without `nodes`, an unknown
 base, method, transformation or group, a common item that is not dichotomous or has different
 item models in two forms, forms not connected through common items; for the likelihood-based
 methods a form without `vcov`, a common item with a fixed slope or intercept, or a covariance
-matrix that is not positive definite; a robust loss with another method than `"joint_haebara"`).
+matrix that is not positive definite; a robust loss or `item_weights` with another method than
+`"joint_haebara"`; `item_weights` that name an unknown form or item, are negative, leave an item
+with a positive weight in fewer than two forms or leave the forms unconnected).
 
 **Warns**: `ConvergenceWarning` if a criterion or likelihood-based method does not converge;
 `FlexpyirtWarning` if a form is a rotated exploratory fit (as in [`link`](#link)) or if
@@ -3773,7 +3785,7 @@ enumeration of all response patterns, the unidimensional computation and numeric
 
 With `se=True` the table gains `equated_se`, the delta-method standard error (Ogasawara, 2001,
 2003) over the item parameters of both forms and, with `link=`, the linking constants and the
-common-item parameters they depend on (from `link()` / `link_chain()`). Each fit's `vcov` is
+common-item parameters they depend on (from `link()`, `link_chain()` or `link_multiple()`). Each fit's `vcov` is
 used; the same `FitResult` on both sides (or in the link) keeps its correlations, distinct fits
 are independent calibrations, and the populations' quadrature weights are held fixed. Validated
 against equateIRT `score(se = TRUE)` (true-score and observed-score, direct and chain links).
@@ -3788,15 +3800,15 @@ against equateIRT `score(se = TRUE)` (true-score and observed-score, direct and 
 | `new_group`, `old_group` | str, optional | Group of each form's parameters and population; required for a multiple-group fit |
 | `population` | `"new"` / `"old"` / `"synthetic"` | Population of observed-score equating: $w_1=1$, $w_1=0$ or $w_1=$ `synthetic_weight` (default `"new"`; observed-score method only) |
 | `synthetic_weight` | float, optional | Weight $w_1\in[0,1]$ of the new form's population; required with `population="synthetic"` and not allowed otherwise |
-| `se` | bool | Add the column `equated_se` (default `False`). Needs the fits' `vcov` and, with `link=`, a link from `link()` / `link_chain()` computed from fits with standard errors; otherwise `SpecificationError`. Not available for a rotated exploratory fit: use the unrotated one, which gives the same distributions |
+| `se` | bool | Add the column `equated_se` (default `False`). Needs the fits' `vcov` and, with `link=`, a link from `link()`, `link_chain()` or `link_multiple()` (also after `inverse()`) computed from fits with standard errors; otherwise `SpecificationError`. Not available for a rotated exploratory fit: use the unrotated one, which gives the same distributions |
 
 **Returns**: [`IRTEquatingResult`](#irtequatingresult)
 
 **Raises**: `SpecificationError` (unknown or duplicated items, missing or unknown group, fits with
 different numbers of factors, a bifactor or two-tier model, a `link` that is not a `LinkResult` of
 the same factors between these groups or lacks the new form's items, invalid `population` /
-`synthetic_weight`, or, for the true-score method, a multidimensional fit or a test characteristic
-curve that decreases),
+`synthetic_weight`, for the observed-score method a latent-regression fit, or, for the true-score
+method, a multidimensional fit or a test characteristic curve that decreases),
 `ConvergenceWarning` (the true-score solver did not converge).
 
 **Example**
@@ -3832,7 +3844,7 @@ Lord–Wingersky likelihood of its items over the group's fitted latent distribu
 family). For all items of a `Normal` fit it is the `probability` column of
 [`summed_score_table`](#summed_score_table). Columns `score`, `probability`. `group` is required
 for a multiple-group fit. Multidimensional fits are integrated over the $D$-dimensional quadrature
-grid; bifactor and two-tier fits are not supported.
+grid; bifactor, two-tier and latent-regression fits are not supported (`SpecificationError`).
 
 **Example**
 
@@ -3858,7 +3870,7 @@ the scale score $\min\{\max\{\text{slope}\cdot\theta+\text{intercept},\text{lowe
 `slope` must be positive; a missing bound is not applied (so an infinite $\theta$ gives an
 infinite scale score). Columns `score`, `theta`, `theta_se`, `scale_score`, `scale_score_se`
 ($\text{slope}\cdot$`theta_se`, not clipped) and `scale_score_rounded` (NumPy `round` to
-`n_digits`, half to even). Raises `SpecificationError` for a multidimensional model, unknown
+`n_digits`, half to even). Raises `SpecificationError` for a multidimensional or latent-regression model, unknown
 items or group, a non-positive `slope`, `lowest >= highest`, a negative `n_digits`, or (true
 score) a decreasing test characteristic curve.
 
@@ -3995,9 +4007,10 @@ Frozen dataclass returned by [`simulate_responses`](#simulate_responses).
 
 ## Plots
 
-The numbers behind the figures ([guide section 5](guide.md#plots)) come from three functions
-that return DataFrames; `flexpyirt.plotting` draws them with matplotlib. All raise
-`SpecificationError` for a multidimensional model.
+The numbers behind the figures ([guide section 5](guide.md#plots)) come from the functions
+below, which return DataFrames (`wright_map_table` a named tuple of two);
+`flexpyirt.plotting` draws them with matplotlib. All but `item_parameter_covariance` are for
+unidimensional models and raise `SpecificationError` for a multidimensional one.
 
 ### `item_probabilities`
 
@@ -4224,7 +4237,7 @@ Import with `from flexpyirt.plotting import ...`. Needs matplotlib (`pip install
 | Function | Draws | Numbers from |
 |---|---|---|
 | `plot_item_curves` | One panel per item: $P(Y=1\mid\theta)$ for dichotomous items, every category for polytomous items; the observed proportions as points when `data` is given; one curve per group for a multiple-group model (the DIF plot). `ax=` for a single item. `group=` are row labels used with `data` | [`item_probabilities`](#item_probabilities), [`empirical_item_curve`](#empirical_item_curve) |
-| `plot_information` | Test information, or the information of `items`; `standard_error=True` adds the SE on a second y axis (`ax.twinx()`). `group=` is a group name (default: every group) | [`test_information`](#test_information), [`item_information`](#item_information) |
+| `plot_information` | Test information, or the information of `items`; `standard_error=True` adds the SE on a second y axis (`ax.twinx()`; test information only, so not with `items`). `group=` is a group name (default: every group) | [`test_information`](#test_information), [`item_information`](#item_information) |
 | `plot_expected_score` | Test characteristic curve, one line per group by default | [`expected_score`](#expected_score) (`total`) |
 | `plot_wright_map` | Horizontal histogram of the person scores (`n_bins` bins) beside the item thresholds, sharing the $\theta$ axis | [`wright_map_table`](#wright_map_table) |
 | `plot_parameter_ellipses` | Each item's estimates of `x` and `y` with nested ellipses $\{\xi:(\xi-\hat\xi)^\top\hat\Sigma^{-1}(\xi-\hat\xi)\le r^2\}$ for $r$ in `radii` (Mahalanobis radii; coverage $1-e^{-r^2/2}$, 39% and 86% for 1 and 2, shown in the legend), the inner one filled darker; one colour per group; `labels=` writes the item names. Any model with `vcov` | [`item_parameter_covariance`](#item_parameter_covariance) |
@@ -4593,7 +4606,9 @@ parameter, or when `FitResult.aic` / `FitResult.bic` is accessed on a model with
 #### `ConvergenceWarning`
 
 EM did not converge within `max_iter`, or SQUAREM fell back to plain EM frequently (at least 5
-full fallbacks to $\theta_2$ and more than 50% of iterations).
+full fallbacks to $\theta_2$ and more than 50% of iterations). Also emitted when `MHRM` reaches
+`max_cycles` or `SOMALA` reaches `max_epochs`, and when a link or the true-score solver of
+`irt_equate()` does not converge.
 
 #### `HeywoodWarning`
 

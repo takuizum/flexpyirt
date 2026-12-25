@@ -257,10 +257,12 @@ res = fit(
 - **`method=MHRM(...)`**: EM の代わりに Metropolis–Hastings Robbins–Monro 法（Cai, 2010）で推定する。
   確認的・探索的な多次元モデルが対象（1 次元・bifactor・two-tier は不可）。`key=` が必要で、`se` は
   `"louis"`（既定の `"oakes"` は `"louis"` として扱う）か `None`。このとき `quadrature` は、結果の `loglik`・
-  得点・そのほかのメソッドにだけ使う。設定は [API リファレンス](reference.ja.md)を参照。
+  得点・そのほかのメソッドにだけ使う。`method=SOMALA(...)`（回答者のミニバッチによる確率的最適化。Oka,
+  Chen & Moustaki, 2025）も同じ使い方で、対象のモデルも同じ。どちらも `stopping` の規則で止まる
+  （既定は `"relative"` で、標準誤差を単位とする）。設定は [API リファレンス](reference.ja.md#mhrm)を参照。
 - **`quadrature`**: 潜在変数の求積格子。既定は等間隔 61 点・$[-6, 6]$（mirt の既定と同じ）。
   広げるべき場合は [13 節](#13-求積格子の選び方)。
-- **`se`**: `"oakes"`（既定）、`"hessian"`、`"sandwich"`、`"crossprod"`（`"louis"` は `MHRM` 専用）、`None`（計算しない）。
+- **`se`**: `"oakes"`（既定）、`"hessian"`、`"sandwich"`、`"crossprod"`（`"louis"` は `MHRM` と `SOMALA` 専用）、`None`（計算しない）。
   [6 節](#6-標準誤差)を参照。
 - **`n_starts`**、**`start_scale`**、**`key`**: 複数の初期値から一度に推定し、最もよい解を採る。
   [複数の初期値](#複数の初期値)を参照。
@@ -352,6 +354,7 @@ logging.getLogger("flexpyirt").removeHandler(handler)
 走らせ、目に見える負担はない。`verbose=2` は、端末での進捗の行と同じく反復ごとにホストへのコールバックを足す。
 `FitResult.bootstrap()`（段階、続いて複製ごと）と `rotate()` / `FitResult.rotate()`（基準値と局所解、続いて始点ごと）も
 `verbose` を取る。行の文面は版によって変わりうる。分析に使う数値は `FitResult.history` から取る。
+`fit(..., track="params")` とすると、反復ごとの自由パラメタが `FitResult.trace` に残る（まだ動いているパラメタがわかる）。
 
 ### 標本ウェイト
 
@@ -1566,7 +1569,7 @@ print(small_map.latent)
   `weight` はそれらの群を合わせた人数分の情報になる。
 - 事前分布とデータが極端に食い違うと、事後分布の山が 2 つになることがある。疑わしいときは初期値を変えて確かめる。
 - `Normal` の潜在分布で使える。因子が 2 つ以上のモデルでは `mean` だけ（因子名の辞書で因子ごとに指定できる）。
-  バイファクター・two-tier・探索的モデル、潜在回帰、項目デザイン、適応型 QMC、MH-RM、SOMALA では使えない。
+  バイファクター・two-tier・探索的モデル、潜在回帰、項目デザイン、テストレット・コピュラ、適応型 QMC、MH-RM、SOMALA では使えない。
   `dif()` と `dif_screen()` は、ほかの事前分布と同じく受け付けない。
 
 ## 12. ParameterTable を編集する
@@ -2578,7 +2581,8 @@ print(options[options["item"] == items[0]].round(3))
 | `flexpyirt.experimental.ExperimentalWarning` | 試験的な機能を使った（`BAEM(e_step_dtype=...)`、`flexpyirt.experimental` のギブスサンプラー） |
 | `SpecificationError` | 仕様とデータの矛盾（列の過不足、範囲外の値、観測されないカテゴリ、存在しない項目の固定、表や事前分布の不正な編集、群ラベルの不一致） |
 | `IdentificationError` | 尺度が識別できない（[8 節](#8-潜在分布と識別性)） |
-| `ConvergenceWarning` | `max_iter` までに収束しなかった、または SQUAREM が反復の 50% 超（5 回以上）で通常の EM に戻った |
+| `ConvergenceWarning` | `max_iter`（MH-RM は `max_cycles`、SOMALA は `max_epochs`）までに収束しなかった、または SQUAREM が反復の 50% 超（5 回以上）で通常の EM に戻った。リンクや `irt_equate()` の真値の解法が収束しなかった |
+| `FixedLatentWarning` | 項目パラメタを固定しているのに、基準群の潜在分布の平均か分散が固定のまま（[10 節](#10-固定項目パラメタ推定fipc)） |
 | `HeywoodWarning` | 自由な項目パラメタが有限の境界から `1e-4` 以内（3PL / 4PL で `g` が 0 付近、`u` が 1 付近など）、または自由な傾きが $\lvert a\rvert > 20$。`NormalMixture` の成分の退化。ポリコリック相関のペアが $\lvert\rho\rvert \to 1$ |
 | `NotPositiveDefiniteWarning` | ポリコリック相関行列が正定値でなく、平滑化した |
 | `ScreeningWarning` | `screen_common_items()` が、フラグの立った項目が残ったまま `min_items` か `max_iter` で止まった |

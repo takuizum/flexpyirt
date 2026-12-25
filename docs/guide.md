@@ -283,12 +283,15 @@ res = fit(
   for confirmatory and exploratory multidimensional models (not unidimensional, bifactor or
   two-tier models). It needs `key=`, takes `se="louis"` (the default `"oakes"` is read as
   `"louis"`) or `None`, and `quadrature` then only serves the result's `loglik`, scores and other
-  methods. See the [API reference](reference.md) for the settings.
+  methods. `method=SOMALA(...)` (stochastic optimisation with minibatches of respondents; Oka,
+  Chen & Moustaki, 2025) is used in the same way and for the same models. Both stop by the rule
+  named in `stopping` (`"relative"` by default, in units of the standard errors). See the
+  [API reference](reference.md#mhrm) for the settings.
 - **`quadrature`**: the latent-variable grid. The default is 61 equally spaced points on
   $[-6, 6]$ (mirt's default). See [section 13](#13-choosing-the-quadrature-grid) for when to
   widen it.
 - **`se`**: `"oakes"` (default), `"hessian"`, `"sandwich"`, `"crossprod"` (`"louis"` is for
-  `MHRM` only), or `None` (skip); see
+  `MHRM` and `SOMALA` only), or `None` (skip); see
   [section 6](#6-standard-errors).
 - **`n_starts`**, **`start_scale`**, **`key`**: estimate from several starting values at once and
   keep the best solution; see [Several starting values](#several-starting-values).
@@ -389,7 +392,9 @@ status line without breaking it. `verbose=0` and `verbose=1` run the same compil
 nothing measurable; `verbose=2` adds a host callback per iteration, as the progress line does in a terminal.
 `FitResult.bootstrap()` (the stages, then each replicate) and `rotate()` / `FitResult.rotate()`
 (the criterion and local minima, then each start) take `verbose` too. The wording of the lines
-may change between versions; for numbers to analyse, use `FitResult.history`.
+may change between versions; for numbers to analyse, use `FitResult.history`, and
+`fit(..., track="params")` to keep the free parameters of every iteration in `FitResult.trace`
+(which parameters are still moving).
 
 ### Sampling weights
 
@@ -1775,7 +1780,7 @@ print(small_map.latent)
   other starting values.
 - It needs `Normal` latent distributions. With two or more factors only `mean` is available (a
   dictionary of factor names sets it per factor). It is not available with bifactor, two-tier or
-  exploratory models, latent regression, item designs, adaptive QMC, MH-RM or SOMALA. `dif()` and
+  exploratory models, latent regression, item designs, testlet copulas, adaptive QMC, MH-RM or SOMALA. `dif()` and
   `dif_screen()` reject it, as they do other priors.
 
 ## 12. Editing the ParameterTable
@@ -2925,7 +2930,8 @@ print(options[options["item"] == items[0]].round(3))
 | `flexpyirt.experimental.ExperimentalWarning` | An experimental feature was used (`BAEM(e_step_dtype=...)`, the Gibbs samplers of `flexpyirt.experimental`) |
 | `SpecificationError` | The specification and data disagree (missing or extra columns, out-of-range values, unobserved categories, fixing an unknown item, invalid table or prior edits, unknown group labels) |
 | `IdentificationError` | The scale is not identified ([section 8](#8-latent-distributions-and-identification)) |
-| `ConvergenceWarning` | EM did not converge within `max_iter`, or SQUAREM fell back to plain EM on > 50% of iterations (at least 5 times) |
+| `ConvergenceWarning` | EM did not converge within `max_iter` (MH-RM within `max_cycles`, SOMALA within `max_epochs`), or SQUAREM fell back to plain EM on > 50% of iterations (at least 5 times); a link or the true-score solver of `irt_equate()` did not converge |
+| `FixedLatentWarning` | Item parameters are fixed while the reference group's latent mean or variance stays fixed ([section 10](#10-fixed-item-parameter-calibration-fipc)) |
 | `HeywoodWarning` | A free item parameter ended within `1e-4` of a finite bound (e.g. `g` near 0 or `u` near 1 in 3PL/4PL) or a free slope has $\lvert a\rvert > 20$; or a `NormalMixture` component is degenerate; or a polychoric pair is at $\lvert\rho\rvert \to 1$ |
 | `NotPositiveDefiniteWarning` | A polychoric matrix was not positive definite and was smoothed |
 | `ScreeningWarning` | `screen_common_items()` stopped at `min_items` or `max_iter` with items still flagged |
