@@ -283,15 +283,15 @@
   Haebara リンキング（He, Cui & Osterlind, 2015; Robitzsch, 2020。Jewsbury et al., 2026 のリンク）。1 因子、
   デルタ法の SE つき。V98a〜d（二乗損失への退化、R で作る参照値、ソース側に重みを掛けた sirt の
   `linking.haebara`、計算し直したリンクとの SE の比較）。
-- [ ] 共通項目がドリフトするときの定数の回復を二乗損失と比べ、`huber_scale` の既定値を 0.03 に決めた（V98e。
+- [x] 共通項目がドリフトするときの定数の回復を二乗損失と比べ、`huber_scale` の既定値を 0.03 に決めた（V98e。
   DESIGN §47.7、§47.8）。`screen_common_items()` のあとの二乗のリンクとも比べた
   （`validation/simulation/robust_linking/`。差が最もはっきりした条件を夜間のテストにした）。
-- [ ] 複数因子でのロバストな損失。すべての `transformation` とデルタ法の SE つき（V98f。参照実装はないので、独立な再計算、
+- [x] 複数因子でのロバストな損失。すべての `transformation` とデルタ法の SE つき（V98f。参照実装はないので、独立な再計算、
   退化、数値微分で確かめる。DESIGN §47.8）。
-- [ ] `screen_common_items(loss=)`: ロバストなリンクから測る共通項目の点検（V98g。DESIGN §47.8）。
-- [ ] `link_multiple(method="joint_haebara")`: 共通の項目パラメータを自由にした同時 Haebara リンキングとロバストな損失
+- [x] `screen_common_items(loss=)`: ロバストなリンクから測る共通項目の点検（V98g。DESIGN §47.8）。
+- [x] `link_multiple(method="joint_haebara")`: 共通の項目パラメータを自由にした同時 Haebara リンキングとロバストな損失
   （V107、sirt の `linking.haebara`。DESIGN §47.10）。
-- [ ] 共通項目の重み、`link(method="haebara")` と `link_multiple(method="joint_haebara")` の `item_weights=`
+- [x] 共通項目の重み、`link(method="haebara")` と `link_multiple(method="joint_haebara")` の `item_weights=`
   （V98h、V107。DESIGN §47.10）。
 - [x] 合意較正の第 2 段階（実験的、`flexpyirt.experimental.consensus_calibration`。DESIGN §47.11〜§47.19）: 各時期の
   2PL の事後ドローを、ロバストな Haebara リンクでドローごとに基準の時期にリンクし（アンカーは R-hat と平均–シグマ法の
@@ -299,15 +299,15 @@
   V102a〜b（結合を NumPy と共役ガウスモデルと、ドローごとのリンクを固定した推定での `link()` と照合）、V102d（アンカーの
   ドリフトのもとでの回復。slow）、V102c（全時期をまとめた多群 Gibbs 推定との一致。研究で、CI では走らせない。平均は一致し、
   リンクの目標の誤差を入れないとアンカーの SD は 15〜25% 小さすぎる。DESIGN §47.20）。
-- [ ] `consensus_calibration` でのリンクの目標の誤差（`target_uncertainty=True`。DESIGN §47.21）: アンカーと固有の項目の
+- [x] `consensus_calibration` でのリンクの目標の誤差（`target_uncertainty=True`。DESIGN §47.21）: アンカーと固有の項目の
   SD を、自由なリンクを持つ同時事後分布（V102 e）と、V102c のまとめた推定（研究。SD の比の中央値 1.00〜1.02）と比べる。
-- [ ] 多群の時期の合意較正（実験的。DESIGN §47.22）。V102f: 2 群の時期 2 つと、まとめた 4 群の Gibbs 推定との
+- [x] 多群の時期の合意較正（実験的。DESIGN §47.22）。V102f: 2 群の時期 2 つと、まとめた 4 群の Gibbs 推定との
   照合（slow）。
-- [ ] 段階反応の時期の合意較正（実験的。DESIGN §47.23）: V102g、自由なリンクを持つ同時事後分布およびまとめた Gibbs 推定
+- [x] 段階反応の時期の合意較正（実験的。DESIGN §47.23）: V102g、自由なリンクを持つ同時事後分布およびまとめた Gibbs 推定
   との照合（slow）。
-- [ ] ずれだけのリンクによる Rasch の時期の合意較正（実験的。DESIGN §47.24）: V102h、ずれを自由にした厳密な同時事後分布
+- [x] ずれだけのリンクによる Rasch の時期の合意較正（実験的。DESIGN §47.24）: V102h、ずれを自由にした厳密な同時事後分布
   およびまとめた Gibbs 推定との照合（slow）。
-- [ ] 途中の時期を経由するリンクを使う合意較正（`link_through=`。実験的。DESIGN §47.25）: V102i、木の形につないだ時期の
+- [x] 途中の時期を経由するリンクを使う合意較正（`link_through=`。実験的。DESIGN §47.25）: V102i、木の形につないだ時期の
   厳密な同時事後分布、および鎖の形の時期をまとめた Gibbs 推定との照合（slow）。
 - [ ] 未決（DESIGN §47.18、§47.22）: 合意較正では 3PL の時期。
 
@@ -389,13 +389,13 @@
   夜間の CI で通過）。
 - [x] `consensus_population`: 共通項目のある 3 時期をプールした推定 1 回と比べる。母集団で各項目を 1 回にする方法
   （`population="items"`）は一致し、論文の結合は過信（V101 g。`slow`。夜間の CI で通過）。
-- [ ] 段階 2 のドローごとのリンクを `consensus_population(..., links=link_periods(...))` に渡し、リンクの不確かさを
-  伝える（DESIGN §49.14）: 自由なリンクを持つ同時事後分布と比べる（V101 h。夜間の CI で通ったらチェック）。
+- [x] 段階 2 のドローごとのリンクを `consensus_population(..., links=link_periods(...))` に渡し、リンクの不確かさを
+  伝える（DESIGN §49.14）: 自由なリンクを持つ同時事後分布と比べる（V101 h）。
 
 ## 群の潜在分布への事前分布（DESIGN §53）
 
-- [ ] 段階 1: `Model.latent_prior(mean=, covariance=)` と `InverseWishartPrior`。1 次元の平均と分散、因子が 2 つ以上のモデルの
-  平均（V106。手元で通過。夜間の CI で通ったらチェック）。
+- [x] 段階 1: `Model.latent_prior(mean=, covariance=)` と `InverseWishartPrior`。1 次元の平均と分散、因子が 2 つ以上のモデルの
+  平均（V106）。
 - [ ] 段階 2: 因子が 2 つ以上のモデルの共分散行列（`CovariancePriorBlock`）。
 
 ## 継続的な作業
@@ -406,7 +406,7 @@
 - [x] CI のフルティアを所要時間のほぼ等しい 6 シャードに分割（`tests/durations.json`）。ジョブのタイムアウト
   （240 分）とテストごとのタイムアウト（`pytest-timeout`）を設け、`develop` の夜間実行とリリース PR で走らせる
   （#272、`.github/workflows/ci.yml`）。上で「夜間の CI で通ったら」と待っているチェックは、フルティアが通ったときに付ける。
-  直近の見直しは 2026-12-24。2026-12-23 の夜間実行（`f98c278`、4,788 件通過、1 件スキップ: `develop` にない文書のページ）と
+  直近の見直しは 2026-12-25。2026-12-24 の夜間実行（`ef3d565`、5,006 件通過、1 件スキップ: `develop` にない文書のページ）と
   照合した。
 - [x] $\boldsymbol\theta$ に線形な項目モデル（1 群、欠測なし）の、期待度数の表を使わない EM（#283、DESIGN §4.2、V104）。
 - [x] `Quadrature.qmc()` での 6 因子（16,384 点以上。#283、DESIGN §31 の 10 項、V105）。

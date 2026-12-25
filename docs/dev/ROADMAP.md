@@ -401,17 +401,17 @@ Each item is checked when its comparison passes the nightly CI.
   Jewsbury et al., 2026), one factor, with delta-method standard errors. V98a–d (reductions to
   the squared loss, a reference built in R, sirt's `linking.haebara` with a weight on the source
   study, standard errors against recomputed links).
-- [ ] Recovery of the constants when anchors drift, against the squared loss, and the default
+- [x] Recovery of the constants when anchors drift, against the squared loss, and the default
   `huber_scale` = 0.03 (V98e; DESIGN §47.7, §47.8), and against `screen_common_items()` followed by the
   squared link (`validation/simulation/robust_linking/`, with a nightly test of its clearest case).
-- [ ] The robust loss with several factors, every `transformation`, with delta-method standard
+- [x] The robust loss with several factors, every `transformation`, with delta-method standard
   errors (V98f; no reference implementation: an independent recomputation, reductions and
   numerical derivatives; DESIGN §47.8).
-- [ ] `screen_common_items(loss=)`: the common items screened from a robust link (V98g; DESIGN
+- [x] `screen_common_items(loss=)`: the common items screened from a robust link (V98g; DESIGN
   §47.8).
-- [ ] `link_multiple(method="joint_haebara")`: simultaneous Haebara linking with free common item
+- [x] `link_multiple(method="joint_haebara")`: simultaneous Haebara linking with free common item
   parameters and the robust losses (V107, sirt's `linking.haebara`; DESIGN §47.10).
-- [ ] Common-item weights, `item_weights=` in `link(method="haebara")` and
+- [x] Common-item weights, `item_weights=` in `link(method="haebara")` and
   `link_multiple(method="joint_haebara")` (V98h, V107; DESIGN §47.10).
 - [x] Consensus calibration, stage 2 (experimental, `flexpyirt.experimental.consensus_calibration`;
   DESIGN §47.11–§47.19): each period's 2PL posterior draws linked draw by draw onto a reference
@@ -421,16 +421,16 @@ Each item is checked when its comparison passes the nightly CI.
   the per-draw links against `link()` on fixed fits), V102d (recovery under anchor drift; slow) and
   V102c (agreement with a pooled multiple-group Gibbs fit; a study, not in CI: means agree, the
   anchors' SDs are 15–25% too small without the error of the links' target, DESIGN §47.20).
-- [ ] The error of the links' target in `consensus_calibration` (`target_uncertainty=True`; DESIGN §47.21): SDs of the
+- [x] The error of the links' target in `consensus_calibration` (`target_uncertainty=True`; DESIGN §47.21): SDs of the
   anchors and unique items against a joint posterior with free links (V102 e), and the pooled fit of V102c (a study:
   median SD ratios 1.00–1.02).
-- [ ] Consensus calibration of multiple-group periods (experimental; DESIGN §47.22). V102f:
+- [x] Consensus calibration of multiple-group periods (experimental; DESIGN §47.22). V102f:
   two two-group periods against one pooled four-group Gibbs fit (slow).
-- [ ] Consensus calibration of graded periods (experimental; DESIGN §47.23): V102g, against a joint posterior with
+- [x] Consensus calibration of graded periods (experimental; DESIGN §47.23): V102g, against a joint posterior with
   free links and against one pooled Gibbs fit (slow).
-- [ ] Consensus calibration of Rasch periods with shift-only links (experimental; DESIGN §47.24): V102h, against the
+- [x] Consensus calibration of Rasch periods with shift-only links (experimental; DESIGN §47.24): V102h, against the
   exact joint posterior with free shifts and one pooled Gibbs fit (slow).
-- [ ] Consensus calibration with links through an intermediate period (`link_through=`; experimental; DESIGN §47.25):
+- [x] Consensus calibration with links through an intermediate period (`link_through=`; experimental; DESIGN §47.25):
   V102i, against the exact joint posterior of a tree of periods and one pooled Gibbs fit of a chain (slow).
 - [ ] Open (DESIGN §47.18, §47.22): for consensus calibration 3PL periods.
 
@@ -539,13 +539,13 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
   `flexpyirt.experimental.population` (V101 d–f; pass in the nightly CI).
 - [x] `consensus_population`: three periods with anchors against one pooled fit; each item once in the population
   (`population="items"`) matches it, the paper's combination is overconfident (V101 g; `slow`, passes in the nightly CI).
-- [ ] Per-draw links of stage 2 in `consensus_population(..., links=link_periods(...))`, with the uncertainty of the links
-  (DESIGN §49.14): against a joint posterior with free links (V101 h; checked when it passes in the nightly CI).
+- [x] Per-draw links of stage 2 in `consensus_population(..., links=link_periods(...))`, with the uncertainty of the links
+  (DESIGN §49.14): against a joint posterior with free links (V101 h).
 
 ## Priors on a group's latent distribution (DESIGN §53)
 
-- [ ] Stage 1: `Model.latent_prior(mean=, covariance=)` and `InverseWishartPrior`: the mean and variance in one dimension,
-  and the means of models with two or more factors (V106; passes locally, to be checked when the nightly CI passes).
+- [x] Stage 1: `Model.latent_prior(mean=, covariance=)` and `InverseWishartPrior`: the mean and variance in one dimension,
+  and the means of models with two or more factors (V106).
 - [ ] Stage 2: the covariance matrix of models with two or more factors (`CovariancePriorBlock`).
 
 ## Ongoing
@@ -558,8 +558,8 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
 - [x] CI full tier in 6 shards of about equal duration (`tests/durations.json`), with a job timeout
   (240 min) and a per-test timeout (`pytest-timeout`), nightly on `develop` and on release PRs
   (#272; `.github/workflows/ci.yml`). The boxes above that wait for "the nightly CI" are checked
-  when the full tier passes. Last review of the boxes: 2026-12-24, against the nightly run of
-  2026-12-23 on `f98c278` (4,788 passed, 1 skipped: a documentation page that is not on `develop`).
+  when the full tier passes. Last review of the boxes: 2026-12-25, against the nightly run of
+  2026-12-24 on `ef3d565` (5,006 passed, 1 skipped: a documentation page that is not on `develop`).
 - [x] EM without the expected-count table for item models linear in $\boldsymbol\theta$ (one group,
   no missing responses; #283, DESIGN §4.2, V104).
 - [x] Six factors with `Quadrature.qmc()` (at least 16,384 points; #283, DESIGN §31 item 10, V105).
