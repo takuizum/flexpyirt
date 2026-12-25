@@ -149,12 +149,12 @@ Wright マップ、DIF を見るための群ごとの曲線も同じように描
 |---|---|
 | 項目モデル | Rasch、2PL、3PL、4PL、段階反応、（一般化）部分採点、名義反応。ユーザー定義のモデル |
 | モデルの構造 | アンカー項目でつなぐ多母集団、固定項目パラメタ推定（FIPC）、等値制約、確認的（2〜3 因子は直積求積格子、準モンテカルロ求積で 9 因子まで）・探索的（回転つき）・双因子・two-tier モデル、潜在回帰、項目デザイン（LLTM）、射影 IRT |
-| 推定 | Bock–Aitkin EM による周辺最尤推定（加速も可）、事前分布（MAP）、欠測、標本ウェイト。多次元モデルの Metropolis–Hastings Robbins–Monro 推定。標準誤差は Oakes の恒等式・Hessian・サンドイッチ推定量。ブートストラップ、Wald 検定、プロファイル尤度の区間、スコア検定 |
+| 推定 | Bock–Aitkin EM による周辺最尤推定（加速も可）、事前分布（MAP）、欠測、標本ウェイト。多次元モデルの Metropolis–Hastings Robbins–Monro（MH-RM）推定とミニバッチの確率的最適化（SOMALA）。標準誤差は Oakes の恒等式・Hessian・サンドイッチ推定量。ブートストラップ、Wald 検定、プロファイル尤度の区間、スコア検定 |
 | 潜在分布 | 正規、経験ヒストグラム、Davidian 曲線、混合正規 |
 | スコアリング | EAP、MAP、ML、WLE、plausible values、合計得点 EAP |
 | 適合度 | S-X2、infit / outfit、受検者適合度、$M_2$、局所依存 |
 | DIF | 尤度比検定・Wald 検定（アンカーの純化、効果量つき）。Mantel–Haenszel 法、ロジスティック回帰 |
-| リンキングと等化 | 標準誤差つきの Haebara・Stocking–Lord リンキング、共通項目のスクリーニング、IRT 真値等化・観測得点等化、素点-尺度得点変換表 |
+| リンキングと等化 | 標準誤差つきの Haebara・Stocking–Lord・精度加重リンキング、共通項目のスクリーニング、IRT 真値等化・観測得点等化、素点-尺度得点変換表 |
 | 情報量と図 | 項目・テスト情報量、信頼性、分類の正確さ。項目特性曲線、情報量の曲線、Wright マップ、パラメタの楕円 |
 | モデルを使わない分析 | ポリコリック相関、次元数、DETECT、DIMTEST、古典的項目分析（対になるパッケージ [flexpyctt](https://pypi.org/project/flexpyctt/) が提供する。flexpyirt と一緒に入る） |
 

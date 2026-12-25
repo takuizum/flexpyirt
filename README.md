@@ -153,12 +153,12 @@ correlate (see [standard errors](https://takuizum.github.io/flexpyirt/guide/#6-s
 |---|---|
 | Item models | Rasch, 2PL, 3PL, 4PL, graded response, (generalized) partial credit, nominal; user-defined models |
 | Model structure | multiple groups with anchor items, fixed item parameter calibration (FIPC), equality constraints, confirmatory (2–3 factors on product grids, up to 9 with quasi-Monte Carlo quadrature), exploratory (with rotation), bifactor and two-tier models, latent regression, item designs (LLTM), projective IRT |
-| Estimation | marginal maximum likelihood by Bock–Aitkin EM (optionally accelerated), priors (MAP), missing responses, sampling weights; Metropolis–Hastings Robbins–Monro estimation for multidimensional models; standard errors by Oakes' identity, the Hessian or the sandwich estimator; bootstrap, Wald tests, profile-likelihood intervals and score tests |
+| Estimation | marginal maximum likelihood by Bock–Aitkin EM (optionally accelerated), priors (MAP), missing responses, sampling weights; Metropolis–Hastings Robbins–Monro (MH-RM) and minibatch stochastic (SOMALA) estimation for multidimensional models; standard errors by Oakes' identity, the Hessian or the sandwich estimator; bootstrap, Wald tests, profile-likelihood intervals and score tests |
 | Latent distributions | normal, empirical histogram, Davidian curves, normal mixtures |
 | Scoring | EAP, MAP, ML, WLE, plausible values, summed-score EAP |
 | Fit | S-X2, infit / outfit, person fit, $M_2$, local dependence |
 | DIF | likelihood-ratio and Wald tests with anchor purification and effect sizes; Mantel–Haenszel and logistic regression |
-| Linking and equating | Haebara and Stocking–Lord linking with standard errors, common-item screening, IRT true-score and observed-score equating, raw-to-scale tables |
+| Linking and equating | Haebara, Stocking–Lord and precision-weighted linking with standard errors, common-item screening, IRT true-score and observed-score equating, raw-to-scale tables |
 | Information and plots | item and test information, reliability, classification accuracy; item curves, information curves, Wright maps, parameter ellipses |
 | Without a fitted model | polychoric correlations, number of dimensions, DETECT, DIMTEST, classical item analysis (from the companion package [flexpyctt](https://pypi.org/project/flexpyctt/), installed with flexpyirt) |
 

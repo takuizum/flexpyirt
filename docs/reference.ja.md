@@ -131,7 +131,8 @@ theta = np.linspace(-3, 3, 7)
 ```text
 fit(spec, data, *, group=None, table=None, item_names=None, method=None,
     quadrature=None, se="oakes", weights=None, cluster=None, covariates=None,
-    n_starts=1, start_scale=0.5, key=None, progress=True, verbose=False) -> FitResult
+    n_starts=1, start_scale=0.5, key=None, progress=True, verbose=False,
+    track=None) -> FitResult
 ```
 
 Bock–Aitkin EM による周辺最尤推定（事前分布を付けた場合は Bayes modal / MAP 推定。Bock & Aitkin, 1981）。
@@ -154,6 +155,7 @@ Bock–Aitkin EM による周辺最尤推定（事前分布を付けた場合は
 | `key` | JAX の PRNG キー, 任意 | 初期値の摂動のキー（例: `jax.random.key(0)`）。`n_starts > 1` のとき、および `method=MHRM()` のサンプラーに必須（推定はキーを与えれば決定的） |
 | `progress` | bool, 既定 `True` | 推定中に EM の反復回数、対数尤度、パラメータの最大変化量を標準エラー出力の 1 行に上書きしながら表示し、終わると要約行を、標準誤差の計算中はその旨を表示する（`n_starts > 1` のときはすべての初期値をまとめて 1 行）。推定値は変わらない。`FitResult.dif()`、`dif_screen()`、`model_parallel_analysis()`、`dimensionality()` も同じ引数を取り、実行中の再推定・ラウンド・反復を表示する |
 | `verbose` | bool か int, 既定 `False` | 推定の内部状態を標準の `logging` のロガー `"flexpyirt"` に報告する（[詳細な報告](guide.ja.md#詳細な報告)）。`1`（または `True`）: 段階ごとに 1 行を `INFO` で（データとモデルの大きさ、各 EM 実行の収束・反復数・対数尤度・最後の変化量・時間、初期値、ウォームアップ、標準誤差、`MHRM` と `SOMALA` の段階）。`2`: さらに反復ごとに 1 行を `DEBUG` で（EM の反復と対数尤度の増分・最大変化量、MH-RM のサイクル、SOMALA のエポック）。ハンドラを設定していなければ標準エラー出力に出る。`progress` とは独立で、推定値は変わらない |
+| `track` | `"params"` / `None`, 既定 `None` | `"params"` は、EM の反復・MH-RM のサイクル・SOMALA のエポックごとの自由パラメタを `FitResult.trace` に残す。どのパラメタがまだ動いているかを調べるのに使う。`BAEM` では自由パラメタを `max_iter` 行分保持するメモリが要り（256 MiB を超えると `SpecificationError`）、`EmpiricalHistogram`、`n_starts > 1`、適応的 QMC、項目デザインでは使えない。推定値は変わらない |
 
 **戻り値**: [`FitResult`](#fitresult)
 
@@ -198,6 +200,7 @@ res_array = fp.fit(spec, data.to_numpy(), item_names=items, se=None)
 | `dtype` | str | 推定の浮動小数点の精度: `"float64"`（JAX の `jax_enable_x64` が有効）または `"float32"` |
 | `n_warmup_iter` | int | `BAEM(warmup_dtype="float32")` の `float32` ウォームアップの反復回数（ウォームアップなしでは 0）。`n_iter`・`n_em_evaluations`・`history` には数えない |
 | `history` | DataFrame | `iter`, `loglik`, `log_posterior`（その反復に入るときの値。反復ごとに単調非減少）, `max_change`, `em_evaluations`（累積 EM 写像評価回数）, `safeguard`（SQUAREM の安全装置が発動したか、Anderson 加速がやり直したか） |
+| `trace` | DataFrame / None | 反復ごとの自由パラメタ（`fit(track="params")` のとき。それ以外は `None`）: `iter` と、自由パラメタごとに 1 列。列名は `item:param`（重なるときは `group:item:param`）で、`history` の 1 行に 1 行が対応する。SOMALA の行は各エポックの反復値で、平均した推定値ではない。MH-RM・SOMALA の探索的モデルでは、符号の反転と回転の前の値。`to_json` には保存しない |
 | `starts` | DataFrame / None | 複数の初期値の推定（`fit(n_starts > 1)`）: `start`, `loglik`, `log_posterior`, `converged`, `n_iter`, `best`（この結果の初期値）。初期値が 1 つなら `None`。`to_json` には保存しない |
 | `vcov` | ndarray / None | 自由パラメタの共分散行列（`free_id` 順）。`se=None` なら None |
 | `se_method` | str / None | `"oakes"` / `"hessian"` / `"sandwich"` / `"crossprod"` / None |

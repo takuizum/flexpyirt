@@ -139,7 +139,8 @@ theta = np.linspace(-3, 3, 7)
 ```text
 fit(spec, data, *, group=None, table=None, item_names=None, method=None,
     quadrature=None, se="oakes", weights=None, cluster=None, covariates=None,
-    n_starts=1, start_scale=0.5, key=None, progress=True, verbose=False) -> FitResult
+    n_starts=1, start_scale=0.5, key=None, progress=True, verbose=False,
+    track=None) -> FitResult
 ```
 
 Marginal maximum likelihood (or Bayes modal / MAP when priors are attached) estimation with the
@@ -163,6 +164,7 @@ Bock–Aitkin EM algorithm (Bock & Aitkin, 1981).
 | `key` | JAX PRNG key, optional | Key of the start perturbations (e.g. `jax.random.key(0)`); required when `n_starts > 1`, and for the sampler of `method=MHRM()` (the fit is deterministic given the key) |
 | `progress` | bool, default `True` | Show the EM iteration, log-likelihood and largest parameter change on standard error while fitting (one line rewritten in place), then a summary line and a line while the standard errors are computed (with `n_starts > 1`, one line for all starts). The estimates are unchanged. `FitResult.dif()`, `dif_screen()`, `model_parallel_analysis()` and `dimensionality()` take the same argument and show the refit, round or replication |
 | `verbose` | bool or int, default `False` | Report the estimator's internal state through the standard `logging` logger `"flexpyirt"` (see [Verbose output](guide.md#verbose-output)). `1` (or `True`): one line per stage at `INFO` (data and model sizes; each EM run's convergence, iterations, log-likelihood, last change and time; starts, warmup, standard errors; the stages of `MHRM` and `SOMALA`). `2`: also one line per iteration at `DEBUG` (EM iteration with the log-likelihood increase and largest change, MH-RM cycle, SOMALA epoch). Without a configured handler the lines go to standard error. Independent of `progress`; the estimates are unchanged |
+| `track` | `"params"` / `None`, default `None` | `"params"` keeps the free parameters after every EM iteration, MH-RM cycle or SOMALA epoch in `FitResult.trace`, to see which parameters are still moving. With `BAEM` it needs memory for `max_iter` rows of the free parameters (`SpecificationError` above 256 MiB) and is not available with `EmpiricalHistogram`, `n_starts > 1`, adaptive QMC or item designs. The estimates are unchanged |
 
 **Returns**: [`FitResult`](#fitresult)
 
@@ -213,6 +215,7 @@ Returned by `fit()`. Immutable.
 | `dtype` | str | Floating-point precision of the fit: `"float64"` (JAX's `jax_enable_x64` on) or `"float32"` |
 | `n_warmup_iter` | int | Iterations of the `float32` warmup of `BAEM(warmup_dtype="float32")` (0 without warmup); not counted in `n_iter`, `n_em_evaluations` or `history` |
 | `history` | DataFrame | `iter`, `loglik`, `log_posterior` (at the parameters entering the iteration; non-decreasing across iterations), `max_change`, `em_evaluations` (cumulative EM map evaluations), `safeguard` (whether the SQUAREM safeguard fired or Anderson acceleration restarted) |
+| `trace` | DataFrame / None | Free parameters per iteration (`fit(track="params")`, otherwise `None`): `iter` and one column per free parameter, named `item:param` (`group:item:param` when that is ambiguous), one row per row of `history`. For SOMALA the rows are the iterates, not the averaged estimate; for an exploratory MH-RM or SOMALA fit they are the values before reflection and rotation. Not saved by `to_json` |
 | `starts` | DataFrame / None | Multi-start fits (`fit(n_starts > 1)`): `start`, `loglik`, `log_posterior`, `converged`, `n_iter`, `best` (the start reported); `None` for one start. Not saved by `to_json` |
 | `vcov` | ndarray / None | Covariance matrix of the free parameters (in `free_id` order); None if `se=None` |
 | `se_method` | str / None | `"oakes"` / `"hessian"` / `"sandwich"` / `"crossprod"` / None |

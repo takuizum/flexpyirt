@@ -15,7 +15,7 @@ welcome on [GitHub Issues](https://github.com/takuizum/flexpyirt/issues).
 
 | | flexpyirt | R mirt | mirt (Python) | IRTorch | py-irt | girth |
 |---|---|---|---|---|---|---|
-| Estimation | MML, Bock–Aitkin EM (SQUAREM, Anderson acceleration); MH-RM for multidimensional models | EM, MH-RM, MCEM / QMCEM, SEM | EM (SQUAREM), MH-RM, MCEM / QMCEM, Gibbs, GVEM (Rust core) | MML and JML by gradient descent, (variational) autoencoders | variational inference (Pyro) | MML, JML, conditional ML |
+| Estimation | MML, Bock–Aitkin EM (SQUAREM, Anderson acceleration); MH-RM and SOMALA (minibatches) for multidimensional models | EM, MH-RM, MCEM / QMCEM, SEM | EM (SQUAREM), MH-RM, MCEM / QMCEM, Gibbs, GVEM (Rust core) | MML and JML by gradient descent, (variational) autoencoders | variational inference (Pyro) | MML, JML, conditional ML |
 | Item models | Rasch, 2PL, 3PL, 4PL, GRM, GPCM, PCM, nominal | these and many more | these and more (5PL, rating scale, nested logit, GGUM, CDMs) | 1–3PL, GRM, GPCM, nominal, nested logit, spline / neural-network models | 1PL, 2PL, 4PL | Rasch, 1–3PL, GRM, PCM, GGUM |
 | Multiple groups, DIF | ✓ | ✓ | ✓ | — | — | — |
 | Fixed item parameter calibration | ✓ | ✓ | ✓ | — | — | — |
@@ -23,7 +23,7 @@ welcome on [GitHub Issues](https://github.com/takuizum/flexpyirt/issues).
 | Latent density: histogram / Davidian / normal mixture | ✓ / ✓ / ✓ | ✓ / ✓ / ✓ | — | — | — | — |
 | Multidimensional | exploratory and confirmatory (up to 9 factors with quasi-Monte Carlo quadrature), bifactor, two-tier | exploratory and confirmatory, bifactor, two-tier | exploratory and confirmatory, bifactor | several latent variables | — | multidimensional 2PL and GRM |
 | Fit: $M_2$ / S-X2 / local dependence | ✓ / ✓ / ✓ | ✓ / ✓ / ✓ | ✓ / ✓ / ✓ | — / — / Q3 | — | — |
-| Standard errors of item parameters | Oakes, Hessian (exact by autodiff), sandwich, cross-product, Louis (MH-RM), bootstrap | many, incl. Oakes, Louis, sandwich | Louis / Oakes, sandwich, cross-product, bootstrap | — | — | bootstrap |
+| Standard errors of item parameters | Oakes, Hessian (exact by autodiff), sandwich, cross-product, Louis (MH-RM, SOMALA), bootstrap | many, incl. Oakes, Louis, sandwich | Louis / Oakes, sandwich, cross-product, bootstrap | — | — | bootstrap |
 | Scoring | EAP, MAP, ML, WLE, plausible values, summed-score EAP | the same and more | EAP, MAP, ML, WLE, plausible values | ML, EAP, MAP, neural network | — | ML, MAP, EAP |
 | GPU | ✓ (JAX) | — | ✓ (PyTorch, optional) | ✓ (PyTorch) | — | — |
 | Checked numerically against R mirt | ✓ ([accuracy and validation](accuracy.md)) | (reference) | — | — | — | — |
