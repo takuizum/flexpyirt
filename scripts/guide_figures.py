@@ -31,6 +31,7 @@ FIGURES = {
     "parameter_ellipses": "ax_ellipses",
     "latent_density": "ax_density",
     "common_items": "fig_common",
+    "local_dependence": "fig_dependence",
 }
 """File stem -> name of the Figure or Axes in the guide's namespace."""
 

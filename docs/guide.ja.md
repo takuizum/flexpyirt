@@ -2348,6 +2348,18 @@ report = dimensionality(df, key=jax.random.key(2), fit=res, n_replications=20)
 print(report)
 ```
 
+`plot_local_dependence()` は、すべてのペアの統計量をヒートマップで描く。既定は Q3\* で、`statistic="q3"` / `"cramer_v"` も選べ、
+`jsi()` の結果も渡せる。濃い赤のかたまりは、$\theta$ のほかに何かを共有する項目の組を示す。ここではモデルが正しいので、
+かたまりはない。色の幅は絶対値の最大に合わせるので、模様より先にカラーバーの値を読む。
+
+```python
+from flexpyirt.plotting import plot_local_dependence
+
+fig_dependence = plot_local_dependence(ld)
+```
+
+![項目ペアの Q3* のヒートマップ](images/plots/local_dependence.png)
+
 - `FitResult.local_dependence()` は、すべてのペアについて Yen の Q3（EAP スコアによる残差の相関）、Q3\*（Q3 から
   ペア全体の平均を引いたもの）、Chen & Thissen の LD $X^2$ / $G^2$ を mirt の `residuals()` と同じく求める。Q3\* や
   $X^2$ が大きいペアは、$\theta$ 以外の何か（共通の問題文、テストレット、第 2 の次元）を共有している可能性がある。
