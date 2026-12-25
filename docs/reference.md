@@ -2339,7 +2339,10 @@ mismatched item kernels/categories on common items, invalid options/nodes/weight
 common items whose slopes are fixed in both fits with ones that are estimated, or $A\le0$).
 
 **Warns**: `ConvergenceWarning` if `max_iter` is reached before `grad_norm <= tol`;
-`FlexpyirtWarning` if the standard errors are left out because a fit is rotated.
+`FlexpyirtWarning` if the standard errors are left out because a fit is rotated, or if the
+covariance matrix of a common item is unusable because its calibration has diverged. The warning
+names the items; the constants and standard errors are returned as computed, but the standard errors
+cannot be trusted (see [Diverged common items](guide.md#diverged-common-items)).
 
 **Example**
 
@@ -2492,6 +2495,9 @@ matrix that is not positive definite; a robust loss with another method than `"j
 **Warns**: `ConvergenceWarning` if a criterion or likelihood-based method does not converge;
 `FlexpyirtWarning` if a form is a rotated exploratory fit (as in [`link`](#link)) or if
 `"joint_haebara"` stops at a point that is not a strict minimum; the standard errors are NaN then.
+Also `FlexpyirtWarning`, as in [`link`](#link), if the covariance matrix of a common item is
+unusable, or if a method that averages slopes and difficulties meets a slope smaller than its
+standard error.
 
 **Example**
 

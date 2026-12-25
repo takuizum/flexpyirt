@@ -11406,6 +11406,34 @@ graded items, 20 common items, noise on the parameters as in stage 1, 32 item se
    `huber_scale_noise`; (c) errors rather than a warned fallback in 2; (d) which aim leads the choice of
    $c$: the regret (towards 1) or the standard errors (towards 1.5).
 
+26. **Common items with an unusable covariance matrix (#397).** 
+    When the calibration of a common item has diverged, its block $\mathbf V_j$ of `vcov` is without bound, and the
+    delta method (§47.6, §35) passes it on without a sign: the constants look normal and the SEs are in the
+    hundreds. `link()` and `link_multiple()` name such items in a `FlexpyirtWarning`. Constants, SEs and defaults do
+    not change.
+
+    1. *Rule for the curves.* $\sigma^2_{jk}(\theta)=\nabla P_{jk}(\theta)^\top\mathbf V_j\nabla P_{jk}(\theta)$ is the
+       delta-method variance of a category curve. A quantity in $[0,1]$ has a variance of at most $1/4$, so the
+       linearization has failed when $\sum_qw_q\sigma^2_{jk}(\theta_q)>1/4$ for a category. The limit is not a tuning
+       constant. A negative variance (beyond the square root of the machine epsilon, relative to the sum of the
+       absolute terms) and values that are not finite count too.
+    2. *Averaged over the latent distribution, not pointwise.* At a point in the tail an ordinary very easy or very
+       hard item can have $\sigma>1/2$, but such points have almost no weight in the criterion or in the SEs.
+    3. *The points are those where the link evaluates the curves.* On its own nodes even a diverged item is
+       determined: the data fix the probabilities there. Its steep curve is undetermined between them, and that is
+       where the other form's nodes fall after the transformation. `link()` checks the source at
+       $A^{-1}(\theta_q-B)$ and the target at $\theta_q$ (with `symmetric=True` also at the source's nodes and their
+       images); `link_multiple()` checks every form at the nodes of all forms. Without convergence $(A,B)$ mean
+       nothing, and `link()` uses each form's own grid.
+    4. *Methods that average $a$ and $b=-d/a$* (`link_multiple()` with one factor: `"haebara"`, `"stocking_lord"`,
+       `"mean_mean"`, `"mean_geometric_mean"`) also need the linearization of $1/a$. It has failed when the slope's SE
+       exceeds the slope.
+    5. *Not checked.* `"precision_weighted"`, `"likelihood"` and `"independent_likelihood"` weight an item by its
+       precision, so a diverged item has a weight of almost 0; negative and non-finite variances are errors there
+       already. Items with an `item_weights` of 0, rotated fits and fits without `vcov` are not checked.
+       `link_chain()` and `inverse()` take over links that have already warned.
+    6. *Tests:* `tests/test_link_unusable_items.py`.
+
 ## 48. Precision-weighted linking (#315)
 
 `link(source, target, method="precision_weighted")` estimates the linking constants from the

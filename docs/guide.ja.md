@@ -1964,6 +1964,14 @@ print(linked_sl.transform_theta(src_res.score(src_df.iloc[:3])).round(3))
   項目は傾きが $1/A$ になる）。`linked.transform_theta()` はスカラー・配列・Series・採点 DataFrame（`theta`、`se`、
   plausible values `pv1..`）を変換し、$(A, B)$ を既知として扱う（変換後の `se` はリンキング誤差を含まない）。
 
+### 発散した共通項目
+
+共通項目の推定が発散していると（`fit()` が `HeywoodWarning` を出した場合。たとえば傾きが 170）、その項目の共分散行列は
+事実上際限なく大きい。リンキング係数は普通に見えても、標準誤差は数百になったり NaN になったりする。このとき `link()` と
+`link_multiple()` は、項目名を挙げて `FlexpyirtWarning` を出す。`items=` でその項目を除くか、
+[事前分布](#11-事前分布と-map-推定)や固定したパラメタで推定し直す。ロバストな損失では解決しない。抑えられるのは
+ずれた曲線の影響で、大きすぎる共分散行列の影響ではない。
+
 ### ロバストな Haebara リンキング
 
 パラメータがドリフトした少数の共通項目は、二乗の規準をそちらへ引き寄せる。`method="haebara"` で `loss=` を指定すると、
@@ -2521,7 +2529,7 @@ print(options[options["item"] == items[0]].round(3))
 | `NotPositiveDefiniteWarning` | ポリコリック相関行列が正定値でなく、平滑化した |
 | `ScreeningWarning` | `screen_common_items()` が、フラグの立った項目が残ったまま `min_items` か `max_iter` で止まった |
 | `MissingDependencyError` | 任意の依存パッケージがない（`flexpyirt.plotting` の matplotlib） |
-| `FlexpyirtWarning` | 情報行列が正定値でない（SE が NaN）、アンカーが 1 パラメタだけ、MAP 推定で `aic` / `bic` を参照した、または平行分析の反復（またはモデルに基づくシミュレーション）を飛ばした |
+| `FlexpyirtWarning` | 情報行列が正定値でない（SE が NaN）、アンカーが 1 パラメタだけ、リンクの共通項目の推定が発散している（[15 節](#発散した共通項目)）、MAP 推定で `aic` / `bic` を参照した、または平行分析の反復（またはモデルに基づくシミュレーション）を飛ばした |
 
 すべての例外は `flexpyirt.errors.FlexpyirtError`、警告は `flexpyirt.errors.FlexpyirtWarning` を継承する。
 `SpecificationError` と `IdentificationError` は `ValueError` でもある。

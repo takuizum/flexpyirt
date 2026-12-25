@@ -58,6 +58,7 @@
   "test_latent_prior": 120.0,
   "test_latent_regression": 256.9,
   "test_link_multidim_chain": 129.3,
+  "test_link_unusable_items": 150.0,
   "test_link_multiple": 359.4,
   "test_link_multiple_multidim": 431.8,
   "test_logitnormal_prior": 143.3,
