@@ -3225,8 +3225,8 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
    `group` 列）。
 
 5. **描画関数**（`flexpyirt.plotting`。既定の $\theta$ 格子は $[-4,4]$ の 161 点で、`theta=` で変える）。
-   - `plot_item_curves(res, items=None, *, data=None, group=None, n_bins=10, theta=None,
-     item_names=None, ax=None) -> Figure`: 項目ごとに 1 パネル（1 行 3 個）。2 値項目は $P_{j1}$、
+   - `plot_item_curves(res, items=None, *, data=None, group=None, n_bins=5,
+     leave_item_out=True, theta=None, item_names=None, ax=None) -> Figure`: 項目ごとに 1 パネル（1 行 3 個）。2 値項目は $P_{j1}$、
      多値項目は全カテゴリ。`data` があれば `empirical_item_curve()` の点。多群の推定結果では各パネルに
      群ごとの曲線を描く（色が群、線種がカテゴリ）。これが **DIF の図**。`ax=` は 1 項目を既存の Axes に
      描く（`ax` の Figure を返す）。`group=` は `data` と一緒に使う行ラベルで、曲線は常に全群を描く。
@@ -3267,6 +3267,89 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
    作らない。テストは表が `res.vcov` と一致すること、描いた楕円が表と一致することを確かめる。範囲外:
    IRT パラメタ化（$b=-d/a$。`b_se` と同じくデルタ法が要る）、潜在分布のパラメタの楕円、項目をまたぐ
    共分散。
+
+7. **診断の図（第 1 段。2026-12-24 に設計、項目 8 は実装済み）。** 項目 2〜6 は推定した 1 つのモデルを描く。項目 8〜11 は、
+   これまで表でしか見られなかった結果を描く: 共通項目のドリフト、DIF の効果、局所依存、潜在分布。項目 1 の
+   決まりはそのまま守る（数値は公開関数か結果オブジェクトから取る、描画関数は薄く、`layout="constrained"`、
+   Agg でのスモークテスト、`FitResult` には何も保存せず `schema_version` は変えない）。新しい公開関数は
+   `expected_score_difference()` と `latent_density()` の 2 つで、`flexpyirt.curves` に置く。
+   **既定で全群。** どちらも `group` 列を返し、群を指定しなければ全（焦点）群を返す
+   （`item_parameter_covariance()` と同じ）。`item_probabilities()` は今までどおり群の名前を必須とする。
+   **第 1 段の範囲外**: $D_j(\theta)$ の信頼帯と共通項目の誤差棒（デルタ法が要る。元の表にこれらの標準誤差は
+   ない）、潜在密度に重ねる受検者得点のヒストグラム（EAP は縮小しているので潜在分布の推定にならない）、
+   局所依存の図の臨界値の印（Q3* に一律の基準はない。Christensen, Makransky & Horton, 2017）。
+
+8. **共通項目: `plot_common_items(screening, *, parameter=None, labels="flagged", ax=None) ->
+   Figure`。**
+   `CommonItemScreeningResult`（§22）を受け取り、その `table` だけを読む。位置 $b$ と傾き $a$ の 2 パネルで、
+   x 軸は目標側の推定値、y 軸は変換後の元側の推定値（$b_j^*=Ab_j+B$、$a_j^*=a_j/A$）。両軸の範囲と縮尺を
+   そろえ、$y=x$ の線を引く。$A$ と $B$ が何であっても、ドリフトのない項目は標本誤差の範囲でこの線に乗る。
+   印は `kept` と `flagged` から 3 種類: 残した項目、フラグが付いたまま残した項目（`purify=False`、または純化が
+   途中で止まったとき）、除いた項目。`labels` は `"flagged"`（後の 2 種類に名前を付ける）、`"all"`、`"none"`。
+   - 共通項目がすべて Rasch か PCM のときは傾きのパネルを描かない。全部の点が $(1,1/A)$ に重なるため。
+     `ax=` を渡せるのは、このときか、1 パネルだけ描く `parameter="a"` / `"b"` のとき（引数は
+     `parameter: Literal["a", "b"] | None = None`。`None` は両方）。
+   - 受け取るのは点検の結果だけで、`LinkResult` は受け取らない。ふつうのリンクでも
+     `screen_common_items(purify=False)` で同じ表が得られる。閾値の線は引かない。`robust_z` と `rmsd` は
+     $y=x$ からの距離ではないので、どの統計量でも判定は印で示す。
+
+9. **DIF の効果: `expected_score_difference(result, theta, *, items=None, focal=None)` と
+   `plot_dif_effects(result, items=None, *, level="item", focal=None, density="focal", theta=None,
+   ax=None) -> Figure`。** `dif_effect_sizes()`（§16.22）の被積分関数
+   $$D_{fj}(\theta)=E_{fj}(\theta)-E_{rj}(\theta),\qquad E_{gj}(\theta)=\sum_kk\,P_{gjk}(\theta)$$
+   （焦点群 − 基準群。基準群は最初の群）と、`items` についての和 $D_f(\theta)=\sum_jD_{fj}(\theta)$（DTF）。
+   `result` は `dif_effect_sizes()` と同じく 1 次元の多群の `FitResult` か `DIFScreenResult`（その `fit`）で、
+   `focal` と `items` の検査も同じ。縦長形式で、列は `group`（焦点群）、`level`（`"item"` / `"test"`）、
+   `item`（テストの行は `"test"`）、`theta`、`reference`、`focal`（2 つの期待得点）、`difference`。テストの行は
+   各焦点群の最後に置く。`items` の既定は全項目。
+   - 図は項目ごとに 1 パネルで y 軸を共有し、焦点群ごとに 1 本の線と 0 の線を引く。背景に、効果量の重みになる
+     潜在密度（`density="focal"` か `"reference"`。`latent_density()` から）を、目盛りのない第 2 の y 軸で塗る。
+     受検者のいないところで $D$ が大きいだけなら、それが見て分かる。凡例に `dif_effect_sizes(density=)` の
+     符号つき・符号なしの効果量を書く。`level="test"` は DTF の 1 パネルを描く。`ax=` は 1 パネルのときだけ。
+   - 図の既定の項目: `DIFScreenResult` では `flagged_items`。`FitResult` では、基準群と描く焦点群のどれかで
+     パラメタの推定値が違う項目（等値制約の項目は $D\equiv0$）。1 つもなければ、そう伝える `SpecificationError`。
+     テストの水準は、`items` を渡さない限り常に全項目の和をとる。等値制約の項目が足すのは 0 である。
+   - 群ごとの曲線そのものを見せる `plot_item_curves()` を補う図である。
+
+10. **局所依存: `plot_local_dependence(result, *, statistic=None, group=None, annotate=False,
+    ax=None) -> Figure`。** モデルの項目順に並べた項目 × 項目のヒートマップ。
+    - `LocalDependenceResult`: `statistic` は `"q3_star"`（既定）、`"q3"`、`"cramer_v"`（符号つき）。`pairs` から
+      取り、対称に描く。既定を Q3* にするのは、モデルが正しいとき Q3 の中心は 0 ではなく約 $-1/(J-1)$ だから
+      （Yen, 1993）。群ごとに 1 パネルで色の尺度は共通。`group` で 1 群を選べる。
+    - `JSIResult`: `"jsi"`（既定。`matrix`。対称ではなく、行が除いた項目、列が影響を受けた項目で、軸ラベルに書く）
+      か `"folded"`（`pairs`。対称）。群がないので `group=` はエラー。
+    - 発散型の色を使い、範囲は描くパネル全体の $\pm\max|\cdot|$ とする。白が 0 になる。対角と NaN のセル
+      （両方に回答した人がいない組、自由な傾きのない項目）は灰色。`annotate=True` で値を書く。もう一方の
+      クラスの `statistic` を渡すと `SpecificationError`。
+
+11. **潜在密度: `latent_density(res, theta=None, *, group=None)` と `plot_latent_density(res, *,
+    group=None, theta=None, normal_reference=False, ax=None) -> Axes`。** 列は `group`、`theta`、`density`。
+    `theta=None` なら推定に使った格子の節点で返す。
+    - `Normal`、`DavidianCurve`、`NormalMixture`: 推定値での連続な密度
+      $\varphi(\theta;\mu_g,\sigma_g^2)$、$f_k(\theta;\mu_g,\sigma_g^2,\boldsymbol\phi_g)$（§16.4）、
+      $\sum_c\pi_{gc}\varphi(\theta;\mu_{gc},\sigma_{gc}^2)$（§16.7）。平均と分散は `FitResult.latent` の `mean` と
+      `var` に一致する。格子の重みを間隔で割った値は使わない。格子の上で正規化されていて、格子の端の位置に
+      左右されるため。
+    - `EmpiricalHistogram`: あるのは節点の重みだけである。間隔 $h$ の等間隔の格子で、
+      $\theta\in[\theta_q-h/2,\theta_q+h/2)$ なら $f_g(\theta)=w_{gq}/h$、格子の外では 0 とする。積分は 1 になり、図では
+      階段状に描く。平均は `FitResult.latent` と同じで、分散は $h^2/12$ だけ大きい。平滑化はしない。凹凸は
+      推定値そのものの性質だから。等間隔でない格子では `SpecificationError`。
+    - `normal_reference=True` は、同じ平均と分散の正規密度を破線で重ねる。非正規性を目で判断するため。
+    - 多次元モデルと潜在回帰（§34）では `SpecificationError`。潜在回帰の密度は共変量で変わり、推定結果は共変量を
+      保存していない。
+
+12. **項目 7〜11 の照合（V108、予定）。** float64 で、既存の参照値だけを使う。R は走らせ直さない。
+    - `expected_score_difference()`: V48 の 2 群のケースの mirt `probtrace()` から求めた
+      $\sum_kk(P_{fjk}-P_{rjk})$ と $10^{-10}$ で一致。V49 の格子での $\sum_qw_qD_{fj}(\theta_q)$ と
+      $\sum_qw_q|D_{fj}(\theta_q)|$ を、項目とテストについて mirt の `DRF()` の値と V49 の許容誤差で照合。
+    - `latent_density()`: Davidian は、mirt の推定値での V19 の格子上の密度をその和で割り、mirt の事前分布の
+      重み（`mirt_builtin.prior`）と V19 と同じ $10^{-12}$ で照合。正規と混合正規は `scipy.stats.norm` と $10^{-12}$ で
+      一致。パラメトリックな分布はどれも積分が 1 で、平均と分散が `FitResult.latent` に一致
+      （`scipy.integrate.quad`、$10^{-8}$）。ヒストグラムは $h f_g(\theta_q)$ が `latent_weights` に等しく、全体の
+      質量が 1（$10^{-12}$）。
+    - 描画関数: 描いたデータが表と等しいこと、既定の項目とパネル、上のエラー。
+    **作業の順番**（1 つずつ PR にする）: 項目 8（新しい数値なし）、11（その密度が 9 の背景になる）、9、10。
+    それぞれで `docs/dev/API.md`、ガイド、リファレンスのページを更新する。
 
 ## 22. 共通項目の点検と項目パラメータドリフト（#105）
 
@@ -9630,6 +9713,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - Yates, A. (1987). *Multivariate exploratory data analysis: A perspective on exploratory factor analysis*. State University of New York Press.
 - Yen, W. M. (1981). Using simulation results to choose a latent trait model. *Applied Psychological Measurement*, 5(2), 245–262.
 - Yen, W. M. (1984). Effects of local item dependence on the fit and equating performance of the three-parameter logistic model. *Applied Psychological Measurement*, 8(2), 125–145.
+- Yen, W. M. (1993). Scaling performance assessments: Strategies for managing local item dependence. *Journal of Educational Measurement*, 30(3), 187–213.
 - Yu, Y., & Meng, X.-L. (2011). To center or not to center: That is not the question—An ancillarity–sufficiency interweaving strategy (ASIS) for boosting MCMC efficiency. *Journal of Computational and Graphical Statistics*, 20(3), 531–570.
 - Zhang, D., & Davidian, M. (2001). Linear mixed models with flexible distributions of random effects for longitudinal data. *Biometrics*, 57, 795–802.
 - Zhang, J. (2007). Conditional covariance theory and DETECT for polytomous items. *Psychometrika*, 72(1), 69–91.
