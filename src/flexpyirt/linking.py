@@ -239,22 +239,55 @@ def _no_finite_variance(res: FitResult, fid: dict[str, np.ndarray], items: Seque
     return not bool(np.any(np.isfinite(np.diag(np.asarray(res.vcov))[ids])))
 
 
+def _undetermined_slopes(
+    res: FitResult, est: dict[str, np.ndarray], fid: dict[str, np.ndarray], items: Sequence[str]
+) -> list[str]:
+    """Items whose slope has a standard error above the slope itself (one factor)."""
+    if res.vcov is None:
+        return []
+    variances = np.diag(np.asarray(res.vcov, dtype=np.float64))
+    lookup = dict(res._model.items)
+    found = []
+    for name in items:
+        params = res._model.item_kernel(lookup[name]).param_names
+        if "a" not in params:
+            continue
+        k = params.index("a")
+        if fid[name][k] >= 0 and variances[int(fid[name][k])] > est[name][k] ** 2:
+            found.append(name)
+    return found
+
+
+@dataclass(frozen=True)
+class _LinkSide:
+    """One fit of a link, for :func:`_warn_unusable`: its common items and the unusable ones."""
+
+    label: str
+    res: FitResult
+    est: dict[str, np.ndarray]
+    fid: dict[str, np.ndarray]
+    used: Sequence[str]
+    unusable: Sequence[str]
+
+
 def _warn_unusable(
     what: str,
-    sides: Sequence[tuple[str, FitResult, dict[str, np.ndarray], Sequence[str], Sequence[str]]],
+    sides: Sequence[_LinkSide],
     *,
     no_errors: bool,
+    undetermined: bool,
     stacklevel: int,
 ) -> None:
     """Warn when the errors of the link ``what`` cannot be trusted or are missing (#397).
 
-    ``sides`` holds ``(label, fit, free ids, common items, unusable items)`` of each fit.
     ``no_errors`` says that the solver converged and yet the link has no standard errors for a
-    reason that no other warning has given.
+    reason that no other warning has given. ``undetermined`` says that the standard error of a
+    slope constant :math:`A>0` exceeds :math:`A` (one factor), so that the linearization of
+    :math:`1/A` has failed.
     """
-    missing = [label for label, res, fid, used, _ in sides if _no_finite_variance(res, fid, used)]
+    missing = [s.label for s in sides if _no_finite_variance(s.res, s.fid, s.used)]
     named = "; ".join(
-        f"{label}: {list(bad)}" for label, _, _, _, bad in sides if bad and label not in missing
+        f"{s.label}: {list(s.unusable)}" for s in sides if s.unusable and s.label not in missing
     )
     messages = []
     if missing:
@@ -277,6 +310,15 @@ def _warn_unusable(
             f"{what} converged, but its standard errors cannot be computed, so the solution is "
             "unusable: the criterion has no strict minimum there. A common item with an extreme "
             "slope can cause this; check the slopes of the common items and the linking constants."
+        )
+    if undetermined and not messages:
+        slopes = [(s.label, _undetermined_slopes(s.res, s.est, s.fid, s.used)) for s in sides]
+        where = "; ".join(f"{label}: {names}" for label, names in slopes if names)
+        hint = f" The slopes of these common items are not determined: {where}." if where else ""
+        messages.append(
+            f"The constants of {what} are unusable: the standard error of A exceeds A.{hint} "
+            "Leave such items out with items=, calibrate them again with a prior or fixed "
+            "parameters, or use a method that compares curves."
         )
     for message in messages:
         warnings.warn(message, FlexpyirtWarning, stacklevel=stacklevel + 1)
@@ -1671,8 +1713,8 @@ def link(
         (not finite, a negative variance, or a response probability with an average variance above
         1/4, which no probability can have; DESIGN.md §47.26). The warning names the items; the
         estimates and standard errors are returned as computed. Also if the whole covariance matrix
-        of a fit is not finite, or if the solver converged but the standard errors cannot be
-        computed.
+        of a fit is not finite, if the solver converged but the standard errors cannot be computed,
+        or if the standard error of ``A`` exceeds ``A`` (one factor).
     ConvergenceWarning
         If ``max_iter`` is reached before the gradient tolerance.
     """
@@ -1968,10 +2010,11 @@ def link(
         _warn_unusable(
             f"link({method!r})",
             [
-                ("source", source, src_fid, src_used, src_bad),
-                ("target", target, tgt_fid, tgt_used, tgt_bad),
+                _LinkSide("source", source, src_est, src_fid, src_used, src_bad),
+                _LinkSide("target", target, tgt_est, tgt_fid, tgt_used, tgt_bad),
             ],
             no_errors=converged and has_free and vcov_out is None,
+            undetermined=n_factors == 1 and bool(np.any(np.asarray(a_se) > np.asarray(a_const))),
             stacklevel=3,  # +1 for full_precision
         )
 
@@ -2594,6 +2637,7 @@ def _warn_unusable_forms(
     constants: Sequence[tuple[Any, Any]],
     *,
     no_errors: bool,
+    undetermined: bool,
     stacklevel: int,
 ) -> None:
     """Warn about the common items of ``link_multiple()`` that :func:`_unusable_items` finds.
@@ -2601,7 +2645,7 @@ def _warn_unusable_forms(
     ``used`` holds the common items of each form, ``grids`` its nodes and weights on its own scale
     and ``constants`` its ``(A, B)`` (the last iterate if the solver did not converge). Every
     form's items are checked at the nodes of all forms, or at its own nodes if the constants are
-    not usable. ``no_errors``: see :func:`_warn_unusable`.
+    not usable. ``no_errors`` and ``undetermined``: see :func:`_warn_unusable`.
     """
     if any(res._rotation is not None or res.vcov is None for _, res, _, _ in forms):
         return
@@ -2616,8 +2660,14 @@ def _warn_unusable_forms(
         est, fid = _extract_item_table(res, gname)
         own = [(_to_form_scale(p, *constants[t]), w) for p, w in base_grids] or [grids[t]]
         bad = _unusable_items(res, est, fid, used[t], grids=own)
-        sides.append((f"form {name!r}", res, fid, used[t], bad))
-    _warn_unusable("link_multiple()", sides, no_errors=no_errors, stacklevel=stacklevel + 1)
+        sides.append(_LinkSide(f"form {name!r}", res, est, fid, used[t], bad))
+    _warn_unusable(
+        "link_multiple()",
+        sides,
+        no_errors=no_errors,
+        undetermined=undetermined,
+        stacklevel=stacklevel + 1,
+    )
 
 
 def _link_multiple_multidim(
@@ -2733,6 +2783,7 @@ def _link_multiple_multidim(
         [(node_arr[t], weight_arr[t]) for t in range(n_forms)],
         [transformations[t] for t in range(n_forms)],
         no_errors=converged and vcov is None,
+        undetermined=False,
         stacklevel=4,  # +1 for full_precision
     )
     names = [f[0] for f in forms]
@@ -3041,9 +3092,9 @@ def link_multiple(
     FlexpyirtWarning
         If a form is a rotated exploratory fit, or the solution of ``"joint_haebara"`` is not a
         strict local minimum (possible for ``power`` below 1); the standard errors are NaN then.
-        Also if the covariance matrix of a common item is unusable, or the standard errors cannot
-        be computed, as in :func:`link` (not for the likelihood-based methods, which weight the
-        items by their precision).
+        Also if the covariance matrix of a common item is unusable, the standard errors cannot be
+        computed, or that of ``A`` exceeds ``A``, as in :func:`link` (not for the likelihood-based
+        methods, which weight the items by their precision).
     """
     check_precision()
     forms = _resolve_forms(results, groups)
@@ -3375,6 +3426,7 @@ def link_multiple(
             [(float(a_all[t]), float(b_all[t])) for t in range(n_forms)],
             # joint_haebara has its own warning for a point that is not a strict minimum.
             no_errors=converged and vcov is None and method != "joint_haebara",
+            undetermined=bool(np.any(a_se > a_all)),
             stacklevel=3,  # +1 for full_precision
         )
 

@@ -2343,8 +2343,8 @@ common items whose slopes are fixed in both fits with ones that are estimated, o
 covariance matrix of a common item is unusable because its calibration has diverged. The warning
 names the items; the constants and standard errors are returned as computed, but the standard errors
 cannot be trusted (see [Diverged common items](guide.md#diverged-common-items)). Also
-`FlexpyirtWarning` if a fit's whole covariance matrix is not finite, or if the solver converged but
-the standard errors cannot be computed.
+`FlexpyirtWarning` if a fit's whole covariance matrix is not finite, if the solver converged but
+the standard errors cannot be computed, or if the standard error of $A$ exceeds $A$ (one factor).
 
 **Example**
 
@@ -2498,7 +2498,7 @@ matrix that is not positive definite; a robust loss with another method than `"j
 `FlexpyirtWarning` if a form is a rotated exploratory fit (as in [`link`](#link)) or if
 `"joint_haebara"` stops at a point that is not a strict minimum; the standard errors are NaN then.
 Also `FlexpyirtWarning`, as in [`link`](#link), if the covariance matrix of a common item is
-unusable or the standard errors cannot be computed (not for the likelihood-based methods, which
+unusable, the standard errors cannot be computed, or that of $A$ exceeds $A$ (not for the likelihood-based methods, which
 weight the items by their precision).
 
 **Example**

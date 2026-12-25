@@ -174,6 +174,29 @@ def test_multidimensional_links_name_the_item() -> None:
     assert len(found) == 1 and "form 'b': ['i7']" in found[0]
 
 
+@pytest.mark.parametrize("method", ["mean_mean", "mean_geometric_mean"])
+def test_a_standard_error_above_the_constant_warns(method: Any) -> None:
+    """A slope without information ruins A although the item's curve is determined."""
+    good = _calibration(3)
+
+    def flat(v: np.ndarray) -> np.ndarray:
+        return np.diag([1e8, v[1, 1]])
+
+    # A slope of 400 puts every node far from the item's location: its curve does not vary.
+    parameters = good.parameters.copy()
+    rows = parameters["item"] == "i4"
+    parameters.loc[rows & (parameters["param"] == "a"), "estimate"] = 400.0
+    parameters.loc[rows & (parameters["param"] == "d"), "estimate"] = -1e5
+    bad = _with_item_block(replace(good, parameters=parameters), "i4", flat)
+    forms = {"old": _calibration(2), "new": bad}
+    res, found = _messages(lambda: link_multiple(forms, method=method, items=ITEMS[1:]))
+    link_new = res.links["new"]
+    assert link_new.A_se > link_new.A
+    assert len(found) == 1
+    assert "standard error of A exceeds A" in found[0]
+    assert "form 'new': ['i4']" in found[0]
+
+
 def test_an_imprecise_slope_does_not_warn() -> None:
     """A slope's standard error above the slope is imprecision, not failure."""
     good = _calibration(3)
