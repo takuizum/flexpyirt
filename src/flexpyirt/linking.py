@@ -1116,7 +1116,9 @@ class LinkResult:
             :func:`link_multiple`.
         """
         if self._fits is None:
-            raise SpecificationError("inverse() needs a LinkResult made by link() or link_chain().")
+            raise SpecificationError(
+                "inverse() needs a LinkResult made by link(), link_chain() or link_multiple()."
+            )
         d = self._dimension
         kappa = jnp.asarray(self._kappa(), dtype=float)
         inv = np.asarray(inverse_constants(kappa, d), dtype=np.float64)
@@ -1612,9 +1614,9 @@ def link(
     Parameters
     ----------
     source : FitResult
-        Fitted unidimensional model on the source (new) scale.
+        Fitted model on the source (new) scale.
     target : FitResult
-        Fitted unidimensional model on the target (base) scale.
+        Fitted model on the target (base) scale, with the same number of factors.
     items : iterable of str or mapping of str to str, optional
         Common items to link on. Default (``None``) uses all items sharing the same name in
         ``source`` and ``target``. Pass a ``{source_item: target_item}`` mapping when common items
