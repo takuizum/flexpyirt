@@ -2699,16 +2699,15 @@ def _link_multiple_multidim(
             _fits=(res, base_fit),
             _n_forms=n_forms,
         )
-    if converged:
-        _warn_unusable_forms(
-            forms,
-            [[item for item in common if t in item_forms[item]] for t in range(n_forms)],
-            [(node_arr[t], weight_arr[t]) for t in range(n_forms)],
-            [transformations[t] for t in range(n_forms)],
-            curves=True,
-            check_slopes=False,
-            stacklevel=4,  # +1 for full_precision
-        )
+    _warn_unusable_forms(
+        forms,
+        [[item for item in common if t in item_forms[item]] for t in range(n_forms)],
+        [(node_arr[t], weight_arr[t]) for t in range(n_forms)],
+        [transformations[t] for t in range(n_forms)],
+        curves=True,
+        check_slopes=False,
+        stacklevel=4,  # +1 for full_precision
+    )
     names = [f[0] for f in forms]
     return MultipleLinkResult(
         forms=tuple(names),

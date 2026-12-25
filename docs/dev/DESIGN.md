@@ -11432,8 +11432,8 @@ graded items, 20 common items, noise on the parameters as in stage 1, 32 item se
        exceeds the slope.
     5. *Not checked.* `"precision_weighted"`, `"likelihood"` and `"independent_likelihood"` weight an item by its
        precision. With the data of #397 (seeds 8 and 17) leaving out the diverged item does not change
-       `"precision_weighted"` and `"independent_likelihood"` to 7 digits; `"likelihood"` changes by at most 0.08 SE in $A$, and its SEs are of
-       ordinary size. Negative and non-finite variances are errors there
+       `"precision_weighted"` and `"independent_likelihood"` to 7 digits; `"likelihood"` changes by at most
+       0.08 SE in $A$, and its SEs are of ordinary size. Negative and non-finite variances are errors there
        already. Items with an `item_weights` of 0, rotated fits and fits without `vcov` are not checked.
        `link_chain()` and `inverse()` take over links that have already warned.
     6. *Tests:* `tests/test_link_unusable_items.py`.
