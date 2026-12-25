@@ -10,7 +10,8 @@ DataFrame (:func:`~flexpyirt.item_probabilities`, :func:`~flexpyirt.empirical_it
 :func:`~flexpyirt.expected_score`, :func:`~flexpyirt.wright_map_table`,
 :func:`~flexpyirt.item_parameter_covariance`, :func:`~flexpyirt.latent_density`,
 :func:`~flexpyirt.expected_score_difference`, :func:`~flexpyirt.dif_effect_sizes`) or from the
-table of a result object (:class:`~flexpyirt.CommonItemScreeningResult`), and only those numbers
+tables of a result object (:class:`~flexpyirt.CommonItemScreeningResult`,
+:class:`~flexpyirt.LocalDependenceResult`, :class:`~flexpyirt.JSIResult`), and only those numbers
 are validated. They return matplotlib objects and never call ``plt.show()``.
 """
 
@@ -41,6 +42,7 @@ from flexpyirt.dif import (
     _effect_groups,
     dif_effect_sizes,
 )
+from flexpyirt.dimensionality import JSIResult, LocalDependenceResult
 from flexpyirt.errors import MissingDependencyError, SpecificationError
 from flexpyirt.information import (
     _coerce_theta,
@@ -65,6 +67,7 @@ __all__ = [
     "plot_information",
     "plot_item_curves",
     "plot_latent_density",
+    "plot_local_dependence",
     "plot_parameter_ellipses",
     "plot_wright_map",
 ]
@@ -84,6 +87,14 @@ _WRIGHT_LABEL_HEIGHT = 0.5
 _THETA_LABEL = r"$\theta$"
 _FIXED_SLOPE_MODELS = ("Rasch", "PCM")
 """Item models whose slopes are all equal, so :func:`plot_common_items` leaves them out."""
+_LOCAL_DEPENDENCE_LABELS = {
+    "q3": "Q3",
+    "q3_star": "Q3*",
+    "cramer_v": "signed Cramér's V",
+    "jsi": "jackknife slope index",
+    "folded": "folded jackknife slope index",
+}
+"""Colour-bar label of each statistic of :func:`plot_local_dependence`."""
 _DENSITY_ALPHA = 0.12
 """Opacity of the latent densities behind the curves of :func:`plot_dif_effects`."""
 _INNER_FILL_ALPHA = 0.18
@@ -1003,3 +1014,152 @@ def plot_dif_effects(
             new_figure=ax is None,
         )
     return figure  # type: ignore[return-value]
+
+
+def _symmetric_matrix(pairs: Any, column: str, names: list[str]) -> np.ndarray:
+    """Item x item matrix of a statistic given once per pair; NaN on the diagonal."""
+    position = {name: k for k, name in enumerate(names)}
+    i = pairs["item_i"].map(position).to_numpy(dtype=int)
+    j = pairs["item_j"].map(position).to_numpy(dtype=int)
+    out = np.full((len(names), len(names)), np.nan)
+    out[i, j] = out[j, i] = pairs[column].to_numpy(dtype=float)
+    return out
+
+
+def _local_dependence_panels(
+    result: LocalDependenceResult | JSIResult, statistic: str | None, group: str | None
+) -> tuple[str, list[str], dict[str | None, np.ndarray]]:
+    """Return the statistic drawn, the item names and one matrix per panel, keyed by group."""
+    if isinstance(result, JSIResult):
+        name = statistic or "jsi"
+        _check_choice("statistic", name, ("jsi", "folded"))
+        if group is not None:
+            raise SpecificationError("A JSIResult has no groups; leave group=None.")
+        items = [str(i) for i in result.matrix.columns]
+        matrix = (
+            result.matrix.to_numpy(dtype=float)
+            if name == "jsi"
+            else _symmetric_matrix(result.pairs, "folded", items)
+        )
+        return name, items, {None: matrix}
+    if not isinstance(result, LocalDependenceResult):
+        raise SpecificationError(
+            "plot_local_dependence() needs the result of FitResult.local_dependence() or "
+            f"FitResult.jsi(), got {type(result).__name__}."
+        )
+    name = statistic or "q3_star"
+    _check_choice("statistic", name, ("q3_star", "q3", "cramer_v"))
+    items = [str(i) for i in result.q3.columns]
+    pairs = result.pairs
+    if "group" not in pairs.columns:
+        if group is not None:
+            raise SpecificationError("group= is only valid for a multiple-group model.")
+        return name, items, {None: _symmetric_matrix(pairs, name, items)}
+    groups = list(dict.fromkeys(pairs["group"]))
+    if group is not None and group not in groups:
+        raise SpecificationError(f"Unknown group={group!r}; available groups: {groups}.")
+    shown = groups if group is None else [group]
+    return (
+        name,
+        items,
+        {g: _symmetric_matrix(pairs[pairs["group"] == g], name, items) for g in shown},
+    )
+
+
+def plot_local_dependence(
+    result: LocalDependenceResult | JSIResult,
+    *,
+    statistic: Literal["q3_star", "q3", "cramer_v", "jsi", "folded"] | None = None,
+    group: str | None = None,
+    annotate: bool = False,
+    ax: Axes | None = None,
+) -> Figure:
+    r"""Plot a local-dependence statistic of every item pair as an item by item heat map.
+
+    The colours diverge from white at 0 and share one scale, :math:`\pm\max\lvert\cdot\rvert`
+    over the panels drawn, so a group of items that depend on each other beyond
+    :math:`\theta` stands out as a block. The diagonal and the pairs without a value (nobody
+    answered both items, or an item without a free slope) are grey. No critical value is
+    marked: no single cut-off holds for Q3* (Christensen, Makransky & Horton, 2017).
+
+    Parameters
+    ----------
+    result : LocalDependenceResult or JSIResult
+        Result of :meth:`FitResult.local_dependence` or :meth:`FitResult.jsi`.
+    statistic : str, optional
+        For a :class:`~flexpyirt.LocalDependenceResult`: ``"q3_star"`` (default; Q3 minus its
+        mean over the pairs, since Q3 is centred near :math:`-1/(J-1)` and not at 0 when the
+        model holds; Yen, 1993), ``"q3"`` or ``"cramer_v"`` (signed). For a
+        :class:`~flexpyirt.JSIResult`: ``"jsi"`` (default; not symmetric, the removed item in
+        rows and the item whose slope changes in columns) or ``"folded"`` (the sum of both
+        directions).
+    group : str, optional
+        Group name (default: one panel per group of a multiple-group model).
+    annotate : bool, default False
+        Write the values into the cells.
+    ax : matplotlib Axes, optional
+        Axes to draw into; only for a single panel.
+
+    Returns
+    -------
+    matplotlib Figure
+        The figure holding the panels and the colour bar (``ax.figure`` when ``ax`` is given).
+
+    Raises
+    ------
+    MissingDependencyError
+        If matplotlib is not installed.
+    SpecificationError
+        For another kind of result, a ``statistic`` that the result does not have, an unknown
+        ``group``, or ``ax`` with several groups.
+    """
+    name, items, matrices = _local_dependence_panels(result, statistic, group)
+    if ax is not None and len(matrices) != 1:
+        raise SpecificationError("ax= draws a single group; pass group= or leave ax=None.")
+    plt = _pyplot()
+    largest = max(
+        (float(np.max(np.abs(m[np.isfinite(m)]), initial=0.0)) for m in matrices.values()),
+        default=0.0,
+    )
+    limit = largest if largest > 0.0 else 1.0
+    if ax is not None:
+        axes = [ax]
+        figure: Any = ax.figure
+    else:
+        side = min(max(4.5, 1.8 + 0.26 * len(items)), 16.0)
+        figure, grid_axes = plt.subplots(
+            1,
+            len(matrices),
+            squeeze=False,
+            figsize=(side * len(matrices) + 0.8, side),
+            layout="constrained",
+        )
+        axes = list(grid_axes.ravel())
+    colormap = plt.get_cmap("RdBu_r").with_extremes(bad="0.8")
+    ticks = range(len(items))
+    image = None
+    for panel, (g, matrix) in zip(axes, matrices.items(), strict=True):
+        image = panel.imshow(
+            np.ma.masked_invalid(matrix), cmap=colormap, vmin=-limit, vmax=limit, aspect="equal"
+        )
+        panel.set_xticks(ticks, items, rotation=90, fontsize="small")
+        panel.set_yticks(ticks, items, fontsize="small")
+        if name == "jsi":
+            panel.set_xlabel("item whose slope changes")
+            panel.set_ylabel("removed item")
+        if g is not None:
+            panel.set_title(g)
+        if annotate:
+            for row, column in zip(*np.nonzero(np.isfinite(matrix)), strict=True):
+                value = matrix[row, column]
+                panel.text(
+                    column,
+                    row,
+                    f"{value:.2f}",
+                    ha="center",
+                    va="center",
+                    fontsize="x-small",
+                    color="white" if abs(value) > 0.6 * limit else "black",
+                )
+    figure.colorbar(image, ax=axes, label=_LOCAL_DEPENDENCE_LABELS[name])
+    return figure  # type: ignore[no-any-return]
