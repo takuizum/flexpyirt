@@ -561,6 +561,36 @@ def _rmsd(
     return out
 
 
+def _effect_groups(
+    result: FitResult | DIFScreenResult, focal: str | Iterable[str] | None, what: str
+) -> tuple[FitResult, list[str], list[str]]:
+    """Return the fit, its group names (the reference first) and the chosen focal groups."""
+    res = result.fit if isinstance(result, DIFScreenResult) else result
+    if not isinstance(res, FitResult):
+        raise SpecificationError(
+            f"{what} needs a FitResult or DIFScreenResult, got {type(result).__name__}."
+        )
+    model = res._model
+    if not model.is_multigroup:
+        raise SpecificationError(f"{what} needs a multiple-group model.")
+    if model.is_multidimensional or model.is_reduced:
+        raise SpecificationError(f"{what} supports unidimensional models only.")
+    groups = [g for g, _ in model.resolved_groups()]
+    if focal is None:
+        return res, groups, groups[1:]
+    focal_groups = [focal] if isinstance(focal, str) else list(dict.fromkeys(focal))
+    unknown = [g for g in focal_groups if g not in groups]
+    if unknown:
+        raise SpecificationError(f"Unknown focal groups {unknown}; groups: {groups}.")
+    if groups[0] in focal_groups:
+        raise SpecificationError(
+            f"{groups[0]!r} is the reference group (the first group); it cannot be focal."
+        )
+    if not focal_groups:
+        raise SpecificationError("focal= selected no groups.")
+    return res, groups, focal_groups
+
+
 @full_precision
 def dif_effect_sizes(
     result: FitResult | DIFScreenResult,
@@ -636,32 +666,9 @@ def dif_effect_sizes(
         reference group as focal, or ``data`` without ``group``.
     """
     check_precision()
-    res = result.fit if isinstance(result, DIFScreenResult) else result
-    if not isinstance(res, FitResult):
-        raise SpecificationError(
-            f"dif_effect_sizes() needs a FitResult or DIFScreenResult, got {type(result).__name__}."
-        )
+    res, groups, focal_groups = _effect_groups(result, focal, "dif_effect_sizes()")
     model = res._model
-    if not model.is_multigroup:
-        raise SpecificationError("dif_effect_sizes() needs a multiple-group model.")
-    if model.is_multidimensional or model.is_reduced:
-        raise SpecificationError("dif_effect_sizes() supports unidimensional models only.")
     _check_choice("density", density, ("focal", "reference"))
-    groups = [g for g, _ in model.resolved_groups()]
-    reference = groups[0]
-    if focal is None:
-        focal_groups = groups[1:]
-    else:
-        focal_groups = [focal] if isinstance(focal, str) else list(dict.fromkeys(focal))
-        unknown = [g for g in focal_groups if g not in groups]
-        if unknown:
-            raise SpecificationError(f"Unknown focal groups {unknown}; groups: {groups}.")
-        if reference in focal_groups:
-            raise SpecificationError(
-                f"{reference!r} is the reference group (the first group); it cannot be focal."
-            )
-        if not focal_groups:
-            raise SpecificationError("focal= selected no groups.")
     chosen = _item_list(model, items, "items") or list(model.item_names)
     if not chosen:
         raise SpecificationError("items= selected no items.")

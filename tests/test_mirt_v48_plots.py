@@ -30,6 +30,7 @@ from flexpyirt import (
     ThreePL,
     TwoPL,
     empirical_item_curve,
+    expected_score_difference,
     fit,
     item_probabilities,
     wright_map_table,
@@ -49,6 +50,8 @@ TOL_TABLE = 1e-9
 TOL_BIN_THETA = 5.000001e-5
 """Bin means vs mirt's labels, which are rounded to 4 decimals."""
 TOL_PROBTRACE = 1e-12
+TOL_DIFFERENCE = 1e-10
+"""Expected-score differences of two groups (V108): sums of probabilities times scores."""
 TOL_THRESHOLD = 1e-9
 """Thurstonian thresholds vs uniroot(tol = 1e-13) and coef(IRTpars = TRUE)."""
 TOL_TAM = 1e-4
@@ -216,6 +219,26 @@ def test_item_probabilities_match_mirt_probtrace(name: str) -> None:
             np.testing.assert_allclose(
                 wide, np.asarray(block["probtrace"][j]), rtol=0, atol=TOL_PROBTRACE
             )
+
+
+def test_expected_score_difference_matches_mirt_probtrace() -> None:
+    ref = _ref("twogroup")
+    reference, focal = ref["group_names"]
+    blocks = ref["groups"]
+    theta = np.asarray(blocks[reference]["theta"], dtype=float)
+    np.testing.assert_array_equal(theta, np.asarray(blocks[focal]["theta"], dtype=float))
+    out = expected_score_difference(_at_mirt("twogroup"), theta)
+    assert set(out["group"]) == {focal}
+    total = np.zeros(theta.size)
+    for j, item in enumerate(ref["items"]):
+        scores = np.arange(int(ref["n_categories"][j]))
+        p_ref, p_focal = (np.asarray(blocks[g]["probtrace"][j]) for g in (reference, focal))
+        want = (p_focal - p_ref) @ scores
+        total += want
+        got = out[out["item"] == item]["difference"]
+        np.testing.assert_allclose(got, want, rtol=0, atol=TOL_DIFFERENCE)
+    test = out[out["level"] == "test"]["difference"]
+    np.testing.assert_allclose(test, total, rtol=0, atol=TOL_DIFFERENCE)
 
 
 @pytest.mark.parametrize("name", ALL)

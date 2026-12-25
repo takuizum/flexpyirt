@@ -8,7 +8,7 @@ them, so what a figure shows is exactly what these functions return.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import Any, Literal, NamedTuple
 
 import jax
@@ -19,6 +19,7 @@ import pandas as pd
 from flexpyirt import _information
 from flexpyirt._compile import coerce_groups, coerce_responses
 from flexpyirt._precision import check_precision, full_precision
+from flexpyirt.dif import DIFScreenResult, _effect_groups, _expected_scores
 from flexpyirt.errors import SpecificationError
 from flexpyirt.information import (
     _coerce_theta,
@@ -38,6 +39,7 @@ from flexpyirt.result import FitResult
 __all__ = [
     "WrightMapTable",
     "empirical_item_curve",
+    "expected_score_difference",
     "item_parameter_covariance",
     "item_probabilities",
     "latent_density",
@@ -679,4 +681,85 @@ def latent_density(res: FitResult, theta: Any = None, *, group: str | None = Non
             mean, var = latent.loc[g, ["mean", "var"]].to_numpy(dtype=np.float64)
             density = _normal_density(values, mean, var)
         frames.append(pd.DataFrame({"group": g, "theta": values, "density": density}))
+    return pd.concat(frames, ignore_index=True)
+
+
+@full_precision
+def expected_score_difference(
+    result: FitResult | DIFScreenResult,
+    theta: Any,
+    *,
+    items: str | Sequence[str] | None = None,
+    focal: str | Iterable[str] | None = None,
+) -> pd.DataFrame:
+    r"""Return the differences of the expected scores between groups along :math:`\theta`.
+
+    For focal group :math:`f`, the reference group :math:`r` (the first group) and item
+    :math:`j`,
+
+    .. math::
+
+        D_{fj}(\theta)=E_{fj}(\theta)-E_{rj}(\theta),\qquad
+        E_{gj}(\theta)=\sum_kk\,P_{gjk}(\theta),
+
+    and for the test :math:`D_f(\theta)=\sum_jD_{fj}(\theta)` over ``items``. These are the
+    functions whose signed and absolute means over the latent density are the effect sizes of
+    :func:`~flexpyirt.dif_effect_sizes` (Chalmers, 2018), and the numbers behind
+    :func:`flexpyirt.plotting.plot_dif_effects` (DESIGN.md §21.9).
+
+    Parameters
+    ----------
+    result : FitResult or DIFScreenResult
+        A unidimensional multiple-group fit (for a :class:`~flexpyirt.DIFScreenResult`, its
+        ``fit``).
+    theta : float or array-like, shape (T,)
+        Latent trait values.
+    items : str or sequence of str, optional
+        Items (default: every item); the test rows sum over them.
+    focal : str or iterable of str, optional
+        Focal groups (default: every group but the first).
+
+    Returns
+    -------
+    DataFrame
+        One row per focal group, item and ``theta``, the test rows last within each group:
+        ``group`` (the focal group), ``level`` (``"item"`` / ``"test"``), ``item`` (``"test"``
+        on the test rows), ``theta``, ``reference`` and ``focal`` (the expected scores) and
+        ``difference``.
+
+    Raises
+    ------
+    SpecificationError
+        For a single-group or multidimensional model, unknown groups or items, the reference
+        group as focal, or a ``theta`` that is not a finite number or 1-D array.
+    """
+    check_precision()
+    res, groups, focal_groups = _effect_groups(result, focal, "expected_score_difference()")
+    chosen = _select_items(res, items)
+    values = _coerce_theta(theta)
+    columns = [res._model.item_names.index(i) for i in chosen]
+    labels = [*chosen, "test"]
+
+    def scores(group: str) -> np.ndarray:
+        """``(T, J + 1)`` expected scores of the items and of their sum."""
+        by_item = np.asarray(_expected_scores(res, values, groups.index(group)))[:, columns]
+        return np.column_stack([by_item, by_item.sum(axis=1)])
+
+    reference = scores(groups[0])
+    frames = []
+    for name in focal_groups:
+        focal_scores = scores(name)
+        frames.append(
+            pd.DataFrame(
+                {
+                    "group": name,
+                    "level": np.repeat(["item"] * len(chosen) + ["test"], values.size),
+                    "item": np.repeat(labels, values.size),
+                    "theta": np.tile(values, len(labels)),
+                    "reference": reference.T.ravel(),
+                    "focal": focal_scores.T.ravel(),
+                    "difference": (focal_scores - reference).T.ravel(),
+                }
+            )
+        )
     return pd.concat(frames, ignore_index=True)

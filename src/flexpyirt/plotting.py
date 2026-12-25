@@ -8,7 +8,8 @@ The functions are thin: every number they draw comes from a public function retu
 DataFrame (:func:`~flexpyirt.item_probabilities`, :func:`~flexpyirt.empirical_item_curve`,
 :func:`~flexpyirt.item_information`, :func:`~flexpyirt.test_information`,
 :func:`~flexpyirt.expected_score`, :func:`~flexpyirt.wright_map_table`,
-:func:`~flexpyirt.item_parameter_covariance`, :func:`~flexpyirt.latent_density`) or from the
+:func:`~flexpyirt.item_parameter_covariance`, :func:`~flexpyirt.latent_density`,
+:func:`~flexpyirt.expected_score_difference`, :func:`~flexpyirt.dif_effect_sizes`) or from the
 table of a result object (:class:`~flexpyirt.CommonItemScreeningResult`), and only those numbers
 are validated. They return matplotlib objects and never call ``plt.show()``.
 """
@@ -16,7 +17,7 @@ are validated. They return matplotlib objects and never call ``plt.show()``.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from types import ModuleType
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -27,10 +28,18 @@ from flexpyirt.curves import (
     _normal_density,
     _select_items,
     empirical_item_curve,
+    expected_score_difference,
     item_parameter_covariance,
     item_probabilities,
     latent_density,
     wright_map_table,
+)
+from flexpyirt.dif import (
+    DIFScreenResult,
+    EffectDensity,
+    _check_choice,
+    _effect_groups,
+    dif_effect_sizes,
 )
 from flexpyirt.errors import MissingDependencyError, SpecificationError
 from flexpyirt.information import (
@@ -51,6 +60,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "plot_common_items",
+    "plot_dif_effects",
     "plot_expected_score",
     "plot_information",
     "plot_item_curves",
@@ -74,6 +84,8 @@ _WRIGHT_LABEL_HEIGHT = 0.5
 _THETA_LABEL = r"$\theta$"
 _FIXED_SLOPE_MODELS = ("Rasch", "PCM")
 """Item models whose slopes are all equal, so :func:`plot_common_items` leaves them out."""
+_DENSITY_ALPHA = 0.12
+"""Opacity of the latent densities behind the curves of :func:`plot_dif_effects`."""
 _INNER_FILL_ALPHA = 0.18
 """Fill opacity of the innermost ellipse of :func:`plot_parameter_ellipses`."""
 _FILL_ALPHA_RATIO = 0.4
@@ -833,3 +845,161 @@ def plot_latent_density(
             axes, *axes.get_legend_handles_labels(), max_rows=_LEGEND_ROWS, new_figure=ax is None
         )
     return axes
+
+
+def _items_with_differences(res: FitResult, focal: Sequence[str]) -> list[str]:
+    """Items with a parameter estimate that differs between the reference and a focal group."""
+    table = res.parameters
+    reference = _group_names(res)[0]
+    wide = table.pivot(index=["item", "param"], columns="group", values="estimate")
+    unequal = wide[list(focal)].ne(wide[reference], axis=0).any(axis=1)
+    differing = set(unequal[unequal].index.get_level_values("item"))
+    return [i for i in res._model.item_names if i in differing]
+
+
+def _shade_density(
+    panel: Axes, res: FitResult, grid: np.ndarray, groups: Sequence[str], colors: Sequence[str]
+) -> None:
+    """Shade the latent densities of ``groups`` behind ``panel``, on a hidden second y axis."""
+    behind = panel.twinx()
+    for g, color in zip(groups, colors, strict=True):
+        if res._model.is_empirical_histogram:
+            density, edges = _histogram_steps(res, grid, g)
+            behind.stairs(density, edges, fill=True, color=color, alpha=_DENSITY_ALPHA)
+        else:
+            density = latent_density(res, grid, group=g)["density"].to_numpy()
+            behind.fill_between(grid, density, color=color, alpha=_DENSITY_ALPHA, linewidth=0)
+    behind.set_ylim(bottom=0.0)
+    behind.set_axis_off()
+    # Twin axes are drawn over the original ones: lift the panel and let the shading show through.
+    panel.set_zorder(behind.get_zorder() + 1)
+    panel.patch.set_visible(False)
+
+
+def plot_dif_effects(
+    result: FitResult | DIFScreenResult,
+    items: str | Sequence[str] | None = None,
+    *,
+    level: Literal["item", "test"] = "item",
+    focal: str | Iterable[str] | None = None,
+    density: EffectDensity = "focal",
+    theta: Any = None,
+    ax: Axes | None = None,
+) -> Figure:
+    r"""Plot where on :math:`\theta` the expected scores of the groups differ, and by how much.
+
+    One panel per item with the difference :math:`D_{fj}(\theta)=E_{fj}(\theta)-E_{rj}(\theta)`
+    of each focal group :math:`f` from the reference (first) group, from
+    :func:`~flexpyirt.expected_score_difference`; ``level="test"`` draws the sum over the items
+    (differential test functioning) in a single panel. The shading is the latent density that
+    weights the effect sizes (:func:`~flexpyirt.latent_density`, its own scale), so a large
+    difference where nobody is located is seen as such. The legend gives the signed and
+    unsigned differences of :func:`~flexpyirt.dif_effect_sizes` (Chalmers, 2018).
+
+    Parameters
+    ----------
+    result : FitResult or DIFScreenResult
+        A unidimensional multiple-group fit (for a :class:`~flexpyirt.DIFScreenResult`, its
+        ``fit``).
+    items : str or sequence of str, optional
+        Items to draw or, with ``level="test"``, to sum over. Default: for the items, the
+        ``flagged_items`` of a :class:`~flexpyirt.DIFScreenResult`, or the items of a
+        :class:`~flexpyirt.FitResult` whose estimates differ between the groups drawn (an item
+        constrained equal has no difference); for the test, every item.
+    level : {"item", "test"}, default "item"
+        Item differences or their sum.
+    focal : str or iterable of str, optional
+        Focal groups (default: every group but the first).
+    density : {"focal", "reference"}, default "focal"
+        Latent density that is shaded and weights the effect sizes.
+    theta : array-like, optional
+        :math:`\theta` grid (default: 161 points on :math:`[-4, 4]`).
+    ax : matplotlib Axes, optional
+        Axes to draw into; only for a single panel.
+
+    Returns
+    -------
+    matplotlib Figure
+        The figure holding the panels (``ax.figure`` when ``ax`` is given). The panels share
+        the y axis; the shading is on twin axes made with ``ax.twinx()``.
+
+    Raises
+    ------
+    MissingDependencyError
+        If matplotlib is not installed.
+    SpecificationError
+        As :func:`~flexpyirt.expected_score_difference`, for an unknown ``level`` or
+        ``density``, for ``ax`` with several items, or when no item differs between the groups.
+    """
+    res, groups, focal_groups = _effect_groups(result, focal, "plot_dif_effects()")
+    _check_choice("level", level, ("item", "test"))
+    _check_choice("density", density, ("focal", "reference"))
+    plt = _pyplot()
+    if items is not None or level == "test":
+        chosen = _select_items(res, items)
+    elif isinstance(result, DIFScreenResult):
+        chosen = list(result.flagged_items)
+        if not chosen:
+            raise SpecificationError("The screening flagged no items; pass items= to draw some.")
+    else:
+        chosen = _items_with_differences(res, focal_groups)
+        if not chosen:
+            raise SpecificationError(
+                "Every item has equal parameters in the groups, so all differences are 0; "
+                "pass items= to draw some anyway."
+            )
+    panels = chosen if level == "item" else ["test"]
+    if ax is not None and len(panels) != 1:
+        raise SpecificationError("ax= draws a single item; pass one item or leave ax=None.")
+    grid = _theta(theta)
+    curves = expected_score_difference(res, grid, items=chosen, focal=focal_groups)
+    effects = dif_effect_sizes(res, items=chosen, focal=focal_groups, density=density)
+    curves = curves[curves["level"] == level]
+    effects = effects[effects["level"] == level].set_index(["group", "item"])
+    if ax is not None:
+        axes = [ax]
+        figure = ax.figure
+    else:
+        n_cols = min(_PANEL_COLUMNS, len(panels))
+        n_rows = math.ceil(len(panels) / n_cols)
+        figure, grid_axes = plt.subplots(
+            n_rows,
+            n_cols,
+            squeeze=False,
+            sharey=True,
+            figsize=(4.0 * n_cols, 3.2 * n_rows) if len(panels) > 1 else (6.0, 4.2),
+            layout="constrained",
+        )
+        axes = list(grid_axes.ravel())
+        for unused in axes[len(panels) :]:
+            unused.set_visible(False)
+    cycle = plt.rcParams["axes.prop_cycle"].by_key()["color"]
+    colors = [cycle[k % len(cycle)] for k in range(len(focal_groups))]
+    for position, (panel, item) in enumerate(zip(axes, panels, strict=False)):
+        if density == "focal":
+            _shade_density(panel, res, grid, focal_groups, colors)
+        else:
+            _shade_density(panel, res, grid, groups[:1], ["0.4"])
+        panel.axhline(0.0, color="0.6", linewidth=1.0, zorder=1)
+        for g, color in zip(focal_groups, colors, strict=True):
+            rows = curves[(curves["group"] == g) & (curves["item"] == item)]
+            signed, unsigned = effects.loc[
+                (g, item), ["signed_difference", "unsigned_difference"]
+            ].to_numpy(dtype=float)
+            panel.plot(
+                rows["theta"].to_numpy(),
+                rows["difference"].to_numpy(),
+                color=color,
+                label=f"{g}: signed {signed:.2f}, unsigned {unsigned:.2f}",
+            )
+        panel.set_title("test" if level == "test" else item)
+        panel.set_xlabel(_THETA_LABEL)
+        if ax is not None or position % _PANEL_COLUMNS == 0:
+            panel.set_ylabel(f"expected score, focal − {groups[0]}")
+        _add_legend(
+            panel,
+            *panel.get_legend_handles_labels(),
+            max_rows=_PANEL_LEGEND_ROWS,
+            new_figure=ax is None,
+        )
+    return figure  # type: ignore[return-value]

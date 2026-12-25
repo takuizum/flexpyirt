@@ -37,6 +37,7 @@ from flexpyirt.correlation import PolychoricResult, polychoric
 from flexpyirt.curves import (
     WrightMapTable,
     empirical_item_curve,
+    expected_score_difference,
     item_parameter_covariance,
     item_probabilities,
     latent_density,
@@ -180,6 +181,7 @@ __all__ = [
     "enable_compilation_cache",
     "errors",
     "expected_score",
+    "expected_score_difference",
     "exploratory_detect",
     "fit",
     "generalized_mantel_haenszel",

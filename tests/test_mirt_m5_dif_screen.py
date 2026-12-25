@@ -30,7 +30,9 @@ from flexpyirt import (
     TwoPL,
     dif_effect_sizes,
     dif_screen,
+    expected_score_difference,
     fit,
+    latent_density,
 )
 from flexpyirt._dif import adjust_p
 from flexpyirt.errors import ConvergenceWarning
@@ -236,6 +238,27 @@ def test_signed_unsigned_differences_match_drf(density: str) -> None:
     assert test["unsigned_difference"] == pytest.approx(
         es[f"dtf_{density}"]["unsigned"], abs=TOL_EFFECT
     )
+
+
+@pytest.mark.parametrize("density", ["focal", "reference"])
+def test_weighted_expected_score_differences_match_drf(density: str) -> None:
+    """The differences of V108, weighted by the latent density on the grid, are mirt's DRF()."""
+    es = _raw()["effect_sizes"]
+    res, _, _ = _at_mirt("partial")
+    nodes = ES_QUAD.nodes()
+    curves = expected_score_difference(res, nodes)
+    weights = latent_density(res, nodes, group="focal" if density == "focal" else "ref")["density"]
+    w = (weights / weights.sum()).to_numpy()
+    items = curves[curves["level"] == "item"]
+    diff = items["difference"].to_numpy().reshape(-1, nodes.size)
+    ref = es[f"drf_{density}"]
+    assert list(dict.fromkeys(items["item"])) == list(ref["item"])
+    np.testing.assert_allclose(diff @ w, ref["signed"], rtol=0, atol=TOL_EFFECT)
+    np.testing.assert_allclose(np.abs(diff) @ w, ref["unsigned"], rtol=0, atol=TOL_EFFECT)
+    test = curves[curves["level"] == "test"]["difference"].to_numpy()
+    dtf = es[f"dtf_{density}"]
+    assert test @ w == pytest.approx(dtf["signed"], abs=TOL_EFFECT)
+    assert np.abs(test) @ w == pytest.approx(dtf["unsigned"], abs=TOL_EFFECT)
 
 
 def test_essd_and_rmsd_match_mirt() -> None:
