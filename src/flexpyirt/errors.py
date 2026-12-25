@@ -22,6 +22,7 @@ from flexpyctt.errors import (
 
 __all__ = [
     "ConvergenceWarning",
+    "FixedLatentWarning",
     "FlexpyirtError",
     "FlexpyirtWarning",
     "HeywoodWarning",

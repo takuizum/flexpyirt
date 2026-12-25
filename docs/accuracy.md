@@ -14,7 +14,7 @@ mirt (Chalmers, 2012) serves as an independent reference:
   compares against them on every change, so a feature is listed as supported only after it agrees
   with mirt (or, where mirt has no equivalent, with an independent R implementation).
 - The reference is the development version of mirt on GitHub, not the CRAN release. The stored
-  values currently come from R 4.6.2 and mirt 1.49.4. Several of the differences listed below are
+  values currently come from R 4.6.2 and mirt 1.49.4 (those of MH-RM from 1.48.7). Several of the differences listed below are
   corrected in that version; mirt 1.48.5 and earlier still have them.
 - Both programs are run under **the same conditions**: the same quadrature grid, a much stricter
   convergence criterion on the mirt side, no acceleration, and the same priors.

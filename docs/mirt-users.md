@@ -178,7 +178,7 @@ each case. The ones you are most likely to meet:
 
 ## Not available in flexpyirt
 
-MCEM and QMCEM estimation, `mixedmirt()` (explanatory IRT with random effects), cognitive
+MCEM estimation (for QMCEM, the quasi-Monte Carlo quadrature above takes its place), `mixedmirt()` (explanatory IRT with random effects), cognitive
 diagnosis models, and item types beyond those listed above (for example 5PL, nested logit,
 ideal-point models). Item models of your own can be written in Python
 ([user guide](guide.md#20-user-defined-item-models)).

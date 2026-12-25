@@ -530,7 +530,8 @@ the target items' response curves over the target population:
   act on regions of $\theta$, not on items.
 
 Characteristic-curve methods are generally more stable than moment methods (mean/mean,
-mean/sigma), which flexpyirt uses only as starting values. Standard errors of $(A,B)$ follow from
+mean/sigma), which `link()` uses only as starting values (`link_multiple()` also offers two of
+them as methods). Standard errors of $(A,B)$ follow from
 the delta method applied to the condition that the criterion's gradient is zero (Ogasawara,
 2001), propagating the sampling error of both calibrations. A linking is only as good as its
 common items: check them for DIF across the two forms first.

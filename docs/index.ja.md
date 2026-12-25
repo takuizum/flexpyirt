@@ -161,6 +161,8 @@ JAX を使わない関連パッケージが 2 つある。[flexpyctt](https://py
 
 - [ユーザーガイド](guide.ja.md): モデルの指定、多母集団、FIPC、スコアリング、項目適合度、DIF、
   リンキング、推定オプション。
+- [チュートリアルとケーススタディ](https://github.com/takuizum/flexpyirt-tutorials): 分析の目的ごとのノートブック（テスト開発、
+  モデル選択から、スコアリング、DIF、リンキング、テスト構成まで）。Google Colab でそのまま実行できる。
 - [機能一覧](features.ja.md): flexpyirt でできることを分野ごとにまとめた表と、まだ対応していないもの。
 - [ほかのライブラリとの比較](comparison.ja.md): R mirt やほかの Python ライブラリとの機能の比較と、
   mirt との実行時間の比較。
@@ -168,4 +170,6 @@ JAX を使わない関連パッケージが 2 つある。[flexpyctt](https://py
   アルゴリズム、識別性、標準誤差、スコアリング、適合度、リンキング）。
 - [API リファレンス](reference.ja.md): 公開クラス・関数の一覧。
 - [精度と検証](accuracy.ja.md): R mirt との照合方法、許容誤差、mirt との既知の違い。
+- [mirt ユーザーのために](mirt-users.ja.md): mirt の関数・引数と、flexpyirt で対応するもの。
+- [flexpyirt の引用](https://takuizum.github.io/flexpyirt/ja/citation/): APA 形式と BibTeX。
 - ソースコード・Issue・リリース: [GitHub](https://github.com/takuizum/flexpyirt)。

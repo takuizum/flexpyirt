@@ -49,17 +49,17 @@
 ## 開発環境
 
 - Python >= 3.12, パッケージ管理は `uv`。
-- 依存: `jax`, `numpy`, `scipy`, `pandas`, `flexpyctt`（任意依存は `polars`（入力）と `matplotlib`（`plot` extra））。
+- 依存: `jax`, `numpy`, `scipy`, `pandas`, `flexpyctt`（任意依存は `polars`（入力）、`matplotlib`（`plot` extra）、`arviz`（`arviz` extra。`GibbsResult.to_inference_data()` 用））。
 - 開発依存: `pytest`（`pytest-xdist`, `pytest-timeout`）, `hypothesis`, `ruff`, `mypy`, `pandas-stubs`, `flexpyequate`。
   参照値の NUTS 事後分布用に `validation` グループ（`numpyro`）がある。
 - R 参照値の生成: `validation/r/*.R`（R 4.4+, mirt）。生成した参照値は `tests/reference/*.json` に
   コミットし、CI では R を走らせない（R がない環境でもテストが通るように）。
 - mirt は CRAN 版ではなく **GitHub の最新版**（`philchalmers/mirt` の既定ブランチ）で照合する
   （VALIDATION.md「R と mirt の版」）。`Rscript validation/r/install_mirt.R` で入れ、
-  `validation/r/run_references.sh` で全参照値を作り直す。mirt を使うスクリプトは必ず
+  `validation/r/run_references.sh` で参照値を作り直す（段階の一覧にないスクリプト（mirt の関数を呼ばないものなど）は個別に実行する）。mirt を使うスクリプトは必ず
   `validation/r/setup.R` を `library(mirt)` の前に `source` し、`meta` に `mirt_version` と
   `mirt_sha` を書く（`tests/test_reference_meta.py` が検査）。現在の参照値: R 4.6.2、mirt 1.49.4
-  （`f953e29`）。新しい mirt に移るときは VALIDATION.md「参照値の更新手順」に従う（`validation/r/compare_versions.sh <コミット>`）。
+  （`f953e29`）。V78 だけは 1.48.7（`c917f79`）で、mirt の関数を呼ばないスクリプトの参照値は最後に実行したときの版を記録している（VALIDATION.md）。新しい mirt に移るときは VALIDATION.md「参照値の更新手順」に従う（`validation/r/compare_versions.sh <コミット>`）。
 - 週次の `mirt-head.yml` ワークフローが mirt HEAD で参照値を作り直して比較し、ずれたら issue を立てる。
   参照値は自動では更新しない。ずれを読み、mirt の退行か修正かを判断してから手元で作り直して PR にする。
   ずれと許容誤差の変更（理由を書いたものだけ）は VALIDATION.md に記録する。
@@ -87,7 +87,7 @@
   リリースの前に、依存の範囲に入る flexpyctt が PyPI にあること。
 - `README*.md` は PyPI にも表示されるのでリンクは絶対 URL。**README には開発関連の情報（開発手順・テスト/CI・ブランチ運用・マイルストーン・CONTRIBUTING や docs/dev へのリンク）を置かない。**`docs/` 内は相対リンク。
   サイト（`docs/*.md`）は利用者向け（使い方・理論・精度）。開発者向け文書は `docs/dev/`（サイトから除外）。
-  利用者向けページにマイルストーン・DESIGN の節番号・照合ケース ID・開発手順を書かない。`uv run --group docs mkdocs build --strict` が CI と同じ検査。
+  利用者向けページにマイルストーン・DESIGN の節番号・照合ケース ID・開発手順を書かない（`docs/accuracy.md` の照合ケースの表だけは例外）。`uv run --group docs mkdocs build --strict` が CI と同じ検査。
 - **PR はオーナーがレビューしてマージする。Claude は PR を作るまでで、マージしない。**
 - Python 環境は `uv` のみ（pip は使わない）。
 
