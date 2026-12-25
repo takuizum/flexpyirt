@@ -1383,6 +1383,22 @@ effects = dif_effect_sizes(screen, data=mg_df, group=group)
 print(effects.round(3))
 ```
 
+`plot_dif_effects()` は、群の差が $\theta$ のどこにあるかを示す。フラグの付いた項目について、期待項目得点の差（焦点群 − 参照群）を
+描き、符号つき・符号なしの効果量を凡例に書く。背景は効果量の重みになる焦点群の潜在密度で、受検者のいない所の大きな差を
+見分けられる。`FitResult` を渡すと、推定値が群の間で異なる項目を描く。`items=` で項目を選べ、`level="test"` では項目の
+和を描く。数値は `expected_score_difference(result, theta)` が返す。
+
+```python
+from flexpyirt import expected_score_difference
+from flexpyirt.plotting import plot_dif_effects
+
+differences = expected_score_difference(screen, [-1.0, 0.0, 1.0], items=["q07"])
+print(differences.round(3))  # group, level, item, theta, reference, focal, difference
+fig_dif_effects = plot_dif_effects(screen)
+```
+
+![フラグの付いた項目の期待得点の差](images/plots/dif_effects.png)
+
 ### 制約のスコア検定（Lagrange 乗数）
 
 `FitResult.lagrange()` は、制約を外すと適合がよくなるかを、制約したままの推定結果だけで調べる（Rao, 1948; Glas, 1998）。

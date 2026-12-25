@@ -34,7 +34,7 @@ Most entries end with an **Example** that runs as written, after the code in
 - Observed-score DIF (flexpyctt): [`mantel_haenszel`](#mantel_haenszel), [`mantel`](#mantel), [`generalized_mantel_haenszel`](#generalized_mantel_haenszel), [`logistic_dif`](#logistic_dif), [`DIFResult`](#difresult)
 - Information and reliability: [`item_information`](#item_information), [`test_information`](#test_information), [`information_matrix`](#information_matrix), [`expected_score`](#expected_score), [`reliability`](#reliability)
 - Summed scores: [`summed_score_table`](#summed_score_table), [`summed_score_distribution`](#summed_score_distribution)
-- Plots: [`item_probabilities`](#item_probabilities), [`empirical_item_curve`](#empirical_item_curve), [`wright_map_table`](#wright_map_table), [`WrightMapTable`](#wrightmaptable), [`item_parameter_covariance`](#item_parameter_covariance), [`latent_density`](#latent_density), [`flexpyirt.plotting`](#flexpyirtplotting)
+- Plots: [`item_probabilities`](#item_probabilities), [`empirical_item_curve`](#empirical_item_curve), [`wright_map_table`](#wright_map_table), [`WrightMapTable`](#wrightmaptable), [`item_parameter_covariance`](#item_parameter_covariance), [`latent_density`](#latent_density), [`expected_score_difference`](#expected_score_difference), [`flexpyirt.plotting`](#flexpyirtplotting)
 - IRT equating: [`irt_equate`](#irt_equate), [`IRTEquatingResult`](#irtequatingresult), [`score_distribution`](#score_distribution), [`scale_table`](#scale_table)
 - Model comparison and simulation: [`compare_fits`](#compare_fits), [`simulate_responses`](#simulate_responses), [`SimulatedData`](#simulateddata)
 - Classification: [`classification_accuracy`](#classification_accuracy), [`ClassificationResult`](#classificationresult)
@@ -4160,6 +4160,37 @@ depends on the covariates), an unknown group or a non-finite `theta`.
 print(fp.latent_density(res, [-1.0, 0.0, 1.0]))
 ```
 
+### `expected_score_difference`
+
+```text
+expected_score_difference(result, theta, *, items=None, focal=None) -> DataFrame
+```
+
+The difference $D_{fj}(\theta)=E_{fj}(\theta)-E_{rj}(\theta)$ of the expected item scores of each focal
+group $f$ and the reference (first) group $r$ of a unidimensional multiple-group fit, and its sum
+over the items (the test). Its signed and absolute means over the latent density are the effect sizes
+of [`dif_effect_sizes`](#dif_effect_sizes).
+
+| Argument | Type | Description |
+|---|---|---|
+| `result` | `FitResult` / `DIFScreenResult` | A multiple-group fit (for a `DIFScreenResult`, its `fit`) |
+| `theta` | float / array | Latent trait values |
+| `items` | str / list[str], optional | Items (default: every item); the test rows sum over them |
+| `focal` | str / list[str], optional | Focal groups (default: every group but the first) |
+
+**Returns**: `DataFrame` with one row per focal group, item and `theta`, the test rows last within
+each group: `group`, `level` (`"item"` / `"test"`), `item` (`"test"` on the test rows), `theta`,
+`reference`, `focal` (the expected scores) and `difference`.
+
+**Raises**: `SpecificationError` for a single-group or multidimensional model, unknown groups or
+items, the reference group as focal, or a non-finite `theta`.
+
+**Example**
+
+```python
+print(fp.expected_score_difference(screen, [-1.0, 0.0, 1.0]))
+```
+
 ### `flexpyirt.plotting`
 
 ```text
@@ -4170,6 +4201,7 @@ plot_wright_map(res, data, *, group=None, item_names=None, method="EAP", n_bins=
 plot_parameter_ellipses(res, x="d", y="a", *, items=None, group=None, radii=(1.0, 2.0), labels=True, ax=None) -> Axes
 plot_common_items(screening, *, parameter=None, labels="flagged", ax=None) -> Figure
 plot_latent_density(res, *, group=None, theta=None, normal_reference=False, ax=None) -> Axes
+plot_dif_effects(result, items=None, *, level="item", focal=None, density="focal", theta=None, ax=None) -> Figure
 ```
 
 Import with `from flexpyirt.plotting import ...`. Needs matplotlib (`pip install
@@ -4186,6 +4218,7 @@ Import with `from flexpyirt.plotting import ...`. Needs matplotlib (`pip install
 | `plot_parameter_ellipses` | Each item's estimates of `x` and `y` with nested ellipses $\{\xi:(\xi-\hat\xi)^\top\hat\Sigma^{-1}(\xi-\hat\xi)\le r^2\}$ for $r$ in `radii` (Mahalanobis radii; coverage $1-e^{-r^2/2}$, 39% and 86% for 1 and 2, shown in the legend), the inner one filled darker; one colour per group; `labels=` writes the item names. Any model with `vcov` | [`item_parameter_covariance`](#item_parameter_covariance) |
 | `plot_common_items` | The common items of a `screen_common_items()` result: transformed source estimates ($b^*=Ab+B$, $a^*=a/A$) against target estimates, with the identity line; one panel for locations and one for slopes (locations only when every item is Rasch or PCM; `parameter="a"` / `"b"` for one). Different marks for items kept, flagged but kept, and removed; `labels=` chooses the items named (`"flagged"`, `"all"`, `"none"`). `ax=` for a single panel | [`screen_common_items`](#screen_common_items) (`table`) |
 | `plot_latent_density` | The estimated latent density, one line per group by default; an `EmpiricalHistogram` as steps over its whole grid (`theta` cuts the range). `normal_reference=True` adds the normal density with the same mean and variance, dashed | [`latent_density`](#latent_density) |
+| `plot_dif_effects` | One panel per item with the difference of the expected scores, focal minus reference, one line per focal group; `level="test"` for the sum over the items. The latent density that weights the effect sizes (`density="focal"` / `"reference"`) is shaded on its own scale, and the legend gives the signed and unsigned effect sizes. Default items: the flagged ones of a `DIFScreenResult`, or those whose estimates differ between the groups. `ax=` for a single panel | [`expected_score_difference`](#expected_score_difference), [`latent_density`](#latent_density), [`dif_effect_sizes`](#dif_effect_sizes) |
 
 **Example**
 

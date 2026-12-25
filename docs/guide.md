@@ -1568,6 +1568,24 @@ effects = dif_effect_sizes(screen, data=mg_df, group=group)
 print(effects.round(3))
 ```
 
+`plot_dif_effects()` shows where on $\theta$ the groups differ: the difference of the expected item
+scores, focal minus reference, for the flagged items, with the signed and unsigned effect sizes in
+the legend. The shading is the focal latent density that weights them, so a large difference where
+there is nobody stands out as such. For a `FitResult` the items whose estimates differ between the
+groups are drawn, `items=` chooses others, and `level="test"` draws the sum over the items. The
+numbers come from `expected_score_difference(result, theta)`:
+
+```python
+from flexpyirt import expected_score_difference
+from flexpyirt.plotting import plot_dif_effects
+
+differences = expected_score_difference(screen, [-1.0, 0.0, 1.0], items=["q07"])
+print(differences.round(3))  # group, level, item, theta, reference, focal, difference
+fig_dif_effects = plot_dif_effects(screen)
+```
+
+![Differences of the expected scores of the flagged items](images/plots/dif_effects.png)
+
 ### Score tests of constraints (Lagrange multiplier)
 
 `FitResult.lagrange()` asks whether releasing constraints would improve the fit, using the
