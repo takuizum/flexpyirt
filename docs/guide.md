@@ -2359,6 +2359,8 @@ from flexpyirt.plotting import plot_common_items
 fig_common = plot_common_items(screened)
 ```
 
+![Common items of a screened linking, target against source](images/plots/common_items.png)
+
 - `screened.table` has one row per common item under the final linking: transformed source and
   target slopes and locations, `log_ratio_a`, `difference_b`, `displacement`, `robust_z_a`,
   `robust_z_b`, `rmsd`, `flagged`, `kept` and `iteration_removed`. `history` gives $(A, B)$ and the

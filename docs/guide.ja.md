@@ -2077,6 +2077,8 @@ from flexpyirt.plotting import plot_common_items
 fig_common = plot_common_items(screened)
 ```
 
+![点検したリンキングの共通項目（target と source の推定値）](images/plots/common_items.png)
+
 - `screened.table` は最終のリンキングの下での共通項目ごとの行で、変換後の `source` と `target` の傾きと位置、`log_ratio_a`、
   `difference_b`、`displacement`、`robust_z_a`、`robust_z_b`、`rmsd`、`flagged`、`kept`、`iteration_removed` を持つ。
   `history` は各段階の $(A, B)$ と外した項目、`initial_link` はすべての共通項目でのリンキング。
