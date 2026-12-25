@@ -169,6 +169,7 @@
   "test_packaging": 0.4,
   "test_parameter_table_messages": 20.0,
   "test_person_fit": 70.4,
+  "test_plot_local_dependence": 20.0,
   "test_plotting": 92.3,
   "test_pool_plausible_values": 0.5,
   "test_precision": 209.9,
