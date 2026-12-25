@@ -8,9 +8,9 @@ The functions are thin: every number they draw comes from a public function retu
 DataFrame (:func:`~flexpyirt.item_probabilities`, :func:`~flexpyirt.empirical_item_curve`,
 :func:`~flexpyirt.item_information`, :func:`~flexpyirt.test_information`,
 :func:`~flexpyirt.expected_score`, :func:`~flexpyirt.wright_map_table`,
-:func:`~flexpyirt.item_parameter_covariance`) or from the table of a result object
-(:class:`~flexpyirt.CommonItemScreeningResult`), and only those
-numbers are validated. They return matplotlib objects and never call ``plt.show()``.
+:func:`~flexpyirt.item_parameter_covariance`, :func:`~flexpyirt.latent_density`) or from the
+table of a result object (:class:`~flexpyirt.CommonItemScreeningResult`), and only those numbers
+are validated. They return matplotlib objects and never call ``plt.show()``.
 """
 
 from __future__ import annotations
@@ -24,10 +24,12 @@ import numpy as np
 
 from flexpyirt.curves import (
     PersonMethod,
+    _normal_density,
     _select_items,
     empirical_item_curve,
     item_parameter_covariance,
     item_probabilities,
+    latent_density,
     wright_map_table,
 )
 from flexpyirt.errors import MissingDependencyError, SpecificationError
@@ -52,6 +54,7 @@ __all__ = [
     "plot_expected_score",
     "plot_information",
     "plot_item_curves",
+    "plot_latent_density",
     "plot_parameter_ellipses",
     "plot_wright_map",
 ]
@@ -730,3 +733,103 @@ def plot_common_items(
     handles, names = axes[0].get_legend_handles_labels()
     _add_legend(axes[0], handles, names, max_rows=_LEGEND_ROWS, new_figure=ax is None)
     return figure  # type: ignore[return-value]
+
+
+def _histogram_steps(
+    res: FitResult, theta: Any, group: str | None
+) -> tuple[np.ndarray, np.ndarray]:
+    """Bin densities and bin edges of an empirical histogram, cut to the range of ``theta``."""
+    nodes = np.asarray(res._quadrature.nodes(), dtype=float)
+    half = 0.5 * (nodes[-1] - nodes[0]) / (nodes.size - 1)
+    if theta is not None:
+        grid = _coerce_theta(theta)
+        shown = (nodes + half > grid.min()) & (nodes - half <= grid.max())
+        if not shown.any():
+            raise SpecificationError("theta= lies outside the grid of the EmpiricalHistogram.")
+        nodes = nodes[shown]
+    density = latent_density(res, nodes, group=group)["density"].to_numpy()
+    return density, np.append(nodes - half, nodes[-1] + half)
+
+
+def plot_latent_density(
+    res: FitResult,
+    *,
+    group: str | None = None,
+    theta: Any = None,
+    normal_reference: bool = False,
+    ax: Axes | None = None,
+) -> Axes:
+    r"""Plot the estimated density of the latent trait.
+
+    The curve is :func:`~flexpyirt.latent_density`. An
+    :class:`~flexpyirt.EmpiricalHistogram` is drawn as steps, one per node of the quadrature
+    grid. A multiple-group model draws every group unless ``group`` names one.
+
+    Parameters
+    ----------
+    res : FitResult
+        A fitted unidimensional model without latent regression.
+    group : str, optional
+        Group name (default: every group of a multiple-group model).
+    theta : array-like, optional
+        :math:`\theta` grid (default: 161 points on :math:`[-4, 4]`). For an empirical
+        histogram only its range is used: the bins that overlap it are drawn (default: all).
+    normal_reference : bool, default False
+        Also draw, dashed, the normal density with the mean and variance of ``res.latent``, to
+        judge how far the estimated density is from normal.
+    ax : matplotlib Axes, optional
+        Axes to draw into (default: a new figure).
+
+    Returns
+    -------
+    matplotlib Axes
+
+    Raises
+    ------
+    MissingDependencyError
+        If matplotlib is not installed.
+    SpecificationError
+        As :func:`~flexpyirt.latent_density`, or for a ``theta`` outside the grid of an
+        empirical histogram.
+    """
+    _require_unidimensional(res, "plot_latent_density()")
+    plt = _pyplot()
+    histogram = res._model.is_empirical_histogram
+    groups = _groups_to_draw(res, group, "plot_latent_density()")
+    grid = _theta(theta)
+    curves = [
+        _histogram_steps(res, theta, g)
+        if histogram
+        else (latent_density(res, grid, group=g)["density"].to_numpy(), grid)
+        for g in groups
+    ]
+    axes = _new_axes(ax)
+    colors = plt.rcParams["axes.prop_cycle"].by_key()["color"]
+    latent = res.latent.set_index("group")
+    for position, (g, (density, x)) in enumerate(zip(groups, curves, strict=True)):
+        color = colors[position % len(colors)]
+        label = "estimated" if g is None else g
+        if histogram:
+            axes.stairs(density, x, color=color, label=label)
+        else:
+            axes.plot(x, density, color=color, label=label)
+        if normal_reference:
+            name = latent.index[0] if g is None else g
+            mean, var = latent.loc[name, ["mean", "var"]].to_numpy(dtype=float)
+            reference = np.linspace(x[0], x[-1], _DEFAULT_THETA.size) if histogram else x
+            axes.plot(
+                reference,
+                _normal_density(reference, mean, var),
+                color=color,
+                linestyle="--",
+                linewidth=1.0,
+                label="normal" if g is None else f"{g}: normal",
+            )
+    axes.set_xlabel(_THETA_LABEL)
+    axes.set_ylabel("density")
+    axes.set_ylim(bottom=0.0)
+    if len(groups) > 1 or normal_reference:
+        _add_legend(
+            axes, *axes.get_legend_handles_labels(), max_rows=_LEGEND_ROWS, new_figure=ax is None
+        )
+    return axes
