@@ -5,7 +5,7 @@ from __future__ import annotations
 import warnings
 from collections.abc import Callable
 from dataclasses import replace
-from functools import cache
+from functools import cache, partial
 from typing import Any
 
 import numpy as np
@@ -88,9 +88,11 @@ def test_link_names_nan_and_negative_variances(change: Callable[[np.ndarray], An
 
 def test_an_item_with_weight_zero_is_not_checked() -> None:
     bad = _with_item_block(_calibration(3), "i4", lambda v: -v)
-    weights = {"i4": 0.0}
-    call = lambda: link(bad, _calibration(2), items=ITEMS[1:], item_weights=weights)  # noqa: E731
-    assert not _messages(call)[1]
+    target = _calibration(2)
+    relink = partial(link, bad, target, method="haebara", items=ITEMS[1:])
+    for weight, n_warnings in ((1.0, 1), (0.0, 0)):
+        _, found = _messages(partial(relink, item_weights={"i4": weight}))
+        assert len(found) == n_warnings
 
 
 @pytest.mark.parametrize(
@@ -102,6 +104,17 @@ def test_link_multiple_names_a_diverged_item(method: Any) -> None:
     assert len(found) == 1
     assert "form 'new': ['i0']" in found[0]
     assert not _messages(lambda: link_multiple(forms, method=method, items=ITEMS[1:]))[1]
+
+
+@pytest.mark.parametrize("method", ["likelihood", "independent_likelihood"])
+def test_likelihood_links_are_not_affected_by_a_diverged_item(method: Any) -> None:
+    forms = {"old": _calibration(2), "new": _calibration(8)}
+    full, found = _messages(lambda: link_multiple(forms, method=method))
+    without, _ = _messages(lambda: link_multiple(forms, method=method, items=ITEMS[1:]))
+    assert not found
+    a, b = full.links["new"], without.links["new"]
+    assert a.A_se < 0.1
+    assert abs(a.A - b.A) < 0.1 * b.A_se
 
 
 def test_multidimensional_links_name_the_item() -> None:

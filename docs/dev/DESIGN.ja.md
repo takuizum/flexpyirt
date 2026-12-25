@@ -8701,12 +8701,15 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
     3. *評価する点は、リンクが曲線を評価する点.* 発散した項目でも、自分の求積点での確率はデータで決まっている。決まらないのは
        急な曲線の点と点の間で、変換したもう一方のフォームの求積点はそこに落ちる。`link()` は source を
        $A^{-1}(\theta_q-B)$ で、target を $\theta_q$ で調べる（`symmetric=True` では source の求積点とその像でも）。
-       `link_multiple()` は各フォームを全フォームの求積点で調べる。収束しなければ $(A,B)$ に意味がないので、`link()` は
-       各フォーム自身の格子を使う。
+       `link_multiple()` は各フォームを全フォームの求積点で調べる。収束しないときは最後の反復の値を
+       使う。点が正しい範囲に入ればよいからである（#397 のデータで `"joint_haebara"` は許容誤差に届かないが、反復の値は
+       発散した項目を除いたリンクと $10^{-3}$ で一致する）。$(A,B)$ が有限でないか $A$ が正則でなければ、各フォーム自身の
+       格子を使う。
     4. *$a$ と $b=-d/a$ を平均する方法*（1 因子の `link_multiple()` の `"haebara"`、`"stocking_lord"`、`"mean_mean"`、
        `"mean_geometric_mean"`）には、$1/a$ の線形近似も要る。傾きの標準誤差が傾きを超えたら破綻している。
-    5. *調べないもの.* `"precision_weighted"`、`"likelihood"`、`"independent_likelihood"` は項目を精度で重み付けするので、
-       発散した項目の重みはほぼ 0 になる。負や有限でない分散は、そこではすでにエラーになる。`item_weights` が 0 の項目、
+    5. *調べないもの.* `"precision_weighted"`、`"likelihood"`、`"independent_likelihood"` は項目を精度で重み付けする。
+       #397 のデータ（シード 8 と 17）で発散した項目を除いても、`"precision_weighted"` と `"independent_likelihood"` は
+       7 桁まで変わらない。`"likelihood"` は $A$ が標準誤差の 0.08 倍以内で変わり、標準誤差は普通の大きさである。負や有限でない分散は、そこではすでにエラーになる。`item_weights` が 0 の項目、
        回転した推定結果、`vcov` のない推定結果も調べない。`link_chain()` と `inverse()` は、すでに警告を出したリンクを引き継ぐ。
     6. *テスト:* `tests/test_link_unusable_items.py`。
 

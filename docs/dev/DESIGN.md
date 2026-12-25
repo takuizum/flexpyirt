@@ -11423,13 +11423,17 @@ graded items, 20 common items, noise on the parameters as in stage 1, 32 item se
        determined: the data fix the probabilities there. Its steep curve is undetermined between them, and that is
        where the other form's nodes fall after the transformation. `link()` checks the source at
        $A^{-1}(\theta_q-B)$ and the target at $\theta_q$ (with `symmetric=True` also at the source's nodes and their
-       images); `link_multiple()` checks every form at the nodes of all forms. Without convergence $(A,B)$ mean
-       nothing, and `link()` uses each form's own grid.
+       images); `link_multiple()` checks every form at the nodes of all forms. Without convergence
+       the last iterate is used: it need only put the points in the right region (with the data of #397
+       `"joint_haebara"` does not reach its tolerance, but the iterate agrees with the link without the diverged
+       item to $10^{-3}$). If $(A,B)$ is not finite or $A$ not invertible, each form's own grid is used.
     4. *Methods that average $a$ and $b=-d/a$* (`link_multiple()` with one factor: `"haebara"`, `"stocking_lord"`,
        `"mean_mean"`, `"mean_geometric_mean"`) also need the linearization of $1/a$. It has failed when the slope's SE
        exceeds the slope.
     5. *Not checked.* `"precision_weighted"`, `"likelihood"` and `"independent_likelihood"` weight an item by its
-       precision, so a diverged item has a weight of almost 0; negative and non-finite variances are errors there
+       precision. With the data of #397 (seeds 8 and 17) leaving out the diverged item does not change
+       `"precision_weighted"` and `"independent_likelihood"` to 7 digits; `"likelihood"` changes by at most 0.08 SE in $A$, and its SEs are of
+       ordinary size. Negative and non-finite variances are errors there
        already. Items with an `item_weights` of 0, rotated fits and fits without `vcov` are not checked.
        `link_chain()` and `inverse()` take over links that have already warned.
     6. *Tests:* `tests/test_link_unusable_items.py`.

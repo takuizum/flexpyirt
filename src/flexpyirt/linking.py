@@ -252,6 +252,15 @@ def _warn_unusable(what: str, unusable: Mapping[str, Sequence[str]], *, stacklev
     )
 
 
+def _usable_constants(a_const: Any, b_const: Any) -> bool:
+    """Whether ``(A, B)`` is finite and ``A`` invertible (positive for one factor)."""
+    if not (np.all(np.isfinite(a_const)) and np.all(np.isfinite(b_const))):
+        return False
+    if np.ndim(a_const) == 0:
+        return bool(a_const > 0.0)
+    return bool(np.linalg.matrix_rank(np.asarray(a_const)) == np.shape(a_const)[0])
+
+
 def _to_form_scale(points: np.ndarray, a_const: Any, b_const: Any) -> np.ndarray:
     r"""Take base-scale points back to a form's own scale, :math:`\theta=A^{-1}(\theta^*-B)`."""
     if np.ndim(a_const) == 0:
@@ -1912,10 +1921,10 @@ def link(
     if not rotated and have_src_cov and have_tgt_cov:
         # The curves are compared at the target's nodes, and for symmetric=True at the source's
         # too; each side is checked at those points on its own scale. Without convergence the
-        # constants mean nothing, so the grids are used as they are.
+        # last iterate serves: it only has to put the points in the right region.
         src_grids: list[Grid] = [(src_nodes, src_weights)]
         tgt_grids: list[Grid] = [(tgt_nodes, tgt_weights)]
-        if converged:
+        if _usable_constants(a_const, b_const):
             src_grids = [(_to_form_scale(tgt_nodes, a_const, b_const), tgt_weights)]
             if symmetric:
                 src_grids.append((src_nodes, src_weights))
@@ -1931,7 +1940,7 @@ def link(
                     target, tgt_est, tgt_fid, [t for _, t in used], grids=tgt_grids
                 ),
             },
-            stacklevel=2,
+            stacklevel=3,  # +1 for full_precision
         )
 
     common_src_names = tuple(s for s, _ in pairs)
@@ -2559,21 +2568,24 @@ def _warn_unusable_forms(
     """Warn about the common items of ``link_multiple()`` that :func:`_unusable_items` finds.
 
     ``used`` holds the common items of each form, ``grids`` its nodes and weights on its own scale
-    and ``constants`` its ``(A, B)``. With ``curves`` every form's items are checked at the nodes
-    of all forms.
+    and ``constants`` its ``(A, B)`` (the last iterate if the solver did not converge). With
+    ``curves`` every form's items are checked at the nodes of all forms, or at its own nodes if
+    the constants are not usable.
     """
     if any(res._rotation is not None or res.vcov is None for _, res, _, _ in forms):
         return
+    usable = all(_usable_constants(*c) for c in constants)
     base_grids = [
         (_to_base_scale(points, *constants[t]), weights)
         for t, (points, weights) in enumerate(grids)
+        if usable
     ]
     unusable: dict[str, list[str]] = {}
     for t, (name, res, gname, _) in enumerate(forms):
         est, fid = _extract_item_table(res, gname)
         own: list[Grid] = []
         if curves:
-            own = [(_to_form_scale(p, *constants[t]), w) for p, w in base_grids]
+            own = [(_to_form_scale(p, *constants[t]), w) for p, w in base_grids] or [grids[t]]
         unusable[f"form {name!r}"] = _unusable_items(
             res, est, fid, used[t], grids=own, check_slopes=check_slopes
         )
@@ -2695,7 +2707,7 @@ def _link_multiple_multidim(
             [transformations[t] for t in range(n_forms)],
             curves=True,
             check_slopes=False,
-            stacklevel=3,
+            stacklevel=4,  # +1 for full_precision
         )
     names = [f[0] for f in forms]
     return MultipleLinkResult(
@@ -3329,16 +3341,16 @@ def link_multiple(
         b_se[others] = ses[n_forms - 1 :]
 
     if method not in _LIKELIHOOD_LINK_METHODS:
-        # The likelihood-based methods weight a diverged item by almost 0 (DESIGN.md §47.26).
+        # The likelihood-based methods weight items by their precision (DESIGN.md §47.26).
         moments = method in ("mean_mean", "mean_geometric_mean")
         _warn_unusable_forms(
             forms,
             [[item for j, item in enumerate(common) if omega[t, j] > 0.0] for t in range(n_forms)],
             [(node_arr[t], weight_arr[t]) for t in range(n_forms)],
             [(float(a_all[t]), float(b_all[t])) for t in range(n_forms)],
-            curves=converged and not moments,
+            curves=not moments,
             check_slopes=method != "joint_haebara",
-            stacklevel=2,
+            stacklevel=3,  # +1 for full_precision
         )
 
     base_name, base_fit, base_group, _ = forms[base_idx]
