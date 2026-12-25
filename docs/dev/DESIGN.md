@@ -11427,16 +11427,24 @@ graded items, 20 common items, noise on the parameters as in stage 1, 32 item se
        the last iterate is used: it need only put the points in the right region (with the data of #397
        `"joint_haebara"` does not reach its tolerance, but the iterate agrees with the link without the diverged
        item to $10^{-3}$). If $(A,B)$ is not finite or $A$ not invertible, each form's own grid is used.
-    4. *Methods that average $a$ and $b=-d/a$* (`link_multiple()` with one factor: `"haebara"`, `"stocking_lord"`,
-       `"mean_mean"`, `"mean_geometric_mean"`) also need the linearization of $1/a$. It has failed when the slope's SE
-       exceeds the slope.
+    4. *The same rule for every method.* A first version also named an item in the methods that average $a$ and
+       $b=-d/a$ when the slope's SE exceeded the slope. In a simulation (640 pairs of forms; 2PL, 3PL and GRM; 12
+       and 20 items; 200 to 1000 persons) this warned in 64 of 160 `"mean_mean"` links of the 3PL with a prior on
+       $g$, mostly for items that were only imprecise (median slope 1.7) and whose removal changed the SE of $A$ by
+       less than a factor of 2. Imprecision is not a failure, and a large SE reports it. The rule for the curves
+       gave no warning in the GRM and, in the 2PL, only for an item with slope 144.
     5. *Not checked.* `"precision_weighted"`, `"likelihood"` and `"independent_likelihood"` weight an item by its
        precision. With the data of #397 (seeds 8 and 17) leaving out the diverged item does not change
        `"precision_weighted"` and `"independent_likelihood"` to 7 digits; `"likelihood"` changes by at most
        0.08 SE in $A$, and its SEs are of ordinary size. Negative and non-finite variances are errors there
        already. Items with an `item_weights` of 0, rotated fits and fits without `vcov` are not checked.
        `link_chain()` and `inverse()` take over links that have already warned.
-    6. *Tests:* `tests/test_link_unusable_items.py`.
+    6. *Errors that are missing altogether.* When the information matrix of a calibration is not positive definite,
+       its whole `vcov` is NaN: the warning then names the fit, not all of its items, because leaving items out does
+       not help. Which of the two a diverged item causes depends on rounding, hence on the platform. When the solver
+       converges but the criterion's Hessian is not positive definite (in the simulation: a slope of $3\times10^{15}$,
+       $A\approx10^{-14}$), a general warning says that there are no SEs and that the constants need checking.
+    7. *Tests:* `tests/test_link_unusable_items.py`.
 
 ## 48. Precision-weighted linking (#315)
 

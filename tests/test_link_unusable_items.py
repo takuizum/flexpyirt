@@ -58,20 +58,50 @@ def _with_item_block(res: FitResult, item: str, change: Callable[[np.ndarray], A
 
 @pytest.mark.parametrize("seed", [8, 17])
 @pytest.mark.parametrize("method", ["haebara", "stocking_lord"])
+def test_a_diverged_calibration_warns(seed: int, method: Any) -> None:
+    """The issue's data. Rounding decides whether only ``i0`` or the whole ``vcov`` is unusable."""
+    res, found = _messages(lambda: link(_calibration(seed), _calibration(2), method=method))
+    assert not res.A_se < 1.0  # huge or NaN
+    assert len(found) == 1
+    assert "source: ['i0']" in found[0] or "covariance matrix of source is" in found[0]
+
+
+@pytest.mark.parametrize("method", ["haebara", "stocking_lord"])
 @pytest.mark.parametrize("symmetric", [False, True])
-def test_link_names_a_diverged_item(seed: int, method: Any, symmetric: bool) -> None:
-    source, target = _calibration(seed), _calibration(2)
-    res, found = _messages(lambda: link(source, target, method=method, symmetric=symmetric))
+def test_link_names_the_item(method: Any, symmetric: bool) -> None:
+    bad, target = _with_item_block(_calibration(3), "i4", lambda v: 1e6 * v), _calibration(2)
+    relink = partial(link, bad, target, method=method, symmetric=symmetric)
+    res, found = _messages(partial(relink, items=ITEMS[1:]))
     assert res.A_se > 1.0  # what the user would otherwise see without a word
     assert len(found) == 1
-    assert "source: ['i0']" in found[0]
+    assert "source: ['i4']" in found[0]
     assert "target" not in found[0]
 
-    res, found = _messages(
-        lambda: link(source, target, method=method, symmetric=symmetric, items=ITEMS[1:])
-    )
+    res, found = _messages(partial(relink, items=[i for i in ITEMS[1:] if i != "i4"]))
     assert res.A_se < 0.2
     assert not found
+
+
+def test_a_fit_without_finite_variances_is_named_as_a_whole() -> None:
+    good, target = _calibration(3), _calibration(2)
+    assert good.vcov is not None
+    bad = replace(good, vcov=np.full_like(np.asarray(good.vcov), np.nan))
+    items = ITEMS[1:]
+    _, found = _messages(lambda: link(bad, target, items=items))
+    assert len(found) == 1 and "covariance matrix of source is" in found[0]
+    assert "i4" not in found[0]
+    _, found = _messages(lambda: link_multiple({"a": target, "b": bad}, items=items))
+    assert len(found) == 1 and "covariance matrix of form 'b' is" in found[0]
+
+
+def test_link_without_a_strict_minimum_warns(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The solver converged, no item is to blame, and there are still no standard errors."""
+    monkeypatch.setattr(
+        "flexpyirt.linking._linking_vcov", lambda *_, **__: (np.full((2, 2), np.nan), False)
+    )
+    res, found = _messages(lambda: link(_calibration(3), _calibration(2), items=ITEMS[1:]))
+    assert res.converged and np.isnan(res.A_se)
+    assert len(found) == 1 and "cannot be computed" in found[0]
 
 
 @pytest.mark.parametrize("change", [lambda v: v * np.nan, lambda v: -v])
@@ -98,22 +128,26 @@ def test_an_item_with_weight_zero_is_not_checked() -> None:
 @pytest.mark.parametrize(
     "method", ["haebara", "stocking_lord", "mean_mean", "mean_geometric_mean", "joint_haebara"]
 )
-def test_link_multiple_names_a_diverged_item(method: Any) -> None:
-    forms = {"old": _calibration(2), "new": _calibration(8)}
-    _, found = _messages(lambda: link_multiple(forms, method=method))
+def test_link_multiple_names_the_item(method: Any) -> None:
+    bad = _with_item_block(_calibration(3), "i4", lambda v: 1e6 * v)
+    forms = {"old": _calibration(2), "new": bad}
+    _, found = _messages(lambda: link_multiple(forms, method=method, items=ITEMS[1:]))
     assert len(found) == 1
-    assert "form 'new': ['i0']" in found[0]
-    assert not _messages(lambda: link_multiple(forms, method=method, items=ITEMS[1:]))[1]
+    assert "form 'new': ['i4']" in found[0]
+    items = [i for i in ITEMS[1:] if i != "i4"]
+    assert not _messages(lambda: link_multiple(forms, method=method, items=items))[1]
 
 
 @pytest.mark.parametrize("method", ["likelihood", "independent_likelihood"])
-def test_likelihood_links_are_not_affected_by_a_diverged_item(method: Any) -> None:
-    forms = {"old": _calibration(2), "new": _calibration(8)}
-    full, found = _messages(lambda: link_multiple(forms, method=method))
-    without, _ = _messages(lambda: link_multiple(forms, method=method, items=ITEMS[1:]))
+def test_likelihood_links_give_the_item_no_weight(method: Any) -> None:
+    bad = _with_item_block(_calibration(3), "i4", lambda v: 1e6 * v)
+    forms = {"old": _calibration(2), "new": bad}
+    items = [i for i in ITEMS[1:] if i != "i4"]
+    full, found = _messages(lambda: link_multiple(forms, method=method, items=ITEMS[1:]))
+    without, _ = _messages(lambda: link_multiple(forms, method=method, items=items))
     assert not found
     a, b = full.links["new"], without.links["new"]
-    assert a.A_se < 0.1
+    assert a.A_se < 0.2
     assert abs(a.A - b.A) < 0.1 * b.A_se
 
 
@@ -138,6 +172,20 @@ def test_multidimensional_links_name_the_item() -> None:
     assert len(found) == 1 and "source: ['i7']" in found[0]
     _, found = _messages(lambda: link_multiple({"a": target, "b": bad}))
     assert len(found) == 1 and "form 'b': ['i7']" in found[0]
+
+
+def test_an_imprecise_slope_does_not_warn() -> None:
+    """A slope's standard error above the slope is imprecision, not failure."""
+    good = _calibration(3)
+    rows = good.parameters.query("item == 'i4' and param == 'a'")
+    a = float(rows["estimate"].to_numpy(dtype=float)[0])
+
+    def imprecise(v: np.ndarray) -> np.ndarray:
+        return np.diag([(1.1 * a) ** 2, v[1, 1]])
+
+    bad = _with_item_block(good, "i4", imprecise)
+    forms = {"old": _calibration(2), "new": bad}
+    assert not _messages(lambda: link_multiple(forms, method="mean_mean", items=ITEMS[1:]))[1]
 
 
 @pytest.mark.slow

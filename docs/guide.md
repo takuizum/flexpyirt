@@ -2234,7 +2234,8 @@ When the calibration of a common item has diverged (`fit()` gave a `HeywoodWarni
 slope of 170), its covariance matrix is practically without bound. The linking constants can still look
 normal, but their standard errors run into the hundreds or become NaN. `link()` and `link_multiple()`
 then give a `FlexpyirtWarning` that names the items. Leave them out with `items=`, or calibrate them
-again with a [prior](#11-priors-and-map-estimation) or fixed parameters. A robust loss does not help:
+again with a [prior](#11-priors-and-map-estimation) or fixed parameters. If the warning says that the whole
+covariance matrix of a fit is not finite, only calibrating again helps. A robust loss does not help:
 it limits the influence of a curve that differs, not of a covariance matrix that is too large.
 
 ### Robust Haebara linking
