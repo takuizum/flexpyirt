@@ -133,7 +133,7 @@
   `plot_expected_score`、`plot_wright_map`）が任意依存 `flexpyirt[plot]` の matplotlib で描く。1 次元モデル、
   全項目族、単一群・多母集団。V48 で mirt の `itemfit(return.tables = TRUE)`、`probtrace()`、
   `coef(IRTpars = TRUE)` と TAM の `tam.threshold()` に照合。
-- [ ] 診断の図（DESIGN §21 の項目 7〜12）: `plot_common_items`、`plot_latent_density` と `latent_density()`、
+- [x] 診断の図（DESIGN §21 の項目 7〜12）: `plot_common_items`、`plot_latent_density` と `latent_density()`、
   `plot_dif_effects` と `expected_score_difference()`、`plot_local_dependence`（V108）。
 - [x] DIF の分析手順（#104）: `dif_screen()` がアンカーを純化しながら全項目をスクリーニングし（`"all_others"`、
   `"sequential_free"`、`"sequential_constrain"`。尤度比検定または Wald 検定）、最終的な部分不変モデルを返す。
