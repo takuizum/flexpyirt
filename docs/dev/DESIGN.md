@@ -11437,8 +11437,12 @@ graded items, 20 common items, noise on the parameters as in stage 1, 32 item se
        $A$ the points no longer fall where the item's curve is undetermined (16 links with an SE of $A$ above 1 and no
        warning, for example $A=10.7$ with SE $1.7\times10^6$). So with one factor a link also warns when the SE of $A$
        exceeds $A$: $A$ is positive, and the linearization of $1/A$ has failed there. That warning lists the common
-       items whose slope has an SE above the slope. Not covered: a slope so large that its SE is small beside it
-       ($3\times10^{15}$) makes $A$ and its SE both almost 0 in `"mean_mean"`; `fit()` gives a `HeywoodWarning`.
+       items whose slope has an SE above the slope. In 1280 pairs of forms (half of them with new seeds) it was given 44 times, and leaving out the
+       listed items brought the SE of $A$ to at most 0.25 every time.
+       *Not covered* (4 of the 640 pairs with new seeds): (a) a slope so large that its SE is small beside it
+       ($10^{14}$ and more). `"mean_mean"` and `"mean_geometric_mean"` then return a wrong $A$ with an SE below $A$;
+       only `fit()` warns (`HeywoodWarning`). (b) `"haebara"` and `"stocking_lord"` stopping far from a solution
+       ($A$ in the hundreds): the `ConvergenceWarning` is given, but the item is not named.
     5. *Not checked.* `"precision_weighted"`, `"likelihood"` and `"independent_likelihood"` weight an item by its
        precision. With the data of #397 (seeds 8 and 17) leaving out the diverged item does not change
        `"precision_weighted"` and `"independent_likelihood"` to 7 digits; `"likelihood"` changes by at most
