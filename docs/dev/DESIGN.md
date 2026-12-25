@@ -4307,7 +4307,7 @@ data-independent shapes (§15.21).
    ($b=-d/a$, which needs the delta method, as `b_se` does), ellipses of latent parameters
    and the covariance across items.
 
-7. **Figures of the diagnostics (stage 1; designed 2026-12-24; items 8 and 11 implemented).** Items 2–6 draw
+7. **Figures of the diagnostics (stage 1; designed 2026-12-24; items 8, 9 and 11 implemented).** Items 2–6 draw
    one fitted model. Items 8–11 draw results that so far are tables only: drift of common items,
    DIF effects, local dependence and the latent distribution. The rules of item 1 hold (numbers
    from public functions or result objects, thin plot functions, `layout="constrained"`, smoke

@@ -28,7 +28,7 @@ JAX なしでインストールでき（`pip install flexpyctt`）、64 ビッ�
 - 観測得点による DIF（flexpyctt）: [`mantel_haenszel`](#mantel_haenszel), [`mantel`](#mantel), [`generalized_mantel_haenszel`](#generalized_mantel_haenszel), [`logistic_dif`](#logistic_dif), [`DIFResult`](#difresult)
 - 情報関数と信頼性: [`item_information`](#item_information), [`test_information`](#test_information), [`information_matrix`](#information_matrix), [`expected_score`](#expected_score), [`reliability`](#reliability)
 - 合計得点: [`summed_score_table`](#summed_score_table), [`summed_score_distribution`](#summed_score_distribution)
-- 図: [`item_probabilities`](#item_probabilities), [`empirical_item_curve`](#empirical_item_curve), [`wright_map_table`](#wright_map_table), [`WrightMapTable`](#wrightmaptable), [`item_parameter_covariance`](#item_parameter_covariance), [`latent_density`](#latent_density), [`flexpyirt.plotting`](#flexpyirtplotting)
+- 図: [`item_probabilities`](#item_probabilities), [`empirical_item_curve`](#empirical_item_curve), [`wright_map_table`](#wright_map_table), [`WrightMapTable`](#wrightmaptable), [`item_parameter_covariance`](#item_parameter_covariance), [`latent_density`](#latent_density), [`expected_score_difference`](#expected_score_difference), [`flexpyirt.plotting`](#flexpyirtplotting)
 - IRT 等化: [`irt_equate`](#irt_equate), [`IRTEquatingResult`](#irtequatingresult), [`score_distribution`](#score_distribution), [`scale_table`](#scale_table)
 - モデル比較とシミュレーション: [`compare_fits`](#compare_fits), [`simulate_responses`](#simulate_responses), [`SimulatedData`](#simulateddata)
 - 分類: [`classification_accuracy`](#classification_accuracy), [`ClassificationResult`](#classificationresult)
@@ -3852,6 +3852,34 @@ latent_density(res, theta=None, *, group=None) -> DataFrame
 print(fp.latent_density(res, [-1.0, 0.0, 1.0]))
 ```
 
+### `expected_score_difference`
+
+```text
+expected_score_difference(result, theta, *, items=None, focal=None) -> DataFrame
+```
+
+1 次元の多群モデルの、各焦点群 $f$ と参照群 $r$（第 1 群）の期待項目得点の差
+$D_{fj}(\theta)=E_{fj}(\theta)-E_{rj}(\theta)$ と、項目についての和（テスト）。潜在密度についての、符号つきの平均と
+絶対値の平均が [`dif_effect_sizes`](#dif_effect_sizes) の効果量になる。
+
+| 引数 | 型 | 説明 |
+|---|---|---|
+| `result` | `FitResult` / `DIFScreenResult` | 多群の推定結果（`DIFScreenResult` ではその `fit`） |
+| `theta` | float / array | 潜在特性の値 |
+| `items` | str / list[str]、省略可 | 項目（既定: 全項目）。テストの行はこれらの和 |
+| `focal` | str / list[str]、省略可 | 焦点群（既定: 第 1 群以外のすべて） |
+
+**戻り値**: 焦点群・項目・`theta` ごとに 1 行の `DataFrame`（各群の最後がテストの行）: `group`、`level`（`"item"` /
+`"test"`）、`item`（テストの行では `"test"`）、`theta`、`reference`、`focal`（期待得点）、`difference`。
+
+**例外**: 単一群・多次元のモデル、未知の群や項目、参照群を焦点群に指定、有限でない `theta` は `SpecificationError`。
+
+**例**
+
+```python
+print(fp.expected_score_difference(screen, [-1.0, 0.0, 1.0]))
+```
+
 ### `flexpyirt.plotting`
 
 ```text
@@ -3862,6 +3890,7 @@ plot_wright_map(res, data, *, group=None, item_names=None, method="EAP", n_bins=
 plot_parameter_ellipses(res, x="d", y="a", *, items=None, group=None, radii=(1.0, 2.0), labels=True, ax=None) -> Axes
 plot_common_items(screening, *, parameter=None, labels="flagged", ax=None) -> Figure
 plot_latent_density(res, *, group=None, theta=None, normal_reference=False, ax=None) -> Axes
+plot_dif_effects(result, items=None, *, level="item", focal=None, density="focal", theta=None, ax=None) -> Figure
 ```
 
 `from flexpyirt.plotting import ...` で使う。matplotlib（`pip install "flexpyirt[plot]"`）が必要で、
@@ -3878,6 +3907,7 @@ $[-4, 4]$ の 161 点。
 | `plot_parameter_ellipses` | 項目ごとの `x` と `y` の推定値と、`radii` の各 $r$ について入れ子の楕円 $\{\xi:(\xi-\hat\xi)^\top\hat\Sigma^{-1}(\xi-\hat\xi)\le r^2\}$（マハラノビス半径。被覆確率は $1-e^{-r^2/2}$ で、1 と 2 なら 39% と 86%。凡例に示す）。内側ほど濃く塗る。群ごとに 1 色。`labels=` で項目名を書く。`vcov` があればどのモデルでも使える | [`item_parameter_covariance`](#item_parameter_covariance) |
 | `plot_common_items` | `screen_common_items()` の結果の共通項目: `target` の推定値に対する変換後の `source` の推定値（$b^*=Ab+B$、$a^*=a/A$）と対角線。位置と傾きの 2 パネル（すべて Rasch か PCM なら位置だけ。`parameter="a"` / `"b"` で 1 つ）。残した項目、フラグ付きで残した項目、外した項目で印を変える。`labels=` は名前を書く項目（`"flagged"`、`"all"`、`"none"`）。`ax=` は 1 パネルのとき | [`screen_common_items`](#screen_common_items)（`table`） |
 | `plot_latent_density` | 推定した潜在分布の密度。既定では群ごとに 1 本。`EmpiricalHistogram` は格子全体を階段で描く（`theta` で範囲を絞る）。`normal_reference=True` で、平均と分散が同じ正規密度を破線で重ねる | [`latent_density`](#latent_density) |
+| `plot_dif_effects` | 項目ごとのパネルに、期待得点の差（焦点群 − 参照群）を焦点群ごとに 1 本描く。`level="test"` は項目の和。効果量の重みになる潜在密度（`density="focal"` / `"reference"`）を別の縦軸で背景に塗り、符号つき・符号なしの効果量を凡例に書く。既定の項目は、`DIFScreenResult` ではフラグの付いた項目、`FitResult` では推定値が群の間で異なる項目。`ax=` は 1 パネルのとき | [`expected_score_difference`](#expected_score_difference)、[`latent_density`](#latent_density)、[`dif_effect_sizes`](#dif_effect_sizes) |
 
 **例**
 

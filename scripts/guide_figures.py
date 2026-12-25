@@ -27,6 +27,7 @@ FIGURES = {
     "expected_score": "ax_expected",
     "wright_map": "fig_wright",
     "dif": "fig_dif",
+    "dif_effects": "fig_dif_effects",
     "parameter_ellipses": "ax_ellipses",
     "latent_density": "ax_density",
     "common_items": "fig_common",
