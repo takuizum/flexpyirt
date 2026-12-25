@@ -11406,7 +11406,7 @@ graded items, 20 common items, noise on the parameters as in stage 1, 32 item se
    `huber_scale_noise`; (c) errors rather than a warned fallback in 2; (d) which aim leads the choice of
    $c$: the regret (towards 1) or the standard errors (towards 1.5).
 
-26. **Common items with an unusable covariance matrix (#397).** 
+26. **Common items with an unusable covariance matrix (#397).**
     When the calibration of a common item has diverged, its block $\mathbf V_j$ of `vcov` is without bound, and the
     delta method (§47.6, §35) passes it on without a sign: the constants look normal and the SEs are in the
     hundreds. `link()` and `link_multiple()` name such items in a `FlexpyirtWarning`. Constants, SEs and defaults do
