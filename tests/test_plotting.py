@@ -20,10 +20,12 @@ import pytest
 
 from flexpyirt import (
     GRM,
+    CommonItemScreeningResult,
     FitResult,
     Model,
     Normal,
     Quadrature,
+    Rasch,
     ThreePL,
     TwoPL,
     empirical_item_curve,
@@ -31,6 +33,7 @@ from flexpyirt import (
     fit,
     item_parameter_covariance,
     item_probabilities,
+    screen_common_items,
     test_information,
     wright_map_table,
 )
@@ -509,6 +512,102 @@ def test_plot_parameter_ellipses_draws_the_covariances() -> None:
 
 
 # --- without matplotlib ---------------------------------------------------------------------
+
+
+def _screening(model: str = "2PL") -> CommonItemScreeningResult:
+    """Return a screening result with a kept, a flagged but kept and a removed item."""
+    table = pd.DataFrame(
+        {
+            "item": ["c1", "c2", "c3", "c4"],
+            "model": model,
+            "a_source": [1.1, 0.9, 1.4, 1.0],
+            "b_source": [-1.0, 0.1, 1.6, 0.8],
+            "a_target": [1.0, 1.0, 1.5, 1.2],
+            "b_target": [-1.1, 0.0, 1.2, -0.2],
+            "flagged": [False, False, True, True],
+            "kept": [True, True, True, False],
+        }
+    )
+    unused: Any = None
+    return CommonItemScreeningResult(
+        table=table,
+        link=unused,
+        initial_link=unused,
+        kept_items=("c1", "c2", "c3"),
+        removed_items=("c4",),
+        history=pd.DataFrame(),
+        statistic="displacement",
+        threshold=0.3,
+        removal="largest",
+        purify=True,
+    )
+
+
+def test_plot_common_items_draws_the_table() -> None:
+    screening = _screening()
+    table = screening.table
+    fig = plotting.plot_common_items(screening)
+    assert type(fig.get_layout_engine()).__name__ == "ConstrainedLayoutEngine"
+    assert len(fig.axes) == 2
+    for panel, name in zip(fig.axes, ["b", "a"], strict=True):
+        assert [c.get_label() for c in panel.collections] == ["kept", "flagged, kept", "removed"]
+        for points, rows in zip(panel.collections, [[0, 1], [2], [3]], strict=True):
+            np.testing.assert_array_equal(
+                np.asarray(points.get_offsets()),
+                table.loc[rows, [f"{name}_target", f"{name}_source"]].to_numpy(),
+            )
+        assert panel.get_xlim() == panel.get_ylim()
+        assert [t.get_text() for t in panel.texts] == ["c3", "c4"]
+    assert fig.axes[0].get_legend() is not None
+    every = plotting.plot_common_items(screening, parameter="a", labels="all")
+    assert len(every.axes) == 1
+    assert sorted(t.get_text() for t in every.axes[0].texts) == ["c1", "c2", "c3", "c4"]
+    assert not plotting.plot_common_items(screening, labels="none").axes[0].texts
+    plt.close("all")
+
+
+@pytest.mark.parametrize("model", ["Rasch", "PCM"])
+def test_plot_common_items_equal_slopes_leave_the_slope_panel_out(model: str) -> None:
+    screening = _screening(model)
+    _, given = plt.subplots()
+    assert plotting.plot_common_items(screening, ax=given) is given.figure
+    assert given.get_xlabel() == "location b, target"
+    assert len(plotting.plot_common_items(screening).axes) == 1
+    plt.close("all")
+
+
+def test_plot_common_items_errors() -> None:
+    screening = _screening()
+    _, given = plt.subplots()
+    with pytest.raises(SpecificationError, match="single panel"):
+        plotting.plot_common_items(screening, ax=given)
+    with pytest.raises(SpecificationError, match="purify=False"):
+        plotting.plot_common_items(object())  # type: ignore[arg-type]
+    with pytest.raises(SpecificationError, match="parameter='g'"):
+        plotting.plot_common_items(screening, parameter="g")  # type: ignore[arg-type]
+    with pytest.raises(SpecificationError, match="labels='some'"):
+        plotting.plot_common_items(screening, labels="some")  # type: ignore[arg-type]
+    plt.close("all")
+
+
+def test_plot_common_items_of_a_screened_linking() -> None:
+    """The model names of real fits: a drifted 2PL item is removed; Rasch items get one panel."""
+    rng = np.random.default_rng(8)
+    names = [f"c{j}" for j in range(1, 7)]
+    data = pd.DataFrame(rng.integers(0, 2, (60, 6)).astype(float), columns=names)
+    target_d = dict(zip(names, [-1.5, -0.8, -0.2, 0.3, 0.9, 1.6], strict=True))
+    source_d = {**target_d, "c1": 0.0}
+    for family, n_panels in ((TwoPL(), 2), (Rasch(), 1)):
+        source, target = (
+            _fixed(data, dict.fromkeys(names, family), {(None, i, "d"): v for i, v in d.items()})
+            for d in (source_d, target_d)
+        )
+        screened = screen_common_items(source, target, statistic="displacement", progress=False)
+        assert screened.removed_items == ("c1",)
+        fig = plotting.plot_common_items(screened)
+        assert len(fig.axes) == n_panels
+        assert [t.get_text() for t in fig.axes[0].texts] == ["c1"]
+    plt.close("all")
 
 
 def test_missing_matplotlib_raises_clear_error(monkeypatch: pytest.MonkeyPatch) -> None:
