@@ -204,8 +204,10 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
   matplotlib from the optional extra `flexpyirt[plot]`. Unidimensional models, every item family, single
   and multiple groups; validated in V48 against mirt `itemfit(return.tables = TRUE)`, `probtrace()`,
   `coef(IRTpars = TRUE)` and TAM `tam.threshold()`.
-- [x] Figures of the diagnostics (DESIGN §21 items 7–12): `plot_common_items`, `plot_latent_density` with
+- [ ] Figures of the diagnostics (DESIGN §21 items 7–12): `plot_common_items`, `plot_latent_density` with
   `latent_density()`, `plot_dif_effects` with `expected_score_difference()`, `plot_local_dependence` (V108).
+  Implemented on 2026-12-25 (#404–#407), after the nightly run of the last review; checked when the
+  V108 comparisons (slow tier) pass the nightly CI.
 - [x] DIF workflow (#104): `dif_screen()` screens every item with anchor purification
   (`"all_others"`, `"sequential_free"`, `"sequential_constrain"`; likelihood-ratio or Wald tests) and
   returns the final partially invariant fit; `dif_effect_sizes()` gives signed / unsigned expected-score
