@@ -2,18 +2,23 @@
 
 English | [日本語](index.ja.md)
 
-flexpyirt estimates item response theory (IRT) models in Python. It fits unidimensional and
-multidimensional models by marginal maximum likelihood (the Bock–Aitkin EM algorithm) on JAX, and
-covers the steps that follow a fit: scoring, fit statistics, DIF, linking and equating, and plots.
+flexpyirt is a Python library for item response theory (IRT): it calibrates items, scores respondents
+and keeps a test's scale in place from one administration to the next. Models are estimated by
+marginal maximum likelihood (the Bock–Aitkin EM algorithm).
 
-- **Checked against R `mirt`**: every supported feature is compared numerically with mirt or
-  another independent R implementation (parameters, log-likelihood and standard errors agree to
-  about 1e-8; see [accuracy and validation](accuracy.md)).
-- **Exact derivatives**: gradients, Hessians and standard errors come from JAX automatic
-  differentiation rather than numerical approximation. Estimation is compiled with JAX and also
-  runs on GPUs.
-- **Works with DataFrames**: responses go in as a pandas (or polars) DataFrame, and item
-  parameters and scores come back as DataFrames.
+- **Fast**: models are compiled with JAX. Once compiled, unidimensional fits with the default
+  settings ran about 4 to 11 times as fast as R `mirt` in our [benchmarks](comparison.md#performance). Automatic
+  differentiation gives exact derivatives for the estimates and their standard errors, also for
+  [item models you write yourself](guide.md#20-user-defined-item-models).
+- **Built for testing programs**: scoring, fit, DIF, fixed item parameter calibration, linking,
+  equating and raw-to-scale tables work from the same fitted model, so there is no need to move
+  parameters between packages.
+- **Fits into your Python workflow**: responses go in as a pandas (or polars) DataFrame, and item
+  parameters and scores come back as DataFrames. The same code runs on a GPU, which pays off for
+  large samples, several factors or many groups ([timings](performance.md#gpu)).
+
+The results are checked: every supported feature is compared numerically with R `mirt` or another
+independent R implementation ([accuracy and validation](accuracy.md)).
 
 > Under development (0.x). The public API may change before 1.0.0.
 
@@ -139,27 +144,25 @@ drawn in the same way (see [plots](guide.md#plots) in the user guide). The ellip
 precisely each item's intercept and slope are estimated together, and how strongly their estimates
 correlate (see [standard errors](guide.md#6-standard-errors)).
 
-## Features
+## What you can do
 
-| Area | What is available |
-|---|---|
-| Item models | Rasch, 2PL, 3PL, 4PL, graded response, (generalized) partial credit, nominal; user-defined models |
-| Model structure | multiple groups with anchor items, fixed item parameter calibration (FIPC), equality constraints, confirmatory (2–3 factors on product grids, up to 9 with quasi-Monte Carlo quadrature), exploratory (with rotation), bifactor and two-tier models, latent regression, item designs (LLTM), projective IRT |
-| Estimation | marginal maximum likelihood by Bock–Aitkin EM (optionally accelerated), priors (MAP), missing responses, sampling weights; Metropolis–Hastings Robbins–Monro (MH-RM) and minibatch stochastic (SOMALA) estimation for multidimensional models; standard errors by Oakes' identity, the Hessian or the sandwich estimator; bootstrap, Wald tests, profile-likelihood intervals and score tests |
-| Latent distributions | normal, empirical histogram, Davidian curves, normal mixtures |
-| Scoring | EAP, MAP, ML, WLE, plausible values, summed-score EAP |
-| Fit | S-X2, infit / outfit, person fit, $M_2$, local dependence |
-| DIF | likelihood-ratio and Wald tests with anchor purification and effect sizes; Mantel–Haenszel and logistic regression |
-| Linking and equating | Haebara, Stocking–Lord and precision-weighted linking with standard errors, common-item screening, IRT true-score and observed-score equating, raw-to-scale tables |
-| Information and plots | item and test information, reliability, classification accuracy; item curves, information curves, Wright maps, parameter ellipses |
-| Without a fitted model | polychoric correlations, number of dimensions, DETECT, DIMTEST, classical item analysis (from the companion package [flexpyctt](https://pypi.org/project/flexpyctt/), installed with flexpyirt) |
+| | What is available | Guide |
+|---|---|---|
+| **Available models** | Rasch, 2PL, 3PL, 4PL, graded response, (generalized) partial credit, nominal and user-defined item models, mixed in one test; multiple groups, latent regression; confirmatory and exploratory models with up to 9 factors, bifactor and two-tier models | [item models](guide.md#item-models), [multiple groups](guide.md#9-multiple-groups), [multidimensional models](guide.md#14-confirmatory-multidimensional-models) |
+| **Scoring methods** | EAP, MAP, ML, WLE, plausible values, summed-score EAP; test information, reliability and classification accuracy | [scoring](guide.md#7-scoring), [information](guide.md#information-expected-score-and-reliability), [cut scores](guide.md#classification-accuracy-and-consistency) |
+| **Linking methods** | Haebara, Stocking–Lord and precision-weighted linking with standard errors, robust linking, fixed item parameter calibration (FIPC), screening of the common items for drift; true-score and observed-score equating, raw-to-scale tables | [linking](guide.md#15-scale-linking), [FIPC](guide.md#10-fixed-item-parameter-calibration-fipc), [equating](guide.md#equating-and-raw-to-scale-tables) |
+| **Model fit** | Item fit (S-X2, infit / outfit), person fit, limited-information fit ($M_2$), local dependence; model comparison by AIC, BIC and likelihood-ratio tests | [item fit](guide.md#item-fit-s-x2), [person fit](guide.md#person-fit-and-infit--outfit), [$M_2$](guide.md#limited-information-fit-m2), [model comparison](guide.md#comparing-models-aic-bic-likelihood-ratio-tests) |
+| **DIF** | Likelihood-ratio and Wald tests with anchor purification and effect sizes; Mantel–Haenszel and logistic regression | [model-based DIF](guide.md#differential-item-functioning-dif), [observed-score DIF](guide.md#observed-score-dif-mantelhaenszel-logistic-regression) |
+| **Additional workflows** | Number of dimensions; classical item analysis; sampling weights; simulation of responses; plots | [dimensions](guide.md#17-number-of-dimensions), [classical analysis](guide.md#21-classical-item-analysis), [plots](guide.md#plots) |
 
-Details, limits and what is not supported yet: **[features](features.md)**.
-A feature table against R mirt and other Python libraries, and timings against mirt:
-**[comparison with other libraries](comparison.md)**.
+The [features](features.md) page lists everything in detail, including the estimation methods
+(EM, and MH-RM and SOMALA for multidimensional models) and what is not supported yet. The [comparison](comparison.md) page sets flexpyirt against R `mirt` and
+other Python libraries.
 
-[flexpyequate](https://pypi.org/project/flexpyequate/) is a separate package for equating score
-distributions (linear, equipercentile and kernel equating); it is not installed with flexpyirt.
+Two companion packages work without JAX: [flexpyctt](https://pypi.org/project/flexpyctt/), for
+analyses that need no fitted model (installed with flexpyirt), and
+[flexpyequate](https://pypi.org/project/flexpyequate/), for equating score distributions
+(installed separately).
 
 ## Where to go next
 
