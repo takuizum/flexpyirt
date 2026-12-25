@@ -3891,6 +3891,7 @@ plot_parameter_ellipses(res, x="d", y="a", *, items=None, group=None, radii=(1.0
 plot_common_items(screening, *, parameter=None, labels="flagged", ax=None) -> Figure
 plot_latent_density(res, *, group=None, theta=None, normal_reference=False, ax=None) -> Axes
 plot_dif_effects(result, items=None, *, level="item", focal=None, density="focal", theta=None, ax=None) -> Figure
+plot_local_dependence(result, *, statistic=None, group=None, annotate=False, ax=None) -> Figure
 ```
 
 `from flexpyirt.plotting import ...` で使う。matplotlib（`pip install "flexpyirt[plot]"`）が必要で、
@@ -3908,6 +3909,7 @@ $[-4, 4]$ の 161 点。
 | `plot_common_items` | `screen_common_items()` の結果の共通項目: `target` の推定値に対する変換後の `source` の推定値（$b^*=Ab+B$、$a^*=a/A$）と対角線。位置と傾きの 2 パネル（すべて Rasch か PCM なら位置だけ。`parameter="a"` / `"b"` で 1 つ）。残した項目、フラグ付きで残した項目、外した項目で印を変える。`labels=` は名前を書く項目（`"flagged"`、`"all"`、`"none"`）。`ax=` は 1 パネルのとき | [`screen_common_items`](#screen_common_items)（`table`） |
 | `plot_latent_density` | 推定した潜在分布の密度。既定では群ごとに 1 本。`EmpiricalHistogram` は格子全体を階段で描く（`theta` で範囲を絞る）。`normal_reference=True` で、平均と分散が同じ正規密度を破線で重ねる | [`latent_density`](#latent_density) |
 | `plot_dif_effects` | 項目ごとのパネルに、期待得点の差（焦点群 − 参照群）を焦点群ごとに 1 本描く。`level="test"` は項目の和。効果量の重みになる潜在密度（`density="focal"` / `"reference"`）を別の縦軸で背景に塗り、符号つき・符号なしの効果量を凡例に書く。既定の項目は、`DIFScreenResult` ではフラグの付いた項目、`FitResult` では推定値が群の間で異なる項目。`ax=` は 1 パネルのとき | [`expected_score_difference`](#expected_score_difference)、[`latent_density`](#latent_density)、[`dif_effect_sizes`](#dif_effect_sizes) |
+| `plot_local_dependence` | 項目 × 項目のヒートマップ。`LocalDependenceResult`（既定は `statistic="q3_star"`、ほかに `"q3"`、`"cramer_v"`。群ごとのパネル、または `group=`）か `JSIResult`（既定は `"jsi"` で、行が除いた項目。ほかに `"folded"`）を描く。白が 0 で、全パネルの色の幅は共通。対角と値のないペアは灰色。`annotate=True` で値を書く。`ax=` は 1 パネルのとき | [`LocalDependenceResult`](#localdependenceresult)、[`JSIResult`](#jsiresult) |
 
 **例**
 

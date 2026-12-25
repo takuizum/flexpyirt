@@ -2680,6 +2680,19 @@ report = dimensionality(df, key=jax.random.key(2), fit=res, n_replications=20)
 print(report)
 ```
 
+`plot_local_dependence()` draws a statistic of every pair as a heat map: Q3\* by default, or
+`statistic="q3"` / `"cramer_v"`, and the index of a `jsi()` result. A block of dark red cells is a
+group of items that share something beyond $\theta$; here the model holds and there is none. The
+colours are scaled to the largest absolute value, so read the colour bar before the pattern:
+
+```python
+from flexpyirt.plotting import plot_local_dependence
+
+fig_dependence = plot_local_dependence(ld)
+```
+
+![Heat map of Q3* over the item pairs](images/plots/local_dependence.png)
+
 - `FitResult.local_dependence()` gives, for every pair, Yen's Q3 (the correlation of residuals
   from EAP scores), Q3\* (Q3 minus its mean over pairs) and Chen & Thissen's LD $X^2$ / $G^2$,
   as mirt's `residuals()`. Large Q3\* or $X^2$ point to pairs that share something beyond

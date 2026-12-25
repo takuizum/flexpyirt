@@ -4307,7 +4307,7 @@ data-independent shapes (§15.21).
    ($b=-d/a$, which needs the delta method, as `b_se` does), ellipses of latent parameters
    and the covariance across items.
 
-7. **Figures of the diagnostics (stage 1; designed 2026-12-24; items 8, 9 and 11 implemented).** Items 2–6 draw
+7. **Figures of the diagnostics (stage 1; designed 2026-12-24; items 8–11 implemented).** Items 2–6 draw
    one fitted model. Items 8–11 draw results that so far are tables only: drift of common items,
    DIF effects, local dependence and the latent distribution. The rules of item 1 hold (numbers
    from public functions or result objects, thin plot functions, `layout="constrained"`, smoke
@@ -4389,7 +4389,7 @@ data-independent shapes (§15.21).
     - `SpecificationError` for multidimensional models and for a latent regression (§34): its
       density depends on the covariates, and the fit does not store them.
 
-12. **Validation of items 7–11 (V108, planned).** float64, existing reference files only; R is not
+12. **Validation of items 7–11 (V108).** float64, existing reference files only; R is not
     run again.
     - `expected_score_difference()`: $\sum_kk(P_{fjk}-P_{rjk})$ from mirt's `probtrace()` of the
       two-group case of V48, at $10^{-10}$; and $\sum_qw_qD_{fj}(\theta_q)$, $\sum_qw_q|D_{fj}(\theta_q)|$

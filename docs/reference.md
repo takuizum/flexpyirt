@@ -4213,6 +4213,7 @@ plot_parameter_ellipses(res, x="d", y="a", *, items=None, group=None, radii=(1.0
 plot_common_items(screening, *, parameter=None, labels="flagged", ax=None) -> Figure
 plot_latent_density(res, *, group=None, theta=None, normal_reference=False, ax=None) -> Axes
 plot_dif_effects(result, items=None, *, level="item", focal=None, density="focal", theta=None, ax=None) -> Figure
+plot_local_dependence(result, *, statistic=None, group=None, annotate=False, ax=None) -> Figure
 ```
 
 Import with `from flexpyirt.plotting import ...`. Needs matplotlib (`pip install
@@ -4230,6 +4231,7 @@ Import with `from flexpyirt.plotting import ...`. Needs matplotlib (`pip install
 | `plot_common_items` | The common items of a `screen_common_items()` result: transformed source estimates ($b^*=Ab+B$, $a^*=a/A$) against target estimates, with the identity line; one panel for locations and one for slopes (locations only when every item is Rasch or PCM; `parameter="a"` / `"b"` for one). Different marks for items kept, flagged but kept, and removed; `labels=` chooses the items named (`"flagged"`, `"all"`, `"none"`). `ax=` for a single panel | [`screen_common_items`](#screen_common_items) (`table`) |
 | `plot_latent_density` | The estimated latent density, one line per group by default; an `EmpiricalHistogram` as steps over its whole grid (`theta` cuts the range). `normal_reference=True` adds the normal density with the same mean and variance, dashed | [`latent_density`](#latent_density) |
 | `plot_dif_effects` | One panel per item with the difference of the expected scores, focal minus reference, one line per focal group; `level="test"` for the sum over the items. The latent density that weights the effect sizes (`density="focal"` / `"reference"`) is shaded on its own scale, and the legend gives the signed and unsigned effect sizes. Default items: the flagged ones of a `DIFScreenResult`, or those whose estimates differ between the groups. `ax=` for a single panel | [`expected_score_difference`](#expected_score_difference), [`latent_density`](#latent_density), [`dif_effect_sizes`](#dif_effect_sizes) |
+| `plot_local_dependence` | Item × item heat map of a `LocalDependenceResult` (`statistic="q3_star"` by default, `"q3"`, `"cramer_v"`; one panel per group, or `group=`) or a `JSIResult` (`"jsi"` by default, the removed item in rows; `"folded"`). White is 0 and all panels share one scale; the diagonal and pairs without a value are grey. `annotate=True` writes the values. `ax=` for a single panel | [`LocalDependenceResult`](#localdependenceresult), [`JSIResult`](#jsiresult) |
 
 **Example**
 
