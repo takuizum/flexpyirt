@@ -1037,6 +1037,20 @@ print(dc.latent.round(3))  # mean, var, phi_1..phi_3 とその SE
 print(dc.score(skew_df.iloc[:3], method="EAP").round(3))  # 推定した Davidian 事前分布を使う
 ```
 
+`plot_latent_density()` は推定した密度を描く。ここでは、平均と分散が同じ正規密度（破線）を重ねている。1 次元の潜在分布なら
+どれでも使え、混合正規は連続な密度、経験ヒストグラムは階段で描く。数値は `latent_density()` が返す
+（`group`、`theta`、`density`）。
+
+```python
+from flexpyirt import latent_density
+from flexpyirt.plotting import plot_latent_density
+
+print(latent_density(dc, [-1.0, 0.0, 1.0]).round(3))
+ax_density = plot_latent_density(dc, normal_reference=True)
+```
+
+![推定した Davidian 密度と正規密度](images/plots/latent_density.png)
+
 - **識別性**: `mean` と `var` は `Normal` と同じ規則に従う（既定は `0`・`1` 固定。Rasch / PCM では `free_var=True`、
   FIPC では `DavidianCurve.free(degree)` を使う）。
 - **対象範囲**: 1 次元モデル（`with_factors()` は `SpecificationError`）で、1 群でも多群でもよい。`with_groups()` では

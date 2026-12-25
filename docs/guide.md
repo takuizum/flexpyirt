@@ -1167,6 +1167,21 @@ print(dc.latent.round(3))  # mean, var, phi_1..phi_3 and SEs
 print(dc.score(skew_df.iloc[:3], method="EAP").round(3))  # uses the fitted Davidian prior
 ```
 
+`plot_latent_density()` draws the estimated density, here beside the normal density with the same
+mean and variance (dashed). It takes every unidimensional latent distribution: a normal mixture is
+drawn as its continuous density and an empirical histogram as steps. `latent_density()` returns the
+numbers (`group`, `theta`, `density`):
+
+```python
+from flexpyirt import latent_density
+from flexpyirt.plotting import plot_latent_density
+
+print(latent_density(dc, [-1.0, 0.0, 1.0]).round(3))
+ax_density = plot_latent_density(dc, normal_reference=True)
+```
+
+![Estimated Davidian density beside a normal density](images/plots/latent_density.png)
+
 - **Identification**: `mean` and `var` follow the same rules as `Normal` (fixed at `0` and `1` by
   default; pass `free_var=True` for Rasch/PCM, or `DavidianCurve.free(degree)` under FIPC).
 - **Scope**: unidimensional models (`with_factors()` raises `SpecificationError`), with one group

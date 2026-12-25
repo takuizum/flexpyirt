@@ -37,6 +37,7 @@ from flexpyirt import (
     Quadrature,
     TwoPL,
     fit,
+    latent_density,
 )
 from flexpyirt._compile import LATENT_ITEM
 from flexpyirt.latent import davidian_log_weights
@@ -275,6 +276,10 @@ def test_builtin_mirt_davidian_density_loglik_eap_and_mmle(name: str) -> None:
     sc = fixed_res.score(case.eap_patterns, method="EAP")
     np.testing.assert_allclose(sc["theta"].to_numpy(), mb["eap"]["theta"], rtol=0, atol=1e-12)
     np.testing.assert_allclose(sc["se"].to_numpy(), mb["eap"]["se"], rtol=0, atol=1e-12)
+
+    # The continuous density, normalized on the grid, is mirt's prior (V108).
+    density = latent_density(fixed_res)["density"].to_numpy()
+    np.testing.assert_allclose(density / density.sum(), mb["prior"], rtol=0, atol=1e-12)
 
     # The full fit reaches the same maximum.
     full_res = fitted(name, squarem=True, se="oakes")

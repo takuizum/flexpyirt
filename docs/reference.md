@@ -34,7 +34,7 @@ Most entries end with an **Example** that runs as written, after the code in
 - Observed-score DIF (flexpyctt): [`mantel_haenszel`](#mantel_haenszel), [`mantel`](#mantel), [`generalized_mantel_haenszel`](#generalized_mantel_haenszel), [`logistic_dif`](#logistic_dif), [`DIFResult`](#difresult)
 - Information and reliability: [`item_information`](#item_information), [`test_information`](#test_information), [`information_matrix`](#information_matrix), [`expected_score`](#expected_score), [`reliability`](#reliability)
 - Summed scores: [`summed_score_table`](#summed_score_table), [`summed_score_distribution`](#summed_score_distribution)
-- Plots: [`item_probabilities`](#item_probabilities), [`empirical_item_curve`](#empirical_item_curve), [`wright_map_table`](#wright_map_table), [`WrightMapTable`](#wrightmaptable), [`item_parameter_covariance`](#item_parameter_covariance), [`flexpyirt.plotting`](#flexpyirtplotting)
+- Plots: [`item_probabilities`](#item_probabilities), [`empirical_item_curve`](#empirical_item_curve), [`wright_map_table`](#wright_map_table), [`WrightMapTable`](#wrightmaptable), [`item_parameter_covariance`](#item_parameter_covariance), [`latent_density`](#latent_density), [`flexpyirt.plotting`](#flexpyirtplotting)
 - IRT equating: [`irt_equate`](#irt_equate), [`IRTEquatingResult`](#irtequatingresult), [`score_distribution`](#score_distribution), [`scale_table`](#scale_table)
 - Model comparison and simulation: [`compare_fits`](#compare_fits), [`simulate_responses`](#simulate_responses), [`SimulatedData`](#simulateddata)
 - Classification: [`classification_accuracy`](#classification_accuracy), [`ClassificationResult`](#classificationresult)
@@ -4139,6 +4139,38 @@ the slopes).
 print(fp.item_parameter_covariance(res, x="d", y="a", items=["q1", "q2"]))
 ```
 
+### `latent_density`
+
+```text
+latent_density(res, theta=None, *, group=None) -> DataFrame
+```
+
+The estimated density $f_g(\theta)$ of the latent trait of a unidimensional model.
+
+- `Normal`, `DavidianCurve`, `NormalMixture`: the continuous density at the estimates, whose mean
+  and variance are `mean` and `var` of `res.latent` (not the weights normalized on the quadrature
+  grid).
+- `EmpiricalHistogram`: steps $w_{gq}/h$ on the bin of width $h$ (the spacing of the grid) centred at
+  each node, and 0 outside the grid. They integrate to 1 with the mean of `res.latent`; the variance
+  is larger by $h^2/12$. No smoothing.
+
+| Argument | Type | Description |
+|---|---|---|
+| `res` | `FitResult` | A fitted unidimensional model |
+| `theta` | float / array, optional | Latent trait values (default: the nodes of the fitted grid) |
+| `group` | str, optional | Group name (default: every group of a multiple-group model) |
+
+**Returns**: `DataFrame` with one row per group and `theta`: `group`, `theta`, `density`.
+
+**Raises**: `SpecificationError` for a multidimensional model, a latent regression (its density
+depends on the covariates), an unknown group or a non-finite `theta`.
+
+**Example**
+
+```python
+print(fp.latent_density(res, [-1.0, 0.0, 1.0]))
+```
+
 ### `flexpyirt.plotting`
 
 ```text
@@ -4148,6 +4180,7 @@ plot_expected_score(res, *, group=None, theta=None, ax=None) -> Axes
 plot_wright_map(res, data, *, group=None, item_names=None, method="EAP", n_bins=30) -> Figure
 plot_parameter_ellipses(res, x="d", y="a", *, items=None, group=None, radii=(1.0, 2.0), labels=True, ax=None) -> Axes
 plot_common_items(screening, *, parameter=None, labels="flagged", ax=None) -> Figure
+plot_latent_density(res, *, group=None, theta=None, normal_reference=False, ax=None) -> Axes
 ```
 
 Import with `from flexpyirt.plotting import ...`. Needs matplotlib (`pip install
@@ -4163,6 +4196,7 @@ Import with `from flexpyirt.plotting import ...`. Needs matplotlib (`pip install
 | `plot_wright_map` | Horizontal histogram of the person scores (`n_bins` bins) beside the item thresholds, sharing the $\theta$ axis | [`wright_map_table`](#wright_map_table) |
 | `plot_parameter_ellipses` | Each item's estimates of `x` and `y` with nested ellipses $\{\xi:(\xi-\hat\xi)^\top\hat\Sigma^{-1}(\xi-\hat\xi)\le r^2\}$ for $r$ in `radii` (Mahalanobis radii; coverage $1-e^{-r^2/2}$, 39% and 86% for 1 and 2, shown in the legend), the inner one filled darker; one colour per group; `labels=` writes the item names. Any model with `vcov` | [`item_parameter_covariance`](#item_parameter_covariance) |
 | `plot_common_items` | The common items of a `screen_common_items()` result: transformed source estimates ($b^*=Ab+B$, $a^*=a/A$) against target estimates, with the identity line; one panel for locations and one for slopes (locations only when every item is Rasch or PCM; `parameter="a"` / `"b"` for one). Different marks for items kept, flagged but kept, and removed; `labels=` chooses the items named (`"flagged"`, `"all"`, `"none"`). `ax=` for a single panel | [`screen_common_items`](#screen_common_items) (`table`) |
+| `plot_latent_density` | The estimated latent density, one line per group by default; an `EmpiricalHistogram` as steps over its whole grid (`theta` cuts the range). `normal_reference=True` adds the normal density with the same mean and variance, dashed | [`latent_density`](#latent_density) |
 
 **Example**
 

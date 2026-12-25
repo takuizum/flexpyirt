@@ -39,6 +39,7 @@ from flexpyirt.curves import (
     empirical_item_curve,
     item_parameter_covariance,
     item_probabilities,
+    latent_density,
     wright_map_table,
 )
 from flexpyirt.dif import DIFScreenResult, dif_effect_sizes, dif_screen
@@ -189,6 +190,7 @@ __all__ = [
     "item_information",
     "item_parameter_covariance",
     "item_probabilities",
+    "latent_density",
     "link",
     "link_chain",
     "link_multiple",

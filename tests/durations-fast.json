@@ -54,6 +54,7 @@
   "test_item_weights": 30,
   "test_joint_linking": 8.0,
   "test_lagrange": 37.8,
+  "test_latent_density": 80.4,
   "test_latent_prior": 60.0,
   "test_latent_regression": 31.8,
   "test_link_multidim_chain": 3.5,
