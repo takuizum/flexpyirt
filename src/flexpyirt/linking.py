@@ -165,6 +165,189 @@ def _warn_rotated(what: str, labels: Sequence[str], *, stacklevel: int) -> None:
     )
 
 
+@partial(jax.jit, static_argnames=("kernel",))
+def _curve_jacobian(kernel: ItemKernel, params: Array, points: Array) -> Array:
+    r"""``(J, Q, K, P)`` derivatives of the category probabilities at ``points``."""
+    jacobian: Callable[[Array], Array] = jax.jacfwd(lambda p: jnp.exp(kernel.log_prob(points, p)))
+    return jax.vmap(jacobian)(params)
+
+
+Grid = tuple[np.ndarray, np.ndarray]
+"""Points ``(Q,)`` or ``(Q, D)`` on a form's own scale, and their weights ``(Q,)``."""
+
+
+def _unusable_items(
+    res: FitResult,
+    est: dict[str, np.ndarray],
+    fid: dict[str, np.ndarray],
+    items: Sequence[str],
+    *,
+    grids: Sequence[Grid],
+) -> list[str]:
+    r"""Items whose covariance the delta method cannot use (DESIGN.md §47.26, #397).
+
+    With :math:`\mathbf V_j` the block of ``res.vcov`` of item :math:`j`, the variance of its
+    category curve is :math:`\sigma^2_{jk}(\theta)=\nabla P_{jk}(\theta)^\top\mathbf V_j\nabla
+    P_{jk}(\theta)`. The variance of a quantity in :math:`[0,1]` is at most 1/4, so the
+    linearization has failed when :math:`\sum_qw_q\sigma^2_{jk}(\theta_q)>1/4` on one of the
+    ``grids`` (the points where the link evaluates the curves, on the scale of ``res``), when a
+    variance is negative beyond rounding, or when one is not finite.
+    """
+    if res.vcov is None:
+        return []
+    vcov = np.asarray(res.vcov, dtype=np.float64)
+    rounding = math.sqrt(float(np.finfo(np.asarray(res.vcov).dtype).eps))
+    lookup = dict(res._model.items)
+    by_kernel: dict[ItemKernel, list[str]] = {}
+    for name in items:
+        by_kernel.setdefault(res._model.item_kernel(lookup[name]), []).append(name)
+    bad: set[str] = set()
+    for kernel, names in by_kernel.items():
+        ids = np.stack([fid[name] for name in names]).astype(np.int64)
+        free = ids >= 0
+        blocks = vcov[ids[:, :, None], ids[:, None, :]]
+        blocks = np.where(free[:, :, None] & free[:, None, :], blocks, 0.0)
+        failed = ~np.all(np.isfinite(blocks), axis=(1, 2))
+        blocks = np.where(failed[:, None, None], 0.0, blocks)
+        params = np.stack([est[name] for name in names])
+        for points, weights in grids:
+            used = np.asarray(weights) > 0.0
+            share = np.asarray(weights, dtype=np.float64)[used]
+            jac = np.asarray(
+                _curve_jacobian(
+                    kernel,
+                    jnp.asarray(params, dtype=float),
+                    jnp.asarray(np.asarray(points)[used], dtype=float),
+                ),
+                dtype=np.float64,
+            )
+            variance = np.einsum("jqkp,jpr,jqkr->jqk", jac, blocks, jac)
+            size = np.einsum("jqkp,jpr,jqkr->jqk", np.abs(jac), np.abs(blocks), np.abs(jac))
+            mean = np.einsum("q,jqk->jk", share / share.sum(), variance)
+            failed |= ~np.all(mean <= 0.25, axis=1)  # also True for NaN
+            failed |= np.any(variance < -rounding * size, axis=(1, 2))
+        bad.update(name for name, is_bad in zip(names, failed, strict=True) if is_bad)
+    return [name for name in items if name in bad]
+
+
+def _no_finite_variance(res: FitResult, fid: dict[str, np.ndarray], items: Sequence[str]) -> bool:
+    """Whether ``res.vcov`` has no finite variance for any free parameter of ``items``."""
+    ids = np.concatenate([fid[name] for name in items]).astype(np.int64)
+    ids = ids[ids >= 0]
+    if res.vcov is None or ids.size == 0:
+        return False
+    return not bool(np.any(np.isfinite(np.diag(np.asarray(res.vcov))[ids])))
+
+
+def _undetermined_slopes(
+    res: FitResult, est: dict[str, np.ndarray], fid: dict[str, np.ndarray], items: Sequence[str]
+) -> list[str]:
+    """Items whose slope has a standard error above the slope itself (one factor)."""
+    if res.vcov is None:
+        return []
+    variances = np.diag(np.asarray(res.vcov, dtype=np.float64))
+    lookup = dict(res._model.items)
+    found = []
+    for name in items:
+        params = res._model.item_kernel(lookup[name]).param_names
+        if "a" not in params:
+            continue
+        k = params.index("a")
+        if fid[name][k] >= 0 and variances[int(fid[name][k])] > est[name][k] ** 2:
+            found.append(name)
+    return found
+
+
+@dataclass(frozen=True)
+class _LinkSide:
+    """One fit of a link, for :func:`_warn_unusable`: its common items and the unusable ones."""
+
+    label: str
+    res: FitResult
+    est: dict[str, np.ndarray]
+    fid: dict[str, np.ndarray]
+    used: Sequence[str]
+    unusable: Sequence[str]
+
+
+def _warn_unusable(
+    what: str,
+    sides: Sequence[_LinkSide],
+    *,
+    no_errors: bool,
+    undetermined: bool,
+    stacklevel: int,
+) -> None:
+    """Warn when the errors of the link ``what`` cannot be trusted or are missing (#397).
+
+    ``no_errors`` says that the solver converged and yet the link has no standard errors for a
+    reason that no other warning has given. ``undetermined`` says that the standard error of a
+    slope constant :math:`A>0` exceeds :math:`A` (one factor), so that the linearization of
+    :math:`1/A` has failed.
+    """
+    missing = [s.label for s in sides if _no_finite_variance(s.res, s.fid, s.used)]
+    named = "; ".join(
+        f"{s.label}: {list(s.unusable)}" for s in sides if s.unusable and s.label not in missing
+    )
+    messages = []
+    if missing:
+        messages.append(
+            f"The covariance matrix of {', '.join(missing)} is unusable in {what}: it is not "
+            "finite, so the link has no standard errors. The information matrix of that "
+            "calibration is not positive definite, often because an item has diverged. Calibrate "
+            "again with a prior or fixed parameters; leaving items out of the link does not help."
+        )
+    if named:
+        messages.append(
+            f"The covariance matrix of some common items is unusable in {what} ({named}): it is "
+            "not finite, has a negative variance, or is so large that the delta method fails. The "
+            "calibration of these items has probably diverged (see HeywoodWarning). Do not trust "
+            "the standard errors of this link or of anything computed from it. Leave the items "
+            "out with items=, or calibrate them again with a prior or fixed parameters."
+        )
+    if no_errors and not messages:
+        messages.append(
+            f"{what} converged, but its standard errors cannot be computed, so the solution is "
+            "unusable: the criterion has no strict minimum there. A common item with an extreme "
+            "slope can cause this; check the slopes of the common items and the linking constants."
+        )
+    if undetermined and not messages:
+        slopes = [(s.label, _undetermined_slopes(s.res, s.est, s.fid, s.used)) for s in sides]
+        where = "; ".join(f"{label}: {names}" for label, names in slopes if names)
+        hint = f" The slopes of these common items are not determined: {where}." if where else ""
+        messages.append(
+            f"The constants of {what} are unusable: the standard error of A exceeds A.{hint} "
+            "Leave such items out with items=, calibrate them again with a prior or fixed "
+            "parameters, or use a method that compares curves."
+        )
+    for message in messages:
+        warnings.warn(message, FlexpyirtWarning, stacklevel=stacklevel + 1)
+
+
+def _usable_constants(a_const: Any, b_const: Any) -> bool:
+    """Whether ``(A, B)`` is finite and ``A`` invertible (positive for one factor)."""
+    if not (np.all(np.isfinite(a_const)) and np.all(np.isfinite(b_const))):
+        return False
+    if np.ndim(a_const) == 0:
+        return bool(a_const > 0.0)
+    return bool(np.linalg.matrix_rank(np.asarray(a_const)) == np.shape(a_const)[0])
+
+
+def _to_form_scale(points: np.ndarray, a_const: Any, b_const: Any) -> np.ndarray:
+    r"""Take base-scale points back to a form's own scale, :math:`\theta=A^{-1}(\theta^*-B)`."""
+    if np.ndim(a_const) == 0:
+        return np.asarray((points - b_const) / a_const)
+    shifted = (points - np.asarray(b_const)).T
+    return np.asarray(np.linalg.solve(np.asarray(a_const), shifted).T)
+
+
+def _to_base_scale(points: np.ndarray, a_const: Any, b_const: Any) -> np.ndarray:
+    r"""Take a form's points to the base scale, :math:`\theta^*=A\theta+B`."""
+    if np.ndim(a_const) == 0:
+        return np.asarray(a_const * points + b_const)
+    return np.asarray(points @ np.asarray(a_const).T + np.asarray(b_const))
+
+
 _LINK_TRANSFORMATIONS: tuple[str, ...] = ("diagonal", "orthogonal", "oblique")
 _PV_COL_RE = re.compile(r"^pv\d+$")
 
@@ -1525,7 +1708,13 @@ def link(
     Warns
     -----
     FlexpyirtWarning
-        If standard errors are left out because ``source`` or ``target`` is a rotated fit.
+        If standard errors are left out because ``source`` or ``target`` is a rotated fit, or if
+        the covariance matrix of a common item is unusable because its calibration has diverged
+        (not finite, a negative variance, or a response probability with an average variance above
+        1/4, which no probability can have; DESIGN.md §47.26). The warning names the items; the
+        estimates and standard errors are returned as computed. Also if the whole covariance matrix
+        of a fit is not finite, if the solver converged but the standard errors cannot be computed,
+        or if the standard error of ``A`` exceeds ``A`` (one factor).
     ConvergenceWarning
         If ``max_iter`` is reached before the gradient tolerance.
     """
@@ -1802,6 +1991,32 @@ def link(
                     (source, np.asarray(src_fids, dtype=np.int64), np.asarray(k_s, dtype=float)),
                     (target, np.asarray(tgt_fids, dtype=np.int64), np.asarray(k_t, dtype=float)),
                 )
+
+    if not rotated and have_src_cov and have_tgt_cov:
+        # The curves are compared at the target's nodes, and for symmetric=True at the source's
+        # too; each side is checked at those points on its own scale. Without convergence the
+        # last iterate serves: it only has to put the points in the right region.
+        src_grids: list[Grid] = [(src_nodes, src_weights)]
+        tgt_grids: list[Grid] = [(tgt_nodes, tgt_weights)]
+        if _usable_constants(a_const, b_const):
+            src_grids = [(_to_form_scale(tgt_nodes, a_const, b_const), tgt_weights)]
+            if symmetric:
+                src_grids.append((src_nodes, src_weights))
+                tgt_grids.append((_to_base_scale(src_nodes, a_const, b_const), src_weights))
+        used = [(s, t) for s, t in pairs if omega.get(s, 1.0) > 0.0]
+        src_used, tgt_used = [s for s, _ in used], [t for _, t in used]
+        src_bad = _unusable_items(source, src_est, src_fid, src_used, grids=src_grids)
+        tgt_bad = _unusable_items(target, tgt_est, tgt_fid, tgt_used, grids=tgt_grids)
+        _warn_unusable(
+            f"link({method!r})",
+            [
+                _LinkSide("source", source, src_est, src_fid, src_used, src_bad),
+                _LinkSide("target", target, tgt_est, tgt_fid, tgt_used, tgt_bad),
+            ],
+            no_errors=converged and has_free and vcov_out is None,
+            undetermined=n_factors == 1 and bool(np.any(np.asarray(a_se) > np.asarray(a_const))),
+            stacklevel=3,  # +1 for full_precision
+        )
 
     common_src_names = tuple(s for s, _ in pairs)
     items_df = _transformed_items_table(source, src_est, set(common_src_names), a_const, b_const)
@@ -2415,6 +2630,46 @@ def _multidim_constants_table(
     return pd.DataFrame(rows, columns=["form", "constant", "estimate", "se"])
 
 
+def _warn_unusable_forms(
+    forms: Sequence[tuple[str, FitResult, str, int]],
+    used: Sequence[Sequence[str]],
+    grids: Sequence[Grid],
+    constants: Sequence[tuple[Any, Any]],
+    *,
+    no_errors: bool,
+    undetermined: bool,
+    stacklevel: int,
+) -> None:
+    """Warn about the common items of ``link_multiple()`` that :func:`_unusable_items` finds.
+
+    ``used`` holds the common items of each form, ``grids`` its nodes and weights on its own scale
+    and ``constants`` its ``(A, B)`` (the last iterate if the solver did not converge). Every
+    form's items are checked at the nodes of all forms, or at its own nodes if the constants are
+    not usable. ``no_errors`` and ``undetermined``: see :func:`_warn_unusable`.
+    """
+    if any(res._rotation is not None or res.vcov is None for _, res, _, _ in forms):
+        return
+    usable = all(_usable_constants(*c) for c in constants)
+    base_grids = [
+        (_to_base_scale(points, *constants[t]), weights)
+        for t, (points, weights) in enumerate(grids)
+        if usable
+    ]
+    sides = []
+    for t, (name, res, gname, _) in enumerate(forms):
+        est, fid = _extract_item_table(res, gname)
+        own = [(_to_form_scale(p, *constants[t]), w) for p, w in base_grids] or [grids[t]]
+        bad = _unusable_items(res, est, fid, used[t], grids=own)
+        sides.append(_LinkSide(f"form {name!r}", res, est, fid, used[t], bad))
+    _warn_unusable(
+        "link_multiple()",
+        sides,
+        no_errors=no_errors,
+        undetermined=undetermined,
+        stacklevel=stacklevel + 1,
+    )
+
+
 def _link_multiple_multidim(
     forms: list[tuple[str, FitResult, str, int]],
     *,
@@ -2487,6 +2742,7 @@ def _link_multiple_multidim(
 
     identity = np.concatenate([np.eye(d).reshape(-1), np.zeros(d)])
     kappas = {base_idx: identity}
+    transformations: dict[int, tuple[Any, Any]] = {base_idx: (np.eye(d), np.zeros(d))}
     ses = {base_idx: np.zeros(width)}
     base_name, base_fit, base_group, _ = forms[base_idx]
     links: dict[str, LinkResult] = {}
@@ -2497,6 +2753,7 @@ def _link_multiple_multidim(
         a_mat, beta, a_se, b_se = _split_constants(kappa_all[rows], d, block)
         kappas[t] = kappa_all[rows]
         ses[t] = np.concatenate([np.ravel(a_se), np.ravel(b_se)])
+        transformations[t] = (a_mat, beta)
         own_common = tuple(item for item in common if t in item_forms[item])
         links[name] = LinkResult(
             A=a_mat,
@@ -2520,6 +2777,15 @@ def _link_multiple_multidim(
             _fits=(res, base_fit),
             _n_forms=n_forms,
         )
+    _warn_unusable_forms(
+        forms,
+        [[item for item in common if t in item_forms[item]] for t in range(n_forms)],
+        [(node_arr[t], weight_arr[t]) for t in range(n_forms)],
+        [transformations[t] for t in range(n_forms)],
+        no_errors=converged and vcov is None,
+        undetermined=False,
+        stacklevel=4,  # +1 for full_precision
+    )
     names = [f[0] for f in forms]
     return MultipleLinkResult(
         forms=tuple(names),
@@ -2826,6 +3092,9 @@ def link_multiple(
     FlexpyirtWarning
         If a form is a rotated exploratory fit, or the solution of ``"joint_haebara"`` is not a
         strict local minimum (possible for ``power`` below 1); the standard errors are NaN then.
+        Also if the covariance matrix of a common item is unusable, the standard errors cannot be
+        computed, or that of ``A`` exceeds ``A``, as in :func:`link` (not for the likelihood-based
+        methods, which weight the items by their precision).
     """
     check_precision()
     forms = _resolve_forms(results, groups)
@@ -3147,6 +3416,19 @@ def link_multiple(
         ses = np.sqrt(np.clip(np.diag(vcov), 0.0, None))
         a_se[others] = ses[: n_forms - 1]
         b_se[others] = ses[n_forms - 1 :]
+
+    if method not in _LIKELIHOOD_LINK_METHODS:
+        # The likelihood-based methods weight items by their precision (DESIGN.md §47.26).
+        _warn_unusable_forms(
+            forms,
+            [[item for j, item in enumerate(common) if omega[t, j] > 0.0] for t in range(n_forms)],
+            [(node_arr[t], weight_arr[t]) for t in range(n_forms)],
+            [(float(a_all[t]), float(b_all[t])) for t in range(n_forms)],
+            # joint_haebara has its own warning for a point that is not a strict minimum.
+            no_errors=converged and vcov is None and method != "joint_haebara",
+            undetermined=bool(np.any(a_se > a_all)),
+            stacklevel=3,  # +1 for full_precision
+        )
 
     base_name, base_fit, base_group, _ = forms[base_idx]
     links: dict[str, LinkResult] = {}

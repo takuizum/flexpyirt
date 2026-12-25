@@ -2228,6 +2228,16 @@ print(linked_sl.transform_theta(src_res.score(src_df.iloc[:3])).round(3))
   scalars, arrays, Series, or scoring DataFrames (`theta`, `se`, and plausible values `pv1..`),
   treating $(A, B)$ as known (the transformed `se` excludes linking error).
 
+### Diverged common items
+
+When the calibration of a common item has diverged (`fit()` gave a `HeywoodWarning`, for example for a
+slope of 170), its covariance matrix is practically without bound. The linking constants can still look
+normal, but their standard errors run into the hundreds or become NaN. `link()` and `link_multiple()`
+then give a `FlexpyirtWarning` that names the items. Leave them out with `items=`, or calibrate them
+again with a [prior](#11-priors-and-map-estimation) or fixed parameters. If the warning says that the whole
+covariance matrix of a fit is not finite, only calibrating again helps. A robust loss does not help:
+it limits the influence of a curve that differs, not of a covariance matrix that is too large.
+
 ### Robust Haebara linking
 
 A few common items whose parameters drifted pull a squared criterion towards them. With
@@ -2861,7 +2871,7 @@ print(options[options["item"] == items[0]].round(3))
 | `NotPositiveDefiniteWarning` | A polychoric matrix was not positive definite and was smoothed |
 | `ScreeningWarning` | `screen_common_items()` stopped at `min_items` or `max_iter` with items still flagged |
 | `MissingDependencyError` | An optional dependency is missing (matplotlib for `flexpyirt.plotting`) |
-| `FlexpyirtWarning` | The information matrix is not positive definite (SEs are NaN), an anchor is a single parameter, `aic` / `bic` is accessed under MAP, or parallel-analysis replications (or model-based simulations) were skipped |
+| `FlexpyirtWarning` | The information matrix is not positive definite (SEs are NaN), an anchor is a single parameter, a common item of a link has diverged ([section 15](#diverged-common-items)), `aic` / `bic` is accessed under MAP, or parallel-analysis replications (or model-based simulations) were skipped |
 
 Every exception derives from `flexpyirt.errors.FlexpyirtError` and every warning from
 `flexpyirt.errors.FlexpyirtWarning`. `SpecificationError` and `IdentificationError` are also
