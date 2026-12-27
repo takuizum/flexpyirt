@@ -11536,10 +11536,7 @@ graded items, 20 common items, noise on the parameters as in stage 1, 32 item se
        exceeds $A$: $A$ is positive, and the linearization of $1/A$ has failed there. That warning lists the common
        items whose slope has an SE above the slope. In 1280 pairs of forms (half of them with new seeds) it was given 44 times, and leaving out the
        listed items brought the SE of $A$ to at most 0.25 every time.
-       *Not covered* (4 of the 640 pairs with new seeds): (a) a slope so large that its SE is small beside it
-       ($10^{14}$ and more). `"mean_mean"` and `"mean_geometric_mean"` then return a wrong $A$ with an SE below $A$;
-       only `fit()` warns (`HeywoodWarning`). (b) `"haebara"` and `"stocking_lord"` stopping far from a solution
-       ($A$ in the hundreds): the `ConvergenceWarning` is given, but the item is not named.
+       Two cases were left (4 of the 640 pairs with new seeds) and are covered by 8 and 9 (#403).
     5. *Not checked.* `"precision_weighted"`, `"likelihood"` and `"independent_likelihood"` weight an item by its
        precision. With the data of #397 (seeds 8 and 17) leaving out the diverged item does not change
        `"precision_weighted"` and `"independent_likelihood"` to 7 digits; `"likelihood"` changes by at most
@@ -11552,6 +11549,41 @@ graded items, 20 common items, noise on the parameters as in stage 1, 32 item se
        converges but the criterion's Hessian is not positive definite (in the simulation: a slope of $3\times10^{15}$,
        $A\approx10^{-14}$), a general warning says that there are no SEs and that the constants need checking.
     7. *Tests:* `tests/test_link_unusable_items.py`.
+    8. *A slope that is a step (#403).* A slope of $10^{14}$ can have a standard error that is small beside it, and
+       `"mean_mean"` and `"mean_geometric_mean"` then return a wrong $A$ with an SE below $A$. Such a standard error
+       is rounding error: a curve that is steep between the nodes varies at one node at most, where the
+       slope and the intercept only shift the same logit, so the information matrix of the two is singular. The rule
+       asks for that directly and does not use `vcov`. With the scores $s$ of the calibration's own nodes
+       and latent weights, $r$ is the part of $s_a$ that the scores of the intercepts do not explain
+       ($\sum_qw_q\sum_kP_{jk}$ as inner product), and the item is a step when
+       $$\|r\|^2\le\epsilon\,\sigma^2,$$
+       with $\epsilon$ the machine epsilon and $\sigma$ the SD of the latent distribution. $\|r\|^2$ is a respondent's
+       information about the slope with the ability and the asymptotes known, hence an upper bound.
+       - *No limit on $|a|$.* The limit follows from the distance between the nodes: about 150 to 200 on the
+         default grid, less on a coarser one. The $10^6$ of the issue was chosen on its data.
+       - *Rejected:* the lower bound $1/\sqrt{N\|r\|^2}$ of the SE above the slope (also true of an ordinary slope near 0),
+         and $\|r\|^2$ relative to the information about the slope or the intercept (it misses a step at
+         $\theta=0$ or midway between two nodes, where both vanish).
+       - *Moment methods only.* They depend on the value of the slope, which only the stopping point of
+         the EM has set. A curve method compares probabilities, which the data fix at the nodes. A
+         step can do no harm there, and the rule of 1 covers the points between. It uses the steps only
+         to name items when it has not converged or has no standard errors (6).
+       - Fits without `vcov` are checked too, since the constants are wrong, not only their errors. The step replaces
+         the item in the warning about covariance matrices, so each item is named once.
+    9. *Without convergence (#403)* a link with one factor names, next to the `ConvergenceWarning`, the steps (the
+       probable cause) and, separately, the common items whose slope has an SE above the slope. The latter can be ordinary
+       imprecise items, so they are not called the cause. The likelihood-based methods are not checked (5).
+    10. *Evidence for 8 and 9* (`validation/simulation/link_diverged_slopes.py`, seeds not used before; 636 pairs of forms; 2PL,
+       3PL with and without a prior on $g$, GRM; 12 and 20 items; 200 to 1000 persons). Slopes found to be steps: 1 of 18,723
+       below 20 ($a=-3.3$ at $b=-8.8$, flat over the whole grid), 0 of 48 from 20 to 100, 3 of 20 from 100 to 150, 74 of 76 from 150 to 200 and all 237 above.
+       In links without a step no warning was added. Of the 56 curve links that did not converge, 55 had a step, and the warnings named every step.
+       The case of 8 did not occur without another warning in these pairs. A search in 795 more pairs (3PL with a prior on $g$, 12 items,
+       300 persons) found it in 9 moment links of 6 pairs, for example $A=6\times10^{-14}$ with SE $7\times10^{-15}$, or
+       $0.054$ with SE $0.009$; all of them now have a warning that names one item, the diverged one.
+    11. *`screen_common_items()`* collects the warnings of its `link()` calls and gives each text once, at the user's
+       call, with the steps that it concerns, and says when the final link is free of it. A `ConvergenceWarning` differs between
+       steps only in its numbers, so the last one stands for all. If a link raises an error, the warnings
+       collected so far are given first.
 
 ## 48. Precision-weighted linking (#315)
 
