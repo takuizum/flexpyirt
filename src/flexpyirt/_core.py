@@ -1314,13 +1314,71 @@ def _blocked_log_joint(prob: CompiledProblem, eta: Array) -> Array:
     return _unblock(prob, per_block)
 
 
+def pattern_loglik(
+    prob: CompiledProblem,
+    eta: Array,
+    *,
+    nodes: Array | None = None,
+    node_log_base: Array | None = None,
+) -> Array:
+    r"""``(P,)`` log marginal likelihood of each compiled pattern (DESIGN.md §54.2).
+
+    .. math::
+        \ell_p(\eta)=\log\sum_q w_{g(p)q}(\eta)\prod_j P_j(y_{pj}\mid\theta_q,\eta)
+
+    (Bock & Aitkin, 1981), each pattern under the latent distribution of its own group (its own
+    prior under a latent regression, §34). :func:`marginal_loglik` is
+    :math:`\sum_pc_p\ell_p`. Padding rows (count 0) hold a finite value without meaning.
+
+    No Python branch depends on ``eta``: ``jax.vmap(lambda e: pattern_loglik(prob, e))`` over a
+    stack of parameter vectors gives the draws-by-patterns matrix of a posterior sample.
+
+    Parameters
+    ----------
+    prob : CompiledProblem
+    eta : (n_free,) Array
+        Free parameters.
+    nodes : Array, optional
+        Quadrature nodes that replace ``prob.nodes`` (same layout, any number of points). The
+        latent weights are evaluated and normalized on them, as on the grid of the fit (§4.9).
+    node_log_base : (Q,) Array, optional
+        Fixed log base weight of each node of ``nodes`` (§15.44; zeros for an equispaced grid).
+        Required with ``nodes``.
+
+    Raises
+    ------
+    ValueError
+        If only one of ``nodes`` and ``node_log_base`` is given, or if they are given for an
+        empirical histogram (its weights exist on the fitted grid only) or for a bifactor or
+        two-tier problem (its grids are inside the reduction, §17.1).
+    """
+    if (nodes is None) != (node_log_base is None):
+        raise ValueError("Give both nodes and node_log_base, or neither.")
+    if nodes is not None and node_log_base is not None:
+        if prob.latent.is_eh or prob.reduction is not None:
+            raise ValueError(
+                "Another grid is not available for empirical-histogram, bifactor or two-tier "
+                "problems."
+            )
+        dtype = prob.nodes.dtype
+        prob = replace(
+            prob,
+            nodes=jnp.asarray(nodes, dtype=dtype).reshape(-1, *prob.nodes.shape[1:]),
+            node_log_base=jnp.asarray(node_log_base, dtype=dtype),
+        )
+    out: Array = jax.scipy.special.logsumexp(_log_joint(prob, eta), axis=1)
+    return out
+
+
 def marginal_loglik(prob: CompiledProblem, eta: Array) -> Array:
     r"""Marginal log-likelihood (Bock & Aitkin, 1981).
 
     .. math::
         \ell(\eta)=\sum_p c_p\log\sum_q w_{g(p)q}\prod_j P_j(y_{pj}\mid\theta_q)
+
+    the sum of :func:`pattern_loglik` weighted by the pattern counts.
     """
-    return jnp.sum(prob.counts * jax.scipy.special.logsumexp(_log_joint(prob, eta), axis=1))
+    return jnp.sum(prob.counts * pattern_loglik(prob, eta))
 
 
 def log_prior(prob: CompiledProblem, eta: Array) -> Array:
