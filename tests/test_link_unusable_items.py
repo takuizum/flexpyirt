@@ -27,7 +27,6 @@ from flexpyirt import (
 from flexpyirt.errors import (
     ConvergenceWarning,
     FlexpyirtWarning,
-    HeywoodWarning,
     SpecificationError,
 )
 from flexpyirt.linking import _extract_item_table, _fitted_grid, _step_items
@@ -49,7 +48,8 @@ def _calibration(seed: int) -> FitResult:
     a, d = rng.uniform(0.8, 1.8, 12), rng.normal(0.0, 0.8, 12)
     a[0], d[0] = 3.0, -9.0
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", HeywoodWarning)
+        # HeywoodWarning, and on some platforms an information matrix that is not positive definite.
+        warnings.simplefilter("ignore", FlexpyirtWarning)
         return fit(Model.uniform(TwoPL(), items=ITEMS), _responses(seed, a, d, 500), progress=False)
 
 
