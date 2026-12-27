@@ -22,11 +22,13 @@ from flexpyirt import (
     fit,
     link,
     link_multiple,
+    screen_common_items,
 )
 from flexpyirt.errors import (
     ConvergenceWarning,
     FlexpyirtWarning,
     HeywoodWarning,
+    SpecificationError,
 )
 from flexpyirt.linking import _extract_item_table, _fitted_grid, _step_items
 from flexpyirt.priors import LogitNormalPrior
@@ -352,6 +354,68 @@ def test_a_link_without_standard_errors_names_the_step(method: Any) -> None:
     res, found = _messages(lambda: link(_diverged(), _calibration(2), method=method))
     assert res.converged and res.vcov is None and res.A > 1e6
     assert len(found) == 1 and "source: ['i4']" in found[0]
+
+
+def _screen(source: FitResult, **options: Any) -> tuple[Any, list[warnings.WarningMessage]]:
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        res = screen_common_items(
+            source, _calibration(2), items=ITEMS[1:], progress=False, **options
+        )
+    return res, [w for w in caught if str(w.message).startswith("screen_common_items(), ")]
+
+
+def test_screening_gives_each_link_warning_once() -> None:
+    """At the user's call, with the steps; the item stays in the anchor set until step 2."""
+    bad = _with_item_block(_calibration(3), "i4", lambda v: 1e6 * v)
+    for item, shift in (("i7", 4.0), ("i9", 2.5)):
+        d = float(bad.parameters.query(f"item == {item!r} and param == 'd'")["estimate"].iloc[0])
+        bad = _with_parameters(bad, item, d=d + shift)
+    res, found = _screen(bad, statistic="displacement", threshold=1.0)
+    assert res.removed_items == ("i7", "i9")
+    assert len(found) == 1
+    assert found[0].filename == __file__ and found[0].category is FlexpyirtWarning
+    text = str(found[0].message)
+    assert "steps 0, 1, 2: " in text and "source: ['i4']" in text
+    assert "final link" not in text
+
+
+def test_screening_says_when_the_final_link_is_free_of_the_warning() -> None:
+    bad = _with_item_block(_calibration(3), "i4", lambda v: 1e6 * v)
+    d = float(bad.parameters.query("item == 'i4' and param == 'd'")["estimate"].iloc[0])
+    res, found = _screen(
+        _with_parameters(bad, "i4", d=d + 4.0), statistic="displacement", threshold=1.0
+    )
+    assert res.removed_items == ("i4",)
+    assert len(found) == 1
+    assert "step 0: " in str(found[0].message)
+    assert "The final link does not give this warning." in str(found[0].message)
+
+
+def test_screening_gives_one_convergence_warning(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("flexpyirt.screening.link", partial(link, max_iter=1))
+    source = _calibration(3)
+    d = float(source.parameters.query("item == 'i7' and param == 'd'")["estimate"].iloc[0])
+    res, found = _screen(
+        _with_parameters(source, "i7", d=d + 4.0), statistic="displacement", threshold=1.0
+    )
+    assert len(res.history) > 1 and not res.history["converged"].any()
+    assert [w.category for w in found] == [ConvergenceWarning]
+    assert found[0].filename == __file__
+
+
+def test_screening_relays_the_warnings_before_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    def failing(*_: Any, **__: Any) -> Any:
+        warnings.warn("unusable", FlexpyirtWarning, stacklevel=2)
+        raise SpecificationError("no link")
+
+    monkeypatch.setattr("flexpyirt.screening.link", failing)
+    with (
+        pytest.warns(FlexpyirtWarning, match="step 0: unusable") as caught,
+        pytest.raises(SpecificationError, match="no link"),
+    ):
+        screen_common_items(_calibration(3), _calibration(2), progress=False)
+    assert caught[0].filename == __file__
 
 
 @pytest.mark.slow
