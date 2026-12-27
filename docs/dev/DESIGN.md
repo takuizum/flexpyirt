@@ -12443,8 +12443,7 @@ changes).
 
 - Pure and jit-compatible; no Python branch depends on `eta`, so `jax.vmap` over a stack of parameter vectors
   gives the $S\times P$ matrix that stage 2 needs.
-- `nodes` (`(Q,)` for one factor of a one-dimensional problem as compiled, else `(Q, D)`; the shape of
-  `prob.nodes`) and `node_log_base` (`(Q,)`, §15.44: 0 for an equispaced grid) replace the grid of the
+- `nodes` (`(Q, D)`, the layout of `prob.nodes`; `(Q,)` is accepted for one factor) and `node_log_base` (`(Q,)`, §15.44: 0 for an equispaced grid) replace the grid of the
   compiled problem. Both must be given together. The latent weights are evaluated and normalized on the grid
   passed, as in the fit (§4.9).
 - Another grid is refused (`ValueError`, a programming error in the Core) for an empirical histogram, whose
@@ -12530,13 +12529,13 @@ $$
 - Later: Bayes factors by bridge sampling of the structural parameters with the latent variables integrated
   out first; grids for many factors; mixture IRT.
 
-### 54.6 Validation (V107)
+### 54.6 Validation (V109)
 
 - The vector against an independent NumPy quadrature for a 2PL with missing responses, a two-group 2PL, an
-  empirical histogram, a GRM, a latent regression and a two-factor model; its sum (weighted where weights
-  apply) against `FitResult.loglik`.
+  empirical histogram, a latent regression and a fit with sampling weights; its sum (weighted where weights
+  apply) against `FitResult.loglik`, also for GRM items, two factors and a MAP fit.
 - For a 1-D 2PL with fixed parameters the marginal log-likelihood converges as the number of quadrature
-  points grows (the differences between successive grids decrease and vanish to rounding).
+  points grows: the error against the exact integrals (`scipy.integrate.quad`) decreases with every refinement.
 - `loglik`, `aic`, `sabic`, `hq` and `bic` of single fits against mirt's `anova()` (the V54 references:
   dichotomous, polytomous and two-group cases).
 
@@ -12721,7 +12720,7 @@ $$
 - McLachlan, G. J., & Peel, D. (2000). *Finite Mixture Models*. Wiley.
 - Metropolis, N., Rosenbluth, A. W., Rosenbluth, M. N., Teller, A. H., & Teller, E. (1953). Equation of state calculations by fast computing machines. *Journal of Chemical Physics*, 21(6), 1087–1092.
 - Meade, A. W. (2010). A taxonomy of effect size measures for the differential functioning of items and scales. *Journal of Applied Psychology*, 95(4), 728–743.
-- Luo, Dong, Liu, Liu, & Merkle (2026; initials not checked, cited from #400). Bayesian evaluation for latent variable models: A tutorial on computing information criteria and Bayes factors with the R package bleval. *Psychological Methods*. https://doi.org/10.1037/met0000852
+- Luo, Dong, Liu, Liu, & Merkle (2026). Bayesian evaluation for latent variable models: A tutorial on computing information criteria and Bayes factors with the R package bleval. *Psychological Methods*. https://doi.org/10.1037/met0000852
 - Merkle, E. C., Furr, D., & Rabe-Hesketh, S. (2019). Bayesian comparison of latent variable models: Conditional versus marginal likelihoods. *Psychometrika*, 84(3), 802–829.
 - Mislevy, R. J. (1984). Estimating latent distributions. *Psychometrika*, 49(3), 359–381.
 - Mislevy, R. J. (1985). Estimation of latent group effects. *Journal of the American Statistical Association*, 80(392), 993–997.

@@ -1,4 +1,4 @@
-"""Per-person log marginal likelihood and the criteria of one fit (DESIGN.md §54, V107, #400).
+"""Per-person log marginal likelihood and the criteria of one fit (DESIGN.md §54, V109, #400).
 
 ``FitResult.person_loglik()`` is compared with a quadrature written in NumPy from the estimates
 in the result tables, its sum with ``FitResult.loglik``, and the kernel ``_core.pattern_loglik``
@@ -179,12 +179,14 @@ def test_multiple_groups_integrate_over_the_own_group() -> None:
     data, _, group = _sim()
     res = _fit_groups()
     values = res.person_loglik(data, group=group)
-    latent = res.latent.set_index("group")
+    latent = res.latent
+    names = latent["group"].tolist()
+    means = dict(zip(names, latent["mean"].to_numpy(dtype=float).tolist(), strict=True))
+    variances = dict(zip(names, latent["var"].to_numpy(dtype=float).tolist(), strict=True))
     focal = group == "focal"
-    mean = np.where(focal, latent.loc["focal", "mean"], latent.loc["ref", "mean"])
     expected = np.empty(N_OBS)
     for name, rows in (("ref", ~focal), ("focal", focal)):
-        weights = _normal_weights(mean[rows], float(latent.loc[name, "var"]))
+        weights = _normal_weights(np.full(int(rows.sum()), means[name]), variances[name])
         expected[rows] = _numpy_person_loglik(
             data.to_numpy()[rows], *_slopes_intercepts(res, name), weights
         )

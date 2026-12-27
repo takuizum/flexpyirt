@@ -26,7 +26,8 @@ res = fit(spec, df)
 
 res  # a table in Jupyter (_repr_html_)
 res.items  # DataFrame: item, a, b(=-d/a), a_se, b_se, ...
-res.loglik, res.aic, res.bic
+res.loglik, res.aic, res.bic, res.sabic, res.hq
+res.person_loglik(df)  # ndarray (N,): log marginal likelihood of each row; sums to res.loglik
 res.score(df, method="EAP")  # DataFrame: theta, se
 res.person_fit(df)  # DataFrame: theta, lz, infit, z_infit, outfit, z_outfit, n_items
 res.item_fit(df, statistics=("infit", "outfit"))  # item, infit, z_infit, outfit, z_outfit
@@ -270,6 +271,7 @@ one (DESIGN.md §16.18).
 | `reliability`, `summed_score_table` | function | Marginal and empirical reliability; the summed-score EAP table (also `FitResult.score(method="EAPsum")`). Return DataFrames |
 | `summed_score_distribution` | function | Lord–Wingersky / Poisson-binomial kernel on category probabilities (DESIGN §18.1) |
 | `compare_fits` | function | Model-comparison table over fits of the same data: `n_params`, `loglik`, AIC, SABIC, HQ, BIC and likelihood-ratio tests against the previous row (mirt's `anova()`; DESIGN §24.1) |
+| `FitResult.person_loglik` / `sabic` / `hq` | method / attributes | `person_loglik(data, *, group=None, covariates=None, item_names=None) -> ndarray`: the log marginal likelihood of each row on the quadrature of the fit (own group's latent distribution, EH weights, own prior under a latent regression; unweighted under `weights=`; 0 for a row that is all missing; `SpecificationError` for `Quadrature.adaptive_qmc()`). `sabic` and `hq` complete `aic` / `bic` with the definitions of `compare_fits` (DESIGN §54; WAIC / PSIS-LOO for the Gibbs samplers are the next stage) |
 | `simulate_responses`, `SimulatedData` | function, frozen dataclass | Simulated responses from a `FitResult` or a `Model` + item bank, with a JAX `key`; returns `responses`, `theta`, `group` (DESIGN §24.2) |
 | `classification_accuracy` | function | Classification accuracy and consistency of cut scores (Lee, 2010, on the summed score; Rudner, 2001, 2005, on $\theta$; D and P approaches) for a unidimensional `FitResult`; returns a `ClassificationResult` (`summary`, `by_category`, `by_cut`, `conditional`, `accuracy_table`, `consistency_table`; DESIGN §18.4) |
 | `LocalDependenceResult` | frozen dataclass | Returned by `FitResult.local_dependence()` (`pairs`, `q3`, `q3_mean`, `max_q3_star`) |

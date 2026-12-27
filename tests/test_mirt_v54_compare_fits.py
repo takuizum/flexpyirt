@@ -124,7 +124,7 @@ def _case_data(case: str) -> tuple[pd.DataFrame, np.ndarray | None]:
 @pytest.mark.filterwarnings("ignore::flexpyirt.errors.HeywoodWarning")
 @pytest.mark.parametrize("case", CASES)
 def test_criteria_of_single_fits_match_mirt_anova(case: str) -> None:
-    """``FitResult.loglik`` / ``aic`` / ``sabic`` / ``hq`` / ``bic`` of each fit (V107)."""
+    """``FitResult.loglik`` / ``aic`` / ``sabic`` / ``hq`` / ``bic`` of each fit (V109)."""
     ref = _raw()["cases"][case]
     for m, res in enumerate(_fits(case)):
         assert res.n_obs == ref["n_obs"]
@@ -136,7 +136,7 @@ def test_criteria_of_single_fits_match_mirt_anova(case: str) -> None:
 @pytest.mark.filterwarnings("ignore::flexpyirt.errors.HeywoodWarning")
 @pytest.mark.parametrize("case", CASES)
 def test_person_loglik_sums_to_mirt_loglik(case: str) -> None:
-    """The per-person log marginal likelihoods add up to mirt's ``logLik`` (V107)."""
+    """The per-person log marginal likelihoods add up to mirt's ``logLik`` (V109)."""
     ref = _raw()["cases"][case]
     data, group = _case_data(case)
     for m, res in enumerate(_fits(case)):

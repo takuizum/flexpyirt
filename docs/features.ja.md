@@ -64,7 +64,7 @@ flexpyirt でできることを、分野ごとにまとめる。最後の列の�
 | 項目適合度 | Orlando–Thissen の S-X2（`FitResult.item_fit()`、多母集団は群ごと。単一群の確認的 2〜3 因子モデルにも対応）。mirt と同じセルのまとめ方・自由度・RMSEA・p 値。項目の infit / outfit 平均平方と $z$ 値（`item_fit(statistics=("infit", "outfit"))`、1 次元） | ✓ |
 | 受検者適合度 | EAP・MAP・ML・WLE の推定値での $l_z$ と受検者の infit / outfit、$z$ 値（`FitResult.person_fit()`。1 次元、全項目モデル、欠測、多母集団） | ✓ |
 | 限定情報の適合度 | Maydeu-Olivares & Joe の M2 / M2*（`FitResult.m2()`。1 次元モデルと確認的 2〜3 因子モデル、単一群・多母集団、欠測のある反応（MCAR）、MAP 推定）。自由度・p 値・RMSEA と信頼区間・SRMSR・2 値の TLI / CFI | ✓ |
-| モデル比較とシミュレーション | AIC・SABIC・HQ・BIC の表と、入れ子のモデル間の尤度比検定（`compare_fits()`、mirt の `anova()` と同じ）。推定したモデルまたは項目パラメタからの反応のシミュレーション（`simulate_responses()`） | ✓ |
+| モデル比較とシミュレーション | AIC・SABIC・HQ・BIC の表と、入れ子のモデル間の尤度比検定（`compare_fits()`、mirt の `anova()` と同じ）。1 つの推定結果についての同じ規準と、回答者ごとの対数周辺尤度（`res.sabic`、`res.hq`、`res.person_loglik()`）。推定したモデルまたは項目パラメタからの反応のシミュレーション（`simulate_responses()`） | ✓ |
 | DIF | 多母集団の尤度比検定・Wald 検定による DIF（`FitResult.dif()`。mirt の `DIF()` の `add` / `drop` 方式、AIC・SABIC・HQ・BIC の差、Holm または BH で補正した p 値）、アンカーを純化する全項目のスクリーニング（`dif_screen()`。mirt の `drop` / `drop_sequential` / `add_sequential`）と効果量（`dif_effect_sizes()`: 符号つき・符号なしの差、ESSD、RMSD、DTF） | ✓ |
 | 観測得点による DIF | IRT モデルを使わず、観測得点でマッチングする DIF のスクリーニング。ETS の分類つきの Mantel–Haenszel 法（`mantel_haenszel()`）、順序のある項目の Mantel 検定（`mantel()`）、焦点群が複数のときの一般化 Mantel–Haenszel 検定（`generalized_mantel_haenszel()`）、ロジスティック回帰（`logistic_dif()`）。純化つき。difR と R の `mantelhaen.test()` と照合済み。flexpyctt が提供する | ✓ |
 

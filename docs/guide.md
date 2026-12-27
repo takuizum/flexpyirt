@@ -460,6 +460,7 @@ print(res.history.tail(3))  # iter, loglik, max_change, em_evaluations, safeguar
 | `latent` | One row per group: `group`, `mean`, `var`, `mean_se`, `var_se` (SEs of fixed values are NaN) |
 | `parameters` | The ParameterTable ([section 12](#12-editing-the-parametertable)) plus `estimate` and `se` |
 | `loglik`, `log_posterior`, `aic`, `bic` | Marginal log-likelihood, log posterior (equals `loglik` without priors), and information criteria ($-2\ell+2k$, $-2\ell+k\log N$; warn with `FlexpyirtWarning` under MAP) |
+| `sabic`, `hq`, `person_loglik(data)` | Sample-size adjusted BIC and Hannan–Quinn criterion, and the log marginal likelihood of each respondent ([Comparing models](#comparing-models-aic-bic-likelihood-ratio-tests)) |
 | `n_params`, `n_obs` | Number of free parameters and respondents |
 | `converged`, `n_iter`, `n_em_evaluations`, `n_safeguards` | Whether EM converged, accepted iterations, total EM map evaluations (equal to `n_iter` for plain EM), and SQUAREM safeguard interventions or Anderson restarts |
 | `history` | Per accepted iterate: `iter`, `loglik`, `log_posterior`, `max_change`, `em_evaluations` (cumulative), and `safeguard` (whether the SQUAREM safeguard fired or Anderson acceleration restarted) |
@@ -753,6 +754,23 @@ print(table.round(3))  # model, n_params, loglik, aic, sabic, hq, bic, x2, df, p
 - Fits with different numbers of respondents raise `SpecificationError`. A row whose number of
   parameters does not increase (`p` is NaN), a log-likelihood that decreases while parameters
   are added, and fits with priors give a `FlexpyirtWarning`.
+
+A single fit has the same four criteria as attributes (`res.aic`, `res.sabic`, `res.hq`,
+`res.bic`), and `person_loglik()` returns the log marginal likelihood of each respondent, whose
+sum is `res.loglik`:
+
+```python
+print(res.aic, res.sabic, res.hq, res.bic)
+person = res.person_loglik(df)  # one value per row of df
+print(person.shape, person.sum(), res.loglik)
+```
+
+All of these use the marginal likelihood, in which the latent trait is integrated out over the
+latent distribution of the respondent's group. That is the likelihood to use when models are
+compared by how well they predict new respondents. A criterion computed from the likelihood given
+each respondent's estimated or sampled $\theta_i$ answers another question (new responses of the
+same respondents), and its effective number of parameters grows with the sample (Merkle, Furr &
+Rabe-Hesketh, 2019; Luo et al., 2026).
 
 ### Simulating responses
 

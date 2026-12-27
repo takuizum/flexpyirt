@@ -9523,7 +9523,7 @@ $$
 
 - 純粋関数で jit できる。`eta` に依存する Python の分岐がないので、パラメタベクトルを積んで `jax.vmap` すれば、
   段階 2 で使う $S\times P$ 行列になる。
-- `nodes`（`prob.nodes` と同じ形。1 因子で 1 次元にコンパイルされた問題なら `(Q,)`、それ以外は `(Q, D)`）と
+- `nodes`（`prob.nodes` と同じ `(Q, D)`。1 因子なら `(Q,)` でもよい）と
   `node_log_base`（`(Q,)`、§15.44。等間隔格子では 0）で、コンパイル済みの問題の格子を置き換える。2 つは同時に渡す。
   潜在分布の重みは、推定のときと同じく、渡された格子の上で評価して正規化する（§4.9）。
 - 経験ヒストグラム（重みが推定時の格子にしかない）と、バイファクター・two-tier（格子が次元縮約の中にある。§17.1）
@@ -9601,12 +9601,13 @@ $$
 - 後回し: 潜在変数を先に積分消去し、構造パラメタだけをブリッジサンプリングするベイズファクター、因子が多いときの
   格子、混合 IRT。
 
-### 54.6 検証（V107）
+### 54.6 検証（V109）
 
-- ベクトルを、独立に書いた NumPy の求積と照合する（欠測のある 2PL、2 群の 2PL、経験ヒストグラム、GRM、
-  潜在回帰、2 因子モデル）。和（ウェイトがあれば重みつき）を `FitResult.loglik` と照合する。
-- パラメタを固定した 1 次元 2PL で、求積点数を増やすと周辺対数尤度が収束する（隣り合う格子の差が小さくなり、
-  丸め誤差まで消える）。
+- ベクトルを、独立に書いた NumPy の求積と照合する（欠測のある 2PL、2 群の 2PL、経験ヒストグラム、潜在回帰、
+  標本ウェイトつきの推定）。和（ウェイトがあれば重みつき）を `FitResult.loglik` と照合する。GRM、2 因子、
+  MAP 推定でも確かめる。
+- パラメタを固定した 1 次元 2PL で、求積点数を増やすと周辺対数尤度が収束する（厳密な積分
+  `scipy.integrate.quad` との誤差が、点を増やすたびに小さくなる）。
 - 1 つの推定結果の `loglik`・`aic`・`sabic`・`hq`・`bic` を、mirt の `anova()` と照合する（V54 の参照値。
   2 値、多値、2 群）。
 
@@ -9791,7 +9792,7 @@ $$
 - McLachlan, G. J., & Peel, D. (2000). *Finite Mixture Models*. Wiley.
 - Metropolis, N., Rosenbluth, A. W., Rosenbluth, M. N., Teller, A. H., & Teller, E. (1953). Equation of state calculations by fast computing machines. *Journal of Chemical Physics*, 21(6), 1087–1092.
 - Meade, A. W. (2010). A taxonomy of effect size measures for the differential functioning of items and scales. *Journal of Applied Psychology*, 95(4), 728–743.
-- Luo, Dong, Liu, Liu, & Merkle (2026; initials not checked, cited from #400). Bayesian evaluation for latent variable models: A tutorial on computing information criteria and Bayes factors with the R package bleval. *Psychological Methods*. https://doi.org/10.1037/met0000852
+- Luo, Dong, Liu, Liu, & Merkle (2026). Bayesian evaluation for latent variable models: A tutorial on computing information criteria and Bayes factors with the R package bleval. *Psychological Methods*. https://doi.org/10.1037/met0000852
 - Merkle, E. C., Furr, D., & Rabe-Hesketh, S. (2019). Bayesian comparison of latent variable models: Conditional versus marginal likelihoods. *Psychometrika*, 84(3), 802–829.
 - Mislevy, R. J. (1984). Estimating latent distributions. *Psychometrika*, 49(3), 359–381.
 - Mislevy, R. J. (1985). Estimation of latent group effects. *Journal of the American Statistical Association*, 80(392), 993–997.

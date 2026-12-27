@@ -555,7 +555,7 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
 - [ ] Stage 1 (marginal maximum likelihood): `FitResult.person_loglik()` (log marginal likelihood of each person,
   multiple groups, empirical histogram, latent regression) and `FitResult.sabic` / `hq` next to `aic` / `bic`, from one
   definition of the criteria: the vector against an independent NumPy quadrature, convergence in the number of
-  quadrature points, and the criteria of single fits against mirt `anova()` (V107; ticked when the comparison with
+  quadrature points, and the criteria of single fits against mirt `anova()` (V109; ticked when the comparison with
   mirt passes in the nightly CI).
 - [ ] Stage 2 (Gibbs, experimental): WAIC and PSIS-LOO from the marginal likelihood at the posterior draws
   (`pattern_loglik` mapped over the draws).

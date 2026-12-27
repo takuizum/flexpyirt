@@ -191,6 +191,7 @@ res_array = fp.fit(spec, data.to_numpy(), item_names=items, se=None)
 | `loglik` | float | 推定値での周辺対数尤度（尤度のみ、事前分布は含めない） |
 | `log_posterior` | float | 推定値での対数事後確率（$\ell(\hat\eta) + \log\pi(\hat\eta)$）。事前分布なしでは `loglik` と同値 |
 | `aic`, `bic` | float | $-2\ell + 2k$、$-2\ell + k\log N$（$k$ = `n_params`, $N$ = `n_obs`。`weights` を付けた推定ではウェイトの和）。事前分布が有効なときは `FlexpyirtWarning` を出す |
+| `sabic`, `hq` | float | 標本サイズ調整 BIC $-2\ell + k\log\{(N+2)/24\}$ と Hannan–Quinn 規準 $-2\ell + 2k\log\log N$。$k$ と $N$ は `bic` と同じ（[`compare_fits`](#compare_fits) の列と同じ値）。事前分布が有効なときは `FlexpyirtWarning` を出す |
 | `n_params` | int | 自由パラメタ数（等値制約は 1 つと数える） |
 | `n_obs` | int | 回答者数（`weights` を付けた推定ではウェイトが正の行の数） |
 | `converged` | bool | 収束基準を満たしたか |
@@ -239,6 +240,53 @@ res.log_posterior -> float
 res_map = fp.fit(spec.prior(param="a", dist=fp.LogNormalPrior(0.0, 0.5)), data, se=None)
 print(res_map.loglik, res_map.log_posterior)
 print(res.loglik == res.log_posterior)
+```
+
+#### `FitResult.person_loglik`
+
+```text
+person_loglik(data, *, group=None, covariates=None, item_names=None) -> ndarray
+```
+
+推定値での、回答者ごとの対数周辺尤度
+
+$$
+\ell_i=\log\sum_q w_{g(i)q}\prod_j P_j(y_{ij}\mid\theta_q)
+$$
+
+を、推定に使った求積で計算する。潜在特性は、回答者が属する群の潜在分布で積分消去する。`EmpiricalHistogram` では
+推定した重みを使い、潜在回帰では回答者ごとの正規事前分布（平均 $\mu_g+\mathbf x_i^\top\boldsymbol\beta$）を使う。
+欠測した回答は積から除く。
+
+| 引数 | 型 | 説明 |
+|---|---|---|
+| `data` | DataFrame / 配列 | 回答データ。形式は `fit()` と同じ。推定結果は推定に使ったデータを持たないので、もう一度渡す。別の回答者を渡してもよい |
+| `group` | array-like | 各行の群。多母集団モデルでは必須 |
+| `covariates` | DataFrame / 配列 | 各行の共変量。潜在回帰モデルでは必須 |
+| `item_names` | list of str | `data` に列名がないときの列名 |
+
+**戻り値**: 長さ `n_rows` の `ndarray`。`data` の行の順。
+
+- 推定に使ったデータを渡すと、値の和は `loglik` になる。`weights` を付けた推定では、ベクトルには重みを掛けず、
+  `loglik` は $\sum_i w_i\ell_i$ になる。
+- すべて欠測の行は 0 になる。
+- 別の回答者を渡すと、推定済みモデルの下での対数予測密度になる。
+- MAP 推定では、MAP 推定値での尤度（事前分布は含めない）になる。
+- `MHRM`・`SOMALA` の推定結果では、結果が持つ求積で計算する。`loglik="quadrature"` で推定していれば、和は
+  `loglik` になる。
+- **例外**: `Quadrature.adaptive_qmc()` による推定結果では `SpecificationError`（未対応）。
+
+新しい回答者への予測のよさを評価する指標には、回答者ごとの $\theta_i$ を与えた尤度ではなく、この値を使う。
+$\theta_i$ を与えた条件付き尤度は、同じ回答者の新しい回答への予測を評価するもので、実効パラメタ数が回答者数とともに
+増える（Merkle, Furr & Rabe-Hesketh, 2019; Luo et al., 2026）。`aic`・`bic`・`sabic`・`hq` と `compare_fits()` は、
+どれも周辺尤度に基づく。
+
+**例**
+
+```python
+person = res.person_loglik(data)
+print(person.shape, np.isclose(person.sum(), res.loglik))
+print(res.sabic, res.hq)
 ```
 
 #### `FitResult.item_design`
