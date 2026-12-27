@@ -557,8 +557,12 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
   definition of the criteria: the vector against an independent NumPy quadrature, convergence in the number of
   quadrature points, and the criteria of single fits against mirt `anova()` (V109; ticked when the comparison with
   mirt passes in the nightly CI).
-- [ ] Stage 2 (Gibbs, experimental): WAIC and PSIS-LOO from the marginal likelihood at the posterior draws
-  (`pattern_loglik` mapped over the draws).
+- [ ] Stage 2 (Gibbs, experimental): `GibbsResult.person_loglik()` (the draws-by-persons log marginal likelihood:
+  `pattern_loglik` mapped over the draws in batches, for every sampler and option, up to 3 factors), `waic()` and
+  `psis_loo()` (NumPy), and the `log_likelihood` group of `GibbsResult.to_inference_data(data)`. The matrix against an
+  independent NumPy quadrature, the criteria against ArviZ, and the rough check against the MML fit (V110; ticked when
+  the slow tier passes in the nightly CI). Open: a grid centered and scaled per person, and the issue's "later" list
+  (Bayes factors by bridge sampling, grids for more than 3 factors, mixture IRT).
 
 ## Ongoing
 - [ ] Validate against the latest R mirt on GitHub, with a scheduled reference check (#74).

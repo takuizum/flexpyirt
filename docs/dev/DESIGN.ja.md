@@ -9669,8 +9669,11 @@ $\boldsymbol\eta^{(s)}$ は構造パラメタの $s$ 番目のドロー。項目
    群があるときだけ必須で、ラベルは実行時のもの（ラベルは `str(label)` という名前の群に属する。§15.57）。
 7. **格子。** `quadrature=` は `Quadrature.equispaced()` か `Quadrature.gauss_hermite()`。既定は
    `Quadrature.default(n_factors)`（61 点、31² 点、15³ 点）。格子は固定で、各ドローの潜在分布の重みを格子上で正規化する
-   （§4.9。推定のときと同じ）。潜在 SD や群の平均が基準の尺度から大きく離れる場合（$[-6,6]$ で SD が 2 程度を超える場合）は
-   範囲を広げる必要がある。これは `fit()` と同じく利用者が選ぶ。準モンテカルロの格子は `SpecificationError` で断る。
+   （§4.9。推定のときと同じ）。要素ごとの誤差の実測値（V110）: 潜在 SD が 1 なら、1 次元の既定の格子はずっと細かい格子から
+   $10^{-7}$ 以内（$[-6,6]$ の外の確率）。潜在 SD が 1.4（Rasch）だと約 $10^{-5}$ なので、潜在 SD や群の平均が基準の尺度から
+   大きく離れる場合は `bounds` を広げる（`fit()` と同じく利用者が選ぶ）。2 因子の既定の格子（1 次元あたり 31 点）は約
+   $10^{-4}$。Gauss–Hermite はここでは固定で、人ごとに適応させないので、傾きの大きい項目には多くの点が要る（21 点で
+   $10^{-3}$ 超、61 点で $10^{-5}$ 未満）。等間隔の既定のほうがよい。準モンテカルロの格子は `SpecificationError` で断る。
 8. **因子数。** 直積格子は 3 因子まで（`MAX_FACTORS`）。それより多い結果は `SpecificationError`。1 ドローあたりの
    計算量は $P\cdot Q^D$ で、3 因子の既定（3,375 点）は 1 因子の約 55 倍。
 9. **メモリ。** $S\times P\times Q$ の配列は作らない。`jax.lax.map(..., batch_size=B)` で $B$ ドローずつ評価する
@@ -9684,8 +9687,9 @@ $\boldsymbol\eta^{(s)}$ は構造パラメタの $s$ 番目のドロー。項目
 
 **適応型の格子（未決）。** issue にある「$\theta_i$ のドローで格子を人ごとに中心化・スケーリングする」方式は実装していない。
 人ごとの節点が要るが、`pattern_loglik` がそれを扱えるのは `_adaptive` のブロック経由だけで（§42.5、§54.3 の決定 9）、
-行列が `store_theta` に依存することにもなる。固定の既定格子では 1 次元の積分の誤差は $10^{-8}$ 未満で（§54.6 (b)）、
-どの規準のモンテカルロ誤差よりずっと小さい。適応型の格子が効くのは 2〜3 因子で、issue の「後回し」の項目と一緒に扱う。
+行列が `store_theta` に依存することにもなる。固定の既定格子では 1 次元の積分の誤差は 1 人あたり約 $10^{-7}$ で（決定 7）、
+どの規準のモンテカルロ誤差よりずっと小さい。適応型の格子が効くのは 2〜3 因子（既定の格子で 1 人あたり約 $10^{-4}$）で、
+issue の「後回し」の項目と一緒に扱う。
 
 ### 54.6 検証（V109）
 
@@ -9714,9 +9718,10 @@ GibbsResult.to_inference_data(data=None, *, group=None, quadrature=None, batch_s
 - **PSIS-LOO**（Vehtari, Gelman & Gabry, 2017; Vehtari, Simpson, Gelman, Yao & Gabry, 2024）。人ごとに重要度比
   $r_s=e^{-\ell_{si}}$ を取り、大きいほうから $M=\min(\lceil0.2S\rceil,\lceil3\sqrt{S/r_\text{eff}}\rceil)$ 個を、それらに
   当てはめた一般化パレート分布（Zhang & Stephens, 2009。$\hat k$ には Vehtari らの弱情報事前分布）の順序統計量の期待値で
-  置き換え、生の比の最大値で打ち切る。正規化した平滑化後の重みで
+  置き換え、生の比の最大値で打ち切る（裾の長さは R の `loo` と同じく切り上げる。ArviZ 1.x は切り捨てる）。正規化した平滑化後の重みで
   $\widehat{\mathrm{elpd}}_i=\log\sum_s\tilde w_se^{\ell_{si}}$、$p_\text{LOO}=\mathrm{lppd}-\widehat{\mathrm{elpd}}$。
-  $\hat k_i$ は人ごとに返す。裾のドローが 4 個以下なら平滑化せず、$\hat k_i=\infty$ とする。
+  $\hat k_i$ は人ごとに返す。裾のドローが 4 個以下なら平滑化せず、$\hat k_i=\infty$ とする。対数尤度がどのドローでも同じ人
+  （反応がない人）は重みが等しく、$\hat k_i=0$ とする。
 - **相対効率。** 人ごとに $r_{\text{eff},i}=\mathrm{ESS}(e^{\ell_{si}})/S$。ESS は `diagnostics` の、順位正規化をしない
   分割チェーンのもの（§43.8）で、1 を上限にする。チェーンが 1 本なら 1。`relative_efficiency=` に数を渡すと、全員に
   その値を使う（ArviZ は全観測に 1 つの値を使うので、これで両者を比べられる）。
@@ -9729,29 +9734,30 @@ GibbsResult.to_inference_data(data=None, *, group=None, quadrature=None, batch_s
   $\ell(\hat{\boldsymbol\eta})$ に近く、$p_\text{WAIC}$ と $p_\text{LOO}$ は構造パラメタ数の程度で、$N$ の程度にはならない。
 - **ArviZ。** `to_inference_data(data, ...)` は `log_likelihood` グループを加える。変数は `responses`（次元は `chain`、
   `draw`、`person`）で、同じ引数の `person_loglik` で計算する。`data` がなければ変換は従来どおり（§43.7）で、既存の
-  呼び出しは変わらない。これで `az.waic` と `az.loo` が使え、`az.loo` は人ごとの Pareto $\hat k$ を返す。posterior
-  グループの `theta`（保存した場合）はこれらに使われない。`observed_data` グループは書かない。
+  呼び出しは変わらない。これで `az.loo` が使え、人ごとの Pareto $\hat k$ が得られる（`az.waic` があるのは ArviZ 0.x だけで、
+  ArviZ 1.x にはない）。posterior グループの `theta`（保存した場合）はこれらに使われない。`observed_data` グループは
+  書かない。ArviZ があるかどうかは、行列を計算する前に確かめる。
 - **後回し**（issue の一覧）: 潜在変数を先に積分消去し、構造パラメタだけをブリッジサンプリングするベイズファクター、
   因子が多いときの格子（適応型・疎格子）、混合 IRT。
 
 ### 54.8 段階 2 の検証（V110）
 
-`tests/test_experimental_gibbs_loglik.py`、`tests/test_experimental_criteria.py`。
+`tests/test_experimental_gibbs_loglik.py`、`tests/test_experimental_criteria.py`。許容誤差は VALIDATION の V110 に書く。
 
-- 行列を、ドローから NumPy で書いた求積（SciPy の `norm.cdf` / `expit`）と照合する（要素ごとに絶対誤差 $10^{-10}$）:
-  欠測のある 6 つのサンプラーそれぞれ、群・相関のある 2 因子・因子と群・階層的な項目事前分布のある 2PL、群のある Rasch、
-  2〜4 カテゴリの項目が混ざった段階反応モデル、Gauss–Hermite 格子、実行時と別の受検者。
-- 探索的モデル: 同じキーで `rotation="none"` と `rotation="oblimin"` を実行するとチェーンは同じになり、2 つの行列は
-  回転の精度で一致する。
-- 結果は `batch_size` によらない。エラー（`group=` の不足・余分、未知のラベル、QMC の格子、4 因子以上）は
-  `SpecificationError`。
-- ロジスティック 2PL の事後平均で、行の和は MML 推定の `FitResult.loglik` からドローのモンテカルロ幅の範囲にある。
-  また、MML の推定値に等しいドローを 1 つ作って `person_loglik` を評価すると、`FitResult.person_loglik` に一致する
-  （$10^{-9}$）。
-- WAIC と PSIS-LOO: `waic` と `psis_loo` を、式を直接書いた計算および InferenceData 上の `az.waic` / `az.loo` と照合する
-  （elpd・$p$・SE は $10^{-8}$、$\hat k$ は同じ相対効率で $10^{-6}$）。正しく指定したシミュレーションの 2PL では、
-  2 つの elpd の差は 1 以内、$p$ は項目パラメタ数の程度、$-2\,$elpd は MML 推定の $-2\ell$ から $p$ の数倍以内で、
-  95% 以上の受検者で $\hat k<0.7$。
+- 行列を、結果の配列から NumPy で書いた求積（SciPy の `norm.cdf` / `expit`、格子上で正規化した正規密度）と照合する
+  （要素ごとに絶対誤差 $10^{-10}$）。手で作った結果で、すべてのモデル・リンク・オプションを push ごとに確かめる
+  （サンプラーは実行しない）。6 つのサンプラーそれぞれとそのオプションの実行結果（slow ティア）で、サンプラーが返す
+  配列をサンプラーの定義どおりに読んでいることを確かめる。
+- MML の推定値に等しいドローを 1 つ与えると、`FitResult.person_loglik` に一致する（2 群でも）。
+- 探索的モデル: 同じキーで `rotation="none"`・`"oblimin"`・`"varimax"` を実行するとチェーンは同じになり、細かい格子では
+  3 つの行列が回転の精度で一致する。
+- 結果は `batch_size` によらない。文書の例の既定のバッチは 68 ドロー。エラー（`group=` の不足・余分、未知のラベル、QMC の
+  格子、4 因子以上、未知のモデル）は `SpecificationError`。
+- `waic` を、式を直接書いた計算と照合する。`psis_loo` を、同じ相対効率での ArviZ の `loo` と照合する（裾の長さが一致する
+  ときは機械精度。裾の重い場合も）。一般化パレート分布の当てはめは、シミュレーションした超過量の形状を復元する。
+- issue の目安チェック。正しく指定したシミュレーションの 2PL で、事後平均での人についての和は MML の `loglik` から
+  1 以内。2 つの elpd は 1 以内で一致し、$-\mathrm{AIC}/2$ に近い。$p$ は項目パラメタ数の程度。95% 以上の受検者で
+  $\hat k<0.7$。InferenceData に対する `az.loo` が動き、一致する。
 - R の参照値は作らない。ArviZ は同じ推定量の独立な実装で、すでに開発用の依存に入っている。R の `loo` を加えても
   R への依存が増えるだけで、照合の範囲は広がらない。
 

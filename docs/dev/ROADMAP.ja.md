@@ -406,7 +406,12 @@
   `aic`・`bic` に並ぶ `FitResult.sabic`・`hq`。情報量規準の定義は 1 か所にまとめる。ベクトルを独立な NumPy の求積と照合し、
   求積点数についての収束を確かめ、1 つの推定結果の規準を mirt の `anova()` と照合する（V109。mirt との照合が夜間 CI で
   通ったらチェックを付ける）。
-- [ ] 段階 2（Gibbs、試験的）: 事後ドローでの周辺尤度による WAIC と PSIS-LOO（`pattern_loglik` をドロー方向に写す）。
+- [ ] 段階 2（Gibbs、試験的）: `GibbsResult.person_loglik()`（ドロー × 人の対数周辺尤度。`pattern_loglik` をバッチごとに
+  ドロー方向に写す。すべてのサンプラーとオプション、3 因子まで）、`waic()` と `psis_loo()`（NumPy）、
+  `GibbsResult.to_inference_data(data)` の `log_likelihood` グループ。行列を独立な NumPy の求積と、規準を ArviZ と照合し、
+  MML 推定との目安チェックをする（V110。slow ティアが夜間 CI で通ったらチェックを付ける）。未決: 人ごとに中心化・
+  スケーリングした格子と、issue の「後回し」の項目（ブリッジサンプリングによるベイズファクター、4 因子以上の格子、
+  混合 IRT）。
 
 ## 継続的な作業
 - [ ] GitHub 上の最新の R mirt で照合し、参照値を定期的に確認する（#74）。

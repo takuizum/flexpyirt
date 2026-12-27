@@ -206,7 +206,9 @@ res = fit(spec, df)
 - `flexpyirt.experimental`（トップレベルには再公開しない。呼ぶたびに `ExperimentalWarning`）: ギブスサンプリングによる
   ベイズ推定（DESIGN §43）。`gibbs_probit_2pl`、`gibbs_logistic_2pl`、`gibbs_logistic_rasch`、`gibbs_probit_graded`、
   `gibbs_probit_3pl`、`gibbs_logistic_3pl`、`GibbsPriors`、`GibbsResult`、収束診断（`rhat`、`ess_bulk`、`ess_tail`、
-  `mcse_mean` など）。`group=`、`factors=`（探索的も）、1 因子の 3PL の周辺化した受験者の更新を含む。
+  `mcse_mean` など）。`group=`、`factors=`（探索的も）、1 因子の 3PL の周辺化した受験者の更新を含む。ドローでの周辺尤度による
+  モデル評価: `GibbsResult.person_loglik()`、`waic()`、`psis_loo()`、`GibbsResult.to_inference_data(data)` の
+  `log_likelihood` グループ（DESIGN §54.5、§54.7）。
 
 ## 7. 主なクラス・関数の一覧
 
@@ -254,7 +256,8 @@ NumPy / SciPy 版（DESIGN.md §16.18）。
 | `reliability`, `summed_score_table` | 関数 | 周辺信頼性・経験的信頼性と、合計得点 EAP の表（`FitResult.score(method="EAPsum")` も）。DataFrame を返す |
 | `summed_score_distribution` | 関数 | カテゴリ確率に対する Lord–Wingersky / Poisson 二項分布のカーネル（DESIGN §18.1） |
 | `compare_fits` | 関数 | 同じデータへの当てはめの比較表: `n_params`、`loglik`、AIC、SABIC、HQ、BIC と直前の行に対する尤度比検定（mirt の `anova()`。DESIGN §24.1） |
-| `FitResult.person_loglik` / `sabic` / `hq` | メソッド / 属性 | `person_loglik(data, *, group=None, covariates=None, item_names=None) -> ndarray`: 推定に使った求積での、行ごとの対数周辺尤度（自分の群の潜在分布、EH の重み、潜在回帰では自分の事前分布。`weights=` があっても重みは掛けない。すべて欠測の行は 0。`Quadrature.adaptive_qmc()` では `SpecificationError`）。`sabic` と `hq` は、`compare_fits` と同じ定義で `aic`・`bic` を補う（DESIGN §54。Gibbs サンプラーの WAIC・PSIS-LOO は次の段階） |
+| `FitResult.person_loglik` / `sabic` / `hq` | メソッド / 属性 | `person_loglik(data, *, group=None, covariates=None, item_names=None) -> ndarray`: 推定に使った求積での、行ごとの対数周辺尤度（自分の群の潜在分布、EH の重み、潜在回帰では自分の事前分布。`weights=` があっても重みは掛けない。すべて欠測の行は 0。`Quadrature.adaptive_qmc()` では `SpecificationError`）。`sabic` と `hq` は、`compare_fits` と同じ定義で `aic`・`bic` を補う（DESIGN §54） |
+| `experimental.GibbsResult.person_loglik`, `experimental.waic`, `experimental.psis_loo` | メソッド / 関数 | `person_loglik(data, *, group=None, quadrature=None, batch_size=None) -> ndarray`。形は `(n_chains, n_draws, n_persons)`。項目パラメタと潜在分布のパラメタの事後ドローごとの、行ごとの対数周辺尤度。個人パラメタは `quadrature`（既定は `Quadrature.default(n_factors)`。等間隔か Gauss–Hermite、3 因子まで）の上で BA-EM の求積によって積分消去し、`batch_size` ドローずつ評価する（既定は 1 バッチが 256 MiB に収まる大きさ）。すべてのサンプラーとオプション（群、確認的・探索的な因子、階層的な項目事前分布）に対応する。保存した `theta` のドローは使わない。`waic(log_likelihood) -> WaicResult`（`elpd`、`elpd_se`、`p_waic`、`lppd`、`waic`、`waic_se`、`elpd_pointwise`、`p_waic_pointwise`）と `psis_loo(log_likelihood, *, relative_efficiency=None) -> PsisLooResult`（`elpd`、`elpd_se`、`p_loo`、`lppd`、`looic`、`looic_se`、`elpd_pointwise`、`pareto_k`）は NumPy だけで計算する。`GibbsResult.to_inference_data(data, *, group=None, quadrature=None, batch_size=None)` は ArviZ の `log_likelihood` グループ（変数 `responses`、次元 `chain`・`draw`・`person`）を加え、`az.loo` が使えるようにする。1 つの観測は 1 人で、規準は新しい受検者の予測を測る。`theta` を与えた条件付き尤度による規準は提供しない（DESIGN §54.5、§54.7） |
 | `simulate_responses`, `SimulatedData` | 関数、frozen dataclass | `FitResult` または `Model` + 項目バンクから JAX の `key` で回答データを生成する。`responses`、`theta`、`group` を返す（DESIGN §24.2） |
 | `classification_accuracy` | 関数 | カット得点による分類の正確さと一貫性（合計得点上の Lee, 2010、$\theta$ 上の Rudner, 2001, 2005。D 法と P 法）。1 次元の `FitResult` に対し `ClassificationResult`（`summary`、`by_category`、`by_cut`、`conditional`、`accuracy_table`、`consistency_table`。DESIGN §18.4）を返す |
 | `LocalDependenceResult` | frozen dataclass | `FitResult.local_dependence()` の戻り値（`pairs`, `q3`, `q3_mean`, `max_q3_star`） |

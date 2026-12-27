@@ -12609,9 +12609,13 @@ the pattern compression and the group blocks are therefore those of BA-EM, and n
    groups, with the labels of the run (a label belongs to the group named `str(label)`, §15.57).
 7. **Grid.** `quadrature=` takes `Quadrature.equispaced()` or `Quadrature.gauss_hermite()`; the default is
    `Quadrature.default(n_factors)` (61, 31² and 15³ points). The grid is fixed: the latent weights of each
-   draw are normalized on it (§4.9), as in a fit. A latent SD or group mean far from the reference scale (an SD
-   above about 2 on $[-6,6]$) needs wider bounds; this is the user's choice, as for `fit()`. Quasi-Monte Carlo
-   grids are refused (`SpecificationError`).
+   draw are normalized on it (§4.9), as in a fit. Measured error per element (V110): with latent SD 1 the
+   default 1-D grid is within $10^{-7}$ of a much finer one (the mass outside $[-6,6]$); with a latent SD of 1.4
+   (Rasch) about $10^{-5}$, so a latent SD or group mean far from the reference scale needs wider `bounds`, the
+   user's choice as for `fit()`; the default 2-factor grid (31 per dimension) about $10^{-4}$. A Gauss–Hermite
+   rule is fixed here, not adapted to the person, and needs many points for steep items (21 points: above
+   $10^{-3}$; 61: below $10^{-5}$), so the equispaced default is the better choice. Quasi-Monte Carlo grids are
+   refused (`SpecificationError`).
 8. **Number of factors.** Product grids exist for up to 3 factors (`MAX_FACTORS`); a result with more factors
    raises `SpecificationError`. The cost per draw is $P\cdot Q^D$; the default of 3 factors (3,375 nodes) is
    about 55 times the cost of one factor.
@@ -12629,9 +12633,9 @@ the pattern compression and the group blocks are therefore those of BA-EM, and n
 **Adaptive grid (open).** The issue's option of centering and scaling the grid per person by the draws of
 $\theta_i$ is not implemented. It needs per-person nodes, which `pattern_loglik` supports only through the
 blocks of `_adaptive` (§42.5, decision 9 of §54.3), and it would make the matrix depend on `store_theta`.
-On the fixed default grid the error of the 1-D integral is below $10^{-8}$ (§54.6 (b)), far below the Monte
-Carlo error of any criterion; the adaptive grid matters for 2 and 3 factors, with the other entries of the
-issue's "later" list.
+On the fixed default grid the error of the 1-D integral is about $10^{-7}$ per person (decision 7), far below
+the Monte Carlo error of any criterion; the adaptive grid matters for 2 and 3 factors (about $10^{-4}$ per
+person on the default grid), with the other entries of the issue's "later" list.
 
 ### 54.6 Validation (V109)
 
@@ -12662,9 +12666,11 @@ is accepted: the functions know nothing about IRT). Both are NumPy only; ArviZ s
   the importance ratios $r_s=e^{-\ell_{si}}$; the $M=\min(\lceil0.2S\rceil,\lceil3\sqrt{S/r_\text{eff}}\rceil)$
   largest are replaced by the expected order statistics of the generalized Pareto distribution fitted to them
   (Zhang & Stephens, 2009, with the weakly informative prior on $\hat k$ of Vehtari et al.), truncated at the
-  largest raw ratio; $\widehat{\mathrm{elpd}}_i=\log\sum_s\tilde w_se^{\ell_{si}}$ with the normalized smoothed
+  largest raw ratio (the tail length is rounded up, as R `loo` does; ArviZ 1.x rounds it down);
+  $\widehat{\mathrm{elpd}}_i=\log\sum_s\tilde w_se^{\ell_{si}}$ with the normalized smoothed
   weights, $p_\text{LOO}=\mathrm{lppd}-\widehat{\mathrm{elpd}}$. $\hat k_i$ is returned per person; with 4 or
-  fewer tail draws the ratios are not smoothed and $\hat k_i=\infty$.
+  fewer tail draws the ratios are not smoothed and $\hat k_i=\infty$; a person whose log-likelihood is the same
+  at every draw (no responses) has equal weights and $\hat k_i=0$.
 - **Relative efficiency.** $r_{\text{eff},i}=\mathrm{ESS}(e^{\ell_{si}})/S$ per person, from the split-chain ESS
   of `diagnostics` without rank normalization (§43.8), capped at 1; with one chain it is 1. A float passed as
   `relative_efficiency=` replaces it for every person (ArviZ's convention is one number for all observations,
@@ -12682,32 +12688,35 @@ is accepted: the functions know nothing about IRT). Both are NumPy only; ArviZ s
   structural parameters, not of $N$.
 - **ArviZ.** `to_inference_data(data, ...)` adds the group `log_likelihood` with the variable `responses`
   (dims `chain`, `draw`, `person`), computed by `person_loglik` with the same arguments. Without `data` the
-  conversion is as before (§43.7), so existing calls do not change. `az.waic` and `az.loo` then work, and
-  `az.loo` gives the Pareto $\hat k$ of each person. `theta` in the posterior group (when stored) is not used by
-  them. No `observed_data` group is written.
+  conversion is as before (§43.7), so existing calls do not change. `az.loo` then works and gives the Pareto
+  $\hat k$ of each person (`az.waic` exists in ArviZ 0.x only; ArviZ 1.x dropped it). `theta` in the posterior
+  group (when stored) is not used by them. No `observed_data` group is written. ArviZ is checked for before the
+  matrix is computed.
 - **Later** (the issue's list): Bayes factors by bridge sampling of the structural parameters with the latent
   variables integrated out first; grids for many factors (adaptive or sparse); mixture IRT.
 
 ### 54.8 Validation of stage 2 (V110)
 
-`tests/test_experimental_gibbs_loglik.py`, `tests/test_experimental_criteria.py`.
+`tests/test_experimental_gibbs_loglik.py`, `tests/test_experimental_criteria.py`; the tolerances are in
+VALIDATION V110.
 
-- The matrix against a quadrature written in NumPy from the draws (SciPy's `norm.cdf` / `expit`), $10^{-10}$
-  absolute per element: each of the six samplers with missing responses; the 2PL with groups, with two
-  correlated factors, with factors and groups, with a hierarchical item prior; the Rasch model with groups; the
-  graded model with items of 2 to 4 categories; a Gauss–Hermite grid; other persons than those of the run.
-- Exploratory model: the same key with `rotation="none"` and `rotation="oblimin"` gives the same chains, and
-  the two matrices agree to the accuracy of the rotation.
-- The result does not depend on `batch_size`; the errors (missing or superfluous `group=`, unknown labels, a
-  QMC grid, more than 3 factors) are `SpecificationError`.
-- At the posterior mean of a logistic 2PL the row sums are within the Monte Carlo spread of the draws of
-  `FitResult.loglik` of the MML fit, and `person_loglik` evaluated at one constructed draw equal to the MML
-  estimates equals `FitResult.person_loglik` ($10^{-9}$).
-- WAIC and PSIS-LOO: `waic` and `psis_loo` against direct formulas and against `az.waic` / `az.loo` on the
-  InferenceData (elpd, $p$ and SE to $10^{-8}$; $\hat k$ to $10^{-6}$ with the same relative efficiency); on a
-  well-specified simulated 2PL the two elpd agree within 1, $p$ is of the order of the number of item
-  parameters, $-2\,$elpd is within a few $p$ of $-2\ell$ of the MML fit, and at least 95% of the persons have
-  $\hat k<0.7$.
+- The matrix against a quadrature written in NumPy from the arrays of the result (SciPy's `norm.cdf` /
+  `expit`, a normal density normalized on the grid), $10^{-10}$ absolute per element. Results built by hand
+  cover every model, link and option on every push (no sampler runs); runs of each of the six samplers and of
+  their options (slow tier) check that the arrays the samplers return are read as the samplers define them.
+- One draw equal to the MML estimates reproduces `FitResult.person_loglik` (also with two groups).
+- Exploratory model: the same key with `rotation="none"`, `"oblimin"` and `"varimax"` gives the same chains,
+  and the three matrices agree to the accuracy of the rotation on a fine grid.
+- The result does not depend on `batch_size`; the default batch of the documented example is 68 draws; the
+  errors (missing or superfluous `group=`, unknown labels, a QMC grid, more than 3 factors, an unknown model)
+  are `SpecificationError`.
+- `waic` against the formulas written out; `psis_loo` against ArviZ's `loo` with the same relative efficiency
+  (machine precision when the tail lengths coincide), also with heavy tails; the generalized Pareto fit
+  recovers the shape of simulated exceedances.
+- Rough check of the issue on a well-specified simulated 2PL: at the posterior mean the sum over persons is
+  within 1 of the MML `loglik`; the two elpd agree within 1 and are close to $-\mathrm{AIC}/2$; $p$ is of the
+  order of the number of item parameters; at least 95% of the persons have $\hat k<0.7$; `az.loo` runs on the
+  InferenceData and agrees.
 - No R reference: ArviZ is an independent implementation of the same estimators and is already a development
   dependency, so R `loo` would add an R dependency without covering more.
 

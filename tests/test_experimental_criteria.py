@@ -36,8 +36,7 @@ from flexpyirt.experimental import (
 N_CHAINS, N_DRAWS, N_OBS = 4, 300, 40
 MATCHED_EFFICIENCY = 9.0 * N_CHAINS * N_DRAWS / 120.0**2
 r"""A relative efficiency at which :math:`3\sqrt{S/r_\text{eff}}=120` is an integer, so that the
-tail length does not depend on rounding it up (here; Vehtari et al., 2024; R ``loo``) or down
-(ArviZ 1.x)."""
+tail length does not depend on rounding it up (here, as R ``loo``) or down (ArviZ 1.x)."""
 
 
 @pytest.fixture
