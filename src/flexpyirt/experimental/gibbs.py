@@ -367,10 +367,26 @@ class GibbsResult:
             self, data, group=group, quadrature=quadrature, batch_size=batch_size
         )
 
-    def to_inference_data(self) -> Any:
-        """Convert the draws to ArviZ (DESIGN.md §43.7).
+    def to_inference_data(
+        self,
+        data: Any = None,
+        *,
+        group: Any = None,
+        quadrature: Quadrature | None = None,
+        batch_size: int | None = None,
+    ) -> Any:
+        """Convert the draws to ArviZ (DESIGN.md §43.7, §54.7).
 
         Needs the optional extra ``flexpyirt[arviz]`` (``uv add "flexpyirt[arviz]"``).
+
+        Parameters
+        ----------
+        data : pandas.DataFrame or array_like, optional
+            The responses. When given, the group ``log_likelihood`` is added: the log marginal
+            likelihood of each person at each draw (:meth:`person_loglik`), with which
+            ``az.loo`` and ``az.waic`` evaluate the prediction of a new person.
+        group, quadrature, batch_size
+            Passed to :meth:`person_loglik`; only with ``data``.
 
         Returns
         -------
@@ -401,6 +417,10 @@ class GibbsResult:
                 ``slope_mask`` (``item``, ``factor``) with ``factors=``, ``n_categories``
                 (``item``) for the graded model and ``covariates`` (``item``, ``covariate``)
                 with ``item_covariates=``; absent otherwise.
+            ``log_likelihood``
+                With ``data``: ``responses``, dims ``("chain", "draw", "person")``, the rows of
+                ``data`` along ``person``. One observation is the response vector of a person,
+                with the person parameter integrated out; it is not computed from ``theta``.
 
             Every group's ``attrs`` hold ``created_at``, ``inference_library``,
             ``inference_library_version``, the scalar ``settings`` (booleans as 0/1) and the
@@ -410,13 +430,28 @@ class GibbsResult:
         ------
         MissingDependencyError
             If ArviZ is not installed.
+        SpecificationError
+            ``group``, ``quadrature`` or ``batch_size`` without ``data``, or as
+            :meth:`person_loglik`.
 
         Examples
         --------
         >>> import arviz as az  # doctest: +SKIP
         >>> az.summary(result.to_inference_data(), var_names=["a", "d"])  # doctest: +SKIP
+        >>> az.loo(result.to_inference_data(responses))  # doctest: +SKIP
         """
-        return _arviz.to_inference_data(self)
+        if data is None:
+            if group is not None or quadrature is not None or batch_size is not None:
+                raise SpecificationError(
+                    "group, quadrature and batch_size are used with data only; pass the responses "
+                    "to add the log_likelihood group."
+                )
+            return _arviz.to_inference_data(self)
+        _arviz.require_arviz()
+        log_likelihood = self.person_loglik(
+            data, group=group, quadrature=quadrature, batch_size=batch_size
+        )
+        return _arviz.to_inference_data(self, log_likelihood)
 
     def summary(self) -> pd.DataFrame:
         """Posterior summary of the item parameters.
