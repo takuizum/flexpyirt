@@ -12437,10 +12437,10 @@ means come from the existing Gibbs samplers (§43.13).
       (§43.20) be examined down to smaller groups. Not in the first stage.
     - (c) We have not read Bock & Zimowski (1997). Check it before citing it for the multiple-group EM update.
 
-## 54. Model evaluation criteria from the marginal likelihood (#400; stage 1 implemented)
+## 54. Model evaluation criteria from the marginal likelihood (#400; stages 1 and 2 implemented)
 
 Two stages. **Stage 1** (implemented) covers marginal maximum likelihood: the log marginal likelihood of each
-person, and the information criteria computed from its sum. **Stage 2** (next; not implemented) computes
+person, and the information criteria computed from its sum. **Stage 2** (implemented; §54.5, §54.7) computes
 WAIC and PSIS-LOO for the Gibbs samplers of `flexpyirt.experimental` from the same per-person quantity
 evaluated at the posterior draws.
 
@@ -12548,18 +12548,90 @@ $$
 - All four warn with `FlexpyirtWarning` under MAP: the likelihood is evaluated at the posterior mode, not at
   its maximum.
 
-### 54.5 Stage 2: WAIC and PSIS-LOO for the Gibbs samplers (not implemented)
+### 54.5 Stage 2: the draws-by-persons matrix of the Gibbs samplers
 
-- For each posterior draw $\boldsymbol\eta^{(s)}$ (item parameters and the parameters of the latent
-  distribution), $\ell_{si}=\log\sum_qw_q(\boldsymbol\eta^{(s)})\,p(\mathbf y_i\mid\theta_q,\boldsymbol\eta^{(s)})$:
-  `jax.vmap` of `pattern_loglik` over the draws, on a grid passed through `nodes=` (a fixed grid first; a grid
-  centered and scaled per person by the draws of $\theta_i$ is a later option).
-- The sampler's parameters have to be written as the `eta` of a compiled problem in which every item and
-  latent parameter is free. The probit samplers need a normal-ogive item kernel for this.
-- lppd, $p_\text{WAIC}$ and PSIS-LOO come from the $S\times N$ matrix (ArviZ's `log_likelihood` group, so
-  that `az.waic` / `az.loo` and the Pareto $\hat k$ diagnostics apply).
-- Later: Bayes factors by bridge sampling of the structural parameters with the latent variables integrated
-  out first; grids for many factors; mixture IRT.
+```python
+GibbsResult.person_loglik(data, *, group=None, quadrature=None, batch_size=None) -> np.ndarray
+# (n_chains, n_draws, n_persons)
+```
+
+$$
+\ell_{si}=\log\sum_qw_{g(i)q}(\boldsymbol\eta^{(s)})\prod_jP_j(y_{ij}\mid\boldsymbol\theta_q,\boldsymbol\eta^{(s)}),
+$$
+
+with $\boldsymbol\eta^{(s)}$ draw $s$ of the structural parameters: the item parameters and, where the sampler
+draws them, the latent SD of the Rasch model, the means and SDs of the groups and the factor correlations.
+The person parameters are integrated out, so the saved draws of $\theta_i$ (`store_theta=True`) are never used
+(§54.1), and no function offers the conditional likelihood.
+
+**How the draws reach the kernel.** `experimental/_loglik.py` builds a `Model` of the Spec layer from the
+result, compiles it with the data as `FitResult.person_loglik` does, writes each draw as the `eta` of that
+problem, and maps `_core.pattern_loglik` over the draws. The quadrature, the handling of missing responses,
+the pattern compression and the group blocks are therefore those of BA-EM, and nothing of stage 1 changes.
+
+1. **Every reported parameter is free in the compiled problem**: all item parameters (also the slopes that
+   the confirmatory pattern fixes at 0 and the Rasch slopes fixed at 1, which the result reports as constant
+   draws), with one `free_id` per (item, parameter) shared by the groups, and every latent parameter of every
+   group (also the reference group's 0 and 1). Only the upper asymptote `u` of the 3PL stays fixed at 1. One
+   rule then fills `eta` from `free_index`, and no case analysis of what a sampler fixes is needed. The table
+   comes from `build_table` and is not validated: nothing is estimated, so identification does not matter
+   (the pattern of a model with factors is full).
+2. **Models.**
+
+   | Sampler | Item model of the compiled problem | Latent distribution |
+   |---|---|---|
+   | `gibbs_logistic_2pl` | `TwoPL` | $N(0,1)$ |
+   | `gibbs_logistic_rasch` | `TwoPL` with the slopes 1 of `result.a` | $N(0,\tau^2)$, `latent_sd` |
+   | `gibbs_logistic_3pl` | `ThreePL` | $N(0,1)$ |
+   | `gibbs_probit_2pl` | probit 2PL (below) | $N(0,1)$ |
+   | `gibbs_probit_3pl` | probit 3PL | $N(0,1)$ |
+   | `gibbs_probit_graded` | probit graded, one family per number of categories | $N(0,1)$ |
+
+   With `group=` each group has $N(\mu_g,\sigma_g^2)$ from `group_mean` and `group_sd` (per factor with
+   `factors=`); with `factors=` the latent distribution is multivariate normal with the correlations of
+   `factor_correlation` (0 when it is `None`; one matrix per group with groups). The variance passed to the
+   Core is the squared SD.
+3. **Normal-ogive item kernels.** The Core's kernels are logistic. `_loglik.py` defines three private item
+   models by the contract of §20, as subclasses of `TwoPL`, `ThreePL` and `GRM` whose kernels replace
+   `log_sigmoid` by `log_ndtr`: $\Phi(\mathbf a^\top\boldsymbol\theta+d)$,
+   $g+(1-g)\Phi(\cdot)$ and $P(y\ge k)=\Phi(\mathbf a^\top\boldsymbol\theta+d_k)$. They are not exported and
+   not registered for JSON: estimation with them by BA-EM is not validated. They are subclasses, not the
+   built-in types, so the rank-$D$ split of §4.2 (which assumes a logit) does not apply to them.
+4. **Hierarchical item priors** (`item_covariates=`, §49) change the prior of the items only; the likelihood
+   is the same, so these results are supported.
+   `ConsensusResult` and the results of `population` are not `GibbsResult` and are out of scope.
+5. **Exploratory models** (`factors=K`). The result holds the rotated slopes and, for an oblique rotation, the
+   factor correlations of each draw; the marginal likelihood is invariant to the rotation, so the rotated pair
+   gives the likelihood of the draw. Supported; with `rotation="none"` the factors are orthogonal.
+6. **`data` is an argument**, as for `FitResult.person_loglik` (decision 2 of §54.3): a `GibbsResult` does not
+   keep the responses. With other persons the matrix gives their log predictive density at each draw. A
+   DataFrame is matched by item name, an array by position; `group=` is required exactly when the result has
+   groups, with the labels of the run (a label belongs to the group named `str(label)`, §15.57).
+7. **Grid.** `quadrature=` takes `Quadrature.equispaced()` or `Quadrature.gauss_hermite()`; the default is
+   `Quadrature.default(n_factors)` (61, 31² and 15³ points). The grid is fixed: the latent weights of each
+   draw are normalized on it (§4.9), as in a fit. A latent SD or group mean far from the reference scale (an SD
+   above about 2 on $[-6,6]$) needs wider bounds; this is the user's choice, as for `fit()`. Quasi-Monte Carlo
+   grids are refused (`SpecificationError`).
+8. **Number of factors.** Product grids exist for up to 3 factors (`MAX_FACTORS`); a result with more factors
+   raises `SpecificationError`. The cost per draw is $P\cdot Q^D$; the default of 3 factors (3,375 nodes) is
+   about 55 times the cost of one factor.
+9. **Memory.** The $S\times P\times Q$ array is never built. `jax.lax.map(..., batch_size=B)` evaluates $B$
+   draws at a time (a `vmap` inside each batch), so the peak is about $4\cdot B\cdot P\cdot Q$ floats (the item
+   part, the weights added to it and the temporaries of `logsumexp`), where $P\le N$ is the number of distinct
+   response patterns (padded, §5). The default $B$ keeps this within 256 MiB
+   (`_loglik.BATCH_BYTES`): for $N=P=2000$, $Q=61$ in float64, $B=68$, and 4 chains × 1000 draws are 59
+   batches. `batch_size=` overrides it; the result does not depend on it beyond rounding. The returned
+   matrix has $S\cdot N$ floats (64 MB for the example) and is the only array of that size.
+10. **Precision** follows the JAX flag (§44); `@full_precision` and `check_precision()` as the other public
+    functions.
+11. **Not experimental-warned.** The method only evaluates a likelihood; the warning was given by the sampler.
+
+**Adaptive grid (open).** The issue's option of centering and scaling the grid per person by the draws of
+$\theta_i$ is not implemented. It needs per-person nodes, which `pattern_loglik` supports only through the
+blocks of `_adaptive` (§42.5, decision 9 of §54.3), and it would make the matrix depend on `store_theta`.
+On the fixed default grid the error of the 1-D integral is below $10^{-8}$ (§54.6 (b)), far below the Monte
+Carlo error of any criterion; the adaptive grid matters for 2 and 3 factors, with the other entries of the
+issue's "later" list.
 
 ### 54.6 Validation (V109)
 
@@ -12570,6 +12642,74 @@ $$
   points grows: the error against the exact integrals (`scipy.integrate.quad`) decreases with every refinement.
 - `loglik`, `aic`, `sabic`, `hq` and `bic` of single fits against mirt's `anova()` (the V54 references:
   dichotomous, polytomous and two-group cases).
+
+### 54.7 Stage 2: WAIC and PSIS-LOO
+
+```python
+flexpyirt.experimental.waic(log_likelihood) -> WaicResult
+flexpyirt.experimental.psis_loo(log_likelihood, *, relative_efficiency=None) -> PsisLooResult
+GibbsResult.to_inference_data(data=None, *, group=None, quadrature=None, batch_size=None)
+```
+
+`log_likelihood` is the `(n_chains, n_draws, n_persons)` array of `person_loglik` (any array of that layout
+is accepted: the functions know nothing about IRT). Both are NumPy only; ArviZ stays optional.
+
+- **WAIC** (Watanabe, 2010; Gelman, Hwang & Vehtari, 2014):
+  $\mathrm{lppd}_i=\log\frac1S\sum_se^{\ell_{si}}$, $p_{\mathrm{WAIC},i}=\operatorname{Var}_s(\ell_{si})$ (sample
+  variance, $S-1$), $\widehat{\mathrm{elpd}}_i=\mathrm{lppd}_i-p_{\mathrm{WAIC},i}$,
+  $\mathrm{WAIC}=-2\sum_i\widehat{\mathrm{elpd}}_i$.
+- **PSIS-LOO** (Vehtari, Gelman & Gabry, 2017; Vehtari, Simpson, Gelman, Yao & Gabry, 2024). For each person
+  the importance ratios $r_s=e^{-\ell_{si}}$; the $M=\min(\lceil0.2S\rceil,\lceil3\sqrt{S/r_\text{eff}}\rceil)$
+  largest are replaced by the expected order statistics of the generalized Pareto distribution fitted to them
+  (Zhang & Stephens, 2009, with the weakly informative prior on $\hat k$ of Vehtari et al.), truncated at the
+  largest raw ratio; $\widehat{\mathrm{elpd}}_i=\log\sum_s\tilde w_se^{\ell_{si}}$ with the normalized smoothed
+  weights, $p_\text{LOO}=\mathrm{lppd}-\widehat{\mathrm{elpd}}$. $\hat k_i$ is returned per person; with 4 or
+  fewer tail draws the ratios are not smoothed and $\hat k_i=\infty$.
+- **Relative efficiency.** $r_{\text{eff},i}=\mathrm{ESS}(e^{\ell_{si}})/S$ per person, from the split-chain ESS
+  of `diagnostics` without rank normalization (§43.8), capped at 1; with one chain it is 1. A float passed as
+  `relative_efficiency=` replaces it for every person (ArviZ's convention is one number for all observations,
+  which makes the two comparable).
+- **Standard errors** $\sqrt{N\operatorname{Var}_i(\widehat{\mathrm{elpd}}_i)}$ (Vehtari et al., 2017); for the
+  deviance scale twice that.
+- **Results.** Frozen dataclasses. `WaicResult`: `elpd`, `elpd_se`, `p_waic`, `lppd`, `waic` ($-2\,$`elpd`),
+  `waic_se`, `elpd_pointwise`, `p_waic_pointwise`. `PsisLooResult`: `elpd`, `elpd_se`, `p_loo`, `lppd`, `looic`,
+  `looic_se`, `elpd_pointwise`, `pareto_k`. No warning is raised for large $\hat k$: the values are returned
+  and the documentation gives the threshold 0.7.
+- **The unit is the person.** One "observation" is the response vector of a person, so the criteria measure
+  the prediction of the responses of a new person from the same population (§54.1). The deviance-scale numbers
+  are comparable in size with $-2\ell(\hat{\boldsymbol\eta})$ of an MML fit of the same model: the lppd is close
+  to $\ell(\hat{\boldsymbol\eta})$ and $p_\text{WAIC}$, $p_\text{LOO}$ are of the order of the number of
+  structural parameters, not of $N$.
+- **ArviZ.** `to_inference_data(data, ...)` adds the group `log_likelihood` with the variable `responses`
+  (dims `chain`, `draw`, `person`), computed by `person_loglik` with the same arguments. Without `data` the
+  conversion is as before (§43.7), so existing calls do not change. `az.waic` and `az.loo` then work, and
+  `az.loo` gives the Pareto $\hat k$ of each person. `theta` in the posterior group (when stored) is not used by
+  them. No `observed_data` group is written.
+- **Later** (the issue's list): Bayes factors by bridge sampling of the structural parameters with the latent
+  variables integrated out first; grids for many factors (adaptive or sparse); mixture IRT.
+
+### 54.8 Validation of stage 2 (V110)
+
+`tests/test_experimental_gibbs_loglik.py`, `tests/test_experimental_criteria.py`.
+
+- The matrix against a quadrature written in NumPy from the draws (SciPy's `norm.cdf` / `expit`), $10^{-10}$
+  absolute per element: each of the six samplers with missing responses; the 2PL with groups, with two
+  correlated factors, with factors and groups, with a hierarchical item prior; the Rasch model with groups; the
+  graded model with items of 2 to 4 categories; a Gauss–Hermite grid; other persons than those of the run.
+- Exploratory model: the same key with `rotation="none"` and `rotation="oblimin"` gives the same chains, and
+  the two matrices agree to the accuracy of the rotation.
+- The result does not depend on `batch_size`; the errors (missing or superfluous `group=`, unknown labels, a
+  QMC grid, more than 3 factors) are `SpecificationError`.
+- At the posterior mean of a logistic 2PL the row sums are within the Monte Carlo spread of the draws of
+  `FitResult.loglik` of the MML fit, and `person_loglik` evaluated at one constructed draw equal to the MML
+  estimates equals `FitResult.person_loglik` ($10^{-9}$).
+- WAIC and PSIS-LOO: `waic` and `psis_loo` against direct formulas and against `az.waic` / `az.loo` on the
+  InferenceData (elpd, $p$ and SE to $10^{-8}$; $\hat k$ to $10^{-6}$ with the same relative efficiency); on a
+  well-specified simulated 2PL the two elpd agree within 1, $p$ is of the order of the number of item
+  parameters, $-2\,$elpd is within a few $p$ of $-2\ell$ of the MML fit, and at least 95% of the persons have
+  $\hat k<0.7$.
+- No R reference: ArviZ is an independent implementation of the same estimators and is already a development
+  dependency, so R `loo` would add an R dependency without covering more.
 
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
@@ -12754,6 +12894,11 @@ $$
 - Meade, A. W. (2010). A taxonomy of effect size measures for the differential functioning of items and scales. *Journal of Applied Psychology*, 95(4), 728–743.
 - Luo, Dong, Liu, Liu, & Merkle (2026). Bayesian evaluation for latent variable models: A tutorial on computing information criteria and Bayes factors with the R package bleval. *Psychological Methods*. https://doi.org/10.1037/met0000852
 - Merkle, E. C., Furr, D., & Rabe-Hesketh, S. (2019). Bayesian comparison of latent variable models: Conditional versus marginal likelihoods. *Psychometrika*, 84(3), 802–829.
+- Gelman, A., Hwang, J., & Vehtari, A. (2014). Understanding predictive information criteria for Bayesian models. *Statistics and Computing*, 24(6), 997–1016.
+- Vehtari, A., Gelman, A., & Gabry, J. (2017). Practical Bayesian model evaluation using leave-one-out cross-validation and WAIC. *Statistics and Computing*, 27(5), 1413–1432.
+- Vehtari, A., Simpson, D., Gelman, A., Yao, Y., & Gabry, J. (2024). Pareto smoothed importance sampling. *Journal of Machine Learning Research*, 25(72), 1–58.
+- Watanabe, S. (2010). Asymptotic equivalence of Bayes cross validation and widely applicable information criterion in singular learning theory. *Journal of Machine Learning Research*, 11, 3571–3594.
+- Zhang, J., & Stephens, M. A. (2009). A new and efficient estimation method for the generalized Pareto distribution. *Technometrics*, 51(3), 316–325.
 - Mislevy, R. J. (1984). Estimating latent distributions. *Psychometrika*, 49(3), 359–381.
 - Mislevy, R. J. (1985). Estimation of latent group effects. *Journal of the American Statistical Association*, 80(392), 993–997.
 - Mislevy, R. J. (1986). Bayes modal estimation in item response models. *Psychometrika*, 51, 177–195.
