@@ -3504,7 +3504,7 @@ EAPsum 以外の手法では欠測反応を尤度（および WLE の $I(\theta)
    （Akaike, 1974; Sclove, 1987; Hannan & Quinn, 1979; Schwarz, 1978）、
    $X^2_m=2(\ell_m-\ell_{m-1})$、$\mathit{df}_m=k_m-k_{m-1}$、$p_m=\Pr(\chi^2_{\mathit{df}_m}>X^2_m)$
    （Wilks, 1938）。mirt の `anova(mod1, mod2, ...)` に当たる。情報量規準は `FitResult.dif()`（§16.2）と
-   `_dif.information_criteria` を共有し、列の順も `dif()` に合わせる（`aic, sabic, hq, bic`）。
+   `_criteria.information_criteria`（`_dif` から移した。§54.4） を共有し、列の順も `dif()` に合わせる（`aic, sabic, hq, bic`）。
    **検査。** 当てはめが 2 つ未満、`FitResult` 以外の引数、`names` が当てはめごとに異なる 1 つのラベルでない、
    $N$ が異なる（データそのものは比べない）場合は `SpecificationError`。$\mathit{df}\le0$（このとき $p$ は NaN。
    制約の強い順に並んでいない）、パラメタを増やしたのに $X^2<0$（入れ子でない組か局所最大。$p$ は $X^2=0$ で

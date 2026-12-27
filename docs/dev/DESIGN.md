@@ -4592,7 +4592,7 @@ data-independent shapes (§15.21).
    (Akaike, 1974; Sclove, 1987; Hannan & Quinn, 1979; Schwarz, 1978), and
    $X^2_m=2(\ell_m-\ell_{m-1})$, $\mathit{df}_m=k_m-k_{m-1}$, $p_m=\Pr(\chi^2_{\mathit{df}_m}>X^2_m)$
    (Wilks, 1938). This is mirt's `anova(mod1, mod2, ...)`; the criteria share
-   `_dif.information_criteria` with `FitResult.dif()` (§16.2), and the column order follows
+   `_criteria.information_criteria` (moved from `_dif`, §54.4) with `FitResult.dif()` (§16.2), and the column order follows
    `dif()` (`aic, sabic, hq, bic`). **Checks.** `SpecificationError` for fewer than two fits,
    non-`FitResult` arguments, `names` that are not one distinct label per fit, or fits with
    different $N$ (the data themselves are not compared). `FlexpyirtWarning` (not an error, as
