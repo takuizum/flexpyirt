@@ -37,9 +37,11 @@ from flexpyirt.experimental import (
     _gibbs_hierarchical,
     _gibbs_hmc,
     _gibbs_joint_hmc,
+    _loglik,
 )
 from flexpyirt.experimental._warnings import ExperimentalWarning
 from flexpyirt.experimental.diagnostics import ess_bulk, ess_tail, mcse_mean, rhat
+from flexpyirt.quadrature import Quadrature
 from flexpyirt.rotation import RotationMethod, rotate
 
 _ROTATIONS = (
@@ -297,10 +299,95 @@ class GibbsResult:
         """Number of kept draws per chain."""
         return int(self.a.shape[1])
 
-    def to_inference_data(self) -> Any:
-        """Convert the draws to ArviZ (DESIGN.md §43.7).
+    @full_precision
+    def person_loglik(
+        self,
+        data: Any,
+        *,
+        group: Any = None,
+        quadrature: Quadrature | None = None,
+        batch_size: int | None = None,
+    ) -> NDArray[np.float64]:
+        r"""Log marginal likelihood of each person at each posterior draw (DESIGN.md §54.5).
+
+        .. math::
+            \ell_{si}=\log\sum_q w_{g(i)q}(\boldsymbol\eta^{(s)})
+            \prod_jP_j(y_{ij}\mid\boldsymbol\theta_q,\boldsymbol\eta^{(s)})
+
+        with :math:`\boldsymbol\eta^{(s)}` draw :math:`s` of the item parameters and of the
+        parameters of the latent distribution (the latent SD of the Rasch model, the groups'
+        means and SDs, the factor correlations). The person parameters are integrated out on a
+        quadrature grid with the quadrature of BA-EM (Bock & Aitkin, 1981), as in
+        :meth:`flexpyirt.FitResult.person_loglik`; the stored draws of :math:`\theta_i` are not
+        used. This is the pointwise log-likelihood from which :func:`waic` and :func:`psis_loo`
+        measure the prediction of the responses of a new person; criteria from the conditional
+        likelihood :math:`p(\mathbf y_i\mid\theta_i,\boldsymbol\eta)` measure another
+        prediction and are not offered (Merkle, Furr & Rabe-Hesketh, 2019).
+
+        Supported for every sampler of this module and their options (groups, confirmatory and
+        exploratory factors, hierarchical item priors), with up to 3 factors.
+
+        Parameters
+        ----------
+        data : pandas.DataFrame or array_like, shape (n_persons, n_items)
+            Responses coded as for the sampler; NaN for missing. A DataFrame is matched by item
+            name, an array by position. Usually the data of the run; other persons give their
+            log predictive density at each draw.
+        group : array_like, optional
+            Group label of each row; required when the run had ``group=`` (the same labels).
+        quadrature : Quadrature, optional
+            :meth:`~flexpyirt.Quadrature.equispaced` or
+            :meth:`~flexpyirt.Quadrature.gauss_hermite` grid. Defaults to
+            ``Quadrature.default(n_factors)``: 61 points on :math:`[-6,6]` for one factor, 31 and
+            15 per dimension for 2 and 3 factors. The weights of each draw's latent distribution
+            are normalized on the grid, so a latent SD or group mean far from the reference scale
+            needs wider ``bounds``.
+        batch_size : int, optional
+            Draws evaluated at a time. The default keeps a batch (about 4 x ``batch_size`` x
+            response patterns x nodes floats) within 256 MiB. The result does not depend on it.
+
+        Returns
+        -------
+        numpy.ndarray, shape (n_chains, n_draws, n_persons)
+            Rows of ``data`` along the last axis. A row that is all missing gives 0 (to rounding).
+
+        Raises
+        ------
+        SpecificationError
+            More than 3 factors; a quasi-Monte Carlo ``quadrature``; ``group`` missing for a run
+            with groups, given for a run without, or with unknown labels; data that do not match
+            the items or their categories; an invalid ``batch_size``.
+
+        Examples
+        --------
+        >>> log_likelihood = result.person_loglik(responses)  # doctest: +SKIP
+        >>> psis_loo(log_likelihood).elpd  # doctest: +SKIP
+        """
+        check_precision()
+        return _loglik.person_loglik(
+            self, data, group=group, quadrature=quadrature, batch_size=batch_size
+        )
+
+    def to_inference_data(
+        self,
+        data: Any = None,
+        *,
+        group: Any = None,
+        quadrature: Quadrature | None = None,
+        batch_size: int | None = None,
+    ) -> Any:
+        """Convert the draws to ArviZ (DESIGN.md §43.7, §54.7).
 
         Needs the optional extra ``flexpyirt[arviz]`` (``uv add "flexpyirt[arviz]"``).
+
+        Parameters
+        ----------
+        data : pandas.DataFrame or array_like, optional
+            The responses. When given, the group ``log_likelihood`` is added: the log marginal
+            likelihood of each person at each draw (:meth:`person_loglik`), with which
+            ``az.loo`` and ``az.waic`` evaluate the prediction of a new person.
+        group, quadrature, batch_size
+            Passed to :meth:`person_loglik`; only with ``data``.
 
         Returns
         -------
@@ -331,6 +418,10 @@ class GibbsResult:
                 ``slope_mask`` (``item``, ``factor``) with ``factors=``, ``n_categories``
                 (``item``) for the graded model and ``covariates`` (``item``, ``covariate``)
                 with ``item_covariates=``; absent otherwise.
+            ``log_likelihood``
+                With ``data``: ``responses``, dims ``("chain", "draw", "person")``, the rows of
+                ``data`` along ``person``. One observation is the response vector of a person,
+                with the person parameter integrated out; it is not computed from ``theta``.
 
             Every group's ``attrs`` hold ``created_at``, ``inference_library``,
             ``inference_library_version``, the scalar ``settings`` (booleans as 0/1) and the
@@ -340,13 +431,28 @@ class GibbsResult:
         ------
         MissingDependencyError
             If ArviZ is not installed.
+        SpecificationError
+            ``group``, ``quadrature`` or ``batch_size`` without ``data``, or as
+            :meth:`person_loglik`.
 
         Examples
         --------
         >>> import arviz as az  # doctest: +SKIP
         >>> az.summary(result.to_inference_data(), var_names=["a", "d"])  # doctest: +SKIP
+        >>> az.loo(result.to_inference_data(responses))  # doctest: +SKIP
         """
-        return _arviz.to_inference_data(self)
+        if data is None:
+            if group is not None or quadrature is not None or batch_size is not None:
+                raise SpecificationError(
+                    "group, quadrature and batch_size are used with data only; pass the responses "
+                    "to add the log_likelihood group."
+                )
+            return _arviz.to_inference_data(self)
+        _arviz.require_arviz()
+        log_likelihood = self.person_loglik(
+            data, group=group, quadrature=quadrature, batch_size=batch_size
+        )
+        return _arviz.to_inference_data(self, log_likelihood)
 
     def summary(self) -> pd.DataFrame:
         """Posterior summary of the item parameters.

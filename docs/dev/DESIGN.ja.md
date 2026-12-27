@@ -9515,10 +9515,10 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       第 1 段階には入れない。
     - (c) Bock & Zimowski (1997) は本文を未確認。多群 EM の更新式の出典として引くなら、先に確認する。
 
-## 54. 周辺尤度によるモデル評価指標（#400。段階 1 は実装済み）
+## 54. 周辺尤度によるモデル評価指標（#400。段階 1・2 は実装済み）
 
 2 段階に分ける。**段階 1**（実装済み）は周辺最尤推定で、人ごとの対数周辺尤度と、その和から計算する情報量規準を
-扱う。**段階 2**（次の段階。未実装）は、同じ人ごとの量を事後ドローで評価して、`flexpyirt.experimental` の
+扱う。**段階 2**（実装済み。§54.5、§54.7）は、同じ人ごとの量を事後ドローで評価して、`flexpyirt.experimental` の
 Gibbs サンプラーの WAIC と PSIS-LOO を計算する。
 
 ### 54.1 周辺尤度を使う理由
@@ -9615,18 +9615,81 @@ $$
 - $N$ は `n_obs`。標本ウェイトつきの推定では、BIC と同じく SABIC と HQ にもウェイトの和を使う（§17.4）。
 - 4 つとも、MAP 推定では `FlexpyirtWarning` を出す。尤度を最大点ではなく事後モードで評価しているため。
 
-### 54.5 段階 2: Gibbs サンプラーの WAIC と PSIS-LOO（未実装）
+### 54.5 段階 2: Gibbs サンプラーのドロー × 人の行列
 
-- 事後ドロー $\boldsymbol\eta^{(s)}$（項目パラメタと潜在分布のパラメタ）ごとに
-  $\ell_{si}=\log\sum_qw_q(\boldsymbol\eta^{(s)})\,p(\mathbf y_i\mid\theta_q,\boldsymbol\eta^{(s)})$ を計算する。
-  `pattern_loglik` をドロー方向に `jax.vmap` し、格子は `nodes=` で渡す（まず固定格子。$\theta_i$ のドローで
-  人ごとに中心化・スケーリングした格子は、あとの選択肢）。
-- サンプラーのパラメタを、項目と潜在分布のパラメタがすべて自由なコンパイル済み問題の `eta` として書く必要がある。
-  プロビットのサンプラーには、正規累積の項目カーネルが要る。
-- lppd・$p_\text{WAIC}$・PSIS-LOO は $S\times N$ 行列から計算する（ArviZ の `log_likelihood` グループに入れれば、
-  `az.waic` / `az.loo` と Pareto $\hat k$ の診断が使える）。
-- 後回し: 潜在変数を先に積分消去し、構造パラメタだけをブリッジサンプリングするベイズファクター、因子が多いときの
-  格子、混合 IRT。
+```python
+GibbsResult.person_loglik(data, *, group=None, quadrature=None, batch_size=None) -> np.ndarray
+# (n_chains, n_draws, n_persons)
+```
+
+$$
+\ell_{si}=\log\sum_qw_{g(i)q}(\boldsymbol\eta^{(s)})\prod_jP_j(y_{ij}\mid\boldsymbol\theta_q,\boldsymbol\eta^{(s)})
+$$
+
+$\boldsymbol\eta^{(s)}$ は構造パラメタの $s$ 番目のドロー。項目パラメタと、サンプラーが引く場合は Rasch モデルの潜在 SD、
+群の平均と SD、因子間相関を含む。個人パラメタは積分消去するので、保存した $\theta_i$ のドロー（`store_theta=True`）は
+使わない（§54.1）。条件付き尤度を返す関数は用意しない。
+
+**ドローをカーネルに渡す方法。** `experimental/_loglik.py` が結果から Spec 層の `Model` を作り、
+`FitResult.person_loglik` と同じようにデータとコンパイルし、各ドローをその問題の `eta` として書き、
+`_core.pattern_loglik` をドロー方向に写す。求積、欠測の扱い、パターン圧縮、群ブロックは BA-EM のものをそのまま使い、
+段階 1 のコードは変えない。
+
+1. **結果が返すパラメタは、コンパイル済み問題ですべて自由にする。** 項目パラメタはすべて自由にし（確認的パターンが 0 に
+   固定する傾きと、1 に固定する Rasch の傾きも含む。結果はこれらを定数のドローとして持つ）、`free_id` は
+   （項目, パラメタ）ごとに 1 つで群の間で共有する。潜在分布のパラメタも全群で自由にする（参照群の 0 と 1 も含む）。
+   固定のままにするのは 3PL の上側漸近線 `u`（1）だけ。こうすると `free_index` から `eta` を埋める規則が 1 つで済み、
+   サンプラーごとに何が固定かを場合分けしなくてよい。表は `build_table` で作り、検証しない。何も推定しないので、
+   識別性は関係しない（因子のあるモデルのパターンは全項目が全因子に負荷する形にする）。
+2. **モデル。**
+
+   | サンプラー | コンパイル済み問題の項目モデル | 潜在分布 |
+   |---|---|---|
+   | `gibbs_logistic_2pl` | `TwoPL` | $N(0,1)$ |
+   | `gibbs_logistic_rasch` | `TwoPL`（傾きは `result.a` の 1） | $N(0,\tau^2)$、`latent_sd` |
+   | `gibbs_logistic_3pl` | `ThreePL` | $N(0,1)$ |
+   | `gibbs_probit_2pl` | プロビット 2PL（下記） | $N(0,1)$ |
+   | `gibbs_probit_3pl` | プロビット 3PL | $N(0,1)$ |
+   | `gibbs_probit_graded` | プロビット段階反応。カテゴリ数ごとに 1 ファミリー | $N(0,1)$ |
+
+   `group=` があるときは、各群が `group_mean` と `group_sd` の $N(\mu_g,\sigma_g^2)$ を持つ（`factors=` があれば因子ごと）。
+   `factors=` があるときは潜在分布が多変量正規で、相関は `factor_correlation`（`None` なら 0。群があれば群ごとに 1 つの行列）。
+   Core に渡す分散は SD の 2 乗。
+3. **正規累積の項目カーネル。** Core のカーネルはロジスティックである。`_loglik.py` に、§20 の契約に従う非公開の項目モデルを
+   3 つ定義する。`TwoPL`・`ThreePL`・`GRM` のサブクラスで、カーネルの `log_sigmoid` を `log_ndtr` に置き換える:
+   $\Phi(\mathbf a^\top\boldsymbol\theta+d)$、$g+(1-g)\Phi(\cdot)$、$P(y\ge k)=\Phi(\mathbf a^\top\boldsymbol\theta+d_k)$。
+   公開せず、JSON にも登録しない（これらを BA-EM で推定することは照合していない）。組み込みの型そのものではなく
+   サブクラスなので、§4.2 のランク $D$ 分解（ロジットを仮定する）は適用されない。
+4. **階層的な項目事前分布**（`item_covariates=`、§49）は項目の事前分布だけを変え、尤度は同じなので、その結果も対象にする。
+   `ConsensusResult` と `population` の結果は `GibbsResult` ではないので対象外。
+5. **探索的モデル**（`factors=K`）。結果は各ドローの回転後の傾きと、斜交回転なら因子間相関を持つ。周辺尤度は回転で
+   変わらないので、回転後の組がそのドローの尤度を与える。対象にする。`rotation="none"` では因子は直交。
+6. **`data` は引数にする。** `FitResult.person_loglik` と同じ（§54.3 の決定 2）。`GibbsResult` は反応データを持たない。
+   別の受検者を渡すと、各ドローでの対数予測密度になる。DataFrame は項目名で、配列は位置で対応させる。`group=` は結果に
+   群があるときだけ必須で、ラベルは実行時のもの（ラベルは `str(label)` という名前の群に属する。§15.57）。
+7. **格子。** `quadrature=` は `Quadrature.equispaced()` か `Quadrature.gauss_hermite()`。既定は
+   `Quadrature.default(n_factors)`（61 点、31² 点、15³ 点）。格子は固定で、各ドローの潜在分布の重みを格子上で正規化する
+   （§4.9。推定のときと同じ）。要素ごとの誤差の実測値（V110）: 潜在 SD が 1 なら、1 次元の既定の格子はずっと細かい格子から
+   $10^{-7}$ 以内（$[-6,6]$ の外の確率）。潜在 SD が 1.4（Rasch）だと約 $10^{-5}$ なので、潜在 SD や群の平均が基準の尺度から
+   大きく離れる場合は `bounds` を広げる（`fit()` と同じく利用者が選ぶ）。2 因子の既定の格子（1 次元あたり 31 点）は約
+   $10^{-4}$。Gauss–Hermite はここでは固定で、人ごとに適応させないので、傾きの大きい項目には多くの点が要る（21 点で
+   $10^{-3}$ 超、61 点で $10^{-5}$ 未満）。等間隔の既定のほうがよい。準モンテカルロの格子は `SpecificationError` で断る。
+8. **因子数。** 直積格子は 3 因子まで（`MAX_FACTORS`）。それより多い結果は `SpecificationError`。1 ドローあたりの
+   計算量は $P\cdot Q^D$ で、3 因子の既定（3,375 点）は 1 因子の約 55 倍。
+9. **メモリ。** $S\times P\times Q$ の配列は作らない。`jax.lax.map(..., batch_size=B)` で $B$ ドローずつ評価する
+   （バッチの中は `vmap`）。ピークは約 $4\cdot B\cdot P\cdot Q$ 個の浮動小数点数（項目の部分、重みを足したもの、
+   `logsumexp` の一時配列）。$P\le N$ は相異なる反応パターンの数（パディング後。§5）。既定の $B$ はこれを 256 MiB
+   （`_loglik.BATCH_BYTES`）に収める。$N=P=2000$、$Q=61$、float64 なら $B=68$ で、4 チェーン × 1000 ドローは 59 バッチ。
+   `batch_size=` で変えられる。結果は丸め誤差を除いてバッチの大きさによらない。返す行列は $S\cdot N$ 個の
+   浮動小数点数（この例で 64 MB）で、この大きさの配列はこれだけである。
+10. **精度**は JAX のフラグに従う（§44）。他の公開関数と同じく `@full_precision` と `check_precision()` を使う。
+11. **試験的機能の警告は出さない。** このメソッドは尤度を評価するだけで、警告はサンプラーが出している。
+
+**適応型の格子（未決）。** issue にある「$\theta_i$ のドローで格子を人ごとに中心化・スケーリングする」方式は実装していない。
+人ごとの節点が要るが、`pattern_loglik` がそれを扱えるのは `_adaptive` のブロック経由だけで（§42.5、§54.3 の決定 9）、
+行列が `store_theta` に依存することにもなる。固定の既定格子では 1 次元の積分の誤差は 1 人あたり約 $10^{-7}$ で（決定 7）、
+どの規準のモンテカルロ誤差よりずっと小さい。適応型の格子が効くのは 2〜3 因子（既定の格子で 1 人あたり約 $10^{-4}$）で、
+issue の「後回し」の項目と一緒に扱う。
 
 ### 54.6 検証（V109）
 
@@ -9637,6 +9700,66 @@ $$
   `scipy.integrate.quad` との誤差が、点を増やすたびに小さくなる）。
 - 1 つの推定結果の `loglik`・`aic`・`sabic`・`hq`・`bic` を、mirt の `anova()` と照合する（V54 の参照値。
   2 値、多値、2 群）。
+
+### 54.7 段階 2: WAIC と PSIS-LOO
+
+```python
+flexpyirt.experimental.waic(log_likelihood) -> WaicResult
+flexpyirt.experimental.psis_loo(log_likelihood, *, relative_efficiency=None) -> PsisLooResult
+GibbsResult.to_inference_data(data=None, *, group=None, quadrature=None, batch_size=None)
+```
+
+`log_likelihood` は `person_loglik` の `(n_chains, n_draws, n_persons)` の配列（この形の配列なら何でも受け付ける。
+関数は IRT について何も知らない）。どちらも NumPy だけで計算し、ArviZ は任意依存のままにする。
+
+- **WAIC**（Watanabe, 2010; Gelman, Hwang & Vehtari, 2014）:
+  $\mathrm{lppd}_i=\log\frac1S\sum_se^{\ell_{si}}$、$p_{\mathrm{WAIC},i}=\operatorname{Var}_s(\ell_{si})$（不偏分散、$S-1$）、
+  $\widehat{\mathrm{elpd}}_i=\mathrm{lppd}_i-p_{\mathrm{WAIC},i}$、$\mathrm{WAIC}=-2\sum_i\widehat{\mathrm{elpd}}_i$。
+- **PSIS-LOO**（Vehtari, Gelman & Gabry, 2017; Vehtari, Simpson, Gelman, Yao & Gabry, 2024）。人ごとに重要度比
+  $r_s=e^{-\ell_{si}}$ を取り、大きいほうから $M=\min(\lceil0.2S\rceil,\lceil3\sqrt{S/r_\text{eff}}\rceil)$ 個を、それらに
+  当てはめた一般化パレート分布（Zhang & Stephens, 2009。$\hat k$ には Vehtari らの弱情報事前分布）の順序統計量の期待値で
+  置き換え、生の比の最大値で打ち切る（裾の長さは R の `loo` と同じく切り上げる。ArviZ 1.x は切り捨てる）。正規化した平滑化後の重みで
+  $\widehat{\mathrm{elpd}}_i=\log\sum_s\tilde w_se^{\ell_{si}}$、$p_\text{LOO}=\mathrm{lppd}-\widehat{\mathrm{elpd}}$。
+  $\hat k_i$ は人ごとに返す。裾のドローが 4 個以下なら平滑化せず、$\hat k_i=\infty$ とする。対数尤度がどのドローでも同じ人
+  （反応がない人）は重みが等しく、$\hat k_i=0$ とする。
+- **相対効率。** 人ごとに $r_{\text{eff},i}=\mathrm{ESS}(e^{\ell_{si}})/S$。ESS は `diagnostics` の、順位正規化をしない
+  分割チェーンのもの（§43.8）で、1 を上限にする。チェーンが 1 本なら 1。`relative_efficiency=` に数を渡すと、全員に
+  その値を使う（ArviZ は全観測に 1 つの値を使うので、これで両者を比べられる）。
+- **標準誤差**は $\sqrt{N\operatorname{Var}_i(\widehat{\mathrm{elpd}}_i)}$（Vehtari et al., 2017）。逸脱度の尺度ではその 2 倍。
+- **結果。** 凍結したデータクラス。`WaicResult`: `elpd`、`elpd_se`、`p_waic`、`lppd`、`waic`（$-2\,$`elpd`）、`waic_se`、
+  `elpd_pointwise`、`p_waic_pointwise`。`PsisLooResult`: `elpd`、`elpd_se`、`p_loo`、`lppd`、`looic`、`looic_se`、
+  `elpd_pointwise`、`pareto_k`。$\hat k$ が大きくても警告は出さない。値を返し、文書に閾値 0.7 を書く。
+- **単位は人。** 1 つの「観測」は 1 人の反応ベクトルなので、規準は同じ母集団の新しい受検者の反応の予測を測る（§54.1）。
+  逸脱度の尺度の値は、同じモデルの MML 推定の $-2\ell(\hat{\boldsymbol\eta})$ と同程度の大きさになる。lppd は
+  $\ell(\hat{\boldsymbol\eta})$ に近く、$p_\text{WAIC}$ と $p_\text{LOO}$ は構造パラメタ数の程度で、$N$ の程度にはならない。
+- **ArviZ。** `to_inference_data(data, ...)` は `log_likelihood` グループを加える。変数は `responses`（次元は `chain`、
+  `draw`、`person`）で、同じ引数の `person_loglik` で計算する。`data` がなければ変換は従来どおり（§43.7）で、既存の
+  呼び出しは変わらない。これで `az.loo` が使え、人ごとの Pareto $\hat k$ が得られる（`az.waic` があるのは ArviZ 0.x だけで、
+  ArviZ 1.x にはない）。posterior グループの `theta`（保存した場合）はこれらに使われない。`observed_data` グループは
+  書かない。ArviZ があるかどうかは、行列を計算する前に確かめる。
+- **後回し**（issue の一覧）: 潜在変数を先に積分消去し、構造パラメタだけをブリッジサンプリングするベイズファクター、
+  因子が多いときの格子（適応型・疎格子）、混合 IRT。
+
+### 54.8 段階 2 の検証（V110）
+
+`tests/test_experimental_gibbs_loglik.py`、`tests/test_experimental_criteria.py`。許容誤差は VALIDATION の V110 に書く。
+
+- 行列を、結果の配列から NumPy で書いた求積（SciPy の `norm.cdf` / `expit`、格子上で正規化した正規密度）と照合する
+  （要素ごとに絶対誤差 $10^{-10}$）。手で作った結果で、すべてのモデル・リンク・オプションを push ごとに確かめる
+  （サンプラーは実行しない）。6 つのサンプラーそれぞれとそのオプションの実行結果（slow ティア）で、サンプラーが返す
+  配列をサンプラーの定義どおりに読んでいることを確かめる。
+- MML の推定値に等しいドローを 1 つ与えると、`FitResult.person_loglik` に一致する（2 群でも）。
+- 探索的モデル: 同じキーで `rotation="none"`・`"oblimin"`・`"varimax"` を実行するとチェーンは同じになり、細かい格子では
+  3 つの行列が回転の精度で一致する。
+- 結果は `batch_size` によらない。文書の例の既定のバッチは 68 ドロー。エラー（`group=` の不足・余分、未知のラベル、QMC の
+  格子、4 因子以上、未知のモデル）は `SpecificationError`。
+- `waic` を、式を直接書いた計算と照合する。`psis_loo` を、同じ相対効率での ArviZ の `loo` と照合する（裾の長さが一致する
+  ときは機械精度。裾の重い場合も）。一般化パレート分布の当てはめは、シミュレーションした超過量の形状を復元する。
+- issue の目安チェック。正しく指定したシミュレーションの 2PL で、事後平均での人についての和は MML の `loglik` から
+  1 以内。2 つの elpd は 1 以内で一致し、$-\mathrm{AIC}/2$ に近い。$p$ は項目パラメタ数の程度。95% 以上の受検者で
+  $\hat k<0.7$。InferenceData に対する `az.loo` が動き、一致する。
+- R の参照値は作らない。ArviZ は同じ推定量の独立な実装で、すでに開発用の依存に入っている。R の `loo` を加えても
+  R への依存が増えるだけで、照合の範囲は広がらない。
 
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
@@ -9821,6 +9944,11 @@ $$
 - Meade, A. W. (2010). A taxonomy of effect size measures for the differential functioning of items and scales. *Journal of Applied Psychology*, 95(4), 728–743.
 - Luo, Dong, Liu, Liu, & Merkle (2026). Bayesian evaluation for latent variable models: A tutorial on computing information criteria and Bayes factors with the R package bleval. *Psychological Methods*. https://doi.org/10.1037/met0000852
 - Merkle, E. C., Furr, D., & Rabe-Hesketh, S. (2019). Bayesian comparison of latent variable models: Conditional versus marginal likelihoods. *Psychometrika*, 84(3), 802–829.
+- Gelman, A., Hwang, J., & Vehtari, A. (2014). Understanding predictive information criteria for Bayesian models. *Statistics and Computing*, 24(6), 997–1016.
+- Vehtari, A., Gelman, A., & Gabry, J. (2017). Practical Bayesian model evaluation using leave-one-out cross-validation and WAIC. *Statistics and Computing*, 27(5), 1413–1432.
+- Vehtari, A., Simpson, D., Gelman, A., Yao, Y., & Gabry, J. (2024). Pareto smoothed importance sampling. *Journal of Machine Learning Research*, 25(72), 1–58.
+- Watanabe, S. (2010). Asymptotic equivalence of Bayes cross validation and widely applicable information criterion in singular learning theory. *Journal of Machine Learning Research*, 11, 3571–3594.
+- Zhang, J., & Stephens, M. A. (2009). A new and efficient estimation method for the generalized Pareto distribution. *Technometrics*, 51(3), 316–325.
 - Mislevy, R. J. (1984). Estimating latent distributions. *Psychometrika*, 49(3), 359–381.
 - Mislevy, R. J. (1985). Estimation of latent group effects. *Journal of the American Statistical Association*, 80(392), 993–997.
 - Mislevy, R. J. (1986). Bayes modal estimation in item response models. *Psychometrika*, 51, 177–195.

@@ -47,6 +47,9 @@ _ACCEPTANCE = (
 )
 """Per-chain acceptance rates stored in ``sample_stats`` (dims ``("chain",)``)."""
 
+LOG_LIKELIHOOD_NAME = "responses"
+"""Variable of the ``log_likelihood`` group: one observation is a person's response vector."""
+
 _HMC_TUNING = ("hmc_step_size", "hmc_leapfrog_steps")
 """Per-chain, per-item HMC tuning from ``settings`` stored in ``sample_stats``."""
 
@@ -90,8 +93,17 @@ def _attrs(result: GibbsResult) -> dict[str, Any]:
     return attrs
 
 
-def to_inference_data(result: GibbsResult) -> Any:
-    """Build the ArviZ groups of ``result`` (see :meth:`GibbsResult.to_inference_data`)."""
+def require_arviz() -> None:
+    """Raise :class:`MissingDependencyError` unless ArviZ can be imported."""
+    _import_arviz()
+
+
+def to_inference_data(result: GibbsResult, log_likelihood: np.ndarray | None = None) -> Any:
+    """Build the ArviZ groups of ``result`` (see :meth:`GibbsResult.to_inference_data`).
+
+    ``log_likelihood`` is the ``(n_chains, n_draws, n_persons)`` array of
+    :meth:`GibbsResult.person_loglik`; it becomes the group of that name (DESIGN.md §54.7).
+    """
     arviz = _import_arviz()
     import xarray as xr
 
@@ -110,6 +122,9 @@ def to_inference_data(result: GibbsResult) -> Any:
         coords["threshold"] = np.arange(1, max(result.n_categories))
     if result.theta is not None:
         coords["person"] = np.arange(result.theta.shape[2])
+    if log_likelihood is not None:
+        # The rows of the data passed, which need not be the persons of the run.
+        log_coords = {**coords, "person": np.arange(log_likelihood.shape[2])}
     if result.covariate_names is not None:
         # Hierarchical item prior (DESIGN.md §49.5).
         coords["covariate"] = list(result.covariate_names)
@@ -145,7 +160,10 @@ def to_inference_data(result: GibbsResult) -> Any:
 
     attrs = _attrs(result)
 
-    def dataset(variables: dict[str, tuple[tuple[str, ...], np.ndarray]]) -> Any:
+    def dataset(
+        variables: dict[str, tuple[tuple[str, ...], np.ndarray]],
+        coords: dict[str, Any] = coords,
+    ) -> Any:
         used = {dim for dims, _ in variables.values() for dim in dims}
         return xr.Dataset(
             variables,
@@ -156,6 +174,11 @@ def to_inference_data(result: GibbsResult) -> Any:
     groups = {"posterior": dataset(posterior), "sample_stats": dataset(sample_stats)}
     if constant_data:
         groups["constant_data"] = dataset(constant_data)
+    if log_likelihood is not None:
+        pointwise: dict[str, tuple[tuple[str, ...], np.ndarray]] = {
+            LOG_LIKELIHOOD_NAME: ((*_SAMPLE_DIMS, "person"), log_likelihood)
+        }
+        groups["log_likelihood"] = dataset(pointwise, log_coords)
     if int(str(arviz.__version__).split(".")[0]) >= 1:
         return xr.DataTree.from_dict(groups)
     return arviz.InferenceData(**groups)
