@@ -368,6 +368,13 @@ $\mathrm{HQ}=-2\ell+2k\log\log N$（Hannan & Quinn, 1979）を報告する。$M_
 相関の観測値とモデルの予測値の差の二乗平均平方根であり、2 値項目では TLI と CFI が、$M_2$ を項目が独立なモデルでの
 値と比べる。
 
+**周辺尤度と条件付き尤度.** これらの規準の $\ell$ は周辺対数尤度で、$\ell=\sum_i\ell_i$、回答者 $i$ の寄与は
+$\ell_i=\log\int p(\mathbf y_i\mid\theta,\boldsymbol\eta)\,g(\theta)\,d\theta$ である。これは、母集団から新しく
+抽出した回答者の回答を、モデルがどれだけよく予測するかを測る。推定またはサンプリングした $\theta_i$ での条件付き尤度
+$p(\mathbf y_i\mid\theta_i,\boldsymbol\eta)$ は、同じ回答者の新しい回答への予測を測る。これから作った規準では、
+実効パラメタ数が回答者数とともに増える（Merkle, Furr & Rabe-Hesketh, 2019; Luo et al., 2026）。flexpyirt は周辺尤度に
+基づく量だけを報告する。
+
 **個人適合度.** 個人適合度の統計量は、ある受検者の反応が、その受検者の $\hat\theta$ のもとでモデルの予測どおりに
 見えるかを調べる。$P_{jk}=P_{jk}(\hat\theta)$ とし、和を回答した項目についてとると、反応の対数尤度をモデルのもとでの
 平均と分散で標準化したものが $l_z$ である（Drasgow, Levine & Williams, 1985）:
@@ -1026,6 +1033,7 @@ $$\omega=1-\frac{\sum_j(1-\lambda_j^2)}{\mathbf 1^\top\mathbf R\,\mathbf 1},$$
 - Lord, F. M., & Wingersky, M. S. (1984). Comparison of IRT true-score and equipercentile observed-score "equatings". *Applied Psychological Measurement*, 8, 453–461.
 - Lorenzo-Seva, U., Timmerman, M. E., & Kiers, H. A. L. (2011). The Hull method for selecting the number of common factors. *Multivariate Behavioral Research*, 46(2), 340–364.
 - Louis, T. A. (1982). Finding the observed information matrix when using the EM algorithm. *JRSS B*, 44, 226–233.
+- Luo, Dong, Liu, Liu, & Merkle (2026). Bayesian evaluation for latent variable models: A tutorial on computing information criteria and Bayes factors with the R package bleval. *Psychological Methods*. https://doi.org/10.1037/met0000852
 - Mantel, N. (1963). Chi-square tests with one degree of freedom; extensions of the Mantel–Haenszel procedure. *Journal of the American Statistical Association*, 58(303), 690–700.
 - Mantel, N., & Haenszel, W. (1959). Statistical aspects of the analysis of data from retrospective studies of disease. *Journal of the National Cancer Institute*, 22(4), 719–748.
 - Masters, G. N. (1982). A Rasch model for partial credit scoring. *Psychometrika*, 47, 149–174.
@@ -1033,6 +1041,7 @@ $$\omega=1-\frac{\sum_j(1-\lambda_j^2)}{\mathbf 1^\top\mathbf R\,\mathbf 1},$$
 - Maydeu-Olivares, A., & Joe, H. (2006). Limited information goodness-of-fit testing in multidimensional contingency tables. *Psychometrika*, 71, 713–732.
 - McDonald, R. P. (1999). *Test Theory: A Unified Treatment*. Erlbaum.
 - Meade, A. W. (2010). A taxonomy of effect size measures for the differential functioning of items and scales. *Journal of Applied Psychology*, 95(4), 728–743.
+- Merkle, E. C., Furr, D., & Rabe-Hesketh, S. (2019). Bayesian comparison of latent variable models: Conditional versus marginal likelihoods. *Psychometrika*, 84(3), 802–829.
 - Metropolis, N., Rosenbluth, A. W., Rosenbluth, M. N., Teller, A. H., & Teller, E. (1953). Equation of state calculations by fast computing machines. *The Journal of Chemical Physics*, 21(6), 1087–1092.
 - Mislevy, R. J. (1984). Estimating latent distributions. *Psychometrika*, 49, 359–381.
 - Mislevy, R. J. (1985). Estimation of latent group effects. *Journal of the American Statistical Association*, 80(392), 993–997.

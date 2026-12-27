@@ -106,7 +106,7 @@ Three things to know before you start:
 | `coef(mod, simplify = TRUE)$items` | `res.items` (columns `a`, `d`, ... and `a_se`, `d_se`, ...) |
 | `coef(mod, IRTpars = TRUE)` | the `b` / `b1`, `b2`, ... columns of `res.items`, with delta-method `b_se` |
 | `coef(mod)$GroupPars` | `res.latent` (`mean`, `var` or factor `cor_12`, with SEs) |
-| `logLik(mod)`, `extract.mirt(mod, "AIC")` | `res.loglik`, `res.aic`, `res.bic`, `res.n_params` |
+| `logLik(mod)`, `extract.mirt(mod, "AIC")` | `res.loglik`, `res.aic`, `res.sabic`, `res.hq`, `res.bic`, `res.n_params` |
 | `summary(mod)`, printing `mod` | `res.summary()`, `print(res)` |
 | `summary(mod, rotate = "oblimin")` | `res.loadings(rotation="oblimin")` |
 | `coef(mod, rotate = "oblimin")`, `fscores(mod, rotate = )` | `res.rotate("oblimin")`, then `.score(data)` |

@@ -102,7 +102,7 @@ res.m2(data, group=group)
 | `coef(mod, simplify = TRUE)$items` | `res.items`（列 `a`、`d`、… と `a_se`、`d_se`、…） |
 | `coef(mod, IRTpars = TRUE)` | `res.items` の `b` / `b1`、`b2`、… の列（デルタ法の `b_se` つき） |
 | `coef(mod)$GroupPars` | `res.latent`（`mean`、`var` や因子の `cor_12`、標準誤差つき） |
-| `logLik(mod)`、`extract.mirt(mod, "AIC")` | `res.loglik`、`res.aic`、`res.bic`、`res.n_params` |
+| `logLik(mod)`、`extract.mirt(mod, "AIC")` | `res.loglik`、`res.aic`、`res.sabic`、`res.hq`、`res.bic`、`res.n_params` |
 | `summary(mod)`、`mod` の表示 | `res.summary()`、`print(res)` |
 | `summary(mod, rotate = "oblimin")` | `res.loadings(rotation="oblimin")` |
 | `coef(mod, rotate = "oblimin")`、`fscores(mod, rotate = )` | `res.rotate("oblimin")` のあと `.score(data)` |

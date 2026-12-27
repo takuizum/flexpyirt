@@ -206,6 +206,7 @@ Returned by `fit()`. Immutable.
 | `loglik` | float | Marginal log-likelihood at the estimates (likelihood only, excluding priors) |
 | `log_posterior` | float | Log posterior ($\ell(\hat\eta) + \log\pi(\hat\eta)$) at the estimates; equals `loglik` without priors |
 | `aic`, `bic` | float | $-2\ell + 2k$ and $-2\ell + k\log N$ ($k$ = `n_params`, $N$ = `n_obs`, or the sum of the weights for a fit with `weights`); emits `FlexpyirtWarning` when priors are active |
+| `sabic`, `hq` | float | Sample-size adjusted BIC $-2\ell + k\log\{(N+2)/24\}$ and Hannan–Quinn criterion $-2\ell + 2k\log\log N$, with the $k$ and $N$ of `bic` (the columns of [`compare_fits`](#compare_fits)); emit `FlexpyirtWarning` when priors are active |
 | `n_params` | int | Number of free parameters (an equality constraint counts once) |
 | `n_obs` | int | Number of respondents (rows with a positive weight for a fit with `weights`) |
 | `converged` | bool | Whether the convergence criterion was met |
@@ -256,6 +257,55 @@ to `res.loglik` when no priors are active.
 res_map = fp.fit(spec.prior(param="a", dist=fp.LogNormalPrior(0.0, 0.5)), data, se=None)
 print(res_map.loglik, res_map.log_posterior)
 print(res.loglik == res.log_posterior)
+```
+
+#### `FitResult.person_loglik`
+
+```text
+person_loglik(data, *, group=None, covariates=None, item_names=None) -> ndarray
+```
+
+The log marginal likelihood of each respondent at the estimates,
+
+$$
+\ell_i=\log\sum_q w_{g(i)q}\prod_j P_j(y_{ij}\mid\theta_q),
+$$
+
+on the quadrature of the fit. The latent trait is integrated out over the latent distribution of
+the respondent's own group: the estimated weights for an `EmpiricalHistogram`, and the
+respondent's own normal prior (mean $\mu_g+\mathbf x_i^\top\boldsymbol\beta$) for a latent
+regression. Missing responses are left out of the product.
+
+| Argument | Type | Description |
+|---|---|---|
+| `data` | DataFrame / array | Responses, laid out as for `fit()`. A result does not keep the data it was fitted to, so pass them again; other respondents are allowed |
+| `group` | array-like | Group of each row; required for a multiple-group model |
+| `covariates` | DataFrame / array | Covariates of each row; required for a latent-regression model |
+| `item_names` | list of str | Column names when `data` has none |
+
+**Returns**: `ndarray` of length `n_rows`, in the order of the rows of `data`.
+
+- With the data of the fit, the values add up to `loglik`. For a fit with `weights`, the vector is
+  not weighted and `loglik` is $\sum_i w_i\ell_i$.
+- A row that is all missing gives 0.
+- With other respondents, the values are their log predictive densities under the fitted model.
+- Under MAP the values are the likelihood at the MAP estimate, without the prior.
+- For an `MHRM` or `SOMALA` fit the values are computed on the quadrature the result carries; they
+  add up to `loglik` when the fit used `loglik="quadrature"`.
+- **Raises** `SpecificationError` for a fit with `Quadrature.adaptive_qmc()` (not supported yet).
+
+Use these values, not the likelihood given each respondent's $\theta_i$, when a criterion is
+meant to assess how well a model predicts new respondents. The likelihood conditional on
+$\theta_i$ assesses new responses of the same respondents, and its effective number of
+parameters grows with the number of respondents (Merkle, Furr & Rabe-Hesketh, 2019; Luo et al.,
+2026). `aic`, `bic`, `sabic`, `hq` and `compare_fits()` are all based on the marginal likelihood.
+
+**Example**
+
+```python
+person = res.person_loglik(data)
+print(person.shape, np.isclose(person.sum(), res.loglik))
+print(res.sabic, res.hq)
 ```
 
 #### `FitResult.item_design`

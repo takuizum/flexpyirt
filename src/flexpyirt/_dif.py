@@ -17,6 +17,7 @@ import pandas as pd
 from scipy import stats
 
 from flexpyirt._compile import TABLE_COLUMNS
+from flexpyirt._criteria import information_criteria
 from flexpyirt._progress import check_progress, progress_line
 from flexpyirt.errors import ConvergenceWarning, SpecificationError
 
@@ -29,7 +30,6 @@ __all__ = [
     "PAdjust",
     "adjust_p",
     "dif_tests",
-    "information_criteria",
     "item_rows",
     "set_shared",
     "wald_statistic",
@@ -83,24 +83,6 @@ def adjust_p(p: np.ndarray, method: PAdjust) -> np.ndarray:
         raise SpecificationError(f"Unknown p_adjust={method!r}; use 'holm', 'BH' or 'none'.")
     out[order] = np.minimum(adj, 1.0)
     return out
-
-
-def information_criteria(loglik: float, k: float, n: float) -> dict[str, float]:
-    r"""AIC, sample-size adjusted BIC, Hannan–Quinn and BIC of one fit (mirt's definitions).
-
-    .. math::
-        \mathrm{AIC}=-2\ell+2k,\quad \mathrm{SABIC}=-2\ell+k\log\frac{N+2}{24},\quad
-        \mathrm{HQ}=-2\ell+2k\log\log N,\quad \mathrm{BIC}=-2\ell+k\log N
-
-    (Akaike, 1974; Sclove, 1987; Hannan & Quinn, 1979; Schwarz, 1978).
-    """
-    m2 = -2.0 * loglik
-    return {
-        "aic": m2 + 2.0 * k,
-        "sabic": m2 + k * float(np.log((n + 2.0) / 24.0)),
-        "hq": m2 + 2.0 * k * float(np.log(np.log(n))),
-        "bic": m2 + k * float(np.log(n)),
-    }
 
 
 def set_shared(table: pd.DataFrame, rows: np.ndarray, *, shared: bool) -> pd.DataFrame:

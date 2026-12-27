@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-from flexpyirt._dif import information_criteria
+from flexpyirt._criteria import information_criteria
 from flexpyirt._names import names_of
 from flexpyirt.errors import FlexpyirtWarning, SpecificationError
 from flexpyirt.result import FitResult

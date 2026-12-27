@@ -550,6 +550,16 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
   and the means of models with two or more factors (V106).
 - [ ] Stage 2: the covariance matrix of models with two or more factors (`CovariancePriorBlock`).
 
+## Model evaluation criteria (DESIGN §54, #400)
+
+- [ ] Stage 1 (marginal maximum likelihood): `FitResult.person_loglik()` (log marginal likelihood of each person,
+  multiple groups, empirical histogram, latent regression) and `FitResult.sabic` / `hq` next to `aic` / `bic`, from one
+  definition of the criteria: the vector against an independent NumPy quadrature, convergence in the number of
+  quadrature points, and the criteria of single fits against mirt `anova()` (V109; ticked when the comparison with
+  mirt passes in the nightly CI).
+- [ ] Stage 2 (Gibbs, experimental): WAIC and PSIS-LOO from the marginal likelihood at the posterior draws
+  (`pattern_loglik` mapped over the draws).
+
 ## Ongoing
 - [ ] Validate against the latest R mirt on GitHub, with a scheduled reference check (#74).
   The references are on mirt 1.49.4 (#355). Open until the reworked weekly check has passed on

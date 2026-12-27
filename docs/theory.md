@@ -447,6 +447,16 @@ the root mean square of the differences between the observed and the model-impli
 of item pairs, and for dichotomous items TLI and CFI compare $M_2$ with its value under a model
 of independent items.
 
+**Marginal and conditional likelihood.** The $\ell$ of these criteria is the marginal
+log-likelihood, $\ell=\sum_i\ell_i$ with
+$\ell_i=\log\int p(\mathbf y_i\mid\theta,\boldsymbol\eta)\,g(\theta)\,d\theta$ the contribution of
+respondent $i$. It measures how well the model predicts the responses of a new respondent drawn
+from the population. The conditional likelihood $p(\mathbf y_i\mid\theta_i,\boldsymbol\eta)$ at an
+estimated or sampled $\theta_i$ measures the prediction of new responses of the same respondents
+instead; a criterion built on it has an effective number of parameters that grows with the
+number of respondents (Merkle, Furr & Rabe-Hesketh, 2019; Luo et al., 2026). flexpyirt reports the
+marginal quantities only.
+
 **Person fit.** A person-fit statistic asks whether one respondent's responses look like the
 model's at that respondent's $\hat\theta$. With $P_{jk}=P_{jk}(\hat\theta)$ and the sums over
 the answered items, the log-likelihood of the responses is standardized by its mean and variance
@@ -1239,6 +1249,7 @@ Guide: [section 21](guide.md#21-classical-item-analysis).
 - Lord, F. M., & Wingersky, M. S. (1984). Comparison of IRT true-score and equipercentile observed-score "equatings". *Applied Psychological Measurement*, 8, 453–461.
 - Lorenzo-Seva, U., Timmerman, M. E., & Kiers, H. A. L. (2011). The Hull method for selecting the number of common factors. *Multivariate Behavioral Research*, 46(2), 340–364.
 - Louis, T. A. (1982). Finding the observed information matrix when using the EM algorithm. *JRSS B*, 44, 226–233.
+- Luo, Dong, Liu, Liu, & Merkle (2026). Bayesian evaluation for latent variable models: A tutorial on computing information criteria and Bayes factors with the R package bleval. *Psychological Methods*. https://doi.org/10.1037/met0000852
 - Mantel, N. (1963). Chi-square tests with one degree of freedom; extensions of the Mantel–Haenszel procedure. *Journal of the American Statistical Association*, 58(303), 690–700.
 - Mantel, N., & Haenszel, W. (1959). Statistical aspects of the analysis of data from retrospective studies of disease. *Journal of the National Cancer Institute*, 22(4), 719–748.
 - Masters, G. N. (1982). A Rasch model for partial credit scoring. *Psychometrika*, 47, 149–174.
@@ -1246,6 +1257,7 @@ Guide: [section 21](guide.md#21-classical-item-analysis).
 - Maydeu-Olivares, A., & Joe, H. (2006). Limited information goodness-of-fit testing in multidimensional contingency tables. *Psychometrika*, 71, 713–732.
 - McDonald, R. P. (1999). *Test Theory: A Unified Treatment*. Erlbaum.
 - Meade, A. W. (2010). A taxonomy of effect size measures for the differential functioning of items and scales. *Journal of Applied Psychology*, 95(4), 728–743.
+- Merkle, E. C., Furr, D., & Rabe-Hesketh, S. (2019). Bayesian comparison of latent variable models: Conditional versus marginal likelihoods. *Psychometrika*, 84(3), 802–829.
 - Metropolis, N., Rosenbluth, A. W., Rosenbluth, M. N., Teller, A. H., & Teller, E. (1953). Equation of state calculations by fast computing machines. *The Journal of Chemical Physics*, 21(6), 1087–1092.
 - Mislevy, R. J. (1984). Estimating latent distributions. *Psychometrika*, 49, 359–381.
 - Mislevy, R. J. (1985). Estimation of latent group effects. *Journal of the American Statistical Association*, 80(392), 993–997.

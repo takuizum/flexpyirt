@@ -414,6 +414,7 @@ print(res.history.tail(3))  # iter, loglik, max_change, em_evaluations, safeguar
 | `latent` | 1 群 1 行。`group`, `mean`, `var`, `mean_se`, `var_se`（固定値の SE は NaN） |
 | `parameters` | ParameterTable（[12 節](#12-parametertable-を編集する)）に `estimate` と `se` を足したもの |
 | `loglik`, `log_posterior`, `aic`, `bic` | 周辺対数尤度、対数事後確率（事前分布なしでは `loglik` と同値）、情報量規準（$-2\ell+2k$, $-2\ell+k\log N$。MAP 時は `FlexpyirtWarning`） |
+| `sabic`, `hq`, `person_loglik(data)` | 標本サイズ調整 BIC と Hannan–Quinn 規準、回答者ごとの対数周辺尤度（[モデルの比較](#モデルの比較aicbic尤度比検定)） |
 | `n_params`, `n_obs` | 自由パラメタ数、回答者数 |
 | `converged`, `n_iter`, `n_em_evaluations`, `n_safeguards` | 収束したか、採択された反復回数、EM 写像の評価回数の合計（通常の EM では `n_iter` と同じ）、SQUAREM の安全装置が働いた回数または Anderson 加速がやり直した回数 |
 | `history` | 採択された反復ごとの `iter`, `loglik`, `log_posterior`, `max_change`, `em_evaluations`（累計）, `safeguard`（SQUAREM の安全装置が働いたか、Anderson 加速がやり直したか） |
@@ -668,6 +669,20 @@ print(table.round(3))  # model, n_params, loglik, aic, sabic, hq, bic, x2, df, p
   潜在分布を比べる、といった場合は $\chi^2_{df}$ では正しく検定できないので、情報量規準を使う。
 - 回答者数の異なる当てはめは `SpecificationError`。パラメタ数が増えない行（`p` は NaN）、パラメタを増やしたのに
   対数尤度が下がる場合、事前分布のある当てはめは `FlexpyirtWarning` を出す。
+
+1 つの推定結果も、同じ 4 つの規準を属性として持つ（`res.aic`、`res.sabic`、`res.hq`、`res.bic`）。
+`person_loglik()` は回答者ごとの対数周辺尤度を返し、その和は `res.loglik` になる。
+
+```python
+print(res.aic, res.sabic, res.hq, res.bic)
+person = res.person_loglik(df)  # df の 1 行につき 1 つの値
+print(person.shape, person.sum(), res.loglik)
+```
+
+これらはすべて周辺尤度を使う。周辺尤度は、潜在特性を回答者の群の潜在分布で積分消去した尤度で、新しい回答者への
+予測のよさでモデルを比べるときに使う。回答者ごとに推定またはサンプリングした $\theta_i$ を与えた尤度から計算した
+指標は、別の問い（同じ回答者の新しい回答への予測）に答えるもので、実効パラメタ数が標本とともに増える
+（Merkle, Furr & Rabe-Hesketh, 2019; Luo et al., 2026）。
 
 ### 回答データのシミュレーション
 

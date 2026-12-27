@@ -33,6 +33,7 @@ from flexpyirt._compile import (
     compile_problem,
     eh_param_count,
 )
+from flexpyirt._criteria import information_criteria
 from flexpyirt._json import dump_fit_result, load_fit_result
 from flexpyirt._precision import check_precision, float_dtype, full_precision
 from flexpyirt._progress import ProgressLine, check_progress, progress_line
@@ -67,6 +68,7 @@ _map = jax.jit(_scoring.map_scores, static_argnames=("n_grid", "n_steep_items", 
 _ml = jax.jit(_scoring.ml_scores, static_argnames=("n_grid", "n_steep_items", "multimodal"))
 _wle = jax.jit(_scoring.wle_scores, static_argnames=("n_grid", "n_steep_items", "multimodal"))
 _pv = jax.jit(_scoring.plausible_values, static_argnames=("n_draws",))
+_pattern_loglik = jax.jit(_core.pattern_loglik)
 _summed_score_eap = jax.jit(_information.summed_score_eap)
 _summed_score_eap_by_pattern = jax.jit(_information.summed_score_eap_by_pattern)
 _person_statistics = jax.jit(_personfit.pattern_statistics, static_argnames=("correction",))
@@ -466,12 +468,30 @@ class FitResult:
         """
         return None if self._item_design is None else self._item_design.copy()
 
+    @property
+    def _criteria_size(self) -> float:
+        """:math:`N` of BIC, SABIC and HQ: ``n_obs``, or the sum of the sampling weights (§17.4)."""
+        return float(self.n_obs) if self._sum_weights is None else float(self._sum_weights)
+
+    def _criteria(self) -> dict[str, float]:
+        """AIC, SABIC, HQ and BIC without the MAP warning (DESIGN.md §54.4)."""
+        return information_criteria(float(self.loglik), self.n_params, self._criteria_size)
+
     def _aic_value(self) -> float:
-        return -2.0 * self.loglik + 2.0 * self.n_params
+        return self._criteria()["aic"]
 
     def _bic_value(self) -> float:
-        size = self.n_obs if self._sum_weights is None else self._sum_weights
-        return -2.0 * self.loglik + self.n_params * float(np.log(size))
+        return self._criteria()["bic"]
+
+    def _warn_map_criterion(self, name: str) -> None:
+        """Warn that criterion ``name`` is evaluated at a MAP estimate (DESIGN.md §54.4)."""
+        if self._has_priors:
+            warnings.warn(
+                f"{name} uses the marginal log-likelihood evaluated at the MAP estimate rather "
+                "than the MLE; interpret with caution when priors are present.",
+                FlexpyirtWarning,
+                stacklevel=3,
+            )
 
     @property
     def _is_weighted(self) -> bool:
@@ -610,13 +630,7 @@ class FitResult:
     @property
     def aic(self) -> float:
         r""":math:`-2\ell+2k` (warns with ``FlexpyirtWarning`` under MAP)."""
-        if self._has_priors:
-            warnings.warn(
-                "AIC uses the marginal log-likelihood evaluated at the MAP estimate rather than "
-                "the MLE; interpret with caution when priors are present.",
-                FlexpyirtWarning,
-                stacklevel=2,
-            )
+        self._warn_map_criterion("AIC")
         return self._aic_value()
 
     @property
@@ -625,14 +639,107 @@ class FitResult:
 
         For a fit with sampling weights, :math:`N` is the sum of the weights.
         """
-        if self._has_priors:
-            warnings.warn(
-                "BIC uses the marginal log-likelihood evaluated at the MAP estimate rather than "
-                "the MLE; interpret with caution when priors are present.",
-                FlexpyirtWarning,
-                stacklevel=2,
-            )
+        self._warn_map_criterion("BIC")
         return self._bic_value()
+
+    @property
+    def sabic(self) -> float:
+        r"""Sample-size adjusted BIC :math:`-2\ell+k\log\{(N+2)/24\}` (Sclove, 1987).
+
+        Warns with ``FlexpyirtWarning`` under MAP. :math:`N` is as in :attr:`bic` (mirt:
+        ``SABIC``; DESIGN.md §54.4).
+        """
+        self._warn_map_criterion("SABIC")
+        return self._criteria()["sabic"]
+
+    @property
+    def hq(self) -> float:
+        r"""Hannan–Quinn criterion :math:`-2\ell+2k\log\log N` (Hannan & Quinn, 1979).
+
+        Warns with ``FlexpyirtWarning`` under MAP. :math:`N` is as in :attr:`bic` (mirt: ``HQ``;
+        DESIGN.md §54.4).
+        """
+        self._warn_map_criterion("HQ")
+        return self._criteria()["hq"]
+
+    @full_precision
+    def person_loglik(
+        self,
+        data: Any,
+        *,
+        group: Any = None,
+        covariates: Any = None,
+        item_names: list[str] | None = None,
+    ) -> np.ndarray:
+        r"""Log marginal likelihood of each respondent at the estimates (DESIGN.md §54.3).
+
+        .. math::
+            \ell_i=\log\sum_q w_{g(i)q}\prod_jP_j(y_{ij}\mid\boldsymbol\theta_q,
+            \hat{\boldsymbol\eta})
+
+        on the quadrature of the fit (Bock & Aitkin, 1981): the latent trait is integrated out
+        over the latent distribution of the respondent's own group (the estimated weights of an
+        ``EmpiricalHistogram``; the respondent's own prior
+        :math:`N(\mu_g+\mathbf x_i^\top\boldsymbol\beta,\sigma_g^2)` under a latent regression).
+        Missing responses are left out of the product; a row that is all missing gives 0.
+
+        With the data of the fit, :math:`\sum_i\ell_i` is :attr:`loglik` (with sampling weights,
+        :math:`\sum_iw_i\ell_i`; the vector itself is not weighted). With other respondents it
+        is their log predictive density under the fitted model. This is the pointwise
+        likelihood to use for criteria that assess the prediction of new respondents; the
+        likelihood conditional on a respondent's :math:`\theta_i` assesses new responses of the
+        same respondents instead (Merkle, Furr & Rabe-Hesketh, 2019).
+
+        Parameters
+        ----------
+        data : DataFrame or array-like
+            Responses, laid out as for :func:`flexpyirt.fit`.
+        group : array-like, optional
+            Group of each row; required for a multiple-group model.
+        covariates : DataFrame or array-like, optional
+            Covariates of each row; required for a latent-regression model.
+        item_names : list of str, optional
+            Column names when ``data`` has none.
+
+        Returns
+        -------
+        ndarray of shape (n_rows,)
+            In the order of the rows of ``data``.
+
+        Raises
+        ------
+        SpecificationError
+            For a fit with ``Quadrature.adaptive_qmc()``, whose nodes differ by response
+            pattern (not supported yet).
+
+        Notes
+        -----
+        For an MH-RM or SOMALA fit the values are computed on the quadrature the result
+        carries. Their sum equals :attr:`loglik` when the fit used ``loglik="quadrature"``;
+        ``loglik="importance"`` reports a Monte Carlo estimate instead. For a MAP fit the values
+        are the likelihood at the MAP estimate, without the prior.
+        """
+        check_precision()
+        if self._quadrature.kind == "adaptive_qmc":
+            raise SpecificationError(
+                "person_loglik() is not available for a fit with Quadrature.adaptive_qmc() yet: "
+                "its quadrature nodes differ by response pattern."
+            )
+        y = coerce_responses(data, self._model, item_names=item_names)
+        codes, _ = coerce_groups(group, self._model, y.shape[0], require_all=False)
+        x = coerce_covariates(covariates, self._model, y.shape[0])
+        compiled = compile_problem(
+            self._model,
+            y,
+            codes,
+            self.parameters,
+            self._quadrature,
+            eh_weights=self._eh_weights,
+            covariates=x,
+        )
+        per_pattern = np.asarray(_pattern_loglik(compiled.problem, jnp.asarray(self._eta)))
+        out: np.ndarray = per_pattern[compiled.inverse]
+        return out
 
     @property
     def items(self) -> pd.DataFrame:
