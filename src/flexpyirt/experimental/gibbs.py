@@ -299,6 +299,7 @@ class GibbsResult:
         """Number of kept draws per chain."""
         return int(self.a.shape[1])
 
+    @full_precision
     def person_loglik(
         self,
         data: Any,
