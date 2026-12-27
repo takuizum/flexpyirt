@@ -11541,7 +11541,7 @@ graded items, 20 common items, noise on the parameters as in stage 1, 32 item se
        precision. With the data of #397 (seeds 8 and 17) leaving out the diverged item does not change
        `"precision_weighted"` and `"independent_likelihood"` to 7 digits; `"likelihood"` changes by at most
        0.08 SE in $A$, and its SEs are of ordinary size. Negative and non-finite variances are errors there
-       already. Items with an `item_weights` of 0, rotated fits and fits without `vcov` are not checked.
+       already. Items with an `item_weights` of 0, rotated fits and (except by the rule of 8) fits without `vcov` are not checked.
        `link_chain()` and `inverse()` take over links that have already warned.
     6. *Errors that are missing altogether.* When the information matrix of a calibration is not positive definite,
        its whole `vcov` is NaN: the warning then names the fit, not all of its items, because leaving items out does
