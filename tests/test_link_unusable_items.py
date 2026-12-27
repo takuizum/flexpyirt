@@ -1,4 +1,4 @@
-"""Common items whose covariance matrix is unusable in a link (DESIGN.md §47.26, #397)."""
+"""Common items that make a link unusable (DESIGN.md §47.26, #397, #403)."""
 
 from __future__ import annotations
 
@@ -12,8 +12,24 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from flexpyirt import FitResult, Model, ThreePL, TwoPL, fit, link, link_multiple
-from flexpyirt.errors import FlexpyirtWarning, HeywoodWarning
+from flexpyirt import (
+    GRM,
+    FitResult,
+    Model,
+    Quadrature,
+    ThreePL,
+    TwoPL,
+    fit,
+    link,
+    link_multiple,
+    screen_common_items,
+)
+from flexpyirt.errors import (
+    ConvergenceWarning,
+    FlexpyirtWarning,
+    SpecificationError,
+)
+from flexpyirt.linking import _extract_item_table, _fitted_grid, _step_items
 from flexpyirt.priors import LogitNormalPrior
 
 ITEMS = [f"i{j}" for j in range(12)]
@@ -32,16 +48,17 @@ def _calibration(seed: int) -> FitResult:
     a, d = rng.uniform(0.8, 1.8, 12), rng.normal(0.0, 0.8, 12)
     a[0], d[0] = 3.0, -9.0
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", HeywoodWarning)
+        # HeywoodWarning, and on some platforms an information matrix that is not positive definite.
+        warnings.simplefilter("ignore", FlexpyirtWarning)
         return fit(Model.uniform(TwoPL(), items=ITEMS), _responses(seed, a, d, 500), progress=False)
 
 
 def _messages(call: Callable[[], Any]) -> tuple[Any, list[str]]:
-    """The result of ``call`` and its warnings about unusable covariance matrices."""
+    """The result of ``call`` and its warnings that something is unusable."""
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         result = call()
-    found = [w for w in caught if "unusable" in str(w.message)]
+    found = [w for w in caught if w.category is not ConvergenceWarning]
     assert all(w.category is FlexpyirtWarning and w.filename == __file__ for w in found)
     return result, [str(w.message) for w in found]
 
@@ -175,8 +192,12 @@ def test_multidimensional_links_name_the_item() -> None:
 
 
 @pytest.mark.parametrize("method", ["mean_mean", "mean_geometric_mean"])
-def test_a_standard_error_above_the_constant_warns(method: Any) -> None:
+def test_a_standard_error_above_the_constant_warns(
+    method: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A slope without information ruins A although the item's curve is determined."""
+    # The rule for steps (#403) would name this item too.
+    monkeypatch.setattr("flexpyirt.linking._step_items", lambda *_: [])
     good = _calibration(3)
 
     def flat(v: np.ndarray) -> np.ndarray:
@@ -211,6 +232,192 @@ def test_an_imprecise_slope_does_not_warn() -> None:
     assert not _messages(lambda: link_multiple(forms, method="mean_mean", items=ITEMS[1:]))[1]
 
 
+def _with_parameters(res: FitResult, item: str, **values: float) -> FitResult:
+    """``res`` with other estimates for ``item``."""
+    parameters, eta = res.parameters.copy(), np.array(res._eta)
+    for name, value in values.items():
+        rows = (parameters["item"] == item) & (parameters["param"] == name)
+        parameters.loc[rows, "estimate"] = value
+        eta[parameters.loc[rows, "free_id"].to_numpy(dtype=int)] = value
+    return replace(res, parameters=parameters, _eta=eta)
+
+
+def _diverged(item: str = "i4", a: float = 1e15, b: float = 1.4, se: float = 1e7) -> FitResult:
+    """A calibration with an extreme slope whose standard error is small beside it (#403)."""
+    fitted = _with_parameters(_calibration(3), item, a=a, d=-a * b)
+    return _with_item_block(fitted, item, lambda v: np.diag([se**2, (b * se) ** 2]))
+
+
+def _steps(res: FitResult) -> list[str]:
+    est, fid = _extract_item_table(res, "all")
+    return _step_items(res, est, fid, list(res._model.item_names), _fitted_grid(res, "all", 0))
+
+
+@pytest.mark.parametrize("b", [0.0, 1.4, 1.5, -5.9, 40.0])
+def test_a_step_between_the_nodes_is_found(b: float) -> None:
+    """On a node, between two nodes and outside the grid; the rule does not use ``vcov``."""
+    good = replace(_calibration(3), vcov=None)
+    for a in (1e3, 1e6, 1e15, 1e200):
+        assert _steps(_with_parameters(good, "i4", a=a, d=-a * b)) == ["i4"]
+        assert _steps(_with_parameters(good, "i4", a=-a, d=a * b)) == ["i4"]
+
+
+def test_the_step_rule_follows_the_grid() -> None:
+    """The steepness that counts depends on the distance between the nodes, not on a limit."""
+    data = _responses(3, np.full(12, 1.2), np.zeros(12), 300)
+    model = Model.uniform(TwoPL(), items=ITEMS)
+    steep = {"i4": (60.0, 0.0)}
+    for n_points, expected in ((13, ["i4"]), (121, [])):
+        res = fit(model, data, quadrature=Quadrature.equispaced(n_points), se=None, progress=False)
+        a, b = steep["i4"]
+        assert _steps(_with_parameters(res, "i4", a=a, d=-a * b)) == expected
+
+
+@pytest.mark.parametrize("a", [0.0, 1e-8, 0.01, 1.0, 5.0, 20.0])
+@pytest.mark.parametrize("b", [0.0, 0.1, 3.0])
+def test_ordinary_slopes_are_no_steps(a: float, b: float) -> None:
+    assert not _steps(_with_parameters(_calibration(3), "i4", a=a, d=-a * b))
+
+
+def test_a_polytomous_step_is_found() -> None:
+    """All boundaries of a graded item must be steps."""
+    rng = np.random.default_rng(5)
+    theta = rng.normal(size=(400, 1))
+    noise = rng.logistic(size=(400, 12))
+    y = (1.2 * theta + noise > -1.0).astype(int) + (1.2 * theta + noise > 1.0).astype(int)
+    model = Model.uniform(GRM(n_categories=3), items=ITEMS)
+    res = fit(model, pd.DataFrame(y, columns=ITEMS), progress=False, se=None)
+    assert not _steps(res)
+    assert _steps(_with_parameters(res, "i4", a=1e9, d1=1.1e9, d2=-1.1e9)) == ["i4"]
+
+
+@pytest.mark.parametrize("method", ["mean_mean", "mean_geometric_mean"])
+def test_an_extreme_slope_with_a_small_standard_error_warns(method: Any) -> None:
+    """Case 1 of #403: neither the item's covariance nor the SE of A shows the divergence."""
+    forms = {"old": _calibration(2), "new": _diverged()}
+    res, found = _messages(lambda: link_multiple(forms, method=method, items=ITEMS[1:]))
+    link_new = res.links["new"]
+    assert link_new.A > 5.0 and link_new.A_se < link_new.A
+    assert len(found) == 1
+    assert "form 'new': ['i4']" in found[0] and "constants" in found[0]
+    items = [i for i in ITEMS[1:] if i != "i4"]
+    res, found = _messages(lambda: link_multiple(forms, method=method, items=items))
+    assert 0.7 < res.links["new"].A < 1.4
+    assert not found
+
+
+def test_an_extreme_slope_in_the_base_form_or_without_vcov_warns() -> None:
+    forms = {"old": replace(_diverged(), vcov=None), "new": _calibration(2)}
+    _, found = _messages(lambda: link_multiple(forms, method="mean_mean", items=ITEMS[1:]))
+    assert len(found) == 1 and "form 'old': ['i4']" in found[0]
+
+
+def test_curve_methods_do_not_warn_about_a_step_that_does_no_harm() -> None:
+    """They compare the curves, which the data fix at the nodes, not the slopes."""
+    bad = _diverged(a=200.0, se=1.0)
+    assert _steps(bad) == ["i4"]
+    forms = {"old": _calibration(2), "new": bad}
+    res, found = _messages(lambda: link_multiple(forms, method="haebara", items=ITEMS[1:]))
+    assert res.converged and res.links["new"].A_se < 0.2
+    assert not found
+
+
+@pytest.mark.parametrize("method", ["haebara", "stocking_lord"])
+@pytest.mark.parametrize("multiple", [False, True])
+def test_a_link_that_does_not_converge_names_the_items(method: Any, multiple: bool) -> None:
+    """Case 2 of #403: the diverged item, and one whose slope has an SE above the slope."""
+    rows = _calibration(3).parameters.query("item == 'i7' and param == 'a'")
+    a = float(rows["estimate"].to_numpy(dtype=float)[0])
+    steep = _diverged(a=1e3, se=1.0)
+    wide = _with_item_block(steep, "i7", lambda v: np.diag([(1.1 * a) ** 2, v[1, 1]]))
+    target, items = _calibration(2), ITEMS[1:]
+
+    def run(source: FitResult) -> Any:
+        if multiple:
+            forms = {"old": target, "source": source}
+            return link_multiple(forms, method=method, items=items, max_iter=1)
+        return link(source, target, method=method, items=items, max_iter=1)
+
+    res, found = _messages(lambda: run(wide))
+    assert not res.converged
+    assert len(found) == 1 and "did not converge" in found[0]
+    diverged, _, imprecise = found[0].partition("standard error above the slope")
+    assert "['i4']" in diverged and "['i7']" in imprecise
+    # Ordinary items are not blamed.
+    res, found = _messages(lambda: run(_calibration(3)))
+    assert not res.converged and not found
+
+
+@pytest.mark.parametrize("method", ["haebara", "stocking_lord"])
+def test_a_link_without_standard_errors_names_the_step(method: Any) -> None:
+    """The start is so far off that the criterion is flat there: "converged", but no errors."""
+    res, found = _messages(lambda: link(_diverged(), _calibration(2), method=method))
+    assert res.converged and res.vcov is None and res.A > 1e6
+    assert len(found) == 1 and "source: ['i4']" in found[0]
+
+
+def _screen(source: FitResult, **options: Any) -> tuple[Any, list[warnings.WarningMessage]]:
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        res = screen_common_items(
+            source, _calibration(2), items=ITEMS[1:], progress=False, **options
+        )
+    return res, [w for w in caught if str(w.message).startswith("screen_common_items(), ")]
+
+
+def test_screening_gives_each_link_warning_once() -> None:
+    """At the user's call, with the steps; the item stays in the anchor set until step 2."""
+    bad = _with_item_block(_calibration(3), "i4", lambda v: 1e6 * v)
+    for item, shift in (("i7", 4.0), ("i9", 2.5)):
+        d = float(bad.parameters.query(f"item == {item!r} and param == 'd'")["estimate"].iloc[0])
+        bad = _with_parameters(bad, item, d=d + shift)
+    res, found = _screen(bad, statistic="displacement", threshold=1.0)
+    assert res.removed_items == ("i7", "i9")
+    assert len(found) == 1
+    assert found[0].filename == __file__ and found[0].category is FlexpyirtWarning
+    text = str(found[0].message)
+    assert "steps 0, 1, 2: " in text and "source: ['i4']" in text
+    assert "final link" not in text
+
+
+def test_screening_says_when_the_final_link_is_free_of_the_warning() -> None:
+    bad = _with_item_block(_calibration(3), "i4", lambda v: 1e6 * v)
+    d = float(bad.parameters.query("item == 'i4' and param == 'd'")["estimate"].iloc[0])
+    res, found = _screen(
+        _with_parameters(bad, "i4", d=d + 4.0), statistic="displacement", threshold=1.0
+    )
+    assert res.removed_items == ("i4",)
+    assert len(found) == 1
+    assert "step 0: " in str(found[0].message)
+    assert "The final link does not give this warning." in str(found[0].message)
+
+
+def test_screening_gives_one_convergence_warning(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("flexpyirt.screening.link", partial(link, max_iter=1))
+    source = _calibration(3)
+    d = float(source.parameters.query("item == 'i7' and param == 'd'")["estimate"].iloc[0])
+    res, found = _screen(
+        _with_parameters(source, "i7", d=d + 4.0), statistic="displacement", threshold=1.0
+    )
+    assert len(res.history) > 1 and not res.history["converged"].any()
+    assert [w.category for w in found] == [ConvergenceWarning]
+    assert found[0].filename == __file__
+
+
+def test_screening_relays_the_warnings_before_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    def failing(*_: Any, **__: Any) -> Any:
+        warnings.warn("unusable", FlexpyirtWarning, stacklevel=2)
+        raise SpecificationError("no link")
+
+    monkeypatch.setattr("flexpyirt.screening.link", failing)
+    with (
+        pytest.warns(FlexpyirtWarning, match="step 0: unusable") as caught,
+        pytest.raises(SpecificationError, match="no link"),
+    ):
+        screen_common_items(_calibration(3), _calibration(2), progress=False)
+    assert caught[0].filename == __file__
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize("seed", range(5))
 def test_imprecise_items_do_not_warn(seed: int) -> None:
@@ -224,3 +431,5 @@ def test_imprecise_items_do_not_warn(seed: int) -> None:
     for res in fits:
         assert res.items["a"].max() < 20
     assert not _messages(lambda: link(*fits))[1]
+    # The 3PL slopes are imprecise, but none is a step (#403).
+    assert not any(_steps(res) for res in fits)

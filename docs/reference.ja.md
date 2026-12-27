@@ -2218,7 +2218,8 @@ SE が要るときは回転前の推定結果をリンクする。
 標準誤差を報告しないときと、推定が発散して共通項目の共分散行列が使えないとき `FlexpyirtWarning`。後者の警告は項目名を
 挙げる。係数と標準誤差は計算したまま返すが、標準誤差は信用できない
 （[発散した共通項目](guide.ja.md#発散した共通項目)）。推定結果の共分散行列全体が有限でないときと、収束しても標準誤差を
-計算できないときと、$A$ の標準誤差が $A$ を超えるとき（1 因子）も `FlexpyirtWarning`。
+計算できないときと、$A$ の標準誤差が $A$ を超えるとき（1 因子）も `FlexpyirtWarning`。収束しないときは、推定で傾きが
+決まっていない共通項目の名前も `FlexpyirtWarning` で挙げる（1 因子）。
 
 **例**
 
@@ -2353,7 +2354,8 @@ $\mathbf A_t^{-\top}\mathbf a_{jt}$ の平均、位置は各項目の超平面 $
 **警告**: 目的関数の方法か尤度に基づく方法が収束しないと `ConvergenceWarning`。回転した探索的モデルのフォームがあるとき
 （[`link`](#link) と同じ）と、`"joint_haebara"` が狭義の最小でない点で止まったときは、標準誤差が NaN になり、
 `FlexpyirtWarning`。[`link`](#link) と同じく、共通項目の共分散行列が使えないとき、標準誤差を計算できないとき、$A$ の標準誤差が $A$ を超えるときも
-`FlexpyirtWarning`（項目を精度で重み付けする、尤度に基づく方法を除く）。
+`FlexpyirtWarning`（項目を精度で重み付けする、尤度に基づく方法を除く）。`"mean_mean"` と `"mean_geometric_mean"` では、
+共通項目の傾きが発散して係数そのものが誤りになるときも出す。
 
 **例**
 
@@ -2420,7 +2422,8 @@ $-d_{K-1}/((K-1)a)$。統計量が `threshold` を超える項目にフラグを
 **例外**: `SpecificationError`（`FitResult` でない・多次元の入力、不正なオプション、`link()` が拒否するもの）。
 
 **警告**: フラグの立った項目を残したままループが止まったとき（`max_iter` を使い切った、または除外すると `min_items` を下回る）に
-`ScreeningWarning`。`link()` からの `ConvergenceWarning`。
+`ScreeningWarning`。`link()` からの `FlexpyirtWarning` と `ConvergenceWarning` は、該当する段階の番号を付けて 1 回ずつ出す
+（段階 0 は全共通項目でのリンク）。
 
 **例**
 

@@ -2289,6 +2289,11 @@ again with a [prior](#11-priors-and-map-estimation) or fixed parameters. If the 
 covariance matrix of a fit is not finite, only calibrating again helps. A robust loss does not help:
 it limits the influence of a curve that differs, not of a covariance matrix that is too large.
 
+`"mean_mean"` and `"mean_geometric_mean"` of `link_multiple()` average the slopes themselves, so a diverged
+slope makes $A$ wrong, sometimes with a small standard error. The warning then says that the constants are
+unusable. `"haebara"` and `"stocking_lord"` compare curves and are less affected, but a diverged item can
+keep them from converging; a warning then names it.
+
 ### Robust Haebara linking
 
 A few common items whose parameters drifted pull a squared criterion towards them. With

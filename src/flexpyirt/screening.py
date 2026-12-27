@@ -12,7 +12,7 @@ from __future__ import annotations
 import html
 import math
 import warnings
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -25,7 +25,7 @@ from flexpyirt._names import names_of
 from flexpyirt._precision import check_precision, full_precision
 from flexpyirt._progress import check_progress, progress_line
 from flexpyirt._screening import expected_score_rmsd_jit, item_location_jit, robust_z
-from flexpyirt.errors import ScreeningWarning, SpecificationError
+from flexpyirt.errors import ConvergenceWarning, ScreeningWarning, SpecificationError
 from flexpyirt.items import ItemKernel
 from flexpyirt.linking import (
     LinkResult,
@@ -278,6 +278,39 @@ class CommonItemScreeningResult:
         )
 
 
+def _relay_link_warnings(
+    caught: Sequence[Sequence[warnings.WarningMessage]], *, finished: bool, stacklevel: int
+) -> None:
+    """Give the warnings of the :func:`link` calls of a screening once each (DESIGN.md §47.26).
+
+    ``caught`` holds the warnings of every step in order. The same text from several steps
+    becomes one warning that lists the steps. A ``ConvergenceWarning`` differs from step to step
+    only in its numbers, so the last one stands for all. ``finished`` says that the last step made
+    the link that is returned.
+    """
+    steps: dict[tuple[type[Warning], str], list[int]] = {}
+    texts: dict[tuple[type[Warning], str], str] = {}
+    for step, messages in enumerate(caught):
+        for entry in messages:
+            text = str(entry.message)
+            key = (entry.category, "" if entry.category is ConvergenceWarning else text)
+            if step not in steps.setdefault(key, []):
+                steps[key].append(step)
+            texts[key] = text
+    for key, given in steps.items():
+        where = f"step{'s' if len(given) > 1 else ''} {', '.join(map(str, given))}"
+        after = (
+            " The final link does not give this warning."
+            if finished and given[-1] < len(caught) - 1
+            else ""
+        )
+        warnings.warn(
+            f"screen_common_items(), {where}: {texts[key]}{after}",
+            key[0],
+            stacklevel=stacklevel + 1,
+        )
+
+
 @full_precision
 def screen_common_items(
     source: FitResult,
@@ -387,6 +420,9 @@ def screen_common_items(
     ScreeningWarning
         If purification stops while kept items are still flagged (``max_iter`` reached or
         ``min_items`` would be undercut).
+    FlexpyirtWarning, ConvergenceWarning
+        The warnings of :func:`link`, each given once with the steps that it concerns (step 0 is
+        the link on all common items). It says so if the final link no longer gives the warning.
     """
     check_precision()
     check_progress(progress)
@@ -436,20 +472,31 @@ def screen_common_items(
     ]
     nodes, weights = _fitted_grid(target, tgt_gname, tgt_gidx)
 
+    link_warnings: list[list[warnings.WarningMessage]] = []
+
     def _link(kept_mask: np.ndarray) -> LinkResult:
-        return link(
-            source,
-            target,
-            items={p.source: p.target for p, k in zip(pairs, kept_mask, strict=True) if k},
-            method=method,
-            symmetric=symmetric,
-            loss=loss,
-            power=power,
-            smoothing=smoothing,
-            huber_scale=huber_scale,
-            source_group=source_group,
-            target_group=target_group,
-        )
+        common = {p.source: p.target for p, k in zip(pairs, kept_mask, strict=True) if k}
+        try:
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                link_warnings.append(caught)
+                return link(
+                    source,
+                    target,
+                    items=common,
+                    method=method,
+                    symmetric=symmetric,
+                    loss=loss,
+                    power=power,
+                    smoothing=smoothing,
+                    huber_scale=huber_scale,
+                    source_group=source_group,
+                    target_group=target_group,
+                )
+        except SpecificationError:
+            # The warnings of the earlier steps may explain the error.
+            _relay_link_warnings(link_warnings, finished=False, stacklevel=4)
+            raise
 
     with progress_line("Screening", enabled=progress) as line:
         kept = np.ones(len(pairs), dtype=bool)
@@ -519,6 +566,7 @@ def screen_common_items(
             line.update(f"step {iteration}, relinking without {len(to_remove)} item(s)", force=True)
             current = _link(kept)
         line.close(f"{int((~kept).sum())} of {len(pairs)} items removed")
+    _relay_link_warnings(link_warnings, finished=True, stacklevel=3)  # +1 for full_precision
 
     history_df = pd.DataFrame(
         history, columns=["iteration", "n_items", "A", "B", "criterion", "converged", "removed"]

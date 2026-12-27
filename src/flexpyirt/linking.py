@@ -70,7 +70,7 @@ from flexpyirt._linking import (
     unpack_transformation,
 )
 from flexpyirt._names import names_of
-from flexpyirt._precision import check_precision, full_precision
+from flexpyirt._precision import check_precision, float_dtype, full_precision
 from flexpyirt.errors import ConvergenceWarning, FlexpyirtWarning, SpecificationError
 from flexpyirt.items import (
     DichotomousKernel,
@@ -230,6 +230,71 @@ def _unusable_items(
     return [name for name in items if name in bad]
 
 
+@partial(jax.jit, static_argnames=("kernel",))
+def _log_curve_scores(kernel: ItemKernel, params: Array, points: Array) -> tuple[Array, Array]:
+    r"""``(J, Q, K)`` probabilities and the ``(J, Q, K, P)`` derivatives of their logarithms."""
+
+    def scores(p: Array) -> tuple[Array, Array]:
+        return jnp.exp(kernel.log_prob(points, p)), jax.jacfwd(partial(kernel.log_prob, points))(p)
+
+    return jax.vmap(scores)(params)
+
+
+def _step_items(
+    res: FitResult,
+    est: dict[str, np.ndarray],
+    fid: dict[str, np.ndarray],
+    items: Sequence[str],
+    grid: Grid,
+) -> list[str]:
+    r"""Items whose curve is a step at the resolution of ``grid`` (one factor; #403).
+
+    ``grid`` is the fitted latent distribution of ``res``, on its own scale. With
+    :math:`s_{qk}` the derivative of :math:`\log P_{jk}(\theta_q)`, the information of one
+    respondent with a known ability is :math:`\sum_qw_q\sum_kP_{jk}s_{qk}s_{qk}^\top`. What it
+    says about the slope is :math:`\|r\|^2`, where :math:`r` is the part of the slope's score that
+    the scores of the intercepts do not explain. A curve that is steep between the nodes varies at
+    one node at most, where the slope and the intercept only shift the same logit, so :math:`r`
+    vanishes: every larger slope fits the same. The slope is not determined when
+    :math:`\|r\|^2\le\epsilon\sigma^2`, with :math:`\epsilon` the machine epsilon and
+    :math:`\sigma` the SD of the latent distribution, that is, when a respondent's information
+    about :math:`\sigma a` is lost in rounding (that about an intercept is of order 1). The
+    standard error in ``res.vcov`` is then rounding error, so this rule does not use it
+    (DESIGN.md §47.26).
+    """
+    points, weights = (np.asarray(x, dtype=np.float64) for x in grid)
+    points, weights = points[weights > 0.0], weights[weights > 0.0]
+    share = weights / weights.sum()
+    variance = float(share @ (points - share @ points) ** 2)
+    rounding = float(np.finfo(float_dtype()).eps)
+    lookup = dict(res._model.items)
+    by_kernel: dict[ItemKernel, list[str]] = {}
+    for name in items:
+        if fid[name][0] >= 0:  # the slope comes first (ItemKernel)
+            by_kernel.setdefault(res._model.item_kernel(lookup[name]), []).append(name)
+    found: set[str] = set()
+    for kernel, names in by_kernel.items():
+        params = jnp.asarray(np.stack([est[name] for name in names]), dtype=float)
+        nodes = jnp.asarray(points, dtype=float)[:, None]
+        probs, scores = (
+            np.asarray(x, dtype=np.float64) for x in _log_curve_scores(kernel, params, nodes)
+        )
+        intercepts = [kernel.param_names.index(p) for p in kernel.intercept_params]
+        root = np.sqrt(weights[:, None] * probs)[..., None]
+        rows = np.where(root > 0.0, root * scores, 0.0).reshape(len(names), -1, params.shape[1])
+        for name, block in zip(names, rows, strict=True):
+            slope, others = block[:, 0], block[:, intercepts]
+            if not np.all(np.isfinite(block)):
+                found.add(name)
+                continue
+            size = np.linalg.norm(others, axis=0)
+            unit = others[:, size > 0.0] / size[size > 0.0]
+            left = slope - unit @ np.linalg.lstsq(unit, slope, rcond=None)[0]
+            if float(left @ left) <= rounding * variance:
+                found.add(name)
+    return [name for name in items if name in found]
+
+
 def _no_finite_variance(res: FitResult, fid: dict[str, np.ndarray], items: Sequence[str]) -> bool:
     """Whether ``res.vcov`` has no finite variance for any free parameter of ``items``."""
     ids = np.concatenate([fid[name] for name in items]).astype(np.int64)
@@ -260,7 +325,10 @@ def _undetermined_slopes(
 
 @dataclass(frozen=True)
 class _LinkSide:
-    """One fit of a link, for :func:`_warn_unusable`: its common items and the unusable ones."""
+    """One fit of a link, for :func:`_warn_unusable`: its common items and those with a problem.
+
+    ``unusable``: see :func:`_unusable_items`; ``steps``: see :func:`_step_items`.
+    """
 
     label: str
     res: FitResult
@@ -268,27 +336,52 @@ class _LinkSide:
     fid: dict[str, np.ndarray]
     used: Sequence[str]
     unusable: Sequence[str]
+    steps: Sequence[str]
+
+
+def _named(sides: Sequence[_LinkSide], items: Sequence[Sequence[str]]) -> str:
+    """``"form 'a': ['i1']; form 'b': ['i2']"`` for the sides that have ``items``."""
+    return "; ".join(
+        f"{s.label}: {list(names)}" for s, names in zip(sides, items, strict=True) if names
+    )
 
 
 def _warn_unusable(
     what: str,
     sides: Sequence[_LinkSide],
     *,
+    have_vcov: bool,
+    converged: bool,
     no_errors: bool,
     undetermined: bool,
+    averages_slopes: bool,
     stacklevel: int,
 ) -> None:
-    """Warn when the errors of the link ``what`` cannot be trusted or are missing (#397).
+    """Warn when the constants or errors of the link ``what`` cannot be trusted (#397, #403).
 
+    ``have_vcov`` says that the fits have the covariance matrices that standard errors need.
     ``no_errors`` says that the solver converged and yet the link has no standard errors for a
     reason that no other warning has given. ``undetermined`` says that the standard error of a
     slope constant :math:`A>0` exceeds :math:`A` (one factor), so that the linearization of
-    :math:`1/A` has failed.
+    :math:`1/A` has failed. ``averages_slopes`` marks the moment methods, whose constants depend
+    on the value of a slope that only the calibration's stopping point has set.
     """
-    missing = [s.label for s in sides if _no_finite_variance(s.res, s.fid, s.used)]
-    named = "; ".join(
-        f"{s.label}: {list(s.unusable)}" for s in sides if s.unusable and s.label not in missing
-    )
+    missing = [s.label for s in sides if have_vcov and _no_finite_variance(s.res, s.fid, s.used)]
+    steps = [list(s.steps) for s in sides]
+    # The common items whose slope the calibration leaves open, by either rule.
+    imprecise = [_undetermined_slopes(s.res, s.est, s.fid, s.used) for s in sides]
+    loose = [
+        [name for name in s.used if name in wide or name in s.steps]
+        for s, wide in zip(sides, imprecise, strict=True)
+    ]
+    ruined = averages_slopes and any(steps)
+    unusable = [
+        [name for name in s.unusable if not (ruined and name in s.steps)]
+        if s.label not in missing
+        else []
+        for s in sides
+    ]
+    remedy = "Leave such items out with items=, calibrate them again with a prior or fixed "
     messages = []
     if missing:
         messages.append(
@@ -297,29 +390,65 @@ def _warn_unusable(
             "calibration is not positive definite, often because an item has diverged. Calibrate "
             "again with a prior or fixed parameters; leaving items out of the link does not help."
         )
-    if named:
+    if any(unusable):
         messages.append(
-            f"The covariance matrix of some common items is unusable in {what} ({named}): it is "
+            f"The covariance matrix of some common items is unusable in {what} "
+            f"({_named(sides, unusable)}): it is "
             "not finite, has a negative variance, or is so large that the delta method fails. The "
             "calibration of these items has probably diverged (see HeywoodWarning). Do not trust "
             "the standard errors of this link or of anything computed from it. Leave the items "
             "out with items=, or calibrate them again with a prior or fixed parameters."
         )
+    if ruined:
+        messages.append(
+            f"The constants of {what} and their standard errors are unusable: the method averages "
+            "slopes, and the calibration does not determine the slopes of these common items: "
+            f"{_named(sides, loose if undetermined else steps)}. They have probably diverged (see "
+            f"HeywoodWarning). {remedy}parameters, or use a method that compares curves."
+        )
     if no_errors and not messages:
+        where = f" ({_named(sides, steps)})" if any(steps) else ""
         messages.append(
             f"{what} converged, but its standard errors cannot be computed, so the solution is "
             "unusable: the criterion has no strict minimum there. A common item with an extreme "
-            "slope can cause this; check the slopes of the common items and the linking constants."
+            f"slope can cause this{where}; check the slopes of the common items and the linking "
+            "constants."
         )
     if undetermined and not messages:
-        slopes = [(s.label, _undetermined_slopes(s.res, s.est, s.fid, s.used)) for s in sides]
-        where = "; ".join(f"{label}: {names}" for label, names in slopes if names)
-        hint = f" The slopes of these common items are not determined: {where}." if where else ""
+        hint = (
+            f" The slopes of these common items are not determined: {_named(sides, loose)}."
+            if any(loose)
+            else ""
+        )
         messages.append(
             f"The constants of {what} are unusable: the standard error of A exceeds A.{hint} "
-            "Leave such items out with items=, calibrate them again with a prior or fixed "
-            "parameters, or use a method that compares curves."
+            f"{remedy}parameters, or use a method that compares curves."
         )
+    if not converged:
+        # Not the items that the warning about the covariance matrix has named already.
+        diverged, wide = (
+            [
+                [name for name in names if name not in bad and (is_step or name not in s.steps)]
+                for s, names, bad in zip(sides, lists, unusable, strict=True)
+            ]
+            for is_step, lists in ((True, steps), (False, imprecise))
+        )
+        causes = []
+        if any(diverged):
+            causes.append(
+                "The slopes of these common items have diverged, which is the probable cause: "
+                f"{_named(sides, diverged)}."
+            )
+        if any(wide):
+            causes.append(
+                "The slopes of these common items have a standard error above the slope: "
+                f"{_named(sides, wide)}."
+            )
+        if causes:
+            messages.append(
+                f"{what} did not converge, so it has no standard errors. {' '.join(causes)} "
+                f"{remedy}parameters."
+            )
     for message in messages:
         warnings.warn(message, FlexpyirtWarning, stacklevel=stacklevel + 1)
 
@@ -1714,7 +1843,8 @@ def link(
         1/4, which no probability can have; DESIGN.md §47.26). The warning names the items; the
         estimates and standard errors are returned as computed. Also if the whole covariance matrix
         of a fit is not finite, if the solver converged but the standard errors cannot be computed,
-        or if the standard error of ``A`` exceeds ``A`` (one factor).
+        or if the standard error of ``A`` exceeds ``A`` (one factor). Without convergence, the
+        warning names the common items whose slope the calibration does not determine (one factor).
     ConvergenceWarning
         If ``max_iter`` is reached before the gradient tolerance.
     """
@@ -1992,7 +2122,7 @@ def link(
                     (target, np.asarray(tgt_fids, dtype=np.int64), np.asarray(k_t, dtype=float)),
                 )
 
-    if not rotated and have_src_cov and have_tgt_cov:
+    if not rotated:
         # The curves are compared at the target's nodes, and for symmetric=True at the source's
         # too; each side is checked at those points on its own scale. Without convergence the
         # last iterate serves: it only has to put the points in the right region.
@@ -2005,16 +2135,27 @@ def link(
                 tgt_grids.append((_to_base_scale(src_nodes, a_const, b_const), src_weights))
         used = [(s, t) for s, t in pairs if omega.get(s, 1.0) > 0.0]
         src_used, tgt_used = [s for s, _ in used], [t for _, t in used]
-        src_bad = _unusable_items(source, src_est, src_fid, src_used, grids=src_grids)
-        tgt_bad = _unusable_items(target, tgt_est, tgt_fid, tgt_used, grids=tgt_grids)
+        have_vcov = have_src_cov and have_tgt_cov
+        src_bad, tgt_bad, src_steps, tgt_steps = [], [], [], []
+        if have_vcov:
+            src_bad = _unusable_items(source, src_est, src_fid, src_used, grids=src_grids)
+            tgt_bad = _unusable_items(target, tgt_est, tgt_fid, tgt_used, grids=tgt_grids)
+        if n_factors == 1 and (not converged or vcov_out is None):
+            src_own = _fitted_grid(source, src_gname, src_gidx)
+            tgt_own = _fitted_grid(target, tgt_gname, tgt_gidx)
+            src_steps = _step_items(source, src_est, src_fid, src_used, src_own)
+            tgt_steps = _step_items(target, tgt_est, tgt_fid, tgt_used, tgt_own)
         _warn_unusable(
             f"link({method!r})",
             [
-                _LinkSide("source", source, src_est, src_fid, src_used, src_bad),
-                _LinkSide("target", target, tgt_est, tgt_fid, tgt_used, tgt_bad),
+                _LinkSide("source", source, src_est, src_fid, src_used, src_bad, src_steps),
+                _LinkSide("target", target, tgt_est, tgt_fid, tgt_used, tgt_bad, tgt_steps),
             ],
-            no_errors=converged and has_free and vcov_out is None,
+            have_vcov=have_vcov,
+            converged=converged,
+            no_errors=have_vcov and converged and has_free and vcov_out is None,
             undetermined=n_factors == 1 and bool(np.any(np.asarray(a_se) > np.asarray(a_const))),
+            averages_slopes=False,
             stacklevel=3,  # +1 for full_precision
         )
 
@@ -2636,19 +2777,22 @@ def _warn_unusable_forms(
     grids: Sequence[Grid],
     constants: Sequence[tuple[Any, Any]],
     *,
+    converged: bool,
     no_errors: bool,
     undetermined: bool,
+    averages_slopes: bool,
     stacklevel: int,
 ) -> None:
-    """Warn about the common items of ``link_multiple()`` that :func:`_unusable_items` finds.
+    """Warn about the common items that make a ``link_multiple()`` unusable.
 
     ``used`` holds the common items of each form, ``grids`` its nodes and weights on its own scale
     and ``constants`` its ``(A, B)`` (the last iterate if the solver did not converge). Every
     form's items are checked at the nodes of all forms, or at its own nodes if the constants are
-    not usable. ``no_errors`` and ``undetermined``: see :func:`_warn_unusable`.
+    not usable. The other arguments: see :func:`_warn_unusable`.
     """
-    if any(res._rotation is not None or res.vcov is None for _, res, _, _ in forms):
+    if any(res._rotation is not None for _, res, _, _ in forms):
         return
+    have_vcov = all(res.vcov is not None for _, res, _, _ in forms)
     usable = all(_usable_constants(*c) for c in constants)
     base_grids = [
         (_to_base_scale(points, *constants[t]), weights)
@@ -2656,16 +2800,22 @@ def _warn_unusable_forms(
         if usable
     ]
     sides = []
-    for t, (name, res, gname, _) in enumerate(forms):
+    for t, (name, res, gname, gidx) in enumerate(forms):
         est, fid = _extract_item_table(res, gname)
         own = [(_to_form_scale(p, *constants[t]), w) for p, w in base_grids] or [grids[t]]
-        bad = _unusable_items(res, est, fid, used[t], grids=own)
-        sides.append(_LinkSide(f"form {name!r}", res, est, fid, used[t], bad))
+        bad = _unusable_items(res, est, fid, used[t], grids=own) if have_vcov else []
+        steps = []
+        if res._model.n_factors == 1:
+            steps = _step_items(res, est, fid, used[t], _fitted_grid(res, gname, gidx))
+        sides.append(_LinkSide(f"form {name!r}", res, est, fid, used[t], bad, steps))
     _warn_unusable(
         "link_multiple()",
         sides,
-        no_errors=no_errors,
+        have_vcov=have_vcov,
+        converged=converged,
+        no_errors=no_errors and have_vcov,
         undetermined=undetermined,
+        averages_slopes=averages_slopes,
         stacklevel=stacklevel + 1,
     )
 
@@ -2782,8 +2932,10 @@ def _link_multiple_multidim(
         [[item for item in common if t in item_forms[item]] for t in range(n_forms)],
         [(node_arr[t], weight_arr[t]) for t in range(n_forms)],
         [transformations[t] for t in range(n_forms)],
+        converged=converged,
         no_errors=converged and vcov is None,
         undetermined=False,
+        averages_slopes=False,
         stacklevel=4,  # +1 for full_precision
     )
     names = [f[0] for f in forms]
@@ -3094,7 +3246,9 @@ def link_multiple(
         strict local minimum (possible for ``power`` below 1); the standard errors are NaN then.
         Also if the covariance matrix of a common item is unusable, the standard errors cannot be
         computed, or that of ``A`` exceeds ``A``, as in :func:`link` (not for the likelihood-based
-        methods, which weight the items by their precision).
+        methods, which weight the items by their precision). For ``"mean_mean"`` and
+        ``"mean_geometric_mean"``, which average slopes, also if the slope of a common item has
+        diverged so far that its curve is a step between two quadrature points of the calibration.
     """
     check_precision()
     forms = _resolve_forms(results, groups)
@@ -3424,9 +3578,11 @@ def link_multiple(
             [[item for j, item in enumerate(common) if omega[t, j] > 0.0] for t in range(n_forms)],
             [(node_arr[t], weight_arr[t]) for t in range(n_forms)],
             [(float(a_all[t]), float(b_all[t])) for t in range(n_forms)],
+            converged=converged,
             # joint_haebara has its own warning for a point that is not a strict minimum.
             no_errors=converged and vcov is None and method != "joint_haebara",
             undetermined=bool(np.any(a_se > a_all)),
+            averages_slopes=method in ("mean_mean", "mean_geometric_mean"),
             stacklevel=3,  # +1 for full_precision
         )
 

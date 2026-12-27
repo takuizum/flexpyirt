@@ -2398,6 +2398,8 @@ names the items; the constants and standard errors are returned as computed, but
 cannot be trusted (see [Diverged common items](guide.md#diverged-common-items)). Also
 `FlexpyirtWarning` if a fit's whole covariance matrix is not finite, if the solver converged but
 the standard errors cannot be computed, or if the standard error of $A$ exceeds $A$ (one factor).
+Without convergence, a `FlexpyirtWarning` names the common items whose slope the calibration does
+not determine (one factor).
 
 **Example**
 
@@ -2552,7 +2554,8 @@ matrix that is not positive definite; a robust loss with another method than `"j
 `"joint_haebara"` stops at a point that is not a strict minimum; the standard errors are NaN then.
 Also `FlexpyirtWarning`, as in [`link`](#link), if the covariance matrix of a common item is
 unusable, the standard errors cannot be computed, or that of $A$ exceeds $A$ (not for the likelihood-based methods, which
-weight the items by their precision).
+weight the items by their precision). For `"mean_mean"` and `"mean_geometric_mean"` also if the slope of a
+common item has diverged so far that the constants themselves are wrong.
 
 **Example**
 
@@ -2624,7 +2627,8 @@ a base-R recomputation on mirt calibrations (2PL; mixed 2PL + GRM + GPCM).
 invalid options, or anything `link()` rejects).
 
 **Warns**: `ScreeningWarning` when the loop stops with kept items still flagged (`max_iter` used
-up, or a removal would leave fewer than `min_items`); `ConvergenceWarning` from `link()`.
+up, or a removal would leave fewer than `min_items`); the `FlexpyirtWarning` and `ConvergenceWarning` of `link()`, each once
+with the steps that it concerns (step 0 links on all common items).
 
 **Example**
 
