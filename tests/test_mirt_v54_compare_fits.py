@@ -111,3 +111,35 @@ def test_compare_fits_matches_mirt_anova(case: str) -> None:
     np.testing.assert_allclose(table["x2"].to_numpy()[1:], ref["x2"][1:], atol=TOL_X2_ABS)
     np.testing.assert_array_equal(table["df"].to_numpy()[1:].astype(int), ref["df"][1:])
     np.testing.assert_allclose(table["p"].to_numpy()[1:], ref["p"][1:], atol=TOL_P_ABS)
+
+
+def _case_data(case: str) -> tuple[pd.DataFrame, np.ndarray | None]:
+    if case == "dichotomous":
+        return _data("v11_3pl")[0], None
+    if case == "polytomous":
+        return _data("v8_sim_gpcm")[0], None
+    return _data("v4_twogroup_2pl")
+
+
+@pytest.mark.filterwarnings("ignore::flexpyirt.errors.HeywoodWarning")
+@pytest.mark.parametrize("case", CASES)
+def test_criteria_of_single_fits_match_mirt_anova(case: str) -> None:
+    """``FitResult.loglik`` / ``aic`` / ``sabic`` / ``hq`` / ``bic`` of each fit (V107)."""
+    ref = _raw()["cases"][case]
+    for m, res in enumerate(_fits(case)):
+        assert res.n_obs == ref["n_obs"]
+        assert res.n_params == ref["n_params"][m]
+        for name in ("loglik", "aic", "sabic", "hq", "bic"):
+            assert getattr(res, name) == pytest.approx(ref[name][m], rel=0, abs=TOL_LOGLIK_ABS)
+
+
+@pytest.mark.filterwarnings("ignore::flexpyirt.errors.HeywoodWarning")
+@pytest.mark.parametrize("case", CASES)
+def test_person_loglik_sums_to_mirt_loglik(case: str) -> None:
+    """The per-person log marginal likelihoods add up to mirt's ``logLik`` (V107)."""
+    ref = _raw()["cases"][case]
+    data, group = _case_data(case)
+    for m, res in enumerate(_fits(case)):
+        values = res.person_loglik(data, group=group)
+        assert values.shape == (ref["n_obs"],)
+        assert float(values.sum()) == pytest.approx(ref["loglik"][m], rel=0, abs=TOL_LOGLIK_ABS)
