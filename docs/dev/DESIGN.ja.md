@@ -9488,6 +9488,128 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       第 1 段階には入れない。
     - (c) Bock & Zimowski (1997) は本文を未確認。多群 EM の更新式の出典として引くなら、先に確認する。
 
+## 54. 周辺尤度によるモデル評価指標（#400。段階 1 は実装済み）
+
+2 段階に分ける。**段階 1**（実装済み）は周辺最尤推定で、人ごとの対数周辺尤度と、その和から計算する情報量規準を
+扱う。**段階 2**（次の段階。未実装）は、同じ人ごとの量を事後ドローで評価して、`flexpyirt.experimental` の
+Gibbs サンプラーの WAIC と PSIS-LOO を計算する。
+
+### 54.1 周辺尤度を使う理由
+
+潜在変数モデルでは、受検者 $i$ の尤度が 2 つある。条件付き尤度 $p(\mathbf y_i\mid\theta_i,\boldsymbol\eta)$ と、
+周辺尤度
+
+$$
+p(\mathbf y_i\mid\boldsymbol\eta)=\int p(\mathbf y_i\mid\theta,\boldsymbol\eta)\,g(\theta\mid\boldsymbol\eta)\,d\theta
+$$
+
+である。条件付き尤度から作った指標は、**同じ受検者**の新しい回答への予測を測る。実効パラメタ数は $N$ とともに
+増え、PSIS-LOO の Pareto $\hat k$ も悪くなる。**新しい受検者**への予測を評価するには周辺尤度が要る
+（Merkle, Furr & Rabe-Hesketh, 2019。Luo et al., 2026 は #400 の要約による）。そこで flexpyirt の指標はすべて
+周辺尤度を使い、保存した $\theta_i$ から指標を計算する関数は作らない。
+
+### 54.2 カーネル: `_core.pattern_loglik`
+
+```python
+def pattern_loglik(prob, eta, *, nodes=None, node_log_base=None) -> Array  # (P,)
+```
+
+$$
+\ell_p(\boldsymbol\eta)=\log\sum_q w_{g(p)q}(\boldsymbol\eta)\prod_jP_j(y_{pj}\mid\boldsymbol\theta_q,\boldsymbol\eta)
+$$
+
+`_log_joint`（§4.2）の行ごとの `logsumexp` で、コンパイル後のパターンごとに 1 つの値を返す。
+`marginal_loglik` はこの関数の $\sum_pc_p\ell_p$ になった（演算は以前と同じなので、数値は変わらない）。
+
+- 純粋関数で jit できる。`eta` に依存する Python の分岐がないので、パラメタベクトルを積んで `jax.vmap` すれば、
+  段階 2 で使う $S\times P$ 行列になる。
+- `nodes`（`prob.nodes` と同じ形。1 因子で 1 次元にコンパイルされた問題なら `(Q,)`、それ以外は `(Q, D)`）と
+  `node_log_base`（`(Q,)`、§15.44。等間隔格子では 0）で、コンパイル済みの問題の格子を置き換える。2 つは同時に渡す。
+  潜在分布の重みは、推定のときと同じく、渡された格子の上で評価して正規化する（§4.9）。
+- 経験ヒストグラム（重みが推定時の格子にしかない）と、バイファクター・two-tier（格子が次元縮約の中にある。§17.1）
+  では、別の格子を受け付けない（`ValueError`。コアでのプログラムの誤り）。
+- パディング行（度数 0）の値は、有限だが意味を持たない。呼び出し側は実在するパターンだけを参照する。
+
+### 54.3 結果層: `FitResult.person_loglik`
+
+```python
+FitResult.person_loglik(data, *, group=None, covariates=None, item_names=None) -> np.ndarray  # (N,)
+```
+
+要素 $i$ は、`data` の行 $i$ の $\log p(\mathbf y_i\mid\hat{\boldsymbol\eta})$。コンパイル後のパターンでカーネルを
+計算し、コンパイラの `inverse` で行に戻す。
+
+決めたこと:
+
+1. **名前。** `person_loglik`。`person_fit` と並ぶ。`loglik` は API がすでに使っている名前（`FitResult.loglik`）。
+   mirt には同種の関数がないので、対応させる mirt の名前はない。
+2. **`data` は引数。** `FitResult` は回答データを持たない（`score`・`item_fit`・`m2` と同じ）。推定に使ったデータを
+   渡せば和が `loglik` に一致し、別の受検者を渡せば、推定済みモデルの下での対数予測密度になる。
+3. **多母集団。** 各受検者を自分の群の潜在分布で積分する。`score` と同じく `group=` が必須。
+4. **経験ヒストグラム。** 推定時の格子上の推定重みを $w_{gq}$ に使う。
+5. **潜在回帰。** `covariates=` が必須。受検者 $i$ の事前分布は、推定のときと同じく、格子上で正規化した
+   $N(\mu_g+\mathbf x_i^\top\boldsymbol\beta,\sigma_g^2)$（§34）。値は
+   $\log p(\mathbf y_i\mid\mathbf x_i,\hat{\boldsymbol\eta})$ で、共変量が分かっている新しい受検者への予測にあたる。
+6. **標本ウェイト。** ベクトルには重みを掛けない。要素 $i$ は、重みによらず受検者 $i$ の対数周辺尤度で、
+   $\ell=\sum_iw_i\ell_i$ が成り立つ（§17.4）。メソッドは `weights=` を取らない。重み 0 の行も、推定には
+   使われていないが値を持つ。
+7. **すべて欠測の行。** 値は $\log\sum_qw_{gq}=0$。この行は情報を持たず、`loglik` にも寄与しない。NaN には
+   しないので、和をとるときに特別な扱いは要らない。
+8. **固定の準モンテカルロ格子（`Quadrature.qmc`）。** 結果が最後の段階の点と提案分布を持っているので、格子を
+   再現でき、和は `loglik` に一致する。
+9. **適応型 QMC（`Quadrature.adaptive_qmc`）。** まだ対応しない（`SpecificationError`）。パターンごとに節点が
+   異なり（§42.5）、`_adaptive` のブロックは行へ戻す添字を持っていない。
+10. **MH-RM と SOMALA。** 結果が持つ求積で評価する。これは `loglik="quadrature"` が使った求積で、このとき和は
+    `loglik` に一致する。`loglik="importance"` では報告される `loglik` がモンテカルロ推定値、`loglik=None` では
+    NaN なので、ベクトル（求積による値）の和は報告値と一致するとは限らない。因子数に対して格子が大きすぎる
+    ときは、`score` と同じくコンパイラが例外を出す。
+11. **MAP 推定。** ベクトルは MAP 推定値での尤度で、事前分布を含まない（`loglik` と同じ）。警告は出さない。
+    警告は、尤度の最大点を前提とする情報量規準の側のもの。
+12. **回転後の結果**（§41.7）は尤度が同じ。`score` と同じように使える。
+13. **精度。** ほかの推定後メソッドと同じく `@full_precision`（§44）。
+14. **保存しない。** ベクトルは呼ばれたときに計算する。JSON のスキーマは変えない。
+
+### 54.4 情報量規準
+
+`_criteria.information_criteria(loglik, k, n)` を唯一の定義にする（`_dif` から移した。`compare_fits`・
+`FitResult.dif()`・`FitResult` のプロパティが使う）。
+
+$$
+\mathrm{AIC}=-2\ell+2k,\quad \mathrm{SABIC}=-2\ell+k\log\frac{N+2}{24},\quad
+\mathrm{HQ}=-2\ell+2k\log\log N,\quad \mathrm{BIC}=-2\ell+k\log N
+$$
+
+（Akaike, 1974; Sclove, 1987; Hannan & Quinn, 1979; Schwarz, 1978。mirt の定義、§16.2）
+
+- `aic`・`bic` に加えて `FitResult.sabic` と `FitResult.hq` を追加する。1 つの推定結果から、`compare_fits` の
+  1 行と同じ 4 つの値が得られる。
+- $k$ は `n_params`。等値制約をまとめたあとの自由パラメタ数で、経験ヒストグラムの重みは §4.8・§15.35 のとおりに
+  数え、項目デザインでは、それが決める項目パラメタの代わりに係数を数える（§39）。
+- $N$ は `n_obs`。標本ウェイトつきの推定では、BIC と同じく SABIC と HQ にもウェイトの和を使う（§17.4）。
+- 4 つとも、MAP 推定では `FlexpyirtWarning` を出す。尤度を最大点ではなく事後モードで評価しているため。
+
+### 54.5 段階 2: Gibbs サンプラーの WAIC と PSIS-LOO（未実装）
+
+- 事後ドロー $\boldsymbol\eta^{(s)}$（項目パラメタと潜在分布のパラメタ）ごとに
+  $\ell_{si}=\log\sum_qw_q(\boldsymbol\eta^{(s)})\,p(\mathbf y_i\mid\theta_q,\boldsymbol\eta^{(s)})$ を計算する。
+  `pattern_loglik` をドロー方向に `jax.vmap` し、格子は `nodes=` で渡す（まず固定格子。$\theta_i$ のドローで
+  人ごとに中心化・スケーリングした格子は、あとの選択肢）。
+- サンプラーのパラメタを、項目と潜在分布のパラメタがすべて自由なコンパイル済み問題の `eta` として書く必要がある。
+  プロビットのサンプラーには、正規累積の項目カーネルが要る。
+- lppd・$p_\text{WAIC}$・PSIS-LOO は $S\times N$ 行列から計算する（ArviZ の `log_likelihood` グループに入れれば、
+  `az.waic` / `az.loo` と Pareto $\hat k$ の診断が使える）。
+- 後回し: 潜在変数を先に積分消去し、構造パラメタだけをブリッジサンプリングするベイズファクター、因子が多いときの
+  格子、混合 IRT。
+
+### 54.6 検証（V107）
+
+- ベクトルを、独立に書いた NumPy の求積と照合する（欠測のある 2PL、2 群の 2PL、経験ヒストグラム、GRM、
+  潜在回帰、2 因子モデル）。和（ウェイトがあれば重みつき）を `FitResult.loglik` と照合する。
+- パラメタを固定した 1 次元 2PL で、求積点数を増やすと周辺対数尤度が収束する（隣り合う格子の差が小さくなり、
+  丸め誤差まで消える）。
+- 1 つの推定結果の `loglik`・`aic`・`sabic`・`hq`・`bic` を、mirt の `anova()` と照合する（V54 の参照値。
+  2 値、多値、2 群）。
+
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
@@ -9669,6 +9791,8 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
 - McLachlan, G. J., & Peel, D. (2000). *Finite Mixture Models*. Wiley.
 - Metropolis, N., Rosenbluth, A. W., Rosenbluth, M. N., Teller, A. H., & Teller, E. (1953). Equation of state calculations by fast computing machines. *Journal of Chemical Physics*, 21(6), 1087–1092.
 - Meade, A. W. (2010). A taxonomy of effect size measures for the differential functioning of items and scales. *Journal of Applied Psychology*, 95(4), 728–743.
+- Luo, Dong, Liu, Liu, & Merkle (2026; initials not checked, cited from #400). Bayesian evaluation for latent variable models: A tutorial on computing information criteria and Bayes factors with the R package bleval. *Psychological Methods*. https://doi.org/10.1037/met0000852
+- Merkle, E. C., Furr, D., & Rabe-Hesketh, S. (2019). Bayesian comparison of latent variable models: Conditional versus marginal likelihoods. *Psychometrika*, 84(3), 802–829.
 - Mislevy, R. J. (1984). Estimating latent distributions. *Psychometrika*, 49(3), 359–381.
 - Mislevy, R. J. (1985). Estimation of latent group effects. *Journal of the American Statistical Association*, 80(392), 993–997.
 - Mislevy, R. J. (1986). Bayes modal estimation in item response models. *Psychometrika*, 51, 177–195.

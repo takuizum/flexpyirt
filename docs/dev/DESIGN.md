@@ -12405,6 +12405,141 @@ means come from the existing Gibbs samplers (§43.13).
       (§43.20) be examined down to smaller groups. Not in the first stage.
     - (c) We have not read Bock & Zimowski (1997). Check it before citing it for the multiple-group EM update.
 
+## 54. Model evaluation criteria from the marginal likelihood (#400; stage 1 implemented)
+
+Two stages. **Stage 1** (implemented) covers marginal maximum likelihood: the log marginal likelihood of each
+person, and the information criteria computed from its sum. **Stage 2** (next; not implemented) computes
+WAIC and PSIS-LOO for the Gibbs samplers of `flexpyirt.experimental` from the same per-person quantity
+evaluated at the posterior draws.
+
+### 54.1 Why the marginal likelihood
+
+A latent variable model has two likelihoods for person $i$: the conditional
+$p(\mathbf y_i\mid\theta_i,\boldsymbol\eta)$ and the marginal
+
+$$
+p(\mathbf y_i\mid\boldsymbol\eta)=\int p(\mathbf y_i\mid\theta,\boldsymbol\eta)\,g(\theta\mid\boldsymbol\eta)\,d\theta .
+$$
+
+A criterion built on the conditional likelihood measures the prediction of new responses of *the same
+persons*; its effective number of parameters grows with $N$ and the Pareto $\hat k$ of PSIS-LOO gets worse.
+Prediction for *new persons* needs the marginal likelihood (Merkle, Furr & Rabe-Hesketh, 2019; Luo et al.,
+2026, as summarized in #400). Every criterion of flexpyirt therefore uses the marginal likelihood, and no
+function computes a criterion from saved $\theta_i$.
+
+### 54.2 Kernel: `_core.pattern_loglik`
+
+```python
+def pattern_loglik(prob, eta, *, nodes=None, node_log_base=None) -> Array  # (P,)
+```
+
+$$
+\ell_p(\boldsymbol\eta)=\log\sum_q w_{g(p)q}(\boldsymbol\eta)\prod_jP_j(y_{pj}\mid\boldsymbol\theta_q,\boldsymbol\eta),
+$$
+
+the row-wise `logsumexp` of `_log_joint` (§4.2), one value per compiled pattern.
+`marginal_loglik` is now $\sum_pc_p\ell_p$ of this function (the same operations as before, so no number
+changes).
+
+- Pure and jit-compatible; no Python branch depends on `eta`, so `jax.vmap` over a stack of parameter vectors
+  gives the $S\times P$ matrix that stage 2 needs.
+- `nodes` (`(Q,)` for one factor of a one-dimensional problem as compiled, else `(Q, D)`; the shape of
+  `prob.nodes`) and `node_log_base` (`(Q,)`, §15.44: 0 for an equispaced grid) replace the grid of the
+  compiled problem. Both must be given together. The latent weights are evaluated and normalized on the grid
+  passed, as in the fit (§4.9).
+- Another grid is refused (`ValueError`, a programming error in the Core) for an empirical histogram, whose
+  weights exist only on the fitted grid, and for bifactor and two-tier problems, whose grids are inside the
+  reduction (§17.1).
+- Padding rows (count 0) return an unspecified finite value; callers index real patterns only.
+
+### 54.3 Result layer: `FitResult.person_loglik`
+
+```python
+FitResult.person_loglik(data, *, group=None, covariates=None, item_names=None) -> np.ndarray  # (N,)
+```
+
+Element $i$ is $\log p(\mathbf y_i\mid\hat{\boldsymbol\eta})$ of row $i$ of `data`: the kernel on the
+compiled patterns, expanded with the compiler's `inverse` index.
+
+Decisions:
+
+1. **Name.** `person_loglik`, next to `person_fit`; `loglik` is the name the API already uses
+   (`FitResult.loglik`). mirt has no function of this kind, so there is no mirt name to map.
+2. **`data` is an argument.** A `FitResult` does not keep the responses (as `score`, `item_fit` and `m2`).
+   With the fitted data the sum equals `loglik`; with other persons the same call gives their log predictive
+   density under the fitted model.
+3. **Multiple groups.** Each person is integrated over the latent distribution of their own group; `group=`
+   is required as in `score`.
+4. **Empirical histogram.** The estimated weights on the fitted grid are $w_{gq}$.
+5. **Latent regression.** `covariates=` is required. Person $i$'s prior is
+   $N(\mu_g+\mathbf x_i^\top\boldsymbol\beta,\sigma_g^2)$ normalized on the grid, as in the fit (§34): the
+   value is $\log p(\mathbf y_i\mid\mathbf x_i,\hat{\boldsymbol\eta})$, which predicts a new person with known
+   covariates.
+6. **Sampling weights.** The vector is not weighted: element $i$ is the log marginal likelihood of person $i$
+   whatever their weight, and $\ell=\sum_iw_i\ell_i$ (§17.4). The method takes no `weights=`. A row with
+   weight 0 has a value although the fit did not use it.
+7. **Rows that are all missing.** The value is $\log\sum_qw_{gq}=0$: the row carries no information, and it
+   adds nothing to `loglik` either. It is not NaN, so sums need no special case.
+8. **Fixed quasi-Monte Carlo grid (`Quadrature.qmc`).** The result carries the points and the proposal of the
+   last stage, so the grid is reproduced and the sum equals `loglik`.
+9. **Adaptive QMC (`Quadrature.adaptive_qmc`).** Not supported yet (`SpecificationError`): each pattern has
+   its own nodes (§42.5) and the blocks of `_adaptive` do not keep the index back to the rows.
+10. **MH-RM and SOMALA.** Evaluated on the quadrature of the result, which is the one that
+    `loglik="quadrature"` used; the sum then equals `loglik`. With `loglik="importance"` the reported
+    `loglik` is a Monte Carlo estimate and with `loglik=None` it is NaN: the vector is still the quadrature
+    value and its sum is not expected to equal the reported number. If the grid is too large for the number
+    of factors, the compiler raises as it does for `score`.
+11. **MAP fits.** The vector is the likelihood at the MAP estimate, without the prior (as `loglik`). No
+    warning: the warning belongs to the criteria, which assume a maximum of the likelihood.
+12. **Rotated results** (§41.7) have the same likelihood; the method works on them as `score` does.
+13. **Precision.** `@full_precision` like the other post-fit methods (§44).
+14. **Nothing is stored.** The vector is computed on demand; the JSON schema does not change.
+
+### 54.4 Information criteria
+
+`_criteria.information_criteria(loglik, k, n)` is the only definition (moved from `_dif`; `compare_fits`,
+`FitResult.dif()` and the properties of `FitResult` use it):
+
+$$
+\mathrm{AIC}=-2\ell+2k,\quad \mathrm{SABIC}=-2\ell+k\log\frac{N+2}{24},\quad
+\mathrm{HQ}=-2\ell+2k\log\log N,\quad \mathrm{BIC}=-2\ell+k\log N
+$$
+
+(Akaike, 1974; Sclove, 1987; Hannan & Quinn, 1979; Schwarz, 1978; mirt's definitions, §16.2).
+
+- `FitResult.sabic` and `FitResult.hq` are added next to `aic` and `bic`, so that a single fit reports the
+  four numbers of a `compare_fits` row.
+- $k$ is `n_params`: free parameters after equality constraints, with the empirical-histogram weights counted
+  as in §4.8 and §15.35, and the coefficients of an item design in place of the item parameters they determine
+  (§39).
+- $N$ is `n_obs`; for a fit with sampling weights it is the sum of the weights, for SABIC and HQ as for BIC
+  (§17.4).
+- All four warn with `FlexpyirtWarning` under MAP: the likelihood is evaluated at the posterior mode, not at
+  its maximum.
+
+### 54.5 Stage 2: WAIC and PSIS-LOO for the Gibbs samplers (not implemented)
+
+- For each posterior draw $\boldsymbol\eta^{(s)}$ (item parameters and the parameters of the latent
+  distribution), $\ell_{si}=\log\sum_qw_q(\boldsymbol\eta^{(s)})\,p(\mathbf y_i\mid\theta_q,\boldsymbol\eta^{(s)})$:
+  `jax.vmap` of `pattern_loglik` over the draws, on a grid passed through `nodes=` (a fixed grid first; a grid
+  centered and scaled per person by the draws of $\theta_i$ is a later option).
+- The sampler's parameters have to be written as the `eta` of a compiled problem in which every item and
+  latent parameter is free. The probit samplers need a normal-ogive item kernel for this.
+- lppd, $p_\text{WAIC}$ and PSIS-LOO come from the $S\times N$ matrix (ArviZ's `log_likelihood` group, so
+  that `az.waic` / `az.loo` and the Pareto $\hat k$ diagnostics apply).
+- Later: Bayes factors by bridge sampling of the structural parameters with the latent variables integrated
+  out first; grids for many factors; mixture IRT.
+
+### 54.6 Validation (V107)
+
+- The vector against an independent NumPy quadrature for a 2PL with missing responses, a two-group 2PL, an
+  empirical histogram, a GRM, a latent regression and a two-factor model; its sum (weighted where weights
+  apply) against `FitResult.loglik`.
+- For a 1-D 2PL with fixed parameters the marginal log-likelihood converges as the number of quadrature
+  points grows (the differences between successive grids decrease and vanish to rounding).
+- `loglik`, `aic`, `sabic`, `hq` and `bic` of single fits against mirt's `anova()` (the V54 references:
+  dichotomous, polytomous and two-group cases).
+
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
@@ -12586,6 +12721,8 @@ means come from the existing Gibbs samplers (§43.13).
 - McLachlan, G. J., & Peel, D. (2000). *Finite Mixture Models*. Wiley.
 - Metropolis, N., Rosenbluth, A. W., Rosenbluth, M. N., Teller, A. H., & Teller, E. (1953). Equation of state calculations by fast computing machines. *Journal of Chemical Physics*, 21(6), 1087–1092.
 - Meade, A. W. (2010). A taxonomy of effect size measures for the differential functioning of items and scales. *Journal of Applied Psychology*, 95(4), 728–743.
+- Luo, Dong, Liu, Liu, & Merkle (2026; initials not checked, cited from #400). Bayesian evaluation for latent variable models: A tutorial on computing information criteria and Bayes factors with the R package bleval. *Psychological Methods*. https://doi.org/10.1037/met0000852
+- Merkle, E. C., Furr, D., & Rabe-Hesketh, S. (2019). Bayesian comparison of latent variable models: Conditional versus marginal likelihoods. *Psychometrika*, 84(3), 802–829.
 - Mislevy, R. J. (1984). Estimating latent distributions. *Psychometrika*, 49(3), 359–381.
 - Mislevy, R. J. (1985). Estimation of latent group effects. *Journal of the American Statistical Association*, 80(392), 993–997.
 - Mislevy, R. J. (1986). Bayes modal estimation in item response models. *Psychometrika*, 51, 177–195.
