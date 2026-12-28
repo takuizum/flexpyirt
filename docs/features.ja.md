@@ -18,6 +18,8 @@ flexpyirt でできることを、分野ごとにまとめる。最後の列の�
 | 探索的因子モデル | すべての項目がすべての因子に負荷する 2〜9 因子のモデル（`Model.with_exploratory_factors()`。2PL・3PL・4PL・GRM・GPCM・名義反応モデルの項目）。mirt と同じ階段状の制約で識別する。解析的回転（`FitResult.loadings()`、`FitResult.rotate()`、`rotate()`: varimax・quartimax・oblimin・quartimin・geomin・target・promax）後の標準化負荷量とそのデルタ法 SE。mirt の探索的推定と GPArotation と照合済み | ✓ |
 | 潜在回帰 | 潜在特性を個人の共変量に回帰する（`Model.with_latent_regression()`、`fit(..., covariates=...)`）。1 次元モデルと確認的 2–3 因子モデル、多母集団、すべての `se`、推定後の統計量に対応 | ✓ |
 | 項目デザイン | 項目パラメタを項目特徴の線形関数にする。Rasch 項目の線形ロジスティックテストモデルと、その 2PL・多値の版（`Model.with_item_design()`、`FitResult.item_design`）。多母集団と標本ウェイトにも対応 | ✓ |
+| テストレットのコピュラ | $\theta$ を与えたときのテストレット内の項目の残差依存をコピュラで表す（`Model.with_copula()`。`flexpyirt.copulas` の Frank・Cook–Johnson・境界混合・Gumbel–Hougaard）。項目反応関数は変わらない。2 値と順序のある項目、すべての潜在分布、多母集団、確認的・双因子・two-tier モデルに対応。依存パラメタとその SE、Kendall の $\tau$（`FitResult.copulas`）。スコア、適合度、情報量、等化、シミュレーションもテストレットを考慮する。推定は 2 値項目・単一群で sirt の `rasch.copula2()` と、そのほかは R での再計算または全反応パターンの数え上げと照合済み | ✓ |
+| 因子コピュラ | 項目と潜在特性を 2 変量の正規・$t$・Frank・Gumbel・生存 Gumbel コピュラで結ぶ項目モデル（`flexpyirt.factor_copula.FactorCopula`）。1 因子または 2 因子の推定、標準誤差、EAP スコア。R の FactorCopula パッケージと照合済み | ✓ |
 | 射影 IRT | 双因子・two-tier・確認的モデルの推定結果の 1 つの因子に射影した 1 次元モデル（`project()`: 周辺最尤法、および Ip, 2010 と Stucky et al., 2013 のロジスティックカーネル近似・正規累積近似） | ✓ |
 | ユーザー定義の項目モデル | 組み込みにない項目モデルを `flexpyirt.items` の `ItemKernel` / `ItemModel` プロトコルに沿って書き、組み込みのモデルと同じように `Model` で使える（推定、標準誤差、スコアリング、適合度、多母集団）。ユーザー定義の 2PL と GRM は組み込みのモデルを再現する | — |
 | 識別性の検査 | 識別できない指定は推定前に `IdentificationError` | — |
@@ -89,9 +91,10 @@ flexpyirt でできることを、分野ごとにまとめる。最後の列の�
 
 - 双因子・two-tier モデルでの $M_2$。双因子・two-tier・多母集団の多次元モデルでの S-X2
 - ウェイト付きの推定結果での項目適合度・$M_2$・局所依存・DIF
+- テストレットのコピュラと、潜在回帰・項目デザイン・探索的モデル・依存パラメタへの事前分布との併用。テストレットのある多次元モデルでの S-X2・$M_2$・局所依存
 - 単一群・1 次元・正規潜在分布以外のモデルでのジャックナイフ傾き指標
 
-MH-RM と SOMALA は 1 次元・双因子・two-tier モデル、ほかの潜在分布、事前分布、標本ウェイト、項目デザイン、潜在回帰には使えない。MCEM による推定と
+MH-RM と SOMALA は 1 次元・双因子・two-tier モデル、ほかの潜在分布、事前分布、標本ウェイト、項目デザイン、潜在回帰、テストレットのコピュラには使えない。MCEM による推定と
 認知診断モデルは当面の対象外である。要望は
 [GitHub Issues](https://github.com/takuizum/flexpyirt/issues) へ。
 

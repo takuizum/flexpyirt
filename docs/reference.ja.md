@@ -33,9 +33,10 @@ JAX なしでインストールでき（`pip install flexpyctt`）、64 ビッ�
 - モデル比較とシミュレーション: [`compare_fits`](#compare_fits), [`simulate_responses`](#simulate_responses), [`SimulatedData`](#simulateddata)
 - 分類: [`classification_accuracy`](#classification_accuracy), [`ClassificationResult`](#classificationresult)
 - モデル: [`Model`](#model)
-- 項目モデル: [`TwoPL`](#twopl), [`Rasch`](#rasch), [`ThreePL`](#threepl), [`FourPL`](#fourpl), [`GRM`](#grm), [`GPCM`](#gpcm), [`PCM`](#pcm), [`Nominal`](#nominal)、[ユーザー定義の項目モデル](#ユーザー定義の項目モデル)
+- 項目モデル: [`TwoPL`](#twopl), [`Rasch`](#rasch), [`ThreePL`](#threepl), [`FourPL`](#fourpl), [`GRM`](#grm), [`GPCM`](#gpcm), [`PCM`](#pcm), [`Nominal`](#nominal), [`FactorCopula`](#factorcopula)、[ユーザー定義の項目モデル](#ユーザー定義の項目モデル)
 - 事前分布: [`NormalPrior`](#normalprior), [`LogNormalPrior`](#lognormalprior), [`BetaPrior`](#betaprior), [`LogitNormalPrior`](#logitnormalprior), [`InverseWishartPrior`](#inversewishartprior)
 - 潜在分布: [`Normal`](#normal), [`EmpiricalHistogram`](#empiricalhistogram), [`DavidianCurve`](#davidiancurve), [`NormalMixture`](#normalmixture)
+- テストレットのコピュラ（`flexpyirt.copulas`）: [`Model.with_copula`](#modelwith_copula), [`Frank`](#frank), [`CookJohnson`](#cookjohnson), [`BoundaryMixture`](#boundarymixture), [`GumbelHougaard`](#gumbelhougaard), [`Copula`](#copula)
 - 設定: [`BAEM`](#baem), [`MHRM`](#mhrm), [`SOMALA`](#somala), [`Quadrature`](#quadrature)
 - 例外と警告: [`flexpyirt.errors`](#flexpyirterrors)
 
@@ -1128,6 +1129,55 @@ res_lltm = fp.fit(lltm, data)
 print(res_lltm.item_design.round(3))
 ```
 
+#### `Model.with_copula`
+
+```text
+model.with_copula(*, testlets, copula=None) -> Model
+```
+
+テストレット内の残差依存を加える（[ガイド 22 節](guide.ja.md#テストレットのコピュラ)）。$\theta$ を与えたときのテストレットの
+項目の同時分布を、累積カテゴリ確率のコピュラにする（Braeken, Tuerlinckx & De Boeck, 2007）。項目反応関数は変わらない。
+テストレットごとに、パラメタ表の潜在分布の行（`item` が `__latent__`）に `delta_<testlet>` が加わり、推定値は
+`FitResult.copulas` に入る。`with_groups()` と組み合わせると群ごとに行ができる。同じ `free_id` を与えると、群やテストレットの間で
+依存が等しくなる。
+
+| 引数 | 型 | 説明 |
+|---|---|---|
+| `testlets` | マッピング | テストレット名 → 項目（項目名の iterable または `str -> bool` の関数）。それぞれ 2 項目以上で、項目が属するテストレットは 1 つまで。すべてのテストレットを 1 回の呼び出しで宣言する |
+| `copula` | [コピュラ](#テストレットのコピュラ) / マッピング、省略可 | 全テストレットに共通のコピュラ族、またはすべてのテストレット名を挙げたマッピング。既定は `Frank()` |
+
+すべての潜在分布、多母集団、`equal_across_items()`、多次元モデルと組み合わせられる。双因子・two-tier モデルでは、
+1 つのテストレットの項目が負荷する特殊因子は合わせて 1 つまで。テストレットのある多次元モデルでは、`item_fit()`・`m2()`・
+`local_dependence()` は `SpecificationError`。推定には Bock–Aitkin EM（`BAEM`）を使う。`MHRM` と `SOMALA` は
+テストレットのコピュラに対応しておらず、現在はエラーを出さずに無視する。
+
+**例外**: `SpecificationError`（2 回目の呼び出し、未知または重複した項目、2 項目未満、2 つのテストレットに属する項目、
+1 つのテストレットの同時反応が 4096 を超える、3 カテゴリ以上の `Nominal` 項目、2 つの特殊因子にまたがるテストレット、
+潜在回帰・項目デザイン・探索的モデルとの併用）。1 つのテストレットに全項目を入れると `IdentificationError`。
+
+**例**
+
+```python
+from flexpyirt.copulas import BoundaryMixture, Frank
+
+testlets = {"passage_1": items[:3], "passage_2": items[6:8]}
+testlet_spec = spec.with_copula(testlets=testlets, copula=Frank())
+data_testlet = fp.simulate_responses(
+    testlet_spec,
+    parameters=bank,
+    dependence={"passage_1": 4.0, "passage_2": 2.0},
+    n_obs=1000,
+    key=jax.random.key(20),
+).responses
+res_testlet = fp.fit(testlet_spec, data_testlet)
+print(res_testlet.copulas.round(3))
+
+mixed_families = spec.with_copula(
+    testlets=testlets, copula={"passage_1": Frank(), "passage_2": BoundaryMixture()}
+)
+print(mixed_families.copulas)
+```
+
 #### `Model.with_groups`
 
 ```text
@@ -1444,6 +1494,55 @@ mirt の `itemtype = "nominal"` と同じ。$\mathrm{ak}_k=k$ に固定すると
 res_nominal = fp.fit(fp.Model.uniform(fp.Nominal(n_categories=4), items=rating_items), ratings)
 print(res_nominal.items[["item", "a", "ak1", "ak2", "d1", "d2", "d3"]].round(3))
 ```
+
+### `FactorCopula`
+
+```text
+FactorCopula(n_categories, link="normal", nu=5.0)
+```
+
+順序のあるカテゴリ `0..n_categories-1` の因子コピュラ項目モデル（Nikoloulopoulos & Joe, 2015;
+[ガイド 22 節](guide.ja.md#因子コピュラ)）。`flexpyirt.factor_copula` から import する。$\theta\sim N(0,1)$ として
+$P(y\le k\mid\theta)=C_{1|2}(\Phi(\tau_{k+1})\mid\Phi(\theta);\delta)$。$C_{1|2}$ は 2 変量コピュラ `link` の条件付き分布である。
+パラメタは `delta` と `tau1` < … < `tau{K-1}`（周辺の累積割合の正規分位点）。表示用の `b` / `bk` 列はない。
+
+| 引数 | 型 | 説明 |
+|---|---|---|
+| `n_categories` | int | カテゴリ数（2 以上） |
+| `link` | `LinkCopula` | `"normal"`（正規累積の段階反応モデル。既定）、`"t"`、`"frank"`、`"gumbel"`、`"survival_gumbel"`。`delta` は、`"normal"` と `"t"` では $\pm0.999$ の範囲の相関、`"frank"` では $[0.0001, 50]$、Gumbel の 2 つでは $[1, 50]$（1 は独立） |
+| `nu` | float | `"t"` リンクの自由度（正の値。推定しない） |
+
+`flexpyirt.factor_copula.LinkCopula` は `link` の型（5 つの名前の `Literal`）。
+2 因子にするには、`Model.with_factors()` に `correlated=False` を渡し、全項目を両方の因子に負荷させる。依存パラメタは `a1` と
+`a2` になる（Krupskii & Joe, 2013）。尤度には極大が複数ありうるので、いくつかの初期値を試す。`link()` はこの項目モデルを
+受け付けない。多母集団・適合度・情報関数は、この項目モデルでは検証していない。
+
+**例外**: カテゴリが 2 未満、未知の `link`、正の有限値でない `nu` は `SpecificationError`。3 因子以上も、モデルを作るときに
+`SpecificationError`。
+
+**例**
+
+```python
+from flexpyirt.factor_copula import FactorCopula
+
+gumbel_spec = fp.Model.uniform(FactorCopula(4, link="gumbel"), items=rating_items)
+res_gumbel = fp.fit(gumbel_spec, ratings)
+print(res_gumbel.items[["item", "delta", "delta_se", "tau1", "tau2", "tau3"]].round(3))
+
+two_factor_copula = gumbel_spec.with_factors(
+    {"first": rating_items, "second": rating_items}, correlated=False
+)
+print(two_factor_copula.parameter_table(ratings).head(5))
+```
+
+#### `flexpyirt.factor_copula.FactorCopulaKernel`
+
+```text
+FactorCopulaKernel(n_categories, link="normal", n_factors=1, nu=5.0)
+```
+
+`FactorCopula` の反応関数（`FactorCopula(...).kernel`）。1 因子または 2 因子の [`ItemKernel`](#ユーザー定義の項目モデル) である。
+`log_prob(theta, params)` は `(Q, n_categories)` の対数確率を返す。閾値が昇順でなければ NaN になる。直接使うことは少ない。
 
 ### ユーザー定義の項目モデル
 
@@ -1952,6 +2051,70 @@ data_mix = fp.simulate_responses(
 ).responses
 res_mix = fp.fit(spec.with_latent(fp.NormalMixture(2)), data_mix, se=None)
 print(res_mix.latent.filter(regex="^(pi|mean|var)_").round(3))
+```
+
+---
+
+## テストレットのコピュラ
+
+[`Model.with_copula`](#modelwith_copula) に渡すコピュラ族。モジュール `flexpyirt.copulas` にある
+（`from flexpyirt.copulas import Frank`）。どれも引数のない frozen dataclass で、依存パラメタ $\delta$ をテストレットごとに 1 つ
+もつ。引数 $u_j$ は $m$ 個の項目の累積カテゴリ確率である。式とその使い方は[理論 21 節](theory.ja.md#21-コピュラモデル)にある。
+
+### `Frank`
+
+```text
+Frank()
+```
+
+$C(u;\delta)=-\frac1\delta\log\Big(1+\frac{\prod_j(e^{-\delta u_j}-1)}{(e^{-\delta}-1)^{m-1}}\Big)$（Frank, 1979）。対称。$\delta\to0$ で独立。sirt の `"frank"`。`name` は `frank`、範囲は $[0.0001, 50]$、初期値は 1.0、Kendall の $\tau$ は $1-\frac4\delta\{1-D_1(\delta)\}$。$D_1$ は Debye 関数。
+
+### `CookJohnson`
+
+```text
+CookJohnson()
+```
+
+$C(u;\delta)=\big(\sum_ju_j^{-\delta}-m+1\big)^{-1/\delta}$（Cook & Johnson, 1981）。Clayton コピュラ。累積確率が小さい側で依存が強い。$\delta\to0$ で独立。sirt の `"cook.johnson"`。`name` は `cook_johnson`、範囲は $[0.0001, 25]$、初期値は 0.5、Kendall の $\tau$ は $\delta/(\delta+2)$。
+
+### `BoundaryMixture`
+
+```text
+BoundaryMixture()
+```
+
+$C(u;\delta)=(1-\delta)\prod_ju_j+\delta\min_ju_j$（Braeken, 2011）。独立（$\delta=0$）と完全な正の依存（$\delta=1$）の混合。sirt の `"bound.mixt"`。`name` は `boundary_mixture`、範囲は $[0, 1]$、初期値は 0.3、Kendall の $\tau$ は $\delta(\delta+2)/3$。
+
+### `GumbelHougaard`
+
+```text
+GumbelHougaard()
+```
+
+$C(u;\delta)=\exp\{-(\sum_j(-\log u_j)^\delta)^{1/\delta}\}$（Nelsen, 2006）。累積確率が 1 に近い側で依存が強い。$\delta=1$ で独立。sirt にはない。`name` は `gumbel_hougaard`、範囲は $[1, 50]$、初期値は 1.5、Kendall の $\tau$ は $1-1/\delta$。
+
+### `Copula`
+
+コピュラ族が満たすプロトコル。
+
+| メンバー | 説明 |
+|---|---|
+| `name` | `copula` 列、パラメタ表、JSON での名前 |
+| `lower`, `upper`, `start` | `delta` の既定の下限・上限と初期値 |
+| `cdf(u, delta)` | 形 `(..., m)` の `u` に対するコピュラ $C(u_1,\dots,u_m;\delta)$ |
+| `kendall_tau(delta)` | 連続な周辺分布をもつ 2 変量コピュラの Kendall の $\tau$ |
+
+`COPULA_FAMILIES` は 4 つの族を `name` で引く辞書。`MIN_ARGUMENT`（`1e-10`）は `cdf` が使う引数の最小値で、これより小さい引数は
+この値に置き換える。
+
+**例**
+
+```python
+from flexpyirt.copulas import COPULA_FAMILIES
+
+u = jax.numpy.array([0.3, 0.6])
+for name, family in COPULA_FAMILIES.items():
+    print(name, float(family.cdf(u, family.start)), float(family.kendall_tau(family.start)))
 ```
 
 ---

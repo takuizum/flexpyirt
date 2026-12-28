@@ -27,7 +27,8 @@ flexpyirt で IRT モデルを指定・推定・解釈する手順をまとめ�
 19. [DETECT](#19-detect)
 20. [ユーザー定義の項目モデル](#20-ユーザー定義の項目モデル)
 21. [古典的項目分析](#21-古典的項目分析)
-22. [エラーと警告](#22-エラーと警告)
+22. [コピュラモデル](#22-コピュラモデル)
+23. [エラーと警告](#23-エラーと警告)
 
 ## 1. 準備
 
@@ -2592,7 +2593,165 @@ print(options[options["item"] == items[0]].round(3))
   （`point_biserial`）が負になる。正答はその逆になるはず。この例では誤答を無作為に選ばせたので、同じ項目の誤答
   選択肢どうしは似た値になる。
 
-## 22. エラーと警告
+## 22. コピュラモデル
+
+flexpyirt には、コピュラを使うモデルが 2 つある。目的は異なる。
+
+- **テストレットのコピュラ**（`Model.with_copula()`）は、ふつうの IRT モデルに、テストレットの項目どうしの依存を
+  加える。同じ文章や問題文を共有する項目があるときに使う。
+- **因子コピュラ**（`FactorCopula`）は、項目と潜在特性を結ぶロジスティック曲線を置き換える。項目間の関連が尺度の
+  片側で強いときに使う。
+
+式は[理論 21 節](theory.ja.md#21-コピュラモデル)にある。
+
+### テストレットのコピュラ
+
+同じ文章についての項目は、$\theta$ で説明できる以上に似た反応になりやすい。局所独立を仮定するモデルは、その項目の傾きと
+得点の精度を過大に見積もる。`.with_copula()` は各項目の反応関数をそのままにする。したがって `a`・`d`・`b` の意味は
+変わらない。そのうえで、$\theta$ を与えたときのテストレット内の項目をコピュラで結ぶ（Braeken, Tuerlinckx & De Boeck,
+2007）。依存パラメタ $\delta$ はテストレットごとに 1 つ。コピュラ族は `flexpyirt.copulas` にある。
+
+次の例では、項目が依存する 2 つの文章をシミュレーションし、コピュラなしとありのモデルを当てはめる。
+
+```python
+from flexpyirt import reliability
+from flexpyirt.copulas import Frank
+
+cop_items = [f"c{j:02d}" for j in range(1, 11)]
+cop_bank = pd.DataFrame(
+    {
+        "item": cop_items,
+        "a": [1.2, 1.5, 1.0, 1.4, 1.1, 1.3, 0.9, 1.6, 1.2, 1.0],
+        "d": np.linspace(-1.2, 1.2, 10),
+    }
+)
+independent_spec = Model.uniform(TwoPL(), items=cop_items)
+cop_spec = independent_spec.with_copula(
+    testlets={"passage1": cop_items[:3], "passage2": cop_items[5:7]}, copula=Frank()
+)
+cop_df = simulate_responses(
+    cop_spec,
+    parameters=cop_bank,
+    dependence={"passage1": 4.0, "passage2": 2.0},  # テストレットごとの delta
+    n_obs=2000,
+    key=jax.random.key(40),
+).responses
+
+res_ind = fit(independent_spec, cop_df)
+res_cop = fit(cop_spec, cop_df)
+print(res_cop.copulas.round(3))
+print(
+    pd.DataFrame(
+        {
+            "item": cop_items,
+            "true": cop_bank["a"],
+            "independent": res_ind.items["a"],
+            "copula": res_cop.items["a"],
+        }
+    ).round(2)
+)
+print(res_ind.bic, res_cop.bic)
+print(reliability(res_ind).round(3), reliability(res_cop).round(3))
+ld_cop = res_cop.local_dependence(cop_df).pairs
+print(ld_cop.sort_values("x2", ascending=False)[["item_i", "item_j", "x2", "p_x2"]].head(3))
+```
+
+- **結果の読み方。** `FitResult.copulas` はテストレットごとに 1 行で、`delta` とその SE、`kendall_tau` を返す。`kendall_tau` は
+  `delta` を 0（独立）から 1 の尺度に直した値で、コピュラ族の間で比べられる。連続な周辺分布をもつコピュラの $\tau$ であり、
+  反応の $\tau$ ではない。この例では、独立を仮定すると `passage1` の項目の傾きは 2.0〜2.4（真値は 1.0〜1.5）、
+  信頼性は 0.75 になる。コピュラを入れると傾きは 1.1〜1.3 に戻り、信頼性は 0.69 になる。
+- **コピュラ族の選び方。** `Frank()`（既定）は対称。`CookJohnson()` と `GumbelHougaard()` は、累積確率の片側で依存が強い。
+  `CookJohnson()` は累積確率が小さい側、`GumbelHougaard()` は 1 に近い側である。`BoundaryMixture()` は独立と完全な依存の混合。
+  どれもテストレットあたりのパラメタは 1 つなので、`loglik` をそのまま比べられる。`copula=` にはテストレット名からコピュラ族への
+  マッピングも渡せる。
+- **独立モデルとの比較。** 独立はパラメタ空間の境界にあるので、`compare_fits()` の尤度比検定の $p$ 値は保守的になる
+  （警告が出る。テストレットが 1 つなら半分にする）。AIC か BIC、または独立モデルの LD $X^2$ を使う。
+- **説明しきれない依存。** テストレット内のペアでは、`local_dependence()` の LD $X^2$ / $G^2$ はコピュラを含むモデルから計算する。
+  大きな値は、コピュラがとらえていない依存を示す。Q3 は残差の相関で、コピュラを考慮しないので、テストレットの中では
+  大きいままになる。
+- **境界の依存パラメタ。** `delta` が下限にあれば、そのテストレットは何も加えていない（または項目が負に依存していて、
+  これらのコピュラ族では表せない）。`fit()` は警告を出す。このとき SE は信頼できない。
+- **特殊因子かコピュラか。** 双因子モデル（[14 節](#双因子モデル)）は、同じ依存をもう 1 つの特性で表す。その傾きは
+  特殊因子も与えたときのものだが、コピュラでは項目パラメタが $\theta$ だけの尺度にとどまる。同じ項目に両方を使うのは
+  避ける。同じ依存を取り合い、`delta` がうまく定まらない。
+
+**テストレットのコピュラで使えるもの。** すべての潜在分布の 1 次元モデル、単一群と多母集団（`delta` は群ごと。
+ParameterTable で同じ `free_id` を与えると共通になる）、等値制約、欠測、順序のあるカテゴリの項目（1 つのテストレットに
+異なる項目モデルが混ざってもよい）。すべてのスコアリング、標準誤差（`"oakes"`・`"hessian"`・`"sandwich"`・`"crossprod"`）、
+項目と受検者の適合度、$M_2$、情報量、信頼性、合計得点、等化、分類、`jsi()`、シミュレーション、JSON がテストレットを考慮する
+（それぞれの制限は、テストレットがないときと同じ）。例外は受検者の infit / outfit の $z$ 値で、依存を考慮しない。
+テストレットの情報量は項目の情報量の和を置き換えるので、`test_information()` は `item_information()` の列の和にならない。
+
+多次元モデルにもテストレットを置ける。`.with_factors()` では、テストレットにどの因子の項目を入れてもよい。双因子・two-tier
+モデルでは、項目が 1 つの特殊因子の中に収まっていなければならない（特殊因子のない項目は加えてよい）。推定、EAP スコア、
+情報量が使え、`.with_factors()` では MAP・ML・WLE・PV のスコアも使える。
+
+**制限。** 項目が属するテストレットは 1 つまで。テストレットには 2 項目以上が必要で、1 つのテストレットに全項目を入れることは
+できない。同時反応の数は 4096 まで（2 値なら 12 項目、4 カテゴリなら 6 項目）。対応していないもの: 3 カテゴリ以上の `Nominal`
+項目、潜在回帰、項目デザイン、探索的モデル、`delta` への事前分布、`MHRM()`・`SOMALA()` による推定。テストレットのある
+多次元モデルでは、S-X2・$M_2$・`local_dependence()` も使えない。多くは `SpecificationError` になるが、`MHRM()` と
+`SOMALA()` は現在、エラーを出さずにコピュラを無視する。既定の `BAEM()` を使う。
+
+### 因子コピュラ
+
+因子コピュラモデル（Nikoloulopoulos & Joe, 2015）でも、ふつうの IRT と同じく、$\theta$ を与えると項目は独立である。
+ただし、各項目と $\theta$ を 2 変量コピュラで結ぶ。コピュラの選択は、項目と特性の結びつきが尺度のどこで最も強いかを表す。
+
+| `link` | 依存の形 | `delta` の範囲 |
+|---|---|---|
+| `"normal"` | 対称。正規累積の段階反応モデル | $-0.999$〜$0.999$（相関） |
+| `"t"` | 対称で、両端で強い。自由度 `nu` は固定（既定 5） | $-0.999$〜$0.999$ |
+| `"frank"` | 対称で、両端で弱い | $0.0001$〜$50$ |
+| `"gumbel"` | 上側（高いカテゴリ、高い $\theta$）で強い | $1$（独立）〜$50$ |
+| `"survival_gumbel"` | 下側で強い | $1$（独立）〜$50$ |
+
+`FactorCopula(n_categories, link=...)` は `GRM` と同じような項目モデルで、`flexpyirt.factor_copula` から import する。
+
+```python
+from flexpyirt.factor_copula import FactorCopula
+
+fc_items = [f"r{j}" for j in range(1, 7)]
+fc_bank = pd.DataFrame(
+    {
+        "item": fc_items,
+        "delta": [1.5, 1.8, 1.4, 2.0, 1.6, 1.7],
+        "tau1": -1.0,
+        "tau2": 0.0,
+        "tau3": 1.0,
+    }
+)
+fc_spec = Model.uniform(FactorCopula(4, link="gumbel"), items=fc_items)
+fc_df = simulate_responses(
+    fc_spec, parameters=fc_bank, n_obs=1500, key=jax.random.key(41)
+).responses
+
+fc_fits = {
+    link: fit(Model.uniform(FactorCopula(4, link=link), items=fc_items), fc_df)
+    for link in ("normal", "gumbel", "survival_gumbel")
+}
+print({link: round(r.loglik, 1) for link, r in fc_fits.items()})
+res_fc = fc_fits["gumbel"]
+print(res_fc.items[["item", "delta", "delta_se", "tau1", "tau2", "tau3"]].round(3))
+print(res_fc.score(fc_df.iloc[:3], method="EAP").round(3))
+```
+
+- **パラメタ。** `delta` は結びつきの強さで、傾きの位置に入る。閾値 `tau1` < `tau2` < … は正規分布の尺度の値で、
+  $\Phi(\tau_k)$ は母集団のうち $k$ より下のカテゴリの割合である。`b` の列はない。
+- **リンクの選び方。** どのリンクもパラメタ数は同じなので、`loglik` を比べる。この例のデータは Gumbel のリンクから作ったので、
+  それが最もよく当てはまる。項目ごとに違うリンクも使える（`Model.from_items()` でモデルを作る）。
+- **逆転項目。** `"normal"` と `"t"` 以外のリンクは正の依存だけを表す。逆転項目は先に採点を反転しておく。そのままでは `delta` が
+  下限になり、警告が出る。Frank の `delta` が 20 を超えたときも、大きな傾きについての `HeywoodWarning` が出るが、
+  強い依存として正しい値である。
+- **2 因子。** `Model.with_factors({"f1": items, "f2": items}, correlated=False)` で 2 因子モデル（Krupskii & Joe, 2013）を
+  推定する。すべての項目が両方の因子に負荷し、リンクは 2 因子で共通。依存パラメタは `a1` と `a2` になる。尤度には極大が
+  複数ありうる。初期値（ParameterTable の `value` 列）を変えて推定し直し、`loglik` が最も高いものを採る。
+- **確認済みの範囲。** 推定値と対数尤度は、1 因子のモデルと、同じ初期値から始めた 2 因子のモデルで、R の FactorCopula
+  パッケージと一致する（[精度と検証](accuracy.ja.md)）。1 因子では、Oakes と Hessian の標準誤差が互いに一致する。EAP スコアと JSON はどちらでも
+  使える。多母集団、適合度、情報関数、そのほかのメソッドは、この項目モデルでは検証していない。`link()` には使えない。
+- FactorCopula は閾値を標本の割合に固定するが、flexpyirt は `delta` と同時に推定する。FactorCopula の推定値を再現するには、
+  ParameterTable で `tau` の行を固定する。
+
+## 23. エラーと警告
 
 | 種類 | いつ出るか |
 |---|---|
@@ -2631,6 +2790,7 @@ except SpecificationError as e:
 - Bock, R. D., & Aitkin, M. (1981). Marginal maximum likelihood estimation of item parameters: Application of an EM algorithm. *Psychometrika*, 46, 443–459.
 - Bock, R. D., & Mislevy, R. J. (1982). Adaptive EAP estimation of ability in a microcomputer environment. *Applied Psychological Measurement*, 6(4), 431–444.
 - Braeken, J., & van Assen, M. A. L. M. (2017). An empirical Kaiser criterion. *Psychological Methods*, 22(3), 450–466.
+- Braeken, J., Tuerlinckx, F., & De Boeck, P. (2007). Copula functions for residual dependency. *Psychometrika*, 72(3), 393–411.
 - Cai, L. (2010). A two-tier full-information item factor analysis model with applications. *Psychometrika*, 75(4), 581–612.
 - Chalmers, R. P. (2012). mirt: A multidimensional item response theory package for the R environment. *Journal of Statistical Software*, 48(6).
 - Chalmers, R. P. (2018). Model-based measures for detecting and quantifying response bias. *Psychometrika*, 83(3), 696–732.
@@ -2657,6 +2817,7 @@ except SpecificationError as e:
 - Kim, S. (2006). A comparative study of IRT fixed parameter calibration methods. *Journal of Educational Measurement*, 43, 355–381.
 - Kim, S., & Lee, W.-C. (2006). An extension of four IRT linking methods for mixed-format tests. *Journal of Educational Measurement*, 43(3), 193–213.
 - Kolen, M. J., & Brennan, R. L. (2014). *Test Equating, Scaling, and Linking: Methods and Practices* (3rd ed.). Springer.
+- Krupskii, P., & Joe, H. (2013). Factor copula models for multivariate data. *Journal of Multivariate Analysis*, 120, 85–101.
 - Lee, W.-C. (2010). Classification consistency and accuracy for complex assessments using item response theory. *Journal of Educational Measurement*, 47(1), 1–17.
 - Li, Y. H., & Lissitz, R. W. (2000). An evaluation of the accuracy of multidimensional IRT linking. *Applied Psychological Measurement*, 24, 115–138.
 - Lorenzo-Seva, U., Timmerman, M. E., & Kiers, H. A. L. (2011). The Hull method for selecting the number of common factors. *Multivariate Behavioral Research*, 46(2), 340–364.
@@ -2669,6 +2830,7 @@ except SpecificationError as e:
 - Mislevy, R. J. (1986). Bayes modal estimation in item response models. *Psychometrika*, 51, 177–195.
 - Mislevy, R. J. (1991). Randomization-based inference about latent variables from complex samples. *Psychometrika*, 56(2), 177–196.
 - Muraki, E. (1992). A generalized partial credit model: Application of an EM algorithm. *Applied Psychological Measurement*, 16, 159–176.
+- Nikoloulopoulos, A. K., & Joe, H. (2015). Factor copula models for item response data. *Psychometrika*, 80(1), 126–150.
 - Oakes, D. (1999). Direct calculation of the information matrix via the EM algorithm. *JRSS B*, 61, 479–482.
 - Ogasawara, H. (2001). Standard errors of item response theory equating/linking by response function methods. *Applied Psychological Measurement*, 25(1), 53–67.
 - Ogasawara, H. (2003). Asymptotic standard errors of IRT observed-score equating methods. *Psychometrika*, 68(2), 193–211.

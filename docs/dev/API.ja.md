@@ -163,12 +163,11 @@ res_ms = fit(spec, df, n_starts=8, key=jax.random.key(0))  # res_ms.starts に�
   群の潜在分布の平均と分散には `Model.latent_prior(*, mean=None, covariance=None, groups=None)`（`NormalPrior` と
   `InverseWishartPrior`。DESIGN §53）。それ以外の潜在分布パラメタへの事前分布は `SpecificationError`。
 
-## 6.4 コピュラ IRT（DESIGN §40。利用者向け文書には一部だけ掲載）
+## 6.4 コピュラ IRT（DESIGN §40）
 
-API リファレンスに載っているのは、ほかの機能と関わる部分だけ: `FitResult.copulas`、`Model.has_copulas`、
-`simulate_responses(..., dependence=)`、テストレットのコピュラを持つモデルのテスト情報量。どちらのモデルの指定方法も
-利用者向け文書には説明がない: `Model.with_copula()` は名前が出るだけで、`flexpyirt.copulas` のクラス、`FactorCopula`
-とそのリンクは出てこない。
+どちらのモデルも利用者向け文書に載せている: ガイド 22 節、理論 21 節、API リファレンスの `Model.with_copula()`、
+`flexpyirt.copulas` のクラス、`FactorCopula`、`FactorCopulaKernel`、`LinkCopula`。それぞれのモジュールから import する
+（トップレベルには再公開しない）。
 
 ```python
 from flexpyirt import Model, TwoPL, fit
@@ -191,13 +190,14 @@ res = fit(spec, df)
 ```
 
 - A のコピュラは `Frank`、`CookJohnson`、`BoundaryMixture`、`GumbelHougaard`（`flexpyirt.copulas`）。単一群・多母集団、
-  1 因子、`Normal` の潜在分布。多母集団では群ごとに `delta_<testlet>` の行があり、パラメタ表で同じ `free_id` を与えると
+  すべての潜在分布、多次元モデル（双因子・two-tier モデルでは、テストレットは 1 つの特殊因子の中に収める）。多母集団では群ごとに `delta_<testlet>` の行があり、パラメタ表で同じ `free_id` を与えると
   群間で等しくなる。
 - A で使える機能と、テストレット内の依存のもとでのそれぞれの定義は DESIGN §40.6 にまとめてある。
   `simulate_responses(spec, parameters=bank, dependence={"passage1": 2.0, ...})` で `Model` からシミュレーションする。
   テストレットの項目の `item_information()` は、その項目の反応だけの情報量。
 - B のリンクは `"normal"`、`"t"`（自由度 `nu` は固定、既定 5）、`"frank"`、`"gumbel"`、`"survival_gumbel"`。1 因子、または
-  `Model.with_factors(...)` で直交する 2 因子（`FactorCopula(n_categories, link=, n_factors=, nu=)`。DESIGN §40.8）。
+  `Model.with_factors(...)` で直交する 2 因子（`FactorCopula(n_categories, link=, nu=)`。DESIGN §40.8）。
+  利用者向け文書には、B の多母集団・適合度・情報関数は検証していないと書いている。
 
 ## 6.5 M3 のあとに加わったもの（名前のみ。実装済みのシグネチャは API リファレンス）
 - 推定: `BAEM(squarem=, anderson=, warmup_dtype=, m_step_scale=, asymptote_m_step=)`、`MHRM(...)`

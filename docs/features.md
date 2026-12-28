@@ -20,6 +20,8 @@ The [user guide](guide.md) shows how to use each feature and the
 | Exploratory factor models | Every item loads on every factor, 2 to 9 factors (`Model.with_exploratory_factors()`; 2PL, 3PL, 4PL, GRM, GPCM and nominal items), identified by mirt's echelon pattern; standardized loadings after an analytic rotation (`FitResult.loadings()`, `FitResult.rotate()`, `rotate()`: varimax, quartimax, oblimin, quartimin, geomin, target, promax) with delta-method standard errors, compared with mirt's exploratory fits and GPArotation | ✓ |
 | Latent regression | The latent trait regressed on person covariates (`Model.with_latent_regression()`, `fit(..., covariates=...)`): unidimensional and confirmatory 2–3 factor models, also with multiple groups, every `se`, and the statistics after the fit | ✓ |
 | Item designs | Item parameters as linear functions of item features: the linear logistic test model for Rasch items and its 2PL and polytomous forms (`Model.with_item_design()`, `FitResult.item_design`), with multiple groups and sampling weights | ✓ |
+| Testlet copulas | Residual dependence between the items of a testlet by a copula given $\theta$ (`Model.with_copula()`; Frank, Cook–Johnson, boundary mixture and Gumbel–Hougaard families of `flexpyirt.copulas`), with the item response functions unchanged: binary and ordered items, every latent distribution, multiple groups, confirmatory, bifactor and two-tier models; dependence parameters with SEs and Kendall's $\tau$ (`FitResult.copulas`); scores, fit statistics, information, equating and simulation take the testlets into account. Estimation is checked against sirt's `rasch.copula2()` for binary items in one group, the other parts against R recomputations or an enumeration of all response patterns | ✓ |
+| Factor copulas | Items linked to the latent trait by a bivariate normal, $t$, Frank, Gumbel or survival Gumbel copula (`flexpyirt.factor_copula.FactorCopula`), with one or two factors: estimation, standard errors, EAP scores; checked against the R package FactorCopula | ✓ |
 | Projective IRT | A unidimensional model on one factor of a bifactor, two-tier or confirmatory fit (`project()`: marginal maximum likelihood, and the logistic-kernel and normal-ogive approximations of Ip, 2010, and Stucky et al., 2013) | ✓ |
 | User-defined item models | Item models that are not built in, written against the `ItemKernel` / `ItemModel` protocols of `flexpyirt.items` and used in a `Model` like the built-in ones (estimation, standard errors, scoring, fit statistics, multiple groups); a user-defined 2PL and GRM reproduce the built-in models | — |
 | Identification checks | Unidentified specifications raise `IdentificationError` before fitting | — |
@@ -91,11 +93,12 @@ The [user guide](guide.md) shows how to use each feature and the
 
 - $M_2$ for bifactor and two-tier models; S-X2 for bifactor, two-tier and multiple-group multidimensional models
 - Item fit, $M_2$, local dependence and DIF for weighted fits
+- With testlet copulas: latent regression, item designs, exploratory models and priors on the dependence parameters; S-X2, $M_2$ and local dependence for multidimensional models
 - The jackknife slope index beyond single-group unidimensional models with a normal latent
   distribution
 
 MH-RM and SOMALA are not available for unidimensional, bifactor or two-tier models, other latent distributions,
-priors, sampling weights, item designs or latent regression; MCEM estimation and cognitive diagnosis models are out
+priors, sampling weights, item designs, latent regression or testlet copulas; MCEM estimation and cognitive diagnosis models are out
 of scope for now. Requests are welcome on
 [GitHub Issues](https://github.com/takuizum/flexpyirt/issues).
 

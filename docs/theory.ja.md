@@ -26,6 +26,7 @@ flexpyirt の背後にある考え方の要点: どんなモデルか、何を�
 18. [探索的因子モデルと回転](#18-探索的因子モデルと回転)
 19. [射影 IRT](#19-射影-irt)
 20. [古典的項目分析](#20-古典的項目分析)
+21. [コピュラモデル](#21-コピュラモデル)
 
 **記法.** 受検者 $i=1,\dots,N$、項目 $j=1,\dots,J$、反応 $y_{ij}\in\{0,\dots,K_j-1\}$、潜在特性 $\theta$
 （多次元モデルではベクトル $\boldsymbol\theta$）、群 $g=1,\dots,G$。$\sigma(z)=1/(1+e^{-z})$ はロジスティック関数。
@@ -946,6 +947,53 @@ $$\omega=1-\frac{\sum_j(1-\lambda_j^2)}{\mathbf 1^\top\mathbf R\,\mathbf 1},$$
 
 ガイド: [21 節](guide.ja.md#21-古典的項目分析)。
 
+## 21. コピュラモデル
+
+コピュラ $C(u_1,\dots,u_m;\delta)$ は、周辺分布が一様な同時分布関数である。与えられた周辺分布を結んで同時分布を作り、依存の
+強さを $\delta$ で表す（Nelsen, 2006; Joe, 2014）。
+
+**テストレット内の残差依存**（Braeken, Tuerlinckx & De Boeck, 2007）。$\theta$ を与えたとき、テストレット $c$ の項目を、累積
+カテゴリ確率のコピュラで結ぶ:
+
+$$P(\mathbf Y_c\le\mathbf y\mid\theta)=C_c\big(F_1(y_1\mid\theta),\dots,F_m(y_m\mid\theta);\delta_c\big),\qquad F_j(k\mid\theta)=\sum_{l\le k}P_{jl}(\theta).$$
+
+同時反応の確率は、$F_j(-1)=0$ として、この関数を長方形の頂点について差し引きしたものになる:
+
+$$P(\mathbf Y_c=\mathbf y\mid\theta)=\sum_{\mathbf s\in\{0,1\}^m}(-1)^{\lvert\mathbf s\rvert}\,C_c\big(F_1(y_1-s_1\mid\theta),\dots,F_m(y_m-s_m\mid\theta);\delta_c\big).$$
+
+テストレットに属さない項目と、異なるテストレットは、$\theta$ を与えると独立である。周辺確率は $P_{jk}(\theta)$ のままなので、項目
+パラメタの意味は局所独立のときと変わらない。双因子モデル（[13 節](#13-双因子モデルと-two-tier-モデル)）の傾きは特殊因子も
+与えたときのもので、この点が異なる。欠測では $F_j=1$ とする。これで、その項目はコピュラから外れる。コピュラ族は次のとおり:
+
+| コピュラ族 | $C(u_1,\dots,u_m;\delta)$ | 範囲 | 独立 |
+|---|---|---|---|
+| `Frank` (Frank, 1979) | $-\frac1\delta\log\Big(1+\frac{\prod_j(e^{-\delta u_j}-1)}{(e^{-\delta}-1)^{m-1}}\Big)$ | $\delta>0$ | $\delta\to0$ |
+| `CookJohnson` (Cook & Johnson, 1981) | $\big(\sum_ju_j^{-\delta}-m+1\big)^{-1/\delta}$ | $\delta>0$ | $\delta\to0$ |
+| `BoundaryMixture` (Braeken, 2011) | $(1-\delta)\prod_ju_j+\delta\min_ju_j$ | $0\le\delta\le1$ | $\delta=0$ |
+| `GumbelHougaard` (Nelsen, 2006) | $\exp\{-(\sum_j(-\log u_j)^\delta)^{1/\delta}\}$ | $\delta\ge1$ | $\delta=1$ |
+
+**推定.** E ステップでは、テストレットを、同時反応をカテゴリとする 1 つの項目として扱う。M ステップでは、その項目のパラメタと
+$\delta_c$ を同時に最大化する。テストレットの情報量は同時反応の情報量
+$I_c(\theta)=\sum_{\mathbf y}P_{c\mathbf y}(\partial\log P_{c\mathbf y}/\partial\theta)^2$ で、テスト情報量では項目についての和を
+置き換える。独立は $\delta_c$ の範囲の境界にある。そのため、テストレットが 1 つのとき、独立モデルに対する尤度比統計量は
+$\chi^2_1$ ではなく $\tfrac12\chi^2_0+\tfrac12\chi^2_1$ に従う（Self & Liang, 1987）。
+
+**因子コピュラ**（Nikoloulopoulos & Joe, 2015）。このモデルでは、潜在変数 $V\sim U(0,1)$ を与えると項目は独立で、各項目を 2 変量
+コピュラで $V$ と結ぶ。周辺の累積割合を $a_{jk}=P(Y_j\le k)$ として、
+
+$$P(Y_j\le k\mid V=v)=\frac{\partial C_j(a_{jk},v;\delta_j)}{\partial v},\qquad v=\Phi(\theta),\quad\theta\sim N(0,1).$$
+
+flexpyirt は $\delta_j$ と閾値 $\tau_{j,k+1}=\Phi^{-1}(a_{jk})$ を推定する。2 変量正規コピュラなら、正規累積の段階反応モデル
+$P(Y_j\le k\mid\theta)=\Phi\big((\tau_{j,k+1}-\rho_j\theta)/\sqrt{1-\rho_j^2}\big)$ になる。裾の依存は、Gumbel コピュラでは
+上側、生存 Gumbel コピュラでは下側、$t$ コピュラでは両側にあり、Frank コピュラにはない。独立な潜在変数が 2 つのとき（Krupskii &
+Joe, 2013）は、1 つ目のコピュラの結果に 2 つ目のコピュラを適用する。2 つの条件付き分布を $C_{j|1}$、$C_{j|2}$ と書くと、
+
+$$P(Y_j\le k\mid v_1,v_2)=C_{j|2}\big(C_{j|1}(a_{jk}\mid v_1;\delta_{j1})\mid v_2;\delta_{j2}\big).$$
+
+したがって 2 つの因子は交換できない。正規以外のリンクでは、回転してもモデルが変わらないという不定性もない。
+
+ガイド: [22 節](guide.ja.md#22-コピュラモデル)。
+
 ## 参考文献
 
 - Anderson, D. G. (1965). Iterative procedures for nonlinear integral equations. *Journal of the ACM*, 12(4), 547–560.
@@ -964,7 +1012,9 @@ $$\omega=1-\frac{\sum_j(1-\lambda_j^2)}{\mathbf 1^\top\mathbf R\,\mathbf 1},$$
 - Bock, R. D., & Mislevy, R. J. (1982). Adaptive EAP estimation of ability in a microcomputer environment. *Applied Psychological Measurement*, 6, 431–444.
 - Bock, R. D., & Zimowski, M. F. (1997). Multiple group IRT. In W. J. van der Linden & R. K. Hambleton (Eds.), *Handbook of Modern Item Response Theory*. Springer.
 - Bock, R. D., Gibbons, R., & Muraki, E. (1988). Full-information item factor analysis. *Applied Psychological Measurement*, 12(3), 261–280.
+- Braeken, J. (2011). A boundary mixture approach to violations of conditional independence. *Psychometrika*, 76(1), 57–76.
 - Braeken, J., & van Assen, M. A. L. M. (2017). An empirical Kaiser criterion. *Psychological Methods*, 22(3), 450–466.
+- Braeken, J., Tuerlinckx, F., & De Boeck, P. (2007). Copula functions for residual dependency. *Psychometrika*, 72(3), 393–411.
 - Braun, H. I., & Holland, P. W. (1982). Observed-score test equating: A mathematical analysis of some ETS equating procedures. In P. W. Holland & D. B. Rubin (Eds.), *Test Equating* (pp. 9–49). Academic Press.
 - Browne, M. W. (1972). Orthogonal rotation to a partially specified target. *British Journal of Mathematical and Statistical Psychology*, 25(1), 115–120.
 - Cai, L. (2010a). A two-tier full-information item factor analysis model with applications. *Psychometrika*, 75(4), 581–612.
@@ -977,6 +1027,7 @@ $$\omega=1-\frac{\sum_j(1-\lambda_j^2)}{\mathbf 1^\top\mathbf R\,\mathbf 1},$$
 - Chalmers, R. P., Pek, J., & Liu, Y. (2017). Profile-likelihood confidence intervals in item response theory models. *Multivariate Behavioral Research*, 52(5), 533–550.
 - Chen, W.-H., & Thissen, D. (1997). Local dependence indexes for item pairs using item response theory. *Journal of Educational and Behavioral Statistics*, 22(3), 265–289.
 - Christensen, K. B., Makransky, G., & Horton, M. (2017). Critical values for Yen's Q3: Identification of local dependence in the Rasch model using residual correlations. *Applied Psychological Measurement*, 41(3), 178–194.
+- Cook, R. D., & Johnson, M. E. (1981). A family of distributions for modelling non-elliptically symmetric multivariate data. *JRSS B*, 43(2), 210–218.
 - Cronbach, L. J. (1951). Coefficient alpha and the internal structure of tests. *Psychometrika*, 16(3), 297–334.
 - Davison, A. C., & Hinkley, D. V. (1997). *Bootstrap Methods and Their Application*. Cambridge University Press.
 - De Boeck, P., & Wilson, M. (Eds.). (2004). *Explanatory Item Response Models: A Generalized Linear and Nonlinear Approach*. Springer.
@@ -990,6 +1041,7 @@ $$\omega=1-\frac{\sum_j(1-\lambda_j^2)}{\mathbf 1^\top\mathbf R\,\mathbf 1},$$
 - Firth, D. (1993). Bias reduction of maximum likelihood estimates. *Biometrika*, 80, 27–38.
 - Fischer, G. H. (1973). The linear logistic test model as an instrument in educational research. *Acta Psychologica*, 37(6), 359–374.
 - Fischer, G. H., & Ponocny, I. (1994). An extension of the partial credit model with an application to the measurement of change. *Psychometrika*, 59(2), 177–192.
+- Frank, M. J. (1979). On the simultaneous associativity of $F(x, y)$ and $x + y - F(x, y)$. *Aequationes Mathematicae*, 19, 194–226.
 - Garrido, L. E., Abad, F. J., & Ponsoda, V. (2013). A new look at Horn's parallel analysis with ordinal variables. *Psychological Methods*, 18(4), 454–474.
 - Gibbons, R. D., & Hedeker, D. R. (1992). Full-information item bi-factor analysis. *Psychometrika*, 57(3), 423–436.
 - Glas, C. A. W. (1998). Detection of differential item functioning using Lagrange multiplier tests. *Statistica Sinica*, 8(3), 647–667.
@@ -1020,11 +1072,13 @@ $$\omega=1-\frac{\sum_j(1-\lambda_j^2)}{\mathbf 1^\top\mathbf R\,\mathbf 1},$$
 - Jennrich, R. I. (2002). A simple general method for oblique rotation. *Psychometrika*, 67(1), 7–19.
 - Jennrich, R. I., & Sampson, P. F. (1966). Rotation for simple loadings. *Psychometrika*, 31(3), 313–323.
 - Jewsbury, P. A., Nydick, S. W., Liao, M., & Chen, S. (2026). Bayesian consensus calibration of continuously evolving IRT item banks. arXiv:2609.13590.
+- Joe, H. (2014). *Dependence Modeling with Copulas*. Chapman & Hall/CRC.
 - Kaiser, H. F. (1958). The varimax criterion for analytic rotation in factor analysis. *Psychometrika*, 23(3), 187–200.
 - Kim, S. (2006). A comparative study of IRT fixed parameter calibration methods. *Journal of Educational Measurement*, 43, 355–381.
 - Kim, S., & Lee, W.-C. (2006). An extension of four IRT linking methods for mixed-format tests. *Journal of Educational Measurement*, 43, 193–213.
 - Kolen, M. J., & Brennan, R. L. (2014). *Test Equating, Scaling, and Linking* (3rd ed.). Springer.
 - Kopf, J., Zeileis, A., & Strobl, C. (2015). Anchor selection strategies for DIF analysis: Review, assessment, and new approaches. *Educational and Psychological Measurement*, 75(1), 22–56.
+- Krupskii, P., & Joe, H. (2013). Factor copula models for multivariate data. *Journal of Multivariate Analysis*, 120, 85–101.
 - Le Cam, L. (1960). An approximation theorem for the Poisson binomial distribution. *Pacific Journal of Mathematics*, 10(4), 1181–1197.
 - Lee, W.-C. (2010). Classification consistency and accuracy for complex assessments using item response theory. *Journal of Educational Measurement*, 47(1), 1–17.
 - Li, Y. H., & Lissitz, R. W. (2000). An evaluation of the accuracy of multidimensional IRT linking. *Applied Psychological Measurement*, 24, 115–138.
@@ -1049,6 +1103,8 @@ $$\omega=1-\frac{\sum_j(1-\lambda_j^2)}{\mathbf 1^\top\mathbf R\,\mathbf 1},$$
 - Mislevy, R. J. (1991). Randomization-based inference about latent variables from complex samples. *Psychometrika*, 56, 177–196.
 - Muraki, E. (1992). A generalized partial credit model: Application of an EM algorithm. *Applied Psychological Measurement*, 16, 159–176.
 - Nandakumar, R., & Stout, W. (1993). Refinements of Stout's procedure for assessing latent trait unidimensionality. *Journal of Educational Statistics*, 18(1), 41–68.
+- Nelsen, R. B. (2006). *An Introduction to Copulas* (2nd ed.). Springer.
+- Nikoloulopoulos, A. K., & Joe, H. (2015). Factor copula models for item response data. *Psychometrika*, 80(1), 126–150.
 - Oakes, D. (1999). Direct calculation of the information matrix via the EM algorithm. *JRSS B*, 61, 479–482.
 - Ogasawara, H. (2001). Standard errors of item response theory equating/linking by response function methods. *Applied Psychological Measurement*, 25, 53–67.
 - Ogasawara, H. (2003). Asymptotic standard errors of IRT observed-score equating methods. *Psychometrika*, 68(2), 193–211.
@@ -1075,6 +1131,7 @@ $$\omega=1-\frac{\sum_j(1-\lambda_j^2)}{\mathbf 1^\top\mathbf R\,\mathbf 1},$$
 - Samejima, F. (1969). Estimation of latent ability using a response pattern of graded scores. *Psychometrika Monograph*, 17.
 - Schilling, S., & Bock, R. D. (2005). High-dimensional maximum marginal likelihood item factor analysis by adaptive quadrature. *Psychometrika*, 70(3), 533–555.
 - Sclove, S. L. (1987). Application of model-selection criteria to some problems in multivariate analysis. *Psychometrika*, 52(3), 333–343.
+- Self, S. G., & Liang, K.-Y. (1987). Asymptotic properties of maximum likelihood estimators and likelihood ratio tests under nonstandard conditions. *Journal of the American Statistical Association*, 82(398), 605–610.
 - Sinharay, S. (2016). Asymptotically correct standardization of person-fit statistics beyond dichotomous items. *Psychometrika*, 81(4), 992–1013.
 - Skinner, C. J. (1989). Domain means, regression and multivariate analysis. In C. J. Skinner, D. Holt & T. M. F. Smith (Eds.), *Analysis of Complex Surveys* (pp. 59–87). Wiley.
 - Snijders, T. A. B. (2001). Asymptotic null distribution of person fit statistics with estimated person parameter. *Psychometrika*, 66(3), 331–342.

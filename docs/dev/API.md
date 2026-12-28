@@ -174,13 +174,12 @@ res_ms = fit(spec, df, n_starts=8, key=jax.random.key(0))  # res_ms.starts lists
   (`NormalPrior` and `InverseWishartPrior`; DESIGN §53). Priors on other latent-distribution parameters
   raise `SpecificationError`.
 
-## 6.4 Copula IRT (DESIGN §40; only partly in the user documentation)
+## 6.4 Copula IRT (DESIGN §40)
 
-The API reference covers only what touches other features: `FitResult.copulas`,
-`Model.has_copulas`, `simulate_responses(..., dependence=)` and the test information of a model
-with testlet copulas. The user documentation does not describe how to specify either model:
-`Model.with_copula()` is only named there, and the classes of `flexpyirt.copulas`,
-`FactorCopula` and its links do not appear.
+Both models are in the user documentation: guide section 22, theory section 21, and in the API
+reference `Model.with_copula()`, the classes of `flexpyirt.copulas`, `FactorCopula`,
+`FactorCopulaKernel` and `LinkCopula`. They are imported from their modules (not re-exported at
+the top level).
 
 ```python
 from flexpyirt import Model, TwoPL, fit
@@ -203,7 +202,8 @@ res = fit(spec, df)
 ```
 
 - The copulas of A are `Frank`, `CookJohnson`, `BoundaryMixture` and `GumbelHougaard`
-  (`flexpyirt.copulas`). One or several groups, one factor, `Normal` latent distributions. With
+  (`flexpyirt.copulas`). One or several groups, every latent distribution, and the multidimensional
+  models (in a bifactor or two-tier model a testlet lies within one specific factor). With
   several groups each group has its own `delta_<testlet>` row; the same `free_id` in the parameter
   table makes them equal across groups.
 - DESIGN §40.6 lists what works with A and how each feature is defined under testlet dependence.
@@ -211,7 +211,8 @@ res = fit(spec, df)
   `Model`; `item_information()` of a testlet item is the information of its response alone.
 - The links of B are `"normal"`, `"t"` (degrees of freedom `nu`, fixed; default 5), `"frank"`, `"gumbel"` and
   `"survival_gumbel"`. One factor, or two with `Model.with_factors(...)` and orthogonal factors
-  (`FactorCopula(n_categories, link=, n_factors=, nu=)`; DESIGN §40.8).
+  (`FactorCopula(n_categories, link=, nu=)`; DESIGN §40.8). The user documentation says that
+  multiple groups, fit statistics and information functions are not validated for B.
 
 ## 6.5 Added after M3 (names only; the implemented signatures are in the API reference)
 - Estimation: `BAEM(squarem=, anderson=, warmup_dtype=, m_step_scale=, asymptote_m_step=)`,
