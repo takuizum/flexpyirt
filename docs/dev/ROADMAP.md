@@ -559,17 +559,18 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
 
 ## Model evaluation criteria (DESIGN §54, #400)
 
-- [ ] Stage 1 (marginal maximum likelihood): `FitResult.person_loglik()` (log marginal likelihood of each person,
+- [x] Stage 1 (marginal maximum likelihood): `FitResult.person_loglik()` (log marginal likelihood of each person,
   multiple groups, empirical histogram, latent regression) and `FitResult.sabic` / `hq` next to `aic` / `bic`, from one
   definition of the criteria: the vector against an independent NumPy quadrature, convergence in the number of
-  quadrature points, and the criteria of single fits against mirt `anova()` (V109; ticked when the comparison with
-  mirt passes in the nightly CI).
-- [ ] Stage 2 (Gibbs, experimental): `GibbsResult.person_loglik()` (the draws-by-persons log marginal likelihood:
+  quadrature points, and the criteria of single fits against mirt `anova()` (V109; the comparison with mirt passes in
+  the nightly CI).
+- [x] Stage 2 (Gibbs, experimental): `GibbsResult.person_loglik()` (the draws-by-persons log marginal likelihood:
   `pattern_loglik` mapped over the draws in batches, for every sampler and option, up to 3 factors), `waic()` and
   `psis_loo()` (NumPy), and the `log_likelihood` group of `GibbsResult.to_inference_data(data)`. The matrix against an
-  independent NumPy quadrature, the criteria against ArviZ, and the rough check against the MML fit (V110; ticked when
-  the slow tier passes in the nightly CI). Open: a grid centered and scaled per person, and the issue's "later" list
-  (Bayes factors by bridge sampling, grids for more than 3 factors, mixture IRT).
+  independent NumPy quadrature, `waic()` against its formulas, `psis_loo()` against ArviZ, and the rough check against
+  the MML fit (V110; the slow tier passes in the nightly CI). Not implemented: the issue's optional adaptive grid,
+  centered and scaled per person, and its "later" list (Bayes factors by bridge sampling, grids for more than 3 factors,
+  mixture IRT).
 
 ## Ongoing
 - [ ] Validate against the latest R mirt on GitHub, with a scheduled reference check (#74).
@@ -582,7 +583,9 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
   (240 min) and a per-test timeout (`pytest-timeout`), nightly on `develop` and on release PRs
   (#272; `.github/workflows/ci.yml`). The boxes above that wait for "the nightly CI" are checked
   when the full tier passes. Last review of the boxes: 2026-12-25, against the nightly run of
-  2026-12-24 on `ef3d565` (5,006 passed, 1 skipped: a documentation page that is not on `develop`).
+  2026-12-24 on `ef3d565` (5,006 passed, 1 skipped: a documentation page that is not on `develop`). The
+  two boxes of DESIGN §54 were checked on 2026-12-28 against the nightly run of 2026-12-27 on `fd7579e`; the other
+  boxes were not reviewed again then.
 - [x] EM without the expected-count table for item models linear in $\boldsymbol\theta$ (one group,
   no missing responses; #283, DESIGN §4.2, V104).
 - [x] Six factors with `Quadrature.qmc()` (at least 16,384 points; #283, DESIGN §31 item 10, V105).
