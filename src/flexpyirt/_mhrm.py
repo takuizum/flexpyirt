@@ -809,6 +809,11 @@ def check_mhrm(
     """Raise for options MH-RM (and SOMALA, ``name``) does not support (DESIGN.md §42.1)."""
     from flexpyirt.result import _is_prng_key
 
+    if model.has_copulas:
+        # First: BAEM() also fits the unidimensional and reduced models refused below.
+        raise SpecificationError(
+            f"{name} does not support testlet copulas (with_copula()): use method=BAEM()."
+        )
     if not model.is_multidimensional or model.is_reduced:
         raise SpecificationError(
             f"{name} is for exploratory and confirmatory multidimensional models (not "
@@ -818,10 +823,6 @@ def check_mhrm(
         raise SpecificationError(f"{name} supports a normal latent distribution only.")
     if model.has_item_design or model.has_latent_regression:
         raise SpecificationError(f"{name} does not support item designs or latent regressions.")
-    if model.has_copulas:
-        raise SpecificationError(
-            f"{name} does not support testlet copulas (with_copula()): use method=BAEM()."
-        )
     bad = sorted({m.name for _, m in model.items if m.name not in _ITEM_MODELS})
     if bad:
         raise SpecificationError(

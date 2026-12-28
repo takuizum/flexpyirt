@@ -6684,7 +6684,10 @@ res.copulas  # DataFrame: testlet, copula, delta, delta_se, kendall_tau, kendall
     without a specific factor.
 - Not supported (`SpecificationError`): latent regression, item designs, exploratory models
   (`with_exploratory_factors()`, §41.3), and estimation with `MHRM()` or `SOMALA()`, whose
-  complete-data likelihood assumes local independence (#420).
+  complete-data likelihood assumes local independence (#420). `check_mhrm()` tests this first, so
+  the message names `BAEM()` also for the unidimensional, bifactor and two-tier models that MH-RM
+  refuses anyway (#421). `FactorCopula` (§40.8) is an item model, not a testlet copula: the check
+  of the item models refuses it.
 
 ### 40.4 E-step and expected counts of model A
 
@@ -6838,8 +6841,15 @@ supports without testlets; the multidimensional case is at the end of this secti
 - `link()` and the common-item screening use the marginal parameters only and work unchanged. The
   simulation of the model-based parallel analysis draws from the cell tables.
 
-Nothing in this section raises any more; copula models still raise with latent regression and
-item designs (§40.3).
+- **Refused (decision, 2026-12-28, #421).** Two functions computed silently wrong or incomplete
+  results and now raise `SpecificationError` for a model with testlets:
+  - `project()` (§32). The projected model has no testlets, so its `loglik` left the dependence
+    out, and `"MML"` read the expected counts of the items, which are zero for testlet items (their
+    counts are in `ExpectedCounts.c`), so those items were not fitted.
+  - `dif_effect_sizes(data=)` (§16.22). The RMSD read the same counts and was NaN for testlet
+    items. Without `data` the function uses the margins only and works.
+
+Nothing else in this section raises; copula models still raise with the combinations of §40.3.
 
 **Multidimensional models with testlets** (`with_factors`, `with_bifactor`, `with_two_tier`;
 §40.3). Supported:
@@ -9881,8 +9891,8 @@ existing quadrature grid.
    - **Stage 3:** Louis standard errors, the result (log-likelihood on a quadrature, reflection,
      JSON, summary) and validation (V97).
    The models are those of §42.1 (normal latent distribution; 2PL, GRM, GPCM; confirmatory and
-   exploratory; multiple groups), and the same settings raise `SpecificationError` (`check_mhrm` is
-   shared). `bootstrap()` and `profile_ci()` of a SOMALA fit are item 15.
+   exploratory; multiple groups), and the same settings, testlet copulas included (§40.3), raise
+   `SpecificationError` (`check_mhrm` is shared). `bootstrap()` and `profile_ci()` of a SOMALA fit are item 15.
 2. **The MALA kernel.** Let $\ell_i(\boldsymbol\theta)=\sum_j\log P_j(y_{ij}\mid\boldsymbol\theta;
    \boldsymbol\eta)+\log\phi(\boldsymbol\theta;\boldsymbol\mu,\boldsymbol\Sigma)$ be person $i$'s
    complete-data log-likelihood (one term of the sum in §42.2). The proposal is the Euler–Maruyama

@@ -662,8 +662,9 @@ def dif_effect_sizes(
     Raises
     ------
     SpecificationError
-        For a single-group, multidimensional or weighted fit, unknown groups or items, the
-        reference group as focal, or ``data`` without ``group``.
+        For a single-group, multidimensional or weighted fit, ``data`` with a fit that has
+        testlet copulas (:meth:`Model.with_copula`; the RMSD does not cover them), unknown groups
+        or items, the reference group as focal, or ``data`` without ``group``.
     """
     check_precision()
     res, groups, focal_groups = _effect_groups(result, focal, "dif_effect_sizes()")
@@ -685,6 +686,7 @@ def dif_effect_sizes(
     with_data = data is not None
     if with_data:
         res._require_unweighted("dif_effect_sizes()")
+        model.require_no_copulas("dif_effect_sizes() with data=")
         if group is None:
             raise SpecificationError("dif_effect_sizes() with data= needs group=.")
         y = coerce_responses(data, model, item_names=item_names)

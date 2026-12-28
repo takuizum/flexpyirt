@@ -192,9 +192,10 @@ def fit(
         Metropolis–Hastings Robbins–Monro estimation (Cai, 2010; DESIGN.md §42), which needs
         ``key`` and supports multidimensional normal models (one or more groups) with 2PL, GRM
         and GPCM items, or :class:`SOMALA` for stochastic optimisation by MALA with minibatches
-        (Oka, Chen & Moustaki, 2025; DESIGN.md §46) under the same conditions. With MH-RM and
-        SOMALA, ``quadrature`` is the quadrature of the result (its ``loglik``,
-        scores and other methods; default: the product grid for up to 3 factors,
+        (Oka, Chen & Moustaki, 2025; DESIGN.md §46) under the same conditions. Neither
+        supports testlet copulas (:meth:`Model.with_copula`). With MH-RM and SOMALA,
+        ``quadrature`` is the quadrature of the result (its ``loglik``, scores and other methods;
+        default: the product grid for up to 3 factors,
         :meth:`Quadrature.qmc` for 4–5 and :meth:`Quadrature.adaptive_qmc` beyond) and
         ``se`` is ``"louis"`` (the default ``"oakes"`` is read as ``"louis"``) or ``None``.
     quadrature : Quadrature, optional

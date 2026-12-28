@@ -205,7 +205,8 @@ res = fit(spec, df)
   (`flexpyirt.copulas`). One or several groups, every latent distribution, and the multidimensional
   models (in a bifactor or two-tier model a testlet lies within one specific factor). With
   several groups each group has its own `delta_<testlet>` row; the same `free_id` in the parameter
-  table makes them equal across groups.
+  table makes them equal across groups. `fit(method=MHRM())`, `fit(method=SOMALA())`, `project()`
+  and `dif_effect_sizes(data=)` raise `SpecificationError` for A (DESIGN §40.3, §40.6).
 - DESIGN §40.6 lists what works with A and how each feature is defined under testlet dependence.
   `simulate_responses(spec, parameters=bank, dependence={"passage1": 2.0, ...})` simulates from a
   `Model`; `item_information()` of a testlet item is the information of its response alone.

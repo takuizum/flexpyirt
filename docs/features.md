@@ -93,7 +93,7 @@ The [user guide](guide.md) shows how to use each feature and the
 
 - $M_2$ for bifactor and two-tier models; S-X2 for bifactor, two-tier and multiple-group multidimensional models
 - Item fit, $M_2$, local dependence and DIF for weighted fits
-- With testlet copulas: latent regression, item designs, exploratory models and priors on the dependence parameters; S-X2, $M_2$ and local dependence for multidimensional models
+- With testlet copulas: latent regression, item designs, exploratory models and priors on the dependence parameters; `project()` and the data-based DIF effect sizes; S-X2, $M_2$ and local dependence for multidimensional models
 - The jackknife slope index beyond single-group unidimensional models with a normal latent
   distribution
 
