@@ -180,10 +180,11 @@ def project(
     Raises
     ------
     SpecificationError
-        For a unidimensional, multiple-group or non-Normal parent, a rotated exploratory fit
-        (:meth:`FitResult.rotate`), weights that do not match the parent's, a factor that cannot
-        be projected onto, an item with a fixed slope (Rasch, PCM), or, for the closed forms, an
-        item model other than 2PL, 3PL, 4PL or GRM.
+        For a unidimensional, multiple-group or non-Normal parent, a parent with testlet copulas
+        (:meth:`Model.with_copula`), a rotated exploratory fit (:meth:`FitResult.rotate`), weights
+        that do not match the parent's, a factor that cannot be projected onto, an item with a
+        fixed slope (Rasch, PCM), or, for the closed forms, an item model other than 2PL, 3PL, 4PL
+        or GRM.
 
     Notes
     -----
@@ -338,6 +339,7 @@ def _check_parent(result: FitResult, method: str) -> Model:
             "differs per person, so there is no single set of projected parameters "
             "(DESIGN.md §34.14)."
         )
+    model.require_no_copulas("project()")
     if model.is_empirical_histogram or model.is_davidian or model.is_mixture:
         raise SpecificationError("project() supports Normal latent distributions only.")
     names = {m.name for _, m in model.items}
