@@ -191,7 +191,8 @@ res = fit(spec, df)
 
 - A のコピュラは `Frank`、`CookJohnson`、`BoundaryMixture`、`GumbelHougaard`（`flexpyirt.copulas`）。単一群・多母集団、
   すべての潜在分布、多次元モデル（双因子・two-tier モデルでは、テストレットは 1 つの特殊因子の中に収める）。多母集団では群ごとに `delta_<testlet>` の行があり、パラメタ表で同じ `free_id` を与えると
-  群間で等しくなる。
+  群間で等しくなる。A では `fit(method=MHRM())`・`fit(method=SOMALA())`・`project()`・`dif_effect_sizes(data=)` は
+  `SpecificationError`（DESIGN §40.3、§40.6）。
 - A で使える機能と、テストレット内の依存のもとでのそれぞれの定義は DESIGN §40.6 にまとめてある。
   `simulate_responses(spec, parameters=bank, dependence={"passage1": 2.0, ...})` で `Model` からシミュレーションする。
   テストレットの項目の `item_information()` は、その項目の反応だけの情報量。

@@ -1148,7 +1148,7 @@ model.with_copula(*, testlets, copula=None) -> Model
 
 すべての潜在分布、多母集団、`equal_across_items()`、多次元モデルと組み合わせられる。双因子・two-tier モデルでは、
 1 つのテストレットの項目が負荷する特殊因子は合わせて 1 つまで。テストレットのある多次元モデルでは、`item_fit()`・`m2()`・
-`local_dependence()` は `SpecificationError`。推定には Bock–Aitkin EM（`BAEM`）を使う。`MHRM` と `SOMALA` は
+`local_dependence()` は `SpecificationError`。`project()` と、`data` を渡した `dif_effect_sizes()` も同じ。推定には Bock–Aitkin EM（`BAEM`）を使う。`MHRM` と `SOMALA` は
 テストレットのコピュラに対応しておらず、`fit()` が `SpecificationError` を出す。
 
 **例外**: `SpecificationError`（2 回目の呼び出し、未知または重複した項目、2 項目未満、2 つのテストレットに属する項目、
@@ -2279,7 +2279,7 @@ DTF（`DRF(DIF = FALSE)`）と期待テスト得点の標準化差（`ETSSD`。R
 **戻り値**: `group`（焦点群）, `level`（`"item"` / `"test"`）, `item`, `signed_difference`, `unsigned_difference`、
 `data` を渡すと `expected_score_standardized_difference`, `rmsd_reference`, `rmsd_focal` 列の `DataFrame`。
 
-**例外**: 単一群や多次元の推定、（`data` を渡したときの）ウェイトつき推定、未知の群や項目、参照群を
+**例外**: 単一群や多次元の推定、（`data` を渡したときの）ウェイトつき推定とテストレットのコピュラのあるモデル、未知の群や項目、参照群を
 焦点群に指定、`group` のない `data` では `SpecificationError`。
 
 **例**
@@ -2317,7 +2317,7 @@ $\bar P_j(y\mid\theta_f)=\int P_j(y\mid\theta_f,\boldsymbol\theta_{-f})\,g(\bold
 `"projection_complete"`、`"projection_hessian"`、`"projection_delta"` のいずれかで、標準誤差を計算しないとき
 （`se=None`、または親モデルに共分散行列がない閉じた式）は `None`。`n_iter` は 0、`history` は空。事前分布は捨てる。
 
-**例外**: `SpecificationError`（1 次元、多群、`Normal` 以外の親モデル。回転した探索的モデル。親のものと一致しない `weights`。
+**例外**: `SpecificationError`（1 次元、多群、`Normal` 以外の親モデル。テストレットのコピュラのある親モデル。回転した探索的モデル。親のものと一致しない `weights`。
 特殊因子や存在しない因子。平均 0・分散 1 でない射影先。傾きが固定の項目。閉じた式での 2PL・3PL・4PL・GRM 以外の項目モデル。不明な `method` や `se`）。
 
 **警告**: `"MML"` のニュートン反復が収束しなければ `ConvergenceWarning`。
@@ -4252,7 +4252,7 @@ Metropolis–Hastings Robbins–Monro 推定（Cai, 2010）。`fit(spec, data, m
 反復の平均から始めて Robbins–Monro の更新 $\boldsymbol\Gamma_k=\boldsymbol\Gamma_{k-1}+\gamma_k(\mathbf H_k-
 \boldsymbol\Gamma_{k-1})$、$\boldsymbol\eta_k=\boldsymbol\eta_{k-1}+\gamma_k\boldsymbol\Gamma_k^{-1}\mathbf s_k$
 （$\gamma_k=(g_1/k)^{g_2}$）を使う。既定値は、停止規則を除いて mirt のもの。多次元モデル（1 群でも多母集団でもよい）で潜在分布が正規のもの（探索的・確認的。潜在相関は
-自由でも固定でもよい）と 2PL・GRM・GPCM 項目が対象で、それ以外は `SpecificationError`（事前分布、`weights` / `cluster`、`covariates`、`n_starts > 1`、項目デザイン、潜在回帰、1 次元・双因子・two-tier モデルも同様）。結果の `loglik` は、その求積（既定は
+自由でも固定でもよい）と 2PL・GRM・GPCM 項目が対象で、それ以外は `SpecificationError`（事前分布、`weights` / `cluster`、`covariates`、`n_starts > 1`、項目デザイン、潜在回帰、テストレットのコピュラ、1 次元・双因子・two-tier モデルも同様）。結果の `loglik` は、その求積（既定は
 3 因子までは直積格子、4〜5 因子は `Quadrature.qmc()`、それ以上は `Quadrature.adaptive_qmc()`）上の推定値での周辺対数尤度で、
 採点やその他の機能もその求積で動く。`bootstrap()` は各反復を `key` から分けたキーで 1 つずつ MH-RM で推定し直す
 （ブートストラップ SE には推定値と同じく MH-RM のモンテカルロ誤差が入る）。`profile_ci()` は結果の求積上の尤度を BA-EM で

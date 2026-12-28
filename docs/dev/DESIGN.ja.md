@@ -5055,7 +5055,9 @@ res.copulas  # DataFrame: testlet, copula, delta, delta_se, kendall_tau, kendall
     $(\boldsymbol\theta_g,\theta_s)$ の関数になり、ブロック $s$ の積に入る）。全項目が特殊因子を持たない
     テストレットは、特殊因子を持たない項目のブロックに入る。
 - 未対応（`SpecificationError`）: 潜在回帰、項目デザイン、探索的モデル（`with_exploratory_factors()`、§41.3）、
-  `MHRM()` と `SOMALA()` による推定（完全データ尤度が局所独立を仮定するため。#420）。
+  `MHRM()` と `SOMALA()` による推定（完全データ尤度が局所独立を仮定するため。#420）。`check_mhrm()` はこれを最初に
+  検査するので、MH-RM がもともと拒否する 1 次元・双因子・two-tier のモデルでも、メッセージは `BAEM()` を案内する（#421）。
+  `FactorCopula`（§40.8）はテストレットのコピュラではなく項目モデルなので、項目モデルの検査が拒否する。
 
 ### 40.4 A の E-step と期待度数
 
@@ -5169,7 +5171,14 @@ res.copulas  # DataFrame: testlet, copula, delta, delta_se, kendall_tau, kendall
 - `link()` と共通項目の点検は周辺のパラメタだけを使うので、そのまま使える。モデルに基づく平行分析のシミュレーションは
   セル確率表から引く。
 
-この節の機能でエラーを出すものはもうない。潜在回帰と項目デザインとの併用はまだエラー（§40.3）。
+- **拒否するもの（決定、2026-12-28、#421）。** 次の 2 つは黙って誤った結果や欠けた結果を返していたので、テストレットの
+  あるモデルでは `SpecificationError` にする。
+  - `project()`（§32）。射影モデルはテストレットを持たないので、`loglik` から依存が抜けていた。`"MML"` は項目の期待度数を
+    読むが、テストレットの項目では 0 なので（度数は `ExpectedCounts.c` にある）、その項目は当てはめられていなかった。
+  - `dif_effect_sizes(data=)`（§16.22）。RMSD が同じ度数を読むので、テストレットの項目では NaN だった。`data` を渡さない
+    ときは周辺だけを使うので、そのまま使える。
+
+この節でほかにエラーを出すものはない。§40.3 の組み合わせはまだエラー。
 
 **テストレットのある多次元モデル**（`with_factors`、`with_bifactor`、`with_two_tier`。§40.3）。対応済み:
 
@@ -7502,7 +7511,7 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
    - **段階 2:** 新しい推定法 `fit(..., method=SOMALA(...), key=)`。対角の前処理つきの確率的勾配の更新、
      ミニバッチ、Polyak–Ruppert 平均。`batch_size=None` は全受検者（論文の SOMALA）、整数は D-SOMALA。
    - **段階 3:** Louis の SE、結果（求積上の対数尤度、鏡映、JSON、summary）、照合（V97）。
-   モデルの範囲は §42.1 と同じ（正規の潜在分布、2PL・GRM・GPCM、確認的・探索的、多母集団）で、同じ設定を
+   モデルの範囲は §42.1 と同じ（正規の潜在分布、2PL・GRM・GPCM、確認的・探索的、多母集団）で、テストレットのコピュラ（§40.3）も含めて同じ設定を
    `SpecificationError` にする（`check_mhrm` を共用）。SOMALA の推定結果の `bootstrap()` と `profile_ci()` は
    項目 15。
 2. **MALA のカーネル。** 受検者 $i$ の完全データ対数尤度を $\ell_i(\boldsymbol\theta)=\sum_j\log P_j(y_{ij}\mid

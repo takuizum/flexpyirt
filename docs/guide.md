@@ -3058,7 +3058,8 @@ and for `.with_factors()` also MAP, ML, WLE and PV scores.
 testlet cannot hold every item. A testlet can have up to 4096 joint responses: 12 binary items, or 6
 items with four categories. Not supported: `Nominal` items with three or more categories, latent
 regression, item designs, exploratory models, priors on `delta`, estimation with `MHRM()` or
-`SOMALA()`, and, for multidimensional models with testlets, S-X2, $M_2$ and `local_dependence()`.
+`SOMALA()`, `project()`, `dif_effect_sizes()` with `data=`, and, for multidimensional models with
+testlets, S-X2, $M_2$ and `local_dependence()`.
 All of these raise `SpecificationError`. Estimate models with testlets with the default `BAEM()`.
 
 ### Factor copulas

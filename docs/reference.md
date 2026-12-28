@@ -1267,8 +1267,8 @@ own row; give rows the same `free_id` to make the dependence equal across groups
 It combines with every latent distribution, multiple groups, `equal_across_items()` and
 multidimensional models. In a bifactor or two-tier model the items of a testlet may load on at most
 one specific factor between them. For multidimensional models with testlets `item_fit()`, `m2()` and
-`local_dependence()` raise `SpecificationError`. Use Bock–Aitkin EM (`BAEM`): `fit()` with
-`MHRM` or `SOMALA` raises `SpecificationError`.
+`local_dependence()` raise `SpecificationError`; so do `project()` and `dif_effect_sizes()` with
+`data`. Use Bock–Aitkin EM (`BAEM`): `fit()` with `MHRM` or `SOMALA` raises `SpecificationError`.
 
 **Raises**: `SpecificationError` (a second call, unknown or repeated items, fewer than two items, an
 item in two testlets, more than 4096 joint responses in a testlet, a `Nominal` item with more than
@@ -2468,7 +2468,7 @@ RMSD is NaN).
 `expected_score_standardized_difference`, `rmsd_reference`, `rmsd_focal`.
 
 **Raises**: `SpecificationError` for a single-group, multidimensional or (with
-`data`) weighted fit, unknown groups or items, the reference group as focal, or `data` without
+`data`) weighted fit, `data` with a fit that has testlet copulas, unknown groups or items, the reference group as focal, or `data` without
 `group`.
 
 **Example**
@@ -2511,7 +2511,7 @@ log-likelihood of `data` (not maximized). `se_method` is `"projection_oakes"`,
 are computed (`se=None`, or a closed form whose parent has no covariance matrix); `n_iter` is 0 and `history` is empty. Priors are dropped.
 
 **Raises**: `SpecificationError` (unidimensional,
-multiple-group or non-`Normal` parent; a rotated exploratory fit; weights that do not match the parent's; a specific factor
+multiple-group or non-`Normal` parent; a parent with testlet copulas; a rotated exploratory fit; weights that do not match the parent's; a specific factor
 or unknown factor; a target factor without mean 0 and variance 1; an item with a fixed slope;
 item models other than 2PL, 3PL, 4PL and GRM for the closed forms; unknown `method` or `se`).
 
@@ -4617,7 +4617,7 @@ the Robbins–Monro update $\boldsymbol\Gamma_k=\boldsymbol\Gamma_{k-1}+\gamma_k
 multidimensional models (one or more groups) with normal latent distributions (exploratory or confirmatory, latent
 correlations free or fixed) and 2PL, GRM and GPCM items; other models raise `SpecificationError`,
 as do priors, `weights` / `cluster`, `covariates`, `n_starts > 1`, item designs, latent
-regressions and unidimensional, bifactor and two-tier models.
+regressions, testlet copulas and unidimensional, bifactor and two-tier models.
 The result's `loglik` is the marginal log-likelihood at the estimates on its quadrature (by default
 the product grid for up to 3 factors, `Quadrature.qmc()` for 4–5 and `Quadrature.adaptive_qmc()`
 beyond), on which scores and the other methods run. `bootstrap()` refits every replicate by
