@@ -133,10 +133,11 @@
   `plot_expected_score`、`plot_wright_map`）が任意依存 `flexpyirt[plot]` の matplotlib で描く。1 次元モデル、
   全項目族、単一群・多母集団。V48 で mirt の `itemfit(return.tables = TRUE)`、`probtrace()`、
   `coef(IRTpars = TRUE)` と TAM の `tam.threshold()` に照合。
-- [ ] 診断の図（DESIGN §21 の項目 7〜12）: `plot_common_items`、`plot_latent_density` と `latent_density()`、
+- [x] 診断の図（DESIGN §21 の項目 7〜12）: `plot_common_items`、`plot_latent_density` と `latent_density()`、
   `plot_dif_effects` と `expected_score_difference()`、`plot_local_dependence`（V108）。
-  2026-12-25 に実装（#404〜#407）。直近の見直しに使った夜間実行より後なので、V108 の照合（slow 層）が夜間の CI で
-  通ったらチェックする。
+  2026-12-25 に実装（#404〜#407）。`expected_score_difference()` を mirt の `probtrace()`・`DRF()` と、Davidian の密度を
+  mirt の事前分布の重みと照合し、それ以外は閉形式・SciPy との照合と、描かれた値と表の一致で確かめる（V108。テストは
+  夜間の CI で通っている）。
 - [x] DIF の分析手順（#104）: `dif_screen()` がアンカーを純化しながら全項目をスクリーニングし（`"all_others"`、
   `"sequential_free"`、`"sequential_constrain"`。尤度比検定または Wald 検定）、最終的な部分不変モデルを返す。
   `dif_effect_sizes()` が期待得点の符号つき・符号なしの差、ESSD、RMSD とテスト（DTF）の行を返す。
@@ -428,8 +429,8 @@
   （240 分）とテストごとのタイムアウト（`pytest-timeout`）を設け、`develop` の夜間実行とリリース PR で走らせる
   （#272、`.github/workflows/ci.yml`）。上で「夜間の CI で通ったら」と待っているチェックは、フルティアが通ったときに付ける。
   直近の見直しは 2026-12-25。2026-12-24 の夜間実行（`ef3d565`、5,006 件通過、1 件スキップ: `develop` にない文書のページ）と
-  照合した。DESIGN §54 の 2 項目は 2026-12-28 に、2026-12-27 の夜間実行（`fd7579e`）と照合してチェックを付けた。
-  このとき、ほかの項目は見直していない。
+  照合した。DESIGN §54 の 2 項目と診断の図（V108）の項目は 2026-12-28 に、2026-12-27 の夜間実行（`fd7579e`）と照合して
+  チェックを付けた。このとき、ほかの項目は見直していない。
 - [x] $\boldsymbol\theta$ に線形な項目モデル（1 群、欠測なし）の、期待度数の表を使わない EM（#283、DESIGN §4.2、V104）。
 - [x] `Quadrature.qmc()` での 6 因子（16,384 点以上。#283、DESIGN §31 の 10 項、V105）。
 - [ ] 警告が利用者の呼び出しの行を指す（#412、#414。DESIGN §44 の 7 項）: すべてのモジュールが `warn_user()` で

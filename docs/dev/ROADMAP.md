@@ -204,10 +204,12 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
   matplotlib from the optional extra `flexpyirt[plot]`. Unidimensional models, every item family, single
   and multiple groups; validated in V48 against mirt `itemfit(return.tables = TRUE)`, `probtrace()`,
   `coef(IRTpars = TRUE)` and TAM `tam.threshold()`.
-- [ ] Figures of the diagnostics (DESIGN §21 items 7–12): `plot_common_items`, `plot_latent_density` with
+- [x] Figures of the diagnostics (DESIGN §21 items 7–12): `plot_common_items`, `plot_latent_density` with
   `latent_density()`, `plot_dif_effects` with `expected_score_difference()`, `plot_local_dependence` (V108).
-  Implemented on 2026-12-25 (#404–#407), after the nightly run of the last review; checked when the
-  V108 comparisons (slow tier) pass the nightly CI.
+  Implemented on 2026-12-25 (#404–#407). `expected_score_difference()` is compared with mirt
+  `probtrace()` and `DRF()`, and the Davidian density with mirt's prior weights; the rest is checked
+  against closed forms and SciPy, and by the drawn data equalling the tables (V108; the tests pass
+  in the nightly CI).
 - [x] DIF workflow (#104): `dif_screen()` screens every item with anchor purification
   (`"all_others"`, `"sequential_free"`, `"sequential_constrain"`; likelihood-ratio or Wald tests) and
   returns the final partially invariant fit; `dif_effect_sizes()` gives signed / unsigned expected-score
@@ -584,8 +586,9 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
   (#272; `.github/workflows/ci.yml`). The boxes above that wait for "the nightly CI" are checked
   when the full tier passes. Last review of the boxes: 2026-12-25, against the nightly run of
   2026-12-24 on `ef3d565` (5,006 passed, 1 skipped: a documentation page that is not on `develop`). The
-  two boxes of DESIGN §54 were checked on 2026-12-28 against the nightly run of 2026-12-27 on `fd7579e`; the other
-  boxes were not reviewed again then.
+  two boxes of DESIGN §54 and the box of the figures of the diagnostics (V108) were checked on
+  2026-12-28 against the nightly run of 2026-12-27 on `fd7579e`; the other boxes were not reviewed
+  again then.
 - [x] EM without the expected-count table for item models linear in $\boldsymbol\theta$ (one group,
   no missing responses; #283, DESIGN §4.2, V104).
 - [x] Six factors with `Quadrature.qmc()` (at least 16,384 points; #283, DESIGN §31 item 10, V105).
