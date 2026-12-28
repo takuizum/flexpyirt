@@ -1193,7 +1193,7 @@ class Model:
         has no such restriction). A specific factor and a copula on the same items compete for
         the same residual dependence, so the dependence parameter of a testlet that covers most
         of a specific factor is poorly determined. Not supported: latent regression, item
-        designs and exploratory models.
+        designs, exploratory models, and estimation with :class:`MHRM` or :class:`SOMALA`.
 
         Parameters
         ----------
