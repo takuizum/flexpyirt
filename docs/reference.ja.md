@@ -1149,7 +1149,7 @@ model.with_copula(*, testlets, copula=None) -> Model
 すべての潜在分布、多母集団、`equal_across_items()`、多次元モデルと組み合わせられる。双因子・two-tier モデルでは、
 1 つのテストレットの項目が負荷する特殊因子は合わせて 1 つまで。テストレットのある多次元モデルでは、`item_fit()`・`m2()`・
 `local_dependence()` は `SpecificationError`。推定には Bock–Aitkin EM（`BAEM`）を使う。`MHRM` と `SOMALA` は
-テストレットのコピュラに対応しておらず、現在はエラーを出さずに無視する。
+テストレットのコピュラに対応しておらず、`fit()` が `SpecificationError` を出す。
 
 **例外**: `SpecificationError`（2 回目の呼び出し、未知または重複した項目、2 項目未満、2 つのテストレットに属する項目、
 1 つのテストレットの同時反応が 4096 を超える、3 カテゴリ以上の `Nominal` 項目、2 つの特殊因子にまたがるテストレット、

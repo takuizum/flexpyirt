@@ -1267,8 +1267,8 @@ own row; give rows the same `free_id` to make the dependence equal across groups
 It combines with every latent distribution, multiple groups, `equal_across_items()` and
 multidimensional models. In a bifactor or two-tier model the items of a testlet may load on at most
 one specific factor between them. For multidimensional models with testlets `item_fit()`, `m2()` and
-`local_dependence()` raise `SpecificationError`. Use Bock–Aitkin EM (`BAEM`): `MHRM` and `SOMALA` do
-not support testlet copulas and currently ignore them without an error.
+`local_dependence()` raise `SpecificationError`. Use Bock–Aitkin EM (`BAEM`): `fit()` with
+`MHRM` or `SOMALA` raises `SpecificationError`.
 
 **Raises**: `SpecificationError` (a second call, unknown or repeated items, fewer than two items, an
 item in two testlets, more than 4096 joint responses in a testlet, a `Nominal` item with more than
