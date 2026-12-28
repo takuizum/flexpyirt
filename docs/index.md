@@ -168,6 +168,9 @@ analyses that need no fitted model (installed with flexpyirt), and
 
 - [User guide](guide.md): specifying models, multiple groups, FIPC, scoring, item fit, DIF,
   linking and estimation options.
+- [Tutorials and case studies](https://github.com/takuizum/flexpyirt-tutorials): notebooks by kind
+  of analysis, from test development and model choice to scoring, DIF, linking and test assembly,
+  ready to run on Google Colab.
 - [Features](features.md): everything flexpyirt can do, by topic, and what is not supported yet.
 - [Comparison with other libraries](comparison.md): features against R mirt and other Python
   libraries, and timings against mirt.
@@ -176,4 +179,6 @@ analyses that need no fitted model (installed with flexpyirt), and
 - [API reference](reference.md): every public class and function.
 - [Accuracy and validation](accuracy.md): how results are checked against R mirt, tolerances and
   known differences from mirt.
+- [For mirt users](mirt-users.md): mirt functions and arguments and their flexpyirt counterparts.
+- [Citing flexpyirt](citation.md): APA and BibTeX entries.
 - Source code, issues and releases: [GitHub](https://github.com/takuizum/flexpyirt).

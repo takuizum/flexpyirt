@@ -114,7 +114,7 @@ mirt 参照値との照合は、full 層（夜間実行またはリリース PR�
 
 - 約 5 秒を超えるテストには `@pytest.mark.slow` を付ける。`functools.cache` で共有するフィッティングの時間も含める（そのフィッティングを最初に使うテストが時間を払う）。
   fast 層の結果の最後に、`slow` なしで 5 秒を超えたテストが一覧される（"tests over 5 s not marked slow"）。
-- `tests/test_mirt_*.py` はモジュールごと slow にする（`pytestmark = pytest.mark.slow`）。`test_mirt_m1.py` だけは例外。
+- `tests/test_mirt_*.py` の多くはモジュールごと slow にする（`pytestmark = pytest.mark.slow`）。`test_mirt_m1.py` などいくつかは、速いテストを PR の CI に残すためにテストごとに印を付ける。
 - 1 モジュールは 1 ワーカーで走るので、数分かかるフィッティングは専用のモジュールに分ける（`tests/_mirt_multigroup.py` と `tests/test_mirt_m4_multigroup_*.py` を参照）。
 - CI は JAX の永続コンパイルキャッシュ（`JAX_COMPILATION_CACHE_DIR`）を実行間で引き継ぐ。
   大きさはテストの後に `scripts/prune_jax_cache.py` で抑える。`JAX_COMPILATION_CACHE_MAX_SIZE` は
@@ -201,7 +201,7 @@ uv run --group docs mkdocs build --strict  # CI と同じ検査（リンク切�
   （`accuracy`）。開発者向けの文書は `docs/dev/` に置く（[設計](docs/dev/DESIGN.ja.md)、
   [API スケッチ](docs/dev/API.ja.md)、[検証計画](docs/dev/VALIDATION.ja.md)、
   [ロードマップ](docs/dev/ROADMAP.ja.md)）。これらはサイトから除外されるので、サイトのページから相対リンクで
-  指さない（必要なら GitHub の URL）。マイルストーン、設計書の節番号、照合ケース ID は利用者向けページに書かない。
+  指さない（必要なら GitHub の URL）。マイルストーン、設計書の節番号、照合ケース ID は利用者向けページに書かない。例外は `docs/accuracy.md` の照合ケースの表だけで、ここはケースごとの名前を挙げ、GitHub 上の検証計画にリンクする。
 - チュートリアルとケーススタディのノートブックと、その説明は、別のリポジトリ
   [flexpyirt-tutorials](https://github.com/takuizum/flexpyirt-tutorials) に置き、検査もそちらで行う。ここからは README と
   サイトのナビゲーションがリンクするだけにする。ノートブックは

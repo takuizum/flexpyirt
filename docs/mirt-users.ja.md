@@ -171,5 +171,5 @@ res.m2(data, group=group)
 
 ## flexpyirt にないもの
 
-MCEM と QMCEM による推定、`mixedmirt()`（変量効果を含む説明的 IRT）、認知診断モデル、上に挙げた以外の項目
+MCEM による推定（QMCEM には上の準モンテカルロ求積が対応する）、`mixedmirt()`（変量効果を含む説明的 IRT）、認知診断モデル、上に挙げた以外の項目
 モデル（5PL、nested logit、理想点モデルなど）。独自の項目モデルは Python で書ける（[ユーザーガイド](guide.ja.md#20-ユーザー定義の項目モデル)）。

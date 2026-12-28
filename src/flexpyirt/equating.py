@@ -357,7 +357,7 @@ def _equated_se(
         if not link._sensitivity:
             raise SpecificationError(
                 "se=True with a link needs the link's derivatives: pass the result of "
-                "link(new, old) (or link_chain()) computed from fits with standard errors."
+                "link(), link_chain() or link_multiple() computed from fits with standard errors."
             )
         contributions += [(f, fids, jac_ab @ jac) for f, fids, jac in link._sensitivity]
     vcov = delta_vcov(contributions, n_rows)
