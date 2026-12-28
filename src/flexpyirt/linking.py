@@ -13,7 +13,6 @@ from __future__ import annotations
 import html
 import math
 import re
-import warnings
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
@@ -71,6 +70,7 @@ from flexpyirt._linking import (
 )
 from flexpyirt._names import names_of
 from flexpyirt._precision import check_precision, float_dtype, full_precision
+from flexpyirt._warnings import warn_user
 from flexpyirt.errors import ConvergenceWarning, FlexpyirtWarning, SpecificationError
 from flexpyirt.items import (
     DichotomousKernel,
@@ -153,15 +153,14 @@ def delta_vcov(contributions: Iterable[Sensitivity], n_rows: int) -> np.ndarray 
     return 0.5 * (cov + cov.T)
 
 
-def _warn_rotated(what: str, labels: Sequence[str], *, stacklevel: int) -> None:
+def _warn_rotated(what: str, labels: Sequence[str]) -> None:
     """Warn that ``what`` reports no standard errors because the fits ``labels`` are rotated."""
-    warnings.warn(
+    warn_user(
         f"{what} reports no standard errors (NaN) because of rotated exploratory fits "
         f"(FitResult.rotate(); here {', '.join(labels)}): their covariance matrix leaves out the "
         "slopes. The linking constants are not affected; link the unrotated fits for standard "
         "errors on their axes.",
         FlexpyirtWarning,
-        stacklevel=stacklevel + 1,
     )
 
 
@@ -355,7 +354,6 @@ def _warn_unusable(
     no_errors: bool,
     undetermined: bool,
     averages_slopes: bool,
-    stacklevel: int,
 ) -> None:
     """Warn when the constants or errors of the link ``what`` cannot be trusted (#397, #403).
 
@@ -450,7 +448,7 @@ def _warn_unusable(
                 f"{remedy}parameters."
             )
     for message in messages:
-        warnings.warn(message, FlexpyirtWarning, stacklevel=stacklevel + 1)
+        warn_user(message, FlexpyirtWarning)
 
 
 def _usable_constants(a_const: Any, b_const: Any) -> bool:
@@ -2007,12 +2005,11 @@ def link(
 
     if not converged:
         loss_text = "" if loss == "squared" else f", loss={loss!r}"
-        warnings.warn(
+        warn_user(
             f"link({method!r}, symmetric={symmetric}{loss_text}) did not converge in {n_iter} "
             "iterations "
             f"(max|grad| = {grad_norm:.3e} > tol = {tol:.3e}).",
             ConvergenceWarning,
-            stacklevel=2,
         )
 
     # Delta-method standard errors (Ogasawara, 2001) when covariances are available. They are only
@@ -2034,7 +2031,7 @@ def link(
     ]
     if rotated:
         if converged and have_src_cov and have_tgt_cov:
-            _warn_rotated("link()", rotated, stacklevel=2)
+            _warn_rotated("link()", rotated)
     elif converged and has_free and have_src_cov and have_tgt_cov:
         vcov_s = (
             np.asarray(source.vcov[np.ix_(src_fids, src_fids)], dtype=np.float64)
@@ -2156,7 +2153,6 @@ def link(
             no_errors=have_vcov and converged and has_free and vcov_out is None,
             undetermined=n_factors == 1 and bool(np.any(np.asarray(a_se) > np.asarray(a_const))),
             averages_slopes=False,
-            stacklevel=3,  # +1 for full_precision
         )
 
     common_src_names = tuple(s for s, _ in pairs)
@@ -2781,7 +2777,6 @@ def _warn_unusable_forms(
     no_errors: bool,
     undetermined: bool,
     averages_slopes: bool,
-    stacklevel: int,
 ) -> None:
     """Warn about the common items that make a ``link_multiple()`` unusable.
 
@@ -2816,7 +2811,6 @@ def _warn_unusable_forms(
         no_errors=no_errors and have_vcov,
         undetermined=undetermined,
         averages_slopes=averages_slopes,
-        stacklevel=stacklevel + 1,
     )
 
 
@@ -2860,11 +2854,10 @@ def _link_multiple_multidim(
     criterion, grad_norm = float(crit_j), float(grad_j)
     n_iter, converged = int(iter_j), bool(conv_j)
     if not converged:
-        warnings.warn(
+        warn_user(
             f"link_multiple({method!r}, transformation={transformation!r}) did not converge in "
             f"{n_iter} iterations (max|grad| = {grad_norm:.3e} > tol = {tol:.3e}).",
             ConvergenceWarning,
-            stacklevel=3,
         )
     others = [t for t in range(n_forms) if t != base_idx]
     kappa_all = np.asarray(
@@ -2886,9 +2879,7 @@ def _link_multiple_multidim(
                 contributions = []
                 rotated = [name for name, res, _, _ in forms if res._rotation is not None]
                 if rotated and all(res.vcov is not None for _, res, _, _ in forms):
-                    _warn_rotated(
-                        "link_multiple()", [f"form {name!r}" for name in rotated], stacklevel=3
-                    )
+                    _warn_rotated("link_multiple()", [f"form {name!r}" for name in rotated])
 
     identity = np.concatenate([np.eye(d).reshape(-1), np.zeros(d)])
     kappas = {base_idx: identity}
@@ -2936,7 +2927,6 @@ def _link_multiple_multidim(
         no_errors=converged and vcov is None,
         undetermined=False,
         averages_slopes=False,
-        stacklevel=4,  # +1 for full_precision
     )
     names = [f[0] for f in forms]
     return MultipleLinkResult(
@@ -3525,22 +3515,20 @@ def link_multiple(
                     c_j, eta, prob, omega_j, loss=loss, loss_params=loss_params_j
                 )
                 if not bool(pd_j):
-                    warnings.warn(
+                    warn_user(
                         "link_multiple('joint_haebara') stopped at a point that is not a strict "
                         "local minimum of the criterion, so there are no standard errors; use a "
                         "larger power or smoothing.",
                         FlexpyirtWarning,
-                        stacklevel=2,
                     )
             else:
                 jac_j, pd_j = _multiple_linking_jacobian(c_j, eta, prob, method=method)
             jac = np.asarray(jac_j, dtype=np.float64) if bool(pd_j) else None
         else:
-            warnings.warn(
+            warn_user(
                 f"link_multiple({method!r}) did not converge in {n_iter} iterations "
                 f"(max|grad| = {grad_norm:.3e} > tol = {tol:.3e}).",
                 ConvergenceWarning,
-                stacklevel=2,
             )
 
     n_const = 2 * (n_forms - 1)
@@ -3583,7 +3571,6 @@ def link_multiple(
             no_errors=converged and vcov is None and method != "joint_haebara",
             undetermined=bool(np.any(a_se > a_all)),
             averages_slopes=method in ("mean_mean", "mean_geometric_mean"),
-            stacklevel=3,  # +1 for full_precision
         )
 
     base_name, base_fit, base_group, _ = forms[base_idx]
