@@ -209,7 +209,8 @@ res = fit(spec, df)
 
 ## 6.5 Added after M3 (names only; the implemented signatures are in the API reference)
 - Estimation: `BAEM(squarem=, anderson=, warmup_dtype=, m_step_scale=, asymptote_m_step=)`,
-  `MHRM(...)` (`fit(..., method=MHRM(), key=)`, DESIGN §42), `fit(..., weights=, cluster=,
+  `MHRM(...)` (`fit(..., method=MHRM(), key=)`, DESIGN §42),
+  `SOMALA(...)` (`fit(..., method=SOMALA(batch_size=), key=)`, DESIGN §46), `fit(..., weights=, cluster=,
   covariates=, n_starts=, start_scale=, key=)`, `Quadrature.qmc()` / `Quadrature.adaptive_qmc()`.
 - Model structure: `Model.with_factors()`, `.with_bifactor()`, `.with_two_tier()`,
   `.with_exploratory_factors()`, `.with_latent_regression()`, `.with_item_design()`,
@@ -221,10 +222,12 @@ res = fit(spec, df)
   `ExperimentalWarning`): Bayesian estimation by Gibbs sampling (DESIGN §43), `gibbs_probit_2pl`,
   `gibbs_logistic_2pl`, `gibbs_logistic_rasch`, `gibbs_probit_graded`, `gibbs_probit_3pl`,
   `gibbs_logistic_3pl`, with `GibbsPriors`, `GibbsResult` and the convergence diagnostics
-  (`rhat`, `ess_bulk`, `ess_tail`, `mcse_mean`, ...). `group=`, `factors=` (also exploratory) and
+  (`rhat`, `rhat_basic`, `ess_basic`, `ess_bulk`, `ess_tail`, `mcse_mean`, `mcse_sd`). `group=`, `factors=` (also exploratory) and
   a marginal person step for the one-factor 3PL are included. Model evaluation from the marginal
   likelihood at the draws: `GibbsResult.person_loglik()`, `waic()`, `psis_loo()` and the
   `log_likelihood` group of `GibbsResult.to_inference_data(data)` (DESIGN §54.5, §54.7).
+  Consensus calibration of separately calibrated periods: `consensus_calibration()`
+  (`ConsensusResult`; DESIGN §47.11–§47.25) and `link_periods()` (`PeriodLinks`; DESIGN §49.14).
 
 ## 7. Main classes and functions
 
@@ -241,10 +244,10 @@ one (DESIGN.md §16.18).
 | `items.ItemModel`, `items.ItemKernel`, `items.register_item_model` | Protocols, function | User-defined item models and their JSON registration (DESIGN §20) |
 | `Normal`, `EmpiricalHistogram`, `DavidianCurve`, `NormalMixture` | frozen dataclass (satisfies `LatentDist`) | Latent distributions. `Normal.standard()`, `Normal.free()`, `DavidianCurve(degree)`, `NormalMixture(n_components)` |
 | `LogNormalPrior`, `NormalPrior`, `BetaPrior`, `LogitNormalPrior`, `InverseWishartPrior`, `TruncNormal` (not implemented) | frozen dataclass | Priors (with `log_pdf`). The prior is called `NormalPrior` to avoid clashing with the latent `Normal` |
-| `BAEM`, `Quadrature` | frozen dataclass | Estimation settings |
+| `BAEM`, `MHRM`, `SOMALA`, `Quadrature` | frozen dataclass | Estimation settings. `MHRM` (Metropolis–Hastings Robbins–Monro, DESIGN §42) and `SOMALA` (stochastic optimisation by MALA with minibatches, DESIGN §46) need `fit(..., key=)` |
 | `fit` | function | Estimation; returns a `FitResult`. `n_starts` / `start_scale` / `key` estimate several starting values in one batch and keep the best (DESIGN §30) |
 | `enable_compilation_cache` | function | Opt-in persistent JAX compilation cache (`jax_compilation_cache_dir`), so a later process loads the compiled programs instead of compiling them; returns the cache directory. Never called on import (DESIGN §28) |
-| `FitResult` | class | Result (`items`, `latent`, `parameters`, `vcov`, `loglik`, `score`, `summary`, `item_fit`, `person_fit`, `local_dependence`, `jsi`, `dif`, `m2`, `to_json` / `from_json`) |
+| `FitResult` | class | Result (`items`, `latent`, `parameters`, `vcov`, `loglik`, `score`, `summary`, `item_fit`, `person_fit`, `local_dependence`, `jsi`, `dif`, `m2`, `to_json` / `from_json`). Properties: `se_method` (`str` or `None`); `item_design` (DataFrame `feature`, `estimate`, `se` of the item design coefficients of `Model.with_item_design()`, or `None`; DESIGN §39); `latent_weights` (DataFrame `group`, `node`, `weight` of the `EmpiricalHistogram` weights, or `None` for other latent distributions); `free_parameter_names` (`list[str]`: the free parameters in the order of the `vcov` rows, the names that `wald()` and `profile_ci()` accept; DESIGN §37) |
 | `dif_screen`, `dif_effect_sizes` | function | DIF workflow for unidimensional multiple-group models: screening every item with anchor purification (`strategy="all_others"` / `"sequential_free"` / `"sequential_constrain"`, likelihood-ratio or Wald tests; returns a `DIFScreenResult` with `table`, `history`, `flagged_items`, `anchor_items` and the final `fit`) and effect sizes (signed / unsigned expected-score differences, ESSD, RMSD, a test row). `FitResult.dif(..., test="wald")` adds Wald tests (DESIGN §16.22) |
 | `project` | function | Projective IRT: a unidimensional `FitResult` on one factor of a bifactor, two-tier or confirmatory fit (`method="MML"`, `"logistic_kernel"`, `"normal_ogive"`; DESIGN.md §32) |
 | `link` | function | Differentiable IRT scale linking (Haebara / Stocking–Lord, non-symmetric & symmetric; `transformation=` for a diagonal, orthogonal or oblique $\mathbf A$ in multidimensional models; robust Haebara with `loss="power"` / `"pseudo_huber"`; Haebara with common-item `item_weights=`; `method="precision_weighted"` for dichotomous, graded and GPCM common items, with per-location constants in `LinkResult.item_constants`); returns a `LinkResult` |
@@ -275,11 +278,16 @@ one (DESIGN.md §16.18).
 | `compare_fits` | function | Model-comparison table over fits of the same data: `n_params`, `loglik`, AIC, SABIC, HQ, BIC and likelihood-ratio tests against the previous row (mirt's `anova()`; DESIGN §24.1) |
 | `FitResult.person_loglik` / `sabic` / `hq` | method / attributes | `person_loglik(data, *, group=None, covariates=None, item_names=None) -> ndarray`: the log marginal likelihood of each row on the quadrature of the fit (own group's latent distribution, EH weights, own prior under a latent regression; unweighted under `weights=`; 0 for a row that is all missing; `SpecificationError` for `Quadrature.adaptive_qmc()`). `sabic` and `hq` complete `aic` / `bic` with the definitions of `compare_fits` (DESIGN §54) |
 | `experimental.GibbsResult.person_loglik`, `experimental.waic`, `experimental.psis_loo` | method / functions | `person_loglik(data, *, group=None, quadrature=None, batch_size=None) -> ndarray` of shape `(n_chains, n_draws, n_persons)`: the log marginal likelihood of each row at each posterior draw of the item parameters and of the latent distribution's parameters, with the person parameter integrated out on `quadrature` (default `Quadrature.default(n_factors)`; equispaced or Gauss–Hermite, up to 3 factors) by the quadrature of BA-EM, `batch_size` draws at a time (default: batches within 256 MiB). Every sampler and option (groups, confirmatory and exploratory factors, hierarchical item priors); stored `theta` draws are not used. `waic(log_likelihood) -> WaicResult` (`elpd`, `elpd_se`, `p_waic`, `lppd`, `waic`, `waic_se`, `elpd_pointwise`, `p_waic_pointwise`) and `psis_loo(log_likelihood, *, relative_efficiency=None) -> PsisLooResult` (`elpd`, `elpd_se`, `p_loo`, `lppd`, `looic`, `looic_se`, `elpd_pointwise`, `pareto_k`) are NumPy only. `GibbsResult.to_inference_data(data, *, group=None, quadrature=None, batch_size=None)` adds the ArviZ group `log_likelihood` (variable `responses`, dims `chain`, `draw`, `person`) for `az.loo`. One observation is a person: the criteria measure the prediction of a new person. Criteria from the conditional likelihood given `theta` are not offered (DESIGN §54.5, §54.7) |
+| `experimental.consensus_calibration`, `experimental.ConsensusResult` | function, frozen dataclass | `consensus_calibration(results, *, reference=None, link_through=None, anchors=None, n_link_draws=200, target_uncertainty=True, loss="pseudo_huber", ...) -> ConsensusResult`: combines the posterior draws of separately calibrated periods (2PL, graded or Rasch; a mapping of period label to `GibbsResult`) on the reference period's scale, each draw linked by a robust Haebara link and each period's prior counted once. `ConsensusResult` holds the consensus `mean`, `cov` and `precision` of the item parameters, the per-period summaries, `links`, `anchors`, `screening` and `rhat`; `parameter_names`, `summary()` (DESIGN §47.11–§47.25) |
+| `experimental.link_periods`, `experimental.PeriodLinks` | function, frozen dataclass | `link_periods(results, *, reference=None, anchors=None, n_link_draws=1000, loss="pseudo_huber", ...) -> PeriodLinks`: the screening and per-draw links of `consensus_calibration` for 2PL fits (with or without `item_covariates=`), without the combination; pass the result to `experimental.population.consensus_population(..., links=)`. `PeriodLinks` holds `constants`, `reference_constants`, `converged`, `draw_index`, `anchors`, `screening`, `rhat`; `summary()` (DESIGN §49.14) |
+| `experimental.rhat`, `rhat_basic`, `ess_basic`, `ess_bulk`, `ess_tail`, `mcse_mean`, `mcse_sd` | function | Convergence diagnostics of one quantity's draws, `(draws) -> float` with `draws` of shape `(n_chains, n_draws)` (DESIGN §43.8) |
 | `simulate_responses`, `SimulatedData` | function, frozen dataclass | Simulated responses from a `FitResult` or a `Model` + item bank, with a JAX `key`; returns `responses`, `theta`, `group` (DESIGN §24.2) |
 | `classification_accuracy` | function | Classification accuracy and consistency of cut scores (Lee, 2010, on the summed score; Rudner, 2001, 2005, on $\theta$; D and P approaches) for a unidimensional `FitResult`; returns a `ClassificationResult` (`summary`, `by_category`, `by_cut`, `conditional`, `accuracy_table`, `consistency_table`; DESIGN §18.4) |
 | `LocalDependenceResult` | frozen dataclass | Returned by `FitResult.local_dependence()` (`pairs`, `q3`, `q3_mean`, `max_q3_star`) |
 | `JSIResult` | frozen dataclass | Returned by `FitResult.jsi()` (`matrix`, `pairs`, `method`, `converged`) |
 | `PolychoricResult` | frozen dataclass | `correlation`, `unsmoothed_correlation`, `thresholds`, `categories`, `n_obs`, per-pair `converged` / `at_boundary` / `zero_cell_corrected`, `smoothed`, `min_eigenvalue` |
+| `errors` | module | Exceptions (base `FlexpyirtError`): `SpecificationError`, `IdentificationError`, `MissingDependencyError`, `PrecisionError` (no longer raised). Warnings (base `FlexpyirtWarning`): `ConvergenceWarning`, `HeywoodWarning`, `NotPositiveDefiniteWarning`, `PrecisionWarning`, `FixedLatentWarning`, `ScreeningWarning`. The base classes, `SpecificationError` and the first three warnings are flexpyctt's (DESIGN §10, §16.18) |
+| `__version__` | `str` | Installed version of flexpyirt (from the git tag) |
 
 ## 8. Design commitments
 - Public functions are keyword-only by default (`fit(spec, data, *, group=None, ...)`).
