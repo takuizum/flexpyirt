@@ -113,6 +113,8 @@ def _fitted(kind: str = "plain") -> FitResult:
         options = {"cluster": np.arange(300) // 10, "se": "sandwich"}
     elif kind == "factors":
         model = model.with_factors(FACTORS)
+    elif kind == "exploratory":
+        model = model.with_exploratory_factors(2)
     elif kind == "weighted factors":
         model, options = model.with_factors(FACTORS), {"weights": np.ones(300)}
     elif kind == "groups":
@@ -193,6 +195,18 @@ _CASES: dict[str, Case] = {
         ConvergenceWarning,
         "EM did not converge",
     ),
+    "fit: one anchor item": (
+        fit,
+        lambda: (
+            _model()
+            .with_groups(a=Normal.standard(), b=Normal.free())
+            .equal_across_groups(items=["i0"]),
+            _data(),
+        ),
+        _quick(group=GROUP, method=BAEM(max_iter=2)),
+        FlexpyirtWarning,
+        "is linked by a single anchor parameter",
+    ),
     "fit: MH-RM": (
         fit,
         lambda: (_model().with_factors(FACTORS), _data()),
@@ -224,6 +238,13 @@ _CASES: dict[str, Case] = {
         FlexpyirtWarning,
         "evaluated at the MAP estimate",
     ),
+    "FitResult.loadings": (
+        FitResult.loadings,
+        lambda: (_fitted("exploratory"),),
+        {"se": True},
+        FlexpyirtWarning,
+        "has no strict local minimum",
+    ),
     "FitResult.m2": (
         FitResult.m2,
         lambda: (_three_items(), _data(3)),
@@ -254,10 +275,20 @@ _CASES: dict[str, Case] = {
     ),
     "dif_screen": (
         dif_screen,
-        lambda: (_model().with_groups(a=Normal.standard(), b=Normal.standard()), _duplicated()),
-        {"group": GROUP, "items": ["i1", "i2"], "max_iter": 1, "alpha": 0.9, "progress": False},
-        HeywoodWarning,
-        "Boundary (Heywood) solution",
+        lambda: (
+            _model().with_groups(a=Normal.standard(), b=Normal.standard()),
+            _duplicated(),
+        ),
+        {
+            "group": GROUP,
+            "items": ["i1", "i2"],
+            "strategy": "sequential_constrain",
+            "max_iter": 1,
+            "alpha": 1e-9,
+            "progress": False,
+        },
+        ConvergenceWarning,
+        "did not repeat its flags",
     ),
     "compare_fits": (
         compare_fits,
@@ -331,6 +362,8 @@ _SLOW = {
     "FitResult.m2",
     "FitResult.profile_ci",
     "FitResult.dif",
+    "FitResult.loadings",
+    "fit: one anchor item",
     "FitResult.bootstrap",
     "polychoric: boundary",
     "dif_screen",
@@ -360,6 +393,8 @@ def test_warnings_point_at_the_call(name: str, monkeypatch: pytest.MonkeyPatch) 
     args = make_args()
     if name == "project: MML":
         monkeypatch.setattr("flexpyirt.projection.MML_MAX_ITER", 1)
+    elif name == "FitResult.loadings":
+        monkeypatch.setattr("numpy.linalg.eigvalsh", lambda a: np.zeros(len(a)))
     elif name == "irt_equate":
         monkeypatch.setattr("flexpyirt.equating._MAX_ITER", 1)
     elif name == "model_parallel_analysis":
