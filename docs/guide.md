@@ -3059,8 +3059,7 @@ testlet cannot hold every item. A testlet can have up to 4096 joint responses: 1
 items with four categories. Not supported: `Nominal` items with three or more categories, latent
 regression, item designs, exploratory models, priors on `delta`, estimation with `MHRM()` or
 `SOMALA()`, and, for multidimensional models with testlets, S-X2, $M_2$ and `local_dependence()`.
-Most of these raise `SpecificationError`, but `MHRM()` and `SOMALA()` currently ignore the copulas
-without an error: use the default `BAEM()`.
+All of these raise `SpecificationError`. Estimate models with testlets with the default `BAEM()`.
 
 ### Factor copulas
 
