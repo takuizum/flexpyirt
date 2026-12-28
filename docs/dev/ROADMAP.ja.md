@@ -297,6 +297,10 @@
   （V107、sirt の `linking.haebara`。DESIGN §47.10）。
 - [x] 共通項目の重み、`link(method="haebara")` と `link_multiple(method="joint_haebara")` の `item_weights=`
   （V98h、V107。DESIGN §47.10）。
+- [x] 較正が発散した共通項目の警告（#397、#403。DESIGN §47 の 26 項）: `link()` と `link_multiple()` は、
+  共分散行列が使えない項目や、傾きが段差になった項目の名前を警告する。定数と標準誤差は変えない。
+  `screen_common_items()` は各警告を 1 回だけ出す（`tests/test_link_unusable_items.py`、
+  `validation/simulation/link_diverged_slopes.py`。参照実装はない）。
 - [x] 合意較正の第 2 段階（実験的、`flexpyirt.experimental.consensus_calibration`。DESIGN §47.11〜§47.19）: 各時期の
   2PL の事後ドローを、ロバストな Haebara リンクでドローごとに基準の時期にリンクし（アンカーは R-hat と平均–シグマ法の
   純化でスクリーニング）、$(a, d)$ のガウスで要約し、各時期の事前分布を 1 回だけ数えて結合する（Jewsbury et al., 2026）。
@@ -427,6 +431,10 @@
   照合した。
 - [x] $\boldsymbol\theta$ に線形な項目モデル（1 群、欠測なし）の、期待度数の表を使わない EM（#283、DESIGN §4.2、V104）。
 - [x] `Quadrature.qmc()` での 6 因子（16,384 点以上。#283、DESIGN §31 の 10 項、V105）。
+- [ ] 警告が利用者の呼び出しの行を指す（#412、#414。DESIGN §44 の 7 項）: すべてのモジュールが `warn_user()` で
+  警告する。例外はフレーム数を数える `method.py`（`tests/test_warning_locations.py`、
+  `tests/test_link_unusable_items.py`）。2026-12-28 に実装し、直近の夜間実行より後なので、slow を含むテストが
+  夜間の CI で通ったらチェックを付ける。
 - [ ] 組み込みでないモデルの照合済みの例（GGUM を mirt の `itemtype = "ggum"` と照合、V44 など）。新しい項目モデルは
   本体に組み込まず、このように追加する。
 - [x] flexpyctt: 古典的項目分析（キーによる採点、項目統計量、α / ω、選択肢分析。#101）。V46 で psych・ltm・polycor

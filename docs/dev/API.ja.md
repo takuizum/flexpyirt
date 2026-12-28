@@ -196,7 +196,8 @@ res = fit(spec, df)
 
 ## 6.5 M3 のあとに加わったもの（名前のみ。実装済みのシグネチャは API リファレンス）
 - 推定: `BAEM(squarem=, anderson=, warmup_dtype=, m_step_scale=, asymptote_m_step=)`、`MHRM(...)`
-  （`fit(..., method=MHRM(), key=)`、DESIGN §42）、`fit(..., weights=, cluster=, covariates=, n_starts=,
+  （`fit(..., method=MHRM(), key=)`、DESIGN §42）、`SOMALA(...)`（`fit(..., method=SOMALA(batch_size=), key=)`、
+  DESIGN §46）、`fit(..., weights=, cluster=, covariates=, n_starts=,
   start_scale=, key=)`、`Quadrature.qmc()` / `Quadrature.adaptive_qmc()`。
 - モデルの構造: `Model.with_factors()`、`.with_bifactor()`、`.with_two_tier()`、`.with_exploratory_factors()`、
   `.with_latent_regression()`、`.with_item_design()`、`.with_copula()`。
@@ -205,10 +206,12 @@ res = fit(spec, df)
 - `pool_plausible_values()`（Rubin の規則。`PooledEstimate`）。
 - `flexpyirt.experimental`（トップレベルには再公開しない。呼ぶたびに `ExperimentalWarning`）: ギブスサンプリングによる
   ベイズ推定（DESIGN §43）。`gibbs_probit_2pl`、`gibbs_logistic_2pl`、`gibbs_logistic_rasch`、`gibbs_probit_graded`、
-  `gibbs_probit_3pl`、`gibbs_logistic_3pl`、`GibbsPriors`、`GibbsResult`、収束診断（`rhat`、`ess_bulk`、`ess_tail`、
-  `mcse_mean` など）。`group=`、`factors=`（探索的も）、1 因子の 3PL の周辺化した受験者の更新を含む。ドローでの周辺尤度による
+  `gibbs_probit_3pl`、`gibbs_logistic_3pl`、`GibbsPriors`、`GibbsResult`、収束診断（`rhat`、`rhat_basic`、`ess_basic`、`ess_bulk`、`ess_tail`、
+  `mcse_mean`、`mcse_sd`）。`group=`、`factors=`（探索的も）、1 因子の 3PL の周辺化した受験者の更新を含む。ドローでの周辺尤度による
   モデル評価: `GibbsResult.person_loglik()`、`waic()`、`psis_loo()`、`GibbsResult.to_inference_data(data)` の
   `log_likelihood` グループ（DESIGN §54.5、§54.7）。
+  別々に較正した期間のコンセンサス較正: `consensus_calibration()`（`ConsensusResult`。DESIGN §47.11〜§47.25）と
+  `link_periods()`（`PeriodLinks`。DESIGN §49.14）。
 
 ## 7. 主なクラス・関数の一覧
 
@@ -224,10 +227,10 @@ NumPy / SciPy 版（DESIGN.md §16.18）。
 | `items.ItemModel`, `items.ItemKernel`, `items.register_item_model` | Protocol、関数 | ユーザー定義の項目モデルとその JSON 登録（DESIGN §20） |
 | `Normal`, `EmpiricalHistogram`, `DavidianCurve`, `NormalMixture` | frozen dataclass（`LatentDist` を満たす） | 潜在分布。`Normal.standard()`, `Normal.free()`, `DavidianCurve(degree)`, `NormalMixture(n_components)` |
 | `LogNormalPrior`, `NormalPrior`, `BetaPrior`, `LogitNormalPrior`, `InverseWishartPrior`, `TruncNormal`（未実装） | frozen dataclass | 事前分布（`log_pdf` を持つ）。潜在分布の `Normal` と名前がぶつからないよう事前分布側は `NormalPrior` |
-| `BAEM`, `Quadrature` | frozen dataclass | 推定設定 |
+| `BAEM`, `MHRM`, `SOMALA`, `Quadrature` | frozen dataclass | 推定設定。`MHRM`（Metropolis–Hastings Robbins–Monro。DESIGN §42）と `SOMALA`（MALA とミニバッチによる確率的最適化。DESIGN §46）は `fit(..., key=)` が必要 |
 | `fit` | 関数 | 推定。`FitResult` を返す。`n_starts` / `start_scale` / `key` で複数の初期値を 1 つのバッチで推定し、最もよい解を採る（DESIGN §30） |
 | `enable_compilation_cache` | 関数 | JAX のコンパイル結果をディスクに残す設定（`jax_compilation_cache_dir`）を有効にする。後のプロセスはコンパイルせずに読み込む。キャッシュのディレクトリを返す。import 時には呼ばない（DESIGN §28） |
-| `FitResult` | クラス | 結果（`items`, `latent`, `parameters`, `vcov`, `loglik`, `score`, `summary`, `item_fit`, `person_fit`, `local_dependence`, `jsi`, `dif`, `m2`, `to_json` / `from_json`） |
+| `FitResult` | クラス | 結果（`items`, `latent`, `parameters`, `vcov`, `loglik`, `score`, `summary`, `item_fit`, `person_fit`, `local_dependence`, `jsi`, `dif`, `m2`, `to_json` / `from_json`）。プロパティ: `se_method`（`str` または `None`）、`item_design`（`Model.with_item_design()` の項目デザイン係数の DataFrame `feature`・`estimate`・`se`、なければ `None`。DESIGN §39）、`latent_weights`（`EmpiricalHistogram` の重みの DataFrame `group`・`node`・`weight`。他の潜在分布では `None`）、`free_parameter_names`（`list[str]`。`vcov` の行の順に並べた自由パラメータで、`wald()` と `profile_ci()` が受け付ける名前。DESIGN §37） |
 | `dif_screen`, `dif_effect_sizes` | 関数 | 1 次元の多母集団モデルの DIF の分析手順: アンカーの純化つきの全項目のスクリーニング（`strategy="all_others"` / `"sequential_free"` / `"sequential_constrain"`、尤度比検定または Wald 検定。`table`・`history`・`flagged_items`・`anchor_items`・最終モデル `fit` を持つ `DIFScreenResult` を返す）と効果量（期待得点の符号つき・符号なしの差、ESSD、RMSD、テストの行）。`FitResult.dif(..., test="wald")` で Wald 検定（DESIGN §16.22） |
 | `project` | 関数 | 射影 IRT: 双因子・2 層・確認的モデルの 1 つの因子への 1 次元 `FitResult`（`method="MML"`、`"logistic_kernel"`、`"normal_ogive"`。DESIGN.md §32） |
 | `link` | 関数 | 微分可能な IRT 尺度リンキング（Haebara・Stocking–Lord の非対称・対称版。多次元モデルでは `transformation=` で対角・直交・斜交の $\mathbf A$ を選ぶ。`loss="power"` / `"pseudo_huber"` でロバストな Haebara。`item_weights=` で Haebara の共通項目に重み。2 値・段階反応・GPCM の共通項目では `method="precision_weighted"` も使え、位置ごとの定数は `LinkResult.item_constants` に入る）。`LinkResult` を返す |
@@ -258,11 +261,16 @@ NumPy / SciPy 版（DESIGN.md §16.18）。
 | `compare_fits` | 関数 | 同じデータへの当てはめの比較表: `n_params`、`loglik`、AIC、SABIC、HQ、BIC と直前の行に対する尤度比検定（mirt の `anova()`。DESIGN §24.1） |
 | `FitResult.person_loglik` / `sabic` / `hq` | メソッド / 属性 | `person_loglik(data, *, group=None, covariates=None, item_names=None) -> ndarray`: 推定に使った求積での、行ごとの対数周辺尤度（自分の群の潜在分布、EH の重み、潜在回帰では自分の事前分布。`weights=` があっても重みは掛けない。すべて欠測の行は 0。`Quadrature.adaptive_qmc()` では `SpecificationError`）。`sabic` と `hq` は、`compare_fits` と同じ定義で `aic`・`bic` を補う（DESIGN §54） |
 | `experimental.GibbsResult.person_loglik`, `experimental.waic`, `experimental.psis_loo` | メソッド / 関数 | `person_loglik(data, *, group=None, quadrature=None, batch_size=None) -> ndarray`。形は `(n_chains, n_draws, n_persons)`。項目パラメタと潜在分布のパラメタの事後ドローごとの、行ごとの対数周辺尤度。個人パラメタは `quadrature`（既定は `Quadrature.default(n_factors)`。等間隔か Gauss–Hermite、3 因子まで）の上で BA-EM の求積によって積分消去し、`batch_size` ドローずつ評価する（既定は 1 バッチが 256 MiB に収まる大きさ）。すべてのサンプラーとオプション（群、確認的・探索的な因子、階層的な項目事前分布）に対応する。保存した `theta` のドローは使わない。`waic(log_likelihood) -> WaicResult`（`elpd`、`elpd_se`、`p_waic`、`lppd`、`waic`、`waic_se`、`elpd_pointwise`、`p_waic_pointwise`）と `psis_loo(log_likelihood, *, relative_efficiency=None) -> PsisLooResult`（`elpd`、`elpd_se`、`p_loo`、`lppd`、`looic`、`looic_se`、`elpd_pointwise`、`pareto_k`）は NumPy だけで計算する。`GibbsResult.to_inference_data(data, *, group=None, quadrature=None, batch_size=None)` は ArviZ の `log_likelihood` グループ（変数 `responses`、次元 `chain`・`draw`・`person`）を加え、`az.loo` が使えるようにする。1 つの観測は 1 人で、規準は新しい受検者の予測を測る。`theta` を与えた条件付き尤度による規準は提供しない（DESIGN §54.5、§54.7） |
+| `experimental.consensus_calibration`, `experimental.ConsensusResult` | 関数、frozen dataclass | `consensus_calibration(results, *, reference=None, link_through=None, anchors=None, n_link_draws=200, target_uncertainty=True, loss="pseudo_huber", ...) -> ConsensusResult`: 別々に較正した期間の事後ドロー（2PL・段階反応・Rasch。期間のラベルから `GibbsResult` への写像）を、基準期間の尺度の上で結合する。ドローごとにロバストな Haebara リンクでつなぎ、各期間の事前分布は 1 回だけ数える。`ConsensusResult` は項目パラメータの結合後の `mean`・`cov`・`precision`、期間ごとの要約、`links`・`anchors`・`screening`・`rhat` を持つ。`parameter_names`、`summary()`（DESIGN §47.11〜§47.25） |
+| `experimental.link_periods`, `experimental.PeriodLinks` | 関数、frozen dataclass | `link_periods(results, *, reference=None, anchors=None, n_link_draws=1000, loss="pseudo_huber", ...) -> PeriodLinks`: 2PL の推定結果（`item_covariates=` の有無を問わない）について、`consensus_calibration` のスクリーニングとドローごとのリンクだけを行い、結合はしない。結果は `experimental.population.consensus_population(..., links=)` に渡す。`PeriodLinks` は `constants`・`reference_constants`・`converged`・`draw_index`・`anchors`・`screening`・`rhat` を持つ。`summary()`（DESIGN §49.14） |
+| `experimental.rhat`, `rhat_basic`, `ess_basic`, `ess_bulk`, `ess_tail`, `mcse_mean`, `mcse_sd` | 関数 | 1 つの量のドローの収束診断。`(draws) -> float`、`draws` の形は `(n_chains, n_draws)`（DESIGN §43.8） |
 | `simulate_responses`, `SimulatedData` | 関数、frozen dataclass | `FitResult` または `Model` + 項目バンクから JAX の `key` で回答データを生成する。`responses`、`theta`、`group` を返す（DESIGN §24.2） |
 | `classification_accuracy` | 関数 | カット得点による分類の正確さと一貫性（合計得点上の Lee, 2010、$\theta$ 上の Rudner, 2001, 2005。D 法と P 法）。1 次元の `FitResult` に対し `ClassificationResult`（`summary`、`by_category`、`by_cut`、`conditional`、`accuracy_table`、`consistency_table`。DESIGN §18.4）を返す |
 | `LocalDependenceResult` | frozen dataclass | `FitResult.local_dependence()` の戻り値（`pairs`, `q3`, `q3_mean`, `max_q3_star`） |
 | `JSIResult` | frozen dataclass | `FitResult.jsi()` の戻り値（`matrix`, `pairs`, `method`, `converged`） |
 | `PolychoricResult` | frozen dataclass | `correlation`, `unsmoothed_correlation`, `thresholds`, `categories`, `n_obs`、ペアごとの `converged` / `at_boundary` / `zero_cell_corrected`、`smoothed`, `min_eigenvalue` |
+| `errors` | モジュール | 例外（基底は `FlexpyirtError`）: `SpecificationError`、`IdentificationError`、`MissingDependencyError`、`PrecisionError`（現在は送出しない）。警告（基底は `FlexpyirtWarning`）: `ConvergenceWarning`、`HeywoodWarning`、`NotPositiveDefiniteWarning`、`PrecisionWarning`、`FixedLatentWarning`、`ScreeningWarning`。基底クラス、`SpecificationError`、警告の最初の 3 つは flexpyctt のもの（DESIGN §10、§16.18） |
+| `__version__` | `str` | インストールされている flexpyirt のバージョン（git タグ由来） |
 
 ## 8. 設計上の約束
 - 公開関数は keyword-only を基本にする（`fit(spec, data, *, group=None, ...)`）。

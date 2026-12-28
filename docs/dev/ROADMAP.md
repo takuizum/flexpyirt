@@ -417,6 +417,11 @@ Each item is checked when its comparison passes the nightly CI.
   parameters and the robust losses (V107, sirt's `linking.haebara`; DESIGN §47.10).
 - [x] Common-item weights, `item_weights=` in `link(method="haebara")` and
   `link_multiple(method="joint_haebara")` (V98h, V107; DESIGN §47.10).
+- [x] Warnings about common items whose calibration has diverged (#397, #403; DESIGN §47 item 26):
+  `link()` and `link_multiple()` name the items with an unusable covariance matrix or a slope that is a
+  step, without changing constants or standard errors, and `screen_common_items()` gives each warning
+  once (`tests/test_link_unusable_items.py`, `validation/simulation/link_diverged_slopes.py`; no
+  reference implementation).
 - [x] Consensus calibration, stage 2 (experimental, `flexpyirt.experimental.consensus_calibration`;
   DESIGN §47.11–§47.19): each period's 2PL posterior draws linked draw by draw onto a reference
   period with the robust Haebara link (anchors screened by R-hat and mean–sigma purification),
@@ -581,6 +586,10 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
 - [x] EM without the expected-count table for item models linear in $\boldsymbol\theta$ (one group,
   no missing responses; #283, DESIGN §4.2, V104).
 - [x] Six factors with `Quadrature.qmc()` (at least 16,384 points; #283, DESIGN §31 item 10, V105).
+- [ ] Warnings point at the user's call (#412, #414; DESIGN §44 item 7): every module warns through
+  `warn_user()`, except `method.py`, which counts frames (`tests/test_warning_locations.py`,
+  `tests/test_link_unusable_items.py`). Implemented on 2026-12-28, after the last nightly run; checked
+  when the tests, slow ones included, pass the nightly CI.
 - [ ] Validated examples of models that are not built in (e.g. GGUM against mirt
   `itemtype = "ggum"`, V44). New item models are added this way rather than as built-ins.
 - [x] flexpyctt: classical item analysis (keyed scoring, item statistics, alpha / omega, option
