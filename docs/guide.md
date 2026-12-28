@@ -27,7 +27,8 @@ for the models and algorithms behind them, see [Theory](theory.md).
 19. [DETECT](#19-detect)
 20. [User-defined item models](#20-user-defined-item-models)
 21. [Classical item analysis](#21-classical-item-analysis)
-22. [Errors and warnings](#22-errors-and-warnings)
+22. [Copula models](#22-copula-models)
+23. [Errors and warnings](#23-errors-and-warnings)
 
 ## 1. Setup
 
@@ -2945,7 +2946,192 @@ print(options[options["item"] == items[0]].round(3))
   `point_biserial` with the rest score; the key should show the opposite. Here the wrong answers
   were drawn at random, so the distractors of an item look alike.
 
-## 22. Errors and warnings
+## 22. Copula models
+
+Two models in flexpyirt use copulas, for different purposes:
+
+- **Testlet copulas** (`Model.with_copula()`) add dependence between the items of a testlet to an
+  ordinary IRT model. Use them when items share a passage or a stem.
+- **Factor copulas** (`FactorCopula`) replace the logistic curve that links an item to the latent
+  trait. Use them when the association between items is stronger at one end of the scale.
+
+The formulas are in [Theory, section 21](theory.md#21-copula-models).
+
+### Testlet copulas
+
+Items on one passage are often more alike than $\theta$ explains. A model that assumes local
+independence then overstates their slopes and the precision of the scores. `.with_copula()` keeps
+the response function of every item, so `a`, `d` and `b` keep their meaning, and joins the items of
+each testlet by a copula conditional on $\theta$ (Braeken, Tuerlinckx & De Boeck, 2007). Each
+testlet has one dependence parameter $\delta$. The copula families are in `flexpyirt.copulas`.
+
+The example simulates two passages with dependent items and fits the model without and with the
+copulas:
+
+```python
+from flexpyirt import reliability
+from flexpyirt.copulas import Frank
+
+cop_items = [f"c{j:02d}" for j in range(1, 11)]
+cop_bank = pd.DataFrame(
+    {
+        "item": cop_items,
+        "a": [1.2, 1.5, 1.0, 1.4, 1.1, 1.3, 0.9, 1.6, 1.2, 1.0],
+        "d": np.linspace(-1.2, 1.2, 10),
+    }
+)
+independent_spec = Model.uniform(TwoPL(), items=cop_items)
+cop_spec = independent_spec.with_copula(
+    testlets={"passage1": cop_items[:3], "passage2": cop_items[5:7]}, copula=Frank()
+)
+cop_df = simulate_responses(
+    cop_spec,
+    parameters=cop_bank,
+    dependence={"passage1": 4.0, "passage2": 2.0},  # the delta of each testlet
+    n_obs=2000,
+    key=jax.random.key(40),
+).responses
+
+res_ind = fit(independent_spec, cop_df)
+res_cop = fit(cop_spec, cop_df)
+print(res_cop.copulas.round(3))
+print(
+    pd.DataFrame(
+        {
+            "item": cop_items,
+            "true": cop_bank["a"],
+            "independent": res_ind.items["a"],
+            "copula": res_cop.items["a"],
+        }
+    ).round(2)
+)
+print(res_ind.bic, res_cop.bic)
+print(reliability(res_ind).round(3), reliability(res_cop).round(3))
+ld_cop = res_cop.local_dependence(cop_df).pairs
+print(ld_cop.sort_values("x2", ascending=False)[["item_i", "item_j", "x2", "p_x2"]].head(3))
+```
+
+- **Reading the result.** `FitResult.copulas` has one row per testlet: `delta` with its SE, and
+  `kendall_tau`, a reading of `delta` on a scale from 0 (independence) to 1 that can be compared
+  between families. It is the $\tau$ of the copula with continuous margins, not of the responses.
+  Here the independence model gives the items of `passage1` slopes of 2.0 to 2.4 (true values 1.0 to
+  1.5), and a reliability of 0.75; with the copulas the slopes return to 1.1 to 1.3 and the
+  reliability is 0.69.
+- **Choosing the family.** `Frank()` (the default) is symmetric. `CookJohnson()` and
+  `GumbelHougaard()` put more of the dependence at one end of the cumulative probabilities:
+  `CookJohnson()` where they are small, `GumbelHougaard()` where they are near 1.
+  `BoundaryMixture()` mixes independence with perfect dependence. All have one parameter per
+  testlet, so compare their `loglik` directly. `copula=` also takes a mapping from testlet name to
+  family.
+- **Comparing with the independence model.** Independence is on the boundary of the parameter space,
+  so the likelihood-ratio $p$-value of `compare_fits()` is conservative (it warns; for one testlet,
+  halve it). Use AIC or BIC, or the LD $X^2$ of the independence fit.
+- **What is left unexplained.** For pairs inside a testlet, the LD $X^2$ / $G^2$ of
+  `local_dependence()` use the model with the copulas, so a large value is dependence that the
+  copula misses. Q3 is a correlation of residuals and does not take the copulas into account: it
+  stays large within a testlet.
+- **Dependence at a bound.** A `delta` at its lower bound means that the testlet adds nothing (or
+  that its items are negatively dependent, which these families do not represent). `fit()` warns,
+  and the SE is then not reliable.
+- **Specific factor or copula.** A bifactor model ([section 14](#bifactor-models)) describes the
+  same dependence by a further trait. Its slopes are conditional on that trait, while a copula
+  leaves the item parameters on the scale of $\theta$ alone. Avoid both on the same items: they
+  compete for the same dependence, and `delta` is then poorly determined.
+
+**What works with testlet copulas.** Unidimensional models with every latent distribution, one or
+several groups (each group has its own `delta`; give the rows the same `free_id` in the
+ParameterTable to share it), equality constraints, missing responses, and items with ordered
+categories, also of different item models in one testlet. All scoring methods, standard errors
+(`"oakes"`, `"hessian"`, `"sandwich"`, `"crossprod"`), item and person fit, $M_2$, information,
+reliability, summed scores, equating, classification, `jsi()`, simulation and JSON take the testlets
+into account, with the same limits as without testlets. The exception is the $z$ values of person
+infit and outfit, which ignore the dependence. The information of a testlet replaces the sum of the
+informations of its items, so `test_information()` is not the sum of the columns of
+`item_information()`.
+
+Multidimensional models can have testlets too. With `.with_factors()` a testlet may hold items of
+any factors. In a bifactor or two-tier model, all its items must lie within one specific factor
+(items without a specific factor may join). Estimation, EAP scores and information are available,
+and for `.with_factors()` also MAP, ML, WLE and PV scores.
+
+**Limits.** An item belongs to at most one testlet, a testlet has at least two items, and one
+testlet cannot hold every item. A testlet can have up to 4096 joint responses: 12 binary items, or 6
+items with four categories. Not supported: `Nominal` items with three or more categories, latent
+regression, item designs, exploratory models, priors on `delta`, estimation with `MHRM()` or
+`SOMALA()`, and, for multidimensional models with testlets, S-X2, $M_2$ and `local_dependence()`.
+Most of these raise `SpecificationError`, but `MHRM()` and `SOMALA()` currently ignore the copulas
+without an error: use the default `BAEM()`.
+
+### Factor copulas
+
+In a factor copula model (Nikoloulopoulos & Joe, 2015) the items are independent given $\theta$, as
+in ordinary IRT, but each item is linked to $\theta$ by a bivariate copula. The choice of the copula
+says where on the scale the item and the trait go together most closely:
+
+| `link` | Dependence | Range of `delta` |
+|---|---|---|
+| `"normal"` | Symmetric: the normal-ogive graded response model | $-0.999$ to $0.999$ (a correlation) |
+| `"t"` | Symmetric, stronger in both tails; `nu` degrees of freedom, fixed (default 5) | $-0.999$ to $0.999$ |
+| `"frank"` | Symmetric, weak in the tails | $0.0001$ to $50$ |
+| `"gumbel"` | Stronger at the upper end (high categories, high $\theta$) | $1$ (independence) to $50$ |
+| `"survival_gumbel"` | Stronger at the lower end | $1$ (independence) to $50$ |
+
+`FactorCopula(n_categories, link=...)` is an item model like `GRM`. Import it from
+`flexpyirt.factor_copula`:
+
+```python
+from flexpyirt.factor_copula import FactorCopula
+
+fc_items = [f"r{j}" for j in range(1, 7)]
+fc_bank = pd.DataFrame(
+    {
+        "item": fc_items,
+        "delta": [1.5, 1.8, 1.4, 2.0, 1.6, 1.7],
+        "tau1": -1.0,
+        "tau2": 0.0,
+        "tau3": 1.0,
+    }
+)
+fc_spec = Model.uniform(FactorCopula(4, link="gumbel"), items=fc_items)
+fc_df = simulate_responses(
+    fc_spec, parameters=fc_bank, n_obs=1500, key=jax.random.key(41)
+).responses
+
+fc_fits = {
+    link: fit(Model.uniform(FactorCopula(4, link=link), items=fc_items), fc_df)
+    for link in ("normal", "gumbel", "survival_gumbel")
+}
+print({link: round(r.loglik, 1) for link, r in fc_fits.items()})
+res_fc = fc_fits["gumbel"]
+print(res_fc.items[["item", "delta", "delta_se", "tau1", "tau2", "tau3"]].round(3))
+print(res_fc.score(fc_df.iloc[:3], method="EAP").round(3))
+```
+
+- **Parameters.** `delta` is the strength of the link and takes the place of the slope. The
+  thresholds `tau1` < `tau2` < … are on the normal scale: $\Phi(\tau_k)$ is the proportion of the
+  population in the categories below $k$. There are no `b` columns.
+- **Choosing the link.** Links have the same number of parameters, so compare `loglik`. Here the
+  data come from the Gumbel link, which fits best. Items may have different links: build the model
+  with `Model.from_items()`.
+- **Reverse-keyed items.** All links but `"normal"` and `"t"` describe positive dependence only.
+  Recode reverse-keyed items first; otherwise their `delta` ends at the lower bound with a warning.
+  A Frank `delta` above 20 also gives the `HeywoodWarning` for large slopes, although it is a valid
+  strong dependence.
+- **Two factors.** `Model.with_factors({"f1": items, "f2": items}, correlated=False)` fits the
+  two-factor model (Krupskii & Joe, 2013). Every item must load on both factors, with the same link
+  for both; the dependence parameters are `a1` and `a2`. The likelihood can have several maxima.
+  Refit from different starting values (the `value` column of the ParameterTable) and keep the
+  highest `loglik`.
+- **What has been checked.** Estimates and log-likelihoods agree with the R package FactorCopula for
+  one factor, and for two factors when both programs start from the same values ([Accuracy and
+  validation](accuracy.md)). For one factor, the Oakes and Hessian standard errors agree with each
+  other. EAP scoring and JSON work for both. Multiple groups, fit statistics, information functions
+  and the other methods have not been validated for this item model, and `link()` does not accept
+  it.
+- FactorCopula fixes the thresholds at the sample proportions, while flexpyirt estimates them
+  jointly with `delta`. To reproduce its estimates, fix the `tau` rows in the ParameterTable.
+
+## 23. Errors and warnings
 
 | Type | When |
 |---|---|
@@ -2985,6 +3171,7 @@ except SpecificationError as e:
 - Bock, R. D., & Aitkin, M. (1981). Marginal maximum likelihood estimation of item parameters: Application of an EM algorithm. *Psychometrika*, 46, 443–459.
 - Bock, R. D., & Mislevy, R. J. (1982). Adaptive EAP estimation of ability in a microcomputer environment. *Applied Psychological Measurement*, 6(4), 431–444.
 - Braeken, J., & van Assen, M. A. L. M. (2017). An empirical Kaiser criterion. *Psychological Methods*, 22(3), 450–466.
+- Braeken, J., Tuerlinckx, F., & De Boeck, P. (2007). Copula functions for residual dependency. *Psychometrika*, 72(3), 393–411.
 - Cai, L. (2010). A two-tier full-information item factor analysis model with applications. *Psychometrika*, 75(4), 581–612.
 - Chalmers, R. P. (2012). mirt: A multidimensional item response theory package for the R environment. *Journal of Statistical Software*, 48(6).
 - Chalmers, R. P. (2018). Model-based measures for detecting and quantifying response bias. *Psychometrika*, 83(3), 696–732.
@@ -3011,6 +3198,7 @@ except SpecificationError as e:
 - Kim, S. (2006). A comparative study of IRT fixed parameter calibration methods. *Journal of Educational Measurement*, 43, 355–381.
 - Kim, S., & Lee, W.-C. (2006). An extension of four IRT linking methods for mixed-format tests. *Journal of Educational Measurement*, 43(3), 193–213.
 - Kolen, M. J., & Brennan, R. L. (2014). *Test Equating, Scaling, and Linking: Methods and Practices* (3rd ed.). Springer.
+- Krupskii, P., & Joe, H. (2013). Factor copula models for multivariate data. *Journal of Multivariate Analysis*, 120, 85–101.
 - Lee, W.-C. (2010). Classification consistency and accuracy for complex assessments using item response theory. *Journal of Educational Measurement*, 47(1), 1–17.
 - Li, Y. H., & Lissitz, R. W. (2000). An evaluation of the accuracy of multidimensional IRT linking. *Applied Psychological Measurement*, 24, 115–138.
 - Lorenzo-Seva, U., Timmerman, M. E., & Kiers, H. A. L. (2011). The Hull method for selecting the number of common factors. *Multivariate Behavioral Research*, 46(2), 340–364.
@@ -3023,6 +3211,7 @@ except SpecificationError as e:
 - Mislevy, R. J. (1986). Bayes modal estimation in item response models. *Psychometrika*, 51, 177–195.
 - Mislevy, R. J. (1991). Randomization-based inference about latent variables from complex samples. *Psychometrika*, 56(2), 177–196.
 - Muraki, E. (1992). A generalized partial credit model: Application of an EM algorithm. *Applied Psychological Measurement*, 16, 159–176.
+- Nikoloulopoulos, A. K., & Joe, H. (2015). Factor copula models for item response data. *Psychometrika*, 80(1), 126–150.
 - Oakes, D. (1999). Direct calculation of the information matrix via the EM algorithm. *JRSS B*, 61, 479–482.
 - Ogasawara, H. (2001). Standard errors of item response theory equating/linking by response function methods. *Applied Psychological Measurement*, 25(1), 53–67.
 - Ogasawara, H. (2003). Asymptotic standard errors of IRT observed-score equating methods. *Psychometrika*, 68(2), 193–211.

@@ -39,9 +39,10 @@ Most entries end with an **Example** that runs as written, after the code in
 - Model comparison and simulation: [`compare_fits`](#compare_fits), [`simulate_responses`](#simulate_responses), [`SimulatedData`](#simulateddata)
 - Classification: [`classification_accuracy`](#classification_accuracy), [`ClassificationResult`](#classificationresult)
 - Model: [`Model`](#model)
-- Item models: [`TwoPL`](#twopl), [`Rasch`](#rasch), [`ThreePL`](#threepl), [`FourPL`](#fourpl), [`GRM`](#grm), [`GPCM`](#gpcm), [`PCM`](#pcm), [`Nominal`](#nominal), [user-defined item models](#user-defined-item-models)
+- Item models: [`TwoPL`](#twopl), [`Rasch`](#rasch), [`ThreePL`](#threepl), [`FourPL`](#fourpl), [`GRM`](#grm), [`GPCM`](#gpcm), [`PCM`](#pcm), [`Nominal`](#nominal), [`FactorCopula`](#factorcopula), [user-defined item models](#user-defined-item-models)
 - Priors: [`NormalPrior`](#normalprior), [`LogNormalPrior`](#lognormalprior), [`BetaPrior`](#betaprior), [`LogitNormalPrior`](#logitnormalprior), [`InverseWishartPrior`](#inversewishartprior)
 - Latent distribution: [`Normal`](#normal), [`EmpiricalHistogram`](#empiricalhistogram), [`DavidianCurve`](#davidiancurve), [`NormalMixture`](#normalmixture)
+- Testlet copulas (`flexpyirt.copulas`): [`Model.with_copula`](#modelwith_copula), [`Frank`](#frank), [`CookJohnson`](#cookjohnson), [`BoundaryMixture`](#boundarymixture), [`GumbelHougaard`](#gumbelhougaard), [`Copula`](#copula)
 - Settings: [`BAEM`](#baem), [`MHRM`](#mhrm), [`SOMALA`](#somala), [`Quadrature`](#quadrature)
 - Exceptions and warnings: [`flexpyirt.errors`](#flexpyirterrors)
 
@@ -1245,6 +1246,58 @@ res_lltm = fp.fit(lltm, data)
 print(res_lltm.item_design.round(3))
 ```
 
+#### `Model.with_copula`
+
+```text
+model.with_copula(*, testlets, copula=None) -> Model
+```
+
+Add residual dependence inside testlets ([guide section 22](guide.md#testlet-copulas)): given
+$\theta$, the joint distribution of a testlet's items is a copula of their cumulative category
+probabilities (Braeken, Tuerlinckx & De Boeck, 2007). The item response functions are unchanged.
+Each testlet adds a row `delta_<testlet>` to the latent rows (`item` = `__latent__`) of the
+parameter table; the estimates are in `FitResult.copulas`. With `with_groups()` every group has its
+own row; give rows the same `free_id` to make the dependence equal across groups or testlets.
+
+| Argument | Type | Description |
+|---|---|---|
+| `testlets` | mapping | Testlet name → items (an iterable of item names or a `str -> bool` callable). At least two items each; an item in at most one testlet. Declare all testlets in one call |
+| `copula` | [copula](#testlet-copulas) / mapping, optional | One family for every testlet, or a mapping that names every testlet. Default `Frank()` |
+
+It combines with every latent distribution, multiple groups, `equal_across_items()` and
+multidimensional models. In a bifactor or two-tier model the items of a testlet may load on at most
+one specific factor between them. For multidimensional models with testlets `item_fit()`, `m2()` and
+`local_dependence()` raise `SpecificationError`. Use Bock–Aitkin EM (`BAEM`): `MHRM` and `SOMALA` do
+not support testlet copulas and currently ignore them without an error.
+
+**Raises**: `SpecificationError` (a second call, unknown or repeated items, fewer than two items, an
+item in two testlets, more than 4096 joint responses in a testlet, a `Nominal` item with more than
+two categories, a testlet across two specific factors, or a latent regression, item design or
+exploratory model); `IdentificationError` when one testlet holds every item.
+
+**Example**
+
+```python
+from flexpyirt.copulas import BoundaryMixture, Frank
+
+testlets = {"passage_1": items[:3], "passage_2": items[6:8]}
+testlet_spec = spec.with_copula(testlets=testlets, copula=Frank())
+data_testlet = fp.simulate_responses(
+    testlet_spec,
+    parameters=bank,
+    dependence={"passage_1": 4.0, "passage_2": 2.0},
+    n_obs=1000,
+    key=jax.random.key(20),
+).responses
+res_testlet = fp.fit(testlet_spec, data_testlet)
+print(res_testlet.copulas.round(3))
+
+mixed_families = spec.with_copula(
+    testlets=testlets, copula={"passage_1": Frank(), "passage_2": BoundaryMixture()}
+)
+print(mixed_families.copulas)
+```
+
 #### `Model.with_groups`
 
 ```text
@@ -1575,6 +1628,60 @@ parameters, so `Nominal(2)` equals `GPCM(2)` / `TwoPL`). Uses `NominalKernel(n_c
 res_nominal = fp.fit(fp.Model.uniform(fp.Nominal(n_categories=4), items=rating_items), ratings)
 print(res_nominal.items[["item", "a", "ak1", "ak2", "d1", "d2", "d3"]].round(3))
 ```
+
+### `FactorCopula`
+
+```text
+FactorCopula(n_categories, link="normal", nu=5.0)
+```
+
+Factor copula item model with ordered categories `0..n_categories-1` (Nikoloulopoulos & Joe, 2015;
+[guide section 22](guide.md#factor-copulas)). Import it from `flexpyirt.factor_copula`. With
+$\theta\sim N(0,1)$, $P(y\le k\mid\theta)=C_{1|2}(\Phi(\tau_{k+1})\mid\Phi(\theta);\delta)$, where
+$C_{1|2}$ is the conditional distribution of the bivariate copula `link`. Parameters `delta` and
+`tau1` < … < `tau{K-1}`, the normal quantiles of the marginal cumulative proportions; no display `b`
+/ `bk` columns.
+
+| Argument | Type | Description |
+|---|---|---|
+| `n_categories` | int | Number of categories (at least 2) |
+| `link` | `LinkCopula` | `"normal"` (the normal-ogive graded model; default), `"t"`, `"frank"`, `"gumbel"` or `"survival_gumbel"`. `delta` is a correlation within $\pm0.999$ for `"normal"` and `"t"`, in $[0.0001, 50]$ for `"frank"` and in $[1, 50]$ for the Gumbel links, where 1 is independence |
+| `nu` | float | Degrees of freedom of the `"t"` link (positive, not estimated) |
+
+`flexpyirt.factor_copula.LinkCopula` is the type of `link` (a `Literal` of the five names). For two
+factors, use `Model.with_factors()` with `correlated=False` and every item on both factors; the
+dependence parameters are then `a1` and `a2` (Krupskii & Joe, 2013). The likelihood can have several
+maxima, so try several starting values. `link()` does not accept this item model. Multiple groups,
+fit statistics and information functions have not been validated for it.
+
+**Raises**: `SpecificationError` for fewer than two categories, an unknown `link` or a `nu` that is
+not positive and finite, and, when the model is built, for more than two factors.
+
+**Example**
+
+```python
+from flexpyirt.factor_copula import FactorCopula
+
+gumbel_spec = fp.Model.uniform(FactorCopula(4, link="gumbel"), items=rating_items)
+res_gumbel = fp.fit(gumbel_spec, ratings)
+print(res_gumbel.items[["item", "delta", "delta_se", "tau1", "tau2", "tau3"]].round(3))
+
+two_factor_copula = gumbel_spec.with_factors(
+    {"first": rating_items, "second": rating_items}, correlated=False
+)
+print(two_factor_copula.parameter_table(ratings).head(5))
+```
+
+#### `flexpyirt.factor_copula.FactorCopulaKernel`
+
+```text
+FactorCopulaKernel(n_categories, link="normal", n_factors=1, nu=5.0)
+```
+
+The response function of `FactorCopula` (`FactorCopula(...).kernel`), an
+[`ItemKernel`](#user-defined-item-models) for one or two factors. `log_prob(theta, params)` returns
+the `(Q, n_categories)` log-probabilities, NaN for thresholds that are not in increasing order.
+Rarely used directly.
 
 ### User-defined item models
 
@@ -2114,6 +2221,79 @@ data_mix = fp.simulate_responses(
 ).responses
 res_mix = fp.fit(spec.with_latent(fp.NormalMixture(2)), data_mix, se=None)
 print(res_mix.latent.filter(regex="^(pi|mean|var)_").round(3))
+```
+
+---
+
+## Testlet copulas
+
+The copula families for [`Model.with_copula`](#modelwith_copula), in the module `flexpyirt.copulas`
+(`from flexpyirt.copulas import Frank`). Each is a frozen dataclass without arguments and has one
+dependence parameter $\delta$ per testlet. The arguments $u_j$ are the cumulative category
+probabilities of the $m$ items. The formulas and their use are in [Theory, section
+21](theory.md#21-copula-models).
+
+### `Frank`
+
+```text
+Frank()
+```
+
+$C(u;\delta)=-\frac1\delta\log\Big(1+\frac{\prod_j(e^{-\delta u_j}-1)}{(e^{-\delta}-1)^{m-1}}\Big)$ (Frank, 1979). Symmetric; independence as $\delta\to0$. sirt's `"frank"`.
+`name` `frank`, bounds $[0.0001, 50]$, starting value 1.0, Kendall's $\tau$
+$1-\frac4\delta\{1-D_1(\delta)\}$ with $D_1$ the Debye function.
+
+### `CookJohnson`
+
+```text
+CookJohnson()
+```
+
+$C(u;\delta)=\big(\sum_ju_j^{-\delta}-m+1\big)^{-1/\delta}$ (Cook & Johnson, 1981). The Clayton copula: stronger dependence where the cumulative probabilities are small; independence as $\delta\to0$. sirt's `"cook.johnson"`.
+`name` `cook_johnson`, bounds $[0.0001, 25]$, starting value 0.5, Kendall's $\tau$
+$\delta/(\delta+2)$.
+
+### `BoundaryMixture`
+
+```text
+BoundaryMixture()
+```
+
+$C(u;\delta)=(1-\delta)\prod_ju_j+\delta\min_ju_j$ (Braeken, 2011). Mixture of independence ($\delta=0$) and perfect positive dependence ($\delta=1$). sirt's `"bound.mixt"`.
+`name` `boundary_mixture`, bounds $[0, 1]$, starting value 0.3, Kendall's $\tau$
+$\delta(\delta+2)/3$.
+
+### `GumbelHougaard`
+
+```text
+GumbelHougaard()
+```
+
+$C(u;\delta)=\exp\{-(\sum_j(-\log u_j)^\delta)^{1/\delta}\}$ (Nelsen, 2006). Stronger dependence where the cumulative probabilities are near 1; independence at $\delta=1$. Not in sirt.
+`name` `gumbel_hougaard`, bounds $[1, 50]$, starting value 1.5, Kendall's $\tau$ $1-1/\delta$.
+
+### `Copula`
+
+The protocol that the families satisfy.
+
+| Member | Description |
+|---|---|
+| `name` | Name in the `copula` column, the parameter table and JSON |
+| `lower`, `upper`, `start` | Default bounds and starting value of `delta` |
+| `cdf(u, delta)` | The copula $C(u_1,\dots,u_m;\delta)$ for `u` of shape `(..., m)` |
+| `kendall_tau(delta)` | Kendall's $\tau$ of the bivariate copula with continuous margins |
+
+`COPULA_FAMILIES` is the dictionary of the four families by `name`. `MIN_ARGUMENT` (`1e-10`) is the
+smallest argument that `cdf` uses: smaller ones are replaced by it.
+
+**Example**
+
+```python
+from flexpyirt.copulas import COPULA_FAMILIES
+
+u = jax.numpy.array([0.3, 0.6])
+for name, family in COPULA_FAMILIES.items():
+    print(name, float(family.cdf(u, family.start)), float(family.kendall_tau(family.start)))
 ```
 
 ---
