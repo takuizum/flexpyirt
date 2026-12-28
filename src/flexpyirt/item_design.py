@@ -12,7 +12,6 @@ unchanged.
 from __future__ import annotations
 
 import importlib
-import warnings
 from functools import partial
 from typing import NamedTuple
 
@@ -25,6 +24,7 @@ from jax import Array
 from flexpyirt import _batch, _core
 from flexpyirt._compile import Compiled, Prepared
 from flexpyirt._newton import newton_ascent
+from flexpyirt._warnings import warn_user
 from flexpyirt.errors import ConvergenceWarning, FlexpyirtWarning, IdentificationError
 from flexpyirt.method import BAEM
 from flexpyirt.model import Model
@@ -408,10 +408,9 @@ def fit_design(
     n_iter = int(out.n_iter)
     converged = bool(out.converged)
     if not converged:
-        warnings.warn(
+        warn_user(
             f"EM did not converge in {method.max_iter} iterations (tol={method.tol}).",
             ConvergenceWarning,
-            stacklevel=3,
         )
     psi = design @ eta
     vcov_eta = None
@@ -425,10 +424,9 @@ def fit_design(
             if not np.all(np.isfinite(vcov_eta)) or np.any(np.diag(vcov_eta) <= 0):
                 raise np.linalg.LinAlgError
         except np.linalg.LinAlgError:
-            warnings.warn(
+            warn_user(
                 "The information matrix is not positive definite; standard errors are NaN.",
                 FlexpyirtWarning,
-                stacklevel=3,
             )
             vcov_eta = None
     se_eta = (

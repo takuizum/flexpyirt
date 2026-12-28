@@ -21,7 +21,6 @@ the parent's estimates and projects the logistic part only.
 from __future__ import annotations
 
 import re
-import warnings
 from collections.abc import Callable
 from typing import Any, Literal
 
@@ -33,6 +32,7 @@ import pandas as pd
 from flexpyirt import _core, _projection
 from flexpyirt._compile import TABLE_COLUMNS, compile_problem, prepare
 from flexpyirt._precision import check_precision, full_precision
+from flexpyirt._warnings import warn_user
 from flexpyirt.errors import ConvergenceWarning, FlexpyirtWarning, SpecificationError
 from flexpyirt.items import ItemKernel
 from flexpyirt.latent import Normal
@@ -252,12 +252,11 @@ def project(
         vcov = None
         if se is not None and eta.shape[0] > 0:
             if prep.weights is not None:
-                warnings.warn(
+                warn_user(
                     f"se={se!r} with weights inverts the information of the weighted projected "
                     "objective: a valid variance estimate only when the weights are frequencies "
                     "(repeated rows), as for fit(..., weights=) (DESIGN.md §32.3).",
                     FlexpyirtWarning,
-                    stacklevel=2,
                 )
             vcov = _invert(_mml_information(problem, eta, counts, se))
         se_method = None if se is None else f"projection_{se}"
@@ -571,10 +570,9 @@ def _maximize(
         eta = new
         if change < MML_TOL:
             return eta, True
-    warnings.warn(
+    warn_user(
         f"The projected MML objective did not converge in {MML_MAX_ITER} iterations.",
         ConvergenceWarning,
-        stacklevel=3,
     )
     return eta, False
 

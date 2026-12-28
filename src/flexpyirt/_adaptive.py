@@ -38,6 +38,7 @@ from scipy.stats import qmc
 
 from flexpyirt._compile import LATENT_ITEM, Prepared
 from flexpyirt._scoring import _mvn_mean_cov
+from flexpyirt._warnings import warn_user
 from flexpyirt.errors import ConvergenceWarning, FlexpyirtWarning, SpecificationError
 from flexpyirt.items import ItemKernel
 from flexpyirt.priors import eval_log_prior
@@ -599,26 +600,24 @@ def fit_adaptive(
         best, starts_table = _choose_start(runs)
     run = runs[best]
     if not run.settled:
-        warnings.warn(
+        warn_user(
             f"Adaptive QMC stages did not settle in {quadrature.max_stages} stages of at most "
             f"{quadrature.stage_iterations} L-BFGS iterations (gain on recentered nodes >= "
             f"{quadrature.stage_tol}).",
             ConvergenceWarning,
-            stacklevel=3,
         )
     if not run.converged:
-        warnings.warn(
+        warn_user(
             "The adaptive QMC fit did not converge (L-BFGS and Newton on the last stage, "
             f"tol={method.tol}).",
             ConvergenceWarning,
-            stacklevel=3,
         )
     stage, eta, hess_np = run.stage, run.eta, run.hessian
     if model.exploratory:
         from flexpyirt.fit import _reflect_exploratory, _warn_weak_anchors
 
         reflected = _reflect_exploratory(np.asarray(eta), table, model)
-        _warn_weak_anchors(reflected, table, model, stacklevel=4)
+        _warn_weak_anchors(reflected, table, model)
         if not np.array_equal(reflected, np.asarray(eta)):
             # A reflection of a factor maps the stage's nodes to their mirror image too.
             slopes_old = _slope_signs(np.asarray(eta), table, model)
@@ -631,12 +630,11 @@ def fit_adaptive(
     valid = np.asarray(pats.counts) > 0
     min_ess = float(ess[valid].min()) if valid.any() else float("nan")
     if min_ess < _ESS_WARN_FRACTION * quadrature.n_points:
-        warnings.warn(
+        warn_user(
             f"The smallest effective number of QMC points of a pattern is {min_ess:.1f} of "
             f"{quadrature.n_points}; the importance weights may have heavy tails. Consider more "
             "points.",
             FlexpyirtWarning,
-            stacklevel=3,
         )
     loglik = float(_marginal_loglik(mod, stage, eta))
     log_post = loglik + float(_log_prior(mod, eta))
@@ -864,10 +862,9 @@ def _covariance(
             bread = np.linalg.inv(-0.5 * (hess + hess.T))
             vcov = bread @ meat @ bread if se == "sandwich" else bread
     except np.linalg.LinAlgError:
-        warnings.warn(
+        warn_user(
             "The information matrix is singular; standard errors are NaN.",
             FlexpyirtWarning,
-            stacklevel=4,
         )
         return None
     out: np.ndarray = 0.5 * (vcov + vcov.T)

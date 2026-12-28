@@ -450,7 +450,7 @@ def _warn_tol_alone(method: MHRM | SOMALA) -> None:
         "absolute parameter change: give stopping='absolute' for that rule, or "
         "stopping='relative' to keep the new one without this warning.",
         FlexpyirtWarning,
-        stacklevel=4,  # the caller of the generated __init__
+        stacklevel=4,  # the generated __init__ is in "<string>", which warn_user would not skip
     )
 
 

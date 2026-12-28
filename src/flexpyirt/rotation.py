@@ -18,6 +18,7 @@ import pandas as pd
 
 from flexpyirt import _rotation, _verbose
 from flexpyirt._precision import check_precision, full_precision
+from flexpyirt._warnings import warn_user
 from flexpyirt.errors import ConvergenceWarning, SpecificationError
 
 __all__ = ["Rotation", "RotationMethod", "rotate"]
@@ -382,12 +383,9 @@ def rotate(
             "local minima among the converged starts"
         )
     if not converged:
-        import warnings
-
-        warnings.warn(
+        warn_user(
             f"Rotation {method!r} did not converge in {max_iter} iterations (tol={tol}).",
             ConvergenceWarning,
-            stacklevel=2,
         )
     lam = a @ np.linalg.inv(t).T if is_oblique else a @ t
     phi = t.T @ t if is_oblique else np.eye(d)

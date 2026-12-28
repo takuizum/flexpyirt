@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import html
 import os
-import warnings
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from functools import cache
@@ -37,6 +36,7 @@ from flexpyirt._criteria import information_criteria
 from flexpyirt._json import dump_fit_result, load_fit_result
 from flexpyirt._precision import check_precision, float_dtype, full_precision
 from flexpyirt._progress import ProgressLine, check_progress, progress_line
+from flexpyirt._warnings import warn_user
 from flexpyirt.errors import FlexpyirtWarning, SpecificationError
 from flexpyirt.items import ItemKernel, irt_dependency_indices, irt_names, irt_thresholds
 from flexpyirt.latent import (
@@ -486,11 +486,10 @@ class FitResult:
     def _warn_map_criterion(self, name: str) -> None:
         """Warn that criterion ``name`` is evaluated at a MAP estimate (DESIGN.md §54.4)."""
         if self._has_priors:
-            warnings.warn(
+            warn_user(
                 f"{name} uses the marginal log-likelihood evaluated at the MAP estimate rather "
                 "than the MLE; interpret with caution when priors are present.",
                 FlexpyirtWarning,
-                stacklevel=3,
             )
 
     @property
@@ -2433,11 +2432,10 @@ class FitResult:
         if n_items < 3:
             raise SpecificationError("jsi() needs at least three items.")
         if method != "refit" and n_items < _JSI_APPROXIMATION_MIN_ITEMS:
-            warnings.warn(
+            warn_user(
                 f"With {n_items} items, removing one changes the estimates too much for "
                 f"method={method!r} to approximate the refit; use method='refit'.",
                 FlexpyirtWarning,
-                stacklevel=2,
             )
         y = coerce_responses(data, self._model, item_names=item_names)
         prob = self._compiled_for(y, covariates=covariates)
@@ -2509,10 +2507,9 @@ class FitResult:
             line.close(f"{len(removed)} items removed")
         if not converged.all():
             bad = [names[k] for k in np.flatnonzero(~converged)]
-            warnings.warn(
+            warn_user(
                 f"The refit without items {bad} did not converge in {max_iter} steps.",
                 ConvergenceWarning,
-                stacklevel=2,
             )
         upper_i, upper_j = np.triu_indices(n_items, k=1)
         pairs = pd.DataFrame(

@@ -6,7 +6,6 @@ Result / Python shell layer behind :meth:`FitResult.wald` and :meth:`FitResult.p
 from __future__ import annotations
 
 import math
-import warnings
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any
@@ -22,6 +21,7 @@ from jax import Array
 from flexpyirt import _core
 from flexpyirt._compile import LATENT_ITEM, TABLE_COLUMNS, Prepared, compile_problem, prepare
 from flexpyirt._precision import check_precision, full_precision
+from flexpyirt._warnings import warn_user
 from flexpyirt.errors import ConvergenceWarning, FlexpyirtWarning, SpecificationError
 from flexpyirt.method import BAEM, MHRM, SOMALA
 from flexpyirt.priors import eval_log_prior
@@ -82,11 +82,10 @@ def prepare_design(
             "weights= is only for a fit with sampling weights; this fit has none."
         )
     if cluster is None and res._n_clusters is not None:
-        warnings.warn(
+        warn_user(
             f"The fit used cluster=; without cluster= {what} treats respondents as independent. "
             "Pass the same cluster= for the cluster-robust correction.",
             FlexpyirtWarning,
-            stacklevel=4,
         )
     prep = prepare(
         res._model,
@@ -459,12 +458,11 @@ def profile_ci(
     try:
         best = _converged_em(full.problem, np.asarray(res._eta, dtype=np.float64), method)
     except _UnconvergedError:
-        warnings.warn(
+        warn_user(
             "profile_ci(): the refit of the maximum from the estimates did not converge to "
             f"tol={method.tol:g} within {(_PROFILE_RESTARTS + 1) * method.max_iter} EM "
             "iterations, so there is no maximum to profile from; every interval is NaN.",
             ConvergenceWarning,
-            stacklevel=3,
         )
         frame = pd.DataFrame(
             {
@@ -549,23 +547,21 @@ def profile_ci(
                             raise
                         top_ref[0] = above.log_posterior
             except _AboveMaximumError:
-                warnings.warn(
+                warn_user(
                     f"profile_ci(): a refit with {label} fixed reached a higher log-likelihood "
                     "than the maximum (another local maximum, or numerical trouble at extreme "
                     "parameter values); that end of the interval is NaN.",
                     ConvergenceWarning,
-                    stacklevel=3,
                 )
                 ends.append((math.nan, False))
             except _UnconvergedError:
                 side = "lower" if direction < 0 else "upper"
-                warnings.warn(
+                warn_user(
                     f"profile_ci(): a refit with {label} fixed did not converge to "
                     f"tol={method.tol:g} within {(_PROFILE_RESTARTS + 1) * method.max_iter} EM "
                     f"iterations while searching for the {side} end; that end of the interval "
                     "is NaN.",
                     ConvergenceWarning,
-                    stacklevel=3,
                 )
                 ends.append((math.nan, False))
         (lower, lower_hit), (upper, upper_hit) = ends

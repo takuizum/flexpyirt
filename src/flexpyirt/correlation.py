@@ -11,8 +11,6 @@ used by the dimensionality tools); both return flexpyctt's :class:`PolychoricRes
 
 from __future__ import annotations
 
-import warnings
-
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -24,6 +22,7 @@ from flexpyirt._names import names_of
 from flexpyirt._polychoric import fit_pairs
 from flexpyirt._precision import check_precision, full_precision
 from flexpyirt._values import to_float_array
+from flexpyirt._warnings import warn_user
 from flexpyirt.errors import (
     ConvergenceWarning,
     HeywoodWarning,
@@ -280,26 +279,23 @@ def polychoric(
     pair_names = [f"{names[i]}-{names[j]}" for i, j in zip(rows, cols, strict=True)]
     if at_boundary.any():
         flagged = [pair_names[p] for p in np.flatnonzero(at_boundary)]
-        warnings.warn(
+        warn_user(
             f"{len(flagged)} pair(s) have their maximum at |rho| -> 1 ({', '.join(flagged[:5])}"
             f"{', ...' if len(flagged) > 5 else ''}); typically a table with empty cells.",
             HeywoodWarning,
-            stacklevel=2,
         )
     if not converged.all():
         flagged = [pair_names[p] for p in np.flatnonzero(~converged)]
-        warnings.warn(
+        warn_user(
             f"{len(flagged)} pair(s) did not converge in max_iter={max_iter} iterations "
             f"({', '.join(flagged[:5])}{', ...' if len(flagged) > 5 else ''}).",
             ConvergenceWarning,
-            stacklevel=2,
         )
     if smoothed:
-        warnings.warn(
+        warn_user(
             f"The polychoric matrix was not positive definite (smallest eigenvalue "
             f"{min_eigenvalue:.3g}) and was smoothed.",
             NotPositiveDefiniteWarning,
-            stacklevel=2,
         )
 
     return PolychoricResult(

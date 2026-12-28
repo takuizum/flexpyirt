@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import time
-import warnings
 from dataclasses import replace
 from typing import Any, Literal
 
@@ -24,6 +23,7 @@ from flexpyirt._compile import (
 )
 from flexpyirt._core import _expand
 from flexpyirt._precision import check_precision, full_precision, x64_enabled
+from flexpyirt._warnings import warn_user
 from flexpyirt.errors import (
     ConvergenceWarning,
     FixedLatentWarning,
@@ -82,7 +82,7 @@ _score_cluster_cross_product = jax.jit(
 _prior_curvature = jax.jit(lambda prob, eta: -jax.hessian(lambda e: _core.log_prior(prob, e))(eta))
 
 
-def _warn_fixed_latent(spec: Model, table: pd.DataFrame, *, stacklevel: int) -> None:
+def _warn_fixed_latent(spec: Model, table: pd.DataFrame) -> None:
     """Warn when fixed items set the scale but the reference group's moments stay fixed (§52).
 
     An item counts as fixed when :meth:`Model.fix` fixed one of its intercepts and ``table`` has
@@ -128,12 +128,11 @@ def _warn_fixed_latent(spec: Model, table: pd.DataFrame, *, stacklevel: int) -> 
         hint = "set free=True on those rows of parameter_table() and pass it as table="
     else:
         hint = "use with_latent(Normal.free())"
-    warnings.warn(
+    warn_user(
         f"Item parameters are fixed, but the latent distribution of the reference group is held "
         f"at {values}. Fixed items already set the scale: to estimate the population, {hint}. "
         "If the fixed moments are intended, filter FixedLatentWarning.",
         FixedLatentWarning,
-        stacklevel=stacklevel,
     )
 
 
@@ -394,15 +393,14 @@ def fit(
         covariates=covariates,
     )
     final_table = prep.table
-    _warn_fixed_latent(spec, final_table, stacklevel=5)
+    _warn_fixed_latent(spec, final_table)
     if prep.weights is not None and se in ("oakes", "hessian", "crossprod"):
-        warnings.warn(
+        warn_user(
             f"se={se!r} with weights= estimates the inverse information of the weighted "
             "log-likelihood. That is a valid variance estimate only when the weights are "
             "frequencies (repeated rows); under sampling weights use se='sandwich' (the "
             "design-based sandwich, optionally with cluster=).",
             FlexpyirtWarning,
-            stacklevel=2,
         )
     if quadrature.kind == "adaptive_qmc":
         from flexpyirt import _adaptive
@@ -519,7 +517,6 @@ def fit(
         method=method,
         quadrature=quadrature,
         se=se,
-        stacklevel=3,
         starts=starts,
         n_warmup_iter=n_warmup_iter,
         progress=progress,
@@ -564,7 +561,7 @@ def _fit_mhrm(
         covariates=covariates,
     )
     _mhrm.check_mhrm(spec, prep, n_starts=n_starts, se=se, key=key, name=type(method).__name__)
-    _warn_fixed_latent(spec, prep.table, stacklevel=6)
+    _warn_fixed_latent(spec, prep.table)
     free_rows = prep.table[prep.table["free"]].drop_duplicates("free_id")
     eta0 = np.zeros(int(free_rows["free_id"].max()) + 1 if len(free_rows) else 0)
     eta0[free_rows["free_id"].to_numpy(dtype=int)] = free_rows["value"].to_numpy(dtype=float)
@@ -754,7 +751,7 @@ def _fit_tables(
         **_run_options(method),
     )
     return [
-        _finish(spec, p, prob, out, method=method, quadrature=quadrature, se=se, stacklevel=3)
+        _finish(spec, p, prob, out, method=method, quadrature=quadrature, se=se)
         for p, prob, out in zip(preps, problems, runs, strict=True)
     ]
 
@@ -768,7 +765,6 @@ def _finish(
     method: BAEM,
     quadrature: Quadrature,
     se: SEMethod | None,
-    stacklevel: int,
     starts: pd.DataFrame | None = None,
     n_warmup_iter: int = 0,
     progress: bool = False,
@@ -779,7 +775,7 @@ def _finish(
     eta = np.asarray(out.eta)
     if spec.exploratory:
         eta = _reflect_exploratory(eta, final_table, spec)
-        _warn_weak_anchors(eta, final_table, spec, stacklevel=stacklevel + 1)
+        _warn_weak_anchors(eta, final_table, spec)
     converged = bool(out.converged)
     n_iter = int(out.n_iter)
     n_em_evaluations = int(out.n_em_evaluations)
@@ -796,10 +792,9 @@ def _finish(
                 else ""
             )
         )
-        warnings.warn(
+        warn_user(
             f"EM did not converge in {method.max_iter} iterations (tol={method.tol}{extra}).",
             ConvergenceWarning,
-            stacklevel=stacklevel,
         )
     elif (
         method.squarem
@@ -807,12 +802,11 @@ def _finish(
         and n_iter > 0
         and n_fallbacks / n_iter > SQUAREM_FALLBACK_WARN_RATE
     ):
-        warnings.warn(
+        warn_user(
             f"SQUAREM fell back to plain EM frequently ({n_fallbacks}/{n_iter} iterations; "
             f"safeguard intervened {n_safeguards} times); consider plain EM "
             "(BAEM(squarem=False)).",
             ConvergenceWarning,
-            stacklevel=stacklevel,
         )
 
     vcov = None
@@ -951,9 +945,7 @@ def _reflect_exploratory(eta: np.ndarray, table: pd.DataFrame, spec: Model) -> n
     return out
 
 
-def _warn_weak_anchors(
-    eta: np.ndarray, table: pd.DataFrame, spec: Model, *, stacklevel: int
-) -> None:
+def _warn_weak_anchors(eta: np.ndarray, table: pd.DataFrame, spec: Model) -> None:
     """Warn when an anchor's own slope is near 0 (weak orientation; DESIGN.md §41.2)."""
     slopes = _slope_matrix(eta, table, spec)
     col_of = {name: j for j, name in enumerate(spec.item_names)}
@@ -963,12 +955,11 @@ def _warn_weak_anchors(
         if abs(slopes[col_of[item], m]) < _WEAK_ANCHOR_SLOPE
     ]
     if weak:
-        warnings.warn(
+        warn_user(
             "Anchor items with a slope near 0 on their own factor identify the orientation of "
             f"the exploratory solution weakly: {', '.join(weak)}. Consider other anchors "
             "(with_exploratory_factors(..., anchors=...)).",
             FlexpyirtWarning,
-            stacklevel=stacklevel,
         )
 
 
@@ -1065,12 +1056,11 @@ def _run_em(
                 eh_w = eh_w / eh_w.sum(axis=1, keepdims=True)
                 start_problem = _core._with_eh_weights(problem, jnp.asarray(eh_w))
         else:
-            warnings.warn(
+            warn_user(
                 f"The {method.warmup_dtype} warmup returned non-finite values after "
                 f"{n_warmup_iter} iterations; it was discarded and EM restarted from the "
                 "starting values in float64.",
                 FlexpyirtWarning,
-                stacklevel=3,
             )
     if track:
         options["track"] = True
@@ -1108,12 +1098,11 @@ def _run_em_reduced_e_step(
     from flexpyirt.experimental._warnings import ExperimentalWarning
 
     assert method.e_step_dtype is not None
-    warnings.warn(
+    warn_user(
         f"BAEM(e_step_dtype={method.e_step_dtype!r}) is experimental: the E-step keeps about 3 "
         "significant digits, so the estimates differ from a full-precision fit by about "
         f"{'1e-3' if method.e_step_dtype == 'float16' else '1e-2'} (DESIGN.md §44).",
         ExperimentalWarning,
-        stacklevel=4,
     )
     runner = _squarem if method.squarem else (_anderson if method.anderson else _em)
     label = "SQUAREM" if method.squarem else ("Anderson EM" if method.anderson else "EM")
@@ -1311,13 +1300,12 @@ def _warn_copula_bounds(params: pd.DataFrame, spec: Model) -> None:
             rows["group"][at_bound], rows["param"][at_bound], estimate[at_bound], strict=True
         )
     ]
-    warnings.warn(
+    warn_user(
         f"Dependence parameters at a bound: {', '.join(labels)}. At the lower bound the testlet "
         "is locally independent (or its dependence is negative, which these copulas cannot "
         "represent); the standard errors of delta and Kendall's tau are then not valid. "
         "Consider dropping the testlet from with_copula().",
         HeywoodWarning,
-        stacklevel=3,
     )
 
 
@@ -1356,13 +1344,12 @@ def _warn_heywood(params: pd.DataFrame, spec: Model) -> None:
             flagged["group"], flagged["item"], flagged["param"], flagged["estimate"], strict=True
         )
     ]
-    warnings.warn(
+    warn_user(
         f"Boundary (Heywood) solution for items {sorted(set(flagged['item']))}: "
         f"{', '.join(labels)}. A parameter within {HEYWOOD_BOUND_TOL} of a finite bound "
         f"or a slope beyond ±{HEYWOOD_MAX_SLOPE} is weakly identified by the data; consider "
         "fixing it (e.g. g=0 or u=1), relaxing its bounds/prior, or using a simpler item model.",
         HeywoodWarning,
-        stacklevel=3,
     )
 
 
@@ -1396,14 +1383,13 @@ def _warn_nominal_degenerate(
             labels.append(f"{item}: |a|={slope:.3g}, max|ak|,|d|={largest:.4g}{where}")
             items.add(str(item))
     if labels:
-        warnings.warn(
+        warn_user(
             f"Degenerate nominal items {sorted(items)}: {'; '.join(labels)}. A slope below "
             f"{NOMINAL_MIN_SLOPE} leaves the scoring coefficients unidentified, and scoring "
             f"coefficients or intercepts beyond ±{NOMINAL_MAX_PARAM} indicate diverging "
             "categories; check for sparse categories, consider other starting values, fix the "
             "scoring coefficients (e.g. ak_k = k, the GPCM), or use a simpler item model.",
             HeywoodWarning,
-            stacklevel=4,
         )
 
 
@@ -1469,14 +1455,13 @@ def _warn_mixture_degenerate(params: pd.DataFrame, spec: Model, quadrature: Quad
                 ):
                     issues.append(f"{where}components {c + 1} and {c2 + 1} coincide")
     if issues:
-        warnings.warn(
+        warn_user(
             "Degenerate normal-mixture solution: "
             + "; ".join(issues)
             + ". The mixture is not identified there (a component can be dropped or its "
             "parameters are not determined by the data); try other starting values (means=, "
             "variances=, weights=) or fewer components.",
             HeywoodWarning,
-            stacklevel=3,
         )
 
 
@@ -1486,10 +1471,9 @@ def _invert_information(info: np.ndarray) -> np.ndarray:
     try:
         chol = np.linalg.cholesky(sym)
     except np.linalg.LinAlgError:
-        warnings.warn(
+        warn_user(
             "The information matrix is not positive definite; standard errors are NaN.",
             FlexpyirtWarning,
-            stacklevel=3,
         )
         return np.full_like(sym, np.nan)
     inv_chol = np.linalg.inv(chol)
@@ -1516,10 +1500,9 @@ def _check_eh_reference_moments(problem: _core.CompiledProblem, w_ref: np.ndarra
     if lat.standardize_var:
         bad = bad or abs(second - 1.0) > tol
     if bad:
-        warnings.warn(
+        warn_user(
             "The reference group's empirical histogram does not meet its identification "
             f"constraints (sum={np.sum(w_ref):.10g}, mean={mean:.3g}, E[theta^2]={second:.10g}); "
             "the moment-constrained M-step did not converge. Widen the quadrature range.",
             ConvergenceWarning,
-            stacklevel=3,
         )

@@ -29,6 +29,7 @@ from flexpyirt._names import encode_labels, label_array, names_of
 from flexpyirt._precision import check_precision, full_precision
 from flexpyirt._progress import check_progress, gibbs_reporter, gibbs_sweep, progress_line
 from flexpyirt._values import to_float_array
+from flexpyirt._warnings import warn_user
 from flexpyirt.errors import ConvergenceWarning, IdentificationError, SpecificationError
 from flexpyirt.experimental import (
     _arviz,
@@ -1018,10 +1019,9 @@ def gibbs_probit_2pl(
     ExperimentalWarning
         Always: this function is experimental.
     """
-    warnings.warn(
+    warn_user(
         "gibbs_probit_2pl is experimental; its API may change without notice",
         ExperimentalWarning,
-        stacklevel=2,
     )
     if item_step not in ("collapsed", "augmented", "asis", "hmc"):
         raise SpecificationError(
@@ -1216,10 +1216,9 @@ def gibbs_logistic_2pl(
     ExperimentalWarning
         Always: this function is experimental.
     """
-    warnings.warn(
+    warn_user(
         "gibbs_logistic_2pl is experimental; its API may change without notice",
         ExperimentalWarning,
-        stacklevel=2,
     )
     if item_step not in ("collapsed", "augmented", "hmc"):
         raise SpecificationError(
@@ -1371,10 +1370,9 @@ def gibbs_logistic_rasch(
     ExperimentalWarning
         Always: this function is experimental.
     """
-    warnings.warn(
+    warn_user(
         "gibbs_logistic_rasch is experimental; its API may change without notice",
         ExperimentalWarning,
-        stacklevel=2,
     )
     if item_step not in ("collapsed", "augmented"):
         raise SpecificationError(f"item_step must be 'collapsed' or 'augmented'; got {item_step!r}")
@@ -1527,10 +1525,9 @@ def gibbs_probit_graded(
     ExperimentalWarning
         Always: this function is experimental.
     """
-    warnings.warn(
+    warn_user(
         "gibbs_probit_graded is experimental; its API may change without notice",
         ExperimentalWarning,
-        stacklevel=2,
     )
     if item_step not in ("collapsed", "augmented"):
         raise SpecificationError(f"item_step must be 'collapsed' or 'augmented'; got {item_step!r}")
@@ -1681,10 +1678,9 @@ def gibbs_probit_3pl(
     ExperimentalWarning
         Always: this function is experimental.
     """
-    warnings.warn(
+    warn_user(
         "gibbs_probit_3pl is experimental; its API may change without notice",
         ExperimentalWarning,
-        stacklevel=2,
     )
     if guessing_step not in ("joint", "conditional", "hmc"):
         raise SpecificationError(
@@ -1839,10 +1835,9 @@ def gibbs_logistic_3pl(
     ExperimentalWarning
         Always: this function is experimental.
     """
-    warnings.warn(
+    warn_user(
         "gibbs_logistic_3pl is experimental; its API may change without notice",
         ExperimentalWarning,
-        stacklevel=2,
     )
     if guessing_step not in ("joint", "conditional", "hmc"):
         raise SpecificationError(
@@ -2200,11 +2195,10 @@ def _run(
             rotation_options=rotation_options,
         )
         if aligned.n_unconverged:
-            warnings.warn(
+            warn_user(
                 f"the rotation did not converge for {aligned.n_unconverged} of "
                 f"{n_chains * n_draws} draws",
                 ConvergenceWarning,
-                stacklevel=3,
             )
         a_draws, loadings, communality = aligned.slopes, aligned.loadings, aligned.communality
         factor_correlation = aligned.phi if aligned.oblique else None
