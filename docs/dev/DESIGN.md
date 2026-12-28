@@ -9795,6 +9795,14 @@ existing quadrature grid.
    `precision = [HIGHEST, HIGHEST]`; and `fit()` runs its EM under it. A later re-run of the
    Colab benchmarks (L4, A100, TPU) confirms the fix on the hardware.
 
+7. **Where a warning points (#412).** The wrapper of `full_precision` is one more frame between a
+   public function and its caller, so a numeric `stacklevel` that did not count it reported the
+   warning in `_precision.py`. `_warnings.warn_user(message, category)` calls `warnings.warn` with
+   `skip_file_prefixes` set to the package's directory, so the warning is reported at the nearest
+   frame outside flexpyirt, whatever decorators and helpers are in between. `check_precision()`,
+   `linking.py` and `screening.py` use it, and new code should use it instead of `stacklevel`.
+   The other modules still count frames.
+
 ## 45. Translating the user documentation: PO files and machine drafts
 
 1. **Goal.** `docs/` holds one language, English. The Japanese site is built from the English
