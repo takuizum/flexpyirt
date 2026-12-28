@@ -174,7 +174,13 @@ res_ms = fit(spec, df, n_starts=8, key=jax.random.key(0))  # res_ms.starts lists
   (`NormalPrior` and `InverseWishartPrior`; DESIGN §53). Priors on other latent-distribution parameters
   raise `SpecificationError`.
 
-## 6.4 Copula IRT (DESIGN §40; not in the user documentation yet)
+## 6.4 Copula IRT (DESIGN §40; only partly in the user documentation)
+
+The API reference covers only what touches other features: `FitResult.copulas`,
+`Model.has_copulas`, `simulate_responses(..., dependence=)` and the test information of a model
+with testlet copulas. The user documentation does not describe how to specify either model:
+`Model.with_copula()` is only named there, and the classes of `flexpyirt.copulas`,
+`FactorCopula` and its links do not appear.
 
 ```python
 from flexpyirt import Model, TwoPL, fit

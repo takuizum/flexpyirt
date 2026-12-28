@@ -163,7 +163,12 @@ res_ms = fit(spec, df, n_starts=8, key=jax.random.key(0))  # res_ms.starts に�
   群の潜在分布の平均と分散には `Model.latent_prior(*, mean=None, covariance=None, groups=None)`（`NormalPrior` と
   `InverseWishartPrior`。DESIGN §53）。それ以外の潜在分布パラメタへの事前分布は `SpecificationError`。
 
-## 6.4 コピュラ IRT（DESIGN §40。利用者向け文書には未掲載）
+## 6.4 コピュラ IRT（DESIGN §40。利用者向け文書には一部だけ掲載）
+
+API リファレンスに載っているのは、ほかの機能と関わる部分だけ: `FitResult.copulas`、`Model.has_copulas`、
+`simulate_responses(..., dependence=)`、テストレットのコピュラを持つモデルのテスト情報量。どちらのモデルの指定方法も
+利用者向け文書には説明がない: `Model.with_copula()` は名前が出るだけで、`flexpyirt.copulas` のクラス、`FactorCopula`
+とそのリンクは出てこない。
 
 ```python
 from flexpyirt import Model, TwoPL, fit
