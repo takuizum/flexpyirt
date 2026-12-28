@@ -8,8 +8,20 @@ __all__ = ["ExperimentalWarning"]
 
 
 class ExperimentalWarning(FlexpyirtWarning):
-    """A function of :mod:`flexpyirt.experimental` was called.
+    """An experimental feature was used.
 
-    Its API may change without a deprecation period, and it has not yet passed every validation
-    check required of the rest of the library (DESIGN.md §43).
+    Only these calls emit it:
+
+    - the six Gibbs samplers ``gibbs_*`` of :mod:`flexpyirt.experimental` (DESIGN.md §43);
+    - :func:`~flexpyirt.experimental.consensus_calibration`,
+      :func:`~flexpyirt.experimental.link_periods` and
+      :func:`~flexpyirt.experimental.population.consensus_population`;
+    - fitting with ``BAEM(e_step_dtype=...)`` (DESIGN.md §44).
+
+    The rest of :mod:`flexpyirt.experimental` (the convergence diagnostics, ``waic``,
+    ``psis_loo``, ``GibbsPriors``, the methods of the results and the other functions of
+    ``population``) does not emit it, although it is experimental too.
+
+    The API of an experimental feature may change without a deprecation period, and it has not yet
+    passed every validation check required of the rest of the library.
     """
