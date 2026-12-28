@@ -537,6 +537,8 @@ def _bootstrap_impl(
 
     spec = res._model
     if isinstance(res._method, (MHRM, SOMALA)):
+        # fit() refuses such a model; a result saved before it did ignored the copulas (#420).
+        spec.require_no_copulas(f"bootstrap() of a {type(res._method).__name__} fit")
         if design:
             raise SpecificationError(
                 f"bootstrap() of a {type(res._method).__name__} fit does not support clusters: "

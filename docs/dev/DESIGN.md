@@ -6683,7 +6683,8 @@ res.copulas  # DataFrame: testlet, copula, delta, delta_se, kendall_tau, kendall
     block $s$); a testlet whose items all lack a specific factor joins the block of the items
     without a specific factor.
 - Not supported (`SpecificationError`): latent regression, item designs, exploratory models
-  (`with_exploratory_factors()`, §41.3).
+  (`with_exploratory_factors()`, §41.3), and estimation with `MHRM()` or `SOMALA()`, whose
+  complete-data likelihood assumes local independence (#420).
 
 ### 40.4 E-step and expected counts of model A
 
@@ -7523,7 +7524,8 @@ existing quadrature grid.
    (§41) and confirmatory (`with_factors`) models, with any latent mean, variance or correlation
    free or fixed; item models 2PL, GRM and GPCM; parameters shared across items allowed. Not with
    multiple groups, bifactor / two-tier models, non-normal latent distributions, weights, clusters,
-   priors, item designs, latent regression or `n_starts > 1`: each raises `SpecificationError`.
+   priors, item designs, latent regression, testlet copulas (§40; #420) or `n_starts > 1`: each
+   raises `SpecificationError`.
    **Second stage (2026-12-02, #215; validated in V90): multiple groups.** Each group has its own item parameters
    (shared across groups through common free indices, as BA-EM's `equal_across_groups`) and its
    own Normal latent distribution, any of whose means, variances and correlations may be free.

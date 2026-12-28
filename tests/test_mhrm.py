@@ -27,6 +27,7 @@ from flexpyirt import (
     GPCM,
     GRM,
     MHRM,
+    SOMALA,
     FitResult,
     Model,
     Normal,
@@ -146,6 +147,31 @@ def test_unsupported_options_raise() -> None:
         fit(model, data, method=QUICK, key=key, weights=np.ones(len(data)))
     with pytest.raises(SpecificationError, match="louis"):
         fit(model, data, se="louis")
+
+
+@pytest.mark.parametrize("method", [MHRM(), SOMALA()], ids=["MHRM", "SOMALA"])
+def test_testlet_copulas_raise(method: MHRM | SOMALA) -> None:
+    """Both estimators assume local independence: they must not ignore the copulas (#420)."""
+    data = _two_factor_data().iloc[:300]
+    items = list(data.columns)
+    model = _confirmatory(items).with_copula(testlets={"t1": items[:2], "t2": items[5:7]})
+    name = type(method).__name__
+    with pytest.raises(SpecificationError, match=f"{name} does not support testlet copulas"):
+        fit(model, data, method=method, key=jax.random.key(0))
+
+
+@pytest.mark.parametrize("method", [MHRM(), SOMALA()], ids=["MHRM", "SOMALA"])
+def test_bootstrap_with_testlet_copulas_raises(method: MHRM | SOMALA) -> None:
+    """A result saved before fit() refused the copulas must not be refitted without them (#420)."""
+    data = _two_factor_data().iloc[:300]
+    items = list(data.columns)
+    model = _confirmatory(items).with_copula(testlets={"t1": items[:2]})
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        res = fit(model, data, method=BAEM(max_iter=1), quadrature=Quadrature(n_points=5), se=None)
+    old = replace(res, _method=method)
+    with pytest.raises(SpecificationError, match="testlet copulas"):
+        old.bootstrap(data, n_replicates=2, key=jax.random.key(0))
 
 
 def _static(

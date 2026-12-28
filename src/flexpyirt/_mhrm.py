@@ -818,6 +818,10 @@ def check_mhrm(
         raise SpecificationError(f"{name} supports a normal latent distribution only.")
     if model.has_item_design or model.has_latent_regression:
         raise SpecificationError(f"{name} does not support item designs or latent regressions.")
+    if model.has_copulas:
+        raise SpecificationError(
+            f"{name} does not support testlet copulas (with_copula()): use method=BAEM()."
+        )
     bad = sorted({m.name for _, m in model.items if m.name not in _ITEM_MODELS})
     if bad:
         raise SpecificationError(
