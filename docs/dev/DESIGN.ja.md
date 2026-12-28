@@ -7438,6 +7438,12 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
    その中で lower した `float32` のカーネルが `precision = [HIGHEST, HIGHEST]` になること、`fit()` の EM がその中で走る
    ことである。ハードウェアでの確認は、このあと Colab のベンチマーク（L4、A100、TPU）を走らせ直して行う。
 
+7. **警告が指す位置（#412）。** `full_precision` のラッパーは、公開関数と呼び出し元の間に 1 段増やす。これを数えていない
+   `stacklevel` の警告は、`_precision.py` の中で起きたと報告されていた。`_warnings.warn_user(message, category)` は、
+   `skip_file_prefixes` にパッケージのディレクトリを渡して `warnings.warn` を呼ぶ。そのため、間にデコレータや補助関数が
+   いくつあっても、flexpyirt の外でいちばん近いフレームの行が報告される。`check_precision()`・`linking.py`・`screening.py` が
+   これを使う。新しいコードでも `stacklevel` の代わりにこれを使う。ほかのモジュールは、まだ段数を数えている。
+
 ## 45. 利用者向け文書の翻訳: PO ファイルと機械翻訳の下訳
 
 1. **目的。** `docs/` には英語だけを置く。日本語サイトは英語のページと翻訳メモリから作り、翻訳したページの

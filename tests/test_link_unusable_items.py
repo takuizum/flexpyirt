@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import inspect
 import warnings
 from collections.abc import Callable
 from dataclasses import replace
 from functools import cache, partial
-from typing import Any
+from typing import Any, cast
 
+import jax
 import numpy as np
 import pandas as pd
 import pytest
@@ -19,6 +21,7 @@ from flexpyirt import (
     Quadrature,
     ThreePL,
     TwoPL,
+    _precision,
     fit,
     link,
     link_multiple,
@@ -27,6 +30,8 @@ from flexpyirt import (
 from flexpyirt.errors import (
     ConvergenceWarning,
     FlexpyirtWarning,
+    PrecisionWarning,
+    ScreeningWarning,
     SpecificationError,
 )
 from flexpyirt.linking import _extract_item_table, _fitted_grid, _step_items
@@ -433,3 +438,167 @@ def test_imprecise_items_do_not_warn(seed: int) -> None:
     assert not _messages(lambda: link(*fits))[1]
     # The 3PL slopes are imprecise, but none is a step (#403).
     assert not any(_steps(res) for res in fits)
+
+
+# ---- where the warnings point (#412) -------------------------------------------------------
+
+
+@cache
+def _two_factor_fits() -> tuple[FitResult, FitResult]:
+    """A two-factor fit, and the same one marked as rotated."""
+    factors = {"F1": ITEMS[:6], "F2": ITEMS[6:]}
+    model = Model.uniform(TwoPL(), items=ITEMS).with_factors(factors)
+    data = _responses(3, np.full(12, 1.2), np.zeros(12), 300)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", FlexpyirtWarning)
+        res = fit(model, data, progress=False)
+    return res, replace(res, _rotation=cast(Any, object()))
+
+
+def _shifted_two_factor() -> FitResult:
+    return _with_parameters(_two_factor_fits()[0], "i7", d=2.0)
+
+
+def _bad_item() -> FitResult:
+    return _with_item_block(_calibration(3), "i4", lambda v: 1e6 * v)
+
+
+def _shifted_item() -> FitResult:
+    """A calibration in which the screening flags ``i7``."""
+    source = _calibration(3)
+    d = float(source.parameters.query("item == 'i7' and param == 'd'")["estimate"].iloc[0])
+    return _with_parameters(source, "i7", d=d + 4.0)
+
+
+def _no_strict_minimum(*_: Any, **__: Any) -> tuple[np.ndarray, bool]:
+    return np.full((2, 12), np.nan), False
+
+
+_Case = tuple[Callable[..., Any], Callable[[], tuple[Any, ...]], dict[str, Any], type[Warning], str]
+_SCREEN = {"items": ITEMS[1:], "progress": False, "statistic": "displacement", "threshold": 1.0}
+_LOCATION_CASES: dict[str, _Case] = {
+    "link: not converged": (
+        link,
+        lambda: (_calibration(3), _calibration(2)),
+        {"items": ITEMS[1:], "max_iter": 1},
+        ConvergenceWarning,
+        "did not converge",
+    ),
+    "link: rotated": (
+        link,
+        lambda: _two_factor_fits()[::-1],
+        {},
+        FlexpyirtWarning,
+        "rotated exploratory",
+    ),
+    "link: unusable item": (
+        link,
+        lambda: (_bad_item(), _calibration(2)),
+        {"items": ITEMS[1:]},
+        FlexpyirtWarning,
+        "is unusable",
+    ),
+    "link_multiple: not converged": (
+        link_multiple,
+        lambda: ({"a": _calibration(2), "b": _calibration(3)},),
+        {"items": ITEMS[1:], "max_iter": 1},
+        ConvergenceWarning,
+        "did not converge",
+    ),
+    "link_multiple: no strict minimum": (
+        link_multiple,
+        lambda: ({"a": _calibration(2), "b": _calibration(3)},),
+        {"items": ITEMS[1:], "method": "joint_haebara"},
+        FlexpyirtWarning,
+        "strict local minimum",
+    ),
+    "link_multiple: unusable item": (
+        link_multiple,
+        lambda: ({"a": _calibration(2), "b": _bad_item()},),
+        {"items": ITEMS[1:]},
+        FlexpyirtWarning,
+        "is unusable",
+    ),
+    "link_multiple, 2 factors: not converged": (
+        link_multiple,
+        lambda: ({"a": _two_factor_fits()[0], "b": _shifted_two_factor()},),
+        {"max_iter": 1},
+        ConvergenceWarning,
+        "did not converge",
+    ),
+    "link_multiple, 2 factors: rotated": (
+        link_multiple,
+        lambda: (dict(zip("ab", _two_factor_fits(), strict=True)),),
+        {},
+        FlexpyirtWarning,
+        "rotated exploratory",
+    ),
+    "link_multiple, 2 factors: unusable item": (
+        link_multiple,
+        lambda: (
+            {
+                "a": _two_factor_fits()[0],
+                "b": _with_item_block(_two_factor_fits()[0], "i7", lambda v: 1e6 * v),
+            },
+        ),
+        {},
+        FlexpyirtWarning,
+        "is unusable",
+    ),
+    "screen_common_items: max_iter": (
+        screen_common_items,
+        lambda: (_shifted_item(), _calibration(2)),
+        {**_SCREEN, "max_iter": 0},
+        ScreeningWarning,
+        "stopped after max_iter",
+    ),
+    "screen_common_items: min_items": (
+        screen_common_items,
+        lambda: (_shifted_item(), _calibration(2)),
+        {**_SCREEN, "min_items": 11},
+        ScreeningWarning,
+        "fewer than min_items",
+    ),
+    "screen_common_items: from link": (
+        screen_common_items,
+        lambda: (_bad_item(), _calibration(2)),
+        {**_SCREEN, "purify": False},
+        FlexpyirtWarning,
+        "step 0: ",
+    ),
+}
+
+
+@pytest.mark.parametrize("decorated", [True, False], ids=["decorated", "undecorated"])
+@pytest.mark.parametrize("name", _LOCATION_CASES)
+def test_warnings_point_at_the_call(
+    name: str, decorated: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With and without the frame that ``full_precision`` puts around the function."""
+    function, make_args, options, category, text = _LOCATION_CASES[name]
+    if "strict minimum" in name:
+        monkeypatch.setattr("flexpyirt.linking._joint_linking_jacobian", _no_strict_minimum)
+    args = make_args()
+    call = function if decorated else inspect.unwrap(function)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        line = cast(Any, inspect.currentframe()).f_lineno + 1
+        call(*args, **options)
+    assert any(w.category is category and text in str(w.message) for w in caught)
+    assert [(w.filename, w.lineno) for w in caught] == [(__file__, line)] * len(caught)
+
+
+@pytest.mark.parametrize("function", [link, link_multiple, screen_common_items])
+def test_the_precision_warning_points_at_the_call(
+    function: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(_precision, "_warned", set())
+    monkeypatch.setattr(jax, "default_backend", lambda: "gpu")
+    forms = (_calibration(3), _calibration(2))
+    args = (dict(zip("ab", forms, strict=True)),) if function is link_multiple else forms
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        line = cast(Any, inspect.currentframe()).f_lineno + 1
+        function(*args, items=ITEMS[1:])
+    found = [w for w in caught if w.category is PrecisionWarning]
+    assert [(w.filename, w.lineno) for w in found] == [(__file__, line)]

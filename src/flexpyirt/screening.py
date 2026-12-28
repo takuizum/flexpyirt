@@ -25,6 +25,7 @@ from flexpyirt._names import names_of
 from flexpyirt._precision import check_precision, full_precision
 from flexpyirt._progress import check_progress, progress_line
 from flexpyirt._screening import expected_score_rmsd_jit, item_location_jit, robust_z
+from flexpyirt._warnings import warn_user
 from flexpyirt.errors import ConvergenceWarning, ScreeningWarning, SpecificationError
 from flexpyirt.items import ItemKernel
 from flexpyirt.linking import (
@@ -279,7 +280,7 @@ class CommonItemScreeningResult:
 
 
 def _relay_link_warnings(
-    caught: Sequence[Sequence[warnings.WarningMessage]], *, finished: bool, stacklevel: int
+    caught: Sequence[Sequence[warnings.WarningMessage]], *, finished: bool
 ) -> None:
     """Give the warnings of the :func:`link` calls of a screening once each (DESIGN.md §47.26).
 
@@ -304,10 +305,9 @@ def _relay_link_warnings(
             if finished and given[-1] < len(caught) - 1
             else ""
         )
-        warnings.warn(
+        warn_user(
             f"screen_common_items(), {where}: {texts[key]}{after}",
             key[0],
-            stacklevel=stacklevel + 1,
         )
 
 
@@ -495,7 +495,7 @@ def screen_common_items(
                 )
         except SpecificationError:
             # The warnings of the earlier steps may explain the error.
-            _relay_link_warnings(link_warnings, finished=False, stacklevel=4)
+            _relay_link_warnings(link_warnings, finished=False)
             raise
 
     with progress_line("Screening", enabled=progress) as line:
@@ -536,11 +536,10 @@ def screen_common_items(
             if not purify or flagged_kept.size == 0:
                 break
             if iteration >= max_iter:
-                warnings.warn(
+                warn_user(
                     f"screen_common_items() stopped after max_iter={max_iter} removal steps with "
                     f"{flagged_kept.size} kept item(s) still flagged.",
                     ScreeningWarning,
-                    stacklevel=2,
                 )
                 break
             stat = table["statistic"].to_numpy(dtype=float)
@@ -549,11 +548,10 @@ def screen_common_items(
             candidates = order[:1] if removal == "largest" else order
             n_removable = int(kept.sum()) - min_items
             if n_removable <= 0:
-                warnings.warn(
+                warn_user(
                     f"screen_common_items() stopped with {flagged_kept.size} kept item(s) flagged: "
                     f"removing more would leave fewer than min_items={min_items} anchor items.",
                     ScreeningWarning,
-                    stacklevel=2,
                 )
                 break
             to_remove = candidates[:n_removable]
@@ -566,7 +564,7 @@ def screen_common_items(
             line.update(f"step {iteration}, relinking without {len(to_remove)} item(s)", force=True)
             current = _link(kept)
         line.close(f"{int((~kept).sum())} of {len(pairs)} items removed")
-    _relay_link_warnings(link_warnings, finished=True, stacklevel=3)  # +1 for full_precision
+    _relay_link_warnings(link_warnings, finished=True)
 
     history_df = pd.DataFrame(
         history, columns=["iteration", "n_items", "A", "B", "criterion", "converged", "removed"]
