@@ -158,7 +158,7 @@ res_ms = fit(spec, df, n_starts=8, key=jax.random.key(0))  # res_ms.starts lists
 - Unidentified specifications (focal group free without anchors, a free mean without fixed items,
   ...) raise `IdentificationError` before fitting.
 
-## 6.3 Added in M3 (so far)
+## 6.3 Added in M3
 - Item models: `ThreePL`, `FourPL`, `GPCM(n_categories=K)`, `PCM(n_categories=K)` (`HeywoodWarning` on boundary
   solutions).
 - SQUAREM acceleration: `BAEM(squarem=True)` (scheme S3 with monotonicity/feasibility safeguard;
@@ -218,8 +218,11 @@ res = fit(spec, df)
 - Exploratory models: `rotate()`, `Rotation`, `Loadings`, `FitResult.loadings()`, `FitResult.rotate()`.
 - Inference: `FitResult.bootstrap()` (`BootstrapResult`), `.wald()`, `.profile_ci()`, `.lagrange()`.
 - `pool_plausible_values()` (Rubin's rules; `PooledEstimate`).
-- `flexpyirt.experimental` (not re-exported at the top level; every call warns with
-  `ExperimentalWarning`): Bayesian estimation by Gibbs sampling (DESIGN §43), `gibbs_probit_2pl`,
+- `flexpyirt.experimental` (not re-exported at the top level). The estimators (the six Gibbs
+  samplers, `consensus_calibration()`, `link_periods()` and `population.consensus_population()`)
+  emit `ExperimentalWarning` on every call; nothing else does (not the convergence diagnostics,
+  `waic()`, `psis_loo()`, `GibbsPriors`, the methods of the results or the other functions of
+  `population`). Contents: Bayesian estimation by Gibbs sampling (DESIGN §43), `gibbs_probit_2pl`,
   `gibbs_logistic_2pl`, `gibbs_logistic_rasch`, `gibbs_probit_graded`, `gibbs_probit_3pl`,
   `gibbs_logistic_3pl`, with `GibbsPriors`, `GibbsResult` and the convergence diagnostics
   (`rhat`, `rhat_basic`, `ess_basic`, `ess_bulk`, `ess_tail`, `mcse_mean`, `mcse_sd`). `group=`, `factors=` (also exploratory) and

@@ -150,7 +150,7 @@ res_ms = fit(spec, df, n_starts=8, key=jax.random.key(0))  # res_ms.starts に�
 - FIPC: `Model.fix_from(bank, items=None, parameterization="slope_intercept" | "irt")` + `.with_latent(Normal.free())`。
 - 識別不能な仕様（アンカーなしで焦点群自由、固定項目なしで平均自由など）は fit 前に `IdentificationError`。
 
-## 6.3 M3 で追加された範囲（進行中）
+## 6.3 M3 で追加された範囲
 - 項目モデル: `ThreePL`, `FourPL`, `GPCM(n_categories=K)`, `PCM(n_categories=K)`（境界解で `HeywoodWarning`）。
 - SQUAREM 加速: `BAEM(squarem=True)`（スキーム S3 と単調性・実行可能性の安全装置。
   `FitResult.n_em_evaluations`, `FitResult.n_safeguards`）。
@@ -204,7 +204,10 @@ res = fit(spec, df)
 - 探索的モデル: `rotate()`、`Rotation`、`Loadings`、`FitResult.loadings()`、`FitResult.rotate()`。
 - 推測: `FitResult.bootstrap()`（`BootstrapResult`）、`.wald()`、`.profile_ci()`、`.lagrange()`。
 - `pool_plausible_values()`（Rubin の規則。`PooledEstimate`）。
-- `flexpyirt.experimental`（トップレベルには再公開しない。呼ぶたびに `ExperimentalWarning`）: ギブスサンプリングによる
+- `flexpyirt.experimental`（トップレベルには再公開しない）。推定を行う関数（6 つのギブスサンプラー、
+  `consensus_calibration()`、`link_periods()`、`population.consensus_population()`）は呼ぶたびに
+  `ExperimentalWarning` を出す。それ以外は出さない（収束診断、`waic()`、`psis_loo()`、`GibbsPriors`、結果のメソッド、
+  `population` のほかの関数）。内容: ギブスサンプリングによる
   ベイズ推定（DESIGN §43）。`gibbs_probit_2pl`、`gibbs_logistic_2pl`、`gibbs_logistic_rasch`、`gibbs_probit_graded`、
   `gibbs_probit_3pl`、`gibbs_logistic_3pl`、`GibbsPriors`、`GibbsResult`、収束診断（`rhat`、`rhat_basic`、`ess_basic`、`ess_bulk`、`ess_tail`、
   `mcse_mean`、`mcse_sd`）。`group=`、`factors=`（探索的も）、1 因子の 3PL の周辺化した受験者の更新を含む。ドローでの周辺尤度による
