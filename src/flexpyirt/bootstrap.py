@@ -32,6 +32,7 @@ from flexpyirt._compile import (
 )
 from flexpyirt._precision import check_precision, full_precision
 from flexpyirt._progress import ProgressLine, check_progress, progress_line
+from flexpyirt._warnings import warn_user
 from flexpyirt.errors import FlexpyirtWarning, SpecificationError
 from flexpyirt.method import MHRM, SOMALA
 from flexpyirt.result import _HTML_STYLE, FitResult, _frame_to_html_table, _is_prng_key
@@ -470,11 +471,10 @@ def bootstrap(
             "bootstrap) is available; a parametric bootstrap ignores the sampling design."
         )
     if kind == "nonparametric" and cluster is None and res._n_clusters is not None:
-        warnings.warn(
+        warn_user(
             "The fit used cluster=; without cluster= the bootstrap resamples respondents and "
             "ignores the clustering. Pass the same cluster= to resample clusters.",
             FlexpyirtWarning,
-            stacklevel=3,
         )
     if res._model.is_reduced:
         raise SpecificationError("bootstrap() does not support bifactor and two-tier models yet.")
@@ -709,16 +709,14 @@ def _collect(
                     method=res._baem,
                     quadrature=quad,
                     se=None,
-                    stacklevel=3,
                 )
             data_b = pd.DataFrame(replicate_data[b], columns=columns)
             stats[b] = np.asarray(statistic(fit_b, data_b), dtype=np.float64)
     if converged.sum() < n_replicates:
-        warnings.warn(
+        warn_user(
             f"{n_replicates - int(converged.sum())} of {n_replicates} bootstrap replicates did "
             "not converge or could not be fitted; they are left out.",
             FlexpyirtWarning,
-            stacklevel=5,
         )
     return _summarize(res, kind, estimates, converged, eta0, level, stats, observed)
 
@@ -975,10 +973,9 @@ def _stochastic_bootstrap(
                 statistic(fit_b, pd.DataFrame(y_b, columns=columns)), dtype=np.float64
             )
     if converged.sum() < n_replicates:
-        warnings.warn(
+        warn_user(
             f"{n_replicates - int(converged.sum())} of {n_replicates} bootstrap replicates did "
             "not converge or could not be fitted; they are left out.",
             FlexpyirtWarning,
-            stacklevel=4,
         )
     return _summarize(res, kind, estimates, converged, eta0, level, stats, observed)

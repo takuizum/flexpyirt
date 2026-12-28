@@ -16,7 +16,6 @@ kernels here are pure functions of arrays; :func:`fit_mhrm` drives the three sta
 
 from __future__ import annotations
 
-import warnings
 from dataclasses import dataclass, replace
 from functools import partial
 from typing import TYPE_CHECKING, Any
@@ -30,6 +29,7 @@ from jax import Array
 from flexpyirt import _progress, _verbose
 from flexpyirt._adaptive import _families
 from flexpyirt._compile import Prepared
+from flexpyirt._warnings import warn_user
 from flexpyirt.errors import ConvergenceWarning, FlexpyirtWarning, SpecificationError
 
 if TYPE_CHECKING:
@@ -1013,11 +1013,10 @@ def fit_mhrm(
             f"{sum(h[7] for h in history)} safeguards"
         )
     if not converged:
-        warnings.warn(
+        warn_user(
             f"MH-RM did not converge in {method.max_cycles} stage-III cycles "
             f"{_unmet(method, statistic)}",
             ConvergenceWarning,
-            stacklevel=3,
         )
     hist = pd.DataFrame(
         history,
@@ -1099,7 +1098,7 @@ def finish(
         from flexpyirt.fit import _reflect_exploratory, _warn_weak_anchors
 
         reflected = _reflect_exploratory(eta_np, table, model)
-        _warn_weak_anchors(reflected, table, model, stacklevel=5)
+        _warn_weak_anchors(reflected, table, model)
         flip = np.where(
             _slope_signs(eta_np, table, model) * _slope_signs(reflected, table, model) < 0,
             -1.0,
@@ -1124,10 +1123,9 @@ def finish(
                     raise np.linalg.LinAlgError
                 se_values = np.sqrt(diag)
             except np.linalg.LinAlgError:
-                warnings.warn(
+                warn_user(
                     "The Louis information is not positive definite; standard errors are NaN.",
                     FlexpyirtWarning,
-                    stacklevel=4,
                 )
                 vcov = None
             se_line.close("done")
@@ -1170,12 +1168,11 @@ def finish(
                 f"Monte Carlo SE {float(ll_se):.3f}, smallest ESS {float(min_ess):.0f}"
             )
         if not float(ll_se) <= _MAX_LOGLIK_SE:
-            warnings.warn(
+            warn_user(
                 f"The importance-sampling log-likelihood has a Monte Carlo standard error of "
                 f"{float(ll_se):.2f} (smallest effective sample size {float(min_ess):.0f} of "
                 f"{method.n_loglik_points}); increase n_loglik_points.",
                 FlexpyirtWarning,
-                stacklevel=4,
             )
     from flexpyirt.fit import _warn_heywood
 

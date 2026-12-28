@@ -24,6 +24,7 @@ from flexpyirt._dif import DIFTest, PAdjust, adjust_p, item_rows, set_shared, wa
 from flexpyirt._names import names_of
 from flexpyirt._precision import check_precision, full_precision
 from flexpyirt._progress import ProgressLine, check_progress, progress_line
+from flexpyirt._warnings import warn_user
 from flexpyirt.errors import ConvergenceWarning, SpecificationError
 from flexpyirt.fit import SEMethod, _fit_tables, fit
 from flexpyirt.method import BAEM
@@ -465,11 +466,10 @@ def _run_screen(
         free = flags
         if round_no == max_iter:
             converged = False
-            warnings.warn(
+            warn_user(
                 f"dif_screen(strategy={strategy!r}) did not repeat its flags within "
                 f"max_iter={max_iter} rounds; the result uses the flags of the last round.",
                 ConvergenceWarning,
-                stacklevel=3,
             )
 
     if strategy == "all_others":

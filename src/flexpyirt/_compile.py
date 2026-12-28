@@ -30,6 +30,7 @@ from flexpyirt._core import (
 )
 from flexpyirt._names import encode_labels, label_array, names_of, require_str_names
 from flexpyirt._values import as_cells, to_float_array, to_frame
+from flexpyirt._warnings import warn_user
 from flexpyirt.errors import FlexpyirtWarning, IdentificationError, SpecificationError
 from flexpyirt.items import (
     GPCM,
@@ -789,11 +790,10 @@ def _apply_exploratory_starts(model: Model, y: np.ndarray, out: dict[str, np.nda
     """Replace the confirmatory starts in ``out`` by EFA-based starts (DESIGN.md §41.4)."""
     slopes = exploratory_slope_starts(model, y)
     if slopes is None:
-        warnings.warn(
+        warn_user(
             "Starting values of the exploratory model could not be computed from polychoric "
             "correlations and EFA; using the confirmatory default starts.",
             FlexpyirtWarning,
-            stacklevel=4,
         )
         return
     obs = y >= 0
@@ -1394,13 +1394,12 @@ def _warn_fixed_rows_with_shared_id(t: pd.DataFrame, given_ids: np.ndarray) -> N
     k = ignored[0]
     partners = t[free & (given_ids == given_ids[k])]
     others = f" ({ignored.size - 1} more fixed rows are like this.)" if ignored.size > 1 else ""
-    warnings.warn(
+    warn_user(
         f"{_row_labels(t.iloc[[k]])} is fixed at {t['value'].iloc[k]:g}, so its free_id "
         f"{given_ids[k]} does not make it equal to {_row_labels(partners, limit=3)}, which is "
         "estimated. To hold them equal, fix them all at the same value or free them all; if this "
         f"is what you want, set the free_id of the fixed row to -1.{others}",
         FlexpyirtWarning,
-        stacklevel=5,
     )
 
 
@@ -1844,11 +1843,10 @@ def _check_identification(t: pd.DataFrame, model: Model) -> None:
             )
             for k, g in enumerate(groups):
                 if lat_free[(g, "mean")] and n_anchor[k] == 1:
-                    warnings.warn(
+                    warn_user(
                         f"The latent mean of group {g!r} is linked by a single anchor parameter; "
                         "estimates may be unstable. Consider more anchor items.",
                         FlexpyirtWarning,
-                        stacklevel=4,
                     )
 
 

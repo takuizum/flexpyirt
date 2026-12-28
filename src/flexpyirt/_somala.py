@@ -21,7 +21,6 @@ result are those of MH-RM (DESIGN.md §42).
 
 from __future__ import annotations
 
-import warnings
 from collections.abc import Callable
 from dataclasses import replace
 from typing import TYPE_CHECKING, Literal
@@ -52,6 +51,7 @@ from flexpyirt._mhrm import (
     relative_rule_met,
     relative_statistic,
 )
+from flexpyirt._warnings import warn_user
 from flexpyirt.errors import ConvergenceWarning, SpecificationError
 
 if TYPE_CHECKING:
@@ -697,11 +697,10 @@ def fit_somala(
             f"estimate averaged over the last {min(method.n_average, len(iterates))} epochs"
         )
     if not converged:
-        warnings.warn(
+        warn_user(
             f"SOMALA did not converge in {method.max_epochs} epochs: "
             f"{_unmet(method, statistic, largest)}",
             ConvergenceWarning,
-            stacklevel=3,
         )
     # Polyak–Ruppert average of every update of the last epochs; the feasible set is convex.
     eta = jnp.asarray(np.mean(iterates[-method.n_average :], axis=0))

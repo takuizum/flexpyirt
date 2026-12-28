@@ -16,7 +16,6 @@ population as the prior to keep.
 
 from __future__ import annotations
 
-import warnings
 from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -26,6 +25,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 from scipy import stats
 
+from flexpyirt._warnings import warn_user
 from flexpyirt.errors import SpecificationError
 from flexpyirt.experimental import _consensus
 from flexpyirt.experimental._warnings import ExperimentalWarning
@@ -686,10 +686,9 @@ def consensus_population(
     ExperimentalWarning
         Always.
     """
-    warnings.warn(
+    warn_user(
         "consensus_population is experimental; its API may change without notice",
         ExperimentalWarning,
-        stacklevel=2,
     )
     if population not in ("items", "periods"):
         raise SpecificationError(f"population must be 'items' or 'periods'; got {population!r}")

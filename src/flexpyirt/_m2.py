@@ -11,7 +11,6 @@ DESIGN.md §16.23.
 
 from __future__ import annotations
 
-import warnings
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -25,6 +24,7 @@ from scipy import optimize, stats
 from flexpyirt import _core
 from flexpyirt._core import CompiledProblem
 from flexpyirt._progress import ProgressLine
+from flexpyirt._warnings import warn_user
 from flexpyirt.errors import FlexpyirtWarning, SpecificationError
 
 __all__ = [
@@ -639,24 +639,22 @@ def m2_statistic(
 
     df = int(n_groups * s - n_params)
     if df <= 0:
-        warnings.warn(
+        warn_user(
             f"M2 has non-positive degrees of freedom (df={df}); the model is not locally "
             "identified with residual degrees of freedom from first- and second-order moments, "
             "so M2 and derived fit indices are NaN.",
             FlexpyirtWarning,
-            stacklevel=3,
         )
         stat = float("nan")
     else:
         stage("quadratic form")
         comp, rank = _svd_complement(jac)
         if comp is None:
-            warnings.warn(
+            warn_user(
                 f"M2 Jacobian is rank-deficient (rank {rank} < {jac.shape[1]} free parameters); "
                 "the model is not locally identified from first- and second-order moments, "
                 "so M2 and derived fit indices are NaN.",
                 FlexpyirtWarning,
-                stacklevel=3,
             )
             stat = float("nan")
         else:
@@ -685,11 +683,10 @@ def m2_statistic(
                 if denom_cfi != 0.0:
                     cfi_val = float(np.clip(1.0 - (stat - df) / denom_cfi, 0.0, 1.0))
             else:
-                warnings.warn(
+                warn_user(
                     "Null model M2 is smaller than or equal to the fitted model M2; "
                     "TLI and CFI are NaN.",
                     FlexpyirtWarning,
-                    stacklevel=3,
                 )
 
     return M2Result(stat, df, pval, rmsea_val, lo, hi, tuple(srmsr), tli_val, cfi_val)

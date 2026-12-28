@@ -9795,13 +9795,16 @@ existing quadrature grid.
    `precision = [HIGHEST, HIGHEST]`; and `fit()` runs its EM under it. A later re-run of the
    Colab benchmarks (L4, A100, TPU) confirms the fix on the hardware.
 
-7. **Where a warning points (#412).** The wrapper of `full_precision` is one more frame between a
+7. **Where a warning points (#412, #414).** The wrapper of `full_precision` is one more frame between a
    public function and its caller, so a numeric `stacklevel` that did not count it reported the
    warning in `_precision.py`. `_warnings.warn_user(message, category)` calls `warnings.warn` with
    `skip_file_prefixes` set to the package's directory, so the warning is reported at the nearest
-   frame outside flexpyirt, whatever decorators and helpers are in between. `check_precision()`,
-   `linking.py` and `screening.py` use it, and new code should use it instead of `stacklevel`.
-   The other modules still count frames.
+   frame outside flexpyirt, whatever decorators and helpers are in between. Every module uses it,
+   and new code should use it instead of `stacklevel` (`tests/test_warning_locations.py` checks
+   this). The exception is `method.py`: the warnings of `MHRM` and `SOMALA` pass through the
+   `__init__` generated for a dataclass, whose file name is `<string>`, so the package's directory
+   does not skip it. Skipping `<string>` as well would skip a user's code run with `python -c`, so
+   this one place counts frames.
 
 ## 45. Translating the user documentation: PO files and machine drafts
 

@@ -19,7 +19,6 @@ differentiated through its closed form after the implicit varimax step.
 
 from __future__ import annotations
 
-import warnings
 from typing import TYPE_CHECKING
 
 import jax
@@ -31,6 +30,7 @@ from jax import Array
 from flexpyirt import _rotation
 from flexpyirt._compile import LATENT_ITEM
 from flexpyirt._exploratory import nominal_scale, scale_terms, slope_scales
+from flexpyirt._warnings import warn_user
 from flexpyirt.errors import FlexpyirtWarning, SpecificationError
 from flexpyirt.rotation import Rotation, _promax
 
@@ -178,11 +178,10 @@ def rotated_standard_errors(
     eig = np.linalg.eigvalsh(0.5 * (h_cc + h_cc.T))
     n_out = 2 * len(items) * d + d * (d - 1) // 2
     if not np.all(eig > 1e-10 * max(1.0, float(np.abs(eig).max()))):
-        warnings.warn(
+        warn_user(
             "The rotation criterion has no strict local minimum at the solution (singular "
             "Hessian); standard errors of the rotated loadings are NaN.",
             FlexpyirtWarning,
-            stacklevel=3,
         )
         se = np.full(n_out, np.nan)
     else:

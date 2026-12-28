@@ -10,7 +10,6 @@ model-free tools (:func:`parallel_analysis`, :func:`velicer_map`, :func:`empiric
 
 from __future__ import annotations
 
-import warnings
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
@@ -47,6 +46,7 @@ from flexpyctt.dimensionality import (
 from flexpyirt._compile import coerce_responses
 from flexpyirt._precision import check_precision, full_precision
 from flexpyirt._progress import ProgressLine, check_progress, progress_line
+from flexpyirt._warnings import warn_user
 from flexpyirt.errors import FlexpyirtWarning, SpecificationError
 
 if TYPE_CHECKING:
@@ -297,11 +297,10 @@ def model_parallel_analysis(
     if len(rows) < 2:
         raise SpecificationError("Fewer than two simulated data sets could be estimated.")
     if n_skipped:
-        warnings.warn(
+        warn_user(
             f"{n_skipped} of {n_replications} simulated data sets were skipped (an item was "
             "constant among jointly observed respondents).",
             FlexpyirtWarning,
-            stacklevel=2,
         )
     replications = np.vstack(rows)
     statistic = float(observed[1])

@@ -12,7 +12,6 @@ link, summarised as Gaussians in :math:`(a, d)`, and combined with each period's
 from __future__ import annotations
 
 import math
-import warnings
 from collections.abc import Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -27,6 +26,7 @@ from scipy import stats
 from flexpyirt._linking import LinkLoss
 from flexpyirt._names import names_of
 from flexpyirt._precision import check_precision, full_precision
+from flexpyirt._warnings import warn_user
 from flexpyirt.errors import (
     ConvergenceWarning,
     IdentificationError,
@@ -587,7 +587,6 @@ def _link_periods(
     purification_iterations: int,
     tol: float,
     max_iter: int,
-    stacklevel: int,
 ) -> PeriodLinks:
     """Validate the periods, screen their anchors and link their draws (DESIGN.md §47.12–§47.15).
 
@@ -835,20 +834,18 @@ def _link_periods(
     }
     unconverged = {label: names for label, names in unconverged.items() if names}
     if unconverged:
-        warnings.warn(
+        warn_user(
             f"Items with R-hat above {rhat_threshold} (their posterior summaries are unreliable; "
             "as anchors they are not used for links): "
             + "; ".join(f"{label!r}: {', '.join(names)}" for label, names in unconverged.items()),
             ConvergenceWarning,
-            stacklevel=stacklevel,
         )
     bad = {label: n for label, n in n_not_converged.items() if n > 0}
     if bad:
-        warnings.warn(
+        warn_user(
             "Some per-draw links did not converge and were kept: "
             + ", ".join(f"{label!r}: {n}" for label, n in bad.items()),
             ConvergenceWarning,
-            stacklevel=stacklevel,
         )
 
     return PeriodLinks(
@@ -940,10 +937,9 @@ def link_periods(
         When some links did not converge, or some items have :math:`\hat R` above
         ``rhat_threshold``.
     """
-    warnings.warn(
+    warn_user(
         "link_periods is experimental; its API may change without notice",
         ExperimentalWarning,
-        stacklevel=2,
     )
     check_precision()
     return _link_periods(
@@ -966,7 +962,6 @@ def link_periods(
         purification_iterations=purification_iterations,
         tol=tol,
         max_iter=max_iter,
-        stacklevel=3,
     )
 
 
@@ -1186,10 +1181,9 @@ def consensus_calibration(
     NotPositiveDefiniteWarning
         When some items fell back to the prior.
     """
-    warnings.warn(
+    warn_user(
         "consensus_calibration is experimental; its API may change without notice",
         ExperimentalWarning,
-        stacklevel=2,
     )
     check_precision()
     period_links = _link_periods(
@@ -1212,7 +1206,6 @@ def consensus_calibration(
         purification_iterations=purification_iterations,
         tol=tol,
         max_iter=max_iter,
-        stacklevel=3,
     )
     period_names, reference = period_links.period_names, period_links.reference
     ref = results[reference]
@@ -1329,12 +1322,11 @@ def consensus_calibration(
             errors=[error.block(at, k) for error in errors],
         )
     if fallback.any():
-        warnings.warn(
+        warn_user(
             f"The combined precision of {int(fallback.sum())} item(s) was not positive definite; "
             "they fall back to the consensus prior: "
             + ", ".join(name for name, f in zip(item_names, fallback, strict=True) if f),
             NotPositiveDefiniteWarning,
-            stacklevel=2,
         )
     return ConsensusResult(
         item_names=tuple(item_names),

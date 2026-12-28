@@ -208,5 +208,6 @@
   "test_v54_simulate": 188.6,
   "test_verbose": 57.1,
   "test_wald_profile_ci": 143.0,
+  "test_warning_locations": 130.0,
   "test_weighted_cluster_se": 44.8
 }

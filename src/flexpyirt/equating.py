@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import html
 import math
-import warnings
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, Literal, get_args
@@ -26,6 +25,7 @@ from flexpyirt._compile import LATENT_ITEM
 from flexpyirt._equating import Form, FormFamily, FormTestlet
 from flexpyirt._names import names_of
 from flexpyirt._precision import check_precision, full_precision
+from flexpyirt._warnings import warn_user
 from flexpyirt.errors import ConvergenceWarning, SpecificationError
 from flexpyirt.items import ItemKernel
 from flexpyirt.linking import LinkResult, Sensitivity, _extract_item_table, _fitted_grid, delta_vcov
@@ -445,11 +445,10 @@ def _true_score_theta(spec: _FormSpec, scores: np.ndarray, role: str) -> np.ndar
     residual = np.asarray(residual, dtype=np.float64)
     worst = float(np.max(np.abs(residual)))
     if worst > 1e-8 * (1.0 + spec.max_score):
-        warnings.warn(
+        warn_user(
             f"Solving tau(theta) = x for {role} did not converge (largest |tau - x| = "
             f"{worst:.3e}).",
             ConvergenceWarning,
-            stacklevel=3,
         )
     theta[inside] = np.asarray(solution, dtype=np.float64)
     return theta
