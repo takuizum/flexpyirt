@@ -49,7 +49,7 @@ from flexpyirt.items import (
     _asymptote_starts,
     _gpcm_intercept_starts,
     _intercept_start,
-    _slope_start,
+    factor_slope_start,
     has_rotational_indeterminacy,
     is_builtin_item_model,
 )
@@ -707,7 +707,9 @@ def _start_values(model: Model, y: np.ndarray) -> dict[str, np.ndarray]:
                     slopes[m] = (
                         float(item_model.start_values(placeholder, placeholder_rest)[0])
                         if fixed_slope
-                        else 1.0 / math.sqrt(len(loaded))
+                        else factor_slope_start(
+                            item_model, placeholder, placeholder_rest, len(loaded)
+                        )
                     )
             a_eff = max(float(np.linalg.norm(slopes)), 0.25)
             out[name] = np.array(
@@ -724,9 +726,7 @@ def _start_values(model: Model, y: np.ndarray) -> dict[str, np.ndarray]:
                 slopes[m] = float(item_model.start_values(item, rest)[0])
             else:
                 rest_m = (factor_totals[m] - scores[:, j])[rows].astype(float)
-                slopes[m] = float(
-                    np.clip(_slope_start(item, rest_m) / math.sqrt(len(loaded)), 0.25, 3.0)
-                )
+                slopes[m] = factor_slope_start(item_model, item, rest_m, len(loaded))
         a_eff = max(float(np.linalg.norm(slopes)), 0.25)
         out[name] = np.array([*slopes, *_non_slope_starts(item_model, item, rest, a_eff)])
     if model.exploratory:
