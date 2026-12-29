@@ -4159,7 +4159,8 @@ data-independent shapes (§15.21).
    starting values are `start_values(item, rest)[1:]` with the rest score on all items (the
    built-in effective-slope rule of §15.31 is model-specific). The slopes use the built-in rule
    (factor-specific item–rest correlations), or `start_values(...)[0]` on every loaded factor
-   when the slope is fixed by default.
+   when the slope is fixed by default. A model whose slopes are on another scale gives its own rule in the
+   optional method `factor_slope_start(item, rest, n_loaded)` (§40.8).
 6. **Verification.** `tests/test_custom_items.py` re-implements the 2PL (without display members)
    and the GRM (with them) against the public protocol only. Fitted together in one mixed model,
    they reproduce the built-in fit to $10^{-12}$: log-likelihood, iteration count, estimates,
@@ -6979,6 +6980,21 @@ existing quadrature grid.
   chain-rule factor, which gives NaN. Both parts of the probability ($\log T(z)$ and $\log T(-z)$) come from
   the smaller tail. (4) $\rho$ has the bounds of the normal link, with the same sign convention. The
   $t_\nu$ copula has symmetric tail dependence (both tails), which the two Gumbel links split.
+- **Starting values with two factors (#425).** $r$ is the item–rest correlation (clipped to $\pm0.9$). Both stages
+  start at $\rho=r/\sqrt2$ for the normal and $t$ links and, for the other links, at the parameter with the same Kendall's
+  $\tau=(2/\pi)\arcsin\rho$ (at most 0.44): $\delta=1/(1-\tau)$ for the Gumbel links, the root of the Debye formula for Frank.
+  The reason is the same as for the $1/\sqrt n$ of §15.31: $r^2$ stands for the
+  variance the factors explain, and it is split evenly. The rule reaches the core through an optional method of the item
+  model, `factor_slope_start(item, rest, n_loaded)`; without it a model keeps the logistic rule of §15.31, so no other
+  model changes. The logistic slope was used before and is on the wrong scale here: it is below 1, the lower
+  bound of the Gumbel links, for $r<0.64$ and was replaced by the middle of the range (25.5, $\tau=0.96$), and it is above
+  1 for a normal or $t$ link with $r>0.64$, where the middle of the range is 0 (independence; `fit()` refused a model in which
+  every item started there). FactorCopula starts every item at a constant close to independence (`initPar()`: 1.1 for
+  Gumbel, 0.1 for the normal and $t$ copulas, 1 for Frank). On 12 simulated data sets with Gumbel or survival Gumbel
+  links (6 items, 4 categories, $N=600$, at most 600 EM iterations) the log-likelihood reached from the new start was
+  higher than from the old one by more than 1 in 9 (by up to 28) and lower by more than 1 in one (by 2.0). Two starting values that are equal for every item
+  are close to a rank-one loading matrix, which for the normal link is a stationary point of EM; the values here differ
+  between items. The rule does not address the several maxima of the likelihood or the roles of the two factors.
 - **Not supported.** Different families for the two factors of one item, estimated $\nu$, three or more
   factors, `link()` (it accepts built-in item models only, §20), validation with multiple groups, and
   validation of information functions and other downstream features (they run under the contract but are

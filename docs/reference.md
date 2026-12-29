@@ -1713,6 +1713,7 @@ use a frozen dataclass)
 | `default_free()` | Whether each parameter is estimated by default |
 | `start_values(item, rest)` | Starting values from one item's observed responses and their rest scores |
 | `bounds()` | `(lower, upper)` tuples of parameter bounds |
+| `factor_slope_start(item, rest, n_loaded)` | Optional: the starting value of a free slope in a model with several factors, for an item that loads on `n_loaded` of them. Without it the starting value is a logistic slope between 0.25 and 3; define it when the slope is on another scale |
 
 `default_free()`, `start_values()` and `bounds()` follow the unidimensional `param_names`; in a
 model with $D$ factors their slope entry applies to every slope. `Model` checks these rules when

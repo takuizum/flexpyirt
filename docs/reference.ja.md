@@ -1572,6 +1572,7 @@ FactorCopulaKernel(n_categories, link="normal", n_factors=1, nu=5.0)
 | `default_free()` | 各パラメタを既定で推定するか |
 | `start_values(item, rest)` | 1 項目の観測された反応とその残余得点からの初期値 |
 | `bounds()` | パラメタの上下限の `(lower, upper)` タプル |
+| `factor_slope_start(item, rest, n_loaded)` | 省略可。多因子のモデルで、`n_loaded` 個の因子に負荷する項目の自由な傾きの初期値。ないときは 0.25 から 3 のロジスティックの傾きを使う。傾きの尺度が違うときに定義する |
 
 `default_free()`・`start_values()`・`bounds()` は 1 次元の `param_names` に従い、$D$ 因子のモデルでは傾きの要素を
 すべての傾きに使う。`Model` は作るときにこれらの規則をチェックする（`SpecificationError`）。`log_prob` を評価する
