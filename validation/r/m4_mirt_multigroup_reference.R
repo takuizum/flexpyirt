@@ -5,10 +5,13 @@
 # Two groups, F1 = items 1-6, F2 = items 7-12 (case b: item 7 also loads on F1), COV = F1*F2,
 # anchors (equal across groups) on both factors, invariance "free_means" and "free_var" for the
 # focal group. Settings as for V14: optimizer = "NR", accelerate = "none", TOL = 1e-10,
-# SE.type = "Oakes", 81 points per dimension on [-6, 6] (theta_lim inside technical). The grid is
+# SE.type = "Oakes", 81 points per dimension on [-9, 9] (theta_lim inside technical). The grid is
 # finer than V14's 31 because the focal variances are free: mirt updates latent variances with
 # closed-form moments while flexpyirt maximizes the discretized likelihood exactly, and on a coarse
 # grid that difference (VALIDATION.md, M1 notes) moves anchor slopes by ~3e-4.
+# It is wide because mirt >= 1.49 normalizes the latent density by the N(0, I) sum, not by its own:
+# on [-6, 6] the focal density (variance 1.6) loses enough mass to move its SEs by 5e-3 (VALIDATION.md,
+# "Drift found on mirt 1.49.4"). The two cases run in parallel processes (each takes long).
 # mirt reports the focal covariance COV_21; the correlation cor_12 = COV_21 / sqrt(COV_11 COV_22)
 # and its SE (delta method with mirt's vcov) are written alongside.
 source(file.path("validation", "r", "setup.R"))  # mirt from GitHub; mirt_version / mirt_sha
@@ -17,7 +20,7 @@ suppressMessages({
   library(jsonlite)
 })
 
-quad <- list(quadpts = 81, theta_lim = c(-6, 6))
+quad <- list(quadpts = 81, theta_lim = c(-9, 9))
 
 run_case <- function(case, description, dat, grp, spec, anchors, factors) {
   mod <- mirt.model(spec)
@@ -89,8 +92,8 @@ dat <- rbind(simulate(a, d, N, c(0, 0), s_ref), simulate(a, d, N, c(0.4, -0.3), 
 colnames(dat) <- sprintf("q%02d", 1:J)
 grp <- factor(rep(c("ref", "focal"), each = N), levels = c("ref", "focal"))
 anchors <- sprintf("q%02d", c(1:3, 7:9))
-cases <- list()
-cases$mg2d_simple <- run_case("mg2d_simple", "2 groups, 2D 2PL simple structure, anchors q01-q03 and q07-q09",
+jobs <- list()
+jobs$mg2d_simple <- list("mg2d_simple", "2 groups, 2D 2PL simple structure, anchors q01-q03 and q07-q09",
                               dat, grp, "F1 = 1-6\nF2 = 7-12\nCOV = F1*F2", anchors,
                               list(F1 = sprintf("q%02d", 1:6), F2 = sprintf("q%02d", 7:12)))
 
@@ -98,9 +101,14 @@ set.seed(20261202)
 a2 <- a; a2[7, 1] <- 0.6
 dat2 <- rbind(simulate(a2, d, N, c(0, 0), s_ref), simulate(a2, d, N, c(-0.3, 0.2), matrix(c(0.8, 0.2, 0.2, 1.2), 2)))
 colnames(dat2) <- sprintf("q%02d", 1:J)
-cases$mg2d_cross <- run_case("mg2d_cross", "2 groups, 2D 2PL with cross-loading q07, anchors q01-q03 and q08-q10",
+jobs$mg2d_cross <- list("mg2d_cross", "2 groups, 2D 2PL with cross-loading q07, anchors q01-q03 and q08-q10",
                              dat2, grp, "F1 = 1-7\nF2 = 7-12\nCOV = F1*F2", sprintf("q%02d", c(1:3, 8:10)),
                              list(F1 = sprintf("q%02d", 1:7), F2 = sprintf("q%02d", 7:12)))
+
+cases <- parallel::mclapply(jobs, function(args) do.call(run_case, args), mc.cores = 2L,
+                           mc.preschedule = FALSE)
+failed <- vapply(cases, inherits, logical(1), what = "try-error")
+if (any(failed)) stop(names(cases)[failed][1], ": ", cases[[which(failed)[1]]])
 
 res <- list(meta = list(case = "v21_mirt_multigroup", mirt_version = mirt_version_string(), mirt_sha = mirt_commit_sha(),
                         converged = TRUE), cases = cases)

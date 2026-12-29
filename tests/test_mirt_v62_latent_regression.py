@@ -2,15 +2,14 @@
 
 Reference values come from ``validation/r/v62_latent_regression_reference.R``: a 2PL with a
 continuous and a binary covariate and 5% missing responses, a 4-category GRM with two continuous
-covariates, and a Rasch model with a free residual variance, all with 81 points on [-8, 8]
+covariates, and a Rasch model with a free residual variance, all with 101 points on [-10, 10]
 (DESIGN.md §34).
 
-mirt's ``SE.type = "Oakes"`` understates latent-regression standard errors, so they are checked
-through the log-likelihood function: flexpyirt reproduces mirt's log-likelihood at parameter
-vectors around the estimates, and its SEs equal those from a finite-difference Hessian of that
-function. mirt's numerical ``SE.type = "Richardson"`` SEs of the coefficients differed from that
-Hessian by up to 17% up to mirt 1.48.5; since philchalmers/mirt ``6aa02d9`` (1.48.6) they equal
-flexpyirt's and are compared too.
+The standard errors are checked through the log-likelihood function: flexpyirt reproduces mirt's
+log-likelihood at parameter vectors around the estimates, and its SEs equal those from a
+finite-difference Hessian of that function. The SEs of the coefficients are also compared with
+mirt's ``SE.type = "Richardson"`` (wrong up to mirt 1.48.5) and ``"Oakes"`` (too small up to
+1.48.7; still 6% off when the residual variance is free, so not compared for the Rasch case).
 """
 
 from __future__ import annotations
@@ -36,13 +35,13 @@ from tests._reference import check_reference_meta
 pytestmark = pytest.mark.slow
 
 REFERENCE = Path(__file__).parent / "reference" / "v62_latent_regression.json"
-QUAD = Quadrature.equispaced(81, bounds=(-8, 8))
+QUAD = Quadrature.equispaced(101, bounds=(-10, 10))
 CASES = ("2pl", "grm", "rasch")
 TOL_LOGLIK_REL = 1e-8
 TOL_PARAM = 1e-4
 TOL_LOGLIK_PERTURBED = 1e-6
 TOL_SE_FD_REL = 1e-4
-TOL_SE_RICHARDSON_REL = 1e-6  # measured 3.4e-8
+TOL_SE_MIRT_REL = 1e-6  # measured 3.4e-8 (Richardson)
 TOL_EAP = 1e-5
 TOL_MAP = 1e-4
 _ITEM_MODELS: dict[str, ItemModel] = {
@@ -172,16 +171,19 @@ def test_standard_errors_equal_finite_difference_hessian(name: str) -> None:
     np.testing.assert_allclose(se, se_fd, rtol=TOL_SE_FD_REL)
 
 
-@pytest.mark.parametrize("name", CASES)
-def test_coefficient_standard_errors_match_mirt_richardson(name: str) -> None:
+@pytest.mark.parametrize(
+    ("name", "se_type"),
+    [*((name, "richardson") for name in CASES), ("2pl", "oakes"), ("grm", "oakes")],
+)
+def test_coefficient_standard_errors_match_mirt(name: str, se_type: str) -> None:
     case = _case(name)
     res = _fit(name)
-    ref = case["mirt_beta_se_richardson"]
+    ref = case[f"mirt_beta_se_{se_type}"]
     values = list(ref.values()) if isinstance(ref, dict) else list(np.atleast_1d(ref))
     assert len(values) == len(case["covariates"])
     for covariate, value in zip(case["covariates"], values, strict=True):
         got = float(res.latent[f"beta_{covariate}_se"].iloc[0])
-        assert got == pytest.approx(value, rel=TOL_SE_RICHARDSON_REL), covariate
+        assert got == pytest.approx(value, rel=TOL_SE_MIRT_REL), covariate
 
 
 @pytest.mark.parametrize("name", CASES)

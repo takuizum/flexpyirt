@@ -374,12 +374,15 @@ run_linking_case <- function(case_name, description, itemtypes_tgt, itemtypes_sr
   w_tgt <- w_tgt / sum(w_tgt)
   w_src <- dnorm(theta, src_latent[1], sqrt(src_latent[2]))
   w_src <- w_src / sum(w_src)
+  # Since mirt 1.49 a normal density is divided by the sum of the N(0, 1) density on the grid, not by
+  # its own sum, so mirt's weights sum to one only up to the mass outside the grid.
+  prior_src <- as.numeric(m_src@Internals$Prior[[1]])
   stopifnot(
     all(range(theta) == theta_lim),
     length(theta) == quadpts,
     max(abs(theta - as.numeric(m_src@Model$Theta[, 1]))) < 1e-14,
     max(abs(w_tgt - as.numeric(m_tgt@Internals$Prior[[1]]))) < 1e-13,
-    max(abs(w_src - as.numeric(m_src@Internals$Prior[[1]]))) < 1e-13
+    max(abs(w_src - prior_src / sum(prior_src))) < 1e-13
   )
 
   # For 3PL, confirm all estimated guessing parameters are strictly interior (no Heywood).

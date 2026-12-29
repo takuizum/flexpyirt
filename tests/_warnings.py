@@ -8,7 +8,7 @@ from contextlib import contextmanager
 
 JAX_CACHE_WARNING = r"Error (reading|writing) persistent compilation cache entry"
 """JAX warns with this when it cannot read or write the persistent compilation cache, for example
-when another pytest-xdist worker holds the cache's file lock too long (issue #239). A missed cache
+when another pytest-xdist worker is still writing the entry (issues #239, #344). A missed cache
 entry only costs a recompilation, so tests that turn warnings into errors ignore it."""
 
 

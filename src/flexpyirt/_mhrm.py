@@ -16,7 +16,6 @@ kernels here are pure functions of arrays; :func:`fit_mhrm` drives the three sta
 
 from __future__ import annotations
 
-import warnings
 from dataclasses import dataclass, replace
 from functools import partial
 from typing import TYPE_CHECKING, Any
@@ -30,6 +29,7 @@ from jax import Array
 from flexpyirt import _progress, _verbose
 from flexpyirt._adaptive import _families
 from flexpyirt._compile import Prepared
+from flexpyirt._warnings import warn_user
 from flexpyirt.errors import ConvergenceWarning, FlexpyirtWarning, SpecificationError
 
 if TYPE_CHECKING:
@@ -50,6 +50,13 @@ _INITIAL_SCALE = {"random_walk": 1.0, "mala": 0.1}
 _MAX_HALVINGS = 10
 # Consecutive stage-III cycles below tol for convergence (mirt).
 _N_CONVERGED = 3
+# The relative rule (DESIGN.md §42.3): first check and cycles between checks of stage III.
+_FIRST_CHECK = 100
+_CHECK_EVERY = 50
+# A relative rule needs the root mean square below tol and the largest value below this times tol.
+LARGEST_FACTOR = 3.0
+# Floor of the information of a parameter when the matrix is not positive definite.
+_MIN_INFORMATION = 1e-8
 # Importance-sampling log-likelihood (DESIGN.md §46.13): cycles for the centers, and the factor
 # by which the Laplace scale of the proposal is widened.
 _IMPORTANCE_CYCLES = 100
@@ -559,8 +566,60 @@ def _take_step(st: _Static, theta: Array, eta: Array, step: Array) -> tuple[Arra
 
 
 def _solve(mat: Array, vec: Array) -> Array:
+    """Solve ``mat x = vec``; by the pseudo-inverse if ``mat`` is singular (computed only then)."""
     sol = jnp.linalg.solve(mat, vec)
-    return jnp.where(jnp.all(jnp.isfinite(sol)), sol, jnp.linalg.pinv(mat) @ vec)
+    finite = jnp.all(jnp.isfinite(sol))
+    out: Array = jax.lax.cond(finite, lambda: sol, lambda: jnp.linalg.pinv(mat) @ vec)
+    return out
+
+
+def relative_statistic(values: np.ndarray) -> tuple[float, float]:
+    """Return the root mean square and the largest absolute value (0 without parameters)."""
+    if not values.size:
+        return 0.0, 0.0
+    return float(np.sqrt(np.mean(values**2))), float(np.max(np.abs(values)))
+
+
+def relative_rule_met(rms: float, largest: float, tol: float) -> bool:
+    """Whether a relative stopping rule is met (DESIGN.md §42.3, §46.7)."""
+    return rms < tol and largest < LARGEST_FACTOR * tol
+
+
+def mean_newton_step(change: np.ndarray, total_gain: float, info: np.ndarray) -> np.ndarray:
+    r"""Return the mean Newton step of a run of stage-III cycles in standard errors, ``(n_free,)``.
+
+    With :math:`\boldsymbol\eta_k-\boldsymbol\eta_{k-1}=
+    \gamma_k\boldsymbol\Gamma_k^{-1}\mathbf s_k`, the total ``change`` over cycles
+    :math:`h+1,\dots,K` divided by :math:`\sum\gamma_k` is the gain-weighted mean of the Newton
+    steps :math:`\boldsymbol\Gamma_k^{-1}\mathbf s_k`, which is zero in expectation at the
+    maximum. It is divided by the complete-data standard errors
+    :math:`\sqrt{[\boldsymbol\Gamma^{-1}]_{jj}}`, with ``info`` :math:`\boldsymbol\Gamma`; if
+    that is not positive definite, by those of its diagonal.
+    """
+    try:
+        np.linalg.cholesky(info)
+        variance = np.diag(np.linalg.inv(info))
+    except np.linalg.LinAlgError:
+        variance = 1.0 / np.maximum(np.diag(info), _MIN_INFORMATION)
+    out: np.ndarray = change / total_gain / np.sqrt(variance)
+    return out
+
+
+def _unmet(method: MHRM, statistic: tuple[float, float] | None) -> str:
+    """Return the text of the convergence warning after the number of cycles."""
+    if method.stopping == "absolute":
+        return f"(tol={method.tol})."
+    if statistic is None:
+        return (
+            f"and the relative stopping rule was never checked (first after {_FIRST_CHECK} "
+            "cycles); raise max_cycles."
+        )
+    return (
+        f"(at the last check the mean Newton step was {statistic[0]:.3g} standard errors, root "
+        f"mean square, and {statistic[1]:.3g} at most; tol={method.tol:g} and "
+        f"{LARGEST_FACTOR:g} times tol). More cycles, better starting values (table=) or "
+        "method=SOMALA() may help."
+    )
 
 
 @partial(jax.jit, static_argnames=("target",))
@@ -750,6 +809,11 @@ def check_mhrm(
     """Raise for options MH-RM (and SOMALA, ``name``) does not support (DESIGN.md §42.1)."""
     from flexpyirt.result import _is_prng_key
 
+    if model.has_copulas:
+        # First: BAEM() also fits the unidimensional and reduced models refused below.
+        raise SpecificationError(
+            f"{name} does not support testlet copulas (with_copula()): use method=BAEM()."
+        )
     if not model.is_multidimensional or model.is_reduced:
         raise SpecificationError(
             f"{name} is for exploratory and confirmatory multidimensional models (not "
@@ -816,11 +880,13 @@ def fit_mhrm(
     eta0: np.ndarray,
     key: Array,
     progress: bool = False,
+    track: bool = False,
 ) -> FitResult:
     """Fit ``model`` by MH-RM (DESIGN.md §42) and return a :class:`FitResult`."""
     n_free = int(eta0.shape[0])
     st = _build(model, prep, n_free, method.n_mh_steps, method.sampler)
-    assert method.target_acceptance is not None  # filled by MHRM.__post_init__
+    # Filled by MHRM.__post_init__.
+    assert method.target_acceptance is not None and method.tol is not None
     target = float(method.target_acceptance)
     gain0 = float(method.initial_gain)
 
@@ -839,10 +905,11 @@ def fit_mhrm(
             f"{method.sampler!r}, proposal scale {float(scale):.4g} after warmup "
             f"(target acceptance {target:.2f}); stage 1 {method.n_burn_in} cycles, stage 2 "
             f"{method.n_sem_cycles} cycles, stage 3 up to {method.max_cycles} cycles "
-            f"(tol {method.tol:.0e})"
+            f"({method.stopping} stopping rule, tol {method.tol:g})"
         )
 
     history: list[tuple[int, int, float, float, float, float, float, bool]] = []
+    trace: list[np.ndarray] | None = [] if track else None
     n_stage12 = method.n_burn_in + method.n_sem_cycles
     sem_eta = []
     sem_hess = jnp.zeros((n_free, n_free), dtype=eta.dtype)
@@ -865,6 +932,8 @@ def fit_mhrm(
             )
             change = float(jnp.max(jnp.abs(new - eta))) if n_free else 0.0
             eta = new
+            if trace is not None:
+                trace.append(np.asarray(eta))
             if stage == 2:
                 sem_eta.append(eta)
                 sem_hess = sem_hess + hess
@@ -888,6 +957,10 @@ def fit_mhrm(
         n_small = 0
         converged = False
         g1, g2 = method.gain
+        relative = method.stopping == "relative"
+        # The estimates and the summed gains after every cycle of stage III, from cycle 0 on.
+        path, total_gain = [np.asarray(eta)], [0.0]
+        statistic: tuple[float, float] | None = None
         for k in range(1, method.max_cycles + 1):
             gain = (g1 / k) ** g2
             cycle = n_stage12 + k
@@ -905,13 +978,34 @@ def fit_mhrm(
             )
             change = float(jnp.max(jnp.abs(new - eta))) if n_free else 0.0
             eta = new
+            if trace is not None:
+                trace.append(np.asarray(eta))
             history.append(
                 (cycle, 3, gain, float(rate), float(scale), float(cll), change, int(h) > 0)
             )
             line.update(f"stage 3, cycle {k}, max change {change:.2e}")
             _log_cycle(history[-1])
-            n_small = n_small + 1 if change < method.tol else 0
-            if n_small >= _N_CONVERGED:
+            if not relative:
+                n_small = n_small + 1 if change < method.tol else 0
+                if n_small >= _N_CONVERGED:
+                    converged = True
+                    break
+                continue
+            path.append(np.asarray(eta))
+            total_gain.append(total_gain[-1] + gain)
+            if k < _FIRST_CHECK or k % _CHECK_EVERY:
+                continue
+            half = k // 2
+            statistic = relative_statistic(
+                mean_newton_step(
+                    path[k] - path[half], total_gain[k] - total_gain[half], np.asarray(gamma_mat)
+                )
+            )
+            _verbose.debug(
+                f"MH-RM convergence check after stage-3 cycle {k}: mean Newton step "
+                f"{statistic[0]:.3f} SE (root mean square), {statistic[1]:.2f} SE (largest)"
+            )
+            if relative_rule_met(*statistic, method.tol):
                 converged = True
                 break
         line.close(f"{'converged' if converged else 'NOT converged'} after {len(history)} cycles")
@@ -919,15 +1013,15 @@ def fit_mhrm(
         last = history[-1]
         _verbose.info(
             f"MH-RM: {'converged' if converged else 'did not converge'} after {len(history)} "
-            f"cycles ({len(history) - n_stage12} in stage 3; {_N_CONVERGED} in a row below tol "
-            f"{method.tol:.0e} needed), last gain {last[2]:.4g}, last acceptance {last[3]:.2f}, "
+            f"cycles ({len(history) - n_stage12} in stage 3; {method.stopping} stopping rule, "
+            f"tol {method.tol:g}), last gain {last[2]:.4g}, last acceptance {last[3]:.2f}, "
             f"{sum(h[7] for h in history)} safeguards"
         )
     if not converged:
-        warnings.warn(
-            f"MH-RM did not converge in {method.max_cycles} stage-III cycles (tol={method.tol}).",
+        warn_user(
+            f"MH-RM did not converge in {method.max_cycles} stage-III cycles "
+            f"{_unmet(method, statistic)}",
             ConvergenceWarning,
-            stacklevel=3,
         )
     hist = pd.DataFrame(
         history,
@@ -957,6 +1051,7 @@ def fit_mhrm(
         converged=converged,
         method=method,
         progress=progress,
+        trace=trace,
     )
 
 
@@ -987,13 +1082,16 @@ def finish(
     converged: bool,
     method: MHRM | SOMALA,
     progress: bool,
+    trace: list[np.ndarray] | None = None,
 ) -> FitResult:
     """Build the result of a stochastic fit from its estimate (DESIGN.md §42.4–42.6).
 
     Reflects an exploratory solution (the chains with it), computes the Louis standard errors
     with the sampler of ``st`` at the fixed estimate, evaluates the log-likelihood on the
     result's quadrature and fills the common columns of ``history`` (which holds ``iter``,
-    ``max_change``, ``safeguard`` and the method's own columns). Shared by MH-RM and SOMALA.
+    ``max_change``, ``safeguard`` and the method's own columns). ``trace`` holds the free-parameter
+    vector after each iteration (``fit(track="params")``, DESIGN.md §51), one per ``history`` row.
+    Shared by MH-RM and SOMALA.
     """
     from flexpyirt.result import FitResult
 
@@ -1005,7 +1103,7 @@ def finish(
         from flexpyirt.fit import _reflect_exploratory, _warn_weak_anchors
 
         reflected = _reflect_exploratory(eta_np, table, model)
-        _warn_weak_anchors(reflected, table, model, stacklevel=5)
+        _warn_weak_anchors(reflected, table, model)
         flip = np.where(
             _slope_signs(eta_np, table, model) * _slope_signs(reflected, table, model) < 0,
             -1.0,
@@ -1030,10 +1128,9 @@ def finish(
                     raise np.linalg.LinAlgError
                 se_values = np.sqrt(diag)
             except np.linalg.LinAlgError:
-                warnings.warn(
+                warn_user(
                     "The Louis information is not positive definite; standard errors are NaN.",
                     FlexpyirtWarning,
-                    stacklevel=4,
                 )
                 vcov = None
             se_line.close("done")
@@ -1076,12 +1173,11 @@ def finish(
                 f"Monte Carlo SE {float(ll_se):.3f}, smallest ESS {float(min_ess):.0f}"
             )
         if not float(ll_se) <= _MAX_LOGLIK_SE:
-            warnings.warn(
+            warn_user(
                 f"The importance-sampling log-likelihood has a Monte Carlo standard error of "
                 f"{float(ll_se):.2f} (smallest effective sample size {float(min_ess):.0f} of "
                 f"{method.n_loglik_points}); increase n_loglik_points.",
                 FlexpyirtWarning,
-                stacklevel=4,
             )
     from flexpyirt.fit import _warn_heywood
 
@@ -1110,7 +1206,31 @@ def finish(
         _eta=eta_np,
         _quadrature=quad,
         _method=method,
+        _trace=_trace_frame(trace, params, hist["iter"].to_numpy()),
     )
+
+
+def _trace_frame(
+    trace: list[np.ndarray] | None, params: pd.DataFrame, iters: np.ndarray
+) -> pd.DataFrame | None:
+    """Return the trace as a frame with ``iter`` and one labelled column per free parameter.
+
+    The label of a free parameter is ``item:param`` of the first row of the parameter table with
+    its ``free_id``, ``group:item:param`` when two labels coincide and ``...#free_id`` when they
+    still do (DESIGN.md §51).
+    """
+    if trace is None:
+        return None
+    first = params[params["free"]].drop_duplicates("free_id").sort_values("free_id")
+    labels = [f"{i}:{p}" for i, p in zip(first["item"], first["param"], strict=True)]
+    if len(set(labels)) < len(labels):
+        labels = [f"{g}:{label}" for g, label in zip(first["group"], labels, strict=True)]
+    if len(set(labels)) < len(labels):
+        labels = [f"{label}#{k}" for label, k in zip(labels, first["free_id"], strict=True)]
+    values = np.vstack(trace) if trace else np.empty((0, len(labels)))
+    frame = pd.DataFrame(values, columns=labels)
+    frame.insert(0, "iter", iters)
+    return frame
 
 
 def result_loglik(

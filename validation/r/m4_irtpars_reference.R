@@ -12,17 +12,9 @@
 #   - GPCM / PCM:   b_k = -(d_k - d_{k-1}) / a  with d_0 = 0  for k = 1..K-1.
 #                   This matches flexpyirt's step-difficulty definition identically.
 #
-# Note on mirt 1.46.1 bug in mirt:::mirt2traditional for GPCM b1_se (VALIDATION.md V12):
-#   In mirt 1.46.1, cls == "gpcm" overwrites delta_index[[nfact + 1L]] with c(which.a, ncat+nfact+2L)
-#   (the positions of a1 and d1 in opar, which includes d0). Inside fns, ret drops d0 so b1 is at
-#   position ncat+nfact+1L and b2 is at ncat+nfact+2L; ret[index[2]] therefore returns b2 = -(d2-d1)/a
-#   differentiated w.r.t. (a, d1) only (holding d2 fixed). Consequently:
-#     - Point estimates b1..b{K-1} are exact.
-#     - SEs for b2..b{K-1} are exact delta-method SEs (verified against vcov(m) below to < 1e-9).
-#     - SE for b1 in GPCM (free a) is wrong in mirt 1.46.1; for PCM (a = 1 fixed), the bug cancels
-#       because |db2/dd1| = |1| = |-1| = |db1/dd1|.
-#   For GPCM we store both mirt's raw IRTpars output and exact_delta_se computed directly from
-#   vcov(m) in R, and assert the exact bug formula matches mirt's raw b1_se to < 1e-9.
+# mirt before 1.48.8 (6682add) computed the SE of b1 of a GPCM item with a free slope wrongly (an off-by-one
+# index in mirt:::mirt2traditional; #20 item 4). Now every b_k SE is the delta-method SE, which
+# is checked below against one computed from vcov(m) (to < 1e-9) and stored as exact_delta_se.
 source(file.path("validation", "r", "setup.R"))  # mirt from GitHub; mirt_version / mirt_sha
 suppressMessages({
   library(mirt)
@@ -161,7 +153,7 @@ c_gpcm <- run_single(
   "science_gpcm", "V12d: GPCM on mirt::Science recoded 0..3",
   sci, "gpcm", default_quad, n_cat = 4L
 )
-# Cross-check exact delta-method SEs directly from vcov(m) and verify mirt 1.46.1's b1_se bug.
+# Cross-check mirt's IRTpars SEs against delta-method SEs computed from vcov(m).
 m_gpcm <- c_gpcm$model
 V_gpcm <- vcov(m_gpcm)
 cf_gpcm_si <- coef(m_gpcm, printSE = TRUE)
@@ -179,21 +171,12 @@ for (idx in seq_along(colnames(sci))) {
     c((d3 - d2) / a^2, 0, 1 / a, -1 / a)
   )
   se_exact <- sqrt(diag(J_mat %*% subV %*% t(J_mat)))
-  # Verify b2_se and b3_se match mirt's IRTpars SE to < 1e-9.
-  stopifnot(abs(se_exact[2] - cf_gpcm_irt[[item]]["SE", "b2"]) < 1e-9)
-  stopifnot(abs(se_exact[3] - cf_gpcm_irt[[item]]["SE", "b3"]) < 1e-9)
-  # Verify mirt's raw b1_se equals the exact off-by-one bug formula: grad of b2 wrt (a, d1) only.
-  g_bug <- c((d2 - d1) / a^2, 1 / a)
-  se_bug <- sqrt(as.numeric(t(g_bug) %*% subV[1:2, 1:2] %*% g_bug))
-  stopifnot(abs(se_bug - cf_gpcm_irt[[item]]["SE", "b1"]) < 1e-9)
+  for (k in 1:3) {
+    stopifnot(abs(se_exact[k] - cf_gpcm_irt[[item]]["SE", paste0("b", k)]) < 1e-9)
+  }
   exact_gpcm_se[[item]] <- list(b1_se = se_exact[1], b2_se = se_exact[2], b3_se = se_exact[3])
 }
 c_gpcm$res$exact_delta_se <- list(all = exact_gpcm_se)
-c_gpcm$res$meta$mirt_gpcm_b1_se_bug <- paste(
-  "mirt 1.46.1 mirt:::mirt2traditional off-by-one bug computes b1_se as delta SE of b2 wrt (a, d1)",
-  "only; verified to < 1e-9. exact_delta_se records exact delta-method SEs from vcov(m)."
-)
-
 # ---- 5. PCM on Science (0..3) -------------------------------------------------------------------
 c_pcm <- run_single(
   "science_pcm", "V12e: PCM (itemtype='Rasch' polytomous) on mirt::Science recoded 0..3",

@@ -584,7 +584,7 @@ def test_mirt_specification_errors() -> None:
         base.prior(param="a", dist=LogNormalPrior(0.0, 0.5)).with_factors(
             {"F1": items[:3], "F2": items[3:]}
         )
-    with pytest.raises(SpecificationError, match="latent-distribution"):
+    with pytest.raises(SpecificationError, match="prior\\(\\) is for item parameters"):
         m2.prior(param="cor_12", dist=NormalPrior(0.0, 0.5))
 
 

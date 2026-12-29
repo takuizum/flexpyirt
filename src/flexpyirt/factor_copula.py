@@ -31,6 +31,8 @@ import jax.numpy as jnp
 import numpy as np
 from jax import Array
 from jax.scipy.special import betainc, gammaln, log_ndtr, ndtri
+from scipy.integrate import quad
+from scipy.optimize import brentq
 from scipy.special import ndtr as ndtr_np
 from scipy.special import ndtri as ndtri_np
 from scipy.special import stdtrit
@@ -247,7 +249,7 @@ class FactorCopulaKernel:
 
     Parameters ``("delta", "tau1", ..., "tau{K-1}")`` with :math:`\tau_1<\dots<\tau_{K-1}` for one
     factor, ``("a1", "a2", "tau1", ...)`` for two (the multidimensional layout of the core;
-    ``a1`` and ``a2`` are the dependence parameters :math:`\\delta_1,\\delta_2`):
+    ``a1`` and ``a2`` are the dependence parameters :math:`\delta_1,\delta_2`):
 
     .. math::
         P(Y\le k\mid\theta)=C_{1|2}\big(\Phi(\tau_{k+1})\mid\Phi(\theta);\delta\big),
@@ -326,6 +328,27 @@ class FactorCopulaKernel:
         return jnp.where(ordered, out, jnp.nan)
 
 
+def _item_rest_correlation(item: np.ndarray, rest: np.ndarray) -> float:
+    """Item–rest correlation clipped to [-0.9, 0.9]; 0.4 when it is undefined."""
+    if item.std() > 0 and rest.std() > 0:
+        return float(np.clip(np.corrcoef(item, rest)[0, 1], -0.9, 0.9))
+    return 0.4
+
+
+def _frank_delta(tau: float) -> float:
+    r"""Return the Frank parameter with Kendall's tau ``tau`` in (0, 0.9).
+
+    Solves :math:`\tau=1-\frac4\delta\Big(1-\frac1\delta\int_0^\delta\frac{t}{e^t-1}\,dt\Big)`
+    (Joe, 2014, §4.5).
+    """
+
+    def excess(delta: float) -> float:
+        integral = float(quad(lambda t: t / np.expm1(t) if t > 0.0 else 1.0, 0.0, delta)[0])
+        return 1.0 - 4.0 / delta * (1.0 - integral / delta) - tau
+
+    return float(brentq(excess, 1e-2, 50.0))
+
+
 @register_item_model
 @dataclass(frozen=True)
 class FactorCopula:
@@ -386,15 +409,26 @@ class FactorCopula:
         """All parameters are free."""
         return (True,) * self.n_categories
 
+    def factor_slope_start(self, item: np.ndarray, rest: np.ndarray, n_loaded: int) -> float:
+        r"""Return the start of one of the ``n_loaded`` dependence parameters (two factors).
+
+        The squared item–rest correlation is split evenly over the factors,
+        :math:`\rho=r/\sqrt{n}`, and the links other than ``"normal"`` and ``"t"`` start at the
+        same Kendall's tau, :math:`\tau=(2/\pi)\arcsin\rho` (DESIGN.md §40.8).
+        """
+        rho = _item_rest_correlation(item, rest) / float(np.sqrt(n_loaded))
+        if self.link in ("normal", "t"):
+            return rho if abs(rho) >= 0.1 else 0.1
+        tau = 2.0 / np.pi * float(np.arcsin(max(rho, 0.1)))
+        return _frank_delta(tau) if self.link == "frank" else 1.0 / (1.0 - tau)
+
     def start_values(self, item: np.ndarray, rest: np.ndarray) -> np.ndarray:
         r"""Return ``delta`` from the item–rest correlation and thresholds from the margins.
 
         :math:`\tau_k^{(0)}=\Phi^{-1}(\hat P(Y\le k-1))` (the marginal maximum likelihood
         estimate of the thresholds given the copula; Nikoloulopoulos & Joe, 2015).
         """
-        r = 0.4
-        if item.std() > 0 and rest.std() > 0:
-            r = float(np.clip(np.corrcoef(item, rest)[0, 1], -0.9, 0.9))
+        r = _item_rest_correlation(item, rest)
         positive = max(r, 0.1)
         delta = {
             "normal": r if abs(r) >= 0.1 else 0.1,

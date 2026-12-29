@@ -21,8 +21,10 @@ from scipy import stats
 from flexpyirt import _core
 from flexpyirt._compile import TABLE_COLUMNS, coerce_groups, coerce_responses, compile_problem
 from flexpyirt._dif import DIFTest, PAdjust, adjust_p, item_rows, set_shared, wald_statistic
+from flexpyirt._names import names_of
 from flexpyirt._precision import check_precision, full_precision
 from flexpyirt._progress import ProgressLine, check_progress, progress_line
+from flexpyirt._warnings import warn_user
 from flexpyirt.errors import ConvergenceWarning, SpecificationError
 from flexpyirt.fit import SEMethod, _fit_tables, fit
 from flexpyirt.method import BAEM
@@ -101,7 +103,7 @@ def _item_list(model: Model, value: Iterable[str] | None, name: str) -> list[str
         return None
     if isinstance(value, str):
         raise SpecificationError(f"{name} must be an iterable of item names, not a str.")
-    out = list(dict.fromkeys(str(i) for i in value))
+    out = list(dict.fromkeys(names_of(value, what=name, noun="item")))
     unknown = [i for i in out if i not in model.item_names]
     if unknown:
         raise SpecificationError(f"Unknown items in {name}: {unknown}.")
@@ -349,7 +351,7 @@ def dif_screen(
         raise SpecificationError("dif_screen() needs a multiple-group model (Model.with_groups()).")
     if spec.is_multidimensional or spec.is_reduced:
         raise SpecificationError("dif_screen() supports unidimensional models only.")
-    if spec.priors:
+    if spec.priors or spec.latent_priors:
         raise SpecificationError(
             "dif_screen() compares marginal likelihoods; it is not defined with priors."
         )
@@ -464,11 +466,10 @@ def _run_screen(
         free = flags
         if round_no == max_iter:
             converged = False
-            warnings.warn(
+            warn_user(
                 f"dif_screen(strategy={strategy!r}) did not repeat its flags within "
                 f"max_iter={max_iter} rounds; the result uses the flags of the last round.",
                 ConvergenceWarning,
-                stacklevel=3,
             )
 
     if strategy == "all_others":
@@ -560,6 +561,36 @@ def _rmsd(
     return out
 
 
+def _effect_groups(
+    result: FitResult | DIFScreenResult, focal: str | Iterable[str] | None, what: str
+) -> tuple[FitResult, list[str], list[str]]:
+    """Return the fit, its group names (the reference first) and the chosen focal groups."""
+    res = result.fit if isinstance(result, DIFScreenResult) else result
+    if not isinstance(res, FitResult):
+        raise SpecificationError(
+            f"{what} needs a FitResult or DIFScreenResult, got {type(result).__name__}."
+        )
+    model = res._model
+    if not model.is_multigroup:
+        raise SpecificationError(f"{what} needs a multiple-group model.")
+    if model.is_multidimensional or model.is_reduced:
+        raise SpecificationError(f"{what} supports unidimensional models only.")
+    groups = [g for g, _ in model.resolved_groups()]
+    if focal is None:
+        return res, groups, groups[1:]
+    focal_groups = [focal] if isinstance(focal, str) else list(dict.fromkeys(focal))
+    unknown = [g for g in focal_groups if g not in groups]
+    if unknown:
+        raise SpecificationError(f"Unknown focal groups {unknown}; groups: {groups}.")
+    if groups[0] in focal_groups:
+        raise SpecificationError(
+            f"{groups[0]!r} is the reference group (the first group); it cannot be focal."
+        )
+    if not focal_groups:
+        raise SpecificationError("focal= selected no groups.")
+    return res, groups, focal_groups
+
+
 @full_precision
 def dif_effect_sizes(
     result: FitResult | DIFScreenResult,
@@ -631,36 +662,14 @@ def dif_effect_sizes(
     Raises
     ------
     SpecificationError
-        For a single-group, multidimensional or weighted fit, unknown groups or items, the
-        reference group as focal, or ``data`` without ``group``.
+        For a single-group, multidimensional or weighted fit, ``data`` with a fit that has
+        testlet copulas (:meth:`Model.with_copula`; the RMSD does not cover them), unknown groups
+        or items, the reference group as focal, or ``data`` without ``group``.
     """
     check_precision()
-    res = result.fit if isinstance(result, DIFScreenResult) else result
-    if not isinstance(res, FitResult):
-        raise SpecificationError(
-            f"dif_effect_sizes() needs a FitResult or DIFScreenResult, got {type(result).__name__}."
-        )
+    res, groups, focal_groups = _effect_groups(result, focal, "dif_effect_sizes()")
     model = res._model
-    if not model.is_multigroup:
-        raise SpecificationError("dif_effect_sizes() needs a multiple-group model.")
-    if model.is_multidimensional or model.is_reduced:
-        raise SpecificationError("dif_effect_sizes() supports unidimensional models only.")
     _check_choice("density", density, ("focal", "reference"))
-    groups = [g for g, _ in model.resolved_groups()]
-    reference = groups[0]
-    if focal is None:
-        focal_groups = groups[1:]
-    else:
-        focal_groups = [focal] if isinstance(focal, str) else list(dict.fromkeys(focal))
-        unknown = [g for g in focal_groups if g not in groups]
-        if unknown:
-            raise SpecificationError(f"Unknown focal groups {unknown}; groups: {groups}.")
-        if reference in focal_groups:
-            raise SpecificationError(
-                f"{reference!r} is the reference group (the first group); it cannot be focal."
-            )
-        if not focal_groups:
-            raise SpecificationError("focal= selected no groups.")
     chosen = _item_list(model, items, "items") or list(model.item_names)
     if not chosen:
         raise SpecificationError("items= selected no items.")
@@ -677,6 +686,7 @@ def dif_effect_sizes(
     with_data = data is not None
     if with_data:
         res._require_unweighted("dif_effect_sizes()")
+        model.require_no_copulas("dif_effect_sizes() with data=")
         if group is None:
             raise SpecificationError("dif_effect_sizes() with data= needs group=.")
         y = coerce_responses(data, model, item_names=item_names)

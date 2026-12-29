@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import math
+from dataclasses import replace
 from functools import cache
 from typing import Any
 
@@ -30,6 +31,7 @@ from flexpyirt import (
     irt_equate,
     link,
     link_chain,
+    screen_common_items,
 )
 from flexpyirt._linking import (
     LinkingFamily,
@@ -42,7 +44,6 @@ from flexpyirt._linking import (
     solve_linking,
 )
 from flexpyirt.errors import SpecificationError
-from flexpyirt.linking import _check_loss
 from tests._reference import SIRT_REFERENCE_DIR, check_reference_meta
 from tests.test_m5_linking import _make_fixed_fit
 
@@ -254,13 +255,6 @@ def test_loss_arguments_are_checked(kwargs: dict[str, Any], match: str) -> None:
     source, target = _fixed_fits("v98_2pl")
     with pytest.raises(SpecificationError, match=match):
         link(source, target, method="haebara", **kwargs)
-
-
-def test_robust_loss_is_unidimensional_only() -> None:
-    values = {"power": 1.0, "smoothing": 1e-3, "huber_scale": 0.03}
-    with pytest.raises(SpecificationError, match="unidimensional"):
-        _check_loss("power", method="haebara", n_factors=2, values=values)
-    assert _check_loss("squared", method="stocking_lord", n_factors=2, values=values) == {}
 
 
 def test_result_records_the_loss() -> None:
@@ -476,3 +470,52 @@ def test_robust_links_recover_constants_under_drift() -> None:
     )
     rmse = np.sqrt(np.mean((out - np.array([1.2, 0.4])) ** 2, axis=0))  # (method, constant)
     assert np.all(rmse[1] < 0.6 * rmse[0]), rmse
+
+
+@pytest.mark.slow
+def test_robust_links_and_screening_under_one_sided_drift() -> None:
+    """V98e with the public functions: 6 of 20 common items became harder (DESIGN.md §47.8 (e)).
+
+    The full comparison is ``validation/simulation/robust_linking/drift.py``; here 5 replications
+    of the condition in which the order of the methods is clearest.
+    """
+    n_items, n_drift, n_reps = 20, 6, 5
+    items = [f"i{j:02d}" for j in range(n_items)]
+    model = Model.uniform(TwoPL(), items=items)
+    rng = np.random.default_rng(2026)
+    data = pd.DataFrame(rng.integers(0, 2, (200, n_items)), columns=items)
+    template = fit(model, data, se=None, method=BAEM(max_iter=200), progress=False)
+
+    def form(a: np.ndarray, b: np.ndarray) -> FitResult:
+        eta, table = np.array(template._eta), template.parameters.copy()
+        for j, item in enumerate(items):
+            for param, value in (("a", a[j]), ("d", -a[j] * b[j])):
+                row = (table["item"] == item) & (table["param"] == param)
+                eta[int(table.loc[row, "free_id"].iloc[0])] = value
+                table.loc[row, "estimate"] = value
+        return replace(template, _eta=eta, parameters=table)
+
+    errors: dict[str, list[float]] = {}
+    for _ in range(n_reps):
+        a, b = np.exp(rng.normal(0, 0.3, n_items)), rng.normal(0, 1, n_items)
+        z = rng.normal(0, 0.05, (4, n_items))
+        b_src = (b - 0.4) / 1.2 + z[1]
+        b_src[:n_drift] += rng.uniform(0.5, 1.0, n_drift)
+        source, target = form(1.2 * a * np.exp(z[0]), b_src), form(a * np.exp(z[2]), b + z[3])
+        links = {
+            "squared": link(source, target, method="haebara"),
+            "0.03": link(source, target, method="haebara", loss="pseudo_huber"),
+            "0.01": link(source, target, method="haebara", loss="pseudo_huber", huber_scale=0.01),
+        }
+        for statistic in ("robust_z", "displacement"):
+            links[statistic] = screen_common_items(
+                source, target, method="haebara", statistic=statistic, progress=False
+            ).link
+        for name, result in links.items():
+            errors.setdefault(name, []).append((result.A - 1.2) ** 2 + (result.B - 0.4) ** 2)
+    rmse = {name: math.sqrt(float(np.mean(values))) for name, values in errors.items()}
+    assert rmse["displacement"] < 0.6 * rmse["0.01"] < 0.6 * rmse["0.03"], rmse
+    assert rmse["0.03"] < 0.6 * rmse["squared"], rmse
+    # Robust z takes the majority's median as the reference: with 30% of the items moved the same
+    # way it does not flag them all.
+    assert rmse["robust_z"] > rmse["0.03"], rmse

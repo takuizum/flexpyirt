@@ -40,7 +40,7 @@ __all__ = [
 @jax.tree_util.register_dataclass
 @dataclass(frozen=True)
 class FormFamily:
-    """Items of a form that share one unidimensional :class:`ItemKernel` (Core pytree).
+    """Items of a form that share one :class:`ItemKernel` (Core pytree).
 
     Attributes
     ----------
@@ -93,10 +93,14 @@ class Form:
         Static number of items.
     max_categories : int
         Static largest number of categories.
-    slope : Array, shape ()
-        :math:`A` of :math:`\theta=A\theta_X+B` (1 without a link).
-    intercept : Array, shape ()
-        :math:`B` (0 without a link).
+    slope : Array, shape () or (D, D)
+        :math:`A` of :math:`\theta=A\theta_X+B` (1 without a link). A ``(D, D)`` matrix
+        :math:`\mathbf A` of :math:`\boldsymbol\theta=\mathbf A\boldsymbol\theta_X+
+        \boldsymbol\beta` makes a :math:`D`-factor form, evaluated at ``(T, D)`` points
+        (DESIGN.md §35.17); only :func:`form_probs`, :func:`test_characteristic` and
+        :func:`score_distribution` accept it.
+    intercept : Array, shape () or (D,)
+        :math:`B` (0 without a link) or :math:`\boldsymbol\beta`.
     testlets : tuple of FormTestlet
         Testlets with a copula; empty for a form of locally independent items.
     """
@@ -153,17 +157,23 @@ def _score_likelihood(form: Form, theta: Array) -> Array:
 def form_probs(form: Form, theta: Array) -> Array:
     r"""Return the category probabilities :math:`P_{jk}(\theta)` of every item.
 
-    ``theta`` has shape ``(T,)`` on the common scale; the result has shape ``(T, J, K_max)``,
+    ``theta`` has shape ``(T,)`` on the common scale, or ``(T, D)`` for a :math:`D`-factor form
+    (``slope`` a matrix), whose items are evaluated at
+    :math:`\mathbf A^{-1}(\boldsymbol\theta-\boldsymbol\beta)`; the result has shape
+    ``(T, J, K_max)``,
     items with fewer categories padded with zeros. A NaN probability is set to 0: far in the
     tails the graded kernel returns NaN for a category whose two cumulative probabilities round
     to the same double, i.e. whose probability underflows (DESIGN.md §23.2).
     """
-    own = (theta - form.intercept) / form.slope
+    if form.slope.ndim == 2:
+        own = jnp.linalg.solve(form.slope, (theta - form.intercept).T).T  # (T, D)
+    else:
+        own = ((theta - form.intercept) / form.slope)[:, None]  # (T, 1)
     out = jnp.zeros((theta.shape[0], form.n_items, form.max_categories), dtype=theta.dtype)
     for fam in form.families:
 
         def per_item(p: Array, k: ItemKernel = fam.kernel) -> Array:
-            prob = jnp.exp(k.log_prob(own[:, None], p))  # (T, K_f)
+            prob = jnp.exp(k.log_prob(own, p))  # (T, K_f)
             return jnp.where(jnp.isnan(prob), 0.0, prob)
 
         p_f = jax.vmap(per_item)(fam.params)  # (J_f, T, K_f)
@@ -284,7 +294,8 @@ def score_distribution(form: Form, nodes: Array, weights: Array) -> Array:
     with the Lord–Wingersky likelihood :math:`L(x\mid\theta)` of
     :func:`~flexpyirt.sumscore.summed_score_distribution` (Lord & Wingersky, 1984; Thissen,
     Pommerich, Billeaud & Williams, 1995). ``nodes`` (common scale) and ``weights`` (summing to
-    1) have shape ``(Q,)``; the result has shape ``(J (K_max - 1) + 1,)``.
+    1) have shape ``(Q,)`` (``nodes`` ``(Q, D)`` for a :math:`D`-factor form); the result has
+    shape ``(J (K_max - 1) + 1,)``.
     """
     lik = _score_likelihood(form, nodes)  # (Q, S)
     return jnp.einsum("qs,q->s", lik, weights)

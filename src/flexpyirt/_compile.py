@@ -28,7 +28,9 @@ from flexpyirt._core import (
     LatentBlock,
     PriorBlock,
 )
-from flexpyirt._names import require_str_names
+from flexpyirt._names import encode_labels, label_array, names_of, require_str_names
+from flexpyirt._values import as_cells, to_float_array, to_frame
+from flexpyirt._warnings import warn_user
 from flexpyirt.errors import FlexpyirtWarning, IdentificationError, SpecificationError
 from flexpyirt.items import (
     GPCM,
@@ -47,7 +49,7 @@ from flexpyirt.items import (
     _asymptote_starts,
     _gpcm_intercept_starts,
     _intercept_start,
-    _slope_start,
+    factor_slope_start,
     has_rotational_indeterminacy,
     is_builtin_item_model,
 )
@@ -65,13 +67,14 @@ from flexpyirt.model import LATENT_ITEM
 from flexpyirt.priors import (
     PRIOR_TYPES,
     BetaPrior,
+    InverseWishartPrior,
     LogitNormalPrior,
     LogNormalPrior,
     NormalPrior,
     Prior,
     encode_prior,
 )
-from flexpyirt.quadrature import MAX_QMC_FACTORS, Quadrature
+from flexpyirt.quadrature import MAX_QMC_FACTORS, MIN_QMC_POINTS_SIX_FACTORS, Quadrature
 
 if TYPE_CHECKING:
     from jax import Array
@@ -123,26 +126,25 @@ def coerce_responses(
 ) -> np.ndarray:
     """Return an ``(N, J)`` int array ordered like the model's items, missing coded ``-1``.
 
-    Accepts a pandas DataFrame, a polars DataFrame (via ``to_pandas``), or a 2-D array-like with
-    ``item_names``. Responses are integers ``0..K-1`` (``K = n_categories``); NaN is missing (MAR,
-    DESIGN.md §14.8).
+    Accepts a pandas DataFrame, a polars DataFrame, or a 2-D array-like with
+    ``item_names``. Responses are integers ``0..K-1`` (``K = n_categories``); NaN, None and NA
+    are missing (MAR, DESIGN.md §14.8), and numeric strings are read as numbers (§15.58).
 
     Raises
     ------
     SpecificationError
         Non-``str`` column labels or ``item_names``, missing or extra item columns, or
-        out-of-range / non-integer values.
+        non-numeric, out-of-range or non-integer values.
     """
     items = model.item_names
-    if hasattr(data, "to_pandas") and not isinstance(data, pd.DataFrame):
-        data = data.to_pandas()
+    data = to_frame(data)
     if isinstance(data, pd.DataFrame):
         columns = require_str_names(
             data.columns, what="Response data column labels", hint="df.rename(columns=str)"
         )
         frame = data
     else:
-        arr = np.asarray(data, dtype=float)
+        arr = as_cells(data)
         if arr.ndim != 2:
             raise SpecificationError(f"Response data must be 2-D, got shape {arr.shape}.")
         if item_names is None:
@@ -172,7 +174,9 @@ def coerce_responses(
             f"Columns in the data but not in the model: {extra}. Drop them before fitting."
         )
 
-    values = frame[list(items)].to_numpy(dtype=float)
+    values = to_float_array(
+        frame[list(items)], what="Response data", columns=[f"Item {name!r}" for name in items]
+    )
     if values.shape[0] == 0:
         raise SpecificationError("Response data has no rows.")
     out = np.full(values.shape, -1, dtype=np.int32)
@@ -185,7 +189,7 @@ def coerce_responses(
             bad = sorted(set(col[obs][~ok].tolist()))[:5]
             raise SpecificationError(
                 f"Item {name!r} ({item_model.name}) must have values 0..{k - 1} or NaN; "
-                f"found {bad}."
+                f"found {bad}, first in row {np.flatnonzero(obs)[~ok][0]} (counting from 0)."
             )
         out[obs, j] = col[obs].astype(np.int32)
     return out
@@ -196,6 +200,8 @@ def coerce_groups(
 ) -> tuple[np.ndarray, tuple[str, ...]]:
     """Return integer group codes (``(N,)``) and group names in the model's order.
 
+    A label belongs to the group named ``str(label)``; different labels with one name (``1`` and
+    ``"1"``) and missing labels raise :class:`SpecificationError` (DESIGN.md §15.57).
     ``require_all`` (estimation) demands that every declared group appears in the data.
     """
     names = tuple(name for name, _ in model.resolved_groups())
@@ -207,12 +213,12 @@ def coerce_groups(
         return np.zeros(n, dtype=np.int32), names
     if group is None:
         raise SpecificationError(f"The model has groups {list(names)}; pass group= labels.")
-    labels = np.asarray(group.to_numpy() if hasattr(group, "to_numpy") else group).astype(str)
+    labels = label_array(group)
     if labels.shape != (n,):
         raise SpecificationError(f"group= must have one label per row ({n}), got {labels.shape}.")
     # Map the distinct labels once, then broadcast (DESIGN.md §28.4).
-    distinct, label_codes = np.unique(labels, return_inverse=True)
-    present = set(distinct.tolist())
+    label_codes, distinct, _ = encode_labels(labels, what="group=", noun="group")
+    present = set(distinct)
     unknown = sorted(present - set(names))
     if unknown:
         raise SpecificationError(f"group= has labels not declared in with_groups(): {unknown}.")
@@ -220,8 +226,8 @@ def coerce_groups(
     if absent and require_all:
         raise SpecificationError(f"Groups declared but absent from the data: {absent}.")
     lookup = {g: i for i, g in enumerate(names)}
-    code_of = np.array([lookup[v] for v in distinct.tolist()], dtype=np.int32)
-    return code_of[label_codes.reshape(-1)], names
+    code_of = np.array([lookup[v] for v in distinct], dtype=np.int32)
+    return code_of[label_codes], names
 
 
 def coerce_weights(weights: Any, n: int) -> np.ndarray | None:
@@ -234,12 +240,7 @@ def coerce_weights(weights: Any, n: int) -> np.ndarray | None:
     """
     if weights is None:
         return None
-    if hasattr(weights, "to_numpy"):
-        weights = weights.to_numpy()
-    try:
-        w = np.asarray(weights, dtype=float)
-    except (TypeError, ValueError) as exc:
-        raise SpecificationError("weights= must be numeric (one weight per row).") from exc
+    w = to_float_array(weights, what="weights=")
     if w.ndim != 1 or w.shape[0] != n:
         raise SpecificationError(f"weights= must have one weight per row ({n}), got {w.shape}.")
     if not np.isfinite(w).all():
@@ -275,27 +276,23 @@ def coerce_covariates(covariates: Any, model: Model, n: int) -> np.ndarray | Non
         raise SpecificationError(
             f"The model regresses the latent trait on {list(names)}; pass covariates=."
         )
+    covariates = to_frame(covariates)
     if isinstance(covariates, (pd.DataFrame, Mapping)):
-        missing = [c for c in names if c not in covariates]
+        # Only the model's covariates matter; other columns may have any labels.
+        used = [c for c in covariates if str(c) in names]
+        found = names_of(used, what="covariates= columns", noun="covariate")
+        missing = [c for c in names if c not in found]
         if missing:
             raise SpecificationError(f"covariates= is missing the columns {missing}.")
-        columns = [
-            np.asarray(
-                covariates[c].to_numpy() if hasattr(covariates[c], "to_numpy") else covariates[c]
-            )
-            for c in names
-        ]
-        try:
-            x = np.column_stack([np.asarray(col, dtype=float) for col in columns])
-        except (TypeError, ValueError) as exc:
-            raise SpecificationError(
-                "covariates= must be numeric; code categorical covariates as dummy columns."
-            ) from exc
+        if len(set(found)) != len(found):
+            raise SpecificationError("covariates= has duplicated column names.")
+        label_of = dict(zip(found, used, strict=True))
+        columns = [to_float_array(covariates[label_of[c]], what=f"Covariate {c!r}") for c in names]
+        if len({column.shape for column in columns}) > 1:
+            raise SpecificationError("covariates= has columns of different lengths.")
+        x = np.column_stack(columns)
     else:
-        try:
-            x = np.asarray(covariates, dtype=float)
-        except (TypeError, ValueError) as exc:
-            raise SpecificationError("covariates= must be numeric.") from exc
+        x = to_float_array(covariates, what="covariates=")
         if x.ndim == 1 and len(names) == 1:
             x = x[:, None]
     if x.shape != (n, len(names)):
@@ -393,11 +390,14 @@ def coerce_clusters(cluster: Any, n: int) -> tuple[np.ndarray, int] | None:
     """Return integer cluster codes (``(N,)``, ``0..G-1``) and ``G``, or ``None`` (§17.6).
 
     Labels can be any hashable values (array-like with one label per row, like ``group=``).
+    Labels that may or may not be one cluster (``1`` and ``"1"``, ``1`` and ``1.0``) raise
+    (DESIGN.md §15.58).
 
     Raises
     ------
     SpecificationError
-        Wrong length or shape, or a missing label (NaN / None).
+        Wrong length or shape, a missing label (NaN / None), or labels of mixed types that
+        collide.
     """
     if cluster is None:
         return None
@@ -405,14 +405,11 @@ def coerce_clusters(cluster: Any, n: int) -> tuple[np.ndarray, int] | None:
         raise SpecificationError(
             "cluster= must be an array-like with one label per row, not a column name."
         )
-    values = cluster.to_numpy() if hasattr(cluster, "to_numpy") else cluster
-    labels = np.asarray(values, dtype=object) if not isinstance(values, np.ndarray) else values
+    labels = label_array(cluster)
     if labels.shape != (n,):
         raise SpecificationError(f"cluster= must have one label per row ({n}), got {labels.shape}.")
-    codes, uniques = pd.factorize(pd.Series(labels, dtype=object), sort=False)
-    if np.any(codes < 0):
-        raise SpecificationError("cluster= has missing labels (NaN or None).")
-    return codes.astype(np.int32), len(uniques)
+    codes, names, _ = encode_labels(labels, what="cluster=", noun="cluster", reject_equal=True)
+    return codes.astype(np.int32), len(names)
 
 
 def _pack_rows(keyed: np.ndarray) -> np.ndarray:
@@ -710,7 +707,9 @@ def _start_values(model: Model, y: np.ndarray) -> dict[str, np.ndarray]:
                     slopes[m] = (
                         float(item_model.start_values(placeholder, placeholder_rest)[0])
                         if fixed_slope
-                        else 1.0 / math.sqrt(len(loaded))
+                        else factor_slope_start(
+                            item_model, placeholder, placeholder_rest, len(loaded)
+                        )
                     )
             a_eff = max(float(np.linalg.norm(slopes)), 0.25)
             out[name] = np.array(
@@ -727,9 +726,7 @@ def _start_values(model: Model, y: np.ndarray) -> dict[str, np.ndarray]:
                 slopes[m] = float(item_model.start_values(item, rest)[0])
             else:
                 rest_m = (factor_totals[m] - scores[:, j])[rows].astype(float)
-                slopes[m] = float(
-                    np.clip(_slope_start(item, rest_m) / math.sqrt(len(loaded)), 0.25, 3.0)
-                )
+                slopes[m] = factor_slope_start(item_model, item, rest_m, len(loaded))
         a_eff = max(float(np.linalg.norm(slopes)), 0.25)
         out[name] = np.array([*slopes, *_non_slope_starts(item_model, item, rest, a_eff)])
     if model.exploratory:
@@ -793,11 +790,10 @@ def _apply_exploratory_starts(model: Model, y: np.ndarray, out: dict[str, np.nda
     """Replace the confirmatory starts in ``out`` by EFA-based starts (DESIGN.md §41.4)."""
     slopes = exploratory_slope_starts(model, y)
     if slopes is None:
-        warnings.warn(
+        warn_user(
             "Starting values of the exploratory model could not be computed from polychoric "
             "correlations and EFA; using the confirmatory default starts.",
             FlexpyirtWarning,
-            stacklevel=4,
         )
         return
     obs = y >= 0
@@ -1074,6 +1070,7 @@ def build_table(model: Model, y: np.ndarray) -> pd.DataFrame:
                 ),
             ]
             lat_model = "MVN"
+        latent_priors = model.latent_priors_of(group_name)
         for param, value, free, lat_lower, lat_upper in latent_rows:
             columns["group"].append(group_name)
             columns["item"].append(LATENT_ITEM)
@@ -1083,7 +1080,7 @@ def build_table(model: Model, y: np.ndarray) -> pd.DataFrame:
             columns["free"].append(bool(free))
             columns["lower"].append(lat_lower)
             columns["upper"].append(lat_upper)
-            columns["prior"].append(None)
+            columns["prior"].append(latent_priors.get(param))
         # Residual-dependence copulas: one dependence parameter per testlet (DESIGN.md §40.3).
         for param, (_, _, family) in zip(
             model.copula_parameter_names(), model.copulas, strict=True
@@ -1290,6 +1287,122 @@ def _validate_value_column(
                 )
 
 
+def _check_latent_prior(prior: object, param: str, model: Model, where: str) -> None:
+    """Raise unless ``prior`` is supported for the latent parameter ``param`` (DESIGN.md §53)."""
+    obstacle = model.latent_prior_obstacle()
+    if obstacle is not None:
+        raise SpecificationError(
+            f"Priors on latent-distribution parameters are not supported with {obstacle} "
+            f"at {where}."
+        )
+    if param == "mean" or param.startswith("mean_"):
+        if not isinstance(prior, NormalPrior):
+            raise SpecificationError(
+                f"The prior of a latent mean must be a NormalPrior, got {prior!r} at {where}."
+            )
+    elif param == "var":
+        if not isinstance(prior, InverseWishartPrior):
+            raise SpecificationError(
+                "The prior of a latent variance must be an InverseWishartPrior, got "
+                f"{prior!r} at {where}."
+            )
+    else:
+        raise SpecificationError(
+            "Priors on latent variances and correlations are supported for unidimensional models "
+            f"only so far, got {prior!r} at {where}."
+        )
+
+
+def _with_shared_groups(latent: LatentBlock) -> LatentBlock:
+    """Record the groups that share a free latent parameter, for the joint M-step (DESIGN §4.4)."""
+    index = np.asarray(latent.free_index)
+    ids, n_rows = np.unique(index[index >= 0], return_counts=True)
+    if latent.n_covariates > 0 or not np.any(n_rows > 1):
+        return latent  # a latent regression solves every group jointly already
+    groups = np.flatnonzero(np.isin(index, ids[n_rows > 1]).any(axis=1))
+    sub = index[groups]
+    slots, first = np.unique(sub, return_index=True)
+    slots, first = slots[slots >= 0], first[slots >= 0]
+    return replace(
+        latent,
+        shared_groups=jnp.asarray(groups, dtype=jnp.int32),
+        shared_slots=jnp.asarray(slots, dtype=jnp.int32),
+        shared_lower=latent.lower[groups].ravel()[first],
+        shared_upper=latent.upper[groups].ravel()[first],
+    )
+
+
+def _row_labels(rows: pd.DataFrame, *, limit: int = 6) -> str:
+    """Name table rows in an error message, e.g. ``(group='g1', item='i1', param='a')``."""
+    labels = [
+        f"(group={g!r}, item={i!r}, param={p!r})"
+        for g, i, p in zip(rows["group"], rows["item"], rows["param"], strict=True)
+    ]
+    more = f" and {len(labels) - limit} more" if len(labels) > limit else ""
+    return ", ".join(labels[:limit]) + more
+
+
+def _values_by_row(rows: pd.DataFrame, values: Sequence[str]) -> str:
+    """One row for each distinct value, e.g. ``None at (group='g2', ...)``."""
+    first = {v: k for k, v in reversed(list(enumerate(values)))}
+    return "; ".join(
+        f"{v} at {_row_labels(rows.iloc[[k]])}"
+        for v, k in sorted(first.items(), key=lambda x: x[1])
+    )
+
+
+def _numeric_column(t: pd.DataFrame, col: str) -> pd.Series:
+    """``t[col]`` as float; name the first entry that is not a number."""
+    numbers = pd.to_numeric(t[col], errors="coerce").astype(float)
+    bad = np.flatnonzero(numbers.isna().to_numpy() & t[col].notna().to_numpy())
+    if bad.size:
+        raise SpecificationError(
+            f"Column {col!r} must hold numbers, got {t[col].iloc[bad[0]]!r} at "
+            f"{_row_labels(t.iloc[bad[:1]])}."
+        )
+    return numbers
+
+
+def _free_column(t: pd.DataFrame) -> pd.Series:
+    """``t["free"]`` as bool; text such as ``"False"`` would silently count as true."""
+    for k, value in enumerate(t["free"].tolist()):
+        if not (isinstance(value, bool | int | float | np.number) and value in (0, 1)):
+            raise SpecificationError(
+                f"Column 'free' must be True or False, got {value!r} at "
+                f"{_row_labels(t.iloc[k : k + 1])}."
+            )
+    return t["free"].astype(bool)
+
+
+def _free_id_column(t: pd.DataFrame) -> np.ndarray:
+    """``t["free_id"]`` as integers (missing: -1); reject fractions instead of cutting them off."""
+    numbers = _numeric_column(t, "free_id").fillna(-1).to_numpy()
+    bad = np.flatnonzero(~np.isfinite(numbers) | (numbers != np.floor(numbers)))
+    if bad.size:
+        raise SpecificationError(
+            f"free_id must be an integer, got {numbers[bad[0]]} at {_row_labels(t.iloc[bad[:1]])}."
+        )
+    return numbers.astype(int)
+
+
+def _warn_fixed_rows_with_shared_id(t: pd.DataFrame, given_ids: np.ndarray) -> None:
+    """Warn when a fixed row carries the ``free_id`` of free rows: it is not held equal to them."""
+    free = t["free"].to_numpy(dtype=bool)
+    ignored = np.flatnonzero(~free & (given_ids >= 0) & np.isin(given_ids, given_ids[free]))
+    if not ignored.size:
+        return
+    k = ignored[0]
+    partners = t[free & (given_ids == given_ids[k])]
+    others = f" ({ignored.size - 1} more fixed rows are like this.)" if ignored.size > 1 else ""
+    warn_user(
+        f"{_row_labels(t.iloc[[k]])} is fixed at {t['value'].iloc[k]:g}, so its free_id "
+        f"{given_ids[k]} does not make it equal to {_row_labels(partners, limit=3)}, which is "
+        "estimated. To hold them equal, fix them all at the same value or free them all; if this "
+        f"is what you want, set the free_id of the fixed row to -1.{others}",
+        FlexpyirtWarning,
+    )
+
+
 def _validate_shared_free_ids(t: pd.DataFrame) -> None:
     """Verify rows sharing a ``free_id`` agree in prior and ``(lower, upper)`` (DESIGN §16.1).
 
@@ -1306,15 +1419,24 @@ def _validate_shared_free_ids(t: pd.DataFrame) -> None:
     within = free_rows[~is_dependence].groupby(["free_id", "item"])["param"].nunique()
     if (within > 1).any():
         fid, item = within[within > 1].index[0]
+        rows_f = free_rows[(free_rows["free_id"] == fid) & (free_rows["item"] == item)]
+        what = "the latent distribution" if item == LATENT_ITEM else f"item {item!r}"
         raise SpecificationError(
-            f"free_id {int(fid)} is shared by different parameters of item {item!r}."
+            f"free_id {int(fid)} is shared by different parameters of {what}: "
+            f"{_row_labels(rows_f)}. Rows of one item can share a free_id only for the same "
+            "parameter in different groups."
         )
     is_latent = (free_rows["item"] == LATENT_ITEM).to_numpy(dtype=bool)
     fid_col = free_rows["free_id"].to_numpy(dtype=int)
     both = np.intersect1d(fid_col[is_latent], fid_col[~is_latent])
     if both.size:
+        rows_f = free_rows[fid_col == both[0]].sort_values(  # the latent rows first
+            "item", key=lambda col: col != LATENT_ITEM, kind="stable"
+        )
         raise SpecificationError(
-            f"free_id {int(both[0])} is shared by item and latent-distribution parameters."
+            f"free_id {int(both[0])} is shared by item and latent-distribution parameters: "
+            f"{_row_labels(rows_f)}. They cannot be constrained to be "
+            "equal; give them different numbers (or -1 for a new one)."
         )
     # A testlet's dependence parameter is solved with its items (DESIGN.md §40.5): it can be
     # equal to other dependence parameters, not to a parameter of the latent distribution.
@@ -1323,19 +1445,25 @@ def _validate_shared_free_ids(t: pd.DataFrame) -> None:
     if mixed.size:
         raise SpecificationError(
             f"free_id {int(mixed[0])} is shared by a testlet's dependence parameter and a "
-            "latent-distribution parameter."
+            f"latent-distribution parameter: {_row_labels(free_rows[fid_col == mixed[0]])}."
         )
     for fid_val, rows_f in free_rows.groupby("free_id"):
         priors_f = list(rows_f["prior"])
         first_p = priors_f[0]
         if any(p != first_p for p in priors_f[1:]):
             raise SpecificationError(
-                f"Rows sharing free_id {fid_val} have conflicting priors: {priors_f}."
+                f"Rows sharing free_id {fid_val} have conflicting priors: "
+                f"{_values_by_row(rows_f, [repr(p) for p in priors_f])}. They are one parameter, "
+                "so give all of them the same prior (latent_prior() must name all of these groups)."
             )
         lowers_f = rows_f["lower"].to_numpy(dtype=float)
         uppers_f = rows_f["upper"].to_numpy(dtype=float)
         if np.any(lowers_f != lowers_f[0]) or np.any(uppers_f != uppers_f[0]):
-            raise SpecificationError(f"Rows sharing free_id {fid_val} have conflicting bounds.")
+            bounds = [f"[{lo:g}, {hi:g}]" for lo, hi in zip(lowers_f, uppers_f, strict=True)]
+            raise SpecificationError(
+                f"Rows sharing free_id {fid_val} have conflicting bounds: "
+                f"{_values_by_row(rows_f, bounds)}. Give all of them the same lower and upper."
+            )
 
 
 def validate_table_constraints(
@@ -1372,10 +1500,8 @@ def validate_table_constraints(
         pri = prior_col[i]
         if pri is not None:
             if item_col[i] == LATENT_ITEM:
-                raise SpecificationError(
-                    f"Priors on latent-distribution parameters are not supported at {where}."
-                )
-            if not isinstance(pri, PRIOR_TYPES):
+                _check_latent_prior(pri, str(param_col[i]), model, where)
+            elif not isinstance(pri, PRIOR_TYPES):
                 raise SpecificationError(
                     f"Invalid prior {pri!r} at {where}; "
                     "use NormalPrior, LogNormalPrior, BetaPrior, LogitNormalPrior or None."
@@ -1418,17 +1544,29 @@ def validate_table(
         dup = t.loc[t.duplicated(keys, keep=False), keys].to_dict("records")
         raise SpecificationError(f"Parameter table has duplicated rows: {dup}.")
     got = set(map(tuple, t[keys].to_numpy().tolist()))
-    want = set(map(tuple, reference[keys].to_numpy().tolist()))
+    reference_rows = list(map(tuple, reference[keys].to_numpy().tolist()))
+    want = set(reference_rows)
     if got != want:
+        hint = ""
+        if any(item == LATENT_ITEM for _, item, _ in got - want):
+            names = list(dict.fromkeys(p for _, item, p in reference_rows if item == LATENT_ITEM))
+            kind = type(model.resolved_groups()[0][1]).__name__
+            hint = (
+                f" The table of this model has the {kind} parameters {names}."
+                if names
+                else f" {kind} has no parameters in the table, so its mean and variance cannot be "
+                "fixed, shared or given a prior there; Normal has them."
+            )
         raise SpecificationError(
             "Parameter table rows do not match the model: "
             f"unexpected {sorted(got - want)}, missing {sorted(want - got)}. "
-            "Edit values, free flags, bounds or free_id only."
+            f"Edit values, free flags, bounds, priors or free_id only.{hint}"
         )
-    t["free"] = t["free"].astype(bool)
+    t["free"] = _free_column(t)
     t["prior"] = t["prior"].astype(object)
     for col in ("value", "lower", "upper"):
-        t[col] = t[col].astype(float)
+        t[col] = _numeric_column(t, col)
+    t["free_id"] = _free_id_column(t)
     t = validate_table_constraints(t, reference, model, check_free_ids=False)
     t["model"] = reference["model"].to_numpy()
 
@@ -1463,16 +1601,19 @@ def validate_table(
                     "loading must have a nonzero starting value."
                 )
 
-    ids = np.where(free, t["free_id"].fillna(-1).to_numpy(dtype=int), -1)
+    given_ids = t["free_id"].to_numpy(dtype=int)
+    ids = np.where(free, given_ids, -1)
     next_id = int(ids.max()) + 1 if (ids >= 0).any() else 0
     for i in np.flatnonzero(free & (ids < 0)).tolist():
         ids[i] = next_id
         next_id += 1
+    t["free_id"] = ids
+    _validate_shared_free_ids(t)  # before renumbering: messages give the user's numbers
+    _warn_fixed_rows_with_shared_id(t, given_ids)
     _, ids_free = np.unique(ids[ids >= 0], return_inverse=True)
     ids[ids >= 0] = ids_free
     t["free_id"] = ids.astype(int)
 
-    _validate_shared_free_ids(t)
     _check_estimable(t, model, y, group)
     _check_identification(t, model)
     return t
@@ -1684,8 +1825,13 @@ def _check_identification(t: pd.DataFrame, model: Model) -> None:
                 )
                 raise IdentificationError(
                     f"The latent {'variance' if latent_param == 'var' else 'mean'}{where} is free "
-                    f"but nothing links it to a fixed {what}. Fix it, {fix_hint}, or make items "
-                    "equal across groups (anchors)."
+                    f"but nothing links it to a fixed {what}. "
+                    + _link_hint(
+                        [h for j, h in enumerate(groups) if find(j) == find(k)],
+                        n_groups=len(groups),
+                        param=latent_param,
+                        fix_hint=fix_hint,
+                    )
                 )
         if model.is_multigroup and latent_param == "mean":
             # Anchor parameters of a group: its fixed rows and its free rows whose free_id is
@@ -1697,12 +1843,24 @@ def _check_identification(t: pd.DataFrame, model: Model) -> None:
             )
             for k, g in enumerate(groups):
                 if lat_free[(g, "mean")] and n_anchor[k] == 1:
-                    warnings.warn(
+                    warn_user(
                         f"The latent mean of group {g!r} is linked by a single anchor parameter; "
                         "estimates may be unstable. Consider more anchor items.",
                         FlexpyirtWarning,
-                        stacklevel=4,
                     )
+
+
+def _link_hint(linked: list[str], *, n_groups: int, param: str, fix_hint: str) -> str:
+    """How to identify a free latent ``param`` of the groups ``linked`` by equal items."""
+    if n_groups == 1:
+        return f"Fix it (e.g. Normal.standard()), or {fix_hint}."
+    if len(linked) == 1:
+        return f"Fix it, {fix_hint}, or make items equal across groups (anchors)."
+    return (
+        f"Its items are equal to those of other groups, but {param} is free in all of these "
+        f"groups, {linked}; an equal {param} does not fix it either. Fix it in one of them (a "
+        f"reference group, e.g. Normal.standard() in with_groups()), or {fix_hint}."
+    )
 
 
 def _check_identification_mirt(t: pd.DataFrame, model: Model) -> None:
@@ -1773,8 +1931,14 @@ def _check_mirt_group_links(t: pd.DataFrame, model: Model) -> None:
                 if lat_free[(g, latent_param)] and find(g) not in anchored:
                     raise IdentificationError(
                         f"The latent {latent_param} of group {g!r} (factor {fname!r}) is free but "
-                        f"nothing links it to a fixed {what}: make items loading on {fname!r} "
-                        "equal across groups (anchors) or fix them."
+                        f"nothing links it to a fixed {what}. "
+                        + _link_hint(
+                            [h for h in groups if find(h) == find(g)],
+                            n_groups=len(groups),
+                            param=latent_param,
+                            fix_hint=f"fix a {'slope' if what == 'scale' else 'intercept'} of an "
+                            f"item loading on {fname!r}",
+                        )
                     )
 
 
@@ -2282,11 +2446,17 @@ def compile_problem(
     eh_weights: np.ndarray | None = None,
     weights: np.ndarray | None = None,
     covariates: np.ndarray | None = None,
+    nodes: np.ndarray | None = None,
 ) -> Compiled:
     """Turn a validated table and responses into a :class:`CompiledProblem` (§5.2, §14.1–14.2).
 
     ``weights`` are the rows' sampling weights (already validated; §17.4); ``covariates`` the
     rows' latent-regression covariates (already validated; §34).
+
+    ``nodes`` ``(Q, D)`` are points at which to evaluate the item kernels in place of the grid of
+    ``quad``, whose limits on the number of factors then do not apply; bifactor and two-tier
+    models are compiled without their reduction. Such a problem gives item probabilities only: it
+    has no integration weights (DESIGN.md §24).
     """
     if model.has_latent_regression and covariates is None:
         raise SpecificationError(
@@ -2408,7 +2578,7 @@ def compile_problem(
             )
         )
 
-    if quad.kind == "qmc":
+    if nodes is None and quad.kind == "qmc":
         if model.is_reduced:
             raise SpecificationError(
                 "Quasi-Monte Carlo quadrature is not available for bifactor and two-tier models "
@@ -2423,13 +2593,22 @@ def compile_problem(
         if model.n_factors > MAX_QMC_FACTORS:
             raise SpecificationError(
                 f"Quasi-Monte Carlo quadrature supports up to {MAX_QMC_FACTORS} factors, "
-                f"got {model.n_factors}."
+                f"got {model.n_factors}; use Quadrature.adaptive_qmc() for more."
             )
-    if model.is_reduced:
-        reduction, nodes, node_log_base = _bifactor_block(model, quad, families)
+        if model.n_factors == 6 and quad.n_points < MIN_QMC_POINTS_SIX_FACTORS:
+            raise SpecificationError(
+                f"Quasi-Monte Carlo quadrature with 6 factors needs at least "
+                f"{MIN_QMC_POINTS_SIX_FACTORS} points, got {quad.n_points}; use "
+                f"Quadrature.qmc({MIN_QMC_POINTS_SIX_FACTORS}) or Quadrature.adaptive_qmc()."
+            )
+    reduction = None
+    if nodes is not None:
+        grid = jnp.asarray(nodes, dtype=float)
+        node_log_base = jnp.zeros(grid.shape[0], dtype=float)
+    elif model.is_reduced:
+        reduction, grid, node_log_base = _bifactor_block(model, quad, families)
     else:
-        reduction = None
-        nodes = jnp.asarray(quad.grid(model.n_factors), dtype=float)
+        grid = jnp.asarray(quad.grid(model.n_factors), dtype=float)
         node_log_base = jnp.asarray(quad.base_log_weights(model.n_factors), dtype=float)
     resolved = model.resolved_groups()
     if model.is_empirical_histogram and quad.kind != "equispaced":
@@ -2462,7 +2641,7 @@ def compile_problem(
                 )
             eh_w = jnp.asarray(w_arr, dtype=float)
         else:
-            base = jnp.exp(-0.5 * nodes[:, 0] ** 2)
+            base = jnp.exp(-0.5 * grid[:, 0] ** 2)
             eh_w = jnp.stack([eh_project_floor(base, min_w_arr[g]) for g in range(n_groups)])
         std_mean, std_var = eh_standardization_flags(table, model)
         if std_var and not std_mean:
@@ -2557,6 +2736,7 @@ def compile_problem(
             n_covariates=len(model.latent_regression),
             **regression,
         )
+    latent = _with_shared_groups(latent)
     priors_block = PriorBlock(
         kind=jnp.asarray(prior_kind, dtype=jnp.int32),
         param1=jnp.asarray(prior_p1, dtype=float),
@@ -2578,7 +2758,7 @@ def compile_problem(
         y=jnp.asarray(family_patterns, dtype=jnp.int32),
         counts=jnp.asarray(counts, dtype=float),
         group=jnp.asarray(pat_groups, dtype=jnp.int32),
-        nodes=nodes,
+        nodes=grid,
         node_log_base=node_log_base,
         families=tuple(families),
         latent=latent,

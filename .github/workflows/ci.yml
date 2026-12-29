@@ -34,8 +34,11 @@ env:
   JAX_COMPILATION_CACHE_DIR: ${{ github.workspace }}/.jax-cache
   JAX_PERSISTENT_CACHE_MIN_COMPILE_TIME_SECS: "0"
   JAX_PERSISTENT_CACHE_MIN_ENTRY_SIZE_BYTES: "0"
-  # Keeps the cache from growing without bound across runs (least recently used entries go).
-  JAX_COMPILATION_CACHE_MAX_SIZE: "1500000000"
+  # Keeps the cache from growing without bound across runs: scripts/prune_jax_cache.py deletes the
+  # oldest entries before the cache is saved. Do not set JAX_COMPILATION_CACHE_MAX_SIZE instead: JAX
+  # then scans the whole cache under a file lock at every write, and the xdist workers wait for
+  # each other (jobs up to 40 times slower, #344).
+  JAX_CACHE_MAX_BYTES: "1500000000"
   # Per-test cap (pytest --timeout). The slowest tests take about 35 minutes on the full tier.
   # The thread method also stops a test stuck in compiled code: it dumps the stacks and ends the
   # xdist worker, which pytest-xdist reports with the test's name.
@@ -139,6 +142,9 @@ jobs:
             --timeout "$TEST_TIMEOUT" --timeout-method thread \
             --durations-file tests/durations-fast.json \
             --write-durations "durations-fast-${{ matrix.shard }}.json"
+      - name: Prune JAX compilation cache
+        if: always() && github.event_name != 'pull_request'
+        run: uv run --no-sync python scripts/prune_jax_cache.py .jax-cache "$JAX_CACHE_MAX_BYTES"
       - name: Save JAX compilation cache
         if: always() && github.event_name != 'pull_request'
         uses: actions/cache/save@v5
@@ -211,6 +217,9 @@ jobs:
           uv run pytest -v --durations=15 --shard "${{ matrix.shard }}/6" \
             --timeout "$TEST_TIMEOUT" --timeout-method thread \
             --write-durations "durations-${{ matrix.shard }}.json"
+      - name: Prune JAX compilation cache
+        if: always() && github.event_name != 'pull_request'
+        run: uv run --no-sync python scripts/prune_jax_cache.py .jax-cache "$JAX_CACHE_MAX_BYTES"
       - name: Save JAX compilation cache
         if: always() && github.event_name != 'pull_request'
         uses: actions/cache/save@v5

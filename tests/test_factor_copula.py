@@ -14,8 +14,9 @@ import pytest
 from scipy import stats
 from scipy.special import ndtri
 
-from flexpyirt import BAEM, FitResult, Model, TwoPL, fit
-from flexpyirt.errors import SpecificationError
+from flexpyirt import BAEM, FitResult, Model, TwoPL, fit, simulate_responses
+from flexpyirt.copulas import Frank
+from flexpyirt.errors import HeywoodWarning, SpecificationError
 from flexpyirt.factor_copula import FactorCopula, FactorCopulaKernel, LinkCopula, conditional_cdf
 from flexpyirt.items import check_item_model
 from tests._reference import FACTORCOPULA_REFERENCE_DIR, REFERENCE_DIR, check_reference_meta
@@ -539,3 +540,71 @@ def test_two_factor_fit_scores_and_json() -> None:
     np.testing.assert_allclose(
         loaded.score(data, method="EAP").select_dtypes("number"), scores.select_dtypes("number")
     )
+
+
+# ---- starting values with two factors (DESIGN.md §40.8, #425) ----------------------------------
+
+
+def _simulated_two_factor(
+    link: LinkCopula, a1: list[float], a2: list[float], seed: int = 1
+) -> tuple[Model, pd.DataFrame]:
+    items = [f"i{j}" for j in range(len(a1))]
+    spec = Model.uniform(FactorCopula(4, link), items=items).with_factors(
+        {"f1": items, "f2": items}, correlated=False
+    )
+    bank = pd.DataFrame({"item": items, "a1": a1, "a2": a2, "tau1": -0.9, "tau2": 0.0, "tau3": 0.9})
+    data = simulate_responses(spec, parameters=bank, n_obs=600, key=jax.random.key(seed))
+    return spec, data.responses
+
+
+@pytest.mark.parametrize("link", ["normal", "t", "frank", "gumbel", "survival_gumbel"])
+def test_two_factor_starting_values(link: LinkCopula) -> None:
+    """Both parameters start at the Kendall's tau of a normal link with rho = r / sqrt(2)."""
+    ref = _reference_v96()
+    y = np.asarray(ref["responses"]["k4"], dtype=float)
+    items = [f"i{j}" for j in range(y.shape[1])]
+    data = pd.DataFrame(y, columns=items)
+    spec = Model.uniform(FactorCopula(4, link), items=items).with_factors(
+        {"f1": items, "f2": items}, correlated=False
+    )
+    table = spec.parameter_table(data)
+    rest = y.sum(axis=1, keepdims=True) - y
+    rho = np.array([np.corrcoef(y[:, j], rest[:, j])[0, 1] for j in range(len(items))]) / np.sqrt(2)
+    tau = 2.0 / np.pi * np.arcsin(rho)
+    for param in ("a1", "a2"):
+        rows = table[table["param"] == param]
+        value = rows["value"].to_numpy(dtype=float)
+        if link in ("normal", "t"):
+            np.testing.assert_allclose(value, rho, rtol=1e-12)
+        elif link == "frank":
+            got = [float(Frank().kendall_tau(jnp.asarray(v))) for v in value]
+            np.testing.assert_allclose(got, tau, rtol=1e-8)
+        else:
+            np.testing.assert_allclose(1.0 - 1.0 / value, tau, rtol=1e-12)
+        assert np.all((rows["lower"] < rows["value"]) & (rows["value"] < rows["upper"]))
+
+
+@pytest.mark.parametrize("link", ["normal", "t"])
+def test_two_factor_starts_of_strongly_related_items_are_not_zero(link: LinkCopula) -> None:
+    """Item-rest correlations above 0.64 used to give 0 for every item, which ``fit()`` refuses."""
+    spec, data = _simulated_two_factor(
+        link, [0.92, 0.9, 0.93, 0.91, 0.9, 0.92], [0.3, 0.5, 0.3, 0.5, 0.3, 0.5]
+    )
+    table = spec.parameter_table(data)
+    values = table.loc[table["param"].isin(["a1", "a2"]), "value"]
+    assert values.between(0.45, 0.64).all()
+
+
+@pytest.mark.slow
+def test_two_factor_default_start_reaches_the_better_maximum() -> None:
+    """The former start (25.5 for every parameter) ends in an inferior solution at a bound."""
+    spec, data = _simulated_two_factor(
+        "survival_gumbel", [1.8, 1.5, 1.9, 1.4, 1.7, 1.6], [1.1, 1.8, 1.1, 1.8, 1.1, 1.8]
+    )
+    table = spec.parameter_table(data)
+    table.loc[table["param"].isin(["a1", "a2"]), "value"] = 25.5
+    with pytest.warns(HeywoodWarning):
+        former = fit(spec, data, table=table, se=None)
+    res = fit(spec, data, se=None)
+    assert res.converged
+    assert res.loglik > former.loglik + 2.0

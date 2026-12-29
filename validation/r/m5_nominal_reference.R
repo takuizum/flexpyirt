@@ -18,12 +18,12 @@
 #   giving all interior categories identical predictors at iteration 0; on skewed data such as
 #   Science, undamped NR can step to an indefinite joint Hessian and trap a1 = 0. Starting NR at
 #   the GPCM point (ak_k = k, d_k = log(p_k / p_0)) avoids the iteration-0 symmetry saddle.
-#   (With mirt's default starts, NR on Science stops at logLik -1631.79 with Comfort a1 ~ 0,
-#   versus the ML solution -1608.452.) Every unidimensional case also fits alternative mirt starts
+#   (Up to mirt 1.48.5, NR from the default starts stopped on Science at logLik -1631.79 with
+#   Comfort a1 ~ 0, versus the ML solution -1608.452.) Every unidimensional case also fits alternative mirt starts
 #   (default-start NR, default-start BFGS with mirt's default acceleration, and three
 #   GenRandomPars NR starts). If one of them reaches a higher log-likelihood than the GPCM-point NR
-#   (V23e: the GPCM-point NR stops at a local maximum, -29561.14 vs -26107.48), NR is restarted
-#   from that alternative's estimates; meta$reference_start records which start was used. All
+#   (up to mirt 1.48.5 in V23e: the GPCM-point NR stopped at -29561.14 vs -26107.48; since 3e9624b
+#   every start reaches the maximum), NR is restarted from that alternative's estimates; meta$reference_start records which start was used. All
 #   starts are stored in `alt_starts` (log-likelihood, convergence flag, largest absolute item
 #   parameter difference from the reference); the script asserts that none exceeds the reference.
 #   flexpyirt always fits from its own default starting values.
@@ -36,11 +36,11 @@
 # (`ml_scan`): the pattern log-likelihood from probtrace() on a 0.01 grid over [-20, 20], refined
 # with optimize(); a maximum at the grid boundary is recorded as +/-Inf, otherwise the interior
 # maximizer and SE = (-d2 logL / d theta2)^(-1/2) (central differences).
-# mirt 1.46.1 fscores(method = "ML") returns -Inf / +Inf for every
-# all-category-0 / all-top-category pattern, regardless of the nominal scoring coefficients. The
-# simulated and mixed cases include an all-0 pattern for which an item has an estimated ak1 < 0, so
-# category 1 (not 0) has the lowest category slope and the true ML estimate is interior;
-# flexpyirt returns that interior estimate (DESIGN.md §16.6, VALIDATION.md V23). Non-finite scores
+# Up to 1.48.5 mirt returned -Inf / +Inf for every all-category-0 / all-top-category pattern,
+# regardless of the nominal scoring coefficients. The simulated and mixed cases include an all-0
+# pattern for which an item has an estimated ak1 < 0, so category 1 (not 0) has the lowest category
+# slope and the true ML estimate is interior; mirt now returns that interior estimate, as
+# flexpyirt does (DESIGN.md §16.6, VALIDATION.md V23). Non-finite scores
 # are written as "Inf" / "-Inf" (as in m4_scoring_reference.R).
 source(file.path("validation", "r", "setup.R"))  # mirt from GitHub; mirt_version / mirt_sha
 suppressMessages({

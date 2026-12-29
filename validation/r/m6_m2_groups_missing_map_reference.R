@@ -14,18 +14,19 @@
 #     responses are missing (N_ab = respondents who answered every item of margins a and b);
 #   - the independence model (intercepts at the available-case proportions in every group) for
 #     TLI / CFI.
-# The same R function with `mirt_convention = TRUE` (no latent columns, unscaled group rows, mirt's
-# N.ratio weighting of the residuals) must reproduce mirt's raw M2 (asserted below), which checks
-# the R implementation against mirt itself.
+# `exact` must equal mirt's raw M2() (asserted below). mirt before 1.48.8 differed (#20 item 16): no
+# latent columns in Delta, unscaled group rows, and another weighting of missing data.
+# mirt 1.49.4 names the statistic X2; the JSON keeps M2.
 source(file.path("validation", "r", "setup.R"))  # mirt from GitHub; mirt_version / mirt_sha
 suppressMessages({
   library(mirt)
   library(jsonlite)
 })
 
-QUADPTS_1D <- 61L
-QUADPTS_2D <- 31L
-THETA_LIM <- c(-6, 6)
+# Wide enough that no free latent density is cut off: mirt >= 1.49 normalizes it by the N(0, I) sum.
+QUADPTS_1D <- 81L
+QUADPTS_2D <- 41L
+THETA_LIM <- c(-8, 8)
 TOL <- 1e-10
 EPS <- 1e-6
 
@@ -140,14 +141,13 @@ block_diag <- function(blocks) {
   out
 }
 
-resid_gamma <- function(smp, e, Xi2, mirt_convention) {
+resid_gamma <- function(smp, e, Xi2) {
   d <- smp$obs - e
-  if (mirt_convention) return(list(r = smp$count * d / sqrt(smp$n), Gamma = Xi2))
   Gamma <- Xi2 * (smp$n * smp$joint / outer(smp$count, smp$count))
   list(r = sqrt(smp$n) * d, Gamma = Gamma)
 }
 
-null_m2 <- function(samples, J, mirt_convention) {
+null_m2 <- function(samples, J) {
   pr <- pairs_of(J)
   s <- J + length(pr$i)
   G <- length(samples)
@@ -161,20 +161,20 @@ null_m2 <- function(samples, J, mirt_convention) {
     e <- c(p, p[pr$i] * p[pr$j])
     X <- .Call("buildXi2els", J, length(pr$i), J, matrix(p, 1L), matrix(p, 1L), 1, PACKAGE = "mirt")
     Xi2 <- rbind(cbind(X$Xi11, X$Xi12), cbind(t(X$Xi12), X$Xi22))
-    rg <- resid_gamma(smp, e, Xi2, mirt_convention)
+    rg <- resid_gamma(smp, e, Xi2)
     rs[[g]] <- rg$r; Gs[[g]] <- rg$Gamma
     blk <- matrix(0, s, J)
     blk[cbind(seq_len(J), seq_len(J))] <- v
     rows <- J + seq_along(pr$i)
     blk[cbind(rows, pr$i)] <- v[pr$i] * p[pr$j]
     blk[cbind(rows, pr$j)] <- v[pr$j] * p[pr$i]
-    if (!mirt_convention) blk <- blk * sqrt(smp$n / Ntot)
+    blk <- blk * sqrt(smp$n / Ntot)
     delta[(g - 1L) * s + seq_len(s), (g - 1L) * J + seq_len(J)] <- blk
   }
   list(M2 = quad_form(unlist(rs), delta, block_diag(Gs)), df = G * length(pr$i))
 }
 
-exact_m2 <- function(m, dat, group, Theta, mirt_convention = FALSE, ci = 0.90) {
+exact_m2 <- function(m, dat, group, Theta, ci = 0.90) {
   dat <- as.matrix(dat)
   objs <- group_objects(m)
   G <- length(objs)
@@ -185,7 +185,6 @@ exact_m2 <- function(m, dat, group, Theta, mirt_convention = FALSE, ci = 0.90) {
   samples <- lapply(rows, function(r) sample_margins(dat[r, , drop = FALSE]))
   fp <- free_parameters(m)
   sets <- fp$sets
-  if (mirt_convention) sets <- sets[!fp$latent]
   e_all <- all_margins(objs, Theta)
   s <- length(e_all) / G
   delta <- matrix(0, length(e_all), length(sets))
@@ -198,10 +197,10 @@ exact_m2 <- function(m, dat, group, Theta, mirt_convention = FALSE, ci = 0.90) {
     mom <- group_moments(objs[[g]]$items, objs[[g]]$gp, Theta)
     X <- .Call("buildXi2els", J, s - J, J, mom$EIs, mom$EIs2, mom$Prior, PACKAGE = "mirt")
     Xi2 <- rbind(cbind(X$Xi11, X$Xi12), cbind(t(X$Xi12), X$Xi22))
-    rg <- resid_gamma(samples[[g]], mom$e, Xi2, mirt_convention)
+    rg <- resid_gamma(samples[[g]], mom$e, Xi2)
     rs[[g]] <- rg$r; Gs[[g]] <- rg$Gamma
     idx <- (g - 1L) * s + seq_len(s)
-    if (!mirt_convention) delta[idx, ] <- delta[idx, ] * sqrt(samples[[g]]$n / N)
+    delta[idx, ] <- delta[idx, ] * sqrt(samples[[g]]$n / N)
   }
   M2v <- quad_form(unlist(rs), delta, block_diag(Gs))
   dfv <- G * s - extract.mirt(m, "nestpars")
@@ -210,7 +209,7 @@ exact_m2 <- function(m, dat, group, Theta, mirt_convention = FALSE, ci = 0.90) {
   out <- list(M2 = M2v, df = dfv, p = pchisq(M2v, dfv, lower.tail = FALSE),
               RMSEA = mirt:::rmsea(X2 = M2v, df = dfv, N = N), RMSEA_5 = civ[1L], RMSEA_95 = civ[2L])
   if (all(extract.mirt(m, "K") == 2L)) {
-    nl <- null_m2(samples, J, mirt_convention)
+    nl <- null_m2(samples, J)
     out$M2_null <- nl$M2
     out$df_null <- nl$df
     out$TLI <- mirt:::tli(X2 = M2v, X2.null = nl$M2, df = dfv, df.null = nl$df)
@@ -256,6 +255,7 @@ estimates <- function(m, factors = NULL) {
 mirt_m2 <- function(m, quadpts) {
   r <- M2(m, quadpts = quadpts, theta_lim = THETA_LIM)
   out <- as.list(r)
+  names(out)[names(out) == "X2"] <- "M2"
   lapply(out, function(v) as.numeric(v))
 }
 
@@ -304,10 +304,8 @@ as_case <- function(dat, group, extra) {
 record <- function(name, m, dat, group, Theta, quadpts, extra = list()) {
   stopifnot(extract.mirt(m, "converged"))
   raw <- mirt_m2(m, quadpts)
-  mc <- exact_m2(m, dat, group, Theta, mirt_convention = TRUE)
   ex <- exact_m2(m, dat, group, Theta)
-  # The R implementation with mirt's conventions reproduces mirt's own M2().
-  stopifnot(abs(mc$M2 - raw$M2) <= 1e-6 * raw$M2, mc$df == raw$df)
+  stopifnot(abs(ex$M2 - raw$M2) <= 1e-6 * raw$M2, ex$df == raw$df)
   cat(sprintf("%-22s mirt M2 %.6f  exact %.6f  df %d  (rel diff %.2e)\n",
               name, raw$M2, ex$M2, ex$df, (raw$M2 - ex$M2) / ex$M2))
   as_case(dat, group, c(list(
@@ -329,7 +327,7 @@ grp <- rep(c("ref", "focal"), c(700, 300))
 fit_tg <- function(dat) {
   multipleGroup(as.data.frame(dat), 1, group = factor(grp, levels = c("ref", "focal")),
                 itemtype = "2PL", invariance = c("free_means", "free_var", "q1", "q2", "q3"),
-                quadpts = QUADPTS_1D, TOL = TOL, verbose = FALSE, technical = list(NCYCLES = 5000))
+                quadpts = QUADPTS_1D, TOL = TOL, verbose = FALSE, technical = list(NCYCLES = 5000, theta_lim = THETA_LIM))
 }
 m <- fit_tg(y)
 cases$twogroup_2pl <- record("twogroup_2pl", m, y, grp, th1, QUADPTS_1D,
@@ -349,7 +347,7 @@ colnames(y) <- paste0("g", 1:5)
 grp_g <- rep(c("ref", "focal"), c(500, 500))
 m <- multipleGroup(as.data.frame(y), 1, group = factor(grp_g, levels = c("ref", "focal")),
                    itemtype = "graded", invariance = c("free_means", "free_var", colnames(y)),
-                   quadpts = QUADPTS_1D, TOL = TOL, verbose = FALSE, technical = list(NCYCLES = 5000))
+                   quadpts = QUADPTS_1D, TOL = TOL, verbose = FALSE, technical = list(NCYCLES = 5000, theta_lim = THETA_LIM))
 cases$twogroup_grm <- record("twogroup_grm", m, y, grp_g, th1, QUADPTS_1D, list(groups = c("ref", "focal")))
 
 # 4. Two groups, two-factor 2PL (simple structure), all items invariant, focal means, variances
@@ -363,7 +361,7 @@ grp_2d <- rep(c("ref", "focal"), c(600, 400))
 spec2d <- mirt.model("F1 = 1-4\nF2 = 5-8\nCOV = F1*F2")
 m <- multipleGroup(as.data.frame(y), spec2d, group = factor(grp_2d, levels = c("ref", "focal")),
                    itemtype = "2PL", invariance = c("free_means", "free_var", colnames(y)),
-                   quadpts = QUADPTS_2D, TOL = 1e-8, verbose = FALSE, technical = list(NCYCLES = 5000))
+                   quadpts = QUADPTS_2D, TOL = 1e-8, verbose = FALSE, technical = list(NCYCLES = 5000, theta_lim = THETA_LIM))
 cases$twogroup_2d <- record("twogroup_2d", m, y, grp_2d, th2, QUADPTS_2D,
                             list(groups = c("ref", "focal"),
                                  factors = list(F1 = paste0("i", 1:4), F2 = paste0("i", 5:8))))
@@ -373,7 +371,7 @@ a5 <- c(1.0, 1.4, 0.8, 1.2, 0.6, 1.5, 1.1); d5 <- c(0.5, -0.2, 1.0, -0.8, 0.0, 0
 y <- mcar(sim_2pl(800, a5, d5), 0.20)
 colnames(y) <- paste0("q", 1:7)
 m <- mirt(as.data.frame(y), 1, itemtype = "2PL", quadpts = QUADPTS_1D, TOL = TOL, verbose = FALSE,
-          technical = list(NCYCLES = 5000))
+          technical = list(NCYCLES = 5000, theta_lim = THETA_LIM))
 cases$missing_2pl <- record("missing_2pl", m, y, NULL, th1, QUADPTS_1D)
 
 # 6. MAP: 2PL with a lognormal prior on a and a normal prior on d (small N).
@@ -381,7 +379,7 @@ y <- sim_2pl(250, a, d)
 colnames(y) <- paste0("q", 1:6)
 spec_map <- mirt.model("F = 1-6\nPRIOR = (1-6, a1, lnorm, 0.0, 0.5), (1-6, d, norm, 0.0, 2.0)")
 m <- mirt(as.data.frame(y), spec_map, itemtype = "2PL", quadpts = QUADPTS_1D, TOL = TOL,
-          verbose = FALSE, technical = list(NCYCLES = 5000))
+          verbose = FALSE, technical = list(NCYCLES = 5000, theta_lim = THETA_LIM))
 cases$map_2pl <- record("map_2pl", m, y, NULL, th1, QUADPTS_1D,
                         list(prior = list(a = c(0.0, 0.5), d = c(0.0, 2.0)),
                              log_posterior = m@Fit$logPrior + extract.mirt(m, "logLik")))

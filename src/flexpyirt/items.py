@@ -573,6 +573,9 @@ class ItemModel(Protocol):
     parameter layout ``kernel.param_names`` (the slope first); in a model with ``D`` factors the
     slope entry applies to each of the ``D`` slopes. Implementations should be frozen dataclasses
     (hashable, compared by value).
+
+    One more member is optional: ``factor_slope_start(item, rest, n_loaded)`` returns the starting
+    value of a free slope in a model with several factors (see :func:`factor_slope_start`).
     """
 
     name: ClassVar[str]
@@ -608,6 +611,23 @@ def _slope_start(item: np.ndarray, rest: np.ndarray) -> float:
         return 1.0
     r = float(np.clip(np.corrcoef(item, rest)[0, 1], -0.95, 0.95))
     return float(np.clip(1.7 * r / np.sqrt(1.0 - r * r), 0.25, 3.0))
+
+
+def factor_slope_start(
+    item_model: ItemModel, item: np.ndarray, rest: np.ndarray, n_loaded: int
+) -> float:
+    r"""Return the starting value of one free slope in a model with several factors.
+
+    ``rest`` holds the rest scores on the items of that factor and ``n_loaded`` is the number of
+    factors the item loads on. The rule is :math:`a^{(0)}/\sqrt{n}` with the logistic slope of
+    :func:`_slope_start`, clipped to [0.25, 3] (DESIGN.md §15.31). An item model whose slopes are
+    on another scale (the dependence parameter of a copula, DESIGN.md §40.8) replaces it with the
+    optional method ``factor_slope_start(item, rest, n_loaded)``.
+    """
+    own = getattr(item_model, "factor_slope_start", None)
+    if own is not None:
+        return float(own(item, rest, n_loaded))
+    return float(np.clip(_slope_start(item, rest) / np.sqrt(n_loaded), 0.25, 3.0))
 
 
 def _intercept_start(p: float, a: float) -> float:

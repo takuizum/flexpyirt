@@ -27,7 +27,8 @@ for the models and algorithms behind them, see [Theory](theory.md).
 19. [DETECT](#19-detect)
 20. [User-defined item models](#20-user-defined-item-models)
 21. [Classical item analysis](#21-classical-item-analysis)
-22. [Errors and warnings](#22-errors-and-warnings)
+22. [Copula models](#22-copula-models)
+23. [Errors and warnings](#23-errors-and-warnings)
 
 ## 1. Setup
 
@@ -106,7 +107,14 @@ df = pd.DataFrame(simulate_2pl(a_true, d_true, rng.normal(0, 1, 1500), rng), col
 - A pandas DataFrame, a polars DataFrame or a 2-D numpy array. For an array, pass the column names
   with `item_names=` (without it, columns are taken in the model's item order).
 - Values are category numbers `0, 1, ..., K-1`; dichotomous items are 0/1. **Missing is NaN**
-  (missing at random; it is left out of the likelihood).
+  (missing at random; it is left out of the likelihood). `None`, `pd.NA`, polars nulls and masked
+  array entries are missing too.
+- Cells of mixed types are fine if they read as numbers: `1`, `"1"` and `True` are all category 1.
+  Any other cell, including the strings `"NA"`, `"nan"` and `""`, is an error that names the item,
+  the row and the type.
+- **Labels** (groups, clusters, covariate names, testlet names, item lists) are matched as strings,
+  so an integer label works. Two different labels with the same string (`1` and `"1"`) and missing
+  labels are errors. Weights and covariate values are read like responses, but must not be missing.
 - Columns that are not in the model, or model items missing from the data, are errors. Drop extra
   columns first.
 - Every category of an item with estimated parameters must appear at least once in the data
@@ -276,12 +284,15 @@ res = fit(
   for confirmatory and exploratory multidimensional models (not unidimensional, bifactor or
   two-tier models). It needs `key=`, takes `se="louis"` (the default `"oakes"` is read as
   `"louis"`) or `None`, and `quadrature` then only serves the result's `loglik`, scores and other
-  methods. See the [API reference](reference.md) for the settings.
+  methods. `method=SOMALA(...)` (stochastic optimisation with minibatches of respondents; Oka,
+  Chen & Moustaki, 2025) is used in the same way and for the same models. Both stop by the rule
+  named in `stopping` (`"relative"` by default, in units of the standard errors). See the
+  [API reference](reference.md#mhrm) for the settings.
 - **`quadrature`**: the latent-variable grid. The default is 61 equally spaced points on
   $[-6, 6]$ (mirt's default). See [section 13](#13-choosing-the-quadrature-grid) for when to
   widen it.
 - **`se`**: `"oakes"` (default), `"hessian"`, `"sandwich"`, `"crossprod"` (`"louis"` is for
-  `MHRM` only), or `None` (skip); see
+  `MHRM` and `SOMALA` only), or `None` (skip); see
   [section 6](#6-standard-errors).
 - **`n_starts`**, **`start_scale`**, **`key`**: estimate from several starting values at once and
   keep the best solution; see [Several starting values](#several-starting-values).
@@ -382,7 +393,9 @@ status line without breaking it. `verbose=0` and `verbose=1` run the same compil
 nothing measurable; `verbose=2` adds a host callback per iteration, as the progress line does in a terminal.
 `FitResult.bootstrap()` (the stages, then each replicate) and `rotate()` / `FitResult.rotate()`
 (the criterion and local minima, then each start) take `verbose` too. The wording of the lines
-may change between versions; for numbers to analyse, use `FitResult.history`.
+may change between versions; for numbers to analyse, use `FitResult.history`, and
+`fit(..., track="params")` to keep the free parameters of every iteration in `FitResult.trace`
+(which parameters are still moving).
 
 ### Sampling weights
 
@@ -416,7 +429,8 @@ print(res_w.loglik, res_w.bic)
   small-sample factor $G/(G-1)$ for $G$ clusters, so the standard errors account for the
   correlation of respondents in the same school. It needs `se="sandwich"` and at least two
   clusters, works with or without `weights`, and clusters may span the groups of a
-  multiple-group model. Strata and finite-population corrections are not supported.
+  multiple-group model. Cluster labels must have one type: `1` mixed with `"1"` or `1.0` is an
+  error. Strata and finite-population corrections are not supported.
 
 ```python
 schools = np.repeat(np.arange(40), len(df) // 40 + 1)[: len(df)]  # one label per row
@@ -452,6 +466,7 @@ print(res.history.tail(3))  # iter, loglik, max_change, em_evaluations, safeguar
 | `latent` | One row per group: `group`, `mean`, `var`, `mean_se`, `var_se` (SEs of fixed values are NaN) |
 | `parameters` | The ParameterTable ([section 12](#12-editing-the-parametertable)) plus `estimate` and `se` |
 | `loglik`, `log_posterior`, `aic`, `bic` | Marginal log-likelihood, log posterior (equals `loglik` without priors), and information criteria ($-2\ell+2k$, $-2\ell+k\log N$; warn with `FlexpyirtWarning` under MAP) |
+| `sabic`, `hq`, `person_loglik(data)` | Sample-size adjusted BIC and Hannan–Quinn criterion, and the log marginal likelihood of each respondent ([Comparing models](#comparing-models-aic-bic-likelihood-ratio-tests)) |
 | `n_params`, `n_obs` | Number of free parameters and respondents |
 | `converged`, `n_iter`, `n_em_evaluations`, `n_safeguards` | Whether EM converged, accepted iterations, total EM map evaluations (equal to `n_iter` for plain EM), and SQUAREM safeguard interventions or Anderson restarts |
 | `history` | Per accepted iterate: `iter`, `loglik`, `log_posterior`, `max_change`, `em_evaluations` (cumulative), and `safeguard` (whether the SQUAREM safeguard fired or Anderson acceleration restarted) |
@@ -677,6 +692,12 @@ fig_wright = plot_wright_map(res, df)  # persons beside item locations
 - For a multiple-group model the curves of every group are drawn (see
   [DIF](#differential-item-functioning-dif)); with `data`, pass `group=labels` as for
   `score()`.
+- A figure that a plot function creates uses matplotlib's constrained layout, which keeps the
+  titles and axis labels of one row of panels clear of the next, so `tight_layout()` is not needed.
+  A title wider than its panel (an item name of about 40 characters or more) can still run into
+  the panel beside it. `subplots_adjust()` has no effect on such a figure (matplotlib warns); to set
+  the margins by hand, call `fig.tight_layout()` first, which switches the layout with a warning, or
+  draw into your own axes. A figure whose axes you pass with `ax=` keeps your layout.
 
 ### Limited-information fit (M2)
 
@@ -688,9 +709,9 @@ null model (polytomous models report `NaN` for `tli` and `cfi`, because the inde
 model is defined for dichotomous items only).
 It needs a `Normal` latent distribution (or a `DavidianCurve` in a single-group model) and works for unidimensional models and confirmatory
 models with two or three factors (`with_factors()`), with one group or several. With free factor
-correlations (or a free latent mean or variance) the value is slightly smaller than mirt's `M2()`,
-which leaves these parameters out of the derivative matrix while counting them in the degrees of
-freedom. Bifactor and two-tier models are not supported yet by `m2()` or `item_fit()`.
+correlations (or a free latent mean or variance) the value is slightly smaller than that of `M2()` in
+mirt 1.48.5 and earlier, which left these parameters out of the derivative matrix while counting them
+in the degrees of freedom. Bifactor and two-tier models are not supported yet by `m2()` or `item_fit()`.
 
 ```python
 m2_table = res.m2(df)  # m2, df, p, rmsea, rmsea_5, rmsea_95, srmsr, tli, cfi
@@ -709,8 +730,8 @@ print(m2_table.round(3))
   completely at random (MCAR, for example randomly assigned booklets or skipped items unrelated to
   ability); when missingness depends on the observed responses it is not. Every pair of items must
   have been answered together by at least one respondent; designs where some items are never given
-  together raise `SpecificationError`. mirt's `M2()` uses an approximate weighting here, so its value
-  can differ noticeably from flexpyirt's.
+  together raise `SpecificationError`. Up to mirt 1.48.5, `M2()` used an approximate weighting
+  here, so its value can differ noticeably from flexpyirt's.
 - **MAP fits** (`prior()`): the statistic is evaluated at the MAP estimates, and every free
   parameter counts against the degrees of freedom, as in mirt. The reference distribution still
   holds because priors do not change the large-sample behaviour of the estimates; a strong prior
@@ -739,6 +760,23 @@ print(table.round(3))  # model, n_params, loglik, aic, sabic, hq, bic, x2, df, p
 - Fits with different numbers of respondents raise `SpecificationError`. A row whose number of
   parameters does not increase (`p` is NaN), a log-likelihood that decreases while parameters
   are added, and fits with priors give a `FlexpyirtWarning`.
+
+A single fit has the same four criteria as attributes (`res.aic`, `res.sabic`, `res.hq`,
+`res.bic`), and `person_loglik()` returns the log marginal likelihood of each respondent, whose
+sum is `res.loglik`:
+
+```python
+print(res.aic, res.sabic, res.hq, res.bic)
+person = res.person_loglik(df)  # one value per row of df
+print(person.shape, person.sum(), res.loglik)
+```
+
+All of these use the marginal likelihood, in which the latent trait is integrated out over the
+latent distribution of the respondent's group. That is the likelihood to use when models are
+compared by how well they predict new respondents. A criterion computed from the likelihood given
+each respondent's estimated or sampled $\theta_i$ answers another question (new responses of the
+same respondents), and its effective number of parameters grows with the sample (Merkle, Furr &
+Rabe-Hesketh, 2019; Luo et al., 2026).
 
 ### Simulating responses
 
@@ -1153,6 +1191,21 @@ print(dc.latent.round(3))  # mean, var, phi_1..phi_3 and SEs
 print(dc.score(skew_df.iloc[:3], method="EAP").round(3))  # uses the fitted Davidian prior
 ```
 
+`plot_latent_density()` draws the estimated density, here beside the normal density with the same
+mean and variance (dashed). It takes every unidimensional latent distribution: a normal mixture is
+drawn as its continuous density and an empirical histogram as steps. `latent_density()` returns the
+numbers (`group`, `theta`, `density`):
+
+```python
+from flexpyirt import latent_density
+from flexpyirt.plotting import plot_latent_density
+
+print(latent_density(dc, [-1.0, 0.0, 1.0]).round(3))
+ax_density = plot_latent_density(dc, normal_reference=True)
+```
+
+![Estimated Davidian density beside a normal density](images/plots/latent_density.png)
+
 - **Identification**: `mean` and `var` follow the same rules as `Normal` (fixed at `0` and `1` by
   default; pass `free_var=True` for Rasch/PCM, or `DavidianCurve.free(degree)` under FIPC).
 - **Scope**: unidimensional models (`with_factors()` raises `SpecificationError`), with one group
@@ -1419,7 +1472,8 @@ print(mg.items[mg.items["item"] == "q01"])  # anchors have the same values in bo
 ```
 
 - `group=` gives each row's group label. Labels must match the groups declared in
-  `with_groups()`.
+  `with_groups()`. Integer labels match as strings (`1` is the group `"1"`); mixing `1` and `"1"`,
+  or a missing label, is an error.
 - By default, parameters of items that are not made equal are **estimated separately per group**
   (mirt `multipleGroup`'s default).
 - `equal_across_groups(items=..., params=["a"])` makes only some parameters equal. `items=`
@@ -1538,6 +1592,24 @@ effects = dif_effect_sizes(screen, data=mg_df, group=group)
 print(effects.round(3))
 ```
 
+`plot_dif_effects()` shows where on $\theta$ the groups differ: the difference of the expected item
+scores, focal minus reference, for the flagged items, with the signed and unsigned effect sizes in
+the legend. The shading is the focal latent density that weights them, so a large difference where
+there is nobody stands out as such. For a `FitResult` the items whose estimates differ between the
+groups are drawn, `items=` chooses others, and `level="test"` draws the sum over the items. The
+numbers come from `expected_score_difference(result, theta)`:
+
+```python
+from flexpyirt import expected_score_difference
+from flexpyirt.plotting import plot_dif_effects
+
+differences = expected_score_difference(screen, [-1.0, 0.0, 1.0], items=["q07"])
+print(differences.round(3))  # group, level, item, theta, reference, focal, difference
+fig_dif_effects = plot_dif_effects(screen)
+```
+
+![Differences of the expected scores of the flagged items](images/plots/dif_effects.png)
+
 ### Score tests of constraints (Lagrange multiplier)
 
 `FitResult.lagrange()` asks whether releasing constraints would improve the fit, using the
@@ -1557,7 +1629,7 @@ joint = mg.lagrange(mg_df, [["focal.q01.a", "focal.q01.d"]], group=group)  # df 
 The statistic is $\mathbf s^\top\mathbf I^{-1}\mathbf s$ with the score and the observed
 information of the released model at the restricted estimates; it is asymptotically equivalent
 to the likelihood-ratio test. Validated against a recomputation from mirt (mirt's own
-`lagrange()` gives different, incorrect values; see [Accuracy and validation](accuracy.md)).
+`lagrange()` gives a different, incorrect value when an equality is split; see [Accuracy and validation](accuracy.md)).
 With sampling weights, pass the fit's `weights=` (and `cluster=`): the statistic then uses the
 design-based variance of the weighted score (the generalized score test of Boos, 1992, and Rao,
 Scott & Skinner, 1998), validated against an R recomputation.
@@ -1609,6 +1681,8 @@ print(lr.table.loc[lr.table["flagged"], ["item", "chi2", "delta_r2", "jodoin_gie
 Fix some items at the values of an already scaled item bank and estimate the new items and the
 latent distribution. The fixed items set the scale, so the latent mean and variance are estimated
 (equivalent to Kim's (2006) MWU-MEM).
+The latter is not automatic for `Normal`: without `Normal.free()` the population stays at
+$N(0, 1)$, and `fit()` emits `FixedLatentWarning`.
 
 ```python
 theta_new = rng.normal(0.4, 1.15, 2000)
@@ -1664,8 +1738,8 @@ $\log\phi(\operatorname{logit} g; \mu, s)$ without the Jacobian, so the MAP esti
 log posterior and the standard errors are those of the logit-metric objective (the SE of $g$
 is the delta-method SE $g(1-g)\,\mathrm{SE}(\operatorname{logit} g)$). In a multiple-group model, `.prior()`
 applies to every group, and a parameter shared across groups (same `free_id`) is counted **once**.
-Fixed parameters ignore their prior. Priors on latent-distribution parameters (`"mean"`, `"var"`)
-are not supported (`SpecificationError`).
+Fixed parameters ignore their prior. For the mean and variance of a group's latent distribution, use
+`Model.latent_prior()` (below).
 
 ```python
 map_spec = (
@@ -1689,6 +1763,45 @@ assert (map_res.history["log_posterior"].diff().dropna() >= -1e-8).all()
 - `res.aic` and `res.bic` emit a `FlexpyirtWarning` when priors are active because they evaluate
   the likelihood at the MAP estimate rather than the MLE.
 
+### Priors on a group's mean and variance
+
+In small groups the maximum-likelihood estimates of the latent mean and variance are unstable. With
+priors from `Model.latent_prior()` they are estimated by their posterior mode as well.
+
+```python
+from flexpyirt import InverseWishartPrior
+
+small = np.r_[0:n_per_group, n_per_group : n_per_group + 40]  # only 40 focal respondents
+small_spec = mg_spec.latent_prior(
+    mean=NormalPrior(0.0, 1.0),
+    covariance=InverseWishartPrior.from_mode(1.0, weight=5.0),
+)
+small_ml = fit(mg_spec, mg_df.iloc[small], group=group[small])
+small_map = fit(small_spec, mg_df.iloc[small], group=group[small])
+print(small_ml.latent)
+print(small_map.latent)
+```
+
+- The mean takes a `NormalPrior` and the variance an `InverseWishartPrior` (an inverse gamma
+  distribution in one dimension). The two are independent, and either may be given alone.
+- `InverseWishartPrior.from_mode(1.0, weight=5.0)` has its mode at a variance of 1.0 and counts as the
+  information of 5 persons. `weight` must be greater than 2. The density is that of the variance, not
+  of the standard deviation.
+- A prior on the mean shrinks group differences towards its center. When you study the group
+  differences themselves, leave `mean` out or compare results over several strengths. In large groups
+  the priors have almost no effect.
+- A parameter that is not estimated ignores its prior, so a reference group fixed at $N(0, 1)$ does not
+  change. `groups=["focal"]` selects groups; call it repeatedly for different priors per group.
+- Groups whose means or variances are constrained to be equal in the parameter table (same `free_id`)
+  must have the same prior on them. It is counted once, so `weight` is the information of that many
+  persons for these groups together.
+- When prior and data disagree extremely, the posterior can have two modes. If in doubt, refit from
+  other starting values.
+- It needs `Normal` latent distributions. With two or more factors only `mean` is available (a
+  dictionary of factor names sets it per factor). It is not available with bifactor, two-tier or
+  exploratory models, latent regression, item designs, testlet copulas, adaptive QMC, MH-RM or SOMALA. `dif()` and
+  `dif_screen()` reject it, as they do other priors.
+
 ## 12. Editing the ParameterTable
 
 Every constraint is a column of the ParameterTable (like mirt's `pars = "values"`). Take the
@@ -1707,7 +1820,7 @@ print(table.head(4))
 | `value` | Starting value (the fixed value if not free) |
 | `free` | Whether the parameter is estimated |
 | `lower`, `upper` | Bounds; starting values must lie strictly inside |
-| `prior` | Prior object (`NormalPrior`, `LogNormalPrior`, `BetaPrior`, `LogitNormalPrior`, or `None`; ignored if fixed) |
+| `prior` | Prior object (`NormalPrior`, `LogNormalPrior`, `BetaPrior`, `LogitNormalPrior`, or `None`; ignored if fixed). A latent `mean` row takes a `NormalPrior`, a `var` row an `InverseWishartPrior` |
 | `free_id` | Free-parameter number. **Rows with the same number are constrained to be equal.** Newly freed rows may keep `-1` (they get a number) |
 
 ```python
@@ -1725,6 +1838,12 @@ print(res_edit.items.set_index("item").loc["q05", ["a", "d"]])
 - Rows sharing a `free_id` may belong to different groups and to **different items** (also of
   different item models, e.g. a slope shared by 2PL and GRM items); within one item a `free_id`
   maps to one parameter, and the shared rows must agree on bounds and prior.
+- `free_id` can only say that parameters are **equal**. A fixed difference between two groups' means or
+  an order such as "the mean of `g1` is below that of `g2`" cannot be written in the table.
+- A fixed row is not held equal to free rows, even with their `free_id` (`FlexpyirtWarning`). To give
+  a group the mean of a reference group that is fixed at 0, fix its mean at 0 too.
+- Settings the table cannot express raise an error that names the rows (`group`, `item`, `param`)
+  and says what to change.
 
 ### Equality constraints across items
 
@@ -1838,7 +1957,8 @@ variances free when all items are `Rasch` or `PCM`), and correlations free by de
 mirt's `COV = F1*F2`; pass `correlated=False` for orthogonal factors). Product quadrature defaults
 to mirt's `select_quadpts` (31 points per dimension for 2 factors, 15 per dimension for 3 factors
 on $[-6, 6]$). Four or more factors have no product grid: pass `quadrature=Quadrature.qmc()` (four
-or five factors) or `Quadrature.adaptive_qmc()` (up to nine). The examples below use two factors;
+or five factors; six with at least 16,384 points, `Quadrature.qmc(16_384)`) or
+`Quadrature.adaptive_qmc()` (up to nine). The examples below use two factors;
 scoring, standard errors and the other methods of this section are described for two and three
 factors.
 
@@ -2165,6 +2285,21 @@ print(linked_sl.transform_theta(src_res.score(src_df.iloc[:3])).round(3))
   scalars, arrays, Series, or scoring DataFrames (`theta`, `se`, and plausible values `pv1..`),
   treating $(A, B)$ as known (the transformed `se` excludes linking error).
 
+### Diverged common items
+
+When the calibration of a common item has diverged (`fit()` gave a `HeywoodWarning`, for example for a
+slope of 170), its covariance matrix is practically without bound. The linking constants can still look
+normal, but their standard errors run into the hundreds or become NaN. `link()` and `link_multiple()`
+then give a `FlexpyirtWarning` that names the items. Leave them out with `items=`, or calibrate them
+again with a [prior](#11-priors-and-map-estimation) or fixed parameters. If the warning says that the whole
+covariance matrix of a fit is not finite, only calibrating again helps. A robust loss does not help:
+it limits the influence of a curve that differs, not of a covariance matrix that is too large.
+
+`"mean_mean"` and `"mean_geometric_mean"` of `link_multiple()` average the slopes themselves, so a diverged
+slope makes $A$ wrong, sometimes with a small standard error. The warning then says that the constants are
+unusable. `"haebara"` and `"stocking_lord"` compare curves and are less affected, but a diverged item can
+keep them from converging; a warning then names it.
+
 ### Robust Haebara linking
 
 A few common items whose parameters drifted pull a squared criterion towards them. With
@@ -2190,13 +2325,63 @@ print(f"A={robust.A:.3f} (SE={robust.A_se:.3f}), B={robust.B:.3f} (SE={robust.B_
   this way.
 - Standard errors, `inverse()`, `link_chain()` and the standard errors of `irt_equate()` work as
   for the squared criterion; they are those of the smoothed estimator. With very small smoothing
-  ($\varepsilon<10^{-4}$, $\delta<0.01$) the estimator is close to one that is not differentiable
-  and the delta method overstated the spread of the constants by more than 5% in a simulation;
-  a bootstrap of both calibrations is then safer.
+  the estimator is close to one that is not differentiable and the delta method overstates the spread
+  of the constants. How small is too small depends on the number of persons
+  ([below](#choosing-huber_scale)); a bootstrap of both calibrations is then safer.
 - Stocking–Lord sums the items into one curve before the loss, so a robust loss would not
-  downweight items; `loss=` needs `method="haebara"`. Unidimensional models only.
+  downweight items; `loss=` needs `method="haebara"`. It also works with several factors
+  (`transformation=`); there the standard errors have not been checked by simulation.
 - A robust loss and screening the common items (below) answer the same problem in two ways:
-  screening removes items by a threshold, a robust loss downweights them continuously.
+  screening removes items by a threshold, a robust loss downweights them continuously. In a
+  simulation with 20 common 2PL items, 0–40% of them drifting, neither was always better:
+  - with large drift (0.5–1 logit) and well-estimated items, screening with
+    `statistic="displacement"` recovered the constants best;
+  - with noisy item estimates and small or two-directional drift, the robust loss was as good or
+    better, and without drift it lost no more than 2% of precision, while the default robust z
+    removed about a quarter of the sound items;
+  - when 30% or more of the items moved in the same direction, robust z missed at least half of
+    them; use `"displacement"`, `"rmsd"` or a robust loss if that can happen;
+  - under drift with well-estimated items, a `huber_scale` below the default recovered the constants
+    better; with noisy ones it gained nothing and made the standard errors worse (see
+    [below](#choosing-huber_scale)).
+
+#### Choosing `huber_scale`
+
+Which `huber_scale` works best depends on how precisely the items are estimated, so mostly on the
+number of persons. The default is 0.03 whatever the number; it suits about 1,000 persons per form. The
+table is a rough guide from a simulation with one factor, forms of equal size and 20% of the 10–40
+common items drifting (2PL, 3PL and graded items):
+
+| Persons per form | `huber_scale` | Error of the constants above the best scale tried | Standard errors too large by |
+|---|---|---|---|
+| 300 | 0.05 | up to 5% | up to 15% (3PL), 8% (2PL), 1% (graded) |
+| 1,000 | 0.03 (default) | up to 10% | up to 9% |
+| 5,000 | 0.015 | up to 7% | up to 8% |
+
+(Replications in which an item's calibration had diverged are left out of the standard errors.)
+
+- At 300 persons the standard errors tend to be too large even with 0.05, most for 3PL items: treat
+  them as cautious.
+- With few persons a small scale gains nothing and makes the standard errors too large (by up to
+  22% for 0.03 and 42% for 0.01 at 300 persons). With many persons a large scale lets drifting
+  items through: at 5,000 persons the error with 0.03 was up to 35% above that with 0.01.
+- The table does not carry over as it is to graded items or to forms of different size. Graded items
+  are estimated more precisely, so a somewhat smaller scale suits them (at 300 persons, 0.03 recovered
+  the constants at least as well as 0.05). Forms of different size were not simulated.
+- Choose the scale from the number of persons, before looking at the links; the standard errors
+  do not know of a choice made afterwards. `loss="power"` with $p=1$ takes the square of the
+  scale as `smoothing=`.
+
+#### Weights for the common items
+
+`item_weights=` gives the common items weights of your own in the Haebara criterion, with the
+squared or a robust loss: for example a smaller weight for items answered by few examinees or
+suspected in advance. Items that are not named have weight 1, and only the ratios of the weights
+matter for the link:
+
+```text
+link(src_res, res, method="haebara", item_weights={"item03": 0.5, "item07": 0.2})
+```
 
 ### Screening the common items
 
@@ -2235,10 +2420,28 @@ print(screened.table[["item", "difference_b", "rmsd", "flagged", "kept"]].round(
 linked_screened = screened.link  # the LinkResult on the kept items
 ```
 
+`plot_common_items()` draws this table: the transformed source estimates against the target
+estimates, one panel for the locations and one for the slopes. Items without drift lie on the
+diagonal up to sampling error; removed items, and items flagged but kept, have their own marks and
+are named:
+
+```python
+from flexpyirt.plotting import plot_common_items
+
+fig_common = plot_common_items(screened)
+```
+
+![Common items of a screened linking, target against source](images/plots/common_items.png)
+
 - `screened.table` has one row per common item under the final linking: transformed source and
   target slopes and locations, `log_ratio_a`, `difference_b`, `displacement`, `robust_z_a`,
   `robust_z_b`, `rmsd`, `flagged`, `kept` and `iteration_removed`. `history` gives $(A, B)$ and the
   removed items at every step, and `initial_link` the linking on all common items.
+- `screen_common_items(..., method="haebara", loss="pseudo_huber")` links with a
+  [robust loss](#robust-haebara-linking) at every step, so the drift of an item is measured from
+  constants which the drifting items moved less. In the simulation above this made little
+  difference to `"displacement"` screening when up to 30% of the items had moved, but with 40%
+  moving in the same direction the error of $B$ was 35–80% smaller for well-estimated items.
 - The thresholds are conventions, not derived values; set them for your programme. Robust z with
   few common items (fewer than about 8) has an unstable IQR.
 - For drift across several administrations, screen each against the base form and stack the
@@ -2329,6 +2532,10 @@ These four give every common item the same weight. `"likelihood"` and `"independ
 matrices of the fits (`"likelihood"` the whole matrix of each form, `"independent_likelihood"` the
 variances only), so that poorly estimated items move the constants less; they need standard
 errors in every fit and common items with a free slope and intercept.
+`"joint_haebara"` (Robitzsch, 2020) estimates the common items' parameters on the base scale together
+with the constants and accepts the robust losses of `link()`: use it with `loss="pseudo_huber"` or
+`"power"` when some items may have drifted in some forms. It also takes `item_weights=`, one weight
+per item or per form and item.
 Each form's link onto the base is a `LinkResult` with standard errors over every form's
 parameters, and `between()` links any two forms keeping the correlation between their links.
 `scale_table(..., link=, se=True)` reports a form's scores on the base scale with the standard
@@ -2340,10 +2547,12 @@ multi = link_multiple({"y2024": f24, "y2025": f25, "y2026": f26}, base="y2024")
 print(multi.constants)                       # form, A, A_se, B, B_se
 irt_equate(f26, f24, link=multi.links["y2026"], se=True)
 lk = multi.between("y2025", "y2026")         # y2025 -> y2026
+robust = link_multiple([f24, f25, f26], method="joint_haebara", loss="pseudo_huber")
 scale_table(f26, slope=10.0, intercept=50.0, link=multi.links["y2026"], se=True)
 ```
 
-Validated against equateMultiple (`multiec()`, `score(se = TRUE)`).
+Validated against equateMultiple (`multiec()`, `score(se = TRUE)`) and, for `"joint_haebara"`, sirt
+(`linking.haebara()`).
 
 ### Multidimensional models
 
@@ -2390,9 +2599,24 @@ print(linked_md.transform_theta(res_mirt_new.score(new_mirt_df.iloc[:3])).round(
   or an array whose last axis has length $D$. `se_<factor>` columns are rescaled under a diagonal
   $\mathbf A$ and set to NaN otherwise, because the standard error of a rotated score needs the
   posterior covariance.
+- For a rotated exploratory fit (`res.rotate()`) the constants are estimated as usual, but `A_se`
+  and `B_se` are NaN and a warning says so: its `vcov` leaves out the slopes.
 - Reflections are not searched: `"orthogonal"` and `"oblique"` keep $\det\mathbf A > 0$. Bifactor
   and two-tier fits are not supported. Validated against an independent R implementation for
   two- and three-factor 2PL and two-factor GRM models.
+
+The link can be passed to `irt_equate()` to equate the summed scores of two multidimensional forms.
+Only observed-score equating is available: with several factors, many different
+$\boldsymbol\theta$ have the same true score on the new form and different ones on the old form, so
+there is no single true-score equivalent.
+
+```python
+observed_md = irt_equate(res_mirt_new, res_mirt, method="observed_score", link=linked_md, se=True)
+print(observed_md.table.round(3))  # score, equated, equated_se
+```
+
+`score_distribution()` also accepts multidimensional fits; `scale_table()` does not, because a
+summed score has no single $\theta$ to report.
 
 ## 16. Polychoric correlations
 
@@ -2484,6 +2708,19 @@ print(round(mpa.statistic, 3), round(mpa.p_value, 3))
 report = dimensionality(df, key=jax.random.key(2), fit=res, n_replications=20)
 print(report)
 ```
+
+`plot_local_dependence()` draws a statistic of every pair as a heat map: Q3\* by default, or
+`statistic="q3"` / `"cramer_v"`, and the index of a `jsi()` result. A block of dark red cells is a
+group of items that share something beyond $\theta$; here the model holds and there is none. The
+colours are scaled to the largest absolute value, so read the colour bar before the pattern:
+
+```python
+from flexpyirt.plotting import plot_local_dependence
+
+fig_dependence = plot_local_dependence(ld)
+```
+
+![Heat map of Q3* over the item pairs](images/plots/local_dependence.png)
 
 - `FitResult.local_dependence()` gives, for every pair, Yen's Q3 (the correlation of residuals
   from EAP scores), Q3\* (Q3 minus its mean over pairs) and Chen & Thissen's LD $X^2$ / $G^2$,
@@ -2709,7 +2946,192 @@ print(options[options["item"] == items[0]].round(3))
   `point_biserial` with the rest score; the key should show the opposite. Here the wrong answers
   were drawn at random, so the distractors of an item look alike.
 
-## 22. Errors and warnings
+## 22. Copula models
+
+Two models in flexpyirt use copulas, for different purposes:
+
+- **Testlet copulas** (`Model.with_copula()`) add dependence between the items of a testlet to an
+  ordinary IRT model. Use them when items share a passage or a stem.
+- **Factor copulas** (`FactorCopula`) replace the logistic curve that links an item to the latent
+  trait. Use them when the association between items is stronger at one end of the scale.
+
+The formulas are in [Theory, section 21](theory.md#21-copula-models).
+
+### Testlet copulas
+
+Items on one passage are often more alike than $\theta$ explains. A model that assumes local
+independence then overstates their slopes and the precision of the scores. `.with_copula()` keeps
+the response function of every item, so `a`, `d` and `b` keep their meaning, and joins the items of
+each testlet by a copula conditional on $\theta$ (Braeken, Tuerlinckx & De Boeck, 2007). Each
+testlet has one dependence parameter $\delta$. The copula families are in `flexpyirt.copulas`.
+
+The example simulates two passages with dependent items and fits the model without and with the
+copulas:
+
+```python
+from flexpyirt import reliability
+from flexpyirt.copulas import Frank
+
+cop_items = [f"c{j:02d}" for j in range(1, 11)]
+cop_bank = pd.DataFrame(
+    {
+        "item": cop_items,
+        "a": [1.2, 1.5, 1.0, 1.4, 1.1, 1.3, 0.9, 1.6, 1.2, 1.0],
+        "d": np.linspace(-1.2, 1.2, 10),
+    }
+)
+independent_spec = Model.uniform(TwoPL(), items=cop_items)
+cop_spec = independent_spec.with_copula(
+    testlets={"passage1": cop_items[:3], "passage2": cop_items[5:7]}, copula=Frank()
+)
+cop_df = simulate_responses(
+    cop_spec,
+    parameters=cop_bank,
+    dependence={"passage1": 4.0, "passage2": 2.0},  # the delta of each testlet
+    n_obs=2000,
+    key=jax.random.key(40),
+).responses
+
+res_ind = fit(independent_spec, cop_df)
+res_cop = fit(cop_spec, cop_df)
+print(res_cop.copulas.round(3))
+print(
+    pd.DataFrame(
+        {
+            "item": cop_items,
+            "true": cop_bank["a"],
+            "independent": res_ind.items["a"],
+            "copula": res_cop.items["a"],
+        }
+    ).round(2)
+)
+print(res_ind.bic, res_cop.bic)
+print(reliability(res_ind).round(3), reliability(res_cop).round(3))
+ld_cop = res_cop.local_dependence(cop_df).pairs
+print(ld_cop.sort_values("x2", ascending=False)[["item_i", "item_j", "x2", "p_x2"]].head(3))
+```
+
+- **Reading the result.** `FitResult.copulas` has one row per testlet: `delta` with its SE, and
+  `kendall_tau`, a reading of `delta` on a scale from 0 (independence) to 1 that can be compared
+  between families. It is the $\tau$ of the copula with continuous margins, not of the responses.
+  Here the independence model gives the items of `passage1` slopes of 2.0 to 2.4 (true values 1.0 to
+  1.5), and a reliability of 0.75; with the copulas the slopes return to 1.1 to 1.3 and the
+  reliability is 0.69.
+- **Choosing the family.** `Frank()` (the default) is symmetric. `CookJohnson()` and
+  `GumbelHougaard()` put more of the dependence at one end of the cumulative probabilities:
+  `CookJohnson()` where they are small, `GumbelHougaard()` where they are near 1.
+  `BoundaryMixture()` mixes independence with perfect dependence. All have one parameter per
+  testlet, so compare their `loglik` directly. `copula=` also takes a mapping from testlet name to
+  family.
+- **Comparing with the independence model.** Independence is on the boundary of the parameter space,
+  so the likelihood-ratio $p$-value of `compare_fits()` is conservative (it warns; for one testlet,
+  halve it). Use AIC or BIC, or the LD $X^2$ of the independence fit.
+- **What is left unexplained.** For pairs inside a testlet, the LD $X^2$ / $G^2$ of
+  `local_dependence()` use the model with the copulas, so a large value is dependence that the
+  copula misses. Q3 is a correlation of residuals and does not take the copulas into account: it
+  stays large within a testlet.
+- **Dependence at a bound.** A `delta` at its lower bound means that the testlet adds nothing (or
+  that its items are negatively dependent, which these families do not represent). `fit()` warns,
+  and the SE is then not reliable.
+- **Specific factor or copula.** A bifactor model ([section 14](#bifactor-models)) describes the
+  same dependence by a further trait. Its slopes are conditional on that trait, while a copula
+  leaves the item parameters on the scale of $\theta$ alone. Avoid both on the same items: they
+  compete for the same dependence, and `delta` is then poorly determined.
+
+**What works with testlet copulas.** Unidimensional models with every latent distribution, one or
+several groups (each group has its own `delta`; give the rows the same `free_id` in the
+ParameterTable to share it), equality constraints, missing responses, and items with ordered
+categories, also of different item models in one testlet. All scoring methods, standard errors
+(`"oakes"`, `"hessian"`, `"sandwich"`, `"crossprod"`), item and person fit, $M_2$, information,
+reliability, summed scores, equating, classification, `jsi()`, simulation and JSON take the testlets
+into account, with the same limits as without testlets. The exception is the $z$ values of person
+infit and outfit, which ignore the dependence. The information of a testlet replaces the sum of the
+informations of its items, so `test_information()` is not the sum of the columns of
+`item_information()`.
+
+Multidimensional models can have testlets too. With `.with_factors()` a testlet may hold items of
+any factors. In a bifactor or two-tier model, all its items must lie within one specific factor
+(items without a specific factor may join). Estimation, EAP scores and information are available,
+and for `.with_factors()` also MAP, ML, WLE and PV scores.
+
+**Limits.** An item belongs to at most one testlet, a testlet has at least two items, and one
+testlet cannot hold every item. A testlet can have up to 4096 joint responses: 12 binary items, or 6
+items with four categories. Not supported: `Nominal` items with three or more categories, latent
+regression, item designs, exploratory models, priors on `delta`, estimation with `MHRM()` or
+`SOMALA()`, `project()`, `dif_effect_sizes()` with `data=`, and, for multidimensional models with
+testlets, S-X2, $M_2$ and `local_dependence()`.
+All of these raise `SpecificationError`. Estimate models with testlets with the default `BAEM()`.
+
+### Factor copulas
+
+In a factor copula model (Nikoloulopoulos & Joe, 2015) the items are independent given $\theta$, as
+in ordinary IRT, but each item is linked to $\theta$ by a bivariate copula. The choice of the copula
+says where on the scale the item and the trait go together most closely:
+
+| `link` | Dependence | Range of `delta` |
+|---|---|---|
+| `"normal"` | Symmetric: the normal-ogive graded response model | $-0.999$ to $0.999$ (a correlation) |
+| `"t"` | Symmetric, stronger in both tails; `nu` degrees of freedom, fixed (default 5) | $-0.999$ to $0.999$ |
+| `"frank"` | Symmetric, weak in the tails | $0.0001$ to $50$ |
+| `"gumbel"` | Stronger at the upper end (high categories, high $\theta$) | $1$ (independence) to $50$ |
+| `"survival_gumbel"` | Stronger at the lower end | $1$ (independence) to $50$ |
+
+`FactorCopula(n_categories, link=...)` is an item model like `GRM`. Import it from
+`flexpyirt.factor_copula`:
+
+```python
+from flexpyirt.factor_copula import FactorCopula
+
+fc_items = [f"r{j}" for j in range(1, 7)]
+fc_bank = pd.DataFrame(
+    {
+        "item": fc_items,
+        "delta": [1.5, 1.8, 1.4, 2.0, 1.6, 1.7],
+        "tau1": -1.0,
+        "tau2": 0.0,
+        "tau3": 1.0,
+    }
+)
+fc_spec = Model.uniform(FactorCopula(4, link="gumbel"), items=fc_items)
+fc_df = simulate_responses(
+    fc_spec, parameters=fc_bank, n_obs=1500, key=jax.random.key(41)
+).responses
+
+fc_fits = {
+    link: fit(Model.uniform(FactorCopula(4, link=link), items=fc_items), fc_df)
+    for link in ("normal", "gumbel", "survival_gumbel")
+}
+print({link: round(r.loglik, 1) for link, r in fc_fits.items()})
+res_fc = fc_fits["gumbel"]
+print(res_fc.items[["item", "delta", "delta_se", "tau1", "tau2", "tau3"]].round(3))
+print(res_fc.score(fc_df.iloc[:3], method="EAP").round(3))
+```
+
+- **Parameters.** `delta` is the strength of the link and takes the place of the slope. The
+  thresholds `tau1` < `tau2` < … are on the normal scale: $\Phi(\tau_k)$ is the proportion of the
+  population in the categories below $k$. There are no `b` columns.
+- **Choosing the link.** Links have the same number of parameters, so compare `loglik`. Here the
+  data come from the Gumbel link, which fits best. Items may have different links: build the model
+  with `Model.from_items()`.
+- **Reverse-keyed items.** All links but `"normal"` and `"t"` describe positive dependence only.
+  Recode reverse-keyed items first; otherwise their `delta` ends at the lower bound with a warning.
+  A Frank `delta` above 20 also gives the `HeywoodWarning` for large slopes, although it is a valid
+  strong dependence.
+- **Two factors.** `Model.with_factors({"f1": items, "f2": items}, correlated=False)` fits the
+  two-factor model (Krupskii & Joe, 2013). Every item must load on both factors, with the same link
+  for both; the dependence parameters are `a1` and `a2`. The likelihood can have several maxima.
+  Refit from different starting values (the `value` column of the ParameterTable) and keep the
+  highest `loglik`.
+- **What has been checked.** Estimates and log-likelihoods agree with the R package FactorCopula for
+  one factor, and for two factors when both programs start from the same values ([Accuracy and
+  validation](accuracy.md)). For one factor, the Oakes and Hessian standard errors agree with each
+  other. EAP scoring and JSON work for both. Multiple groups, fit statistics, information functions
+  and the other methods have not been validated for this item model, and `link()` does not accept
+  it.
+- FactorCopula fixes the thresholds at the sample proportions, while flexpyirt estimates them
+  jointly with `delta`. To reproduce its estimates, fix the `tau` rows in the ParameterTable.
+
+## 23. Errors and warnings
 
 | Type | When |
 |---|---|
@@ -2717,12 +3139,13 @@ print(options[options["item"] == items[0]].round(3))
 | `flexpyirt.experimental.ExperimentalWarning` | An experimental feature was used (`BAEM(e_step_dtype=...)`, the Gibbs samplers of `flexpyirt.experimental`) |
 | `SpecificationError` | The specification and data disagree (missing or extra columns, out-of-range values, unobserved categories, fixing an unknown item, invalid table or prior edits, unknown group labels) |
 | `IdentificationError` | The scale is not identified ([section 8](#8-latent-distributions-and-identification)) |
-| `ConvergenceWarning` | EM did not converge within `max_iter`, or SQUAREM fell back to plain EM on > 50% of iterations (at least 5 times) |
+| `ConvergenceWarning` | EM did not converge within `max_iter` (MH-RM within `max_cycles`, SOMALA within `max_epochs`), or SQUAREM fell back to plain EM on > 50% of iterations (at least 5 times); a link or the true-score solver of `irt_equate()` did not converge |
+| `FixedLatentWarning` | Item parameters are fixed while the reference group's latent mean or variance stays fixed ([section 10](#10-fixed-item-parameter-calibration-fipc)) |
 | `HeywoodWarning` | A free item parameter ended within `1e-4` of a finite bound (e.g. `g` near 0 or `u` near 1 in 3PL/4PL) or a free slope has $\lvert a\rvert > 20$; or a `NormalMixture` component is degenerate; or a polychoric pair is at $\lvert\rho\rvert \to 1$ |
 | `NotPositiveDefiniteWarning` | A polychoric matrix was not positive definite and was smoothed |
 | `ScreeningWarning` | `screen_common_items()` stopped at `min_items` or `max_iter` with items still flagged |
 | `MissingDependencyError` | An optional dependency is missing (matplotlib for `flexpyirt.plotting`) |
-| `FlexpyirtWarning` | The information matrix is not positive definite (SEs are NaN), an anchor is a single parameter, `aic` / `bic` is accessed under MAP, or parallel-analysis replications (or model-based simulations) were skipped |
+| `FlexpyirtWarning` | The information matrix is not positive definite (SEs are NaN), an anchor is a single parameter, a common item of a link has diverged ([section 15](#diverged-common-items)), `aic` / `bic` is accessed under MAP, or parallel-analysis replications (or model-based simulations) were skipped |
 
 Every exception derives from `flexpyirt.errors.FlexpyirtError` and every warning from
 `flexpyirt.errors.FlexpyirtWarning`. `SpecificationError` and `IdentificationError` are also
@@ -2748,6 +3171,7 @@ except SpecificationError as e:
 - Bock, R. D., & Aitkin, M. (1981). Marginal maximum likelihood estimation of item parameters: Application of an EM algorithm. *Psychometrika*, 46, 443–459.
 - Bock, R. D., & Mislevy, R. J. (1982). Adaptive EAP estimation of ability in a microcomputer environment. *Applied Psychological Measurement*, 6(4), 431–444.
 - Braeken, J., & van Assen, M. A. L. M. (2017). An empirical Kaiser criterion. *Psychological Methods*, 22(3), 450–466.
+- Braeken, J., Tuerlinckx, F., & De Boeck, P. (2007). Copula functions for residual dependency. *Psychometrika*, 72(3), 393–411.
 - Cai, L. (2010). A two-tier full-information item factor analysis model with applications. *Psychometrika*, 75(4), 581–612.
 - Chalmers, R. P. (2012). mirt: A multidimensional item response theory package for the R environment. *Journal of Statistical Software*, 48(6).
 - Chalmers, R. P. (2018). Model-based measures for detecting and quantifying response bias. *Psychometrika*, 83(3), 696–732.
@@ -2774,6 +3198,7 @@ except SpecificationError as e:
 - Kim, S. (2006). A comparative study of IRT fixed parameter calibration methods. *Journal of Educational Measurement*, 43, 355–381.
 - Kim, S., & Lee, W.-C. (2006). An extension of four IRT linking methods for mixed-format tests. *Journal of Educational Measurement*, 43(3), 193–213.
 - Kolen, M. J., & Brennan, R. L. (2014). *Test Equating, Scaling, and Linking: Methods and Practices* (3rd ed.). Springer.
+- Krupskii, P., & Joe, H. (2013). Factor copula models for multivariate data. *Journal of Multivariate Analysis*, 120, 85–101.
 - Lee, W.-C. (2010). Classification consistency and accuracy for complex assessments using item response theory. *Journal of Educational Measurement*, 47(1), 1–17.
 - Li, Y. H., & Lissitz, R. W. (2000). An evaluation of the accuracy of multidimensional IRT linking. *Applied Psychological Measurement*, 24, 115–138.
 - Lorenzo-Seva, U., Timmerman, M. E., & Kiers, H. A. L. (2011). The Hull method for selecting the number of common factors. *Multivariate Behavioral Research*, 46(2), 340–364.
@@ -2786,6 +3211,7 @@ except SpecificationError as e:
 - Mislevy, R. J. (1986). Bayes modal estimation in item response models. *Psychometrika*, 51, 177–195.
 - Mislevy, R. J. (1991). Randomization-based inference about latent variables from complex samples. *Psychometrika*, 56(2), 177–196.
 - Muraki, E. (1992). A generalized partial credit model: Application of an EM algorithm. *Applied Psychological Measurement*, 16, 159–176.
+- Nikoloulopoulos, A. K., & Joe, H. (2015). Factor copula models for item response data. *Psychometrika*, 80(1), 126–150.
 - Oakes, D. (1999). Direct calculation of the information matrix via the EM algorithm. *JRSS B*, 61, 479–482.
 - Ogasawara, H. (2001). Standard errors of item response theory equating/linking by response function methods. *Applied Psychological Measurement*, 25(1), 53–67.
 - Ogasawara, H. (2003). Asymptotic standard errors of IRT observed-score equating methods. *Psychometrika*, 68(2), 193–211.

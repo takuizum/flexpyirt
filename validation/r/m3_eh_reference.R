@@ -18,11 +18,15 @@ suppressMessages({
 
 out_dir <- file.path("tests", "reference")
 dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
-TOL <- 1e-9
+# Since 1.49 mirt stops only when the histogram weights have settled to TOL as well as the items. The
+# weights creep along a flat ridge: V6a needs 30,814 cycles for 1e-6 and 45,932 for 5e-7, and does not
+# reach 1e-7 in hours. 5e-7 is within the 1e-6 of the EM-step test; the 1e-9 used up to 1.48.5 was
+# reached only because the items alone decided.
+TOL <- 5e-7
 quad <- list(quadpts = 61, theta_lim = c(-6, 6))
 common <- list(TOL = TOL, accelerate = "none", optimizer = "NR", verbose = FALSE,
                dentype = "EH", quadpts = quad$quadpts,
-               technical = list(NCYCLES = 100000, theta_lim = quad$theta_lim))
+               technical = list(NCYCLES = 200000, theta_lim = quad$theta_lim))
 
 set.seed(20261123)
 J <- 20; N <- 3000

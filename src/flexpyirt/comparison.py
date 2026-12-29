@@ -7,14 +7,15 @@ the sample size; nothing is refitted and nothing runs inside ``jit``.
 from __future__ import annotations
 
 import math
-import warnings
 from collections.abc import Sequence
 
 import numpy as np
 import pandas as pd
 from scipy import stats
 
-from flexpyirt._dif import information_criteria
+from flexpyirt._criteria import information_criteria
+from flexpyirt._names import names_of
+from flexpyirt._warnings import warn_user
 from flexpyirt.errors import FlexpyirtWarning, SpecificationError
 from flexpyirt.result import FitResult
 
@@ -130,7 +131,7 @@ def compare_fits(*results: FitResult, names: Sequence[str] | None = None) -> pd.
     else:
         if isinstance(names, str):
             raise SpecificationError("names must be a sequence of str, not a single str.")
-        labels = [str(n) for n in names]
+        labels = names_of(names, what="names", noun="model")
         if len(labels) != len(results):
             raise SpecificationError(
                 f"names has {len(labels)} labels but {len(results)} fits were given."
@@ -146,12 +147,11 @@ def compare_fits(*results: FitResult, names: Sequence[str] | None = None) -> pd.
         )
     with_priors = [lab for lab, r in zip(labels, results, strict=True) if r._has_priors]
     if with_priors:
-        warnings.warn(
+        warn_user(
             f"Fits {with_priors} have priors: the criteria and likelihood-ratio tests use the "
             "marginal log-likelihood at the MAP estimate rather than the MLE; interpret with "
             "caution.",
             FlexpyirtWarning,
-            stacklevel=2,
         )
 
     on_boundary = [
@@ -160,30 +160,29 @@ def compare_fits(*results: FitResult, names: Sequence[str] | None = None) -> pd.
         if len(results[m]._model.copulas) != len(results[m - 1]._model.copulas)
     ]
     if on_boundary:
-        warnings.warn(
+        warn_user(
             f"Comparisons {on_boundary} add or remove testlet copulas: independence is the lower "
             "bound of the dependence parameter, so the likelihood-ratio statistic does not "
             "follow chi-square with df degrees of freedom and the p-value is conservative (for "
             "one testlet, halve it). Use the information criteria (DESIGN.md §40.5).",
             FlexpyirtWarning,
-            stacklevel=2,
         )
 
     exploratory_pairs = [
         f"{labels[m - 1]} -> {labels[m]}"
         for m in range(1, len(results))
-        if (results[m - 1]._model.exploratory or results[m]._model.exploratory)
+        # A rotated fit is an exploratory one whose table is written as a confirmatory model.
+        if any(r._unrotated._model.exploratory for r in (results[m - 1], results[m]))
         and results[m - 1]._model.n_factors != results[m]._model.n_factors
     ]
     if exploratory_pairs:
-        warnings.warn(
+        warn_user(
             f"{exploratory_pairs} compare exploratory models with different numbers of factors: "
             "the likelihood-ratio statistic is not chi-square when the smaller model is true "
             "(the extra factor's parameters are not identified there; Hayashi, Bentler & Yuan, "
             "2007), so its p value is not valid. Use AIC / BIC, M2 / RMSEA and the "
             "dimensionality diagnostics instead (DESIGN.md §41.8).",
             FlexpyirtWarning,
-            stacklevel=2,
         )
 
     unevaluated = [
@@ -223,21 +222,19 @@ def compare_fits(*results: FitResult, names: Sequence[str] | None = None) -> pd.
                     decreasing.append(f"{labels[m - 1]} -> {label} (X2 = {x2:.6g})")
         rows.append(row)
     if not_increasing:
-        warnings.warn(
+        warn_user(
             "The number of parameters does not increase for "
             + ", ".join(not_increasing)
             + "; order the fits from the most restricted model to the least restricted. "
             "p is NaN for these rows.",
             FlexpyirtWarning,
-            stacklevel=2,
         )
     if decreasing:
-        warnings.warn(
+        warn_user(
             "The log-likelihood decreases although parameters are added for "
             + ", ".join(decreasing)
             + "; the models may not be nested, or a fit stopped at a local maximum.",
             FlexpyirtWarning,
-            stacklevel=2,
         )
     out = pd.DataFrame(rows, columns=list(COMPARE_COLUMNS))
     out["df"] = out["df"].astype("Int64")

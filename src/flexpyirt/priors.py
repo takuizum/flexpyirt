@@ -1,4 +1,4 @@
-"""Prior distributions on item parameters (Spec layer) and branch-free evaluation (Core layer).
+"""Prior distributions on item and latent-distribution parameters, and their Core evaluation.
 
 Priors are defined on the **natural parameter scale** without a Jacobian term (DESIGN.md §4.7):
 evaluating :meth:`log_pdf` at an item parameter value directly gives its contribution to the log
@@ -6,7 +6,8 @@ posterior. :class:`LogitNormalPrior` is a density on :math:`(0, 1)` whose formul
 logit Jacobian because that is part of the density itself, unless ``mode_scale="logit"`` asks for
 the logit-metric posterior mode (DESIGN.md §15.48). The normal prior is
 named :class:`NormalPrior` to avoid clashing with the latent distribution
-:class:`~flexpyirt.Normal` (API.md §7).
+:class:`~flexpyirt.Normal` (API.md §7). :class:`InverseWishartPrior` is for the variance of a
+group's latent distribution only (:meth:`flexpyirt.Model.latent_prior`, DESIGN.md §53).
 """
 
 from __future__ import annotations
@@ -26,12 +27,14 @@ from flexpyirt.errors import SpecificationError
 
 __all__ = [
     "PRIOR_BETA",
+    "PRIOR_INVERSE_WISHART",
     "PRIOR_LOGITNORMAL",
     "PRIOR_LOGITNORMAL_LOGIT",
     "PRIOR_LOGNORMAL",
     "PRIOR_NONE",
     "PRIOR_NORMAL",
     "BetaPrior",
+    "InverseWishartPrior",
     "LogNormalPrior",
     "LogitNormalPrior",
     "NormalPrior",
@@ -46,6 +49,7 @@ PRIOR_LOGNORMAL = 2
 PRIOR_BETA = 3
 PRIOR_LOGITNORMAL = 4
 PRIOR_LOGITNORMAL_LOGIT = 5
+PRIOR_INVERSE_WISHART = 6
 
 LogitModeScale = Literal["natural", "logit"]
 _LOGIT_MODE_SCALES: tuple[str, ...] = get_args(LogitModeScale)
@@ -336,7 +340,105 @@ def _logitnormal_log_pdf(
     return jnp.where(valid, val, jnp.where(active, -jnp.inf, 0.0))
 
 
-Prior = NormalPrior | LogNormalPrior | BetaPrior | LogitNormalPrior
+@dataclass(frozen=True)
+class InverseWishartPrior:
+    r"""Inverse-Wishart prior on the variance of a group's latent distribution (DESIGN.md §53).
+
+    For :math:`p=1` factor, :math:`\mathcal{IW}(\nu_0,\Lambda_0)` is the inverse gamma
+    :math:`\mathcal{IG}(\nu_0/2,\Lambda_0/2)` of the variance :math:`x=\sigma^2`:
+
+    .. math::
+        \log\pi(x) = \frac{\nu_0}{2}\log\frac{\Lambda_0}{2} - \log\Gamma\Big(\frac{\nu_0}{2}\Big)
+                     - \frac{\nu_0+2}{2}\log x - \frac{\Lambda_0}{2x},
+        \qquad x > 0,
+
+    and :math:`-\infty` for :math:`x\le 0`. It is a density of the variance, not of the SD, and its
+    mode is :math:`\Lambda_0/(\nu_0+2)`. :meth:`from_mode` builds it from the mode and a weight in
+    persons, which is easier to choose than :math:`\Lambda_0`. Used through
+    :meth:`flexpyirt.Model.latent_prior`, independently of the prior of the mean, as Huo et al.
+    (2015) do for multiple-group models. Covariance matrices (two or more factors) are not
+    supported yet.
+
+    Parameters
+    ----------
+    df : float
+        Degrees of freedom :math:`\nu_0>0`.
+    scale : float
+        Scale :math:`\Lambda_0>0`.
+
+    Examples
+    --------
+    >>> InverseWishartPrior.from_mode(1.0, weight=5.0)
+    InverseWishartPrior(df=3.0, scale=5.0)
+    """
+
+    df: float
+    scale: float
+
+    def __init__(self, df: RealScalar, scale: RealScalar) -> None:
+        """Validate prior hyperparameters and store them as Python floats."""
+        object.__setattr__(self, "df", _validate_positive(df, "InverseWishartPrior df"))
+        object.__setattr__(self, "scale", _validate_positive(scale, "InverseWishartPrior scale"))
+
+    @classmethod
+    def from_mode(cls, covariance: RealScalar, *, weight: RealScalar) -> InverseWishartPrior:
+        r"""Return the prior with mode ``covariance`` that counts as ``weight`` persons.
+
+        Sets :math:`\nu_0=w-2` and :math:`\Lambda_0=wV`. With complete data, a mean fixed at
+        :math:`\mu` and :math:`N` persons, the posterior mode of the variance is
+        :math:`(wV+\sum_i(\theta_i-\mu)^2)/(w+N)`.
+
+        Parameters
+        ----------
+        covariance : float
+            Mode :math:`V>0` of the variance.
+        weight : float
+            Weight :math:`w>2` (a proper prior needs :math:`\nu_0>0`).
+        """
+        mode = _validate_positive(covariance, "InverseWishartPrior covariance")
+        w = _validate_positive(weight, "InverseWishartPrior weight")
+        if w <= 2.0:
+            raise SpecificationError(
+                f"InverseWishartPrior weight must be > 2 for a proper prior, got {weight!r}."
+            )
+        return cls(df=w - 2.0, scale=w * mode)
+
+    @property
+    def support(self) -> tuple[float, float]:
+        r"""Open support :math:`(0, \infty)`."""
+        return (0.0, math.inf)
+
+    def log_pdf(self, x: ArrayLike) -> Array:
+        """Evaluate the log probability density at the variance ``x`` (``-inf`` for ``x <= 0``)."""
+        arr = _as_float_array(x)
+        return _inverse_wishart_log_pdf(
+            arr,
+            jnp.asarray(self.df, dtype=arr.dtype),
+            jnp.asarray(self.scale, dtype=arr.dtype),
+            arr > -jnp.inf,
+        )
+
+
+def _inverse_wishart_log_pdf(x: Array, df: Array, scale: Array, active: Array) -> Array:
+    r"""One-dimensional inverse-Wishart log density where ``active`` (0 elsewhere).
+
+    :math:`\log\mathcal{IG}(x;\nu_0/2,\Lambda_0/2)`, ``-inf`` for :math:`x\le 0` (DESIGN.md §53).
+    """
+    valid = active & (x > 0.0)
+    safe_x = jnp.where(valid, x, 1.0)
+    half_df = 0.5 * jnp.where(active, df, 2.0)
+    half_scale = 0.5 * jnp.where(active, scale, 2.0)
+    val = (
+        half_df * jnp.log(half_scale)
+        - jax.scipy.special.gammaln(half_df)
+        - (half_df + 1.0) * jnp.log(safe_x)
+        - half_scale / safe_x
+    )
+    return jnp.where(valid, val, jnp.where(active, -jnp.inf, 0.0))
+
+
+ItemPrior = NormalPrior | LogNormalPrior | BetaPrior | LogitNormalPrior
+Prior = ItemPrior | InverseWishartPrior
 PRIOR_TYPES: tuple[
     type[NormalPrior], type[LogNormalPrior], type[BetaPrior], type[LogitNormalPrior]
 ] = (
@@ -360,9 +462,11 @@ def encode_prior(prior: Prior | None) -> tuple[int, float, float]:
     if isinstance(prior, LogitNormalPrior):
         kind = PRIOR_LOGITNORMAL if prior.mode_scale == "natural" else PRIOR_LOGITNORMAL_LOGIT
         return (kind, float(prior.mean_logit), float(prior.sd_logit))
+    if isinstance(prior, InverseWishartPrior):
+        return (PRIOR_INVERSE_WISHART, float(prior.df), float(prior.scale))
     raise SpecificationError(
         f"Unsupported prior distribution {prior!r}; "
-        "use NormalPrior, LogNormalPrior, BetaPrior, LogitNormalPrior or None."
+        "use NormalPrior, LogNormalPrior, BetaPrior, LogitNormalPrior, InverseWishartPrior or None."
     )
 
 
@@ -372,8 +476,9 @@ def eval_log_prior(x: Array, kind: Array, param1: Array, param2: Array) -> Array
     Uses the double-``where`` pattern on every branch so that unselected branches and unused
     padding slots (``kind == PRIOR_NONE``) never evaluate :math:`\log 0` or negative logs and
     contribute zero value, gradient and Hessian. Out-of-support values for an active
-    :class:`LogNormalPrior`, :class:`BetaPrior` or :class:`LogitNormalPrior` prior return
-    :math:`-\infty` (rejected by the M-step line search and SQUAREM safeguard).
+    :class:`LogNormalPrior`, :class:`BetaPrior`, :class:`LogitNormalPrior` or
+    :class:`InverseWishartPrior` prior return :math:`-\infty` (rejected by the M-step line search
+    and SQUAREM safeguard).
     """
     is_norm = kind == PRIOR_NORMAL
     sd_n = jnp.where(is_norm, param2, 1.0)
@@ -403,4 +508,6 @@ def eval_log_prior(x: Array, kind: Array, param1: Array, param2: Array) -> Array
     is_logitn = is_logitn_nat | (kind == PRIOR_LOGITNORMAL_LOGIT)
     lp_logitn = _logitnormal_log_pdf(x, param1, param2, is_logitn, is_logitn_nat)
 
-    return lp_norm + lp_ln + lp_beta + lp_logitn
+    lp_iw = _inverse_wishart_log_pdf(x, param1, param2, kind == PRIOR_INVERSE_WISHART)
+
+    return lp_norm + lp_ln + lp_beta + lp_logitn + lp_iw

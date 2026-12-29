@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import warnings
 from functools import cache
+from typing import Any
 
 import jax.numpy as jnp
 import numpy as np
@@ -22,6 +23,7 @@ from flexpyirt import (
     Rasch,
     TwoPL,
     fit,
+    link,
     screen_common_items,
     stack_screening_tables,
 )
@@ -284,3 +286,50 @@ def test_precision_weighted_screening_removes_a_drifted_item() -> None:
     res = screen_common_items(source, target, method="precision_weighted", statistic="displacement")
     assert res.link.method == "precision_weighted"
     assert res.removed_items == ("i03",)
+
+
+# ---- A robust loss -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("purify", [pytest.param(True, marks=pytest.mark.slow), False])
+def test_robust_loss_is_the_robust_link_of_every_step(purify: bool) -> None:
+    """Every step's constants are those of ``link()`` with the same loss on the kept items, and the
+    displacement is measured from them."""
+    source, target = _drift_forms()
+    options: dict[str, Any] = {"method": "haebara", "loss": "pseudo_huber", "huber_scale": 0.02}
+    res = screen_common_items(source, target, statistic="displacement", purify=purify, **options)
+    assert res.removed_items == (("i02", "i07") if purify else ())
+    kept = [f"i{j:02d}" for j in range(N_ITEMS)]
+    for step in res.history.to_dict("records"):
+        expected = link(source, target, items=kept, **options)
+        assert (step["A"], step["B"]) == (expected.A, expected.B)
+        kept = [item for item in kept if item not in step["removed"]]
+    assert res.link.loss == res.initial_link.loss == "pseudo_huber"
+    assert res.link.loss_parameters == {"huber_scale": 0.02}
+
+    src = source.parameters.set_index(["item", "param"])["estimate"]
+    tgt = target.parameters.set_index(["item", "param"])["estimate"]
+    for row in res.table.to_dict("records"):
+        name = row["item"]
+        b_src, b_tgt = (-table[name, "d"] / table[name, "a"] for table in (src, tgt))
+        moved = abs(res.link.A * b_src + res.link.B - b_tgt)
+        assert row["displacement"] == pytest.approx(moved, abs=1e-12)
+
+    # The drifting items move the squared link more, so their drift is less visible from it.
+    squared = screen_common_items(
+        source, target, method="haebara", statistic="displacement", purify=False
+    )
+    true = np.array([A_TRUE, B_TRUE])
+    errors = [
+        np.linalg.norm(np.array([r.initial_link.A, r.initial_link.B]) - true)
+        for r in (res, squared)
+    ]
+    assert errors[0] < errors[1]
+
+
+def test_robust_loss_needs_haebara() -> None:
+    source, target = _drift_forms()
+    with pytest.raises(SpecificationError, match="haebara"):
+        screen_common_items(source, target, loss="power")
+    with pytest.raises(SpecificationError, match="huber_scale"):
+        screen_common_items(source, target, method="haebara", loss="power", huber_scale=0.1)

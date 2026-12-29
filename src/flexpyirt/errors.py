@@ -22,6 +22,7 @@ from flexpyctt.errors import (
 
 __all__ = [
     "ConvergenceWarning",
+    "FixedLatentWarning",
     "FlexpyirtError",
     "FlexpyirtWarning",
     "HeywoodWarning",
@@ -73,6 +74,15 @@ class PrecisionWarning(FlexpyirtWarning):
     Emitted once per process: when JAX runs in 32-bit mode (``jax_enable_x64`` off), so
     flexpyirt computes in ``float32``; and when it computes in ``float64`` on a GPU or TPU,
     where ``float32`` is usually much faster. flexpyirt never changes ``jax_enable_x64`` itself.
+    """
+
+
+class FixedLatentWarning(FlexpyirtWarning):
+    """Item parameters are fixed, but the latent mean or variance is fixed too (DESIGN.md §52).
+
+    Fixed item parameters (FIPC) already set the scale, so a reference group left at its fixed
+    mean and variance (by default :math:`N(0, 1)`) is a restriction on the population, not an
+    identification constraint. Free them with ``with_latent(Normal.free())``.
     """
 
 

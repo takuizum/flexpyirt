@@ -96,7 +96,7 @@ Three things to know before you start:
 | `SE.type = "sandwich"` / `"crossprod"` | `se="sandwich"` / `se="crossprod"`; also `se="hessian"` |
 | `SE = FALSE` (mirt's default) | `se=None` |
 | `verbose = TRUE` | `progress=True` (the default) |
-| `method = "MHRM"` (`SE.type = "MHRM"`) | `method=MHRM()` with `key=jax.random.key(0)` (`se="louis"`); multidimensional models only |
+| `method = "MHRM"` (`SE.type = "MHRM"`) | `method=MHRM()` with `key=jax.random.key(0)` (`se="louis"`); multidimensional models only; mirt's stopping rule is `MHRM(stopping="absolute")` |
 | `method = "QMCEM"` | `quadrature=Quadrature.qmc()` (fixed nodes, so the results agree up to quasi-Monte Carlo error) or `Quadrature.adaptive_qmc()` |
 
 ## Results
@@ -106,7 +106,7 @@ Three things to know before you start:
 | `coef(mod, simplify = TRUE)$items` | `res.items` (columns `a`, `d`, ... and `a_se`, `d_se`, ...) |
 | `coef(mod, IRTpars = TRUE)` | the `b` / `b1`, `b2`, ... columns of `res.items`, with delta-method `b_se` |
 | `coef(mod)$GroupPars` | `res.latent` (`mean`, `var` or factor `cor_12`, with SEs) |
-| `logLik(mod)`, `extract.mirt(mod, "AIC")` | `res.loglik`, `res.aic`, `res.bic`, `res.n_params` |
+| `logLik(mod)`, `extract.mirt(mod, "AIC")` | `res.loglik`, `res.aic`, `res.sabic`, `res.hq`, `res.bic`, `res.n_params` |
 | `summary(mod)`, printing `mod` | `res.summary()`, `print(res)` |
 | `summary(mod, rotate = "oblimin")` | `res.loadings(rotation="oblimin")` |
 | `coef(mod, rotate = "oblimin")`, `fscores(mod, rotate = )` | `res.rotate("oblimin")`, then `.score(data)` |
@@ -171,14 +171,14 @@ each case. The ones you are most likely to meet:
   the estimates differ slightly until the grid is widened in both programs.
 - **`dentype = "mixture-k"`** in mirt is a mixture IRT model with class-specific items by
   default; `NormalMixture` is the model with one set of items.
-- **`M2()`** differs for 3PL / 4PL and GPCM items, for multiple groups and with missing
-  responses, where flexpyirt uses exact derivatives and weights.
+- **`M2()`** of older versions of mirt (up to 1.48.5) differs with free latent parameters, for multiple
+  groups and with missing responses, where flexpyirt uses exact derivatives and weights; mirt 1.49 agrees.
 - **Empirical histograms** are standardized in flexpyirt, so the scale is identified without fixed
   items.
 
 ## Not available in flexpyirt
 
-MCEM and QMCEM estimation, `mixedmirt()` (explanatory IRT with random effects), cognitive
+MCEM estimation (for QMCEM, the quasi-Monte Carlo quadrature above takes its place), `mixedmirt()` (explanatory IRT with random effects), cognitive
 diagnosis models, and item types beyond those listed above (for example 5PL, nested logit,
 ideal-point models). Item models of your own can be written in Python
 ([user guide](guide.md#20-user-defined-item-models)).

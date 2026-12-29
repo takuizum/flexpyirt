@@ -10,8 +10,8 @@ holds:
 1. ``exact``: flexpyirt's discretized MMLE re-coded in R and Newton-polished from mirt's solution,
    with R Richardson-Hessian SEs and EAPs.
 2. ``mirt``: built-in mirt refitted on the image grid (``TOL = 1e-10``, NR, no acceleration), its
-   estimates and EAPs mapped to flexpyirt's scale, and its SEs on its own scale (mirt 1.46.1's
-   Oakes SEs for mixtures are not observed-information SEs; see VALIDATION.md V22).
+   estimates and EAPs mapped to flexpyirt's scale, and its SEs on its own scale
+   (Oakes, Richardson Hessian and complete-data; see VALIDATION.md V22).
 """
 
 from __future__ import annotations
@@ -255,23 +255,22 @@ def test_ses_vs_r_hessian_and_oakes_equals_hessian(name: str) -> None:
 
 
 @pytest.mark.parametrize("name", CASES)
-def test_mirt_oakes_ses_for_mixtures_are_not_observed_information(name: str) -> None:
-    """Document mirt 1.46.1's mixture Oakes SEs (VALIDATION.md V22): on mirt's own scale the
-    latent SEs from the R Richardson Hessian of mirt's discretized likelihood equal flexpyirt's
-    (the raw shape coordinates are shared), while mirt's Oakes SEs are several times smaller and
-    close to its complete-data SEs (class membership treated as known)."""
+def test_mirt_oakes_ses_for_mixtures(name: str) -> None:
+    """On mirt's own scale the latent SEs (raw shape coordinates, shared with flexpyirt) from
+    mirt's Oakes method and from the R Richardson Hessian of mirt's discretized likelihood both
+    equal flexpyirt's (up to mirt 1.48.5 the Oakes SEs were several times too small)."""
     case = load(name)
     mi = case.raw["mirt"]
     n_lat = 3 * (case.k - 1)
-    se_h = np.asarray(mi["se_hessian_mirt_scale"])[-n_lat:]
-    se_o = np.asarray(mi["se_oakes_mirt_scale"])[-n_lat:]
-    se_c = np.asarray(mi["se_complete_mirt_scale"])[-n_lat:]
     res = fitted(name, squarem=True, se="hessian", mirt_labels=True)
     lat = res.latent.iloc[0]
     ours = np.array([float(lat[f"{p}_se"]) for p in mixture_param_names(case.k)[2:]])
-    np.testing.assert_allclose(ours, se_h, rtol=TOL_SE_REL)
-    assert np.all(se_o < 0.6 * se_h)
-    assert np.all(se_c <= se_o * 1.05)
+    for key in ("se_hessian_mirt_scale", "se_oakes_mirt_scale"):
+        np.testing.assert_allclose(ours, np.asarray(mi[key])[-n_lat:], rtol=TOL_SE_REL)
+    # Every parameter, items included: mirt's two methods agree.
+    np.testing.assert_allclose(
+        mi["se_oakes_mirt_scale"], mi["se_hessian_mirt_scale"], rtol=TOL_SE_REL
+    )
 
 
 # --------------------------------------------------------------------------------------------

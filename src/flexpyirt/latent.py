@@ -689,6 +689,35 @@ def davidian_log_weights(nodes: Array, params: Array) -> Array:
     return jnp.where(ok_var & ok_z & any_pos, logw, jnp.nan)
 
 
+def davidian_log_density(theta: Array, params: Array) -> Array:
+    r"""Log density :math:`\log f_k(\theta;\mu,\sigma^2,\boldsymbol\phi)` of a Davidian curve.
+
+    The continuous density whose values on the grid :func:`davidian_log_weights` normalizes
+    (Zhang & Davidian, 2001; Woods & Lin, 2009; DESIGN.md §16.4):
+
+    .. math::
+        f_k(\theta)=\frac{\sigma_Z}{\sigma}\,P_k(z;\boldsymbol\phi)^2\varphi(z),\qquad
+        z=\mu_Z+\sigma_Z\frac{\theta-\mu}{\sigma}.
+
+    Parameters
+    ----------
+    theta : Array, shape (T,)
+    params : Array, shape (2 + degree,)
+        ``(mean, var, phi_1, ..., phi_k)`` with ``var > 0``.
+
+    Returns
+    -------
+    Array, shape (T,)
+        :math:`-\infty` at the real roots of :math:`P_k`.
+    """
+    coeffs = davidian_hermite_coeffs(params[2:])
+    mu_z, var_z = davidian_moments(coeffs)
+    z = mu_z + jnp.sqrt(var_z) * (theta - params[0]) / jnp.sqrt(params[1])
+    poly = _normalized_hermite_basis(z, int(params.shape[0]) - 2) @ coeffs
+    log_scale = 0.5 * (jnp.log(var_z) - jnp.log(params[1]) - math.log(2.0 * math.pi))
+    return log_scale + jnp.log(poly * poly) - 0.5 * z * z
+
+
 def eh_project_floor(counts: Array, min_weight: Array | float) -> Array:
     r"""Exact KKT maximizer of :math:`\sum_q \bar n_q\log w_q` on the floored simplex.
 

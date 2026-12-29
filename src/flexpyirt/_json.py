@@ -68,7 +68,14 @@ from flexpyirt.latent import (
 )
 from flexpyirt.method import BAEM, MHRM, SOMALA
 from flexpyirt.model import Model
-from flexpyirt.priors import BetaPrior, LogitNormalPrior, LogNormalPrior, NormalPrior, Prior
+from flexpyirt.priors import (
+    BetaPrior,
+    InverseWishartPrior,
+    LogitNormalPrior,
+    LogNormalPrior,
+    NormalPrior,
+    Prior,
+)
 from flexpyirt.quadrature import Quadrature
 
 if TYPE_CHECKING:
@@ -82,7 +89,7 @@ __all__ = [
 ]
 
 FORMAT_TAG = "flexpyirt.FitResult"
-SCHEMA_VERSION = 19
+SCHEMA_VERSION = 22
 """Schema version written by :func:`dump_fit_result`.
 
 2 adds the confirmatory factor structure, 3 across-item equalities, 4 renames the item-model
@@ -121,9 +128,15 @@ and 19 the ``MHRM`` keys
 and ``n_loglik_points`` (older files read as ``"quadrature"`` and 1000) and the method type
 ``SOMALA`` (``batch_size`` and ``step_size`` may be ``null``; ``batch_sampling``, ``n_burn_in``,
 ``max_epochs``, ``tol``, ``window``, ``n_consecutive``, ``n_average``, ``gain``, ``n_steps``,
-``target_acceptance``, ``n_se_cycles``, ``loglik``, ``n_loglik_points``; DESIGN.md §46).
+``target_acceptance``, ``n_se_cycles``, ``loglik``, ``n_loglik_points``; DESIGN.md §46), and 20
+the ``SOMALA`` key ``stopping`` (``"relative"`` or ``"absolute"``; older files read as
+``"absolute"``, the only rule they could have used, DESIGN.md §46.7), 21 the ``MHRM`` key
+``stopping`` (the same values and the same reading of older files, DESIGN.md §42.3), and 22 the
+model key ``latent_priors`` (a list of ``{"group", "param", "dist"}``, ``group`` ``null`` for every
+group; an empty list without one; older files read as empty) and the prior ``InverseWishartPrior``
+with keys ``df`` and ``scale`` (DESIGN.md §53).
 """
-SUPPORTED_SCHEMA_VERSIONS: frozenset[int] = frozenset(range(1, 20))
+SUPPORTED_SCHEMA_VERSIONS: frozenset[int] = frozenset(range(1, 23))
 """Schema versions accepted by :func:`load_fit_result`; version 1 has no factor keys."""
 
 _LEGACY_PRIOR_TYPES = {"LogNormal": "LogNormalPrior", "Beta": "BetaPrior"}
@@ -645,6 +658,22 @@ def _serialize_logitnormal_prior(prior: LogitNormalPrior) -> dict[str, Any]:
     }
 
 
+def _serialize_inverse_wishart_prior(prior: InverseWishartPrior) -> dict[str, Any]:
+    return {
+        "type": "InverseWishartPrior",
+        "df": _encode_float(prior.df),
+        "scale": _encode_float(prior.scale),
+    }
+
+
+def _deserialize_inverse_wishart_prior(obj: dict[str, Any], field_name: str) -> InverseWishartPrior:
+    _check_keys(obj, required={"type", "df", "scale"}, field_name=field_name)
+    return InverseWishartPrior(
+        df=_decode_float(obj["df"], field_name=f"{field_name}.df", finite=True),
+        scale=_decode_float(obj["scale"], field_name=f"{field_name}.scale", finite=True),
+    )
+
+
 def _deserialize_normal_prior(obj: dict[str, Any], field_name: str) -> NormalPrior:
     _check_keys(obj, required={"type", "mean", "sd"}, field_name=field_name)
     return NormalPrior(
@@ -692,12 +721,14 @@ _PRIOR_SERIALIZERS: dict[type[Any], Callable[[Any], dict[str, Any]]] = {
     LogNormalPrior: _serialize_lognormal_prior,
     BetaPrior: _serialize_beta_prior,
     LogitNormalPrior: _serialize_logitnormal_prior,
+    InverseWishartPrior: _serialize_inverse_wishart_prior,
 }
 _PRIOR_DESERIALIZERS: dict[str, Callable[[dict[str, Any], str], Prior]] = {
     "NormalPrior": _deserialize_normal_prior,
     "LogNormalPrior": _deserialize_lognormal_prior,
     "BetaPrior": _deserialize_beta_prior,
     "LogitNormalPrior": _deserialize_logitnormal_prior,
+    "InverseWishartPrior": _deserialize_inverse_wishart_prior,
 }
 
 
@@ -994,6 +1025,7 @@ def _serialize_mhrm(method: MHRM) -> dict[str, Any]:
     for key in _MHRM_FLOAT_KEYS:
         out[key] = _encode_float(float(getattr(method, key)))
     out["gain"] = [_encode_float(float(g)) for g in method.gain]
+    out["stopping"] = method.stopping
     out["sampler"] = method.sampler
     out["loglik"] = method.loglik
     out["n_loglik_points"] = int(method.n_loglik_points)
@@ -1008,6 +1040,8 @@ def _deserialize_mhrm(
     required = {"type", "gain", *_MHRM_INT_KEYS, *_MHRM_FLOAT_KEYS}
     if schema_version >= 19:
         required |= {"sampler", "loglik", "n_loglik_points"}
+    if schema_version >= 21:
+        required |= {"stopping"}
     _check_keys(obj, required=required, field_name=field_name)
     sampler = "random_walk"
     if "sampler" in obj:
@@ -1026,6 +1060,7 @@ def _deserialize_mhrm(
         n_burn_in=as_int("n_burn_in"),
         n_sem_cycles=as_int("n_sem_cycles"),
         max_cycles=as_int("max_cycles"),
+        stopping=obj["stopping"] if schema_version >= 21 else "absolute",
         n_mh_steps=as_int("n_mh_steps"),
         n_se_cycles=as_int("n_se_cycles"),
         tol=as_float("tol"),
@@ -1056,6 +1091,7 @@ def _serialize_somala(method: SOMALA) -> dict[str, Any]:
     out: dict[str, Any] = {"type": "SOMALA"}
     out["batch_size"] = None if method.batch_size is None else int(method.batch_size)
     out["batch_sampling"] = method.batch_sampling
+    out["stopping"] = method.stopping
     for key in _SOMALA_INT_KEYS:
         out[key] = int(getattr(method, key))
     for key in _SOMALA_FLOAT_KEYS:
@@ -1079,6 +1115,7 @@ def _deserialize_somala(
             "gain",
             "batch_size",
             "batch_sampling",
+            *(("stopping",) if schema_version >= 20 else ()),
             "step_size",
             "loglik",
             "n_loglik_points",
@@ -1102,6 +1139,7 @@ def _deserialize_somala(
         n_burn_in=as_int("n_burn_in"),
         batch_sampling=obj["batch_sampling"],
         max_epochs=as_int("max_epochs"),
+        stopping=obj["stopping"] if schema_version >= 20 else "absolute",
         tol=as_float("tol"),
         window=as_int("window"),
         n_consecutive=as_int("n_consecutive"),
@@ -1216,6 +1254,10 @@ def _serialize_model(model: Model) -> dict[str, Any]:
             for name, items, family in model.copulas
         ],
         "exploratory": bool(model.exploratory),
+        "latent_priors": [
+            {"group": group, "param": param, "dist": _serialize_prior(dist)}
+            for group, param, dist in model.latent_priors
+        ],
     }
 
 
@@ -1236,7 +1278,8 @@ def _deserialize_model(raw: Any, *, schema_version: int = SCHEMA_VERSION) -> Mod
     (DESIGN.md §39) and version 15 ``copulas`` (DESIGN.md §40); older versions load without
     them. Version 16 adds ``exploratory`` (DESIGN.md §41): the factor pattern is rebuilt through
     :meth:`Model.with_factors` and then marked exploratory, which checks that it is the echelon
-    pattern of :meth:`Model.with_exploratory_factors`.
+    pattern of :meth:`Model.with_exploratory_factors`. Version 22 adds ``latent_priors``
+    (DESIGN.md §53).
     """
     obj = _require_dict(raw, field_name="model")
     required = {"items", "fixed", "latent", "groups", "equal", "priors"}
@@ -1256,6 +1299,8 @@ def _deserialize_model(raw: Any, *, schema_version: int = SCHEMA_VERSION) -> Mod
         required |= {"copulas"}
     if schema_version >= 16:
         required |= {"exploratory"}
+    if schema_version >= 22:
+        required |= {"latent_priors"}
     _check_keys(obj, required=required, field_name="model")
     n_primary = 0
     if schema_version >= 6:
@@ -1530,8 +1575,32 @@ def _deserialize_model(raw: Any, *, schema_version: int = SCHEMA_VERSION) -> Mod
                     COPULA_FAMILIES[family],
                 )
             )
-    # Model.__post_init__ validates the latent regression (§34), the item design (§39) and the
-    # testlets (§40.3).
+    latent_priors: list[tuple[str | None, str, Prior]] = []
+    if schema_version >= 22:
+        for idx, entry in enumerate(
+            _require_list(obj["latent_priors"], field_name="model.latent_priors")
+        ):
+            loc = f"model.latent_priors[{idx}]"
+            l_obj = _require_dict(entry, field_name=loc)
+            _check_keys(l_obj, required={"group", "param", "dist"}, field_name=loc)
+            l_group = l_obj["group"]
+            if l_group is not None:
+                l_group = _require_str(l_group, field_name=f"{loc}.group")
+            l_param = _require_str(l_obj["param"], field_name=f"{loc}.param")
+            l_dist = _deserialize_prior(l_obj["dist"], field_name=f"{loc}.dist")
+            means = {"mean"} | (
+                {f"mean_{m}" for m in range(1, base.n_factors + 1)}
+                if base.is_multidimensional
+                else set()
+            )
+            if l_param not in means | {"covariance"}:
+                raise SpecificationError(f"{loc}.param {l_param!r} is not a latent parameter.")
+            expected = InverseWishartPrior if l_param == "covariance" else NormalPrior
+            if not isinstance(l_dist, expected):
+                raise SpecificationError(f"{loc}.dist must be of type {expected.__name__!r}.")
+            latent_priors.append((l_group, l_param, l_dist))
+    # Model.__post_init__ validates the latent regression (§34), the item design (§39), the
+    # testlets (§40.3) and the latent-distribution priors (§53).
     return replace(
         base,
         fixed=tuple(fixed_list),
@@ -1545,6 +1614,7 @@ def _deserialize_model(raw: Any, *, schema_version: int = SCHEMA_VERSION) -> Mod
         design_features=features,
         exploratory=exploratory,
         copulas=tuple(copulas),
+        latent_priors=tuple(latent_priors),
     )
 
 

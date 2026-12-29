@@ -15,6 +15,7 @@ Random streams cannot match R's, so the checks are
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from functools import cache
 from typing import Any
 
@@ -37,6 +38,7 @@ from flexpyirt import (
     Nominal,
     Normal,
     NormalMixture,
+    Quadrature,
     Rasch,
     SimulatedData,
     ThreePL,
@@ -140,6 +142,67 @@ def test_reproducible_from_key() -> None:
     pd.testing.assert_frame_equal(one.responses, two.responses)
     np.testing.assert_array_equal(one.theta, two.theta)
     assert not one.responses.equals(other.responses)
+
+
+def _many_factor_model(n_factors: int) -> tuple[Model, pd.DataFrame, np.ndarray, np.ndarray]:
+    """2PL, three items per factor, each also loading on the next factor; slopes and intercepts."""
+    rng = np.random.default_rng(373)
+    n_items = 3 * n_factors
+    items = [f"i{j}" for j in range(n_items)]
+    main = np.arange(n_items) % n_factors
+    slopes = np.zeros((n_items, n_factors))
+    slopes[np.arange(n_items), main] = rng.uniform(0.8, 2.0, n_items)
+    slopes[np.arange(n_items), (main + 1) % n_factors] = rng.uniform(-0.6, 0.6, n_items)
+    d = rng.normal(size=n_items)
+    spec = Model.uniform(TwoPL(), items=items).with_factors(
+        {f"F{m}": [items[j] for j in np.flatnonzero(slopes[:, m])] for m in range(n_factors)}
+    )
+    bank = pd.DataFrame({"item": items, "d": d})
+    for m in range(n_factors):
+        bank[f"a{m + 1}"] = slopes[:, m]
+    return spec, bank, slopes, d
+
+
+@pytest.mark.parametrize("n_factors", [6, 7, 9])
+def test_many_factors_match_direct_2pl(n_factors: int) -> None:
+    """No quadrature limits the number of factors of a simulation (#373)."""
+    spec, bank, slopes, d = _many_factor_model(n_factors)
+    key = jax.random.key(373)
+    sim = simulate_responses(spec, parameters=bank, n_obs=400, key=key)
+    assert sim.theta.shape == (400, n_factors)
+    p = 1.0 / (1.0 + np.exp(-(sim.theta @ slopes.T + d)))
+    probs = _category_probabilities(_source_from_model(spec, bank), sim.theta)
+    for j, prob in enumerate(probs):
+        np.testing.assert_allclose(
+            prob[0], np.stack([1.0 - p[:, j], p[:, j]], axis=1), rtol=0, atol=1e-12
+        )
+    # Neither does the quadrature of a fit: adaptive QMC has no shared nodes at all.
+    adaptive = replace(_source_from_model(spec, bank), quadrature=Quadrature.adaptive_qmc())
+    for prob, same in zip(probs, _category_probabilities(adaptive, sim.theta), strict=True):
+        np.testing.assert_array_equal(prob, same)
+    # The responses are the inversion of the key's uniform numbers at these probabilities.
+    uniforms = np.asarray(jax.random.uniform(jax.random.split(key)[1], p.shape, dtype=float))
+    np.testing.assert_array_equal(sim.responses.to_numpy(), uniforms > 1.0 - p)
+
+
+@pytest.mark.slow
+@pytest.mark.filterwarnings("ignore::flexpyirt.errors.ConvergenceWarning")
+def test_from_adaptive_qmc_fit() -> None:
+    """A fit with per-pattern nodes can be simulated from (#373)."""
+    spec, bank, _, _ = _many_factor_model(3)
+    data = simulate_responses(spec, parameters=bank, n_obs=200, key=jax.random.key(1)).responses
+    quad = Quadrature.adaptive_qmc(64, max_stages=2, stage_iterations=2)
+    res = fit(spec, data, quadrature=quad)
+    theta = np.random.default_rng(2).normal(size=(50, 3))
+    est = res.parameters.pivot_table(index="item", columns="param", values="estimate")
+    est = est.reindex(list(spec.item_names)).fillna(0.0)
+    z = theta @ est[["a1", "a2", "a3"]].to_numpy().T + est["d"].to_numpy()
+    probs = _category_probabilities(_source_from_fit(res), theta)
+    np.testing.assert_allclose(
+        np.stack([p[0][:, 1] for p in probs], axis=1), 1.0 / (1.0 + np.exp(-z)), atol=1e-12
+    )
+    sim = simulate_responses(res, n_obs=30, key=jax.random.key(3))
+    assert sim.responses.shape == (30, 9)
 
 
 # ---- distributional -----------------------------------------------------------------------------

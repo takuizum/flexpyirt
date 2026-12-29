@@ -2,9 +2,10 @@
 # Run from the repository root:  Rscript validation/r/m5_davidian_reference.R
 # Writes tests/reference/v19_davidian_*.json. CI does not run R; JSON files are committed.
 #
-# Built-in mirt(..., dentype = "Davidian-k") in mirt 1.46.1 applies Woods' linear-interpolation
-# standardizeQuadrature to expected counts before running nlminb on unnormalized dcurver::ddc,
-# disables SE = TRUE, and forbids freeing MEAN_1 / COV_11 (DESIGN.md §16.4, VALIDATION.md V19).
+# Built-in mirt(..., dentype = "Davidian-k") disables SE = TRUE and forbids freeing MEAN_1 / COV_11
+# (DESIGN.md §16.4, VALIDATION.md V19). Up to mirt 1.48.5 it also applied Woods' linear-interpolation
+# standardizeQuadrature to the expected counts and stopped below the maximum; it now standardizes the
+# curve itself (theta = (z - mu_z) / sd_z) and reaches the exact MMLE.
 # Each case therefore records:
 #   1. Built-in mirt dentype = "Davidian-k" (V19a, V19b): logLik, estimates, PHI_1..k,
 #      dcurver moments (mu_z, var_z), equivalent cosine-first angles, Prior, and EAP

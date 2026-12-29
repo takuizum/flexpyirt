@@ -9,18 +9,16 @@
 #   "dif":   2PL, 8 items, two groups of 1000 (B: mean 0.4, variance 1.3), intercept DIF of -0.6
 #            in item 3 for group B. Fitted with every item equal across groups and the focal mean
 #            and variance free. Tests for every item: release group B's d, group B's a1, and both.
-# mirt's lagrange() computes its information matrix with mirt(dat, model, sv = ...) without the item
-# type or the constraints, i.e. for a different model (for the Rasch case: every slope free and
-# the latent variance fixed), so its statistics are wrong (VALIDATION.md V66). They are stored as
-# `mirt_lagrange` for the record. The reference `X2` is the same statistic built correctly from
-# mirt's own pieces (lm_correct()): the Richardson numerical gradient of mirt's log-likelihood in
-# the released parameters at the restricted estimates, and mirt's Oakes information of the
-# released model (the item type kept, the released parameters estimated and their const set to
-# "none"), with the full score: LM = g' I^-1 g over every free parameter of the released model.
-# lagrange() also keeps only the released parameters' gradient, g_r' [I^-1]_rr g_r, which is the
-# score statistic only when the other scores are zero: true when a fixed parameter is released,
-# not when an equality is split (the parameter still shared then has a nonzero score). It also sets
-# const to "none" on a copy it does not use.
+# mirt's lagrange() keeps only the released parameters' gradient, g_r' [I^-1]_rr g_r, which is the
+# score statistic only when the other scores are zero: true when a fixed parameter is released
+# ("rasch"), not when an equality is split (the parameter still shared then has a nonzero score:
+# "dif"). Up to 1.48.5 it was wrong in both cases, because the information matrix was that of a
+# different model (no item type, no constraints; fixed in 242212f and a8c7dd5). Its values are stored
+# as `mirt_lagrange`. The reference `X2` is the same statistic built from mirt's own pieces
+# (lm_correct()): the Richardson numerical gradient of mirt's log-likelihood in the released
+# parameters at the restricted estimates, and mirt's Oakes information of the released model (the
+# item type kept, the released parameters estimated and their const set to "none"), with the full
+# score: LM = g' I^-1 g over every free parameter of the released model.
 source(file.path("validation", "r", "setup.R"))  # mirt from GitHub; mirt_version / mirt_sha
 suppressMessages({
   library(mirt)

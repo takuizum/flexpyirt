@@ -157,8 +157,8 @@ _CACHE_SCRIPT = textwrap.dedent(
 
 
 def _run_cache_script(cache_dir: Path) -> dict[str, object]:
-    # Drop CI's cache settings (JAX_COMPILATION_CACHE_DIR, JAX_PERSISTENT_CACHE_*, and
-    # JAX_COMPILATION_CACHE_MAX_SIZE, which needs filelock) so only the function under test applies.
+    # Drop CI's cache settings (JAX_COMPILATION_CACHE_DIR, JAX_PERSISTENT_CACHE_*)
+    # so only the function under test applies.
     env = {
         k: v
         for k, v in os.environ.items()

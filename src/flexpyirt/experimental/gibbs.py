@@ -25,8 +25,11 @@ import pandas as pd
 from numpy.typing import ArrayLike, NDArray
 from scipy.special import logit, ndtri
 
+from flexpyirt._names import encode_labels, label_array, names_of
 from flexpyirt._precision import check_precision, full_precision
 from flexpyirt._progress import check_progress, gibbs_reporter, gibbs_sweep, progress_line
+from flexpyirt._values import to_float_array
+from flexpyirt._warnings import warn_user
 from flexpyirt.errors import ConvergenceWarning, IdentificationError, SpecificationError
 from flexpyirt.experimental import (
     _arviz,
@@ -35,9 +38,11 @@ from flexpyirt.experimental import (
     _gibbs_hierarchical,
     _gibbs_hmc,
     _gibbs_joint_hmc,
+    _loglik,
 )
 from flexpyirt.experimental._warnings import ExperimentalWarning
 from flexpyirt.experimental.diagnostics import ess_bulk, ess_tail, mcse_mean, rhat
+from flexpyirt.quadrature import Quadrature
 from flexpyirt.rotation import RotationMethod, rotate
 
 _ROTATIONS = (
@@ -295,10 +300,95 @@ class GibbsResult:
         """Number of kept draws per chain."""
         return int(self.a.shape[1])
 
-    def to_inference_data(self) -> Any:
-        """Convert the draws to ArviZ (DESIGN.md §43.7).
+    @full_precision
+    def person_loglik(
+        self,
+        data: Any,
+        *,
+        group: Any = None,
+        quadrature: Quadrature | None = None,
+        batch_size: int | None = None,
+    ) -> NDArray[np.float64]:
+        r"""Log marginal likelihood of each person at each posterior draw (DESIGN.md §54.5).
+
+        .. math::
+            \ell_{si}=\log\sum_q w_{g(i)q}(\boldsymbol\eta^{(s)})
+            \prod_jP_j(y_{ij}\mid\boldsymbol\theta_q,\boldsymbol\eta^{(s)})
+
+        with :math:`\boldsymbol\eta^{(s)}` draw :math:`s` of the item parameters and of the
+        parameters of the latent distribution (the latent SD of the Rasch model, the groups'
+        means and SDs, the factor correlations). The person parameters are integrated out on a
+        quadrature grid with the quadrature of BA-EM (Bock & Aitkin, 1981), as in
+        :meth:`flexpyirt.FitResult.person_loglik`; the stored draws of :math:`\theta_i` are not
+        used. This is the pointwise log-likelihood from which :func:`waic` and :func:`psis_loo`
+        measure the prediction of the responses of a new person; criteria from the conditional
+        likelihood :math:`p(\mathbf y_i\mid\theta_i,\boldsymbol\eta)` measure another
+        prediction and are not offered (Merkle, Furr & Rabe-Hesketh, 2019).
+
+        Supported for every sampler of this module and their options (groups, confirmatory and
+        exploratory factors, hierarchical item priors), with up to 3 factors.
+
+        Parameters
+        ----------
+        data : pandas.DataFrame or array_like, shape (n_persons, n_items)
+            Responses coded as for the sampler; NaN for missing. A DataFrame is matched by item
+            name, an array by position. Usually the data of the run; other persons give their
+            log predictive density at each draw.
+        group : array_like, optional
+            Group label of each row; required when the run had ``group=`` (the same labels).
+        quadrature : Quadrature, optional
+            :meth:`~flexpyirt.Quadrature.equispaced` or
+            :meth:`~flexpyirt.Quadrature.gauss_hermite` grid. Defaults to
+            ``Quadrature.default(n_factors)``: 61 points on :math:`[-6,6]` for one factor, 31 and
+            15 per dimension for 2 and 3 factors. The weights of each draw's latent distribution
+            are normalized on the grid, so a latent SD or group mean far from the reference scale
+            needs wider ``bounds``.
+        batch_size : int, optional
+            Draws evaluated at a time. The default keeps a batch (about 4 x ``batch_size`` x
+            response patterns x nodes floats) within 256 MiB. The result does not depend on it.
+
+        Returns
+        -------
+        numpy.ndarray, shape (n_chains, n_draws, n_persons)
+            Rows of ``data`` along the last axis. A row that is all missing gives 0 (to rounding).
+
+        Raises
+        ------
+        SpecificationError
+            More than 3 factors; a quasi-Monte Carlo ``quadrature``; ``group`` missing for a run
+            with groups, given for a run without, or with unknown labels; data that do not match
+            the items or their categories; an invalid ``batch_size``.
+
+        Examples
+        --------
+        >>> log_likelihood = result.person_loglik(responses)  # doctest: +SKIP
+        >>> psis_loo(log_likelihood).elpd  # doctest: +SKIP
+        """
+        check_precision()
+        return _loglik.person_loglik(
+            self, data, group=group, quadrature=quadrature, batch_size=batch_size
+        )
+
+    def to_inference_data(
+        self,
+        data: Any = None,
+        *,
+        group: Any = None,
+        quadrature: Quadrature | None = None,
+        batch_size: int | None = None,
+    ) -> Any:
+        """Convert the draws to ArviZ (DESIGN.md §43.7, §54.7).
 
         Needs the optional extra ``flexpyirt[arviz]`` (``uv add "flexpyirt[arviz]"``).
+
+        Parameters
+        ----------
+        data : pandas.DataFrame or array_like, optional
+            The responses. When given, the group ``log_likelihood`` is added: the log marginal
+            likelihood of each person at each draw (:meth:`person_loglik`), with which
+            ``az.loo`` and ``az.waic`` evaluate the prediction of a new person.
+        group, quadrature, batch_size
+            Passed to :meth:`person_loglik`; only with ``data``.
 
         Returns
         -------
@@ -329,6 +419,10 @@ class GibbsResult:
                 ``slope_mask`` (``item``, ``factor``) with ``factors=``, ``n_categories``
                 (``item``) for the graded model and ``covariates`` (``item``, ``covariate``)
                 with ``item_covariates=``; absent otherwise.
+            ``log_likelihood``
+                With ``data``: ``responses``, dims ``("chain", "draw", "person")``, the rows of
+                ``data`` along ``person``. One observation is the response vector of a person,
+                with the person parameter integrated out; it is not computed from ``theta``.
 
             Every group's ``attrs`` hold ``created_at``, ``inference_library``,
             ``inference_library_version``, the scalar ``settings`` (booleans as 0/1) and the
@@ -338,13 +432,28 @@ class GibbsResult:
         ------
         MissingDependencyError
             If ArviZ is not installed.
+        SpecificationError
+            ``group``, ``quadrature`` or ``batch_size`` without ``data``, or as
+            :meth:`person_loglik`.
 
         Examples
         --------
         >>> import arviz as az  # doctest: +SKIP
         >>> az.summary(result.to_inference_data(), var_names=["a", "d"])  # doctest: +SKIP
+        >>> az.loo(result.to_inference_data(responses))  # doctest: +SKIP
         """
-        return _arviz.to_inference_data(self)
+        if data is None:
+            if group is not None or quadrature is not None or batch_size is not None:
+                raise SpecificationError(
+                    "group, quadrature and batch_size are used with data only; pass the responses "
+                    "to add the log_likelihood group."
+                )
+            return _arviz.to_inference_data(self)
+        _arviz.require_arviz()
+        log_likelihood = self.person_loglik(
+            data, group=group, quadrature=quadrature, batch_size=batch_size
+        )
+        return _arviz.to_inference_data(self, log_likelihood)
 
     def summary(self) -> pd.DataFrame:
         """Posterior summary of the item parameters.
@@ -484,10 +593,14 @@ def _prepare_responses(
     responses: ArrayLike | pd.DataFrame, *, ordinal: bool = False
 ) -> tuple[NDArray[np.float64], tuple[str, ...]]:
     if isinstance(responses, pd.DataFrame):
-        names = tuple(str(c) for c in responses.columns)
-        values = responses.to_numpy(dtype=np.float64, na_value=np.nan)
+        names = tuple(names_of(responses.columns, what="responses columns", noun="item"))
+        if len(set(names)) != len(names):
+            raise SpecificationError("responses has duplicated column names")
+        values = to_float_array(
+            responses, what="responses", columns=[f"Item {name!r}" for name in names]
+        )
     else:
-        values = np.asarray(responses, dtype=np.float64)
+        values = to_float_array(responses, what="responses")
         names = tuple(f"item{j + 1}" for j in range(values.shape[1] if values.ndim == 2 else 0))
     if values.ndim != 2:
         raise SpecificationError(
@@ -533,14 +646,13 @@ def _prepare_groups(
     group: ArrayLike | pd.Series, n_persons: int, reference_group: Hashable | None
 ) -> tuple[NDArray[np.int32], tuple[Hashable, ...]]:
     """Map group labels to indices with the reference group at 0 (others by first appearance)."""
-    labels = group.to_numpy() if isinstance(group, pd.Series) else np.asarray(group)
+    labels = label_array(group)
     if labels.ndim != 1 or labels.shape[0] != n_persons:
         raise SpecificationError(
             f"group must have one label per person ({n_persons}); got shape {labels.shape}"
         )
-    if pd.isna(labels).any():
-        raise SpecificationError("group must not contain missing labels")
-    names = list(pd.unique(labels))
+    first_codes, _, originals = encode_labels(labels, what="group", noun="group", reject_equal=True)
+    names = list(originals)
     if reference_group is not None:
         if reference_group not in names:
             raise SpecificationError(f"reference_group {reference_group!r} is not in group")
@@ -549,7 +661,7 @@ def _prepare_groups(
     if len(names) < 2:
         raise SpecificationError("group must have at least two labels; omit it for one group")
     index = {name: g for g, name in enumerate(names)}
-    codes = np.fromiter((index[x] for x in labels), dtype=np.int32, count=n_persons)
+    codes = np.array([index[x] for x in originals], dtype=np.int32)[first_codes]
     sizes = np.bincount(codes, minlength=len(names))
     if np.any(sizes[1:] < 2):
         small = [names[g] for g in range(1, len(names)) if sizes[g] < 2]
@@ -570,7 +682,7 @@ def _prepare_factors(
     """
     if not isinstance(factors, Mapping) or len(factors) == 0:
         raise SpecificationError("factors must be a non-empty mapping of factor names to items")
-    factor_names = tuple(str(f) for f in factors)
+    factor_names = tuple(names_of(factors, what="factors", noun="factor"))
     if len(set(factor_names)) != len(factor_names) or any(not f for f in factor_names):
         raise SpecificationError(f"factor names must be distinct and non-empty; got {factor_names}")
     index = {name: j for j, name in enumerate(names)}
@@ -583,7 +695,7 @@ def _prepare_factors(
                 f"factor {factor!r} must list item names, not a single string {items!r}"
             )
         else:
-            chosen = [str(item) for item in items]
+            chosen = names_of(items, what=f"factor {factor!r}", noun="item")
         unknown = [item for item in chosen if item not in index]
         if unknown:
             raise SpecificationError(f"factor {factor!r} lists unknown items {unknown}")
@@ -907,10 +1019,9 @@ def gibbs_probit_2pl(
     ExperimentalWarning
         Always: this function is experimental.
     """
-    warnings.warn(
+    warn_user(
         "gibbs_probit_2pl is experimental; its API may change without notice",
         ExperimentalWarning,
-        stacklevel=2,
     )
     if item_step not in ("collapsed", "augmented", "asis", "hmc"):
         raise SpecificationError(
@@ -1105,10 +1216,9 @@ def gibbs_logistic_2pl(
     ExperimentalWarning
         Always: this function is experimental.
     """
-    warnings.warn(
+    warn_user(
         "gibbs_logistic_2pl is experimental; its API may change without notice",
         ExperimentalWarning,
-        stacklevel=2,
     )
     if item_step not in ("collapsed", "augmented", "hmc"):
         raise SpecificationError(
@@ -1260,10 +1370,9 @@ def gibbs_logistic_rasch(
     ExperimentalWarning
         Always: this function is experimental.
     """
-    warnings.warn(
+    warn_user(
         "gibbs_logistic_rasch is experimental; its API may change without notice",
         ExperimentalWarning,
-        stacklevel=2,
     )
     if item_step not in ("collapsed", "augmented"):
         raise SpecificationError(f"item_step must be 'collapsed' or 'augmented'; got {item_step!r}")
@@ -1416,10 +1525,9 @@ def gibbs_probit_graded(
     ExperimentalWarning
         Always: this function is experimental.
     """
-    warnings.warn(
+    warn_user(
         "gibbs_probit_graded is experimental; its API may change without notice",
         ExperimentalWarning,
-        stacklevel=2,
     )
     if item_step not in ("collapsed", "augmented"):
         raise SpecificationError(f"item_step must be 'collapsed' or 'augmented'; got {item_step!r}")
@@ -1570,10 +1678,9 @@ def gibbs_probit_3pl(
     ExperimentalWarning
         Always: this function is experimental.
     """
-    warnings.warn(
+    warn_user(
         "gibbs_probit_3pl is experimental; its API may change without notice",
         ExperimentalWarning,
-        stacklevel=2,
     )
     if guessing_step not in ("joint", "conditional", "hmc"):
         raise SpecificationError(
@@ -1728,10 +1835,9 @@ def gibbs_logistic_3pl(
     ExperimentalWarning
         Always: this function is experimental.
     """
-    warnings.warn(
+    warn_user(
         "gibbs_logistic_3pl is experimental; its API may change without notice",
         ExperimentalWarning,
-        stacklevel=2,
     )
     if guessing_step not in ("joint", "conditional", "hmc"):
         raise SpecificationError(
@@ -2089,11 +2195,10 @@ def _run(
             rotation_options=rotation_options,
         )
         if aligned.n_unconverged:
-            warnings.warn(
+            warn_user(
                 f"the rotation did not converge for {aligned.n_unconverged} of "
                 f"{n_chains * n_draws} draws",
                 ConvergenceWarning,
-                stacklevel=3,
             )
         a_draws, loadings, communality = aligned.slopes, aligned.loadings, aligned.communality
         factor_correlation = aligned.phi if aligned.oblique else None
@@ -2159,7 +2264,7 @@ def _prepare_covariates(
 ) -> tuple[NDArray[np.float64], tuple[str, ...]]:
     """Return the covariate matrix in the order of the response columns, and its column names."""
     if isinstance(item_covariates, pd.DataFrame):
-        index = [str(i) for i in item_covariates.index]
+        index = names_of(item_covariates.index, what="item_covariates index", noun="item")
         if len(set(index)) != len(index):
             raise SpecificationError("item_covariates has an item in more than one row")
         unknown = sorted(set(index) - set(names))
@@ -2172,13 +2277,12 @@ def _prepare_covariates(
         frame = item_covariates.copy()
         frame.index = index
         frame = frame.loc[list(names)]
-        try:
-            matrix = frame.to_numpy(dtype=float)
-        except (TypeError, ValueError) as error:
-            raise SpecificationError("item_covariates must be numeric") from error
-        columns = tuple(str(c) for c in frame.columns)
+        columns = tuple(names_of(frame.columns, what="item_covariates columns", noun="covariate"))
+        matrix = to_float_array(
+            frame, what="item_covariates", columns=[f"Item covariate {c!r}" for c in columns]
+        )
     else:
-        matrix = np.asarray(item_covariates, dtype=float)
+        matrix = to_float_array(item_covariates, what="item_covariates")
         if matrix.ndim == 1:
             matrix = matrix[:, None]
         if matrix.ndim != 2 or matrix.shape[0] != len(names):

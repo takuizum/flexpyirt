@@ -227,10 +227,17 @@ def test_rotations_match_mirt(key: str, mirt_rotation: str) -> None:
     # mirt's coef(rotate = ) returns the rotated model's slopes also for GPCM (K > 2) since mirt
     # 1.48.7 (philchalmers/mirt ced91ea); before, they kept the factor sqrt((K - 1) 1.702) and
     # the row sign of the standardized loadings (VALIDATION.md, "R and mirt versions").
-    np.testing.assert_allclose(slopes, np.asarray(ref["slopes"]), atol=10 * tol)
+    # A GPCM fit can end in either mirror image: mirt's standardized loadings do not show it (they
+    # carry the row sign of the first slope), but its rotated slopes and scores are both reflected.
+    # Which image depends on the machine, not on mirt. One sign per factor serves both.
+    ref_slopes = np.asarray(ref["slopes"])
+    sign = np.sign(np.sum(slopes * ref_slopes, axis=0))
+    if case["meta"]["itemtype"] != "gpcm":
+        assert np.all(sign == 1.0)
+    np.testing.assert_allclose(slopes * sign, ref_slopes, atol=10 * tol)
     patterns = pd.DataFrame(np.asarray(case["eap_patterns"], dtype=float), columns=case["items"])
     scores = _for_mirt_scores(rotated, d).score(patterns, method="EAP")
-    eap = scores[[f"theta_F{m + 1}" for m in range(d)]].to_numpy()
+    eap = scores[[f"theta_F{m + 1}" for m in range(d)]].to_numpy() * sign
     np.testing.assert_allclose(
         eap, np.asarray(ref["eap"]), atol=2 * tol if mirt_rotation == "promax" else TOL_EAP
     )

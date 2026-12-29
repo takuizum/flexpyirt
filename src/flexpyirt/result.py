@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import html
 import os
-import warnings
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from functools import cache
@@ -33,9 +32,11 @@ from flexpyirt._compile import (
     compile_problem,
     eh_param_count,
 )
+from flexpyirt._criteria import information_criteria
 from flexpyirt._json import dump_fit_result, load_fit_result
 from flexpyirt._precision import check_precision, float_dtype, full_precision
 from flexpyirt._progress import ProgressLine, check_progress, progress_line
+from flexpyirt._warnings import warn_user
 from flexpyirt.errors import FlexpyirtWarning, SpecificationError
 from flexpyirt.items import ItemKernel, irt_dependency_indices, irt_names, irt_thresholds
 from flexpyirt.latent import (
@@ -67,6 +68,7 @@ _map = jax.jit(_scoring.map_scores, static_argnames=("n_grid", "n_steep_items", 
 _ml = jax.jit(_scoring.ml_scores, static_argnames=("n_grid", "n_steep_items", "multimodal"))
 _wle = jax.jit(_scoring.wle_scores, static_argnames=("n_grid", "n_steep_items", "multimodal"))
 _pv = jax.jit(_scoring.plausible_values, static_argnames=("n_draws",))
+_pattern_loglik = jax.jit(_core.pattern_loglik)
 _summed_score_eap = jax.jit(_information.summed_score_eap)
 _summed_score_eap_by_pattern = jax.jit(_information.summed_score_eap_by_pattern)
 _person_statistics = jax.jit(_personfit.pattern_statistics, static_argnames=("correction",))
@@ -383,6 +385,19 @@ class FitResult:
     _design_vcov: np.ndarray | None = field(default=None, repr=False)
     _rotation: Any = field(default=None, repr=False)
     _dtype: str = field(default_factory=float_dtype, repr=False)
+    _trace: pd.DataFrame | None = field(default=None, repr=False)
+
+    @property
+    def trace(self) -> pd.DataFrame | None:
+        """Free parameters after every EM iteration, MH-RM cycle or SOMALA epoch, or ``None``.
+
+        Set by ``fit(..., track="params")`` (DESIGN.md §51): the column ``iter`` (as in
+        ``history``) and one column per free parameter in ``free_id`` order, labelled
+        ``item:param`` (``group:item:param`` when that is ambiguous). SOMALA rows are the iterates
+        after each epoch, not the averaged estimate; an exploratory MH-RM or SOMALA fit traces the
+        chain before reflection and rotation. Not saved by :meth:`to_json`.
+        """
+        return None if self._trace is None else self._trace.copy()
 
     @property
     def starts(self) -> pd.DataFrame | None:
@@ -434,7 +449,7 @@ class FitResult:
         if self._rotation is not None:
             # A rotated result fixes the slopes in its table; it has the parameters of the fit
             # it was rotated from (DESIGN.md §41.7).
-            return int(self._rotation.n_params)
+            return self._unrotated.n_params
         n_design = 0 if self._item_design is None else len(self._item_design)
         return (
             int(self._eta.shape[0])
@@ -453,17 +468,46 @@ class FitResult:
         """
         return None if self._item_design is None else self._item_design.copy()
 
+    @property
+    def _criteria_size(self) -> float:
+        """:math:`N` of BIC, SABIC and HQ: ``n_obs``, or the sum of the sampling weights (§17.4)."""
+        return float(self.n_obs) if self._sum_weights is None else float(self._sum_weights)
+
+    def _criteria(self) -> dict[str, float]:
+        """AIC, SABIC, HQ and BIC without the MAP warning (DESIGN.md §54.4)."""
+        return information_criteria(float(self.loglik), self.n_params, self._criteria_size)
+
     def _aic_value(self) -> float:
-        return -2.0 * self.loglik + 2.0 * self.n_params
+        return self._criteria()["aic"]
 
     def _bic_value(self) -> float:
-        size = self.n_obs if self._sum_weights is None else self._sum_weights
-        return -2.0 * self.loglik + self.n_params * float(np.log(size))
+        return self._criteria()["bic"]
+
+    def _warn_map_criterion(self, name: str) -> None:
+        """Warn that criterion ``name`` is evaluated at a MAP estimate (DESIGN.md §54.4)."""
+        if self._has_priors:
+            warn_user(
+                f"{name} uses the marginal log-likelihood evaluated at the MAP estimate rather "
+                "than the MLE; interpret with caution when priors are present.",
+                FlexpyirtWarning,
+            )
 
     @property
     def _is_weighted(self) -> bool:
         """Whether the model was fitted with sampling weights (DESIGN.md §17.4)."""
         return self._sum_weights is not None
+
+    @property
+    def _unrotated(self) -> FitResult:
+        """The fit a rotated result was rotated from; the fit itself otherwise (§41.7).
+
+        A rotated result has only the intercepts in ``_eta`` and as free rows, so statistics that
+        count the free parameters or differentiate with respect to them must read this fit.
+        """
+        if self._rotation is None:
+            return self
+        unrotated: FitResult = self._rotation.unrotated
+        return unrotated
 
     def _require_unrotated(self, what: str) -> None:
         """Raise for methods that refit or need an identified parameterization (§41.7)."""
@@ -537,11 +581,15 @@ class FitResult:
         slopes :math:`\mathbf A^*=\mathbf A\mathbf T^{-\top}` (oblique) or
         :math:`\mathbf A\mathbf T` (orthogonal), the same intercepts and the latent
         distribution :math:`N(\mathbf 0,\boldsymbol\Phi)`; its likelihood is the same.
-        Scores, information, item fit, plots and simulation then refer to the rotated factors
+        Scores, information, plots and simulation then refer to the rotated factors
         (mirt: ``coef(fit, rotate = )``, ``fscores(fit, rotate = )``). The slopes and
         :math:`\boldsymbol\Phi` are fixed in the parameter table; with ``se=True`` their
-        ``se`` column holds delta-method standard errors. ``bootstrap()``, ``profile_ci()``,
-        ``lagrange()`` and ``to_json()`` raise on the rotated result: use the unrotated fit.
+        ``se`` column holds delta-method standard errors. :attr:`vcov` keeps only the intercepts,
+        so :func:`link` and :func:`link_multiple` report no standard errors for a rotated result.
+        ``bootstrap()``, ``profile_ci()``,
+        ``lagrange()``, ``project()`` and ``to_json()`` raise on the rotated result: use the
+        unrotated fit. ``item_fit()`` and ``m2()`` do not depend on the rotation and are computed
+        from the unrotated fit, whose slopes are among the free parameters they count.
 
         Parameters
         ----------
@@ -581,13 +629,7 @@ class FitResult:
     @property
     def aic(self) -> float:
         r""":math:`-2\ell+2k` (warns with ``FlexpyirtWarning`` under MAP)."""
-        if self._has_priors:
-            warnings.warn(
-                "AIC uses the marginal log-likelihood evaluated at the MAP estimate rather than "
-                "the MLE; interpret with caution when priors are present.",
-                FlexpyirtWarning,
-                stacklevel=2,
-            )
+        self._warn_map_criterion("AIC")
         return self._aic_value()
 
     @property
@@ -596,14 +638,107 @@ class FitResult:
 
         For a fit with sampling weights, :math:`N` is the sum of the weights.
         """
-        if self._has_priors:
-            warnings.warn(
-                "BIC uses the marginal log-likelihood evaluated at the MAP estimate rather than "
-                "the MLE; interpret with caution when priors are present.",
-                FlexpyirtWarning,
-                stacklevel=2,
-            )
+        self._warn_map_criterion("BIC")
         return self._bic_value()
+
+    @property
+    def sabic(self) -> float:
+        r"""Sample-size adjusted BIC :math:`-2\ell+k\log\{(N+2)/24\}` (Sclove, 1987).
+
+        Warns with ``FlexpyirtWarning`` under MAP. :math:`N` is as in :attr:`bic` (mirt:
+        ``SABIC``; DESIGN.md §54.4).
+        """
+        self._warn_map_criterion("SABIC")
+        return self._criteria()["sabic"]
+
+    @property
+    def hq(self) -> float:
+        r"""Hannan–Quinn criterion :math:`-2\ell+2k\log\log N` (Hannan & Quinn, 1979).
+
+        Warns with ``FlexpyirtWarning`` under MAP. :math:`N` is as in :attr:`bic` (mirt: ``HQ``;
+        DESIGN.md §54.4).
+        """
+        self._warn_map_criterion("HQ")
+        return self._criteria()["hq"]
+
+    @full_precision
+    def person_loglik(
+        self,
+        data: Any,
+        *,
+        group: Any = None,
+        covariates: Any = None,
+        item_names: list[str] | None = None,
+    ) -> np.ndarray:
+        r"""Log marginal likelihood of each respondent at the estimates (DESIGN.md §54.3).
+
+        .. math::
+            \ell_i=\log\sum_q w_{g(i)q}\prod_jP_j(y_{ij}\mid\boldsymbol\theta_q,
+            \hat{\boldsymbol\eta})
+
+        on the quadrature of the fit (Bock & Aitkin, 1981): the latent trait is integrated out
+        over the latent distribution of the respondent's own group (the estimated weights of an
+        ``EmpiricalHistogram``; the respondent's own prior
+        :math:`N(\mu_g+\mathbf x_i^\top\boldsymbol\beta,\sigma_g^2)` under a latent regression).
+        Missing responses are left out of the product; a row that is all missing gives 0.
+
+        With the data of the fit, :math:`\sum_i\ell_i` is :attr:`loglik` (with sampling weights,
+        :math:`\sum_iw_i\ell_i`; the vector itself is not weighted). With other respondents it
+        is their log predictive density under the fitted model. This is the pointwise
+        likelihood to use for criteria that assess the prediction of new respondents; the
+        likelihood conditional on a respondent's :math:`\theta_i` assesses new responses of the
+        same respondents instead (Merkle, Furr & Rabe-Hesketh, 2019).
+
+        Parameters
+        ----------
+        data : DataFrame or array-like
+            Responses, laid out as for :func:`flexpyirt.fit`.
+        group : array-like, optional
+            Group of each row; required for a multiple-group model.
+        covariates : DataFrame or array-like, optional
+            Covariates of each row; required for a latent-regression model.
+        item_names : list of str, optional
+            Column names when ``data`` has none.
+
+        Returns
+        -------
+        ndarray of shape (n_rows,)
+            In the order of the rows of ``data``.
+
+        Raises
+        ------
+        SpecificationError
+            For a fit with ``Quadrature.adaptive_qmc()``, whose nodes differ by response
+            pattern (not supported yet).
+
+        Notes
+        -----
+        For an MH-RM or SOMALA fit the values are computed on the quadrature the result
+        carries. Their sum equals :attr:`loglik` when the fit used ``loglik="quadrature"``;
+        ``loglik="importance"`` reports a Monte Carlo estimate instead. For a MAP fit the values
+        are the likelihood at the MAP estimate, without the prior.
+        """
+        check_precision()
+        if self._quadrature.kind == "adaptive_qmc":
+            raise SpecificationError(
+                "person_loglik() is not available for a fit with Quadrature.adaptive_qmc() yet: "
+                "its quadrature nodes differ by response pattern."
+            )
+        y = coerce_responses(data, self._model, item_names=item_names)
+        codes, _ = coerce_groups(group, self._model, y.shape[0], require_all=False)
+        x = coerce_covariates(covariates, self._model, y.shape[0])
+        compiled = compile_problem(
+            self._model,
+            y,
+            codes,
+            self.parameters,
+            self._quadrature,
+            eh_weights=self._eh_weights,
+            covariates=x,
+        )
+        per_pattern = np.asarray(_pattern_loglik(compiled.problem, jnp.asarray(self._eta)))
+        out: np.ndarray = per_pattern[compiled.inverse]
+        return out
 
     @property
     def items(self) -> pd.DataFrame:
@@ -1320,7 +1455,9 @@ class FitResult:
         line: ProgressLine | None = None,
     ) -> pd.DataFrame:
         """S-X2 table of :meth:`item_fit` (DESIGN.md §15.40; latent regression §34.14)."""
-        model = self._model
+        # The degrees of freedom count free parameters (DESIGN.md §41.7).
+        fit = self._unrotated
+        model = fit._model
         model.require_unidimensional_copulas("item_fit()")
         if model.is_reduced or (model.is_multidimensional and model.is_multigroup):
             raise SpecificationError(
@@ -1344,9 +1481,9 @@ class FitResult:
         x = coerce_covariates(covariates, model, y.shape[0])
         if line is not None:
             line.update("S-X2, expected tables", force=True)
-        compiled = compile_problem(model, y, codes, self.parameters, self._quadrature, covariates=x)
+        compiled = compile_problem(model, y, codes, fit.parameters, fit._quadrature, covariates=x)
         prob = compiled.problem
-        eta = jnp.asarray(self._eta)
+        eta = jnp.asarray(fit._eta)
         item_log_probs = _core._item_log_probs(prob, eta)
         log_probs = [np.exp(np.asarray(lp)) for lp in item_log_probs]
         testlet_tables = (
@@ -1355,7 +1492,7 @@ class FitResult:
         # Under a latent regression, each group's population is the mixture of its persons'
         # priors, which makes the expected tables exact sums over the persons (§34.14).
         all_weights = np.exp(np.asarray(_core.population_log_weights(prob, eta)))
-        params = self.parameters
+        params = fit.parameters
         rows = []
         for g, g_name in enumerate(group_names):
             y_g = y[codes == g]
@@ -2295,11 +2432,10 @@ class FitResult:
         if n_items < 3:
             raise SpecificationError("jsi() needs at least three items.")
         if method != "refit" and n_items < _JSI_APPROXIMATION_MIN_ITEMS:
-            warnings.warn(
+            warn_user(
                 f"With {n_items} items, removing one changes the estimates too much for "
                 f"method={method!r} to approximate the refit; use method='refit'.",
                 FlexpyirtWarning,
-                stacklevel=2,
             )
         y = coerce_responses(data, self._model, item_names=item_names)
         prob = self._compiled_for(y, covariates=covariates)
@@ -2371,10 +2507,9 @@ class FitResult:
             line.close(f"{len(removed)} items removed")
         if not converged.all():
             bad = [names[k] for k in np.flatnonzero(~converged)]
-            warnings.warn(
+            warn_user(
                 f"The refit without items {bad} did not converge in {max_iter} steps.",
                 ConvergenceWarning,
-                stacklevel=2,
             )
         upper_i, upper_j = np.triu_indices(n_items, k=1)
         pairs = pd.DataFrame(
@@ -2497,7 +2632,9 @@ class FitResult:
         check_precision()
         check_progress(progress)
         self._require_unweighted("m2()")
-        model = self._model
+        # The Jacobian is over the free parameters that df counts (DESIGN.md §41.7).
+        fit = self._unrotated
+        model = fit._model
         model.require_unidimensional_copulas("m2()")
         if model.is_reduced:
             raise SpecificationError(
@@ -2536,14 +2673,14 @@ class FitResult:
         with progress_line("M2", enabled=progress) as line:
             line.update("compiling", force=True)
             compiled = compile_problem(
-                model, y, codes, self.parameters, self._quadrature, covariates=x
+                model, y, codes, fit.parameters, fit._quadrature, covariates=x
             )
             n_categories = [m.kernel.n_categories for _, m in model.items]
             res = _m2.m2_statistic(
                 compiled.problem,
-                jnp.asarray(self._eta),
+                jnp.asarray(fit._eta),
                 y,
-                n_params=self.n_params,
+                n_params=fit.n_params,
                 n_categories=n_categories,
                 groups=codes,
                 item_names=[name for name, _ in model.items],

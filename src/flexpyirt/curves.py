@@ -1,4 +1,4 @@
-r"""The numbers behind the plots: trace lines, empirical item curves and Wright-map tables.
+r"""The numbers behind the plots: trace lines, empirical item curves, latent densities and more.
 
 Result / Python shell layer (DESIGN.md §21), for unidimensional models except the parameter
 covariance table, which takes any model. Every function takes a
@@ -8,7 +8,7 @@ them, so what a figure shows is exactly what these functions return.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import Any, Literal, NamedTuple
 
 import jax
@@ -19,6 +19,7 @@ import pandas as pd
 from flexpyirt import _information
 from flexpyirt._compile import coerce_groups, coerce_responses
 from flexpyirt._precision import check_precision, full_precision
+from flexpyirt.dif import DIFScreenResult, _effect_groups, _expected_scores
 from flexpyirt.errors import SpecificationError
 from flexpyirt.information import (
     _coerce_theta,
@@ -27,13 +28,21 @@ from flexpyirt.information import (
     _require_unidimensional,
     _resolve_group,
 )
+from flexpyirt.latent import (
+    davidian_log_density,
+    davidian_param_names,
+    mixture_components,
+    mixture_param_names,
+)
 from flexpyirt.result import FitResult
 
 __all__ = [
     "WrightMapTable",
     "empirical_item_curve",
+    "expected_score_difference",
     "item_parameter_covariance",
     "item_probabilities",
+    "latent_density",
     "wright_map_table",
 ]
 
@@ -502,8 +511,9 @@ def item_parameter_covariance(
     Raises
     ------
     SpecificationError
-        Without ``res.vcov``, for ``x == y``, an unknown item or group, or an item without
-        parameter ``x`` or ``y``.
+        Without ``res.vcov``, for ``x == y``, an unknown item or group, an item without
+        parameter ``x`` or ``y``, or a slope of a rotated exploratory fit
+        (:meth:`FitResult.rotate`), whose ``vcov`` leaves out the slopes.
     """
     if res.vcov is None:
         raise SpecificationError(
@@ -512,6 +522,14 @@ def item_parameter_covariance(
         )
     if x == y:
         raise SpecificationError(f"x and y must be different parameters, got {x!r} twice.")
+    slopes = [p for p in (x, y) if p in {f"a{m + 1}" for m in range(res._model.n_factors)}]
+    if res._rotation is not None and slopes:
+        # rotate() fixes the slopes in the table and drops them from vcov (DESIGN.md §41.7).
+        raise SpecificationError(
+            f"item_parameter_covariance() has no covariance for the slopes {slopes} of a rotated "
+            "exploratory fit (FitResult.rotate()): its vcov leaves them out. Their standard "
+            "errors are in res.items; use the unrotated fit for the covariances."
+        )
     multigroup = res._model.is_multigroup
     if group is not None:
         _resolve_group(res, group, "item_parameter_covariance()")
@@ -560,3 +578,188 @@ def item_parameter_covariance(
             }
             rows.append({"group": g, **row} if multigroup else row)
     return pd.DataFrame(rows)
+
+
+def _normal_density(theta: np.ndarray, mean: Any, var: Any) -> np.ndarray:
+    r"""Return :math:`\varphi(\theta;\mu,\sigma^2)`."""
+    out: np.ndarray = np.exp(-0.5 * (theta - mean) ** 2 / var) / np.sqrt(2.0 * np.pi * var)
+    return out
+
+
+def _histogram_density(theta: np.ndarray, nodes: np.ndarray, weights: np.ndarray) -> np.ndarray:
+    r"""Step density :math:`w_q/h` on the bin of width :math:`h` centred at each node, 0 outside."""
+    spacing = (nodes[-1] - nodes[0]) / (nodes.size - 1)
+    position = np.floor((theta - nodes[0]) / spacing + 0.5)
+    inside = (position >= 0) & (position < nodes.size)
+    index = np.where(inside, position, 0).astype(np.int64)
+    return np.where(inside, weights[index] / spacing, 0.0)
+
+
+@full_precision
+def latent_density(res: FitResult, theta: Any = None, *, group: str | None = None) -> pd.DataFrame:
+    r"""Return the estimated density of the latent trait of a unidimensional model.
+
+    At the estimates of group :math:`g`:
+
+    .. math::
+
+        f_g(\theta)=\begin{cases}
+        \varphi(\theta;\mu_g,\sigma_g^2) & \text{Normal}\\
+        \dfrac{\sigma_Z}{\sigma_g}P_k(z;\boldsymbol\phi_g)^2\varphi(z),\
+        z=\mu_Z+\sigma_Z\dfrac{\theta-\mu_g}{\sigma_g} & \text{DavidianCurve}\\
+        \sum_c\pi_{gc}\,\varphi(\theta;\mu_{gc},\sigma_{gc}^2) & \text{NormalMixture}\\
+        w_{gq}/h,\ \theta\in[\theta_q-h/2,\theta_q+h/2) & \text{EmpiricalHistogram}
+        \end{cases}
+
+    (Woods & Lin, 2009; Mislevy, 1984; Woods, 2007). The first three are the continuous
+    densities, not the weights normalized on the quadrature grid; their mean and variance are
+    the ``mean`` and ``var`` of ``res.latent``. An empirical histogram has weights on the nodes
+    :math:`\theta_q` only (spacing :math:`h`); as steps it integrates to 1 with the mean of
+    ``res.latent`` and a variance larger by :math:`h^2/12`, and it is 0 outside the grid. It is
+    not smoothed. These are the numbers behind
+    :func:`flexpyirt.plotting.plot_latent_density` (DESIGN.md §21.11).
+
+    Parameters
+    ----------
+    res : FitResult
+        A fitted unidimensional model.
+    theta : float or array-like, shape (T,), optional
+        Latent trait values (default: the nodes of the fitted quadrature grid).
+    group : str, optional
+        Group name (default: every group of a multiple-group model).
+
+    Returns
+    -------
+    DataFrame
+        One row per group and value of ``theta``: ``group``, ``theta``, ``density``.
+
+    Raises
+    ------
+    SpecificationError
+        For a multidimensional model, a latent regression (its density depends on the
+        covariates), an unknown ``group``, or a ``theta`` that is not a finite number or 1-D
+        array.
+    """
+    check_precision()
+    _require_unidimensional(res, "latent_density()")
+    model = res._model
+    if model.has_latent_regression:
+        raise SpecificationError(
+            "latent_density() does not support a latent regression: the density of theta depends "
+            "on each person's covariates, which the fit does not store."
+        )
+    names = _group_names(res)
+    if group is not None:
+        _resolve_group(res, group, "latent_density()")
+    values = (
+        np.asarray(res._quadrature.nodes(), dtype=np.float64)
+        if theta is None
+        else _coerce_theta(theta)
+    )
+    latent = res.latent.set_index("group")
+    frames = []
+    for g in names if group is None else [group]:
+        if model.is_empirical_histogram:
+            assert res._eh_weights is not None
+            if res._quadrature.kind != "equispaced":
+                raise SpecificationError(
+                    "latent_density() of an EmpiricalHistogram needs an equispaced grid."
+                )
+            nodes = np.asarray(res._quadrature.nodes(), dtype=np.float64)
+            weights = np.asarray(res._eh_weights[names.index(g)], dtype=np.float64)
+            density = _histogram_density(values, nodes, weights)
+        elif model.is_davidian:
+            columns = list(davidian_param_names(model.davidian_degree))
+            params = jnp.asarray(latent.loc[g, columns].to_numpy(dtype=np.float64))
+            density = np.exp(np.asarray(davidian_log_density(jnp.asarray(values), params)))
+        elif model.is_mixture:
+            columns = list(mixture_param_names(model.mixture_components))
+            params = jnp.asarray(latent.loc[g, columns].to_numpy(dtype=np.float64))
+            pi, means, variances = (np.asarray(v) for v in mixture_components(params))
+            density = _normal_density(values[:, None], means, variances) @ pi
+        else:
+            mean, var = latent.loc[g, ["mean", "var"]].to_numpy(dtype=np.float64)
+            density = _normal_density(values, mean, var)
+        frames.append(pd.DataFrame({"group": g, "theta": values, "density": density}))
+    return pd.concat(frames, ignore_index=True)
+
+
+@full_precision
+def expected_score_difference(
+    result: FitResult | DIFScreenResult,
+    theta: Any,
+    *,
+    items: str | Sequence[str] | None = None,
+    focal: str | Iterable[str] | None = None,
+) -> pd.DataFrame:
+    r"""Return the differences of the expected scores between groups along :math:`\theta`.
+
+    For focal group :math:`f`, the reference group :math:`r` (the first group) and item
+    :math:`j`,
+
+    .. math::
+
+        D_{fj}(\theta)=E_{fj}(\theta)-E_{rj}(\theta),\qquad
+        E_{gj}(\theta)=\sum_kk\,P_{gjk}(\theta),
+
+    and for the test :math:`D_f(\theta)=\sum_jD_{fj}(\theta)` over ``items``. These are the
+    functions whose signed and absolute means over the latent density are the effect sizes of
+    :func:`~flexpyirt.dif_effect_sizes` (Chalmers, 2018), and the numbers behind
+    :func:`flexpyirt.plotting.plot_dif_effects` (DESIGN.md §21.9).
+
+    Parameters
+    ----------
+    result : FitResult or DIFScreenResult
+        A unidimensional multiple-group fit (for a :class:`~flexpyirt.DIFScreenResult`, its
+        ``fit``).
+    theta : float or array-like, shape (T,)
+        Latent trait values.
+    items : str or sequence of str, optional
+        Items (default: every item); the test rows sum over them.
+    focal : str or iterable of str, optional
+        Focal groups (default: every group but the first).
+
+    Returns
+    -------
+    DataFrame
+        One row per focal group, item and ``theta``, the test rows last within each group:
+        ``group`` (the focal group), ``level`` (``"item"`` / ``"test"``), ``item`` (``"test"``
+        on the test rows), ``theta``, ``reference`` and ``focal`` (the expected scores) and
+        ``difference``.
+
+    Raises
+    ------
+    SpecificationError
+        For a single-group or multidimensional model, unknown groups or items, the reference
+        group as focal, or a ``theta`` that is not a finite number or 1-D array.
+    """
+    check_precision()
+    res, groups, focal_groups = _effect_groups(result, focal, "expected_score_difference()")
+    chosen = _select_items(res, items)
+    values = _coerce_theta(theta)
+    columns = [res._model.item_names.index(i) for i in chosen]
+    labels = [*chosen, "test"]
+
+    def scores(group: str) -> np.ndarray:
+        """``(T, J + 1)`` expected scores of the items and of their sum."""
+        by_item = np.asarray(_expected_scores(res, values, groups.index(group)))[:, columns]
+        return np.column_stack([by_item, by_item.sum(axis=1)])
+
+    reference = scores(groups[0])
+    frames = []
+    for name in focal_groups:
+        focal_scores = scores(name)
+        frames.append(
+            pd.DataFrame(
+                {
+                    "group": name,
+                    "level": np.repeat(["item"] * len(chosen) + ["test"], values.size),
+                    "item": np.repeat(labels, values.size),
+                    "theta": np.tile(values, len(labels)),
+                    "reference": reference.T.ravel(),
+                    "focal": focal_scores.T.ravel(),
+                    "difference": (focal_scores - reference).T.ravel(),
+                }
+            )
+        )
+    return pd.concat(frames, ignore_index=True)

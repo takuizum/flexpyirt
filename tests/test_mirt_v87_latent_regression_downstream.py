@@ -1,7 +1,7 @@
 """V87: statistics after a latent-regression fit (VALIDATION.md V87, DESIGN.md §34.14, #179).
 
 Reference values come from ``validation/r/v87_latent_regression_downstream_reference.R``: a 2PL
-with 10 items, N = 1000, a normal and a binary covariate, complete data, 61 points on [-6, 6].
+with 10 items, N = 1000, a normal and a binary covariate, complete data, 101 points on [-10, 10].
 mirt (``covdata =``, ``formula =``) gives infit / outfit, person fit and test information. Its
 S-X2 and EAPsum ignore the covariates and its ``M2()`` and ``residuals(type = "LD")`` stop on
 latent regressions, so S-X2, per-person EAPsum, LD X2 / G2, M2 and JSI are recomputed in R from
@@ -26,7 +26,7 @@ from tests._reference import check_reference_meta
 pytestmark = pytest.mark.slow
 
 REFERENCE = Path(__file__).parent / "reference" / "v87_latent_regression_downstream.json"
-QUAD = Quadrature.equispaced(61, bounds=(-6, 6))
+QUAD = Quadrature.equispaced(101, bounds=(-10, 10))
 TOL_PARAM = 1e-4
 TOL_STAT_REL = 1e-4
 TOL_SCORE = 1e-4

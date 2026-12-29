@@ -12,7 +12,7 @@ from __future__ import annotations
 import html
 import math
 import warnings
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -20,11 +20,13 @@ import jax.numpy as jnp
 import numpy as np
 import pandas as pd
 
-from flexpyirt._linking import PairLinkMethod, transform_kernel_params
+from flexpyirt._linking import LinkLoss, PairLinkMethod, transform_kernel_params
+from flexpyirt._names import names_of
 from flexpyirt._precision import check_precision, full_precision
 from flexpyirt._progress import check_progress, progress_line
 from flexpyirt._screening import expected_score_rmsd_jit, item_location_jit, robust_z
-from flexpyirt.errors import ScreeningWarning, SpecificationError
+from flexpyirt._warnings import warn_user
+from flexpyirt.errors import ConvergenceWarning, ScreeningWarning, SpecificationError
 from flexpyirt.items import ItemKernel
 from flexpyirt.linking import (
     LinkResult,
@@ -277,6 +279,38 @@ class CommonItemScreeningResult:
         )
 
 
+def _relay_link_warnings(
+    caught: Sequence[Sequence[warnings.WarningMessage]], *, finished: bool
+) -> None:
+    """Give the warnings of the :func:`link` calls of a screening once each (DESIGN.md §47.26).
+
+    ``caught`` holds the warnings of every step in order. The same text from several steps
+    becomes one warning that lists the steps. A ``ConvergenceWarning`` differs from step to step
+    only in its numbers, so the last one stands for all. ``finished`` says that the last step made
+    the link that is returned.
+    """
+    steps: dict[tuple[type[Warning], str], list[int]] = {}
+    texts: dict[tuple[type[Warning], str], str] = {}
+    for step, messages in enumerate(caught):
+        for entry in messages:
+            text = str(entry.message)
+            key = (entry.category, "" if entry.category is ConvergenceWarning else text)
+            if step not in steps.setdefault(key, []):
+                steps[key].append(step)
+            texts[key] = text
+    for key, given in steps.items():
+        where = f"step{'s' if len(given) > 1 else ''} {', '.join(map(str, given))}"
+        after = (
+            " The final link does not give this warning."
+            if finished and given[-1] < len(caught) - 1
+            else ""
+        )
+        warn_user(
+            f"screen_common_items(), {where}: {texts[key]}{after}",
+            key[0],
+        )
+
+
 @full_precision
 def screen_common_items(
     source: FitResult,
@@ -285,6 +319,10 @@ def screen_common_items(
     items: Iterable[str] | Mapping[str, str] | None = None,
     method: PairLinkMethod = "stocking_lord",
     symmetric: bool = False,
+    loss: LinkLoss = "squared",
+    power: float = 1.0,
+    smoothing: float = 1e-3,
+    huber_scale: float = 0.03,
     statistic: ScreeningStatistic = "robust_z",
     threshold: float | None = None,
     purify: bool = True,
@@ -318,6 +356,11 @@ def screen_common_items(
     (``removal="all"``) is removed and the linking is repeated, until no kept item is flagged
     (iterative purification; Candell & Drasgow, 1988).
 
+    With a robust ``loss`` (``method="haebara"``) every step, the last one included, uses the
+    robust link of :func:`link`, so that the drift of an item is measured from constants which the
+    drifting items have moved less (DESIGN.md §47.8 (g)). The statistics and thresholds
+    are the same.
+
     Validated against base-R recomputations of the same rules on mirt calibrations (VALIDATION.md
     V50).
 
@@ -334,6 +377,11 @@ def screen_common_items(
         errors, and ``symmetric`` does not apply to it.
     symmetric : bool, default False
         Symmetric linking criterion, passed to :func:`link`.
+    loss : {"squared", "power", "pseudo_huber"}, default "squared"
+        Loss of the category-curve differences, passed to :func:`link`. A robust loss needs
+        ``method="haebara"``.
+    power, smoothing, huber_scale : float
+        Parameters of the robust losses, as in :func:`link`.
     statistic : {"robust_z", "displacement", "rmsd"}, default "robust_z"
         Screening statistic.
     threshold : float, optional
@@ -372,6 +420,9 @@ def screen_common_items(
     ScreeningWarning
         If purification stops while kept items are still flagged (``max_iter`` reached or
         ``min_items`` would be undercut).
+    FlexpyirtWarning, ConvergenceWarning
+        The warnings of :func:`link`, each given once with the steps that it concerns (step 0 is
+        the link on all common items). It says so if the final link no longer gives the warning.
     """
     check_precision()
     check_progress(progress)
@@ -421,16 +472,31 @@ def screen_common_items(
     ]
     nodes, weights = _fitted_grid(target, tgt_gname, tgt_gidx)
 
+    link_warnings: list[list[warnings.WarningMessage]] = []
+
     def _link(kept_mask: np.ndarray) -> LinkResult:
-        return link(
-            source,
-            target,
-            items={p.source: p.target for p, k in zip(pairs, kept_mask, strict=True) if k},
-            method=method,
-            symmetric=symmetric,
-            source_group=source_group,
-            target_group=target_group,
-        )
+        common = {p.source: p.target for p, k in zip(pairs, kept_mask, strict=True) if k}
+        try:
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                link_warnings.append(caught)
+                return link(
+                    source,
+                    target,
+                    items=common,
+                    method=method,
+                    symmetric=symmetric,
+                    loss=loss,
+                    power=power,
+                    smoothing=smoothing,
+                    huber_scale=huber_scale,
+                    source_group=source_group,
+                    target_group=target_group,
+                )
+        except SpecificationError:
+            # The warnings of the earlier steps may explain the error.
+            _relay_link_warnings(link_warnings, finished=False)
+            raise
 
     with progress_line("Screening", enabled=progress) as line:
         kept = np.ones(len(pairs), dtype=bool)
@@ -470,11 +536,10 @@ def screen_common_items(
             if not purify or flagged_kept.size == 0:
                 break
             if iteration >= max_iter:
-                warnings.warn(
+                warn_user(
                     f"screen_common_items() stopped after max_iter={max_iter} removal steps with "
                     f"{flagged_kept.size} kept item(s) still flagged.",
                     ScreeningWarning,
-                    stacklevel=2,
                 )
                 break
             stat = table["statistic"].to_numpy(dtype=float)
@@ -483,11 +548,10 @@ def screen_common_items(
             candidates = order[:1] if removal == "largest" else order
             n_removable = int(kept.sum()) - min_items
             if n_removable <= 0:
-                warnings.warn(
+                warn_user(
                     f"screen_common_items() stopped with {flagged_kept.size} kept item(s) flagged: "
                     f"removing more would leave fewer than min_items={min_items} anchor items.",
                     ScreeningWarning,
-                    stacklevel=2,
                 )
                 break
             to_remove = candidates[:n_removable]
@@ -500,6 +564,7 @@ def screen_common_items(
             line.update(f"step {iteration}, relinking without {len(to_remove)} item(s)", force=True)
             current = _link(kept)
         line.close(f"{int((~kept).sum())} of {len(pairs)} items removed")
+    _relay_link_warnings(link_warnings, finished=True)
 
     history_df = pd.DataFrame(
         history, columns=["iteration", "n_items", "A", "B", "criterion", "converged", "removed"]
@@ -543,13 +608,14 @@ def stack_screening_tables(results: Mapping[str, CommonItemScreeningResult]) -> 
             "results must be a non-empty {administration: CommonItemScreeningResult} mapping."
         )
     frames = []
-    for name, res in results.items():
+    names = names_of(results, what="results", noun="administration")
+    for name, res in zip(names, results.values(), strict=True):
         if not isinstance(res, CommonItemScreeningResult):
             raise SpecificationError(
                 f"results[{name!r}] must be a CommonItemScreeningResult, got {type(res).__name__}."
             )
         frame = res.table.copy()
-        frame.insert(0, "administration", str(name))
+        frame.insert(0, "administration", name)
         frame.insert(4, "A", float(res.link.A))
         frame.insert(5, "B", float(res.link.B))
         frames.append(frame)

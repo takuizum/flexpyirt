@@ -105,8 +105,15 @@ group_case <- function(name, dat, grp, model, itemtype, anchors, quadpts, factor
   ldg2 <- residuals(m, type = "LDG2")
   q3 <- residuals(m, type = "Q3")
   cf <- coef(m, simplify = TRUE)
+  # Since 1.49 mirt divides the latent density by the N(0, I) sum over the grid, so a group's weights
+  # sum to 1 only up to the mass outside the grid. fscores() fixes the grid of these cases, so the
+  # sum is stored and the test takes it out of the log-likelihood.
+  mass <- vapply(m@Internals$Prior, sum, numeric(1))
+  stopifnot(length(mass) == length(ld), abs(mass - 1) < 1e-5)
+  names(mass) <- names(ld)
   groups <- lapply(names(ld), function(g) {
     list(group = g, items = item_coefs(cf[[g]]$items), latent = latent_pars(cf[[g]], nfact),
+         prior_mass = mass[[g]],
          pairs = pair_list(ld[[g]], ldg2[[g]], q3[[g]]))
   })
   list(name = name, kind = "groups", itemtype = itemtype, items = colnames(dat), n = nrow(dat),
@@ -239,11 +246,17 @@ m <- mirt(dat_skew, 1, "2PL", dentype = "Davidian-2", quadpts = 61, verbose = FA
 stopifnot(extract.mirt(m, "converged"))
 gp <- coef(m)$GroupPars
 cvec <- phi_dc_to_c(as.numeric(gp[1, c("PHI_1", "PHI_2")]))
+# Since 1.49 mirt standardizes the curve itself, theta = (z - mu_z) / sd_z: mean 0 and variance 1 on
+# flexpyirt's scale (before, the estimates were on the scale of z). Checked on mirt's own weights.
 mom <- dc_moments_c(cvec)
+nodes <- as.numeric(m@Model$Theta)
+z <- mom[["mean"]] + sqrt(mom[["var"]]) * nodes
+w <- dcurver::ddc(z, as.numeric(gp[1, c("PHI_1", "PHI_2")]))
+stopifnot(max(abs(w / sum(w) - as.numeric(m@Internals$Prior[[1L]]))) < 1e-8)
 cases[[4]] <- single_case(
   "davidian_2pl", "davidian", m, dat_skew, "2PL", 61, use_density = TRUE,
   extra = list(prior = as.numeric(m@Internals$Prior[[1L]]), degree = 2L,
-               davidian = list(mean = unname(mom["mean"]), var = unname(mom["var"]),
+               davidian = list(mean = 0, var = 1,
                                phi = as.list(c_to_phi_cos(cvec))))
 )
 

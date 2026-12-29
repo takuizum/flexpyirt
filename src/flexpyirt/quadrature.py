@@ -17,14 +17,19 @@ __all__ = [
     "MAX_FACTORS",
     "MAX_KERNEL_FACTORS",
     "MAX_QMC_FACTORS",
+    "MIN_QMC_POINTS_SIX_FACTORS",
     "Quadrature",
 ]
 
 MAX_FACTORS = 3
 """Maximum number of latent dimensions supported with product quadrature (DESIGN.md §4.9)."""
 
-MAX_QMC_FACTORS = 5
+MAX_QMC_FACTORS = 6
 """Maximum number of latent dimensions supported with quasi-Monte Carlo quadrature (§31)."""
+
+MIN_QMC_POINTS_SIX_FACTORS = 16_384
+"""Fewest quasi-Monte Carlo points accepted with six factors (§31, item 10): with the default 5,000
+the estimates of a 24-item test are off by up to a third of a standard error."""
 
 MAX_ADAPTIVE_FACTORS = 9
 """Maximum number of latent dimensions with adaptive QMC quadrature (§41.11); latent correlation
@@ -175,8 +180,10 @@ class Quadrature:
         :meth:`gauss_hermite`, so the weights are positive and the EM structure (exact latent
         M-step, monotonicity, Oakes SEs) is unchanged (DESIGN.md §31). mirt's
         ``method = "QMCEM"`` instead moves its nodes every cycle, so the two agree up to QMC
-        error. Multidimensional ``Normal`` models only (not unidimensional, bifactor or two-tier
-        models).
+        error. Multidimensional ``Normal`` models with 2 to 6 factors only (not unidimensional,
+        bifactor or two-tier models). Six factors need at least 16,384 points, and more for tests
+        longer than about 40 items (65,536 for 60 to 90 items; DESIGN.md §31), where
+        :meth:`adaptive_qmc` is the alternative.
 
         The reweighting has finite variance only when the latent covariance is not much wider than
         the proposal (every eigenvalue of :math:`\boldsymbol\Sigma` below twice the proposal's).

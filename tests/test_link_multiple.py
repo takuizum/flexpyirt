@@ -12,7 +12,8 @@ from __future__ import annotations
 
 import dataclasses
 import warnings
-from typing import get_args
+from collections.abc import Sequence
+from typing import Any, get_args
 
 import numpy as np
 import pandas as pd
@@ -86,7 +87,7 @@ def test_exact_recovery(method: MultipleLinkMethod) -> None:
     np.testing.assert_allclose(got.constants["A"], [c[0] for c in constants], rtol=1e-9)
     np.testing.assert_allclose(got.constants["B"], [c[1] for c in constants], atol=1e-9)
     assert got.converged
-    if method in ("haebara", "stocking_lord"):
+    if method in ("haebara", "stocking_lord", "joint_haebara"):
         assert got.criterion < 1e-18
     if method in LIKELIHOOD_METHODS:
         # Weighted residual sum of squares, with weights of the order of the sample size.
@@ -253,3 +254,63 @@ def test_likelihood_errors() -> None:
     with pytest.raises(SpecificationError, match="free slope"):
         link_multiple(rasch, method="likelihood")
     assert link_multiple(rasch, method="mean_geometric_mean").converged
+
+
+ROBUST: list[dict[str, Any]] = [
+    {"loss": "power", "power": 1.0, "smoothing": 1e-3},
+    {"loss": "pseudo_huber", "huber_scale": 0.05},
+]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("options", ROBUST, ids=lambda o: str(o["loss"]))
+def test_joint_haebara_with_a_robust_loss(options: dict[str, Any]) -> None:
+    """Standard errors against central differences, and a drifted item against the squared loss."""
+
+    def run(forms: Sequence[FitResult], **loss: Any) -> MultipleLinkResult:
+        return link_multiple(
+            list(forms), method="joint_haebara", nodes=NODES, weights=WEIGHTS, tol=1e-12, **loss
+        )
+
+    def constants(*forms: FitResult) -> np.ndarray:
+        got = run(forms, **options)
+        return np.concatenate([got.constants["A"].to_numpy()[1:], got.constants["B"][1:]])
+
+    fits = list(_fits())
+    got = run(fits, **options)
+    assert got.converged and got.vcov is not None
+    np.testing.assert_allclose(np.sqrt(np.diag(got.vcov)), _numeric_se(constants, fits), rtol=1e-4)
+    parameters = {k: v for k, v in options.items() if k != "loss"}
+    for result in (got, got.links["form2"]):
+        assert (result.loss, result.loss_parameters) == (options["loss"], parameters)
+    assert f"{options['loss']} loss (" in got.summary()
+    assert f"{options['loss']} loss (" in got._repr_html_()
+
+    # One common item of the second form is one logit harder there.
+    truth = [(1.0, 0.0), (0.8, 0.3), (1.3, -0.4)]
+    forms = _exact_forms(truth)
+    item = "i4"
+    table = forms[1].parameters.set_index(["item", "param"])["estimate"]
+    a, d = float(table[item, "a"]), float(table[item, "d"])
+    forms[1] = _with_params(forms[1], {item: (a, d - a)})
+    error = [
+        np.max(np.abs(run(forms, **loss).constants[["A", "B"]].to_numpy() - np.array(truth)))
+        for loss in (options, {})
+    ]
+    # One of three common items drifted, so a robust loss cannot remove all of the error.
+    assert error[0] < 0.6 * error[1]
+
+
+@pytest.mark.slow
+def test_joint_haebara_errors() -> None:
+    fits = list(_fits())
+    for method in METHODS:
+        if method != "joint_haebara":
+            with pytest.raises(SpecificationError, match="needs method='joint_haebara'"):
+                link_multiple(fits, method=method, loss="power")
+    with pytest.raises(SpecificationError, match="Unknown loss"):
+        link_multiple(fits, method="joint_haebara", loss="huber")  # type: ignore[arg-type]
+    with pytest.raises(SpecificationError, match="huber_scale"):
+        link_multiple(fits, method="joint_haebara", loss="power", huber_scale=0.1)
+    with pytest.raises(SpecificationError, match="power must be"):
+        link_multiple(fits, method="joint_haebara", loss="power", power=3.0)

@@ -9,7 +9,8 @@ from typing import Any, Literal
 
 import pandas as pd
 
-from flexpyirt._names import require_str_names
+from flexpyirt._names import names_of, require_str_names
+from flexpyirt._values import to_float_array
 from flexpyirt.copulas import Copula, Frank
 from flexpyirt.errors import IdentificationError, SpecificationError
 from flexpyirt.items import (
@@ -36,7 +37,7 @@ from flexpyirt.latent import (
     NormalMixture,
     latent_param_names,
 )
-from flexpyirt.priors import PRIOR_TYPES, Prior
+from flexpyirt.priors import PRIOR_TYPES, InverseWishartPrior, ItemPrior, NormalPrior, Prior
 from flexpyirt.quadrature import (
     MAX_ADAPTIVE_FACTORS,
     MAX_FACTORS,
@@ -85,6 +86,10 @@ class Model:
     priors : tuple of (item, param, Prior)
         Prior distributions on item parameters from :meth:`prior` (applied across all groups;
         shared parameters are counted once and fixed parameters ignore their prior).
+    latent_priors : tuple of (group or None, param, Prior)
+        Priors on the groups' latent distributions from :meth:`latent_prior`, in the order given
+        (a later entry wins; DESIGN.md §53). ``None`` means every group; ``param`` is ``"mean"``
+        (every factor), ``"mean_<m>"`` or ``"covariance"``.
     factors : tuple of (factor, tuple of item names) or None
         Confirmatory loading pattern from :meth:`with_factors` for 2–9 dimensional models.
         ``None`` means unidimensional.
@@ -129,6 +134,7 @@ class Model:
     design_features: tuple[str, ...] = ()
     copulas: tuple[tuple[str, tuple[str, ...], Copula], ...] = ()
     exploratory: bool = False
+    latent_priors: tuple[tuple[str | None, str, Prior], ...] = ()
 
     def __post_init__(self) -> None:
         """Validate item names and group latent-distribution consistency."""
@@ -171,6 +177,8 @@ class Model:
             self._check_copulas()
         if self.exploratory:
             self._check_exploratory()
+        if self.latent_priors:
+            self._check_latent_priors()
 
     # ---- constructors ------------------------------------------------------------------------
 
@@ -358,7 +366,7 @@ class Model:
             return self.item_names
         if callable(items):
             return tuple(n for n in self.item_names if items(n))
-        chosen = tuple(str(i) for i in items)
+        chosen = tuple(names_of(items, what="items", noun="item"))
         unknown = [i for i in chosen if i not in self.item_names]
         if unknown:
             raise SpecificationError(f"Unknown items: {unknown}.")
@@ -551,7 +559,7 @@ class Model:
         Notes
         -----
         The default quadrature is a product grid for 2 or 3 factors; with 4 or more factors
-        :func:`~flexpyirt.fit` needs ``quadrature=Quadrature.qmc()`` (up to 5 factors) or
+        :func:`~flexpyirt.fit` needs ``quadrature=Quadrature.qmc()`` (up to 6 factors) or
         ``Quadrature.adaptive_qmc()`` (up to 9).
 
         Raises
@@ -594,8 +602,8 @@ class Model:
         resolved: list[tuple[str, tuple[str, ...]]] = []
         seen_factors: set[str] = set()
         assigned_all: set[str] = set()
-        for raw_name, selector in factors.items():
-            name = str(raw_name)
+        factors_names = names_of(factors, what="with_factors()", noun="factor")
+        for name, selector in zip(factors_names, factors.values(), strict=True):
             if not name.strip():
                 raise SpecificationError("Factor names must be non-empty strings.")
             if name in seen_factors:
@@ -904,8 +912,8 @@ class Model:
         seen = set(seen)
         resolved: list[tuple[str, tuple[str, ...]]] = []
         owner: dict[str, str] = {}
-        for raw_name, selector in specific.items():
-            name = str(raw_name)
+        specific_names = names_of(specific, what="specific", noun="factor")
+        for name, selector in zip(specific_names, specific.values(), strict=True):
             if not name.strip():
                 raise SpecificationError("Factor names must be non-empty strings.")
             if name in seen:
@@ -1004,8 +1012,8 @@ class Model:
         resolved: list[tuple[str, tuple[str, ...]]] = []
         seen: set[str] = set()
         assigned_all: set[str] = set()
-        for raw_name, selector in primary.items():
-            name = str(raw_name)
+        primary_names = names_of(primary, what="primary", noun="factor")
+        for name, selector in zip(primary_names, primary.values(), strict=True):
             if not name.strip():
                 raise SpecificationError("Factor names must be non-empty strings.")
             if name in seen:
@@ -1093,7 +1101,7 @@ class Model:
         covariates : iterable of str
             Names of the covariate columns, in order.
         """
-        names = tuple(str(c) for c in covariates)
+        names = tuple(names_of(covariates, what="with_latent_regression()", noun="covariate"))
         if not names:
             raise SpecificationError("with_latent_regression() needs at least one covariate.")
         return replace(self, latent_regression=names)
@@ -1185,7 +1193,7 @@ class Model:
         has no such restriction). A specific factor and a copula on the same items compete for
         the same residual dependence, so the dependence parameter of a testlet that covers most
         of a specific factor is poorly determined. Not supported: latent regression, item
-        designs and exploratory models.
+        designs, exploratory models, and estimation with :class:`MHRM` or :class:`SOMALA`.
 
         Parameters
         ----------
@@ -1213,9 +1221,10 @@ class Model:
             )
         if not testlets:
             raise SpecificationError("with_copula() needs at least one testlet.")
-        names = [str(name) for name in testlets]
+        names = names_of(testlets, what="with_copula()", noun="testlet")
         if isinstance(copula, Mapping):
-            families = {str(name): family for name, family in copula.items()}
+            family_names = names_of(copula, what="copula", noun="testlet")
+            families = dict(zip(family_names, copula.values(), strict=True))
             if set(families) != set(names):
                 raise SpecificationError(
                     f"copula must name every testlet exactly; got {sorted(families)} for "
@@ -1224,8 +1233,7 @@ class Model:
         else:
             families = dict.fromkeys(names, Frank() if copula is None else copula)
         resolved: list[tuple[str, tuple[str, ...], Copula]] = []
-        for raw_name, selector in testlets.items():
-            name = str(raw_name)
+        for name, selector in zip(names, testlets.values(), strict=True):
             if isinstance(selector, str):
                 raise SpecificationError(
                     f"Testlet {name!r} items must be an iterable of item names or a callable, "
@@ -1360,7 +1368,8 @@ class Model:
             )
         if design.empty:
             raise SpecificationError("design needs at least one item and one feature.")
-        values = design.to_numpy(dtype=float)
+        features = tuple(names_of(design.columns, what="design columns", noun="feature"))
+        values = to_float_array(design, what="design", columns=[f"Feature {f!r}" for f in features])
         if isinstance(design.index, pd.MultiIndex):
             if design.index.nlevels != 2:
                 raise SpecificationError(
@@ -1371,17 +1380,18 @@ class Model:
                     "param= is only for a design indexed by item; a (item, param) index names "
                     "the parameter of each row."
                 )
-            keys = [(str(item), str(p)) for item, p in design.index]
+            items = names_of(design.index.get_level_values(0), what="design index", noun="item")
+            params = design.index.get_level_values(1)
+            keys = [(item, str(p)) for item, p in zip(items, params, strict=True)]
         else:
             name = "d" if param is None else str(param)
-            keys = [(str(item), name) for item in design.index]
+            items = names_of(design.index, what="design index", noun="item")
+            keys = [(item, name) for item in items]
         rows = tuple(
             (item, p, tuple(float(v) for v in row))
             for (item, p), row in zip(keys, values, strict=True)
         )
-        return replace(
-            self, item_design=rows, design_features=tuple(str(c) for c in design.columns)
-        )
+        return replace(self, item_design=rows, design_features=features)
 
     def _check_item_design(self) -> None:
         """Raise unless the item design is valid for this model (DESIGN.md §39)."""
@@ -1417,6 +1427,9 @@ class Model:
         The groups are given either as keywords or as one positional mapping (insertion order),
         which suits many groups and labels that are not Python identifiers (DESIGN.md §26):
         ``with_groups({"ref": Normal.standard()} | {s: Normal.free() for s in schools})``.
+        A key that is not a ``str`` names the group ``str(key)`` (``1`` is the group ``"1"``), as
+        the labels in ``group=`` do; two keys with the same name, such as ``1`` and ``"1"``, raise
+        :class:`~flexpyirt.errors.SpecificationError` (§15.57).
 
         Every group uses the same latent family: ``Normal``, ``EmpiricalHistogram``,
         :class:`~flexpyirt.DavidianCurve` (same ``degree``) or :class:`~flexpyirt.NormalMixture`
@@ -1441,7 +1454,8 @@ class Model:
                 )
             if not isinstance(groups, Mapping):
                 raise SpecificationError("with_groups() expects a mapping of group name to latent.")
-            latents = {str(name): dist for name, dist in groups.items()}
+            names = names_of(groups, what="with_groups()", noun="group")
+            latents = dict(zip(names, groups.values(), strict=True))
         if len(latents) < 2:
             raise SpecificationError("with_groups() needs at least two groups.")
         for name, dist in latents.items():
@@ -1515,7 +1529,7 @@ class Model:
         self,
         *,
         param: str,
-        dist: Prior,
+        dist: ItemPrior,
         items: ItemSelector = None,
     ) -> Model:
         """Return a model with prior ``dist`` attached to ``param`` of the selected items.
@@ -1525,7 +1539,7 @@ class Model:
         across groups (same ``free_id``) is counted once, and a fixed parameter ignores its prior.
         Priors on latent-distribution parameters (``"mean"``, ``"var"``, ``"mean_*"``,
         ``"var_*"``, ``"cor_*"``, ``"phi_*"``, ``"rmean_*"``, ``"rvar_*"``, ``"logit_*"``) are not
-        supported.
+        set here; use :meth:`latent_prior`.
 
         Parameters
         ----------
@@ -1545,7 +1559,8 @@ class Model:
         latent_prefixes = ("mean_", "var_", "cor_", "phi_", "rmean_", "rvar_", "logit_")
         if param in ("mean", "var") or param.startswith(latent_prefixes):
             raise SpecificationError(
-                f"Priors on latent-distribution parameters ({param!r}) are not supported."
+                f"prior() is for item parameters, not {param!r}; use latent_prior() for the mean "
+                "and variance of a group's latent distribution."
             )
         chosen = self._select(items)
         if not chosen:
@@ -1562,6 +1577,146 @@ class Model:
         for item in chosen:
             new[(item, param)] = dist
         return replace(self, priors=tuple((i, p, d) for (i, p), d in new.items()))
+
+    def latent_prior(
+        self,
+        *,
+        mean: NormalPrior | Mapping[str, NormalPrior] | None = None,
+        covariance: InverseWishartPrior | None = None,
+        groups: Iterable[str] | None = None,
+    ) -> Model:
+        r"""Return a model with priors on the groups' latent means and variances (DESIGN.md §53).
+
+        The mean and the variance have independent priors, and either may be left out (that side is
+        then estimated by maximum likelihood):
+
+        .. math::
+            \mu_{gm}\sim N(m_m,s_m^2),\qquad \sigma_g^2\sim\mathcal{IW}(\nu_0,\Lambda_0).
+
+        :func:`~flexpyirt.fit` then finds the joint posterior mode (MAP) of
+        :math:`(\mu_g,\sigma_g^2)` and the item parameters, as for :meth:`prior`. The priors steady
+        the estimates of small groups. A prior on the mean also pulls the group differences towards
+        its center: when these are what you study, leave ``mean`` out or vary its strength.
+
+        A parameter that is not estimated ignores its prior, so a reference group fixed at
+        :math:`N(0,1)` is unaffected. A parameter that groups share (same ``free_id``) needs the
+        same prior in all of them, and it is counted once. Needs ``Normal`` latent distributions;
+        not available with bifactor, two-tier or exploratory models, latent regression, item
+        designs or testlet copulas. ``covariance`` needs a unidimensional model.
+
+        Parameters
+        ----------
+        mean : NormalPrior or mapping of factor name to NormalPrior, optional
+            Prior of the latent mean; one ``NormalPrior`` applies to every factor.
+        covariance : InverseWishartPrior, optional
+            Prior of the latent variance, e.g. ``InverseWishartPrior.from_mode(1.0, weight=5.0)``.
+        groups : iterable of str, optional
+            Groups the priors apply to (default: every group). Repeated calls set different priors
+            for different groups; a later call replaces only what it gives.
+
+        Examples
+        --------
+        >>> model = (
+        ...     Model.uniform(TwoPL(), items=items)
+        ...     .with_groups(ref=Normal.standard(), focal=Normal.free())
+        ...     .equal_across_groups()
+        ...     .latent_prior(
+        ...         mean=NormalPrior(0.0, 1.0),
+        ...         covariance=InverseWishartPrior.from_mode(1.0, weight=5.0),
+        ...     )
+        ... )
+        """
+        if mean is None and covariance is None:
+            raise SpecificationError("latent_prior() needs mean=, covariance= or both.")
+        entries: list[tuple[str, Prior]] = []
+        if isinstance(mean, Mapping):
+            names = names_of(mean, what="mean=", noun="factor")
+            unknown = [n for n in names if n not in self.factor_names]
+            if unknown or not names or not self.is_multidimensional:
+                raise SpecificationError(
+                    f"latent_prior(mean=) names unknown factors {unknown}; the model's factors are "
+                    f"{list(self.factor_names) if self.is_multidimensional else []}. Pass one "
+                    "NormalPrior for every factor, or call with_factors() first."
+                )
+            entries.extend(
+                (f"mean_{self.factor_names.index(name) + 1}", dist)
+                for name, dist in zip(names, mean.values(), strict=True)
+            )
+        elif mean is not None:
+            entries.append(("mean", mean))
+        for _, mean_prior in entries:
+            if not isinstance(mean_prior, NormalPrior):
+                raise SpecificationError(
+                    f"The prior of a latent mean must be a NormalPrior, got {mean_prior!r}."
+                )
+        if covariance is not None:
+            if not isinstance(covariance, InverseWishartPrior):
+                raise SpecificationError(
+                    "The prior of a latent variance must be an InverseWishartPrior, got "
+                    f"{covariance!r}."
+                )
+            entries.append(("covariance", covariance))
+        chosen: list[str | None] = [None]
+        if groups is not None:
+            if isinstance(groups, str):
+                raise SpecificationError(
+                    f"groups must be an iterable of group names, not a str; use [{groups!r}]."
+                )
+            chosen = list(names_of(groups, what="groups=", noun="group"))
+            if not chosen:
+                raise SpecificationError("latent_prior() selected no groups.")
+        added = tuple((g, param, dist) for g in chosen for param, dist in entries)
+        return replace(self, latent_priors=(*self.latent_priors, *added))
+
+    def latent_priors_of(self, group: str) -> dict[str, Prior]:
+        """Return the priors of ``group`` by table row (``mean``, ``mean_1``, ``var``)."""
+        n_factors = self.n_factors
+        out: dict[str, Prior] = {}
+        for name, param, dist in self.latent_priors:
+            if name is not None and name != group:
+                continue
+            if param == "covariance":
+                out["var"] = dist
+            elif param == "mean" and self.is_multidimensional:
+                out.update({f"mean_{m}": dist for m in range(1, n_factors + 1)})
+            else:
+                out[param] = dist
+        return out
+
+    def latent_prior_obstacle(self) -> str | None:
+        """Return why this model cannot have latent-distribution priors, or ``None`` (§53)."""
+        reasons = (
+            (self.exploratory, "exploratory models"),
+            (self.is_reduced, "bifactor and two-tier models"),
+            (self.has_latent_regression, "a latent regression"),
+            (self.has_item_design, "an item design"),
+            (self.has_copulas, "testlet copulas"),
+            (
+                self.is_empirical_histogram or self.is_davidian or self.is_mixture,
+                "latent distributions other than Normal",
+            ),
+        )
+        return next((what for holds, what in reasons if holds), None)
+
+    def _check_latent_priors(self) -> None:
+        """Raise unless the latent-distribution priors are supported (DESIGN.md §53)."""
+        obstacle = self.latent_prior_obstacle()
+        if obstacle is not None:
+            raise SpecificationError(
+                f"latent_prior() is not supported with {obstacle} (DESIGN.md §53)."
+            )
+        groups = [g for g, _ in self.resolved_groups()]
+        unknown = sorted({g for g, _, _ in self.latent_priors if g is not None} - set(groups))
+        if unknown:
+            raise SpecificationError(
+                f"latent_prior() names unknown groups {unknown}; the model's groups are {groups}. "
+                "Call with_groups() before latent_prior(groups=...)."
+            )
+        if self.is_multidimensional and any(p == "covariance" for _, p, _ in self.latent_priors):
+            raise SpecificationError(
+                "latent_prior(covariance=) is supported for unidimensional models only so far; "
+                "with factors, only mean= is available (DESIGN.md §53)."
+            )
 
     def parameter_table(
         self, data: Any, *, group: Any = None, item_names: Iterable[str] | None = None

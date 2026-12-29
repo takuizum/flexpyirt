@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import time
-import warnings
 from dataclasses import replace
 from typing import Any, Literal
 
@@ -24,8 +23,10 @@ from flexpyirt._compile import (
 )
 from flexpyirt._core import _expand
 from flexpyirt._precision import check_precision, full_precision, x64_enabled
+from flexpyirt._warnings import warn_user
 from flexpyirt.errors import (
     ConvergenceWarning,
+    FixedLatentWarning,
     FlexpyirtWarning,
     HeywoodWarning,
     SpecificationError,
@@ -64,7 +65,7 @@ START_TIE_TOL = 1e-6
 START_TIE_RTOL = 1e-10
 """Relative log-posterior difference below which two multi-start solutions are ties."""
 
-_STATIC_EM_ARGS = ("max_iter", "n_newton", "unconstrained", "mixture", "on_iteration")
+_STATIC_EM_ARGS = ("max_iter", "n_newton", "unconstrained", "mixture", "on_iteration", "track")
 _em = jax.jit(_core.em, static_argnames=_STATIC_EM_ARGS)
 _squarem = jax.jit(_core.squarem, static_argnames=_STATIC_EM_ARGS)
 _anderson = jax.jit(_core.anderson, static_argnames=_STATIC_EM_ARGS)
@@ -79,6 +80,60 @@ _score_cluster_cross_product = jax.jit(
     _robust_se.score_cluster_cross_product, static_argnames=("n_clusters",)
 )
 _prior_curvature = jax.jit(lambda prob, eta: -jax.hessian(lambda e: _core.log_prior(prob, e))(eta))
+
+
+def _warn_fixed_latent(spec: Model, table: pd.DataFrame) -> None:
+    """Warn when fixed items set the scale but the reference group's moments stay fixed (§52).
+
+    An item counts as fixed when :meth:`Model.fix` fixed one of its intercepts and ``table`` has
+    none of its slopes free. Models that cannot free the moments this way are not checked.
+    """
+    if (
+        not spec.fixed
+        or spec.is_empirical_histogram  # the constraints are dropped automatically (§15.34)
+        or spec.is_reduced
+        or spec.exploratory
+        or spec.has_latent_regression
+        or spec.has_item_design
+    ):
+        return
+    user_fixed = {(item, param) for item, param, _ in spec.fixed}
+    rows = table[table["group"] == spec.resolved_groups()[0][0]]
+    factors: set[int] = set()
+    for name, item_model in spec.items:
+        kernel = spec.item_kernel(item_model)
+        if not any((name, p) in user_fixed for p in kernel.intercept_params):
+            continue
+        item = rows[rows["item"] == name]
+        slopes = item[item["param"].isin(kernel.slope_params)]
+        if slopes["free"].any():
+            continue
+        factors.update(m for m in spec.item_factors(name) if (slopes["value"] != 0).any())
+    if not factors:
+        return
+    latent = rows[rows["item"] == LATENT_ITEM]
+    multi = spec.is_multidimensional
+    names = [
+        f"{moment}_{m + 1}" if multi else moment
+        for m in sorted(factors)
+        for moment in ("mean", "var")
+    ]
+    held = latent[latent["param"].isin(names) & ~latent["free"]]
+    if held.empty:
+        return
+    values = ", ".join(f"{p}={v:g}" for p, v in zip(held["param"], held["value"], strict=True))
+    if spec.is_multigroup:
+        hint = "give that group Normal.free() in with_groups()"
+    elif multi:
+        hint = "set free=True on those rows of parameter_table() and pass it as table="
+    else:
+        hint = "use with_latent(Normal.free())"
+    warn_user(
+        f"Item parameters are fixed, but the latent distribution of the reference group is held "
+        f"at {values}. Fixed items already set the scale: to estimate the population, {hint}. "
+        "If the fixed moments are intended, filter FixedLatentWarning.",
+        FixedLatentWarning,
+    )
 
 
 @full_precision
@@ -101,6 +156,7 @@ def fit(
     key: jax.Array | None = None,
     progress: bool = True,
     verbose: bool | int = False,
+    track: Literal["params"] | None = None,
 ) -> FitResult:
     r"""Estimate an IRT model by MMLE or MAP with Bock–Aitkin EM.
 
@@ -118,10 +174,14 @@ def fit(
     spec : Model
         Model specification.
     data : DataFrame or array-like
-        Responses (persons × items) coded ``0..K-1``; NaN is missing (MAR). Columns must be
-        exactly the model's items.
+        Responses (persons × items) coded ``0..K-1``; NaN, None and NA are missing (MAR).
+        Numeric strings are read as numbers; any other cell raises
+        :class:`~flexpyirt.errors.SpecificationError`. Columns must be exactly the model's items.
     group : array-like, optional
-        Group label of each row for a multiple-group model (see ``Model.with_groups``).
+        Group label of each row for a multiple-group model (see ``Model.with_groups``). A label
+        belongs to the group named ``str(label)``, so integer labels are accepted. Different
+        labels with the same name (``1`` and ``"1"``) and missing labels raise
+        :class:`~flexpyirt.errors.SpecificationError`.
     table : DataFrame, optional
         Edited parameter table from ``spec.parameter_table(data)``; takes precedence over
         ``spec``.
@@ -132,15 +192,16 @@ def fit(
         Metropolis–Hastings Robbins–Monro estimation (Cai, 2010; DESIGN.md §42), which needs
         ``key`` and supports multidimensional normal models (one or more groups) with 2PL, GRM
         and GPCM items, or :class:`SOMALA` for stochastic optimisation by MALA with minibatches
-        (Oka, Chen & Moustaki, 2025; DESIGN.md §46) under the same conditions. With MH-RM and
-        SOMALA, ``quadrature`` is the quadrature of the result (its ``loglik``,
-        scores and other methods; default: the product grid for up to 3 factors,
+        (Oka, Chen & Moustaki, 2025; DESIGN.md §46) under the same conditions. Neither
+        supports testlet copulas (:meth:`Model.with_copula`). With MH-RM and SOMALA,
+        ``quadrature`` is the quadrature of the result (its ``loglik``, scores and other methods;
+        default: the product grid for up to 3 factors,
         :meth:`Quadrature.qmc` for 4–5 and :meth:`Quadrature.adaptive_qmc` beyond) and
         ``se`` is ``"louis"`` (the default ``"oakes"`` is read as ``"louis"``) or ``None``.
     quadrature : Quadrature, optional
         Quadrature grid (default: 61 points on [-6, 6] for 1 factor, 31 per dimension for 2
         factors, and 15 per dimension for 3 factors, matching mirt's defaults). With BA-EM and
-        a model with more factors there is no default: pass :meth:`Quadrature.qmc` (up to 5
+        a model with more factors there is no default: pass :meth:`Quadrature.qmc` (up to 6
         factors) or :meth:`Quadrature.adaptive_qmc` (up to 9).
     se : {"oakes", "hessian", "sandwich", "crossprod", "louis"} or None
         Standard-error method, or ``None`` to skip. ``"louis"`` is only for ``method=MHRM()``
@@ -167,8 +228,9 @@ def fit(
         is a valid variance estimate only for frequency weights (repeated rows), not for sampling
         weights; a ``FlexpyirtWarning`` says so. Use ``se="sandwich"`` for sampling weights.
     cluster : array-like, optional
-        Cluster label of each row (for example the school), any hashable values, for the
-        cluster-robust sandwich (requires ``se="sandwich"``). The weighted scores
+        Cluster label of each row (for example the school), any hashable values of one type
+        (``1`` mixed with ``"1"`` or ``1.0`` is an error), for the cluster-robust sandwich
+        (requires ``se="sandwich"``). The weighted scores
         :math:`w_i s_i` are summed within each cluster, :math:`u_c=\sum_{i\in c}w_i s_i`, and
         the middle matrix is :math:`\frac{G}{G-1}\sum_c u_c u_c^\top` over the :math:`G`
         clusters (Binder, 1983; Williams, 2000). At least two clusters are required. Clusters
@@ -212,6 +274,13 @@ def fit(
         acceptance, largest change). Without a handler configured, the lines go to
         ``sys.stderr``. Independent of ``progress``; the estimates are the same either way, and
         ``0`` and ``1`` run the same compiled EM program (DESIGN.md §50).
+    track : {"params"} or None, default None
+        ``"params"`` keeps the free-parameter vector after every iteration (BA-EM), MH-RM cycle
+        or SOMALA epoch in :attr:`FitResult.trace`, one row per row of ``history``, to see which
+        parameters are still moving. With ``BAEM`` the device holds a buffer of ``max_iter`` rows
+        of the free parameters, so it raises :class:`SpecificationError` above 256 MiB, and for
+        ``EmpiricalHistogram``, ``n_starts > 1``, adaptive QMC and item designs. The estimates
+        are the same either way (DESIGN.md §51).
 
     Returns
     -------
@@ -238,6 +307,12 @@ def fit(
     """
     check_precision()
     _progress.check_progress(progress)
+    if track not in (None, "params"):
+        raise SpecificationError(f"track must be None or 'params', got {track!r}.")
+    if track is not None and not isinstance(method, (BAEM, MHRM, SOMALA, type(None))):
+        raise SpecificationError(
+            "track='params' is available for method=BAEM(), MHRM() and SOMALA() only."
+        )
     if isinstance(method, (MHRM, SOMALA)):
         return _fit_mhrm(
             spec,
@@ -254,6 +329,7 @@ def fit(
             n_starts=n_starts,
             key=key,
             progress=progress,
+            track=track is not None,
         )
     if se == "louis":
         raise SpecificationError(
@@ -292,6 +368,8 @@ def fit(
             "(DESIGN.md §39)."
         )
     method = BAEM() if method is None else method
+    if track is not None:
+        _check_em_trace(spec, method, n_starts=n_starts, quadrature=quadrature)
     if n_starts > 1 and method.warmup_dtype is not None:
         raise SpecificationError(
             "fit(n_starts > 1) does not support BAEM(warmup_dtype=...); the starts are estimated "
@@ -316,14 +394,14 @@ def fit(
         covariates=covariates,
     )
     final_table = prep.table
+    _warn_fixed_latent(spec, final_table)
     if prep.weights is not None and se in ("oakes", "hessian", "crossprod"):
-        warnings.warn(
+        warn_user(
             f"se={se!r} with weights= estimates the inverse information of the weighted "
             "log-likelihood. That is a valid variance estimate only when the weights are "
             "frequencies (repeated rows); under sampling weights use se='sandwich' (the "
             "design-based sandwich, optionally with cluster=).",
             FlexpyirtWarning,
-            stacklevel=2,
         )
     if quadrature.kind == "adaptive_qmc":
         from flexpyirt import _adaptive
@@ -353,6 +431,10 @@ def fit(
         covariates=prep.covariates,
     )
     problem = compiled.problem
+    if track is not None:
+        _check_trace_size(
+            method.max_iter, int(compiled.eta0.shape[0]), np.dtype(problem.nodes.dtype)
+        )
     if _verbose.enabled(_verbose.INFO):
         _verbose.info(
             f"fit: {prep.y.shape[0]} respondents, {prep.y.shape[1]} items, "
@@ -379,7 +461,9 @@ def fit(
     starts = None
     n_warmup_iter = 0
     if n_starts == 1:
-        out, n_warmup_iter = _run_em(problem, compiled.eta0, method, progress=progress)
+        out, n_warmup_iter = _run_em(
+            problem, compiled.eta0, method, progress=progress, track=track is not None
+        )
     else:
         assert key is not None
         with _progress.progress_line(f"{n_starts} starts", enabled=progress) as line:
@@ -423,7 +507,9 @@ def fit(
             covariates=prep.covariates,
         )
         problem = compiled.problem
-        out, n_warmup_iter = _run_em(problem, np.asarray(out.eta), method, progress=progress)
+        out, n_warmup_iter = _run_em(
+            problem, np.asarray(out.eta), method, progress=progress, track=track is not None
+        )
     return _finish(
         spec,
         prep,
@@ -432,10 +518,10 @@ def fit(
         method=method,
         quadrature=quadrature,
         se=se,
-        stacklevel=3,
         starts=starts,
         n_warmup_iter=n_warmup_iter,
         progress=progress,
+        track=track is not None,
     )
 
 
@@ -455,6 +541,7 @@ def _fit_mhrm(
     n_starts: int,
     key: Any,
     progress: bool,
+    track: bool = False,
 ) -> FitResult:
     """Fit by MH-RM (DESIGN.md §42) or SOMALA (§46).
 
@@ -475,6 +562,7 @@ def _fit_mhrm(
         covariates=covariates,
     )
     _mhrm.check_mhrm(spec, prep, n_starts=n_starts, se=se, key=key, name=type(method).__name__)
+    _warn_fixed_latent(spec, prep.table)
     free_rows = prep.table[prep.table["free"]].drop_duplicates("free_id")
     eta0 = np.zeros(int(free_rows["free_id"].max()) + 1 if len(free_rows) else 0)
     eta0[free_rows["free_id"].to_numpy(dtype=int)] = free_rows["value"].to_numpy(dtype=float)
@@ -489,6 +577,7 @@ def _fit_mhrm(
             key=key,
             progress=progress,
             data_start=table is None,
+            track=track,
         )
     return _mhrm.fit_mhrm(
         spec,
@@ -499,6 +588,7 @@ def _fit_mhrm(
         eta0=eta0,
         key=key,
         progress=progress,
+        track=track,
     )
 
 
@@ -662,7 +752,7 @@ def _fit_tables(
         **_run_options(method),
     )
     return [
-        _finish(spec, p, prob, out, method=method, quadrature=quadrature, se=se, stacklevel=3)
+        _finish(spec, p, prob, out, method=method, quadrature=quadrature, se=se)
         for p, prob, out in zip(preps, problems, runs, strict=True)
     ]
 
@@ -676,17 +766,17 @@ def _finish(
     method: BAEM,
     quadrature: Quadrature,
     se: SEMethod | None,
-    stacklevel: int,
     starts: pd.DataFrame | None = None,
     n_warmup_iter: int = 0,
     progress: bool = False,
+    track: bool = False,
 ) -> FitResult:
     """Turn one EM run into a :class:`FitResult`: warnings, standard errors and the tables."""
     final_table = prep.table
     eta = np.asarray(out.eta)
     if spec.exploratory:
         eta = _reflect_exploratory(eta, final_table, spec)
-        _warn_weak_anchors(eta, final_table, spec, stacklevel=stacklevel + 1)
+        _warn_weak_anchors(eta, final_table, spec)
     converged = bool(out.converged)
     n_iter = int(out.n_iter)
     n_em_evaluations = int(out.n_em_evaluations)
@@ -703,10 +793,9 @@ def _finish(
                 else ""
             )
         )
-        warnings.warn(
+        warn_user(
             f"EM did not converge in {method.max_iter} iterations (tol={method.tol}{extra}).",
             ConvergenceWarning,
-            stacklevel=stacklevel,
         )
     elif (
         method.squarem
@@ -714,12 +803,11 @@ def _finish(
         and n_iter > 0
         and n_fallbacks / n_iter > SQUAREM_FALLBACK_WARN_RATE
     ):
-        warnings.warn(
+        warn_user(
             f"SQUAREM fell back to plain EM frequently ({n_fallbacks}/{n_iter} iterations; "
             f"safeguard intervened {n_safeguards} times); consider plain EM "
             "(BAEM(squarem=False)).",
             ConvergenceWarning,
-            stacklevel=stacklevel,
         )
 
     vcov = None
@@ -777,6 +865,8 @@ def _finish(
     if spec.is_mixture:
         _warn_mixture_degenerate(params, spec, quadrature)
 
+    from flexpyirt._mhrm import _trace_frame
+
     history = pd.DataFrame(
         {
             "iter": np.arange(1, n_iter + 1),
@@ -808,6 +898,13 @@ def _finish(
         _n_clusters=prep.n_clusters if se == "sandwich" else None,
         _starts=starts,
         _n_warmup_iter=n_warmup_iter,
+        _trace=(
+            _trace_frame(
+                list(np.asarray(out.eta_history)[:n_iter]), params, history["iter"].to_numpy()
+            )
+            if track and out.eta_history is not None
+            else None
+        ),
     )
 
 
@@ -849,9 +946,7 @@ def _reflect_exploratory(eta: np.ndarray, table: pd.DataFrame, spec: Model) -> n
     return out
 
 
-def _warn_weak_anchors(
-    eta: np.ndarray, table: pd.DataFrame, spec: Model, *, stacklevel: int
-) -> None:
+def _warn_weak_anchors(eta: np.ndarray, table: pd.DataFrame, spec: Model) -> None:
     """Warn when an anchor's own slope is near 0 (weak orientation; DESIGN.md §41.2)."""
     slopes = _slope_matrix(eta, table, spec)
     col_of = {name: j for j, name in enumerate(spec.item_names)}
@@ -861,17 +956,53 @@ def _warn_weak_anchors(
         if abs(slopes[col_of[item], m]) < _WEAK_ANCHOR_SLOPE
     ]
     if weak:
-        warnings.warn(
+        warn_user(
             "Anchor items with a slope near 0 on their own factor identify the orientation of "
             f"the exploratory solution weakly: {', '.join(weak)}. Consider other anchors "
             "(with_exploratory_factors(..., anchors=...)).",
             FlexpyirtWarning,
-            stacklevel=stacklevel,
+        )
+
+
+_TRACE_MAX_BYTES = 256 * 2**20
+"""Largest ``max_iter × n_free`` trace buffer of ``fit(track='params')`` (§51.7)."""
+
+
+def _check_em_trace(
+    spec: Model, method: BAEM, *, n_starts: int, quadrature: Quadrature | None
+) -> None:
+    """Reject the BA-EM fits that ``track='params'`` does not cover (DESIGN.md §51.7e)."""
+    if spec.is_empirical_histogram:
+        why = "an EmpiricalHistogram latent distribution"
+    elif n_starts > 1:
+        why = "n_starts > 1"
+    elif quadrature is not None and quadrature.kind == "adaptive_qmc":
+        why = "adaptive QMC quadrature"
+    elif spec.has_item_design:
+        why = "a model with an item design"
+    else:
+        return
+    raise SpecificationError(f"track='params' is not available with {why} (DESIGN.md §51.7).")
+
+
+def _check_trace_size(max_iter: int, n_free: int, dtype: np.dtype[Any]) -> None:
+    """Raise when the ``(max_iter, n_free)`` trace buffer would exceed ``_TRACE_MAX_BYTES``."""
+    size = max_iter * n_free * dtype.itemsize
+    if size > _TRACE_MAX_BYTES:
+        raise SpecificationError(
+            f"track='params' needs a buffer of max_iter x n_free = {max_iter} x {n_free} "
+            f"values ({size / 2**20:.0f} MiB) on the device, above the {_TRACE_MAX_BYTES // 2**20} "
+            "MiB limit; lower max_iter (BAEM(max_iter=...)) or do not track (DESIGN.md §51.7)."
         )
 
 
 def _run_em(
-    problem: _core.CompiledProblem, eta0: np.ndarray, method: BAEM, *, progress: bool = False
+    problem: _core.CompiledProblem,
+    eta0: np.ndarray,
+    method: BAEM,
+    *,
+    progress: bool = False,
+    track: bool = False,
 ) -> tuple[_core.EMResult, int]:
     """Run EM, SQUAREM or Anderson EM after an optional reduced-precision warmup (DESIGN.md §29).
 
@@ -884,9 +1015,13 @@ def _run_em(
     iterations on one status line (DESIGN.md §33). With ``method.e_step_dtype`` the iterations
     run on a copy of ``problem`` whose E-step contractions use that 16-bit dtype, and the
     log-likelihood and log posterior are recomputed on ``problem`` at the result (DESIGN.md §44).
+
+    Where :func:`_core.with_moments` allows it, the item models linear in the latent traits run
+    on their moments instead of the expected-count table (DESIGN.md §4.2); if an item then ends
+    too steep for that form, the run is repeated from the same start with the table.
     """
     if method.e_step_dtype is not None:
-        return _run_em_reduced_e_step(problem, eta0, method, progress=progress), 0
+        return _run_em_reduced_e_step(problem, eta0, method, progress=progress, track=track), 0
     runner = _squarem if method.squarem else (_anderson if method.anderson else _em)
     label = "SQUAREM" if method.squarem else ("Anderson EM" if method.anderson else "EM")
     options: dict[str, Any] = {
@@ -922,28 +1057,39 @@ def _run_em(
                 eh_w = eh_w / eh_w.sum(axis=1, keepdims=True)
                 start_problem = _core._with_eh_weights(problem, jnp.asarray(eh_w))
         else:
-            warnings.warn(
+            warn_user(
                 f"The {method.warmup_dtype} warmup returned non-finite values after "
                 f"{n_warmup_iter} iterations; it was discarded and EM restarted from the "
                 "starting values in float64.",
                 FlexpyirtWarning,
-                stacklevel=3,
             )
-    out = _run_reported(
-        runner,
-        start_problem,
-        start,
-        label=label,
-        method=method,
-        tol=method.tol,
-        progress=progress,
-        options=options,
-    )
+    if track:
+        options["track"] = True
+    by_moments = _core.with_moments(start_problem)
+    for candidate in (by_moments, start_problem) if by_moments is not None else (start_problem,):
+        out = _run_reported(
+            runner,
+            candidate,
+            start,
+            label=label,
+            method=method,
+            tol=method.tol,
+            progress=progress,
+            options=options,
+        )
+        if candidate is not by_moments or _core.moments_reliable(candidate, out.eta):
+            break
+        _verbose.info("an item is too steep for the moment form; EM restarts with expected counts")
     return out, n_warmup_iter
 
 
 def _run_em_reduced_e_step(
-    problem: _core.CompiledProblem, eta0: np.ndarray, method: BAEM, *, progress: bool
+    problem: _core.CompiledProblem,
+    eta0: np.ndarray,
+    method: BAEM,
+    *,
+    progress: bool,
+    track: bool = False,
 ) -> _core.EMResult:
     """EM with 16-bit E-step contractions (``BAEM(e_step_dtype=...)``, DESIGN.md §44).
 
@@ -953,12 +1099,11 @@ def _run_em_reduced_e_step(
     from flexpyirt.experimental._warnings import ExperimentalWarning
 
     assert method.e_step_dtype is not None
-    warnings.warn(
+    warn_user(
         f"BAEM(e_step_dtype={method.e_step_dtype!r}) is experimental: the E-step keeps about 3 "
         "significant digits, so the estimates differ from a full-precision fit by about "
         f"{'1e-3' if method.e_step_dtype == 'float16' else '1e-2'} (DESIGN.md §44).",
         ExperimentalWarning,
-        stacklevel=4,
     )
     runner = _squarem if method.squarem else (_anderson if method.anderson else _em)
     label = "SQUAREM" if method.squarem else ("Anderson EM" if method.anderson else "EM")
@@ -976,6 +1121,7 @@ def _run_em_reduced_e_step(
             "n_newton": method.m_step_newton_steps,
             "unconstrained": method.m_step_scale == "unconstrained",
             "mixture": method.asymptote_m_step == "mixture",
+            **({"track": True} if track else {}),
         },
     )
     full = _core._with_eh_weights(problem, out.eh_weights) if problem.latent.is_eh else problem
@@ -1155,13 +1301,12 @@ def _warn_copula_bounds(params: pd.DataFrame, spec: Model) -> None:
             rows["group"][at_bound], rows["param"][at_bound], estimate[at_bound], strict=True
         )
     ]
-    warnings.warn(
+    warn_user(
         f"Dependence parameters at a bound: {', '.join(labels)}. At the lower bound the testlet "
         "is locally independent (or its dependence is negative, which these copulas cannot "
         "represent); the standard errors of delta and Kendall's tau are then not valid. "
         "Consider dropping the testlet from with_copula().",
         HeywoodWarning,
-        stacklevel=3,
     )
 
 
@@ -1200,13 +1345,12 @@ def _warn_heywood(params: pd.DataFrame, spec: Model) -> None:
             flagged["group"], flagged["item"], flagged["param"], flagged["estimate"], strict=True
         )
     ]
-    warnings.warn(
+    warn_user(
         f"Boundary (Heywood) solution for items {sorted(set(flagged['item']))}: "
         f"{', '.join(labels)}. A parameter within {HEYWOOD_BOUND_TOL} of a finite bound "
         f"or a slope beyond ±{HEYWOOD_MAX_SLOPE} is weakly identified by the data; consider "
         "fixing it (e.g. g=0 or u=1), relaxing its bounds/prior, or using a simpler item model.",
         HeywoodWarning,
-        stacklevel=3,
     )
 
 
@@ -1240,14 +1384,13 @@ def _warn_nominal_degenerate(
             labels.append(f"{item}: |a|={slope:.3g}, max|ak|,|d|={largest:.4g}{where}")
             items.add(str(item))
     if labels:
-        warnings.warn(
+        warn_user(
             f"Degenerate nominal items {sorted(items)}: {'; '.join(labels)}. A slope below "
             f"{NOMINAL_MIN_SLOPE} leaves the scoring coefficients unidentified, and scoring "
             f"coefficients or intercepts beyond ±{NOMINAL_MAX_PARAM} indicate diverging "
             "categories; check for sparse categories, consider other starting values, fix the "
             "scoring coefficients (e.g. ak_k = k, the GPCM), or use a simpler item model.",
             HeywoodWarning,
-            stacklevel=4,
         )
 
 
@@ -1313,14 +1456,13 @@ def _warn_mixture_degenerate(params: pd.DataFrame, spec: Model, quadrature: Quad
                 ):
                     issues.append(f"{where}components {c + 1} and {c2 + 1} coincide")
     if issues:
-        warnings.warn(
+        warn_user(
             "Degenerate normal-mixture solution: "
             + "; ".join(issues)
             + ". The mixture is not identified there (a component can be dropped or its "
             "parameters are not determined by the data); try other starting values (means=, "
             "variances=, weights=) or fewer components.",
             HeywoodWarning,
-            stacklevel=3,
         )
 
 
@@ -1330,10 +1472,9 @@ def _invert_information(info: np.ndarray) -> np.ndarray:
     try:
         chol = np.linalg.cholesky(sym)
     except np.linalg.LinAlgError:
-        warnings.warn(
+        warn_user(
             "The information matrix is not positive definite; standard errors are NaN.",
             FlexpyirtWarning,
-            stacklevel=3,
         )
         return np.full_like(sym, np.nan)
     inv_chol = np.linalg.inv(chol)
@@ -1360,10 +1501,9 @@ def _check_eh_reference_moments(problem: _core.CompiledProblem, w_ref: np.ndarra
     if lat.standardize_var:
         bad = bad or abs(second - 1.0) > tol
     if bad:
-        warnings.warn(
+        warn_user(
             "The reference group's empirical histogram does not meet its identification "
             f"constraints (sum={np.sum(w_ref):.10g}, mean={mean:.3g}, E[theta^2]={second:.10g}); "
             "the moment-constrained M-step did not converge. Widen the quadrature range.",
             ConvergenceWarning,
-            stacklevel=3,
         )

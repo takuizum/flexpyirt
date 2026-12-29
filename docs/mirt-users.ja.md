@@ -92,7 +92,7 @@ res.m2(data, group=group)
 | `SE.type = "sandwich"` / `"crossprod"` | `se="sandwich"` / `se="crossprod"`。ほかに `se="hessian"` |
 | `SE = FALSE`（mirt の既定） | `se=None` |
 | `verbose = TRUE` | `progress=True`（既定） |
-| `method = "MHRM"`（`SE.type = "MHRM"`） | `method=MHRM()` と `key=jax.random.key(0)`（`se="louis"`）。多次元モデルのみ |
+| `method = "MHRM"`（`SE.type = "MHRM"`） | `method=MHRM()` と `key=jax.random.key(0)`（`se="louis"`）。多次元モデルのみ。mirt の停止規則は `MHRM(stopping="absolute")` |
 | `method = "QMCEM"` | `quadrature=Quadrature.qmc()`（節点が固定なので、結果は準モンテカルロ誤差の範囲で一致する）または `Quadrature.adaptive_qmc()` |
 
 ## 結果
@@ -102,7 +102,7 @@ res.m2(data, group=group)
 | `coef(mod, simplify = TRUE)$items` | `res.items`（列 `a`、`d`、… と `a_se`、`d_se`、…） |
 | `coef(mod, IRTpars = TRUE)` | `res.items` の `b` / `b1`、`b2`、… の列（デルタ法の `b_se` つき） |
 | `coef(mod)$GroupPars` | `res.latent`（`mean`、`var` や因子の `cor_12`、標準誤差つき） |
-| `logLik(mod)`、`extract.mirt(mod, "AIC")` | `res.loglik`、`res.aic`、`res.bic`、`res.n_params` |
+| `logLik(mod)`、`extract.mirt(mod, "AIC")` | `res.loglik`、`res.aic`、`res.sabic`、`res.hq`、`res.bic`、`res.n_params` |
 | `summary(mod)`、`mod` の表示 | `res.summary()`、`print(res)` |
 | `summary(mod, rotate = "oblimin")` | `res.loadings(rotation="oblimin")` |
 | `coef(mod, rotate = "oblimin")`、`fscores(mod, rotate = )` | `res.rotate("oblimin")` のあと `.score(data)` |
@@ -165,10 +165,11 @@ res.m2(data, group=group)
   違う。
 - mirt の **`dentype = "mixture-k"`** は、既定ではクラスごとに項目パラメータをもつ混合 IRT モデルである。`NormalMixture` は
   項目パラメータが 1 組のモデルである。
-- **`M2()`** は、3PL / 4PL と GPCM の項目、多母集団、欠測のある場合に違う。flexpyirt は厳密な導関数と重みを使う。
+- 古い mirt（1.48.5 まで）の **`M2()`** は、自由な潜在パラメータ、多母集団、欠測のある場合に違う。flexpyirt は厳密な導関数と
+  重みを使う。mirt 1.49 とは一致する。
 - **経験ヒストグラム**は flexpyirt では標準化するので、固定した項目がなくても尺度が識別される。
 
 ## flexpyirt にないもの
 
-MCEM と QMCEM による推定、`mixedmirt()`（変量効果を含む説明的 IRT）、認知診断モデル、上に挙げた以外の項目
+MCEM による推定（QMCEM には上の準モンテカルロ求積が対応する）、`mixedmirt()`（変量効果を含む説明的 IRT）、認知診断モデル、上に挙げた以外の項目
 モデル（5PL、nested logit、理想点モデルなど）。独自の項目モデルは Python で書ける（[ユーザーガイド](guide.ja.md#20-ユーザー定義の項目モデル)）。

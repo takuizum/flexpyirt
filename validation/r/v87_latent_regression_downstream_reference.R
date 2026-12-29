@@ -5,8 +5,10 @@
 # committed.
 #
 # One case: 2PL, 10 items, N = 1000, theta_i ~ N(0.6 x1 - 0.8 x2, 1), x1 ~ N(0, 1),
-# x2 ~ Bernoulli(0.5), complete data; mirt(covdata =, formula = ~ x1 + x2) with 61 points on
-# [-6, 6], TOL = 1e-10.
+# x2 ~ Bernoulli(0.5), complete data; mirt(covdata =, formula = ~ x1 + x2) with 101 points on
+# [-10, 10], TOL = 1e-10. The grid is wide because mirt (since 1.49) divides the persons' normal
+# densities by the sum of the N(0, 1) density on the grid instead of their own sum: the two agree only
+# when no person's prior is cut off by the grid.
 #
 # From mirt (which uses each person's prior for these): itemfit() infit / outfit (EAP scores),
 # personfit() and testinfo().
@@ -38,7 +40,7 @@ suppressMessages({
 
 out_dir <- file.path("tests", "reference")
 dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
-quad <- list(quadpts = 61, theta_lim = c(-6, 6))
+quad <- list(quadpts = 101, theta_lim = c(-10, 10))
 common <- list(TOL = 1e-10, accelerate = "none", optimizer = "NR", verbose = FALSE,
                quadpts = quad$quadpts,
                technical = list(NCYCLES = 50000, theta_lim = quad$theta_lim))
@@ -169,8 +171,10 @@ eapsum_se <- sqrt(as.vector(post %*% grid^2) / rowSums(post) - eapsum_theta^2)
 
 # mirt's own statistics ----------------------------------------------------------------------
 sx2 <- itemfit(m)
-inf <- itemfit(m, fit_stats = "infit")
-pf <- personfit(m)
+# EAP scores on the fit's grid: itemfit() and personfit() would score on mirt's default [-6, 6].
+theta_eap <- fscores(m, method = "EAP", quadpts = quad$quadpts, theta_lim = quad$theta_lim)
+inf <- itemfit(m, fit_stats = "infit", Theta = theta_eap)
+pf <- personfit(m, Theta = theta_eap)
 eapsum <- fscores(m, method = "EAPsum", full.scores = TRUE, full.scores.SE = TRUE)
 ti <- testinfo(m, Theta = matrix(c(-1, 0, 1)))
 

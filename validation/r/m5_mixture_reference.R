@@ -20,10 +20,10 @@
 #      accelerate = "none" (V22c: 121 points and "squarem", see below), TOL = 1e-10, SE.type = "Oakes"; logLik, estimates and EAPs mapped to
 #      flexpyirt's scale, and the Oakes covariance mapped by the delta method (numerical Jacobian
 #      of the map above). R's own mirt-scale log-likelihood at mirt's estimates is stored as an
-#      independent check of the discretization. mirt's Oakes SEs for mixtures are NOT the
-#      observed-information SEs (they are close to the complete-data SEs with known classes), so
-#      the SE reference is the R Richardson Hessian; mirt's Oakes and "complete" SEs and the R
-#      Hessian SEs on mirt's own scale are stored as evidence (VALIDATION.md V22).
+#      independent check of the discretization. mirt's Oakes and "complete" SEs and the R Richardson
+#      Hessian SEs are stored on mirt's own scale. Up to mirt 1.48.5 the Oakes SEs for mixtures were
+#      close to the complete-data SEs with known classes; since 3e5a9e5 they equal the Hessian's
+#      (VALIDATION.md V22).
 source(file.path("validation", "r", "setup.R"))  # mirt from GitHub; mirt_version / mirt_sha
 suppressMessages({
   library(mirt)

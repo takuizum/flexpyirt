@@ -14,13 +14,13 @@ GPU (TF32 on Ampere and later) or a TPU (bfloat16 passes) is too coarse for the 
 from __future__ import annotations
 
 import functools
-import warnings
 from collections.abc import Callable
 from typing import Any, Literal
 
 import jax
 import numpy as np
 
+from flexpyirt._warnings import warn_user
 from flexpyirt.errors import PrecisionWarning
 
 __all__ = [
@@ -94,13 +94,8 @@ def tiny_floor(dtype: Any) -> float:
     return 1e-300 if dt == np.float64 else float(np.finfo(dt).tiny)
 
 
-def check_precision(*, stacklevel: int = 3) -> Literal["float64", "float32"]:
+def check_precision() -> Literal["float64", "float32"]:
     """Return the compute dtype and emit the one-time precision warnings (DESIGN.md §44).
-
-    Parameters
-    ----------
-    stacklevel : int, default 3
-        ``stacklevel`` of the warning (3 points at the caller of the public function).
 
     Returns
     -------
@@ -117,17 +112,16 @@ def check_precision(*, stacklevel: int = 3) -> Literal["float64", "float32"]:
     if dtype == "float32":
         if "float32" not in _warned:
             _warned.add("float32")
-            warnings.warn(_FLOAT32_MESSAGE, PrecisionWarning, stacklevel=stacklevel)
+            warn_user(_FLOAT32_MESSAGE, PrecisionWarning)
         return dtype
     backend = jax.default_backend()
     if backend != "cpu" and "accelerator" not in _warned:
         _warned.add("accelerator")
         devices = jax.devices()
         device = str(getattr(devices[0], "device_kind", backend)) if devices else backend
-        warnings.warn(
+        warn_user(
             _ACCELERATOR_MESSAGE.format(backend=backend.upper(), device=device),
             PrecisionWarning,
-            stacklevel=stacklevel,
         )
     return dtype
 

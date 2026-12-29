@@ -11,6 +11,7 @@ gradient and a parameter-recovery fit. The multidimensional combinations are in
 from __future__ import annotations
 
 from functools import cache
+from typing import Any
 
 import jax
 import jax.numpy as jnp
@@ -20,6 +21,8 @@ import pytest
 
 from flexpyirt import (
     BAEM,
+    MHRM,
+    SOMALA,
     DavidianCurve,
     EmpiricalHistogram,
     FitResult,
@@ -29,11 +32,14 @@ from flexpyirt import (
     Quadrature,
     TwoPL,
     _core,
+    dif_effect_sizes,
     fit,
+    project,
     simulate_responses,
 )
 from flexpyirt._compile import LATENT_ITEM, compile_problem, prepare
 from flexpyirt.errors import SpecificationError
+from flexpyirt.factor_copula import FactorCopula
 from flexpyirt.latent import LatentSpec
 from tests._copula_combinations import (
     ITEMS,
@@ -321,3 +327,97 @@ def test_unsupported_structures_still_raise() -> None:
         base.with_item_design(design, param="d")
     with pytest.raises(SpecificationError, match="testlet copulas"):
         base.with_exploratory_factors(2)
+
+
+def _two_factor_spec() -> Model:
+    return Model.uniform(TwoPL(), items=ITEMS).with_factors({"f1": ITEMS[:4], "f2": ITEMS[4:]})
+
+
+def _bifactor_spec() -> Model:
+    return Model.uniform(TwoPL(), items=ITEMS).with_bifactor(
+        specific={"s1": ITEMS[:4], "s2": ITEMS[4:]}
+    )
+
+
+def _at_start(spec: Model, data: pd.DataFrame, group: np.ndarray | None = None) -> FitResult:
+    """Every parameter fixed at its starting value: a FitResult without an estimation run."""
+    table = spec.parameter_table(data, group=group)
+    table["free"] = False
+    return fit(spec, data, group=group, table=table, se=None, progress=False)
+
+
+@pytest.mark.parametrize("method", [MHRM(), SOMALA()], ids=["mhrm", "somala"])
+@pytest.mark.parametrize("structure", ["factors", "unidimensional", "bifactor"])
+def test_stochastic_methods_reject_testlet_copulas(method: MHRM | SOMALA, structure: str) -> None:
+    """Both have no testlet term, so they would return the fit without copulas (#421)."""
+    data = _common_data().iloc[:100]
+    base = {
+        "factors": _two_factor_spec(),
+        "unidimensional": Model.uniform(TwoPL(), items=ITEMS),
+        "bifactor": _bifactor_spec(),
+    }[structure]
+    spec = base.with_copula(testlets=TESTLETS)
+    key = jax.random.key(0)
+    message = rf"{type(method).__name__} does not support testlet copulas.*method=BAEM\(\)"
+    with pytest.raises(SpecificationError, match=message):
+        fit(spec, data, method=method, key=key)
+    # The same with a table, also one whose dependence parameters are all fixed.
+    table = spec.parameter_table(data)
+    with pytest.raises(SpecificationError, match=message):
+        fit(spec, data, method=method, key=key, table=table)
+    table.loc[table["param"].str.startswith("delta_"), "free"] = False
+    with pytest.raises(SpecificationError, match=message):
+        fit(spec, data, method=method, key=key, table=table)
+
+
+@pytest.mark.slow
+def test_baem_moves_the_dependence_parameters_of_a_two_factor_model() -> None:
+    """The fit the refusal points to: delta leaves its start and raises the log-likelihood."""
+    data = _common_data().iloc[:400]
+    spec = _two_factor_spec().with_copula(testlets=TESTLETS)
+    options: dict[str, Any] = {
+        "quadrature": Quadrature.equispaced(9),
+        "se": None,
+        "progress": False,
+        "method": BAEM(tol=1e-2, max_iter=30),
+    }
+    res = fit(spec, data, **options)
+    plain = fit(_two_factor_spec(), data, **options)
+    assert res.copulas is not None
+    assert (res.copulas["delta"] > 1.5).all()  # start: 1
+    assert res.loglik > plain.loglik + 5.0
+
+
+@pytest.mark.parametrize("method", ["MML", "logistic_kernel", "normal_ogive"])
+@pytest.mark.parametrize("structure", ["factors", "bifactor"])
+def test_project_rejects_testlet_copulas(method: Any, structure: str) -> None:
+    """The projected model has no testlets, and MML has no counts of their items (#421)."""
+    data = _common_data().iloc[:100]
+    base = _two_factor_spec() if structure == "factors" else _bifactor_spec()
+    res = _at_start(base.with_copula(testlets=TESTLETS), data)
+    with pytest.raises(SpecificationError, match=r"project\(\) is not available.*testlet copulas"):
+        project(res, data, method=method, se=None)
+
+
+def test_dif_effect_sizes_with_data_reject_testlet_copulas() -> None:
+    """The RMSD has no expected counts for testlet items; the model-based columns need none."""
+    data = _common_data().iloc[:200]
+    group = np.where(np.arange(len(data)) % 2 == 0, "g1", "g2")
+    base = Model.uniform(TwoPL(), items=ITEMS).with_groups(g1=Normal(), g2=Normal())
+    res = _at_start(base.with_copula(testlets=TESTLETS), data, group)
+    plain = _at_start(base, data, group)
+    with pytest.raises(SpecificationError, match=r"with data= is not available.*testlet copulas"):
+        dif_effect_sizes(res, data=data, group=group)
+    pd.testing.assert_frame_equal(dif_effect_sizes(res), dif_effect_sizes(plain))
+
+
+@pytest.mark.parametrize("method", [MHRM(), SOMALA()], ids=["mhrm", "somala"])
+def test_stochastic_methods_reject_factor_copulas_as_an_item_model(method: MHRM | SOMALA) -> None:
+    """``FactorCopula`` is an item model, not a testlet copula: refused by the item-model check."""
+    data = _common_data().iloc[:100]
+    spec = Model.uniform(FactorCopula(2), items=ITEMS).with_factors(
+        {"f1": ITEMS, "f2": ITEMS}, correlated=False
+    )
+    assert not spec.has_copulas
+    with pytest.raises(SpecificationError, match=r"supports the item models.*FactorCopula"):
+        fit(spec, data, method=method, key=jax.random.key(0))

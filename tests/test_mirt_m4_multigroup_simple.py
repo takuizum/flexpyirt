@@ -23,5 +23,5 @@ def test_focal_covariance_se() -> None:
     mg.check_focal_covariance_se(CASE)
 
 
-def test_mirt_stops_short_on_one_ridge() -> None:
-    mg.check_mirt_stops_short_on_one_ridge(CASE)
+def test_both_solutions_are_stationary() -> None:
+    mg.check_both_solutions_are_stationary(CASE)

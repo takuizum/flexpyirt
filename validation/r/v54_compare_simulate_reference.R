@@ -8,7 +8,10 @@
 #   - polytomous:  PCM (itemtype = "Rasch") vs GPCM on the V8b data (J = 10, K = 4, N = 3000),
 #   - two groups:  fully invariant 2PL vs anchors q01-q05 only, and vs the last item free across
 #                  groups; focal mean and variance free; V4 data (81 points on [-8, 8], as V4 / V17).
-# Every fit uses optimizer = "NR", accelerate = "none" and TOL = 1e-10, as the source cases.
+# Every fit uses optimizer = "NR", accelerate = "none" and TOL = 1e-10, as the source cases. The
+# single-group fits use 101 points on [-10, 10]: on [-6, 6] the tail outside the grid changed the
+# log-likelihood of Rasch and PCM (free variance) by up to 6e-7, because mirt >= 1.49 normalizes
+# the latent density by the N(0, 1) sum.
 #
 # simulate_responses(): random streams cannot match, so the reference is deterministic. For given
 # item parameters, theta and uniform numbers u, the response is the number of cumulative
@@ -32,7 +35,7 @@ read_case <- function(name) {
        group = unlist(r$pattern_groups)[reps])
 }
 
-single <- function(dat, itemtype, quadpts = 61, theta_lim = c(-6, 6)) {
+single <- function(dat, itemtype, quadpts = 101, theta_lim = c(-10, 10)) {
   m <- do.call(mirt, c(list(dat, 1, itemtype = itemtype, quadpts = quadpts,
                             technical = list(NCYCLES = 50000, theta_lim = theta_lim)), common))
   stopifnot(isTRUE(extract.mirt(m, "converged")))

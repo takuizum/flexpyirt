@@ -2,7 +2,7 @@
 
 Reference values come from ``validation/r/v69_latent_regression_groups_reference.R``: two groups
 of 1000, a 2PL with 10 items equal across groups, covariates ``x1`` (normal) and ``x2``
-(binary), 5% missing responses, 81 points on [-8, 8]. mirt's ``multipleGroup()`` does not take
+(binary), 5% missing responses, 101 points on [-10, 10]. mirt's ``multipleGroup()`` does not take
 a latent regression, so:
 
 - ``shared`` (B's intercept free, both residual variances 1, shared coefficients) equals the
@@ -38,7 +38,7 @@ from tests._reference import check_reference_meta
 pytestmark = pytest.mark.slow
 
 REFERENCE = Path(__file__).parent / "reference" / "v69_latent_regression_groups.json"
-QUAD = Quadrature.equispaced(81, bounds=(-8, 8))
+QUAD = Quadrature.equispaced(101, bounds=(-10, 10))
 CASES = ("shared", "by_group", "free_var")
 COVARIATES = ("x1", "x2")
 TOL_LOGLIK_REL = 1e-8

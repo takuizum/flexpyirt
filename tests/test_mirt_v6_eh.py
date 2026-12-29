@@ -4,11 +4,12 @@ mirt's EH does not standardize the histogram, so the comparable fits are FIPC fi
 fixed items set the scale and flexpyirt does not standardize either (DESIGN.md §15.34).
 
 On a 61-point grid the EH likelihood is nearly flat in many histogram directions and its maximum
-is spiky, so EM creeps for tens of thousands of cycles and mirt (whose stopping rule looks only at
-item parameters) stops somewhere on that path. Final weights are therefore not comparable node by
-node. V6 instead checks, at mirt's solution: the log-likelihood, that one flexpyirt EM step
-reproduces mirt's state, and the standard errors; and that a full flexpyirt fit reaches at least
-mirt's log-likelihood. Reference values come from ``validation/r/m3_eh_reference.R``.
+is spiky, so EM creeps for tens of thousands of cycles and mirt stops somewhere on that path
+(since 1.49 only when the histogram weights, too, change by less than its tolerance, 5e-7 here).
+Final weights are therefore not comparable node by node. V6 instead checks, at mirt's solution:
+the log-likelihood, that one flexpyirt EM step reproduces mirt's state, and the standard errors;
+and that a full flexpyirt fit reaches at least mirt's log-likelihood. Reference values come from
+``validation/r/m3_eh_reference.R``.
 """
 
 from __future__ import annotations
@@ -158,10 +159,10 @@ def test_loglik_at_mirt_solution() -> None:
 def test_em_map_fixed_point_at_mirt(name: str) -> None:
     """One flexpyirt EM step from mirt's converged state reproduces mirt's state.
 
-    mirt stops when item parameters change by < 1e-9 and reports the histogram from its last
-    E-step, one cycle behind its final items; its stopping rule ignores the histogram, which still
-    drifts by a few 1e-7 per cycle. Our E-step + KKT histogram update must therefore return mirt's
-    weights to 1e-6, and our item M-step must leave the items in place.
+    mirt stops when the item parameters and the histogram weights change by < 5e-7 and reports the
+    histogram from its last E-step, one cycle behind its final items. Our E-step + KKT histogram
+    update must therefore return mirt's weights to 1e-6, and our item M-step must leave the items
+    in place.
     """
     m = at_mirt(name)
     counts, _ = _core.e_step(m.problem, m.eta)

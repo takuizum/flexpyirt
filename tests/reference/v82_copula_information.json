@@ -3,8 +3,8 @@
     "case": "v82_copula_information",
     "description": "V82: item and test information with testlet copulas; mirt iteminfo() and an independent R computation",
     "r_version": "R version 4.6.2 (2026-10-29)",
-    "mirt_version": "1.48.5",
-    "mirt_sha": "2b342bb17e773d8d97f1ffd0a8144244901dfbff",
+    "mirt_version": "1.49.4",
+    "mirt_sha": "f953e2922057d6652302ac14b7343113718e83e0",
     "converged": true,
     "richardson_h": 1e-05
   },

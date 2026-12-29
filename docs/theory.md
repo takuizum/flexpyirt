@@ -28,6 +28,7 @@ treatments see the references at the end (e.g. Baker & Kim, 2004; Chalmers, 2012
 18. [Exploratory factor models and rotation](#18-exploratory-factor-models-and-rotation)
 19. [Projective IRT](#19-projective-irt)
 20. [Classical item analysis](#20-classical-item-analysis)
+21. [Copula models](#21-copula-models)
 
 **Notation.** Respondents $i=1,\dots,N$, items $j=1,\dots,J$, response $y_{ij}\in\{0,\dots,K_j-1\}$,
 latent trait $\theta$ (a vector $\boldsymbol\theta$ in multidimensional models), groups
@@ -447,6 +448,16 @@ the root mean square of the differences between the observed and the model-impli
 of item pairs, and for dichotomous items TLI and CFI compare $M_2$ with its value under a model
 of independent items.
 
+**Marginal and conditional likelihood.** The $\ell$ of these criteria is the marginal
+log-likelihood, $\ell=\sum_i\ell_i$ with
+$\ell_i=\log\int p(\mathbf y_i\mid\theta,\boldsymbol\eta)\,g(\theta)\,d\theta$ the contribution of
+respondent $i$. It measures how well the model predicts the responses of a new respondent drawn
+from the population. The conditional likelihood $p(\mathbf y_i\mid\theta_i,\boldsymbol\eta)$ at an
+estimated or sampled $\theta_i$ measures the prediction of new responses of the same respondents
+instead; a criterion built on it has an effective number of parameters that grows with the
+number of respondents (Merkle, Furr & Rabe-Hesketh, 2019; Luo et al., 2026). flexpyirt reports the
+marginal quantities only.
+
 **Person fit.** A person-fit statistic asks whether one respondent's responses look like the
 model's at that respondent's $\hat\theta$. With $P_{jk}=P_{jk}(\hat\theta)$ and the sums over
 the answered items, the log-likelihood of the responses is standardized by its mean and variance
@@ -530,7 +541,8 @@ the target items' response curves over the target population:
   act on regions of $\theta$, not on items.
 
 Characteristic-curve methods are generally more stable than moment methods (mean/mean,
-mean/sigma), which flexpyirt uses only as starting values. Standard errors of $(A,B)$ follow from
+mean/sigma), which `link()` uses only as starting values (`link_multiple()` also offers two of
+them as methods). Standard errors of $(A,B)$ follow from
 the delta method applied to the condition that the criterion's gradient is zero (Ogasawara,
 2001), propagating the sampling error of both calibrations. A linking is only as good as its
 common items: check them for DIF across the two forms first.
@@ -597,7 +609,10 @@ Battauz, 2017) estimates the constants $(A_t,B_t)$ of every form to a base form 
 every item that appears in at least two forms. The parameters of such an item on the base scale
 are averaged over its forms into one synthetic item, and each form's curves are compared with
 the synthetic ones (Haebara or Stocking–Lord criteria summed over forms), or the constants are
-obtained from the moments of the slopes and difficulties.
+obtained from the moments of the slopes and difficulties. An average is moved by an item that
+drifted in one form. Robitzsch (2020) therefore estimates the items' parameters on the base scale
+together with the constants, so that with a robust loss a drifted item may disagree with them in
+one form.
 
 **IRT equating.** Linking puts parameters on one scale; equating converts **summed scores** of a
 new form $X$ to those of an old form $Y$ (Kolen & Brennan, 2014).
@@ -612,7 +627,10 @@ new form $X$ to those of an old form $Y$ (Kolen & Brennan, 2014).
   $f(x)=\sum_qL(x\mid\theta_q)w_q$ ([section 15](#15-summed-scores-information-and-reliability)),
   are equated by the equipercentile method: $e_Y(x)$ is the score of $Y$ with the same percentile
   rank as $x$. The population is that of the new form, of the old form, or a weighted mixture of
-  the two (a synthetic population; Braun & Holland, 1982).
+  the two (a synthetic population; Braun & Holland, 1982). With several factors the sum runs over
+  the nodes $\boldsymbol\theta_q$ of a multidimensional grid and nothing else changes, whereas
+  true-score equating is no longer defined: $\tau^X(\boldsymbol\theta)=x$ has infinitely many
+  solutions, with different values of $\tau^Y$.
 
 The two methods agree closely when the model fits and differ mostly at the ends of the score
 range. A **raw-to-scale table** applies the same ideas to one form: each summed score gets the
@@ -876,7 +894,7 @@ A product grid with $Q$ points per factor has $Q^D$ nodes, so the EM algorithm o
 routes go further: nodes that are not a product grid, and stochastic algorithms that use no
 nodes. Both aim at the same maximum of the marginal likelihood.
 
-**Quasi-Monte Carlo nodes** (four or five factors). A low-discrepancy sequence covers the unit
+**Quasi-Monte Carlo nodes** (four to six factors). A low-discrepancy sequence covers the unit
 cube more evenly than random points. The Halton points (Halton, 1960) $\mathbf u_q$ are mapped to
 $\mathbf z_q=\Phi^{-1}(\mathbf u_q)$ and placed at
 $\boldsymbol\theta_q=\mathbf m+\mathbf L\mathbf z_q$, where $N(\mathbf m,\mathbf L\mathbf L^\top)$
@@ -890,7 +908,9 @@ weights degenerate when the latent distribution is much wider than the proposal 
 direction (correlated factors under a standard normal proposal). flexpyirt therefore fits in two
 stages: EM on standard normal nodes, then EM again on nodes moved to the fitted mean and
 covariance. Each stage is an exact EM for its own discretized likelihood, and the reported
-results are those of the second stage.
+results are those of the second stage. The number of nodes needed grows with the number of factors
+and of items: with six factors, 16,384 nodes kept the estimates of a 24-item test within 0.07
+standard errors of the exact ones, and 65,536 nodes those of 60 and 90 items within 0.1 and 0.22.
 
 **Adaptive nodes** (six or more factors). With many factors and items, each respondent's
 posterior is concentrated in a small part of the space, and few nodes shared by everybody fall
@@ -941,8 +961,12 @@ $$\boldsymbol\Gamma_k=\boldsymbol\Gamma_{k-1}+\gamma_k(\mathbf H_k-\boldsymbol\G
 
 Two stages with a constant gain come first: a burn-in, and a stage whose iterates are averaged
 to start the recursion. The proposal scale $c$ is tuned to a target acceptance rate during the
-burn-in and then fixed. The fit stops when the largest change of a parameter stays below the
-tolerance on three consecutive cycles.
+burn-in and then fixed. The fit stops when the mean of the recent Newton steps
+$\boldsymbol\Gamma_k^{-1}\mathbf s_k$, which is zero in expectation at the maximum, is small in units of
+the complete-data standard errors, both on average over the parameters and for each of them.
+The size of a single change would not tell: it is the gain times the noise, so it becomes small
+as the gain decays, and sooner in a large sample, wherever the parameters are. A rule on single
+changes, that of mirt, is available as an option.
 
 **MALA.** A random walk proposes without knowing where the posterior is, and its step must
 shrink quickly as the number of factors grows. The Metropolis-adjusted Langevin algorithm
@@ -991,9 +1015,13 @@ $$\mathbf g_S=\frac1n\sum_{i\in S}\nabla_\eta\ell_i(\boldsymbol\theta_i;\eta),\q
 - **Averaging.** The gain decreases slowly ($g_2$ just above $1/2$), which moves quickly but
   leaves the last iterate noisy. The estimate is the average of the iterates over the last
   epochs (Polyak & Juditsky, 1992; Ruppert, 1988), which attains the efficiency of the best
-  matrix gain without knowing it. The fit stops when the means of the parameters over
-  consecutive windows of epochs stop differing by more than the tolerance several times in a
-  row.
+  matrix gain without knowing it. The fit stops when the averaged epochs no longer drift: the
+  means of their first and second halves differ by less than half a standard error (root mean
+  square over the parameters), and no single parameter by more than one and a half. The unit is the complete-data standard error,
+  $\sqrt{[\mathbf C^{-1}]_{kk}/N}$. The Monte Carlo noise of the averages is proportional to it,
+  so the rule means the same in small and large samples, which a tolerance in the units of the
+  parameters does not. The paper's rule, an absolute difference between the means of consecutive
+  windows of epochs, is available as an option.
 - **Step size.** The MALA step $h$ is tuned towards the target acceptance rate, with a decaying
   gain after the burn-in: as the slopes grow during the fit the posteriors narrow, and a fixed
   $h$ would be accepted less and less often.
@@ -1136,6 +1164,64 @@ summed scores.
 
 Guide: [section 21](guide.md#21-classical-item-analysis).
 
+## 21. Copula models
+
+A copula $C(u_1,\dots,u_m;\delta)$ is a joint distribution function with uniform margins. It joins
+given marginal distributions into a joint one, with the strength of the dependence set by $\delta$
+(Nelsen, 2006; Joe, 2014).
+
+**Residual dependence in testlets** (Braeken, Tuerlinckx & De Boeck, 2007). Given $\theta$, the
+items of a testlet $c$ are joined by a copula of their cumulative category probabilities:
+
+$$P(\mathbf Y_c\le\mathbf y\mid\theta)=C_c\big(F_1(y_1\mid\theta),\dots,F_m(y_m\mid\theta);\delta_c\big),\qquad F_j(k\mid\theta)=\sum_{l\le k}P_{jl}(\theta).$$
+
+The probability of a joint response is a difference of this function over the corners of a
+rectangle, with $F_j(-1)=0$:
+
+$$P(\mathbf Y_c=\mathbf y\mid\theta)=\sum_{\mathbf s\in\{0,1\}^m}(-1)^{\lvert\mathbf s\rvert}\,C_c\big(F_1(y_1-s_1\mid\theta),\dots,F_m(y_m-s_m\mid\theta);\delta_c\big).$$
+
+Items outside the testlets, and different testlets, are independent given $\theta$. The margins
+remain $P_{jk}(\theta)$, so the item parameters mean the same as under local independence. That
+distinguishes this model from the bifactor model ([section 13](#13-bifactor-and-two-tier-models)),
+in which the slopes are conditional on the specific factor. A missing response has $F_j=1$, which
+removes the item from the copula. The families are:
+
+| Family | $C(u_1,\dots,u_m;\delta)$ | Range | Independence |
+|---|---|---|---|
+| `Frank` (Frank, 1979) | $-\frac1\delta\log\Big(1+\frac{\prod_j(e^{-\delta u_j}-1)}{(e^{-\delta}-1)^{m-1}}\Big)$ | $\delta>0$ | $\delta\to0$ |
+| `CookJohnson` (Cook & Johnson, 1981) | $\big(\sum_ju_j^{-\delta}-m+1\big)^{-1/\delta}$ | $\delta>0$ | $\delta\to0$ |
+| `BoundaryMixture` (Braeken, 2011) | $(1-\delta)\prod_ju_j+\delta\min_ju_j$ | $0\le\delta\le1$ | $\delta=0$ |
+| `GumbelHougaard` (Nelsen, 2006) | $\exp\{-(\sum_j(-\log u_j)^\delta)^{1/\delta}\}$ | $\delta\ge1$ | $\delta=1$ |
+
+**Estimation.** The E-step treats a testlet as one item whose categories are its joint responses.
+The M-step maximizes over the parameters of its items and $\delta_c$ together. The information of a
+testlet is that of its joint response,
+$I_c(\theta)=\sum_{\mathbf y}P_{c\mathbf y}(\partial\log P_{c\mathbf y}/\partial\theta)^2$, which
+replaces the sum over its items in the test information. Independence is on the boundary of the
+range of $\delta_c$: for one testlet the likelihood-ratio statistic against the independence model
+follows $\tfrac12\chi^2_0+\tfrac12\chi^2_1$, not $\chi^2_1$ (Self & Liang, 1987).
+
+**Factor copulas** (Nikoloulopoulos & Joe, 2015). Here the items are independent given a latent
+variable $V\sim U(0,1)$, and a bivariate copula links each item to it. With the marginal cumulative
+proportions $a_{jk}=P(Y_j\le k)$,
+
+$$P(Y_j\le k\mid V=v)=\frac{\partial C_j(a_{jk},v;\delta_j)}{\partial v},\qquad v=\Phi(\theta),\quad\theta\sim N(0,1).$$
+
+flexpyirt estimates $\delta_j$ and the thresholds $\tau_{j,k+1}=\Phi^{-1}(a_{jk})$. With the
+bivariate normal copula this is the normal-ogive graded model,
+$P(Y_j\le k\mid\theta)=\Phi\big((\tau_{j,k+1}-\rho_j\theta)/\sqrt{1-\rho_j^2}\big)$. The Gumbel
+copula has dependence in the upper tail, the survival Gumbel copula in the lower tail, the $t$
+copula in both, and the Frank copula in neither. With two independent latent variables (Krupskii &
+Joe, 2013) the second copula acts on the result of the first, written $C_{j|1}$ and $C_{j|2}$ for
+the two conditional distributions:
+
+$$P(Y_j\le k\mid v_1,v_2)=C_{j|2}\big(C_{j|1}(a_{jk}\mid v_1;\delta_{j1})\mid v_2;\delta_{j2}\big).$$
+
+The two factors are therefore not exchangeable, and for links other than the normal one no rotation
+leaves the model unchanged.
+
+Guide: [section 22](guide.md#22-copula-models).
+
 ## References
 
 - Anderson, D. G. (1965). Iterative procedures for nonlinear integral equations. *Journal of the ACM*, 12(4), 547–560.
@@ -1154,7 +1240,9 @@ Guide: [section 21](guide.md#21-classical-item-analysis).
 - Bock, R. D., & Mislevy, R. J. (1982). Adaptive EAP estimation of ability in a microcomputer environment. *Applied Psychological Measurement*, 6, 431–444.
 - Bock, R. D., & Zimowski, M. F. (1997). Multiple group IRT. In W. J. van der Linden & R. K. Hambleton (Eds.), *Handbook of Modern Item Response Theory*. Springer.
 - Bock, R. D., Gibbons, R., & Muraki, E. (1988). Full-information item factor analysis. *Applied Psychological Measurement*, 12(3), 261–280.
+- Braeken, J. (2011). A boundary mixture approach to violations of conditional independence. *Psychometrika*, 76(1), 57–76.
 - Braeken, J., & van Assen, M. A. L. M. (2017). An empirical Kaiser criterion. *Psychological Methods*, 22(3), 450–466.
+- Braeken, J., Tuerlinckx, F., & De Boeck, P. (2007). Copula functions for residual dependency. *Psychometrika*, 72(3), 393–411.
 - Braun, H. I., & Holland, P. W. (1982). Observed-score test equating: A mathematical analysis of some ETS equating procedures. In P. W. Holland & D. B. Rubin (Eds.), *Test Equating* (pp. 9–49). Academic Press.
 - Browne, M. W. (1972). Orthogonal rotation to a partially specified target. *British Journal of Mathematical and Statistical Psychology*, 25(1), 115–120.
 - Cai, L. (2010a). A two-tier full-information item factor analysis model with applications. *Psychometrika*, 75(4), 581–612.
@@ -1167,6 +1255,7 @@ Guide: [section 21](guide.md#21-classical-item-analysis).
 - Chalmers, R. P., Pek, J., & Liu, Y. (2017). Profile-likelihood confidence intervals in item response theory models. *Multivariate Behavioral Research*, 52(5), 533–550.
 - Chen, W.-H., & Thissen, D. (1997). Local dependence indexes for item pairs using item response theory. *Journal of Educational and Behavioral Statistics*, 22(3), 265–289.
 - Christensen, K. B., Makransky, G., & Horton, M. (2017). Critical values for Yen's Q3: Identification of local dependence in the Rasch model using residual correlations. *Applied Psychological Measurement*, 41(3), 178–194.
+- Cook, R. D., & Johnson, M. E. (1981). A family of distributions for modelling non-elliptically symmetric multivariate data. *JRSS B*, 43(2), 210–218.
 - Cronbach, L. J. (1951). Coefficient alpha and the internal structure of tests. *Psychometrika*, 16(3), 297–334.
 - Davison, A. C., & Hinkley, D. V. (1997). *Bootstrap Methods and Their Application*. Cambridge University Press.
 - De Boeck, P., & Wilson, M. (Eds.). (2004). *Explanatory Item Response Models: A Generalized Linear and Nonlinear Approach*. Springer.
@@ -1180,6 +1269,7 @@ Guide: [section 21](guide.md#21-classical-item-analysis).
 - Firth, D. (1993). Bias reduction of maximum likelihood estimates. *Biometrika*, 80, 27–38.
 - Fischer, G. H. (1973). The linear logistic test model as an instrument in educational research. *Acta Psychologica*, 37(6), 359–374.
 - Fischer, G. H., & Ponocny, I. (1994). An extension of the partial credit model with an application to the measurement of change. *Psychometrika*, 59(2), 177–192.
+- Frank, M. J. (1979). On the simultaneous associativity of $F(x, y)$ and $x + y - F(x, y)$. *Aequationes Mathematicae*, 19, 194–226.
 - Garrido, L. E., Abad, F. J., & Ponsoda, V. (2013). A new look at Horn's parallel analysis with ordinal variables. *Psychological Methods*, 18(4), 454–474.
 - Gibbons, R. D., & Hedeker, D. R. (1992). Full-information item bi-factor analysis. *Psychometrika*, 57(3), 423–436.
 - Glas, C. A. W. (1998). Detection of differential item functioning using Lagrange multiplier tests. *Statistica Sinica*, 8(3), 647–667.
@@ -1210,11 +1300,13 @@ Guide: [section 21](guide.md#21-classical-item-analysis).
 - Jennrich, R. I. (2002). A simple general method for oblique rotation. *Psychometrika*, 67(1), 7–19.
 - Jennrich, R. I., & Sampson, P. F. (1966). Rotation for simple loadings. *Psychometrika*, 31(3), 313–323.
 - Jewsbury, P. A., Nydick, S. W., Liao, M., & Chen, S. (2026). Bayesian consensus calibration of continuously evolving IRT item banks. arXiv:2609.13590.
+- Joe, H. (2014). *Dependence Modeling with Copulas*. Chapman & Hall/CRC.
 - Kaiser, H. F. (1958). The varimax criterion for analytic rotation in factor analysis. *Psychometrika*, 23(3), 187–200.
 - Kim, S. (2006). A comparative study of IRT fixed parameter calibration methods. *Journal of Educational Measurement*, 43, 355–381.
 - Kim, S., & Lee, W.-C. (2006). An extension of four IRT linking methods for mixed-format tests. *Journal of Educational Measurement*, 43, 193–213.
 - Kolen, M. J., & Brennan, R. L. (2014). *Test Equating, Scaling, and Linking* (3rd ed.). Springer.
 - Kopf, J., Zeileis, A., & Strobl, C. (2015). Anchor selection strategies for DIF analysis: Review, assessment, and new approaches. *Educational and Psychological Measurement*, 75(1), 22–56.
+- Krupskii, P., & Joe, H. (2013). Factor copula models for multivariate data. *Journal of Multivariate Analysis*, 120, 85–101.
 - Le Cam, L. (1960). An approximation theorem for the Poisson binomial distribution. *Pacific Journal of Mathematics*, 10(4), 1181–1197.
 - Lee, W.-C. (2010). Classification consistency and accuracy for complex assessments using item response theory. *Journal of Educational Measurement*, 47(1), 1–17.
 - Li, Y. H., & Lissitz, R. W. (2000). An evaluation of the accuracy of multidimensional IRT linking. *Applied Psychological Measurement*, 24, 115–138.
@@ -1223,6 +1315,7 @@ Guide: [section 21](guide.md#21-classical-item-analysis).
 - Lord, F. M., & Wingersky, M. S. (1984). Comparison of IRT true-score and equipercentile observed-score "equatings". *Applied Psychological Measurement*, 8, 453–461.
 - Lorenzo-Seva, U., Timmerman, M. E., & Kiers, H. A. L. (2011). The Hull method for selecting the number of common factors. *Multivariate Behavioral Research*, 46(2), 340–364.
 - Louis, T. A. (1982). Finding the observed information matrix when using the EM algorithm. *JRSS B*, 44, 226–233.
+- Luo, Dong, Liu, Liu, & Merkle (2026). Bayesian evaluation for latent variable models: A tutorial on computing information criteria and Bayes factors with the R package bleval. *Psychological Methods*. https://doi.org/10.1037/met0000852
 - Mantel, N. (1963). Chi-square tests with one degree of freedom; extensions of the Mantel–Haenszel procedure. *Journal of the American Statistical Association*, 58(303), 690–700.
 - Mantel, N., & Haenszel, W. (1959). Statistical aspects of the analysis of data from retrospective studies of disease. *Journal of the National Cancer Institute*, 22(4), 719–748.
 - Masters, G. N. (1982). A Rasch model for partial credit scoring. *Psychometrika*, 47, 149–174.
@@ -1230,6 +1323,7 @@ Guide: [section 21](guide.md#21-classical-item-analysis).
 - Maydeu-Olivares, A., & Joe, H. (2006). Limited information goodness-of-fit testing in multidimensional contingency tables. *Psychometrika*, 71, 713–732.
 - McDonald, R. P. (1999). *Test Theory: A Unified Treatment*. Erlbaum.
 - Meade, A. W. (2010). A taxonomy of effect size measures for the differential functioning of items and scales. *Journal of Applied Psychology*, 95(4), 728–743.
+- Merkle, E. C., Furr, D., & Rabe-Hesketh, S. (2019). Bayesian comparison of latent variable models: Conditional versus marginal likelihoods. *Psychometrika*, 84(3), 802–829.
 - Metropolis, N., Rosenbluth, A. W., Rosenbluth, M. N., Teller, A. H., & Teller, E. (1953). Equation of state calculations by fast computing machines. *The Journal of Chemical Physics*, 21(6), 1087–1092.
 - Mislevy, R. J. (1984). Estimating latent distributions. *Psychometrika*, 49, 359–381.
 - Mislevy, R. J. (1985). Estimation of latent group effects. *Journal of the American Statistical Association*, 80(392), 993–997.
@@ -1237,6 +1331,8 @@ Guide: [section 21](guide.md#21-classical-item-analysis).
 - Mislevy, R. J. (1991). Randomization-based inference about latent variables from complex samples. *Psychometrika*, 56, 177–196.
 - Muraki, E. (1992). A generalized partial credit model: Application of an EM algorithm. *Applied Psychological Measurement*, 16, 159–176.
 - Nandakumar, R., & Stout, W. (1993). Refinements of Stout's procedure for assessing latent trait unidimensionality. *Journal of Educational Statistics*, 18(1), 41–68.
+- Nelsen, R. B. (2006). *An Introduction to Copulas* (2nd ed.). Springer.
+- Nikoloulopoulos, A. K., & Joe, H. (2015). Factor copula models for item response data. *Psychometrika*, 80(1), 126–150.
 - Oakes, D. (1999). Direct calculation of the information matrix via the EM algorithm. *JRSS B*, 61, 479–482.
 - Ogasawara, H. (2001). Standard errors of item response theory equating/linking by response function methods. *Applied Psychological Measurement*, 25, 53–67.
 - Ogasawara, H. (2003). Asymptotic standard errors of IRT observed-score equating methods. *Psychometrika*, 68(2), 193–211.
@@ -1263,6 +1359,7 @@ Guide: [section 21](guide.md#21-classical-item-analysis).
 - Samejima, F. (1969). Estimation of latent ability using a response pattern of graded scores. *Psychometrika Monograph*, 17.
 - Schilling, S., & Bock, R. D. (2005). High-dimensional maximum marginal likelihood item factor analysis by adaptive quadrature. *Psychometrika*, 70(3), 533–555.
 - Sclove, S. L. (1987). Application of model-selection criteria to some problems in multivariate analysis. *Psychometrika*, 52(3), 333–343.
+- Self, S. G., & Liang, K.-Y. (1987). Asymptotic properties of maximum likelihood estimators and likelihood ratio tests under nonstandard conditions. *Journal of the American Statistical Association*, 82(398), 605–610.
 - Sinharay, S. (2016). Asymptotically correct standardization of person-fit statistics beyond dichotomous items. *Psychometrika*, 81(4), 992–1013.
 - Skinner, C. J. (1989). Domain means, regression and multivariate analysis. In C. J. Skinner, D. Holt & T. M. F. Smith (Eds.), *Analysis of Complex Surveys* (pp. 59–87). Wiley.
 - Snijders, T. A. B. (2001). Asymptotic null distribution of person fit statistics with estimated person parameter. *Psychometrika*, 66(3), 331–342.

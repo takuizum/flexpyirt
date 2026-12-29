@@ -141,14 +141,14 @@ def test_specification_errors() -> None:
     bifactor = Model.uniform(TwoPL(), items=df.columns).with_bifactor(general="G", specific=blocks)
     with pytest.raises(SpecificationError, match="bifactor"):
         fit(bifactor, df, quadrature=Quadrature.qmc(100))
-    six = Model.uniform(TwoPL(), items=[f"i{k}" for k in range(6)]).with_factors(
-        {f"F{m}": [f"i{m}"] for m in range(6)}
-    )
-    six_data = pd.DataFrame(
-        np.random.default_rng(0).integers(0, 2, (50, 6)), columns=[f"i{k}" for k in range(6)]
-    )
-    with pytest.raises(SpecificationError, match="up to 5 factors"):
-        fit(six, six_data, quadrature=Quadrature.qmc(100))
+    names = [f"i{k}" for k in range(7)]
+    many = pd.DataFrame(np.random.default_rng(0).integers(0, 2, (50, 7)), columns=names)
+    for d, message in ((6, "at least 16384 points"), (7, "up to 6 factors")):
+        model = Model.uniform(TwoPL(), items=names[:d]).with_factors(
+            {f"F{m}": [names[m]] for m in range(d)}
+        )
+        with pytest.raises(SpecificationError, match=message):
+            fit(model, many[names[:d]], quadrature=Quadrature.qmc())
     with pytest.raises(SpecificationError, match="2 to 9 factors"):
         Model.uniform(TwoPL(), items=[f"i{k}" for k in range(10)]).with_factors(
             {f"F{m}": [f"i{m}"] for m in range(10)}

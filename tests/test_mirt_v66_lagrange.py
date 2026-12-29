@@ -4,11 +4,11 @@ Reference values come from ``validation/r/v66_lagrange_reference.R``: LSAT7 Rasc
 fixed slope, and two together) and a two-group 2PL with intercept DIF in one item (releasing
 group B's intercept, slope and both, for every item), 81 points on [-8, 8].
 
-mirt's own ``lagrange()`` is wrong (its information matrix belongs to a different model, and it
-uses only the released parameters' part of the score), so the reference ``X2`` is the score
-statistic built from mirt's pieces: the Richardson gradient of mirt's log-likelihood over every
-free parameter of the released model and mirt's Oakes information of that model. mirt's
-``lagrange()`` output is stored as ``mirt_lagrange`` for the record.
+The reference ``X2`` is the score statistic built from mirt's pieces: the Richardson gradient of
+mirt's log-likelihood over every free parameter of the released model and mirt's Oakes information
+of that model. mirt's own ``lagrange()`` (``mirt_lagrange``) uses only the released parameters'
+part of the score: that is the same statistic when a fixed parameter is released (Rasch case), but
+not when an equality across groups is split (DIF case).
 """
 
 from __future__ import annotations
@@ -32,6 +32,7 @@ REFERENCE = Path(__file__).parent / "reference" / "v66_lagrange.json"
 QUAD = Quadrature.equispaced(81, bounds=(-8, 8))
 # The reference differentiates mirt's log-likelihood numerically (Richardson).
 TOL_X2_REL = 1e-5
+TOL_X2_MIRT = 2e-5  # mirt's own lagrange(); measured 9.4e-6 (its numerical derivatives)
 TOL_X2_ABS = 1e-6
 
 
@@ -75,3 +76,11 @@ def test_lagrange_matches_recomputation(name: str) -> None:
     np.testing.assert_allclose(
         out["X2"].to_numpy(), np.asarray(tests["X2"]), rtol=TOL_X2_REL, atol=TOL_X2_ABS
     )
+
+
+def test_lagrange_matches_mirt_when_a_fixed_parameter_is_released() -> None:
+    tests = _raw()["cases"]["rasch"]["tests"]
+    labels = [t if isinstance(t, list) else [t] for t in tests["labels"]]
+    res, data, group = _fit("rasch")
+    out = res.lagrange(data, labels, group=group)
+    np.testing.assert_allclose(out["X2"].to_numpy(), tests["mirt_lagrange"]["X2"], rtol=TOL_X2_MIRT)

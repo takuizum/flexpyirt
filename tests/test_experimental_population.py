@@ -1,18 +1,22 @@
-"""Consensus of hierarchical item populations: the algebra (DESIGN.md §49.7–§49.9; V101 d–f)."""
+"""Consensus of hierarchical item populations: algebra and links (DESIGN.md §49.7–§49.14)."""
 
 from __future__ import annotations
 
 import dataclasses
 import warnings
+from functools import cache
+from typing import Any
 
 import numpy as np
 import pytest
 from scipy import optimize, stats
 
 from flexpyirt.errors import SpecificationError
-from flexpyirt.experimental import ExperimentalWarning
+from flexpyirt.experimental import ExperimentalWarning, PeriodLinks, link_periods
+from flexpyirt.experimental.consensus import _covariance_difference, _target_uncertainty
 from flexpyirt.experimental.gibbs import GibbsPriors, GibbsResult
 from flexpyirt.experimental.population import (
+    ConsensusPopulation,
     _combine_gaussian,
     coefficient_prior,
     consensus_population,
@@ -414,3 +418,236 @@ def test_consensus_population_argument_checks() -> None:
             consensus_population(no_constant, scales=[1.0, 1.3], population="periods")
         # Identity links need no constant.
         consensus_population(no_constant, population="periods")
+
+
+# --- links with uncertainty (DESIGN.md §49.14): exact joint posterior of a Gaussian model --------
+
+
+def _linked_gaussian_periods(
+    seed: int = 0, n_draws: int = 1000
+) -> tuple[dict[str, GibbsResult], dict[str, np.ndarray]]:
+    r"""Three periods whose posteriors are Gaussian in :math:`(\log a,b)`, and the joint posterior.
+
+    Every period observes its items on its own scale with independent noise and an error common to
+    all its items (the sampling error of a scale fixed by the period's own persons). Its draws have
+    exactly the mean and covariance of its posterior under its population. The target is the
+    posterior of all periods' data with free links (flat prior), found by Gauss–Newton on the
+    joint likelihood; it uses no link, no draw and none of the package's code.
+    """
+    rng = np.random.default_rng(seed)
+    n_anchors, n_unique = 10, 6
+    n_items = n_anchors + 3 * n_unique
+    x = np.column_stack([np.ones(n_items), rng.normal(size=n_items)])
+    coef = np.array([[0.2, -0.1], [0.15, 0.5]])
+    sigma = np.array([[0.06, 0.02], [0.02, 0.3]])
+    xi = x @ coef + rng.multivariate_normal([0.0, 0.0], sigma, n_items)
+    scales, shifts = [1.0, 1.2, 0.8], [0.0, 0.4, -0.3]
+    results, own_data = {}, []
+    for m in range(3):
+        items = [
+            *range(n_anchors),
+            *range(n_anchors + m * n_unique, n_anchors + (m + 1) * n_unique),
+        ]
+        n = len(items)
+        a_link, b_link = scales[m], shifts[m]
+        own = np.stack([xi[items, 0] + np.log(a_link), (xi[items, 1] - b_link) / a_link], axis=-1)
+        # Coordinates ordered (item, log a / b).
+        noise = np.kron(np.eye(n), np.diag([0.07**2, 0.07**2]))
+        noise += np.kron(np.ones((n, n)), np.diag([0.02**2, 0.035**2]))
+        observed = own.reshape(-1) + np.linalg.cholesky(noise) @ rng.normal(size=2 * n)
+        own_coef = coef.copy()
+        own_coef[0] += [np.log(a_link), 0.0]
+        own_coef[:, 1] /= a_link
+        own_coef[0, 1] -= b_link / a_link
+        own_sigma = sigma / np.array([[1.0, a_link], [a_link, a_link**2]])
+        prior = np.kron(np.eye(n), np.linalg.inv(own_sigma))
+        cov = np.linalg.inv(np.linalg.inv(noise) + prior)
+        mean = cov @ (np.linalg.solve(noise, observed) + prior @ (x[items] @ own_coef).reshape(-1))
+        z = rng.normal(size=(n_draws, 2 * n))
+        z -= z.mean(axis=0)
+        z = z @ np.linalg.inv(np.linalg.cholesky(np.cov(z.T))).T
+        draws = (mean + z @ np.linalg.cholesky(cov).T).reshape(4, -1, n, 2)
+        a = np.exp(draws[..., 0])
+        shape = draws.shape[:2]
+        results[f"p{m}"] = GibbsResult(
+            item_names=tuple(f"i{j}" for j in items),
+            a=a,
+            d=-a * draws[..., 1],
+            theta_mean=np.zeros(3),
+            theta_sd=np.ones(3),
+            theta=None,
+            scale_acceptance=np.ones(4),
+            item_acceptance=np.ones(4),
+            priors=GibbsPriors(),
+            settings={"model": "2pl", "link": "logit"},
+            covariate_names=("(intercept)", "x1"),
+            covariates=x[items],
+            coefficients=own_coef + 1e-4 * rng.normal(size=(*shape, 2, 2)),
+            item_covariance=np.broadcast_to(own_sigma, (*shape, 2, 2)).copy(),
+        )
+        own_data.append((items, observed, np.linalg.inv(noise)))
+
+    # Joint mode and curvature over (xi, log A_1, B_1, log A_2, B_2, vec B by coordinate).
+    n_xi = 2 * n_items
+    par = np.concatenate([xi.reshape(-1), np.zeros(4), coef.T.reshape(-1)])
+    par[n_xi : n_xi + 4] = [np.log(1.2), 0.4, np.log(0.8), -0.3]
+    omega = np.linalg.inv(sigma)
+    for _ in range(20):
+        info = np.zeros((par.size, par.size))
+        score = np.zeros(par.size)
+        for m, (items, observed, weight) in enumerate(own_data):
+            log_a, b = (0.0, 0.0) if m == 0 else par[n_xi + 2 * m - 2 : n_xi + 2 * m]
+            cur = par[:n_xi].reshape(-1, 2)[items]
+            fitted = np.stack([cur[:, 0] + log_a, (cur[:, 1] - b) * np.exp(-log_a)], axis=-1)
+            jac = np.zeros((fitted.size, par.size))
+            for r, j in enumerate(items):
+                jac[2 * r, 2 * j] = 1.0
+                jac[2 * r + 1, 2 * j + 1] = np.exp(-log_a)
+                if m > 0:
+                    jac[2 * r, n_xi + 2 * m - 2] = 1.0
+                    jac[2 * r + 1, n_xi + 2 * m - 2] = -fitted[r, 1]
+                    jac[2 * r + 1, n_xi + 2 * m - 1] = -np.exp(-log_a)
+            info += jac.T @ weight @ jac
+            score += jac.T @ weight @ (observed - fitted.reshape(-1))
+        for j in range(n_items):
+            jac = np.zeros((2, par.size))
+            jac[[0, 1], [2 * j, 2 * j + 1]] = 1.0
+            jac[0, n_xi + 4 : n_xi + 6] = -x[j]
+            jac[1, n_xi + 6 : n_xi + 8] = -x[j]
+            info += jac.T @ omega @ jac
+            score -= jac.T @ omega @ (jac @ par)
+        info[-4:, -4:] += np.eye(4) / 4.0
+        score[-4:] -= par[-4:] / 4.0
+        par = par + np.linalg.solve(info, score)
+    sd = np.sqrt(np.diag(np.linalg.inv(info)))
+    return results, {
+        "item_mean": par[:n_xi].reshape(-1, 2),
+        "item_sd": sd[:n_xi].reshape(-1, 2),
+        "coef_mean": par[-4:].reshape(2, 2).T,
+        "coef_sd": sd[-4:].reshape(2, 2).T,
+    }
+
+
+def test_target_uncertainty_is_exact_for_shift_links() -> None:
+    r"""Shift-only links, exchangeable anchors: the variance of the joint posterior (§49.14)."""
+    n_anchors, n_unique, n_periods, noise, common = 12, 6, 3, 0.005, 0.001
+    n, n_items = n_anchors + n_unique, n_anchors + n_periods * n_unique
+    cov = noise * np.eye(n) + common
+    columns = [
+        [*range(n_anchors), *range(n_anchors + m * n_unique, n_anchors + (m + 1) * n_unique)]
+        for m in range(n_periods)
+    ]
+    # Joint posterior of the items and the shifts of periods 1, 2 (flat priors).
+    info = np.zeros((n_items + 2, n_items + 2))
+    for m, items in enumerate(columns):
+        design = np.zeros((n, n_items + 2))
+        design[range(n), items] = 1.0
+        if m > 0:
+            design[:, n_items + m - 1] = -1.0
+        info += design.T @ np.linalg.solve(cov, design)
+    exact = np.diag(np.linalg.inv(info))[:n_items]
+    # The link of a draw is minus the mean of its anchors; draws of the reference with exactly
+    # the covariance ``cov``.
+    z = np.random.default_rng(0).normal(size=(200, n))
+    z -= z.mean(axis=0)
+    z = z @ np.linalg.inv(np.linalg.cholesky(np.cov(z.T))).T @ np.linalg.cholesky(cov).T
+    link = -z[:, :n_anchors].mean(axis=1)
+    linked_var = np.var(z + link[:, None], axis=0, ddof=1)
+    precision = np.zeros((n_periods, n_items))
+    for m, items in enumerate(columns):
+        precision[m, items] = 1.0 / linked_var
+    combined = 1.0 / precision.sum(axis=0)
+    own, own_linked = np.zeros((2, 200, n_items, 1))
+    own[:, columns[0], 0], own_linked[:, columns[0], 0] = z, z + link[:, None]
+    shifts = np.broadcast_to(-link[None, :, None, None], (n_periods, 200, n_items, 1))
+    total, linked = _target_uncertainty(
+        (combined * precision)[..., None, None], shifts, 0, own, own_linked
+    )
+    corrected = combined + _covariance_difference(total, linked)[:, 0, 0]
+    np.testing.assert_allclose(corrected, exact, rtol=1e-10)
+    # Left out, as stage 2 does: the reference unlinked, the others linked.
+    precision[0, columns[0]] = 1.0 / (noise + common)
+    ignored = np.sqrt(1.0 / precision.sum(axis=0) / exact)
+    np.testing.assert_allclose(ignored[[0, -1]], [0.750, 0.890], atol=5e-4)
+
+
+@cache
+def _exact_case() -> tuple[dict[str, GibbsResult], PeriodLinks, dict[str, np.ndarray]]:
+    results, target = _linked_gaussian_periods()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ExperimentalWarning)
+        links = link_periods(results, purification_fraction=0.0)
+    return results, links, target
+
+
+def _with_links(results: dict[str, GibbsResult], links: PeriodLinks) -> ConsensusPopulation:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ExperimentalWarning)
+        return consensus_population(results, links=links)
+
+
+def _identity(constants: dict[Any, np.ndarray]) -> dict[Any, np.ndarray]:
+    return {k: np.tile([1.0, 0.0], (len(v), 1)) for k, v in constants.items()}
+
+
+def test_links_carry_their_uncertainty_as_the_exact_joint_posterior() -> None:
+    """Item and coefficient SDs with ``links=`` against the joint posterior with free links."""
+    results, links, target = _exact_case()
+    out = _with_links(results, links)
+    order = [out.item_names.index(f"i{j}") for j in range(28)]
+    ratio = out.item_sd[order] / target["item_sd"]
+    assert np.all((ratio > 0.93) & (ratio < 1.10)), ratio
+    z = (out.item_mean[order] - target["item_mean"]) / target["item_sd"]
+    assert np.abs(z).max() < 0.8, z
+    sd = np.sqrt(np.diag(np.linalg.inv(out.coefficient_precision))).reshape(2, 2).T
+    # Above 1: the consensus does not know Sigma, the target does.
+    assert np.all((sd / target["coef_sd"] > 0.9) & (sd / target["coef_sd"] < 1.2)), sd
+    # Without the uncertainty of the reference's means the anchors are overconfident.
+    ignored = dataclasses.replace(links, reference_constants=_identity(links.reference_constants))
+    without = _with_links(results, ignored).item_sd[order] / target["item_sd"]
+    assert np.all(without[:10, 1] < 0.8), without[:10]
+
+
+def test_links_without_uncertainty_equal_fixed_constants() -> None:
+    results, links, _ = _exact_case()
+    fixed = dataclasses.replace(
+        links,
+        constants={k: np.tile(v.mean(axis=0), (len(v), 1)) for k, v in links.constants.items()},
+        reference_constants=_identity(links.reference_constants),
+    )
+    means = {**{k: v.mean(axis=0) for k, v in links.constants.items()}, "p0": np.array([1.0, 0.0])}
+    out = _with_links(results, fixed)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ExperimentalWarning)
+        plain = consensus_population(
+            results,
+            scales=[means[k][0] for k in results],
+            shifts=[means[k][1] for k in results],
+        )
+    for name in ("item_mean", "item_precision", "coefficients", "coefficient_precision"):
+        np.testing.assert_allclose(getattr(out, name), getattr(plain, name), rtol=1e-8, atol=1e-8)
+    np.testing.assert_allclose(out.item_covariance, plain.item_covariance, rtol=1e-10)
+
+
+def test_links_argument_checks() -> None:
+    results, links, _ = _exact_case()
+    bad: list[tuple[Any, dict[str, Any], str]] = [
+        (results, {"links": links, "scales": [1.0] * 3}, "not both"),
+        (list(results.values()), {"links": links}, "mapping"),
+        (results, {"links": links.constants}, "link_periods"),
+        ({**results, "p9": results["p0"]}, {"links": links}, "periods"),
+        (
+            results,
+            {
+                "links": dataclasses.replace(
+                    links, draw_index={k: v[:-1] for k, v in links.draw_index.items()}
+                )
+            },
+            "do not match",
+        ),
+    ]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ExperimentalWarning)
+        for periods, kwargs, match in bad:
+            with pytest.raises(SpecificationError, match=match):
+                consensus_population(periods, **kwargs)

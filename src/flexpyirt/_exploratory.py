@@ -50,10 +50,14 @@ SCALE = 1.702
 
 @dataclass(frozen=True)
 class RotationRecord:
-    """What :meth:`FitResult.rotate` did, kept on the rotated result."""
+    """What :meth:`FitResult.rotate` did, kept on the rotated result.
+
+    ``unrotated`` is the fit it was rotated from: the statistics that count the free parameters or
+    differentiate with respect to them are computed from it (DESIGN.md §41.7).
+    """
 
     rotation: Rotation
-    n_params: int
+    unrotated: FitResult
 
 
 @dataclass(frozen=True)
@@ -303,5 +307,5 @@ def rotated_fit(fit: FitResult, rotation: str, *, se: bool, options: dict[str, A
         vcov=vcov,
         _model=rotated_model,
         _eta=np.asarray(fit._eta)[kept],
-        _rotation=RotationRecord(rotation=rot, n_params=fit.n_params),
+        _rotation=RotationRecord(rotation=rot, unrotated=fit),
     )

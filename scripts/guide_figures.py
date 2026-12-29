@@ -27,7 +27,11 @@ FIGURES = {
     "expected_score": "ax_expected",
     "wright_map": "fig_wright",
     "dif": "fig_dif",
+    "dif_effects": "fig_dif_effects",
     "parameter_ellipses": "ax_ellipses",
+    "latent_density": "ax_density",
+    "common_items": "fig_common",
+    "local_dependence": "fig_dependence",
 }
 """File stem -> name of the Figure or Axes in the guide's namespace."""
 
@@ -46,7 +50,6 @@ def main() -> None:
     for stem, name in FIGURES.items():
         obj = namespace[name]
         figure = getattr(obj, "figure", obj)
-        figure.tight_layout()
         path = OUT / f"{stem}.png"
         figure.savefig(path, dpi=80)
         print("wrote", path.relative_to(ROOT))

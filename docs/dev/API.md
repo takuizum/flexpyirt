@@ -26,7 +26,8 @@ res = fit(spec, df)
 
 res  # a table in Jupyter (_repr_html_)
 res.items  # DataFrame: item, a, b(=-d/a), a_se, b_se, ...
-res.loglik, res.aic, res.bic
+res.loglik, res.aic, res.bic, res.sabic, res.hq
+res.person_loglik(df)  # ndarray (N,): log marginal likelihood of each row; sums to res.loglik
 res.score(df, method="EAP")  # DataFrame: theta, se
 res.person_fit(df)  # DataFrame: theta, lz, infit, z_infit, outfit, z_outfit, n_items
 res.item_fit(df, statistics=("infit", "outfit"))  # item, infit, z_infit, outfit, z_outfit
@@ -137,7 +138,7 @@ res_ms = fit(spec, df, n_starts=8, key=jax.random.key(0))  # res_ms.starts lists
 - `fit(spec, data, *, group=None, table=None, item_names=None, method=None, quadrature=None, se="oakes")`.
   `se` is `"oakes" | "hessian" | None`. `group=` raised `NotImplementedError` until M2.
 - `BAEM(tol=1e-4, max_iter=2000, m_step_newton_steps=3)` (`squarem` comes in M3).
-  `Quadrature.equispaced(n_points=61, bounds=(-6, 6))`; Gauss–Hermite is `Quadrature.gauss_hermite(n)` (DESIGN §15.44). Quasi-Monte Carlo is `Quadrature.qmc(n_points=5000)` for 2–5 factors (DESIGN §31; required for 4–5 factors; validated against mirt's EM on a fine product grid in VALIDATION V60).
+  `Quadrature.equispaced(n_points=61, bounds=(-6, 6))`; Gauss–Hermite is `Quadrature.gauss_hermite(n)` (DESIGN §15.44). Quasi-Monte Carlo is `Quadrature.qmc(n_points=5000)` for 2–6 factors (DESIGN §31; six need at least 16,384 points; 4 or more factors need it or `Quadrature.adaptive_qmc()`; validated against mirt's EM on a fine product grid in VALIDATION V60).
 - `Model.uniform`, `Model.from_items`, `.fix(item=..., a=..., d=...)`, `.with_latent(...)`,
   `.parameter_table(data)`.
 - `FitResult`: `items`, `latent`, `parameters` (table + `estimate`, `se`), `vcov`, `loglik`, `aic`,
@@ -157,7 +158,7 @@ res_ms = fit(spec, df, n_starts=8, key=jax.random.key(0))  # res_ms.starts lists
 - Unidentified specifications (focal group free without anchors, a free mean without fixed items,
   ...) raise `IdentificationError` before fitting.
 
-## 6.3 Added in M3 (so far)
+## 6.3 Added in M3
 - Item models: `ThreePL`, `FourPL`, `GPCM(n_categories=K)`, `PCM(n_categories=K)` (`HeywoodWarning` on boundary
   solutions).
 - SQUAREM acceleration: `BAEM(squarem=True)` (scheme S3 with monotonicity/feasibility safeguard;
@@ -168,10 +169,17 @@ res_ms = fit(spec, df, n_starts=8, key=jax.random.key(0))  # res_ms.starts lists
   with `log_pdf`, attached via `Model.prior(*, param, dist, items=None)` or the `prior` column of
   `ParameterTable`. `FitResult.log_posterior` (equal to `loglik` without priors),
   `history["log_posterior"]`, `FlexpyirtWarning` on `aic`/`bic` when priors are active, and
-  posterior information in both `se="oakes"` and `se="hessian"`. Priors on latent-distribution
-  parameters raise `SpecificationError`.
+  posterior information in both `se="oakes"` and `se="hessian"`. The mean and variance of a group's latent
+  distribution take priors through `Model.latent_prior(*, mean=None, covariance=None, groups=None)`
+  (`NormalPrior` and `InverseWishartPrior`; DESIGN §53). Priors on other latent-distribution parameters
+  raise `SpecificationError`.
 
-## 6.4 Copula IRT (DESIGN §40; not in the user documentation yet)
+## 6.4 Copula IRT (DESIGN §40)
+
+Both models are in the user documentation: guide section 22, theory section 21, and in the API
+reference `Model.with_copula()`, the classes of `flexpyirt.copulas`, `FactorCopula`,
+`FactorCopulaKernel` and `LinkCopula`. They are imported from their modules (not re-exported at
+the top level).
 
 ```python
 from flexpyirt import Model, TwoPL, fit
@@ -194,19 +202,23 @@ res = fit(spec, df)
 ```
 
 - The copulas of A are `Frank`, `CookJohnson`, `BoundaryMixture` and `GumbelHougaard`
-  (`flexpyirt.copulas`). One or several groups, one factor, `Normal` latent distributions. With
+  (`flexpyirt.copulas`). One or several groups, every latent distribution, and the multidimensional
+  models (in a bifactor or two-tier model a testlet lies within one specific factor). With
   several groups each group has its own `delta_<testlet>` row; the same `free_id` in the parameter
-  table makes them equal across groups.
+  table makes them equal across groups. `fit(method=MHRM())`, `fit(method=SOMALA())`, `project()`
+  and `dif_effect_sizes(data=)` raise `SpecificationError` for A (DESIGN §40.3, §40.6).
 - DESIGN §40.6 lists what works with A and how each feature is defined under testlet dependence.
   `simulate_responses(spec, parameters=bank, dependence={"passage1": 2.0, ...})` simulates from a
   `Model`; `item_information()` of a testlet item is the information of its response alone.
 - The links of B are `"normal"`, `"t"` (degrees of freedom `nu`, fixed; default 5), `"frank"`, `"gumbel"` and
   `"survival_gumbel"`. One factor, or two with `Model.with_factors(...)` and orthogonal factors
-  (`FactorCopula(n_categories, link=, n_factors=, nu=)`; DESIGN §40.8).
+  (`FactorCopula(n_categories, link=, nu=)`; DESIGN §40.8). The user documentation says that
+  multiple groups, fit statistics and information functions are not validated for B.
 
 ## 6.5 Added after M3 (names only; the implemented signatures are in the API reference)
 - Estimation: `BAEM(squarem=, anderson=, warmup_dtype=, m_step_scale=, asymptote_m_step=)`,
-  `MHRM(...)` (`fit(..., method=MHRM(), key=)`, DESIGN §42), `fit(..., weights=, cluster=,
+  `MHRM(...)` (`fit(..., method=MHRM(), key=)`, DESIGN §42),
+  `SOMALA(...)` (`fit(..., method=SOMALA(batch_size=), key=)`, DESIGN §46), `fit(..., weights=, cluster=,
   covariates=, n_starts=, start_scale=, key=)`, `Quadrature.qmc()` / `Quadrature.adaptive_qmc()`.
 - Model structure: `Model.with_factors()`, `.with_bifactor()`, `.with_two_tier()`,
   `.with_exploratory_factors()`, `.with_latent_regression()`, `.with_item_design()`,
@@ -214,12 +226,19 @@ res = fit(spec, df)
 - Exploratory models: `rotate()`, `Rotation`, `Loadings`, `FitResult.loadings()`, `FitResult.rotate()`.
 - Inference: `FitResult.bootstrap()` (`BootstrapResult`), `.wald()`, `.profile_ci()`, `.lagrange()`.
 - `pool_plausible_values()` (Rubin's rules; `PooledEstimate`).
-- `flexpyirt.experimental` (not re-exported at the top level; every call warns with
-  `ExperimentalWarning`): Bayesian estimation by Gibbs sampling (DESIGN §43), `gibbs_probit_2pl`,
+- `flexpyirt.experimental` (not re-exported at the top level). The estimators (the six Gibbs
+  samplers, `consensus_calibration()`, `link_periods()` and `population.consensus_population()`)
+  emit `ExperimentalWarning` on every call; nothing else does (not the convergence diagnostics,
+  `waic()`, `psis_loo()`, `GibbsPriors`, the methods of the results or the other functions of
+  `population`). Contents: Bayesian estimation by Gibbs sampling (DESIGN §43), `gibbs_probit_2pl`,
   `gibbs_logistic_2pl`, `gibbs_logistic_rasch`, `gibbs_probit_graded`, `gibbs_probit_3pl`,
   `gibbs_logistic_3pl`, with `GibbsPriors`, `GibbsResult` and the convergence diagnostics
-  (`rhat`, `ess_bulk`, `ess_tail`, `mcse_mean`, ...). `group=`, `factors=` (also exploratory) and
-  a marginal person step for the one-factor 3PL are included.
+  (`rhat`, `rhat_basic`, `ess_basic`, `ess_bulk`, `ess_tail`, `mcse_mean`, `mcse_sd`). `group=`, `factors=` (also exploratory) and
+  a marginal person step for the one-factor 3PL are included. Model evaluation from the marginal
+  likelihood at the draws: `GibbsResult.person_loglik()`, `waic()`, `psis_loo()` and the
+  `log_likelihood` group of `GibbsResult.to_inference_data(data)` (DESIGN §54.5, §54.7).
+  Consensus calibration of separately calibrated periods: `consensus_calibration()`
+  (`ConsensusResult`; DESIGN §47.11–§47.25) and `link_periods()` (`PeriodLinks`; DESIGN §49.14).
 
 ## 7. Main classes and functions
 
@@ -235,21 +254,21 @@ one (DESIGN.md §16.18).
 | `Rasch`, `TwoPL`, `ThreePL`, `FourPL`, `GRM`, `GPCM`, `PCM`, `Nominal` | frozen dataclass (satisfies `ItemModel`) | Item models |
 | `items.ItemModel`, `items.ItemKernel`, `items.register_item_model` | Protocols, function | User-defined item models and their JSON registration (DESIGN §20) |
 | `Normal`, `EmpiricalHistogram`, `DavidianCurve`, `NormalMixture` | frozen dataclass (satisfies `LatentDist`) | Latent distributions. `Normal.standard()`, `Normal.free()`, `DavidianCurve(degree)`, `NormalMixture(n_components)` |
-| `LogNormalPrior`, `NormalPrior`, `BetaPrior`, `LogitNormalPrior`, `TruncNormal` (not implemented) | frozen dataclass | Priors (with `log_pdf`). The prior is called `NormalPrior` to avoid clashing with the latent `Normal` |
-| `BAEM`, `Quadrature` | frozen dataclass | Estimation settings |
+| `LogNormalPrior`, `NormalPrior`, `BetaPrior`, `LogitNormalPrior`, `InverseWishartPrior`, `TruncNormal` (not implemented) | frozen dataclass | Priors (with `log_pdf`). The prior is called `NormalPrior` to avoid clashing with the latent `Normal` |
+| `BAEM`, `MHRM`, `SOMALA`, `Quadrature` | frozen dataclass | Estimation settings. `MHRM` (Metropolis–Hastings Robbins–Monro, DESIGN §42) and `SOMALA` (stochastic optimisation by MALA with minibatches, DESIGN §46) need `fit(..., key=)` |
 | `fit` | function | Estimation; returns a `FitResult`. `n_starts` / `start_scale` / `key` estimate several starting values in one batch and keep the best (DESIGN §30) |
 | `enable_compilation_cache` | function | Opt-in persistent JAX compilation cache (`jax_compilation_cache_dir`), so a later process loads the compiled programs instead of compiling them; returns the cache directory. Never called on import (DESIGN §28) |
-| `FitResult` | class | Result (`items`, `latent`, `parameters`, `vcov`, `loglik`, `score`, `summary`, `item_fit`, `person_fit`, `local_dependence`, `jsi`, `dif`, `m2`, `to_json` / `from_json`) |
+| `FitResult` | class | Result (`items`, `latent`, `parameters`, `vcov`, `loglik`, `score`, `summary`, `item_fit`, `person_fit`, `local_dependence`, `jsi`, `dif`, `m2`, `to_json` / `from_json`). Properties: `se_method` (`str` or `None`); `item_design` (DataFrame `feature`, `estimate`, `se` of the item design coefficients of `Model.with_item_design()`, or `None`; DESIGN §39); `latent_weights` (DataFrame `group`, `node`, `weight` of the `EmpiricalHistogram` weights, or `None` for other latent distributions); `free_parameter_names` (`list[str]`: the free parameters in the order of the `vcov` rows, the names that `wald()` and `profile_ci()` accept; DESIGN §37) |
 | `dif_screen`, `dif_effect_sizes` | function | DIF workflow for unidimensional multiple-group models: screening every item with anchor purification (`strategy="all_others"` / `"sequential_free"` / `"sequential_constrain"`, likelihood-ratio or Wald tests; returns a `DIFScreenResult` with `table`, `history`, `flagged_items`, `anchor_items` and the final `fit`) and effect sizes (signed / unsigned expected-score differences, ESSD, RMSD, a test row). `FitResult.dif(..., test="wald")` adds Wald tests (DESIGN §16.22) |
 | `project` | function | Projective IRT: a unidimensional `FitResult` on one factor of a bifactor, two-tier or confirmatory fit (`method="MML"`, `"logistic_kernel"`, `"normal_ogive"`; DESIGN.md §32) |
-| `link` | function | Differentiable IRT scale linking (Haebara / Stocking–Lord, non-symmetric & symmetric; `transformation=` for a diagonal, orthogonal or oblique $\mathbf A$ in multidimensional models; robust Haebara with `loss="power"` / `"pseudo_huber"`; `method="precision_weighted"` for dichotomous, graded and GPCM common items, with per-location constants in `LinkResult.item_constants`); returns a `LinkResult` |
+| `link` | function | Differentiable IRT scale linking (Haebara / Stocking–Lord, non-symmetric & symmetric; `transformation=` for a diagonal, orthogonal or oblique $\mathbf A$ in multidimensional models; robust Haebara with `loss="power"` / `"pseudo_huber"`; Haebara with common-item `item_weights=`; `method="precision_weighted"` for dichotomous, graded and GPCM common items, with per-location constants in `LinkResult.item_constants`); returns a `LinkResult` |
 | `LinkResult` | class | Scale-linking result (`A`, `B`, `A_se`, `B_se`, `vcov`, `criterion`, `transformation`, `loss`, `loss_parameters`, `items`, `item_constants`, `transform_theta`, `inverse`, `summary`) |
 | `link_chain` | function | Composes consecutive links into one, with standard errors over every form |
-| `link_multiple` | function | Simultaneous linking of several forms (multiple equating coefficients: Haebara, Stocking–Lord, mean–mean, mean–geometric mean, and the likelihood-based `"likelihood"` / `"independent_likelihood"` that weight the estimates by their covariance); returns a `MultipleLinkResult` (`links`, `constants`, `vcov`, `between`, `summary`) |
+| `link_multiple` | function | Simultaneous linking of several forms (multiple equating coefficients: Haebara, Stocking–Lord, mean–mean, mean–geometric mean, and the likelihood-based `"likelihood"` / `"independent_likelihood"` that weight the estimates by their covariance; `"joint_haebara"` with free item parameters, robust `loss=` and `item_weights=`); returns a `MultipleLinkResult` (`links`, `constants`, `vcov`, `between`, `summary`) |
 | `screen_common_items` | function | Common-item screening for linking and item parameter drift (robust z, displacement, expected-score RMSD; iterative purification with `link()`); returns a `CommonItemScreeningResult` |
 | `CommonItemScreeningResult` | class | Screening result (`table`, `link`, `initial_link`, `kept_items`, `removed_items`, `history`, `flagged_items`, `summary`) |
 | `stack_screening_tables` | function | Stacks the screening tables of several administrations with an `administration` column |
-| `irt_equate` | function | IRT true-score / observed-score equating of the summed scores of a new form to an old form on one scale (or through a `LinkResult`); returns an `IRTEquatingResult` (`table`, `new_distribution`, `old_distribution`, `summary`) |
+| `irt_equate` | function | IRT true-score / observed-score equating of the summed scores of a new form to an old form on one scale (or through a `LinkResult`); observed-score equating also for multidimensional fits; returns an `IRTEquatingResult` (`table`, `new_distribution`, `old_distribution`, `summary`) |
 | `score_distribution` | function | Model-implied summed-score distribution of a form (items, group) in its fitted population |
 | `scale_table` | function | Raw-to-scale table: $\theta$ per summed score (true score or EAPsum), its SE, and a clipped, rounded linear scale score; on a link's target scale with `link=`, and the conversion's own SEs with `se=True` |
 | `polychoric` | function | Polychoric / tetrachoric correlation matrix (two-step ML, smoothing); returns a `PolychoricResult` |
@@ -263,23 +282,31 @@ one (DESIGN.md §16.18).
 | `model_parallel_analysis`, `dimensionality` | function | Model-based parallel analysis of a `FitResult`; the ensemble report. Return `ModelParallelAnalysisResult`, `DimensionalityResult` |
 | `item_information`, `test_information`, `expected_score` | function | Item / test information (with the conditional SE) and expected scores of a `FitResult` at given `theta`; return DataFrames indexed by `theta` (DESIGN §18.2) |
 | `information_matrix` | function | Test (or one item's) Fisher information matrix at given `theta`, a `(T, D, D)` array; for multidimensional models `item_information` / `test_information` take `direction=` (directional information and the composite SE) and `theta` of shape `(T, D)`, indexed by a factor-name `MultiIndex` (DESIGN §18.3) |
-| `item_probabilities`, `empirical_item_curve`, `wright_map_table`, `item_parameter_covariance` | function | The numbers behind the plots: trace lines (long DataFrame), observed category proportions in equal-count bins of EAP $\theta$ beside the model, the person scores and Thurstonian item thresholds of a Wright map (`WrightMapTable(persons, items)`), and each item's estimates of two parameters with their $2\times2$ block of `vcov` (DESIGN §21) |
-| `flexpyirt.plotting` | module | `plot_item_curves` (with observed proportions; one curve per group = DIF plot), `plot_information`, `plot_expected_score`, `plot_wright_map`, `plot_parameter_ellipses` (1σ / 2σ ellipses of two item parameters); matplotlib from the optional extra `flexpyirt[plot]`, imported lazily (`MissingDependencyError` without it) (DESIGN §21) |
+| `item_probabilities`, `empirical_item_curve`, `wright_map_table`, `item_parameter_covariance`, `latent_density`, `expected_score_difference` | function | The numbers behind the plots: trace lines (long DataFrame), observed category proportions in equal-count bins of EAP $\theta$ beside the model, the person scores and Thurstonian item thresholds of a Wright map (`WrightMapTable(persons, items)`), and each item's estimates of two parameters with their $2\times2$ block of `vcov`, the estimated latent density per group, and the expected-score differences of the focal groups from the reference group along $\theta$ (DESIGN §21) |
+| `flexpyirt.plotting` | module | `plot_item_curves` (with observed proportions; one curve per group = DIF plot), `plot_information`, `plot_expected_score`, `plot_wright_map`, `plot_parameter_ellipses` (1σ / 2σ ellipses of two item parameters), `plot_common_items` (target against transformed source estimates of a `CommonItemScreeningResult`), `plot_latent_density` (steps for an empirical histogram), `plot_dif_effects` (expected-score differences over the latent density), `plot_local_dependence` (heat map of Q3*, Q3, Cramér's V or JSI); matplotlib from the optional extra `flexpyirt[plot]`, imported lazily (`MissingDependencyError` without it) (DESIGN §21) |
 | `reliability`, `summed_score_table` | function | Marginal and empirical reliability; the summed-score EAP table (also `FitResult.score(method="EAPsum")`). Return DataFrames |
 | `summed_score_distribution` | function | Lord–Wingersky / Poisson-binomial kernel on category probabilities (DESIGN §18.1) |
 | `compare_fits` | function | Model-comparison table over fits of the same data: `n_params`, `loglik`, AIC, SABIC, HQ, BIC and likelihood-ratio tests against the previous row (mirt's `anova()`; DESIGN §24.1) |
+| `FitResult.person_loglik` / `sabic` / `hq` | method / attributes | `person_loglik(data, *, group=None, covariates=None, item_names=None) -> ndarray`: the log marginal likelihood of each row on the quadrature of the fit (own group's latent distribution, EH weights, own prior under a latent regression; unweighted under `weights=`; 0 for a row that is all missing; `SpecificationError` for `Quadrature.adaptive_qmc()`). `sabic` and `hq` complete `aic` / `bic` with the definitions of `compare_fits` (DESIGN §54) |
+| `experimental.GibbsResult.person_loglik`, `experimental.waic`, `experimental.psis_loo` | method / functions | `person_loglik(data, *, group=None, quadrature=None, batch_size=None) -> ndarray` of shape `(n_chains, n_draws, n_persons)`: the log marginal likelihood of each row at each posterior draw of the item parameters and of the latent distribution's parameters, with the person parameter integrated out on `quadrature` (default `Quadrature.default(n_factors)`; equispaced or Gauss–Hermite, up to 3 factors) by the quadrature of BA-EM, `batch_size` draws at a time (default: batches within 256 MiB). Every sampler and option (groups, confirmatory and exploratory factors, hierarchical item priors); stored `theta` draws are not used. `waic(log_likelihood) -> WaicResult` (`elpd`, `elpd_se`, `p_waic`, `lppd`, `waic`, `waic_se`, `elpd_pointwise`, `p_waic_pointwise`) and `psis_loo(log_likelihood, *, relative_efficiency=None) -> PsisLooResult` (`elpd`, `elpd_se`, `p_loo`, `lppd`, `looic`, `looic_se`, `elpd_pointwise`, `pareto_k`) are NumPy only. `GibbsResult.to_inference_data(data, *, group=None, quadrature=None, batch_size=None)` adds the ArviZ group `log_likelihood` (variable `responses`, dims `chain`, `draw`, `person`) for `az.loo`. One observation is a person: the criteria measure the prediction of a new person. Criteria from the conditional likelihood given `theta` are not offered (DESIGN §54.5, §54.7) |
+| `experimental.consensus_calibration`, `experimental.ConsensusResult` | function, frozen dataclass | `consensus_calibration(results, *, reference=None, link_through=None, anchors=None, n_link_draws=200, target_uncertainty=True, loss="pseudo_huber", ...) -> ConsensusResult`: combines the posterior draws of separately calibrated periods (2PL, graded or Rasch; a mapping of period label to `GibbsResult`) on the reference period's scale, each draw linked by a robust Haebara link and each period's prior counted once. `ConsensusResult` holds the consensus `mean`, `cov` and `precision` of the item parameters, the per-period summaries, `links`, `anchors`, `screening` and `rhat`; `parameter_names`, `summary()` (DESIGN §47.11–§47.25) |
+| `experimental.link_periods`, `experimental.PeriodLinks` | function, frozen dataclass | `link_periods(results, *, reference=None, anchors=None, n_link_draws=1000, loss="pseudo_huber", ...) -> PeriodLinks`: the screening and per-draw links of `consensus_calibration` for 2PL fits (with or without `item_covariates=`), without the combination; pass the result to `experimental.population.consensus_population(..., links=)`. `PeriodLinks` holds `constants`, `reference_constants`, `converged`, `draw_index`, `anchors`, `screening`, `rhat`; `summary()` (DESIGN §49.14) |
+| `experimental.rhat`, `rhat_basic`, `ess_basic`, `ess_bulk`, `ess_tail`, `mcse_mean`, `mcse_sd` | function | Convergence diagnostics of one quantity's draws, `(draws) -> float` with `draws` of shape `(n_chains, n_draws)` (DESIGN §43.8) |
 | `simulate_responses`, `SimulatedData` | function, frozen dataclass | Simulated responses from a `FitResult` or a `Model` + item bank, with a JAX `key`; returns `responses`, `theta`, `group` (DESIGN §24.2) |
 | `classification_accuracy` | function | Classification accuracy and consistency of cut scores (Lee, 2010, on the summed score; Rudner, 2001, 2005, on $\theta$; D and P approaches) for a unidimensional `FitResult`; returns a `ClassificationResult` (`summary`, `by_category`, `by_cut`, `conditional`, `accuracy_table`, `consistency_table`; DESIGN §18.4) |
 | `LocalDependenceResult` | frozen dataclass | Returned by `FitResult.local_dependence()` (`pairs`, `q3`, `q3_mean`, `max_q3_star`) |
 | `JSIResult` | frozen dataclass | Returned by `FitResult.jsi()` (`matrix`, `pairs`, `method`, `converged`) |
 | `PolychoricResult` | frozen dataclass | `correlation`, `unsmoothed_correlation`, `thresholds`, `categories`, `n_obs`, per-pair `converged` / `at_boundary` / `zero_cell_corrected`, `smoothed`, `min_eigenvalue` |
+| `errors` | module | Exceptions (base `FlexpyirtError`): `SpecificationError`, `IdentificationError`, `MissingDependencyError`, `PrecisionError` (no longer raised). Warnings (base `FlexpyirtWarning`): `ConvergenceWarning`, `HeywoodWarning`, `NotPositiveDefiniteWarning`, `PrecisionWarning`, `FixedLatentWarning`, `ScreeningWarning`. The base classes, `SpecificationError` and the first three warnings are flexpyctt's (DESIGN §10, §16.18) |
+| `__version__` | `str` | Installed version of flexpyirt (from the git tag) |
 
 ## 8. Design commitments
 - Public functions are keyword-only by default (`fit(spec, data, *, group=None, ...)`).
 - String options are typed with `Literal` (`se: Literal["oakes", ...]`).
 - Inputs accept pandas / polars / numpy. Column names become item names and NaN means missing; for
   numpy, pass `item_names=`. Item names and column labels must be `str` (non-`str` labels raise
-  `SpecificationError`, #285).
+  `SpecificationError`, #285). Group labels are matched as strings; different labels with the same
+  string (`1` and `"1"`) and missing labels raise `SpecificationError` (#290).
 - Specification errors raise `SpecificationError` **before** fitting, with a message naming the
   offending item and parameter.
 - Anything random (plausible values, ...) takes an explicit `key: jax.Array` (no global random

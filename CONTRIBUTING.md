@@ -129,11 +129,13 @@ release PR); check the nightly run before ticking a ROADMAP item.
 - Mark a test `@pytest.mark.slow` when it takes more than ~5 s, counting its share of a fit it
   caches with `functools.cache` (the first test that needs the fit pays for it). The fast-tier
   summary lists unmarked tests over 5 s ("tests over 5 s not marked slow").
-- `tests/test_mirt_*.py` modules are slow as a whole (`pytestmark = pytest.mark.slow`), except
-  `test_mirt_m1.py`.
+- Most `tests/test_mirt_*.py` modules are slow as a whole (`pytestmark = pytest.mark.slow`).
+  `test_mirt_m1.py` and a few others mark single tests instead, so that their fast tests stay on PR CI.
 - A module runs on one worker, so a fit that takes minutes goes in a module of its own (see
   `tests/_mirt_multigroup.py` and `tests/test_mirt_m4_multigroup_*.py`).
 - CI keeps a persistent JAX compilation cache between runs (`JAX_COMPILATION_CACHE_DIR`).
+  `scripts/prune_jax_cache.py` limits its size after the tests; do not set
+  `JAX_COMPILATION_CACHE_MAX_SIZE`, which makes the parallel workers wait for a file lock (#344).
 - Full-tier shards are balanced by the seconds per module in `tests/durations.json`, fast-tier
   shards by those in `tests/durations-fast.json` (`--durations-file`). After adding or splitting
   heavy modules, refresh them: `uv run pytest --write-durations tests/durations.json` and
@@ -163,7 +165,9 @@ validation/r/run_references.sh
 ```
 
 `validation/r/run_references.sh m1 m2` reruns single scripts; a new script that uses mirt sources
-`validation/r/setup.R` and is added to the stage lists of `run_references.sh`.
+`validation/r/setup.R` and is added to the stage lists of `run_references.sh`. To move to a newer
+mirt, follow "Updating the references" in VALIDATION.md
+(`validation/r/compare_versions.sh <commit>`).
 
 The reference scripts of flexpyctt and flexpyequate are in `validation/r/` of their own
 repositories.
@@ -235,7 +239,9 @@ uv run --group docs mkdocs build --strict  # the CI check (fails on broken links
   ([design](docs/dev/DESIGN.md), [API sketch](docs/dev/API.md),
   [validation plan](docs/dev/VALIDATION.md), [roadmap](docs/dev/ROADMAP.md)); they are excluded from
   the site, so site pages must not link to them with relative links (use a GitHub URL if needed).
-  Keep milestones, design-section numbers and validation case IDs out of user pages.
+  Keep milestones, design-section numbers and validation case IDs out of user pages; the one
+  exception is the table of validation cases in `docs/accuracy.md`, which names each case and links
+  to the validation plan on GitHub.
 - The tutorial and case-study notebooks, and the pages that describe them, live in their own
   repository, [flexpyirt-tutorials](https://github.com/takuizum/flexpyirt-tutorials), with their
   own checks; here only the README and the site navigation link to it. They install

@@ -7,10 +7,9 @@ cross-loading, 2D GRM, 3D 2PL; correlated factors) at mirt's V14 estimates, on t
 grid.
 
 - S-X2 is compared with mirt directly (degrees of freedom identical).
-- mirt's ``M2()`` leaves the free factor correlations out of :math:`\\Delta_2` while subtracting
-  them in ``df``. ``_latent_in_delta=False`` reproduces mirt's raw output; the default (every
-  free parameter in :math:`\\Delta_2`) is compared with ``exact_with_latent``, recomputed in R
-  from mirt's own pieces plus the analytic correlation columns.
+- ``m2()`` is compared with mirt's ``M2()`` directly and with ``exact_with_latent``, recomputed in R
+  from mirt's own pieces plus analytic columns of the free correlations. mirt before 1.48.8 left
+  those columns out of :math:`\\Delta_2` (#20 item 16).
 
 Like every mirt comparison the module is in the slow tier, except the S-X2 comparison of the
 smallest case and the test of the rejected model structures, which share one cheap fit and run in
@@ -25,13 +24,12 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
-import jax.numpy as jnp
 import numpy as np
 import pandas as pd
 import pytest
 
-from flexpyirt import BAEM, GRM, FitResult, Model, Normal, Quadrature, TwoPL, _m2, fit
-from flexpyirt._compile import LATENT_ITEM, coerce_groups, coerce_responses, compile_problem
+from flexpyirt import BAEM, GRM, FitResult, Model, Normal, Quadrature, TwoPL, fit
+from flexpyirt._compile import LATENT_ITEM
 from flexpyirt.errors import SpecificationError
 from tests._reference import check_reference_meta
 
@@ -102,22 +100,6 @@ def _refit(name: str) -> FitResult:
     return res
 
 
-def _m2_no_latent(res: FitResult, name: str) -> _m2.M2Result:
-    """M2 with the free correlations left out of Delta (mirt's convention)."""
-    spec, df, quad, _ = _source(name)
-    y = coerce_responses(df, spec)
-    codes, _ = coerce_groups(None, spec, y.shape[0], require_all=False)
-    compiled = compile_problem(spec, y, codes, res.parameters, quad)
-    return _m2.m2_statistic(
-        compiled.problem,
-        jnp.asarray(res._eta),
-        y,
-        n_params=res.n_params,
-        n_categories=[m.kernel.n_categories for _, m in spec.items],
-        _latent_in_delta=False,
-    )
-
-
 @pytest.mark.slow
 @pytest.mark.parametrize("name", CASES)
 def test_parameter_counts(name: str) -> None:
@@ -143,25 +125,6 @@ def test_s_x2_at_mirt_estimates(name: str, key: str) -> None:
 
 @pytest.mark.slow
 @pytest.mark.parametrize("name", CASES)
-def test_m2_at_mirt_estimates_matches_mirt_without_latent_columns(name: str) -> None:
-    ref = _bundle()[name]["m2"]["mirt"]
-    got = _m2_no_latent(_at_mirt(name), name)
-    assert got.df == int(ref["df"])
-    np.testing.assert_allclose(got.m2, ref["M2"], rtol=1e-8)
-    np.testing.assert_allclose(got.p, ref["p"], rtol=1e-8, atol=1e-10)
-    np.testing.assert_allclose(got.rmsea, ref["RMSEA"], rtol=1e-8, atol=1e-10)
-    np.testing.assert_allclose(got.rmsea_lower, ref["RMSEA_5"], rtol=0.0, atol=1e-4)
-    np.testing.assert_allclose(got.rmsea_upper, ref["RMSEA_95"], rtol=0.0, atol=1e-4)
-    np.testing.assert_allclose(got.srmsr, ref["SRMSR"], rtol=1e-9)
-    if name == "mirt2d_grm":
-        assert np.isnan(got.tli) and np.isnan(got.cfi)
-    else:
-        np.testing.assert_allclose(got.tli, ref["TLI"], rtol=1e-7)
-        np.testing.assert_allclose(got.cfi, ref["CFI"], rtol=1e-7)
-
-
-@pytest.mark.slow
-@pytest.mark.parametrize("name", CASES)
 def test_m2_at_mirt_estimates_matches_exact_with_latent(name: str) -> None:
     """The public ``m2()`` (free correlations in Delta) against the exact R statistic."""
     bundle = _bundle()[name]["m2"]
@@ -183,8 +146,8 @@ def test_m2_at_mirt_estimates_matches_exact_with_latent(name: str) -> None:
     else:
         np.testing.assert_allclose(row["tli"], ref["TLI"], rtol=1e-7)
         np.testing.assert_allclose(row["cfi"], ref["CFI"], rtol=1e-7)
-    # The correlation columns can only shrink the orthogonal complement's quadratic form.
-    assert float(row["m2"]) < float(raw["M2"])
+    # mirt's own output (its latent columns are numerical derivatives).
+    np.testing.assert_allclose(row["m2"], raw["M2"], rtol=1e-7)
 
 
 @pytest.mark.slow
@@ -202,7 +165,7 @@ def test_refit_matches_reference(name: str) -> None:
     np.testing.assert_allclose(row["m2"], ref["M2"], rtol=1e-5)
     np.testing.assert_allclose(row["p"], ref["p"], rtol=1e-5, atol=1e-8)
     np.testing.assert_allclose(row["srmsr"], bundle["m2"]["mirt"]["SRMSR"], rtol=1e-5)
-    np.testing.assert_allclose(_m2_no_latent(res, name).m2, bundle["m2"]["mirt"]["M2"], rtol=1e-5)
+    np.testing.assert_allclose(row["m2"], bundle["m2"]["mirt"]["M2"], rtol=1e-5)
 
     for sx2 in bundle["sx2"].values():
         out = res.item_fit(df, min_cell=sx2["mincell"])

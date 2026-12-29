@@ -32,9 +32,10 @@ checks that every file in ``tests/reference/`` records mirt's commit do not appl
 SIRT_REFERENCE_DIR = REFERENCE_DIR / "sirt"
 """Reference values for robust Haebara linking (V98), written by
 ``validation/r/v98_robust_haebara_reference.R``: the criterion written from its formula in base R,
-and the R package sirt. They are in a directory of their own because mirt is not involved (no
-``mirt_version``): the checks that every file in ``tests/reference/`` records mirt's commit do not
-apply to them.
+and the R package sirt; and for simultaneous linking with free item parameters (V107,
+``validation/r/v107_joint_haebara_reference.R``: sirt). They are in a directory of their
+own because mirt is not involved (no ``mirt_version``): the checks that every file in
+``tests/reference/`` records mirt's commit do not apply to them.
 """
 
 MIRT_SHA = re.compile(r"[0-9a-f]{40}")
