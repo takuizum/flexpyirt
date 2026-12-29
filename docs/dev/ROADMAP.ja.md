@@ -215,7 +215,8 @@
   多次元モデルでの S-X2・M2・局所依存。
 - [x] 因子コピュラの項目モデル（DESIGN §40.8）: `flexpyirt.factor_copula.FactorCopula(n_categories, link=)`。2 変量正規・
   Frank・Gumbel・生存 Gumbel のコピュラで潜在変数と結ぶ。段階 1 は 1 因子（2 因子と `"t"` リンクは下の段階 3）。公開の拡張の契約だけで実装（コアは変えない）。
-  トップレベルからの再公開と利用者向け文書はオーナーが決める。V72 で FactorCopula の `mle1factor()` と照合。
+  利用者向け文書（ガイド、API リファレンス、理論、機能一覧、精度）に載せている。トップレベルからは再公開しておらず、
+  再公開するかは未決（オーナーが決める）。V72 で FactorCopula の `mle1factor()` と照合。
   #216 の段階 3（`Model.with_factors(..., correlated=False)` による 2 因子と、$\nu$ を固定した
   `"t"` リンク）は実装済みで、V96 で FactorCopula の `mle1factor()` / `mle2factor()` と照合した。
 - [x] 射影 IRT（`project()`）: 双因子・2 層・確認的モデルの 1 つの因子への 1 次元モデル。MML-PIRT（Chalmers, Falk &

@@ -318,7 +318,8 @@ Each item is accepted when its mirt (or independent) comparison passes; the issu
 - [x] Factor-copula item model (DESIGN §40.8): `flexpyirt.factor_copula.FactorCopula(n_categories,
   link=)`, linked to the latent variable by a bivariate normal, Frank, Gumbel or survival Gumbel
   copula. One factor in stage 1 (two factors and the `"t"` link: stage 3 below). Implemented with the public extension contract only (no change to the core).
-  The top-level re-export and user documentation are the owner's decision. V72 against
+  Documented for users (guide, API reference, theory, features, accuracy); not re-exported at the
+  top level, which is still open (the owner's decision). V72 against
   FactorCopula's `mle1factor()`. Stage 3 of #216 (two
   factors through `Model.with_factors(..., correlated=False)`, and the `"t"` link with fixed
   $\nu$) is implemented and compared with FactorCopula's `mle1factor()` / `mle2factor()` in V96.
