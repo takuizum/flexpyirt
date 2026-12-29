@@ -12481,7 +12481,8 @@ means come from the existing Gibbs samplers (§43.13).
 Two stages. **Stage 1** (implemented) covers marginal maximum likelihood: the log marginal likelihood of each
 person, and the information criteria computed from its sum. **Stage 2** (implemented; §54.5, §54.7) computes
 WAIC and PSIS-LOO for the Gibbs samplers of `flexpyirt.experimental` from the same per-person quantity
-evaluated at the posterior draws.
+evaluated at the posterior draws. §54.9 is a proposal of further criteria (DIC, WBIC, the marginal likelihood
+by bridge sampling, model weights); none of it is implemented.
 
 ### 54.1 Why the marginal likelihood
 
@@ -12759,6 +12760,319 @@ VALIDATION V110.
 - No R reference: ArviZ is an independent implementation of the same estimators and is already a development
   dependency, so R `loo` would add an R dependency without covering more.
 
+### 54.9 Candidates for further criteria (proposal; not implemented)
+
+**Status: proposal for the owner. Nothing in this subsection is implemented, and nothing in it is decided.**
+It surveys the criteria that come from MCMC output (DIC, WBIC, the marginal likelihood and the Bayes factor,
+model weights, and the later improvements of PSIS-LOO), says which of them the Gibbs samplers of
+`flexpyirt.experimental` could support, and proposes stages 3a to 3c. The sources, and which of them were read,
+are listed at the end; statements taken from an abstract or a secondary source are marked there.
+
+#### 54.9.1 The rule: marginal over the persons, for every criterion
+
+Notation as in §54.5: $\ell_{si}=\log p(\mathbf y_i\mid\boldsymbol\eta^{(s)})$ is the log marginal likelihood of
+person $i$ at draw $s$ of the structural parameters, $\ell_s=\sum_i\ell_{si}$, and $N$ is the number of persons.
+
+1. **Every criterion uses the marginal likelihood, and its unit is the person.** This extends §54.1 to the new
+   candidates. The reasons are the ones Merkle, Furr & Rabe-Hesketh (2019) give for DIC, WAIC and PSIS-LOO
+   together: the conditional versions answer "new responses of the same persons", their penalty grows with $N$
+   (the conditional $p_D$ is much larger than the marginal one), the regularity conditions fail because the number
+   of parameters grows with the sample, and the Monte Carlo error is larger. They recommend the marginal criteria
+   as the default; Merkle (2026) repeats it, and bleval (Luo et al., 2026) offers the marginal versions only.
+2. **The effective sample size of every criterion is $N$**, not the number of responses: in WBIC
+   ($\beta=1/\log N$), in the standard errors of elpd, and in the warnings about small samples (Sivula et al., 2025:
+   with a joint log score per group, the number of groups decides). With sampling weights this is an open point
+   (the Gibbs samplers take no weights today).
+3. **The fully marginal likelihood** $p(\mathbf y)=\int\prod_ip(\mathbf y_i\mid\boldsymbol\eta)\,\pi(\boldsymbol\eta)\,d\boldsymbol\eta$
+   is the same number whether $\theta$ is called a parameter or not, but every *estimator* of it considered here
+   works on $\boldsymbol\eta$ alone with $\theta$ integrated out by quadrature first, as issue #400 proposed and as
+   bleval's `log_fmarglik` does: the dimension is the number of structural parameters instead of that number plus
+   $N$.
+4. **No conditional variant is offered**, as now (§54.5). blavaan offers conditional criteria on request
+   (`save.lvs`); this proposal does not.
+
+#### 54.9.2 Candidates
+
+"Matrix" is the draws-by-persons matrix of §54.5. "Prior" means a function that evaluates the normalized log
+prior density of a draw, which does not exist yet (§54.9.5).
+
+| Criterion | Quantity it estimates | Needs from the sampler | Extra cost | Validate against | Recommendation |
+|---|---|---|---|---|---|
+| Marginal DIC ($p_D$ and $p_V$) | Expected deviance of a replicate data set at a plug-in estimate | Matrix; for $p_D$ one evaluation at $\bar{\boldsymbol\eta}$ | None / one likelihood evaluation | bleval `calc_IC`; the formulas | **Stage 3a** (cheap; reported by blavaan, Mplus, JAGS users) |
+| Differences of elpd with their SE | $\mathrm{elpd}^A-\mathrm{elpd}^B$ for new persons | Pointwise elpd of two results (exists) | None | ArviZ `compare`, R `loo_compare` | **Stage 3a** |
+| Stacking and pseudo-BMA+ weights | Weights of a predictive mixture of models | Pointwise elpd (exists) | A small optimization | ArviZ `compare` | **Stage 3a** |
+| Sample-size threshold of $\hat k$ | Reliability of PSIS-LOO | Number of draws | None | ArviZ, R `loo` | **Stage 3a** |
+| Log marginal likelihood by bridge sampling, Bayes factor | $\log p(\mathbf y)$ | Draws of $\boldsymbol\eta$ (exist), prior | About one more matrix | R `bridgesampling`, bleval `log_fmarglik`; a conjugate model | **Stage 3b** |
+| WBIC | $-\log p(\mathbf y)$ up to $O_p(\sqrt{\log N})$ | A run at $\beta=1/\log N$ of a sampler of the *marginal* posterior, which does not exist; prior | A new sampler and one more run | NUTS on the marginal likelihood (numpyro, `validation` group); BIC/2 for a regular model | **Stage 3c** |
+| Thermodynamic integration / stepping stone | $\log p(\mathbf y)$ | Runs of the same sampler at several $\beta$ | Several runs | Bridge sampling | With 3c, as a check; not public at first |
+| Moment-matching PSIS-LOO | elpd when some $\hat k$ are large | Log posterior of $\boldsymbol\eta$ in unconstrained coordinates | Per bad person | R `loo`, ArviZ 1.x | Later, after 3b |
+| Exact $K$-fold over persons | elpd for new persons | Refits; `person_loglik` on held-out persons (exists) | $K$ runs | — | Document only |
+| Singular BIC (sBIC) | $\log p(\mathbf y)$ in singular models | MML fits; learning coefficients of the model class | — | — | Do not implement (research; see below) |
+| Mixture importance sampling LOO | elpd | A run from another target | One run | — | Do not implement |
+| Subsampling LOO | elpd for large $N$ | Matrix for a subsample | — | — | Do not implement |
+| LPML / CPO | elpd (LOO without smoothing) | Matrix | — | — | Do not implement (PSIS-LOO replaces it) |
+| LOO-PIT, LOO expectations | Calibration of predictions | A scalar prediction per unit, posterior predictive draws | — | ArviZ | Not a criterion of this section; through ArviZ if wanted |
+| BPIC, $p_\text{opt}$, DIC$_L$, DIC3–DIC8, Bayesian SEM fit indices | — | — | — | — | Do not implement |
+| Any conditional criterion | Prediction for the same persons | Draws of $\theta$ | — | — | Do not implement (rule 4) |
+
+#### 54.9.3 Notes on each candidate
+
+**DIC** (Spiegelhalter et al., 2002). With $D(\boldsymbol\eta)=-2\sum_i\log p(\mathbf y_i\mid\boldsymbol\eta)$ and
+$\bar D=\frac1S\sum_sD(\boldsymbol\eta^{(s)})=-\frac2S\sum_s\ell_s$,
+
+$$
+\mathrm{DIC}=\bar D+p_D,\qquad p_D=\bar D-D(\bar{\boldsymbol\eta}),\qquad p_V=\tfrac12\operatorname{Var}_s\!\big(D(\boldsymbol\eta^{(s)})\big)=2\operatorname{Var}_s(\ell_s).
+$$
+
+- This is the marginal DIC (DIC$_m$ of Merkle et al., 2019; DIC1 of Celeux et al., 2006). The conditional one
+  (DIC7) puts $\theta$ in the focus; Li, Yu & Zeng (2020) show that it loses its justification (the incidental
+  parameter problem), and Fujimoto & Falk (2024), who used conditional indices, found DIC strongly biased towards
+  bifactor models while PSIS-LOO was the least biased.
+- $p_V$ (Gelman, Hwang & Vehtari, 2014, their alternative $p_\text{DIC}$; the rule of R2jags) needs only the row
+  sums of the matrix, is never negative and does not depend on the parameterization. $p_D$ needs
+  $D(\bar{\boldsymbol\eta})$: one more evaluation of the kernel at the posterior means of the reported arrays.
+  It can be negative (not log-concave likelihood, or a poor plug-in) and depends on the scale on which the mean
+  is taken (SD or variance, correlation or its transform); for exploratory models the mean of rotated slopes is
+  a mean over draws that were aligned by the rotation only. bleval offers both (`p_dic_version` 1 and 2, default
+  $p_D$).
+- Known limits that the documentation would have to state: DIC is not invariant, it under-penalizes when the
+  number of effective parameters is not small against the number of observations (Plummer, 2008; not a problem
+  for the marginal version with $N$ persons and a few item parameters each), and it is not a fully Bayesian
+  predictive criterion (it scores a plug-in prediction; WAIC and LOO score the posterior predictive
+  distribution). It is proposed because users coming from blavaan, Mplus and JAGS ask for it and it costs
+  nothing, not because it adds information to WAIC and PSIS-LOO.
+- Proposed form: `dic(log_likelihood, *, log_likelihood_at_mean=None)` returning $\bar D$, $p_V$, and $p_D$ and
+  the $p_D$-based DIC when the plug-in vector is given; a method of `GibbsResult` supplies the plug-in for the
+  models where the mean is meaningful.
+
+**Differences of elpd, stacking, pseudo-BMA+.** With the pointwise $\widehat{\mathrm{elpd}}_i$ of two results on
+the same persons, $\widehat{\mathrm{elpd}}^A-\widehat{\mathrm{elpd}}^B=\sum_id_i$ with standard error
+$\sqrt{N\operatorname{Var}_i(d_i)}$ (Vehtari et al., 2017). This is what a comparison needs and the package does
+not have it: `waic()` and `psis_loo()` return the standard error of one model only, and the difference of two
+models has a much smaller one. Stacking (Yao et al., 2018) maximizes
+$\sum_i\log\sum_kw_k\,p(\mathbf y_i\mid\mathbf y_{-i},M_k)$ over the simplex; pseudo-BMA+ takes
+$w_k\propto\exp(\widehat{\mathrm{elpd}}^k)$ stabilized by the Bayesian bootstrap. Both need only the pointwise
+values. The documentation must carry the caveats of Sivula et al. (2025): the normal approximation of the difference is
+not reliable when $|\Delta\mathrm{elpd}|<4$, when $N<100$, or under misspecification with outliers.
+
+**Threshold of $\hat k$.** Vehtari et al. (2024) replace the fixed 0.7 by $\min(1-1/\log_{10}S,\,0.7)$, which is
+below 0.7 for fewer than about 2,000 draws. `PsisLooResult` could carry this number; still no warning (§54.7).
+
+**Bridge sampling** (Meng & Wong, 1996, as presented by Gronau et al., 2017). With
+$q(\boldsymbol\eta)=\exp\{\sum_i\ell_i(\boldsymbol\eta)\}\,\pi(\boldsymbol\eta)$, a proposal $g$ fitted to half of
+the posterior draws (a normal in unconstrained coordinates, or its warp-3 variant) and the other half
+$\boldsymbol\eta_s$, the estimate $\hat p(\mathbf y)$ solves
+
+$$
+\hat p(\mathbf y)=\frac{\frac1{S_2}\sum_{r}\dfrac{q(\tilde{\boldsymbol\eta}_r)}{s_1q(\tilde{\boldsymbol\eta}_r)+s_2\hat p(\mathbf y)g(\tilde{\boldsymbol\eta}_r)}}
+{\frac1{S_1}\sum_{s}\dfrac{g(\boldsymbol\eta_s)}{s_1q(\boldsymbol\eta_s)+s_2\hat p(\mathbf y)g(\boldsymbol\eta_s)}},
+\qquad\tilde{\boldsymbol\eta}_r\sim g,\quad s_j=\frac{S_j}{S_1+S_2},
+$$
+
+by iteration. It targets the quantity that WBIC approximates, without an asymptotic argument, from the draws
+that exist. What it needs beyond them: $\sum_i\ell_i$ at the proposal draws (the kernel of §54.5 on $S_2$ more
+parameter vectors) and the prior (§54.9.5). Limits: the Bayes factor depends on the priors of the parameters
+that the models do not share, so the defaults of `GibbsPriors` would become part of the answer, and improper or
+very wide priors make it meaningless; blavaan's documentation advises against Bayes factors for everyday use for
+this reason and for their Monte Carlo error. The quadrature error of §54.5 enters as $N$ times the error per
+person: negligible for one factor ($10^{-7}N$), about 0.2 for $N=2000$ on the default grids of 2 and 3 factors,
+which is not negligible against a log Bayes factor.
+
+**WBIC** (Watanabe, 2013).
+
+$$
+\mathrm{WBIC}=\mathrm E_{\beta}\Big[-\sum_i\log p(\mathbf y_i\mid\boldsymbol\eta)\Big],\qquad
+p_\beta(\boldsymbol\eta\mid\mathbf y)\propto\Big\{\prod_ip(\mathbf y_i\mid\boldsymbol\eta)\Big\}^{\beta}\pi(\boldsymbol\eta),\qquad\beta=\frac1{\log N}.
+$$
+
+- It estimates the free energy $F=-\log p(\mathbf y)$: $F=\mathrm{WBIC}+O_p(\sqrt{\log N})$, also for singular
+  models, where the BIC's penalty $\frac d2\log N$ is wrong and the correct one is $\lambda\log N$ with the real
+  log canonical threshold $\lambda$. For a regular model WBIC equals
+  $-\ell(\hat{\boldsymbol\eta})+\frac d2\log N+o_p(1)$, half of the BIC that an MML fit already reports. So it
+  adds something only where the model is singular (more factors than needed, mixtures, a 3PL whose guessing
+  parameters are not identified) or where the prior matters.
+- **Marginal.** Watanabe's theorems are for $n$ independent observations and a parameter of fixed dimension.
+  That is the persons with $\theta$ integrated out, and $n=N$. Tempering the conditional likelihood (with
+  $\theta$ as parameters and $n$ the number of responses) is outside the theory; its marginal in
+  $\boldsymbol\eta$ is $\prod_i\int p(\mathbf y_i\mid\theta,\boldsymbol\eta)^\beta g(\theta)\,d\theta$, a different
+  distribution. This conclusion is an inference from the assumptions of the theorem; no paper was found that
+  compares the two. The one IRT application found (Suzuki, 2026) tempers the marginal likelihood with $n$ the
+  number of examinees; the R package tulpa tempers the conditional one.
+- **It needs its own run.** Reweighting the draws of the posterior ($\beta=1$) by $\exp\{(\beta-1)\ell_s\}$ fails:
+  the target is wider than the proposal, and for a Gaussian posterior the weights have infinite variance as soon
+  as $\beta<\tfrac12$, that is $N>e^2$. (This is a calculation, not an experiment.) Reweighting between two
+  nearby temperatures is fine, which gives an estimate of $\lambda$ from one tempered run (Watanabe's
+  Corollary 3).
+- **Accuracy.** Friel et al. (2017): adequate with informative priors, systematically overestimates the evidence
+  for small samples and is poor with weakly informative priors. Imai (2019) reports the same direction of bias.
+  In the simulation of Suzuki (2026) (6 items, 500 examinees, choice of the number of dimensions) WBIC chose the
+  true dimension in 9 of 30 replications, BIC in 12 and sBIC in 25. WBIC is therefore not expected to beat
+  bridge sampling as an estimate of $\log p(\mathbf y)$, nor BIC for regular models.
+
+**Thermodynamic integration** uses the same tempered sampler at several $\beta$:
+$\log p(\mathbf y)=\int_0^1\mathrm E_\beta[\sum_i\ell_i]\,d\beta$. Once a tempered sampler exists it is the natural
+check of bridge sampling and WBIC against each other; it is not proposed as a public function at first.
+
+**Not proposed.**
+- *sBIC* (Drton & Plummer, 2017) needs the learning coefficients of the model class and no MCMC; Suzuki (2026)
+  derives them for the number of dimensions of an IRT model. It belongs to `compare_fits` if anywhere, and it is
+  one recent preprint: watch, do not implement.
+- *Mixture importance sampling LOO* (Silva & Zanella, 2024) needs a run from a mixture of leave-one-out
+  posteriors, which no conditional of the Gibbs samplers gives; it is for models with many large $\hat k$, which
+  the marginal person-level ratios do not show (V110: at least 95% below 0.7).
+- *Subsampling LOO* (Magnusson et al., 2019) saves likelihood evaluations for very large $N$; pattern
+  compression and batching (§54.5) already bound the cost.
+- *LPML / CPO* is importance-sampling LOO with the raw ratios (the harmonic mean); PSIS-LOO is the same
+  estimator with a stabilized tail.
+- *LOO-PIT* needs a scalar per unit; a person's response vector has none, so it would be a check of a summary
+  (the sum score, with a randomized PIT) and needs posterior predictive draws, which `GibbsResult` does not
+  produce. Predictive checks are a topic of their own, not a criterion.
+- *BPIC, $p_\text{opt}$, DIC$_L$ and the other DICs of Celeux et al., Bayesian SEM fit indices (BRMSEA and
+  others)*: no use in IRT software was found for the first; $p_\text{opt}$ is unstable for random-effects models
+  by JAGS's own manual; the formula of DIC$_L$ was not verified (abstract only) and the marginal DIC is already
+  the observed-data version it argues for; the SEM indices compare with a saturated moment model that
+  categorical IRT does not have.
+
+#### 54.9.4 What the existing samplers give, and what WBIC would change
+
+The draws of $\boldsymbol\eta$ from every sampler of §43 are draws from the marginal posterior
+$p(\boldsymbol\eta\mid\mathbf y)$ (data augmentation leaves that marginal unchanged), so the matrix of §54.5 is
+enough for stage 3a, and with the prior for stage 3b.
+
+It is not enough for WBIC, and the samplers cannot be tempered into it:
+
+1. **The target of WBIC is not reachable by augmentation.** $\{\int p(\mathbf y_i\mid\theta,\boldsymbol\eta)g(\theta)\,d\theta\}^\beta$
+   is not the integral of a tempered complete-data density, so no change of the conditionals of $\theta$, $Z$ or
+   $\omega$ makes the $\boldsymbol\eta$-marginal of a Gibbs sweep equal to $p_\beta$. A sampler of
+   $\boldsymbol\eta$ alone is needed, with the quadrature likelihood of `_core.pattern_loglik` as its likelihood:
+   HMC on $\beta\sum_pc_p\ell_p(\boldsymbol\eta)+\log\pi(\boldsymbol\eta)$ with the gradient from `jax.grad`
+   (the approach of Suzuki, 2026). The warm-up of `_gibbs_joint_hmc` (dual averaging, a metric from the draws)
+   can be reused; the MML estimate and $\log N$ times its covariance give the start and the metric. One
+   gradient costs a few E-steps ($P\cdot Q^D\cdot J$), so the cost is that of BA-EM times the number of leapfrog
+   steps, feasible for 1 to 3 factors. At $\beta=1$ the same kernel is a sampler of the marginal posterior
+   ("Bayesian MML"), which would be a new experimental estimator with its own validation; this is the real cost
+   of WBIC.
+2. **Tempering the conditional likelihood instead** (not proposed; recorded so that the question is answered).
+   It would change the following and would still target the wrong distribution for WBIC (§54.9.3):
+   - the Pólya–Gamma draw becomes $\mathrm{PG}(\beta,\eta_{ij})$ with $\beta<1$; `_polya_gamma.polya_gamma` draws
+     $\mathrm{PG}(1,c)$ only;
+   - the probit augmentation is lost ($\Phi^\beta$ has no truncated-normal representation), and so are the
+     guessing indicators of the 3PL, so `_draw_z`, `_draw_theta` and `_draw_indicators` would have to be replaced
+     by Metropolis steps on $\theta$ of the kind of `_marginal_theta_step`;
+   - the collapsed item steps (`_collapsed_items` and its graded, several-factor and common-slope forms,
+     `_joint_guessing_items`) and the HMC item steps still apply: their target is
+     $p(\mathbf y\mid\theta,\cdot)\,\pi(\cdot)$ with the augmentation integrated out, and the log-likelihood term
+     is multiplied by $\beta$;
+   - the population step and the location and scale moves do not change (the density of $\theta$ is not
+     tempered and the moves leave the likelihood invariant).
+
+#### 54.9.5 The prior as a function
+
+Stages 3b and 3c need $\log\pi(\boldsymbol\eta)$, normalized, for a draw, and the map to unconstrained
+coordinates with its Jacobian. Today the priors exist only inside the conditionals of the sweeps. The function
+has to cover what each sampler draws: truncated normal slopes, intercepts or ordered thresholds, the Beta prior
+of the guessing parameter, the latent SD of the Rasch model, the means and SDs of the groups, the factor
+correlations, and for hierarchical item priors (§49) the coefficients and the item covariance, which then belong
+to $\boldsymbol\eta$. It would be written once per prior, tested against the conditionals of the sweep (the
+prior-only run of a sampler must reproduce it), and it is the larger part of stage 3b. Proposed scope of the
+first version: the one-group 2PL samplers (logistic and probit), then graded and 3PL, then groups and factors.
+
+#### 54.9.6 ArviZ
+
+What ArviZ computes (checked by running 0.22.0 and 1.4.0, and 1.3.0 in this repository's lock):
+
+| | ArviZ 0.x (0.20–0.23) | ArviZ 1.x (from 2026-03) |
+|---|---|---|
+| Container | `InferenceData` | `xarray.DataTree`; split into arviz-base, arviz-stats, arviz-plots |
+| Python | ≥ 3.10 | ≥ 3.12 (NumPy ≥ 2, SciPy ≥ 1.16) |
+| WAIC | `az.waic` | removed |
+| PSIS-LOO | `az.loo` (`scale=`) | `loo` (no `scale=`), `loo_i`; an array-level API without xarray (`arviz_stats.base.array_stats`) |
+| Model comparison | `az.compare` (`ic=`, stacking, BB-pseudo-BMA, pseudo-BMA) | `compare` (the same three methods; LOO only) |
+| LOO variants | `reloo` | `loo_moment_match`, `loo(mixture=True)`, `loo_subsample`, `loo_kfold`, `reloo`, `loo_approximate_posterior` |
+| Predictive checks | `loo_pit`, `plot_bpv` | `loo_pit`, `loo_expectations`, `loo_metrics`, `loo_score`, `loo_r2` |
+| DIC, WBIC | no | no |
+| Marginal likelihood | no (`bayes_factor` is Savage–Dickey) | no in 1.4.0; a `bridge_sampler` appears in the development documentation only |
+
+`flexpyirt.experimental` computes WAIC and PSIS-LOO itself in NumPy (`criteria.py`, validated against ArviZ in
+V110) and uses ArviZ only for the conversion (`_arviz.py`).
+
+**Proposal: ArviZ stays an optional extra, and nothing that returns a number is delegated to it.**
+
+- None of the three criteria the owner asked for (DIC, WBIC, the marginal likelihood) is in a released ArviZ.
+  Making it a dependency would not remove any code that has to be written.
+- The candidates of stage 3a that ArviZ does compute (differences, stacking, pseudo-BMA+) are a few dozen lines
+  of NumPy and SciPy; the package's own PSIS weights are already validated, and ArviZ remains the independent
+  reference in the tests, which is worth more than a call into it.
+- Two APIs would have to be supported or the floor raised to 1.x: 1.x dropped WAIC and `scale=`, renamed the
+  fields of the result and rounds the tail length differently (§54.7). The package's own results do not move
+  when ArviZ does.
+- The package's own functions stay free of xarray and of ArviZ's import time (about 14 s in one cold
+  measurement on a loaded machine; not measured carefully), and `experimental` keeps the dependencies of the
+  package.
+- What ArviZ is for: plots (`plot_khat`, `plot_compare`), LOO-PIT and the LOO variants that are not proposed
+  here. They are reached through `to_inference_data(data=)`, which exists.
+- The alternative, ArviZ as a dependency of the experimental module, would be justified only if stacking,
+  LOO-PIT or moment matching were delegated; then the floor should be `arviz>=1.0`, because 0.x is in
+  maintenance and has no moment matching. It would add xarray and the three ArviZ packages to every install,
+  since `experimental` is not a separate distribution.
+
+#### 54.9.7 Proposed stages
+
+- **Stage 3a (from the matrix; small).** `dic()`; a comparison function for two or more `WaicResult` /
+  `PsisLooResult` (differences with standard errors, stacking and pseudo-BMA+ weights); the sample-size
+  threshold of $\hat k$ in `PsisLooResult`. Validation: the formulas, ArviZ `compare`, and bleval's `calc_IC` on
+  one of its IRT examples if a GitHub-only package is acceptable as a reference.
+- **Stage 3b (prior and bridge sampling).** The prior function of §54.9.5; `bridge_sampling()` on any pair of
+  callables and draws (it knows nothing about IRT, like `waic`); a method of `GibbsResult` that returns the log
+  marginal likelihood with its Monte Carlo error; the Bayes factor as a difference. Validation: a conjugate
+  normal model with a known $\log p(\mathbf y)$; R `bridgesampling` on the same draws and log densities; bleval
+  `log_fmarglik` on an IRT example.
+- **Stage 3c (WBIC).** The marginal HMC kernel of §54.9.4 with $\beta$; `wbic` from its run, with the estimate of
+  $\lambda$; thermodynamic integration as a test. Validation: NUTS on the same tempered marginal posterior
+  (numpyro); $\mathrm{BIC}/2$ of the MML fit for a regular model within the $O_p(1)$ of the theorem; bridge
+  sampling of stage 3b.
+
+Stage 3a does not depend on the others. Stage 3c depends on the prior function of 3b.
+
+#### 54.9.8 Decisions for the owner
+
+1. **DIC**: add it at all (it adds no information to WAIC / PSIS-LOO)? If yes, which penalty is the headline:
+   $p_D$ (BUGS, bleval's default; needs a plug-in and is not invariant) or $p_V$ (matrix only)?
+2. **WBIC**: accept that it needs a new sampler of the marginal posterior (stage 3c), and that for regular models
+   it reproduces $\mathrm{BIC}/2$? Or take bridge sampling (3b) as the estimate of the marginal likelihood and
+   leave WBIC until the tempered sampler is wanted for its own sake?
+3. **Bayes factors**: offer them given their dependence on `GibbsPriors`' defaults, and for which samplers first?
+4. **Comparison function**: its name and place (`experimental.compare_criteria`? a method?), and whether
+   stacking is in the first version.
+5. **ArviZ**: optional extra as proposed, or a dependency; and whether the floor moves to `arviz>=1.0`.
+6. **References for validation**: is bleval (GitHub only, version 0.0.0.9000) acceptable as a reference, or
+   only R `bridgesampling` / `loo` and numpyro?
+7. **Sampling weights and $N$** in $\beta=1/\log N$ and in the standard errors, if the Gibbs samplers ever take
+   weights.
+
+#### 54.9.9 Sources, and what was not verified
+
+Read in the relevant parts of the full text: Spiegelhalter et al. (2002); Merkle et al. (2019); Merkle (2026);
+Gelman et al. (2014); Watanabe (2013); Friel et al. (2017); Drton & Plummer (2017); Vehtari et al. (2024);
+Sivula et al. (2025; the arXiv version, introduction and conclusions); Fujimoto & Falk (2024); Suzuki (2026); Gronau et al. (2017,
+parts); Xiao & Rabe-Hesketh (2026, for the list of Celeux's DICs); the documentation and source of bleval, loo,
+blavaan, rjags / R2jags, tulpa and ArviZ (0.22.0 and 1.4.0 were installed and inspected).
+
+Abstract only: Luo et al. (2026) (the description of bleval above is from its repository); Li, Yu & Zeng (2020);
+Plummer (2008); Vehtari et al. (2017); Paananen et al. (2021); Silva & Zanella (2024); Magnusson et al. (2019);
+Yao et al. (2018, abstract and parts); Imai (2019, abstract and introduction).
+
+Not accessed (cited through others): Celeux et al. (2006) (through Merkle et al., 2019, and Xiao &
+Rabe-Hesketh, 2026; which of the eight DICs its authors recommend was not verified); Meng & Wong (1996);
+Luo & Al-Harbi (2017).
+
+Not verified: what Mplus reports for categorical outcomes (Merkle, 2026, says that Mplus often uses the
+marginal likelihood and switches to the conditional one for some models); whether brms and edstan have a
+marginal option (Merkle, 2026, says that brms is conditional); the formula of DIC$_L$; that no IRT study
+compares the conditional and the marginal WAIC / LOO by simulation (none was found); every statement of
+§54.9.4 about what the samplers would need, which comes from reading the code, not from an experiment. No
+numerical experiment was run for this subsection.
+
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
 - Aitchison, J., & Shen, S. M. (1980). Logistic-normal distributions: Some properties and uses. *Biometrika*, 67(2), 261–272.
@@ -12946,6 +13260,26 @@ VALIDATION V110.
 - Vehtari, A., Gelman, A., & Gabry, J. (2017). Practical Bayesian model evaluation using leave-one-out cross-validation and WAIC. *Statistics and Computing*, 27(5), 1413–1432.
 - Vehtari, A., Simpson, D., Gelman, A., Yao, Y., & Gabry, J. (2024). Pareto smoothed importance sampling. *Journal of Machine Learning Research*, 25(72), 1–58.
 - Watanabe, S. (2010). Asymptotic equivalence of Bayes cross validation and widely applicable information criterion in singular learning theory. *Journal of Machine Learning Research*, 11, 3571–3594.
+- Celeux, G., Forbes, F., Robert, C. P., & Titterington, D. M. (2006). Deviance information criteria for missing data models. *Bayesian Analysis*, 1(4), 651–673.
+- Drton, M., & Plummer, M. (2017). A Bayesian information criterion for singular models. *Journal of the Royal Statistical Society: Series B*, 79(2), 323–380. https://doi.org/10.1111/rssb.12187
+- Friel, N., McKeone, J. P., Oates, C. J., & Pettitt, A. N. (2017). Investigation of the widely applicable Bayesian information criterion. *Statistics and Computing*, 27, 833–844. https://doi.org/10.1007/s11222-016-9657-y
+- Fujimoto, K. A., & Falk, C. F. (2024). The accuracy of Bayesian model fit indices in selecting among multidimensional item response theory models. *Educational and Psychological Measurement*, 84(2), 217–244. https://doi.org/10.1177/00131644231165520
+- Gronau, Q. F., Sarafoglou, A., Matzke, D., Ly, A., Boehm, U., Marsman, M., Leslie, D. S., Forster, J. J., Wagenmakers, E.-J., & Steingroever, H. (2017). A tutorial on bridge sampling. *Journal of Mathematical Psychology*, 81, 80–97. arXiv:1703.05984.
+- Imai, T. (2019). On the overestimation of widely applicable Bayesian information criterion. *arXiv:1908.10572*.
+- Li, Y., Yu, J., & Zeng, T. (2020). Deviance information criterion for latent variable models and misspecified models. *Journal of Econometrics*, 216(2), 450–493.
+- Luo, Y., & Al-Harbi, K. (2017). Performances of LOO and WAIC as IRT model selection methods. *Psychological Test and Assessment Modeling*, 59(2), 183–205.
+- Magnusson, M., Andersen, M. R., Jonasson, J., & Vehtari, A. (2019). Bayesian leave-one-out cross-validation for large data. *Proceedings of the 36th International Conference on Machine Learning*, PMLR 97, 4244–4253.
+- Meng, X.-L., & Wong, W. H. (1996). Simulating ratios of normalizing constants via a simple identity: A theoretical exploration. *Statistica Sinica*, 6(4), 831–860.
+- Merkle, E. C. (2026). Nuances of information criteria for Bayesian psychometric models. *Methodology*, 22(3), 195–224. https://doi.org/10.5964/meth.20361
+- Paananen, T., Piironen, J., Bürkner, P.-C., & Vehtari, A. (2021). Implicitly adaptive importance sampling. *Statistics and Computing*, 31, 16.
+- Plummer, M. (2008). Penalized loss functions for Bayesian model comparison. *Biostatistics*, 9(3), 523–539. https://doi.org/10.1093/biostatistics/kxm049
+- Silva, L. A., & Zanella, G. (2024). Robust leave-one-out cross-validation for high-dimensional Bayesian models. *Journal of the American Statistical Association*, 119(547), 2369–2381.
+- Sivula, T., Magnusson, M., Matamoros, A. A., & Vehtari, A. (2025). Uncertainty in Bayesian leave-one-out cross-validation based model comparison. *Bayesian Analysis*. https://doi.org/10.1214/25-BA1569 (arXiv:2008.10296).
+- Spiegelhalter, D. J., Best, N. G., Carlin, B. P., & van der Linde, A. (2002). Bayesian measures of model complexity and fit. *Journal of the Royal Statistical Society: Series B*, 64(4), 583–639.
+- Suzuki, J. (2026). Selecting the number of ability dimensions in item response theory using singular BIC. *arXiv:2610.26144*.
+- Watanabe, S. (2013). A widely applicable Bayesian information criterion. *Journal of Machine Learning Research*, 14, 867–897.
+- Xiao, X., & Rabe-Hesketh, S. (2026). A parameterization-invariant DIC. *arXiv:2605.27844*.
+- Yao, Y., Vehtari, A., Simpson, D., & Gelman, A. (2018). Using stacking to average Bayesian predictive distributions. *Bayesian Analysis*, 13(3), 917–1007.
 - Zhang, J., & Stephens, M. A. (2009). A new and efficient estimation method for the generalized Pareto distribution. *Technometrics*, 51(3), 316–325.
 - Mislevy, R. J. (1984). Estimating latent distributions. *Psychometrika*, 49(3), 359–381.
 - Mislevy, R. J. (1985). Estimation of latent group effects. *Journal of the American Statistical Association*, 80(392), 993–997.

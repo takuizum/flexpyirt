@@ -574,6 +574,15 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
   the MML fit (V110; the slow tier passes in the nightly CI). Not implemented: the issue's optional adaptive grid,
   centered and scaled per person, and its "later" list (Bayes factors by bridge sampling, grids for more than 3 factors,
   mixture IRT).
+- [ ] Candidates under consideration (DESIGN §54.9; a proposal, nothing decided or implemented). All of them use the
+  marginal likelihood with the person as the unit.
+  - [ ] Stage 3a, from the draws-by-persons matrix: the marginal DIC (a candidate under consideration; $p_D$ and
+    $p_V$), differences of elpd between models with their standard errors, stacking and pseudo-BMA+ weights, and
+    the sample-size threshold of the Pareto $\hat k$.
+  - [ ] Stage 3b: the log prior of a draw as a function, and the log marginal likelihood (Bayes factors) by bridge
+    sampling of the structural parameters with the latent variables integrated out.
+  - [ ] Stage 3c: WBIC. It needs a sampler of the tempered *marginal* posterior ($\beta=1/\log N$), which the
+    Gibbs samplers cannot give; HMC on the quadrature likelihood, with thermodynamic integration as a check.
 
 ## Ongoing
 - [ ] Validate against the latest R mirt on GitHub, with a scheduled reference check (#74).
