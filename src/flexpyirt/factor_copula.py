@@ -247,7 +247,7 @@ class FactorCopulaKernel:
 
     Parameters ``("delta", "tau1", ..., "tau{K-1}")`` with :math:`\tau_1<\dots<\tau_{K-1}` for one
     factor, ``("a1", "a2", "tau1", ...)`` for two (the multidimensional layout of the core;
-    ``a1`` and ``a2`` are the dependence parameters :math:`\\delta_1,\\delta_2`):
+    ``a1`` and ``a2`` are the dependence parameters :math:`\delta_1,\delta_2`):
 
     .. math::
         P(Y\le k\mid\theta)=C_{1|2}\big(\Phi(\tau_{k+1})\mid\Phi(\theta);\delta\big),

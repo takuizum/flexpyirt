@@ -5243,8 +5243,9 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
   2 段階推定（実物で確認済み）。flexpyirt の既定は同時最尤で、初期値は標本比率。パラメタ表で `tau` の行を固定すれば
   2 段階推定になる。
 - **置き場所。** 本体のモジュール（`flexpyirt.factor_copula`）だが、公開の拡張の契約（§20）だけで書き、
-  `register_item_model` で登録する。`BUILTIN_ITEM_MODELS` には入れず、コアも変えない。トップレベル（`flexpyirt.`）から
-  再公開するか、利用者向けの文書に載せるかは、夜間 CI で V72 が通ってからオーナーが決める。
+  `register_item_model` で登録する。`BUILTIN_ITEM_MODELS` には入れず、コアも変えない。利用者向けの文書には
+  載せている（ガイド、API リファレンス、理論、機能一覧、精度のページ。API.md §6.4）。トップレベル（`flexpyirt.`）からは
+  再公開していない。再公開するかは未決（オーナーが決める）。
 - **2 因子（#216 の段階 3）。** Krupskii & Joe（2013）。$V_1,V_2\sim U(0,1)$ は独立で、項目は $(V_1,V_2)$ を与えて独立。
   $$P(Y_j\le k\mid v_1,v_2)=C_{j|2;1}\big(C_{j|1}(a_{jk}\mid v_1;\delta_{j1})\mid v_2;\delta_{j2}\big),$$
   1 つ目のコピュラの条件付き分布の値に 2 つ目のコピュラの条件付き分布を重ねる。$V_1$ はすべての項目が最初に結ばれる

@@ -6936,9 +6936,9 @@ existing quadrature grid.
   the two-stage estimator.
 - **Location.** A module of the package (`flexpyirt.factor_copula`), but written against the
   public extension contract (§20) only and registered with `register_item_model`. It is not in
-  `BUILTIN_ITEM_MODELS` and the core is unchanged. Whether it is re-exported from the top level
-  (`flexpyirt.`) and documented for users is the owner's decision once V72 passes in the nightly
-  CI.
+  `BUILTIN_ITEM_MODELS` and the core is unchanged. It is documented for users
+  (guide, API reference, theory, features and accuracy pages; API.md §6.4). It is not re-exported
+  from the top level (`flexpyirt.`); whether to do so is still open (the owner's decision).
 - **Two factors (stage 3 of #216).** Krupskii & Joe (2013): $V_1,V_2\sim U(0,1)$ independent, the items
   independent given $(V_1,V_2)$, and
   $$P(Y_j\le k\mid v_1,v_2)=C_{j|2;1}\big(C_{j|1}(a_{jk}\mid v_1;\delta_{j1})\mid v_2;\delta_{j2}\big),$$
