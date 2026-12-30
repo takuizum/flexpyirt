@@ -10053,7 +10053,8 @@ ArviZ は変換にだけ使っている（`_arviz.py`）。
 
 1. **DIC**: そもそも加えるか（WAIC／PSIS-LOO に情報は加わらない）。加えるなら、表に立てる罰則は $p_D$（BUGS、
    bleval の既定。代入点が要り、不変でない）か、$p_V$（行列だけで計算できる）か。
-   *段階 3a: 加えた。両方を返し、どちらも表に立てない（§54.9.10 の 1）。*
+   *段階 3a: 加えた。両方を返し、どちらも表に立てない（§54.9.10 の 1）。表に立てる罰則は未決のまま。`dic_v` の
+   定義は 2026-12-31 に決まった（同じ箇所）。*
 2. **WBIC**: 周辺事後分布の新しいサンプラーが要ること（段階 3c）と、正則なモデルでは $\mathrm{BIC}/2$ を再現する
    だけであることを受け入れるか。それとも、周辺尤度の推定はブリッジサンプリング（3b）とし、WBIC は、焼きなまし
    サンプラーがそれ自体として必要になるまで置いておくか。
@@ -10109,10 +10110,19 @@ PsisLooResult.n_high_pareto_k     # property
 
 式は §54.9.3 のとおり。以下は実装のときに決めたことで、どれも変更できる。
 
-1. **DIC は両方の罰則を返し、表に立てる数を決めない。** `DicResult`: `mean_deviance`（$\bar D$）、`p_v`、`dic_v`
-   （$\bar D+p_V$）、`deviance_at_mean`（$D(\bar{\boldsymbol\eta})$）、`p_d`、`dic_d`（$\bar D+p_D$）。
-   `log_likelihood_at_mean` を渡さないとき、後ろの 3 つは `None`（NaN ではない）。代入点がないことを数と取り違え
-   ないためである。§54.9.8 の 1 には、選ばないという形で答えている。
+1. **DIC は両方の罰則を返し、表に立てる数を決めない。** `DicResult`: `mean_deviance`（$\bar D$）、`p_v`、
+   `deviance_at_mean`（$D(\bar{\boldsymbol\eta})$）、`p_d`、`dic_d`（$D(\bar{\boldsymbol\eta})+2p_D=\bar D+p_D$）、
+   `dic_v`（$D(\bar{\boldsymbol\eta})+2p_V$）。`log_likelihood_at_mean` を渡さないとき、後ろの 4 つは `None`（NaN
+   ではない）。代入点がないことを数と取り違えないためである。§54.9.8 の 1 には、選ばないという形で答えている。
+
+   **`dic_v` は Gelman et al. (2014) と bleval の定義に従う（2026-12-31 にオーナーが決定）。** $p_V$ による DIC には
+   2 つの形がある。$D(\bar{\boldsymbol\eta})+2p_V$（Gelman, Hwang & Vehtari, 2014。bleval の `calc_IC` の
+   `p_dic_version = 2`）と、$\bar D+p_V$（R2jags。代入点が要らない）である。前者のほうが $p_V-p_D$ だけ大きい。
+   段階 3a は後者で実装した。bleval との照合（下記）でこの違いがわかり、`dic_v` を前者に変えた。これで、2 つの DIC は
+   どちらも $D(\bar{\boldsymbol\eta})+2p$ で、どちらも bleval の値と一致する。その結果、`dic_v` には代入点が要り、
+   型は `float | None` になる。`log_likelihood_at_mean` を渡さない `dic()` は、平均デビアンスと $p_V$ を返し、DIC を
+   返さない。R2jags の形はフィールドにせず、`mean_deviance + p_v` で計算できる。この関数はまだリリースに入って
+   いないので、非推奨の期間は設けない。
 2. **分散。** $p_V=2\operatorname{Var}_s(\ell_s)$ は、全チェーンの全ドローについての標本分散（$S-1$）。
    $p_\text{WAIC}$ と同じ（§54.7）。
 3. **代入点**は、尤度に入る結果の配列を、報告している尺度のまま、全チェーン・全ドローで平均したもの。`a`、`d`
@@ -10123,10 +10133,12 @@ PsisLooResult.n_high_pareto_k     # property
    IRT のことを知らずに済む。
 4. **探索的モデルは `person_loglik_at_mean` が拒否する**（`SpecificationError`。`rotation` が何でも、`"none"` でも）。
    各ドローの傾きはドローごとに回転して揃えたもので（§43.17）、回転しなければ識別されないので、その平均は事後分布の
-   点ではない。`dic(log_likelihood)` は代入点を使わないので、$p_V$ と `dic_v` は使える。これで、パッケージの結果から
-   誤った $p_D$ が黙って返ることはない。利用者が自分で計算して渡したベクトルは、利用者の責任になる。
+   点ではない。`dic(log_likelihood)` は代入点を使わないので、平均デビアンスと $p_V$ は使える。ただし、**探索的
+   モデルでは DIC が得られない**。2026-12-31 から `dic_v` にも代入点が要るためである（1）。これらのモデルでは WAIC と
+   PSIS-LOO を使う。これで、パッケージの結果から誤った $p_D$ や DIC が黙って返ることはない。利用者が自分で計算して
+   渡したベクトルは、利用者の責任になる。
 5. **負の $p_D$** はそのまま返し、`warn_user` を通して `FlexpyirtWarning` を出す。警告文で代わりの手段
-   （$p_V$、WAIC、PSIS-LOO）を示す。
+   （WAIC、PSIS-LOO）を示す。`dic_v` は同じ代入点を使うので、代わりにならない。
 6. **比較は、表を返す 1 つの関数**: `compare_elpd(results)`。`results` はモデル名から `WaicResult` または
    `PsisLooResult` への対応。名前は比べるものを表す。`compare_fits` は MML の推定結果のための関数で、引数が違う。
    1 モデル 1 行で、`elpd` の大きい順に並べ、インデックスの名前は `model`。列は `elpd`、`elpd_se`、`p`（`p_waic` か
@@ -10176,18 +10188,18 @@ PsisLooResult.n_high_pareto_k     # property
       $p_V=2\operatorname{Var}_s(\ell_s)$（$S-1$ で割る）。どちらでも
       $\mathrm{DIC}=-2(\hat\ell-p)=D(\bar{\boldsymbol\eta})+2p$。$\bar D$ と $D(\bar{\boldsymbol\eta})$ そのものは
       返さない。WAIC と LOO は R の `loo` による。
-    - **数値ではなく、定義の違い。** $p_D$ のとき、bleval の DIC は $\bar D+p_D$ で、このパッケージの `dic_d` と
-      同じ。$p_V$ のとき、bleval の DIC は $D(\bar{\boldsymbol\eta})+2p_V$（Gelman et al., 2014 の形）で、この
-      パッケージの `dic_v` は $\bar D+p_V$（R2jags の形。代入点が要らない）。bleval のほうが $p_V-p_D$ だけ
-      大きい。`dic_v` は変えていない。テストはこの恒等式を確かめており、$D(\bar{\boldsymbol\eta})+2p_V$ は
-      `DicResult` のフィールドから計算できる。代入点があるときに `dic_v` を Gelman et al. の形にするかどうかは、
-      §54.9.8 の 1 に属する。
+    - **定義の違いが見つかり、なくした。** $p_D$ のとき、bleval の DIC は $\bar D+p_D$ で、このパッケージの `dic_d` と
+      同じ。$p_V$ のとき、bleval の DIC は $D(\bar{\boldsymbol\eta})+2p_V$（Gelman et al., 2014 の形）で、照合した
+      時点のこのパッケージの `dic_v` は $\bar D+p_V$（R2jags の形。代入点が要らない）だった。bleval のほうが
+      $p_V-p_D$ だけ大きい。2026-12-31 に、オーナーが `dic_v` を bleval に合わせると決めた（1）。テストは、`dic_v` を
+      bleval の DIC と直接照合している。
 
 **検証（V111）**、`tests/test_experimental_criteria.py`:
 
 - `pareto_k_threshold` を、式および ArviZ の `loo` の `good_k` と照合する（$10^{-12}$。1,200 ドローと 120 ドロー）。
   `n_high_pareto_k` を、直接数えた値と照合する。
-- `dic()` を、テストの中でドローごとに計算した $\bar D$、$p_V$、$p_D$、2 つの DIC と照合する（$10^{-9}$）。負の
+- `dic()` を、テストの中でドローごとに計算した $\bar D$、$p_V$、$p_D$、2 つの DIC と照合する（$10^{-9}$）。代入点の
+  ベクトルがなければ、2 つの DIC はどちらも `None`。`dic_v` は $\bar D+p_V$ と $p_V-p_D$ だけ違う。負の
   $p_D$ は警告とともにそのまま返り、警告は呼び出し元の行を指す。
 - `person_loglik_at_mean` を、ドローの平均での、NumPy で書いた求積と照合する（$10^{-10}$。ロジスティック 2PL と
   Rasch の結果）。探索的な結果は拒否する。
@@ -10198,7 +10210,8 @@ PsisLooResult.n_high_pareto_k     # property
   として）。したがって、照合はサンプラーに依存しない。bleval は 9、41、81 ノードで実行する。照合は 3 つの段階で、
   すべて行った。
   1. *式。* bleval の行列と代入点のベクトルに対する `dic()` を `calc_IC` と照合する。$p_D$、`dic_d`、
-     $D(\bar{\boldsymbol\eta})$、$p_V$、および $p_V$ のときの bleval の DIC についての恒等式が $10^{-9}$。
+     $D(\bar{\boldsymbol\eta})$、$p_V$、`dic_v`（$p_V$ のときの bleval の DIC）が $10^{-9}$。$\bar D+p_V$ は
+     $p_V-p_D$ だけずれるので、2 つの形は区別できている。
   2. *周辺尤度。* `person_loglik` と `person_loglik_at_mean` を、bleval の 81 ノードと受検者・ドローごとに照合する。
      $[-10,10]$ の等間隔 401 点で $10^{-10}$（実測 $8\times10^{-12}$。どちらの求積も収束している。$[-8,8]$ の
      201 点でも同じ値になり、bleval の 41 ノードは 81 ノードと 2PL で $2.6\times10^{-8}$、9 ノードは
@@ -10206,16 +10219,16 @@ PsisLooResult.n_high_pareto_k     # property
      $5.5\times10^{-8}$。V110 (d) の誤差）、Rasch モデルで $5\times10^{-4}$（実測 $1.6\times10^{-4}$）。
   3. *全体。* このパッケージの行列に対する `dic()` を `calc_IC` と照合する。許容値は、選んだ値ではなく、実測した
      $\ell_s$ の差 $e_s$ と $\hat\ell$ の差 $\hat e$ から導いた上界である（$|\Delta p_D|\le2(e_s+\hat e)$、
-     $|\Delta\mathrm{DIC}|\le4e_s+2\hat e$、$|\Delta p_V|\le2(2\,\mathrm{sd}(\ell_s)e+e^2)$）。$e_s$ と $\hat e$ は、受検者数に段階 2 の許容値を掛けた値より
-     小さいことを要求する。$p_D$、`dic_d`、
-     $p_V$ の差の実測値は、収束したグリッドで $7\times10^{-12}$ 以下。既定のグリッドでは、2PL で
-     $5\times10^{-8}$、$2\times10^{-7}$、$2\times10^{-7}$、Rasch で $2\times10^{-5}$、$3\times10^{-5}$、
-     $2\times10^{-5}$。ビネットの 9 ノードでの bleval の $p_D$ は 0.0002 と 0.0003 ずれ、これは bleval 自身の
+     `dic_d` は $|\Delta\mathrm{DIC}|\le4e_s+2\hat e$、$|\Delta p_V|\le2(2\,\mathrm{sd}(\ell_s)e+e^2)$、`dic_v` は
+     $2\hat e$ に $p_V$ の上界の 2 倍を足した値）。$e_s$ と $\hat e$ は、受検者数に段階 2 の許容値を掛けた値より
+     小さいことを要求する。$p_D$、`dic_d`、$p_V$、`dic_v` の差の実測値は、収束したグリッドで $7\times10^{-12}$
+     以下。既定のグリッドでは、2PL で $5\times10^{-8}$、$2\times10^{-7}$、$2\times10^{-7}$、$4\times10^{-7}$、
+     Rasch で $2\times10^{-5}$、$3\times10^{-5}$、$2\times10^{-5}$、$4\times10^{-5}$。ビネットの 9 ノードでの bleval の $p_D$ は 0.0002 と 0.0003 ずれ、これは bleval 自身の
      81 ノードとの距離から決まる上界（0.03）の範囲内である。
 
-  値: 20 パラメタの 2PL で $p_D=17.64$、$p_V=23.83$、`dic_d` $=2428.56$、`dic_v` $=2434.76$（$p_V$ のときの bleval は
-  2440.96）。11 パラメタの Rasch モデルで $p_D=10.68$、$p_V=11.43$、`dic_d` $=2470.94$、`dic_v` $=2471.69$（bleval は
-  2472.43）。$p_V$ は、間引いた 100 ドローの分散である。
+  値: 20 パラメタの 2PL で $p_D=17.64$、$p_V=23.83$、`dic_d` $=2428.56$、`dic_v` $=2440.96$（$\bar D+p_V$ は
+  2434.76）。11 パラメタの Rasch モデルで $p_D=10.68$、$p_V=11.43$、`dic_d` $=2470.94$、`dic_v` $=2472.43$
+  （$\bar D+p_V$ は 2471.69）。$p_V$ は、間引いた 100 ドローの分散である。
 
   **照合でわかったこと: 既定のグリッドは潜在 SD に合わせて伸縮しない。** Rasch モデルでは潜在 SD のドローが 1.39 に
   達するので、$[-6,6]$ は 4.3 SD までしか届かず、既定のグリッドでの `person_loglik` は、受検者 1 人で最大
@@ -10233,9 +10246,10 @@ PsisLooResult.n_high_pareto_k     # property
 - pseudo-BMA+: ArviZ が引く 1,000 個のディリクレベクトル（SciPy、シード 124）を使うと、重みは ArviZ と
   $10^{-10}$ で一致する。パッケージ自身の乱数では、1,000 回の平均どうしの差のモンテカルロ標準誤差の 4 倍以内
   （実測の差 0.011、標準誤差は 0.03 未満）。
-- V110 のシミュレーションのロジスティック 2PL（$N=500$、10 項目、$k=20$。slow ティア）: $p_D=19.76$、$p_V=19.50$
-  （$k$ の 20% 以内を要求）。`dic_d` $=6058.21$、`dic_v` $=6057.95$ に対して $\mathrm{AIC}=6058.57$（$0.25k=5$ 以内を
-  要求）。すべての傾きをドローごとに 1 に制約すると、どちらの DIC も 10 より大きく増える（実測 39.8 と 46.0）。
+- V110 のシミュレーションのロジスティック 2PL（$N=500$、10 項目、$k=20$。slow ティア）: $p_D=19.37$、$p_V=18.88$
+  （$k$ の 20% 以内を要求）。`dic_d` $=6057.45$、`dic_v` $=6056.47$ に対して $\mathrm{AIC}=6058.57$（$0.25k=5$ 以内を
+  要求。以前の `dic_v` である $\bar D+p_V$ は 6056.96）。すべての傾きをドローごとに 1 に制約すると、どちらの DIC も
+  10 より大きく増える（実測 40.3 と 52.7）。
   `compare_elpd` は 2PL を 1 位にし、差は $-19.8$（標準誤差 7.9）、2 種類の重みはどちらも半分を超える。
 
 ## 参考文献

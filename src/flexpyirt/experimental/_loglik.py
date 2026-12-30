@@ -381,8 +381,9 @@ def person_loglik_at_mean(
         raise SpecificationError(
             "person_loglik_at_mean() is not available for an exploratory model: the slopes of "
             "each draw are rotated and aligned draw by draw, so their mean is not a point of "
-            "the posterior to plug in, and p_D of dic() would be wrong. Use dic() without "
-            "log_likelihood_at_mean (p_V), or waic() and psis_loo()."
+            "the posterior to plug in, and p_D and both DIC of dic() would be wrong. dic() without "
+            "log_likelihood_at_mean gives the mean deviance and p_V; use waic() and psis_loo() "
+            "to compare models."
         )
     averaged: dict[str, Any] = {
         name: np.mean(np.asarray(getattr(result, name)), axis=(0, 1), keepdims=True)

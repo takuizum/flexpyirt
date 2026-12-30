@@ -13046,7 +13046,8 @@ Stage 3a is implemented (§54.9.10). It was first validated without bleval; afte
 
 1. **DIC**: add it at all (it adds no information to WAIC / PSIS-LOO)? If yes, which penalty is the headline:
    $p_D$ (BUGS, bleval's default; needs a plug-in and is not invariant) or $p_V$ (matrix only)?
-   *Stage 3a: added; both are reported and neither is the headline (§54.9.10, decision 1).*
+   *Stage 3a: added; both are reported and neither is the headline (§54.9.10, decision 1). Which penalty is
+   the headline is still open; the definition of `dic_v` was decided on 2026-12-31 (same place).*
 2. **WBIC**: accept that it needs a new sampler of the marginal posterior (stage 3c), and that for regular models
    it reproduces $\mathrm{BIC}/2$? Or take bridge sampling (3b) as the estimate of the marginal likelihood and
    leave WBIC until the tempered sampler is wanted for its own sake?
@@ -13106,9 +13107,19 @@ PsisLooResult.n_high_pareto_k     # property
 The formulas are those of §54.9.3. The decisions below were made in the implementation; each can be changed.
 
 1. **DIC reports both penalties and has no headline number.** `DicResult`: `mean_deviance` ($\bar D$), `p_v`,
-   `dic_v` ($\bar D+p_V$), and `deviance_at_mean` ($D(\bar{\boldsymbol\eta})$), `p_d`, `dic_d`
-   ($\bar D+p_D$). The last three are `None` (not NaN) when `log_likelihood_at_mean` is not given, so that a
-   missing plug-in point cannot be mistaken for a number. This answers decision 1 of §54.9.8 by not choosing.
+   and `deviance_at_mean` ($D(\bar{\boldsymbol\eta})$), `p_d`, `dic_d`
+   ($D(\bar{\boldsymbol\eta})+2p_D=\bar D+p_D$), `dic_v` ($D(\bar{\boldsymbol\eta})+2p_V$). The last four are
+   `None` (not NaN) when `log_likelihood_at_mean` is not given, so that a missing plug-in point cannot be
+   mistaken for a number. This answers decision 1 of §54.9.8 by not choosing.
+
+   **`dic_v` follows Gelman et al. (2014) and bleval (decided by the owner on 2026-12-31).** There are two
+   forms of the DIC with $p_V$: $D(\bar{\boldsymbol\eta})+2p_V$ (Gelman, Hwang & Vehtari, 2014; `calc_IC` of
+   bleval with `p_dic_version = 2`) and $\bar D+p_V$ (R2jags, which needs no plug-in point). The first is
+   larger by $p_V-p_D$. Stage 3a was implemented with the second; the comparison with bleval (below) showed
+   the difference, and `dic_v` is now the first, so that both DIC are $D(\bar{\boldsymbol\eta})+2p$ and both
+   equal bleval's. Consequences: `dic_v` needs the plug-in point and is `float | None`; without
+   `log_likelihood_at_mean`, `dic()` returns the mean deviance and $p_V$ and no DIC; the R2jags form is not a
+   field and is `mean_deviance + p_v`. The function was not in a release, so there is no deprecation.
 2. **Variance.** $p_V=2\operatorname{Var}_s(\ell_s)$ with the sample variance ($S-1$) over all draws of all
    chains, as $p_\text{WAIC}$ (§54.7).
 3. **The plug-in point** is the mean over all chains and draws of the arrays of the result that enter the
@@ -13120,11 +13131,13 @@ The formulas are those of §54.9.3. The decisions below were made in the impleme
    computed once for `waic`, `psis_loo` and `dic`, and `dic()` knows nothing about IRT, like `waic`.
 4. **Exploratory models are refused by `person_loglik_at_mean`** (`SpecificationError`, for every `rotation`,
    also `"none"`). The slopes of each draw are rotated and aligned draw by draw (§43.17), and without a rotation
-   they are not identified, so their mean is not a point of the posterior. $p_V$ and `dic_v` remain available,
-   since `dic(log_likelihood)` needs no plug-in point. A silently wrong $p_D$ is thereby excluded for the
-   results of the package; a vector that the user computes and passes is the user's responsibility.
+   they are not identified, so their mean is not a point of the posterior. The mean deviance and $p_V$ remain
+   available, since `dic(log_likelihood)` needs no plug-in point, but **an exploratory model gets no DIC**:
+   since 2026-12-31 `dic_v` needs the plug-in point too (decision 1). WAIC and PSIS-LOO are the criteria for
+   these models. A silently wrong $p_D$ or DIC is thereby excluded for the results of the package; a vector
+   that the user computes and passes is the user's responsibility.
 5. **Negative $p_D$** is returned as it is, with a `FlexpyirtWarning` through `warn_user` that names the
-   alternatives ($p_V$, WAIC, PSIS-LOO).
+   alternatives (WAIC, PSIS-LOO; `dic_v` uses the same plug-in point and is not one).
 6. **One comparison function that returns a table**: `compare_elpd(results)`, with `results` a mapping from
    model names to `WaicResult` or to `PsisLooResult`. The name says what is compared; `compare_fits` is the
    function for MML fits and takes other arguments. One row per model, sorted by `elpd` from the largest,
@@ -13180,18 +13193,18 @@ The formulas are those of §54.9.3. The decisions below were made in the impleme
       $p_V=2\operatorname{Var}_s(\ell_s)$ ($S-1$); for both, $\mathrm{DIC}=-2(\hat\ell-p)=
       D(\bar{\boldsymbol\eta})+2p$. It does not return $\bar D$ or $D(\bar{\boldsymbol\eta})$ by
       themselves. WAIC and LOO come from R `loo`.
-    - **A difference of definition, not of numbers.** With $p_D$, bleval's DIC is $\bar D+p_D$, this
+    - **A difference of definition was found, and removed.** With $p_D$, bleval's DIC is $\bar D+p_D$, this
       package's `dic_d`. With $p_V$, bleval's DIC is $D(\bar{\boldsymbol\eta})+2p_V$ (the form of Gelman
-      et al., 2014), and this package's `dic_v` is $\bar D+p_V$ (the form of R2jags, which needs no plug-in
-      point): bleval's is larger by $p_V-p_D$. `dic_v` is not changed; the test checks the identity, and
-      $D(\bar{\boldsymbol\eta})+2p_V$ can be computed from the fields of `DicResult`. Whether `dic_v`
-      should follow Gelman et al. when the plug-in point is given belongs to decision 1 of §54.9.8.
+      et al., 2014), and this package's `dic_v` was $\bar D+p_V$ when the comparison was made (the form of
+      R2jags, which needs no plug-in point): bleval's is larger by $p_V-p_D$. On 2026-12-31 the owner decided
+      that `dic_v` follows bleval (decision 1), and the tests now compare `dic_v` with bleval's DIC directly.
 
 **Validation (V111)**, `tests/test_experimental_criteria.py`:
 
 - `pareto_k_threshold` against the formula and against `good_k` of ArviZ's `loo` ($10^{-12}$), for 1,200 and
   120 draws; `n_high_pareto_k` against a direct count.
-- `dic()` against $\bar D$, $p_V$, $p_D$ and both DIC computed draw by draw in the test ($10^{-9}$); a negative
+- `dic()` against $\bar D$, $p_V$, $p_D$ and both DIC computed draw by draw in the test ($10^{-9}$); without
+  the plug-in vector both DIC are `None`; `dic_v` differs from $\bar D+p_V$ by $p_V-p_D$; a negative
   $p_D$ is returned with the warning, which points at the caller.
 - `person_loglik_at_mean` against a quadrature written in NumPy at the means of the draws ($10^{-10}$), for a
   logistic 2PL and a Rasch result; refused for an exploratory result.
@@ -13202,7 +13215,8 @@ The formulas are those of §54.9.3. The decisions below were made in the impleme
   `GibbsResult` built by hand), so the comparison does not depend on a sampler. bleval is run with 9, 41 and 81
   nodes. Three levels, all reached:
   1. *Formulas.* `dic()` on bleval's matrix and plug-in vector against `calc_IC`: $p_D$, `dic_d`,
-     $D(\bar{\boldsymbol\eta})$, $p_V$ and the identity for bleval's DIC with $p_V$ to $10^{-9}$.
+     $D(\bar{\boldsymbol\eta})$, $p_V$ and `dic_v` (bleval's DIC with $p_V$) to $10^{-9}$; $\bar D+p_V$ is
+     off by $p_V-p_D$, so the two forms are told apart.
   2. *Marginal likelihood.* `person_loglik` and `person_loglik_at_mean` against bleval's 81 nodes, per person
      and draw: $10^{-10}$ on 401 equispaced points on $[-10,10]$ (measured $8\times10^{-12}$; both rules have
      converged: 201 points on $[-8,8]$ give the same, and bleval's 41 nodes differ from its 81 by
@@ -13211,16 +13225,18 @@ The formulas are those of §54.9.3. The decisions below were made in the impleme
      $5\times10^{-4}$ for the Rasch model (measured $1.6\times10^{-4}$).
   3. *End to end.* `dic()` on this package's matrix against `calc_IC`, with bounds that follow from the
      measured differences $e_s$ of $\ell_s$ and $\hat e$ of $\hat\ell$ ($|\Delta p_D|\le2(e_s+\hat e)$,
-     $|\Delta\mathrm{DIC}|\le4e_s+2\hat e$, $|\Delta p_V|\le2(2\,\mathrm{sd}(\ell_s)e+e^2)$), not from a
+     $|\Delta\mathrm{DIC}|\le4e_s+2\hat e$ for `dic_d`, $|\Delta p_V|\le2(2\,\mathrm{sd}(\ell_s)e+e^2)$, and
+     $2\hat e$ plus twice the bound of $p_V$ for `dic_v`), not from a
      chosen tolerance; $e_s$ and $\hat e$ are required below the number of persons times the tolerance of
-     level 2. Measured differences of $p_D$, `dic_d` and $p_V$: at most $7\times10^{-12}$ on the
-     converged grid; on the default grid $5\times10^{-8}$, $2\times10^{-7}$, $2\times10^{-7}$ (2PL) and
-     $2\times10^{-5}$, $3\times10^{-5}$, $2\times10^{-5}$ (Rasch). bleval's $p_D$ with the 9 nodes of its
+     level 2. Measured differences of $p_D$, `dic_d`, $p_V$ and `dic_v`: at most $7\times10^{-12}$ on the
+     converged grid; on the default grid $5\times10^{-8}$, $2\times10^{-7}$, $2\times10^{-7}$,
+     $4\times10^{-7}$ (2PL) and $2\times10^{-5}$, $3\times10^{-5}$, $2\times10^{-5}$, $4\times10^{-5}$
+     (Rasch). bleval's $p_D$ with the 9 nodes of its
      vignette differs by 0.0002 and 0.0003, within the bound that its own distance from 81 nodes gives (0.03).
 
-  The values: $p_D=17.64$, $p_V=23.83$, `dic_d` $=2428.56$, `dic_v` $=2434.76$ (bleval with $p_V$: 2440.96)
-  for the 2PL with 20 parameters; $p_D=10.68$, $p_V=11.43$, `dic_d` $=2470.94$, `dic_v` $=2471.69$ (bleval:
-  2472.43) for the Rasch model with 11 ($p_V$ is a variance over 100 thinned draws).
+  The values: $p_D=17.64$, $p_V=23.83$, `dic_d` $=2428.56$, `dic_v` $=2440.96$ ($\bar D+p_V$: 2434.76)
+  for the 2PL with 20 parameters; $p_D=10.68$, $p_V=11.43$, `dic_d` $=2470.94$, `dic_v` $=2472.43$
+  ($\bar D+p_V$: 2471.69) for the Rasch model with 11 ($p_V$ is a variance over 100 thinned draws).
 
   **Found by the comparison: the default grid is not scaled by the latent SD.** For the Rasch model the draws
   of the latent SD reach 1.39, so $[-6,6]$ ends at 4.3 SDs, and `person_loglik` on the default grid is off by
@@ -13240,10 +13256,10 @@ The formulas are those of §54.9.3. The decisions below were made in the impleme
 - Pseudo-BMA+: with the 1,000 Dirichlet vectors that ArviZ draws (SciPy, seed 124) the weights equal ArviZ's
   to $10^{-10}$; with the package's own draws they are within 4 Monte Carlo standard errors of the
   difference of two means of 1,000 replications (measured difference 0.011, standard errors below 0.03).
-- On the simulated logistic 2PL of V110 ($N=500$, 10 items, $k=20$; slow tier): $p_D=19.76$ and $p_V=19.50$
-  (required within 20% of $k$); `dic_d` $=6058.21$ and `dic_v` $=6057.95$ against $\mathrm{AIC}=6058.57$
-  (required within $0.25k=5$); a draw-wise restriction of every slope to 1 raises both DIC by more than 10
-  (measured 39.8 and 46.0) and `compare_elpd` ranks the 2PL first with a difference of $-19.8$ (standard
+- On the simulated logistic 2PL of V110 ($N=500$, 10 items, $k=20$; slow tier): $p_D=19.37$ and $p_V=18.88$
+  (required within 20% of $k$); `dic_d` $=6057.45$ and `dic_v` $=6056.47$ against $\mathrm{AIC}=6058.57$
+  (required within $0.25k=5$; $\bar D+p_V$, the former `dic_v`, is 6056.96); a draw-wise restriction of
+  every slope to 1 raises both DIC by more than 10 (measured 40.3 and 52.7) and `compare_elpd` ranks the 2PL first with a difference of $-19.8$ (standard
   error 7.9) and more than half of both kinds of weight.
 
 ## References

@@ -577,8 +577,9 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
 - [ ] Further criteria (DESIGN §54.9). Stage 3a is approved and implemented; stages 3b and 3c are proposals,
   not decided and not implemented. All of them use the marginal likelihood with the person as the unit.
   - [ ] Stage 3a, from the draws-by-persons matrix (DESIGN §54.9.10). Implemented, awaiting the nightly CI:
-    the marginal DIC with both penalties (`dic()`: $p_V$ from the draws, $p_D$ with the plug-in point of
-    `GibbsResult.person_loglik_at_mean()`), differences of elpd between models with their standard errors and
+    the marginal DIC with both penalties (`dic()`: $p_V$ from the draws, $p_D$ and both DIC,
+    $D(\bar{\boldsymbol\eta})+2p$, with the plug-in point of `GibbsResult.person_loglik_at_mean()`; `dic_v`
+    follows Gelman et al., 2014, and bleval since 2026-12-31), differences of elpd between models with their standard errors and
     stacking and pseudo-BMA+ weights (`compare_elpd()`, `stacking_weights()`, `pseudo_bma_plus_weights()`), and
     the threshold of the Pareto $\hat k$ that depends on the number of draws (`pareto_k_threshold()`,
     `PsisLooResult.pareto_k_threshold`). The differences, the weights and the threshold against ArviZ; DIC
