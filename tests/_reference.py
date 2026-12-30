@@ -38,6 +38,13 @@ own because mirt is not involved (no ``mirt_version``): the checks that every fi
 ``tests/reference/`` records mirt's commit do not apply to them.
 """
 
+BLEVAL_REFERENCE_DIR = REFERENCE_DIR / "bleval"
+"""Reference values for the marginal DIC (V111), written by
+``validation/r/v111_bleval_dic_reference.R``: the R package bleval on draws from Stan. They are
+in a directory of their own because mirt is not involved (no ``mirt_version``): the checks that
+every file in ``tests/reference/`` records mirt's commit do not apply to them.
+"""
+
 MIRT_SHA = re.compile(r"[0-9a-f]{40}")
 """Commit SHA of the GitHub mirt a reference was made with (VALIDATION.md, mirt versions)."""
 

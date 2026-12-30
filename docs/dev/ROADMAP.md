@@ -583,7 +583,7 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
     the threshold of the Pareto $\hat k$ that depends on the number of draws (`pareto_k_threshold()`,
     `PsisLooResult.pareto_k_threshold`). The differences, the weights and the threshold against ArviZ; DIC
     against the formulas computed directly and against the number of parameters and the AIC of a regular 2PL
-    (V111). DIC has no comparison with other software.
+    (V111), and against the R package bleval on the same draws (logistic 2PL and Rasch; V111 (g)).
   - [ ] Stage 3b: the log prior of a draw as a function, and the log marginal likelihood (Bayes factors) by bridge
     sampling of the structural parameters with the latent variables integrated out.
   - [ ] Stage 3c: WBIC. It needs a sampler of the tempered *marginal* posterior ($\beta=1/\log N$), which the

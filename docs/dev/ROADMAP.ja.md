@@ -427,7 +427,8 @@
     差とその標準誤差、スタッキングと pseudo-BMA+ の重み（`compare_elpd()`、`stacking_weights()`、
     `pseudo_bma_plus_weights()`）、ドロー数に応じたパレート $\hat k$ の閾値（`pareto_k_threshold()`、
     `PsisLooResult.pareto_k_threshold`）。差・重み・閾値は ArviZ と照合する。DIC は、直接計算した式、および正則な
-    2PL でのパラメタ数と AIC と比べる（V111）。DIC はほかのソフトウェアと照合していない。
+    2PL でのパラメタ数と AIC と比べ（V111）、同じドローで R パッケージ bleval と照合する（ロジスティック 2PL と
+    Rasch。V111 (g)）。
   - [ ] 段階 3b: ドローに対する対数事前密度の関数と、潜在変数を積分消去した構造パラメタのブリッジサンプリングによる
     対数周辺尤度（ベイズファクター）。
   - [ ] 段階 3c: WBIC。焼きなました*周辺*事後分布（$\beta=1/\log N$）のサンプラーが要るが、Gibbs サンプラーからは
