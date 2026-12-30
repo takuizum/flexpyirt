@@ -12476,13 +12476,14 @@ means come from the existing Gibbs samplers (§43.13).
       (§43.20) be examined down to smaller groups. Not in the first stage.
     - (c) We have not read Bock & Zimowski (1997). Check it before citing it for the multiple-group EM update.
 
-## 54. Model evaluation criteria from the marginal likelihood (#400; stages 1 and 2 implemented)
+## 54. Model evaluation criteria from the marginal likelihood (#400; stages 1, 2 and 3a implemented)
 
 Two stages. **Stage 1** (implemented) covers marginal maximum likelihood: the log marginal likelihood of each
 person, and the information criteria computed from its sum. **Stage 2** (implemented; §54.5, §54.7) computes
 WAIC and PSIS-LOO for the Gibbs samplers of `flexpyirt.experimental` from the same per-person quantity
-evaluated at the posterior draws. §54.9 is a proposal of further criteria (DIC, WBIC, the marginal likelihood
-by bridge sampling, model weights); none of it is implemented.
+evaluated at the posterior draws. §54.9 surveys further criteria (DIC, WBIC, the marginal likelihood by
+bridge sampling, model weights). Its **stage 3a** (the marginal DIC, differences of elpd, model weights and the
+threshold of the Pareto $\hat k$) is implemented (§54.9.10); the rest is a proposal and is not implemented.
 
 ### 54.1 Why the marginal likelihood
 
@@ -12719,8 +12720,8 @@ is accepted: the functions know nothing about IRT). Both are NumPy only; ArviZ s
   deviance scale twice that.
 - **Results.** Frozen dataclasses. `WaicResult`: `elpd`, `elpd_se`, `p_waic`, `lppd`, `waic` ($-2\,$`elpd`),
   `waic_se`, `elpd_pointwise`, `p_waic_pointwise`. `PsisLooResult`: `elpd`, `elpd_se`, `p_loo`, `lppd`, `looic`,
-  `looic_se`, `elpd_pointwise`, `pareto_k`. No warning is raised for large $\hat k$: the values are returned
-  and the documentation gives the threshold 0.7.
+  `looic_se`, `elpd_pointwise`, `pareto_k`, `pareto_k_threshold` (§54.9.10, decision 13). No warning is raised
+  for large $\hat k$: the values are returned with the threshold of the run, which is at most 0.7.
 - **The unit is the person.** One "observation" is the response vector of a person, so the criteria measure
   the prediction of the responses of a new person from the same population (§54.1). The deviance-scale numbers
   are comparable in size with $-2\ell(\hat{\boldsymbol\eta})$ of an MML fit of the same model: the lppd is close
@@ -12760,10 +12761,12 @@ VALIDATION V110.
 - No R reference: ArviZ is an independent implementation of the same estimators and is already a development
   dependency, so R `loo` would add an R dependency without covering more.
 
-### 54.9 Candidates for further criteria (proposal; not implemented)
+### 54.9 Candidates for further criteria (stage 3a implemented; the rest is a proposal)
 
-**Status: proposal for the owner. Nothing in this subsection is implemented, and nothing in it is decided.**
-It surveys the criteria that come from MCMC output (DIC, WBIC, the marginal likelihood and the Bayes factor,
+**Status: stage 3a is approved and implemented as §54.9.10 describes; where §54.9.10 differs from the proposal
+below, §54.9.10 holds. Everything else in this subsection (stages 3b and 3c) is a proposal for the owner: not
+implemented and not decided.** The text of §54.9.1 to §54.9.9 is the proposal as it was written before stage
+3a was implemented. It surveys the criteria that come from MCMC output (DIC, WBIC, the marginal likelihood and the Bayes factor,
 model weights, and the later improvements of PSIS-LOO), says which of them the Gibbs samplers of
 `flexpyirt.experimental` could support, and proposes stages 3a to 3c. The sources, and which of them were read,
 are listed at the end; statements taken from an abstract or a secondary source are marked there.
@@ -13034,19 +13037,24 @@ V110) and uses ArviZ only for the conversion (`_arviz.py`).
 
 Stage 3a does not depend on the others. Stage 3c depends on the prior function of 3b.
 
+Stage 3a is implemented (§54.9.10), without bleval as a reference.
+
 #### 54.9.8 Decisions for the owner
 
 1. **DIC**: add it at all (it adds no information to WAIC / PSIS-LOO)? If yes, which penalty is the headline:
    $p_D$ (BUGS, bleval's default; needs a plug-in and is not invariant) or $p_V$ (matrix only)?
+   *Stage 3a: added; both are reported and neither is the headline (§54.9.10, decision 1).*
 2. **WBIC**: accept that it needs a new sampler of the marginal posterior (stage 3c), and that for regular models
    it reproduces $\mathrm{BIC}/2$? Or take bridge sampling (3b) as the estimate of the marginal likelihood and
    leave WBIC until the tempered sampler is wanted for its own sake?
 3. **Bayes factors**: offer them given their dependence on `GibbsPriors`' defaults, and for which samplers first?
 4. **Comparison function**: its name and place (`experimental.compare_criteria`? a method?), and whether
-   stacking is in the first version.
+   stacking is in the first version. *Stage 3a: `experimental.compare_elpd`, a function, with stacking
+   (§54.9.10, decisions 6 and 10).*
 5. **ArviZ**: optional extra as proposed, or a dependency; and whether the floor moves to `arviz>=1.0`.
 6. **References for validation**: is bleval (GitHub only, version 0.0.0.9000) acceptable as a reference, or
-   only R `bridgesampling` / `loo` and numpyro?
+   only R `bridgesampling` / `loo` and numpyro? *Not approved so far; stage 3a does not use it, so DIC has no
+   comparison with other software (§54.9.10, decision 16).*
 7. **Sampling weights and $N$** in $\beta=1/\log N$ and in the standard errors, if the Gibbs samplers ever take
    weights.
 
@@ -13071,7 +13079,112 @@ marginal likelihood and switches to the conditional one for some models); whethe
 marginal option (Merkle, 2026, says that brms is conditional); the formula of DIC$_L$; that no IRT study
 compares the conditional and the marginal WAIC / LOO by simulation (none was found); every statement of
 §54.9.4 about what the samplers would need, which comes from reading the code, not from an experiment. No
-numerical experiment was run for this subsection.
+numerical experiment was run for this subsection (§54.9.1 to §54.9.9; the numbers of §54.9.10 are measured).
+
+#### 54.9.10 Stage 3a as implemented (V111)
+
+**Status: implemented. The ROADMAP box is ticked after the tests have passed in the nightly CI.** The owner
+approved stage 3a only; stages 3b and 3c remain proposals and nothing of them is started. Everything is in
+`experimental/criteria.py` (NumPy and SciPy; ArviZ is not used) and one method of `GibbsResult`. No sampler
+changes, and no prior is evaluated.
+
+```python
+flexpyirt.experimental.dic(log_likelihood, *, log_likelihood_at_mean=None) -> DicResult
+GibbsResult.person_loglik_at_mean(data, *, group=None, quadrature=None) -> np.ndarray  # (n_persons,)
+flexpyirt.experimental.compare_elpd(results, *, reference=None, n_bootstrap=1000, seed=0) -> pd.DataFrame
+flexpyirt.experimental.stacking_weights(elpd_pointwise) -> np.ndarray  # (n_models,)
+flexpyirt.experimental.pseudo_bma_plus_weights(elpd_pointwise, *, n_bootstrap=1000, seed=0) -> np.ndarray
+flexpyirt.experimental.pareto_k_threshold(n_draws) -> float
+PsisLooResult.pareto_k_threshold  # field
+PsisLooResult.n_high_pareto_k     # property
+```
+
+The formulas are those of §54.9.3. The decisions below were made in the implementation; each can be changed.
+
+1. **DIC reports both penalties and has no headline number.** `DicResult`: `mean_deviance` ($\bar D$), `p_v`,
+   `dic_v` ($\bar D+p_V$), and `deviance_at_mean` ($D(\bar{\boldsymbol\eta})$), `p_d`, `dic_d`
+   ($\bar D+p_D$). The last three are `None` (not NaN) when `log_likelihood_at_mean` is not given, so that a
+   missing plug-in point cannot be mistaken for a number. This answers decision 1 of §54.9.8 by not choosing.
+2. **Variance.** $p_V=2\operatorname{Var}_s(\ell_s)$ with the sample variance ($S-1$) over all draws of all
+   chains, as $p_\text{WAIC}$ (§54.7).
+3. **The plug-in point** is the mean over all chains and draws of the arrays of the result that enter the
+   likelihood, on the scale on which they are reported: `a`, `d` (the thresholds of the graded model; ordered
+   thresholds stay ordered), `g`, `latent_sd`, `group_mean`, `group_sd` (SDs, not variances) and
+   `factor_correlation` (correlations; the mean of correlation matrices is a correlation matrix). $p_D$
+   depends on this choice (the test shows that averaging the variance instead gives another value). The
+   method returns the vector, and `dic()` takes it, instead of a `GibbsResult.dic()`: the matrix is then
+   computed once for `waic`, `psis_loo` and `dic`, and `dic()` knows nothing about IRT, like `waic`.
+4. **Exploratory models are refused by `person_loglik_at_mean`** (`SpecificationError`, for every `rotation`,
+   also `"none"`). The slopes of each draw are rotated and aligned draw by draw (§43.17), and without a rotation
+   they are not identified, so their mean is not a point of the posterior. $p_V$ and `dic_v` remain available,
+   since `dic(log_likelihood)` needs no plug-in point. A silently wrong $p_D$ is thereby excluded for the
+   results of the package; a vector that the user computes and passes is the user's responsibility.
+5. **Negative $p_D$** is returned as it is, with a `FlexpyirtWarning` through `warn_user` that names the
+   alternatives ($p_V$, WAIC, PSIS-LOO).
+6. **One comparison function that returns a table**: `compare_elpd(results)`, with `results` a mapping from
+   model names to `WaicResult` or to `PsisLooResult`. The name says what is compared; `compare_fits` is the
+   function for MML fits and takes other arguments. One row per model, sorted by `elpd` from the largest,
+   index `model`; columns `elpd`, `elpd_se`, `p` (`p_waic` or `p_loo`), `elpd_difference`,
+   `elpd_difference_se`, `stacking_weight`, `pseudo_bma_plus_weight` and, for PSIS-LOO, `n_high_pareto_k`.
+7. **Sign and reference.** `elpd_difference` is the model minus the reference, and the reference is the model
+   with the largest elpd unless `reference=` names another: by default every difference is at most 0, as R
+   `loo_compare` and ArviZ 1.x.
+8. **Standard error of a difference**: $\sqrt{N\operatorname{Var}_i(d_i)}$ with the sample variance ($N-1$), as
+   `elpd_se` (§54.7) and R `loo`. ArviZ 1.x divides by $N$ for the difference (and by $N-1$ for the elpd of
+   one model), so its `dse` is smaller by the factor $\sqrt{(N-1)/N}$; V111 compares after this factor.
+9. **Refusals** (`SpecificationError`): fewer than two models; results of both kinds (the two criteria are
+   different estimators, so their difference is not a difference between models) or of another type;
+   different numbers of persons; an unknown `reference`. **The order of the persons cannot be checked**: the
+   results carry no labels of the persons, and adding them would change `waic()` and `psis_loo()`, which take
+   a bare array. The docstring states that the same persons in the same order are required.
+10. **Both kinds of weights are always in the table** (no `method=` argument), and both are also functions of
+    an `(n_models, n_persons)` array of pointwise elpd, so that they can be used without the table.
+11. **Stacking** maximizes $\frac1N\sum_i\log\sum_kw_kp_{ik}$ with
+    $p_{ik}=\exp(\widehat{\mathrm{elpd}}_{ik}-\max_l\widehat{\mathrm{elpd}}_{il})$ (the scaling changes the
+    objective by a constant and avoids underflow) by SLSQP from equal weights with the analytic gradient,
+    bounds $[0,1]$ and the constraint $\sum_kw_k=1$, `ftol` $10^{-12}/N$; weights below 0 by rounding are
+    set to 0 and the vector is normalized. A failure of the optimizer gives a `ConvergenceWarning`. One model
+    gets weight 1.
+12. **Pseudo-BMA+** uses $B=$ `n_bootstrap` $=1000$ replications (ArviZ's number) and `seed: int = 0`, passed
+    to `numpy.random.default_rng` (the convention of `experimental.population`; not a JAX key, because the
+    criteria are NumPy only). The same seed gives the same weights. Plain pseudo-BMA (without the bootstrap)
+    is not offered: Yao et al. (2018) recommend against it. The bootstrap standard error of the elpd, which
+    ArviZ reports in place of `se` for this method, is not reported.
+13. **Threshold of $\hat k$.** `pareto_k_threshold(n_draws)` $=\min(1-1/\log_{10}S,\,0.7)$, with $S$ all
+    draws of all chains; `PsisLooResult.pareto_k_threshold` holds it and `PsisLooResult.n_high_pareto_k`
+    counts the persons above it ($\hat k=\infty$ counts), which is the number in the table. `psis_loo()`
+    still raises no warning (§54.7). **Change to an existing class:** `PsisLooResult` has one more required
+    field, at the end; only `psis_loo()` constructs it. The docstrings name the threshold of the result
+    instead of the fixed 0.7.
+14. **The caveats of Sivula et al. (2025)** ($|\Delta\mathrm{elpd}|<4$, $N<100$, misspecification with
+    outliers) are in the docstring of `compare_elpd`; the table has no column for them (ArviZ's `diag_diff`).
+15. **No `ExperimentalWarning`** from any of these functions, as `waic` and `psis_loo` (§54.5, decision 11).
+16. **References for validation.** ArviZ (`arviz-stats` 1.x in the lock) for the differences, the weights and
+    the threshold. bleval is not used: it was not approved as a reference. **DIC therefore has no comparison
+    with other software**; it is checked against the formulas computed directly and against the number of
+    parameters and the AIC of a regular model (below). The docstring of `dic` says so.
+
+**Validation (V111)**, `tests/test_experimental_criteria.py`:
+
+- `pareto_k_threshold` against the formula and against `good_k` of ArviZ's `loo` ($10^{-12}$), for 1,200 and
+  120 draws; `n_high_pareto_k` against a direct count.
+- `dic()` against $\bar D$, $p_V$, $p_D$ and both DIC computed draw by draw in the test ($10^{-9}$); a negative
+  $p_D$ is returned with the warning, which points at the caller.
+- `person_loglik_at_mean` against a quadrature written in NumPy at the means of the draws ($10^{-10}$), for a
+  logistic 2PL and a Rasch result; refused for an exploratory result.
+- `compare_elpd` against ArviZ's `compare` on three models with 150 persons: `elpd`, `elpd_se`, `p`,
+  the differences and their standard errors (after the factor of decision 8) to $10^{-8}$; the stacking
+  weights to $10^{-4}$ (measured $3\times10^{-6}$; both are numerical maximizations), with a log score at
+  least that of ArviZ's weights; the optimality conditions of stacking on four models, one of which gets
+  weight 0.
+- Pseudo-BMA+: with the 1,000 Dirichlet vectors that ArviZ draws (SciPy, seed 124) the weights equal ArviZ's
+  to $10^{-10}$; with the package's own draws they are within 4 Monte Carlo standard errors of the
+  difference of two means of 1,000 replications (measured difference 0.011, standard errors below 0.03).
+- On the simulated logistic 2PL of V110 ($N=500$, 10 items, $k=20$; slow tier): $p_D=19.76$ and $p_V=19.50$
+  (required within 20% of $k$); `dic_d` $=6058.21$ and `dic_v` $=6057.95$ against $\mathrm{AIC}=6058.57$
+  (required within $0.25k=5$); a draw-wise restriction of every slope to 1 raises both DIC by more than 10
+  (measured 39.8 and 46.0) and `compare_elpd` ranks the 2PL first with a difference of $-19.8$ (standard
+  error 7.9) and more than half of both kinds of weight.
 
 ## References
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
@@ -13167,6 +13280,7 @@ numerical experiment was run for this subsection.
 - Papaspiliopoulos, O., Roberts, G. O., & Sköld, M. (2007). A general framework for the parametrization of hierarchical models. *Statistical Science*, 22(1), 59–73.
 - Polson, N. G., Scott, J. G., & Windle, J. (2013). Bayesian inference for logistic models using Pólya–Gamma latent variables. *Journal of the American Statistical Association*, 108(504), 1339–1349.
 - Pratt, J. W. (1981). Concavity of the log likelihood. *Journal of the American Statistical Association*, 76(373), 103–106.
+- Rubin, D. B. (1981). The Bayesian bootstrap. *The Annals of Statistics*, 9(1), 130–134.
 - Rubin, D. B. (1987). *Multiple imputation for nonresponse in surveys*. Wiley.
 - Schönemann, P. H. (1966). A generalized solution of the orthogonal Procrustes problem. *Psychometrika*, 31(1), 1–10.
 - Tresp, V. (2000). A Bayesian committee machine. *Neural Computation*, 12(11), 2719–2741.
