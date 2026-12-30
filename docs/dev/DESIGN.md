@@ -12765,7 +12765,8 @@ VALIDATION V110.
 
 **Status: stage 3a is approved and implemented as §54.9.10 describes; where §54.9.10 differs from the proposal
 below, §54.9.10 holds. Everything else in this subsection (stages 3b and 3c) is a proposal for the owner: not
-implemented and not decided.** The text of §54.9.1 to §54.9.9 is the proposal as it was written before stage
+implemented and not decided, except that bleval is accepted as a reference for validation (decided 2026-12-30;
+§54.9.8, point 6).** The text of §54.9.1 to §54.9.9 is the proposal as it was written before stage
 3a was implemented. It surveys the criteria that come from MCMC output (DIC, WBIC, the marginal likelihood and the Bayes factor,
 model weights, and the later improvements of PSIS-LOO), says which of them the Gibbs samplers of
 `flexpyirt.experimental` could support, and proposes stages 3a to 3c. The sources, and which of them were read,
@@ -13037,7 +13038,9 @@ V110) and uses ArviZ only for the conversion (`_arviz.py`).
 
 Stage 3a does not depend on the others. Stage 3c depends on the prior function of 3b.
 
-Stage 3a is implemented (§54.9.10), without bleval as a reference.
+Stage 3a is implemented (§54.9.10). It was first validated without bleval; after the decision of 2026-12-30
+(§54.9.8, point 6) the marginal DIC is compared with bleval's `calc_IC` on the same draws (§54.9.10, decision
+16).
 
 #### 54.9.8 Decisions for the owner
 
@@ -13053,8 +13056,9 @@ Stage 3a is implemented (§54.9.10), without bleval as a reference.
    (§54.9.10, decisions 6 and 10).*
 5. **ArviZ**: optional extra as proposed, or a dependency; and whether the floor moves to `arviz>=1.0`.
 6. **References for validation**: is bleval (GitHub only, version 0.0.0.9000) acceptable as a reference, or
-   only R `bridgesampling` / `loo` and numpyro? *Not approved so far; stage 3a does not use it, so DIC has no
-   comparison with other software (§54.9.10, decision 16).*
+   only R `bridgesampling` / `loo` and numpyro? ***Decided (2026-12-30): bleval is accepted as a reference.**
+   It is pinned by its commit (the package has no release), and the commit is recorded in the `meta` of the
+   reference file. Used for the marginal DIC of stage 3a (§54.9.10, decision 16).*
 7. **Sampling weights and $N$** in $\beta=1/\log N$ and in the standard errors, if the Gibbs samplers ever take
    weights.
 
@@ -13160,9 +13164,28 @@ The formulas are those of §54.9.3. The decisions below were made in the impleme
     outliers) are in the docstring of `compare_elpd`; the table has no column for them (ArviZ's `diag_diff`).
 15. **No `ExperimentalWarning`** from any of these functions, as `waic` and `psis_loo` (§54.5, decision 11).
 16. **References for validation.** ArviZ (`arviz-stats` 1.x in the lock) for the differences, the weights and
-    the threshold. bleval is not used: it was not approved as a reference. **DIC therefore has no comparison
-    with other software**; it is checked against the formulas computed directly and against the number of
-    parameters and the AIC of a regular model (below). The docstring of `dic` says so.
+    the threshold. **bleval for the marginal DIC** (accepted as a reference on 2026-12-30; §54.9.8, point 6;
+    at first stage 3a had no comparison of DIC with other software). What bleval computes, read from its source
+    at commit `665df8d` (version 0.0.0.9000):
+    - `log_marglik(samples, data, Ngrid, lv_mu, lv_cov, log_joint_i)` returns the draws-by-persons matrix
+      $\ell_{si}$ and the vector at the plug-in point. The model enters through a function that the user
+      writes ($\log p(\mathbf y_i\mid\theta,\boldsymbol\eta)+\log p(\theta\mid\boldsymbol\eta)$ at given
+      nodes); bleval contributes the integration. It is not tied to a sampler (its IRT vignettes use JAGS).
+    - The integration is an **adaptive Gauss–Hermite rule** with `Ngrid` nodes per dimension (9 in the 2PL
+      vignette), moved for person $i$ to the posterior mean and scaled by the posterior SD of $\theta_i$ over
+      the draws; the adaptation is the same for every draw. flexpyirt uses one fixed grid for all persons.
+    - **The plug-in point** is the mean of every column of `samples`, on the scale on which the caller passes
+      it. The reference is therefore written on flexpyirt's scale (slope and intercept; the latent SD).
+    - `calc_IC(result, p_dic_version)`: version 1 is $p_D=2(\hat\ell-\bar\ell)$, version 2 is
+      $p_V=2\operatorname{Var}_s(\ell_s)$ ($S-1$); for both, $\mathrm{DIC}=-2(\hat\ell-p)=
+      D(\bar{\boldsymbol\eta})+2p$. It does not return $\bar D$ or $D(\bar{\boldsymbol\eta})$ by
+      themselves. WAIC and LOO come from R `loo`.
+    - **A difference of definition, not of numbers.** With $p_D$, bleval's DIC is $\bar D+p_D$, this
+      package's `dic_d`. With $p_V$, bleval's DIC is $D(\bar{\boldsymbol\eta})+2p_V$ (the form of Gelman
+      et al., 2014), and this package's `dic_v` is $\bar D+p_V$ (the form of R2jags, which needs no plug-in
+      point): bleval's is larger by $p_V-p_D$. `dic_v` is not changed; the test checks the identity, and
+      $D(\bar{\boldsymbol\eta})+2p_V$ can be computed from the fields of `DicResult`. Whether `dic_v`
+      should follow Gelman et al. when the plug-in point is given belongs to decision 1 of §54.9.8.
 
 **Validation (V111)**, `tests/test_experimental_criteria.py`:
 
@@ -13172,6 +13195,43 @@ The formulas are those of §54.9.3. The decisions below were made in the impleme
   $p_D$ is returned with the warning, which points at the caller.
 - `person_loglik_at_mean` against a quadrature written in NumPy at the means of the draws ($10^{-10}$), for a
   logistic 2PL and a Rasch result; refused for an exploratory result.
+- **The marginal DIC against bleval on the same draws** (`validation/r/v111_bleval_dic_reference.R`,
+  `tests/reference/bleval/v111_dic.json`; R 4.6.2, bleval 0.0.0.9000 at `665df8d`, rstan 2.39.1 with Stan
+  2.39.0). A logistic 2PL and a Rasch model with a free latent SD (200 persons, 10 items each) are fitted in
+  Stan; 4 × 25 thinned draws of the structural parameters are stored and given to both packages (in Python as a
+  `GibbsResult` built by hand), so the comparison does not depend on a sampler. bleval is run with 9, 41 and 81
+  nodes. Three levels, all reached:
+  1. *Formulas.* `dic()` on bleval's matrix and plug-in vector against `calc_IC`: $p_D$, `dic_d`,
+     $D(\bar{\boldsymbol\eta})$, $p_V$ and the identity for bleval's DIC with $p_V$ to $10^{-9}$.
+  2. *Marginal likelihood.* `person_loglik` and `person_loglik_at_mean` against bleval's 81 nodes, per person
+     and draw: $10^{-10}$ on 401 equispaced points on $[-10,10]$ (measured $8\times10^{-12}$; both rules have
+     converged: 201 points on $[-8,8]$ give the same, and bleval's 41 nodes differ from its 81 by
+     $2.6\times10^{-8}$ for the 2PL, its 9 nodes by $1.1\times10^{-3}$). On the default grid (61 points on
+     $[-6,6]$): $10^{-7}$ for the 2PL (measured $5.5\times10^{-8}$, the error of V110 (d)) and
+     $5\times10^{-4}$ for the Rasch model (measured $1.6\times10^{-4}$).
+  3. *End to end.* `dic()` on this package's matrix against `calc_IC`, with bounds that follow from the
+     measured differences $e_s$ of $\ell_s$ and $\hat e$ of $\hat\ell$ ($|\Delta p_D|\le2(e_s+\hat e)$,
+     $|\Delta\mathrm{DIC}|\le4e_s+2\hat e$, $|\Delta p_V|\le2(2\,\mathrm{sd}(\ell_s)e+e^2)$), not from a
+     chosen tolerance; $e_s$ and $\hat e$ are required below the number of persons times the tolerance of
+     level 2. Measured differences of $p_D$, `dic_d` and $p_V$: at most $7\times10^{-12}$ on the
+     converged grid; on the default grid $5\times10^{-8}$, $2\times10^{-7}$, $2\times10^{-7}$ (2PL) and
+     $2\times10^{-5}$, $3\times10^{-5}$, $2\times10^{-5}$ (Rasch). bleval's $p_D$ with the 9 nodes of its
+     vignette differs by 0.0002 and 0.0003, within the bound that its own distance from 81 nodes gives (0.03).
+
+  The values: $p_D=17.64$, $p_V=23.83$, `dic_d` $=2428.56$, `dic_v` $=2434.76$ (bleval with $p_V$: 2440.96)
+  for the 2PL with 20 parameters; $p_D=10.68$, $p_V=11.43$, `dic_d` $=2470.94$, `dic_v` $=2471.69$ (bleval:
+  2472.43) for the Rasch model with 11 ($p_V$ is a variance over 100 thinned draws).
+
+  **Found by the comparison: the default grid is not scaled by the latent SD.** For the Rasch model the draws
+  of the latent SD reach 1.39, so $[-6,6]$ ends at 4.3 SDs, and `person_loglik` on the default grid is off by
+  up to $1.6\times10^{-4}$ for a person and $5.5\times10^{-4}$ for the sum of a draw. It is truncation: 121
+  points on $[-6,6]$ give the same error and $[-8,8]$ removes it. The effect on DIC here is
+  $3\times10^{-5}$. Nothing is changed; a wider grid can be passed as `quadrature=`. The same holds for
+  groups with a large SD.
+
+  **Not covered by the comparison with bleval:** the probit link, the 3PL, the graded model, several groups,
+  several factors and missing responses (V110 (a) checks these likelihoods against NumPy); WAIC and PSIS-LOO
+  against R `loo` (bleval's values are stored in the reference file and not tested; V110 (e) uses ArviZ).
 - `compare_elpd` against ArviZ's `compare` on three models with 150 persons: `elpd`, `elpd_se`, `p`,
   the differences and their standard errors (after the factor of decision 8) to $10^{-8}$; the stacking
   weights to $10^{-4}$ (measured $3\times10^{-6}$; both are numerical maximizations), with a log score at

@@ -458,8 +458,13 @@ def dic(log_likelihood: ArrayLike, *, log_likelihood_at_mean: ArrayLike | None =
 
     DIC scores the prediction from a plug-in estimate, not from the posterior predictive
     distribution, and is not invariant to the parameterization; :func:`waic` and
-    :func:`psis_loo` are the criteria to prefer. It has not been compared with other software
-    (the formulas only).
+    :func:`psis_loo` are the criteria to prefer.
+
+    :math:`p_D`, :math:`p_V` and ``dic_d`` agree with ``calc_IC`` of the R package bleval on the
+    same draws (a logistic 2PL and a Rasch model; DESIGN.md §54.9.10). ``dic_v`` is
+    :math:`\bar D+p_V` (the rule of R2jags); bleval and Gelman et al. (2014) report
+    :math:`D(\bar{\boldsymbol\eta})+2p_V` instead, which is larger by :math:`p_V-p_D` and can
+    be computed as ``deviance_at_mean + 2 * p_v``.
 
     Parameters
     ----------
