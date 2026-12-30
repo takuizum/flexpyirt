@@ -5,15 +5,19 @@ independent implementation) on the ``log_likelihood`` group of ``to_inference_da
 rough check of #400 on a simulated 2PL: the two criteria agree, their effective number of
 parameters is that of the structural parameters, and they are of the size the MML fit implies.
 
-Stage 3a (V111): the marginal DIC against the formulas computed directly (no other software
-computes it from this matrix), the differences of elpd and the model weights against ArviZ's
-``compare``, and the threshold of the Pareto k against ArviZ's.
+Stage 3a (V111): the marginal DIC against the formulas computed directly and against the R
+package bleval on the same draws (``tests/reference/bleval/v111_dic.json``), the differences of
+elpd and the model weights against ArviZ's ``compare``, and the threshold of the Pareto k against
+ArviZ's.
 """
 
 from __future__ import annotations
 
+import json
+import re
 import sys
 import warnings
+from functools import cache
 from types import ModuleType
 from typing import Any
 
@@ -42,6 +46,7 @@ from flexpyirt.experimental import (
     stacking_weights,
     waic,
 )
+from tests._reference import BLEVAL_REFERENCE_DIR
 
 N_CHAINS, N_DRAWS, N_OBS = 4, 300, 40
 MATCHED_EFFICIENCY = 9.0 * N_CHAINS * N_DRAWS / 120.0**2
@@ -420,6 +425,198 @@ def test_person_loglik_at_mean_refuses_an_exploratory_model() -> None:
     )
     with pytest.raises(SpecificationError, match="exploratory"):
         exploratory.person_loglik_at_mean(y)
+
+
+# ---- stage 3a: the marginal DIC against bleval on the same draws (V111) -------------------------
+
+BLEVAL_CASES = ("logistic_2pl", "rasch")
+CONVERGED_GRID = fp.Quadrature.equispaced(401, bounds=(-10.0, 10.0))
+"""A grid on which the equispaced rule has converged (201 points on [-8, 8] give the same)."""
+
+TOL_BLEVAL_CONVERGED = 1e-10
+r"""Per person and draw, both rules converged: bleval's adaptive Gauss–Hermite rule with 81 nodes
+and :data:`CONVERGED_GRID`. Only rounding is left (measured :math:`8\times10^{-12}`). bleval's 41
+nodes are not enough for this: they differ from its 81 by :math:`2.6\times10^{-8}` (2PL)."""
+
+TOL_BLEVAL_DEFAULT_GRID = {"logistic_2pl": 1e-7, "rasch": 5e-4}
+r"""Per person and draw on the default grid (61 points on [-6, 6]). 2PL: the error of the default
+grid of V110 (d) (measured :math:`5.5\times10^{-8}`). Rasch: the grid is not scaled by the latent
+SD, whose draws reach 1.39 here, so it ends at 4.3 SDs and the error is one of truncation
+(measured :math:`1.6\times10^{-4}`; the test shows that more points on [-6, 6] do not reduce it)."""
+
+
+@cache
+def _bleval_reference() -> dict[str, Any]:
+    raw: dict[str, Any] = json.loads((BLEVAL_REFERENCE_DIR / "v111_dic.json").read_text())
+    meta = raw["meta"]
+    assert re.fullmatch(r"[0-9a-f]{40}", meta["bleval_sha"]), meta["bleval_sha"]
+    for key in ("r_version", "bleval_version", "rstan_version", "stan_version"):
+        assert meta[key], key
+    return raw
+
+
+def _bleval_case(name: str) -> tuple[dict[str, Any], GibbsResult, np.ndarray]:
+    """Return the reference of one case, Stan's draws as a :class:`GibbsResult`, and the data."""
+    case: dict[str, Any] = _bleval_reference()["cases"][name]
+    n_chains, n_draws = case["n_chains"], case["n_draws"]
+    y = np.asarray(case["y"], dtype=float)
+    n_persons, n_items = y.shape
+    samples = np.asarray(case["samples"], dtype=float)  # (chains * draws, columns), chain 1 first
+    columns = {
+        column: samples[:, index].reshape(n_chains, n_draws)
+        for index, column in enumerate(case["parameters"])
+    }
+
+    def items(prefix: str) -> np.ndarray:
+        return np.stack([columns[f"{prefix}[{j + 1}]"] for j in range(n_items)], axis=-1)
+
+    d = items("d")
+    rasch = name == "rasch"
+    result = GibbsResult(
+        item_names=tuple(f"item{j + 1}" for j in range(n_items)),
+        a=np.ones_like(d) if rasch else items("a"),
+        d=d,
+        theta_mean=np.zeros(n_persons),
+        theta_sd=np.ones(n_persons),
+        theta=None,
+        scale_acceptance=np.zeros(n_chains),
+        item_acceptance=np.zeros(n_chains),
+        priors=GibbsPriors(),
+        settings={"model": "rasch" if rasch else "2pl", "link": "logit"},
+        latent_sd=columns["sigma"] if rasch else None,
+    )
+    return case, result, y
+
+
+def _bleval_matrix(case: dict[str, Any]) -> np.ndarray:
+    point = np.asarray(case["fine"]["log_marglik_point"], dtype=float)
+    return point.reshape(case["n_chains"], case["n_draws"], -1)
+
+
+def _bleval_deviance_at_mean(run: dict[str, Any]) -> float:
+    """bleval does not return it: ``elpd_dic`` is the plug-in log-likelihood minus ``p_dic``."""
+    version_1 = run["p_dic_version_1"]
+    return float(-2.0 * (version_1["elpd_dic"] + version_1["p_dic"]))
+
+
+@pytest.mark.parametrize("name", BLEVAL_CASES)
+def test_dic_equals_bleval_calc_ic_on_its_own_matrix(name: str) -> None:
+    r"""`dic()` on bleval's matrix and plug-in vector gives `calc_IC`'s numbers (formulas only).
+
+    bleval: :math:`p=2(\hat\ell-\bar\ell)` (``p_dic_version = 1``) or
+    :math:`2\operatorname{Var}_s(\ell_s)` (2), and
+    :math:`\mathrm{DIC}=-2(\hat\ell-p)=D(\bar{\boldsymbol\eta})+2p` for both. With :math:`p_D`
+    that is :math:`\bar D+p_D`, this package's ``dic_d``. With :math:`p_V` it is **not**
+    ``dic_v`` :math:`=\bar D+p_V`: bleval's is larger by :math:`p_V-p_D` (6.2 and 0.75 here).
+    """
+    case, _, _ = _bleval_case(name)
+    fine = case["fine"]
+    out = dic(_bleval_matrix(case), log_likelihood_at_mean=fine["log_marglik_postmean"])
+    assert out.p_d is not None and out.dic_d is not None and out.deviance_at_mean is not None
+    version_1, version_2 = fine["p_dic_version_1"], fine["p_dic_version_2"]
+    assert out.p_d == pytest.approx(version_1["p_dic"], abs=1e-9)
+    assert out.dic_d == pytest.approx(version_1["dic"], abs=1e-9)
+    assert out.deviance_at_mean == pytest.approx(_bleval_deviance_at_mean(fine), abs=1e-9)
+    assert out.p_v == pytest.approx(version_2["p_dic"], abs=1e-9)
+    assert out.deviance_at_mean + 2.0 * out.p_v == pytest.approx(version_2["dic"], abs=1e-9)
+    assert version_2["dic"] - out.dic_v == pytest.approx(out.p_v - out.p_d, abs=1e-9)
+    assert abs(out.p_v - out.p_d) > 0.5  # the two definitions are told apart
+
+
+@pytest.mark.parametrize("name", BLEVAL_CASES)
+def test_person_loglik_of_external_draws_equals_bleval(name: str) -> None:
+    """The matrix and the plug-in vector of this package on Stan's draws against bleval's."""
+    case, result, y = _bleval_case(name)
+    expected = _bleval_matrix(case)
+    expected_at_mean = np.asarray(case["fine"]["log_marglik_postmean"])
+
+    def errors(quadrature: fp.Quadrature | None) -> tuple[float, float]:
+        matrix = result.person_loglik(y, quadrature=quadrature)
+        at_mean = result.person_loglik_at_mean(y, quadrature=quadrature)
+        assert matrix.shape == expected.shape and at_mean.shape == expected_at_mean.shape
+        return (
+            float(np.max(np.abs(matrix - expected))),
+            float(np.max(np.abs(at_mean - expected_at_mean))),
+        )
+
+    assert max(errors(CONVERGED_GRID)) < TOL_BLEVAL_CONVERGED
+    default = max(errors(None))
+    assert default < TOL_BLEVAL_DEFAULT_GRID[name]
+    if name == "rasch":
+        # Truncation, not resolution: twice the points on [-6, 6] leave the error as it is.
+        assert default > 1e-5
+        assert max(errors(fp.Quadrature.equispaced(121))) > 0.5 * default
+
+    # The plug-in point is the mean of the columns that bleval averages (the SD, not the
+    # variance, for the Rasch model).
+    means = case["samples_mean"]
+    for j in range(y.shape[1]):
+        assert result.d[:, :, j].mean() == pytest.approx(means[f"d[{j + 1}]"], abs=1e-12)
+        if name != "rasch":
+            assert result.a[:, :, j].mean() == pytest.approx(means[f"a[{j + 1}]"], abs=1e-12)
+    if result.latent_sd is not None:
+        assert result.latent_sd.mean() == pytest.approx(means["sigma"], abs=1e-12)
+
+
+@pytest.mark.parametrize("name", BLEVAL_CASES)
+@pytest.mark.parametrize("grid", ["converged", "default"])
+def test_dic_of_external_draws_equals_bleval(name: str, grid: str) -> None:
+    r"""End to end: this package's quadrature and `dic()` against `log_marglik` and `calc_IC`.
+
+    The tolerances follow from the quadrature error alone. With :math:`e_s` the largest
+    difference of the two packages in :math:`\ell_s` and :math:`\hat e` that in
+    :math:`\hat\ell=\ell(\bar{\boldsymbol\eta})`: :math:`|\Delta D(\bar{\boldsymbol\eta})|\le
+    2\hat e`, :math:`|\Delta p_D|\le2(e_s+\hat e)`, :math:`|\Delta\mathrm{DIC}|\le4e_s+2\hat e`,
+    and, since :math:`\operatorname{Var}(\ell+\delta)-\operatorname{Var}(\ell)=
+    2\operatorname{Cov}(\ell,\delta)+\operatorname{Var}(\delta)`,
+    :math:`|\Delta p_V|\le2(2\,\mathrm{sd}(\ell_s)\,e+e^2)` with :math:`e=e_s\sqrt{S/(S-1)}`.
+    :math:`e_s` and :math:`\hat e` are at most the number of persons times the tolerance of a
+    person.
+    """
+    case, result, y = _bleval_case(name)
+    n_persons = y.shape[0]
+    quadrature = CONVERGED_GRID if grid == "converged" else None
+    per_person = TOL_BLEVAL_CONVERGED if grid == "converged" else TOL_BLEVAL_DEFAULT_GRID[name]
+    fine = case["fine"]
+    version_1, version_2 = fine["p_dic_version_1"], fine["p_dic_version_2"]
+
+    matrix = result.person_loglik(y, quadrature=quadrature)
+    at_mean = result.person_loglik_at_mean(y, quadrature=quadrature)
+    totals = matrix.sum(axis=2).ravel()
+    expected_totals = _bleval_matrix(case).sum(axis=2).ravel()
+    error_draw = float(np.max(np.abs(totals - expected_totals)))
+    error_mean = float(abs(at_mean.sum() - np.sum(fine["log_marglik_postmean"])))
+    assert error_draw < n_persons * per_person and error_mean < n_persons * per_person
+    floor = 1e-9  # rounding of sums of the size of 1,000
+
+    out = dic(matrix, log_likelihood_at_mean=at_mean)
+    assert out.p_d is not None and out.dic_d is not None and out.deviance_at_mean is not None
+    assert abs(out.deviance_at_mean - _bleval_deviance_at_mean(fine)) <= 2.0 * error_mean + floor
+    assert abs(out.p_d - version_1["p_dic"]) <= 2.0 * (error_draw + error_mean) + floor
+    assert abs(out.dic_d - version_1["dic"]) <= 4.0 * error_draw + 2.0 * error_mean + floor
+    n_draws = totals.size
+    spread = error_draw * np.sqrt(n_draws / (n_draws - 1))
+    bound_p_v = 2.0 * (2.0 * np.std(expected_totals, ddof=1) * spread + spread**2)
+    assert abs(out.p_v - version_2["p_dic"]) <= bound_p_v + floor
+    assert (
+        abs(out.deviance_at_mean + 2.0 * out.p_v - version_2["dic"])
+        <= 2.0 * error_mean + 2.0 * bound_p_v + floor
+    )
+
+    if grid == "converged":
+        # bleval with the 9 nodes of its vignette is within its own distance from 81 nodes.
+        coarse = case["coarse"]
+        coarse_totals = np.asarray(coarse["log_marglik_per_draw"])
+        coarse_at_mean = float(np.sum(coarse["log_marglik_postmean"]))
+        assert coarse["p_dic_version_1"]["p_dic"] == pytest.approx(
+            2.0 * (coarse_at_mean - coarse_totals.mean()), abs=1e-9
+        )
+        slack = 2.0 * (
+            coarse["max_abs_difference_per_draw"]
+            + n_persons * coarse["max_abs_difference_postmean"]
+        )
+        assert abs(out.p_d - coarse["p_dic_version_1"]["p_dic"]) <= slack + floor
+        assert slack < 0.05  # measured 0.030 (2PL) and 0.027 (Rasch)
 
 
 # ---- stage 3a: differences of elpd and model weights (V111) -------------------------------------
