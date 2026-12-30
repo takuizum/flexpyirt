@@ -9546,12 +9546,13 @@ $$P(Y_j\le k\mid V=v)=C_{j|V}(a_{jk}\mid v;\delta_j)=\frac{\partial C_j(a_{jk},v
       第 1 段階には入れない。
     - (c) Bock & Zimowski (1997) は本文を未確認。多群 EM の更新式の出典として引くなら、先に確認する。
 
-## 54. 周辺尤度によるモデル評価指標（#400。段階 1・2 は実装済み）
+## 54. 周辺尤度によるモデル評価指標（#400。段階 1・2・3a は実装済み）
 
 2 段階に分ける。**段階 1**（実装済み）は周辺最尤推定で、人ごとの対数周辺尤度と、その和から計算する情報量規準を
 扱う。**段階 2**（実装済み。§54.5、§54.7）は、同じ人ごとの量を事後ドローで評価して、`flexpyirt.experimental` の
 Gibbs サンプラーの WAIC と PSIS-LOO を計算する。§54.9 は、さらに加える規準（DIC、WBIC、ブリッジサンプリングによる
-周辺尤度、モデルの重み）の提案で、どれも実装していない。
+周辺尤度、モデルの重み）を調べたものである。そのうち**段階 3a**（周辺 DIC、elpd の差、モデルの重み、パレート
+$\hat k$ の閾値）は実装済み（§54.9.10）。残りは提案で、実装していない。
 
 ### 54.1 周辺尤度を使う理由
 
@@ -9760,7 +9761,8 @@ GibbsResult.to_inference_data(data=None, *, group=None, quadrature=None, batch_s
 - **標準誤差**は $\sqrt{N\operatorname{Var}_i(\widehat{\mathrm{elpd}}_i)}$（Vehtari et al., 2017）。逸脱度の尺度ではその 2 倍。
 - **結果。** 凍結したデータクラス。`WaicResult`: `elpd`、`elpd_se`、`p_waic`、`lppd`、`waic`（$-2\,$`elpd`）、`waic_se`、
   `elpd_pointwise`、`p_waic_pointwise`。`PsisLooResult`: `elpd`、`elpd_se`、`p_loo`、`lppd`、`looic`、`looic_se`、
-  `elpd_pointwise`、`pareto_k`。$\hat k$ が大きくても警告は出さない。値を返し、文書に閾値 0.7 を書く。
+  `elpd_pointwise`、`pareto_k`、`pareto_k_threshold`（§54.9.10 の 13）。$\hat k$ が大きくても警告は出さない。値と、
+  その実行の閾値（0.7 以下）を返す。
 - **単位は人。** 1 つの「観測」は 1 人の反応ベクトルなので、規準は同じ母集団の新しい受検者の反応の予測を測る（§54.1）。
   逸脱度の尺度の値は、同じモデルの MML 推定の $-2\ell(\hat{\boldsymbol\eta})$ と同程度の大きさになる。lppd は
   $\ell(\hat{\boldsymbol\eta})$ に近く、$p_\text{WAIC}$ と $p_\text{LOO}$ は構造パラメタ数の程度で、$N$ の程度にはならない。
@@ -9793,10 +9795,11 @@ GibbsResult.to_inference_data(data=None, *, group=None, quadrature=None, batch_s
 - R の参照値は作らない。ArviZ は同じ推定量の独立な実装で、すでに開発用の依存に入っている。R の `loo` を加えても
   R への依存が増えるだけで、照合の範囲は広がらない。
 
-### 54.9 追加する規準の候補（提案。未実装）
+### 54.9 追加する規準の候補（段階 3a は実装済み。残りは提案）
 
-**位置づけ: オーナーへの提案。この小節の内容は何も実装しておらず、何も決まっていない。**
-MCMC の出力から計算する規準（DIC、WBIC、周辺尤度とベイズファクター、モデルの重み、PSIS-LOO のその後の改良）を
+**位置づけ: 段階 3a は承認され、§54.9.10 のとおり実装した。§54.9.10 が下の提案と違うところは、§54.9.10 が正しい。
+この小節のそれ以外（段階 3b と 3c）はオーナーへの提案で、実装しておらず、決まってもいない。** §54.9.1〜§54.9.9 の
+文章は、段階 3a を実装する前に書いた提案のままである。MCMC の出力から計算する規準（DIC、WBIC、周辺尤度とベイズファクター、モデルの重み、PSIS-LOO のその後の改良）を
 調べ、`flexpyirt.experimental` の Gibbs サンプラーでどれを扱えるかを述べ、段階 3a〜3c を提案する。出典と、そのうち
 どれを読んだかは末尾にまとめる。要旨だけ、または二次資料から取った記述は、そこに明記する。
 
@@ -10042,19 +10045,23 @@ ArviZ は変換にだけ使っている（`_arviz.py`）。
 
 段階 3a はほかの段階に依存しない。段階 3c は 3b の事前分布の関数に依存する。
 
+段階 3a は実装済み（§54.9.10）。bleval は参照に使っていない。
+
 #### 54.9.8 オーナーが決めること
 
 1. **DIC**: そもそも加えるか（WAIC／PSIS-LOO に情報は加わらない）。加えるなら、表に立てる罰則は $p_D$（BUGS、
    bleval の既定。代入点が要り、不変でない）か、$p_V$（行列だけで計算できる）か。
+   *段階 3a: 加えた。両方を返し、どちらも表に立てない（§54.9.10 の 1）。*
 2. **WBIC**: 周辺事後分布の新しいサンプラーが要ること（段階 3c）と、正則なモデルでは $\mathrm{BIC}/2$ を再現する
    だけであることを受け入れるか。それとも、周辺尤度の推定はブリッジサンプリング（3b）とし、WBIC は、焼きなまし
    サンプラーがそれ自体として必要になるまで置いておくか。
 3. **ベイズファクター**: `GibbsPriors` の既定値に依存することを踏まえて提供するか。どのサンプラーから始めるか。
 4. **比較の関数**: 名前と置き場所（`experimental.compare_criteria` か、メソッドか）。最初の版にスタッキングを
-   入れるか。
+   入れるか。*段階 3a: 関数 `experimental.compare_elpd`。スタッキングを含む（§54.9.10 の 6 と 10）。*
 5. **ArviZ**: 提案どおり任意の extra か、依存にするか。下限を `arviz>=1.0` に上げるか。
 6. **検証の参照**: bleval（GitHub のみ、バージョン 0.0.0.9000）を参照にしてよいか。それとも R の
-   `bridgesampling`／`loo` と numpyro だけにするか。
+   `bridgesampling`／`loo` と numpyro だけにするか。*今のところ承認されていない。段階 3a は使っていないので、DIC は
+   ほかのソフトウェアと照合していない（§54.9.10 の 16）。*
 7. **標本ウェイトと $N$**: Gibbs サンプラーがウェイトを受け取るようになった場合の、$\beta=1/\log N$ と標準誤差での
    扱い。
 
@@ -10077,7 +10084,102 @@ Vehtari et al. (2017)、Paananen et al. (2021)、Silva & Zanella (2024)、Magnus
 周辺尤度を使い、一部のモデルでは条件付き尤度に切り替えると述べている）。brms と edstan に周辺版のオプションが
 あるか（Merkle, 2026 は、brms は条件付きとしている）。DIC$_L$ の式。条件付きと周辺の WAIC／LOO をシミュレーションで
 比べた IRT の研究がないこと（見つからなかった、というだけである）。サンプラーに必要な変更についての §54.9.4 の記述
-すべて（コードを読んだ結果で、実験によるものではない）。この小節のための数値実験は行っていない。
+すべて（コードを読んだ結果で、実験によるものではない）。この小節のための数値実験は行っていない（§54.9.1〜§54.9.9
+について。§54.9.10 の数は実測値である）。
+
+#### 54.9.10 段階 3a の実装（V111）
+
+**位置づけ: 実装済み。ROADMAP のチェックは、テストが夜間 CI で通ってから付ける。** オーナーが承認したのは段階 3a
+だけで、段階 3b と 3c は提案のままであり、何も着手していない。実装はすべて `experimental/criteria.py`（NumPy と
+SciPy。ArviZ は使わない）と、`GibbsResult` のメソッド 1 つにある。サンプラーは変えておらず、事前分布も評価しない。
+
+```python
+flexpyirt.experimental.dic(log_likelihood, *, log_likelihood_at_mean=None) -> DicResult
+GibbsResult.person_loglik_at_mean(data, *, group=None, quadrature=None) -> np.ndarray  # (n_persons,)
+flexpyirt.experimental.compare_elpd(results, *, reference=None, n_bootstrap=1000, seed=0) -> pd.DataFrame
+flexpyirt.experimental.stacking_weights(elpd_pointwise) -> np.ndarray  # (n_models,)
+flexpyirt.experimental.pseudo_bma_plus_weights(elpd_pointwise, *, n_bootstrap=1000, seed=0) -> np.ndarray
+flexpyirt.experimental.pareto_k_threshold(n_draws) -> float
+PsisLooResult.pareto_k_threshold  # field
+PsisLooResult.n_high_pareto_k     # property
+```
+
+式は §54.9.3 のとおり。以下は実装のときに決めたことで、どれも変更できる。
+
+1. **DIC は両方の罰則を返し、表に立てる数を決めない。** `DicResult`: `mean_deviance`（$\bar D$）、`p_v`、`dic_v`
+   （$\bar D+p_V$）、`deviance_at_mean`（$D(\bar{\boldsymbol\eta})$）、`p_d`、`dic_d`（$\bar D+p_D$）。
+   `log_likelihood_at_mean` を渡さないとき、後ろの 3 つは `None`（NaN ではない）。代入点がないことを数と取り違え
+   ないためである。§54.9.8 の 1 には、選ばないという形で答えている。
+2. **分散。** $p_V=2\operatorname{Var}_s(\ell_s)$ は、全チェーンの全ドローについての標本分散（$S-1$）。
+   $p_\text{WAIC}$ と同じ（§54.7）。
+3. **代入点**は、尤度に入る結果の配列を、報告している尺度のまま、全チェーン・全ドローで平均したもの。`a`、`d`
+   （段階反応モデルでは閾値。順序のある閾値は平均しても順序を保つ）、`g`、`latent_sd`、`group_mean`、`group_sd`
+   （分散ではなく SD）、`factor_correlation`（相関。相関行列の平均は相関行列）。$p_D$ はこの選び方に依存する
+   （分散で平均すると別の値になることをテストで示している）。`GibbsResult.dic()` を作らず、メソッドがベクトルを
+   返して `dic()` が受け取る形にした。行列の計算が `waic`・`psis_loo`・`dic` で 1 回で済み、`dic()` が `waic` と同じく
+   IRT のことを知らずに済む。
+4. **探索的モデルは `person_loglik_at_mean` が拒否する**（`SpecificationError`。`rotation` が何でも、`"none"` でも）。
+   各ドローの傾きはドローごとに回転して揃えたもので（§43.17）、回転しなければ識別されないので、その平均は事後分布の
+   点ではない。`dic(log_likelihood)` は代入点を使わないので、$p_V$ と `dic_v` は使える。これで、パッケージの結果から
+   誤った $p_D$ が黙って返ることはない。利用者が自分で計算して渡したベクトルは、利用者の責任になる。
+5. **負の $p_D$** はそのまま返し、`warn_user` を通して `FlexpyirtWarning` を出す。警告文で代わりの手段
+   （$p_V$、WAIC、PSIS-LOO）を示す。
+6. **比較は、表を返す 1 つの関数**: `compare_elpd(results)`。`results` はモデル名から `WaicResult` または
+   `PsisLooResult` への対応。名前は比べるものを表す。`compare_fits` は MML の推定結果のための関数で、引数が違う。
+   1 モデル 1 行で、`elpd` の大きい順に並べ、インデックスの名前は `model`。列は `elpd`、`elpd_se`、`p`（`p_waic` か
+   `p_loo`）、`elpd_difference`、`elpd_difference_se`、`stacking_weight`、`pseudo_bma_plus_weight`、PSIS-LOO では
+   さらに `n_high_pareto_k`。
+7. **符号と基準。** `elpd_difference` はそのモデルから基準のモデルを引いた値。基準は、`reference=` で指定しなければ
+   elpd が最大のモデル。既定ではどの差も 0 以下になる。R の `loo_compare` と ArviZ 1.x と同じ。
+8. **差の標準誤差**は $\sqrt{N\operatorname{Var}_i(d_i)}$ で、標本分散（$N-1$）を使う。`elpd_se`（§54.7）と R の
+   `loo` と同じ。ArviZ 1.x は、差については $N$ で割る（1 つのモデルの elpd については $N-1$）ので、`dse` は
+   $\sqrt{(N-1)/N}$ 倍だけ小さい。V111 はこの係数を掛けてから比べる。
+9. **拒否するもの**（`SpecificationError`）: モデルが 2 つ未満。2 種類の結果の混在（2 つの規準は別の推定量なので、
+   その差はモデルの差ではない）や、ほかの型。受検者数の違い。未知の `reference`。**受検者の順序は確認できない。**
+   結果は受検者のラベルを持っておらず、持たせると、配列だけを受け取る `waic()` と `psis_loo()` を変えることになる。
+   docstring に、同じ受検者が同じ順序で並んでいる必要があると書いている。
+10. **2 種類の重みは、どちらも常に表に入れる**（`method=` 引数はない）。どちらも、人ごとの elpd の
+    `(n_models, n_persons)` の配列を受け取る関数としても使える。
+11. **スタッキング**は、$p_{ik}=\exp(\widehat{\mathrm{elpd}}_{ik}-\max_l\widehat{\mathrm{elpd}}_{il})$ として
+    $\frac1N\sum_i\log\sum_kw_kp_{ik}$ を最大にする（このスケーリングは目的関数を定数だけ変え、アンダーフローを
+    避ける）。等しい重みから始め、解析的な勾配、範囲 $[0,1]$、制約 $\sum_kw_k=1$、`ftol` $10^{-12}/N$ の SLSQP を
+    使う。丸めで 0 を下回った重みは 0 にし、正規化する。最適化が失敗したら `ConvergenceWarning` を出す。モデルが
+    1 つなら重みは 1。
+12. **pseudo-BMA+** は $B=$ `n_bootstrap` $=1000$ 回（ArviZ と同じ回数）、`seed: int = 0` を
+    `numpy.random.default_rng` に渡す（`experimental.population` の流儀。規準は NumPy だけなので、JAX のキーでは
+    ない）。同じ seed なら同じ重みになる。ブートストラップをしない pseudo-BMA は提供しない（Yao et al., 2018 が
+    勧めていない）。ArviZ がこの方法のときに `se` の代わりに返す、elpd のブートストラップ標準誤差は返さない。
+13. **$\hat k$ の閾値。** `pareto_k_threshold(n_draws)` $=\min(1-1/\log_{10}S,\,0.7)$。$S$ は全チェーンの
+    全ドロー。`PsisLooResult.pareto_k_threshold` がこの値を持ち、`PsisLooResult.n_high_pareto_k` がそれを超える
+    受検者を数える（$\hat k=\infty$ も数える）。表の数はこれである。`psis_loo()` は、これまでどおり警告を出さない
+    （§54.7）。**既存のクラスの変更:** `PsisLooResult` に必須のフィールドが 1 つ、末尾に増えた。このクラスを作るのは
+    `psis_loo()` だけである。docstring は、固定の 0.7 ではなく、結果の閾値を指すようにした。
+14. **Sivula et al. (2025) の注意**（$|\Delta\mathrm{elpd}|<4$、$N<100$、外れ値のある誤特定）は `compare_elpd` の
+    docstring に書いた。表にそのための列（ArviZ の `diag_diff`）はない。
+15. **`ExperimentalWarning` は出さない。** `waic`・`psis_loo` と同じ（§54.5 の 11）。
+16. **検証の参照。** 差、重み、閾値は ArviZ（ロックファイルでは `arviz-stats` 1.x）。bleval は使わない（参照として
+    承認されていない）。**したがって、DIC はほかのソフトウェアと照合していない。** 式を直接計算した値と、正則な
+    モデルでのパラメタ数および AIC と比べている（下）。`dic` の docstring にもそう書いている。
+
+**検証（V111）**、`tests/test_experimental_criteria.py`:
+
+- `pareto_k_threshold` を、式および ArviZ の `loo` の `good_k` と照合する（$10^{-12}$。1,200 ドローと 120 ドロー）。
+  `n_high_pareto_k` を、直接数えた値と照合する。
+- `dic()` を、テストの中でドローごとに計算した $\bar D$、$p_V$、$p_D$、2 つの DIC と照合する（$10^{-9}$）。負の
+  $p_D$ は警告とともにそのまま返り、警告は呼び出し元の行を指す。
+- `person_loglik_at_mean` を、ドローの平均での、NumPy で書いた求積と照合する（$10^{-10}$。ロジスティック 2PL と
+  Rasch の結果）。探索的な結果は拒否する。
+- `compare_elpd` を、150 人・3 モデルで ArviZ の `compare` と照合する。`elpd`、`elpd_se`、`p`、差とその標準誤差
+  （8 の係数を掛けたあと）は $10^{-8}$。スタッキングの重みは $10^{-4}$（実測 $3\times10^{-6}$。どちらも数値的な
+  最大化）で、対数スコアは ArviZ の重みのもの以上。4 モデル（うち 1 つは重み 0）で、スタッキングの最適性条件を
+  確かめる。
+- pseudo-BMA+: ArviZ が引く 1,000 個のディリクレベクトル（SciPy、シード 124）を使うと、重みは ArviZ と
+  $10^{-10}$ で一致する。パッケージ自身の乱数では、1,000 回の平均どうしの差のモンテカルロ標準誤差の 4 倍以内
+  （実測の差 0.011、標準誤差は 0.03 未満）。
+- V110 のシミュレーションのロジスティック 2PL（$N=500$、10 項目、$k=20$。slow ティア）: $p_D=19.76$、$p_V=19.50$
+  （$k$ の 20% 以内を要求）。`dic_d` $=6058.21$、`dic_v` $=6057.95$ に対して $\mathrm{AIC}=6058.57$（$0.25k=5$ 以内を
+  要求）。すべての傾きをドローごとに 1 に制約すると、どちらの DIC も 10 より大きく増える（実測 39.8 と 46.0）。
+  `compare_elpd` は 2PL を 1 位にし、差は $-19.8$（標準誤差 7.9）、2 種類の重みはどちらも半分を超える。
 
 ## 参考文献
 - Ackerman, T. A. (1994). Using multidimensional item response theory to understand what items and tests are measuring. *Applied Measurement in Education*, 7(4), 255–278.
@@ -10173,6 +10275,7 @@ Vehtari et al. (2017)、Paananen et al. (2021)、Silva & Zanella (2024)、Magnus
 - Papaspiliopoulos, O., Roberts, G. O., & Sköld, M. (2007). A general framework for the parametrization of hierarchical models. *Statistical Science*, 22(1), 59–73.
 - Polson, N. G., Scott, J. G., & Windle, J. (2013). Bayesian inference for logistic models using Pólya–Gamma latent variables. *Journal of the American Statistical Association*, 108(504), 1339–1349.
 - Pratt, J. W. (1981). Concavity of the log likelihood. *Journal of the American Statistical Association*, 76(373), 103–106.
+- Rubin, D. B. (1981). The Bayesian bootstrap. *The Annals of Statistics*, 9(1), 130–134.
 - Rubin, D. B. (1987). *Multiple imputation for nonresponse in surveys*. Wiley.
 - Schönemann, P. H. (1966). A generalized solution of the orthogonal Procrustes problem. *Psychometrika*, 31(1), 1–10.
 - Tresp, V. (2000). A Bayesian committee machine. *Neural Computation*, 12(11), 2719–2741.
