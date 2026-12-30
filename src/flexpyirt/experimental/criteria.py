@@ -133,7 +133,8 @@ class DicResult:
     r"""The marginal deviance information criterion (Spiegelhalter et al., 2002).
 
     Smaller is better for ``dic_v`` and ``dic_d``. Neither penalty is the default: both are
-    reported.
+    reported. Both DIC are the deviance at the plug-in point plus twice the penalty, so both
+    need ``log_likelihood_at_mean``.
 
     Attributes
     ----------
@@ -143,8 +144,11 @@ class DicResult:
     p_v : float
         :math:`p_V=\frac12\operatorname{Var}_s(D(\boldsymbol\eta^{(s)}))=2\operatorname{Var}_s(\ell_s)`
         (Gelman, Hwang & Vehtari, 2014): from the draws alone, never negative.
-    dic_v : float
-        :math:`\bar D+p_V`.
+    dic_v : float or None
+        :math:`D(\bar{\boldsymbol\eta})+2p_V` (Gelman, Hwang & Vehtari, 2014; ``calc_IC`` of the
+        R package bleval with ``p_dic_version = 2``). ``None`` without the plug-in point. It is
+        not ``mean_deviance + p_v`` (the DIC that R2jags reports), which is smaller by
+        :math:`p_V-p_D`.
     deviance_at_mean : float or None
         :math:`D(\bar{\boldsymbol\eta})`, the deviance at the plug-in point; ``None`` when
         ``log_likelihood_at_mean`` was not given.
@@ -157,7 +161,7 @@ class DicResult:
 
     mean_deviance: float
     p_v: float
-    dic_v: float
+    dic_v: float | None
     deviance_at_mean: float | None
     p_d: float | None
     dic_d: float | None
@@ -445,26 +449,28 @@ def dic(log_likelihood: ArrayLike, *, log_likelihood_at_mean: ArrayLike | None =
     .. math::
         p_V=2\operatorname{Var}_s(\ell_s),\qquad
         p_D=\bar D-D(\bar{\boldsymbol\eta}),\qquad
-        \mathrm{DIC}=\bar D+p
+        \mathrm{DIC}=D(\bar{\boldsymbol\eta})+2p
 
     (Spiegelhalter, Best, Carlin & van der Linde, 2002, for :math:`p_D`; Gelman, Hwang &
-    Vehtari, 2014, for :math:`p_V`; the sample variance over the :math:`S` draws). The
-    likelihood is the marginal one, so this is the marginal DIC of Merkle, Furr & Rabe-Hesketh
-    (2019), whose penalty is of the order of the number of structural parameters.
+    Vehtari, 2014, for :math:`p_V` and for the DIC with it; the sample variance over the
+    :math:`S` draws). With :math:`p_D` the DIC is also :math:`\bar D+p_D`. The likelihood
+    is the marginal one, so this is the marginal DIC of Merkle, Furr & Rabe-Hesketh (2019),
+    whose penalty is of the order of the number of structural parameters.
 
     :math:`p_V` needs the draws only and does not depend on the parameterization. :math:`p_D`
     needs the log-likelihood at the posterior mean :math:`\bar{\boldsymbol\eta}`, depends on
-    the scale on which the mean is taken, and can be negative.
+    the scale on which the mean is taken, and can be negative. Both DIC need the plug-in point.
 
     DIC scores the prediction from a plug-in estimate, not from the posterior predictive
     distribution, and is not invariant to the parameterization; :func:`waic` and
     :func:`psis_loo` are the criteria to prefer.
 
-    :math:`p_D`, :math:`p_V` and ``dic_d`` agree with ``calc_IC`` of the R package bleval on the
-    same draws (a logistic 2PL and a Rasch model; DESIGN.md §54.9.10). ``dic_v`` is
-    :math:`\bar D+p_V` (the rule of R2jags); bleval and Gelman et al. (2014) report
-    :math:`D(\bar{\boldsymbol\eta})+2p_V` instead, which is larger by :math:`p_V-p_D` and can
-    be computed as ``deviance_at_mean + 2 * p_v``.
+    There are two forms of the DIC with :math:`p_V`: :math:`D(\bar{\boldsymbol\eta})+2p_V`
+    (Gelman et al., 2014, and ``calc_IC`` of the R package bleval) and :math:`\bar D+p_V` (the
+    rule of R2jags, which needs no plug-in point). They differ by :math:`p_V-p_D`. ``dic_v`` is
+    the first; the second is ``mean_deviance + p_v``. :math:`p_D`, :math:`p_V`, ``dic_d`` and
+    ``dic_v`` agree with ``calc_IC`` of bleval on the same draws (a logistic 2PL and a Rasch
+    model; DESIGN.md §54.9.10).
 
     Parameters
     ----------
@@ -472,8 +478,8 @@ def dic(log_likelihood: ArrayLike, *, log_likelihood_at_mean: ArrayLike | None =
         :meth:`GibbsResult.person_loglik`.
     log_likelihood_at_mean : array_like, shape (n_persons,), optional
         Log marginal likelihood of each person at the posterior mean of the parameters,
-        :meth:`GibbsResult.person_loglik_at_mean` for the same data. Without it only
-        :math:`p_V` and its DIC are returned.
+        :meth:`GibbsResult.person_loglik_at_mean` for the same data. Without it only the mean
+        deviance and :math:`p_V` are returned, and both DIC are ``None``.
 
     Returns
     -------
@@ -499,7 +505,7 @@ def dic(log_likelihood: ArrayLike, *, log_likelihood_at_mean: ArrayLike | None =
         return DicResult(
             mean_deviance=mean_deviance,
             p_v=p_v,
-            dic_v=mean_deviance + p_v,
+            dic_v=None,
             deviance_at_mean=None,
             p_d=None,
             dic_d=None,
@@ -517,13 +523,13 @@ def dic(log_likelihood: ArrayLike, *, log_likelihood_at_mean: ArrayLike | None =
             f"p_D is negative ({p_d:.3f}): the deviance at the posterior mean is larger than "
             "the mean deviance, so the posterior mean is a poor plug-in point (a posterior that "
             "is far from normal, or a mean over draws that are not comparable). dic_d is not "
-            "interpretable; use p_v and dic_v, or waic() and psis_loo().",
+            "interpretable, and dic_v uses the same plug-in point; use waic() and psis_loo().",
             FlexpyirtWarning,
         )
     return DicResult(
         mean_deviance=mean_deviance,
         p_v=p_v,
-        dic_v=mean_deviance + p_v,
+        dic_v=deviance_at_mean + 2.0 * p_v,
         deviance_at_mean=deviance_at_mean,
         p_d=p_d,
         dic_d=mean_deviance + p_d,

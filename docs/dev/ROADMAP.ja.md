@@ -423,7 +423,9 @@
 - [ ] 追加の規準（DESIGN §54.9）。段階 3a は承認されて実装済み。段階 3b と 3c は提案で、決まっておらず、実装も
   していない。どれも周辺尤度を使い、単位は受検者とする。
   - [ ] 段階 3a（ドロー × 人の行列から計算。DESIGN §54.9.10）。実装済みで、夜間 CI 待ち。両方の罰則を返す周辺 DIC
-    （`dic()`。$p_V$ はドローから、$p_D$ は `GibbsResult.person_loglik_at_mean()` の代入点を使う）、モデル間の elpd の
+    （`dic()`。$p_V$ はドローから、$p_D$ と 2 つの DIC（$D(\bar{\boldsymbol\eta})+2p$）は
+    `GibbsResult.person_loglik_at_mean()` の代入点を使う。`dic_v` は 2026-12-31 から Gelman et al., 2014 と bleval の
+    形）、モデル間の elpd の
     差とその標準誤差、スタッキングと pseudo-BMA+ の重み（`compare_elpd()`、`stacking_weights()`、
     `pseudo_bma_plus_weights()`）、ドロー数に応じたパレート $\hat k$ の閾値（`pareto_k_threshold()`、
     `PsisLooResult.pareto_k_threshold`）。差・重み・閾値は ArviZ と照合する。DIC は、直接計算した式、および正則な

@@ -308,7 +308,7 @@ def test_psis_loo_does_not_warn_for_high_pareto_k() -> None:
 
 
 def test_dic_equals_the_formulas() -> None:
-    """Dbar, p_V = 2 Var(l_s), p_D = Dbar - D(mean) and the two DIC, computed draw by draw."""
+    """Dbar, p_V = 2 Var(l_s), p_D = Dbar - D(mean) and DIC = D(mean) + 2p, draw by draw."""
     values = _matrix()
     at_mean = values.mean(axis=(0, 1)) + 0.02
     deviances = [
@@ -325,20 +325,21 @@ def test_dic_equals_the_formulas() -> None:
     assert isinstance(without, DicResult)
     assert without.mean_deviance == pytest.approx(mean_deviance, abs=1e-9)
     assert without.p_v == pytest.approx(p_v, abs=1e-9)
-    assert without.dic_v == pytest.approx(mean_deviance + p_v, abs=1e-9)
-    assert without.deviance_at_mean is None and without.p_d is None and without.dic_d is None
+    # Both DIC are D(mean) + 2p: without the plug-in point there is none.
+    assert without.deviance_at_mean is None and without.p_d is None
+    assert without.dic_d is None and without.dic_v is None
 
     out = dic(values, log_likelihood_at_mean=at_mean)
-    assert (out.mean_deviance, out.p_v, out.dic_v) == (
-        without.mean_deviance,
-        without.p_v,
-        without.dic_v,
-    )
-    assert out.p_d is not None and out.dic_d is not None
+    assert (out.mean_deviance, out.p_v) == (without.mean_deviance, without.p_v)
+    assert out.p_d is not None and out.dic_d is not None and out.dic_v is not None
     assert out.deviance_at_mean == pytest.approx(deviance_at_mean, abs=1e-9)
     assert out.p_d == pytest.approx(mean_deviance - deviance_at_mean, abs=1e-9)
     assert out.dic_d == pytest.approx(2.0 * mean_deviance - deviance_at_mean, abs=1e-9)
     assert out.dic_d == pytest.approx(deviance_at_mean + 2.0 * out.p_d, abs=1e-9)
+    assert out.dic_v == pytest.approx(deviance_at_mean + 2.0 * p_v, abs=1e-9)
+    # Not the R2jags form Dbar + p_V, which is smaller by p_V - p_D.
+    assert (mean_deviance + p_v) - out.dic_v == pytest.approx(out.p_d - p_v, abs=1e-9)
+    assert abs(out.p_d - p_v) > 0.5
     assert out.p_d > 0.0
 
 
@@ -352,6 +353,8 @@ def test_dic_reports_a_negative_p_d_and_warns() -> None:
     assert out.p_d == pytest.approx(-2.0 * 0.5 * N_OBS, abs=1e-9)
     assert out.dic_d == pytest.approx(out.mean_deviance + out.p_d, abs=1e-12)
     assert out.p_v > 0.0
+    assert out.deviance_at_mean is not None and out.dic_v is not None
+    assert out.dic_v == pytest.approx(out.deviance_at_mean + 2.0 * out.p_v, abs=1e-12)
 
 
 def test_dic_errors() -> None:
@@ -506,21 +509,26 @@ def test_dic_equals_bleval_calc_ic_on_its_own_matrix(name: str) -> None:
     bleval: :math:`p=2(\hat\ell-\bar\ell)` (``p_dic_version = 1``) or
     :math:`2\operatorname{Var}_s(\ell_s)` (2), and
     :math:`\mathrm{DIC}=-2(\hat\ell-p)=D(\bar{\boldsymbol\eta})+2p` for both. With :math:`p_D`
-    that is :math:`\bar D+p_D`, this package's ``dic_d``. With :math:`p_V` it is **not**
-    ``dic_v`` :math:`=\bar D+p_V`: bleval's is larger by :math:`p_V-p_D` (6.2 and 0.75 here).
+    that is :math:`\bar D+p_D`, this package's ``dic_d``; with :math:`p_V` it is ``dic_v``
+    (since 2026-12-31). It is **not** :math:`\bar D+p_V`, the form of R2jags, which is smaller
+    by :math:`p_V-p_D` (6.2 and 0.75 here).
     """
     case, _, _ = _bleval_case(name)
     fine = case["fine"]
     out = dic(_bleval_matrix(case), log_likelihood_at_mean=fine["log_marglik_postmean"])
     assert out.p_d is not None and out.dic_d is not None and out.deviance_at_mean is not None
+    assert out.dic_v is not None
     version_1, version_2 = fine["p_dic_version_1"], fine["p_dic_version_2"]
     assert out.p_d == pytest.approx(version_1["p_dic"], abs=1e-9)
     assert out.dic_d == pytest.approx(version_1["dic"], abs=1e-9)
     assert out.deviance_at_mean == pytest.approx(_bleval_deviance_at_mean(fine), abs=1e-9)
     assert out.p_v == pytest.approx(version_2["p_dic"], abs=1e-9)
-    assert out.deviance_at_mean + 2.0 * out.p_v == pytest.approx(version_2["dic"], abs=1e-9)
-    assert version_2["dic"] - out.dic_v == pytest.approx(out.p_v - out.p_d, abs=1e-9)
-    assert abs(out.p_v - out.p_d) > 0.5  # the two definitions are told apart
+    assert out.dic_v == pytest.approx(version_2["dic"], abs=1e-9)
+    # The two definitions are told apart: Dbar + p_V is off by p_V - p_D.
+    assert version_2["dic"] - (out.mean_deviance + out.p_v) == pytest.approx(
+        out.p_v - out.p_d, abs=1e-9
+    )
+    assert abs(out.p_v - out.p_d) > 0.5
 
 
 @pytest.mark.parametrize("name", BLEVAL_CASES)
@@ -566,10 +574,12 @@ def test_dic_of_external_draws_equals_bleval(name: str, grid: str) -> None:
     The tolerances follow from the quadrature error alone. With :math:`e_s` the largest
     difference of the two packages in :math:`\ell_s` and :math:`\hat e` that in
     :math:`\hat\ell=\ell(\bar{\boldsymbol\eta})`: :math:`|\Delta D(\bar{\boldsymbol\eta})|\le
-    2\hat e`, :math:`|\Delta p_D|\le2(e_s+\hat e)`, :math:`|\Delta\mathrm{DIC}|\le4e_s+2\hat e`,
-    and, since :math:`\operatorname{Var}(\ell+\delta)-\operatorname{Var}(\ell)=
+    2\hat e`, :math:`|\Delta p_D|\le2(e_s+\hat e)`, :math:`|\Delta\mathrm{DIC}|\le4e_s+2\hat e`
+    for ``dic_d``, and, since :math:`\operatorname{Var}(\ell+\delta)-\operatorname{Var}(\ell)=
     2\operatorname{Cov}(\ell,\delta)+\operatorname{Var}(\delta)`,
-    :math:`|\Delta p_V|\le2(2\,\mathrm{sd}(\ell_s)\,e+e^2)` with :math:`e=e_s\sqrt{S/(S-1)}`.
+    :math:`|\Delta p_V|\le2(2\,\mathrm{sd}(\ell_s)\,e+e^2)` with :math:`e=e_s\sqrt{S/(S-1)}`;
+    for ``dic_v`` :math:`=D(\bar{\boldsymbol\eta})+2p_V` the bound is :math:`2\hat e` plus twice
+    that of :math:`p_V`.
     :math:`e_s` and :math:`\hat e` are at most the number of persons times the tolerance of a
     person.
     """
@@ -591,6 +601,7 @@ def test_dic_of_external_draws_equals_bleval(name: str, grid: str) -> None:
 
     out = dic(matrix, log_likelihood_at_mean=at_mean)
     assert out.p_d is not None and out.dic_d is not None and out.deviance_at_mean is not None
+    assert out.dic_v is not None
     assert abs(out.deviance_at_mean - _bleval_deviance_at_mean(fine)) <= 2.0 * error_mean + floor
     assert abs(out.p_d - version_1["p_dic"]) <= 2.0 * (error_draw + error_mean) + floor
     assert abs(out.dic_d - version_1["dic"]) <= 4.0 * error_draw + 2.0 * error_mean + floor
@@ -598,10 +609,7 @@ def test_dic_of_external_draws_equals_bleval(name: str, grid: str) -> None:
     spread = error_draw * np.sqrt(n_draws / (n_draws - 1))
     bound_p_v = 2.0 * (2.0 * np.std(expected_totals, ddof=1) * spread + spread**2)
     assert abs(out.p_v - version_2["p_dic"]) <= bound_p_v + floor
-    assert (
-        abs(out.deviance_at_mean + 2.0 * out.p_v - version_2["dic"])
-        <= 2.0 * error_mean + 2.0 * bound_p_v + floor
-    )
+    assert abs(out.dic_v - version_2["dic"]) <= 2.0 * error_mean + 2.0 * bound_p_v + floor
 
     if grid == "converged":
         # bleval with the 9 nodes of its vignette is within its own distance from 81 nodes.
@@ -949,11 +957,12 @@ def test_dic_of_a_regular_2pl(simulated: tuple[np.ndarray, GibbsResult, fp.FitRe
 
     For a regular model with weak priors the posterior of the log-likelihood is
     :math:`\ell(\hat{\boldsymbol\eta})-\frac12\chi^2_k`: :math:`p_D\approx k` and
-    :math:`p_V=2\operatorname{Var}(\ell_s)\approx k`, and both DIC are near
-    :math:`-2\ell(\hat{\boldsymbol\eta})+2k`. The priors shrink the 20 parameters a little,
-    and :math:`p_V` is a variance estimated from autocorrelated draws; both are required within
-    20% of :math:`k=20` (measured: :math:`p_D=19.76`, :math:`p_V=19.50`) and both DIC within
-    :math:`0.25k=5` of the AIC (measured: 6058.21 and 6057.95 against 6058.57).
+    :math:`p_V=2\operatorname{Var}(\ell_s)\approx k`, and both DIC,
+    :math:`D(\bar{\boldsymbol\eta})+2p`, are near :math:`-2\ell(\hat{\boldsymbol\eta})+2k`.
+    The priors shrink the 20 parameters a little, and :math:`p_V` is a variance estimated from
+    autocorrelated draws; both are required within
+    20% of :math:`k=20` (measured: :math:`p_D=19.37`, :math:`p_V=18.88`) and both DIC within
+    :math:`0.25k=5` of the AIC (measured: 6057.45 and 6056.47 against 6058.57).
     """
     y, result, fit = simulated
     log_likelihood = result.person_loglik(y)
@@ -970,7 +979,7 @@ def test_dic_of_a_regular_2pl(simulated: tuple[np.ndarray, GibbsResult, fp.FitRe
     assert out.p_v == pytest.approx(2.0 * totals.var(ddof=1), abs=1e-8)
     assert out.p_d == pytest.approx(-2.0 * totals.mean() + 2.0 * direct.sum(), abs=1e-6)
     n_params = fit.n_params
-    assert out.p_d is not None and out.dic_d is not None
+    assert out.p_d is not None and out.dic_d is not None and out.dic_v is not None
     assert out.p_d == pytest.approx(n_params, rel=0.2)
     assert out.p_v == pytest.approx(n_params, rel=0.2)
     assert out.dic_d == pytest.approx(fit.aic, abs=0.25 * n_params)
@@ -995,6 +1004,7 @@ def test_dic_and_the_comparison_prefer_the_true_model(
     better = dic(matrices["two_pl"], log_likelihood_at_mean=result.person_loglik_at_mean(y))
     worse = dic(matrices["restricted"], log_likelihood_at_mean=restricted.person_loglik_at_mean(y))
     assert better.dic_d is not None and worse.dic_d is not None
+    assert better.dic_v is not None and worse.dic_v is not None
     assert worse.dic_d > better.dic_d + 10.0
     assert worse.dic_v > better.dic_v + 10.0
 
