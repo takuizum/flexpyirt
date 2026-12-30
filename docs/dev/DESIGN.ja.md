@@ -10204,7 +10204,7 @@ PsisLooResult.n_high_pareto_k     # property
 - `person_loglik_at_mean` を、ドローの平均での、NumPy で書いた求積と照合する（$10^{-10}$。ロジスティック 2PL と
   Rasch の結果）。探索的な結果は拒否する。
 - **周辺 DIC を、同じドローで bleval と照合する**（`validation/r/v111_bleval_dic_reference.R`、
-  `tests/reference/bleval/v111_dic.json`。R 4.6.2、bleval 0.0.0.9000 の `665df8d`、rstan 2.39.1 と Stan 2.32.2）。
+  `tests/reference/bleval/v111_dic.json`。R 4.6.2、bleval 0.0.0.9000 の `665df8d`、rstan 2.39.1 と Stan 2.39.0）。
   ロジスティック 2PL と、潜在 SD を推定する Rasch モデル（どちらも 200 人、10 項目）を Stan で推定し、構造
   パラメタのドローを 4 × 25 に間引いて保存し、両方のパッケージに渡す（Python では、手で組み立てた `GibbsResult`
   として）。したがって、照合はサンプラーに依存しない。bleval は 9、41、81 ノードで実行する。照合は 3 つの段階で、
