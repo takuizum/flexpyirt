@@ -369,6 +369,57 @@ class GibbsResult:
             self, data, group=group, quadrature=quadrature, batch_size=batch_size
         )
 
+    @full_precision
+    def person_loglik_at_mean(
+        self,
+        data: Any,
+        *,
+        group: Any = None,
+        quadrature: Quadrature | None = None,
+    ) -> NDArray[np.float64]:
+        r"""Log marginal likelihood of each person at the posterior mean (DESIGN.md §54.9).
+
+        .. math::
+            \log p(\mathbf y_i\mid\bar{\boldsymbol\eta}),\qquad
+            \bar{\boldsymbol\eta}=\frac1S\sum_s\boldsymbol\eta^{(s)},
+
+        the plug-in point of the deviance information criterion (Spiegelhalter, Best, Carlin &
+        van der Linde, 2002): pass it to :func:`dic` as ``log_likelihood_at_mean`` to get
+        :math:`p_D` and the two DIC (``dic_d``, ``dic_v``). The mean is taken over all chains
+        and draws of the arrays of this result that enter the likelihood, on the scale on which
+        they are reported: ``a``, ``d``
+        (thresholds for the graded model), ``g``, ``latent_sd``, ``group_mean``, ``group_sd``
+        (standard deviations, not variances) and ``factor_correlation`` (correlations).
+        :math:`p_D` depends on this choice of scale.
+
+        Not available for an exploratory model (``factors=K``): its slopes are rotated and
+        aligned draw by draw, and their mean is not a point to plug in. :func:`dic` then gives
+        the mean deviance and :math:`p_V`, and no DIC.
+
+        Parameters
+        ----------
+        data, group, quadrature
+            As :meth:`person_loglik`; use the same values as for the matrix passed to
+            :func:`dic`.
+
+        Returns
+        -------
+        numpy.ndarray, shape (n_persons,)
+
+        Raises
+        ------
+        SpecificationError
+            For an exploratory model, and as :meth:`person_loglik`.
+
+        Examples
+        --------
+        >>> log_likelihood = result.person_loglik(responses)  # doctest: +SKIP
+        >>> at_mean = result.person_loglik_at_mean(responses)  # doctest: +SKIP
+        >>> dic(log_likelihood, log_likelihood_at_mean=at_mean).p_d  # doctest: +SKIP
+        """
+        check_precision()
+        return _loglik.person_loglik_at_mean(self, data, group=group, quadrature=quadrature)
+
     def to_inference_data(
         self,
         data: Any = None,

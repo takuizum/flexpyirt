@@ -1,15 +1,23 @@
-r"""WAIC and PSIS-LOO from the marginal likelihood of a Gibbs run (DESIGN.md §54.7, V110).
+r"""Criteria from the marginal likelihood of a Gibbs run (DESIGN.md §54.7, §54.9; V110, V111).
 
 ``waic`` and ``psis_loo`` against the formulas written out directly and against ArviZ (an
 independent implementation) on the ``log_likelihood`` group of ``to_inference_data``; and the
 rough check of #400 on a simulated 2PL: the two criteria agree, their effective number of
 parameters is that of the structural parameters, and they are of the size the MML fit implies.
+
+Stage 3a (V111): the marginal DIC against the formulas computed directly and against the R
+package bleval on the same draws (``tests/reference/bleval/v111_dic.json``), the differences of
+elpd and the model weights against ArviZ's ``compare``, and the threshold of the Pareto k against
+ArviZ's.
 """
 
 from __future__ import annotations
 
+import json
+import re
 import sys
 import warnings
+from functools import cache
 from types import ModuleType
 from typing import Any
 
@@ -17,21 +25,28 @@ import jax
 import numpy as np
 import pandas as pd
 import pytest
-from scipy import special
+from scipy import special, stats
 
 import flexpyirt as fp
-from flexpyirt.errors import MissingDependencyError, SpecificationError
+from flexpyirt.errors import FlexpyirtWarning, MissingDependencyError, SpecificationError
 from flexpyirt.experimental import (
+    DicResult,
     ExperimentalWarning,
     GibbsPriors,
     GibbsResult,
     PsisLooResult,
     WaicResult,
+    compare_elpd,
     criteria,
+    dic,
     gibbs_logistic_2pl,
+    pareto_k_threshold,
+    pseudo_bma_plus_weights,
     psis_loo,
+    stacking_weights,
     waic,
 )
+from tests._reference import BLEVAL_REFERENCE_DIR
 
 N_CHAINS, N_DRAWS, N_OBS = 4, 300, 40
 MATCHED_EFFICIENCY = 9.0 * N_CHAINS * N_DRAWS / 120.0**2
@@ -257,6 +272,574 @@ def test_log_likelihood_group_needs_arviz(monkeypatch: pytest.MonkeyPatch) -> No
     assert not called
 
 
+# ---- stage 3a: the threshold of the Pareto k (V111) ----------------------------------------------
+
+
+def test_pareto_k_threshold_is_the_formula_and_arviz(az: ModuleType) -> None:
+    """min(1 - 1 / log10(S), 0.7) of Vehtari et al. (2024); ArviZ 1.x reports it as ``good_k``."""
+    for n_draws, expected in ((100, 0.5), (1000, 2.0 / 3.0), (10000, 0.7), (4000, 0.7)):
+        assert pareto_k_threshold(n_draws) == pytest.approx(expected, abs=1e-15)
+    assert pareto_k_threshold(2200) == pytest.approx(0.7, abs=1e-3)
+    assert pareto_k_threshold(2100) < 0.7 == pareto_k_threshold(2200)
+    for bad in (1, 0, 2.5, True):
+        with pytest.raises(SpecificationError, match="n_draws"):
+            pareto_k_threshold(bad)  # type: ignore[arg-type]
+    for n_chains, n_draws in ((4, 300), (2, 60)):
+        values = _matrix(heavy=3.0)[:n_chains, :n_draws]
+        out = psis_loo(values, relative_efficiency=1.0)
+        direct = min(1.0 - 1.0 / np.log10(n_chains * n_draws), 0.7)
+        assert out.pareto_k_threshold == pytest.approx(direct, abs=1e-15)
+        assert out.n_high_pareto_k == int(np.sum(out.pareto_k > direct)) > 0
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            reference = az.loo(_tree(az, values), pointwise=True, reff=1.0)
+        if hasattr(reference, "good_k"):  # ArviZ 1.x
+            assert out.pareto_k_threshold == pytest.approx(float(reference.good_k), abs=1e-12)
+
+
+def test_psis_loo_does_not_warn_for_high_pareto_k() -> None:
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        out = psis_loo(_matrix(heavy=3.0), relative_efficiency=1.0)
+    assert out.n_high_pareto_k > 0
+
+
+# ---- stage 3a: the marginal DIC (V111) ----------------------------------------------------------
+
+
+def test_dic_equals_the_formulas() -> None:
+    """Dbar, p_V = 2 Var(l_s), p_D = Dbar - D(mean) and DIC = D(mean) + 2p, draw by draw."""
+    values = _matrix()
+    at_mean = values.mean(axis=(0, 1)) + 0.02
+    deviances = [
+        -2.0 * sum(values[chain, draw, person] for person in range(N_OBS))
+        for chain in range(N_CHAINS)
+        for draw in range(N_DRAWS)
+    ]
+    n_draws = len(deviances)
+    mean_deviance = sum(deviances) / n_draws
+    p_v = 0.5 * sum((deviance - mean_deviance) ** 2 for deviance in deviances) / (n_draws - 1)
+    deviance_at_mean = -2.0 * sum(at_mean)
+
+    without = dic(values)
+    assert isinstance(without, DicResult)
+    assert without.mean_deviance == pytest.approx(mean_deviance, abs=1e-9)
+    assert without.p_v == pytest.approx(p_v, abs=1e-9)
+    # Both DIC are D(mean) + 2p: without the plug-in point there is none.
+    assert without.deviance_at_mean is None and without.p_d is None
+    assert without.dic_d is None and without.dic_v is None
+
+    out = dic(values, log_likelihood_at_mean=at_mean)
+    assert (out.mean_deviance, out.p_v) == (without.mean_deviance, without.p_v)
+    assert out.p_d is not None and out.dic_d is not None and out.dic_v is not None
+    assert out.deviance_at_mean == pytest.approx(deviance_at_mean, abs=1e-9)
+    assert out.p_d == pytest.approx(mean_deviance - deviance_at_mean, abs=1e-9)
+    assert out.dic_d == pytest.approx(2.0 * mean_deviance - deviance_at_mean, abs=1e-9)
+    assert out.dic_d == pytest.approx(deviance_at_mean + 2.0 * out.p_d, abs=1e-9)
+    assert out.dic_v == pytest.approx(deviance_at_mean + 2.0 * p_v, abs=1e-9)
+    # Not the R2jags form Dbar + p_V, which is smaller by p_V - p_D.
+    assert (mean_deviance + p_v) - out.dic_v == pytest.approx(out.p_d - p_v, abs=1e-9)
+    assert abs(out.p_d - p_v) > 0.5
+    assert out.p_d > 0.0
+
+
+def test_dic_reports_a_negative_p_d_and_warns() -> None:
+    values = _matrix()
+    at_mean = values.mean(axis=(0, 1)) - 0.5  # a plug-in point worse than the average draw
+    with pytest.warns(FlexpyirtWarning, match="p_D is negative") as caught:
+        out = dic(values, log_likelihood_at_mean=at_mean)
+    assert [w.filename for w in caught] == [__file__]
+    assert out.p_d is not None
+    assert out.p_d == pytest.approx(-2.0 * 0.5 * N_OBS, abs=1e-9)
+    assert out.dic_d == pytest.approx(out.mean_deviance + out.p_d, abs=1e-12)
+    assert out.p_v > 0.0
+    assert out.deviance_at_mean is not None and out.dic_v is not None
+    assert out.dic_v == pytest.approx(out.deviance_at_mean + 2.0 * out.p_v, abs=1e-12)
+
+
+def test_dic_errors() -> None:
+    values = _matrix()
+    with pytest.raises(SpecificationError, match="shape"):
+        dic(values[0])
+    with pytest.raises(SpecificationError, match="finite"):
+        dic(np.where(values < -9.0, -np.inf, values))
+    for bad in (np.zeros(N_OBS - 1), np.zeros((1, N_OBS)), np.full(N_OBS, np.nan), 0.0):
+        with pytest.raises(SpecificationError, match="log_likelihood_at_mean"):
+            dic(values, log_likelihood_at_mean=bad)
+
+
+def _logistic_2pl_quadrature(
+    y: np.ndarray, a: np.ndarray, d: np.ndarray, latent_sd: float = 1.0
+) -> np.ndarray:
+    """Log marginal likelihood of each row on 61 equispaced points of [-6, 6], in NumPy."""
+    grid = np.linspace(-6.0, 6.0, 61)
+    weights = stats.norm.pdf(grid, scale=latent_sd)
+    weights = weights / weights.sum()
+    prob = special.expit(grid[:, None] * a[None, :] + d[None, :])  # (Q, J)
+    out = np.empty(y.shape[0])
+    for person, row in enumerate(y):
+        seen = ~np.isnan(row)
+        likelihood = np.prod(np.where(row[seen] == 1.0, prob[:, seen], 1.0 - prob[:, seen]), axis=1)
+        out[person] = np.log(np.sum(weights * likelihood))
+    return out
+
+
+def test_person_loglik_at_mean_is_the_likelihood_at_the_mean_of_the_draws() -> None:
+    result, y = _small_result(np.random.default_rng(0))
+    a_mean = np.array([result.a[:, :, j].mean() for j in range(4)])
+    d_mean = np.array([result.d[:, :, j].mean() for j in range(4)])
+    expected = _logistic_2pl_quadrature(y, a_mean, d_mean)
+    at_mean = result.person_loglik_at_mean(y)
+    assert at_mean.shape == (30,)
+    np.testing.assert_allclose(at_mean, expected, rtol=0, atol=1e-10)
+    # It is not the mean of the log-likelihoods of the draws.
+    assert np.max(np.abs(at_mean - result.person_loglik(y).mean(axis=(0, 1)))) > 1e-3
+    # Another grid, as person_loglik.
+    fine = result.person_loglik_at_mean(y, quadrature=fp.Quadrature.equispaced(201))
+    assert 0.0 < np.max(np.abs(fine - at_mean)) < 1e-6
+
+    # Rasch: the latent SD is averaged on the SD scale, the slopes are the constant 1.
+    rng = np.random.default_rng(1)
+    fields = {f: getattr(result, f) for f in result.__dataclass_fields__}
+    rasch = GibbsResult(
+        **{
+            **fields,
+            "a": np.ones_like(result.a),
+            "latent_sd": rng.uniform(0.7, 1.3, size=(2, 5)),
+            "settings": {"model": "rasch", "link": "logit"},
+        }
+    )
+    assert rasch.latent_sd is not None
+    expected = _logistic_2pl_quadrature(y, np.ones(4), d_mean, float(rasch.latent_sd.mean()))
+    np.testing.assert_allclose(rasch.person_loglik_at_mean(y), expected, rtol=0, atol=1e-10)
+    by_variance = _logistic_2pl_quadrature(
+        y, np.ones(4), d_mean, float(np.sqrt((rasch.latent_sd**2).mean()))
+    )
+    assert np.max(np.abs(by_variance - expected)) > 1e-4  # the scale of the mean matters
+
+
+def test_person_loglik_at_mean_refuses_an_exploratory_model() -> None:
+    result, y = _small_result(np.random.default_rng(0))
+    exploratory = GibbsResult(
+        **{
+            **{f: getattr(result, f) for f in result.__dataclass_fields__},
+            "loadings": np.zeros((2, 5, 4, 1)),
+        }
+    )
+    with pytest.raises(SpecificationError, match="exploratory"):
+        exploratory.person_loglik_at_mean(y)
+
+
+# ---- stage 3a: the marginal DIC against bleval on the same draws (V111) -------------------------
+
+BLEVAL_CASES = ("logistic_2pl", "rasch")
+CONVERGED_GRID = fp.Quadrature.equispaced(401, bounds=(-10.0, 10.0))
+"""A grid on which the equispaced rule has converged (201 points on [-8, 8] give the same)."""
+
+TOL_BLEVAL_CONVERGED = 1e-10
+r"""Per person and draw, both rules converged: bleval's adaptive Gauss–Hermite rule with 81 nodes
+and :data:`CONVERGED_GRID`. Only rounding is left (measured :math:`8\times10^{-12}`). bleval's 41
+nodes are not enough for this: they differ from its 81 by :math:`2.6\times10^{-8}` (2PL)."""
+
+TOL_BLEVAL_DEFAULT_GRID = {"logistic_2pl": 1e-7, "rasch": 5e-4}
+r"""Per person and draw on the default grid (61 points on [-6, 6]). 2PL: the error of the default
+grid of V110 (d) (measured :math:`5.5\times10^{-8}`). Rasch: the grid is not scaled by the latent
+SD, whose draws reach 1.39 here, so it ends at 4.3 SDs and the error is one of truncation
+(measured :math:`1.6\times10^{-4}`; the test shows that more points on [-6, 6] do not reduce it)."""
+
+
+@cache
+def _bleval_reference() -> dict[str, Any]:
+    raw: dict[str, Any] = json.loads((BLEVAL_REFERENCE_DIR / "v111_dic.json").read_text())
+    meta = raw["meta"]
+    assert re.fullmatch(r"[0-9a-f]{40}", meta["bleval_sha"]), meta["bleval_sha"]
+    for key in ("r_version", "bleval_version", "rstan_version", "stan_version"):
+        assert meta[key], key
+    return raw
+
+
+def _bleval_case(name: str) -> tuple[dict[str, Any], GibbsResult, np.ndarray]:
+    """Return the reference of one case, Stan's draws as a :class:`GibbsResult`, and the data."""
+    case: dict[str, Any] = _bleval_reference()["cases"][name]
+    n_chains, n_draws = case["n_chains"], case["n_draws"]
+    y = np.asarray(case["y"], dtype=float)
+    n_persons, n_items = y.shape
+    samples = np.asarray(case["samples"], dtype=float)  # (chains * draws, columns), chain 1 first
+    columns = {
+        column: samples[:, index].reshape(n_chains, n_draws)
+        for index, column in enumerate(case["parameters"])
+    }
+
+    def items(prefix: str) -> np.ndarray:
+        return np.stack([columns[f"{prefix}[{j + 1}]"] for j in range(n_items)], axis=-1)
+
+    d = items("d")
+    rasch = name == "rasch"
+    result = GibbsResult(
+        item_names=tuple(f"item{j + 1}" for j in range(n_items)),
+        a=np.ones_like(d) if rasch else items("a"),
+        d=d,
+        theta_mean=np.zeros(n_persons),
+        theta_sd=np.ones(n_persons),
+        theta=None,
+        scale_acceptance=np.zeros(n_chains),
+        item_acceptance=np.zeros(n_chains),
+        priors=GibbsPriors(),
+        settings={"model": "rasch" if rasch else "2pl", "link": "logit"},
+        latent_sd=columns["sigma"] if rasch else None,
+    )
+    return case, result, y
+
+
+def _bleval_matrix(case: dict[str, Any]) -> np.ndarray:
+    point = np.asarray(case["fine"]["log_marglik_point"], dtype=float)
+    return point.reshape(case["n_chains"], case["n_draws"], -1)
+
+
+def _bleval_deviance_at_mean(run: dict[str, Any]) -> float:
+    """bleval does not return it: ``elpd_dic`` is the plug-in log-likelihood minus ``p_dic``."""
+    version_1 = run["p_dic_version_1"]
+    return float(-2.0 * (version_1["elpd_dic"] + version_1["p_dic"]))
+
+
+@pytest.mark.parametrize("name", BLEVAL_CASES)
+def test_dic_equals_bleval_calc_ic_on_its_own_matrix(name: str) -> None:
+    r"""`dic()` on bleval's matrix and plug-in vector gives `calc_IC`'s numbers (formulas only).
+
+    bleval: :math:`p=2(\hat\ell-\bar\ell)` (``p_dic_version = 1``) or
+    :math:`2\operatorname{Var}_s(\ell_s)` (2), and
+    :math:`\mathrm{DIC}=-2(\hat\ell-p)=D(\bar{\boldsymbol\eta})+2p` for both. With :math:`p_D`
+    that is :math:`\bar D+p_D`, this package's ``dic_d``; with :math:`p_V` it is ``dic_v``
+    (since 2026-12-31). It is **not** :math:`\bar D+p_V`, the form of R2jags, which is smaller
+    by :math:`p_V-p_D` (6.2 and 0.75 here).
+    """
+    case, _, _ = _bleval_case(name)
+    fine = case["fine"]
+    out = dic(_bleval_matrix(case), log_likelihood_at_mean=fine["log_marglik_postmean"])
+    assert out.p_d is not None and out.dic_d is not None and out.deviance_at_mean is not None
+    assert out.dic_v is not None
+    version_1, version_2 = fine["p_dic_version_1"], fine["p_dic_version_2"]
+    assert out.p_d == pytest.approx(version_1["p_dic"], abs=1e-9)
+    assert out.dic_d == pytest.approx(version_1["dic"], abs=1e-9)
+    assert out.deviance_at_mean == pytest.approx(_bleval_deviance_at_mean(fine), abs=1e-9)
+    assert out.p_v == pytest.approx(version_2["p_dic"], abs=1e-9)
+    assert out.dic_v == pytest.approx(version_2["dic"], abs=1e-9)
+    # The two definitions are told apart: Dbar + p_V is off by p_V - p_D.
+    assert version_2["dic"] - (out.mean_deviance + out.p_v) == pytest.approx(
+        out.p_v - out.p_d, abs=1e-9
+    )
+    assert abs(out.p_v - out.p_d) > 0.5
+
+
+@pytest.mark.parametrize("name", BLEVAL_CASES)
+def test_person_loglik_of_external_draws_equals_bleval(name: str) -> None:
+    """The matrix and the plug-in vector of this package on Stan's draws against bleval's."""
+    case, result, y = _bleval_case(name)
+    expected = _bleval_matrix(case)
+    expected_at_mean = np.asarray(case["fine"]["log_marglik_postmean"])
+
+    def errors(quadrature: fp.Quadrature | None) -> tuple[float, float]:
+        matrix = result.person_loglik(y, quadrature=quadrature)
+        at_mean = result.person_loglik_at_mean(y, quadrature=quadrature)
+        assert matrix.shape == expected.shape and at_mean.shape == expected_at_mean.shape
+        return (
+            float(np.max(np.abs(matrix - expected))),
+            float(np.max(np.abs(at_mean - expected_at_mean))),
+        )
+
+    assert max(errors(CONVERGED_GRID)) < TOL_BLEVAL_CONVERGED
+    default = max(errors(None))
+    assert default < TOL_BLEVAL_DEFAULT_GRID[name]
+    if name == "rasch":
+        # Truncation, not resolution: twice the points on [-6, 6] leave the error as it is.
+        assert default > 1e-5
+        assert max(errors(fp.Quadrature.equispaced(121))) > 0.5 * default
+
+    # The plug-in point is the mean of the columns that bleval averages (the SD, not the
+    # variance, for the Rasch model).
+    means = case["samples_mean"]
+    for j in range(y.shape[1]):
+        assert result.d[:, :, j].mean() == pytest.approx(means[f"d[{j + 1}]"], abs=1e-12)
+        if name != "rasch":
+            assert result.a[:, :, j].mean() == pytest.approx(means[f"a[{j + 1}]"], abs=1e-12)
+    if result.latent_sd is not None:
+        assert result.latent_sd.mean() == pytest.approx(means["sigma"], abs=1e-12)
+
+
+@pytest.mark.parametrize("name", BLEVAL_CASES)
+@pytest.mark.parametrize("grid", ["converged", "default"])
+def test_dic_of_external_draws_equals_bleval(name: str, grid: str) -> None:
+    r"""End to end: this package's quadrature and `dic()` against `log_marglik` and `calc_IC`.
+
+    The tolerances follow from the quadrature error alone. With :math:`e_s` the largest
+    difference of the two packages in :math:`\ell_s` and :math:`\hat e` that in
+    :math:`\hat\ell=\ell(\bar{\boldsymbol\eta})`: :math:`|\Delta D(\bar{\boldsymbol\eta})|\le
+    2\hat e`, :math:`|\Delta p_D|\le2(e_s+\hat e)`, :math:`|\Delta\mathrm{DIC}|\le4e_s+2\hat e`
+    for ``dic_d``, and, since :math:`\operatorname{Var}(\ell+\delta)-\operatorname{Var}(\ell)=
+    2\operatorname{Cov}(\ell,\delta)+\operatorname{Var}(\delta)`,
+    :math:`|\Delta p_V|\le2(2\,\mathrm{sd}(\ell_s)\,e+e^2)` with :math:`e=e_s\sqrt{S/(S-1)}`;
+    for ``dic_v`` :math:`=D(\bar{\boldsymbol\eta})+2p_V` the bound is :math:`2\hat e` plus twice
+    that of :math:`p_V`.
+    :math:`e_s` and :math:`\hat e` are at most the number of persons times the tolerance of a
+    person.
+    """
+    case, result, y = _bleval_case(name)
+    n_persons = y.shape[0]
+    quadrature = CONVERGED_GRID if grid == "converged" else None
+    per_person = TOL_BLEVAL_CONVERGED if grid == "converged" else TOL_BLEVAL_DEFAULT_GRID[name]
+    fine = case["fine"]
+    version_1, version_2 = fine["p_dic_version_1"], fine["p_dic_version_2"]
+
+    matrix = result.person_loglik(y, quadrature=quadrature)
+    at_mean = result.person_loglik_at_mean(y, quadrature=quadrature)
+    totals = matrix.sum(axis=2).ravel()
+    expected_totals = _bleval_matrix(case).sum(axis=2).ravel()
+    error_draw = float(np.max(np.abs(totals - expected_totals)))
+    error_mean = float(abs(at_mean.sum() - np.sum(fine["log_marglik_postmean"])))
+    assert error_draw < n_persons * per_person and error_mean < n_persons * per_person
+    floor = 1e-9  # rounding of sums of the size of 1,000
+
+    out = dic(matrix, log_likelihood_at_mean=at_mean)
+    assert out.p_d is not None and out.dic_d is not None and out.deviance_at_mean is not None
+    assert out.dic_v is not None
+    assert abs(out.deviance_at_mean - _bleval_deviance_at_mean(fine)) <= 2.0 * error_mean + floor
+    assert abs(out.p_d - version_1["p_dic"]) <= 2.0 * (error_draw + error_mean) + floor
+    assert abs(out.dic_d - version_1["dic"]) <= 4.0 * error_draw + 2.0 * error_mean + floor
+    n_draws = totals.size
+    spread = error_draw * np.sqrt(n_draws / (n_draws - 1))
+    bound_p_v = 2.0 * (2.0 * np.std(expected_totals, ddof=1) * spread + spread**2)
+    assert abs(out.p_v - version_2["p_dic"]) <= bound_p_v + floor
+    assert abs(out.dic_v - version_2["dic"]) <= 2.0 * error_mean + 2.0 * bound_p_v + floor
+
+    if grid == "converged":
+        # bleval with the 9 nodes of its vignette is within its own distance from 81 nodes.
+        coarse = case["coarse"]
+        coarse_totals = np.asarray(coarse["log_marglik_per_draw"])
+        coarse_at_mean = float(np.sum(coarse["log_marglik_postmean"]))
+        assert coarse["p_dic_version_1"]["p_dic"] == pytest.approx(
+            2.0 * (coarse_at_mean - coarse_totals.mean()), abs=1e-9
+        )
+        slack = 2.0 * (
+            coarse["max_abs_difference_per_draw"]
+            + n_persons * coarse["max_abs_difference_postmean"]
+        )
+        assert abs(out.p_d - coarse["p_dic_version_1"]["p_dic"]) <= slack + floor
+        assert slack < 0.05  # measured 0.030 (2PL) and 0.027 (Rasch)
+
+
+# ---- stage 3a: differences of elpd and model weights (V111) -------------------------------------
+
+N_COMPARED = 150
+
+
+def _three_models() -> dict[str, np.ndarray]:
+    """Log-likelihood arrays of three models on the same persons, close in elpd."""
+    rng = np.random.default_rng(5)
+    base = np.linspace(-7.0, -3.0, N_COMPARED)
+    return {
+        name: base
+        + shift * rng.normal(size=N_COMPARED)
+        + 0.2 * rng.normal(size=(N_CHAINS, N_DRAWS, N_COMPARED))
+        for name, shift in (("first", 0.0), ("second", 0.3), ("third", 0.6))
+    }
+
+
+def _az_compare(az: ModuleType, matrices: dict[str, np.ndarray], method: str) -> pd.DataFrame:
+    if int(str(az.__version__).split(".")[0]) < 1:
+        pytest.skip("the comparison is checked against compare() of ArviZ 1.x")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        loos = {
+            name: az.loo(_tree(az, values), pointwise=True, reff=MATCHED_EFFICIENCY)
+            for name, values in matrices.items()
+        }
+        table: pd.DataFrame = az.compare(loos, method=method, round_to="none")
+    return table
+
+
+def _cell(table: pd.DataFrame, model: str, column: str) -> float:
+    return float(table[column].to_numpy()[list(table.index).index(model)])
+
+
+def _stacking_log_score(pointwise: np.ndarray, weights: np.ndarray) -> float:
+    return float(np.sum(np.log(np.exp(pointwise).T @ weights)))
+
+
+def test_compare_elpd_equals_arviz(az: ModuleType) -> None:
+    """Differences, their SE and the stacking weights against ``compare`` of ArviZ."""
+    matrices = _three_models()
+    results = {
+        name: psis_loo(values, relative_efficiency=MATCHED_EFFICIENCY)
+        for name, values in matrices.items()
+    }
+    table = compare_elpd(results)
+    reference = _az_compare(az, matrices, "stacking")
+    assert list(table.index) == list(reference.index) and table.index.name == "model"
+    assert list(table.columns) == [
+        "elpd",
+        "elpd_se",
+        "p",
+        "elpd_difference",
+        "elpd_difference_se",
+        "stacking_weight",
+        "pseudo_bma_plus_weight",
+        "n_high_pareto_k",
+    ]
+    for column, arviz_column in (("elpd", "elpd"), ("elpd_se", "se"), ("p", "p")):
+        np.testing.assert_allclose(table[column], reference[arviz_column], rtol=0, atol=1e-8)
+    np.testing.assert_allclose(table["elpd_difference"], reference["elpd_diff"], rtol=0, atol=1e-8)
+    assert table["elpd_difference"].iloc[0] == 0.0 and np.all(table["elpd_difference"] <= 0.0)
+    # ArviZ 1.x divides the variance of the differences by N; here, as for elpd_se and as R loo,
+    # by N - 1.
+    np.testing.assert_allclose(
+        table["elpd_difference_se"],
+        reference["dse"] * np.sqrt(N_COMPARED / (N_COMPARED - 1.0)),
+        rtol=0,
+        atol=1e-8,
+    )
+    assert table["elpd_difference_se"].iloc[0] == 0.0
+    # Much smaller than the SE of either elpd.
+    assert np.all(table["elpd_difference_se"].iloc[1:] < 0.7 * table["elpd_se"].iloc[1:])
+
+    # Stacking. Both are numerical maximizations (ArviZ at SciPy's default tolerance), so the
+    # weights agree to the optimizer's accuracy (3e-6 here); the weights of this package reach at
+    # least ArviZ's log score.
+    pointwise = np.stack([results[name].elpd_pointwise for name in table.index])
+    ours = table["stacking_weight"].to_numpy()
+    theirs = reference["weight"].to_numpy()
+    np.testing.assert_allclose(ours, theirs, rtol=0, atol=1e-4)
+    assert _stacking_log_score(pointwise, ours) >= _stacking_log_score(pointwise, theirs) - 1e-10
+    np.testing.assert_array_equal(table["n_high_pareto_k"], 0)
+
+
+def test_stacking_weights_satisfy_the_optimality_conditions() -> None:
+    r"""Karush–Kuhn–Tucker: :math:`\frac1N\sum_ip_{ik}/\sum_lw_lp_{il}` is 1 where
+    :math:`w_k>0` and at most 1 where :math:`w_k=0`."""
+    rng = np.random.default_rng(7)
+    pointwise = np.stack(
+        [
+            np.linspace(-7.0, -3.0, 400) + shift * rng.normal(size=400)
+            for shift in (0.0, 0.3, 0.6, 0.05)
+        ]
+    )
+    pointwise[3] -= 0.2  # a model that the first one dominates: weight 0
+    weights = stacking_weights(pointwise)
+    assert weights.shape == (4,) and np.all(weights >= 0.0)
+    assert weights.sum() == pytest.approx(1.0, abs=1e-12)
+    density = np.exp(pointwise)
+    slope = np.array([np.mean(density[k] / (weights @ density)) for k in range(4)])
+    positive = weights > 1e-6
+    assert positive.sum() >= 2 and not positive[3]
+    np.testing.assert_allclose(slope[positive], 1.0, rtol=0, atol=1e-5)
+    assert np.all(slope[~positive] <= 1.0 + 1e-5)
+    # No point of a grid on the simplex does better.
+    best = _stacking_log_score(pointwise, weights)
+    for trial in rng.dirichlet(np.ones(4), size=500):
+        assert _stacking_log_score(pointwise, trial) <= best + 1e-9
+    # One model has weight 1; two equal models share the weight in any way that sums to 1.
+    np.testing.assert_array_equal(stacking_weights(pointwise[:1]), [1.0])
+    assert stacking_weights(pointwise[[0, 0]]).sum() == pytest.approx(1.0, abs=1e-12)
+
+
+def test_pseudo_bma_plus_weights_equal_arviz(az: ModuleType) -> None:
+    """Exact with ArviZ's Dirichlet draws; within the Monte Carlo error with the package's."""
+    matrices = _three_models()
+    results = {
+        name: psis_loo(values, relative_efficiency=MATCHED_EFFICIENCY)
+        for name, values in matrices.items()
+    }
+    table = compare_elpd(results, seed=3)
+    reference = _az_compare(az, matrices, "bb-pseudo-bma")
+    assert list(table.index) == list(reference.index)
+    pointwise = np.stack([results[name].elpd_pointwise for name in table.index])
+
+    # ArviZ draws 1000 Dirichlet vectors with SciPy and the fixed seed 124.
+    n_bootstrap = 1000
+    arviz_draws = stats.dirichlet.rvs(alpha=[1] * N_COMPARED, size=n_bootstrap, random_state=124)
+    replicated = np.empty((n_bootstrap, 3))
+    for b in range(n_bootstrap):
+        totals = np.array([N_COMPARED * np.sum(arviz_draws[b] * pointwise[k]) for k in range(3)])
+        replicated[b] = np.exp(totals - totals.max()) / np.sum(np.exp(totals - totals.max()))
+    np.testing.assert_allclose(
+        replicated.mean(axis=0), reference["weight"].to_numpy(), rtol=0, atol=1e-10
+    )
+    np.testing.assert_allclose(
+        criteria._bootstrap_model_weights(pointwise, arviz_draws).mean(axis=0),
+        reference["weight"].to_numpy(),
+        rtol=0,
+        atol=1e-10,
+    )
+
+    # With the package's own draws: two independent means of 1000 replications each.
+    monte_carlo_se = replicated.std(axis=0, ddof=1) * np.sqrt(2.0 / n_bootstrap)
+    assert np.all(monte_carlo_se < 0.03)
+    ours = table["pseudo_bma_plus_weight"].to_numpy()
+    assert np.all(np.abs(ours - reference["weight"].to_numpy()) < 4.0 * monte_carlo_se)
+    assert ours.sum() == pytest.approx(1.0, abs=1e-12)
+
+    # Reproducible, and the seed matters.
+    np.testing.assert_array_equal(ours, pseudo_bma_plus_weights(pointwise, seed=3))
+    assert not np.array_equal(ours, pseudo_bma_plus_weights(pointwise, seed=4))
+    more = pseudo_bma_plus_weights(pointwise, n_bootstrap=20000, seed=1)
+    assert np.all(np.abs(more - ours) < 4.0 * monte_carlo_se)
+    # Without the bootstrap the weights would be exp(elpd), normalized: more extreme.
+    plain = special.softmax(pointwise.sum(axis=1))
+    assert plain.max() > ours.max()
+
+
+def test_compare_elpd_of_waic_results_and_reference() -> None:
+    matrices = _three_models()
+    results = {name: waic(values) for name, values in matrices.items()}
+    table = compare_elpd(results, reference="third")
+    assert "n_high_pareto_k" not in table.columns
+    order = sorted(results, key=lambda name: -results[name].elpd)
+    assert list(table.index) == order
+    n = N_COMPARED
+    for name in order:
+        difference = results[name].elpd_pointwise - results["third"].elpd_pointwise
+        mean = sum(difference) / n
+        variance = sum((value - mean) ** 2 for value in difference) / (n - 1)
+        assert _cell(table, name, "elpd_difference") == pytest.approx(sum(difference), abs=1e-10)
+        assert _cell(table, name, "elpd_difference_se") == pytest.approx(
+            np.sqrt(n * variance), abs=1e-10
+        )
+        assert _cell(table, name, "p") == results[name].p_waic
+        assert _cell(table, name, "elpd") == results[name].elpd
+    assert _cell(table, "third", "elpd_difference") == 0.0
+    # The order of the mapping does not matter.
+    again = compare_elpd(dict(reversed(list(results.items()))), reference="third")
+    pd.testing.assert_frame_equal(table, again, check_exact=False, atol=1e-9)
+
+
+def test_compare_elpd_errors() -> None:
+    matrices = _three_models()
+    by_loo = {name: psis_loo(values, relative_efficiency=1.0) for name, values in matrices.items()}
+    by_waic = {name: waic(values) for name, values in matrices.items()}
+    with pytest.raises(SpecificationError, match="at least two"):
+        compare_elpd({"first": by_loo["first"]})
+    with pytest.raises(SpecificationError, match="at least two"):
+        compare_elpd(list(by_loo.values()))  # type: ignore[arg-type]
+    with pytest.raises(SpecificationError, match="all WaicResult or all PsisLooResult"):
+        compare_elpd({"first": by_loo["first"], "second": by_waic["second"]})
+    with pytest.raises(SpecificationError, match="all WaicResult or all PsisLooResult"):
+        compare_elpd({"first": 1.0, "second": 2.0})  # type: ignore[dict-item]
+    fewer = waic(matrices["second"][:, :, :-1])
+    with pytest.raises(SpecificationError, match="different numbers of persons"):
+        compare_elpd({"first": by_waic["first"], "second": fewer})
+    with pytest.raises(SpecificationError, match="reference"):
+        compare_elpd(by_loo, reference="fourth")
+    for kwargs in ({"n_bootstrap": 0}, {"n_bootstrap": 2.5}, {"seed": -1}, {"seed": True}):
+        with pytest.raises(SpecificationError, match=r"n_bootstrap|seed"):
+            compare_elpd(by_loo, **kwargs)
+    for function in (stacking_weights, pseudo_bma_plus_weights):
+        with pytest.raises(SpecificationError, match="shape"):
+            function(np.zeros(5))
+        with pytest.raises(SpecificationError, match="shape"):
+            function(np.zeros((2, 1)))
+        with pytest.raises(SpecificationError, match="finite"):
+            function(np.array([[0.0, -np.inf], [0.0, 0.0]]))
+
+
 # ---- the rough check of #400 on a simulated 2PL (slow) ------------------------------------------
 
 N_PERSONS, N_ITEMS = 500, 10
@@ -366,3 +949,72 @@ def test_the_criteria_prefer_the_true_model(
     worse = restricted.person_loglik(y)
     assert psis_loo(worse).elpd < psis_loo(log_likelihood).elpd - 5.0
     assert waic(worse).elpd < waic(log_likelihood).elpd - 5.0
+
+
+@pytest.mark.slow
+def test_dic_of_a_regular_2pl(simulated: tuple[np.ndarray, GibbsResult, fp.FitResult]) -> None:
+    r"""Both penalties are near the number of item parameters; DIC is near the AIC.
+
+    For a regular model with weak priors the posterior of the log-likelihood is
+    :math:`\ell(\hat{\boldsymbol\eta})-\frac12\chi^2_k`: :math:`p_D\approx k` and
+    :math:`p_V=2\operatorname{Var}(\ell_s)\approx k`, and both DIC,
+    :math:`D(\bar{\boldsymbol\eta})+2p`, are near :math:`-2\ell(\hat{\boldsymbol\eta})+2k`.
+    The priors shrink the 20 parameters a little, and :math:`p_V` is a variance estimated from
+    autocorrelated draws; both are required within
+    20% of :math:`k=20` (measured: :math:`p_D=19.37`, :math:`p_V=18.88`) and both DIC within
+    :math:`0.25k=5` of the AIC (measured: 6057.45 and 6056.47 against 6058.57).
+    """
+    y, result, fit = simulated
+    log_likelihood = result.person_loglik(y)
+    at_mean = result.person_loglik_at_mean(y)
+    # The plug-in point, independently: the means of the draws and a quadrature in NumPy.
+    a_mean = np.array([result.a[:, :, j].mean() for j in range(N_ITEMS)])
+    d_mean = np.array([result.d[:, :, j].mean() for j in range(N_ITEMS)])
+    direct = _logistic_2pl_quadrature(y, a_mean, d_mean)
+    np.testing.assert_allclose(at_mean, direct, rtol=0, atol=1e-9)
+
+    out = dic(log_likelihood, log_likelihood_at_mean=at_mean)
+    totals = log_likelihood.sum(axis=2).ravel()
+    assert out.mean_deviance == pytest.approx(-2.0 * totals.mean(), abs=1e-8)
+    assert out.p_v == pytest.approx(2.0 * totals.var(ddof=1), abs=1e-8)
+    assert out.p_d == pytest.approx(-2.0 * totals.mean() + 2.0 * direct.sum(), abs=1e-6)
+    n_params = fit.n_params
+    assert out.p_d is not None and out.dic_d is not None and out.dic_v is not None
+    assert out.p_d == pytest.approx(n_params, rel=0.2)
+    assert out.p_v == pytest.approx(n_params, rel=0.2)
+    assert out.dic_d == pytest.approx(fit.aic, abs=0.25 * n_params)
+    assert out.dic_v == pytest.approx(fit.aic, abs=0.25 * n_params)
+    # The same size as the other criteria of the same matrix.
+    assert out.dic_d == pytest.approx(waic(log_likelihood).waic, abs=0.25 * n_params)
+
+
+@pytest.mark.slow
+def test_dic_and_the_comparison_prefer_the_true_model(
+    simulated: tuple[np.ndarray, GibbsResult, fp.FitResult],
+) -> None:
+    """Every slope fixed at 1 (as a draw): a larger DIC by both penalties, a lower elpd."""
+    y, result, _ = simulated
+    restricted = GibbsResult(
+        **{
+            **{f: getattr(result, f) for f in result.__dataclass_fields__},
+            "a": np.ones_like(result.a),
+        }
+    )
+    matrices = {"restricted": restricted.person_loglik(y), "two_pl": result.person_loglik(y)}
+    better = dic(matrices["two_pl"], log_likelihood_at_mean=result.person_loglik_at_mean(y))
+    worse = dic(matrices["restricted"], log_likelihood_at_mean=restricted.person_loglik_at_mean(y))
+    assert better.dic_d is not None and worse.dic_d is not None
+    assert better.dic_v is not None and worse.dic_v is not None
+    assert worse.dic_d > better.dic_d + 10.0
+    assert worse.dic_v > better.dic_v + 10.0
+
+    for criterion in (psis_loo, waic):
+        table = compare_elpd({name: criterion(values) for name, values in matrices.items()})
+        assert list(table.index) == ["two_pl", "restricted"]
+        difference = _cell(table, "restricted", "elpd_difference")
+        difference_se = _cell(table, "restricted", "elpd_difference_se")
+        assert difference < -5.0
+        assert difference_se < _cell(table, "restricted", "elpd_se") / 2.0
+        assert difference < -2.0 * difference_se
+        assert _cell(table, "two_pl", "stacking_weight") > 0.5
+        assert _cell(table, "two_pl", "pseudo_bma_plus_weight") > 0.5

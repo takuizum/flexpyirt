@@ -574,6 +574,21 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
   the MML fit (V110; the slow tier passes in the nightly CI). Not implemented: the issue's optional adaptive grid,
   centered and scaled per person, and its "later" list (Bayes factors by bridge sampling, grids for more than 3 factors,
   mixture IRT).
+- [ ] Further criteria (DESIGN §54.9). Stage 3a is approved and implemented; stages 3b and 3c are proposals,
+  not decided and not implemented. All of them use the marginal likelihood with the person as the unit.
+  - [x] Stage 3a, from the draws-by-persons matrix (DESIGN §54.9.10). Implemented; passed the nightly CI
+    (2026-12-30): the marginal DIC with both penalties (`dic()`: $p_V$ from the draws, $p_D$ and both DIC,
+    $D(\bar{\boldsymbol\eta})+2p$, with the plug-in point of `GibbsResult.person_loglik_at_mean()`; `dic_v`
+    follows Gelman et al., 2014, and bleval since 2026-12-31), differences of elpd between models with their standard errors and
+    stacking and pseudo-BMA+ weights (`compare_elpd()`, `stacking_weights()`, `pseudo_bma_plus_weights()`), and
+    the threshold of the Pareto $\hat k$ that depends on the number of draws (`pareto_k_threshold()`,
+    `PsisLooResult.pareto_k_threshold`). The differences, the weights and the threshold against ArviZ; DIC
+    against the formulas computed directly and against the number of parameters and the AIC of a regular 2PL
+    (V111), and against the R package bleval on the same draws (logistic 2PL and Rasch; V111 (g)).
+  - [ ] Stage 3b: the log prior of a draw as a function, and the log marginal likelihood (Bayes factors) by bridge
+    sampling of the structural parameters with the latent variables integrated out.
+  - [ ] Stage 3c: WBIC. It needs a sampler of the tempered *marginal* posterior ($\beta=1/\log N$), which the
+    Gibbs samplers cannot give; HMC on the quadrature likelihood, with thermodynamic integration as a check.
 
 ## Ongoing
 - [ ] Validate against the latest R mirt on GitHub, with a scheduled reference check (#74).
@@ -593,10 +608,10 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
 - [x] EM without the expected-count table for item models linear in $\boldsymbol\theta$ (one group,
   no missing responses; #283, DESIGN §4.2, V104).
 - [x] Six factors with `Quadrature.qmc()` (at least 16,384 points; #283, DESIGN §31 item 10, V105).
-- [ ] Warnings point at the user's call (#412, #414; DESIGN §44 item 7): every module warns through
+- [x] Warnings point at the user's call (#412, #414; DESIGN §44 item 7): every module warns through
   `warn_user()`, except `method.py`, which counts frames (`tests/test_warning_locations.py`,
-  `tests/test_link_unusable_items.py`). Implemented on 2026-12-28, after the last nightly run; checked
-  when the tests, slow ones included, pass the nightly CI.
+  `tests/test_link_unusable_items.py`). Implemented on 2026-12-28; the tests, slow ones
+  included, passed the nightly CI (2026-12-30).
 - [ ] Validated examples of models that are not built in (e.g. GGUM against mirt
   `itemtype = "ggum"`, V44). New item models are added this way rather than as built-ins.
 - [x] flexpyctt: classical item analysis (keyed scoring, item statistics, alpha / omega, option

@@ -18,7 +18,7 @@ since the Core's are logistic.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -363,3 +363,34 @@ def person_loglik(
     )
     out: np.ndarray = np.asarray(per_pattern)[:, inverse]
     return out.reshape(result.n_chains, result.n_draws, -1)
+
+
+_AVERAGED_FIELDS = ("a", "d", "g", "latent_sd", "group_mean", "group_sd", "factor_correlation")
+"""Arrays of a :class:`GibbsResult` that enter the marginal likelihood, with axes (chain, draw)."""
+
+
+def person_loglik_at_mean(
+    result: GibbsResult,
+    data: Any,
+    *,
+    group: Any = None,
+    quadrature: Quadrature | None = None,
+) -> np.ndarray:
+    """Return the ``(n_persons,)`` vector of :meth:`GibbsResult.person_loglik_at_mean`."""
+    if result.loadings is not None:
+        raise SpecificationError(
+            "person_loglik_at_mean() is not available for an exploratory model: the slopes of "
+            "each draw are rotated and aligned draw by draw, so their mean is not a point of "
+            "the posterior to plug in, and p_D and both DIC of dic() would be wrong. dic() without "
+            "log_likelihood_at_mean gives the mean deviance and p_V; use waic() and psis_loo() "
+            "to compare models."
+        )
+    averaged: dict[str, Any] = {
+        name: np.mean(np.asarray(getattr(result, name)), axis=(0, 1), keepdims=True)
+        for name in _AVERAGED_FIELDS
+        if getattr(result, name) is not None
+    }
+    out: np.ndarray = person_loglik(
+        replace(result, **averaged), data, group=group, quadrature=quadrature
+    )[0, 0]
+    return out
