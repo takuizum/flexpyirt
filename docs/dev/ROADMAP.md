@@ -576,8 +576,8 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
   mixture IRT).
 - [ ] Further criteria (DESIGN §54.9). Stage 3a is approved and implemented; stages 3b and 3c are proposals,
   not decided and not implemented. All of them use the marginal likelihood with the person as the unit.
-  - [ ] Stage 3a, from the draws-by-persons matrix (DESIGN §54.9.10). Implemented, awaiting the nightly CI:
-    the marginal DIC with both penalties (`dic()`: $p_V$ from the draws, $p_D$ and both DIC,
+  - [x] Stage 3a, from the draws-by-persons matrix (DESIGN §54.9.10). Implemented; passed the nightly CI
+    (2026-12-30): the marginal DIC with both penalties (`dic()`: $p_V$ from the draws, $p_D$ and both DIC,
     $D(\bar{\boldsymbol\eta})+2p$, with the plug-in point of `GibbsResult.person_loglik_at_mean()`; `dic_v`
     follows Gelman et al., 2014, and bleval since 2026-12-31), differences of elpd between models with their standard errors and
     stacking and pseudo-BMA+ weights (`compare_elpd()`, `stacking_weights()`, `pseudo_bma_plus_weights()`), and
@@ -608,10 +608,10 @@ In `flexpyirt.experimental` until item 9 of §43 and V95 pass in CI.
 - [x] EM without the expected-count table for item models linear in $\boldsymbol\theta$ (one group,
   no missing responses; #283, DESIGN §4.2, V104).
 - [x] Six factors with `Quadrature.qmc()` (at least 16,384 points; #283, DESIGN §31 item 10, V105).
-- [ ] Warnings point at the user's call (#412, #414; DESIGN §44 item 7): every module warns through
+- [x] Warnings point at the user's call (#412, #414; DESIGN §44 item 7): every module warns through
   `warn_user()`, except `method.py`, which counts frames (`tests/test_warning_locations.py`,
-  `tests/test_link_unusable_items.py`). Implemented on 2026-12-28, after the last nightly run; checked
-  when the tests, slow ones included, pass the nightly CI.
+  `tests/test_link_unusable_items.py`). Implemented on 2026-12-28; the tests, slow ones
+  included, passed the nightly CI (2026-12-30).
 - [ ] Validated examples of models that are not built in (e.g. GGUM against mirt
   `itemtype = "ggum"`, V44). New item models are added this way rather than as built-ins.
 - [x] flexpyctt: classical item analysis (keyed scoring, item statistics, alpha / omega, option
