@@ -13088,7 +13088,7 @@ numerical experiment was run for this subsection (§54.9.1 to §54.9.9; the numb
 
 #### 54.9.10 Stage 3a as implemented (V111)
 
-**Status: implemented. The ROADMAP box is ticked after the tests have passed in the nightly CI.** The owner
+**Status: implemented; the tests passed the nightly CI (2026-12-30).** The owner
 approved stage 3a only; stages 3b and 3c remain proposals and nothing of them is started. Everything is in
 `experimental/criteria.py` (NumPy and SciPy; ArviZ is not used) and one method of `GibbsResult`. No sampler
 changes, and no prior is evaluated.
